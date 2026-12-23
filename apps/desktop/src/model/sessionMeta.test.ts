@@ -3,6 +3,7 @@
  * the bounds, and what the file reads back.
  */
 
+import { sessionId, type SessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
   boundedSessionMeta,
@@ -14,11 +15,12 @@ import {
   SessionMetaRefused,
   type SessionMetaRecord,
 } from "./sessionMeta.js";
+import type { Mend } from "./stateReading.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
 function record(
-  session: string,
+  session: SessionId,
   at: number,
   meta: Record<string, string> = { parent: "orch" },
 ): SessionMetaRecord {
@@ -27,45 +29,55 @@ function record(
 
 describe("session metadata", () => {
   it("keeps one entry per session, newest first, and none for no pairs", () => {
-    let records = rememberSessionMeta([], record("s1", 1));
-    records = rememberSessionMeta(records, record("s2", 2));
-    records = rememberSessionMeta(records, record("s1", 3, { role: "x" }));
+    let records = rememberSessionMeta([], record(sessionId("s1"), 1));
+    records = rememberSessionMeta(records, record(sessionId("s2"), 2));
+    records = rememberSessionMeta(
+      records,
+      record(sessionId("s1"), 3, { role: "x" }),
+    );
     expect(records.map((one) => [one.session, one.meta])).toEqual([
       ["s1", { role: "x" }],
       ["s2", { parent: "orch" }],
     ]);
-    expect(rememberSessionMeta(records, record("s2", 9))).toBe(records);
-    expect(rememberSessionMeta(records, record("s9", 9, {}))).toBe(records);
+    expect(rememberSessionMeta(records, record(sessionId("s2"), 9))).toBe(
+      records,
+    );
+    expect(rememberSessionMeta(records, record(sessionId("s9"), 9, {}))).toBe(
+      records,
+    );
     expect(
-      rememberSessionMeta(records, record("s1", 4, {})).map(
+      rememberSessionMeta(records, record(sessionId("s1"), 4, {})).map(
         (one) => one.session,
       ),
     ).toEqual(["s2"]);
     // The same id of the other CLI is another session.
     expect(
-      rememberSessionMeta(records, { ...record("s1", 5), kind: "codex" }),
+      rememberSessionMeta(records, {
+        ...record(sessionId("s1"), 5),
+        kind: "codex",
+      }),
     ).toHaveLength(3);
   });
 
   it("is capped by count and by age", () => {
     const now = 1000 * DAY;
     const many = Array.from({ length: SESSION_META_LIMIT + 20 }, (_, index) =>
-      record(`s${String(index)}`, now - index),
+      record(sessionId(`s${String(index)}`), now - index),
     );
     const kept = boundedSessionMeta(many, now);
     expect(kept).toHaveLength(SESSION_META_LIMIT);
     expect(kept.at(-1)?.session).toBe(`s${String(SESSION_META_LIMIT - 1)}`);
     const aged = boundedSessionMeta(
       [
-        record("fresh", now - DAY),
-        record("stale", now - SESSION_META_MAX_AGE_MS - 1),
+        record(sessionId("fresh"), now - DAY),
+        record(sessionId("stale"), now - SESSION_META_MAX_AGE_MS - 1),
       ],
       now,
     );
     expect(aged.map((one) => one.session)).toEqual(["fresh"]);
     // A new entry pushes out the oldest one past the limit.
     const full = boundedSessionMeta(many, now);
-    const next = rememberSessionMeta(full, record("new", now + 1));
+    const next = rememberSessionMeta(full, record(sessionId("new"), now + 1));
     expect(next).toHaveLength(SESSION_META_LIMIT);
     expect(next[0]?.session).toBe("new");
     expect(next.some((one) => one.session === full.at(-1)?.session)).toBe(
@@ -76,14 +88,14 @@ describe("session metadata", () => {
   it("keeps the model a session ran on, alone too, and drops one that is not a name", () => {
     const records = rememberSessionMeta([], {
       kind: "claude",
-      session: "c-9",
+      session: sessionId("c-9"),
       meta: {},
       model: "haiku",
       at: 5,
     });
     expect(records).toHaveLength(1);
     const text = encodeSessionMeta(records);
-    expect(decodeSessionMeta(JSON.parse(text), 6)).toEqual(records);
+    expect(decodeSessionMeta(JSON.parse(text), 6, [])).toEqual(records);
     // A changed model is a change; the same one is not.
     expect(
       rememberSessionMeta(records, { ...records[0]!, model: "opus", at: 6 }),
@@ -100,6 +112,7 @@ describe("session metadata", () => {
           ],
         },
         2,
+        [],
       ),
     ).toEqual([]);
   });
@@ -108,7 +121,7 @@ describe("session metadata", () => {
     const records: SessionMetaRecord[] = [
       {
         kind: "codex",
-        session: "thread-1",
+        session: sessionId("thread-1"),
         meta: { parent: "a", issue: "12" },
         name: "Reviewer",
         named: true,
@@ -116,7 +129,7 @@ describe("session metadata", () => {
       },
       {
         kind: "claude",
-        session: "c-1",
+        session: sessionId("c-1"),
         meta: { k: "v" },
         name: "Claude 2",
         at: 10,
@@ -124,7 +137,7 @@ describe("session metadata", () => {
     ];
     const text = encodeSessionMeta(records);
     expect(JSON.parse(text)).toMatchObject({ version: 1 });
-    expect(decodeSessionMeta(JSON.parse(text), 30)).toEqual(records);
+    expect(decodeSessionMeta(JSON.parse(text), 30, [])).toEqual(records);
     const document = JSON.parse(text) as { sessions: unknown[] };
     document.sessions.push(
       { kind: "shell", session: "x", meta: { k: "v" }, at: 1 },
@@ -135,10 +148,21 @@ describe("session metadata", () => {
       { kind: "claude", session: "c-5", meta: { k: 1 }, at: 1 },
       "nothing",
     );
-    expect(decodeSessionMeta(document, 30)).toEqual(records);
-    expect(() => decodeSessionMeta({ version: 2, sessions: [] }, 0)).toThrow(
-      SessionMetaRefused,
-    );
-    expect(() => decodeSessionMeta([], 0)).toThrow(SessionMetaRefused);
+    const mends: Mend[] = [];
+    expect(decodeSessionMeta(document, 30, mends)).toEqual(records);
+    // Each is said, but the one that said nothing of its session.
+    expect(mends.map((one) => one.what)).toEqual([
+      "止めたセッションの記録の 1 件",
+      "止めたセッションの記録の 1 件",
+      "エージェントのメタデータ「1bad」",
+      "エージェントのメタデータ「k」",
+      "エージェントのメタデータ「k」",
+      "止めたセッションの記録の 1 件",
+    ]);
+    expect(mends[0]?.reason).toContain("sessions[2].kind");
+    expect(() =>
+      decodeSessionMeta({ version: 2, sessions: [] }, 0, []),
+    ).toThrow(SessionMetaRefused);
+    expect(() => decodeSessionMeta([], 0, [])).toThrow(SessionMetaRefused);
   });
 });

@@ -1,0 +1,102 @@
+{
+ "version": 11,
+ "nextTask": 3,
+ "nextEscalation": 5,
+ "tasks": [
+  {
+   "id": 1,
+   "title": "open",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1,
+   "escalationAnswers": [
+    {
+     "escalation": 1,
+     "at": 5,
+     "title": "q",
+     "answers": [
+      {
+       "text": "はい"
+      }
+     ],
+     "others": []
+    }
+   ],
+   "priority": 0
+  },
+  {
+   "id": 2,
+   "title": "DevHub の不具合: 壊れた を追跡",
+   "rev": 1,
+   "premiseRev": 1,
+   "tracking": true,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 10,
+   "updatedAt": 10,
+   "priority": -1
+  }
+ ],
+ "escalations": [
+  {
+   "id": 1,
+   "taskId": 1,
+   "title": "q",
+   "question": {
+    "markdown": "b",
+    "at": 2
+   },
+   "links": [],
+   "createdAt": 2,
+   "answer": {
+    "markdown": "はい",
+    "at": 5
+   },
+   "recommendation": {
+    "text": "r",
+    "reversible": true
+   },
+   "origin": "leader",
+   "kind": "question"
+  },
+  {
+   "id": 4,
+   "taskId": 99,
+   "title": "消えたタスク",
+   "question": {
+    "markdown": "b",
+    "at": 2
+   },
+   "links": [],
+   "createdAt": 2,
+   "withdrawn": {
+    "at": 10,
+    "note": "タスクが閉じたので取り下げ"
+   },
+   "recommendation": {
+    "text": "r",
+    "reversible": true
+   },
+   "origin": "leader",
+   "kind": "question"
+  }
+ ],
+ "troubles": [
+  {
+   "id": 1,
+   "taskId": 2,
+   "blocking": false,
+   "origin": "devhub",
+   "title": "DevHub の不具合: 壊れた",
+   "markdown": "x",
+   "at": 2
+  }
+ ],
+ "nextTrouble": 2,
+ "gates": [],
+ "nextGate": 1,
+ "edges": []
+}

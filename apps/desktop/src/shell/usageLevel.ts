@@ -6,7 +6,7 @@
  * warning's colour (`--severity-warning`), and in the danger's
  * (`--severity-error`) when `at` its end (90%); nothing about a measure far
  * from its end is worth colour. The ink is one rule too, keyed by the level a
- * meter puts in its `data-level` (`shell.css`, `--usage-ink`).
+ * meter puts in its `data-level` (`usageLimits.css`, `--usage-ink`).
  */
 export type UsageLevel = "calm" | "near" | "at";
 

@@ -1,13 +1,13 @@
 /**
- * Put (`docs/editor.md` "Registers"). Ported from devhubVim's "dd yy p P with
- * counts" and "p P gp gP ]p, linewise, charwise, multi-line". `y` is O1's:
- * a stand-in under its id. Block puts are in `visualBlock.test.ts`.
+ * Put (`docs/editor.md` "Registers"): linewise, charwise and multi-line, with
+ * counts. `y` is a stand-in under its id. Block puts are in
+ * `visualBlock.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
 import { defineOperator } from "../registry";
 import { targetText } from "../targets";
-import { vimWithVimKeys as harness } from "../testing/vimKeys";
+import { vimWithVimKeys as harness } from "../vimKeys.testKit";
 
 const yank = defineOperator({
   id: "yank",

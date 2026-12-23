@@ -14,9 +14,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { Session } from "node:inspector";
 import { join } from "node:path";
+import { CPU_PROFILE_MAX_SECONDS } from "../../model/verbCards.js";
 
-export const CPU_PROFILE_DEFAULT_SECONDS = 10;
-export const CPU_PROFILE_MAX_SECONDS = 120;
 /** Sampling interval, in microseconds: fine enough to see a handler, light enough to leave main its time. */
 const SAMPLING_INTERVAL_US = 500;
 

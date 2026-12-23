@@ -9,20 +9,26 @@
  * still known rather than instead of it.
  */
 
+import { ITEM_STATE_WORDS, type Checks } from "../../../model/github";
+import { knownItem, pullState } from "../../../model/github.testKit";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  AppSnapshot,
+  AppSnapshotWire,
   TerminalActivityWire,
-  WorkspaceCloseWire,
+  CloseWire,
 } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/contract";
+import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
+import { clockTime } from "../../../model/clockTime";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
+import { agentWire } from "../../picker/sheet.fixture";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
+import { readSheet } from "../../../../test/sheet";
 
 // The Sidebar asks main to put modals on screen and listens for menu
 // commands. Both are what the component genuinely does, so the bridge is
@@ -31,11 +37,12 @@ import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 const openModal = vi.fn(() => Promise.resolve(""));
 window.devhub = {
   openModal,
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -50,8 +57,6 @@ const SNAPSHOT = {
   schemaVersion: 1,
   revision: 1,
   readiness: "ready",
-  editorHost: { status: "ready" },
-  layout: { kind: "unavailable" },
   selection: { context: ON_SCRATCH },
   sidebar: { width: 248 },
   smartButtons: {},
@@ -65,7 +70,6 @@ const SNAPSHOT = {
       root: "/projects/widget",
       displayRoot: "/projects/widget",
       key: "/projects/widget",
-      selectedPath: "/projects/widget",
       state: { kind: "available" },
       pinned: true,
       close: { kind: "idle" },
@@ -73,12 +77,12 @@ const SNAPSHOT = {
       agents: [],
     },
   ],
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
 function mount(
   repositoryStatus: RepositoryStatusWire,
   /** The workspace's own state, for the one test that is about a failed close. */
-  workspaceClose: WorkspaceCloseWire = { kind: "idle" },
+  workspaceClose: CloseWire = { kind: "idle" },
   /** What the workspace's own terminals are doing (`WorkspaceWire.terminals`). */
   terminals?: TerminalActivityWire,
 ) {
@@ -87,16 +91,17 @@ function mount(
   const closeWorkspace = vi.fn();
   const dispatch = vi.fn();
   const reportFailure = vi.fn();
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch,
     openLink,
-    answerWorktreeClose,
     closeWorkspace,
     reportFailure,
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     repositoryStatus,
     usageLimits: { clis: [] },
-  } as unknown as SidebarValue;
+    appearance: undefined,
+    board: undefined,
+  });
   const snapshot = {
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) => ({
@@ -106,7 +111,7 @@ function mount(
         ? {}
         : { terminals }),
     })),
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />
@@ -122,24 +127,18 @@ function mount(
 }
 
 const WORKING_ON: RepositoryStatusWire = {
-  sequence: 3,
   workspaces: [
     {
       workspaceId: "w-1",
       branch: "feature/128-tidy",
-      issue: {
-        url: "https://github.com/example/widget/issues/128",
-        number: 128,
+      issue: knownItem("https://github.com/example/widget/issues/128", {
         title: "Tidy the picker",
-        state: "open",
-      },
-      pullRequest: {
-        number: 210,
-        url: "https://github.com/example/widget/pull/210",
+      }),
+      pullRequest: knownItem("https://github.com/example/widget/pull/210", {
         title: "Tidy the picker, at last",
         state: "draft",
-        conversations: { unresolved: 0, uncounted: 0 },
-      },
+        pull: pullState(),
+      }),
     },
   ],
 };
@@ -175,14 +174,6 @@ function prLines(): { icon?: string; text: string }[] {
     /^(pullRequest|conversation|checks)/u.test(line.icon ?? ""),
   );
 }
-
-/** The state words a reader hears, as the row says them. */
-const STATE: Readonly<Record<string, string>> = {
-  open: "オープン",
-  closed: "クローズ",
-  merged: "マージ済み",
-  draft: "ドラフト",
-};
 
 describe("a workspace row's terminals", () => {
   const row = () =>
@@ -264,19 +255,15 @@ describe("a workspace row", () => {
     // `feature/acme/tracker#128-tidy` in a clone of example/widget: GitHub
     // answered acme/tracker#128, and the row says where it is.
     mount({
-      sequence: 1,
       workspaces: [
         {
           ...WORKING_ON.workspaces[0],
           branch: "feature/acme/tracker#128-tidy",
           repositoryUrl: "https://github.com/example/widget",
           issueRepository: { owner: "example", repository: "widget" },
-          issue: {
-            url: "https://github.com/acme/tracker/issues/128",
-            number: 128,
+          issue: knownItem("https://github.com/acme/tracker/issues/128", {
             title: "Tidy the picker",
-            state: "open",
-          },
+          }),
         },
       ],
     });
@@ -286,52 +273,16 @@ describe("a workspace row", () => {
     });
   });
 
-  it("names the repository the workspace numbers its Issues in when the Issue's URL is not GitHub's", () => {
-    mount({
-      sequence: 1,
-      workspaces: [
-        {
-          ...WORKING_ON.workspaces[0],
-          issueRepository: { owner: "upstream-org", repository: "widget" },
-          issue: {
-            url: "https://example.invalid/128",
-            number: 128,
-            title:
-              "A title long enough that it would never have fitted on the row at all",
-            state: "open",
-          },
-        },
-      ],
-    });
-    const mark = document.querySelector(".row-issue-title");
-    expect(mark?.textContent).toBe("");
-    const lines = tipFacts();
-    const at = lines.findIndex((line) => line.icon === "issueOpen");
-    expect(lines.slice(at, at + 2)).toEqual([
-      {
-        icon: "issueOpen",
-        text: "#128 A title long enough that it would never have fitted on the row at all",
-      },
-      { icon: "repository", text: "upstream-org/widget の Issue" },
-    ]);
-    // An address that is not a GitHub page is not drawn as a link.
-    expect(rowTip()[at]?.href).toBeUndefined();
-  });
-
   it("says its name and the branch, with the marks trailing, when the Issue is not known", () => {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "spike/rework",
-          pullRequest: {
-            number: 9,
-            url: "p",
+          pullRequest: knownItem("https://github.com/example/widget/pull/9", {
             title: "Rework",
-            state: "open",
-            conversations: { unresolved: 0, uncounted: 0 },
-          },
+            pull: pullState(),
+          }),
         },
       ],
     });
@@ -364,7 +315,6 @@ describe("a workspace row", () => {
 
   it("is the same one line for a workspace that is only a repository", () => {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -387,18 +337,14 @@ describe("a workspace row", () => {
     // and then the pull request is what the work is called. The mark has no
     // hover of its own; the row's tooltip says it, as the link to it.
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "spike/rework",
-          pullRequest: {
-            number: 7,
-            url: "https://github.com/example/widget/pull/7",
+          pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
-            state: "open",
-            conversations: { unresolved: 0, uncounted: 0 },
-          },
+            pull: pullState(),
+          }),
         },
       ],
     });
@@ -433,25 +379,22 @@ describe("a workspace row", () => {
     ["merged", "pullRequestMerged"],
   ] as const)("draws a %s pull request as GitHub draws it", (state, glyph) => {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "feature/128-tidy",
-          pullRequest: {
-            number: 9,
-            url: "p",
+          pullRequest: knownItem("https://github.com/example/widget/pull/9", {
             title: "Tidy the picker",
             state,
-            conversations: { unresolved: 0, uncounted: 0 },
-          },
+            pull: pullState(),
+          }),
         },
       ],
     });
     const mark = document.querySelector(`.row-link-button.is-pr-${state}`);
     expect(mark).toHaveAttribute(
       "aria-label",
-      expect.stringContaining(`プルリクエスト #9、${STATE[state]}`),
+      expect.stringContaining(`プルリクエスト #9、${ITEM_STATE_WORDS[state]}`),
     );
     expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
@@ -461,19 +404,21 @@ describe("a workspace row", () => {
     ["closed", "issueClosed"],
   ] as const)("draws a %s Issue as GitHub draws it", (state, glyph) => {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "feature/128-tidy",
-          issue: { number: 128, url: "i", title: "Tidy the picker", state },
+          issue: knownItem("https://github.com/example/widget/issues/128", {
+            title: "Tidy the picker",
+            state,
+          }),
         },
       ],
     });
     const mark = document.querySelector(`.row-issue-title.is-issue-${state}`);
     expect(mark).toHaveAttribute(
       "aria-label",
-      expect.stringContaining(`Issue #128、${STATE[state]}`),
+      expect.stringContaining(`Issue #128、${ITEM_STATE_WORDS[state]}`),
     );
     expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
@@ -485,17 +430,14 @@ describe("a workspace row", () => {
     for (const state of ["open", "draft", "closed", "merged"] as const) {
       cleanup();
       mount({
-        sequence: 1,
         workspaces: [
           {
             workspaceId: "w-1",
-            pullRequest: {
-              number: 9,
-              url: "p",
+            pullRequest: knownItem("https://github.com/example/widget/pull/9", {
               title: "t",
               state,
-              conversations: { unresolved: 0, uncounted: 0 },
-            },
+              pull: pullState(),
+            }),
           },
         ],
       });
@@ -519,18 +461,14 @@ describe("a workspace row", () => {
 describe("a pull request's unresolved conversations", () => {
   function withConversations(unresolved: number, uncounted = 0) {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "feature/128-tidy",
-          pullRequest: {
-            number: 7,
-            url: "https://github.com/example/widget/pull/7",
+          pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
-            state: "open",
-            conversations: { unresolved, uncounted },
-          },
+            pull: { conversations: { unresolved, uncounted } },
+          }),
         },
       ],
     });
@@ -593,7 +531,6 @@ describe("a pull request's unresolved conversations", () => {
 
   it("draws nothing when there is no pull request to be about", () => {
     mount({
-      sequence: 1,
       workspaces: [{ workspaceId: "w-1", branch: "feature/128-tidy" }],
     });
     expect(document.querySelector(".row-mark-badge")).toBeNull();
@@ -626,30 +563,19 @@ describe("a pull request's unresolved conversations", () => {
  * mark's spoken name, from one list of facts.
  */
 describe("a pull request's CI", () => {
-  function withChecks(
-    checks:
-      | NonNullable<
-          NonNullable<
-            RepositoryStatusWire["workspaces"][number]["pullRequest"]
-          >["checks"]
-        >
-      | undefined,
-    unresolved = 0,
-  ) {
+  function withChecks(checks: Checks | undefined, unresolved = 0) {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "feature/128-tidy",
-          pullRequest: {
-            number: 7,
-            url: "https://github.com/example/widget/pull/7",
+          pullRequest: knownItem("https://github.com/example/widget/pull/7", {
             title: "Rework the picker",
-            state: "open",
-            conversations: { unresolved, uncounted: 0 },
-            ...(checks === undefined ? {} : { checks }),
-          },
+            pull: {
+              conversations: { unresolved, uncounted: 0 },
+              ...(checks === undefined ? {} : { checks }),
+            },
+          }),
         },
       ],
     });
@@ -800,7 +726,7 @@ describe("the mark a workspace row starts with", () => {
         },
       ],
     ]) {
-      mount({ sequence: 1, workspaces });
+      mount({ workspaces });
       expect(leadingGlyph()).toBe("folder");
       cleanup();
     }
@@ -810,7 +736,6 @@ describe("the mark a workspace row starts with", () => {
       shape a person has to learn. */
   it("says a worktree is one in the row's facts, not in its mark", () => {
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -843,7 +768,6 @@ describe("the mark a workspace row starts with", () => {
     // /projects, which is also the repository, so nothing here is a worktree
     // root and nothing is going to be deleted.
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -863,7 +787,6 @@ describe("the mark a workspace row starts with", () => {
     // meaning to select the row. It is inert now: under the select button's
     // hit area, so a click on it is a click on the row.
     const { openLink } = mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -885,7 +808,7 @@ describe("the mark a workspace row starts with", () => {
     expect(openLink).not.toHaveBeenCalled();
     // Its CSS does not raise it over the select button's hit area, which is
     // what makes a click on it land on the row in the app.
-    const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+    const shell = readSheet("src/shell/styles/shell.css");
     expect(shell).not.toContain("row-glyph-button");
   });
 
@@ -893,7 +816,6 @@ describe("the mark a workspace row starts with", () => {
     // The row is selected by clicking it, because the select button's hit
     // area runs under the whole row.
     mount({
-      sequence: 1,
       workspaces: [{ workspaceId: "w-1", branch: "main" }],
     });
     const glyph = document.querySelector(
@@ -908,7 +830,6 @@ describe("the mark a workspace row starts with", () => {
     // What this is a checkout of is a line in the row's tooltip. Nothing in
     // the mark group draws it.
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -929,7 +850,7 @@ describe("the mark a workspace row starts with", () => {
 
 describe("a workspace row, continued", () => {
   it("says only its name when there is nothing else to say", () => {
-    mount({ sequence: 1, workspaces: [] });
+    mount({ workspaces: [] });
     const row = document.querySelector(".workspace-row:not(.is-scratch)");
     expect(row?.querySelector(".row-label")?.textContent).toBe("widget");
     expect(row?.querySelector(".row-branch")).toBeNull();
@@ -937,7 +858,6 @@ describe("a workspace row, continued", () => {
 
   it("offers no repository button for a remote it cannot name a page for", () => {
     mount({
-      sequence: 1,
       workspaces: [{ workspaceId: "w-1", branch: "main" }],
     });
     expect(screen.queryByRole("button", { name: /on GitHub/u })).toBeNull();
@@ -945,7 +865,6 @@ describe("a workspace row, continued", () => {
 
   describe("getting rid of a workspace", () => {
     const worktree = (dirty: boolean | undefined) => ({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
@@ -980,7 +899,7 @@ describe("a workspace row, continued", () => {
       // to ask first. It could only decide it from a poll up to a minute old,
       // and the chords decided the same question somewhere else — one of the
       // two was always going to be the wrong one. See
-      // `closeWorkspaceOrWorktree` in `main/shell/appController.ts`.
+      // `closeWorkspaceOrWorktree` in `main/shell/closeQuestions.ts`.
       for (const dirty of [false, true, undefined]) {
         const { closeWorkspace } = mount(worktree(dirty));
         fireEvent.click(close() as HTMLElement);
@@ -1005,7 +924,7 @@ describe("a workspace row, continued", () => {
       // No hover of its own, and the row's tooltip does not describe what
       // the × would do: the button's name says it.
       expect(button).not.toHaveAttribute("data-tooltip");
-      expect(JSON.stringify(rowTip())).not.toContain("worktree を閉じる");
+      expect(JSON.stringify(rowTip())).not.toContain("ワークツリーを閉じる");
     });
 
     it("says only 'close' where nothing is going to be deleted", () => {
@@ -1022,11 +941,11 @@ describe("a workspace row, continued", () => {
           },
         ],
       ]) {
-        mount({ sequence: 1, workspaces });
+        mount({ workspaces });
         const button = screen.getByRole("button", { name: "widget を閉じる" });
         // The × alone says "close", and the row's tooltip adds nothing.
         expect(button).not.toHaveAttribute("data-tooltip");
-        expect(JSON.stringify(rowTip())).not.toContain("worktree を閉じる");
+        expect(JSON.stringify(rowTip())).not.toContain("ワークツリーを閉じる");
         cleanup();
       }
     });
@@ -1087,7 +1006,6 @@ describe("a workspace row, continued", () => {
 
   it("says nothing about an Issue when the workspace has none", () => {
     mount({
-      sequence: 1,
       workspaces: [{ workspaceId: "w-1", branch: "main" }],
     });
     expect(screen.getByText("main")).toBeInTheDocument();
@@ -1100,14 +1018,16 @@ describe("a workspace row, continued", () => {
     // Issue at all, and the reason sat at the foot of the Sidebar naming none
     // of the rows it belonged to.
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           branch: "feature/128-tidy",
           unavailable: {
             number: 128,
-            reason: "GitHub has no issue example/widget#128.",
+            reason: {
+              message: "GitHub has no issue example/widget#128.",
+              shown: "GitHub に example/widget#128 という Issue はありません。",
+            },
           },
         },
       ],
@@ -1118,13 +1038,13 @@ describe("a workspace row, continued", () => {
     const mark = document.querySelector(".row-mark-unavailable");
     expect(mark).toHaveAttribute(
       "aria-label",
-      "#128 · GitHub has no issue example/widget#128.",
+      "#128 · GitHub に example/widget#128 という Issue はありません。",
     );
     // Why, in the row's tooltip; the mark has no hover of its own.
     expect(mark).not.toHaveAttribute("data-tooltip");
     expect(tipFacts()).toContainEqual({
       icon: "statusError",
-      text: "使用不可: #128 · GitHub has no issue example/widget#128.",
+      text: "使用不可: #128 · GitHub に example/widget#128 という Issue はありません。",
     });
     // The branch is still said; it is the fact this row is named by.
     expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
@@ -1137,13 +1057,16 @@ describe("a workspace row, continued", () => {
     // there is a question and no number to put on it, so leading with `#undefined`
     // would be worse than leading with the sentence.
     mount({
-      sequence: 1,
       workspaces: [
         {
           workspaceId: "w-1",
           unavailable: {
-            reason:
-              "DevHub could not read this repository: fatal: detected dubious ownership",
+            reason: {
+              message:
+                "DevHub could not read this repository: fatal: detected dubious ownership",
+              shown:
+                "Git がこのフォルダのリポジトリを読み込めませんでした。fatal: detected dubious ownership",
+            },
           },
         },
       ],
@@ -1152,20 +1075,27 @@ describe("a workspace row, continued", () => {
       .querySelector(".workspace-row:not(.is-scratch)")
       ?.querySelector(".row-mark-unavailable")
       ?.getAttribute("aria-label");
-    expect(note).toContain("detected dubious ownership");
+    expect(note).toMatch(/^Git が.*detected dubious ownership/u);
     expect(note).not.toMatch(/undefined|^#/u);
   });
 
-  it("keeps what it knows when a look fails, and leaves the why to the toast", () => {
-    // A network that dropped must not read as an issue that closed — and the
-    // reason it dropped is about the whole application, not about this list,
-    // so the Sidebar's foot is not where it is said. See `main/shell/noticeBoard.ts`.
-    mount({ ...WORKING_ON, diagnostic: "GitHub answered 502." });
-    expect(
-      document.querySelector(".row-issue-title.is-issue-open"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("GitHub answered 502.")).not.toBeInTheDocument();
-    expect(document.querySelector(".sidebar-status-note")).toBeNull();
+  it("says from when it is read where GitHub's limit holds it back, with nothing turning", () => {
+    const until = new Date();
+    until.setHours(until.getHours() + 1, 5, 0, 0);
+    mount({
+      workspaces: [
+        {
+          workspaceId: "w-1",
+          branch: "feature/7-x",
+          pending: { number: 7, until: until.getTime() },
+        },
+      ],
+    });
+    expect(document.querySelector(".row-marks > .mac-spinner")).toBeNull();
+    expect(document.querySelector(".row-mark-unavailable")).toBeNull();
+    expect(tipFacts()).toContainEqual({
+      text: `#7 は GitHub のレート制限のため、${clockTime(until.getTime(), Date.now())} 以降に読み込み`,
+    });
   });
 });
 
@@ -1186,7 +1116,7 @@ describe("a workspace row, continued", () => {
 describe("the ink every mark in a row rests at", () => {
   // Vitest runs from the package root, and these are files rather than modules
   // a jsdom test can import.
-  const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+  const shell = readSheet("src/shell/styles/shell.css");
   const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
 
   it("is the secondary ink, with no token of its own", () => {
@@ -1225,7 +1155,7 @@ describe("the ink every mark in a row rests at", () => {
  * half, and a token whose value moved would fail the first.
  */
 describe("a row's leading columns: the rail's, and the tree grown out of it", () => {
-  const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+  const shell = readSheet("src/shell/styles/shell.css");
   const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
   const reorder = readFileSync("src/shell/styles/reorder.css", "utf8");
 
@@ -1248,24 +1178,16 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
 
   /**
    * Where a row's marks land from the pane's leading edge — in the rail and
-   * expanded (the overlay and the docked column, which are one layout) — at
-   * one density and one chrome, through the expressions the stylesheets are
+   * expanded (the overlay and the docked column, which are one layout) — in
+   * one chrome, through the expressions the stylesheets are
    * written in. The rail's width is main's (`windowLayout.sidebarColumnWidth`):
    * the glyph column and 12px either side with a title bar, the traffic
    * lights' 76px without.
    */
-  function geometry(
-    density: "compact" | "comfortable",
-    titleBar: "shown" | "hidden",
-  ) {
-    const block = tokens.slice(
-      tokens.indexOf(`[data-sidebar-density="${density}"]`),
-    );
-    const glyph = pixels(block, "--sidebar-glyph-width");
-    // One density of rows: the height is the one token, whatever the
-    // Sidebar's own density is.
+  function geometry(titleBar: "shown" | "hidden") {
+    const glyph = pixels(tokens, "--icon-size");
     const rowHeight = pixels(tokens, "--row-height");
-    const scrollInset = spacing(block, "--sidebar-scroll-inset");
+    const scrollInset = spacing(tokens, "--sidebar-scroll-inset");
     const rail = titleBar === "shown" ? glyph + 2 * 12 : 76;
     // `--sidebar-row-inset`: half the rail, less half a glyph, past the
     // scroll region's own inset.
@@ -1275,10 +1197,9 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     const air = (rail - rowHeight) / 2;
     const railed = air + (rowHeight - glyph) / 2;
     const words = expanded + glyph + gap;
-    // `--sidebar-agent-glyph-inset: var(--sidebar-text-inset)`, and the
-    // indent is that less the row's own inset.
-    const agentIcon = words;
-    const indent = agentIcon - expanded;
+    // `--sidebar-agent-indent`: one glyph and one gap.
+    const indent = glyph + gap;
+    const agentIcon = expanded + indent;
     return {
       expanded,
       railed,
@@ -1296,55 +1217,50 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
    * column puts its icon column where the rail centres it.
    */
   it("puts every Workspace's mark at the rail's x, in either chrome", () => {
-    for (const density of ["compact", "comfortable"] as const) {
-      for (const titleBar of ["shown", "hidden"] as const) {
-        const at = geometry(density, titleBar);
-        expect(at.expanded).toBe(at.railed);
-      }
+    for (const titleBar of ["shown", "hidden"] as const) {
+      const at = geometry(titleBar);
+      expect(at.expanded).toBe(at.railed);
     }
-    expect(geometry("compact", "shown").expanded).toBe(12);
-    expect(geometry("compact", "shown").words).toBe(36);
-    expect(geometry("comfortable", "shown").expanded).toBe(12);
-    expect(geometry("compact", "hidden").expanded).toBe(30);
+    expect(geometry("shown").expanded).toBe(12);
+    expect(geometry("shown").words).toBe(36);
+    expect(geometry("hidden").expanded).toBe(30);
   });
 
   /**
-   * Expanded, an Agent is indented under its Workspace's name; in the rail it stands at its Workspace's x, and the indent is the
-   * one distance the tree grows in by.
+   * Expanded, an Agent is indented under its Workspace's name; in the rail it
+   * stands at its Workspace's x, and the indent is the one distance the tree
+   * grows in by.
    */
   it("indents an Agent under its Workspace's name", () => {
-    for (const density of ["compact", "comfortable"] as const) {
-      for (const titleBar of ["shown", "hidden"] as const) {
-        const at = geometry(density, titleBar);
-        expect(at.agentIcon).toBe(at.words);
-        expect(at.agentWords - at.agentIcon).toBe(at.words - at.expanded);
-        expect(at.railAgent + at.indent).toBe(at.agentIcon);
-      }
+    for (const titleBar of ["shown", "hidden"] as const) {
+      const at = geometry(titleBar);
+      expect(at.agentIcon).toBe(at.words);
+      expect(at.agentWords - at.agentIcon).toBe(at.words - at.expanded);
+      expect(at.railAgent + at.indent).toBe(at.agentIcon);
     }
-    expect(geometry("compact", "shown").agentIcon).toBe(36);
-    expect(geometry("compact", "shown").agentWords).toBe(60);
-    expect(geometry("comfortable", "shown").agentIcon).toBe(38);
+    expect(geometry("shown").agentIcon).toBe(36);
+    expect(geometry("shown").agentWords).toBe(60);
   });
 
   it("is one arrangement, declared once", () => {
     expect(tokens).toContain(
-      "--sidebar-row-inset: calc(\n    (var(--sidebar-rail-collapsed-width) - var(--sidebar-glyph-width)) / 2 -\n      var(--sidebar-scroll-inset)\n  );",
+      "--sidebar-row-inset: calc(\n    (var(--sidebar-rail-collapsed-width) - var(--icon-size)) / 2 -\n      var(--sidebar-scroll-inset)\n  );",
     );
     expect(tokens).not.toContain("--sidebar-tree-");
     expect(tokens).toContain(
-      "--sidebar-agent-glyph-inset: var(--sidebar-text-inset);",
+      "--sidebar-agent-indent: calc(var(--icon-size) + var(--space-2));",
     );
     expect(tokens).toContain(
-      "--sidebar-agent-indent: calc(\n    var(--sidebar-agent-glyph-inset) - var(--sidebar-row-inset)\n  );",
+      "--sidebar-text-inset: calc(\n    var(--sidebar-row-inset) + var(--sidebar-agent-indent)\n  );",
     );
     expect(tokens).toContain(
-      "--sidebar-agent-text-inset: calc(\n    var(--sidebar-agent-glyph-inset) + var(--sidebar-glyph-width) +\n      var(--space-2)\n  );",
+      "--sidebar-agent-text-inset: calc(\n    var(--sidebar-text-inset) + var(--sidebar-agent-indent)\n  );",
     );
-    // On `.app-shell`, where the glyph column and the rail's width they are
-    // written in terms of are also declared: a custom property resolves its
+    // On `.app-shell`, where the rail's width they are
+    // written in terms of is also declared: a custom property resolves its
     // own `var()`s where it is *declared*, so the same expression at `:root`
     // inherits down as nothing.
-    const at = tokens.indexOf("--sidebar-agent-glyph-inset");
+    const at = tokens.indexOf("--sidebar-agent-text-inset:");
     expect(tokens.lastIndexOf(".app-shell {", at)).toBeGreaterThan(
       tokens.lastIndexOf(":root {", at),
     );
@@ -1353,7 +1269,7 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
     expect(shell).toContain("  padding-inline: var(--sidebar-row-inset) 0;");
     expect(shell).toContain("  margin-left: var(--sidebar-agent-indent);");
     expect(shell).toContain(
-      '.sidebar[data-collapsed="true"] .sidebar-row {\n  padding-inline: calc(\n    (var(--sidebar-rail-entry) - var(--sidebar-glyph-width)) / 2\n  );\n}',
+      '.sidebar[data-collapsed="true"] .sidebar-row {\n  padding-inline: calc((var(--sidebar-rail-entry) - var(--icon-size)) / 2);\n}',
     );
     expect(shell).toContain(
       '.sidebar[data-collapsed="true"] .sidebar-scroll-region {\n  --sidebar-rail-air: calc(\n    (var(--sidebar-rail-collapsed-width) - var(--sidebar-rail-entry)) / 2\n  );',
@@ -1373,39 +1289,37 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
 
   /**
    * The tree grows in as the Sidebar grows out of the rail, and folds back as
-   * it retracts — on the width's own tokens, by transform and opacity only, so
-   * nothing is laid out twice and no row moves vertically.
+   * it retracts: a transition of one number (`--sidebar-fold`), so turned
+   * round half way it goes on from where it is drawn, and by a transform
+   * alone, so nothing is laid out twice and no row moves vertically.
    */
-  it("grows the indent in on the width's motion tokens, by transform alone", () => {
-    for (const [state, duration, easing] of [
-      ["growing", "var(--motion-base)", "var(--ease-enter)"],
-      ["shrinking", "var(--motion-exit)", "var(--ease-exit)"],
-    ] as const) {
-      const selector = `.sidebar[data-tree="${state}"] .agent-row .row-head {`;
-      const at = shell.indexOf(selector);
+  it("grows the indent in with the card, from wherever it is drawn", () => {
+    const ruleOf = (selector: string) => {
+      const at = shell.indexOf(`${selector} {`);
       expect(at, selector).toBeGreaterThan(-1);
-      const rule = shell.slice(at, shell.indexOf("}", at));
-      expect(rule).toContain(duration);
-      expect(rule).toContain(easing);
-    }
-    const at = shell.indexOf("@keyframes sidebar-tree-indent-in {");
-    expect(at).toBeGreaterThan(-1);
-    const properties = [
-      ...shell
-        .slice(at, shell.indexOf("\n}\n", at))
-        .matchAll(/^\s+([a-z-]+):/gmu),
-    ].map((match) => match[1]);
-    expect(properties.length).toBeGreaterThan(0);
-    for (const property of properties) {
-      expect(property).toBe("transform");
-    }
-    // The indent opens from the rail's x, by exactly the indent.
-    expect(shell).toContain(
-      "transform: translateX(calc(-1 * var(--sidebar-agent-indent)));",
+      return shell.slice(at, shell.indexOf("}", at));
+    };
+    const row = ".agent-row .row-head";
+    const growing = ruleOf(`.sidebar[data-tree="growing"] ${row}`);
+    expect(growing).toMatch(
+      /transition: --sidebar-fold calc\(var\(--motion-base\) \* var\(--motion-travel\)\)\s*var\(--ease-enter\);/u,
     );
-    // And Reduce Motion takes all of it away.
-    expect(shell).toContain(
-      "@media (prefers-reduced-motion: reduce) {\n  .sidebar[data-tree] .agent-row .row-head {",
+    expect(growing).not.toContain("--sidebar-fold:");
+    const shrinking = ruleOf(`.sidebar[data-tree="shrinking"] ${row}`);
+    expect(shrinking).toContain("--sidebar-fold: 1;");
+    expect(shrinking).toMatch(
+      /transition: --sidebar-fold calc\(var\(--motion-exit\) \* var\(--motion-travel\)\)\s*var\(--ease-exit\);/u,
+    );
+    // From the rail, where it is folded, to out of it, where it is not.
+    expect(ruleOf(`.sidebar[data-collapsed="true"] ${row}`)).toContain(
+      "--sidebar-fold: 1;",
+    );
+    expect(shell).toMatch(
+      /@property --sidebar-fold \{[^}]*inherits: false;\s*initial-value: 0;/u,
+    );
+    // The indent opens from the rail's x, by exactly the indent.
+    expect(ruleOf(`.sidebar[data-tree] ${row}`)).toMatch(
+      /transform: translateX\(\s*calc\(-1 \* var\(--sidebar-fold\) \* var\(--sidebar-agent-indent\)\)\s*\);/u,
     );
   });
 
@@ -1479,7 +1393,7 @@ describe("the hovers the Sidebar does not raise", () => {
       text: "#210 Tidy the picker, at last",
     });
     expect(rowTip()[0]).toEqual({ text: "widget", style: "name" });
-    expect(JSON.stringify(facts)).not.toContain("worktree を閉じる");
+    expect(JSON.stringify(facts)).not.toContain("ワークツリーを閉じる");
     // The repository, then the one path line: the folder written with `~`,
     // and the checkout it is a worktree of on the same line, with `~` too.
     // Each carries its absolute path for the copy button beside it.
@@ -1502,7 +1416,6 @@ describe("the hovers the Sidebar does not raise", () => {
 
   it("puts Reading #N in the row's tooltip, and not on the spinner", () => {
     mount({
-      sequence: 1,
       workspaces: [
         { workspaceId: "w-1", branch: "feature/7-x", pending: { number: 7 } },
       ],
@@ -1518,21 +1431,21 @@ describe("the hovers the Sidebar does not raise", () => {
     worktree it would remove, its terminals and an Agent whose
     stop failed. */
 function renderEverything() {
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn(),
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "degraded", profiles: [] },
+    agentProfiles: { availability: "degraded", profiles: [] },
     repositoryStatus: {
-      sequence: 1,
       workspaces: [
         {
           ...WORKING_ON.workspaces[0],
           issue: {
             ...WORKING_ON.workspaces[0]!.issue!,
-            projects: [{ project: "Roadmap", status: "In progress" }],
+            boards: [
+              { ref: "example/3", title: "Roadmap", lane: "In progress" },
+            ],
           },
           mainWorktree: "/Users/me/src/widget",
           worktree: "/Users/me/src/widget-tooltips",
@@ -1541,7 +1454,9 @@ function renderEverything() {
       ],
     },
     usageLimits: { clis: [] },
-  } as unknown as SidebarValue;
+    appearance: undefined,
+    board: undefined,
+  });
   const snapshot = {
     ...SNAPSHOT,
     workspaces: SNAPSHOT.workspaces.map((workspace) =>
@@ -1553,21 +1468,19 @@ function renderEverything() {
             displayRoot: "~/src/widget-tooltips",
             terminals: { status: "working" },
             agents: [
-              {
-                id: "a-1",
-                profileId: "claude",
-                displayName: "Claude 1",
-                status: "idle",
-                runtimeHealth: "healthy",
-                controlState: {
-                  kind: "stop-failed",
+              agentWire({
+                name: "Claude 1",
+                drawn: { status: "idle", unread: undefined },
+                close: {
+                  kind: "failed",
+                  step: "agents",
                   diagnostic: "close_agents_unknown",
                 },
-              },
+              }),
             ],
           },
     ),
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
   return render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />

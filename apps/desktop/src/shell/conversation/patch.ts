@@ -9,8 +9,6 @@
  * not a change and is left out of the drawing (it stays in the source).
  */
 
-import { diffRows, type DiffRow } from "./EntryParts";
-
 export type PatchStatus = "modified" | "added" | "deleted" | "renamed";
 
 export interface PatchFile {
@@ -159,6 +157,52 @@ export function parsePatch(text: string): PatchFile[] {
     ...file,
     hunks: file.hunks.replace(/(?:\n )+$/u, ""),
   }));
+}
+
+type LineKind = "add" | "remove" | "hunk" | "context";
+
+function lineKind(line: string): LineKind {
+  if (line.startsWith("@@")) return "hunk";
+  if (line.startsWith("+") && !line.startsWith("+++")) return "add";
+  if (line.startsWith("-") && !line.startsWith("---")) return "remove";
+  return "context";
+}
+
+export interface DiffRow {
+  readonly kind: LineKind;
+  readonly text: string;
+  /** The line's number in the file before and after, where the hunk says. */
+  readonly old: number | undefined;
+  readonly new: number | undefined;
+}
+
+/**
+ * A unified diff as rows, each numbered as its hunk header says: a context
+ * line in both files, a removed one in the old, an added one in the new. A
+ * hunk without numbers (`@@` alone, a diff made from a call's input) numbers
+ * nothing.
+ */
+export function diffRows(unifiedDiff: string): readonly DiffRow[] {
+  let old: number | undefined;
+  let next: number | undefined;
+  return unifiedDiff.split("\n").map((text): DiffRow => {
+    const kind = lineKind(text);
+    if (kind === "hunk") {
+      const numbers = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(text);
+      old = numbers === null ? undefined : Number(numbers[1]);
+      next = numbers === null ? undefined : Number(numbers[2]);
+      return { kind, text, old: undefined, new: undefined };
+    }
+    const row: DiffRow = {
+      kind,
+      text,
+      old: kind === "add" ? undefined : old,
+      new: kind === "remove" ? undefined : next,
+    };
+    if (kind !== "add" && old !== undefined) old += 1;
+    if (kind !== "remove" && next !== undefined) next += 1;
+    return row;
+  });
 }
 
 /** One line of a file's change, with where it is in the side text it was coloured in. */

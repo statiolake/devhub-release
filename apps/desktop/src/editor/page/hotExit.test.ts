@@ -1,13 +1,12 @@
 /** Hot exit's page half: placing the kept buffers in the session, and how a kept file comes back. */
 
-import { oneWindow } from "../core/testing/tree";
+import { machineFile } from "../../model/workspaceFile";
+import { oneWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
-import type {
-  EditorFileReadWire,
-  EditorHotExitBufferWire,
-} from "../../ipc/contract";
+import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
+import type { EditorFileReadWire } from "../../ipc/editorFiles";
 import { addUntitled } from "../session/buffers";
-import { type Session, type Step } from "../session/model";
+import { type Session, type SessionStep } from "../session/model";
 import { openPath } from "../session/open";
 import { parseSession, serializeSession } from "../session/persist";
 import {
@@ -18,7 +17,7 @@ import {
   restoreFile,
 } from "./hotExit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -32,7 +31,7 @@ const file = (
 ): EditorHotExitBufferWire => ({
   number,
   kind: "file",
-  path,
+  file: machineFile(path),
   text: "kept\n",
   base: "h1",
   bom: false,
@@ -44,10 +43,10 @@ const file = (
 /** a (shown), b (hidden, not loaded after a restart), and an untitled buffer 3 (hidden). */
 function restarted(): Session {
   let s = oneWindow();
-  s = must(openPath(s, { path: "a" }));
-  s = must(openPath(s, { path: "b" }));
+  s = must(openPath(s, { file: machineFile("a") }));
+  s = must(openPath(s, { file: machineFile("b") }));
   s = addUntitled(s).session;
-  s = must(openPath(s, { path: "a" }));
+  s = must(openPath(s, { file: machineFile("a") }));
   return must(parseSession(serializeSession(s), "/work"));
 }
 
@@ -90,13 +89,13 @@ describe("placing the kept buffers", () => {
       // Number 1 is a now: b is found by its path.
       file(1, "/work/b"),
       file(2, "/work/new.txt", { cursor: at(4, 1) }),
-      { ...file(1, "/x"), kind: "untitled", path: undefined },
+      { ...file(1, "/x"), kind: "untitled", file: undefined },
     ]);
     expect([...placed.keys()]).toEqual([2, 4, 5]);
     const added = step.session.buffers.get(4);
     expect(added).toMatchObject({
       kind: "file",
-      path: "/work/new.txt",
+      file: machineFile("/work/new.txt"),
       listed: true,
       loaded: true,
       lastCursor: at(4, 1),
@@ -105,26 +104,46 @@ describe("placing the kept buffers", () => {
     expect(step.session.next.buffer).toBe(6);
   });
 
-  it("a kept container file is that file again, never the machine's of its path (CW6)", () => {
+  it("a kept container file is that file again, never the machine's of its path", () => {
     let s = oneWindow();
-    s = must(openPath(s, { path: "/etc/hosts" }));
+    s = must(openPath(s, { file: machineFile("/etc/hosts") }));
     s = must(parseSession(serializeSession(s), "/work"));
-    const kept = file(1, "/etc/hosts", { on: "toolchain" });
+    const container = { on: "toolchain", path: "/etc/hosts" } as const;
+    const kept = file(1, "", { file: container });
     const { step, placed } = placeHotExit(s, [kept]);
     const [number] = [...placed.keys()];
     expect(number).toBe(2);
     expect(step.session.buffers.get(2)).toMatchObject({
-      path: "/etc/hosts",
-      on: "toolchain",
+      file: container,
       loaded: true,
     });
-    expect(step.session.buffers.get(1)?.on).toBeUndefined();
+    expect(step.session.buffers.get(1)?.file?.on).toBe("machine");
     // Its backup says its side.
     const entry = step.session.buffers.get(2);
     if (entry === undefined) throw new Error("not placed");
     expect(hotExitBackup(entry, ["kept\n"], undefined, at(1, 1))).toMatchObject(
-      { path: "/etc/hosts", on: "toolchain" },
+      { file: container },
     );
+  });
+
+  it("two kept texts of one file are both back, the same text once", () => {
+    const { step, placed } = placeHotExit(oneWindow(), [
+      file(3, "/work/a", { text: "one\n" }),
+      file(4, "/work/a", { text: "two\n" }),
+      file(5, "/work/a", { text: "one\n" }),
+    ]);
+    expect([...placed.values()].map((one) => one.text)).toEqual([
+      "one\n",
+      "two\n",
+    ]);
+    // A file has one buffer: the second text is a new one's, of no file.
+    expect(
+      [...placed.keys()].map((n) => step.session.buffers.get(n)?.file),
+    ).toEqual([machineFile("/work/a"), undefined]);
+    expect([...placed.values()].map((one) => one.kind)).toEqual([
+      "file",
+      "untitled",
+    ]);
   });
 
   it("an empty session (its file lost) takes every kept buffer as new", () => {
@@ -132,7 +151,7 @@ describe("placing the kept buffers", () => {
     const { step, placed } = placeHotExit(s, [file(7, "/work/a")]);
     expect(placed.size).toBe(1);
     const [number] = placed.keys();
-    expect(step.session.buffers.get(number)?.path).toBe("/work/a");
+    expect(step.session.buffers.get(number)?.file?.path).toBe("/work/a");
   });
 });
 
@@ -181,12 +200,22 @@ describe("restoring a kept file", () => {
         .kind,
     ).toBe("conflict");
   });
+
+  it("a file that could not be read: no conflict, as nothing says it changed", () => {
+    expect(
+      restoreFile(file(1, "/work/a"), {
+        kind: "refused",
+        reason: "接続が切れました",
+        failed: true,
+      }),
+    ).toEqual({ kind: "unread" });
+  });
 });
 
 describe("the backup kept", () => {
   it("holds the buffer, its text's chunks, base, BOM and cursor; an untitled one no path", () => {
     let s = oneWindow();
-    s = must(openPath(s, { path: "a" }));
+    s = must(openPath(s, { file: machineFile("a") }));
     const a = s.buffers.get(1);
     if (!a) throw new Error("no buffer 1");
     expect(
@@ -199,7 +228,7 @@ describe("the backup kept", () => {
     ).toEqual({
       number: 1,
       kind: "file",
-      path: "/work/a",
+      file: machineFile("/work/a"),
       chunks: ["t", "u"],
       base: "h",
       bom: true,

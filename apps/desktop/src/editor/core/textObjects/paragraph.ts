@@ -1,6 +1,7 @@
 /**
  * Paragraph objects (`:help ip`, `ap`), a port of Vim's `current_par`: a
- * paragraph is a run of lines with text, and the blank lines (empty or
+ * paragraph is a run of lines with text (a line that starts one, an nroff
+ * macro say, begins another: `textWalk.ts`), and the blank lines (empty or
  * of white space only) between paragraphs are a run of their own. `ip`
  * takes one run, `ap` a paragraph with the blank lines after it (before
  * it, with none after) or blank lines with the paragraph after them. The
@@ -9,8 +10,9 @@
  * one already on the paragraph's first line.
  */
 
+import { isVisual } from "../types";
 import { defineTextObject } from "../registry";
-import { isVisualMode } from "./word";
+import { TextWalk } from "../textWalk";
 
 export const paragraph = defineTextObject({
   id: "paragraph",
@@ -21,11 +23,11 @@ export const paragraph = defineTextObject({
     const lines = ctx.buffer.getLineCount();
     const white = (n: number): boolean =>
       /^[ \t]*$/u.test(ctx.buffer.getLineContent(n));
-    const startsParagraph = (n: number): boolean =>
-      ctx.buffer.getLineContent(n).startsWith("\f");
+    const walk = new TextWalk(ctx.buffer);
+    const startsParagraph = (n: number): boolean => walk.startsParagraph(n);
 
     let start = cursor.head.lineNumber;
-    const visual = isVisualMode(ctx.mode);
+    const visual = isVisual(ctx.mode);
     const anchorLine = cursor.anchor.lineNumber;
 
     /**

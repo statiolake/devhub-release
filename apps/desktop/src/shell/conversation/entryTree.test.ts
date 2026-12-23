@@ -6,21 +6,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { entryId } from "../../model/conversation";
 import { EntryTreeStore, changedParts, entryTree } from "./entryTree";
-import { assistant, put, tool, transcriptOf } from "./transcriptFixtures";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+} from "./transcripts.fixture";
 
 const a = tool("a", "Bash: ls");
 const b = tool("b", "Bash: pwd");
 const underA = (id: string, text: string) =>
-  put(assistant(id, text, { parent: "a" }));
+  entryEvent(assistant(id, text, { parent: "a" }));
 
 describe("the entry tree's store", () => {
   it("tells the readers of the calls whose children changed, and no other", () => {
     const first = entryTree(
-      transcriptOf([put(a), put(b), underA("a1", "one")]),
+      foldedTranscript([entryEvent(a), entryEvent(b), underA("a1", "one")]),
       undefined,
     );
     const second = entryTree(
-      transcriptOf([put(a), put(b), underA("a1", "one"), underA("a2", "two")]),
+      foldedTranscript([
+        entryEvent(a),
+        entryEvent(b),
+        underA("a1", "one"),
+        underA("a2", "two"),
+      ]),
       first,
     );
     expect([...changedParts(first, second)]).toEqual([entryId("a")]);
@@ -41,15 +51,20 @@ describe("the entry tree's store", () => {
 
   it("tells a call that lost its children, and the calls the plan moved between", () => {
     const withChildren = entryTree(
-      transcriptOf([put(a), underA("a1", "one")]),
+      foldedTranscript([entryEvent(a), underA("a1", "one")]),
       undefined,
     );
-    const without = entryTree(transcriptOf([put(a)]), withChildren);
+    const without = entryTree(foldedTranscript([entryEvent(a)]), withChildren);
     expect([...changedParts(withChildren, without)]).toEqual([entryId("a")]);
     const planned = (id: string) =>
-      put(tool(id, "TodoWrite", { plan: [{ text: "x", status: "pending" }] }));
-    const onA = entryTree(transcriptOf([planned("a"), put(b)]), undefined);
-    const onB = entryTree(transcriptOf([planned("a"), planned("b")]), onA);
+      entryEvent(
+        tool(id, "TodoWrite", { plan: [{ text: "x", status: "pending" }] }),
+      );
+    const onA = entryTree(
+      foldedTranscript([planned("a"), entryEvent(b)]),
+      undefined,
+    );
+    const onB = entryTree(foldedTranscript([planned("a"), planned("b")]), onA);
     expect(new Set(changedParts(onA, onB))).toEqual(
       new Set([entryId("a"), entryId("b")]),
     );

@@ -1,0 +1,26 @@
+/*
+ * 「DevHub を起動中…」, on the ground of the window's document from its first
+ * frame until there is a snapshot to draw, when `AppShell` takes it away. It is in
+ * `index.html`, so it needs nothing of the page to be said. It is held back
+ * for three times any other wait, by the animation's delay as `.mac-wait` is:
+ * an ordinary start is about that long, and would flash the words.
+ */
+#starting {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  pointer-events: none;
+  font-size: var(--text-small);
+  color: var(--secondary);
+  animation: starting-said var(--motion-fast) var(--ease-standard) both;
+  animation-delay: calc(3 * var(--wait-after));
+}
+
+@keyframes starting-said {
+  from {
+    opacity: 0;
+  }
+}

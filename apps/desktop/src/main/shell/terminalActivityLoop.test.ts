@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-	FailureOnce,
 	TERMINAL_ACTIVITY_INTERVAL_MS,
 	terminalActivityHost,
 } from "./terminalActivityLoop.js";
 import type { ReconcileHost } from "./agentReconciler.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 function host(reconcileIntervalMs: number): ReconcileHost {
 	return {
-		id: "local",
+		id: THIS_MACHINE,
 		cadence: {
 			reconcileIntervalMs,
 			repositoryPollMs: 60_000,
@@ -34,7 +34,7 @@ describe("the terminal-activity loop's cadence", () => {
 	it("follows a cadence that moves, as a remote runtime's does", () => {
 		let interval = 500;
 		const moving: ReconcileHost = {
-			id: "ssh:example",
+			id: machineOfHost("example"),
 			get cadence() {
 				return host(interval).cadence;
 			},
@@ -43,17 +43,5 @@ describe("the terminal-activity loop's cadence", () => {
 		expect(clamped.cadence.reconcileIntervalMs).toBe(1_000);
 		interval = 3_000;
 		expect(clamped.cadence.reconcileIntervalMs).toBe(3_000);
-	});
-});
-
-describe("a machine's failure, in the log", () => {
-	it("is said once per reason, and again after it recovered", () => {
-		const once = new FailureOnce();
-		expect(once.failed("ssh:a", "unreachable")).toBe(true);
-		expect(once.failed("ssh:a", "unreachable")).toBe(false);
-		expect(once.failed("ssh:b", "unreachable")).toBe(true);
-		expect(once.failed("ssh:a", "timeout")).toBe(true);
-		once.succeeded("ssh:a");
-		expect(once.failed("ssh:a", "timeout")).toBe(true);
 	});
 });

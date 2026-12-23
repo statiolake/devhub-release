@@ -3,11 +3,14 @@
  * attachments and links"): the body an Agent writes for the master
  * (`escalation new`, `task done`, `escalation edit --body`) carries at least
  * one visual — a screenshot (or any picture file) placed in the body, or a
- * figure DevHub draws from a block in it (`figures.ts`: ```mermaid,
- * ```svg, ```vega-lite) — so the master sees the situation at a glance.
- * Words alone are refused, unless the raiser says, with
- * `NO_VISUAL_FLAG`, that no picture of any kind could help explain this
- * one; that is recorded and shown to the master.
+ * figure drawn from a block in it whose kind counts as one
+ * (`FigureKind.shows` in `figures.ts`: ```svg, ```vega-lite, not
+ * ```mermaid) — so the master sees the situation at a glance. Words alone
+ * are refused, unless the raiser says, with `NO_VISUAL_FLAG`, that words are
+ * enough for this one: a choice as good as a figure, since one made to fill
+ * the place only costs the master the reading of it. That is recorded and
+ * shown to the master. What a figure is for, and which to make, is said in
+ * `figureGuide.ts`.
  *
  * And every `--attach`ed file is placed in the body where it belongs, by
  * its file name (`![説明](shot.png)`): nothing is listed under the body.
@@ -17,14 +20,13 @@
  * What is here is shown to the person as well.
  */
 
-import { figureOfFence, pictureFileKind } from "./figures.js";
+import { FIGURE_KINDS, figureOfFence, pictureFileKind } from "./figures.js";
 
-/** The opt-out: no screenshot or diagram of any kind could help explain this escalation. */
+/** The raiser's choice of no visual: words (a table, a quoted output) are enough for this escalation. */
 export const NO_VISUAL_FLAG = "--no-visual-appropriate";
 
 /** What the master is shown on an escalation raised with `NO_VISUAL_FLAG`. */
-export const NO_VISUAL_SHOWN =
-  "視覚資料なし (出した側が、スクリーンショットや図では説明の助けにならないと判断)";
+export const NO_VISUAL_SHOWN = "図なし（出した側が、文や表で足りると判断）";
 
 /**
  * How an Agent's body is held to the rule: `required`, checked;
@@ -72,7 +74,8 @@ function targetOf(raw: string): string {
   }
 }
 
-function isLocal(target: string): boolean {
+/** Whether an image's target is a file of the machine, not an address or a place in the text. */
+export function isLocal(target: string): boolean {
   return (
     target !== "" &&
     !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target) &&
@@ -96,7 +99,8 @@ export function imageTargets(markdown: string): readonly string[] {
 /**
  * Whether `markdown` carries a visual: a picture file of this machine
  * placed in it (a picture from the web is not drawn unless the person
- * allows it, so it does not count), or a figure block DevHub draws.
+ * allows it, so it does not count), or a figure block of a kind that counts
+ * as one (`FigureKind.shows`).
  */
 export function hasVisual(markdown: string): boolean {
   if (
@@ -105,9 +109,10 @@ export function hasVisual(markdown: string): boolean {
     )
   )
     return true;
-  for (const match of markdown.matchAll(CLOSED_FENCE))
-    if (figureOfFence(match[2]!.toLowerCase(), match[3]!) !== undefined)
-      return true;
+  for (const match of markdown.matchAll(CLOSED_FENCE)) {
+    const figure = figureOfFence(match[2]!.toLowerCase(), match[3]!);
+    if (figure !== undefined && FIGURE_KINDS[figure].shows) return true;
+  }
   return false;
 }
 

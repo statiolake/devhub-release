@@ -43,7 +43,12 @@ for (const [index, page] of [...PAGES, TAB].entries()) {
         formats: ["cjs"],
         fileName: () => `${page}.js`,
       },
-      rollupOptions: { external: ["electron"] },
+      rolldownOptions: {
+        external: ["electron"],
+        // The sources are ES modules, so strict: a CommonJS file is so only
+        // where it says it is.
+        output: { strict: true },
+      },
       minify: false,
     },
   });

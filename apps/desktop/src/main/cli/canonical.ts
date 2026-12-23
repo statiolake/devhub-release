@@ -16,7 +16,8 @@
  */
 
 import { posix } from "node:path";
-import type { Runtime } from "../runtime/runtime.js";
+import type { DeepestExisting, Runtime } from "../runtime/runtime.js";
+import { Refusal } from "../../model/refusal.js";
 
 export interface ResolvedPath {
 	/** Canonical as far as the filesystem goes; see below for what that means. */
@@ -26,16 +27,16 @@ export interface ResolvedPath {
 }
 
 /**
- * As much of a machine as canonicalising needs.
- *
- * Two methods rather than the whole `Runtime`, so that a test can answer them
- * by hand and so that this states exactly what it touches. Every `Runtime`
- * satisfies it by construction.
+ * As much of a machine as canonicalising needs, so that a test can answer it
+ * by hand. Every `Runtime` satisfies it by construction.
  */
-export type PathMachine = Pick<
+export type CanonicalMachine = Pick<
 	Runtime,
-	"stat" | "realpath" | "deepestExisting"
+	"stat" | "realpath" | "linkAt" | "deepestExisting"
 >;
+
+/** How many links to nothing are followed one after another before they are a loop (Linux's own bound). */
+const MAX_LINKS = 40;
 
 /**
  * Canonicalise a path that may not exist yet.
@@ -43,41 +44,53 @@ export type PathMachine = Pick<
  * `realpath` refuses a path with a missing component, and a path DevHub is
  * being asked to *create* is exactly that. So the deepest existing ancestor is
  * resolved — that is where the symlinks are — and the missing tail is appended
- * to it unchanged. A path that exists takes the first branch and is a plain
- * `realpath`, which is what every workspace root in the model already is.
+ * to it unchanged. A path that exists is a plain `realpath`, which is what
+ * every workspace root in the model already is. A component that is a link to
+ * nothing is where it points, which is where a file written through it would
+ * be: it is followed as one that leads somewhere is.
  *
  * `posix` and not `path`: every path that reaches this is an absolute POSIX
  * path, on this Mac as much as on a host, and the platform-dependent spelling
  * was never the right one for the half that is not this machine.
  */
 export async function canonicalise(
-	machine: PathMachine,
+	machine: CanonicalMachine,
 	path: string,
 ): Promise<ResolvedPath> {
-	if (machine.deepestExisting) {
-		return canonicaliseAtOnce((chain) => machine.deepestExisting!(chain), path);
-	}
-	if ((await machine.stat(path)) !== "absent") {
-		const resolved = await machine.realpath(path);
+	const deepest = (chain: readonly string[]) =>
+		machine.deepestExisting === undefined
+			? deepestByStep(machine, chain)
+			: machine.deepestExisting(chain);
+	let asked = path;
+	for (let links = 0; links <= MAX_LINKS; links += 1) {
+		const chain = ancestry(asked);
+		const found = await deepest(chain);
+		if (found === undefined) {
+			throw new Refusal(`cannot resolve ${path}`, `${path} が見つかりません。`);
+		}
+		const missing = chain
+			.slice(0, found.index)
+			.reverse()
+			.map((child) => posix.basename(child));
+		if ("link" in found) {
+			// Not normalised: a `..` after a link in it is the machine's to take.
+			const at = found.link.startsWith("/")
+				? found.link
+				: `${posix.dirname(chain[found.index]!)}/${found.link}`;
+			asked = [at, ...missing].join("/");
+			continue;
+		}
 		return {
-			path: resolved,
-			exists: true,
-			// Re-read after resolving, because what a symlink points at is what
-			// the caller is about to open.
-			isDirectory: (await machine.stat(resolved)) === "directory",
+			path: posix.join(found.path, ...missing),
+			exists: found.index === 0,
+			// What a symlink points at is what the caller is about to open.
+			isDirectory: found.index === 0 && found.isDirectory,
 		};
 	}
-	const parent = posix.dirname(path);
-	if (parent === path) {
-		throw new Error(`cannot resolve ${path}`);
-	}
-	const base = path.slice(parent.length + 1);
-	const resolvedParent = await canonicalise(machine, parent);
-	return {
-		path: posix.join(resolvedParent.path, base),
-		exists: false,
-		isDirectory: false,
-	};
+	throw new Refusal(
+		`cannot resolve ${path}: its links lead round to themselves`,
+		`${path} のリンクをたどると元に戻るため、どのファイルか分かりません。`,
+	);
 }
 
 /**
@@ -94,28 +107,22 @@ export function ancestry(path: string): readonly string[] {
 	}
 }
 
-/**
- * `canonicalise` with one question to the machine: the deepest existing
- * ancestor and what it resolves to, found there in one go
- * (`Runtime.deepestExisting`), and the missing tail appended here exactly as
- * the walk above appends it.
- */
-async function canonicaliseAtOnce(
-	deepestExisting: NonNullable<PathMachine["deepestExisting"]>,
-	path: string,
-): Promise<ResolvedPath> {
-	const chain = ancestry(path);
-	const found = await deepestExisting(chain);
-	if (found === undefined) {
-		throw new Error(`cannot resolve ${chain[chain.length - 1]!}`);
+/** `Runtime.deepestExisting` on a machine asked one thing at a time. */
+async function deepestByStep(
+	machine: CanonicalMachine,
+	chain: readonly string[],
+): Promise<DeepestExisting | undefined> {
+	for (const [index, path] of chain.entries()) {
+		if ((await machine.stat(path)) !== "absent") {
+			const real = await machine.realpath(path);
+			return {
+				index,
+				path: real,
+				isDirectory: (await machine.stat(real)) === "directory",
+			};
+		}
+		const link = await machine.linkAt(path);
+		if (link !== undefined) return { index, link };
 	}
-	let resolved = found.path;
-	for (let index = found.index - 1; index >= 0; index -= 1) {
-		const child = chain[index]!;
-		const parent = chain[index + 1]!;
-		resolved = posix.join(resolved, child.slice(parent.length + 1));
-	}
-	return found.index === 0
-		? { path: resolved, exists: true, isDirectory: found.isDirectory }
-		: { path: resolved, exists: false, isDirectory: false };
+	return undefined;
 }

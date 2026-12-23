@@ -1,5 +1,5 @@
 /**
- * The host's LSP client (`docs/editor-extensions.md`, "What the client
+ * The host's LSP client (`docs/language-servers.md`, "What the client
  * does"): the page's `doc/*` and `lsp/*` on one side, its servers on the
  * other.
  *
@@ -10,7 +10,11 @@
  * - **One server per (name, root).** A document of one of its languages
  *   starts it under the root its markers find (the nearest ancestor of the
  *   file holding one; else the Workspace's folder, as the server names it).
- *   It stops 1 minute after its last document closes.
+ *   A file outside the Workspace's folder that a server named (a library's,
+ *   by a jump to a definition) stays with that server, as in stock Neovim:
+ *   none is started for it.
+ *   It stops when its Workspace is inactive (`suspend`), and starts again
+ *   with it.
  * - **The UI host's** (`folderOf` given): the `ui` parts' servers are
  *   DevHub's, one per name, fed by every Editor page, the paths as each
  *   page has them; each is told the folders of the Workspaces holding its
@@ -27,52 +31,62 @@
  *   is added (`lsp/trace/entries`).
  */
 
-import { existsSync, opendirSync, type Dir } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  takesLanguage,
+  type LspStanding,
+} from "../../model/languageServerStanding.js";
+import { failureText } from "../../model/failure.js";
+import type {
+  FeatureAnswer,
+  Diagnostic,
+  RequestFeature,
+  WorkspaceEdit,
+} from "../../model/languageRequests.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import { dirname } from "node:path";
 
+import { isWithin } from "../../model/pathWithin.js";
+import type { FileRef } from "../../model/workspaceFile.js";
 import {
   LSP_INLINE_EVENTS,
   RpcError,
-  isRootMarkerGlob,
   RPC_ERRORS,
-  type DocFile,
   type LspDocStanding,
   type HostConfiguration,
   type HostLogLevel,
-  type JsonValue,
   type LspAllDiagnostics,
-  type LspDiagnostic,
   type LspInfo,
-  type LspRequestFeature,
+  type LspRequest,
   type LspServerConfigWire,
+  type LspServerFailure,
   type LspServerInfo,
   type LspServers,
-  type LspServerStatus,
-  type LspStanding,
+  type ProgramRefused,
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
-import { LSPErrorCodes } from "vscode-languageserver-protocol/node";
 
-import { CancellationTokenSource, ResponseError } from "./connection.js";
+import { CancellationTokenSource } from "./connection.js";
 import {
-  AnswerError,
   diagnosticsOf,
   fromLspRange,
   pathsOf,
   pathToUri,
   toLspRange,
+  rpcErrorOf,
   uriToPath,
   workspaceEditOf,
   type Paths,
 } from "./convert.js";
 import { DocText } from "./docText.js";
-import type { LspPartHooks } from "../../ipc/extensionBroker.js";
-import { programSettingsOf, type ProgramSetting } from "./interpreters.js";
+import {
+  programSettingsOf,
+  type ProgramSetting,
+} from "../../model/workspaceSettings.js";
+import { PartServers } from "./partServers.js";
+import { setCapped } from "./capped.js";
+import { rootOf } from "./roots.js";
 import {
   LanguageServer,
-  globRegex,
-  type PartHookSet,
-  type PartLink,
   type Outbound,
   type ServedDoc,
   type ServerEvents,
@@ -100,14 +114,19 @@ export interface LspClientOptions {
    */
   readonly folderOf?: (workspace: string) => Promise<string | null>;
   /**
-   * Whether a server's program may run, asked of main just before each
-   * spawn (`host/program`): why not, or `undefined`.
+   * Whether a server's program may run for the folder `root`, asked of main
+   * just before each spawn (`host/program`): why not, or `undefined`.
    */
   readonly checkProgram: (
     server: string,
+    root: string,
     argv: readonly string[],
     programs: readonly ProgramSetting[],
-  ) => Promise<string | undefined>;
+  ) => Promise<ProgramRefused | undefined>;
+  /** Every server that does not run, with why, each time that changes (`host/serverFailures`). */
+  readonly failing: (failures: readonly LspServerFailure[]) => void;
+  /** A document wants servers main sent `unavailable` or `untrusted`: which (`host/serversWanted`). */
+  readonly wanted: (servers: readonly string[]) => void;
 }
 
 interface Page {
@@ -160,11 +179,6 @@ interface Ready {
   readonly paths: Paths;
 }
 
-/** How long a part's server's start waits for the broker's port. */
-const BROKER_WAIT_MS = 30_000;
-/** How long its launch may take: the part may start, and its approval wait on the person. */
-const LAUNCH_TIMEOUT_MS = 10 * 60_000;
-
 export class LspClient {
   readonly #options: LspClientOptions;
   readonly #ready: Promise<Ready>;
@@ -180,19 +194,19 @@ export class LspClient {
   #suspending: Promise<unknown> = Promise.resolve();
   /** Every server's record (`trace.ts`). */
   readonly #trace: LspTrace;
+  /**
+   * The files outside the Workspace's folder its servers named, as they name
+   * them: by server name and path, the root of the instance that did last
+   * (`#placement`).
+   */
+  readonly #named = new Map<string, string>();
   /** Files said not to be in the container, once each. */
   readonly #unmapped = new Set<string>();
   #disposed = false;
-  /** The UI host's port, the broker's: a part's servers' way to their parts. */
-  #broker: RpcPeer | undefined;
-  /** What the parts hear, answer and hook, by server name (the broker's set). */
-  readonly #partHooks = new Map<string, PartHookSet>();
-  /** Launches waiting for the broker's port. */
-  readonly #brokerWaiters: ((rpc: RpcPeer) => void)[] = [];
-  /** What a server's part says of it (`languages.setStatus`), by server name. */
-  readonly #partStatus = new Map<string, LspServerStatus>();
   /** The instances (by id) `:lsp stop` stopped: none is made for them until a document opens or `:lsp restart`. */
   readonly #stopped = new Set<string>();
+  /** The parts' hold on their servers. */
+  readonly #parts: PartServers;
   /** A `lsp/standing` pass is queued (`#publish`). */
   #publishing = false;
 
@@ -207,9 +221,22 @@ export class LspClient {
     this.#ready.catch((failure: unknown) =>
       options.log(
         "error",
-        `the host's configuration could not be had: ${text(failure)}`,
+        `the host's configuration could not be had: ${failureText(failure)}`,
       ),
     );
+    this.#parts = new PartServers({
+      ready: this.#ready,
+      instances: (name) =>
+        [...this.#servers.values()].filter((one) => one.name === name),
+      statusChanged: (server, serving) => {
+        this.#serversChanged();
+        if (!serving) return;
+        for (const one of this.#servers.values())
+          if (one.name === server)
+            for (const doc of one.docs) this.#sendProvides(doc as OpenDoc);
+      },
+      log: options.log,
+    });
   }
 
   /** A page's port: its documents and its requests; `workspace` the page's (the UI host's `folderOf` asks it). */
@@ -230,7 +257,7 @@ export class LspClient {
               folderOf(workspace).catch((failure: unknown) => {
                 this.#options.log(
                   "warn",
-                  `the folder of ${workspace} could not be had, so its servers are told none: ${text(failure)}`,
+                  `the folder of ${workspace} could not be had, so its servers are told none: ${failureText(failure)}`,
                 );
                 return null;
               }),
@@ -322,36 +349,41 @@ export class LspClient {
         });
       }),
     );
-    rpc.handle("lsp/request", async (params) => {
-      await page.ready;
-      const doc = page.docs.get(params.doc);
-      if (doc === undefined)
-        throw new RpcError({
-          code: RPC_ERRORS.invalidParams,
-          message: `document ${String(params.doc)} is not open here`,
-        });
-      const server = doc.servers.find((one) => one.name === params.server);
-      if (server === undefined)
-        throw new RpcError({
-          code: RPC_ERRORS.invalidParams,
-          message: `${params.server} does not serve ${doc.file.path}`,
-        });
-      const call = { cancel: new CancellationTokenSource() };
-      page.tokens.set(params.token, call);
-      try {
-        return await server.request(
-          params.feature as LspRequestFeature,
-          doc,
-          params.at,
-          call.cancel.token,
-        );
-      } catch (failure: unknown) {
-        throw rpcErrorOf(failure);
-      } finally {
-        page.tokens.delete(params.token);
-        call.cancel.dispose();
-      }
-    });
+    rpc.handle(
+      "lsp/request",
+      async <F extends RequestFeature>(
+        params: LspRequest<F>,
+      ): Promise<FeatureAnswer<F>> => {
+        await page.ready;
+        const doc = page.docs.get(params.doc);
+        if (doc === undefined)
+          throw new RpcError({
+            code: RPC_ERRORS.invalidParams,
+            message: `document ${String(params.doc)} is not open here`,
+          });
+        const server = doc.servers.find((one) => one.name === params.server);
+        if (server === undefined)
+          throw new RpcError({
+            code: RPC_ERRORS.invalidParams,
+            message: `${params.server} does not serve ${doc.file.path}`,
+          });
+        const call = { cancel: new CancellationTokenSource() };
+        page.tokens.set(params.token, call);
+        try {
+          return await server.request(
+            params.feature,
+            doc,
+            params.at,
+            call.cancel.token,
+          );
+        } catch (failure: unknown) {
+          throw rpcErrorOf(failure);
+        } finally {
+          page.tokens.delete(params.token);
+          call.cancel.dispose();
+        }
+      },
+    );
     rpc.on("lsp/cancel", ({ token }) => {
       const call = page.tokens.get(token);
       // A token already answered crossed the cancel: nothing to do. The
@@ -368,12 +400,7 @@ export class LspClient {
     rpc.handle("lsp/restart", async ({ server }) => {
       const ready = await this.#ready;
       const chosen = this.#chosen(ready, server);
-      await Promise.all(
-        chosen.map(async (one) => {
-          await one.stop();
-          if (!this.#disposed) one.start();
-        }),
-      );
+      await this.#startAgain(chosen);
       // One `:lsp stop` stopped is made again for the documents it had.
       const again = [...this.#stopped].filter(
         (id) => server === null || id.split("\0")[0] === server,
@@ -448,13 +475,12 @@ export class LspClient {
     if (!this.#suspended) return;
     this.#suspended = false;
     void this.#suspending.then(() => {
-      if (this.#suspended || this.#disposed) return;
-      for (const server of this.#servers.values()) server.start();
+      for (const server of this.#servers.values()) this.#start(server);
     });
   }
 
   /**
-   * Its servers again (`host/servers`, the UI host's): a server no
+   * Its servers again (`host/servers`): a server no
    * longer named, or named with another command, is stopped and forgotten;
    * a new one is given every open document of its languages, as a page
    * opening them would; the pages hear the list (`lsp/serversChanged`).
@@ -483,7 +509,9 @@ export class LspClient {
         );
         for (const page of this.#pages)
           for (const doc of page.docs.values()) {
-            const configs = added.filter((one) => takes(one, doc.language));
+            const configs = added.filter((one) =>
+              takesLanguage(one, doc.language),
+            );
             if (configs.length === 0) continue;
             this.#serve(ready, doc, configs);
             this.#sendProvides(doc);
@@ -522,12 +550,7 @@ export class LspClient {
           for (const server of this.#servers.values()) server.settingsChanged();
           return;
         }
-        await Promise.all(
-          [...this.#servers.values()].map(async (server) => {
-            await server.stop();
-            if (!this.#disposed) server.start();
-          }),
-        );
+        await this.#startAgain([...this.#servers.values()]);
       },
       () => undefined,
     );
@@ -535,90 +558,19 @@ export class LspClient {
 
   /**
    * Which folders are trusted changed (`host/recheck`): each running
-   * server's program is asked again, and one now refused is stopped.
+   * server's program is asked again, and one now refused is stopped; one
+   * that waited for trust is started, if it may be now.
    */
   recheck(): void {
     for (const server of this.#servers.values()) void server.recheck();
   }
 
-  /** The host is ending: every server is killed now. */
-  /**
-   * The broker's port: a part's messages to its own servers
-   * here, and what they hear, answer and hook of them.
-   */
+  /** The broker's port: its parts' way to their servers here. */
   attachBroker(rpc: RpcPeer): void {
-    this.#broker = rpc;
-    for (const waiter of this.#brokerWaiters.splice(0)) waiter(rpc);
-    rpc.onClose(() => {
-      if (this.#broker !== rpc) return;
-      this.#broker = undefined;
-      this.#partHooks.clear();
-      for (const server of [...this.#partStatus.keys()])
-        this.#setPartStatus(server, null);
-    });
-    rpc.handle("lsp/part/request", async (message) => {
-      const server = this.#partServer(
-        await this.#ready,
-        message.extension,
-        message.server,
-      );
-      try {
-        return (await server.partRequest(
-          message.method,
-          message.params,
-        )) as JsonValue;
-      } catch (failure: unknown) {
-        throw rpcErrorOf(failure);
-      }
-    });
-    rpc.on("lsp/part/notify", (message) => {
-      void this.#ready.then((ready) => {
-        try {
-          this.#partServer(ready, message.extension, message.server).partNotify(
-            message.method,
-            message.params,
-          );
-        } catch (failure: unknown) {
-          this.#options.log(
-            "warn",
-            `${message.extension}'s ${message.method} to ${message.server} was not sent: ${text(failure)}`,
-          );
-        }
-      });
-    });
-    rpc.on("lsp/part/hooks", (hooks) => {
-      void this.#ready.then((ready) => {
-        if (!this.#declares(ready, hooks.extension, hooks.server)) {
-          this.#options.log(
-            "warn",
-            `the broker hooked ${hooks.server} for ${hooks.extension}, which declares no such server here`,
-          );
-          return;
-        }
-        const set = hookSetOf(hooks);
-        if (set === undefined) this.#partHooks.delete(hooks.server);
-        else this.#partHooks.set(hooks.server, set);
-        this.#setPartStatus(hooks.server, hooks.status);
-      });
-    });
+    this.#parts.attach(rpc);
   }
 
-  /**
-   * A part's word on its server: the pages hear the servers again, and,
-   * when whether it serves changed, what its documents are provided.
-   */
-  #setPartStatus(server: string, status: LspServerStatus | null): void {
-    const before = this.#partStatus.get(server);
-    if (JSON.stringify(before ?? null) === JSON.stringify(status)) return;
-    if (status === null) this.#partStatus.delete(server);
-    else this.#partStatus.set(server, status);
-    this.#serversChanged();
-    if ((before?.serving ?? true) === (status?.serving ?? true)) return;
-    for (const one of this.#servers.values())
-      if (one.name === server)
-        for (const doc of one.docs) this.#sendProvides(doc as OpenDoc);
-  }
-
+  /** The host is ending: every server is killed now. */
   dispose(): void {
     this.#disposed = true;
     for (const server of this.#servers.values()) server.kill();
@@ -643,7 +595,7 @@ export class LspClient {
     ready: Ready,
     params: {
       doc: number;
-      file: DocFile;
+      file: FileRef;
       language: string;
       version: number;
       text: string;
@@ -658,8 +610,11 @@ export class LspClient {
       return;
     }
     const configs = ready.configuration.servers.filter((one) =>
-      takes(one, params.language),
+      takesLanguage(one, params.language),
     );
+    const unavailable = configs.filter((one) => one.unavailable !== undefined);
+    if (unavailable.length > 0)
+      this.#options.wanted(unavailable.map((one) => one.name));
     const path = ready.paths.toServer(params.file);
     if (path === undefined) {
       // Kept, so `lsp/standing` says why no server has it.
@@ -698,7 +653,8 @@ export class LspClient {
   /**
    * `doc` given to each of `configs`' servers it is placed with
    * (`#placement`), started if need be: not to one that withholds it, one
-   * being installed, or one with no root for it. A server made now is
+   * being installed, one with no root for it, or one that waits for the
+   * folder's trust, which main is told is wanted. A server made now is
    * given every open document placed with it too, so the documents of an
    * instance `:lsp stop` stopped are given to it again.
    */
@@ -713,6 +669,10 @@ export class LspClient {
       if (doc.servers.some((one) => one.name === config.name)) continue;
       const place = this.#placement(ready, config, doc);
       if (place.kind === "none") continue;
+      if (config.untrusted !== undefined) {
+        this.#options.wanted([config.name]);
+        continue;
+      }
       const made = !this.#servers.has(place.id);
       const server = this.#serverFor(ready, config, place);
       this.#join(server, doc);
@@ -722,7 +682,7 @@ export class LspClient {
           if (
             other === doc ||
             other.withheld.has(config.name) ||
-            !takes(config, other.language) ||
+            !takesLanguage(config, other.language) ||
             other.servers.some((one) => one.name === config.name)
           )
             continue;
@@ -761,7 +721,9 @@ export class LspClient {
         this.#serve(
           ready,
           doc,
-          ready.configuration.servers.filter((one) => takes(one, doc.language)),
+          ready.configuration.servers.filter((one) =>
+            takesLanguage(one, doc.language),
+          ),
         );
         this.#sendProvides(doc);
       }
@@ -792,7 +754,7 @@ export class LspClient {
       (one) =>
         before.has(one.name) &&
         !doc.withheld.has(one.name) &&
-        takes(one, doc.language),
+        takesLanguage(one, doc.language),
     );
     this.#serve(ready, doc, freed);
     this.#sendProvides(doc);
@@ -830,7 +792,8 @@ export class LspClient {
   /**
    * Where `config`'s server takes `doc`: the one decision of its root, and
    * of no instance (`root_required` with no marker), kept for the document
-   * (`placed`) so `lsp/standing` says what was decided.
+   * (`placed`) so `lsp/standing` says what was decided. A file a server
+   * named outside the Workspace's folder is that server's (`#named`).
    */
   #placement(
     ready: Ready,
@@ -841,7 +804,10 @@ export class LspClient {
     if (known !== undefined) return known;
     const devhub = this.#options.folderOf !== undefined;
     const path = doc.path;
-    const marked = devhub ? undefined : rootOf(path, config.rootMarkers);
+    const marked = devhub
+      ? undefined
+      : (this.#named.get(namedKey(config.name, path)) ??
+        rootOf(path, config.rootMarkers));
     let place: Placement;
     // `root_required` (lspconfig's `workspace_required`): no marker, no server.
     if (!devhub && config.rootRequired && marked === undefined)
@@ -872,136 +838,96 @@ export class LspClient {
     }
     // Made again: what `:lsp stop` said of it is over.
     this.#stopped.delete(id);
-    const link = this.#link(config);
+    const link = this.#parts.link(config);
     const server = new LanguageServer({
       config,
       root,
       folder: this.#folder(ready) ?? root,
       workspaceSettings: () => ready.configuration.workspaceSettings,
-      paths: ready.paths,
+      paths: this.#pathsOf(ready, config.name, root),
       events: this.#events,
       trace: this.#trace.ring(config.name, root),
       outbound: this.#options.outbound,
       now: this.#options.now,
       env: this.#options.env,
       checkProgram: (argv, programs) =>
-        this.#options.checkProgram(config.name, argv, programs),
+        this.#options.checkProgram(config.name, root, argv, programs),
       ...(link === undefined ? {} : { link }),
     });
     this.#servers.set(id, server);
-    if (!this.#suspended) server.start();
+    this.#start(server);
     return server;
+  }
+
+  /**
+   * `ready.paths` for one server: every path it names is one the person may
+   * go to, so a file outside the Workspace's folder is known as its from
+   * then (`#placement`). One already open that waits for trust under a root
+   * of its own is given to it.
+   */
+  #pathsOf(ready: Ready, name: string, root: string): Paths {
+    if (this.#options.folderOf !== undefined) return ready.paths;
+    return {
+      ...ready.paths,
+      fromServer: (path) => {
+        const folder = this.#folder(ready);
+        const key = namedKey(name, path);
+        if (
+          folder !== undefined &&
+          !isWithin(path, folder) &&
+          this.#named.get(key) !== root
+        ) {
+          setCapped(this.#named, key, root, NAMED_MOST);
+          this.#freeWaiting(ready, name, path);
+        }
+        return ready.paths.fromServer(path);
+      },
+    };
+  }
+
+  /** Each open document of `path` whose own server `name` waits for trust, placed and served again. */
+  #freeWaiting(ready: Ready, name: string, path: string): void {
+    for (const page of this.#pages)
+      for (const doc of page.docs.values()) {
+        if (doc.path !== path) continue;
+        const waiting = doc.servers.find(
+          (one) => one.name === name && one.state === "untrusted",
+        );
+        if (waiting === undefined) continue;
+        doc.servers.splice(doc.servers.indexOf(waiting), 1);
+        waiting.close(doc);
+        doc.placed.delete(waiting.config);
+        this.#serve(ready, doc, [waiting.config]);
+        if (waiting.docs.size === 0) void this.#retire(waiting);
+        this.#publish();
+      }
+  }
+
+  /**
+   * Start a server: the one place that says whether it may run now. Not once
+   * the host ends, not one let go of meanwhile (`#retire`), and none while
+   * the Workspace is inactive: `resume` starts those.
+   */
+  #start(server: LanguageServer): void {
+    if (this.#disposed || this.#suspended) return;
+    if (this.#servers.get(this.#idOf(server.name, server.root)) !== server)
+      return;
+    server.start();
+  }
+
+  /** Stop each and start it again, where it may run. */
+  async #startAgain(servers: readonly LanguageServer[]): Promise<void> {
+    await Promise.all(
+      servers.map(async (server) => {
+        await server.stop();
+        this.#start(server);
+      }),
+    );
   }
 
   /** A server's key: (name, root), or the name alone for DevHub's. */
   #idOf(name: string, root: string): string {
     return this.#options.folderOf === undefined ? `${name}\0${root}` : name;
-  }
-
-  /** Whether `name` is a server of `extension`'s parts here (not the settings', not another's). */
-  #declares(ready: Ready, extension: string, name: string): boolean {
-    const config = ready.configuration.servers.find((one) => one.name === name);
-    return (
-      config?.source.kind === "part" && config.source.extension === extension
-    );
-  }
-
-  /** `extension`'s running server `name`, for its parts; refused otherwise. */
-  #partServer(ready: Ready, extension: string, name: string): LanguageServer {
-    if (!this.#declares(ready, extension, name))
-      throw new RpcError({
-        code: RPC_ERRORS.invalidParams,
-        message: `${extension} declares no server ${name} here`,
-      });
-    const instances = [...this.#servers.values()].filter(
-      (one) => one.name === name,
-    );
-    const running = instances.filter((one) => one.state === "running");
-    if (running.length === 1) return running[0]!;
-    if (running.length > 1)
-      throw new RpcError({
-        code: RPC_ERRORS.invalidParams,
-        message: `${name} runs at ${running.map((one) => one.root).join(", ")}: which one is not known`,
-      });
-    const one = instances[0];
-    throw new RpcError({
-      code: LSPErrorCodes.RequestFailed,
-      message:
-        one === undefined
-          ? `${name} is not running: it starts with a document of its languages`
-          : `${name} is ${one.state}${one.message === undefined ? "" : `: ${one.message}`}`,
-    });
-  }
-
-  /** A part's server's way to its parts, through the broker. */
-  #link(config: LspServerConfigWire): PartLink | undefined {
-    if (config.source.kind !== "part") return undefined;
-    const extension = config.source.extension;
-    const server = config.name;
-    const broker = (): RpcPeer => {
-      const rpc = this.#broker;
-      if (rpc === undefined || rpc.closed)
-        throw new Error("the broker is not reachable");
-      return rpc;
-    };
-    return {
-      hooks: () => this.#partHooks.get(server),
-      notification: (method, params) => {
-        this.#broker?.notify("lsp/part/notification", {
-          extension,
-          server,
-          method,
-          params: params as JsonValue,
-        });
-      },
-      request: async (method, params) =>
-        broker().request("lsp/part/asked", {
-          extension,
-          server,
-          method,
-          params: params as JsonValue,
-        }),
-      hook: async (hook, method, value) =>
-        broker().request("lsp/part/hook", {
-          extension,
-          server,
-          method,
-          params: value as JsonValue,
-          hook,
-        }),
-      launch: async (launch) =>
-        (await this.#brokerSoon(server)).request(
-          "lsp/part/launch",
-          { extension, server, launch },
-          LAUNCH_TIMEOUT_MS,
-        ),
-    };
-  }
-
-  /**
-   * The broker's port, waited for up to `BROKER_WAIT_MS` when it is not
-   * attached yet (a host's first documents can come before it); a part's
-   * server is not started without its launch being asked.
-   */
-  #brokerSoon(server: string): Promise<RpcPeer> {
-    const rpc = this.#broker;
-    if (rpc !== undefined && !rpc.closed) return Promise.resolve(rpc);
-    return new Promise((resolve, reject) => {
-      const waiter = (peer: RpcPeer): void => {
-        clearTimeout(timer);
-        resolve(peer);
-      };
-      const timer = setTimeout(() => {
-        const at = this.#brokerWaiters.indexOf(waiter);
-        if (at !== -1) this.#brokerWaiters.splice(at, 1);
-        reject(
-          new Error(
-            `the broker was not reachable within ${String(BROKER_WAIT_MS / 1000)} s to ask ${server}'s launch`,
-          ),
-        );
-      }, BROKER_WAIT_MS);
-      this.#brokerWaiters.push(waiter);
-    });
   }
 
   #folder(ready: Ready): string | undefined {
@@ -1061,8 +987,8 @@ export class LspClient {
               ? "running"
               : "idle";
       const message = failed?.message;
-      const status = this.#partStatus.get(config.name);
-      const ignored = [...(this.#partHooks.get(config.name)?.ignored ?? [])];
+      const status = this.#parts.status(config.name);
+      const ignored = this.#parts.ignored(config.name);
       return {
         name: config.name,
         languages: config.languages,
@@ -1091,15 +1017,43 @@ export class LspClient {
     });
   }
 
+  /** The servers that do not run, as main was last told (`failing`). */
+  #failingSaid = "[]";
+
+  /** Main told which servers do not run, when that changed. */
+  #sayFailing(): void {
+    if (this.#disposed) return;
+    // One name under two roots fails for the same reason: said once.
+    const failures = new Map<string, LspServerFailure>();
+    for (const { name, failure } of this.#servers.values())
+      if (failure !== undefined)
+        failures.set(`${name}\0${failure.message}`, {
+          server: name,
+          ...failure,
+        });
+    const said = JSON.stringify([...failures.values()]);
+    if (said === this.#failingSaid) return;
+    this.#failingSaid = said;
+    this.#options.failing([...failures.values()]);
+  }
+
   #serversChanged(): void {
+    this.#sayFailing();
     const now = this.#serversNow();
     for (const page of this.#pages) page.rpc.notify("lsp/serversChanged", now);
     this.#publish();
   }
 
-  /** The servers and what keeps others away (`lsp/servers`, `lsp/serversChanged`). */
+  /** The servers, and what is wrong around them (`lsp/servers`, `lsp/serversChanged`). */
   #serversNow(): LspServers {
-    const problems = this.#known?.configuration.problems ?? [];
+    // Servers of one root share its watcher, and so what it says.
+    const unfollowed = new Set(
+      [...this.#servers.values()].flatMap((one) => one.unfollowed ?? []),
+    );
+    const problems = [
+      ...(this.#known?.configuration.problems ?? []),
+      ...unfollowed,
+    ];
     return {
       servers: this.#serverInfos(),
       ...(problems.length === 0 ? {} : { problems }),
@@ -1130,14 +1084,14 @@ export class LspClient {
           tell({
             doc: doc.id,
             servers: ready.configuration.servers
-              .filter((one) => takes(one, doc.language))
+              .filter((one) => takesLanguage(one, doc.language))
               .map((one) => this.#standing(ready, one, doc)),
           });
         for (const [id, doc] of page.unmapped)
           tell({
             doc: id,
             servers: ready.configuration.servers
-              .filter((one) => takes(one, doc.language))
+              .filter((one) => takesLanguage(one, doc.language))
               .map((one) => ({
                 name: one.name,
                 state: "none" as const,
@@ -1170,6 +1124,8 @@ export class LspClient {
     const place = this.#placement(ready, config, doc);
     if (place.kind === "none")
       return { name, state: "none", reason: place.reason };
+    if (config.untrusted !== undefined)
+      return { name, state: "untrusted", reason: config.untrusted };
     const server = this.#servers.get(place.id);
     if (server === undefined)
       return this.#stopped.has(place.id)
@@ -1212,6 +1168,14 @@ export class LspClient {
           ...(server.message === undefined ? {} : { reason: server.message }),
           ...instance,
         };
+      case "untrusted":
+        return {
+          name,
+          state: "untrusted",
+          ...(server.message === undefined ? {} : { reason: server.message }),
+          ...(server.waitsFor === null ? {} : { folder: server.waitsFor }),
+          ...instance,
+        };
       case "stopping":
         return this.#suspended
           ? {
@@ -1223,9 +1187,16 @@ export class LspClient {
             }
           : { name, state: "stopping", ...instance };
       case "starting":
-        return { name, state: "starting", ...instance };
+        return {
+          name,
+          state: "starting",
+          ...(server.message === undefined
+            ? {}
+            : { reason: server.message, late: true as const }),
+          ...instance,
+        };
       case "running": {
-        const status = this.#partStatus.get(name);
+        const status = this.#parts.status(name);
         if (status !== undefined && !status.serving)
           return {
             name,
@@ -1252,7 +1223,7 @@ export class LspClient {
         .map((server) => {
           const triggers = server.triggers();
           // Withheld by its part (`serving: false`): it provides nothing now.
-          const serving = this.#partStatus.get(server.name)?.serving ?? true;
+          const serving = this.#parts.status(server.name)?.serving ?? true;
           return {
             name: server.name,
             features: serving ? server.features() : [],
@@ -1267,13 +1238,13 @@ export class LspClient {
   #diagnosticsOf(
     server: LanguageServer,
     path: string,
-  ): LspDiagnostic[] | undefined {
+  ): Diagnostic[] | undefined {
     try {
       return diagnosticsOf(server.diagnostics.get(path) ?? []);
     } catch (failure: unknown) {
       server.trace.system(
         "anomaly",
-        `diagnostics of ${path} that cannot be read: ${text(failure)}`,
+        `diagnostics of ${path} that cannot be read: ${failureText(failure)}`,
       );
       return undefined;
     }
@@ -1356,7 +1327,14 @@ export class LspClient {
           target:
             path === undefined
               ? { kind: "external", uri }
-              : { kind: "file", file: ready.paths.fromServer(path) },
+              : {
+                  kind: "file",
+                  file: this.#pathsOf(
+                    ready,
+                    server.name,
+                    server.root,
+                  ).fromServer(path),
+                },
           ...(isRecord(selection)
             ? { selection: fromLspRange(selection) }
             : {}),
@@ -1374,11 +1352,11 @@ export class LspClient {
           applied: false,
           failureReason: "no Editor page is there to apply it",
         };
-      let edit: JsonValue;
+      let edit: WorkspaceEdit;
       try {
-        edit = workspaceEditOf(params["edit"], ready.paths) as JsonValue;
+        edit = workspaceEditOf(params["edit"], ready.paths);
       } catch (failure: unknown) {
-        return { applied: false, failureReason: text(failure) };
+        return { applied: false, failureReason: failureText(failure) };
       }
       return page.rpc.request(
         "lsp/applyEdit",
@@ -1395,90 +1373,11 @@ export class LspClient {
   };
 }
 
-/**
- * The nearest ancestor of `path` holding one of `markers`, or `undefined`.
- * A glob marker (`isRootMarkerGlob`: `*.csproj`) is matched against each
- * directory's entries; a directory that cannot be listed holds none.
- */
-export function rootOf(
-  path: string,
-  markers: readonly string[],
-): string | undefined {
-  if (markers.length === 0) return undefined;
-  const names = markers.filter((marker) => !isRootMarkerGlob(marker));
-  const globs = markers.filter(isRootMarkerGlob).map(globRegex);
-  let dir = dirname(path);
-  for (;;) {
-    if (names.some((marker) => existsSync(join(dir, marker)))) return dir;
-    if (globs.length > 0 && holdsMatch(dir, globs)) return dir;
-    const up = dirname(dir);
-    if (up === dir) return undefined;
-    dir = up;
-  }
-}
+/** The most files outside the folder known as a server's (`#named`): past it the oldest is placed as any file is. */
+const NAMED_MOST = 10_000;
 
-/**
- * Whether one of `dir`'s entries matches one of `globs`, read one entry at a
- * time and stopped at the first match: a directory on the way up can be
- * huge (a shared `/tmp`), and its whole listing is read only when nothing
- * in it matches. A directory missing or not to be read holds none.
- */
-function holdsMatch(dir: string, globs: readonly RegExp[]): boolean {
-  let handle: Dir;
-  try {
-    handle = opendirSync(dir);
-  } catch (failure: unknown) {
-    if (unreadable(failure)) return false;
-    throw failure;
-  }
-  try {
-    for (
-      let entry = handle.readSync();
-      entry !== null;
-      entry = handle.readSync()
-    )
-      if (globs.some((glob) => glob.test(entry!.name))) return true;
-    return false;
-  } catch (failure: unknown) {
-    if (unreadable(failure)) return false;
-    throw failure;
-  } finally {
-    handle.closeSync();
-  }
-}
-
-function unreadable(failure: unknown): boolean {
-  const code = (failure as NodeJS.ErrnoException).code;
-  return (
-    code === "ENOENT" ||
-    code === "ENOTDIR" ||
-    code === "EACCES" ||
-    code === "EPERM"
-  );
-}
-
-function takes(config: LspServerConfigWire, language: string): boolean {
-  return config.languages.includes(language) || config.languages.includes("*");
-}
-
-/** The broker's set for a server, none when it holds nothing. */
-function hookSetOf(hooks: LspPartHooks): PartHookSet | undefined {
-  if (
-    hooks.notifications.length +
-      hooks.requests.length +
-      hooks.send.length +
-      hooks.receive.length +
-      Object.keys(hooks.ignored).length ===
-    0
-  )
-    return undefined;
-  return {
-    notifications: new Set(hooks.notifications),
-    requests: new Set(hooks.requests),
-    send: new Set(hooks.send),
-    receive: new Set(hooks.receive),
-    ignored: new Map(Object.entries(hooks.ignored)),
-  };
+function namedKey(name: string, path: string): string {
+  return `${name}\0${path}`;
 }
 
 /** Why a second document of one path is not given to a server (the UI host's, fed by every Workspace). */
@@ -1492,20 +1391,4 @@ function unique(names: readonly string[]): string[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function rpcErrorOf(failure: unknown): RpcError {
-  if (failure instanceof RpcError) return failure;
-  if (failure instanceof ResponseError)
-    return new RpcError({ code: failure.code, message: failure.message });
-  if (failure instanceof AnswerError)
-    return new RpcError({
-      code: RPC_ERRORS.internal,
-      message: `the server's answer cannot be read: ${failure.message}`,
-    });
-  return new RpcError({ code: RPC_ERRORS.internal, message: text(failure) });
-}
-
-function text(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
 }

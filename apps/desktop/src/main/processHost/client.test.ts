@@ -20,9 +20,10 @@ import {
 	setChildRunner,
 } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import { failureText } from "../../model/wire.js";
+import { failureText } from "../../model/failure.js";
+import { OWN_SSH } from "../terminal/ownSsh.js";
 import type { ExecLimits } from "../runtime/runtime.js";
-import { testChannel } from "../runtime/testPorts.js";
+import { testChannel } from "../runtime/ports.testKit.js";
 import {
 	processHostRunner,
 	type HostProcess,
@@ -34,6 +35,8 @@ import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 function inProcessHost(): HostProcess & {
 	readonly asked: ToHost[];
 	exit(code: number): void;
+	/** What the host says unasked. */
+	says(message: FromHost): void;
 } {
 	let onMessage: (message: FromHost) => void = () => undefined;
 	let onExit: (code: number) => void = () => undefined;
@@ -46,10 +49,12 @@ function inProcessHost(): HostProcess & {
 			asked.push(message);
 			if (message.type === "kill") {
 				runs.get(message.id)?.kill();
+				onMessage({ type: "killed", id: message.id });
 				return;
 			}
 			if (message.type === "stream-kill") {
 				streams.get(message.id)?.kill();
+				onMessage({ type: "killed", id: message.id });
 				return;
 			}
 			if (message.type === "stream") {
@@ -91,6 +96,7 @@ function inProcessHost(): HostProcess & {
 		},
 		kill: () => undefined,
 		exit: (code) => onExit(code),
+		says: (message) => onMessage(message),
 	};
 }
 
@@ -131,7 +137,6 @@ describe("commands started by the process host", () => {
 		expect(output.stdout.toString()).toBe("hello");
 		expect(output.stderr.toString()).toBe("err\n");
 		expect(output.code).toBe(3);
-		expect(output.success).toBe(false);
 		expect(host.asked.map((each) => each.type)).toEqual(["run"]);
 	});
 
@@ -146,6 +151,52 @@ describe("commands started by the process host", () => {
 		expect(asked.request.env).not.toBe(process.env);
 		expect(Object.getPrototypeOf(asked.request.env)).toBe(Object.prototype);
 		expect(asked.request.env["PATH"]).toBe(process.env["PATH"]);
+	});
+
+	it("are DevHub's own ssh when they say so, for as long as they run", async () => {
+		runner = processHostRunner(() => inProcessHost());
+		setChildRunner(runner);
+		const said: string[] = [];
+		const ran = runBounded(
+			{
+				file: "/bin/sh",
+				args: ["-c", "echo $$; read end"],
+				cwd: undefined,
+				env: process.env,
+				ownSsh: "build",
+			},
+			OperationDeadline.in(5_000),
+			new CancellationToken(),
+			LIMITS,
+			undefined,
+			(chunk) => said.push(chunk.toString()),
+		);
+		// With no input `read` ends at once, so the pid may be gone from the
+		// list by the time it is read: the list is looked at as it started.
+		const [own] = OWN_SSH.now();
+		expect(own?.host).toBe("build");
+		await ran;
+		expect(said.join("").trim()).toBe(String(own!.pid));
+		expect(OWN_SSH.now()).toEqual([]);
+		// A program that is no ssh of DevHub's is none.
+		const other = sh("true");
+		expect(OWN_SSH.now()).toEqual([]);
+		await other;
+	});
+
+	it("are DevHub's own ssh as the host says, until they end or it does", async () => {
+		const host = inProcessHost();
+		runner = processHostRunner(() => host);
+		setChildRunner(runner);
+		await sh("true");
+		const ssh = { type: "own-ssh", pid: 4242, host: "build" } as const;
+		host.says({ ...ssh, running: true });
+		expect(OWN_SSH.now()).toEqual([{ pid: 4242, host: "build" }]);
+		host.says({ ...ssh, running: false });
+		expect(OWN_SSH.now()).toEqual([]);
+		host.says({ ...ssh, running: true });
+		host.exit(1);
+		expect(OWN_SSH.now()).toEqual([]);
 	});
 
 	it("keep the caps, and an overflow that fails is the caller's failure", async () => {
@@ -404,6 +455,77 @@ describe("a link's stream that ends inside a frame", () => {
 	});
 });
 
+describe("what the process host was told to kill", () => {
+	/** A host that has not read a kill yet, until `read`. */
+	function slowHost() {
+		const host = inProcessHost();
+		const unread: ToHost[] = [];
+		const slow: HostProcess = {
+			...host,
+			postMessage: (message, transfer) => {
+				if (message.type === "kill" || message.type === "stream-kill")
+					unread.push(message);
+				else host.postMessage(message, transfer);
+			},
+		};
+		return {
+			host: slow,
+			exit: host.exit,
+			read: () => {
+				for (const message of unread.splice(0)) host.postMessage(message);
+			},
+		};
+	}
+
+	/** A command and a stream, both under way and then cancelled. */
+	async function cancelled(): Promise<void> {
+		const cancel = new CancellationToken();
+		const command = runBounded(
+			{ file: "/bin/sh", args: ["-c", "sleep 5"], cwd: undefined, env: {} },
+			OperationDeadline.in(5_000),
+			cancel,
+			LIMITS,
+		);
+		void stream("exec sleep 5", cancel).ended.catch(() => undefined);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		cancel.cancel();
+		await expect(command).rejects.toMatchObject({ code: "cancelled" });
+	}
+
+	it("is waited for until the host has done it", async () => {
+		const slow = slowHost();
+		runner = processHostRunner(() => slow.host);
+		setChildRunner(runner);
+		setStreamRunner(runner);
+		// Nothing to wait for before anything was.
+		await runner.killed();
+		await cancelled();
+		let done = false;
+		const killed = runner.killed().then(() => {
+			done = true;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(done).toBe(false);
+		slow.read();
+		await killed;
+	});
+
+	it("is not waited for once the host is gone", async () => {
+		const slow = slowHost();
+		runner = processHostRunner(
+			() => slow.host,
+			() => undefined,
+		);
+		setChildRunner(runner);
+		setStreamRunner(runner);
+		await cancelled();
+		const killed = runner.killed();
+		slow.exit(9);
+		await killed;
+		slow.read();
+	});
+});
+
 describe("a process host that ends", () => {
 	it("fails the streams it held, which their readers open again on a new one", async () => {
 		const hosts: ReturnType<typeof inProcessHost>[] = [];
@@ -456,31 +578,38 @@ describe("a process host that ends", () => {
 		]);
 	});
 
-	it("is given up on after three exits in a minute: commands start in main", async () => {
+	it("and is given up on has commands and streams start in main, until it is started again", async () => {
 		const hosts: ReturnType<typeof inProcessHost>[] = [];
-		const lines: string[] = [];
 		runner = processHostRunner(
 			() => {
 				const host = inProcessHost();
 				hosts.push(host);
 				return host;
 			},
-			(line) => lines.push(line),
-			() => 1_000,
+			() => undefined,
 		);
+		let told = 0;
+		runner.onGaveUp(() => {
+			told += 1;
+		});
 		setChildRunner(runner);
+		setStreamRunner(runner);
 		for (let round = 0; round < 3; round += 1) {
+			expect(told).toBe(0);
 			await sh("true");
 			hosts.at(-1)!.exit(1);
 		}
+		expect(told).toBe(1);
+		// Started here, and still running when the host is started again.
+		const here = stream("sleep 0.2; printf here");
 		expect((await sh("echo here")).stdout.toString()).toBe("here\n");
-		setStreamRunner(runner);
-		expect(await readAll(stream("printf here").stdout)).toBe("here");
 		expect(hosts).toHaveLength(3);
 		expect(hosts.at(-1)!.asked.map((each) => each.type)).toEqual(["run"]);
-		expect(lines.at(-1)).toBe(
-			"[devhub] process host ended 3 times in a minute; commands and streams start in main from now on",
-		);
+		runner.restart();
+		expect((await sh("echo there")).stdout.toString()).toBe("there\n");
+		expect(hosts).toHaveLength(4);
+		expect(hosts.at(-1)!.asked.map((each) => each.type)).toEqual(["run"]);
+		expect(await readAll(here.stdout)).toBe("here");
 	});
 });
 

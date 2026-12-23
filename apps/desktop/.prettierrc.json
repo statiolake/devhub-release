@@ -1,7 +1,7 @@
 {
   "overrides": [
     {
-      "comment": "Main-process code sits beside VS Code's own and is read against it, so it keeps VS Code's tabs.",
+      "comment": "The main process, the preloads and what they share with the pages are indented with tabs; everything else is with spaces.",
       "files": ["src/main/**", "src/preload/**", "src/ipc/**"],
       "options": { "useTabs": true }
     }

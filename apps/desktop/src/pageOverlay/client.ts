@@ -1,4 +1,4 @@
-import type { PageOverlayApi } from "../ipc/contract";
+import type { PageOverlayApi } from "../ipc/pageOverlay";
 
 declare global {
   interface Window {

@@ -1,7 +1,6 @@
 /**
  * A dev container's build log: what `devcontainer up` said, on this Mac
- * (`docs/container-workspaces.md`, "Attaching and creating"; restored from
- * `e9f5c8d6^`).
+ * (`docs/container-workspaces.md`, "Attaching and creating").
  *
  * The CLI prints its log — the image pull, the build, the lifecycle commands
  * the definition asks for — on stderr while it runs, and its one JSON answer
@@ -17,6 +16,7 @@
  * identity that a new bring-up has begun.
  */
 
+import { type MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
@@ -31,7 +31,7 @@ import { dirname, join } from "node:path";
 export function containerBuildLogPath(
 	userDataDirectory: string,
 	container: {
-		readonly machine: string;
+		readonly machine: MachineId;
 		readonly folder: string;
 		readonly configFile: string;
 	},

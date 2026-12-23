@@ -15,8 +15,22 @@
  * Pure: the row's click, Enter and right-click are the caller's (`menu`),
  * so the layout test can draw it without the app around it.
  */
+import {
+  CHECK_WORDS,
+  CLOSE_REASON_WORDS,
+  ITEM_STATE_WORDS,
+  closedUndone,
+  fromFork,
+  gitHubItemUrl,
+  issueName,
+  laneWords,
+  type NamedItem,
+  repositoryName,
+} from "../../model/github";
+import { itemGlyph } from "../components/itemGlyph";
+import type { TaskPullWire } from "../../ipc/orchestratorBoard";
+import { raisedMark } from "../../model/raised";
 import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from "react";
-import type { TaskIssueWire, TaskPullWire } from "../../ipc/contract";
 import { Glyph, type GlyphName } from "../components/sidebar/icons";
 
 export interface ItemRowMenu {
@@ -25,87 +39,26 @@ export interface ItemRowMenu {
   readonly onKeyDown?: KeyboardEventHandler<HTMLElement>;
 }
 
-export const PULL_STATE_WORDS: Record<
-  NonNullable<TaskPullWire["state"]>,
-  string
-> = {
-  open: "オープン",
-  draft: "ドラフト",
-  merged: "マージ済み",
-  closed: "クローズ",
-};
-
-export const CHECK_WORDS: Record<
-  NonNullable<TaskPullWire["checks"]>,
-  string
-> = {
-  passing: "CI 成功",
-  failing: "CI 失敗",
-  pending: "CI 実行中",
-};
-
-export const ISSUE_REASON_WORDS: Record<
-  NonNullable<TaskIssueWire["reason"]>,
-  string
-> = {
-  completed: "完了",
-  not_planned: "対応しない",
-  duplicate: "重複",
-};
-
-/** GitHub's mark for an Issue in its state: closed unfinished is skipped. */
-export function issueGlyph(issue: TaskIssueWire): GlyphName {
-  if (issue.state !== "closed") return "issueOpen";
-  return issue.reason === "not_planned" || issue.reason === "duplicate"
-    ? "issueNotPlanned"
-    : "issueClosed";
-}
-
-/** GitHub's mark for a pull request in its state. */
-export function pullGlyph(pull: TaskPullWire): GlyphName {
-  switch (pull.state) {
-    case "draft":
-      return "pullRequestDraft";
-    case "merged":
-      return "pullRequestMerged";
-    case "closed":
-      return "pullRequestClosed";
-    default:
-      return "pullRequest";
-  }
-}
-
 function Row({
-  kind,
-  url,
-  repo,
-  number,
-  title,
-  glyph,
-  tone,
+  item,
   menu,
   children,
 }: {
-  readonly kind: "issue" | "pull";
-  readonly url: string;
-  readonly repo: string;
-  readonly number: number;
-  readonly title: string | undefined;
-  readonly glyph: GlyphName;
-  /** The mark's colour: GitHub's for the state, none when unread. */
-  readonly tone: string | undefined;
+  readonly item: NamedItem;
   readonly menu: ItemRowMenu;
   readonly children: readonly ReactNode[];
 }) {
   const facts = children.filter((one) => one !== null && one !== false);
+  const glyph = itemGlyph(item);
   return (
     <li>
       <button
         type="button"
         className="mac-hit orchestrator-pull"
-        data-kind={kind}
-        data-tone={tone}
-        title={url}
+        data-kind={item.kind}
+        // The mark's colour is GitHub's for the state: none when unread.
+        data-tone={item.state === undefined ? undefined : glyph}
+        title={gitHubItemUrl(item)}
         onClick={menu.open}
         onContextMenu={menu.onContextMenu}
         onKeyDown={menu.onKeyDown}
@@ -114,11 +67,9 @@ function Row({
           name={glyph}
           className="mac-item-link-glyph orchestrator-pull-icon"
         />
-        <span className="orchestrator-pull-ref">
-          {repo}#{number}
-        </span>
-        <span className="orchestrator-pull-title" title={title}>
-          {title ?? ""}
+        <span className="orchestrator-pull-ref">{issueName(item)}</span>
+        <span className="orchestrator-pull-title" title={item.title}>
+          {item.title ?? ""}
         </span>
         {facts.length === 0 ? null : (
           <span className="orchestrator-pull-meta">{facts}</span>
@@ -133,41 +84,32 @@ export function IssueRowView({
   issue,
   menu = {},
 }: {
-  readonly issue: TaskIssueWire;
+  readonly issue: NamedItem;
   readonly menu?: ItemRowMenu;
 }) {
-  const glyph = issueGlyph(issue);
   return (
-    <Row
-      kind="issue"
-      url={issue.url}
-      repo={issue.repo}
-      number={issue.number}
-      title={issue.title}
-      glyph={glyph}
-      tone={issue.state === undefined ? undefined : glyph}
-      menu={menu}
-    >
+    <Row item={issue} menu={menu}>
       {[
         issue.state === undefined ? null : (
           <span
             key="state"
             className="orchestrator-pull-state"
             data-state={issue.state}
-            data-reason={issue.reason}
+            data-reason={issue.stateReason}
           >
-            {issue.state === "open"
-              ? "オープン"
-              : `クローズ${issue.reason === undefined ? "" : ` · ${ISSUE_REASON_WORDS[issue.reason]}`}`}
+            {ITEM_STATE_WORDS[issue.state]}
+            {issue.stateReason === undefined
+              ? ""
+              : ` · ${CLOSE_REASON_WORDS[issue.stateReason]}`}
           </span>
         ),
-        ...(issue.lanes ?? []).map((lane) => (
+        ...(issue.boards ?? []).map((board) => (
           <span
-            key={`lane:${lane}`}
+            key={`lane:${board.ref}`}
             className="orchestrator-pull-checks"
             data-lane=""
           >
-            {lane}
+            {laneWords(board)}
           </span>
         )),
         issue.assignees === undefined || issue.assignees.length === 0 ? null : (
@@ -192,19 +134,10 @@ export function PullRowView({
   readonly pull: TaskPullWire;
   readonly menu?: ItemRowMenu;
 }) {
-  const glyph = pullGlyph(pull);
   const base = pullBase(pull);
+  const { checks, additions, deletions } = pull.pull ?? {};
   return (
-    <Row
-      kind="pull"
-      url={pull.url}
-      repo={pull.repo}
-      number={pull.number}
-      title={pull.title}
-      glyph={glyph}
-      tone={pull.state === undefined ? undefined : glyph}
-      menu={menu}
-    >
+    <Row item={pull} menu={menu}>
       {[
         pull.state === undefined ? null : (
           <span
@@ -212,7 +145,7 @@ export function PullRowView({
             className="orchestrator-pull-state"
             data-state={pull.state}
           >
-            {PULL_STATE_WORDS[pull.state]}
+            {ITEM_STATE_WORDS[pull.state]}
           </span>
         ),
         base === undefined ? null : (
@@ -220,13 +153,13 @@ export function PullRowView({
             → {base}
           </span>
         ),
-        pull.checks === undefined ? null : (
+        checks === undefined ? null : (
           <span
             key="checks"
             className="orchestrator-pull-checks"
-            data-checks={pull.checks}
+            data-checks={checks.state}
           >
-            {CHECK_WORDS[pull.checks]}
+            CI {CHECK_WORDS[checks.state]}
           </span>
         ),
         pull.ciMuted === undefined ? null : (
@@ -234,15 +167,15 @@ export function PullRowView({
             key="ci-muted"
             className="orchestrator-pull-ci-muted"
             data-ci-muted="muted"
-            title={`CI の失敗は通知しない (${pull.ciMuted.by} で承認、失敗が一度消えるまで)`}
+            title={`CI の失敗は通知しない（${raisedMark(pull.ciMuted.by)} で承認、失敗が一度消えるまで）`}
           >
-            CI 通知停止 {pull.ciMuted.by}
+            CI 通知停止 {raisedMark(pull.ciMuted.by)}
           </span>
         ),
-        pull.additions === undefined || pull.deletions === undefined ? null : (
+        additions === undefined || deletions === undefined ? null : (
           <span key="size" className="orchestrator-pull-size">
-            <span data-sign="+">+{pull.additions}</span>{" "}
-            <span data-sign="-">−{pull.deletions}</span>
+            <span data-sign="+">+{additions}</span>{" "}
+            <span data-sign="-">−{deletions}</span>
           </span>
         ),
       ]}
@@ -262,7 +195,7 @@ export function ItemRowsView({
   nested = false,
   menuFor = () => ({}),
 }: {
-  readonly issues: readonly TaskIssueWire[];
+  readonly issues: readonly NamedItem[];
   readonly pulls: readonly TaskPullWire[];
   /** A task's cards: `pulls` are its one Issue's, nested under it. */
   readonly nested?: boolean;
@@ -275,22 +208,22 @@ export function ItemRowsView({
         <ul className="orchestrator-pulls" aria-label="Issue">
           {issues.map((issue) => (
             <IssueRowView
-              key={issue.url}
+              key={gitHubItemUrl(issue)}
               issue={issue}
-              menu={menuFor(issue.url)}
+              menu={menuFor(gitHubItemUrl(issue))}
             />
           ))}
           {only === undefined || pulls.length === 0 ? null : (
             <li className="orchestrator-card-children">
               <ul
                 className="orchestrator-pulls orchestrator-pulls-nested"
-                aria-label={`${only.url} のプルリクエスト`}
+                aria-label={`${gitHubItemUrl(only)} のプルリクエスト`}
               >
                 {pulls.map((pull) => (
                   <PullRowView
-                    key={pull.url}
+                    key={gitHubItemUrl(pull)}
                     pull={pull}
-                    menu={menuFor(pull.url)}
+                    menu={menuFor(gitHubItemUrl(pull))}
                   />
                 ))}
               </ul>
@@ -301,7 +234,11 @@ export function ItemRowsView({
       {only !== undefined || pulls.length === 0 ? null : (
         <ul className="orchestrator-pulls" aria-label="プルリクエスト">
           {pulls.map((pull) => (
-            <PullRowView key={pull.url} pull={pull} menu={menuFor(pull.url)} />
+            <PullRowView
+              key={gitHubItemUrl(pull)}
+              pull={pull}
+              menu={menuFor(gitHubItemUrl(pull))}
+            />
           ))}
         </ul>
       )}
@@ -312,25 +249,16 @@ export function ItemRowsView({
 /** An item's state as an item link's glyph is coloured (`.mac-item-link`). */
 export type ItemLinkState = "open" | "done" | "closed" | undefined;
 
-/** An Issue's state for its link: open, closed as done; else quiet. */
-export function issueLinkState(issue: TaskIssueWire): ItemLinkState {
-  if (issue.state === "open") return "open";
-  if (issue.state === "closed")
-    return issue.reason === "not_planned" || issue.reason === "duplicate"
-      ? undefined
-      : "done";
-  return undefined;
-}
-
-/** A pull request's state for its link: a draft is quiet. */
-export function pullLinkState(pull: TaskPullWire): ItemLinkState {
-  switch (pull.state) {
+/** An item's state for its link: a draft, and an Issue closed undone, are quiet. */
+function itemLinkState(item: NamedItem): ItemLinkState {
+  switch (item.state) {
     case "open":
       return "open";
     case "merged":
       return "done";
     case "closed":
-      return "closed";
+      if (item.kind === "pull") return "closed";
+      return closedUndone(item) ? undefined : "done";
     default:
       return undefined;
   }
@@ -420,21 +348,21 @@ export function IssueItemLink({
   issue,
   menu,
 }: {
-  readonly issue: TaskIssueWire;
+  readonly issue: NamedItem;
   readonly menu: ItemRowMenu;
 }) {
   return (
     <ItemLink
-      url={issue.url}
-      glyph={issueGlyph(issue)}
-      state={issueLinkState(issue)}
+      url={gitHubItemUrl(issue)}
+      glyph={itemGlyph(issue)}
+      state={itemLinkState(issue)}
       number={`#${String(issue.number)}`}
       title={issue.title}
       menu={menu}
     >
-      {(issue.lanes ?? []).map((lane) => (
-        <span key={lane} className="mac-badge" data-lane="" title="レーン">
-          {lane}
+      {(issue.boards ?? []).map((board) => (
+        <span key={board.ref} className="mac-badge" data-lane="" title="レーン">
+          {laneWords(board)}
         </span>
       ))}
       {/* Its assignees as GitHub names them. Not read yet, nothing is said
@@ -460,9 +388,9 @@ export function PullItemLink({
   const base = pullBase(pull);
   return (
     <ItemLink
-      url={pull.url}
-      glyph={pullGlyph(pull)}
-      state={pullLinkState(pull)}
+      url={gitHubItemUrl(pull)}
+      glyph={itemGlyph(pull)}
+      state={itemLinkState(pull)}
       number={`#${String(pull.number)}`}
       title={pull.title}
       says={base === undefined ? undefined : `マージ先: ${base}`}
@@ -479,9 +407,8 @@ export function PullItemLink({
  * Where a pull request is to merge, as read: its base branch, led by the
  * repository only when its head is in another one (a fork's).
  */
-export function pullBase(pull: TaskPullWire): string | undefined {
-  if (pull.base === undefined) return undefined;
-  return pull.base.repo === undefined
-    ? pull.base.branch
-    : `${pull.base.repo}:${pull.base.branch}`;
+export function pullBase(item: NamedItem): string | undefined {
+  const base = item.pull?.base;
+  if (base === undefined || !fromFork(item)) return base;
+  return `${repositoryName(item)}:${base}`;
 }

@@ -26,15 +26,15 @@ describe("what follows a trust change", () => {
 		const log: string[] = [];
 		const failed: string[] = [];
 		const changed = trustChain({
-			hosts: () => ({
+			hosts: {
 				trustChanged: () => Promise.reject(new Error("a host is gone")),
-			}),
-			settings: () => ({
+			},
+			settings: {
 				trustChanged: () => {
 					log.push("settings");
 					return Promise.reject(new Error("no folder"));
 				},
-			}),
+			},
 			failed: (line) => failed.push(line),
 		});
 		await changed();
@@ -45,28 +45,13 @@ describe("what follows a trust change", () => {
 		]);
 	});
 
-	it("reads the settings with no hosts yet", async () => {
-		const log: string[] = [];
-		await trustChain({
-			hosts: () => undefined,
-			settings: () => ({
-				trustChanged: () => {
-					log.push("settings");
-					return Promise.resolve();
-				},
-			}),
-			failed: () => undefined,
-		})();
-		expect(log).toEqual(["settings"]);
-	});
-
 	it("tells a change that comes while another is told after it, in turn (a grant, then its revoke)", async () => {
 		const log: string[] = [];
 		const hosts = follower("hosts", log);
 		const settings = follower("settings", log);
 		const changed = trustChain({
-			hosts: () => hosts,
-			settings: () => settings,
+			hosts,
+			settings,
 			failed: () => undefined,
 		});
 		const grant = changed();

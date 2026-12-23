@@ -1,5 +1,5 @@
 /**
- * A `diffView` (`docs/editor-extensions.md` "Code in a page").
+ * A `diffView` (`docs/extensions.md` "Code in a page").
  *
  * - **Inline**: one read-only model of the merged lines (`model/lineDiff.ts`):
  *   unchanged, removed and added in order, the gutter showing both numbers
@@ -13,7 +13,6 @@
  * view zones under their line, in the UI font (`viewParts.tsx`).
  */
 
-import { Failure } from "../../../shell/components/shell/SurfaceState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   DiffViewNode,
@@ -34,11 +33,9 @@ import {
   markDecorations,
   selected,
   setText,
-  sourceText,
   useEditorTheme,
   ViewLine,
   ViewRefused,
-  viewLanguage,
   viewModel,
   viewOptions,
   type ComposerField,
@@ -53,40 +50,31 @@ export default function DiffView({
   page,
   region,
   node,
+  focused,
 }: {
   readonly page: ExtensionPage;
   readonly region: string;
   readonly node: DiffViewNode;
+  /** The page's keys act on this view. */
+  readonly focused: boolean;
 }) {
-  const before = sourceText(node.old);
-  const after = sourceText(node.new);
-  const problem =
-    "problem" in before
-      ? before.problem
-      : "problem" in after
-        ? after.problem
-        : undefined;
-  if (problem !== undefined || !("text" in before) || !("text" in after)) {
-    return (
-      // Nothing to show in the view: the view's own state, in its place.
-      <Failure summary={problem ?? "このビューのテキストがありません。"} />
-    );
-  }
   return node.layout === "inline" ? (
     <InlineDiff
       page={page}
       region={region}
       node={node}
-      oldText={before.text}
-      newText={after.text}
+      focused={focused}
+      oldText={node.old.text}
+      newText={node.new.text}
     />
   ) : (
     <SideBySideDiff
       page={page}
       region={region}
       node={node}
-      oldText={before.text}
-      newText={after.text}
+      focused={focused}
+      oldText={node.old.text}
+      newText={node.new.text}
     />
   );
 }
@@ -95,6 +83,8 @@ interface Props {
   readonly page: ExtensionPage;
   readonly region: string;
   readonly node: DiffViewNode;
+  /** The page's keys act on this view. */
+  readonly focused: boolean;
   readonly oldText: string;
   readonly newText: string;
 }
@@ -164,11 +154,14 @@ function zonesOf(
   return out;
 }
 
-function InlineDiff({ page, region, node, oldText, newText }: Props) {
+function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
   const theme = useEditorTheme();
   const host = useRef<HTMLDivElement | null>(null);
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor>();
   const [keys, setKeys] = useState<ViewKeys>();
+  useEffect(() => {
+    keys?.setKeys(focused);
+  }, [keys, focused]);
   const lines = useMemo(() => mergeDiff(oldText, newText), [oldText, newText]);
   const merged = useRef<readonly MergedLine[]>(lines);
   merged.current = lines;
@@ -227,10 +220,7 @@ function InlineDiff({ page, region, node, oldText, newText }: Props) {
     const model = editor.getModel();
     if (model === null) return;
     setText(model, lines.map((line) => line.text).join("\n"));
-    monaco.editor.setModelLanguage(
-      model,
-      viewLanguage(node.language, node.new, node.old),
-    );
+    monaco.editor.setModelLanguage(model, node.language ?? "plaintext");
     const width = numberWidth(lines);
     editor.updateOptions({
       ...fontOptions(theme),
@@ -295,11 +285,21 @@ function InlineDiff({ page, region, node, oldText, newText }: Props) {
   );
 }
 
-function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
+function SideBySideDiff({
+  page,
+  region,
+  node,
+  focused,
+  oldText,
+  newText,
+}: Props) {
   const theme = useEditorTheme();
   const host = useRef<HTMLDivElement | null>(null);
   const [diff, setDiff] = useState<monaco.editor.IStandaloneDiffEditor>();
   const [keys, setKeys] = useState<ViewKeys>();
+  useEffect(() => {
+    keys?.setKeys(focused);
+  }, [keys, focused]);
   const marks = useRef<readonly ViewMark[]>(node.marks ?? []);
   marks.current = node.marks ?? [];
   const decorations = useRef<
@@ -379,7 +379,7 @@ function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
     if (models === null) return;
     setText(models.original, oldText);
     setText(models.modified, newText);
-    const language = viewLanguage(node.language, node.new, node.old);
+    const language = node.language ?? "plaintext";
     monaco.editor.setModelLanguage(models.original, language);
     monaco.editor.setModelLanguage(models.modified, language);
     diff.updateOptions({

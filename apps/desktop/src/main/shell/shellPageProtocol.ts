@@ -10,29 +10,16 @@
  * another site, so Chromium draws it in a process of its own.
  */
 
+import { contentTypeOf } from "../contentTypes.js";
+import { PAGE_SCHEME } from "../../ipc/origins.js";
 import { readFile } from "node:fs/promises";
 import { extname, normalize, sep } from "node:path";
 import { electron } from "../electron.js";
-import { paletteStyleSheet, type ShellPalette } from "../../ipc/palette.js";
+import { paletteStyleSheet, type ShellPalette } from "../../model/palette.js";
 import { chromeVariables } from "../../model/windowLayout.js";
+import { isWithin } from "../../model/pathWithin.js";
 
-export const SHELL_SCHEME = "devhub-app";
 export { SHELL_ORIGIN } from "../../ipc/origins.js";
-
-/** The page is a Vite bundle: HTML, one script, one stylesheet, maybe fonts and images. */
-export const CONTENT_TYPES: Readonly<Record<string, string>> = {
-	".html": "text/html; charset=utf-8",
-	".js": "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	// The loops the compositor turns (`scripts/motion_images.py`).
-	".webp": "image/webp",
-	".woff2": "font/woff2",
-	// The grid's bundled Symbols Nerd Font Mono, as Nerd Fonts ships it.
-	".ttf": "font/ttf",
-};
 
 /**
  * Serve the page, already wearing the current theme.
@@ -51,25 +38,25 @@ export function registerShellPageProtocol(
 ): void {
 	const base = normalize(root).replace(new RegExp(`${sep}$`), "");
 
-	electron.protocol.handle(SHELL_SCHEME, async (request) => {
+	electron.protocol.handle(PAGE_SCHEME, async (request) => {
 		const url = new URL(request.url);
 		const path = normalize(`${base}${decodeURIComponent(url.pathname)}`);
-		if (path !== base && !path.startsWith(base + sep)) {
+		if (!isWithin(path, base)) {
 			// Not a mistake to route around: something asked this scheme for a
 			// file outside the page's own directory.
 			throw new Error(
-				`${SHELL_SCHEME}: refused ${request.url} — outside the App Shell page directory`,
+				`${PAGE_SCHEME}: refused ${request.url} — outside the App Shell page directory`,
 			);
 		}
 
-		const contentType = CONTENT_TYPES[extname(path).toLowerCase()];
+		const contentType = contentTypeOf(path);
 		if (!contentType) {
-			throw new Error(`${SHELL_SCHEME}: no content type for ${request.url}`);
+			throw new Error(`${PAGE_SCHEME}: no content type for ${request.url}`);
 		}
 
 		const bytes = await readFile(path);
 		const body =
-			contentType === CONTENT_TYPES[".html"]
+			extname(path).toLowerCase() === ".html"
 				? served(bytes.toString("utf8"), palette())
 				: bytes;
 
@@ -111,7 +98,7 @@ export function served(
 		// injection is silently doing nothing — which would show up as a window
 		// with no title bar and the wrong colour, and nowhere else.
 		throw new Error(
-			`${SHELL_SCHEME}: the App Shell page has no <html> or </head> to write into`,
+			`${PAGE_SCHEME}: the App Shell page has no <html> or </head> to write into`,
 		);
 	}
 

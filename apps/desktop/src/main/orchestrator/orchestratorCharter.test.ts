@@ -1,3 +1,5 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import { gateId } from "../../model/orchestrationIds.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +12,9 @@ import {
 	charterFor,
 	DEFAULT_WORKER_GUIDE,
 } from "./orchestratorCharter.js";
-import { forkMessage, gateCheckMessage } from "./forks.js";
+import { forkMessage, gateCheckMessage } from "./forkDelivery.js";
 import { TELL_USAGE } from "../cli/tell/command.js";
-import { reviewGatesWords } from "./events.js";
+import { reviewGatesWords } from "./eventWords.js";
 import {
 	orchestratorLaunchSkill,
 	orchestratorSkillPaths,
@@ -106,7 +108,7 @@ describe("the charter, by role", () => {
 		);
 		expect(text).not.toContain("レビュー係");
 		// The fork inherits the charter: its note repeats none of it.
-		const message = forkMessage({ texts: ["x"], events: [] }, "o");
+		const message = forkMessage({ texts: ["x"], events: [] }, anAgentId("o"));
 		expect(message).not.toContain("基準: …");
 		expect(message).not.toContain("憲章");
 		expect(message).toContain("(fork。メインリーダーは o)");
@@ -158,7 +160,7 @@ describe("the charter, by role", () => {
 				"取り消せることはすべて自分で決めて先に実行し",
 				"**エスカレーションはメンバーが上げる**",
 				"**あなたに回ったメンバーのエスカレーションは代理回答する**",
-				"あなたが答えるのは代理判断の escalation screen N answer だけ",
+				"あなたが答えるのは代理判断の escalation screen N answer … だけ",
 				"他人への連絡や本番反映",
 				"**通知はひとつの梯子を上る**",
 				"同じ段に 2 度は届かない",
@@ -203,7 +205,7 @@ describe("the charter, by role", () => {
 		);
 	});
 
-	it("has every leader turn raise a stumble on DevHub, even one wrong operation, as a new task in that turn (#120)", () => {
+	it("has every leader turn raise a stumble on DevHub, even one wrong operation, as a new task in that turn", () => {
 		// The router and every fork read the one `fork` charter.
 		const text = charterFor("fork", CLI);
 		expect(text).toContain(
@@ -219,7 +221,7 @@ describe("the charter, by role", () => {
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
 
-	it("has the leader answer for the master as a rule, a member's plan included, and release only what it must not answer (#89)", () => {
+	it("has the leader answer for the master as a rule, a member's plan included, and release only what it must not answer", () => {
 		const text = charterFor("fork", CLI);
 		// Delegated judgment is the default: the leader decides what it can,
 		// and releases only what the screener's criterion 3 says is the
@@ -244,7 +246,7 @@ describe("the charter, by role", () => {
 		expect(text).not.toContain("審査");
 		expect(text).not.toContain("send-back");
 		expect(text).toContain(
-			"メンバーが困ったこと (うまくいかない、断られた、通知や断りが不適当で何もできない) はエスカレーションではなく、メンバーに devhub --tell trouble new で上げさせる",
+			"メンバーが困ったこと (うまくいかない、断られた、通知や断りが不適当で何もできない) はエスカレーションではなく、メンバーに devhub --tell trouble new … で上げさせる",
 		);
 		// DevHub's rule-based kinds stay as they are.
 		expect(text).toContain(
@@ -306,7 +308,7 @@ describe("the charter, by role", () => {
 			});
 	});
 
-	it("names the devhub launcher by its full path in every role's head, as /devhub does: bare devhub is not on a fork's PATH (#383)", () => {
+	it("names the devhub launcher by its full path in every role's head, as /devhub does: bare devhub is not on a fork's PATH", () => {
 		for (const role of CHARTER_ROLES) {
 			const text = charterFor(role, CLI);
 			const head = text.split("\n\n").slice(0, 2).join("\n\n");
@@ -338,10 +340,10 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork", CLI);
 		for (const words of [
 			"**ささいな仕事は メンバー 1 人で終える**",
-			"agent new --task T --secondary --profile <レビューが得意なもの>",
+			"agent new --workspace <w> --task T --secondary --name <名前> --profile <レビューが得意なもの> --managed",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
-			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --step <工程> を上げ",
+			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new … --step <工程> を上げ",
 			'Issue のワークフロー工程が待ち (work = "waiting") の間は作業しない',
 			"カードを合うレーンに動かす",
 		])
@@ -353,7 +355,7 @@ describe("the charter, by role", () => {
 		expect(text).not.toContain("タスクリーダー");
 	});
 
-	it("has the leader name each member's profile at every start, from profile list, never by an order (#287)", () => {
+	it("has the leader name each member's profile at every start, from profile list, never by an order", () => {
 		const text = charterFor("fork", CLI);
 		expect(text).toContain(
 			"**メンバーのプロファイルは起動のたびにあなたが選ぶ**",
@@ -362,7 +364,7 @@ describe("the charter, by role", () => {
 		expect(text).toContain("devhub --tell profile list");
 		expect(text).toContain("member:");
 		expect(DEFAULT_WORKER_GUIDE).toContain("member: yes");
-		// A page is looked at in DevHub's browser, by everyone (#326).
+		// A page is looked at in DevHub's browser, by everyone.
 		expect(text).toContain(
 			"DevHub のブラウザ (devhub --tell browser navigate <URL> / wait-for --load / take-screenshot、/devhub-browser) で",
 		);
@@ -418,16 +420,16 @@ describe("the charter, by role", () => {
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
 		);
 		// The line has the facts; the question is the charter's alone.
-		expect(reviewGatesWords([{ id: 5, age: "2日", words: "Bob の承認" }])).toBe(
-			" / ゲート: gate=5 (2日前から; Bob の承認)",
-		);
+		expect(
+			reviewGatesWords([{ id: gateId(5), age: "2日", words: "Bob の承認" }]),
+		).toBe(" / ゲート: gate=5 (2日前から; Bob の承認)");
 	});
 });
 
-describe("what people and agents read names no category of 警報 / alarm (the owner: 「エスカレ・警報・不具合３つの区別いるんだろうか」)", () => {
+describe("what people and agents read names no category of 警報 / alarm", () => {
 	it("the charter of every role, the skills, the injected texts and the notices' titles", async () => {
 		const { INJECTED_TEXTS } = await import("../../model/injectedTexts.js");
-		const { STANDING_KINDS } = await import("../../model/standing.js");
+		const { ROW_RULES } = await import("../../model/row.js");
 		const { DEVHUB_SKILLS } = await import("../agent/devhubSkill.js");
 		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
 		const texts: [string, string][] = [
@@ -441,7 +443,7 @@ describe("what people and agents read names no category of 警報 / alarm (the o
 			...Object.entries(INJECTED_TEXTS).map(
 				([name, one]) => [`injected ${name}`, one.text] as [string, string],
 			),
-			...Object.entries(STANDING_KINDS).map(
+			...Object.entries(ROW_RULES).map(
 				([name, one]) => [`notice ${name}`, one.title] as [string, string],
 			),
 		];
@@ -453,7 +455,7 @@ describe("what people and agents read names no category of 警報 / alarm (the o
 	});
 });
 
-describe("what agents read names only flags the CLI takes (#307: the charter named --purpose after it was retired; #374: --add after it was)", () => {
+describe("what agents read names only flags the CLI takes", () => {
 	/** Every text an agent reads that names commands, by where it is. */
 	const readTexts = async (): Promise<[string, string][]> => {
 		const { INJECTED_TEXTS } = await import("../../model/injectedTexts.js");
@@ -478,7 +480,7 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 	};
 
 	it("the charter of every role, the worker guide, the skills, the injected texts and the help name no retired flag", async () => {
-		const { RETIRED_FLAGS } = await import("../cli/tell/command.js");
+		const { RETIRED_FLAGS } = await import("../cli/tell/line.js");
 		const texts = await readTexts();
 		const retired = Object.keys(RETIRED_FLAGS);
 		expect(retired).toContain("--purpose");
@@ -491,51 +493,5 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 			}).toEqual({ where, found: [] });
 		// 「閉じて開き直す」 hands the next start to the leader's choice.
 		expect(charterFor("fork", CLI)).not.toContain("同じ用途");
-	});
-
-	it("every command they name with a flag is read by the parser with that flag: none refused for a flag its verb does not take", async () => {
-		const { parseTellArguments } = await import("../cli/tell/command.js");
-		const { VERB_CARDS } = await import("../../model/ruleCards.js");
-		const spelled = [
-			...new Set(Object.values(VERB_CARDS).map((card) => card.spelled)),
-		].sort((a, b) => b.length - a.length);
-		const escaped = (words: string) =>
-			words.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-		// A command named in prose: its verb, then its words — a quoted
-		// value, a <placeholder>, an [optional part], a {TEMPLATE} field
-		// or a plain word — up to the first that is none of them (a
-		// Japanese word, a 「/」 between alternatives).
-		const word = String.raw`(?:"[^"\n]*"|'[^'\n]*'|<[^>\n]*>|\[[^\]\n]*\]|\{[A-Z_]+\}|(?!\/ )[A-Za-z0-9%=_.:/-]+)`;
-		const mention = new RegExp(
-			String.raw`(?<![A-Za-z-])(?:--json )?(?:${spelled.map(escaped).join("|")})(?: ${word})*`,
-			"gu",
-		);
-		// Refused for a flag: retired, another command's, or none of this one's.
-		const flagRefused =
-			/はここでは使えないオプションです|のオプションではありません|はなくなりました|には付けられません/u;
-		let checked = 0;
-		for (const [where, text] of await readTexts())
-			for (const [named] of text.matchAll(mention)) {
-				if (!/ --[a-z]/u.test(named)) continue;
-				checked += 1;
-				const words = named
-					.replace(/\[[^\]]*\]/gu, "")
-					.replace(/"[^"]*"|'[^']*'|<[^>]*>|\{[A-Z_]+\}/gu, "1")
-					.trim()
-					.split(/\s+/u)
-					// A one-letter placeholder (N, T, G) is an id.
-					.map((one) => (/^[A-Z]$/u.test(one) ? "1" : one));
-				const parsed = parseTellArguments(words);
-				const refused =
-					parsed.kind === "invalid" && flagRefused.test(parsed.message)
-						? parsed.message
-						: undefined;
-				expect({ where, named, refused }).toEqual({
-					where,
-					named,
-					refused: undefined,
-				});
-			}
-		expect(checked).toBeGreaterThan(100);
 	});
 });

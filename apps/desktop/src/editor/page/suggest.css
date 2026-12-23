@@ -1,0 +1,413 @@
+/* ---- the completion menu: Monaco's suggest widget, the one menu ------------ */
+
+/* Monaco draws its widgets from its `--vscode-*` colours; here they are the
+   design language's, so its suggest widget, its details and its signature
+   help are floats (`.mac-float`) and their rows the one list row: one fact,
+   written once. */
+.devhub-editor-page .monaco-editor {
+  --vscode-editorWidget-background: var(--raised);
+  --vscode-editorWidget-foreground: var(--primary);
+  --vscode-editorWidget-border: var(--line);
+  --vscode-editorSuggestWidget-background: var(--raised);
+  --vscode-editorSuggestWidget-foreground: var(--primary);
+  --vscode-editorSuggestWidget-border: var(--line);
+  --vscode-editorSuggestWidget-selectedBackground: var(--selection-focused);
+  --vscode-editorSuggestWidget-selectedForeground: var(--primary);
+  --vscode-editorSuggestWidget-selectedIconForeground: var(--primary);
+  --vscode-editorSuggestWidget-highlightForeground: var(--accent);
+  --vscode-editorSuggestWidget-focusHighlightForeground: var(--accent);
+  --vscode-editorHoverWidget-background: var(--raised);
+  --vscode-editorHoverWidget-border: var(--line);
+  --vscode-list-hoverBackground: var(--wash);
+  --vscode-focusBorder: transparent;
+  --vscode-widget-shadow: transparent;
+}
+
+/* The menu, its details beside it, and signature help: the float's surface,
+   edge, corner and shadow. */
+.devhub-editor-page
+  .monaco-editor
+  :is(.suggest-widget, .suggest-details, .parameter-hints-widget) {
+  border: 0 !important;
+  border-radius: var(--radius-medium);
+  background: var(--raised) !important;
+  box-shadow: var(--elevation-float);
+  overflow: hidden;
+}
+
+/* The rows are the code's type, as every editor's are: a completion is
+   text the buffer will hold (the label, in the Editor's font); its detail
+   dimmed at the row's right is the UI's words, in the UI's face. Monaco
+   sizes the rows for it.
+
+   Padded `--space-1` (`monaco/load.ts` `padMenu`): above and below by
+   its edge, which Monaco counts and is drawn clear on the float's ground;
+   at the sides each row is inset by it. No row's corner touches the
+   menu's. One width for every menu, the Editor's and the command line's:
+   a float's width (`--float-width`), whatever its rows say, so a label and
+   its detail at the right read whole and the menu never jumps as the rows
+   change; narrower only where there is no room. */
+.devhub-editor-page .monaco-editor .suggest-widget {
+  border-block: var(--space-1) solid transparent !important;
+  width: min(var(--float-width), 100%) !important;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+/* Atom's autocomplete, row by row (`docs/design-language.md` "Completion
+   menu"): a roomy row (`fontOptions`), the kind as a small square tinted
+   with its own colour at the left, the label with the typed characters
+   emphasised, a dim detail at the right; the selected row a quiet wash of
+   the accent (its icon in the ink: Monaco colours a selected row's icon
+   with one colour). */
+.devhub-editor-page .monaco-editor .suggest-widget .monaco-list-row {
+  left: var(--space-1);
+  width: calc(100% - 2 * var(--space-1));
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-small);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .suggest-icon {
+  flex: none;
+  justify-content: center;
+  align-self: center;
+  /* In the 16 column, clear of the row's edges (a row is `--row-height`,
+     `monaco/options.ts`): its corners never touch the row's. */
+  width: var(--icon-size);
+  height: var(--icon-size);
+  margin-right: var(--space-2);
+  border-radius: var(--radius-small);
+  background: color-mix(in oklab, currentcolor 18%, transparent);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .suggest-icon::before {
+  font-size: var(--icon-size-small);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .monaco-highlighted-label
+  .highlight {
+  font-weight: var(--weight-semibold);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right {
+  margin-left: var(--space-3);
+}
+
+/* No file-icon slot before a label that has no file icon: the kind badge
+   is the row's one mark. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  .monaco-icon-label:not(.file-icon)::before {
+  display: none;
+}
+
+/* The row gives the label first: the label (what accepting inserts) reads
+   whole, and the short detail (a command's title, a value, a type; Atom's
+   right label, dim, at the row's right) takes only the width left beside
+   it, cut with an ellipsis where it does not fit. No share of the row is
+   reserved for either: the label is cut only when it alone is wider than
+   the row. The detail's column has no width of its own (basis 0), so it
+   grows into what the label leaves and never takes from it; Monaco's own
+   cap on it (70%) and its fixed label are replaced. A detail that every
+   row would say alike is not given (`model/commandLine.ts`). The long
+   description is the details panel's, beside the menu. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left
+  > .monaco-icon-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right
+  > .details-label {
+  display: inline;
+  overflow: hidden;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--secondary);
+  /* The UI's words (a command's title, a value, a type), in the UI's face
+     and spacing inside the menu of code (`docs/design-language.md`). */
+  font-family: var(--font-ui);
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A disabled item (`CompletionItem.disabled`, marked on its row by
+   `monaco/load.ts` `markDisabledRows`: offered, but it would do nothing
+   now): the state's one treatment (`docs/design-language.md` "States"),
+   `--tertiary` ink on every part of the row, its kind's mark included,
+   as a disabled list row's (`macos.css` `.mac-list-row[aria-disabled]`);
+   its grounds are the list's, said by no second rule here. Selected, it
+   keeps the selection's ground: where the keys are is said whatever it
+   is on. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row[data-disabled]
+  :is(.suggest-icon, .monaco-icon-label, .details-label) {
+  color: var(--tertiary) !important;
+}
+
+/* The details panel (VS Code's suggest details), one for every source
+   (a command, a setting, a language server's item): beside the menu, on
+   its right where there is room, as wide as its widest line and as tall
+   as its text, never shorter than the menu (`monaco/load.ts`
+   `fitDetails`). Its first line is the signature, code; under it the
+   description, prose in the UI's type with code in the code role, as a
+   hover's. Its spacing is inside its two parts (Monaco measures their
+   height to size it: a margin or a padding of the body would be cut). */
+.devhub-editor-page .monaco-editor .suggest-details {
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .header
+  > :is(.type, .type.auto-wrap) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  opacity: 1;
+  color: var(--primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > :is(.docs, .docs.markdown-docs) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--primary);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .docs.markdown-docs
+  > :is(div, span:not(:empty)) {
+  padding: 0;
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs p {
+  margin: 0 0 var(--space-2);
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs > div > :last-child,
+.devhub-editor-page .monaco-editor .suggest-details .docs p:last-child {
+  margin-bottom: 0;
+}
+
+/* A signature and the documentation are two sections, a hairline between
+   them (drawn, so it takes no room Monaco would not count), as a hover's;
+   either alone is one. No close button: the panel goes with the menu. */
+.devhub-editor-page .monaco-editor .suggest-details.detail-and-doc .docs {
+  box-shadow: inset 0 var(--hairline) var(--line-soft);
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-details
+  > .monaco-scrollable-element
+  > .body
+  > .header
+  > .codicon-close {
+  display: none;
+}
+
+.devhub-editor-page .monaco-editor .suggest-details .docs :is(code, pre) {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+}
+
+/* The selected completion keeps its kind's colour (Atom's autocomplete):
+   Monaco paints every icon of the focused row in one colour
+   (`editorSuggestWidget.selectedIconForeground`), so its own kind rules
+   (`symbolIcons.css`) are restated for the focused row, one per kind it
+   has (`designLanguage.test.ts` holds the two lists equal). */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row.focused
+  .codicon {
+  &.codicon-symbol-array {
+    color: var(--vscode-symbolIcon-arrayForeground);
+  }
+  &.codicon-symbol-boolean {
+    color: var(--vscode-symbolIcon-booleanForeground);
+  }
+  &.codicon-symbol-class {
+    color: var(--vscode-symbolIcon-classForeground);
+  }
+  &.codicon-symbol-method {
+    color: var(--vscode-symbolIcon-methodForeground);
+  }
+  &.codicon-symbol-color {
+    color: var(--vscode-symbolIcon-colorForeground);
+  }
+  &.codicon-symbol-constant {
+    color: var(--vscode-symbolIcon-constantForeground);
+  }
+  &.codicon-symbol-constructor {
+    color: var(--vscode-symbolIcon-constructorForeground);
+  }
+  &.codicon-symbol-enum {
+    color: var(--vscode-symbolIcon-enumeratorForeground);
+  }
+  &.codicon-symbol-enum-member {
+    color: var(--vscode-symbolIcon-enumeratorMemberForeground);
+  }
+  &.codicon-symbol-event {
+    color: var(--vscode-symbolIcon-eventForeground);
+  }
+  &.codicon-symbol-field {
+    color: var(--vscode-symbolIcon-fieldForeground);
+  }
+  &.codicon-symbol-file {
+    color: var(--vscode-symbolIcon-fileForeground);
+  }
+  &.codicon-symbol-folder {
+    color: var(--vscode-symbolIcon-folderForeground);
+  }
+  &.codicon-symbol-function {
+    color: var(--vscode-symbolIcon-functionForeground);
+  }
+  &.codicon-symbol-interface {
+    color: var(--vscode-symbolIcon-interfaceForeground);
+  }
+  &.codicon-symbol-key {
+    color: var(--vscode-symbolIcon-keyForeground);
+  }
+  &.codicon-symbol-keyword {
+    color: var(--vscode-symbolIcon-keywordForeground);
+  }
+  &.codicon-symbol-module {
+    color: var(--vscode-symbolIcon-moduleForeground);
+  }
+  &.codicon-symbol-namespace {
+    color: var(--vscode-symbolIcon-namespaceForeground);
+  }
+  &.codicon-symbol-null {
+    color: var(--vscode-symbolIcon-nullForeground);
+  }
+  &.codicon-symbol-number {
+    color: var(--vscode-symbolIcon-numberForeground);
+  }
+  &.codicon-symbol-object {
+    color: var(--vscode-symbolIcon-objectForeground);
+  }
+  &.codicon-symbol-operator {
+    color: var(--vscode-symbolIcon-operatorForeground);
+  }
+  &.codicon-symbol-package {
+    color: var(--vscode-symbolIcon-packageForeground);
+  }
+  &.codicon-symbol-property {
+    color: var(--vscode-symbolIcon-propertyForeground);
+  }
+  &.codicon-symbol-reference {
+    color: var(--vscode-symbolIcon-referenceForeground);
+  }
+  &.codicon-symbol-snippet {
+    color: var(--vscode-symbolIcon-snippetForeground);
+  }
+  &.codicon-symbol-string {
+    color: var(--vscode-symbolIcon-stringForeground);
+  }
+  &.codicon-symbol-struct {
+    color: var(--vscode-symbolIcon-structForeground);
+  }
+  &.codicon-symbol-text {
+    color: var(--vscode-symbolIcon-textForeground);
+  }
+  &.codicon-symbol-type-parameter {
+    color: var(--vscode-symbolIcon-typeParameterForeground);
+  }
+  &.codicon-symbol-unit {
+    color: var(--vscode-symbolIcon-unitForeground);
+  }
+  &.codicon-symbol-variable {
+    color: var(--vscode-symbolIcon-variableForeground);
+  }
+}

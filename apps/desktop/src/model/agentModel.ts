@@ -11,12 +11,13 @@
  * profile, so the choice is also written down with the session
  * (`session-meta.json`, `recently_closed`) and given to it again.
  *
- * The names are Claude's: its aliases `haiku`, `sonnet` and `opus`, or a full
- * model id, passed through as they are. DevHub keeps no list of model ids —
- * the CLI is the one that knows them — so a name is only checked to be one
- * word that cannot be read as another flag.
+ * The names are Claude's: its aliases (`MODEL_ALIASES`), or a full model id,
+ * passed through as they are. DevHub keeps no list of model ids — the CLI is
+ * the one that knows them — so a name is only checked to be one word that
+ * cannot be read as another flag.
  */
 
+import type { AgentProfileKind } from "./agentProfile.js";
 import { argumentValue, namedOnCommandLine } from "./cliDefaults.js";
 
 /**
@@ -31,16 +32,21 @@ export interface StartModel {
 }
 
 /** Claude's aliases for its current models, cheapest first. */
-export const MODEL_ALIASES = ["haiku", "sonnet", "opus"] as const;
+export const MODEL_ALIASES = ["haiku", "sonnet", "opus", "fable"] as const;
 
 /** One word: a letter or digit first, then what model ids are made of. */
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,127}$/u;
 
+/** Whether `name` can be a model name, of any CLI's: nothing that reads as a flag. */
+export function isModelName(name: string): boolean {
+  return MODEL_NAME.test(name);
+}
+
 /** Why `name` cannot be a model name, in a sentence; undefined when it can. */
 export function modelProblem(name: string): string | undefined {
-  return MODEL_NAME.test(name)
+  return isModelName(name)
     ? undefined
-    : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-sonnet-4-5 のような完全なモデル id (1 語、128 文字まで)。${JSON.stringify(name)} は使えません`;
+    : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。${JSON.stringify(name)} は使えません`;
 }
 
 /**
@@ -63,6 +69,14 @@ export function modelOf(args: readonly string[]): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
+/** The `--model` a Claude profile's arguments name (an Agent's, or one of the settings'); another CLI's name none DevHub reads. */
+export function claudeModel(profile: {
+  readonly kind: AgentProfileKind;
+  readonly args: readonly string[];
+}): string | undefined {
+  return profile.kind === "claude" ? modelOf(profile.args) : undefined;
+}
+
 /**
  * `args` with `model` as their one `--model`: every `--model <x>` and
  * `--model=<x>` taken out, and `--model <model>` put at the end.
@@ -71,17 +85,26 @@ export function withModel(
   args: readonly string[],
   model: string,
 ): readonly string[] {
+  return withArgument(args, "--model", model);
+}
+
+/** `args` with `value` as the one `flag` in them, at the end. */
+export function withArgument(
+  args: readonly string[],
+  flag: string,
+  value: string,
+): readonly string[] {
   const kept: string[] = [];
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at]!;
-    if (arg === "--model") {
+    if (arg === flag) {
       at += 1;
       continue;
     }
-    if (arg.startsWith("--model=")) continue;
+    if (arg.startsWith(`${flag}=`)) continue;
     kept.push(arg);
   }
-  return [...kept, "--model", model];
+  return [...kept, flag, value];
 }
 
 /**

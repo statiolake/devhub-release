@@ -1,8 +1,7 @@
 /**
  * The versioned terminal wire contract: attach, detach and their refusals.
  *
- * Ported from the Tauri app's `src-tauri/src/terminal/contract.rs`. What a
- * control client and its page say to each other once it is attached is
+ * What a control client and its page say to each other once it is attached is
  * `terminalControl.ts`'s, over the page's port to the pty host.
  *
  * The contract carries only the semantic surface key and the opaque attachment
@@ -13,18 +12,29 @@
  * the main process, the preload, and the page alike.
  */
 
-import type { ControlRequest } from "./terminalControl.js";
+import { type Bridge, call, family, nothing, push } from "./calls.js";
+import {
+	between,
+	count,
+	exactly,
+	named,
+	oneOf,
+	such,
+	type Take,
+	takes,
+	text,
+} from "./takes.js";
+import type { ViewRequest } from "./terminalControl.js";
+import { truncateDetail } from "../model/failure.js";
+import { Refusal } from "../model/refusal.js";
+import { isCanonicalUuid } from "../model/ids.js";
+import { isPageId, type PageId } from "../model/pageId.js";
 
 export const TERMINAL_PROTOCOL_VERSION = 1 as const;
-export const MAX_ATTACH_REQUEST_BYTES = 16 * 1024;
-export const MAX_SURFACE_KEY_BYTES = 256;
-export const MAX_ATTACHMENT_ID_BYTES = 64;
-export const MAX_ERROR_SUMMARY_BYTES = 256;
-export const MIN_COLS = 1;
-export const MAX_COLS = 500;
-export const MIN_ROWS = 1;
-export const MAX_ROWS = 500;
-export const MAX_PIXEL = 10_000;
+const MAX_SURFACE_KEY_BYTES = 256;
+/** The most columns, and rows, a terminal has: at its attach and after it. */
+export const MAX_CELLS = 500;
+const MAX_PIXEL = 10_000;
 /** Generations travel as a Number: the exact safe-integer ceiling. */
 export const MAX_TARGET_GENERATION = 9_007_199_254_740_991;
 
@@ -67,7 +77,7 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	invalid_resize: "ターミナルのサイズが不正です。",
 	channel_closed: "ターミナルのビューが切断されています。",
 	runtime_unavailable: "ターミナルのランタイムを使用できません。",
-	runtime_timed_out: "The terminal runtime did not answer in time.",
+	runtime_timed_out: "ターミナルのランタイムが時間内に応答しませんでした。",
 	runtime_incompatible: "このバージョンの tmux には対応していません。",
 	workspace_closing: "このワークスペースは閉じる処理中です。",
 	workspace_root_missing: "ワークスペースのフォルダがもう存在しません。",
@@ -75,33 +85,6 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	host_restarted: "ターミナルのホストが再起動しました。再接続しています。",
 	internal: "ターミナルのランタイムがリクエストを完了できませんでした。",
 };
-
-/**
- * Fit a summary inside the bound the wire keeps it to.
- *
- * A search list is as long as the user's PATH, and a sentence the wire refuses
- * would turn a legible failure into an unrelated framing error — the failure
- * about the failure, which is the worst outcome of the three.
- */
-function boundedSummary(summary: string): string {
-	const encoder = new TextEncoder();
-	if (encoder.encode(summary).byteLength <= MAX_ERROR_SUMMARY_BYTES) {
-		return summary;
-	}
-	const ellipsis = "…";
-	const budget = MAX_ERROR_SUMMARY_BYTES - encoder.encode(ellipsis).byteLength;
-	let kept = "";
-	let bytes = 0;
-	// Whole code points, so the truncation can never split one and produce a
-	// string whose byte length the decoder measures differently.
-	for (const character of summary) {
-		const width = encoder.encode(character).byteLength;
-		if (bytes + width > budget) break;
-		kept += character;
-		bytes += width;
-	}
-	return kept + ellipsis;
-}
 
 /**
  * The one failure type the terminal raises.
@@ -117,20 +100,20 @@ export interface TerminalFailureOptions extends ErrorOptions {
 	 * Only for a failure whose stock words leave out the whole diagnostic — a
 	 * runtime that is unavailable because a *named* executable was not found in
 	 * *named* directories. It is composed from DevHub's own configuration, never
-	 * from provider output; see `PortFailure.detail`.
+	 * from provider output; see `PortFailure`.
 	 */
 	readonly summary?: string;
 }
 
-export class TerminalFailure extends Error {
+export class TerminalFailure extends Refusal {
 	readonly code: TerminalErrorCode;
 	readonly summary: string;
 
 	constructor(code: TerminalErrorCode, options?: TerminalFailureOptions) {
 		// The wire carries only the code and its summary. The cause stays on
 		// this side, where the log and the root handler can still read why.
-		const summary = boundedSummary(options?.summary ?? ERROR_SUMMARIES[code]);
-		super(summary, { cause: options?.cause });
+		const summary = truncateDetail(options?.summary ?? ERROR_SUMMARIES[code]);
+		super(summary, undefined, { cause: options?.cause });
 		this.name = "TerminalFailure";
 		this.code = code;
 		this.summary = summary;
@@ -176,34 +159,6 @@ export interface TerminalDetachRequest {
 }
 
 /**
- * Channel names. Requests are `invoke`/`handle`; the rest are main's pushes.
- */
-export const TERMINAL_CHANNELS = {
-	attach: "devhub:terminal:attach",
-	detach: "devhub:terminal:detach",
-	/**
-	 * Page → main: "Restart Terminals". The pty host is started afresh and
-	 * every page is told (`revived`); the tmux sessions are untouched.
-	 */
-	restart: "devhub:terminal:restart",
-	/**
-	 * Main → page: the page's `MessagePort` to the pty host of a generation
-	 * (`main/ptyHost/`). A control client the host runs talks to its page
-	 * there; attach and detach stay main's.
-	 */
-	port: "devhub:terminal:port",
-	/** Main → page: the pty host of a generation ended; its clients are gone. */
-	restarted: "devhub:terminal:restarted",
-	/**
-	 * Main → page: attach again if you have no client. To every page, with
-	 * no key: the terminals were restarted (`restart`). To one page, with a
-	 * surface key: that surface's attach failed and its machine has since
-	 * connected (a Tailscale sign-in finished, a host came back).
-	 */
-	revived: "devhub:terminal:revived",
-} as const;
-
-/**
  * What main answers an attach with: the result, and for a client the pty host
  * runs, the generation of the host whose port carries it. The preload makes a
  * `TerminalResult` of it for the page.
@@ -226,98 +181,13 @@ export type TerminalResult<T> =
 	| { readonly ok: false; readonly error: TerminalError };
 
 /**
- * The surface the preload puts on `window.devhub.terminal`.
- *
- * Every call is addressed by `channelId`: the page's identity for one mounted
- * terminal surface. It is what lets one page hold several surfaces at once and
- * still have each request and each message belong to exactly one of them.
- *
- * A refusal comes back as a `TerminalResult`, not as a thrown error: a custom
- * error class does not survive the context bridge with its code intact, and the
- * code is the contract. The page's client is where a refusal becomes a throw.
- */
-export interface DevhubTerminalApi {
-	/** `onMessage`: the client's `ControlToPage` news, in order. */
-	attach(
-		channelId: string,
-		request: TerminalAttachRequest,
-		onMessage: (message: unknown) => void,
-	): Promise<TerminalResult<TerminalAttachReceipt>>;
-	/** A control client's request (`terminalControl.ts`). */
-	control(
-		channelId: string,
-		request: ControlRequest,
-	): Promise<TerminalResult<void>>;
-	detach(
-		channelId: string,
-		request: TerminalDetachRequest,
-	): Promise<TerminalResult<void>>;
-	/** "Restart Terminals": the pty host started afresh (`TERMINAL_CHANNELS.restart`). */
-	restart(): Promise<void>;
-	/**
-	 * Attach again if without a client (`TERMINAL_CHANNELS.revived`): every
-	 * surface, or only the one `surfaceKey` names. The unsubscribe.
-	 */
-	onRevived(listener: (surfaceKey?: string) => void): () => void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function exactKeys(
-	value: Record<string, unknown>,
-	keys: readonly string[],
-): boolean {
-	const expected = new Set(keys);
-	const actual = Object.keys(value);
-	return (
-		actual.length === keys.length && actual.every((key) => expected.has(key))
-	);
-}
-
-function utf8Length(value: string): number {
-	return new TextEncoder().encode(value).byteLength;
-}
-
-// --- Validation -----------------------------------------------------------
-//
-// Every validator below is the exact rule the Rust enforced, with the same
-// error code, so a request rejected on one side is rejected on the other.
-
-/**
- * Whether a `revived` names this surface: with no key it is every surface
- * ("Restart Terminals"); with one, only the surface that key is.
- */
-export function revivesSurface(
-	only: string | undefined,
-	surfaceKey: string,
-): boolean {
-	return only === undefined || only === surfaceKey;
-}
-
-/** What `revived` carried, as the key it names or none. */
-export function revivedKey(payload: unknown): string | undefined {
-	return typeof payload === "string" ? payload : undefined;
-}
-
-export function validateSchema(schemaVersion: unknown): void {
-	if (schemaVersion !== TERMINAL_PROTOCOL_VERSION) {
-		throw new TerminalFailure("invalid_request");
-	}
-}
-
-const UUID_PATTERN =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-
-/**
  * An Agent's surface.
  *
  * An Agent's terminal is a PTY as a pane is, so it is a key this channel
  * answers about rather than a channel of its own. It is listed here because
- * the grammar is checked at the wire, before anything resolves it: a key this
- * function does not know is refused, so a new kind of surface has to be
- * admitted here on purpose and cannot arrive by accident.
+ * the grammar is checked at the wire (`terminalSurface`), before anything
+ * resolves it: a key it does not know is refused, so a new kind of surface has
+ * to be admitted here on purpose and cannot arrive by accident.
  */
 export const AGENT_SURFACE_PREFIX = "agent:";
 
@@ -327,8 +197,6 @@ export const AGENT_SURFACE_PREFIX = "agent:";
  */
 export const PAGE_SURFACE_PREFIX = "page:";
 
-const PAGE_ID_PATTERN = /^r[a-z0-9]{8}$/u;
-
 /** The surface key for a Workspace's pane. */
 export function pageSurfaceKey(workspaceId: string, id: string): string {
 	return `${PAGE_SURFACE_PREFIX}${workspaceId}:${id}`;
@@ -337,7 +205,7 @@ export function pageSurfaceKey(workspaceId: string, id: string): string {
 /** The Workspace and pane a page's surface key names; undefined for another key. */
 export function pageOfSurface(
 	surfaceKey: string,
-): { readonly workspaceId: string; readonly id: string } | undefined {
+): { readonly workspaceId: string; readonly id: PageId } | undefined {
 	if (!surfaceKey.startsWith(PAGE_SURFACE_PREFIX)) return undefined;
 	const [workspaceId, id, ...rest] = surfaceKey
 		.slice(PAGE_SURFACE_PREFIX.length)
@@ -346,8 +214,8 @@ export function pageOfSurface(
 		workspaceId === undefined ||
 		id === undefined ||
 		rest.length > 0 ||
-		!UUID_PATTERN.test(workspaceId) ||
-		!PAGE_ID_PATTERN.test(id)
+		!isCanonicalUuid(workspaceId) ||
+		!isPageId(id)
 	)
 		return undefined;
 	return { workspaceId, id };
@@ -371,126 +239,140 @@ export function agentSurfaceKey(agentId: string): string {
 	return `${AGENT_SURFACE_PREFIX}${agentId}`;
 }
 
-export function validateSurfaceKey(value: unknown): string {
-	if (typeof value !== "string") throw new TerminalFailure("invalid_surface");
-	if (
-		value.length === 0 ||
-		utf8Length(value) > MAX_SURFACE_KEY_BYTES ||
-		/[\s\0]/u.test(value)
-	) {
-		throw new TerminalFailure("invalid_surface");
-	}
-	const valid =
-		(value.startsWith(AGENT_SURFACE_PREFIX) &&
-			UUID_PATTERN.test(value.slice(AGENT_SURFACE_PREFIX.length))) ||
-		pageOfSurface(value) !== undefined;
-	if (!valid) throw new TerminalFailure("invalid_surface");
-	return value;
+// --- What a page may say of a terminal --------------------------------------
+
+/** A surface's key, of the kinds above. */
+export const terminalSurface = such(
+	text,
+	(key) =>
+		new TextEncoder().encode(key).byteLength <= MAX_SURFACE_KEY_BYTES &&
+		(pageOfSurface(key) !== undefined ||
+			(key.startsWith(AGENT_SURFACE_PREFIX) &&
+				isCanonicalUuid(key.slice(AGENT_SURFACE_PREFIX.length)))),
+	"a terminal's surface",
+);
+
+const cells = between(1, MAX_CELLS);
+/** How large a terminal is: as it is attached, and as it is made after. */
+export const terminalCells = { cols: cells, rows: cells };
+const pixels = between(0, MAX_PIXEL);
+
+const schemaVersion = oneOf(TERMINAL_PROTOCOL_VERSION);
+
+const attachRequest: Take<TerminalAttachRequest> = exactly({
+	schemaVersion,
+	surfaceKey: terminalSurface,
+	targetGeneration: oneOf(0),
+	...terminalCells,
+	pixelWidth: pixels,
+	pixelHeight: pixels,
+});
+
+/** Whose client it is: what every request but an attach names. */
+export const attachmentIdentity = {
+	surfaceKey: terminalSurface,
+	attachmentId: such(
+		text,
+		(id) => /^[0-9a-f]{32}$/u.test(id),
+		"an attachment's id",
+	),
+	targetGeneration: count,
+};
+
+const detachRequest: Take<TerminalDetachRequest> = exactly({
+	schemaVersion,
+	...attachmentIdentity,
+});
+
+/**
+ * What a terminal's page says to main: attach, detach, and what the page is
+ * told of the pty host. The page has it as `DevhubTerminalApi`, which its
+ * preload (`preload/terminal.ts`) makes of this and of the port.
+ */
+export const TERMINAL_CALLS = family(
+	"terminal",
+	{
+		/**
+		 * The page that asks holds the client. That it cannot be attached is an
+		 * answer (`TerminalResult`), never a rejection.
+		 */
+		attach: call<
+			(channelId: string, request: TerminalAttachRequest) => TerminalAttachReply
+		>({
+			heard: takes(["channelId", named], ["request", attachRequest]),
+		}),
+		/** As `attach`: the client is the page's own, and a refusal is an answer. */
+		detach: call<
+			(
+				channelId: string,
+				request: TerminalDetachRequest,
+			) => TerminalResult<void>
+		>({
+			heard: takes(["channelId", named], ["request", detachRequest]),
+		}),
+		/**
+		 * "Restart Terminals": the pty host is started afresh and every page is
+		 * told (`onRevived`); the tmux sessions are untouched.
+		 */
+		restart: call<() => void>({ heard: nothing }),
+		/** The pty host of a generation ended; its clients are gone. */
+		onRestarted: push<{ readonly generation: number }>(),
+		/**
+		 * Attach again if you have no client. To every page, with no key: the
+		 * terminals were restarted (`restart`). To one page, with a surface key:
+		 * that surface's attach failed and its machine has since connected (a
+		 * Tailscale sign-in finished, a host came back).
+		 */
+		onRevived: push<string | undefined>(),
+	},
+	"page",
+);
+
+/**
+ * The page's `MessagePort` to the pty host of a generation (`main/ptyHost/`),
+ * with that generation (`{ generation }`): a control client the host runs
+ * talks to its page there. A port is transferred with its message, so this is
+ * no push of a family: the preload takes the port and keeps it.
+ */
+export const TERMINAL_PORT_CHANNEL = "devhub:terminal:port";
+
+/**
+ * The surface the preload puts on `window.devhub.terminal`.
+ *
+ * Every call is addressed by `channelId`: the page's identity for one mounted
+ * terminal surface. It is what lets one page hold several surfaces at once and
+ * still have each request and each message belong to exactly one of them.
+ *
+ * A refusal comes back as a `TerminalResult`, not as a thrown error: a custom
+ * error class does not survive the context bridge with its code intact, and the
+ * code is the contract. The page's client is where a refusal becomes a throw.
+ */
+export interface DevhubTerminalApi
+	extends Pick<Bridge<typeof TERMINAL_CALLS>, "restart" | "onRevived"> {
+	/** `onMessage`: the client's `ControlToPage` news, in order. */
+	attach(
+		channelId: string,
+		request: TerminalAttachRequest,
+		onMessage: (message: unknown) => void,
+	): Promise<TerminalResult<TerminalAttachReceipt>>;
+	/** A control client's request (`terminalControl.ts`). */
+	control(
+		channelId: string,
+		request: ViewRequest,
+	): Promise<TerminalResult<void>>;
+	detach(
+		channelId: string,
+		request: TerminalDetachRequest,
+	): Promise<TerminalResult<void>>;
 }
 
-export function validateAttachmentId(value: unknown): string {
-	if (typeof value !== "string" || !/^[0-9a-f]{32}$/u.test(value)) {
-		throw new TerminalFailure("wrong_attachment");
-	}
-	return value;
-}
-
-function safeInteger(value: unknown, code: TerminalErrorCode): number {
-	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-		throw new TerminalFailure(code);
-	}
-	return value;
-}
-
-export function validateSize(value: unknown): TerminalSize {
-	if (!isRecord(value)) throw new TerminalFailure("invalid_resize");
-	const cols = safeInteger(value.cols, "invalid_resize");
-	const rows = safeInteger(value.rows, "invalid_resize");
-	const pixelWidth = safeInteger(value.pixelWidth, "invalid_resize");
-	const pixelHeight = safeInteger(value.pixelHeight, "invalid_resize");
-	if (
-		cols < MIN_COLS ||
-		cols > MAX_COLS ||
-		rows < MIN_ROWS ||
-		rows > MAX_ROWS ||
-		pixelWidth > MAX_PIXEL ||
-		pixelHeight > MAX_PIXEL
-	) {
-		throw new TerminalFailure("invalid_resize");
-	}
-	return { cols, rows, pixelWidth, pixelHeight };
-}
-
-export function validateTargetGeneration(value: unknown): number {
-	const generation = safeInteger(value, "wrong_attachment");
-	if (generation === 0 || generation > MAX_TARGET_GENERATION) {
-		throw new TerminalFailure("wrong_attachment");
-	}
-	return generation;
-}
-
-export function validateAttachRequest(value: unknown): TerminalAttachRequest {
-	if (!isRecord(value)) throw new TerminalFailure("invalid_request");
-	const keys = [
-		"schemaVersion",
-		"surfaceKey",
-		"targetGeneration",
-		"cols",
-		"rows",
-		"pixelWidth",
-		"pixelHeight",
-	];
-	if (!exactKeys(value, keys)) {
-		throw new TerminalFailure("invalid_request");
-	}
-	validateSchema(value.schemaVersion);
-	const surfaceKey = validateSurfaceKey(value.surfaceKey);
-	// Attach has no caller-selected capability generation. Main allocates the
-	// generation only after resolving the current immutable surface.
-	if (value.targetGeneration !== 0) {
-		throw new TerminalFailure("invalid_request");
-	}
-	const size = validateSize(value);
-	if (surfaceKey.length + 64 > MAX_ATTACH_REQUEST_BYTES) {
-		throw new TerminalFailure("invalid_request");
-	}
-	return {
-		schemaVersion: TERMINAL_PROTOCOL_VERSION,
-		surfaceKey,
-		targetGeneration: 0,
-		...size,
-	};
-}
-
-/** The identity every non-attach request must carry, validated as a unit. */
-export interface AttachmentIdentity {
-	readonly surfaceKey: string;
-	readonly attachmentId: string;
-	readonly targetGeneration: number;
-}
-
-export function validateIdentity(
-	value: Record<string, unknown>,
-): AttachmentIdentity {
-	validateSchema(value.schemaVersion);
-	return {
-		surfaceKey: validateSurfaceKey(value.surfaceKey),
-		attachmentId: validateAttachmentId(value.attachmentId),
-		targetGeneration: validateTargetGeneration(value.targetGeneration),
-	};
-}
-
-export function validateDetachRequest(value: unknown): AttachmentIdentity {
-	if (
-		!isRecord(value) ||
-		!exactKeys(value, [
-			"schemaVersion",
-			"surfaceKey",
-			"attachmentId",
-			"targetGeneration",
-		])
-	) {
-		throw new TerminalFailure("invalid_request");
-	}
-	return validateIdentity(value);
+/**
+ * Whether an `onRevived` names this surface: with no key it is every surface
+ * ("Restart Terminals"); with one, only the surface that key is.
+ */
+export function revivesSurface(
+	only: string | undefined,
+	surfaceKey: string,
+): boolean {
+	return only === undefined || only === surfaceKey;
 }

@@ -1,11 +1,11 @@
 /**
  * The loop that keeps DevHub's Agents true.
  *
- * A port of the Tauri app's `devhub-agent-reconciler` thread. tmux is not a
- * thing DevHub can be told about: nothing pushes a session's death, and the
- * only authoritative answer is the session list taken now. So the one honest
- * way to know an Agent's status — and the only way to learn that it exited —
- * is to keep asking, for as long as there is an Agent to ask about.
+ * tmux is not a thing DevHub can be told about: nothing pushes a session's
+ * death, and the only authoritative answer is the session list taken now. So
+ * the one honest way to know an Agent's status — and the only way to learn
+ * that it exited — is to keep asking, for as long as there is an Agent to ask
+ * about.
  *
  * There is one loop per machine, and nothing else reconciles on its own. One
  * loop per machine rather than one loop, because a cadence is a fact about a
@@ -28,9 +28,10 @@
  * and no answer ever lands.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
-import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import type { Runtime } from "../runtime/runtime.js";
 import { STEADY_PACE, type PollPace } from "./pollCadence.js";
 
 /** The part of a `Runtime` a loop over it reads. */
@@ -63,12 +64,14 @@ export class AgentReconciler {
 	#started = false;
 	#stopped = false;
 	#wake: (() => void) | undefined;
+	/** Woken during a round, which may have read what changed already: the next follows at once. */
+	#woken = false;
 
 	constructor(options: AgentReconcilerOptions) {
 		this.#options = options;
 	}
 
-	get runtimeId(): RuntimeId {
+	get runtimeId(): MachineId {
 		return this.#options.host.id;
 	}
 
@@ -91,13 +94,15 @@ export class AgentReconciler {
 	/**
 	 * Ask for the next round now instead of at the end of the interval.
 	 *
-	 * The adapter says this when it has seen something on its own — an attach
-	 * that read a status, a control stream that died. It is a hint about *when*,
-	 * never a second way of learning *what*: the round that follows is the same
-	 * round the interval would have run.
+	 * Said when something is known to have changed: a machine came back, the
+	 * computer woke. It is a hint about *when*, never a second
+	 * way of learning *what*: the round that follows is the same round the
+	 * interval would have run. One that comes while a round is out is kept
+	 * until that round is over.
 	 */
 	wake(): void {
-		this.#wake?.();
+		if (this.#wake === undefined) this.#woken = true;
+		else this.#wake();
 	}
 
 	stop(): void {
@@ -107,6 +112,7 @@ export class AgentReconciler {
 
 	async #run(): Promise<void> {
 		while (!this.#stopped) {
+			this.#woken = false;
 			if (this.#options.hasAgents()) {
 				try {
 					if (this.#options.record === undefined) {
@@ -128,6 +134,7 @@ export class AgentReconciler {
 	}
 
 	#sleep(): Promise<void> {
+		if (this.#woken) return Promise.resolve();
 		return new Promise<void>((resolve) => {
 			let settled = false;
 			const finish = (): void => {
@@ -159,7 +166,7 @@ export class AgentReconciler {
  * one answer and not one per caller.
  */
 export class AgentReconcilers {
-	readonly #loops = new Map<RuntimeId, AgentReconciler>();
+	readonly #loops = new Map<MachineId, AgentReconciler>();
 	readonly #reconcile: (host: ReconcileHost) => Promise<void>;
 	readonly #onFailure: (error: unknown) => void;
 	readonly #record: (() => void) | undefined;
@@ -217,7 +224,7 @@ export class AgentReconcilers {
 	}
 
 	/** Ask every live loop, or `machine`'s alone, for its next round now. */
-	wake(machine?: RuntimeId): void {
+	wake(machine?: MachineId): void {
 		for (const [id, loop] of this.#loops) {
 			if (machine === undefined || id === machine) loop.wake();
 		}

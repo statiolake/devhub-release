@@ -5,6 +5,7 @@
  * "container" path is a path here, under the test's own directory.
  */
 
+import { fakeOf } from "../../model/fake.testKit.js";
 import {
 	chmod,
 	mkdir,
@@ -15,10 +16,12 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { containerAttachment } from "../../model/domain.js";
+import type { Workspace } from "../../model/workspace.js";
+import { containerAttachment } from "../../model/container.js";
 import { ContainerToolchains } from "../runtime/container.js";
 import {
 	fakeContainers,
@@ -26,20 +29,12 @@ import {
 } from "../runtime/fakeDocker.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
-import {
-	containerFiles,
-	NO_CONTAINER,
-	type EditorWorkspace,
-} from "./editorHost.js";
-import {
-	EditorFiles,
-	hashBytes,
-	type FileChange,
-	type FilesRuntime,
-} from "./files.js";
+import { versionOf } from "../runtime/wholeFile.js";
+import { containerFiles, NO_CONTAINER } from "./editorHost.js";
+import { EditorFiles, type FileChange } from "./files.js";
 
 /** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
-const hashText = (text: string): string => hashBytes(Buffer.from(text, "utf8"));
+const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
@@ -63,7 +58,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 	let state: string;
 	let inside: string;
 	let toolchains: ContainerToolchains;
-	let files: EditorFiles<FilesRuntime>;
+	let files: EditorFiles;
 	const changes: FileChange[] = [];
 	const machine = new LocalRuntime();
 
@@ -85,7 +80,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		toolchains = new ContainerToolchains({ delivery: NO_DELIVERY, docker });
 		await fakeContainers(state, [{ id: ID, name: "api" }]);
 		changes.length = 0;
-		files = new EditorFiles<FilesRuntime>(toolchain, {
+		files = new EditorFiles(toolchain, {
 			local: false,
 			pollMs: 50,
 			onChange: (change) => changes.push(change),
@@ -111,6 +106,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 			hash: hashText("fn main() {}\n"),
 		});
 		if (read.kind !== "text") throw new Error("not read");
+		const toRead = await log();
 		const written = await files.write({
 			path,
 			text: "fn main() { run() }\n",
@@ -127,10 +123,11 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		});
 		expect(await readFile(path, "utf8")).toBe("fn main() { run() }\n");
 		expect((await stat(path)).mode & 0o777).toBe(0o750);
-		// Every look and the write went into the container by its id.
-		const asked = await log();
-		expect(asked).toContain(`exec -i ${ID} /bin/sh -c`);
-		expect(asked).toContain('cat > "$1"');
+		// Both went into the container by its id, the write as one command.
+		const into = `exec -i ${ID} /bin/sh -c`;
+		expect(toRead).toContain(into);
+		const toWrite = (await log()).slice(toRead.length);
+		expect(toWrite.split(into)).toHaveLength(2);
 	});
 
 	it("refuses a write over a file that changed in the container (E949), unless forced", async () => {
@@ -177,16 +174,19 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		expect(changes[1]).toEqual({ path, read: { kind: "absent" } });
 	});
 
-	it("never starts a container stopped under a poll; the next read does (a reconnect)", async () => {
+	it("never starts a container stopped under a poll, nor calls its files changed; the next read does (a reconnect)", async () => {
 		const path = join(inside, "s.rs");
 		await writeFile(path, "s\n");
 		await files.read(path);
 		files.watch([path]);
 		await writeFile(join(state, `stopped-${ID}`), "");
-		await until("the poll's refusal", () => changes.length === 1);
-		expect(changes[0]?.read.kind).toBe("refused");
-		// Several more polls: none asks for the toolchain, so none starts it.
-		await new Promise((resolve) => setTimeout(resolve, 400));
+		// Several polls: none asks for the toolchain, so none starts it, and a
+		// look that reached nothing is no change.
+		const asked = () =>
+			readFileSync(join(state, "log"), "utf8").split("\n").length;
+		const before = asked();
+		await until("several polls", () => asked() >= before + 4);
+		expect(changes).toEqual([]);
 		const started = () =>
 			log().then((said) =>
 				said.split("\n").some((line) => line.startsWith("start ")),
@@ -236,12 +236,13 @@ describe("the Editor's container files, through a container's toolchain", () => 
 });
 
 describe("which toolchain a container file is read in", () => {
-	const workspace = (container?: string): EditorWorkspace => ({
-		root: "/src/api",
-		machine: "local",
-		runtime: new LocalRuntime(),
-		...(container === undefined ? {} : { container }),
-	});
+	const workspace = (container?: string) =>
+		fakeOf<Workspace>("Workspace", {
+			container:
+				container === undefined
+					? undefined
+					: containerAttachment({ ref: { by: "name", name: container } }),
+		});
 
 	it("is refused without a container: the toolchain is then the machine", async () => {
 		let asked = false;
@@ -256,7 +257,7 @@ describe("which toolchain a container file is read in", () => {
 		expect(asked).toBe(false);
 		await expect(
 			containerFiles({ ...ports, workspace: () => undefined }, "w1"),
-		).rejects.toThrow(/gone/u);
+		).rejects.toThrow(/ワークスペース w1 はもう開いていません/u);
 	});
 
 	it("is the Workspace's toolchain, asked for each time, with one attached", async () => {

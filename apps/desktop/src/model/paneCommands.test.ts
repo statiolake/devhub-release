@@ -4,15 +4,16 @@ import {
   PANE_DECLARATION,
   PANE_DECLARATIONS,
   TERM_DECLARATION,
-  mintPageId,
   paneRequest,
   paneWhere,
+  readPaneArgs,
   readSelector,
+  readsOnly,
   readSize,
   workspaceOf,
-  wordsReadOnly,
   type PaneRequest,
 } from "./paneCommands.js";
+import { mintPageId } from "./pageId.js";
 
 const TABLE = { all: () => PANE_DECLARATIONS };
 
@@ -174,7 +175,7 @@ describe("pane", () => {
         start: { profile: "codex", name: "fix", model: "m1" },
       },
     });
-    // How it is shown is its profile's kind's (#337): no flag chooses it.
+    // How it is shown is its profile's kind's: no flag chooses it.
     for (const flag of ["--gui", "--tui"])
       expect(told("pane", "split", "right", "--kind", "agent", flag)).toMatch(
         new RegExp(`${flag} というフラグはありません`, "u"),
@@ -245,7 +246,7 @@ describe("pane", () => {
       told("pane", "move", "rab12cd34", "left", "--tab=2", "--of=rcd34ef56"),
     ).toBe("--of はペーン、--tab はタブを指します。どちらかにしてください");
     expect(told("pane", "move", "rab12cd34", "left", "--tab", "x")).toBe(
-      "--tab にはタブの番号 (1 が最初) を渡してください",
+      "--tab: x は 1 以上の整数ではありません",
     );
   });
 
@@ -293,6 +294,16 @@ describe("pane", () => {
     expect(told("pane", "close", "%3")).toMatch(/はペーンを指していません/);
   });
 
+  it("names every action where none or a wrong one is given, and what a pane is where none is", () => {
+    for (const words of [[], ["cpture"]])
+      expect(told("term", ...words)).toMatch(
+        /"type"、"keys"、"paste"、"capture"、"wait"、"run"、"signal"/u,
+      );
+    expect(told("pane", "close")).toMatch(
+      /^pane の pane（ペーン: id（r…、pane list の）/u,
+    );
+  });
+
   it("reads asks and answers", () => {
     expect(told("pane", "answer", "a1", "pane")).toEqual({
       kind: "answer",
@@ -305,6 +316,38 @@ describe("pane", () => {
       ask: "a1",
       answer: "terminal",
     });
+  });
+
+  it("reads a terminal's grants to say or to set, the pane with the keys when none is named", () => {
+    expect(told("pane", "access")).toEqual({
+      kind: "access",
+      pane: { kind: "focused" },
+      settings: false,
+      set: [],
+    });
+    expect(
+      told(
+        "pane",
+        "access",
+        "rab12cd34",
+        "--settings",
+        "--run",
+        "on",
+        "--read",
+        "off",
+      ),
+    ).toEqual({
+      kind: "access",
+      pane: { kind: "id", id: "rab12cd34" },
+      settings: true,
+      set: [
+        { grant: "read", on: false },
+        { grant: "run", on: true },
+      ],
+    });
+    expect(typeof told("pane", "access", "rab12cd34", "--type", "maybe")).toBe(
+      "string",
+    );
   });
 
   it("takes --workspace on every form", () => {
@@ -324,6 +367,127 @@ describe("term", () => {
       kind: "type",
       pane: { kind: "self" },
       text: "echo hi",
+    });
+  });
+
+  /**
+   * Whether an argument is JSON follows from its declared type: none of
+   * these is declared a list or an object, so each is what was written.
+   */
+  const AS_WRITTEN = [
+    "[ -f x ] && echo y",
+    "[80, 100]",
+    '{"a": 1}',
+    "{ make; make test; } 2>&1",
+    "[",
+    "{",
+    '"quoted" and more',
+    '"',
+    "it's",
+    "a\\b",
+    "-v を付けて",
+    "-3",
+    "-- a comment",
+    "--all of them",
+    "a --text=b",
+    "true",
+    "007",
+    "",
+    " two  blanks ",
+  ];
+
+  it.each(AS_WRITTEN)("takes text as it is written: %j", (text) => {
+    for (const verb of ["type", "paste"])
+      expect(told("term", verb, "self", text)).toMatchObject({
+        kind: verb,
+        text,
+      });
+    expect(told("term", "type", "self", "--", text)).toMatchObject({ text });
+    expect(told("term", "keys", "self", text)).toMatchObject({ keys: [text] });
+    expect(told("term", "run", "--", "sh", "-c", text)).toMatchObject({
+      command: ["sh", "-c", text],
+    });
+    expect(told("pane", "split", "right", "--", text)).toMatchObject({
+      page: { command: [text] },
+    });
+    expect(told("pane", "tab", "rename", text)).toMatchObject({ name: text });
+  });
+
+  it.each([...AS_WRITTEN, "-v", "--focus", "--text=two words", "--"])(
+    "takes a flag's value as it is written, either way it is given: %j",
+    (cwd) => {
+      const page = { page: { cwd } };
+      expect(told("pane", "split", "right", "--cwd", cwd)).toMatchObject(page);
+      expect(told("pane", "split", "right", `--cwd=${cwd}`)).toMatchObject(
+        page,
+      );
+    },
+  );
+
+  it("takes a pattern as it is written", () => {
+    for (const pattern of ["[0-9]+ passed", "\\d+", "[{]3|it's"])
+      for (const words of [["--text", pattern], [`--text=${pattern}`]])
+        expect(told("term", "wait", "self", ...words)).toMatchObject({
+          until: { kind: "text", pattern },
+        });
+  });
+
+  it("takes a word shaped as an option for text after -- only, and says so", () => {
+    for (const text of ["-v", "--verbose", "--text=two words"]) {
+      expect(told("term", "type", "self", "--", text)).toMatchObject({ text });
+      expect(told("term", "type", "self", text)).toMatch(/-- の後に/u);
+    }
+  });
+
+  it("reads a lone - from what is piped in, and takes it as text after --", () => {
+    for (const verb of ["type", "paste"]) {
+      const piped = { kind: verb, pane: { kind: "self" }, stdin: true };
+      expect(told("term", verb, "self", "-")).toMatchObject(piped);
+      expect(told("term", "--workspace", "w", verb, "self", "-")).toMatchObject(
+        piped,
+      );
+      expect(typed(`term ${verb} self -`)).toMatchObject(piped);
+      const text = { kind: verb, pane: { kind: "self" } };
+      expect(told("term", verb, "self", "--", "-")).toEqual({
+        ...text,
+        text: "-",
+      });
+      expect(told("term", verb, "--", "self", "-")).toEqual({
+        ...text,
+        text: "-",
+      });
+      expect(typed(`term ${verb} self -- -`)).toEqual({ ...text, text: "-" });
+      expect(told("term", verb, "self", "-", "a")).toEqual({
+        ...text,
+        text: "- a",
+      });
+      expect(told("term", verb, "self", "a", "-")).toEqual({
+        ...text,
+        text: "a -",
+      });
+    }
+    // Keys are never piped in.
+    for (const words of [["-"], ["--", "-"]])
+      expect(told("term", "keys", "self", ...words)).toEqual({
+        kind: "keys",
+        pane: { kind: "self" },
+        keys: ["-"],
+      });
+  });
+
+  it("takes text on the line by the line's own quoting, never as JSON", () => {
+    expect(typed("term type self -- [ -f x ] && echo y")).toMatchObject({
+      text: "[ -f x ] && echo y",
+    });
+    expect(typed('term type self "[ -f x ] && echo y"')).toMatchObject({
+      text: "[ -f x ] && echo y",
+    });
+    expect(typed("term keys self [ {")).toMatchObject({ keys: ["[", "{"] });
+    expect(typed("term wait self --text [0-9]+")).toMatchObject({
+      until: { pattern: "[0-9]+" },
+    });
+    expect(typed("pane tab rename [WIP] fix")).toMatchObject({
+      name: "[WIP] fix",
     });
   });
 
@@ -398,11 +562,25 @@ describe("the declarations", () => {
     expect(helpText(TERM_DECLARATION)).toContain("term capture");
   });
 
-  it("say which first words only read", () => {
-    expect(wordsReadOnly("pane", ["list"])).toBe(true);
-    expect(wordsReadOnly("pane", ["split", "right"])).toBe(false);
-    expect(wordsReadOnly("term", ["capture", "self"])).toBe(true);
-    expect(wordsReadOnly("term", ["keys", "self", "<CR>"])).toBe(false);
+  it("say which lines only read, by what they ask and not by their first word", () => {
+    const reads = (name: "pane" | "term", ...words: string[]) => {
+      const asked = readPaneArgs(name, words);
+      if ("error" in asked || asked.kind === "help")
+        throw new Error(JSON.stringify(asked));
+      return readsOnly(asked);
+    };
+    for (const at of [[], ["--workspace", "w"], ["--workspace=w"]]) {
+      expect(reads("pane", ...at, "list")).toBe(true);
+      expect(reads("pane", ...at, "asks")).toBe(true);
+      expect(reads("term", ...at, "capture", "self")).toBe(true);
+      expect(reads("term", ...at, "wait", "self", "--exit")).toBe(true);
+      expect(reads("pane", ...at, "split", "right")).toBe(false);
+      expect(reads("term", ...at, "keys", "self", "<CR>")).toBe(false);
+    }
+    // A Workspace named as a verb is a Workspace.
+    expect(reads("term", "--workspace", "capture", "type", "self", "x")).toBe(
+      false,
+    );
   });
 });
 

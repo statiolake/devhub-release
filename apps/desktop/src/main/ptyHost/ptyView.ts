@@ -8,17 +8,25 @@
  * Nothing of tmux's is here: no key table, no copy mode, no status line.
  * DevHub's selection is copied here (`copy`), from every row the engine
  * keeps, so a selection that went past the screen is copied whole.
- * The wheel over a program that takes no mouse scrolls the engine's own
- * history (`VtPane.scroll`), which the snapshot carries; a key brings the
- * view back down to where the program writes.
+ * The mouse is the program's when it asked for it, and a full-screen one
+ * that did not is scrolled by the wheel with the arrow keys (`#mouse`). Over
+ * any other the wheel scrolls the engine's own history (`VtPane.scroll`),
+ * which the snapshot carries; a key brings the view back down to where the
+ * program writes.
  */
 
-import type {
-	ControlToPage,
-	PageToControl,
-	PaneModes,
+import {
+	BELOW_ROWS,
+	INPUT_UNREACHED,
+	type ControlToPage,
+	type MouseInput,
+	type PageToControl,
+	type PaneModes,
+	type ViewEnd,
 } from "../../ipc/terminalControl.js";
-import type { KeyStroke } from "../pane/ports.js";
+import { failureStack, failureText } from "../../model/failure.js";
+import { traceKeyName } from "../../model/keyTrace.js";
+import { Refusal } from "../../model/refusal.js";
 import type {
 	PtyEvent,
 	PtyInput,
@@ -29,8 +37,11 @@ import {
 	selectedText,
 	type Rows,
 	type Selection,
-} from "../../ipc/terminalSelection.js";
+} from "../../model/terminalSelection.js";
+import { PtyFind } from "./ptyFind.js";
+import { viewPlace, keptRow } from "./keptPlace.js";
 import { hostKeyTrace } from "./keyTrace.js";
+import { mouseReport } from "./mouseReport.js";
 import type { LibGhosttyVt, VtPane } from "./vt/libghosttyVt.js";
 
 export interface PtyViewOptions {
@@ -39,22 +50,27 @@ export interface PtyViewOptions {
 	/**
 	 * Where what the person types here is written: this PTY, and with it
 	 * every other its tab broadcasts to (`PtyHost`, `broadcast`). Absent:
-	 * this PTY alone.
+	 * this PTY alone. Settles as `PtyStream.input` does, for them all.
 	 */
-	readonly typed?: (input: PtyInput) => void;
+	readonly typed?: (input: PtyInput) => Promise<void>;
 	readonly vt: LibGhosttyVt;
 	readonly cols: number;
 	readonly rows: number;
 	readonly post: (message: ControlToPage) => void;
-	readonly ended: (reason: string) => void;
+	readonly ended: (reason: ViewEnd) => void;
 	readonly frameMs?: number;
-	/** Lines of history the engine keeps. */
-	readonly scrollback?: number;
 	readonly timers?: {
 		set(fn: () => void, ms: number): unknown;
 		clear(handle: unknown): void;
 	};
 }
+
+/**
+ * The modes DevHub goes by that a snapshot does not say, as tmux does not
+ * know them: presses alone (9), the keyboard coming and going (1004) and the
+ * wheel as arrows (1007). They are kept from the picture before.
+ */
+const UNSAID_MODES = [9, 1004, 1007] as const;
 
 const MAX_UNACKED = 4;
 /** As the control client's (`ACK_STALL_MS`): a page that lost count. */
@@ -67,26 +83,39 @@ const NODE_TIMERS = {
 export class PtyView {
 	readonly #o: PtyViewOptions;
 	#engine: VtPane | undefined;
+	/** The history `#engine` was opened to keep, which it has for its life. */
+	#keeps = 0;
 	#watch: { dispose(): void } | undefined;
 	#clipboard: { dispose(): void } | undefined;
 	/** Which watch is current: an older one's events are dropped. */
 	#generation = 0;
 	#cols: number;
 	#rows: number;
+	/** A size is on its way to the PTY (`#sized`). */
+	#sizing = false;
 	#visible = true;
+	/** Its pane has the keys. */
+	#focused = false;
 	#seq = 0;
 	#acked = 0;
 	#ackStall: unknown;
 	#flushTimer: unknown;
 	#dirty = false;
 	#all = true;
-	#lastCursor = "";
+	/** The cursor and the modes the last frame said: a frame can be that alone. */
+	#lastSaid = "";
 	/** Rows the view moved through the history since the last frame (`VtFrame.scrolled`). */
 	#moved = 0;
+	/** `wheel` messages taken since the last frame (`VtFrame.wheels`). */
+	#wheels = 0;
 	#colors:
 		| { foreground: number; background: number; palette?: readonly number[] }
 		| undefined;
+	/** The find bar's search, while it has a query. */
+	#find: PtyFind | undefined;
 	#ended = false;
+	/** Input did not arrive, and that was said; it is again once some has. */
+	#unreached = false;
 
 	constructor(options: PtyViewOptions) {
 		this.#o = options;
@@ -119,8 +148,15 @@ export class PtyView {
 				if (generation === this.#generation) this.#event(event);
 			});
 		} catch (failure: unknown) {
-			if (generation === this.#generation)
-				this.#end(failure instanceof Error ? failure.message : String(failure));
+			// The stream did not carry the PTY: the page asks for a view again,
+			// and that attach is answered with what is wrong, if it still is.
+			if (generation === this.#generation) {
+				console.warn(
+					`[devhub] the PTY ${this.#o.id} cannot be watched:`,
+					failureStack(failure),
+				);
+				this.#end("stream_ended");
+			}
 			return undefined;
 		}
 		if (this.#ended || generation !== this.#generation) {
@@ -129,14 +165,40 @@ export class PtyView {
 		}
 		this.#watch = watched;
 		const { snapshot } = watched;
+		const before = this.#engine;
+		const place = before === undefined ? undefined : viewPlace(before);
+		const kept = this.#keeps === snapshot.historyLimit ? before : undefined;
+		const unsaid = UNSAID_MODES.map((mode) => before?.mode(mode));
+		if (kept === undefined) before?.dispose();
 		const engine =
-			this.#engine ??
-			this.#o.vt.open(snapshot.cols, snapshot.rows, this.#o.scrollback ?? 2000);
+			kept ??
+			this.#o.vt.open(snapshot.cols, snapshot.rows, snapshot.historyLimit);
+		this.#keeps = snapshot.historyLimit;
 		if (this.#colors !== undefined) engine.setColors(this.#colors);
 		this.#engine = engine;
 		engine.resize(snapshot.cols, snapshot.rows);
 		engine.reset();
+		// Before the picture: what the program wrote since is in it.
+		UNSAID_MODES.forEach((mode, index) => {
+			const on = unsaid[index];
+			if (on !== undefined)
+				engine.write(
+					new TextEncoder().encode(`\x1b[?${String(mode)}${on ? "h" : "l"}`),
+				);
+		});
 		engine.write(snapshot.vt);
+		// Scrolled back, it stays on what the person reads.
+		if (place !== undefined && !engine.alternateScreen) {
+			// An engine keeps its history by the page, and may have let go of a
+			// little at the top that the picture has.
+			const gone = snapshot.history + snapshot.rows - engine.screenRows;
+			engine.scroll(
+				keptRow(place, snapshot) - Math.max(0, gone) - engine.viewport.top,
+			);
+		}
+		this.#find?.renumbered(
+			place === undefined ? 0 : engine.viewport.top - place.top,
+		);
 		// A fresh picture: no move of the view to glide from.
 		this.#moved = 0;
 		this.#all = true;
@@ -146,19 +208,34 @@ export class PtyView {
 		return snapshot;
 	}
 
-	/** Size the PTY to the view, then read it as tmux reflowed it. */
+	/**
+	 * Size the PTY to the view, then read it as tmux reflowed it. One size at
+	 * a time: a size the view gets meanwhile (a divider dragged across many
+	 * columns) waits, and the newest is taken when this one is drawn, so
+	 * those between are never asked for.
+	 */
 	async #sized(): Promise<void> {
-		await this.#o.stream.resize(this.#o.id, {
-			cols: this.#cols,
-			rows: this.#rows,
-		});
-		if (!this.#ended) await this.#resync();
+		if (this.#sizing) return;
+		this.#sizing = true;
+		try {
+			let cols: number;
+			let rows: number;
+			do {
+				cols = this.#cols;
+				rows = this.#rows;
+				await this.#o.stream.resize(this.#o.id, { cols, rows });
+				if (this.#ended) return;
+				await this.#resync();
+			} while (!this.#ended && (cols !== this.#cols || rows !== this.#rows));
+		} finally {
+			this.#sizing = false;
+		}
 	}
 
 	#event(event: PtyEvent): void {
 		switch (event.kind) {
 			case "output":
-				this.#engine?.write(event.bytes);
+				this.#wrote(event.bytes);
 				this.#dirty = true;
 				this.#schedule();
 				return;
@@ -166,7 +243,11 @@ export class PtyView {
 				void this.#resync();
 				return;
 			case "exited":
-				this.#end("exited");
+				// How it ended is said of a PTY that stays after its program
+				// (`PtyExit`): its last screen is read, with what had not come.
+				if (event.exit.status !== undefined || event.exit.signal !== undefined)
+					void this.#resync();
+				else this.#end("exited");
 				return;
 			// What it is called is main's to publish (`pane/treeLayout.ts`).
 			case "changed":
@@ -176,69 +257,59 @@ export class PtyView {
 		}
 	}
 
+	#wrote(bytes: Uint8Array): void {
+		const engine = this.#engine;
+		if (engine === undefined) return;
+		const before = this.#find === undefined ? undefined : engine.viewport;
+		engine.write(bytes);
+		if (before === undefined) return;
+		// Scrolled back, the view stays on its text: it moves among the rows
+		// only as the oldest leave the history.
+		this.#find?.wrote(before.back > 0 ? engine.viewport.top - before.top : 0);
+	}
+
 	receive(message: PageToControl): void {
 		if (this.#ended) return;
 		switch (message.kind) {
 			case "keys": {
 				hostKeyTrace.add(
 					"pty-host",
-					`pty ${this.#o.id} keys ${message.keys.join(" ")}`,
+					`pty ${this.#o.id} keys ${message.keys.map(traceKeyName).join(" ")}`,
 				);
-				const keys: KeyStroke[] = [];
-				for (const name of message.keys) {
-					const stroke = strokeOf(name);
-					if (stroke === undefined) {
-						this.#o.post({
-							kind: "failure",
-							summary: `キー ${name} はターミナルに送れません。`,
-						});
-						continue;
-					}
-					keys.push(stroke);
-				}
 				this.#bottom();
-				if (keys.length > 0) this.#typed({ kind: "keys", keys });
+				this.#typed({ kind: "keys", keys: message.keys });
 				return;
 			}
 			case "text":
 				if (message.text.length === 0) return;
+				this.#bottom();
 				this.#typed({
 					kind: "bytes",
 					bytes: new TextEncoder().encode(message.text),
 				});
 				return;
-			// A mouse report: where the pointer is in this view, so this
-			// program's alone.
-			case "bytes":
-				if (message.bytes.length === 0) return;
-				this.#o.stream.input(this.#o.id, {
-					kind: "bytes",
-					bytes: message.bytes,
-				});
+			case "mouse":
+				this.#mouse(message.input);
 				return;
 			case "paste":
 				this.#bottom();
 				this.#typed({ kind: "paste", text: message.text });
 				return;
 			case "resize":
-				if (
-					message.cols <= 0 ||
-					message.rows <= 0 ||
-					(message.cols === this.#cols && message.rows === this.#rows)
-				)
-					return;
+				if (message.cols === this.#cols && message.rows === this.#rows) return;
 				this.#cols = message.cols;
 				this.#rows = message.rows;
 				void this.#sized();
 				return;
 			case "wheel":
-				// The wheel over a program that takes no mouse: the engine's
-				// own history.
 				hostKeyTrace.add(
 					"pty-host",
 					`pty ${this.#o.id}: wheel ${String(message.lines)} lines`,
 				);
+				this.#wheels += 1;
 				this.#scroll(message.lines);
+				// One that moved nothing is said too: the page counts them.
+				if (this.#wheels > 0) this.#flushNow();
 				return;
 			case "visible":
 				this.#visible = message.visible;
@@ -248,6 +319,9 @@ export class PtyView {
 					this.#schedule();
 				}
 				return;
+			case "focus":
+				this.#focus(message.focused);
+				return;
 			case "ack":
 				this.#acked = Math.max(this.#acked, message.seq);
 				this.#clearAckStall();
@@ -255,6 +329,12 @@ export class PtyView {
 				return;
 			case "copy":
 				this.#copy(message.selection);
+				return;
+			case "find":
+				this.#finds(message);
+				return;
+			case "find-step":
+				this.#find?.step(message.delta);
 				return;
 			case "colors":
 				this.#colors = message;
@@ -270,8 +350,80 @@ export class PtyView {
 	 * is written to a PTY, so the one place a broadcast fans it out.
 	 */
 	#typed(input: PtyInput): void {
-		if (this.#o.typed !== undefined) this.#o.typed(input);
-		else this.#o.stream.input(this.#o.id, input);
+		if (this.#o.typed === undefined) this.#write(input);
+		else this.#told(this.#o.typed(input));
+	}
+
+	/** Written to this PTY alone. */
+	#write(input: PtyInput): void {
+		this.#told(this.#o.stream.input(this.#o.id, input));
+	}
+
+	/**
+	 * What the person did here and its program did not get is said here, once
+	 * until some arrives again: a key held down fails many times a second.
+	 */
+	#told(input: Promise<void>): void {
+		input.then(
+			() => {
+				this.#unreached = false;
+			},
+			(failure: unknown) => {
+				if (this.#unreached || this.#ended) return;
+				this.#unreached = true;
+				this.#o.post({
+					kind: "failure",
+					...(failure instanceof Refusal
+						? { summary: failure.shown }
+						: {
+								summary: INPUT_UNREACHED,
+								technical: failureText(failure),
+							}),
+				});
+			},
+		);
+	}
+
+	/**
+	 * The mouse to the program, written to this PTY alone: where the pointer
+	 * is in this view is nothing to the others of its tab. A full-screen
+	 * program that did not ask for it (`less`, `man`) gets the wheel as the
+	 * arrow keys, a row each, unless it turned that off (xterm's alternate
+	 * scroll, 1007, on until it does).
+	 */
+	#mouse(input: MouseInput): void {
+		const engine = this.#engine;
+		if (engine === undefined) return;
+		const tracking = trackingOf(engine);
+		if (tracking > 0) {
+			const bytes = mouseReport(input, {
+				tracking,
+				sgr: engine.mode(1006),
+				utf8: engine.mode(1005),
+			});
+			if (bytes !== undefined) this.#write({ kind: "bytes", bytes });
+			return;
+		}
+		if ("times" in input && engine.alternateScreen && engine.mode(1007))
+			this.#write({
+				kind: "keys",
+				keys: Array.from({ length: input.times }, () => ARROW[input.action]),
+			});
+	}
+
+	/**
+	 * The keyboard came to this pane or went: said to the program if it asked
+	 * (1004; vim reads its files again by it), and to this PTY alone, as one
+	 * pane has the keys however many a tab types into.
+	 */
+	#focus(focused: boolean): void {
+		if (focused === this.#focused) return;
+		this.#focused = focused;
+		if (this.#engine?.mode(1004) === true)
+			this.#write({
+				kind: "bytes",
+				bytes: new TextEncoder().encode(focused ? "\x1b[I" : "\x1b[O"),
+			});
 	}
 
 	/** Handed to a page: the whole picture is sent again. */
@@ -286,17 +438,21 @@ export class PtyView {
 	orphan(): void {
 		if (this.#ended) return;
 		this.receive({ kind: "visible", visible: false });
+		this.#focus(false);
+		this.#find?.end();
+		this.#find = undefined;
 		this.#acked = this.#seq;
 		this.#clearAckStall();
 	}
 
 	stop(): void {
+		if (!this.#ended) this.#focus(false);
 		this.#end("detached");
 	}
 
-	/** The stream it watched ended under it. */
-	streamEnded(reason: string): void {
-		this.#end(reason);
+	/** The stream it watched ended under it; why is main's to hear (`machine-ended`). */
+	streamEnded(): void {
+		this.#end("stream_ended");
 	}
 
 	/**
@@ -310,6 +466,36 @@ export class PtyView {
 		if (engine === undefined || this.#ended) return;
 		const text = selectedText(selection, screenRows(engine));
 		if (text !== "") this.#o.post({ kind: "clipboard", text });
+	}
+
+	#finds({
+		query,
+		caseSensitive,
+		word,
+	}: Extract<PageToControl, { readonly kind: "find" }>): void {
+		const before = this.#find;
+		before?.end();
+		this.#find = undefined;
+		if (query === "") return;
+		const engine = this.#engine;
+		this.#find = new PtyFind(
+			{
+				engine: () => this.#engine,
+				rows: screenRows,
+				post: this.#o.post,
+				scroll: (lines) => {
+					this.#scroll(lines);
+				},
+				timers: this.#timers(),
+				now: () => performance.now(),
+			},
+			query,
+			{ caseSensitive, word },
+			before?.origin ??
+				(engine === undefined
+					? Number.MAX_SAFE_INTEGER
+					: engine.viewport.top + engine.rows - 1),
+		);
 	}
 
 	/** The view moved by `lines` (down positive), as far as the history goes. */
@@ -363,7 +549,7 @@ export class PtyView {
 	#flush(): void {
 		const engine = this.#engine;
 		if (!this.#visible || this.#ended || engine === undefined) return;
-		if (!(this.#dirty || this.#all)) return;
+		if (!(this.#dirty || this.#all || this.#wheels > 0)) return;
 		if (this.#seq - this.#acked >= MAX_UNACKED) {
 			if (this.#moved !== 0)
 				hostKeyTrace.add(
@@ -373,24 +559,41 @@ export class PtyView {
 			this.#awaitAck();
 			return;
 		}
-		const read = engine.read(this.#all);
-		const frame = this.#moved === 0 ? read : { ...read, scrolled: this.#moved };
+		// The rows under the screen, while it is scrolled back: when the view
+		// moved, and while they are near enough the bottom to be the
+		// program's live rows (`VtFrame.below`); history further up does
+		// not change under the view.
+		const back = engine.viewport.back;
+		const below =
+			back > 0 && (this.#all || (this.#dirty && back < this.#rows + BELOW_ROWS))
+				? engine.rowsBelow(BELOW_ROWS)
+				: undefined;
+		const read = engine.read(this.#all || below !== undefined);
+		const frame = {
+			...read,
+			...(this.#moved === 0 ? {} : { scrolled: this.#moved }),
+			...(below === undefined ? {} : { below }),
+			...(this.#wheels === 0 ? {} : { wheels: this.#wheels }),
+		};
 		this.#moved = 0;
+		this.#wheels = 0;
 		this.#dirty = false;
 		this.#all = false;
-		const cursor = JSON.stringify(frame.cursor);
+		const modes = modesOf(engine);
+		const said = JSON.stringify([frame.cursor, modes]);
 		if (
 			frame.dirty.length === 0 &&
 			frame.styles.length === 0 &&
-			cursor === this.#lastCursor
+			frame.wheels === undefined &&
+			said === this.#lastSaid
 		)
 			return;
-		this.#lastCursor = cursor;
+		this.#lastSaid = said;
 		this.#o.post({
 			kind: "pane",
 			seq: ++this.#seq,
 			frame,
-			modes: modesOf(engine),
+			modes,
 		});
 		if (frame.scrolled !== undefined)
 			hostKeyTrace.add(
@@ -420,10 +623,11 @@ export class PtyView {
 		this.#ackStall = undefined;
 	}
 
-	#end(reason: string): void {
+	#end(reason: ViewEnd): void {
 		if (this.#ended) return;
 		this.#ended = true;
 		this.#generation += 1;
+		this.#find?.end();
 		this.#clearAckStall();
 		if (this.#flushTimer !== undefined) {
 			this.#timers().clear(this.#flushTimer);
@@ -438,83 +642,17 @@ export class PtyView {
 	}
 }
 
+/** The mouse reports the program asked for: the widest it set, 0 none. */
+function trackingOf(vt: VtPane): number {
+	return [1003, 1002, 1000, 9].find((mode) => vt.mode(mode)) ?? 0;
+}
+
 function modesOf(vt: VtPane): PaneModes {
-	const mouse = vt.mode(1003)
-		? 1003
-		: vt.mode(1002)
-			? 1002
-			: vt.mode(1000)
-				? 1000
-				: vt.mode(9)
-					? 9
-					: 0;
-	return {
-		mouse,
-		sgrMouse: vt.mode(1006),
-		bracketedPaste: vt.mode(2004),
-		focusEvents: vt.mode(1004),
-		alternateScreen: vt.alternateScreen,
-	};
+	return { mouse: trackingOf(vt) > 0, alternateScreen: vt.alternateScreen };
 }
 
-/** The page's key names (`controlKeys.ts`) by DevHub's own (`KeyStroke`). */
-const NAMES: Readonly<Record<string, string>> = {
-	Enter: "CR",
-	Escape: "Esc",
-	BSpace: "BS",
-	DC: "Del",
-	IC: "Insert",
-	PPage: "PageUp",
-	NPage: "PageDown",
-	Tab: "Tab",
-	Up: "Up",
-	Down: "Down",
-	Left: "Left",
-	Right: "Right",
-	Home: "Home",
-	End: "End",
-	...Object.fromEntries(
-		Array.from({ length: 12 }, (_, i) => [
-			`F${String(i + 1)}`,
-			`F${String(i + 1)}`,
-		]),
-	),
-};
-
-/**
- * A key the page named (`C-a`, `M-S-Up`, `Enter`, `;`) as a stroke; the
- * page names keys as it did for tmux's tables, and the PTY's input says
- * which key it is.
- */
-export function strokeOf(name: string): KeyStroke | undefined {
-	let rest = name;
-	let ctrl = false;
-	let alt = false;
-	let shift = false;
-	for (;;) {
-		const mod = /^([CMS])-(.+)$/u.exec(rest);
-		if (mod === null) break;
-		if (mod[1] === "C") ctrl = true;
-		else if (mod[1] === "M") alt = true;
-		else shift = true;
-		rest = mod[2] ?? "";
-	}
-	if (rest === "BTab") {
-		shift = true;
-		rest = "Tab";
-	}
-	const named = NAMES[rest];
-	const key =
-		named !== undefined
-			? { name: named }
-			: rest === "Space"
-				? { char: " " }
-				: [...rest].length === 1
-					? { char: rest }
-					: undefined;
-	if (key === undefined) return undefined;
-	return { spelled: name, ctrl, alt, shift, key };
-}
+/** The wheel to a full-screen program that did not ask for the mouse. */
+const ARROW = { "wheel-up": "<Up>", "wheel-down": "<Down>" } as const;
 
 /** Every row the engine keeps, history first, as a selection reads rows: each row read once. */
 export function screenRows(engine: VtPane): Rows {

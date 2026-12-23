@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 import type { OptionValue } from "../context";
-import { fakeLanguages } from "../testing/languageFeatures";
-import { vim as harness } from "../testing/vim";
+import { fakeLanguages } from "../languageFeatures.testKit";
+import { vim as harness } from "../vim.testKit";
 
 const vim = (
   text: string,

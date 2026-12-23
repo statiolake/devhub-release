@@ -5,6 +5,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -15,29 +16,24 @@ import { LocalRuntime } from "../../runtime/local.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import {
 	ENDING_SCRIPT,
+	OVER_LINE,
+	OVER_SCRIPT,
 	STREAM_NAME,
 	STREAM_SCRIPT,
 	argvWords,
 } from "./hostScript.js";
+import { argvRead } from "./fakeHost.testKit.js";
+import { LINK_COMMAND } from "./hostLink.js";
 import { AWKWARD_WORDS, describeHostLink } from "./hostLink.suite.js";
 
 describe("an argv as the host is given it", () => {
-	/** `argvWords` read back as the host's `sh` reads it. */
-	function decode(text: string): string[] {
-		const lines = text.split("\n");
-		expect(lines.pop()).toBe("");
-		const words: string[] = [];
-		while (lines.length > 0) {
-			const count = Number(lines.shift());
-			expect(Number.isSafeInteger(count)).toBe(true);
-			words.push(lines.splice(0, count + 1).join("\n"));
-		}
-		return words;
-	}
-
 	it("carries the Orchestrator's charter, and every word, whole", () => {
 		expect(charterFor("fork", "devhub")).toContain("\n");
-		expect(decode(argvWords(AWKWARD_WORDS))).toEqual(AWKWARD_WORDS);
+		const words = argvWords(AWKWARD_WORDS);
+		expect(argvRead(`${String(AWKWARD_WORDS.length)}\n${words}`)).toEqual({
+			argv: AWKWARD_WORDS,
+			rest: "",
+		});
 		expect(argvWords(["claude", "-p"])).toBe("0\nclaude\n0\n-p\n");
 		expect(argvWords(["a\nb\n"])).toBe("2\na\nb\n\n");
 	});
@@ -85,6 +81,38 @@ describe("the ending of a host", () => {
 	});
 });
 
+describe("saying that a host is over", () => {
+	it.each([
+		["known", "gone", `${OVER_LINE}}\n`],
+		["running", "alive", '{"before":"it"}\n'],
+	])("reads its line when the answer is %s", (answer, host, journal) => {
+		const root = mkdtempSync(
+			join(
+				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
+				"devhub-over-",
+			),
+		);
+		try {
+			const pid =
+				host === "alive" ? process.pid : spawnSync("/bin/sh", ["-c", ":"]).pid;
+			writeFileSync(join(root, "pid"), `${String(pid)}\n`);
+			writeFileSync(join(root, "out"), journal);
+			// More than a pipe holds: a script that left it unread would break
+			// the write however slowly it ran.
+			const said = spawnSync(
+				"/bin/sh",
+				["-c", OVER_SCRIPT, LINK_COMMAND.over, root],
+				{ encoding: "utf8", input: "x".repeat(1 << 20) },
+			);
+			expect(said.error).toBeUndefined();
+			expect(said.stdout.trim()).toBe(answer);
+			expect(readFileSync(join(root, "out"), "utf8")).toBe(journal);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("a host whose replacement begins as it is looked at", () => {
 	/**
 	 * A state directory whose host is gone (a process already waited for),
@@ -116,9 +144,7 @@ describe("a host whose replacement begins as it is looked at", () => {
 	}
 
 	it("is followed on: the journal does not end while the next host is on its way", async () => {
-		const { root, directory, env } = replacedWhileLooked(2);
-		// The stream's first read of `pid` is which host it follows; its
-		// second, the look at that host as it asks whether it is over.
+		const { root, directory, env } = replacedWhileLooked(1);
 		const stream = spawn(
 			"/bin/sh",
 			["-c", STREAM_SCRIPT, STREAM_NAME, directory, "0", "1"],

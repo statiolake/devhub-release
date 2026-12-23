@@ -5,8 +5,9 @@
  * Whatever a person or an agent wants to say about an Agent that DevHub has
  * no field for — most of all an orchestrating agent tagging the agents it
  * started, so that `devhub --tell agent list --meta parent=<its id>` finds them
- * again. DevHub reads none of it: it is kept with the Agent (`state.json`,
- * across a restart), shown quietly in the Agent row's tooltip, and listed by
+ * again. DevHub reads none of it but the mark of its own sessions
+ * (`ownSessions.ts`): it is kept with the Agent (`state.json`, across a
+ * restart), shown quietly in the Agent row's tooltip, and listed by
  * `--tell agent list --json` / `agent show --json`.
  *
  * Small on purpose, and checked in one place for every door it comes in by —
@@ -14,8 +15,15 @@
  * a value one line of text, and an Agent carries a bounded number of them.
  */
 
-/** A key: a letter, then letters, digits, `_`, `.` or `-`; 32 at most. */
-const META_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/u;
+import { Refusal } from "./refusal.js";
+
+/** The longest key, in characters. */
+export const META_KEY_LIMIT = 32;
+/** A key: a letter, then letters, digits, `_`, `.` or `-`. */
+const META_KEY = new RegExp(
+  `^[A-Za-z][A-Za-z0-9_.-]{0,${String(META_KEY_LIMIT - 1)}}$`,
+  "u",
+);
 /** The longest value, in characters. */
 export const META_VALUE_LIMIT = 256;
 /** The most pairs one Agent carries. */
@@ -29,7 +37,7 @@ export const NO_META: AgentMeta = Object.freeze({});
 export function metaKeyProblem(key: string): string | undefined {
   return META_KEY.test(key)
     ? undefined
-    : `${JSON.stringify(key)} はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で 32 文字までです。`;
+    : `${JSON.stringify(key)} はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で ${String(META_KEY_LIMIT)} 文字までです。`;
 }
 
 /** Why `value` cannot be a value, in a sentence; undefined when it can. */
@@ -54,17 +62,17 @@ export function withMeta(
   value: string | undefined,
 ): AgentMeta {
   const keyProblem = metaKeyProblem(key);
-  if (keyProblem !== undefined) throw new Error(keyProblem);
+  if (keyProblem !== undefined) throw new Refusal(keyProblem);
   if (value === undefined) {
     if (!(key in meta)) return meta;
     const { [key]: _removed, ...rest } = meta;
     return Object.freeze(rest);
   }
   const valueProblem = metaValueProblem(value);
-  if (valueProblem !== undefined) throw new Error(valueProblem);
+  if (valueProblem !== undefined) throw new Refusal(valueProblem);
   if (meta[key] === value) return meta;
   if (!(key in meta) && Object.keys(meta).length >= META_PAIR_LIMIT)
-    throw new Error(
+    throw new Refusal(
       `エージェントのメタデータのキーは ${String(META_PAIR_LIMIT)} 個までです。先にどれかを外してください。`,
     );
   return Object.freeze({ ...meta, [key]: value });

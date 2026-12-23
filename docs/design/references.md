@@ -55,7 +55,7 @@ From memory: VS Code's own default themes (Dark Modern, Light Modern) do set
 `sideBar.border`, `tab.border` and `editorGroupHeader.tabsBorder`, at a
 colour within a few percent of the grounds. DevHub does not follow that: a
 line that is nearly invisible is still a line the eye finds, and it is the
-line the owner objects to.
+line objected to.
 
 ## Atom One Dark / One Light UI — read
 

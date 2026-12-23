@@ -1,0 +1,67 @@
+/** What answers an Agent's questions: one rule, for the card and the command line. */
+
+import { describe, expect, it } from "vitest";
+import type { Question } from "./conversation.js";
+import { givenTo, questionsAnswer } from "./questionAnswer.js";
+
+const one: Question = {
+  id: "db",
+  header: "Database",
+  text: "Which database?",
+  options: ["SQLite", "Postgres"].map((label) => ({
+    label,
+    description: "",
+    preview: undefined,
+  })),
+  multiSelect: false,
+  allowsOther: true,
+};
+const many: Question = { ...one, id: "features", multiSelect: true };
+const closed: Question = { ...one, id: "ci", allowsOther: false };
+
+describe("the answer to questions", () => {
+  it("has no entry for a question left unanswered, nor for blank words or nothing ticked", () => {
+    const made = questionsAnswer(
+      [one, many, closed],
+      {
+        db: { options: [], words: "  " },
+        features: { options: [], words: undefined },
+        ci: { options: ["SQLite"], words: undefined },
+      },
+      "by Coordinator",
+    );
+    expect(made).toEqual({
+      answer: {
+        kind: "answers",
+        values: { ci: "SQLite" },
+        notes: { ci: "by Coordinator" },
+      },
+      unanswered: [one, many],
+    });
+  });
+
+  it("puts the options first and the words after them where several are taken", () => {
+    expect(
+      questionsAnswer([many], {
+        features: { options: ["Postgres", "SQLite", "Postgres"], words: "x " },
+      }),
+    ).toMatchObject({
+      answer: { values: { features: ["Postgres", "SQLite", "x"] } },
+    });
+  });
+
+  it("says which pick is no answer, and why", () => {
+    expect(
+      questionsAnswer([one], { db: { options: ["SQLite"], words: "x" } }),
+    ).toEqual({ question: one, problem: "several" });
+    expect(
+      questionsAnswer([closed], { ci: { options: [], words: "x" } }),
+    ).toEqual({ question: closed, problem: "words" });
+  });
+
+  it("is read back as a list, empty for one unanswered", () => {
+    expect(givenTo("db", { db: "x" })).toEqual(["x"]);
+    expect(givenTo("db", { db: ["x", "y"] })).toEqual(["x", "y"]);
+    expect(givenTo("db", {})).toEqual([]);
+  });
+});

@@ -25,7 +25,7 @@
  * commit the next composition starts in the same task.
  */
 
-import { preeditLayout } from "./ime";
+import { preeditLayout } from "./preeditLayout";
 
 export interface ImeTextareaPlace {
   /** The preedit's first cell, in the textarea's parent's pixels. */

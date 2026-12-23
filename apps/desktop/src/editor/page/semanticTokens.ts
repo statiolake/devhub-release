@@ -1,5 +1,5 @@
 /**
- * Semantic tokens (`docs/editor-extensions.md` "Floats"): the
+ * Semantic tokens (`docs/language-servers.md` "Semantic tokens"): the
  * page's one full-document provider, and its one range provider for the
  * viewport, for every language, over the buffer's language servers. The legend is DevHub's fixed one (the host re-encodes
  * each server's tokens into it: `SEMANTIC_TOKEN_TYPES`); the colours are the
@@ -22,12 +22,7 @@
  *   error at every edit.
  */
 
-import type { ServerFailures } from "./serverFailures";
-import type {
-  Answer,
-  LanguageFeatures,
-  RequestAt,
-} from "../core/languageFeatures";
+import { askServers, type ServersAsked } from "./serverFailures";
 import {
   SEMANTIC_TOKEN_MODIFIERS,
   SEMANTIC_TOKEN_TYPES,
@@ -39,42 +34,15 @@ export interface SemanticTokensProvider extends monaco.IDisposable {
   refresh(): void;
 }
 
-export function registerSemanticTokens(options: {
-  features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
-  failures: ServerFailures;
-}): SemanticTokensProvider {
+export function registerSemanticTokens(
+  options: ServersAsked,
+): SemanticTokensProvider {
   const changed = new monaco.Emitter<void>();
   const provided = new WeakMap<monaco.editor.ITextModel, boolean>();
   const legend = (): monaco.languages.SemanticTokensLegend => ({
     tokenTypes: [...SEMANTIC_TOKEN_TYPES],
     tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
   });
-  /** Ask `feature`, cancelled with Monaco's token; a server's error said once. */
-  async function ask<F extends "semanticTokens" | "semanticTokensRange">(
-    model: monaco.editor.ITextModel,
-    feature: F,
-    at: RequestAt<F>,
-    token: monaco.CancellationToken,
-  ): Promise<Answer<F> | null> {
-    const features = options.features(model);
-    if (!features?.provides(feature)) return null;
-    const pending = features.request(feature, at);
-    const cancelled = token.onCancellationRequested(() => {
-      pending.cancel();
-    });
-    try {
-      const answer = await pending.settled;
-      options.failures.answered(pending.server, feature);
-      return answer;
-    } catch (error) {
-      if (!token.isCancellationRequested) {
-        options.failures.failed(pending.server, feature, error);
-      }
-      return null;
-    } finally {
-      cancelled.dispose();
-    }
-  }
   const registration = monaco.languages.registerDocumentSemanticTokensProvider(
     "*",
     {
@@ -84,7 +52,8 @@ export function registerSemanticTokens(options: {
       // from it, a few integers after a keystroke (`semanticTokens.ts` in
       // the host), which Monaco applies to what it holds.
       provideDocumentSemanticTokens: async (model, lastResultId, token) => {
-        const answer = await ask(
+        const answer = await askServers(
+          options,
           model,
           "semanticTokens",
           lastResultId === null ? {} : { previousResultId: lastResultId },
@@ -117,7 +86,8 @@ export function registerSemanticTokens(options: {
       onDidChange: changed.event,
       getLegend: legend,
       provideDocumentRangeSemanticTokens: async (model, viewport, token) => {
-        const answer = await ask(
+        const answer = await askServers(
+          options,
           model,
           "semanticTokensRange",
           {

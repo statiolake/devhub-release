@@ -13,7 +13,7 @@ import type {
   SignaturePopup,
 } from "../core/languageFeatures";
 import { signatureMarkdown } from "../core/insert/signature";
-import type { Pending } from "../core/pending";
+import type { PendingAnswer } from "../core/pending";
 import type { Pos } from "../core/types";
 
 export function windowSignature(options: {
@@ -23,12 +23,12 @@ export function windowSignature(options: {
   language(): string;
   /** The primary cursor. */
   cursor(): Pos;
-  /** That there is no help, asked for: DevHub's notice (`notices.ts`). */
+  /** That there is no help, asked for: at the cursor (`PageFloat.sayAtCursor`). */
   report(text: string): void;
   failures: ServerFailures;
 }): SignaturePopup {
   let shown = false;
-  let asking: Pending<unknown> | undefined;
+  let asking: PendingAnswer<unknown> | undefined;
   /** Counts asks and closes: an answer is for the ask that has this number. */
   let epoch = 0;
   const close = () => {

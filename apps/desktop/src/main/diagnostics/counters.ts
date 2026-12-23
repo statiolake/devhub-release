@@ -50,8 +50,6 @@ export const COUNTER = {
 	agentReconcileRound: "agent.reconcile.round",
 	/** One round of the Workspace terminals' activity loop: one `list-panes -a`. */
 	terminalActivityRound: "terminal.activity.round",
-	/** One `capture-pane` of one Agent's screen. */
-	agentScreenCapture: "agent.screen.capture",
 	/** One `list-sessions` on the Agent socket. */
 	tmuxListSessions: "tmux.list-sessions",
 	/** One slow round of the repository watcher: git status and GitHub. */

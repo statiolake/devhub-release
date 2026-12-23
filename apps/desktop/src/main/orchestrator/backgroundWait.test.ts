@@ -1,3 +1,4 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	BACKGROUND_WAIT_MS,
@@ -6,10 +7,10 @@ import {
 	nudgeMessage,
 } from "./backgroundWait.js";
 import { charterFor } from "./orchestratorCharter.js";
-import { forkMessage } from "./forks.js";
+import { forkMessage } from "./forkDelivery.js";
 
-const S = "a1";
-const bg = [{ id: S, status: "background" }];
+const S = anAgentId("a1");
+const bg = [{ id: S, status: "background" as const }];
 
 describe("BackgroundWaitWatch", () => {
 	it("nudges once a session has waited on its background work for 60s", () => {
@@ -69,7 +70,9 @@ describe("the rule", () => {
 	it("is in the charter alone: a fork inherits it, its message repeats nothing", () => {
 		const delivery = { texts: ["x"], events: [] };
 		expect(charterFor("fork", "devhub")).toContain(NO_BACKGROUND_WAIT);
-		expect(forkMessage(delivery, "o")).not.toContain(NO_BACKGROUND_WAIT);
+		expect(forkMessage(delivery, anAgentId("o"))).not.toContain(
+			NO_BACKGROUND_WAIT,
+		);
 		expect(nudgeMessage(60)).toContain("待たずに");
 		expect(nudgeMessage(60)).not.toMatch(/TaskStop|kill/u);
 	});

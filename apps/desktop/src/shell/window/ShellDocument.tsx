@@ -31,6 +31,7 @@
  * every element and its state.
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import {
   memo,
   useEffect,
@@ -39,12 +40,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { LayoutChild } from "../../model/windowLayout";
+import type { PlacedChild } from "../../model/windowLayout";
 import { sidebarTrailingEdge } from "../../model/windowLayout";
 import { AppShell } from "../AppShell";
 import { PageBoundary } from "../PageBoundary";
 import { SidebarApp } from "../sidebar/SidebarApp";
-import { AgentsApp, ConversationsApp } from "../agents/AgentsApp";
+import { AgentsApp } from "../agents/AgentsApp";
 import { PaneApp } from "../pane/PaneApp";
 import { PageApp } from "../pane/PageApp";
 import { BrowserPlaces } from "../pageHost/browserPlaces";
@@ -60,6 +61,7 @@ import { shellBridge } from "./bridge";
 import {
   placedRegion,
   placeAgain,
+  regionShown,
   registerRegion,
   browserPageShown,
   setBrowserPages,
@@ -72,14 +74,20 @@ import { DocumentCommandLine } from "./DocumentCommandLine";
 import { Region } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
-import { regionKey, statusBarRect, statusPage } from "../../model/windowLayout";
+import {
+  pageKey,
+  regionKey,
+  statusBarRect,
+  statusPage,
+} from "../../model/windowLayout";
 import { useGlanceLeft, usePaneMotion } from "./paneGlide";
-import { useLingering } from "../motion";
-import type { OpenModal } from "../../ipc/contract";
+import { useLingering, useNudge } from "../motion";
+import type { OpenModal } from "../../ipc/modals";
 import { watchSlots } from "./slots";
 import { editorTreeOptions } from "./editorTree";
 import { StatusPageCard } from "../pageHost/PageHostPages";
 import { documentModel, useModel } from "../model/documentModel";
+import { usePressGuard, Waits } from "./byItself";
 import { floatLayer } from "./floats";
 import { createPortal } from "react-dom";
 import "./document.css";
@@ -119,7 +127,7 @@ function EditorRegion({
   workspaceId,
 }: {
   readonly instance: number;
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
 }) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -129,7 +137,7 @@ function EditorRegion({
     const stop = mountEditor(own, bridge.editor(instance), {
       instance,
       ...editorTreeOptions(bridge, workspaceId),
-      statusKey: (window) => `page:${workspaceId}:editor:${String(window)}`,
+      statusKey: (window) => pageKey(workspaceId, "editor", String(window)),
       pageCard: (repository, title) => (
         <StatusPageCard
           workspaceId={workspaceId}
@@ -151,11 +159,6 @@ function EditorRegion({
 }
 
 /**
- * The modal layer over everything, while a question is open: the region the
- * keyboard is placed on then, and the element its sheets are drawn in
- * (`FloatHost`), so a sheet's field is inside the region that has the keys.
- */
-/**
  * One question's place on the layer: what it draws is portalled here, so
  * when it is answered it stays, `inert`, for its leaving (`macos.css`,
  * `.modal-slot[data-leaving]`) and then goes.
@@ -168,24 +171,41 @@ function ModalSlot({
   readonly leaving: boolean;
 }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const waits = modal.waits !== undefined;
+  const guard = usePressGuard(waits);
+  // The sheet itself, not the dim behind it.
+  useNudge(
+    () =>
+      element?.querySelector<HTMLElement>("[role=alertdialog], [role=dialog]"),
+    modal.again ?? 0,
+  );
   return (
     <div
       ref={setElement}
       className="modal-slot"
       data-leaving={leaving ? "" : undefined}
+      data-waits={waits ? "" : undefined}
       inert={leaving}
+      {...guard}
     >
       {element === null ? null : (
         <FloatHost.Provider value={element}>
-          <PageBoundary>
-            <PickerApp modals={[modal]} />
-          </PageBoundary>
+          <Waits.Provider value={modal.waits === "stay"}>
+            <PageBoundary>
+              <PickerApp modals={[modal]} />
+            </PageBoundary>
+          </Waits.Provider>
         </FloatHost.Provider>
       )}
     </div>
   );
 }
 
+/**
+ * The modal layer over everything, while a question is open: the region the
+ * keyboard is placed on then, and the element its sheets are drawn in
+ * (`FloatHost`), so a sheet's field is inside the region that has the keys.
+ */
 function ModalLayer() {
   const modals = useWindowLayout((layout) => layout.modals);
   const [element, setElement] = useState<HTMLDivElement | null>(null);
@@ -195,10 +215,17 @@ function ModalLayer() {
     if (element === null) return undefined;
     return registerRegion({ kind: "picker" }, element);
   }, [element]);
+  // One closed over another: the one under it has the keyboard.
+  const newest = modals.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (element !== null) regionShown(element);
+  }, [element, newest]);
   if (!open) return null;
-  // A float of the window's: in the float layer (`floats.ts`).
+  // A float of the window's: in the float layer (`floats.ts`). It covers the
+  // window, so with only leavings in it it is `inert` as they are: a press
+  // then is on what is under it.
   return createPortal(
-    <div ref={setElement} className="modal-layer">
+    <div ref={setElement} className="modal-layer" inert={modals.length === 0}>
       {drawn.map(({ item, leaving }) => (
         <ModalSlot key={item.id} modal={item} leaving={leaving} />
       ))}
@@ -257,12 +284,12 @@ const LaidRegion = memo(function LaidRegion({
   workspaceId,
   instance,
 }: {
-  readonly child: LayoutChild;
+  readonly child: PlacedChild;
   readonly leaving: boolean;
   readonly lifted: boolean;
   readonly zoom: number;
   /** A tree's, a page's or an Editor's Workspace. */
-  readonly workspaceId: string | undefined;
+  readonly workspaceId: WorkspaceId | undefined;
   /** A page's port to the UI host, or an Editor's instance. */
   readonly instance: number | undefined;
 }) {
@@ -285,17 +312,12 @@ const LaidRegion = memo(function LaidRegion({
           </StatusPage.Provider>
         </Region>
       );
-    case "conversations":
-      return (
-        <Region child={child} zoom={zoom}>
-          <ConversationsApp shown={child.visible} />
-        </Region>
-      );
     case "tree":
+      if (workspaceId === undefined) return null;
       return (
         <Region child={child}>
           <PaneApp
-            workspaceId={workspaceId ?? ""}
+            workspaceId={workspaceId}
             width={child.rect.width}
             height={child.rect.height}
             zoom={zoom}
@@ -443,7 +465,10 @@ export function ShellDocument() {
     for (const one of arrangement?.sides ?? [])
       map.set(`pageHost:${one.workspaceId}`, one.instance);
     for (const one of arrangement?.editors ?? [])
-      map.set(`editor:${one.workspaceId}`, one.instance);
+      map.set(
+        regionKey({ kind: "editor", workspaceId: one.workspaceId }),
+        one.instance,
+      );
     return map;
   }, [arrangement]);
   const treeWorkspace = useMemo(
@@ -460,7 +485,7 @@ export function ShellDocument() {
   // Each region in the order `windowRegions` gives, which is the same
   // whatever is on screen: no element is ever moved. A region is drawn
   // again only when what it is given changed (`LaidRegion`).
-  const region = (child: LayoutChild, leaving: boolean) => {
+  const region = (child: PlacedChild, leaving: boolean) => {
     const identity = child.identity;
     const key = regionKey(identity);
     const workspaceId =

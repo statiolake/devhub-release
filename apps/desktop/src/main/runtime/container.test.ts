@@ -19,7 +19,6 @@ import {
 	readFile,
 	realpath,
 	rm,
-	stat,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
@@ -34,22 +33,23 @@ import {
 	expect,
 	it,
 } from "vitest";
-import { makeSocketDir } from "../../model/testScratch.js";
-import { containerAttachment, type ContainerRef } from "../../model/domain.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { containerAttachment } from "../../model/container.js";
+import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import {
 	ContainerToolchains,
 	containerFilters,
 	devContainerMetadata,
-	dockerRefusal,
+	dockerResultRefusal,
 	withRemoteEnv,
 	type ContainerMachine,
 	type ContainerToolchain,
 } from "./container.js";
 import { LocalRuntime } from "./local.js";
 import { SshRuntime } from "./ssh.js";
-import { testChannel } from "./testPorts.js";
+import { testChannel } from "./ports.testKit.js";
 import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import {
@@ -227,7 +227,7 @@ for (const machineCase of MACHINES) {
 			]);
 			const fromMetadata = await open();
 			expect(fromMetadata.user).toBe("vscode");
-			await run(fromMetadata, ["/bin/true"]);
+			await run(fromMetadata, ["/bin/sh", "-c", "true"]);
 			expect((await readFile(join(state, "exec-user"), "utf8")).trim()).toBe(
 				"vscode",
 			);
@@ -244,7 +244,7 @@ for (const machineCase of MACHINES) {
 			);
 
 			const named = await open({ by: "name", name: "api" }, "builder");
-			await run(named, ["/bin/true"]);
+			await run(named, ["/bin/sh", "-c", "true"]);
 			expect((await readFile(join(state, "exec-user"), "utf8")).trim()).toBe(
 				"builder",
 			);
@@ -257,7 +257,7 @@ for (const machineCase of MACHINES) {
 			const running = toolchain.spawnStream({
 				argv: ["/bin/sh", "-c", "cat; echo eof"],
 				cancel: new CancellationToken(),
-				from: far,
+				source: far,
 			});
 			near.postMessage(new TextEncoder().encode("ping\n"));
 			near.postMessage(new TextEncoder().encode("pong\n"));
@@ -281,22 +281,6 @@ for (const machineCase of MACHINES) {
 			const failure = await failureOf(running.ended);
 			expect(failure).toBeInstanceOf(PortFailure);
 			expect((failure as PortFailure).code).toBe("unavailable");
-		});
-
-		it("writes a new file with the mode asked, and an existing one keeping its own", async () => {
-			await containers([{ id: ID, name: "api" }]);
-			const toolchain = await open();
-			const fresh = join(state, "fresh.txt");
-			await toolchain.writeTextFile(fresh, "one\n", 0o600);
-			expect((await stat(fresh)).mode & 0o777).toBe(0o600);
-			expect(await toolchain.readTextFile(fresh, 1024)).toBe("one\n");
-
-			const kept = join(state, "kept.sh");
-			await writeFile(kept, "old\n", { mode: 0o755 });
-			await chmod(kept, 0o755);
-			await toolchain.writeTextFile(kept, "new\n", 0o600);
-			expect((await stat(kept)).mode & 0o777).toBe(0o755);
-			expect(await readFile(kept, "utf8")).toBe("new\n");
 		});
 
 		it("maps paths through its bind mounts, their sources made canonical", async () => {
@@ -333,7 +317,7 @@ for (const machineCase of MACHINES) {
 			const toolchain = await open();
 			expect(toolchain.started).toBe(true);
 			expect(await log()).toContain(`start ${ID}`);
-			expect((await run(toolchain, ["/bin/true"])).code).toBe(0);
+			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
 
 		it("refuses two matches, naming both", async () => {
@@ -365,9 +349,7 @@ for (const machineCase of MACHINES) {
 			expect(failure).toBeInstanceOf(PortFailure);
 			expect((failure as PortFailure).code).toBe("unavailable");
 			expect(String(failure)).toContain("failed to connect to the docker API");
-			expect(String(failure)).toContain(
-				machine.where === "" ? "this Mac" : "build-box.example.com",
-			);
+			expect(String(failure)).toContain(machine.names.host ?? "this machine");
 		});
 
 		it("refuses everything on a rebuilt container's old id, the call that noticed included", async () => {
@@ -382,7 +364,7 @@ for (const machineCase of MACHINES) {
 			);
 			// A wake: the next command asks which container this is first.
 			old.resumed();
-			const noticed = await failureOf(run(old, ["/bin/true"]));
+			const noticed = await failureOf(run(old, ["/bin/sh", "-c", "true"]));
 			expect(noticed).toBeInstanceOf(PortFailure);
 			expect(String(noticed)).toMatch(/new container/u);
 			expect(old.superseded).toBe(true);
@@ -391,22 +373,71 @@ for (const machineCase of MACHINES) {
 			const renewed = await open();
 			expect(renewed).not.toBe(old);
 			expect(renewed.id).toBe(`container:${REBUILT}@${machine.id}`);
-			expect((await run(renewed, ["/bin/true"])).code).toBe(0);
+			expect((await run(renewed, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
 
 		it("asks again after the container went from under a command", async () => {
 			await containers([{ id: ID, name: "api" }]);
 			const toolchain = await open();
 			await writeFile(join(state, `stopped-${ID}`), "");
-			const stopped = await failureOf(run(toolchain, ["/bin/true"]));
+			const stopped = await failureOf(
+				run(toolchain, ["/bin/sh", "-c", "true"]),
+			);
 			expect(String(stopped)).toMatch(/has stopped/u);
-			// Still this container: a command refuses until something reconnects.
-			expect(String(await failureOf(run(toolchain, ["/bin/true"])))).toMatch(
-				/exited/u,
+			// Still this container: a command refuses until something reconnects,
+			// and says the same, whichever of Docker's answers said it.
+			const still = String(
+				await failureOf(run(toolchain, ["/bin/sh", "-c", "true"])),
+			);
+			expect(still).toMatch(
+				/has stopped \(exited\); start it \(docker start api\)/u,
 			);
 			// Opening it again is a reconnect, which starts it.
 			expect(await open()).toBe(toolchain);
-			expect((await run(toolchain, ["/bin/true"])).code).toBe(0);
+			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
+		});
+
+		it("reads as connected while its container runs commands, and why not otherwise", async () => {
+			await containers([{ id: ID, name: "api" }]);
+			const toolchain = await open();
+			const nothing = () => run(toolchain, ["/bin/sh", "-c", "true"]);
+			const reads = () => toolchain.reading().connected;
+			await nothing();
+			expect(reads()).toBe(true);
+			await writeFile(join(state, `stopped-${ID}`), "");
+			await failureOf(nothing());
+			expect(reads()).toBe(false);
+			expect(toolchain.reading().lastFailure).toContain("is not running");
+			await failureOf(nothing());
+			expect(reads()).toBe(false);
+			await open();
+			expect(reads()).toBe(true);
+			// Docker itself: nothing is asked again first, the next command tries.
+			await writeFile(join(state, "down"), "");
+			await failureOf(nothing());
+			expect(reads()).toBe(false);
+			await rm(join(state, "down"));
+			await nothing();
+			expect(reads()).toBe(true);
+			await containers([{ id: REBUILT, name: "api" }]);
+			toolchain.resumed();
+			// As its machine: not until it has answered after the wake.
+			expect(reads()).toBe(false);
+			await failureOf(nothing());
+			expect(reads()).toBe(false);
+		});
+
+		it("starts a stopped container for whoever opens it, while a command asks which it is", async () => {
+			await containers([{ id: ID, name: "api" }]);
+			const toolchain = await open();
+			await writeFile(join(state, `stopped-${ID}`), "");
+			toolchain.resumed();
+			// A poll's command comes first after the wake, then the person.
+			const command = failureOf(run(toolchain, ["/bin/sh", "-c", "true"]));
+			expect(await open()).toBe(toolchain);
+			expect(String(await command)).toMatch(/exited/u);
+			expect(await log()).toContain(`start ${ID}`);
+			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
 
 		it("delivers DevHub's rg into the container's own home", async () => {
@@ -458,7 +489,7 @@ for (const machineCase of MACHINES) {
 describe("reading what docker says", () => {
 	it("tells Docker's refusals from a program's own failure", () => {
 		const said = (stderr: string, code = 1, stdout = "") =>
-			dockerRefusal({
+			dockerResultRefusal({
 				code,
 				stdout: Buffer.from(stdout),
 				stderr: Buffer.from(stderr),
@@ -491,6 +522,11 @@ describe("reading what docker says", () => {
 		expect(containerFilters({ by: "name", name: "api" }, "/f")).toEqual([
 			"--filter",
 			"name=^/api$",
+		]);
+		// `a.b` is not `axb`.
+		expect(containerFilters({ by: "name", name: "a.b" }, "/f")).toEqual([
+			"--filter",
+			"name=^/a\\.b$",
 		]);
 		expect(
 			containerFilters(

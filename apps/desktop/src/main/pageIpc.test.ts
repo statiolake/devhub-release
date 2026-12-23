@@ -3,8 +3,19 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { NamedFailure, namedFailureAt } from "../model/wire.js";
+import {
+	drawnFailure,
+	NamedFailure,
+	namedFailureAt,
+} from "../model/failure.js";
+import { maskOf } from "../model/redactions.js";
+import { Refusal } from "../model/refusal.js";
+import { handedOut } from "./secrets/handedOut.js";
+import { ConfigError } from "../model/configError.js";
+import { ruleMessage } from "../model/diagnosticReason.js";
 import { RegionGone } from "./shell/regionInstances.js";
+import { isTestSupport } from "../model/testSupport.testKit.js";
+import { APP_ERROR_SUMMARY } from "../model/failureCatalogue.js";
 
 vi.mock("./electron.js", () => ({
 	electron: { session: { defaultSession: "default-session" } },
@@ -12,8 +23,9 @@ vi.mock("./electron.js", () => ({
 
 const {
 	guardIpc,
-	isDevhubPage,
-	PageWordedFailure,
+	isFromDevhubPage,
+	pageIpcHandler,
+	phoneIpc,
 	refusedSenderMessage,
 	requestFailure,
 } = await import("./pageIpc.js");
@@ -36,12 +48,12 @@ function event(
 
 describe("who DevHub's IPC answers", () => {
 	it("is DevHub's own page: the main frame of the default session, at devhub-app://shell", () => {
-		expect(isDevhubPage(event("devhub-app://shell/index.html"), DEFAULT)).toBe(
-			true,
-		);
-		expect(isDevhubPage(event("devhub-app://shell/editor.html"), DEFAULT)).toBe(
-			true,
-		);
+		expect(
+			isFromDevhubPage(event("devhub-app://shell/index.html"), DEFAULT),
+		).toBe(true);
+		expect(
+			isFromDevhubPage(event("devhub-app://shell/editor.html"), DEFAULT),
+		).toBe(true);
 	});
 
 	it("is never a browser tab, a frame inside a page, another scheme, or a frame gone", () => {
@@ -63,7 +75,7 @@ describe("who DevHub's IPC answers", () => {
 			],
 			["a frame gone", event("devhub-app://shell/index.html", { gone: true })],
 		] as const) {
-			expect(isDevhubPage(one, DEFAULT), why).toBe(false);
+			expect(isFromDevhubPage(one, DEFAULT), why).toBe(false);
 		}
 	});
 });
@@ -181,11 +193,11 @@ describe("the guard every handler is registered through", () => {
 			() => undefined,
 			(channel) => late.push(channel),
 		);
-		guard.handle("devhub:page-host:get", (_event, id) => {
+		guard.handle("devhub:pageHost:getPageHost", (_event, id) => {
 			if (id === 3) throw new RegionGone("pageHost", 3);
 			throw new Error(`there is no side region ${String(id)} in the window`);
 		});
-		const handler = fake.handlers.get("devhub:page-host:get")!;
+		const handler = fake.handlers.get("devhub:pageHost:getPageHost")!;
 		const answered = vi.fn();
 		void (
 			handler(event("devhub-app://shell/index.html"), 3) as Promise<unknown>
@@ -195,7 +207,7 @@ describe("the guard every handler is registered through", () => {
 		).rejects.toThrow(/there is no side region 99/u);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(answered).not.toHaveBeenCalled();
-		expect(late).toEqual(["devhub:page-host:get"]);
+		expect(late).toEqual(["devhub:pageHost:getPageHost"]);
 		quiet.mockRestore();
 	});
 
@@ -267,7 +279,7 @@ describe("the guard every handler is registered through", () => {
 		expect((failure as NamedFailure).wire.code).toBe("unexpected_failure");
 		// The channel is the program's word: logged, never in the sentence.
 		expect((failure as NamedFailure).wire.summary).toBe(
-			"DevHub の画面からの要求に失敗しました。",
+			APP_ERROR_SUMMARY.unexpected_failure,
 		);
 		expect((failure as NamedFailure).wire.detail).toContain("the disk is full");
 		expect((failure as NamedFailure).cause).toBe(cause);
@@ -291,37 +303,38 @@ describe("the guard every handler is registered through", () => {
 		quiet.mockRestore();
 	});
 
-	it("passes a failure in its page's own words on as it is", async () => {
-		const fake = fakeIpc();
-		const guard = guardIpc(
-			fake.ipc as never,
-			trusted as never,
-			() => undefined,
+	it("names a setting's refusal with where and why, and its code only to be copied", () => {
+		const { wire } = requestFailure(
+			new ConfigError({ code: "invalid_timeout", path: ["a", "timeout_ms"] }),
+			"devhub:settings:change",
 		);
-		const own = new PageWordedFailure({
-			code: "external_edit_conflict",
-			currentRevision: 3,
+		expect(drawnFailure(wire)).toEqual({
+			level: "info",
+			summary: APP_ERROR_SUMMARY.request_refused,
+			detail: `a.timeout_ms: ${ruleMessage("invalid_timeout")}`,
+			technical: `a.timeout_ms: ${ruleMessage("invalid_timeout")}（CONFIG_invalid_timeout）`,
 		});
-		guard.handle("devhub:settings:save", () => {
-			throw own;
-		});
-		await expect(
-			Promise.resolve(
-				fake.handlers.get("devhub:settings:save")!(
-					event("devhub-app://shell/settings.html"),
-				),
-			),
-		).rejects.toBe(own);
 	});
 
 	it("words a failure the same way for a call that reaches the work without IPC", () => {
 		const failure = requestFailure(new Error("gone"), "devhub:conversation:x");
 		// The channel is the program's word: logged, never in the sentence.
-		expect(failure.wire.summary).toBe(
-			"DevHub の画面からの要求に失敗しました。",
-		);
+		expect(failure.wire.summary).toBe(APP_ERROR_SUMMARY.unexpected_failure);
 		const worded = namedFailureAt("file_not_found");
 		expect(requestFailure(worded, "devhub:x")).toBe(worded);
+	});
+
+	it("masks a secret value in a failure's words", () => {
+		const value = "value-of-the-page-ipc-test";
+		handedOut.add(value);
+		for (const error of [
+			new Refusal(`asked ${value}`, `${value} は使えません`),
+			namedFailureAt("file_not_found", `${value} がありません`),
+		]) {
+			const said = requestFailure(error, "devhub:x");
+			expect(said.message).not.toContain(value);
+			expect(said.message).toContain(maskOf(value.length));
+		}
 	});
 
 	it("drops anyone else's send, answers their sendSync with null, and removes by the listener given", () => {
@@ -351,6 +364,95 @@ describe("the guard every handler is registered through", () => {
 		expect(tab.returnValue).toBeNull();
 		guard.removeListener("devhub:sync", listener as never);
 		expect(fake.listeners.get("devhub:sync")).toEqual([]);
+	});
+
+	describe("while DevHub starts", () => {
+		const page = event("devhub-app://shell/index.html");
+		const starting = () => {
+			const fake = fakeIpc();
+			const waiting: (() => void)[] = [];
+			const guard = guardIpc(
+				fake.ipc as never,
+				trusted as never,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				(channel, _given, serve) => {
+					if (channel === "devhub:now") return false;
+					waiting.push(serve);
+					return true;
+				},
+			);
+			return { fake, guard, waiting };
+		};
+
+		it("an ask that has to wait reaches its handler once it is served, and is answered then", async () => {
+			const { fake, guard, waiting } = starting();
+			const ran: unknown[] = [];
+			guard.handle("devhub:later", (_event, given) => {
+				ran.push(given);
+				return `${String(given)} done`;
+			});
+			guard.on("devhub:said", (_event, given) => ran.push(given));
+			guard.handle("devhub:now", () => "at once");
+			const answer = fake.handlers.get("devhub:later")!(page, "first");
+			fake.listeners.get("devhub:said")![0]!(page, "second");
+			expect(await fake.handlers.get("devhub:now")!(page)).toBe("at once");
+			expect(ran).toEqual([]);
+			for (const serve of waiting) serve();
+			expect(ran).toEqual(["first", "second"]);
+			expect(await answer).toBe("first done");
+		});
+
+		it("one that is refused as it is served rejects, and the ones after it are served", async () => {
+			const { fake, guard, waiting } = starting();
+			guard.handle("devhub:refused", () => {
+				throw new Error("not here");
+			});
+			guard.handle("devhub:later", () => "done");
+			const refused = fake.handlers.get("devhub:refused")!(page);
+			const later = fake.handlers.get("devhub:later")!(page);
+			for (const serve of waiting) serve();
+			await expect(refused).rejects.toThrow("not here");
+			expect(await later).toBe("done");
+		});
+	});
+
+	describe("what a phone alone may ask", () => {
+		it("is reached by the phone's server, with a failure named as a page's is", async () => {
+			const cause = new Error("the disk is full");
+			const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+			phoneIpc().handle("devhub:phoneTest:keep", (_event, ...args) => args);
+			phoneIpc().handle("devhub:phoneTest:fail", () => {
+				throw cause;
+			});
+			const asked = (channel: string, ...args: unknown[]) =>
+				Promise.resolve().then(() =>
+					pageIpcHandler(channel)!({ sender: null } as never, ...args),
+				);
+			await expect(asked("devhub:phoneTest:keep", "A", 1)).resolves.toEqual([
+				"A",
+				1,
+			]);
+			await expect(asked("devhub:phoneTest:fail")).rejects.toBeInstanceOf(
+				NamedFailure,
+			);
+			quiet.mockRestore();
+		});
+
+		it("is answered once, and is a call", () => {
+			phoneIpc().handle("devhub:phoneTest:once", () => undefined);
+			expect(() =>
+				phoneIpc().handle("devhub:phoneTest:once", () => undefined),
+			).toThrow(/answered twice/);
+			expect(() => phoneIpc().on("devhub:phoneTest:said", () => {})).toThrow(
+				/no call/,
+			);
+		});
 	});
 
 	describe("once DevHub has closed its pages on the way out", () => {
@@ -437,11 +539,6 @@ describe("the guard every handler is registered through", () => {
 });
 
 /**
- * Every IPC handler of DevHub's main process goes through `pageIpc`: a
- * file that reaches Electron's `ipcMain` any other way — a new handler
- * registered on it unguarded — fails here.
- */
-/**
  * Whether a source names Electron's `ipcMain` in its code — as an
  * identifier, a property, a binding or a string — whatever the comments
  * say. Read by the parser, not by a pattern, so a new spelling of the same
@@ -466,15 +563,18 @@ function namesIpcMain(path: string, text: string): boolean {
 	return visit(source);
 }
 
+/**
+ * Every IPC handler of DevHub's main process goes through `pageIpc`: a
+ * file that reaches Electron's `ipcMain` any other way — a new handler
+ * registered on it unguarded — fails here.
+ */
 describe("no handler outside the guard", () => {
 	const root = fileURLToPath(new URL(".", import.meta.url));
 	function sources(directory: string): string[] {
 		return readdirSync(directory).flatMap((name) => {
 			const path = join(directory, name);
 			if (statSync(path).isDirectory()) return sources(path);
-			return /\.(c|m)?ts$/u.test(name) && !/\.test\.ts$/u.test(name)
-				? [path]
-				: [];
+			return /\.(c|m)?ts$/u.test(name) && !isTestSupport(name) ? [path] : [];
 		});
 	}
 	const files = sources(root).map((path) => ({

@@ -1,13 +1,15 @@
 /**
  * DevHub's own files on a machine it is not running on: the `devhub` command's
  * shim and where it, the forwarded control socket and the `/devhub` skill go
- * (`RemoteShellRuntime.terminalLauncher`).
+ * (`SshRuntime.terminalLauncher`).
  */
 
+import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
+import type { MachineId } from "../../model/machineId.js";
+import { devhubLine } from "../cli/devhubLine.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
-import type { RuntimeId } from "../runtime/runtime.js";
-import { shellQuote } from "../runtime/quote.js";
+import { shellQuote } from "../../model/shellQuote.js";
 
 /**
  * The `devhub` command DevHub puts on a host: a shim on the pane's PATH that
@@ -41,7 +43,7 @@ export function remoteCliScript(request: {
 	/** The installed `devhub` binary on that machine. */
 	readonly execPath: string;
 	readonly socketPath: string;
-	readonly machine: RuntimeId;
+	readonly machine: MachineId;
 }): string {
 	return [
 		"#!/bin/sh",
@@ -54,20 +56,14 @@ export function remoteCliScript(request: {
 		`\techo ${shellQuote(`devhub: ${request.execPath} is not there to run, so there is nothing here that can reach DevHub.`)} >&2`,
 		"\texit 1",
 		"fi",
-		`DEVHUB_CONTROL_SOCKET=${shellQuote(request.socketPath)} \\`,
-		`DEVHUB_MACHINE=${shellQuote(request.machine)} \\`,
-		`exec ${shellQuote(request.execPath)} "$@"`,
+		devhubLine(
+			{ controlSocket: request.socketPath, machine: request.machine },
+			request.execPath,
+			'"$@"',
+		),
 		"",
 	].join("\n");
 }
-
-/**
- * The directory DevHub owns on a machine that is not the one it runs on.
- *
- * `~/.devhub/terminal`, where it has always been, so a host DevHub reached
- * before keeps one directory of DevHub's rather than two.
- */
-export const REMOTE_DEVHUB_DIRECTORY = ".devhub/terminal";
 
 /**
  * What the far machine's copy of the program is filed under.
@@ -111,7 +107,7 @@ export function remoteTerminalPaths(request: {
 	readonly home: string;
 	readonly controlSocketPath: string;
 }): RemoteTerminalPaths {
-	const directory = posix.join(request.home, REMOTE_DEVHUB_DIRECTORY);
+	const directory = posix.join(request.home, LIVE_DIRECTORY.terminal);
 	const tag = remoteProfileTag(request.controlSocketPath);
 	const skillRoot = posix.join(directory, `skill-${tag}`);
 	const cliBinDirectory = remoteCliBinDirectory(
@@ -147,7 +143,7 @@ export function remoteCliBinDirectory(
 ): string {
 	return posix.join(
 		home,
-		REMOTE_DEVHUB_DIRECTORY,
+		LIVE_DIRECTORY.terminal,
 		`${REMOTE_CLI_DIRECTORY_PREFIX}-${remoteProfileTag(controlSocketPath)}`,
 	);
 }

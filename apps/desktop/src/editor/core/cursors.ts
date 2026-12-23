@@ -1,6 +1,5 @@
 /**
- * The cursor set (`docs/editor.md` "Cursors", "Multiple cursors"). Frozen by
- * F2.
+ * The cursor set (`docs/editor.md` "Cursors", "Multiple cursors").
  *
  * - `normalise`: sorted by head, cursors that cover the same text merged,
  *   the primary kept.
@@ -14,23 +13,28 @@
  */
 
 import type { Lines } from "./buffer";
-import type { Cursor, CursorSet, Mode, Pos, Range, TextEdit } from "./types";
-import { comparePos, rangeEnd, rangeStart } from "./types";
+import {
+  comparePos,
+  order,
+  isVisual,
+  rangeEnd,
+  rangeStart,
+  type Cursor,
+  type CursorSet,
+  type Mode,
+  type Pos,
+  type Range,
+  type TextEdit,
+  range,
+} from "./types";
 import { graphemeStart, lastGraphemeStart } from "./text";
-
-const VISUAL: readonly Mode[] = ["visual", "visualLine", "visualBlock"];
-
-export function isVisual(mode: Mode): boolean {
-  return VISUAL.includes(mode);
-}
 
 // ---- normalise ---------------------------------------------------------------
 
 /** The first and last position a cursor covers (its anchor and head, in order). */
 function span(cursor: Cursor): { start: Pos; end: Pos } {
-  return comparePos(cursor.anchor, cursor.head) <= 0
-    ? { start: cursor.anchor, end: cursor.head }
-    : { start: cursor.head, end: cursor.anchor };
+  const [start, end] = order(cursor.anchor, cursor.head);
+  return { start, end };
 }
 
 /**
@@ -148,7 +152,9 @@ export function clamp(lines: Lines, set: CursorSet, mode: Mode): CursorSet {
 // ---- mapping through edits ---------------------------------------------------
 
 /** Monaco's edit order: by end, then start, then as given. */
-function sortEdits(edits: readonly TextEdit[]): TextEdit[] {
+export function sortEdits(
+  edits: readonly TextEdit[],
+): { readonly edit: TextEdit; readonly index: number }[] {
   return edits
     .map((edit, index) => ({ edit, index }))
     .sort(
@@ -156,8 +162,7 @@ function sortEdits(edits: readonly TextEdit[]): TextEdit[] {
         comparePos(rangeEnd(a.edit.range), rangeEnd(b.edit.range)) ||
         comparePos(rangeStart(a.edit.range), rangeStart(b.edit.range)) ||
         a.index - b.index,
-    )
-    .map((each) => each.edit);
+    );
 }
 
 /**
@@ -169,20 +174,20 @@ export function rangesAfter(sorted: readonly TextEdit[]): Range[] {
   const result: Range[] = [];
   let previous: Range | undefined;
   let previousEnd: Pos = { lineNumber: 0, column: 0 };
-  for (const { range, text } of sorted) {
+  for (const { range: was, text } of sorted) {
     let start: Pos;
-    if (!previous) start = rangeStart(range);
-    else if (previous.endLineNumber === range.startLineNumber) {
+    if (!previous) start = rangeStart(was);
+    else if (previous.endLineNumber === was.startLineNumber) {
       start = {
         lineNumber: previousEnd.lineNumber,
-        column: previousEnd.column + (range.startColumn - previous.endColumn),
+        column: previousEnd.column + (was.startColumn - previous.endColumn),
       };
     } else {
       start = {
         lineNumber:
           previousEnd.lineNumber +
-          (range.startLineNumber - previous.endLineNumber),
-        column: range.startColumn,
+          (was.startLineNumber - previous.endLineNumber),
+        column: was.startColumn,
       };
     }
     const lines = text.split(/\r\n|\r|\n/u);
@@ -193,14 +198,9 @@ export function rangesAfter(sorted: readonly TextEdit[]): Range[] {
             lineNumber: start.lineNumber + lines.length - 1,
             column: lines[lines.length - 1].length + 1,
           };
-    result.push({
-      startLineNumber: start.lineNumber,
-      startColumn: start.column,
-      endLineNumber: end.lineNumber,
-      endColumn: end.column,
-    });
+    result.push(range(start, end));
     previousEnd = end;
-    previous = range;
+    previous = was;
   }
   return result;
 }
@@ -229,7 +229,7 @@ export function mapPos(
   edits: readonly TextEdit[],
   gravity: Gravity = "right",
 ): Mapped {
-  const sorted = sortEdits(edits);
+  const sorted = sortEdits(edits).map(({ edit }) => edit);
   const after = rangesAfter(sorted);
   let last = -1;
   for (let i = 0; i < sorted.length; i++) {

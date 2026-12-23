@@ -1,5 +1,5 @@
 /**
- * The registers (`docs/editor.md` "Registers"), as devhubVim had Vim's set:
+ * The registers (`docs/editor.md` "Registers"), Vim's set:
  *
  * - `"a`–`"z`, and `"A`–`"Z` appending to them (a linewise value, on either
  *   side, makes the result linewise: it starts on a new line);
@@ -89,6 +89,10 @@ export interface RegisterSources {
 export interface Registers {
   /** Whether `name` names a register (`"$` does not: the command fails). */
   isValid(name: string): boolean;
+  /** Whether a command may write `name`: not the registers DevHub fills (`".` `":` `"/` `"%`). */
+  isWritable(name: string): boolean;
+  /** Whether `name` holds text that may be run as keys or a command line (`@`, `:@`): not the clipboard, nor `"_`. */
+  isRunnable(name: string): boolean;
   /** What `"x` holds; `undefined` when it is empty (and for `"_`). */
   get(name: string | undefined): RegisterValue | undefined;
   /** A yank into the command's register (`undefined`: `""` and `"0`). */
@@ -118,7 +122,8 @@ const NAMED = /^[a-z]$/u;
 const APPEND = /^[A-Z]$/u;
 const NUMBERED = /^[0-9]$/u;
 const READ_ONLY = new Set([".", ":", "/", "%"]);
-const ALL = new Set(['"', "-", "_", "+", "*", ...READ_ONLY]);
+const CLIPBOARD = new Set(["+", "*"]);
+const ALL = new Set(['"', "-", "_", ...CLIPBOARD, ...READ_ONLY]);
 
 /**
  * `value` with `more` appended (`"A`): value by value when both have as
@@ -167,6 +172,14 @@ export class RegisterStore implements Registers {
     );
   }
 
+  isWritable(name: string): boolean {
+    return this.isValid(name) && !READ_ONLY.has(name);
+  }
+
+  isRunnable(name: string): boolean {
+    return this.isValid(name) && name !== "_" && !CLIPBOARD.has(name);
+  }
+
   private check(name: string): void {
     if (!this.isValid(name))
       throw new Error(`registers: "${name} is no register`);
@@ -176,7 +189,7 @@ export class RegisterStore implements Registers {
     if (name === undefined || name === '"') return this.unnamed;
     this.check(name);
     if (name === "_") return undefined;
-    if (name === "+" || name === "*") return this.clipboardOrThrow().read();
+    if (CLIPBOARD.has(name)) return this.clipboardOrThrow().read();
     if (name === ".") return this.text(this.sources.lastInserted());
     if (name === "%") return this.text(this.sources.fileName());
     if (name === "/") return this.text(this.sources.lastSearch());
@@ -201,7 +214,7 @@ export class RegisterStore implements Registers {
       throw new Error(`registers: "${name} is read-only`);
     }
     if (name === "_") return;
-    if (name === "+" || name === "*") {
+    if (CLIPBOARD.has(name)) {
       this.clipboardOrThrow().write(value);
       this.unnamed = value;
       return;
@@ -232,7 +245,7 @@ export class RegisterStore implements Registers {
       return;
     }
     const small =
-      value.type === "char" &&
+      value.type !== "line" &&
       value.values.every((lines) => lines.length === 1);
     if (small && !options.numbered) {
       this.values.set("-", value);

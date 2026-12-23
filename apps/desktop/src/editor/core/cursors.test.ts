@@ -10,7 +10,7 @@ import {
 } from "./cursors";
 import { StringBuffer } from "./stringBuffer";
 import type { Cursor, CursorSet, Mode, Pos, Range, TextEdit } from "./types";
-import { parse, print } from "./testing/notation";
+import { parse, print } from "./notation.testKit";
 
 const p = (lineNumber: number, column: number): Pos => ({ lineNumber, column });
 const r = (sl: number, sc: number, el: number, ec: number): Range => ({

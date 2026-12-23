@@ -21,7 +21,9 @@
  * drawn again.
  */
 
+import { markdownActions } from "../markdownActions";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -29,30 +31,41 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import type { EmbedFileWire, FileRange } from "../../../ipc/conversation";
+import type { FileRange } from "../../../ipc/conversation";
+import type { EmbedFileWire } from "../../../ipc/embeds";
 import {
   AgentCwdProvider,
   ConversationActionsProvider,
   type ConversationActions,
 } from "../../../shell/conversation/ConversationContext";
-import {
-  MarkdownDocument,
-  RemoteImagesContext,
-} from "../../../shell/conversation/Markdown";
+import { MarkdownDocument } from "../../../shell/conversation/Markdown";
+import { RemotePictures } from "../../../shell/conversation/RemotePicture";
 import {
   PathLinks,
   PathLinksProvider,
 } from "../../../shell/conversation/pathLinks";
+import { DocumentFind } from "../../../shell/conversation/documentFind";
+import { FindBar } from "../../../shell/find/FindBar";
+import type { FindHears } from "../../../shell/find/engine";
+import { useFind } from "../../../shell/find/useFind";
+import { Lingers } from "../../../shell/motion";
 import "../../../shell/conversation/conversation.css";
 import type { BufferNumber, WindowId } from "../../session/model";
 import type { EditorController } from "../controller";
-import type { MarkdownPreview, PreviewSource } from "./preview";
+import { Unread } from "../UnreadWindows";
+import type {
+  PreviewWindowsModel,
+  PreviewSource,
+  PreviewUnread,
+} from "./preview";
+import { SETTLED_MS } from "../../../model/hand";
+import { isAbsoluteOrBelowHome } from "../../../model/homePath";
 
 /** How long the text rests before it is drawn again. */
-export const PREVIEW_DEBOUNCE_MS = 150;
+export const PREVIEW_DEBOUNCE_MS = SETTLED_MS;
 
 /** What the preview asks of the page's main. */
-export interface PreviewPorts {
+export interface PreviewWindowPorts {
   readonly writeClipboard: (text: string) => Promise<void>;
   /** A link out, as one clicked in this Workspace's Editor (`openEditorLink`). */
   readonly openLink: (url: string) => Promise<void>;
@@ -67,51 +80,18 @@ export interface PreviewPorts {
 }
 
 function isRelative(path: string): boolean {
-  return !path.startsWith("/") && !path.startsWith("~/");
+  return !isAbsoluteOrBelowHome(path);
 }
 
 function previewActions(
-  ports: PreviewPorts,
-  preview: MarkdownPreview,
+  ports: PreviewWindowPorts,
+  preview: PreviewWindowsModel,
   /** The preview buffer the window shows. */
   shown: BufferNumber,
 ): ConversationActions {
-  const refuse = (what: string) => () =>
-    Promise.reject(new Error(`${what} is not available in the preview`));
-  const none = refuse("this");
   return {
-    writeClipboard: ports.writeClipboard,
-    copyText: ports.writeClipboard,
-    writeClipboardImage: refuse("画像のコピー"),
-    writeClipboardRich: refuse("リッチテキストのコピー"),
-    saveSlidesPdf: refuse("スライドの保存"),
-    saveSlideImages: refuse("スライドの保存"),
-    // The Editor page has no native menu: a right-click is dismissed.
-    showContextMenu: () => Promise.resolve(undefined),
+    ...markdownActions(ports, "the preview"),
     openLink: ports.openLink,
-    send: none,
-    startEditingPending: none,
-    editPending: none,
-    stopEditingPending: none,
-    removePending: none,
-    sendPendingNow: none,
-    instruct: none,
-    rewind: none,
-    cancelLimitResume: none,
-    interrupt: none,
-    stopTask: none,
-    goal: none,
-    runInBackground: none,
-    answer: none,
-    setSetting: none,
-    cliDefaults: () => Promise.resolve(undefined),
-    setCliDefault: none,
-    profileChoices: () => Promise.resolve([]),
-    switchProfile: none,
-    openResume: () => undefined,
-    openMcp: () => undefined,
-    restart: none,
-    saveDraft: () => Promise.resolve(),
     // A relative path with no folder (a container file's) names nothing.
     resolvePaths: async (cwd, paths) => {
       const asked = paths.filter((p) => cwd !== undefined || !isRelative(p));
@@ -136,7 +116,6 @@ function previewActions(
       );
       return Promise.resolve();
     },
-    reportFailure: ports.reportFailure,
   } satisfies ConversationActions;
 }
 
@@ -185,13 +164,19 @@ function PreviewView({
   buffer: shown,
   source,
   ports,
+  current,
+  focus,
 }: {
-  readonly preview: MarkdownPreview;
+  readonly preview: PreviewWindowsModel;
   /** The window it is drawn in, and the preview buffer that window shows. */
   readonly window: WindowId;
   readonly buffer: BufferNumber;
   readonly source: PreviewSource | undefined;
-  readonly ports: PreviewPorts;
+  readonly ports: PreviewWindowPorts;
+  /** Its window is the current one: what is found is found in it. */
+  readonly current: boolean;
+  /** The Editor's keyboard, back from the find bar. */
+  readonly focus: () => void;
 }) {
   const text = useRestedText(source);
   const actions = useMemo(
@@ -213,6 +198,25 @@ function PreviewView({
         preview.scrollers.delete(window);
     };
   }, [preview, window]);
+  const find = useFind({
+    element: scroller,
+    shown: current && source !== undefined,
+    focus,
+  });
+  const { finding, act } = find;
+  useEffect(() => {
+    preview.finds.set(window, act);
+    return () => {
+      if (preview.finds.get(window) === act) preview.finds.delete(window);
+    };
+  }, [preview, window, act]);
+  const startFind = useCallback(
+    (hears: FindHears) =>
+      body.current === null || scroller.current === null
+        ? undefined
+        : new DocumentFind(body.current, scroller.current, hears, "view"),
+    [],
+  );
   // Follow the cursor: when its line (or the buffer) changes, or the text
   // is drawn again (it may have moved, and a line typed is drawn after the
   // cursor got there), the block it is in comes into sight, a third of the
@@ -239,7 +243,7 @@ function PreviewView({
       el.scrollTop;
     el.scrollTop = Math.max(0, top - el.clientHeight / 3);
   }, [buffer, line, text]);
-  return (
+  const drawn = (
     <div className="devhub-editor-preview" ref={scroller}>
       {source === undefined ? (
         <div className="devhub-editor-preview-empty">
@@ -251,20 +255,65 @@ function PreviewView({
         <ConversationActionsProvider value={actions}>
           <PathLinksProvider value={links}>
             <AgentCwdProvider value={source.folder}>
-              <RemoteImagesContext.Provider value={false}>
+              <RemotePictures>
                 <div className="devhub-editor-preview-name">{source.name}</div>
                 <div
                   className="conversation-markdown devhub-editor-preview-body"
                   ref={body}
                 >
-                  <MarkdownDocument source={text} settled sourceLines />
+                  <MarkdownDocument
+                    source={text}
+                    settled
+                    sourceLines
+                    until="wait"
+                  />
                 </div>
-              </RemoteImagesContext.Provider>
+              </RemotePictures>
             </AgentCwdProvider>
           </PathLinksProvider>
         </ConversationActionsProvider>
       )}
     </div>
+  );
+  return (
+    <>
+      {drawn}
+      <Lingers>
+        {finding ? (
+          <FindBar
+            ref={find.bar}
+            start={startFind}
+            scope={{ key: String(buffer), name: "プレビューを検索中" }}
+            revision={text}
+            onClose={find.close}
+          />
+        ) : null}
+      </Lingers>
+    </>
+  );
+}
+
+/** The preview, or what stands for the file it draws while that has no text: never an empty page. */
+function PreviewPane({
+  controller,
+  source,
+  ...rest
+}: Omit<Parameters<typeof PreviewView>[0], "source" | "focus"> & {
+  readonly controller: EditorController;
+  readonly source: PreviewSource | PreviewUnread | undefined;
+}) {
+  const focus = useCallback(() => {
+    controller.focus();
+  }, [controller]);
+  if (source === undefined || !("unread" in source))
+    return <PreviewView source={source} focus={focus} {...rest} />;
+  return (
+    <Unread
+      key={source.unread}
+      controller={controller}
+      window={rest.window}
+      buffer={source.unread}
+    />
   );
 }
 
@@ -274,20 +323,20 @@ export function PreviewWindows({
   ports,
 }: {
   readonly controller: EditorController;
-  readonly preview: MarkdownPreview;
-  readonly ports: PreviewPorts;
+  readonly preview: PreviewWindowsModel;
+  readonly ports: PreviewWindowPorts;
 }) {
   // The controller's changes: which windows, which buffer, the cursor.
   useSyncExternalStore(
     (listener) => controller.subscribe(listener),
-    () => controller.chrome(),
+    () => controller.chrome.now(),
   );
   const session = controller.session;
   const isPreview = (buffer: BufferNumber) =>
     session.buffers.get(buffer)?.kind === "preview";
   return (
     <>
-      {[...controller.mountedWindows().values()].flatMap((m) =>
+      {[...controller.windows.mounted.values()].flatMap((m) =>
         !isPreview(m.buffer)
           ? []
           : [
@@ -297,12 +346,14 @@ export function PreviewWindows({
                     controller.goToWindowOf(m.window);
                   }}
                 >
-                  <PreviewView
+                  <PreviewPane
+                    controller={controller}
                     preview={preview}
                     window={m.window}
                     buffer={m.buffer}
                     source={preview.source(m.buffer)}
                     ports={ports}
+                    current={session.current === m.window}
                   />
                 </div>,
                 m.host,

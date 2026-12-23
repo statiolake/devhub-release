@@ -4,10 +4,10 @@
  * cells the page draws, never a DOM selection. Where the mouse goes
  * instead (the program, when it asked for it) is `routeMouse`.
  *
- * Pure: the surface (`ControlTerminalSurface.tsx`) holds the selection, in
- * the engine's rows, and draws its spans on the screen (`terminalView.ts`);
+ * Pure: the surface's marks (`marks.ts`) hold the selection, in the
+ * engine's rows, and draw its spans on the screen (`terminalView.ts`);
  * the pty host copies its text from every row it keeps
- * (`ipc/terminalSelection.ts`), the history the screen scrolled past too.
+ * (`model/terminalSelection.ts`), the history the screen scrolled past too.
  */
 
 import type { CopySpan } from "../../../ipc/terminalControl";
@@ -16,7 +16,7 @@ import {
   type Cell,
   type Rows,
   type Selection,
-} from "../../../ipc/terminalSelection";
+} from "../../../model/terminalSelection";
 
 export {
   lineAt,
@@ -27,7 +27,7 @@ export {
   type Rows,
   type Selection,
   type Unit,
-} from "../../../ipc/terminalSelection";
+} from "../../../model/terminalSelection";
 
 const before = (a: Cell, b: Cell) => a.y < b.y || (a.y === b.y && a.x < b.x);
 
@@ -86,7 +86,7 @@ export function gridRows(
 }
 
 /** The mouse's left-button gestures. */
-export type Gesture = "down" | "drag" | "end" | "double" | "triple";
+export type MouseGesture = "down" | "drag" | "end" | "double" | "triple";
 
 /** What `routeMouse` decides by. */
 export interface MouseFacts {

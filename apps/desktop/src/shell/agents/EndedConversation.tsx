@@ -1,23 +1,36 @@
 /**
- * A task's ended Agent's conversation (statiolake/project-items#268): its
+ * A task's ended Agent's conversation: its
  * transcript, read from its CLI's stored session without starting the CLI
  * (`readEndedConversation`), drawn by the surface a live one is drawn by,
  * over the Orchestrator's pane. Where the composer would be, it says the
- * Agent has ended and that sending needs it resumed, and offers 「再開」 —
- * the task's resume (`resumeAgent`), the pill's own path. What cannot be
+ * Agent has stopped and whether it can go on, and offers 「再開」 —
+ * the task's resume (`resumeAgent`), the pill's own path — or, with nothing
+ * to go on with, a new Agent in its Workspace while that is open. What cannot be
  * read without the CLI is said, never drawn as an empty conversation.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { TaskAgentWire } from "../../ipc/contract";
-import { TranscriptFold, type Transcript } from "../../model/conversation";
-import type { ConversationActions } from "../conversation/ConversationContext";
-import { ConversationSurface } from "../conversation/ConversationSurface";
+import type { TaskAgentWire } from "../../ipc/orchestratorBoard";
+import { TranscriptFold } from "../../model/transcriptFold";
+import type { Transcript } from "../../model/conversation";
+import { READING_CONVERSATION } from "../conversation/activity";
+import {
+  ConversationSurface,
+  UnreadConversation,
+} from "../conversation/ConversationSurface";
+import { EndedBar, endedActions } from "../conversation/ended";
+import { BusyGlyph } from "../components/BusyGlyph";
 import { shellBridge } from "../window/bridge";
 import { useAgentsPart } from "./AgentsContext";
-import { obstacleSaid } from "../../model/resumeObstacle";
+import { BackButton } from "./BackButton";
+import {
+  STOPPED_WORD,
+  resumeOffered,
+  stoppedSaid,
+} from "../../model/stoppedAgent";
 import { issuePlaceOf } from "../conversation/issueLinks";
 import { Waiting } from "../components/shell/SurfaceState";
+import { failureWords } from "../failure";
 
 /** No Workspace to resolve a bare `#12` against: the Agent has ended. */
 const NO_ISSUES = issuePlaceOf(undefined, []);
@@ -25,30 +38,31 @@ const NO_ISSUES = issuePlaceOf(undefined, []);
 type Read =
   | { readonly kind: "reading" }
   | { readonly kind: "read"; readonly transcript: Transcript }
-  | { readonly kind: "unreadable"; readonly why: string };
-
-/** The ended Agent's refusal for whatever needs it running. */
-function ended(name: string): Promise<never> {
-  return Promise.reject(
-    new Error(`${name} has ended: resume it to act on its conversation`),
-  );
-}
+  /** It has none to show, as main says. */
+  | { readonly kind: "unreadable"; readonly reason: string }
+  /** The reading itself failed: another may not. */
+  | { readonly kind: "failed"; readonly reason: string };
 
 export function EndedConversation({
   agent,
+  under,
   onClose,
   onResumed,
 }: {
   readonly agent: TaskAgentWire;
-  /** Back to the board (Escape, the back button). */
+  /** What it is over, by name: the diagram, or a task's page. */
+  readonly under: string;
+  /** Back to it (Escape, the back button). */
   readonly onClose: () => void;
   /** Resumed: main shows the running Agent. */
   readonly onResumed: () => void;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const [read, setRead] = useState<Read>({ kind: "reading" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
+    setRead({ kind: "reading" });
     shellBridge()
       .readEndedConversation(agent.agentId)
       .then(
@@ -63,20 +77,18 @@ export function EndedConversation({
           setRead({ kind: "read", transcript: fold.snapshot() });
         },
         (error: unknown) => {
-          if (current) reportFailure(error);
+          if (current) setRead({ kind: "failed", reason: failureWords(error) });
         },
       );
     return () => {
       current = false;
     };
-  }, [agent.agentId, reportFailure]);
+  }, [agent.agentId, attempt]);
 
   const [resuming, setResuming] = useState(false);
   const busy = useRef(false);
-  const blocked = agent.obstacle !== undefined;
-  const can = agent.resumable || blocked;
   const resume = () => {
-    if (!can || busy.current) return;
+    if (busy.current) return;
     busy.current = true;
     setResuming(true);
     shellBridge()
@@ -97,79 +109,47 @@ export function EndedConversation({
   };
 
   const name = agent.name;
-  const actions: ConversationActions = useMemo(() => {
-    const bridge = shellBridge();
-    return {
-      writeClipboard: (text) => bridge.writeClipboard(text),
-      copyText: (text) => bridge.copyText(text),
-      writeClipboardImage: (png) => bridge.writeClipboardImage(png),
-      writeClipboardRich: (content) => bridge.writeClipboardRich(content),
-      saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
-      saveSlideImages: (request) => bridge.saveSlideImages(request),
-      showContextMenu: (request) => bridge.showContextMenu(request),
-      openLink: (url, where) => bridge.openLink(url, undefined, where),
-      // What needs the Agent running: refused, saying it has ended.
-      send: () => ended(name),
-      startEditingPending: () => ended(name),
-      editPending: () => ended(name),
-      stopEditingPending: () => ended(name),
-      removePending: () => ended(name),
-      sendPendingNow: () => ended(name),
-      instruct: () => ended(name),
-      rewind: () => ended(name),
-      cancelLimitResume: () => ended(name),
-      interrupt: () => ended(name),
-      stopTask: () => ended(name),
-      goal: () => ended(name),
-      runInBackground: () => ended(name),
-      answer: () => ended(name),
-      setSetting: () => ended(name),
-      cliDefaults: () => Promise.resolve(undefined),
-      setCliDefault: () => ended(name),
-      profileChoices: () => Promise.resolve([]),
-      switchProfile: () => ended(name),
-      openResume: () => undefined,
-      openMcp: () => undefined,
-      restart: () => ended(name),
-      saveDraft: () => Promise.resolve(),
-      // Its files are where it ran, which only the running Agent reads:
-      // no word is made a link.
-      resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
-      readEmbedFile: () => Promise.resolve(null),
-      embedSignature: () => Promise.resolve(null),
-      openFile: () => ended(name),
-      reportFailure,
-    };
-  }, [name, reportFailure]);
+  const actions = useMemo(
+    () => endedActions(name, reportFailure),
+    [name, reportFailure],
+  );
 
+  const { workspaceId } = agent;
   const bar = (
-    <div className="conversation-composer" role="status">
-      <div className="conversation-ended">
-        <span className="conversation-ended-words">
-          {can
-            ? `${name} は終了しています。メッセージを送るには再開してください。`
-            : `${name} は終了していて、続けられる会話がありません。`}
-          {blocked && agent.obstacle !== undefined
-            ? ` 再開できない理由: ${obstacleSaid(agent.obstacle)}`
-            : ""}
-        </span>
+    <EndedBar words={stoppedSaid(name, agent).sentence}>
+      {resumeOffered(agent) ? (
+        // What is in the way may be gone by now: the press asks again.
         <button
           type="button"
           className="mac-button"
-          data-variant="primary"
-          disabled={!can || resuming}
+          data-kind="primary"
+          data-busy={resuming ? "" : undefined}
+          aria-busy={resuming || undefined}
           onClick={resume}
         >
-          {resuming ? "再開中…" : "再開"}
+          <BusyGlyph>再開</BusyGlyph>
         </button>
-      </div>
-    </div>
+      ) : workspaceId === undefined ? null : (
+        <button
+          type="button"
+          className="mac-button"
+          data-kind="primary"
+          onClick={() => {
+            shellBridge()
+              .openModal({ kind: "agent-picker", workspaceId })
+              .catch(reportFailure);
+          }}
+        >
+          新しいエージェント…
+        </button>
+      )}
+    </EndedBar>
   );
 
   return (
     <section
       className="ended-conversation"
-      aria-label={`${name} の会話（終了）`}
+      aria-label={`${name} の会話（${STOPPED_WORD}）`}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -178,17 +158,9 @@ export function EndedConversation({
       }}
     >
       <header className="ended-conversation-head">
-        <button
-          type="button"
-          className="mac-button"
-          data-size="small"
-          onClick={onClose}
-          autoFocus
-        >
-          ‹ ボード
-        </button>
+        <BackButton to={under} keys="⎋" onBack={onClose} autoFocus />
         <span className="ended-conversation-title">{name}</span>
-        <span className="ended-conversation-state">終了</span>
+        <span className="ended-conversation-state">{STOPPED_WORD}</span>
       </header>
       {read.kind === "read" ? (
         <ConversationSurface
@@ -198,14 +170,21 @@ export function EndedConversation({
           label={name}
           savedDraft=""
           issues={NO_ISSUES}
-          ended={bar}
+          instead={bar}
         />
       ) : (
         <div className="ended-conversation-body">
           {read.kind === "reading" ? (
-            <Waiting label="会話を読み込み中…" late />
+            <Waiting label={READING_CONVERSATION} />
+          ) : read.kind === "failed" ? (
+            <UnreadConversation
+              reason={read.reason}
+              again={() => {
+                setAttempt((n) => n + 1);
+              }}
+            />
           ) : (
-            <p className="ended-conversation-note">{read.why}</p>
+            <p className="ended-conversation-note">{read.reason}</p>
           )}
           {bar}
         </div>

@@ -1,5 +1,5 @@
 /**
- * The LSP trace's view, as data (`docs/editor-extensions.md` "The LSP
+ * The LSP trace's view, as data (`docs/language-servers.md` "The LSP
  * trace"): the servers' records as one conversation, filtered; each
  * request with its response or its cancellation; a request's state.
  * Pure: `TraceView.tsx` draws it, `transcript.ts` copies it.
@@ -55,8 +55,9 @@ export const ALL_KINDS: ReadonlySet<TraceKind> = new Set([
   "system",
 ]);
 
-export function rowKey(stream: TraceStream, entry: LspTraceEntry): string {
-  return `${stream.key}#${String(entry.seq)}`;
+/** The key of `stream`'s line `seq`. */
+export function rowKey(stream: TraceStream, seq: number): string {
+  return `${stream.key}#${String(seq)}`;
 }
 
 /** Every line that passes `filter`, oldest first (by time, then by place). */
@@ -81,7 +82,7 @@ export function traceRows(
           .includes(text)
       )
         continue;
-      rows.push({ key: rowKey(stream, entry), stream, entry });
+      rows.push({ key: rowKey(stream, entry.seq), stream, entry });
     }
   }
   // Each stream is in order already; streams interleave by their hosts' clocks.
@@ -109,15 +110,15 @@ export function tracePairs(streams: readonly TraceStream[]): TracePairs {
   for (const stream of streams) {
     const open: string[] = [];
     for (const entry of stream.entries) {
-      const key = rowKey(stream, entry);
+      const key = rowKey(stream, entry.seq);
       if (entry.kind === "request") open.push(key);
       if (entry.answers !== undefined) {
-        const request = `${stream.key}#${String(entry.answers)}`;
+        const request = rowKey(stream, entry.answers);
         partner.set(request, key);
         partner.set(key, request);
       }
       if (entry.cancels !== undefined)
-        cancelledBy.set(`${stream.key}#${String(entry.cancels)}`, key);
+        cancelledBy.set(rowKey(stream, entry.cancels), key);
       // The process started again: what it was asked before is never answered.
       if (entry.source === "devhub" && entry.text?.startsWith("started: ")) {
         for (const one of open)
@@ -139,7 +140,7 @@ export type RequestState =
     }
   | { readonly kind: "cancelled"; readonly elapsedMs?: number }
   | { readonly kind: "pending"; readonly waitedMs: number }
-  | { readonly kind: "unanswered"; readonly why: string };
+  | { readonly kind: "unanswered"; readonly reason: string };
 
 const CANCELLED = -32800;
 
@@ -168,13 +169,13 @@ export function requestState(
   if (pairs.endedAt.has(row.key))
     return {
       kind: "unanswered",
-      why: "never answered: the server started again",
+      reason: "never answered: the server started again",
     };
   const waited = now - row.entry.at;
   if (waited > TRACE_ANSWER_MS)
     return {
       kind: "unanswered",
-      why: `no answer in ${String(Math.round(TRACE_ANSWER_MS / 1000))} s`,
+      reason: `no answer in ${String(Math.round(TRACE_ANSWER_MS / 1000))} s`,
     };
   return { kind: "pending", waitedMs: waited };
 }

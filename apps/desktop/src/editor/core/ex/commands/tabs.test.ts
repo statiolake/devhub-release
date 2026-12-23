@@ -6,10 +6,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { setModified } from "../../../session/buffers";
+import { setModified } from "../../../session/session.testKit";
 import type { TreeTabs } from "../../../session/treeTabs";
-import { FakeTree, oneWindow } from "../../testing/tree";
-import { vim as harness } from "../../testing/vim";
+import { FakeTree, oneWindow } from "../../tree.testKit";
+import { vim as harness } from "../../vim.testKit";
 
 /** Four tabs, the third (index 2) on screen; window 1 is in the third. */
 const FOUR: TreeTabs = {
@@ -71,14 +71,14 @@ describe(":tabnew :tabe", () => {
       "3",
       "--focus",
     ]);
-    expect(t.store.state.buffers.get(3)?.path).toBe("/work/f.txt");
+    expect(t.store.state.buffers.get(3)?.file?.path).toBe("/work/f.txt");
   });
 
   it("% expands in the file argument, and a # with no such buffer is E194", async () => {
     const t = four();
     const v = vim("a‖bc", t);
     v.keys(":tabe %.bak<CR>");
-    expect(t.store.state.buffers.get(2)?.path).toBe("/work/a.bak");
+    expect(t.store.state.buffers.get(2)?.file?.path).toBe("/work/a.bak");
     await t.answer();
     v.keys(":tabnew #9<CR>");
     expect(JSON.stringify(v.engine.message)).toContain("E194");

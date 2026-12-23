@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DocumentSymbol } from "../../core/languageFeatures";
+import type { DocumentSymbol } from "../../../model/languageRequests";
 import { symbolItems } from "./symbols";
 
 const r = (line: number, column = 1) => ({

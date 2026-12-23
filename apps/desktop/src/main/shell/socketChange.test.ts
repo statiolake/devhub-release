@@ -4,8 +4,9 @@
  * then is the new socket DevHub's (its server is made by the next spawn).
  */
 
+import { THIS_MACHINE } from "../../model/machineId.js";
+import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
-import type { RuntimeId } from "../runtime/runtime.js";
 import type { OwnedSessionRecord } from "../terminal/ports.js";
 import {
 	changeSocket,
@@ -22,8 +23,8 @@ class FakeWorld implements SocketChangeWorld {
 		this.calls.push("letGo");
 	}
 
-	machines(): readonly RuntimeId[] {
-		return ["local"];
+	machines(): readonly MachineId[] {
+		return [THIS_MACHINE];
 	}
 
 	async runtimeFor(): Promise<SocketTransition> {

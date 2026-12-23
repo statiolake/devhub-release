@@ -9,7 +9,8 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { monacoUnderJsdom } from "./jsdom.testing";
+import { describeView } from "../core/view.suite";
+import { monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
 import { editorOptions } from "./options";
 import { MonacoView } from "./view";
@@ -23,13 +24,15 @@ afterEach(() => {
   for (const one of made.splice(0)) one.dispose();
 });
 
-/** An editor 10 rows high on 200 numbered lines, and its view. */
-function window10(smooth = true) {
+/** An editor 10 rows high on `text`, and its view. */
+function viewOn(
+  text: string,
+  options: { readonly smoothScrolling: boolean },
+  language?: string,
+) {
   const host = document.createElement("div");
   document.body.append(host);
-  const model = monaco.editor.createModel(
-    Array.from({ length: 200 }, (_, i) => `line ${String(i + 1)}`).join("\n"),
-  );
+  const model = monaco.editor.createModel(text, language);
   const editor = monaco.editor.create(host, {
     ...editorOptions(model),
     // jsdom measures no text: wrapped by Monaco's count.
@@ -38,12 +41,30 @@ function window10(smooth = true) {
     model,
     dimension: { width: 400, height: 10 * ROW },
     lineHeight: ROW,
-    smoothScrolling: smooth,
+    ...options,
   });
   made.push(editor, model, { dispose: () => host.remove() });
   const view = new MonacoView(editor);
-  return { editor, view };
+  return { editor, model, view };
 }
+
+/** The same on 200 numbered lines. */
+const window10 = (smooth = true) =>
+  viewOn(
+    Array.from({ length: 200 }, (_, i) => `line ${String(i + 1)}`).join("\n"),
+    { smoothScrolling: smooth },
+  );
+
+describeView("Monaco's view", (text, { offSide, ...options }) => {
+  // Monaco's plain text is off-side; JSON's blocks end by braces.
+  const { model, view } = viewOn(
+    text,
+    { smoothScrolling: false },
+    offSide === true ? "plaintext" : "json",
+  );
+  model.updateOptions(options);
+  return { view, text: () => model.getValue() };
+});
 
 /** Until Monaco's animation is over. */
 async function settled(editor: monaco.editor.ICodeEditor): Promise<void> {
@@ -117,6 +138,32 @@ describe("engine scrolls animate; the engine sees where they land", () => {
     editor.updateOptions({ cursorSurroundingLines: 2 });
     view.reveal({ lineNumber: 107, column: 1 }, "minimal");
     expect(view.visibleViewLines()).toEqual({ first: 100, last: 109 });
+  });
+
+  it("a reveal with 'scrolloff' leaves a window scrolled past the file's end where it is", () => {
+    const { editor, view } = window10(false);
+    editor.updateOptions({ cursorSurroundingLines: 3 });
+    view.scrollToViewLine(195, "top");
+    view.reveal({ lineNumber: 200, column: 1 }, "minimal");
+    expect(view.visibleViewLines()).toEqual({ first: 195, last: 200 });
+  });
+
+  it("a place opened stands in the middle, unless it is in view with lines around it", () => {
+    const { editor, view } = window10(false);
+    editor.layout({ width: 400, height: 21 * ROW });
+    view.reveal({ lineNumber: 100, column: 1 }, "place");
+    const { first, last } = view.visibleViewLines();
+    expect(Math.abs(100 - first - (last - 100))).toBeLessThanOrEqual(1);
+    // In view with lines around it: nothing scrolls.
+    view.reveal({ lineNumber: 104, column: 1 }, "place");
+    expect(view.visibleViewLines()).toEqual({ first, last });
+    // In view, but at the edge.
+    view.reveal({ lineNumber: last, column: 1 }, "place");
+    expect(view.visibleViewLines().first).toBeGreaterThan(first);
+    // The file's first line needs none above it.
+    view.scrollToViewLine(1, "top");
+    view.reveal({ lineNumber: 1, column: 1 }, "place");
+    expect(view.visibleViewLines().first).toBe(1);
   });
 
   it("with smoothScrolling off every scroll is immediate", () => {

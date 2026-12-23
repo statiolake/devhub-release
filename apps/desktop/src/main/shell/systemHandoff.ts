@@ -8,7 +8,9 @@
  *   app, システムブラウザで開く, a `mailto:` click, an extension's
  *   `browser.open`, a notice's button) names itself (`by`), and each is said
  *   on the log and on screen, so whatever opens an app is seen with the road
- *   it took (#344, #365).
+ *   it took.
+ * - `openWithSystem` is the one call that opens a file or a folder with the
+ *   system's own app for it (`shell.openPath`).
  * - `holdEverySession` is installed on every Electron session at its
  *   creation, before any page can load in it: Chromium's own launch of
  *   another app (the `openExternal` permission, asked on the navigating
@@ -20,15 +22,18 @@
  * - `holdEverySession` also says every navigation of any page of the process,
  *   in any frame, browser- or page-started, to another app's scheme, as it
  *   starts: so a launch with neither line above is known to have come from
- *   no navigation DevHub's Chromium made (#370), and one from a page that is
+ *   no navigation DevHub's Chromium made, and one from a page that is
  *   no tab (no guard of a tab's heard it) is seen with its page.
  */
 
+import { stat } from "node:fs/promises";
 import { electron } from "../electron.js";
-import { pageNavigable } from "../browser/session.js";
+import { failureText, plainReason } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
+import { pageNavigable } from "../browser/policy.js";
 
 /** One thing handed (or asked to be handed) to the system, as said. */
-export interface Handoff {
+export interface SystemHandoff {
 	/** `opened`: DevHub handed `url` to the system; `refused`: Chromium asked to and was refused. */
 	readonly kind: "opened" | "refused";
 	readonly url: string;
@@ -37,22 +42,48 @@ export interface Handoff {
 }
 
 /** Who is told of each handoff, on screen; set once the app can draw a notice. */
-let witness: ((handoff: Handoff) => void) | undefined;
+let witness: ((handoff: SystemHandoff) => void) | undefined;
 /** Handoffs before there was a witness, told to it the moment it is set. */
-const early: Handoff[] = [];
+const early: SystemHandoff[] = [];
 
 /** Say every handoff on screen from now on (and those before, at once). */
-export function setHandoffWitness(tell: (handoff: Handoff) => void): void {
+export function setHandoffWitness(
+	tell: (handoff: SystemHandoff) => void,
+): void {
 	witness = tell;
 	for (const one of early.splice(0)) tell(one);
 }
 
-function said(handoff: Handoff): void {
+function said(handoff: SystemHandoff): void {
 	const line = `[devhub] handoff: ${handoff.kind === "opened" ? "opened" : "Chromium asked to open, refused:"} ${handoff.url} (${handoff.by})`;
 	if (handoff.kind === "opened") console.log(line);
 	else console.warn(line);
 	if (witness === undefined) early.push(handoff);
 	else witness(handoff);
+}
+
+/** Why `path` cannot be reached: Linux's opener says nothing of one that is not there. */
+async function missing(path: string): Promise<string | undefined> {
+	try {
+		await stat(path);
+		return undefined;
+	} catch (error) {
+		return plainReason(failureText(error));
+	}
+}
+
+/**
+ * Open the file or folder `path` in whatever the system opens it with
+ * (`shell.openPath`): the one call that does. One the system would not open
+ * is refused with its path and why.
+ */
+export async function openWithSystem(path: string): Promise<void> {
+	const why = (await missing(path)) ?? (await electron.shell.openPath(path));
+	if (why === "") return;
+	throw new Refusal(
+		`${path}: ${why}`,
+		`${path} を開けませんでした（${why}）。残っているか、開けるアプリがあるかをファイルマネージャーで確かめてください。`,
+	);
 }
 
 /** Open `url` outside DevHub, by the system (`shell.openExternal`): the one call that does. */
@@ -61,10 +92,10 @@ export function openOutside(url: string, by: string): Promise<void> {
 	return electron.shell.openExternal(url);
 }
 
-type RequestHandler = Parameters<
+export type RequestHandler = Parameters<
 	Electron.Session["setPermissionRequestHandler"]
 >[0];
-type CheckHandler = Parameters<
+export type CheckHandler = Parameters<
 	Electron.Session["setPermissionCheckHandler"]
 >[0];
 

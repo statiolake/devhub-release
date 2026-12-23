@@ -1,14 +1,10 @@
+import { knownItem, pullState } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
-import type { AgentId, WorkspaceId } from "../../model/domain.js";
-import type {
-	LinkTarget,
-	WorkspaceRepositoryWire,
-} from "../../ipc/contract.js";
-import {
-	isLinkTarget,
-	type LinkRouteModel,
-	linkWorkspace,
-} from "./linkRoute.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
+import type { LinkTarget } from "../../ipc/links.js";
+import { type LinkRouteModel, linkWorkspace } from "./linkRoute.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const WS_A = "00000000-0000-4000-8000-00000000000a" as WorkspaceId;
 const WS_B = "00000000-0000-4000-8000-00000000000b" as WorkspaceId;
@@ -30,7 +26,7 @@ function model(
 	} = {},
 ): LinkRouteModel {
 	const agents = over.agents ?? { [AG_A]: WS_A, [AG_B]: WS_B };
-	return {
+	return fakeOf<LinkRouteModel>("LinkRouteModel", {
 		agent: (id: AgentId) =>
 			agents[id] === undefined ? undefined : { workspaceId: agents[id] },
 		workspace: (id: WorkspaceId) =>
@@ -39,7 +35,7 @@ function model(
 				: undefined,
 		scratchWorkspaceId: SCRATCH,
 		orchestratorAgentId: ORCH,
-	} as unknown as LinkRouteModel;
+	});
 }
 
 /** `linkWorkspace` for a link that is no GitHub page, with no repositories read. */
@@ -69,18 +65,6 @@ describe("a link's Workspace, by where it came from", () => {
 		);
 		expect(workspaceOf(model({ shown: AG_A }), {})).toBe(SCRATCH);
 	});
-
-	it("takes from a page only a Workspace, an Agent, the region it was in, or those together", () => {
-		expect(isLinkTarget({ workspaceId: "w" })).toBe(true);
-		expect(isLinkTarget({ workspaceId: "w", agentId: "a" })).toBe(true);
-		expect(isLinkTarget({ agentId: "a" })).toBe(true);
-		expect(isLinkTarget({ page: "side:w" })).toBe(true);
-		expect(isLinkTarget({ page: 3 })).toBe(false);
-		expect(isLinkTarget({})).toBe(false);
-		expect(isLinkTarget({ workspaceId: "w", url: "x" })).toBe(false);
-		expect(isLinkTarget("w")).toBe(false);
-		expect(isLinkTarget(null)).toBe(false);
-	});
 });
 
 describe("a link's Workspace", () => {
@@ -94,13 +78,10 @@ describe("a link's Workspace", () => {
 			workspaceId: WS_B,
 			branch: "fix/acme/tracker#7-crash",
 			issueRepository: { owner: "acme", repository: "other" },
-			pullRequest: {
-				number: 40,
-				url: "https://github.com/acme/other/pull/40",
+			pullRequest: knownItem("https://github.com/acme/other/pull/40", {
 				title: "Fix the crash",
-				state: "open",
-				conversations: { unresolved: 0, uncounted: 0 },
-			},
+				pull: pullState(),
+			}),
 		},
 	];
 	const of = (url: string, origin: LinkTarget = {}) =>

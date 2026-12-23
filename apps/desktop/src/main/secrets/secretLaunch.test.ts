@@ -21,12 +21,15 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownGroup, signalGroup } from "../ownedProcess.testKit.js";
-import { ORCHESTRATOR_LAUNCH_ID } from "../../model/domain.js";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
-import { shellQuote } from "../runtime/quote.js";
+import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
+import { shellQuote } from "../../model/shellQuote.js";
 import { SecretRefused } from "./resolver.js";
 import { SecretValue } from "./secretValue.js";
-import type { SecretRef } from "../../model/secretRef.js";
+import { SECRETS_PAGE, type SecretRef } from "../../model/secretRef.js";
 import {
 	placeSecret,
 	profileProcess,
@@ -34,6 +37,7 @@ import {
 	withSecretReader,
 	type ProcessProfile,
 } from "./secretLaunch.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const VALUE = "sk-test-DEVHUB-launch-secret";
 const secret = (text = VALUE) => new SecretValue(text);
@@ -178,8 +182,8 @@ describe("a profile as its program's environment", () => {
 	it.each([
 		[{ env: new Map([["OPENAI_API_KEY", "sk-x"]]) }, "env OPENAI_API_KEY"],
 		[{ env: new Map([["DB_PASSWORD", "x"]]) }, "env DB_PASSWORD"],
-		[{ args: ["--api-key=sk-x"] }, "the argument --api-key"],
-		[{ args: ["--token", "x"] }, "the argument --token"],
+		[{ args: ["--api-key=sk-x"] }, "引数 --api-key"],
+		[{ args: ["--token", "x"] }, "引数 --token"],
 	] as const)(
 		"refuses a key given as plain text (%o), by what gives it, saying to use secret_env",
 		async (over, named) => {
@@ -195,7 +199,7 @@ describe("a profile as its program's environment", () => {
 			expect(failure?.message).toContain(named);
 			expect(failure?.message).toContain("secret_env");
 			expect(failure?.message).toContain(
-				"コマンドラインの「クリップボードをシークレットとして保存…」で devhub://",
+				`キーは${SECRETS_PAGE}で devhub://local/<名前> として登録し`,
 			);
 		},
 	);
@@ -278,7 +282,6 @@ describe("a profile as its program's environment", () => {
 	});
 });
 
-/** A machine whose login's home is `home`: each request run here by `/bin/sh`. */
 /**
  * A host whose `exec` runs here, in `home`. `cut` sends only that many bytes
  * of stdin, as a connection cut while sending would; `hangUp` sends some,
@@ -296,8 +299,8 @@ function hostAt(
 		readonly bin?: string;
 	} = {},
 ) {
-	return {
-		where: " on test-host",
+	return fakeOf<Parameters<typeof placeSecret>[0]>("Runtime", {
+		names: { host: "test-host" },
 		exec: (request: {
 			readonly argv: readonly string[];
 			readonly stdin?: Buffer | string;
@@ -362,7 +365,7 @@ function hostAt(
 				);
 			});
 		},
-	} as unknown as Parameters<typeof placeSecret>[0];
+	});
 }
 
 describe("a secret placed for a launch", () => {

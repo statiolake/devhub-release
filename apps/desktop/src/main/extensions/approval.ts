@@ -1,5 +1,5 @@
 /**
- * The approval (`docs/editor-extensions.md`, "Capabilities"): what a
+ * The approval (`docs/extensions.md`, "Capabilities"): what a
  * version asks for is shown in Settings ▸ Extensions, and its Allow writes
  * it to the lock (`recordApproval`); a version that asks for more than was
  * approved does not run until allowed again. Nothing asks at launch or at
@@ -9,23 +9,29 @@
  * server counts as `host.exec`), the set the broker checks.
  */
 
+import type {
+	Capability,
+	PartRole,
+} from "../../../../../packages/extension-api/devhub.js";
 import type { ExtensionAskWire } from "../../ipc/extensions.js";
 import {
 	effectiveCapabilities,
 	HOST_SENSITIVE,
-	PART_ROLES,
-	type Capability,
+	type ApprovedCapabilities,
+} from "../../model/extensions/capabilities.js";
+import {
+	EXTENSION_DIRECTORY,
 	type ExtensionManifest,
-	type PartRole,
-} from "../../ipc/extensionManifest.js";
+	GIT_DIRECTORIES,
+	NODE_PROGRAM,
+	PART_ROLES,
+	WORKSPACE_FOLDER,
+} from "../../model/extensions/manifest.js";
 import type { LockEntry } from "./lock.js";
-
-export type Approved = Readonly<
-	Partial<Record<PartRole, readonly Capability[]>>
->;
+import { isWithin, pathBelow } from "../../model/pathWithin.js";
 
 /** Each part's effective capabilities: what Allow approves. */
-export function asked(manifest: ExtensionManifest): Approved {
+export function asked(manifest: ExtensionManifest): ApprovedCapabilities {
 	const out: Partial<Record<PartRole, readonly Capability[]>> = {};
 	for (const role of PART_ROLES) {
 		const part = manifest.parts[role];
@@ -42,31 +48,34 @@ export function asked(manifest: ExtensionManifest): Approved {
 export function approvedFor(
 	entry: LockEntry | undefined,
 	manifest: ExtensionManifest,
-): Approved | null {
+): ApprovedCapabilities | null {
 	const approved = entry?.approved;
 	if (approved === undefined) return null;
-	for (const [role, capabilities] of Object.entries(asked(manifest))) {
+	const asks = asked(manifest);
+	for (const role of PART_ROLES) {
 		const given = approved[role] ?? [];
-		if (!capabilities.every((capability) => given.includes(capability))) {
+		if (!(asks[role] ?? []).every((capability) => given.includes(capability)))
 			return null;
-		}
 	}
-	return approved as Approved;
+	return approved;
 }
 
-/** Each capability in a person's words (`docs/editor-extensions.md`, "Capabilities"). */
+/** Each capability in a person's words (`docs/extensions.md`, "Capabilities"). */
 const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
-	"ui.read": "アクティブなエディタとワークスペースの情報を読む",
+	"ui.read":
+		"アクティブなエディタ（ワークスペースのフォルダにあるファイルだけ）とワークスペースの情報、テーマ、エージェントの一覧を読む",
 	"ui.notify": "通知を表示",
 	"ui.ask": "クイックピックで選択や入力を求める",
 	page: "自分のページを表示",
-	"editor.read": "ワークスペースのバッファを読む",
-	"editor.write": "ワークスペースのファイルを開く・編集する",
-	terminal: "ワークスペースのマシンでコマンドを実行",
-	layout: "ペーンを並べ替える・開く・閉じる",
-	languages: "宣言した言語サーバーを使う",
-	"clipboard.write": "この Mac のクリップボードに書き込む",
-	"browser.open": "この Mac のブラウザで URL を開く",
+	"editor.read": "ワークスペースのフォルダにあるファイルのバッファを読む",
+	"editor.write": "ワークスペースのフォルダにあるファイルを開く・編集する",
+	terminal: "ワークスペースのターミナルでコマンドを実行",
+	layout:
+		"ペーンを並べ替える・開く・閉じる、開いているものの名前（ターミナルやページの題）を見る（コマンドは実行しない）",
+	languages:
+		"宣言した言語サーバーを使う（その言語でマスターが開いたファイルは、ワークスペースのフォルダの外のものも、サーバーとフックが本文を見る）",
+	"clipboard.write": `このマシンのクリップボードに書き込む`,
+	"browser.open": `このマシンのブラウザで URL を開く`,
 	links: "エージェントの横で開かれるファイルリンクを受け取る",
 	"settings.read": "ワークスペースのエディタ設定を読む",
 	"settings.write": "ワークスペースのエディタ設定を書き込む",
@@ -74,12 +83,12 @@ const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
 	"workspaces.attach": "ワークスペースをコンテナーにアタッチする",
 	"agents.send": "エージェントにマスターの言葉として送る",
 	"links.open": "devhub: リンクを DevHub の中で開く",
-	"browser.pick": "ブラウザーのページの要素を選んでもらう",
-	"clipboard.read": "この Mac のクリップボードを読む",
+	"browser.pick": "ブラウザのページの要素を選んでもらう",
+	"clipboard.read": `このマシンのクリップボードを読む`,
 	secrets: "DevHub に保存した秘密情報を読む",
-	"host.fs": "この Mac の宣言したパスのファイルを扱う",
-	"host.exec": "この Mac で宣言したプログラムを実行",
-	"host.net": "この Mac から宣言した送信先に接続",
+	"host.fs": `このマシンの宣言したパスのファイルを扱う`,
+	"host.exec": `このマシンで宣言したプログラムを実行`,
+	"host.net": `このマシンから宣言した送信先に接続`,
 };
 
 /** `${extension}/bin/<os-arch>/<name>`: one binary the asset ships per platform. */
@@ -87,13 +96,14 @@ const BUNDLED_BINARY = /^\$\{extension\}\/bin\/[^/]+\/(.+)$/u;
 
 /** A place as the person reads it: the Workspace's folder, its Git directories, the asset. */
 function placeWords(path: string): string {
-	if (path === "${root}") return "ワークスペースのフォルダー";
-	if (path === "${git}") return "ワークスペースの Git ディレクトリ";
-	if (path.startsWith("${root}/")) {
-		return `ワークスペースの ${path.slice("${root}/".length)}`;
-	}
-	if (path.startsWith("${extension}/")) {
-		return `同梱の ${path.slice("${extension}/".length)}`;
+	if (path === WORKSPACE_FOLDER) return "ワークスペースのフォルダ";
+	if (path === GIT_DIRECTORIES) return "ワークスペースの Git のフォルダ";
+	for (const [start, words] of [
+		[WORKSPACE_FOLDER, "ワークスペースの"],
+		[EXTENSION_DIRECTORY, "同梱の"],
+	] as const) {
+		const below = pathBelow(path, start);
+		if (below) return `${words} ${below}`;
 	}
 	return path;
 }
@@ -164,14 +174,19 @@ export function asks(manifest: ExtensionManifest): ExtensionAskWire[] {
 							: []),
 					];
 		const servers = part.servers.map((server) => {
-			const program = server.command
+			// Whole: what a program is told to do is as much of it as its name.
+			const command = server.command
 				.map((word) =>
-					word.startsWith("${extension}/") ? placeWords(word) : word,
+					word === NODE_PROGRAM
+						? "Node"
+						: isWithin(word, EXTENSION_DIRECTORY)
+							? placeWords(word)
+							: word,
 				)
-				.find((word) => !word.startsWith("${") && !word.startsWith("-"));
-			return program === undefined
+				.join(" ");
+			return command === ""
 				? `サーバー ${server.id} を起動`
-				: `サーバー ${server.id} を起動（${program}）`;
+				: `サーバー ${server.id} を起動（${command}）`;
 		});
 		const items = [
 			...capabilities,

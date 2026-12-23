@@ -33,6 +33,13 @@ describe("OpenCode's sessions", () => {
 		expect(() => parseOpencodeListing("{}")).toThrow(/not print a list/);
 	});
 
+	it("leaves out a session whose id leads out of its folder, and lists the rest", () => {
+		const listing = [{ id: "../elsewhere" }, { id: "ses_1" }];
+		expect(
+			parseOpencodeListing(JSON.stringify(listing)).map((one) => one.id),
+		).toEqual(["ses_1"]);
+	});
+
 	it("offers the sessions of the folder and its checkouts, newest first", () => {
 		const here = opencodePastSessions(LISTED, "/home/user/project", [], 50);
 		expect(here.map((session) => session.id)).toEqual(

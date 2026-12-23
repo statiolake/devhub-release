@@ -22,7 +22,9 @@
  * `n` `N`, draw again.
  */
 
+import type { LineSpan } from "../lineSpans";
 import type { Lines, TextBuffer } from "../buffer";
+import type { ExecutorServices } from "../services";
 import type { View } from "../view";
 import type {
   HighlightKind,
@@ -32,10 +34,10 @@ import type {
   Range,
   StateRef,
 } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/s1";
-import { hlsearch, incsearch } from "../options/s3";
+import { ignorecase, smartcase, wrapscan } from "../options/search";
+import { hlsearch, incsearch } from "../options/hlsearch";
 import { defineAction, defineEx, defineHook, defineState } from "../registry";
-import { comparePos } from "../types";
+import { comparePos, range } from "../types";
 import {
   findMatch,
   lastSearch,
@@ -63,6 +65,27 @@ export interface HighlightHost {
   set?<T>(ref: StateRef<T>, value: T): void;
 }
 
+/** What the highlights of `buffer` in `view` read and draw on, outside a command: its engine's own. */
+export function highlightHost(
+  {
+    options,
+    state,
+    window,
+  }: Pick<ExecutorServices, "options" | "state" | "window">,
+  buffer: HighlightHost["buffer"] & TextBuffer,
+  view: HighlightHost["view"],
+): HighlightHost {
+  return {
+    buffer,
+    view,
+    option: (ref) => options.get(ref.key, buffer, window) as never,
+    get: (ref) => state.get(ref, buffer.id),
+    set: (ref, value) => {
+      state.set(ref, buffer.id, value);
+    },
+  };
+}
+
 /** The last search that `:noh` or `CTRL-L` switched off, by identity. */
 export const switchedOff = defineState<LastSearch | undefined>({
   id: "highlight.switchedOff",
@@ -79,18 +102,12 @@ export function allMatches(
   return matchesIn(lines, pattern, matchCase, 1, lines.getLineCount());
 }
 
-/** Model lines, 1-based and inclusive. */
-export interface LineSpan {
-  readonly first: number;
-  readonly last: number;
-}
-
 /** The model lines on screen in the window. */
 function visibleLines(view: HighlightHost["view"]): LineSpan {
   const { first, last } = view.visibleViewLines();
   return {
-    first: view.viewLineRange(first).startLineNumber,
-    last: view.viewLineRange(last).endLineNumber,
+    start: view.viewLineRange(first).startLineNumber,
+    end: view.viewLineRange(last).endLineNumber,
   };
 }
 
@@ -104,12 +121,15 @@ export function shownLines(view: HighlightHost["view"]): LineSpan {
   const top = Math.max(1, first - rows);
   const bottom = Math.min(view.viewLineCount(), last + rows);
   return {
-    first: view.viewLineRange(top).startLineNumber,
-    last: view.viewLineRange(bottom).endLineNumber,
+    start: view.viewLineRange(top).startLineNumber,
+    end: view.viewLineRange(bottom).endLineNumber,
   };
 }
 
-function matchCaseOf(host: HighlightHost, pattern: string): boolean {
+function matchCaseOf(
+  host: Pick<HighlightHost, "option">,
+  pattern: string,
+): boolean {
   return patternMatchCase(
     pattern,
     host.option(ignorecase),
@@ -118,12 +138,7 @@ function matchCaseOf(host: HighlightHost, pattern: string): boolean {
 }
 
 function rangeOf(match: Match): Range {
-  return {
-    startLineNumber: match.start.lineNumber,
-    startColumn: match.start.column,
-    endLineNumber: match.end.lineNumber,
-    endColumn: match.end.column,
-  };
+  return range(match.start, match.end);
 }
 
 /**
@@ -144,8 +159,8 @@ export function searchHighlights(
     host.buffer,
     last.pattern,
     searchMatchCase(last, host.option(ignorecase), host.option(smartcase)),
-    lines.first,
-    lines.last,
+    lines.start,
+    lines.end,
   ).map(rangeOf);
 }
 
@@ -190,7 +205,7 @@ function drawIfChanged(host: HighlightHost): void {
   if (was?.key === key) {
     if (key === "off") return;
     const now = visibleLines(host.view);
-    if (now.first >= was.lines.first && now.last <= was.lines.last) return;
+    if (now.start >= was.lines.start && now.end <= was.lines.end) return;
   }
   const lines = shownLines(host.view);
   host.view.setHighlights("search", searchHighlights(host, lines));
@@ -240,24 +255,20 @@ export function incsearchPreview(
   const at = found.match.start.lineNumber;
   const shown = shownLines(host.view);
   const lines =
-    at >= shown.first && at <= shown.last
+    at >= shown.start && at <= shown.end
       ? shown
       : {
-          first: Math.max(1, at - (shown.last - shown.first)),
-          last: Math.min(
+          start: Math.max(1, at - (shown.end - shown.start)),
+          end: Math.min(
             host.buffer.getLineCount(),
-            at + (shown.last - shown.first),
+            at + (shown.end - shown.start),
           ),
         };
   return {
     current: rangeOf(found.match),
-    all: matchesIn(
-      host.buffer,
-      pattern,
-      matchCase,
-      lines.first,
-      lines.last,
-    ).map(rangeOf),
+    all: matchesIn(host.buffer, pattern, matchCase, lines.start, lines.end).map(
+      rangeOf,
+    ),
   };
 }
 
@@ -270,25 +281,21 @@ const SEARCH_COUNT_LINES = 200_000;
  * `0/0` when there is none, `invalid` for a pattern that does not compile.
  * Nothing for an empty line, or a buffer too long to count.
  */
-export function searchCount(
+export function typedSearchCount(
   host: Pick<HighlightHost, "buffer" | "option">,
   text: string,
   delimiter: "/" | "?",
   from: Pos,
 ):
   | { readonly kind: "count"; readonly index: number; readonly total: number }
-  | { readonly kind: "invalid"; readonly why: string }
+  | { readonly kind: "invalid"; readonly reason: string }
   | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
   if (pattern === "") return undefined;
   const why = regexError(pattern);
-  if (why !== undefined) return { kind: "invalid", why };
+  if (why !== undefined) return { kind: "invalid", reason: why };
   if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
-  const matchCase = patternMatchCase(
-    pattern,
-    host.option(ignorecase),
-    host.option(smartcase),
-  );
+  const matchCase = matchCaseOf(host, pattern);
   const all = allMatches(host.buffer, pattern, matchCase);
   if (all.length === 0) return { kind: "count", index: 0, total: 0 };
   const found = findMatch(
@@ -421,7 +428,7 @@ export const noHighlight = defineEx({
   name: "nohlsearch",
   title: "検索の強調表示を消す",
   english: "Clear the search highlight",
-  abbrev: "noh",
+  abbreviation: "noh",
   args: "none",
   run(ctx) {
     ctx.set(switchedOff, ctx.get(lastSearch));

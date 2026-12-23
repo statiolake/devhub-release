@@ -1,16 +1,23 @@
 /**
- * Bring up the App Shell: the settings, the theme, the window, the controller
- * and its runtimes, the control socket, and the quit path — in that order,
- * which is load-bearing at every step (see below). `main.ts` calls it once,
- * on `ready`.
+ * Bring up the App Shell. `main.ts` calls it once, on `ready`.
+ *
+ * It is one list of named steps (`startPlan.ts`), in an order that is
+ * load-bearing at every step: the control socket, the settings, the theme, the
+ * window, the controller with everything that does DevHub's work, the window
+ * drawn from what is kept, and then, once the login shell has answered, what
+ * starts programs. What a quit has something to do about is told to `runs` as
+ * it is made (`lifecycle.ts`): a start that is quit ends at the step it is in.
  */
 
-import { startupTrace } from "../diagnostics/startupTrace.js";
 import { homedir } from "node:os";
-import { resolveLoginEnvironment } from "./loginEnvironment.js";
+import {
+	childEnvironmentMade,
+	resolveLoginEnvironment,
+	type LoginEnvironment,
+} from "./loginEnvironment.js";
 import { join } from "node:path";
 import { APP_ROOT } from "./appRoot.js";
-import { createAppController } from "./appController.js";
+import { createAppController, type AppController } from "./appController.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
 import { appearanceMode } from "./appearanceMode.js";
 import { installShellTheme, ShellTheme, shellTheme } from "./shellTheme.js";
@@ -27,87 +34,423 @@ import {
 import { electron } from "../electron.js";
 import { installWebFrames } from "./framesProtocol.js";
 import { pageIpc } from "../pageIpc.js";
-import {
-	createShellWindow,
-	openShellPage,
-	shellWindowIfCreated,
-} from "./shellWindow.js";
-import { isQuitting, shutdown, type ShutdownStep } from "./lifecycle.js";
+import { changed, onPhoneState, stateNow } from "../pageStates.js";
+import { createShellWindow, shellWindow } from "./shellWindow.js";
+import { isQuitting, quitSignal, runs } from "./lifecycle.js";
+import { noticeOf } from "./notices.js";
 import { installRendererRecovery } from "./pageRecovery.js";
 import {
-	applySettingsWindowPalette,
 	installSettingsWindow,
 	logDirectoryFor,
 	openSettingsWindow,
-	settingsWindowContents,
+	settingsWindow,
 } from "./settingsWindow.js";
-import {
-	applyTaskManagerPalette,
-	installTaskManagerWindow,
-} from "./taskManagerWindow.js";
-import {
-	applyTokenManagerPalette,
-	installTokenManagerWindow,
-} from "./tokenManagerWindow.js";
-import { commandOf } from "./taskManagerReading.js";
+import { installTaskManagerWindow } from "./taskManagerWindow.js";
+import { installTokenManagerWindow } from "./tokenManagerWindow.js";
+import { processAt } from "./taskManagerReading.js";
 import { refreshMenu } from "./menu.js";
-import { startControlServer } from "../cli/controlServer.js";
-import { startWebServer, type WebServer } from "../web/webServer.js";
+import {
+	startControlServer,
+	type ControlHandlers,
+	type ControlServer,
+} from "../cli/controlServer.js";
+import { DevhubStart } from "../cli/devhubStart.js";
+import { PhonePage } from "../web/phonePage.js";
 import { WebSessions, webSessionsPath } from "../web/webSessions.js";
 import { registerWebSignInIpc } from "../web/webSignIn.js";
 import { controlSocketPath } from "../cli/protocol.js";
+import { HostRoads } from "../cli/hostRoads.js";
 import { activeProfile } from "../../model/profile.js";
-import { USER_COMMANDS_REPOSITORY } from "../../model/keybindings.js";
-import { UserCommands } from "../extensions/userCommands.js";
-import {
-	customThemesOf,
-	themeSelectionOf,
-	titleBarModeOf,
-} from "../../model/config.js";
-import { RunningSettings, watchSettingsFile } from "./runningSettings.js";
-import { runGhProgram } from "../extensions/install.js";
-import { localRuntime } from "../runtime/registry.js";
-import { RunningExtensions } from "../extensions/running.js";
-import { ExtensionLock } from "../extensions/lock.js";
-import {
-	checkExtensionsAtStart,
-	ExtensionService,
-} from "../extensions/service.js";
-import { errorWireAt, withDetail } from "../../model/wire.js";
-import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
+import { customThemesOf } from "../../model/configTables/themes.js";
+import { themeSelectionOf } from "../../model/config.js";
+import { RunningSettings } from "./runningSettings.js";
+import { checkExtensionsAtStart } from "../extensions/service.js";
+import { ExtensionPresses } from "../extensions/presses.js";
+import { EXTENSION_CALLS } from "../../ipc/extensions.js";
+import { errorWireAt, failureText, withDetail } from "../../model/failure.js";
+import { finderOpen, finderOpens } from "./openFromFinder.js";
+import { mainWindowPlace } from "./mainWindowPlace.js";
+import { pageWindows } from "./pageWindow.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
-/** How long a quit waits for the runtimes to let go before leaving anyway. */
-const SHUTDOWN_DEADLINE_MS = 3_000;
+import {
+	INTENT_CALLS,
+	PROJECTION_CALLS,
+	type AppIntentWire,
+} from "../../ipc/appShell.js";
+import { BROWSER_CALLS } from "../../ipc/browser.js";
+import { CLIPBOARD_CALLS } from "../../ipc/clipboard.js";
+import {
+	COMMAND_LINE_CALLS,
+	COMMAND_RUN_CALLS,
+} from "../../ipc/commandLine.js";
+import { CONTEXT_MENU_CALLS } from "../../ipc/contextMenu.js";
+import { CONVERSATION_STREAM_CALLS } from "../../ipc/conversation.js";
+import { DRAFT_CALLS } from "../../ipc/drafts.js";
+import { EDITOR_CALLS } from "../../ipc/editor.js";
+import { EDITOR_FILE_CALLS } from "../../ipc/editorFiles.js";
+import { LIGHTBOX_CALLS } from "../../ipc/lightbox.js";
+import { MODAL_CALLS } from "../../ipc/modals.js";
+import { NOTICE_CALLS } from "../../ipc/notices.js";
+import { PAGE_CALLS } from "../../ipc/page.js";
+import { PAGE_HOST_CALLS } from "../../ipc/pageHost.js";
+import { PAGE_NOTICE_CALLS } from "../../ipc/pageNotices.js";
+import { PAGE_OVERLAY_CALLS } from "../../ipc/pageOverlay.js";
+import { PANE_CALLS } from "../../ipc/panes.js";
+import { WINDOW_CALLS } from "../../ipc/window.js";
+import { callsOf, type Opened } from "../startGate.js";
+import { StartPlan } from "./startPlan.js";
+import { sayUnwrittenFiles } from "./startNotices.js";
+import { extensionLog } from "./installedExtensions.js";
+
+/** The pages' preloads, one per page, in one directory, named after the page. */
+const preload = (page: string): string =>
+	// Which preload a page is loaded with is what decides what that page can
+	// spell: see `ipc/contract.ts` for the bridges and
+	// `scripts/build-preloads.mjs` for why they are six bundles rather than one.
+	join(APP_ROOT, "out", "preload", `${page}.js`);
+
+export async function bootstrapShell(userDataPath: string): Promise<void> {
+	const start = new DevhubStart<ControlHandlers>();
+	// Whoever waits is told as the quit begins, not once the step it found
+	// under way is over.
+	quitSignal().addEventListener("abort", () => start.quit(), { once: true });
+	const roads = new HostRoads({ userDataPath, home: homedir(), start });
+	/** The doors open so far. */
+	const doors = new Doors(roads);
+	try {
+		await startPlan({ userDataPath, start, roads, doors }).carryOut();
+	} catch (error) {
+		// Whoever waited is told before the person is: the native box this
+		// ends in holds main for as long as it stands
+		// (`diagnostics/mainErrors.ts`). The door is closed with it, so that a
+		// command run while it stands does not wait for a main that is held.
+		start.failed(error);
+		await doors.close();
+		throw error;
+	}
+}
+
+/** What a `devhub` command comes in by: this machine's socket, and the hosts'. */
+class Doors {
+	readonly #roads: HostRoads;
+	#control: ControlServer | undefined;
+
+	constructor(roads: HostRoads) {
+		this.#roads = roads;
+	}
+
+	async open(userDataPath: string, start: DevhubStart<ControlHandlers>) {
+		this.#control = await startControlServer(
+			controlSocketPath(userDataPath),
+			start,
+			THIS_MACHINE,
+		);
+	}
+
+	/**
+	 * Nothing new is accepted from outside, and what has been answered is
+	 * written. The connections open on purpose (an EDITOR's `--wait`, a
+	 * toolchain stream) are not waited for: they would hold a shutdown to its
+	 * deadline.
+	 */
+	async close(): Promise<void> {
+		void this.#control?.close();
+		await this.#roads.close();
+		await new Promise((written) => setImmediate(written));
+	}
+}
+
+interface StartParts {
+	readonly userDataPath: string;
+	/** What a `devhub` command run meanwhile waits for: done once a request can be asked of all of DevHub. */
+	readonly start: DevhubStart<ControlHandlers>;
+	readonly roads: HostRoads;
+	readonly doors: Doors;
+}
+
+/** The start, whole. */
+export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
+	return (
+		StartPlan.begin
+			// DevHub's own front door, open before the house is there: a `devhub`
+			// command run meanwhile, a person's or an Agent's that ran on through
+			// the last quit, waits for the start instead of being told that DevHub
+			// is not running (`cli/devhubStart.ts`). It is a startup failure rather
+			// than a warning if the socket cannot be taken, since a `devhub` command
+			// that silently does nothing is worse than one that says DevHub is not
+			// running.
+			.step({
+				name: "devhubコマンドの受付",
+				run: async () => {
+					await doors.open(userDataPath, start);
+					runs({
+						doors: [
+							{ name: "close the control sockets", run: () => doors.close() },
+						],
+					});
+				},
+			})
+			// The settings DevHub runs on, loaded before anything is made from
+			// them: the window is made with `appearance.title_bar` and in the colour
+			// theme they name, and everything after asks the same object
+			// (`runningSettings.ts`). A file DevHub cannot use is the defaults here
+			// and one notice once there is a page to show it on.
+			.step({
+				name: "設定の読み込み",
+				run: async () => ({
+					settings: await RunningSettings.open(activeProfile(), homedir()),
+				}),
+			})
+			// Asked now, and waited for once the window is drawn: a person's shell
+			// start-up can take a good part of a second. A quit ends the shell,
+			// whichever step it finds.
+			.step({
+				name: "ログインシェルの起動",
+				run: ({ settings }) => ({
+					login: resolveLoginEnvironment({
+						enabled: settings.config.general.import_login_environment,
+						quit: quitSignal(),
+					}),
+				}),
+			})
+			.step({
+				name: "配色の用意",
+				run: ({ settings }) => {
+					wearTheme(settings);
+				},
+			})
+			// The window is created first: the controller is built around it.
+			.step({
+				name: "ウインドウの作成",
+				run: ({ settings }) => {
+					registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
+						shellTheme().palette(),
+					);
+					// Extension pages' web frames, served by asking their page.
+					installWebFrames();
+					const { place, refused } = mainWindowPlace(userDataPath);
+					createShellWindow(
+						preload("shell"),
+						`${SHELL_ORIGIN}/index.html`,
+						shellTheme().palette(),
+						settings.config.appearance.title_bar,
+						place,
+					);
+					return { placeRefused: refused };
+				},
+			})
+			// One step, from the state file's first read to the controller that
+			// writes it as DevHub quits: a quit never finds a state that was read,
+			// or marked as this run's, and has nobody to write it.
+			.step({
+				name: "前回の状態の読み込み",
+				run: async ({ settings }) => {
+					const controller = await createAppController(
+						userDataPath,
+						settings,
+						roads,
+					);
+					runs(controller.shutdownPlan());
+					return { controller };
+				},
+			})
+			// The window's document is read while the rest is made: the window
+			// appears in the theme's ground, and the page is there once what it
+			// draws is. It asks for nothing until it is told that what answers it is
+			// there (`openWindow`).
+			.step({
+				name: "画面の読み込みの開始",
+				run: ({ controller }) => {
+					sayOnThePages(controller);
+					shellWindow().openPage();
+				},
+			})
+			.step({
+				name: "ほかのウインドウとメニューの用意",
+				run: ({ controller, settings, login }) => {
+					installWindows(controller, settings, login, userDataPath);
+					controller.installMenuBar();
+					controller.installChords();
+				},
+			})
+			// Main serves the page its files, so what has main's thread to itself
+			// waits until it has them.
+			.step({
+				name: "画面の読み込み",
+				run: () => shellWindow().pageRead(quitSignal()),
+			})
+			// The window is drawn from here on, and its document answered, from what
+			// has been read: the model, the settings, the files of the Editors.
+			// Nothing that is drawn waits for the login shell. What starts no
+			// program is opened here; every other ask waits for the last step, and
+			// so does one nobody has thought of. A state is never among those that
+			// wait: it says what stands, or nothing yet.
+			.step({
+				name: "画面の表示",
+				run: ({ controller }) => {
+					// Registering this listener publishes the current answer, so it is
+					// made before the first thing the document is told.
+					shellWindow().onWindowFocusChanged((focused) => {
+						controller.windowFocusChanged(focused);
+					});
+					controller.openWindow();
+				},
+				opens: ({ controller }) =>
+					opensWithoutPrograms((editor) => controller.filesHere(editor)),
+			})
+			.step({
+				name: "ログインシェルの環境の読み取り",
+				run: async ({ controller, login }) => {
+					const answered = await login;
+					// One that a quit ended was given up on, and did not fail.
+					if (!isQuitting()) controller.adoptEnvironment(answered);
+				},
+			})
+			.step({
+				name: "ターミナルの起動",
+				run: ({ controller }) => {
+					controller.startTerminals();
+				},
+			})
+			.step({
+				name: "オーケストレーターの開始",
+				run: ({ controller }) => {
+					controller.beginOrchestrating();
+				},
+			})
+			.step({
+				name: "起動の記録",
+				run: ({ controller }) => controller.recordRun(),
+			})
+			.step({
+				name: "マシンの追跡の開始",
+				run: ({ controller }) => {
+					controller.watchMachines();
+					controller.sweepOnceDrawn();
+				},
+			})
+			.step({
+				name: "拡張機能ホストの起動",
+				run: ({ controller }) => {
+					controller.startExtensionHosts();
+				},
+			})
+			// DevHub is opened to the person, to `devhub` and to a phone in one
+			// turn, which no quit comes into.
+			.step({
+				name: "起動の完了",
+				run: ({ controller, settings, placeRefused }) => {
+					controller.notices.fileSaid(placeRefused);
+					openToTheDesktop(controller);
+					const phone = phonePage(controller, settings, userDataPath);
+					// As lazy.nvim's: the declared extensions against what is
+					// installed, Settings ▸ Extensions opened while they differ.
+					// Installs nothing.
+					checkExtensionsAtStart(
+						controller.extensions.service,
+						() => {
+							openSettingsWindow("Extensions");
+						},
+						extensionLog,
+					);
+					// The readers need the login environment, and nothing they do is on
+					// the way to a window.
+					controller.usage.start();
+					start.done(controller.controlHandlers());
+					// Last: a phone, too, only ever asks a DevHub that has started. What
+					// keeps it from being served is said by the page itself.
+					void phone.start();
+				},
+				opens: "everything",
+			})
+	);
+}
 
 /**
- * `lastSteps`: what the shutdown lets go of after the shell's own, in order
- * (`main.ts`: the process host, which what shutting down still runs needs).
+ * What the window drawn before the login shell has answered may ask and do:
+ * all of it is read from the model, the settings and this machine's files, and
+ * starts no program. Exported for its test.
  */
-export async function bootstrapShell(
-	userDataPath: string,
-	lastSteps: readonly ShutdownStep[] = [],
-): Promise<void> {
-	// The settings DevHub runs on, loaded before anything is made from them:
-	// the window is made with `appearance.title_bar` and in the colour theme
-	// they name, and everything after asks the same object
-	// (`runningSettings.ts`). A file DevHub cannot use is the defaults here
-	// and one notice once there is a page to show it on.
-	startupTrace("main:bootstrap");
-	const settings = await RunningSettings.open(activeProfile(), homedir());
-	startupTrace("main:settings");
-	// The login shell's environment (`loginEnvironment.ts`) is asked now: a
-	// person's shell start-up can take a good part of a second, and it runs
-	// while the window and the controller are made. Nothing before
-	// `startRuntimes` reads it; that is where it is adopted.
-	const loginEnvironment = resolveLoginEnvironment({
-		enabled: settings.config.general.import_login_environment,
-	});
-	const titleBar = titleBarModeOf(settings.config);
+export function opensWithoutPrograms(
+	/** Whether an Editor's Workspace has its files on this machine. */
+	filesHere: (editor: unknown) => boolean,
+): readonly Opened[] {
+	return [
+		{ effect: "detach" },
+		{ effect: "persist_state" },
+		{ family: WINDOW_CALLS },
+		{ family: PAGE_CALLS },
+		{ family: PAGE_NOTICE_CALLS },
+		{ family: PROJECTION_CALLS },
+		{ family: NOTICE_CALLS },
+		{ family: MODAL_CALLS },
+		{ family: LIGHTBOX_CALLS },
+		{ family: CONTEXT_MENU_CALLS },
+		{ family: CLIPBOARD_CALLS },
+		{ family: DRAFT_CALLS },
+		{ family: BROWSER_CALLS },
+		{ family: COMMAND_LINE_CALLS },
+		{ family: COMMAND_RUN_CALLS },
+		{ family: PANE_CALLS },
+		// A conversation is read from its host's files; what is said to it waits.
+		{ family: CONVERSATION_STREAM_CALLS },
+		{ family: PAGE_HOST_CALLS },
+		{ family: PAGE_OVERLAY_CALLS },
+		// The model moves at once, and what that asks of the world waits
+		// (`AppController.perform`). A session gone on with, and an Agent
+		// handed over, ask a CLI before the model moves.
+		callsOf(INTENT_CALLS, ["dispatch"], ([wire]) => {
+			const intent = wire as AppIntentWire;
+			return !(
+				intent.type === "set_agent_managed" ||
+				(intent.type === "create_agent" && "resume" in intent)
+			);
+		}),
+		// The Editors' files on this machine.
+		callsOf(
+			EDITOR_CALLS,
+			[
+				"getEditorStart",
+				"runBoundCommand",
+				"setEditorSetting",
+				"persistEditorSetting",
+				"saveEditorSession",
+				"reportEditorNotice",
+				"resolveEditorNotice",
+				"tellEditorModified",
+				"takeEditorOpens",
+				"tellEditorClosed",
+				"tellEditorWindows",
+				"takeEditorPaneAsks",
+				"answerEditorPane",
+				"backupEditorBuffer",
+				"discardEditorBackup",
+				"editorFlushed",
+			],
+			([editor]) => filesHere(editor),
+		),
+		callsOf(
+			EDITOR_FILE_CALLS,
+			[
+				"readEditorFile",
+				"getEditorContainer",
+				"writeEditorFile",
+				"watchEditorFiles",
+				"listEditorDirectory",
+				"watchEditorDirectories",
+			],
+			([editor]) => filesHere(editor),
+		),
+	];
+}
 
-	// The colour theme comes first, before the page is servable and before the
-	// window exists, because both are created wearing it: the theme DevHub's
-	// own settings select (`model/themes/theme.ts`).
-	//
+/**
+ * The colour theme DevHub's own settings select (`model/themes/theme.ts`),
+ * before the page is servable and before the window exists, because both are
+ * created wearing it.
+ */
+function wearTheme(settings: RunningSettings): void {
 	// Which of the two is the appearance's answer, so the appearance the
 	// settings ask for is applied first; the controller applies it again on
 	// every change. `nativeTheme.themeSource` is what carries it: what
@@ -120,10 +463,10 @@ export async function bootstrapShell(
 	// (`themePublication.ts`); the controller publishes into it.
 	installThemePublication(
 		new ThemePublication({
-			file: themeFilePath(activeProfile(), homedir()),
+			file: themeFilePath(activeProfile()),
 			onFailure: (what, error) => {
 				console.error(
-					`[devhub] the colour theme was not published to ${what}: ${error instanceof Error ? error.message : String(error)}`,
+					`[devhub] the colour theme was not published to ${what}: ${failureText(error)}`,
 				);
 			},
 		}),
@@ -135,217 +478,101 @@ export async function bootstrapShell(
 			customThemesOf(settings.config),
 		),
 	);
-	const palette = shellTheme().palette();
 	// Light or dark changing — the OS, or `appearance.mode` — is the other
 	// half of which theme is worn.
 	electron.nativeTheme.on("updated", () => {
 		shellTheme().appearanceChanged();
 	});
-	// One preload per page, in one directory, named after the page. Which
-	// preload a page is loaded with is what decides what that page can spell:
-	// see `ipc/contract.ts` for the bridges and `scripts/build-preloads.mjs`
-	// for why they are six bundles rather than one.
-	const preloadDirectory = join(APP_ROOT, "out", "preload");
-	/** The main window's one preload, its bridge (`preload/shell.ts`). */
-	const shellPreload = join(preloadDirectory, "shell.js");
-	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
-		shellTheme().palette(),
-	);
-	// Extension pages' web frames, served by asking their page.
-	installWebFrames(() => shellTheme().palette());
-	// The window is created first — the controller is built around it, and it
-	// paints in the restored palette while the rest of startup happens — but
-	// its *pages* are not run until the runtimes they will ask for exist: the
-	// window's own and every child's, the Agents page among them. A page asks
-	// for its terminals the moment it mounts, and a request that arrives before
-	// the handler that answers it produced "No handler registered for
-	// 'devhub:terminal:attach'" in the log and a pane saying the connection was
-	// unavailable, on a machine where everything was installed and reachable.
-	// The race was always there; asking the login shell for its environment
-	// (which is part of starting the runtimes) turned it from unlucky into
-	// normal. Ordering is the fix, not speed.
-	createShellWindow(
-		shellPreload,
-		`${SHELL_ORIGIN}/index.html`,
-		palette,
-		titleBar,
-	);
-	startupTrace("main:window-created");
-	const controller = await createAppController(userDataPath, settings);
-	startupTrace("main:controller");
+}
+
+/** What DevHub says of itself is said on its pages, and their look follows the theme's. */
+function sayOnThePages(controller: AppController): void {
 	// The GPU process going, and waking up: every page repaints. The pages'
 	// own renderers are watched where each page is made (`supervisePage`),
-	// and one reloaded is said on the toast. No page is loaded before this
-	// (`openShellPage`, below).
+	// and one reloaded is said on the toast. No page is loaded before this.
 	installRendererRecovery(isQuitting, (page, what) => {
-		controller.pageReloaded(page, what);
+		controller.pageNotices.reloaded(page, what);
 	});
 	// From here main has somewhere to put a failure nobody caught. Installed as
 	// early as there is a controller to publish through, because everything
 	// after this line is a thing that can fail.
-	installMainFailureRoot(controller);
+	installMainFailureRoot(controller.notices);
+	sayUnwrittenFiles(controller.notices);
 	shellTheme().onDidChange(() => {
 		const next = shellTheme().palette();
-		shellWindowIfCreated()?.applyPalette(next);
-		applySettingsWindowPalette(next);
-		applyTaskManagerPalette(next);
-		applyTokenManagerPalette(next);
-		controller.publishTheme(next);
+		shellWindow().applyPalette(next);
+		for (const window of pageWindows()) window.applyPalette(next);
+		changed(PAGE_CALLS.onTheme);
 		// The Agent panes' colours are part of the appearance, so every pane
 		// learns them the way it learns an edited setting.
-		controller.publishAppearance();
+		controller.windowLook.publishAppearance();
 	});
 	for (const problem of shellTheme().takeProblems()) {
-		controller.report(
-			controller.noticeOf(
-				withDetail(errorWireAt("color_theme_unavailable"), problem),
-			),
+		controller.notices.report(
+			noticeOf(withDetail(errorWireAt("color_theme_unavailable"), problem)),
 		);
 	}
-	await controller.startRuntimes(userDataPath, loginEnvironment);
-	startupTrace("main:runtimes");
-	// After the runtimes. Registering this listener *publishes the current
-	// answer* — that is what makes a reader start in step with the window
-	// rather than with whatever it assumed — so it dispatches an intent, which
-	// drains and follows the machines' loops. No reconcile round can come of
-	// that, here or anywhere before: the loops are made by `startRuntimes` in
-	// the step that has the Agent wiring in hand (`AppController.startLoops`),
-	// so before it there is no loop to start, and `AppController.reconcile`
-	// stops the process if a round is ever asked without its adapter.
-	shellWindowIfCreated()?.onWindowFocusChanged((focused) => {
-		controller.windowFocusChanged(focused);
-	});
-	// The extensions, before any page is loaded: an Editor page's extension
-	// hosts ask main for their servers (`host/configuration`) the moment they
-	// start, and ask only once, so what answers them must be there first —
-	// a host answered "not yet" would have no language servers until DevHub
-	// is restarted. After the runtimes, whose login environment `gh` runs
-	// in. Ordering is the fix, as for the window above.
-	const extensionsRoot = join(userDataPath, "extensions");
-	let extensionLock: ExtensionLock | undefined;
-	const lock = (): ExtensionLock =>
-		(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json")));
-	// Nothing is installed, updated or asked about at start: Settings ▸
-	// Extensions lists each configured extension with its Install, Allow
-	// and Retry (and opens itself when they differ from the settings, below),
-	// and a press there is the only way one starts to run.
-	const extensionService = new ExtensionService({
-		root: extensionsRoot,
-		lock,
-		gh: runGhProgram(controller.launchEnvironmentValue()),
-		config: () => settings.config.extensions,
-		info: (repository) => controller.extensionInfo(repository),
-		retry: (repository) => controller.retryExtension(repository),
-		changed: () => {
-			controller.extensionsInstalled();
-		},
-	});
-	controller.setExtensionService(extensionService);
-	const extensionLog = (line: string): void =>
-		console.warn(`[extensions] ${line}`);
-	const userCommands = new UserCommands({
-		configDirectory: activeProfile().configDirectory,
-		directory: join(userDataPath, "user-commands"),
-		said: (why) => {
-			controller.extensionNotRunning(USER_COMMANDS_REPOSITORY, why);
-		},
-	});
-	controller.setRunningExtensions(
-		new RunningExtensions({
-			root: extensionsRoot,
-			lock,
-			config: () => settings.config.extensions,
-			localId: localRuntime().id,
-			log: extensionLog,
-			said: (repository, why) =>
-				controller.extensionNotRunning(repository, why),
-			user: () => userCommands.extension(),
-		}),
-	);
-	// The person's commands follow their file as settings.toml does.
-	watchSettingsFile(userCommands.file, () => {
-		controller.extensionsInstalled();
-		return Promise.resolve();
-	});
-	openShellPage();
-	startupTrace("main:pages-opened");
+}
 
-	// The desktop's door, opened at the same moment and onto the same room.
+/** Settings, the Task Manager and the Token Manager: each opened by its command. */
+function installWindows(
+	controller: AppController,
+	settings: RunningSettings,
+	login: Promise<LoginEnvironment>,
+	userDataPath: string,
+): void {
+	installSettingsWindow({
+		settings,
+		logDirectory: logDirectoryFor(userDataPath),
+		preloadPath: preload("settings"),
+		previousExit: () => controller.previousExit(),
+		launchEnvironment: childEnvironmentMade,
+		loginEnvironment: () => login,
+		claudeApiKeyState: () => controller.usage.keyState(),
+		readApiKeyAgain: () => controller.readApiKeyAgain(),
+		preflightSocket: (name) => controller.socket.preflight(name),
+		changeSocket: (name) => controller.socket.change(name),
+		trust: controller.trustSettings(),
+		secrets: controller.secrets.desk,
+		extensions: new ExtensionPresses({
+			service: controller.extensions.service,
+			settings,
+			changed: () => changed(EXTENSION_CALLS.onExtensions),
+		}),
+		themes: themeSettings({ theme: shellTheme }),
+	});
+
+	installTaskManagerWindow({
+		preloadPath: preload("taskManager"),
+		read: () => controller.taskManager.read(),
+		processAt,
+		stopAgent: (agentId) => {
+			controller.taskManager.stopAgent(agentId);
+		},
+		reveal: (target) => {
+			controller.taskManager.reveal(target);
+		},
+		signal: (pid) => {
+			process.kill(pid, "SIGTERM");
+		},
+	});
+
+	installTokenManagerWindow({
+		preloadPath: preload("tokenManager"),
+		tokens: (query) => controller.tokenReports.report(query),
+	});
+}
+
+/** What the desktop opens in DevHub, and the window coming back to the front. */
+function openToTheDesktop(controller: AppController): void {
+	// The desktop's door, opened at the same moment and onto the same room as `devhub`'s.
 	// `open-file` has been collecting paths since before `ready` (see
 	// `openFromFinder.ts`); this is the point where there is a DevHub to open
-	// them in, and what opens them is `openFromCli` — the `devhub` command's own
-	// entry point, one line below where the socket is handed the same function.
-	answerFinderOpens(finderOpen(controller), (error) =>
-		controller.noteFailure(error),
+	// them in, and what opens them is `CliOpens.open` — the `devhub` command's own
+	// entry point.
+	finderOpens.answerWith(finderOpen(controller.cliOpens), (error) =>
+		controller.notices.noteFailure(error),
 	);
-
-	// DevHub's own front door. It is opened here, once the model and the
-	// runtimes behind it exist, because every request it accepts is answered by
-	// them — and it is a startup failure rather than a warning if the socket
-	// cannot be taken, since a `devhub` command that silently does nothing is
-	// worse than one that says DevHub is not running.
-	const socketPath = controlSocketPath(userDataPath);
-
-	const control = await startControlServer(socketPath, {
-		activate: (request) => controller.activateFromCli(request),
-		open: (request) => controller.openFromCli(request),
-		waitEnded: (waitMarkerPath) => controller.waitEndedFromCli(waitMarkerPath),
-		addAgent: (profileId, args, cwd) =>
-			controller.addAgentFromCli(profileId, args, cwd),
-		version: () => controller.versionFromCli(),
-		metrics: () => controller.metricsFromCli(),
-		clipboardWrite: (text, machine) =>
-			controller.clipboardWriteFromCli(text, machine),
-		clipboardRead: (machine) => controller.clipboardReadFromCli(machine),
-		toolchain: (request, connection) =>
-			controller.toolchainFromCli(request, connection),
-		tell: (command, origin, machine, as, context, gone) =>
-			controller.tellFromCli(command, origin, machine, as, context, gone),
-	});
-	startupTrace("main:control-socket");
-
-	// The page for a phone (`docs/web-ui.md`), only when `[web] enabled` asks.
-	// A port that cannot be taken is a warning, not a startup failure: DevHub
-	// works without it, and the person is told why it does not answer.
-	// A phone signs in with a QR code Settings → Phone shows (`webSignIn.ts`);
-	// the sessions it gets are kept in the user-data directory, so they
-	// outlive a restart (`webSessions.ts`).
-	const webConfig = settings.config.web;
-	let web: WebServer | undefined;
-	let webSessions: WebSessions | undefined;
-	let webProblem: string | undefined;
-	if (webConfig.enabled) {
-		try {
-			webSessions = new WebSessions(webSessionsPath(userDataPath));
-			web = await startWebServer({
-				host: webConfig.host,
-				port: webConfig.port,
-				sessions: webSessions,
-				shellRoot: join(APP_ROOT, "dist", "shell"),
-				palette: () => shellTheme().palette(),
-				calls: controller.webCallTargets(),
-				conversations: () => controller.webConversations(),
-				onPush: (listener) => controller.onWebPush(listener),
-				onError: (error) => controller.noteFailure(error),
-			});
-			console.log(`[devhub] web: listening on ${web.host}:${String(web.port)}`);
-		} catch (error) {
-			webProblem = `The page for a phone did not start: ${error instanceof Error ? error.message : String(error)}`;
-			console.warn("[devhub] web: not started —", error);
-		}
-	}
-	registerWebSignInIpc({
-		pageIpc: pageIpc(),
-		settingsPage: settingsWindowContents,
-		state: () => ({
-			config: webConfig,
-			...(web === undefined
-				? {}
-				: { listening: { host: web.host, port: web.port } }),
-			...(webSessions === undefined ? {} : { sessions: webSessions }),
-			...(webProblem === undefined ? {} : { problem: webProblem }),
-		}),
-	});
 
 	// macOS: the dock icon brings the shell back after its window was hidden.
 	// DevHub is the app, not the window, and the window it comes back to is the
@@ -355,128 +582,9 @@ export async function bootstrapShell(
 	// `ShellWindow.raiseFromAppActivation`, which is where every rule about
 	// DevHub coming to the front lives.
 	electron.app.on("activate", () => {
-		const shell = shellWindowIfCreated();
-		if (shell) {
-			shell.raiseFromAppActivation();
-			return;
-		}
-		// A window rebuilt after its own was closed has the whole app behind it
-		// already, so its page runs at once.
-		createShellWindow(
-			shellPreload,
-			`${SHELL_ORIGIN}/index.html`,
-			shellTheme().palette(),
-			titleBar,
-		);
-		openShellPage();
+		shellWindow().raiseFromAppActivation();
 	});
 
-	// Every quit — the menu, Command-Q, a signal (`quitTrace.ts`), the
-	// coordinator's `detach` — arrives here, and every one is the one shutdown
-	// (`lifecycle.ts`): the doors closed, the work stopped, the state written,
-	// the pages closed, the runtimes let go of, in that order, and then
-	// `app.exit`. Electron's own quit never runs: it would close the windows
-	// under the shutdown, which is why the event is refused every time,
-	// including a second quit while the first is under way (it joins it).
-	//
-	// It hangs off `before-quit` rather than `will-quit` because `will-quit`
-	// comes after every window has agreed to close, and a page can hold that
-	// negotiation open — which leaves the person with an app that will not
-	// quit. `before-quit` always fires, so the state is always written and the
-	// deadline always applies.
-	electron.app.on("before-quit", (event) => {
-		event.preventDefault();
-		if (isQuitting()) {
-			console.log(
-				"[devhub] quit: asked again while shutting down; the shutdown under way goes on",
-			);
-			return;
-		}
-		// Whoever asked has said so already (`quitTrace.ts`); this is the one
-		// shutdown, starting.
-		console.log("[devhub] quit: before-quit — shutting down");
-		const plan = controller.shutdownPlan();
-		void shutdown(
-			{
-				stopping: [
-					{
-						// Nothing new is accepted from outside: the model behind every
-						// request is about to be stopped. Not waited for: a
-						// connection open on purpose (an EDITOR's `--wait`, a
-						// toolchain stream) would hold the shutdown to its deadline.
-						name: "close the control socket and the phone's page",
-						run: () => {
-							void control.close();
-							void web?.close();
-						},
-					},
-					...plan.stopping,
-				],
-				stopped: [...plan.stopped, ...lastSteps],
-			},
-			{ deadlineMs: SHUTDOWN_DEADLINE_MS },
-		).then(() => {
-			electron.app.exit(0);
-		});
-	});
-
-	installSettingsWindow({
-		settings,
-		logDirectory: logDirectoryFor(userDataPath),
-		preloadPath: join(preloadDirectory, "settings.js"),
-		previousExit: () => controller.previousExit(),
-		launchEnvironment: () => controller.launchEnvironmentValue(),
-		loginEnvironment: () => controller.loginEnvironmentValue(),
-		claudeApiKeyRegistered: () => controller.claudeApiKeyRegistered(),
-		preflightSocket: async (name) => {
-			const preflight = await controller.preflightTerminalSocket(name);
-			return {
-				requestedSocketName: preflight.requestedSocketName,
-				state: preflight.state,
-				ownedSessionCount: preflight.ownedSessionCount,
-				unknownSessionCount: preflight.unknownSessionCount,
-			};
-		},
-		changeSocket: (name) => controller.changeTerminalSocket(name),
-		trust: controller.trustSettings(),
-		extensions: extensionService,
-		themes: themeSettings({ theme: shellTheme }),
-	});
-
-	installTaskManagerWindow({
-		preloadPath: join(preloadDirectory, "taskManager.js"),
-		snapshot: () => controller.taskManagerSnapshot(),
-		commandOf,
-		stopAgent: (agentId) => {
-			controller.stopAgentFromTaskManager(agentId);
-		},
-		reveal: (target) => {
-			controller.revealFromTaskManager(target);
-		},
-		signal: (pid) => {
-			process.kill(pid, "SIGTERM");
-		},
-	});
-
-	installTokenManagerWindow({
-		preloadPath: join(preloadDirectory, "tokenManager.js"),
-		tokens: (query) => controller.tokenReport(query),
-	});
-
-	controller.installChords();
-	controller.installMenuBar();
-	// As lazy.nvim's: the declared extensions against what is installed,
-	// Settings ▸ Extensions opened while they differ. Installs nothing.
-	checkExtensionsAtStart(
-		extensionService,
-		() => {
-			openSettingsWindow("Extensions");
-		},
-		extensionLog,
-	);
-	// After the window is up and the runtimes are started: the readers need
-	// the login environment, and nothing they do is on the way to a window.
-	controller.startUsageReaders();
 	// A Mac menu bar describes the key window, so it is rebuilt when the key
 	// window changes as well as when the model does.
 	electron.app.on("browser-window-focus", () => {
@@ -485,4 +593,50 @@ export async function bootstrapShell(
 	electron.app.on("browser-window-blur", () => {
 		refreshMenu();
 	});
+}
+
+/**
+ * The page for a phone (`docs/web-ui.md`), served while `[web] enabled` asks.
+ * What keeps it from starting, or from an address, is a warning, not a startup
+ * failure: DevHub works without it, and Settings → Phone says why. A phone
+ * signs in with a QR code Settings → Phone shows (`webSignIn.ts`); the sessions
+ * it gets are kept in the user-data directory, so they outlive a restart
+ * (`webSessions.ts`).
+ */
+function phonePage(
+	controller: AppController,
+	settings: RunningSettings,
+	userDataPath: string,
+): PhonePage {
+	const webSessions = new WebSessions(webSessionsPath(userDataPath));
+	controller.notices.fileSaid(webSessions.problem);
+	const page = new PhonePage({
+		settings,
+		sessions: webSessions,
+		shellRoot: join(APP_ROOT, "dist", "shell"),
+		palette: () => shellTheme().palette(),
+		...controller.answerPhone(),
+		stateNow,
+		onPhoneState,
+		onPhoneFailure: (listener) => controller.phoneFailures.add(listener),
+		onError: (error) => controller.notices.noteFailure(error),
+	});
+	runs({
+		doors: [
+			{
+				name: "close the phone's page",
+				// Not waited for, as the socket's connections are not.
+				run: () => {
+					void page.close();
+				},
+			},
+		],
+	});
+	registerWebSignInIpc({
+		pageIpc: pageIpc(),
+		settingsPage: () => settingsWindow.contents(),
+		page,
+		sessions: webSessions,
+	});
+	return page;
 }

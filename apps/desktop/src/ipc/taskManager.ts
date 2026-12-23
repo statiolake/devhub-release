@@ -8,17 +8,23 @@
  * `docs/task-manager.md`.
  */
 
+import type { AgentId } from "../model/ids.js";
+import { type Bridge, call, family, nothing } from "./calls.js";
+import {
+	agent,
+	type PageGiven,
+	kinds,
+	optional,
+	record,
+	type Taken,
+	takes,
+	text,
+	whole,
+	workspace,
+} from "./takes.js";
+
 /** How hard the OS says memory is pressed; `unknown` where it cannot say. */
 export type MemoryPressureWire = "normal" | "warning" | "critical" | "unknown";
-
-export const TASK_MANAGER_CHANNELS = {
-	snapshot: "devhub-task-manager:snapshot",
-	stopAgent: "devhub-task-manager:stop-agent",
-	reveal: "devhub-task-manager:reveal",
-	kill: "devhub-task-manager:kill",
-	copy: "devhub-task-manager:copy",
-	close: "devhub-task-manager:close",
-} as const;
 
 export type TaskRowKind =
 	| "workspace"
@@ -32,15 +38,34 @@ export type TaskRowKind =
 /** What a row offers. Main decides; the page only draws what it is given. */
 export type TaskActionWire = "stop" | "reveal" | "kill";
 
+const runningProcess = record({
+	pid: whole,
+	/** When it started, as `ps` says it; absent where `ps` did not. */
+	started: optional(text),
+	/** The whole command line. */
+	args: text,
+});
+
+/**
+ * One process, not only its pid: once a process has ended, its pid is the
+ * next one's to have. Two readings are of one process only when all of this
+ * is the same (`sameProcess`).
+ */
+export type RunningProcess = Taken<typeof runningProcess>;
+
+export function sameProcess(a: RunningProcess, b: RunningProcess): boolean {
+	return a.pid === b.pid && a.started === b.started && a.args === b.args;
+}
+
 export interface TaskRowWire {
 	/** Stable across refreshes, so a collapsed row stays collapsed. */
 	readonly id: string;
 	readonly kind: TaskRowKind;
 	readonly label: string;
-	/** What the row is, said more exactly: a session, a command line. */
+	/** What the row is, said more exactly: a folder, a session. */
 	readonly detail?: string;
-	/** A process row's own pid. */
-	readonly pid?: number;
+	/** A process row's own process. */
+	readonly process?: RunningProcess;
 	/**
 	 * The footprint of the row and everything under it: what it costs
 	 * wherever its pages are, compressed and swapped out included.
@@ -109,28 +134,29 @@ export interface TaskSnapshotWire {
 }
 
 /** What Reveal goes to. */
-export type TaskRevealWire =
-	| { readonly kind: "workspace"; readonly workspaceId: string }
-	| { readonly kind: "agent"; readonly agentId: string };
+const taskReveal = kinds("kind", {
+	workspace: { workspaceId: workspace },
+	agent: { agentId: agent },
+});
+export type TaskReveal = Taken<typeof taskReveal>;
+
+/** What the Task Manager window asks of main: a snapshot, and what a row offers. */
+export const TASK_MANAGER_CALLS = family("taskManager", {
+	snapshot: call<() => TaskSnapshotWire>({ heard: nothing }),
+	stopAgent: call<(agentId: string) => void, [AgentId]>({
+		heard: takes(["agentId", agent]),
+	}),
+	reveal: call<(target: PageGiven<TaskReveal>) => void, [TaskReveal]>({
+		heard: takes(["target", taskReveal]),
+	}),
+	/** End the process the person confirmed in the window's own dialog. */
+	kill: call<(process: RunningProcess) => void>({
+		heard: takes(["process", runningProcess]),
+	}),
+	/** The table as text, on the clipboard. */
+	copy: call<() => void>({ heard: nothing }),
+	close: call<() => void>({ heard: nothing }),
+});
 
 /** `window.devhubTaskManager`, as the preload builds it. */
-export interface TaskManagerApi {
-	snapshot(): Promise<TaskSnapshotWire>;
-	stopAgent(agentId: string): Promise<void>;
-	reveal(target: TaskRevealWire): Promise<void>;
-	/** End a process the person confirmed in the window's own dialog. */
-	kill(pid: number): Promise<void>;
-	/** The table as text, on the clipboard. */
-	copy(): Promise<void>;
-	close(): Promise<void>;
-}
-
-/**
- * Bytes as the Task Manager writes them: MB below a gigabyte, GB from there,
- * with a fixed number of decimals so a column of them lines up.
- */
-export function formatBytes(bytes: number): string {
-	const mb = bytes / 1024 ** 2;
-	if (mb < 1024) return `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
-	return `${(mb / 1024).toFixed(mb < 10 * 1024 ? 2 : 1)} GB`;
-}
+export type TaskManagerApi = Bridge<typeof TASK_MANAGER_CALLS>;

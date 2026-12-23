@@ -1,22 +1,22 @@
 /**
  * The orchestrator's work in the Sidebar, as it is drawn: which lane each item
- * is in is the shared rule (`ipc/orchestratorLanes.ts`, which main reads too);
+ * is in is the shared rule (`model/orchestratorLanes.ts`, which main reads too);
  * what is here is how a change of lane is held back and settled.
  */
 
-import type { LaneId, OrchestratorItem } from "../../../ipc/orchestratorLanes";
+import type {
+  LaneId,
+  OrchestratorItem,
+} from "../../../model/orchestratorLanes";
 
 export {
-  LANES,
   groupByLane,
   laneOf,
   orchestratorItems,
-  type LaneBoard,
   type LaneGroup,
   type LaneId,
-  type LaneSpec,
   type OrchestratorItem,
-} from "../../../ipc/orchestratorLanes";
+} from "../../../model/orchestratorLanes";
 
 /** Where each item stands, by key: what the Sidebar has drawn. */
 export type Arrangement = ReadonlyMap<string, LaneId>;

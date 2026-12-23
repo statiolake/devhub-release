@@ -2,8 +2,8 @@
  * The parts a page's bridge is assembled from.
  *
  * One function per fragment in `ipc/contract.ts`, so that "the projection"
- * means the same four calls on every page that has it rather than four calls
- * each page spells for itself. Nothing here decides anything: each member
+ * means the same calls on every page that has it rather than calls each page
+ * spells for itself. Nothing here decides anything: each member
  * forwards one request and lets the failure through. A rejected call surfaces
  * in the page's error area rather than being turned into a quiet default here.
  *
@@ -19,406 +19,113 @@
  * as a chunk.
  */
 
+import { Listeners } from "../model/listeners.js";
 import { ipcRenderer } from "electron";
-import {
-	CHANNELS,
-	type AgentActionWire,
-	type AgentActionsBridge,
-	type AgentProfilesBridge,
-	type AppearanceBridge,
-	type AssignmentBranchWire,
-	type CommandRunBridge,
-	type LinkTarget,
-	type OriginFetchWire,
-	type BranchListWire,
-	type GitHubLoginWire,
-	type IssueAssignment,
-	type IssueFolderRequest,
-	type IssueRepository,
-	type ModalRequest,
-	type PageBridge,
-	type ProjectionBridge,
-	type RepositoryStatusBridge,
-	type OrchestratorBoardBridge,
-	type UsageLimitsBridge,
-	type SshHostWire,
-	type WorkspaceOpeningBridge,
-	type WorkspacePickerEvent,
-	type WorkspacePlaceWire,
-} from "../ipc/contract.js";
-import type { ShellPalette } from "../ipc/palette.js";
-import type {
-	AgentLaunchWire,
-	AgentProfiles,
-	AppAppearance,
-	AppError,
-	AppIntent,
-	AppOutcome,
-	AppSnapshot,
-	ReplayWire,
-} from "../ipc/appShell.js";
-import type { WebFrameReadWire, WebFramesBridge } from "../ipc/contract.js";
-import type { BrowserOpener } from "../model/fileOpeners.js";
-import type { LineAnswer } from "../model/commandLine.js";
-import type {
-	OrchestratorBoardWire,
-	RepositoryStatusWire,
-	UsageLimitsWire,
-} from "../ipc/contract.js";
+import type { Bridge, Family, RegionKind } from "../ipc/calls.js";
+import { HeardState } from "../ipc/heardState.js";
 
-/** One push channel, one listener, one way to stop listening. */
 /** Who in this document listens to each channel main pushes on. */
-const heard = new Map<string, Set<(payload: unknown) => void>>();
+const heard = new Map<string, Listeners<(...said: unknown[]) => void>>();
 
 /**
- * Listen to a channel main pushes on. The document has one listener on
+ * Who listens to a channel main pushes on. The document has one listener on
  * the channel however many of its parts listen (every pane's page reads
  * the snapshot and the appearance): they are told in the order they began.
  */
+function onChannel(channel: string): Listeners<(...said: unknown[]) => void> {
+	const listeners = heard.get(channel);
+	if (listeners !== undefined) return listeners;
+	const all = new Listeners<(...said: unknown[]) => void>();
+	heard.set(channel, all);
+	ipcRenderer.on(channel, (_event, ...said: unknown[]) => {
+		all.tell(...said);
+	});
+	return all;
+}
+
 export function on<T>(
 	channel: string,
 	listener: (payload: T) => void,
 ): () => void {
-	let listeners = heard.get(channel);
-	if (listeners === undefined) {
-		const all = new Set<(payload: unknown) => void>();
-		listeners = all;
-		heard.set(channel, all);
-		ipcRenderer.on(channel, (_event, payload: unknown) => {
-			for (const one of [...all]) if (all.has(one)) one(payload);
-		});
-	}
-	// Its own entry: the same function listening twice is two listeners.
-	const own = (payload: unknown) => {
+	return onChannel(channel).add((payload) => {
 		listener(payload as T);
-	};
-	listeners.add(own);
-	return () => {
-		listeners.delete(own);
+	});
+}
+
+/**
+ * A state (`ipc/calls.ts`), as its page listens to it: `listen` to what main
+ * says of it, then `ask` for it as it stands, which main says the same way.
+ *
+ * The document asks once, however many of its parts listen (`HeardState`).
+ */
+function heardState(
+	listen: (heard: (value: unknown) => void) => void,
+	ask: () => void,
+): (listener: (value: unknown) => void) => () => void {
+	const state = new HeardState<unknown>();
+	let asked = false;
+	return (listener) => {
+		const stop = state.listen(listener);
+		if (!asked) {
+			asked = true;
+			listen((value) => {
+				state.told(value);
+			});
+			ask();
+		}
+		return stop;
 	};
 }
 
 /**
- * A push channel that main says only when its value moves: the listener
- * hears the value as it stands, asked of main as it starts listening, and
- * then each push. Main answers the ask in order with what it pushes, so an
- * answer is never older than a push that arrived before it.
+ * A push main makes to one instance of a region (`Asker`): its instance
+ * first, then what it carries.
  */
-export function onCurrent<T>(
-	ask: string,
+function onFor<T>(
+	instance: number,
 	channel: string,
 	listener: (payload: T) => void,
 ): () => void {
-	let listening = true;
-	const stop = on<T>(channel, listener);
-	void (ipcRenderer.invoke(ask) as Promise<T>).then((value) => {
-		if (listening) listener(value);
+	return onChannel(channel).add((to, payload) => {
+		if (to === instance) listener(payload as T);
 	});
-	return () => {
-		listening = false;
-		stop();
-	};
 }
 
-export function pageBridge(): PageBridge {
-	return {
-		// One way, and it has to be: see `raiseFailure` in `ipc/contract.ts`.
-		raiseFailure: (error: AppError) => {
-			ipcRenderer.send(CHANNELS.raiseFailure, error);
-		},
-		onTheme: (listener) => on<ShellPalette>(CHANNELS.themeChanged, listener),
-	};
-}
+/** A region's family is made for one instance of it. */
+type For<F> = F[keyof F] extends { readonly asker: RegionKind }
+	? [instance: number]
+	: [];
 
-/**
- * A press's command (`CommandRunBridge`): what the window's pages and
- * DevHub's other windows (Settings, a page's overlay) run their buttons'
- * commands through, the line its key and the command line run.
- */
-export function commandRunBridge(): CommandRunBridge {
-	return {
-		runCommandLine: (line, said) =>
-			ipcRenderer.invoke(
-				CHANNELS.runCommandLine,
-				line,
-				said === true,
-			) as Promise<LineAnswer | null>,
-	};
-}
-
-export function projectionBridge(): ProjectionBridge {
-	return {
-		getSnapshot: () =>
-			ipcRenderer.invoke(CHANNELS.getSnapshot) as Promise<AppSnapshot>,
-		replay: (cursor: number) =>
-			ipcRenderer.invoke(CHANNELS.replay, cursor) as Promise<ReplayWire>,
-		onSnapshot: (listener) =>
-			on<AppSnapshot>(CHANNELS.snapshotChanged, listener),
-		dispatch: (intent: AppIntent) =>
-			ipcRenderer.invoke(CHANNELS.dispatch, intent) as Promise<AppOutcome>,
-		failedToStart: (error: AppError) => {
-			ipcRenderer.send(CHANNELS.failedToStart, error);
-		},
-	};
-}
-
-export function appearanceBridge(): AppearanceBridge {
-	return {
-		getAppearance: () =>
-			ipcRenderer.invoke(CHANNELS.getAppearance) as Promise<AppAppearance>,
-		onAppearance: (listener) =>
-			on<AppAppearance>(CHANNELS.appearanceChanged, listener),
-	};
-}
-
-export function usageLimitsBridge(): UsageLimitsBridge {
-	return {
-		getUsageLimits: () =>
-			ipcRenderer.invoke(CHANNELS.getUsageLimits) as Promise<UsageLimitsWire>,
-		onUsageLimits: (listener) =>
-			on<UsageLimitsWire>(CHANNELS.usageLimitsChanged, listener),
-	};
-}
-
-export function orchestratorBoardBridge(): OrchestratorBoardBridge {
-	return {
-		getOrchestratorBoard: () =>
-			ipcRenderer.invoke(
-				CHANNELS.getOrchestratorBoard,
-			) as Promise<OrchestratorBoardWire>,
-		onOrchestratorBoard: (listener) =>
-			on<OrchestratorBoardWire>(CHANNELS.orchestratorBoardChanged, listener),
-	};
-}
-
-export function repositoryStatusBridge(): RepositoryStatusBridge {
-	return {
-		getRepositoryStatus: () =>
-			ipcRenderer.invoke(
-				CHANNELS.getRepositoryStatus,
-			) as Promise<RepositoryStatusWire>,
-		onRepositoryStatus: (listener) =>
-			on<RepositoryStatusWire>(CHANNELS.repositoryStatusChanged, listener),
-	};
-}
-
-export function agentProfilesBridge(): AgentProfilesBridge {
-	return {
-		getAgentProfiles: () =>
-			ipcRenderer.invoke(CHANNELS.getAgentProfiles) as Promise<AgentProfiles>,
-		onAgentProfiles: (listener) =>
-			on<AgentProfiles>(CHANNELS.agentProfilesChanged, listener),
-	};
-}
-
-export function agentActionsBridge(): AgentActionsBridge {
-	return {
-		agentActions: () =>
-			ipcRenderer.invoke(CHANNELS.agentActions) as Promise<
-				readonly AgentActionWire[]
-			>,
-		onAgentActions: (listener) =>
-			on<readonly AgentActionWire[]>(CHANNELS.agentActionsChanged, listener),
-		runAgentAction: (agentId: string, actionId: string) =>
-			ipcRenderer.invoke(
-				CHANNELS.runAgentAction,
-				agentId,
-				actionId,
-			) as Promise<AppOutcome>,
-		answerAgentFailure: (agentId, remedy) =>
-			ipcRenderer.invoke(
-				CHANNELS.answerAgentFailure,
-				agentId,
-				remedy,
-			) as Promise<void>,
-	};
-}
-
-export function workspaceOpeningBridge(): WorkspaceOpeningBridge {
-	return {
-		chooseWorkspaceFolder: () =>
-			ipcRenderer.invoke(CHANNELS.chooseWorkspaceFolder) as Promise<
-				string | undefined
-			>,
-		startWorkspacePicker: (query: string) =>
-			ipcRenderer.invoke(
-				CHANNELS.startWorkspacePicker,
-				query,
-			) as Promise<string>,
-		cancelWorkspacePicker: () =>
-			ipcRenderer.invoke(CHANNELS.cancelWorkspacePicker) as Promise<void>,
-		selectWorkspacePicker: (
-			path: string,
-			create: boolean,
-			withAgent?: AgentLaunchWire,
-		) =>
-			ipcRenderer.invoke(
-				CHANNELS.selectWorkspacePicker,
-				path,
-				create,
-				withAgent,
-			) as Promise<AppOutcome>,
-		onWorkspacePicker: (listener) =>
-			on<WorkspacePickerEvent>(CHANNELS.workspacePicker, listener),
-		listSelectionBranches: () =>
-			ipcRenderer.invoke(CHANNELS.listSelectionBranches) as Promise<
-				BranchListWire | undefined
-			>,
-		openBranchWorkspace: (
-			place: WorkspacePlaceWire,
-			branch: string,
-			create: boolean,
-			withAgent?: AgentLaunchWire,
-		) =>
-			ipcRenderer.invoke(
-				CHANNELS.openBranchWorkspace,
-				place,
-				branch,
-				create,
-				withAgent,
-			) as Promise<AppOutcome>,
-		createProject: (path: string, withAgent?: AgentLaunchWire) =>
-			ipcRenderer.invoke(
-				CHANNELS.createProject,
-				path,
-				withAgent,
-			) as Promise<AppOutcome>,
-		cloneProject: (
-			url: string,
-			parentDirectory: string,
-			withAgent?: AgentLaunchWire,
-		) =>
-			ipcRenderer.invoke(
-				CHANNELS.cloneProject,
-				url,
-				parentDirectory,
-				withAgent,
-			) as Promise<AppOutcome>,
-		projectDefaultDirectory: () =>
-			ipcRenderer.invoke(CHANNELS.projectDefaultDirectory) as Promise<string>,
-		cloneParentDirectories: () =>
-			ipcRenderer.invoke(CHANNELS.cloneParentDirectories) as Promise<
-				readonly string[]
-			>,
-		cloneRepository: (url: string, parentDirectory: string) =>
-			ipcRenderer.invoke(
-				CHANNELS.cloneRepository,
-				url,
-				parentDirectory,
-			) as Promise<string>,
-		listSshHosts: () =>
-			ipcRenderer.invoke(CHANNELS.listSshHosts) as Promise<
-				readonly SshHostWire[]
-			>,
-		openSshWorkspace: (
-			host: string,
-			path: string,
-			withAgent?: AgentLaunchWire,
-		) =>
-			ipcRenderer.invoke(
-				CHANNELS.openSshWorkspace,
-				host,
-				path,
-				withAgent,
-			) as Promise<AppOutcome>,
-		findIssueRepositories: (issueUrl: string) =>
-			ipcRenderer.invoke(CHANNELS.findIssueRepositories, issueUrl) as Promise<
-				readonly IssueRepository[]
-			>,
-		githubLogin: () =>
-			ipcRenderer.invoke(CHANNELS.githubLogin) as Promise<GitHubLoginWire>,
-		assignmentBranch: (url: string, place: WorkspacePlaceWire) =>
-			ipcRenderer.invoke(
-				CHANNELS.assignmentBranch,
-				url,
-				place,
-			) as Promise<AssignmentBranchWire>,
-		fetchForAssignment: (place: WorkspacePlaceWire) =>
-			ipcRenderer.invoke(
-				CHANNELS.fetchForAssignment,
-				place,
-			) as Promise<OriginFetchWire>,
-		listBranches: (place: WorkspacePlaceWire) =>
-			ipcRenderer.invoke(CHANNELS.listBranches, place) as Promise<
-				readonly string[]
-			>,
-		prepareIssueFolder: (request: IssueFolderRequest) =>
-			ipcRenderer.invoke(
-				CHANNELS.prepareIssueFolder,
-				request,
-			) as Promise<WorkspacePlaceWire>,
-		assignIssue: (request: IssueAssignment) =>
-			ipcRenderer.invoke(CHANNELS.assignIssue, request) as Promise<AppOutcome>,
-	};
-}
-
-/** Put a modal on screen. Resolves to the id that closes it again. */
-export function openModal(request: ModalRequest): Promise<string> {
-	return ipcRenderer.invoke(CHANNELS.openModal, request) as Promise<string>;
-}
-
-/** Get rid of a workspace, whatever kind it is. **The one path.** */
-export function closeWorkspace(workspaceId: string): Promise<void> {
-	return ipcRenderer.invoke(
-		CHANNELS.closeWorkspace,
-		workspaceId,
-	) as Promise<void>;
-}
-
-export function openSettings(): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.openSettings) as Promise<void>;
-}
-
-export function continueAgent(agentId: string): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.continueAgent, agentId) as Promise<void>;
-}
-
-export function attachContainer(workspaceId: string): Promise<void> {
-	return ipcRenderer.invoke(
-		CHANNELS.attachContainer,
-		workspaceId,
-	) as Promise<void>;
-}
-
-export function openLink(
-	url: string,
-	target?: LinkTarget,
-	where?: BrowserOpener,
-): Promise<void> {
-	return ipcRenderer.invoke(
-		CHANNELS.openLink,
-		url,
-		target,
-		where,
-	) as Promise<void>;
-}
-
-/** Hand the keyboard back to whatever is on screen — Escape in the chrome. */
-export function focusSurface(): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.focusSurface) as Promise<void>;
-}
-
-/** Put a PNG on the Mac's clipboard — a diagram from a GUI Agent's answer. */
-export function writeClipboardImage(png: Uint8Array): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.writeClipboardImage, png) as Promise<void>;
-}
-
-/** Put text on the Mac's clipboard — OSC 52 from a pane. */
-export function writeClipboard(text: string): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.writeClipboard, text) as Promise<void>;
-}
-
-/** An extension page's web frames: the Editor page's and a page host's. */
-export function webFramesBridge(): WebFramesBridge {
-	return {
-		register: (token) =>
-			ipcRenderer.invoke(CHANNELS.frameRegister, token) as Promise<void>,
-		unregister: (token) => {
-			ipcRenderer.send(CHANNELS.frameUnregister, token);
-		},
-		onRead: (listener) => on<WebFrameReadWire>(CHANNELS.frameRead, listener),
-		answer: (answer) => {
-			ipcRenderer.send(CHANNELS.frameAnswer, answer);
-		},
-	};
+/** A family (`ipc/calls.ts`), as the page that has it spells it. */
+export function familyBridge<F extends Family>(
+	family: F,
+	...[instance]: For<F>
+): Bridge<F> {
+	const from = instance === undefined ? [] : [instance];
+	const listen = (channel: string) => (listener: (value: unknown) => void) =>
+		instance === undefined
+			? on(channel, listener)
+			: onFor(instance, channel, listener);
+	const spelled = {
+		call:
+			(channel: string) =>
+			(...given: unknown[]) =>
+				ipcRenderer.invoke(channel, ...from, ...given),
+		send:
+			(channel: string) =>
+			(...given: unknown[]) => {
+				ipcRenderer.send(channel, ...from, ...given);
+			},
+		push: listen,
+		state: (channel: string) =>
+			heardState(listen(channel), () => {
+				ipcRenderer.send(channel, ...from);
+			}),
+	} as const;
+	return Object.fromEntries(
+		Object.entries(family).map(([name, { kind, channel }]) => [
+			name,
+			spelled[kind](channel),
+		]),
+	) as unknown as Bridge<F>;
 }

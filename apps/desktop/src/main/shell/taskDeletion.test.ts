@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { deletionConfirm } from "./taskDeletion.js";
+import type { WorktreeLeftovers } from "./taskWorktrees.js";
+
+/** A worktree as read: a line for each thing left in it. */
+const left = (
+	read: Omit<WorktreeLeftovers, "dirty" | "lines">,
+): WorktreeLeftovers => ({
+	...read,
+	dirty: read.changed > 0,
+	lines: [read.changed, read.ahead, read.loose]
+		.filter((count) => count > 0)
+		.map((count) => `${read.root}: ${String(count)}`),
+});
 
 const task = { id: 12, title: "ログイン修正" };
 
@@ -8,11 +20,10 @@ describe("the confirm before a task is deleted", () => {
 		const confirm = deletionConfirm({
 			task,
 			agents: ["W1"],
-			removeWorktrees: false,
-			worktrees: [{ root: "/src/app_12", changed: 3, ahead: 1 }],
+			worktrees: { stay: ["/src/app_12"] },
 			kept: [],
 		});
-		expect(confirm.message).toBe("%12「ログイン修正」 を削除しますか？");
+		expect(confirm.message).toBe("%12「ログイン修正」を削除しますか？");
 		expect(confirm.detail).toContain("先にエージェントを止めます: W1");
 		expect(confirm.detail).toContain("ワークツリーは残します:\n・/src/app_12");
 		expect(confirm.detail).toContain("ブランチは削除しません");
@@ -28,20 +39,29 @@ describe("the confirm before a task is deleted", () => {
 		const confirm = deletionConfirm({
 			task,
 			agents: [],
-			removeWorktrees: true,
-			worktrees: [
-				{ root: "/src/app_12", branch: "feature/12", changed: 0, ahead: 0 },
-			],
-			kept: [{ root: "/src/app", why: "マスターのワークスペース" }],
+			worktrees: {
+				removed: [
+					left({
+						root: "/src/app_12",
+						branch: "feature/12",
+						changed: 0,
+						ahead: 0,
+						loose: 0,
+					}),
+				],
+			},
+			kept: [{ root: "/src/app", reason: "マスターのワークスペース" }],
 		});
 		expect(confirm.message).toBe(
-			"%12「ログイン修正」 とワークツリーを削除しますか？",
+			"%12「ログイン修正」とワークツリーを削除しますか？",
 		);
 		expect(confirm.detail).toContain(
-			"・/src/app_12 (ブランチ feature/12 は残す)",
+			"・/src/app_12（ブランチ feature/12 は残す）",
 		);
-		expect(confirm.detail).toContain("・/src/app (マスターのワークスペース)");
-		expect(confirm.rows[confirm.deleteId]?.label).toBe("削除");
+		expect(confirm.detail).toContain("・/src/app（マスターのワークスペース）");
+		expect(confirm.rows.find((one) => one.word === "delete")?.label).toBe(
+			"削除",
+		);
 		expect(confirm.discards).toBe(false);
 	});
 
@@ -49,25 +69,60 @@ describe("the confirm before a task is deleted", () => {
 		const confirm = deletionConfirm({
 			task,
 			agents: ["W1"],
-			removeWorktrees: true,
-			worktrees: [
-				{ root: "/src/app_12", branch: "feature/12", changed: 2, ahead: 3 },
-				{ root: "/src/app_12b", changed: 1, ahead: 0 },
-			],
+			worktrees: {
+				removed: [
+					left({
+						root: "/src/app_12",
+						branch: "feature/12",
+						changed: 2,
+						ahead: 3,
+						loose: 0,
+					}),
+					left({ root: "/src/app_12b", changed: 1, ahead: 0, loose: 0 }),
+				],
+			},
 			kept: [],
 		});
 		expect(confirm.rows.map((one) => one.label)).toEqual([
 			"キャンセル",
 			"変更を破棄して削除",
 		]);
-		expect(confirm.rows[confirm.deleteId]?.label).toBe("変更を破棄して削除");
+		expect(confirm.rows.find((one) => one.word === "delete")?.label).toBe(
+			"変更を破棄して削除",
+		);
 		expect(confirm.discards).toBe(true);
 		expect(confirm.detail).toContain(
-			"・/src/app_12 (ブランチ feature/12 は残す、コミットしていない変更 2 件、push していないコミット 3 件)",
+			"・/src/app_12（ブランチ feature/12 は残す、コミットしていない変更 2 件、push していないコミット 3 件）",
 		);
 		expect(confirm.detail).toContain("コミットしていない変更 3 件が失われます");
 		expect(confirm.detail).toContain(
 			"push していないコミット 3 件はブランチに残ります",
+		);
+		expect(confirm.detail).not.toContain("どのブランチにもない");
+	});
+
+	it("commits no branch has are work left too: counted, and said to be gone for good", () => {
+		const confirm = deletionConfirm({
+			task,
+			agents: [],
+			worktrees: {
+				removed: [
+					left({ root: "/src/app_12", changed: 0, ahead: 0, loose: 2 }),
+					left({ root: "/src/app_12b", changed: 0, ahead: 0, loose: 1 }),
+				],
+			},
+			kept: [],
+		});
+		expect(confirm.discards).toBe(true);
+		expect(confirm.rows.map((one) => one.label)).toEqual([
+			"キャンセル",
+			"変更を破棄して削除",
+		]);
+		expect(confirm.detail).toContain(
+			"・/src/app_12（どのブランチにもないコミット 2 件）",
+		);
+		expect(confirm.detail).toContain(
+			"どのブランチにもないコミットが 3 件あります。消すと元に戻せません。",
 		);
 	});
 });

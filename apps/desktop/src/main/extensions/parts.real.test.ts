@@ -7,8 +7,15 @@
  * (here the same program's core in this process), and is in its log.
  */
 
+import type { JsonValue } from "../../model/jsonValue.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,12 +34,9 @@ import {
 	RpcPeer,
 	type ExtensionHostEndWire,
 	type ExtensionHostStateWire,
-	type JsonValue,
 } from "../../ipc/extensionHost.js";
-import {
-	EXTENSION_API_VERSION,
-	parseManifest,
-} from "../../ipc/extensionManifest.js";
+import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
+import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import { deliverHostScript } from "../extensionHosts/delivery.js";
 import {
 	ExtensionHosts,
@@ -60,7 +64,7 @@ const MANIFEST = {
 	name: "sample",
 	title: "Sample",
 	version: "1.0.0",
-	apiVersion: 4,
+	apiVersion: 5,
 	activation: ["startup"],
 	parts: {
 		ui: { main: "dist/ui.js", capabilities: ["ui.read"] },
@@ -167,7 +171,8 @@ let folder: string;
 let tgz: Uint8Array;
 beforeAll(async () => {
 	fixture = await realHosts();
-	scratch = mkdtempSync(join(tmpdir(), "devhub-parts-"));
+	// Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
+	scratch = realpathSync(mkdtempSync(join(tmpdir(), "devhub-parts-")));
 	extensionDirectory = join(scratch, "extension");
 	folder = join(scratch, "work");
 	mkdirSync(join(extensionDirectory, "dist"), { recursive: true });
@@ -295,6 +300,7 @@ function run(
 				host.connect(message.peer, channelOfPort(port), message.place),
 			onExit: () => undefined,
 			kill: () => host.closeAll(),
+			lastStderr: () => "",
 		};
 	};
 	/** The runner's Worker for the ui part (the runner's), here in this process. */
@@ -356,7 +362,7 @@ function run(
 					: (await deliverExtension(place, sha256Of(tgz), tgz)).directory,
 			runUi,
 			service: () => Promise.resolve(null),
-			paths: () => Promise.resolve([]),
+			files: () => Promise.resolve([]),
 			uiHostGone: () => undefined,
 		},
 		places: () =>
@@ -365,6 +371,7 @@ function run(
 				machine,
 				toolchain,
 			}),
+		agents: () => "",
 		uiNode: () => new LocalRuntime().nodeProgram(),
 		devhubVersion: "1.0.0",
 		hostProgram: (place) =>
@@ -382,8 +389,11 @@ function run(
 		settingsUnread: () => undefined,
 		programsCovered: (_workspace, targets) =>
 			Promise.resolve(targets.map(() => undefined)),
+		whyUntrusted: () => Promise.resolve(undefined),
+		waitsForTrust: () => undefined,
 		serverProblems: () => undefined,
 	});
+	hosts.start();
 	running = hosts;
 	const page = new TestPage();
 	hosts.attachPage("w1", page);

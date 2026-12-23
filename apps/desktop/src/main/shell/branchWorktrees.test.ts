@@ -13,15 +13,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
+import type { ExecRequest, Runtime } from "../runtime/runtime.js";
+import { CancellationToken } from "../terminal/ports.js";
 import {
 	branchCandidates,
-	ensureWorktree,
 	listBranchCandidates,
 	parseWorktrees,
-	runGit,
-	type GitCommand,
-} from "./git.js";
-import { repositoryWorktrees, resumeFolder } from "./sessionWorktree.js";
+} from "./gitReadings.js";
+import { ensureWorktree, wantedWorktree } from "./gitCheckouts.js";
+import { runGit, type GitCommand } from "./git.js";
+import { TRUSTING } from "./gitRepository.testKit.js";
+import {
+	repositoryWorktrees,
+	sessionWorktree,
+	type SessionWorktreeTarget,
+} from "./sessionWorktree.js";
 
 const command: GitCommand = {
 	runtime: localRuntime(),
@@ -37,6 +43,13 @@ const command: GitCommand = {
 };
 
 const BRANCH = { kind: "branch" } as const;
+
+/** Where a session of another worktree goes on, made again when it is gone. */
+const resumeFolder = async (
+	git: GitCommand,
+	clone: string,
+	worktree: SessionWorktreeTarget,
+) => (await wantedWorktree(git, sessionWorktree(clone, worktree))).path;
 
 let parent: string;
 let repository: string;
@@ -113,13 +126,26 @@ describe("the branches the workspace picker offers", () => {
 		});
 		expect(branches.find((each) => each.name === "feature/128-new")).toEqual({
 			name: "feature/128-new",
-			committedAt: 2_000_000_000,
+			committedAt: 2_000_000_000_000,
 			worktree,
 		});
 		expect(branches.find((each) => each.name === "alice/review")).toMatchObject(
 			{ remote: "origin" },
 		);
 		expect(names).not.toContain("HEAD");
+	});
+
+	it("are branches and nothing else, with HEAD detached and a remote's HEAD known", async () => {
+		await originWith("alice/review");
+		await runGit(command, ["remote", "set-head", "origin", "main"], {
+			cwd: repository,
+		});
+		await runGit(command, ["switch", "--detach"], { cwd: repository });
+		const branches = await listBranchCandidates(command, repository);
+		expect(branches.map((branch) => branch.name).sort()).toEqual([
+			"alice/review",
+			"main",
+		]);
 	});
 
 	it("reads a remote whose name has a slash in it, and prefers origin's copy of a branch two remotes have", () => {
@@ -137,10 +163,123 @@ describe("the branches the workspace picker offers", () => {
 				["origin", "upstream", "my/fork", "my"],
 			),
 		).toEqual([
-			{ name: "topic", remote: "my/fork", committedAt: 30 },
-			{ name: "shared", remote: "origin", committedAt: 10 },
-			{ name: "main", committedAt: 1, worktree: "/w" },
+			{ name: "topic", remote: "my/fork", committedAt: 30_000 },
+			{ name: "shared", remote: "origin", committedAt: 10_000 },
+			{ name: "main", committedAt: 1_000, worktree: "/w" },
 		]);
+	});
+});
+
+describe("a worktree somebody is shown the making of", () => {
+	const CREATE = { kind: "branch", create: true } as const;
+	const branches = async () =>
+		(
+			await runGit(command, ["branch", "--format=%(refname:short)"], {
+				cwd: repository,
+			})
+		)
+			.trim()
+			.split("\n");
+	const worktrees = async () =>
+		parseWorktrees(
+			await runGit(command, ["worktree", "list", "--porcelain"], {
+				cwd: repository,
+			}),
+		).map((one) => one.path);
+
+	it("says that it waits for the one before it, and then that it is made", async () => {
+		const said: string[] = [];
+		await originWith("topic");
+		await Promise.all([
+			ensureWorktree(command, repository, CREATE, "first"),
+			ensureWorktree(command, repository, CREATE, "second", {
+				says: (step) => said.push(step),
+			}),
+		]);
+		expect(said.at(-1)).toBe("worktree");
+		expect(said.filter((step) => step === "waiting_for_git").length).toBe(
+			said.length - 1,
+		);
+	});
+
+	it("left before its turn is not made", async () => {
+		await originWith("topic");
+		const cancel = new CancellationToken();
+		const first = ensureWorktree(command, repository, CREATE, "first");
+		const second = ensureWorktree(command, repository, CREATE, "second", {
+			cancel,
+			says: () => {
+				cancel.cancel();
+			},
+		});
+		await expect(second).rejects.toMatchObject({ code: "cancelled" });
+		await first;
+		// A turn after it, so that whatever it would have done is done.
+		await ensureWorktree(command, repository, CREATE, "third");
+		expect(await branches()).not.toContain("second");
+		expect(await worktrees()).not.toContain(join(parent, "widget_second"));
+	});
+
+	it("left while git makes it is taken away, with the branch made for it and no other", async () => {
+		await originWith("topic");
+		await commitOn("mine", 1_000_000_000);
+		for (const [name, stays] of [
+			["fresh", false],
+			["mine", true],
+		] as const) {
+			const cancel = new CancellationToken();
+			// A git that is left as it starts to make the worktree.
+			const leaving: GitCommand = {
+				...command,
+				runtime: Object.assign(Object.create(command.runtime) as Runtime, {
+					exec: (request: ExecRequest) => {
+						const answer = command.runtime.exec(request);
+						if (request.argv.includes("add")) cancel.cancel();
+						return answer;
+					},
+				}),
+			};
+			await expect(
+				ensureWorktree(leaving, repository, CREATE, name, { cancel }),
+			).rejects.toMatchObject({ code: "cancelled" });
+			await ensureWorktree(command, repository, CREATE, `after-${name}`);
+			expect(await worktrees()).not.toContain(join(parent, `widget_${name}`));
+			expect((await branches()).includes(name)).toBe(stays);
+		}
+	});
+
+	it("left while git makes it stays, with its branch, when a hook has put files in it, and is told with why", async () => {
+		await mkdir(join(repository, ".git", "hooks"), { recursive: true });
+		await writeFile(
+			join(repository, ".git", "hooks", "post-checkout"),
+			"#!/bin/sh\necho left > left-by-a-hook\n",
+			{ mode: 0o755 },
+		);
+		const cancel = new CancellationToken();
+		const leaving: GitCommand = {
+			...command,
+			// Its hook runs.
+			trust: TRUSTING,
+			runtime: Object.assign(Object.create(command.runtime) as Runtime, {
+				exec: (request: ExecRequest) => {
+					const answer = command.runtime.exec(request);
+					if (request.argv.includes("add")) cancel.cancel();
+					return answer;
+				},
+			}),
+		};
+		const left: string[] = [];
+		await expect(
+			ensureWorktree(leaving, repository, CREATE, "kept", {
+				cancel,
+				stays: (path, reason) => left.push(path, reason),
+			}),
+		).rejects.toMatchObject({ code: "cancelled" });
+		await ensureWorktree(command, repository, CREATE, "after-kept");
+		const kept = join(parent, "widget_kept");
+		expect(left).toEqual([kept, expect.stringContaining(kept)]);
+		expect(await worktrees()).toContain(kept);
+		expect(await branches()).toContain("kept");
 	});
 });
 
@@ -310,7 +449,7 @@ describe("a session of another worktree, gone on with there", () => {
 	});
 
 	it("makes a worktree whose branch is gone too again, at its folder, on that branch cut again from the default branch", async () => {
-		// The owner's case: the worktree was removed, then its branch deleted.
+		// A case seen in use: the worktree was removed, then its branch deleted.
 		await commitOn("topic", 1_000_000_000);
 		const ran = join(parent, "widget_topic");
 		await runGit(command, ["worktree", "add", ran, "topic"], {

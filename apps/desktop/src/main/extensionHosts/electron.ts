@@ -5,13 +5,20 @@
  * requests, and where the host program is on each place.
  */
 
+import { deliveredDirectory } from "../runtime/machineHome.js";
 import { join } from "node:path";
-import { devhubProduct } from "../product.js";
 import { electron } from "../electron.js";
 import { APP_ROOT } from "../shell/appRoot.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { CHANNELS } from "../../ipc/contract.js";
-import type { RegionInstance, RegionKind } from "../shell/regionInstances.js";
+import type { Pushed, RegionKind } from "../../ipc/calls.js";
+import type { ExtensionHostStateWire } from "../../ipc/extensionHost.js";
+import {
+	EDITOR_HOST_CALLS,
+	PAGE_HOST_HOST_CALLS,
+} from "../../ipc/extensionHostPages.js";
+import { answerCalls, type PageIpc } from "../pageIpc.js";
+import { STREAM_STDERR_BYTES } from "../terminal/streamRun.js";
+import type { RegionInstance } from "../shell/regionInstances.js";
 import {
 	deliverHostScript,
 	readHostScript,
@@ -51,9 +58,11 @@ export function electronUiHost(): UiHostProcess {
 	child.stdout?.on("data", (chunk: Buffer) =>
 		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`),
 	);
-	child.stderr?.on("data", (chunk: Buffer) =>
-		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`),
-	);
+	let stderr = Buffer.alloc(0);
+	child.stderr?.on("data", (chunk: Buffer) => {
+		process.stderr.write(`[ui host] ${chunk.toString("utf8")}`);
+		stderr = Buffer.concat([stderr, chunk]).subarray(-STREAM_STDERR_BYTES);
+	});
 	return {
 		connect: (message, port) =>
 			child.postMessage(message, [port as Electron.MessagePortMain]),
@@ -61,11 +70,18 @@ export function electronUiHost(): UiHostProcess {
 		kill: () => {
 			child.kill();
 		},
+		lastStderr: () => stderr.toString("utf8"),
 	};
 }
 
-/** An Editor's (or a page host's) ends, sent to its instance while it lives. */
-export function pageEndsOf(instance: RegionInstance): PageEnds {
+/**
+ * An Editor's (or a page host's) ends, sent to its instance while it lives,
+ * and the hosts' states, on `said`, its own family's push.
+ */
+function endsOf(
+	instance: RegionInstance,
+	said: Pushed<ExtensionHostStateWire>,
+): PageEnds {
 	return {
 		deliver: (end, port) => {
 			if (instance.isDestroyed()) {
@@ -75,8 +91,27 @@ export function pageEndsOf(instance: RegionInstance): PageEnds {
 			instance.postPort(end, port as Electron.MessagePortMain);
 		},
 		state: (state) => {
-			instance.send(CHANNELS.extensionHostState, state);
+			instance.tell(said, state);
 		},
+	};
+}
+
+/** Each instance's ends, made at its first asking and let go of (`detach`) when it ends. */
+function endsWhileThere(
+	said: Pushed<ExtensionHostStateWire>,
+	detach: (workspace: string, ends: PageEnds) => void,
+): (instance: RegionInstance) => PageEnds {
+	const held = new Map<number, PageEnds>();
+	return (instance) => {
+		const known = held.get(instance.id);
+		if (known !== undefined) return known;
+		const made = endsOf(instance, said);
+		held.set(instance.id, made);
+		instance.once("destroyed", () => {
+			held.delete(instance.id);
+			detach(instance.workspaceId, made);
+		});
+		return made;
 	};
 }
 
@@ -102,11 +137,7 @@ export function hostProgramOn(
 		let path = delivered.get(place.id);
 		if (path === undefined) {
 			path = script.then((read) =>
-				deliverHostScript(
-					place,
-					read,
-					`${devhubProduct().serverDataFolderName}/extension-host`,
-				),
+				deliverHostScript(place, read, deliveredDirectory("extension-host")),
 			);
 			// A failed delivery is asked again next time, as a tool's is.
 			path.catch(() => delivered.delete(place.id));
@@ -117,50 +148,49 @@ export function hostProgramOn(
 }
 
 /**
- * The Editor's two requests, and a page host's one, each naming its
- * instance (`regionInstances.ts`); an instance that ends ends its hosts.
+ * Answer the Editors and the page hosts about their extension hosts, each
+ * by its instance (`regionInstances.ts`); an instance that ends ends its
+ * hosts.
  */
 export function installExtensionHostIpc(
 	hosts: ExtensionHosts,
-	listen: (
-		channel: string,
-		listener: (event: Electron.IpcMainEvent, instance: unknown) => void,
-	) => void,
+	ipc: Pick<PageIpc, "handle" | "on">,
 	instance: (id: unknown, kind: RegionKind) => RegionInstance,
 ): void {
 	// A page host's port to the UI host, for its extension tabs.
-	const sides = new Map<number, PageEnds>();
-	listen(CHANNELS.startPageHostPages, (_event, id) => {
-		const side = instance(id, "pageHost");
-		let ends = sides.get(side.id);
-		if (ends === undefined) {
-			const made = pageEndsOf(side);
-			ends = made;
-			sides.set(side.id, made);
-			side.once("destroyed", () => {
-				sides.delete(side.id);
-				hosts.detachSide(side.workspaceId, made);
-			});
-		}
-		hosts.attachSide(side.workspaceId, ends);
-	});
-	/** Each Editor's ends, by its instance, while it lives. */
-	const pages = new Map<number, PageEnds>();
-	listen(CHANNELS.startExtensionHosts, (_event, id) => {
-		const editor = instance(id, "editor");
-		let page = pages.get(editor.id);
-		if (page === undefined) {
-			const ends = pageEndsOf(editor);
-			page = ends;
-			pages.set(editor.id, ends);
-			editor.once("destroyed", () => {
-				pages.delete(editor.id);
-				hosts.detachPage(editor.workspaceId, ends);
-			});
-		}
-		hosts.attachPage(editor.workspaceId, page);
-	});
-	listen(CHANNELS.reconnectExtensionHosts, (_event, id) => {
-		hosts.reconnect(instance(id, "editor").workspaceId);
-	});
+	const side = endsWhileThere(
+		PAGE_HOST_HOST_CALLS.onExtensionHostState,
+		(workspace, ends) => {
+			hosts.detachSide(workspace, ends);
+		},
+	);
+	answerCalls(
+		ipc,
+		PAGE_HOST_HOST_CALLS,
+		{
+			startPageHostPages: (region) => {
+				hosts.attachSide(region.workspaceId, side(region));
+			},
+		},
+		instance,
+	);
+	const page = endsWhileThere(
+		EDITOR_HOST_CALLS.onExtensionHostState,
+		(workspace, ends) => {
+			hosts.detachPage(workspace, ends);
+		},
+	);
+	answerCalls(
+		ipc,
+		EDITOR_HOST_CALLS,
+		{
+			startExtensionHosts: (editor) => {
+				hosts.attachPage(editor.workspaceId, page(editor));
+			},
+			reconnectExtensionHosts: (editor) => {
+				hosts.reconnect(editor.workspaceId);
+			},
+		},
+		instance,
+	);
 }

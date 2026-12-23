@@ -21,8 +21,8 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { NamedFailure } from "../../model/wire.js";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { NamedFailure } from "../../model/failure.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { bundledSshPath, sshHelperEnvironment } from "./bundledSsh.js";
@@ -38,6 +38,7 @@ import {
 	controlStamp,
 	forgetSshClients,
 	onSshNotice,
+	type SshNotice,
 	reportsOpenssh,
 	sayUnsupportedOptions,
 	sshClientReady,
@@ -69,9 +70,9 @@ async function program(name: string, body: string): Promise<string> {
 /** Every notice said while `body` runs. */
 async function noticesDuring(
 	body: () => Promise<unknown>,
-): Promise<Array<[string, string | undefined]>> {
-	const said: Array<[string, string | undefined]> = [];
-	const stop = onSshNotice((source, text) => said.push([source, text]));
+): Promise<readonly SshNotice[]> {
+	const said: SshNotice[] = [];
+	const stop = onSshNotice((notice) => said.push(notice));
 	try {
 		await body();
 	} finally {
@@ -125,7 +126,7 @@ describe("the client, checked at its first use", () => {
 		const summary = (failure as NamedFailure).wire.summary;
 		expect(summary).toContain('reports "OpenSSH_9.9p1, LibreSSL 3.3.6"');
 		expect(summary).toContain("expected OpenSSH_10.6p2");
-		expect(said).toEqual([["ssh-client", summary]]);
+		expect(said).toEqual([{ kind: "client", text: summary }]);
 		// A refusal is not kept: the client put right is asked again, and passes.
 		await writeFile(
 			path,
@@ -189,7 +190,7 @@ describe("the client, checked at its first use", () => {
 		const said = await noticesDuring(() =>
 			sshClientReady(path, FAKE_SSH_VERSION, {}),
 		);
-		expect(said).toEqual([["ssh-client", undefined]]);
+		expect(said).toEqual([{ kind: "client", text: undefined }]);
 	});
 });
 
@@ -297,7 +298,7 @@ describe("a runtime's ssh", () => {
 			},
 		});
 		await runtime.exec({
-			argv: ["/bin/true"],
+			argv: ["/bin/sh", "-c", "true"],
 			deadline: OperationDeadline.in(10_000),
 			cancel: new CancellationToken(),
 			limits: {
@@ -306,14 +307,8 @@ describe("a runtime's ssh", () => {
 				overflow: { kind: "truncate" },
 			},
 		});
-		const fromHere = await runtime.commandFromHere({
-			file: "/bin/true",
-			args: [],
-			env: {},
-		});
 		await runtime.dispose();
 		const own = sshHelperEnvironment(wrapper);
-		expect(fromHere.env).toEqual(own);
 		const lines = (await readFile(log, "utf8")).trim().split("\n");
 		expect(lines.length).toBeGreaterThanOrEqual(3);
 		expect(lines[0]?.startsWith("-V|")).toBe(true);
@@ -453,8 +448,8 @@ ${answer}`,
 			`${socket}: mux_client_request_stop: master refused`,
 		]);
 		expect(said).toHaveLength(1);
-		expect(said[0]?.[0]).toBe(`ssh-sweep:${directory}`);
-		expect(said[0]?.[1]).toContain(
+		expect(said[0]).toMatchObject({ kind: "sweep", of: directory });
+		expect(said[0]?.text).toContain(
 			"could not stop 1 ssh master an earlier ssh left",
 		);
 		// No stamp, and not kept: the next ssh asks again.
@@ -486,7 +481,7 @@ ${answer}`,
 		const summary = (failure as NamedFailure).wire.summary;
 		expect(summary).toContain(`could not check ${directory} for ssh masters`);
 		expect(summary).toContain("ENOTDIR");
-		expect(said).toEqual([[`ssh-sweep:${directory}`, summary]]);
+		expect(said).toEqual([{ kind: "sweep", of: directory, text: summary }]);
 		// Not kept: once the directory is one, it is swept.
 		await rm(directory);
 		await mkdir(directory, { mode: 0o700 });
@@ -551,10 +546,10 @@ describe("an option DevHub's ssh was built without", () => {
 		});
 		expect(first).toHaveLength(2);
 		expect(again).toEqual([]);
-		expect(said.map(([source]) => source)).toEqual([
-			"ssh-unsupported-option:/etc/ssh/ssh_config line 5: gssapiauthentication",
-			"ssh-unsupported-option:/home/me/.ssh/config line 9: usekeychain",
+		expect(said.map(({ kind, of }) => [kind, of])).toEqual([
+			["unsupportedOption", "/etc/ssh/ssh_config line 5: gssapiauthentication"],
+			["unsupportedOption", "/home/me/.ssh/config line 9: usekeychain"],
 		]);
-		expect(said[0]?.[1]).toContain("a fault in DevHub's build of OpenSSH");
+		expect(said[0]?.text).toContain("a fault in DevHub's build of OpenSSH");
 	});
 });

@@ -7,19 +7,16 @@ import { describe, expect, it } from "vitest";
 import { AppModel } from "./appModel.js";
 import {
   clampOffset,
-  defaultOffset,
   draggedOffset,
-  anchorBox,
   anchoredOffset,
   defaultSpot,
   isSmartButtonsOffset,
   isSmartButtonsSpot,
   sameSpot,
   snapSpot,
-  SMART_BUTTONS_MARGIN,
   SMART_BUTTONS_SNAP,
 } from "./smartButtons.js";
-import { localWorkspace } from "./testWorkspaces.js";
+import { localWorkspace } from "./workspaces.testKit.js";
 
 describe("anchoring and snapping", () => {
   // A 1000×600 pane at the origin; a composer from x 100 to 900 whose top is
@@ -30,9 +27,10 @@ describe("anchoring and snapping", () => {
   const gui = { inset: 16, gap: 0 };
 
   it("draws an anchored spot from where the anchor is now", () => {
-    expect(
-      anchoredOffset({ anchored: "top", along: 16 }, pane, composer, box, gui),
-    ).toEqual({ right: 116, bottom: 120 });
+    expect(anchoredOffset(defaultSpot(gui), pane, composer, box, gui)).toEqual({
+      right: 116,
+      bottom: 120,
+    });
     // The composer grew 60px taller as a prompt was typed: the box rides up.
     const grown = { ...composer, top: 420 };
     expect(
@@ -84,18 +82,6 @@ describe("anchoring and snapping", () => {
     expect(
       snapSpot({ right: 194, bottom: 40 }, pane, narrow, box, gui),
     ).toEqual({ anchored: "side", along: 20 });
-  });
-
-  it("anchors a terminal's box to its corner when there is no status", () => {
-    const tui = { inset: 0, gap: 4 };
-    const corner = anchorBox(pane, undefined, tui);
-    expect(anchoredOffset(defaultSpot(tui), pane, corner, box, tui)).toEqual({
-      right: SMART_BUTTONS_MARGIN,
-      bottom: SMART_BUTTONS_MARGIN,
-    });
-    expect(snapSpot({ right: 20, bottom: 20 }, pane, corner, box, tui)).toEqual(
-      { anchored: "top", along: 8 },
-    );
   });
 
   it("tells anchored spots apart and refuses ones that are not", () => {
@@ -170,53 +156,25 @@ describe("a drag", () => {
   });
 });
 
-describe("the default spot", () => {
-  const pane = { top: 100, right: 900, bottom: 700, left: 100 };
-
-  it("stands on what it is attached to", () => {
-    // A composer whose top is 150px above the pane's bottom and whose right
-    // edge is 20px in from the pane's.
-    const composer = { top: 550, right: 880, bottom: 690, left: 120 };
-    expect(defaultOffset(pane, composer, { inset: 16, gap: 0 })).toEqual({
-      right: 36,
-      bottom: 150,
-    });
-  });
-
-  it("is the pane's corner when there is nothing to stand on", () => {
-    expect(defaultOffset(pane, undefined, { inset: 0, gap: 4 })).toEqual({
-      right: SMART_BUTTONS_MARGIN,
-      bottom: SMART_BUTTONS_MARGIN,
-    });
-  });
-});
-
 describe("what the model remembers", () => {
   function model(): AppModel {
     return new AppModel(localWorkspace("/scratch"));
   }
 
-  it("remembers each presentation's place on its own, and forgets one put back", () => {
+  it("remembers the place, and forgets one put back", () => {
     const app = model();
-    expect(app.placeSmartButtons("tui", { right: 30, bottom: 40 })).toBe(true);
-    expect(app.placeSmartButtons("gui", { right: 5, bottom: 6 })).toBe(true);
+    expect(app.placeSmartButtons({ right: 30, bottom: 40 })).toBe(true);
     expect(app.snapshot().smartButtons).toEqual({
-      tui: { right: 30, bottom: 40 },
-      gui: { right: 5, bottom: 6 },
+      gui: { right: 30, bottom: 40 },
     });
-    expect(app.placeSmartButtons("tui", undefined)).toBe(true);
-    expect(app.snapshot().smartButtons).toEqual({
-      gui: { right: 5, bottom: 6 },
-    });
+    expect(app.placeSmartButtons(undefined)).toBe(true);
+    expect(app.snapshot().smartButtons).toEqual({});
+    expect(app.placeSmartButtons({ right: 5, bottom: 6 })).toBe(true);
     // The same place again is no change.
-    expect(app.placeSmartButtons("gui", { right: 5, bottom: 6 })).toBe(false);
+    expect(app.placeSmartButtons({ right: 5, bottom: 6 })).toBe(false);
     // Anchored is a place of its own.
-    expect(app.placeSmartButtons("gui", { anchored: "top", along: 30 })).toBe(
-      true,
-    );
-    expect(app.placeSmartButtons("gui", { anchored: "top", along: 30 })).toBe(
-      false,
-    );
+    expect(app.placeSmartButtons({ anchored: "top", along: 30 })).toBe(true);
+    expect(app.placeSmartButtons({ anchored: "top", along: 30 })).toBe(false);
     expect(app.snapshot().smartButtons).toEqual({
       gui: { anchored: "top", along: 30 },
     });
@@ -224,9 +182,7 @@ describe("what the model remembers", () => {
 
   it("refuses an offset that is not a place", () => {
     const app = model();
-    expect(() =>
-      app.placeSmartButtons("tui", { right: -1, bottom: 0 }),
-    ).toThrow();
+    expect(() => app.placeSmartButtons({ right: -1, bottom: 0 })).toThrow();
     expect(isSmartButtonsOffset({ right: 0.5, bottom: 0 })).toBe(false);
     expect(isSmartButtonsOffset({ right: 0, bottom: 1_000_000 })).toBe(false);
   });

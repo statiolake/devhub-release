@@ -17,36 +17,38 @@
  * answered.
  */
 
-import type { AgentFailureStateWire, AgentWire } from "../ipc/appShell.js";
-import { agentFailureSummary, agentFailureTitle } from "./agentFailureWords.js";
-import { agentRestart, presentationsFor } from "./domain.js";
-
-/**
- * Why a Claude Agent on its Agent SDK backend cannot continue in the
- * terminal: Claude Code's terminal runs on the subscription, which is out
- * while the Agent is on the API key (`docs/claude-billing.md`).
- */
-export const ON_SDK_TERMINAL =
-  "このエージェントが API キーで動いている間はできません: Claude Code のターミナルはサブスクリプションで動き、それはリセットまで上限に達しています。";
+import { RETRY_LABEL } from "./noticeWords.js";
+import {
+  agentFailureSaid,
+  agentFailureSummary,
+  agentFailureTitle,
+} from "./agentFailureWords.js";
+import { signInArguments } from "./providerWords.js";
+import { because, type Wording } from "./notice.js";
+import type { AgentFailureCode, AgentFailure } from "./agentFailure.js";
+import { agentRestart, type AgentToRestart } from "./agent.js";
+import { isFollowedKind } from "./agentProfile.js";
 
 /**
  * What can be done about a failure, carried out in main
- * (`AppController.answerAgentFailure`):
+ * (`FailureAnswers.answer`):
  *
- * - `start_again`: sign in again and start again (`startAgentAgain`);
+ * - `start_again`: sign in again and start again (`FailureAnswers.startAgain`);
+ * - `close`: the Agent that did not start is closed, leaving nothing;
  * - `follow_again`: the conversation followed again (`followAgain`);
  * - `restart`: Restart Session, the Sidebar's (`restart_agent`);
- * - `open_terminal`: a terminal Agent from the same profile, where the CLI
- *   signs in;
- * - `continue_in_terminal`: the conversation carried on in a terminal,
- *   resuming its session.
+ * - `sign_in_terminal`: a terminal on the Agent's machine running its CLI's
+ *   own sign-in (`main/shell/agentCliTerminal.ts`);
+ * - `open_cli_in_terminal`: a terminal with the CLI's own command for going
+ *   on with the conversation typed, for the person to run (the same file).
  */
 export const AGENT_FAILURE_REMEDIES = [
   "start_again",
+  "close",
   "follow_again",
   "restart",
-  "open_terminal",
-  "continue_in_terminal",
+  "sign_in_terminal",
+  "open_cli_in_terminal",
 ] as const;
 
 export type AgentFailureRemedy = (typeof AGENT_FAILURE_REMEDIES)[number];
@@ -57,21 +59,17 @@ export function isAgentFailureRemedy(
   return (AGENT_FAILURE_REMEDIES as readonly unknown[]).includes(value);
 }
 
-/** The failures of a conversation DevHub cannot follow: carried on in a terminal. */
-const CONTINUED_IN_TERMINAL: ReadonlySet<AgentFailureStateWire["code"]> =
-  new Set([
-    "conversation_host_lost",
-    "conversation_protocol_mismatch",
-    "conversation_refused",
-    "conversation_failed",
-  ]);
+/** The failures of a conversation DevHub cannot follow: its CLI still can. */
+const CLI_GOES_ON: ReadonlySet<AgentFailureCode> = new Set([
+  "conversation_host_lost",
+  "conversation_protocol_mismatch",
+  "conversation_refused",
+  "conversation_failed",
+  "conversation_not_moved",
+]);
 
 /** What the failure's notice says, and its buttons. */
-export interface AgentFailureNoticeWords {
-  /** The failure's name (`agentFailureTitle`). */
-  readonly summary: string;
-  /** What happened and what to do: the sentence, the CLI's words, the way out not offered. */
-  readonly detail: string;
+export interface AgentFailureNotice extends Wording {
   /** In reading order: the primary one first, the way out last. */
   readonly remedies: readonly {
     readonly remedy: AgentFailureRemedy;
@@ -84,63 +82,91 @@ export function agentFailureKey(agentId: string): string {
   return `agent-failure:${agentId}`;
 }
 
+/** What 「再試行」 is: at most one of these is offered at a time. */
+export type AgentRetry = Extract<
+  AgentFailureRemedy,
+  "start_again" | "follow_again" | "restart"
+>;
+
+/**
+ * What 「再試行」 does for `agent` as `failure` has it, whoever presses it: the
+ * failure's notice, or the Orchestrator's report of a member that stopped
+ * (whose failed turn is no failure of the Agent's: `failure` is absent then).
+ * Undefined: nothing DevHub does gets it going (`retryRefusal` says why).
+ *
+ * Followed again or restarted, never both: `agentRestart` refuses a
+ * conversation that stopped, the only failure following again is for.
+ */
+export function agentRetry(
+  agent: AgentToRestart,
+  failure: AgentFailure | undefined,
+): AgentRetry | undefined {
+  // The machine's notice answers it.
+  if (failure?.signIn?.state === "waiting") return undefined;
+  if (
+    failure?.code === "machine_sign_in" ||
+    failure?.code === "conversation_not_moved" ||
+    agent.launch?.kind === "failed"
+  )
+    return "start_again";
+  if (failure?.retryable === true) return "follow_again";
+  // The failure of the terminal the person's own command runs in is
+  // DevHub's with that terminal: the command runs on, and starting it from
+  // the beginning is no answer to it. Restart Session is in its menu.
+  return agent.profile.kind !== "custom" &&
+    agentRestart(agent).kind === "available"
+    ? "restart"
+    : undefined;
+}
+
+/** Why `agentRetry` has nothing for `agent`, and what to do instead. */
+export function retryRefusal(
+  agent: AgentToRestart,
+  failure: AgentFailure | undefined,
+): string {
+  if (failure?.signIn?.state === "waiting")
+    return `「${agent.name}」のマシンがサインインを待っているため、再試行しませんでした。マシンの通知からサインインすると続きます。`;
+  const restart = agentRestart(agent);
+  return restart.kind === "refused"
+    ? restart.reason
+    : `「${agent.name}」はターミナルで動くコマンドなので、再試行では始め直しません。始め直すなら、サイドバーのメニューの「セッションを再起動」を選んでください。`;
+}
+
 /** The notice of `agent`'s failure. */
 export function agentFailureNotice(
-  agent: AgentWire,
-  failure: AgentFailureStateWire,
-): AgentFailureNoticeWords {
+  agent: AgentToRestart,
+  failure: AgentFailure,
+): AgentFailureNotice {
   const remedies: { remedy: AgentFailureRemedy; label: string }[] = [];
-  const waiting =
-    failure.code === "machine_sign_in" && failure.signIn?.state !== "failed";
-  // The primary remedy first: Retry or Try again, never both
-  // (`agentRestart` refuses a conversation that stopped, the only failure
-  // following again is offered for).
-  if (waiting) {
-    // The machine's notice answers it.
-  } else if (failure.code === "machine_sign_in" || failure.notStarted === true)
-    remedies.push({ remedy: "start_again", label: "再試行" });
-  else if (failure.retryable === true)
-    remedies.push({ remedy: "follow_again", label: "再試行" });
-  else if (
-    agent.presentation === "gui" &&
-    agent.controlState.kind === "running" &&
-    agentRestart(agent).kind === "available"
-  )
-    // A terminal Agent's failures are DevHub's with its tmux pane, not its
-    // CLI's: starting the CLI again in the pane is no answer to them.
-    remedies.push({ remedy: "restart", label: "再試行" });
-  // The way out (design §6.1): the Agent's own CLI in a terminal — where
-  // its profile can be one (an `acp` profile's command is the agent's
-  // protocol server, which draws no screen to sign in on).
+  const retry = agentRetry(agent, failure);
+  // The primary remedy, first.
+  if (retry !== undefined) remedies.push({ remedy: retry, label: RETRY_LABEL });
+  // The way out (design §6.1): the CLI's own sign-in in a terminal, where
+  // DevHub knows its command (`signInArguments`).
   if (
     failure.code === "conversation_not_signed_in" &&
-    presentationsFor(agent.profileKind).includes("tui")
+    signInArguments(agent.profile.kind) !== undefined
   )
     remedies.push({
-      remedy: "open_terminal",
+      remedy: "sign_in_terminal",
       label: "ターミナルを開いてサインイン",
     });
-  else if (
-    CONTINUED_IN_TERMINAL.has(failure.code) &&
-    agent.billingVia !== "api_switch"
-  )
+  else if (CLI_GOES_ON.has(failure.code) && isFollowedKind(agent.profile.kind))
     remedies.push({
-      remedy: "continue_in_terminal",
-      label: "ターミナルで続ける",
+      remedy: "open_cli_in_terminal",
+      label: "CLI をターミナルで開く",
     });
-  const said = failure.detail?.trim();
-  const why =
-    failure.signIn?.state === "failed" ? failure.signIn.reason : undefined;
-  // The way out it would have, and why it is not offered.
-  const noWayOut =
-    agent.billingVia !== "api_switch" ||
-    !CONTINUED_IN_TERMINAL.has(failure.code)
-      ? undefined
-      : `ターミナルで続ける: ${ON_SDK_TERMINAL}`;
+  // The Agent's, not the notice's: the notice's own × is 「閉じる」.
+  if (agent.launch?.kind === "failed")
+    remedies.push({ remedy: "close", label: "エージェントを閉じる" });
+  const summary = agentFailureTitle(failure.code);
   return {
-    summary: agentFailureTitle(failure.code),
-    detail: [agentFailureSummary(failure.code), said, why, noWayOut]
-      .filter((part): part is string => part !== undefined && part.length > 0)
+    // What an Agent reads of the reason; the person's words of it are below.
+    ...(failure.reason === undefined
+      ? { summary }
+      : because(summary, failure.reason)),
+    detail: [agentFailureSummary(failure.code), agentFailureSaid(failure)]
+      .filter((part): part is string => part !== undefined)
       .join("\n"),
     remedies,
   };

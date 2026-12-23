@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { Engine, Message } from "../core/engine";
+import type { Engine } from "../core/engine";
+import type { EngineMessage } from "../core/engineCore";
 import { MESSAGES_OUTPUT, MessageCenter } from "./messages";
+import { fakeOf } from "../../model/fake.testKit";
 
 /** An engine as the message center reads it: its last message. */
-function engine(): { engine: Engine; say(message: Message): void } {
-  const held: { message: Message | undefined } = { message: undefined };
+function engine(): { engine: Engine; say(message: EngineMessage): void } {
+  const held: { message: EngineMessage | undefined } = { message: undefined };
   return {
-    engine: held as unknown as Engine,
+    engine: fakeOf<Engine>("Engine", held),
     say: (message) => {
       held.message = message;
     },
@@ -23,12 +25,14 @@ describe("what a command said in one line", () => {
     expect(center.takeInfo()).toBeUndefined();
     expect(center.takeError()).toBeUndefined();
     e.say({
-      text: "E492: そのコマンドはありません: frob",
+      text: "E492: frob というコマンドはありません",
       error: true,
     });
     center.note(e.engine);
     expect(center.takeInfo()).toBeUndefined();
-    expect(center.takeError()).toBe("E492: そのコマンドはありません: frob");
+    expect(center.takeError()?.text).toBe(
+      "E492: frob というコマンドはありません",
+    );
     expect(center.takeError()).toBeUndefined();
   });
 
@@ -41,7 +45,7 @@ describe("what a command said in one line", () => {
     });
     center.note(e.engine);
     expect(center.takeInfo()).toBeUndefined();
-    expect(center.takeError()).toMatch(/^E385:/u);
+    expect(center.takeError()?.text).toMatch(/^E385:/u);
   });
 });
 

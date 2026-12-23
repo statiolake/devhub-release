@@ -1,0 +1,227 @@
+/* The LSP trace (`lspTrace/TraceView.tsx`): a chat, DevHub on the right, the
+   server on the left, what happened around it in the middle. */
+.lsp-trace-window,
+.lsp-trace {
+  position: absolute;
+  inset: 0;
+}
+
+.lsp-trace-window {
+  z-index: var(--z-raised);
+}
+
+.lsp-trace {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--primary);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: var(--text-small);
+}
+
+.lsp-trace-toolbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.lsp-trace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.lsp-trace-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.lsp-trace-field {
+  flex: 1 1 180px;
+  min-width: 120px;
+}
+
+.lsp-trace-seconds {
+  width: 3em;
+  margin: 0 var(--space-1);
+}
+
+.lsp-trace-dim {
+  color: var(--secondary);
+}
+
+.lsp-trace-recording {
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.lsp-trace-recording.lsp-trace-on {
+  color: var(--severity-error);
+}
+
+.lsp-trace-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.lsp-trace-space {
+  position: relative;
+}
+
+.lsp-trace-row {
+  display: flex;
+  padding: var(--space-1) var(--space-3);
+}
+
+.lsp-trace-out {
+  justify-content: flex-end;
+}
+
+.lsp-trace-bubble {
+  max-width: min(78%, 900px);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2) var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  user-select: text;
+}
+
+.lsp-trace-out .lsp-trace-bubble {
+  background: color-mix(in srgb, var(--accent) var(--ink-tint), var(--surface));
+}
+
+.lsp-trace-response .lsp-trace-method,
+.lsp-trace-error .lsp-trace-method {
+  opacity: 0.8;
+}
+
+.lsp-trace-bubble.lsp-trace-bad {
+  border-color: var(--severity-error);
+}
+
+.lsp-trace-bubble.lsp-trace-lit {
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
+}
+
+.lsp-trace-selected.lsp-trace-bubble,
+.lsp-trace-system.lsp-trace-selected {
+  /* A wash over whatever ground the row has. */
+  background-image: linear-gradient(
+    var(--selection-focused),
+    var(--selection-focused)
+  );
+}
+
+.lsp-trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+}
+
+.lsp-trace-who {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.lsp-trace-method {
+  font-family: var(--devhub-editor-font);
+  font-weight: var(--weight-semibold);
+}
+
+.lsp-trace-id,
+.lsp-trace-kind,
+.lsp-trace-time {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.lsp-trace-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A bubble is drawn again each time it is scrolled back to: its flag is
+   there, it does not arrive. */
+.lsp-trace-head > .mac-flag {
+  animation: none;
+}
+
+.lsp-trace-summary {
+  margin-top: 1px;
+  font-family: var(--devhub-editor-font);
+  overflow-wrap: anywhere;
+}
+
+.lsp-trace-note {
+  color: var(--severity-warning);
+}
+
+.lsp-trace-anomaly {
+  color: var(--severity-error);
+}
+
+.lsp-trace-payload {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  max-height: 420px;
+  overflow: auto;
+  border-radius: var(--radius-medium);
+  background: var(--surface);
+  font-family: var(--devhub-editor-font);
+  font-size: var(--text-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lsp-trace-system {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+  padding: 2px calc(var(--space-8) + var(--space-2));
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  user-select: text;
+}
+
+.lsp-trace-system-text {
+  font-family: var(--devhub-editor-font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.lsp-trace-system-stderr .lsp-trace-system-text {
+  color: var(--primary);
+}
+
+.lsp-trace-system-anomaly .lsp-trace-system-text,
+.lsp-trace-system-anomaly .lsp-trace-source {
+  color: var(--severity-error);
+}
+
+.lsp-trace-source {
+  font-weight: var(--weight-semibold);
+}
+
+.lsp-trace-repeats {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+/* What came while the list stood still: a float over its foot. */
+.lsp-trace-unseen {
+  position: absolute;
+  right: var(--gutter);
+  bottom: var(--gutter);
+  padding: var(--space-1);
+}

@@ -43,3 +43,23 @@ export function encodingLabel(encoding: TextEncoding): string {
 export function takesBom(encoding: TextEncoding): boolean {
   return TEXT_ENCODINGS.find((one) => one.id === encoding)!.unicode;
 }
+
+/**
+ * How a read takes a file's bytes as text: in `encoding` (`:reopen`), or in
+ * the one found, with `fallback` (`editor.fallback_encoding`) when Shift_JIS
+ * and EUC-JP both read it.
+ */
+export interface Decoding {
+  readonly encoding?: TextEncoding;
+  readonly fallback: FallbackEncoding;
+}
+
+/** A file's bytes as text, as they were read. */
+export interface DecodedText {
+  /** Without the BOM; line ends as the file has them. */
+  readonly text: string;
+  readonly encoding: TextEncoding;
+  readonly bom: boolean;
+  /** The other encoding the file could be read in, when the fallback chose. */
+  readonly ambiguous?: TextEncoding;
+}

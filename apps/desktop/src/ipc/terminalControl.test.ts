@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { controlArgv } from "../main/terminal/attachments.js";
-import { PAGE_SURFACE_PREFIX, validateAttachRequest } from "./terminal.js";
+import { PAGE_SURFACE_PREFIX } from "./terminal.js";
 import { validateControlRequest } from "./terminalControl.js";
 
 const SURFACE = `${PAGE_SURFACE_PREFIX}0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b:rabcd1234`;
@@ -9,41 +9,40 @@ const identity = {
 	attachmentId: "0123456789abcdef0123456789abcdef",
 	targetGeneration: 3,
 };
-const attach = {
-	schemaVersion: 1,
-	surfaceKey: SURFACE,
-	targetGeneration: 0,
-	cols: 80,
-	rows: 24,
-	pixelWidth: 640,
-	pixelHeight: 480,
-};
+const AT = { x: 1, y: 2, shift: false, alt: false, ctrl: false };
+
+describe("a paste too long", () => {
+	it("is refused with the most a paste can be and what to do", () => {
+		expect(() =>
+			validateControlRequest({
+				...identity,
+				message: { kind: "paste", text: "x".repeat((16 << 20) + 1) },
+			}),
+		).toThrow(/一度に 16 M 文字まで.*分けて貼り付ける/u);
+	});
+});
 
 describe("a view's requests", () => {
-	it("attaches a view, with no mode to name: there is no other kind", () => {
-		expect(validateAttachRequest(attach).surfaceKey).toBe(SURFACE);
-		expect(() =>
-			validateAttachRequest({ ...attach, mode: "control" }),
-		).toThrow();
-	});
-
 	it("takes the page's messages of the shapes it knows", () => {
 		const keys = validateControlRequest({
 			...identity,
-			message: { kind: "keys", keys: ["C-b", "z"] },
+			message: { kind: "keys", keys: ["<C-b>", "z"] },
 		});
 		expect(keys).toEqual({
 			...identity,
-			message: { kind: "keys", keys: ["C-b", "z"] },
+			message: { kind: "keys", keys: ["<C-b>", "z"] },
 		});
-		const bytes = validateControlRequest({
-			...identity,
-			message: { kind: "bytes", bytes: new Uint8Array([104, 105]) },
-		});
-		expect(bytes.message).toEqual({
-			kind: "bytes",
-			bytes: new Uint8Array([104, 105]),
-		});
+		for (const input of [
+			{ ...AT, action: "press", button: 0 },
+			{ ...AT, action: "release", button: 2 },
+			{ ...AT, action: "move", button: undefined },
+			{ ...AT, action: "wheel-up", times: 3 },
+		]) {
+			const message = { kind: "mouse", input };
+			expect(validateControlRequest({ ...identity, message }).message).toEqual(
+				message,
+			);
+		}
 		expect(
 			validateControlRequest({
 				...identity,
@@ -78,8 +77,10 @@ describe("a view's requests", () => {
 		for (const message of [
 			{ kind: "run-shell", command: "rm -rf /" },
 			{ kind: "keys", keys: ["a\nkill-server"] },
+			{ kind: "keys", keys: ["C-b"] },
+			{ kind: "keys", keys: [""] },
 			{ kind: "keys", keys: "C-b" },
-			{ kind: "bytes", bytes: [1, 2] },
+			{ kind: "bytes", bytes: new Uint8Array([1, 2]) },
 			{ kind: "paste", text: 3 },
 			{ kind: "paste", text: "x".repeat((16 << 20) + 1) },
 			{ kind: "resize", cols: -1, rows: 2 },
@@ -87,6 +88,10 @@ describe("a view's requests", () => {
 			{ kind: "resize-pane", pane: 3, vertical: true, cells: 3 },
 			{ kind: "select-window", window: 1 },
 			{ kind: "mouse", key: "WheelUpPane", pane: 0, x: 1, y: 2 },
+			{ kind: "mouse", input: { ...AT, action: "press", button: 3 } },
+			{ kind: "mouse", input: { ...AT, action: "press" } },
+			{ kind: "mouse", input: { ...AT, action: "wheel-up", times: 1e9 } },
+			{ kind: "mouse", input: { ...AT, x: -1, action: "move" } },
 		]) {
 			expect(() => validateControlRequest({ ...identity, message })).toThrow();
 		}

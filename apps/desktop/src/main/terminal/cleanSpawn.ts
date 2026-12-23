@@ -8,7 +8,7 @@
  * socket, Chromium's shared-memory and snapshot files, a utility process's own
  * channel. DevHub's tmux server is started by a short `tmux` command and
  * lives for days, so it held them all: the next DevHub could not bind the
- * debugging port while it lived (docs/process-model.md, finding 9).
+ * debugging port while it lived (docs/decisions/processes.md, record 2).
  *
  * `devhub-exec-clean` (`native/execClean.c`) marks every descriptor above 2
  * close-on-exec and then execs the program in the same process, so the pid,
@@ -17,7 +17,7 @@
  *
  * Only on Linux: on macOS libuv starts children with `posix_spawn` and
  * `POSIX_SPAWN_CLOEXEC_DEFAULT`, which inherits nothing but stdio already.
- * (The helper is built on macOS too, for `ownedSpawnArgs`.)
+ * (The helper is built on macOS too, for `ownedSpawnArgs` and `heldSpawnArgs`.)
  * The program is looked up first, and a program that cannot be found is
  * started directly, so that `spawn` reports it the way it always has (an
  * `ENOENT` error event) rather than as an exit status of 127.
@@ -53,7 +53,7 @@ function executable(path: string): boolean {
 }
 
 /** What `execvp` would run for `file`, or `undefined` when it would find nothing. */
-export function resolveProgram(
+export function executedFile(
 	file: string,
 	cwd: string | undefined,
 	env: Readonly<Record<string, string | undefined>>,
@@ -89,7 +89,7 @@ export function cleanSpawnArgs(
 	if (platform !== "linux") return { file, args };
 	const wrapper = helperPath();
 	if (wrapper === undefined) return { file, args };
-	const program = resolveProgram(file, cwd, env);
+	const program = executedFile(file, cwd, env);
 	if (program === undefined) return { file, args };
 	return { file: wrapper, args: [program, file, ...args] };
 }
@@ -122,10 +122,34 @@ export function ownedSpawnArgs(
 	if (platform !== "linux" && platform !== "darwin") return { file, args };
 	const wrapper = helperPath();
 	if (wrapper === undefined) return { file, args };
-	const program = resolveProgram(file, cwd, env);
+	const program = executedFile(file, cwd, env);
 	if (program === undefined) return { file, args };
 	return {
 		file: wrapper,
 		args: ["--die-with", String(owner), program, file, ...args],
+	};
+}
+
+/**
+ * The `file` and `args` to hand `spawn` for a program that is to end with this
+ * process with all it started (`endsWithOwner.ts`): through the helper with
+ * `--held`, which tells the watcher on descriptor `fd` before the program
+ * runs, and starts it clean but for the descriptors under `fd`. `undefined`
+ * where that cannot be: with no helper, or a program that cannot be found.
+ */
+export function heldSpawnArgs(
+	file: string,
+	args: readonly string[],
+	cwd: string | undefined,
+	env: Readonly<Record<string, string | undefined>>,
+	held: { readonly fd: number; readonly what: "group" | "alone" },
+): { readonly file: string; readonly args: readonly string[] } | undefined {
+	const wrapper = helperPath();
+	const program =
+		wrapper === undefined ? undefined : executedFile(file, cwd, env);
+	if (wrapper === undefined || program === undefined) return undefined;
+	return {
+		file: wrapper,
+		args: ["--held", String(held.fd), held.what, program, file, ...args],
 	};
 }

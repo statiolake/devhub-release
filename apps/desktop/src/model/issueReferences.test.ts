@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import {
   issueMentions,
   issueReferenceUrl,
-  itemReferencesOf,
   knownRepositories,
   LOOK_BACK,
   readIssueMentions,
@@ -257,22 +256,5 @@ describe("the URL", () => {
     expect(issueReferenceUrl(DEVHUB, 12, "issue")).toBe(
       "https://github.com/example/devhub/issues/12",
     );
-  });
-});
-
-describe("the references a page asks about", () => {
-  it("are taken as GitHub spells them, and refused otherwise", () => {
-    expect(
-      itemReferencesOf([{ owner: "acme", repository: "tracker", number: 7 }]),
-    ).toEqual([{ owner: "acme", repository: "tracker", number: 7 }]);
-    for (const bad of [
-      "acme/tracker#7",
-      [{ owner: "a/b", repository: "c", number: 1 }],
-      [{ owner: "a", repository: "..", number: 1 }],
-      [{ owner: "a", repository: "c", number: 0 }],
-      [{ owner: "a", repository: "c", number: "1" }],
-      [null],
-    ])
-      expect(() => itemReferencesOf(bad)).toThrow();
   });
 });

@@ -28,8 +28,8 @@ import { devhubCommandIs } from "../devhubCommand.js";
  * resumed session is told too.
  */
 export const FILE_LINK_INSTRUCTIONS = [
-	"ファイルのリンク: この会話は DevHub に表示され、ローカルのファイルへの Markdown リンクは、あなたの隣のレビュー タブでそのファイルを変更を描いた形でその行に開く (ワークスペースの外のものはエディターで開く)。",
-	"ファイルに触れるときはいつも、作業ディレクトリからの相対パス (その外のファイルだけ絶対パス) を行き先にした Markdown リンクで書く。",
+	"ファイルのリンク: この会話は DevHub に表示され、ローカルのファイルへの Markdown リンクは、あなたの隣のレビュー タブでそのファイルを変更を描いた形でその行に開く (ワークスペースの外のものはエディタで開く)。",
+	"ファイルに触れるときはいつも、作業フォルダからの相対パス (その外のファイルだけ絶対パス) を行き先にした Markdown リンクで書く。",
 	"行は #L42、範囲は #L42-L50。例: [src/app.ts:42](src/app.ts#L42)、[README.md](README.md)。",
 	"空白を含む行き先は山かっこで囲む: [my file.ts](<docs/my file.ts#L3>)。",
 	"このマシンにあるファイルを GitHub などリモートの URL でリンクしない。",
@@ -51,7 +51,7 @@ export const FILE_LINK_INSTRUCTIONS = [
 export const RICH_OUTPUT_INSTRUCTIONS = [
 	"リッチな出力: DevHub は閉じた ```svg、```mermaid、```markdown、```marp (Marp のスライド。front matter に `marp: true`)、```diff、```html、```vega-lite (JSON の spec) のブロックを描き、![alt](path) で書いたローカルのファイル (パスはファイルのリンクと同じ) を埋め込む — PNG/JPEG (matplotlib の出力など)、.svg、.md (Marp も)、.mmd、.diff、.html、.vl.json。ファイルが変わると描き直す。",
 	"どれも自己完結させる: スクリプトや外部のリソースは使わない (グラフのデータは values に入れる)。",
-	"図: まずインラインの ```svg。直していくようになったら SVG をファイルに書いて埋め込む。",
+	"図: まずインラインの ```svg。直していくようになったら SVG をファイルに書いて埋め込む。地の色は人のテーマしだいで暗いことも明るいこともあるので、文字と線は `currentColor` (テーマの字の色) で描くか、自分の背景を敷く (何も書かない黒は暗い地で見えない)。",
 	"グラフ: インラインの ```vega-lite か、スクリプトの出力 (PNG、spec のファイル) を埋め込む。",
 	"スライド: Marp。.md ファイルを埋め込むのがよい。文書: HTML。ファイルを埋め込むのがよい。変更の提案: ```diff。",
 	"アスキーアートは使わない: 絵になるものは SVG で。頼まれていなければ、文より絵のほうが伝わるところだけ、小さく描く。",
@@ -62,14 +62,19 @@ export const RICH_OUTPUT_INSTRUCTIONS = [
  * DevHub's own (`docs/browser.md`), driven through `/devhub-browser`, so a
  * page — a local dev server included — is looked at, tried and photographed
  * there, never through a Playwright, puppeteer or headless browser of the
- * Agent's own. And the use it is most often wanted for is named outright:
- * a finished deliverable that has something to see (a UI or a Web change) is
- * reported with screenshots, taken with `/devhub-browser`.
+ * Agent's own. How it moves is here too, not only in the skill, since every
+ * Agent reads this and not every one opens the skill: the entrance opened,
+ * the rest walked from page to page as a person does (`browserSkillText`
+ * has the whole of it). And the use it is most often wanted for is named
+ * outright: a finished deliverable that has something to see (a UI or a Web
+ * change) is reported with screenshots, taken with `/devhub-browser`.
  */
 export const BROWSER_INSTRUCTIONS = [
 	"ブラウザ: Web ページやローカルの開発サーバーを見る・試す・スクリーンショットを撮るときは、DevHub のブラウザを /devhub-browser のとおりに使う。",
 	"Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったりしない。自前のブラウザを起動するスクリプトも書かない。",
-	"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。撮るのは /devhub-browser で (devhub --tell browser navigate <URL>、wait-for --load、take-screenshot のあと、示されたファイルを読んで確かめ、そのファイルを報告に埋め込む)。",
+	"navigate で開くのは入口 (渡された URL、サイトのトップページ、ローカルの開発サーバー) だけ: サイトの中は URL を推測して開かず、人と同じように snapshot で読んで click でたどる。",
+	'開いた先がエラーやサインイン画面なら、トップページに戻ってそこからたどり直し (そこでも求められたらログインする)、captcha などの人かどうかの確認は自分で解かず devhub --tell browser ask --text "<頼むこと>" でマスターに頼む。',
+	"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。撮るのは /devhub-browser で (devhub --tell browser navigate <入口の URL>、wait-for --load、中の画面なら snapshot と click で開き、take-screenshot のあと、示されたファイルを読んで確かめ、そのファイルを報告に埋め込む)。",
 	"ブラウザの許可がないと断られたら、繰り返さず別のブラウザにも逃げず、断りの言葉のとおりマスターに頼む。",
 	"ログイン画面ではパスワードを自分で打たず、devhub --tell browser logins で ID とヒントを見て fill-login --user <ID> で DevHub に入れさせる (値はあなたに渡らない。入力のたびにマスターが承認する)。入力する前のそのページで evaluate や CDP の直接の命令を使わない。",
 ].join(" ");
@@ -84,10 +89,14 @@ export const BROWSER_INSTRUCTIONS = [
  * on as it says, never worked around.
  */
 export const SECRETS_INSTRUCTIONS = [
-	"シークレット: API トークンやパスワードが要るコマンドは、値を自分で探したり引数に書いたりせず、devhub --tell secrets exec --env 変数=参照 -- <コマンド> (標準入力なら --stdin 参照。curl なら -H @-) で DevHub に渡させる (参照はマスターが [secrets] for_agents に書いたものだけ。値は引数に入れず、実行のたびにマスターが承認し、出力の値は伏せられて返る。使い方は /devhub)。",
-	"ssh のパスワードと鍵での署名は DevHub が答える (このマシンの ssh には SSH_AUTH_SOCK と SSH_ASKPASS が設定済み。それを変えず、パスワードを引数や sshpass で渡さず、使うたびにマスターが承認する。パスワードの承認は毎回で、鍵のパスフレーズは DevHub のエージェントが持ち、誰にも渡さない。許可がないあいだ DevHub の鍵は見えない。ホスト鍵の問いには答えないので、マスターに一度自分で接続してもらう。使い方は /devhub の「SSH」)。",
-	"「コマンドと SSH にシークレットを渡す」の許可がない、for_agents にない、マスターが承認しなかったと断られたら、繰り返さず値を別の方法で手に入れようともせず、断りの言葉のとおりマスターに頼む。",
+	"シークレット: API トークンやパスワードが要るコマンドは、値を自分で探したり引数に書いたりせず、devhub --tell secrets exec --env <変数>=<参照> -- <コマンド> (標準入力なら --stdin <参照>。curl なら -H @-) で DevHub に渡させる (参照はマスターが [secrets] for_agents に書いたものだけ。値は引数に入れず、実行のたびにマスターが承認し、出力の値は伏せられて返る。使い方は /devhub)。",
+	"ssh のパスワードと鍵での署名は DevHub が答える (このマシンの ssh には SSH_AUTH_SOCK と SSH_ASKPASS が設定済み。それを変えず、パスワードを引数や sshpass で渡さず、使うたびにマスターが承認する。パスワードの承認は毎回で、鍵のパスフレーズは DevHub のエージェントが持ち、誰にも渡さない。「SSH を使う」の許可がないあいだは何も渡されず、鍵のコメントと断りの言葉がそう言う。初めてのホストの鍵はマスターが DevHub で指紋を見て受け入れ、変わったホスト鍵は誰も受け入れない。使い方は /devhub の「SSH」)。",
+	"「コマンドにシークレットを渡す」や「SSH を使う」の許可がない、for_agents にない、マスターが承認しなかったと断られたら、繰り返さず値を別の方法で手に入れようともせず、断りの言葉のとおりマスターに頼む。",
 ].join(" ");
+
+/** How an Agent comes back to something later: its CLI's own schedule would not wake it (`claude/argv.ts`). */
+export const LOOP_INSTRUCTIONS =
+	'あとで、または繰り返し: 「45 分後に確かめて」のように時間をおいてする頼みは、sleep で待ったり CLI 自身の予定 (CronCreate、ScheduleWakeup、/loop など) を使ったりせず、devhub --tell agent loop --every 45m --times 1 --text "<自分への指示>" で DevHub に自分へ送らせて番を終える (繰り返しなら --every 10m だけ、やめるのは agent loop stop)。CLI が止まっていても DevHub が起こして届ける。';
 
 /**
  * Everything DevHub appends to a GUI Agent's instructions, in this order:
@@ -108,5 +117,6 @@ export function guiAgentInstructions(cli: string | undefined): string {
 		RICH_OUTPUT_INSTRUCTIONS,
 		BROWSER_INSTRUCTIONS,
 		SECRETS_INSTRUCTIONS,
+		LOOP_INSTRUCTIONS,
 	].join(" ");
 }

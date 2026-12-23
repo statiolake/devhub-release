@@ -41,7 +41,7 @@
  */
 
 import type { KeyStroke } from "./chords.js";
-import { isDevhubPage, regionOf, type KeySurface } from "./keySurface.js";
+import { isDevhubSurface, regionOf, type KeySurface } from "./keySurface.js";
 
 /**
  * What an editing command is called.
@@ -109,7 +109,7 @@ export function editingCommandFor(
 	// DevHub's own HTML only: the window's document and DevHub's other
 	// windows. Everything else — a browser tab's page, a Web Inspector — is a
 	// whole application with its own keys, and is left alone.
-	if (!isDevhubPage(surface)) return undefined;
+	if (!isDevhubSurface(surface)) return undefined;
 	if (!stroke.command || stroke.option || stroke.control) return undefined;
 	// Case-folded, and with Shift compared separately: Cmd+Z and Cmd+Shift+Z are
 	// two commands, so this is the one place that wants the raw flag rather than

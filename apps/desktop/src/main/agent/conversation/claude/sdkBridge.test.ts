@@ -131,7 +131,7 @@ async function bridge(argv: readonly string[] = []) {
 	const input = lineSource();
 	const out: string[] = [];
 	const err: string[] = [];
-	const running = await runSdkBridge({
+	const running = runSdkBridge({
 		argv,
 		cwd: "/work",
 		env: sdkEnvironment({ PATH: "/bin", DEVHUB_ORIGIN: "o" }, KEY),
@@ -375,6 +375,10 @@ describe("the argv the CLI would have run, as SDK options", () => {
 			sdkOptionsFromArgv(["--resume", "s1", "--resume-session-at", "u9"]),
 		).toMatchObject({ resume: "s1", resumeSessionAt: "u9" });
 		expect(sdkOptionsFromArgv(["--resume=s2"]).resume).toBe("s2");
+		// A side question's fork (`asideFork.ts`).
+		expect(
+			sdkOptionsFromArgv(["--no-session-persistence", "--max-turns", "1"]),
+		).toMatchObject({ persistSession: false, maxTurns: 1 });
 	});
 
 	it("keeps model, effort, mode, the devhub skill's folder and DevHub's instructions", () => {
@@ -402,6 +406,7 @@ describe("the argv the CLI would have run, as SDK options", () => {
 			resume: "s1",
 			includePartialMessages: true,
 			forwardSubagentText: true,
+			disallowedTools: ["CronCreate", "ScheduleWakeup"],
 			extraArgs: { "replay-user-messages": null },
 		});
 		expect(options.systemPrompt).toMatchObject({
@@ -416,6 +421,33 @@ describe("the argv the CLI would have run, as SDK options", () => {
 		expect(Object.keys(options.extraArgs ?? {})).not.toContain(
 			"permission-prompt-tool",
 		);
+	});
+});
+
+describe("a flag that takes several words", () => {
+	it("takes every word up to the next flag, as Claude does, and only its own after `=`", () => {
+		expect(
+			sdkOptionsFromArgv([
+				"--tools",
+				"Read,Edit",
+				"Bash",
+				"--allowedTools",
+				"Read",
+				"Edit",
+				"--add-dir",
+				"/a",
+				"/b",
+				"--disallowedTools=CronCreate",
+				"--model",
+				"opus",
+			]),
+		).toMatchObject({
+			tools: ["Read", "Edit", "Bash"],
+			allowedTools: ["Read", "Edit"],
+			additionalDirectories: ["/a", "/b"],
+			disallowedTools: ["CronCreate"],
+			model: "opus",
+		});
 	});
 });
 

@@ -49,11 +49,11 @@ export class KeyTrace {
 
 /**
  * A key's name as the trace keeps it: named keys and chords as they are
- * (`C-a`, `M-x`, `Enter`, `F5`), a single printable character as
+ * (`<C-a>`, `<M-x>`, `<CR>`, `F5`), a single printable character as
  * `printable` — which key it was is not kept, that it was typed is.
  */
 export function traceKeyName(name: string): string {
-  if ([...name].length === 1 && name !== " ") return "printable";
+  if ([...name].length === 1) return "printable";
   return name;
 }
 

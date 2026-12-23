@@ -7,97 +7,87 @@
  * `Target.getTargets` lists DevHub's own windows, `Target.attachToTarget` on
  * one of them succeeds and `Runtime.evaluate` in that session runs in
  * DevHub's UI, and `Browser.close` quits DevHub. So nothing an Agent names
- * is passed through unless its whole domain acts inside the page, and from
- * `Target` only the auto-attach that follows the page's own frames and
- * workers.
+ * is passed through unless it is one of the commands known to act inside
+ * the page (`pageMethods.ts`); one nobody has read is refused.
  *
  * Pure: the gateway and the CLI driver ask, and a test holds it.
  */
 
-/**
- * The domains whose every method acts inside the page it is sent to (or on
- * the browser's one profile, which an Agent driving it is signed in to
- * anyway). Everything else is refused: `Browser`, `Storage`, `SystemInfo`,
- * `Tethering`, `Memory`, `Tracing`, `HeadlessExperimental`, `Extensions`,
- * `PWA`, `BluetoothEmulation`, `Cast`, `DeviceAccess`, `FedCm`, …
- */
-const PAGE_DOMAINS: ReadonlySet<string> = new Set([
-	"Accessibility",
-	"Animation",
-	"Audits",
-	"CSS",
-	"CacheStorage",
-	"Console",
-	"DOM",
-	"DOMDebugger",
-	"DOMSnapshot",
-	"DOMStorage",
-	"Debugger",
-	"Emulation",
-	"Fetch",
-	"HeapProfiler",
-	"IO",
-	"IndexedDB",
-	"Input",
-	"Inspector",
-	"LayerTree",
-	"Log",
-	"Media",
-	"Network",
-	"Overlay",
-	"Page",
-	"Performance",
-	"PerformanceTimeline",
-	"Profiler",
-	"Runtime",
-	"Security",
-	"ServiceWorker",
-	"WebAudio",
-	"WebAuthn",
-]);
+import { Refusal } from "../../model/refusal.js";
+import { PAGE_METHODS } from "./pageMethods.js";
+
+/** Why an input's files are not set by a command: what to do instead. */
+const FILES_MESSAGE =
+	"ファイルは DevHub を通してだけ、マスターが許したものがページに届く: 'devhub --tell browser file-upload --path F' (入力欄に送るなら --ref eN を付ける。付けなければ、ページが開いたファイル選択に送る)。";
+
+const TOUCH =
+	"タッチはマスターのキーボードをページに移してしまうので、ページは Input.dispatchMouseEvent で押す (DevHub がページの中で押す)。";
+const CERTIFICATES =
+	"証明書を確かめるかどうかは Security.setIgnoreCertificateErrors だけで、プライベートコンテナのタブでだけ変えられる。";
+const PERSONS = "許可はマスターが答えるもので、代わりに答えることはできない。";
+const SCREENS = "画面はこのマシン のもので、ページのものではない。";
+/** A second, older name of what another command does: one of each is an Agent's. */
+const INTERCEPTS =
+	"リクエストの横取りは Fetch.enable と Fetch.continueRequest などで行う。";
+const NEW_DOCUMENT_SCRIPTS =
+	"新しいページで動くスクリプトは Page.addScriptToEvaluateOnNewDocument で足し、Page.removeScriptToEvaluateOnNewDocument で外す。";
 
 /**
- * The methods of a page domain that are not the page's all the same: a
- * download behaviour and a window are the browser's, `Page.close` is the
- * person's tab (`close` closes it through DevHub), and a crash is DevHub's
- * renderer. A page's file chooser and the files of an input are DevHub's:
- * a file leaves this Mac for a site only as the person allows
- * (`WorkspaceBrowser.sendFiles`, `FILES_MESSAGE`). `Page.bringToFront` is Chromium's activate-and-focus of the
- * web contents, which moves the keyboard into the page inside DevHub's
- * window, whatever the person was typing in: the CDP endpoint answers it
- * itself, as DevHub's tab in front (`cdpEndpoint.ts`), and it never reaches
- * Chromium.
+ * The commands of a page's domains that were read and are not an Agent's,
+ * each with what it is told: they name a file of this Mac, are the
+ * browser's or the person's, or take the person's own hand off the page. A
+ * page's file chooser and the files of an input are DevHub's: a file leaves
+ * this Mac for a site only as the person allows
+ * (`WorkspaceBrowser.sendFiles`). `Page.bringToFront` is Chromium's
+ * activate-and-focus of the web contents, which moves the keyboard into the
+ * page inside DevHub's window, whatever the person was typing in: the CDP
+ * endpoint answers it itself, as DevHub's tab in front (`cdpEndpoint.ts`),
+ * and it never reaches Chromium.
  */
-const PAGE_REFUSED: ReadonlySet<string> = new Set([
-	"Page.bringToFront",
-	"Page.close",
-	"Page.crash",
-	"Page.setInterceptFileChooserDialog",
-	"DOM.setFileInputFiles",
-	"Page.setDownloadBehavior",
-	"Page.navigateToHistoryEntry",
-	"Page.resetNavigationHistory",
-	"Page.setWebLifecycleState",
-]);
+const WITHHELD: Readonly<Record<string, string>> = {
+	"DOM.setFileInputFiles": FILES_MESSAGE,
+	"DOM.getFileInfo": "ファイルがこのマシン のどこにあるかはマスターのもの。",
+	"Debugger.setReturnValue":
+		"どの関数の戻り値かを名指せない。止まったフレームの値は Debugger.setVariableValue で変える。",
+	"Emulation.addScreen": SCREENS,
+	"Emulation.getScreenInfos": SCREENS,
+	"Emulation.removeScreen": SCREENS,
+	"Emulation.setPrimaryScreen": SCREENS,
+	"Emulation.updateScreen": SCREENS,
+	"HeapProfiler.addInspectedHeapObject":
+		"ヒープのオブジェクトは HeapProfiler.getObjectByHeapObjectId で受け取る。",
+	"Input.dispatchTouchEvent": TOUCH,
+	"Input.emulateTouchFromMouseEvent": TOUCH,
+	"Input.synthesizeTapGesture": TOUCH,
+	"Input.setIgnoreInputEvents":
+		"ページはマスターも使うので、入力を受け付けなくすることはできない。",
+	"LayerTree.loadSnapshot": "描画の記録を外から読み込むことはできない。",
+	"Network.continueInterceptedRequest": INTERCEPTS,
+	"Network.getResponseBodyForInterception": INTERCEPTS,
+	"Network.setRequestInterception": INTERCEPTS,
+	"Network.takeResponseBodyForInterceptionAsStream": INTERCEPTS,
+	"Page.addScriptToEvaluateOnLoad": NEW_DOCUMENT_SCRIPTS,
+	"Page.removeScriptToEvaluateOnLoad": NEW_DOCUMENT_SCRIPTS,
+	"Page.addCompilationCache": "コンパイル済みのコードは渡せない。",
+	"Page.produceCompilationCache": "コンパイル済みのコードは渡せない。",
+	"Page.bringToFront":
+		"タブを前に出すには 'devhub --tell browser tabs select <index>' を使う。",
+	"Page.close": "タブを閉じるには 'devhub --tell browser tabs close' を使う。",
+	"Page.crash": "ページを壊すことはできない。",
+	"Page.resetNavigationHistory": "履歴はマスターのものでもあるので消せない。",
+	"Page.setDownloadBehavior":
+		"ダウンロードの保存先は DevHub が決める ('devhub --tell browser downloads' で見る)。",
+	"Page.setInterceptFileChooserDialog": FILES_MESSAGE,
+	"Page.setRPHRegistrationMode": PERSONS,
+	"Page.setSPCTransactionMode": PERSONS,
+	"Page.setWebLifecycleState": "ページを止めるかどうかは DevHub が決める。",
+	"Security.handleCertificateError": CERTIFICATES,
+	"Security.setOverrideCertificateErrors": CERTIFICATES,
+};
 
-/**
- * From `Target`, only what follows the page's own children (iframes in
- * another process, workers) and what says what the page itself is. Every
- * other method names another target, a context or the browser.
- */
-const PAGE_TARGET: ReadonlySet<string> = new Set([
-	"Target.setAutoAttach",
-	"Target.getTargetInfo",
-	"Target.detachFromTarget",
-]);
-
-/** Whether a method may be sent to a page session, by any Agent, by either road. */
+/** Whether a command may be sent to a page session, by any Agent, by either road. */
 export function pageMethodAllowed(method: string): boolean {
-	if (PAGE_TARGET.has(method)) return true;
-	if (PAGE_REFUSED.has(method)) return false;
-	const dot = method.indexOf(".");
-	if (dot <= 0 || dot === method.length - 1) return false;
-	return PAGE_DOMAINS.has(method.slice(0, dot));
+	return PAGE_METHODS.has(method);
 }
 
 /**
@@ -105,16 +95,40 @@ export function pageMethodAllowed(method: string): boolean {
  * one recognises the other.
  */
 export function refusedMethodMessage(method: string): string {
-	if (method === "DOM.setFileInputFiles") return FILES_MESSAGE;
-	return `${method} は DevHub のブラウザでは使えない。使えるのは、あなた自身のページの中で働くものだけ (docs/browser.md)。`;
+	const why = Object.hasOwn(WITHHELD, method)
+		? WITHHELD[method]!
+		: "使えるのは、あなた自身のページの中で働くものとして DevHub が知っているものだけ (docs/browser.md)。";
+	return `${method} は DevHub のブラウザでは使えない。${why}`;
 }
 
-/** Why an input's files are not set by a command: what to do instead. */
-export const FILES_MESSAGE =
-	"ファイルは DevHub を通してだけ、マスターが許したものがページに届く: 'devhub --tell browser file-upload --path F' (入力欄に送るなら --ref eN を付ける。付けなければ、ページが開いたファイル選択に送る)。";
+/** Why a certificate is still checked in a tab with the person's sign-ins. */
+export const CERTIFICATES_KEPT = `Security.setIgnoreCertificateErrors は、このタブでは使えない。マスターのサインインがあるタブでは、つながる先が本物かをいつも確かめる。${CERTIFICATES} 'devhub --tell browser tabs new about:blank --container <name>' でコンテナのタブを開き、そこで Security.setIgnoreCertificateErrors を送ってから移る。`;
+
+/** The files a drag names (`Input.dispatchDragEvent`), by path; none when it names none. */
+export function draggedFiles(
+	method: string,
+	params: Readonly<Record<string, unknown>>,
+): readonly string[] | undefined {
+	if (method !== "Input.dispatchDragEvent") return undefined;
+	const files = (params["data"] as { files?: unknown } | undefined)?.files;
+	if (files === undefined || (Array.isArray(files) && files.length === 0))
+		return undefined;
+	if (!Array.isArray(files) || !files.every((one) => typeof one === "string"))
+		throw new Refusal(
+			"Input.dispatchDragEvent の data.files はパスのリストで渡す。",
+		);
+	return files as string[];
+}
+
+/**
+ * What an Agent asked for is not let through: by DevHub's rules, for want of
+ * a grant, or by the person's word. Any other `Refusal` is one that was
+ * allowed and could not be done. The log tells the two apart (`agentAct.ts`).
+ */
+export class NotAllowed extends Refusal {}
 
 /** A command an Agent named that the policy refuses. */
-export class PolicyRefusal extends Error {
+export class PolicyRefusal extends NotAllowed {
 	readonly method: string;
 	constructor(method: string, why = refusedMethodMessage(method)) {
 		super(why);
@@ -122,48 +136,43 @@ export class PolicyRefusal extends Error {
 	}
 }
 
-/**
- * The browser-level methods the CDP endpoint answers itself, knowing only
- * the asking Agent's own tabs. Anything else at the browser level is
- * refused with `refusedMethodMessage`.
- */
-export const BROWSER_METHODS = [
-	"Browser.getVersion",
-	"Browser.setDownloadBehavior",
-	"Browser.grantPermissions",
-	"Browser.resetPermissions",
-	"Target.setAutoAttach",
-	"Target.setDiscoverTargets",
-	"Target.getTargetInfo",
-	"Target.getTargets",
-	"Target.createTarget",
-	"Target.closeTarget",
-	"Target.activateTarget",
-	"Target.attachToTarget",
-	"Target.detachFromTarget",
-	"Target.getBrowserContexts",
-	"Target.createBrowserContext",
-	"Storage.getCookies",
-	"Storage.setCookies",
-	"Storage.clearCookies",
-] as const;
-
-/**
- * Whether a URL is one an Agent may navigate a page to: the web and a blank
- * page. Another scheme (`file:`, `devhub:`, `chrome:`, `javascript:`, a
- * custom app's) is refused on both roads; the person can still follow one
- * from the page, and is asked (`session.ts`).
- */
-export function agentNavigable(url: string): boolean {
+/** The web and a blank page: where an Agent may go, and so may a page itself. */
+function webOrBlank(url: string): boolean {
 	return /^https?:\/\//iu.test(url) || url === "about:blank";
 }
 
 /**
- * What a refused navigation says, on every road (each prefixes what it
- * was asked): which URLs an Agent opens, and how it opens what it wanted —
- * a local HTML file served over http by the Agent, so it never reaches for
- * a browser of its own instead.
+ * Whether a URL is one a page may navigate to without asking: where an Agent
+ * may go, and the documents a page makes itself (`data:`, `blob:`, and
+ * `about:srcdoc`). Another scheme is a link out of the browser (`mailto:`,
+ * `zoommtg:`) and is the person's to follow; `devhub:` is never followed from
+ * a page, since it names places in DevHub.
  */
-export function notNavigableMessage(url: string): string {
+export function pageNavigable(url: string): "go" | "external" | "never" {
+	if (webOrBlank(url) || /^(?:about|data|blob):/iu.test(url)) return "go";
+	if (
+		/^(https?|devhub|file|chrome|chrome-extension|devtools|javascript|view-source|devhub-app):/iu.test(
+			url,
+		)
+	)
+		return "never";
+	return "external";
+}
+
+/**
+ * Why an Agent may not take a page to `url`; undefined where it may: the web
+ * and a blank page. Another scheme (`file:`, `devhub:`, `chrome:`,
+ * `javascript:`, a custom app's) is refused; the person can still follow one
+ * from the page, and is asked (`pageNavigable`).
+ *
+ * Asked by the two acts themselves, never by a road to them: opening a tab
+ * for an Agent (`AgentBrowser.openTab`) and a page's command
+ * (`refuseOnParameters`). It is said alike on every road: which URLs an
+ * Agent opens, and how it opens what it wanted — a local HTML file served
+ * over http by the Agent, so it never reaches for a browser of its own
+ * instead.
+ */
+export function navigationRefusal(url: string): string | undefined {
+	if (webOrBlank(url)) return undefined;
 	return `${url} はエージェントが開けるページではない。開けるのは http(s) と about:blank だけ。ローカルの HTML ファイルを見るには、そのフォルダをバックグラウンドで http で配信して (python3 -m http.server 8000 --directory <folder>)、http://localhost:8000/<file> を開く。開発サーバーは、その http://localhost:<port>/ を開く。`;
 }

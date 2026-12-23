@@ -23,6 +23,7 @@ function machine(state: { alive: boolean; files: readonly string[] }) {
 						: ("absent" as const),
 			),
 		realpath: (path: string) => ask(() => path),
+		linkAt: () => ask(() => undefined),
 	};
 }
 

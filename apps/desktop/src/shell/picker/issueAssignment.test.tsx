@@ -14,13 +14,14 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { IssueFolderRequest } from "../../ipc/contract";
+import type { IssueFolderRequest } from "../../ipc/workspaceOpening";
 import { parseGitHubItemUrl } from "../../model/github";
 import { worktreeDirectory } from "../../model/worktrees";
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { IssueAssignmentPicker } from "./IssueAssignmentPicker";
 import { hostPlatform } from "../../model/keyNotation";
+import { fakeOf } from "../../model/fake.testKit";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 const MAC = hostPlatform() === "mac";
@@ -59,19 +60,21 @@ function mount(overrides: Partial<PickerValue> = {}) {
   // for it: the folder is opened by `assignIssue`, with the agent.
   const dispatch = vi.fn().mockResolvedValue(undefined);
   // One repository, checked out in one place: the shape most of these walk.
-  const findIssueRepositories = vi.fn().mockResolvedValue([
-    {
-      place: { kind: "local", path: "/projects/widget" },
-      worktrees: [
-        {
-          place: { kind: "local", path: "/projects/widget" },
-          branch: "main",
-          isMainWorktree: true,
-        },
-      ],
-    },
-  ]);
-  const listBranches = vi.fn().mockResolvedValue(["main", "release"]);
+  const findIssueRepositories = vi.fn().mockResolvedValue({
+    repositories: [
+      {
+        place: { kind: "local", path: "/projects/widget" },
+        worktrees: [
+          {
+            place: { kind: "local", path: "/projects/widget" },
+            branch: "main",
+            isMainWorktree: true,
+          },
+        ],
+      },
+    ],
+    unanswered: undefined,
+  });
   const cloneRepository = vi.fn().mockResolvedValue("/projects/widget");
   // Nothing has a branch yet: the shape most of these walk, where the flow
   // offers `feature/128-wip` and the root checkout.
@@ -79,9 +82,8 @@ function mount(overrides: Partial<PickerValue> = {}) {
   // `origin` fetched, once, before the branch is asked about.
   const fetchForAssignment = vi.fn().mockResolvedValue("fetched");
   const onDismiss = vi.fn();
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     agentProfiles: {
-      sequence: 1,
       availability: "available",
       profiles: [
         {
@@ -100,18 +102,19 @@ function mount(overrides: Partial<PickerValue> = {}) {
     },
     dispatch,
     findIssueRepositories,
-    listBranches,
     cloneRepository,
     prepareIssueFolder,
     assignIssue,
     projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
-    cloneParentDirectories: vi
-      .fn()
-      .mockResolvedValue(["/projects", "/code/github"]),
+    cloneParentDirectories: vi.fn().mockResolvedValue({
+      folders: ["/projects", "/code/github"],
+      unanswered: undefined,
+    }),
     assignmentBranch,
     fetchForAssignment,
     // No earlier sessions unless a test says so.
     listAgentSessions: vi.fn().mockResolvedValue([]),
+    missingAgentClis: vi.fn().mockResolvedValue({}),
     previewAgentSession: vi.fn().mockResolvedValue([]),
     // The URL step's rows are the person's own actions.
     agentActions: vi.fn().mockResolvedValue([
@@ -121,7 +124,7 @@ function mount(overrides: Partial<PickerValue> = {}) {
       { id: "commit_changes", displayName: "Commit", trigger: "commit" },
     ]),
     ...overrides,
-  } as unknown as PickerValue;
+  });
   render(
     <PickerContext.Provider value={value}>
       <IssueAssignmentPicker onDismiss={onDismiss} />
@@ -134,7 +137,6 @@ function mount(overrides: Partial<PickerValue> = {}) {
       typeof preparedFolder
     >,
     findIssueRepositories,
-    listBranches,
     cloneRepository,
     assignmentBranch,
     fetchForAssignment: value.fetchForAssignment as typeof fetchForAssignment,
@@ -144,22 +146,27 @@ function mount(overrides: Partial<PickerValue> = {}) {
 
 /** The same, for a test that has to change the context after mounting. */
 function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     agentProfiles,
-    findIssueRepositories: vi.fn().mockResolvedValue([
-      {
-        place: { kind: "local", path: "/projects/widget" },
-        worktrees: [],
-      },
-    ]),
+    findIssueRepositories: vi.fn().mockResolvedValue({
+      repositories: [
+        {
+          place: { kind: "local", path: "/projects/widget" },
+          worktrees: [],
+        },
+      ],
+      unanswered: undefined,
+    }),
     listAgentSessions: vi.fn().mockResolvedValue([]),
+    missingAgentClis: vi.fn().mockResolvedValue({}),
     previewAgentSession: vi.fn().mockResolvedValue([]),
-    listBranches: vi.fn().mockResolvedValue([]),
     cloneRepository: vi.fn().mockResolvedValue("/projects/widget"),
     prepareIssueFolder: preparedFolder(),
     assignIssue: vi.fn().mockResolvedValue(undefined),
     projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
-    cloneParentDirectories: vi.fn().mockResolvedValue([]),
+    cloneParentDirectories: vi
+      .fn()
+      .mockResolvedValue({ folders: [], unanswered: undefined }),
     assignmentBranch: vi.fn().mockResolvedValue({ reachable: false }),
     fetchForAssignment: vi.fn().mockResolvedValue("fetched"),
     agentActions: vi.fn().mockResolvedValue([
@@ -168,7 +175,14 @@ function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
       // "what should the agent do with this Issue", so it must not be a row.
       { id: "commit_changes", displayName: "Commit", trigger: "commit" },
     ]),
-  } as unknown as PickerValue;
+    state: undefined,
+    pickerCandidates: undefined,
+    pickerBusy: undefined,
+    pickerSourceCount: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   const view = render(
     <PickerContext.Provider value={value}>
       <IssueAssignmentPicker onDismiss={vi.fn()} />
@@ -253,12 +267,15 @@ describe("assigning an Issue", () => {
     // The folder is made before the agent is asked about — and only made:
     // nothing opens or selects a Workspace while the question is up, so no
     // editor starts behind it and the keyboard stays in it.
-    expect(prepareIssueFolder).toHaveBeenCalledWith({
-      issueUrl: ISSUE,
-      place: { kind: "local", path: "/projects/widget" },
-      branch: "feature/128-wip",
-      origin: "fetched",
-    });
+    expect(prepareIssueFolder).toHaveBeenCalledWith(
+      {
+        issueUrl: ISSUE,
+        place: { kind: "local", path: "/projects/widget" },
+        branch: "feature/128-wip",
+        origin: "fetched",
+      },
+      expect.any(AbortSignal),
+    );
     expect(assignIssue).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
 
@@ -326,7 +343,7 @@ describe("assigning an Issue", () => {
     expect(dialog).not.toHaveTextContent(/TUI と GUI/u);
   });
 
-  it("launches the agent chosen with no presentation, whatever is held (#337)", async () => {
+  it("launches the agent chosen with no presentation, whatever is held", async () => {
     const { assignIssue } = mount();
 
     await answer("Issue をアサイン", ISSUE);
@@ -354,20 +371,31 @@ describe("assigning an Issue", () => {
 
   it("asks which repository only when there are two of them", async () => {
     const { prepareIssueFolder } = mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([
-        {
-          place: { kind: "local", path: "/projects/widget" },
-          worktrees: [
-            { path: "/projects/widget", branch: "main", isMainWorktree: true },
-          ],
-        },
-        {
-          place: { kind: "local", path: "/other/widget" },
-          worktrees: [
-            { path: "/other/widget", branch: "main", isMainWorktree: true },
-          ],
-        },
-      ]),
+      findIssueRepositories: vi.fn().mockResolvedValue({
+        repositories: [
+          {
+            place: { kind: "local", path: "/projects/widget" },
+            worktrees: [
+              {
+                place: { kind: "local", path: "/projects/widget" },
+                branch: "main",
+                isMainWorktree: true,
+              },
+            ],
+          },
+          {
+            place: { kind: "local", path: "/other/widget" },
+            worktrees: [
+              {
+                place: { kind: "local", path: "/other/widget" },
+                branch: "main",
+                isMainWorktree: true,
+              },
+            ],
+          },
+        ],
+        unanswered: undefined,
+      }),
     } as unknown as Partial<PickerValue>);
 
     await answer("Issue をアサイン", ISSUE);
@@ -375,11 +403,14 @@ describe("assigning an Issue", () => {
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     await vi.waitFor(() => {
-      expect(prepareIssueFolder).toHaveBeenCalledWith({
-        issueUrl: ISSUE,
-        place: { kind: "local", path: "/other/widget" },
-        origin: "fetched",
-      });
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        {
+          issueUrl: ISSUE,
+          place: { kind: "local", path: "/other/widget" },
+          origin: "fetched",
+        },
+        expect.any(AbortSignal),
+      );
     });
   });
 
@@ -402,14 +433,17 @@ describe("assigning an Issue", () => {
     );
 
     await vi.waitFor(() => {
-      expect(prepareIssueFolder).toHaveBeenCalledWith({
-        issueUrl: PULL_REQUEST,
-        place: {
-          kind: "local",
-          path: "/projects/widget_alice_fix-the-crash",
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        {
+          issueUrl: PULL_REQUEST,
+          place: {
+            kind: "local",
+            path: "/projects/widget_alice_fix-the-crash",
+          },
+          origin: "fetched",
         },
-        origin: "fetched",
-      });
+        expect.any(AbortSignal),
+      );
     });
   });
 
@@ -425,12 +459,15 @@ describe("assigning an Issue", () => {
     const assignmentBranch = vi.fn().mockResolvedValue({ reachable: false });
     const listAgentSessions = vi.fn().mockResolvedValue([]);
     const { prepareIssueFolder } = mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([
-        {
-          place,
-          worktrees: [{ place, branch: "main", isMainWorktree: true }],
-        },
-      ]),
+      findIssueRepositories: vi.fn().mockResolvedValue({
+        repositories: [
+          {
+            place,
+            worktrees: [{ place, branch: "main", isMainWorktree: true }],
+          },
+        ],
+        unanswered: undefined,
+      }),
       assignmentBranch,
       listAgentSessions,
     } as unknown as Partial<PickerValue>);
@@ -440,6 +477,7 @@ describe("assigning an Issue", () => {
 
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       expect.objectContaining({ place, branch: "feature/128-wip" }),
+      expect.any(AbortSignal),
     );
     expect(assignmentBranch).toHaveBeenCalledWith(
       ISSUE,
@@ -479,7 +517,7 @@ describe("assigning an Issue", () => {
   });
 
   it("stops before the branch question for a merged pull request whose branch was deleted", async () => {
-    // statiolake/dockim#3: merged into master, head deleted, no wip branch.
+    // Merged into master, its head deleted, and no wip branch.
     const { prepareIssueFolder } = mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "claude/auto-detect-container-ports",
@@ -524,8 +562,7 @@ describe("assigning an Issue", () => {
   });
 
   it("offers a new branch, and says nothing is missing, for an Issue with no branch anywhere", async () => {
-    // A master-only repository and Issue #3: even if main sent the
-    // unreachable wip name back, an Issue's missing branch is one to create.
+    // A master-only repository and Issue #3, whose branch main says is nowhere.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "feature/3-wip",
@@ -584,6 +621,7 @@ describe("assigning an Issue", () => {
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
         expect.objectContaining({ branch: "feature/3-wip" }),
+        expect.any(AbortSignal),
       );
     });
   });
@@ -597,11 +635,14 @@ describe("assigning an Issue", () => {
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
     await answer(/のエージェント/u);
 
-    expect(prepareIssueFolder).toHaveBeenCalledWith({
-      issueUrl: ISSUE,
-      place: { kind: "local", path: "/projects/widget" },
-      origin: "fetched",
-    });
+    expect(prepareIssueFolder).toHaveBeenCalledWith(
+      {
+        issueUrl: ISSUE,
+        place: { kind: "local", path: "/projects/widget" },
+        origin: "fetched",
+      },
+      expect.any(AbortSignal),
+    );
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -618,7 +659,6 @@ describe("assigning an Issue", () => {
     // agent?" over an empty list and answered "profiles are unavailable" —
     // true at mount, false by the time anyone read it.
     const empty = {
-      sequence: 1,
       availability: "unavailable",
       profiles: [],
     } as unknown as PickerValue["agentProfiles"];
@@ -627,7 +667,6 @@ describe("assigning an Issue", () => {
     rerender({
       ...value,
       agentProfiles: {
-        sequence: 2,
         availability: "available",
         profiles: [{ id: "claude", displayName: "Claude", kind: "claude" }],
       } as unknown as PickerValue["agentProfiles"],
@@ -636,7 +675,9 @@ describe("assigning an Issue", () => {
     await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     expect(
-      await screen.findByRole("option", { name: /新規 Claude セッション/u }),
+      await screen.findByRole("option", {
+        name: /新しいエージェント: Claude/u,
+      }),
     ).toBeInTheDocument();
   });
 
@@ -689,12 +730,15 @@ describe("assigning an Issue", () => {
     );
 
     await vi.waitFor(() => {
-      expect(prepareIssueFolder).toHaveBeenCalledWith({
-        issueUrl: PULL_REQUEST,
-        place: { kind: "local", path: "/projects/widget" },
-        branch: "alice/fix-the-crash",
-        origin: "fetched",
-      });
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        {
+          issueUrl: PULL_REQUEST,
+          place: { kind: "local", path: "/projects/widget" },
+          branch: "alice/fix-the-crash",
+          origin: "fetched",
+        },
+        expect.any(AbortSignal),
+      );
     });
     expect(assignmentBranch).toHaveBeenCalledWith(
       PULL_REQUEST,
@@ -726,7 +770,7 @@ describe("assigning an Issue", () => {
         name: /feature\/128-wip を新しいワークツリーに作成/u,
       }),
     ).toHaveTextContent(
-      "デフォルトブランチからの新規ブランチ、../widget_128 に作成",
+      "デフォルトブランチからの新しいブランチ、../widget_128 に作成",
     );
     expect(
       screen.getByRole("option", {
@@ -738,7 +782,7 @@ describe("assigning an Issue", () => {
         name: /feature\/128-wip をルートのチェックアウトに作成/u,
       }),
     ).toHaveTextContent(
-      "デフォルトブランチからの新規ブランチ、/projects/widget で切り替え",
+      "デフォルトブランチからの新しいブランチ、/projects/widget で切り替え",
     );
     expect(
       screen.getByRole("option", {
@@ -757,13 +801,16 @@ describe("assigning an Issue", () => {
     );
 
     await vi.waitFor(() => {
-      expect(prepareIssueFolder).toHaveBeenCalledWith({
-        issueUrl: ISSUE,
-        place: { kind: "local", path: "/projects/widget" },
-        branch: "feature/128-wip",
-        inRoot: true,
-        origin: "fetched",
-      });
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        {
+          issueUrl: ISSUE,
+          place: { kind: "local", path: "/projects/widget" },
+          branch: "feature/128-wip",
+          inRoot: true,
+          origin: "fetched",
+        },
+        expect.any(AbortSignal),
+      );
     });
   });
 
@@ -781,21 +828,24 @@ describe("assigning an Issue", () => {
     );
 
     await vi.waitFor(() => {
-      expect(prepareIssueFolder).toHaveBeenCalledWith({
-        issueUrl: PULL_REQUEST,
-        place: { kind: "local", path: "/projects/widget" },
-        branch: "alice/fix-the-crash",
-        inRoot: true,
-        origin: "fetched",
-      });
+      expect(prepareIssueFolder).toHaveBeenCalledWith(
+        {
+          issueUrl: PULL_REQUEST,
+          place: { kind: "local", path: "/projects/widget" },
+          branch: "alice/fix-the-crash",
+          inRoot: true,
+          origin: "fetched",
+        },
+        expect.any(AbortSignal),
+      );
     });
   });
 
   it("names a pull request's new worktree by the Issue its branch is for", async () => {
-    // The owner's report: the branch was renamed from `feature/128-wip` once
+    // A case seen in use: the branch was renamed from `feature/128-wip` once
     // the work had a name, and checking it out again for review proposed a
     // folder named after the new branch. The folder is the Issue's, so the
-    // pull request (#130) lands where the Issue's worktree does.
+    // pull request lands where the Issue's worktree does.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "feature/128-short-name",
@@ -817,7 +867,7 @@ describe("assigning an Issue", () => {
   });
 
   it("names an existing worktree by its folder, and offers no second row for the same branch", async () => {
-    // The owner's case: an earlier `feature/128-wip` worktree, found by the
+    // A case seen in use: an earlier `feature/128-wip` worktree, found by the
     // Issue's number, in the folder an earlier DevHub named after the branch.
     // git says where the branch is, so that folder is offered whatever it is
     // called. Opening it is the answer; "New worktree: feature/128-wip" beside
@@ -898,7 +948,9 @@ describe("assigning an Issue", () => {
     // work out from the rows alone that the repository was not found and that
     // they are being asked where a clone should go.
     mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([]),
+      findIssueRepositories: vi
+        .fn()
+        .mockResolvedValue({ repositories: [], unanswered: undefined }),
     } as unknown as Partial<PickerValue>);
 
     await answer("Issue をアサイン", ISSUE);
@@ -913,6 +965,28 @@ describe("assigning an Issue", () => {
     ).toBeVisible();
     // And it is the second question, not the first: Escape has somewhere to go.
     expect(screen.getByText("ステップ 2")).toBeVisible();
+  });
+
+  it("does not say there is no clone when a source did not answer: which, why and what to do", async () => {
+    const unanswered =
+      "答えなかったソースがあるため、足りないものがあるかもしれません。「repos」: ghq を実行できません（コマンドが見つかりません）。設定の「ワークスペースのソース」を確かめてください。";
+    mount({
+      findIssueRepositories: vi.fn().mockResolvedValue({
+        repositories: [],
+        unanswered: { message: "for an Agent", shown: unanswered },
+      }),
+    } as unknown as Partial<PickerValue>);
+
+    await answer("Issue をアサイン", ISSUE);
+
+    const sheet = await screen.findByRole("dialog", {
+      name: "example/widget をクローン",
+    });
+    expect(sheet).toHaveTextContent(
+      "このマシンに example/widget のクローンは見つかりませんでしたが、答えなかったソースがあります。クローンがなければ、ここでクローンできます。クローン先のフォルダを選んでください。",
+    );
+    // Which, why and what to do, once: under the list, as in every sheet.
+    expect(screen.getByText(unanswered)).toBeVisible();
   });
 
   it("takes Escape back to the question before, opening no Workspace", async () => {
@@ -1027,6 +1101,7 @@ describe("assigning an Issue", () => {
     );
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       expect.objectContaining({ origin: "fetched" }),
+      expect.any(AbortSignal),
     );
   });
 
@@ -1099,6 +1174,7 @@ describe("assigning an Issue", () => {
         branch: "feature/128-wip",
         origin: "on-disk",
       }),
+      expect.any(AbortSignal),
     );
   });
 
@@ -1124,7 +1200,9 @@ describe("assigning an Issue", () => {
 
   it("clones when there is no clone to work in", async () => {
     const { cloneRepository, prepareIssueFolder } = mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([]),
+      findIssueRepositories: vi
+        .fn()
+        .mockResolvedValue({ repositories: [], unanswered: undefined }),
     } as unknown as Partial<PickerValue>);
 
     await answer("Issue をアサイン", ISSUE);
@@ -1140,6 +1218,7 @@ describe("assigning an Issue", () => {
       expect(cloneRepository).toHaveBeenCalledWith(
         "https://github.com/example/widget.git",
         "/code/github",
+        expect.any(AbortSignal),
       );
     });
     await vi.waitFor(() => {
@@ -1151,7 +1230,9 @@ describe("assigning an Issue", () => {
     // The escape hatch, and the whole of what is left of the field this
     // replaced: a path nobody offered, typed, and taken by the pinned row.
     const { cloneRepository } = mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([]),
+      findIssueRepositories: vi
+        .fn()
+        .mockResolvedValue({ repositories: [], unanswered: undefined }),
     } as unknown as Partial<PickerValue>);
 
     await answer("Issue をアサイン", ISSUE);
@@ -1168,6 +1249,7 @@ describe("assigning an Issue", () => {
       expect(cloneRepository).toHaveBeenCalledWith(
         "https://github.com/example/widget.git",
         "/elsewhere/scratch",
+        expect.any(AbortSignal),
       );
     });
   });
@@ -1211,7 +1293,9 @@ describe("assigning an Issue", () => {
         refusal("クローン先の候補フォルダ could not be found within 20s."),
       );
     const { cloneRepository } = mount({
-      findIssueRepositories: vi.fn().mockResolvedValue([]),
+      findIssueRepositories: vi
+        .fn()
+        .mockResolvedValue({ repositories: [], unanswered: undefined }),
       cloneParentDirectories,
     } as unknown as Partial<PickerValue>);
 
@@ -1236,6 +1320,7 @@ describe("assigning an Issue", () => {
       expect(cloneRepository).toHaveBeenCalledWith(
         "https://github.com/example/widget.git",
         "/elsewhere/scratch",
+        expect.any(AbortSignal),
       );
     });
   });
@@ -1378,8 +1463,8 @@ describe("going on with an earlier session", () => {
     });
     await vi.waitFor(() => {
       expect(rowTitles()).toEqual([
-        "新規 Claude セッション",
-        "新規 Cursor セッション",
+        "新しいエージェント: Claude",
+        "新しいエージェント: Cursor",
         "エディタだけを開く",
       ]);
     });

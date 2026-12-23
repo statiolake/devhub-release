@@ -1,3 +1,4 @@
+import { troubleId } from "./orchestrationIds.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyInjectedTexts } from "./injectedTexts.js";
 import {
@@ -12,11 +13,19 @@ import {
 afterEach(() => applyInjectedTexts({}));
 
 const open = [
-  { id: 3, title: "--purpose を案内している", markdown: "憲章が廃止された" },
-  { id: 7, title: "review-relay が送れない", markdown: "x".repeat(1_000) },
+  {
+    id: troubleId(3),
+    title: "--purpose を案内している",
+    markdown: "憲章が廃止された",
+  },
+  {
+    id: troubleId(7),
+    title: "review-relay が送れない",
+    markdown: "x".repeat(1_000),
+  },
 ];
 
-describe("the duplicate check of an agent's report (statiolake/project-items#343)", () => {
+describe("the duplicate check of an agent's report", () => {
   it("asks with the new report and each open one's number, title and cut body, no secret", () => {
     const prompt = samePrompt(
       {
@@ -43,7 +52,7 @@ describe("the duplicate check of an agent's report (statiolake/project-items#343
 
   it("carries the newest open reports, oldest first", () => {
     const many = Array.from({ length: SAME_CANDIDATES + 5 }, (_, i) => ({
-      id: SAME_CANDIDATES + 5 - i,
+      id: troubleId(SAME_CANDIDATES + 5 - i),
       title: "t",
       markdown: "m",
     }));
@@ -64,13 +73,18 @@ describe("the duplicate check of an agent's report (statiolake/project-items#343
 
   it("files a check that gave no verdict as DevHub's report, one per cause", () => {
     const made = sameCheckReport(
-      { cause: "failed", message: "timeout" },
-      { id: 12, title: "t" },
+      { cause: "failed", reason: { message: "timeout", shown: "時間切れ" } },
+      { id: troubleId(12), title: "t" },
       0,
     );
-    expect(made.key).toBe("trouble_same failed");
-    expect(made.title).toContain("quick_text が失敗した");
+    expect(made.condition).toEqual({
+      subject: "devhub",
+      kind: "trouble_same",
+      marks: "failed",
+    });
+    expect(made.title).toContain("短い問いが失敗した");
     expect(made.markdown).toContain("trouble 12「t」");
-    expect(made.markdown).toContain("理由: timeout");
+    expect(made.markdown).toContain("理由: 時間切れ");
+    expect(made.reason?.message).toBe("timeout");
   });
 });

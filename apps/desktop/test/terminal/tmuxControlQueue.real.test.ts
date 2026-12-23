@@ -28,12 +28,13 @@
  * the fatal, which a failure here prints.
  */
 
+import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TMUX, killTmuxServer } from "../tmuxSockets";
+import { lacksTmux, TMUX, killTmuxServer } from "../tmuxSockets";
 
 async function until(
   test: () => boolean,
@@ -47,8 +48,9 @@ async function until(
   }
 }
 
-describe.skipIf(TMUX === undefined)(
+describe(
   "a control client set aside with output queued for it",
+  needs(lacksTmux),
   () => {
     const socket = `queue-${String(process.pid)}`;
     let directory = "";

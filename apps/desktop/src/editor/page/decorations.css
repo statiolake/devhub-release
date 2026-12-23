@@ -1,0 +1,125 @@
+/* An extension's decorations (`editor.decorations`): the range's ink in
+   its role, `after` text in the UI font after it. */
+.devhub-role-error {
+  --devhub-role: var(--severity-error);
+}
+
+.devhub-role-warning {
+  --devhub-role: var(--severity-warning);
+}
+
+.devhub-role-info {
+  --devhub-role: var(--severity-info);
+}
+
+.devhub-role-hint {
+  --devhub-role: var(--severity-hint);
+}
+
+.devhub-role-added {
+  --devhub-role: var(--devhub-editor-role-added);
+}
+
+.devhub-role-removed {
+  --devhub-role: var(--devhub-editor-role-removed);
+}
+
+.devhub-role-changed {
+  --devhub-role: var(--devhub-editor-role-changed);
+}
+
+.devhub-role-accent {
+  --devhub-role: var(--devhub-editor-role-accent);
+}
+
+.devhub-role {
+  background: color-mix(
+    in srgb,
+    var(--devhub-role) var(--ink-tint),
+    transparent
+  );
+  text-decoration: underline var(--devhub-role);
+  text-underline-offset: 3px;
+}
+
+/* A changed line's mark (`page/gitMarks.ts`), a bar between the line's
+   number and its text; where lines were removed, a short one at the edge
+   they were at. */
+.devhub-editor-page .monaco-editor .devhub-git-mark {
+  margin-left: var(--space-1);
+  width: 3px !important;
+  background: var(--devhub-editor-role-changed);
+}
+
+.devhub-editor-page .monaco-editor .devhub-git-mark-added {
+  background: var(--devhub-editor-role-added);
+}
+
+.devhub-editor-page .monaco-editor .devhub-git-mark-removed,
+.devhub-editor-page .monaco-editor .devhub-git-mark-removed-above {
+  width: var(--space-2) !important;
+  background: linear-gradient(
+    to top,
+    var(--devhub-editor-role-removed) 2px,
+    transparent 2px
+  );
+}
+
+.devhub-editor-page .monaco-editor .devhub-git-mark-removed-above {
+  background: linear-gradient(
+    to bottom,
+    var(--devhub-editor-role-removed) 2px,
+    transparent 2px
+  );
+}
+
+/* A diagnostic's sign (`editor.diagnostics.signs`, `page/markers.ts`): its
+   severity's icon (`.mac-severity`), centred in the sign column beside the
+   line numbers. */
+.devhub-editor-page .monaco-editor .devhub-sign {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A diagnostic's inline text (`editor.diagnostics.virtual_text`): its
+   severity's icon and the message in the severity's colour, set back, on a
+   faint ground of the same colour, well clear of the code — VS Code's inline
+   diagnostics. The UI's type: it is DevHub speaking, not the buffer. One
+   row, never wrapped with the line: the chips are drawn in a layer over the
+   text's area (`markers.ts`, `InlineDiagnostics`), each cut with an ellipsis
+   at the area's right edge, so a long message never pushes the layout. */
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inlines {
+  position: absolute;
+  top: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inline {
+  position: absolute;
+  margin-left: calc(var(--space-6) + var(--space-2));
+  overflow: hidden;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--severity-wash);
+  color: var(--severity);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.devhub-editor-page .monaco-editor .devhub-diagnostic-inline::before {
+  margin-right: var(--space-1);
+  vertical-align: text-bottom;
+}
+
+/* An extension's `after` text: its role's ink, the UI's type, well clear of
+   the code. */
+.devhub-role-after {
+  margin-left: calc(var(--space-6) + var(--space-2));
+  color: var(--devhub-role);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+}

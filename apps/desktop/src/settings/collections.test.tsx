@@ -15,9 +15,13 @@
  * replaced it has no such position.
  */
 
+import { withDefault } from "../model/settingsReset";
+import { defaultConfig } from "../model/config";
+import { ACTION_TRIGGERS } from "../model/agentActions";
 import { BUILT_IN_CLI_DEFAULTS } from "../model/cliDefaults";
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -25,15 +29,25 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SettingsConfig } from "../ipc/settings";
+import type { Config } from "../model/config";
 import { MATCH_CHOICES } from "./rules";
 import { SettingsApp } from "./SettingsApp";
-import {
-  testClient,
-  testConfig,
-  TEST_SAVE_DELAY_MS,
-  TEST_SAVE_QUIET_MS,
-} from "./testHarness";
+import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
+
+// As the page's document has them.
+installRoleKeys(document);
+
+/** A key with the keyboard on the list's selected entry. */
+function keyInList(key: string): void {
+  const entry = within(screen.getByRole("listbox")).getByRole("option", {
+    selected: true,
+  });
+  act(() => {
+    entry.focus();
+  });
+  fireEvent.keyDown(entry, { key });
+}
 
 afterEach(cleanup);
 
@@ -41,39 +55,43 @@ afterEach(cleanup);
 // selected row visible is the picker's job, not this file's subject.
 Element.prototype.scrollIntoView = vi.fn();
 
-const SOURCES: SettingsConfig["workspaceSources"] = [
+const SOURCES: Config["workspace_sources"] = [
   {
     type: "filesystem",
     id: "personal",
     path: "~/dev",
-    minDepth: 1,
-    maxDepth: 2,
+    min_depth: 1,
+    max_depth: 2,
     kinds: ["git_repository"],
-    includeHidden: false,
-    excludeNames: [],
+    include_hidden: false,
+    exclude_names: [],
   },
   {
     type: "command",
     id: "ghq",
     command: ["ghq", "list", "-p"],
-    timeoutMs: 2000,
+    timeout_ms: 2000,
   },
 ];
 
 /** The same list with a date source after it, for the tests about that form. */
-const WITH_DATED: SettingsConfig["workspaceSources"] = [
+const WITH_DATED: Config["workspace_sources"] = [
   ...SOURCES,
   {
     type: "date",
     id: "daily",
     path: "~/workspace/daily/YYYY/MMDD",
-    createIfMissing: true,
+    create_if_missing: true,
   },
 ];
 
-async function open(section: string, config: SettingsConfig) {
-  const { saves, resets, client } = testClient(config);
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+async function open(
+  section: string,
+  config: Config,
+  agentPrograms?: Parameters<typeof testClient>[1],
+) {
+  const { saves, resets, client } = testClient(config, agentPrograms);
+  render(<SettingsApp client={client} />);
   fireEvent.click(await screen.findByRole("tab", { name: section }));
   return { saves, resets };
 }
@@ -87,7 +105,7 @@ const selected = () =>
 
 describe("a collection of workspace sources", () => {
   it("selects the first entry and shows that entry's form", async () => {
-    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspace_sources: SOURCES }));
 
     expect(options()).toHaveLength(2);
     expect(selected()).toHaveTextContent("personal");
@@ -102,9 +120,9 @@ describe("a collection of workspace sources", () => {
   });
 
   it("moves the selection with the arrow keys", async () => {
-    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspace_sources: SOURCES }));
 
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
+    keyInList("ArrowDown");
 
     expect(selected()).toHaveTextContent("ghq");
     // A command source is a different form, not the same form with fields
@@ -114,8 +132,36 @@ describe("a collection of workspace sources", () => {
       screen.queryByLabelText("ワークスペースのルートのパス"),
     ).not.toBeInTheDocument();
 
-    fireEvent.keyDown(list(), { key: "ArrowUp" });
+    keyInList("ArrowUp");
     expect(selected()).toHaveTextContent("personal");
+  });
+
+  it("never has what is typed for one entry in a field of the next, and a renamed entry keeps its field", async () => {
+    const { saves } = await open(
+      "ワークスペース",
+      testConfig({ workspace_sources: SOURCES }),
+    );
+    const id = () => screen.getByLabelText("ワークスペースのソースの識別子");
+
+    // No value, so it is not committed as the field is left.
+    fireEvent.change(id(), { target: { value: "" } });
+    fireEvent.blur(id());
+    expect(id()).toHaveValue("");
+    keyInList("ArrowDown");
+    expect(id()).toHaveValue("ghq");
+    fireEvent.blur(id());
+    expect(saves).toEqual([]);
+    keyInList("ArrowUp");
+    expect(id()).toHaveValue("personal");
+
+    const field = id();
+    fireEvent.change(field, { target: { value: "mine" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.workspace_sources[0]?.id).toBe("mine");
+    });
+    expect(id()).toBe(field);
+    expect(selected()).toHaveTextContent("mine");
   });
 
   it("shows a date source as its own form, and saves what is typed there", async () => {
@@ -123,10 +169,10 @@ describe("a collection of workspace sources", () => {
     // hidden: what it needs is a template and one switch.
     const { saves } = await open(
       "ワークスペース",
-      testConfig({ workspaceSources: WITH_DATED }),
+      testConfig({ workspace_sources: WITH_DATED }),
     );
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
+    keyInList("ArrowDown");
+    keyInList("ArrowDown");
     expect(selected()).toHaveTextContent("daily");
     expect(
       screen.queryByLabelText("コマンドのタイムアウト"),
@@ -141,7 +187,7 @@ describe("a collection of workspace sources", () => {
     fireEvent.blur(field);
 
     await vi.waitFor(() => {
-      const saved = saves.at(-1)?.workspaceSources.at(2);
+      const saved = saves.at(-1)?.workspace_sources.at(2);
       expect(saved?.type === "date" ? saved.path : undefined).toBe(
         "~/notes/YYYY-MM-DD",
       );
@@ -149,9 +195,9 @@ describe("a collection of workspace sources", () => {
   });
 
   it("refuses a template whose brackets do not close", async () => {
-    await open("ワークスペース", testConfig({ workspaceSources: WITH_DATED }));
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
+    await open("ワークスペース", testConfig({ workspace_sources: WITH_DATED }));
+    keyInList("ArrowDown");
+    keyInList("ArrowDown");
 
     const field = screen.getByLabelText("日付付きワークスペースのパス");
     fireEvent.change(field, { target: { value: "~/notes/[YYYY" } });
@@ -162,7 +208,7 @@ describe("a collection of workspace sources", () => {
   it("appends a source, selects it, and gives it an identifier nobody has", async () => {
     const { saves } = await open(
       "ワークスペース",
-      testConfig({ workspaceSources: SOURCES }),
+      testConfig({ workspace_sources: SOURCES }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "ソースを追加" }));
@@ -170,7 +216,7 @@ describe("a collection of workspace sources", () => {
     expect(options()).toHaveLength(3);
     expect(selected()).toHaveTextContent("source-1");
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.workspaceSources.map((item) => item.id)).toEqual([
+      expect(saves.at(-1)?.workspace_sources.map((item) => item.id)).toEqual([
         "personal",
         "ghq",
         "source-1",
@@ -178,25 +224,58 @@ describe("a collection of workspace sources", () => {
     });
   });
 
+  it("starts a source at the Git repositories of the home folder, the rest as a file that says nothing of it", async () => {
+    const { saves } = await open(
+      "ワークスペース",
+      testConfig({ workspace_sources: [] }),
+    );
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "ソースを追加" })[0]!,
+    );
+
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.workspace_sources).toEqual([
+        {
+          type: "filesystem",
+          id: "source-1",
+          path: "~",
+          min_depth: 1,
+          max_depth: 2,
+          kinds: ["git_repository"],
+          include_hidden: false,
+          exclude_names: [
+            ".git",
+            "node_modules",
+            "target",
+            "dist",
+            "build",
+            ".cache",
+          ],
+        },
+      ]);
+    });
+  });
+
   it("removes the selected source and nothing else", async () => {
     const { saves } = await open(
       "ワークスペース",
-      testConfig({ workspaceSources: SOURCES }),
+      testConfig({ workspace_sources: SOURCES }),
     );
 
-    fireEvent.keyDown(list(), { key: "End" });
+    keyInList("End");
     fireEvent.click(screen.getByRole("button", { name: "ソースを削除" }));
 
     expect(options()).toHaveLength(1);
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.workspaceSources.map((item) => item.id)).toEqual([
+      expect(saves.at(-1)?.workspace_sources.map((item) => item.id)).toEqual([
         "personal",
       ]);
     });
   });
 
   it("says the collection is empty instead of showing an empty form", async () => {
-    await open("ワークスペース", testConfig({ workspaceSources: [] }));
+    await open("ワークスペース", testConfig({ workspace_sources: [] }));
 
     expect(options()).toHaveLength(0);
     expect(
@@ -214,15 +293,15 @@ describe("a collection of workspace sources", () => {
   it("adds a name to the ignore list only once it has been typed", async () => {
     const { saves } = await open(
       "ワークスペース",
-      testConfig({ workspaceSources: SOURCES }),
+      testConfig({ workspace_sources: SOURCES }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "名前を追加" }));
-    const blank = screen.getByLabelText("除外する名前（新規）");
+    const blank = screen.getByLabelText("除外する名前（追加）");
 
-    // The bug this pins: Add used to append "" to the list, so the debounced
-    // save asked DevHub to accept an empty exclusion — refused, with a notice
-    // about a value nobody had typed, before the person reached the keyboard.
+    // Appending "" to the list would ask DevHub to accept an empty exclusion:
+    // refused, with a notice about a value nobody had typed, before the person
+    // reached the keyboard.
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
 
@@ -230,31 +309,31 @@ describe("a collection of workspace sources", () => {
     fireEvent.keyDown(blank, { key: "Enter" });
 
     await vi.waitFor(() => {
-      const source = saves.at(-1)?.workspaceSources[0];
-      expect(source?.type === "filesystem" ? source.excludeNames : []).toEqual([
-        "dist",
-      ]);
+      const source = saves.at(-1)?.workspace_sources[0];
+      expect(source?.type === "filesystem" ? source.exclude_names : []).toEqual(
+        ["dist"],
+      );
     });
   });
 
   it("takes the blank row away again when it is left empty", async () => {
     const { saves } = await open(
       "ワークスペース",
-      testConfig({ workspaceSources: SOURCES }),
+      testConfig({ workspace_sources: SOURCES }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "名前を追加" }));
-    fireEvent.blur(screen.getByLabelText("除外する名前（新規）"));
+    fireEvent.blur(screen.getByLabelText("除外する名前（追加）"));
 
     expect(
-      screen.queryByLabelText("除外する名前（新規）"),
+      screen.queryByLabelText("除外する名前（追加）"),
     ).not.toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
   });
 
   it("cannot be asked for a combination of kinds the config refuses", async () => {
-    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspace_sources: SOURCES }));
 
     const popup = screen.getByLabelText("一致させる対象");
     expect(
@@ -266,63 +345,126 @@ describe("a collection of workspace sources", () => {
 });
 
 describe("a collection of agent profiles", () => {
-  const PROFILES: SettingsConfig["agentProfiles"] = [
+  const PROFILES: Config["agent_profiles"] = [
     {
       id: "codex",
-      displayName: "Codex",
+      display_name: "Codex",
       kind: "codex",
       command: "codex",
       args: [],
       env: {},
-      secretEnv: {},
-      hidden: false,
-      description: "",
-      advisor: "",
-      bare: false,
     },
     {
       id: "claude",
-      displayName: "Claude",
+      display_name: "Claude",
       kind: "claude",
       command: "claude",
       args: ["--verbose"],
       env: { TOKEN: "x" },
-      secretEnv: {},
-      hidden: false,
-      description: "",
-      advisor: "",
-      bare: false,
     },
   ];
 
   it("is the same shape as the other one", async () => {
-    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
+    await open("エージェント", testConfig({ agent_profiles: PROFILES }));
 
     expect(options()).toHaveLength(2);
     expect(selected()).toHaveTextContent("Codex");
 
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
+    keyInList("ArrowDown");
     expect(screen.getByLabelText("エージェントの表示名")).toHaveValue("Claude");
     expect(screen.getByLabelText("引数 1")).toHaveValue("--verbose");
+  });
+
+  it("marks the one whose command is not on this machine, in the list and at its command", async () => {
+    await open("エージェント", testConfig({ agent_profiles: PROFILES }), {
+      codex: { kind: "absolute_path", value: "/usr/local/bin/codex" },
+      claude: {
+        kind: "unavailable",
+        configured: "claude",
+        lookup: { kind: "path", directories: ["/usr/local/bin"] },
+      },
+    });
+    const [codex, claude] = options();
+    expect(codex).not.toHaveTextContent("コマンドが見つからない");
+    expect(claude).toHaveTextContent("コマンドが見つからない");
+    expect(screen.queryByText(/claude が見つかりません/u)).toBeNull();
+    const said = vi.spyOn(console, "error");
+    fireEvent.click(claude!);
+    expect(
+      screen.getByText(/PATH に claude が見つかりません。/u),
+    ).toBeInTheDocument();
+    expect(screen.getByText("/usr/local/bin")).toBeInTheDocument();
+    // A help holds the list of places where a page may have one.
+    expect(said).not.toHaveBeenCalled();
+    said.mockRestore();
+  });
+
+  it("starts the new kind's own program when the kind is changed, and keeps one the person chose", async () => {
+    const { saves } = await open(
+      "エージェント",
+      testConfig({
+        agent_profiles: [
+          { ...PROFILES[0]! },
+          {
+            ...PROFILES[1]!,
+            command: "~/bin/claude",
+            advisor: "opus",
+            bare: true,
+          },
+        ],
+      }),
+    );
+    const kind = () => screen.getByLabelText("エージェントのランタイム");
+
+    fireEvent.change(kind(), { target: { value: "cursor" } });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agent_profiles[0]).toMatchObject({
+        kind: "cursor",
+        command: "cursor-agent",
+      });
+    });
+
+    fireEvent.click(options()[1]!);
+    fireEvent.change(kind(), { target: { value: "codex" } });
+    await vi.waitFor(() => {
+      const saved = saves.at(-1)?.agent_profiles[1];
+      expect(saved).toMatchObject({
+        kind: "codex",
+        command: "~/bin/claude",
+        bare: true,
+      });
+      // What only Claude takes would refuse the save.
+      expect(saved).not.toHaveProperty("advisor");
+    });
+  });
+
+  it("takes an emptied command as the kind's own program", async () => {
+    const { saves } = await open(
+      "エージェント",
+      testConfig({
+        agent_profiles: [{ ...PROFILES[0]!, command: "/opt/codex" }],
+      }),
+    );
+    const command = screen.getByLabelText("エージェントのコマンド");
+    fireEvent.change(command, { target: { value: "" } });
+    fireEvent.keyDown(command, { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agent_profiles[0]?.command).toBe("codex");
+    });
   });
 
   it("keeps a renamed variable where it was", async () => {
     const { saves } = await open(
       "エージェント",
       testConfig({
-        agentProfiles: [
+        agent_profiles: [
           {
             id: "codex",
-            displayName: "Codex",
+            display_name: "Codex",
             kind: "codex",
             command: "codex",
             args: [],
             env: { FIRST: "1", SECOND: "2" },
-            secretEnv: {},
-            hidden: false,
-            description: "",
-            advisor: "",
-            bare: false,
           },
         ],
       }),
@@ -333,16 +475,31 @@ describe("a collection of agent profiles", () => {
     fireEvent.keyDown(name, { key: "Enter" });
 
     await vi.waitFor(() => {
-      expect(Object.keys(saves.at(-1)?.agentProfiles[0].env ?? {})).toEqual([
+      expect(Object.keys(saves.at(-1)?.agent_profiles[0].env ?? {})).toEqual([
         "RENAMED",
         "SECOND",
       ]);
     });
   });
 
-  // statiolake/project-items#337: nothing chooses a terminal or a GUI.
+  it("adds a variable once it has a name, its value typed next in the same row", async () => {
+    const { saves } = await open(
+      "エージェント",
+      testConfig({ agent_profiles: PROFILES }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "変数を追加" }));
+    const name = screen.getByLabelText("環境変数 1 の名前");
+    fireEvent.change(name, { target: { value: "EDITOR" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agent_profiles[0]?.env).toEqual({ EDITOR: "" });
+    });
+    expect(screen.getByLabelText("環境変数 1 の名前")).toBe(name);
+  });
+
+  // Nothing chooses a terminal or a GUI.
   it("offers no choice of how a profile's agents are shown, in the profile or app-wide", async () => {
-    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
+    await open("エージェント", testConfig({ agent_profiles: PROFILES }));
     expect(screen.queryByLabelText("エージェントの表示方法")).toBeNull();
   });
 
@@ -354,7 +511,7 @@ describe("a collection of agent profiles", () => {
   });
 
   it("says in the runtime's help that every kind but custom starts as a GUI", async () => {
-    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
+    await open("エージェント", testConfig({ agent_profiles: PROFILES }));
     expect(
       screen.getByText(
         "DevHub が状態を読み取る方法を決める。その他（custom）はターミナルで、それ以外は GUI で起動する。",
@@ -366,11 +523,9 @@ describe("a collection of agent profiles", () => {
     const { saves } = await open("一般", testConfig({}));
     fireEvent.click(screen.getByLabelText("上限後に再開"));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agents.resumeAfterLimit).toBe(false);
+      expect(saves.at(-1)?.agents.resume_after_limit).toBe(false);
     });
-    const field = screen.getByLabelText(
-      "使用量の上限リセット後に送るメッセージ",
-    );
+    const field = screen.getByLabelText("使用上限のリセット後に送るメッセージ");
     expect(field).toHaveValue("続けて");
     fireEvent.change(field, { target: { value: "   " } });
     fireEvent.blur(field);
@@ -378,7 +533,57 @@ describe("a collection of agent profiles", () => {
     fireEvent.change(field, { target: { value: "Please go on" } });
     fireEvent.blur(field);
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agents.resumeAfterLimitMessage).toBe("Please go on");
+      expect(saves.at(-1)?.agents.resume_after_limit_message).toBe(
+        "Please go on",
+      );
+    });
+  });
+
+  it("edits the commands asked about, and names the profiles they do not reach", async () => {
+    const profile = (
+      display_name: string,
+      kind: "claude" | "codex",
+      args: string[],
+    ) => ({
+      id: display_name.toLowerCase(),
+      display_name,
+      kind,
+      command: kind,
+      args,
+      env: {},
+    });
+    const { saves } = await open(
+      "一般",
+      testConfig({
+        agent_profiles: [
+          profile("Reached", "claude", []),
+          profile("Filed", "claude", ["--settings", "own.json"]),
+          profile("Other", "codex", []),
+        ],
+      }),
+    );
+    expect(screen.getByText(/「Other」には効かない/u)).toHaveTextContent(
+      "「Filed」には効かない",
+    );
+    expect(screen.queryByText(/「Reached」/u)).toBeNull();
+    const field = screen.getByLabelText("実行前に確認するコマンド");
+    expect(field).toHaveValue("ssh, scp, sftp, rsync, mosh");
+    fireEvent.change(field, { target: { value: "ssh *" } });
+    fireEvent.blur(field);
+    expect(field).toBeInvalid();
+    fireEvent.change(field, { target: { value: "ssh, git push" } });
+    fireEvent.blur(field);
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.ask_before_commands).toEqual([
+        "ssh",
+        "git push",
+      ]);
+    });
+    const mode = screen.getByLabelText("Antigravity の権限モード");
+    expect(mode).toHaveValue("auto");
+    fireEvent.change(mode, { target: { value: "accept-edits" } });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.antigravity.mode).toBe("accept-edits");
     });
   });
 
@@ -428,7 +633,7 @@ describe("a collection of agent profiles", () => {
   });
 
   it("says the collection is empty", async () => {
-    await open("エージェント", testConfig({ agentProfiles: [] }));
+    await open("エージェント", testConfig({ agent_profiles: [] }));
     expect(
       screen.getByText("エージェントプロファイルがありません"),
     ).toBeInTheDocument();
@@ -436,24 +641,107 @@ describe("a collection of agent profiles", () => {
 });
 
 /** A configuration with two triggers in it, so the tree has two branches. */
-function withCommitAction(): SettingsConfig {
+function withCommitAction(): Config {
   const base = testConfig({});
   return {
     ...base,
-    agentActions: [
-      ...base.agentActions,
+    agent_actions: [
+      ...base.agent_actions,
       {
         trigger: "commit",
         id: "commit_changes",
-        displayName: "変更をコミット",
+        display_name: "変更をコミット",
         template: "commit it",
-        confirmBeforeSend: true,
+        confirm_before_send: true,
         button: true,
         enabled: true,
       },
     ],
   };
 }
+
+describe("the API keys Claude goes on with", () => {
+  const WORK = "devhub://work/anthropic-api-key";
+  const OWN = "devhub://local/anthropic-api-key";
+  const withKeys = (keys: readonly string[]) =>
+    testConfig({ claude: { ...testConfig().claude, api_keys: keys } });
+
+  it("are named by reference and put in the order they are used", async () => {
+    const { saves } = await open("一般", withKeys([WORK]));
+    fireEvent.click(
+      screen.getByRole("button", { name: "シークレットの参照を追加" }),
+    );
+    const added = screen.getByLabelText("API キーを使う順（追加）");
+    fireEvent.change(added, { target: { value: ` ${OWN} ` } });
+    fireEvent.blur(added);
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.claude.api_keys).toEqual([WORK, OWN]);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "API キーを使う順 2 を上に移動" }),
+    );
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.claude.api_keys).toEqual([OWN, WORK]);
+    });
+  });
+
+  it("are never the keys themselves, nor one reference twice", async () => {
+    const { saves } = await open("一般", withKeys([WORK, OWN]));
+    const second = screen.getByLabelText("API キーを使う順 2");
+    fireEvent.change(second, { target: { value: "sk-not-a-reference" } });
+    fireEvent.blur(second);
+    expect(second).toBeInvalid();
+    expect(
+      screen.getByText(/参照は devhub:\/\/<名前空間>\/<名前>/u),
+    ).toBeVisible();
+    fireEvent.change(second, { target: { value: WORK } });
+    fireEvent.blur(second);
+    expect(second).toBeInvalid();
+    expect(screen.getByText("同じ参照がもう一覧にあります。")).toBeVisible();
+    expect(saves).toEqual([]);
+  });
+});
+
+describe("the boards the Orchestrator watches", () => {
+  const base = testConfig().orchestrator;
+  const github = {
+    projects: ["my-org/7"],
+    interval: "90s",
+    workflows: { "my-org/7": [] },
+    default_workflow: "my-org/7",
+  };
+
+  it("are edited with their workflows, which only the file sets, kept", async () => {
+    const { saves } = await open(
+      "一般",
+      testConfig({ orchestrator: { ...base, github } }),
+    );
+    const field = screen.getByLabelText("Orchestrator の GitHub Projects");
+    fireEvent.change(field, { target: { value: "my-org/7, my-org/8" } });
+    fireEvent.blur(field);
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.orchestrator.github).toEqual({
+        ...github,
+        projects: ["my-org/7", "my-org/8"],
+      });
+    });
+  });
+
+  it("are not taken away while the file has their workflow", async () => {
+    const { saves } = await open(
+      "一般",
+      testConfig({ orchestrator: { ...base, github } }),
+    );
+    const field = screen.getByLabelText("Orchestrator の GitHub Projects");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+    expect(field).toBeInvalid();
+    expect(
+      screen.getByText(/^my-org\/7 のワークフローがあるのに/u),
+    ).toBeVisible();
+    expect(saves).toEqual([]);
+  });
+});
 
 describe("the actions an agent is sent", () => {
   it("lists the person's own actions, and lets them add and remove one", async () => {
@@ -466,18 +754,69 @@ describe("the actions an agent is sent", () => {
     fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
 
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions).toHaveLength(2);
+      expect(saves.at(-1)?.agent_actions).toHaveLength(2);
     });
     // Generated, not typed: an id is what the file keys the table on, so it is
     // chosen once here and never again.
-    expect(saves.at(-1)?.agentActions[1]?.id).toMatch(
+    expect(saves.at(-1)?.agent_actions[1]?.id).toMatch(
       /^action-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "アクションを削除" }));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions).toHaveLength(1);
+      expect(saves.at(-1)?.agent_actions).toHaveLength(1);
     });
+  });
+
+  it("keeps an action selected as it moves to another trigger's group", async () => {
+    await open("アクション", testConfig({}));
+    fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
+    const name = screen.getByLabelText<HTMLInputElement>("Agent Action の名前");
+    expect(name.value).toBe("新しいアクション");
+    fireEvent.change(screen.getByLabelText("Agent Action のトリガー"), {
+      target: { value: ACTION_TRIGGERS.at(-1) },
+    });
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Agent Action の名前").value,
+    ).toBe("新しいアクション");
+    expect(
+      screen
+        .getAllByRole("option")
+        .find((one) => one.getAttribute("aria-selected") === "true"),
+    ).toHaveTextContent("新しいアクション");
+  });
+
+  it("offers to move an action only where its own group has a place for it", async () => {
+    const { saves } = await open("アクション", testConfig({}));
+    const up = () => screen.getByRole("button", { name: "上に移動" });
+    const down = () => screen.getByRole("button", { name: "下に移動" });
+    // The only one of its group.
+    expect(up()).toBeDisabled();
+    expect(down()).toBeDisabled();
+
+    // A second in the group, under the first, and selected.
+    fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
+    expect(up()).toBeEnabled();
+    expect(down()).toBeDisabled();
+
+    fireEvent.click(up());
+    expect(up()).toBeDisabled();
+    expect(down()).toBeEnabled();
+    await vi.waitFor(() => {
+      expect(
+        saves.at(-1)?.agent_actions.map((one) => one.display_name),
+      ).toEqual(["新しいアクション", "Issue に取り組む"]);
+    });
+  });
+
+  it("does not remove one DevHub ships, and says what to do instead", async () => {
+    const { saves } = await open("アクション", testConfig({}));
+    const remove = screen.getByRole("button", { name: "アクションを削除" });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute("title", expect.stringContaining("オフ"));
+    expect(screen.getByText(/付属のアクションは削除できない/u)).toBeVisible();
+    fireEvent.click(remove);
+    expect(saves).toEqual([]);
   });
 
   it("saves the name and the wording", async () => {
@@ -487,14 +826,14 @@ describe("the actions an agent is sent", () => {
     fireEvent.change(name, { target: { value: "Review it" } });
     fireEvent.blur(name);
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[0]?.displayName).toBe("Review it");
+      expect(saves.at(-1)?.agent_actions[0]?.display_name).toBe("Review it");
     });
 
     const message = screen.getByLabelText("Agent Action のメッセージ");
     fireEvent.change(message, { target: { value: "review {{ISSUE_URL}}" } });
     fireEvent.blur(message);
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[0]?.template).toBe(
+      expect(saves.at(-1)?.agent_actions[0]?.template).toBe(
         "review {{ISSUE_URL}}",
       );
     });
@@ -519,11 +858,11 @@ describe("the actions an agent is sent", () => {
     fireEvent.click(options()[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions).toHaveLength(3);
+      expect(saves.at(-1)?.agent_actions).toHaveLength(3);
     });
     // Beside the one it was added next to, not at the end of a list whose
     // order spans four triggers.
-    expect(saves.at(-1)?.agentActions[2]?.trigger).toBe("commit");
+    expect(saves.at(-1)?.agent_actions[2]?.trigger).toBe("commit");
   });
 
   it("saves the per-action review toggle", async () => {
@@ -531,7 +870,7 @@ describe("the actions an agent is sent", () => {
     expect(saves).toHaveLength(0);
     fireEvent.click(screen.getByLabelText("送信前に確認"));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[0]?.confirmBeforeSend).toBe(false);
+      expect(saves.at(-1)?.agent_actions[0]?.confirm_before_send).toBe(false);
     });
   });
 
@@ -539,9 +878,9 @@ describe("the actions an agent is sent", () => {
     const { saves } = await open("アクション", testConfig({}));
     fireEvent.click(screen.getByLabelText("このアクションを提供"));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[0]?.enabled).toBe(false);
+      expect(saves.at(-1)?.agent_actions[0]?.enabled).toBe(false);
     });
-    expect(saves.at(-1)?.agentActions[0]?.template.length).toBeGreaterThan(0);
+    expect(saves.at(-1)?.agent_actions[0]?.template.length).toBeGreaterThan(0);
   });
 
   it("saves whether a Smart Button action is drawn as a button", async () => {
@@ -549,10 +888,10 @@ describe("the actions an agent is sent", () => {
     fireEvent.click(options()[1] as HTMLElement);
     fireEvent.click(screen.getByLabelText("Smart Buttons として表示"));
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[1]?.button).toBe(false);
+      expect(saves.at(-1)?.agent_actions[1]?.button).toBe(false);
     });
     // Still there, and still offered: the Agent actions sheet lists it.
-    expect(saves.at(-1)?.agentActions[1]?.enabled).toBe(true);
+    expect(saves.at(-1)?.agent_actions[1]?.enabled).toBe(true);
   });
 
   it("has no button switch for an Issue action, which is not a button", async () => {
@@ -562,7 +901,7 @@ describe("the actions an agent is sent", () => {
 
   /**
    * A reset is not a save the page composes: the defaults live in the model,
-   * which this page has never read. So it names the keys and main writes them.
+   * which this page has never read. So it names the settings and main writes them.
    *
    * The way it asks is the way this application asks everything — a `Picker`
    * with as many rows as there are answers and the safe one first, so the row
@@ -573,7 +912,7 @@ describe("the actions an agent is sent", () => {
     const { resets, saves } = await open("アクション", testConfig({}));
     fireEvent.click(
       screen.getByRole("button", {
-        name: /Agent Action をデフォルトに戻す/u,
+        name: "「アクション」の設定をデフォルトに戻す",
       }),
     );
     const question = await screen.findByRole("alertdialog");
@@ -583,11 +922,11 @@ describe("the actions an agent is sent", () => {
     );
     fireEvent.click(
       within(question).getByRole("button", {
-        name: /Agent Action をリセット/u,
+        name: "デフォルトに戻す",
       }),
     );
     await vi.waitFor(() => {
-      expect(resets).toEqual([["agentActions"]]);
+      expect(resets).toEqual([["agent_actions"]]);
     });
     expect(saves).toHaveLength(0);
   });
@@ -596,7 +935,7 @@ describe("the actions an agent is sent", () => {
     const { resets } = await open("アクション", testConfig({}));
     fireEvent.click(
       screen.getByRole("button", {
-        name: /Agent Action をデフォルトに戻す/u,
+        name: "「アクション」の設定をデフォルトに戻す",
       }),
     );
     const question = await screen.findByRole("alertdialog");
@@ -613,11 +952,77 @@ describe("the actions an agent is sent", () => {
   it("offers the same link, named for its screen, on a form screen too", async () => {
     await open("一般", testConfig({}));
     const link = screen.getByRole("button", {
-      name: "一般設定 をデフォルトに戻す",
+      name: "「一般」の設定をデフォルトに戻す",
     });
     expect(link).toHaveTextContent("デフォルトに戻す");
-    expect(link).toHaveClass("sf-reset-link");
   });
+
+  // A page a case: each is a whole page drawn, one of them every line of the
+  // key table.
+  it.each([
+    "一般",
+    "ワークスペース",
+    "エージェント",
+    "アクション",
+    "キーボード",
+    "ターミナル",
+    "エディタ",
+    "拡張機能",
+    "詳細",
+  ])(
+    "resets the settings the screen has rows for, wherever in the file they are, and no other (%s)",
+    async (tab) => {
+      const { resets } = await open(tab, testConfig({}));
+      fireEvent.click(
+        screen.getByRole("button", { name: /をデフォルトに戻す$/u }),
+      );
+      const question = await screen.findByRole("alertdialog");
+      expect(question).toHaveTextContent(`「${tab}」の設定を`);
+      fireEvent.click(
+        within(question).getByRole("button", { name: "デフォルトに戻す" }),
+      );
+      await vi.waitFor(() => {
+        expect(resets).toHaveLength(1);
+      });
+      const rows = resets[0]!;
+      expect(rows.length).toBeGreaterThan(0);
+      expect(new Set(rows).size).toBe(rows.length);
+      // Settings there are, which a reset can give a default.
+      const defaults = defaultConfig();
+      expect(
+        rows.reduce(
+          (config, row) => withDefault(config, defaults, row),
+          defaults,
+        ),
+      ).toEqual(defaults);
+      if (tab === "一般") {
+        expect(rows).toEqual(
+          expect.arrayContaining([
+            "general.notify_sound",
+            "appearance.terminal_font_size",
+            "agents.claude.model",
+            "claude.api_keys",
+            "terminal.agent_access",
+            "orchestrator.auto_off.enabled",
+            "orchestrator.timers",
+          ]),
+        );
+        expect(rows).not.toContain("terminal.history_lines");
+      }
+      // Not `appearance`, whose rows are on 一般, nor the socket, which has
+      // its own question.
+      if (tab === "ターミナル")
+        expect([...rows].sort()).toEqual([
+          "runtimes.tmux_args",
+          "terminal.history_lines",
+          "terminal.mac_option_is_meta",
+          "terminal.remote_clipboard_read",
+          "terminal.shell",
+        ]);
+      if (tab === "詳細")
+        expect([...rows].sort()).toEqual(["runtimes.git", "runtimes.op"]);
+    },
+  );
 
   /**
    * The identifier is DevHub's, not the person's. It used to be a field on
@@ -630,21 +1035,21 @@ describe("the actions an agent is sent", () => {
     const { saves } = await open(
       "アクション",
       testConfig({
-        agentActions: [
+        agent_actions: [
           {
             id: "implement",
-            displayName: "Work on it",
+            display_name: "Work on it",
             template: "a",
-            confirmBeforeSend: true,
+            confirm_before_send: true,
             trigger: "issue",
             button: false,
             enabled: true,
           },
           {
             id: "review",
-            displayName: "Review it",
+            display_name: "Review it",
             template: "b",
-            confirmBeforeSend: true,
+            confirm_before_send: true,
             trigger: "issue",
             button: false,
             enabled: true,
@@ -658,10 +1063,12 @@ describe("the actions an agent is sent", () => {
     fireEvent.change(name, { target: { value: "Review it too" } });
     fireEvent.blur(name);
     await vi.waitFor(() => {
-      expect(saves.at(-1)?.agentActions[0]?.displayName).toBe("Review it too");
+      expect(saves.at(-1)?.agent_actions[0]?.display_name).toBe(
+        "Review it too",
+      );
     });
     for (const save of saves) {
-      expect(save.agentActions.map((item) => item.id)).toEqual([
+      expect(save.agent_actions.map((item) => item.id)).toEqual([
         "implement",
         "review",
       ]);
@@ -674,5 +1081,22 @@ describe("the actions an agent is sent", () => {
     expect(note).toHaveTextContent("{{ISSUE_URL}}");
     expect(note).toHaveTextContent("{{ISSUE_NO}}");
     expect(note).toHaveTextContent(/\$name で始まる行はスキルとして送る/u);
+    expect(note).not.toHaveTextContent("値がなく");
+  });
+
+  it("names a variable of the message that only another trigger fills, and no text of the person's own", async () => {
+    const base = testConfig({});
+    await open("アクション", {
+      ...base,
+      agent_actions: base.agent_actions.map((action) => ({
+        ...action,
+        template: "{{ISSUE_URL}} {{BRANCH}} {{MINE}}",
+      })),
+    });
+    const note = screen.getByText(/は送信時に置き換える/u);
+    expect(note).toHaveTextContent(
+      "{{BRANCH}} はこのトリガーでは値がなく、送信前に確認する。",
+    );
+    expect(note).not.toHaveTextContent("MINE");
   });
 });

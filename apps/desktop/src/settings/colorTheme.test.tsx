@@ -9,7 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -17,7 +17,7 @@ afterEach(() => {
 
 async function open() {
   const { saves, client } = testClient(testConfig());
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   fireEvent.click(await screen.findByRole("tab", { name: "一般" }));
   return { saves };
 }

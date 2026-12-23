@@ -10,8 +10,8 @@ import type {
   LspServerRow,
 } from "../../context";
 import { lspInfoText } from "../../lspInfo";
-import { flush } from "../../testing/pending";
-import { vim, type Vim } from "../../testing/vim";
+import { flush } from "../../pending.testKit";
+import { vim, type Vim } from "../../vim.testKit";
 import { lsp, lspWords } from "./lsp";
 
 const RUNNING: LspServerRow = {
@@ -29,6 +29,7 @@ class FakeServers implements LspHost {
   readonly asked: string[] = [];
   rows: readonly LspServerRow[] = [RUNNING];
   problems: readonly string[] = [];
+  waits: readonly string[] = [];
   refuse: string | undefined;
   #answer<T>(what: string, value: T): Promise<T> {
     this.asked.push(what);
@@ -43,7 +44,11 @@ class FakeServers implements LspHost {
       language: "rust",
       rows: this.rows,
       problems: this.problems,
+      waits: this.waits,
     };
+  }
+  add(language: string) {
+    return this.#answer(`add ${language}`, undefined);
   }
   restart(name: string | undefined) {
     return this.#answer(`restart ${String(name)}`, ["rust-analyzer"]);
@@ -105,7 +110,7 @@ describe(":lsp", () => {
     host.rows = [];
     v.keys(":lsp info<CR>");
     expect(v.engine.message?.text).toBe(
-      "このワークスペースには言語サーバーが設定されていません",
+      "このワークスペースには言語サーバーが設定されていません。:lsp add で、このファイルの言語のものを設定に追加できます",
     );
     expect(v.engine.lastFailed).toBe(false);
   });
@@ -134,6 +139,7 @@ describe(":lsp", () => {
         },
       ],
       problems: ["machine+toolchain: settings.toml: refused"],
+      waits: ["ui: ホストを起動しています"],
     };
     expect(lspInfoText(view).split("\n")).toEqual([
       "言語サーバー: main.go (go)",
@@ -143,11 +149,22 @@ describe(":lsp", () => {
       "",
       "問題:",
       "  machine+toolchain: settings.toml: refused",
+      "",
+      "待っているもの:",
+      "  ui: ホストを起動しています",
     ]);
     // Nothing but what keeps servers away is still said, never "none configured".
     expect(lspInfoText({ ...view, rows: [] })).toContain(
       "machine+toolchain: settings.toml: refused",
     );
+  });
+
+  it("opens Settings at the server to add for the buffer's language", async () => {
+    const { v, host } = lspVim();
+    v.keys(":lsp add<CR>");
+    await flush();
+    expect(host.asked).toEqual(["add plaintext"]);
+    expect(v.engine.message).toBeUndefined();
   });
 
   it("restarts and stops by name or all, saying which", async () => {
@@ -179,13 +196,14 @@ describe(":lsp", () => {
     expect(host.asked).toEqual(["trace undefined", "trace pyright"]);
     v.keys(":lsp log<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp log: info、restart、stop、trace、format のいずれでもありません",
+      "E: :lsp log: info、add、restart、stop、trace、format のいずれでもありません",
     );
   });
 
   it("completes its subcommands, then a server's name for those that take one", () => {
     expect(lspWords([], ["gopls"])).toEqual([
       "info",
+      "add",
       "restart",
       "stop",
       "trace",
@@ -210,7 +228,7 @@ describe(":lsp", () => {
     });
     v.keys(":lsp enable<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp enable: info、restart、stop、trace、format のいずれでもありません",
+      "E: :lsp enable: info、add、restart、stop、trace、format のいずれでもありません",
     );
     v.keys(":lsp info x<CR>");
     expect(v.engine.message?.text).toBe("E488: 余分な文字があります");

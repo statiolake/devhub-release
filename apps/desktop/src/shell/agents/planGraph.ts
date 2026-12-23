@@ -33,18 +33,21 @@
  * Pure: the board in, positions out.
  */
 
+import { refId, taskRef, type NodeRef } from "../../model/plan";
+import type { GateId, TaskId } from "../../model/orchestrationIds";
+import type { FailureShown } from "../../model/failedAct";
 import type { TaskStateKind } from "../../model/taskState";
 import type {
   GateWire,
   OrchestratorBoardWire,
-  TaskPlanWire,
-} from "../../ipc/contract";
+  TaskWire,
+} from "../../ipc/orchestratorBoard";
 
 /**
  * What a node is, at a glance: a task's state (`model/taskState.ts`, by
- * the one function), or a gate.
+ * the one function), or a gate. `none`: a task with no state (a DevHub bug
+ * being repaired): no word.
  */
-/** `none`: a task with no state (a DevHub bug being repaired): no word. */
 export type GraphNodeState = Exclude<TaskStateKind, "done"> | "gate" | "none";
 
 export interface GraphNode {
@@ -52,7 +55,7 @@ export interface GraphNode {
   readonly ref: string;
   readonly kind: "task" | "gate";
   /** The task's id; absent for a gate. */
-  readonly taskId?: number;
+  readonly taskId?: TaskId;
   readonly label: string;
   readonly title: string;
   readonly state: GraphNodeState;
@@ -62,18 +65,16 @@ export interface GraphNode {
    * A gate DevHub cannot check: its last check (and what it found) and its
    * next, as the review asks it.
    */
-  readonly check?: {
-    readonly lastAt?: number;
-    readonly lastNote?: string;
-    readonly nextAt?: number;
-  };
+  readonly check?: GateWire["check"];
   readonly stalled: boolean;
   /** Runnable with no agent: the leader is asked for one (`task.notice`). */
   readonly unowned?: true;
-  /** A task's state (`TaskPlanWire.place`), its number with it. */
-  readonly place?: TaskPlanWire["place"];
+  /** A task's state in full (`TaskWire.state`): its words are read off it. */
+  readonly place?: TaskWire["state"];
   /** 処理中 held for a member's run slot (`TaskWire.queued`): marked Queued. */
   readonly queued?: true;
+  /** What DevHub failed to do for it and tries again (`TaskWire.retry`): marked with when. */
+  readonly retry?: FailureShown;
   /**
    * Its close or drop held at work left in its worktrees
    * (`TaskWire.cleanupHold`), whatever its state: marked until the leader
@@ -85,7 +86,7 @@ export interface GraphNode {
   /** Pinned by the person (`TaskWire.pinned`): goes as in full in any mode. */
   readonly pinned?: true;
   /** Gates before it that wait only on its own work: they hold nothing. */
-  readonly voidGates?: readonly number[];
+  readonly voidGates?: readonly GateId[];
   /** Its own deadline, else the latest finish derived for it. */
   readonly due?: number;
   readonly layer: number;
@@ -109,6 +110,9 @@ export interface PlanGraph {
   readonly height: number;
 }
 
+/** One beat of the ripple of a node awaiting an answer (`--ripple-beat`, planGraph.css). */
+export const RIPPLE_MS = 2400;
+
 export const NODE_WIDTH = 260;
 export const NODE_HEIGHT = 60;
 /** Between two nodes of a column. */
@@ -127,16 +131,13 @@ interface Draft {
 
 /** The open tasks and unmet gates of `board`, laid out (see the module). */
 export function planGraph(
-  board: Pick<
-    OrchestratorBoardWire,
-    "answer" | "inProgress" | "waiting" | "plan"
-  >,
+  board: Pick<OrchestratorBoardWire, "tasks" | "plan">,
 ): PlanGraph {
-  const tasks = [...board.answer, ...board.inProgress, ...board.waiting];
+  const tasks = board.tasks;
   const gates = board.plan.gates;
   const drafts = new Map<string, Draft>();
   for (const task of tasks) {
-    const ref = `t${String(task.id)}`;
+    const ref = taskRef(task.id);
     const risk = task.plan.risk;
     const due = task.plan.deadline?.at ?? task.plan.latestFinish?.at;
     drafts.set(ref, {
@@ -148,10 +149,7 @@ export function planGraph(
         label: `%${String(task.id)}`,
         title: task.title,
         // Its state, by the one function (`taskStateOf`), as main read it.
-        state:
-          task.plan.place === undefined || task.plan.place.kind === "done"
-            ? "none"
-            : task.plan.place.kind,
+        state: task.state.kind === "done" ? "none" : task.state.kind,
         stalled: false,
         ...(risk === "behind" || risk === "late" || risk === "overdue"
           ? { risk }
@@ -162,10 +160,11 @@ export function planGraph(
           : { voidGates: task.plan.voidGates }),
         ...(due === undefined ? {} : { due }),
         ...(task.queued === true ? { queued: true as const } : {}),
+        ...(task.retry === undefined ? {} : { retry: task.retry }),
         ...(task.cleanupHold === undefined
           ? {}
           : { cleanupHeld: true as const }),
-        place: task.plan.place,
+        place: task.state,
       },
       preds: task.plan.after.map((one) => one.ref),
     });
@@ -227,19 +226,21 @@ export function planGraph(
     return { from, to, chain };
   });
   const isDummy = (item: string) => item.startsWith("~");
+  const taskOf = (ref: string) => drafts.get(ref)?.node.taskId;
+  const groupOf = (ref: string) => (taskOf(ref) === undefined ? 1 : 0);
   const idOf = (ref: string) =>
-    isDummy(ref) ? 2e9 : Number(ref.slice(1)) + (ref.startsWith("g") ? 1e9 : 0);
+    isDummy(ref) ? 2e9 : refId(ref as NodeRef) + groupOf(ref) * 1e9;
   // The roots are the one column with an order (the person: 「順位つけてるのは
   // ルートだけ」): the tasks purely by their place in the plan order
   // (priority, every open task's) — not by the run queue, nor by what
   // they are doing — then every gate below them, each by the
   // highest-placed task it holds (so its line leaves near that task).
   // The other columns are free: ordered and placed for the simplest lines.
-  const groupOf = (ref: string) => (ref.startsWith("g") ? 1 : 0);
   const order = board.plan.run?.order ?? [];
   const rankOf = (ref: string): number => {
-    if (ref.startsWith("t")) {
-      const at = order.indexOf(Number(ref.slice(1)));
+    const task = taskOf(ref);
+    if (task !== undefined) {
+      const at = order.indexOf(task);
       return at < 0 ? order.length : at;
     }
     return Math.min(order.length, ...(down.get(ref) ?? []).map(rankOf));
@@ -398,21 +399,7 @@ function gateDraft(gate: GateWire): Draft {
       by: gate.by,
       stalled: gate.stalled === true,
       ...(gate.expectAt === undefined ? {} : { due: gate.expectAt }),
-      ...(gate.check === undefined
-        ? {}
-        : {
-            check: {
-              ...(gate.check.lastAt === undefined
-                ? {}
-                : { lastAt: gate.check.lastAt }),
-              ...(gate.check.lastNote === undefined
-                ? {}
-                : { lastNote: gate.check.lastNote }),
-              ...(gate.check.nextAt === undefined
-                ? {}
-                : { nextAt: gate.check.nextAt }),
-            },
-          }),
+      ...(gate.check === undefined ? {} : { check: gate.check }),
     },
     preds: [...gate.after],
   };

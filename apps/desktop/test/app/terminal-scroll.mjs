@@ -5,8 +5,10 @@
 // frame. The history is the view's own (the pty host's engine, `PtyView`;
 // tmux only holds the PTY). One scroll is one motion: it moves one way only,
 // a notch is one glide (one picture from the view, never a line first and
-// the rest a round trip later), it starts within two frames of the wheel,
-// and it rests on a whole row.
+// the rest a round trip later), no frame goes by before it starts in which
+// the page had what it needed, and it rests where its pixels end: a notch's
+// 120 px on, a flick where its momentum stops, between rows
+// (docs/terminal-mode.md, "The wheel").
 //
 //   ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs     (after the app's build)
 //
@@ -19,17 +21,17 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 // TypeScript with types only: Node strips them (22.18 and later).
-import { macFlick } from "../../src/shell/wheelMomentum.fixtures.ts";
+import { macFlick } from "../../src/shell/wheelMomentum.fixture.ts";
 
 const LINES = 800;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-scroll-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
@@ -179,7 +181,7 @@ try {
       await fetch(`http://127.0.0.1:${String(port)}/json/list`)
     ).json();
     // The window's one document, which draws the terminals.
-    const pane = targets.find((t) => t.url.includes("index.html"));
+    const pane = targets.find(isShellDocument);
     const seen =
       pane === undefined
         ? ""
@@ -193,8 +195,11 @@ try {
     );
   }
   await sleep(1500);
+  // The canvas holds the rows under the screen too (`VtFrame.below`), cut
+  // off at the screen while it rests on it: the screen is the canvas less
+  // what its clip cuts.
   const [width, height] = await page.evaluate(
-    "(() => { const c = document.querySelector('.control-grids canvas.grid-canvas'); return [parseFloat(c.style.width), parseFloat(c.style.height)]; })()",
+    "(() => { const c = document.querySelector('.control-grids canvas.grid-canvas'); const cut = /inset\\(\\S+ \\S+ ([\\d.]+)px/.exec(c.style.clipPath); return [parseFloat(c.style.width), parseFloat(c.style.height) - (cut ? Number(cut[1]) : 0)]; })()",
   );
   // The Workspace's pane: the one the page shows, by its size.
   const pane = app
@@ -225,14 +230,16 @@ try {
   const position = (s) => s.line * ch - s.at;
   const samples = () => page.evaluate("window.__samples.splice(0)");
   const settle = async () => {
-    // At rest: the page still, and no ghost beside the canvas.
+    // At rest: the page where it was at two looks before this one, and no
+    // ghost beside the canvas (when it was looked at is not part of it).
     let last = "";
+    let still = 0;
     for (let i = 0; i < 40; i += 1) {
       await sleep(150);
-      const now = String(
-        await page.evaluate("JSON.stringify(window.__sampleNow())"),
-      );
-      if (now === last) return;
+      const s = await page.evaluate("window.__sampleNow()");
+      const now = s ? `${String(s.line)}:${String(s.at)}` : "";
+      still = s && s.ghost === null && now === last ? still + 1 : 0;
+      if (still === 2) return;
       last = now;
     }
   };
@@ -286,15 +293,10 @@ try {
       );
     }
   };
-  /** At rest on a whole row, no ghost shown; its place (P). */
+  /** At rest, the grid alone drawing it (no ghost shown); its place (P). */
   const rests = async (name) => {
     const last = await page.evaluate("window.__sampleNow()");
     assert.equal(last.ghost, null, `${name}: a ghost still shown at rest`);
-    const rows = from(last) / ch;
-    assert.ok(
-      Math.abs(rows - Math.round(rows)) < 0.01,
-      `${name}: rests between rows, at P${String(from(last))}`,
-    );
     return from(last);
   };
   const wheel = (deltaY) =>
@@ -306,46 +308,124 @@ try {
       deltaY,
     });
 
-  // The wheel's round trip to the view and back is inside two frames.
-  const soon = (deltaY) =>
-    page.evaluate(`new Promise((resolve) => {
-      const el = document.querySelector('.control-grids');
-      const r = el.getBoundingClientRect();
-      const at = () => { const s = window.__sampleNow(); return s ? s.line + ':' + s.at : ''; };
-      const before = at();
-      el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${String(deltaY)}, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true }));
-      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(at() !== before), 0)));
-    })`);
-  const hops = () => {
+  // How soon a notch moves, in the page's own frames, counted from the one
+  // that takes the wheel (Chromium hands a page its input as a frame
+  // begins). In the history the page holds rows on either side of the
+  // screen, so the notch moves in that very frame. From the bottom nothing
+  // is above the screen until the view answers, so the lines leave in that
+  // frame and what they bring is drawn in the first frame after it comes:
+  // no frame goes by in which the page had what it needed. (That the view
+  // answers at once, not on its frame timer, is `ptyView.test.ts`'s.)
+  await page.evaluate(`(() => {
+    window.addEventListener('wheel', () => {
+      requestAnimationFrame((frame) => { window.__taken ??= frame; });
+    }, { capture: true, passive: true });
+    return true;
+  })()`);
+  const notch = async (delta) => {
+    await samples();
+    const before = position(await page.evaluate("window.__sampleNow()"));
+    await page.evaluate(
+      "(() => { window.__taken = undefined; window.__from = Date.now(); return true; })()",
+    );
+    await wheel(delta);
+    await settle();
+    const frames = await samples();
+    // The trace's times are the clock's whole milliseconds, a frame's the
+    // page's own: one set to the other where a millisecond begins.
+    const { taken, trace } = await page.evaluate(`(() => {
+      const from = Date.now();
+      let now = from;
+      while (now === from) now = Date.now();
+      const clock = now - performance.now();
+      return {
+        taken: window.__taken,
+        trace: window.__devhubKeyTrace()
+          .filter((e) => e.t >= window.__from)
+          .map((e) => ({ t: e.t - clock, text: e.text })),
+      };
+    })()`);
+    const at = (what) => {
+      const entry = trace.find((e) => what.test(e.text));
+      assert.ok(entry, `the page's trace says no ${String(what)}`);
+      return entry.t;
+    };
+    const own = frames.findIndex((s) => s.t === taken);
+    assert.ok(own >= 0, `no frame took the wheel: ${told(frames)}`);
+    const moved = frames.findIndex(
+      (s, n) => n >= own && Math.abs(position(s) - before) > 0.4,
+    );
+    assert.ok(moved >= 0, `nothing moved: ${told(frames)}`);
+    const sent = at(/lines sent$/u);
+    const came = at(/scrolled \S+ received$/u);
+    return {
+      /** The frame it moved in: 1 the wheel's own, 2 the next. */
+      frame: moved - own + 1,
+      /** Frames begun after the wheel's own and before its lines left. */
+      held: frames.filter((s, n) => n > own && s.t < sent).length,
+      /** Frames begun after the answer came and before one showed it. */
+      wasted: frames.filter((s, n) => n < moved && s.t >= came + 1).length,
+      /** The view's answer, ms from the lines leaving. */
+      answer: Math.round(came - sent),
+    };
+  };
+  const hops = (lines = 20) => {
     try {
       return app
         .cli(["--tell", "debug", "keys"], paths.workspaceA)
         .toString()
         .split("\n")
         .filter((line) => /wheel|scroll|frame|waits/u.test(line))
-        .slice(-20)
+        .slice(-lines)
         .join("\n");
     } catch (failure) {
       return `(debug keys failed: ${String(failure)})`;
     }
   };
-  for (const [name, delta] of [
-    ["up from the bottom", -120],
-    ["up in the history", -120],
-    ["down in the history", 120],
-  ]) {
-    const moved = await soon(delta);
-    await settle();
-    await samples();
-    await check(`a notch ${name}: moves within two frames`, async () => {
-      // Where the round trip went, hop by hop: the page's wheel and frames,
-      // and the pty host's view (`devhub --tell debug keys`).
-      if (!moved)
-        assert.fail(`nothing moved two frames after the wheel:\n${hops()}`);
+  const BOTTOM = "up from the bottom";
+  const notches = new Map();
+  for (let round = 0; round < 7; round += 1)
+    for (const [name, delta] of [
+      [BOTTOM, -120],
+      ["up in the history", -120],
+      ["down in the history", 120],
+      ["down to the bottom", 120],
+    ]) {
+      const one = await notch(delta);
       await rests(name);
+      notches.set(name, [...(notches.get(name) ?? []), one]);
+    }
+  for (const [name, all] of notches) {
+    const each = (what) => all.map((one) => one[what]).join(" ");
+    const counted = `the frame each moved in: ${each("frame")}; the view's answer, ms: ${each("answer")}`;
+    console.log(`# a notch ${name}: ${counted}`);
+    const never = (what, said) =>
+      assert.ok(
+        all.every((one) => one[what] === 0),
+        `${said}: ${each(what)} (${counted}):\n${hops(200)}`,
+      );
+    await check(`a notch ${name}: no frame is wasted`, () => {
+      never("held", "frames gone by before the lines left");
+      if (name === BOTTOM)
+        never("wasted", "frames gone by with the answer there, not drawn");
+      else
+        assert.ok(
+          all.every((one) => one.frame === 1),
+          `not in the wheel's own frame, with rows to show (${counted}):\n${hops(200)}`,
+        );
     });
+    // The answer inside one frame is the machine's as well as the app's: one
+    // notch can lose that to whatever else runs, most of them cannot.
+    if (name === BOTTOM)
+      await check(`a notch ${name}: most move within two frames`, () => {
+        const soon = all.filter((one) => one.frame <= 2).length;
+        assert.ok(
+          soon > all.length / 2,
+          `${String(soon)} of ${String(all.length)} (${counted}):\n${hops(200)}`,
+        );
+      });
   }
-  // The three notches' hops, kept in the log beside the verdicts: what a
+  // The last notches' hops, kept in the log beside the verdicts: what a
   // notch costs at each hop on this machine, pass or fail.
   console.log(
     hops()
@@ -354,26 +434,26 @@ try {
       .join("\n"),
   );
 
-  // Notches (a Linux wheel's 120 px): each one glide, one way, onto a row.
+  // Notches (a Linux wheel's 120 px): each one glide, one way, its 120 px.
   for (const [i, delta] of [-120, -120, -120, -120, 120, 120].entries()) {
     const before = from(await page.evaluate("window.__sampleNow()"));
     await wheel(delta);
     await settle();
     const frames = await samples();
     const name = `notch ${String(i + 1)} (${delta < 0 ? "up" : "down"})`;
-    await check(`${name}: one glide, one way, onto a row`, async () => {
-      assert.equal(motion(frames, Math.sign(delta)), 1, told(frames));
+    await check(`${name}: one glide, one way, its pixels`, async () => {
+      assert.ok(motion(frames, Math.sign(delta)) <= 1, told(frames));
       seamless(frames);
       const after = await rests(name);
       assert.ok(
-        Math.sign(after - before) === Math.sign(delta),
-        `${name}: did not move (${String(before)} to ${String(after)})`,
+        Math.abs(after - before - delta) <= 1,
+        `${name}: moved ${String(after - before)} px, not ${String(delta)}`,
       );
     });
   }
 
   // Trackpad flicks up, replayed at their own times (a Mac's, as
-  // `wheelMomentum.fixtures` has them): their momentum's lines never come
+  // `wheelMomentum.fixture.ts` has them): their momentum's lines never come
   // back. The event's time is the gesture's, whatever this page's timers.
   for (const [i, flick] of [
     { peak: 0.8, tau: 220, lift: 33, seed: 1 },
@@ -381,6 +461,7 @@ try {
     { peak: 3, tau: 220, lift: 33, seed: 2 },
   ].entries()) {
     const events = macFlick({ ...flick, dir: -1 });
+    const before = from(await page.evaluate("window.__sampleNow()"));
     await page.evaluate(`new Promise((resolve) => {
       const el = document.querySelector('.control-grids');
       const r = el.getBoundingClientRect();
@@ -397,10 +478,15 @@ try {
     await settle();
     const frames = await samples();
     const name = `flick ${String(i + 1)} (peak ${String(flick.peak)} px/ms)`;
-    await check(`${name}: one way only, onto a row`, async () => {
+    await check(`${name}: one way only, every pixel`, async () => {
       assert.ok(frames.length > 2, "no frames");
       motion(frames, -1);
-      await rests(name);
+      const total = events.reduce((sum, [px]) => sum + px, 0);
+      const after = await rests(name);
+      assert.ok(
+        Math.abs(after - before - total) <= 1,
+        `${name}: moved ${String(after - before)} px, its pixels ${String(total)}`,
+      );
     });
   }
 

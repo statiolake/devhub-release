@@ -101,7 +101,7 @@ use the `devhub-test` user; a simulation does not need that user.
 
 ### The phone
 
-Settings → General → Phone → Show QR code (`docs/web-ui.md`; enable
+設定 → 一般 → スマートフォン → QR コードを表示 (`docs/web-ui.md`; enable
 `[web]` in the settings tail, `host = "127.0.0.1"`, a fixed port).
 Screenshot the QR, decode it (jsQR on the PNG), and keep the `#signin=` URL
 in a mode-0600 file, never in a log or a report; it is a credential for the
@@ -158,10 +158,8 @@ verbatim): the inbox files are how you check what DevHub told an agent.
 the millisecond: what to read when DevHub closes or interrupts an agent and
 you need to know where in its turn it was.
 
-A real `claude` can stand in when the environment and permissions allow it.
-Under the cloud egress proxy, `claude -p` worked without any auth
-variables; check that before assuming you need a key, and never put a key
-in the scratch root. A real model is for the last pass of a wording change,
+A real `claude` can stand in where one is signed in. Never put a key in the
+scratch root. A real model is for the last pass of a wording change,
 not for the loop checks, since it is slow and not repeatable. The
 allowlisted environment drops `CLAUDE*`, so pass what a real CLI needs
 explicitly with `--env` and nothing more.
@@ -200,7 +198,9 @@ gone wrong before.
 4. **Editor.** Open a file; language server features if a server is
    configured (hover, go to definition, diagnostics: point a settings-tail
    `[editor.language_servers.<name>]` at a real one such as pyright if
-   installed, and say in the report when it was not); splits and moving
+   installed, and say in the report when it was not; none starts until the
+   folder is trusted: press 未信頼 in the status bar, or start with
+   `--trust <folder>`); splits and moving
    between them by chord; a modified buffer and **hot exit** (kill the app
    with the buffer dirty and reopen: the text is back, marked modified).
    _Look for_: a diagnostic that never clears, a chord that works in the
@@ -231,10 +231,10 @@ Keep a timeline: the app log and `puppet.log`, merged by time.
 
 A member the leader starts in a folder DevHub has not been told to trust
 waits on the trust sheet, which only the person answers: the start does
-not come up, and its task says so (`task show N`: `start: waiting for
-your trust answer for <folder>`; on the board, the task's popover and
-view). Answer it as the person would, on the picker page: check each row
-(`.trust-review-row .trust-review-box`) and press "Trust selected". A
+not come up, and its task says so (`task show N`: `start: 開始は <folder>
+についての信頼の回答待ち`; on the board, the task's popover and
+view). Answer it as the person would, on the picker: check each row
+(`.trust-review-row`) and press 「選択したものを信頼」. A
 start that never comes up with no such line is a finding.
 
 1. **Discovery.** Assigned issues appear as tasks; an untracked issue
@@ -265,7 +265,7 @@ start that never comes up with no such line is a finding.
 5. **Drafts, the running member, and the hour.** A member raises an
    escalation and goes on working: it is a draft (`escalation list --state
 draft`), not on the board; a second raise is another draft (never
-   refused), `escalation edit N` amends one; once the member stops it is shown (to
+   refused), `escalation edit N …` amends one; once the member stops it is shown (to
    the leader's screening, then the board). News reaches a member whose
    escalation is shown and it starts running: the escalation is withdrawn
    at once and the member told to `escalation reraise N` (as it was;

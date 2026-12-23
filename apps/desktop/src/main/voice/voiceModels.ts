@@ -21,14 +21,19 @@
  * again — and a file that changed since is not.
  */
 
-import { readFileSync, statSync, type Stats } from "node:fs";
+import { failureText } from "../../model/failure.js";
+import { ownDirectory } from "../../model/profile.js";
+import { drawnLine } from "../../model/notice.js";
+import { statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 import {
 	isVoiceModelId,
 	VOICE_MODEL_IDS,
 	type VoiceModelId,
-} from "../../ipc/voice.js";
+} from "../../model/voiceInput.js";
+import { JsonShapeRefused, readJsonFile } from "../storage/jsonFile.js";
+import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
 /** One model as `product.json` pins it. */
 export interface VoiceModelPin {
@@ -108,7 +113,7 @@ function pinOf(id: string, value: unknown): VoiceModelPin | undefined {
 
 /** `<userData>/devhub/whisper`: where downloaded models are kept. */
 export function voiceModelDirectory(userDataPath: string): string {
-	return join(userDataPath, "devhub", "whisper");
+	return join(ownDirectory(userDataPath), STATE_FOLDERS.whisper);
 }
 
 /** What `<file>.verified.json` says. */
@@ -148,34 +153,35 @@ export function verifiedRecord(
  */
 export function modelIsReady(directory: string, pin: VoiceModelPin): boolean {
 	try {
-		const stats = statSync(join(directory, pin.file));
-		const record = JSON.parse(
-			readFileSync(verifiedRecordPath(directory, pin.file), "utf8"),
-		) as Partial<VerifiedRecord>;
+		const stats = statSync(join(directory, pin.file), {
+			throwIfNoEntry: false,
+		});
+		const { value: record, refused } = readJsonFile(
+			verifiedRecordPath(directory, pin.file),
+			decodeVerified,
+			`${pin.label} はもう一度ダウンロードするまで使いません`,
+		);
+		if (refused !== undefined)
+			console.warn(`[devhub] [voice] ${drawnLine(refused)}`);
 		return (
-			stats.isFile() &&
+			record !== undefined &&
+			stats?.isFile() === true &&
 			record.size === stats.size &&
 			record.mtimeMs === stats.mtimeMs &&
 			record.sha1 === pin.sha1 &&
 			record.sha256 === pin.sha256
 		);
-	} catch {
+	} catch (error: unknown) {
+		console.warn(
+			`[devhub] [voice] ${pin.label} is not used until it is downloaded again: it could not be told whether it is there and checked (${failureText(error)})`,
+		);
 		return false;
 	}
 }
 
-/** Whether anything of `pin`'s is in `directory`: the model, or part of one. */
-export function modelHasFiles(directory: string, pin: VoiceModelPin): boolean {
-	for (const path of [
-		join(directory, pin.file),
-		partialPath(directory, pin.file),
-	]) {
-		try {
-			statSync(path);
-			return true;
-		} catch {
-			// Not there.
-		}
-	}
-	return false;
+function decodeVerified(value: unknown): VerifiedRecord {
+	const record = value as Partial<VerifiedRecord> | null;
+	if (typeof record?.size !== "number" || typeof record.mtimeMs !== "number")
+		throw new JsonShapeRefused("it does not say size and mtimeMs");
+	return record as VerifiedRecord;
 }

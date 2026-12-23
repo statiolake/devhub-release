@@ -2,12 +2,11 @@
  * The machine a Workspace's folder is on, as a value.
  *
  * Everything DevHub runs for a Workspace — `git`, tmux, the Agent pane's PTY,
- * the folder probes, the `HEAD` watcher — runs *somewhere*, and until now that
- * somewhere was "this Mac", spelled out forty times as a direct `spawn`, a
- * `node:fs/promises` call or an `fs.watch`. That is not a policy anything can
- * change; it is the absence of one.
+ * the folder probes, the `HEAD` watcher — runs *somewhere*: this machine, or a
+ * host. A direct `spawn`, `node:fs/promises` call or `fs.watch` says "here"
+ * where nothing can change it.
  *
- * So the machine becomes a `Runtime`: one interface with every way DevHub
+ * So the machine is a `Runtime`: one interface with every way DevHub
  * touches a Workspace's machine, obtained from a `WorkspaceLocation` by one
  * function (`runtimeFor`, in `registry.ts`). The rule that makes it worth
  * having is stated there and enforced by it — **`kind === "ssh"` appears in
@@ -19,26 +18,31 @@
  *
  * Nothing on a `Runtime` says which implementation it is. A caller that needs
  * to know is a caller that is about to grow the branch this file exists to
- * prevent; what it may read is `where`, which is a phrase for a sentence, and
+ * prevent; what it may read is `names`, which a sentence is made from, and
  * `cadence`, which is a number for a loop.
  */
 
+import type { ProgramEnded } from "../../model/endedWords.js";
+import type { MachineId } from "../../model/machineId.js";
 import type { TailscaleSignIn } from "./tailscaleCheck.js";
 import type { Buffer } from "node:buffer";
 import type { OperationDeadline } from "../terminal/command.js";
+import type { FileAsk, FileFound, FileSaved } from "./wholeFile.js";
 import type { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
-import type {
-	StreamLinkPorts,
-	StreamSink,
-	StreamSource,
-} from "../terminal/streamRun.js";
+import type { StreamEnds } from "../terminal/streamRun.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
-import type { RuntimeId } from "../../model/domain.js";
-import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
+import type { MachineSilence } from "../../model/machineSilence.js";
+import type { FollowFailed } from "./followedFolder.js";
+import {
+	errorWireAt,
+	NamedFailure,
+	plainReason,
+	withReason,
+} from "../../model/failure.js";
 import type { PathMap } from "./pathMap.js";
-
-export type { RuntimeId } from "../../model/domain.js";
+import type { Reason } from "../../model/refusal.js";
+import type { MachineNames } from "../../model/machineName.js";
 
 /**
  * What an answer bigger than its cap means.
@@ -68,7 +72,7 @@ export interface ExecRequest {
 	 *
 	 * A shell string is the one shape that cannot survive the trip: locally
 	 * `spawn` would have to be told to start a shell, and remotely the argv is
-	 * quoted into one command line by `shellQuote` (`quote.ts`) precisely so
+	 * quoted into one command line by `shellQuote` (`model/shellQuote.ts`) precisely so
 	 * that a branch name with a space, a quote or a `;` in it stays one word.
 	 * Handing this a string would mean the caller had already quoted, or had
 	 * already failed to.
@@ -79,10 +83,13 @@ export interface ExecRequest {
 	/**
 	 * Absent: the machine's own environment (`Runtime.environment`), the one a
 	 * terminal there gets — so a caller that names none cannot start a
-	 * program with an empty one, whose PATH finds none of the person's tools
-	 * (statiolake/project-items#315). Given: on this machine exactly this and
-	 * nothing more (a caller that keeps a program's environment narrow says
-	 * so by giving it); on a host, added to the host's login environment.
+	 * program with an empty one, whose PATH finds none of the person's tools.
+	 * Given: the whole of it, on every machine. DevHub puts nothing of the
+	 * machine's under it, so a caller that takes a variable away (git's
+	 * `GIT_DIR`) has it gone, and one that only adds some starts from
+	 * `Runtime.environment` itself. What sshd or a container gives every
+	 * command there (`HOME`, a `PATH` of its own) is the machine's, and is
+	 * under it still.
 	 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/**
@@ -101,10 +108,14 @@ export interface ExecRequest {
 	readonly onOutput?: (chunk: Buffer) => void;
 }
 
-export interface ExecResult {
-	readonly code: number | null;
-	readonly signal: string | null;
+/**
+ * How a program ended and what it wrote. It succeeded when `code` is 0;
+ * `code` is null for one a signal ended. Who reads the bytes as text says so
+ * in a type of its own.
+ */
+export interface ExecResult extends ProgramEnded {
 	readonly stdout: Buffer;
+	/** Bounded, and private where it may hold a secret: for classifying a refusal, never for a log line. */
 	readonly stderr: Buffer;
 }
 
@@ -130,14 +141,9 @@ export type PtyRequest = PtyLaunch;
  * cwd and environment an `exec` takes, and no deadline, because the program is
  * expected to outlive every deadline DevHub has.
  *
- * Past its reader, a stream's bytes can go two ways without passing through
- * the process that asked for it: `to` and `from`, one port each way, or a
- * `link` of numbered ports framed over both (`ipc/frames.ts`). The type has
- * one or the other, never both.
+ * Where its bytes go past its reader is `StreamEnds`.
  */
-export type StreamRequest = StreamRequestBase & StreamRequestEnds;
-
-interface StreamRequestBase {
+export type StreamRequest = StreamEnds & {
 	/** The program and its arguments — never a shell string. See `ExecRequest`. */
 	readonly argv: readonly string[];
 	/** Absolute, on the runtime's machine. */
@@ -146,53 +152,10 @@ interface StreamRequestBase {
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** Cancelling it is `kill()`. */
 	readonly cancel: CancellationToken;
-}
-
-type StreamRequestEnds =
-	| {
-			/**
-			 * Where the bytes go instead of `stdout`, which then yields none:
-			 * one end of a port whose other end is the process that reads them,
-			 * so that the process that asked for the stream never touches them
-			 * (a remote Agent's journal, read by the conversation engine).
-			 * `ended` still says how the program ended, here.
-			 */
-			readonly to?: StreamSink;
-			/**
-			 * Where the program's stdin comes from instead of a pipe held open:
-			 * one end of a port whose messages (`Uint8Array`s) are written to
-			 * it as they come; `null` or the port's close closes it. The process
-			 * that asked never touches these bytes either: the port is started
-			 * where the child runs (the process host, in main).
-			 */
-			readonly from?: StreamSource;
-			/**
-			 * Where the program's stderr goes, whole and in order, besides the
-			 * last bytes `ended` keeps: a sink as `to` is, ended with `null`
-			 * once stderr is over. For a caller that passes a command's two
-			 * outputs on as two (`devhub toolchain`).
-			 */
-			readonly errTo?: StreamSink;
-			readonly link?: undefined;
-	  }
-	| {
-			/**
-			 * Several ports over the program's stdin and stdout, each by the
-			 * number the program knows it by (`terminal/streamLink.ts`): its
-			 * stdout is frames for them, so `stdout` yields none, and its stdin
-			 * ends once every port is closed. A frame that breaks the rules
-			 * ends the stream, and `ended` rejects with why.
-			 */
-			readonly link: StreamLinkPorts;
-			readonly to?: undefined;
-			readonly from?: undefined;
-			readonly errTo?: undefined;
-	  };
+};
 
 /** How a stream's program ended, and the end of what it said on stderr. */
-export interface StreamEnd {
-	readonly code: number | null;
-	readonly signal: string | null;
+export interface StreamEnd extends ProgramEnded {
 	/** The last `STREAM_STDERR_BYTES` of it: the end is where a reason is. */
 	readonly stderr: Buffer;
 }
@@ -213,11 +176,11 @@ export interface StreamEnd {
  * ssh that could not reach its host, a container that is no longer running),
  * in the same words `exec` uses for that machine.
  *
- * Without `from` or `link`, the program's stdin is a pipe DevHub holds open
+ * Without a `source` or a `link`, the program's stdin is a pipe DevHub holds open
  * and never writes to, for the program's sake rather than DevHub's: EOF on it
  * is how a program on a far machine learns that DevHub let go of it. Killing
  * a local `ssh` or `docker exec` client sends no signal across; closing its
- * stdin does — and with `from`, closing the source is what closes it.
+ * stdin does — and with a `source`, closing the source is what closes it.
  */
 export interface ByteStream {
 	readonly stdout: AsyncIterable<Buffer>;
@@ -226,20 +189,22 @@ export interface ByteStream {
 	kill(): void;
 }
 
-/** What is at a path: the three answers a probe is allowed to give. */
-/** What `Runtime.deepestExisting` found. */
-export interface DeepestExisting {
-	/** Which of the chain it was: 0 is the path itself. */
-	readonly index: number;
-	/** That one, with its symlinks resolved. */
-	readonly path: string;
-	readonly isDirectory: boolean;
-}
+/** What `Runtime.deepestExisting` found: which of the chain (0 is the path itself), and that one. */
+export type DeepestExisting = { readonly index: number } & (
+	| {
+			/** It, with its symlinks resolved. */
+			readonly path: string;
+			readonly isDirectory: boolean;
+	  }
+	/** A link to nothing that is there: what it says. */
+	| { readonly link: string }
+);
 
+/** What is at a path: the three answers a probe is allowed to give. */
 export type FileKind = "directory" | "file" | "absent";
 
 /**
- * A path DevHub could not find out about.
+ * A path DevHub could not find out about, or could not write.
  *
  * Not-there is an answer (`"absent"`); could-not-look is this. The distinction
  * is the whole of `worktreeFolder.ts`'s top comment — a close that reads
@@ -254,10 +219,10 @@ export class RuntimeFileError extends NamedFailure {
 		options?: ErrorOptions,
 	) {
 		super(
-			withDetail(
-				errorWireAt("file_unreadable"),
-				`${path} を読み取れませんでした（${code ?? "unknown"}）`,
-			),
+			withReason(errorWireAt("file_unreadable"), {
+				message: `${path}: ${code ?? "unknown"}`,
+				shown: `${path}: ${code === undefined ? "理由は分かりません" : plainReason(code)}`,
+			}),
 			options,
 		);
 		this.name = "RuntimeFileError";
@@ -273,10 +238,9 @@ export interface DirEntry {
 /**
  * A `HEAD` watch, however it is implemented.
  *
- * Locally it is two `fs.watch`es; remotely it will be a poll. The caller gets
- * the same three words either way — it fires, or it does not, and it closes —
- * because the debounce, the failure map and the safety poll above it were
- * written against those three words and not against inotify.
+ * Locally it is two followed folders; remotely a poll. The caller gets the
+ * same words either way: it fires, it says that it cannot follow and that it
+ * does again (`followedFolder.ts`), and it closes.
  */
 export interface Watcher {
 	close(): void;
@@ -310,7 +274,7 @@ export interface RuntimeCadence {
  * runtime too, and reads as it should — one machine, connected, no latency.
  */
 export interface RuntimeReading {
-	readonly id: RuntimeId;
+	readonly id: MachineId;
 	readonly connected: boolean;
 	/** The ssh ControlMaster's pid, when there is one. */
 	readonly masterPid: number | undefined;
@@ -357,15 +321,23 @@ export interface RuntimeReading {
 
 /**
  * What a machine DevHub does not run on needs in order to have DevHub's
- * `devhub` command and the `/devhub` skill (`RemoteShellRuntime.terminalLauncher`):
+ * `devhub` command and the `/devhub` skill (`SshRuntime.terminalLauncher`):
  * the socket the command talks to, and the skill's text. The command itself
  * is the runtime's `devhub` delivery.
  */
 export interface TerminalLauncherSpec {
-	/** DevHub's control socket, on the machine DevHub is running on. */
+	/**
+	 * DevHub's control socket, on the machine DevHub is running on: which
+	 * DevHub this is, so what DevHub's files on a host are named by.
+	 */
 	readonly controlSocketPath: string;
+	/**
+	 * The socket here that this machine's requests come to and no other's
+	 * (`cli/hostRoads.ts`), listening: what the command there is forwarded to.
+	 */
+	readonly roadSocket: () => Promise<string>;
 	/** Called when the command's reachability changes after installation. */
-	readonly onStatusChange?: (unreachable: string | undefined) => void;
+	readonly onStatusChange?: (unreachable: Reason | undefined) => void;
 	/**
 	 * The `/devhub` skills' SKILL.md files by skill name (`devhub` and the
 	 * on-demand ones beside it), given the path of the `devhub` command they
@@ -404,7 +376,7 @@ export type TmuxProgram =
 			readonly path: string;
 			readonly environment: Readonly<Record<string, string>>;
 	  }
-	| { readonly kind: "unavailable"; readonly reason: string };
+	| { readonly kind: "unavailable"; readonly reason: Reason };
 
 /**
  * One of DevHub's own programs on a machine (the `devhub` command, `rg`), as an
@@ -412,11 +384,11 @@ export type TmuxProgram =
  */
 export type ToolProgram =
 	| { readonly kind: "resolved"; readonly path: string }
-	| { readonly kind: "unavailable"; readonly reason: string };
+	| { readonly kind: "unavailable"; readonly reason: Reason };
 
 /**
  * The Node one machine runs DevHub's own JavaScript on (the extension host,
- * `docs/editor-extensions.md`, "Hosts and the one RPC"), and the environment
+ * `docs/extensions.md`, "Hosts and the one RPC"), and the environment
  * it needs to be Node — `TmuxProgram`'s shape, so every host is started one
  * way, with `path` as the program and `environment` added to its own.
  *
@@ -431,20 +403,19 @@ export type NodeProgram =
 			readonly path: string;
 			readonly environment: Readonly<Record<string, string>>;
 	  }
-	| { readonly kind: "unavailable"; readonly reason: string };
+	| { readonly kind: "unavailable"; readonly reason: Reason };
 
-/** The identity of one config's bytes, computed the one way. */
 /** A machine's `devhub` command, and whether it can reach DevHub. */
 export interface TerminalLauncher {
 	/**
-	 * `undefined` when the command can reach DevHub's control socket; the
-	 * sentence saying why it cannot, otherwise.
+	 * `undefined` when the command can reach DevHub's control socket; why it
+	 * cannot, otherwise.
 	 *
 	 * Not a throw, because a machine whose panes cannot reach DevHub is still
 	 * a machine a person works on, and not a silence either: this says it in
-	 * the log and in `devhub --metrics`.
+	 * a notice, in the log and in `devhub --metrics`.
 	 */
-	readonly unreachable: string | undefined;
+	readonly unreachable: Reason | undefined;
 	/**
 	 * The directory holding this machine's `devhub` command, to be put on the
 	 * PATH of every pane there — or `undefined` on the machine DevHub runs on,
@@ -488,9 +459,9 @@ export interface MachineCommand {
 
 export interface Runtime {
 	/** `local`, or `ssh:<host>`. The key a per-host cache is filed under. */
-	readonly id: RuntimeId;
-	/** For a sentence: `""` locally, `" on <host>"` remotely. */
-	readonly where: string;
+	readonly id: MachineId;
+	/** What it is called, for every sentence that names it (`model/machineName.ts`). */
+	readonly names: MachineNames;
 	/** `$HOME` on that machine; resolved once, at first use. */
 	home(): Promise<string>;
 
@@ -614,7 +585,7 @@ export interface Runtime {
 	 * A directory on this machine DevHub may put its own short-lived files in,
 	 * made if it is not there.
 	 *
-	 * The one caller is the tmux bootstrap config (`tmux.ts`), which is a real
+	 * The one caller is the tmux bootstrap config (`oneShotFiles.ts`), which is a real
 	 * product artifact and not test scratch: it is a path handed to `tmux -f`,
 	 * so it has to be a path on the machine tmux is about to start on. That is
 	 * the whole reason it is on the seam — `userDataPath` is a directory on
@@ -624,32 +595,43 @@ export interface Runtime {
 	scratchDirectory(): Promise<string>;
 
 	stat(path: string): Promise<FileKind>;
-	readTextFile(path: string, maxBytes: number): Promise<string>;
-	writeTextFile(path: string, text: string, mode: number): Promise<void>;
 	/**
-	 * Write a file only if the name is free, and say which of the two happened.
-	 *
-	 * The one-shot tmux bootstrap config (`tmux.ts`) is the caller, and it needs
-	 * exactly this rather than `writeTextFile`: it picks a random name and
-	 * retries a taken one, and a write that went *through* an existing path
-	 * would be DevHub overwriting a file it did not create — under a name it
-	 * chose at random, so with no way of knowing whose it was.
-	 *
-	 * `false` is an answer and not a failure: the name was taken, which is the
-	 * fact the retry loop is written around. Anything else — a directory that
-	 * is not there, a mode that cannot be set — throws, because those are not
-	 * things another attempt would get past.
+	 * A whole file and what stands in its way, in one act on its machine: one
+	 * command there, no child process here while the disk answers
+	 * (`fileThreads.ts`). `ask` says what is not to be sent: a file too large,
+	 * or the version the asker has (`FileAsk`). It fails once nothing has
+	 * begun to come in `FILE_LOOK_TIMEOUT_MS`, on every machine.
 	 */
-	writeNewTextFile(path: string, text: string, mode: number): Promise<boolean>;
+	readFile(path: string, ask: FileAsk): Promise<FileFound>;
+	/**
+	 * Save a whole file over the version it was read at, in one act on its
+	 * machine: `null` over nothing, `ANY_VERSION` over whatever is there. The
+	 * look at what is there and the write into it are next to each other
+	 * there. It keeps the file's mode, owner and links (`wholeFile.ts`), on
+	 * every machine; a new one gets `mode`, or what the machine's umask leaves.
+	 * A connection lost before all of `bytes` arrived leaves the file as it
+	 * was; one lost after that does not stop the save. Either is `unanswered`, as is one a disk here has not answered in
+	 * `transferTimeoutMs`, and the same save asked again is not `changed`.
+	 */
+	saveFile(
+		path: string,
+		bytes: Uint8Array,
+		over: string | null,
+		mode?: number,
+	): Promise<FileSaved>;
+	/** What is in a folder; it fails after `PROBE_TIMEOUT_MS`, on every machine. */
 	readdir(path: string): Promise<readonly DirEntry[]>;
 	removeTree(path: string): Promise<void>;
 	makeDirectory(path: string): Promise<void>;
 	realpath(path: string): Promise<string>;
+	/** What the symbolic link at `path` says, as it is written; `undefined` when none is there. */
+	linkAt(path: string): Promise<string | undefined>;
 	/**
 	 * The first of `chain` — a path, then each of its ancestors in turn, as
 	 * `cli/canonical.ts` makes it — that exists, `realpath`ed, and whether
-	 * what it resolves to is a directory: `canonicalise`'s three questions
-	 * (`stat`, `realpath`, `stat`) for every missing component, in one answer.
+	 * what it resolves to is a directory, or that is a link to nothing:
+	 * `canonicalise`'s questions (`stat`, then `realpath` and `stat`, or
+	 * `linkAt`) for every missing component, in one answer.
 	 * `undefined` when none of them exists.
 	 *
 	 * Optional: on this Mac they are three system calls, and `canonicalise`
@@ -661,26 +643,22 @@ export interface Runtime {
 		chain: readonly string[],
 	): Promise<DeepestExisting | undefined>;
 
-	/** The honest replacement for `fs.watch`. */
-	watchGitDirectory(worktree: string, onChange: () => void): Promise<Watcher>;
+	/**
+	 * The honest replacement for `fs.watch`. Rejects for a folder that is no
+	 * checkout; from then on it keeps itself going, and `trouble` is told
+	 * while it cannot (`followedFolder.ts`).
+	 */
+	watchGitDirectory(
+		worktree: string,
+		onChange: () => void,
+		trouble: FollowFailed,
+	): Promise<Watcher>;
 
 	/**
-	 * DevHub's `devhub` command on this machine, installed if need be.
-	 * Idempotent: one install per machine per DevHub start.
+	 * DevHub's `devhub` command installed on this machine, by each call: who
+	 * asks once per machine is `DevhubCommands` (`main/shell`).
 	 */
 	terminalLauncher(spec: TerminalLauncherSpec): Promise<TerminalLauncher>;
-
-	/**
-	 * A command meant for this machine, as one a pseudo-terminal on the Mac
-	 * DevHub runs on can run.
-	 *
-	 * Itself on this Mac. On a host, `ssh -tt <host> -- <the command>` over
-	 * this host's own master, under the host's login environment — the same
-	 * composition a pane's pty has. It is what lets a window attached to a dev
-	 * container on a host have its DevHub terminal on this Mac and its session
-	 * on the host.
-	 */
-	commandFromHere(command: MachineCommand): Promise<MachineCommand>;
 
 	/**
 	 * Make `localhost:<port>` on this Mac reach `localhost:<port>` on this
@@ -705,7 +683,7 @@ export interface Runtime {
 	 */
 	readonly paths: PathMap;
 	/**
-	 * This Mac woke up, so anything this machine was holding may be a corpse.
+	 * This computer woke up, so a connection it slept on may be a corpse.
 	 *
 	 * On every runtime and not only the ssh one, because "what a sleep did to
 	 * this connection" is a fact about a machine, and a caller that had to ask
@@ -713,17 +691,48 @@ export interface Runtime {
 	 * to prevent. Locally there is nothing to re-establish and the answer is to
 	 * do nothing — which is an answer, not an omission.
 	 *
-	 * It must not throw and must not be waited on: it is a *hint* that the next
-	 * command should build its connection again rather than reuse one that has
-	 * been asleep. The round that follows is the same round the loop would have
-	 * run anyway.
+	 * It must not throw and must not be waited on: the machine is asked whether
+	 * it still answers, and what is asked of it next waits on that.
 	 */
 	resumed(): void;
+	/**
+	 * While the machine does not answer: since when, and what DevHub does about
+	 * it. Every change is told (`connectivity.ts`, `onMachineSilenceChanged`).
+	 * Never, of this computer.
+	 */
+	silence(): MachineSilence | undefined;
+	/**
+	 * The person asks for the machine: reached now, and what reaching it asks
+	 * is asked of them. Every other way to it may wait on them and never asks
+	 * by itself once the machine has been connected. Rejects when it could
+	 * not be reached.
+	 */
+	reach(): Promise<void>;
+	/**
+	 * Opened for DevHub's own errand (the startup sweep), without asking
+	 * anybody: true once it is open. False where opening it would take the
+	 * person, or it does not answer: the errand waits for it to be connected
+	 * for a reason of theirs. This computer is always open.
+	 */
+	openQuietly(): Promise<boolean>;
+	/**
+	 * The Tailscale sign-in its connection waits on, or one that did not
+	 * finish, link and all: for its notice and the notice's buttons. Never, of
+	 * this computer.
+	 */
+	tailscaleSignIn(): TailscaleSignIn | undefined;
+	/** The person's Cancel on the one waiting. */
+	cancelTailscaleSignIn(): void;
+	/**
+	 * The person's Sign In Again after one that did not finish. Rejects with a
+	 * failure the network gave: the sign-in no longer stands to say it.
+	 */
+	retryTailscaleSignIn(): Promise<void>;
 	reading(): RuntimeReading;
 }
 
 /**
- * Which toolchain, as a key: a machine's own `RuntimeId`, or a container on
+ * Which toolchain, as a key: a machine's own `MachineId`, or a container on
  * a machine, made by `containerToolchainId` alone.
  *
  * A container's names its Docker id, not the name or the labels it was found
@@ -731,11 +740,11 @@ export interface Runtime {
  * which everything delivered into the old one (Node, the toolchain host) is
  * made again (`docs/container-workspaces.md`, "One id, one filesystem").
  */
-export type ToolchainId = RuntimeId | `container:${string}@${RuntimeId}`;
+export type ToolchainId = MachineId | `container:${string}@${MachineId}`;
 
 /** The id of the container `containerId` (Docker's) on the machine `machine`. */
 export function containerToolchainId(
-	machine: RuntimeId,
+	machine: MachineId,
 	containerId: string,
 ): ToolchainId {
 	return `container:${containerId}@${machine}`;
@@ -758,13 +767,13 @@ export type ToolchainReading = Omit<RuntimeReading, "id"> & {
  * git watch) cannot be asked of a toolchain, because nothing should.
  *
  * Its `id` and `reading` are a `ToolchainId`'s, so a container can name
- * itself; every other member is `Runtime`'s own, `nodeProgram` (XN) among
+ * itself; every other member is `Runtime`'s own, `nodeProgram` among
  * them: a container's is the delivered Node written into it.
  */
 export interface ToolchainRuntime
 	extends Pick<
 		Runtime,
-		| "where"
+		| "names"
 		| "home"
 		| "environment"
 		| "exec"
@@ -772,50 +781,16 @@ export interface ToolchainRuntime
 		| "resolveProgram"
 		| "nodeProgram"
 		| "stat"
-		| "readTextFile"
-		| "writeTextFile"
+		| "readFile"
+		| "saveFile"
 		| "readdir"
 		| "realpath"
+		| "linkAt"
+		| "deepestExisting"
 		| "cadence"
 		| "resumed"
 		| "paths"
 	> {
 	readonly id: ToolchainId;
 	reading(): ToolchainReading;
-}
-
-/**
- * A machine's `where`, named for a Japanese sentence: `""` locally,
- * `"<host>"` on a host, `"<host> のコンテナ <name>"` in a container.
- */
-export function machineName(where: string): string {
-	const container = /^ in the container (.+?)(?: on (.+))?$/u.exec(where);
-	if (container !== null)
-		return `${container[2] === undefined ? "" : `${container[2]} の`}コンテナ ${container[1]!}`;
-	return /^ on (.+)$/u.exec(where)?.[1] ?? "";
-}
-
-/**
- * A machine's `where`, for a Japanese sentence, put before what is there:
- * `""` locally, else its name (`machineName`) and `の ` (`で ` for where
- * something was done). So a sentence reads `test-host の ~/.devhub/secrets
- * に置けませんでした`, never with the English `where` (`" on <host>"`) set
- * into it.
- */
-export function machinePrefix(
-	where: string,
-	particle: "の" | "で" = "の",
-): string {
-	const name = machineName(where);
-	return name === "" ? "" : `${name} ${particle} `;
-}
-
-/**
- * A machine's `where`, as a note after words that are not DevHub's (a
- * program's own last line) or a whole sentence: `""` locally, else
- * ` (<its name>)`.
- */
-export function machineNote(where: string): string {
-	const name = machineName(where);
-	return name === "" ? "" : ` (${name})`;
 }

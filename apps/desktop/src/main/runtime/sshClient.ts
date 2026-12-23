@@ -11,47 +11,60 @@
  * falls back to another ssh.
  */
 
-import { execFile, type ExecFileException } from "node:child_process";
+import { controlPathOption } from "./sshOptions.js";
+import { Listeners } from "../../model/listeners.js";
 import { accessSync, constants } from "node:fs";
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { errorWireAt, NamedFailure, withSummary } from "../../model/wire.js";
+import {
+	failureText,
+	failureStack,
+	errorWireAt,
+	NamedFailure,
+	withSummary,
+} from "../../model/failure.js";
 import { OperationDeadline, runBounded } from "../terminal/command.js";
+import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import { bundledSshMissing, bundledSshSpaced } from "./bundledSsh.js";
-import {
-	lastLine,
-	PROBE_LIMITS,
-	PROBE_TIMEOUT_MS,
-} from "./remoteShellRuntime.js";
+import { programSaid, programWhy } from "../../model/programSaid.js";
+import { PROBE_LIMITS, PROBE_TIMEOUT_MS } from "./remoteScript.js";
 
 // --- notices ------------------------------------------------------------------
 
-type NoticeListener = (source: string, text: string | undefined) => void;
-const noticeListeners = new Set<NoticeListener>();
+/** One thing the ssh client has to say to the person, of its kind. */
+export interface SshNotice {
+	/** The client itself does not run; masters an earlier ssh left would not stop; an option it was built without. */
+	readonly kind: "client" | "sweep" | "unsupportedOption";
+	/** Which of the kind, where there can be more: the control directory, the config's line and option. */
+	readonly of?: string;
+	/** What is so; undefined: it no longer is. */
+	readonly text: string | undefined;
+}
+
+type NoticeListener = (notice: SshNotice) => void;
+const noticeListeners = new Listeners<NoticeListener>();
 
 /**
- * Hear what the ssh client has to say to the person: its own failure, a
- * master it could not stop, an option it does not support. `text` undefined
- * takes that source's notice down. Returns the way to stop.
+ * Hear what the ssh client has to say to the person. Returns the way to
+ * stop.
  */
 export function onSshNotice(listener: NoticeListener): () => void {
-	noticeListeners.add(listener);
-	return () => noticeListeners.delete(listener);
+	return noticeListeners.add(listener);
 }
 
 /** Say one, to whoever listens (`appController`'s notices). */
-export function sshNotice(source: string, text: string | undefined): void {
-	for (const listener of [...noticeListeners]) {
+export function sshNotice(notice: SshNotice): void {
+	noticeListeners.each((listener) => {
 		try {
-			listener(source, text);
+			listener(notice);
 		} catch (error: unknown) {
 			console.error(
 				"[devhub] ssh: a notice listener threw",
-				error instanceof Error ? error.stack : error,
+				failureStack(error),
 			);
 		}
-	}
+	});
 }
 
 // --- a build anomaly ------------------------------------------------------------
@@ -87,7 +100,7 @@ export function sayUnsupportedOptions(stderr: string): string[] {
 			"output. That is a fault in DevHub's build of OpenSSH, not in your " +
 			"configuration; please report it.";
 		console.error(`[devhub] ssh: ${text}`);
-		sshNotice(`ssh-unsupported-option:${key}`, text);
+		sshNotice({ kind: "unsupportedOption", of: key, text });
 		said.push(text);
 	}
 	return said;
@@ -154,7 +167,7 @@ export function sshClientGone(path: string): NamedFailure {
 	}
 	const reason = bundledSshMissing(path);
 	console.error(`[devhub] ssh: ${reason}`);
-	sshNotice("ssh-client", reason);
+	sshNotice({ kind: "client", text: reason });
 	return new NamedFailure(
 		withSummary(errorWireAt("workspace_unavailable"), reason),
 	);
@@ -192,7 +205,7 @@ async function checkClient(
 ): Promise<void> {
 	const refuse = (reason: string): never => {
 		console.error(`[devhub] ssh: ${reason}`);
-		sshNotice("ssh-client", reason);
+		sshNotice({ kind: "client", text: reason });
 		throw new NamedFailure(
 			withSummary(errorWireAt("workspace_unavailable"), reason),
 		);
@@ -210,42 +223,38 @@ async function checkClient(
 	} catch {
 		refuse(bundledSshMissing(path));
 	}
-	const ran = await new Promise<{
-		readonly error: ExecFileException | null;
-		readonly stderr: string;
-	}>((resolve) => {
-		execFile(
-			path,
-			["-V"],
-			{ env: { ...env }, timeout: PROBE_TIMEOUT_MS, encoding: "utf8" },
-			(error, _stdout, stderr) => resolve({ error, stderr }),
-		);
-	});
-	const said = ran.stderr;
-	if (ran.error?.code === "ENOENT" || ran.error?.code === "EACCES") {
-		// Gone, or not executable, since `accessSync` looked.
-		refuse(bundledSshMissing(path));
-	}
-	if (ran.error !== null) {
-		// EACCES, ENOEXEC, a wrong architecture, a signal (a signature macOS
-		// refused kills it): the program did not run as one.
-		const how =
-			ran.error.signal != null
-				? `killed by ${ran.error.signal}`
-				: typeof ran.error.code === "string"
-					? ran.error.code
-					: `exit ${String(ran.error.code)}: ${lastLine(said)}`;
+	const notStarted = (how: string): never =>
 		refuse(
 			`DevHub's ssh at ${path} did not start (${how}); expected ${opensshBanner(version)}.`,
+		);
+	const ran = await runToEnd({
+		file: path,
+		args: ["-V"],
+		env,
+		timeoutMs: PROBE_TIMEOUT_MS,
+	}).catch((failure: unknown) => {
+		if (!(failure instanceof ProgramFailure)) throw failure;
+		// Gone, or not executable, since `accessSync` looked.
+		if (failure.end === "missing") return refuse(bundledSshMissing(path));
+		return notStarted(failure.message);
+	});
+	const said = ran.stderr.toString("utf8");
+	if (ran.code !== 0) {
+		// A wrong architecture, a signal (a signature macOS refused kills it):
+		// the program did not run as one.
+		notStarted(
+			ran.signal === null
+				? `exit ${String(ran.code)}: ${programWhy(said)}`
+				: `killed by ${ran.signal}`,
 		);
 	}
 	if (!reportsOpenssh(said, version)) {
 		refuse(
-			`DevHub's ssh at ${path} reports ${JSON.stringify(said.trim().split("\n", 1)[0] ?? "")}; ` +
+			`DevHub's ssh at ${path} reports ${JSON.stringify(programSaid(said).split("\n", 1)[0] ?? "")}; ` +
 				`expected ${opensshBanner(version)}.`,
 		);
 	}
-	sshNotice("ssh-client", undefined);
+	sshNotice({ kind: "client", text: undefined });
 }
 
 // --- the control directory -------------------------------------------------------
@@ -254,9 +263,9 @@ async function checkClient(
 export const CONTROL_STAMP = ".openssh";
 
 /**
- * What the stamp says for a client: its OpenSSH version and the build of
- * DevHub's tools it came in (`bundledSshBuild`, the tools' key), since one
- * OpenSSH can be built again with other options.
+ * What the stamp says for a client: its OpenSSH version and which build of it
+ * this is (`bundledSshBuild`, its key in DevHub's tools), since one OpenSSH
+ * can be built again with other options.
  */
 export function controlStamp(version: string, build: string): string {
 	return build === ""
@@ -320,22 +329,9 @@ export function controlDirectorySwept(
 	return swept;
 }
 
-/** A socket path as an `-o` value: quoted, since ssh splits a value at spaces. */
-function controlPathOption(socket: string): string {
-	return `ControlPath="${socket}"`;
-}
-
 /** The argv that asks the master at `socket` to stop. */
 export function stopMasterArgv(socket: string): string[] {
 	return ["-F", "none", "-o", controlPathOption(socket), "-O", "stop", "_"];
-}
-
-function failureWords(failure: unknown): string {
-	return failure instanceof NamedFailure
-		? (failure.wire.summary ?? failure.message)
-		: failure instanceof Error
-			? failure.message
-			: String(failure);
 }
 
 async function sweep(
@@ -350,10 +346,10 @@ async function sweep(
 		if (failure instanceof ClientGone) throw failure.said;
 		const reason =
 			`DevHub could not check ${directory} for ssh masters an earlier ssh ` +
-			`left (${failureWords(failure)}), so it opens none there yet; it ` +
+			`left (${failureText(failure)}), so it opens none there yet; it ` +
 			"tries again at the next ssh.";
 		console.error(`[devhub] ssh: ${reason}`);
-		sshNotice(`ssh-sweep:${directory}`, reason);
+		sshNotice({ kind: "sweep", of: directory, text: reason });
 		throw new NamedFailure(
 			withSummary(errorWireAt("workspace_unavailable"), reason),
 		);
@@ -404,7 +400,7 @@ async function sweepOnce(
 			}
 			// A master that did not answer in time, or an ssh that failed some
 			// other way: said, and asked again next start.
-			refused.push(`${socket}: ${failureWords(failure)}`);
+			refused.push(`${socket}: ${failureText(failure)}`);
 			continue;
 		}
 		if (code === 0) {
@@ -425,12 +421,12 @@ async function sweepOnce(
 				`[devhub] ssh: removed ${socket}, a control socket nothing answers on`,
 			);
 		} else {
-			refused.push(`${socket}: ${lastLine(said) || `exit ${String(code)}`}`);
+			refused.push(`${socket}: ${programWhy(said) || `exit ${String(code)}`}`);
 		}
 	}
 	if (refused.length === 0) {
 		await writeFile(stamp, `${wanted}\n`, { mode: 0o600 });
-		sshNotice(`ssh-sweep:${directory}`, undefined);
+		sshNotice({ kind: "sweep", of: directory, text: undefined });
 		return [];
 	}
 	const reason =
@@ -439,6 +435,6 @@ async function sweepOnce(
 		`(${refused.join("; ")}). DevHub's own ssh may adopt or collide with ` +
 		"them; it asks again at the next ssh.";
 	console.error(`[devhub] ssh: ${reason}`);
-	sshNotice(`ssh-sweep:${directory}`, reason);
+	sshNotice({ kind: "sweep", of: directory, text: reason });
 	return refused;
 }

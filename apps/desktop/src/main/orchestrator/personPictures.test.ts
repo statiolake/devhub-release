@@ -1,9 +1,11 @@
+import { taskId, escalationId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	rmSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +13,10 @@ import { join } from "node:path";
 import {
 	keepPictures,
 	pictureFolder,
-	pictureUploads,
-	picturesByPath,
 	readPersonPicture,
 	releaseFolders,
+	releaseUnsent,
+	unsentFolder,
 } from "./personPictures.js";
 import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
 
@@ -33,9 +35,12 @@ const SVG = new TextEncoder().encode(
 describe("the person's pictures, kept once", () => {
 	it("are written into the folder of what they are about, named by their bytes' kind", () => {
 		const root = mkdtempSync(join(tmpdir(), "pictures-"));
-		const folder = pictureFolder(root, { kind: "escalation", id: 12 });
+		const folder = pictureFolder(root, {
+			kind: "escalation",
+			id: escalationId(12),
+		});
 		expect(folder).toBe(join(root, "escalations", "12"));
-		expect(pictureFolder(root, { kind: "task", id: 3 })).toBe(
+		expect(pictureFolder(root, { kind: "task", id: taskId(3) })).toBe(
 			join(root, "tasks", "3"),
 		);
 		// A phone's photo may come with any name: the bytes say what it is.
@@ -90,24 +95,6 @@ describe("the person's pictures, kept once", () => {
 		rmSync(path!);
 		expect(() => readPersonPicture(path!)).toThrow(/を読めませんでした/u);
 	});
-
-	it("checks what a page sent: a name and its own bytes", () => {
-		expect(pictureUploads(undefined)).toEqual([]);
-		expect(pictureUploads([{ name: "a.png", bytes: PNG }])).toEqual([
-			{ name: "a.png", bytes: PNG },
-		]);
-		expect(() => pictureUploads([{ name: "a.png", bytes: "iVBOR" }])).toThrow(
-			/picture 1 is not a name and its bytes/u,
-		);
-		expect(() => pictureUploads("a.png")).toThrow(/not a list/u);
-	});
-
-	it("are named by their paths to a terminal agent", () => {
-		expect(picturesByPath("見て", [])).toBe("見て");
-		expect(picturesByPath("見て", ["/k/a.png"])).toBe(
-			"見て\n\nマスターの添付画像 (このマシンのファイル。開いて見ること):\n- /k/a.png",
-		);
-	});
 });
 
 describe("the subjects' folders, let go with their subjects", () => {
@@ -138,6 +125,26 @@ describe("the subjects' folders, let go with their subjects", () => {
 			"4",
 			"notes",
 		]);
+		rmSync(root, { recursive: true });
+	});
+});
+
+describe("the pictures of words never sent", () => {
+	it("are kept 30 days, and what else is in their folder is left", () => {
+		const root = mkdtempSync(join(tmpdir(), "devhub-unsent-"));
+		const now = Date.now();
+		expect(releaseUnsent(root, now)).toEqual([]);
+		const folder = unsentFolder(root);
+		const [old] = keepPictures(folder, "task-1", [{ name: "a", bytes: PNG }]);
+		keepPictures(folder, "task-2", [{ name: "b", bytes: PNG }]);
+		const theirs = join(folder, "notes.png");
+		writeFileSync(theirs, PNG);
+		const past = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
+		for (const path of [old!, theirs]) utimesSync(path, past(31), past(31));
+		const kept = join(folder, "task-2-1.png");
+		utimesSync(kept, past(29), past(29));
+		expect(releaseUnsent(root, now)).toEqual([old]);
+		expect(readdirSync(folder).sort()).toEqual(["notes.png", "task-2-1.png"]);
 		rmSync(root, { recursive: true });
 	});
 });

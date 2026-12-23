@@ -31,8 +31,8 @@ import {
 	type PrivacyPane,
 	type PrivacyRefusal,
 } from "../../model/macPrivacy.js";
-import { failureText } from "../../model/wire.js";
-import type { Notice } from "./noticeBoard.js";
+import { failureText } from "../../model/failure.js";
+import type { BoardNotice } from "./noticeBoard.js";
 
 /** Whether listing `place` is refused with EPERM now: the look both ways. */
 async function refused(place: string): Promise<boolean> {
@@ -46,7 +46,7 @@ async function refused(place: string): Promise<boolean> {
 
 /** What the notices need of the app: the board, and the pane's command. */
 export interface PrivacyBoard {
-	report(notice: Notice): void;
+	report(notice: BoardNotice): void;
 	resolve(key: string): void;
 	/** Run the command that opens `pane` in System Settings. */
 	openPane(pane: PrivacyPane): void;

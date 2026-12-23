@@ -9,33 +9,41 @@
  * them.
  */
 
+import type { AgentId } from "../model/ids";
+import { agentSurfaceKey } from "../ipc/terminal";
+import { Listeners } from "../model/listeners";
 import { useSyncExternalStore, type ReactNode } from "react";
-import type { AgentWire, AppSnapshot } from "../ipc/appShell";
+import type { AgentWire, AppSnapshotWire } from "../ipc/appShell";
+import type { AppErrorWire } from "../ipc/failure";
+import { drawnFailure } from "../model/failure";
 import { AgentsProvider, useAgentsPart } from "../shell/agents/AgentsContext";
+import { isPhoneCommand } from "../model/phoneCommands";
 import { useModel } from "../shell/model/documentModel";
 import { AgentPane } from "../shell/agents/AgentPane";
+import { StandingRequestsProvider } from "../shell/conversation/ConversationContext";
 import { AgentsDevhubLinks } from "../shell/agents/devhubLinks";
 import { OrchestratorBoard } from "../shell/agents/OrchestratorScreen";
+import { Waiting } from "../shell/components/shell/SurfaceState";
 import { Sidebar } from "../shell/components/sidebar/Sidebar";
-import { SidebarProvider, useSidebar } from "../shell/sidebar/SidebarContext";
+import { SidebarProvider } from "../shell/sidebar/SidebarContext";
 import { dropPageProps } from "../shell/pageDrops/registry";
+import { Connecting } from "./SignIn";
 import { StatusSheet } from "./StatusSheet";
 import { StatusPage, useStatusItems } from "../shell/statusBar/registry";
+import { useAgentGrantsItems } from "../shell/statusBar/agentAccess";
+import type { PageNotice } from "../shell/pageNotices/registry";
 import {
-  useAgentGrantsItems,
-  useTerminalAccessItems,
-} from "../shell/statusBar/agentAccess";
+  BarLine,
+  TouchProvider,
+  useTouchNotices,
+  type Touch,
+} from "./OutOfTouch";
 import { PhoneUiLayer, type PhoneUiStore } from "./phoneUi";
-import { parentOf, type Route, type Router } from "./router";
+import { routeUp, type Route, type Router } from "./router";
 import "../shell/agents/orchestrator.css";
 
 /** At or above this width the Sidebar stays beside the pane. */
 export const WIDE_QUERY = "(min-width: 900px)";
-
-export interface WebFailure {
-  readonly id: number;
-  readonly message: string;
-}
 
 export function useRoute(router: Router): Route {
   return useSyncExternalStore(router.subscribe, router.current);
@@ -52,12 +60,17 @@ function useWide(): boolean {
   );
 }
 
+/**
+ * The Agent an address names, with its Workspace: one shown in another's
+ * conversation has its place there, so its address opens that one.
+ */
 function agentOf(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   agentId: string,
 ): { agent: AgentWire; workspaceId: string } | undefined {
   for (const workspace of snapshot.workspaces) {
     const agent = workspace.agents.find((each) => each.id === agentId);
+    if (agent?.parent !== undefined) return agentOf(snapshot, agent.parent);
     if (agent !== undefined) return { agent, workspaceId: workspace.id };
   }
   return undefined;
@@ -67,24 +80,40 @@ export function WebApp({
   router,
   failures,
   phoneUi,
+  touch,
   signOut,
 }: {
   readonly router: Router;
   readonly failures: FailureStore;
   readonly phoneUi: PhoneUiStore;
+  readonly touch: Touch;
   readonly signOut: () => void;
 }) {
   return (
-    <SidebarProvider>
-      <AgentsProvider>
-        <AgentsDevhubLinks>
-          <Layout router={router} signOut={signOut} />
-          <PhoneUiLayer store={phoneUi} />
-          <Failures store={failures} />
-        </AgentsDevhubLinks>
-      </AgentsProvider>
-    </SidebarProvider>
+    <TouchProvider value={touch}>
+      <SidebarProvider>
+        <AgentsProvider>
+          <AgentsDevhubLinks>
+            <Layout router={router} signOut={signOut} />
+            <Overlays phoneUi={phoneUi} failures={failures} />
+          </AgentsDevhubLinks>
+        </AgentsProvider>
+      </SidebarProvider>
+    </TouchProvider>
   );
+}
+
+/** What is drawn over the panes; the page's own notices are of one stack with its pages'. */
+function Overlays({
+  phoneUi,
+  failures,
+}: {
+  readonly phoneUi: PhoneUiStore;
+  readonly failures: FailureStore;
+}) {
+  const touch = useTouchNotices();
+  const failed = useSyncExternalStore(failures.subscribe, failures.current);
+  return <PhoneUiLayer store={phoneUi} notices={[...touch, ...failed]} />;
 }
 
 function Layout({
@@ -97,8 +126,7 @@ function Layout({
   const route = useRoute(router);
   const wide = useWide();
   const snapshot = useModel(["snapshot"], (model) => model.snapshot);
-  if (snapshot === undefined)
-    return <p className="web-empty">DevHub に接続中…</p>;
+  if (snapshot === undefined) return <Connecting />;
   const sidebarRoute = route.kind === "agents" || route.kind === "unknown";
   return (
     <div
@@ -108,22 +136,17 @@ function Layout({
     >
       {wide || sidebarRoute ? (
         <section className="web-pane web-sidebar" aria-label="エージェント">
-          <Bar
-            router={router}
-            route={{ kind: "agents" }}
-            title="DevHub"
-            trailing={
-              <button type="button" className="web-button" onClick={signOut}>
-                サインアウト
-              </button>
-            }
-          />
+          <Bar router={router} route={{ kind: "agents" }} title="DevHub" />
           {route.kind === "unknown" ? (
             <p className="web-notice" role="status">
               {route.path} は DevHub の何も指していません。
             </p>
           ) : null}
           <SidebarColumn />
+          <StatusPage.Provider value="phone:sidebar">
+            <OwnSignIn signOut={signOut} />
+          </StatusPage.Provider>
+          <StatusSheet page="phone:sidebar" />
         </section>
       ) : null}
       {sidebarRoute ? null : (
@@ -135,18 +158,32 @@ function Layout({
   );
 }
 
+/** The phone's own sign-in, in the Sidebar's sheet. */
+function OwnSignIn({ signOut }: { readonly signOut: () => void }) {
+  useStatusItems("sign-in", [
+    {
+      id: "sign-out",
+      side: "right",
+      order: 1,
+      text: "サインアウト",
+      tooltip:
+        "このスマートフォンのサインインを終える。もう一度使うには、DevHub で新しい QR コードを読み取る。",
+      press: signOut,
+    },
+  ]);
+  return null;
+}
+
 function SidebarColumn() {
-  const { appearance } = useSidebar();
   const snapshot = useModel(["snapshot"], (model) => model.snapshot);
   if (snapshot === undefined) return null;
   return (
     <div
       className="app-shell sidebar-page"
       data-readiness={snapshot.readiness}
-      data-sidebar-density={appearance?.sidebarDensity ?? "compact"}
       data-title-bar="shown"
     >
-      <Sidebar snapshot={snapshot} />
+      <Sidebar snapshot={snapshot} mayRun={isPhoneCommand} />
     </div>
   );
 }
@@ -165,24 +202,32 @@ function Bar({
   readonly subtitle?: string;
   readonly trailing?: ReactNode;
 }) {
-  const parent = parentOf(route);
+  const parent = routeUp(route);
   return (
     <header className="web-bar">
       {parent === undefined ? null : (
         <button
           type="button"
-          className="web-icon"
+          className="mac-icon-button"
           aria-label="戻る"
           onClick={() => router.up()}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
       )}
       <div className="web-heading">
         <h1>{title}</h1>
-        {subtitle === undefined ? null : <p>{subtitle}</p>}
+        <BarLine subtitle={subtitle} />
       </div>
       {trailing}
     </header>
@@ -196,18 +241,17 @@ function Pane({
 }: {
   readonly router: Router;
   readonly route: Route;
-  readonly snapshot: AppSnapshot;
+  readonly snapshot: AppSnapshotWire;
 }) {
   const board = useAgentsPart("board");
   if (route.kind === "orchestrator" || route.kind === "task") {
-    // Not before the board's first reading: the board opens the task its
-    // address names from the board, and a task it cannot find yet it
-    // replaces with the diagram.
+    // Not before there is a board: it opens the task its address names from
+    // the board, and a task it cannot find yet it replaces with the diagram.
     if (board.revision === 0)
       return (
         <>
           <Bar router={router} route={route} title="Orchestrator" />
-          <p className="web-empty">Orchestrator のボードを読み込み中…</p>
+          <Waiting label="Orchestrator のボードを読み込み中…" />
         </>
       );
     return (
@@ -220,11 +264,11 @@ function Pane({
             snapshot.orchestratorAgentId === undefined ? null : (
               <button
                 type="button"
-                className="web-button"
+                className="mac-button"
                 onClick={() =>
                   router.navigate({
                     kind: "agent",
-                    agentId: snapshot.orchestratorAgentId as string,
+                    agentId: snapshot.orchestratorAgentId as AgentId,
                   })
                 }
               >
@@ -239,7 +283,7 @@ function Pane({
             data-orchestrator="true"
             {...dropPageProps("phone:orchestrator")}
           >
-            <OrchestratorBoard snapshot={snapshot} />
+            <OrchestratorBoard snapshot={snapshot} mayRun={isPhoneCommand} />
           </div>
         </StatusPage.Provider>
         <StatusSheet page="phone:orchestrator" />
@@ -264,29 +308,32 @@ function Pane({
       <Bar
         router={router}
         route={route}
-        title={agent.displayName}
+        title={agent.name}
         subtitle={workspace?.label}
       />
       <StatusPage.Provider value={`phone:agent:${agent.id}`}>
-        <AgentAccessStatus workspaceId={workspaceId} agentId={agent.id} />
+        <AgentAccessStatus agentId={agent.id} />
         <div
           className="web-body app-shell agents-page"
           {...dropPageProps(`phone:agent:${agent.id}`)}
         >
           {agent.presentation === "gui" ? (
             <div className="agents-main">
-              <AgentPane
-                activeKey={`agent:${agent.id}`}
-                page={`agent:${agent.id}`}
-                presentation="gui"
-                // A phone attaches only the one on screen; the window keeps
-                // every running Agent's conversation attached.
-                holds={[agent.id]}
-              />
+              <StandingRequestsProvider value={false}>
+                <AgentPane
+                  activeKey={agentSurfaceKey(agent.id)}
+                  page={agentSurfaceKey(agent.id)}
+                  presentation="gui"
+                  // A phone attaches only the one on screen; the window keeps
+                  // every running Agent's conversation attached.
+                  holds={[agent.id]}
+                  mayRun={isPhoneCommand}
+                />
+              </StandingRequestsProvider>
             </div>
           ) : (
             <p className="web-empty" role="status">
-              {agent.displayName}{" "}
+              {agent.name}{" "}
               はターミナルで動いています。そのターミナルはまだスマートフォンでは表示できません。デスクトップの
               DevHub で開くか、そこで GUI として続けてください。
             </p>
@@ -299,76 +346,47 @@ function Pane({
 }
 
 /**
- * What the Agent may do, in its page's sheet: its Workspace's terminals'
- * access and its own browser grants, set on that Workspace and that Agent
- * (`statusBar/agentAccess.tsx`) — as in the window, where its page has the
- * browser's and a terminal's page the terminals'.
+ * What the Agent may do, in its page's sheet: its own browser grants, set
+ * on that Agent (`statusBar/agentAccess.tsx`) — as in the window, where its
+ * page has them. A terminal's grants stand on the terminal's page, which
+ * the phone does not have.
  */
-function AgentAccessStatus({
-  workspaceId,
-  agentId,
-}: {
-  readonly workspaceId: string;
-  readonly agentId: string;
-}) {
-  const terminal = useTerminalAccessItems(workspaceId, 2, "workspace");
+function AgentAccessStatus({ agentId }: { readonly agentId: string }) {
   const browser = useAgentGrantsItems(agentId, 3, "agent");
-  useStatusItems("agent-access", [...terminal, ...browser]);
+  useStatusItems("agent-access", browser);
   return null;
 }
 
-/** What went wrong on the page, until it is put away. */
-function Failures({ store }: { readonly store: FailureStore }) {
-  const failures = useSyncExternalStore(store.subscribe, store.current);
-  const dismiss = store.dismiss;
-  if (failures.length === 0) return null;
-  return (
-    <div className="web-failures" role="alert">
-      {failures.map((failure) => (
-        <div key={failure.id} className="web-failure">
-          <span>{failure.message}</span>
-          <button
-            type="button"
-            className="web-button"
-            onClick={() => dismiss(failure.id)}
-          >
-            閉じる
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** The failures the page raised, until each is put away. */
+/** What went wrong on the page, as notices, until each is put away. */
 export class FailureStore {
-  #failures: readonly WebFailure[] = [];
-  #next = 1;
-  readonly #listeners = new Set<() => void>();
+  #failures: readonly PageNotice[] = [];
+  readonly #listeners = new Listeners<() => void>();
 
-  readonly raise = (message: string): void => {
+  readonly raise = (failure: AppErrorWire): void => {
+    const drawn = drawnFailure(failure);
+    // The same words are the same notice, said once.
+    const key = `failure ${drawn.summary} ${drawn.detail ?? ""}`;
     this.#failures = [
-      ...this.#failures.filter((each) => each.message !== message),
-      { id: this.#next++, message },
+      ...this.#failures.filter((each) => each.key !== key),
+      {
+        key,
+        ...drawn,
+        close: () => {
+          this.#failures = this.#failures.filter((each) => each.key !== key);
+          this.#changed();
+        },
+      },
     ];
     this.#changed();
   };
 
-  readonly dismiss = (id: number): void => {
-    this.#failures = this.#failures.filter((each) => each.id !== id);
-    this.#changed();
-  };
-
-  readonly current = (): readonly WebFailure[] => this.#failures;
+  readonly current = (): readonly PageNotice[] => this.#failures;
 
   readonly subscribe = (listener: () => void): (() => void) => {
-    this.#listeners.add(listener);
-    return () => {
-      this.#listeners.delete(listener);
-    };
+    return this.#listeners.add(listener);
   };
 
   #changed(): void {
-    for (const listener of [...this.#listeners]) listener();
+    this.#listeners.tell();
   }
 }

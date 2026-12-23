@@ -1,4 +1,4 @@
-// Quitting DevHub while it is busy, at many moments: DevHub from this
+// Quitting DevHub while it is busy or still starting, at many moments: DevHub from this
 // checkout on the harness profile (`test/harness/app.mjs`: its own HOME, XDG
 // directories, tmux socket and user data, nothing of an enclosing tmux), some
 // work started, and a quit at a moment the seed picks (`docs/process-model.md`,
@@ -17,21 +17,30 @@
 //   - a run with nothing under way at the quit (no request unanswered, no
 //     Agent running, no terminal running a command), or work refused before
 //     it: a run that quits an idle app proves nothing;
-//   - a second quit (`twice`) that did not join the shutdown under way.
+//   - a second quit (`twice`) that did not join the shutdown under way;
+//   - and for a quit while DevHub starts: a Workspace or an Agent of the last
+//     run gone from `state.json`, a held `devhub` command told anything but
+//     that DevHub was quit, a window that came up all the same, the login
+//     shell or what its profile was running left behind, or (when the start
+//     was held at that shell) a quit that found DevHub started.
 //
-//   ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs [--seeds 8] [--first 1]
-//       [--stride 1] [--scenario agents|orchestrator|terminal|cli|github]
+//   ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs [--seeds 6] [--first 1]
+//       [--stride 1] [--scenario agents|orchestrator|terminal|cli|github|start]
 //       [--quit term|int|twice|hidden|cli] [--keep] [--verbose]
 //
 // The scenarios: Agents starting (`agents`), the Orchestrator running with
 // tasks being made (`orchestrator`), and it polling a fake GitHub
 // (`github`), a burst through a Workspace's terminal (`terminal`), `devhub`
-// commands in flight (`cli`). The quits: SIGTERM, SIGINT (both `app.quit()`,
+// commands in flight (`cli`), and DevHub starting on what a run before left
+// (`start`: at a stage of the start the seed picks, `startupTrace.ts`; one the
+// login shell's answer comes after has a shell that does not answer). The quits: SIGTERM, SIGINT (both `app.quit()`,
 // as the menu's Quit is), a second quit 30 ms after the first (`twice`), the
 // window closed (it hides) and then the quit (`hidden`), and a `devhub`
-// command in flight as the quit comes (`cli`). Seed n is combination
-// (n - 1) mod 25 of those, at a moment 0 to 6 s after the work was started
-// that its generator picks, so a failure is reproduced by its seed:
+// command in flight as the quit comes (`cli`). Seed n is the scenario
+// (n - 1) mod 6 with the quit (n - 1) mod 5, so 30 seeds are every scenario
+// with every quit, and six in a row are every scenario and every quit. The
+// moment is 0 to 6 s after the work was started (100 ms after a stage of the
+// start), which its generator picks, so a failure is reproduced by its seed:
 // `--first <seed> --seeds 1`. Every failure is printed with its stack; the
 // run exits 1 if there was one. `--keep` keeps every run's directory.
 import { execFileSync, spawn } from "node:child_process";
@@ -44,22 +53,32 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import minimist from "minimist";
-import { signalProcess } from "../../src/main/ownedProcess.testKit.ts";
-import { startApp } from "../harness/app.mjs";
+import {
+  identifyFromFile,
+  isRunning,
+  signalProcess,
+} from "../../src/main/ownedProcess.testKit.ts";
+import { startApp, trustUnder } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = minimist(process.argv.slice(2), {
   boolean: ["keep", "verbose"],
   string: ["scenario", "quit"],
-  default: { seeds: 8, first: 1, stride: 1 },
+  default: { seeds: 6, first: 1, stride: 1 },
 });
-const SCENARIOS = ["agents", "orchestrator", "terminal", "cli", "github"];
+const SCENARIOS = [
+  "agents",
+  "orchestrator",
+  "terminal",
+  "cli",
+  "github",
+  "start",
+];
 const QUITS = ["term", "int", "twice", "hidden", "cli"];
 /** How long a quit may take, from the signal to the process gone. */
 const EXIT_WITHIN_MS = 15_000;
@@ -233,7 +252,7 @@ async function startWork(scenario, app, paths, next) {
       // seconds of it: long enough to be under way when the quit comes).
       // The quit's delay counts from the burst running (`inFlight.ready`): a
       // quit before it, while DevHub still makes the terminal, has nothing
-      // of the terminal's under way to prove anything about (seeds 289, 412).
+      // of the terminal's under way to prove anything about.
       // The Workspace starts with nothing: its terminal, as the person
       // starts one, once it is open.
       const opened = cliAsync(app, [paths.workspaceA], paths.workspaceA);
@@ -326,6 +345,122 @@ async function startWork(scenario, app, paths, next) {
 }
 
 /**
+ * The stages of a start a quit is sent at, in order (the steps of
+ * `bootstrapShell.ts`, as `startupTrace.ts` marks them). Up
+ * to the wait for the login shell, the shell is one that does not answer, so
+ * the quit is sure to find DevHub starting, whatever the machine is doing.
+ */
+const HELD_STAGES = [
+  "main:ready",
+  "main:devhubコマンドの受付",
+  "main:設定の読み込み",
+  "main:ウインドウの作成",
+  "main:前回の状態の読み込み",
+  "main:画面の表示",
+];
+const LATE_STAGES = [
+  "main:ログインシェルの環境の読み取り",
+  "main:ターミナルの起動",
+  "main:起動の記録",
+];
+const HELD_REFUSAL = "起動の途中で終了しました";
+
+/** The Workspaces and Agents of `state.json`, by their ids. */
+function rowsKept(userData) {
+  const state = JSON.parse(
+    readFileSync(join(userData, "devhub", "state.json"), "utf8"),
+  );
+  return state.workspaces
+    .flatMap((workspace) => [
+      `the Workspace ${workspace.canonical_path}`,
+      ...workspace.agents.map((agent) => `the Agent ${agent.agent_id}`),
+    ])
+    .sort();
+}
+
+/**
+ * A run before the one that is quit: a Workspace opened and an Agent started
+ * in it, quit once both are on disk. Its Agent runs on, as after any quit.
+ */
+async function runBefore(paths, options) {
+  const app = await startApp(paths, options);
+  try {
+    const started = [
+      await cliAsync(app, [paths.workspaceA], paths.workspaceA),
+      await cliAsync(
+        app,
+        [
+          ...["--tell", "agent", "new", "--workspace", paths.workspaceA],
+          ...["--profile", "fake", "--unmanaged", "--name", "kept"],
+          ...["--prompt", "work"],
+        ],
+        paths.workspaceA,
+      ),
+    ];
+    for (const one of started)
+      if (one.code !== 0)
+        throw new Error(
+          `the run before: \`devhub ${one.args.join(" ")}\` failed (${one.code}): ${one.out}`,
+        );
+    await quit("term", app, paths);
+    if ((await exited(app.child, EXIT_WITHIN_MS)) === undefined)
+      throw new Error("the run before did not end");
+    const rows = rowsKept(app.userData);
+    if (!rows.some((row) => row.startsWith("the Agent")))
+      throw new Error("the run before kept no Agent");
+    return rows;
+  } catch (error) {
+    app.stop();
+    throw error;
+  }
+}
+
+/**
+ * A login shell that does not answer: bash's profile writes its shell's pid
+ * and what it is running to `pids` and waits, deaf to SIGTERM as an
+ * interactive shell is.
+ */
+function holdLoginShell(paths, pids) {
+  writeFileSync(
+    join(paths.home, ".bash_profile"),
+    [
+      "trap '' TERM",
+      "sleep 60 &",
+      `echo $! > '${pids}.child'`,
+      `echo $$ > '${pids}.shell'`,
+      "wait",
+      "",
+    ].join("\n"),
+  );
+}
+
+/** Waits for `stage` of the start on the app's log. */
+async function reached(app, logPath, stage) {
+  const deadline = Date.now() + 60_000;
+  while (!readFileSync(logPath, "utf8").includes(` ${stage}\n`)) {
+    if (app.child.exitCode !== null || Date.now() > deadline)
+      throw new Error(`the start never came to ${stage}`);
+    await sleep(5);
+  }
+}
+
+/** The windows of the app on the screen (Linux; elsewhere nobody can say). */
+function windowsShown(app) {
+  if (process.platform !== "linux") return [];
+  try {
+    return execFileSync(
+      "xdotool",
+      ["search", "--onlyvisible", "--pid", String(app.child.pid)],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .split("\n")
+      .filter((line) => line !== "");
+  } catch {
+    return []; // none: xdotool then exits with 1
+  }
+}
+
+/**
  * Whether the Orchestrator's GitHub source has read the fake within
  * `withinMs`, as `devhub --tell orchestrator status` says it.
  */
@@ -337,7 +472,7 @@ async function githubPolled(app, cwd, withinMs) {
       ["--tell", "orchestrator", "status"],
       cwd,
     );
-    if (/last GraphQL poll \S+ \(ok\)/.test(status.out)) return true;
+    if (/last GraphQL poll [^,]+ \(ok\)/.test(status.out)) return true;
     await sleep(250);
   }
   return false;
@@ -444,13 +579,7 @@ async function quit(how, app, paths) {
  */
 async function closeWindow(app) {
   if (process.platform === "linux") {
-    const windows = execFileSync(
-      "xdotool",
-      ["search", "--onlyvisible", "--pid", String(app.child.pid)],
-      { encoding: "utf8" },
-    )
-      .split("\n")
-      .filter((line) => line !== "");
+    const windows = windowsShown(app);
     if (windows.length !== 1)
       throw new Error(`DevHub shows ${windows.length} windows, not its one`);
     execFileSync("python3", [join(here, "x-close.py"), windows[0]]);
@@ -464,6 +593,29 @@ async function closeWindow(app) {
   while ((await cdpValue(app.port, "document.visibilityState")) !== "hidden") {
     if (Date.now() > deadline)
       throw new Error("the window's close did not hide it in 5 s");
+    await sleep(50);
+  }
+}
+
+/**
+ * Waits for the window's first appearance. Its document says "visible" from
+ * the start, before the window is shown (at its first paint), so where the
+ * display can be asked, the window is to be there too.
+ */
+async function windowShown(app) {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const visibility = await cdpValue(
+      app.port,
+      "document.visibilityState",
+    ).catch(() => undefined); // no page to ask yet
+    if (
+      visibility === "visible" &&
+      (process.platform !== "linux" || windowsShown(app).length === 1)
+    )
+      return;
+    if (Date.now() > deadline)
+      throw new Error("the window did not appear in 20 s");
     await sleep(50);
   }
 }
@@ -529,29 +681,8 @@ function exited(child, withinMs) {
  * after "Everything under …": an Agent there starts without asking.
  */
 function trustRoot(userData, root) {
-  const dir = join(userData, "devhub");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "folder-trust.json"),
-    JSON.stringify({
-      version: 3,
-      salt: randomBytes(32).toString("hex"),
-      units: [
-        {
-          unit: { kind: "parent", machine: "local", path: root },
-          grantedAt: new Date().toISOString(),
-        },
-      ],
-      servers: [],
-      legacyConfigs: [],
-    }),
-  );
+  trustUnder(userData, root);
 }
-
-/** Every scenario with every quit, in turn; the seed's generator picks the moment. */
-const COMBINATIONS = SCENARIOS.flatMap((scenario) =>
-  QUITS.map((how) => [scenario, how]),
-);
 
 /** The main log's lines from the shutdown on, which must have no ERROR. */
 function mainLog(userData) {
@@ -559,12 +690,19 @@ function mainLog(userData) {
   return existsSync(log) ? readFileSync(log, "utf8") : undefined;
 }
 
-function shutdownErrors(userData) {
+/** `quits`: how many the log is to have; the last is this run's. */
+function shutdownErrors(userData, quits) {
   const text = mainLog(userData);
   if (text === undefined) return ["no main log"];
   const lines = text.split("\n");
-  const from = lines.findIndex((line) => line.includes("before-quit"));
-  if (from < 0) return ["the main log never said before-quit"];
+  const said = lines.flatMap((line, at) =>
+    line.includes("before-quit") ? [at] : [],
+  );
+  if (said.length !== quits)
+    return [
+      `the main log says before-quit ${said.length} times, for ${quits} quit(s)`,
+    ];
+  const from = said.at(-1);
   const errors = lines.filter((line) =>
     line.includes("[devhub] the test's error file"),
   );
@@ -626,11 +764,17 @@ function shutdownClean(userData) {
 
 async function runSeed(seed) {
   const next = random(seed);
-  const [scenario, how] = (() => {
-    const [s, q] = COMBINATIONS[(seed - 1) % COMBINATIONS.length];
-    return [argv.scenario || s, argv.quit || q];
-  })();
-  const delay = Math.floor(next() * 6000);
+  const scenario = argv.scenario || SCENARIOS[(seed - 1) % SCENARIOS.length];
+  const how = argv.quit || QUITS[(seed - 1) % QUITS.length];
+  // A window is there to be closed only once its pages are answered.
+  const stages =
+    how === "hidden" ? ["main:画面の表示"] : [...HELD_STAGES, ...LATE_STAGES];
+  const stage =
+    scenario === "start"
+      ? stages[Math.floor(next() * stages.length)]
+      : undefined;
+  const held = stage !== undefined && HELD_STAGES.includes(stage);
+  const delay = Math.floor(next() * (stage === undefined ? 6000 : 100));
   // Short: the control socket's path has to fit a socket address.
   const root = mkdtempSync(join(tmpdir(), "dh-quit-"));
   const paths = makeProfile(root);
@@ -672,31 +816,71 @@ async function runSeed(seed) {
     );
   }
   const logPath = join(root, "app.log");
-  const label = `seed ${seed}: ${scenario}, quit ${how} after ${delay} ms`;
+  const label = `seed ${seed}: ${scenario}, quit ${how} ${delay} ms after ${stage ?? "the work began"}`;
   const failures = [];
+  const loginShell = join(root, "login-shell");
   let app;
   try {
-    app = await startApp(paths, {
+    const options = {
       port: 9900 + (seed % 400),
       logPath,
       size: [1000, 700],
       env,
       seed: (userData) => trustRoot(userData, root),
-    });
-    const inFlight = await startWork(scenario, app, paths, next);
-    await inFlight.ready;
+    };
+    let inFlight = [];
+    let kept;
+    if (stage === undefined) {
+      app = await startApp(paths, options);
+      inFlight = await startWork(scenario, app, paths, next);
+      await inFlight.ready;
+    } else {
+      kept = await runBefore(paths, options);
+      if (held) holdLoginShell(paths, loginShell);
+      app = await startApp(paths, {
+        ...options,
+        env: { ...env, DEVHUB_STARTUP_TRACE: "1" },
+        seed: undefined,
+        starting: true,
+      });
+      if (stage !== "main:ready") {
+        // Asked as soon as there is a socket to ask on: it waits for the start.
+        await reached(app, logPath, "main:devhubコマンドの受付");
+        inFlight = [
+          cliAsync(app, ["--tell", "orchestrator", "status"], paths.workspaceA),
+        ];
+      }
+      await reached(app, logPath, stage);
+      if (how === "hidden") await windowShown(app);
+    }
     await sleep(delay);
-    const busy = busyAtQuit(scenario, app, app.outstanding ?? 0);
+    const busy =
+      stage === undefined
+        ? busyAtQuit(scenario, app, app.outstanding ?? 0)
+        : `the start, past ${stage}`;
     if (busy === undefined)
       failures.push(
         "nothing was under way at the quit: the run proves nothing",
       );
     else if (argv.verbose) console.log(`  at the quit: ${busy}`);
+    const shownAtQuit = held ? windowsShown(app).length : 0;
+    let shown = shownAtQuit;
     const quitAt = Date.now();
     // The `cli` scenario's callers stop asking.
     app.quitSent = true;
     await quit(how, app, paths);
+    // Nothing comes up once a start is quit.
+    const watch = held
+      ? setInterval(() => {
+          shown = Math.max(shown, windowsShown(app).length);
+        }, 50)
+      : undefined;
     const status = await exited(app.child, EXIT_WITHIN_MS);
+    clearInterval(watch);
+    if (shown > shownAtQuit)
+      failures.push(
+        `${shown - shownAtQuit} window(s) came up after the quit of the start`,
+      );
     if (status === undefined)
       failures.push(`did not exit within ${EXIT_WITHIN_MS} ms of the quit`);
     else if (status.code !== 0)
@@ -724,14 +908,34 @@ async function runSeed(seed) {
           `  ${one.endedAt < quitAt ? "before" : "after "} the quit: ${one.code} devhub ${one.args.join(" ").slice(0, 80)}`,
         );
     failures.push(
-      ...shutdownErrors(app.userData).map((line) => `logged: ${line}`),
+      ...shutdownErrors(app.userData, stage === undefined ? 1 : 2).map(
+        (line) => `logged: ${line}`,
+      ),
     );
+    if (stage !== undefined && status !== undefined) {
+      const now = rowsKept(app.userData);
+      for (const row of kept)
+        if (!now.includes(row))
+          failures.push(`${row} is not in state.json after the quit`);
+    }
+    if (held) {
+      for (const one of results)
+        if (one.code === 0 || !one.out.includes(HELD_REFUSAL))
+          failures.push(
+            `\`devhub ${one.args.join(" ")}\`, held for the start, was told: ${one.out.slice(0, 400)}`,
+          );
+      if (!/was still starting/.test(mainLog(app.userData) ?? ""))
+        failures.push("the quit did not find DevHub starting");
+      for (const file of [`${loginShell}.shell`, `${loginShell}.child`])
+        if (existsSync(file) && isRunning(identifyFromFile(file)))
+          failures.push(`${file.split(".").at(-1)} of the login shell runs on`);
+    }
     // What a request was answered as done is on disk after the exit: every
     // task made (the task store, written through once the Orchestrator is
     // disposed) and every Workspace opened (`state.json`, written after the
     // effects under way ended).
     if (status !== undefined) failures.push(...notKept(app.userData, results));
-    // The second quit joined the shutdown under way (`bootstrapShell`).
+    // The second quit joined the shutdown under way (`answerQuits`).
     if (
       how === "twice" &&
       !/asked again while shutting down/.test(mainLog(app.userData) ?? "")

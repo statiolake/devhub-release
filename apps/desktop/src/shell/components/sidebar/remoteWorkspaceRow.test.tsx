@@ -17,23 +17,26 @@
  * branch.
  */
 
+import { knownItem, pullState } from "../../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/contract";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -48,36 +51,33 @@ function mount(
   workspace: Record<string, unknown>,
   repository?: Record<string, unknown>,
   agentProfiles: Record<string, unknown> = {
-    sequence: 1,
     availability: "available",
     profiles: [{ id: "codex", displayName: "Codex" }],
   },
 ) {
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
     agentProfiles,
     usageLimits: { clis: [] },
     repositoryStatus: {
-      sequence: 1,
       workspaces: repository ? [repository] : [],
     } as unknown as RepositoryStatusWire,
-  } as unknown as SidebarValue;
+    appearance: undefined,
+    board: undefined,
+  });
   const snapshot = {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />
@@ -92,7 +92,6 @@ const REMOTE = {
   root: "/srv/api",
   displayRoot: "/srv/api",
   key: "ssh://build.example.com/srv/api",
-  selectedPath: "/srv/api",
   state: { kind: "available" },
   pinned: true,
   close: { kind: "idle" },
@@ -107,9 +106,39 @@ const LOCAL = {
   root: "/projects/widget",
   displayRoot: "/projects/widget",
   key: "/projects/widget",
-  selectedPath: "/projects/widget",
   canCreateAgent: true,
 };
+
+describe("a Workspace row that is not open", () => {
+  const row = () =>
+    document.querySelector(".workspace-row:not(.is-scratch)") as HTMLElement;
+
+  it("says that it is being opened, once that has taken a moment", () => {
+    mount({ ...REMOTE, state: { kind: "under_way" } });
+    expect(row()).toHaveTextContent("api");
+    // The stylesheet holds a wait back (`wait.css`) unless it is said at once.
+    const wait = row().querySelector(".row-note .mac-wait");
+    expect(wait).toHaveTextContent("開いています…");
+    expect(wait).not.toHaveAttribute("data-at-once");
+  });
+
+  it("says that its machine does not answer, and not both", () => {
+    mount({
+      ...REMOTE,
+      state: { kind: "under_way" },
+      silence: { since: undefined, doing: "person" },
+    });
+    expect(row()).not.toHaveTextContent("開いています…");
+  });
+
+  it("says that it could not be opened, and still closes", () => {
+    mount({
+      ...REMOTE,
+      state: { kind: "failed", detail: "no such folder" },
+    });
+    expect(row()).toHaveTextContent("開けませんでした");
+  });
+});
 
 describe("a Workspace row whose folder is on another machine", () => {
   it("says it is on another machine with the row's own leading mark", () => {
@@ -145,19 +174,13 @@ describe("a Workspace row whose folder is on another machine", () => {
     mount(REMOTE, {
       workspaceId: "w-1",
       branch: "feature/128-tidy",
-      issue: {
-        number: 128,
+      issue: knownItem("https://github.com/example/widget/issues/128", {
         title: "Tidy the widget",
-        state: "open",
-        url: "https://github.com/example/widget/issues/128",
-      },
-      pullRequest: {
-        number: 131,
+      }),
+      pullRequest: knownItem("https://github.com/example/widget/pull/131", {
         title: "Tidy the widget",
-        state: "open",
-        conversations: { unresolved: 0, uncounted: 0 },
-        url: "https://github.com/example/widget/pull/131",
-      },
+        pull: pullState(),
+      }),
     });
     // The Issue is on the row, in the branch's place, with its title as a
     // quiet note; the number is only in the hover.
@@ -192,7 +215,6 @@ describe("a Workspace row whose folder is on another machine", () => {
    */
   it("says why New Agent is off, or that its profiles need attention, in its name and not on hover", () => {
     mount(REMOTE, undefined, {
-      sequence: 1,
       availability: "available",
       profiles: [],
     });
@@ -203,7 +225,6 @@ describe("a Workspace row whose folder is on another machine", () => {
     expect(off).not.toHaveAttribute("data-tooltip");
     cleanup();
     mount(REMOTE, undefined, {
-      sequence: 1,
       availability: "degraded",
       profiles: [{ id: "codex", displayName: "Codex" }],
     });
@@ -234,6 +255,67 @@ describe("a Workspace row whose folder is on another machine", () => {
       copy: "/srv/api",
     });
     expect(JSON.stringify(lines)).not.toContain("ssh:build.example.com");
+  });
+
+  it("says that its machine does not answer in the branch's place, and of when the row is", () => {
+    const repository = {
+      workspaceId: "w-1",
+      branch: "topic",
+      unborn: false,
+    };
+    mount(
+      {
+        ...REMOTE,
+        silence: { since: Date.now(), doing: "connecting" },
+        agents: [
+          {
+            id: "a-1",
+            name: "Claude",
+            drawn: { status: "unknown", unread: undefined },
+            close: { kind: "idle" },
+            presentation: "gui",
+            profile: { id: "claude", kind: "claude", chosenModel: undefined },
+          },
+        ],
+      },
+      repository,
+    );
+    const row = document.querySelector(".workspace-row:not(.is-scratch)")!;
+    expect(row.querySelector(".row-note")).toHaveTextContent("接続中…");
+    // The branch stays until the wait is said (`wait.css`).
+    expect(row.querySelector(".row-branch")).toHaveClass("mac-wait-instead");
+    // Beside a name that leaves the words no room, the mark says it.
+    const mark = row.querySelector(".row-terminal-activity .mac-status");
+    expect(mark).toHaveAttribute("data-status", "unknown");
+    expect(mark).toHaveAccessibleName("接続中…");
+    // Whole in the tooltip, and in what is spoken.
+    const entry = document.querySelector("[data-tree-item-id='workspace:w-1']");
+    expect(
+      entry
+        ?.closest("[data-tooltip-lines]")
+        ?.getAttribute("data-tooltip-lines"),
+    ).toMatch(/build\.example\.com に接続中….*\u00a0時点の表示/u);
+    expect(entry?.getAttribute("aria-label")).toContain(
+      "build.example.com に接続中…",
+    );
+    // Its Agent's says why its status is not known.
+    expect(
+      document
+        .querySelector(".agent-row")
+        ?.closest("[data-tooltip-lines]")
+        ?.getAttribute("data-tooltip-lines"),
+    ).toContain("build.example.com に接続中…");
+  });
+
+  it("says at once, without the branch, that its machine waits on the person", () => {
+    mount(
+      { ...REMOTE, silence: { since: Date.now(), doing: "person" } },
+      { workspaceId: "w-1", branch: "topic", unborn: false },
+    );
+    const row = document.querySelector(".workspace-row:not(.is-scratch)")!;
+    expect(row.querySelector(".row-note")).toHaveTextContent("入力が必要");
+    expect(row.querySelector(".mac-wait")).toBeNull();
+    expect(row.querySelector(".row-branch")).toBeNull();
   });
 
   it("changes nothing about a row whose folder is on this machine", () => {

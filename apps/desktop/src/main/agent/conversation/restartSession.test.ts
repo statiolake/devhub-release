@@ -6,6 +6,7 @@
  * a second DevHub attaching to what the first left.
  */
 
+import { conversationWith } from "./ports.testKit.js";
 import {
 	hangUpHostGroup,
 	reapHostGroups,
@@ -25,8 +26,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { resumeOff } from "./limitResumeTestKit.js";
-import { AgentConversation, hostOn } from "./conversation.js";
+import type { AgentConversation } from "./conversation.js";
+import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -34,7 +35,8 @@ import {
 } from "./hostCommand.js";
 import { HostLink, type RestartedCli } from "./hostLink.js";
 import { startsAnotherHost, type HostStart } from "./hostStart.js";
-import { AgentProfile, agentProfileId } from "../../../model/domain.js";
+import { AgentProfile } from "../../../model/agentProfile.js";
+import { agentProfileId } from "../../../model/ids.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
@@ -137,21 +139,13 @@ describe("Restart session through a real host", () => {
 			},
 		});
 
-		const conversation = new AgentConversation(
-			hosted(new HostLink(new LocalRuntime(), directory)),
-			new ClaudeAdapter("boot-a"),
-			() => undefined,
-			resumeOff(),
-		);
+		const conversation = conversationWith({
+			host: hosted(new HostLink(new LocalRuntime(), directory)),
+			adapter: new ClaudeAdapter("boot-a"),
+		});
 		conversation.start();
 		await until(conversation, idle);
-		const say = (text: string) =>
-			conversation.command({
-				kind: "send",
-				images: [],
-				text,
-				origin: "person",
-			});
+		const say = (text: string) => conversation.submit(text, []);
 		await say("Say one");
 		await until(
 			conversation,
@@ -191,12 +185,10 @@ describe("Restart session through a real host", () => {
 
 		const link = new HostLink(new LocalRuntime(), directory);
 		const written = (await link.sentLog()).length;
-		const again = new AgentConversation(
-			hosted(link),
-			new ClaudeAdapter("boot-b"),
-			() => undefined,
-			resumeOff(),
-		);
+		const again = conversationWith({
+			host: hosted(link),
+			adapter: new ClaudeAdapter("boot-b"),
+		});
 		again.start();
 		await until(
 			again,
@@ -238,28 +230,21 @@ describe("Restart session through a real host", () => {
 		// As main's restart is when `profileProcess` refuses the profile now.
 		const refusal =
 			"The profile Claude gives a key as plain text (env OPENAI_API_KEY), so DevHub will not start it.";
-		const conversation = new AgentConversation(
-			hostOn(
+		const conversation = conversationWith({
+			host: hostOn(
 				new HostLink(new LocalRuntime(), directory),
 				() => Promise.reject(new Error(refusal)),
 				noHostInPlace,
 			),
-			new ClaudeAdapter("boot-a"),
-			() => undefined,
-			resumeOff(),
-		);
+			adapter: new ClaudeAdapter("boot-a"),
+		});
 		conversation.start();
 		await until(conversation, idle);
 		await expect(conversation.restart()).rejects.toThrow(refusal);
 		expect(lines(conversation.reading().transcript)).not.toContain(
 			`-- ${NOTICE_WORDS.restarted().text}`,
 		);
-		await conversation.command({
-			kind: "send",
-			images: [],
-			text: "Say one",
-			origin: "person",
-		});
+		await conversation.submit("Say one", []);
 		await until(
 			conversation,
 			(transcript) => idle(transcript) && lines(transcript).includes("< One."),
@@ -327,8 +312,8 @@ describe("Restart session through a real host", () => {
 		let hostStart = now();
 		let host = started(composed());
 		const link = new HostLink(new LocalRuntime(), directory);
-		const conversation = new AgentConversation(
-			hostOn(
+		const conversation = conversationWith({
+			host: hostOn(
 				link,
 				(session) => ({
 					...composed(session),
@@ -344,18 +329,11 @@ describe("Restart session through a real host", () => {
 					hostStart = now();
 				},
 			),
-			new ClaudeAdapter("boot-a"),
-			() => undefined,
-			resumeOff(),
-		);
+			adapter: new ClaudeAdapter("boot-a"),
+		});
 		conversation.start();
 		await until(conversation, idle);
-		await conversation.command({
-			kind: "send",
-			images: [],
-			text: "Say one",
-			origin: "person",
-		});
+		await conversation.submit("Say one", []);
 		await until(
 			conversation,
 			(transcript) => idle(transcript) && lines(transcript).includes("< One."),

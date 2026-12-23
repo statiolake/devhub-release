@@ -18,14 +18,14 @@ import {
   entry,
   fakeActions,
   installResizeObserver,
-} from "./surfaceTestKit";
+} from "./surface.testKit";
 import {
   assistant,
-  put,
+  entryEvent,
   tool,
-  transcriptOf,
+  foldedTranscript,
   turnEnd,
-} from "./transcriptFixtures";
+} from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 afterEach(() => {
@@ -68,9 +68,11 @@ describe("a path in the Agent's prose", () => {
   it("is a link once main says it is a file, and plain text when it is not", async () => {
     const resolvePaths = machineWith([`${CWD}/src/a.ts`]);
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(assistant("a1", "Changed src/a.ts:12 but not src/gone.ts.\n")),
+        entryEvent(
+          assistant("a1", "Changed src/a.ts:12 but not src/gone.ts.\n"),
+        ),
       ]),
       fakeActions({ resolvePaths }),
     );
@@ -94,9 +96,9 @@ describe("a path in the Agent's prose", () => {
       openFile,
     });
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(assistant("a1", "See `src/a.ts#L12-L20` for it.\n")),
+        entryEvent(assistant("a1", "See `src/a.ts#L12-L20` for it.\n")),
       ]),
       actions,
     );
@@ -133,9 +135,9 @@ describe("a path in the Agent's prose", () => {
       .mockResolvedValue(undefined);
     const actions = fakeActions({ resolvePaths, openFile });
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(assistant("a1", "See src/a.ts and src/b.ts for it.\n")),
+        entryEvent(assistant("a1", "See src/a.ts and src/b.ts for it.\n")),
       ]),
       actions,
     );
@@ -158,9 +160,9 @@ describe("a path in the Agent's prose", () => {
     const resolvePaths = machineWith([`${CWD}/notes/here.md`]);
     const actions = fakeActions({ resolvePaths });
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(
+        entryEvent(
           assistant(
             "a1",
             "See [the notes](notes/gone.md) and [these](notes/here.md#L3).\n",
@@ -199,9 +201,9 @@ describe("a path in the Agent's prose", () => {
   it("is not looked for in a fenced code block, nor while it streams", async () => {
     const resolvePaths = machineWith([`${CWD}/src/a.ts`]);
     const view = draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(
+        entryEvent(
           assistant("a1", "```ts\nimport a from 'src/a.ts';\n```\n\nsrc/a.ts", {
             streaming: true,
           }),
@@ -212,9 +214,9 @@ describe("a path in the Agent's prose", () => {
     await answered();
     expect(resolvePaths).not.toHaveBeenCalled();
     view.redraw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(
+        entryEvent(
           assistant("a1", "```ts\nimport a from 'src/a.ts';\n```\n\nsrc/a.ts"),
         ),
       ]),
@@ -244,16 +246,22 @@ describe("a path in the Agent's prose", () => {
       type: "state",
       state: { phase: "ready", turn: "none" },
     };
-    const said = put(assistant("a1", "I will write src/new.ts next.\n"));
+    const said = entryEvent(assistant("a1", "I will write src/new.ts next.\n"));
     const view = draw(
-      transcriptOf([IN_CWD, running, said]),
+      foldedTranscript([IN_CWD, running, said]),
       fakeActions({ resolvePaths }),
     );
     await answered();
     expect(links()).toHaveLength(0);
     files.push(`${CWD}/src/new.ts`);
     view.redraw(
-      transcriptOf([IN_CWD, running, said, put(turnEnd("e1")), ended]),
+      foldedTranscript([
+        IN_CWD,
+        running,
+        said,
+        entryEvent(turnEnd("e1")),
+        ended,
+      ]),
     );
     await answered();
     await answered();
@@ -269,9 +277,9 @@ describe("a path in the Agent's prose", () => {
       resolvePaths: vi.fn(() => Promise.reject(failure)),
     });
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(assistant("a1", "See src/a.ts and src/b.ts.\n")),
+        entryEvent(assistant("a1", "See src/a.ts and src/b.ts.\n")),
       ]),
       actions,
     );
@@ -321,17 +329,17 @@ describe("a path in a tool call", () => {
       `${CWD}/src/x.ts`,
     ]);
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(
+        entryEvent(
           tool("t1", "Grep: needle", {
             output: [
               { kind: "text", text: "src/a.ts:3:needle\nsrc/b.ts:9:needle" },
             ],
           }),
         ),
-        put(tool("t2", "Read: src/a.ts")),
-        put(
+        entryEvent(tool("t2", "Read: src/a.ts")),
+        entryEvent(
           tool("t3", "Edit: src/x.ts", {
             change: [
               {

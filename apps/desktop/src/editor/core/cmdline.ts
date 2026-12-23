@@ -18,10 +18,11 @@
  * the drawn line's (`page/lineCompletion.ts`).
  */
 
-import { ACT_KEYS, isPlainChar } from "./keys";
+import { ACT_KEYS, ESCAPE_KEYS, isPlainChar } from "./keys";
 import { graphemes } from "./text";
 import type { Key } from "./types";
 
+/** What a line typed on the command line is for: `:` and the searches. */
 export type CmdlineKind = ":" | "/" | "?";
 
 interface Walk {
@@ -63,7 +64,6 @@ export function openCmdline(kind: CmdlineKind, text = ""): CmdlineState {
 }
 
 const SUBMIT = new Set<Key>(["<CR>", "<C-m>", "<C-j>", "<NL>"]);
-const CANCEL = new Set<Key>(["<Esc>", "<C-c>", "<C-[>"]);
 const BACKSPACE = new Set<Key>(["<BS>", "<C-h>"]);
 const FILTERED = new Map<Key, -1 | 1>([
   ["<Up>", -1],
@@ -92,7 +92,7 @@ export function cmdlineKeyRoute(
   if (state.awaitingRegister) return "reducer";
   if (BACKSPACE.has(key)) return state.text === "" ? "reducer" : "input";
   return SUBMIT.has(key) ||
-    CANCEL.has(key) ||
+    ESCAPE_KEYS.includes(key) ||
     FILTERED.has(key) ||
     ALL.has(key) ||
     ["<C-r>", "<C-w>", "<C-u>", "<C-b>", "<C-e>", "<Tab>", "<S-Tab>"].includes(
@@ -217,7 +217,7 @@ export function cmdlineKey(
     };
   }
   if (SUBMIT.has(key)) return { state, done: "submit" };
-  if (CANCEL.has(key)) return { state, done: "cancel" };
+  if (ESCAPE_KEYS.includes(key)) return { state, done: "cancel" };
   if (BACKSPACE.has(key)) {
     if (state.text === "") return { state, done: "cancel" };
     const from = graphemeStep(state.text, state.caret, -1);

@@ -1,0 +1,19 @@
+{
+	"cli": "out/cli",
+	"cliProgram": "devhub",
+	"hostTools": "out/host-tools",
+	"native": "out/native",
+	"tools": "out",
+	"programs": {
+		"bash": { "path": "bin/bash", "here": true, "hosts": true },
+		"node": { "path": "bin/node", "hosts": true },
+		"openssh": { "path": "bin/ssh", "here": true },
+		"rg": { "path": "rg", "here": true, "hosts": true },
+		"tmux": { "path": "bin/tmux", "here": true, "hosts": true }
+	},
+	"speech": {
+		"program": "devhub-whisper",
+		"server": "devhub-whisper-server"
+	},
+	"sshPkcs11Helper": "libexec/ssh-pkcs11-helper"
+}

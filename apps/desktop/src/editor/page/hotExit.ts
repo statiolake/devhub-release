@@ -4,13 +4,14 @@
  * it is, the hash of the disk version it was read at and its cursor: a
  * backup each, `hotExitBackup`, sent `backupDelayMs` after it changed), and
  * how the page takes them back on load. Main keeps them
- * (`main/editorHost/hotExit.ts`); the controller (`controller.ts`) carries
- * this out on the text models.
+ * (`main/editorHost/hotExit.ts`); `editorPersistence.ts` carries this out
+ * on the text models.
  *
  * - **Placing** (`placeHotExit`): each kept buffer is the session's buffer
- *   of that number when it is the same buffer (kind, path and side: a
- *   container file's `FileRef` is kept whole), else the session's
- *   buffer of that file, else a new one. Every one is loaded,
+ *   of that number when it is the same buffer (kind and file), else the session's
+ *   buffer of that file, else a new one. A second one of the same buffer is
+ *   a new untitled one (a file has one buffer), unless its text is the
+ *   first's. Every one is loaded,
  *   shown or not, so the next list sent still has it. Nothing kept is ever
  *   dropped here.
  * - **Restoring a file buffer** (`restoreFile`): once the disk has been
@@ -27,10 +28,11 @@
 
 import type {
   EditorBackupWire,
-  EditorFileReadWire,
   EditorHotExitBufferWire,
-} from "../../ipc/contract";
-import { bufferForPath } from "../session/buffers";
+} from "../../ipc/editorHotExit";
+import type { EditorFileReadWire } from "../../ipc/editorFiles";
+import { sameFile } from "../../model/workspaceFile";
+import { bufferOfFile } from "../session/buffers";
 import {
   addEntry,
   ensureLoaded,
@@ -38,9 +40,9 @@ import {
   withBuffer,
   type BufferEntry,
   type BufferNumber,
-  type Effect,
+  type SessionEffect,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../session/model";
 import { externalChange, type FileState } from "./files";
 
@@ -52,26 +54,29 @@ export function placeHotExit(
   session: Session,
   records: readonly EditorHotExitBufferWire[],
 ): {
-  readonly step: Step;
+  readonly step: SessionStep;
   readonly placed: ReadonlyMap<BufferNumber, EditorHotExitBufferWire>;
 } {
-  const effects: Effect[] = [];
+  const effects: SessionEffect[] = [];
   const placed = new Map<BufferNumber, EditorHotExitBufferWire>();
   let s = session;
-  for (const record of records) {
+  for (const kept of records) {
+    let record = kept;
     let number = sameBuffer(s, record);
-    if (number === undefined) {
+    const first = number === undefined ? undefined : placed.get(number);
+    // Kept twice over: a page that went while it gave the buffer another number.
+    if (first?.text === record.text) continue;
+    if (number === undefined || first !== undefined) {
+      if (first !== undefined)
+        record = { ...record, kind: "untitled", file: undefined, base: null };
       const added = addEntry(s, {
         kind: record.kind,
-        ...(record.path === undefined ? {} : { path: record.path }),
-        ...(record.on === undefined ? {} : { on: record.on }),
+        ...(record.file === undefined ? {} : { file: record.file }),
         lastCursor: record.cursor,
       });
       s = added.session;
       number = added.buffer;
     }
-    // Two records of one buffer (a file kept twice): the first is its.
-    if (placed.has(number)) continue;
     placed.set(number, record);
     const entry = s.buffers.get(number) as BufferEntry;
     if (entry.lastCursor === undefined)
@@ -90,13 +95,12 @@ function sameBuffer(
   if (
     entry !== undefined &&
     entry.kind === record.kind &&
-    entry.path === record.path &&
-    entry.on === record.on
+    sameFile(entry.file, record.file)
   )
     return entry.number;
-  return record.kind === "file" && record.path !== undefined
-    ? bufferForPath(session, record.path, record.on)
-    : undefined;
+  return record.file === undefined
+    ? undefined
+    : bufferOfFile(session, record.file);
 }
 
 /** How a kept file buffer comes back, given the disk now. */
@@ -106,13 +110,20 @@ export type RestoreAction =
   /** The disk changed meanwhile (W12): the kept text, flagged. */
   | { readonly kind: "conflict"; readonly diskHash: string }
   /** The file is gone (E211): the kept text, not on disk. */
-  | { readonly kind: "deleted" };
+  | { readonly kind: "deleted" }
+  /**
+   * The disk could not be read (its machine does not answer): the kept text,
+   * modified, at its base. Whether the file changed is told once it can be
+   * read, and a write refuses it until then as any changed file.
+   */
+  | { readonly kind: "unread" };
 
 /** What the disk read does to a kept file buffer: the external-change policy for a modified buffer at its kept base. */
 export function restoreFile(
   record: EditorHotExitBufferWire,
   read: EditorFileReadWire,
 ): RestoreAction {
+  if (read.kind === "refused" && read.failed) return { kind: "unread" };
   const file: FileState = {
     status: "ready",
     base: record.base,
@@ -168,12 +179,7 @@ export function hotExitBackup(
   return {
     number: entry.number,
     kind: entry.kind,
-    ...(entry.kind === "file" && entry.path !== undefined
-      ? { path: entry.path }
-      : {}),
-    ...(entry.kind === "file" && entry.on !== undefined
-      ? { on: entry.on }
-      : {}),
+    ...(entry.file === undefined ? {} : { file: entry.file }),
     chunks,
     base: file?.base ?? null,
     bom: file?.bom ?? false,

@@ -70,12 +70,23 @@ describe("1Password through op", () => {
 				throw new Error("not run without a program");
 			},
 		});
-		const said = await refusal(op.read(REF));
-		expect(said).toContain("見つからない");
-		expect(said).toContain("brew install 1password-cli");
-		expect(said).toContain("[runtimes] op");
-		expect(said).toContain("1Password CLI と連携");
-		expect(said).toContain("/usr/bin, /bin");
+		const failure = await op.read(REF).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		if (!(failure instanceof OpRefused)) throw new Error("not refused");
+		for (const said of [failure.message, failure.shown]) {
+			expect(said).toContain("見つからない");
+			expect(said).toContain("brew install 1password-cli");
+			expect(said).toContain("[runtimes] op");
+			expect(said).toContain("1Password CLI と連携");
+		}
+		// The places searched are for who asked, not in the person's sentence.
+		expect(failure.message).toContain(
+			"(PATH に op が見つかりません。探した場所: /usr/bin、/bin)",
+		);
+		expect(failure.shown).toContain("(PATH に op が見つかりません)");
+		expect(failure.shown).not.toContain("/usr/bin");
 	});
 
 	it("refuses an op that cannot be started as a missing one", async () => {

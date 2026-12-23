@@ -10,14 +10,14 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { applyEvents } from "../../model/transcriptFold";
 import {
-  applyEvents,
   entryId,
   type ConversationEvent,
   type Transcript,
 } from "../../model/conversation";
-import { draw, fakeActions, installResizeObserver } from "./surfaceTestKit";
-import { put, tool, transcriptOf } from "./transcriptFixtures";
+import { draw, fakeActions, installResizeObserver } from "./surface.testKit";
+import { entryEvent, tool, foldedTranscript } from "./transcripts.fixture";
 
 beforeAll(() => {
   installResizeObserver();
@@ -32,9 +32,9 @@ const RUNNING: ConversationEvent = {
 const BUILD = entryId("tool:build");
 
 function building(): Transcript {
-  return transcriptOf([
+  return foldedTranscript([
     RUNNING,
-    put(
+    entryEvent(
       tool("tool:build", "Bash: npm run build", {
         input: { command: "npm run build" },
         status: "running",
@@ -52,7 +52,7 @@ const waitingOn = (transcript: Transcript): Transcript =>
 const moved = (transcript: Transcript): Transcript =>
   applyEvents(transcript, [
     { type: "foreground-tasks", tasks: [] },
-    put(
+    entryEvent(
       tool("tool:build", "Bash: npm run build", {
         input: { command: "npm run build" },
         status: "succeeded",

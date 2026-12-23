@@ -1,5 +1,5 @@
 /**
- * The LSP trace copied for an assistant (`docs/editor-extensions.md` "The
+ * The LSP trace copied for an assistant (`docs/language-servers.md` "The
  * LSP trace"): a compact, stable, line-oriented transcript, and the raw
  * JSON Lines. Both are made from the record as it is, already redacted by
  * the host, so a copy holds no secret the view does not.
@@ -28,7 +28,7 @@
  */
 
 import type { LspTraceEntry } from "../../../ipc/extensionHost";
-import { requestState, tracePairs, type TraceRow } from "./model";
+import { requestState, rowKey, tracePairs, type TraceRow } from "./model";
 import type { TraceStream } from "./store";
 
 export interface TranscriptVersions {
@@ -114,7 +114,7 @@ export function lineOf(
   if (entry.kind === "request") {
     const state = requestState(row, rows, pairs, now);
     if (state.kind === "pending") bits.push("(pending)");
-    if (state.kind === "unanswered") bits.push(`(${state.why})`);
+    if (state.kind === "unanswered") bits.push(`(${state.reason})`);
     if (state.kind === "cancelled" && state.elapsedMs === undefined)
       bits.push("(cancelled)");
   }
@@ -167,7 +167,7 @@ export function transcript(
   ];
   for (const stream of shown) lines.push(...headerOf(stream, versions));
   lines.push(
-    "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
+    "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are [redacted]",
   );
   if (rows.length === 0) {
     lines.push("(no messages)");
@@ -177,7 +177,7 @@ export function transcript(
   const byKey = new Map<string, TraceRow>();
   for (const stream of streams)
     for (const entry of stream.entries) {
-      const key = `${stream.key}#${String(entry.seq)}`;
+      const key = rowKey(stream, entry.seq);
       byKey.set(key, { key, stream, entry });
     }
   const start = rows[0]!.entry.at;

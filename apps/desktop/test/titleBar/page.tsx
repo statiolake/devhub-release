@@ -8,6 +8,7 @@
 
 import { createRoot } from "react-dom/client";
 import type { ShellPageBridge } from "../../src/ipc/contract";
+import type { ChordKeysWire } from "../../src/ipc/window";
 import { ShellPageProvider } from "../../src/shell/ShellPageContext";
 import { TitleBar } from "../../src/shell/components/shell/TitleBar";
 import "../../src/shell/styles/tokens.css";
@@ -19,6 +20,10 @@ const query = new URLSearchParams(location.search);
 const title = query.get("title") ?? "";
 // `?awake=0` draws the Keep awake switch off; it is on by default.
 const awake = query.get("awake") !== "0";
+// `?keys=⌘Q` is a sequence that waits for its next key.
+const typed = query.get("keys");
+const keys: ChordKeysWire | undefined =
+  typed === null ? undefined : { keys: typed, digits: [] };
 const snapshot = {
   schemaVersion: 1,
   revision: 1,
@@ -26,21 +31,24 @@ const snapshot = {
   workspaces: [],
 };
 
+/** A state (`src/ipc/calls.ts`) that stays as it is. */
+const standing =
+  <T,>(value: T) =>
+  (listener: (value: T) => void) => {
+    queueMicrotask(() => listener(value));
+    return () => undefined;
+  };
+
 window.devhub = {
-  getSnapshot: async () => snapshot,
-  getAppearance: async () => ({ sequence: 1, titleBar: "shown" }),
-  getAgentProfiles: async () => ({ sequence: 1, profiles: [] }),
-  replay: async () => ({ cursor: 0, events: [], snapshot }),
   dispatch: async () => ({ kind: "updated", snapshot }),
-  onSnapshot: () => () => undefined,
+  onSnapshot: standing(snapshot),
   onTheme: () => () => undefined,
-  onAppearance: () => () => undefined,
-  getWindowTitle: async () => title,
-  onWindowTitle: () => () => undefined,
-  onAgentProfiles: () => () => undefined,
+  onAppearance: standing({ titleBar: "shown" }),
+  onWindowTitle: standing(title),
+  onChordKeys: standing(keys),
+  onAgentProfiles: standing({ profiles: [] }),
   onWorkspacePicker: () => () => undefined,
-  getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-  onRepositoryStatus: () => () => undefined,
+  onRepositoryStatus: standing({ workspaces: [] }),
 } as unknown as ShellPageBridge;
 
 createRoot(document.getElementById("root")!).render(
@@ -56,9 +64,10 @@ createRoot(document.getElementById("root")!).render(
     </ShellPageProvider>
   </div>,
 );
-// The title arrives asynchronously, over the bridge.
+// The title and the keys arrive asynchronously, over the bridge.
 const wait = () =>
-  document.querySelector(".title-bar-name")?.textContent === title
+  document.querySelector(".title-bar-name")?.textContent === title &&
+  (keys === undefined || document.querySelector(".chord-keys") !== null)
     ? (document.body.dataset["ready"] = "1")
     : setTimeout(wait, 20);
 wait();

@@ -43,33 +43,12 @@
  * paths in, a destination out.
  */
 
+import { type AgentId } from "../../model/ids.js";
+import { type MachineId } from "../../model/machineId.js";
+import type { Workspace } from "../../model/workspace.js";
 import { workspaceRootFor, type CanonicalPath } from "./resolve.js";
-
-/**
- * An open Workspace, as the routing rule sees one.
- *
- * Four fields, because four is what the rule reads. Deliberately not the
- * model's `Workspace`: this module must stay something a test can build by
- * hand, and a rule that took the whole class would drag the model, the
- * coordinator and the runtimes in behind it.
- */
-export interface RoutableWorkspace {
-	readonly workspaceId: string;
-	/** Canonical, and a path on `machine`. */
-	readonly root: CanonicalPath;
-	/** A `RuntimeId`: `local`, or `ssh:<host>`. */
-	readonly machine: string;
-	/**
-	 * The Agents running in it, by id.
-	 *
-	 * Read for the same reason the Workspace list is read at all: an origin
-	 * names something that may have gone away since the pane was made. A pane
-	 * outlives its Agent — an Agent that exited leaves its tmux session behind
-	 * for a moment, and a person can run `devhub` in it — so "beside that
-	 * Agent" has to be checked against what is running and not believed.
-	 */
-	readonly agents: readonly string[];
-}
+import { parsePaneOrigin } from "../../model/paneOrigin.js";
+import { Refusal } from "../../model/refusal.js";
 
 /**
  * Which of the three clauses answered.
@@ -106,81 +85,38 @@ export type OpenReason =
 export type OpenDestination =
 	| {
 			readonly kind: "workspace";
-			readonly workspace: RoutableWorkspace;
+			readonly workspace: Workspace;
 			readonly reason: "origin" | "containing" | "active";
 	  }
 	| {
 			readonly kind: "workspace";
-			readonly workspace: RoutableWorkspace;
+			readonly workspace: Workspace;
 			readonly reason: "origin-agent";
 			/** The Agent the editor is put beside. Running, and in `workspace`. */
-			readonly agentId: string;
+			readonly agentId: AgentId;
 	  }
 	| {
 			readonly kind: "scratch";
-			readonly reason: "origin" | "no-containing-workspace";
+			readonly reason: "no-containing-workspace";
 	  };
-
-/**
- * The value of a pane's `DEVHUB_ORIGIN`, read.
- *
- * Anything that is not the two-field shape DevHub writes is treated as no
- * origin at all. Not a silent repair: an origin is a fact DevHub itself stated
- * on the session, so a malformed one means the variable came from somewhere
- * else — a person's own export, a stale shell — and the honest reading of
- * something DevHub did not write is that it says nothing about DevHub.
- */
-function parseOrigin(origin: string | undefined):
-	| {
-			readonly machine: string;
-			readonly workspaceId: string;
-			readonly agentId: string;
-	  }
-	| undefined {
-	if (origin === undefined) return undefined;
-	const fields = origin.split("\t");
-	if (fields.length !== 3) return undefined;
-	const [machine, workspaceId, agentId] = fields;
-	if (!machine || !workspaceId || !agentId) return undefined;
-	return { machine, workspaceId, agentId };
-}
-
-/**
- * The Workspace field of an origin written by the tmux anchor session, which
- * belongs to no Workspace. Such a pane's opens go to Scratch.
- */
-const SCRATCH_ORIGIN = "scratch";
-
-/**
- * The Agent field of an origin that is not an Agent's pane.
- *
- * Every origin carries the field, and a Workspace's own terminal says `none`
- * rather than leaving it out: a variable whose shape depends on what wrote it
- * is a variable every reader has to branch on, and the branch is where one of
- * the two shapes stops being read.
- */
-const NO_AGENT_ORIGIN = "none";
 
 /**
  * The Agent whose pane an open was asked from (`origin`'s Agent field), if
  * any: the command was the Agent's own act, not the person's, and takes
- * nothing of the person's keyboard (#335).
+ * nothing of the person's keyboard.
  */
 export function askingAgent(origin: string | undefined): string | undefined {
-	const asked = parseOrigin(origin);
-	return asked === undefined || asked.agentId === NO_AGENT_ORIGIN
-		? undefined
-		: asked.agentId;
+	return parsePaneOrigin(origin)?.agentId;
 }
 
 export function routeOpen(
 	path: CanonicalPath,
-	machine: string,
-	workspaces: readonly RoutableWorkspace[],
+	machine: MachineId,
+	workspaces: readonly Workspace[],
 	origin?: string,
 	activeWorkspaceId?: string,
 ): OpenDestination {
-	const asked = parseOrigin(origin);
+	const asked = parsePaneOrigin(origin);
 	if (asked) {
 		// A pane DevHub owns is typed in by someone looking at DevHub, and
 		// what they are looking at is the active Workspace: an open from any
@@ -191,14 +127,10 @@ export function routeOpen(
 		// computer.
 		const active = workspaces.find(
 			(workspace) =>
-				workspace.workspaceId === activeWorkspaceId &&
-				workspace.machine === machine,
+				workspace.id === activeWorkspaceId && workspace.machine === machine,
 		);
-		if (active && active.workspaceId !== asked.workspaceId) {
+		if (active && active.id !== asked.workspaceId) {
 			return { kind: "workspace", workspace: active, reason: "active" };
-		}
-		if (asked.workspaceId === SCRATCH_ORIGIN) {
-			return { kind: "scratch", reason: "origin" };
 		}
 		// "Still open" is the whole of why this is a lookup and not a trust.
 		// A tmux session outlives the window it was made for by design, so a
@@ -208,7 +140,7 @@ export function routeOpen(
 		// asked to open a file and there is still a right answer to that.
 		const window = workspaces.find(
 			(workspace) =>
-				workspace.workspaceId === asked.workspaceId &&
+				workspace.id === asked.workspaceId &&
 				// The machine is checked too. An origin whose machine disagrees
 				// with the Workspace's is not this Workspace's pane, whatever
 				// the id says, and routing by half a match is how one fact
@@ -225,8 +157,8 @@ export function routeOpen(
 			// still right about the window, so it falls through to `origin`
 			// rather than to the containing rule.
 			if (
-				asked.agentId !== NO_AGENT_ORIGIN &&
-				window.agents.includes(asked.agentId)
+				asked.agentId !== undefined &&
+				window.agents.some((agent) => agent.id === asked.agentId)
 			) {
 				return {
 					kind: "workspace",
@@ -265,21 +197,20 @@ export function routeOpen(
  */
 export function routeAgentOpen(
 	path: CanonicalPath,
-	machine: string,
-	workspaces: readonly RoutableWorkspace[],
-	agent: { readonly workspaceId: string; readonly agentId: string },
+	machine: MachineId,
+	workspaces: readonly Workspace[],
+	agent: { readonly workspaceId: string; readonly agentId: AgentId },
 ): OpenDestination {
 	const containing = containingWorkspace(path, machine, workspaces);
 	const workspace =
-		containing ??
-		workspaces.find((each) => each.workspaceId === agent.workspaceId);
+		containing ?? workspaces.find((each) => each.id === agent.workspaceId);
 	if (!workspace) {
-		throw new Error(
+		throw new Refusal(
 			`the Agent ${agent.agentId}'s Workspace ${agent.workspaceId} is not open`,
 		);
 	}
-	return workspace.workspaceId === agent.workspaceId &&
-		workspace.agents.includes(agent.agentId)
+	return workspace.id === agent.workspaceId &&
+		workspace.agents.some((one) => one.id === agent.agentId)
 		? {
 				kind: "workspace",
 				workspace,
@@ -292,9 +223,9 @@ export function routeAgentOpen(
 /** The open Workspace on `machine` whose root is `path`'s nearest ancestor. */
 function containingWorkspace(
 	path: CanonicalPath,
-	machine: string,
-	workspaces: readonly RoutableWorkspace[],
-): RoutableWorkspace | undefined {
+	machine: MachineId,
+	workspaces: readonly Workspace[],
+): Workspace | undefined {
 	const onMachine = workspaces.filter(
 		(workspace) => workspace.machine === machine,
 	);
@@ -309,7 +240,7 @@ function containingWorkspace(
 	// answered from would have to be different lists — and continuing from
 	// there would be routing an open by a rule nobody wrote.
 	if (!workspace) {
-		throw new Error(`no workspace is rooted at ${root} on ${machine}`);
+		throw new Refusal(`no workspace is rooted at ${root} on ${machine}`);
 	}
 	return workspace;
 }

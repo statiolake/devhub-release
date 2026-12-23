@@ -21,19 +21,18 @@
  * Every cursor takes its own match (`editor.md` "Multiple cursors").
  */
 
-import type { CommandContext, Pos, Range, TypedRange } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/s1";
+import { vimError } from "../../../model/vimErrors";
+import type { CommandContext, Pos, TypedRange } from "../context";
+import { ignorecase, smartcase, wrapscan } from "../options/search";
 import { defineAction, defineTextObject } from "../registry";
 import {
   findMatch,
-  lastSearch,
   moveChars,
-  regexError,
+  patternOf,
   searchMatchCase,
   type Match,
 } from "../search";
-import { isVisual } from "../cursors";
-import { comparePos } from "../types";
+import { comparePos, isVisual, range } from "../types";
 
 /** The `count`-th match from `from` for `gn` (`backwards`: `gN`), the one under it first; `undefined` with the error given. */
 export function matchAt(
@@ -42,17 +41,12 @@ export function matchAt(
   count: number,
   backwards: boolean,
 ): Match | undefined {
-  const last = ctx.get(lastSearch);
-  if (last === undefined) {
-    ctx.error("E35: 以前の検索パターンがありません");
+  const last = patternOf(ctx);
+  if ("error" in last) {
+    ctx.error(last.error);
     return undefined;
   }
   const { pattern } = last;
-  const invalid = regexError(pattern);
-  if (invalid !== undefined) {
-    ctx.error(`E383: 検索パターンが正しくありません: ${pattern} (${invalid})`);
-    return undefined;
-  }
   const matchCase = searchMatchCase(
     last,
     ctx.option(ignorecase),
@@ -60,7 +54,7 @@ export function matchAt(
   );
   const wrap = ctx.option(wrapscan);
   const notFound = () => {
-    ctx.error(`E486: 見つかりません: ${pattern}`);
+    ctx.error(vimError.notFound(pattern));
     return undefined;
   };
   // The match the cursor is on: the last one starting at or before it
@@ -99,15 +93,6 @@ export function matchAt(
     return undefined;
   }
   return match;
-}
-
-function range(start: Pos, end: Pos): Range {
-  return {
-    startLineNumber: start.lineNumber,
-    startColumn: start.column,
-    endLineNumber: end.lineNumber,
-    endColumn: end.column,
-  };
 }
 
 function defineObject(id: string, key: string, backwards: boolean) {

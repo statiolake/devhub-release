@@ -15,6 +15,7 @@
  * for a page of a tree (a browser's: its pane, `regionPage`), `agents` for the Orchestrator row.
  */
 
+import { Listeners } from "../../model/listeners";
 import {
   createContext,
   useContext,
@@ -85,11 +86,11 @@ export interface StatusItem {
 }
 
 const pages = new Map<string, readonly StatusItem[]>();
-const listeners = new Set<() => void>();
+const listeners = new Listeners<() => void>();
 const NONE: readonly StatusItem[] = [];
 
 function told(): void {
-  for (const listener of [...listeners]) listener();
+  listeners.tell();
 }
 
 /** A page's items, replacing what it registered before. */
@@ -114,8 +115,7 @@ export function statusItems(page: string | undefined): readonly StatusItem[] {
 }
 
 export function watchStatus(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.add(listener);
 }
 
 /** For tests: nothing registered. */

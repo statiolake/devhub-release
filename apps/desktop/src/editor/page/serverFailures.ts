@@ -9,6 +9,16 @@
  * failure is.
  */
 
+import { failureText } from "../../model/failure";
+import type {
+  FeatureAnswer,
+  Feature,
+  RequestAt,
+  RequestFeature,
+} from "../../model/languageRequests";
+import type { LanguageFeatures } from "../core/languageFeatures";
+import type { monaco } from "../monaco/load";
+
 export class ServerFailures {
   readonly #failing = new Set<string>();
 
@@ -19,13 +29,49 @@ export class ServerFailures {
     const key = `${server}\n${what}`;
     if (this.#failing.has(key)) return;
     this.#failing.add(key);
-    this.say(
-      `${server}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    this.say(`${server}: ${failureText(error)}`);
   }
 
   /** It answered `what` again: its next failure is news. */
   answered(server: string, what: string): void {
     this.#failing.delete(`${server}\n${what}`);
+  }
+}
+
+/** What a provider of Monaco's asks: the servers of the buffer `model` is, and where their failures are said. */
+export interface ServersAsked {
+  /** The language servers of the buffer `model` is (none: it has none). */
+  features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
+  readonly failures: ServerFailures;
+}
+
+/**
+ * A provider of Monaco's asks `model`'s servers `feature`, cancelled with
+ * Monaco's `token`: their answer, or null where none provides it, it was
+ * cancelled, or it failed (said, `ServerFailures`).
+ */
+export async function askServers<F extends RequestFeature & Feature>(
+  { features: featuresOf, failures }: ServersAsked,
+  model: monaco.editor.ITextModel,
+  feature: F,
+  at: RequestAt<F>,
+  token: monaco.CancellationToken,
+): Promise<FeatureAnswer<F> | null> {
+  const features = featuresOf(model);
+  if (!features?.provides(feature)) return null;
+  const pending = features.request(feature, at);
+  const cancelled = token.onCancellationRequested(() => {
+    pending.cancel();
+  });
+  try {
+    const answer = await pending.settled;
+    failures.answered(pending.server, feature);
+    return answer;
+  } catch (error) {
+    if (!token.isCancellationRequested)
+      failures.failed(pending.server, feature, error);
+    return null;
+  } finally {
+    cancelled.dispose();
   }
 }

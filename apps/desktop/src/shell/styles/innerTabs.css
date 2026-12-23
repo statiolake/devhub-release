@@ -1,0 +1,154 @@
+/* ---- Tabs inside a page ---------------------------------------------------
+   The lesser level of tab (`docs/design-language.md`, "tabs inside a
+   page"), one rule for any page that has them: a row at the page's inset,
+   tabs a size down from the strip's in every dimension, the current one on
+   the wash and not the selection, all tabs one width. The row's end stays
+   clear for the pane's handle at its widest. */
+.mac-inner-tabs {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: var(--row-gap);
+  height: var(--row-height);
+  padding: 0 calc(var(--handle-span) + var(--inset) + var(--space-3) / 2) 0
+    var(--inset);
+  overflow: hidden;
+}
+
+.mac-inner-tab {
+  display: flex;
+  min-width: 64px;
+  max-width: 160px;
+  height: var(--control-height-small);
+  flex: 1 1 0;
+  align-items: center;
+  border-radius: var(--radius-small);
+  color: var(--secondary);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-inner-tab:hover {
+  background: var(--wash);
+}
+
+.mac-inner-tab[data-current] {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.mac-inner-tab-name {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  text-align: start;
+}
+
+.mac-inner-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The close takes room only where it is seen: on the current tab and
+   under the pointer. */
+.mac-inner-tab-close {
+  display: none;
+}
+
+.mac-inner-tab:is([data-current], :hover, :focus-within) .mac-inner-tab-close {
+  display: inline-flex;
+}
+
+.mac-inner-tab:is([data-current], :hover, :focus-within) .mac-inner-tab-name {
+  padding-right: 0;
+}
+
+/* A tab group: one container. A chip in the group's colour, then its tabs
+   over a line of the same colour: one shape, the line running from the
+   chip's left edge at the chip's bottom. The chip pressed folds the group
+   to the chip alone. */
+.mac-inner-tabs-group {
+  display: flex;
+  min-width: min-content;
+  max-width: max-content;
+  height: var(--control-height-small);
+  flex: 1 1 0;
+  gap: var(--row-gap);
+  margin-left: calc(var(--space-3) / 2);
+  box-shadow: 0 2px 0 var(--group);
+}
+
+.mac-inner-tabs-group[data-folded] {
+  flex: none;
+}
+
+.mac-inner-tabs-group[data-group="1"] {
+  --group: var(--group-1);
+}
+
+.mac-inner-tabs-group[data-group="2"] {
+  --group: var(--group-2);
+}
+
+.mac-inner-tabs-group[data-group="3"] {
+  --group: var(--group-3);
+}
+
+.mac-inner-tabs-group[data-group="4"] {
+  --group: var(--group-4);
+}
+
+.mac-inner-tabs-group[data-group="5"] {
+  --group: var(--group-5);
+}
+
+.mac-inner-tabs-group[data-group="6"] {
+  --group: var(--group-6);
+}
+
+.mac-inner-tabs-chip {
+  display: inline-flex;
+  height: var(--control-height-small);
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 calc(var(--space-3) / 2);
+  border: 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: var(--group);
+  color: var(--surface);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.mac-inner-tabs-chip svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+}
+
+/* What left the row for want of room: a count. */
+.mac-inner-tabs-count {
+  width: auto;
+  flex: none;
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+}
+
+/* A tab inside a page that is closing, or whose group folded: it fades in
+   its place, then what follows glides over it. */
+.mac-inner-tab[data-leaving] {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}

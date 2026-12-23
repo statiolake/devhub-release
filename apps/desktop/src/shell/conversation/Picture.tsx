@@ -37,6 +37,7 @@ export function Picture({
   className,
   title,
   onClick,
+  onError,
 }: {
   /** Undefined while the bytes are still on their way: the box alone. */
   readonly src: string | undefined;
@@ -49,6 +50,8 @@ export function Picture({
   readonly className?: string;
   readonly title?: string;
   readonly onClick?: (event: MouseEvent<HTMLElement>) => void;
+  /** It did not load: what stands for it is the caller's to say. */
+  readonly onError?: () => void;
 }) {
   const known = useMemo(
     () => (src === undefined ? undefined : pictureSizeOfUrl(src)),
@@ -84,6 +87,7 @@ export function Picture({
           src={src}
           alt={alt}
           draggable={false}
+          onError={onError}
           onLoad={(event) => {
             const image = event.currentTarget;
             if (known === undefined && image.naturalWidth > 0) {

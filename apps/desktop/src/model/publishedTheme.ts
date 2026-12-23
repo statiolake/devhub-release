@@ -19,25 +19,20 @@
  */
 
 import { join } from "node:path";
-import type { TerminalPaletteWire } from "../ipc/appShell.js";
 import type { ProfileLocations } from "./profile.js";
+import { hexOf, over, parseCssColor } from "./themes/color.js";
 import { themeKindOf, type Theme, type ThemeKind } from "./themes/theme.js";
 
 /** `dark` or `light`, by the theme's background. */
 export type PublishedThemeKind = ThemeKind;
 
-/** Every colour as `#rrggbb`, made opaque over the background. */
-export interface PublishedThemeColors {
-  readonly background: string;
-  readonly foreground: string;
-  readonly cursor: string;
-  readonly cursorText: string;
-  readonly selectionBackground: string;
-  /** Absent when the theme leaves it unset: a selected cell keeps its colour. */
-  readonly selectionForeground?: string;
-  /** ANSI 0–15: black, red, green, yellow, blue, magenta, cyan, white, then bright. */
-  readonly ansi: readonly string[];
-}
+/**
+ * The theme's colours, each as `#rrggbb`, made opaque over the background; its
+ * `palette` is called `ansi` in the file.
+ */
+export type PublishedThemeColors = Omit<Theme, "name" | "palette"> & {
+  readonly ansi: Theme["palette"];
+};
 
 /** The value itself, as `theme.json` holds it. */
 export interface PublishedTheme {
@@ -47,12 +42,18 @@ export interface PublishedTheme {
   readonly name: string;
   readonly kind: PublishedThemeKind;
   /** What `background` a program that only knows two should take. */
-  readonly background: "dark" | "light";
+  readonly background: ThemeKind;
   /** True while a theme is only being worn for this session (Theme: Preview…). */
   readonly temporary: boolean;
   readonly colors: PublishedThemeColors;
   /** A ready `fzf --color=` value. */
   readonly fzf: string;
+}
+
+/** The theme a published one is of, its colours as they were published. */
+export function themeOfPublished(published: PublishedTheme): Theme {
+  const { ansi, ...colors } = published.colors;
+  return { name: published.name, ...colors, palette: ansi };
 }
 
 /** The variable names, in one place: they are the interface. */
@@ -65,98 +66,39 @@ export const THEME_ENV = {
   file: "DEVHUB_THEME_FILE",
 } as const;
 
-interface Rgb {
-  readonly r: number;
-  readonly g: number;
-  readonly b: number;
-  readonly a: number;
-}
-
-function parseCssColor(value: string): Rgb | undefined {
-  const text = value.trim();
-  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text)?.[1];
-  if (hex !== undefined) {
-    const full =
-      hex.length <= 4 ? [...hex].map((digit) => digit + digit).join("") : hex;
-    const byte = (index: number): number =>
-      Number.parseInt(full.slice(index * 2, index * 2 + 2), 16);
-    return {
-      r: byte(0),
-      g: byte(1),
-      b: byte(2),
-      a: full.length === 8 ? byte(3) / 255 : 1,
-    };
-  }
-  const functional =
-    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(
-      text,
-    );
-  if (functional) {
-    const [, r, g, b, a] = functional;
-    return {
-      r: Number(r),
-      g: Number(g),
-      b: Number(b),
-      a: a === undefined ? 1 : Number(a),
-    };
-  }
-  return undefined;
-}
-
-function hexOf({ r, g, b }: Rgb): string {
-  const part = (value: number): string =>
-    Math.max(0, Math.min(255, Math.round(value)))
-      .toString(16)
-      .padStart(2, "0");
-  return `#${part(r)}${part(g)}${part(b)}`;
-}
+const BLACK = { r: 0, g: 0, b: 0 };
 
 /**
- * A CSS colour as `#rrggbb`, a translucent one composited over `over` (which
+ * A CSS colour as `#rrggbb`, a translucent one painted on `ground` (which
  * is itself opaque). `undefined` for a value that is not a colour.
  */
-export function opaqueHex(value: string, over?: string): string | undefined {
+export function opaqueHex(value: string, ground?: string): string | undefined {
   const color = parseCssColor(value);
-  if (!color) return undefined;
-  if (color.a >= 1) return hexOf(color);
-  const ground = (over !== undefined ? parseCssColor(over) : undefined) ?? {
-    r: 0,
-    g: 0,
-    b: 0,
-    a: 1,
-  };
-  const mix = (top: number, bottom: number): number =>
-    top * color.a + bottom * (1 - color.a);
-  return hexOf({
-    r: mix(color.r, ground.r),
-    g: mix(color.g, ground.g),
-    b: mix(color.b, ground.b),
-    a: 1,
-  });
+  if (color === undefined) return undefined;
+  const under = ground === undefined ? undefined : parseCssColor(ground);
+  return hexOf(over(color, under ?? BLACK));
 }
 
-/** The palette DevHub's terminals wear, every colour made `#rrggbb`. */
-export function publishedColorsOf(
-  palette: TerminalPaletteWire,
-): PublishedThemeColors {
-  const background = opaqueHex(palette.background) ?? "#000000";
-  const foreground = opaqueHex(palette.foreground, background) ?? "#cccccc";
+/** The theme's colours, every one made `#rrggbb`. */
+function publishedColorsOf(theme: Theme): PublishedThemeColors {
+  const background = opaqueHex(theme.background) ?? "#000000";
+  const foreground = opaqueHex(theme.foreground, background) ?? "#cccccc";
   const selectionForeground =
-    palette.selectionForeground === undefined
+    theme.selectionForeground === undefined
       ? undefined
-      : opaqueHex(palette.selectionForeground, background);
+      : opaqueHex(theme.selectionForeground, background);
   return {
     background,
     foreground,
-    cursor: opaqueHex(palette.cursor, background) ?? foreground,
-    cursorText: opaqueHex(palette.cursorText, background) ?? background,
+    cursor: opaqueHex(theme.cursor, background) ?? foreground,
+    cursorText: opaqueHex(theme.cursorText, background) ?? background,
     selectionBackground:
-      opaqueHex(palette.selectionBackground, background) ?? foreground,
+      opaqueHex(theme.selectionBackground, background) ?? foreground,
     ...(selectionForeground === undefined ? {} : { selectionForeground }),
     ansi: Array.from(
       { length: 16 },
       (_, index) =>
-        opaqueHex(palette.ansi[index] ?? "", background) ?? foreground,
+        opaqueHex(theme.palette[index] ?? "", background) ?? foreground,
     ),
   };
 }
@@ -207,22 +149,18 @@ export function themeColorsString(colors: PublishedThemeColors): string {
   ].join(" ");
 }
 
-export interface PublishedThemeSource {
-  readonly theme: Theme;
-  /** The palette DevHub's own terminals are given under it. */
-  readonly terminal: TerminalPaletteWire;
-  readonly temporary: boolean;
-}
-
-export function publishedThemeOf(source: PublishedThemeSource): PublishedTheme {
-  const colors = publishedColorsOf(source.terminal);
-  const kind = themeKindOf(source.theme);
+export function publishedThemeOf(
+  theme: Theme,
+  temporary: boolean,
+): PublishedTheme {
+  const colors = publishedColorsOf(theme);
+  const kind = themeKindOf(theme);
   return {
     version: 2,
-    name: source.theme.name,
+    name: theme.name,
     kind,
     background: kind,
-    temporary: source.temporary,
+    temporary,
     colors,
     fzf: fzfColorsOf(colors),
   };
@@ -258,15 +196,7 @@ export function themeFileText(theme: PublishedTheme): string {
  * `devhub-<profile>/`, as it has its own config directory.
  */
 export function themeFilePath(
-  profile: Pick<ProfileLocations, "isDefault" | "profile">,
-  home: string,
-  environment: Readonly<Record<string, string | undefined>> = process.env,
+  profile: Pick<ProfileLocations, "stateDirectory">,
 ): string {
-  const xdg = environment["XDG_STATE_HOME"];
-  const root =
-    xdg !== undefined && xdg.startsWith("/")
-      ? xdg
-      : join(home, ".local", "state");
-  const directory = profile.isDefault ? "devhub" : `devhub-${profile.profile}`;
-  return join(root, directory, "theme.json");
+  return join(profile.stateDirectory, "theme.json");
 }

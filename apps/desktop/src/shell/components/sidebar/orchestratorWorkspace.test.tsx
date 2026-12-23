@@ -6,6 +6,8 @@
  * other than the orchestrator are drawn under the Orchestrator row.
  */
 
+import { workspaceRoot } from "../../../model/location";
+import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -15,12 +17,13 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
-import { EMPTY_BOARD } from "../../../ipc/contract";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 const showContextMenu = vi.fn(() => Promise.resolve("show-editor"));
 
@@ -28,9 +31,10 @@ window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
   showContextMenu,
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -41,37 +45,28 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const ROOT_ID = "orchestrator-ws";
+const ROOT_ID = aWorkspaceId("orchestrator-ws");
 
 function agent(id: string, workspaceId: string, status = "idle") {
   return {
     id,
     workspaceId,
     ordinal: 0,
-    displayName: id,
-    profileId: "p",
-    status,
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    name: id,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: status, unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   };
 }
 
 function snapshot(
-  context: AppSnapshot["selection"]["context"] = ON_SCRATCH,
-): AppSnapshot {
+  context: AppSnapshotWire["selection"]["context"] = ON_SCRATCH,
+): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -85,7 +80,7 @@ function snapshot(
       scratchWorkspace({
         id: ROOT_ID,
         label: "Orchestrator",
-        root: "/home/example/orchestrator",
+        root: workspaceRoot("/home/example/orchestrator"),
         key: "/home/example/orchestrator",
         agents: [
           agent("orch", ROOT_ID, "working"),
@@ -94,36 +89,33 @@ function snapshot(
         ] as never,
       }),
       scratchWorkspace({
-        id: "app",
+        id: aWorkspaceId("app"),
         label: "app",
-        root: "/src/app",
+        root: workspaceRoot("/src/app"),
         key: "/src/app",
       }),
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-function mount(value: AppSnapshot) {
+function mount(value: AppSnapshotWire) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   render(
     <SidebarContext.Provider
-      value={
-        {
-          dispatch,
-          openLink: vi.fn(),
-          closeWorkspace: vi.fn(),
-          reportFailure: vi.fn(),
-          retry: vi.fn(),
-          agentProfiles: {
-            sequence: 1,
-            availability: "available",
-            profiles: [],
-          },
-          usageLimits: { clis: [] },
-          repositoryStatus: { sequence: 1, workspaces: [] },
-          board: { ...EMPTY_BOARD, orchestratorAgentId: "orch" },
-        } as unknown as SidebarValue
-      }
+      value={fakeOf<SidebarValue>("SidebarValue", {
+        dispatch,
+        openLink: vi.fn(),
+        closeWorkspace: vi.fn(),
+        reportFailure: vi.fn(),
+        agentProfiles: {
+          availability: "available",
+          profiles: [],
+        },
+        usageLimits: { clis: [] },
+        repositoryStatus: { workspaces: [] },
+        board: { ...EMPTY_BOARD, orchestratorAgentId: "orch" },
+        appearance: undefined,
+      })}
     >
       <Sidebar snapshot={value} />
     </SidebarContext.Provider>,
@@ -196,7 +188,7 @@ describe("the Orchestrator row's Workspace", () => {
   });
 
   it("highlights the Orchestrator row while its child is selected, on the child", () => {
-    mount(snapshot({ kind: "agent", agentId: "researcher" }));
+    mount(snapshot({ kind: "agent", agentId: anAgentId("researcher") }));
     const group = screen.getByRole("group", {
       name: "Orchestrator の作業",
     });
@@ -211,9 +203,9 @@ describe("the Orchestrator row's Workspace", () => {
     expect(showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
         items: [
-          { id: "restart-orchestrator", label: "Orchestrator を再起動" },
+          { id: "orchestrator_restart", label: "Orchestrator を再起動" },
           {
-            id: "clean-restart-orchestrator",
+            id: "orchestrator_clean_restart",
             label: "Orchestrator をクリーン再起動…",
             separatorBefore: true,
           },

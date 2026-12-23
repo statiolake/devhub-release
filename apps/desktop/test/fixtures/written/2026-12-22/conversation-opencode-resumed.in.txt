@@ -1,0 +1,10 @@
+0@1790000000000 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+232@1790000000000 {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/user/project","mcpServers":[]}}
+288@1790000001000 {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Left behind"}]}}
+672@1790000002000 {"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+904@1790000002000 {"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/home/user/project","mcpServers":[]}}
+960@1790000003000 {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"ses_4","prompt":[{"type":"text","text":"From the start"}]}}
+1334@1790000004000 {"jsonrpc":"2.0","id":6,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+1566@1790000004000 {"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"ses_1","cwd":"/home/user/project","mcpServers":[]}}
+1995@1790000005000 {"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"After the resume"}]}}
+2328@1790000006000 {"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Run the tests"}]}}

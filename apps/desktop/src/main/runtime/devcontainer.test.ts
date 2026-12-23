@@ -10,21 +10,24 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { containerAttachment } from "../../model/domain.js";
+import { containerAttachment } from "../../model/container.js";
 import { containerBuildLogPath } from "./buildLog.js";
 import { DockerOnMachine } from "./container.js";
 import {
 	applyShutdownAction,
 	devContainerConfigsIn,
 	parseUpOutcome,
+	reachOf,
 	reopenInContainer,
 	shutdownActionOf,
 	type ReopenRequest,
 } from "./devcontainer.js";
 import { LocalRuntime } from "./local.js";
 import { containerCommonDir } from "./worktreeMount.js";
+import { reasonOf } from "../../model/failure.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
@@ -175,6 +178,83 @@ describe("finding a folder's definitions", () => {
 	});
 });
 
+describe("what a definition runs and reaches on the machine", () => {
+	const command = (...values: string[]) =>
+		values.map((value) => ({ what: "command", value }));
+	it.each([
+		["{}", []],
+		['{"initializeCommand": "  "}', []],
+		['{"initializeCommand": "a && b"}', command("a && b")],
+		['{"initializeCommand": ["a", "b c", ""]}', command("a 'b c' ''")],
+		['{"initializeCommand": {"x": "a", "y": ["b"]}}', command("a", "b")],
+		// A character that is not seen is spelled out.
+		['{"initializeCommand": "a\\n\\u202eb"}', command("a\\u{a}\\u{202e}b")],
+		// A shape the format does not have is told as it is written.
+		['{"initializeCommand": {"x": 1}}', command("1")],
+	])("%s", (definition, reaches) => {
+		expect(reachOf(definition)).toEqual({ kind: "read", reaches });
+	});
+
+	it("tells every folder, privilege and argument it names", () => {
+		expect(
+			reachOf(
+				JSON.stringify({
+					workspaceMount: "source=/home/user,target=/w,type=bind",
+					mounts: [
+						"source=${localEnv:HOME}/keys,target=/keys,type=bind",
+						{ type: "volume", source: "cache", target: "/cache" },
+					],
+					build: {
+						dockerfile: "../Dockerfile",
+						context: "../..",
+						options: ["--network=host"],
+					},
+					privileged: true,
+					capAdd: ["SYS_ADMIN"],
+					securityOpt: ["seccomp=unconfined"],
+					hostRequirements: { cpus: 2, gpu: true },
+					runArgs: ["-v", "/:/host"],
+					appPort: 3000,
+					dockerComposeFile: ["compose.yaml"],
+					features: { "example.com/features/docker:1": {} },
+				}),
+			),
+		).toEqual({
+			kind: "read",
+			reaches: [
+				{ what: "mount", value: "source=/home/user,target=/w,type=bind" },
+				{
+					what: "mount",
+					value: "source=${localEnv:HOME}/keys,target=/keys,type=bind",
+				},
+				{
+					what: "mount",
+					value: '{"type":"volume","source":"cache","target":"/cache"}',
+				},
+				{ what: "context", value: "../.." },
+				{ what: "context", value: "../Dockerfile" },
+				{ what: "privilege", value: "privileged" },
+				{ what: "privilege", value: "capAdd SYS_ADMIN" },
+				{ what: "privilege", value: "securityOpt seccomp=unconfined" },
+				{ what: "privilege", value: "GPU" },
+				{ what: "argument", value: "-v" },
+				{ what: "argument", value: "/:/host" },
+				{ what: "argument", value: "--network=host" },
+				{ what: "port", value: "3000" },
+				{ what: "variable", value: "HOME" },
+				{ what: "compose", value: "compose.yaml" },
+				{ what: "feature", value: "example.com/features/docker:1" },
+			],
+		});
+	});
+
+	it("says it cannot read one with a mistake, which the CLI reads past", () => {
+		expect(reachOf('{"image": "x" "initializeCommand": "a"}')).toEqual({
+			kind: "unread",
+		});
+	});
+});
+
 describe("Reopen in Container", () => {
 	it("attaches a running one by its definition, never building or claiming it", async () => {
 		await existing(A);
@@ -245,6 +325,102 @@ describe("Reopen in Container", () => {
 		expect(written).toContain("Step 1/3: pulling the image");
 		expect(written).toContain(`"containerId":"${B}"`);
 		expect(written).toMatch(/# exited 0\n$/u);
+	});
+
+	it("tells what the definition runs on the machine, and asks again when that changes meanwhile", async () => {
+		const definition = (command: string) =>
+			`// ours\n{ "initializeCommand": ${JSON.stringify(command)}, }\n`;
+		await writeFile(configFile, definition("./one.sh"));
+		const told: unknown[] = [];
+		expect(
+			await reopenInContainer(
+				request({
+					confirmBuild: async ({ onMachine, changed }) => {
+						told.push([changed, onMachine]);
+						if (changed) return false;
+						await writeFile(configFile, definition("./two.sh"));
+						return true;
+					},
+				}),
+			),
+		).toEqual({ kind: "declined" });
+		const reach = (value: string) => ({
+			kind: "read",
+			reaches: [{ what: "command", value }],
+		});
+		expect(told).toEqual([
+			[false, reach("./one.sh")],
+			[true, reach("./two.sh")],
+		]);
+		expect(await log()).not.toContain("devcontainer up");
+	});
+
+	it.each([
+		["the Dockerfile", ".devcontainer/Dockerfile"],
+		["a script the Dockerfile copies", "tools/install.sh"],
+		["the script a command runs", "scripts/prepare it.sh"],
+		["a script that one runs", "scripts/lib/common.sh"],
+		["a Compose file", "compose.yaml"],
+		["what the Compose file extends", "deploy/base.yaml"],
+		["Compose's own variables", ".env"],
+		["a feature of the folder's", ".devcontainer/mine/install.sh"],
+	])("asks again when %s changed by the build", async (_what, changing) => {
+		const files: Record<string, string> = {
+			".devcontainer/devcontainer.json": `{
+				// what is drawn in
+				"build": { "dockerfile": "Dockerfile", "context": ".." },
+				"initializeCommand": "'\${localWorkspaceFolder}/scripts/prepare it.sh' --all",
+				"postCreateCommand": ["bash", "scripts/prepare it.sh"],
+				"dockerComposeFile": ["../compose.yaml"],
+				"features": { "./mine": {} }
+			}`,
+			".devcontainer/Dockerfile": "FROM debian\nCOPY tools/install.sh /tmp/\n",
+			".devcontainer/mine/install.sh": "echo mine\n",
+			"tools/install.sh": "echo tools\n",
+			"scripts/prepare it.sh": ". scripts/lib/common.sh\n",
+			"scripts/lib/common.sh": "echo common\n",
+			"compose.yaml":
+				"services:\n  app:\n    extends: {file: deploy/base.yaml}\n",
+			"deploy/base.yaml": "services: {}\n",
+			".env": "TAG=1\n",
+			"unrelated.txt": "x\n",
+		};
+		for (const [path, text] of Object.entries(files)) {
+			await mkdir(dirname(join(folder, path)), { recursive: true });
+			await writeFile(join(folder, path), text);
+		}
+		await writeFile(join(state, "built-id"), B);
+		await writeFile(join(state, "built.json"), inspected(B));
+		const asked: boolean[] = [];
+		const outcome = await reopenInContainer(
+			request({
+				confirmBuild: async ({ changed }) => {
+					asked.push(changed);
+					await writeFile(join(folder, "unrelated.txt"), "y\n");
+					if (!changed) await writeFile(join(folder, changing), "echo no\n");
+					return true;
+				},
+			}),
+		);
+		expect(asked).toEqual([false, true]);
+		expect(outcome).toMatchObject({ how: "built" });
+	});
+
+	it("names a file too large for its content to be held to", async () => {
+		await writeFile(
+			join(folder, ".devcontainer", "image.tar"),
+			Buffer.alloc(2 * 1024 * 1024),
+		);
+		const unread: (readonly string[])[] = [];
+		await reopenInContainer(
+			request({
+				confirmBuild: (build) => {
+					unread.push(build.unread);
+					return Promise.resolve(false);
+				},
+			}),
+		);
+		expect(unread).toEqual([[join(folder, ".devcontainer", "image.tar")]]);
 	});
 
 	it("names the log when a build fails", async () => {
@@ -361,9 +537,14 @@ describe("shutdownAction", () => {
 			),
 		).toBe("none");
 		expect(shutdownActionOf({ labels: {}, name: "plain" })).toBe("none");
-		expect(() =>
-			shutdownActionOf(labels([{ shutdownAction: "explode" }])),
-		).toThrow(/"explode", which is not none/u);
+		let refused: unknown;
+		try {
+			shutdownActionOf(labels([{ shutdownAction: "explode" }]));
+		} catch (failure: unknown) {
+			refused = failure;
+		}
+		expect(reasonOf(refused).message).toMatch(/"explode", which is not none/u);
+		expect(reasonOf(refused).shown).toMatch(/shutdownAction が "explode"/u);
 	});
 
 	it("stops only the container DevHub started, while it is that one and runs", async () => {
@@ -399,7 +580,7 @@ describe("shutdownAction", () => {
 				folder,
 				attachment: attachment(A),
 			}),
-		).toBe("Stopped the container eager_turing on this Mac.");
+		).toBe("Stopped the container eager_turing on this machine.");
 		expect(await log()).toContain(`docker stop ${A}`);
 
 		await writeFile(
@@ -466,7 +647,7 @@ describe("shutdownAction", () => {
 					startedId: A,
 				}),
 			}),
-		).toBe("Stopped the Compose project stack on this Mac.");
+		).toBe("Stopped the Compose project stack on this machine.");
 		expect(await log()).toContain("docker compose --project-name stack stop");
 	});
 });
@@ -486,14 +667,14 @@ describe("devcontainer up's answer", () => {
 
 	it("keeps one log per machine, folder and definition", () => {
 		const one = containerBuildLogPath("/data", {
-			machine: "local",
+			machine: THIS_MACHINE,
 			folder: "/a",
 			configFile: "/a/.devcontainer/devcontainer.json",
 		});
 		expect(one).toMatch(/^\/data\/container-logs\/[0-9a-f]{32}\.log$/u);
 		expect(
 			containerBuildLogPath("/data", {
-				machine: "ssh:h",
+				machine: machineOfHost("h"),
 				folder: "/a",
 				configFile: "/a/.devcontainer/devcontainer.json",
 			}),

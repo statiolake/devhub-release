@@ -143,7 +143,6 @@ function members(pgid: number): Entry[] {
 	return found;
 }
 
-/** How far `now` may be behind on Linux: `/proc/uptime` is in hundredths. */
 /**
  * How far apart a wall-clock time and a start time may read for the same
  * moment, on Linux. A start time is in clock ticks (a hundredth), `now`
@@ -297,10 +296,20 @@ export function signalGroup(
 		);
 		return false;
 	}
+	// A group of zombies only has nothing left to signal, and macOS refuses
+	// a signal to it with EPERM (Linux sends it to no one).
+	if (ours.every((one) => one.zombie)) {
+		told(what, signal, "only zombies left, not sent");
+		return false;
+	}
 	try {
 		process.kill(-group.pgid, signal);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+		const code = (error as NodeJS.ErrnoException).code;
+		const gone =
+			code === "ESRCH" ||
+			(code === "EPERM" && members(group.pgid).every((one) => one.zombie));
+		if (!gone) throw error;
 		told(what, signal, "gone, not sent");
 		return false;
 	}

@@ -1,28 +1,24 @@
+import { taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   CAUSE_WORDS_LIMIT,
-  EscalationError,
-  OK_REPLY,
-  YES_REPLY,
-  approveAnswer,
-  escalationAnswers,
-  escalationQuickReplies,
-  type EscalationKind,
   causeWords,
   answerEscalation,
   createEscalation,
-  escalationFrom,
   escalationState,
   isOpen,
-  parseEscalationId,
+  picturesUnread,
   withdrawEscalation,
 } from "./escalations.js";
+import { EscalationError } from "./escalationChecks.js";
+import { KIND_CARDS } from "./escalationKinds.js";
+import { escalationFrom } from "./tasksStorage/current/escalation.js";
 
 const asked = () =>
   createEscalation(
-    4,
+    escalationId(4),
     {
-      taskId: 7,
+      taskId: taskId(7),
       title: "本番DBマイグレーション承認",
       markdown: "## 決めてほしいこと\n流してよいか\n",
       options: ["承認する", "見送る"],
@@ -38,6 +34,38 @@ const asked = () =>
     },
     100,
   );
+
+describe("the person's pictures with an answer", () => {
+  const shot = ["shot.png"];
+  it("go with no button DevHub settles by rule, whatever its kind", () => {
+    for (const { kind, specials } of Object.values(KIND_CARDS))
+      for (const { button, leaderActs } of specials ?? []) {
+        const said = picturesUnread(
+          kind,
+          { option: button, markdown: "![](shot.png)" },
+          shot,
+        );
+        if (leaderActs) expect(said).toBeUndefined();
+        else expect(said).toContain(`「${button}」`);
+      }
+  });
+
+  it("go with the person's own words beside such a button, and with every other answer", () => {
+    expect(
+      picturesUnread(
+        "done",
+        { option: "完了", markdown: "ここだけ直して\n\n![](shot.png)" },
+        shot,
+      ),
+    ).toBeUndefined();
+    expect(
+      picturesUnread("done", { option: "直してほしい", markdown: "" }, shot),
+    ).toBeUndefined();
+    expect(
+      picturesUnread("done", { option: "完了", markdown: "完了" }, []),
+    ).toBeUndefined();
+  });
+});
 
 describe("an escalation: one question, one answer", () => {
   it("is open until the person answers it, and closed by the answer", () => {
@@ -64,9 +92,9 @@ describe("an escalation: one question, one answer", () => {
 
   it("takes 「OK」 as the quick reply of a question with no options, and refuses it where there are options", () => {
     const plain = createEscalation(
-      5,
+      escalationId(5),
       {
-        taskId: 7,
+        taskId: taskId(7),
         title: "鍵を置いたか",
         markdown: "置いたら教えてください",
         origin: "member",
@@ -103,19 +131,18 @@ describe("an escalation: one question, one answer", () => {
   });
 
   it("withdrawn, waits for no screening: a report sent back is never screened again", () => {
-    const held = { ...asked(), screening: { by: "member" } };
+    const held = { ...asked(), screening: {} };
     expect(escalationState(held)).toBe("screening");
     const withdrawn = withdrawEscalation(held, "リーダーが差し戻し: x", 150);
-    expect(withdrawn.screening).toBeUndefined();
     expect(escalationState(withdrawn)).toBe("withdrawn");
   });
 
   it("checks what it is given", () => {
     const make = (patch: object) =>
       createEscalation(
-        1,
+        escalationId(1),
         {
-          taskId: 1,
+          taskId: taskId(1),
           title: "t",
           markdown: "b",
           origin: "leader",
@@ -151,14 +178,17 @@ describe("an escalation: one question, one answer", () => {
     for (const taskId of [undefined, 0, 1.5, -1])
       expect(() =>
         createEscalation(
-          9,
+          escalationId(9),
           { ...request, taskId } as unknown as Parameters<
             typeof createEscalation
           >[1],
           100,
         ),
       ).toThrow(/^DevHub bug: escalation !9 is on no task/u);
-    expect(createEscalation(9, { ...request, taskId: 3 }, 100).taskId).toBe(3);
+    expect(
+      createEscalation(escalationId(9), { ...request, taskId: taskId(3) }, 100)
+        .taskId,
+    ).toBe(3);
   });
 
   it("round-trips through the file, and refuses one that does not read", () => {
@@ -177,13 +207,6 @@ describe("an escalation: one question, one answer", () => {
     expect(() => escalationFrom({ ...one, question: undefined }, "e")).toThrow(
       /no question/u,
     );
-  });
-
-  it("reads #12, 12, E12 and esc=12 as ids", () => {
-    for (const text of ["#12", "12", "E12", "esc=12"])
-      expect(parseEscalationId(text)).toBe(12);
-    expect(parseEscalationId("x12")).toBeUndefined();
-    expect(parseEscalationId("0")).toBeUndefined();
   });
 });
 
@@ -232,67 +255,5 @@ describe("what an escalation is: one store for whoever raised it", () => {
     expect(() =>
       escalationFrom({ ...stored, kind: "permission" }, "escalation 1"),
     ).toThrow(/kind "permission" is not one/u);
-  });
-});
-
-describe("an escalation's answers, by role (statiolake/project-items#244)", () => {
-  const asked = (
-    kind: EscalationKind,
-    options: readonly string[] | undefined,
-    recommendation?: { readonly option?: string },
-  ) => ({
-    kind,
-    question: options === undefined ? {} : { options },
-    ...(recommendation === undefined ? {} : { recommendation }),
-  });
-
-  it("names the answer that approves, for the kinds that ask a yes of their own", () => {
-    expect(approveAnswer("approval")).toBe("すすめてよい");
-    expect(approveAnswer("done")).toBe("完了");
-    expect(approveAnswer("suppress_event")).toBe("通知を止めてよい");
-    for (const kind of ["question", "usage_limit", "browser_handover"] as const)
-      expect(approveAnswer(kind)).toBeUndefined();
-    // The quick replies are the escalation's options, as it was shown.
-    expect(escalationQuickReplies(asked("question", ["A", "B"]))).toEqual([
-      "A",
-      "B",
-    ]);
-  });
-
-  it("gives a question with no options and no recommendation one quick reply, 「OK」 (statiolake/project-items#306)", () => {
-    expect(OK_REPLY).toBe("OK");
-    expect(escalationQuickReplies(asked("question", undefined))).toEqual([
-      OK_REPLY,
-    ]);
-    expect(escalationQuickReplies(asked("question", []))).toEqual([OK_REPLY]);
-    // A recommendation with no option of its own is 「はい」: no 「OK」 beside it.
-    expect(escalationQuickReplies(asked("question", undefined, {}))).toEqual([
-      YES_REPLY,
-    ]);
-    expect(escalationAnswers(asked("question", undefined))).toEqual({
-      default: undefined,
-      alternatives: [OK_REPLY],
-    });
-  });
-
-  it("goes on with the recommended answer, else the approving one; the rest are alternatives in their order", () => {
-    expect(
-      escalationAnswers(asked("approval", ["すすめてよい", "直してほしい"])),
-    ).toEqual({ default: "すすめてよい", alternatives: ["直してほしい"] });
-    expect(
-      escalationAnswers(
-        asked("approval", ["すすめてよい", "直してほしい"], {
-          option: "直してほしい",
-        }),
-      ),
-    ).toEqual({ default: "直してほしい", alternatives: ["すすめてよい"] });
-    expect(escalationAnswers(asked("question", ["A", "B"], {}))).toEqual({
-      default: YES_REPLY,
-      alternatives: ["A", "B"],
-    });
-    expect(escalationAnswers(asked("question", ["A", "B"]))).toEqual({
-      default: undefined,
-      alternatives: ["A", "B"],
-    });
   });
 });

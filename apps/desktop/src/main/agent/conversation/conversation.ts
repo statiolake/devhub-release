@@ -1,11 +1,14 @@
 /**
  * One GUI Agent's conversation, as main holds it.
  *
- * It owns three things and nothing else: the protocol adapter, the true
- * `Transcript` (every event the adapter produced, folded with the same
- * `applyEvent` the page uses), and the loop that feeds the adapter from the
- * host. The reconcile round reads it, the page subscribes to it, and commands
- * go through it to the host.
+ * It owns the protocol adapter, the true `Transcript` (every event the adapter
+ * produced, folded with the same `applyEvent` the page uses), and the loop that
+ * feeds the adapter from the host. What DevHub does in it by itself has a keeper
+ * each, which it asks and tells: the held messages (`HeldQueue`), side
+ * questions (`AsideQueue`), a goal (`GoalKeeper`), a loop (`LoopKeeper`), going
+ * on after a usage limit (`LimitResumer`) and sleep (`IdleWatch`). The reconcile
+ * round reads it, the page subscribes to it, and commands go through it to the
+ * host.
  *
  * # One order, live or replayed
  *
@@ -40,18 +43,17 @@
  *   the journal's end at the host's exit — because the link takes it as its
  *   own (`linkFailure`): the machine is out of reach for now, which following
  *   again gets past. It stays `lost`, with its reason, for as long as
- *   following again has not got past where it failed (`#recovered`): a
+ *   following again has not got past where it failed (`linkLoss.ts`): a
  *   machine that keeps failing reads as lost every round, never as fine for
  *   the length of each attempt. Lost, its changes of reason and its end are
  *   said in the log; the same kind of failure for too many attempts or too
  *   long is given up on (`HostGaveUp`), which stops the conversation as
  *   below, with Retry.
  * - The adapter could not read a line (`ProtocolMismatch`, or a
- *   `TranscriptInvariantError` from its own fold) and threw. No adapter
+ *   `TranscriptInvariantError` from the fold) and threw. No adapter
  *   does for a line whose events break the transcript's invariants: each
  *   skips the rest of that line, logs it, says so once per kind, and goes
- *   on (`ClaudeAdapter.oddity`, Codex's and OpenCode's `invariantBroken`),
- *   and an event that does not fold here is skipped the same way (`#take`).
+ *   on (`ClaudeAdapter.oddity`, Codex's and OpenCode's `invariantBroken`).
  *   What still throws (a shape an adapter cannot step past, a line of
  *   DevHub's own) turns the conversation `broken`, and it takes no input.
  *
@@ -79,17 +81,23 @@
  * mark between two CLIs), so a replay rebuilds the rewound transcript like
  * everything else.
  *
- * # The person's messages, held
+ * # The messages, held
  *
- * The person's words (`submit`) are written at once when the Agent is idle.
- * Otherwise — a turn running, a request open, the CLI still connecting or
- * being started again — DevHub holds them (`Transcript.pending`), and the
- * person can change them, take them back, or have one written at once
- * (`sendPendingNow`), which a running turn takes in as it goes. Whenever the
- * Agent is idle, the oldest held message is written and starts the next
- * turn: judged again after every change to what decides it, in one place
- * (`#flushHeld`), not only as the Agent becomes idle, so nothing held waits
- * behind a change no event followed (one taken back, a rewind given up).
+ * Every message is held first (`send`, `hold`, `Transcript.pending`),
+ * whatever the Agent is doing: it is the conversation's, on disk and shown,
+ * before anything is written, so sending waits for no host, and there is one
+ * path from there to the CLI. Whenever the Agent is idle, the oldest held
+ * message is written and starts the next turn: judged again after every
+ * change to what decides it, in one place (`#flushHeld`), not only as the
+ * Agent becomes idle, so nothing held waits behind a change no event followed
+ * (one taken back, a rewind given up). An idle Agent's is written at once; a
+ * sleeping one's CLI is woken for it. Which one is on its way is part of what
+ * is shown (`HeldState` `going`), said in the same event as
+ * the message. The others wait — a turn running, a request open, the CLI
+ * still connecting or being started again — and the person can change them,
+ * take them back, or have one written at once (`sendPendingNow`), which a
+ * running turn takes in as it goes.
+ *
  * A held message is DevHub's alone, not in the journal, so DevHub keeps
  * it on disk itself (`heldMessages.ts`): every change to the held messages is
  * kept before it is shown, and a conversation opened again — after a restart
@@ -99,20 +107,62 @@
  * marked as being written before its write and let go only after it, so one
  * read back still marked is held saying it may have been sent
  * (`MAYBE_SENT`), never written again by itself. A write of one that fails
- * leaves it held, saying why, until the person tries again. One the person
+ * leaves it held, saying why, until the person tries again; a write that was
+ * not answered says that it may have been sent. One the CLI answered with a
+ * refusal did not arrive: it is held again in its place, and goes by itself
+ * (`HeldQueue.refused`). Whoever sends a message names
+ * it (`PendingId`), and one sent again under its id is the same message.
+ * What keeps, changes and writes them is `heldQueue.ts`: a change waits for
+ * neither a write nor a wake. One being written can be neither changed nor taken back. One the person
  * has open to change (`startEditingPending`) is not written, nor anything
  * behind it, until they save the change (`editPending`) or give it up
- * (`stopEditingPending`); the page that had it open going away gives it up
- * (`stopEditingAll`). That it is open is the page's, and not kept.
+ * (`stopEditingPending`). It names who has it open (`HeldEditor`), and that
+ * one going away, no other, gives it up (`stopEditingAll`). That it is open is
+ * the page's, and not kept.
  *
- * # After a usage limit
+ * DevHub's own words for the Agent (`say`, `PendingMessage.devhub`: the
+ * Orchestrator's, a template's, an extension's) wait in the same list, behind
+ * the person's, and go by the same rules, one in each turn. Three things
+ * differ. They answer nothing the person has to: after a turn that failed
+ * they wait until one has ended well, while the person's go at once
+ * (`#clearForHeld`). A write of one that was refused is tried again by itself
+ * (`HeldState` `again`), as nobody watches it; one that was not answered is
+ * held as the person's is, for telling the Agent twice is no better from
+ * DevHub. And whoever had one said may take it back (`withdraw`), and is told
+ * when it was written (`LetGo.written`).
  *
- * A turn a usage limit stopped is gone on with once the limit has reset: the
- * conversation's `LimitResumer` (`limitResume.ts`) watches every event, and
- * when the message it times is due the conversation writes it here, in the
- * turnstile, as the person's (`after-limit`) — or says why it could not.
+ * # What DevHub says by itself
+ *
+ * Going on after a usage limit has reset (`limitResume.ts`) and after a stop
+ * the person mended (`restart`), a goal's next words (`goalKeeper.ts`, for a
+ * CLI with no goal of its own), a loop's (`loopKeeper.ts`), the compaction
+ * before the prompt cache goes cold (below): each has a keeper that looks at
+ * every event and decides what is due (`keeper.ts`), and none of them writes.
+ * What is due is put behind the held messages (`KeeperPorts.say`,
+ * `OwnWords`), in the order it came to be so, one in each turn, and goes by
+ * the same rule, written in the same place (`#flushHeld`): the CLI woken for
+ * it, its keeper asked again as it is written, and its record kept in the journal just before (`ownLines.ts`). The
+ * keeper keeps what it is across a restart, so nothing of it is on disk here.
  *
  * # Asleep
+ *
+ * An Agent whose CLI is not running is asleep, whatever became of it: DevHub
+ * stopped it, or its program ended (`hostOver.ts`: the machine restarted, the
+ * tmux server was killed, the CLI exited or crashed). There is one way to be
+ * without a CLI and one way back: whatever needs the CLI next starts it again
+ * on its session (`#wake`), in the running host or in one put in its place
+ * (`hostOn`).
+ *
+ * A program that ended is found by the host being over (`#findOver`):
+ * before the journal is followed, on attaching too, and each time its stream
+ * ends. It is said in the journal once, so a replay reads the same, and the
+ * adapter says what it cut. Nothing goes on by itself then
+ * (`Transcript.unasked`), however it ended and whatever it was at: neither a
+ * message held nor DevHub's own words are said (`#free`) before somebody has a
+ * word for the Agent, so attaching to a machine that restarted starts no CLI; one written and not seen to be
+ * taken is held again saying it may have been sent (`ENDED_WRITE`); and a CLI
+ * that ended before it was ready is broken, never woken by itself, until it
+ * is started again (Restart session).
  *
  * A CLI left with nothing at all going on (`#restful`) is stopped to free its
  * memory: the host stops it and everything it started, and runs `sleep` in
@@ -120,377 +170,170 @@
  * which is how a replay knows. The conversation, its session and its row
  * stay. Whatever needs the CLI next starts it again on its session as
  * Restart session does (`#wake`); the person's message is held until it is
- * ready. It falls asleep at the first of:
+ * ready.
  *
- * - DevHub's own compaction before the cache expires (`CacheKeeper`) has
- *   ended: the step before sleep for a large context, which is left small
- *   for the next message to cache again.
- * - Its prompt cache has gone cold (`Usage.promptCache.expiresAt`, Claude's
- *   main conversation), whatever the context's size: from then on the next
- *   message writes the whole prefix again whether the CLI was kept up or not,
- *   so keeping it up buys nothing. A cache already cold when it became
- *   restful (it was waiting on the person, or at work in the background) puts
- *   it to sleep at once; the one it was put to sleep with does not again
- *   (`#sleptWith`: woken for something that took no turn, it waits out the
- *   limit below).
- * - It has been restful for `sleepIdleAfterSeconds` (`[agents]
- *   sleep_idle_after_seconds`), whatever the CLI, the context's size or the
- *   cache: the rule that bounds how long an idle CLI holds its memory, and
- *   the only one for a CLI that reports no cache (Codex, OpenCode). 0 turns
- *   sleeping off altogether: neither of the above either. Idle
- *   since is the moment it became restful, which DevHub records on the host,
- *   by the host's clock, with the journal offset it became restful at
- *   (`markIdle`). A DevHub attaching again replays the journal to that
- *   offset and counts from the record (`lastActivity`), so neither a restart
- *   of DevHub nor what moved the journal since (the CLI's own lines, DevHub's
- *   writes on attaching) starts the hour again; with no record of this idle
- *   period it counts from the journal's last change, which is never earlier.
- *   Restful is judged by `Transcript.backgroundTasks` (the CLI's own account
- *   of what works in the background), never by what a call still says of a
- *   task whose end the CLI never told. The timer is set for a minute at most,
- *   and the clock decides: a Mac's timers do not count the time it slept.
+ * One watcher decides when (`idleWatch.ts`, its plan from `sleepPlan.ts`), and
+ * it watches one fact: the prompt cache's end (`Usage.promptCache.expiresAt`,
+ * Claude's main conversation). Past that, the next message writes the whole
+ * prefix again whether the CLI was kept up or not, so keeping it up buys
+ * nothing. `auto_compact_lead_seconds` before the end, while the cache is
+ * still warm, it fires (`IdleWatch`):
+ *
+ * 1. a context of at least `auto_compact_min_tokens` is compacted first
+ *    (DevHub's `/compact`, when `auto_compact_before_cache_expiry` is on),
+ *    which leaves it small for the next message to cache again;
+ * 2. then the CLI falls asleep: once the compaction's turn has ended
+ *    (`IdleWatch.lineOver`), or at once below the threshold.
+ *
+ * A cache already cold when the Agent became restful (it went cold during a
+ * turn, or while the Agent waited on the person or worked in the background)
+ * fires it at once, too late to compact: it just sleeps. A cache end the
+ * watcher acted on is spent (also read at the sleep mark): woken
+ * for something that took no turn, the CLI has no cache end to watch.
+ *
+ * With no cache end to watch — a CLI that reports none (Codex, OpenCode), a
+ * Claude yet to take a turn, one woken on a spent end — it falls asleep once
+ * it has been restful for `sleepIdleAfterSeconds` (`[agents]
+ * sleep_idle_after_seconds`) instead. 0 turns sleeping off altogether, the
+ * cache's end included; the compaction is its own setting and still runs.
+ * Idle since is the moment it became restful, across restarts of DevHub too.
+ *
+ * Restful is judged by `Transcript.backgroundTasks` (the CLI's own account of
+ * what works in the background), never by what a call still says of a task
+ * whose end the CLI never told; the compaction asks less (no background work
+ * or MCP sign-in is in its way). The timer is set for a minute at most, and
+ * the clock decides: a Mac's timers do not count the time it slept.
  *
  * A sleep that could not be done is said on the Agent (`releaseFailure`),
  * never let go: the CLI it meant to stop is still there.
  */
 
+import type { Clock } from "../../../model/clock.js";
+import type { SessionId } from "../../../model/ids.js";
+import { agentAtPrompt } from "../../../model/agentStatus.js";
+import { AfterStop } from "./afterStop.js";
+import { DueTimer } from "./dueSend.js";
 import {
-	TranscriptInvariantError,
-	TranscriptFold,
-	UNREAD_TRANSCRIPT,
-	pendingId,
-	rewindTargets,
-	type ConversationEvent,
-	type EntryId,
-	type ImageRef,
-	type McpSignIn,
-	type McpState,
+	standingOf,
+	atRest,
+	clearOf,
+	type Standing,
+} from "../../../model/conversationStanding.js";
+import { failureText } from "../../../model/failure.js";
+import { AsideQueue } from "./asideQueue.js";
+import { CliRun } from "./cliRun.js";
+import { HeldQueue, type OwnWords } from "./heldQueue.js";
+import { type Keeper, type KeeperPorts } from "./keeper.js";
+import { IdleWatch, type IdleState } from "./idleWatch.js";
+import { LinkLoss } from "./linkLoss.js";
+import { Turnstile } from "./turnstile.js";
+import {
+	type ProtocolAdapter,
+	type AskedCommand,
+	type RewindPlan,
+	ProtocolMismatch,
+} from "./protocolAdapter.js";
+import { HostLinkFailure } from "./hostFailure.js";
+import type { SentRecord } from "./hostLink.js";
+import { type Reason, reasonIn } from "../../../model/refusal.js";
+import {
+	standsHeld,
+	type HeldEditor,
 	type PendingId,
-	type PendingMessage,
-	type RewindOutcome,
+	type RemovedPending,
+	type ConversationEvent,
 	type Transcript,
-	resumeAfterStopMessage,
-	turnStop,
-	type TurnStop,
+	type EntryId,
+	type RewindOutcome,
+	type SentMessage,
+	type PendingMessage,
+	heldFirst,
+	type HeldReceipt,
+	type SentImage,
+	newPendingId,
+	type McpSignIn,
+	type SettingName,
+	type SentOrigin,
+	turnOf,
+	isUp,
+	WAITING,
+	heldFailure,
 } from "../../../model/conversation.js";
-import { randomUUID } from "node:crypto";
-
-import { failureText } from "../../../model/wire.js";
-import { writtenSilentSince } from "../../../model/memberState.js";
+import { type ConversationHost, SLEEP_MARK } from "./conversationHost.js";
+import { OldJournal } from "./oldJournal.js";
+import {
+	TranscriptFold,
+	TranscriptInvariantError,
+} from "../../../model/transcriptFold.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import { ConversationRefused, ConversationStopped } from "./failures.js";
+import { type HeldKeeping, ENDED_WRITE } from "./heldMessages.js";
+import type { RestartOptions } from "./handle.js";
+import { nextOfDevhubs } from "./heldRecord.js";
 import {
-	HELD_IN_MEMORY,
-	heldRecords,
-	restoredHeld,
-	type HeldKeeping,
-} from "./heldMessages.js";
+	ASIDE_NOTHING_YET,
+	type AsidePorts,
+	ASIDE_UNSUPPORTED,
+} from "./aside.js";
+import { LimitResumer, type LimitResumeSettings } from "./limitResume.js";
+import { GoalKeeper, type GoalJudge, type GoalSettings } from "./goalKeeper.js";
+import { LoopKeeper } from "./loopKeeper.js";
+import { type SleepSettings } from "./sleepPlan.js";
+import type {
+	LoopCaps,
+	LoopRequest,
+	LoopSetter,
+} from "../../../model/agentLoop.js";
 import {
-	HostGaveUp,
 	followedAgainByItself,
 	followsAgain,
+	type ConversationReading,
+	type ConversationFacts,
 	observeConversation,
-	type ConversationObservation,
+	conversationFacts,
+	type WriteReceipt,
 } from "./reading.js";
+import { ConversationStopped, ConversationRefused } from "./failures.js";
+import { refusedCommand } from "./refusedCommand.js";
+import type { GoalRequest } from "../../../model/goal.js";
 import {
-	AUTO_COMPACT_COMMAND,
-	CACHE_KEEP_OFF,
-	CacheKeeper,
-	type CacheKeepSettings,
-} from "./cacheKeeper.js";
+	type OwnLine,
+	ownLineFor,
+	ownLineOf,
+	ownLineText,
+} from "./ownLines.js";
 import {
-	LimitResumer,
-	REAL_CLOCK,
-	type LimitResumeClock,
-	type LimitResumeOptions,
-} from "./limitResume.js";
+	type TurnStop,
+	turnStop,
+	rewindTargets,
+	lastEnd,
+	canStop,
+	turnRuns,
+} from "../../../model/conversationReadings.js";
+import { type HostOver, overOf } from "./hostOver.js";
 import {
-	HostLinkFailure,
-	openingFailure,
-	type HostLinkFailureCode,
-	type JournalLine,
-	type LastActivity,
-	type RestartedCli,
-	type SentRecord,
-} from "./hostLink.js";
-import {
-	ProtocolMismatch,
-	type AdapterStep,
-	type ConversationCommand,
-	type ProtocolAdapter,
-	type RewindPlan,
-	type SettingName,
-} from "./protocolAdapter.js";
+	withAside,
+	asideLeft,
+	type Aside,
+	type AsideOutcome,
+} from "../../../model/aside.js";
+import { randomUUID } from "node:crypto";
+import { Silence } from "./silence.js";
 
 /**
  * What the sleep mark is to the transcript: the CLI that ran its calls has
  * ended, so none of them runs now — as for any restart of the CLI, though the
  * adapter never sees this one (`SLEEP_MARK`) and learns it when it is woken.
  */
-const SLEPT: AdapterStep = { events: [{ type: "restarted" }], replies: [] };
 
-/** What a conversation needs of its host. `HostLink` is the real one. */
-export interface ConversationHost {
-	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
-	lines(
-		fromOffset: number,
-		cancel: CancellationToken,
-		following?: () => void,
-	): AsyncIterable<JournalLine>;
-	write(line: string, afterOffset: number): Promise<void>;
-	/**
-	 * Have the host start the CLI again on the session `session` picks (the
-	 * arguments that pick it; none, a new session), the lines of `mark` in the
-	 * journal between the two.
-	 */
-	restart(session: readonly string[], mark: readonly string[]): Promise<void>;
-	/** Have the host stop the CLI and wait in its place, `mark` in the journal. */
-	sleep(mark: readonly string[]): Promise<void>;
-	sentLog(): Promise<readonly SentRecord[]>;
-	/** The journal's length now, in bytes; absent: not known (a replay is not told apart). */
-	journalSize?(): Promise<number>;
-	/** How long the Agent has sat, by the host's clock (`HostLink.lastActivity`). */
-	lastActivity(): Promise<LastActivity | undefined>;
-	/** Record that it became idle at `offset`, `agoSeconds` ago (`HostLink.markIdle`). */
-	markIdle(offset: number, agoSeconds: number): Promise<void>;
-}
+/** Whether a line of DevHub's is written now or is an earlier DevHub's, read back from `in.log`. */
+type Written = "now" | "read_back";
 
 /** What a stop of the CLI that left something running says on the Agent. */
-function leftRunning(failure: HostLinkFailure): string {
-	return `DevHub はこのエージェントの CLI を止めましたが、CLI が始めたものの一部はまだ動いています: ${failure.message}`;
-}
-
-/**
- * How long a lost link is followed again before it is given up on
- * (`reattach`): the same kind of failure this many times running — at a
- * round's pace, a third of a second here to a few seconds on another
- * machine, so a minute or more of a link that fails at once — …
- */
-const LOST_ATTEMPTS = 60;
-/**
- * … or for this long, over at least `LOST_MIN_ATTEMPTS` (a read the machine
- * does not answer takes 20 seconds an attempt), so that one failure after a
- * gap with no attempts (a Mac asleep) is not taken for five minutes of them.
- */
-const LOST_FOR_MS = 5 * 60_000;
-const LOST_MIN_ATTEMPTS = 5;
-
-/** The line the host puts in the journal where it stopped the CLI to sleep. */
-export const SLEEP_MARK = JSON.stringify({ type: "devhub_sleep" });
-
-/**
- * The longest the idle sleep's timer is set for: it is set again until the
- * sleep is due by the clock, which counts the time the Mac slept where a timer
- * may not.
- */
-const IDLE_RECHECK_MS = 60_000;
-
-/**
- * Why a host is started in the place of one that could start its CLI again
- * itself: the environment the CLI is to start in now is not the running
- * host's (`hostStart.ts`).
- */
-export const FRESH_HOST_WHY =
-	"the environment the CLI is to start in is not the running host's: the Agent was switched to another profile or account, or the host was started by an earlier DevHub, whose environment (its PATH among it) is not this one's";
-
-/** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
-const SLEEPER: RestartedCli = { file: "sleep", args: ["2147483647"] };
-
-/** What a conversation's host is made of: `HostLink`, whose restart takes the CLI whole. */
-export interface HostOnLink {
-	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
-	lines(
-		fromOffset: number,
-		cancel: CancellationToken,
-		following?: () => void,
-	): AsyncIterable<JournalLine>;
-	write(line: string, afterOffset: number): Promise<void>;
-	restart(cli: RestartedCli, mark: readonly string[]): Promise<void>;
-	sentLog(): Promise<readonly SentRecord[]>;
-	journalSize(): Promise<number>;
-	lastActivity(): Promise<LastActivity | undefined>;
-	markIdle(offset: number, agoSeconds: number): Promise<void>;
-}
-
-/**
- * Start a host of this DevHub's in the place of one that cannot start its
- * CLI again itself, running `cli` (with its `env`) and putting `mark` in the
- * journal first; `why` is that host's own refusal, for the log. Whoever
- * owns the Agent's pane does it (`AgentWiring`, "Replacing a host" in
- * `hostScript.ts`). Rejects when no host could be started in its place.
- */
-export type ReplaceHost = (
-	cli: RestartedCli,
-	mark: readonly string[],
-	why: string,
-) => Promise<void>;
-
-/**
- * The conversation's host on `link`, whose CLI is started again as
- * `cliOn(session)`: the CLI whole, on the session a rewind or a `/resume`
- * picks, composed as the launch's was (`guiAgentCli`).
- *
- * This is the one place a start of the CLI again is decided, for every
- * reason there is to start one (a restart, a rewind, a `/resume`, a wake, a
- * sleep): the host does it itself, and where it cannot (`not_in_place`: an
- * earlier DevHub's host, which is not signalled), `replace` starts a host in
- * its place on the same argv, so the CLI goes on with the same session.
- * Every other refusal is the caller's as it is: a host that has ended, a
- * restart already under way, a CLI that could not be stopped.
- */
-export function hostOn(
-	link: HostOnLink,
-	cliOn: (session: readonly string[]) => RestartedCli | Promise<RestartedCli>,
-	replace: ReplaceHost,
-): ConversationHost {
-	const startAgain = async (
-		cli: RestartedCli,
-		mark: readonly string[],
-		/** `cli` with the CLI's variables, which only a host in its place reads. */
-		whole: () => RestartedCli | Promise<RestartedCli>,
-	): Promise<void> => {
-		try {
-			await link.restart(cli, mark);
-		} catch (failure: unknown) {
-			if (
-				!(failure instanceof HostLinkFailure && failure.code === "not_in_place")
-			)
-				throw failure;
-			await replace(await whole(), mark, failure.message);
-		}
-	};
+function leftRunning(failure: HostLinkFailure): Reason {
 	return {
-		lines: (fromOffset, cancel, following) =>
-			link.lines(fromOffset, cancel, following),
-		write: (line, afterOffset) => link.write(line, afterOffset),
-		restart: async (session, mark) => {
-			const cli = await cliOn(session);
-			// Another environment (another profile's, account's or DevHub's):
-			// never in place, where the host keeps the one it was started
-			// with (`RestartedCli.freshHost`).
-			if (cli.freshHost === true) {
-				await replace(cli, mark, FRESH_HOST_WHY);
-				return;
-			}
-			await startAgain(cli, mark, () => cli);
-		},
-		// The sleeper under the CLI's own variables: the host it is started
-		// in keeps them for the CLI a wake starts.
-		sleep: (mark) =>
-			startAgain(SLEEPER, mark, async () => ({
-				...(await cliOn([])),
-				...SLEEPER,
-			})),
-		sentLog: () => link.sentLog(),
-		journalSize: () => link.journalSize(),
-		lastActivity: () => link.lastActivity(),
-		markIdle: (offset, agoSeconds) => link.markIdle(offset, agoSeconds),
+		message: `DevHub はこのエージェントの CLI を止めましたが、CLI が始めたものの一部はまだ動いています: ${failure.message}`,
+		shown: failure.shown,
 	};
-}
-
-/**
- * A host that is opened by the first call that needs it.
- *
- * Opening one asks the machine where its home is, which can fail; done here,
- * inside the conversation's own calls, the failure reaches the conversation's
- * root like every other, instead of whoever asked for the conversation. The
- * machine failing it is the link's failure (`openingFailure`), so the
- * conversation is lost until the round follows it again; DevHub's own
- * failure in opening it is handed on as it is. An opening that failed is not
- * kept as the answer: the next call that needs the host asks again.
- */
-export function openedLater(
-	open: () => Promise<ConversationHost>,
-): ConversationHost {
-	let opening: Promise<ConversationHost> | undefined;
-	const host = () =>
-		(opening ??= open().catch((failure: unknown) => {
-			opening = undefined;
-			throw openingFailure(failure);
-		}));
-	return {
-		async *lines(fromOffset, cancel, following) {
-			yield* (await host()).lines(fromOffset, cancel, following);
-		},
-		write: async (line, afterOffset) => (await host()).write(line, afterOffset),
-		restart: async (args, mark) => (await host()).restart(args, mark),
-		sleep: async (mark) => (await host()).sleep(mark),
-		sentLog: async () => (await host()).sentLog(),
-		journalSize: async () => (await host()).journalSize?.() ?? 0,
-		lastActivity: async () => (await host()).lastActivity(),
-		markIdle: async (offset, agoSeconds) =>
-			(await host()).markIdle(offset, agoSeconds),
-	};
-}
-
-/**
- * What the rest of DevHub reads of a conversation between its events: the
- * round's observation (`observeConversation`), the session its CLI named, and
- * its MCP servers (what a sign-in is offered for). Small, plain data, the same
- * while the conversation says the same: it crosses from the conversation
- * engine to main when it changes, where the transcript does not.
- */
-export interface ConversationFacts {
-	readonly observation: ConversationObservation;
-	readonly sessionId: string | undefined;
-	readonly mcpServers: McpState["servers"];
-	/**
-	 * Since when a message DevHub wrote has waited untaken and silent
-	 * (`writtenSilentSince`), by the conversation's clock: what the
-	 * orchestrator times a silent CLI from (`memberStateOf`). Undefined
-	 * while none does.
-	 */
-	readonly silentSince: number | undefined;
-	/**
-	 * How many lines DevHub has written to the conversation's host: the
-	 * length of what it wrote (`in.log`), read back with the journal after
-	 * a restart of the engine, so it grows only and is the same for the same
-	 * line. A write's receipt (`WriteReceipt`) is this number after it: facts
-	 * at or past it have folded the write.
-	 */
-	readonly written: number;
-	/**
-	 * Whether a message DevHub wrote is not taken yet (`Transcript.sending`):
-	 * written and folded, its turn not opened.
-	 */
-	readonly sending: boolean;
-}
-
-/**
- * What a command wrote (`AgentConversation.command`): the conversation's
- * `written` after its lines — the revision a reader waits for the facts to
- * reach before it reads the turn off them.
- */
-export interface WriteReceipt {
-	readonly written: number;
-}
-
-export interface ConversationReading {
-	readonly transcript: Transcript;
-	/** Why the journal is not being followed now, if it is not. */
-	readonly lost: HostLinkFailure | undefined;
-	/**
-	 * What stopped the conversation, if something DevHub did not expect did:
-	 * until Retry, if it can be retried (`followsAgain`), else for good.
-	 */
-	readonly crashed: Error | undefined;
-	/** When DevHub will compact the idle conversation to beat its cache's expiry, if it will. */
-	readonly autoCompactAt?: number | undefined;
-	/**
-	 * The journal an earlier DevHub read is being read again (attaching after a
-	 * restart of DevHub): what it shows is the past, not work happening now.
-	 */
-	readonly restoring?: boolean;
-	/**
-	 * Why the idle CLI could not be put to sleep, or not everything it started
-	 * stopped: what is still running that should not be (see "Asleep").
-	 */
-	readonly releaseFailure?: string;
-	/**
-	 * The idle CLI is stopped, the host waiting in its place (see "Asleep"):
-	 * whatever needs it next starts it again.
-	 */
-	readonly asleep?: true;
 }
 
 /** An event as the page receives it: numbered, so a gap is visible. */
@@ -499,37 +342,72 @@ export type ConversationPublish = (
 	event: ConversationEvent,
 ) => void;
 
+/** The settings every conversation runs on, as they are when asked. */
+export interface ConversationSettings {
+	readonly limitResume: LimitResumeSettings;
+	readonly sleep: SleepSettings;
+	readonly goal: GoalSettings;
+	readonly loop: LoopCaps;
+}
+
+/** What a conversation is made of: its Agent's host and CLI, and what the rest of DevHub does for it. */
+export interface ConversationPorts {
+	readonly host: ConversationHost;
+	readonly adapter: ProtocolAdapter;
+	readonly publish: ConversationPublish;
+	/** What it reads as (`facts`) may have changed by something no event says. */
+	readonly changed: () => void;
+	readonly settings: () => ConversationSettings;
+	readonly clock: Clock;
+	/** Where it keeps what it holds. */
+	readonly held: HeldKeeping;
+	readonly asides: AsidePorts;
+	readonly judge: GoalJudge;
+	readonly mayWrite: MayWrite;
+}
+
+/**
+ * Asked before each message is written to a CLI that is up: whether what it
+ * runs on may be asked for more (`AgentBilling.mayWrite`); why not, else.
+ * `atRest`: neither a turn runs nor anything one set going, so that the CLI
+ * can be started again on something else, which who answers does by itself.
+ */
+export type MayWrite = (atRest: boolean) => Promise<string | undefined>;
+
+/** How soon it is asked again for a message that waits for it. */
+export const MAY_WRITE_AGAIN_MS = 5_000;
+
 /** An edit waiting for its rewind to be over. */
 interface PendingRewind {
 	/** The turn has been `rewinding` since the plan was carried out. */
 	begun: boolean;
 	readonly done: () => void;
-	/** The conversation stopped first; `why`, when it broke, is what broke it. */
-	readonly stopped: (why: string | undefined) => void;
+	/**
+	 * The conversation stopped first; `why`, when it broke, is what broke it,
+	 * and `said` whether the conversation shows that itself.
+	 */
+	readonly stopped: (why: string | undefined, said: boolean) => void;
 }
+
+/** Said to whoever asks something of a CLI that is being started, or has not greeted yet. */
+const NOT_READY =
+	"エージェントが準備中のため、まだ受け取れません。準備ができてから、もう一度行ってください。";
 
 export class AgentConversation {
 	readonly #host: ConversationHost;
 	readonly #adapter: ProtocolAdapter;
 	readonly #publish: ConversationPublish;
+	readonly #changed: () => void;
+	readonly #mayWrite: MayWrite;
+	/** A held message waits for what its CLI runs on (`#mayWrite`). */
+	readonly #askAgain: DueTimer;
 
-	/**
-	 * DevHub's fold: the adapter's events, one at a time, and DevHub's own
-	 * (`pending`, `mcp-sign-in`, `limit-resume`). It is not the adapter's
-	 * fold read back: what watches the conversation here — an edit's rewind,
-	 * the held message, the usage-limit and cache keepers — looks at it after
-	 * each event of a step, not only after the step, and DevHub's own events
-	 * fold only here. Each fold costs the same small amount per event
-	 * (`TranscriptFold`), however long the conversation. It keeps no account
-	 * of the messages DevHub wrote: the adapter's fold keeps the one
-	 * account, checks each event against it, and says when it breaks.
-	 */
-	readonly #fold = new TranscriptFold(UNREAD_TRANSCRIPT, { ledger: false });
+	/** The conversation's transcript (`ProtocolAdapter.fold`): the adapter has folded a step's events in as it gives them; DevHub's own are folded here (`#apply`). */
+	readonly #fold: TranscriptFold;
 	#revision = 0;
 	/** `ConversationFacts.written`: lines written to the host, replayed ones too. */
 	#written = 0;
-	/** `ConversationFacts.silentSince`, kept across events (`writtenSilentSince`). */
-	#silentSince: number | undefined;
+	readonly #silence = new Silence();
 	/** The journal, consumed up to here. */
 	#offset = 0;
 	/** Lines of `in.log` not yet fed back, in order. */
@@ -550,7 +428,7 @@ export class AgentConversation {
 	 * the CLI has it (`resumeSession`).
 	 */
 	#resuming = false;
-	#turnstile: Promise<unknown> = Promise.resolve();
+	readonly #turnstile = new Turnstile();
 
 	#cancel = new CancellationToken();
 	#following: Promise<void> | undefined;
@@ -559,111 +437,138 @@ export class AgentConversation {
 	/** `stop` was called: nothing follows the journal again. */
 	#stopped = false;
 	#attached = false;
-	#lost: HostLinkFailure | undefined;
-	/**
-	 * The failures of following again since it last got past where it failed:
-	 * of which kind, how many running, since when (`#lostWith`).
-	 */
-	#lostRun:
-		| {
-				readonly code: HostLinkFailureCode;
-				readonly attempts: number;
-				readonly since: number;
-		  }
-		| undefined;
+	readonly #lost = new LinkLoss();
 	#crashed: Error | undefined;
 	/**
 	 * The person asked to follow again after `crashed` (`followAgain`), and
 	 * the round has not yet (`reattach`).
 	 */
 	#followAgain = false;
-	/** The kinds of event already said not to fold (`#take`), each said once. */
-	readonly #oddities = new Set<string>();
 	#rewind: PendingRewind | undefined;
-	/** Whether the Agent was idle after the last event: becoming idle ends DevHub's compaction. */
-	#idle = false;
 	/** A `#flushHeld` is queued in the turnstile: another is not. */
 	#flushQueued = false;
-	/** Where the held messages are kept across a restart of DevHub (`heldMessages.ts`). */
-	readonly #heldKeeping: HeldKeeping;
-	/** What was last kept of them, as written: a change that keeps the same is not written. */
-	#keptHeld: string;
-	/** The held message being written to the CLI now: kept marked so until its write is over. */
-	#writingHeld: PendingId | undefined;
-	/** The CLI is being stopped to sleep (`falling`), or is (see the module's doc). */
-	#sleep: "falling" | "asleep" | undefined;
-	/** Settles once the sleep mark is read, or following ends. */
-	#fell:
-		| { readonly promise: Promise<void>; readonly resolve: () => void }
-		| undefined;
-	/** The sleeping CLI is being started again: settles once it is ready. */
-	#waking: Promise<void> | undefined;
-	/** DevHub's compaction was written, or its turn has ended: then the CLI may sleep. */
-	#compacted: "written" | "ended" | undefined;
+	/** The messages waiting to be written. */
+	readonly #held: HeldQueue;
+	/** Whether the CLI is running (see "Asleep"). */
+	readonly #cli = new CliRun();
+	/** The host was found over just now: the line that says so is still to be read (`#programEnded`). */
+	#endedNow = false;
+	/** The side questions being answered (`aside`). */
+	readonly #asides: AsideQueue;
+	/** The journal's lines in today's shapes. */
+	readonly #journal = new OldJournal();
 	readonly #limits: LimitResumer;
-	readonly #cacheKeeper: CacheKeeper;
-	readonly #cacheKeeping: () => CacheKeepSettings;
-	readonly #clock: LimitResumeClock;
-	/** Since when nothing at all has gone on (`#restful`), while that holds. */
-	#idleSince: number | undefined;
-	/** The sleep due once it has been restful long enough. */
-	#idleTimer: { readonly at: number; readonly disarm: () => void } | undefined;
+	/** Going on with a turn a failure stopped, once the person mended it. */
+	readonly #afterStop: AfterStop;
+	/** What DevHub sends the Agent again and again. */
+	readonly #loops: LoopKeeper;
+	/** The goal DevHub keeps for a CLI that has none. */
+	readonly #goals: GoalKeeper;
+	/** The idle CLI's compaction and sleep. */
+	readonly #idling: IdleWatch;
 	/**
-	 * The journal offset at which this restful period began (the conversation
-	 * read up to there when it became restful): the same for the DevHub that
-	 * saw it live and for one that replays it, which is how the latter knows
-	 * the host's `idle` record is about this period.
+	 * Every keeper of what DevHub does here by itself, in the order they look:
+	 * whether a limit stopped it first, for the others wait for that; the loop
+	 * before the goal, so that one that came due during a turn goes at its
+	 * end, also while a goal goes on, and the goal is judged by the turn it
+	 * leads to; the CLI's sleep last, when all the others have nothing to do.
 	 */
-	#idleFrom: number | undefined;
-	/** The host's `idle` records being written: `stop` waits for them. */
-	readonly #markingIdle = new Set<Promise<void>>();
-	/** Attaching again: when, and what the host said of how long the Agent had sat. */
-	#found: { readonly at: number; readonly activity: LastActivity } | undefined;
-	/**
-	 * The prompt cache's end (`expiresAt`) the CLI last fell asleep with, read
-	 * at the sleep mark: that end puts it to sleep only once (`#sleepDue`).
-	 */
-	#sleptWith: number | undefined;
-	/** This idle period's sleep could not be done (`releaseFailure`); it is not tried again until the next. */
-	#sleepFailure: string | undefined;
+	readonly #keepers: readonly Keeper[];
+	readonly #clock: Clock;
 	/**
 	 * What a stop of the CLI left running of what it started (`releaseFailure`),
 	 * until a later sleep stops everything.
 	 */
-	#leftRunning: string | undefined;
+	#leftRunning: Reason | undefined;
 
-	constructor(
-		host: ConversationHost,
-		adapter: ProtocolAdapter,
-		publish: ConversationPublish,
-		limits: LimitResumeOptions,
-		cacheKeeping: {
-			readonly settings: () => CacheKeepSettings;
-			readonly clock?: LimitResumeClock;
-		} = { settings: () => CACHE_KEEP_OFF },
-		held: HeldKeeping = HELD_IN_MEMORY,
-	) {
+	constructor(ports: ConversationPorts) {
+		const { host, adapter, settings, held, asides, judge } = ports;
 		this.#host = host;
 		this.#adapter = adapter;
-		this.#publish = publish;
-		this.#limits = new LimitResumer(
-			limits,
-			(resume) => this.#apply({ type: "limit-resume", resume }),
-			() => this.#resumeAfterLimit(),
-		);
-		this.#cacheKeeping = cacheKeeping.settings;
-		this.#clock = cacheKeeping.clock ?? REAL_CLOCK;
-		this.#cacheKeeper = new CacheKeeper(
-			cacheKeeping.settings,
-			this.#clock,
-			() => this.#compactBeforeCacheExpires(),
-		);
-		this.#heldKeeping = held;
-		this.#keptHeld = JSON.stringify(held.kept);
+		this.#fold = adapter.fold;
+		this.#fold.apply({ type: "restoring", restoring: true });
+		this.#publish = ports.publish;
+		this.#changed = ports.changed;
+		this.#clock = ports.clock;
+		this.#mayWrite = ports.mayWrite;
+		this.#askAgain = new DueTimer(this.#clock, () => {
+			this.#askAgain.disarm();
+			this.#flushHeld();
+		});
+		const keeping: KeeperPorts = {
+			clock: this.#clock,
+			transcript: () => this.#transcript,
+			live: () => this.#restored(),
+			free: () => this.#free(),
+			show: (event) => this.#apply(event),
+			keep: (line) => this.#serial(() => this.#ownLine(line)),
+			note: (line) => this.#note(line),
+			say: (words) => {
+				this.#held.say(words);
+				this.#flushHeld();
+			},
+			saying: () => this.#held.saying,
+		};
+		this.#limits = new LimitResumer(keeping, () => settings().limitResume);
+		this.#afterStop = new AfterStop(keeping);
+		this.#loops = new LoopKeeper(keeping, () => settings().loop);
+		this.#goals = new GoalKeeper(keeping, () => settings().goal, judge);
+		this.#idling = new IdleWatch(keeping, {
+			settings: () => settings().sleep,
+			state: () => this.#idleState(),
+			cli: this.#cli,
+			comesAt: () => {
+				const times = this.#keepers.flatMap(({ comesAt }) => comesAt ?? []);
+				return times.length === 0 ? undefined : Math.min(...times);
+			},
+			record: (offset, agoSeconds) => host.markIdle(offset, agoSeconds),
+			unfollowed: () => this.#cancel.isCancelled,
+			inTurn: (work) => {
+				this.#serial(async () => {
+					if (!this.#cancel.isCancelled && this.#rewind === undefined)
+						await work();
+				}).catch((error: unknown) => this.#crash(error));
+			},
+			sleep: () => this.#sleep(),
+			told: () => this.#releaseChanged(),
+			failed: (error) => this.#crash(error),
+		});
+		this.#keepers = [
+			this.#limits,
+			this.#afterStop,
+			this.#loops,
+			this.#goals,
+			this.#idling,
+		];
+		this.#held = new HeldQueue(held, {
+			pending: () => this.#transcript.pending,
+			show: (pending) => this.#apply({ type: "pending", pending }),
+			clear: (message) => this.#clearForHeld(message),
+			write: ({ text, images, devhub }) =>
+				this.#writeWords(text, images, devhub?.origin ?? "person"),
+			count: () => this.#written,
+			look: () => this.#flushHeld(),
+			clock: this.#clock,
+			clearForOwn: () => this.#free(),
+			writeOwn: async ({ origin }, { text, own }) => {
+				if (own !== undefined) await this.#ownLine(own);
+				return this.#writeWords(text, [], origin);
+			},
+		});
+		this.#asides = new AsideQueue({
+			transcript: () => this.#transcript,
+			clock: this.#clock,
+			unfollowed: () => this.#cancel.isCancelled,
+			request: ({ id, question }, history) =>
+				this.command({ kind: "aside", id, question, history }),
+			fork: (request) => asides.fork(request),
+			settle: (id, outcome) => this.#settleAside(id, outcome),
+			failed: (error) => this.#crash(error),
+		});
 		// What an earlier DevHub held, held again: shown at once, written once
 		// the journal is read up to now and the Agent is idle.
 		if (held.kept.length > 0)
-			this.#apply({ type: "pending", pending: restoredHeld(held.kept) });
+			this.#apply({ type: "pending", pending: held.kept });
 	}
 
 	/** The transcript now, to read at once, never to keep (`TranscriptFold.current`). */
@@ -688,39 +593,27 @@ export class AgentConversation {
 	 * `hostLink.ts`). A loop still unwinding is waited for, a round at a time:
 	 * two loops would feed one adapter.
 	 *
-	 * Following again after a lost link does not take `lost` away: it stands,
-	 * with its reason, until the attempt gets past where it failed
-	 * (`#recovered`): attaching done, the stream following the journal
-	 * (`HostLink.lines`, `tail`'s own first byte), a line, or the journal read
-	 * to its end. So however slowly an attempt fails, the reading stays the
-	 * one lost, and is told again only when its reason changes.
-	 *
-	 * Lost is retried for as long as it is not plainly for good: the same
-	 * kind of failure `LOST_ATTEMPTS` times running, or for `LOST_FOR_MS`
-	 * over at least `LOST_MIN_ATTEMPTS`, stops it (`HostGaveUp`), and the
-	 * pane offers Retry. A machine whose sign-in stands (`sign_in_failed`)
-	 * is not given up on: it says so until the person signs in again, and
-	 * the round's attempt then — the latch answers each one at once, asking
-	 * nobody — is the one that finds the host.
+	 * How long a lost link is followed again, and what ends it, is
+	 * `linkLoss.ts`'s; given up on, the conversation stops (`HostGaveUp`) and
+	 * the pane offers Retry.
 	 */
 	reattach(): void {
 		if (this.#stopped || this.#looping) return;
 		if (this.#followAgain) {
 			this.#followAgain = false;
-			this.#lost = undefined;
-			this.#lostRun = undefined;
+			this.#lost.clear();
 			this.#cancel = new CancellationToken();
-			this.#limits.resume();
-			this.#cacheKeeper.resume();
+			for (const keeper of this.#keepers) keeper.resume();
 			this.#following = this.#follow();
-			// The sleep the failure disarmed, for a conversation that sits idle
+			// The watcher the failure disarmed, for a conversation that sits idle
 			// and so reads no line to arm it again. One never attached has no
 			// idle yet.
-			if (this.#attached) this.#watchIdle();
+			if (this.#attached) this.#idling.look();
 			return;
 		}
-		if (this.#lost === undefined || this.#cancel.isCancelled) return;
-		if (!followedAgainByItself(this.#lost)) return;
+		const lost = this.#lost.failure;
+		if (lost === undefined || this.#cancel.isCancelled) return;
+		if (!followedAgainByItself(lost)) return;
 		this.#following = this.#follow();
 	}
 
@@ -730,55 +623,14 @@ export class AgentConversation {
 	 * its end. Until then the reading says `lost`.
 	 */
 	#recovered(): void {
-		const run = this.#lostRun;
-		this.#lostRun = undefined;
-		if (this.#lost === undefined) return;
-		console.info(
-			`[devhub] a GUI Agent's host is read again, after ${String(run?.attempts ?? 1)} failed attempt(s): ${this.#lost.message}`,
-		);
-		this.#lost = undefined;
-		this.#readingChanged();
+		if (this.#lost.recovered()) this.#readingChanged();
 	}
 
-	/**
-	 * The link was lost (`#followJournal`): said in the log when it is new or
-	 * its reason changed, and told when what the reading says changed. The
-	 * same kind of failure again and again is given up on (`reattach`).
-	 */
+	/** The link was lost (`#followJournal`); told when what the reading says changed. */
 	#lostWith(failure: HostLinkFailure): void {
-		const now = this.#clock.now();
-		const before = this.#lost;
-		const run =
-			this.#lostRun?.code === failure.code
-				? { ...this.#lostRun, attempts: this.#lostRun.attempts + 1 }
-				: { code: failure.code, attempts: 1, since: now };
-		this.#lostRun = run;
-		// A sign-in that stands is not given up on: it lasts until the person
-		// signs in again, which is no failure of the link's to count, and the
-		// attempt that follows it then is the one that finds the host.
-		if (
-			failure.code !== "sign_in_failed" &&
-			(run.attempts >= LOST_ATTEMPTS ||
-				(run.attempts >= LOST_MIN_ATTEMPTS && now - run.since >= LOST_FOR_MS))
-		) {
-			this.#lost = undefined;
-			this.#lostRun = undefined;
-			this.#crash(
-				new HostGaveUp(
-					failure,
-					run.attempts,
-					Math.round((now - run.since) / 1000),
-				),
-			);
-			this.#readingChanged();
-			return;
-		}
-		this.#lost = failure;
-		if (before?.message === failure.message) return;
-		console.warn(
-			`[devhub] a GUI Agent's host cannot be read (attempt ${String(run.attempts)}; DevHub follows it again each round): ${failure.message}`,
-		);
-		// Told, not only read: the engine tells main of a reading by its events.
+		const said = this.#lost.failed(failure, this.#clock.now());
+		if (said === "same") return;
+		if (said !== "changed") this.#crash(said);
 		this.#readingChanged();
 	}
 
@@ -800,7 +652,8 @@ export class AgentConversation {
 		if (!followsAgain(crashed)) {
 			return Promise.reject(
 				new ConversationRefused(
-					`DevHub 自身の失敗でこの会話を追うのをやめました。追い直しても同じ失敗になります: ${failureText(crashed)}`,
+					"DevHub の中で問題が起きたため、この会話を追うのをやめました。追い直しても同じ失敗になります。",
+					{ cause: crashed },
 				),
 			);
 		}
@@ -810,54 +663,80 @@ export class AgentConversation {
 	}
 
 	reading(): ConversationReading {
+		return this.#read(this.#fold.snapshot());
+	}
+
+	#read(transcript: Transcript): ConversationReading {
 		return {
-			transcript: this.#fold.snapshot(),
-			lost: this.#lost,
+			transcript,
+			lost: this.#lost.failure,
 			crashed: this.#crashed,
-			autoCompactAt: this.#cacheKeeper.dueAt(),
-			...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
+			saying: this.#hasWords(),
+			autoCompactAt: this.#autoCompactAt(),
+			limitResetsAt: this.#limits.reported,
+			...(this.#restoring() ? { restoring: true } : {}),
 			...this.#releaseReading(),
 		};
 	}
 
 	#releaseReading(): {
-		readonly releaseFailure?: string;
+		readonly releaseFailure?: Reason;
 		readonly asleep?: true;
 	} {
-		const said = [this.#sleepFailure, this.#leftRunning].filter(
+		const said = [this.#idling.failure, this.#leftRunning].filter(
 			(each) => each !== undefined,
 		);
 		return {
-			...(said.length === 0 ? {} : { releaseFailure: said.join(" ") }),
-			...(this.#sleep === "asleep" && this.#waking === undefined
+			...(said.length === 0
+				? {}
+				: {
+						releaseFailure: {
+							message: said.map((each) => each.message).join(" "),
+							shown: said.map((each) => each.shown).join(""),
+						},
+					}),
+			...(this.#cli.asleep && this.#transcript.state.phase !== "broken"
 				? { asleep: true as const }
 				: {}),
 		};
 	}
 
-	/** When the idle CLI is due to be put to sleep, if it is (see "Asleep"). */
+	/**
+	 * When the watcher puts the idle CLI to sleep, if it will (see "Asleep"):
+	 * after a compaction it runs first, when it does.
+	 */
 	sleepDueAt(): number | undefined {
-		return this.#idleTimer?.at;
+		const { armed } = this.#idling;
+		return armed?.sleep === true ? armed.at : undefined;
 	}
 
-	/** What main reads of the conversation now (`ConversationFacts`); nothing of it is kept here. */
+	/** When the watcher compacts the idle conversation to beat its cache's end, if it will. */
+	#autoCompactAt(): number | undefined {
+		const { armed } = this.#idling;
+		return armed?.compact === true ? armed.at : undefined;
+	}
+
+	#observation(): ConversationFacts["observation"] {
+		return observeConversation(this.#read(this.#transcript));
+	}
+
+	/** Whether DevHub is to say something of its own: its compaction is upkeep, and says nothing. */
+	#hasWords(): boolean {
+		return this.#held.saying.some((origin) => origin !== "auto-compact");
+	}
+
+	/** What main reads of the conversation now (`conversationFacts`); nothing of it is kept here. */
 	facts(): ConversationFacts {
-		const transcript = this.#transcript;
-		return {
-			observation: observeConversation({
-				transcript,
-				lost: this.#lost,
-				crashed: this.#crashed,
-				autoCompactAt: this.#cacheKeeper.dueAt(),
-				...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
-				...this.#releaseReading(),
-			}),
-			sessionId: transcript.session.sessionId,
-			mcpServers: transcript.mcp.servers,
-			silentSince: this.#silentSince,
+		return conversationFacts(this.#read(this.#transcript), {
+			silentSince: this.#silence.since,
 			written: this.#written,
-			sending: transcript.sending.length > 0,
-		};
+			loopAt: this.#loops.comesAt,
+			journalRead: this.#restored(),
+			carries: [
+				...ownLineFor("devhub_loop", this.#loops.reopened),
+				...ownLineFor("devhub_goal", this.#goals.reopened),
+			],
+		});
 	}
 
 	/** The page's starting point: everything up to `revision`; events after it follow. */
@@ -873,21 +752,88 @@ export class AgentConversation {
 	 * sent: its receipt. Rejects if it could not be — a write that failed
 	 * leaves no trace.
 	 */
-	async command(command: ConversationCommand): Promise<WriteReceipt> {
+	async command(command: AskedCommand): Promise<WriteReceipt> {
+		if (
+			command.kind === "goal" &&
+			this.#transcript.session.goals?.by === "devhub"
+		)
+			return this.#goalRequest(command.request);
+		// A turn that ended as the person pressed Stop is stopped.
+		const over = () =>
+			command.kind === "interrupt" &&
+			this.#takesPast("changing") &&
+			!canStop(this.#transcript);
+		if (over()) return { written: this.#written };
 		await this.#wake();
 		return this.#serial(async () => {
 			this.#refuseIfBusy();
+			if (over()) return { written: this.#written };
+			const refused = refusedCommand(this.#transcript, command);
+			if (refused !== undefined) throw new ConversationRefused(refused);
 			await this.#write(this.#adapter.encode(command));
 			return { written: this.#written };
 		});
 	}
 
 	/**
+	 * What the person asks of the goal DevHub keeps for the Agent
+	 * (`goalKeeper.ts`): nothing of it is the CLI's, so nothing wakes for it
+	 * but the message it leads to.
+	 */
+	async #goalRequest(request: GoalRequest): Promise<WriteReceipt> {
+		this.#refuseIfBroken();
+		this.#refuseIfUnread();
+		await this.#goals.request(request);
+		if (request.action === "set" || request.action === "resume") this.#asked();
+		return { written: this.#written };
+	}
+
+	/**
+	 * What the person or an Agent asks of the Agent's loop (`loopKeeper.ts`):
+	 * nothing of it is the CLI's, so nothing wakes for it but its message.
+	 */
+	async loop(request: LoopRequest, by: LoopSetter): Promise<void> {
+		this.#refuseIfUnread();
+		const starts = request.action === "set" || request.action === "resume";
+		if (starts) this.#refuseIfBroken();
+		await this.#loops.request(request, by);
+		if (starts) this.#asked();
+	}
+
+	/**
+	 * Keep a record nobody waits for. One that cannot be kept stops nothing
+	 * here: what it says stands, and a restart of DevHub goes on from the one
+	 * before it.
+	 */
+	#note(own: OwnLine): void {
+		this.#serial(() => this.#ownLine(own)).catch((error: unknown) => {
+			if (!(error instanceof HostLinkFailure)) return this.#crash(error);
+			console.error(
+				`[devhub] a GUI Agent's ${own.type} record was not kept, and a restart of DevHub goes on from the one before it:`,
+				error.message,
+			);
+		});
+	}
+
+	/**
+	 * What DevHub says by itself, written now, would start a turn: the past is
+	 * read, the CLI is followed, no message comes first, and its program did
+	 * not end with nobody having spoken since (`Transcript.unasked`).
+	 */
+	#free(): boolean {
+		return (
+			this.#current() && !this.#transcript.unasked && this.#takesPast("written")
+		);
+	}
+
+	/**
 	 * Take the conversation back to before `message`, one of `rewindTargets`:
 	 * that message and everything after it go. Refused, with the reason, when
 	 * it cannot be rewound to now; `refused` when the CLI would not (the
-	 * conversation says why, and nothing was dropped); rejects when the plan
-	 * could not be carried out or the conversation stopped first.
+	 * conversation says why, and nothing was dropped). A conversation that
+	 * stopped first and says that itself answers by what is in it: whether the
+	 * message is gone. Rejects when the plan could not be carried out or the
+	 * conversation stopped with nothing said of it.
 	 */
 	async rewind(message: EntryId): Promise<RewindOutcome> {
 		await this.#wake();
@@ -899,62 +845,86 @@ export class AgentConversation {
 				"CLI がターンを取り消す",
 			);
 		});
-		await rewound.over;
+		await rewound.over.catch((error: unknown) => {
+			// One failure is said once: the conversation is where it is.
+			if (!(error instanceof ConversationStopped && error.wire.reported))
+				throw error;
+		});
 		return this.#fold.entry(message) !== undefined ? "refused" : "rewound";
 	}
 
 	/**
-	 * The person's words to the Agent: written at once when it is idle and
-	 * holds nothing of theirs, else held until it is (see the module's doc).
+	 * The person's message to the Agent: held, on disk and shown, once this
+	 * resolves, at a revision no later than the one answered. It goes as every
+	 * held message does (see the module's doc), and what becomes of it is said
+	 * on it. Rejects, holding nothing, when it could not be kept or nothing
+	 * will ever write it. One already taken under its id is not taken again.
 	 */
-	submit(text: string, images: readonly ImageRef[]): Promise<void> {
-		return this.#serial(async () => {
-			this.#refuseIfBroken();
-			await this.#wakeNow();
-			if (
-				this.#idleNow() &&
-				this.#restored() &&
-				this.#transcript.pending.length === 0
-			) {
-				await this.#writePersonMessage(text, images);
-				return;
-			}
-			await this.#hold([
-				...this.#transcript.pending,
-				{
-					id: pendingId(`held:${randomUUID()}`),
-					text,
-					images,
-					failure: undefined,
-					editing: false,
-				},
-			]);
+	send({ id, text, images }: SentMessage): Promise<HeldReceipt> {
+		return this.#held.take(
+			{ id, text, images, state: WAITING },
+			() => {
+				// Their words stay with them when nothing here will write them.
+				this.#refuseIfBroken();
+				this.#asked();
+			},
+			() => ({ revision: this.#revision }),
+		);
+	}
+
+	/**
+	 * DevHub's words to the Agent, by somebody's leave, which main holds
+	 * already (`HeldRecord.say`): held as the person's are, behind them, and
+	 * also while the conversation is broken, for it to be mended. They are a
+	 * word for an Agent whose program ended, once their wording is agreed to.
+	 */
+	given(message: PendingMessage): Promise<void> {
+		return this.#held.given(message, () => {
+			if (message.state.kind !== "review") this.#asked();
 		});
+	}
+
+	/** Whoever had words of DevHub's said takes them back: whether they were still held (`HeldQueue.withdraw`). */
+	withdraw(id: PendingId): Promise<boolean> {
+		return this.#held.withdraw(id);
+	}
+
+	/** The person agreed to the wording of DevHub's words under review: whether they were still held. */
+	async agree(id: PendingId, text: string): Promise<boolean> {
+		const held = await this.#held.agree(id, text);
+		if (held) this.#asked();
+		return held;
+	}
+
+	/**
+	 * Words sent for somebody who waits to hear what became of them
+	 * (`devhub tell`): sent as every message is, and settled once it is
+	 * written, or once it waits for the Agent. One whose write failed is the
+	 * caller's to say, so it is not left held: this rejects with the reason.
+	 */
+	async submit(text: string, images: readonly SentImage[]): Promise<void> {
+		const id = newPendingId();
+		await this.send({ id, text, images });
+		// Its write, if it goes now, was queued as it was held (`#flushHeld`).
+		await this.#serial(() => Promise.resolve());
+		const message = this.#transcript.pending.find((each) => each.id === id);
+		const failure = message && heldFailure(message);
+		if (failure === undefined) return;
+		await this.#held.drop(id);
+		throw new ConversationRefused(failure);
 	}
 
 	/**
 	 * The person opened a held message to change it: it is not written until
 	 * they save (`editPending`) or give the edit up (`stopEditingPending`).
 	 */
-	startEditingPending(id: PendingId): Promise<void> {
-		return this.#serial(async () => {
-			this.#held(id);
-			await this.#setEditing((each) => each.id === id, true);
-		});
+	startEditingPending(id: PendingId, by: HeldEditor): Promise<void> {
+		return this.#held.startEditing(id, by);
 	}
 
 	/** Change the words of a held message, and let it be written again. */
 	editPending(id: PendingId, text: string): Promise<void> {
-		return this.#serial(async () => {
-			this.#held(id);
-			await this.#hold(
-				this.#transcript.pending.map((each) =>
-					each.id === id
-						? { ...each, text, failure: undefined, editing: false }
-						: each,
-				),
-			);
-		});
+		return this.#held.edit(id, text);
 	}
 
 	/**
@@ -962,32 +932,18 @@ export class AgentConversation {
 	 * A message no longer waiting has nothing to give up — the page lets go
 	 * of an edit when it closes, and the message may have been taken back.
 	 */
-	stopEditingPending(id: PendingId): Promise<void> {
-		return this.#serial(async () => {
-			await this.#setEditing((each) => each.id === id, false);
-		});
+	stopEditingPending(id: PendingId, by: HeldEditor): Promise<void> {
+		return this.#held.stopEditing(id, by);
 	}
 
 	/**
-	 * The page that had held messages open went away: none is being changed.
+	 * `by` went away: none of the held messages is being changed by it.
 	 * Nobody waits on this, so a failure in it is the conversation's own.
 	 */
-	stopEditingAll(): void {
-		void this.#serial(async () => {
-			await this.#setEditing(() => true, false);
-		}).catch((error: unknown) => this.#crash(error));
-	}
-
-	async #setEditing(
-		which: (message: PendingMessage) => boolean,
-		editing: boolean,
-	): Promise<void> {
-		const { pending } = this.#transcript;
-		if (!pending.some((each) => which(each) && each.editing !== editing))
-			return;
-		await this.#hold(
-			pending.map((each) => (which(each) ? { ...each, editing } : each)),
-		);
+	stopEditingAll(by: HeldEditor): void {
+		void this.#held
+			.stopEditingAll(by)
+			.catch((error: unknown) => this.#crash(error));
 	}
 
 	/**
@@ -1007,307 +963,112 @@ export class AgentConversation {
 	 * it stopped at (Cancel), or has read why that failed (Dismiss).
 	 */
 	cancelLimitResume(): Promise<void> {
-		return this.#serial(async () => {
-			this.#limits.cancel();
-		});
+		return this.#limits.cancel();
+	}
+
+	/** Whoever the Agent works for says when it goes on after the usage limit it stopped at (`LimitResumer.whenTold`). */
+	limitResumeWhenTold(): Promise<void> {
+		return this.#limits.whenTold();
+	}
+
+	/** The compaction and sleep settings may have changed. */
+	reconsiderSleep(): void {
+		this.#idling.reconsider();
 	}
 
 	/**
-	 * The message that goes on after a usage limit is due: written in the
-	 * turnstile, as the person's, if it still is (`LimitResumer.take`). A
-	 * write that fails is said where the resume was; nothing retries it.
-	 * Nobody waits on this, so a failure DevHub did not expect is the
-	 * conversation's own.
-	 */
-	#resumeAfterLimit(): void {
-		void this.#serial(async () => {
-			const text = this.#limits.take();
-			if (text === undefined) return;
-			try {
-				await this.#write(
-					this.#adapter.encode({
-						kind: "send",
-						text,
-						images: [],
-						origin: "after-limit",
-					}),
-				);
-			} catch (error: unknown) {
-				if (!(error instanceof HostLinkFailure)) throw error;
-				this.#limits.failed(error.message);
-			}
-		}).catch((error: unknown) => this.#crash(error));
-	}
-
-	/** The cache-keeping and sleep settings may have changed (`CacheKeeper.reconsider`). */
-	reconsiderCacheKeeping(): void {
-		this.#cacheKeeper.reconsider();
-		this.#idleTimerDisarm();
-		this.#watchIdle();
-	}
-
-	/**
-	 * The prompt cache is about to go cold on an idle conversation: `/compact`
-	 * is written, marked as DevHub's (`auto-compact`), if it still should be
-	 * (`CacheKeeper.take`). A write that fails is let go: the next warm
-	 * period gets its own chance.
-	 */
-	#compactBeforeCacheExpires(): void {
-		void this.#serial(async () => {
-			if (this.#cancel.isCancelled || this.#rewind !== undefined) return;
-			if (this.#sleep !== undefined) return;
-			if (!this.#cacheKeeper.take(this.#transcript)) return;
-			try {
-				await this.#write(
-					this.#adapter.encode({
-						kind: "send",
-						text: AUTO_COMPACT_COMMAND,
-						images: [],
-						origin: "auto-compact",
-					}),
-				);
-				this.#compacted = "written";
-			} catch (error: unknown) {
-				if (!(error instanceof HostLinkFailure)) throw error;
-			}
-		}).catch((error: unknown) => this.#crash(error));
-	}
-
-	/**
-	 * DevHub's compaction ended: the CLI is put to sleep if nothing at all is
-	 * going on (`#restful`) and sleeping is on (`sleepIdleAfterSeconds`).
-	 * Else it stays up.
-	 */
-	#sleepIfRestful(): void {
-		if (this.#compacted !== "ended") return;
-		this.#compacted = undefined;
-		if (this.#cacheKeeping().sleepIdleAfterSeconds <= 0) return;
-		this.#fallAsleep();
-	}
-
-	/**
-	 * Nothing at all is going on: no turn, request, message held or on its
-	 * way, background task, subagent or teammate, MCP sign-in or usage-limit
-	 * resume due, and the CLI is up and followed. A request (a permission or
+	 * Nothing at all is going on: the conversation is at rest (`atRest`), no
+	 * side question is out, DevHub has nothing to say
+	 * and no keeper is about to, and the CLI
+	 * is up and followed. A request (a permission or
 	 * a question) is the person's to answer and a background task is work,
 	 * so either keeps the CLI up however long it waits: the Agent reads as
 	 * waiting or in the background meanwhile, never as idle.
 	 */
 	#restful(): boolean {
-		const t = this.#transcript;
 		return (
-			this.#idleNow() &&
-			this.#waking === undefined &&
-			this.#crashed === undefined &&
-			!this.#cancel.isCancelled &&
-			this.#lost === undefined &&
-			t.pending.length === 0 &&
-			t.sending.length === 0 &&
-			t.backgroundTasks.length === 0 &&
-			!t.compacting &&
-			t.limitResume?.kind !== "scheduled" &&
-			t.mcpSignIn?.phase !== "running"
+			this.#cli.up &&
+			this.#followed() &&
+			!this.#cliChanging() &&
+			atRest(this.#transcript) &&
+			!this.#asides.busy &&
+			!this.#hasWords() &&
+			!this.#keepers.some((keeper) => keeper.busy)
 		);
 	}
 
-	/** In the turnstile: stop the CLI and what it started, if it is still restful. */
-	#fallAsleep(): void {
-		void this.#serial(async () => {
-			if (!this.#restful()) return;
-			this.#sleep = "falling";
-			this.#idleSince = undefined;
-			this.#idleTimerDisarm();
-			let resolve = () => {};
-			const promise = new Promise<void>((done) => (resolve = done));
-			this.#fell = { promise, resolve };
-			try {
-				await this.#host.sleep([SLEEP_MARK]);
-				if (this.#leftRunning !== undefined) {
-					this.#leftRunning = undefined;
-					this.#releaseChanged();
-				}
-			} catch (error: unknown) {
-				if (!(error instanceof HostLinkFailure)) throw error;
-				if (error.code === "left_running") {
-					// The CLI is stopped and the sleeper on its way: asleep, but
-					// something it started is still running.
-					this.#leftRunning = leftRunning(error);
-					this.#releaseChanged();
-					return;
-				}
-				this.#sleep = undefined;
-				this.#fell.resolve();
-				// `not_replaced` is already a sentence for the person, whole.
-				this.#sleepFailure =
-					error.code === "not_replaced"
-						? error.message
-						: `待機中のこのエージェントの CLI を止めてメモリを空けられなかったため、CLI はまだ動いています: ${error.message}`;
+	/** Inside the turnstile only: stop the CLI and what it started; why it runs on, if it does. */
+	async #sleep(): Promise<Reason | undefined> {
+		this.#cli.stopping();
+		try {
+			await this.#host.sleep([SLEEP_MARK]);
+			if (this.#leftRunning !== undefined) {
+				this.#leftRunning = undefined;
 				this.#releaseChanged();
 			}
-		}).catch((error: unknown) => this.#crash(error));
+			return undefined;
+		} catch (error: unknown) {
+			if (!(error instanceof HostLinkFailure)) throw error;
+			if (error.code === "left_running") {
+				// The CLI is stopped and the sleeper on its way: asleep, but
+				// something it started is still running.
+				this.#leftRunning = leftRunning(error);
+				this.#releaseChanged();
+				return undefined;
+			}
+			this.#cli.notStopped();
+			// `not_replaced` is already a sentence for the person, whole.
+			return reasonIn(error, (why) =>
+				error.code === "not_replaced"
+					? why
+					: `待機中のこのエージェントの CLI を止めてメモリを空けられなかったため、CLI はまだ動いています: ${why}`,
+			);
+		}
 	}
 
 	/** `releaseFailure` changed: said, and the reading told (`#readingChanged`). */
 	#releaseChanged(): void {
 		const said = this.#releaseReading().releaseFailure;
 		if (said !== undefined)
-			console.warn(`[devhub] a GUI Agent's idle CLI: ${said}`);
+			console.warn(`[devhub] a GUI Agent's idle CLI: ${said.message}`);
 		this.#readingChanged();
 	}
 
 	/**
 	 * Something DevHub's own, not the transcript's, changed what the
-	 * conversation reads as (`releaseFailure`, `asleep`); what reads it (the
-	 * round's facts, the page) is told of a change by an event: the held
-	 * messages, as they are, are that event, and change nothing.
+	 * conversation reads as (`lost`, `releaseFailure`, `asleep`): told, and
+	 * followed by all that follows an event.
 	 */
 	#readingChanged(): void {
-		this.#apply({ type: "pending", pending: this.#transcript.pending });
+		this.#changed();
+		this.#follows();
 	}
 
-	/**
-	 * After every event, every line read and every settings change: the idle
-	 * CLI's sleep is armed for `sleepIdleAfterSeconds` after it became
-	 * restful, or disarmed.
-	 */
-	#watchIdle(): void {
-		// The link lost is nothing going on: the idle period goes on through
-		// it, and only its sleep waits for the link (`#restful`). Judged again
-		// once following has recovered (`#recovered`).
-		if (this.#lost !== undefined) {
-			this.#idleTimerDisarm();
-			return;
-		}
-		if (!this.#restful() || this.#sleep !== undefined) {
-			this.#idleSince = undefined;
-			this.#idleFrom = undefined;
-			this.#idleTimerDisarm();
-			// At work as it was found, or since, or asleep: its idle time is
-			// not the host's record. (A protocol's own lines on attaching — a
-			// handshake answered, a status asked — are not work.)
-			if (
-				this.#sleep !== undefined ||
-				(this.#offset >= this.#restoringUntil && this.#atWork())
-			)
-				this.#found = undefined;
-			return;
-		}
-		this.#idleFrom ??= this.#offset;
-		// The past read again is not now: restful between two turns of it is
-		// not idle. It is judged once the journal is read as far as it was.
-		if (this.#offset < this.#restoringUntil) {
-			this.#idleTimerDisarm();
-			return;
-		}
-		this.#idleSince ??= this.#idleBase(this.#idleFrom);
-		const seconds = this.#cacheKeeping().sleepIdleAfterSeconds;
-		if (seconds <= 0 || this.#sleepFailure !== undefined) {
-			this.#idleTimerDisarm();
-			return;
-		}
-		const at = this.#sleepDue(this.#idleSince, seconds);
-		if (this.#idleTimer?.at === at) return;
-		this.#idleTimerDisarm();
-		// Never armed for longer than a minute: a timer does not count the time
-		// the Mac slept, the clock does, and the sleep is due by the clock.
-		const wait = Math.min(Math.max(0, at - this.#clock.now()), IDLE_RECHECK_MS);
-		this.#idleTimer = {
-			at,
-			disarm: this.#clock.after(wait, () => {
-				this.#idleTimer = undefined;
-				if (this.#clock.now() < at) this.#watchIdle();
-				else this.#fallAsleep();
-			}),
+	#idleState(): IdleState {
+		return {
+			offset: this.#offset,
+			restful: this.#restful(),
+			lost: this.#lost.failure !== undefined,
+			restoring: this.#restoring(),
+			idle: this.#idleNow(),
+			written: this.#written,
+			watched:
+				this.#cli.up &&
+				this.#crashed === undefined &&
+				!this.#cancel.isCancelled,
 		};
 	}
 
 	/**
-	 * When the restful CLI falls asleep: `seconds` after it became idle, or
-	 * sooner, when the prompt cache it holds goes cold (`Usage.promptCache`,
-	 * Claude's main conversation; Codex and OpenCode report none): past that,
-	 * the next message writes the whole prefix again whether the CLI was kept
-	 * up or not. Already cold, it is due at once. Not a cache it was put to
-	 * sleep with (`#sleptWith`): woken for something that took no turn, it
-	 * waits out the limit.
+	 * A sleeping CLI is started again, and is ready, before anything else is
+	 * written to it. One that did not start is started only by a restart:
+	 * what needs it is refused with why it did not (`#refuseIfBroken`).
 	 */
-	#sleepDue(idleSince: number, seconds: number): number {
-		const limit = idleSince + seconds * 1000;
-		const cold = this.#transcript.usage?.promptCache?.expiresAt;
-		if (cold === undefined || cold === this.#sleptWith) return limit;
-		return Math.min(limit, cold);
-	}
-
-	/**
-	 * When the restful period that began at journal offset `from` began, by
-	 * this DevHub's clock. Live, it is now, and the host is told
-	 * (`markIdle`) so that a DevHub attaching later counts from it. Attaching
-	 * again, it is the host's record of it when there is one for this period;
-	 * else the journal's last change, which is no earlier than it was and is
-	 * recorded in its place, so that what moves the journal later (the CLI's
-	 * own lines, DevHub's writes on attaching) does not move it.
-	 */
-	#idleBase(from: number): number {
-		const now = this.#clock.now();
-		const found = this.#found;
-		if (found === undefined) {
-			this.#markIdle(from, 0);
-			return now;
-		}
-		const { idle, journalAge } = found.activity;
-		if (idle !== undefined && idle.offset >= from)
-			return found.at - idle.age * 1000;
-		this.#markIdle(from, journalAge + (now - found.at) / 1000);
-		return found.at - journalAge * 1000;
-	}
-
-	#markIdle(offset: number, agoSeconds: number): void {
-		const marking = this.#host
-			.markIdle(offset, agoSeconds)
-			.catch((error: unknown) => {
-				// Stopped meanwhile (the Agent ended, the engine went): nobody reads it.
-				if (this.#cancel.isCancelled) return;
-				if (!(error instanceof HostLinkFailure)) {
-					this.#crash(error);
-					return;
-				}
-				// Said, and then lived with: a DevHub attaching again counts from
-				// the journal's last change instead, which is never earlier.
-				console.warn(
-					`[devhub] a GUI Agent's idle time will count from its journal's last change after a restart of DevHub: ${error.message}`,
-				);
-			});
-		this.#markingIdle.add(marking);
-		void marking.finally(() => this.#markingIdle.delete(marking));
-	}
-
-	/**
-	 * A turn, a request, the person's message on its way, or DevHub at work
-	 * for them (an MCP sign-in, a resume after a usage limit): work, not
-	 * upkeep.
-	 */
-	#atWork(): boolean {
-		const t = this.#transcript;
-		return (
-			(t.state.phase === "ready" && t.state.turn !== "none") ||
-			t.requests.length > 0 ||
-			t.pending.length > 0 ||
-			t.sending.length > 0 ||
-			t.backgroundTasks.length > 0 ||
-			t.mcpSignIn?.phase === "running" ||
-			t.limitResume?.kind === "scheduled"
-		);
-	}
-
-	#idleTimerDisarm(): void {
-		this.#idleTimer?.disarm();
-		this.#idleTimer = undefined;
-	}
-
-	/** A sleeping CLI is started again, and is ready, before anything else is written to it. */
 	async #wake(): Promise<void> {
-		if (this.#sleep === undefined && this.#waking === undefined) return;
+		if (this.#cli.up) return;
+		if (this.#transcript.state.phase === "broken") return;
 		// The host takes a restart only once the sleeper is in the CLI's place.
-		await this.#fell?.promise;
+		await this.#cli.stopOver();
 		const { over } = await this.#serial(async () =>
 			this.#cancel.isCancelled ? { over: undefined } : this.#wakeNow(),
 		);
@@ -1319,118 +1080,100 @@ export class AgentConversation {
 	 * once; `over` settles when it is ready. A held message waits for it.
 	 */
 	async #wakeNow(): Promise<{ readonly over: Promise<void> }> {
-		if (this.#sleep === "asleep" && this.#waking === undefined) {
+		this.#asked();
+		if (this.#cli.asleep) {
 			const { over } = await this.#carryOut(
 				this.#adapter.restart(),
 				"CLI が再び始まる",
 			);
-			this.#waking = over.finally(() => {
-				this.#waking = undefined;
-				// Woken for something that started no turn: idle from now.
-				this.#watchIdle();
+			// Woken for something that started no turn: idle from now.
+			this.#cli.starting(over, () => {
+				this.#flushHeld();
+				this.#idling.look();
 			});
-			this.#waking.catch(() => undefined);
 		}
-		return { over: this.#waking ?? Promise.resolve() };
+		return { over: this.#cli.start ?? Promise.resolve() };
 	}
 
-	/** Take a held message back: it is never written. */
-	removePending(id: PendingId): Promise<void> {
-		return this.#serial(async () => {
-			this.#held(id);
-			await this.#hold(
-				this.#transcript.pending.filter((each) => each.id !== id),
-			);
-		});
+	/** Somebody has a word for the Agent: what waited for one goes with it (`Transcript.unasked`). */
+	#asked(): void {
+		if (this.#transcript.unasked)
+			this.#apply({ type: "unasked", unasked: false });
+	}
+
+	/** Take a held message back: it is never written. What it was, to put it back. */
+	removePending(id: PendingId): Promise<RemovedPending> {
+		return this.#held.remove(id);
+	}
+
+	/** A message taken back is held again, where it stood (`HeldQueue.putBack`). */
+	putBackPending(removed: RemovedPending): Promise<void> {
+		return this.#held.putBack(removed);
 	}
 
 	/**
 	 * Write a held message now, without waiting for the Agent to be idle: a
 	 * running turn takes it in as it goes (the adapter's `send`). Refused
-	 * while the CLI cannot take a message at all.
+	 * while the CLI cannot take a message at all. It is on its way, and shown
+	 * so, from here on; asked again meanwhile, it is the same sending.
 	 */
-	async sendPendingNow(id: PendingId): Promise<void> {
+	sendPendingNow(id: PendingId): Promise<void> {
+		return this.#held.now(id, (tried) => this.#sendNow(id, tried));
+	}
+
+	async #sendNow(id: PendingId, tried: () => boolean): Promise<void> {
 		await this.#wake();
 		return this.#serial(async () => {
+			if (tried()) return;
 			this.#refuseIfBusy();
-			if (this.#held(id).editing) {
-				throw new ConversationRefused(
-					"そのメッセージは編集中です。先に保存するか取り消してください。",
-				);
-			}
-			const { state } = this.#transcript;
-			if (state.phase !== "ready" || state.turn === "rewinding") {
+			this.#held.refuseNow(id);
+			if (!isUp(this.#transcript.state)) {
 				throw new ConversationRefused(
 					"エージェントはまだメッセージを受け取れません。準備ができたら送られます。",
 				);
 			}
-			await this.#writeHeld(id);
+			const refused = await this.#refusedNow();
+			if (refused !== undefined)
+				throw new ConversationRefused(
+					`まだ送っていません: ${refused}。メッセージはここに残っていて、送れるようになると自動で送ります。`,
+				);
+			await this.#held.write(id);
 		});
 	}
 
-	#held(id: PendingId): PendingMessage {
-		const found = this.#transcript.pending.find((each) => each.id === id);
-		if (found === undefined) {
-			throw new ConversationRefused(
-				"そのメッセージはもう待っていません。送られたか、取り下げられました。",
-			);
-		}
-		return found;
-	}
-
-	/**
-	 * Inside the turnstile only: write a held message and let it go, or keep
-	 * it held with the reason its write failed, which it shows. That is the
-	 * one place a held message's failure is reported. It is kept marked as
-	 * being written before the write, and let go only after it
-	 * (`heldMessages.ts`): never written twice.
-	 */
-	async #writeHeld(id: PendingId): Promise<void> {
-		const { text, images } = this.#held(id);
-		this.#writingHeld = id;
+	/** Why nothing may be asked of what the CLI runs on now (`MayWrite`); nor may it while nobody can say. */
+	async #refusedNow(): Promise<string | undefined> {
 		try {
-			await this.#keepHeld(this.#transcript.pending);
-			await this.#writePersonMessage(text, images);
-		} catch (error: unknown) {
-			this.#writingHeld = undefined;
-			if (!(error instanceof HostLinkFailure)) throw error;
-			await this.#hold(
-				this.#transcript.pending.map((each) =>
-					each.id === id ? { ...each, failure: error.message } : each,
-				),
+			return await this.#mayWrite(
+				!turnRuns(this.#transcript) &&
+					this.#transcript.backgroundTasks.length === 0,
 			);
-			return;
+		} catch (error: unknown) {
+			const why = failureText(error);
+			console.error(
+				`[devhub] whether what a GUI Agent's CLI runs on may be used could not be asked; its message waits, and it is asked again: ${why}`,
+			);
+			return "エージェントの支払い元を使ってよいか確かめられませんでした";
 		}
-		this.#writingHeld = undefined;
-		await this.#hold(this.#transcript.pending.filter((each) => each.id !== id));
 	}
 
-	#writePersonMessage(
-		text: string,
-		images: readonly ImageRef[],
-	): Promise<void> {
-		return this.#write(
-			this.#adapter.encode({ kind: "send", text, images, origin: "person" }),
+	/** What the CLI prints is read as it comes: neither lost, stopped by a failure, nor over. */
+	#followed(): boolean {
+		return (
+			this.#crashed === undefined &&
+			!this.#cancel.isCancelled &&
+			this.#lost.failure === undefined
 		);
 	}
 
-	/**
-	 * Inside the turnstile only: the held messages are now `pending`, kept on
-	 * disk first and shown after. A change that could not be kept rejects and
-	 * is not made.
-	 */
-	async #hold(pending: readonly PendingMessage[]): Promise<void> {
-		await this.#keepHeld(pending);
-		this.#apply({ type: "pending", pending });
+	/** The journal is not read yet as far as it was on attaching. */
+	#restoring(): boolean {
+		return this.#offset < this.#restoringUntil;
 	}
 
-	/** Keep `pending` as the held messages, unless that is what is kept already. */
-	async #keepHeld(pending: readonly PendingMessage[]): Promise<void> {
-		const records = heldRecords(pending, this.#writingHeld);
-		const kept = JSON.stringify(records);
-		if (kept === this.#keptHeld) return;
-		await this.#heldKeeping.keep(records);
-		this.#keptHeld = kept;
+	/** What the transcript says is about the Agent now, and what it does next is read. */
+	#current(): boolean {
+		return this.#followed() && this.#restored();
 	}
 
 	/**
@@ -1439,7 +1182,7 @@ export class AgentConversation {
 	 * replay passes through. Until then no held message is written.
 	 */
 	#restored(): boolean {
-		return this.#attached && this.#offset >= this.#restoringUntil;
+		return this.#attached && !this.#restoring();
 	}
 
 	/**
@@ -1453,73 +1196,111 @@ export class AgentConversation {
 			this.#apply({ type: "restoring", restoring });
 	}
 
-	/** Nothing running, waiting or being taken back: a message written now starts a turn. */
-	#idleNow(): boolean {
-		const { state, requests } = this.#transcript;
+	/**
+	 * DevHub is stopping the CLI, starting it, or taking its conversation
+	 * elsewhere: it takes nothing now, however the conversation stands
+	 * (`standingOf`). Of the CLI alone, so nobody else reads it: a failure or
+	 * a limit the conversation stands at stands through it.
+	 */
+	#cliChanging(): boolean {
 		return (
-			state.phase === "ready" &&
-			state.turn === "none" &&
-			requests.length === 0 &&
-			this.#rewind === undefined &&
-			this.#sleep === undefined
+			this.#rewind !== undefined ||
+			this.#resuming ||
+			!(this.#cli.up || this.#cli.asleep)
 		);
 	}
 
+	/** Whether the CLI takes something now that `rung` and all before it would be in the way of. */
+	#takesPast(rung: Standing): boolean {
+		return !this.#cliChanging() && clearOf(rung, standingOf(this.#transcript));
+	}
+
+	/** The CLI is up, and a message written now starts a turn. */
+	#idleNow(): boolean {
+		return this.#cli.up && this.#takesPast("turn");
+	}
+
 	/**
-	 * Whether the oldest held message goes on now: it is not waiting for the
-	 * person (a failed write, open to change), the journal is read up to now
-	 * (`#restored`), none is being written, and the Agent is idle — or asleep,
-	 * and not already being woken, which it is woken for.
+	 * Whether nothing of the conversation's is in the way of a held
+	 * message (`HeldPorts.clear`): the journal is read up to now (`#restored`)
+	 * and its link not lost, it does not wait for the person's next word
+	 * (`unasked`: a program that ended while it waited), and the Agent is idle
+	 * — or its CLI is asleep, falling asleep or being woken, which is woken
+	 * for it. DevHub's wait for more: a turn that failed is the person's to
+	 * read, and what DevHub had to say was not said to an Agent stopped there.
 	 */
-	#heldMayGo(): boolean {
-		const next = this.#transcript.pending[0];
-		if (next === undefined || next.failure !== undefined || next.editing)
-			return false;
+	#clearForHeld(message: PendingMessage): boolean {
 		if (
-			!this.#looping ||
-			this.#crashed !== undefined ||
-			this.#writingHeld !== undefined ||
-			!this.#restored()
+			!this.#current() ||
+			this.#transcript.unasked ||
+			this.#transcript.state.phase === "broken" ||
+			(message.devhub !== undefined &&
+				lastEnd(this.#transcript)?.outcome === "failed")
 		)
 			return false;
-		if (this.#sleep === "asleep") return this.#waking === undefined;
-		return this.#idleNow();
+		return !this.#cli.up || this.#idleNow();
+	}
+
+	/** Which held message is written, else which of DevHub's own words, or its CLI woken for, now: the CLI is up and idle, or asleep and not already being woken. */
+	#heldToGo(): PendingId | OwnWords | undefined {
+		const next = this.#held.next ?? this.#held.nextOwn;
+		if (next === undefined) return undefined;
+		return this.#cli.asleep || this.#idleNow() ? next : undefined;
 	}
 
 	/**
 	 * The one place a held message goes on. Judged again after everything
-	 * that decides it (`#heldMayGo`) may have changed — every event folded,
+	 * that decides it (`#clearForHeld`) may have changed — every event folded,
 	 * the journal restored, a rewind or sleep given up — never only on the
 	 * Agent becoming idle: a change outside the events (a held message taken
 	 * back, a rewind's plan that failed) would leave an idle Agent with a
-	 * message held behind nothing. At most one is queued; it judges again in
-	 * the turnstile, after whatever made it so, and writes the oldest, or
-	 * wakes the sleeping CLI for it. A wake that fails is said on the message.
+	 * message held behind nothing. Which is on its way is said first. At most
+	 * one is queued; it judges again in the turnstile, after whatever made it
+	 * so, and writes the oldest, or wakes the sleeping CLI for it. A wake that
+	 * fails is said on the message.
 	 */
 	#flushHeld(): void {
-		if (this.#flushQueued || !this.#heldMayGo()) return;
+		this.#held.sayOnItsWay();
+		if (this.#transcript.state.phase === "broken")
+			this.#held.failOwn(
+				new ConversationRefused("エージェントの CLI が始まりませんでした。"),
+			);
+		if (this.#flushQueued || this.#heldToGo() === undefined) return;
 		this.#flushQueued = true;
 		void this.#serial(async () => {
 			this.#flushQueued = false;
-			if (!this.#heldMayGo()) return;
-			const next = this.#transcript.pending[0]!;
-			if (this.#sleep !== "asleep") {
-				await this.#writeHeld(next.id);
+			const next = this.#heldToGo();
+			if (next === undefined) return;
+			const own = typeof next === "string" ? undefined : next;
+			// The CLI is not woken for what is not due any more.
+			if (own !== undefined && !own.due()) {
+				this.#held.letGo(own);
+				this.#flushHeld();
+				return;
+			}
+			if (!this.#cli.stopped) {
+				// Held as it is meanwhile: a start on something else, or the time,
+				// has it judged again.
+				if ((await this.#refusedNow()) !== undefined) {
+					this.#askAgain.arm(this.#clock.now() + MAY_WRITE_AGAIN_MS);
+					return;
+				}
+				if (own === undefined) return this.#held.write(next as PendingId);
+				await this.#held.writeOwn(own);
+				// Not written after all: what is behind it goes.
+				this.#flushHeld();
 				return;
 			}
 			try {
 				await this.#wakeNow();
 			} catch (error: unknown) {
 				if (!(error instanceof HostLinkFailure)) throw error;
-				await this.#hold(
-					this.#transcript.pending.map((each) =>
-						each.id === next.id
-							? {
-									...each,
-									failure: `眠っていた CLI を起こせなかったため送れませんでした: ${error.message}`,
-								}
-							: each,
-					),
+				if (own !== undefined) return this.#held.letGo(own, error);
+				await this.#held.fail(
+					next as PendingId,
+					`眠っていた CLI を起こせなかったため送れませんでした。${error.shown}`,
+					error,
+					error.code !== "start_refused",
 				);
 			}
 		}).catch((error: unknown) => this.#crash(error));
@@ -1535,22 +1316,13 @@ export class AgentConversation {
 	 * Refused while a turn runs, a request is open or an edit is under way.
 	 */
 	async resumeSession(
-		session: string,
+		session: SessionId,
 		history: readonly string[],
 	): Promise<void> {
 		await this.#wake();
 		const resumed = await this.#serial(async () => {
 			this.#refuseIfBusy();
-			const { state, requests } = this.#transcript;
-			if (
-				state.phase !== "ready" ||
-				state.turn !== "none" ||
-				requests.length > 0
-			) {
-				throw new ConversationRefused(
-					"エージェントはターンの途中です。止めてから別のセッションに移ってください。",
-				);
-			}
+			this.#refuseInTurn("別のセッションに移ってください");
 			this.#resuming = true;
 			this.#sayRestoring();
 			try {
@@ -1597,12 +1369,20 @@ export class AgentConversation {
 	 * stopped. Failing again (still not signed in, the provider still
 	 * refusing), the conversation stands stopped as before, said again: the
 	 * condition is read afresh, never remembered as cleared.
+	 *
+	 * One a usage limit stopped is the resumer's (`limitResume.ts`), and stands
+	 * stopped after a restart as before it, but where the CLI comes back on
+	 * what the limit is not of (`limitLifted`). This is over once the CLI is
+	 * back, whatever becomes of the resumer's words: it says so itself.
 	 */
-	async restart(): Promise<void> {
-		await this.#fell?.promise;
+	async restart({ limitLifted }: RestartOptions = {}): Promise<void> {
+		await this.#cli.stopOver();
 		let stopped: TurnStop | undefined;
+		let goOn: (() => void) | undefined;
 		const restarted = await this.#serial(async () => {
 			stopped = turnStop(this.#transcript);
+			// Taken before the restart, which ends the stop.
+			goOn = limitLifted === true ? this.#limits.lifted() : undefined;
 			if (this.#crashed !== undefined) throw this.#crashed;
 			if (this.#cancel.isCancelled) {
 				const { state } = this.#transcript;
@@ -1612,41 +1392,18 @@ export class AgentConversation {
 						: "DevHub がこの会話を追うのをやめたため、再び始めた CLI を追えません。",
 				);
 			}
-			if (this.#sleep === "asleep" || this.#waking !== undefined)
+			if (this.#cli.stopped || this.#cli.start !== undefined)
 				return this.#wakeNow();
 			this.#refuseIfUnread();
 			this.#refuseIfRewinding();
 			return this.#carryOut(this.#adapter.restart(), "CLI が再び始まる");
 		});
 		await restarted.over;
-		if (stopped !== undefined) await this.#continueAfterStop(stopped);
-	}
-
-	/**
-	 * In the turnstile: the turn a failure stopped is gone on with on the
-	 * CLI started again (`restart`), if the conversation takes a message
-	 * now. A CLI that stopped again at its start (Codex reads its account
-	 * first) takes none: its stop stands, said as before.
-	 */
-	#continueAfterStop(stopped: TurnStop): Promise<void> {
-		return this.#serial(async () => {
-			const { state } = this.#transcript;
-			if (
-				this.#crashed !== undefined ||
-				this.#cancel.isCancelled ||
-				state.phase !== "ready" ||
-				state.turn !== "none"
-			)
-				return;
-			await this.#write(
-				this.#adapter.encode({
-					kind: "send",
-					text: resumeAfterStopMessage(stopped.kind),
-					images: [],
-					origin: "after-stop",
-				}),
+		goOn?.();
+		if (stopped !== undefined)
+			await this.#afterStop.goOn(stopped, () =>
+				this.#serial(() => Promise.resolve()),
 			);
-		});
 	}
 
 	/**
@@ -1666,12 +1423,14 @@ export class AgentConversation {
 			this.#rewind = {
 				begun: false,
 				done,
-				stopped: (why) =>
+				stopped: (why, said) => {
 					failed(
 						new ConversationStopped(
 							`${awaited}前に会話が止まりました${why === undefined ? "。" : `: ${why}`}`,
+							{ reported: said || undefined },
 						),
-					),
+					);
+				},
 			};
 		});
 		try {
@@ -1681,6 +1440,7 @@ export class AgentConversation {
 			if (error instanceof HostLinkFailure && error.code === "left_running") {
 				// The CLI was stopped and the next one is on its way; what is
 				// still running of the old one's is said on the Agent.
+				this.#cli.hostSettled();
 				this.#leftRunning = leftRunning(error);
 				this.#releaseChanged();
 				return { over: settled };
@@ -1690,26 +1450,20 @@ export class AgentConversation {
 			this.#flushHeld();
 			throw error;
 		}
+		this.#cli.hostSettled();
 		return { over: settled };
 	}
 
 	#refuseRewind(message: EntryId): void {
 		if (rewindTargets(this.#transcript).has(message)) return;
-		const { state, session, requests, pending } = this.#transcript;
+		const { session, pending } = this.#transcript;
 		if (!session.canRewind) {
 			throw new ConversationRefused(
 				"このエージェントの CLI はターンを取り消せないため、会話を巻き戻せません。",
 			);
 		}
-		if (
-			requests.length > 0 ||
-			(state.phase === "ready" && state.turn !== "none")
-		) {
-			throw new ConversationRefused(
-				"エージェントはターンの途中です。止めてから巻き戻してください。",
-			);
-		}
-		if (pending.length > 0) {
+		this.#refuseInTurn("巻き戻してください");
+		if (heldFirst(pending)) {
 			throw new ConversationRefused(
 				"送信待ちのメッセージがあります。送るか取り除いてから巻き戻してください。",
 			);
@@ -1717,11 +1471,24 @@ export class AgentConversation {
 		throw new ConversationRefused("そのメッセージより前には巻き戻せません。");
 	}
 
+	/** What takes the conversation somewhere else waits until it takes a message; `then` is what to do then. */
+	#refuseInTurn(then: string): void {
+		if (this.#takesPast("turn")) return;
+		const standing = standingOf(this.#transcript);
+		throw new ConversationRefused(
+			standing === "unread" ||
+			(clearOf("asked", standing) &&
+				(standing === "changing" || this.#cliChanging()))
+				? NOT_READY
+				: `エージェントはターンの途中です。止めてから${then}。`,
+		);
+	}
+
 	#refuseIfBusy(): void {
 		this.#refuseIfBroken();
 		this.#refuseIfUnread();
 		this.#refuseIfRewinding();
-		if (this.#sleep !== undefined) {
+		if (this.#cli.down) {
 			throw new ConversationRefused(
 				"待機中だったエージェントの CLI を止めています。少ししてからもう一度試してください。",
 			);
@@ -1736,20 +1503,22 @@ export class AgentConversation {
 	 */
 	#refuseIfUnread(): void {
 		if (this.#attached) return;
-		const lost = this.#lost;
+		const lost = this.#lost.failure;
 		// Files gone say so in their own words, and that nothing comes back.
 		if (lost !== undefined && !followedAgainByItself(lost))
-			throw new ConversationRefused(lost.message);
+			throw new ConversationRefused(lost);
+		const unread =
+			"DevHub はこの会話をまだホストから読めていないため、何も送れません。読み直しは毎回続けます";
 		throw new ConversationRefused(
-			`DevHub はこの会話をまだホストから読めていないため、何も送れません。読み直しは毎回続けます${lost === undefined ? "。" : `: ${lost.message}`}`,
+			lost === undefined
+				? `${unread}。`
+				: reasonIn(lost, (why) => `${unread}: ${why}`),
 		);
 	}
 
 	#refuseIfRewinding(): void {
 		if (this.#rewind !== undefined) {
-			throw new ConversationRefused(
-				"会話を巻き戻しています。終わるまで待ってください。",
-			);
+			throw new ConversationRefused(NOT_READY);
 		}
 	}
 
@@ -1773,7 +1542,7 @@ export class AgentConversation {
 		return this.#serial(async () => {
 			this.#refuseIfBusy();
 			const step = this.#adapter.configure(which, id);
-			this.#take(step);
+			this.#take(step.events);
 			await this.#write(step.replies);
 		});
 	}
@@ -1788,11 +1557,13 @@ export class AgentConversation {
 		this.#stopped = true;
 		this.#followAgain = false;
 		this.#cancel.cancel();
-		this.#limits.stop();
-		this.#cacheKeeper.stop();
-		this.#idleTimerDisarm();
+		this.#cli.hostSettled();
+		this.#held.end();
+		this.#askAgain.disarm();
+		for (const keeper of this.#keepers) keeper.stop();
+		this.#asides.look();
 		await this.#following;
-		await Promise.all(this.#markingIdle);
+		await this.#idling.recorded();
 	}
 
 	async #follow(): Promise<void> {
@@ -1805,13 +1576,101 @@ export class AgentConversation {
 			// from it now.
 			const rewind = this.#rewind;
 			this.#rewind = undefined;
-			rewind?.stopped(undefined);
-			this.#fell?.resolve();
+			rewind?.stopped(undefined, false);
+			this.#cli.stopSettled();
 		}
+	}
+
+	/**
+	 * In the turnstile, so no start of the CLI is half carried out: whether
+	 * the host is over (`HostLink.over`), and what follows from finding it so
+	 * (see "Asleep"). Nothing goes on by itself from here (`unasked`) but what
+	 * is a word given now: a message held for an idle one was only just sent,
+	 * and one whose sender keeps it in here is said by a sender who is there.
+	 * Any other was sent into something else: the program was at work as it
+	 * ended, or, on attaching, it may have been long ago.
+	 */
+	async #findOver(): Promise<HostOver> {
+		const idle = this.#attached && this.#idleNow();
+		const over = await this.#host.over(this.#rewind !== undefined);
+		if (over === "said") this.#endedNow = true;
+		if (over === "said" || (over === "known" && !this.#attached)) {
+			const unasked = !this.#transcript.pending.some(
+				({ devhub, state }) =>
+					idle || (devhub?.owned === true && state.kind !== "review"),
+			);
+			if (unasked !== this.#transcript.unasked)
+				this.#apply({ type: "unasked", unasked });
+		}
+		return over;
+	}
+
+	/**
+	 * Before the journal is followed, and each time its stream has ended:
+	 * nothing to follow while the host is over with all of it read, which is
+	 * until a host is in its place (`CliRun.hosted`). `found` is what attaching
+	 * found.
+	 */
+	async #hosted(found: HostOver | undefined): Promise<void> {
+		await this.#serial(async () => {
+			const over = found ?? (await this.#findOver());
+			// One said just now is still to be read, and so is all a CLI being
+			// started said.
+			if (
+				over !== "known" ||
+				!this.#cli.stopped ||
+				this.#rewind !== undefined ||
+				this.#cancel.isCancelled
+			)
+				return;
+			this.#cli.hostOver();
+			this.#recovered();
+		});
+		await this.#cli.hosted();
+	}
+
+	/**
+	 * The journal says the program ended (see "Asleep"). A start of the CLI
+	 * under way came to nothing: that is settled first, or the conversation
+	 * coming to rest would read as it having been done.
+	 */
+	async #programEnded(line: string, offset: number): Promise<void> {
+		const now = this.#endedNow && offset >= this.#restoringUntil;
+		if (now) this.#endedNow = false;
+		const unanswered = now
+			? this.#transcript.sending.filter((each) => each.origin === "person")
+			: [];
+		const starting = this.#rewind;
+		const lastSaid = this.#transcript.entries.at(-1);
+		this.#rewind = undefined;
+		for (const keeper of this.#keepers) keeper.programGone();
+		this.#take(
+			this.#adapter.received(
+				line,
+				offset > this.#restoringUntil ? this.#clock.now() : undefined,
+			).events,
+		);
+		const { state } = this.#transcript;
+		starting?.stopped(
+			state.phase === "broken"
+				? state.failure.detail
+				: "CLI のプログラムが終了しました。",
+			state.phase === "broken" || this.#transcript.entries.at(-1) !== lastSaid,
+		);
+		if (unanswered.length === 0) return;
+		await this.#held.takeBack(
+			unanswered.map(({ text, images }) => ({
+				id: newPendingId(),
+				text,
+				images,
+				state: { kind: "stands" as const, failure: ENDED_WRITE },
+			})),
+		);
 	}
 
 	async #followJournal(): Promise<void> {
 		try {
+			let found: HostOver | undefined;
 			// Queued before this method first awaits, so that no command can be
 			// written between reading `in.log` and greeting: it would be in the
 			// log and missing from the replay, or the other way round. It counts
@@ -1819,77 +1678,121 @@ export class AgentConversation {
 			// for again, in `in.log`, by the next attach.
 			if (!this.#attached) {
 				await this.#serial(async () => {
+					found = await this.#findOver();
 					this.#replay = [...(await this.#host.sentLog())];
+					// What was written to the CLI: a line of DevHub's own neither
+					// greeted it nor followed the answers it was owed.
+					const toCli = this.#replay.filter(
+						(each) => ownLineOf(each.line) === undefined,
+					);
 					this.#answeredUpTo = Math.max(
 						-1,
-						...this.#replay.map((each) => each.afterOffset),
+						...toCli.map((each) => each.afterOffset),
 					);
-					if (this.#replay.length === 0)
-						await this.#write(this.#adapter.opening());
-					else {
-						this.#restoringUntil = (await this.#host.journalSize?.()) ?? 0;
+					let greeted = false;
+					if (toCli.length === 0 && found === "running") {
+						const gone = await this.#greet();
+						greeted = gone === undefined;
+						// It ended between the look and the greeting, as a CLI that
+						// dies at its start does: found so, as if it had been before.
+						if (gone !== undefined) {
+							found = await this.#findOver();
+							if (found === "running") throw gone;
+						}
+					}
+					if (!greeted) {
+						this.#restoringUntil = await this.#host.journalSize();
 						const activity = await this.#host.lastActivity();
-						if (activity !== undefined)
-							this.#found = { at: this.#clock.now(), activity };
+						if (activity !== undefined) this.#idling.found(activity);
 					}
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
 					this.#sayRestoring();
+					// With nothing to read back it is read already (`journalRead`).
+					this.#changed();
 					this.#flushHeld();
 				});
 				this.#recovered();
 			}
-			for await (const { line, offset } of this.#host.lines(
-				this.#offset,
-				this.#cancel,
-				() => this.#recovered(),
-			)) {
-				this.#recovered();
-				const replies = await this.#serial(async () => {
-					// The sleep mark is DevHub's, not the CLI's: the adapter never sees it.
-					const asleep = line === SLEEP_MARK;
-					if (asleep || this.#sleep === "asleep")
-						this.#sleep = asleep ? "asleep" : undefined;
-					// Past what the journal held on attaching, a line is read as
-					// the CLI prints it; before, when it was printed is not known.
-					const live = this.#attached && offset > this.#restoringUntil;
-					const step = asleep
-						? SLEPT
-						: this.#adapter.received(
-								line,
-								live ? this.#clock.now() : undefined,
+			const over = found === "known";
+			while (!this.#cancel.isCancelled) {
+				await this.#hosted(found);
+				found = undefined;
+				if (this.#cancel.isCancelled) return;
+				for await (const { line, offset } of this.#host.lines(
+					this.#offset,
+					this.#cancel,
+					() => this.#recovered(),
+				)) {
+					this.#recovered();
+					await this.#serial(async () => {
+						// The sleep mark is DevHub's, not the CLI's: the adapter never sees it.
+						const slept = line === SLEEP_MARK;
+						const ended = overOf(line) !== undefined;
+						const asleep = slept || ended;
+						if (asleep) {
+							this.#cli.ended();
+							this.#journal.cliGone();
+						} else this.#cli.printed();
+						let replies: readonly string[] = [];
+						if (ended) await this.#programEnded(line, offset);
+						else {
+							// Past what the journal held on attaching, a line is read as
+							// the CLI prints it; before, when it was printed is not known.
+							const live = this.#attached && offset > this.#restoringUntil;
+							if (slept) {
+								// What it had not taken went with it.
+								const { sending } = this.#transcript;
+								if (sending.length > 0)
+									this.#apply({
+										type: "dropped",
+										sends: sending.map(({ id }) => id),
+										reason: "cli_gone",
+									});
+								this.#apply({ type: "restarted" });
+							} else {
+								const step = this.#adapter.received(
+									this.#journal.received(line),
+									live ? this.#clock.now() : undefined,
+								);
+								this.#take(step.events);
+								replies = step.replies;
+							}
+						}
+						const wasRestored = this.#restored();
+						this.#offset = offset;
+						this.#feedSentUpTo(offset);
+						// The journal read as far as it was on attaching: idle, if
+						// it is, is judged now.
+						this.#idling.look();
+						if (asleep) {
+							this.#idling.spend(
+								this.#transcript.usage?.promptCache?.expiresAt,
 							);
-					this.#take(step);
-					const wasRestored = this.#restored();
-					this.#offset = offset;
-					this.#feedSentUpTo(offset);
-					// The journal read as far as it was on attaching: idle, if
-					// it is, is judged now (`#watchIdle`).
-					this.#watchIdle();
-					if (asleep) {
-						this.#sleptWith = this.#transcript.usage?.promptCache?.expiresAt;
-						this.#fell?.resolve();
-						this.#idleSince = undefined;
-						this.#idleTimerDisarm();
-						// A message held while it fell asleep is woken for
-						// (`#flushHeld`), once restored.
-						this.#readingChanged();
-					}
-					if (!wasRestored && this.#restored()) {
-						this.#sayRestoring();
-						this.#flushHeld();
-					}
-					// A line an earlier DevHub read had its replies written then;
-					// they are in `in.log`, and fed back above as sent.
-					return offset <= this.#answeredUpTo ? [] : step.replies;
-				});
-				if (replies.length > 0) await this.#serial(() => this.#write(replies));
-				// After the replies, which the sleeper would leave in its pipe.
-				this.#sleepIfRestful();
+							this.#cli.stopSettled();
+							this.#idling.over();
+							// A message held while it fell asleep is woken for
+							// (`#flushHeld`), once restored.
+							this.#readingChanged();
+						}
+						if (!wasRestored && this.#restored()) {
+							// Gone while the CLI slept, the journal does not say so.
+							if (slept && over)
+								for (const keeper of this.#keepers) keeper.programGone();
+							this.#sayRestoring();
+							this.#flushHeld();
+						}
+						// A line an earlier DevHub read had its replies written then;
+						// they are in `in.log`, and fed back above as sent.
+						if (offset > this.#answeredUpTo) await this.#reply(replies);
+					});
+					// After the replies, which the sleeper would leave in its pipe.
+					this.#idling.lineOver();
+				}
+				// The host is over and its journal read to the end; a stream that
+				// was let go of (`stop`, a failure) got past nothing.
+				if (!this.#cancel.isCancelled) this.#recovered();
 			}
-			// The host is over and its journal read to the end; a stream that
-			// was let go of (`stop`, a failure) got past nothing.
-			if (!this.#cancel.isCancelled) this.#recovered();
 		} catch (error: unknown) {
 			if (error instanceof HostLinkFailure) {
 				this.#lostWith(error);
@@ -1913,105 +1816,287 @@ export class AgentConversation {
 		}
 	}
 
+	/**
+	 * What a line of the CLI's demands back, in the turnstile with the line:
+	 * before any message the line let go, whenever that one was held. A host
+	 * gone by then has nobody to tell: the end of its journal says so.
+	 */
+	async #reply(replies: readonly string[]): Promise<void> {
+		try {
+			await this.#write(replies);
+		} catch (error: unknown) {
+			if (!(error instanceof HostLinkFailure && error.code === "host_gone"))
+				throw error;
+		}
+	}
+
+	/** Inside the turnstile only: greet the CLI; the failure, when its host is gone. */
+	async #greet(): Promise<HostLinkFailure | undefined> {
+		try {
+			await this.#write(this.#adapter.opening());
+			return undefined;
+		} catch (error: unknown) {
+			if (error instanceof HostLinkFailure && error.code === "host_gone")
+				return error;
+			throw error;
+		}
+	}
+
 	/** A failure DevHub did not expect stops the conversation (see the module's doc). */
 	#crash(error: unknown): void {
 		this.#cancel.cancel();
-		this.#limits.stop();
-		this.#cacheKeeper.stop();
-		this.#idleTimerDisarm();
+		this.#cli.hostSettled();
+		this.#held.stop();
+		for (const keeper of this.#keepers) keeper.stop();
 		this.#crashed = error instanceof Error ? error : new Error(String(error));
 		console.error(
 			"[devhub] a GUI Agent's conversation stopped on a failure DevHub did not expect:",
 			this.#crashed.stack ?? this.#crashed.message,
 		);
+		// Nothing held is on its way any more.
+		this.#held.sayOnItsWay();
+		this.#asides.look();
 	}
 
 	/** Feed back what DevHub wrote after the journal reached `offset`. */
 	#feedSentUpTo(offset: number): void {
 		while (this.#replay.length > 0 && this.#replay[0]!.afterOffset <= offset) {
-			this.#sent(this.#replay.shift()!.line, undefined);
+			const { line, at } = this.#replay.shift()!;
+			this.#sent(line, at, "read_back");
 		}
 	}
 
 	/** Inside the turnstile only: write, then take each line back as sent. */
 	async #write(lines: readonly string[]): Promise<void> {
 		for (const line of lines) {
-			await this.#host.write(line, this.#offset);
-			this.#sent(line, this.#clock.now());
+			const at = this.#clock.now();
+			await this.#host.write(line, this.#offset, at);
+			this.#sent(line, at, "now");
 		}
 	}
 
-	/** A line DevHub wrote, now (`at`) or read back from `in.log` (no time): counted, then folded. */
-	#sent(line: string, at: number | undefined): void {
-		this.#written += 1;
-		this.#take(this.#adapter.sent(line, at));
-	}
-
-	#take(step: AdapterStep): void {
-		for (const event of step.events) {
-			try {
-				this.#apply(event);
-			} catch (error: unknown) {
-				// The adapter folded this event into its own transcript already,
-				// so it fits the conversation as the CLI tells it; what it does
-				// not fit is something DevHub added here (a held message, a
-				// state of its own). One event that does not fold is skipped —
-				// said once per kind — and the conversation goes on.
-				if (!(error instanceof TranscriptInvariantError)) throw error;
-				if (this.#oddities.has(event.type)) continue;
-				this.#oddities.add(event.type);
-				console.warn(
-					`[devhub] a GUI Agent's conversation skipped a "${event.type}" event that does not fold into its transcript: ${error.message}`,
-				);
-			}
-		}
-	}
-
-	#apply(event: ConversationEvent): void {
-		// The entries are changed in place: what they were is read first.
-		const count = this.#transcript.entries.length;
-		const last = this.#transcript.entries.at(-1);
-		this.#fold.apply(event);
-		const { entries } = this.#transcript;
-		this.#silentSince = writtenSilentSince(
-			this.#silentSince,
-			this.#transcript,
-			entries.length !== count || entries.at(-1) !== last,
-			this.#clock.now(),
+	/** Inside the turnstile only: write a message, and what it is sending as, unless the CLI took it at once. */
+	async #writeWords(
+		text: string,
+		images: readonly SentImage[],
+		origin: SentOrigin,
+	): Promise<string | undefined> {
+		const before = new Set(this.#transcript.sending.map(({ id }) => id));
+		await this.#write(
+			this.#adapter.encode({ kind: "send", text, images, origin }),
 		);
-		this.#revision += 1;
-		this.#publish(this.#revision, event);
-		this.#watchRewind();
-		const idle = this.#idleNow();
-		if (idle && !this.#idle && this.#compacted === "written")
-			this.#compacted = "ended";
-		this.#idle = idle;
+		return this.#transcript.sending.find(({ id }) => !before.has(id))?.id;
+	}
+
+	/** A line DevHub wrote at `at`, now or read back from `in.log`: counted, then folded. */
+	#sent(line: string, at: number | undefined, when: Written): void {
+		this.#written += 1;
+		let own: OwnLine | undefined;
+		try {
+			own = ownLineOf(this.#journal.own(line));
+		} catch (error: unknown) {
+			console.error(
+				`[devhub] a line DevHub kept for itself in the journal cannot be read, skipped; the conversation goes on without what it said: ${failureText(error)}: ${line.slice(0, 200)}`,
+			);
+			return;
+		}
+		if (own === undefined)
+			this.#take(this.#adapter.sent(this.#journal.sent(line), at).events);
+		else this.#ownTake(own, when);
+	}
+
+	/**
+	 * Inside the turnstile only: write a line of DevHub's own (`ownLines.ts`)
+	 * and take it in, as a replay will. The one writer of them; a write that
+	 * failed rejects and changes nothing.
+	 */
+	async #ownLine(own: OwnLine): Promise<void> {
+		const line = ownLineText(own);
+		const at = this.#clock.now();
+		await this.#host.keep(line, this.#offset, at);
+		this.#sent(line, at, "now");
+	}
+
+	/** What a line of DevHub's own makes of the conversation. */
+	#ownTake(own: OwnLine, when: Written): void {
+		switch (own.type) {
+			case "devhub_aside": {
+				const { aside } = own;
+				this.#apply({
+					type: "asides",
+					asides:
+						aside === null
+							? []
+							: withAside(
+									this.#transcript.asides,
+									// Read back, whoever waited for its answer is gone;
+									// one that came is a later line's.
+									when === "read_back" ? asideLeft(aside) : aside,
+								),
+				});
+				return;
+			}
+			case "devhub_goal":
+				this.#goals.restore(own.record);
+				return;
+			case "devhub_loop":
+				this.#loops.restore(own.record);
+				return;
+			case "devhub_limit":
+				this.#limits.restore(own.record);
+				return;
+		}
+	}
+
+	/**
+	 * Ask a question on the side (`model/aside.ts`): its id, once it is among
+	 * `Transcript.asides`; what comes of it is its `outcome` there
+	 * (`asideOutcome`). The conversation goes on as if it were not asked.
+	 * Refused, with the reason, when nothing could answer it.
+	 */
+	aside(question: string, by?: string): Promise<string> {
+		return this.#serial(async () => {
+			this.#refuseIfBroken();
+			this.#refuseIfUnread();
+			const { session, state } = this.#transcript;
+			if (state.phase === "connecting")
+				throw new ConversationRefused(
+					"エージェントに接続しています。つながってから、もう一度聞いてください。",
+				);
+			if (session.aside === undefined)
+				throw new ConversationRefused(ASIDE_UNSUPPORTED);
+			if (session.sessionId === undefined)
+				throw new ConversationRefused(ASIDE_NOTHING_YET);
+			const aside: Aside = {
+				id: randomUUID(),
+				question,
+				by,
+				at: this.#clock.now(),
+				outcome: undefined,
+			};
+			await this.#ownLine({ type: "devhub_aside", aside });
+			this.#asides.add(aside.id);
+			return aside.id;
+		});
+	}
+
+	/** What became of a side question, once something has. */
+	asideOutcome(id: string): Promise<AsideOutcome> {
+		return this.#asides.outcome(id);
+	}
+
+	/** A side question came to `outcome`: kept as the question was, unless it has one or was taken away. */
+	async #settleAside(id: string, outcome: AsideOutcome): Promise<void> {
+		if (this.#stopped) return;
+		await this.#serial(async () => {
+			const now = this.#transcript.asides.find((each) => each.id === id);
+			if (now !== undefined && now.outcome === undefined) {
+				const over = { ...now, outcome };
+				try {
+					await this.#ownLine({ type: "devhub_aside", aside: over });
+				} catch (error: unknown) {
+					if (!(error instanceof HostLinkFailure)) throw error;
+					// Its answer is here all the same; a restart of DevHub will
+					// find it unanswered.
+					console.warn(
+						`[devhub] a side question's answer was not kept: ${failureText(error)}`,
+					);
+					this.#apply({
+						type: "asides",
+						asides: withAside(this.#transcript.asides, over),
+					});
+				}
+			}
+			this.#idling.look();
+		});
+	}
+
+	/** The person takes the side questions and their answers away. */
+	clearAsides(): Promise<void> {
+		return this.#serial(async () => {
+			this.#refuseIfUnread();
+			if (this.#transcript.asides.length > 0)
+				await this.#ownLine({ type: "devhub_aside", aside: null });
+		});
+	}
+
+	/** Something DevHub adds to the conversation. */
+	#apply(event: ConversationEvent): void {
+		this.#fold.apply(event);
+		this.#take([event]);
+	}
+
+	/** `events` are in the transcript, all that one line came to or one of DevHub's own: pass them on, and do what follows. */
+	#take(events: readonly ConversationEvent[]): void {
+		this.#silence.folded(this.#transcript, this.#clock.now());
+		for (const event of events) {
+			this.#revision += 1;
+			this.#publish(this.#revision, event);
+		}
+		this.#watchRewind(events);
+		this.#tellHeld(events);
+		this.#follows(events);
+	}
+
+	/** What follows from the conversation as it is now, after `events`, or a change no event says. */
+	#follows(events: readonly ConversationEvent[] = []): void {
+		this.#asides.look();
 		this.#flushHeld();
-		// What DevHub will do about a usage limit follows from the rest of
-		// the conversation, never the other way round.
-		if (event.type !== "limit-resume")
-			this.#limits.observe(this.#transcript, this.#offset);
-		this.#cacheKeeper.observe(this.#transcript);
-		// Anything going on again is a new idle period, with its own try.
-		if (this.#sleepFailure !== undefined && !this.#restful())
-			this.#sleepFailure = undefined;
-		this.#watchIdle();
+		for (const keeper of this.#keepers) keeper.follow(events);
+		this.#watchDevhubs();
+	}
+
+	/**
+	 * Whether DevHub's next words wait though nothing they wait for goes on:
+	 * the Agent is at its prompt, or waits for the person to decide about them
+	 * (one that stands). Those that wait for somebody's next word do not.
+	 */
+	#watchDevhubs(): void {
+		const next = nextOfDevhubs(this.#transcript.pending);
+		const waits = () => {
+			const { status } = this.#observation();
+			return standsHeld(next!)
+				? status === "waiting"
+				: !this.#transcript.unasked && agentAtPrompt(status);
+		};
+		this.#silence.held(next !== undefined && waits(), this.#clock.now());
+	}
+
+	/** What `events` say of the messages written, and of when one refused may go. */
+	#tellHeld(events: readonly ConversationEvent[]): void {
+		for (const event of events)
+			if (event.type === "entry" && event.entry.kind === "turn-end")
+				this.#held.turnEnded();
+			else if (event.type === "dropped" && event.refused !== undefined)
+				this.#held
+					.refused(event.sends, event.refused)
+					.catch((error: unknown) => this.#crash(error));
+		if (
+			events.some(
+				(event) =>
+					event.type === "sending" ||
+					(event.type === "dropped" && event.refused === undefined),
+			)
+		)
+			this.#held.stillSending(this.#transcript.sending);
 	}
 
 	/** An edit's rewind is over once the turn has been `rewinding` and is not any more. */
-	#watchRewind(): void {
+	#watchRewind(events: readonly ConversationEvent[]): void {
 		const rewind = this.#rewind;
 		if (rewind === undefined) return;
 		const { state } = this.#transcript;
-		const rewinding = state.phase === "ready" && state.turn === "rewinding";
-		if (rewinding) {
-			rewind.begun = true;
-			return;
-		}
-		if (!rewind.begun) return;
+		// It may have begun and ended within one line's events.
+		rewind.begun ||=
+			turnOf(state) === "rewinding" ||
+			events.some(
+				(event) =>
+					event.type === "state" && turnOf(event.state) === "rewinding",
+			);
+		if (!rewind.begun || turnOf(state) === "rewinding") return;
 		this.#rewind = undefined;
 		if (state.phase === "broken") {
-			rewind.stopped(state.failure.detail);
+			rewind.stopped(state.failure.detail, true);
 			return;
 		}
 		rewind.done();
@@ -2019,11 +2104,6 @@ export class AgentConversation {
 
 	/** Runs `work` after everything already queued, and before anything queued later. */
 	#serial<T>(work: () => Promise<T>): Promise<T> {
-		const next = this.#turnstile.then(work);
-		this.#turnstile = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
+		return this.#turnstile.run(work);
 	}
 }

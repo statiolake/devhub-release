@@ -6,27 +6,42 @@
  * Typed text is never written, only its length: an Agent types passwords and
  * codes, and a log is a file anyone reading over the person's shoulder can
  * open. Reads (a snapshot, a CDP `Runtime.evaluate`) are folded into one line
- * per burst, so a Playwright session's hundreds of calls are a readable log.
- * Lines older than `KEEP_DAYS` are dropped when the log is opened.
+ * per burst, so a Playwright session's hundreds of calls are a readable log,
+ * and so is one failure said again and again.
+ * Lines older than `KEEP_DAYS` are dropped when the log is opened. A line that
+ * cannot be written stops nothing it is about: it waits in memory and is said
+ * to be missing (`storage/appendedFile.ts`).
  */
 
+import { DAY_MS } from "../../model/clock.js";
+import { existsSync, readFileSync } from "node:fs";
+import { failureText } from "../../model/failure.js";
 import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
+	detailOf,
+	memberOf,
+	number,
+	optional,
+	record,
+	text,
+	type ReadBy,
+} from "../../model/stateReading.js";
+import { handedOut } from "../secrets/handedOut.js";
+import type { AppendedFile } from "../storage/appendedFile.js";
+import { type FileBehind, isBehind } from "../storage/unwrittenFiles.js";
+import type { BrowserCommand } from "./verbs.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
 
 export const KEEP_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Reads closer together than this are one line. */
 const FOLD_MS = 2_000;
 
-export interface AuditEntry {
-	readonly at: number;
-	readonly agentId: string;
+/** The road an Agent acts in a browser by: a verb, the DevTools protocol, a `browser run`. */
+export type AgentRoad = Exclude<AuditEntry["road"], "page" | "ssh">;
+
+/** A line of the log, as it is read back: what `AuditEntry` is declared by. */
+const auditEntry = record({
+	at: number,
+	agentId: text,
 	/**
 	 * `cli`, `cdp` or `script` (a `browser run`'s own actions): which road it
 	 * came by; `page`, what the page the Agent had did by itself (a download
@@ -34,32 +49,66 @@ export interface AuditEntry {
 	 * password, passphrase or signature DevHub gave an ssh
 	 * (`main/secrets/ssh/`), in `credentials-audit.jsonl`.
 	 */
-	readonly road: "cli" | "cdp" | "script" | "page" | "ssh";
-	readonly tab?: number;
-	readonly url?: string;
+	road: memberOf(["cli", "cdp", "script", "page", "ssh"]),
+	tab: optional(number),
+	url: optional(text),
 	/** The verb (`click`), or the CDP method. */
-	readonly action: string;
+	action: text,
 	/** What it acted on: a ref's role and name, a URL, a key. */
-	readonly target?: string;
+	target: optional(text),
 	/** How long text typed was; never the text. */
-	readonly textLength?: number;
-	readonly outcome: "ok" | "refused" | "failed" | "held";
-	readonly detail?: string;
-	/** How many reads this line stands for, when it is a fold. */
-	readonly count?: number;
+	textLength: optional(number),
+	outcome: memberOf(["ok", "refused", "failed", "held"]),
+	detail: optional(text),
+	/** How many reads, or same failures, this line stands for, when it is a fold. */
+	count: optional(number),
+});
+
+/** What a line's age is read by. */
+const dated = record({ at: number });
+
+export type AuditEntry = Readonly<ReadBy<typeof auditEntry>>;
+
+/** The log's latest lines, and what of them could not be read, for whoever asked for it. */
+export interface AuditHistory {
+	/** Oldest first. */
+	readonly entries: readonly AuditEntry[];
+	readonly unread?: string;
 }
+
+/** The verbs that only read, and a script's one (`page.screenshot`). */
+const READS: ReadonlySet<string> = new Set<
+	BrowserCommand["verb"] | "screenshot"
+>(["snapshot", "status", "tabs-list", "screenshot"]);
 
 /** What an Agent sends that only reads: folded rather than logged each. */
 export function isRead(action: string): boolean {
 	return (
-		action === "snapshot" ||
-		action === "read" ||
-		action === "status" ||
-		action === "tabs" ||
-		action === "screenshot" ||
+		READS.has(action) ||
 		/^(Runtime\.(evaluate|callFunctionOn|getProperties|releaseObject|releaseObjectGroup)|DOM\.(describeNode|getBoxModel|getContentQuads|getDocument|resolveNode|querySelector|querySelectorAll|getNodeForLocation)|Accessibility\.|Page\.(getFrameTree|getLayoutMetrics|captureScreenshot|getNavigationHistory)|Network\.getResponseBody)/u.test(
 			action,
 		)
+	);
+}
+
+/**
+ * Whether two entries are one line with a count: the reads of an Agent on one
+ * road, whatever they read, and the same failure of the same act on the same
+ * page. A refusal is always a line of its own.
+ */
+function sameLine(one: AuditEntry, other: AuditEntry): boolean {
+	if (one.agentId !== other.agentId || one.road !== other.road) return false;
+	if (one.outcome === "ok" && other.outcome === "ok")
+		return isRead(one.action) && isRead(other.action);
+	return (
+		one.outcome === "failed" &&
+		other.outcome === "failed" &&
+		one.tab === other.tab &&
+		one.url === other.url &&
+		one.action === other.action &&
+		one.target === other.target &&
+		one.textLength === other.textLength &&
+		one.detail === other.detail
 	);
 }
 
@@ -81,55 +130,75 @@ export function typedLength(
 }
 
 export class AuditLog {
-	private readonly path: string | undefined;
+	private readonly file: AppendedFile | undefined;
 	private readonly now: () => number;
 	private pending: { entry: AuditEntry; count: number } | undefined;
+	/** The line being folded, for the last write as DevHub quits; nothing to do once it is written. */
+	private readonly unfolded: FileBehind | undefined;
 	private flushTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The latest lines, newest last, for `browser log` and the pane. */
 	private readonly recent: AuditEntry[] = [];
 
-	/** `path` absent keeps the log in memory only (tests, and a profile with no directory). */
-	constructor(path: string | undefined, now: () => number = Date.now) {
-		this.path = path;
+	/** `file` absent keeps the log in memory only (tests). */
+	constructor(file: AppendedFile | undefined, now: () => number = Date.now) {
+		this.file = file;
 		this.now = now;
-		if (path !== undefined) this.prune(path);
+		this.unfolded =
+			file === undefined
+				? undefined
+				: {
+						path: file.path,
+						flush: () => this.flush(),
+						// What the file lacks is the file's own to try again.
+						again: () => undefined,
+					};
+		if (file !== undefined) this.prune(file.path);
 	}
 
-	/** One action. A read close to the last read of the same Agent and road is folded into it. */
+	/**
+	 * One action. One that says no more than the last did (`sameLine`) and is
+	 * close to it is folded into it.
+	 */
 	record(entry: Omit<AuditEntry, "at">): void {
-		const full: AuditEntry = { at: this.now(), ...entry };
-		if (isRead(full.action) && full.outcome === "ok") {
-			const pending = this.pending;
-			if (
-				pending !== undefined &&
-				pending.entry.agentId === full.agentId &&
-				pending.entry.road === full.road &&
-				full.at - pending.entry.at <= FOLD_MS
-			) {
-				pending.count += 1;
-				return;
-			}
-			this.flush();
-			this.pending = { entry: full, count: 1 };
-			this.flushTimer = setTimeout(() => this.flush(), FOLD_MS);
-			this.flushTimer.unref?.();
+		const full = handedOut.masked<AuditEntry>({ at: this.now(), ...entry });
+		const { pending } = this;
+		if (
+			pending !== undefined &&
+			sameLine(pending.entry, full) &&
+			full.at - pending.entry.at <= FOLD_MS
+		) {
+			pending.count += 1;
 			return;
 		}
 		this.flush();
-		this.write(full);
+		if (!sameLine(full, full)) {
+			this.write(full);
+			return;
+		}
+		this.pending = { entry: full, count: 1 };
+		// DevHub may quit before the line is written.
+		if (this.unfolded !== undefined) isBehind(this.unfolded);
+		this.flushTimer = setTimeout(() => this.flush(), FOLD_MS);
+		this.flushTimer.unref?.();
 	}
 
-	/** Write the read being folded, now. */
+	/** Write the line being folded, now. */
 	flush(): void {
 		if (this.flushTimer !== undefined) clearTimeout(this.flushTimer);
 		this.flushTimer = undefined;
 		const pending = this.pending;
 		this.pending = undefined;
 		if (pending === undefined) return;
+		const { entry, count } = pending;
 		this.write(
-			pending.count === 1
-				? pending.entry
-				: { ...pending.entry, action: "reads", count: pending.count },
+			count === 1
+				? entry
+				: {
+						...entry,
+						// The reads of a burst are of several kinds; a failure's are one.
+						...(entry.outcome === "ok" ? { action: "reads" } : {}),
+						count,
+					},
 		);
 	}
 
@@ -141,40 +210,45 @@ export class AuditLog {
 
 	/**
 	 * The latest lines of every Agent, oldest first: the file's when there is
-	 * one (earlier runs' too), else this run's.
+	 * one (earlier runs' too) and those still to be written to it, else this
+	 * run's. What cannot be read is left out, and said (`unread`).
 	 */
-	history(last = 50): readonly AuditEntry[] {
+	history(last = 50): AuditHistory {
 		this.flush();
-		if (this.path === undefined || !existsSync(this.path))
-			return this.recent.slice(-last);
+		if (this.file === undefined || !existsSync(this.file.path))
+			return { entries: this.recent.slice(-last) };
+		const { path } = this.file;
+		let lines: string[];
 		try {
-			return readFileSync(this.path, "utf8")
+			lines = readFileSync(path, "utf8")
 				.split("\n")
-				.filter((line) => line.length > 0)
-				.slice(-last)
-				.flatMap((line) => {
-					try {
-						return [JSON.parse(line) as AuditEntry];
-					} catch {
-						return [];
-					}
-				});
-		} catch {
-			return this.recent.slice(-last);
+				.filter((line) => line.length > 0);
+		} catch (error: unknown) {
+			return {
+				entries: this.recent.slice(-last),
+				unread: `${path} を読めないため、DevHub が起動してからの分だけです (${failureText(error)})。`,
+			};
 		}
+		const entries: AuditEntry[] = [];
+		const whys: string[] = [];
+		for (const line of [...lines, ...this.file.waiting].slice(-last))
+			try {
+				entries.push(auditEntry("", JSON.parse(line)));
+			} catch (error: unknown) {
+				whys.push(detailOf(error));
+			}
+		return whys.length === 0
+			? { entries }
+			: {
+					entries,
+					unread: `${path} の ${String(whys.length)} 行は、読めないため省きました (${whys[0]!})。`,
+				};
 	}
 
 	private write(entry: AuditEntry): void {
 		this.recent.push(entry);
 		if (this.recent.length > 1_000) this.recent.splice(0, 200);
-		if (this.path === undefined) return;
-		try {
-			mkdirSync(dirname(this.path), { recursive: true });
-			appendFileSync(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-		} catch {
-			// A log that cannot be written must not stop the person's
-			// browser; the lines stay in memory for `browser log`.
-		}
+		this.file?.append(JSON.stringify(entry));
 	}
 
 	/** Drop the lines older than `KEEP_DAYS`. */
@@ -182,22 +256,31 @@ export class AuditLog {
 		if (!existsSync(path)) return;
 		try {
 			const cutoff = this.now() - KEEP_DAYS * DAY_MS;
+			let undated = 0;
 			const kept = readFileSync(path, "utf8")
 				.split("\n")
 				.filter((line) => {
 					if (line.length === 0) return false;
 					try {
-						const at = (JSON.parse(line) as { at?: unknown }).at;
-						return typeof at === "number" && at >= cutoff;
+						// Its age alone: a line this build cannot read whole is
+						// said to whoever reads the log, not deleted here.
+						return dated("", JSON.parse(line)).at >= cutoff;
 					} catch {
+						undated += 1;
 						return false;
 					}
 				});
-			writeFileSync(path, kept.length === 0 ? "" : `${kept.join("\n")}\n`, {
-				mode: 0o600,
-			});
-		} catch {
-			// As above: the log is never a reason the browser does not start.
+			if (undated > 0)
+				console.error(
+					`[devhub] ${String(undated)} lines of ${path} did not say when they were written, and were dropped`,
+				);
+			writeFileAtomic(path, kept.length === 0 ? "" : `${kept.join("\n")}\n`);
+		} catch (error: unknown) {
+			// Nothing is missing from it: the old lines are there one more
+			// run, and dropping them is no reason not to start.
+			console.error(
+				`[devhub] the lines of ${path} older than ${String(KEEP_DAYS)} days could not be dropped: ${failureText(error)}`,
+			);
 		}
 	}
 }

@@ -1,13 +1,12 @@
 /**
  * Terminal attachments: the ledger of who owns which view of a PTY.
  *
- * Ported from the Tauri app's `src-tauri/src/terminal/pty.rs`. A *surface* is a
- * semantic place a terminal lives (a pane of a Workspace's layout, an
- * Agent's); an *attachment* is one surface's live view of its PTY
- * (`ptyHost/ptyView.ts`), named by an unguessable handle and a generation. The view can only act on the
- * attachment it was given: every request carries the handle, and a request that
- * names a surface it does not own is refused rather than resolved to "the
- * current one".
+ * A *surface* is a semantic place a terminal lives (a pane of a Workspace's
+ * layout, an Agent's); an *attachment* is one surface's live view of its PTY
+ * (`ptyHost/ptyView.ts`), named by an unguessable handle and a generation.
+ * The view can only act on the attachment it was given: every request carries
+ * the handle, and a request that names a surface it does not own is refused
+ * rather than resolved to "the current one".
  *
  * **Who owns an attachment is the (page, surface) pair.** Every terminal
  * surface of a window can be a component of the same page, so a page holds as
@@ -21,11 +20,11 @@
  * belongs to the machine's PTY server and survives untouched. That is what
  * makes a terminal outlive the window, the pty host, and the app.
  *
- * Attaching resolves a live PTY first, so it is not instantaneous, and
- * two attaches for the same surface can be in flight at once. The in-flight
- * ledger below is the Rust's `AttachPermit`: a newer attach supersedes an older
- * one before either can publish, so a surface can never be handed a receipt for
- * a client that has already been replaced.
+ * Attaching resolves a live PTY first, so it is not instantaneous, and two
+ * attaches for the same surface can be in flight at once. The in-flight
+ * ledger below is for that: a newer attach supersedes an older one before
+ * either can publish, so a surface can never be handed a receipt for a client
+ * that has already been replaced.
  */
 
 import {
@@ -69,10 +68,8 @@ export interface AttachContext {
 	 * The environment this client runs in, whole.
 	 *
 	 * Composed by the adapter of the machine the client runs on
-	 * (`TmuxTerminalRuntime.tmuxEnv`), from that machine's own environment — not
-	 * merged here over "the one environment every DevHub child shares", which
-	 * was this Mac's and was therefore wrong for every client that runs
-	 * somewhere else. A tmux DevHub shipped to a host also needs the terminfo
+	 * (`TmuxTerminalRuntime.streamClient`), from that machine's own environment.
+	 * A tmux DevHub shipped to a host also needs the terminfo
 	 * database that travelled with it, and that belongs to the executable, so it
 	 * arrives with the executable in the same answer.
 	 *
@@ -142,9 +139,18 @@ export interface HostedOpen {
 	readonly targetGeneration: number;
 	readonly size: TerminalSize;
 	readonly route: HostedRoute;
+	/**
+	 * The machine's stream (`pty/tmux/machineStream.ts`), run on pipes if
+	 * it is not running: one per `pty.stream` key, shared by every view of
+	 * that machine's PTYs.
+	 */
 	readonly launch: PtyLaunch;
-	/** The view's pool key (`AttachContext.pool`). */
+	/**
+	 * The view's place in the pool (`AttachContext.pool`): one view per PTY,
+	 * kept whatever is on screen and handed to whichever page shows it.
+	 */
 	readonly pool: string;
+	/** The PTY the view (`ptyHost/ptyView.ts`) shows. */
 	readonly pty: PtyViewSpec;
 }
 
@@ -331,10 +337,7 @@ export class AttachmentManager {
 			args: controlArgv(context.args),
 			pipes: true,
 			cwd: context.cwd,
-			cols: context.size.cols,
-			rows: context.size.rows,
-			pixelWidth: context.size.pixelWidth,
-			pixelHeight: context.size.pixelHeight,
+			...context.size,
 			env: { ...context.environment },
 		};
 	}
@@ -366,12 +369,10 @@ export class AttachmentManager {
 		if (hosted === undefined || !hosted.available)
 			throw new TerminalFailure("pty_unavailable");
 		if (!this.isCurrent(permit)) throw new TerminalFailure("stale_target");
-		let plan: PtyPlan | undefined;
-		try {
-			plan = context.plan(this.launchOf(context));
-		} catch (failure: unknown) {
-			throw new TerminalFailure("pty_unavailable", { cause: failure });
-		}
+		// What its machine refuses is the machine's (`terminalFailureFromPort`):
+		// `pty_unavailable` is said of the pty host, and its pane says that
+		// DevHub's terminals stopped.
+		const plan = context.plan(this.launchOf(context));
 		if (plan === undefined) throw new TerminalFailure("pty_unavailable");
 		const route = context.route;
 		this.replaceSurface(context.surfaceKey);

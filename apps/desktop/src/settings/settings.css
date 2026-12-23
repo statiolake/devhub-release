@@ -44,6 +44,18 @@ body {
 
 /* ------------------------------------------------------------- toolbar */
 
+:root {
+  --settings-tab-height: 48px;
+  --settings-search-height: var(--control-height);
+
+  /* The window's notices stand under its tabs: one that stays until it is
+     mended must not keep a section from being opened (`toast.css`). */
+  --toolbar-height: calc(
+    var(--inset-lights-clearance) + var(--settings-tab-height) +
+      var(--settings-search-height) + var(--space-2) * 2
+  );
+}
+
 /*
  * The section switcher lives in the title bar, as a Mac preferences window's
  * does. The window is `hiddenInset`, so the leading padding clears the traffic
@@ -70,6 +82,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: var(--space-1);
+  height: var(--settings-tab-height);
   min-width: 66px;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-medium);
@@ -77,6 +90,15 @@ body {
   font-size: var(--text-caption);
   line-height: var(--leading-tight);
   white-space: nowrap;
+}
+
+/* Narrower than the tabs at their width, they are their words' width, so
+   the first and the last are never cut off at the window's edges. */
+@media (width < 880px) {
+  .settings-tab {
+    min-width: 0;
+    padding-inline: var(--space-1);
+  }
 }
 
 .settings-tab[aria-selected="true"] {
@@ -94,6 +116,55 @@ body {
 }
 
 .settings-tab[aria-selected="true"] .settings-tab-glyph {
+  color: var(--accent);
+}
+
+/* The search over every setting, over the page and as wide as its column. */
+.settings-search {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: 0 var(--space-6) var(--space-2);
+  background: var(--chrome);
+}
+
+.settings-search .mac-field {
+  width: 100%;
+  max-width: var(--measure);
+  height: var(--settings-search-height);
+}
+
+.settings-found [hidden] {
+  display: none;
+}
+
+.settings-found-screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-found-heading {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.settings-found-heading > .sf-found-label {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.sf-found-label {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * var(--space-1));
+  font-size: var(--text-body);
+  white-space: normal;
+}
+
+/* The row gone to from there. */
+.sf-row[data-gone-to] .sf-label {
   color: var(--accent);
 }
 
@@ -131,7 +202,8 @@ body {
 .sf-form {
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: var(--space-6) var(--space-6) var(--space-8);
+  padding: var(--space-6) calc(var(--space-6) - var(--inset)) var(--space-8)
+    var(--space-6);
 }
 
 .sf-column {
@@ -174,6 +246,12 @@ body {
   align-items: center;
   gap: var(--space-2) var(--space-6);
   padding: var(--space-3) 0;
+}
+
+/* What is said (not a control) can wrap: it is read on from the name, so its
+   first line is on the name's. */
+.sf-row:has(> .sf-value .sf-fact) {
+  align-items: baseline;
 }
 
 .sf-row + .sf-row {
@@ -243,6 +321,15 @@ body {
   min-width: 0;
 }
 
+/* At the line's end the field stays where it is, and what is said of it goes
+   from its end as far as it needs. */
+.sf-row:not(:has(> .sf-value textarea))
+  > .sf-value:not(:only-child)
+  > .sf-stack {
+  align-items: flex-end;
+  text-align: end;
+}
+
 .sf-line {
   display: flex;
   align-items: center;
@@ -290,13 +377,6 @@ body {
   font-size: var(--text-small);
 }
 
-/* A value the window states rather than asks for: the same line height as a
-   field so a row of them lines up with the rows that are editable. */
-.sf-static {
-  align-self: center;
-  color: var(--secondary);
-}
-
 /* A prompt is written, read back and edited, so it gets room to be read in and
    grows no further on its own: a field that resized as it was typed into would
    move everything under it on every keystroke. */
@@ -308,8 +388,13 @@ body {
   white-space: pre-wrap;
 }
 
-.sf-note {
+/* A list with nothing in it: one plain line where its first row would be,
+   in the secondary ink. */
+.sf-empty-line {
+  padding: var(--space-3) 0;
   margin: 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 .sf-checks {
@@ -332,27 +417,51 @@ body {
   gap: var(--space-2);
 }
 
+/* What an answer takes with it (`LossNote`): lines as the file has them, each
+   whole however long it is. */
+.sf-loss + .sf-loss {
+  margin-top: var(--space-3);
+}
+
+.sf-loss ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sf-loss code {
+  overflow-wrap: anywhere;
+}
+
 /*
  * A missing program is a sentence, not a chip: it names the program and every
- * directory that was searched. Left as a pill it wrapped into two broken
- * lozenges, so it keeps the warning colour and drops the pill shape.
+ * directory that was searched. It is the warning's mark and the sentence
+ * (`.picker-note-failure`), as a failure is said everywhere; no ground of
+ * its own.
  */
 .sf-resolved-missing {
-  display: block;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-small);
-  background: var(--severity-warning-wash);
   font-size: var(--text-small);
-  color: var(--primary);
-  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* The places a missing program was looked for in: a whole PATH, folded
+   as an extension's asks are (`.sf-extension-asks`). */
+.sf-resolved-words {
+  min-width: 0;
+}
+
+.sf-resolved-searched > ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .sf-resolved {
-  overflow: hidden;
-  flex: none;
-  max-width: 22ch;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: flex;
+  min-width: 0;
   color: var(--secondary);
 }
 
@@ -421,9 +530,10 @@ body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--row-gap);
   min-height: 0;
-  padding: var(--space-2);
+  /* The bar's kept room is the trailing inset. */
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -456,8 +566,12 @@ body {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: var(--space-5) var(--space-6) var(--space-8);
-  gap: var(--space-2);
+  /* The form screen's own padding: the two kinds of screen start on one
+     line. */
+  padding: var(--space-6) calc(var(--space-6) - var(--inset)) var(--space-8)
+    var(--space-6);
+  gap: var(--space-6);
+  --sf-detail-measure: 520px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -470,13 +584,14 @@ body {
   flex-direction: column;
   gap: var(--space-6);
   width: 100%;
-  max-width: 520px;
+  max-width: var(--sf-detail-measure);
 }
 
-/* The empty state stands in the whole inspector, centred, rather than as a
-   sentence at the top of an empty form. */
-.sf-detail.is-empty > .mac-empty {
-  flex: 1;
+/* The screen's head ends where the inspector's controls end: one trailing
+   edge, as on a form screen, where the head is inside the column. */
+.sf-detail > .sf-screen-head {
+  width: 100%;
+  max-width: var(--sf-detail-measure);
 }
 
 /*
@@ -500,32 +615,19 @@ body {
  *
  * A line of muted text at the trailing edge of the screen, above the first
  * group and on the line its heading starts, and that is the whole of it. It
- * used to be a push button in a box of its own under a heading reading
- * "Defaults", at the foot of every screen — which put the one control in this
- * window that can throw work away in the same clothes as the one that turns
- * the login shell on, at the end of the column somebody scrolls to the bottom
- * of. It is deliberately the quietest thing on the screen: nobody is looking
- * for it until they want it, and then it is exactly where the screen starts.
+ * is the one control in this window that can throw work away, so it is
+ * deliberately the quietest thing on the screen: nobody is looking for it
+ * until they want it, and then it is exactly where the screen starts.
  *
  * The question it asks is a `Picker`, like every other question DevHub asks.
+ *
+ * A collection's other way in (`Collection`'s `another`) stands on the same
+ * trailing edge, at the head of the inspector's own column: a button, since it
+ * is looked for.
  */
 .sf-screen-head {
   display: flex;
   justify-content: end;
-}
-
-.sf-reset-link {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--secondary);
-  font-size: var(--text-caption);
-}
-
-.sf-reset-link:hover {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------- keyboard */
@@ -540,13 +642,25 @@ body {
   display: flex;
   flex: 0 1 auto;
   min-width: 0;
-  align-items: center;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
   gap: var(--space-2);
-  flex-wrap: wrap;
 }
 
-.keyboard-record {
+/* The keys end the line, as every control does; what is done to them stands
+   before them. */
+.keyboard-controls {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.keyboard-controls > .mac-button {
+  flex: none;
+}
+
+.keyboard-controls > .keyboard-record {
   min-width: 160px;
   flex: 0 1 auto;
   max-width: 100%;
@@ -555,87 +669,40 @@ body {
   text-spacing-trim: space-all;
 }
 
+/* Every key is read whole: they go on to the next line, one key's own words
+   only where it is wider than the row. */
 .keyboard-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 var(--space-3);
   min-width: 0;
-  white-space: nowrap;
-  overflow: clip;
-  text-overflow: ellipsis;
+  padding-block: var(--space-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-/* While it is listening, so that a person can tell it from a button they have
-   merely focused. */
+/* While it is listening, in the colour of where the keys are, so that a
+   person can tell it from a button they have merely focused. */
 .keyboard-record.is-recording {
+  color: var(--accent);
   font-family: inherit;
-  font-style: italic;
+}
+
+/* What cannot act is not drawn; its room stays, so the other does not
+   move under the pointer. */
+.keyboard-controls > .mac-button:disabled {
+  visibility: hidden;
 }
 
 .keyboard-row > .mac-field-note {
-  flex-basis: 100%;
-  text-align: right;
+  margin: 0;
+  text-align: end;
 }
 
 .keyboard-problems {
   margin: 0;
   padding-inline-start: var(--space-4);
-}
-
-/* --------------------------------------------------- the colour themes */
-
-.settings-theme-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 260px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
-.settings-theme-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.settings-theme-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.settings-theme-text .mac-caption {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.settings-theme-name {
-  color: var(--primary);
-}
-
-.settings-theme-uses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.settings-theme-use {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.settings-theme-notice {
-  margin: 0;
-  color: var(--severity-error);
-}
-
-.settings-theme-done {
-  margin: 0;
 }
 
 /* General → 音声入力: where the chosen model is, and the ones on this Mac. */
@@ -668,35 +735,6 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-}
-
-/* The quiet lanes: a group of boxes per Project (`QuietLanesRow`). */
-.sf-quiet-lanes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.sf-quiet-project {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.sf-quiet-project > legend {
-  width: 100%;
-  margin-bottom: 2px;
-  padding: 0;
-  font-weight: var(--weight-semibold);
-}
-
-.sf-quiet-lane {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
 }
 
 /* Phone: the sign-in QR code and the phones signed in (`PhoneGroup`). */
@@ -732,13 +770,14 @@ body {
 }
 
 .sf-list-filter .mac-field {
-  box-sizing: border-box;
   width: 100%;
 }
 
-/* The trust inspector's paths are what is trusted: never cut short. */
-.sf-trust-path {
+/* What an inspector says is so (a path that is trusted, what a secret is
+   for): never cut short. */
+.sf-fact {
   overflow-wrap: anywhere;
+  text-align: end;
   user-select: text;
 }
 
@@ -769,6 +808,22 @@ body {
 }
 
 .sf-trust-folder {
+  overflow-wrap: anywhere;
+}
+
+/* What could not be listed, and the way to try again, under the list: seen
+   wherever the list is scrolled. */
+.sf-trust-unlisted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.sf-trust-unlisted > .picker-note-failure {
+  min-width: 0;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -904,11 +959,8 @@ body {
 
 .sf-extension-capability {
   margin-left: var(--space-2);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   opacity: 0.75;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 .sf-extension-sync {

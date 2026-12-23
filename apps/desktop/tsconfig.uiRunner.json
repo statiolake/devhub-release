@@ -20,5 +20,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/extensionUiRunner"]
+  "include": ["src/extensionUiRunner", "src/sandboxedPage", "src/browserScript"]
 }

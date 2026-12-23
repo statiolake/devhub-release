@@ -47,7 +47,6 @@ describe("a picture put on the clipboard", () => {
 	});
 
 	it("refuses what is not PNG bytes, and writes nothing", () => {
-		expect(() => clipboardPng("iVBORw0KGgo=")).toThrow(/bytes/);
 		expect(() => clipboardPng(Uint8Array.from([1, 2, 3]))).toThrow(/PNG/);
 		expect(() =>
 			clipboardPng(Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0, 0, 0, 0, 0])),

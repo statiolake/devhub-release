@@ -1,9 +1,10 @@
 packages:
   - "apps/*"
 
-# pnpm 11 blocks dependency lifecycle scripts by default. Vite's native
-# transformer is the only dependency whose install script is required for
-# deterministic local builds.
+# pnpm 11 blocks dependency lifecycle scripts by default. esbuild, which
+# bundles DevHub's programs that are not a page (main, the extension host),
+# is the only dependency whose install script is required for deterministic
+# local builds.
 #
 # Neither of DevHub's two runtime pieces needs one (docs/without-vscode.md):
 #

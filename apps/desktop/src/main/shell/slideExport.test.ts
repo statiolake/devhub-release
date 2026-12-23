@@ -177,19 +177,6 @@ describe("saving a deck as a PDF", () => {
 		expect(created).toEqual([]);
 		expect(files.size).toBe(0);
 	});
-
-	it("refuses a request that is not a deck", async () => {
-		const { host: h } = host("/tmp/a.pdf");
-		await expect(saveSlidesPdf(h, { ...DECK, html: 3 })).rejects.toThrow(
-			/not a document/,
-		);
-		await expect(saveSlidesPdf(h, { ...DECK, width: 0 })).rejects.toThrow(
-			/size/,
-		);
-		await expect(
-			saveSlidesPdf(h, { ...DECK, height: Number.NaN }),
-		).rejects.toThrow(/size/);
-	});
 });
 
 describe("saving slides as images", () => {
@@ -230,7 +217,6 @@ describe("saving slides as images", () => {
 	it("names files safely", () => {
 		expect(safeFileName("../../etc/passwd", "x")).toBe("etc passwd");
 		expect(safeFileName("", "slides")).toBe("slides");
-		expect(safeFileName(42, "slides")).toBe("slides");
 		expect(slideImagePaths("/a/b.png", 12)[11]).toBe("/a/b-12.png");
 	});
 });

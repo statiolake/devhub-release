@@ -257,7 +257,7 @@ export function ChartIcon() {
 }
 
 /** A page's source's "Show page": a browser window. */
-export function PageIcon() {
+export function ShowPageIcon() {
   return (
     <Icon>
       <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />

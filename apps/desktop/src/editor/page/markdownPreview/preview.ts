@@ -10,7 +10,10 @@
  * when that buffer does (`session/preview.ts`).
  */
 
+import { machineFile } from "../../../model/workspaceFile";
+import type { FindAct } from "../../../ipc/window";
 import type { Key, Pos } from "../../core/types";
+import { languageForPath } from "../../monaco/languageConfig";
 import type { monaco } from "../../monaco/load";
 import {
   currentWindowIfAny,
@@ -19,27 +22,29 @@ import {
   failed,
   type BufferNumber,
   type Session,
-  type Step,
+  type SessionStep,
   windowsShowing,
   type WindowId,
 } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
 import { previewOf, previewWindow, togglePreview } from "../../session/preview";
-import type { Mounted } from "../controller";
+import type { EditorWindows } from "../editorWindows";
 import {
   FLOAT_KEYS_START,
   floatKey,
   scrolled,
   type FloatKeyState,
 } from "../floatParts";
+import { parentPath } from "../../../model/pathNames";
 
 /** What the preview needs of the page's controller. */
 export interface PreviewController extends OutsideOpener {
   readonly session: Session;
   modelOf(buffer: BufferNumber): monaco.editor.ITextModel | undefined;
-  mountedWindows(): ReadonlyMap<WindowId, Mounted>;
+  readonly windows: Pick<EditorWindows, "mounted" | "current">;
+  readonly line: { cancelLine(): void };
   subscribe(listener: () => void): () => void;
-  runStep(step: Step): void;
+  runStep(step: SessionStep): void;
 }
 
 /** The Markdown buffer the preview draws. */
@@ -59,13 +64,20 @@ export interface PreviewSource {
   readonly line: number | undefined;
 }
 
+/** What it draws has no text to show: its file is being read, or was not opened (`UnreadWindows.tsx`). */
+export interface PreviewUnread {
+  readonly unread: BufferNumber;
+}
+
 export const NOT_MARKDOWN =
   "E: Markdown バッファではありません: プレビューは Markdown ファイルを描画します";
 
-export class MarkdownPreview {
+export class PreviewWindowsModel {
   private keyState: FloatKeyState = FLOAT_KEYS_START;
   /** The scrolling element of each preview drawn, by its window. */
   readonly scrollers = new Map<WindowId, HTMLElement>();
+  /** The find bar of each preview drawn, by its window (`shell/find`). */
+  readonly finds = new Map<WindowId, (act: FindAct) => void>();
   /**
    * The Markdown buffer each preview drew last: kept on screen while its
    * window shows a buffer it cannot draw.
@@ -74,8 +86,12 @@ export class MarkdownPreview {
 
   constructor(private readonly controller: PreviewController) {}
 
+  /** Whether `buffer` is Markdown: as its model says, or its name while its file is not read. */
   private isMarkdown(buffer: BufferNumber): boolean {
-    return this.controller.modelOf(buffer)?.getLanguageId() === "markdown";
+    const language =
+      this.controller.modelOf(buffer)?.getLanguageId() ??
+      languageForPath(bufferOf(this.controller.session, buffer).file?.path);
+    return language === "markdown";
   }
 
   private isPreview(buffer: BufferNumber): boolean {
@@ -115,7 +131,7 @@ export class MarkdownPreview {
     const own = windowsShowing(this.controller.session, preview)[0];
     this.controller.runStep(
       openOutside(this.controller, {
-        path,
+        file: machineFile(path),
         ...(own === undefined ? {} : { beside: own }),
         ...(at === undefined ? {} : { at }),
       }),
@@ -133,7 +149,7 @@ export class MarkdownPreview {
    * What the preview buffer `preview` draws now: the buffer its bound
    * window shows, when that is Markdown; else the one it drew last.
    */
-  source(preview: BufferNumber): PreviewSource | undefined {
+  source(preview: BufferNumber): PreviewSource | PreviewUnread | undefined {
     const s = this.controller.session;
     const bound = previewOf(s, preview);
     const drawable = (buffer: BufferNumber | undefined) =>
@@ -145,11 +161,11 @@ export class MarkdownPreview {
     const of = drawable(shown) ? shown : this.last.get(preview);
     if (of === undefined || !drawable(of)) return undefined;
     this.last.set(preview, of);
-    const model = this.controller.modelOf(of);
-    if (model === undefined) return undefined;
     const entry = bufferOf(s, of);
+    const model = this.controller.modelOf(of);
+    if (model === undefined) return { unread: of };
     // The cursor of its bound window, while that shows what is drawn.
-    const m = [...this.controller.mountedWindows().values()].find(
+    const m = [...this.controller.windows.mounted.values()].find(
       (one) => one.window === bound && one.buffer === of,
     );
     const cursors = m?.engine.cursors;
@@ -162,27 +178,44 @@ export class MarkdownPreview {
       model,
       name: bufferName(s, entry),
       folder:
-        entry.on !== undefined
-          ? undefined
-          : entry.path === undefined
-            ? s.root
-            : entry.path.slice(0, entry.path.lastIndexOf("/")) || "/",
+        entry.file === undefined
+          ? s.root
+          : entry.file.on === "machine"
+            ? parentPath(entry.file.path)
+            : undefined,
       line,
     };
   }
 
   /**
-   * A key in the preview's window: `j k <C-d> <C-u> <C-f> gg G`, the
-   * arrows, `<PageDown>` and `<PageUp>` scroll it, and are taken (true);
-   * every other key is the engine's (`CTRL-W`, `:`), as in any window.
+   * The engine asked for a search's line (`/`, `?`, or whatever key the
+   * person has for them) with the preview current: what is searched is the
+   * drawing, by the find bar. False when it did not.
+   */
+  search(): boolean {
+    const { session, line: asked } = this.controller;
+    const line = this.controller.windows.current?.engine.awaitedLine;
+    if (!this.current || (line !== "/" && line !== "?")) return false;
+    asked.cancelLine();
+    if (session.current !== undefined)
+      this.finds.get(session.current)?.("open");
+    return true;
+  }
+
+  /**
+   * A key in the preview's window: `j k <C-d> <C-u> <C-f> <C-b> gg G`,
+   * the arrows, `<PageDown>` and `<PageUp>` scroll it: they are taken
+   * (true); every other key is the engine's (`CTRL-W`, `:`), as in any
+   * window. The find bar's own keys are the table's (`find_in_page`, in
+   * `preview`), which main takes before the page.
    */
   key(key: Key): boolean {
+    const current = this.controller.session.current;
     const { state, action } = floatKey(this.keyState, key);
     this.keyState = state;
     if (state.pendingG) return true;
     if (action.kind !== "scroll") return false;
-    const at = this.controller.session.current;
-    const el = at === undefined ? undefined : this.scrollers.get(at);
+    const el = current === undefined ? undefined : this.scrollers.get(current);
     if (el !== undefined) {
       el.scrollTop = scrolled(action, {
         top: el.scrollTop,

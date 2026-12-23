@@ -1,0 +1,70 @@
+/* The one find bar (`FindBar.tsx`): a float (`mac-float`) at the top right of
+   what it searches, holding a field and its small icon buttons. */
+.find-bar {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: var(--gutter);
+  right: var(--gutter);
+  display: flex;
+  max-width: calc(100% - 2 * var(--gutter));
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-small);
+  gap: 2px;
+  transform-origin: 100% 0;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+  transition: translate calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard);
+}
+
+.find-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* It gives way first: a narrow pane keeps the count and the buttons. */
+.find-bar-field {
+  width: 16em;
+  min-width: 4em;
+}
+
+.find-bar-count {
+  min-width: 5.5em;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-bar-count[data-none] {
+  color: var(--severity-error);
+}
+
+.find-bar-switch {
+  font-size: var(--text-caption);
+}
+
+/* A word between its edges, as editors draw the switch. */
+.find-bar-word {
+  border-bottom: var(--hairline) solid currentColor;
+}
+
+.find-bar-scope {
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Every match, and the current one more strongly in a drawn document
+   (`conversation/findHighlights.ts`). */
+::highlight(find-match) {
+  background-color: color-mix(in srgb, var(--status-working) 30%, transparent);
+}
+
+::highlight(find-match-current) {
+  background-color: var(--status-working);
+  color: var(--surface);
+}

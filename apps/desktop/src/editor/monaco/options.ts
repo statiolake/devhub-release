@@ -59,8 +59,8 @@ export function wrappingFor(
     : "simple";
 }
 
-/** The scrollbars' breadth, as DevHub's own (`tokens.css`: a 10px bar, its thumb inset). */
-export const SCROLLBAR_SIZE = 10;
+/** The scrollbars' breadth, as DevHub's own (`tokens.css`: the inset, 8px, its thumb inset). */
+export const SCROLLBAR_SIZE = 8;
 
 /**
  * A completion row's height: the one row's, `--row-height`
@@ -110,12 +110,12 @@ export function editorOptions(
 ): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     // A textarea, not the native EditContext: `domReadOnly` makes the
-    // textarea `readonly`, and is not applied to an EditContext (the spike).
+    // textarea `readonly`, and is not applied to an EditContext.
     editContext: false,
     ...inputEditable(false),
     // Features with keys, widgets or menus.
     contextmenu: false,
-    // Suggest and inline completions (XM): loaded, and driven only by
+    // Suggest and inline completions: loaded, and driven only by
     // commands. Nothing opens, accepts or previews by itself: no quick or
     // trigger-character suggestions, no accept on <CR>, <Tab> or a commit
     // character (the engine types through `type` with the keyboard's
@@ -161,8 +161,7 @@ export function editorOptions(
     overviewRulerBorder: false,
     hideCursorInOverviewRuler: true,
     minimap: { enabled: false },
-    // An overlay scrollbar, as a native GUI editor's (the owner's ruling:
-    // Vim's model, a GUI's look and mouse): drawn while the text is taller
+    // An overlay scrollbar, as a native GUI editor's (Vim's model, a GUI's look and mouse): drawn while the text is taller
     // than the window, faded out until the pointer is over the window or it
     // scrolls; its slider dragged, a press in its track pages. No marks in
     // it: no coloured bars at the side (`overviewRulerLanes: 0`). The

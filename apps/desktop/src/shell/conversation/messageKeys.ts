@@ -10,6 +10,8 @@
  * (`editor/page/personKeymap.ts` `submitsField`: ⌘Return on the Mac,
  * Ctrl+Enter on Windows and Linux).
  *
+ * A key held down sends once: the presses it repeats are not the person's.
+ *
  * A key pressed while an input method is still composing is the input
  * method's: it neither sends nor reaches the field's own keys, so Return
  * confirms the conversion and nothing else.
@@ -17,11 +19,15 @@
  * A field may have keys of its own — the composer's command list and history,
  * Esc giving up an edit. They are asked after the send key, and only about
  * keys the input method has let go.
+ *
+ * What neither has a use for may page what is read over the field
+ * (`pageKeys.ts`).
  */
 
 import { useRef, type KeyboardEvent } from "react";
-import { isImeComposing } from "../accessibility/ime";
+import { isImeComposing } from "../../model/ime";
 import { submitsField } from "../../editor/page/personKeymap";
+import { turnPage } from "./pageKeys";
 
 /** What a field needs to be spread with for these keys to be its keys. */
 export interface MessageKeys<T extends HTMLElement> {
@@ -44,10 +50,12 @@ export function useMessageKeys<T extends HTMLElement = HTMLTextAreaElement>(
       if (isImeComposing(event.nativeEvent, composing.current)) return;
       if (submitsField(event.nativeEvent)) {
         event.preventDefault();
-        send();
+        if (!event.repeat) send();
         return;
       }
       own?.(event);
+      if (event.isDefaultPrevented()) return;
+      if (turnPage(event, event.currentTarget)) event.preventDefault();
     },
     onCompositionStart: () => {
       composing.current = true;

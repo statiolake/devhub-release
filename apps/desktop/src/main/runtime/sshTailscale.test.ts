@@ -12,7 +12,10 @@
  * real client where there is one.
  */
 
-import { spawnSync } from "node:child_process";
+import { lacksOpenSsh, needs } from "../../model/needs.testKit.js";
+import { FAKE_TMUX } from "./sshRuntime.testKit.js";
+import type { MachineId } from "../../model/machineId.js";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	mkdir,
 	mkdtemp,
@@ -33,39 +36,27 @@ import {
 	vi,
 } from "vitest";
 import { identifyStartedBy, isRunning } from "../ownedProcess.testKit.js";
-import { makeSocketDir } from "../../model/testScratch.js";
-import { failureText } from "../../model/wire.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { failureText } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, refusalSettled } from "../terminal/ports.js";
 import { onRuntimeConnected } from "./connectivity.js";
 import { signInPageToOpen } from "../shell/tailscaleSignInNotice.js";
 import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
-import type { RuntimeId } from "./runtime.js";
-import {
-	AUTHENTICATION_READ_SECONDS,
-	muxFallbackWarning,
-	signInFailure,
-	SshRuntime,
-	sshOptionArgv,
-	unreachableFailure,
-} from "./ssh.js";
+import { standsOf } from "./machineStands.testKit.js";
+import { SshRuntime } from "./ssh.js";
+import { muxFallbackWarning } from "./muxSessions.js";
+import { signInFailure, unreachableFailure } from "./sshFailures.js";
+import { AUTHENTICATION_READ_SECONDS, sshOptionArgv } from "./sshOptions.js";
 import { onTailscaleSignInChanged } from "./tailscaleCheck.js";
+import { HostLink } from "../agent/conversation/hostLink.js";
 import {
-	HostLink,
 	HostLinkFailure,
 	linkFailure,
-} from "../agent/conversation/hostLink.js";
+} from "../agent/conversation/hostFailure.js";
 import { errorFromWire, errorToWire } from "../agentEngine/protocol.js";
-import type { ToolDelivery } from "./toolDelivery.js";
 
 const HOST = "tailnet-box";
-
-const FAKE_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "3.7c",
-	directory: ".devhub-server/tmux",
-	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
 
 let bin: string;
 let scratch: string;
@@ -98,9 +89,11 @@ afterEach(async () => {
 function heldRuntime(
 	environment: Readonly<Record<string, string>> = {},
 	openTimeoutMs?: number,
+	former?: Promise<void>,
 ): SshRuntime {
 	const runtime = new SshRuntime({
 		...(openTimeoutMs === undefined ? {} : { openTimeoutMs }),
+		former,
 		host: HOST,
 		controlDirectory: control,
 		sshPath: join(bin, "ssh"),
@@ -116,6 +109,22 @@ function heldRuntime(
 	});
 	runtimes.push(runtime);
 	return runtime;
+}
+
+async function sshLog(): Promise<string[]> {
+	return (await readFile(join(scratch, "ssh.log"), "utf8")).trim().split("\n");
+}
+
+/**
+ * What each ssh of a log was: what its master was asked, `G`, or `other`.
+ * Said in place of the lines, which hold the environment of each command.
+ */
+function kinds(log: readonly string[]): string[] {
+	return log.map(
+		(line) =>
+			/ -O ([a-z]+) /u.exec(line)?.[1] ??
+			(line.includes(" -G ") ? "G" : "other"),
+	);
 }
 
 /** A command whose own deadline is far shorter than the sign-in it waits on. */
@@ -199,8 +208,8 @@ async function held(): Promise<
 		});
 }
 
-function heard(): RuntimeId[] {
-	const seen: RuntimeId[] = [];
+function heard(): MachineId[] {
+	const seen: MachineId[] = [];
 	stops.push(onTailscaleSignInChanged((machine) => seen.push(machine)));
 	return seen;
 }
@@ -223,8 +232,9 @@ describe("the ssh that waits for a Tailscale sign-in", () => {
 		);
 	});
 
-	it.runIf(spawnSync("ssh", ["-V"]).status === 0)(
+	it(
 		"is what OpenSSH itself reads from those options",
+		needs(lacksOpenSsh("ssh")),
 		() => {
 			const result = spawnSync(
 				"ssh",
@@ -264,7 +274,6 @@ describe("a host whose own banner names Tailscale", () => {
 		expect(moved).toEqual([]);
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		const log = await readFile(join(scratch, "ssh.log"), "utf8");
-		console.log(log);
 		// No ssh was killed for it, and none waited on it.
 		expect(log).not.toContain("ServerAliveInterval=0");
 	});
@@ -311,7 +320,6 @@ describe("a host Tailscale holds for a check", () => {
 		expect(await prompts()).toEqual(["open", "hold"]);
 		expect(moved).toContain(runtime.id);
 		const log = await readFile(join(scratch, "ssh.log"), "utf8");
-		console.log(log);
 		expect(log).toMatch(
 			/ServerAliveInterval=0 .*ControlPath=none|ControlPath=none .*ServerAliveInterval=0/u,
 		);
@@ -355,6 +363,35 @@ describe("a host Tailscale holds for a check", () => {
 		expect((await echo(runtime, "now")).stdout.toString("utf8").trim()).toBe(
 			"now",
 		);
+	});
+
+	it("is told as it stands: waiting, not finished, begun again and through", async () => {
+		const runtime = heldRuntime();
+		const { told, stop } = standsOf(runtime);
+		stops.push(stop);
+		const kind = (of: string) => () => runtime.tailscaleSignIn()?.kind === of;
+		const answer = echo(runtime, "never").catch((error: unknown) => error);
+		await until("the prompt is up", kind("waiting"));
+		await writeFile(join(tailscale, "denied"), "");
+		await answer;
+		await rm(join(tailscale, "denied"));
+		const again = runtime.retryTailscaleSignIn();
+		await until("a fresh prompt", kind("waiting"));
+		await writeFile(join(tailscale, "approved"), "");
+		await again;
+		expect(told).toEqual([
+			"signing in: waiting",
+			"sign_in",
+			"signing in: failed",
+			"signing in: over",
+			"connecting",
+			"signing in: waiting",
+			"sign_in",
+			"signing in: over",
+			"connecting",
+			"answers",
+			"connected",
+		]);
 	});
 
 	it("does not latch a Sign In Again the network failed: the host is not answering", async () => {
@@ -500,15 +537,18 @@ describe("a host Tailscale holds for a check", () => {
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 	});
 
-	it("lets an opening go on the way out, latching nothing", async () => {
+	it("lets an opening go as DevHub quits, latching nothing, and leaves the master", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await until(
 			"the prompt is up",
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
-		runtime.letGoOfOpening();
-		await answer;
+		await runtime.letGo("quitting");
+		// Why, as it is: a Workspace is still on it.
+		expect(failureText(await answer)).toContain(
+			`let go of ${HOST}: DevHub is quitting`,
+		);
 		// Not the person's Cancel: nothing to sign in again from.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		await until("no held ssh", async () =>
@@ -520,11 +560,20 @@ describe("a host Tailscale holds for a check", () => {
 			.spyOn(console, "warn")
 			.mockImplementation((line: unknown) => warned.push(String(line)));
 		try {
-			runtime.letGoOfOpening();
+			await runtime.letGo("quitting");
 		} finally {
 			spy.mockRestore();
 		}
 		expect(warned).toEqual([]);
+		// And for good: whoever asks after it opens no other.
+		const log = await sshLog();
+		expect(
+			failureText(
+				await echo(runtime, "never").catch((error: unknown) => error),
+			),
+		).toContain("DevHub is quitting");
+		expect(await sshLog()).toEqual(log);
+		expect(kinds(log)).not.toContain("exit");
 	});
 
 	it("says nothing of a Sign In Again whose opening was let go of", async () => {
@@ -542,7 +591,7 @@ describe("a host Tailscale holds for a check", () => {
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
 		// DevHub quits while the second prompt waits.
-		runtime.letGoOfOpening();
+		await runtime.letGo("quitting");
 		await expect(pressed).resolves.toBeUndefined();
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 	});
@@ -946,7 +995,7 @@ describe("a host Tailscale holds for a check", () => {
 			pixelHeight: 0,
 			env: {},
 		};
-		expect(() => runtime.ptyPlan(terminal)).toThrow(/への接続を開いています/u);
+		expect(() => runtime.ptyPlan(terminal)).toThrow(/に接続中です/u);
 		// What it asked for instead: the host opened, by the gate.
 		await until(
 			"the prompt is up",
@@ -988,9 +1037,9 @@ describe("a host Tailscale holds for a check", () => {
 		await rm(join(tailscale, "approved"));
 		await rm(join(control, "fake-master"));
 		await rm(join(tailscale, "prompts"), { force: true });
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/への接続を開いています/u);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/に接続中です/u);
 		// The second pane comes before the opening has a socket to show.
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/への接続を開いています/u);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/に接続中です/u);
 		await until(
 			"the prompt is up",
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
@@ -1011,7 +1060,7 @@ describe("a host Tailscale holds for a check", () => {
 		await echo(heldRuntime(), "first");
 		// A second start: the master is up, and this runtime has not looked.
 		const runtime = heldRuntime();
-		const heard: RuntimeId[] = [];
+		const heard: MachineId[] = [];
 		stops.push(onRuntimeConnected((machine) => heard.push(machine)));
 		let refused: unknown;
 		try {
@@ -1167,7 +1216,203 @@ describe("a host Tailscale holds for a check", () => {
 		);
 		await runtime.dispose();
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
-		expect(failureText(await answer)).toMatch(/cancel/iu);
+		expect(failureText(await answer)).toContain(`let go of ${HOST}`);
+	});
+});
+
+/**
+ * A machine DevHub let go of (`dispose`): whatever was under way ends with
+ * it, and nothing connects to it again.
+ */
+describe("a machine let go of", () => {
+	/** What `work` failed with, as text; and it did fail. */
+	async function refusal(work: Promise<unknown>): Promise<string> {
+		return work.then(
+			() => {
+				throw new Error("it was answered");
+			},
+			(failure: unknown) => failureText(failure),
+		);
+	}
+
+	/** The last of a machine: its master told to exit, and seen to be gone. */
+	const LAST = ["exit", "check"];
+
+	const LET_GO = `let go of ${HOST}`;
+
+	it("ends what waited on its opening, and is the last ssh's to leave", async () => {
+		const runtime = heldRuntime();
+		// The first command, and with it what the machine says of itself, wait
+		// on the sign-in: so do the others, each its own way.
+		const waiting = [
+			echo(runtime, "never"),
+			runtime.home(),
+			runtime.reach(),
+			runtime.spawnStream({
+				argv: ["/bin/echo", "never"],
+				env: {},
+				cancel: new CancellationToken(),
+			}).ended,
+		].map((one) => refusal(one));
+		await until("an ssh is held for the sign-in", async () =>
+			(await held()).some((each) => each.alive),
+		);
+
+		const gone = runtime.dispose();
+		// A second letting go is the first.
+		await Promise.all([gone, runtime.dispose()]);
+
+		for (const said of await Promise.all(waiting))
+			expect(said).toContain(LET_GO);
+		await until("no held ssh", async () =>
+			(await held()).every((each) => !each.alive),
+		);
+		const log = await sshLog();
+		expect(kinds(log).slice(-2)).toEqual(LAST);
+		expect(kinds(log).filter((kind) => kind === "exit")).toHaveLength(1);
+	});
+
+	it("is not connected to by whoever asks it again", async () => {
+		await writeFile(join(tailscale, "approved"), "");
+		const runtime = heldRuntime();
+		await echo(runtime, "up");
+		await runtime.dispose();
+		const log = await sshLog();
+		expect(kinds(log).slice(-2)).toEqual(LAST);
+		expect(runtime.reading().connected).toBe(false);
+
+		for (const asked of [
+			echo(runtime, "never"),
+			runtime.home(),
+			runtime.environment(),
+			runtime.reach(),
+			runtime.forwardLoopbackPort(4242),
+			runtime.commandLaunch(["/bin/cat"]),
+			runtime.spawnStream({
+				argv: ["/bin/cat"],
+				env: {},
+				cancel: new CancellationToken(),
+			}).ended,
+		])
+			expect(await refusal(asked)).toContain(LET_GO);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(LET_GO);
+		expect(await runtime.openQuietly()).toBe(false);
+		// This computer waking is no reason either.
+		runtime.resumed();
+		await runtime.dispose();
+		expect(await sshLog()).toEqual(log);
+		expect(runtime.silence()).toBeUndefined();
+	});
+
+	it("is not asked whether it answers, after a command that had no answer", async () => {
+		await writeFile(join(tailscale, "approved"), "");
+		const runtime = heldRuntime();
+		await echo(runtime, "up");
+		// A command past its deadline has the machine asked, by nobody's call.
+		const failure = await runtime
+			.exec({
+				argv: ["/bin/sleep", "30"],
+				deadline: OperationDeadline.in(100),
+				cancel: new CancellationToken(),
+				limits: {
+					stdoutBytes: 4096,
+					stderrBytes: 4096,
+					overflow: { kind: "truncate" },
+				},
+			})
+			.catch((error: unknown) => error);
+		expect(failure).toMatchObject({ code: "timed_out" });
+		await runtime.dispose();
+		const log = await sshLog();
+		expect(kinds(log).slice(-2)).toEqual(LAST);
+		expect(runtime.silence()).toBeUndefined();
+		expect(await refusal(echo(runtime, "never"))).toContain(LET_GO);
+		expect(await sshLog()).toEqual(log);
+	});
+
+	it("is connected to by the host's next runtime once its master is gone", async () => {
+		await writeFile(join(tailscale, "approved"), "");
+		const former = heldRuntime({ DEVHUB_FAKE_EXIT_AFTER: "0.2" });
+		await echo(former, "up");
+		// Closed and opened again at once: the next one is asked while the
+		// former is still being let go of, and both have one control socket.
+		const next = heldRuntime({}, undefined, former.dispose());
+		const answer = await echo(next, "again");
+		expect(answer.stdout.toString("utf8")).toBe("again\n");
+
+		const asked = kinds(await sshLog());
+		const after = asked.slice(asked.indexOf("exit") + 1);
+		// Until the former has seen its master gone, nothing of the next one's,
+		// whose first is `-G`; and its own master nobody tells to exit.
+		expect(after.find((kind) => kind !== "check")).toBe("G");
+		expect(after).not.toContain("exit");
+		expect(next.reading().connected).toBe(true);
+		expect(await exists(join(control, "fake-master"))).toBe(true);
+	});
+
+	for (const [how, exits, title, ends] of [
+		["does not go", "never", "the master", true],
+		["does not answer", "mute", "the master", true],
+		// Its pid was given to another process: that one is let be.
+		["cannot be told by its pid", "never", "another process", false],
+	] as const) {
+		it(`does not hold its host's next runtime up when its master ${how}`, async () => {
+			await writeFile(join(tailscale, "approved"), "");
+			const marker = join(control, "fake-master");
+			// Told by what it was started with, as a master is by its title.
+			const master = spawn(
+				process.execPath,
+				[
+					"-e",
+					"setInterval(() => undefined, 1000)",
+					title === "the master" ? `ssh: ${control}/0123abcd [mux]` : title,
+				],
+				{ stdio: "ignore" },
+			);
+			stops.push(() => master.kill("SIGKILL"));
+			const ended = new Promise((resolve) => master.once("exit", resolve));
+			await mkdir(control, { recursive: true });
+			await writeFile(marker, String(master.pid));
+			const warned = vi
+				.spyOn(console, "warn")
+				.mockImplementation(() => undefined);
+			try {
+				const former = heldRuntime({ DEVHUB_FAKE_EXIT_AFTER: exits });
+				await echo(former, "up");
+				await until(
+					"its process is known",
+					() => former.reading().masterPid === master.pid,
+				);
+
+				const next = heldRuntime({}, undefined, former.dispose());
+				const answer = await echo(next, "again");
+				expect(answer.stdout.toString("utf8")).toBe("again\n");
+				// On a master of its own.
+				expect(await readFile(marker, "utf8")).not.toBe(String(master.pid));
+
+				expect(former.reading().lastFailure).toContain(
+					ends ? "DevHub ended its process" : "left to end by itself",
+				);
+				if (ends) await ended;
+				else expect(master.exitCode ?? master.signalCode).toBeNull();
+			} finally {
+				warned.mockRestore();
+			}
+		});
+	}
+
+	it("ends a stream that runs on it, which says why", async () => {
+		await writeFile(join(tailscale, "approved"), "");
+		const runtime = heldRuntime();
+		const stream = runtime.spawnStream({
+			argv: ["/bin/sh", "-c", "echo up; exec sleep 30"],
+			env: {},
+			cancel: new CancellationToken(),
+		});
+		const said = stream.stdout[Symbol.asyncIterator]();
+		expect(String((await said.next()).value)).toBe("up\n");
+		await runtime.dispose();
+		expect(await refusal(stream.ended)).toContain(LET_GO);
 	});
 });
 

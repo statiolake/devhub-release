@@ -1,25 +1,48 @@
 import { describe, expect, it } from "vitest";
 import type { IndexedRecord } from "../../model/tokenIndex.js";
-import { apiBilledTotals } from "../../model/tokenReport.js";
+import {
+	apiBilledCost,
+	apiBilledTotals,
+	type SpendUnread,
+} from "../../model/tokenReport.js";
 import {
 	ApiSpend,
 	CREDIT_RECHECK_MS,
 	SPEND_KEPT_MS,
+	UNREAD_KEPT_MS,
 	apiAllowance,
 } from "./apiSpend.js";
 import { billingChoice } from "./claudeBilling.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
 const MONTH = Date.UTC(2026, 10, 1);
 
-function tracked(usd: { value: number }, limit = 100) {
+function tracked(
+	usd: {
+		value: number;
+		/** What the requests with no price count for. */
+		unpriced?: number;
+		unpricedModels?: readonly string[];
+		unread?: SpendUnread | undefined;
+	},
+	limit = 100,
+) {
 	const asked: [number, number][] = [];
 	const clock = { now: NOW };
 	const spend = new ApiSpend({
 		limit: () => limit,
 		spend: (from, now) => {
 			asked.push([from, now]);
-			return usd.value;
+			return {
+				cost: usd.value,
+				countedCost: usd.value + (usd.unpriced ?? 0),
+				unpricedModels: usd.unpricedModels ?? [],
+				...(usd.unread === undefined ? {} : { unread: usd.unread }),
+			};
+		},
+		read: async () => {
+			usd.unread = undefined;
 		},
 		now: () => clock.now,
 	});
@@ -33,6 +56,7 @@ describe("DevHub's tracked API spend", () => {
 		expect(spend.current()).toEqual({
 			from: MONTH,
 			spendUsd: 4.1,
+			countedUsd: 4.1,
 			limitUsd: 100,
 			remainingUsd: 95.9,
 		});
@@ -56,14 +80,18 @@ describe("DevHub's tracked API spend", () => {
 				cacheWrite1h: 0,
 			},
 			file: {
-				machine: "local",
+				machine: THIS_MACHINE,
 				cli: "claude",
 				path: `/s/${session}`,
 				session,
 			} as never,
 		});
+		const aside = (at: number) => {
+			const { model, counts } = record("a side question", at);
+			return { at, model, counts };
+		};
 		const periods = [
-			{ session: { machine: "local", id: "s1" }, from: MONTH, to: NOW },
+			{ session: { machine: THIS_MACHINE, id: "s1" }, from: MONTH, to: NOW },
 		];
 		const totals = apiBilledTotals({
 			records: [
@@ -71,19 +99,62 @@ describe("DevHub's tracked API spend", () => {
 				record("s2", NOW - 1000), // s2 on the subscription: not
 				record("s1", MONTH - 1000), // last month: not
 			],
-			billed: (machine, session, at) =>
-				periods.some(
-					(one) =>
-						one.session.machine === machine &&
-						one.session.id === session &&
-						one.from <= at &&
-						at <= one.to,
-				),
+			use: {
+				billed: (machine, session, at) =>
+					periods.some(
+						(one) =>
+							one.session.machine === machine &&
+							one.session.id === session &&
+							one.from <= at &&
+							at <= one.to,
+					),
+				asides: () => [
+					aside(NOW - 1000), // answered on API: counted
+					aside(MONTH - 1000), // last month: not
+				],
+			},
 			from: MONTH,
 			to: NOW,
 		});
-		expect(totals.requests).toBe(1);
-		expect(totals.cost).toBeCloseTo(5);
+		expect(totals.requests).toBe(2);
+		expect(totals.cost).toBeCloseTo(10);
+	});
+
+	it("keeps a request with no price out of the cost, and counts it at the dearest", () => {
+		const record = (model: string): IndexedRecord => ({
+			key: model,
+			at: NOW - 1000,
+			model,
+			counts: {
+				input: 1_000_000,
+				output: 1_000_000,
+				cacheRead: 1_000_000,
+				cacheWrite5m: 1_000_000,
+				cacheWrite1h: 1_000_000,
+			},
+			file: {
+				machine: THIS_MACHINE,
+				cli: "claude",
+				path: "/s/s1",
+				session: "s1",
+			} as never,
+		});
+		const billed = apiBilledCost({
+			records: [
+				record("claude-opus-5-6"),
+				record("claude-opus-5-99"),
+				record("unknown"),
+			],
+			use: { billed: () => true, asides: () => [] },
+			from: MONTH,
+			to: NOW,
+		});
+		const priced = 4 + 20 + 0.2 + 5 + 8;
+		expect(billed.cost).toBeCloseTo(priced);
+		expect(billed.countedCost).toBeCloseTo(
+			priced + 2 * (16 + 80 + 1.5 + 20 + 32),
+		);
+		expect(billed.unpricedModels).toEqual(["claude-opus-5-99", "unknown"]);
 	});
 });
 
@@ -113,6 +184,73 @@ describe("the allowance from the tracked spend", () => {
 			billingChoice({ ...facts, apiAllowed: apiAllowance(100, at).allowed }),
 		).toBe("subscription");
 		expect(apiAllowance(0, below)).toMatchObject({ why: "limit-zero" });
+	});
+
+	it("counts what has no price at the dearest: allowed below the limit, and said where it refuses", () => {
+		const usd = {
+			value: 3,
+			unpriced: 40,
+			unpricedModels: ["claude-opus-5-99", "unknown"],
+		};
+		const below = tracked(usd).spend.current();
+		expect(below).toMatchObject({
+			spendUsd: 3,
+			countedUsd: 43,
+			remainingUsd: 57,
+			unpricedModels: ["claude-opus-5-99", "unknown"],
+		});
+		expect(apiAllowance(100, below)).toEqual({ allowed: true });
+		usd.unpriced = 97;
+		const at = apiAllowance(100, tracked(usd).spend.current());
+		expect(at).toMatchObject({ allowed: false, why: "reached" });
+		expect(at.allowed ? "" : at.blocked.shown).toBe(
+			"DevHub が数えた今月の API の支出が、月間の上限 $100.00 に達しました（価格のない claude-opus-5-99、unknown は最も高い価格で計算）",
+		);
+	});
+});
+
+describe("a sum that is not whole", () => {
+	it("allows nothing, whatever it comes to so far, and says why and that it goes on by itself", async () => {
+		const usd: Parameters<typeof tracked>[0] = {
+			value: 0,
+			unread: { kind: "reading" },
+		};
+		const { spend, clock } = tracked(usd);
+		const reading = apiAllowance(100, spend.current());
+		expect(reading).toMatchObject({ allowed: false, why: "unread" });
+		expect(reading.allowed ? "" : reading.blocked.shown).toMatch(
+			/まだ読み終えていない.*自動で/u,
+		);
+		usd.unread = { kind: "failed", why: "no such machine" };
+		clock.now += UNREAD_KEPT_MS;
+		const failed = apiAllowance(100, spend.current());
+		expect(failed).toMatchObject({ allowed: false, why: "unreadable" });
+		expect(failed.allowed ? "" : failed.blocked.shown).toContain(
+			"no such machine",
+		);
+		// Past the limit already, it is past it whole.
+		expect(
+			apiAllowance(100, { ...spend.current(), countedUsd: 100 }),
+		).toMatchObject({ why: "reached" });
+		// Read: asked again at once.
+		await spend.read();
+		expect(apiAllowance(100, spend.current())).toEqual({ allowed: true });
+	});
+
+	it("does not take what was read of it since for a request that went through", () => {
+		const usd: Parameters<typeof tracked>[0] = {
+			value: 1,
+			unread: { kind: "reading" },
+		};
+		const { spend, clock } = tracked(usd);
+		spend.creditExhausted();
+		usd.value = 5;
+		usd.unread = undefined;
+		clock.now += UNREAD_KEPT_MS;
+		expect(spend.exhausted).toBe(true);
+		usd.value = 6;
+		clock.now += SPEND_KEPT_MS;
+		expect(spend.exhausted).toBe(false);
 	});
 });
 

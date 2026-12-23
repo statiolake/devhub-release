@@ -31,7 +31,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RowTooltip } from "./RowTooltip";
 import type { TooltipRequest } from "../../tooltip/tooltipState";
-import type { LayoutRect } from "../../../model/windowLayout";
+import type { LayoutRect } from "../../../model/geometry";
 
 /**
  * Everything the Sidebar asked the window's one tooltip for, in order.
@@ -415,6 +415,56 @@ describe("the Sidebar's tooltips", () => {
     hover(row);
     expect(sent.length).toBeGreaterThan(first);
     expect(raised().lines).toEqual(FACTS);
+  });
+
+  /** A Workspace's row: what it says, and which Workspace somebody looks at. */
+  function mountWorkspace(lines: readonly unknown[], onLook: () => void) {
+    return (
+      <>
+        <SidebarRegion>
+          <button
+            type="button"
+            data-tooltip-lines={JSON.stringify(lines)}
+            data-tooltip-workspace="w-1"
+            ref={inColumn(8, 100, 32, 24)}
+          >
+            widget
+          </button>
+        </SidebarRegion>
+        <RowTooltip onLook={onLook} />
+      </>
+    );
+  }
+
+  it("says a Workspace is looked at once the pointer rests on its row, not as it crosses", () => {
+    const onLook = vi.fn();
+    render(mountWorkspace(FACTS, onLook));
+    layOut(COLUMN);
+    const row = screen.getByRole("button");
+    hover(row);
+    fireEvent.pointerOut(row);
+    vi.advanceTimersByTime(1_000);
+    expect(onLook).not.toHaveBeenCalled();
+    hover(row);
+    vi.advanceTimersByTime(1_000);
+    expect(onLook).toHaveBeenCalledExactlyOnceWith("w-1");
+  });
+
+  it("follows its row while it is up: what was read again is said as it comes", () => {
+    const view = render(mountWorkspace(FACTS, () => undefined));
+    layOut(COLUMN);
+    hover(screen.getByRole("button"));
+    const after = [...FACTS, { text: "#7" }];
+    view.rerender(mountWorkspace(after, () => undefined));
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(raised().lines).toEqual(after);
+    const asked = sent.length;
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(sent).toHaveLength(asked);
   });
 
   /**

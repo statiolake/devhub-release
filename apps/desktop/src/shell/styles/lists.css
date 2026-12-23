@@ -1,0 +1,323 @@
+/* The one row and the lists of it, options, a path. */
+
+.mac-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.mac-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--row-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  text-align: left;
+  color: var(--primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+/* The selection moving: the row that takes it has its ground in the first
+   frame, and the row that loses it fades. */
+.mac-list-row:is([aria-selected="true"], [data-current]),
+[role="treeitem"]:is([aria-selected="true"], [data-current]) > .mac-list-row {
+  transition: none;
+}
+
+/* A row with a second line. A list never mixes the two. */
+.mac-list-row[data-lines="2"] {
+  min-height: var(--row-height-double);
+}
+
+.mac-list-glyph {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--secondary);
+}
+
+.mac-list-glyph svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The twisty (`docs/design-language.md`, "Tool row": a 12 twisty): what
+   says a row opens. An empty `<span class="mac-twisty" aria-hidden="true">`
+   at the row's head: a 12 chevron in the glyph's 16 column, `--tertiary`,
+   turned down while open. Open is said once, by what owns it: `data-open`
+   on the twisty, `open` on its `details`, or `aria-expanded="true"` on the
+   row or the tree's item it is in. `data-leaf`: a row that does not open
+   keeps the column and draws nothing. */
+.mac-twisty {
+  display: inline-block;
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tertiary);
+}
+
+.mac-twisty::before {
+  display: block;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: calc((var(--icon-size) - var(--icon-size-small)) / 2);
+  background: currentColor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M4.5%202.5%208%206l-3.5%203.5%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.4%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")
+    center / contain no-repeat;
+  transition: transform calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard);
+}
+
+.mac-twisty[data-leaf]::before {
+  visibility: hidden;
+}
+
+.mac-twisty[data-open]::before,
+[open] > summary > .mac-twisty::before,
+[aria-expanded="true"] > .mac-twisty::before,
+[role="treeitem"][aria-expanded="true"] > .mac-list-row > .mac-twisty::before {
+  transform: rotate(90deg);
+}
+
+/* A `summary` that is a row or carries a twisty draws no marker of the
+   browser's. */
+summary.mac-list-row,
+summary:has(> .mac-twisty) {
+  list-style: none;
+}
+
+summary.mac-list-row::-webkit-details-marker,
+summary:has(> .mac-twisty)::-webkit-details-marker {
+  display: none;
+}
+
+/* One that is no row is as wide as its words, with room at both ends for
+   the focus outline to clear the twisty and the letters; its ink stays on
+   the line of what is around it. */
+summary:not(.mac-list-row):has(> .mac-twisty) {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  margin-inline-start: calc(-1 * var(--space-1));
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-small);
+}
+
+/* A menu's checked row (`role="menuitemcheckbox"`, `menuitemradio`, or an
+   `option` that is the chosen one): an empty
+   `<span class="mac-list-glyph mac-menu-check" aria-hidden="true">` in the
+   glyph's column. `aria-checked="true"` on the row draws the check; no
+   input, and nothing a sheet draws. */
+.mac-menu-check::before {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  background: currentColor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M2.5%206.5%205%209l4.5-6%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%271.4%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")
+    center / contain no-repeat;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+[aria-checked="true"] > .mac-menu-check::before {
+  opacity: 1;
+}
+
+/* Words a screen reader alone gets (`class="mac-sr-only"`): a button's
+   "Copied", a surface's title. In the tree, off the page: fixed, so words in
+   a scrolled area never make the document around it longer. */
+.mac-sr-only {
+  position: fixed;
+  overflow: hidden;
+  width: var(--hairline);
+  height: var(--hairline);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.mac-list-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The second line: small, on the tight leading, in the secondary ink. */
+.mac-list-subtitle {
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+}
+
+.mac-list-title,
+.mac-list-subtitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* What the row says at its end — whether a profile opens as a terminal or a
+   GUI, whose word a permission is. Pushed to the end so it reads as a
+   property of the row, not as more of its name. */
+.mac-list-accessory {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What an input offers (`components/OptionList.tsx`): the options, and
+   under them what the highlighted one's cut description goes on to say. The
+   site gives it its place and its room. */
+.mac-options {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+/* A list over other things stops at its ends: the rest of a wheel gesture
+   does not scroll what is behind it. */
+.mac-options > .mac-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: var(--space-1);
+  overscroll-behavior: contain;
+}
+
+/* The name whole, the hint and the description cut: a row never grows. */
+.mac-option-name,
+.mac-option-hint,
+.mac-option-description {
+  white-space: nowrap;
+}
+
+.mac-option-name,
+.mac-option-hint {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.mac-option-name {
+  flex: none;
+}
+
+.mac-option-hint,
+.mac-option-description {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+}
+
+.mac-option-hint {
+  max-width: 40%;
+  flex: 0 1 auto;
+}
+
+.mac-option-description {
+  flex: 1 1 0;
+}
+
+.mac-option-more {
+  flex: none;
+  overflow-y: auto;
+  max-height: 6lh;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+/* A path's two parts (`CutName.tsx`, an extension's `dh-path-head` and
+   `dh-path-tail`): what is before a name, and the name or the end of one.
+   Each is cut at its start, for what tells it apart is at its end. The box
+   runs from right to left for that alone. Its text does not: a left-to-right
+   mark at each end makes it one left-to-right run, the separators and blanks
+   at its ends too. */
+.mac-path-head,
+.mac-path-tail {
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mac-path-head::before,
+.mac-path-head::after,
+.mac-path-tail::before,
+.mac-path-tail::after {
+  content: "\200e";
+}
+
+/* All of the head goes before the name gives any. */
+.mac-path-head {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Squeezed narrower than its ellipsis it would show a dot or two of it: a
+   box under that width is clipped to nothing. Only one whose text is wider
+   than an ellipsis (`CutLead`), so narrower always means cut. */
+.mac-path-head[data-cut-whole] {
+  clip-path: inset(0 max(0px, (0.85em - 100%) * 999) 0 0);
+}
+
+/* Told not to shrink, rather than to shrink little: a fraction of a pixel
+   would cut it. */
+.mac-path-tail {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* A name in its two parts, of which the start gives way. */
+.cut-name {
+  display: inline-flex;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+.cut-name-start {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A blank where a name is parted is the name's. */
+.cut-name > * {
+  white-space: pre;
+}
+
+.mac-path,
+.mac-path-line {
+  display: flex;
+  min-width: 0;
+}
+
+.mac-path {
+  /* A path is drawn as its characters: no space between a Japanese folder
+     name and the Latin around it (`tokens.css`). */
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}

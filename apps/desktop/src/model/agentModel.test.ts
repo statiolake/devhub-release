@@ -5,6 +5,7 @@ import {
   modelOverride,
   modelProblem,
   switchedModel,
+  withArgument,
   withModel,
 } from "./agentModel.js";
 
@@ -14,6 +15,7 @@ describe("an Agent's model", () => {
       "haiku",
       "sonnet",
       "opus",
+      "fable",
       "claude-sonnet-4-5",
       "claude-opus-4-1[1m]",
       "us.anthropic.claude-sonnet-4-5-v1:0",
@@ -63,7 +65,7 @@ describe("an Agent's model", () => {
 });
 
 describe("the model a switch of profile goes on on", () => {
-  it("is the new profile's own --model, else DevHub's default, never the one the session ran on (statiolake/project-items#331)", () => {
+  it("is the new profile's own --model, else DevHub's default, never the one the session ran on", () => {
     expect(switchedModel("claude", ["--model", "sonnet"], "opus")).toBe(
       "sonnet",
     );
@@ -73,5 +75,15 @@ describe("the model a switch of profile goes on on", () => {
     expect(switchedModel("claude", [], "opus")).toBe("opus");
     // Another CLI's: DevHub names none.
     expect(switchedModel("codex", ["-m", "gpt"], "opus")).toBeUndefined();
+  });
+});
+
+describe("an argument set", () => {
+  it("is said once, in place of the one there was, in either form", () => {
+    expect(withArgument(["--effort=low", "-x"], "--effort", "high")).toEqual([
+      "-x",
+      "--effort",
+      "high",
+    ]);
   });
 });

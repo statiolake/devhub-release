@@ -17,17 +17,38 @@
  * process the child happens to be a child of.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { ownSshRuns } from "./ownSsh.js";
+import type { ChildProcess } from "node:child_process";
 
-import { cleanSpawnArgs } from "./cleanSpawn.js";
+import { endGroup, spawnWithOwner } from "./endsWithOwner.js";
 import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
 
-/** What to run, as plain data: it crosses to the process host as it is. */
-export interface ChildRequest {
+/** A program to run, as plain data: it crosses to the process host as it is. */
+export interface CommandSpec {
 	readonly file: string;
 	readonly args: readonly string[];
+	/**
+	 * Where to run it; `undefined`: `spawn`'s own default, wherever this
+	 * process is. tmux always names one — its client's working directory must
+	 * stay usable when a workspace's folder has been deleted.
+	 */
 	readonly cwd: string | undefined;
 	readonly env: Readonly<Record<string, string | undefined>>;
+	/**
+	 * Run on a host through its hub (`hubChild.ts`) instead of as `file`:
+	 * `file` and `args` are then not started.
+	 */
+	readonly hub?: HubRoute;
+	/**
+	 * Set when `file` is DevHub's own ssh: the host it goes to. Whoever starts
+	 * it says so (`ownSsh.ts`).
+	 */
+	readonly ownSsh?: string;
+}
+
+/** A command run to its close, and what is kept of it. */
+export interface ChildRequest extends CommandSpec {
 	readonly stdin: Uint8Array | undefined;
 	/** Kept of each stream; what is past it is dropped, or fails the run. */
 	readonly stdoutBytes: number;
@@ -36,22 +57,15 @@ export interface ChildRequest {
 	readonly overflow: "truncate" | "fail";
 	/** Whether the caller wants each chunk as it arrives (`onOutput`). */
 	readonly streamOutput: boolean;
-	/**
-	 * Run on a host through its hub (`hubChild.ts`) instead of as `file`:
-	 * `file` and `args` are then not started.
-	 */
-	readonly hub?: HubRoute;
 }
 
 /** How a run ended. */
 export type ChildOutcome =
-	| {
+	| (ProgramEnded & {
 			readonly kind: "closed";
-			readonly code: number | null;
-			readonly signal: string | null;
 			readonly stdout: Uint8Array;
 			readonly stderr: Uint8Array;
-	  }
+	  })
 	/** It could not be started, or failed on its own (the `error` event). */
 	| { readonly kind: "spawn-error"; readonly error: ChildError }
 	/** It stopped reading its input before all of it was written, and closed as a success. */
@@ -85,25 +99,14 @@ function childError(error: NodeJS.ErrnoException): ChildError {
 	return { message: error.message, code: error.code };
 }
 
-/**
- * Run one child here, in this process.
- *
- * The child is its own process group, so a provider that forks (tmux does)
- * can be terminated as a whole rather than leaving a descendant holding a pipe.
- */
+/** Run one child here, in this process, ended with it. */
 function spawnHere(request: ChildRequest): ChildProcess {
-	const program = cleanSpawnArgs(
-		request.file,
-		request.args,
-		request.cwd,
-		request.env,
+	const child = spawnWithOwner(
+		{ ...request, what: "group" },
+		request.stdin === undefined ? "ignore" : "pipe",
 	);
-	return spawn(program.file, [...program.args], {
-		cwd: request.cwd,
-		env: request.env as NodeJS.ProcessEnv,
-		stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-		detached: true,
-	});
+	ownSshRuns(request.ownSsh, child.pid, (ended) => child.once("exit", ended));
+	return child;
 }
 
 export function runChildHere(
@@ -135,12 +138,7 @@ export function runChildHere(
 		settle = resolve;
 	});
 	const terminate = () => {
-		try {
-			if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-		} catch {
-			// Not a swallow: the group is already gone, which is the state this
-			// call exists to reach.
-		}
+		endGroup(child);
 		child.kill("SIGKILL");
 	};
 	const finish = (ending: ChildOutcome) => {

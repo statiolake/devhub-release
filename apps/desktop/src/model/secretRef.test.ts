@@ -31,10 +31,14 @@ describe("a secret reference", () => {
       });
   });
 
+  it("does not say again what is no reference: it may be the key itself", () => {
+    expect(JSON.stringify(parseSecretRef("sk-canary"))).not.toContain("canary");
+  });
+
   it.each([
-    ["anthropic-api-key", "はシークレットの参照ではありません"],
-    ["", "はシークレットの参照ではありません"],
-    ["DEVHUB://work/k", "はシークレットの参照ではありません"],
+    ["anthropic-api-key", "シークレットの参照ではありません"],
+    ["", "シークレットの参照ではありません"],
+    ["DEVHUB://work/k", "シークレットの参照ではありません"],
     ["devhub://work", "<名前空間>/<名前> の 2 つだけ"],
     ["devhub://work/a/b", "<名前空間>/<名前> の 2 つだけ"],
     ["devhub:///k", "名前空間と名前は英小文字"],

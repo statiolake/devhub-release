@@ -15,7 +15,8 @@
 
 import type { Mermaid, MermaidConfig } from "mermaid";
 import { MAX_MERMAID_SOURCE, MAX_SVG_OUTPUT, errorLine } from "./diagramSvg";
-import { mixHex, type DiagramTheme } from "./diagramTheme";
+import { paintedOn } from "../../model/themes/color";
+import type { DiagramTheme } from "./diagramTheme";
 
 /** Mermaid's SVG as it made it, or why there is none. */
 export type MermaidSvg =
@@ -42,9 +43,9 @@ function loadMermaid(): Promise<Mermaid> {
 
 /** Mermaid's `base` theme, in DevHub's colours. */
 export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
-  const node = mixHex(theme.accent, theme.background, 0.14);
-  const nodeBorder = mixHex(theme.accent, theme.background, 0.6);
-  const note = mixHex(theme.waiting, theme.background, 0.14);
+  const node = paintedOn(theme.accent, theme.background, 0.14);
+  const nodeBorder = paintedOn(theme.accent, theme.background, 0.6);
+  const note = paintedOn(theme.waiting, theme.background, 0.14);
   return {
     startOnLoad: false,
     securityLevel: "strict",
@@ -79,7 +80,7 @@ export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
       edgeLabelBackground: theme.background,
       noteBkgColor: note,
       noteTextColor: theme.ink,
-      noteBorderColor: mixHex(theme.waiting, theme.background, 0.5),
+      noteBorderColor: paintedOn(theme.waiting, theme.background, 0.5),
       actorBkg: node,
       actorBorder: nodeBorder,
       actorTextColor: theme.ink,

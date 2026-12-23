@@ -1,7 +1,7 @@
 /**
- * The Editor page in DevHub's own Electron (`docs/editor.md` "Spike", F0 and
- * F7 of `docs/editor-tasks.md`): what vitest cannot hold, because it needs
- * Monaco's real DOM, a real worker, real keys, the mouse and an IME.
+ * The Editor page in DevHub's own Electron: what vitest cannot hold,
+ * because it needs Monaco's real DOM, a real worker, real keys, the mouse
+ * and an IME.
  *
  * - The page is the Vite build of `page.html` (the Editor mounted alone, as
  *   an Editor region of the window's document mounts it), served from
@@ -58,6 +58,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { createRequire } from "node:module";
+import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -73,8 +74,33 @@ const OUT = new URL("../../out/test-editor/", import.meta.url);
 const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
   new URL("main-out/main/shell/shellPageProtocol.js", OUT).href
 );
-const { CHANNELS } = await import(
-  new URL("main-out/ipc/contract.js", OUT).href
+const { PROJECTION_CALLS } = await import(
+  new URL("main-out/ipc/appShell.js", OUT).href
+);
+const { CONTEXT_MENU_CALLS } = await import(
+  new URL("main-out/ipc/contextMenu.js", OUT).href
+);
+const { CLIPBOARD_CALLS } = await import(
+  new URL("main-out/ipc/clipboard.js", OUT).href
+);
+const { PANE_CALLS } = await import(new URL("main-out/ipc/panes.js", OUT).href);
+const { WINDOW_CALLS } = await import(
+  new URL("main-out/ipc/window.js", OUT).href
+);
+const { EDITOR_CALLS, EDITORS_CALLS } = await import(
+  new URL("main-out/ipc/editor.js", OUT).href
+);
+const { EDITOR_GIT_CALLS } = await import(
+  new URL("main-out/ipc/editorGit.js", OUT).href
+);
+const { EDITOR_FILE_CALLS } = await import(
+  new URL("main-out/ipc/editorFiles.js", OUT).href
+);
+const { EDITOR_HOST_CALLS, EXTENSION_HOST_PORT_CHANNEL } = await import(
+  new URL("main-out/ipc/extensionHostPages.js", OUT).href
+);
+const { COMMAND_LINE_CALLS, COMMAND_RUN_CALLS } = await import(
+  new URL("main-out/ipc/commandLine.js", OUT).href
 );
 const { RpcPeer, channelOfPort } = await import(
   new URL("main-out/ipc/extensionHost.js", OUT).href
@@ -90,6 +116,9 @@ const { shellPaletteOfTheme } = await import(
 );
 const { editorKeybindingsWire, MainKeymap } = await import(
   new URL("main-out/model/keybindings.js", OUT).href
+);
+const { parseKeys } = await import(
+  new URL("main-out/model/vimKeys.js", OUT).href
 );
 const { hostPlatform } = await import(
   new URL("main-out/model/keyNotation.js", OUT).href
@@ -252,7 +281,7 @@ let menuAnswer;
 let noticePage;
 /** Press button `index` of `notice`, as the toast's button does. */
 const pressNotice = (notice, index) => {
-  noticePage.send(CHANNELS.editorNoticeAction, {
+  noticePage.send(EDITOR_CALLS.onEditorNoticeAction.channel, {
     handle: notice.handle,
     index,
   });
@@ -472,14 +501,14 @@ function startFakeHost(contents) {
     fakeHost.log.push(`close ${String(doc)}`);
   });
   contents.postMessage(
-    CHANNELS.extensionHostPort,
+    EXTENSION_HOST_PORT_CHANNEL,
     {
       generation: fakeHost.generation,
       peer: { kind: "host", roles: ["machine", "toolchain"] },
     },
     [port1],
   );
-  contents.send(CHANNELS.extensionHostState, {
+  contents.send(EDITOR_HOST_CALLS.onExtensionHostState.channel, {
     roles: ["machine", "toolchain"],
     state: "running",
   });
@@ -532,36 +561,53 @@ function startFakeUi(contents) {
   // The broker hears every change the hosts are sent (`editor.onDidChange`).
   rpc.on("editor/changed", () => undefined);
   contents.postMessage(
-    CHANNELS.extensionHostPort,
+    EXTENSION_HOST_PORT_CHANNEL,
     { generation: fakeUi.generation, peer: { kind: "ui" } },
     [port1],
   );
 }
 function answerTheEditorPage() {
-  ipcMain.on(CHANNELS.startExtensionHosts, (event) => {
+  ipcMain.on(EDITOR_HOST_CALLS.startExtensionHosts.channel, (event) => {
     startFakeHost(event.sender);
     startFakeUi(event.sender);
   });
-  ipcMain.on(CHANNELS.reconnectExtensionHosts, (event) => {
+  ipcMain.on(EDITOR_HOST_CALLS.reconnectExtensionHosts.channel, (event) => {
     startFakeHost(event.sender);
   });
   ipcMain.on("editor-test:channels", (event) => {
-    event.returnValue = CHANNELS;
+    event.returnValue = {
+      ...channelsOf(
+        CLIPBOARD_CALLS,
+        CONTEXT_MENU_CALLS,
+        PROJECTION_CALLS,
+        PANE_CALLS,
+        WINDOW_CALLS,
+        EDITORS_CALLS,
+        COMMAND_LINE_CALLS,
+        COMMAND_RUN_CALLS,
+        EDITOR_FILE_CALLS,
+        EDITOR_GIT_CALLS,
+        EDITOR_HOST_CALLS,
+        // Last: an Editor's own `runBoundCommand`, not the document's.
+        EDITOR_CALLS,
+      ),
+      extensionHostPort: EXTENSION_HOST_PORT_CHANNEL,
+    };
   });
   ipcMain.on("editor-test:failure", (_event, error) => {
     failures.push(error);
   });
-  ipcMain.on(CHANNELS.editorNotice, (event, notice) => {
+  ipcMain.on(EDITOR_CALLS.reportEditorNotice.channel, (event, notice) => {
     noticePage = event.sender;
     notices.push(notice);
     if (notice.key !== undefined) openNotices.set(notice.key, notice);
   });
-  ipcMain.on(CHANNELS.resolveEditorNotice, (_event, key) => {
+  ipcMain.on(EDITOR_CALLS.resolveEditorNotice.channel, (_event, key) => {
     openNotices.delete(key);
   });
   // After a restart (the hot exit test's reload), the page gets back the
   // session and the modified buffers it last sent, as main keeps them.
-  ipcMain.handle(CHANNELS.getEditorStart, () =>
+  ipcMain.handle(EDITOR_CALLS.getEditorStart.channel, () =>
     restarting
       ? {
           root: "/work",
@@ -573,7 +619,7 @@ function answerTheEditorPage() {
       : { root: "/work", commands: [] },
   );
   // The global layers of the Editor's settings, as main keeps them
-  // (`AppController.setRunSetting`, `persistEditorSetting`): published to
+  // (`main/shell/editorSettings.ts`): published to
   // the page whenever one changes.
   // Each layer global and per language (`EditorSettingsWire`); the
   // extensions' settings are declared as main declares them from the
@@ -583,10 +629,11 @@ function answerTheEditorPage() {
     file: { global: {}, languages: {} },
     workspaces: {},
     run: { global: {}, languages: {} },
+    untrusted: {},
   };
   const wire = () => structuredClone(editorSettings);
   const publishSettings = (sender) =>
-    sender.send(CHANNELS.editorSettingsChanged, wire());
+    sender.send(EDITORS_CALLS.onEditorSettings.channel, wire());
   editorSettingsTo = publishSettings;
   const write = (layer, key, value, language) => {
     const values =
@@ -596,14 +643,25 @@ function answerTheEditorPage() {
     if (value === null) delete values[key];
     else values[key] = value;
   };
-  ipcMain.handle(CHANNELS.getEditorSettings, () => wire());
-  ipcMain.handle(CHANNELS.getEditorKeybindings, () => personBindings);
-  ipcMain.on(CHANNELS.setEditorSetting, (event, key, value, language) => {
-    write(editorSettings.run, key, value, language);
+  // What stands, told a page that begins to listen as it is told a change.
+  ipcMain.on(EDITORS_CALLS.onEditorSettings.channel, (event) => {
     publishSettings(event.sender);
   });
+  ipcMain.on(EDITORS_CALLS.onEditorKeybindings.channel, (event) => {
+    event.sender.send(
+      EDITORS_CALLS.onEditorKeybindings.channel,
+      personBindings,
+    );
+  });
+  ipcMain.on(
+    EDITOR_CALLS.setEditorSetting.channel,
+    (event, key, value, language) => {
+      write(editorSettings.run, key, value, language);
+      publishSettings(event.sender);
+    },
+  );
   ipcMain.handle(
-    CHANNELS.persistEditorSetting,
+    EDITOR_CALLS.persistEditorSetting.channel,
     (event, key, value, language) => {
       write(editorSettings.file, key, value, language);
       persistedSettings.push([key, value, language ?? null]);
@@ -613,45 +671,58 @@ function answerTheEditorPage() {
   editorSettingsHeld = editorSettings;
   // A flush (quitting, or the page about to be discarded) says where each
   // window was: kept for the page made again, as `EditorHost` keeps them.
-  ipcMain.on(CHANNELS.editorFlushed, (_event, views, settings, fileTree) => {
-    flushedViews = views;
-    flushedSettings = settings;
-    flushedTree = fileTree;
-    for (const done of flushWaiters.splice(0)) done();
-  });
+  ipcMain.on(
+    EDITOR_CALLS.editorFlushed.channel,
+    (_event, views, settings, fileTree) => {
+      flushedViews = views;
+      flushedSettings = settings;
+      flushedTree = fileTree;
+      for (const done of flushWaiters.splice(0)) done();
+    },
+  );
   // Hot exit's backups, one per buffer, as `main/editorHost/hotExit.ts`
   // keeps them (each kept as it came: its text in chunks).
-  ipcMain.on(CHANNELS.backupEditorBuffer, (_event, backup) => {
+  ipcMain.on(EDITOR_CALLS.backupEditorBuffer.channel, (_event, backup) => {
     backups.set(backup.number, backup);
     backupsSent.set(backup.number, (backupsSent.get(backup.number) ?? 0) + 1);
   });
-  ipcMain.on(CHANNELS.discardEditorBackup, (_event, number) => {
+  ipcMain.on(EDITOR_CALLS.discardEditorBackup.channel, (_event, number) => {
     backups.delete(number);
   });
-  ipcMain.handle(CHANNELS.getEditorTheme, () => themeWire());
+  ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
+    event.sender.send(EDITORS_CALLS.onEditorTheme.channel, themeWire());
+  });
   // No DevHub stands behind this Editor: its command line names only the
   // Editor's commands, and a DevHub line never reaches here.
-  ipcMain.handle(CHANNELS.commandLineNow, () => ({
+  ipcMain.handle(COMMAND_LINE_CALLS.commandLineNow.channel, () => ({
     entries: [],
     extensionEditorCommands: [],
   }));
-  ipcMain.handle(CHANNELS.runCommandLine, (_event, line) => {
+  ipcMain.handle(COMMAND_RUN_CALLS.runCommandLine.channel, (_event, line) => {
     throw new Error(`no DevHub in this test to run ${line}`);
   });
   // A bound command (a key's, a status bar word's): kept, as main would run it.
-  ipcMain.handle(CHANNELS.runBoundCommand, (_event, command, args) => {
-    boundCommandsRun.push([command, args]);
-  });
-  ipcMain.on(CHANNELS.saveEditorSession, (_event, session) => {
+  ipcMain.handle(
+    EDITOR_CALLS.runBoundCommand.channel,
+    (_event, command, args) => {
+      boundCommandsRun.push([command, args]);
+    },
+  );
+  ipcMain.on(EDITOR_CALLS.saveEditorSession.channel, (_event, session) => {
     sessions.push(session);
   });
-  ipcMain.handle(CHANNELS.readClipboard, () => clipboard.readText());
+  ipcMain.handle(CLIPBOARD_CALLS.readClipboard.channel, () =>
+    clipboard.readText(),
+  );
   // A right-click's menu: what the page asked for, and the id "chosen".
-  ipcMain.handle(CHANNELS.showContextMenu, (_event, request) => {
-    menus.push(request);
-    return menuAnswer;
-  });
-  ipcMain.handle(CHANNELS.writeClipboard, (_event, text) =>
+  ipcMain.handle(
+    CONTEXT_MENU_CALLS.showContextMenu.channel,
+    (_event, request) => {
+      menus.push(request);
+      return menuAnswer;
+    },
+  );
+  ipcMain.handle(CLIPBOARD_CALLS.writeClipboard.channel, (_event, text) =>
     clipboard.writeText(text),
   );
   // The files, as `main/editorHost/files.ts` answers them, over plain `fs`
@@ -672,43 +743,52 @@ function answerTheEditorPage() {
   };
   // Each followed file's hash, by `on:path`.
   const known = new Map();
-  ipcMain.handle(CHANNELS.readEditorFile, (_event, file, _decoding, large) => {
-    // A file named `*.asked` is past the large-file confirmation limit, as
-    // main says of a file over 10 MB on another machine (`files.ts`).
-    if (file.path.endsWith(".asked") && large !== true)
-      return { kind: "large", bytes: 12 * 1024 * 1024 };
-    const now = read(filePath(file));
-    known.set(fileKey(file), now.kind === "text" ? now.hash : null);
-    return now;
-  });
-  ipcMain.handle(CHANNELS.getEditorContainer, () => CONTAINER_NAME);
-  ipcMain.handle(CHANNELS.writeEditorFile, async (_event, request) => {
-    if (writeDelay > 0) await new Promise((r) => setTimeout(r, writeDelay));
-    const path = filePath(request.file);
-    const now = read(path);
-    const was = now.kind === "text" ? now.hash : null;
-    if (!request.force && was !== request.hash) return { kind: "changed" };
-    const full = (request.bom ? "\uFEFF" : "") + request.text;
-    writeFileSync(path, full);
-    known.set(fileKey(request.file), hash(full));
-    const written = {
-      kind: "written",
-      hash: hash(full),
-      bytes: Buffer.byteLength(full),
-      created: was === null,
-    };
-    writes.push({ path, ...written });
-    return written;
-  });
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.readEditorFile.channel,
+    (_event, file, _decoding, large) => {
+      // A file named `*.asked` is past the large-file confirmation limit, as
+      // main says of a file over 10 MB on another machine (`files.ts`).
+      if (file.path.endsWith(".asked") && large !== true)
+        return { kind: "large", bytes: 12 * 1024 * 1024 };
+      const now = read(filePath(file));
+      known.set(fileKey(file), now.kind === "text" ? now.hash : null);
+      return now;
+    },
+  );
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.getEditorContainer.channel,
+    () => CONTAINER_NAME,
+  );
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.writeEditorFile.channel,
+    async (_event, request) => {
+      if (writeDelay > 0) await new Promise((r) => setTimeout(r, writeDelay));
+      const path = filePath(request.file);
+      const now = read(path);
+      const was = now.kind === "text" ? now.hash : null;
+      if (!request.force && was !== request.hash) return { kind: "changed" };
+      const full = (request.bom ? "\uFEFF" : "") + request.text;
+      writeFileSync(path, full);
+      known.set(fileKey(request.file), hash(full));
+      const written = {
+        kind: "written",
+        hash: hash(full),
+        bytes: Buffer.byteLength(full),
+        created: was === null,
+      };
+      writes.push({ path, ...written });
+      return written;
+    },
+  );
   let followed = [];
-  ipcMain.on(CHANNELS.watchEditorFiles, (event, files) => {
+  ipcMain.on(EDITOR_FILE_CALLS.watchEditorFiles.channel, (event, files) => {
     followed = files;
     fileEvents = event.sender;
   });
-  ipcMain.on(CHANNELS.editorModified, (_event, names) => {
+  ipcMain.on(EDITOR_CALLS.tellEditorModified.channel, (_event, names) => {
     modifiedNames.push(names);
   });
-  // The file tree's (FT1), over plain `fs`; its questions answered from
+  // The file tree's, over plain `fs`; its questions answered from
   // `treeAnswers`, each one asked kept in `treeAsked`.
   const listing = (path) => {
     try {
@@ -725,28 +805,37 @@ function answerTheEditorPage() {
   };
   const listingKey = (path) => JSON.stringify(listing(path));
   const listed = new Map();
-  ipcMain.handle(CHANNELS.listEditorDirectory, (_event, path) => {
-    listed.set(path, listingKey(path));
-    return listing(path);
-  });
-  ipcMain.handle(CHANNELS.createEditorPath, (_event, path, directory) => {
-    if (existsSync(path)) return { kind: "failed", reason: "exists" };
-    if (directory) mkdirSync(path, { recursive: true });
-    else {
-      mkdirSync(join(path, ".."), { recursive: true });
-      writeFileSync(path, "");
-    }
-    return { kind: "done" };
-  });
-  ipcMain.handle(CHANNELS.renameEditorPath, (_event, from, to) => {
-    if (existsSync(to)) return { kind: "failed", reason: "exists" };
-    renameSync(from, to);
-    return { kind: "done" };
-  });
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.listEditorDirectory.channel,
+    (_event, path) => {
+      listed.set(path, listingKey(path));
+      return listing(path);
+    },
+  );
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.createEditorPath.channel,
+    (_event, path, directory) => {
+      if (existsSync(path)) return { kind: "failed", reason: "exists" };
+      if (directory) mkdirSync(path, { recursive: true });
+      else {
+        mkdirSync(join(path, ".."), { recursive: true });
+        writeFileSync(path, "");
+      }
+      return { kind: "done" };
+    },
+  );
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.renameEditorPath.channel,
+    (_event, from, to) => {
+      if (existsSync(to)) return { kind: "failed", reason: "exists" };
+      renameSync(from, to);
+      return { kind: "done" };
+    },
+  );
   // The tree's operations (`EditorTreeOpWire`), over plain `fs` as the
   // rest: a name taken is refused rather than made free, and the trash is
   // a removal (no Trash on the test's machine).
-  ipcMain.handle(CHANNELS.editorTreeOp, (_event, op) => {
+  ipcMain.handle(EDITOR_FILE_CALLS.editorTreeOp.channel, (_event, op) => {
     const done = [];
     const failed = [];
     const each = (path, act) => {
@@ -789,26 +878,29 @@ function answerTheEditorPage() {
         });
     return { done, failed };
   });
-  ipcMain.handle(CHANNELS.revealEditorPath, () => ({
+  ipcMain.handle(EDITOR_FILE_CALLS.revealEditorPath.channel, () => ({
     kind: "failed",
     reason: "the test has no Finder",
   }));
   // No extension adds to the tree's menu here.
-  ipcMain.handle(CHANNELS.editorFileTreeEntries, () => []);
-  ipcMain.handle(CHANNELS.runEditorFileTreeEntry, () => null);
-  ipcMain.handle(CHANNELS.deleteEditorPath, (_event, path) => {
+  ipcMain.handle(EDITOR_FILE_CALLS.editorFileTreeEntries.channel, () => []);
+  ipcMain.handle(EDITOR_FILE_CALLS.runEditorFileTreeEntry.channel, () => null);
+  ipcMain.handle(EDITOR_FILE_CALLS.deleteEditorPath.channel, (_event, path) => {
     rmSync(path, { recursive: true, force: true });
     return { kind: "done" };
   });
   let followedDirectories = [];
   let directoryEvents;
-  ipcMain.on(CHANNELS.watchEditorDirectories, (event, paths) => {
-    followedDirectories = paths;
-    directoryEvents = event.sender;
-  });
+  ipcMain.on(
+    EDITOR_FILE_CALLS.watchEditorDirectories.channel,
+    (event, paths) => {
+      followedDirectories = paths;
+      directoryEvents = event.sender;
+    },
+  );
   // `:!` (`main/editorHost/shell.ts`, tested there): a canned listing, so
   // the screenshots of its output are the same on every machine.
-  ipcMain.handle(CHANNELS.runShell, (_event, _id, requests) => ({
+  ipcMain.handle(EDITOR_CALLS.runShell.channel, (_event, _id, requests) => ({
     results: requests.map(() => ({
       output: [
         "total 48",
@@ -824,20 +916,22 @@ function answerTheEditorPage() {
       signal: null,
     })),
   }));
-  ipcMain.on(CHANNELS.cancelShell, () => undefined);
+  ipcMain.on(EDITOR_CALLS.cancelShell.channel, () => undefined);
   // The Markdown preview's links and pictures (`EditorHost`, on the
   // machine): files under `/work` are `WORK`'s; every link followed is kept.
-  ipcMain.handle(CHANNELS.openEditorLink, (_event, url) => {
+  ipcMain.handle(EDITOR_CALLS.openEditorLink.channel, (_event, url) => {
     openedLinks.push(url);
   });
-  ipcMain.handle(CHANNELS.resolveEditorPaths, (_event, cwd, paths) =>
-    paths.map((path) => {
-      const absolute = path.startsWith("/") ? path : join(cwd, path);
-      const there = workPath(absolute);
-      return there !== absolute && existsSync(there) ? absolute : null;
-    }),
+  ipcMain.handle(
+    EDITOR_CALLS.resolveEditorPaths.channel,
+    (_event, cwd, paths) =>
+      paths.map((path) => {
+        const absolute = path.startsWith("/") ? path : join(cwd, path);
+        const there = workPath(absolute);
+        return there !== absolute && existsSync(there) ? absolute : null;
+      }),
   );
-  ipcMain.handle(CHANNELS.readEditorEmbed, (_event, path) => {
+  ipcMain.handle(EDITOR_CALLS.readEditorEmbed.channel, (_event, path) => {
     const there = workPath(path);
     if (there === path || !existsSync(there)) return null;
     return {
@@ -846,8 +940,8 @@ function answerTheEditorPage() {
       signature: "1",
     };
   });
-  ipcMain.handle(CHANNELS.editorEmbedSignature, () => "1");
-  ipcMain.handle(CHANNELS.askEditor, (_event, request) => {
+  ipcMain.handle(EDITOR_CALLS.editorEmbedSignature.channel, () => "1");
+  ipcMain.handle(EDITOR_CALLS.askEditor.channel, (_event, request) => {
     treeAsked.push(request);
     return treeAnswers.shift() ?? -1;
   });
@@ -857,7 +951,7 @@ function answerTheEditorPage() {
       const now = listingKey(directory);
       if (listed.get(directory) === now) continue;
       listed.set(directory, now);
-      directoryEvents.send(CHANNELS.editorDirectoryChanged, {
+      directoryEvents.send(EDITOR_FILE_CALLS.onEditorDirectoryChanged.channel, {
         directory,
         listing: listing(directory),
       });
@@ -870,7 +964,10 @@ function answerTheEditorPage() {
       const h = now.kind === "text" ? now.hash : null;
       if (known.has(fileKey(file)) && known.get(fileKey(file)) === h) continue;
       known.set(fileKey(file), h);
-      fileEvents.send(CHANNELS.editorFileChanged, { file, read: now });
+      fileEvents.send(EDITOR_FILE_CALLS.onEditorFileChanged.channel, {
+        file,
+        read: now,
+      });
     }
   }, 100).unref();
 }
@@ -900,14 +997,17 @@ function workFiles(dir = WORK) {
 const searches = [];
 const cancelled = [];
 function answerSearches() {
-  ipcMain.on(CHANNELS.cancelEditorSearch, (_event, id) => {
+  ipcMain.on(EDITOR_FILE_CALLS.cancelEditorSearch.channel, (_event, id) => {
     cancelled.push(id);
   });
-  ipcMain.on(CHANNELS.searchEditorFiles, (event, request) => {
+  ipcMain.on(EDITOR_FILE_CALLS.searchEditorFiles.channel, (event, request) => {
     searches.push(request);
     const send = (e) => {
       if (!cancelled.includes(request.id)) {
-        event.sender.send(CHANNELS.editorSearchEvent, { id: request.id, ...e });
+        event.sender.send(EDITOR_FILE_CALLS.onEditorSearch.channel, {
+          id: request.id,
+          ...e,
+        });
       }
     };
     const files = workFiles().sort();
@@ -1081,11 +1181,15 @@ async function main() {
         args: [],
         source: `keybindings[${String(index)}]`,
         ...one,
+        keys: parseKeys(one.keys),
       })),
       taken: [],
       places: PLACE_TABLES,
     };
-    win.webContents.send(CHANNELS.editorKeybindingsChanged, personBindings);
+    win.webContents.send(
+      EDITORS_CALLS.onEditorKeybindings.channel,
+      personBindings,
+    );
     // The page hears it in order with what is asked of it next.
     await page("0");
   };
@@ -1114,12 +1218,12 @@ async function main() {
     return got.value;
   };
   /**
-   * The page notice of the Editor's files whose key starts with `prefix`,
-   * if one is: a window's page notices (`fileNotices`), never a toast.
+   * What stands about a file of the Editor's (`fileNotices`), its key
+   * starting with `prefix`: over its window's text, never a toast.
    */
   const fileNotice = async (prefix) =>
     (await probe("fileNotices()")).find((one) => one.key.startsWith(prefix));
-  /** Press button `index` of a file's page notice, as its pane's button does. */
+  /** Press button `index` of what stands about a file, as the button over its text does. */
   const pressFileNotice = async (notice, index) => {
     assert.equal(
       await probe(
@@ -1134,7 +1238,7 @@ async function main() {
    */
   const wear = (name) => {
     worn = DEVHUB_THEMES.find((theme) => theme.name === name);
-    win.webContents.send(CHANNELS.editorThemeChanged, themeWire());
+    win.webContents.send(EDITORS_CALLS.onEditorTheme.channel, themeWire());
     win.webContents.send("editor-test:palette", shellPaletteOfTheme(worn));
   };
   /** Where the focus is: `where()` but the count of windows, which an output window changes. */
@@ -1708,11 +1812,11 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("a right-click opens the edit menu, the cursor moved there first; a chosen item runs its keys", async () => {
+  await test("a right-click opens the edit menu, the cursor moved there first; a chosen item runs", async () => {
     await probe(`setValue("hello world\\nsecond\\n")`);
     await probe("setCursors([[1, 1]])");
     menus.length = 0;
-    menuAnswer = "selectAll";
+    menuAnswer = "guiSelectAll";
     const at = mid(await point(2, 3), await point(2, 4));
     await mouse("mouseDown", at, [], 1, "right");
     await mouse("mouseUp", at, [], 1, "right");
@@ -1726,12 +1830,12 @@ async function main() {
         ["すべて選択", true],
         // no language server in this window
         ["定義へ移動", false],
-        ["参照を検索", false],
-        ["名前の変更", false],
-        ["コードアクション", false],
-        ["診断を表示", false],
+        ["参照を一覧で表示（gr）", false],
+        ["シンボルの名前を変更（gR）", false],
+        ["コードアクションを選ぶ（g.）", false],
+        ["カーソル行の診断を表示（gd）", false],
         // the Workspace's list asks every host, server or none
-        ["すべての診断を表示", true],
+        ["ワークスペースの診断を一覧で表示（gp）", true],
       ],
     );
     // the menu at the click, in the page's coordinates
@@ -1929,6 +2033,17 @@ async function main() {
     await keys("g", "g", "O", "Escape");
     await keys("j", "z", "c");
     assert.equal((await probe("folds()")).filter((r) => r.collapsed).length, 1);
+    // a closed fold is one line: j steps over it, dd takes it whole, and again at the text's end
+    await probe(`setValue(${JSON.stringify(text)})`);
+    await probe("setCursors([[2, 1]])");
+    await keys("z", "c", "j");
+    assert.deepEqual((await probe("cursors()")).cursors[0].slice(0, 2), [5, 1]);
+    await keys("k", "d", "d");
+    assert.equal(await probe("value()"), "a\n  x\nc\n  d\ne");
+    await probe(`setValue("a\\nb\\n  c\\n  d")`);
+    await probe("setCursors([[2, 1]])");
+    await keys("z", "c", "d", "d");
+    assert.equal(await probe("value()"), "a");
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -2145,7 +2260,7 @@ async function main() {
         return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
       })()`);
     const centreOf = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
-    // the scrollbar: over the text at the window's right edge, 10px wide;
+    // the scrollbar: over the text at the window's right edge, 8px wide;
     // a press in its track below the slider pages down
     await probe(
       `setValue(${JSON.stringify(Array.from({ length: 300 }, (_, i) => `line ${String(i + 1)}`).join("\n"))})`,
@@ -2156,7 +2271,7 @@ async function main() {
     );
     const bar = await rectOf(".monaco-editor .scrollbar.vertical");
     const text = await rectOf(".monaco-editor");
-    assert.equal(bar.width, 10);
+    assert.equal(bar.width, 8);
     assert.equal(bar.x + bar.width, text.x + text.width);
     assert.equal(await probe("scrollTop()"), 0);
     // Monaco's scrollbar takes the pointer (its pointerdown is
@@ -2174,10 +2289,10 @@ async function main() {
     };
     const slider = await rectOf(".monaco-editor .scrollbar.vertical .slider");
     await press("mouseDown", {
-      x: bar.x + 5,
+      x: bar.x + 4,
       y: slider.y + slider.height + 30,
     });
-    await press("mouseUp", { x: bar.x + 5, y: slider.y + slider.height + 30 });
+    await press("mouseUp", { x: bar.x + 4, y: slider.y + slider.height + 30 });
     await until("a page down", async () => (await probe("scrollTop()")) > 0);
     // the slider dragged: the window follows it
     const paged = await probe("scrollTop()");
@@ -2217,6 +2332,70 @@ async function main() {
     assert.equal(await probe("currentFocused()"), true);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("a file's conflict compared: from its first change, ]c to the next", async () => {
+    const path = join(scratch, "compared.txt");
+    const lines = Array.from(
+      { length: 300 },
+      (_, n) => `line ${String(n + 1)}`,
+    );
+    writeFileSync(path, `${lines.join("\n")}\n`);
+    await probe(`open(${JSON.stringify(path)})`);
+    await until(
+      "the file's text",
+      async () => (await probe("value()")) === lines.join("\n"),
+    );
+    for (const k of "250Gx") await probe(`key(${JSON.stringify(k)})`);
+    writeFileSync(path, `${lines.join("\n").replace("line 150", "disk")}\n`);
+    await until(
+      "the conflict's notice",
+      async () => !!(await fileNotice("conflict:")),
+    );
+    await pressFileNotice(await fileNotice("conflict:"), 0);
+    const numbers = () =>
+      page(`[...document.querySelectorAll(
+        '[data-view="diff"] .modified .line-numbers.active-line-number',
+      )].map((one) => one.textContent.trim())`);
+    const at = async (line) =>
+      until(`the cursor on line ${line}`, async () =>
+        (await numbers()).includes(line),
+      );
+    await at("150");
+    await key("]");
+    await key("c");
+    await at("250");
+    // The status bar is the comparison's, not the text's under it.
+    const said = () =>
+      page(
+        `document.querySelector(${JSON.stringify(STATUS_ITEMS)}).textContent`,
+      );
+    await until("the status bar on the comparison", async () => {
+      const now = await said();
+      return now.includes("差分: エディタ側") && now.includes("250 行、1 列");
+    });
+    await key("Tab");
+    await until("the disk's side, at the same line", async () => {
+      const now = await said();
+      return now.includes("差分: ディスク側") && now.includes("250 行、1 列");
+    });
+    await key("Tab");
+    // In the middle of the view, with the lines after it.
+    await until("the lines after it", async () =>
+      page(`[...document.querySelectorAll(
+        '[data-view="diff"] .modified .line-numbers',
+      )].some((one) => Number(one.textContent) >= 258)`),
+    );
+    await key("]");
+    await key("c");
+    await at("150");
+    await probe(`ex("e!")`);
+    await until(
+      "the diff over with the conflict",
+      async () =>
+        !(await page(`!!document.querySelector('[data-view="diff"]')`)),
+    );
+    await emptied();
   });
 
   await test("a file: read, written at its hash, reloaded, a conflict, deleted", async () => {
@@ -2284,7 +2463,11 @@ async function main() {
       conflict.summary,
       /notes\.txt がディスク上で変更されました。エディタにも保存していない変更があります$/u,
     );
-    assert.deepEqual(conflict.actions, ["再読み込み", "上書き保存"]);
+    assert.deepEqual(conflict.actions, [
+      "差分を見る",
+      "再読み込み",
+      "上書き保存",
+    ]);
     // No Vim code, which is written `W12:` / `E37:` (not an `E7` inside
     // the test's random directory name, `devhub-editor-test-CE7Ho8`).
     assert.doesNotMatch(conflict.summary, /\b(?:W12|E\d+):/u);
@@ -2295,23 +2478,18 @@ async function main() {
     await until(
       "the status bar's conflict flag, in the warning role",
       async () => {
-        const flags = await statusItem("editor.flags");
-        return flags?.tone === "warning" && /競合/u.test(flags.text);
+        const file = await statusItem("editor.file");
+        return file?.tone === "warning" && file.text === "競合";
       },
     );
     const beforeWrite = notices.length;
     await probe(`ex("w")`);
-    await until("the refused write's notice", () =>
-      notices
-        .slice(beforeWrite)
-        .some(
-          (one) =>
-            one.key === undefined &&
-            /notes\.txt を保存しませんでした: ディスク上で変更されています$/u.test(
-              one.summary,
-            ),
-        ),
+    await until("the refused write said at the cursor", async () =>
+      /notes\.txt を保存しませんでした: ディスク上で変更されています.*:w!/u.test(
+        (await probe("float()"))?.text ?? "",
+      ),
     );
+    assert.equal(notices.length, beforeWrite);
     assert.equal(readFileSync(path, "utf8"), "an Agent's\n");
     assert.equal(
       notices
@@ -2319,16 +2497,77 @@ async function main() {
         .filter((one) => one.key?.startsWith("conflict:")).length,
       0,
     );
-    // The buffer's file facts are its page's notices, never a toast.
+    // The buffer's file facts stand over its text, never a toast.
     assert.equal(
       notices.filter((one) =>
         /^(?:conflict|gone|read|write):/u.test(one.key ?? ""),
       ).length,
       0,
     );
+    // 差分を見る: the disk's text beside the Editor's, over the window's; the
+    // keys are the diff's, `:` is still the window's, `q` puts it away.
+    const compared = () =>
+      page(`(() => {
+        const diff = document.querySelector('[data-view="diff"]');
+        if (diff === null) return null;
+        const text = (side) =>
+          [...diff.querySelectorAll(".editor." + side + " .view-line")]
+            .map((line) => line.textContent.replaceAll("\u00a0", " "));
+        return {
+          old: text("original"),
+          new: text("modified"),
+          asks: document.querySelectorAll(".devhub-editor-file-asks").length,
+          marked: diff.querySelectorAll(".line-insert, .line-delete").length > 0,
+        };
+      })()`);
+    await pressFileNotice(conflict, 0);
+    await until("the disk beside the Editor's text", async () => {
+      const now = await compared();
+      return now?.marked && now.old.length > 0 && now.new.length > 1;
+    });
+    const { old, new: mine, asks } = await compared();
+    assert.deepEqual(old, ["an Agent's"]);
+    assert.deepEqual(mine, ["ne", "two"]);
+    assert.equal(asks, 0);
+    assert.equal(await probe("float()"), null);
+    // One side has the keys: its caret is filled, the other's hollow.
+    const filledCarets = () =>
+      page(`["original", "modified"].map((side) =>
+        [...document.querySelectorAll('[data-view="diff"] .editor.' + side + ' .devhub-caret')]
+          .filter((one) => getComputedStyle(one).boxShadow === "none").length)`);
+    await until(
+      "the Editor's side alone with a filled caret",
+      async () => (await filledCarets()).join() === "0,1",
+    );
+    await key("Tab");
+    await until(
+      "the disk's side alone with a filled caret",
+      async () => (await filledCarets()).join() === "1,0",
+    );
+    await key("Tab");
+    if (SHOTS !== undefined)
+      writeFileSync(
+        join(SHOTS, "disk-diff.png"),
+        (await win.webContents.capturePage()).toPNG(),
+      );
+    await key("x");
+    assert.equal(await value(), "ne\ntwo");
+    await key(":");
+    await until(
+      "the window's own line",
+      async () => (await probe("cmdline()")).awaited === ":",
+    );
+    await key("c", ["control"]);
+    await until(
+      "the line left",
+      async () => (await probe("cmdline()")).awaited === null,
+    );
+    assert.notEqual(await compared(), null);
+    await key("q");
+    await until("the diff put away", async () => (await compared()) === null);
     // 再読み込み on the notice (`:e!`): the disk's text, the buffer's one u
     // away, and the conflict over: its notice closes.
-    await pressFileNotice(conflict, 0);
+    await pressFileNotice(conflict, 1);
     await until(
       "the disk's text",
       async () => (await value()) === "an Agent's",
@@ -2385,6 +2624,12 @@ async function main() {
     assert.match(failedWrite.summary, /notes\.txt を保存できませんでした$/u);
     assert.deepEqual(failedWrite.actions, ["再試行"]);
     assert.equal((await probe("buffer()")).modified, true);
+    // The failure is thrown bare by this file's own handler, not in words of
+    // main's, so the page logs what it was: that, once, and nothing before it.
+    await until("the failed write logged", () => logged.length > 0);
+    assert.equal(logged.length, 1, logged.join("\n"));
+    assert.match(logged[0], /^error: .*EACCES: .*notes\.txt'$/u);
+    logged.length = 0;
     chmodSync(path, 0o644);
     await pressFileNotice(failedWrite, 0);
     await until(
@@ -2480,7 +2725,7 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("a container file (CW6): :e container:/…, read, marked, followed and written in the container", async () => {
+  await test("a container file: :e container:/…, read, marked, followed and written in the container", async () => {
     const inside = join(CONTAINER, "etc/hosts");
     mkdirSync(join(CONTAINER, "etc"), { recursive: true });
     writeFileSync(inside, "127.0.0.1 localhost\n");
@@ -2634,13 +2879,17 @@ async function main() {
     line = await probe("cmdline()");
     assert.equal(line.awaited, null);
     assert.equal(await probe("currentFocused()"), true);
-    // the lines run before are the lines above: <Up> is the one before;
+    // <Up> with no row chosen puts the line typed before in the line;
     // CTRL-W and CTRL-U edit as in insert mode; <Esc> is normal mode, and
     // <Esc> there leaves
     await type(":");
     await key("Up");
-    // chosen in the list under the line, typed text as it was; <Tab> puts
-    // the chosen row in the line
+    assert.equal((await probe("cmdline()")).value, "3");
+    // <Down> goes back to what was typed, then to the rows under the line;
+    // the one chosen is put in the line by <Tab>
+    await key("Down");
+    assert.equal((await probe("cmdline()")).value, "");
+    await key("Down");
     assert.equal((await probe("cmdline()")).value, "");
     await key("Tab");
     assert.equal((await probe("cmdline()")).value, "3");
@@ -2690,7 +2939,7 @@ async function main() {
     assert.equal(line.awaited, ":");
     assert.equal(line.value, "frob");
     assert.equal(line.focused, true);
-    assert.equal(line.note, "そのコマンドはありません: frob");
+    assert.equal(line.note, "frob というコマンドはありません");
     assert.deepEqual(notices.slice(beforeFrob), []);
     // the line edited: the note is about another text, and goes
     await type("x");
@@ -2923,11 +3172,11 @@ async function main() {
       assert.equal(g.host.y + g.host.height, g.frame.y + g.frame.height);
     }
     // no band for a scrollbar either: a window's scrollbar is drawn over
-    // its text, at its right edge, 10px wide
+    // its text, at its right edge, 8px wide
     for (const [bar, editor] of await page(
       `[...document.querySelectorAll(".monaco-editor")].flatMap((e) => [...e.querySelectorAll(".scrollbar.vertical")].map((s) => [s.getBoundingClientRect(), e.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height])))`,
     )) {
-      assert.equal(bar[2], 10);
+      assert.equal(bar[2], 8);
       assert.equal(bar[0] + bar[2], editor[0] + editor[2]);
       assert.ok(
         bar[1] >= editor[1] && bar[1] + bar[3] <= editor[1] + editor[3],
@@ -3218,6 +3467,7 @@ async function main() {
         id: searches.at(-1).id,
         kind: "grep",
         pattern: "then",
+        ignored: false,
       });
       p = await picker();
       const line = WORK_FILES["src/editor/core/fuzzy.ts"].split("\n")[2];
@@ -3245,6 +3495,34 @@ async function main() {
         return w.path === "/work/src/editor/core/fuzzy.ts" && w.cursor[0] === 3;
       });
       assert.deepEqual((await probe("where()")).cursor, [3, column]);
+    } finally {
+      if ((await picker()) !== undefined) await key("Escape");
+    }
+  });
+
+  await test("live grep: its scope's key searches the ignored files too, and says so; a new opening does not", async () => {
+    try {
+      await key("f", PICKER);
+      await type("then");
+      await until("the grep's rows", async () => {
+        const now = await picker();
+        return now.count === 1 && !now.status.loading;
+      });
+      const chosen = () =>
+        page(
+          `document.querySelector(".devhub-picker [role=radio][aria-checked=true]")?.textContent`,
+        );
+      assert.equal(await chosen(), ".gitignore の除外に従う");
+      const sent = searches.length;
+      await key("i", [MAC ? "meta" : "alt"]);
+      await until("the search again", () => searches.length === sent + 1);
+      assert.equal(searches.at(-1).ignored, true);
+      assert.equal(searches.at(-1).pattern, "then");
+      assert.equal(await chosen(), "除外中のファイルも");
+      assert.equal((await picker()).focused, true);
+      await key("Escape");
+      await key("f", PICKER);
+      assert.equal(await chosen(), ".gitignore の除外に従う");
     } finally {
       if ((await picker()) !== undefined) await key("Escape");
     }
@@ -3512,7 +3790,7 @@ async function main() {
     // sends what it has not, and where each window is.
     await new Promise((resolve) => {
       flushWaiters.push(resolve);
-      win.webContents.send(CHANNELS.flushEditor);
+      win.webContents.send(EDITOR_CALLS.onEditorFlush.channel);
     });
     assert.ok(flushedViews.length > 0);
     // main hands the reloaded page what it was last sent (`restarting`)
@@ -3924,6 +4202,11 @@ async function main() {
         "the float is placed",
         async () => (await probe("float()"))?.visible === true,
       );
+      // The first one waits for the Markdown renderer, and says so.
+      await until(
+        "the float's Markdown is drawn",
+        async () => !/描画中/u.test((await probe("float()")).text),
+      );
       // Its size settles over a few frames (it is measured, and measured
       // again once a scrollbar or the colouring has changed what it holds):
       // keys and readings wait for two equal looks.
@@ -3981,6 +4264,23 @@ async function main() {
       "the code is coloured",
       async () => ((await probe("float()")).coloured ?? 0) > 0,
     );
+    // A sentence alone waits for its Markdown in a box of the wait's size,
+    // and takes the sentence's at once: it does not creep there by a few
+    // pixels a frame, its text breaking at every word on the way.
+    await probe("closeFloat()");
+    await probe(
+      `openFloat(1, 1, ${JSON.stringify(`**one** ${"word ".repeat(12)}`)})`,
+    );
+    const widths = await page(`(async () => {
+      const seen = new Set();
+      for (let i = 0; i < 40; i++) {
+        await new Promise((next) => requestAnimationFrame(next));
+        const box = document.querySelector(".devhub-editor-float");
+        if (box !== null) seen.add(Math.round(box.getBoundingClientRect().width));
+      }
+      return [...seen];
+    })()`);
+    assert.ok(widths.length <= 3, JSON.stringify(widths));
     // a middle row: above
     await probe("closeFloat()");
     placed(await open(20, 5), "above");
@@ -4059,6 +4359,35 @@ async function main() {
     await key("q");
     assert.equal(await probe("float()"), null);
     assert.equal(await probe("currentFocused()"), true);
+
+    // one that has not the keys closes on <Esc>; focused, a key it has no
+    // use for is the text's
+    await open(10, 1);
+    await key("Escape");
+    assert.equal(await probe("float()"), null);
+    await open(10, 1);
+    await probe("focusFloat()");
+    await until(
+      "the float has the keys",
+      async () => (await probe("float()")).active,
+    );
+    await key("0");
+    assert.equal(await probe("float()"), null);
+    assert.equal(await probe("currentFocused()"), true);
+    // its window elsewhere in the page: it goes along
+    const placedAt = (await open(10, 1)).rect.x;
+    await page(`(() => {
+      const slot = document.querySelector(".devhub-editor-window").parentElement;
+      slot.style.transform = "translateX(40px)";
+    })()`);
+    await until(
+      "the float follows its window",
+      async () => Math.abs((await probe("float()")).rect.x - placedAt - 40) < 2,
+    );
+    await page(
+      `document.querySelector(".devhub-editor-window").parentElement.style.transform = ""`,
+    );
+    await probe("closeFloat()");
 
     // an edit closes it
     await open(10, 1);
@@ -4184,7 +4513,7 @@ async function main() {
         assert.equal(readA(), "ne\ntwo\n");
         assert.equal(readB(), "ne\ntwo\n");
         assert.equal(
-          notices.slice(noticed).some((one) => /E37|E162/u.test(one.summary)),
+          notices.slice(noticed).some((one) => /E37/u.test(one.summary)),
           false,
         );
       }
@@ -4235,28 +4564,24 @@ async function main() {
         "the conflict",
         async () => (await probe("buffer()")).conflict,
       );
-      const beforeQuit = notices.length;
       if (keys === "ZZ") {
         await probe(`key("Z")`);
         await probe(`key("Z")`);
       } else {
         await probe(`ex(${JSON.stringify(keys.slice(3))})`);
       }
-      await until(`${keys}: the refused write's notice`, () =>
-        notices
-          .slice(beforeQuit)
-          .some((one) =>
-            /を保存しませんでした: ディスク上で変更されています$/u.test(
-              one.summary,
-            ),
-          ),
+      // Said at the cursor of the window that asked.
+      await until(`${keys}: the refused write said`, async () =>
+        /を保存しませんでした: ディスク上で変更されています。/u.test(
+          (await probe("cmdline()")).float ?? "",
+        ),
       );
       await sleep(150);
       assert.equal(readA(), "an Agent's\n");
       assert.equal((await probe("where()")).windows, 2, keys);
       assert.equal((await probe("buffer()")).modified, true, keys);
       assert.equal((await probe("where()")).path, a, keys);
-      assert.doesNotMatch((await message()) ?? "", /E37|E162/u);
+      assert.doesNotMatch((await message()) ?? "", /E37/u);
     }
     await emptied();
     assert.equal(await probe("outsideChanges()"), 0);
@@ -4307,16 +4632,19 @@ async function main() {
       await probe(`key("x")`);
       const before = notices.length;
       await probe(`ex("q")`);
-      await until(":q: the question", () =>
-        notices.slice(before).some((one) => one.actions?.length === 2),
+      await until(
+        ":q: the question",
+        async () => !!(await fileNotice("unsaved:")),
       );
-      const asked = notices
-        .slice(before)
-        .find((one) => one.actions?.length === 2);
-      assert.match(asked.summary, /only\.txt に保存していない変更があります$/u);
+      const asked = await fileNotice("unsaved:");
+      assert.equal(notices.length, before, "over the text, never a toast");
+      assert.match(
+        asked.summary,
+        /only\.txt" に保存していない変更があります$/u,
+      );
       assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
       assert.equal((await probe("session()")).windows, 1);
-      pressNotice(asked, answer);
+      await pressFileNotice(asked, answer);
       await until(`answer ${String(answer)}: the place closed`, closed);
       assert.equal(
         readFileSync(file, "utf8"),
@@ -4327,17 +4655,27 @@ async function main() {
     // (as :q!), its changes dropped.
     await fresh();
     await probe(`key("x")`);
-    const beforeKey = notices.length;
     await probe(`key("<C-w>")`);
     await probe(`key("q")`);
-    await until("<C-w>q: the question", () =>
-      notices.slice(beforeKey).some((one) => one.actions?.length === 2),
+    await until(
+      "<C-w>q: the question",
+      async () => !!(await fileNotice("unsaved:")),
     );
     assert.equal((await probe("session()")).windows, 1);
-    pressNotice(
-      notices.slice(beforeKey).find((one) => one.actions?.length === 2),
-      1,
+    // The changes undone, it goes; asked again, it is there again.
+    await probe(`key("u")`);
+    await until(
+      "undone: the question gone",
+      async () => (await fileNotice("unsaved:")) === undefined,
     );
+    await probe(`key("x")`);
+    await probe(`key("<C-w>")`);
+    await probe(`key("q")`);
+    await until(
+      "<C-w>q again: the question",
+      async () => !!(await fileNotice("unsaved:")),
+    );
+    await pressFileNotice(await fileNotice("unsaved:"), 1);
     await until("discarded: the place closed", closed);
     assert.equal((await kept())?.loaded, false);
     await bindKeys([]);
@@ -4372,7 +4710,7 @@ async function main() {
       async () => (await probe("session()")).windows === 0,
     );
     assert.equal(
-      notices.slice(before).some((one) => /E37|E162/u.test(one.summary)),
+      notices.slice(before).some((one) => /E37/u.test(one.summary)),
       false,
     );
     await emptied();
@@ -4392,14 +4730,14 @@ async function main() {
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
-      "E: rust の言語サーバーはどれもホバーを提供していません",
+      "E: rust の言語サーバーが設定されていません。:lsp add で追加できます",
     );
     // Said at the cursor, as VS Code says "No hover": not a notice.
     await until(
       "said at the cursor",
       async () =>
         (await probe("cmdline()")).float ===
-        "rust の言語サーバーはどれもホバーを提供していません",
+        "rust の言語サーバーが設定されていません。:lsp add で追加できます",
     );
     assert.deepEqual(notices.slice(beforeHover), []);
     await probe(`key("l")`);
@@ -4476,7 +4814,7 @@ async function main() {
     // for it again, which opens the buffer in the new one.
     const starts = fakeHost.starts;
     fakeHost.rpc.close();
-    win.webContents.send(CHANNELS.extensionHostState, {
+    win.webContents.send(EDITOR_HOST_CALLS.onExtensionHostState.channel, {
       roles: ["machine", "toolchain"],
       state: "disconnected",
       message: "the link dropped",
@@ -4637,7 +4975,7 @@ async function main() {
     assert.match(lines[4], /^untrusted-ls +.* +failed .*is not trusted/u);
     assert.match(
       lines[5],
-      /^pyright +.* +none .*go 用ではありません \(対応: python\)/u,
+      /^pyright +.* +none .*go 用ではありません（対応: python）/u,
     );
     assert.deepEqual(lines.slice(-2), [
       "問題:",
@@ -5008,7 +5346,7 @@ async function main() {
     );
     const starts = fakeHost.starts;
     fakeHost.rpc.close();
-    win.webContents.send(CHANNELS.extensionHostState, {
+    win.webContents.send(EDITOR_HOST_CALLS.onExtensionHostState.channel, {
       roles: ["machine", "toolchain"],
       state: "disconnected",
       message: "the link dropped",
@@ -5075,25 +5413,21 @@ async function main() {
     );
     assert.match(
       treeAsked.at(-1).title,
-      /remote\.asked はとても大きなファイルです \(12\.0 MB\)/u,
+      /remote\.asked はとても大きなファイルです（12\.0 MB）/u,
     );
-    // "Don't Open": refused, read-only, said in DevHub's notices.
+    // "Don't Open": refused, read-only, said in the text's place.
     await probe(`ex("bwipe!")`);
     treeAnswers.push(1);
     const beforeRefusal = notices.length;
     await probe(`open(${JSON.stringify(asked)})`);
-    await until("the refusal", () =>
-      notices
-        .slice(beforeRefusal)
-        .some(
-          (one) =>
-            one.key === undefined &&
-            /remote\.asked を開いていません$/u.test(one.summary) &&
-            /大きすぎるため \(12\.0 MB\) 開いていません/u.test(
-              one.detail ?? "",
-            ),
+    await until("the refusal", async () =>
+      /remote\.asked を開いていません.*大きすぎるため（12\.0 MB）開いていません.*それでも開く/su.test(
+        await page(
+          `document.querySelector(".devhub-editor-unread")?.textContent ?? ""`,
         ),
+      ),
     );
+    assert.equal(notices.length, beforeRefusal, "no notice beside it");
     assert.equal(await probe("value()"), "");
     // :e! reads it after all: a new model, in the large-file mode.
     await probe(`ex("e!")`);
@@ -5362,7 +5696,7 @@ async function main() {
     await until(`${what}: the classes`, async () =>
       (
         await page(
-          `[...document.querySelectorAll(".devhub-editor-window")].map((h) => [h.dataset.window, h.classList.contains("devhub-window-active")])`,
+          `[...document.querySelectorAll(".devhub-editor-window")].map((h) => [h.dataset.window, h.classList.contains("devhub-has-keys")])`,
         )
       ).every(([id, active]) => {
         const w = windows.find((x) => String(x.window) === id);
@@ -5648,8 +5982,7 @@ async function main() {
   // (`monaco/load.ts`) with options that start nothing by themselves
   // (`monaco/options.ts`). Fake providers feed them and only `editor.trigger`
   // commands drive them, run as a key's handler would run them. What these
-  // measure is the verdict in `docs/editor-extensions.md`, "Completion:
-  // Monaco's widget, spiked".
+  // hold is `docs/language-servers.md`'s, "Completion: Monaco's widget".
 
   const ITEMS = JSON.stringify([
     { label: "foo", detail: "fn()" },
@@ -5752,7 +6085,7 @@ async function main() {
     await probe("featuresOff()");
   };
 
-  await test("XM: the suggest widget opened, moved and accepted by commands alone; no key reaches it", async () => {
+  await test("Monaco's features: the suggest widget opened, moved and accepted by commands alone; no key reaches it", async () => {
     try {
       await openSuggest();
       let s = await suggest();
@@ -5805,7 +6138,7 @@ async function main() {
     }
   });
 
-  await test("XM: the control: without the page's listener <Down> moves Monaco's widget", async () => {
+  await test("Monaco's features: the control: without the page's listener <Down> moves Monaco's widget", async () => {
     try {
       await openSuggest();
       await probe("listen(false)");
@@ -5821,7 +6154,7 @@ async function main() {
     }
   });
 
-  await test("XM: undo stops: an accepted item in an insert, by the command and without its stops", async () => {
+  await test("Monaco's features: undo stops: an accepted item in an insert, by the command and without its stops", async () => {
     try {
       // Inside an insert the undo stops are Monaco's typing stops
       // (`docs/editor.md` "Undo"): a new element where the kind of edit
@@ -5833,7 +6166,7 @@ async function main() {
       await key("Escape");
       assert.equal(await probe("value()"), "fox\ny\n");
       const typing = await undoCount("fo\n");
-      console.log(`# XM undo: x<CR>y in an insert takes ${String(typing)} u`);
+      console.log(`# undo: x<CR>y in an insert takes ${String(typing)} u`);
       await openSuggest();
       await probe(`command("acceptSelectedSuggestion")`);
       await key("Escape");
@@ -5873,7 +6206,7 @@ async function main() {
         prefixThenItem.push(await undoCount("f\n"));
       }
       console.log(
-        `# XM undo: o, then an item, takes ${String(prefixThenItem[0])} u by the command, ${String(prefixThenItem[1])} without its stops`,
+        `# undo: o, then an item, takes ${String(prefixThenItem[0])} u by the command, ${String(prefixThenItem[1])} without its stops`,
       );
       // The command's stop before the item splits the insert there; without
       // it the prefix and the item are one step (the completion accepts that way).
@@ -5891,7 +6224,7 @@ async function main() {
     }
   });
 
-  await test("XM: N cursors: the item goes in at each cursor", async () => {
+  await test("Monaco's features: N cursors: the item goes in at each cursor", async () => {
     try {
       await probe(`setValue("fo\\nba\\nfo\\n")`);
       await probe(`setLanguage("plaintext")`);
@@ -5917,7 +6250,7 @@ async function main() {
     }
   });
 
-  await test("XM: an IME composition while the widget is open", async () => {
+  await test("Monaco's features: an IME composition while the widget is open", async () => {
     cdp.attach("1.3");
     try {
       await openSuggest();
@@ -5962,25 +6295,27 @@ async function main() {
     }
   });
 
-  await test("XM: <Esc> closes the widget, and outside insert mode it never opens", async () => {
+  await test("Monaco's features: <Esc> closes the widget, and outside insert mode it never opens", async () => {
     try {
       await openSuggest();
       await key("Escape");
       assert.equal(await probe("mode()"), "normal");
       await sleep(100);
       assert.equal((await suggest()).shown, false);
-      await onlyDevHubCarets("XM: after <Esc> with the widget open");
+      await onlyDevHubCarets(
+        "Monaco's features: after <Esc> with the widget open",
+      );
       await probe(`command("editor.action.triggerSuggest")`);
       await sleep(300);
       assert.equal((await suggest()).shown, false, "normal mode: readOnly");
-      await onlyDevHubCarets("XM: a trigger in normal mode");
+      await onlyDevHubCarets("Monaco's features: a trigger in normal mode");
       await noLeak("<Esc>");
     } finally {
       await featuresOff();
     }
   });
 
-  await test("XM: two windows: the command opens the widget in the current one", async () => {
+  await test("Monaco's features: two windows: the command opens the widget in the current one", async () => {
     try {
       await probe(`ex("vsplit")`);
       await openSuggest();
@@ -5997,7 +6332,7 @@ async function main() {
     }
   });
 
-  await test("XM: ghost text shown and accepted by commands only", async () => {
+  await test("Monaco's features: ghost text shown and accepted by commands only", async () => {
     try {
       await probe(`setValue("let x = \\n")`);
       await probe(`setLanguage("plaintext")`);
@@ -6035,14 +6370,14 @@ async function main() {
       await key("Escape");
       await sleep(200);
       assert.equal((await probe("ghost()")).text, "", "gone in normal mode");
-      await onlyDevHubCarets("XM: after ghost text");
+      await onlyDevHubCarets("Monaco's features: after ghost text");
       await noLeak("ghost text");
     } finally {
       await featuresOff();
     }
   });
 
-  await test("XM: markers drawn in the theme's error and warning roles", async () => {
+  await test("Monaco's features: markers drawn in the theme's error and warning roles", async () => {
     try {
       await probe(`setValue(${JSON.stringify(TEXT)})`);
       await probe(`fakeMarkers([[2, 9, 10, "error"], [3, 9, 10, "warning"]])`);
@@ -6066,7 +6401,7 @@ async function main() {
     }
   });
 
-  await test("XM: semantic tokens from a full-document provider take the theme's token rules", async () => {
+  await test("Monaco's features: semantic tokens from a full-document provider take the theme's token rules", async () => {
     try {
       await probe(`setValue(${JSON.stringify(TEXT)})`);
       await probe(`setLanguage("typescript")`);
@@ -6301,7 +6636,7 @@ async function main() {
     }
   });
 
-  await test("LS10: a server's items in Monaco's widget: as typed, <C-n> <C-y>, `.`, a trigger character, <C-e>, <Esc>, <C-x><C-o>, <CR> with and without a selection, editor.completion.auto false", async () => {
+  await test("a server's items in Monaco's widget: as typed, <C-n> <C-y>, `.`, a trigger character, <C-e>, <Esc>, <C-x><C-o>, <CR> with and without a selection, editor.completion.auto false", async () => {
     await emptied();
     fakeHost.provides = {
       name: "fake-ls",
@@ -6401,7 +6736,7 @@ async function main() {
       await until("the widget by <C-x><C-o>", shown);
       await key("Escape");
       assert.equal(await shown(), false);
-      await noLeak("LS10");
+      await noLeak("completion");
     } finally {
       await probe(`ex("set editor.completion.auto --unset")`);
       if (await shown()) await key("Escape");
@@ -6413,7 +6748,7 @@ async function main() {
     }
   });
 
-  await test("LS10: the focused item resolved: its docs beside the menu (editor.completion.documentation), its import applied on accept, or when the resolve answers after it", async () => {
+  await test("the focused item resolved: its docs beside the menu (editor.completion.documentation), its import applied on accept, or when the resolve answers after it", async () => {
     await emptied();
     fakeHost.provides = {
       name: "fake-ls",
@@ -6489,7 +6824,7 @@ async function main() {
       await sleep(300);
       assert.equal(await docs(), null);
       await key("Escape");
-      await noLeak("LS10 resolve");
+      await noLeak("completion resolved");
     } finally {
       await probe(`ex("set editor.completion.documentation --unset")`);
       await probe(`ex("set editor.completion.preselect --unset")`);
@@ -6504,7 +6839,7 @@ async function main() {
     }
   });
 
-  await test("LS2: diagnostics drawn as editor.diagnostics.* say (underline and signs by default, virtual text), and :diagnostics lists the Workspace's", async () => {
+  await test("diagnostics drawn as editor.diagnostics.* say (underline and signs by default, virtual text), and :diagnostics lists the Workspace's", async () => {
     await emptied();
     const file = join(scratch, "diagnosed.rs");
     writeFileSync(file, "fn main() {}\nlet x = 1;\n");
@@ -6660,7 +6995,7 @@ async function main() {
         ].join("\n"),
         `the message: ${String(await probe("message()"))}`,
       );
-      await noLeak("LS2 diagnostics");
+      await noLeak("diagnostics");
     } finally {
       fakeHost.allDiagnostics = [];
       await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
@@ -6749,7 +7084,7 @@ async function main() {
     }
   });
 
-  await test("CP1: a server's ghost text: asked after typing, drawn in the theme, <Tab> and `.`, <D-Right>, <C-]>, cancelled by <Esc>", async () => {
+  await test("a server's ghost text: asked after typing, drawn in the theme, <Tab> and `.`, <D-Right>, <C-]>, cancelled by <Esc>", async () => {
     await emptied();
     fakeHost.provides = {
       name: "fake-ls",
@@ -6871,8 +7206,8 @@ async function main() {
       await until("cancelled", () => fakeHost.cancels.length > 0);
       assert.deepEqual(failures.slice(failedBefore), []);
       assert.deepEqual(notices.slice(noticedBefore), []);
-      await onlyDevHubCarets("CP1: after ghost text");
-      await noLeak("CP1");
+      await onlyDevHubCarets("after ghost text");
+      await noLeak("ghost text");
     } finally {
       fakeHost.inlineSlow = false;
       if (!MAC) await bindKeys([]);
@@ -6885,7 +7220,7 @@ async function main() {
     }
   });
 
-  await test("LS12: a server's semantic tokens are drawn in the theme's rules, by type and modifier", async () => {
+  await test("a server's semantic tokens are drawn in the theme's rules, by type and modifier", async () => {
     await emptied();
     fakeHost.provides = {
       name: "fake-ls",
@@ -6945,7 +7280,7 @@ async function main() {
           now !== null && hex(now) === `#${String(rule("variable.readonly"))}`
         );
       });
-      await noLeak("LS12");
+      await noLeak("semantic tokens");
     } finally {
       fakeHost.provides = { name: "fake-ls", features: ["hover"] };
       fakeHost.tokens = [];
@@ -6956,7 +7291,7 @@ async function main() {
     }
   });
 
-  await test("XM: the widget's look in each theme", async () => {
+  await test("Monaco's features: the widget's look in each theme", async () => {
     try {
       for (const name of ["DevHub Light", "DevHub Dark"]) {
         wear(name);
@@ -7031,7 +7366,7 @@ async function main() {
 
   // A press on a row is `<C-y>`: the engine accepts it, so nothing
   // changes outside it, and `.` types it again.
-  await test("XM, LS10: a click on a row accepts it through the engine, as <C-y>", async () => {
+  await test("a click on a row accepts it through the engine, as <C-y>", async () => {
     try {
       await openSuggest();
       const outside = await probe("outsideChanges()");
@@ -7125,7 +7460,7 @@ async function main() {
     await key("Enter");
     const before = (await probe("session()")).windows;
     const beforeToggle = notices.length;
-    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    win.webContents.send(EDITOR_CALLS.onEditorToggleMarkdownPreview.channel);
     await until("the refusal", () =>
       notices
         .slice(beforeToggle)
@@ -7145,7 +7480,7 @@ async function main() {
     );
     assert.deepEqual(told(), [...new Set(told())]);
     const source = (await probe("windows()")).find((w) => w.current);
-    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    win.webContents.send(EDITOR_CALLS.onEditorToggleMarkdownPreview.channel);
     await until("the preview", async () =>
       page(`!!document.querySelector(".devhub-editor-preview h1")`),
     );
@@ -7229,7 +7564,7 @@ async function main() {
         )) > 0,
     );
     // Asked again: the window goes, the file's stays.
-    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    win.webContents.send(EDITOR_CALLS.onEditorToggleMarkdownPreview.channel);
     await until("closed", async () =>
       page(`!document.querySelector(".devhub-editor-preview")`),
     );
@@ -7287,8 +7622,8 @@ async function main() {
         }, true);`);
     const outline = () =>
       page(`(() => {
-        const el = document.querySelector(".page-drop-mark");
-        if (!el || el.hidden) return { heard: heardDrags.slice(-6) };
+        const el = document.querySelector(".drop-mark:not([data-leaving])");
+        if (!el) return { heard: heardDrags.slice(-6) };
         const r = el.getBoundingClientRect();
         return { shown: true, x: r.x, width: r.width, heard: heardDrags.slice(-6) };
       })()`);
@@ -7557,7 +7892,7 @@ async function main() {
       await shot(`${base}-picker-grep`);
       await key("Escape");
     }
-    // The file tree, in both themes (FT1).
+    // The file tree, in both themes.
     const project = mkdtempSync(join(scratch, "devhub-"));
     for (const [path, text] of [
       ["src/editor/page/fileTree/tree.ts", TS],

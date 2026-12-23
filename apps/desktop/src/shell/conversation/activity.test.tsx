@@ -8,11 +8,15 @@ import {
   activityLabel,
   deriveActivity,
   estimateTokens,
-  formatElapsed,
-  formatTokens,
   isRestoring,
 } from "./activity";
-import { assistant, put, tool, transcriptOf, user } from "./transcriptFixtures";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
 
 afterEach(cleanup);
 
@@ -24,28 +28,28 @@ const RUNNING: ConversationEvent = {
 describe("deriveActivity", () => {
   it("is nothing when idle", () => {
     expect(
-      deriveActivity(transcriptOf([put(user("u", "hi"))])),
+      deriveActivity(foldedTranscript([entryEvent(user("u", "hi"))]), false),
     ).toBeUndefined();
   });
   it("is thinking while awaiting the first token", () => {
-    const t = transcriptOf([put(user("u", "hi")), RUNNING]);
-    expect(deriveActivity(t)).toEqual({ phase: "thinking" });
+    const t = foldedTranscript([entryEvent(user("u", "hi")), RUNNING]);
+    expect(deriveActivity(t, false)).toEqual({ phase: "thinking" });
   });
   it("tells thinking from responding by the streaming block", () => {
-    const thinking = transcriptOf([
-      put(user("u", "hi")),
+    const thinking = foldedTranscript([
+      entryEvent(user("u", "hi")),
       RUNNING,
-      put(
+      entryEvent(
         assistant("a", [{ kind: "thinking", text: "hmm" }], {
           streaming: true,
         }),
       ),
     ]);
-    expect(deriveActivity(thinking)).toEqual({ phase: "thinking" });
-    const text = transcriptOf([
-      put(user("u", "hi")),
+    expect(deriveActivity(thinking, false)).toEqual({ phase: "thinking" });
+    const text = foldedTranscript([
+      entryEvent(user("u", "hi")),
       RUNNING,
-      put(
+      entryEvent(
         assistant(
           "a",
           [
@@ -56,22 +60,26 @@ describe("deriveActivity", () => {
         ),
       ),
     ]);
-    expect(deriveActivity(text)).toEqual({ phase: "responding" });
+    expect(deriveActivity(text, false)).toEqual({ phase: "responding" });
   });
   it("names a running tool", () => {
-    const t = transcriptOf([
-      put(user("u", "hi")),
+    const t = foldedTranscript([
+      entryEvent(user("u", "hi")),
       RUNNING,
-      put(tool("t", "Bash: ls", { status: "running" })),
+      entryEvent(tool("t", "Bash: ls", { status: "running" })),
     ]);
-    expect(activityLabel(deriveActivity(t)!)).toBe("Bash を実行中…");
+    expect(activityLabel(deriveActivity(t, false)!)).toBe("Bash を実行中…");
   });
-  it("is the past being read before any turn, until a broken conversation stops reading it", () => {
+  it("is nothing while the past is being read, whatever turn it shows, until a broken conversation stops reading it", () => {
     const restoring: ConversationEvent = { type: "restoring", restoring: true };
-    const t = transcriptOf([restoring, put(user("u", "hi")), RUNNING]);
-    expect(deriveActivity(t)).toEqual({ phase: "restoring" });
-    expect(activityLabel(deriveActivity(t)!)).toBe("会話を読み込み中…");
-    const broken = transcriptOf([
+    const t = foldedTranscript([
+      restoring,
+      entryEvent(user("u", "hi")),
+      RUNNING,
+    ]);
+    expect(isRestoring(t, false)).toBe(true);
+    expect(deriveActivity(t, false)).toBeUndefined();
+    const broken = foldedTranscript([
       restoring,
       {
         type: "state",
@@ -81,24 +89,18 @@ describe("deriveActivity", () => {
         },
       },
     ]);
-    expect(isRestoring(broken)).toBe(false);
-    expect(deriveActivity(broken)).toBeUndefined();
+    expect(isRestoring(broken, false)).toBe(false);
+    expect(deriveActivity(broken, false)).toBeUndefined();
   });
 });
 
-describe("formatting and tokens", () => {
-  it("formats", () => {
-    expect(formatElapsed(12_900)).toBe("12 秒");
-    expect(formatElapsed(125_000)).toBe("2 分 05 秒");
-    expect(formatTokens(850)).toBe("850");
-    expect(formatTokens(1200)).toBe("1.2k");
-  });
+describe("tokens", () => {
   it("estimates from streamed text since the last message", () => {
-    const t = transcriptOf([
-      put(assistant("old", "x".repeat(4000))),
-      put(user("u", "hi")),
+    const t = foldedTranscript([
+      entryEvent(assistant("old", "x".repeat(4000))),
+      entryEvent(user("u", "hi")),
       RUNNING,
-      put(
+      entryEvent(
         assistant("a", [{ kind: "thinking", text: "y".repeat(400) }], {
           streaming: true,
         }),
@@ -111,7 +113,11 @@ describe("formatting and tokens", () => {
 describe("ActivityLine", () => {
   it("draws nothing when idle, the phase and elapsed time when running", () => {
     const { container, rerender } = render(
-      <ActivityLine transcript={transcriptOf([])} />,
+      <ActivityLine
+        partial={false}
+        transcript={foldedTranscript([])}
+        awaited={undefined}
+      />,
     );
     // Idle, only the line's room is kept: empty, and not announced.
     expect(container.querySelector(".conversation-activity")).toBeNull();
@@ -121,7 +127,9 @@ describe("ActivityLine", () => {
     // A turn whose start nothing recorded: what it does, and no time.
     rerender(
       <ActivityLine
-        transcript={transcriptOf([put(user("u", "hi")), RUNNING])}
+        partial={false}
+        transcript={foldedTranscript([entryEvent(user("u", "hi")), RUNNING])}
+        awaited={undefined}
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(/^思考中…$/);
@@ -134,11 +142,13 @@ describe("ActivityLine", () => {
     };
     render(
       <ActivityLine
-        transcript={transcriptOf([
-          put(user("u", "hi")),
+        partial={false}
+        transcript={foldedTranscript([
+          entryEvent(user("u", "hi")),
           started,
-          put(tool("t", "Bash: sleep 300", { status: "running" })),
+          entryEvent(tool("t", "Bash: sleep 300", { status: "running" })),
         ])}
+        awaited={undefined}
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(

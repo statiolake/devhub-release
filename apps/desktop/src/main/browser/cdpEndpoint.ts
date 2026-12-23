@@ -2,7 +2,7 @@
  * The CDP endpoint: a browser-level DevTools endpoint DevHub synthesises over
  * its pages' `webContents.debugger`, so Playwright (`connectOverCDP`, and
  * Playwright MCP's `--cdp-endpoint`) can drive an Agent's browser
- * (`docs/browser.md`, "What (a) really takes").
+ * (`docs/browser.md`, "How Agents drive it: the CDP endpoint").
  *
  * DevHub never opens Chromium's own `remote-debugging-port`: that endpoint
  * names every web contents in the process, DevHub's own pages included. This
@@ -27,7 +27,7 @@
  *   touches the document (no secret is filled into it), and on a page DevHub
  *   filled a secret into every command is refused until the document goes.
  *   Everything sent to the Agent — results and events, `Network` bodies
- *   included — is masked by main's redaction set first (`mask`).
+ *   included — is masked first (`secrets/handedOut.ts`).
  * - **Targets.** The Agent's tabs that are loaded (`targets`). A tab kept
  *   from the last run and not loaded yet (`BrowserTab.unloaded`) is none:
  *   it has no page for a debugger, and a connection's auto-attach must not
@@ -39,18 +39,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
+import { handedOut } from "../secrets/handedOut.js";
+import { act, agentCommand, type Doing } from "./agentAct.js";
 import { typedLength } from "./audit.js";
-import { NotTheAgentsTurn } from "./control.js";
-import { LockedPage } from "./documentGuard.js";
+import { electronCookie, outsideCookie } from "./cookieShapes.js";
 import type { MuxClient } from "./debuggerMux.js";
-import {
-	agentNavigable,
-	notNavigableMessage,
-	PolicyRefusal,
-	refusedMethodMessage,
-} from "./policy.js";
+import { filesToHand, type PageFile } from "./pageFile.js";
+import { NotAllowed, PolicyRefusal, draggedFiles } from "./policy.js";
 import { targetIdOf, type WorkspaceBrowser, type BrowserTab } from "./types.js";
 import { acceptWebSocket, type WebSocketConnection } from "./websocket.js";
+import { Refusal } from "../../model/refusal.js";
+import { failureText } from "../../model/failure.js";
 
 /** The one browser context there is: DevHub's profile. */
 const CONTEXT_ID = "DEVHUB-BROWSER";
@@ -67,8 +67,6 @@ export interface CdpEndpointOptions {
 	browserFor(agentId: string): WorkspaceBrowser | undefined;
 	/** The product line, as `Browser.getVersion` says it. */
 	readonly version: { readonly product: string; readonly jsVersion: string };
-	/** Every secret value DevHub handed out, masked in what an Agent is sent. */
-	mask?(text: string): string;
 }
 
 export class CdpEndpoint {
@@ -91,18 +89,34 @@ export class CdpEndpoint {
 		});
 		server.on("upgrade", (request, socket, head) => {
 			const token = this.admit(request);
-			const agentId = token === undefined ? undefined : this.tokens.get(token);
-			if (agentId === undefined) {
+			if (token === undefined) {
 				socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
 				return;
 			}
-			const browser = this.options.browserFor(agentId);
-			if (browser === undefined || browser.control.isOff()) {
-				socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+			const agentId = this.tokens.get(token);
+			const browser =
+				agentId === undefined ? undefined : this.options.browserFor(agentId);
+			if (agentId === undefined || browser === undefined) {
+				refuseUpgrade(socket, URL_GONE);
 				return;
 			}
-			const connection = acceptWebSocket(request, socket, head);
-			if (connection !== undefined) this.serve(agentId, browser, connection);
+			act(
+				browser,
+				{
+					agentId,
+					road: "cdp",
+					action: "connect",
+					person: "goes on",
+					quiet: true,
+				},
+				async () => {
+					const connection = acceptWebSocket(request, socket, head);
+					if (connection !== undefined)
+						this.serve(agentId, browser, connection);
+				},
+			).catch((failure: unknown) => {
+				refuseUpgrade(socket, failureText(failure));
+			});
 		});
 		this.server = server;
 		await new Promise<void>((resolve, reject) => {
@@ -147,24 +161,25 @@ export class CdpEndpoint {
 		return `ws://127.0.0.1:${String(port)}/devtools/browser/${token}`;
 	}
 
-	/** The Agent ended, or was disconnected: its token goes, and its connections close. */
 	/** The Agents with a token or a connection. */
 	agents(): string[] {
 		return [...new Set([...this.tokens.values(), ...this.connections.keys()])];
 	}
 
-	revoke(agentId: string): void {
+	/** `agentId`'s token goes, and its connections close, told `why`. */
+	revoke(agentId: string, why: Disconnected): void {
 		for (const [token, owner] of [...this.tokens]) {
 			if (owner === agentId) this.tokens.delete(token);
 		}
 		for (const connection of this.connections.get(agentId) ?? []) {
-			connection.close(1008, "disconnected by the person");
+			connection.close(1008, DISCONNECTED[why]);
 		}
 		this.connections.delete(agentId);
 	}
 
 	close(): void {
-		for (const agentId of [...this.connections.keys()]) this.revoke(agentId);
+		for (const agentId of [...this.connections.keys()])
+			this.revoke(agentId, "quit");
 		this.server?.close();
 		this.server = undefined;
 	}
@@ -183,7 +198,6 @@ export class CdpEndpoint {
 			browser,
 			connection,
 			this.options.version,
-			this.options.mask,
 		);
 		connection.onClose(() => {
 			set.delete(connection);
@@ -193,6 +207,54 @@ export class CdpEndpoint {
 	}
 }
 
+/** What a client is told whose URL's token is no Agent's now. */
+const URL_GONE =
+	"この CDP の URL はもう使えない (ブラウザの許可が外れたか、そのエージェントが終わった)。同じ URL で繰り返さず、'devhub --tell browser cdp-endpoint' で今の URL を取り直す。許可がなければ、頼み方をその答えが言う。";
+
+/** An upgrade refused, with why as its body: Playwright prints it with its error. */
+function refuseUpgrade(socket: Duplex, why: string): void {
+	const body = Buffer.from(`${why}\n`, "utf8");
+	socket.end(
+		Buffer.concat([
+			Buffer.from(
+				`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${String(body.length)}\r\nConnection: close\r\n\r\n`,
+			),
+			body,
+		]),
+	);
+}
+
+/** Why an Agent's connections were closed (`CdpEndpoint.revoke`). */
+export type Disconnected = "person" | "settings" | "ended" | "quit";
+
+/** The same, as the program at the other end reads it: a close's reason holds 123 bytes. */
+const DISCONNECTED: Readonly<Record<Disconnected, string>> = {
+	person:
+		"the person took a browser permission from this agent: see 'devhub --tell browser status'",
+	settings:
+		"the settings no longer give this agent a browser permission: see 'devhub --tell browser status'",
+	ended: "the agent this endpoint was for has ended",
+	quit: "DevHub is quitting",
+};
+
+/**
+ * The commands to the browser itself that are acts of the Agent's, always
+ * logged, and whether each waits while the person has the browser.
+ */
+const BROWSER_ACTS: Readonly<Record<string, "waits" | "goes on">> = {
+	"Target.createTarget": "waits",
+	"Target.closeTarget": "waits",
+	"Target.activateTarget": "waits",
+	"Storage.getCookies": "goes on",
+	"Storage.setCookies": "waits",
+	"Storage.clearCookies": "waits",
+};
+
+const DOWNLOADS_KEPT =
+	"何も変えていない。ダウンロードの保存先は DevHub が決める ('devhub --tell browser downloads' で見る)。";
+const PERMISSIONS_KEPT =
+	"サイトへの許可 (カメラ、通知など) はマスターが答えるもので、エージェントが代わりに答えることはできない。ページが求めれば、DevHub がマスターに聞く。";
+
 interface PageSession {
 	readonly tab: BrowserTab;
 	readonly client: MuxClient;
@@ -201,15 +263,18 @@ interface PageSession {
 }
 
 /** One CDP connection: its sessions, and the tabs it follows. */
-class CdpSession {
+export class CdpSession {
 	private readonly agentId: string;
 	private readonly browser: WorkspaceBrowser;
 	private readonly connection: WebSocketConnection;
 	private readonly version: CdpEndpointOptions["version"];
-	private readonly mask: (text: string) => string;
 	private readonly sessions = new Map<string, PageSession>();
 	private readonly attached = new Map<number, string>();
 	private autoAttach = false;
+	/** The files of the drag under way: as the Agent named them, and as allowed. */
+	private dragged:
+		| { readonly asked: string; readonly files: readonly PageFile[] }
+		| undefined;
 	private readonly unsubscribe: Array<() => void> = [];
 
 	constructor(
@@ -217,13 +282,11 @@ class CdpSession {
 		browser: WorkspaceBrowser,
 		connection: WebSocketConnection,
 		version: CdpEndpointOptions["version"],
-		mask: (text: string) => string = (text) => text,
 	) {
 		this.agentId = agentId;
 		this.browser = browser;
 		this.connection = connection;
 		this.version = version;
-		this.mask = mask;
 		connection.onMessage((text) => {
 			void this.receive(text);
 		});
@@ -245,7 +308,7 @@ class CdpSession {
 
 	/** The one place a message leaves for the Agent: masked first. */
 	private out(message: Record<string, unknown>): void {
-		this.connection.send(this.mask(JSON.stringify(message)));
+		this.connection.send(JSON.stringify(handedOut.masked(message)));
 	}
 
 	private async receive(text: string): Promise<void> {
@@ -272,122 +335,169 @@ class CdpSession {
 			});
 		};
 		try {
-			if (sessionId !== undefined) {
-				const session = this.sessions.get(sessionId);
-				if (session === undefined) {
-					fail(`No session with given id: ${sessionId}`);
-					return;
-				}
-				reply(await this.pageCommand(session, method, params));
-				return;
-			}
-			reply(await this.browserCommand(method, params));
+			reply(await this.command(method, params, sessionId));
 		} catch (failure) {
-			const why = failure instanceof Error ? failure.message : String(failure);
-			const refused =
-				failure instanceof PolicyRefusal ||
-				failure instanceof NotTheAgentsTurn ||
-				failure instanceof LockedPage;
-			if (refused || !(failure instanceof Error)) {
-				this.browser.audit.record({
-					agentId: this.agentId,
-					road: "cdp",
-					action: method,
-					outcome: "refused",
-					detail: why,
-				});
-			}
-			fail(why);
+			fail(failureText(failure));
 		}
+	}
+
+	/**
+	 * One command the Agent sent. One to a page waits while the person has
+	 * the browser, as do those that act on its tabs and cookies; the rest is
+	 * how a client finds its way, logged only when refused or failed.
+	 */
+	private command(
+		method: string,
+		params: Record<string, unknown>,
+		sessionId: string | undefined,
+	): Promise<unknown> {
+		const length = typedLength(method, params);
+		const forBrowser = sessionId === undefined;
+		return act(
+			this.browser,
+			{
+				agentId: this.agentId,
+				road: "cdp",
+				action: method,
+				...((method === "Page.navigate" || method === "Target.createTarget") &&
+				typeof params["url"] === "string"
+					? { target: params["url"] }
+					: {}),
+				...(length === undefined ? {} : { textLength: length }),
+				label: method,
+				person:
+					forBrowser && BROWSER_ACTS[method] !== "waits" ? "goes on" : "waits",
+				quiet: forBrowser && BROWSER_ACTS[method] === undefined,
+			},
+			async (doing) => {
+				if (forBrowser) return this.browserCommand(method, params, doing);
+				const session = this.sessions.get(sessionId);
+				if (session === undefined)
+					throw new Refusal(`No session with given id: ${sessionId}`);
+				return this.pageCommand(session, method, params, doing);
+			},
+		);
 	}
 
 	private async pageCommand(
 		session: PageSession,
 		method: string,
 		params: Record<string, unknown>,
+		doing: Doing,
 	): Promise<unknown> {
-		const length = typedLength(method, params);
-		const result = await this.browser.control.held(method, async () => {
-			// Every command here is the Agent's own: refused on a page DevHub
-			// filled a secret into, and what scripts the page remembered.
-			const guard = session.tab.mux.guard;
-			guard.agentCommand(method, params);
-			void session.tab.mux.watchDocuments().catch(() => undefined);
-			// The Agent operates the page from its first command on it in a
-			// turn (`agentHold.ts`).
-			this.browser.touch(session.tab, this.agentId);
-			// Playwright's `page.bringToFront()`: the tab in front of DevHub's
-			// browser, as `Target.activateTarget` — never Chromium's own, which
-			// focuses the web contents and so takes the person's keyboard
-			// (`policy.ts`). A frame's session has no front to come to.
-			if (method === "Page.bringToFront" && session.child === undefined) {
-				this.browser.activate(session.tab.id);
-				return {};
-			}
-			// The page's file chooser is DevHub's while an Agent has it
-			// (`DebuggerMux.holdChoosers`): Playwright's own interception is
-			// already so, and its `fileChooserOpened` comes as it would.
-			if (method === "Page.setInterceptFileChooserDialog") return {};
-			// A page's dialog is DevHub's question (`pageDialogs.ts`): the
-			// Agent's answer answers it there — the pane's question taken
-			// down, the answer logged — never Chromium's alone, which would
-			// leave the question standing. Chromium tells
-			// `Page.javascriptDialogClosed` as it would.
-			if (method === "Page.handleJavaScriptDialog") {
-				if (session.child !== undefined)
-					throw new Error(
-						"Page.handleJavaScriptDialog はページのセッションに送る (フレームのセッションではない)。",
-					);
-				this.browser.answerDialog(
-					session.tab,
-					params["accept"] === true,
-					typeof params["promptText"] === "string"
-						? params["promptText"]
-						: undefined,
-					"cdp",
+		doing.about(session.tab);
+		// Every command here is the Agent's own.
+		agentCommand(session.tab, method, params, session.child);
+		doing.on(session.tab);
+		// Playwright's `page.bringToFront()`: the tab in front of DevHub's
+		// browser, as `Target.activateTarget` — never Chromium's own, which
+		// focuses the web contents and so takes the person's keyboard
+		// (`policy.ts`). A frame's session has no front to come to.
+		if (method === "Page.bringToFront" && session.child === undefined) {
+			this.browser.activate(session.tab.id);
+			return {};
+		}
+		// The page's file chooser is DevHub's while an Agent has it
+		// (`DebuggerMux.holdChoosers`): Playwright's own interception is
+		// already so, and its `fileChooserOpened` comes as it would.
+		if (method === "Page.setInterceptFileChooserDialog") return {};
+		// A page's dialog is DevHub's question (`pageDialogs.ts`): the
+		// Agent's answer answers it there — the pane's question taken
+		// down, the answer logged — never Chromium's alone, which would
+		// leave the question standing. Chromium tells
+		// `Page.javascriptDialogClosed` as it would.
+		if (method === "Page.handleJavaScriptDialog") {
+			if (session.child !== undefined)
+				throw new Refusal(
+					"Page.handleJavaScriptDialog はページのセッションに送る (フレームのセッションではない)。",
 				);
-				return {};
-			}
-			// An input's files go as the person allows (`policy.ts`):
-			// Playwright's `setInputFiles` is `file-upload` by another road.
-			if (method === "DOM.setFileInputFiles") {
-				const { files, ...node } = params;
-				if (
-					!Array.isArray(files) ||
-					!files.every((one): one is string => typeof one === "string")
-				)
-					throw new Error(
-						"DOM.setFileInputFiles には files (パスのリスト) を渡す。",
-					);
-				await this.browser.sendFiles(session.tab, {
-					paths: files,
-					node,
-					...(session.child === undefined ? {} : { sessionId: session.child }),
-				});
-				return {};
-			}
-			const answer = await session.client.send(method, params, session.child);
-			guard.agentAnswered(method, answer);
-			return answer;
-		});
-		this.browser.audit.record({
-			agentId: this.agentId,
-			road: "cdp",
-			tab: session.tab.id,
-			url: session.tab.contents.getURL(),
-			action: method,
-			...(method === "Page.navigate" && typeof params["url"] === "string"
-				? { target: params["url"] }
-				: {}),
-			...(length === undefined ? {} : { textLength: length }),
-			outcome: "ok",
-		});
-		return result;
+			this.browser.answerDialog(
+				session.tab,
+				params["accept"] === true,
+				typeof params["promptText"] === "string"
+					? params["promptText"]
+					: undefined,
+				"cdp",
+			);
+			return {};
+		}
+		// An input's files go as the person allows (`policy.ts`):
+		// Playwright's `setInputFiles` is `file-upload` by another road.
+		if (method === "DOM.setFileInputFiles") {
+			const { files, ...node } = params;
+			if (
+				!Array.isArray(files) ||
+				!files.every((one): one is string => typeof one === "string")
+			)
+				throw new Refusal(
+					"DOM.setFileInputFiles には files (パスのリスト) を渡す。",
+				);
+			await this.browser.sendFiles(session.tab, {
+				paths: files,
+				node,
+				...(session.child === undefined ? {} : { sessionId: session.child }),
+			});
+			return {};
+		}
+		// So do a drag's: asked for once, and dropped as allowed.
+		const dragged = draggedFiles(method, params);
+		if (dragged !== undefined) {
+			await this.dragFiles(session, params, dragged);
+			return {};
+		}
+		const { guard } = session.tab.mux;
+		const fills = guard.fills();
+		const answer = await guard.sending(method, params, session.child, () =>
+			session.client.send(method, params, session.child),
+		);
+		// A secret was filled in while it was under way.
+		if (guard.filledSince(fills)) throw guard.lockedPage();
+		return answer;
+	}
+
+	/**
+	 * A drag that carries files, over a page: the person allows them at its
+	 * first event, as they allow an input's, and what they allowed is what
+	 * that page is handed until the drop: another page in the tab is asked
+	 * for anew.
+	 */
+	private async dragFiles(
+		session: PageSession,
+		params: Record<string, unknown>,
+		named: readonly string[],
+	): Promise<void> {
+		const { guard } = session.tab.mux;
+		const drag = () =>
+			JSON.stringify([session.tab.id, guard.document(), named]);
+		const asked = drag();
+		if (this.dragged?.asked !== asked) {
+			const files = await this.browser.allowFiles(session.tab, named);
+			if (drag() !== asked)
+				throw new Refusal(
+					"承認を待つあいだにページが変わったため、ファイルは渡していない。今のページに渡すなら、ドラッグを dragEnter から始め直す。",
+				);
+			this.dragged = { asked, files };
+		}
+		const files = await filesToHand(this.dragged.files).catch(
+			(error: unknown) => {
+				// Not the files allowed any more: the drag begins anew, asked for.
+				this.dragged = undefined;
+				throw error;
+			},
+		);
+		if (params["type"] === "drop" || params["type"] === "dragCancel")
+			this.dragged = undefined;
+		await session.tab.mux.devhub(
+			"Input.dispatchDragEvent",
+			{ ...params, data: { ...(params["data"] as object), files } },
+			session.child,
+		);
 	}
 
 	private async browserCommand(
 		method: string,
 		params: Record<string, unknown>,
+		doing: Doing,
 	): Promise<unknown> {
 		switch (method) {
 			case "Browser.getVersion":
@@ -407,12 +517,17 @@ class CdpSession {
 				}
 				return {};
 			case "Target.setDiscoverTargets":
+				return {};
 			case "Browser.setDownloadBehavior":
+				// Playwright sends it as it connects, and gives up on an error.
+				doing.unheeded(DOWNLOADS_KEPT);
+				return {};
 			case "Browser.grantPermissions":
 			case "Browser.resetPermissions":
-				// Downloads go where the person's do; permissions are the
-				// person's to answer (`session.ts`). Said done, changing nothing.
-				return {};
+				throw new PolicyRefusal(
+					method,
+					`${method} は使えない。${PERMISSIONS_KEPT}`,
+				);
 			case "Target.getTargetInfo":
 				if (typeof params["targetId"] === "string") {
 					const tab = await this.tabByTarget(params["targetId"]);
@@ -439,31 +554,24 @@ class CdpSession {
 			case "Target.createTarget": {
 				const url =
 					typeof params["url"] === "string" ? params["url"] : "about:blank";
-				if (!agentNavigable(url))
-					throw new Error(`Target.createTarget: ${notNavigableMessage(url)}`);
-				const tab = await this.browser.control.held("Target.createTarget", () =>
-					this.browser.openTab(url, { disposition: "foreground" }),
-				);
-				this.browser.touch(tab, this.agentId);
-				this.browser.audit.record({
-					agentId: this.agentId,
-					road: "cdp",
-					tab: tab.id,
-					action: "Target.createTarget",
-					target: url,
-					outcome: "ok",
+				const tab = await this.browser.openTab(url, {
+					disposition: "foreground",
 				});
+				doing.on(tab);
 				// The tab's arrival attached it (`onTabAdded`) when auto-attach is on.
 				return { targetId: await targetIdOf(tab) };
 			}
-			case "Target.closeTarget":
+			case "Target.closeTarget": {
+				const tab = await this.tabByTarget(params["targetId"]);
+				doing.about(tab);
+				this.browser.closeTab(tab.id);
+				return { success: true };
+			}
 			case "Target.activateTarget": {
 				const tab = await this.tabByTarget(params["targetId"]);
-				await this.browser.control.held(method, async () => {
-					if (method === "Target.closeTarget") this.browser.closeTab(tab.id);
-					else this.browser.activate(tab.id);
-				});
-				return method === "Target.closeTarget" ? { success: true } : {};
+				doing.about(tab);
+				this.browser.activate(tab.id);
+				return {};
 			}
 			case "Target.attachToTarget": {
 				const tab = await this.tabByTarget(params["targetId"]);
@@ -486,22 +594,18 @@ class CdpSession {
 				const cookies = Array.isArray(params["cookies"])
 					? params["cookies"]
 					: [];
-				await this.browser.control.held(method, () =>
-					this.browser.setCookies(cookies.map(electronCookie)),
-				);
+				await this.browser.setCookies(cookies.map(electronCookie));
 				return {};
 			}
 			case "Storage.clearCookies":
-				await this.browser.control.held(method, () =>
-					this.browser.clearCookies(),
-				);
+				await this.browser.clearCookies();
 				return {};
 			case "Target.createBrowserContext":
-				throw new Error(
+				throw new NotAllowed(
 					"DevHub のブラウザのプロファイルはマスターのもの 1 つだけで、新しいコンテキストは作れない。",
 				);
 			case "Browser.close":
-				throw new Error(
+				throw new NotAllowed(
 					"マスターのブラウザはエージェントが閉じるものではない。自分のタブは Target.closeTarget で閉じる。",
 				);
 			default:
@@ -617,60 +721,9 @@ class CdpSession {
 
 /** An Electron cookie, as CDP's `Network.Cookie`. */
 function cdpCookie(cookie: Electron.Cookie): Record<string, unknown> {
-	const value = `${cookie.name}=${cookie.value}`;
 	return {
-		name: cookie.name,
-		value: cookie.value,
-		domain: cookie.domain ?? "",
-		path: cookie.path ?? "/",
-		expires: cookie.expirationDate ?? -1,
-		size: value.length,
-		httpOnly: cookie.httpOnly ?? false,
-		secure: cookie.secure ?? false,
+		...outsideCookie(cookie),
+		size: `${cookie.name}=${cookie.value}`.length,
 		session: cookie.session ?? true,
-		...(cookie.sameSite === "unspecified" || cookie.sameSite === undefined
-			? {}
-			: {
-					sameSite:
-						cookie.sameSite === "no_restriction"
-							? "None"
-							: cookie.sameSite === "lax"
-								? "Lax"
-								: "Strict",
-				}),
 	};
 }
-
-/** A CDP `CookieParam`, as Electron sets one. */
-function electronCookie(raw: unknown): Electron.CookiesSetDetails {
-	const cookie = (raw ?? {}) as Record<string, unknown>;
-	const domain =
-		typeof cookie["domain"] === "string" ? cookie["domain"] : undefined;
-	const secure = cookie["secure"] === true;
-	const url =
-		typeof cookie["url"] === "string"
-			? cookie["url"]
-			: `${secure ? "https" : "http"}://${(domain ?? "localhost").replace(/^\./u, "")}${typeof cookie["path"] === "string" ? cookie["path"] : "/"}`;
-	const sameSite = cookie["sameSite"];
-	return {
-		url,
-		name: typeof cookie["name"] === "string" ? cookie["name"] : "",
-		value: typeof cookie["value"] === "string" ? cookie["value"] : "",
-		...(domain === undefined ? {} : { domain }),
-		...(typeof cookie["path"] === "string" ? { path: cookie["path"] } : {}),
-		secure,
-		httpOnly: cookie["httpOnly"] === true,
-		...(typeof cookie["expires"] === "number" && cookie["expires"] > 0
-			? { expirationDate: cookie["expires"] }
-			: {}),
-		...(sameSite === "None"
-			? { sameSite: "no_restriction" as const }
-			: sameSite === "Lax"
-				? { sameSite: "lax" as const }
-				: sameSite === "Strict"
-					? { sameSite: "strict" as const }
-					: {}),
-	};
-}
-
-export { refusedMethodMessage };

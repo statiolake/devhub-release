@@ -1,37 +1,49 @@
 /**
- * What main reads of a Workspace's kept Editor session
- * (`editor/session/persist.ts` writes and reads the whole of it): its
- * windows and what each is called, so the layout tree can agree with them
- * before the Editor's page has started and said so itself
- * (`main/pane/editorPages.ts`). A buffer's name is said by one rule
- * (`bufferTitle`), here, for both.
+ * What is said of an Editor's windows and buffers, by one rule for its page
+ * and for main: a buffer's name, what the layout tree is told of a window,
+ * what a close would lose. Main says it of a kept session's windows before
+ * the Editor's page has started and said them itself
+ * (`main/pane/editorPages.ts`).
  */
 
-/** The name Vim gives a buffer without a file. */
+import type { EditorWindowWire } from "../ipc/editor.js";
+import { readStored, type StoredBuffer } from "./editorSessionFile.js";
+import { pathBelow } from "./pathWithin.js";
+import { machineFile, type FileRef } from "./workspaceFile.js";
+
+/**
+ * The name of a buffer without a file (`bufferTitle`): one so named has
+ * nowhere to be written to.
+ */
 export const NO_NAME = "[無名]";
 
 /** The Markdown preview's name (`:ls`, its window's place). */
 export const PREVIEW_NAME = "Markdown プレビュー";
 export const LSP_TRACE_NAME = "LSP トレース";
 /** The file tree's window's name (`:ls`, its place). */
-export const FILES_NAME = "エクスプローラー";
+export const FILES_NAME = "ファイルツリー";
 
-/** How a container file is named: `:e container:/etc/hosts`, and its buffer's name. */
+/** How a container file is named (`writtenFile`): `:e container:/etc/hosts`, its buffer's name, its line in a result list. */
 export const CONTAINER_PREFIX = "container:";
 
-/** What a buffer's name is made from. */
-export interface TitledBuffer {
-  readonly kind:
-    | "file"
-    | "untitled"
-    | "list"
-    | "preview"
-    | "lspTrace"
-    | "files";
-  readonly path?: string;
-  readonly on?: "toolchain";
-  readonly list?: { readonly title: string };
+/** `file` in a line of text, its side with it: its path, a container file's as `:e` takes it. */
+export function writtenFile(file: FileRef): string {
+  return file.on === "toolchain"
+    ? `${CONTAINER_PREFIX}${file.path}`
+    : file.path;
 }
+
+/** The file `written` names (`writtenFile`); its path as it was written, relative or not. */
+export function readFileName(written: string): FileRef {
+  return written.startsWith(CONTAINER_PREFIX)
+    ? { on: "toolchain", path: written.slice(CONTAINER_PREFIX.length) }
+    : machineFile(written);
+}
+
+/** What a buffer's name is made from. */
+export type TitledBuffer = Pick<StoredBuffer, "kind" | "file"> & {
+  readonly list?: { readonly title: string };
+};
 
 /**
  * The name `:ls` shows, `:b {name}` matches and a window's place is called:
@@ -43,92 +55,90 @@ export function bufferTitle(entry: TitledBuffer, root: string): string {
   if (entry.kind === "preview") return PREVIEW_NAME;
   if (entry.kind === "lspTrace") return LSP_TRACE_NAME;
   if (entry.kind === "files") return FILES_NAME;
-  if (entry.path === undefined) return NO_NAME;
-  if (entry.on === "toolchain") return `${CONTAINER_PREFIX}${entry.path}`;
-  const prefix = root === "/" ? "/" : `${root}/`;
-  return entry.path.startsWith(prefix)
-    ? entry.path.slice(prefix.length)
-    : entry.path;
+  const { file } = entry;
+  if (file === undefined) return NO_NAME;
+  if (file.on === "toolchain") return writtenFile(file);
+  return pathBelow(file.path, root) || file.path;
 }
 
-/** Neovim's message for a close a modified buffer stops: E37, then E162 naming it. */
-export function quitRefusal(name: string): string {
-  return `E37: 保存していない変更があります  E162: バッファ "${name}" に保存していない変更があります`;
+/** What a close, a re-read or `:bd` would lose: the one sentence for all of them. */
+export function unsavedWords(name: string): string {
+  return `"${name}" に保存していない変更があります`;
 }
 
 /**
- * A window as the tree knows it (`EditorWindowWire`): its number as its
- * place's subject, its buffer's name, its buffer, and whether that is
- * modified.
+ * The refusal of a command that would lose the unsaved changes of the buffer
+ * `name`, for whoever reads it without the question's buttons (a script, a
+ * macro): with how to go on. A close or a re-read is E37, `:bd` E89.
  */
-export interface KeptWindow {
-  readonly id: string;
-  readonly label: string;
-  readonly buffer: number;
-  readonly modified?: true;
+export function unsavedRefusal(name: string, code: "E37" | "E89"): string {
+  return `${code}: ${unsavedWords(name)}（! を付けると変更を破棄します）`;
 }
 
 /**
- * Why closing `window` together with the rest of `closing` would lose
- * something: its buffer is modified and every window showing it closes.
+ * What the layout tree is told of window `id` on `buffer`, whoever tells it:
+ * the page of its live windows, main of a kept session's. What the place is
+ * called is the buffer's name (`bufferTitle`); a container file's, its path
+ * after `[コンテナ]`.
+ */
+export function windowTold(
+  id: number,
+  buffer: TitledBuffer & {
+    readonly number: number;
+    readonly modified: boolean;
+  },
+  root: string,
+): EditorWindowWire {
+  const { file } = buffer;
+  return {
+    id: String(id),
+    label:
+      file?.on === "toolchain"
+        ? `[コンテナ] ${file.path}`
+        : bufferTitle(buffer, root),
+    buffer: buffer.number,
+    ...(buffer.modified ? { modified: true } : {}),
+    ...(buffer.kind === "files" ? { files: true } : {}),
+    ...(file === undefined ? {} : { file }),
+  };
+}
+
+/**
+ * `window`, when closing it together with the rest of `closing` would lose
+ * its buffer's changes: it is modified and every window showing it closes.
  * Undefined: it may close. The one rule, for the page and for the tree.
  */
-export function closeRefusal(
-  windows: readonly KeptWindow[],
+export function closeLoses(
+  windows: readonly EditorWindowWire[],
   window: string,
   closing: readonly string[],
-): string | undefined {
+): EditorWindowWire | undefined {
   const one = windows.find((w) => w.id === window);
   if (one?.modified !== true) return undefined;
   const left = windows.some(
     (w) => w.buffer === one.buffer && !closing.includes(w.id),
   );
-  return left ? undefined : quitRefusal(one.label);
+  return left ? undefined : one;
 }
 
 /**
- * The windows of a kept session (`raw`, as `serializeSession` wrote it),
- * each with its buffer's name; none from junk. `modified`: the buffers hot
- * exit keeps, modified when the page starts again. Lenient where the
- * page's own reading is strict: a window this keeps that the page drops
- * leaves the tree when the page says its windows.
+ * The windows of a kept session (`raw`, as the page wrote it), as its page
+ * will say them once it has started. `modified`: the buffers hot exit keeps,
+ * modified when the page starts again.
  */
 export function keptWindows(
   raw: string | undefined,
   root: string,
   modified: ReadonlySet<number>,
-): readonly KeptWindow[] {
-  let parsed: unknown;
-  try {
-    parsed = raw === undefined ? undefined : JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (typeof parsed !== "object" || parsed === null) return [];
-  const p = parsed as Record<string, unknown>;
-  const buffers = new Map<number, TitledBuffer>();
-  for (const b of Array.isArray(p["buffers"]) ? p["buffers"] : []) {
-    if (typeof b !== "object" || b === null) continue;
-    const one = b as Record<string, unknown>;
-    if (typeof one["number"] !== "number") continue;
-    buffers.set(one["number"], one as unknown as TitledBuffer);
-  }
-  const windows: KeptWindow[] = [];
-  for (const w of Array.isArray(p["windows"]) ? p["windows"] : []) {
-    if (typeof w !== "object" || w === null) continue;
-    const one = w as Record<string, unknown>;
-    const buffer =
-      typeof one["buffer"] === "number"
-        ? buffers.get(one["buffer"])
-        : undefined;
-    if (typeof one["id"] !== "number" || buffer === undefined) continue;
-    const number = one["buffer"] as number;
-    windows.push({
-      id: String(one["id"]),
-      label: bufferTitle(buffer, root),
-      buffer: number,
-      ...(modified.has(number) ? { modified: true as const } : {}),
-    });
-  }
-  return windows;
+): readonly EditorWindowWire[] {
+  const stored = readStored(raw);
+  if (stored === undefined) return [];
+  const buffers = new Map(stored.buffers.map((one) => [one.number, one]));
+  return stored.windows.map(({ id, buffer }) =>
+    windowTold(
+      id,
+      { ...buffers.get(buffer)!, modified: modified.has(buffer) },
+      root,
+    ),
+  );
 }

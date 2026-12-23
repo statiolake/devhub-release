@@ -7,14 +7,13 @@
  * find, the command palette, suggest, hover, the context menu, multi-cursor's
  * keybindings, the read-only message, folding — is a module of its own under
  * `monaco-editor/features/<name>/register.js`, loaded only by importing it.
- * The Editor imports none of them unless a task needs one, and then it is
- * imported here and nowhere else, so this file is the whole list of what
- * Monaco brings beyond its core. Folding is loaded
- * (`F1d`): its keys are never bound (the capture listener takes every key and
+ * The Editor imports only those it drives itself, here and nowhere else, so this file is the whole list of what
+ * Monaco brings beyond its core. Folding is loaded:
+ * its keys are never bound (the capture listener takes every key and
  * `options.ts` hides its gutter), the engine drives it through `viewFolding.ts`.
  *
- * The extension design's (`docs/editor-extensions.md` "Completion: Monaco's widget,
- * spiked"), each driven only by `editor.trigger` commands, with `options.ts`
+ * The extension design's (`docs/language-servers.md` "Completion: Monaco's
+ * widget"), each driven only by `editor.trigger` commands, with `options.ts`
  * turning off everything they would start by themselves:
  *
  * - **suggest**: `suggestController.js` itself. 0.58's
@@ -36,7 +35,7 @@
  * workers of their own) is loaded; language features come through LSP. Every
  * grammar Monaco ships is registered (its ids are what
  * `[editor.language_servers.*].languages` matches), and DevHub registers
- * the rest itself (`registerLanguage` below, `docs/editor-extensions.md`
+ * the rest itself (`registerLanguage` below, `docs/language-servers.md`
  * "Languages, roots and feature switches"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
  * grammar, and its own `json`, `jsonc`, `toml` and `nim` (`grammars/`).
  */
@@ -45,6 +44,7 @@ import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import "monaco-editor/features/folding/register.js";
 import { SuggestController } from "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
+import { SuggestWidget } from "monaco-editor/editor/contrib/suggest/browser/suggestWidget.js";
 import "monaco-editor/features/inlineCompletions/register.js";
 import { InlineCompletionsController } from "monaco-editor/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js";
 import "monaco-editor/editor/contrib/semanticTokens/browser/documentSemanticTokens.js";
@@ -146,6 +146,10 @@ import * as jsonGrammar from "./grammars/json";
 import * as tomlGrammar from "./grammars/toml";
 import * as gitcommitGrammar from "./grammars/gitcommit";
 import { floatLayer } from "../../shell/window/floats";
+
+// What the menu itself says, in DevHub's words.
+SuggestWidget.LOADING_MESSAGE = "読み込み中…";
+SuggestWidget.NO_SUGGESTIONS_MESSAGE = "候補はありません。";
 
 /** The class of the box in the float layer that Monaco's own floats are drawn in (`monacoFloats`). */
 const MONACO_FLOATS = "devhub-monaco-floats";

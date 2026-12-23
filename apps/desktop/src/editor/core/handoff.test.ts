@@ -6,37 +6,38 @@
  * fed or not as it was where it started.
  */
 
-import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
+import { machineFile } from "../../model/workspaceFile";
+import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
 import {
   currentWindowId,
   type Session,
-  type Step,
+  type SessionStep,
   type WindowId,
 } from "../session/model";
 import { openPath } from "../session/open";
 import { goToWindow, openWindow } from "../session/windows";
 import { builtinRegistry } from "./builtins";
 import type { Engine } from "./engine";
+import { createEngine } from "./createEngine";
 import {
-  createEngine,
   EditorHub,
   StateStore,
-  type Services,
+  type ExecutorServices,
   type SharedServices,
-} from "./execute";
+} from "./services";
 import { parseKeys } from "./keys";
 import { OptionStore } from "./optionStore";
 import { RegisterStore } from "./registers";
 import { StringBuffer } from "./stringBuffer";
-import { FakeView } from "./testing/fakeView";
-import { FakeTree, oneWindow } from "./testing/tree";
+import { FakeView } from "./fakeView.testKit";
+import { FakeTree, oneWindow } from "./tree.testKit";
 import type { Pos } from "./types";
 
 // `<C-w>w` as Vim has it: the Editor binds no window key by default.
 const registry = builtinRegistry("mac").with(VIM_WINDOW_ENTRIES);
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -75,7 +76,10 @@ function editor(
   };
   // An engine per window and buffer: a window that came to show another
   // buffer gets a new one, as on the page.
-  const engines = new Map<string, { engine: Engine; services: Services }>();
+  const engines = new Map<
+    string,
+    { engine: Engine; services: ExecutorServices }
+  >();
   const engineOf = (window: WindowId) => {
     const win = store.state.windows.get(window);
     if (!win) throw new Error(`no window ${String(window)}`);
@@ -126,7 +130,7 @@ function editor(
 
 /** Windows 1 and 2 on buffer 1, window 1 current. */
 function twoWindows(): Session {
-  const s = must(openPath(oneWindow(), { path: "a" }));
+  const s = must(openPath(oneWindow(), { file: machineFile("a") }));
   return must(openWindow(s, { from: 1 }).step);
 }
 
@@ -170,8 +174,8 @@ describe("fed keys after a window change", () => {
   });
 
   it("the rest of an ex line runs in the buffer the window came to show", () => {
-    let s = must(openPath(oneWindow(), { path: "b" }));
-    s = must(openPath(s, { path: "a" }));
+    let s = must(openPath(oneWindow(), { file: machineFile("b") }));
+    s = must(openPath(s, { file: machineFile("a") }));
     const e = editor(s, { 1: "one", 2: "foo" });
     expect(currentWindowId(e.store.state)).toBe(1);
     e.line("b 1 | s/o/0/g");
@@ -180,8 +184,8 @@ describe("fed keys after a window change", () => {
   });
 
   it("fed there as it was fed here: a macro's ex line cannot ask after the change", () => {
-    let s = must(openPath(oneWindow(), { path: "b" }));
-    s = must(openPath(s, { path: "a" }));
+    let s = must(openPath(oneWindow(), { file: machineFile("b") }));
+    s = must(openPath(s, { file: machineFile("a") }));
     const e = editor(s, { 1: "one", 2: "foo" });
     e.shared.registers.yank("c", {
       type: "char",

@@ -1,0 +1,112 @@
+/** The one reader of a checkout's changes, on a real repository. */
+
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { Workspace } from "../../model/workspace.js";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { GitReading } from "../../model/gitChanges.js";
+import { CheckoutChanges } from "./checkoutChanges.js";
+import {
+	command,
+	eachWithARepository,
+	parent,
+	repository,
+} from "./gitRepository.testKit.js";
+
+eachWithARepository();
+
+function reader(root = repository) {
+	const gitCommand = vi.fn(() => Promise.resolve(command));
+	const workspace = fakeOf<Workspace>("Workspace", { id: "w", root });
+	let selected = "w";
+	const changes = new CheckoutChanges({
+		gitCommand,
+		workspaces: () => [workspace],
+		runtimeOf: () => command.runtime,
+		selected: () => selected,
+	});
+	const heard: GitReading[] = [];
+	return {
+		changes,
+		workspace,
+		gitCommand,
+		heard,
+		follow: () => changes.follow("w", (reading) => heard.push(reading)),
+		select: (id: string) => {
+			selected = id;
+		},
+		files: () => {
+			const last = heard.at(-1);
+			return last?.kind === "changes"
+				? last.files.map((one) => one.path)
+				: last?.kind;
+		},
+	};
+}
+
+describe("what is changed in a checkout", () => {
+	it("is told to who follows it, again as it is touched, and read for nobody else", async () => {
+		const r = reader();
+		r.changes.touched("w");
+		const stop = r.follow();
+		await vi.waitFor(() => {
+			expect(r.files()).toEqual([]);
+		});
+		await writeFile(join(repository, "README"), "changed\n");
+		r.changes.touched("w");
+		r.changes.touched("w");
+		await vi.waitFor(() => {
+			expect(r.files()).toEqual(["README"]);
+		});
+		expect(r.heard).toHaveLength(2);
+		stop();
+		r.changes.touched("w");
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(r.gitCommand).toHaveBeenCalledTimes(2);
+	});
+
+	it("is what a round read too: one reading for the row and the Editor", async () => {
+		const r = reader();
+		await writeFile(join(repository, "new"), "");
+		await r.changes.read(command, r.workspace);
+		const stop = r.follow();
+		expect(r.files()).toEqual(["new"]);
+		stop();
+	});
+
+	it("waits, for a Workspace nobody sees, until it is come to", async () => {
+		const r = reader();
+		r.select("another");
+		const stop = r.follow();
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(r.heard).toEqual([]);
+		r.select("w");
+		r.changes.arrived("w");
+		await vi.waitFor(() => {
+			expect(r.files()).toEqual([]);
+		});
+		stop();
+	});
+
+	it("says a folder in no repository", async () => {
+		const r = reader(parent);
+		const stop = r.follow();
+		await vi.waitFor(() => {
+			expect(r.files()).toBe("none");
+		});
+		stop();
+	});
+
+	it("gives a file as the index has it, and says why there is none", async () => {
+		const { changes } = reader();
+		await writeFile(join(repository, "README"), "changed\n");
+		const path = join(repository, "README");
+		const base = { kind: "text", text: "widget\n" };
+		expect(await changes.base("w", path)).toEqual(base);
+		expect(await changes.base("w", path)).toEqual(base);
+		expect(await changes.base("w", join(repository, "new"))).toMatchObject({
+			kind: "none",
+		});
+	});
+});

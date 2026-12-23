@@ -1,0 +1,75 @@
+/* ---- the pickers (`page/picker/`) ------------------------------------------- */
+
+/* The one picker (`shell/components/shell/Picker.tsx`, `macos.css`): its
+   look and its place are its own wherever it is mounted. What is the
+   Editor's is what its rows and aside hold: a grep match's line in the
+   editor font, a modified buffer's dot, the preview. */
+.devhub-picker-dirty {
+  font-size: var(--text-caption);
+}
+
+.devhub-picker-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
+  color: var(--secondary);
+}
+
+/* The preview fills the aside: a read-only editor in the editor font. It is
+   the editor that scrolls, so the aside keeps no room for a bar of its own:
+   such room is a stripe of the picker's ground down the preview's side. */
+.picker-aside:has(> .devhub-picker-preview) {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.devhub-picker-preview {
+  position: absolute;
+  inset: 0;
+  /* The wait's middle is the pane's; the editor and the note fill it. */
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  /* It never takes the focus or a click, but on a button: the query keeps
+     the keys. */
+  pointer-events: none;
+}
+
+.devhub-picker-preview-editor {
+  position: absolute;
+  inset: 0;
+}
+
+.devhub-picker-preview .devhub-picker-note {
+  position: absolute;
+  inset: 0;
+}
+
+.devhub-picker-preview-line {
+  background: var(--devhub-editor-highlight);
+}
+
+.devhub-picker-preview-match {
+  background: var(--devhub-editor-incsearch);
+}
+
+/* A grep row's line (buffer text: the editor font), the match marked as the
+   editor marks a search's. */
+.devhub-picker-text {
+  white-space: pre;
+  font-family: var(--devhub-editor-font);
+  text-autospace: no-autospace;
+}
+
+.devhub-picker-match {
+  color: inherit;
+  background: var(--devhub-editor-highlight);
+  border-radius: var(--radius-small);
+}
+
+.devhub-editor-unread .mac-empty-actions,
+.devhub-picker-preview .mac-empty-actions {
+  pointer-events: auto;
+}

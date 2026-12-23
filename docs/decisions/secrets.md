@@ -15,9 +15,9 @@ to verify on a Mac".
 
 ## 1. One kind of reference, resolved where it is used (2026-12)
 
-### The owner's rulings
+### The requirements
 
-Quoted as given:
+As given:
 
 - 「宣言するシークレットよく考えたらいらない気がする。設定でdevhub.anthropic-api-keys = ["devhub://xxx", "op://xxx"]みたいに直接書けばよい。暗黙で呼ばなきゃいいだけで」
   (A table that declares the secrets is not needed after all: write the
@@ -75,24 +75,24 @@ login Keychain on macOS — one generic password per secret, service
 value hex-encoded on stdin (`secretStore.ts:7-10`, `214-227`) — and 0600
 files in `<state>/secrets/` elsewhere (`secretStore.ts:11-13`, `64-122`). A
 name is `SECRET_NAME`, lower case, digits, `.`, `_`, `-`, at most 64
-(`model/domain.ts:1024`); it has no `/`. The store is the person's alone
+(`model/secretRef.ts`); it has no `/`. The store is the person's alone
 from the CLI: `devhub --tell secrets set|list|delete`
 (`main/cli/tell/command.ts:512-523`, `main/cli/tell/service.ts:7732-7780`),
 refused to an Agent (`service.ts:1977-1982`).
 
 **Four ways settings name a secret, each its own.**
 
-| Where                        | Today                                                                                                                                                                                                                                         |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[claude] api_key_secret`    | a store name (`model/config.ts:736-737`), checked by `claudeProblem` (`config.ts:2841-2844`); `api_key_env` names a variable instead (`config.ts:738-739`)                                                                                    |
-| `[claude] api_keys`          | labels; code **builds** the name `anthropic-api-key.<label>` (`config.ts:755-768`, `main/agent/apiKeyPool.ts:11-15`, `67-69`)                                                                                                                 |
-| `[[agent_profiles]] secrets` | `{ VAR = "<store name>" }` (`config.ts:378-385`, parsed at `3171-3195`, checked at `2551-2560`)                                                                                                                                               |
-| `[extensions."o/r"] secrets` | `{ slot = "<store name>" }` (`config.ts:891-892`, `2021-2028`, `2093-2095`; `ipc/extensionBroker.ts:90-91`); read and written by `main/extensions/secrets.ts:13-38`; the spec's section is `docs/editor-extensions.md:4032-4048`, `5116-5123` |
+| Where                        | Today                                                                                                                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[claude] api_key_secret`    | a store name (`model/config.ts:736-737`), checked by `claudeProblem` (`config.ts:2841-2844`); `api_key_env` names a variable instead (`config.ts:738-739`)                                                                 |
+| `[claude] api_keys`          | labels; code **builds** the name `anthropic-api-key.<label>` (`config.ts:755-768`, `main/agent/apiKeyPool.ts:11-15`, `67-69`)                                                                                              |
+| `[[agent_profiles]] secrets` | `{ VAR = "<store name>" }` (`config.ts:378-385`, parsed at `3171-3195`, checked at `2551-2560`)                                                                                                                            |
+| `[extensions."o/r"] secrets` | `{ slot = "<store name>" }` (`config.ts:891-892`, `2021-2028`, `2093-2095`; `ipc/extensionBroker.ts:90-91`); read and written by `main/extensions/secrets.ts:13-38`; the spec's section is `docs/extensions.md`, "Secrets" |
 
 **Main never holds a launch's value.** A profile's secrets reach a program
 as `SecretLocation`s — where each one is — and a few lines of shell read
 them just before the program starts (`main/secrets/secretLaunch.ts:1-16`,
-`56-93`; the terminal launch script at `main/terminal/tmux.ts:1252-1259`).
+`56-93`; the terminal launch script at `main/terminal/launchScripts.ts`).
 The SDK backend is told `--devhub-key keychain <service>` and reads the key
 itself (`main/agent/conversation/claude/sdkBridgeMain.ts:8`, `93-110`). On a
 remote host, main reads the value and writes it into a 0600 file there over
@@ -107,13 +107,13 @@ a key that can be read (`apiKeyPool.ts:71-79`; `docs/claude-billing.md`,
 
 **Plain keys are refused by a name rule.** A profile variable whose name
 says it holds a key, or a `--api-key`/`--token` argument, is refused at
-start (`domain.ts:740-790`, `794-797`, `860-872`, `938-956`), and the
+start (`model/profileSecrets.ts`), and the
 Settings window is sent a mark in its place (`PLAINTEXT_KEPT`,
-`domain.ts:960`).
+the same file).
 
 **Redaction exists twice.** The extension broker replaces every value it
 handed out by exact match (`extensionHost/broker/callLog.ts:141-157`); the
-LSP trace has its own rule by key name and shape (`docs/editor-extensions.md:1790-1810`).
+LSP trace has its own rule by key name and shape (`docs/language-servers.md`, "The LSP trace").
 The browser's audit log keeps typed text by length only
 (`main/browser/audit.ts:1-11`, `driver.ts:646-649`).
 
@@ -127,8 +127,8 @@ decrypted in main and set into the kept profile
 `docs/browser.md:1220-1269`).
 
 **Browser grants are per Agent.** `full_session`, `private`, `send_files`,
-`receive_files` (`model/browserAccess.ts:31-37`); the phone sets only the
-two container grants (`browserAccess.ts:40-49`); a refusal names the
+`receive_files` (`model/grants.ts:31-37`); the phone sets only the
+two container grants (`grants.ts:40-49`); a refusal names the
 grant and where it is checked (`docs/browser.md:634-736`).
 
 **The Keychain knows DevHub by its bundle identifier.** An ad-hoc
@@ -139,7 +139,7 @@ DevHub's own secrets do not rely on it: they are written and read by
 `/usr/bin/security` (`secretStore.ts:142-147`), so the item's access list
 names `security`, not DevHub.
 
-**The prior issue** (#202 in the project's tracker) is one line with no
+**The prior request** is one line with no
 comments: browser passwords and SSH keys could be managed, but managing
 them oneself is risky. It records the worry, not a design.
 
@@ -227,7 +227,7 @@ with the URI as the key:
 goes (main resolves, below). The CLI's verbs take references:
 `devhub --tell secrets set devhub://work/anthropic-api-key` (value on
 stdin, as now), `list [<namespace>]`, `delete <ref>`, `refs`, `migrate`,
-`logins …` (below). They stay the person's (`personActs`).
+`logins …` (below). They stay the person's (`VerbCard.by`).
 
 #### Resolved where used, into a value that cannot be printed
 
@@ -359,7 +359,7 @@ hints) and, when several match, a list to pick from; then Touch ID
 the CLI (`docs/decisions/layout.md`, record 1) is kept: `devhub --tell
 secrets approve <request>` answers it — and still raises Touch ID, because
 a CLI caller is identified by what its environment carries
-(`DEVHUB_ORIGIN`, `main/cli/route.ts:26-29`, `main/terminal/tmux.ts:264`),
+(`DEVHUB_ORIGIN`, `main/cli/route.ts:26-29`, `main/terminal/tmux.ts`),
 which any same-user shell can set. Without Touch ID (Linux, a Mac
 without the sensor, a closed lid) the dialog's own button is the approval,
 said in the dialog as the weaker one, and `secrets approve` is refused
@@ -412,10 +412,10 @@ fills a `secret` variable no script API gives; it becomes `fillLogin`.
 
 A fifth browser grant, `fill_logins`, label 「ログイン情報を入力する」,
 short `ログイン`, in `BROWSER_GRANTS` and the status bar's popup
-(`browserAccess.ts:31-37`, `65-93`): the Agent may ask for fills at all.
+(`grants.ts:31-37`, `65-93`): the Agent may ask for fills at all.
 Each fill still needs the person's approval; the grant is only whether the
 Agent may ask. Off by default, kept nowhere, as the others are. It is
-**not** in `PHONE_BROWSER_GRANTS` (`browserAccess.ts:46-49`). It needs a
+**not** in `PHONE_BROWSER_GRANTS` (`grants.ts:46-49`). It needs a
 container grant too (`usesBrowser`).
 
 Without it, `logins` and `fill-login` are still there and say so:
@@ -424,7 +424,7 @@ Without it, `logins` and `fill-login` are still there and say so:
 
 #### Masking
 
-**One redaction set in main** (`main/secrets/redactions.ts`), the
+**One redaction set in main** (`main/secrets/handedOut.ts`), the
 broker's `Redactions` (`callLog.ts:141-157`) moved there and made the only
 one: every value the resolver returns and every password filled is
 added, with its forms below; the extension broker's log uses it too.
@@ -450,7 +450,7 @@ already does for typed text.
 
 **Forms matched**: the value as is, and its URL-encoded,
 `application/x-www-form-urlencoded`, JSON-string-escaped, base64 and hex
-forms; longest first (as `Redactions.apply` does). A streamed output keeps
+forms; longest first (as `Redactions.masked` does). A streamed output keeps
 the last `n - 1` characters back until the next chunk or the end, so a
 value cut by a chunk boundary is still found.
 
@@ -504,7 +504,7 @@ on the program's stdin instead (curl reads headers from `-H @-` since
   `remember_until_quit` for the same Agent, references and argv.
 - **No argv expansion.** A value in an argv is readable by every process
   of the machine (`ps`), which is why DevHub already refuses
-  `--api-key`/`--token` arguments (`domain.ts:794-797`). A program that
+  `--api-key`/`--token` arguments (`model/profileSecrets.ts`). A program that
   only takes it in an argv is out of reach of this verb, said in its
   refusal.
 - **Output**: through the masking above, with no TTY (as `op run`'s
@@ -534,7 +534,7 @@ signed-in person, and its 10-minute idle window is what
 `remember_until_quit` sits on. Its beta status is an open question; the
 adapter is one file, so the CLI can stand in behind the same interface.
 
-**"Muse".** The integration the owner mentioned is most likely **Muse**,
+**"Muse".** The integration that was mentioned is most likely **Muse**,
 the personal agent listed on 1Password's partner page "Meta Muse", one of
 the agents of **1Password for Agents** (announced October 2026: an agent
 asks 1Password to sign in, the person approves in 1Password, and
@@ -653,7 +653,7 @@ step 1 and grows with each.
 1. **References and the store.** `model/secretRef.ts` (parser,
    `SecretRef`, `DevhubRef`, `OpRef`); `model/config.ts` (the fields of the
    table above, `secretReferencesOf`, refusals of the old keys naming
-   `secrets migrate`); `model/configReference.ts`; `model/domain.ts`
+   `secrets migrate`); `model/configReference.ts`; `model/profileSecrets.ts`
    (`plaintextSecretsProblem`'s words); `main/secrets/secretStore.ts`
    (keyed by `DevhubRef`, the nested file layout); `secretValue.ts`,
    `resolver.ts`, `redactions.ts` (the broker's moved in);
@@ -670,7 +670,7 @@ step 1 and grows with each.
    road masks; structured clone gives `{}`), the `reveal` callers guard,
    the reader lines with a pipe, the pool with references, the extension
    slot. Docs: `docs/secrets.md`, and `claude-billing.md`,
-   `multi-account.md`, `editor-extensions.md` rewritten to it.
+   `multi-account.md`, `extensions.md` rewritten to it.
 
    **The migration**, in the same push. `devhub --tell secrets migrate`: lists every Keychain
    item (or file) `devhub.<name>`, moves each to `devhub://local/<name>`
@@ -683,10 +683,10 @@ step 1 and grows with each.
    settings file and a fake Keychain, before and after, and a second run
    that changes nothing.
 
-2. **Logins in the browser.** `model/browserAccess.ts` (`fill_logins`);
+2. **Logins in the browser.** `model/grants.ts` (`fill_logins`);
    `main/secrets/logins.ts` (records, matching by origin and registrable
    domain); the driver's `logins`, `fill-login`, `fill-secret`
-   (`main/browser/driver.ts`, `cliCommand.ts`), the script's `fillLogin`
+   (`main/browser/driver.ts`, `model/browserVerbCards.ts`), the script's `fillLogin`
    (`script.ts`); touch tracking and the lock in `debuggerMux.ts` /
    `cdpEndpoint.ts`; masking at the driver, script and relay; the
    approval dialog and Touch ID (`main/shell/`), `secrets approve`;
@@ -741,12 +741,12 @@ read from the page itself. Those the design leans on:
 - what macOS asks when `security -w` reads an item that DevHub's own
   process wrote through Security.framework (open question 11).
 
-### Open questions for the owner
+### Open questions
 
 1. **`api_key_env`.** Only two schemes are allowed, and an environment
    variable is neither. Remove it (store the key with `secrets set`), or
    allow a third scheme?
-2. **User ids are not masked.** The owner's rule masks every
+2. **User ids are not masked.** The rule masks every
    source-resolved value; the Agent must name a user id to choose among
    test accounts, so this record treats a login's user id (and its hints)
    as not secret and the password (and any filled field) as secret. Agree?
@@ -766,7 +766,7 @@ read from the page itself. Those the design leans on:
    Another namespace, or one per use (`devhub://claude/…`)?
 9. **Remember until quit.** It covers both the value kept in memory and
    the approval. Should they be two settings?
-10. **SSH keys.** #202 names SSH. Out of scope here (1Password's own SSH
+10. **SSH keys.** The prior request names SSH. Out of scope here (1Password's own SSH
     agent serves it); confirm.
 11. **Who the Keychain trusts.** Today any same-user `security -w` reads
     DevHub's items silently. Write them from DevHub's own process so that
@@ -805,16 +805,16 @@ read from the page itself. Those the design leans on:
 - MDN, the structured clone algorithm: https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
 - curl, `--header @file`: https://curl.se/docs/manpage.html#-H and https://daniel.haxx.se/blog/2017/06/16/curl-read-headers-from-file/
 
-## 2. The owner's answers, and SSH (2026-12)
+## 2. The answers, and SSH (2026-12)
 
 Record 1's open questions are answered, and SSH, which record 1 left out
 (its open question 10), is now in. This record names each place where it
 changes record 1; what it does not name stands as record 1 says.
 
-### The owner's rulings
+### The requirements
 
-The owner took the recommended answer to every one of record 1's open
-questions, and asked for SSH. Quoted as given:
+The recommended answer to every one of record 1's open questions was
+taken, and SSH was asked for. As given:
 
 - 「シークレットのやつsshにも使えるようにしてほしい」
   (Make the secrets work for SSH too.)
@@ -1070,7 +1070,7 @@ agent holds is gated by DevHub's grant, which is no change from today.
 
 **1Password's own SSH agent** is the alternative for keys: 1Password holds
 SSH Key items and serves them through its own agent with its own approval.
-Whether the owner uses it is open (below). If they do, it already works as
+Whether it is used is open (below). If it is, it already works as
 the person's agent behind DevHub's (pass-through above); what is open is
 whether DevHub should also load `op://` SSH keys into its own agent so that
 its grant and approval cover them.
@@ -1135,7 +1135,7 @@ Added to record 1's list; external facts are still unread at the source.
 - what macOS asks when `security -w` reads an item written by DevHub's
   native module, ad-hoc signed and with a Developer ID.
 
-### Open questions for the owner
+### Open questions
 
 1. **"Muse".** Which product was meant is still unanswered; nothing here
    waits for it.
@@ -1294,8 +1294,8 @@ host>.sock`), its owner carrying the host, in place of `devhub.sock`.
 - An Agent that connects to DevHub's own socket for a host and logs into
   that same host. The binding is real, so it is signed for without a
   question. This adds nothing to what the Agent can already do. The
-  host's ControlMaster socket (`<userData>/ssh/…`, or
-  `~/.devhub/ssh/<profile>/…`) takes any of the person's programs to that
+  host's ControlMaster socket (`<userData>/mux/…`, or
+  `~/.devhub/mux/<profile>/…`) takes any of the person's programs to that
   host already (`ssh -S`). Checking the user in the signed login against
   `ssh -G`'s `user` would narrow it; not done.
 - An Agent that uses another Agent's socket. It has that Agent's grant,
@@ -1312,7 +1312,7 @@ Workspace's opening, a command that becomes the master, a `ProxyJump` hop,
 a host on another port with hashed names, and a `HostKeyAlias`. Each must
 still be signed for, and a connection bound elsewhere must not be.
 
-**Open question for the owner.** Should an Agent's signatures stop being
+**Open question.** Should an Agent's signatures stop being
 remembered (`remember_until_quit`) altogether? That would close the
 cross-Agent gap above, since a program on another Agent's socket would
 then be asked every time. It reverses part of record 3, so it is not done
@@ -1401,7 +1401,7 @@ those (`docs/design-language.md`, "Content"; `shell/content.test.ts`).
 Adds to record 2 ("A grant for programs"). What it does not name stands.
 
 **Why.** Record 2 kept `secrets_for_programs` off for every Agent at its
-start, with no setting to change that. The owner asked for the default to
+start, with no setting to change that. The default was asked to
 be a setting.
 
 **The form.** The mechanism was already there: `<table> agent_access` says
@@ -1417,10 +1417,12 @@ agent_access = ["secrets_for_programs"]  # default []
 
 - A string array of the grants beside the browser's (`PROGRAM_GRANTS`),
   as `[browser] agent_access` is of the browser's; a browser grant or an
-  unknown word there is refused by name (`secrets.agent_access`), and only
-  that entry is left out.
+  unknown word there is refused by name (`secrets.agent_access`), and the
+  key then gives no grant, not its default, until it is rewritten: the
+  one rule of every key of default grants (`docs/decisions/layout.md`,
+  record 2, "A default that cannot be read gives nothing").
 - An Agent starts at both lists together (`defaultGrants` in
-  `model/browserAccess.ts`): one fallback, read where `grants` is read.
+  `model/grants.ts`): one fallback, read where `grants` is read.
 - Not widened into `[browser] agent_access`: record 2 keeps that key, its
   wire and the phone's sheet the browser's only. Not one new table of
   every grant either: that would say the browser defaults in a second
@@ -1474,7 +1476,7 @@ notice) is left for a later record.
 
 Adds to records 2 ("SSH"), 3 and 5. What it does not name stands.
 
-**Why.** The owner asked for the ways DevHub's ssh authenticates —
+**Why.** The ways DevHub's ssh authenticates were asked —
 "Tailscale, which is already supported", a password, a key, another
 ssh-agent such as 1Password's — to sit at one layer, and for 1Password's
 SSH agent to work should they use it (they do not today).
@@ -1560,7 +1562,7 @@ a Workspace's opening with its key, the approval naming DevHub (and what
 opening while 1Password is locked (the opening should fail as a host
 without a key, and the log should say why), and 1Password not running.
 
-**Open questions for the owner.**
+**Open questions.**
 
 1. Should an Agent's socket pass through to `[ssh] agent` too (so an
    Agent's `git push` can use 1Password's keys)? Not done: 1Password
@@ -1586,3 +1588,1017 @@ them. Now `[ssh] agent` is asked a listing, the bind and that session's
 login's signature only; anything else is refused (`SSH_AGENT_FAILURE`)
 and logged (`secrets log`, target `[ssh] agent`, the message's type), and
 never reaches it. `SSH_AUTH_SOCK`'s pass-through is unchanged.
+
+## 11. Who connected is checked: a socket is its owner's processes' (2026-12)
+
+Changes record 5 ("What is not defended": another Agent's socket, and a
+program that logs into DevHub's own socket's host) and answers its open
+question. What it does not name stands as records 3, 5, 6, 9 and 10 say.
+
+**Why.** Every Agent runs as the same OS user, and every socket is in one
+directory any of the person's programs can list. A process of Agent B
+could connect to Agent A's socket and ride A's grant and the signatures
+remembered for A until quit; the question named A. Record 5 asked whether
+to stop remembering Agent signatures altogether. Remembering
+is kept, scoped to that Agent for real.
+
+**What was weighed.**
+
+- **A proof the process holds** (taken in record 5 for tokens, and
+  rejected). An environment variable is no proof: another process of the
+  same user reads it (`/proc/<pid>/environ` on Linux, `ps eww` on macOS).
+  An inherited descriptor (a socket pair) would be: only the process tree
+  that inherited it holds it. But stock ssh speaks only the agent protocol
+  to a path in `SSH_AUTH_SOCK`; there is nowhere to present a descriptor or
+  a token, and an Agent's PTY is started by the tmux server, which passes
+  no descriptor of DevHub's. Not taken: it cannot reach ssh.
+- **The peer's credentials** (taken). The kernel records the process that
+  called `connect()` (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS).
+  Node has no call for either, and no native addon is in the tree. The
+  helper is a hidden word of the `devhub` command, `devhub __peer`
+  (`cli/peer*.go`, as `__hub` is): the Go CLI is always built, for both
+  platforms, cgo off, and its path is already known to `SshSecrets`
+  (`SshSecretsPorts.devhub`); the standard library's `syscall` covers both
+  calls. Not a C helper in `out/native`: those are built only where a
+  compiler is found, and say so when not, which here would turn the check
+  off. Not `ss` or `lsof`: not installed everywhere, and slower.
+  Record 5 set this aside as "native code, gain not certain"; the helper
+  needs no native code of DevHub's, and the gain is the one asked for.
+
+**What is checked, per connection.** Before the first request is answered
+(`AgentPolicy.admit`, asked at accept, while ssh waits for the agent):
+
+1. The socket owner's root (`SshSecretsPorts.root`): for an Agent, the
+   pid of its PTY's program (its host, or a terminal Agent's CLI), read
+   from tmux now (`ptyList`, the window whose id is the Agent's) — never
+   from the host's `pid` file, which any process of the person's can
+   rewrite; for DevHub's own socket for a host, DevHub's main process.
+2. The peer: the accepted connection's descriptor is shared, as
+   descriptor 3, with one `sh` (`sshPeer.ts`, `PEER_SCRIPT`), passed by
+   number so Node keeps reading the socket (passing the socket as a stream
+   makes Node stop reading it). The script asks `devhub __peer` for the
+   pid, reads its start at once (`started`), walks its parents in one `ps`
+   listing to the root (`descends`, new in `processTree.ts`, beside `tree`;
+   one listing, not a `started` per process, so a check is one `ps`), and
+   checks the pid is still the process whose start it read (`same`).
+3. The answer is `within`, `outside`, or `unknown` with why.
+
+**What follows.**
+
+- **Within:** as before (the grant, `hosts`, the binding, the approval).
+  An Agent's signature is remembered (`remember_until_quit`) only on a
+  connection bound to its host and proven (`SshRequest.bound` is given
+  both).
+- **Outside, or no root** (an Agent whose PTY is not running, a process
+  that ended before it was read): refused whole. Every request is
+  `SSH_AGENT_FAILURE` (ssh: "agent refused operation"): no DevHub key
+  listed or read, no signature, nothing passed through to the person's
+  agent or to `[ssh] agent`. A `refused` line of `secrets log` (action
+  `ssh-agent-connection`, target the socket's path; for DevHub's own
+  socket, the host) says whose socket, which process (pid, command) and
+  why, and what to do: use one's own `SSH_AUTH_SOCK`, run ssh from the
+  Agent's command, not from a detached process.
+- **Unknown** (the `devhub` command missing or broken, `ps` or tmux not
+  answering, five seconds passed): never swallowed, and never let in as
+  proven. A `failed` line says why. On an Agent's socket each signature is
+  asked, never remembered and no remembered approval used — the safe
+  fallback of record 5's open question, for that connection only. On
+  DevHub's own socket the binding rule of record 5 decides alone, as
+  before this record: refusing there would leave every SSH Workspace
+  unopenable on a broken build.
+
+**DevHub's own sockets.** The same mechanism, with DevHub's main process as
+the root. Every ssh DevHub runs to a host starts under it: the master and
+commands from main, the hub from main, a terminal's ssh from the pty host
+(an Electron utility process, a child of main that ends with it). A master
+under `ControlPersist` forks into the background (re-parented to init)
+only after it has authenticated, on a connection let in while its parent
+lived; a `ProxyJump` hop's ssh is its child. The tmux server is started by
+a short `tmux` command and daemonizes, so no Agent descends from DevHub.
+So an Agent that finds DevHub's own socket for a host is now refused,
+which closes record 6's widest gap (logging into that host as any user the
+key allows, with any of DevHub's keys, for as long as DevHub runs).
+
+**What is still not defended.**
+
+- A program DevHub's own ssh starts (a `ProxyCommand` in
+  `~/.ssh/config`): it descends from DevHub.
+- Making another Agent's PTY run it: typing into its pane (`tmux
+send-keys`), writing its host's input, or starting a process inside its
+  PTY (`split-window`, `respawn-pane`). The check proves where a process
+  started, not who asked for it.
+- Reading another process's memory (`ptrace`), and a connection handed on
+  by a process that was let in (`SCM_RIGHTS`).
+- A pid handed to another process between `connect()` and the check: the
+  peer reads its pid at once and its start right after, so the pid space
+  would have to wrap in those milliseconds. Linux's `SO_PEERPIDFD` (6.5
+  and later) would close it; not used, since macOS has no equal.
+
+**Words.** `/devhub` ("SSH") says that only processes started from the
+Agent's own pane are let in on its socket, and that a detached process
+(`nohup`, a double fork) is not.
+
+**What to verify.** Linux, against a scratch socket outside the app: `devhub
+__peer` names the connecting process, the socket keeps working after the
+check, a grandchild of the root is `within`, another root is `outside`, a
+missing helper is `unknown` (about 25 ms a check). Not run: the app end to
+end on either platform; on macOS at all (`LOCAL_PEERPID`, `ps -o comm=`,
+the pty host's place under main, `ControlPersist`).
+
+## 12. Record 11's peer check, corrected for DevHub's own sockets (2026-12)
+
+Changes record 11 ("What follows", "DevHub's own sockets", the pid-reuse
+limit). What it does not name stands as record 11 says.
+
+**Why.** Record 11 refused a process outside DevHub's tree whole on DevHub's
+own socket too. But DevHub does not turn agent forwarding off: with
+`ForwardAgent` for a host in `~/.ssh/config`, a `ControlPersist` master —
+re-parented to init once it goes to the background, or left from before a
+DevHub restart — opens a new connection to the socket for each forwarded
+request. Before record 11 that connection got the person's own agent (record
+5's unattributed connection); record 11 gave it nothing. And the root of an
+Agent was looked up (tmux) before the peer was read, so the pid-reuse window
+was a tmux call, not milliseconds; the lookup (`ptyList`) could also take
+sessions in, and waited on tmux's gate with no bound.
+
+**What changes.**
+
+- **DevHub's own socket: `foreign`, not refused.** A process that does not
+  descend from DevHub's main process is taken as a connection not bound to
+  the host, whatever it binds (`Admission.foreign`): DevHub's keys and
+  `[ssh] agent` are withheld, the person's own agent (`SSH_AUTH_SOCK`) is
+  passed through, as record 5 has it. Its `refused` line
+  (`ssh-agent-connection`) says so, and that a forwarded agent from a
+  background master is such a connection. An Agent's socket stays refused
+  whole: an Agent has its own socket for the person's agent.
+- **The peer first.** `readPeer` reads the peer's pid and start
+  (`PEER_SCRIPT`) before it asks for the root, and walks the parents in a
+  second `sh` (`DESCENDS_SCRIPT`). The root is read from the listing the
+  Task Manager reads (`ptyProcesses`: no session taken in), each step
+  bounded to five seconds (`unknown` past it). A client gone before an
+  `unknown` answer is not logged: it asks nothing more.
+- **Agents' forwarding.** An Agent's own ssh under `ControlPersist` with
+  `ForwardAgent`: its background master is no longer in the Agent's tree,
+  so a forwarded request from it is refused. The refusal and `docs/secrets.md`
+  say so.
+
+**Not defended, added.** On DevHub's own socket, a process started by an
+extension host, a language server or a user command descends from DevHub
+and is let in; the binding rule still decides what it may sign.
+
+## 13. A grant default written by an Agent is asked about before it applies (2026-12)
+
+Closes what record 8 left open ("Who can write it"): an Agent that edited
+`settings.toml` to add `secrets_for_programs` to `[secrets] agent_access`,
+a grant to `[browser] agent_access` or a reference to `[secrets]
+for_agents` had it at once.
+
+It no longer does. A change to `settings.toml` made by anything but
+DevHub's own write is not applied: DevHub runs on the settings it has and
+asks the person whether to reload, with the diff by key
+(`secrets.agent_access: (未設定) → [ "secrets_for_programs" ]`). The rule is
+for every setting and is recorded with its reasons in
+`decisions/settings-reload.md`, record 1; nothing here is particular to
+secrets. What record 8 says of the roads through DevHub stands: none an
+Agent reaches writes the file, and one added later would be asked about
+the same way.
+
+Still not defended: the file is read as it is at launch, so an Agent that
+can end DevHub and have it started again gets what it wrote. Every use of
+a secret is still approved by the person, as before.
+
+## 14. SSH's questions are asked in DevHub; `ssh` is a grant; the agent is ssh_config's (2026-12)
+
+Changes records 2 ("SSH": a prompt nobody registered an answer for is
+refused at once; a host key is never accepted in DevHub), 3 (no keys for an
+Agent without the grant, the one hidden capability), 8 (the program grant
+covered SSH), 9 and 10 (`[ssh] agent`). What it does not name stands: a
+key and its passphrase never leave DevHub, a password handed to an Agent's
+process is approved every time, only the person answers, every use and
+refusal is a line of the log.
+
+**Why.** Nowhere in DevHub could the person type a password, a passphrase
+or accept a new host: DevHub answered from what was registered beforehand
+or refused, and the reason was in `secrets log` alone. An approval was a
+sheet over the window, apart from every other permission prompt, that
+expired two minutes after it was asked, seen or not, and that another
+question could close (below). An Agent without the grant was shown no key
+and told nothing. The person's own agent (1Password's) was reached by an
+Agent's ssh with no question of DevHub's at all. And the agent for DevHub's
+own ssh was a setting of DevHub's beside the one ssh already has.
+
+### The grant
+
+`ssh` is an Agent's grant of the one grant list (`model/grants.ts`, the
+group コマンドと SSH), beside `secrets_for_programs`, which is now only
+what its name says (`secrets exec`). Its default is `[ssh] agent_access`
+(a string array, `[]` by default), by record 8's rule that `<table>
+agent_access` is what Agents start with for that table's thing, and it
+has its switch in Settings, General, 「エージェントの許可の既定」. No alias:
+an Agent that had `secrets_for_programs` for its ssh is given `ssh`.
+
+Without it an Agent's ssh gets nothing from DevHub, and is told:
+
+- a password, passphrase, host-key or other prompt is refused on ssh's
+  stderr with the grant's refusal (`sshRefusal`), complete on its own;
+- a signature is refused, for DevHub's keys and for the person's own
+  agent's alike (below). The agent protocol has no words for a refusal,
+  but ssh prints the key's comment when a signature fails (`signing failed
+for ED25519 "<comment>" from agent: agent refused operation`), so the
+  keys are **listed**, each with a comment that says the grant is off, what
+  was not done and whom to ask. The comment is ASCII English: ssh escapes
+  anything else it prints unless the locale is UTF-8. A key whose public
+  half can only be read by asking another program (an `op://` reference,
+  which makes 1Password ask the person) is listed once that half is known,
+  not read for the listing;
+- `agent-access` and `browser status` say the grant with the others, and
+  the /devhub skill says the above.
+
+Record 3's exception (the one capability hidden rather than said off) is
+gone.
+
+### DevHub is the gate per Agent
+
+An Agent's socket was DevHub's keys under the grant and an approval, and
+everything else passed through to the person's agent under that agent's
+rules alone. Now every request on an Agent's socket is DevHub's to decide:
+
+- **A listing** is DevHub's keys and the person's agent's, with or without
+  the grant (a listing uses nothing).
+- **A signature**, with a key DevHub holds or one the person's agent
+  holds, needs the grant and the person's approval of that use, naming the
+  Agent, the key (its `[[ssh.keys]]` name, or the agent's comment and the
+  key's fingerprint) and the host as far as the connection says it. An
+  approved one for the person's agent's key is then passed to that agent,
+  which asks what it asks: a second gate, which sees DevHub as the program
+  asking.
+- **Remembering** is the person's choice at the question, not a setting's:
+  a second row, "until DevHub quits, for this Agent, this key and this
+  host". It is offered only on a connection bound to its host
+  (`session-bind`, not forwarded) whose process was found to be that
+  Agent's (record 11); it holds for that Agent alone and is dropped with
+  the Agent's grant, the settings or the store changing. `[secrets]
+remember_until_quit` no longer decides it (it would have remembered
+  without being asked, and says nothing of a key the person's agent
+  holds).
+- **Anything else** (adding or removing keys, locking, an extension other
+  than the bind) is refused and logged: an Agent's ssh needs none of it.
+
+What this does not defend is what records 5 and 11 already say, and one
+thing more: **an ssh that does not come to DevHub's socket.** `IdentityAgent`
+in `~/.ssh/config` overrides `SSH_AUTH_SOCK` (ssh_config(5)), so for a
+host it names, an Agent's own ssh talks to that agent directly and DevHub
+is not asked; that agent's own prompt is then the only gate, and it sees
+the Agent's process. DevHub could stand in front only by running the
+Agent's ssh itself (a program named `ssh` before the real one on its
+`PATH`, adding `-o IdentityAgent=`), which is not built: `scp` and `sftp`
+call ssh by a compiled-in path, and a wrapper of the person's own tools is
+a mechanism of its own (open question 1). An Agent that connects to the
+person's agent's socket by its path is the same case, as it always was.
+
+### The agent for a host is ssh_config's
+
+`[ssh] agent` is removed, with no alias: a file that still has it is
+refused as a retired key (`REFUSED_KEYS`), whose sentence says to write
+`IdentityAgent` in `~/.ssh/config` instead. The agent a host's keys come from is described where the
+connection is: the host's `IdentityAgent` as `ssh -G <host>` prints it,
+read with the rest of the host's configuration.
+
+- **DevHub's own ssh** to a host runs on DevHub's socket for that host,
+  named on its command line (`-o IdentityAgent=`, which a `~/.ssh/config`
+  line cannot override), whenever DevHub holds a key or the host has an
+  `IdentityAgent`. That socket passes through to the host's
+  `IdentityAgent` — a path; `SSH_AUTH_SOCK` or none set: the
+  `SSH_AUTH_SOCK` DevHub started with; `none`: no agent; `$NAME`: that
+  variable as DevHub started — under record 9's rule, kept whole: only on
+  a connection bound to the host, and asked only a listing, the bind and
+  that session's login's signature (record 10). So `[[ssh.keys]]` and the
+  person's agent both work for a host that names an `IdentityAgent`,
+  which record 9 could not do without its own setting.
+- A `ProxyJump` hop is another ssh, which reads its own configuration:
+  its `IdentityAgent` is used by that ssh directly, as before.
+- **An Agent's ssh** reads `~/.ssh/config` itself. Where it comes to
+  DevHub's socket, that socket passes through to the `SSH_AUTH_SOCK`
+  DevHub started with, gated as above; where the host has an
+  `IdentityAgent`, see above.
+
+### One fact: the credential question
+
+Every question about a credential is one pending fact held in main
+(`Credentials`, `main/secrets/credentials.ts`: the registry `secrets
+approve` already read), of three kinds:
+
+| Kind      | What the person does                                                           | Asked for                                                                                      |
+| --------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `approve` | chooses a row (use once, use and remember, a login among several) or refuses   | a login's fill, a program run with secrets, a signature, a stored password handed to a program |
+| `secret`  | types a value, or picks a remembered login; may have what was typed remembered | a password, a passphrase, a server's other question                                            |
+| `confirm` | reads a new host's key fingerprint and accepts it or not                       | ssh's "The authenticity of host … can't be established"                                        |
+
+Each surface draws it and none owns it; which draws it is one rule, by who
+asks:
+
+- **An Agent** (a GUI Agent): a card in its conversation, drawn with the
+  request card's parts. The conversation's pane draws it from main's
+  snapshot (`AgentWire.credentialQuestions`), as it draws the question
+  about Claude's 5-hour limit: it is not in the transcript, which the
+  conversation engine and its journal hold, and not a request of the
+  CLI's, so it is not listed by `agent requests`, not answerable by
+  `agent answer`, and not a member's prompt a leader may answer.
+- **An Agent on an Orchestrator's task**: the same card. The decision is
+  that an escalation on its task also reflects it for as long as it
+  stands (as a `browser ask`'s does): who asks for what, a link that
+  opens the Agent's conversation, and 「断る」, never an approval or a
+  value, since an escalation's answer is stored and may be read by a
+  leader. That reflection is not built yet ("Not in this").
+- **No conversation to draw it in** (a Workspace's own ssh; a terminal
+  that is no Agent's; an Agent in a terminal): a notice that stands while
+  the question does, with the input and the buttons in it, as the
+  Tailscale sign-in's stands with its buttons. A notice gained an input
+  for this (`NoticeInput`): what is typed is handed to the button
+  pressed and kept nowhere.
+
+The window sheet is gone for these (`PaneService.question`), and so is the
+two-minute limit: a question stands until it is answered, its asker is
+gone (the command ended, ssh gave up, the Agent closed) or its grant is
+taken away, and each of those is said as what it is, never as the person's
+refusal. ssh's own limits still run (the server's `LoginGraceTime`): a
+question answered after ssh gave up says so.
+
+**Who answers.** The person, in DevHub's window: the card's and the
+notice's buttons call main directly, and main checks that the answer came
+from its own window's document. Not `pane answer`, not `agent answer`, not
+a leader, not an escalation's answer. Touch ID follows where it did (a
+fill, a program, a signature, a password handed over). `secrets approve`
+from a terminal stays what it was: an `approve` question only, only where
+Touch ID then confirms it, and never a value.
+
+**The value.** A typed value goes from the document to main in the one
+call that answers the question, and from there to ssh's pipe (a password)
+or into DevHub's agent (a passphrase). It is not in the question, the
+transcript, an escalation, the notice's journal or history, a log, an
+argv or the settings; the page IPC keeps no call's arguments (it times a
+call by its channel).
+
+### What can be answered
+
+- **A password** (`<user>@<host>'s password:`, `(<user>@<host>)
+Password:`): the logins of `ssh://<host>` for that user are offered,
+  each a row — with several the person picks; one is never taken silently
+  — beside typing one. What was typed can be remembered on the spot, as a
+  DevHub login (`devhub://web/…`, origin `ssh://<host>`, that user), which
+  the question names before it is saved.
+- **A passphrase** (`Enter passphrase for key '<path>':`): typed, and
+  taken by DevHub's agent, which opens the key file with it and holds the
+  key for this run. The askpass still answers no passphrase prompt: ssh is
+  told to try again, and the next attempt is signed by the agent (DevHub's
+  own ssh retries by itself). The passphrase is not stored: keeping one
+  is `[[ssh.keys]]`'s `passphrase`, which the person writes. A path ssh
+  cut short (100 characters) or one that is not absolute names no file
+  DevHub can open, and is refused saying so.
+- **A server's other question** (keyboard-interactive: a one-time code, a
+  PIN): typed, never remembered, never offered a login.
+- **A new host key**: accepted in DevHub after its fingerprint is shown
+  (ssh records it in `known_hosts`, as when the person answers ssh
+  themselves).
+- **A changed host key is never accepted by a button.** ssh does not ask
+  about one, it stops; DevHub says that the key differs from the one known,
+  what that may mean (the host was reinstalled; or something stands
+  between) and what to do (check with whoever runs the host, then remove
+  the old key with `ssh-keygen -R`), and no longer calls it a host DevHub
+  does not know.
+- **git over HTTPS** falls back to `SSH_ASKPASS` for `Username for
+'https://…'` and `Password for 'https://…'`. It is refused, saying that
+  DevHub answers ssh only and what to use (an ssh remote, or git's
+  credential helper).
+
+**The prompt's text is not DevHub's.** A server can send any
+keyboard-interactive prompt, and an Agent can run `secrets askpass` with
+any text. So a question is always in DevHub's words: who asks (the Agent,
+or DevHub's own connection), that what is typed goes to the program that
+asked, and the host as the prompt claims it; the prompt itself is shown
+only as a quotation, cut short and with control and direction characters
+removed, marked as the other side's words. For an Agent the question says
+that the program asking may be the Agent itself, which then reads what is
+typed.
+
+### A Workspace's own ssh
+
+DevHub's own ssh always runs with the askpass forced (`BatchMode=no`,
+`NumberOfPasswordPrompts=1`), so a prompt reaches DevHub and ssh never
+waits at a terminal nobody sees. Whether DevHub may ask the person about
+it is said per ssh:
+
+- **The opening the person started** asks: a standing notice with the
+  input. The opening's time budget does not run while a question stands.
+- **A quiet opening, a background command, a poll** never asks: it is
+  answered from what is remembered (one matching login) or refused, as
+  before.
+- **A refusal holds**: a question the person declined is not asked again
+  by the openings behind it. A notice says so for the host, and its
+  「もう一度尋ねる」 lets the next opening ask.
+- **A key opened by a typed passphrase** is used by running the
+  opening's ssh once more (`SshRuntimeSecrets.opening`'s `again`).
+
+### Not in this
+
+- **An Agent on an SSH host** runs its ssh there, where DevHub's askpass
+  and agent socket do not reach (they are files and sockets of this
+  machine). Its ssh is the host's own, as before; nothing here asks for
+  it. Reaching it would need the askpass and the agent carried over the
+  Workspace's connection (a forwarded socket, a `devhub` there that calls
+  home), which is a mechanism of its own.
+- The phone draws the card and cannot answer it: an answer is taken
+  from DevHub's own window only.
+- **The escalation for an Agent on an Orchestrator's task** (above) is
+  not built: such an Agent's question is the card in its conversation
+  alone, and nothing on its task says that it waits.
+
+### The questions queue (found on the way)
+
+Every question in the window's quick pick shared one identity, so a
+question put up while another stood closed it, and its asker was told the
+person had chosen nothing (`main/shell/modals.ts`). Each question is its
+own now, they are drawn one at a time in the order asked, and a sheet main
+takes down answers nothing (`Modals.withdraw`), which `PaneService` no
+longer reads as a refusal.
+
+### Open questions
+
+1. Should DevHub put its own `ssh` before the person's on an Agent's
+   `PATH`, so a host with `IdentityAgent` is gated too?
+2. Should an escalation be able to approve (not only refuse and link)? It
+   would need an answer road that is not stored and that only the person
+   reaches.
+
+## 15. Secrets are registered on a page, and a passphrase can be remembered (2026-12)
+
+Changes record 7 (the clipboard command), record 14 ("A passphrase", and
+where a key for DevHub's agent comes from) and the words of the refusals in
+records 1 and 2. What they do not name stands.
+
+**Why.** A person who needed an API key was told to copy it and run a command
+with a reference in it. There was no place that showed what DevHub had been
+given, what each was for or how to take one back. And a passphrase typed when
+ssh asked was asked for again after every quit, unless the person stored it
+from a terminal and wrote an entry in the settings.
+
+**What was decided.**
+
+- **One page, シークレット in the Settings window**, lists what DevHub
+  remembers and is where a value is registered, replaced and removed. A list
+  is a page of Settings because it is a record of the person's own that is
+  looked at rarely, as Trust is.
+- **One way to it.** Whatever finds a value missing says so to `SecretDesk`,
+  which has one notice per reference with one button, and holds what the
+  person had asked for until the value is there. A surface never words this
+  itself, and none names a command. The CLI's `secrets` verbs stay, for a
+  terminal.
+- **`save_clipboard_as_secret` is gone; `register_secret` opens the page's
+  form.** The clipboard command never drew the value, but it made the person
+  type the reference by heart and could store whatever was last copied. A
+  masked field is where every other program takes a secret.
+- **A value is never shown, and its length is not said** (`secrets set` and
+  `secrets logins` do not say it any more either). What a page can show, a
+  screen share, an extension or an Agent reading the screen can read. The mask
+  in an Agent's output keeps saying a length (record 1): it stands for a text
+  the Agent is reading, whose length changes what it reads.
+- **What goes on, goes on only when it was registered from there.** A key
+  registered later on the person's own initiative starts nothing by itself:
+  an Agent opened an hour after it was asked for would be a surprise.
+- **What the settings say is not edited there**, with one exception. The first
+  Claude API key registered is also named in `[claude] api_keys`: with the list
+  empty nothing would use it, and the button that brought the person there
+  promised that it would be used.
+- **A value too short to be masked is not stored** (`storeSecret`), whoever
+  gives it: the page, `secrets set`, an extension. One under four characters
+  is a paste cut off, or would stand as it is in what an Agent reads. A login's
+  password is taken as it is: its length is its site's rule.
+- **When each was last used is written down** (`secret-uses.json`), at the one
+  resolver, so it is every use there is. It is a reference and a time: an
+  Agent's uses, who and what for, are the audit log's.
+- **A passphrase can be remembered, by the same tick as a password.** It goes
+  into DevHub's store under the key's identity (the SHA-256 of its public
+  half), so a key that moves is the same key and a file that has become
+  another key is not opened with the old one's. Which file it opens is a
+  record of DevHub's own; the settings are the person's to write, and a tick
+  at a question is not that.
+- **It is DevHub's agent's alone.** Its namespace, `ssh-passphrases`, is
+  refused wherever a reference is taken: every setting, `fill-secret`,
+  `secrets exec`, `secrets set` and `secrets delete`. So no list the person
+  keeps (`[secrets] for_agents`) can open it to an Agent. What it opens is
+  used under record 14's rules unchanged: the grant, the approval, Touch ID.
+  The askpass still answers no passphrase prompt.
+- **1Password's items are rows without a field.** A vault is one row: what is
+  in it is known only by asking 1Password, which asks the person to unlock it,
+  and opening a page of settings must not.
+- **The phone has none of this.** It neither lists nor edits, as it answers no
+  question about a secret (record 14).
+
+**What was not taken.**
+
+- _A dialog at the place that needs the key._ It would be a second place where
+  a value is typed, with its own masking, saving and errors.
+- _A "show" button behind Touch ID._ The value would still cross to a page and
+  be on the screen; whoever has forgotten it can make another.
+- _Writing `[[ssh.keys]]` for a ticked passphrase._ It would put an entry the
+  person did not write in their file, and tie the passphrase to a path.
+
+## 16. One register, one refusal, and the escalation (2026-12)
+
+Changes record 14: where a question about a credential is held, and its
+"Not in this" on the escalation. What it does not name stands.
+
+- **The question is in the register every question to the person is in**
+  (`main/questions/questions.ts`), not in one of `Credentials`' own.
+  `Credentials` words it and acts on the answer; `secrets approve` reads it
+  there, and `pane asks` lists it, saying where it is answered. Two lists of
+  what waits on the person were two places to forget one in. Where it is
+  drawn, who may answer it and how long it stands are record 14's.
+- **A refusal for want of a grant is built by one function**
+  (`grantRefusal`, `model/grants.ts`): the sentences records 1 and 2 give
+  for theirs are examples of what it says, not its words.
+- **The escalation is built** (`docs/orchestrator.md`, "A question about a
+  secret"). It takes no words at all, which record 14 did not say: an
+  escalation's answer is stored and a leader may read it, and a field beside
+  a question about a password invites the password. Its one button is
+  「断る」, and it names the question by its Agent, number and time, since
+  questions are numbered afresh each run and an escalation outlives one.
+
+## 17. Who runs `devhub --tell` is read from its process (2026-12)
+
+Changes record 1 ("a CLI caller is identified by what its environment
+carries") for a caller on this machine. Uses record 11's check.
+
+**Why.** `DEVHUB_ORIGIN` was all that said which Agent a `devhub --tell`
+came from, and that it came from none. It is the caller's own word, so an
+Agent could be taken for the person's terminal, for a program outside DevHub
+or for another Agent, and have what that one may do. A terminal an Agent
+opened (`term run`) said that it was no Agent's by itself.
+
+**What was decided.**
+
+- **The process that connected decides.** Its pid is the kernel's
+  (`readPeer`), and it is looked for among the processes of this machine's
+  PTYs, as tmux lists them now. One started in an Agent's PTY is that
+  Agent's; so is one in a terminal an Agent opened (`PaneOwners`). What the
+  environment says is then not asked, and a disagreement is a line of the
+  log. A new session (`setsid`, `nohup` while its parent lives) changes no
+  parent, so it changes nothing.
+- **Only where it decides a right** (`callerDecides`): the verbs that are
+  the person's alone, those held to a grant (`browser`, `pane`, `term`,
+  `secrets exec`, `secrets askpass`), `agent answer`, since no Agent
+  answers its own permission prompt, and the starts of an Agent
+  (`agent new`, `issue assign`, `agent resume`), since the person may choose
+  what the leader and its members may not. The check is two short `sh`s and a
+  tmux listing (50 to 65 ms for the two on a busy Linux machine). The other
+  verbs take the environment's word: there it decides who is credited and
+  the rules of an Agent's conduct (what a member leaves to its leader, not
+  stopping itself, not writing over direct talk), which guard against a
+  mistake.
+- **A caller that names no Agent and cannot be checked is refused**, with
+  why: it may be one. One that names an Agent goes on as that Agent, which
+  is the lesser right.
+- **A question names what is known.** `secrets exec` and the askpass ask the
+  person each time for a caller that is no Agent (record 3), and called it
+  「エージェントでないターミナル」 on its own word. Now only a terminal of DevHub's on
+  this machine that no Agent opened is called that; anything else is
+  「エージェントのものか確かめられない呼び出し元」.
+- **The person, in a terminal an Agent opened, is that Agent**, for as long
+  as DevHub has that Agent. What runs there cannot be told from what the
+  Agent runs there. The refusal says so, and to use a terminal of one's own.
+
+**What is still not defended.** A caller found in none of this machine's
+PTYs is who it says it is, so these pass for a terminal as before:
+
+- **A process that is no longer under its Agent's.** Nothing on the machine
+  says whose it was, so what it says is taken, another Agent's name too.
+  Record 11 refuses that on an ssh-agent socket; here it is let through,
+  since an Agent in a container, and a script an Agent left running by
+  itself, are found the same way.
+- **An Agent on a host, or in a container.** Its `devhub` reaches the socket
+  through DevHub's own ssh or the container's runtime, so the process that
+  connected is that one. The check would have to be made at the other end
+  of the socket, which is not built.
+- **A terminal the person let an Agent type in** (`pane share`, or
+  「確かめずに実行する」): what the Agent runs there is the person's
+  terminal's, which is what they let.
+- **The moment before a terminal an Agent opens is recorded as its own**: a
+  command it was opened with, which the person is asked about, may run first.
+
+Closing the first two means that a caller is the person only when it is
+proven to be: a terminal outside DevHub, one on a host and a nested tmux
+would then have an outside program's rights. That is a choice about what
+the person may do from where, and is not made here.
+
+## 18. The Keychain has none only when it says so (2026-12)
+
+Changes how record 1's Keychain store reads what `security` answers, and with
+it `[claude]`'s key probe.
+
+### What was wrong
+
+Any end of `security` but 0 counted as "no such item". With the Keychain
+locked, or its question cancelled, an API key that was there was said to be not
+registered, for Claude and for an extension's slot, and DevHub offered to
+register it; what was typed then went over it. A secret that the Keychain did not
+delete was said to be gone, and its record was removed. The probe held one key's
+answer, a yes or a no, and a failure was a no.
+
+### What was decided
+
+1. **One exit code is an answer**: 44, `errSecItemNotFound`. Every other end is a
+   refusal that says why. The code is read, not the words: they are in the
+   language of macOS. The words are passed on, and only the lines of the
+   Keychain's own calls: a line `security` could not take is printed whole, and
+   a value may be in it.
+2. **What is known of a key has three states** (`KeyStateWire`): registered,
+   missing, or not told, with why. Everything that offers to register a key goes
+   by it, so none has a check of its own.
+3. **A failed read counts over the probe.** The probe asks for the attributes,
+   which a locked Keychain gives, so as not to raise macOS's question every 30
+   seconds. What a read came to is kept for the same time.
+4. **An Agent on the API is not taken off it because its key cannot be read
+   now.** It was given the key when its CLI started.
+5. **The value goes first, then the record.** A record without its value says
+   what is missing; a value without its record is one nothing says the use of.
+6. **A value longer than one line of `security -i` is refused before it is
+   asked.** `security` stores what fits and runs the rest as another command.
+7. **A value is read by `-g`, not `-w`.** `-w` prints the bytes of a value with a
+   line end or a letter outside ASCII as hex, just as it prints a value that is
+   those digits, so a passphrase in Japanese came back as another one. `-g` marks
+   which of the two it prints. Going by the look of the text would only move the
+   mistake to a value that is hex digits.
+8. **1Password's failures are the third state too.** One it did not give was
+   "not registered", with a fixed text on what to check. The refusal of `op`
+   says that better, and "missing" is left to mean that DevHub's own store has
+   none, the one case where registering helps.
+
+### What was not chosen
+
+- **Reading the value as the probe**, which would tell a locked Keychain at
+  once: macOS would ask the person every 30 seconds.
+- **Trying again until it is unlocked.** Each try may raise macOS's question.
+  The next use tries.
+
+## 19. What gives a permission, or answers for the person, is taken only from the person (2026-12)
+
+Changes record 17: its closing choice ("Closing the first two means…") is
+made here for the acts below, and for them alone. The last two entries of
+its "What is still not defended" are closed for them.
+
+**What was decided.**
+
+- **A verb that gives a permission or answers for the person needs proof
+  that it is the person.** These are turning a grant on (`agent-access`,
+  `pane access`), handing over a pane (`pane share`), `secrets approve`,
+  `pane answer`, and `agent answer` from a caller that names no Agent. So are
+  the arguments of `devhub --agent <profile> -- …`, which reach the vendor's
+  CLI: `agent new` takes none from anybody. Each
+  says so where it is declared (`VerbCard.gives`, `PANE_GIVES`), and both
+  the check and its refusal read that.
+- **Proof is the window, or a terminal of DevHub's on this machine that
+  only the person has used.** Any other caller is refused, whatever it says
+  it is: another terminal app, a detached process, a host, a container, an
+  extension, a user command. The refusal says why, and where the person does
+  it: the question, the status bar, a new terminal.
+- **A terminal stops being proof once anything else ran a command in it or
+  typed into it** (`PaneOwners.usedByOthers`), since what runs there may be
+  that caller's. It is recorded before the command starts, and holds as long
+  as the terminal does. What the terminal may otherwise be used for does not
+  change.
+- **Taking away and refusing need no proof.** A grant turned off and a
+  question refused give nothing. A question's row says that it refuses
+  (`QuickPickRowWire.refuses`), so this is no list of words. An Agent still does
+  neither.
+- **Every other verb stays as record 17 left it**: a caller found in none of
+  DevHub's terminals here is who it says it is.
+
+**What is known, and left as it is.**
+
+- **A caller found in no terminal here that names an Agent is taken for that
+  Agent.** An Agent in a container and a script an Agent left running look
+  the same as one that is not that Agent, and refusing them would stop both.
+  It can have what that Agent was given; it cannot give itself anything.
+- **The rules of an Agent's conduct (what a member leaves to its leader)
+  go by what the caller says.** They guard against a mistake, not against a caller
+  that means to pass for another, and reading the process costs each call
+  the time record 17 measured. The Orchestrator is to be designed anew;
+  this is looked at again then.
+- **What the person starts in their own terminal is the person's**, a CLI
+  that acts by itself included.
+- **A program that runs as the person** reaches what their own programs
+  reach, DevHub's files and terminals among them. This check tells the
+  callers of `devhub` apart and is no wall against such a program.
+
+**What was not taken.**
+
+- _A setting or a variable that turns the check off_, for scripts and for
+  DevHub's own end-to-end tests. The tests pick the row in the window, or
+  type in a terminal they opened.
+- _The same proof for every verb of the person's._ A terminal outside
+  DevHub, or one on a host, would lose `secrets set`, `extensions` and the
+  rest, which give nobody a permission.
+
+## 20. A key that does not read is tried once per ask (2026-12)
+
+**What was wrong.** A key of `[[ssh.keys]]` that 1Password did not give was
+read again for every signature of the same ssh, and, for DevHub's own ssh, at
+every opening DevHub tried by itself: after 5 seconds, then up to once a
+minute, for as long as the host refused the login without it. Each read may
+put 1Password's prompt on the screen. The time the person took over that
+prompt also counted against the opening's few seconds.
+
+**What was decided.**
+
+- **One connection to the agent tries a key once.** The next connection tries
+  it again; nothing is kept between them, and the reason is in `secrets log`
+  as before.
+- **For DevHub's own ssh, reading a key is a question to the person**, as a
+  password is (record 14): the opening's time does not run while it stands,
+  and an opening refused without the key is not run again by itself. The
+  Workspaces say so, and 「接続する」 tries once more. The same for every key
+  DevHub holds, wherever it is read from: a locked Keychain asks too (record
+  18), and a file that is gone is the person's to put back.
+
+**What was not chosen.**
+
+- _Trying again by itself once 1Password is unlocked._ `op` tells that only by
+  being asked, and asking is the prompt.
+
+## 21. The import from Chrome or Edge has a button and a menu row (2026-12)
+
+Adds to record 4: the import was run from the command line alone. What it
+does and who may run it stand.
+
+**What was wrong.** A person who knew of the import could not find it. The
+command line listed it for `import` and `cookie`, but not for `取り込` or
+`パスワード`: its menu took a word only where one begins, and nothing separates
+the words of a Japanese title. Nor for `ブラウザ`: it was listed under DevHub,
+apart from the browser's commands.
+And nothing on the page that lists the passwords it brings said that there
+was a way to bring them.
+
+**What was decided.**
+
+- **A button on the シークレット page**, with the command's name, running the
+  command. It is above the inspector whatever is selected, not only on the
+  empty page: Claude's API key is listed there before anything is registered,
+  so the page is seldom empty.
+- **A row in the menu bar's ファイル menu**, with the command's name, running
+  the command. An application's import is looked for there first, and by a
+  person who does not know that DevHub keeps the passwords under シークレット.
+- **The command is one of the browser's** in the command line, and a command
+  is found by any part of its title (`docs/keybindings.md`, "The command
+  line").
+- **It brings the main window forward.** It asks there, and pressed in
+  Settings it would have asked behind the window the person is looking at.
+
+**What was not chosen.**
+
+- _An item in the browser's menu._ The one menu a browser pane has is the new
+  tab button's, a list of the kinds of tab.
+- _More words to be found by_ (`インポート`, `クッキー`). A command is matched
+  by its name in both languages and its group; a list of words nobody sees
+  would be a second name to keep.
+
+## 22. An import replaces a password only where the person said so (2026-12)
+
+Changes record 4's sheet and record 1's "Edge passwords": an entry already
+there had its password replaced, and the notice after it said how many.
+
+**What was wrong.** A replaced password is gone, and DevHub's may be the newer
+one: changed on the site and typed into DevHub, with the browser never told. The
+sheet did not say that a site's passwords would replace anything, and the count
+afterwards did not say whose.
+
+**What was decided.**
+
+- **Compared before the sheet, in main.** What the window is told is that they
+  differ, and of which user. One that is the same is not a question, so it is
+  counted and not listed. One of DevHub's that cannot be read is not known to be
+  the same, and is asked about.
+- **A replacement is a row of its own**, unchecked. A site can have a new login
+  and one that differs; with one box for both, bringing in the new one would
+  replace the other. The column's header does not check it: checking every site
+  shown is no answer to whether each of these may go.
+- **The key is asked for before the sheet when there is something to compare.**
+  A first import is as it was: the sheet, then macOS's question. After that the
+  question comes first, so what macOS will ask is said a step earlier, where the
+  profile is chosen, for both.
+- **The record is written before the password.** One that cannot be written
+  leaves the password as it was. The store puts the new password whole over the
+  old, so there is no moment with neither.
+- **The notice names** what was replaced and what was left.
+- **Logins that cannot be read keep the passwords out, not the cookies.**
+  Without them nothing says which password would double or replace one. The
+  cookies need none of it, so they come in, and the passwords are said to have
+  stayed out, with why and what to do: before the choice too, since the person
+  may rather mend the file first.
+
+**What was not chosen.**
+
+- _Keeping the replaced password beside the new one._ It would be a second kind
+  of entry, for an Agent and for the person to choose wrongly from.
+- _Taking the newer of the two._ DevHub does not keep when a password was
+  changed, and a time is no answer to which of them the site takes.
+
+## 23. A host's request is that host's, by the road it came by (2026-12)
+
+Extends records 17 and 19 to what comes from an ssh host.
+
+**What was wrong.** A host's `devhub` came to the same socket as this
+machine's own, and said in the request which machine it was on. DevHub took
+its word. What a host may not do (read the clipboard while that is off, say)
+was held to a word the host could leave out.
+
+**What was decided.**
+
+- **One socket here for each host** (`main/cli/hostRoads.ts`), forwarded to
+  that host alone. The machine of a request is the socket it came to. The
+  request has no word for it, so there is nothing to compare and nothing to
+  get wrong.
+- **A pane is its machine's to name.** `DEVHUB_ORIGIN` with another
+  machine's pane, Workspace or Agent is refused (`originOnRoad.ts`), for an
+  open and for `--tell` alike. Among a host's own Agents it is the host's
+  word: whoever runs programs there as the person can be any of them.
+- **A host's caller is never read from a process.** The process that connects
+  is the ssh that carries the request, and says nothing of who is behind it.
+  So one that names no Agent is not known to be the person (record 19).
+- **A host is asked about where it reaches past itself**
+  (`main/cli/tell/beyondHost.ts`). On its own machine a host's caller does
+  what it always could. It reads the boards, and says things to whom it likes.
+  What starts, ends, answers or reads an Agent of another machine, puts it on
+  a task or takes it off one, ends or changes a gate, takes away the order of
+  two tasks, makes another's task wait, or acts on DevHub as a whole (a
+  command of the window, an Issue assigned with no Workspace named, a gate
+  that runs a command here), is asked of the person in the window: this once,
+  or everything from that host until DevHub quits. A gate is its tasks': an
+  Agent there changes one before its own task alone unasked. An Agent makes
+  its own task wait unasked; what makes another's wait (an order, a new gate,
+  a new task before it) changes that task, and an order taken away can start
+  another's work. For a gate, an order, who works on a task and a member's
+  question put to the person, there is one answer more, for that host and
+  those tasks until DevHub quits, so that a leader on a host is not asked
+  about at every step; it never lets a gate run a command here.
+  A verb is held unless its card says it only says something
+  (`VerbCard.onlySays`). Two Agents on one open task read each other unasked.
+- **In a pane it is the same.** A host's terminal is the person's on that
+  host; in another machine's Workspace it is a program's, and is asked about
+  by the pane as any other is.
+
+**What was not chosen.**
+
+- _A secret in the shim, sent with each request._ It would be readable by
+  whoever can run the shim, and it would still be a word of the request.
+- _Refusing a host everything past itself._ A leader here and members there
+  work on one task, and the person may want a host to drive this machine.
+  That is theirs to say, and now they are asked.
+- _Keeping the answer in a file._ A host let in for good would be let in
+  after it had changed hands.
+- _Holding what a host says to an Agent here._ It is marked as the sender's,
+  as every Agent's words are, and what the Agent then does is held by its own
+  permissions.
+- _Asking the ssh master which channel a connection came by._ OpenSSH does not
+  say.
+
+## 24. A grant is the settings' as they are now, or the person's word on that holder (2026-12)
+
+**The rule.** What an Agent may do is the settings' grants
+(`<table> agent_access`) as they are now, plus or minus only what the
+person gave or took on that Agent itself. The same store holds a
+terminal's grants (`GrantStore`, `model/grantStore.ts`;
+`docs/decisions/layout.md`, "A terminal's grants"), by the same rule. This
+replaces what record 8 ("Behaviour, as the browser's") and that record say
+of the person's first check: that it holds the holder's whole list.
+
+**Why.** The first check on an Agent used to keep its whole list: a grant
+the person took out of the settings, to take it from every Agent, stayed
+with each Agent they had set anything on, and nothing said so. A list
+copied by an act about one grant stops following its source for all the
+others.
+
+**What is kept** is the difference, grant by grant. A grant set to what the
+settings say is no difference: it is the settings' again, so taking back a
+check leaves nothing behind. A difference already kept stays when the
+settings come to say the same: the person said it of this Agent, and the
+settings taking it out later does not take that word.
+
+**What goes with a grant** goes the same way whoever took it, the person on
+the Agent or a change of the settings (`BrowserAgents.follow`): with no
+container grant left the Agent stops in the browser and what it asked there
+is withdrawn, a container out of reach closes its CDP connections, its
+remembered approvals are forgotten. A command or a program already running
+with what it was handed goes on, as it does when the person takes the grant
+by hand; a question still waiting is answered too late. A terminal's grants
+are read at each act and again after the person's answer, so nothing is
+held by one. A change of any other setting closes nothing.
+
+**Seen, and put back.** Where the grants are shown each says whose word it
+is (`HeldGrants`): the settings', given here, or taken here. Everything set
+on one Agent or terminal is put back to the settings at once (「設定に戻す」
+in the card, `agent_access_reset`, `agent-access <agent> --settings`,
+`pane access <pane> --settings`). Putting back can give what was taken
+here, so it is held to the person as giving is (record 19). The phone shows
+whose word each is and has no such row: its two grants go back by their own
+checks, and it changes none of the others.
+
+**Nothing to convert.** The grants are kept in memory for the run, never on
+disk: a DevHub started on this rule starts every Agent at the settings.
+
+## 25. What is signed for a host is that host's login, on every road (2026-12)
+
+Changes record 5 ("A remembered signature needs a bound connection") and
+record 14 ("Remembering"). What it does not name stands.
+
+**The rule.** A signature is for a host only when it is the public key login
+(RFC 4252, section 7) of the session its connection is bound to, not
+forwarded, with the key asked for; a login that names the host's key too
+(OpenSSH's `publickey-hostbound`) names the bound one. It is said once
+(`signedFor`, `main/secrets/ssh/binding.ts`) and read on every road: DevHub's
+own socket and an Agent's, a key DevHub holds and one another agent holds.
+
+**Why.** Record 5 asked it of DevHub's own socket and of keys with `hosts`.
+On an Agent's socket the binding named the host in the question and in what
+was remembered, but what was signed was not held to it, so the person's word
+on one host could be taken for more than they read. And what was remembered
+was held by the sentence shown, whose names come from `known_hosts`.
+
+**What follows.**
+
+- **What is not such a login** is refused where only a login may be signed
+  (DevHub's own socket, a key with `hosts`), as before. On an Agent's socket
+  it is asked each time as for a host that cannot be told, with why (no
+  binding, a forwarded agent, not this connection's login), and is neither
+  remembered nor covered by what was. Refusing it would end what works
+  today: an ssh older than OpenSSH 8.9, a client that does not bind, git's
+  and `ssh-keygen`'s signatures.
+- **What is remembered** is held by the Agent, the key's fingerprint and the
+  host key's fingerprint (`SshRequest.remembers`). The words are only shown.
+  A host that answers with another of its keys is asked about once more.
+- **A connection is bound once**, to one session with one host's key.
+
+**What is not defended**, beside records 5, 6 and 11: what a host the person
+let in does with its own key. A login that names the host's key is proof
+against it, and hosts older than OpenSSH 8.9 ask for one that does not.
+
+## 26. DevHub's own ssh is known by its process, one way (2026-12)
+
+Changes record 11 (the root of DevHub's own socket, and what an unread peer
+gets there) and records 14 and 17 (the askpass's token). What it does not
+name stands.
+
+**The rule.** An asker is DevHub's own ssh when the process that connected
+is, or was started by, an ssh process DevHub itself started and that still
+runs, and it is that ssh for the host that one goes to. The agent's socket for
+a host and the askpass ask this same question of the same list. Nothing the
+asker carries or says counts, so the askpass has no token, no `--own` and no
+`--host`, and DevHub writes one askpass program for every ssh.
+
+**Why.** There were two proofs of one fact. The askpass took a token from its
+environment, which every program the ssh starts inherits and another process
+of the same user can read (record 11 says why that is no proof). The socket
+took any descendant of DevHub's main process, which language servers,
+extension hosts, user commands and the programs of `secrets exec` are too;
+that is too wide for an askpass that hands out a password with no question.
+
+**The list** (`main/terminal/ownSsh.ts`). DevHub's ssh is started in main,
+in the process host or in the pty host, from a launch that names the host
+(`CommandSpec.ownSsh`). Whoever starts it says its pid at once and says its
+end; the two hosts pass both to main, and what a host started leaves the list
+when that host ends, since nobody would say those ended. A place that starts
+an ssh without naming its host gets no secret: it fails closed.
+
+**A master in the background is not on the list, and need not be.** Tried
+with DevHub's OpenSSH 10.6p2 and an sshd that takes passwords: every prompt,
+a `ProxyJump` hop's included, comes from the process DevHub started or its
+child, and `ControlPersist` hands the connection to a new process, with
+parent 1, only after the login. That one asks the askpass nothing; what it
+asks of the socket is for a forwarded agent, which gets no key of DevHub's
+anyway (record 12).
+
+**What cannot be read is not DevHub's own.** With no word from the kernel or
+`ps`, the askpass is refused, and the socket gives the person's own agent
+alone; before, the socket went on under the binding rule. Nobody is asked on
+that socket, so there is no second gate to fall back on.
+
+**What is not defended**: what the person's `~/.ssh/config` has that ssh run
+(`ProxyCommand` and the like) is started by it, as record 11 says.
+
+## 27. A host key's names are looked up one way (2026-12)
+
+Changes records 3 and 5 where they read `known_hosts`. What it does not name
+stands.
+
+**The rule.** A connection is bound to a name when it is bound, not
+forwarded, to a host key known under that name (`OwnHosts.boundTo`), whether
+the name is a host's own or one of a key's `hosts`. What a key is known under
+is read from the files ssh reads for the connection's host
+(`UserKnownHostsFile`, `GlobalKnownHostsFile`) on DevHub's own socket, and from
+ssh's default ones where none are known, as on an Agent's, whose ssh DevHub
+did not start. A key that any line revokes has no name, in what is allowed and
+in what is shown.
+
+**Why.** The files and the revoked lines were read by three hands. A key with
+`hosts` was matched by the default files even for a host with files of its
+own, so DevHub's ssh to it was not given the key; and a question could name a
+host by a key that was revoked.

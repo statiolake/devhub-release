@@ -20,12 +20,10 @@
  * they say (`fileNotices`).
  */
 
+import { aWorkspaceId } from "../../src/model/ids.testKit";
 import { createRoot } from "react-dom/client";
-import {
-  treeOf,
-  type ShellBridge,
-  type WindowArrangementWire,
-} from "../../src/ipc/contract";
+import type { ShellBridge } from "../../src/ipc/contract";
+import { treeOf, type WindowArrangementWire } from "../../src/ipc/window";
 import { mountEditor } from "../../src/editor/page/mount";
 import {
   installRootFailureHandler,
@@ -43,13 +41,15 @@ import { StatusBar } from "../../src/shell/statusBar/StatusBar";
 import { connectPageNotices } from "../../src/shell/pageNotices/registry";
 import { listenPageDrops } from "../../src/shell/pageDrops/router";
 import { dropPageProps } from "../../src/shell/pageDrops/registry";
-import { leaves, layOutPixels, pageOf } from "../../src/model/layoutTree";
+import { allPanes } from "../../src/model/layoutShape";
+import { layOutPixels } from "../../src/model/layoutPlaces";
+import { pageHeld } from "../../src/model/pageKinds";
 import "../../src/shell/styles/tokens.css";
 // The window's document wears these too: the one picker's look.
 import "../../src/shell/styles/macos.css";
 
 /** The test's one Workspace (the test main's `WORKSPACE`). */
-const WORKSPACE = "w1";
+const WORKSPACE = aWorkspaceId("w1");
 
 const window_ =
   pageBridge<
@@ -60,9 +60,7 @@ const window_ =
       | "onEditorTheme"
       | "onEditorKeybindings"
       | "onSnapshot"
-      | "getSnapshot"
       | "onWindowArrangement"
-      | "getWindowArrangement"
       | "paneAct"
       | "pathForFile"
     >
@@ -156,10 +154,10 @@ function layPlaces(): void {
       { x: box.x, y: box.y, width: box.width, height: box.height },
       1,
     ).panes;
-    for (const place of leaves({ tabs: [tab], active: 0 })) {
+    for (const place of allPanes({ tabs: [tab], active: 0 })) {
       const rect = rects.get(place.id);
       if (place.of === "editor" && rect !== undefined)
-        shown.set(pageOf(place), {
+        shown.set(pageHeld(place), {
           ...rect,
           id: place.id,
           focused: tab.focused === place.id,
@@ -200,7 +198,6 @@ function layPlaces(): void {
   }
 }
 const heard = (now: WindowArrangementWire) => {
-  if (arrangement !== undefined && now.revision < arrangement.revision) return;
   arrangement = now;
   layPlaces();
 };

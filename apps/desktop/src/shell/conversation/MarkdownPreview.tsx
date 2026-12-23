@@ -26,6 +26,15 @@ export const MARKDOWN_MENU = [
  */
 export function richHtmlOf(element: HTMLElement): string {
   const copy = element.cloneNode(true) as HTMLElement;
+  // A picture nobody has fetched is a link to it there.
+  for (const picture of copy.querySelectorAll<HTMLElement>(
+    ".conversation-remote-picture",
+  )) {
+    const link = document.createElement("a");
+    link.href = picture.title;
+    link.textContent = picture.dataset["alt"] ?? picture.title;
+    picture.replaceWith(link);
+  }
   for (const control of copy.querySelectorAll(
     ".conversation-code-header, button, .mac-sr-only",
   )) {

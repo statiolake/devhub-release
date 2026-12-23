@@ -4,15 +4,16 @@
  * given each of its documents whole as they are now, and `prepareRename`'s
  * placeholder is read from it when the server names only a range.
  *
- * Positions are the page's (`DocPos`: from 1, UTF-16 columns); a line ends
+ * Positions are the page's (`Pos`: from 1, UTF-16 columns); a line ends
  * at `\n`, `\r\n` or `\r`, as Monaco's and LSP's do.
  */
 
+import { nameAt } from "../../model/nameAt.js";
+import type { DocTextChange } from "../../ipc/extensionHost.js";
 import type {
-  DocPos,
-  DocRange,
-  DocTextChange,
-} from "../../ipc/extensionHost.js";
+  Pos,
+  Range,
+} from "../../../../../packages/extension-api/devhub.js";
 
 export class DocText {
   #text: string;
@@ -47,7 +48,7 @@ export class DocText {
     }
   }
 
-  textIn(range: DocRange): string {
+  textIn(range: Range): string {
     return this.#text.slice(
       this.offset({
         lineNumber: range.startLineNumber,
@@ -57,28 +58,23 @@ export class DocText {
     );
   }
 
-  /** The word (letters, digits, `_`) under `pos`, or `null`. */
-  wordAt(pos: DocPos): { range: DocRange; text: string } | null {
-    const at = this.offset(pos);
-    const word = /[\p{L}\p{N}_]/u;
-    let start = at;
-    let end = at;
-    while (start > 0 && word.test(this.#text[start - 1] ?? "")) start--;
-    while (end < this.#text.length && word.test(this.#text[end] ?? "")) end++;
-    if (start === end) return null;
-    return {
-      range: {
-        startLineNumber: pos.lineNumber,
-        startColumn: pos.column - (at - start),
-        endLineNumber: pos.lineNumber,
-        endColumn: pos.column + (end - at),
-      },
-      text: this.#text.slice(start, end),
-    };
+  /** The name at `pos` (`nameAt`), or `null`. */
+  wordAt({ lineNumber, column }: Pos): { range: Range; text: string } | null {
+    const lineRange = (startColumn: number, endColumn: number): Range => ({
+      startLineNumber: lineNumber,
+      startColumn,
+      endLineNumber: lineNumber,
+      endColumn,
+    });
+    const line = this.textIn(lineRange(1, Infinity));
+    const name = nameAt(line, column - 1);
+    return name === undefined
+      ? null
+      : { range: lineRange(name.start + 1, name.end + 1), text: name.text };
   }
 
   /** A position's offset, clamped into its line and the text. */
-  offset(pos: DocPos): number {
+  offset(pos: Pos): number {
     const starts = this.#lineStarts();
     const line = Math.min(Math.max(pos.lineNumber, 1), starts.length) - 1;
     const start = starts[line] ?? 0;

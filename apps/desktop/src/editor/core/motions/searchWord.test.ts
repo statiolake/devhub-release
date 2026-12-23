@@ -1,12 +1,11 @@
 /**
- * `* # g* g#` and `gd gD`. Ported from devhubVim's "search / ? n N and *",
- * "*: the word under the cursor in one script", "search offsets ... * g*"
- * and "gd gD", with N cursors added. `gn` `gN` wait (see the task report).
+ * `* # g* g#`, the word under the cursor being of one script, and `gd gD`,
+ * with N cursors too.
  */
 
 import { describe, expect, it } from "vitest";
 import { lastSearch, searchHistory } from "../search";
-import { vimWithVimKeys as vim } from "../testing/vimKeys";
+import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("* # g* g#", () => {
   it("search the word under the cursor as a whole word", () => {
@@ -49,6 +48,14 @@ describe("* # g* g#", () => {
     expect(e.engine.message?.text).toMatch(/^E348/u);
     const h = vim("|foo x foo").keys("*");
     expect(h.services?.state.get(searchHistory, h.buffer.id)).toHaveLength(1);
+  });
+
+  it("the word searched for again by an empty pattern keeps its case", () => {
+    const options = { "editor.ignore_case": true, "editor.smart_case": true };
+    const text = "x\n|Foo\nfoo\nFoo";
+    vim(text, { options }).keys("*2G//<CR>").is("x\nFoo\n|foo\nFoo");
+    vim(text, { options }).keys("*:2<CR>://<CR>").is("x\nFoo\n|foo\nFoo");
+    vim(text, { options }).keys("*:g//d<CR>").is("|x");
   });
 
   it("editor.ignore_case decides the case, editor.smart_case does not", () => {

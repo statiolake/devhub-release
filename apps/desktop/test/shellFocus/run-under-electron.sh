@@ -15,7 +15,7 @@ if [ ! -x "$ELECTRON" ]; then
 	exit 1
 fi
 
-"$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+"$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/tsconfig.json"
 (cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
 args=()

@@ -1,6 +1,6 @@
 /**
  * The extension host as one file: `out/extension-host/host.js`, bundled from
- * `src/extensionHost/entry.ts` (`docs/editor-extensions.md`, "Hosts and the
+ * `src/extensionHost/entry.ts` (`docs/extensions.md`, "Hosts and the
  * one RPC").
  *
  * One CommonJS file with nothing beside it to resolve, because the same

@@ -1,0 +1,190 @@
+/*
+ * The tree growing in, and back out; and the floating card with it.
+ *
+ * How far the Sidebar is folded into the rail: 1 in the rail, 0 out of it.
+ * One number, so the two things that move by it move together: the floating
+ * card's trailing edge (`sidebarPage.css`) and the Agents' indent. The rail
+ * is one column, an Agent's mark at its Workspace's x; as the Sidebar comes
+ * out of it — the card floating out over the content under the pointer, or
+ * compact mode turned off — the indent opens from nothing to
+ * `--sidebar-agent-indent`: a translation from the rail's x, so the words
+ * and the mark travel together and nothing is laid out twice.
+ *
+ * It is a transition of the number, not an animation played from one end:
+ * turned round half way (the pointer back on a card that is retracting, or
+ * off one still growing) it goes on from where it is drawn, and takes only
+ * the time that way back needs. Each element that moves has the number for
+ * itself (it is not inherited), so a frame of it works out the style of
+ * those elements alone.
+ *
+ * The page says when (`useSidebarOverlay.ts`): `data-overlay` on the card
+ * and `data-tree` for the Agents' tree, `growing` for the length of the
+ * growth, `shrinking` for the retract. A Sidebar that is simply there —
+ * docked from the start, or landing from the overlay, which is already the
+ * docked column — wears neither, so it never moves.
+ */
+@property --sidebar-fold {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.sidebar[data-collapsed="true"],
+.sidebar[data-collapsed="true"] .agent-row .row-head {
+  --sidebar-fold: 1;
+}
+
+.sidebar[data-overlay="open"],
+.sidebar[data-tree="growing"] .agent-row .row-head {
+  transition: --sidebar-fold calc(var(--motion-base) * var(--motion-travel))
+    var(--ease-enter);
+}
+
+/* Held folded until the region is narrowed again, so the frame after is the
+   rail it already is. */
+.sidebar[data-overlay="closing"],
+.sidebar[data-tree="shrinking"] .agent-row .row-head {
+  --sidebar-fold: 1;
+
+  transition: --sidebar-fold calc(var(--motion-exit) * var(--motion-travel))
+    var(--ease-exit);
+}
+
+.sidebar[data-tree] .agent-row .row-head {
+  transform: translateX(
+    calc(-1 * var(--sidebar-fold) * var(--sidebar-agent-indent))
+  );
+}
+
+/*
+ * The Sidebar with the words taken off.
+ *
+ * It collapses to an icon rail and never to nothing. A Sidebar that vanished
+ * would take away the two things it exists to answer at a glance — what is
+ * open, and which Agent wants you — and, on a window with no title bar, it
+ * would leave the traffic lights sitting on a workbench, because there the
+ * pane *is* the title bar and the drag handle. So what goes is everything that
+ * needs width to be read, and what stays is the glyph column and the marks
+ * that carry colour.
+ *
+ * How narrow the rail is allowed to be is therefore the window's answer and
+ * not this rule's: `--sidebar-rail-collapsed-width`, under `data-title-bar` in
+ * tokens.css.
+ *
+ * It is drawn and not rendered. The markup is identical in both states — same
+ * rows, same order, same buttons, same labels for a screen reader — so the
+ * tree the arrows walk and the roving tab stop are one set of nodes, and there
+ * is no second arrangement to keep in step with the first. Every rule below is
+ * therefore a *subtraction*: this state adds no mark that the expanded one does
+ * not have.
+ *
+ * What survives, and why each one:
+ *
+ * - The Workspace's silhouette, monochrome. Which of the four kinds of
+ *   Workspace a row is, which is the only thing left to tell rows apart by.
+ * - The Agent's status mark, coloured. The one coloured thing in the Sidebar
+ *   at rest, and the reason a person looks at it from across the room.
+ * - The unread dot, in the leading rail where it already is. "This Agent asked
+ *   for you" outlives whatever the Agent is doing now, and it is the fact a
+ *   rail is least able to afford to lose.
+ * - The selection fill, and hover and focus exactly as they are. Where you are
+ *   does not stop mattering because the pane got narrower.
+ */
+.sidebar[data-collapsed="true"] {
+  width: var(--sidebar-rail-collapsed-width);
+  flex-basis: var(--sidebar-rail-collapsed-width);
+}
+
+/* The list's indent from the pane's leading edge, taken off with the words.
+   It says "these rows are the contents of a pane wider than they are", which a
+   rail is not: here the pane is one column and the pane is what centres it —
+   an indent inside that would push the column off the middle.
+
+   It is the padding that is taken back and not `--sidebar-row-inset` that is
+   redeclared, because redeclaring it here would reach this rule and nothing
+   else: a custom property resolves its own `var()`s where it is *declared*, so
+   the terms written past the inset on `.app-shell` already have the expanded
+   number substituted into them. The drop
+   line states its own rail value below, so this is the whole of it.
+
+   What the row pads itself with instead is the rail's own: an entry is
+   `--sidebar-rail-entry` wide — a square, as wide as the row is tall — and the
+   glyph column sits in the middle of it, so the hover wash and the selection
+   fill are a square around the mark and not a sliver the width of it. */
+.sidebar[data-collapsed="true"] .sidebar-row {
+  padding-inline: calc((var(--sidebar-rail-entry) - var(--icon-size)) / 2);
+}
+
+/* The rail is centred by the *pane*, not by the row: the rows keep the layout
+ * the expanded column has, with one leading column that every row fills, and
+ * the pane pads itself so that that column lands in the middle of the rail.
+ * Every row is padded the same, so no mark can step off the column: the indent
+ * and the words come off, and what each row gets back is the same square
+ * around its one mark.
+ *
+ * What the pane centres is the entry, not the glyph. The trailing side is short
+ * by the Sidebar's own edge, because that hairline is inside the rail's
+ * width. */
+.sidebar[data-collapsed="true"] .sidebar-scroll-region {
+  --sidebar-rail-air: calc(
+    (var(--sidebar-rail-collapsed-width) - var(--sidebar-rail-entry)) / 2
+  );
+
+  padding-inline: var(--sidebar-rail-air);
+}
+
+.sidebar[data-collapsed="true"] .sidebar-context-button {
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+/* Words, and everything that is only words: the name, the branch, an Agent's
+   own name and its note. Not `visibility` and not a clip — the rail's row is
+   the height of its marks, and words that still took space would make it taller
+   than they are. The mark group is not here to hide: the rail does not draw
+   one — see `WorkspaceRow.tsx` — because a link that is merely invisible is still a
+   link the pointer can find. */
+.sidebar[data-collapsed="true"] .row-text,
+.sidebar[data-collapsed="true"] .sidebar-empty {
+  display: none;
+}
+
+/* The controls that appear under the pointer. There is no room for them beside
+   a glyph, and every one of them has a chord: `Cmd+Q C` makes an Agent,
+   `Cmd+Q X` closes what is selected, `Cmd+Q F` opens the picker, `Cmd+Q I`
+   takes an Issue. Nothing is lost by the collapse that the keyboard did not
+   already reach. */
+.sidebar[data-collapsed="true"] .row-action-button {
+  display: none;
+}
+
+/* The heading keeps its line, unseen: the rows under it stay at the y they
+   have in the open Sidebar, so nothing moves down or up as it collapses. */
+.sidebar[data-collapsed="true"] .sidebar-section-heading {
+  visibility: hidden;
+}
+
+.row-agent-mark.is-needs-action {
+  color: var(--status-waiting, var(--secondary));
+}
+
+.sidebar[data-collapsed="true"] .row-agent-marks {
+  display: none;
+}
+
+/* Nothing is left in an Agent's button in the rail — its one mark is in the
+   icon column beside it — so the button must take no width of its own, or it
+   would push that column off the middle of the rail. */
+.sidebar[data-collapsed="true"] .agent-row .sidebar-context-button {
+  flex: 0 0 0;
+}
+
+/* The rail is one column: an Agent's mark stands at its Workspace's x, not
+   indented, so the column runs straight down the middle. */
+.sidebar[data-collapsed="true"] .agent-row .row-glyph {
+  margin-left: 0;
+}
+
+.sidebar[data-collapsed="true"] .row-issue-title {
+  display: none;
+}

@@ -4,10 +4,11 @@
  * byte, and a write refused for a character the encoding does not have.
  */
 
+import type { Decoding } from "../../model/textEncoding.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import iconv from "iconv-lite";
-import { decodeFile, encodeText, type Decoding } from "./textEncoding.js";
+import { decodeFile, encodeText } from "./textEncoding.js";
 
 const DETECT: Decoding = { fallback: "shift_jis" };
 /** Windows' own: the NEC and IBM extensions, the wave dash and minus as Windows writes them. */
@@ -139,7 +140,7 @@ describe("encodeText", () => {
 		expect(encodeText("一\n二😀", "shift_jis", false)).toEqual({
 			kind: "refused",
 			reason:
-				"Shift_JIS で書けない文字「😀」(U+1F600、2 行 2 列) があるため書き込みません",
+				"Shift_JIS で書けない文字「😀」（U+1F600、2 行 2 列）があるため書き込みません",
 		});
 		// iconv-lite would write `?` for `¬` (CP932 has only the full-width ￢).
 		expect(encodeText("¬", "shift_jis", false).kind).toBe("refused");

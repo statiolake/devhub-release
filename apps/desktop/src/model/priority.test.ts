@@ -1,9 +1,12 @@
+import { taskId, type TaskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { defaultPriority, priorityOrder, resolvePriority } from "./priority.js";
-import { TASKS_FILE_VERSION, tasksFromJson } from "./tasks.js";
-import { migrateTasksV5 } from "./taskMigration.js";
+import {
+  tasksFromJson,
+  TASKS_FILE_VERSION,
+} from "./tasksStorage/current/file.js";
 
-const open = (id: number, priority?: number) => ({
+const open = (id: TaskId, priority?: number) => ({
   id,
   ...(priority === undefined ? {} : { priority }),
 });
@@ -11,19 +14,28 @@ const open = (id: number, priority?: number) => ({
 describe("task priority", () => {
   it("orders the open tasks highest first, leaving done ones out", () => {
     expect(
-      priorityOrder([open(1, 1), open(2, 3), { id: 3, done: {} }, open(4, 2)]),
+      priorityOrder([
+        open(taskId(1), 1),
+        open(taskId(2), 3),
+        { id: taskId(3), done: {} },
+        open(taskId(4), 2),
+      ]),
     ).toEqual([2, 4, 1]);
   });
 
   it("puts a new task below the lowest open one, 0 with none", () => {
     expect(defaultPriority([])).toBe(0);
-    expect(defaultPriority([open(1, 4), open(2, -1.5)])).toBe(-3);
+    expect(defaultPriority([open(taskId(1), 4), open(taskId(2), -1.5)])).toBe(
+      -3,
+    );
     // A done task's old value does not count.
-    expect(defaultPriority([{ id: 1, priority: -9, done: {} }])).toBe(0);
+    expect(defaultPriority([{ id: taskId(1), priority: -9, done: {} }])).toBe(
+      0,
+    );
   });
 
   it("refuses a taken value, naming free ones between its neighbours", () => {
-    const tasks = [open(1, 10), open(2, 5), open(3, 4)];
+    const tasks = [open(taskId(1), 10), open(taskId(2), 5), open(taskId(3), 4)];
     expect(() => resolvePriority(tasks, 9, { value: 5 })).toThrow(
       /%2's.*8 \(just above %2\) or 4\.5 \(just below\)/u,
     );
@@ -35,7 +47,7 @@ describe("task priority", () => {
   });
 
   it("picks a value just before / after an open task", () => {
-    const tasks = [open(1, 10), open(2, 5), open(3, 4)];
+    const tasks = [open(taskId(1), 10), open(taskId(2), 5), open(taskId(3), 4)];
     expect(resolvePriority(tasks, 9, { before: 1 })).toBe(11);
     expect(resolvePriority(tasks, 9, { after: 3 })).toBe(3);
     expect(resolvePriority(tasks, 9, { before: 3 })).toBe(4.5);
@@ -66,15 +78,6 @@ describe("a tasks file's priorities", () => {
     tasks,
     escalations: [],
     ...more,
-  });
-
-  it("migrates the old run-queue list into priorities and drops it, once (version 5 to 6)", () => {
-    const read = migrateTasksV5(
-      file([task(1), task(2), task(3)], { queue: [3, 1], version: 5 }),
-      0,
-    ).file;
-    expect(read.tasks.map((one) => one.priority)).toEqual([2, 1, 3]);
-    expect(read).not.toHaveProperty("queue");
   });
 
   it("refuses two open tasks with one priority, and drops a done task's", () => {

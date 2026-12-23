@@ -1,5 +1,5 @@
 /**
- * The leader's memory (statiolake/project-items#329): the few lessons the
+ * The leader's memory: the few lessons the
  * main leader is to keep from the master's decisions, kept by DevHub, so
  * that they outlive the leader's conversation — a new main leader (the
  * window's Start, a clean restart), the person's `/clear`, a compaction.
@@ -24,13 +24,13 @@
  *   the person, editing the list as text (`lessonsFromText`), and the
  *   leader (the main leader, a fork), rewriting or forgetting a line by
  *   its number (`devhub --tell memory edit|forget`, through the person's
- *   same save, statiolake/project-items#357). No agent adds a line.
+ *   same save). No agent adds a line.
  * - **When the leader is given it** (`memoryCheck`): in each context the
  *   main leader has — a new session (with DevHub's first message to it),
  *   after each compaction, and after the list changed (each as a message of
  *   its own: `memoryNotice`) — told apart by `contextKey` and the lines it
  *   was last given (`MemoryGiven.lines`). **What it is given**
- *   (`memoryGiving`, statiolake/project-items#351): the whole list where
+ *   (`memoryGiving`): the whole list where
  *   its context lacks it (a new session, a compaction); where the context
  *   holds the copy given before (the same session, not compacted since),
  *   only what changed against that copy (`memoryChanges`).
@@ -41,14 +41,12 @@
  * Pure.
  */
 
-import {
-  approveAnswer,
-  isRecord,
-  type Escalation,
-  type EscalationAnswer,
-} from "./escalations.js";
+import { type AgentId } from "./ids.js";
+import type { EscalationId } from "./orchestrationIds.js";
+import { approveAnswer } from "./escalationKinds.js";
+import type { Escalation, EscalationAnswer } from "./escalations.js";
 import { injected } from "./injectedTexts.js";
-import { scrubSecrets } from "./describeFailure.js";
+import { scrubSecrets } from "./secretShapes.js";
 
 /** One lesson the main leader keeps. */
 export interface MemoryLesson {
@@ -72,7 +70,7 @@ export interface LessonFailure {
   /** Why, in the person's words (Japanese). */
   readonly reason: string;
   /** The escalation it read (`!N`). */
-  readonly from: number;
+  readonly from: EscalationId;
 }
 
 /**
@@ -82,7 +80,7 @@ export interface LessonFailure {
  * that context holds, which a change is told against (`memoryChanges`).
  */
 export interface MemoryGiven {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly session?: string;
   readonly compactions: number;
   readonly lines: readonly string[];
@@ -182,9 +180,9 @@ function caseText(
     lines.push(
       `スクリーナーの振り分け: ${escalation.screener.verdict} (${clip(oneLine(escalation.screener.reason), CASE_CHARS)})`,
     );
-  if (escalation.screened !== undefined)
+  if (escalation.screening?.released !== undefined)
     lines.push(
-      `■ リーダーの立場: 自分では代理回答せずマスターに回した。理由: ${clip(oneLine(escalation.screened.reason), CASE_CHARS)}`,
+      `■ リーダーの立場: 自分では代理回答せずマスターに回した。理由: ${clip(oneLine(escalation.screening.released.reason), CASE_CHARS)}`,
     );
   const earlier = leaderAnswers
     .filter((one) => one.id !== escalation.id && one.answer?.by !== undefined)
@@ -262,7 +260,7 @@ export type LessonChange =
 export function lessonReplyOf(
   reply: string,
   given: number,
-): LessonChange | { readonly kind: "unreadable"; readonly why: string } {
+): LessonChange | { readonly kind: "unreadable"; readonly reason: string } {
   const lines = reply
     .split(/\r?\n/u)
     .map((line) =>
@@ -275,7 +273,7 @@ export function lessonReplyOf(
   if (lines.length !== 1)
     return {
       kind: "unreadable",
-      why:
+      reason:
         lines.length === 0
           ? `答えが NONE・ADD:・REPLACE n: のどれでもありませんでした (「${clip(oneLine(reply), 80)}」)`
           : `答えに NONE・ADD:・REPLACE n: の行が ${String(lines.length)} 行ありました (1 行だけのはず)`,
@@ -286,19 +284,19 @@ export function lessonReplyOf(
   const text = scrubSecrets(
     clip(oneLine(replace?.[2] ?? line.replace(/^ADD\s*:/u, "")), LESSON_CHARS),
   );
-  if (text === "") return { kind: "unreadable", why: "教訓が空でした" };
+  if (text === "") return { kind: "unreadable", reason: "教訓が空でした" };
   if (replace === null)
     return given >= MEMORY_LINES
       ? {
           kind: "unreadable",
-          why: `記憶が ${String(MEMORY_LINES)} 行で満杯なのに、行を選んで置き換えず ADD で答えました`,
+          reason: `記憶が ${String(MEMORY_LINES)} 行で満杯なのに、行を選んで置き換えず ADD で答えました`,
         }
       : { kind: "add", text };
   const at = Number(replace[1]);
   if (at < 1 || at > given)
     return {
       kind: "unreadable",
-      why: `REPLACE ${String(at)} は今の記憶 (${String(given)} 行) にない行です`,
+      reason: `REPLACE ${String(at)} は今の記憶 (${String(given)} 行) にない行です`,
     };
   return { kind: "replace", line: at, text };
 }
@@ -518,8 +516,8 @@ function changesText(changes: readonly MemoryChange[], count: number): string {
 }
 
 /**
- * What of the memory goes to the main leader, as `check` found it due
- * (statiolake/project-items#351): where its context lacks the memory (a new
+ * What of the memory goes to the main leader, as `check` found it due:
+ * where its context lacks the memory (a new
  * context, a compaction) the whole list (`memoryText`); where it holds the
  * copy given before (`changed`) only what changed against that copy
  * (`memoryChanges`) — the whole list when telling the changes would take
@@ -568,7 +566,7 @@ function contextParts(
  */
 export function memoryCheck(
   given: MemoryGiven | undefined,
-  agentId: string,
+  agentId: AgentId,
   key: string | undefined,
   lessons: readonly MemoryLesson[],
 ): {
@@ -608,58 +606,4 @@ export function memoryCheck(
     return { due: "changed", next: kept, held: given.lines };
   // The same context: the session DevHub did not know when it gave it, learnt.
   return { due: undefined, next: kept };
-}
-
-/** A stored lesson read back; undefined: it does not read. */
-export function lessonFrom(value: unknown): MemoryLesson | undefined {
-  if (!isRecord(value)) return undefined;
-  const { text, at, from } = value;
-  if (
-    typeof text !== "string" ||
-    text.trim() === "" ||
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
-    (from !== undefined &&
-      (typeof from !== "number" || !Number.isInteger(from)))
-  )
-    return undefined;
-  return { text, at, ...(from === undefined ? {} : { from }) };
-}
-
-/** A stored `LessonFailure` read back; undefined: none, or it does not read. */
-export function lessonFailureFrom(value: unknown): LessonFailure | undefined {
-  if (!isRecord(value)) return undefined;
-  const { at, reason, from } = value;
-  if (
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
-    typeof reason !== "string" ||
-    reason.trim() === "" ||
-    typeof from !== "number" ||
-    !Number.isInteger(from)
-  )
-    return undefined;
-  return { at, reason, from };
-}
-
-/** A stored `MemoryGiven` read back; undefined: none, or it does not read. */
-export function memoryGivenFrom(value: unknown): MemoryGiven | undefined {
-  if (!isRecord(value)) return undefined;
-  const { agentId, session, compactions, lines } = value;
-  if (
-    typeof agentId !== "string" ||
-    (session !== undefined && typeof session !== "string") ||
-    typeof compactions !== "number" ||
-    !Number.isInteger(compactions) ||
-    compactions < 0 ||
-    !Array.isArray(lines) ||
-    !lines.every((line) => typeof line === "string")
-  )
-    return undefined;
-  return {
-    agentId,
-    ...(session === undefined ? {} : { session }),
-    compactions,
-    lines: lines as string[],
-  };
 }

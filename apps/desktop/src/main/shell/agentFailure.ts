@@ -17,17 +17,18 @@
  * they were about.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
-import type { AppErrorCodeWire, AppErrorWire } from "../../ipc/appShell.js";
-import type {
-	AgentFailureCode,
-	AgentId,
-	DiagnosticCode,
-	RuntimeId,
-	WorkspaceId,
-} from "../../model/domain.js";
-import { agentRefusal, namedFailureAt } from "../../model/wire.js";
+import type { AppErrorCodeWire, AppErrorWire } from "../../ipc/failure.js";
+import type { AgentFailureCode } from "../../model/agentFailure.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { DiagnosticCode } from "../../model/close.js";
+import { agentFailureSummary } from "../../model/agentFailureWords.js";
+import { errorWireAt, reasonOf, withReason } from "../../model/failure.js";
+import { agentRefusal } from "../../model/wire.js";
+import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
 import { PortFailure } from "../terminal/ports.js";
+import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 
 /**
  * A refused operation, and the thing it is about.
@@ -50,13 +51,12 @@ export type RefusedOperation =
 			readonly subject: "agent";
 			readonly id: AgentId;
 			readonly code: AgentFailureCode;
-			readonly detail?: string;
+			readonly reason?: Reason;
 	  }
 	| {
 			readonly subject: "workspace";
 			readonly id: WorkspaceId;
 			readonly code: DiagnosticCode;
-			readonly detail?: string;
 	  }
 	| {
 			/**
@@ -65,22 +65,19 @@ export type RefusedOperation =
 			 *
 			 * Its own subject, because it is the one refusal that is not an event:
 			 * the round that raised it runs again a cadence tick later and will
-			 * raise it again, so what is true is not "this failed" but "this host
-			 * is not answering". Published as a *condition*, once per episode,
-			 * with the hysteresis in `machineConditions.ts`; an app-wide failure
-			 * is what it used to be, and one unreachable host then produced a
-			 * notice that the person's next click cleared and the next round put
-			 * back, every second, reflowing the workbench each way.
+			 * raise it again, so what is true is not "this failed" but "how its
+			 * Agents are cannot be read". Told as a condition, once while it
+			 * stands (`MachineReach.failed`).
 			 */
 			readonly subject: "machine";
-			readonly id: RuntimeId;
+			readonly id: MachineId;
 			readonly code: AgentFailureCode;
-			readonly detail?: string;
+			readonly reason?: Reason;
 	  }
 	| {
 			readonly subject: "app";
 			readonly code: AppErrorCodeWire;
-			readonly detail?: string;
+			readonly reason?: Reason;
 	  };
 
 /**
@@ -92,32 +89,46 @@ export type RefusedOperation =
  * ran the command and refused it, it did not answer inside the bound, or the
  * session DevHub needs is not the session that is there.
  *
- * `detail` is only ever what `PortFailure` is allowed to carry — a sentence
- * DevHub composed about its *own* configuration, never provider output, so no
- * diagnostic can leak the inventory of a foreign tmux server. See
- * `PortFailure` in `main/terminal/ports.ts`.
+ * `reason` is what the failure says to each of its readers: the Agent's row
+ * and page are drawn the person's, `devhub --tell` answers whoever asked's
+ * (`Reason`). A failure whose program's words are all there is
+ * (`PortFailure.technical`) is, to the person, what its code says.
  */
 export function portRefusal(error: unknown): {
 	readonly code: AgentFailureCode;
-	readonly detail?: string;
+	readonly reason?: Reason;
+	readonly secret?: string;
 } {
+	// The secret a profile names could not be read: which, and what to do.
+	if (error instanceof SecretRefused) {
+		return {
+			code: "agent_profile_unavailable",
+			reason: reasonOf(error),
+			...(error instanceof SecretMissing ? { secret: error.ref } : {}),
+		};
+	}
 	if (error instanceof ProfileUnavailable) {
-		return { code: "agent_profile_unavailable", detail: error.message };
+		return { code: "agent_profile_unavailable", reason: reasonOf(error) };
 	}
 	if (error instanceof SessionNotResumable) {
 		const detail = error.wire.detail;
 		return {
 			code: "agent_profile_unavailable",
-			...(detail === undefined || detail === null ? {} : { detail }),
+			...(detail === undefined || detail === null
+				? {}
+				: { reason: bothRead(detail) }),
 		};
+	}
+	// Declined, by DevHub or by the person: no runtime was asked for anything.
+	if (error instanceof Refusal) {
+		return { code: "request_refused", reason: reasonOf(error) };
 	}
 	if (!(error instanceof PortFailure)) {
 		return { code: "tmux_command_failed" };
 	}
-	const detail = error.detail;
 	const code: AgentFailureCode =
 		// A socket tmux cannot use is the runtime not being reachable at all,
-		// and its detail says which socket and why.
+		// and its reason says which socket and why.
 		error.code === "unavailable" ||
 		error.code === "incompatible" ||
 		error.code === "socket_path_too_long" ||
@@ -130,14 +141,19 @@ export function portRefusal(error: unknown): {
 					: error.code === "root_missing" || error.code === "root_inaccessible"
 						? "workspace_unavailable"
 						: "tmux_command_failed";
-	return { code, ...(detail === undefined ? {} : { detail }) };
+	const reason =
+		error.reason ??
+		(error.technical === undefined
+			? undefined
+			: { message: error.technical, shown: agentFailureSummary(code) });
+	return { code, ...(reason === undefined ? {} : { reason }) };
 }
 
 /**
  * A profile whose program is not on the machine its Agent starts on, in the
- * sentence that says where it was looked for (`executableMissingMessage`).
+ * sentence that says where it was looked for (`executableMissing`).
  */
-export class ProfileUnavailable extends Error {
+export class ProfileUnavailable extends Refusal {
 	override readonly name = "ProfileUnavailable";
 }
 
@@ -154,8 +170,8 @@ export class ProfileUnavailable extends Error {
  */
 export function agentSubject(
 	agentId: AgentId | undefined,
-	refusal: { readonly code: AgentFailureCode; readonly detail?: string },
-	machine?: RuntimeId,
+	refusal: { readonly code: AgentFailureCode; readonly reason?: Reason },
+	machine?: MachineId,
 ): OperationRefusal {
 	if (agentId !== undefined)
 		return { subject: "agent", id: agentId, ...refusal };
@@ -164,7 +180,7 @@ export function agentSubject(
 	return {
 		subject: "app",
 		code: "agent_runtime_unavailable",
-		...(refusal.detail === undefined ? {} : { detail: refusal.detail }),
+		...(refusal.reason === undefined ? {} : { reason: refusal.reason }),
 	};
 }
 
@@ -187,6 +203,6 @@ export type OperationRefusal = Exclude<
  */
 export function refusalWire(failure: OperationRefusal): AppErrorWire {
 	return failure.subject === "app"
-		? namedFailureAt(failure.code, failure.detail).wire
-		: agentRefusal(failure.code, failure.detail).wire;
+		? withReason(errorWireAt(failure.code), failure.reason)
+		: agentRefusal(failure.code, failure.reason).wire;
 }

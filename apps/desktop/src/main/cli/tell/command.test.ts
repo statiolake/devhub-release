@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { TEXT_RULE } from "../../../model/tellArguments.js";
 import {
-	DEFAULT_WAIT_SECONDS,
+	DEFAULT_AGENT_WAIT_SECONDS,
+	VERB_CARDS,
+} from "../../../model/verbCards.js";
+import {
 	TELL_USAGE,
-	TEXT_RULE,
 	parseTellArguments,
+	tellHelp,
 	type TellCommand,
 } from "./command.js";
 
@@ -33,7 +37,7 @@ describe("devhub --tell's arguments", () => {
 		expect(TELL_USAGE).not.toMatch(/review (done|verdict)/u);
 	});
 
-	// statiolake/devhub#255: trouble is written like every noun with records.
+	// Trouble is written like every noun with records.
 	it("reads trouble new, list and show; a bare title is refused with what to write", () => {
 		expect(
 			told(
@@ -114,7 +118,7 @@ describe("devhub --tell's arguments", () => {
 			id: 3,
 		});
 		expect(refusal("trouble", "show", "x")).toContain("trouble list");
-		// The leader's memory (statiolake/project-items#359).
+		// The leader's memory.
 		expect(told("memory", "show")).toEqual({ verb: "memory-show" });
 		expect(told("memory", "edit", "2", "--text", "L")).toEqual({
 			verb: "memory-edit",
@@ -130,9 +134,8 @@ describe("devhub --tell's arguments", () => {
 		expect(refusal("memory")).toContain("memory show");
 		for (const words of [["trouble", "Wrong pane"], ["trouble"]]) {
 			const said = refusal(...words);
-			expect(said).toContain('devhub --tell trouble new --title "');
+			expect(said).toContain("trouble new --title <t> --body");
 			expect(said).toContain("trouble list");
-			expect(said).toContain("escalation list");
 		}
 		// The bug report is the 困りごと: `bug` is refused by name, with the
 		// new form, whatever followed it.
@@ -145,7 +148,7 @@ describe("devhub --tell's arguments", () => {
 			expect(said).toMatch(
 				/^bug はなくなり、trouble \(困りごと\) になりました/u,
 			);
-			expect(said).toContain('devhub --tell trouble new --title "');
+			expect(said).toContain("devhub --tell trouble new --title <t>");
 		}
 		// Each list's help names the other.
 		const line = (start: string) =>
@@ -260,8 +263,8 @@ describe("devhub --tell's arguments", () => {
 		expect(refusal("workspace", "open", ".", "--worktree-name", "x")).toBe(
 			"--worktree-name は --worktree <branch> のフォルダ名です。ブランチも付けてください。",
 		);
-		expect(refusal("workspace", "remove", ".")).toBe(
-			"workspace のあとには list、show、open、close、manage のどれかを付けてください。",
+		expect(refusal("workspace", "remove", ".")).toContain(
+			'のどれかを付けてください ("remove" ではなく)',
 		);
 		expect(refusal("workspace", "open")).toContain("<path>");
 	});
@@ -333,7 +336,7 @@ describe("devhub --tell's arguments", () => {
 		});
 	});
 
-	// statiolake/project-items#337: DevHub decides GUI or TUI by the
+	// DevHub decides GUI or TUI by the
 	// profile's kind; the flags that chose it are refused, saying so.
 	it("refuses --gui and --tui wherever an agent starts, saying DevHub decides it", () => {
 		for (const flag of ["--gui", "--tui"] as const)
@@ -432,8 +435,76 @@ describe("devhub --tell's arguments", () => {
 
 	it("refuses agent keep, saying the task way of parking an agent", () => {
 		expect(refusal("agent", "keep", "A", "--note", "x")).toMatch(
-			/task bind T A.*task status T waiting/u,
+			/task bind T A --primary.*task after T.*task gate new --before T/u,
 		);
+	});
+
+	it("names after a noun every verb the cards have of it, and how each is typed", () => {
+		const cards = Object.values(VERB_CARDS).filter((card) => "takes" in card);
+		const spelled = cards.map((card) => card.spelled.split(" "));
+		const nouns = new Set(
+			spelled.flatMap((words) =>
+				words.slice(1).map((_word, at) => words.slice(0, at + 1).join(" ")),
+			),
+		);
+		// One that is a verb itself is read as that; `task` alone is the list.
+		for (const verb of spelled) nouns.delete(verb.join(" "));
+		expect(nouns.size).toBeGreaterThan(15);
+		for (const noun of nouns) {
+			const said = refusal(...noun.split(" "), "no-such-verb");
+			const [named, ...forms] = said.split("\n");
+			const under = cards.filter(({ spelled }) =>
+				spelled.startsWith(`${noun} `),
+			);
+			const following = under.map(
+				({ spelled }) => spelled.slice(noun.length + 1).split(" ")[0]!,
+			);
+			expect({
+				noun,
+				named: /のあとには (.*?) (?:のどれか)?を付けて/u
+					.exec(named!)?.[1]
+					?.split(/、| か /u),
+			}).toEqual({ noun, named: [...new Set(following)] });
+			for (const { help } of under)
+				if (!("in" in help))
+					for (const { synopsis } of help)
+						expect(forms).toContain(`  ${synopsis.split("\n")[0]!}`);
+		}
+	});
+
+	it("refuses words it would otherwise pass over", () => {
+		// Past a deadline's own; a time typed apart from its date is half of it.
+		expect(refusal("task", "deadline", "3", "2026-11-10", "x")).toMatch(
+			/^task deadline には/u,
+		);
+		expect(refusal("task", "deadline", "3", "2026-11-10", "18:00")).toContain(
+			"2026-11-10T18:00",
+		);
+		expect(refusal("task", "deadline", "3", "2026-11-10 (金)")).toMatch(
+			/ISO の日時/u,
+		);
+		// A list of nodes that names none.
+		for (const none of ["", " ", ","]) {
+			expect(refusal("task", "new", "--title", "t", "--after", none)).toMatch(
+				/^--after には計画のノード/u,
+			);
+			expect(refusal("task", "after", "3", none)).toMatch(
+				/^task after には計画のノード/u,
+			);
+		}
+		expect(told("task", "after", "3", "4,", "5")).toMatchObject({
+			refs: ["t4", "t5"],
+		});
+		// A second way to say the prompt, whose words one of the two lost.
+		expect(
+			refusal("issue", "assign", "u", "--prompt", "a", "--prompt-extra", "b"),
+		).toMatch(/^--prompt-extra はなくなりました/u);
+		expect(
+			refusal(
+				...["escalation", "screen", "4", "answer", "--text", "t"],
+				...["--reason", "r", "--incomplete"],
+			),
+		).toMatch(/^answer に --incomplete は付けられません/u);
 	});
 
 	it("reads --model on agent new, issue assign and agent resume", () => {
@@ -455,10 +526,10 @@ describe("devhub --tell's arguments", () => {
 			session: "task=3",
 		});
 		expect(refusal("agent", "new", "--model", "two words")).toMatch(
-			/--model にはモデル名を渡してください: haiku、sonnet、opus、または .*完全なモデル id/u,
+			/--model にはモデル名を渡してください: haiku、sonnet、opus、fable、または .*完全なモデル id/u,
 		);
 		expect(refusal("agent", "new", "--model", "-x")).toMatch(/--model/u);
-		expect(TELL_USAGE).toContain("[--model haiku|sonnet|opus|<id>]");
+		expect(TELL_USAGE).toContain("[--model haiku|sonnet|opus|fable|<id>]");
 	});
 
 	it("reads agent new and issue assign with --task", () => {
@@ -498,7 +569,7 @@ describe("devhub --tell's arguments", () => {
 				"https://github.com/o/r/issues/123",
 				"--branch",
 				"123-fix-login-timeout",
-				"--prompt-extra",
+				"--prompt",
 				"keep it small",
 			),
 		).toEqual({
@@ -573,7 +644,7 @@ describe("devhub --tell's arguments", () => {
 			kind: "invalid",
 			message: "--also はここでは使えないオプションです。",
 		});
-		// statiolake/project-items#350: text is a flag's value, never
+		// Text is a flag's value, never
 		// positional words (`TEXT_RULE`), as in every verb.
 		for (const words of [
 			["agent", "send", "a1", "please"],
@@ -615,6 +686,32 @@ describe("devhub --tell's arguments", () => {
 			"pause",
 		);
 		expect(refusal("agent", "goal", "a1", "ship", "it")).toContain("--text");
+		// A loop: as a goal, its Agent left out for the asker's own.
+		expect(
+			told("agent", "loop", "--every", "45m", "--times", "1", "--text", "x"),
+		).toEqual({
+			verb: "agent-loop",
+			action: "set",
+			text: "x",
+			every: 45 * 60_000,
+			times: 1,
+		});
+		expect(told("agent", "loop", "next", "20m")).toEqual({
+			verb: "agent-loop",
+			action: "next",
+			every: 20 * 60_000,
+		});
+		expect(told("agent", "loop", "a1", "stop")).toEqual({
+			verb: "agent-loop",
+			agent: "a1",
+			action: "stop",
+		});
+		expect(refusal("agent", "loop")).toContain("--text");
+		expect(refusal("agent", "loop", "next")).toContain("next 20m");
+		expect(refusal("agent", "loop", "--every", "x", "--text", "y")).toContain(
+			"5m",
+		);
+		expect(refusal("agent", "loop", "a1", "ship", "it")).toContain("--text");
 		expect(told("agent", "requests", "a1")).toEqual({
 			verb: "agent-requests",
 			agent: "a1",
@@ -623,7 +720,7 @@ describe("devhub --tell's arguments", () => {
 			verb: "agent-wait",
 			agent: "a1",
 			until: "any",
-			timeoutSeconds: DEFAULT_WAIT_SECONDS,
+			timeoutSeconds: DEFAULT_AGENT_WAIT_SECONDS,
 		});
 		expect(
 			told("agent", "wait", "a1", "--until", "idle", "--timeout", "30"),
@@ -717,6 +814,19 @@ describe("devhub --tell pane and term", () => {
 		expect(refusal("pane", "resize", "self")).toMatch(/--width か --height/);
 	});
 
+	it("refuse a name no Agent may have, in every verb that gives one", () => {
+		const long = "あ".repeat(257);
+		for (const line of [
+			["agent", "new", "--name", long],
+			["agent", "rename", "7f3a", long],
+			["agent", "resume", "7f3a", "--name", long],
+			["issue", "assign", "u", "--name", long],
+		])
+			expect(refusal(...line), line.join(" ").slice(0, 20)).toMatch(
+				/256 文字以内の名前/u,
+			);
+	});
+
 	it("are gone as terminal, with no alias", () => {
 		expect(refusal("terminal", "open")).toBeDefined();
 		expect(refusal("terminal", "status")).toBeDefined();
@@ -765,7 +875,7 @@ describe("devhub --tell's orchestration commands", () => {
 			mode: "any",
 			agents: ["A1", "B2"],
 			until: "any",
-			timeoutSeconds: DEFAULT_WAIT_SECONDS,
+			timeoutSeconds: DEFAULT_AGENT_WAIT_SECONDS,
 		});
 		expect(
 			told(
@@ -992,7 +1102,7 @@ describe("devhub --tell task", () => {
 			"--integrates はここでは使えないオプションです。",
 		);
 		expect(refusal("task", "conflict", "3", "4")).toMatch(
-			/^task のあとには new、edit、deadline、after、before、priority、plan、gate、link、/u,
+			/^task のあとには .*のどれかを付けてください \("conflict" ではなく\)/u,
 		);
 		expect(told("task", "priority", "set", "7", "%3")).toEqual({
 			verb: "task-priority",
@@ -1177,10 +1287,10 @@ describe("devhub --tell task", () => {
 		});
 		expect(told("task")).toEqual({ verb: "task-list" });
 		expect(refusal("task", "list", "--all")).toMatch(
-			/task list --all はなくなりました/u,
+			/task list の --all はなくなりました/u,
 		);
 		expect(refusal("task", "plan", "--all")).toMatch(
-			/task plan --all はなくなりました/u,
+			/task plan の --all はなくなりました/u,
 		);
 		expect(refusal("task", "edit", "3")).toMatch(/task edit には/u);
 		expect(refusal("task", "status", "3", "done")).toMatch(
@@ -1470,7 +1580,7 @@ describe("devhub --tell task", () => {
 		});
 		// An approval's or a mute's buttons are by rule: --option on one is
 		// passed on, and DevHub refuses it together with what else needs the
-		// task, such as the contact (statiolake/project-items#387).
+		// task, such as the contact.
 		expect(
 			told(...raise("--event", "no_progress", "--option", "a")),
 		).toMatchObject({ kind: "suppress_event", options: ["a"] });
@@ -1516,7 +1626,7 @@ describe("devhub --tell task", () => {
 	});
 });
 
-// statiolake/project-items#339: --meta where it is no flag says where it
+// --meta where it is no flag says where it
 // goes, and that task new needs none.
 describe("a misplaced --meta", () => {
 	it("says which commands take it, and that the parent is DevHub's", () => {
@@ -1583,7 +1693,7 @@ describe("devhub --tell task gate", () => {
 			id: 3,
 			by: "task=4",
 		});
-		// statiolake/project-items#340: the conditions too, given whole.
+		// The conditions too, given whole.
 		expect(
 			told(
 				"task",
@@ -1642,7 +1752,7 @@ describe("devhub --tell task gate", () => {
 		});
 	});
 
-	// statiolake/project-items#338: a refused --expect says which forms it
+	// A refused --expect says which forms it
 	// takes, with examples, on new and on edit alike.
 	it("says which forms --expect takes when it refuses one, on new and on edit", () => {
 		const forms = [
@@ -1697,7 +1807,7 @@ describe("devhub --tell task gate", () => {
 			refusal("task", "gate", "new", "--before", "3", ...rest);
 		expect(gate("--until", "deployed:x")).toMatch(/cmd:、.*external:/u);
 		expect(gate("--until", "changed:#12")).toMatch(
-			/は Issue でも pull request でもありません/u,
+			/は Issue でも PR でもありません/u,
 		);
 		expect(gate("--until", "checks-passed:acme/web#12")).toMatch(
 			/はなくなりました/u,
@@ -1706,7 +1816,7 @@ describe("devhub --tell task gate", () => {
 			/lane-left: はなくなりました/u,
 		);
 		expect(gate("--until", "changed:#12")).toMatch(
-			/は Issue でも pull request でもありません/u,
+			/は Issue でも PR でもありません/u,
 		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(
 			/1m 以上にしてください/u,
@@ -1782,7 +1892,7 @@ describe("the help, the parser and the refusals agree", () => {
 		expect(refused).toEqual([]);
 	});
 
-	it("--help or -h is help wherever it stands before a --, for every command; after -- it is text (../words.ts)", () => {
+	it("--help or -h is help wherever it stands before a --, for every command; after -- it is text (model/argumentWords.ts)", () => {
 		const synopses = helpSynopses();
 		const taken: string[] = [];
 		for (const { words } of synopses)
@@ -1801,7 +1911,34 @@ describe("the help, the parser and the refusals agree", () => {
 		expect(taken).toEqual([]);
 	});
 
-	it("an option no command knows is refused in a positional place too, never taken as a title, a name or text (../words.ts)", () => {
+	it("--help on a command says that command alone, on a noun its commands, and the whole on neither", () => {
+		const said = (...argv: string[]) => {
+			const parsed = parseTellArguments(argv);
+			if (parsed.kind !== "tell" || parsed.command.verb !== "help")
+				throw new Error("not help");
+			return tellHelp(parsed.command.of);
+		};
+		const one = said("escalation", "reraise", "3", "--help");
+		expect(one).toMatch(/^ {2}escalation reraise <id>/u);
+		expect(one).not.toMatch(/^ {2}escalation new/mu);
+		// Wherever it stands, and whatever goes before the command.
+		expect(said("--json", "-h", "escalation", "reraise")).toBe(one);
+		const noun = said("escalation", "--help");
+		expect(noun).toContain("escalation reraise <id>");
+		expect(noun).toMatch(/^ {2}escalation new/mu);
+		expect(noun).not.toMatch(/^ {2}trouble new/mu);
+		expect(said("--as", "x", "escalation", "reraise", "--help")).toBe(one);
+		expect(said("--help")).toBe(TELL_USAGE);
+		expect(said("no-such-command", "--help")).toBe(TELL_USAGE);
+		// Every command has something of its own said.
+		for (const { spelled } of Object.values(VERB_CARDS))
+			if (spelled !== "help")
+				expect(said(...spelled.split(" "), "--help"), spelled).not.toBe(
+					TELL_USAGE,
+				);
+	});
+
+	it("an option no command knows is refused in a positional place too, never taken as a title, a name or text (model/argumentWords.ts)", () => {
 		const synopses = helpSynopses();
 		const taken: string[] = [];
 		for (const { words } of synopses)
@@ -1874,9 +2011,11 @@ describe("where sessions are looked up", () => {
 describe("agent-access", () => {
 	it("reads an Agent and each grant to check or uncheck", () => {
 		expect(told("agent-access", "alice")).toEqual({
-			verb: "agent-access",
+			verb: "agent-access-show",
 			agent: "alice",
-			set: [],
+		});
+		expect(told("agent-access", "alice", "private=off")).toMatchObject({
+			verb: "agent-access-take",
 		});
 		expect(
 			told("agent-access", "a1", "private=on", "full_session=off"),
@@ -1964,13 +2103,12 @@ describe("secrets exec", () => {
 });
 
 describe("secrets askpass", () => {
-	it("reads ssh's one prompt, and DevHub's own ssh's --own --host", () => {
+	it("reads ssh's one prompt", () => {
 		expect(
 			told("secrets", "askpass", "--", "alice@build.example.com's password: "),
 		).toEqual({
 			verb: "secrets-askpass",
 			prompt: "alice@build.example.com's password: ",
-			own: false,
 		});
 		// ssh runs it with the prompt alone, no `--`.
 		expect(
@@ -1982,33 +2120,17 @@ describe("secrets askpass", () => {
 		).toEqual({
 			verb: "secrets-askpass",
 			prompt: "Enter passphrase for key '/home/user/.ssh/id': ",
-			own: false,
 		});
-		expect(
-			told(
-				"secrets",
-				"askpass",
-				"--own",
-				"--host",
-				"build",
-				"--",
-				"--looks like a flag",
-			),
-		).toEqual({
+		expect(told("secrets", "askpass", "--", "--looks like a flag")).toEqual({
 			verb: "secrets-askpass",
 			prompt: "--looks like a flag",
-			own: true,
-			host: "build",
 		});
 	});
 
-	it("refuses no prompt, two, and --host without --own", () => {
+	it("refuses no prompt, and two", () => {
 		expect(refusal("secrets", "askpass")).toMatch(/問いを 1 つ取ります/u);
 		expect(refusal("secrets", "askpass", "--", "a", "b")).toMatch(
 			/問いを 1 つ取ります/u,
-		);
-		expect(refusal("secrets", "askpass", "--host", "build", "--", "a")).toMatch(
-			/--own と一緒に/u,
 		);
 	});
 

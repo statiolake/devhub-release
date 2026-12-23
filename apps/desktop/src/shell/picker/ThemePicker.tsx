@@ -2,7 +2,7 @@
  * Theme: Preview… — every colour theme DevHub can wear, worn while the
  * cursor is on it.
  *
- * The rows arrive from main (`AppController.openThemePreview`), the theme
+ * The rows arrive from main (`WindowLook.themePreview`), the theme
  * worn now first, so the sheet opens on what is already on screen. Moving
  * through the list tells main which row is under the cursor and main wears
  * that theme at once — the window, the Editor and the terminals — for the
@@ -12,7 +12,7 @@
 
 import { useCallback, useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
-import type { ThemePreviewRowWire } from "../../ipc/contract";
+import type { ThemePreviewRowWire } from "../../ipc/modals";
 import { shellBridge } from "../window/bridge";
 import { searchText } from "../../model/fuzzy";
 

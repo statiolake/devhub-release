@@ -24,19 +24,21 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import type { AppError } from "../ipc/appShell";
-import type { PageBridge } from "../ipc/contract";
+import type { AppErrorWire } from "../ipc/failure";
+import type { Bridge } from "../ipc/calls";
+import type { PAGE_CALLS } from "../ipc/page";
 import { pageBridge } from "./bridge";
 import { toPageCrashError } from "./failure";
 import { Failure } from "./components/shell/SurfaceState";
 import { reloadPage } from "./pageReload";
+import { drawnFailure } from "../model/failure";
 
 interface PageBoundaryProps {
   readonly children: ReactNode;
 }
 
 interface PageBoundaryState {
-  readonly error: AppError | undefined;
+  readonly error: AppErrorWire | undefined;
 }
 
 export class PageBoundary extends Component<
@@ -53,9 +55,10 @@ export class PageBoundary extends Component<
     // The component stack is the whole diagnosis and React hands it over
     // exactly once, here. It goes to main's log with the failure, because a
     // page that has stopped is not a place to keep a record.
-    pageBridge<PageBridge>("current").raiseFailure({
-      ...toPageCrashError(error),
-      detail: [toPageCrashError(error).detail, info.componentStack]
+    const failure = toPageCrashError(error);
+    pageBridge<Bridge<typeof PAGE_CALLS>>("current").raiseFailure({
+      ...failure,
+      technical: [failure.technical, info.componentStack]
         .filter((part) => part !== undefined && part !== null && part !== "")
         .join("\n"),
     });
@@ -64,6 +67,7 @@ export class PageBoundary extends Component<
   override render(): ReactNode {
     const { error } = this.state;
     if (error === undefined) return this.props.children;
+    const drawn = drawnFailure(error);
     return (
       <section
         className="surface"
@@ -71,15 +75,13 @@ export class PageBoundary extends Component<
         aria-live="assertive"
       >
         <Failure
-          summary={error.summary}
+          {...drawn}
           actions={{ primary: { label: "再読み込み", run: reloadPage } }}
           technical={[
             `${error.module} · ${error.code} · ${error.runtimeVersion}`,
-            error.detail,
+            drawn.technical,
           ]
-            .filter(
-              (part) => part !== undefined && part !== null && part !== "",
-            )
+            .filter((part) => part !== undefined)
             .join("\n")}
         />
       </section>

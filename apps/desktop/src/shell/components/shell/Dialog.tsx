@@ -8,8 +8,8 @@
  * destroys `destructive`; Cancel is the dialog's own. Where they stand is
  * `Answers`' to say, the same for every question.
  *
- * **Return takes the default answer; an answer that destroys is never
- * it.** With no `default` among the answers Return is Cancel, and the person
+ * **Return takes the default answer (`answerKey.ts`); an answer that
+ * destroys is never it.** With no `default` among the answers Return is Cancel, and the person
  * reaches the others with Tab or the pointer. Escape and a press on the
  * scrim are always Cancel. With a `field`, Return in it answers with what
  * was typed; in a field of several lines Return is a newline and
@@ -30,6 +30,7 @@
  */
 
 import { Answers } from "./Answers";
+import { answerKey } from "./answerKey";
 import { BusyGlyph } from "../BusyGlyph";
 import {
   useId,
@@ -41,9 +42,9 @@ import {
 import { createPortal } from "react-dom";
 import { useFloatHost } from "./floatHost";
 import { useInitialFocus } from "../../picker/initialFocus";
-import { isImeComposing } from "../../accessibility/ime";
-import { submitsField } from "../../../editor/page/personKeymap";
-import { spokenFailure } from "../../failure";
+import { isImeComposing } from "../../../model/ime";
+import { placeCommandOf } from "../../../editor/page/personKeymap";
+import { failureWords, spokenFailure } from "../../failure";
 import { useKeysOffPanes } from "../../window/keysOffPanes";
 
 export interface DialogAnswer {
@@ -190,39 +191,23 @@ export function Dialog({
       // Open again, with what was typed. A refusal worded for the person
       // is said here; anything else is DevHub's to report, at the root.
       setTaken(undefined);
-      const spoken = spokenFailure(error);
-      if (!spoken) throw error;
-      setFailure(
-        spoken.detail == null
-          ? spoken.summary
-          : `${spoken.summary} ${spoken.detail}`,
-      );
+      if (spokenFailure(error) === undefined) throw error;
+      setFailure(failureWords(error));
     });
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeComposing(event.nativeEvent)) return;
-    if (event.key === "Escape" || (event.key === "c" && event.ctrlKey)) {
+    if (placeCommandOf("picker", event.nativeEvent) === "cancel") {
       event.preventDefault();
       event.stopPropagation();
       if (taken === undefined) onCancel();
       return;
     }
-    const target = event.target as HTMLElement;
-    // In a field of several lines Return is a newline, and `field:submit`
-    // answers with what was typed.
-    if (target.tagName === "TEXTAREA" && submitsField(event.nativeEvent)) {
+    const answers = answerKey(event.nativeEvent, event.target as Element);
+    if (answers !== undefined) {
       event.preventDefault();
       event.stopPropagation();
-      take(fallback);
-      return;
-    }
-    if (event.key === "Enter" && target.tagName !== "TEXTAREA") {
-      // Return on a button is that button, and a select opens on it;
-      // anywhere else, the default (in the field: with what was typed).
-      if (target.tagName === "BUTTON" || target.tagName === "SELECT") return;
-      event.preventDefault();
-      event.stopPropagation();
-      take(fallback);
+      if (answers === "answer") take(fallback);
       return;
     }
     if (event.key === "Tab") {
@@ -235,8 +220,10 @@ export function Dialog({
       ];
       if (stops.length === 0) return;
       const at = stops.indexOf(document.activeElement as HTMLElement);
-      const next =
-        stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
+      // From no stop (the content's own home), to the first or the last.
+      const next = event.shiftKey
+        ? stops.at(at <= 0 ? -1 : at - 1)
+        : stops[(at + 1) % stops.length];
       event.preventDefault();
       next?.focus();
     }
@@ -272,7 +259,6 @@ export function Dialog({
       {...(id === fallback && field === undefined && focus === undefined
         ? {
             ref: home as React.RefObject<HTMLButtonElement>,
-            "data-focus-home": "",
           }
         : {})}
       onClick={() => {
@@ -328,7 +314,6 @@ export function Dialog({
             ref={home as React.RefObject<HTMLTextAreaElement>}
             className="mac-field mac-dialog-field"
             data-lines="many"
-            data-focus-home=""
             aria-label={field.label}
             aria-invalid={field.error === undefined ? undefined : true}
             aria-describedby={field.error === undefined ? undefined : errorId}
@@ -344,7 +329,6 @@ export function Dialog({
           <input
             ref={home as React.RefObject<HTMLInputElement>}
             className="mac-field mac-dialog-field"
-            data-focus-home=""
             type={field.secret === true ? "password" : "text"}
             aria-label={field.label}
             aria-invalid={field.error === undefined ? undefined : true}

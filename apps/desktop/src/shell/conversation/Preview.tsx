@@ -25,7 +25,7 @@ import {
   DiagramIcon,
   DiffIcon,
   DocumentIcon,
-  PageIcon,
+  ShowPageIcon,
   SlidesIcon,
 } from "./icons";
 import type { PreviewKind, PreviewKindId } from "./previewKinds";
@@ -60,7 +60,7 @@ const ICONS: Record<PreviewKindId, () => ReactNode> = {
   markdown: DocumentIcon,
   marp: SlidesIcon,
   diff: DiffIcon,
-  html: PageIcon,
+  html: ShowPageIcon,
   "vega-lite": ChartIcon,
   image: DiagramIcon,
 };

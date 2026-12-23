@@ -1,15 +1,15 @@
 /**
  * The terminal surface's stacking order, in one table
- * (docs/rendering-layers.md, "Manual z-ordering"): every layer over the
+ * (docs/rendering-layers.md, "The rule"): every layer over the
  * grid at a declared z.
  *
- * - The grid, and what is drawn on it: the scrollback mode's label
- *   (`notice`), the cursor, the IME's preedit.
+ * - The grid, and what is drawn on it: where in the history it is and the
+ *   way back to its end (`notice`), the cursor, the IME's preedit.
  * - The surface's state (connecting, failed), which covers the dead
  *   terminal whole.
  */
 export const CONTROL_Z = {
-  panes: 1,
+  grid: 1,
   notice: 2,
   cursor: 5,
   preedit: 6,

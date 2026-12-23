@@ -4,9 +4,11 @@
  * try them on in the main window. Nothing here writes a setting.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { SettingsThemesWire } from "../ipc/settings";
-import { Row } from "./controls";
+import { Waiting } from "../shell/components/shell/SurfaceState";
+import { ReadAgain, Row } from "./controls";
+import { useReading } from "../shell/useReading";
 import { runCommandLine } from "../shell/window/runCommandLine";
 
 export interface ThemesClient {
@@ -15,27 +17,29 @@ export interface ThemesClient {
 
 export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
   const [themes, setThemes] = useState<SettingsThemesWire>();
-
-  useEffect(() => {
-    let live = true;
-    void client.themes().then(
-      (next) => {
-        if (live) setThemes(next);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [client]);
+  const { failure, again } = useReading(
+    useCallback(() => client.themes(), [client]),
+    setThemes,
+  );
 
   return (
     <Row
       label="プレビュー"
       help={
-        themes?.temporary
-          ? `このセッションで適用中: ${themes.temporary}。次に設定を適用すると上の設定に戻る。`
-          : `${String(themes?.available.length ?? 0)} 個のテーマを指定できる。プレビューではカーソルを合わせている間だけこのセッションに適用し、設定は変更しない。`
+        themes === undefined ? (
+          failure === undefined ? (
+            <Waiting line label="テーマの一覧を読み込み中…" />
+          ) : (
+            <>
+              {`テーマの一覧を読み込めませんでした: ${failure} `}
+              <ReadAgain again={again} />
+            </>
+          )
+        ) : themes.temporary ? (
+          `このセッションで適用中: ${themes.temporary}。次に設定を適用すると上の設定に戻る。`
+        ) : (
+          `${String(themes.available.length)} 個のテーマを指定できる。プレビューではカーソルを合わせている間だけこのセッションに適用し、設定は変更しない。`
+        )
       }
     >
       <button

@@ -4,17 +4,20 @@
  * E21, as Vim's 'nomodifiable'; reading it (motions, yanks, search) works.
  */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { updateBuffer } from "../session/buffers";
 import { SessionStore } from "../session/host";
 import { emptySession } from "../session/model";
 import { openPath } from "../session/open";
 import { MODIFIABLE_OFF } from "./context";
-import { vim } from "./testing/vim";
+import { vim } from "./vim.testKit";
 
 /** Buffer 1 as the file `/work/a.txt`, read-only. */
 function readOnly(): SessionStore {
-  let s = openPath(emptySession("/work").session, { path: "a.txt" }).session;
+  let s = openPath(emptySession("/work").session, {
+    file: machineFile("a.txt"),
+  }).session;
   s = updateBuffer(s, 1, { readOnly: true });
   return new SessionStore({ session: s, effects: [] });
 }

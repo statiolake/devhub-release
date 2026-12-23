@@ -19,13 +19,20 @@
  * away, it stays away while the condition holds (`noticeBoard.ts`, rule 8). Its parts are `NoticeParts`, the same the notification history
  * draws.
  *
- * In the window's document, over every region (`--z-toast`, `tokens.css`):
+ * In the window's document, over every region and under a dialog or a picker
+ * (`--z-toast`, `tokens.css`):
  * the window is what it is drawn in, so a notice can be anywhere in it and
  * takes no room from anything under it. It stands beside the browsers' live
- * pages (`besidePages`), never in the float layer, so a notice never makes
+ * pages (`stackPlace`), never in the float layer, so a notice never makes
  * the page the person works in a still; only where the window leaves no
  * room beside them is the stack drawn in the float layer
  * (`window/floats.ts`), over a page that is then a still.
+ *
+ * It never covers where the person writes, the status bar or words they have
+ * just asked for (`clearPlaces.ts`): where all of it does not fit beside
+ * those, fewer notices are drawn and one line under them counts the rest.
+ * The one the person is in stays, then the newest. One that waits is laid
+ * out and not seen, its time waits with it, and it comes up as another goes.
  *
  * What is on it is main's (`main/shell/noticeBoard.ts`): a failure that
  * stands is one toast while it stands, so the stack cannot flap, and what a
@@ -44,29 +51,33 @@
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { ToastWire } from "../../ipc/contract";
-import { isImeComposing } from "../accessibility/ime";
+import type { NoticeTypedWire, ToastWire } from "../../ipc/notices";
+import { drawnText, isOneLine } from "../../model/notice";
+import type { PlacedChild } from "../../model/windowLayout";
+import { isImeComposing } from "../../model/ime";
 import { useGlide } from "../glide";
-import { useLeave, useLingering } from "../motion";
+import { useLeave, useLingering, useNudge } from "../motion";
 import { useAutoHide } from "./autoHide";
-import { isOneLine, NoticeClose, NoticeParts } from "./NoticeParts";
-import { besidePages } from "./besidePages";
+import { NoticeClose, NoticeParts } from "./NoticeParts";
+import { stackPlace, type StackPlace } from "./besidePages";
+import { clearPlacesNow, onClearPlaces } from "./clearPlaces";
 import { onPagePlaces, pagePlacesNow } from "../pageHost/browserPlaces";
+import { usePressGuard } from "../window/byItself";
 import { floatLayer } from "../window/floats";
+import { noticeLevelOf } from "../../model/notice";
 
 function toastKey(element: HTMLElement): string | undefined {
-  return element.dataset.toast;
-}
-
-/** What Cmd+C puts on the clipboard with nothing selected: the whole notice. */
-export function noticeText(toast: ToastWire): string {
-  return toast.detail ? `${toast.summary}\n${toast.detail}` : toast.summary;
+  return element.dataset.waiting === undefined
+    ? element.dataset.toast
+    : undefined;
 }
 
 function Toast({
   toast,
   leaving,
+  waiting,
   hideAfterSeconds,
+  held,
   onDismiss,
   onHide,
   onSeen,
@@ -76,11 +87,14 @@ function Toast({
   readonly toast: ToastWire;
   /** Off the board and fading. */
   readonly leaving: boolean;
+  /** There is no room for it now: it is counted, not seen. */
+  readonly waiting: boolean;
   readonly hideAfterSeconds: number;
+  readonly held: boolean;
   readonly onDismiss: () => void;
   readonly onHide: () => void;
   readonly onSeen: () => void;
-  readonly onAct: (index: number) => void;
+  readonly onAct: (index: number, typed?: NoticeTypedWire) => void;
   readonly onCopy: (text: string) => Promise<void>;
 }) {
   const dismiss = useRef(onDismiss);
@@ -90,9 +104,14 @@ function Toast({
   const clock = useAutoHide(
     !toast.bound && !leaving ? hideAfterSeconds : 0,
     onHide,
+    toast.again,
+    held || waiting,
   );
   const node = useRef<HTMLDivElement | null>(null);
   useLeave(node, leaving);
+  // Said again while it is up: it answers where it stands, never twice.
+  useNudge(() => node.current, toast.again ?? 0);
+  const guard = usePressGuard();
   return (
     <div
       ref={(element) => {
@@ -101,13 +120,14 @@ function Toast({
       }}
       className="toast notice"
       data-toast={toast.id}
-      data-level={toast.level}
+      data-level={noticeLevelOf(toast)}
       data-quiet={isOneLine(toast) ? "" : undefined}
       data-leaving={leaving ? "" : undefined}
+      data-waiting={waiting ? "" : undefined}
       inert={leaving}
       // A failure interrupts, since the person may be waiting on what it is
       // about; a status does not.
-      role={toast.level === "error" ? "alert" : "status"}
+      role={noticeLevelOf(toast) === "error" ? "alert" : "status"}
       // The person with it is the person seeing it, and the clock waits.
       onPointerEnter={() => {
         clock.onPointerEnter();
@@ -123,6 +143,7 @@ function Toast({
       // pointer is a notice a keyboard cannot answer. Escape closes the one
       // that has the focus; `Cmd+Q Shift+D` closes the newest without going there.
       tabIndex={0}
+      {...guard}
       // A press on the words focuses the notice natively (it is the nearest
       // focusable ancestor), so Cmd+C here answers the selection made there.
       // Not focused from script: that matches :focus-visible and draws the
@@ -141,7 +162,7 @@ function Toast({
         ) {
           event.preventDefault();
           const selected = window.getSelection()?.toString() ?? "";
-          void onCopy(selected === "" ? noticeText(toast) : selected);
+          void onCopy(selected === "" ? drawnText(toast) : selected);
           return;
         }
         if (event.key === "Escape") {
@@ -164,6 +185,10 @@ export interface ToastStackProps {
   readonly toasts: readonly ToastWire[];
   /** `general.notice_seconds`: how long a toast stays up; `0` for ever. */
   readonly hideAfterSeconds: number;
+  /** A dialog or a picker stands over the stack: the time of each waits. */
+  readonly held?: boolean;
+  /** The window's regions as they stand: the stack is placed again as they move. */
+  readonly regions?: readonly PlacedChild[];
   /** The person put toast `id` away. */
   readonly onDismiss: (id: number) => void;
   /** Its time ran out: it stays in the notification history. */
@@ -171,7 +196,7 @@ export interface ToastStackProps {
   /** The pointer or the keyboard reached it. */
   readonly onSeen: (id: number) => void;
   /** Button `index` of toast `id` was pressed. */
-  readonly onAct: (id: number, index: number) => void;
+  readonly onAct: (id: number, index: number, typed?: NoticeTypedWire) => void;
   /** Put a notice's words on the clipboard (Cmd+C on a notice). */
   readonly onCopy: (text: string) => Promise<void>;
 }
@@ -179,6 +204,8 @@ export interface ToastStackProps {
 export function ToastStack({
   toasts,
   hideAfterSeconds,
+  held = false,
+  regions,
   onDismiss,
   onHide,
   onSeen,
@@ -189,22 +216,26 @@ export function ToastStack({
   const drawn = useLingering(toasts, (toast) => String(toast.id));
   const stack = useRef<HTMLDivElement | null>(null);
   const shown = drawn.map((one) => one.item.id).join();
-  useGlide(stack, ".toast", toastKey, shown);
-  const [place, setPlace] = useState<number | "over" | undefined>(undefined);
+  const [{ right: beside, down, waiting }, setPlace] = useState<Place>(CORNER);
+  useGlide(stack, ".toast", toastKey, `${shown}|${waiting.join()}`);
   // Its host first: the stack is in the document when it is measured.
-  const host = useStackHost(place === "over");
-  useBesidePages(stack, shown, setPlace);
-  const right = typeof place === "number" ? place : undefined;
+  const host = useStackHost(beside === "over");
+  useStackPlace(stack, shown, regions, down, setPlace);
 
   // Nothing at all when there is nothing to say: no box over the window's
   // corner to take a click for nothing.
   if (drawn.length === 0) return null;
+  const waits = (toast: ToastWire) => waiting.includes(String(toast.id));
+  const counted = drawn.filter((one) => !one.leaving && waits(one.item)).length;
 
   return createPortal(
     <div
       className="toast-stack"
       ref={stack}
-      style={right === undefined ? undefined : { right }}
+      style={{
+        ...(typeof beside === "number" ? { right: beside } : {}),
+        ...(down === 0 ? {} : { marginTop: down }),
+      }}
     >
       {drawn.map(({ item: toast, leaving }) => (
         <Toast
@@ -213,7 +244,9 @@ export function ToastStack({
           key={toast.id}
           toast={toast}
           leaving={leaving}
+          waiting={waits(toast)}
           hideAfterSeconds={hideAfterSeconds}
+          held={held}
           onDismiss={() => {
             onDismiss(toast.id);
           }}
@@ -223,12 +256,19 @@ export function ToastStack({
           onSeen={() => {
             onSeen(toast.id);
           }}
-          onAct={(index) => {
-            onAct(toast.id, index);
+          onAct={(index, typed) => {
+            onAct(toast.id, index, typed);
           }}
           onCopy={onCopy}
         />
       ))}
+      <div
+        className="toast-counted"
+        role="status"
+        data-waiting={counted === 0 ? "" : undefined}
+      >
+        {`ほか ${String(counted)} 件の通知`}
+      </div>
     </div>,
     host,
   );
@@ -257,45 +297,91 @@ function useStackHost(over: boolean): HTMLElement {
   return host;
 }
 
+/** Where the stack stands, and which notices there is no room for. */
+interface Place extends Omit<StackPlace, "shown"> {
+  readonly waiting: readonly string[];
+}
+
+/** The stack in its corner, with all of them on it. */
+const CORNER: Place = { right: undefined, down: 0, waiting: [] };
+
 /**
- * Where the stack stands beside the browsers' live pages (`besidePages`):
- * measured as the notices on it, the pages' places or the window move.
+ * Where the stack stands beside the browsers' live pages and clear of what it
+ * never covers (`stackPlace`): measured as the notices on it, those places,
+ * the window or its regions move. `down`: how far under its corner it is
+ * drawn now.
  */
-function useBesidePages(
+function useStackPlace(
   stack: RefObject<HTMLDivElement | null>,
   shown: string,
-  setRight: (place: number | "over" | undefined) => void,
+  regions: readonly PlacedChild[] | undefined,
+  down: number,
+  setPlace: (place: Place) => void,
 ): void {
   const [moved, setMoved] = useState(0);
+  const drawn = useRef(down);
+  useLayoutEffect(() => {
+    drawn.current = down;
+  }, [down]);
   useLayoutEffect(() => {
     const again = () => {
       setMoved((count) => count + 1);
     };
-    const off = onPagePlaces(again);
+    const offs = [onPagePlaces(again), onClearPlaces(again)];
     window.addEventListener("resize", again);
-    return () => {
-      off();
-      window.removeEventListener("resize", again);
+    // The keys went elsewhere. Not into a notice: it would move from under
+    // the press that put them there.
+    const focused = (event: FocusEvent) => {
+      if (!stack.current?.contains(event.target as Node)) again();
     };
-  }, []);
+    document.addEventListener("focusin", focused);
+    return () => {
+      for (const off of offs) off();
+      window.removeEventListener("resize", again);
+      document.removeEventListener("focusin", focused);
+    };
+  }, [stack]);
   useLayoutEffect(() => {
     const element = stack.current;
     if (element === null) {
-      setRight(undefined);
+      setPlace(CORNER);
       return;
     }
     const box = element.getBoundingClientRect();
-    const gutter =
-      Number.parseFloat(
-        getComputedStyle(element).getPropertyValue("--gutter"),
-      ) || 0;
-    setRight(
-      besidePages(
-        { x: box.left, y: box.top, width: box.width, height: box.height },
-        pagePlacesNow(),
-        document.documentElement.clientWidth,
-        gutter,
-      ),
+    const style = getComputedStyle(element);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const gutter = px(style.getPropertyValue("--gutter"));
+    // The first to give its place first: the oldest, and last of all the one
+    // the person is in.
+    const notices = [
+      ...element.querySelectorAll<HTMLElement>(":scope > .toast"),
+    ].sort((a, b) => Number(inUse(a)) - Number(inUse(b)));
+    const { clientWidth, clientHeight } = document.documentElement;
+    const { shown: fit, ...place } = stackPlace(
+      {
+        y: box.top - drawn.current,
+        width: box.width,
+        heights: notices.map((one) => one.offsetHeight),
+        gap: px(style.rowGap),
+        counted:
+          element.querySelector<HTMLElement>(":scope > .toast-counted")
+            ?.offsetHeight ?? 0,
+      },
+      pagePlacesNow(),
+      clearPlacesNow(element),
+      { width: clientWidth, height: clientHeight },
+      gutter,
     );
-  }, [stack, shown, moved, setRight]);
+    setPlace({
+      ...place,
+      waiting: notices
+        .slice(0, notices.length - fit)
+        .map((one) => one.dataset.toast ?? ""),
+    });
+  }, [stack, shown, regions, moved, setPlace]);
+}
+
+/** The person has the pointer or the keys in it. */
+function inUse(notice: HTMLElement): boolean {
+  return notice.matches(":hover, :focus-within");
 }

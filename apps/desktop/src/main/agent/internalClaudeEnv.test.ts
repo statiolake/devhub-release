@@ -12,6 +12,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { NOT_PASSED_ON } from "./conversation/claude/sdkOptions.js";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 const SRC = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
@@ -28,10 +29,7 @@ function sources(root: string): string[] {
 			if (name === "node_modules" || name === "fonts") continue;
 			const path = join(directory, name);
 			if (statSync(path).isDirectory()) walk(path);
-			else if (
-				/\.(ts|tsx|go|sh|mjs)$/u.test(name) &&
-				!/\.test\.tsx?$/u.test(name)
-			)
+			else if (/\.(ts|tsx|go|sh|mjs)$/u.test(name) && !isTestSupport(name))
 				found.push(path);
 		}
 	};

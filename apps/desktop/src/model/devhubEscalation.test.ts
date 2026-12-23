@@ -59,7 +59,6 @@ const tool = (
     outsideSandbox: false,
     plan: undefined,
     change: undefined,
-    questions: undefined,
   }) as unknown as TranscriptEntry;
 
 describe("transcriptExcerpt", () => {
@@ -101,7 +100,7 @@ describe("transcriptExcerpt", () => {
         detail: "API error",
         usage: undefined,
         durationMs: undefined,
-        limit: undefined,
+        stopped: undefined,
         answers: [],
       },
     ]);
@@ -149,6 +148,7 @@ describe("activityExcerpt", () => {
       tool: "Bash",
       title: "Bash: sleep 600",
       input: { command: "sleep 600" },
+      target: { text: "sleep 600", as: "command" },
       status: "running",
       output: undefined,
       spawns: undefined,
@@ -172,7 +172,7 @@ describe("activityExcerpt", () => {
       15 * 60_000,
       () => 9 * 60_000,
     );
-    expect(text).toContain("[tool Bash] sleep 600 (foreground, running, 9min)");
-    expect(text).toContain("- shell: dev server (15min)");
+    expect(text).toContain("[tool Bash] sleep 600 (foreground, running, 9m)");
+    expect(text).toContain("- shell: dev server (15m)");
   });
 });

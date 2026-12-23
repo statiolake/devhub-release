@@ -45,12 +45,19 @@
  *   A trailing full stop or `!` is the sentence's, not the file's.
  */
 
+import {
+  type TaskId,
+  taskId,
+  escalationId,
+  type EscalationId,
+} from "../../model/orchestrationIds";
 import type { FileRange } from "../../ipc/conversation";
 import {
   issueReferencesInWord,
   LINK_WORD,
   type WrittenRepository,
 } from "../../model/issueReferences";
+import { isBelowHome } from "../../model/homePath";
 
 /** A path as the text spells it, and where it points in the file. */
 export interface PathCandidate {
@@ -67,14 +74,14 @@ export interface PathSpan extends PathCandidate {
 }
 
 /** An Issue or pull request, as the text names it. */
-export interface IssueReference {
+export interface WrittenIssue {
   /** `owner/repo` or `repo` as written, or `undefined` for a bare `#12`. */
   readonly repository: WrittenRepository;
   readonly number: number;
 }
 
 /** A reference, and the characters of the text it covers. */
-export interface IssueSpan extends IssueReference {
+export interface IssueSpan extends WrittenIssue {
   readonly kind: "issue";
   readonly start: number;
   readonly end: number;
@@ -87,18 +94,18 @@ export interface IssueSpan extends IssueReference {
 export type SigilSpan =
   | {
       readonly kind: "task";
-      readonly id: number;
+      readonly id: TaskId;
       readonly start: number;
       readonly end: number;
     }
   | {
       readonly kind: "escalation";
-      readonly id: number;
+      readonly id: EscalationId;
       readonly start: number;
       readonly end: number;
     };
 
-export type LinkSpan = PathSpan | IssueSpan | SigilSpan;
+export type TextLinkSpan = PathSpan | IssueSpan | SigilSpan;
 
 /**
  * `%12` (a task) and `!12` (an escalation): the sigil, then a number. Not
@@ -113,15 +120,13 @@ const SIGIL =
 
 /** Every `%N` and `!N` in `text`, in order. */
 export function sigilSpans(text: string): readonly SigilSpan[] {
-  return [...text.matchAll(SIGIL)].map((match) => ({
-    kind:
-      match.groups!["task"] !== undefined
-        ? ("task" as const)
-        : ("escalation" as const),
-    id: Number(match.groups!["id"]),
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
+  return [...text.matchAll(SIGIL)].map((match) => {
+    const id = Number(match.groups!["id"]);
+    const at = { start: match.index, end: match.index + match[0].length };
+    return match.groups!["task"] !== undefined
+      ? { kind: "task", id: taskId(id), ...at }
+      : { kind: "escalation", id: escalationId(id), ...at };
+  });
 }
 
 /** A letter of a script a sentence runs on in with no space: Japanese, Chinese, Korean. */
@@ -152,12 +157,12 @@ const FILE_NAME = /^\.?[\w@+.-]*[A-Za-z][\w@+.-]*\.[A-Za-z0-9]{1,12}$/u;
 export function linkSpans(
   text: string,
   options: { readonly sigils?: boolean } = {},
-): readonly LinkSpan[] {
-  const spans: LinkSpan[] = [];
+): readonly TextLinkSpan[] {
+  const spans: TextLinkSpan[] = [];
   for (const match of text.matchAll(LINK_WORD)) {
     const word = match[0];
     if (word.includes("://")) continue;
-    const refs: LinkSpan[] = [
+    const refs: TextLinkSpan[] = [
       ...issueSpans(word, match.index),
       ...(options.sigils === true
         ? sigilSpans(word).map((one) => ({
@@ -230,7 +235,7 @@ function rangeOf(
 
 function isCandidate(path: string): boolean {
   if (path === "" || path.endsWith("/") || path.startsWith("-")) return false;
-  if (path.startsWith("~") && !path.startsWith("~/")) return false;
+  if (path.startsWith("~") && !isBelowHome(path)) return false;
   if (path.includes("/")) return /[A-Za-z0-9_]/u.test(path);
   return FILE_NAME.test(path);
 }

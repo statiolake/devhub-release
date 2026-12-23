@@ -1,17 +1,17 @@
 /**
- * What the jump keys do with a server's `Location`s (`docs/editor-extensions.md`
+ * What the jump keys do with a server's `Location`s (`docs/language-servers.md`
  * "Features, keys and how each is drawn"): the first as a jump, or all as the
- * text of a result list. Shared by `CTRL-]` `grt` `gri` and
- * `declarationJump` (`actions/definition.ts`), the lists of `gr` and `gO`,
- * and `:diagnostics`.
+ * text of a result list. Shared by the jumps of `actions/definition.ts`, the
+ * list of references and `:diagnostics`.
  */
 
+import { sameFile, type FileRef } from "../../model/workspaceFile";
 import type { ExContext } from "./context";
-import type { Location } from "./languageFeatures";
+import type { Location } from "../../model/languageRequests";
+import { listLine } from "./listLine";
 import type { JumpLocation } from "./pending";
-import { addList } from "../session/buffers";
 import { currentBuffer } from "../session/model";
-import { splitWindow } from "../session/windows";
+import { listBelow } from "../session/windows";
 
 /** The jump a location is: its range's start, in its file. */
 export function jumpOf(location: Location): JumpLocation {
@@ -24,38 +24,25 @@ export function jumpOf(location: Location): JumpLocation {
   };
 }
 
-/** UTF-8 length of the first `utf16` units of `text`: the byte column result lists carry. */
-function byteColumn(text: string, utf16: number): number {
-  let bytes = 0;
-  for (const ch of text.slice(0, utf16)) {
-    const code = ch.codePointAt(0) ?? 0;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes + 1;
-}
-
 /**
- * One `path:line:column:text` line per location (the grep list's shape,
- * which `<CR>` on a line opens). `here.line` gives the text of a line of
- * the buffer being edited, whose column is the line's bytes (as grep's);
- * the other files' columns are as given. The text is the location's own
- * (`texts[i]`, a diagnostic's message) when given, else the line's (none
- * for another file's).
+ * One list line per location (`listLine.ts`). Its text is the location's own
+ * (`texts[i]`, a diagnostic's message) when given, else the line's:
+ * `here.line` says those of the buffer being edited, and another file's
+ * have none.
  */
 export function locationListText(
   locations: readonly Location[],
-  here: { readonly path: string | undefined; line(n: number): string },
+  here: { readonly file: FileRef | undefined; line(n: number): string },
   texts?: readonly string[],
 ): string {
   return locations
     .map((l, i) => {
-      const lineNumber = l.range.startLineNumber;
-      const column = l.range.startColumn;
-      const own = l.file.on === "machine" && l.file.path === here.path;
-      const line = own ? here.line(lineNumber) : "";
-      const col = own ? byteColumn(line, column - 1) : column;
-      const text = texts?.[i] ?? line;
-      return `${l.file.path}:${String(lineNumber)}:${String(col)}:${text}`;
+      const line = l.range.startLineNumber;
+      const own = sameFile(l.file, here.file) ? here.line(line) : "";
+      return listLine(
+        { file: l.file, line, column: l.range.startColumn },
+        texts?.[i] ?? own,
+      );
     })
     .join("\n");
 }
@@ -72,21 +59,17 @@ export function showLocationList(
 ): void {
   const session = ctx.session;
   const here = currentBuffer(session.state);
-  const added = addList(session.state, {
-    title,
-    text: locationListText(
-      locations,
-      {
-        path: here.path,
-        line: (n) => ctx.buffer.getLineContent(n),
-      },
-      texts,
-    ),
-  });
   session.apply(
-    splitWindow(added.session, {
-      side: "below",
-      buffer: added.buffer,
-    }),
+    listBelow(session.state, {
+      title,
+      text: locationListText(
+        locations,
+        {
+          file: here.file,
+          line: (n) => ctx.buffer.getLineContent(n),
+        },
+        texts,
+      ),
+    }).step,
   );
 }

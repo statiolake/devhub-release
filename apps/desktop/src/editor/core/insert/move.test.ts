@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 // Insert mode's cursor keys (`:help ins-special-special`), as Vim has them.
 

@@ -49,6 +49,12 @@ class PrebuildFilter(unittest.TestCase):
 		self.assertEqual(dropped, {"src", "binding.gyp"})
 
 
+class TestSupport(unittest.TestCase):
+	def test_no_test_support_is_copied(self) -> None:
+		support = ["a.test.js", "a.testKit.js", "a.testKit.d.ts", "a.contract.suite.js", "a.fixture.js", "a.js.map"]
+		self.assertEqual(package_nightly.ignore_tests("/x/out/main", ["a.js", "testKit.js", *support]), set(support))
+
+
 class ClaudeSdkExecutable(unittest.TestCase):
 	"""The Agent SDK's Claude Code goes into the app for the platform it is built for."""
 

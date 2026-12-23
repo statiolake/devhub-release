@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLongPress, LONG_PRESS_MS } from "./longPress";
+import { READ_MS } from "../model/hand";
 import { PhoneUiLayer, PhoneUiStore } from "./phoneUi";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
+
+// As the page's document has them.
+installRoleKeys(document);
 
 /** A pointer event as a finger (or a mouse) raises it. */
 function pointer(
@@ -154,6 +159,7 @@ describe("a long press on the phone", () => {
       "Not now",
       "Copy Link",
       "Stop",
+      "キャンセル",
     ]);
     expect((items[1] as HTMLButtonElement).disabled).toBe(true);
     expect(document.activeElement).toBe(items[0]);
@@ -193,11 +199,39 @@ describe("a file a link opens, from the phone", () => {
     expect(screen.getByRole("dialog").textContent).toContain("/w/a.ts:3-9");
     fireEvent.click(screen.getByRole("button", { name: "デスクトップで開く" }));
     await expect(answer).resolves.toBe(true);
-    act(() =>
-      store.onDesktop("/w/a.ts:3-9 is open in the Editor on the desktop."),
-    );
+    act(() => store.say("/w/a.ts:3-9 is open in the Editor on the desktop."));
     expect(screen.getByRole("status").textContent).toContain(
       "is open in the Editor on the desktop",
     );
+  });
+
+  it("says a word about the desktop for a while, and one about a question until it is answered", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new PhoneUiStore();
+      render(<PhoneUiLayer store={store} />);
+      const said = () =>
+        screen
+          .queryAllByRole("status")
+          .map((each) => each.querySelector("span")?.textContent);
+      let answer: () => void = () => undefined;
+      act(() => {
+        store.say("opened there");
+        store.say(
+          "asked there",
+          new Promise<void>((resolve) => (answer = resolve)),
+        );
+      });
+      expect(said()).toEqual(["opened there", "asked there"]);
+      await act(() => vi.advanceTimersByTimeAsync(READ_MS));
+      expect(said()).toEqual(["asked there"]);
+      await act(async () => {
+        answer();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(said()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

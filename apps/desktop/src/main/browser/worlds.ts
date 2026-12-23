@@ -29,9 +29,15 @@
  *   `<isolate>.<context>.<n>` — and are held to the same rule, so an object
  *   that came from another world (`HeapProfiler.getObjectByHeapObjectId`, a
  *   listener's handler) is never acted on.
- * - A script of a refused world (`scriptId`, or its URL to
- *   `Debugger.setBreakpointByUrl`) is not breakable, readable or editable,
- *   and a pause in one is resumed at once and never told.
+ * - A script is named (`scriptId`) once it was told to the Agent: one of a
+ *   refused world, by its id or its URL (`Debugger.setBreakpointByUrl`), is
+ *   not breakable, readable or editable, and a pause in one is resumed at
+ *   once and never told.
+ * - JavaScript goes only where its world is known. A breakpoint's
+ *   `condition` is JavaScript: it is taken with the exact address or the id
+ *   of a script of a reachable world, and refused with every other place.
+ * - What a command may carry is a list (`WORLD_COMMANDS`): a parameter
+ *   nobody has read is refused.
  * - A world name that is Electron's, or another refused world's, is not the
  *   Agent's to create, to run scripts in, or to bind into.
  *
@@ -39,7 +45,7 @@
  */
 
 import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
-import { sentence } from "../../model/schema.js";
+import { joined } from "../../model/japaneseSpacing.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
 
 /** The name Electron gives the isolated world its preload and sandbox bundle run in. */
@@ -53,10 +59,227 @@ const OBJECT_KEYS = new Set([
 	"objectId",
 	"prototypeObjectId",
 	"promiseObjectId",
+	"errorObjectId",
 ]);
 
 /** The keys whose value names an execution context by its number. */
 const CONTEXT_KEYS = new Set(["executionContextId", "contextId"]);
+
+/**
+ * What each command that takes JavaScript, or names a world or a place in
+ * one, may carry: every parameter of `Runtime`, `Debugger` and
+ * `HeapProfiler`, read in the protocol, and of the other domains' commands
+ * that take code or a context. **It allows; it does not forbid.** A
+ * parameter that is not here is refused, and so is one of `IN_A_WORLD` on a
+ * command that is not here: what Chromium adds is refused until somebody has
+ * read which world it acts in.
+ *
+ * Read for: the world is the page's own when the command names none
+ * (`Runtime.evaluate`), or is judged by what names it (`namedWorlds`, a
+ * script told to the Agent). Left out: `includeCommandLineAPI`
+ * (`COMMAND_LINE_API`), and a `condition` on a function's call, which runs
+ * where the function is from and not where it was found.
+ */
+export const WORLD_COMMANDS: Readonly<Record<string, readonly string[]>> = {
+	"DOM.resolveNode": [
+		"nodeId",
+		"backendNodeId",
+		"objectGroup",
+		"executionContextId",
+	],
+	"Debugger.continueToLocation": ["location", "targetCallFrames"],
+	"Debugger.disable": [],
+	"Debugger.disassembleWasmModule": ["scriptId"],
+	"Debugger.enable": ["maxScriptsCacheSize"],
+	"Debugger.evaluateOnCallFrame": [
+		"callFrameId",
+		"expression",
+		"objectGroup",
+		"silent",
+		"returnByValue",
+		"generatePreview",
+		"throwOnSideEffect",
+		"timeout",
+	],
+	"Debugger.getPossibleBreakpoints": ["start", "end", "restrictToFunction"],
+	"Debugger.getScriptSource": ["scriptId"],
+	"Debugger.getStackTrace": ["stackTraceId"],
+	"Debugger.getWasmBytecode": ["scriptId"],
+	"Debugger.nextWasmDisassemblyChunk": ["streamId"],
+	"Debugger.pause": [],
+	"Debugger.pauseOnAsyncCall": ["parentStackTraceId"],
+	"Debugger.removeBreakpoint": ["breakpointId"],
+	"Debugger.restartFrame": ["callFrameId", "mode"],
+	"Debugger.resume": ["terminateOnResume"],
+	"Debugger.searchInContent": ["scriptId", "query", "caseSensitive", "isRegex"],
+	"Debugger.setAsyncCallStackDepth": ["maxDepth"],
+	"Debugger.setBlackboxExecutionContexts": ["uniqueIds"],
+	"Debugger.setBlackboxPatterns": ["patterns", "skipAnonymous"],
+	"Debugger.setBlackboxedRanges": ["scriptId", "positions"],
+	"Debugger.setBreakpoint": ["location", "condition"],
+	"Debugger.setBreakpointByUrl": [
+		"lineNumber",
+		"url",
+		"urlRegex",
+		"scriptHash",
+		"columnNumber",
+		"condition",
+	],
+	"Debugger.setBreakpointOnFunctionCall": ["objectId"],
+	"Debugger.setBreakpointsActive": ["active"],
+	"Debugger.setInstrumentationBreakpoint": ["instrumentation"],
+	"Debugger.setPauseOnExceptions": ["state"],
+	"Debugger.setScriptSource": [
+		"scriptId",
+		"scriptSource",
+		"dryRun",
+		"allowTopFrameEditing",
+	],
+	"Debugger.setSkipAllPauses": ["skip"],
+	"Debugger.setVariableValue": [
+		"scopeNumber",
+		"variableName",
+		"newValue",
+		"callFrameId",
+	],
+	"Debugger.stepInto": ["breakOnAsyncCall", "skipList"],
+	"Debugger.stepOut": [],
+	"Debugger.stepOver": ["skipList"],
+	"HeapProfiler.collectGarbage": [],
+	"HeapProfiler.disable": [],
+	"HeapProfiler.enable": [],
+	"HeapProfiler.getHeapObjectId": ["objectId"],
+	"HeapProfiler.getObjectByHeapObjectId": ["objectId", "objectGroup"],
+	"HeapProfiler.getSamplingProfile": [],
+	"HeapProfiler.startSampling": [
+		"samplingInterval",
+		"includeObjectsCollectedByMajorGC",
+		"includeObjectsCollectedByMinorGC",
+	],
+	"HeapProfiler.startTrackingHeapObjects": ["trackAllocations"],
+	"HeapProfiler.stopSampling": [],
+	"HeapProfiler.stopTrackingHeapObjects": [
+		"reportProgress",
+		"treatGlobalObjectsAsRoots",
+		"captureNumericValue",
+		"exposeInternals",
+	],
+	"HeapProfiler.takeHeapSnapshot": [
+		"reportProgress",
+		"treatGlobalObjectsAsRoots",
+		"captureNumericValue",
+		"exposeInternals",
+	],
+	"Page.addScriptToEvaluateOnNewDocument": [
+		"source",
+		"worldName",
+		"runImmediately",
+	],
+	"Page.createIsolatedWorld": ["frameId", "worldName", "grantUniveralAccess"],
+	"Page.reload": ["ignoreCache", "scriptToEvaluateOnLoad", "loaderId"],
+	"Runtime.addBinding": ["name", "executionContextId", "executionContextName"],
+	"Runtime.awaitPromise": [
+		"promiseObjectId",
+		"returnByValue",
+		"generatePreview",
+	],
+	"Runtime.callFunctionOn": [
+		"functionDeclaration",
+		"objectId",
+		"arguments",
+		"silent",
+		"returnByValue",
+		"generatePreview",
+		"userGesture",
+		"awaitPromise",
+		"executionContextId",
+		"objectGroup",
+		"throwOnSideEffect",
+		"uniqueContextId",
+		"serializationOptions",
+	],
+	"Runtime.compileScript": [
+		"expression",
+		"sourceURL",
+		"persistScript",
+		"executionContextId",
+	],
+	"Runtime.disable": [],
+	"Runtime.discardConsoleEntries": [],
+	"Runtime.enable": [],
+	"Runtime.evaluate": [
+		"expression",
+		"objectGroup",
+		"silent",
+		"contextId",
+		"returnByValue",
+		"generatePreview",
+		"userGesture",
+		"awaitPromise",
+		"throwOnSideEffect",
+		"timeout",
+		"disableBreaks",
+		"replMode",
+		"allowUnsafeEvalBlockedByCSP",
+		"uniqueContextId",
+		"serializationOptions",
+	],
+	"Runtime.getExceptionDetails": ["errorObjectId"],
+	"Runtime.getHeapUsage": [],
+	"Runtime.getIsolateId": [],
+	"Runtime.getProperties": [
+		"objectId",
+		"ownProperties",
+		"accessorPropertiesOnly",
+		"generatePreview",
+		"nonIndexedPropertiesOnly",
+	],
+	"Runtime.globalLexicalScopeNames": ["executionContextId"],
+	"Runtime.queryObjects": ["prototypeObjectId", "objectGroup"],
+	"Runtime.releaseObject": ["objectId"],
+	"Runtime.releaseObjectGroup": ["objectGroup"],
+	"Runtime.removeBinding": ["name"],
+	"Runtime.runIfWaitingForDebugger": [],
+	"Runtime.runScript": [
+		"scriptId",
+		"executionContextId",
+		"objectGroup",
+		"silent",
+		"returnByValue",
+		"generatePreview",
+		"awaitPromise",
+	],
+	"Runtime.setAsyncCallStackDepth": ["maxDepth"],
+	"Runtime.setCustomObjectFormatterEnabled": ["enabled"],
+	"Runtime.setMaxCallStackSizeToCapture": ["size"],
+	"Runtime.terminateExecution": [],
+	// A graph's id, in Web Audio's own numbering: no execution context.
+	"WebAudio.getRealtimeData": ["contextId"],
+};
+
+/** The parameters that are JavaScript, or name a world or a place in one. */
+const IN_A_WORLD: ReadonlySet<string> = new Set([
+	...CONTEXT_KEYS,
+	"uniqueContextId",
+	"uniqueIds",
+	"callFrameId",
+	"scriptId",
+	"scriptHash",
+	"urlRegex",
+	"worldName",
+	"executionContextName",
+	"expression",
+	"functionDeclaration",
+	"condition",
+	"scriptSource",
+	"scriptToEvaluateOnLoad",
+]);
+
+/**
+ * The console's helpers (`getEventListeners`, `$0`, …) answer with objects
+ * of whatever world they find them in, so no command is given them.
+ */
+const COMMAND_LINE_API = "includeCommandLineAPI";
 
 interface Context {
 	readonly id?: unknown;
@@ -69,9 +292,10 @@ interface SessionWorlds {
 	/** Every context heard of, and whether the Agent may reach it. */
 	readonly contexts: Map<number, boolean>;
 	readonly unique: Map<string, boolean>;
-	/** Scripts, and their URLs, of refused worlds. */
-	readonly scripts: Set<string>;
-	readonly urls: Set<string>;
+	/** Every script heard of, by its id, and whether it is of a world the Agent may reach. */
+	readonly scripts: Map<string, boolean>;
+	/** The URLs of the scripts heard of: `false` once one of a refused world has it. */
+	readonly urls: Map<string, boolean>;
 	/** Pauses resumed here, whose `Debugger.resumed` is not told either. */
 	resumes: number;
 }
@@ -106,8 +330,8 @@ export class PageWorlds {
 			one = {
 				contexts: new Map(),
 				unique: new Map(),
-				scripts: new Set(),
-				urls: new Set(),
+				scripts: new Map(),
+				urls: new Map(),
 				resumes: 0,
 			};
 			this.sessions.set(key, one);
@@ -184,12 +408,12 @@ export class PageWorlds {
 						aux !== null &&
 						aux.isDefault !== true &&
 						!worlds.contexts.get(params["executionContextId"] as number));
-				if (!refused) return "tell";
-				if (typeof params["scriptId"] === "string")
-					worlds.scripts.add(params["scriptId"]);
-				if (typeof params["url"] === "string" && params["url"] !== "")
-					worlds.urls.add(params["url"]);
-				return "keep";
+				const { scriptId, url } = params;
+				if (typeof scriptId === "string")
+					worlds.scripts.set(scriptId, !refused);
+				if (typeof url === "string" && url !== "")
+					worlds.urls.set(url, !refused && worlds.urls.get(url) !== false);
+				return refused ? "keep" : "tell";
 			}
 			case "Debugger.paused": {
 				const frames = Array.isArray(params["callFrames"])
@@ -201,7 +425,7 @@ export class PageWorlds {
 						| undefined;
 					if (
 						typeof location?.scriptId === "string" &&
-						worlds.scripts.has(location.scriptId)
+						worlds.scripts.get(location.scriptId) === false
 					)
 						return true;
 					return !this.remoteIdReachable(worlds, frame["callFrameId"]);
@@ -226,19 +450,7 @@ export class PageWorlds {
 		method: string,
 		params: Readonly<Record<string, unknown>>,
 	): CommandReading {
-		let namesContext = false;
-		walk(params, (key, value) => {
-			if (
-				(CONTEXT_KEYS.has(key) && typeof value === "number") ||
-				(key === "uniqueContextId" && typeof value === "string") ||
-				(key === "callFrameId" && typeof value === "string") ||
-				(OBJECT_KEYS.has(key) &&
-					typeof value === "string" &&
-					method !== "HeapProfiler.getObjectByHeapObjectId")
-			)
-				namesContext = true;
-		});
-		return { namesContext };
+		return { namesContext: namedWorlds(method, params).length > 0 };
 	}
 
 	/**
@@ -252,6 +464,8 @@ export class PageWorlds {
 		key: string,
 	): string | undefined {
 		const worlds = this.session(key);
+		const unread = unreadParameter(method, params);
+		if (unread !== undefined) return unread;
 		const world = (name: unknown): string | undefined =>
 			typeof name === "string" &&
 			this.refusedNames.has(name) &&
@@ -272,34 +486,47 @@ export class PageWorlds {
 			if (typeof name === "string" && !this.agentWorlds.has(name))
 				return `${method} はワールド "${name}" には使えない。使えるのはページ自身のワールドと、自分で作ったワールドだけ (docs/browser.md の "Worlds")。`;
 		}
-		if (
-			method === "Debugger.setBreakpointByUrl" &&
-			typeof params["url"] === "string" &&
-			worlds.urls.has(params["url"])
-		)
-			return refusal(method, NOT_PAGE_SCRIPT);
+		if (method === "Debugger.setBreakpointByUrl") {
+			const { url } = params;
+			if (typeof url === "string" && worlds.urls.get(url) === false)
+				return refusal(method, NOT_PAGE_SCRIPT);
+			// Its JavaScript runs in the frame that breaks, before any pause is
+			// told: only where the place is known to be in the page's worlds. An
+			// address of the web that a script of theirs has is; a pattern or a
+			// hash may be any world's, and a name a script gave itself
+			// (`sourceURL`) may be another world's script's too.
+			if (
+				params["condition"] !== undefined &&
+				!(
+					typeof url === "string" &&
+					/^https?:\/\//iu.test(url) &&
+					worlds.urls.get(url) === true
+				)
+			)
+				return NO_CONDITION;
+		}
+		for (const { by, value } of namedWorlds(method, params)) {
+			if (by === "context" && worlds.contexts.get(value) !== true)
+				return refusal(method, `実行コンテキスト ${String(value)}`);
+			if (by === "unique" && worlds.unique.get(value) !== true)
+				return refusal(method, `実行コンテキスト ${value}`);
+			if (by === "frame" && !this.remoteIdReachable(worlds, value))
+				return refusal(method, "ページのものでないワールドのコールフレーム");
+			if (by === "object" && !this.remoteIdReachable(worlds, value))
+				return refusal(method, NOT_PAGE_OBJECT);
+		}
+		// A script is the Agent's to name once it was told of it. One it compiled
+		// itself (`Runtime.compileScript`) is told only while Debugger is on:
+		// `Runtime.runScript` takes no other.
+		const compiled = method === "Runtime.runScript";
 		let why: string | undefined;
 		walk(params, (key, value) => {
-			if (why !== undefined) return;
-			if (CONTEXT_KEYS.has(key) && typeof value === "number") {
-				if (worlds.contexts.get(value) !== true)
-					why = refusal(method, `実行コンテキスト ${String(value)}`);
-			} else if (key === "uniqueContextId" && typeof value === "string") {
-				if (worlds.unique.get(value) !== true)
-					why = refusal(method, `実行コンテキスト ${value}`);
-			} else if (key === "callFrameId" && typeof value === "string") {
-				if (!this.remoteIdReachable(worlds, value))
-					why = refusal(method, "ページのものでないワールドのコールフレーム");
-			} else if (
-				OBJECT_KEYS.has(key) &&
+			if (
+				key === "scriptId" &&
 				typeof value === "string" &&
-				method !== "HeapProfiler.getObjectByHeapObjectId"
-			) {
-				if (!this.remoteIdReachable(worlds, value))
-					why = refusal(method, NOT_PAGE_OBJECT);
-			} else if (key === "scriptId" && typeof value === "string") {
-				if (worlds.scripts.has(value)) why = refusal(method, NOT_PAGE_SCRIPT);
-			}
+				!(worlds.scripts.get(value) ?? compiled)
+			)
+				why ??= refusal(method, NOT_PAGE_SCRIPT);
 		});
 		return why;
 	}
@@ -313,14 +540,14 @@ export class PageWorlds {
 		method: string,
 		answer: unknown,
 		key: string,
-	): { readonly why: string; readonly objectId: string } | undefined {
+	): { readonly reason: string; readonly objectId: string } | undefined {
 		if (method !== "HeapProfiler.getObjectByHeapObjectId") return undefined;
 		const objectId = (answer as { result?: { objectId?: unknown } } | undefined)
 			?.result?.objectId;
 		if (typeof objectId !== "string") return undefined;
 		if (this.remoteIdReachable(this.session(key), objectId)) return undefined;
 		return {
-			why: refusal(method, NOT_PAGE_OBJECT),
+			reason: refusal(method, NOT_PAGE_OBJECT),
 			objectId,
 		};
 	}
@@ -338,10 +565,63 @@ export class PageWorlds {
 	}
 }
 
-function refusal(method: string, what: string): string {
-	return `${sentence(method, "は", what, "には使えない")}。エージェントが届くのはページ自身の JavaScript のワールドと自分で作ったワールドだけで、Electron のワールドには届かない (docs/browser.md の "Worlds")。`;
+/** One thing a command names that belongs to one world. */
+type NamedWorld =
+	| { readonly by: "context"; readonly value: number }
+	| { readonly by: "unique" | "frame" | "object"; readonly value: string };
+
+/** What a command names that belongs to one world, wherever in its parameters. */
+function namedWorlds(
+	method: string,
+	params: Readonly<Record<string, unknown>>,
+): NamedWorld[] {
+	const named: NamedWorld[] = [];
+	walk(params, (key, value) => {
+		if (key === "uniqueIds" && Array.isArray(value))
+			for (const one of value) named.push({ by: "unique", value: String(one) });
+		if (typeof value === "number") {
+			if (CONTEXT_KEYS.has(key)) named.push({ by: "context", value });
+		} else if (typeof value !== "string") return;
+		else if (key === "uniqueContextId") named.push({ by: "unique", value });
+		else if (key === "callFrameId") named.push({ by: "frame", value });
+		else if (
+			OBJECT_KEYS.has(key) &&
+			// A heap id, of no world until the object is wrapped (`refuseAnswer`).
+			method !== "HeapProfiler.getObjectByHeapObjectId"
+		)
+			named.push({ by: "object", value });
+	});
+	return named;
 }
 
+/** Why a parameter of a command is refused for not being one that was read (`WORLD_COMMANDS`). */
+function unreadParameter(
+	method: string,
+	params: Readonly<Record<string, unknown>>,
+): string | undefined {
+	const takes = Object.hasOwn(WORLD_COMMANDS, method)
+		? WORLD_COMMANDS[method]
+		: undefined;
+	for (const [name, value] of Object.entries(params)) {
+		if (value === undefined) continue;
+		if (name === COMMAND_LINE_API) {
+			if (value === false) continue;
+			return `${method} の ${name} は使えない。コンソールの補助関数は、ページのものでないワールドのオブジェクトまで渡すため (docs/browser.md の "Worlds")。付けずに送る。要素のリスナーは DOMDebugger.getEventListeners で読む。`;
+		}
+		if (takes === undefined ? !IN_A_WORLD.has(name) : takes.includes(name))
+			continue;
+		if (name === "condition") return NO_CONDITION;
+		return `${method} の ${name} は使えない。どのワールドで働くかを DevHub が知らない引数は送らない (docs/browser.md の "Worlds")。付けずに送る。`;
+	}
+	return undefined;
+}
+
+function refusal(method: string, what: string): string {
+	return `${joined(method, "は", what, "には使えない")}。エージェントが届くのはページ自身の JavaScript のワールドと自分で作ったワールドだけで、Electron のワールドには届かない (docs/browser.md の "Worlds")。`;
+}
+
+const NO_CONDITION =
+	'ブレークポイントの condition は使えない。使えるのは、場所がページ自身のスクリプトに決まるときだけ: Debugger.enable のあと Debugger.scriptParsed が伝えた http(s) の url を Debugger.setBreakpointByUrl にそのまま渡すか、その scriptId を Debugger.setBreakpoint に渡す。urlRegex、scriptHash、まだ読み込まれていない url、Debugger.setBreakpointOnFunctionCall には condition を付けず、止まったところで Debugger.evaluateOnCallFrame で確かめる (docs/browser.md の "Worlds")。';
 const NOT_PAGE_SCRIPT = "ページのものでないワールドのスクリプト";
 const NOT_PAGE_OBJECT = "ページのものでないワールドのオブジェクト";
 

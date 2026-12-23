@@ -6,14 +6,15 @@
  * template literal (`Symbol.toPrimitive`), `JSON.stringify` (`toJSON`),
  * `console.log` and `util.inspect` — gives the mask (`●●●● (12 文字)`), so a
  * value passed to a log line, an answer, an error or a notice by mistake is
- * masked, not leaked. It crosses no IPC: structured clone copies own
+ * masked, not leaked. Its text is in main's redaction set (`handedOut.ts`)
+ * from when it is made, so a value read is masked on every road out of main
+ * whoever read it. It crosses no IPC: structured clone copies own
  * properties only, and a `#private` field is not one, so a `SecretValue`
  * sent by mistake arrives as `{}`.
  *
- * It is read by one method, `reveal`, whose `use` names the consumer. The
+ * It is read by one method, `reveal`, whose `reader` names the consumer. The
  * code that calls `reveal` is a short list the tests hold
- * (`secretValue.test.ts`): the resolver adding it to the redaction set
- * (`resolver.ts`), the delivery to a program (`secretLaunch.ts`, and
+ * (`secretValue.test.ts`): the delivery to a program (`secretLaunch.ts`, and
  * `exec.ts` for `secrets exec`'s stdin), the
  * extension broker's `secrets.get` (`main/extensions/secrets.ts`), the
  * browser's fill of a login (`main/browser/loginFill.ts`) and ssh's askpass
@@ -23,15 +24,14 @@
 import { inspect } from "node:util";
 
 import { maskOf } from "../../model/redactions.js";
+import { handedOut } from "./handedOut.js";
 
 /** Who reads a value: the consumers `reveal` is called for. */
-export type SecretUse =
+export type SecretReader =
 	/** Written for a program DevHub starts: a file it reads and deletes (`placeSecret`), or its stdin (`exec.ts`). */
 	| "program"
 	/** Handed to an extension through the broker's `secrets.get`. */
 	| "extension"
-	/** Added to main's redaction set as it is resolved (`resolver.ts`). */
-	| "redaction"
 	/** Filled into a page's field by DevHub itself (`main/browser/loginFill.ts`). */
 	| "fill"
 	/**
@@ -46,6 +46,7 @@ export class SecretValue {
 	constructor(value: string) {
 		if (value === "") throw new Error("a secret value is never empty");
 		this.#value = value;
+		handedOut.add(value);
 	}
 
 	/** How many characters it has: what the mask says, and nothing more. */
@@ -53,9 +54,9 @@ export class SecretValue {
 		return this.#value.length;
 	}
 
-	/** The value itself, for `use`: the one way to read it. */
-	reveal(use: SecretUse): string {
-		void use;
+	/** The value itself, for `reader`: the one way to read it. */
+	reveal(reader: SecretReader): string {
+		void reader;
 		return this.#value;
 	}
 

@@ -9,6 +9,7 @@
  * on the focused row (as a list's); a row's `actions` bind their keys.
  */
 
+import { rowMove } from "../rowKeys";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
 import type { PageEffect, PageKey } from "./model";
 
@@ -136,32 +137,21 @@ export function tableKey(
 ): TableStep {
   const rows = sortedRows(node, table);
   const index = rows.findIndex((row) => row.id === table.focus);
-  const at = (i: number): TableStep => {
-    const target = rows[Math.max(0, Math.min(rows.length - 1, i))];
-    return target === undefined || target.id === table.focus
-      ? beep(table)
-      : done({ ...table, focus: target.id });
-  };
   const column = (to: number): TableStep =>
     to < 0 || to >= node.columns.length
       ? beep(table)
       : done({ ...table, column: to });
-  const by = count ?? 1;
-  if (pending.join("") === "gg") return at((count ?? 1) - 1);
+  const move = rowMove(pending, count, {
+    length: rows.length,
+    at: index,
+    halfPage,
+  });
+  if (move !== undefined)
+    return move.kind === "beep"
+      ? beep(table)
+      : done({ ...table, focus: rows[move.to]?.id });
   if (pending.length !== 1) return beep(table);
   switch (pending[0]) {
-    case "j":
-    case "<Down>":
-      return at(index + by);
-    case "k":
-    case "<Up>":
-      return at(index - by);
-    case "G":
-      return at(count === undefined ? rows.length - 1 : count - 1);
-    case "<C-d>":
-      return at(index + (count ?? halfPage));
-    case "<C-u>":
-      return at(index - (count ?? halfPage));
     case "l":
     case "<Right>":
       return column(table.column + 1);

@@ -14,7 +14,8 @@
  * activates it, as `<CR>` does.
  */
 
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { RETRY_LABEL } from "../../../model/noticeWords";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 import type { PageNode } from "../../../../../../packages/extension-api/devhub";
 import {
   BadgeView,
@@ -30,7 +31,12 @@ import "./page.css";
 import { TableView } from "./Table";
 import { EmptyView, Toolbar } from "./Toolbar";
 import { EMPTY_FORM } from "./formModel";
-import { childKey, refusedActions, regionKey, type PageState } from "./model";
+import {
+  childKey,
+  refusedActions,
+  regionKey,
+  type ExtensionPageState,
+} from "./model";
 import { EMPTY_TABLE } from "./tableModel";
 import type { ExtensionPage } from "./surface";
 import { usePageNotices } from "../../../shell/pageNotices/registry";
@@ -47,7 +53,7 @@ export function ExtensionPageView({
   readonly page: ExtensionPage;
   /** The page's title, for its status and its region's label. */
   readonly title: string;
-  /** The page has the keys: its focused row takes the accent. */
+  /** The page has the keys: its focused item is drawn with them. */
   readonly keys: boolean;
 }) {
   const state = useSyncExternalStore(
@@ -61,7 +67,7 @@ export function ExtensionPageView({
   const refused = refusedActions(state);
   // What is wrong with the page while it is drawn: DevHub's word on it and
   // the part's own (`Page.setNotices`), its page notices
-  // (`docs/page-notices.md`). The part's buttons are its actions.
+  // (`docs/page-notices.md`).
   const told = useSyncExternalStore(
     (listener) => page.subscribe(listener),
     () => page.notices,
@@ -80,28 +86,7 @@ export function ExtensionPageView({
                 },
               ]
             : []),
-          ...told.map((one) => {
-            const close = one.close;
-            return {
-              key: `extension:${one.key}`,
-              level: one.level,
-              summary: one.summary,
-              ...(one.detail === undefined ? {} : { detail: one.detail }),
-              actions: (one.actions ?? []).map((button) => ({
-                label: button.label,
-                run: () => {
-                  page.act(button.action, {});
-                },
-              })),
-              ...(close === undefined
-                ? {}
-                : {
-                    close: () => {
-                      page.act(close, {});
-                    },
-                  }),
-            };
-          }),
+          ...told,
         ]
       : [],
   );
@@ -110,7 +95,6 @@ export function ExtensionPageView({
       className="devhub-extension-page"
       role="region"
       aria-label={title}
-      data-keys={keys ? "" : undefined}
       data-extension={page.extension}
     >
       {status.kind === "starting" ? (
@@ -119,7 +103,17 @@ export function ExtensionPageView({
       {status.kind === "failed" ? (
         <Failure
           summary={`${title} を開けませんでした。`}
-          detail={status.message}
+          detail={status.detail}
+          technical={status.technical}
+          // The keys stay the page's, which has none of its own yet.
+          actions={{
+            quiet: {
+              label: RETRY_LABEL,
+              run: () => {
+                page.openAgain();
+              },
+            },
+          }}
         />
       ) : null}
       {status.kind === "ready"
@@ -131,6 +125,7 @@ export function ExtensionPageView({
               node={node}
               path={regionKey(node, index)}
               title={title}
+              keys={keys}
             />
           ))
         : null}
@@ -145,13 +140,23 @@ function NodeView({
   node,
   path,
   title,
+  keys,
 }: {
   readonly page: ExtensionPage;
-  readonly state: PageState;
+  readonly state: ExtensionPageState;
   readonly node: PageNode;
   readonly path: string;
   readonly title: string;
+  readonly keys: boolean;
 }) {
+  const current = path === state.region;
+  /** The keys act on this region: what is focused in it says so. */
+  const focused = keys && current;
+  // A page taller than its place scrolls: the region the keys act on is seen.
+  const region = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focused) region.current?.scrollIntoView({ block: "nearest" });
+  }, [focused]);
   if (node.type === "split") {
     const size = Math.max(0.05, Math.min(0.95, node.size ?? 0.5));
     return (
@@ -171,15 +176,16 @@ function NodeView({
               node={pane}
               path={childKey(path, pane, index)}
               title={title}
+              keys={keys}
             />
           </div>
         ))}
       </div>
     );
   }
-  const current = path === state.region;
   return (
     <div
+      ref={region}
       className="devhub-extension-page-region"
       data-type={node.type}
       data-current={current ? "" : undefined}
@@ -191,6 +197,7 @@ function NodeView({
           node={node}
           list={state.lists.get(path)}
           filtering={current && state.filtering}
+          focused={focused}
           label={title}
         />
       ) : node.type === "toolbar" ? (
@@ -198,14 +205,14 @@ function NodeView({
           page={page}
           region={path}
           node={node}
-          focused={current ? (state.strips.get(path) ?? 0) : undefined}
+          focused={focused ? (state.strips.get(path) ?? 0) : undefined}
         />
       ) : node.type === "empty" ? (
         <EmptyView
           page={page}
           region={path}
           node={node}
-          focused={current ? (state.strips.get(path) ?? 0) : undefined}
+          focused={focused ? (state.strips.get(path) ?? 0) : undefined}
         />
       ) : node.type === "form" ? (
         <FormView
@@ -213,7 +220,7 @@ function NodeView({
           region={path}
           node={node}
           form={state.forms.get(path) ?? EMPTY_FORM}
-          focused={current}
+          focused={focused}
         />
       ) : node.type === "table" ? (
         <TableView
@@ -221,7 +228,7 @@ function NodeView({
           region={path}
           node={node}
           table={state.tables.get(path) ?? EMPTY_TABLE}
-          focused={current}
+          focused={focused}
         />
       ) : node.type === "markdown" ? (
         <MarkdownView node={node} />
@@ -234,14 +241,14 @@ function NodeView({
       ) : node.type === "kbd" ? (
         <KbdView node={node} />
       ) : node.type === "frame" ? (
-        <FrameView page={page} region={path} node={node} />
+        <FrameView page={page} region={path} node={node} current={current} />
       ) : node.type === "codeView" ? (
         <Suspense fallback={null}>
-          <CodeView page={page} region={path} node={node} />
+          <CodeView page={page} region={path} node={node} focused={focused} />
         </Suspense>
       ) : node.type === "diffView" ? (
         <Suspense fallback={null}>
-          <DiffView page={page} region={path} node={node} />
+          <DiffView page={page} region={path} node={node} focused={focused} />
         </Suspense>
       ) : (
         // A node no component is (the part's tree is not checked).

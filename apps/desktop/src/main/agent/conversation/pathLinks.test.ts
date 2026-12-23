@@ -12,17 +12,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecRequest, ExecResult } from "../../runtime/runtime.js";
 import {
 	fileSelection,
-	resolveInFolders,
 	resolvePathCandidates,
 	type PathMachine,
 } from "./pathLinks.js";
+import { resolveInFolders } from "../../../model/foldersInTurn.js";
 
 /** A machine whose programs run here, for real, with its home where the test says. */
 function machine(
 	home: string,
 ): PathMachine & { readonly exec: ReturnType<typeof vi.fn> } {
 	return {
-		where: " on test-host",
+		names: { host: "test-host" },
 		home: () => Promise.resolve(home),
 		exec: vi.fn((request: ExecRequest): Promise<ExecResult> => {
 			const [file, ...args] = request.argv;
@@ -122,12 +122,6 @@ describe("fileSelection", () => {
 	it("leaves the caret alone when there is no range", () => {
 		expect(fileSelection(undefined)).toBeUndefined();
 	});
-
-	it("refuses anything else", () => {
-		expect(() => fileSelection({ kind: "line", line: 0, column: 1 })).toThrow();
-		expect(() => fileSelection({ kind: "lines", from: 5, to: 2 })).toThrow();
-		expect(() => fileSelection("12")).toThrow();
-	});
 });
 
 describe("resolveInFolders", () => {
@@ -145,7 +139,7 @@ describe("resolveInFolders", () => {
 	it("looks for a relative path in each folder in turn, the first that has it winning; an absolute one once", async () => {
 		const host = machine(root);
 		const answers = await resolveInFolders(
-			host,
+			(cwd, paths) => resolvePathCandidates(host, cwd, paths),
 			join(root, "orch"),
 			[join(root, "wt-a"), join(root, "wt-b")],
 			["src/a.ts", "src/b.ts", "src/none.ts", `${root}/wt-a/src/a.ts`],

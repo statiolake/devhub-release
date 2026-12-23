@@ -4,13 +4,12 @@
  * out in a test, so the rule is read from the stylesheet itself.
  */
 
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
-const CSS = readFileSync(
+const CSS = readSheet(
   fileURLToPath(new URL("./conversation.css", import.meta.url)),
-  "utf8",
 );
 
 /** The declarations of the rule whose selector list starts with exactly `selector`. */

@@ -30,13 +30,14 @@
  * Every notice is raised once and retracted once at main's notice board
  * (`main/shell/noticeBoard.ts`): a fact that stands is one entry while it
  * stands, its words updated in place, so a raise here is news and the same
- * `id` raised again is a source resolving and reporting it over and over.
+ * `id` raised again is a source resolving and reporting it over and over, or
+ * an event said again while it was on screen (a key pressed again).
  */
 
+import { MINUTE_MS } from "../../model/clock.js";
 import { RollingTally } from "./rollingTally.js";
 
 const A_SECOND = 1_000;
-const A_MINUTE = 60_000;
 
 /** How many raises of one identity inside a second counts as flickering. */
 const FLICKER_THRESHOLD = 3;
@@ -105,12 +106,12 @@ export class NoticeJournal {
 	constructor(options: NoticeJournalOptions = {}) {
 		this.#clock = options.clock ?? Date.now;
 		const clock = this.#clock;
-		this.#raises = new RollingTally(A_MINUTE, 60, clock);
-		this.#retractions = new RollingTally(A_MINUTE, 60, clock);
+		this.#raises = new RollingTally(MINUTE_MS, 60, clock);
+		this.#retractions = new RollingTally(MINUTE_MS, 60, clock);
 		// Four buckets over the second the threshold is stated in: fine enough
 		// that a burst is not split across the edge, coarse enough to be free.
 		this.#raisedRecently = new RollingTally(A_SECOND, 4, clock);
-		this.#reportedFlickering = new RollingTally(A_MINUTE, 60, clock);
+		this.#reportedFlickering = new RollingTally(MINUTE_MS, 60, clock);
 		this.#reportedJustNow = new RollingTally(A_SECOND, 4, clock);
 		this.#write =
 			options.write ??

@@ -5,7 +5,7 @@
  * **Nodes** are tasks (`model/tasks.ts`: work someone does) and gates
  * (`Gate`: something the work after it waits for — a time, an Issue or
  * pull request, checks, a command, a party's word — with who satisfies
- * it, `model/gateConditions.ts`). **An edge `from → to` means "to after
+ * it, `model/gateTerms.ts`). **An edge `from → to` means "to after
  * from"**: `to` may not start until `from` is satisfied (a task done, a
  * gate met). A node may have several predecessors (a join) and several
  * successors; the graph may be disconnected (a forest). An edge that would
@@ -80,23 +80,33 @@
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
+import {
+  gateId,
+  type GateId,
+  type TaskId,
+  isNumbered,
+  taskId,
+} from "./orchestrationIds.js";
 import type { DecoyName } from "./ruleCards.js";
 import {
   GATE_CHECK_EVERY_MS,
   checkedGate,
   isPerson,
-  satisfierFrom,
-  conditionFrom,
   GATE_LANE_KINDS,
-  type GateCondition,
+  type GateTerm,
   type Satisfier,
-} from "./gateConditions.js";
+} from "./gateTerms.js";
 import type { CardsState } from "./cardTree.js";
+import { Refusal } from "./refusal.js";
+import { timeLength } from "./amounts.js";
+import { isWithin } from "./pathWithin.js";
 
 // --- the pieces ------------------------------------------------------------------
 
 /** `t12` a task, `g3` a gate: a node as the plan names it. */
-export type NodeRef = `t${number}` | `g${number}`;
+export type TaskRef = `t${number}`;
+export type GateRef = `g${number}`;
+export type NodeRef = TaskRef | GateRef;
 
 /** An edge: `to` after `from`. */
 export interface PlanEdge {
@@ -117,6 +127,10 @@ export const ESTIMATE_UNITS: Readonly<Record<Estimate, number>> = {
 
 /** One unit of estimated work: two hours of an agent's. */
 export const UNIT_MS = 2 * 3_600_000;
+
+/** What the estimates come to, and what a unit is, as `--estimate` says them. */
+export const ESTIMATE_SIZES = `${Object.values(ESTIMATE_UNITS).join("、")} 単位`;
+export const UNIT_WORDS = `1 単位はエージェントで約 ${timeLength(UNIT_MS)}`;
 
 /**
  * How long an open gate is expected to take, by its kind, from when it is
@@ -147,9 +161,9 @@ export interface Deadline {
 /** A gate: a node that is not work, and who satisfies it. */
 export interface Gate {
   /** A small number, said `gate=3` (`g3`); never reused. */
-  readonly id: number;
+  readonly id: GateId;
   /** Any of: the first met satisfies it. */
-  readonly conditions: readonly GateCondition[];
+  readonly conditions: readonly GateTerm[];
   readonly by: Satisfier;
   readonly note?: string;
   /** How long it is expected to take once armed (`--expect`), ms. */
@@ -160,7 +174,7 @@ export interface Gate {
   /**
    * When its conditions were last given whole (`task gate edit --until`):
    * it is armed from then at the earliest, so what counts from its arming
-   * counts from the edit (statiolake/project-items#340).
+   * counts from the edit.
    */
   readonly conditionsAt?: number;
   /** Met, once (latched), and how. */
@@ -170,16 +184,8 @@ export interface Gate {
 }
 
 /** A task as the plan reads it. */
-/** An Issue's or pull request's URL as a key: no case, suffix or fragment. */
-export function itemKey(link: string): string | undefined {
-  const item = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:pull|issues)\/\d+/iu.exec(
-    link.trim(),
-  );
-  return item === null ? undefined : item[0].toLowerCase();
-}
-
 export interface PlanTask {
-  readonly id: number;
+  readonly id: TaskId;
   readonly title: string;
   /** Its Issues, pull requests and other links (a gate on them is its own). */
   readonly links?: readonly string[];
@@ -199,9 +205,7 @@ export interface PlanInput {
    * them GitHub has not been read for, and its standing from them.
    * Undefined: nothing wired to read cards from (no GitHub source).
    */
-  readonly cards?: (id: number) => PlanCards | undefined;
-  /** False: the gate rule is not applied (a test's world with no board). */
-  readonly gateRule?: () => boolean;
+  readonly cards?: (id: TaskId) => PlanCards | undefined;
 }
 
 /** A task's cards as the plan reads them (`PlanInput.cards`). */
@@ -214,9 +218,9 @@ export interface PlanCards {
 }
 
 /** What the gate rule reads from GitHub and settings (`Plan.gateRefusal`). */
-export type Ownership = Pick<PlanInput, "cards" | "gateRule">;
+export type Ownership = Pick<PlanInput, "cards">;
 
-export class PlanError extends Error {
+export class PlanError extends Refusal {
   override readonly name: string = "PlanError";
 }
 
@@ -241,29 +245,57 @@ function refuse(message: string): never {
   throw new PlanError(message);
 }
 
-export function taskRef(id: number): NodeRef {
-  return `t${String(id)}` as NodeRef;
+export function taskRef(id: TaskId): TaskRef {
+  return `t${id}`;
 }
 
-export function gateRef(id: number): NodeRef {
-  return `g${String(id)}` as NodeRef;
+export function gateRef(id: GateId): GateRef {
+  return `g${id}`;
 }
 
-/** `12`, `#12`, `t12`, `%12` a task; `g3`, `gate=3` a gate. */
+/** A task as it is typed (`12`, `#12`, `%12`, `T12`, `t12`, `task=12`): its id. */
+export function parseTaskId(text: string): TaskId | undefined {
+  return /^\d+$/u.test(text.trim()) ? taskIdIn(text) : parseMarkedTaskId(text);
+}
+
+/**
+ * The same where a bare number is no task, or not surely one: an Agent's id
+ * may begin with digits.
+ */
+export function parseMarkedTaskId(text: string): TaskId | undefined {
+  const marked = /^(?:%|#|t|T|task=)(\d+)$/u.exec(text.trim());
+  return marked === null ? undefined : taskIdIn(marked[1]!);
+}
+
+function taskIdIn(digits: string): TaskId | undefined {
+  const id = Number(digits);
+  return isNumbered(id) && id <= 999_999_999 ? taskId(id) : undefined;
+}
+
+/** A task (`parseTaskId`); `g3`, `gate=3` a gate. */
 export function parseNodeRef(text: string): NodeRef | undefined {
   const trimmed = text.trim();
   const gate = /^(?:g|gate=)(\d{1,9})$/u.exec(trimmed);
-  if (gate !== null && Number(gate[1]) >= 1) return gateRef(Number(gate[1]));
-  const task = /^(?:%|#|t|T|task=)?(\d{1,9})$/u.exec(trimmed);
-  if (task !== null && Number(task[1]) >= 1) return taskRef(Number(task[1]));
-  return undefined;
+  if (gate !== null && Number(gate[1]) >= 1)
+    return gateRef(gateId(Number(gate[1])));
+  const task = parseTaskId(trimmed);
+  return task === undefined ? undefined : taskRef(task);
 }
 
-export function refId(ref: NodeRef): number {
-  return Number(ref.slice(1));
+/** A node's number, whichever it is: a task's or a gate's. */
+export function refId<R extends NodeRef>(
+  ref: R,
+): R extends TaskRef ? TaskId : GateId;
+export function refId(ref: NodeRef): TaskId | GateId {
+  const id = Number(ref.slice(1));
+  return isTaskRef(ref) ? taskId(id) : gateId(id);
 }
 
-export function isTaskRef(ref: NodeRef): boolean {
+export function isGateRef(ref: NodeRef): ref is GateRef {
+  return !isTaskRef(ref);
+}
+
+export function isTaskRef(ref: NodeRef): ref is TaskRef {
   return ref.startsWith("t");
 }
 
@@ -276,73 +308,6 @@ export function refWords(ref: NodeRef): string {
 
 export function estimateMs(estimate: Estimate | undefined): number {
   return ESTIMATE_UNITS[estimate ?? "M"] * UNIT_MS;
-}
-
-/**
- * An edge read back; undefined when it does not read (no node at an end,
- * or one node at both). Never left out by the reader: an edge dropped
- * would let the node after it go.
- */
-export function edgeFrom(value: unknown): PlanEdge | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  const from = parseNodeRef(String(record["from"] ?? ""));
-  const to = parseNodeRef(String(record["to"] ?? ""));
-  if (from === undefined || to === undefined || from === to) return undefined;
-  return { from, to };
-}
-
-/**
- * A gate read back; undefined when it, or any of its conditions, does not
- * read. Never read in part: a condition left out would let the gate's
- * tasks go on the rest.
- */
-export function gateFrom(value: unknown): Gate | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  const id = record["id"];
-  if (typeof id !== "number" || !Number.isInteger(id) || id < 1)
-    return undefined;
-  if (!Array.isArray(record["conditions"])) return undefined;
-  const conditions = record["conditions"].map((one: unknown) =>
-    conditionFrom(one),
-  );
-  if (conditions.some((one) => one === undefined)) return undefined;
-  const by = satisfierFrom(record["by"]);
-  const createdAt = record["createdAt"];
-  if (conditions.length === 0 || by === undefined) return undefined;
-  if (typeof createdAt !== "number" || !Number.isFinite(createdAt))
-    return undefined;
-  const num = (key: string) =>
-    typeof record[key] === "number" && Number.isFinite(record[key])
-      ? { [key]: record[key] }
-      : {};
-  return {
-    id,
-    conditions,
-    by,
-    ...(typeof record["note"] === "string" && record["note"] !== ""
-      ? { note: record["note"] }
-      : {}),
-    ...num("expectMs"),
-    ...num("expectAt"),
-    ...num("conditionsAt"),
-    // A per-gate `checkEveryMs` stored before is the loader's to drop, said
-    // (`withoutLeftovers`): one cadence.
-    ...(typeof record["checked"] === "object" &&
-    record["checked"] !== null &&
-    typeof (record["checked"] as Record<string, unknown>)["at"] === "number"
-      ? {
-          checked: {
-            at: (record["checked"] as Record<string, number>)["at"]!,
-            note: String(
-              (record["checked"] as Record<string, unknown>)["note"] ?? "",
-            ),
-          },
-        }
-      : {}),
-    createdAt,
-  } as Gate;
 }
 
 // --- scopes ---------------------------------------------------------------------
@@ -388,7 +353,7 @@ export function scopesOverlap(a: string, b: string): boolean {
     if (left === undefined || right === undefined) return false;
     return left === "" || right === "" || left === right;
   }
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  return isWithin(a, b) || isWithin(b, a);
 }
 
 /** The scopes of `a` that overlap some scope of `b` (the narrower of each pair). */
@@ -420,7 +385,7 @@ export type TaskPlanState = "done" | "waiting" | "runnable";
 export type GatePlanState = "met" | "waiting" | "open";
 
 export interface Urgency {
-  readonly task: number;
+  readonly task: TaskId;
   readonly deadline: Deadline;
   /** `W(now)`, ms. */
   readonly remaining: number;
@@ -436,24 +401,24 @@ export interface Urgency {
 }
 
 export interface StalledRoot {
-  readonly ref: NodeRef;
+  readonly ref: GateRef;
   /** Why it is stalled, as a line says it. */
   readonly why: string;
   /** The waiting tasks it holds up, nearest first. */
-  readonly blocks: readonly number[];
+  readonly blocks: readonly TaskId[];
   /** Who satisfies it. */
   readonly by: Satisfier;
 }
 
 export interface ScopeConflict {
-  readonly a: number;
-  readonly b: number;
+  readonly a: TaskId;
+  readonly b: TaskId;
   readonly scopes: readonly string[];
 }
 
 export class Plan {
-  readonly #tasks = new Map<number, PlanTask>();
-  readonly #gates = new Map<number, Gate>();
+  readonly #tasks = new Map<TaskId, PlanTask>();
+  readonly #gates = new Map<GateId, Gate>();
   readonly #preds = new Map<NodeRef, NodeRef[]>();
   readonly #succs = new Map<NodeRef, NodeRef[]>();
   #forms: Map<NodeRef, PathForm> | undefined;
@@ -480,18 +445,18 @@ export class Plan {
       : this.#gates.has(refId(ref));
   }
 
-  task(id: number): PlanTask | undefined {
+  task(id: TaskId): PlanTask | undefined {
     return this.#tasks.get(id);
   }
 
-  gate(id: number): Gate | undefined {
+  gate(id: GateId): Gate | undefined {
     return this.#gates.get(id);
   }
 
   nodes(): NodeRef[] {
     return [
-      ...[...this.#tasks.keys()].map(taskRef),
-      ...[...this.#gates.keys()].map(gateRef),
+      ...[...this.#tasks.keys()].map((id) => taskRef(id)),
+      ...[...this.#gates.keys()].map((id) => gateRef(id)),
     ];
   }
 
@@ -525,7 +490,7 @@ export class Plan {
    * holds nothing, `satisfied`); what a gate may wait on is checked once,
    * when it is added (`gateRefusal`).
    */
-  selfHeld(id: number): string | undefined {
+  selfHeld(id: GateId): string | undefined {
     const known = (this.#selfHeld ??= new Map()).get(id);
     if (known !== undefined) return known === "" ? undefined : known;
     const why = this.#selfHeldWhy(id);
@@ -533,9 +498,9 @@ export class Plan {
     return why;
   }
 
-  #selfHeld: Map<number, string> | undefined;
+  #selfHeld: Map<GateId, string> | undefined;
 
-  #selfHeldWhy(id: number): string | undefined {
+  #selfHeldWhy(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || gate.satisfied !== undefined) return undefined;
     const ref = gateRef(id);
@@ -557,26 +522,25 @@ export class Plan {
    * **blocked** by its cards (every one blocked or closed, one blocked) or
    * have **no card** (a plain task); a card not read yet refuses. It takes
    * `cmd:`, `time:`, `external:` and `changed:` (on any Issue or pull
-   * request, the task's own cards included: statiolake/project-items#254).
+   * request, the task's own cards included).
    * A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
    * task is refused: nobody would ever satisfy it. Checked when a gate is
    * added or put before more work, and kept after: a gate that no longer
    * meets it is removed, with its reason
-   * (`OrchestratorService.#keepGatesConsistent`).
+   * (`Gates.keepGatesConsistent`).
    */
-  gateRefusal(id: number): string | undefined {
+  gateRefusal(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || gate.satisfied !== undefined) return undefined;
     const held = this.succs(gateRef(id)).filter(isTaskRef).map(refId);
     const chain = this.satisfierLoop(id);
     if (chain !== undefined) return chain;
     // Nothing wired to read cards from (no GitHub source): no rule.
-    if (this.input.cards === undefined || this.input.gateRule?.() === false)
-      return undefined;
+    if (this.input.cards === undefined) return undefined;
     for (const condition of gate.conditions)
       if (condition.kind.startsWith("checks"))
-        return `${condition.kind}: はなくなりました。pull request のチェックは決まると通知されるので、待ちません。${GATE_LANE_KINDS}`;
+        return `${condition.kind}: はなくなりました。PR のチェックは決まると通知されるので、待ちません。${GATE_LANE_KINDS}`;
     for (const task of held) {
       const cards = this.input.cards(task);
       if (cards === undefined) continue;
@@ -585,7 +549,7 @@ export class Plan {
       // A fact of its step not read yet (a pull request's details): being
       // read now, never a verdict either way.
       if (cards.state.kind === "unknown")
-        return `%${String(task)} のワークフローの工程を決める事実 (pull request の詳細など) をまだ GitHub から読み込み中なので、タスクが止まっているか分かりません。少ししてからやり直してください`;
+        return `%${String(task)} のワークフローの工程を決める事実 (PR の詳細など) をまだ GitHub から読み込み中なので、タスクが止まっているか分かりません。少ししてからやり直してください`;
       if (cards.state.kind === "workable")
         return `%${String(task)} には進められるカード (開いていて、ワークフローの状態が止めていない) があります。待つのではなく進めてください`;
       if (cards.state.kind === "closed")
@@ -595,15 +559,6 @@ export class Plan {
       if (cards.state.kind === "held")
         return `%${String(task)} は止まっていません。ワークフローの状態「${cards.state.state}」が一時停止 (ゲートなしでそれ自体が待ち) です`;
     }
-    for (const condition of gate.conditions) {
-      if (
-        condition.kind !== "changed" &&
-        condition.kind !== "cmd" &&
-        condition.kind !== "time" &&
-        condition.kind !== "external"
-      )
-        return `${condition.kind}: は使えません。${GATE_LANE_KINDS}`;
-    }
     return undefined;
   }
 
@@ -612,7 +567,7 @@ export class Plan {
    * predecessors, gates and their satisfiers, transitively) on a task the
    * gate holds.
    */
-  satisfierLoop(id: number): string | undefined {
+  satisfierLoop(id: GateId): string | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || gate.by.kind !== "task") return undefined;
     const held = this.succs(gateRef(id)).filter(isTaskRef).map(refId);
@@ -655,20 +610,20 @@ export class Plan {
     return this.preds(ref).filter((one) => !this.satisfied(one));
   }
 
-  taskState(id: number): TaskPlanState {
+  taskState(id: TaskId): TaskPlanState {
     const task = this.#tasks.get(id);
     if (task === undefined || task.done !== undefined) return "done";
     return this.pending(taskRef(id)).length > 0 ? "waiting" : "runnable";
   }
 
-  gateState(id: number): GatePlanState {
+  gateState(id: GateId): GatePlanState {
     const gate = this.#gates.get(id);
     if (gate === undefined || gate.satisfied !== undefined) return "met";
     return this.pending(gateRef(id)).length > 0 ? "waiting" : "open";
   }
 
   /** A gate is armed when its predecessors are all satisfied: since when. */
-  armedAt(id: number): number | undefined {
+  armedAt(id: GateId): number | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || this.gateState(id) === "waiting")
       return undefined;
@@ -680,7 +635,7 @@ export class Plan {
   }
 
   /** When an open gate is expected to be met (`GATE_EXPECT_MS`). */
-  expectAt(id: number): number | undefined {
+  expectAt(id: GateId): number | undefined {
     const gate = this.#gates.get(id);
     const armed = this.armedAt(id);
     if (gate === undefined || armed === undefined) return undefined;
@@ -709,7 +664,7 @@ export class Plan {
 
   /** How often a gate DevHub cannot check is asked about; undefined: it is not. */
   checkEvery(
-    id: number,
+    id: GateId,
     everyMs: number = GATE_CHECK_EVERY_MS,
   ): number | undefined {
     const gate = this.#gates.get(id);
@@ -726,7 +681,7 @@ export class Plan {
    * `gate.check`. Undefined for any other gate.
    */
   checkDueAt(
-    id: number,
+    id: GateId,
     everyMs: number = GATE_CHECK_EVERY_MS,
   ): number | undefined {
     const every = this.checkEvery(id, everyMs);
@@ -975,12 +930,12 @@ export class Plan {
   }
 
   /** `W0` for a deadline set on `id` now. */
-  weightNow(id: number, now: number): number {
+  weightNow(id: TaskId, now: number): number {
     return this.remaining(taskRef(id), now);
   }
 
   /** How a deadline stands now, and when it will be behind (see the module). */
-  urgency(id: number, now: number): Urgency | undefined {
+  urgency(id: TaskId, now: number): Urgency | undefined {
     const task = this.#tasks.get(id);
     const deadline = task?.deadline;
     if (task === undefined || deadline === undefined || task.done !== undefined)
@@ -1055,7 +1010,7 @@ export class Plan {
    * (`stalled`, `invariant.ts`).
    */
   stalledRoots(now: number): StalledRoot[] {
-    const roots = new Map<NodeRef, Set<number>>();
+    const roots = new Map<GateRef, Set<TaskId>>();
     for (const task of this.#tasks.values()) {
       if (this.taskState(task.id) !== "waiting") continue;
       const seen = new Set<NodeRef>();
@@ -1067,7 +1022,7 @@ export class Plan {
             walk(pred);
             continue;
           }
-          if (isTaskRef(pred)) continue;
+          if (!isGateRef(pred)) continue;
           (roots.get(pred) ?? roots.set(pred, new Set()).get(pred)!).add(
             task.id,
           );
@@ -1090,7 +1045,7 @@ export class Plan {
   }
 
   /** Why an open gate is stalled, if it is: past its expected time. */
-  #stalledWhy(id: number, now: number): string | undefined {
+  #stalledWhy(id: GateId, now: number): string | undefined {
     if (this.gateState(id) !== "open") return undefined;
     const gate = this.#gates.get(id)!;
     const why: string[] = [];
@@ -1135,14 +1090,14 @@ export class Plan {
     const out: ScopeConflict[] = [];
     for (let i = 0; i < open.length; i += 1)
       for (let j = i + 1; j < open.length; j += 1) {
-        const a = open[i]!;
-        const b = open[j]!;
+        const pair = [open[i]!, open[j]!].sort((x, y) => x.id - y.id);
+        const [a, b] = [pair[0]!, pair[1]!];
         const scopes = overlappingScopes(a.scope ?? [], b.scope ?? []);
         if (scopes.length === 0) continue;
         if (!this.unordered(taskRef(a.id), taskRef(b.id))) continue;
         out.push({
-          a: Math.min(a.id, b.id),
-          b: Math.max(a.id, b.id),
+          a: a.id,
+          b: b.id,
           scopes,
         });
       }

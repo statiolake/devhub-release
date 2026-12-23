@@ -5,7 +5,7 @@ import { CONTROL_Z } from "./stacking";
 describe("the terminal surface's stacking order", () => {
   it("puts the cursor and the preedit over the grid, and the state over all", () => {
     const z = CONTROL_Z;
-    expect(z.panes).toBeLessThan(z.notice);
+    expect(z.grid).toBeLessThan(z.notice);
     expect(z.notice).toBeLessThan(z.cursor);
     expect(z.cursor).toBeLessThan(z.preedit);
     expect(z.preedit).toBeLessThan(z.state);

@@ -14,8 +14,8 @@
  *   leaves out a line too short to reach the block, `A` pads it with spaces
  *   first (except after `$`). Typing is multi-cursor typing, and `<Esc>`
  *   keeps the cursors, a second `<Esc>` collapses them. In
- *   characterwise visual mode they are linewise: at the start of the first
- *   line, at the end of the last. They are operators bound in visual mode
+ *   the other visual modes `I` is at the start of the first line, `A` after
+ *   the text selected. They are operators bound in visual mode
  *   (Vim's OP_INSERT, OP_APPEND), so `.` repeats them, with what was typed,
  *   on a block of the same size at each cursor.
  * - `r{char}` replaces every character of the selection (all three visual
@@ -24,12 +24,12 @@
  *   on the same amount of text.
  */
 
+import { wholeLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget, Placement, Pos } from "../context";
 import { tabstop } from "../options/indent";
 import { defineAction, defineOperator } from "../registry";
-import { colOfVcol, graphemes, vcolOf } from "../text";
-
-const cells = (text: string, size: number) => vcolOf(text, text.length, size);
+import { linesOf, startOf } from "../targets";
+import { cellsOf, colOfVcol, graphemes, vcolOf } from "../text";
 
 // ---- <C-v> O -------------------------------------------------------------------
 
@@ -104,15 +104,6 @@ function startAt(
   ctx.startInsert();
 }
 
-/** The last line a charwise or linewise target covers (one ending at a line start stops above it). */
-function lastLine(target: OperatorTarget): number {
-  if (target.type !== "char") return target.endLine;
-  const { range } = target;
-  return range.endLineNumber > range.startLineNumber && range.endColumn === 1
-    ? range.endLineNumber - 1
-    : range.endLineNumber;
-}
-
 function blockInsert(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],
@@ -121,18 +112,18 @@ function blockInsert(
   const size = ctx.option(tabstop);
   startAt(ctx, targets, (target): Placement[] => {
     if (target.type !== "block") {
-      // as Vim: the other visual modes are linewise here
-      if (append) {
-        const line = lastLine(target);
-        return [
-          { lineNumber: line, column: ctx.buffer.getLineMaxColumn(line) },
-        ];
-      }
-      const first =
-        target.type === "char"
-          ? target.range.startLineNumber
-          : target.startLine;
-      return [{ lineNumber: first, column: 1 }];
+      // `I` is before the first line, `A` after the text selected.
+      const [first, last] = linesOf(target);
+      if (!append) return [{ lineNumber: first, column: 1 }];
+      return [
+        {
+          lineNumber: last,
+          column:
+            target.type === "char" && last === target.range.endLineNumber
+              ? target.range.endColumn
+              : ctx.buffer.getLineMaxColumn(last),
+        },
+      ];
     }
     const places: Placement[] = [];
     if (!append) {
@@ -161,7 +152,7 @@ function blockInsert(
     for (const range of target.ranges) {
       const lineNumber = range.startLineNumber;
       const text = ctx.buffer.getLineContent(lineNumber);
-      const total = cells(text, size);
+      const total = cellsOf(text, size);
       if (toEol || total >= right) {
         places.push({
           lineNumber,
@@ -227,35 +218,20 @@ export const visualReplaceChar = defineOperator({
         )
         .join("");
     for (const target of targets) {
-      const index = target.cursor;
       if (target.type === "char") {
         ctx.edit(target.range, same(ctx.buffer.getValueInRange(target.range)));
-        ctx.placeCursor(index, {
-          lineNumber: target.range.startLineNumber,
-          column: target.range.startColumn,
-        });
       } else if (target.type === "line") {
         for (let line = target.startLine; line <= target.endLine; line++) {
           ctx.edit(
-            {
-              startLineNumber: line,
-              startColumn: 1,
-              endLineNumber: line,
-              endColumn: ctx.buffer.getLineMaxColumn(line),
-            },
+            wholeLines(ctx.buffer, line, line),
             same(ctx.buffer.getLineContent(line)),
           );
         }
-        ctx.placeCursor(index, { lineNumber: target.startLine, column: 1 });
       } else {
         for (const range of target.ranges)
           ctx.edit(range, same(ctx.buffer.getValueInRange(range)));
-        const first = target.ranges[0];
-        ctx.placeCursor(index, {
-          lineNumber: first.startLineNumber,
-          column: first.startColumn,
-        });
       }
+      ctx.placeCursor(target.cursor, startOf(target));
     }
   },
 });

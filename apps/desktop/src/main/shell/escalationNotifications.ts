@@ -18,67 +18,42 @@
  *   escalation (`reraiseRequest`, a new number), so it is notified again.
  * - Never for what is already there at first sight: the board DevHub reads
  *   at start (a restart replaying its store) is taken as seen.
- * - Debounced like the Agents' (`DEBOUNCE_MS`): it must still be open when
+ * - Debounced like the Agents' (`NOTIFICATION_DEBOUNCE_MS`): it must still be open when
  *   the debounce runs out.
- * - Not when the person is already looking: window focused, the
- *   Orchestrator row selected, on that escalation's task (its page or its
- *   popover).
+ * - Not when the person is already looking at its task
+ *   (`AppModel.isTaskVisible`).
  *
  * Every escalation is on a task (`EscalationWire.taskId`): DevHub's own and
  * an agent's on no task are on a tracking task made for it, whose title
  * says what it tracks.
  */
 
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import {
-	boardEscalations,
-	boardTasks,
-	type OrchestratorBoardWire,
-	type TaskWire,
-} from "../../ipc/contract.js";
-import {
-	DEBOUNCE_MS,
-	snippet,
-	type NotifierSettings,
-} from "./agentNotifications.js";
+import { escalationRef } from "../../model/raised.js";
+import type { EscalationId } from "../../model/orchestrationIds.js";
+import type { Clock } from "../../model/clock.js";
+import type { AppModel } from "../../model/appModel.js";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
+import { boardEscalations } from "../../model/boardReading.js";
+import { NOTIFICATION_DEBOUNCE_MS, snippet } from "./agentNotifications.js";
 
 export interface EscalationNotification {
-	readonly escalationId: number;
+	readonly escalationId: EscalationId;
 	readonly title: string;
 	readonly body: string;
-	readonly sound: boolean;
 }
 
 export interface EscalationNotifierHost {
-	settings(): NotifierSettings;
-	windowFocused(): boolean;
-	snapshot(): AppSnapshotWire;
+	model(): Pick<AppModel, "isTaskVisible">;
 	board(): OrchestratorBoardWire;
+	/** The person is told, where the settings have them told. */
 	notify(notification: EscalationNotification): void;
-	setTimer(fn: () => void, ms: number): unknown;
-	clearTimer(handle: unknown): void;
-}
-
-/** Whether the person can already see the escalations of `task`. */
-export function escalationIsOnScreen(
-	snapshot: AppSnapshotWire,
-	task: TaskWire,
-	windowFocused: boolean,
-): boolean {
-	if (!windowFocused) return false;
-	if (snapshot.selection.context.kind !== "orchestrator") return false;
-	const view = snapshot.orchestratorView?.view;
-	if (view === undefined) return false;
-	return (
-		(view.kind === "task" && view.id === task.id) ||
-		(view.kind === "graph" && view.popover === `t${String(task.id)}`)
-	);
+	readonly clock: Pick<Clock, "after">;
 }
 
 export class EscalationNotifier {
 	/** Every escalation seen open; undefined until the first board. */
 	private shown: Set<number> | undefined;
-	private readonly timers = new Map<number, unknown>();
+	private readonly timers = new Map<number, () => void>();
 
 	constructor(private readonly host: EscalationNotifierHost) {}
 
@@ -94,42 +69,34 @@ export class EscalationNotifier {
 			const id = escalation.id;
 			this.timers.set(
 				id,
-				this.host.setTimer(() => {
+				this.host.clock.after(NOTIFICATION_DEBOUNCE_MS, () => {
 					this.timers.delete(id);
 					this.fire(id);
-				}, DEBOUNCE_MS),
+				}),
 			);
 		}
 	}
 
-	private fire(id: number): void {
-		const settings = this.host.settings();
-		if (!settings.enabled) return;
-		const task = boardTasks(this.host.board()).find((one) =>
-			one.escalations.some((escalation) => escalation.id === id),
-		);
+	private fire(id: EscalationId): void {
+		const task = this.host
+			.board()
+			.tasks.find((one) =>
+				one.escalations.some((escalation) => escalation.id === id),
+			);
 		const escalation = task?.escalations.find((one) => one.id === id);
 		// Gone or closed within the debounce: it reached nobody.
 		if (task === undefined || escalation?.state !== "open") return;
-		if (
-			escalationIsOnScreen(
-				this.host.snapshot(),
-				task,
-				this.host.windowFocused(),
-			)
-		)
-			return;
+		if (this.host.model().isTaskVisible(task.id)) return;
 		const question = snippet(escalation.question.markdown);
 		this.host.notify({
 			escalationId: id,
-			title: `!${String(id)} ${escalation.title}`,
+			title: `${escalationRef(id)} ${escalation.title}`,
 			body: question === "" ? task.title : `${task.title}: ${question}`,
-			sound: settings.sound,
 		});
 	}
 
 	dispose(): void {
-		for (const timer of this.timers.values()) this.host.clearTimer(timer);
+		for (const off of this.timers.values()) off();
 		this.timers.clear();
 	}
 }

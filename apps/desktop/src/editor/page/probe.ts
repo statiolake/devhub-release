@@ -5,6 +5,8 @@
  * by its steps, as a command would.
  */
 
+import { exCommandLine } from "../core/actions/cmdline";
+import { machineFile } from "../../model/workspaceFile";
 import { positionAtWantX } from "../core/change";
 import type { CursorPlaces, Pos } from "../core/types";
 import { comparePos } from "../core/types";
@@ -12,20 +14,21 @@ import { selectionsToPlaces } from "../monaco/buffer";
 import { languageFacts } from "../monaco/languageConfig";
 import { editorWorkersStarted, monaco } from "../monaco/load";
 import { OWN_CARETS } from "../monaco/view";
-import { bufferName, ok } from "../session/model";
+import { bufferName, ok, isModified } from "../session/model";
 import { openPath } from "../session/open";
 import { nextTab } from "../session/treeTabs";
 import {
   closeWindow,
   splitWindow,
   tabWindow,
-  type Side,
+  type SplitSide,
 } from "../session/windows";
 import type { EditorController } from "./controller";
 import { floatParts } from "./floatParts";
 import type { FileTree } from "./fileTree/tree";
 import type { Pickers } from "./picker/pickers";
 import { featuresProbe } from "./probeFeatures";
+import { floatArea } from "./pageFloat";
 import { LINE_EDITOR, lineEditorIn } from "./lineEditor";
 
 export interface ProbeOptions {
@@ -81,7 +84,7 @@ export function installProbe(options: ProbeOptions): void {
    * once it has settled, as a person sees the window it made before typing on.
    */
   const paneWaiting = () =>
-    [...c.mountedWindows().values()].some((one) => {
+    [...c.windows.mounted.values()].some((one) => {
       const waiting = one.engine.waitingFor;
       return waiting?.server === "DevHub" && waiting.what.startsWith("pane ");
     });
@@ -90,7 +93,7 @@ export function installProbe(options: ProbeOptions): void {
       await new Promise((resolve) => setTimeout(resolve, 2));
   };
   const probe = {
-    // XM: Monaco's features, fed by fakes and driven by commands.
+    // Monaco's features, fed by fakes and driven by commands.
     ...featuresProbe(c),
     value: () => m().model.getValue(),
     versionId: () => m().model.getVersionId(),
@@ -106,25 +109,25 @@ export function installProbe(options: ProbeOptions): void {
     line: (n: number) => m().model.getLineContent(n),
     /** `editor.incremental_search` / `editor.incremental_command`: the command line's text as typed so far. */
     previewLine: (kind: "/" | "?" | ":", text: string) => {
-      c.previewSearch(kind, text);
+      c.line.previewSearch(kind, text);
     },
     /** The command line typed after `/`, `?` or `:` ends with `<CR>`. */
     submitLine: (text: string) => {
-      c.handleLine(text);
+      c.line.handleLine(text);
     },
     /** Send what the page has not sent yet (the session, hot exit) now. */
     flushSave: () => {
-      c.flushSave();
+      c.persistence.flushSave();
     },
     mode: () => m().engine.mode,
     message: () => m().engine.message?.text,
     errors: () => [...options.errors],
-    outsideChanges: () => c.outsideChanges,
-    /** The page notices of each window from its buffers' files (`syncFileNotices`): key, words and buttons. */
+    outsideChanges: () => c.texts.outsideChanges,
+    /** What stands about each buffer's file (`BufferFiles.syncFileNotices`): key, words and buttons. */
     fileNotices: () =>
-      [...c.fileNotices()].flatMap(([window, notices]) =>
-        notices.map((one) => ({
-          window,
+      [...c.files.allFacts()].flatMap(([buffer, facts]) =>
+        facts.map(({ notice: one }) => ({
+          buffer,
           key: one.key,
           summary: one.summary,
           detail: one.detail,
@@ -133,8 +136,9 @@ export function installProbe(options: ProbeOptions): void {
       ),
     /** Press button `index` of the file notice `key`, as its pane's button does. */
     pressFileNotice: (key: string, index: number) => {
-      for (const notices of c.fileNotices().values()) {
-        const action = notices.find((one) => one.key === key)?.actions?.[index];
+      for (const facts of c.files.allFacts().values()) {
+        const action = facts.find((one) => one.notice.key === key)?.notice
+          .actions?.[index];
         if (action !== undefined) {
           action.run();
           return true;
@@ -143,7 +147,7 @@ export function installProbe(options: ProbeOptions): void {
       return false;
     },
     commits: () => c.commits,
-    clipboard: () => c.clipboard(),
+    clipboard: () => c.clipboard.read(),
     /** Monaco's selections: [anchor line, anchor column, head line, head column], primary first. */
     selections: () =>
       (m().editor.getSelections() ?? []).map((s) => [
@@ -191,7 +195,7 @@ export function installProbe(options: ProbeOptions): void {
     /** Replace the current buffer's text (outside the engine: not counted as a leak). */
     setValue: (text: string) => {
       const now = m();
-      c.outside(() => {
+      c.texts.changing(() => {
         now.model.setValue(text);
         now.model.detectIndentation(true, 4);
       });
@@ -330,7 +334,7 @@ export function installProbe(options: ProbeOptions): void {
         });
       }),
 
-    // ---- the session: what W1's and E4's keys will do, as steps ----------------
+    // ---- the session: what the keys do, as steps -------------------------------
     /** One key, by the page's own input path (the current window's engine). */
     key: (k: string) => {
       c.target.handleKey(k);
@@ -411,20 +415,21 @@ export function installProbe(options: ProbeOptions): void {
      * `:sp` (`above`) / `:vs` (`left`) of the current window. These and the
      * other steps here settle once the tree has answered their pane command.
      */
-    split: (side: Side) => c.apply(splitWindow(c.session, { side })),
+    split: (side: SplitSide) => c.apply(splitWindow(c.session, { side })),
     /** `:q` of the current window. */
     close: () => c.apply(closeWindow(c.session, {})),
     tabNew: () => c.apply(tabWindow(c.session, { buffer: "new" })),
-    /** Open a file in the current window, as `:e` (E3) and the pickers will. */
-    open: (path: string) => c.apply(openPath(c.session, { path })),
-    /** E3's `:e!`, as its step: the current buffer's file read again. */
+    /** Open a file in the current window, as `:e` and the pickers do. */
+    open: (path: string) =>
+      c.apply(openPath(c.session, { file: machineFile(path) })),
+    /** `:e!`, as its step: the current buffer's file read again. */
     reloadFromDisk: () => {
       const win = c.session.windows.get(m().window);
       if (win)
         c.apply(ok(c.session, [{ type: "reloadBuffer", buffer: win.buffer }]));
     },
     /**
-     * The open picker (P1): its source, and as the one picker draws it —
+     * The open picker: its source, and as the one picker draws it —
      * the query, the rows (item keys, in order, the first 50), how many the
      * query keeps, the selection — and how its search stands.
      */
@@ -460,22 +465,22 @@ export function installProbe(options: ProbeOptions): void {
       const win = s.windows.get(m().window);
       const entry = win && s.buffers.get(win.buffer);
       return {
-        path: entry?.path,
+        path: entry?.file?.path,
         number: entry?.number,
         name: entry && bufferName(s, entry),
         kind: entry?.kind,
         readOnly: entry?.readOnly === true,
-        windows: [...c.mountedWindows().keys()].length,
+        windows: [...c.windows.mounted.keys()].length,
         cursor: plain(
           m().engine.cursors.cursors[m().engine.cursors.primary].head,
         ),
       };
     },
-    /** An ex command line, typed after `:`. */
+    /** An ex command line, submitted. */
     ex: async (line: string) => {
       await paneSettled();
-      c.target.handleKey(":");
-      c.handleLine(line);
+      c.act(exCommandLine);
+      c.line.handleLine(line);
       await paneSettled();
     },
     /** The current buffer as the session has it: modified, the conflict flag. */
@@ -483,16 +488,16 @@ export function installProbe(options: ProbeOptions): void {
       const win = c.session.windows.get(m().window);
       const entry = win && c.session.buffers.get(win.buffer);
       return {
-        path: entry?.path,
-        modified: entry?.modified,
+        path: entry?.file?.path,
+        modified: entry && isModified(entry),
         conflict: entry?.conflict !== undefined,
       };
     },
-    nextTab: () => c.apply(nextTab(c.session, c.tabs(), undefined)),
+    nextTab: () => c.apply(nextTab(c.session, c.places.tabs(), undefined)),
     /** The windows on screen: id, editor rectangle, status text, current. */
     windows: () =>
-      c.chrome().windows.map((one) => {
-        const mounted = c.mountedWindows().get(one.window);
+      c.chrome.now().windows.map((one) => {
+        const mounted = c.windows.mounted.get(one.window);
         return {
           window: one.window,
           editor: mounted === undefined ? undefined : rectIn(mounted.host),
@@ -502,7 +507,7 @@ export function installProbe(options: ProbeOptions): void {
         };
       }),
     /** The tree's tabs as the Editor last heard them. */
-    tabs: () => c.tabs(),
+    tabs: () => c.places.tabs(),
     /** The command input: the line being typed (with its caret and focus). */
     cmdline: () => {
       // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`),
@@ -510,7 +515,7 @@ export function installProbe(options: ProbeOptions): void {
       const lineRoot = document.querySelector(`.${LINE_EDITOR}`);
       const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
       return {
-        awaited: c.chrome().awaited ?? null,
+        awaited: c.chrome.now().awaited ?? null,
         value: line?.text ?? null,
         caret: line?.caret ?? null,
         focused: line?.focused ?? false,
@@ -541,15 +546,15 @@ export function installProbe(options: ProbeOptions): void {
       markdown: string,
       prefer?: "above" | "below",
     ) => {
-      c.openFloat({
+      c.float.open({
         at: { lineNumber, column },
         parts: floatParts(markdown),
         ...(prefer === undefined ? {} : { prefer }),
       });
     },
-    focusFloat: () => c.focusFloat(),
+    focusFloat: () => c.float.focus(),
     closeFloat: () => {
-      c.closeFloat();
+      c.float.close();
     },
     /** The float as drawn: its box, side, whether it has the keys, its scroll, and its anchor and area. */
     float: () => {
@@ -557,7 +562,7 @@ export function installProbe(options: ProbeOptions): void {
       if (!el) return null;
       const r = el.getBoundingClientRect();
       const p = page.getBoundingClientRect();
-      const shown = c.chrome().float;
+      const shown = c.chrome.now().float;
       return {
         rect: {
           x: r.left - p.left,
@@ -584,13 +589,16 @@ export function installProbe(options: ProbeOptions): void {
                 ).fontFamily,
         },
         anchor: shown?.anchor,
-        area: c.chrome().page,
+        area:
+          shown === undefined
+            ? c.chrome.now().page
+            : floatArea(c.chrome.now().page, shown),
       };
     },
     /** Each window's place against what Monaco and the DOM drew. */
     geometry: () =>
-      c.chrome().windows.map((one) => {
-        const mounted = c.mountedWindows().get(one.window);
+      c.chrome.now().windows.map((one) => {
+        const mounted = c.windows.mounted.get(one.window);
         const info = mounted?.editor.getLayoutInfo();
         return {
           window: one.window,
@@ -604,8 +612,8 @@ export function installProbe(options: ProbeOptions): void {
       }),
     session: () => ({
       windows: c.session.windows.size,
-      tabs: c.tabs().tabs.length,
-      currentTab: c.tabs().active,
+      tabs: c.places.tabs().tabs.length,
+      currentTab: c.places.tabs().active,
     }),
     /** The file tree: open, whether it has the keys (the DOM's focus), its rows as drawn, the cursor's. */
     tree: () => {
@@ -636,7 +644,7 @@ export function installProbe(options: ProbeOptions): void {
     /** Every buffer's path, and whether it is listed and loaded (`:ls`). */
     bufferPaths: () =>
       [...c.session.buffers.values()].map((one) => ({
-        path: one.path,
+        path: one.file?.path,
         listed: one.listed,
         loaded: one.loaded,
       })),
@@ -646,7 +654,7 @@ export function installProbe(options: ProbeOptions): void {
       return s.buffers.get(
         (s.current === undefined ? undefined : s.windows.get(s.current))
           ?.buffer ?? 0,
-      )?.path;
+      )?.file?.path;
     },
   };
   Object.assign(window, { devhubEditorProbe: probe });

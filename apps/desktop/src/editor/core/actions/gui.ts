@@ -9,8 +9,8 @@
  * has them: `<C-s>` write in every mode (insert mode's signature help
  * keeps `<M-i>`), insert and replace mode's `<C-v>` paste and `<C-f>`
  * search. Elsewhere Control's keys stay Vim's (`<C-v>` visual block,
- * `<C-a>` `<C-x>` increment and decrement, `<C-f>` left free for Vim's
- * page down, insert mode's `<C-a>` and `<C-x>` the start of `<C-x><C-o>`,
+ * `<C-a>` `<C-x>` increment and decrement, `<C-f>` page down,
+ * insert mode's `<C-a>` and `<C-x>` the start of `<C-x><C-o>`,
  * and `<C-c>` cancels everywhere), and the act is
  * done by its own key (`ACT_KEYS`), which every mode binds on every
  * platform: the clipboard's events and the edit menu type it.
@@ -23,7 +23,7 @@
  *   and replace mode the text is put in at every cursor, literally, as
  *   `CTRL-R +`, between two undo breaks.
  * - Select all selects the whole buffer in visual line mode, at one cursor.
- * - Write is `:w` (the ex command `write`, F10/E3's), from normal and
+ * - Write is `:w` (the ex command `write`), from normal and
  *   visual mode; visual mode stays.
  * - Search starts a `/` search (normal and visual mode).
  * - `<C-n>` `<C-p>` are `j` `k` (`:help CTRL-N`, `:help CTRL-P`).
@@ -39,20 +39,14 @@
  *   the selection, until its command), then back to the insert.
  */
 
+import { isVisual, range } from "../types";
 import type { ChangeContext, RegisterValue } from "../context";
 import { tabstop } from "../options/indent";
 import { ACT_KEYS } from "../keys";
 import { valueText } from "../registers";
-import {
-  defineAction,
-  defineAlias,
-  defineInsertAction,
-  offMac,
-  onMac,
-  type EntryKey,
-} from "../registry";
+import { offMac, onMac, type EntryKey } from "../entryKeys";
+import { defineAction, defineAlias, defineInsertAction } from "../registry";
 import { selectionTarget, targetText } from "../targets";
-import { isVisual } from "../cursors";
 
 export const guiPaste = defineAlias({
   id: "guiPaste",
@@ -70,25 +64,17 @@ export const guiPasteInsert = defineInsertAction({
     const value = ctx.registers.get("+");
     if (!value) return;
     const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
-    ctx.breakUndo();
+    ctx.breakUndo("edit");
     ctx.cursors.cursors.forEach((c, i) => {
       const text = valueText(each[i]);
       if (text === "") return;
-      const edit = ctx.edit(
-        {
-          startLineNumber: c.head.lineNumber,
-          startColumn: c.head.column,
-          endLineNumber: c.head.lineNumber,
-          endColumn: c.head.column,
-        },
-        text,
-      );
+      const edit = ctx.edit(range(c.head, c.head), text);
       ctx.placeCursor(i, (after) => {
         const end = after.rangeOf(edit);
         return { lineNumber: end.endLineNumber, column: end.endColumn };
       });
     });
-    ctx.breakUndo();
+    ctx.breakUndo("edit");
   },
 });
 
@@ -144,7 +130,8 @@ export const guiSearch = defineAlias({
 
 /** Each cursor's line (normal mode) or selection (visual mode), as one value each. */
 function copied(ctx: ChangeContext): RegisterValue {
-  if (!isVisual(ctx.mode)) {
+  const { mode } = ctx;
+  if (!isVisual(mode)) {
     return {
       type: "line",
       values: ctx.cursors.cursors.map((c) => [
@@ -153,7 +140,6 @@ function copied(ctx: ChangeContext): RegisterValue {
     };
   }
   const size = ctx.option(tabstop);
-  const mode = ctx.mode as "visual" | "visualLine" | "visualBlock";
   const targets = ctx.cursors.cursors.map((c) =>
     selectionTarget(
       ctx.buffer,
@@ -190,7 +176,10 @@ export const guiCut = defineAction({
   run(ctx) {
     ctx.registers.toClipboard(copied(ctx));
     if (
-      !ctx.feedKeys(isVisual(ctx.mode) ? ['"', "_", "d"] : ['"', "_", "d", "d"])
+      !ctx.feedKeys(
+        isVisual(ctx.mode) ? ['"', "_", "d"] : ['"', "_", "d", "d"],
+        { noremap: true },
+      )
     )
       ctx.fail();
   },

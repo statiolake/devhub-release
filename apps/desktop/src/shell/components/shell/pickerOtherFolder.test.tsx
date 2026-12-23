@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -31,18 +32,24 @@ function mount(chosenFolder: string | null = "/elsewhere/thing") {
     .fn()
     .mockResolvedValue(chosenFolder ?? undefined);
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     pickerCandidates: [],
     pickerBusy: false,
     pickerSourceCount: 1,
     startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
+    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
     cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
     selectWorkspacePicker,
     chooseWorkspaceFolder,
     listSshHosts: vi.fn().mockResolvedValue([]),
     openSshWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <WorkspacePicker onDismiss={vi.fn()} />
@@ -63,7 +70,7 @@ describe('the picker\'s "Other…"', () => {
     mount();
     await screen.findByText("その他…");
     expect(rows()).toEqual([
-      "新規プロジェクト…",
+      "新しいプロジェクト…",
       "プロジェクトをクローン…",
       "SSH: 接続…",
       "その他…",

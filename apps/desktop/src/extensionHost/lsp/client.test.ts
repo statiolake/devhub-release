@@ -5,6 +5,14 @@
  * server → client requests, `:lsp`'s requests, and a program not found.
  */
 
+import { lacksProgram, needs } from "../../model/needs.testKit.js";
+import type { LspStanding } from "../../model/languageServerStanding.js";
+import {
+  isFileOperation,
+  type RequestAt,
+  type RequestFeature,
+} from "../../model/languageRequests.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import {
   existsSync,
   mkdirSync,
@@ -19,27 +27,27 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   RpcPeer,
-  type JsonValue,
   type HostConfiguration,
   type LspApplyEdit,
   type LspDocStanding,
-  type LspStanding,
+  type ProgramRefused,
   type LspServerConfigWire,
+  type LspServerFailure,
   type RpcChannel,
   type RpcMessage,
   type RpcNotifications,
 } from "../../ipc/extensionHost.js";
-import { LspClient, rootOf, type LspClientOptions } from "./client.js";
+import { LspClient, type LspClientOptions } from "./client.js";
+import { rootOf } from "./roots.js";
 import { pathToUri } from "./convert.js";
+import { absolutePath, FALLBACK_PATH, resolveProgram } from "./program.js";
 import {
-  absolutePath,
-  FALLBACK_PATH,
+  INITIALIZE_LATE_MS,
   NEVER_CONGESTED,
-  resolveProgram,
   type Outbound,
 } from "./server.js";
 import { WriteGate } from "./writeGate.js";
@@ -126,6 +134,8 @@ function setup(
   } = {},
 ) {
   const logs: string[] = [];
+  const failing: (readonly LspServerFailure[])[] = [];
+  const wanted: (readonly string[])[] = [];
   const client = new LspClient({
     configuration: Promise.resolve(configuration),
     outbound: options.outbound ?? NEVER_CONGESTED,
@@ -133,6 +143,8 @@ function setup(
     env: options.env ?? process.env,
     log: (level, text) => logs.push(`${level}: ${text}`),
     checkProgram: options.checkProgram ?? (async () => undefined),
+    failing: (failures) => failing.push(failures),
+    wanted: (servers) => wanted.push(servers),
   });
   clients.push(client);
   const { a, b } = pair();
@@ -163,8 +175,14 @@ function setup(
     edits.push(edit);
     return { applied: true };
   });
-  return { client, page, heard, logs, anomalies, edits };
+  return { client, page, heard, logs, anomalies, edits, failing, wanted };
 }
+
+/** Main's answer that a program may not run, no folder's trust being why. */
+const refusal = (why: string): ProgramRefused => ({
+  kind: "refused",
+  reason: why,
+});
 
 /** How server `name` stands for document `doc`, as the page was last told (`lsp/standing`). */
 function standing(
@@ -687,29 +705,29 @@ describe("the LSP client", () => {
     await expect
       .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
       .toBe(true);
-    const ask = (feature: string, at: unknown, token: number) =>
+    const ask = <F extends RequestFeature>(
+      feature: F,
+      at: RequestAt<F>,
+      token: number,
+    ) =>
       page.request("lsp/request", {
         doc: 1,
         server: "fake",
         feature,
         at,
         token,
-      } as never);
-    const references = (await ask(
+      });
+    const references = await ask(
       "references",
       { pos: { lineNumber: 1, column: 1 } },
       1,
-    )) as { file: unknown; range: { startLineNumber: number } }[];
+    );
     expect(references.map((one) => one.range.startLineNumber)).toEqual([1, 2]);
     expect(references[0].file).toEqual({ on: "machine", path: file });
-    const symbols = (await ask("documentSymbol", {}, 2)) as {
-      name: string;
-      kind: string;
-      children: { name: string; kind: string }[];
-    }[];
+    const symbols = await ask("documentSymbol", {}, 2);
     expect(symbols[0].name).toBe("Fake");
     expect(symbols[0].kind).toBe("struct");
-    expect(symbols[0].children[0]).toMatchObject({
+    expect(symbols[0].children?.[0]).toMatchObject({
       name: "run",
       kind: "method",
     });
@@ -719,35 +737,27 @@ describe("the LSP client", () => {
       endLineNumber: 1,
       endColumn: 5,
     };
-    const actions = (await ask("codeAction", { range }, 3)) as {
-      title: string;
-      preferred?: boolean;
-      edit: { edits: { text: string }[] }[];
-      command: { command: string; arguments: unknown[] };
-    }[];
+    const actions = await ask("codeAction", { range }, 3);
     expect(actions[0]).toMatchObject({ title: "Fix it", preferred: true });
-    expect(actions[0].edit[0].edits[0].text).toBe("fixed");
+    expect(actions[0].edit).toMatchObject([{ edits: [{ text: "fixed" }] }]);
     // Formatting is sent the page's indent options, as given.
-    const fmt = (await ask(
+    const fmt = await ask(
       "rangeFormatting",
       { range, tabSize: 2, insertSpaces: false },
       5,
-    )) as { text: string }[];
+    );
     expect(fmt[0].text).toBe("fmt tabSize=2 insertSpaces=false\n");
-    const whole = (await ask(
+    const whole = await ask(
       "formatting",
       { tabSize: 8, insertSpaces: true },
       6,
-    )) as { text: string }[];
-    expect(whole[0].text).toBe("fmt tabSize=8 insertSpaces=true\n");
-    await expect(ask("formatting", {}, 7)).rejects.toThrow(
-      "without its indent options",
     );
+    expect(whole[0].text).toBe("fmt tabSize=8 insertSpaces=true\n");
     // The command's result waits for the client's answer to the server's own edit.
     expect(
       await ask(
         "executeCommand",
-        { server: "fake", command: actions[0].command },
+        { server: "fake", command: actions[0].command! },
         4,
       ),
     ).toBeNull();
@@ -913,6 +923,44 @@ describe("the LSP client", () => {
       .toBe("running");
   });
 
+  it("starts no server on a change of the settings while the Workspace is inactive, and one process once it is active", async () => {
+    const { dir, file, record } = project();
+    const { client, page } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+      workspaceSettings: {},
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    const state = async () =>
+      (await page.request("lsp/servers", null)).servers[0]?.state;
+    const started = () =>
+      recorded(record).filter((m) => m.method === "initialize").length;
+    await expect.poll(state, SLOW).toBe("running");
+    client.suspend();
+    await expect.poll(state, SLOW).toBe("idle");
+    client.setWorkspaceSettings({ fake: { a: 1 } }, true);
+    await page.request("lsp/restart", { server: null });
+    expect(await state()).toBe("idle");
+    client.resume();
+    await expect.poll(state, SLOW).toBe("running");
+    expect(started()).toBe(2);
+    // Two restarts at once wait for one stop, and make one process.
+    await Promise.all([
+      page.request("lsp/restart", { server: null }),
+      page.request("lsp/restart", { server: null }),
+    ]);
+    await expect.poll(state, SLOW).toBe("running");
+    expect(started()).toBe(3);
+  });
+
   it("shows a server that does not come back as failed, with why", async () => {
     const { dir, file, record } = project();
     const node = join(dir, "node");
@@ -991,7 +1039,7 @@ describe("the LSP client", () => {
 
   it("fails a server whose program is not on PATH, naming the directories searched", async () => {
     const { dir, file } = project();
-    const { page, heard } = setup(
+    const { page, heard, failing } = setup(
       {
         folder: dir,
         servers: [fakeConfig("", { command: ["no-such-language-server"] })],
@@ -1019,7 +1067,7 @@ describe("the LSP client", () => {
         from: "settings",
         state: "failed",
         message:
-          "fake: no-such-language-server が PATH にありません (探した場所: /nowhere/a, /nowhere/b)",
+          "fake: プログラム no-such-language-server が PATH にありません（探した場所: /nowhere/a, /nowhere/b）",
       });
     // And so it stands for the document, with why.
     await expect
@@ -1027,12 +1075,229 @@ describe("the LSP client", () => {
       .toMatchObject({
         state: "failed",
         reason:
-          "fake: no-such-language-server が PATH にありません (探した場所: /nowhere/a, /nowhere/b)",
+          "fake: プログラム no-such-language-server が PATH にありません（探した場所: /nowhere/a, /nowhere/b）",
       });
+    // Main is told once, and again only when it is let go: a restart that
+    // fails the same way changes nothing.
+    const failed = [
+      {
+        server: "fake",
+        message:
+          "fake: プログラム no-such-language-server が PATH にありません（探した場所: /nowhere/a, /nowhere/b）",
+        reason: "プログラム no-such-language-server が PATH にありません",
+      },
+    ];
+    expect(failing).toEqual([failed]);
+    await page.request("lsp/restart", { server: "fake" });
+    await expect
+      .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+      .toBe("failed");
+    expect(failing).toEqual([failed]);
+    await page.request("lsp/stop", { server: "fake" });
+    expect(failing).toEqual([failed, []]);
   });
+
+  it("tells main nothing of a server main itself keeps from running, but that its file was opened", async () => {
+    const { dir, file } = project();
+    const { page, heard, failing, wanted } = setup(
+      {
+        folder: dir,
+        servers: [
+          fakeConfig("", { unavailable: "its package is not there" }),
+          fakeConfig("", { name: "refused" }),
+        ],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      { checkProgram: async () => refusal("it is another's program") },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    for (const name of ["fake", "refused"])
+      await expect
+        .poll(() => standing(heard, 1, name)?.state, SLOW)
+        .toBe("failed");
+    expect(failing).toEqual([]);
+    expect(wanted).toEqual([["fake"]]);
+  });
+
+  /** A Workspace and another project beside it, `trusted` folders alone allowed. */
+  function besides(env: NodeJS.ProcessEnv = {}) {
+    const { dir, file, record } = project();
+    const other = project();
+    for (const root of [dir, other.dir])
+      writeFileSync(join(root, "Marker.toml"), "");
+    const asked: string[] = [];
+    const trusted = new Set([dir]);
+    const made = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig(record, { rootMarkers: ["Marker.toml"] })],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      {
+        env: { ...process.env, ...env },
+        checkProgram: async (_server, root) => {
+          asked.push(root);
+          return trusted.has(root)
+            ? undefined
+            : {
+                kind: "untrusted",
+                reason: `${root} を信頼していないため、起動していません`,
+                folder: root,
+              };
+        },
+      },
+    );
+    const open = (doc: number, path: string) =>
+      made.page.notify("doc/open", {
+        doc,
+        file: { on: "machine", path },
+        language: "rust",
+        version: 1,
+        text: "x\n",
+        eol: "\n",
+      });
+    /** Where the definition asked of document `doc` is: `FAKE_DEFINITION_URI`. */
+    const definition = (doc: number, token: number) =>
+      made.page.request("lsp/request", {
+        doc,
+        server: "fake",
+        feature: "definition",
+        at: { pos: { lineNumber: 1, column: 1 } },
+        token,
+      });
+    return {
+      ...made,
+      dir,
+      file,
+      record,
+      other,
+      asked,
+      trusted,
+      open,
+      definition,
+    };
+  }
+
+  it("waits, failing nothing, for the trust of the other repository a server would start for, and starts by itself once it has it", async () => {
+    const { client, heard, failing, dir, file, other, asked, trusted, open } =
+      besides();
+    open(1, file);
+    open(2, other.file);
+    await expect
+      .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+      .toBe("running");
+    await expect
+      .poll(() => standing(heard, 2, "fake"), SLOW)
+      .toMatchObject({
+        state: "untrusted",
+        reason: `${other.dir} を信頼していないため、起動していません`,
+        folder: other.dir,
+      });
+    expect(asked).toEqual([dir, other.dir]);
+    trusted.add(other.dir);
+    client.recheck();
+    await expect
+      .poll(() => standing(heard, 2, "fake")?.state, SLOW)
+      .toBe("running");
+    // Taken back: it waits again, stopped.
+    trusted.delete(other.dir);
+    client.recheck();
+    await expect
+      .poll(() => standing(heard, 2, "fake")?.state, SLOW)
+      .toBe("untrusted");
+    expect(standing(heard, 1, "fake")?.state).toBe("running");
+    expect(failing.flat()).toEqual([]);
+  });
+
+  it("gives a file outside the folder that a server named to that server, and starts none for it", async () => {
+    const outside = project();
+    const { page, heard, dir, file, asked, open, definition } = besides({
+      FAKE_DEFINITION_URI: pathToUri(outside.file),
+    });
+    writeFileSync(join(outside.dir, "Marker.toml"), "");
+    open(1, file);
+    await expect
+      .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+      .toBe("running");
+    // Open before anything named it: it waits for its own repository's trust.
+    open(2, outside.file);
+    await expect
+      .poll(() => standing(heard, 2, "fake")?.state, SLOW)
+      .toBe("untrusted");
+    await definition(1, 1);
+    await expect
+      .poll(() => standing(heard, 2, "fake"), SLOW)
+      .toMatchObject({ state: "running", root: dir });
+    // Opened again, it is that server's from the start.
+    page.notify("doc/close", { doc: 2 });
+    open(3, outside.file);
+    await expect
+      .poll(() => standing(heard, 3, "fake"), SLOW)
+      .toMatchObject({ state: "running", root: dir });
+    expect(asked).toEqual([dir, outside.dir]);
+    expect(
+      (await page.request("lsp/info", null)).instances.map((one) => one.root),
+    ).toEqual([dir]);
+  });
+
+  it("starts a server of its own for a project inside the folder, though another server named it", async () => {
+    const { dir, file, record } = project();
+    const inner = join(dir, "inner");
+    mkdirSync(inner);
+    writeFileSync(join(inner, "Cargo.toml"), "");
+    const innerFile = join(inner, "lib.rs");
+    const { page, heard } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig(record)],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      { env: { ...process.env, FAKE_DEFINITION_URI: pathToUri(innerFile) } },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+      .toBe("running");
+    await page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "definition",
+      at: { pos: { lineNumber: 1, column: 1 } },
+      token: 1,
+    });
+    page.notify("doc/open", {
+      doc: 2,
+      file: { on: "machine", path: innerFile },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => standing(heard, 2, "fake"), SLOW)
+      .toMatchObject({ state: "running", root: inner });
+  });
+
   it("asks again, once spawned, when trust changed while it was asked", async () => {
     const { dir, file, record } = project();
-    const answers: ((refused: string | undefined) => void)[] = [];
+    const answers: ((refused: ProgramRefused | undefined) => void)[] = [];
     const { page, client } = setup(
       {
         folder: dir,
@@ -1060,7 +1325,7 @@ describe("the LSP client", () => {
     client.recheck();
     answers[0]!(undefined);
     await expect.poll(() => answers.length, SLOW).toBe(2);
-    answers[1]!("its folder's trust was taken back");
+    answers[1]!(refusal("its repository's trust was taken back"));
     await expect
       .poll(
         async () =>
@@ -1068,13 +1333,13 @@ describe("the LSP client", () => {
         SLOW,
       )
       .toBe(
-        "fake を停止しました: its folder's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
+        "fake を停止しました: its repository's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
       );
   });
 
   it("asks again when it was refused under a trust that changed while it was asked", async () => {
     const { dir, file, record } = project();
-    const answers: ((refused: string | undefined) => void)[] = [];
+    const answers: ((refused: ProgramRefused | undefined) => void)[] = [];
     const { page, client } = setup(
       {
         folder: dir,
@@ -1099,7 +1364,9 @@ describe("the LSP client", () => {
     });
     await expect.poll(() => answers.length, SLOW).toBe(1);
     client.recheck();
-    answers[0]!("which folders are trusted changed each time it was judged");
+    answers[0]!(
+      refusal("which folders are trusted changed each time it was judged"),
+    );
     await expect.poll(() => answers.length, SLOW).toBe(2);
     answers[1]!(undefined);
     await expect
@@ -1130,7 +1397,7 @@ describe("the LSP client", () => {
         workspaceSettings: {},
       },
       {
-        checkProgram: async (_server, argv) => {
+        checkProgram: async (_server, _root, argv) => {
           asked.push(argv);
           return undefined;
         },
@@ -1151,7 +1418,7 @@ describe("the LSP client", () => {
         SLOW,
       )
       .toBe(
-        "fake: ./node_modules/.bin/planted は相対パスで、言語サーバーが起動する場所によって指すプログラムが変わります。言語サーバーのプログラムは、絶対パスか PATH 上の名前で指定してください",
+        "fake: プログラムが相対パスで指定されています。絶対パスか PATH 上の名前で指定してください（./node_modules/.bin/planted が指すプログラムは、言語サーバーが起動する場所によって変わります）",
       );
     expect(asked).toEqual([]);
   });
@@ -1238,7 +1505,9 @@ describe("the LSP client", () => {
     const { dir, file, record } = project();
     const asked: { argv: readonly string[]; programs: readonly unknown[] }[] =
       [];
-    let refuse: string | undefined = "it is in an untrusted work tree";
+    let refuse: ProgramRefused | undefined = refusal(
+      "it is in an untrusted work tree",
+    );
     const { page, client } = setup(
       {
         folder: dir,
@@ -1247,7 +1516,7 @@ describe("the LSP client", () => {
         workspaceSettings: { ruff: { path: ["/nowhere/ruff"] } },
       },
       {
-        checkProgram: async (server, argv, programs) => {
+        checkProgram: async (server, _root, argv, programs) => {
           expect(server).toBe("fake");
           asked.push({ argv, programs });
           return refuse;
@@ -1279,12 +1548,12 @@ describe("the LSP client", () => {
     refuse = undefined;
     await page.request("lsp/restart", { server: "fake" });
     await expect.poll(async () => (await first())?.state, SLOW).toBe("running");
-    refuse = "its folder's trust was taken back";
+    refuse = refusal("its repository's trust was taken back");
     client.recheck();
     await expect
       .poll(async () => (await first())?.message, SLOW)
       .toBe(
-        "fake を停止しました: its folder's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
+        "fake を停止しました: its repository's trust was taken back (:lsp restart で起動し直すと、もう一度確かめます)",
       );
   });
 
@@ -1552,8 +1821,14 @@ describe("the LSP client", () => {
 
   // A real server where this machine has one (pyright here); the fake
   // server above is what every machine runs.
-  it.runIf(resolveProgram("pyright-langserver", process.env).kind === "found")(
+  it(
     "drives a real server: pyright's diagnostics, hover, completion and rename",
+    {
+      timeout: 60_000,
+      ...needs(
+        lacksProgram("pyright-langserver", "`npm install --global pyright`"),
+      ),
+    },
     async () => {
       const dir = scratch();
       writeFileSync(join(dir, "pyproject.toml"), "");
@@ -1627,28 +1902,26 @@ describe("the LSP client", () => {
             | undefined
         )?.servers[0]?.triggers?.completion,
       ).toContain(".");
-      const completion = (await page.request("lsp/request", {
+      const completion = await page.request("lsp/request", {
         doc: 1,
         server: "pyright",
         feature: "completion",
         at: { pos: { lineNumber: 4, column: 12 } },
         token: 3,
-      })) as {
-        items: { label: string; insertText: string }[];
-      };
+      });
       expect(completion.items).toContainEqual(
         expect.objectContaining({ label: "greet", insertText: "greet" }),
       );
       // Signature help: just after `greet(`.
-      const help = (await page.request("lsp/request", {
+      const help = await page.request("lsp/request", {
         doc: 1,
         server: "pyright",
         feature: "signatureHelp",
         at: { pos: { lineNumber: 4, column: 16 }, trigger: "(" },
         token: 4,
-      })) as { signatures: { label: string }[]; activeParameter?: number };
-      expect(help.signatures[0]?.label).toBe("(name: str) -> str");
-      expect(help.activeParameter).toBe(0);
+      });
+      expect(help?.signatures[0]?.label).toBe("(name: str) -> str");
+      expect(help?.activeParameter).toBe(0);
       // Semantic tokens: pyright has none, and says so.
       expect(
         (
@@ -1677,23 +1950,24 @@ describe("the LSP client", () => {
       ]);
       // A rename (the applier takes it): every use of `greet` in this
       // file, at the page's version.
-      const renamed = (await page.request("lsp/request", {
+      const renamed = await page.request("lsp/request", {
         doc: 1,
         server: "pyright",
         feature: "rename",
         at: { pos: { lineNumber: 1, column: 6 }, newName: "hello" },
         token: 4,
-      })) as { file: unknown; version?: number; edits: { text: string }[] }[];
+      });
       expect(renamed).toHaveLength(1);
-      expect(renamed[0]!.file).toEqual({ on: "machine", path: file });
-      expect(renamed[0]!.edits.length).toBeGreaterThanOrEqual(2);
-      expect(renamed[0]!.edits.every((e) => e.text === "hello")).toBe(true);
+      const step = renamed[0]!;
+      if (isFileOperation(step)) throw new Error("a file operation");
+      expect(step.file).toEqual({ on: "machine", path: file });
+      expect(step.edits.length).toBeGreaterThanOrEqual(2);
+      expect(step.edits.every((e) => e.text === "hello")).toBe(true);
     },
-    60_000,
   );
 });
 
-describe("inline completions (CP1)", () => {
+describe("inline completions", () => {
   it("asks a server with the version and indent, and tells its parts what the page did with an item", async () => {
     const { dir, file, record } = project();
     const { client, page, heard } = setup({
@@ -1808,7 +2082,7 @@ describe("inline completions (CP1)", () => {
   }, 30_000);
 });
 
-describe("a part's word on its server (CP2)", () => {
+describe("a part's word on its server", () => {
   it("is in the servers the pages hear, and withholds the server's features while it does not serve", async () => {
     const { dir, file, record } = project();
     const { client, page, heard } = setup({
@@ -1901,7 +2175,7 @@ describe("a part's word on its server (CP2)", () => {
   }, 30_000);
 });
 
-describe("the UI host's servers (LS14)", () => {
+describe("the UI host's servers", () => {
   /** A client as the UI host has it: DevHub's servers, fed by every page, each page's folder asked. */
   function uiHost(
     servers: LspServerConfigWire[],
@@ -1921,6 +2195,8 @@ describe("the UI host's servers (LS14)", () => {
       log: (level, text) => logs.push(`${level}: ${text}`),
       folderOf: (workspace) => Promise.resolve(folders[workspace] ?? null),
       checkProgram: async () => undefined,
+      failing: () => undefined,
+      wanted: () => undefined,
     });
     clients.push(client);
     // The broker in the UI host's own process: no part resolves a launch.
@@ -2113,13 +2389,13 @@ describe("the UI host's servers (LS14)", () => {
   }, 30_000);
 });
 
-describe("roots and features a server's settings choose (LS16)", () => {
+describe("roots and features a server's settings choose", () => {
   it("a glob marker matches a directory's entries, the nearest first", () => {
     // Under the checkout's `.test-scratch/`, not the system's temp directory:
     // a glob that matches nothing walks up to `/` and lists every directory
     // on the way, and a shared `/tmp` can hold hundreds of thousands of
     // entries (other runs' leftovers), each listing then taking a second.
-    // (`model/testScratch.ts`'s place; the host's tests import nothing
+    // (`model/scratch.testKit.ts`'s place; the host's tests import nothing
     // outside it, `purity.test.ts`).
     const scratchRoot = fileURLToPath(
       new URL("../../../.test-scratch/", import.meta.url),
@@ -2415,7 +2691,7 @@ describe("the settings tree (decisions 23 and 24)", () => {
         SLOW,
       )
       .toBe(
-        "fake: ruff.path names /nowhere/ruff, and none of them is an executable here",
+        "fake: 設定 ruff.path のプログラムがありません（探した場所: /nowhere/ruff）",
       );
   });
 
@@ -2632,6 +2908,35 @@ describe("how each server stands for a document (lsp/standing)", () => {
       .toBe("running");
   });
 
+  it("starts no server while the folder is not trusted, saying so, and each for the open documents once it is, until it is not", async () => {
+    const { dir, file, record } = project();
+    const untrusted = "フォルダを信頼していないため、起動していません";
+    const { client, page, heard, wanted, failing } = setup({
+      folder: dir,
+      servers: [fakeConfig(record, { untrusted })],
+      mounts: null,
+      workspaceSettings: {},
+    });
+    openRust(page, file);
+    await expect
+      .poll(() => standing(heard, 1, "fake"), SLOW)
+      .toEqual({ name: "fake", state: "untrusted", reason: untrusted });
+    expect(wanted).toEqual([["fake"]]);
+    expect(recorded(record)).toEqual([]);
+    // Trusted: started for the document that is open, nobody opening it again.
+    client.reconfigure([fakeConfig(record)]);
+    await expect
+      .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+      .toBe("running");
+    // Not any more: stopped, and wanted by the document again.
+    client.reconfigure([fakeConfig(record, { untrusted })]);
+    await expect
+      .poll(() => standing(heard, 1, "fake"), SLOW)
+      .toEqual({ name: "fake", state: "untrusted", reason: untrusted });
+    expect(wanted).toEqual([["fake"], ["fake"]]);
+    expect(failing.flat()).toEqual([]);
+  });
+
   it("says a server main could not make (its package, its folder not trusted) failed, with why", async () => {
     const { dir, file, record } = project();
     const { page, heard } = setup({
@@ -2656,7 +2961,57 @@ describe("how each server stands for a document (lsp/standing)", () => {
       });
   });
 
-  it("says a program its folder's trust refuses failed, with main's refusal", async () => {
+  it("says a server that has not answered for long is still starting, and what to do, without ending it", async () => {
+    const { dir, file, record } = project();
+    const answers = join(dir, "answers");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { page, heard } = setup(
+        {
+          folder: dir,
+          servers: [fakeConfig(record)],
+          mounts: null,
+          workspaceSettings: {},
+        },
+        { env: { ...process.env, FAKE_INITIALIZE_WAITS_FOR: answers } },
+      );
+      openRust(page, file);
+      await expect
+        .poll(() => recorded(record).map((one) => one.method), SLOW)
+        .toContain("initialize");
+      expect(standing(heard, 1, "fake")).toMatchObject({ state: "starting" });
+      expect(standing(heard, 1, "fake")?.late).toBeUndefined();
+
+      vi.advanceTimersByTime(INITIALIZE_LATE_MS);
+      await expect
+        .poll(() => standing(heard, 1, "fake")?.late, SLOW)
+        .toBe(true);
+      const late = standing(heard, 1, "fake");
+      expect(late).toMatchObject({
+        state: "starting",
+        reason: expect.stringContaining(":lsp restart fake") as unknown,
+        pid: expect.any(Number) as unknown,
+      });
+      const trace = await page.request("lsp/trace/read", null);
+      expect(JSON.stringify(trace)).toContain("has not answered initialize");
+
+      // It was only slow: it serves once it answers, and nothing is said of it.
+      writeFileSync(answers, "");
+      await expect
+        .poll(() => standing(heard, 1, "fake")?.state, SLOW)
+        .toBe("running");
+      expect(standing(heard, 1, "fake")).toMatchObject({
+        pid: late?.pid,
+        restarts: 0,
+      });
+      expect(standing(heard, 1, "fake")?.late).toBeUndefined();
+      expect(standing(heard, 1, "fake")?.reason).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a program main refuses failed, with main's refusal", async () => {
     const { dir, file, record } = project();
     const { page, heard } = setup(
       {
@@ -2668,7 +3023,7 @@ describe("how each server stands for a document (lsp/standing)", () => {
       {
         checkProgram: () =>
           Promise.resolve(
-            "the folder is not trusted: DevHub runs no program of it",
+            refusal("the program is in a repository that is not trusted"),
           ),
       },
     );
@@ -2677,7 +3032,9 @@ describe("how each server stands for a document (lsp/standing)", () => {
       .poll(() => standing(heard, 1, "fake"), SLOW)
       .toMatchObject({
         state: "failed",
-        reason: expect.stringContaining("the folder is not trusted") as unknown,
+        reason: expect.stringContaining(
+          "in a repository that is not trusted",
+        ) as unknown,
       });
   });
 

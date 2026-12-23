@@ -17,15 +17,17 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
 	partialPath,
 	verifiedRecord,
 	verifiedRecordPath,
 	type VoiceModelPin,
 } from "./voiceModels.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** The part of `fetch` a download uses. */
 export type ModelFetcher = (
@@ -53,13 +55,14 @@ export interface DownloadOptions {
 }
 
 /** A download that failed, with the sentence the person is shown. */
-export class ModelDownloadError extends Error {
+export class ModelDownloadError extends Refusal {
 	constructor(
 		message: string,
 		/** Whether what arrived was thrown away (a bad hash), not kept to resume. */
 		readonly discarded = false,
+		options?: ErrorOptions,
 	) {
-		super(message);
+		super(message, undefined, options);
 		this.name = "ModelDownloadError";
 	}
 }
@@ -139,7 +142,9 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	} catch (error: unknown) {
 		if (isAbort(error)) throw error;
 		throw new ModelDownloadError(
-			`${new URL(pin.url).host} に接続できませんでした（${error instanceof Error ? error.message : String(error)}）。`,
+			`${new URL(pin.url).host} に接続できませんでした。ネットワークを確かめて、再試行してください。`,
+			false,
+			{ cause: error },
 		);
 	}
 
@@ -194,7 +199,9 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 			if (isAbort(error) || signal.aborted) throw error;
 			// What arrived is kept: the retry resumes it.
 			throw new ModelDownloadError(
-				`ダウンロードが途中で切れました（${error instanceof Error ? error.message : String(error)}）。再試行すると続きから再開します。`,
+				"ダウンロードが途中で切れました。再試行すると続きから再開します。",
+				false,
+				{ cause: error },
 			);
 		} finally {
 			await file.close();
@@ -225,7 +232,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 		);
 	}
 	await rename(partial, target);
-	await writeFile(
+	writeFileAtomic(
 		verifiedRecordPath(directory, pin.file),
 		`${JSON.stringify(verifiedRecord(pin, await stat(target)))}\n`,
 	);

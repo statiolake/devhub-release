@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("R", () => {
   it("overwrites, appending at the line end", () => {
@@ -64,5 +64,15 @@ describe("R then <CR>", () => {
 
   it("N cursors: each joins its own line", () => {
     vim("a|bc\nd|ef").keys("R<CR><BS>x<Esc>").is("a|xc\nd|xf");
+  });
+});
+
+describe("R then <Tab>", () => {
+  const options = { "editor.insert_spaces": true, "editor.indent_width": 4 };
+  it("overwrites one character with the tab", () => {
+    vim("a|bcd", { options }).keys("R<Tab>x<Esc>").is("a   |xd");
+  });
+  it("<BS> puts the character back", () => {
+    vim("a|bcd", { options }).keys("R<Tab><BS><Esc>").is("|abcd");
   });
 });

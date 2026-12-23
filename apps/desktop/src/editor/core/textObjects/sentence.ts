@@ -1,193 +1,21 @@
 /**
  * Sentence objects (`:help is`, `as`), a port of Vim's `current_sent` over
- * its `findsent` (the `(` `)` motions' rule): a sentence ends at `.` `!` or
- * `?`, any closing `)]"'`, and then a blank or the end of a line; an empty
- * line is a boundary. `is` counts the blanks between sentences as one, `as`
+ * its `findsent` (`textWalk.ts`, as the `(` `)` motions). `is` counts the blanks between sentences as one, `as`
  * takes a sentence with the blanks after it (or before it, with none after).
  * In visual mode a selection longer than one character is extended:
  * forward, or backward when the head is before the anchor.
  */
 
-import type { Lines } from "../buffer";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { motionTarget } from "../targets";
-import { nextGrapheme, previousGrapheme } from "../text";
-import type { Cursor } from "../types";
-import { isVisualMode } from "./word";
+import { findSentence, TextWalk, type At } from "../textWalk";
+import { isBlank, nextGrapheme } from "../text";
+import { isVisual, type Cursor } from "../types";
 
-/** A position as Vim's `pos_T`: a 1-based line and a 0-based offset, which may be the line's end (its NUL). */
-interface P {
-  line: number;
-  col: number;
-}
-
-const END_PUNCT = ".!?";
-const CLOSERS = ")]\"'";
-
-class Text {
-  constructor(private readonly lines: Lines) {}
-
-  get last(): number {
-    return this.lines.getLineCount();
-  }
-
-  line(n: number): string {
-    return this.lines.getLineContent(n);
-  }
-
-  /** The character at `p`, or "" at a line's end (Vim's NUL). */
-  at(p: P): string {
-    const t = this.line(p.line);
-    return p.col < t.length ? t.slice(p.col, nextGrapheme(t, p.col)) : "";
-  }
-
-  /** `inc()`: -1 at the end of the buffer, 1 onto the next line, 2 onto a line's end, else 0. */
-  inc(p: P): number {
-    const t = this.line(p.line);
-    if (p.col < t.length) {
-      p.col = nextGrapheme(t, p.col);
-      return p.col < t.length ? 0 : 2;
-    }
-    if (p.line < this.last) {
-      p.line++;
-      p.col = 0;
-      return 1;
-    }
-    return -1;
-  }
-
-  /** `dec()`. */
-  dec(p: P): number {
-    if (p.col > 0) {
-      p.col = previousGrapheme(this.line(p.line), p.col);
-      return 0;
-    }
-    if (p.line > 1) {
-      p.line--;
-      p.col = this.line(p.line).length;
-      return 1;
-    }
-    return -1;
-  }
-
-  /** `incl()`: as `inc`, skipping a line's end. */
-  incl(p: P): number {
-    let r = this.inc(p);
-    if (r >= 1 && p.col > 0) r = this.inc(p);
-    return r;
-  }
-
-  /** `decl()`. */
-  decl(p: P): number {
-    let r = this.dec(p);
-    if (r === 1 && p.col > 0) r = this.dec(p);
-    return r;
-  }
-
-  /** `startPS(lnum, NUL, FALSE)`: an empty line or a form feed starts a paragraph. */
-  startsParagraph(line: number): boolean {
-    const t = this.line(line);
-    return t.length === 0 || t[0] === "\f";
-  }
-}
-
-function isWhite(c: string): boolean {
-  return c === " " || c === "\t";
-}
-
-function inSet(set: string, c: string): boolean {
-  return c.length > 0 && set.includes(c);
-}
-
-/** Vim's `findsent`: where `count` sentences forward or backward from `from` lead, or `undefined` where it fails. */
-function findSentence(
-  t: Text,
-  dir: 1 | -1,
-  count: number,
-  from: P,
-): P | undefined {
-  const pos = { ...from };
-  const step = (p: P) => (dir === 1 ? t.incl(p) : t.decl(p));
-  let noskip = false;
-  while (count-- > 0) {
-    let found = false;
-    if (t.at(pos) === "") {
-      // On an empty line: skip up to a non-empty one.
-      do {
-        if (step(pos) === -1) break;
-      } while (t.at(pos) === "");
-      if (dir === 1) found = true;
-    } else if (dir === 1 && pos.col === 0 && t.startsParagraph(pos.line)) {
-      if (pos.line === t.last) return undefined;
-      pos.line++;
-      found = true;
-    } else if (dir === -1) {
-      t.decl(pos);
-    }
-
-    if (!found) {
-      // Go back to the previous non-white non-punctuation character.
-      let foundDot = false;
-      for (;;) {
-        const c = t.at(pos);
-        if (!isWhite(c) && !inSet(`${END_PUNCT}${CLOSERS}`, c)) break;
-        const tpos = { ...pos };
-        if (
-          t.decl(tpos) === -1 ||
-          (t.line(tpos.line).length === 0 && dir === 1)
-        )
-          break;
-        if (foundDot) break;
-        if (inSet(END_PUNCT, c)) foundDot = true;
-        if (inSet(CLOSERS, c) && !inSet(`${END_PUNCT}${CLOSERS}`, t.at(tpos)))
-          break;
-        t.decl(pos);
-      }
-
-      const startLine = pos.line;
-      for (;;) {
-        // Find the end of the sentence.
-        const c = t.at(pos);
-        if (c === "" || (pos.col === 0 && t.startsParagraph(pos.line))) {
-          if (dir === -1 && pos.line !== startLine) {
-            pos.line++;
-            pos.col = Math.min(pos.col, t.line(pos.line).length);
-          }
-          break;
-        }
-        if (inSet(END_PUNCT, c)) {
-          const tpos = { ...pos };
-          let r: number;
-          do {
-            r = t.inc(tpos);
-            if (r === -1) break;
-          } while (inSet(CLOSERS, t.at(tpos)));
-          const next = r === -1 ? undefined : t.at(tpos);
-          if (r === -1 || next === "" || isWhite(next ?? "")) {
-            pos.line = tpos.line;
-            pos.col = tpos.col;
-            if (t.at(pos) === "") t.inc(pos);
-            break;
-          }
-        }
-        if (step(pos) === -1) {
-          if (count > 0) return undefined;
-          noskip = true;
-          break;
-        }
-      }
-    }
-
-    // Skip white space.
-    while (!noskip && isWhite(t.at(pos))) if (t.incl(pos) === -1) break;
-  }
-  return pos;
-}
-
-function findFirstBlank(t: Text, p: P): void {
+function findFirstBlank(t: TextWalk, p: At): void {
   while (t.decl(p) !== -1) {
-    if (!isWhite(t.at(p))) {
+    if (!isBlank(t.at(p))) {
       t.incl(p);
       break;
     }
@@ -196,11 +24,11 @@ function findFirstBlank(t: Text, p: P): void {
 
 /** `findsent_forward`: `cur` is at the start of a sentence (`atStart`) or in the blanks after one. */
 function findSentenceForward(
-  t: Text,
+  t: TextWalk,
   count: number,
   atStart: boolean,
-  cur: P,
-): P {
+  cur: At,
+): At {
   let pos = cur;
   while (count-- > 0) {
     pos = findSentence(t, 1, 1, pos) ?? pos;
@@ -211,12 +39,12 @@ function findSentenceForward(
   return pos;
 }
 
-const same = (a: P, b: P): boolean => a.line === b.line && a.col === b.col;
-const before = (a: P, b: P): boolean =>
+const same = (a: At, b: At): boolean => a.line === b.line && a.col === b.col;
+const before = (a: At, b: At): boolean =>
   a.line < b.line || (a.line === b.line && a.col < b.col);
 
 /** The character range from `start` to `end`, both ends in it, as a visual selection. */
-function inclusive(t: Text, start: P, end: P): TypedRange {
+function inclusive(t: TextWalk, start: At, end: At): TypedRange {
   const text = t.line(end.line);
   return {
     type: "char",
@@ -236,18 +64,18 @@ function sentence(
   count: number,
   include: boolean,
 ): TypedRange | undefined {
-  const t = new Text(ctx.buffer);
-  const visual = isVisualMode(ctx.mode);
-  const startPos: P = {
+  const t = new TextWalk(ctx.buffer);
+  const visual = isVisual(ctx.mode);
+  const startPos: At = {
     line: cursor.head.lineNumber,
     col: cursor.head.column - 1,
   };
-  const anchor: P = {
+  const anchor: At = {
     line: cursor.anchor.lineNumber,
     col: cursor.anchor.column - 1,
   };
   let cur = findSentence(t, 1, 1, startPos) ?? { ...startPos };
-  const pos: P = { ...startPos };
+  const pos: At = { ...startPos };
   let extend = visual && !same(startPos, anchor);
 
   for (;;) {
@@ -258,7 +86,7 @@ function sentence(
       let atStart = true;
       t.decl(pos);
       while (before(pos, cur)) {
-        if (!isWhite(t.at(pos))) {
+        if (!isBlank(t.at(pos))) {
           atStart = false;
           break;
         }
@@ -271,7 +99,7 @@ function sentence(
       }
       for (let n = include ? count * 2 : count; n > 0; n--) {
         if (atStart) findFirstBlank(t, cur);
-        if (!atStart || (!include && !isWhite(t.at(cur))))
+        if (!atStart || (!include && !isBlank(t.at(cur))))
           cur = findSentence(t, -1, 1, cur) ?? cur;
         atStart = !atStart;
       }
@@ -284,7 +112,7 @@ function sentence(
       if (!same(pos, cur)) {
         atStart = false;
         while (before(pos, cur)) {
-          if (!isWhite(t.at(pos))) {
+          if (!isBlank(t.at(pos))) {
             atStart = true;
             break;
           }
@@ -299,7 +127,7 @@ function sentence(
     }
 
     // If the cursor started on a blank, is it just before the start of the next sentence?
-    while (isWhite(t.at(pos))) t.incl(pos);
+    while (isBlank(t.at(pos))) t.incl(pos);
     let startBlank: boolean;
     if (same(pos, cur)) {
       startBlank = true;
@@ -322,8 +150,8 @@ function sentence(
     if (include) {
       if (startBlank) {
         findFirstBlank(t, cur);
-        if (isWhite(t.at(cur))) t.decl(cur);
-      } else if (!isWhite(t.at(cur))) findFirstBlank(t, startPos);
+        if (isBlank(t.at(cur))) t.decl(cur);
+      } else if (!isBlank(t.at(cur))) findFirstBlank(t, startPos);
     }
 
     if (visual) {
@@ -336,7 +164,7 @@ function sentence(
     }
 
     // Include a newline after the sentence, if there is one.
-    const end: P = { ...cur };
+    const end: At = { ...cur };
     const r = t.incl(end);
     const from = { lineNumber: startPos.line, column: startPos.col + 1 };
     if (r === -1) return inclusive(t, startPos, cur);

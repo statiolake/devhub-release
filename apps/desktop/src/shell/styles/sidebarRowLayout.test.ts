@@ -3,13 +3,12 @@
  * and a narrow row drops whole marks instead of clipping the folder.
  */
 
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
-const css = readFileSync(
+const css = readSheet(
   fileURLToPath(new URL("./shell.css", import.meta.url)),
-  "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 
 describe("Workspace row layout", () => {
@@ -38,6 +37,21 @@ describe("Workspace row layout", () => {
     expect(css).toMatch(
       /\.row-text > :is\(\.row-branch, \.row-name, \.row-note\):last-child\s*\{[^}]*flex:\s*1 0 6em/,
     );
+  });
+
+  it("hides the dash by what shows the row's buttons, and keeps its place", () => {
+    for (const state of ["hover", "focus-within"]) {
+      expect(css).toMatch(
+        new RegExp(
+          `\\.sidebar-row:${state} \\.row-action-button,[^{}]*\\{\\s*opacity: 1;`,
+        ),
+      );
+      expect(css).toMatch(
+        new RegExp(
+          `\\.sidebar-row:${state} \\.row-terminal-activity > \\[data-status="unknown"\\][^{}]*\\{\\s*opacity: 0;`,
+        ),
+      );
+    }
   });
 
   it("drops the Issue mark whole in a narrow row", () => {

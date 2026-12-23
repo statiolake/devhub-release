@@ -1,89 +1,78 @@
 /**
- * Every chord there is, on one sheet.
+ * The key help: every key there is, found by typing.
  *
  * `Cmd+Q ?`. **Nothing here is written down.** The rows arrive from main, built
  * from the command registry (`model/commands.ts`) and from the table actually
- * in effect — so a person who rebound a key reads their own keyboard rather
- * than DevHub's shipped one, and a command added later appears without anybody
- * remembering to add it. A hand-written help sheet is a second table to keep in
- * step with the first, and it is always the one that is out of date.
+ * in effect (`model/chordHelp.ts`), so a person who rebound a key reads their
+ * own keyboard, and a command added later appears without anybody
+ * remembering to add it.
  *
- * Not a picker, and that is the exception rather than a lapse: a picker is for
- * choosing, and there is nothing here to choose. It is a reference you read and
- * close.
+ * It is the one picker: grouped by what one does while nothing is typed,
+ * narrowed by a name, an English name or a key, moved through by the
+ * picker's keys. Return runs the row, as its key would.
  */
 
-import { createPortal } from "react-dom";
-import { useFloatHost } from "../components/shell/floatHost";
-import { useInitialFocus } from "./initialFocus";
-import type { ChordHelpRowWire } from "../../ipc/contract";
+import { commandTitle } from "../../model/commands";
+import { useMemo } from "react";
+import type { ChordHelpRowWire } from "../../ipc/modals";
+import { searchText } from "../../model/fuzzy";
 import { displayKeys } from "../../model/keyNotation";
-import { useKeysOffPanes } from "../window/keysOffPanes";
+import { Picker, type PickerItem } from "../components/shell/Picker";
 
 export interface ChordHelpProps {
   readonly rows: readonly ChordHelpRowWire[];
-  readonly onDismiss: () => void;
+  /** The index of the row to run, or nothing when the help was closed. */
+  readonly onDismiss: (chosen?: number) => void;
+}
+
+function Keys({ chord }: { readonly chord: string }) {
+  const last = chord.lastIndexOf(" ") + 1;
+  return (
+    <kbd className="mac-keycap">
+      {last === 0 ? null : (
+        <span className="picker-keys-before">{chord.slice(0, last)}</span>
+      )}
+      {chord.slice(last)}
+    </kbd>
+  );
 }
 
 export function ChordHelp({ rows, onDismiss }: ChordHelpProps) {
-  const host = useFloatHost();
-  useKeysOffPanes();
-  // The sheet takes the keyboard so that Escape reaches it. Nothing else on
-  // this layer is focusable while it stands, so there is nowhere for a key to
-  // go that is not here.
-  const sheet = useInitialFocus<HTMLDivElement>();
-
-  return createPortal(
-    <div
-      className="picker-layer mac"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onDismiss();
+  const items = useMemo(
+    (): readonly PickerItem[] =>
+      rows.map((row, index) => {
+        const chords = row.chords.map((chord) => displayKeys(chord));
+        return {
+          id: String(index),
+          label: row.label,
+          ...(row.also === undefined ? {} : { description: row.also }),
+          searchText: searchText([row.label, row.also ?? "", ...chords]),
+          group: row.group,
+          accessory: () => (
+            <span className="picker-keys">
+              {row.needs}
+              {chords.map((chord) => (
+                <Keys key={chord} chord={chord} />
+              ))}
+            </span>
+          ),
+        };
+      }),
+    [rows],
+  );
+  return (
+    <Picker
+      preview="none"
+      title={commandTitle("show_chord_help")}
+      question="プレフィックスのキーを押して離し、次のキーを押します。名前かキーで絞り込み、Return で実行できます。"
+      items={items}
+      emptyNoMatch="一致するキーはありません。キーのないコマンドは、コマンドラインから実行できます。"
+      onChoose={({ id }) => {
+        onDismiss(Number(id));
       }}
-    >
-      <div
-        ref={sheet}
-        className="picker chord-help"
-        role="dialog"
-        aria-modal="true"
-        aria-label="キーボードショートカット"
-        tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" || event.key === "Enter") {
-            event.preventDefault();
-            onDismiss();
-          }
-        }}
-      >
-        <h1 className="chord-help-title">キーボードショートカット</h1>
-        <p className="chord-help-note">
-          DevHub のコマンドはすべて 2 打鍵: プレフィックスの後に 1
-          キー。何にも対応しないキーはコードをキャンセルし、どこにも届きません。
-        </p>
-        <ul className="chord-help-rows">
-          {rows.map((row) => (
-            <li key={row.commandId} className="chord-help-row">
-              <span className="chord-help-keys">
-                {row.chords.map((chord) => (
-                  <kbd key={chord}>{displayKeys(chord)}</kbd>
-                ))}
-              </span>
-              <span className="chord-help-label">
-                {row.label}
-                {row.needs ? (
-                  <span className="chord-help-needs"> {row.needs}</span>
-                ) : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <div className="picker-footer chord-help-footer">
-          <button type="button" className="mac-button" onClick={onDismiss}>
-            完了
-          </button>
-        </div>
-      </div>
-    </div>,
-    host,
+      onCancel={() => {
+        onDismiss();
+      }}
+    />
   );
 }

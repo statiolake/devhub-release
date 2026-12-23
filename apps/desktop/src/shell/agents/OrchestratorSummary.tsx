@@ -3,8 +3,9 @@ import {
   troubleStoppedTasks,
 } from "../components/StatusMark";
 import { useRef, type RefObject } from "react";
-import type { OrchestratorBoardWire } from "../../ipc/contract";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import {
+  byState,
   TASK_STATE_DISPLAY_WORDS,
   type TaskStateKind,
 } from "../../model/taskState";
@@ -58,17 +59,11 @@ interface Group {
 }
 
 export function summaryGroups(
-  board: Pick<
-    OrchestratorBoardWire,
-    "answer" | "inProgress" | "waiting" | "plan"
-  >,
+  board: Pick<OrchestratorBoardWire, "tasks" | "plan">,
 ): readonly Group[] {
-  const tally = new Map<string, number>();
-  for (const task of [...board.answer, ...board.inProgress, ...board.waiting]) {
-    const kind = task.plan.place?.kind;
-    if (kind === undefined) continue;
-    tally.set(kind, (tally.get(kind) ?? 0) + 1);
-  }
+  const tally = new Map(
+    byState(board.tasks).map((one) => [one.state, one.tasks.length]),
+  );
   const of = (state: Exclude<TaskStateKind, "done">): Count => ({
     state,
     label: TASK_STATE_DISPLAY_WORDS[state],
@@ -131,10 +126,7 @@ export function GraphSummary({
   board,
   graph,
 }: {
-  readonly board: Pick<
-    OrchestratorBoardWire,
-    "answer" | "inProgress" | "waiting" | "plan"
-  >;
+  readonly board: Pick<OrchestratorBoardWire, "tasks" | "plan">;
   readonly graph: RefObject<HTMLElement | null>;
 }) {
   // The node a count last put the keys on, so the next press goes on.
@@ -176,7 +168,7 @@ export function GraphSummary({
         ? { text: first.label, count: first.count }
         : { text: `${group.name} ${first.short}` }),
       tooltip: `${group.title}${queued > 0 ? `。キュー待ち ${String(queued)} 件` : ""}${
-        first.count === 0 ? "（なし）" : "。押すと次のノードに移動"
+        first.count === 0 ? "。いまはなし" : "。押すと次のノードに移動"
       }`,
       press: () => {
         jump(first.state);

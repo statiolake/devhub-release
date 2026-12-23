@@ -48,12 +48,12 @@ describe("devhub --tell usage", () => {
 			now,
 		);
 		expect(text.split("\n")).toEqual([
-			"claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 by an Agent (3 min ago) · last attempt: 429 from the endpoint",
-			"codex: no plan limits · read 14:01 (4 min ago)",
+			"claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 by an Agent (3m ago) · last attempt: 429 from the endpoint",
+			"codex: no plan limits · read 14:01 (4m ago)",
 		]);
 	});
 
-	it("says a window that has reset, a command not on this Mac, and nothing read", () => {
+	it("says a window that has reset, a command not on this machine, and nothing read", () => {
 		expect(
 			usageText(
 				{
@@ -71,8 +71,8 @@ describe("devhub --tell usage", () => {
 				now,
 			).split("\n"),
 		).toEqual([
-			"claude: 5-hour reset 14:00 (was 85%) · read 12:05 (2 h ago)",
-			"codex: not read: its command is not on this Mac",
+			"claude: 5-hour reset 14:00 (was 85%) · read 12:05 (2h ago)",
+			"codex: not read: its command is not on this machine",
 		]);
 		expect(usageText({ clis: [{ cli: "codex" }] }, now)).toBe(
 			"codex: not known yet · never read",
@@ -200,17 +200,29 @@ describe("devhub --tell usage: Claude's extra usage", () => {
 	});
 });
 
-describe("the Claude API key, yes or no", () => {
+describe("the Claude API key", () => {
 	const now = Date.parse("2026-11-05T14:05:00Z");
 	it("says whether it is registered, never the key", () => {
-		expect(usageText({ claudeApiKey: false, clis: [] }, now)).toContain(
+		expect(usageText({ claudeApiKey: "missing", clis: [] }, now)).toContain(
 			"claude API key: not registered",
 		);
-		expect(usageText({ claudeApiKey: true, clis: [] }, now)).toBe(
+		expect(usageText({ claudeApiKey: "registered", clis: [] }, now)).toBe(
 			"claude API key: registered",
 		);
 		expect(
-			usageJson({ claudeApiKey: true, clis: [] }, now).claudeApiKey,
+			usageJson({ claudeApiKey: "registered", clis: [] }, now).claudeApiKey,
 		).toEqual({ registered: true });
+		expect(
+			usageJson({ claudeApiKey: "missing", clis: [] }, now).claudeApiKey,
+		).toEqual({ registered: false });
+	});
+	it("says why it cannot be told, never that it is not registered", () => {
+		const report = { claudeApiKey: { unread: "it is locked" }, clis: [] };
+		const text = usageText(report, now);
+		expect(text).toContain("claude API key: cannot be read: it is locked");
+		expect(text).not.toContain("not registered");
+		expect(usageJson(report, now).claudeApiKey).toEqual({
+			unread: "it is locked",
+		});
 	});
 });

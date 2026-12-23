@@ -1,42 +1,55 @@
 /**
- * The command line's history on disk (`docs/keybindings.md` "Where it is
- * typed"): the lines run, oldest first, kept across restarts in one file
- * of the profile's folder. The list in memory is the fact while DevHub
- * runs; the file is read once at start and written after each line.
+ * The command line's history (`docs/keybindings.md` "Where it is typed"):
+ * the lines run, oldest first, kept across restarts in one file of the
+ * profile's folder. The list in memory is the fact while DevHub runs; the
+ * file is read once at the start and follows it (`storage/keptFile.ts`).
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import type { FileSaid } from "../storage/fileSaid.js";
+import { join } from "node:path";
 import { pushHistory } from "../../model/lineHistory.js";
+import { KeptFile } from "../storage/keptFile.js";
+import { JsonShapeRefused } from "../storage/jsonFile.js";
+import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
-const FILE = "command-line-history.json";
+export class CommandLineHistory {
+	readonly #lines: KeptFile<readonly string[]>;
 
-export function historyPath(userDataPath: string): string {
-	return join(userDataPath, FILE);
-}
-
-/** The lines kept; none where there is no file yet. A file that is not a list of lines is said, never read as empty in silence. */
-export function readHistory(path: string): readonly string[] {
-	let text: string;
-	try {
-		text = readFileSync(path, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-		throw error;
+	constructor(userDataPath: string) {
+		this.#lines = new KeptFile(
+			join(userDataPath, USER_DATA_FILES.commandLineHistory),
+			{
+				empty: [],
+				decode: decodeLines,
+				text: (lines) => `${JSON.stringify(lines)}\n`,
+				lost: "コマンドラインの履歴は空から始めます",
+			},
+		);
 	}
-	const read: unknown = JSON.parse(text);
-	if (!Array.isArray(read) || read.some((one) => typeof one !== "string"))
-		throw new Error(`${path} is not a list of command lines`);
-	// By the one rule: each line once, the newest last, no more than it keeps.
-	let lines: readonly string[] = [];
-	for (const one of read as string[]) lines = pushHistory(lines, one);
-	return lines;
+
+	/** Why the file could not be read, for the person to be told. */
+	get refused(): FileSaid | undefined {
+		return this.#lines.refused;
+	}
+
+	/** The lines run, oldest first, each once. */
+	get lines(): readonly string[] {
+		return this.#lines.value;
+	}
+
+	/** `line` was run: the newest now. */
+	push(line: string): void {
+		this.#lines.value = pushHistory(this.#lines.value, line);
+		this.#lines.changed();
+	}
 }
 
-/** Written whole, beside itself and renamed: a reader never sees half. */
-export function writeHistory(path: string, lines: readonly string[]): void {
-	mkdirSync(dirname(path), { recursive: true });
-	const beside = `${path}.${String(process.pid)}.tmp`;
-	writeFileSync(beside, `${JSON.stringify(lines)}\n`, { mode: 0o600 });
-	renameSync(beside, path);
+/** By the one rule: each line once, the newest last, no more than it keeps. */
+function decodeLines(value: unknown): readonly string[] {
+	if (!Array.isArray(value) || value.some((one) => typeof one !== "string"))
+		throw new JsonShapeRefused("it is not a list of command lines");
+	return (value as string[]).reduce<readonly string[]>(
+		(lines, line) => pushHistory(lines, line),
+		[],
+	);
 }

@@ -4,8 +4,8 @@
  *
  * The script sees `page` (its current tab), `browser`, `context` and
  * `console` as globals and may `await` at the top; what it `return`s comes
- * back as the result, with what it logged. It runs in a context with no
- * Node in it, in a worker of its own (`scriptWorker.ts`).
+ * back as the result, with what it logged. It runs in a sandboxed page of its
+ * own (`scriptPage.ts`), and what it can do is what it asks for here.
  *
  * Every call it makes comes here and goes the CLI's way: through the tab's
  * shared debugger and its allowlist, held while the person has the browser
@@ -21,23 +21,50 @@
  * says `domcontentloaded` or `commit` — as their own contract, as Playwright's do.
  */
 
-import { containerWords } from "../../model/browserContainer.js";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
-import { Worker } from "node:worker_threads";
-import { NotTheAgentsTurn } from "./control.js";
-import type { MuxClient } from "./debuggerMux.js";
-import { maskedData } from "../../model/redactions.js";
+import { programSaid } from "../../model/programSaid.js";
+import { containerWords, keeps } from "../../model/browserContainer.js";
+import { resolve } from "node:path";
+import { Script } from "node:vm";
 import {
-	agentScript,
+	type TextMatch,
+	fromScript,
+	wrapped,
+	type ScriptTab,
+	type ToScript,
+} from "../../browserScript/protocol.js";
+import { writeAgentFile } from "./agentFile.js";
+import { act, type AgentAct } from "./agentAct.js";
+import { outsideCookie } from "./cookieShapes.js";
+import type { MuxClient } from "./debuggerMux.js";
+import { handedOut } from "../secrets/handedOut.js";
+import {
+	callRefusal,
+	waitedOut,
+	WHOLE_NAMES,
+	wholeSteps,
+} from "./filledPage.js";
+import { NotAllowed } from "./policy.js";
+import {
 	type BrowserDriver,
 	type DriverAnswer,
 	type DriverCaller,
 } from "./driver.js";
-import { fillLogin, screenshotRefusal } from "./loginFill.js";
-import { agentNavigable, notNavigableMessage } from "./policy.js";
-import { API_SOURCE, WORKER_SOURCE } from "./scriptWorker.js";
+import { MODIFIER_BITS } from "./keys.js";
+import { fillLogin } from "./loginFill.js";
+import { capture, evaluate, goTo, reload } from "./pageActs.js";
+import { fillElement } from "./pageFill.js";
+import {
+	clickElement,
+	hoverElement,
+	pageSnapshot,
+	pressKey,
+	type EvaluateResult,
+} from "./pageHands.js";
+import { openScriptPage, type ScriptPage } from "./scriptPage.js";
 import { pageOf, type BrowserTab, type WorkspaceBrowser } from "./types.js";
+import { SCRIPT_MAX_TIMEOUT_MS } from "../../model/browserVerbCards.js";
+import { Refusal } from "../../model/refusal.js";
+import { failureAnswer } from "../../model/failure.js";
 
 /** One of a tab's debugger events, as a script's waits hear it. */
 type PageListener = (
@@ -84,17 +111,6 @@ export class DocumentLoads {
 	}
 }
 
-/** The longest a run may take, whatever `--timeout` says. */
-export const SCRIPT_MAX_TIMEOUT_MS = 10 * 60_000;
-export const SCRIPT_DEFAULT_TIMEOUT_MS = 60_000;
-
-/** A tab as the script's API knows it. */
-export interface ScriptTab {
-	readonly id: number;
-	readonly url: string;
-	readonly incognito: boolean;
-}
-
 /** What DevHub does for a script: each call, and the tabs as they are now. */
 export interface ScriptPort {
 	call(op: string, args: Record<string, unknown>): Promise<unknown>;
@@ -115,36 +131,29 @@ export interface ScriptOutcome {
 /** A run under way: ends on its own, or stopped. */
 export interface ScriptRun {
 	readonly done: Promise<ScriptOutcome>;
-	/** Stop it now: the worker is terminated mid-statement. */
+	/** Stop it now: its page goes, mid-statement. */
 	stop(why: string): void;
 	/** Tell the script of a tab that opened from another (`page.on('popup')`). */
 	popup(page: number, opener: number): void;
 }
 
-/** Run a script's text in a worker of its own, against `port`. */
+/** Run a script's text in a page of its own (`openPage`), against `port`. */
 export function startScript(
 	source: string,
 	filename: string,
 	port: ScriptPort,
 	timeoutMs: number,
+	openPage: () => ScriptPage = openScriptPage,
 ): ScriptRun {
 	const logs: string[] = [];
-	const worker = new Worker(WORKER_SOURCE, {
-		eval: true,
-		workerData: {
-			source,
-			filename,
-			api: API_SOURCE,
-			tabs: JSON.stringify({
-				tabs: port.tabs(),
-				current: port.current() ?? null,
-			}),
-		},
-		env: {},
-		stdout: true,
-		stderr: true,
-		resourceLimits: { maxOldGenerationSizeMb: 256 },
-	});
+	const wrong = syntaxError(source, filename);
+	if (wrong !== undefined)
+		return {
+			done: Promise.resolve({ ok: false, logs, ...wrong }),
+			stop: () => undefined,
+			popup: () => undefined,
+		};
+	const page = openPage();
 	let settle: (outcome: ScriptOutcome) => void = () => undefined;
 	let ended = false;
 	const done = new Promise<ScriptOutcome>((resolve) => {
@@ -152,7 +161,7 @@ export function startScript(
 			if (ended) return;
 			ended = true;
 			clearTimeout(timer);
-			void worker.terminate();
+			page.close();
 			resolve(outcome);
 		};
 	});
@@ -164,77 +173,85 @@ export function startScript(
 			),
 		timeoutMs,
 	);
-	worker.on(
-		"message",
-		(message: { t: string; id?: number; op?: string; text?: string }) => {
-			if (ended) return;
-			if (message.t === "log") {
-				logs.push(message.text ?? "");
-				if (logs.length > 1000) logs.splice(0, 100);
-			} else if (message.t === "done") {
-				const answer = JSON.parse(message.text ?? "{}") as {
-					ok: boolean;
-					value?: string;
-					message?: string;
-					stack?: string;
-				};
-				settle({ ...answer, logs });
-			} else if (message.t === "call") {
-				const id = message.id!;
-				let args: Record<string, unknown>;
-				try {
-					args = JSON.parse(message.text ?? "{}") as Record<string, unknown>;
-				} catch {
-					args = {};
-				}
-				port.call(message.op ?? "", args).then(
-					(value) => reply(id, true, { value: value ?? null }),
-					(failure: unknown) =>
-						reply(id, false, {
-							message:
-								failure instanceof Error ? failure.message : String(failure),
-						}),
-				);
-			}
-		},
-	);
-	const reply = (id: number, ok: boolean, body: Record<string, unknown>) => {
-		if (ended) return;
-		worker.postMessage({
-			t: "reply",
-			id,
-			ok,
-			text: JSON.stringify({ ...body, tabs: port.tabs() }),
-		});
+	const post = (message: ToScript): void => {
+		if (!ended) page.post(message);
 	};
-	worker.on("error", (error) =>
-		settle({ ok: false, logs, message: error.message, stack: error.stack }),
-	);
-	worker.on("exit", () =>
-		settle({ ok: false, logs, message: "スクリプトのワーカーが終了した。" }),
+	const hear = (data: unknown): void => {
+		if (ended) return;
+		const said = fromScript(data);
+		if (said === undefined) {
+			stop("スクリプトのページが DevHub に読めないものを送ったので止めた。");
+			return;
+		}
+		if (said.kind === "log") {
+			logs.push(said.text);
+			if (logs.length > 1000) logs.splice(0, 100);
+		} else if (said.kind === "done") {
+			const { kind: _done, ...outcome } = said;
+			settle({ ...outcome, logs });
+		} else
+			void answer(said.op, said.args).then(
+				(value) =>
+					post({
+						kind: "reply",
+						id: said.id,
+						ok: true,
+						value: value ?? null,
+						tabs: port.tabs(),
+					}),
+				(failure: unknown) =>
+					post({
+						kind: "reply",
+						id: said.id,
+						ok: false,
+						message: failureAnswer(failure),
+						tabs: port.tabs(),
+					}),
+			);
+	};
+	const answer = async (op: string, args: string): Promise<unknown> =>
+		port.call(op, JSON.parse(args) as Record<string, unknown>);
+	page.run(
+		{
+			source,
+			filename,
+			tabs: port.tabs(),
+			current: port.current() ?? null,
+		},
+		hear,
+		(reason) => stop(`スクリプトのページが終了した (${reason})。`),
 	);
 	return {
 		done,
 		stop,
-		popup: (page, opener) => {
-			if (ended) return;
-			worker.postMessage({
-				t: "event",
-				text: JSON.stringify({
-					type: "popup",
-					page,
-					opener,
-					tabs: port.tabs(),
-				}),
-			});
-		},
+		popup: (popup, opener) =>
+			post({ kind: "popup", page: popup, opener, tabs: port.tabs() }),
 	};
+}
+
+/**
+ * What is wrong with the script's text, by its file's lines, found by
+ * reading it: nothing of it runs here.
+ */
+function syntaxError(
+	source: string,
+	filename: string,
+): { message: string; stack?: string } | undefined {
+	try {
+		new Script(wrapped(source), { filename });
+		return undefined;
+	} catch (failure) {
+		if (!(failure instanceof SyntaxError)) throw failure;
+		return {
+			message: failure.message,
+			...(failure.stack === undefined ? {} : { stack: failure.stack }),
+		};
+	}
 }
 
 // ------------------------------------------------------------ DevHub's side
 
 /** A step of a locator, as the API sends it. */
-type TextMatch = string | { readonly source: string; readonly flags: string };
 interface LocatorStep {
 	readonly kind: "css" | "role" | "text" | "label" | "nth";
 	readonly selector?: string;
@@ -256,11 +273,14 @@ interface LocatorStep {
  */
 const RESOLVE = String.raw`function (steps) {
   const norm = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
-  const test = (value, want, exact) => {
+  const test = (value, want, { exact, whole }) => {
     value = norm(value);
     if (want && typeof want === "object") return new RegExp(want.source, want.flags.replace("g", "")).test(value);
     want = norm(want);
-    return exact ? value === want : value.toLowerCase().includes(want.toLowerCase());
+    if (exact) return value === want;
+    value = value.toLowerCase();
+    want = want.toLowerCase();
+    return whole ? value === want : value.includes(want);
   };
   const hidden = (el) => {
     if (el.closest('[aria-hidden="true"]')) return true;
@@ -353,15 +373,15 @@ const RESOLVE = String.raw`function (steps) {
         let ok = true;
         if (step.kind === "role") {
           ok = roleOf(el) === step.role && (step.includeHidden === true || !hidden(el));
-          if (ok && step.name !== undefined) ok = test(nameOf(el), step.name, step.exact);
+          if (ok && step.name !== undefined) ok = test(nameOf(el), step.name, step);
           if (ok && step.checked !== undefined) ok = (el.checked === true || el.getAttribute("aria-checked") === "true") === step.checked;
           if (ok && step.disabled !== undefined) ok = (el.disabled === true || el.getAttribute("aria-disabled") === "true") === step.disabled;
           if (ok && step.level !== undefined) ok = Number((el.localName.match(/^h([1-6])$/) || [])[1] || el.getAttribute("aria-level")) === step.level;
         } else if (step.kind === "text") {
-          ok = test(textOf(el), step.text, step.exact) && ![...el.children].some((child) => !SKIP.has(child.localName) && test(textOf(child), step.text, step.exact));
+          ok = test(textOf(el), step.text, step) && ![...el.children].some((child) => !SKIP.has(child.localName) && test(textOf(child), step.text, step));
         } else if (step.kind === "label") {
           if (el.localName === "label") ok = false;
-          else ok = labelsOf(el).some((one) => test(one, step.text, step.exact));
+          else ok = labelsOf(el).some((one) => test(one, step.text, step));
         }
         if (ok) found.add(el);
       }
@@ -413,7 +433,7 @@ class ScriptHost implements ScriptPort {
 		return this.browser.tabs().map((tab) => ({
 			id: tab.id,
 			url: pageOf(tab).url,
-			incognito: tab.incognito,
+			incognito: !keeps(tab.container),
 		}));
 	}
 
@@ -434,7 +454,7 @@ class ScriptHost implements ScriptPort {
 	private tab(id: unknown): BrowserTab {
 		const tab = this.browser.tabs().find((one) => one.id === id);
 		if (tab === undefined)
-			throw new Error(
+			throw new Refusal(
 				"そのページは閉じている。開いているページは browser.tabs() で見る。",
 			);
 		return tab;
@@ -499,67 +519,26 @@ class ScriptHost implements ScriptPort {
 				};
 				timer = setTimeout(() => {
 					cancel();
-					reject(new Error(`${what}: Timeout ${String(timeout)}ms exceeded.`));
+					reject(
+						new Refusal(`${what}: Timeout ${String(timeout)}ms exceeded.`),
+					);
 				}, timeout);
 				check();
 			});
 		return { loaded, cancel };
 	}
 
-	/** One action of the script's: held while the person has the browser, and logged. */
-	private async act<T>(
-		tab: BrowserTab,
-		action: string,
-		target: string | undefined,
-		textLength: number | undefined,
-		run: () => Promise<T>,
-	): Promise<T> {
-		const record = (outcome: "ok" | "refused" | "failed", detail?: string) =>
-			this.browser.audit.record({
-				agentId: this.caller.agentId,
-				road: "script",
-				tab: tab.id,
-				url: tab.contents.getURL(),
-				action,
-				...(target === undefined ? {} : { target }),
-				...(textLength === undefined ? {} : { textLength }),
-				...(detail === undefined ? {} : { detail }),
-				outcome,
-			});
-		try {
-			const value = await this.browser.control.held(
-				`${action}${target === undefined ? "" : ` ${target}`}`,
-				async () => {
-					// Stopped while it waited for the person: nothing more is done.
-					if (this.stopped !== undefined) throw new Error(this.stopped);
-					this.browser.touch(tab, this.caller.agentId);
-					return run();
-				},
-			);
-			record("ok");
-			return value;
-		} catch (failure) {
-			const why = failure instanceof Error ? failure.message : String(failure);
-			record(failure instanceof NotTheAgentsTurn ? "refused" : "failed", why);
-			throw failure;
-		}
-	}
-
 	/**
-	 * One call of the script's, its answer masked before the script sees it
+	 * One call of the script's, its answer or failure masked before the script sees it
 	 * (`docs/secrets.md`, "Masking"): a script can transform what it reads
 	 * (a field's value, the page's text) before it returns it, so the mask
 	 * comes first, here.
 	 */
 	async call(op: string, args: Record<string, unknown>): Promise<unknown> {
-		const redactions = this.driver.secrets?.credentials?.redactions;
 		try {
-			const value = await this.perform(op, args);
-			return redactions === undefined ? value : maskedData(value, redactions);
+			return handedOut.masked(await this.perform(op, args));
 		} catch (failure: unknown) {
-			if (redactions !== undefined && failure instanceof Error)
-				failure.message = redactions.apply(failure.message);
-			throw failure;
+			throw handedOut.masked(failure);
 		}
 	}
 
@@ -567,92 +546,106 @@ class ScriptHost implements ScriptPort {
 		op: string,
 		args: Record<string, unknown>,
 	): Promise<unknown> {
-		if (this.stopped !== undefined) throw new Error(this.stopped);
-		switch (op) {
-			case "sleep": {
-				const ms = Math.max(
-					0,
-					Math.min(Number(args["ms"]) || 0, SCRIPT_MAX_TIMEOUT_MS),
-				);
-				await new Promise((done) => setTimeout(done, ms));
-				return null;
-			}
-			case "tabs":
-				return null;
-			case "newTab": {
-				const url = String(args["url"]);
-				if (!agentNavigable(url))
-					throw new Error(`browser.newTab: ${notNavigableMessage(url)}`);
-				const shut = this.gate();
-				if (shut !== undefined) throw new NotTheAgentsTurn(shut);
-				await this.browser.control.held("タブを開いている", async () => {
-					if (this.stopped !== undefined) throw new Error(this.stopped);
-					return null;
-				});
-				const tab = await this.browser.openTab(url, {
-					disposition: "foreground",
-					incognito: args["incognito"] === true,
-					...(typeof args["container"] === "string"
-						? { named: args["container"] }
-						: {}),
-				});
-				this.browser.touch(tab, this.caller.agentId);
-				this.browser.audit.record({
-					agentId: this.caller.agentId,
-					road: "script",
-					tab: tab.id,
-					url,
-					action: "newTab",
-					...(tab.incognito ? { detail: containerWords(tab) } : {}),
-					outcome: "ok",
-				});
-				return {
-					id: tab.id,
-					url: tab.contents.getURL(),
-					incognito: tab.incognito,
-				};
-			}
-			case "cookies": {
-				const urls = (args["urls"] as unknown[] | undefined) ?? [];
-				const all = await this.browser.cookies();
-				const hosts = urls.map((one) => {
-					try {
-						return new URL(String(one)).hostname;
-					} catch {
-						return String(one);
-					}
-				});
-				return all
-					.filter(
-						(cookie) =>
-							hosts.length === 0 ||
-							hosts.some((host) => {
-								const domain = (cookie.domain ?? "").replace(/^\./u, "");
-								return host === domain || host.endsWith(`.${domain}`);
-							}),
-					)
-					.map((cookie) => ({
-						name: cookie.name,
-						value: cookie.value,
-						domain: cookie.domain ?? "",
-						path: cookie.path ?? "/",
-						expires: cookie.expirationDate ?? -1,
-						httpOnly: cookie.httpOnly ?? false,
-						secure: cookie.secure ?? false,
-						sameSite: cookie.sameSite ?? "unspecified",
-					}));
-			}
-			default:
-				return this.pageCall(op, args);
+		this.running();
+		if (op === "tabs") return null;
+		if (op === "sleep") {
+			const ms = Math.max(
+				0,
+				Math.min(Number(args["ms"]) || 0, SCRIPT_MAX_TIMEOUT_MS),
+			);
+			await new Promise((done) => setTimeout(done, ms));
+			return null;
 		}
+		const asked = actOf(op, args);
+		return act(
+			this.browser,
+			{ agentId: this.caller.agentId, road: "script", ...asked },
+			async (doing) => {
+				// Stopped while it waited for the person: nothing more is done.
+				this.running();
+				if (op === "newTab") {
+					const tab = await this.browser.openTab(String(args["url"]), {
+						disposition: "foreground",
+						incognito: args["incognito"] === true,
+						...(typeof args["container"] === "string"
+							? { named: args["container"] }
+							: {}),
+					});
+					doing.on(tab);
+					if (!keeps(tab.container))
+						doing.about(tab, containerWords(tab.container));
+					return {
+						id: tab.id,
+						url: tab.contents.getURL(),
+						incognito: !keeps(tab.container),
+					};
+				}
+				if (op === "cookies") return this.cookies(args);
+				const tab = this.tab(args["page"]);
+				if (asked.quiet === true) doing.about(tab);
+				else doing.on(tab);
+				return this.pageCall(op, args, tab, await this.client(tab));
+			},
+		);
 	}
 
+	/** Nothing more is done for a run that has ended or was stopped. */
+	private running(): void {
+		if (this.stopped !== undefined) throw new Refusal(this.stopped);
+	}
+
+	private async cookies(args: Record<string, unknown>): Promise<unknown> {
+		const urls = (args["urls"] as unknown[] | undefined) ?? [];
+		const all = await this.browser.cookies();
+		const hosts = urls.map((one) => {
+			try {
+				return new URL(String(one)).hostname;
+			} catch {
+				return String(one);
+			}
+		});
+		return (
+			all
+				.filter(
+					(cookie) =>
+						hosts.length === 0 ||
+						hosts.some((host) => {
+							const domain = (cookie.domain ?? "").replace(/^\./u, "");
+							return host === domain || host.endsWith(`.${domain}`);
+						}),
+				)
+				// Playwright names Chromium's default where the site named none.
+				.map((cookie) => ({ sameSite: "Lax", ...outsideCookie(cookie) }))
+		);
+	}
+
+	/** One call on a page, held to what a page DevHub filled a secret into gives (`filledPage.ts`). */
 	private async pageCall(
 		op: string,
 		args: Record<string, unknown>,
+		tab: BrowserTab,
+		client: MuxClient,
 	): Promise<unknown> {
-		const tab = this.tab(args["page"]);
-		const client = await this.client(tab);
+		const { guard } = tab.mux;
+		const fills = guard.fills();
+		const held = callRefusal(
+			op === "locator" ? `locator.${String(args["action"])}` : op,
+		);
+		if (held !== undefined && guard.locked())
+			throw new NotAllowed(`${held}${guard.where()}`);
+		const answer = await this.pageOp(op, args, tab, client);
+		// A secret was filled in while it was under way.
+		if (held !== undefined && guard.filledSince(fills))
+			throw new NotAllowed(held);
+		return answer;
+	}
+
+	private async pageOp(
+		op: string,
+		args: Record<string, unknown>,
+		tab: BrowserTab,
+		client: MuxClient,
+	): Promise<unknown> {
 		const timeout = Math.max(0, Number(args["timeout"] ?? 30_000));
 		switch (op) {
 			case "url":
@@ -661,55 +654,43 @@ class ScriptHost implements ScriptPort {
 				return tab.contents.getTitle();
 			case "goto":
 			case "reload": {
-				const url = op === "goto" ? String(args["url"]) : tab.contents.getURL();
-				if (op === "goto" && !agentNavigable(url))
-					throw new Error(`page.goto: ${notNavigableMessage(url)}`);
-				return this.act(tab, op, url, undefined, async () => {
-					const until = String(args["waitUntil"] ?? "load");
-					if (!["load", "domcontentloaded", "commit"].includes(until))
-						throw new Error(
-							`page.${op}: waitUntil ${JSON.stringify(until)} は DevHub のブラウザでは使えない。使えるのは 'load'・'domcontentloaded'・'commit'。`,
-						);
-					// Heard from before the command, since its document may load
-					// before the command answers; and only that document's load
-					// counts — a new tab's about:blank can still be loading.
-					const waiting =
-						until === "commit"
-							? undefined
-							: this.documentLoad(
-									tab,
-									until === "load"
-										? "Page.loadEventFired"
-										: "Page.domContentEventFired",
-									timeout,
-									`page.${op}`,
-								);
-					try {
-						// Reload: whichever document the main frame commits next.
-						let loaderId: string | undefined;
-						if (op === "goto") {
-							const result = (await client.send("Page.navigate", { url })) as {
-								errorText?: string;
-								loaderId?: string;
-							};
-							if (result.errorText !== undefined && result.errorText.length > 0)
-								throw new Error(`page.goto: ${result.errorText} at ${url}`);
-							// None: a navigation within the document (a #fragment),
-							// done as it answers; no document loads.
-							if (result.loaderId === undefined) return null;
-							loaderId = result.loaderId;
-						} else await client.send("Page.reload", {});
-						await waiting?.loaded(loaderId);
-					} finally {
-						waiting?.cancel();
-					}
-					return null;
-				});
+				const until = String(args["waitUntil"] ?? "load");
+				if (!["load", "domcontentloaded", "commit"].includes(until))
+					throw new Refusal(
+						`page.${op}: waitUntil ${JSON.stringify(until)} は DevHub のブラウザでは使えない。使えるのは 'load'・'domcontentloaded'・'commit'。`,
+					);
+				// Heard from before the command, since its document may load
+				// before the command answers; and only that document's load
+				// counts — a new tab's about:blank can still be loading.
+				const waiting =
+					until === "commit"
+						? undefined
+						: this.documentLoad(
+								tab,
+								until === "load"
+									? "Page.loadEventFired"
+									: "Page.domContentEventFired",
+								timeout,
+								`page.${op}`,
+							);
+				try {
+					// Reload: whichever document the main frame commits next.
+					let loaderId: string | undefined;
+					if (op === "goto") {
+						loaderId = await goTo(client, String(args["url"]), "page.goto: ");
+						// A move within the document is done; no document loads.
+						if (loaderId === undefined) return null;
+					} else await reload(client);
+					await waiting?.loaded(loaderId);
+				} finally {
+					waiting?.cancel();
+				}
+				return null;
 			}
 			case "loadState": {
 				const state = String(args["state"] ?? "load");
 				if (state !== "load" && state !== "domcontentloaded")
-					throw new Error(
+					throw new Refusal(
 						`page.waitForLoadState(${JSON.stringify(state)}) は DevHub のブラウザでは使えない。使えるのは 'load' と 'domcontentloaded'。`,
 					);
 				const deadline = Date.now() + timeout;
@@ -721,11 +702,11 @@ class ScriptHost implements ScriptPort {
 					)
 						return null;
 					if (Date.now() >= deadline)
-						throw new Error(
+						throw new Refusal(
 							`page.waitForLoadState: Timeout ${String(timeout)}ms exceeded (the page is ${String(ready)}).`,
 						);
 					await new Promise((done) => setTimeout(done, 50));
-					if (this.stopped !== undefined) throw new Error(this.stopped);
+					this.running();
 				}
 			}
 			case "content":
@@ -734,87 +715,73 @@ class ScriptHost implements ScriptPort {
 					"(document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML",
 				);
 			case "ariaSnapshot":
-				return this.driver.snapshot(client);
-			case "evaluate":
-				return this.act(tab, "evaluate", undefined, undefined, async () => {
-					agentScript(tab, "Runtime.evaluate");
-					const expression = String(args["expression"]);
-					const text =
-						args["isFunction"] === true
-							? `(${expression})(${args["hasArg"] === true ? JSON.stringify(args["arg"]) : ""})`
-							: expression;
-					const result = (await client.send("Runtime.evaluate", {
-						expression: text,
-						returnByValue: true,
-						awaitPromise: true,
-					})) as EvaluateResult;
-					if (result.exceptionDetails !== undefined)
-						throw new Error(
-							`page.evaluate: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "例外"}`,
+				return pageSnapshot(client, tab.mux.guard);
+			case "evaluate": {
+				const code = String(args["expression"]);
+				const value = await evaluate(
+					tab,
+					client,
+					{
+						expression:
+							args["isFunction"] === true
+								? `(${code})(${args["hasArg"] === true ? JSON.stringify(args["arg"]) : ""})`
+								: code,
+					},
+					"page.evaluate: ",
+				);
+				return value ?? null;
+			}
+			case "screenshot": {
+				const data = await capture(tab, client, {
+					type: args["type"] === "jpeg" ? "jpeg" : "png",
+					fullPage: args["fullPage"] === true,
+				});
+				const path = args["path"];
+				if (typeof path === "string") {
+					if (!this.caller.local)
+						throw new Refusal(
+							"page.screenshot({ path }) は DevHub のあるマシンに書くが、あなたはホストで動いている。path を省き、返る base64 を使う。",
 						);
-					return result.result.value ?? null;
-				});
-			case "screenshot":
-				return this.act(tab, "screenshot", undefined, undefined, async () => {
-					const shown = await screenshotRefusal(tab);
-					if (shown !== undefined) throw new NotTheAgentsTurn(shown);
-					const type = args["type"] === "jpeg" ? "jpeg" : "png";
-					const { data } = (await client.send("Page.captureScreenshot", {
-						format: type,
-						...(type === "jpeg" ? { quality: 90 } : {}),
-						...(args["fullPage"] === true
-							? { captureBeyondViewport: true }
-							: {}),
-					})) as { data: string };
-					const path = args["path"];
-					if (typeof path === "string") {
-						if (!this.caller.local)
-							throw new Error(
-								"page.screenshot({ path }) はこの Mac に書くが、あなたはホストで動いている。path を省き、返る base64 を使う。",
-							);
-						const file = isAbsolute(path)
-							? path
-							: resolve(this.caller.cwd, path);
-						mkdirSync(dirname(file), { recursive: true });
-						writeFileSync(file, Buffer.from(data, "base64"));
-					}
-					return data;
-				});
-			case "bringToFront":
-				return this.act(tab, "bringToFront", undefined, undefined, async () => {
-					this.browser.activate(tab.id);
-					await this.driver.prepare(tab, true);
-					this.currentTab = tab.id;
-					return null;
-				});
-			case "close":
-				return this.act(tab, "close", undefined, undefined, async () => {
-					this.clients.get(tab.id)?.close();
-					this.clients.delete(tab.id);
-					this.browser.closeTab(tab.id);
-					return null;
-				});
-			case "fillLogin":
-				return this.act(tab, "fill-login", undefined, undefined, async () => {
-					const user = args["user"];
-					const outcome = await fillLogin(
-						this.driver.fillContext(tab, this.caller, "script"),
-						{
-							...(typeof user === "string" ? { user } : {}),
-							otp: args["otp"] === true,
-						},
+					writeAgentFile(
+						resolve(this.caller.cwd, path),
+						Buffer.from(data, "base64"),
+						this.caller.folder,
 					);
-					return {
-						user: outcome.data["user"],
-						filled: true,
-						...(typeof outcome.data["passwordLength"] === "number"
-							? { passwordLength: outcome.data["passwordLength"] }
-							: {}),
-						...(typeof outcome.data["codeLength"] === "number"
-							? { codeLength: outcome.data["codeLength"] }
-							: {}),
-					};
-				});
+				}
+				return data;
+			}
+			case "bringToFront": {
+				this.browser.activate(tab.id);
+				await this.driver.prepare(tab, true);
+				this.currentTab = tab.id;
+				return null;
+			}
+			case "close": {
+				this.clients.get(tab.id)?.close();
+				this.clients.delete(tab.id);
+				this.browser.closeTab(tab.id);
+				return null;
+			}
+			case "fillLogin": {
+				const user = args["user"];
+				const outcome = await fillLogin(
+					this.driver.fillContext(tab, this.caller, "script"),
+					{
+						...(typeof user === "string" ? { user } : {}),
+						otp: args["otp"] === true,
+					},
+				);
+				return {
+					user: outcome.data["user"],
+					filled: true,
+					...(typeof outcome.data["passwordLength"] === "number"
+						? { passwordLength: outcome.data["passwordLength"] }
+						: {}),
+					...(typeof outcome.data["codeLength"] === "number"
+						? { codeLength: outcome.data["codeLength"] }
+						: {}),
+				};
+			}
 			case "locator":
 				return this.locator(
 					tab,
@@ -825,7 +792,7 @@ class ScriptHost implements ScriptPort {
 					(args["args"] as Record<string, unknown>) ?? {},
 				);
 			default:
-				throw new Error(`${op} は DevHub のブラウザでは使えない。`);
+				throw new Refusal(`${op} は DevHub のブラウザでは使えない。`);
 		}
 	}
 
@@ -839,12 +806,15 @@ class ScriptHost implements ScriptPort {
 
 	/** The elements a locator matches now, as an array in the page. */
 	private async resolve(
+		tab: BrowserTab,
 		client: MuxClient,
-		steps: readonly LocatorStep[],
+		asked: readonly LocatorStep[],
 	): Promise<Resolved> {
+		const steps = tab.mux.guard.locked() ? wholeSteps(asked) : asked;
+		if ("refused" in steps) throw new NotAllowed(steps.refused);
 		for (const step of steps)
 			if (step.kind === "css" && ENGINE.test(step.selector ?? ""))
-				throw new Error(
+				throw new Refusal(
 					`${JSON.stringify(step.selector)}: DevHub のブラウザの locator() は CSS だけを取る。ほかの探し方は getByRole・getByText・getByLabel。`,
 				);
 		const result = (await client.send("Runtime.evaluate", {
@@ -855,8 +825,8 @@ class ScriptHost implements ScriptPort {
 			result.exceptionDetails !== undefined ||
 			result.result.objectId === undefined
 		)
-			throw new Error(
-				`locator を解決できなかった: ${result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text ?? "答えなし"}`,
+			throw new Refusal(
+				`locator を解決できなかった: ${programSaid(result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text ?? "答えなし")}`,
 			);
 		const arrayId = result.result.objectId;
 		const count = await this.on(
@@ -881,28 +851,31 @@ class ScriptHost implements ScriptPort {
 			awaitPromise: true,
 		})) as EvaluateResult;
 		if (result.exceptionDetails !== undefined)
-			throw new Error(
-				result.exceptionDetails.exception?.description ??
-					result.exceptionDetails.text ??
-					"例外",
+			throw new Refusal(
+				programSaid(
+					result.exceptionDetails.exception?.description ??
+						result.exceptionDetails.text ??
+						"例外",
+				),
 			);
 		return result.result.value;
 	}
 
 	/** The one element a locator matches, or why not: none, or more than one. */
 	private async only(
+		tab: BrowserTab,
 		client: MuxClient,
 		steps: readonly LocatorStep[],
 		description: string,
 		action: string,
 	): Promise<{ arrayId: string; node: number }> {
-		const { arrayId, count } = await this.resolve(client, steps);
+		const { arrayId, count } = await this.resolve(tab, client, steps);
 		if (count === 0)
-			throw new Error(
-				`locator.${action}: いま ${description} に一致する要素がない。DevHub のブラウザは要素が現れるのを待たない。ページがまだ準備中なら、先に await ${description}.waitFor() する。`,
+			throw new Refusal(
+				`locator.${action}: いま ${description} に一致する要素がない。DevHub のブラウザは要素が現れるのを待たない。ページがまだ準備中なら、先に await ${description}.waitFor() する。${tab.mux.guard.locked() ? WHOLE_NAMES : ""}`,
 			);
 		if (count > 1)
-			throw new Error(
+			throw new Refusal(
 				`locator.${action}: strict mode violation: ${description} resolved to ${String(count)} elements. 絞り込む (名前、.first()、.nth(i))。`,
 			);
 		const element = (await client.send("Runtime.callFunctionOn", {
@@ -937,12 +910,12 @@ class ScriptHost implements ScriptPort {
 			);
 		switch (action) {
 			case "count":
-				return (await this.resolve(client, steps)).count;
+				return (await this.resolve(tab, client, steps)).count;
 			case "isVisible": {
-				const { arrayId, count } = await this.resolve(client, steps);
+				const { arrayId, count } = await this.resolve(tab, client, steps);
 				if (count === 0) return false;
 				if (count > 1)
-					throw new Error(
+					throw new Refusal(
 						`locator.isVisible: strict mode violation: ${description} resolved to ${String(count)} elements.`,
 					);
 				return first(arrayId, VISIBLE);
@@ -952,7 +925,13 @@ class ScriptHost implements ScriptPort {
 			case "inputValue":
 			case "getAttribute":
 			case "isChecked": {
-				const { arrayId } = await this.only(client, steps, description, action);
+				const { arrayId } = await this.only(
+					tab,
+					client,
+					steps,
+					description,
+					action,
+				);
 				const body =
 					action === "textContent"
 						? "return el.textContent;"
@@ -972,15 +951,26 @@ class ScriptHost implements ScriptPort {
 			case "waitFor": {
 				const state = String(args["state"] ?? "visible");
 				if (!["visible", "hidden", "attached", "detached"].includes(state))
-					throw new Error(
+					throw new Refusal(
 						`locator.waitFor: state ${JSON.stringify(state)} は visible・hidden・attached・detached のどれでもない。`,
 					);
 				const timeout = Math.max(0, Number(args["timeout"] ?? 30_000));
 				const deadline = Date.now() + timeout;
 				for (;;) {
-					const { arrayId, count } = await this.resolve(client, steps);
+					// Nothing is asked of a page a secret was filled into: it is
+					// waited out first.
+					if (tab.mux.guard.locked()) {
+						if (Date.now() >= deadline)
+							throw new NotAllowed(
+								`locator.waitFor: Timeout ${String(timeout)}ms exceeded. ${waitedOut(description)}`,
+							);
+						await new Promise((done) => setTimeout(done, 100));
+						this.running();
+						continue;
+					}
+					const { arrayId, count } = await this.resolve(tab, client, steps);
 					if (count > 1 && (state === "visible" || state === "attached"))
-						throw new Error(
+						throw new Refusal(
 							`locator.waitFor: strict mode violation: ${description} resolved to ${String(count)} elements.`,
 						);
 					const visible = count === 1 ? await first(arrayId, VISIBLE) : false;
@@ -997,55 +987,36 @@ class ScriptHost implements ScriptPort {
 						.catch(() => undefined);
 					if (held) return null;
 					if (Date.now() >= deadline)
-						throw new Error(
+						throw new Refusal(
 							`locator.waitFor: Timeout ${String(timeout)}ms exceeded waiting for ${description} to be ${state}.`,
 						);
 					await new Promise((done) => setTimeout(done, 100));
-					if (this.stopped !== undefined) throw new Error(this.stopped);
+					this.running();
 				}
 			}
 			case "click":
-			case "hover":
-				return this.act(
+			case "hover": {
+				const { node } = await this.only(
 					tab,
-					`locator.${action}`,
+					client,
+					steps,
 					description,
-					undefined,
-					async () => {
-						const { node } = await this.only(
-							client,
-							steps,
-							description,
-							action,
-						);
-						const point = await this.driver.center(client, node);
-						const modifiers = (
-							(args["modifiers"] as string[] | undefined) ?? []
-						).reduce((bits, one) => bits | (MODIFIERS[one] ?? 0), 0);
-						await client.send("Input.dispatchMouseEvent", {
-							type: "mouseMoved",
-							x: point.x,
-							y: point.y,
-							modifiers,
-						});
-						if (action === "hover") return null;
-						const button = String(args["button"] ?? "left");
-						const clicks = Math.max(1, Number(args["clickCount"] ?? 1));
-						for (let count = 1; count <= clicks; count++) {
-							for (const type of ["mousePressed", "mouseReleased"]) {
-								await client.send("Input.dispatchMouseEvent", {
-									type,
-									x: point.x,
-									y: point.y,
-									button,
-									clickCount: count,
-									modifiers,
-								});
-							}
-						}
-						return null;
-					},
+					action,
 				);
+				if (action === "hover") {
+					await hoverElement(client, node, description);
+					return null;
+				}
+				await clickElement(client, node, description, {
+					button: String(args["button"] ?? "left"),
+					count: Math.max(1, Number(args["clickCount"] ?? 1)),
+					modifiers: ((args["modifiers"] as string[] | undefined) ?? []).reduce(
+						(bits, one) => bits | (MODIFIERS[one] ?? 0),
+						0,
+					),
+				});
+				return null;
+			}
 			case "fill":
 			case "type":
 			case "press": {
@@ -1054,112 +1025,91 @@ class ScriptHost implements ScriptPort {
 						action === "fill" ? "value" : action === "type" ? "text" : "key"
 					] ?? "",
 				);
-				return this.act(
-					tab,
-					`locator.${action}`,
-					description,
-					action === "press" ? undefined : text.length,
-					async () => {
-						const { arrayId, node } = await this.only(
-							client,
-							steps,
-							description,
-							action,
-						);
-						if (action === "fill") {
-							const editable = await first(
-								arrayId,
-								"return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable;",
-							);
-							if (editable !== true)
-								throw new Error(
-									`locator.fill: ${description} は <input>・<textarea>・[contenteditable] 要素ではない。`,
-								);
-						}
-						await client.send("DOM.focus", { backendNodeId: node });
-						if (action === "fill") {
-							await first(
-								arrayId,
-								"if (typeof el.select === 'function') el.select(); else if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }",
-							);
-							if (text.length === 0) await this.driver.press(client, "Delete");
-							else await client.send("Input.insertText", { text });
-						} else if (action === "type") {
-							for (const char of text)
-								await this.driver.press(client, char === "\n" ? "Enter" : char);
-						} else await this.driver.press(client, text);
-						return null;
-					},
-				);
-			}
-			case "check":
-				return this.act(
-					tab,
-					args["checked"] === false ? "locator.uncheck" : "locator.check",
-					description,
-					undefined,
-					async () => {
-						const want = args["checked"] !== false;
-						const { arrayId, node } = await this.only(
-							client,
-							steps,
-							description,
-							"check",
-						);
-						const state = () =>
-							first(
-								arrayId,
-								"if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); return v === null ? null : v === 'true';",
-							);
-						const before = await state();
-						if (before === null)
-							throw new Error(
-								`locator.check: ${description} はチェックボックスでもラジオボタンでもない。`,
-							);
-						if (before === want) return null;
-						const point = await this.driver.center(client, node);
-						for (const type of ["mousePressed", "mouseReleased"])
-							await client.send("Input.dispatchMouseEvent", {
-								type,
-								x: point.x,
-								y: point.y,
-								button: "left",
-								clickCount: 1,
-							});
-						if ((await state()) !== want)
-							throw new Error(
-								`locator.check: ${description} をクリックしても状態が変わらなかった。`,
-							);
-						return null;
-					},
-				);
-			case "selectOption":
-				return this.act(
-					tab,
-					"locator.selectOption",
-					description,
-					undefined,
-					async () => {
-						const { arrayId } = await this.only(
-							client,
-							steps,
-							description,
-							"selectOption",
-						);
-						const result = (await first(
+				{
+					const { arrayId, node } = await this.only(
+						tab,
+						client,
+						steps,
+						description,
+						action,
+					);
+					if (action === "fill") {
+						const editable = await first(
 							arrayId,
-							"const wanted = a[0]; if (!(el instanceof HTMLSelectElement)) return { error: '<select> 要素ではない' }; const options = [...el.options]; const found = wanted.map((w) => options.find((o) => (w.value !== undefined && o.value === w.value) || (w.label !== undefined && o.label === w.label) || (w.index !== undefined && o.index === w.index) || (w.value !== undefined && w.label === undefined && o.label === w.value))); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return { error: 'it has no option ' + lost.map((w) => JSON.stringify(w)).join(', ') }; for (const o of options) o.selected = found.includes(o); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { values: found.map((o) => o.value) };",
-							[args["values"]],
-						)) as { error?: string; values?: string[] };
-						if (result.error !== undefined)
-							throw new Error(
-								`locator.selectOption: ${description}: ${result.error}`,
+							"return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable;",
+						);
+						if (editable !== true)
+							throw new Refusal(
+								`locator.fill: ${description} は <input>・<textarea>・[contenteditable] 要素ではない。`,
 							);
-						return result.values ?? [];
-					},
+					}
+					if (action === "fill") {
+						await fillElement(
+							client,
+							node,
+							`locator.fill: ${description}`,
+							text,
+						);
+						return null;
+					}
+					await client.send("DOM.focus", { backendNodeId: node });
+					if (action === "type") {
+						for (const char of text)
+							await pressKey(client, char === "\n" ? "Enter" : char);
+					} else await pressKey(client, text);
+					return null;
+				}
+			}
+			case "check": {
+				const want = args["checked"] !== false;
+				const { arrayId, node } = await this.only(
+					tab,
+					client,
+					steps,
+					description,
+					"check",
 				);
+				const state = () =>
+					first(
+						arrayId,
+						"if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); return v === null ? null : v === 'true';",
+					);
+				const before = await state();
+				if (before === null)
+					throw new Refusal(
+						`locator.check: ${description} はチェックボックスでもラジオボタンでもない。`,
+					);
+				if (before === want) return null;
+				await clickElement(client, node, description);
+				if ((await state()) !== want)
+					throw new Refusal(
+						`locator.check: ${description} をクリックしても状態が変わらなかった。`,
+					);
+				return null;
+			}
+			case "selectOption": {
+				const { arrayId } = await this.only(
+					tab,
+					client,
+					steps,
+					description,
+					"selectOption",
+				);
+				const result = (await first(
+					arrayId,
+					"const wanted = a[0]; if (!(el instanceof HTMLSelectElement)) return { error: '<select> 要素ではない' }; const options = [...el.options]; const found = wanted.map((w) => options.find((o) => (w.value !== undefined && o.value === w.value) || (w.label !== undefined && o.label === w.label) || (w.index !== undefined && o.index === w.index) || (w.value !== undefined && w.label === undefined && o.label === w.value))); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return { error: 'it has no option ' + lost.map((w) => JSON.stringify(w)).join(', ') }; for (const o of options) o.selected = found.includes(o); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { values: found.map((o) => o.value) };",
+					[args["values"]],
+				)) as { error?: string; values?: string[] };
+				if (result.error !== undefined)
+					throw new Refusal(
+						`locator.selectOption: ${description}: ${result.error}`,
+					);
+				return result.values ?? [];
+			}
 			default:
-				throw new Error(`locator.${action} は DevHub のブラウザでは使えない。`);
+				throw new Refusal(
+					`locator.${action} は DevHub のブラウザでは使えない。`,
+				);
 		}
 	}
 }
@@ -1167,24 +1117,71 @@ class ScriptHost implements ScriptPort {
 const VISIBLE =
 	"const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.visibility !== 'collapse';";
 
+/** A script names one more: `ControlOrMeta`, the Mac's Command. */
 const MODIFIERS: Readonly<Record<string, number>> = {
-	Alt: 1,
-	Control: 2,
-	ControlOrMeta: 4,
-	Meta: 4,
-	Shift: 8,
+	...MODIFIER_BITS,
+	ControlOrMeta: MODIFIER_BITS.Meta,
 };
 
-interface EvaluateResult {
-	readonly result: { readonly value?: unknown };
-	readonly exceptionDetails?: {
-		readonly text?: string;
-		readonly exception?: { readonly description?: string };
-	};
+/** What each call of a script's is: the reads need no turn, and are logged only when nothing came of them. */
+function actOf(
+	op: string,
+	args: Readonly<Record<string, unknown>>,
+): Omit<AgentAct, "agentId" | "road"> {
+	switch (op) {
+		case "goto":
+		case "newTab":
+			return { action: op, target: String(args["url"]), person: "waits" };
+		case "reload":
+		case "evaluate":
+		case "screenshot":
+		case "bringToFront":
+		case "close":
+			return { action: op, person: "waits" };
+		case "fillLogin":
+			return { action: "fill-login", person: "waits" };
+		case "cookies":
+			return { action: op, person: "goes on" };
+		case "locator": {
+			const given = (args["args"] ?? {}) as Readonly<Record<string, unknown>>;
+			const does = String(args["action"]);
+			const action =
+				does === "check" && given["checked"] === false ? "uncheck" : does;
+			const typed =
+				does === "fill"
+					? given["value"]
+					: does === "type"
+						? given["text"]
+						: undefined;
+			return {
+				action: `locator.${action}`,
+				target: String(args["description"] ?? "locator"),
+				...(does === "fill" || does === "type"
+					? { textLength: String(typed ?? "").length }
+					: {}),
+				...(LOCATOR_ACTS.has(does)
+					? { person: "waits" }
+					: { person: "goes on", quiet: true }),
+			};
+		}
+		default:
+			return { action: op, person: "goes on", quiet: true };
+	}
 }
 
+/** What a locator does to the page; the rest of its calls read it. */
+const LOCATOR_ACTS: ReadonlySet<string> = new Set([
+	"click",
+	"hover",
+	"fill",
+	"type",
+	"press",
+	"check",
+	"selectOption",
+]);
+
 /** A failed run: the CLI exits non-zero with this. */
-export class ScriptFailed extends Error {}
+export class ScriptFailed extends Refusal {}
 
 /** `browser run`, for the driver: the run and its answer. */
 export async function runBrowserScript(
@@ -1198,11 +1195,10 @@ export async function runBrowserScript(
 	caller: DriverCaller,
 ): Promise<DriverAnswer> {
 	if (command.source === undefined)
-		throw new Error(
+		throw new Refusal(
 			`${command.filename} を読めなかったため、動かすスクリプトがない。`,
 		);
-	const gate = () =>
-		browser.control.isOff() ? offMessage(browser) : undefined;
+	const gate = () => browser.control.offReason();
 	const host = new ScriptHost(driver, browser, caller, gate);
 	const run = startScript(
 		command.source,
@@ -1232,9 +1228,11 @@ export async function runBrowserScript(
 			: `\n\n### Console\n${outcome.logs.join("\n")}`;
 	if (!outcome.ok) {
 		throw new ScriptFailed(
-			`${outcome.message ?? "スクリプトが失敗した"}${
-				outcome.stack === undefined ? "" : `\n${scriptStack(outcome.stack)}`
-			}${consoleText}`,
+			programSaid(
+				`${outcome.message ?? "スクリプトが失敗した"}${
+					outcome.stack === undefined ? "" : `\n${scriptStack(outcome.stack)}`
+				}${consoleText}`,
+			),
 		);
 	}
 	const value =
@@ -1254,8 +1252,7 @@ function scriptStack(stack: string): string {
 	return stack
 		.split("\n")
 		.filter(
-			(line) =>
-				!line.includes("devhub-browser-api.js") && !line.includes("node:"),
+			(line) => !line.includes("devhub-app://") && !line.includes("node:"),
 		)
 		.join("\n");
 }

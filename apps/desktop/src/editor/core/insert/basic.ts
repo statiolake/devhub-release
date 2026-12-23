@@ -1,8 +1,8 @@
 /**
  * Insert mode's own keys (`:help ins-special-keys`), each through Monaco's
  * command at every cursor (`WindowView.insert`), so auto-indent and
- * multi-cursor typing are Monaco's. A6 adds the CTRL keys in `insert/keys.ts`,
- * A5 replace mode's typing and `<BS>` in `insert/replace.ts` (the entries
+ * multi-cursor typing are Monaco's. The CTRL keys are in `insert/keys.ts`,
+ * replace mode's typing and `<BS>` in `insert/replace.ts` (the entries
  * here are insert mode's alone where replace mode differs).
  */
 
@@ -10,7 +10,7 @@ import { defineInsertAction } from "../registry";
 import { acceptSelected } from "./completion";
 import { acceptInline } from "./inline";
 import { formatSettings } from "../options/formatoptions";
-import { autoWrap, continueLeaders, leadersAt } from "./wrap";
+import { autoWrap, newlineWithLeaders } from "./wrap";
 
 /**
  * A plain character, typed (`<Char>` gets every one no other entry claims),
@@ -43,14 +43,7 @@ export const newline = defineInsertAction({
       if (!acceptSelected(ctx)) ctx.fail();
       return;
     }
-    const leaders = formatSettings(ctx).leaderOnEnter
-      ? leadersAt(
-          ctx,
-          ctx.insert.cursors().cursors.map((c) => c.head),
-        )
-      : [];
-    ctx.insert.newline();
-    continueLeaders(ctx, leaders);
+    newlineWithLeaders(ctx, formatSettings(ctx).leaderOnEnter);
   },
 });
 

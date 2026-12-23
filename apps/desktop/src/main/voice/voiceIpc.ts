@@ -11,17 +11,17 @@
  * with only the CLI is transcribed once, at `end`.
  *
  * Voice input is off until the person turns it on, and the model is not in
- * the app (`voiceSetup.ts`): until it is on and its model is here, `status`
+ * the app (`voiceSetup.ts`): until it is on and its model is here, `onStatus`
  * says why not and what a press does (`VoiceStatus.step`), `setUp` is that
  * press, and `warm` and `begin` refuse with the same sentence — nothing is
- * started. The status is pushed to the pages as it changes (a download's
- * progress), and Settings is answered on `VOICE_SETUP_CHANNELS`.
+ * started. The page is told as it changes (a download's progress), and
+ * Settings is answered its own family (`VOICE_SETUP_CALLS`).
  *
  * The recogniser's programs are looked for once, at registration. A build
  * without them — `--without-whisper`, or a source run that never ran
- * `scripts/build_whisper.py` — answers `status` with the sentence that says
- * so, and the composer shows its microphone as unavailable with that
- * sentence rather than offering a button that fails when pressed.
+ * `scripts/build_whisper.py` — says so there, and the composer shows its
+ * microphone as unavailable with that sentence rather than offering a button
+ * that fails when pressed.
  *
  * The microphone is macOS's to grant. `askForMediaAccess` shows the system
  * prompt the first time (its words are `NSMicrophoneUsageDescription`, set by
@@ -31,22 +31,17 @@
  * VS Code's session handlers would refuse: see `microphonePermission.ts`.
  */
 
-import type { PageIpc } from "../pageIpc.js";
-import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron";
+import type { Pushed } from "../../ipc/calls.js";
+import { answerCalls, type PageIpc } from "../pageIpc.js";
+import type { WebContents } from "electron";
 
 import {
-	DEFAULT_VOICE_LANGUAGE,
-	isVoiceModelId,
-	VOICE_CHANNELS,
-	VOICE_SETUP_CHANNELS,
-	VOICE_LANGUAGES,
+	VOICE_CALLS,
+	VOICE_SETUP_CALLS,
 	VOICE_MAX_SECONDS,
 	VOICE_SAMPLE_RATE,
-	type VoiceLanguage,
-	type VoiceResult,
-	type VoiceStatus,
-	type VoiceSetupWire,
 } from "../../ipc/voice.js";
+import { NO_RECOGNISER } from "../../model/voiceInput.js";
 import { DictationStream, type Transcriber } from "./dictationStream.js";
 import type { VoiceSetup } from "./voiceSetup.js";
 import {
@@ -55,19 +50,16 @@ import {
 	type WhisperPrograms,
 } from "./whisper.js";
 import { WhisperServer } from "./whisperServer.js";
+import { changed } from "../pageStates.js";
+import { Refusal } from "../../model/refusal.js";
 
 export interface MicrophoneAccess {
 	status(): string;
 	ask(): Promise<boolean>;
 }
 
-export const MICROPHONE_REFUSED =
-	"DevHub may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.";
-
 export const MICROPHONE_SETTINGS_URL =
 	"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
-
-export { NO_RECOGNISER } from "../../ipc/voice.js";
 
 type WarmTranscriber = Transcriber & { warm?(): Promise<void>; stop?(): void };
 
@@ -93,24 +85,25 @@ export function transcriberFor(install: WhisperInstall): WarmTranscriber {
 		: new WhisperServer({ server: install.server, model: install.model });
 }
 
-/** Why a piece of streamed audio is not one main takes, or `undefined`. */
-export function chunkRefusal(pcm: unknown): string | undefined {
-	if (!(pcm instanceof Uint8Array))
-		return "The recording did not arrive as audio.";
-	if (pcm.byteLength % 2 !== 0) return "The recording is not 16-bit audio.";
-	return undefined;
+/** Tell `page` something, while it is there. */
+function tell<T>(
+	page: WebContents | undefined,
+	push: Pushed<T>,
+	payload: NoInfer<T>,
+): void {
+	if (page !== undefined && !page.isDestroyed())
+		page.send(push.channel, payload);
 }
 
 export function registerVoiceIpc(options: {
 	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
 	/**
-	 * The pages that dictate: each window's document (a GUI Agent's composer,
-	 * the Orchestrator's). A dictation's words go back to the document that
-	 * began it.
+	 * The page that dictates: the window's document (a GUI Agent's composer,
+	 * the Orchestrator's).
 	 */
-	readonly pages: () => readonly (WebContents | undefined)[];
+	readonly page: () => WebContents | undefined;
 	/** The Settings window's page, when it is open: it manages voice input. */
-	readonly settingsPage?: () => WebContents | undefined;
+	readonly settingsPage: () => WebContents | undefined;
 	readonly programs: WhisperPrograms | undefined;
 	readonly setup: VoiceGate;
 	readonly microphone: MicrophoneAccess;
@@ -146,171 +139,93 @@ export function registerVoiceIpc(options: {
 		}
 		return current.transcriber;
 	};
-	const refusal = (): string => {
+	const refusal = (): Refusal => {
 		const status = setup.status();
-		return status.available ? "" : status.reason;
+		return new Refusal(status.available ? NO_RECOGNISER : status.reason);
 	};
 	const sessions = new Map<number, DictationStream>();
 	let nextSession = 1;
 
 	// Told as it changes: the pages' microphones, and Settings' section.
-	let lastStatus = "";
 	setup.subscribe(() => {
 		// A model turned off or switched gives its GPU memory back now.
 		if (current !== undefined && current.model !== setup.modelPath()) {
 			current.transcriber.stop?.();
 			current = undefined;
 		}
-		const status = setup.status();
-		const said = JSON.stringify(status);
-		if (said !== lastStatus) {
-			lastStatus = said;
-			for (const page of options.pages())
-				if (page !== undefined && !page.isDestroyed())
-					page.send(VOICE_CHANNELS.statusChanged, status);
-		}
-		const settings = options.settingsPage?.();
-		if (settings !== undefined && !settings.isDestroyed())
-			settings.send(VOICE_SETUP_CHANNELS.changed, setup.wire());
+		changed(VOICE_CALLS.onStatus);
+		changed(VOICE_SETUP_CALLS.onSetup);
 	});
 
-	const dictates = (sender: WebContents) => options.pages().includes(sender);
-	const handle = <T>(
-		channel: string,
-		work: (sender: WebContents, ...args: unknown[]) => Promise<T> | T,
-	) =>
-		options.pageIpc.handle(
-			channel,
-			async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-				if (!dictates(event.sender))
-					throw new Error("only the Conversations and Agents pages dictate");
-				return work(event.sender, ...args);
+	answerCalls(
+		options.pageIpc,
+		VOICE_CALLS,
+		{
+			onStatus: () => setup.status(),
+			setUp: () => setup.setUp(),
+			requestMicrophone: async () =>
+				options.microphone.status() === "granted" ||
+				(await options.microphone.ask()),
+			// Answered when the recogniser can take audio, so the page can say it is
+			// still starting; a failure to start is the answer too.
+			warm: async () => {
+				const recogniser = transcriber();
+				if (recogniser === undefined) throw refusal();
+				await recogniser.warm?.();
 			},
-		);
-	const listen = (channel: string, work: (...args: unknown[]) => void) =>
-		options.pageIpc.on(channel, (event: IpcMainEvent, ...args: unknown[]) => {
-			if (!dictates(event.sender)) return;
-			work(...args);
-		});
-	const manage = <T>(
-		channel: string,
-		work: (...args: unknown[]) => Promise<T> | T,
-	) =>
-		options.pageIpc.handle(
-			channel,
-			async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-				const settings = options.settingsPage?.();
-				if (settings === undefined || event.sender !== settings)
-					throw new Error("only the Settings window manages voice input");
-				return work(...args);
+			begin: (language) => {
+				const recogniser = transcriber();
+				if (recogniser === undefined) throw refusal();
+				const id = nextSession++;
+				void recogniser.warm?.().catch(() => undefined);
+				const page = options.page();
+				const stream = new DictationStream(recogniser, language, (update) => {
+					if (sessions.has(id))
+						tell(page, VOICE_CALLS.onUpdate, { session: id, update });
+				});
+				sessions.set(id, stream);
+				page?.once("destroyed", () => {
+					sessions.get(id)?.cancel();
+					sessions.delete(id);
+				});
+				return id;
 			},
-		);
-
-	handle(VOICE_CHANNELS.status, (): VoiceStatus => setup.status());
-
-	handle(VOICE_CHANNELS.setUp, () => setup.setUp());
-
-	manage(VOICE_SETUP_CHANNELS.get, (): VoiceSetupWire => setup.wire());
-	manage(VOICE_SETUP_CHANNELS.enable, (model: unknown) =>
-		isVoiceModelId(model)
-			? setup.enable(model)
-			: { ok: false as const, reason: "その音声認識モデルはありません。" },
-	);
-	manage(VOICE_SETUP_CHANNELS.disable, (deleteModels: unknown) =>
-		setup.disable(deleteModels === true),
-	);
-	manage(VOICE_SETUP_CHANNELS.deleteModel, (model: unknown) =>
-		isVoiceModelId(model)
-			? setup.deleteModel(model)
-			: { ok: false as const, reason: "その音声認識モデルはありません。" },
-	);
-	manage(VOICE_SETUP_CHANNELS.retry, () => setup.retry());
-	manage(VOICE_SETUP_CHANNELS.cancelDownload, () => setup.cancelDownload());
-
-	handle(VOICE_CHANNELS.microphone, async (): Promise<VoiceResult<boolean>> => {
-		try {
-			if (options.microphone.status() === "granted")
-				return { ok: true, value: true };
-			const granted = await options.microphone.ask();
-			return granted
-				? { ok: true, value: true }
-				: { ok: false, reason: MICROPHONE_REFUSED };
-		} catch (error: unknown) {
-			return { ok: false, reason: String(error) };
-		}
-	});
-
-	// Answered when the recogniser can take audio, so the page can say it is
-	// still starting; a failure to start is the answer too.
-	handle(VOICE_CHANNELS.warm, async (): Promise<VoiceResult<true>> => {
-		const recogniser = transcriber();
-		if (recogniser === undefined) return { ok: false, reason: refusal() };
-		try {
-			await recogniser.warm?.();
-			return { ok: true, value: true };
-		} catch (error: unknown) {
-			return {
-				ok: false,
-				reason: error instanceof Error ? error.message : String(error),
-			};
-		}
-	});
-
-	handle(
-		VOICE_CHANNELS.begin,
-		(page: WebContents, language: unknown): VoiceResult<number> => {
-			const recogniser = transcriber();
-			if (recogniser === undefined) return { ok: false, reason: refusal() };
-			const spoken: VoiceLanguage = VOICE_LANGUAGES.includes(
-				language as VoiceLanguage,
-			)
-				? (language as VoiceLanguage)
-				: DEFAULT_VOICE_LANGUAGE;
-			const id = nextSession++;
-			void recogniser.warm?.().catch(() => undefined);
-			const stream = new DictationStream(recogniser, spoken, (update) => {
-				if (sessions.has(id) && !page.isDestroyed())
-					page.send(VOICE_CHANNELS.update, id, update);
-			});
-			sessions.set(id, stream);
-			page.once("destroyed", () => {
+			audio: (id, pcm) => {
+				const stream = sessions.get(id);
+				if (stream === undefined) return;
+				// Nothing past the limit is kept; the page stops itself there too.
+				const seconds = pcm.byteLength / 2 / VOICE_SAMPLE_RATE;
+				if (stream.seconds + seconds > VOICE_MAX_SECONDS) return;
+				stream.push(pcm);
+			},
+			cancel: (id) => {
 				sessions.get(id)?.cancel();
 				sessions.delete(id);
-			});
-			return { ok: true, value: id };
+			},
+			end: async (id) => {
+				const stream = sessions.get(id);
+				if (stream === undefined)
+					throw new Refusal("その音声入力は終わっています。");
+				try {
+					return await stream.finish();
+				} finally {
+					sessions.delete(id);
+				}
+			},
 		},
+		options.page,
 	);
-
-	listen(VOICE_CHANNELS.audio, (id: unknown, pcm: unknown) => {
-		const stream = sessions.get(id as number);
-		if (stream === undefined || chunkRefusal(pcm) !== undefined) return;
-		// Nothing past the limit is kept; the page stops itself there too.
-		const seconds = (pcm as Uint8Array).byteLength / 2 / VOICE_SAMPLE_RATE;
-		if (stream.seconds + seconds > VOICE_MAX_SECONDS) return;
-		stream.push(pcm as Uint8Array);
-	});
-
-	listen(VOICE_CHANNELS.cancel, (id: unknown) => {
-		sessions.get(id as number)?.cancel();
-		sessions.delete(id as number);
-	});
-
-	handle(
-		VOICE_CHANNELS.end,
-		async (_page, id: unknown): Promise<VoiceResult<string>> => {
-			const stream = sessions.get(id as number);
-			if (stream === undefined)
-				return { ok: false, reason: "That dictation is not running." };
-			try {
-				return { ok: true, value: await stream.finish() };
-			} catch (error: unknown) {
-				return {
-					ok: false,
-					reason: error instanceof Error ? error.message : String(error),
-				};
-			} finally {
-				sessions.delete(id as number);
-			}
+	answerCalls(
+		options.pageIpc,
+		VOICE_SETUP_CALLS,
+		{
+			onSetup: () => setup.wire(),
+			enable: (model, agreed) => setup.enable(model, agreed),
+			disable: (deleteModels) => setup.disable(deleteModels),
+			deleteModel: (model) => setup.deleteModel(model),
+			retry: () => setup.retry(),
+			cancelDownload: () => setup.cancelDownload(),
 		},
+		options.settingsPage,
 	);
 }

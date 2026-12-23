@@ -1,15 +1,16 @@
+import { NERD_ICONS } from "./glyphs";
 import { describe, expect, it } from "vitest";
-import { ICON_FAMILY, fontOf, iconBox, mixColors } from "./painter";
+import { ICON_FAMILY, fontOf, iconBox, fadedInto } from "./painter";
 
 describe("a colour mixed into another", () => {
   it("goes that share of the way", () => {
-    expect(mixColors(0xffffff, 0x000000, 0)).toBe(0xffffff);
-    expect(mixColors(0xffffff, 0x000000, 100)).toBe(0x000000);
-    expect(mixColors(0xff0000, 0x0000ff, 50)).toBe(0x800080);
+    expect(fadedInto(0xffffff, 0x000000, 0)).toBe(0xffffff);
+    expect(fadedInto(0xffffff, 0x000000, 100)).toBe(0x000000);
+    expect(fadedInto(0xff0000, 0x0000ff, 50)).toBe(0x800080);
   });
 });
 
-describe("a level's grids", () => {
+describe("the canvas and the ghost", () => {
   it("are never ordered by their place in the page", async () => {
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(
@@ -48,7 +49,7 @@ describe("an icon's design box", () => {
 
 describe("Nerd Font icons in every pane", () => {
   it("lead every font stack of the grid, whatever the terminal font is", () => {
-    for (const family of ["", "Menlo", '"JetBrains Mono"']) {
+    for (const family of ["Menlo", '"JetBrains Mono"']) {
       expect(fontOf({ size: 13, family } as never)).toContain(
         `13px ${ICON_FAMILY}, `,
       );
@@ -62,7 +63,12 @@ describe("Nerd Font icons in every pane", () => {
     const { readFile, access } = await import("node:fs/promises");
     const css = await readFile(new URL("./grid.css", import.meta.url), "utf8");
     expect(css).toContain(`font-family: "DevHub Nerd Symbols"`);
-    expect(css).toMatch(/unicode-range:[^;]*U\+E000-F8FF/);
+    const hex = (cp: number) => cp.toString(16).toUpperCase();
+    expect(/unicode-range: ([^;]*);/u.exec(css)?.[1]).toBe(
+      NERD_ICONS.map(([first, last]) =>
+        first === last ? `U+${hex(first)}` : `U+${hex(first)}-${hex(last)}`,
+      ).join(", "),
+    );
     await access(
       new URL("./fonts/SymbolsNerdFontMono-Regular.ttf", import.meta.url),
     );

@@ -3,35 +3,48 @@
  * Derived from the Transcript alone: a thinking block streaming, text
  * streaming, a call running, a request waiting — nothing is added to the
  * adapters' events. Before any of them, the turn is waiting for the model's
- * first token, which reads as thinking. Before all of them, DevHub still
- * reading the conversation's past (`Transcript.restoring`): what is drawn is
- * not all of it yet, and a turn it shows running may be a past one.
+ * first token, which reads as thinking. While DevHub still reads the
+ * conversation's past (`isRestoring`) there is none: a turn it shows running
+ * may be a past one, and what is said is the wait (`READING_CONVERSATION`).
  */
 
+import { turnOf } from "../../model/conversation";
 import type { Transcript } from "../../model/conversation";
+import { agentStatusWord } from "../../model/agentStatus";
 
 export type Activity =
   | { readonly phase: "thinking" }
   | { readonly phase: "responding" }
   | { readonly phase: "tool"; readonly tool: string }
-  | { readonly phase: "permission" }
-  | { readonly phase: "compacting" }
-  | { readonly phase: "restoring" };
+  | { readonly phase: "asking" }
+  | { readonly phase: "compacting" };
 
 /**
- * DevHub is still reading the conversation's past, and will go on: a
+ * The wait for what of a conversation is not on screen yet: its past, still
+ * being read, or a part of it the view came to before it was drawn.
+ */
+export const READING_CONVERSATION = "会話を読み込み中…";
+
+/**
+ * The conversation's past is still to come, and will: DevHub is reading it,
+ * or this page is (`partial`, `ConversationAttachment.partial`). A
  * conversation that broke takes no more of it, and says why itself.
  */
-export function isRestoring(transcript: Transcript): boolean {
-  return transcript.restoring && transcript.state.phase !== "broken";
+export function isRestoring(transcript: Transcript, partial: boolean): boolean {
+  return (
+    (transcript.restoring || partial) && transcript.state.phase !== "broken"
+  );
 }
 
-/** `undefined` when no turn is running and the past is all read. */
-export function deriveActivity(transcript: Transcript): Activity | undefined {
-  if (isRestoring(transcript)) return { phase: "restoring" };
+/** `undefined` when no turn is running, or the past is still being read. */
+export function deriveActivity(
+  transcript: Transcript,
+  partial: boolean,
+): Activity | undefined {
+  if (isRestoring(transcript, partial)) return undefined;
   const { state } = transcript;
-  if (state.phase !== "ready" || state.turn !== "running") return undefined;
-  if (transcript.requests.length > 0) return { phase: "permission" };
+  if (turnOf(state) !== "running") return undefined;
+  if (transcript.requests.length > 0) return { phase: "asking" };
   if (transcript.compacting) return { phase: "compacting" };
   const { entries } = transcript;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
@@ -75,24 +88,11 @@ export function activityLabel(activity: Activity): string {
       return "応答中…";
     case "tool":
       return `${activity.tool} を実行中…`;
-    case "permission":
-      return "許可待ち";
+    // A permission or a question: the card says which. The same word as the
+    // Agent's status has in its row.
+    case "asking":
+      return agentStatusWord("waiting");
     case "compacting":
       return "Compact 中…";
-    case "restoring":
-      return "会話を読み込み中…";
   }
-}
-
-/** `45 秒`, `2 分 05 秒`. */
-export function formatElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes} 分 ${String(seconds % 60).padStart(2, "0")} 秒`;
-}
-
-/** `850`, `1.2k`. */
-export function formatTokens(count: number): string {
-  return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
 }

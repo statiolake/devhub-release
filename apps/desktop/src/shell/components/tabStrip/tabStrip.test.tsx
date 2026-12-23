@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PANE_DEFAULT_KEYS, paneKeyWords } from "../../../model/paneCommands";
-import { SRC } from "../../styles/layoutPage";
+import { SRC } from "../../styles/layoutPage.testKit";
 import { TabStrip } from "./TabStrip";
 
 afterEach(cleanup);
@@ -213,7 +213,7 @@ describe("the strip's new-tab button", () => {
     expect(paneKeyWords("X")).toEqual(["close", "focused", "--scope", "tab"]);
     const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
     expect(owner).toContain(
-      'paneKeyWords("X").map((word) =>\n                word === "focused" ? tab.focused : word,',
+      'paneKeyWords("X").map((word) =>\n              word === "focused" ? tab.focused : word,',
     );
     let closed = -1;
     const view = render(
@@ -235,5 +235,17 @@ describe("the strip's new-tab button", () => {
     );
     fireEvent.click(view.getByRole("button", { name: "close b" }));
     expect(closed).toBe(1);
+  });
+});
+
+describe("a tab too narrow for its name", () => {
+  it("cuts what its neighbours say too before what tells it from them", () => {
+    const sheet = readFileSync(
+      join(SRC, "shell/components/tabStrip/tabStrip.css"),
+      "utf8",
+    );
+    expect(sheet).toMatch(
+      /\.devhub-tab-tell \{\s*flex: 0 0 auto;\s*max-width: 100%;/u,
+    );
   });
 });

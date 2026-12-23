@@ -1,10 +1,10 @@
 /**
- * Ex commands on lines. Ported from devhubVim's "Neovim ex commands" (`:d :y
- * :m :t :co :j :> :pu :normal :k`, `:sort`) with N cursors added.
+ * Ex commands on lines (`:d :y :m :t :co :j :> :pu :normal :k`, `:sort`),
+ * with N cursors too.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../../testing/vim";
+import { vim } from "../../vim.testKit";
 
 describe(":d and :y", () => {
   it("delete a range, or a count of lines", () => {
@@ -157,14 +157,19 @@ describe(":normal", () => {
     expect(v.engine.message?.text).toContain("E471");
   });
 
-  it("a failing key stops it", () => {
+  it("a failing key stops its line, and the next has its turn", () => {
+    vim("|a,b\nc\nd,e").keys(":%norm f,x<CR>").is("ab\nc\nd|e");
+  });
+
+  it("fails when the keys did on every line", () => {
     const v = vim("|a\nb").keys(":%norm fzx<CR>");
-    v.is("|a\nb");
+    v.is("a\n|b");
     expect(v.engine.lastFailed).toBe(true);
   });
 
   it("is one undo step", () => {
     vim("|a\nb").keys(":%norm Ax<CR>u").is("|a\nb");
+    vim("a\nb|b").keys(":%norm Ax<CR>u").is("a\nb|b");
   });
 });
 

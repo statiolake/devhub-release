@@ -3,17 +3,14 @@
 Reviewing an Agent's changes beside it is an extension,
 **`statiolake/review-relay`** (its `devhub/` front-end; the core, the
 standalone viewer and the VS Code extension are released from the same
-tag). DevHub has no Review of its own and bundles none: the レビュー tab
-that was built in (`shell/pageHost/ReviewTab.tsx`, `main/review/*`,
-`model/review.ts`) was removed when the extension did everything it did
-(RV4, [`editor-tasks.md`](editor-tasks.md)). How the extension is made,
-and what it takes from the API, is
-[`editor-extensions.md`](editor-extensions.md), "The Review extension".
+tag). DevHub has no Review of its own and bundles none. How the extension is
+made is that repository's to say; the API it is made of is
+[`extensions.md`](extensions.md).
 
 ## Installing it
 
 The person's settings name it at a release, as every extension
-([`editor-extensions.md`](editor-extensions.md), "Settings"):
+([`extensions.md`](extensions.md), "Settings"):
 
 ```toml
 # ~/.config/devhub/settings.toml
@@ -38,7 +35,7 @@ version. Its release must be one written for this DevHub's extension API
   task with an open Workspace. It opens the Review page in that Workspace
   (`pages.show`), right of the focused pane.
 - **Its command**, `show_page:statiolake/review-relay`, has no default
-  key: the person binds it, as the old tab's `Cmd+Q Cmd+R` was bound:
+  key: the person binds it:
 
   ```toml
   [[keybindings]]
@@ -47,8 +44,8 @@ version. Its release must be one written for this DevHub's extension API
   command = "show_page:statiolake/review-relay"
   ```
 
-  `show_review` went with the built-in tab; a binding that names it is
-  refused, saying the command above.
+  A binding that names `show_review`, the command of the Review an earlier DevHub
+  had built in, is refused, saying the command above.
 
 - **File links** in an Agent's conversation and `devhub:file` links
   beside one of the Workspace's Agents go to the extension when it takes
@@ -70,14 +67,14 @@ review_comment = "マスターより: レビューコメント ({ROOT}):\n{COMME
 The extension sends the text as written, so a `マスターより: ` the person
 wants is part of it (its defaults have one). The three names in
 `[orchestrator.texts]` are refused (`invalid_orchestrator_text`), saying
-where they went.
+where they belong.
 
-## From the Review tab
+## A review kept by an earlier DevHub
 
-The built-in tab kept each folder's review in `<userData>/review.json`,
+A DevHub with a Review of its own kept each folder's review in `<userData>/review.json`,
 and its viewed marks' snapshots under `refs/devhub-review/<id>` in the
-folder's repository. DevHub converts them once, at its first start without
-the tab (`main/extensions/reviewMigration.ts`), before any extension part
+folder's repository. DevHub converts them once, at its first start that finds
+them (`main/extensions/reviewMigration.ts`), before any extension part
 reads its storage:
 
 - **Each folder's review** (on this Mac or an SSH host) becomes the
@@ -107,7 +104,7 @@ marks: { path: blob | "-" } }] }`). The extension's `machine` part,
   notice at startup: an entry, comment or mark that does not read; and
   an entry for a folder the extension already keeps its own review of (the
   newer, the person's since; its ref still goes). A file that is not JSON
-  is moved aside (`review.json.unreadable-<ms>`) and said, as the tab did.
+  is moved aside (`review.json.corrupt`) and said.
 - **The tab shown** on a Workspace (`side_tab = "review"` in the state
   file) reads as the terminal's: a page is a pane now, opened by its
   command.

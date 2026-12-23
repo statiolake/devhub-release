@@ -6,15 +6,27 @@
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
-	applyEvents,
 	entryId,
 	type ConversationEvent,
 } from "../../../model/conversation.js";
-import { HostLinkFailure } from "./hostLink.js";
-import { errorWireAt, NamedFailure, withDetail } from "../../../model/wire.js";
+import { applyEvents } from "../../../model/transcriptFold.js";
+import { HostLinkFailure } from "./hostFailure.js";
+import {
+	errorWireAt,
+	NamedFailure,
+	withDetail,
+} from "../../../model/failure.js";
 import { agentStop, followsAgain, observeConversation } from "./reading.js";
 import { portFailure } from "../../terminal/ports.js";
 import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
+import { APP_ERROR_SUMMARY } from "../../../model/failureCatalogue.js";
+import { bothRead } from "../../../model/refusal.js";
+
+/** A failure DevHub did not expect: its own words to whoever asked, one sentence to the person. */
+const ownFailure = (message: string) => ({
+	message,
+	shown: APP_ERROR_SUMMARY.unexpected_failure,
+});
 
 const running: ConversationEvent[] = [
 	{ type: "state", state: { phase: "ready", turn: "running" } },
@@ -50,10 +62,26 @@ describe("reading a conversation", () => {
 			}),
 		).toEqual({
 			status: "working",
+			standing: { at: "turn" },
 			activity: "Bash: npm test",
 			contextKey: "-:0",
 			failure: undefined,
 		});
+	});
+
+	it("is working while DevHub's own next words are on their way", () => {
+		const read = (saying: boolean) =>
+			observeConversation({
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					state: { phase: "ready", turn: "none" },
+				},
+				lost: undefined,
+				crashed: undefined,
+				saying,
+			}).status;
+		expect(read(false)).toBe("idle");
+		expect(read(true)).toBe("working");
 	});
 
 	it("says the model and effort the session runs on, in its pickers' words", () => {
@@ -97,10 +125,23 @@ describe("reading a conversation", () => {
 			}),
 		).toEqual({
 			status: "unknown",
+			standing: { at: "unread" },
 			activity: undefined,
 			contextKey: "-:0",
 			failure: undefined,
 		});
+	});
+
+	it("is not read until the past is read again, whatever it shows on the way", () => {
+		const reading = {
+			transcript: applyEvents(EMPTY_TRANSCRIPT, running),
+			lost: undefined,
+			crashed: undefined,
+		};
+		expect(
+			observeConversation({ ...reading, restoring: true }).standing,
+		).toEqual({ at: "turn", rereading: true });
+		expect(observeConversation(reading).standing).toEqual({ at: "turn" });
 	});
 
 	it("is unknown, and says the host is lost, while the journal cannot be followed", () => {
@@ -113,21 +154,31 @@ describe("reading a conversation", () => {
 			}),
 		).toEqual({
 			status: "unknown",
+			standing: { at: "unread" },
 			activity: undefined,
 			failure: {
 				code: "conversation_host_lost",
-				detail:
-					"the journal stopped DevHub は毎回試し直し、できるようになれば止まったところから続けます。",
+				reason: {
+					message:
+						"the journal stopped DevHub は毎回試し直し、できるようになれば止まったところから続けます。",
+					shown:
+						"エージェントの CLI とのつながりが切れました。DevHub は毎回試し直し、できるようになれば止まったところから続けます。",
+				},
 			},
 		});
 		// Host files gone are not tried again, and it does not say they are.
+		const gone = new HostLinkFailure("state_missing", "gone for good", 0);
 		expect(
 			observeConversation({
 				transcript: EMPTY_TRANSCRIPT,
-				lost: new HostLinkFailure("state_missing", "gone for good", 0),
+				lost: gone,
 				crashed: undefined,
 			}).failure,
-		).toEqual({ code: "conversation_host_lost", detail: "gone for good" });
+		).toEqual({
+			code: "conversation_host_lost",
+			reason: { message: "gone for good", shown: gone.shown },
+		});
+		expect(gone.shown).not.toContain("試し直し");
 	});
 
 	it("is an error, saying what went wrong, when DevHub could not follow it at all", () => {
@@ -139,13 +190,16 @@ describe("reading a conversation", () => {
 			}),
 		).toEqual({
 			status: "error",
+			// DevHub's own failure, not the provider's: a bug report.
+			standing: {
+				at: "unread",
+				stop: { kind: "devhub", reason: ownFailure("home() did not answer") },
+			},
 			activity: undefined,
 			failure: {
 				code: "conversation_failed",
-				detail: "home() did not answer",
+				reason: ownFailure("home() did not answer"),
 			},
-			// DevHub's own failure, not the provider's: a bug report.
-			stop: { kind: "devhub", detail: "home() did not answer" },
 		});
 	});
 
@@ -167,15 +221,18 @@ describe("reading a conversation", () => {
 			observeConversation({ transcript, lost: undefined, crashed: undefined }),
 		).toEqual({
 			status: "error",
+			standing: {
+				at: "broken",
+				stop: {
+					kind: "devhub",
+					reason: bothRead("assistant.message.content: expected an array"),
+				},
+			},
 			activity: undefined,
 			contextKey: "-:0",
 			failure: {
 				code: "conversation_protocol_mismatch",
-				detail: "assistant.message.content: expected an array",
-			},
-			stop: {
-				kind: "devhub",
-				detail: "assistant.message.content: expected an array",
+				reason: bothRead("assistant.message.content: expected an array"),
 			},
 		});
 	});
@@ -195,9 +252,11 @@ describe("reading a conversation", () => {
 		});
 		expect(observed.failure).toEqual({
 			code: "conversation_failed",
-			detail: `DevHub の設定ファイルを使用できませんでした。${wire.detail ?? ""}`,
+			reason: bothRead(
+				`DevHub の設定ファイルを使用できませんでした。${wire.detail ?? ""}`,
+			),
 		});
-		expect(observed.failure?.detail).not.toContain("{");
+		expect(observed.failure?.reason?.shown).not.toContain("{");
 	});
 });
 
@@ -221,7 +280,7 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 					detail,
 					usage: undefined,
 					durationMs: undefined,
-					limit: undefined,
+					stopped: undefined,
 					answers: [],
 				},
 			},
@@ -235,15 +294,15 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 	it("is the person's for what the provider or the CLI did: a sign-in refused, a refusal, a failed turn", () => {
 		expect(read(broken("not_signed_in"))).toEqual({
 			kind: "sign_in",
-			detail: "not_signed_in said",
+			reason: bothRead("not_signed_in said"),
 		});
 		expect(read(broken("refused"))).toEqual({
 			kind: "failed",
-			detail: "refused said",
+			reason: bothRead("refused said"),
 		});
 		expect(read(ended("failed", "API Error: 500 Overloaded"))).toEqual({
 			kind: "failed",
-			detail: "API Error: 500 Overloaded",
+			reason: bothRead("API Error: 500 Overloaded"),
 		});
 		expect(
 			observeConversation({
@@ -253,7 +312,13 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 			}),
 		).toMatchObject({
 			status: "error",
-			stop: { kind: "failed", detail: "API Error: 500 Overloaded" },
+			standing: {
+				at: "rest",
+				stop: {
+					kind: "failed",
+					reason: bothRead("API Error: 500 Overloaded"),
+				},
+			},
 		});
 	});
 
@@ -261,7 +326,7 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 		expect(read(broken("protocol_mismatch"))?.kind).toBe("devhub");
 		expect(read(ended("completed"), new Error("a bug in DevHub"))).toEqual({
 			kind: "devhub",
-			detail: "a bug in DevHub",
+			reason: ownFailure("a bug in DevHub"),
 		});
 	});
 
@@ -298,7 +363,11 @@ describe("following again", () => {
 			}).failure,
 		).toEqual({
 			code: "conversation_failed",
-			detail: "マシンが時間内に応答しませんでした。terminal runtime timed out",
+			reason: {
+				message:
+					"マシンが時間内に応答しませんでした。 (terminal runtime timed out)",
+				shown: "マシンが時間内に応答しませんでした。",
+			},
 			retryable: true,
 		});
 	});

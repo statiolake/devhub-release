@@ -9,46 +9,36 @@
  *
  * - the shell's palette (`palette()`): the window, every DevHub page, the
  *   questions' dim;
- * - DevHub's terminals (`terminalPalette()`): the theme's own colours;
+ * - DevHub's terminals: the theme's own colours (`wornTheme()`);
  * - the published theme (`themePublication.ts`);
  * - the Editor's colours (`model/themes/editorRoles.ts`).
  */
 
-import type { TerminalPaletteWire } from "../../ipc/appShell.js";
-import type { ShellPalette } from "../../ipc/palette.js";
+import type { ShellPalette } from "../../model/palette.js";
 import {
+	type ThemeKind,
+	type AvailableTheme,
 	DEFAULT_DARK_THEME,
 	DEFAULT_LIGHT_THEME,
 	shellPaletteOfTheme,
-	terminalPaletteOfTheme,
 	ThemeCatalog,
 	themeKindOf,
 	type CatalogTheme,
 	type Theme,
-	type ThemeKind,
-	type ThemeOrigin,
 	type ThemeSelection,
 } from "../../model/themes/theme.js";
 import { InvariantViolation } from "../../model/invariant.js";
-
-/** One theme that can be worn, for a list to choose from. */
-export interface AvailableTheme {
-	readonly name: string;
-	readonly kind: ThemeKind;
-	readonly origin: ThemeOrigin;
-}
+import { Refusal } from "../../model/refusal.js";
 
 interface Worn {
 	readonly theme: CatalogTheme;
 	readonly palette: ShellPalette;
-	readonly terminal: TerminalPaletteWire;
 }
 
 function worn(theme: CatalogTheme): Worn {
 	return {
 		theme,
 		palette: shellPaletteOfTheme(theme),
-		terminal: terminalPaletteOfTheme(theme),
 	};
 }
 
@@ -115,7 +105,11 @@ export class ShellTheme {
 			this.temporary = undefined;
 		} else {
 			const theme = this.catalog.find(name);
-			if (!theme) throw new Error(`No colour theme is called '${name}'.`);
+			if (!theme)
+				throw new Refusal(
+					`No colour theme is called '${name}'.`,
+					`「${name}」というカラーテーマはありません。`,
+				);
 			this.temporary = { worn: worn(theme), kind };
 		}
 		this.announce();
@@ -165,11 +159,6 @@ export class ShellTheme {
 		return this.current().palette;
 	}
 
-	/** DevHub's terminals' colours under the theme worn now. */
-	terminalPalette(): TerminalPaletteWire {
-		return this.current().terminal;
-	}
-
 	/** Who to tell when any of the above changed. */
 	onDidChange(listener: () => void): void {
 		if (this.changed) {
@@ -188,7 +177,7 @@ export class ShellTheme {
 		return this.prefersDark() ? this.dark : this.light;
 	}
 
-	private read(name: string, fallback: string, half: "dark" | "light"): Worn {
+	private read(name: string, fallback: string, half: ThemeKind): Worn {
 		const named = this.catalog.find(name);
 		if (named) return worn(named);
 		this.problem(

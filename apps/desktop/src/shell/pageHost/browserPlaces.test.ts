@@ -16,15 +16,14 @@ import {
   it,
   vi,
 } from "vitest";
-import type {
-  BrowserPlacesWire,
-  BrowserStillWire,
-  ShellBridge,
-} from "../../ipc/contract";
-import { BrowserPlaces, STILL_LINGER_MS, type Rect } from "./browserPlaces";
+import type { ShellBridge } from "../../ipc/contract";
+import type { BrowserPlacesWire, BrowserStillWire } from "../../ipc/browser";
+import type { LayoutRect } from "../../model/geometry";
+import { BrowserPlaces, STILL_LINGER_MS } from "./browserPlaces";
+import { fakeOf } from "../../model/fake.testKit";
 
-const LEFT: Rect = { x: 0, y: 40, width: 400, height: 300 };
-const RIGHT: Rect = { x: 410, y: 40, width: 400, height: 300 };
+const LEFT: LayoutRect = { x: 0, y: 40, width: 400, height: 300 };
+const RIGHT: LayoutRect = { x: 410, y: 40, width: 400, height: 300 };
 
 /** The frames asked for and not drawn yet. */
 let frames: FrameRequestCallback[] = [];
@@ -59,7 +58,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-function slotAt(rect: Rect): HTMLElement {
+function slotAt(rect: LayoutRect): HTMLElement {
   const element = document.createElement("div");
   element.getBoundingClientRect = () =>
     ({
@@ -78,7 +77,15 @@ function setUp() {
   const said: BrowserPlacesWire[] = [];
   let hearStill: ((still: BrowserStillWire) => void) | undefined;
   let floating = false;
-  const bridge = {
+  const bridge = fakeOf<
+    Pick<
+      ShellBridge,
+      | "browserPlaces"
+      | "onBrowserStill"
+      | "focusBrowserPage"
+      | "onBrowserTargetUrl"
+    >
+  >("ShellBridge", {
     browserPlaces: (wire: BrowserPlacesWire) => {
       said.push(wire);
     },
@@ -88,27 +95,24 @@ function setUp() {
     },
     focusBrowserPage: () => undefined,
     onBrowserTargetUrl: () => () => undefined,
-  } as unknown as Pick<
-    ShellBridge,
-    | "browserPlaces"
-    | "onBrowserStill"
-    | "focusBrowserPage"
-    | "onBrowserTargetUrl"
-  >;
+  });
+  const shown: number[] = [];
   const places = new BrowserPlaces(layer, {
     bridge,
+    shown: (_workspaceId, tab) => shown.push(tab),
     floating: () => floating,
   });
   return {
     layer,
     places,
     said,
+    shown,
     float(now: boolean) {
       floating = now;
       places.place();
       drawFrames();
     },
-    still(tab: number, rect: Rect, url = `data:still-${String(tab)}`) {
+    still(tab: number, rect: LayoutRect, url = `data:still-${String(tab)}`) {
       hearStill?.({ workspaceId: "w", tab, rect, url });
     },
     covers: () => [...layer.querySelectorAll<HTMLElement>(".browser-still")],
@@ -119,17 +123,50 @@ function setUp() {
 /** Let a still's decoding be heard. */
 const decoded = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+describe("a page's place", () => {
+  it("has the corners of the card it is in", () => {
+    const one = setUp();
+    const card = document.createElement("div");
+    card.className = "region";
+    // jsdom reads no corner out of the `border-radius` they are written as.
+    card.style.borderBottomRightRadius = "10px";
+    document.body.append(card);
+    const slot = slotAt(LEFT);
+    card.append(slot);
+    one.places.slot("w", 1, slot);
+    drawFrames();
+    expect(one.last()[0]?.radius).toBe(10);
+  });
+});
+
+describe("a page that has not come yet", () => {
+  it("is given its place, and takes the keys only as it comes", async () => {
+    const one = setUp();
+    const slot = slotAt(LEFT);
+    slot.setAttribute("data-awaited", "");
+    one.places.slot("w", 1, slot);
+    drawFrames();
+    expect(one.last()[0]?.show).toBe("live");
+    expect([one.places.page("w", 1).shown(), one.shown]).toEqual([false, []]);
+    slot.removeAttribute("data-awaited");
+    // The document's change is heard, and the pages laid at the next frame.
+    await decoded();
+    drawFrames();
+    expect([one.places.page("w", 1).shown(), one.shown]).toEqual([true, [1]]);
+  });
+});
+
 describe("a covered page", () => {
   it("is said covered at once, and its place is a plain surface before its still comes", () => {
     const one = setUp();
     one.places.slot("w", 1, slotAt(LEFT));
     drawFrames();
     expect(one.last()).toEqual([
-      { workspaceId: "w", tab: 1, rect: LEFT, show: "live" },
+      { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "live" },
     ]);
     one.float(true);
     expect(one.last()).toEqual([
-      { workspaceId: "w", tab: 1, rect: LEFT, show: "covered" },
+      { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "covered" },
     ]);
     const [cover] = one.covers();
     expect(cover).toBeDefined();
@@ -148,6 +185,34 @@ describe("a covered page", () => {
     one.still(1, LEFT);
     await decoded();
     expect(one.covers()[0]?.querySelector("img")?.src).toBe("data:still-1");
+  });
+
+  it("begins its next cover with its last still, until its own comes, at that size only", async () => {
+    const gone = () =>
+      vi.waitFor(() => {
+        expect(one.covers()).toHaveLength(0);
+      });
+    const one = setUp();
+    const slot = slotAt(LEFT);
+    one.places.slot("w", 1, slot);
+    one.float(true);
+    one.still(1, LEFT, "data:before");
+    await decoded();
+    one.float(false);
+    await gone();
+    one.float(true);
+    const shown = () => one.covers()[0]?.querySelector("img")?.src;
+    expect(shown()).toBe("data:before");
+    one.still(1, LEFT, "data:now");
+    await decoded();
+    expect(shown()).toBe("data:now");
+    expect(one.covers()[0]?.querySelectorAll("img")).toHaveLength(1);
+    one.float(false);
+    await gone();
+    slot.getBoundingClientRect = () =>
+      new DOMRect(LEFT.x, LEFT.y, LEFT.width / 2, LEFT.height);
+    one.float(true);
+    expect(shown()).toBeUndefined();
   });
 
   it("has its own cover and still side by side", async () => {

@@ -7,30 +7,58 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
-// ExpandPath is resolve.ts's expandPath: ~ and ~/ against home, a relative
-// path against cwd, as strings (the path may be on another machine's disk).
+// ExpandPath is resolve.ts's expandPath (testdata/paths.jsonl): ~ and ~/
+// against home, a relative path against cwd, as strings (the path may be on
+// another machine's disk).
 func ExpandPath(raw, cwd, home string) string {
 	expanded := raw
 	if raw == "~" {
-		expanded = home
+		expanded = stripSlashes(home)
 	} else if strings.HasPrefix(raw, "~/") {
-		expanded = home + "/" + raw[2:]
+		expanded = joinPath(home, raw[2:])
 	}
 	if strings.HasPrefix(expanded, "/") {
 		return expanded
 	}
-	return cwd + "/" + expanded
+	return joinPath(cwd, expanded)
 }
+
+// joinPath is the path of name in folder, a slash at the folder's end aside.
+func joinPath(folder, name string) string {
+	return strings.TrimRight(folder, "/") + "/" + name
+}
+
+// stripSlashes is a folder without the slashes at its end; the root is itself.
+func stripSlashes(folder string) string {
+	if folder == "" {
+		return ""
+	}
+	return folder[:1] + strings.TrimRight(folder[1:], "/")
+}
+
+// The variables this command reads. A script of DevHub's sets them
+// (src/main/cli/devhubLine.ts, by the same names: testdata/known.json).
+const (
+	ControlSocketVariable = "DEVHUB_CONTROL_SOCKET"
+	MachineVariable       = "DEVHUB_MACHINE"
+	OriginVariable        = "DEVHUB_ORIGIN"
+	ContextVariable       = "DEVHUB_CONTEXT"
+	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
+)
 
 // Caller is what DevHub stated about the pane this runs in.
 type Caller struct {
-	Origin  string // DEVHUB_ORIGIN
-	Machine string // DEVHUB_MACHINE
+	Origin string // DEVHUB_ORIGIN
+	// Machine is DEVHUB_MACHINE: which way DevHub is reached from here, and so
+	// what to say when it is not. Never sent: DevHub knows a request's machine
+	// by the socket it came to.
+	Machine string
 	Context string // DEVHUB_CONTEXT: the session's role and subject
 	// Tty is this process's controlling terminal (`/dev/pts/3`): the app
 	// finds the pane whose terminal it is, which `pane …` and `term …` read
@@ -54,13 +82,13 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		// `devhub <file>` opens a file there: the terminal and its marker
 		// are the open's. Anywhere else the app only comes to the front.
 		return Request{
-			Kind: "activate", Machine: caller.Machine,
-			Tty: caller.tty(), TerminalMarkerPath: marker,
+			Kind: RequestActivate,
+			Tty:  caller.tty(), TerminalMarkerPath: marker,
 		}, true
 	case KindOpen:
 		request := Request{
-			Kind: "open", Path: ExpandPath(command.Path, cwd, home), Cwd: cwd,
-			Machine: caller.Machine, Origin: caller.Origin,
+			Kind: RequestOpen, Path: ExpandPath(command.Path, cwd, home), Cwd: cwd,
+			Origin:   caller.Origin,
 			Position: command.Position, Tty: caller.tty(),
 		}
 		// --wait waits wherever the file opens; without it the marker is
@@ -76,21 +104,24 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		if args == nil {
 			args = []string{}
 		}
-		return Request{Kind: "add-agent", ProfileID: command.Profile, Args: &args, Cwd: cwd}, true
+		return Request{
+			Kind: RequestAddAgent, ProfileID: command.Profile, Args: &args, Cwd: cwd,
+			Origin: caller.Origin, Context: caller.Context,
+		}, true
 	case KindVersion:
-		return Request{Kind: "version"}, true
+		return Request{Kind: RequestVersion}, true
 	case KindMetrics:
-		return Request{Kind: "metrics"}, true
+		return Request{Kind: RequestMetrics}, true
 	case KindToolchain:
 		return Request{
-			Kind: "toolchain", Argv: command.Args, Cwd: cwd,
-			Machine: caller.Machine, Origin: caller.Origin,
+			Kind: RequestToolchain, Argv: command.Args, Cwd: cwd,
+			Origin: caller.Origin,
 		}, true
 	case KindTell:
 		// The app parses the words: one parser, beside the code that runs them.
 		return Request{
-			Kind: "tell", Argv: command.Args, Cwd: cwd, Home: home,
-			Machine: caller.Machine, Origin: caller.Origin, Context: caller.Context,
+			Kind: RequestTell, Argv: command.Args, Cwd: cwd, Home: home,
+			Origin: caller.Origin, Context: caller.Context,
 			Tty: caller.tty(),
 		}, true
 	}
@@ -159,25 +190,26 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		}
 		command = Command{Kind: KindOpen, Path: spool, Wait: command.Wait}
 	}
-	socketPath := env["DEVHUB_CONTROL_SOCKET"]
+	socketPath := env[ControlSocketVariable]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET が設定されていません。%s を実行して、これを設定するランチャーを書いてください。\n", InstallCommandHint)
+		fmt.Fprintf(io_.Stderr, "%s が設定されていません。%s を実行して、これを設定するランチャーを書いてください。\n", ControlSocketVariable, InstallCommandHint)
 		return 1
 	}
-	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"], Tty: io_.Tty}
+	waiting := sayWaiting(io_.Stderr)
+	caller := Caller{Origin: env[OriginVariable], Machine: env[MachineVariable], Context: env[ContextVariable], Tty: io_.Tty}
 	var launcher Launcher
 	if caller.Machine == "" || caller.Machine == "local" {
-		launch, err := ParseLaunchCommand(env[LaunchCommandVariable])
-		if err != nil {
-			fmt.Fprintln(io_.Stderr, err)
-			return 1
+		if launch, err := ParseLaunchCommand(env[LaunchCommandVariable]); err != nil {
+			launcher = NoLauncher(socketPath, err)
+		} else {
+			launcher = CommandLauncher(socketPath, launch, processEnv)
+			launcher.Waiting = waiting
 		}
-		launcher = CommandLauncher(socketPath, launch, processEnv)
 	} else {
 		launcher = ForwardedSocketLauncher(socketPath, caller.Machine)
 	}
 	if command.Kind == KindToolchain {
-		return runToolchain(command, socketPath, launcher, caller, io_)
+		return runToolchain(command, socketPath, launcher, caller, waiting, io_)
 	}
 	marker := ""
 	// A marker for --wait, and for any open typed in a terminal — a bare
@@ -195,7 +227,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		marker = made
 		defer RemoveMarker(marker)
 	}
-	code, err := send(command, socketPath, launcher, caller, marker, io_)
+	code, err := send(command, socketPath, launcher, caller, marker, waiting, io_)
 	if err != nil {
 		fmt.Fprintf(io_.Stderr, "devhub: %s\n", err)
 		return 1
@@ -203,7 +235,15 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 	return code
 }
 
-func send(command Command, socketPath string, launcher Launcher, caller Caller, marker string, io_ IO) (int, error) {
+// sayWaiting says that the command waits for DevHub to start: once, whether
+// it is this command that starts it or DevHub that says so (Session.Held).
+func sayWaiting(to io.Writer) func() {
+	return sync.OnceFunc(func() {
+		fmt.Fprintln(to, "devhub: DevHub の起動を待っています… (Ctrl-C で取りやめます)")
+	})
+}
+
+func send(command Command, socketPath string, launcher Launcher, caller Caller, marker string, waiting func(), io_ IO) (int, error) {
 	request, ok := RequestFor(command, io_.Cwd, io_.Home, marker, caller)
 	if !ok {
 		return 2, nil
@@ -225,6 +265,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 			session.Close()
 		}
 		session = opened
+		session.Held = waiting
 		return session.Ask(request)
 	}, launcher)
 	if err != nil {
@@ -279,7 +320,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	if err := WaitForClose(MarkerWorld(marker, socketPath)); err != nil {
 		return 1, err
 	}
-	ended, err := Ask(socketPath, Request{Kind: "wait-ended", WaitMarkerPath: marker})
+	ended, err := Ask(socketPath, Request{Kind: RequestWaitEnded, WaitMarkerPath: marker})
 	if err != nil {
 		// The edit happened; `git commit` reads this status. Say it, on the
 		// stream nobody parses, and succeed.

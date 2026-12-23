@@ -1,0 +1,1 @@
+{"version":1,"held":{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1":[{"id":"held:a","text":"first","images":[{"mediaType":"image/png","source":{"kind":"data","base64":"AAAA"},"label":"shot.png"}],"writing":true},{"id":"held:b","text":"second","images":[],"failure":"the host has ended"}]}}

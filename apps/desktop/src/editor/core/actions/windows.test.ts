@@ -7,12 +7,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { setModified } from "../../session/buffers";
+import { setModified } from "../../session/session.testKit";
 import { bufferOf, currentWindow } from "../../session/model";
 import { goToWindow, openWindow } from "../../session/windows";
-import { FakeTree, oneWindow } from "../testing/tree";
-import { vim as plainVim, type VimOptions } from "../testing/vim";
-import { VIM_WINDOW_ENTRIES } from "../testing/windowKeys";
+import { FakeTree, oneWindow } from "../tree.testKit";
+import { vim as plainVim, type VimOptions } from "../vim.testKit";
+import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
 
 const vim = (notation: string, options: VimOptions = {}) =>
   plainVim(notation, { ...options, entries: VIM_WINDOW_ENTRIES });

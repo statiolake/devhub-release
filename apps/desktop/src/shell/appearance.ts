@@ -13,14 +13,16 @@
  * for both sides.
  */
 
+import type { ThemeKind } from "../model/themes/theme";
 import { useSyncExternalStore } from "react";
 import {
+  codeVariables,
   paletteVariables,
   type ShellPalette,
-  type ShellPaletteBase,
-} from "../ipc/palette";
-import type { AppearanceBridge, PageBridge } from "../ipc/contract";
-import type { AppAppearance } from "../ipc/appShell";
+} from "../model/palette";
+import type { Bridge } from "../ipc/calls";
+import type { PAGE_CALLS } from "../ipc/page";
+import type { APPEARANCE_CALLS } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
 import { terminalFontStack } from "./terminal/theme";
 import { measureFont } from "./grid/painter";
@@ -40,7 +42,10 @@ export function applyPalette(
   // A theme means the window has no material to show through the chrome; the
   // rules keyed on this in `tokens.css` and `shell.css` paint it instead.
   root.dataset.windowMaterial = "none";
-  for (const [name, value] of paletteVariables(palette)) {
+  for (const [name, value] of [
+    ...paletteVariables(palette),
+    ...codeVariables(palette),
+  ]) {
     root.style.setProperty(name, value);
   }
   void root.ownerDocument.body?.offsetHeight;
@@ -63,7 +68,7 @@ export function applyPalette(
  * only the one with a Sidebar in it.
  */
 export function installPalette(document: Document): () => void {
-  return pageBridge<PageBridge>("current").onTheme((palette) => {
+  return pageBridge<Bridge<typeof PAGE_CALLS>>("current").onTheme((palette) => {
     applyPalette(document.documentElement, palette);
   });
 }
@@ -91,7 +96,9 @@ export function applyMonoFont(root: HTMLElement, family: string): void {
  * box times the setting, on whole device pixels) at the terminal's size, and
  * the ratio carries it to the smaller sizes a conversation sets code in.
  * `tokens.css` declares `--leading-code` as the line box alone (`normal`,
- * the default setting) until a page is told.
+ * the default setting) until a page is told. `--code-size` is the size
+ * itself, for code drawn as large as the Editor draws it (an extension's web
+ * frame).
  */
 export function applyMonoLeading(
   root: HTMLElement,
@@ -109,6 +116,7 @@ export function applyMonoLeading(
     },
     root.ownerDocument.defaultView?.devicePixelRatio || 1,
   );
+  root.style.setProperty("--code-size", `${String(font.size)}px`);
   root.style.setProperty(
     "--leading-code",
     String(Math.round((row.height / font.size) * 1000) / 1000),
@@ -122,30 +130,19 @@ export function applyMonoLeading(
  *
  * Installed outside React beside `installPalette`, for the same reason: the
  * family is a fact about the document, and every page with the appearance
- * sets its monospace text from it. An answer older than one already applied
- * is dropped, the way the document's Model drops it (`model/documentModel.ts`). A read that fails is not
- * caught: it reaches the page's root failure handler as a rejection.
+ * sets its monospace text from it.
  */
 export function installMonoFont(document: Document): () => void {
-  const bridge = pageBridge<AppearanceBridge>("current");
-  let lastSequence = -1;
-  const apply = (appearance: AppAppearance) => {
-    if (appearance.sequence < lastSequence) return;
-    lastSequence = appearance.sequence;
+  const bridge = pageBridge<Bridge<typeof APPEARANCE_CALLS>>("current");
+  return bridge.onAppearance((appearance) => {
     applyMonoFont(document.documentElement, appearance.terminalFontFamily);
     applyMonoLeading(document.documentElement, {
       family: appearance.terminalFontFamily,
       size: appearance.terminalFontSize,
       lineHeight: appearance.terminalLineHeight,
     });
-  };
-  const dispose = bridge.onAppearance(apply);
-  void bridge.getAppearance().then(apply);
-  return dispose;
+  });
 }
-
-/** Which half of every two-valued appearance in the page applies. */
-export type ColorScheme = ShellPaletteBase;
 
 /**
  * The scheme the page is in right now: the theme's, or the system's until a
@@ -160,7 +157,7 @@ export type ColorScheme = ShellPaletteBase;
  * the tokens actually resolved to. `light dark` is the untouched fallback and
  * means no theme has spoken yet, so the system decides.
  */
-export function documentColorScheme(view: Window = window): ColorScheme {
+export function documentColorScheme(view: Window = window): ThemeKind {
   const declared = view
     .getComputedStyle(view.document.documentElement)
     .colorScheme?.trim();
@@ -196,7 +193,7 @@ export function observeColorScheme(
   };
 }
 
-export function useColorScheme(): ColorScheme {
+export function useColorScheme(): ThemeKind {
   return useSyncExternalStore(
     observeColorScheme,
     () => documentColorScheme(),

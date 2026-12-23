@@ -13,35 +13,25 @@
  * as on a host (`Runtime.tmuxProgram`, `docs/terminal-mode.md`).
  */
 
-import { accessSync, constants } from "node:fs";
-import { join } from "node:path";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { APP_ROOT, builtProgram, builtProgramPath } from "../shell/appRoot.js";
+import type { Reason } from "../../model/refusal.js";
+import { appLacks } from "../runtime/appPrograms.js";
 
-/** The directory the tarball is unpacked into: `bin/`, `terminfo/`, `licenses/`. */
-export function bundledTmuxDirectory(appRoot = APP_ROOT): string {
-	return join(appRoot, "out", "tmux");
-}
-
-/** `out/tmux/bin/tmux`, whether or not this build has one. */
+/** Where it is, whether or not this build has one. */
 export function bundledTmuxPath(appRoot = APP_ROOT): string {
-	return join(bundledTmuxDirectory(appRoot), "bin", "tmux");
+	return builtProgramPath("tmux", appRoot);
 }
 
 /** The bundled `tmux` when it is there and executable; `undefined` when not. */
 export function bundledTmux(appRoot = APP_ROOT): string | undefined {
-	const path = bundledTmuxPath(appRoot);
-	try {
-		accessSync(path, constants.X_OK);
-		return path;
-	} catch {
-		return undefined;
-	}
+	return builtProgram("tmux", appRoot);
 }
 
 /** What a build without one is told. */
-export function bundledTmuxMissing(appRoot = APP_ROOT): string {
-	return (
+export function bundledTmuxMissing(appRoot = APP_ROOT): Reason {
+	return appLacks(
+		"tmux",
 		`This build of DevHub has no tmux (${bundledTmuxPath(appRoot)} is missing). ` +
-		"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it."
+			"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it.",
 	);
 }

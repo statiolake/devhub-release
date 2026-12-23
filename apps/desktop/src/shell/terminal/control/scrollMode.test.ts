@@ -5,6 +5,8 @@ import {
   scrollModeKey,
   scrollModeSelection,
   startScrollMode,
+  TERMINAL_MODE_NAMES,
+  terminalMode,
   type ScrollMode,
 } from "./scrollMode";
 
@@ -133,5 +135,39 @@ describe("a terminal's scrollback mode", () => {
     expect(scrollModeKey(mode, { key: "x", ctrl: false }, ROWS)).toEqual({
       mode,
     });
+  });
+
+  it("opens the find bar with / and ?, the mode staying", () => {
+    const rows = {
+      width: 4,
+      height: 2,
+      cell: () => " ",
+      wrapped: () => false,
+    };
+    const mode = startScrollMode(undefined, rows);
+    const acts = ["/", "?"].map((key) =>
+      scrollModeKey(mode, { key, ctrl: false }, rows),
+    );
+    expect(acts).toEqual([
+      { mode, find: true },
+      { mode, find: true },
+    ]);
+  });
+});
+
+describe("what the surface is told of it", () => {
+  it("is where the keys go, and what the selection begun takes", () => {
+    const cursor = { x: 0, y: 0 };
+    expect(terminalMode(undefined)).toBe("program");
+    expect(terminalMode({ cursor, unit: "cell" })).toBe("scrollback");
+    expect(terminalMode({ cursor, anchor: cursor, unit: "cell" })).toBe(
+      "visual",
+    );
+    expect(terminalMode({ cursor, anchor: cursor, unit: "line" })).toBe(
+      "visualLine",
+    );
+    expect(TERMINAL_MODE_NAMES.visualLine).toBe(
+      "スクロールバック · ビジュアル 行",
+    );
   });
 });

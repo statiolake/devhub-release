@@ -1,0 +1,282 @@
+import { isAgentName } from "./agentName.js";
+import { DomainErrorCode, invalid } from "./domainError.js";
+import type { AgentProfileId } from "./ids.js";
+import { namedRefProblem } from "./secretRef.js";
+
+/**
+ * Whose CLI an Agent's program is.
+ *
+ * It is not "which program to run" — that is the profile's `command`. It says
+ * which protocol DevHub speaks to it, so `custom` is a real member rather than
+ * an absence: it is the person's own command, which DevHub knows no protocol
+ * of and whose screen it never reads. An Agent on a `custom` profile is a live
+ * terminal with a `?` for a status, which is exactly what attaching an editor
+ * or a plain command should get you.
+ */
+export const AGENT_PROFILE_KINDS = [
+  "codex",
+  "claude",
+  "cursor",
+  "opencode",
+  "acp",
+  "custom",
+] as const;
+
+export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
+
+/** What the CLI of each kind is called; `custom` is whatever the person runs, so each place says it in words of its own. */
+export const AGENT_KIND_NAMES: Readonly<
+  Record<Exclude<AgentProfileKind, "custom">, string>
+> = {
+  codex: "Codex",
+  claude: "Claude",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+  acp: "ACP エージェント",
+};
+
+/**
+ * The CLIs whose GUI agents the orchestrator follows and whose sessions
+ * resume, are named and keep meta: the one list of them.
+ */
+export const FOLLOWED = ["claude", "codex", "opencode"] as const;
+
+export type SessionNameKind = (typeof FOLLOWED)[number];
+
+export const FOLLOWED_KINDS: ReadonlySet<string> = new Set(FOLLOWED);
+
+export function isFollowedKind(
+  kind: string | undefined,
+): kind is SessionNameKind {
+  return FOLLOWED_KINDS.has(kind ?? "");
+}
+
+/**
+ * The kinds DevHub can draw a conversation for (a GUI Agent): those whose
+ * CLI has a structured protocol DevHub reads. `acp` is any agent that speaks
+ * the Agent Client Protocol on stdio, declared by its command alone
+ * (`docs/agent-gui.md`, "Any ACP agent").
+ */
+export const GUI_AGENT_KINDS = [
+  "claude",
+  "codex",
+  "opencode",
+  "cursor",
+  "acp",
+] as const satisfies readonly AgentProfileKind[];
+
+export type GuiAgentKind = (typeof GUI_AGENT_KINDS)[number];
+
+export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
+  return (GUI_AGENT_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * How an Agent is shown: DevHub's conversation view over its CLI's
+ * structured protocol (`gui`), or a terminal (`tui`).
+ */
+export type AgentPresentation = "tui" | "gui";
+
+/**
+ * How an Agent of `kind` is shown: a GUI wherever DevHub speaks the CLI's
+ * protocol, else a terminal (`custom`, the person's own command). The kind
+ * alone says it: no setting, no launch and no record does.
+ */
+export function presentationOf(kind: AgentProfileKind): AgentPresentation {
+  return isGuiAgentKind(kind) ? "gui" : "tui";
+}
+
+/** A variable's name: what a shell can export. */
+export function isEnvironmentName(value: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+}
+
+/**
+ * The id the orchestrator's sessions launch under: not a profile of the
+ * settings (`[orchestrator] profile` is gone) but the one DevHub makes from
+ * `[orchestrator] model`, `effort` and `env` (`orchestratorLaunchProfile`),
+ * so no profile may take it.
+ */
+export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
+
+/**
+ * Why no profile may take `ORCHESTRATOR_LAUNCH_ID`, as the person is told it:
+ * the refusal of a save, the standing notice of a file that has one, and the
+ * settings reference say it in these words.
+ */
+export function reservedProfileIdRule(): string {
+  return `「${ORCHESTRATOR_LAUNCH_ID}」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。`;
+}
+
+/**
+ * The standing notice of a profile the file gives that id
+ * (`withoutReservedProfile`), naming the purposes and accounts it was taken
+ * out of with it.
+ */
+export function reservedProfileProblem(setAside: {
+  readonly displayName: string;
+  readonly purposes: readonly string[];
+  readonly account: boolean;
+}): string {
+  const from = [
+    ...(setAside.purposes.length === 0
+      ? []
+      : [`[orchestrator.purposes] (${setAside.purposes.join(", ")})`]),
+    ...(setAside.account ? ["[claude] accounts"] : []),
+  ];
+  const also =
+    from.length === 0 ? "" : ` ${from.join(" と ")} からも除外します。`;
+  return `プロファイル ${setAside.displayName} は使われていません: ${reservedProfileIdRule()}${also} settings.toml で別の ID を付けてください。ほかの設定は有効です。`;
+}
+
+/**
+ * A user-configured profile snapshot. An Agent keeps a copy at launch so later
+ * profile edits do not mutate an already-running session.
+ *
+ * `args` and `env` can carry credentials, so nothing here has a `toString` or
+ * an inspection that would print them.
+ */
+export class AgentProfile {
+  private constructor(
+    readonly id: AgentProfileId,
+    readonly displayName: string,
+    readonly kind: AgentProfileKind,
+    /**
+     * The program to run. It is what makes the Agent an Agent; `kind` only
+     * says whose CLI it is, and so how DevHub speaks to it.
+     */
+    readonly command: string,
+    readonly args: readonly string[],
+    readonly env: ReadonlyMap<string, string>,
+    /**
+     * The model this Agent's start chose over its profile's (`--model` on
+     * `agent new`, `issue assign`, `agent resume`; `model/agentModel.ts`),
+     * already in `args` (`withModel`). Undefined: its start chose none, and
+     * a `--model` in `args` is the profile's own, a resumed session's, or
+     * `[agents.<cli>]`'s default (`cliDefaults.ts`) — which the arguments
+     * alone cannot tell apart, so the choice is kept as its own fact.
+     */
+    readonly chosenModel: string | undefined,
+    /**
+     * Variables whose values are secrets, each by its reference
+     * (`[[agent_profiles]] secret_env`, `model/secretRef.ts`). References
+     * only: the value is resolved at each start (`profileProcess`), never
+     * kept here.
+     */
+    readonly secretEnv: ReadonlyMap<string, string>,
+    /**
+     * `[[agent_profiles]] bare`: a GUI session with no tools and the least
+     * of a system prompt, none of DevHub's additions
+     * (`main/agent/conversation/bare.ts`). Only a GUI Claude or Codex Agent.
+     */
+    readonly bare: boolean,
+  ) {}
+
+  static create(
+    id: AgentProfileId,
+    displayName: string,
+    kind: AgentProfileKind,
+    command: string,
+    args: readonly string[] = [],
+    env: ReadonlyMap<string, string> = new Map(),
+    chosenModel?: string,
+    secretEnv: ReadonlyMap<string, string> = new Map(),
+    bare = false,
+  ): AgentProfile {
+    if (!isAgentName(displayName)) {
+      throw invalid(DomainErrorCode.InvalidDisplayName);
+    }
+    if (command.trim().length === 0 || command.includes("\0")) {
+      throw invalid(DomainErrorCode.InvalidProfile);
+    }
+    if (bare && kind !== "claude" && kind !== "codex") {
+      throw invalid(DomainErrorCode.InvalidProfile);
+    }
+    if (
+      args.some((argument) => argument.includes("\0")) ||
+      [...env].some(
+        ([key, value]) => !isEnvironmentName(key) || value.includes("\0"),
+      ) ||
+      [...secretEnv].some(
+        ([key, ref]) =>
+          !isEnvironmentName(key) ||
+          namedRefProblem(ref) !== undefined ||
+          env.has(key),
+      )
+    ) {
+      throw invalid(DomainErrorCode.InvalidProfile);
+    }
+    return new AgentProfile(
+      id,
+      displayName,
+      kind,
+      command,
+      [...args],
+      new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
+      chosenModel,
+      new Map(
+        [...secretEnv].sort(([left], [right]) => (left < right ? -1 : 1)),
+      ),
+      bare,
+    );
+  }
+
+  /** How its Agents are shown (`presentationOf`). */
+  get presentation(): AgentPresentation {
+    return presentationOf(this.kind);
+  }
+
+  /** This profile with its program as looked up on a machine. */
+  withCommand(command: string): AgentProfile {
+    if (command === this.command) return this;
+    return AgentProfile.create(
+      this.id,
+      this.displayName,
+      this.kind,
+      command,
+      this.args,
+      this.env,
+      this.chosenModel,
+      this.secretEnv,
+      this.bare,
+    );
+  }
+
+  /** This profile with `args` for its program (the session it goes on with put in). */
+  withArgs(args: readonly string[]): AgentProfile {
+    return AgentProfile.create(
+      this.id,
+      this.displayName,
+      this.kind,
+      this.command,
+      args,
+      this.env,
+      this.chosenModel,
+      this.secretEnv,
+      this.bare,
+    );
+  }
+
+  equals(other: AgentProfile): boolean {
+    if (
+      this.id !== other.id ||
+      this.displayName !== other.displayName ||
+      this.kind !== other.kind ||
+      this.command !== other.command ||
+      this.chosenModel !== other.chosenModel ||
+      this.bare !== other.bare ||
+      this.args.length !== other.args.length ||
+      this.env.size !== other.env.size ||
+      this.secretEnv.size !== other.secretEnv.size
+    ) {
+      return false;
+    }
+    return (
+      this.args.every((argument, index) => argument === other.args[index]) &&
+      [...this.env].every(([key, value]) => other.env.get(key) === value) &&
+      [...this.secretEnv].every(
+        ([key, ref]) => other.secretEnv.get(key) === ref,
+      )
+    );
+  }
+}

@@ -9,14 +9,13 @@
  */
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useFloatHost } from "./floatHost";
-import { Picker } from "./Picker";
+import { Panel } from "./Panel";
+import { Picker, type PickerChoice } from "./Picker";
+import { Waiting } from "./SurfaceState";
 import {
   runWizard,
   WIZARD_ABANDONED,
   WIZARD_BACK,
-  type WizardAnswer,
   type WizardAsking,
   type WizardPrompt,
   type WizardSheet,
@@ -46,13 +45,30 @@ type Screen =
       readonly back: () => void;
     };
 
-/** Focus the node when it mounts; being a stable function, it runs once only. */
-function takeFocusOnce(node: HTMLElement | null): void {
-  node?.focus();
+/**
+ * Something slow is happening. A press outside is not an answer: what is
+ * being done goes on, and Escape is how it is left.
+ */
+function Working({
+  message,
+  back,
+}: {
+  readonly message: string;
+  readonly back: () => void;
+}) {
+  return (
+    <Panel
+      name={{ label: message }}
+      className="wizard-working"
+      pressCloses={false}
+      onClose={back}
+    >
+      <Waiting key={message} line label={message} />
+    </Panel>
+  );
 }
 
 export function Wizard({ start, onFinished }: WizardProps) {
-  const host = useFloatHost();
   const [screen, setScreen] = useState<Screen>();
   useKeysOffPanes(Boolean(screen));
   // The flow is started once and outlives every render of it. A second run
@@ -91,7 +107,7 @@ export function Wizard({ start, onFinished }: WizardProps) {
       });
     void runWizard(start, {
       prompt: (prompt, asking) =>
-        sheet<WizardAnswer>(
+        sheet<PickerChoice>(
           (controls) => <PromptSheet prompt={prompt} controls={controls} />,
           asking,
         ),
@@ -133,39 +149,8 @@ export function Wizard({ start, onFinished }: WizardProps) {
   }, [start]);
 
   if (!screen) return null;
-  if (screen.kind === "working") {
-    return createPortal(
-      <div className="mac-dialog-scrim mac" role="presentation">
-        <section
-          className="mac-dialog picker wizard-working"
-          role="dialog"
-          aria-modal="true"
-          aria-label={screen.message}
-          // The panel takes focus once, when it appears, so that Escape
-          // reaches it wherever the person's focus was when the step began.
-          // A stable ref: an inline callback is a new function every render,
-          // React calls it again each time, and this panel would take the
-          // keyboard back from whatever sheet had since opened over the same
-          // page (the prompt review, which opens while the agent starts and
-          // while this panel is still up) on every projection change.
-          tabIndex={-1}
-          ref={takeFocusOnce}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            screen.back();
-          }}
-        >
-          <span className="mac-spinner" aria-hidden="true" />
-          <p className="mac-caption" role="status">
-            {screen.message}
-          </p>
-        </section>
-      </div>,
-      host,
-    );
-  }
+  if (screen.kind === "working")
+    return <Working message={screen.message} back={screen.back} />;
 
   // A new question is a new sheet: the remount is what clears what was typed
   // into the last one, and what puts the caret after a starting value the new
@@ -179,7 +164,7 @@ function PromptSheet({
   controls,
 }: {
   readonly prompt: WizardPrompt;
-  readonly controls: WizardSheetControls<WizardAnswer>;
+  readonly controls: WizardSheetControls<PickerChoice>;
 }) {
   return (
     <Picker
@@ -191,16 +176,10 @@ function PromptSheet({
       initialQuery={prompt.initialQuery}
       items={prompt.items}
       pinned={prompt.pinned}
-      busy={prompt.busy}
       emptyNoMatch={prompt.emptyNoMatch}
       emptyNoItems={prompt.emptyNoItems}
-      note={
-        controls.failure ? (
-          <span className="picker-note-failure">{controls.failure}</span>
-        ) : (
-          prompt.note
-        )
-      }
+      note={prompt.note}
+      problem={controls.failure ?? prompt.problem}
       onChoose={controls.answer}
       // Escape is one step back, wherever it is pressed. On the first question
       // there is nothing behind it, so the flow ends — which is what Escape

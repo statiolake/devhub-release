@@ -5,14 +5,14 @@
  */
 
 import {
-  installKeyboard,
+  installPageKeyboard,
   registerRegion,
 } from "../../src/shell/window/keyboard";
 import type {
   ContentFocusWire,
   KeyboardCheckWire,
   KeyboardPlacementWire,
-} from "../../src/ipc/contract";
+} from "../../src/ipc/window";
 
 /** The stand-in bridge's members (`preload.cjs`). */
 interface StandInBridge {
@@ -38,7 +38,7 @@ agents.innerHTML = `<textarea id="composer" data-focus-home></textarea>`;
 
 registerRegion({ kind: "sidebar" }, sidebar);
 registerRegion({ kind: "agents" }, agents);
-installKeyboard({
+installPageKeyboard({
   ...(window.devhub as StandInBridge),
   // No browser page in this document.
   onBrowserPageFocus: () => () => undefined,

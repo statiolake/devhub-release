@@ -1,19 +1,21 @@
 /** The edit applier over a fake controller: buffers as `StringBuffer`s, files as a map. */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import type { EditorListingWire } from "../../ipc/contract";
-import type { WorkspaceEdit } from "../core/languageFeatures";
+import type { EditorListingWire } from "../../ipc/editorFiles";
+import { Refusal } from "../../model/refusal";
+import type { WorkspaceEdit } from "../../model/languageRequests";
 import { StringBuffer } from "../core/stringBuffer";
 import type { Range, TextEdit } from "../core/types";
-import { addBuffer } from "../session/buffers";
+import { addBuffer, movedBuffers } from "../session/buffers";
 import {
   bufferOf,
   emptySession,
   withBuffer,
+  type BufferEntry,
   type BufferNumber,
   type Session,
 } from "../session/model";
-import { movedBuffers } from "./fileTree/model";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
 
 const at = (line: number, from: number, to = from): Range => ({
@@ -32,7 +34,7 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
   const files = new Map(Object.entries(disk));
   const log: string[] = [];
   const load = (path: string): BufferNumber => {
-    const added = addBuffer(session, path);
+    const added = addBuffer(session, machineFile(path));
     session = withBuffer(added.session, {
       ...bufferOf(added.session, added.buffer),
       loaded: true,
@@ -69,7 +71,8 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     },
     load: (path) => {
       log.push(`load ${path}`);
-      if (path.endsWith(".bin")) return Promise.reject(new Error("not UTF-8"));
+      if (path.endsWith(".bin"))
+        return Promise.reject(new Refusal("not UTF-8"));
       return Promise.resolve(load(path));
     },
     edit: (buffer, batches) => {
@@ -111,17 +114,17 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
       return Promise.resolve({ kind: "done" });
     },
     moved: (from, to) => {
-      session = movedBuffers(session, from, to);
+      session = movedBuffers(session, from, to).session;
     },
   };
   const textOf = (path: string): string | undefined => {
     for (const [n, b] of buffers)
-      if (bufferOf(session, n).path === path) return b.getValue();
+      if (bufferOf(session, n).file?.path === path) return b.getValue();
     return undefined;
   };
   const bufferAt = (path: string): BufferNumber | undefined => {
     for (const n of buffers.keys())
-      if (bufferOf(session, n).path === path) return n;
+      if (bufferOf(session, n).file?.path === path) return n;
     return undefined;
   };
   return {
@@ -131,6 +134,14 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     log,
     textOf,
     bufferAt,
+    /** `path`'s buffer has unsaved text. */
+    modify: (path: string) => {
+      const n = bufferAt(path) as BufferNumber;
+      session = withBuffer(session, {
+        ...bufferOf(session, n),
+        text: { empty: false, modified: true } as BufferEntry["text"],
+      });
+    },
     buffers,
     versions,
   };
@@ -208,7 +219,7 @@ describe("the edit applier", () => {
         },
       ]),
     ).toBe(
-      "E: 編集の作成後に /w/b.ts が変更されました (バージョン 4、現在 5): 何も変更していません",
+      "E: 編集の作成後に /w/b.ts が変更されました（バージョン 4、現在 5）: 何も変更していません",
     );
     expect(p.textOf("/w/a.ts")).toBe("a");
     expect(p.textOf("/w/b.ts")).toBe("b");
@@ -265,6 +276,38 @@ describe("the edit applier", () => {
     expect([...p.files.keys()].sort()).toEqual(["/w/b.ts", "/w/n.ts"]);
   });
 
+  it("does not rename a file onto the path of an unsaved buffer, nor removes what is there for it", async () => {
+    const p = page({ "/w/a.ts": "a", "/w/b.ts": "b" }, ["/w/b.ts"]);
+    p.modify("/w/b.ts");
+    const from = machine("/w/a.ts");
+    const to = machine("/w/b.ts");
+    const op = { kind: "rename", from, to, overwrite: true } as const;
+    expect(await p.applier.apply([op])).toMatch(
+      /^E: .* に名前変更できません: b\.ts には、保存していない変更を持つバッファがあります。先にそのバッファを保存するか閉じてください$/u,
+    );
+    expect(p.log).toEqual([]);
+  });
+
+  it("does nothing to a path whose folder did not answer: it may be there", async () => {
+    const p = page({ "/w/a.ts": "a" });
+    p.target.list = () =>
+      Promise.resolve({
+        kind: "failed",
+        reason: "接続が切れました",
+        unanswered: true,
+      });
+    const file = machine("/w/a.ts");
+    for (const op of [
+      { kind: "delete", file, ignoreIfNotExists: true },
+      { kind: "create", file, ignoreIfExists: true },
+      { kind: "rename", from: machine("/w/b.ts"), to: file },
+    ] as const)
+      expect(await p.applier.apply([op])).toBe(
+        "E: /w/a.ts があるか確かめられません: 接続が切れました",
+      );
+    expect(p.log).toEqual([]);
+  });
+
   it("honours a file operation's options, and stops at the first that fails, saying how far it got", async () => {
     const p = page({ "/w/a.ts": "a", "/w/d/x": "x" });
     expect(
@@ -282,7 +325,7 @@ describe("the edit applier", () => {
         { kind: "create", file: machine("/w/e.ts") },
       ]),
     ).toBe(
-      "E: /w/d を削除できません: フォルダが空ではなく、編集は中身を削除しません (編集はそこで停止: 1/3 ステップを実行済み)",
+      "E: /w/d を削除できません: フォルダが空ではなく、編集は中身を削除しません（編集はそこで停止: 1/3 ステップを実行済み）",
     );
     expect(p.files.has("/w/c.ts")).toBe(true);
     expect(p.files.has("/w/e.ts")).toBe(false);

@@ -24,25 +24,12 @@
  */
 
 import { useEffect, useState } from "react";
-import {
-  cloneTarget,
-  joinPath,
-  type GitHubLogin,
-} from "../../../model/projects";
-import { toAppError } from "../../failure";
+import { cloneTarget, typedIn, type CloneLogin } from "../../../model/projects";
+import { failureHeadline } from "../../failure";
 import { usePicker } from "../../picker/PickerContext";
-import {
-  CLONE_INTO_TYPED,
-  cloneParentItems,
-  cloneTypedItem,
-} from "./cloneDestination";
+import { cloneParentList, cloneParentOf } from "./cloneDestination";
 import { Picker } from "./Picker";
-import type { AgentLaunchWire } from "../../../ipc/appShell";
-
-/** What went wrong, in the words whoever refused it used. */
-function reasonOf(error: unknown): string {
-  return toAppError(error).summary;
-}
+import type { FoundFolders, AgentLaunch } from "../../../ipc/workspaceOpening";
 
 /**
  * The starting value for a path field: where projects live, with a trailing
@@ -71,19 +58,14 @@ function useDefaultDirectory(): string | undefined {
  * something true about — a default of "not signed in" would put a sentence
  * about `gh auth login` in front of somebody who is signed in perfectly well.
  */
-function useGitHubLogin(): GitHubLogin {
+function useGitHubLogin(): CloneLogin {
   const { githubLogin } = usePicker();
-  const [login, setLogin] = useState<GitHubLogin>({ kind: "pending" });
+  const [login, setLogin] = useState<CloneLogin>({ kind: "pending" });
   useEffect(() => {
     let live = true;
     void githubLogin().then(
       (answer) => {
-        if (!live) return;
-        setLogin(
-          answer.kind === "login"
-            ? { kind: "known", login: answer.login }
-            : { kind: "unknown", reason: answer.reason },
-        );
+        if (live) setLogin(answer);
       },
       (error: unknown) => {
         // `gh` not answering at all is the same kind of fact as `gh` saying it
@@ -92,7 +74,7 @@ function useGitHubLogin(): GitHubLogin {
         // `pending` for the life of the sheet, and the row that clones a bare
         // name was quietly missing with nothing on screen to say why.
         if (!live) return;
-        setLogin({ kind: "unknown", reason: reasonOf(error) });
+        setLogin({ kind: "unknown", reason: failureHeadline(error) });
       },
     );
     // The answer can arrive after the sheet is gone — `gh` takes as long as it
@@ -134,23 +116,13 @@ export interface ProjectSheetProps {
    * that started the agent itself would have to find the workspace the opening
    * produced, which is main's fact to state and not this page's to re-derive.
    */
-  readonly withAgent?: AgentLaunchWire;
+  readonly withAgent?: AgentLaunch;
   readonly onDismiss: () => void;
 }
 
 /** The row that means "make the thing typed above", where there is nothing to list. */
 const CREATE_TYPED = "devhub:create-typed";
 const CLONE_TYPED_SPEC = "devhub:clone-typed-spec";
-
-/**
- * A failure, drawn where the picker draws things it has to say about itself.
- *
- * The same slot the wizard puts a step's failure in, so a refusal looks the
- * same wherever it came from.
- */
-function Refusal({ what }: { readonly what: string }) {
-  return <span className="picker-note-failure">{what}</span>;
-}
 
 /**
  * New Project: where the folder goes.
@@ -182,7 +154,7 @@ export function NewProjectSheet({
     defaultDirectory === undefined
       ? undefined
       : initialQuery.length > 0
-        ? joinPath(defaultDirectory, initialQuery)
+        ? typedIn(defaultDirectory, initialQuery)
         : `${defaultDirectory}/`;
 
   return (
@@ -191,12 +163,16 @@ export function NewProjectSheet({
       // The picker's field is set up once, when it mounts, so re-asking is
       // remounting — which is also how the wizard re-asks a step that failed.
       key={`${start ?? ""}:${String(attempt)}`}
-      title="新規プロジェクト"
+      title="新しいプロジェクト"
       question={undefined}
       step={step}
       initialQuery={typed ?? start ?? ""}
       items={[]}
-      busy={defaultDirectory === undefined}
+      waiting={
+        defaultDirectory === undefined
+          ? "プロジェクトを置くフォルダを読み込み中…"
+          : undefined
+      }
       pinned={[
         {
           id: CREATE_TYPED,
@@ -205,12 +181,12 @@ export function NewProjectSheet({
           needsQuery: true,
         },
       ]}
-      note={failure ? <Refusal what={failure} /> : undefined}
+      problem={failure}
       onChoose={(choice) => {
         void createProject(choice.query, withAgent).then(
           onDismiss,
           (error: unknown) => {
-            setFailure(reasonOf(error));
+            setFailure(failureHeadline(error));
             setTyped(choice.query);
             setAttempt((count) => count + 1);
           },
@@ -254,7 +230,7 @@ export function CloneProjectSheet({
   /** The repository as it was last committed to, and as it is being typed. */
   const [typed, setTyped] = useState(initialQuery);
   const [draft, setDraft] = useState(initialQuery);
-  const [parents, setParents] = useState<readonly string[]>();
+  const [parents, setParents] = useState<FoundFolders>();
   const [failure, setFailure] = useState<string>();
   const [attempt, setAttempt] = useState(0);
 
@@ -276,8 +252,8 @@ export function CloneProjectSheet({
       },
       (error: unknown) => {
         if (abandon.signal.aborted) return;
-        setParents([]);
-        setFailure(reasonOf(error));
+        setParents({ folders: [], unanswered: undefined });
+        setFailure(failureHeadline(error));
       },
     );
     // The sheet is gone, so the walk it started is not wanted — and the signal
@@ -326,13 +302,8 @@ export function CloneProjectSheet({
         }
         // No row to take while it cannot be read, and the reason underneath —
         // rather than a row that exists only to refuse.
-        note={
-          failure ? (
-            <Refusal what={failure} />
-          ) : previewed.kind === "unreadable" ? (
-            previewed.reason
-          ) : undefined
-        }
+        note={previewed.kind === "unreadable" ? previewed.reason : undefined}
+        problem={failure}
         onChoose={(choice) => {
           setTyped(choice.query);
           setFailure(undefined);
@@ -353,16 +324,15 @@ export function CloneProjectSheet({
       // No starting value: the field filters the rows, so a path put there
       // first would hide the list it is meant to search. Where projects go
       // is a row — main adds it when the sources imply no folders.
-      items={cloneParentItems(parents ?? [], name)}
-      pinned={[cloneTypedItem(name)]}
-      busy={parents === undefined}
-      note={failure ? <Refusal what={failure} /> : undefined}
-      emptyNoItems="クローン先のフォルダを入力してください。"
-      emptyNoMatch="一致するフォルダはありません。直接入力してください。"
+      {...cloneParentList(parents?.folders ?? [], name)}
+      waiting={
+        parents === undefined ? "クローン先の候補を読み込み中…" : undefined
+      }
+      note={parents?.unanswered?.shown}
+      problem={failure}
       onChoose={(choice) => {
         if (committed.kind !== "clone") return;
-        const parent =
-          choice.id === CLONE_INTO_TYPED ? choice.query : choice.id;
+        const parent = cloneParentOf(choice);
         void cloneProject(committed.url, parent, withAgent).then(
           onDismiss,
           (error: unknown) => {
@@ -370,7 +340,7 @@ export function CloneProjectSheet({
             // destination is the one asked again — with the reason under it,
             // and a fresh field, which is what makes the sheet answer keys
             // again after it locked itself on the row that was taken.
-            setFailure(reasonOf(error));
+            setFailure(failureHeadline(error));
             setAttempt((count) => count + 1);
           },
         );

@@ -6,8 +6,13 @@
  * the focus there. Where in the region: the element the person last had
  * there, while it is still there and drawn — what Chromium did for each page
  * when every region was a page of its own — else the region's home, the
- * first drawn element marked `data-focus-home` (a terminal's input, the
- * Agent's composer), else the region itself.
+ * first drawn element marked `data-focus-home` that is not disabled (a
+ * terminal's input, the Agent's composer), else the region itself. A surface that shows a failure
+ * or nothing yet in place of its content (`SurfaceState`) has its answer as
+ * its home (`data-focus-home="answer"`), ahead of both: what was typed into
+ * there takes no key while it stands. So has an extension's page whose
+ * current region is a web frame (`data-focus-home="frame"`): the keys the
+ * page is given are the frame's.
  *
  * Every move of the focus from one region to another is told to main
  * (`contentFocused`), which reads the keys' surface from it
@@ -46,8 +51,8 @@
  *
  * Landing says main's held keys may go (`keyboardLanded`): the focus was
  * where the placement put it at that moment. Something can take it after
- * (#288: a new pane drawn as placed, its cursor hollow, the keys going
- * elsewhere). So once the focus has settled (`SETTLE_MS`) the placement is
+ * (a new pane drawn as placed, its cursor hollow, the keys going
+ * elsewhere). So once the focus has settled (`FOCUS_SETTLE_MS`) the placement is
  * checked (`keysHeld`): the focus in the placed region's input, in a
  * document that has the focus. One that does not hold is not placed again
  * behind the person's back: it is said to main (`keyboardChecked`), which
@@ -55,38 +60,77 @@
  * the window is not focused no key reaches it anyway: the check waits for
  * its focus. A press of the pointer since the landing is the person putting
  * the focus somewhere: the check is theirs no more.
+ *
+ * # What is opened over a pane has its keys
+ *
+ * A picker, a dialog, a menu or the command line takes the focus into the
+ * float layer (`floats.ts`), and no pane is expected to have the keys while
+ * they are there (`inFloat`): a placement checked then has missed nothing.
+ * One that keeps the keys until it is answered (`keepsKeys`) keeps them from
+ * a placement on the same region too, such as the one main makes each time
+ * the window comes to the front; it gives them back itself as it closes.
+ *
+ * # A modal's keys are on its home
+ *
+ * Main's sheets and questions are a region too, the modal layer
+ * (`ShellDocument.tsx`), and answer to the same rules: what is pressed in one
+ * (its title, its ground, a button that is done with) leaves the keys on its
+ * home (`pressReleased`), which every modal has (`picker/initialFocus.ts`).
+ * Of several, it is the newest one's that is open (`homesOf`): one that is
+ * leaving is `inert` and takes no key, and as it goes the one under it has
+ * them (`regionShown`).
  */
 
-import { regionKey, type ChildIdentity } from "../../model/windowLayout";
+import { typesText } from "../typesText";
+import { Listeners } from "../../model/listeners";
+import {
+  regionKey,
+  browserTabNumber,
+  type ChildIdentity,
+} from "../../model/windowLayout";
 import { inCommandLine } from "../../editor/page/lineLayer";
 import type { BrowserPageHandle } from "../pageHost/browserPlaces";
+import { floatLayer } from "./floats";
 import type {
   ContentFocusWire,
   FocusedRegionWire,
+  HistoryAskWire,
   KeyboardCheckWire,
   KeyboardPlacementWire,
-} from "../../ipc/contract";
+} from "../../ipc/window";
 
 interface Registered {
   readonly element: HTMLElement;
   readonly identity: ChildIdentity;
 }
 
+/** The modal layer's key. */
+const PICKER = regionKey({ kind: "picker" });
+const SIDEBAR = regionKey({ kind: "sidebar" });
+/** What stands under every region: the window's own chrome. */
+const SHELL = regionKey({ kind: "shell" });
+
 const regions = new Map<string, Registered>();
 const lastFocused = new Map<string, HTMLElement>();
 let placement: KeyboardPlacementWire | undefined;
+/** The page the keyboard was last placed on, by key: what a sheet of main's that has the keys now is over. */
+let pageKey: string | undefined;
 let reported: string | undefined;
+/** The region the person was in last, by key: where the focus was on something of it. */
+let been: string | undefined;
+/** While `land` gives the focus to a region the person comes to from another. */
+let arriving = false;
 /** While the document itself moves the focus, placing the keyboard. */
 let placing = false;
 let report: (focus: ContentFocusWire) => void = () => undefined;
 /** Tell main the focus is where its placement put it (`keyboardLanded`). */
 let landedAt: (sequence: number) => void = () => undefined;
-/** Tells main the document took the keys back from a browser page. */
+/** Tells main the document took the keys back from a browser page or a frame. */
 let tookKeys: () => void = () => undefined;
 /** Tell main how a landed placement held (`keyboardChecked`). */
 let checked: (check: KeyboardCheckWire) => void = () => undefined;
 /** How long after landing the focus has settled, and the check reads it. */
-export const SETTLE_MS = 150;
+export const FOCUS_SETTLE_MS = 150;
 /** The pending check, if any: only the newest placement's runs. */
 let pendingCheck: (() => void) | undefined;
 /** A check missed, and none has held since: main is told when one does. */
@@ -98,6 +142,8 @@ let missing = false;
 let askedPage: string | undefined;
 /** The browser page that holds the keys, by key, as main last said. */
 let focusedPage: string | undefined;
+/** The element the document's focus was last put on, as it was heard or done here. */
+let holder: Element | undefined;
 /** Each browser tab's page (`browserPlaces.ts`). */
 let browserPage: (
   workspaceId: string,
@@ -116,18 +162,31 @@ export function registerRegion(
   regions.set(key, { element, identity });
   element.dataset["regionKey"] = key;
   if (!element.hasAttribute("tabindex")) element.tabIndex = -1;
+  const placed = (): boolean =>
+    placement !== undefined && key === regionKey(placement.identity);
+  if (key === pageKey) keyboardPageMoved();
   // A placement that came before its region did lands now.
-  if (
-    placement !== undefined &&
-    key === regionKey(placement.identity) &&
-    !reached(element)
-  )
+  if (placed() && !reached(element))
     queueMicrotask(() => {
       if (placement !== undefined) place(placement);
     });
   return () => {
-    if (regions.get(key)?.element === element) regions.delete(key);
+    if (regions.get(key)?.element !== element) return;
+    regions.delete(key);
+    if (key === pageKey) keyboardPageMoved();
   };
+}
+
+/**
+ * What a registered region shows now. A browser's region is its pane's
+ * (`regionPage`): it stays as the pane goes to another of its tabs, and the
+ * page that holds the keys is found by the tab it shows (`pageRegion`).
+ */
+export function regionShows(identity: ChildIdentity): void {
+  const key = regionKey(identity);
+  const registered = regions.get(key);
+  if (registered !== undefined)
+    regions.set(key, { element: registered.element, identity });
 }
 
 /** A browser tab's page, for a placement on its pane. */
@@ -142,8 +201,42 @@ function drawn(element: Element): boolean {
 }
 
 /**
+ * Whether `element` is in something opened over the panes: in the float
+ * layer, and not in a region drawn there (main's own questions), which has the
+ * keys by being placed.
+ */
+function inFloat(element: Element | null): boolean {
+  return (
+    element !== null &&
+    floatLayer().contains(element) &&
+    element.closest("[data-region-key]") === null
+  );
+}
+
+/**
+ * Whether what is opened keeps the keys at `element` until it is answered:
+ * the command line, and a picker or a dialog (`aria-modal`). A menu or a status
+ * item's card closes as they go.
+ */
+function keepsKeys(element: Element | null): boolean {
+  return (
+    inFloat(element) &&
+    (inCommandLine(element) || element?.closest('[aria-modal="true"]') != null)
+  );
+}
+
+/** Whether a key typed at `element` reaches it: not one that is disabled, or in what is `inert`. */
+function takesKeys(element: Element): boolean {
+  return (
+    drawn(element) &&
+    !element.matches(":disabled") &&
+    element.closest("[inert]") === null
+  );
+}
+
+/**
  * Whether a key typed now reaches something of `region`: the focus on an
- * element of it that is drawn. The region element itself is not one — it
+ * element of it that takes one. The region element itself is not one — it
  * took the focus only because nothing of it could — nor is an element of
  * it no longer drawn (a surface hidden while it had the focus).
  */
@@ -153,34 +246,53 @@ function reached(region: HTMLElement): boolean {
     active !== null &&
     active !== region &&
     region.contains(active) &&
-    drawn(active)
+    takesKeys(active)
   );
 }
 
+/**
+ * The homes of `region` that can take the keys now, in its order, or only
+ * those marked `which`. One not drawn cannot, nor can one that is disabled
+ * (the composer of an Agent whose CLI did not start): a region with no other
+ * has nothing to type in, and holds the focus itself. The modal layer's are
+ * the newest's first: it is drawn after the others, over them.
+ */
+function homesOf(region: HTMLElement, which?: string): HTMLElement[] {
+  const homes = [
+    ...region.querySelectorAll<HTMLElement>(
+      which === undefined
+        ? "[data-focus-home]"
+        : `[data-focus-home="${which}"]`,
+    ),
+  ].filter(takesKeys);
+  return region === regions.get(PICKER)?.element ? homes.reverse() : homes;
+}
+
 function focusWithin(container: HTMLElement): void {
+  for (const first of ["answer", "frame"])
+    for (const home of homesOf(container, first)) {
+      home.focus({ preventScroll: true });
+      if (home === document.activeElement) return;
+    }
   const key = container.dataset["regionKey"];
   const remembered = key === undefined ? undefined : lastFocused.get(key);
   if (
     remembered !== undefined &&
     container.contains(remembered) &&
-    drawn(remembered)
+    takesKeys(remembered)
   ) {
     remembered.focus({ preventScroll: true });
-    if (remembered.contains(document.activeElement)) return;
+    if (reached(container)) return;
   }
-  for (const home of container.querySelectorAll<HTMLElement>(
-    "[data-focus-home]",
-  )) {
-    if (!drawn(home)) continue;
+  for (const home of homesOf(container)) {
     home.focus({ preventScroll: true });
-    // A home may hand the focus on within itself (the Editor's page, to the
-    // editor window that has it).
-    if (home.contains(document.activeElement)) return;
+    // A home may hand the focus on (the Editor's page, to the editor window
+    // that has it; a composer, to the card that waits).
+    if (reached(container)) return;
   }
   container.focus({ preventScroll: true });
 }
 
-/** Put the focus where main placed the keyboard. */
 /**
  * Whether the focus is moving because main placed the keyboard (`place`),
  * not because the person or a page put it somewhere.
@@ -189,6 +301,17 @@ export function placingKeyboard(): boolean {
   return placing;
 }
 
+/**
+ * Whether the keyboard is being placed on a region the person comes to from
+ * another one: what waits for them there may have it. A picker or a dialog
+ * between is no other place they were, and nor is a press in the Sidebar,
+ * which chooses where to go.
+ */
+export function arrivingKeyboard(): boolean {
+  return arriving;
+}
+
+/** Put the focus where main placed the keyboard. */
 export function place(next: KeyboardPlacementWire): void {
   placing = true;
   let landed = false;
@@ -219,7 +342,7 @@ function checkLater(next: KeyboardPlacementWire): void {
   };
   const focused = () => {
     window.removeEventListener("focus", focused);
-    timer = setTimeout(run, SETTLE_MS);
+    timer = setTimeout(run, FOCUS_SETTLE_MS);
   };
   const cancel = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -248,12 +371,7 @@ function checkLater(next: KeyboardPlacementWire): void {
       return;
     }
     missing = true;
-    const home =
-      region === undefined
-        ? undefined
-        : [...region.querySelectorAll<HTMLElement>("[data-focus-home]")].find(
-            drawn,
-          );
+    const home = region === undefined ? undefined : homesOf(region)[0];
     checked({
       kind: "missed",
       region: regionKey(next.identity),
@@ -266,14 +384,14 @@ function checkLater(next: KeyboardPlacementWire): void {
   };
   pendingCheck = cancel;
   document.addEventListener("pointerdown", pressed, true);
-  timer = setTimeout(run, SETTLE_MS);
+  timer = setTimeout(run, FOCUS_SETTLE_MS);
 }
 
 /**
  * Whether the keys reach what `next` placed them on: the focus in its
  * region, on its input when it has one drawn (the region element itself is
- * not one then), or in the browser page it placed them in, or in the
- * command line typed for it. A region not drawn (hidden, gone) is not
+ * not one then), or in the browser page it placed them in, or in what was
+ * opened over it since (`inFloat`). A region not drawn (hidden, gone) is not
  * checked: it lands as it comes (`regionShown`, `registerRegion`).
  */
 function keysHeld(
@@ -281,7 +399,7 @@ function keysHeld(
   region: HTMLElement | undefined,
 ): boolean {
   const active = document.activeElement;
-  if (inCommandLine(active)) return true;
+  if (inFloat(active)) return true;
   const page = placedPage(next.identity);
   if (
     page !== undefined &&
@@ -291,7 +409,7 @@ function keysHeld(
   if (region === undefined || !drawn(region)) return true;
   if (active === null || !region.contains(active)) return false;
   if (active !== region) return true;
-  return ![...region.querySelectorAll("[data-focus-home]")].some(drawn);
+  return homesOf(region).length === 0;
 }
 
 /** An element as the log says it: its tag, classes and region. */
@@ -311,10 +429,15 @@ function land(next: KeyboardPlacementWire): boolean {
     placement !== undefined &&
     regionKey(placement.identity) === regionKey(next.identity);
   placement = next;
-  // The command line (`editor/page/lineLayer.ts`) is typed in for what
-  // has the keys: it keeps them while the keyboard stays there. Placed
-  // elsewhere, they go, and the line closes.
-  if (same && inCommandLine(document.activeElement)) return true;
+  const key = regionKey(next.identity);
+  if (key !== PICKER && key !== pageKey) {
+    pageKey = key;
+    keyboardPageMoved();
+  }
+  // What is opened over a region and keeps its keys (the command line, a
+  // picker, a dialog) has them while the keyboard stays there. Placed
+  // elsewhere, they go.
+  if (same && keepsKeys(document.activeElement)) return true;
   const identity = next.identity;
   const region = regions.get(regionKey(identity));
   if (region === undefined) return false;
@@ -327,16 +450,14 @@ function land(next: KeyboardPlacementWire): boolean {
   // screen yet takes them as it comes (`browserPageShown`).
   if (identity.kind === "page" && identity.of === "browser") {
     const active = document.activeElement;
-    if (typing(active) && region.element.contains(active)) return true;
+    if (typesText(active) && region.element.contains(active)) return true;
     // A blank tab's pane names its address the keys' home.
-    const home = [
-      ...region.element.querySelectorAll<HTMLElement>("[data-focus-home]"),
-    ].find(drawn);
+    const home = homesOf(region.element)[0];
     if (home !== undefined) {
       home.focus({ preventScroll: true });
       return true;
     }
-    const page = browserPage(identity.workspaceId, Number(identity.page));
+    const page = placedPage(identity);
     if (page?.shown() === true) {
       if (focusedPage !== page.key) {
         askedPage = page.key;
@@ -346,10 +467,15 @@ function land(next: KeyboardPlacementWire): boolean {
     }
   }
   // Within the region already, on something in it: it stays there. On the
-  // region element itself, the keys reach nothing of it: to its input.
-  const active = document.activeElement;
-  if (active !== region.element && region.element.contains(active)) return true;
-  focusWithin(region.element);
+  // region element itself, on a field just disabled or in a modal that is
+  // leaving, the keys reach nothing of it: to its input.
+  if (reached(region.element)) return true;
+  arriving = been !== regionKey(identity);
+  try {
+    focusWithin(region.element);
+  } finally {
+    arriving = false;
+  }
   return true;
 }
 
@@ -364,9 +490,8 @@ export function browserPageShown(workspaceId: string, tab: number): void {
   const identity = placement.identity;
   if (
     identity.kind !== "page" ||
-    identity.of !== "browser" ||
     identity.workspaceId !== workspaceId ||
-    Number(identity.page) !== tab
+    browserTabNumber(identity) !== tab
   )
     return;
   const active = document.activeElement;
@@ -379,9 +504,15 @@ export function browserPageShown(workspaceId: string, tab: number): void {
   place(placement);
 }
 
-/** The focus back where main placed the keyboard (from the status bar). */
+/**
+ * The focus back where main placed the keyboard, from a status item's card
+ * that closes: what is in it gives the keys up.
+ */
 export function placeAgain(): void {
-  if (placement !== undefined) place(placement);
+  if (placement === undefined) return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && inFloat(active)) active.blur();
+  place(placement);
 }
 
 /**
@@ -397,12 +528,19 @@ export function regionShown(element: HTMLElement): void {
 /**
  * A region's home is drawn now (`data-focus-home`): mounted, or its
  * surface shown — a terminal's input in a pane laid out before its page
- * was drawn, an Agent's terminal brought forward in its pane. A placement
+ * was drawn, an Agent's terminal brought forward in its pane — or takes keys
+ * from now on, or none any more: a field disabled with the focus in it
+ * leaves the keys nowhere, and its region has them then. A placement
  * on its region that reaches nothing of it yet (the focus nowhere, on the
  * bare region, on what of it is hidden) lands in it now. A home in a
  * region the keyboard is not placed on takes nothing, and nor does one
  * while the focus is somewhere else the person put it (the status bar, the
  * command line): where the keys go is the placement's, never a surface's.
+ *
+ * A home that takes no more keys, once the placement had settled, was maybe
+ * being typed in: the bare region has them, and not the answer that is drawn
+ * in its place, whose button the next Space or Return would press. That one
+ * takes them itself, after a moment without a key (`SurfaceState.tsx`).
  */
 export function homeShown(home: HTMLElement): void {
   if (placement === undefined) return;
@@ -412,7 +550,62 @@ export function homeShown(home: HTMLElement): void {
   const nowhere = active === null || active === document.body;
   if (!nowhere && !region.contains(active)) return;
   if (reached(region)) return;
+  if (!takesKeys(home) && pendingCheck === undefined) {
+    region.focus({ preventScroll: true });
+    return;
+  }
   place(placement);
+}
+
+/**
+ * `home` is drawn while the keyboard is still landing on its region, which
+ * had nothing to give it to (a Workspace just opened, before what is in it is
+ * known): it is where the placement lands, and has the keyboard now. False:
+ * the region had settled, and what comes in it comes by itself.
+ */
+export function homeOfLanding(home: HTMLElement): boolean {
+  const region = placedRegion();
+  if (
+    placement === undefined ||
+    pendingCheck === undefined ||
+    region?.contains(home) !== true ||
+    document.activeElement !== region
+  )
+    return false;
+  place(placement);
+  return true;
+}
+
+/**
+ * A field opened in place (a name being changed) is done with: the keyboard
+ * goes on in its region's home, before the field goes and leaves it nowhere.
+ */
+export function fieldDone(field: Element): void {
+  const region = field.closest<HTMLElement>("[data-region-key]");
+  if (region !== null) homesOf(region)[0]?.focus({ preventScroll: true });
+}
+
+/** Who hears `keyboardPage` become another (`onKeyboardPage`). */
+const pageListeners = new Listeners<() => void>();
+function keyboardPageMoved(): void {
+  pageListeners.tell();
+}
+
+/**
+ * Hear `keyboardPage` become another: the keyboard is placed elsewhere, or
+ * the region it was placed on is drawn, or gone. Answers how to stop.
+ */
+export function onKeyboardPage(heard: () => void): () => void {
+  return pageListeners.add(heard);
+}
+
+/**
+ * The region element of the page the keyboard is on, or comes back to as
+ * the sheet or question over it closes: what a command chosen there (the
+ * key help's rows) acts on.
+ */
+export function keyboardPage(): HTMLElement | undefined {
+  return pageKey === undefined ? undefined : regions.get(pageKey)?.element;
 }
 
 /** The region element the keyboard was last placed on, if it is mounted. */
@@ -422,18 +615,34 @@ export function placedRegion(): HTMLElement | undefined {
 }
 
 /**
- * Whether an element may take the focus by itself — words coming back to a
- * composer, an Editor window's frame arriving: when nothing holds the focus, only in the
- * region the keyboard was placed on; else only from inside its own region.
- * A region never takes the focus from another.
+ * Whether an element may take the focus by itself, by appearing or by
+ * becoming able to — words coming back to a composer, an Editor window's
+ * frame arriving, a failure's button: when nothing holds the focus, only in
+ * the region the keyboard was placed on; else only from inside its own
+ * region, or from what it is drawn in (a status item's card, which is in no
+ * region). A region never takes the focus from another, and nobody who is
+ * typing in a field loses it, in the same region either (a tab's address,
+ * while the page under it fails). The region's own input gives way: what
+ * appears in its region is in its place, or is it. On a touch screen a field
+ * waits for the finger (`raisesKeyboard`).
  */
 export function mayTakeFocus(element: Element): boolean {
   const active = document.activeElement;
+  if (active !== element && raisesKeyboard(element)) return false;
+  if (
+    active !== null &&
+    active !== element &&
+    typesText(active) &&
+    !active.matches("[data-focus-home]")
+  )
+    return false;
   const mine = element.closest<HTMLElement>("[data-region-key]");
-  // Drawn alone (a test, a harness): there is no window to place it in.
+  const nowhere = active === null || active === document.body;
+  if (!nowhere && active.contains(element)) return true;
+  // Drawn alone (a test, a harness, the phone's page): there is no window
+  // to place it in.
   if (mine === null) return regions.size === 0;
-  if (active === null || active === document.body)
-    return placedRegion() === mine;
+  if (nowhere) return placedRegion() === mine;
   return active.closest("[data-region-key]") === mine;
 }
 
@@ -442,29 +651,33 @@ function regionWire(
   target: Element,
 ): FocusedRegionWire {
   const identity = registered.identity;
-  switch (identity.kind) {
-    case "agents":
-      return {
-        kind: "agents",
-        terminal: target.matches(".control-input"),
-      };
-    case "tree":
-      return { kind: "tree" };
-    case "page":
-      return {
+  return identity.kind === "page"
+    ? {
         kind: "page",
         of: identity.of,
         terminal: target.matches(".control-input"),
-      };
-    case "editor":
-      return { kind: "editor", workspaceId: identity.workspaceId };
-    case "sidebar":
-    case "conversations":
-    case "shell":
-      return { kind: identity.kind };
-    case "picker":
-      return { kind: "modal" };
-  }
+      }
+    : { kind: identity.kind };
+}
+
+/** What `element` is in, for main: its region, and the tab a browser pane shows. In none, the window's ground. */
+export function regionUnder(
+  element: Element,
+): Pick<HistoryAskWire, "region" | "tab"> {
+  const key =
+    element.closest<HTMLElement>("[data-region-key]")?.dataset["regionKey"];
+  const registered = key === undefined ? undefined : regions.get(key);
+  if (registered === undefined)
+    return { region: { kind: "shell" }, tab: undefined };
+  const { identity } = registered;
+  const tab = browserTabNumber(identity);
+  return {
+    region: regionWire(registered, element),
+    tab:
+      identity.kind === "page" && tab !== undefined
+        ? { workspaceId: identity.workspaceId, tab }
+        : undefined,
+  };
 }
 
 function say(region: FocusedRegionWire): void {
@@ -480,12 +693,18 @@ function say(region: FocusedRegionWire): void {
  * document's focus is (the one rule), so main follows. On one of its
  * elements, they are the document's: a page that held them gives them up
  * (`documentTookKeys`), since a native view keeps the window's keys
- * whatever the document focuses. On a browser pane's bare region, which
+ * whatever the document focuses. A frame that held them has lost them by
+ * itself, and main is told the same, since it may hold the keys typed until
+ * then (`ShellWindow.documentToTakeKeys`). On a browser pane's bare region, which
  * holds nothing, they are its page's: the placement on that pane lands
  * again, in the page (what had the keys before a line or a popover opened
  * over a page is that region, and it is given them back as it closes).
  */
 function documentFocused(target: Element): void {
+  const fromFrame =
+    holder instanceof HTMLIFrameElement &&
+    !(target instanceof HTMLIFrameElement);
+  holder = target;
   const key =
     target instanceof HTMLElement ? target.dataset["regionKey"] : undefined;
   const registered = key === undefined ? undefined : regions.get(key);
@@ -502,7 +721,7 @@ function documentFocused(target: Element): void {
       place(placement);
     return;
   }
-  if (focusedPage === undefined) return;
+  if (focusedPage === undefined && !fromFrame) return;
   focusedPage = undefined;
   tookKeys();
 }
@@ -529,6 +748,18 @@ function followFocusCalls(view: Window & typeof globalThis): void {
   proto.devhubFollowed = true;
 }
 
+/** The person is in `identity`'s region: a pane, or the Sidebar once the keyboard is placed there. */
+function wasIn(identity: ChildIdentity): void {
+  const key = regionKey(identity);
+  if (identity.kind === "picker") return;
+  if (
+    identity.kind !== "page" &&
+    (placement === undefined || regionKey(placement.identity) !== key)
+  )
+    return;
+  been = key;
+}
+
 function focused(event: FocusEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
@@ -537,22 +768,98 @@ function focused(event: FocusEvent): void {
   const key = container?.dataset["regionKey"];
   const registered = key === undefined ? undefined : regions.get(key);
   if (registered === undefined || key === undefined) return;
-  if (target instanceof HTMLElement && target !== registered.element)
+  // A frame is entered by a press in it, or as its page's home: never
+  // because it was pressed in the last time the person was here.
+  if (
+    target instanceof HTMLElement &&
+    !(target instanceof HTMLIFrameElement) &&
+    target !== registered.element
+  )
     lastFocused.set(key, target);
+  if (target !== registered.element) wasIn(registered.identity);
   say(regionWire(registered, target));
+}
+
+/**
+ * A button that has the focus may go with what it was on: a row withdrawn,
+ * a card answered, after the press that did it or by another's hand. The
+ * engine leaves the focus on nothing then, and the placement lands again on
+ * its region, where the button was the last the person had. Once the draw that
+ * took it is done, since what is drawn in its place may take the focus itself.
+ * A field that goes is not one: what is typed in it is not for what is under it.
+ */
+function unfocused(event: FocusEvent): void {
+  const target = event.target;
+  if (!(target instanceof Element) || typesText(target)) return;
+  queueMicrotask(() => {
+    const active = document.activeElement;
+    if (
+      placement === undefined ||
+      target.isConnected ||
+      (active !== null && active !== document.body) ||
+      lastFocused.get(regionKey(placement.identity)) !== target
+    )
+      return;
+    place(placement);
+  });
+}
+
+/**
+ * The focus may have gone into a frame's own document: any frame's this
+ * document draws, an extension's (`Frame.tsx`) or an HTML preview
+ * (`HtmlPreview.tsx`). A press in one is not this document's: it hears no
+ * `mousedown` and no `focusin`. So the frame that has the focus now is said
+ * here as its element's `focusin`, and whatever follows the focus (this
+ * module, the pane the person is in, `PageApp.tsx`) follows it into a frame
+ * as anywhere. Nothing where no frame has it, or the frame is known to
+ * have it already (the document put it there itself, and so heard it).
+ *
+ * Called by each document that can tell the focus moved: this one, as its
+ * window loses it (`installPageKeyboard`), and an extension's frame, as its own
+ * gains or loses it, since a move from one frame to another is not heard
+ * here at all. An HTML preview runs no script, so a press that goes
+ * straight from one preview into another is said by nobody.
+ *
+ * A frame off screen that took it is not where the person is: `keysBack`.
+ */
+export function frameFocused(): void {
+  const frame = document.activeElement;
+  if (!(frame instanceof HTMLIFrameElement)) return;
+  if (holder === frame || frame.closest("[inert]") !== null) return;
+  frame.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+}
+
+/**
+ * The keys go back from `frame` to what had them, if it is off screen: a
+ * frame lives on there, and being inert does not stop its script from taking
+ * the focus (`window.focus()`). Asked as the frame says that it has it
+ * (`Frame.tsx`), not as this window loses it: the engine is still moving the
+ * focus then, and a focus given in the middle of that is undone by it.
+ * Answers whether it was off screen.
+ */
+export function keysBack(frame: HTMLIFrameElement): boolean {
+  if (frame.closest("[inert]") === null) return false;
+  frame.blur();
+  if (
+    holder instanceof HTMLElement &&
+    holder !== frame &&
+    holder.isConnected &&
+    holder.closest("[inert]") === null
+  )
+    holder.focus();
+  else if (placement !== undefined) place(placement);
+  return true;
 }
 
 /** The browser page `identity` places the keyboard on, if it is one. */
 function placedPage(identity: ChildIdentity): BrowserPageHandle | undefined {
-  if (identity.kind !== "page" || identity.of !== "browser") return undefined;
-  return browserPage(identity.workspaceId, Number(identity.page));
+  const tab = browserTabNumber(identity);
+  return identity.kind === "page" && tab !== undefined
+    ? browserPage(identity.workspaceId, tab)
+    : undefined;
 }
 
-/**
- * The bare region of the browser pane showing `page`, unless the
- * document's focus is on it already. Not anything in it either: its
- * address typed in a moment ago is not what has the keys now.
- */
+/** The region of the browser pane showing `page`. */
 function pageRegion(page: {
   readonly workspaceId: string;
   readonly tab: number;
@@ -560,12 +867,18 @@ function pageRegion(page: {
   for (const { element, identity } of regions.values())
     if (
       identity.kind === "page" &&
-      identity.of === "browser" &&
       identity.workspaceId === page.workspaceId &&
-      Number(identity.page) === page.tab
+      browserTabNumber(identity) === page.tab
     )
-      return document.activeElement === element ? undefined : element;
+      return element;
   return undefined;
+}
+
+/** Whether `element` is a region itself, which holds nothing. */
+function bareRegion(element: Element | null): element is HTMLElement {
+  const key =
+    element instanceof HTMLElement ? element.dataset["regionKey"] : undefined;
+  return key !== undefined && regions.get(key)?.element === element;
 }
 
 /**
@@ -575,16 +888,25 @@ function pageRegion(page: {
  * rule), so nothing of the document's is left looking as if it had them —
  * a press in the page leaves the element the person was in before (the
  * Sidebar's row) focused, and the command line opened from the page would
- * give the keys back to that, not to the page. A page the document asked for may have taken them
- * only now, after the keyboard was placed elsewhere: they go where the
- * keyboard is. A page the person clicked was never asked for, and keeps
- * them: main places the keyboard there.
+ * give the keys back to that, not to the page. Nor is its pane's address,
+ * typed in before, what the person last had there (`lastFocused`): a sheet
+ * over the page closing, or its tab coming back, places the keyboard while the
+ * page is not on screen yet, and it waits for the page then. A page the
+ * document asked for may have taken them only now, after the keyboard was
+ * placed elsewhere: they go where the keyboard is. A page the person clicked
+ * was never asked for, and keeps them: main places the keyboard there. A page
+ * that let go of them for the document, whose focus is on that page's bare
+ * pane (a press on a divider beside it, which moves no keys), has them again:
+ * where the focus is came before main said the page had let go, so it is read
+ * again now.
  */
 export function browserPageFocused(
   page: { readonly workspaceId: string; readonly tab: number } | undefined,
 ): void {
   if (page === undefined) {
     focusedPage = undefined;
+    const active = document.activeElement;
+    if (document.hasFocus() && bareRegion(active)) documentFocused(active);
     return;
   }
   const key = browserPage(page.workspaceId, page.tab)?.key;
@@ -592,9 +914,16 @@ export function browserPageFocused(
   focusedPage = key;
   const asked = askedPage === key;
   if (asked) askedPage = undefined;
+  const region = pageRegion(page);
+  const own = region?.dataset["regionKey"];
+  if (own !== undefined) {
+    lastFocused.delete(own);
+    been = own;
+  }
   placing = asked;
   try {
-    pageRegion(page)?.focus({ preventScroll: true });
+    if (document.activeElement !== region)
+      region?.focus({ preventScroll: true });
     say({ kind: "page", of: "browser", terminal: false });
   } finally {
     placing = false;
@@ -604,39 +933,117 @@ export function browserPageFocused(
   place(placement);
 }
 
-/** Whether the focus is somewhere the person types text. */
-function typing(element: Element | null): boolean {
-  if (element === null) return false;
-  if (element instanceof HTMLTextAreaElement) return true;
-  if (element instanceof HTMLInputElement)
-    return !["button", "checkbox", "radio", "range"].includes(element.type);
-  return element instanceof HTMLElement && element.isContentEditable;
+/**
+ * Whether the focus on `element` puts the on-screen keyboard over half the
+ * page: a field, on a touch screen. Nobody who opened a conversation to read
+ * it asked for that.
+ */
+export function raisesKeyboard(element: Element): boolean {
+  return typesText(element) && window.matchMedia("(pointer: coarse)").matches;
 }
 
+/** The trigger of something open that takes the keys: `aria-haspopup`, which a `<select>` has by being one. */
+const OPENED = '[aria-haspopup][aria-expanded="true"], select';
+
 /**
- * A click in the Sidebar is choosing where to go, not going there: the
- * keyboard stays where main placed it (the Agent, the Editor the row
- * shows), and a click that took the focus into a row gives it back. A
- * field of the Sidebar's (a rename, the filter) keeps it.
+ * A press that ended on nothing that takes keys gives them back to where
+ * main placed them: a press on a conversation's empty ground, on the title
+ * bar, on a button there or on a notice's × is no move of the keyboard, and
+ * neither is a click in the Sidebar, which is choosing where to go, not going
+ * there. It is asked once the press is released and its click has run, so
+ * that what the click did is known. A press that became a drag is released by
+ * the drag's end: it has no `pointerup`.
+ *
+ * - words the press selected stay selected, and the keys where they are;
+ * - what the click opened has the keys (a menu, a card, a dialog: its
+ *   trigger says so, `OPENED`), and what is pressed in one of those is its
+ *   own (`inFloat`), but for a picker over a pane, whose home has them again
+ *   as a modal's has, and for a dialog in a pane (a task's details over the
+ *   diagram), whose field has them; a disclosure, which opens words in place,
+ *   has none;
+ * - a field pressed keeps them, the Sidebar's too (a rename, the filter);
+ * - a press in another pane is that pane's: main places the keyboard there.
+ *
+ * They go to the pane's field (`toField`), not to a button that had them
+ * last there.
+ *
+ * Not at the first key typed instead: with no field focused the system's
+ * input method is off, so the key that would start a composition arrives as
+ * a bare letter, and nothing in the page can tell or undo that.
  */
-function choseInSidebar(event: PointerEvent): void {
+function pressReleased(event: PointerEvent | DragEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest("[data-region-key]") !== regions.get("sidebar")?.element)
-    return;
-  setTimeout(() => {
-    if (placement === undefined || placement.identity.kind === "sidebar")
+  const touch = "pointerType" in event && event.pointerType === "touch";
+  const region = target.closest("[data-region-key]");
+  const inSidebar = region !== null && region === regions.get(SIDEBAR)?.element;
+  // Opened over a region (the Editor's pickers), and not main's: those are
+  // the modal layer's, which is a region.
+  const floats = inFloat(target);
+  const modal = target.closest<HTMLElement>(
+    floats ? '[aria-modal="true"]' : '[role="dialog"]',
+  );
+  if (!inSidebar) {
+    if (event.button !== 0 || touch) return;
+    if (floats && modal === null) return;
+    if (
+      !floats &&
+      region !== null &&
+      region !== placedRegion() &&
+      region !== regions.get(SHELL)?.element
+    )
       return;
-    if (typing(document.activeElement)) return;
+  }
+  setTimeout(() => {
+    if (placement === undefined) return;
+    if (inSidebar && placement.identity.kind === "sidebar") return;
+    const active = document.activeElement;
+    if (typesText(active)) return;
+    if (!inSidebar) {
+      if (document.getSelection()?.isCollapsed === false) return;
+      if (target.closest(OPENED) !== null) return;
+      const nowhere =
+        active === null || active === document.body || bareRegion(active);
+      if (!nowhere && !active.contains(target)) return;
+    }
+    if (modal !== null && (floats || modal.isConnected)) {
+      if (modal.isConnected) homesOf(modal)[0]?.focus({ preventScroll: true });
+      return;
+    }
+    if (!touch) toField(active);
     place(placement);
   }, 0);
+}
+
+/** What a press runs and is done with: no key but Return and Space is its. */
+const BUTTON = 'button:not([role]), [role="button"], summary, a[href]';
+
+/**
+ * After a press, the placement lands on the region's home, not on what the
+ * person last had there, unless that is a field: a button pressed there
+ * before, or just now (`active`), takes no word. Only a press forgets it: a
+ * walk by the keyboard that left a pane on a button comes back to it. A
+ * region with no home keeps it.
+ */
+function toField(active: Element | null): void {
+  const region = placedRegion();
+  if (placement === undefined || region === undefined) return;
+  if (homesOf(region).length === 0) return;
+  const key = regionKey(placement.identity);
+  if (!typesText(lastFocused.get(key) ?? null)) lastFocused.delete(key);
+  if (
+    active instanceof HTMLElement &&
+    region.contains(active) &&
+    active.matches(BUTTON)
+  )
+    active.blur();
 }
 
 /**
  * Follow main's placements, and tell main where the focus goes. Once, for
  * the document.
  */
-export function installKeyboard(bridge: {
+export function installPageKeyboard(bridge: {
   onPlaceKeyboard(
     listener: (placement: KeyboardPlacementWire) => void,
   ): () => void;
@@ -664,14 +1071,20 @@ export function installKeyboard(bridge: {
   };
   followFocusCalls(window);
   document.addEventListener("focusin", focused, true);
-  document.addEventListener("pointerup", choseInSidebar, true);
+  document.addEventListener("focusout", unfocused, true);
+  document.addEventListener("pointerup", pressReleased, true);
+  document.addEventListener("dragend", pressReleased, true);
+  window.addEventListener("blur", frameFocused);
   const off = bridge.onPlaceKeyboard(place);
   const offPage = bridge.onBrowserPageFocus(browserPageFocused);
   return () => {
     off();
     offPage();
     document.removeEventListener("focusin", focused, true);
-    document.removeEventListener("pointerup", choseInSidebar, true);
+    document.removeEventListener("focusout", unfocused, true);
+    document.removeEventListener("pointerup", pressReleased, true);
+    document.removeEventListener("dragend", pressReleased, true);
+    window.removeEventListener("blur", frameFocused);
   };
 }
 
@@ -680,8 +1093,11 @@ export function resetKeyboardForTests(): void {
   regions.clear();
   lastFocused.clear();
   placement = undefined;
+  pageKey = undefined;
   askedPage = undefined;
   focusedPage = undefined;
+  holder = undefined;
+  been = undefined;
   reported = undefined;
   report = () => undefined;
   tookKeys = () => undefined;

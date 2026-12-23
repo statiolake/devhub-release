@@ -5,19 +5,19 @@
 
 import { columns } from "./columns";
 import type { LspInfoView } from "./context";
+import { ADD_SERVER } from "./languageFeatures";
 
 /** `:lsp info` with no server anywhere and nothing keeping one away. */
-export const NO_LANGUAGE_SERVERS =
-  "このワークスペースには言語サーバーが設定されていません";
+export const NO_LANGUAGE_SERVERS = `このワークスペースには言語サーバーが設定されていません。:${ADD_SERVER} で、このファイルの言語のものを設定に追加できます`;
 
 /**
  * `:lsp info`'s text: the buffer, then every server as it stands for it
  * (its language's first) with the reason when it is not serving it and the
  * notifications its part does not hear (`Ignored`, when one does), then what keeps other
- * servers away. One line when there is nothing at all.
+ * servers away and what more are to come from. One line when there is nothing at all.
  */
 export function lspInfoText(view: LspInfoView): string {
-  if (view.rows.length === 0 && view.problems.length === 0)
+  if ([view.rows, view.problems, view.waits].every((one) => one.length === 0))
     return NO_LANGUAGE_SERVERS;
   const rows = [
     ...view.rows.filter((row) => row.forLanguage),
@@ -64,6 +64,9 @@ export function lspInfoText(view: LspInfoView): string {
     ...(view.problems.length === 0
       ? []
       : ["", "問題:", ...view.problems.map((one) => `  ${one}`)]),
+    ...(view.waits.length === 0
+      ? []
+      : ["", "待っているもの:", ...view.waits.map((one) => `  ${one}`)]),
   ].join("\n");
 }
 

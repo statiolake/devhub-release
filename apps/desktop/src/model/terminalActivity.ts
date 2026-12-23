@@ -39,7 +39,7 @@
  * was not watched finishing, so there is nothing to have missed.
  */
 
-import type { AgentStatus, UnreadReason } from "./domain.js";
+import type { AgentStatus, UnreadReason } from "./agentStatus.js";
 
 /** One terminal, as one round saw it. */
 export interface TerminalPaneObservation {
@@ -50,6 +50,19 @@ export interface TerminalPaneObservation {
    * printed recently. False once it exits or goes quiet.
    */
   readonly running: boolean;
+  /**
+   * The program a close of it would end, quiet or not
+   * (`programRunning`, `main/terminal/paneActivity.ts`); absent: a shell at
+   * its prompt, or nothing.
+   */
+  readonly program?: string;
+}
+
+/** A terminal with a program in it a close would end. */
+export interface RunningProgram {
+  /** The terminal's id. */
+  readonly terminal: string;
+  readonly program: string;
 }
 
 /** Every terminal of one Workspace, from one round. */
@@ -73,6 +86,7 @@ export const TERMINALS_IDLE: TerminalActivity = {
 interface PaneState {
   readonly running: boolean;
   readonly unread: boolean;
+  readonly program: string | undefined;
 }
 
 /**
@@ -86,27 +100,24 @@ interface PaneState {
 export class TerminalPanes {
   private panes = new Map<string, PaneState>();
 
-  clone(): TerminalPanes {
-    const copy = new TerminalPanes();
-    copy.panes = new Map(this.panes);
-    return copy;
-  }
-
   /**
    * Take one round's reading. `onScreen` is the terminals being looked at
-   * (`AppModel.terminalsOnScreen`). Returns whether the roll-up changed.
+   * (`AppModel.terminalsOnScreen`). Returns whether the roll-up or what runs
+   * (`programs`) changed.
    */
   observe(
     panes: readonly TerminalPaneObservation[],
     onScreen: ReadonlySet<string>,
   ): boolean {
     const before = this.activity;
+    const ran = this.programs;
     const next = new Map<string, PaneState>();
     for (const pane of panes) {
       const previous = this.panes.get(pane.id);
       const finished = previous?.running === true && !pane.running;
       next.set(pane.id, {
         running: pane.running,
+        program: pane.program,
         unread: onScreen.has(pane.id)
           ? false
           : (previous?.unread ?? false) || finished,
@@ -115,7 +126,9 @@ export class TerminalPanes {
     // A terminal that is not in the reading has closed: there is nothing
     // left to look at, so there is nothing left unread.
     this.panes = next;
-    return !sameActivity(before, this.activity);
+    return (
+      !sameActivity(before, this.activity) || !samePrograms(ran, this.programs)
+    );
   }
 
   /**
@@ -131,6 +144,13 @@ export class TerminalPanes {
     return !sameActivity(before, this.activity);
   }
 
+  /** The terminals with a program in them a close would end. */
+  get programs(): readonly RunningProgram[] {
+    return [...this.panes].flatMap(([terminal, { program }]) =>
+      program === undefined ? [] : [{ terminal, program }],
+    );
+  }
+
   get activity(): TerminalActivity {
     let running = false;
     let unread = false;
@@ -144,6 +164,19 @@ export class TerminalPanes {
       unread: unread ? "idle" : undefined,
     };
   }
+}
+
+function samePrograms(
+  a: readonly RunningProgram[],
+  b: readonly RunningProgram[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (one, index) =>
+        one.terminal === b[index]?.terminal && one.program === b[index].program,
+    )
+  );
 }
 
 function sameActivity(a: TerminalActivity, b: TerminalActivity): boolean {

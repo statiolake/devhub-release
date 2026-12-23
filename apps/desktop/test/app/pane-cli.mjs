@@ -4,50 +4,40 @@
 // and a caller DevHub did not start (`--as`), which is guarded as an Agent
 // is. It splits a pane of its own, types into it, presses Return, waits
 // for the output and reads it back; runs a command to its exit status.
-// Running something in a terminal asks the person, in its own pane too
-// (#272): they answer from their own `devhub` — the question operable from
-// the CLI, as every prompt is — "this pane" lets it have its pane, "once"
-// lets one command run, and a "deny" refuses the key in theirs. A tab it opens and nobody looks at is
+// Running something in a terminal asks the person, in its own pane too:
+// they answer in the window — a `devhub` that is in no terminal of theirs
+// may list the question and refuse it, never allow — "this pane" lets it
+// have its pane, "once" lets one command run, and a "deny" refuses the key
+// in theirs. A tab it opens and nobody looks at is
 // called on the tab strip as its program titles it: the label is main's,
 // published with the layout, never learnt from a view.
 //
 //   scripts/with-xvfb.sh node test/app/pane-cli.mjs   (after the build)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  terminalOrigin,
+  freePort,
+  trustUnder,
+} from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-pane-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
   size: [1200, 800],
   seed: (userData) => {
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: [
-          {
-            unit: { kind: "parent", machine: "local", path: root },
-            grantedAt: new Date().toISOString(),
-          },
-        ],
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
+    trustUnder(userData, root);
   },
 });
 
@@ -72,9 +62,9 @@ const WS = ["--workspace", paths.workspaceA];
 // command's own word.)
 const outside = (verb, sub, ...words) =>
   devhub(["--tell", "--as", "pane-test", verb, sub, ...WS, ...words]);
-/** The person, from a terminal of DevHub's (its scratch's origin). */
-const person = (verb, ...words) =>
-  devhub(["--tell", verb, ...words], { DEVHUB_ORIGIN: "local\tscratch\tnone" });
+/** A caller that says it is a terminal of DevHub's, and is in none. */
+const claimed = (verb, ...words) =>
+  devhub(["--tell", verb, ...words], terminalOrigin());
 const ok = (result, what) => {
   assert.equal(
     result.code,
@@ -88,7 +78,7 @@ const ok = (result, what) => {
 async function question(what) {
   let asked;
   for (let i = 0; i < 80; i++) {
-    asked = ok(await person("pane", "asks"), "pane asks");
+    asked = ok(await claimed("pane", "asks"), "pane asks");
     if (!asked.startsWith("待っている質問はありません")) break;
     await sleep(250);
   }
@@ -97,13 +87,24 @@ async function question(what) {
   return ask;
 }
 
-/** `pending`, an act that asks the person, once they answered `word`. */
+/** What each answer that allows is called on its row. */
+const ALLOW = {
+  once: "許可（今回だけ）",
+  pane: "許可（このペーンはこの相手に任せる）",
+};
+
+/** `pending`, an act that asks the person, once they picked `word`'s row in the window. */
 async function allowed(pending, word, what) {
-  ok(
-    await person("pane", "answer", await question(what), word),
-    `${what}: pane answer ${word}`,
-  );
-  return ok(await pending, what);
+  const ask = await question(what);
+  for (let i = 0; i < 80; i++) {
+    await inDocument(
+      `[...document.querySelectorAll("section.picker [role=option]")].find((row) => row.getClientRects().length > 0 && row.querySelector(".picker-label")?.textContent === ${JSON.stringify(ALLOW[word])})?.click()`,
+    );
+    const asks = ok(await claimed("pane", "asks"), "pane asks");
+    if (!asks.startsWith(`${ask} `)) return ok(await pending, what);
+    await sleep(250);
+  }
+  assert.fail(`${what}: the row ${ALLOW[word]} was not picked`);
 }
 
 /** An expression in the window's document (CDP); undefined if it threw. */
@@ -111,9 +112,7 @@ async function inDocument(expression) {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
-  const target = targets.find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+  const target = targets.find(isShellDocument);
   if (target === undefined) return undefined;
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -217,7 +216,8 @@ try {
     `term run's output and status: ${JSON.stringify(ran.out)}`,
   );
 
-  // Return in the person's pane asks the person; they answer from the CLI.
+  // Return in the person's pane asks the person; no process gives their
+  // answer for them, and one may refuse.
   const theirs = ok(await outside("pane", "list"), "pane list").match(
     /\b(r[a-z0-9]{8})\b/g,
   );
@@ -225,10 +225,16 @@ try {
   assert.ok(persons !== undefined, `the person's pane among ${theirs}`);
   const pressing = outside("term", "keys", persons, "<CR>");
   const ask = await question("term keys <CR> in the person's pane");
-  // Nobody else answers it: the outside caller may not.
-  const notTheirs = await outside("pane", "answer", ask, "once");
-  assert.notEqual(notTheirs.code, 0, "only the person answers");
-  ok(await person("pane", "answer", ask, "deny"), "pane answer deny");
+  for (const [who, tell] of Object.entries({ outside, claimed })) {
+    const notTheirs = await tell("pane", "answer", ask, "once");
+    assert.notEqual(notTheirs.code, 0, `${who}: only the person allows`);
+    assert.match(
+      notTheirs.out + notTheirs.err,
+      /DevHub のウインドウに出ている質問で行ってください/u,
+      `${who}: it says where`,
+    );
+  }
+  ok(await claimed("pane", "answer", ask, "deny"), "pane answer deny");
   const pressed = await pressing;
   assert.notEqual(pressed.code, 0, `denied: ${pressed.out}${pressed.err}`);
   console.log("refused as it should be:", (pressed.out + pressed.err).trim());
@@ -349,7 +355,7 @@ try {
   }
   let agents;
   for (let i = 0; i < 80; i++) {
-    agents = ok(await person("agent", "list"), "agent list");
+    agents = ok(await claimed("agent", "list"), "agent list");
     if (!agents.includes("placed-one")) break;
     await sleep(250);
   }

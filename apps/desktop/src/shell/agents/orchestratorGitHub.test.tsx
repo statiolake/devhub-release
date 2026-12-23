@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The board header, calmer: the mode control says Full · Saving · Off, and
- * GitHub polling is a `GitHub` pill with a dot, whose card (on hover or
- * focus) holds the boards, the state and why, the polls and the rate limit.
+ * How GitHub stands (`GitHubStatusWire`), in the status bar: a `GitHub` pill
+ * with a dot, whose card holds the boards, the state and why, the polls and the
+ * rate limit.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -15,18 +15,30 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
+import type { AppSnapshotWire } from "../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type GitHubStatusWire,
+  type OrchestratorBoardWire,
+} from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider } from "./AgentsContext";
-import { clockTime } from "./OrchestratorGitHub";
+import { timeOfDay } from "../../model/clockTime";
 import { StatusBar } from "../statusBar/StatusBar";
 import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
-import { agentsValue } from "./agentsFixture";
+import { agentsValue } from "./agents.fixture";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
+  // No projection comes: what reads it (a key's name) has none.
+  onSnapshot: () => () => undefined,
+  saveDraft: () => Promise.resolve(true),
+  onDraftElsewhere: () => () => undefined,
+  onDraftPictures: () => () => undefined,
+  getDraftPictures: () => Promise.resolve([]),
+  addDraftPicture: () => Promise.resolve(null),
+  dropDraftPicture: () => Promise.resolve(),
   openLink,
   setOrchestratorMode: vi.fn(() => Promise.resolve()),
   conversation: { resolvePaths: () => Promise.resolve([]) },
@@ -46,6 +58,7 @@ vi.stubGlobal(
 // (`window/floats.ts`), placed only where its bar is seen.
 Element.prototype.checkVisibility = () => true;
 
+forgetOrchestratorMemory();
 afterEach(() => {
   cleanup();
   forgetOrchestratorMemory();
@@ -54,7 +67,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(board: Partial<OrchestratorBoardWire>) {
+function mount({
+  github,
+  ...board
+}: Partial<OrchestratorBoardWire> & { readonly github: GitHubStatusWire }) {
   render(
     <StatusPage.Provider value="agents">
       <StatusBar
@@ -65,6 +81,7 @@ function mount(board: Partial<OrchestratorBoardWire>) {
       <AgentsValueProvider
         value={agentsValue({
           board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
+          githubStatus: github,
           dispatch: vi.fn().mockResolvedValue(undefined),
           reportFailure: vi.fn(),
         })}
@@ -80,7 +97,7 @@ function mount(board: Partial<OrchestratorBoardWire>) {
                   agents: [{ id: "orch" }],
                 },
               ],
-            } as unknown as AppSnapshot
+            } as unknown as AppSnapshotWire
           }
         />
       </AgentsValueProvider>
@@ -185,13 +202,13 @@ describe("the GitHub pill", () => {
     });
     const box = card();
     expect(box).toHaveTextContent(
-      `最後の取得（GraphQL）${clockTime(LAST)}: ok`,
+      `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: ok`,
     );
     expect(box).toHaveTextContent(
-      `最後のポーリング（REST）${clockTime(LAST + 1_000)}: ok`,
+      `最後のポーリング（REST）${timeOfDay(LAST + 1_000, "seconds")}: ok`,
     );
     expect(box).toHaveTextContent(
-      `レート制限（GraphQL graphql）残り ${(4321).toLocaleString()} / ${(5000).toLocaleString()}、使用 679、${clockTime(reset)} にリセット`,
+      `レート制限（GraphQL graphql）残り ${(4321).toLocaleString()} / ${(5000).toLocaleString()}、使用 679、${timeOfDay(reset, "seconds")} にリセット`,
     );
     expect(box).toHaveTextContent(
       `レート制限（REST core）残り ${(4990).toLocaleString()} / ${(5000).toLocaleString()}、使用 10`,
@@ -219,25 +236,36 @@ describe("the GitHub pill", () => {
         restPoll: {
           at: now - 30_000,
           outcome: "failed",
-          problem: "REST change detection: GitHub's secondary rate limit",
+          problem: "GitHub's secondary rate limit",
         },
         apis: {
           rest: {
             lastOkAt: now - 200_000,
             lastFailure: {
               at: now - 30_000,
-              reason: "GitHub's secondary rate limit: waiting 60 s",
+              reason: {
+                message: "GitHub's secondary rate limit: waiting 60 s",
+                shown: "GitHub のレート制限に達しています。",
+              },
               rateLimited: true,
             },
             rates: [],
-            backoffUntil: now + 30_000,
-            backoffWhy: "GitHub's secondary rate limit: waiting 60 s",
+            hold: {
+              until: now + 30_000,
+              reason: {
+                message: "GitHub's secondary rate limit: waiting 60 s",
+                shown: "GitHub のレート制限に達しています。",
+              },
+            },
           },
           graphql: {
             lastOkAt: now - 120_000,
             lastFailure: {
               at: now - 60_000,
-              reason: "GitHub answered 403: secondary rate limit.",
+              reason: {
+                message: "GitHub answered 403: secondary rate limit.",
+                shown: "GitHub のレート制限に達したため止めています。",
+              },
               rateLimited: true,
             },
             rates: [reading],
@@ -247,16 +275,16 @@ describe("the GitHub pill", () => {
     });
     const box = card();
     expect(box).toHaveTextContent(
-      `最後の失敗（GraphQL）${clockTime(now - 60_000)}: GitHub answered 403: secondary rate limit.`,
+      `最後の失敗（GraphQL）${timeOfDay(now - 60_000, "seconds")}: GitHub のレート制限に達したため止めています。`,
     );
     expect(box).toHaveTextContent(
-      `レート制限（GraphQL graphql）要求できる枠なし: ${clockTime(now - 60_000)} に拒否`,
+      `レート制限（GraphQL graphql）要求できる枠なし: ${timeOfDay(now - 60_000, "seconds")} に拒否`,
     );
     expect(box).toHaveTextContent(
-      `最後のポーリング（REST）${clockTime(now - 30_000)}: 失敗: REST change detection`,
+      `最後のポーリング（REST）${timeOfDay(now - 30_000, "seconds")}: 失敗: GitHub's secondary rate limit`,
     );
     expect(box).toHaveTextContent(
-      `レート制限（REST）要求できる枠なし: GitHub's secondary rate limit: waiting 60 s: ${clockTime(now + 30_000)} まで待機`,
+      `レート制限（REST）要求できる枠なし: GitHub のレート制限に達しています。: ${timeOfDay(now + 30_000, "seconds")} まで待機`,
     );
   });
 
@@ -285,7 +313,7 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `レート制限（REST core）古い値: ${clockTime(now - 3_600_000)} のリセットを過ぎ、以降未取得`,
+      `レート制限（REST core）古い値: ${timeOfDay(now - 3_600_000, "seconds")} のリセットを過ぎ、以降未取得`,
     );
   });
 
@@ -314,9 +342,9 @@ describe("the GitHub pill", () => {
     );
     expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();
     expect(box).toHaveTextContent(
-      `最後の取得（GraphQL）${clockTime(LAST)}: ok`,
+      `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: ok`,
     );
-    expect(box).toHaveTextContent(`次回の取得${clockTime(NEXT)}`);
+    expect(box).toHaveTextContent(`次回の取得${timeOfDay(NEXT, "seconds")}`);
   });
 
   it("says when the last request was sent and how it went, and never a next poll before it", () => {
@@ -329,7 +357,7 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `最後の取得（GraphQL）${clockTime(LAST)}: 実行中`,
+      `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: 実行中`,
     );
     expect(card()).toHaveTextContent("次回の取得この直後");
     cleanup();
@@ -343,7 +371,7 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent("次回の取得この直後");
-    expect(card()).not.toHaveTextContent(clockTime(LAST - 1_000));
+    expect(card()).not.toHaveTextContent(timeOfDay(LAST - 1_000, "seconds"));
     cleanup();
     mount({
       github: {
@@ -356,18 +384,32 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `最後の取得（GraphQL）${clockTime(LAST)}: 失敗、「最後のエラー」を参照`,
+      `最後の取得（GraphQL）${timeOfDay(LAST, "seconds")}: 失敗、「最後のエラー」を参照`,
     );
   });
 
   it("says none are assigned with no Project registered, and that the tasks' cards are read all the same", () => {
     mount({ github: { state: "active", boards: [], assigned: 0 } });
     expect(card()).toHaveTextContent(
-      "自分にアサインなし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）",
+      "自分に割り当てなし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）",
     );
     expect(
       within(card()).queryByRole("list", { name: "プロジェクト" }),
     ).toBeNull();
+  });
+
+  it("says how many open items GitHub counted and did not give, and how one is read all the same", () => {
+    mount({
+      github: {
+        state: "active",
+        assigned: 1000,
+        notGiven: 54,
+        boards: [{ ref: "acme/7" }],
+      },
+    });
+    expect(card()).toHaveTextContent(
+      "オープンな項目 1000 件、GitHub の検索が返さなかった項目 54 件 (前に読めたものはそのときの内容、ほかは未読。1 回の検索が返すのは 1,000 件まで。タスクにリンクすれば読む)",
+    );
   });
 
   it("counts the open items assigned to me, and lists the lanes' Projects", () => {
@@ -378,7 +420,8 @@ describe("the GitHub pill", () => {
         boards: [{ ref: "acme/7" }, { ref: "me/2" }],
       },
     });
-    expect(card()).toHaveTextContent("自分にアサインオープンな項目 5 件");
+    expect(card()).toHaveTextContent("自分に割り当てオープンな項目 5 件");
+    expect(card()).not.toHaveTextContent("返さなかった");
     const boards = within(card()).getByRole("list", {
       name: "プロジェクト",
     });
@@ -400,7 +443,7 @@ describe("the GitHub pill", () => {
       "間隔を空けて再試行中: 「最後のエラー」を参照",
     );
     expect(box).toHaveTextContent("最後のエラーGitHub answered 502");
-    expect(box).toHaveTextContent(`次回の取得${clockTime(NEXT)}`);
+    expect(box).toHaveTextContent(`次回の取得${timeOfDay(NEXT, "seconds")}`);
   });
 
   it("never says a bare not read yet: what is read, the last error and where, or why it is not polled", () => {
@@ -408,12 +451,12 @@ describe("the GitHub pill", () => {
       github: {
         state: "active",
         boards: [],
-        reading: "searching the open items assigned to me, page 2",
+        reading: { of: "assigned", page: 2 },
       },
     });
-    expect(card()).toHaveTextContent("自分にアサインまだ不明: 読み込み中");
+    expect(card()).toHaveTextContent("自分に割り当てまだ不明: 読み込み中");
     expect(card()).toHaveTextContent(
-      "読み込み中searching the open items assigned to me, page 2",
+      "読み込み中自分に割り当てられたオープンな項目を検索中、2 ページ目",
     );
     expect(card()).not.toHaveTextContent("not read yet");
     cleanup();
@@ -421,21 +464,21 @@ describe("the GitHub pill", () => {
       github: {
         state: "active",
         boards: [],
-        reading: "searching the open items assigned to me, page 1",
+        reading: { of: "assigned", page: 1 },
         problem:
           "Project acme/7: Your token has not been granted the required scopes",
         problemAt: LAST,
       },
     });
     expect(card()).toHaveTextContent(
-      "自分にアサイン不明: 「最後のエラー」を参照",
+      "自分に割り当て不明: 「最後のエラー」を参照",
     );
     expect(card()).toHaveTextContent(
-      `最後のエラー${clockTime(LAST)} から: Project acme/7: Your token has not been granted the required scopes`,
+      `最後のエラー${timeOfDay(LAST, "seconds")} から: Project acme/7: Your token has not been granted the required scopes`,
     );
     cleanup();
     mount({ github: { state: "idle", boards: [] } });
-    expect(card()).toHaveTextContent("自分にアサイン取得しない");
+    expect(card()).toHaveTextContent("自分に割り当て取得しない");
   });
 
   it("says idle with why", () => {

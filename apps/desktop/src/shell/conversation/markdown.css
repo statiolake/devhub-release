@@ -1,0 +1,545 @@
+/* Prose (`Markdown.tsx`): text, tables, code, and the diagrams, pages and
+   slides drawn in it. */
+
+.conversation-markdown {
+  overflow-wrap: anywhere;
+}
+
+/* A block whose tree has not come back from its render worker yet: its
+   source, as written, so the text is there from the first frame
+   (`Markdown.tsx`, `render/renderService.ts`). */
+.conversation-markdown-source {
+  white-space: pre-wrap;
+  margin: 0 0 var(--space-3);
+}
+
+.conversation-markdown > :first-child {
+  margin-top: 0;
+}
+
+.conversation-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.conversation-markdown :is(p, ul, ol, blockquote, .conversation-table-block) {
+  margin: var(--space-3) 0;
+}
+
+.conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading);
+}
+
+.conversation-markdown h1 {
+  font-size: var(--text-heading);
+  line-height: var(--leading-heading);
+}
+
+.conversation-markdown h2 {
+  font-size: var(--text-title);
+}
+
+.conversation-markdown h6 {
+  color: var(--secondary);
+}
+
+.conversation-markdown :is(ul, ol) {
+  padding-left: var(--space-6);
+}
+
+.conversation-markdown li + li,
+.conversation-markdown li > :is(ul, ol) {
+  margin-top: var(--space-1);
+}
+
+.conversation-markdown li::marker {
+  color: var(--tertiary);
+}
+
+.conversation-markdown li:has(> input[type="checkbox"]) {
+  list-style: none;
+}
+
+.conversation-markdown li > input[type="checkbox"] {
+  margin: 0 var(--space-1) 0 calc(-1 * var(--space-5));
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+
+.conversation-markdown strong {
+  font-weight: var(--weight-semibold);
+}
+
+/* A link in the prose, a path that names a file on the Agent's machine and
+   opens it in the editor (`pathLinks.tsx`), and a reference (`%12`): the
+   last two in a tool's title, output or diff header as much as in the prose,
+   so drawn as a link wherever they stand, in the text's own face. */
+.conversation-markdown a,
+.conversation-path-link,
+.conversation-ref-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(
+    in srgb,
+    var(--accent) var(--ink-colour-line),
+    transparent
+  );
+  text-underline-offset: 2px;
+}
+
+.conversation-markdown a:hover,
+.conversation-path-link:hover,
+.conversation-ref-link:hover {
+  text-decoration-color: var(--accent);
+}
+
+/* `%12`, `!12` (`RefLink.tsx`): a button drawn as the text it was written
+   as, a link's underline under it; its focus ring hugs it. */
+.conversation-ref-link {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* A path or a URL is drawn as its characters, with no space between a
+   Japanese folder name and the Latin around it: a space there would read as
+   one in the path (`tokens.css`, the root's text spacing). */
+.conversation-path-link,
+.conversation-path-missing,
+.conversation-request-url {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.conversation-markdown blockquote {
+  padding-left: var(--space-3);
+  margin-left: 0;
+  color: var(--secondary);
+}
+
+.conversation-markdown hr {
+  height: var(--hairline);
+  border: 0;
+  margin: var(--space-5) 0;
+  background: var(--line-soft);
+}
+
+.conversation-markdown :not(pre) > code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+  font-size: var(--text-small);
+}
+
+.conversation-table {
+  overflow-x: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-medium);
+}
+
+/* The copy sits in the header row's corner, in room kept for it, only while
+   the pointer or the keyboard is in the table. */
+.conversation-table-block {
+  position: relative;
+}
+
+.conversation-table-actions {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: inline-flex;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.conversation-table-block tr > :last-child {
+  padding-right: var(--space-8);
+}
+
+.conversation-table-block:hover > .conversation-table-actions,
+.conversation-table-block:focus-within > .conversation-table-actions {
+  opacity: 1;
+}
+
+/* A finger has no hover to bring it up. */
+@media (pointer: coarse) {
+  .conversation-table-actions {
+    opacity: 1;
+  }
+}
+
+.conversation-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+/* A cell wraps between words and phrases, never inside one: a table too
+   wide for that scrolls in its box. */
+.conversation-table :is(th, td) {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-soft);
+  overflow-wrap: normal;
+  word-break: auto-phrase;
+  text-align: left;
+  vertical-align: top;
+}
+
+.conversation-table tr:last-child > td {
+  border-bottom: 0;
+}
+
+.conversation-table th {
+  font-weight: var(--weight-semibold);
+}
+
+/* A code block is a well, as a tool's output is (`docs/design-language.md`,
+   "Agent conversation"): the sunken ground, no line. Its header is a quiet
+   line of its own ground. */
+.conversation-code {
+  overflow: hidden;
+  border-radius: var(--radius-medium);
+  margin: var(--space-3) 0;
+  background: var(--sunken);
+}
+
+.conversation-code-header {
+  display: flex;
+  min-height: var(--row-height);
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.conversation-code-language {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.conversation-code pre,
+.conversation-json,
+.conversation-output,
+.conversation-request-command {
+  padding: var(--space-2) var(--space-3);
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: var(--leading-code);
+  overflow-x: auto;
+  tab-size: 4;
+  white-space: pre;
+}
+
+/* What a tool was given and what it printed wraps, the way a terminal
+   wraps it: a long prompt or log line is read, not scrolled to. Code and
+   diffs keep their lines, because there a line is the unit. */
+.conversation-json,
+.conversation-output,
+.conversation-request-command {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-code pre span[style] {
+  color: light-dark(var(--code-light), var(--code-dark));
+}
+
+.conversation-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--row-gap);
+}
+
+/* ------------------------------------------------------------- Diagrams */
+
+/* Where a diagram stands, as its code and then as its picture, whose height
+   is known only once it is drawn (`Diagram.tsx`). The scroll is never
+   anchored on what is in it, which is replaced, but on the text above it in
+   the view, or else on its foot: the text under it holds still, and the
+   picture grows out of the view above. The foot is a point out of the flow,
+   so it takes no room. */
+.conversation-diagram-place {
+  position: relative;
+}
+
+.conversation-diagram-place > * {
+  overflow-anchor: none;
+}
+
+.conversation-diagram-place::after {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: var(--hairline);
+  height: var(--hairline);
+  content: "";
+}
+
+/* A ```mermaid or ```svg block, drawn: the code block's shape and header,
+   on the surface rather than in a well, because a picture is drawn in the
+   surface's own colours (`diagramTheme.ts`); a soft ring sets it apart. */
+.conversation-diagram {
+  overflow: hidden;
+  border-radius: var(--radius-medium);
+  margin: var(--space-3) 0;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.conversation-diagram-picture {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3);
+  overflow-x: auto;
+}
+
+/* A picture whose room is taken before it is decoded (`Picture.tsx`): its
+   size known, at that size (its width and height are on the element, so
+   its box is there from the first frame), never wider than the column;
+   its size unknown, a box of a fixed shape (4:3, the shape of most charts a script draws; deepened only, at its
+   foot, by a taller picture) with the picture scaled down into it, never
+   enlarged. */
+.conversation-picture {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.conversation-picture-box {
+  display: block;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+span.conversation-picture-box > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: scale-down;
+}
+
+/* A picture from the web nobody has asked for yet (`RemotePicture.tsx`): the
+   box it will be drawn in, filled, with where it would come from. It is
+   pressed anywhere (`mac-hit`). */
+.conversation-remote-picture {
+  padding: 0;
+  border-radius: var(--radius-small);
+  color: var(--secondary);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.conversation-remote-picture-words {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  gap: var(--space-2);
+  place-content: center;
+  padding: var(--space-3);
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}
+
+/* The whole address is the tooltip's. */
+.conversation-remote-picture-address {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* At its own size, and never wider than the column. */
+.conversation-diagram-picture img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  user-select: none;
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-preview-toggle[aria-pressed="true"] {
+  color: var(--secondary);
+}
+
+/* A ```markdown block, drawn: a document quoted in the answer, set in a
+   frame of its own and a step smaller, so it does not read as more of the
+   answer around it. */
+.conversation-markdown-preview-body {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-markdown-preview-body > :first-child {
+  margin-top: var(--space-2);
+}
+
+.conversation-markdown-preview-body > :last-child {
+  margin-bottom: var(--space-2);
+}
+
+/* A Marp deck: one slide, the width of the column, and a quiet line under
+   it to move through the deck. */
+.conversation-slides-stage {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3) var(--space-3) 0;
+}
+
+.conversation-slides-stage img {
+  display: block;
+  width: 100%;
+  max-width: var(--measure);
+  height: auto;
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 1px var(--line-soft);
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-slides-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-slides-counter {
+  min-width: 4.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A ```html block: the page in a frame that can only be looked at, a
+   fixed height the person can drag taller. Its own ground: a page is light
+   unless it says otherwise. */
+.conversation-html-stage {
+  height: calc(var(--measure) / 2);
+  min-height: calc(var(--measure) / 6);
+  max-height: 80vh;
+  overflow: hidden;
+  resize: vertical;
+}
+
+.conversation-html-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--browser-canvas);
+  color-scheme: light;
+}
+
+/* A file an answer embeds: drawn as its kind is, its name in the header as
+   a button that opens it in the editor. Until its bytes arrive, a quiet
+   frame holds its place; a file that cannot be drawn is one quiet line. */
+.conversation-embed-name {
+  max-width: 70%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-embed-name:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.conversation-embed-reading {
+  height: var(--row-height-double);
+  margin: var(--space-3) 0;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+}
+
+.conversation-embed-note {
+  margin: var(--space-3) 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+/* A drawing that opens large: a zoom-in cursor says so. */
+[data-enlarge],
+.conversation-slides-stage {
+  cursor: zoom-in;
+}
+
+/* The source drawn in place of a diagram that would not draw, and a quiet
+   line under it saying why — the way an unparsable formula is its source. */
+.conversation-diagram-failed > .conversation-code {
+  margin-bottom: var(--space-1);
+}
+
+.conversation-diagram-error {
+  margin: 0 0 var(--space-3);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+/* KaTeX: colours come from the surrounding text, so both themes work. */
+.conversation-markdown .katex {
+  color: inherit;
+}
+
+.conversation-markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: var(--space-2) 0;
+}
+
+/* A local picture inside a line or a table cell (`InlineImage`): at most the
+   cell's width and a modest height, its aspect kept; a click opens it large. */
+.conversation-inline-image {
+  --picture-cap: 320px;
+  display: inline-block;
+  width: calc(var(--picture-cap) * 1.6);
+  max-width: 100%;
+  max-height: var(--picture-cap);
+  vertical-align: middle;
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 1px var(--line-soft);
+  cursor: zoom-in;
+}
+
+.conversation-inline-image[aria-busy="true"] {
+  background: var(--wash);
+  box-shadow: none;
+  cursor: auto;
+}
+
+td .conversation-inline-image,
+th .conversation-inline-image {
+  --picture-cap: 240px;
+}
+
+/* A Markdown link to a file that is not there (`FileHrefLink`): its text,
+   with a dotted underline whose title says what was looked for, where —
+   never a link that fails when followed. */
+.conversation-path-missing {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--tertiary);
+  text-underline-offset: 2px;
+}
+
+/* A touch device's column is narrow: code is wrapped rather than scrolled
+   sideways (a line is read, not panned to). */
+@media (pointer: coarse) {
+  .conversation-code pre {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+}

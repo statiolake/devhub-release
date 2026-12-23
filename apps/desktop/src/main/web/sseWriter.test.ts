@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { type SseSink, SseWriter, sseFrame } from "./sseWriter.js";
+import { type SseSink, SseWriter } from "./sseWriter.js";
 
 class FakeSocket implements SseSink {
 	writableLength = 0;
@@ -55,23 +55,12 @@ afterEach(() => {
 });
 
 describe("a phone's stream", () => {
-	it("frames a push from JSON made once", () => {
-		expect(sseFrame("snapshot", '{"a":1}')).toBe(
-			'data: {"channel":"snapshot","payload":{"a":1}}\n\n',
-		);
-		expect(JSON.parse(sseFrame("x", "null").slice(6))).toEqual({
-			channel: "x",
-			payload: null,
-		});
-	});
-
 	it("writes straight through while the socket keeps up", () => {
 		const socket = new FakeSocket();
 		const stream = writer(socket);
 		stream.send("a", "snapshot");
 		stream.send("b");
-		stream.comment("alive");
-		expect(socket.written).toEqual(["a", "b", ": alive\n\n"]);
+		expect(socket.written).toEqual(["a", "b"]);
 	});
 
 	it("keeps only the latest of a superseded push while congested, in order with the rest", () => {
@@ -84,7 +73,6 @@ describe("a phone's stream", () => {
 		stream.send("event-1");
 		stream.send("snap-2", "snapshot");
 		stream.send("board-1", "board");
-		stream.comment("alive");
 		expect(socket.written).toHaveLength(1);
 		expect(stream.waiting).toBe(3);
 		socket.drain();

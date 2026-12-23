@@ -10,7 +10,7 @@
  * nothing to install: the script travels as the session command's own argv,
  * which also means a running host can never be edited underneath itself by a
  * newer DevHub writing a newer copy. (tmux is handed that argv in a one-shot
- * script that `exec`s it, `launchScript` in `terminal/tmux.ts`: tmux's own
+ * script that `exec`s it, `terminal/launchScripts.ts`: tmux's own
  * command line is too short for it.)
  *
  * Why the files, and not a pipe to DevHub: DevHub restarts, often, and a turn
@@ -21,13 +21,13 @@
  * # The state directory contract
  *
  * One directory per Agent (`hostCommand.ts` says where). DevHub makes it
- * before the launch and removes it after the Agent is over; the host only
+ * before the launch and removes it when the Agent is closed; the host only
  * ever creates files in it.
  *
  * - `out`    the CLI's stdout, appended to, never truncated. The journal.
  *            A launch that resumes a session DevHub has to draw the past of
  *            writes that past here first, before the host starts
- *            (`resume.ts`, `seedJournal`); everything after it is the CLI's.
+ *            (`claude/history.ts`, `seedJournal`); everything after it is the CLI's.
  * - `err`    the CLI's stderr, and the host's own complaints, prefixed
  *            `devhub-agent-host:`.
  * - `in`     a FIFO; the CLI's stdin. The host holds it open for reading and
@@ -35,8 +35,10 @@
  *            open while the host is alive.
  * - `in.log` every line DevHub wrote to `in`, appended by the writer, each
  *            after the journal offset the conversation had read when it
- *            wrote it: `<offset> <line>`. A replay puts every written line
+ *            wrote it: `<offset>@<ms> <line>`. A replay puts every written line
  *            back where it was written, which the lines alone cannot say.
+ *            Among them, DevHub's lines for itself, which are not written to
+ *            `in` (`KEEP_SCRIPT`, `ownLines.ts`).
  * - `pid`    the host's own pid, written (atomically) once `in` is open: the
  *            host is ready when this exists. Beside it, written first,
  *            `pid.start`: when that process started (`PROCESS_START`), so
@@ -76,7 +78,8 @@
  *            by its command line; empty when it is not. While `replacing`
  *            is there the host is neither over nor written to: a stream and
  *            a write wait. The new host removes it once its own `pid` is
- *            written.
+ *            written. One left for `COMING_MINUTES` is of a machine that
+ *            went down in between: no host is on its way.
  * - `exit`   written (atomically) once, when the host is over (the CLI ended
  *            with no `again` waiting): the CLI's exit status as a decimal (128 + n for a signal, as `sh` reports it),
  *            or the word `host` when the host itself could not start the CLI
@@ -85,6 +88,16 @@
  * No `exit` and no live `pid` means the host was killed: tmux killed the
  * session (DevHub's Stop, or a person's `kill-session`) or the machine went
  * down. That is the one way to tell "stopped" from "ended".
+ *
+ * # A host that is over
+ *
+ * The directory outlives its host, and so does the Agent: a host that is over
+ * is an Agent asleep with nothing in the CLI's place (`conversation.ts`,
+ * "Asleep"). DevHub writes that down in the journal itself, once
+ * (`OVER_SCRIPT`), with how the host ended, so that a replay reads it where it
+ * happened; and what wakes the Agent has a host started in its place, as for
+ * one that cannot start its CLI again (below), with nothing to stop but what
+ * outlived it.
  *
  * # Replacing a host
  *
@@ -214,6 +227,12 @@ export const SECRET_READER = "DEVHUB_SECRET_READER";
  * reached the CLI in the foreground. `again` makes its own positional
  * parameters, which a function has, the argv DevHub wrote: each start's argv
  * is whole, and the one the host was started with is only the first's.
+ *
+ * `err` holds what this start wrote and no earlier one's: it is emptied as
+ * the host comes and before each start again, since its end is quoted as why
+ * a start failed. The shell writes "Terminated" there of every CLI DevHub
+ * stopped. It is opened to append, so what follows an emptying starts at the
+ * file's beginning.
  */
 export const HOST_SCRIPT = `set -u
 ${PROCESS_START}
@@ -224,7 +243,7 @@ export ${CLI_UMASK}
 umask 077
 D=$1
 shift
-command exec 2>>"$D/err" || exit 70
+command exec 2>"$D/err" 2>>"$D/err" || exit 70
 say() { printf 'devhub-agent-host: %s\\n' "$*" >&2; }
 ended() { printf '%s\\n' "$1" >"$D/exit.new" && mv -f "$D/exit.new" "$D/exit" && rm -f "$D/replacing"; }
 refuse() { say "$1"; ended host; exit 70; }
@@ -297,6 +316,7 @@ $l"
   mv -f "$D/again.mark" "$D/again.now" ||
     refuse "cannot take the CLI's new start from $D/again.mark"
   rm -f "$D/again"
+  command : >"$D/err" || refuse "cannot empty $D/err for the CLI's new start"
   run "$@"
 }
 run "$@"
@@ -307,6 +327,9 @@ while [ -f "$D/again" ]; do
 done
 ended "$s"
 `;
+
+/** How long a host on its way, the first or one in another's place, is waited for, in minutes. */
+const COMING_MINUTES = 2;
 
 /**
  * `over`: the host in `$D` is over — its `exit` is written, or no process
@@ -322,10 +345,13 @@ ended "$s"
  * found gone just after its hang-up: a journal ended in the middle of a
  * replacement), and the host is looked at again after `replacing` was found
  * missing (the next host may have taken its place in between, and is
- * running).
+ * running). A replacement takes seconds: one written longer ago than
+ * `COMING_MINUTES` never came about, the machine having gone down under
+ * it, and is nothing to wait for.
  */
 export const OVER_FUNCTION = `gone() { [ -f "$D/exit" ] || ! alive "$D/pid"; }
-over() { gone && [ ! -f "$D/replacing" ] && gone; }`;
+coming() { [ -f "$D/replacing" ] && [ -n "$(find "$D/replacing" -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; }
+over() { gone && ! coming && gone; }`;
 
 /** `$0` of a journal stream. */
 export const STREAM_NAME = "devhub-agent-stream";
@@ -394,18 +420,13 @@ ${OVER_FUNCTION}
 if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
 nap() { sleep "$P" 2>/dev/null || sleep 1; }
 n=0
-while [ ! -f "$D/pid" ]; do
+while [ ! -f "$D/pid" ] && [ ! -f "$D/exit" ]; do
   [ -d "$D" ] || { say "there is no host state at $D"; exit ${STREAM_EXIT.stateMissing}; }
-  if [ -f "$D/exit" ]; then
-    say "the host in $D ended before it started: $(tail -n 1 "$D/err" 2>/dev/null)"
-    exit ${STREAM_EXIT.notStarted}
-  fi
   n=$((n + 1))
   [ $((n * T)) -le $((${HOST_START_SECONDS} * 10)) ] ||
     { say "the host in $D did not start within ${HOST_START_SECONDS} seconds"; exit ${STREAM_EXIT.notStarted}; }
   nap
 done
-pid=$(cat "$D/pid") || { say "the host's pid in $D cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
 s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
 last=$((s))
 [ "$last" -ge "$N" ] ||
@@ -443,7 +464,7 @@ export const WRITE_EXIT = {
 
 /**
  * One line into the CLI, and into `in.log`. `$1` is the state directory; stdin
- * is `<offset> <line>`, all of which goes to `in.log` and only the line to the
+ * is `<offset>@<ms> <line>`, all of which goes to `in.log` and only the line to the
  * CLI.
  *
  * A host that has not written its `pid` yet is waited for — the first line a
@@ -477,6 +498,19 @@ fi
 IFS= read -r x || { echo "the write to $D carried no line" >&2; exit 2; }
 printf '%s\\n' "$x" >>"$D/in.log" || exit 1
 printf '%s\\n' "\${x#* }" >"$D/in"
+`;
+
+/**
+ * One line of DevHub's own into `in.log`, which the CLI is not given
+ * (`ownLines.ts`). `$1` is the state directory; stdin is `<offset>@<ms> <line>`.
+ * It asks nothing of the host: one that is over keeps it as well.
+ */
+export const KEEP_SCRIPT = `set -u
+umask 077
+D=$1
+[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
+IFS= read -r x || { echo "the line to keep in $D did not come whole" >&2; exit 2; }
+printf '%s\\n' "$x" >>"$D/in.log"
 `;
 
 /**
@@ -571,6 +605,8 @@ reap "$known" || { echo "the CLI in $D was stopped, but not everything it starte
 
 /** What `REPLACE_SCRIPT` says of the process at the host's recorded pid. */
 export const REPLACED = {
+	/** The host is over: only what outlived it, if anything, is stopped. */
+	over: "over",
 	/** It is this directory's host: it and what it started are stopped. */
 	identified: "identified",
 	/** It is some other process: nothing is signalled. */
@@ -584,6 +620,11 @@ export const REPLACED = {
  * then `replacing`, and says which of `REPLACED` on stdout. It signals
  * nothing and removes nothing of the running host's: a replacement that
  * does not come about (`UNREPLACE_SCRIPT`) leaves that host as it was.
+ *
+ * A host that is over leaves nothing to stop but a CLI that outlived it
+ * (tmux's hang-up is a signal a program may ignore): still the process
+ * recorded at `cli`, it is stopped with what it started, so that no two CLIs
+ * write one session.
  */
 export const REPLACE_SCRIPT = `set -u
 umask 077
@@ -591,16 +632,18 @@ D=$1
 ${PROCESS_START}
 ${TREE_FUNCTION}
 ${HOSTS_FUNCTION}
+${OVER_FUNCTION}
 [ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
-if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! alive "$D/pid"; then
-  echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
-fi
-[ ! -f "$D/replacing" ] || { echo "the host in $D is already being replaced" >&2; exit 1; }
-rm -f "$D/replacing.new" "$D/replacing.old" || exit 1
+! coming || { echo "the host in $D is already being replaced" >&2; exit 1; }
+rm -f "$D/replacing" "$D/replacing.new" "$D/replacing.old" || exit 1
 cat >"$D/replacing.new" || exit 1
 [ -s "$D/replacing.new" ] || { echo "the replacement of the host in $D carried no mark" >&2; exit 2; }
-h=$(cat "$D/pid") || exit 1
-if hosts "$h" "$D"; then
+h=$(cat "$D/pid" 2>/dev/null)
+c=$(cat "$D/cli" 2>/dev/null)
+if gone; then
+  if [ -n "$c" ] && same "$c" "$(cat "$D/cli.start" 2>/dev/null)"; then tree "$c"; fi >"$D/replacing.old" || exit 1
+  found=${REPLACED.over}
+elif hosts "$h" "$D"; then
   tree "$h" >"$D/replacing.old" || exit 1
   found=${REPLACED.identified}
 else
@@ -625,10 +668,45 @@ exec cat -- "$D/in.log"
 /** How many bytes of `err` an ending carries. */
 export const STDERR_TAIL_BYTES = 4096;
 
+/** How each line that says the CLI is not running begins (`OVER_SCRIPT`). */
+export const SLEEP_LINE = '{"type":"devhub_sleep"';
+export const OVER_LINE = '{"type":"devhub_over"';
+
+/**
+ * Say in the journal that the host is over. `$1` is the state directory, `$2`
+ * `again` to say it whatever the journal says last (a start of the CLI again
+ * that came to nothing); stdin is the line. Only for a host that is over, and
+ * only once: a journal that ends on a sleep, or on this, says already that no
+ * CLI runs. A line the CLI was cut short in is ended first, so that this one
+ * is a line of its own. A host that never came to write anything has its
+ * `exit` written for it, so that nothing waits for it to start. Says
+ * `running` when the host is not over, `known` when the journal said it
+ * already; the line is read then too, since a program that succeeds with its
+ * input unread is a failed write to whoever sent it (`childRun.ts`).
+ */
+export const OVER_SCRIPT = `set -u
+umask 077
+D=$1
+${PROCESS_START}
+${OVER_FUNCTION}
+[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
+over || { cat >/dev/null; echo running; exit 0; }
+if [ "\${2-}" != again ]; then
+  case "$(tail -n 1 "$D/out" 2>/dev/null | cut -c 1-${String(Math.max(SLEEP_LINE.length, OVER_LINE.length))})" in
+    '${SLEEP_LINE}'*|'${OVER_LINE}'*) cat >/dev/null; echo known; exit 0 ;;
+  esac
+fi
+[ -f "$D/pid" ] || [ -f "$D/exit" ] || echo host >"$D/exit" || exit 1
+if [ -s "$D/out" ] && [ -n "$(tail -c 1 "$D/out")" ]; then printf '\\n' >>"$D/out" || exit 1; fi
+cat >>"$D/out"
+`;
+
 /**
  * How the host ended, and the end of its stderr. `$1` is the state directory.
  *
- * The first line is the verdict — `missing`, `running`, `vanished` or `exit
+ * The first line is the verdict — `missing`, `starting` (it has written
+ * neither its `pid` nor an `exit`, and the directory is as young as a host on
+ * its way: `COMING_MINUTES`), `running`, `vanished` or `exit
  * <what the host wrote>` — and everything after it is the tail of `err`.
  * `exit` is looked for again once the host is found gone: a host writes it
  * as its last act, so it can be written between the first look and the
@@ -640,7 +718,8 @@ export const ENDING_SCRIPT = `D=$1
 ${PROCESS_START}
 ${OVER_FUNCTION}
 [ -d "$D" ] || { echo missing; exit 0; }
-if ! over; then echo running
+if [ ! -f "$D/pid" ] && [ ! -f "$D/exit" ] && [ -n "$(find "$D" -maxdepth 0 -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; then echo starting
+elif ! over; then echo running
 elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
 else echo vanished
 fi

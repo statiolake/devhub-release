@@ -1,34 +1,27 @@
 /**
- * What `devhub --tell workspace open` and `agent new --branch` open, and the
- * git they run for it: on the machine the folder is on (an SSH Workspace's
- * host), through that machine's `GitCommand` — the same remote exec every
- * other git of that Workspace goes through.
+ * What `devhub --tell workspace open` and `agent new --branch` open, and any
+ * other folder a command names: on the machine it is on (an SSH Workspace's
+ * host), whose git is the one every other git of that Workspace goes through.
  */
 
-import { issueFromBranch } from "../../model/github.js";
-import type { WorkspacePlaceWire } from "../../ipc/contract.js";
-import { failureText } from "../../model/wire.js";
+import { requestedOnMachine } from "../../model/location.js";
+import { whileOnMachine } from "../runtime/machineHolds.js";
+import { runtimeFor } from "../runtime/registry.js";
 import {
-	ensureWorktree,
-	readCheckout,
-	type CheckoutAnswer,
-	type GitCommand,
-} from "./git.js";
-
-/** The git of the machine a place is on. */
-export type GitAt = (place: WorkspacePlaceWire) => Promise<GitCommand>;
-
-/** `path` on `machine` (`local`, `ssh:<host>`), as a place to open. */
-export function placeOn(path: string, machine: string): WorkspacePlaceWire {
-	return machine.startsWith("ssh:")
-		? { kind: "ssh", host: machine.slice("ssh:".length), path }
-		: { kind: "local", path };
-}
+	workspaceLocation,
+	type RequestedLocation,
+} from "../../model/location.js";
+import { canonicalise } from "../cli/canonical.js";
+import { failureText } from "../../model/failure.js";
+import type { FileKind } from "../runtime/runtime.js";
+import type { WorktreeWanted } from "../../model/worktrees.js";
+import { readCheckout, type CheckoutAnswer } from "./gitReadings.js";
+import { type GitCommand } from "./git.js";
+import type { MachineId } from "../../model/machineId.js";
 
 /**
- * The place a `workspace open` opens: `path` on `machine`, or with
- * `worktree` the worktree of that branch of the clone there, made (or found)
- * by git on that machine.
+ * What `--worktree <branch>` asks for of the clone at `clone`: the worktree of
+ * that branch, found or made as its Workspace is opened (`openedFolder.ts`).
  *
  * A folder named by the caller (`--worktree-name`, required from the
  * orchestrator's side) is taken exactly, whatever the branch says. Otherwise
@@ -37,28 +30,19 @@ export function placeOn(path: string, machine: string): WorkspacePlaceWire {
  * written from), in a folder named for the branch — the picker's New Branch
  * row, made the same way.
  */
-export async function placeToOpen(
-	path: string,
-	machine: string,
-	worktree: string | undefined,
+export function worktreeAsked(
+	clone: RequestedLocation,
+	branch: string,
 	folderName: string | undefined,
-	gitAt: GitAt,
-): Promise<WorkspacePlaceWire> {
-	const place = placeOn(path, machine);
-	if (worktree === undefined) return place;
-	const number =
-		folderName === undefined ? issueFromBranch(worktree)?.number : undefined;
+	/** The orchestrator's side asked. */
+	forOrchestrator: boolean,
+): WorktreeWanted {
 	return {
-		...place,
-		path: await ensureWorktree(
-			await gitAt(place),
-			place.path,
-			number === undefined
-				? { kind: "branch", create: true }
-				: { kind: "issue", number },
-			worktree,
-			folderName === undefined ? {} : { folderName },
-		),
+		clone: clone.path,
+		work: { kind: "branch", create: true },
+		branch,
+		...(folderName === undefined ? {} : { folderName }),
+		...(forOrchestrator ? { forOrchestrator } : {}),
 	};
 }
 
@@ -78,4 +62,27 @@ export async function checkoutAt(
 		return { kind: "unknown", reason: failureText(error) };
 	}
 	return readCheckout(command, path);
+}
+
+/** What is at `path` on `machine` now. */
+export function pathKindOn(
+	path: string,
+	machine: MachineId,
+): Promise<FileKind> {
+	const runtime = runtimeFor(
+		workspaceLocation(requestedOnMachine(machine, path)),
+	);
+	return whileOnMachine(runtime.id, () => runtime.stat(path));
+}
+
+/** `path` canonical on `machine` (`cli/canonical.ts`), as far as it exists. */
+export async function canonicalOn(
+	path: string,
+	machine: MachineId,
+): Promise<string> {
+	const runtime = runtimeFor(
+		workspaceLocation(requestedOnMachine(machine, path)),
+	);
+	return (await whileOnMachine(runtime.id, () => canonicalise(runtime, path)))
+		.path;
 }

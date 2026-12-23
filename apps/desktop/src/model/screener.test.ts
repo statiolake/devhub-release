@@ -1,12 +1,21 @@
+import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
-import { SCREENER_ORDER } from "./ruleCards.js";
+import {
+  SCREENER_CRITERIA,
+  SCREENER_ORDER,
+  SEND_BACK_ASKS,
+  SUBJECT_IDENTIFIED,
+} from "./ruleCards.js";
 import { screenerPrompt, screenerReplyOf } from "./screener.js";
-import { stepFactsLine } from "./escalationBrief.js";
+import { cardFactsLine, stepFactsLine } from "./escalationBrief.js";
+import { bothRead } from "./refusal.js";
 
-/** The step facts of a task with no steps, as every prompt is given some. */
-const NO_STEPS = stepFactsLine(1, { kind: "none" });
+/** The facts of a task with no steps, Issue or pull request, as every prompt is given some. */
+const NO_STEPS = stepFactsLine(taskId(1), { kind: "none" });
+const NO_CARDS = cardFactsLine(taskId(1), { issue: undefined, pulls: [] });
+const FACTS = [NO_STEPS, NO_CARDS];
 
-describe("the screener's reply (statiolake/project-items#304)", () => {
+describe("the screener's reply", () => {
   it("reads the verdict, the reason and the summary under its label", () => {
     expect(
       screenerReplyOf(
@@ -30,46 +39,47 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
   it("does not read a reply without a reason or a summary: never guessed", () => {
     expect(screenerReplyOf("master\n理由だけ")).toEqual({
       kind: "unreadable",
-      why: "スクリーナーがエスカレーションの要約を書かなかった",
+      reason: bothRead("スクリーナーがエスカレーションの要約を書かなかった"),
     });
     expect(screenerReplyOf("master\n理由\n要約:")).toMatchObject({
       kind: "unreadable",
     });
     expect(screenerReplyOf("master\n要約:\n要約だけ")).toEqual({
       kind: "unreadable",
-      why: "スクリーナーが master の理由を書かなかった",
+      reason: {
+        message: "スクリーナーが master の理由を書かなかった",
+        shown: "スクリーナーが判定の理由を書きませんでした",
+      },
     });
     expect(screenerReplyOf("たぶん master\n理由\n要約:\nx")).toMatchObject({
       kind: "unreadable",
     });
   });
 
-  it("puts DevHub's pre-checks to it under the owner's heading, one line each; none, no heading", () => {
+  it("puts DevHub's pre-checks to it under its heading, one line each; none, no heading", () => {
     const one = {
       kind: "question",
       title: "PR 123 をマージしてよいか",
       question: { markdown: "CI が通った", at: 0 },
       links: [],
     } as unknown as Parameters<typeof screenerPrompt>[0];
-    const prompt = screenerPrompt(one, 0, NO_STEPS, [
+    const prompt = screenerPrompt(one, 0, FACTS, [
       "題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？",
     ]);
     expect(prompt).toContain(
       "事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。\n- 題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？",
     );
-    expect(screenerPrompt(one, 0, NO_STEPS)).not.toContain(
-      "事前確認で以下の点",
-    );
+    expect(screenerPrompt(one, 0, FACTS)).not.toContain("事前確認で以下の点");
   });
 
-  it("says the task's step facts in every case, and criterion 4 only where they say a step is pending (statiolake/project-items#375)", () => {
+  it("says the task's step facts in every case, and criterion 4 only where they say a step is pending", () => {
     const one = {
       kind: "question",
       title: "レビューを公開してよいか",
       question: { markdown: "公開してよいか", at: 0 },
       links: [],
     } as unknown as Parameters<typeof screenerPrompt>[0];
-    const prompt = screenerPrompt(one, 0, NO_STEPS);
+    const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(NO_STEPS);
     expect(prompt).toContain(
       "ほかのときに --step を付けて上げ直すよう求めてはいけない",
@@ -77,14 +87,14 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     expect(prompt).not.toContain("あるときだけ下の事前確認に出る");
   });
 
-  it("sends back an unidentifiable subject before anything goes up (statiolake/project-items#362)", () => {
+  it("sends back an unidentifiable subject before anything goes up", () => {
     const one = {
       kind: "question",
       title: "#123 を本番に出してよいか",
       question: { markdown: "出してよいですか", at: 0 },
       links: [],
     } as unknown as Parameters<typeof screenerPrompt>[0];
-    const prompt = screenerPrompt(one, 0, NO_STEPS);
+    const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(`${SCREENER_ORDER.ja}。`);
     // The order is said after the criteria and before the verdicts.
     expect(prompt.indexOf(SCREENER_ORDER.ja)).toBeLessThan(
@@ -95,6 +105,29 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     );
   });
 
+  // Leave to file an Issue was sent back for want of that Issue's URL.
+  it("asks a URL of what exists only: what is to be made is identified by what it will be", () => {
+    const one = {
+      kind: "question",
+      title: "検索が遅い件の Issue を起票してよいか",
+      question: {
+        markdown:
+          "example/app に「検索が 3 秒かかる」という題で起票したい。中身は計測の結果。",
+        at: 0,
+      },
+      links: [],
+    } as unknown as Parameters<typeof screenerPrompt>[0];
+    const prompt = screenerPrompt(one, 0, FACTS);
+    expect(prompt).toContain(SUBJECT_IDENTIFIED.ja);
+    expect(prompt).toContain(SEND_BACK_ASKS.ja);
+    expect(prompt).toContain(NO_CARDS);
+    // Nothing else in it wants a URL whatever the subject.
+    expect(SCREENER_CRITERIA.selfContained.ja).not.toContain(
+      "Issue や PR は URL で書かれ",
+    );
+    expect(SCREENER_ORDER.ja).not.toContain("URL");
+  });
+
   it("checks a request to mute an event for a notice merely misread first", () => {
     const mute = {
       kind: "suppress_event",
@@ -103,13 +136,13 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
       links: [],
       suppress: { event: "ci_failing", subject: "" },
     } as unknown as Parameters<typeof screenerPrompt>[0];
-    expect(screenerPrompt(mute, 0, NO_STEPS)).toContain(
+    expect(screenerPrompt(mute, 0, FACTS)).toContain(
       "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる",
     );
     const plain = { ...mute, suppress: undefined } as unknown as Parameters<
       typeof screenerPrompt
     >[0];
-    expect(screenerPrompt(plain, 0, NO_STEPS)).not.toContain(
+    expect(screenerPrompt(plain, 0, FACTS)).not.toContain(
       "通知を止める許しの問いは",
     );
   });
@@ -127,7 +160,7 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
         links: [],
       } as unknown as Parameters<typeof screenerPrompt>[0],
       0,
-      NO_STEPS,
+      FACTS,
     );
     expect(prompt).toContain("「要約:」");
     expect(prompt).toContain("題: 本番 DB を移行するか");
@@ -135,7 +168,7 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     expect(prompt).not.toContain("--option で選択肢を付けると");
   });
 
-  it("sends back an earlier question with additions appended, for one rewritten ask (statiolake/project-items#345)", () => {
+  it("sends back an earlier question with additions appended, for one rewritten ask", () => {
     const prompt = screenerPrompt(
       {
         kind: "question",
@@ -144,7 +177,7 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
         links: [],
       } as unknown as Parameters<typeof screenerPrompt>[0],
       0,
-      NO_STEPS,
+      FACTS,
     );
     expect(prompt).toContain("後から書き足した形");
     expect(prompt).toContain(
@@ -152,7 +185,7 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
     );
   });
 
-  it("may suggest options for a question without buttons, never as a send-back (statiolake/project-items#306)", () => {
+  it("may suggest options for a question without buttons, never as a send-back", () => {
     const prompt = screenerPrompt(
       {
         kind: "question",
@@ -161,7 +194,7 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
         links: [],
       } as unknown as Parameters<typeof screenerPrompt>[0],
       0,
-      NO_STEPS,
+      FACTS,
     );
     expect(prompt).toContain(
       "理由の末尾に「--option で選択肢を付けるとマスターはボタンで答えられる」と添えてよい。これは提案で、差し戻す理由にはしない。",

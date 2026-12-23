@@ -5,9 +5,8 @@
  * N-API addon and ships prebuilt binaries for every platform DevHub runs on
  * (`node_modules/node-pty/prebuilds/<platform>-<arch>`), so the same file
  * loads in Electron and in plain Node, and nothing is compiled at install.
- * (It used to be the VS Code submodule's copy, built for VS Code's Electron;
- * see docs/without-vscode.md.) It is required rather than imported so that a
- * module that only names these types does not load the addon.
+ * It is required rather than imported so that a module that only names these
+ * types does not load the addon.
  *
  * Everything below this module speaks the narrow `Pty` interface, so the
  * attachment logic can be exercised with a fake and only this file needs the
@@ -15,7 +14,9 @@
  */
 
 import type { HubRoute } from "./hubChild.js";
+import type { CommandSpec } from "./childRun.js";
 import { cleanSpawnArgs } from "./cleanSpawn.js";
+import { ownSshRuns } from "./ownSsh.js";
 import { createRequire } from "node:module";
 
 /** The parts of node-pty's surface DevHub uses. */
@@ -78,6 +79,7 @@ export interface PtyLaunch {
 	readonly rows: number;
 	readonly pixelWidth: number;
 	readonly pixelHeight: number;
+	/** The whole of its environment, on every machine. See `ExecRequest.env`. */
 	readonly env: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Run on plain pipes, not a terminal: a tmux control client, whose
@@ -90,6 +92,7 @@ export interface PtyLaunch {
 	 * (`hubChild.ts`): one ssh session for all of a host's terminals.
 	 */
 	readonly hub?: HubRoute;
+	readonly ownSsh?: CommandSpec["ownSsh"];
 }
 
 /** The narrow PTY the attachment logic owns. */
@@ -128,14 +131,26 @@ export interface PtyPlan {
 }
 
 /**
- * The environment the tmux client starts with.
+ * `base` for a tmux client of DevHub's own: a DevHub launched from inside a
+ * tmux pane must create and inspect its own server, and its client must not
+ * believe it is nesting inside the one DevHub was started from.
+ */
+export function notNested(
+	base: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+	const env = { ...base };
+	delete env["TMUX"];
+	delete env["TMUX_PANE"];
+	return env;
+}
+
+/**
+ * What the attached client's environment says of its terminal.
  *
  * The client's capability set is deliberately stable across launch
  * environments: inheriting the host's `TERM` (`dumb`, or a Ghostty- or
  * WezTerm-specific value) can make tmux refuse the client outright, or describe
- * capabilities the page does not have. `TMUX`/`TMUX_PANE` are removed because a
- * DevHub launched from inside a tmux pane must not let its client believe it is
- * nesting inside that server.
+ * capabilities the page does not have.
  *
  * `TERM` stays `xterm-256color` and `COLORTERM` says `truecolor`, which is the
  * pair every modern terminal emulator sends and the pair every consumer of the
@@ -152,8 +167,6 @@ export function terminalEnvironment(
 	base: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...base };
-	delete env.TMUX;
-	delete env.TMUX_PANE;
 	env.TERM = "xterm-256color";
 	env.COLORTERM = "truecolor";
 	return env;
@@ -188,6 +201,7 @@ export const openPty: PtyFactory = (launch) => {
 		rows: launch.rows,
 		env: launch.env,
 	});
+	ownSshRuns(launch.ownSsh, process_.pid, (ended) => process_.onExit(ended));
 	return {
 		get pid() {
 			return process_.pid;

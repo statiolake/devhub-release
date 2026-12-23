@@ -2,11 +2,11 @@
  * Children on a host, through the host's hub: one `ssh <host> devhub __hub`
  * that runs every command and stream DevHub has there (`cli/hub.go`).
  *
- * An SSH connection allows few sessions at once, and DevHub used to spend one
- * on every Agent for as long as it ran (the `tail -f` of its journal) and one
- * more on every command — so a host carried ten Agents at most, and the
- * sessions held open crowded out the short ones until a message to an Agent
- * waited for a slot that never came. Through the hub, all of them are one
+ * An SSH connection allows few sessions at once. One for every Agent as long
+ * as it runs (the `tail -f` of its journal) and one more for every command
+ * would be ten Agents on a host at most, with the sessions held open crowding
+ * out the short ones until a message to an Agent waited for a slot that never
+ * came. Through the hub, all of them are one
  * session.
  *
  * What this file hands back is a stand-in for a spawned process: the same
@@ -16,21 +16,33 @@
  * children are started — in the app, the process host — so the bytes of an
  * Agent's journal still never pass through main.
  *
- * A hub that could not be started — a host whose `devhub` predates it, an
+ * A hub that could not be started — a host `devhub` cannot run on, an
  * ssh that would not connect — fails each child with `EHUB_UNAVAILABLE`, one
  * that went away under them with `EHUB_LOST`, and the next child starts a
  * new one. Which of those to go back to plain ssh on is the runtime's call
  * (`runtime/ssh.ts`).
  */
 
+import { endedAs, type ProgramEnded } from "../../model/endedWords.js";
+import { spawnPiped } from "./pipedChild.js";
 import { Buffer } from "node:buffer";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 
-import { cleanSpawnArgs } from "./cleanSpawn.js";
+import { failureText } from "../../model/failure.js";
+import type { CommandSpec } from "./childRun.js";
+import { programWhy } from "../../model/programSaid.js";
 
-/** The hub's hello, and the only protocol this side speaks (`cli/hub.go`). */
+/*
+ * What the hub knows too (`cli/hub.go`) is held to these by
+ * `cli/testdata/known.json`: the word that starts it, its protocol, its frames.
+ */
+
+/** The `devhub` command's word that starts the hub. */
+export const HUB_COMMAND = "__hub";
+
+/** The hub's hello, and the only protocol this side speaks. */
 export const HUB_PROTOCOL = "devhub-hub 1";
 
 /** A run through a host's hub: which hub, how to start it, and the script. */
@@ -38,11 +50,7 @@ export interface HubRoute {
 	/** One hub per key: the host, and the connection it is reached on. */
 	readonly key: string;
 	/** The `ssh … devhub __hub` that is the hub, if none is running yet. */
-	readonly launch: {
-		readonly file: string;
-		readonly args: readonly string[];
-		readonly env: Readonly<Record<string, string | undefined>>;
-	};
+	readonly launch: Pick<CommandSpec, "file" | "args" | "env" | "ownSsh">;
 	/** What the child runs over there: `/bin/sh -c script`. */
 	readonly script: string;
 }
@@ -51,7 +59,7 @@ export interface HubRoute {
 export const HUB_UNAVAILABLE = "EHUB_UNAVAILABLE";
 export const HUB_LOST = "EHUB_LOST";
 
-const FRAME = {
+export const HUB_FRAME = {
 	start: 1,
 	stdin: 2,
 	stdinEnd: 3,
@@ -65,8 +73,15 @@ const FRAME = {
 
 const HEADER_BYTES = 9;
 
+/**
+ * The most of a child's stdin one frame carries. The hub ends itself, and
+ * every child with it, on a frame past its limit (`maxFramePayload`), and a
+ * frame is a stretch of the one session in which nothing else is sent.
+ */
+const STDIN_FRAME_BYTES = 256 * 1024;
+
 /** One frame, as the hub reads it. */
-export function encodeFrame(
+export function encodeHubFrame(
 	type: number,
 	id: number,
 	payload: Uint8Array = new Uint8Array(0),
@@ -142,14 +157,30 @@ export class HubChild extends EventEmitter {
 		const end = (): void => {
 			if (ended) return;
 			ended = true;
-			connection.send(FRAME.stdinEnd, id);
+			connection.send(HUB_FRAME.stdinEnd, id);
 		};
 		this.stdin =
 			stdinMode === "pipe"
 				? new Writable({
+						// Each frame once the one before it has gone, so that what
+						// other children send goes in between.
 						write: (chunk: Buffer, _encoding, done) => {
-							if (!ended) connection.send(FRAME.stdin, id, chunk);
-							done();
+							const from = (at: number): void => {
+								if (ended || this.#over || at >= chunk.byteLength) {
+									done();
+									return;
+								}
+								const next = at + STDIN_FRAME_BYTES;
+								connection.send(
+									HUB_FRAME.stdin,
+									id,
+									chunk.subarray(at, next),
+									() => {
+										from(next);
+									},
+								);
+							};
+							from(0);
 						},
 						final: (done) => {
 							end();
@@ -167,12 +198,12 @@ export class HubChild extends EventEmitter {
 		if (this.#over) return false;
 		const name =
 			typeof signal === "number" ? "TERM" : signal.replace(/^SIG/u, "");
-		this.connection.send(FRAME.kill, this.id, Buffer.from(name, "utf8"));
+		this.connection.send(HUB_FRAME.kill, this.id, Buffer.from(name, "utf8"));
 		return true;
 	}
 
 	/** The hub said how it ended: after every byte, so the pipes end first. */
-	exited(code: number | null, signal: string | null): void {
+	exited({ code, signal }: ProgramEnded): void {
 		if (this.#over) return;
 		this.#over = true;
 		let open = 2;
@@ -212,17 +243,7 @@ class HubConnection {
 		route: HubRoute,
 		private readonly onGone: () => void,
 	) {
-		const program = cleanSpawnArgs(
-			route.launch.file,
-			route.launch.args,
-			undefined,
-			route.launch.env,
-		);
-		this.#process = spawn(program.file, [...program.args], {
-			env: route.launch.env as NodeJS.ProcessEnv,
-			stdio: ["pipe", "pipe", "pipe"],
-			detached: true,
-		});
+		this.#process = spawnPiped({ ...route.launch, cwd: undefined });
 		this.#process.stdout?.on("data", (chunk: Buffer) => {
 			for (const frame of this.#reader.push(chunk)) this.#frame(frame);
 		});
@@ -233,12 +254,12 @@ class HubConnection {
 		// fails every child; the EPIPE says nothing more.
 		this.#process.stdin?.on("error", () => undefined);
 		this.#process.on("error", (error) => {
-			this.#end(error.message);
+			this.#end(failureText(error));
 		});
 		this.#process.on("close", (code, signal) => {
 			this.#end(
-				this.#stderr.trim().split("\n").at(-1)?.trim() ||
-					`ssh exited ${signal ?? String(code)}`,
+				programWhy(this.#stderr) ||
+					`ssh ended with ${endedAs({ code, signal })}`,
 			);
 		});
 	}
@@ -252,7 +273,7 @@ class HubConnection {
 		const child = new HubChild(this, id, stdinMode);
 		this.#children.set(id, child);
 		this.send(
-			FRAME.start,
+			HUB_FRAME.start,
 			id,
 			Buffer.from(
 				JSON.stringify({
@@ -265,9 +286,17 @@ class HubConnection {
 		return child;
 	}
 
-	send(type: number, id: number, payload?: Uint8Array): void {
+	/** `sent`: once the frame has gone; never, when the hub has (`#end` fails every child). */
+	send(
+		type: number,
+		id: number,
+		payload?: Uint8Array,
+		sent?: () => void,
+	): void {
 		if (this.#gone) return;
-		this.#process.stdin?.write(encodeFrame(type, id, payload));
+		this.#process.stdin?.write(encodeHubFrame(type, id, payload), (error) => {
+			if (!error) sent?.();
+		});
 	}
 
 	#frame(frame: {
@@ -275,7 +304,7 @@ class HubConnection {
 		readonly id: number;
 		readonly payload: Buffer;
 	}): void {
-		if (frame.type === FRAME.hello) {
+		if (frame.type === HUB_FRAME.hello) {
 			if (frame.payload.toString("utf8") === HUB_PROTOCOL) {
 				this.#ready = true;
 				return;
@@ -287,22 +316,21 @@ class HubConnection {
 		const child = this.#children.get(frame.id);
 		if (child === undefined) return;
 		switch (frame.type) {
-			case FRAME.stdout:
+			case HUB_FRAME.stdout:
 				child.stdout.write(Buffer.from(frame.payload));
 				return;
-			case FRAME.stderr:
+			case HUB_FRAME.stderr:
 				child.stderr.write(Buffer.from(frame.payload));
 				return;
-			case FRAME.exit: {
+			case HUB_FRAME.exit: {
 				this.#children.delete(frame.id);
-				const exit = JSON.parse(frame.payload.toString("utf8")) as {
-					code: number | null;
-					signal: string | null;
-				};
-				child.exited(exit.code ?? null, exit.signal ?? null);
+				const { code, signal } = JSON.parse(
+					frame.payload.toString("utf8"),
+				) as Partial<ProgramEnded>;
+				child.exited({ code: code ?? null, signal: signal ?? null });
 				return;
 			}
-			case FRAME.failed:
+			case HUB_FRAME.failed:
 				this.#children.delete(frame.id);
 				child.failed(
 					new HubError(

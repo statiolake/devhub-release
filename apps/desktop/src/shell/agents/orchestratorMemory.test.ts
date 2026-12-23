@@ -1,31 +1,61 @@
 /**
  * The left pane's memory keeps nothing of a task the board no longer shows
  * (`releaseOrchestratorMemory`): a done task holds nothing, and the unsent
- * answers that went with it are returned, to be said.
+ * answers and instructions that went with it are returned, to be said.
  */
 
+import {
+  escalationId,
+  taskId,
+  type TaskId,
+} from "../../model/orchestrationIds";
 import { afterEach, describe, expect, it } from "vitest";
-import type { EscalationWire, TaskWire } from "../../ipc/contract";
+import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 import {
   forgetOrchestratorMemory,
+  boardDraftsHere,
   memory,
   releaseOrchestratorMemory,
 } from "./orchestratorMemory";
 
+import { draftKey } from "../../model/draft";
+import { draftHere, picturesAttached, wordsWritten } from "../draftBook";
+
 afterEach(() => forgetOrchestratorMemory());
 
+const picture = {
+  id: "p-1",
+  image: {
+    mediaType: "image/png",
+    source: { kind: "data", base64: "" },
+    label: "image.png",
+  },
+} as const;
+
+const answer = (id: number) =>
+  ({
+    kind: "escalation",
+    escalation: escalationId(id + 1000),
+    task: taskId(id),
+  }) as const;
+const instruction = (id: number) =>
+  ({ kind: "instruction", task: taskId(id) }) as const;
+
 /** What the pane keeps of task `id` and its escalation `id + 1000` as the person uses it. */
-function used(id: number): void {
-  memory.scroll.set(`task:${String(id)}`, { top: 120, entries: 2 });
-  memory.instructions.set(id, "これも");
-  memory.instructed.add(id);
-  memory.pictures.set(`instruct ${String(id)}`, []);
-  memory.drafts.set(id + 1000, {
-    question: { id: id + 1000, taskId: id } as EscalationWire,
-    text: "答え",
-    parked: false,
-  });
-  memory.pictures.set(`answer ${String(id + 1000)}`, []);
+function used(id: TaskId): void {
+  memory.scroll.set(id, { top: 120, entries: 2 });
+  memory.instructed.set(id, new Set());
+  memory.questions.set(escalationId(id + 1000), {
+    id: id + 1000,
+    taskId: id,
+  } as EscalationWire);
+  for (const [of, words] of [
+    [answer(id), "答え"],
+    [instruction(id), "これも"],
+  ] as const) {
+    wordsWritten(draftKey(of), words);
+    picturesAttached(of, [picture]);
+  }
 }
 
 const task = (id: number): TaskWire =>
@@ -36,10 +66,9 @@ const task = (id: number): TaskWire =>
 
 const sizes = () => ({
   scroll: memory.scroll.size,
-  instructions: memory.instructions.size,
   instructed: memory.instructed.size,
-  pictures: memory.pictures.size,
-  drafts: memory.drafts.size,
+  questions: memory.questions.size,
+  drafts: boardDraftsHere().length,
 });
 
 describe("the pane's memory of finished work", () => {
@@ -47,13 +76,11 @@ describe("the pane's memory of finished work", () => {
     const finish = (n: number) => {
       forgetOrchestratorMemory();
       for (let id = 1; id <= n; id++) {
-        used(id);
+        used(taskId(id));
         // Two open at a time; the rest finished and off the board.
         releaseOrchestratorMemory({
           revision: id,
-          answer: [task(id)],
-          inProgress: id > 1 ? [task(id - 1)] : [],
-          waiting: [],
+          tasks: [task(id), ...(id > 1 ? [task(id - 1)] : [])],
         });
       }
       return sizes();
@@ -63,56 +90,59 @@ describe("the pane's memory of finished work", () => {
     expect(many).toEqual(few);
     expect(many).toEqual({
       scroll: 2,
-      instructions: 2,
       instructed: 2,
-      pictures: 4,
-      drafts: 2,
+      questions: 2,
+      drafts: 4,
     });
   });
 
-  it("returns an unsent answer that went with its task, once", () => {
-    used(1);
-    used(2);
+  it("lets an unsent answer and an unsent instruction go with their task, and answers their pictures", () => {
+    used(taskId(1));
+    used(taskId(2));
     const board = {
       revision: 3,
-      answer: [task(2)],
-      inProgress: [],
-      waiting: [],
+      tasks: [task(2)],
     };
-    expect(
-      releaseOrchestratorMemory(board).map((one) => one.question.id),
-    ).toEqual([1001]);
-    expect([...memory.drafts.keys()]).toEqual([1002]);
-    expect([...memory.pictures.keys()].sort()).toEqual([
-      "answer 1002",
-      "instruct 2",
+    expect(releaseOrchestratorMemory(board)).toEqual([picture, picture]);
+    expect(boardDraftsHere().map(({ of }) => of)).toEqual([
+      answer(2),
+      instruction(2),
     ]);
     expect(releaseOrchestratorMemory(board)).toEqual([]);
   });
 
+  it("lets an instruction of pictures alone go too", () => {
+    picturesAttached(instruction(1), [picture]);
+    expect(
+      releaseOrchestratorMemory({
+        revision: 1,
+        tasks: [],
+      }),
+    ).toEqual([picture]);
+    expect(boardDraftsHere()).toEqual([]);
+  });
+
   it("keeps an unsent answer whose question left the board while its task is on it (held, it comes back)", () => {
-    used(1);
+    used(taskId(1));
     expect(
       releaseOrchestratorMemory({
         revision: 2,
-        answer: [{ id: 1, escalations: [] } as unknown as TaskWire],
-        inProgress: [],
-        waiting: [],
+        tasks: [{ id: 1, escalations: [] } as unknown as TaskWire],
       }),
     ).toEqual([]);
-    expect(memory.drafts.get(1001)?.text).toBe("答え");
-    expect(memory.pictures.has("answer 1001")).toBe(true);
+    expect(draftHere(answer(1))).toEqual({
+      words: "答え",
+      pictures: [picture],
+    });
   });
 
   it("lets nothing go on a board main has not published (the page's first, no orchestrator)", () => {
-    used(1);
+    used(taskId(1));
     const before = sizes();
     expect(
       releaseOrchestratorMemory({
         revision: 0,
-        answer: [],
-        inProgress: [],
-        waiting: [],
+        tasks: [],
       }),
     ).toEqual([]);
     expect(sizes()).toEqual(before);

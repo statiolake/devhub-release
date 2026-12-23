@@ -3,30 +3,29 @@
  * the remedies it offers, which main carries out (`answerAgentFailure`).
  */
 
+import { agentProfileId } from "./ids.js";
+import { NO_INJECTION } from "./agentReading.js";
 import { describe, expect, it } from "vitest";
 import type { AgentFailureStateWire, AgentWire } from "../ipc/appShell.js";
 import {
-  ON_SDK_TERMINAL,
   agentFailureKey,
   agentFailureNotice,
   isAgentFailureRemedy,
 } from "./agentFailureNotice.js";
+import { bothRead } from "./refusal.js";
 
 function agent(more: Partial<AgentWire> = {}): AgentWire {
   return {
     id: "agent-1",
     workspaceId: "workspace-1",
-    displayName: "Codex 1",
+    name: "Codex 1",
     ordinal: 1,
-    profileId: "codex",
-    profileKind: "codex",
+    profile: { id: "codex", kind: "codex", chosenModel: undefined },
     presentation: "gui",
-    status: "error",
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    drawn: { status: "error", unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: { kind: "idle" },
+    injection: NO_INJECTION,
     ...more,
   } as unknown as AgentWire;
 }
@@ -48,12 +47,17 @@ describe("an Agent's failure notice", () => {
   it("names the failure, then says what happened and the CLI's own words", () => {
     const notice = said({
       code: "agent_runtime_unavailable",
-      detail: "DevHub could not find 'tmux' on PATH.",
+      reason: {
+        message: "DevHub could not find 'tmux' on PATH.",
+        shown: "PATH に tmux が見つかりません。",
+      },
     });
     expect(notice.summary).toBe("エージェントのランタイムに接続できない");
     expect(notice.detail).toBe(
-      "このエージェントのターミナルに接続できませんでした。\nDevHub could not find 'tmux' on PATH.",
+      "このエージェントのターミナルに接続できませんでした。\nPATH に tmux が見つかりません。",
     );
+    // What an Agent is told of it is what 「詳細をコピー」 adds.
+    expect(notice.technical).toBe("DevHub could not find 'tmux' on PATH.");
   });
 
   it("offers no button to show the Agent: it is in the Agent's own pane", () => {
@@ -67,7 +71,7 @@ describe("what a failure's notice offers", () => {
   it("restarts the session of a GUI Agent its CLI stopped, and a terminal to sign in on", () => {
     expect(remedies({ code: "conversation_not_signed_in" })).toEqual([
       "restart",
-      "open_terminal",
+      "sign_in_terminal",
     ]);
     expect(labels({ code: "conversation_not_signed_in" })).toEqual([
       "再試行",
@@ -79,49 +83,77 @@ describe("what a failure's notice offers", () => {
     expect(
       remedies(
         { code: "conversation_not_signed_in" },
-        { profileId: "antigravity", profileKind: "acp" },
+        {
+          profile: {
+            id: agentProfileId("antigravity"),
+            kind: "acp",
+            chosenModel: undefined,
+          },
+        },
       ),
     ).toEqual(["restart"]);
   });
 
-  it("carries a conversation DevHub cannot follow on in a terminal, and no Restart", () => {
+  it("offers the CLI itself for a conversation DevHub cannot follow, and no Restart", () => {
     expect(remedies({ code: "conversation_protocol_mismatch" })).toEqual([
-      "continue_in_terminal",
+      "open_cli_in_terminal",
+    ]);
+    // One not moved over yet is moved again, its CLI running on meanwhile.
+    expect(remedies({ code: "conversation_not_moved" })).toEqual([
+      "start_again",
+      "open_cli_in_terminal",
+    ]);
+    expect(labels({ code: "conversation_protocol_mismatch" })).toEqual([
+      "CLI をターミナルで開く",
     ]);
   });
 
-  it("says why the terminal is not offered while the Agent is on the API key", () => {
-    const notice = said(
-      { code: "conversation_refused" },
-      { billingVia: "api_switch" },
-    );
-    expect(notice.remedies.map((one) => one.remedy)).not.toContain(
-      "continue_in_terminal",
-    );
-    expect(notice.detail).toContain(ON_SDK_TERMINAL);
-    expect(ON_SDK_TERMINAL).toMatch(/サブスクリプション/u);
+  it("offers no terminal for a CLI whose command to go on DevHub does not know", () => {
+    expect(
+      remedies(
+        { code: "conversation_protocol_mismatch" },
+        {
+          profile: {
+            id: agentProfileId("cursor"),
+            kind: "cursor",
+            chosenModel: undefined,
+          },
+        },
+      ),
+    ).toEqual([]);
   });
 
   it("follows a conversation its machine stopped again", () => {
     expect(remedies({ code: "conversation_failed", retryable: true })).toEqual([
       "follow_again",
-      "continue_in_terminal",
+      "open_cli_in_terminal",
     ]);
   });
 
-  it("offers nothing for a terminal Agent's own failures", () => {
+  it("offers nothing for a failure of the terminal the person's own command runs in", () => {
     expect(
-      remedies({ code: "tmux_session_conflict" }, { presentation: "tui" }),
+      remedies(
+        { code: "tmux_session_conflict" },
+        {
+          presentation: "tui",
+          profile: {
+            id: agentProfileId("custom"),
+            kind: "custom",
+            chosenModel: undefined,
+          },
+        },
+      ),
     ).toEqual([]);
   });
 
-  it("starts again an Agent whose start failed", () => {
-    expect(
-      remedies(
-        { code: "agent_runtime_unavailable", notStarted: true },
-        { presentation: "tui" },
-      ),
-    ).toEqual(["start_again"]);
+  it("launches again an Agent whose launch failed, or closes it", () => {
+    for (const code of [
+      "agent_runtime_unavailable",
+      "machine_sign_in",
+    ] as const)
+      expect(
+        remedies({ code }, { presentation: "tui", launch: { kind: "failed" } }),
+      ).toEqual(["start_again", "close"]);
   });
 
   it("leaves a sign-in that waits to its machine's notice, and retries one that failed", () => {
@@ -133,10 +165,11 @@ describe("what a failure's notice offers", () => {
     ).toEqual([]);
     const failed = said({
       code: "machine_sign_in",
-      signIn: { state: "failed", host: "devbox", reason: "cancelled" },
+      reason: bothRead("サインインが完了しませんでした。"),
+      signIn: { state: "failed", host: "devbox" },
     });
     expect(failed.remedies.map((one) => one.remedy)).toEqual(["start_again"]);
-    expect(failed.detail).toContain("cancelled");
+    expect(failed.detail).toContain("サインインが完了しませんでした。");
   });
 
   it("knows its remedies by name, and nothing else", () => {

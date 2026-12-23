@@ -1,16 +1,16 @@
 /**
  * Windows and quitting (`:help :split`, `:help :quit`, `docs/editor.md`
- * "Buffers and windows"): `:sp :vs :new :vne`, `:q :q! :clo :on`, `:wq :x
+ * "Buffers, windows, tab pages"): `:sp :vs :new :vne`, `:q :q! :clo :on`, `:wq :x
  * :exit`, `:qa :qa! :wqa :xa`, and `:restart`. Where windows are is the
  * Workspace's layout tree's, so each is a pane command about the current
  * window's place (`session/windows.ts`): `pane split`, and `pane close`
  * with its scope — the window (`:q`), the others of its tab (`:on`), every
  * Editor window of the Workspace (`:qa`) — all or none, refused for the
- * last window on a modified buffer (E37 / E162) unless `!` forces it. Each
+ * last window on a modified buffer (E37) unless `!` forces it. Each
  * runs once however many cursors there are and waits for the tree.
  *
  * `:wq` `:x` `:wqa` `:xa` write through the ex commands `w` and `wa`
- * (E3's), so a write that fails (E32, E212, a conflict) stops them before
+ * (`files.ts`), so a write that fails (E32, E212, a conflict) stops them before
  * anything closes.
  *
  * A number before the name is the new place's height (`:3sp`, `:3new`) or
@@ -22,10 +22,20 @@
  * Not here: `:resize`, `+cmd` and `++opt` arguments.
  */
 
-import { bufferOf, currentWindow, ok, type Step } from "../../../session/model";
+import {
+  bufferOf,
+  currentWindow,
+  ok,
+  type SessionStep,
+  isModified,
+} from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { quitAll } from "../../../session/quit";
-import { closeWindow, splitWindow, type Side } from "../../../session/windows";
+import {
+  closeWindow,
+  splitWindow,
+  type SplitSide,
+} from "../../../session/windows";
 import type { ExContext } from "../../context";
 import { defineEx } from "../../registry";
 import { fileArgument } from "./files";
@@ -36,7 +46,7 @@ import { fileArgument } from "./files";
  */
 function split(
   ctx: ExContext,
-  side: Side,
+  side: SplitSide,
   file: string,
   empty: "same" | "new",
 ): void {
@@ -44,11 +54,11 @@ function split(
   const arg = file.trim();
   const size = ctx.command.spans?.[0].end;
   const sized = size === undefined ? {} : { size };
-  let step: Step;
+  let step: SessionStep;
   if (arg !== "") {
     const file = fileArgument(ctx, arg);
     if (file === undefined) return;
-    step = openPath(state, { ...file, split: side, ...sized });
+    step = openPath(state, { file, split: side, ...sized });
   } else {
     step = splitWindow(state, {
       side,
@@ -61,10 +71,11 @@ function split(
 
 export const splitWindowEx = defineEx({
   name: "split",
-  title: "ウィンドウを上下に分割する",
+  title: "ペーンを上下に分割する",
   english: "Split the window, one above the other",
   range: "number",
-  abbrev: "sp",
+  abbreviation: "sp",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -73,10 +84,11 @@ export const splitWindowEx = defineEx({
 
 export const vsplitWindowEx = defineEx({
   name: "vsplit",
-  title: "ウィンドウを左右に分割する",
+  title: "ペーンを左右に分割する",
   english: "Split the window, side by side",
   range: "number",
-  abbrev: "vs",
+  abbreviation: "vs",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -88,6 +100,7 @@ export const newWindowEx = defineEx({
   title: "上下に分割し、新しい空のバッファを開く",
   english: "Split above and below and open a new empty buffer",
   range: "number",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -99,7 +112,8 @@ export const vnewWindowEx = defineEx({
   title: "左右に分割し、新しい空のバッファを開く",
   english: "Split side by side and open a new empty buffer",
   range: "number",
-  abbrev: "vne",
+  abbreviation: "vne",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -112,10 +126,11 @@ function close(ctx: ExContext, force: boolean): void {
 
 export const quit = defineEx({
   name: "quit",
-  title: "このウィンドウを閉じる",
+  title: "このペーンを閉じる",
   english: "Close this window",
-  abbrev: "q",
+  abbreviation: "q",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx, command) => close(ctx, command.bang),
@@ -123,10 +138,11 @@ export const quit = defineEx({
 
 export const closeEx = defineEx({
   name: "close",
-  title: "このウィンドウを閉じる（:quit と同じ）",
+  title: "このペーンを閉じる（:quit と同じ）",
   english: "Close this window (same as :quit)",
-  abbrev: "clo",
+  abbreviation: "clo",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx, command) => close(ctx, command.bang),
@@ -141,7 +157,7 @@ function writeLine(name: string, bang: boolean, args = ""): string {
 /** `:wq` `:x`: write (`:x`: only a modified buffer), then close as `:q`. */
 function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
   const { state } = ctx.session;
-  const modified = bufferOf(state, currentWindow(state).buffer).modified;
+  const modified = isModified(bufferOf(state, currentWindow(state).buffer));
   if (
     (always || modified) &&
     !ctx.runEx(writeLine("w", bang, ctx.command.args))
@@ -154,7 +170,7 @@ function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
 
 export const writeQuit = defineEx({
   name: "wq",
-  title: "書き込んでからウィンドウを閉じる",
+  title: "書き込んでからペーンを閉じる",
   english: "Write, then close the window",
   bang: true,
   bar: true,
@@ -165,9 +181,9 @@ export const writeQuit = defineEx({
 
 export const xit = defineEx({
   name: "xit",
-  title: "変更があれば書き込んでからウィンドウを閉じる",
+  title: "変更があれば書き込んでからペーンを閉じる",
   english: "Write if changed, then close the window",
-  abbrev: "x",
+  abbreviation: "x",
   bang: true,
   bar: true,
   args: "raw",
@@ -177,9 +193,9 @@ export const xit = defineEx({
 
 export const exit = defineEx({
   name: "exit",
-  title: "変更があれば書き込んでからウィンドウを閉じる（:xit と同じ）",
+  title: "変更があれば書き込んでからペーンを閉じる（:xit と同じ）",
   english: "Write if changed, then close the window (same as :xit)",
-  abbrev: "exi",
+  abbreviation: "exi",
   bang: true,
   bar: true,
   args: "raw",
@@ -193,10 +209,11 @@ function quitEverything(ctx: ExContext, force: boolean): void {
 
 export const qall = defineEx({
   name: "qall",
-  title: "すべてのウィンドウを閉じる",
+  title: "すべてのペーンを閉じる",
   english: "Close every window",
-  abbrev: "qa",
+  abbreviation: "qa",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx, command) => quitEverything(ctx, command.bang),
@@ -204,16 +221,17 @@ export const qall = defineEx({
 
 export const quitall = defineEx({
   name: "quitall",
-  title: "すべてのウィンドウを閉じる（:qall と同じ）",
+  title: "すべてのペーンを閉じる（:qall と同じ）",
   english: "Close every window (same as :qall)",
-  abbrev: "quita",
+  abbreviation: "quita",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx, command) => quitEverything(ctx, command.bang),
 });
 
-/** `:wqa` `:xa`: write every modified buffer (`:wa`, E3's), then as `:qa`. */
+/** `:wqa` `:xa`: write every modified buffer (`:wa`), then as `:qa`. */
 function writeAllAndQuit(ctx: ExContext, force: boolean): void {
   if (!ctx.runEx(writeLine("wa", force))) {
     ctx.fail();
@@ -224,9 +242,9 @@ function writeAllAndQuit(ctx: ExContext, force: boolean): void {
 
 export const wqall = defineEx({
   name: "wqall",
-  title: "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる",
+  title: "変更のあるバッファをすべて書き込み、すべてのペーンを閉じる",
   english: "Write every changed buffer and close every window",
-  abbrev: "wqa",
+  abbreviation: "wqa",
   bang: true,
   bar: true,
   args: "none",
@@ -236,9 +254,9 @@ export const wqall = defineEx({
 export const xall = defineEx({
   name: "xall",
   title:
-    "変更のあるバッファをすべて書き込み、すべてのウィンドウを閉じる（:wqall と同じ）",
+    "変更のあるバッファをすべて書き込み、すべてのペーンを閉じる（:wqall と同じ）",
   english: "Write every changed buffer and close every window (same as :wqall)",
-  abbrev: "xa",
+  abbreviation: "xa",
   bang: true,
   bar: true,
   args: "none",
@@ -253,6 +271,7 @@ export const restart = defineEx({
   name: "restart",
   title: "エディタを読み込み直す（セッションと未保存の変更は残る）",
   english: "Reload the Editor (the session and unsaved changes stay)",
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx) =>

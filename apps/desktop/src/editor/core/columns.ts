@@ -5,11 +5,11 @@
  * two a character), so the columns line up in the Editor's monospace font.
  */
 
-import { vcolOf } from "./text";
+import { cellsOf } from "./text";
 
 /** The cells `text` takes on screen. */
 function widthOf(text: string): number {
-  return vcolOf(text, text.length, 8);
+  return cellsOf(text, 8);
 }
 
 /** `rows` as lines whose columns line up; trailing blanks trimmed. */

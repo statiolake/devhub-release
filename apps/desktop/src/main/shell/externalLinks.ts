@@ -1,6 +1,6 @@
 /**
  * Where a URL that is not DevHub's own page goes: the link opener — a
- * Workspace's browser, or the system's (`AppController.openLink`).
+ * Workspace's browser, or the system's (`PagesShown.openLink`).
  *
  * DevHub draws exactly one kind of page — its own bundle, served from
  * `devhub-app:`. Everything else a page can reach is somebody else's document,
@@ -23,20 +23,10 @@
  * person instead of disappearing into a handler nobody is awaiting.
  */
 
+import { failureStack } from "../../model/failure.js";
+import { DIAGRAMS_PAGE, PAGE_SCHEME } from "../../ipc/origins.js";
 import { isFrameOf } from "./framesProtocol.js";
-import { SHELL_SCHEME } from "./shellPageProtocol.js";
-import { DIAGRAMS_PAGE } from "../../ipc/origins.js";
 
-/**
- * Whether this URL is something to hand to the browser.
- *
- * Two things are not. DevHub's own page, on the scheme it owns, is the one
- * document these contents are allowed to be showing. And `about:blank` is not a
- * link at all — it is what a bare `window.open()` asks for, a blank window to
- * write into later, which is a request DevHub has no answer to; asking the
- * operating system to open it would be nonsense reaching the person as a
- * flickering browser tab.
- */
 /** Where a link a page let go of opens; set once the app runs. */
 let opener:
 	| ((url: string, from: Electron.WebContents) => Promise<void>)
@@ -50,14 +40,12 @@ const waiting: { readonly url: string; readonly from: Electron.WebContents }[] =
 	[];
 
 /**
- * The app's one way to open a link (`AppController.openLink`): its one
+ * The app's one way to open a link (`PagesShown.openLink`): its one
  * rule for a URL leaving DevHub (`outsideLinks.ts`) — a web page in
  * DevHub's own browser, another app's scheme only once the person says so
  * in the browser's pane, a refusal said to the person. A link let go of
  * before it is set waits for it, and goes the same way then: no URL is
- * ever handed to the system's handler from here, whatever the timing
- * (the owner: 「セキュリティは十分配慮して。ローカルファイルとかも信頼してないと
- * 開かないように。」).
+ * ever handed to the system's handler from here, whatever the timing.
  */
 export function setLinkOpener(
 	open: (url: string, from: Electron.WebContents) => Promise<void>,
@@ -77,15 +65,25 @@ function leave(url: string, from: Electron.WebContents): void {
 		return;
 	}
 	void opener(url, from).catch((error: unknown) => {
-		console.error(`[devhub] ${url} could not be opened`, error);
+		console.error(`[devhub] ${url} could not be opened`, failureStack(error));
 	});
 }
 
+/**
+ * Whether this URL is something to hand to the browser.
+ *
+ * Two things are not. DevHub's own page, on the scheme it owns, is the one
+ * document these contents are allowed to be showing. And `about:blank` is not a
+ * link at all — it is what a bare `window.open()` asks for, a blank window to
+ * write into later, which is a request DevHub has no answer to; asking the
+ * operating system to open it would be nonsense reaching the person as a
+ * flickering browser tab.
+ */
 function leavesTheApp(url: string): boolean {
 	// A local file is opened only from 内蔵ブラウザで開く / システムブラウザで開く,
 	// in a trusted folder (`fileInBrowser.ts`): never handed on from here.
 	return (
-		!url.startsWith(`${SHELL_SCHEME}:`) &&
+		!url.startsWith(`${PAGE_SCHEME}:`) &&
 		!url.startsWith("about:") &&
 		!/^file:/iu.test(url)
 	);

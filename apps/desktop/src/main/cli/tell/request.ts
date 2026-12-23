@@ -14,19 +14,22 @@
  * request names.
  */
 
-import { readArgs } from "../../../model/commandLine.js";
-import { TERM_DECLARATION } from "../../../model/paneCommands.js";
-import { browserReadsStdin } from "../../browser/cliCommand.js";
+import { readPaneArgs } from "../../../model/paneCommands.js";
+import { Refusal } from "../../../model/refusal.js";
+import type { TellFlag } from "../../../model/tellArguments.js";
+import { cardOf } from "../../../model/verbCards.js";
 import { posix } from "node:path";
 import { expandPath } from "../resolve.js";
+import { STDIN_TEXT } from "../../../model/argumentWords.js";
 import {
 	parseTellArguments,
-	STDIN_TEXT,
-	TELL_USAGE,
+	tellHelp,
 	type TellAttachment,
 	type TellCommand,
 	type TellVerb,
 } from "./command.js";
+import { argumentField } from "./line.js";
+import { isHomePath } from "../../../model/homePath.js";
 
 export type TellWords =
 	| {
@@ -64,7 +67,7 @@ export function tellFromWords(
 	const parsed = parseTellArguments(argv);
 	if (parsed.kind === "invalid") return parsed;
 	if (parsed.command.verb === "help") {
-		return { kind: "help", usage: TELL_USAGE };
+		return { kind: "help", usage: tellHelp(parsed.command.of) };
 	}
 	let command: TellCommand = parsed.command;
 	const stdinProblem = stdinTextProblem(command, stdin);
@@ -72,7 +75,13 @@ export function tellFromWords(
 		return { kind: "invalid", message: stdinProblem };
 	if (readsStdin(command)) {
 		if (stdin === undefined) return { kind: "needs-stdin" };
-		command = withStdinText(command, stdin);
+		try {
+			command = withStdinText(command, stdin);
+		} catch (failure) {
+			// What was piped in is not what the argument is.
+			if (!(failure instanceof Refusal)) throw failure;
+			return { kind: "invalid", message: failure.message };
+		}
 	}
 	command = expandTellPaths(command, cwd, home);
 	if (
@@ -86,7 +95,7 @@ export function tellFromWords(
 			cwd,
 			...(tty === undefined ? {} : { tty }),
 		};
-	if (command.verb === "browser" || command.verb === "secrets-exec")
+	if (isBrowsers(command) || command.verb === "secrets-exec")
 		command = { ...command, cwd };
 	const wanted = attachedPaths(command);
 	if (wanted.length > 0) {
@@ -113,29 +122,18 @@ function attachmentsOf(command: TellCommand): readonly TellAttachment[] {
 	}
 }
 
-/** `browser run <file>`: the script, read where the command ran (a host's own file there). */
-function browserScriptPath(command: TellCommand): string | undefined {
-	if (command.verb !== "browser") return undefined;
-	const at = scriptWordAt(command.words);
-	const path = at === undefined ? undefined : command.words[at];
-	return path === undefined || path === "-" ? undefined : path;
-}
-
-/** Where in `run`'s words the script is: the one word that is not `--timeout` or its value. */
-function scriptWordAt(words: readonly string[]): number | undefined {
-	if (words[0] !== "run") return undefined;
-	for (let at = 1; at < words.length; at += 1) {
-		const word = words[at]!;
-		if (word === "--timeout") at += 1;
-		else if (!word.startsWith("--")) return at;
-	}
-	return undefined;
+/** Whether it is one of `browser`'s. */
+function isBrowsers(
+	command: TellCommand,
+): command is Extract<TellCommand, { verb: `browser-${string}` }> {
+	return command.verb.startsWith("browser-");
 }
 
 /** The files the command attaches, by absolute path, each once. */
 function attachedPaths(command: TellCommand): readonly string[] {
-	const script = browserScriptPath(command);
-	if (script !== undefined) return [script];
+	// A script is read where the command ran: a host's own file there.
+	if (command.verb === "browser-run")
+		return command.source === undefined ? [command.filename] : [];
 	return [
 		...new Set(
 			attachmentsOf(command).flatMap((one) =>
@@ -164,12 +162,15 @@ function withAttachedFiles(
 			return command.attachments === undefined
 				? command
 				: { ...command, attachments: filled(command.attachments)! };
-		case "browser": {
-			const script = browserScriptPath(command);
-			return script === undefined
-				? command
-				: { ...command, files: { [script]: files[script]! } };
-		}
+		case "browser-run":
+			return command.source === undefined
+				? {
+						...command,
+						source: Buffer.from(files[command.filename]!, "base64").toString(
+							"utf8",
+						),
+					}
+				: command;
 		default:
 			return command;
 	}
@@ -210,13 +211,13 @@ function expandTellPaths(
 			return command.root === undefined
 				? command
 				: { ...command, root: expandPath(command.root, cwd, home) };
-		case "browser": {
-			const at = scriptWordAt(command.words);
-			if (at === undefined || command.words[at] === "-") return command;
-			const words = [...command.words];
-			words[at] = posix.normalize(expandPath(words[at]!, cwd, home));
-			return { ...command, words };
-		}
+		case "browser-run":
+			return command.source === undefined
+				? {
+						...command,
+						filename: posix.normalize(expandPath(command.filename, cwd, home)),
+					}
+				: command;
 		case "link":
 			return command.kind === "file" && command.target !== undefined
 				? { ...command, target: expandPath(command.target, cwd, home) }
@@ -262,180 +263,34 @@ export function expandWorkspacePath(
 		workspace === ".." ||
 		workspace.startsWith("./") ||
 		workspace.startsWith("../") ||
-		workspace === "~" ||
-		workspace.startsWith("~/")
+		isHomePath(workspace)
 		? posix.normalize(expandPath(workspace, cwd, home))
 		: workspace;
 }
 
-/** One verb's command. */
-type CommandOf<V extends TellVerb> = TellCommand extends infer C
-	? C extends { readonly verb: infer W }
-		? V extends W
-			? C
-			: never
-		: never
-	: never;
-
-/** The fields of a verb's command that hold a string: where text can stand. */
-type StringField<V extends TellVerb> = {
-	[K in keyof CommandOf<V>]-?: K extends "verb"
-		? never
-		: CommandOf<V>[K] extends string | undefined
-			? K
-			: never;
-}[keyof CommandOf<V>];
+/** The flags of a verb that a `-` may stand for the text of, as its card says (`TellFlag.stdin`). */
+function pipedFlags(verb: TellVerb): readonly TellFlag[] {
+	const card = cardOf(verb);
+	return card !== undefined && "takes" in card
+		? (card.takes.flags ?? []).filter((one) => one.stdin === true)
+		: [];
+}
 
 /**
- * Which `-` is text, for every verb: the fields where a `-` stands for what
- * is piped in, or `own` for a verb that reads stdin on its own terms
- * (`browser`'s words, `secrets set`'s value). The one statement of it —
- * `readsStdin` and `withStdinText` both read it — and a `Record` over every
- * verb, so a verb added without saying which of its texts may be `-` does
- * not compile (#185: `trouble --body -` was missing from two hand-kept lists).
+ * The texts of this command that are `-`: what is piped in is read for them.
+ * A verb that reads stdin on its own terms (`term`'s words, `browser run`'s script,
+ * `secrets set`'s value) is in `readsStdin` and `withStdinText`.
  */
-export const STDIN_TEXT_FIELDS: {
-	readonly [V in TellVerb]: readonly StringField<V>[] | "own";
-} = {
-	help: [],
-	skill: [],
-	"settings-check": [],
-	"workspace-list": [],
-	"workspace-open": [],
-	"workspace-close": [],
-	"workspace-show": [],
-	"workspace-manage": [],
-	"agent-list": [],
-	"profile-list": [],
-	"issue-actions": [],
-	"agent-rename": [],
-	"agent-meta": [],
-	"agent-new": ["prompt"],
-	"agent-manage": [],
-	"issue-assign": ["prompt"],
-	"agent-show": [],
-	"agent-wait": [],
-	"agent-wait-many": [],
-	"agent-read": [],
-	"agent-send": ["text"],
-	"agent-interrupt": [],
-	"agent-goal": ["text"],
-	"group-ask": [],
-	"group-show": [],
-	"agent-requests": [],
-	"agent-forward": ["note"],
-	"agent-answer": ["text"],
-	"agent-stop": [],
-	"agent-restart": [],
-	"session-list": [],
-	"session-meta": [],
-	"agent-resume": ["prompt"],
-	pane: "own",
-	"pane-read": "own",
-	term: "own",
-	"term-read": "own",
-	browser: "own",
-	"command-list": [],
-	usage: [],
-	"secrets-set": "own",
-	"secrets-list": [],
-	"agent-access": [],
-	"terminal-access": [],
-	"secrets-delete": [],
-	"secrets-refs": [],
-	"secrets-migrate": [],
-	"secrets-logins-add": "own",
-	"secrets-logins-edit": "own",
-	"secrets-logins-remove": [],
-	"secrets-logins-list": [],
-	"secrets-approve": [],
-	"secrets-log": [],
-	"secrets-exec": [],
-	"secrets-askpass": "own",
-	"extensions-list": [],
-	"extensions-update": [],
-	"extensions-forget": [],
-	"debug-keys": [],
-	perf: [],
-	"debug-cpu-profile": [],
-	"usage-tokens": [],
-	run: [],
-	focus: [],
-	link: [],
-	notify: ["text"],
-	"escalation-edit": ["body"],
-	"trouble-new": ["body"],
-	"trouble-list": [],
-	"trouble-show": [],
-	"trouble-separate": ["reason"],
-	"trouble-resolve": ["reason"],
-	"trouble-pass": ["reason"],
-	"trouble-edit": ["body"],
-	"memory-show": [],
-	"memory-edit": ["text"],
-	"memory-forget": [],
-	"escalation-new": ["body"],
-	decoy: [],
-	"escalation-screen": ["reason", "text"],
-	"escalation-show": [],
-	"escalation-reraise": [],
-	"escalation-list": [],
-	"escalation-withdraw": ["note"],
-	"task-new": [],
-	"task-edit": [],
-	"task-deadline": [],
-	"task-after": [],
-	"task-before": [],
-	"task-deps-set": [],
-	"task-plan": [],
-	"task-gate-new": ["note"],
-	"task-gate-pass": ["note"],
-	"task-priority": [],
-	"orchestrator-forks-stop": [],
-	"task-gate-wait": ["note"],
-	"task-gate-edit": ["note"],
-	"task-gate-remove": [],
-	"task-link": [],
-	"task-unlink": [],
-	"task-bind": [],
-	"task-unbind": [],
-	"task-primary": [],
-	"task-done": ["body"],
-	"task-drop": [],
-	"task-cleanup": [],
-	"task-show": [],
-	"task-workflow-enter": [],
-	"task-list": [],
-	board: [],
-	status: [],
-	"orchestrator-start": ["prompt"],
-	"orchestrator-status": [],
-	"orchestrator-stop": [],
-	"orchestrator-restart": [],
-	"orchestrator-pause": [],
-	"orchestrator-resume": [],
-	"orchestrator-mode": [],
-	"orchestrator-recheck": [],
-	"orchestrator-forks": [],
-	"orchestrator-forks-drop": [],
-	"orchestrator-events": [],
-	"orchestrator-emit": ["text"],
-	"orchestrator-timer-list": [],
-};
-
-/** The fields of this command that are `-`: the text to read from stdin. */
-function stdinFieldsOf(command: TellCommand): readonly string[] {
-	const fields = STDIN_TEXT_FIELDS[command.verb];
-	if (fields === "own") return [];
+function pipedInto(command: TellCommand): readonly TellFlag[] {
 	const record = command as unknown as Readonly<Record<string, unknown>>;
-	return (fields as readonly string[]).filter(
-		(field) => record[field] === STDIN_TEXT,
+	return pipedFlags(command.verb).filter(
+		(flag) => record[argumentField(flag)] === STDIN_TEXT,
 	);
 }
 
-/** The flag a text field is given by (`TEXT_RULE`: each is `--<field>`), for a refusal that names what was typed. */
-function flagOf(field: string): string {
-	return `--${field} -`;
+/** A flag whose text is piped in, for a refusal that names what was typed. */
+function typedPiped(flag: TellFlag): string {
+	return `--${flag.name} -`;
 }
 
 /**
@@ -446,12 +301,12 @@ function stdinTextProblem(
 	command: TellCommand,
 	stdin: string | undefined,
 ): string | undefined {
-	const fields = stdinFieldsOf(command);
-	if (fields.length > 1)
-		return `${fields.map((field) => flagOf(field)).join(" and ")}: only one text can be read from what is piped in; give the others on the command line.`;
-	if (stdin === undefined || fields.length === 0) return undefined;
+	const flags = pipedInto(command);
+	if (flags.length > 1)
+		return `${flags.map(typedPiped).join(" と ")}: 標準入力から渡せる文は 1 つだけです。ほかはコマンドラインに書いてください。`;
+	if (stdin === undefined || flags.length === 0) return undefined;
 	if (stdin.trim() === "")
-		return `${flagOf(fields[0]!)} reads the text from what is piped in, and nothing was piped in (an empty input): pipe the text, e.g. '... ${flagOf(fields[0]!)} < report.md'.`;
+		return `${typedPiped(flags[0]!)} は文を標準入力から読みますが、何も渡されていません (空でした)。文を渡してください (例: … ${typedPiped(flags[0]!)} < report.md)。`;
 	return undefined;
 }
 
@@ -466,15 +321,11 @@ export function withStdinText(
 ): TellCommand {
 	const text = stdin.replace(/\n$/, "");
 	switch (command.verb) {
-		case "browser":
-			// Exactly as piped: the text an Agent types, or the function it runs.
-			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
-		case "pane":
-		case "pane-read":
+		case "browser-run":
+			return { ...command, filename: "stdin", source: stdin };
 		case "term":
-		case "term-read":
 			// As piped: `paste` keeps its last newline, `type` drops the pipe's.
-			return paneReadsStdin(command.words) ? { ...command, stdin } : command;
+			return termReadsStdin(command.words) ? { ...command, stdin } : command;
 		case "secrets-set":
 			// A key has no whitespace of its own: a pasted line's ends are not it.
 			return { ...command, value: stdin.trim() };
@@ -483,15 +334,17 @@ export function withStdinText(
 			return { ...command, value: text };
 		case "secrets-logins-edit":
 			return command.password ? { ...command, value: text } : command;
-		case "secrets-askpass":
-			// DevHub's own ssh's token: nothing but the token is piped.
-			return command.own ? { ...command, token: stdin.trim() } : command;
 		default: {
-			const fields = stdinFieldsOf(command);
-			if (fields.length === 0) return command;
+			const flags = pipedInto(command);
+			if (flags.length === 0) return command;
 			return {
 				...command,
-				...Object.fromEntries(fields.map((field) => [field, text])),
+				...Object.fromEntries(
+					flags.map((flag) => [
+						argumentField(flag),
+						flag.reads?.(text, `--${flag.name}`) ?? text,
+					]),
+				),
 			} as TellCommand;
 		}
 	}
@@ -499,29 +352,21 @@ export function withStdinText(
 
 function readsStdin(command: TellCommand): boolean {
 	switch (command.verb) {
-		case "browser":
-			return browserReadsStdin(command.words);
+		case "browser-run":
+			return command.filename === STDIN_TEXT;
 		case "secrets-set":
 		case "secrets-logins-add":
 			return true;
 		case "secrets-logins-edit":
 			return command.password;
-		case "secrets-askpass":
-			return command.own;
-		case "pane":
-		case "pane-read":
 		case "term":
-		case "term-read":
-			return paneReadsStdin(command.words);
+			return termReadsStdin(command.words);
 		default:
-			return stdinFieldsOf(command).length > 0;
+			return pipedInto(command).length > 0;
 	}
 }
 
 /** `term type <pane> -` and `term paste <pane> -`: the text is what is piped in. */
-function paneReadsStdin(words: readonly string[]): boolean {
-	if (words[0] !== "type" && words[0] !== "paste") return false;
-	const read = readArgs(TERM_DECLARATION, words);
-	const text = read.kind === "run" ? read.invocation.arguments.text : undefined;
-	return Array.isArray(text) && text.length === 1 && text[0] === "-";
+function termReadsStdin(words: readonly string[]): boolean {
+	return "stdin" in readPaneArgs("term", words);
 }

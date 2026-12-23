@@ -2,49 +2,20 @@
  * DevHub design tokens.
  *
  * Every token is declared once per role and resolved for the viewer's system
- * appearance. What is written here is the *fallback*: the colours a profile
- * that has never run a workbench comes up in.
+ * appearance. What it is for, and the rule it serves, is
+ * `docs/design-language.md`: this file holds the values and how each is
+ * derived, and says no rule of its own.
  *
- * Once one has, DevHub's chrome takes its colours from the Workbench's own
- * colour theme instead. The Workbench is not a provider surface DevHub sits
- * beside — it is the thing DevHub is a frame around — so a shell in macOS grey
- * around a Solarized editor is two applications in one window.
- *
- * A theme replaces exactly six values — `--canvas`, `--chrome`, `--surface`,
- * `--primary`, `--accent` and `--accent-ink` — and resolves `color-scheme`.
- * Everything else below is written as a relation to one of those (a lift off the surface, an ink at a strength)
- * rather than as a literal, which is what lets a theme reach every token, and
- * what lets Increase Contrast keep working on top of one: it moves the
- * strengths, and the strengths are named. No component knows any of it
- * happened.
- *
- * The six arrive from `src/ipc/palette.ts` by two routes that write the same
- * thing: main puts them in the page's `<head>` as it serves it, so the first
- * frame is already right, and the page sets them inline when a workbench
- * changes theme afterwards.
- *
- * One philosophy for every surface drawn on these:
- *
- * - **Content is flat; what floats is lifted.** Prose, tool rows and code sit
- *   in the flow on the surface and are set apart by a hairline or a recess.
- *   Only what stands over the content — a card asking something, the
- *   composer, a popover, a banner — is raised, and it is raised by a level
- *   of elevation (a shadow ring and a soft shadow), never by a heavier
- *   border. See "Elevation" below.
- * - **Lines come from the ink.** Every edge is `--primary` at a named
- *   strength, so it follows the theme and Increase Contrast; no grey is
- *   written as a literal.
- * - **Quiet until reached.** A control that is not the point of the moment is
- *   drawn in the faint ink, as an icon where its meaning is plain (with its
- *   name in a tooltip and its accessible label), and comes to full strength
- *   under the pointer or the keyboard.
- * - **Things arrive, they don't appear.** What is new rises a few pixels and
- *   grows a little as it fades in, on a decelerating curve; what leaves is
- *   quicker, on an accelerating one; what answers a hand springs. Short,
- *   transform and opacity only, and under Reduce Motion a plain fade. See
- *   "Motion" below.
- * - **One spacing scale** (`--space-*`, 4px steps) and a few radii named by
- *   what the shape is (`--radius-*`).
+ * The colours written here are the fallback. A theme gives the anchors
+ * (`model/themes/theme.ts` `shellPaletteOfTheme`, sent as
+ * `model/palette.ts` `paletteVariables`) and resolves `color-scheme`;
+ * everything else is written as a relation to an anchor (a lift off the
+ * surface, an ink at a strength), which is what lets a theme reach every
+ * token and lets Increase Contrast work on top of one: it moves the
+ * strengths, and the strengths are named. The anchors arrive by two routes
+ * that write the same thing: main puts them in the page's `<head>` as it
+ * serves it, so the first frame is already right, and the page sets them
+ * inline when the theme changes afterwards.
  */
 
 :root {
@@ -56,20 +27,19 @@
   font-size: 13px;
   /* The height of a line of UI text, whatever script is on it.
    *
-   * It was `normal`, and `normal` is the line the fonts *used* on it ask
-   * for: a glyph the system font has no shape for comes from a fallback
+   * A number, never `normal`: `normal` is the line the fonts used on it ask
+   * for, and a glyph the system font has no shape for comes from a fallback
    * (kana and kanji and 「」 from Hiragino or Noto CJK, an emoji from the
-   * colour emoji font), whose ascent is taller, so a line with Japanese or
-   * an emoji on it was a pixel or two taller than the same line in Latin —
-   * and where a box clipped to one line, its descenders were cut off (the
-   * person: 「日本語が混ざろうが行の高さは変わらないようにしてね」). A
-   * number is the same line for every font on it: the line box no longer
-   * looks at the fallback's metrics, only the glyphs do.
+   * colour emoji font) whose ascent is taller, so a line with Japanese or an
+   * emoji on it would be a pixel or two taller than the same line in Latin,
+   * and where a box clips to one line its descenders would be cut off. A
+   * number is the same line for every font on it: the line box does not
+   * look at the fallback's metrics, only the glyphs do.
    *
    * 15.5 / 13: the system font's own `normal` at the UI's 13px, as the
    * engine lays it on a Retina display (it snaps `normal` to device pixels:
    * 15.5px, for SF Pro and Inter alike), so a 13px Latin line is exactly as
-   * tall as it was. No one number is `normal` at every size — the snapping
+   * tall as `normal` makes it. No one number is `normal` at every size — the snapping
    * makes it 1.18 to 1.24 of the size — so a line at another size moves by
    * less than a quarter of a pixel. Unitless, so each element's own size
    * scales it. Set on the root and inherited by everything, form controls
@@ -78,8 +48,7 @@
    * this file, and no other sheet says it again (`lineHeight.test.ts`). */
   --line-height-ui: calc(15.5 / 13);
   line-height: var(--line-height-ui);
-  /* Japanese set the usual way, everywhere (the person: 「すべての css で…
-   * 日本語と英語の隙間を入れる設定入れて」). `text-autospace: normal` puts a
+  /* Japanese set the usual way, everywhere. `text-autospace: normal` puts a
    * small space (about 1/8em) between CJK and Latin letters or digits —
    * Chromium's own initial is `no-autospace`. `trim-start` is `normal` (the
    * space collapsed where two full-width punctuation marks meet) with an
@@ -178,12 +147,18 @@
      comment colour, each at 5:1 on the surface, so 4.5:1 on its own wash);
      these are the fallback.
      A severity's wash is the faint ground of its inline text and its badge;
-     its icon is `.ui-severity` (`primitives.css`). */
+     its icon is `.mac-severity-<s>` (`macos.css`). */
   --severity-error: light-dark(#c0392f, #ff6961);
   --severity-warning: light-dark(#8a6100, #e5b95c);
   --severity-info: light-dark(#1f6fb2, #6cb6ff);
   --severity-hint: light-dark(#5f6b76, #9aa5b1);
   --ink-severity-wash: 10%;
+  /* A colour as the ground of what is in a state (a line added, a chip
+     that is on, a bar while an Agent has the page), and a colour as a line
+     that goes with words of that colour (a link's underline, that bar's
+     edge). */
+  --ink-tint: 16%;
+  --ink-colour-line: 40%;
   --severity-error-wash: color-mix(
     in srgb,
     var(--severity-error) var(--ink-severity-wash),
@@ -204,17 +179,19 @@
     var(--severity-hint) var(--ink-severity-wash),
     transparent
   );
-  /* Yellow, as macOS renders it: what the person pinned. */
+  /* What the person pinned. The fallback; a theme gives it with the statuses
+     (below). */
   --pinned: light-dark(#9a7400, #ffd60a);
 
-  /* Agent status ink.
+  /* Agent status ink: orange at work, blue asking, green idle; the shapes
+   * that go with them are in `icons.tsx`, with every other Sidebar mark.
    *
-   * The four statuses take VS Code's own colours for them, mirrored from the
-   * sibling extension `vscode-herdr-switcher` (`src/agentPresentation.ts`) so
-   * that one Agent reads the same in both places. This block is the whole of
-   * the translation from a VS Code theme colour key to DevHub ink; the shapes
-   * that go with them are in `icons.tsx`, with every other Sidebar mark. */
-  --status-working: light-dark(#b25000, #ff9f0a); /* charts.yellow */
+   * These, `--status-done`, `--pinned`, `--bond` and the `--group-*` are the
+   * colours that mean one thing (`model/themes/meaningColours.ts`): the hue
+   * is DevHub's in every theme, and a theme gives each at its own tone and
+   * readable on its ground (`model/palette.ts`). What is written here is the
+   * fallback, and is what DevHub's own two themes give. */
+  --status-working: light-dark(#b25000, #ff9f0a);
   /* The working ink, set back: an Agent whose turn is over while something it
      started still runs is on its way somewhere, and asks nothing of you. */
   --status-background: color-mix(
@@ -222,9 +199,9 @@
     var(--status-working) 55%,
     var(--secondary)
   );
-  --status-waiting: light-dark(#0a66d0, #0a84ff); /* charts.blue */
-  --status-idle: light-dark(#1d7f36, #30d158); /* testing.iconPassed */
-  --status-error: var(--severity-error); /* testing.iconFailed */
+  --status-waiting: light-dark(#0a66d0, #0a84ff);
+  --status-idle: light-dark(#1d7f36, #30d158);
+  --status-error: var(--severity-error);
 
   /* GitHub's own: green for what is open, purple for what is finished, red for
      what was abandoned. The green is the same one an idle Agent wears, because
@@ -253,6 +230,11 @@
     transparent
   );
   --focus-ring: var(--accent);
+  /* The one focus mark: on the control's own edge, counted inward. A rule
+     that marks what has the keys without the browser's focus on it reads
+     both. */
+  --focus-mark: 2px solid var(--focus-ring);
+  --focus-mark-offset: -2px;
 
   /* A scrollbar's thumb: a line, and firmer under the pointer. */
   --ink-scrollbar: 22%;
@@ -267,7 +249,7 @@
      (`zIndex.test.ts`) fails on any other number.
 
      The window stacks in layers, bottom to top: the panes, the status
-     bar, the Sidebar, then the window's own modal, notices and tooltip.
+     bar, the Sidebar, then the window's own notices, modal and tooltip.
      A popup is in the layer of what opened it, never a tier of its own
      kind: a pane's menu is under the status bar, the status bar's card is
      under the Sidebar, and nothing a pane draws (a site's question, a
@@ -304,9 +286,10 @@
                 so what is in it is at this tier.
 
      The window's, over every layer:
+     - toast:   a notification, over every region.
      - sheet:   a modal: a scrim and its sheet, a picker, the command
-                line, a picture opened large.
-     - toast:   a notification, over a sheet so it is never missed.
+                line, a picture opened large; over the notices, so none
+                covers what the person is asked or its answers.
      - tooltip: a few words that take no click, over everything.
 
      The window is one document and these are its one order: no region
@@ -329,8 +312,8 @@
   --z-status-bar: 50;
   --z-status-bar-popover: 60;
   --z-sidebar: 70;
-  --z-sheet: 80;
-  --z-toast: 90;
+  --z-toast: 80;
+  --z-sheet: 90;
   --z-tooltip: 100;
 
   --space-1: 4px;
@@ -445,8 +428,7 @@
   --sidebar-glyph-optical-shift: 1px;
 
   /* Radii, by what the shape is. A row and a control are a small rounding;
-     a card and a popover the panel's; a message bubble and the composer are
-     the conversation's own, in `em` of its type (`conversation.css`); a chip
+     a card, a popover, a message bubble and the composer the panel's; a chip
      or a pill is round-ended. */
   --radius-pill: 999px;
 
@@ -491,7 +473,11 @@
   --strip-height: 36px; /* a tab and the gap under it; a page's toolbar */
   --row-height: 28px; /* a row of any list; a tab: one density */
   --row-height-double: 44px; /* a row with a second line */
-  --control-height-small: 20px; /* an icon button in a row or a tab */
+  --control-height-small: 20px;
+  /* Between the rows of a list that is opened to choose from, and between
+     tabs; a list read at a glance has none (`docs/design-language.md`,
+     "Two pitches"). */
+  --row-gap: 2px; /* rows chosen from, tabs, small marks or buttons side by side */
   /* A pane's handle at its widest (every button out, the Editor's too):
      what a row under it keeps clear at its end. */
   --handle-span: 174px;
@@ -500,6 +486,12 @@
   --veil-blur: 8px;
   --statusline-height: 24px;
   --measure: 720px; /* the widest a column of prose is set */
+  /* The widths more than one surface has (`docs/design-language.md`,
+     "Widths"): the most a block of words is set to, a notice, and a list
+     beside what it previews. */
+  --words-width: 320px;
+  --notice-width: 360px;
+  --list-width: 400px;
   /* The widest a float grows: a dialog, the completion menu's details and
      the command line's completion menu (a title and its name read whole). */
   --float-width: 440px;
@@ -528,7 +520,15 @@
      by a border. Its strength is its state. */
   --fill: color-mix(in srgb, var(--primary) 10%, transparent);
   --fill-hover: color-mix(in srgb, var(--primary) 15%, transparent);
-  --fill-pressed: color-mix(in srgb, var(--primary) 20%, transparent);
+  --ink-pressed: 20%;
+  --fill-pressed: color-mix(
+    in srgb,
+    var(--primary) var(--ink-pressed),
+    transparent
+  );
+  /* A button filled with a colour has the ink over its fill: at this
+     strength under the pointer, at --ink-pressed when pressed. */
+  --ink-filled-hover: 12%;
   /* A field's well: the ink over whatever the field stands on. */
   --field: color-mix(in srgb, var(--primary) 5%, transparent);
   --field-hover: color-mix(in srgb, var(--primary) 8%, transparent);
@@ -537,6 +537,11 @@
   --selection-focused: color-mix(in oklab, var(--accent) 18%, transparent);
   /* A card's edge: nothing, until Increase Contrast draws it. */
   --level-edge: transparent;
+  /* The two opacities of something that is there and out of play
+     (`docs/design-language.md`, "Opacity"): what waits, or cannot be used
+     for the moment; and the source of a drag, left where it was. */
+  --dim: 0.6;
+  --dim-dragged: 0.4;
   /* What a control stands on, for the gap cut inside a primary button's
      focus edge. Each surface sets it; a control never names a surface. */
   --ground: var(--chrome);
@@ -552,12 +557,14 @@
     0 20px 56px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 60%));
   /* Two panes bound into one unit: the tie in the gap, and nothing else. */
   --bond: light-dark(#a67c00, #f0c800);
-  /* A tab group's colour, in a page's row of tabs only; never alone. */
-  --group-1: light-dark(#6a5988, #beaedf);
-  --group-2: light-dark(#356d73, #8cc2c9);
-  --group-3: light-dark(#845169, #dba5be);
-  --group-4: light-dark(#5b6a40, #aebf94);
-  --group-5: light-dark(#7f5a3c, #d6af90);
+  /* A tab group's colour, in a page's row of tabs only; never alone. The
+     fallback, as the statuses' are. Every other hue is a step lighter, so
+     two neighbours differ in lightness as well as in hue. */
+  --group-1: light-dark(#7b6b99, #d1c0f4);
+  --group-2: light-dark(#255c62, #79b0b6);
+  --group-3: light-dark(#95637a, #f0b8d1);
+  --group-4: light-dark(#4a5931, #9bac81);
+  --group-5: light-dark(#916c4e, #eac1a1);
   --group-6: light-dark(#5b646f, #afb9c3);
   --scrim: light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 42%));
   /* A switch's thumb, and the ink on a strong fill that is no accent (the
@@ -591,7 +598,6 @@
    *   enter       decelerates: arrives fast and settles (ease-out)
    *   exit        accelerates: lets go and is gone (ease-in)
    *   standard    for a thing that moves from one place to another
-   *   emphasized  a longer settle, for something that should be noticed
    *   spring      a small overshoot, for what answers a hand (press, hover)
    *   pop         a real spring, for a control that pops into being
    *
@@ -600,17 +606,23 @@
    * `--motion-scale-pop`) while it fades in. Only transform and opacity are
    * ever animated, plus a disclosure's own height. Under Reduce Motion the
    * distances and scales below go to nothing, so the same animations are a
-   * plain fade and nothing moves (see the end of this file). */
+   * plain fade and nothing moves (see the end of this file); what travels,
+   * turns, changes size or repeats with no end multiplies its own time or
+   * distance by `--motion-travel`, which goes to nothing with them.
+   *
+   * `--wait-after` is no motion: how long a wait lasts before it is said
+   * (`docs/design-language.md`, "Response"). It is this one number for every
+   * wait on every surface but DevHub's own start (`start.css`); script reads it (`waitAfterMs`, `motion.tsx`). */
   --motion-instant: 80ms; /* a response that follows a level as it moves */
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-slow: 240ms;
   --motion-slower: 320ms;
   --motion-exit: 140ms;
+  --wait-after: 320ms;
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.55, 0, 0.75, 0.2);
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --ease-pop: linear(
     0,
@@ -627,8 +639,7 @@
     1.003 76%,
     1
   );
-  /* The one easing every older rule here was written with. */
-  --motion-ease: var(--ease-emphasized);
+  --motion-travel: 1; /* 0 under Reduce Motion: there at once, or not at all */
   --motion-rise: 6px;
   --motion-scale-in: 0.985;
   --motion-scale-popover: 0.96;
@@ -652,14 +663,12 @@
  * the Agent's status mark stands under the Workspace's name, and the Agent's
  * words follow it one `--space-2` on, as a Workspace's follow its folder. The
  * rail has room for one column, so it takes the indent off; the Sidebar
- * growing out of the rail grows it back in (`shell.css`, "The tree growing in"). The overlay and the
+ * growing out of the rail grows it back in (`sidebarRail.css`, "The tree growing in"). The overlay and the
  * docked column are both indented, so landing one as the other moves nothing.
  *
- * Measured from the pane's leading edge, with a title bar (a 40px rail at
- * compact density, 42px at comfortable):
+ * Measured from the pane's leading edge, with a title bar (a 40px rail):
  *
- *     compact       icon 12→28   words 36   Agent icon 36→52   Agent words 60
- *     comfortable   icon 12→30   words 38   Agent icon 38→56   Agent words 64
+ *     icon 12→28   words 36   Agent icon 36→52   Agent words 60
  *
  * Without a title bar the rail is the traffic lights' 76px and the column is
  * centred in that instead.
@@ -670,12 +679,15 @@
  * is how they come apart.
  *
  * It is on `.app-shell` and not at the root because it is written in terms of
- * the glyph column, which is the density's to say and is declared on this same
- * element. A custom property resolves its own `var()`s where it is *declared*,
- * not where it is used, so the same expression at `:root` — where no density has
- * been chosen — is invalid and inherits down as nothing at all.
+ * the rail's width, which is the chrome's to say (`data-title-bar`) and is
+ * declared on this same element. A custom property resolves its own `var()`s
+ * where it is *declared*, not where it is used, so the same expression at
+ * `:root` — where no chrome has been chosen — is invalid and inherits down as
+ * nothing at all.
  */
 .app-shell {
+  /* The list's own padding: the air round every row's wash. */
+  --sidebar-scroll-inset: var(--space-1);
   /* The air before the icon column: the list's own indent from the pane's
      leading edge. It puts the icon column exactly where the collapsed rail
      centres it — half the rail's width, less half a glyph — counted past the
@@ -685,82 +697,29 @@
      below is measured past it, so the whole arrangement moves with it and
      nothing has to be moved twice. */
   --sidebar-row-inset: calc(
-    (var(--sidebar-rail-collapsed-width) - var(--sidebar-glyph-width)) / 2 -
+    (var(--sidebar-rail-collapsed-width) - var(--icon-size)) / 2 -
       var(--sidebar-scroll-inset)
   );
+  /* An Agent's indent under its Workspace: one glyph and one gap, a child
+     row's in every list, so its icon column starts where the Workspace's
+     words do. The rail has room for one column and takes the indent off; the
+     Sidebar growing out of the rail grows it back in, by this distance. */
+  --sidebar-agent-indent: calc(var(--icon-size) + var(--space-2));
   /* Where a row's words start: after the icon column, with one gap. */
   --sidebar-text-inset: calc(
-    var(--sidebar-row-inset) + var(--sidebar-glyph-width) + var(--space-2)
-  );
-  /* Where an Agent's icon column starts: indented under its Workspace, where
-     the Workspace's words start. The rail has room for one column and takes
-     the indent off; the Sidebar growing out of the rail grows it back in. */
-  --sidebar-agent-glyph-inset: var(--sidebar-text-inset);
-  /* How far that is from the Workspace's own column: the indent itself, the
-     one distance the tree grows in by. */
-  --sidebar-agent-indent: calc(
-    var(--sidebar-agent-glyph-inset) - var(--sidebar-row-inset)
+    var(--sidebar-row-inset) + var(--sidebar-agent-indent)
   );
   /* Where an Agent's words start: after its own icon column, with one gap, as
      a Workspace's do after its folder. */
   --sidebar-agent-text-inset: calc(
-    var(--sidebar-agent-glyph-inset) + var(--sidebar-glyph-width) +
-      var(--space-2)
+    var(--sidebar-text-inset) + var(--sidebar-agent-indent)
   );
   /* An entry in the rail: as wide as a row is tall, so its hover wash and its
      selection fill are a square around the one mark left in it rather than a
      sliver the width of the glyph. The rail does not get wider for it — the
      room comes out of the air the pane pads the column with. See the
-     `data-collapsed` rules in `shell.css`. */
+     `data-collapsed` rules in `sidebarRail.css`. */
   --sidebar-rail-entry: var(--row-height);
-}
-
-/*
- * The Sidebar's two densities.
- *
- * `sidebar_density` is the one appearance setting that is about space rather
- * than colour, and this is the whole of what it means. Both densities are
- * written out, neither is "the other one with a rule missing", so the geometry
- * of a density can be read off in one place; the App Shell always stamps the
- * attribute, defaulting to compact, so exactly one of these always applies.
- *
- * What changes is the room a row takes and the size of the mark that leads it
- * — the two things Finder's own sidebar-icon-size control changes. What does
- * *not* change is the type: a Sidebar label is the 13px macOS control size in
- * both, because it sits in the same window as titlebar and dialog text that is
- * also 13px, and a navigation pane whose type size drifted from the rest of
- * the chrome would read as a different app rather than as a denser one. That
- * is also why `--sidebar-glyph-optical-shift` is not here: it is derived from
- * the font, not from the row, and 1px stays correct at every row height.
- */
-.app-shell[data-sidebar-density="compact"] {
-  /* Every row is one line now — see `.row-head` in `shell.css` — so the row's
-     height is no longer a floor a two-line row stood well clear of: it is what
-     a row measures. What sets it is the tallest thing on the line, which is a
-     20px control, and the padding is the slack around it. 26 is 20 plus three
-     either side, which is the least a row can take without the controls
-     touching the row above. */
-  --sidebar-glyph-width: 16px;
-  --sidebar-glyph-ink: 14px;
-  /* On the 16-unit box every Sidebar mark is drawn on, scaled to this
-     density's ink size. Both densities land on 1.5 device pixels — 16/14 ×
-     1.5 here, 16/16 × 1.5 there — so a mark weighs the same in both and only
-     grows, which is what the Finder control this setting imitates does. */
-  --sidebar-glyph-stroke: 1.71;
-  --sidebar-row-gap: 2px;
-  /* The step between the Scratch row and the workspaces under it. It was a
-     whole `--space-3`, which is a paragraph break in a list whose rows are
-     26px tall; at the one section boundary in the whole Sidebar it is the
-     air either side of a pixel, the section's two actions standing in it. */
-  --sidebar-scroll-inset: var(--space-1);
-}
-
-.app-shell[data-sidebar-density="comfortable"] {
-  --sidebar-glyph-width: 18px;
-  --sidebar-glyph-ink: 16px;
-  --sidebar-glyph-stroke: 1.5;
-  --sidebar-row-gap: 2px;
-  --sidebar-scroll-inset: var(--space-2);
 }
 
 /*
@@ -776,9 +735,7 @@
  * the App Shell always stamps the attribute — so exactly one of these always
  * applies and no rule below has to ask which window it is in.
  *
- * `--titlebar-bar` is how tall the bar DevHub draws is, and
- * `--traffic-light-inset` is how far past the lights whichever band holds them
- * starts its own content. The band itself is the *window's own page's* in both
+ * `--titlebar-bar` is how tall the bar DevHub draws is. The band itself is the *window's own page's* in both
  * chromes — with `shown` it is the title bar, with `hidden` it is the drag
  * strip — because a drag region is only collected from the window's own web
  * contents. The Sidebar's region begins under it either way; see
@@ -787,33 +744,24 @@
 .app-shell[data-title-bar="shown"] {
   /* The bar is drawn, and it is where the lights are. */
   --titlebar-bar: var(--titlebar-height);
-  --traffic-light-inset: 0px;
   /*
    * The rail, with the window's lights taken out of it.
    *
    * With a native title bar the collapsed Sidebar owes the window nothing:
    * what is left is the glyph column and the room around it, so that is what
-   * it is — the density's glyph, with a step of space on each side of it. 40px
-   * compact and 42px comfortable, and it moves with the density rather than
-   * being a number that happens to suit one of them.
+   * it is: 40px, a glyph with a step of space on each side of it.
    *
    * The margin is `--space-3` and not the leading gutter, which is what it used
    * to be. The gutter is the glyph column's own width now (it holds an Agent's
    * status mark), so "glyph plus a gutter either side" would be three glyph
    * columns of rail to centre one mark in.
    */
-  --sidebar-rail-collapsed-width: calc(
-    var(--sidebar-glyph-width) + 2 * var(--space-3)
-  );
+  --sidebar-rail-collapsed-width: calc(var(--icon-size) + 2 * var(--space-3));
 }
 
 .app-shell[data-title-bar="hidden"] {
   /* No bar of DevHub's own above the content area. */
   --titlebar-bar: 0px;
-  /* Where the drag strip may start — past the lights, with a gap. Deliberately
-     not the same token as the rail width below: "as wide as the lights" and
-     "clear of the lights" are two answers that only happen to be close. */
-  --traffic-light-inset: 88px;
   /*
    * The Sidebar collapsed: an icon rail, and as narrow as it is allowed to be.
    *
@@ -921,9 +869,7 @@ body {
    A terminal's cells are canvases, over which `auto` is the arrow: their
    I-beam is the canvases' own (`grid.css`), and what is drawn over them
    keeps the arrow. */
-.failure-title,
-.failure-detail,
-.surface-line,
+.mac-empty[data-tone="failure"] p,
 .toast-summary,
 .toast-detail,
 .terminal-surface,
@@ -935,9 +881,7 @@ textarea {
   user-select: text;
 }
 
-.failure-title,
-.failure-detail,
-.surface-line,
+.mac-empty[data-tone="failure"] p,
 .toast-summary,
 .toast-detail,
 .conversation-selectable,
@@ -1036,8 +980,8 @@ a {
    Orchestrator's "one edge, no rings"). An override may draw it inside the
    edge (a negative offset), never outside. */
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
 }
 
 /* Every scrollbar on DevHub's own pages is one thin thumb with no track,
@@ -1045,7 +989,7 @@ a {
    its gutter reads as a document's, not a panel's. The thumb is drawn inside
    a transparent border, which is what widens on hover.
 
-   Styled, the bar is never an overlay — on the Mac too it takes its 10px —
+   Styled, the bar is never an overlay — on the Mac too it takes its room —
    so a list that grows past its box narrowed by that much the moment it
    did, and everything in it moved sideways and could wrap anew. Every list
    that may grow keeps the bar's room whether or not it scrolls
@@ -1055,10 +999,18 @@ a {
    same thumb, by the same two rules (firmer and wider under the pointer
    or while it is dragged).
 
+   The bar's room is the inset (`--inset`). A list that keeps the room
+   takes it off its trailing padding, so its rows are as far from the
+   trailing edge as from the leading one: the room is the inset there, not
+   more room after it. Where the leading air is less than the bar (the
+   Sidebar's list, whose air is what the rail's icon column leaves; a list
+   whose rows run from edge to edge), the trailing side is the bar's room
+   alone: a row is never under the bar.
+
    The workbench is a page of its own and never sees this sheet. */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--inset);
+  height: var(--inset);
   background: transparent;
 }
 
@@ -1074,7 +1026,7 @@ a {
   > .slider,
 ::-webkit-scrollbar-thumb {
   box-sizing: border-box;
-  border: 3px solid transparent;
+  border: 2px solid transparent;
   border-radius: var(--radius-pill);
   background: color-mix(
       in srgb,
@@ -1090,7 +1042,7 @@ a {
   > .scrollbar
   > :is(.slider:hover, .slider.active),
 ::-webkit-scrollbar-thumb:hover {
-  border-width: 2px;
+  border-width: 1px;
   background-color: color-mix(
     in srgb,
     var(--primary) var(--ink-scrollbar-hover),
@@ -1098,10 +1050,7 @@ a {
   );
 }
 
-/* A strip that scrolls sideways and shows what lies beyond an edge by
-   fading it draws no bar at all.
-
-   Nor does compact mode's rail. It is one 26px entry wide in a 40px pane
+/* Compact mode's rail draws no bar. It is one 26px entry wide in a 40px pane
    (76px without a title bar, the same entry centred in it), and a kept
    10px gutter left the rows 16px: the bar stood over the trailing half of
    every mark and of the selection's square, scrolling or not. There is no
@@ -1110,60 +1059,34 @@ a {
    docked column, gutter and bar included (`sidebarPage.css`). So the rail
    scrolls under the wheel and the keyboard and draws nothing for it —
    which also keeps its marks still when it starts to scroll. */
-.scrollbar-none,
 .sidebar[data-collapsed="true"] .sidebar-scroll-region {
   scrollbar-width: none;
 }
 
-.scrollbar-none::-webkit-scrollbar,
 .sidebar[data-collapsed="true"] .sidebar-scroll-region::-webkit-scrollbar {
   display: none;
 }
 
-/* Reduce Motion: nothing moves.
+/* Reduce Motion: nothing moves, and what changes still fades.
  *
- * Written on the motion tokens, the distances and scales go to nothing, so
- * whatever is drawn with them (a GUI Agent's conversation, the Smart Buttons,
- * the failure banner) still fades — the change of state stays visible — and
- * no longer travels; each of those turns its own looping animations off. A
- * グラフ node arrived at (`data-beat`, `revealNode.ts`) keeps its light: its
- * accent edge and glow fading back are how it is found, and they do not
- * move (orchestrator.css takes its swell off). Every other page is still cut
- * to an instant here, as it always was. */
+ * This is the whole of it. A sheet says how a thing moves once, on the
+ * tokens, and here they go to nothing: a distance to 0, a scale to 1, and
+ * `--motion-travel`, which multiplies the time of what travels, turns or
+ * repeats, to 0. A look turning into another in place (colour, edge,
+ * opacity) has no part in it and turns as ever. No other sheet asks the OS,
+ * but for the two pictures that turn by themselves (the spinner, the caret
+ * of a growing answer), which are other pictures standing still
+ * (`motionRules.test.ts`); script that moves a thing itself asks
+ * `reducedMotion.ts`. */
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --motion-travel: 0;
     --motion-rise: 0px;
     --motion-scale-in: 1;
     --motion-scale-popover: 1;
     --motion-scale-pop: 1;
     --ease-spring: var(--ease-standard);
     --ease-pop: var(--ease-standard);
-  }
-
-  :not(
-    .conversation-surface,
-    .conversation-surface *,
-    .smart-buttons,
-    .smart-buttons *,
-    .orchestrator-node[data-beat]
-  ),
-  :not(
-    .conversation-surface,
-    .conversation-surface *,
-    .smart-buttons,
-    .smart-buttons *,
-    .orchestrator-node[data-beat]
-  )::before,
-  :not(
-    .conversation-surface,
-    .conversation-surface *,
-    .smart-buttons,
-    .smart-buttons *,
-    .orchestrator-node[data-beat]
-  )::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
   }
 }
 

@@ -13,30 +13,27 @@
 /** DevHub's isolated world in a tab's page: neither the page's nor an Agent's (`worlds.ts`). */
 export const DEVHUB_WORLD = "DevHub Comments";
 
-/** An element, as `IDENTIFY_SOURCE` names it. */
-export interface ElementIdentity {
+/** What finds an element again in the document it is in. */
+export interface ElementAddress {
 	/** A CSS selector that matched this element alone when it was picked. */
 	readonly selector: string;
 	/** Its XPath from the document's root, indexed where siblings share the tag. */
 	readonly xpath: string;
+}
+
+/** An element, as `IDENTIFY_SOURCE` names it. */
+export interface ElementIdentity extends ElementAddress {
 	/** `button`, `div`, … */
 	readonly tag: string;
 	/** What it says (or its label), whitespace folded, at most 200 characters. */
 	readonly text: string;
-	/** Its box in the viewport, in CSS pixels. */
-	readonly box: {
-		readonly x: number;
-		readonly y: number;
-		readonly width: number;
-		readonly height: number;
-	};
-	/** How far the page was scrolled: the box plus this is its place in the document. */
-	readonly scroll: { readonly x: number; readonly y: number };
 }
 
 /**
  * `function () { … }` called on the element (`Runtime.callFunctionOn`):
- * its `ElementIdentity`.
+ * its `ElementIdentity`, in the document it is in: where it is drawn is not
+ * for a document to say, which knows nothing of the iframes around it
+ * (`pagePoint.ts`).
  *
  * The selector prefers what a person or a test gave the element to be found
  * by — a test id (`data-testid`, `data-test`, `data-test-id`, `data-cy`), its
@@ -118,42 +115,27 @@ export const IDENTIFY_SOURCE = `function () {
   var raw = (typeof el.innerText === "string" ? el.innerText : el.textContent) || "";
   var text = raw.replace(/\\s+/g, " ").trim();
   if (!text) text = (el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("placeholder") || el.getAttribute("title") || "").trim();
-  var r = el.getBoundingClientRect();
-  var view = doc.defaultView;
   return {
     selector: selector,
     xpath: "/" + parts.join("/"),
     tag: el.localName,
-    text: text.slice(0, 200),
-    box: { x: r.x, y: r.y, width: r.width, height: r.height },
-    scroll: { x: view ? view.scrollX : 0, y: view ? view.scrollY : 0 }
+    text: text.slice(0, 200)
   };
 }`;
 
-/** Where `LOCATE_SOURCE` found an element: its box in the viewport, CSS pixels. */
-export type Located = {
-	readonly x: number;
-	readonly y: number;
-	readonly width: number;
-	readonly height: number;
-} | null;
-
 /**
- * `function (wanted) { … }`, `wanted` a list of `[selector, xpath]`: each
- * element's box in the viewport now, or `null` when neither finds it (the
- * page changed). The selector first; the XPath when the selector finds
- * nothing.
+ * `function (selector, xpath) { … }`: the element an `ElementAddress` finds in
+ * the document now, or `null` when it is not there (the page changed). The
+ * selector first; the XPath when the selector finds nothing.
  */
-export const LOCATE_SOURCE = `function (wanted) {
-  var doc = document;
-  return wanted.map(function (pair) {
-    var el = null;
-    try { el = doc.querySelector(pair[0]); } catch (e) { el = null; }
-    if (!el && pair[1]) {
-      try { el = doc.evaluate(pair[1], doc, null, 9, null).singleNodeValue; } catch (e) { el = null; }
-    }
-    if (!el || el.nodeType !== 1) return null;
-    var r = el.getBoundingClientRect();
-    return { x: r.x, y: r.y, width: r.width, height: r.height };
-  });
+export const FIND_SOURCE = `function (selector, xpath) {
+  var el = null;
+  try { el = document.querySelector(selector); } catch (e) { el = null; }
+  if (!el && xpath) {
+    try { el = document.evaluate(xpath, document, null, 9, null).singleNodeValue; } catch (e) { el = null; }
+  }
+  return el && el.nodeType === 1 ? el : null;
 }`;
+
+/** `function () { … }`: the element of the document that has the keyboard, an iframe when what is in it does. */
+export const FOCUSED_SOURCE = `function () { return document.activeElement; }`;

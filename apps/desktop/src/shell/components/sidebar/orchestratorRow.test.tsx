@@ -7,6 +7,11 @@
  * than under its Workspace.
  */
 
+import {
+  taskId,
+  troubleId,
+  escalationId,
+} from "../../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -16,20 +21,25 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../../ipc/contract";
-import { askingTask, questionWire, taskWire } from "../../agents/taskFixture";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../../ipc/orchestratorBoard";
+import { askingTask, questionWire, taskWire } from "../../agents/task.fixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -45,28 +55,19 @@ function agent(id: string, workspaceId: string) {
     id,
     workspaceId,
     ordinal: 0,
-    displayName: id,
-    profileId: "p",
-    status: "idle",
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    name: id,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: "idle", unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   };
 }
 
-function snapshot(orchestrator: boolean): AppSnapshot {
+function snapshot(orchestrator: boolean): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -80,30 +81,27 @@ function snapshot(orchestrator: boolean): AppSnapshot {
         ] as never,
       }),
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-function mount(value: AppSnapshot, board: OrchestratorBoardWire) {
+function mount(value: AppSnapshotWire, board: OrchestratorBoardWire) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   render(
     <SidebarContext.Provider
-      value={
-        {
-          dispatch,
-          openLink: vi.fn(),
-          closeWorkspace: vi.fn(),
-          reportFailure: vi.fn(),
-          retry: vi.fn(),
-          agentProfiles: {
-            sequence: 1,
-            availability: "available",
-            profiles: [],
-          },
-          usageLimits: { clis: [] },
-          repositoryStatus: { sequence: 1, workspaces: [] },
-          board,
-        } as unknown as SidebarValue
-      }
+      value={fakeOf<SidebarValue>("SidebarValue", {
+        dispatch,
+        openLink: vi.fn(),
+        closeWorkspace: vi.fn(),
+        reportFailure: vi.fn(),
+        agentProfiles: {
+          availability: "available",
+          profiles: [],
+        },
+        usageLimits: { clis: [] },
+        repositoryStatus: { workspaces: [] },
+        board,
+        appearance: undefined,
+      })}
     >
       <Sidebar snapshot={value} />
     </SidebarContext.Provider>,
@@ -134,10 +132,10 @@ describe("the Orchestrator row", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
-      answer: [askingTask(1), askingTask(2)],
+      tasks: [askingTask(taskId(1)), askingTask(taskId(2))],
     });
     const row = treeItems()[0]!;
-    expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
+    expect(row.querySelector(".mac-badge")).toHaveTextContent("2");
     expect(row.querySelector(".orchestrator-unaccounted")).toBeNull();
     const button = within(row).getByRole("button", {
       name: /回答待ち 2 件/u,
@@ -149,9 +147,9 @@ describe("the Orchestrator row", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
-      inProgress: [
-        taskWire({ id: 1, state: "processing" }),
-        taskWire({ id: 2, state: "processing", queued: true }),
+      tasks: [
+        taskWire({ id: taskId(1), state: "processing" }),
+        taskWire({ id: taskId(2), state: "processing", queued: true }),
       ],
     });
     expect(
@@ -161,24 +159,43 @@ describe("the Orchestrator row", () => {
     ).toBeVisible();
   });
 
+  it("counts each state as the graph names it: a task checked or left is not one in progress", () => {
+    mount(snapshot(true), {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "orch",
+      tasks: [
+        taskWire({ id: taskId(1), state: "processing" }),
+        taskWire({ id: taskId(2), state: "checking" }),
+        taskWire({ id: taskId(3), state: "neglected" }),
+        taskWire({ id: taskId(4), state: "waiting" }),
+        taskWire({ id: taskId(5), state: "waiting" }),
+      ],
+    });
+    expect(
+      within(treeItems()[0]!).getByRole("button", {
+        name: /orch: 待機, 回答待ち 0 件, 放置 1 件, 進行中 1 件, 確認中 1 件, 待機 2 件, モード/u,
+      }),
+    ).toBeVisible();
+  });
+
   it("counts the open escalation on a tracking task among those waiting for an answer, not the closed", () => {
     const alarm = questionWire({
-      id: 40,
-      taskId: 30,
+      id: escalationId(40),
+      taskId: taskId(30),
       origin: "devhub",
       kind: "question",
     });
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
-      answer: [
-        askingTask(1),
-        askingTask(30, {
+      tasks: [
+        askingTask(taskId(1)),
+        askingTask(taskId(30), {
           escalations: [
             alarm,
             {
               ...alarm,
-              id: 41,
+              id: escalationId(41),
               state: "withdrawn",
               withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
             },
@@ -187,7 +204,7 @@ describe("the Orchestrator row", () => {
       ],
     });
     const row = treeItems()[0]!;
-    expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
+    expect(row.querySelector(".mac-badge")).toHaveTextContent("2");
     expect(
       within(row).getByRole("button", { name: /回答待ち 2 件/u }),
     ).toBeVisible();
@@ -197,16 +214,17 @@ describe("the Orchestrator row", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
-      answer: [
-        askingTask(1),
+      tasks: [
+        askingTask(taskId(1)),
         taskWire({
-          id: 2,
+          id: taskId(2),
           state: "answer",
           troubles: [
             {
-              id: 1,
+              id: troubleId(1),
               blocking: true,
-              origin: "rule",
+              origin: "devhub",
+              ranOut: true,
               title: "誰も解消できなかった: ci_failing",
               markdown: "x",
               at: 0,
@@ -216,10 +234,32 @@ describe("the Orchestrator row", () => {
       ],
     });
     const row = treeItems()[0]!;
-    expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
+    expect(row.querySelector(".mac-badge")).toHaveTextContent("2");
     expect(
       within(row).getByRole("button", { name: /回答待ち 2 件/u }),
     ).toBeVisible();
+  });
+
+  it("counts a trouble that stands on several tasks once: one to answer", () => {
+    const shared = {
+      id: troubleId(1),
+      blocking: true,
+      origin: "devhub" as const,
+      title: "GitHub を読めないので、タスクが止まっている",
+      markdown: "x",
+      tasks: [taskId(2), taskId(3)],
+      at: 0,
+    };
+    mount(snapshot(true), {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "orch",
+      tasks: [
+        ...[2, 3].map((id) =>
+          taskWire({ id: taskId(id), state: "answer", troubles: [shared] }),
+        ),
+      ],
+    });
+    expect(treeItems()[0]!.querySelector(".mac-badge")).toHaveTextContent("1");
   });
 
   it("draws the orchestrator agent on its own row, not under its Workspace", () => {

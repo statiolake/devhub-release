@@ -45,14 +45,16 @@
  * `ps`, the server's client, `vm_stat`).
  */
 
-import {
-	formatBytes,
-	type MemoryMetricWire,
-	type TaskActionWire,
-	type TaskRowKind,
-	type TaskRowWire,
-	type TaskSnapshotWire,
+import type { WorkspaceWire, AgentWire } from "../../ipc/appShell.js";
+import type {
+	MemoryMetricWire,
+	RunningProcess,
+	TaskActionWire,
+	TaskRowKind,
+	TaskRowWire,
+	TaskSnapshotWire,
 } from "../../ipc/taskManager.js";
+import { formatBytes } from "../../model/amounts.js";
 import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { HOST_NAME, STREAM_NAME } from "../agent/conversation/hostScript.js";
 import {
@@ -70,18 +72,16 @@ export interface ElectronProcess {
 	readonly name?: string;
 }
 
-export interface TaskAgent {
-	readonly id: string;
-	readonly label: string;
-	/** What it is: `claude · terminal`. */
+/** What is drawn of an Agent: its name, and what it is (`claude · terminal`). Made anew each reading, written by nobody. */
+export interface AgentView extends Pick<AgentWire, "id" | "name"> {
 	readonly detail: string;
 }
 
-export interface TaskWorkspace {
-	readonly id: string;
-	readonly label: string;
-	readonly detail?: string;
-	readonly agents: readonly TaskAgent[];
+/** What is drawn of a Workspace, its Agents under it: likewise. */
+export interface WorkspaceView
+	extends Pick<WorkspaceWire, "id" | "label">,
+		Partial<Pick<WorkspaceWire, "displayRoot">> {
+	readonly agents: readonly AgentView[];
 }
 
 export interface TaskTreeInput {
@@ -91,7 +91,7 @@ export interface TaskTreeInput {
 	/** DevHub's own pages, by renderer pid: the Sidebar, Settings, … */
 	readonly pages: readonly { readonly pid: number; readonly name: string }[];
 	/** In the Sidebar's order. */
-	readonly workspaces: readonly TaskWorkspace[];
+	readonly workspaces: readonly WorkspaceView[];
 	/** This Mac's PTY server (`PtyServer.processes`). */
 	readonly pty: PtyProcesses;
 	/** Each process's footprint and in-RAM memory, where they were read. */
@@ -103,6 +103,13 @@ export interface TaskTreeInput {
 }
 
 export type TaskTree = Omit<TaskSnapshotWire, "system">;
+
+/** What one reading of the processes made: the table, and what may be ended. */
+export interface TaskReading<T = TaskSnapshotWire> {
+	readonly table: T;
+	/** The processes 終了 is offered on, by pid: each has a row, none is DevHub's own. */
+	readonly endable: ReadonlyMap<number, RunningProcess>;
+}
 
 interface Totals {
 	memoryBytes: number;
@@ -143,7 +150,7 @@ function group(
 
 /** Names for the utilities DevHub starts, as a row says them. */
 const UTILITY_LABELS: Readonly<Record<string, string>> = {
-	"pty-host": "ターミナルホスト (pty)",
+	"pty-host": "ターミナルホスト（pty）",
 };
 
 /**
@@ -179,7 +186,7 @@ function electronLabel(
 	}
 }
 
-export function buildTaskTree(input: TaskTreeInput): TaskTree {
+export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	const processes = input.processes.filter(
 		(row) => !row.exited && !(input.ignore?.has(row.pid) ?? false),
 	);
@@ -196,7 +203,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	const { pty } = input;
 	const server = pty.server === undefined ? [] : [pty.server];
 
-	/** Pids no row may offer to kill: DevHub's own core processes. */
+	/** Pids no row may offer to end: DevHub's own core processes. */
 	const core = new Set<number>([...electron.keys(), ...pty.clients, ...server]);
 	const anchors = new Set<number>([...core, ...pty.ptys.map((one) => one.pid)]);
 
@@ -206,6 +213,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 			residentBytes: row.rssKb * 1024,
 		};
 	const claimed = new Set<number>();
+	const endable = new Map<number, RunningProcess>();
 	const processRow = (
 		pid: number,
 		options: { label?: string; detail?: string; descendants: boolean },
@@ -222,13 +230,19 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 					})
 			: [];
 		const below = totalsOf(children);
-		const actions: TaskActionWire[] = core.has(pid) ? [] : ["kill"];
+		const process: RunningProcess = {
+			pid,
+			...(row.started === undefined ? {} : { started: row.started }),
+			args: row.args,
+		};
+		if (!core.has(pid)) endable.set(pid, process);
+		const actions: TaskActionWire[] = endable.has(pid) ? ["kill"] : [];
 		return {
 			id: `pid:${String(pid)}`,
 			kind: "process",
 			label: options.label ?? processName(row),
-			detail: options.detail ?? row.args,
-			pid,
+			...(options.detail === undefined ? {} : { detail: options.detail }),
+			process,
 			memoryBytes: memoryOf(row).footprintBytes + below.memoryBytes,
 			residentBytes: memoryOf(row).residentBytes + below.residentBytes,
 			cpuPercent: row.cpuPercent + below.cpuPercent,
@@ -249,7 +263,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	const ptyRows = (ptys: readonly PtyInfo[]): TaskRowWire[] =>
 		ptys.flatMap((one) =>
 			rowsOf([one.pid], {
-				detail: `${one.id} · ${byPid.get(one.pid)?.args ?? ""}`,
+				detail: one.id,
 			}),
 		);
 
@@ -266,7 +280,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	);
 	const pidsUnder = (rows: readonly TaskRowWire[]): number[] =>
 		rows.flatMap((row) => [
-			...(row.pid === undefined ? [] : [row.pid]),
+			...(row.process === undefined ? [] : [row.process.pid]),
 			...pidsUnder(row.children),
 		]);
 	const journalStreamRows = (agentRows: readonly TaskRowWire[]) => {
@@ -308,7 +322,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 			agentChildren.push(...journalStreamRows(agentChildren));
 
 			children.push(
-				group(`agent:${agent.id}`, "agent", agent.label, agentChildren, {
+				group(`agent:${agent.id}`, "agent", agent.name, agentChildren, {
 					detail: agent.detail,
 					agentId: agent.id,
 					workspaceId: workspace.id,
@@ -322,7 +336,9 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 			workspace.label,
 			children,
 			{
-				...(workspace.detail === undefined ? {} : { detail: workspace.detail }),
+				...(workspace.displayRoot === undefined
+					? {}
+					: { detail: workspace.displayRoot }),
 				workspaceId: workspace.id,
 				actions: ["reveal"],
 			},
@@ -332,7 +348,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	// The PTY server: itself, its clients, and the PTYs nobody above has —
 	// one whose Workspace or Agent has gone.
 	const serverChildren = [
-		...rowsOf(server, { label: "PTY サーバー (tmux)" }),
+		...rowsOf(server, { label: "PTY サーバー（tmux）" }),
 		...ptyRows(pty.ptys.filter((one) => !claimed.has(one.pid))),
 		...rowsOf(
 			pty.clients.filter((pid) => !claimed.has(pid)),
@@ -366,11 +382,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		for (const child of childrenOf.get(process.pid) ?? []) {
 			if (anchors.has(child.pid)) continue;
 			const node = processRow(child.pid, { descendants: true });
-			if (node)
-				other.push({
-					...node,
-					detail: `from ${parent} · ${node.detail ?? ""}`,
-				});
+			if (node) other.push({ ...node, detail: `from ${parent}` });
 		}
 	}
 
@@ -383,11 +395,14 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		...(other.length > 0 ? [group("other", "other", "その他", other)] : []),
 	];
 	return {
-		takenAt: input.takenAt,
-		memoryMetric:
-			input.memory === undefined ? "rss" : (input.memoryMetric ?? "rss"),
-		total: totalsOf(rows),
-		rows,
+		table: {
+			takenAt: input.takenAt,
+			memoryMetric:
+				input.memory === undefined ? "rss" : (input.memoryMetric ?? "rss"),
+			total: totalsOf(rows),
+			rows,
+		},
+		endable,
 	};
 }
 
@@ -419,7 +434,7 @@ export function taskSnapshotText(snapshot: TaskSnapshotWire): string {
 		for (const row of [...rows].sort((a, b) => b.memoryBytes - a.memoryBytes)) {
 			const name = [
 				row.label,
-				row.pid === undefined ? undefined : `[${String(row.pid)}]`,
+				row.process === undefined ? undefined : `[${String(row.process.pid)}]`,
 				row.kind === "process" ? undefined : row.detail,
 			]
 				.filter((part) => part !== undefined && part !== "")

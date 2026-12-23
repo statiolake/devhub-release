@@ -20,11 +20,16 @@
  * its model's list price (`tokenPrices.ts`) — the input as tokens at base
  * input price, and the estimated cost; and the cache hit rate, cache reads of
  * all input. A request on a model with no pinned price counts in the raw view
- * and is said as unpriced in the other.
+ * and is said as unpriced in the other, with the model's name.
  *
  * Pure: no clock, no I/O.
  */
 
+import { DAY_MS, HOUR_MS } from "./clock.js";
+import type { Sent } from "../ipc/sent.js";
+import type { Workspace } from "./workspace.js";
+import type { SessionId } from "./ids.js";
+import type { TaskId } from "./orchestrationIds.js";
 import type {
   TokenGrouping,
   TokenRangeKind,
@@ -34,19 +39,28 @@ import type {
   TokenRowWire,
   TokenTotalsWire,
 } from "../ipc/tokenUsage.js";
-import type { IndexedRecord } from "./tokenIndex.js";
-import { TOKEN_RETENTION_MS } from "./tokenIndex.js";
+import {
+  type IndexedRecord,
+  type UsedTokens,
+  TOKEN_RETENTION_MS,
+} from "./tokenIndex.js";
 import {
   CACHE_WRITE_1H,
   CACHE_WRITE_5M,
   canonicalModel,
   costOf,
+  limitRatesFor,
   modelLabel,
   PRICE_TABLE,
   PRICES_AS_OF,
   ratesFor,
+  unpricedName,
   weightedInput,
 } from "./tokenPrices.js";
+import { reportText, type ReportText } from "./tokenReportWords.js";
+import { nearestHolding } from "./pathWithin.js";
+import { baseName, stripSlashes } from "./pathNames.js";
+import { sshHostOf, type MachineId } from "./machineId.js";
 
 /** Whoever ran a session, as DevHub knows them. */
 export interface SessionOwner {
@@ -54,7 +68,7 @@ export interface SessionOwner {
   readonly name: string;
   /** The profile's name. */
   readonly profile?: string;
-  readonly machine: string;
+  readonly machine: MachineId;
   readonly workspaceId?: string;
   readonly workspaceLabel?: string;
   readonly role: Exclude<TokenRole, "outside">;
@@ -62,7 +76,7 @@ export interface SessionOwner {
 
 /** A task, with who was bound to it and when. */
 export interface TokenTask {
-  readonly id: number;
+  readonly id: TaskId;
   readonly title: string;
   readonly done?: boolean;
   readonly agents: readonly {
@@ -74,19 +88,17 @@ export interface TokenTask {
 }
 
 /** An open Workspace, to place a session run outside DevHub by its folder. */
-export interface TokenWorkspace {
-  readonly id: string;
+export interface TokenWorkspace
+  extends Sent<Workspace, Record<"id" | "machine" | "root", true>> {
   readonly label: string;
-  readonly machine: string;
-  readonly root: string;
 }
 
 export interface TokenReportInput {
   readonly records: Iterable<IndexedRecord>;
   readonly ownerOf: (
-    machine: string,
+    machine: MachineId,
     cli: string,
-    session: string,
+    session: SessionId,
   ) => SessionOwner | undefined;
   readonly tasks: readonly TokenTask[];
   readonly workspaces: readonly TokenWorkspace[];
@@ -101,25 +113,13 @@ export interface ResolvedRange {
   readonly kind: TokenRangeKind;
   readonly from: number;
   readonly to: number;
-  readonly label: string;
-  readonly source: string;
+  readonly source: ReportText;
   /** A plan window's: when it resets. */
   readonly resetsAt?: number;
 }
 
 // ---------------------------------------------------------------------------
 // Ranges.
-
-const HOUR = 60 * 60 * 1000;
-const DAY = 24 * HOUR;
-
-export const RANGE_LABELS: Readonly<Record<TokenRangeKind, string>> = {
-  window5h: "5-hour window",
-  today: "Today",
-  week: "Weekly window",
-  days7: "Last 7 days",
-  custom: "Custom",
-};
 
 /** Claude's plan windows, as the usage readout last had them. */
 export interface PlanWindows {
@@ -142,23 +142,19 @@ function planWindow(
   resetsAt: number | undefined,
   now: number,
 ): ResolvedRange {
-  const label = RANGE_LABELS[kind];
-  const span = kind === "window5h" ? "5 hours" : "7 days";
   if (resetsAt === undefined)
     return {
       kind,
       from: now - length,
       to: now,
-      label,
-      source: `The last ${span}: Claude's window has not been read`,
+      source: { word: kind === "window5h" ? "unread5h" : "unreadWeek" },
     };
   if (resetsAt > now)
     return {
       kind,
       from: Math.max(resetsAt - length, now - length),
       to: now,
-      label,
-      source: "Claude's window",
+      source: { word: "planWindow" },
       resetsAt,
     };
   // The window it last read has ended; the next starts with the next use.
@@ -166,8 +162,7 @@ function planWindow(
     kind,
     from: resetsAt,
     to: now,
-    label,
-    source: "Since Claude's window reset",
+    source: { word: "sinceReset" },
   };
 }
 
@@ -180,38 +175,35 @@ export function resolveRange(
 ): ResolvedRange {
   switch (kind) {
     case "window5h":
-      return planWindow(kind, 5 * HOUR, windows.fiveHourResetsAt, now);
+      return planWindow(kind, 5 * HOUR_MS, windows.fiveHourResetsAt, now);
     case "week":
-      return planWindow(kind, 7 * DAY, windows.weekResetsAt, now);
+      return planWindow(kind, 7 * DAY_MS, windows.weekResetsAt, now);
     case "today":
       return {
         kind,
         from: startOfDay(now),
         to: now,
-        label: RANGE_LABELS.today,
-        source: "Since local midnight",
+        source: { word: "sinceMidnight" },
       };
     case "days7":
       return {
         kind,
-        from: now - 7 * DAY,
+        from: now - 7 * DAY_MS,
         to: now,
-        label: RANGE_LABELS.days7,
-        source: "The last 7 × 24 hours",
+        source: { word: "hours168" },
       };
     case "custom": {
       const to = Math.min(custom?.to ?? now, now);
       const earliest = now - TOKEN_RETENTION_MS;
-      const from = Math.max(custom?.from ?? to - DAY, earliest);
+      const from = Math.max(custom?.from ?? to - DAY_MS, earliest);
       return {
         kind,
         from: Math.min(from, to),
         to,
-        label: RANGE_LABELS.custom,
         source:
           (custom?.from ?? from) < earliest
-            ? "As asked, from as far back as the index keeps (35 days)"
-            : "As asked",
+            ? { word: "askedKept", of: [String(TOKEN_RETENTION_MS / DAY_MS)] }
+            : { word: "asked" },
       };
     }
   }
@@ -232,6 +224,7 @@ interface Tally {
   weightedOutput: number;
   cost: number;
   unpricedTokens: number;
+  readonly unpricedModels: Set<string>;
 }
 
 type InputParts = {
@@ -260,20 +253,22 @@ const tally = (): Tally => ({
   weightedOutput: 0,
   cost: 0,
   unpricedTokens: 0,
+  unpricedModels: new Set(),
 });
 
 /** What one request adds: its counts, and what they weigh. */
 interface Weighed {
-  readonly record: IndexedRecord;
+  readonly record: UsedTokens;
   readonly total: number;
   readonly weightedInput: number;
   readonly weightedParts: InputParts;
   readonly weightedOutput: number;
   readonly cost: number;
-  readonly priced: boolean;
+  /** What it ran on that has no price; absent: priced. */
+  readonly unpriced?: string;
 }
 
-function weigh(record: IndexedRecord): Weighed {
+function weigh(record: UsedTokens): Weighed {
   const { counts } = record;
   const total =
     counts.input +
@@ -281,7 +276,8 @@ function weigh(record: IndexedRecord): Weighed {
     counts.cacheRead +
     counts.cacheWrite5m +
     counts.cacheWrite1h;
-  const at = ratesFor(record.model, counts, record.fast === true);
+  const fast = record.fast === true;
+  const at = ratesFor(record.model, counts, fast);
   if (at === undefined)
     return {
       record,
@@ -290,7 +286,7 @@ function weigh(record: IndexedRecord): Weighed {
       weightedParts: noParts(),
       weightedOutput: 0,
       cost: 0,
-      priced: false,
+      unpriced: unpricedName(record.model, fast),
     };
   return {
     record,
@@ -305,7 +301,6 @@ function weigh(record: IndexedRecord): Weighed {
     },
     weightedOutput: (counts.output * at.output) / at.input,
     cost: costOf(counts, at),
-    priced: true,
   };
 }
 
@@ -324,7 +319,9 @@ function add(into: Tally, one: Weighed): void {
   into.weightedParts.cacheWrite1h += one.weightedParts.cacheWrite1h;
   into.weightedOutput += one.weightedOutput;
   into.cost += one.cost;
-  if (!one.priced) into.unpricedTokens += one.total;
+  if (one.unpriced === undefined) return;
+  into.unpricedTokens += one.total;
+  into.unpricedModels.add(one.unpriced);
 }
 
 export function totalsOf(t: Tally): TokenTotalsWire {
@@ -344,6 +341,7 @@ export function totalsOf(t: Tally): TokenTotalsWire {
     weightedOutput: t.weightedOutput,
     cost: t.cost,
     unpricedTokens: t.unpricedTokens,
+    unpricedModels: [...t.unpricedModels].sort(),
     hitRate: processedInput > 0 ? t.cacheRead / processedInput : null,
   };
 }
@@ -354,15 +352,15 @@ export function totalsOf(t: Tally): TokenTotalsWire {
 interface Group {
   readonly id: string;
   readonly kind: TokenRowKind;
-  label: string;
-  detail?: string;
+  label: ReportText;
+  detail?: readonly ReportText[];
   role?: TokenRole;
   agentId?: string;
   workspaceId?: string;
-  taskId?: number;
+  taskId?: TaskId;
   readonly tally: Tally;
   readonly models: Map<string, number>;
-  readonly machines: Set<string>;
+  readonly machines: Set<MachineId>;
   readonly series: number[];
   readonly costSeries: number[];
   readonly children: Map<string, Group>;
@@ -372,43 +370,27 @@ interface Group {
 interface GroupHead {
   readonly id: string;
   readonly kind: TokenRowKind;
-  readonly label: string;
-  readonly detail?: string;
+  readonly label: ReportText;
+  readonly detail?: readonly ReportText[];
   readonly role?: TokenRole;
   readonly agentId?: string;
   readonly workspaceId?: string;
-  readonly taskId?: number;
+  readonly taskId?: TaskId;
 }
-
-const ROLE_LABEL: Readonly<Record<TokenRole, string>> = {
-  orchestrator: "Orchestrator",
-  worker: "Managed Agents",
-  unmanaged: "Unmanaged Agents",
-  outside: "Outside DevHub",
-};
-
-const basename = (path: string): string =>
-  path.replace(/\/+$/u, "").split("/").pop() || path;
 
 /** The open Workspace a folder is in, the deepest one, on its machine. */
 function workspaceAt(
   workspaces: readonly TokenWorkspace[],
-  machine: string,
+  machine: MachineId,
   cwd: string | undefined,
 ): TokenWorkspace | undefined {
   if (cwd === undefined) return undefined;
-  let best: TokenWorkspace | undefined;
-  for (const one of workspaces) {
-    if (one.machine !== machine) continue;
-    const root = one.root.replace(/\/+$/u, "");
-    if (cwd !== root && !cwd.startsWith(`${root}/`)) continue;
-    if (best === undefined || root.length > best.root.length) best = one;
-  }
-  return best;
+  return nearestHolding(
+    cwd,
+    workspaces.filter((one) => one.machine === machine),
+    (one) => stripSlashes(one.root),
+  );
 }
-
-const onMachine = (machine: string): string =>
-  machine === "local" ? "" : ` on ${machine.replace(/^ssh:/u, "")}`;
 
 export function buildTokenReport(input: TokenReportInput): TokenReportWire {
   const { range, by } = input;
@@ -435,7 +417,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     return made;
   };
 
-  const put = (target: Group, one: Weighed, machine: string) => {
+  const put = (target: Group, one: Weighed, machine: MachineId) => {
     add(target.tally, one);
     const model = canonicalModel(one.record.model);
     target.models.set(model, (target.models.get(model) ?? 0) + one.total);
@@ -455,6 +437,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     add(all, one);
     const owner = input.ownerOf(file.machine, file.cli, file.session);
     const cwd = file.state.cwd;
+    const machine = sshHostOf(file.machine);
     const placed =
       owner?.workspaceId === undefined
         ? workspaceAt(input.workspaces, file.machine, cwd)
@@ -464,8 +447,17 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
         ? {
             id: `outside:${file.machine}:${cwd ?? file.session}`,
             kind: "agent",
-            label: `${cwd === undefined ? `Session ${file.session.slice(0, 8)}` : basename(cwd)}`,
-            detail: `Outside DevHub · ${file.cli}${onMachine(file.machine)}${cwd === undefined ? "" : ` · ${cwd}`}`,
+            label:
+              cwd === undefined
+                ? { word: "session", of: [file.session.slice(0, 8)] }
+                : baseName(cwd),
+            detail: [
+              { word: "outside" },
+              machine === undefined
+                ? file.cli
+                : { word: "cliOn", of: [file.cli, machine] },
+              ...(cwd === undefined ? [] : [cwd]),
+            ],
             role: "outside",
           }
         : {
@@ -478,12 +470,8 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             detail: [
               owner.profile,
               owner.workspaceLabel,
-              owner.machine === "local"
-                ? undefined
-                : owner.machine.replace(/^ssh:/u, ""),
-            ]
-              .filter((part) => part !== undefined && part !== "")
-              .join(" · "),
+              sshHostOf(owner.machine),
+            ].filter((part): part is string => (part ?? "") !== ""),
             role: owner.role,
             ...(owner.agentId === undefined ? {} : { agentId: owner.agentId }),
             ...(owner.workspaceId === undefined
@@ -497,7 +485,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
         case "role": {
           const role = owner?.role ?? "outside";
           return [
-            { id: `role:${role}`, kind: "role", label: ROLE_LABEL[role], role },
+            { id: `role:${role}`, kind: "role", label: { word: role }, role },
           ];
         }
         case "model": {
@@ -507,7 +495,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
               id: `model:${model}`,
               kind: "model",
               label: modelLabel(record.model),
-              detail: model,
+              detail: [model],
             },
           ];
         }
@@ -534,8 +522,14 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             {
               id: `folder:${file.machine}:${cwd ?? "?"}`,
               kind: "workspace",
-              label: cwd === undefined ? "Unknown folder" : basename(cwd),
-              detail: `Not open in DevHub${onMachine(file.machine)}${cwd === undefined ? "" : ` · ${cwd}`}`,
+              label:
+                cwd === undefined ? { word: "unknownFolder" } : baseName(cwd),
+              detail: [
+                machine === undefined
+                  ? { word: "notOpen" }
+                  : { word: "notOpenOn", of: [machine] },
+                ...(cwd === undefined ? [] : [cwd]),
+              ],
             },
           ];
         }
@@ -552,12 +546,16 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
           );
           if (matched.length > 1) overlapping = true;
           if (matched.length === 0)
-            return [{ id: "task:none", kind: "none", label: "No task" }];
+            return [
+              { id: "task:none", kind: "none", label: { word: "noTask" } },
+            ];
           return matched.map((task) => ({
             id: `task:${String(task.id)}`,
             kind: "task" as const,
             label: `#${String(task.id)} ${task.title}`,
-            ...(task.done === true ? { detail: "done" } : {}),
+            ...(task.done === true
+              ? { detail: [{ word: "done" as const }] }
+              : {}),
             taskId: task.id,
           }));
         }
@@ -575,16 +573,18 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             ? {
                 id: `${head.id}/main`,
                 kind: "main",
-                label: "Main conversation",
+                label: { word: "mainConversation" },
               }
             : {
                 id: `${head.id}/sub:${subagent}`,
                 kind: "subagent",
-                label:
-                  (file.subagent === subagent
-                    ? file.subagentLabel
-                    : undefined) ?? `Subagent ${subagent.slice(0, 8)}`,
-                detail: "subagent",
+                label: (file.subagent === subagent
+                  ? file.subagentLabel
+                  : undefined) ?? {
+                  word: "subagentNamed",
+                  of: [subagent.slice(0, 8)],
+                },
+                detail: [{ word: "subagent" }],
               }
           : { ...agentHead, id: `${head.id}/${agentHead.id}` };
       put(group(row.children, child), one, file.machine);
@@ -595,7 +595,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     id: one.id,
     kind: one.kind,
     label: one.label,
-    ...(one.detail === undefined || one.detail === ""
+    ...(one.detail === undefined || one.detail.length === 0
       ? {}
       : { detail: one.detail }),
     models: [...one.models.entries()]
@@ -613,23 +613,16 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
       // One child that is all of the row says nothing the row does not.
       one.children.size === 1 && by === "agent"
         ? []
-        : sortRows([...one.children.values()].map(rowOf)),
+        : heaviestFirst([...one.children.values()].map(rowOf)),
   });
 
   return {
     takenAt: input.takenAt,
-    range: {
-      kind: range.kind,
-      from: range.from,
-      to: range.to,
-      label: range.label,
-      source: range.source,
-      ...(range.resetsAt === undefined ? {} : { resetsAt: range.resetsAt }),
-    },
+    range,
     by,
     bucketMs,
     totals: totalsOf(all),
-    rows: sortRows([...groups.values()].map(rowOf)),
+    rows: heaviestFirst([...groups.values()].map(rowOf)),
     ...(overlapping ? { overlapping: true as const } : {}),
     prices: {
       asOf: PRICES_AS_OF,
@@ -648,10 +641,12 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
   };
 }
 
-/** Most tokens first; a tie by label. */
-export function sortRows(rows: readonly TokenRowWire[]): TokenRowWire[] {
+/** Most tokens first; a tie by label, as the CLI says it. */
+export function heaviestFirst(rows: readonly TokenRowWire[]): TokenRowWire[] {
   return [...rows].sort(
-    (a, b) => b.totals.total - a.totals.total || a.label.localeCompare(b.label),
+    (a, b) =>
+      b.totals.total - a.totals.total ||
+      reportText(a.label, "en").localeCompare(reportText(b.label, "en")),
   );
 }
 
@@ -661,33 +656,91 @@ export function sortRows(rows: readonly TokenRowWire[]): TokenRowWire[] {
  * (`main/agent/claudeBilling.ts`).
  */
 export type ApiBilled = (
-  machine: string,
-  session: string,
+  machine: MachineId,
+  session: SessionId,
   at: number,
 ) => boolean;
+
+/** What DevHub's own Agents used on API billing. */
+export interface ApiUse {
+  /** Which requests of the transcripts. */
+  readonly billed: ApiBilled;
+  /** The side questions', which are in no transcript (`main/agent/apiAsides.ts`). */
+  readonly asides: () => Iterable<UsedTokens>;
+}
+
+interface ApiBilledAsk {
+  readonly records: Iterable<IndexedRecord>;
+  readonly use: ApiUse;
+  readonly from: number;
+  readonly to: number;
+}
 
 /**
  * The requests DevHub's own Agents ran on API billing between `from` and
  * `to`: each Claude request whose session `billed` says was on API at its
- * time (`[claude] api_switch`). The session is the period's own record, so a
+ * time (`[claude] api_switch`), and each side question answered on it. One
+ * that several sessions' files hold (one gone on with, a fork) was asked by
+ * one of them: it counts once, whichever that was. The session is the period's own record, so a
  * request counts whether or not its Agent is still open or was ever seen by
  * a report.
  */
-export function apiBilledTotals(input: {
-  readonly records: Iterable<IndexedRecord>;
-  readonly billed: ApiBilled;
-  readonly from: number;
-  readonly to: number;
-}): TokenTotalsWire {
-  const all = tally();
-  for (const record of input.records) {
-    if (record.at < input.from || record.at > input.to) continue;
-    if (record.file.cli !== "claude") continue;
-    if (!input.billed(record.file.machine, record.file.session, record.at))
-      continue;
-    add(all, weigh(record));
+function* apiBilledRecords(ask: ApiBilledAsk): Generator<UsedTokens> {
+  const within = ({ at }: UsedTokens) => at >= ask.from && at <= ask.to;
+  for (const record of ask.records) {
+    if (!within(record) || record.file.cli !== "claude") continue;
+    if (
+      [record.file, ...(record.copies ?? [])].some(({ machine, session }) =>
+        ask.use.billed(machine, session, record.at),
+      )
+    )
+      yield record;
   }
+  for (const aside of ask.use.asides()) if (within(aside)) yield aside;
+}
+
+/** Those requests added up. */
+export function apiBilledTotals(ask: ApiBilledAsk): TokenTotalsWire {
+  const all = tally();
+  for (const record of apiBilledRecords(ask)) add(all, weigh(record));
   return totalsOf(all);
+}
+
+/** What those requests cost, in US dollars. */
+export interface BilledCost {
+  /** The priced ones'. */
+  readonly cost: number;
+  /**
+   * What all of them count for against the monthly limit: `cost`, and those
+   * with no price at the dearest rates (`limitRatesFor`).
+   */
+  readonly countedCost: number;
+  /** What the ones with no price ran on (`unpricedName`). */
+  readonly unpricedModels: readonly string[];
+}
+
+/**
+ * Why a sum of the transcripts is not whole: they are being read still, or
+ * some of them cannot be. What it says is then so far, and may be less than
+ * was spent.
+ */
+export type SpendUnread =
+  | { readonly kind: "reading" }
+  | { readonly kind: "failed"; readonly why: string };
+
+export function apiBilledCost(ask: ApiBilledAsk): BilledCost {
+  const all = tally();
+  let countedCost = 0;
+  for (const record of apiBilledRecords(ask)) {
+    add(all, weigh(record));
+    const { model, counts } = record;
+    countedCost += costOf(
+      counts,
+      limitRatesFor(model, counts, record.fast === true),
+    );
+  }
+  const { cost, unpricedModels } = totalsOf(all);
+  return { cost, countedCost, unpricedModels };
 }
 
 /** The start of `now`'s month, UTC: the month the API bills by. */

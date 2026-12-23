@@ -6,7 +6,7 @@
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { codeLabel, InvisibleMarks, scanLine } from "./invisibles";
-import { monacoUnderJsdom } from "./jsdom.testing";
+import { monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
 import { editorOptions } from "./options";
 

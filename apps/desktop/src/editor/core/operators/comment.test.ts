@@ -1,12 +1,12 @@
 /**
  * `gc` and `gcc`, from the language's comment strings (the fake table of
- * `testing/languageFeatures.ts`).
+ * `languageFeatures.testKit.ts`).
  */
 
 import { describe, expect, it } from "vitest";
 import { defineMotion } from "../registry";
-import { fakeLanguages } from "../testing/languageFeatures";
-import { vim as harness } from "../testing/vim";
+import { fakeLanguages } from "../languageFeatures.testKit";
+import { vim as harness } from "../vim.testKit";
 import type { Mode, Pos } from "../types";
 
 const down = defineMotion({

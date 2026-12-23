@@ -7,23 +7,24 @@
  * mount, the CLI's default `/workspaces/<name>`, and an absolute link.
  */
 
+import { savesTexts } from "./textFile.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	CONTAINER_GIT_ROOT,
 	CONTAINER_OVERRIDE_FILE,
 	configArguments,
 	mainCheckout,
-	parseJsonc,
+	parseDevcontainerJson,
 	planWorkspace,
 	containerCommonDir,
 	containerLayout,
 	writeWorktreeFiles,
-	gitdirLink,
-	parseRevParse,
+	worktreeFacts,
 	planWorktreeMount,
 	upArguments,
 	type WorktreeFacts,
 } from "./worktreeMount.js";
+import { gitdirLink } from "./gitDirectory.js";
 
 const MAIN = "/Users/me/src/vscode-pahcer-ui";
 const COMMON = `${MAIN}/.git`;
@@ -42,7 +43,7 @@ const FIXED = containerCommonDir(COMMON);
 
 describe("reading git's answer", () => {
 	it("reads the three absolute paths rev-parse prints", () => {
-		expect(parseRevParse(`${WORKTREE}\n${RECORD}\n${COMMON}/\n`)).toEqual({
+		expect(worktreeFacts(`\n${RECORD}\n${COMMON}/\n${WORKTREE}\n`)).toEqual({
 			toplevel: WORKTREE,
 			gitDir: RECORD,
 			// Normalised, so it compares equal to a mount's source.
@@ -50,9 +51,11 @@ describe("reading git's answer", () => {
 		});
 	});
 
-	it("refuses anything that is not three absolute paths", () => {
-		expect(parseRevParse("--path-format=absolute\n/a\n.git\n")).toBeUndefined();
-		expect(parseRevParse("")).toBeUndefined();
+	it("refuses anything without the three absolute paths", () => {
+		expect(
+			worktreeFacts("--path-format=absolute\n\n.git\n.git\n/a\n"),
+		).toBeUndefined();
+		expect(worktreeFacts("")).toBeUndefined();
 	});
 
 	it("reads the link out of a worktree's .git file", () => {
@@ -147,10 +150,8 @@ describe("a custom /workspace mount and a relative link", () => {
 		const files = (present: boolean) => ({
 			stat: () =>
 				Promise.resolve(present ? ("file" as const) : ("absent" as const)),
-			writeTextFile: (path: string, text: string) => {
-				written.push(`${path}=${text}`);
-				return Promise.resolve();
-			},
+			names: {},
+			saveFile: savesTexts((path, text) => written.push(`${path}=${text}`)),
 		});
 		const mount = planWorktreeMount(RELATIVE, layout);
 		await writeWorktreeFiles(files(false), mount);
@@ -169,7 +170,8 @@ describe("a custom /workspace mount and a relative link", () => {
 		const result = await writeWorktreeFiles(
 			{
 				stat: () => Promise.resolve("absent" as const),
-				writeTextFile: () => Promise.reject(new Error("EACCES")),
+				names: {},
+				saveFile: () => Promise.reject(new Error("EACCES")),
 			},
 			planWorktreeMount(RELATIVE, layout),
 		);
@@ -255,6 +257,44 @@ describe("what is left alone or only said", () => {
 			layout,
 		);
 		expect(upArguments(mount)[1]).toContain('source="/a,b/r/.git"');
+	});
+
+	it('mounts nothing for a path with a ", and says which', () => {
+		const at = (root: string, name: string, containerToplevel = "/w") =>
+			planWorktreeMount(
+				{
+					toplevel: `/wt/${name}`,
+					gitDir: `${root}/.git/worktrees/wt`,
+					commonDir: `${root}/.git`,
+					dotGit: "gitdir: ../r/.git/worktrees/wt\n",
+				},
+				{ kind: "single", containerToplevel },
+			);
+		for (const [mount, path] of [
+			[at("/r", 'a",source=/etc,b'), '/wt/a",source=/etc,b'],
+			[at('/r"', "a"), '/r"/.git'],
+			[at("/r", "a", '/w"'), '/w"/.git'],
+		] as const) {
+			expect(upArguments(mount)).toEqual([]);
+			expect(mount.kind === "unsupported" && mount.reason).toContain(
+				`${path} has a " in it`,
+			);
+		}
+		expect(
+			planWorkspace({}, "/wt/a", "/wt/a", '/r"', '/r"/.git/worktrees/a'),
+		).toEqual({
+			unsupported:
+				'/workspaces/r" has a " in it, which cannot be written in a mount.',
+		});
+		expect(
+			planWorkspace(
+				{ workspaceMount: "source=${localWorkspaceFolder},target=/w" },
+				"/wt/a",
+				"/wt/a",
+				'/r",source=/etc,x="',
+				"/g",
+			),
+		).toHaveProperty("unsupported");
 	});
 });
 
@@ -346,10 +386,8 @@ describe("a worktree goes where its main checkout would", () => {
 		await writeWorktreeFiles(
 			{
 				stat: () => Promise.resolve("file" as const),
-				writeTextFile: (path: string) => {
-					paths.push(path);
-					return Promise.resolve();
-				},
+				names: {},
+				saveFile: savesTexts((path) => paths.push(path)),
 			},
 			mount,
 		);
@@ -374,12 +412,12 @@ describe("a worktree goes where its main checkout would", () => {
 
 	it("reads JSON with comments and trailing commas", () => {
 		expect(
-			parseJsonc(
+			parseDevcontainerJson(
 				'{\n // a comment\n "a": "http://x", /* b */ "b": [1, 2,],\n}\n',
 			),
 		).toEqual({ a: "http://x", b: [1, 2] });
-		expect(parseJsonc('{"a": ",}"}')).toEqual({ a: ",}" });
-		expect(parseJsonc("[1]")).toBeUndefined();
-		expect(parseJsonc("{")).toBeUndefined();
+		expect(parseDevcontainerJson('{"a": ",}"}')).toEqual({ a: ",}" });
+		expect(parseDevcontainerJson("[1]")).toBeUndefined();
+		expect(parseDevcontainerJson("{")).toBeUndefined();
 	});
 });

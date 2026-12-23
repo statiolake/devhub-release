@@ -1,6 +1,6 @@
 /**
  * Installing an extension: an immutable release, `gh release download`, its
- * attestation, the sha256 lock, unpack (`docs/editor-extensions.md`,
+ * attestation, the sha256 lock, unpack (`docs/extensions.md`,
  * "Packaging, versions, updates").
  *
  * The person's `gh` fetches, with their GitHub sign-in, so private
@@ -10,39 +10,43 @@
  * JSON read: this tag, this repository, this file name, these bytes), hashed,
  * checked against the lock (a tag whose bytes moved is refused), validated as an
  * extension (manifest, the bundled file of every part, the one API
- * version, one `links` holder) and only then unpacked into
+ * version, nothing one extension alone holds: `extensionConflict`) and only
+ * then unpacked into
  * `<root>/<owner>/<repo>/<tag>-<sha256>/`. The asset itself is kept beside
  * it as `<tag>-<sha256>.tgz`: it is what is delivered to hosts.
  */
 
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	renameSync,
 	rmSync,
-	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { EXTENSION_NAME } from "../../model/config.js";
+import { EXTENSION_NAME } from "../../model/configTables/extensions.js";
 import {
 	manifestRefusal,
 	parseManifest,
-	type ExtensionManifest,
-	type ManifestResult,
-} from "../../ipc/extensionManifest.js";
+} from "../../model/extensions/manifestCheck.js";
 import {
-	holdsLinks,
-	linksConflict,
-	taskKeyConflict,
-	type LinkCandidate,
-} from "./checks.js";
-import type { ExtensionLock, LockEntry } from "./lock.js";
+	MANIFEST_FILE,
+	type ExtensionManifest,
+} from "../../model/extensions/manifest.js";
+import { failureText } from "../../model/failure.js";
+import { extensionConflict, type InstalledBeside } from "./checks.js";
+import {
+	keptAsset,
+	versionDirectory,
+	type InstalledVersion,
+} from "./installed.js";
+import type { ExtensionLock } from "./lock.js";
 import { readTgz, writeFiles, type TarFile } from "./tgz.js";
-import { withPathShortfallJa } from "../shell/loginEnvironment.js";
+import { credentialsMissing, runGh } from "../shell/ghCli.js";
+import { replaceDirectory, writeFileAtomic } from "../../model/atomicFile.js";
+import { Refusal } from "../../model/refusal.js";
+import { programWhy } from "../../model/programSaid.js";
 
 export const EXTENSION_ASSET = "devhub-extension.tgz";
 
@@ -58,53 +62,38 @@ export interface GhResult {
 	readonly stderr: string;
 }
 
-/** Runs the person's `gh` (`gh` resolved as `shell/github.ts` has it). */
+/** Runs the person's `gh`. */
 export type RunGh = (args: readonly string[]) => Promise<GhResult>;
 
 const GH_TIMEOUT_MS = 120_000;
 
-/** The person's `gh`, run with DevHub's environment. */
+/** How `gh` ends when it is not signed in (`gh help exit-codes`). */
+const GH_SIGNED_OUT = 4;
+
+/**
+ * The person's `gh`, run with DevHub's environment. DevHub's words stand where
+ * `gh`'s own would be for one that did not run to its end, which has no exit,
+ * and for one that is not signed in, whose own end with the way of a script
+ * (`GH_TOKEN`).
+ */
 export function runGhProgram(
-	environment: Readonly<Record<string, string | undefined>>,
-	program = "gh",
+	environment: () => Promise<Readonly<Record<string, string | undefined>>>,
 ): RunGh {
-	return (args) =>
-		new Promise<GhResult>((resolve) => {
-			const child = spawn(program, [...args], {
-				env: environment as NodeJS.ProcessEnv,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			let stdout = "";
-			let stderr = "";
-			child.stdout.on(
-				"data",
-				(chunk: Buffer) => (stdout += chunk.toString("utf8")),
-			);
-			child.stderr.on(
-				"data",
-				(chunk: Buffer) => (stderr += chunk.toString("utf8")),
-			);
-			const timer = setTimeout(() => child.kill("SIGKILL"), GH_TIMEOUT_MS);
-			child.once("error", (error: NodeJS.ErrnoException) => {
-				clearTimeout(timer);
-				resolve({
-					code: null,
-					stdout,
-					stderr:
-						error.code === "ENOENT"
-							? withPathShortfallJa("DevHub の PATH に `gh` がありません")
-							: error.message,
-				});
-			});
-			child.once("close", (code) => {
-				clearTimeout(timer);
-				resolve({ code, stdout, stderr });
-			});
-		});
+	return async (args) => {
+		const ran = await runGh(args, await environment(), GH_TIMEOUT_MS);
+		if (ran.kind === "unrunnable")
+			return { code: null, stdout: "", stderr: ran.reason.shown };
+		return ran.code === GH_SIGNED_OUT
+			? {
+					...ran,
+					stderr: credentialsMissing({ kind: "unauthenticated" }).reason.shown,
+				}
+			: ran;
+	};
 }
 
 /** An install refused, with the sentence the settings window shows. */
-export class InstallRefused extends Error {
+export class InstallRefused extends Refusal {
 	constructor(
 		message: string,
 		readonly kind:
@@ -120,33 +109,14 @@ export class InstallRefused extends Error {
 	}
 }
 
-export interface InstalledExtension {
-	readonly entry: LockEntry;
-	readonly manifest: ExtensionManifest;
-	/** Where its files are on this Mac. */
-	readonly directory: string;
-	/** The asset, as locked. */
-	readonly tgzPath: string;
-}
-
 export interface InstallEnvironment {
 	/** `<userData>/extensions`. */
 	readonly root: string;
 	readonly lock: ExtensionLock;
 	readonly gh: RunGh;
-	/** Every other enabled extension, for the `links` check. */
-	readonly others: () => readonly LinkCandidate[];
+	/** Every enabled extension whose version reads, for `extensionConflict`. */
+	readonly others: () => readonly InstalledBeside[];
 	readonly now?: () => Date;
-}
-
-/** `<root>/<owner>/<repo>/<tag>-<sha256>`: where a locked version is unpacked. */
-export function versionDirectory(
-	root: string,
-	repository: string,
-	tag: string,
-	sha256: string,
-): string {
-	return join(root, ...repository.split("/"), `${tag}-${sha256}`);
 }
 
 export function sha256Of(bytes: Uint8Array): string {
@@ -162,10 +132,10 @@ export function validateAsset(
 	tag: string,
 	files: readonly TarFile[],
 ): ExtensionManifest {
-	const manifestFile = files.find((file) => file.path === "manifest.json");
+	const manifestFile = files.find((file) => file.path === MANIFEST_FILE);
 	if (manifestFile === undefined) {
 		throw new InstallRefused(
-			`${repository} ${tag}: ${EXTENSION_ASSET} の最上位に manifest.json がありません`,
+			`${repository} ${tag}: ${EXTENSION_ASSET} の最上位に ${MANIFEST_FILE} がありません`,
 			"invalid",
 		);
 	}
@@ -199,7 +169,7 @@ export async function installExtension(
 	environment: InstallEnvironment,
 	repository: string,
 	tag: string,
-): Promise<InstalledExtension> {
+): Promise<InstalledVersion> {
 	if (!EXTENSION_NAME.test(repository)) {
 		throw new InstallRefused(
 			`"${repository}" は owner/repo の形式ではありません`,
@@ -229,7 +199,7 @@ export async function installExtension(
 		]);
 		const assetPath = join(scratch, EXTENSION_ASSET);
 		if (download.code !== 0 || !existsSync(assetPath)) {
-			const why = lastLine(download.stderr);
+			const why = programWhy(download.stderr);
 			throw new InstallRefused(
 				`\`gh release download ${tag} -R ${repository}\` が失敗しました: ${why || "アセットが届きませんでした"}`,
 				"gh",
@@ -249,10 +219,6 @@ export async function installExtension(
 	}
 }
 
-function lastLine(text: string): string {
-	return (text.trim().split("\n").pop() ?? "").trim();
-}
-
 /**
  * The release must be immutable (GitHub's `immutable` on the REST release):
  * once published, its tag cannot move and its assets cannot change, and
@@ -267,16 +233,16 @@ async function requireImmutable(
 	const result = await gh(["api", path]);
 	if (result.code !== 0) {
 		throw new InstallRefused(
-			`${repository} ${tag}: \`gh api ${path}\` が失敗しました: ${lastLine(result.stderr) || "応答なし"}`,
+			`${repository} ${tag}: \`gh api ${path}\` が失敗しました: ${programWhy(result.stderr) || "応答なし"}`,
 			"gh",
 		);
 	}
 	let release: unknown;
 	try {
 		release = JSON.parse(result.stdout) as unknown;
-	} catch (error) {
+	} catch {
 		throw new InstallRefused(
-			`${repository} ${tag}: リリースについての GitHub の応答が JSON ではありません（${(error as Error).message}）`,
+			`${repository} ${tag}: リリースについての GitHub の応答を JSON として読めませんでした。`,
 			"gh",
 		);
 	}
@@ -340,15 +306,15 @@ async function verifyAttestation(
 			);
 		}
 		throw refuse(
-			`\`gh release verify-asset\` が失敗しました: ${lastLine(result.stderr) || "出力なし"}`,
+			`\`gh release verify-asset\` が失敗しました: ${programWhy(result.stderr) || "出力なし"}`,
 		);
 	}
 	let answer: unknown;
 	try {
 		answer = JSON.parse(result.stdout) as unknown;
-	} catch (error) {
+	} catch {
 		throw refuse(
-			`\`gh release verify-asset\` の応答が JSON ではありません（${(error as Error).message}）`,
+			`\`gh release verify-asset\` の応答を JSON として読めませんでした。`,
 		);
 	}
 	const statement = (
@@ -394,75 +360,46 @@ async function verifyAttestation(
 	}
 }
 
-function install(
+async function install(
 	environment: InstallEnvironment,
 	repository: string,
 	tag: string,
 	bytes: Uint8Array,
-): Promise<InstalledExtension> {
+): Promise<InstalledVersion> {
 	const sha256 = sha256Of(bytes);
 	const checked = environment.lock.check(repository, tag, sha256);
 	if (checked.kind === "moved") {
-		return Promise.reject(new InstallRefused(checked.message, "moved"));
+		throw new InstallRefused(checked.message, "moved");
 	}
 	let files: readonly TarFile[];
 	try {
 		files = readTgz(bytes);
 	} catch (error) {
-		return Promise.reject(
-			new InstallRefused(
-				`${repository} ${tag}: ${(error as Error).message}`,
-				"invalid",
-			),
+		throw new InstallRefused(
+			`${repository} ${tag}: ${failureText(error)}`,
+			"invalid",
 		);
 	}
 	const manifest = validateAsset(repository, tag, files);
-	if (holdsLinks(manifest)) {
-		const conflict = linksConflict(
-			{ repository, manifest },
-			environment.others(),
-		);
-		if (conflict !== undefined) {
-			return Promise.reject(
-				new InstallRefused(
-					`${repository} ${tag}: ${conflict.message}`,
-					"conflict",
-				),
-			);
-		}
-	}
-	const keyConflict = taskKeyConflict(
-		{ repository, manifest },
+	const conflict = extensionConflict(
+		repository,
+		manifest,
 		environment.others(),
 	);
-	if (keyConflict !== undefined) {
-		return Promise.reject(
-			new InstallRefused(
-				`${repository} ${tag}: ${keyConflict.message}`,
-				"conflict",
-			),
-		);
-	}
+	if (conflict !== undefined)
+		throw new InstallRefused(`${repository} ${tag}: ${conflict}`, "conflict");
 	const directory = versionDirectory(environment.root, repository, tag, sha256);
-	const tgzPath = `${directory}.tgz`;
-	if (!existsSync(join(directory, "manifest.json"))) {
-		const staging = `${directory}.unpacking`;
-		rmSync(staging, { recursive: true, force: true });
-		rmSync(directory, { recursive: true, force: true });
-		writeFiles(staging, files);
-		renameSync(staging, directory);
+	if (!existsSync(join(directory, MANIFEST_FILE))) {
+		await replaceDirectory(directory, (staging) => {
+			writeFiles(staging, files);
+		});
 	}
-	writeFileSync(tgzPath, bytes);
+	writeFileAtomic(keptAsset(directory), bytes);
 	const entry = environment.lock.record({
 		repository,
 		tag,
 		sha256,
 		installedAt: (environment.now?.() ?? new Date()).toISOString(),
 	});
-	return Promise.resolve({ entry, manifest, directory, tgzPath });
-}
-
-/** The manifest of an installed version, read back from its directory. */
-export function readInstalledManifest(directory: string): ManifestResult {
-	return parseManifest(readFileSync(join(directory, "manifest.json"), "utf8"));
+	return { entry, manifest, directory };
 }

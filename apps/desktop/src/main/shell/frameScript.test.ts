@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+/** What the frame script says of its document (`framesProtocol.ts`). */
+
+import { afterEach, expect, it, vi } from "vitest";
+
+vi.mock("../electron.js", () => ({ electron: {} }));
+
+const { FRAME_SCRIPT } = await import("./framesProtocol.js");
+
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
+it("makes a frame's document hidden while its page is off screen, as a tab's is", () => {
+	// In a frame of its own, as it runs: what it defines on its window and its
+	// document stays there for good.
+	const frame = document.body.appendChild(document.createElement("iframe"));
+	const inside = frame.contentWindow as Window & typeof globalThis;
+	inside.eval(FRAME_SCRIPT);
+	const said: string[] = [];
+	inside.document.addEventListener("visibilitychange", () => {
+		said.push(inside.document.visibilityState);
+	});
+	const tell = (shown: boolean): void => {
+		inside.dispatchEvent(
+			new inside.MessageEvent("message", {
+				source: inside.parent,
+				data: { devhubFrame: { kind: "shown", shown } },
+			}),
+		);
+	};
+	tell(false);
+	expect(inside.document.hidden).toBe(true);
+	tell(false);
+	tell(true);
+	expect(said).toEqual(["hidden", "visible"]);
+	expect("devhub" in window).toBe(false);
+});

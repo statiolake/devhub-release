@@ -13,10 +13,15 @@
  * just before a crash is in the file after it. Nothing here may break the
  * console it wraps: a file that cannot be written is said once on the real
  * stderr and then left alone.
+ *
+ * What is said is masked first (`secrets/handedOut.ts`), as the text it is
+ * printed as: a line about a failure is read, and sent on, by people.
  */
 
 import {
+	chmodSync,
 	closeSync,
+	fchmodSync,
 	fstatSync,
 	mkdirSync,
 	openSync,
@@ -25,6 +30,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { format } from "node:util";
+import { failureText } from "../../model/failure.js";
+import { handedOut } from "../secrets/handedOut.js";
+import { PRIVATE_FILE } from "../../model/atomicFile.js";
 
 export const MAIN_LOG_FILE = "devhub-main.log";
 
@@ -41,7 +49,10 @@ export function mainLogPath(userDataPath: string): string {
 	return join(logDirectoryFor(userDataPath), MAIN_LOG_FILE);
 }
 
-/** One file, appended to, rotated once past `maxBytes`. */
+/**
+ * One file, appended to, rotated once past `maxBytes`. It is the person's
+ * alone (0600): what main says names their folders, machines and accounts.
+ */
 export class RotatingLog {
 	private fd: number | undefined;
 	private size = 0;
@@ -73,7 +84,7 @@ export class RotatingLog {
 			this.broken = true;
 			this.close();
 			this.complain(
-				`[devhub] log: ${this.path} cannot be written, logging to the console only: ${String(error)}`,
+				`[devhub] log: ${this.path} cannot be written, logging to the console only: ${failureText(error)}`,
 			);
 			return false;
 		}
@@ -92,13 +103,18 @@ export class RotatingLog {
 	private open(): number {
 		if (this.fd !== undefined) return this.fd;
 		mkdirSync(dirname(this.path), { recursive: true });
-		let fd = openSync(this.path, "a");
+		try {
+			chmodSync(`${this.path}.1`, PRIVATE_FILE);
+		} catch {
+			// None was moved aside yet.
+		}
+		let fd = openPrivate(this.path);
 		let size = fstatSync(fd).size;
 		// A file already past the limit from an earlier run starts fresh.
 		if (size >= this.maxBytes) {
 			closeSync(fd);
 			this.moveAside();
-			fd = openSync(this.path, "a");
+			fd = openPrivate(this.path);
 			size = fstatSync(fd).size;
 		}
 		this.fd = fd;
@@ -121,17 +137,24 @@ export class RotatingLog {
 	}
 }
 
+/** `path`, to append to, 0600 whatever an earlier run left it as. */
+function openPrivate(path: string): number {
+	const fd = openSync(path, "a", PRIVATE_FILE);
+	try {
+		fchmodSync(fd, PRIVATE_FILE);
+	} catch {
+		// A disk without modes: the log is worth more than its mode.
+	}
+	return fd;
+}
+
 const LEVELS = ["log", "info", "warn", "error", "debug"] as const;
 type Level = (typeof LEVELS)[number];
 
 /** `2026-10-25T09:41:07.123Z INFO  [devhub] …`, one line per call. */
-export function logLine(
-	level: Level,
-	when: Date,
-	args: readonly unknown[],
-): string {
+export function logLine(level: Level, when: Date, said: string): string {
 	const name = level === "log" ? "INFO" : level.toUpperCase();
-	return `${when.toISOString()} ${name.padEnd(5)} ${format(...args)}\n`;
+	return `${when.toISOString()} ${name.padEnd(5)} ${said}\n`;
 }
 
 /**
@@ -159,8 +182,9 @@ export function installMainLog(
 	});
 	for (const level of LEVELS) {
 		target[level] = (...args: unknown[]) => {
-			original(level)(...args);
-			file.write(logLine(level, now(), args));
+			const said = handedOut.masked(format(...args));
+			original(level)(said);
+			file.write(logLine(level, now(), said));
 		};
 	}
 	return {

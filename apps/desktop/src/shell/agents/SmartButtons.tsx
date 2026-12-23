@@ -1,5 +1,5 @@
 /**
- * Smart Buttons: what an idle Agent's pane offers to say next.
+ * Smart Buttons: what an idle GUI Agent's pane offers to say next.
  *
  * Commit, push, open a pull request, get a draft ready, answer review
  * comments, fix CI — the moves that come up over and over while work is under
@@ -8,8 +8,8 @@
  * person owns and queues it for the Agent (`runAgentAction`). There is no git
  * run here and no GitHub call; what the Agent does with the sentence is its
  * own business, which is the whole reason this is a message and not a
- * command. What became of the message is the pane's corner's to say
- * (`InjectionStatus`), by its own rules — nothing here says "sent".
+ * command. Until it goes it is among the conversation's waiting messages
+ * (`QueuedMessages`), and then in the transcript — nothing here says "sent".
  *
  * **When.** Only while the Agent is idle, and only the actions whose
  * trigger's condition holds for the Workspace's repository right now — the
@@ -24,17 +24,17 @@
  * it: what to say next is the composer's accessory, so it stands on the
  * composer's edge rather than floating over the transcript as a card.
  *
- * **Where.** A GUI Agent's stand on its composer's top edge, touching it; a
- * terminal's in the pane's bottom right corner above the queued-message
- * status. The box can be dragged anywhere in the pane by any part of it, a
- * button included: a press that moves past `SMART_BUTTONS_DRAG_THRESHOLD` is
- * a drag and presses nothing, one that does not is a click. From the
- * keyboard, ⌥ and an arrow move it while anything in it has focus. Within `SMART_BUTTONS_SNAP`
- * pixels of the composer's (status's, corner's) top or right edge it snaps to
- * it and stays anchored there as that grows and moves; anywhere else it is
- * free. Main remembers where per presentation (`model/smartButtons.ts`); a
- * double-click on the box's own ground, or ⌥Home, puts it back. What is drawn is always
- * clamped to the pane as it is now, so a smaller window never hides it.
+ * **Where.** On the composer's top edge, or on the panels that stand on it
+ * (the Agent's goal, its loop). The box can be dragged anywhere in
+ * the pane by any part of it, a button included: a press that moves past
+ * `DRAG_THRESHOLD` is a drag and presses nothing, one that does
+ * not is a click. From the keyboard, ⌥ and an arrow move it while anything in
+ * it has focus. Within `SMART_BUTTONS_SNAP` pixels of the composer's top or
+ * right edge it snaps to it and stays anchored there as that grows and moves;
+ * anywhere else it is free. Main remembers where, for every GUI Agent
+ * (`model/smartButtons.ts`); a double-click on the box's own ground, or
+ * ⌥Home, puts it back. What is drawn is always clamped to the pane as it is
+ * now, so a smaller window never hides it.
  *
  * **How it looks.** At full strength whenever it is there: outlined pills on
  * the conversation's own ground (`smartButtons.css`). It used to rest as a
@@ -52,243 +52,89 @@
  * pointed at.
  */
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
-import { flushSync } from "react-dom";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { AgentWire } from "../../ipc/appShell";
-import type {
-  AgentActionTriggerWire,
-  AgentActionWire,
-  WorkspaceRepositoryWire,
-} from "../../ipc/contract";
-import { ACTION_TRIGGERS, smartButtonTriggers } from "../../model/agentActions";
+import type { AgentActionWire } from "../../ipc/agentActions";
+import { placeCommandOf, placeShortcuts } from "../../editor/page/personKeymap";
+import { MOVE_COMMAND_IDS } from "../../model/pagePlaces";
 import { isAutomaticTrigger } from "../../model/automaticActions";
+import { motionMs } from "../motion";
 import {
-  anchorBox,
   clampOffset,
   defaultSpot,
   draggedOffset,
   isAnchoredSpot,
   sameSpot,
-  snapSpot,
-  spotOffset,
-  SMART_BUTTONS_DRAG_THRESHOLD,
-  SMART_BUTTONS_MARGIN,
-  type Box,
-  type Size,
   type SmartButtonsOffset,
   type SmartButtonsSpot,
+  snapSpot,
+  spotOffset,
 } from "../../model/smartButtons";
 import { useAgentsPart } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
-import { withinLightbox } from "../conversation/Lightbox";
-import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
 import "./smartButtons.css";
+import {
+  type SmartButtonLine,
+  smartButtonLines,
+  usePresence,
+} from "./smartButtonLines";
+import { useMetrics, useRoom } from "./smartButtonsMetrics";
+import { AutomaticMenu, FIRES_WHEN } from "./AutomaticMenu";
+import { DRAG_THRESHOLD } from "../../model/hand";
 
 /**
- * The actions to draw as buttons, in trigger order and then each trigger's
- * own order: every enabled action with `button` on whose trigger holds.
+ * How the row meets the composer it stands on: inset from its right edge past
+ * its rounded corner, and 8px (`--space-2`) clear of its top.
  */
-export function smartButtonActions(
-  agent: Pick<AgentWire, "status">,
-  repository: WorkspaceRepositoryWire | undefined,
-  actions: readonly AgentActionWire[],
-): readonly AgentActionWire[] {
-  return smartButtonTriggers(agent.status, repository).flatMap((trigger) =>
-    actions.filter((action) => action.trigger === trigger && action.button),
-  );
-}
-
-/** One line of the stack: an action, and whether pressing it is on offer. */
-export interface SmartButtonLine {
-  readonly action: AgentActionWire;
-  /** Its condition holds now; false only for a ticked automatic action. */
-  readonly active: boolean;
-}
-
-/**
- * The lines to draw: the offered actions, plus every action ticked as
- * automatic whose condition does not hold now (drawn but not pressable —
- * it fires on its own when the condition arises). One order throughout:
- * trigger order, then each trigger's own.
- */
-export function smartButtonLines(
-  agent: Pick<AgentWire, "status" | "automaticActions">,
-  repository: WorkspaceRepositoryWire | undefined,
-  actions: readonly AgentActionWire[],
-): readonly SmartButtonLine[] {
-  const holding = smartButtonTriggers(agent.status, repository);
-  const ticked = agent.automaticActions ?? [];
-  return ACTION_TRIGGERS.flatMap((trigger) =>
-    actions
-      .filter((action) => action.trigger === trigger && action.button)
-      .flatMap((action): SmartButtonLine[] => {
-        if (holding.includes(trigger)) return [{ action, active: true }];
-        return isAutomaticTrigger(trigger) && ticked.includes(action.id)
-          ? [{ action, active: false }]
-          : [];
-      }),
-  );
-}
-
-/** How long an exiting line stays mounted: its exit animation, plus slack. */
-export const SMART_BUTTONS_EXIT_MS = 220;
-
-/** The person asked for less motion; without `matchMedia`, assume so. */
-function reducedMotion(): boolean {
-  try {
-    return (
-      typeof window.matchMedia !== "function" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-  } catch {
-    return true;
-  }
-}
-
-interface Presence {
-  readonly line: SmartButtonLine;
-  readonly exiting: boolean;
-  /** Appeared while the panel was showing: plays its enter animation. */
-  readonly entering: boolean;
-}
-
-/** How long the position transition stays on after a snap/dock/undock. */
-export const SMART_BUTTONS_SETTLE_MS = 260;
-
-/**
- * The lines to mount: the current ones, and for a moment each line that just
- * left, in the place it had, so its exit can play. With reduced motion a line
- * leaves at once.
- */
-function usePresence(lines: readonly SmartButtonLine[]): readonly Presence[] {
-  const previous = useRef<readonly SmartButtonLine[]>(lines);
-  // Lines there from the first render: they were not "coming", so no enter.
-  const initial = useRef<Set<string>>(
-    new Set(lines.map((line) => line.action.id)),
-  );
-  const [leaving, setLeaving] = useState<
-    readonly { readonly line: SmartButtonLine; readonly index: number }[]
-  >([]);
-  useLayoutEffect(() => {
-    const now = new Set(lines.map((line) => line.action.id));
-    const gone = previous.current
-      .map((line, index) => ({ line, index }))
-      .filter(({ line }) => !now.has(line.action.id));
-    previous.current = lines;
-    for (const { line } of gone) initial.current.delete(line.action.id);
-    if (gone.length === 0 || reducedMotion()) return;
-    setLeaving((current) => [
-      ...current.filter(
-        (entry) => !gone.some((g) => g.line.action.id === entry.line.action.id),
-      ),
-      ...gone,
-    ]);
-    const ids = gone.map((g) => g.line.action.id);
-    // Not cleared on the next run of this effect: `lines` is a new array
-    // every render, and the render this very update causes would cancel it.
-    setTimeout(() => {
-      setLeaving((current) =>
-        current.filter((entry) => !ids.includes(entry.line.action.id)),
-      );
-    }, SMART_BUTTONS_EXIT_MS);
-  }, [lines]);
-  const now = new Set(lines.map((line) => line.action.id));
-  const merged: Presence[] = lines.map((line) => ({
-    line,
-    exiting: false,
-    entering: !initial.current.has(line.action.id),
-  }));
-  for (const entry of [...leaving].sort((a, b) => a.index - b.index)) {
-    if (now.has(entry.line.action.id)) continue;
-    merged.splice(Math.min(entry.index, merged.length), 0, {
-      line: entry.line,
-      exiting: true,
-      entering: false,
-    });
-  }
-  return merged;
-}
-
-/** When an automatic action fires, in a line, by its trigger. */
-const FIRES_WHEN: Partial<Record<AgentActionTriggerWire, string>> = {
-  commit: "未コミットの変更が残ったターンの後",
-  push: "ブランチに未プッシュのコミットがあるとき",
-  unresolved_review_comments: "新しいレビューコメントが届いたとき",
-  ci_failing: "CI が失敗し始めたとき",
-};
-
-/**
- * What the box is anchored to.
- *
- * A GUI Agent's box stands on its composer's box. There are moments with an
- * Agent on screen and no composer under it — the Agent not (or no longer)
- * running, so the pool has no pane for it; a pane still mounting — and then
- * there is nothing to stand on: `undefined`, and the box waits, unseen, until
- * the composer appears. It once threw here, and took the whole page down.
- * A terminal's stands on the queued-message status in the corner when there
- * is one, and in the corner itself when there is not.
- */
-function anchorOf(
-  pane: HTMLElement,
-  agent: AgentWire,
-): HTMLElement | undefined {
-  if (agent.presentation === "tui") {
-    return (
-      pane.querySelector<HTMLElement>(":scope > .agent-injection-status") ??
-      undefined
-    );
-  }
-  const composer = pane.querySelector<HTMLElement>(
-    `[data-surface-key="agent:${agent.id}"] .conversation-composer-box`,
-  );
-  return composer ?? undefined;
-}
-
-/**
- * How the row meets what it stands on: inset from a composer's right edge
- * past its rounded corner and 8px (`--space-2`) clear of its top; a small gap
- * above a status, right edges lined up.
- */
-const SPACING = {
-  gui: { inset: 16, gap: 8 },
-  tui: { inset: 0, gap: 4 },
-} as const;
+const SPACING = { inset: 16, gap: 8 } as const;
 
 /** How far an arrow key moves the box, in pixels. */
 const KEY_STEP = 8;
 
-interface Metrics {
-  readonly pane: Box & Size;
-  readonly anchor: Box;
-  readonly box: Size;
+interface SmartButtonsProps {
+  readonly agent: AgentWire;
+  /** Where main remembers the box was put, if anywhere. */
+  readonly stored: SmartButtonsSpot | undefined;
 }
 
-export function SmartButtons({
-  agent,
-  stored,
-}: {
-  readonly agent: AgentWire;
-  /** Where main remembers this presentation's box was put, if anywhere. */
-  readonly stored: SmartButtonsSpot | undefined;
-}) {
+/**
+ * The box, while there is anything in it: a button on offer, or an action
+ * that may be automatic. The actions arrive after the page at a start, so the
+ * box is mounted with them, and measures itself as it is.
+ */
+export function SmartButtons({ agent, stored }: SmartButtonsProps) {
   const repositoryStatus = useAgentsPart("repositoryStatus");
   const agentActions = useAgentsPart("agentActions");
-  const runAgentAction = useAgentsPart("runAgentAction");
-  const dispatch = useAgentsPart("dispatch");
   const repository = repositoryStatus.workspaces.find(
     (entry) => entry.workspaceId === agent.workspaceId,
   );
   const lines = smartButtonLines(agent, repository, agentActions);
-  const offered = lines.filter((line) => line.active);
   const automatic = agentActions.filter((action) =>
     isAutomaticTrigger(action.trigger),
   );
+  return lines.length === 0 && automatic.length === 0 ? null : (
+    <SmartButtonsBox
+      agent={agent}
+      stored={stored}
+      lines={lines}
+      automatic={automatic}
+    />
+  );
+}
+
+function SmartButtonsBox({
+  agent,
+  stored,
+  lines,
+  automatic,
+}: SmartButtonsProps & {
+  readonly lines: readonly SmartButtonLine[];
+  /** The actions that may be automatic: the menu's. */
+  readonly automatic: readonly AgentActionWire[];
+}) {
+  const runAgentAction = useAgentsPart("runAgentAction");
+  const dispatch = useAgentsPart("dispatch");
+  const offered = lines.filter((line) => line.active);
   const ticked = agent.automaticActions ?? [];
   const [menuOpen, setMenuOpen] = useState(false);
   const own = useRef<HTMLDivElement | null>(null);
@@ -310,9 +156,12 @@ export function SmartButtons({
   // down until its release, and nothing else. Only its moves, with its
   // button still held, move the box. It ends however the press ends — the
   // release, wherever in the page it lands; the press cancelled or its
-  // capture lost; the page losing focus or going out of sight; a context
-  // menu taking the pointer — so a press whose end this page did not see is
-  // over, and no pointer that is only hovering can carry the box off. And
+  // capture lost; the page going out of sight; a context menu taking the
+  // pointer; a move with no button held — so a press whose end this page did
+  // not see is over, and no pointer that is only hovering can carry the box
+  // off. The page losing the focus is none of these: a press beside a
+  // browser's page that has the keys takes the focus and gives it back with
+  // the button held (`window/pointerDrag.ts`). And
   // once dropped, the box stays where it was dropped until main answers,
   // whatever the pointer does meanwhile.
   const pressing = useRef<number | undefined>(undefined);
@@ -344,51 +193,55 @@ export function SmartButtons({
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
     window.addEventListener("contextmenu", end);
-    window.addEventListener("blur", end);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("contextmenu", end);
-      window.removeEventListener("blur", end);
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [pressed]);
-  if (lines.length === 0 && automatic.length === 0) return null;
 
-  const spacing = SPACING[agent.presentation];
-  const fallback = defaultSpot(spacing);
+  const fallback = defaultSpot(SPACING);
   const offsetOf = (spot: SmartButtonsSpot): SmartButtonsOffset =>
     metrics === undefined
       ? // Before the first measurement — the one render that precedes the
         // layout effect, never painted — the pane's corner.
         isAnchoredSpot(spot)
-        ? { right: SMART_BUTTONS_MARGIN, bottom: SMART_BUTTONS_MARGIN }
+        ? { right: 0, bottom: 0 }
         : spot
       : clampOffset(
-          spotOffset(spot, metrics.pane, metrics.anchor, metrics.box, spacing),
+          spotOffset(spot, metrics.pane, metrics.anchor, metrics.box, SPACING),
           metrics.pane,
           metrics.box,
         );
   const restingSpot = stored ?? fallback;
   const resting = offsetOf(restingSpot);
+  useRoom(
+    own,
+    isAnchoredSpot(restingSpot) && restingSpot.anchored === "top"
+      ? metrics === undefined
+        ? undefined
+        : metrics.box.height + SPACING.gap
+      : 0,
+  );
   const shownSpot = drag?.to ?? restingSpot;
   const drawn = offsetOf(shownSpot);
   /** The spot a box at this offset belongs at, snapped if near the anchor. */
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
     metrics === undefined
       ? offset
-      : snapSpot(offset, metrics.pane, metrics.anchor, metrics.box, spacing);
+      : snapSpot(offset, metrics.pane, metrics.anchor, metrics.box, SPACING);
   const place = (spot: SmartButtonsSpot | undefined) => {
     setSettling(true);
     clearTimeout(settleTimer.current);
+    // As long as the glide onto the spot takes (`smartButtons.css`).
     settleTimer.current = setTimeout(
       () => setSettling(false),
-      SMART_BUTTONS_SETTLE_MS,
+      motionMs("--motion-slow"),
     );
     return dispatch({
       type: "place_smart_buttons",
-      presentation: agent.presentation,
       // Dropped on the default spot is the default spot: forgotten.
       ...(spot === undefined || sameSpot(spot, fallback) ? {} : { spot }),
     });
@@ -410,7 +263,6 @@ export function SmartButtons({
       role="toolbar"
       aria-label="Smart Buttons"
       aria-orientation="horizontal"
-      data-presentation={agent.presentation}
       data-placed={stored === undefined ? "default" : "moved"}
       {...(anchored === undefined ? {} : { "data-anchored": anchored })}
       {...(drag?.to === undefined ? {} : { "data-dragging": "" })}
@@ -419,7 +271,7 @@ export function SmartButtons({
         ? { "data-quiet": "" }
         : {})}
       {...(waiting ? { "data-waiting": "", "aria-hidden": true } : {})}
-      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Home"
+      aria-keyshortcuts={placeShortcuts("move", ...MOVE_COMMAND_IDS)}
       title="ドラッグで移動。入力欄の近くでは吸着してそこに留まる。ボタンの間をダブルクリックすると元に戻る。"
       style={{
         right: `${String(drawn.right)}px`,
@@ -456,7 +308,7 @@ export function SmartButtons({
         // double-click is two of those, and neither is a place to remember.
         if (
           drag.to === undefined &&
-          Math.hypot(moved.x, moved.y) < SMART_BUTTONS_DRAG_THRESHOLD
+          Math.hypot(moved.x, moved.y) < DRAG_THRESHOLD
         ) {
           return;
         }
@@ -505,19 +357,20 @@ export function SmartButtons({
         void place(undefined);
       }}
       onKeyDown={(event) => {
-        if (!event.altKey || event.metaKey || event.ctrlKey) return;
-        if (event.key === "Home") {
+        const way = placeCommandOf("move", event.nativeEvent);
+        if (way === undefined) return;
+        if (way === "reset") {
           event.preventDefault();
           void place(undefined);
           return;
         }
         const step = {
-          ArrowLeft: { x: -KEY_STEP, y: 0 },
-          ArrowRight: { x: KEY_STEP, y: 0 },
-          ArrowUp: { x: 0, y: -KEY_STEP },
-          ArrowDown: { x: 0, y: KEY_STEP },
-        }[event.key];
-        if (step === undefined || metrics === undefined) return;
+          left: { x: -KEY_STEP, y: 0 },
+          right: { x: KEY_STEP, y: 0 },
+          up: { x: 0, y: -KEY_STEP },
+          down: { x: 0, y: KEY_STEP },
+        }[way];
+        if (metrics === undefined) return;
         event.preventDefault();
         void place(
           snapped(draggedOffset(resting, step, metrics.pane, metrics.box)),
@@ -561,7 +414,7 @@ export function SmartButtons({
               data-size="small"
               {...(active
                 ? {
-                    title: `${action.displayName} — ${agent.displayName} に送信${on ? "（自動: 自動でも送信）" : ""}`,
+                    title: `${action.displayName} — ${agent.name} に送信${on ? "（自動: 自動でも送信）" : ""}`,
                     onClick: () => {
                       void runAgentAction(agent.id, action.id);
                     },
@@ -569,7 +422,7 @@ export function SmartButtons({
                 : {
                     "aria-disabled": true,
                     "data-waiting": "",
-                    title: `${action.displayName} — 条件が成り立つと ${agent.displayName} に自動で送信${when === undefined ? "" : ` (${when.toLowerCase()})`}`,
+                    title: `${action.displayName} — 条件が成り立つと ${agent.name} に自動で送信${when === undefined ? "" : `（${when.toLowerCase()}）`}`,
                   })}
             >
               <span className="smart-button-words">{action.displayName}</span>
@@ -578,234 +431,5 @@ export function SmartButtons({
         );
       })}
     </div>
-  );
-}
-
-/**
- * The header's bolt and its panel: every action that may be automatic for
- * this Agent, each switch with what makes it fire — including the ones whose
- * button is not on screen now.
- */
-function AutomaticMenu({
-  agent,
-  choices,
-  ticked,
-  open,
-  setOpen,
-  set,
-}: {
-  readonly agent: AgentWire;
-  readonly choices: readonly AgentActionWire[];
-  readonly ticked: readonly string[];
-  readonly open: boolean;
-  readonly setOpen: (open: boolean) => void;
-  readonly set: (actionId: string, automatic: boolean) => Promise<unknown>;
-}) {
-  const own = useRef<HTMLSpanElement | null>(null);
-  const menu = useRef<HTMLDivElement | null>(null);
-  // Where the panel was when it opened, in the window. Toggling an action
-  // adds or removes buttons and so moves the box; the panel stays put until
-  // it is closed.
-  const [frozen, setFrozen] = useState<{ left: number; top: number }>();
-  useLayoutEffect(() => {
-    if (!open) {
-      setFrozen(undefined);
-      return;
-    }
-    const rect = menu.current?.getBoundingClientRect();
-    if (rect) setFrozen({ left: rect.left, top: rect.top });
-  }, [open]);
-  const count = choices.filter((choice) => ticked.includes(choice.id)).length;
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: Event) => {
-      if (withinLightbox(event.target)) return;
-      if (!own.current?.contains(event.target as Node | null)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open, setOpen]);
-  return (
-    <span ref={own} className="smart-buttons-automatic">
-      <button
-        type="button"
-        className="mac-button smart-buttons-auto"
-        data-size="small"
-        aria-label="自動アクション"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={
-          count > 0
-            ? `${String(count)} を ${agent.displayName} に自動で送信 — 選択する`
-            : `${agent.displayName} に自動で送るアクションを選択`
-        }
-        {...(count > 0 ? { "data-armed": "" } : {})}
-        onClick={() => setOpen(!open)}
-      >
-        <BoltIcon />
-        {count > 0 ? (
-          <span className="smart-buttons-auto-count">{count}</span>
-        ) : null}
-      </button>
-      {open ? (
-        <div
-          className="mac-float mac-menu smart-buttons-menu"
-          role="menu"
-          aria-label={`${agent.displayName} の自動アクション`}
-          ref={menu}
-          {...(frozen === undefined ? {} : { "data-frozen": "" })}
-          style={
-            frozen === undefined
-              ? undefined
-              : {
-                  position: "fixed",
-                  left: `${String(frozen.left)}px`,
-                  top: `${String(frozen.top)}px`,
-                  right: "auto",
-                  bottom: "auto",
-                }
-          }
-        >
-          <CheckMenuIntro>
-            ボタンが出るのと同時に {agent.displayName} に自動で送信
-          </CheckMenuIntro>
-          <CheckRows
-            options={choices.map((choice) => {
-              const when = FIRES_WHEN[choice.trigger];
-              return {
-                id: choice.id,
-                label: choice.displayName,
-                ...(when === undefined ? {} : { detail: when }),
-                on: ticked.includes(choice.id),
-              };
-            })}
-            toggle={(id, on) => {
-              void set(id, on);
-            }}
-          />
-        </div>
-      ) : null}
-    </span>
-  );
-}
-
-/**
- * The pane's place and size, the anchor's, and the box's, kept current.
- *
- * Measured, because the anchor's place is the layout's — a composer that
- * grows with what is typed in it, a status that comes and goes — and a CSS
- * rule cannot say "on top of that element" from outside the surface it is in.
- * Its place, not only its size: what is drawn below or beside it (the
- * Orchestrator's forks under the composer, its background tasks opened)
- * moves it without resizing it, so every box whose size can move it is
- * watched (`movers`).
- */
-function useMetrics(
-  own: React.RefObject<HTMLDivElement | null>,
-  agent: AgentWire,
-  count: number,
-): Metrics | "waiting" | undefined {
-  const [metrics, setMetrics] = useState<Metrics | "waiting">();
-  // Bumped when a composer that was missing appears, to measure again.
-  const [arrived, setArrived] = useState(0);
-  useLayoutEffect(() => {
-    const box = own.current;
-    const pane = box?.parentElement;
-    if (!box || !pane) {
-      setMetrics(undefined);
-      return;
-    }
-    const anchor = anchorOf(pane, agent);
-    if (agent.presentation === "gui" && anchor === undefined) {
-      // Nothing to stand on yet: wait, hidden, for the composer to mount.
-      setMetrics("waiting");
-      const watcher = new MutationObserver(() => {
-        if (anchorOf(pane, agent) !== undefined) setArrived((n) => n + 1);
-      });
-      watcher.observe(pane, { childList: true, subtree: true });
-      return () => watcher.disconnect();
-    }
-    // A GUI Agent's queued messages are the transcript's last lines, not
-    // over the composer: the box stands on the composer's own box, floating
-    // over the transcript's last lines. The transcript keeps no room for it.
-    const measure = () => {
-      const paneRect = pane.getBoundingClientRect();
-      const boxRect = box.getBoundingClientRect();
-      const next: Metrics = {
-        pane: paneRect,
-        anchor: anchorBox(
-          paneRect,
-          anchor?.getBoundingClientRect(),
-          SPACING[agent.presentation],
-        ),
-        box: { width: boxRect.width, height: boxRect.height },
-      };
-      // Only a change is set. The box is observed and `flushSync` lays it out
-      // in the observer's own pass: an unchanged measure would still render,
-      // and a render that resizes the box is the "ResizeObserver loop" notice.
-      setMetrics((was) =>
-        was !== undefined &&
-        was !== "waiting" &&
-        JSON.stringify(was) === JSON.stringify(next)
-          ? was
-          : next,
-      );
-    };
-    measure();
-    // A resize is answered in the frame it is laid out in: set as an
-    // ordinary update, the box was placed a frame after the composer moved,
-    // and while a window was dragged wider it trailed the composer's edge by
-    // up to 8px, frame after frame (docs/motion.md).
-    const observer = new ResizeObserver(() => flushSync(measure));
-    for (const each of [pane, box, ...(anchor ? movers(anchor, pane) : [])]) {
-      observer.observe(each);
-    }
-    return () => observer.disconnect();
-    // `agent` and `count`, beyond the observers: the queued-message status
-    // coming or going (the Agent's `injection`) moves a terminal's anchor, and
-    // a button coming or going changes the box's size before any observer has
-    // had a frame to say so.
-  }, [own, agent, count, arrived]);
-  return metrics;
-}
-
-/**
- * What can move the anchor within the pane when its size changes: the anchor,
- * every box it is in up to the pane, and each of those boxes' neighbours.
- * Anything drawn around the anchor, whatever it is, is inside one of them,
- * so it grows or shrinks one of them as it comes, goes or changes — the
- * pane's layout is the one rule, and nothing here names what it holds.
- */
-function movers(anchor: HTMLElement, pane: HTMLElement): HTMLElement[] {
-  const found: HTMLElement[] = [];
-  for (
-    let at: HTMLElement | null = anchor;
-    at !== null && at !== pane;
-    at = at.parentElement
-  ) {
-    const parent = at.parentElement;
-    const around =
-      parent === null ? [at] : [...parent.children].filter(isHTMLElement);
-    for (const each of around) if (!found.includes(each)) found.push(each);
-  }
-  return found;
-}
-
-function isHTMLElement(element: Element): element is HTMLElement {
-  return element instanceof HTMLElement;
-}
-
-function BoltIcon() {
-  return (
-    <svg viewBox="0 0 10 12" width="10" height="12" aria-hidden="true">
-      <path d="M6 0 0 7h4l-1 5 6-7H5z" />
-    </svg>
   );
 }

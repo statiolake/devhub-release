@@ -15,23 +15,14 @@
  */
 
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { localRuntime } from "../runtime/registry.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { Config } from "../../model/config.js";
-import { cloneDirectoryName, joinPath } from "../../model/projects.js";
-import {
-	NETWORK_TIMEOUT_MS,
-	runGit,
-	workspaceFailure as projectFailure,
-	type GitCommand,
-} from "./git.js";
-
-export function expandHome(path: string): string {
-	if (path === "~") return homedir();
-	if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-	return path;
-}
+import { cloneDirectoryName, typedIn } from "../../model/projects.js";
+import { NETWORK_TIMEOUT_MS, runGit, type GitCommand } from "./git.js";
+import { workspaceFailure as projectFailure } from "../../model/failure.js";
+import { expandHome } from "../../model/homePath.js";
 
 /**
  * Where a new project goes unless the person says otherwise.
@@ -44,11 +35,12 @@ export function expandHome(path: string): string {
  */
 export function defaultProjectDirectory(config: Config): string {
 	const configured = config.projects.directory;
-	if (configured !== undefined) return resolve(expandHome(configured));
-	const source = config.workspaceSources.find(
+	if (configured !== undefined)
+		return resolve(expandHome(configured, homedir()));
+	const source = config.workspace_sources.find(
 		(candidate) => candidate.type === "filesystem",
 	);
-	return source ? expandHome(source.path) : homedir();
+	return source ? expandHome(source.path, homedir()) : homedir();
 }
 
 /**
@@ -71,12 +63,14 @@ export function cloneParentChoices(
 }
 
 function requireAbsolute(path: string): string {
-	const expanded = expandHome(path.trim());
+	const expanded = expandHome(path.trim(), homedir());
 	if (expanded.length === 0) {
-		throw projectFailure("Enter a path for the folder.");
+		throw projectFailure("フォルダのパスを入力してください。");
 	}
 	if (!isAbsolute(expanded)) {
-		throw projectFailure(`A folder needs a full path; ${expanded} is not one.`);
+		throw projectFailure(
+			`フォルダは絶対パスで入力してください（「${expanded}」は絶対パスではありません）。`,
+		);
 	}
 	return expanded;
 }
@@ -92,7 +86,7 @@ async function refuseIfPresent(runtime: Runtime, path: string): Promise<void> {
 		return;
 	}
 	if (kind === "absent") return;
-	throw projectFailure(`${path} already exists.`);
+	throw projectFailure(`${path} はすでにあります。別の名前にしてください。`);
 }
 
 /**
@@ -140,10 +134,12 @@ export interface CloneRequest {
 export async function cloneProject(request: CloneRequest): Promise<string> {
 	const name = cloneDirectoryName(request.url);
 	if (!name) {
-		throw projectFailure("That does not look like a repository URL.");
+		throw projectFailure(
+			"リポジトリの URL として読めません。最後がリポジトリ名の URL を入力してください。",
+		);
 	}
 	const parent = requireAbsolute(request.parentDirectory);
-	const target = joinPath(parent, name);
+	const target = typedIn(parent, name);
 	await refuseIfPresent(request.command.runtime, target);
 	await request.command.runtime.makeDirectory(parent);
 	// `--` so a URL that begins with a dash is a URL and not an option.

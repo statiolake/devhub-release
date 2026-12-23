@@ -9,6 +9,7 @@
  * `rg` on it makes no difference (the last cases).
  */
 
+import { needs } from "../../model/needs.testKit.js";
 import { execFileSync } from "node:child_process";
 import {
 	chmod,
@@ -21,55 +22,23 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
+	EditorGrepMatchWire,
 	EditorSearchEventWire,
 	EditorSearchRequestWire,
-} from "../../ipc/contract.js";
-import { makeSocketDir } from "../../model/testScratch.js";
-import { bundledRg } from "../runtime/bundledRg.js";
+} from "../../ipc/editorFiles.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { deliveredDirectory } from "../runtime/machineHome.js";
+import { bundledRg, bundledRgMissing } from "../runtime/bundledRg.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { Runtime, ToolProgram } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { EditorSearch, searchArgv } from "./search.js";
-import {
-	FAKE_SSH_VERSION,
-	FAKE_SSH_VERSION_LINE,
-} from "../runtime/fakeSsh.fixture.js";
-
-/** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
-const FAKE_SSH = `#!/bin/sh
-${FAKE_SSH_VERSION_LINE}
-control=''
-operation=''
-host=''
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
-    -O) operation="$2"; shift 2;;
-    -tt|-T|-q) shift;;
-    --) shift; break;;
-    *) host="$1"; shift;;
-  esac
-done
-marker="\${control%/*}/fake-master"
-case "$operation" in
-  check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
-         echo "Master running (pid=4242)"; exit 0;;
-  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
-esac
-[ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && : > "$marker"
-exec /bin/sh -c "$1"
-`;
-
-const FAKE_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "3.7c",
-	directory: ".devhub-server/tmux",
-	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
+import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
+import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
+import { bothRead } from "../../model/refusal.js";
 
 let bin: string;
 let sockets: string;
@@ -93,12 +62,15 @@ afterAll(async () => {
 
 const REAL_RG = bundledRg();
 
+/** Why a test cannot run it. */
+const lacksRg = REAL_RG === undefined ? bundledRgMissing().message : undefined;
+
 /** The bundled `rg` as a host delivery: a tarball with `rg` at its top, as ripgrep's. */
 function rgDelivery(workshop: string): ToolDelivery {
 	return {
 		tool: "rg",
 		version: "test",
-		directory: ".devhub-server/rg",
+		directory: deliveredDirectory("rg"),
 		tarball: async () => {
 			const top = join(workshop, "ripgrep-test");
 			await mkdir(top, { recursive: true });
@@ -149,6 +121,12 @@ function withRg(runtime: Runtime, program: ToolProgram): Runtime {
 	});
 }
 
+/** Matches as they came, by path and line: `rg`'s threads find them in any order. */
+const inOrder = (matches: readonly EditorGrepMatchWire[]) =>
+	matches.toSorted((a, b) =>
+		a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1,
+	);
+
 /** A search whose events are collected; `finished` resolves at its `done` or `error`. */
 function searching(runtime: Runtime, root: string) {
 	const events: EditorSearchEventWire[] = [];
@@ -182,6 +160,7 @@ describe("the search's argv", () => {
 		const argv = searchArgv("/usr/bin/rg", {
 			id: 1,
 			kind: "grep",
+			ignored: false,
 			pattern: "-x; rm -rf $HOME",
 			glob: "*.ts",
 		});
@@ -194,131 +173,197 @@ describe("the search's argv", () => {
 });
 
 for (const [name, make] of runtimes) {
-	describe.skipIf(REAL_RG === undefined)(
-		`the Editor's search on the ${name} runtime`,
-		() => {
-			let dir: string;
-			const start = async () => {
-				dir = await mkdtemp(join(tmpdir(), "devhub-editor-search-"));
-				await mkdir(join(dir, "src"));
-				await mkdir(join(dir, "node_modules/dep"), { recursive: true });
-				await mkdir(join(dir, ".git"));
-				await writeFile(join(dir, "src/a.ts"), "const needle = 1;\nother\n");
-				await writeFile(join(dir, "src/b.md"), "a needle here\nNeedle too\n");
-				await writeFile(join(dir, ".hidden"), "needle\n");
-				await writeFile(join(dir, ".gitignore"), "ignored.txt\n");
-				await writeFile(join(dir, "ignored.txt"), "needle\n");
-				await writeFile(join(dir, "node_modules/dep/x.js"), "needle\n");
-				await writeFile(join(dir, ".git/config"), "needle\n");
-				await writeFile(join(dir, "bin.dat"), Buffer.from([0x6e, 0, 0x6e]));
-			};
-			const stop = () => rm(dir, { recursive: true, force: true });
+	describe(`the Editor's search on the ${name} runtime`, needs(lacksRg), () => {
+		let dir: string;
+		const start = async () => {
+			dir = await mkdtemp(join(tmpdir(), "devhub-editor-search-"));
+			await mkdir(join(dir, "src"));
+			await mkdir(join(dir, "node_modules/dep"), { recursive: true });
+			await mkdir(join(dir, ".git"));
+			await writeFile(join(dir, "src/a.ts"), "const needle = 1;\nother\n");
+			await writeFile(join(dir, "src/b.md"), "a needle here\nNeedle too\n");
+			await writeFile(join(dir, ".hidden"), "needle\n");
+			await writeFile(join(dir, ".gitignore"), "ignored.txt\n");
+			await writeFile(join(dir, "ignored.txt"), "needle\n");
+			await writeFile(join(dir, "node_modules/dep/x.js"), "needle\n");
+			await writeFile(join(dir, ".git/config"), "needle\n");
+			await writeFile(join(dir, "bin.dat"), Buffer.from([0x6e, 0, 0x6e]));
+		};
+		const stop = () => rm(dir, { recursive: true, force: true });
 
-			it("lists the files: hidden and git-ignored ones in, the skipped folders out", async () => {
-				await start();
-				try {
-					const s = searching(make(), dir);
-					const end = await s.run({ id: 1, kind: "files" });
-					expect(s.paths(1).sort()).toEqual(
-						[
-							".gitignore",
-							".hidden",
-							"bin.dat",
-							"ignored.txt",
-							"src/a.ts",
-							"src/b.md",
-						].sort(),
-					);
-					expect(end).toEqual({ id: 1, kind: "done", count: 6, capped: false });
-				} finally {
-					await stop();
-				}
-			});
+		it("lists the files: hidden and git-ignored ones in, the skipped folders out", async () => {
+			await start();
+			try {
+				const s = searching(make(), dir);
+				const end = await s.run({ id: 1, kind: "files" });
+				expect(s.paths(1).sort()).toEqual(
+					[
+						".gitignore",
+						".hidden",
+						"bin.dat",
+						"ignored.txt",
+						"src/a.ts",
+						"src/b.md",
+					].sort(),
+				);
+				expect(end).toEqual({ id: 1, kind: "done", count: 6, capped: false });
+			} finally {
+				await stop();
+			}
+		});
 
-			it("greps with line and column, sorted by path, smart case, with a glob", async () => {
-				await start();
-				try {
-					const s = searching(make(), dir);
-					await s.run({ id: 1, kind: "grep", pattern: "needle" });
-					expect(s.matches(1)).toEqual([
-						{ path: ".hidden", line: 1, column: 1, text: "needle" },
-						{ path: "ignored.txt", line: 1, column: 1, text: "needle" },
-						{ path: "src/a.ts", line: 1, column: 7, text: "const needle = 1;" },
-						{ path: "src/b.md", line: 1, column: 3, text: "a needle here" },
-						{ path: "src/b.md", line: 2, column: 1, text: "Needle too" },
-					]);
-					await s.run({ id: 2, kind: "grep", pattern: "Needle" });
-					expect(s.matches(2).map((m) => m.text)).toEqual(["Needle too"]);
-					await s.run({ id: 3, kind: "grep", pattern: "needle", glob: "*.ts" });
-					expect(s.matches(3).map((m) => m.path)).toEqual(["src/a.ts"]);
-				} finally {
-					await stop();
-				}
-			});
+		it("greps with line and column, smart case, with a glob, past no `.gitignore` unless asked", async () => {
+			await start();
+			try {
+				const s = searching(make(), dir);
+				await s.run({
+					id: 1,
+					kind: "grep",
+					ignored: false,
+					pattern: "needle",
+				});
+				expect(inOrder(s.matches(1))).toEqual([
+					{ path: ".hidden", line: 1, column: 1, text: "needle" },
+					{ path: "src/a.ts", line: 1, column: 7, text: "const needle = 1;" },
+					{ path: "src/b.md", line: 1, column: 3, text: "a needle here" },
+					{ path: "src/b.md", line: 2, column: 1, text: "Needle too" },
+				]);
+				await s.run({
+					id: 2,
+					kind: "grep",
+					ignored: false,
+					pattern: "Needle",
+				});
+				expect(s.matches(2).map((m) => m.text)).toEqual(["Needle too"]);
+				await s.run({
+					id: 3,
+					kind: "grep",
+					ignored: false,
+					pattern: "needle",
+					glob: "*.ts",
+				});
+				expect(s.matches(3).map((m) => m.path)).toEqual(["src/a.ts"]);
+				await writeFile(join(dir, ".ignore"), "src/b.md\n");
+				await s.run({
+					id: 4,
+					kind: "grep",
+					ignored: false,
+					pattern: "needle",
+				});
+				expect(inOrder(s.matches(4)).map((m) => m.path)).toEqual([
+					".hidden",
+					"src/a.ts",
+				]);
+				await s.run({
+					id: 5,
+					kind: "grep",
+					ignored: true,
+					pattern: "needle",
+				});
+				expect(inOrder(s.matches(5)).map((m) => m.path)).toEqual([
+					".hidden",
+					"ignored.txt",
+					"src/a.ts",
+					"src/b.md",
+					"src/b.md",
+				]);
+			} finally {
+				await stop();
+			}
+		});
 
-			it("says nothing found as done, and a bad pattern as an error", async () => {
-				await start();
-				try {
-					const s = searching(make(), dir);
-					expect(
-						await s.run({ id: 1, kind: "grep", pattern: "zzzzqq" }),
-					).toEqual({ id: 1, kind: "done", count: 0, capped: false });
-					const bad = await s.run({ id: 2, kind: "grep", pattern: "(" });
-					expect(bad.kind).toBe("error");
-					const empty = await s.run({ id: 3, kind: "grep", pattern: "" });
-					expect(empty).toEqual({
-						id: 3,
-						kind: "error",
-						message: "パターンが空です",
-					});
-				} finally {
-					await stop();
-				}
-			});
+		it("says nothing found as done, and a bad pattern as an error", async () => {
+			await start();
+			try {
+				const s = searching(make(), dir);
+				expect(
+					await s.run({
+						id: 1,
+						kind: "grep",
+						ignored: false,
+						pattern: "zzzzqq",
+					}),
+				).toEqual({ id: 1, kind: "done", count: 0, capped: false });
+				const bad = await s.run({
+					id: 2,
+					kind: "grep",
+					ignored: false,
+					pattern: "(",
+				});
+				expect(bad.kind).toBe("error");
+				const empty = await s.run({
+					id: 3,
+					kind: "grep",
+					ignored: false,
+					pattern: "",
+				});
+				expect(empty).toEqual({
+					id: 3,
+					kind: "error",
+					message: "パターンが空です",
+				});
+			} finally {
+				await stop();
+			}
+		});
 
-			it("takes a pattern with a dash and shell characters literally", async () => {
-				await start();
-				try {
-					await writeFile(join(dir, "odd.txt"), "x -n $(touch pwned) y\n");
-					const s = searching(make(), dir);
-					await s.run({ id: 1, kind: "grep", pattern: "-n \\$\\(touch" });
-					expect(s.matches(1).map((m) => m.path)).toEqual(["odd.txt"]);
-				} finally {
-					await stop();
-				}
-			});
+		it("takes a pattern with a dash and shell characters literally", async () => {
+			await start();
+			try {
+				await writeFile(join(dir, "odd.txt"), "x -n $(touch pwned) y\n");
+				const s = searching(make(), dir);
+				await s.run({
+					id: 1,
+					kind: "grep",
+					ignored: false,
+					pattern: "-n \\$\\(touch",
+				});
+				expect(s.matches(1).map((m) => m.path)).toEqual(["odd.txt"]);
+			} finally {
+				await stop();
+			}
+		});
 
-			it("a newer request cancels the older, which says nothing more", async () => {
-				await start();
-				try {
-					const s = searching(make(), dir);
-					s.search.start({ id: 1, kind: "files" });
-					const end = await s.run({ id: 2, kind: "grep", pattern: "needle" });
-					expect(end.kind).toBe("done");
+		it("two requests are two searches, each to its end", async () => {
+			await start();
+			try {
+				const s = searching(make(), dir);
+				s.search.start({ id: 1, kind: "files" });
+				const end = await s.run({
+					id: 2,
+					kind: "grep",
+					ignored: false,
+					pattern: "needle",
+				});
+				expect(end.kind).toBe("done");
+				await vi.waitFor(() => {
 					expect(s.events.some((e) => e.id === 1 && e.kind === "done")).toBe(
-						false,
+						true,
 					);
-					expect(s.matches(2)).toHaveLength(5);
-				} finally {
-					await stop();
-				}
-			});
-		},
-	);
+				});
+				expect(s.matches(2)).toHaveLength(4);
+			} finally {
+				await stop();
+			}
+		});
+	});
 }
 
 describe("the search without a delivered rg", () => {
 	it("is an error the page can show, with the reason the runtime gave", async () => {
 		const runtime = withRg(new LocalRuntime(), {
 			kind: "unavailable",
-			reason: "This build of DevHub has no rg",
+			reason: {
+				message: "This build of DevHub has no rg",
+				shown: "DevHub のアプリに rg が入っていません。",
+			},
 		});
 		const s = searching(runtime, tmpdir());
 		const end = await s.run({ id: 1, kind: "files" });
 		expect(end).toEqual({
 			id: 1,
 			kind: "error",
-			message: "This build of DevHub has no rg",
+			message: "DevHub のアプリに rg が入っていません。",
 		});
 	});
 
@@ -335,7 +380,7 @@ describe("the search without a delivered rg", () => {
 			try {
 				const runtime = withRg(new LocalRuntime(), {
 					kind: "unavailable",
-					reason: "no delivered rg",
+					reason: bothRead("no delivered rg"),
 				});
 				const s = searching(runtime, empty);
 				const end = await s.run({ id: 1, kind: "files" });
@@ -350,20 +395,17 @@ describe("the search without a delivered rg", () => {
 	});
 });
 
-describe.skipIf(REAL_RG === undefined)(
-	"the search's rg is the delivered one",
-	() => {
-		it("runs the bundled rg locally and the installed one on a host, whatever the PATH has", async () => {
-			const local = await new LocalRuntime().rgProgram();
-			expect(local).toEqual({ kind: "resolved", path: REAL_RG });
-			const host = await runtimes[1]![1]().rgProgram();
-			expect(host).toEqual({
-				kind: "resolved",
-				path: `${remoteHome}/.devhub-server/rg/test/rg`,
-			});
+describe("the search's rg is the delivered one", needs(lacksRg), () => {
+	it("runs the bundled rg locally and the installed one on a host, whatever the PATH has", async () => {
+		const local = await new LocalRuntime().rgProgram();
+		expect(local).toEqual({ kind: "resolved", path: REAL_RG });
+		const host = await runtimes[1]![1]().rgProgram();
+		expect(host).toEqual({
+			kind: "resolved",
+			path: `${remoteHome}/.devhub-server/rg/test/rg`,
 		});
-	},
-);
+	});
+});
 
 describe("the search with a scripted rg", () => {
 	let dir: string;
@@ -414,7 +456,12 @@ describe("the search with a scripted rg", () => {
 	it("caps a grep's matches", async () => {
 		const path = await rg(`yes 'f.ts:3:4:text' | head -n 100000000`);
 		const s = searching(scripted(path), dir);
-		const end = await s.run({ id: 1, kind: "grep", pattern: "x" });
+		const end = await s.run({
+			id: 1,
+			kind: "grep",
+			ignored: false,
+			pattern: "x",
+		});
 		expect(end).toEqual({ id: 1, kind: "done", count: 5_000, capped: true });
 		expect(s.matches(1)[0]).toEqual({
 			path: "f.ts",
@@ -422,21 +469,6 @@ describe("the search with a scripted rg", () => {
 			column: 4,
 			text: "text",
 		});
-	});
-
-	it("cancels a running rg: the older request is killed by the newer", async () => {
-		const marker = join(dir, "still-running");
-		const path = await rg(
-			`if [ "$1" = --files ]; then echo first; sleep 30; touch ${marker}; else echo second:1:1:t; fi`,
-		);
-		const s = searching(scripted(path), dir);
-		s.search.start({ id: 1, kind: "files" });
-		await new Promise((r) => setTimeout(r, 300));
-		const end = await s
-			.run({ id: 2, kind: "grep", pattern: "x" })
-			.catch((e: unknown) => e);
-		expect(end).toEqual({ id: 2, kind: "done", count: 1, capped: false });
-		expect(s.events.some((e) => e.id === 1 && e.kind !== "files")).toBe(false);
 	});
 
 	it("cancels by id and says nothing for it", async () => {
@@ -465,7 +497,9 @@ describe("the search with a scripted rg", () => {
 		});
 		const failed = await rg(`echo 'regex parse error' >&2; exit 2`);
 		const t = searching(scripted(failed), dir);
-		expect(await t.run({ id: 1, kind: "grep", pattern: "(" })).toEqual({
+		expect(
+			await t.run({ id: 1, kind: "grep", ignored: false, pattern: "(" }),
+		).toEqual({
 			id: 1,
 			kind: "error",
 			message: "regex parse error",
@@ -475,7 +509,12 @@ describe("the search with a scripted rg", () => {
 	it("does not take a line that is not a match for one", async () => {
 		const path = await rg(`echo 'not a vimgrep line'`);
 		const s = searching(scripted(path), dir);
-		const end = await s.run({ id: 1, kind: "grep", pattern: "x" });
+		const end = await s.run({
+			id: 1,
+			kind: "grep",
+			ignored: false,
+			pattern: "x",
+		});
 		expect(end).toMatchObject({ kind: "error" });
 	});
 });

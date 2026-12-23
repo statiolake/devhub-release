@@ -6,13 +6,13 @@
  */
 
 import type {
-  Answer,
+  FeatureAnswer,
   Diagnostic,
-  LanguageFeatures,
   RequestAt,
   RequestFeature,
-} from "../core/languageFeatures";
-import type { Pending } from "../core/pending";
+} from "../../model/languageRequests";
+import type { LanguageFeatures } from "../core/languageFeatures";
+import type { PendingAnswer } from "../core/pending";
 import type { Pos } from "../core/types";
 import type { PageHosts } from "./hosts";
 
@@ -33,12 +33,12 @@ export function hostLanguageFeatures(
   const request = <F extends RequestFeature>(
     feature: F,
     at: RequestAt<F>,
-  ): Pending<Answer<F>> => {
+  ): PendingAnswer<FeatureAnswer<F>> => {
     if (feature !== "hover" || hovers === undefined)
       return hosts.request(buffer, feature, at);
     const pos = (at as RequestAt<"hover">).pos;
     const own = hovers.at(pos);
-    const join = (served: Answer<"hover">): Answer<"hover"> =>
+    const join = (served: FeatureAnswer<"hover">): FeatureAnswer<"hover"> =>
       own.length === 0
         ? served
         : {
@@ -53,20 +53,21 @@ export function hostLanguageFeatures(
       return {
         ...pending,
         settled: pending.settled.then(join),
-      } as Pending<Answer<F>>;
+      } as PendingAnswer<FeatureAnswer<F>>;
     }
     return {
       server: "extensions",
       what: "decorations",
       settled: Promise.resolve(join(null)),
       cancel: () => undefined,
-    } as Pending<Answer<F>>;
+    } as PendingAnswer<FeatureAnswer<F>>;
   };
   return {
     provides: (feature) =>
       hosts.provides(buffer, feature) ||
       (feature === "diagnostics" && diagnostics().length > 0) ||
       (feature === "hover" && hovers !== undefined && hovers.any()),
+    servers: () => hosts.standing.away(buffer),
     diagnostics,
     request,
     triggerCharacters: (feature) => hosts.triggerCharacters(buffer, feature),

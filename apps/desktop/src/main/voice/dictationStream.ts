@@ -7,8 +7,7 @@
  * writes its words — so streaming is done around it, as cheaply as it can be:
  *
  * - The recording is cut into *utterances* as it arrives (`Segmenter`): a
- *   hysteresis energy test per 20 ms frame, the segmentation the author's
- *   podcast-maker uses. An utterance starts after 200 ms loud enough to be
+ *   hysteresis energy test per 20 ms frame. An utterance starts after 200 ms loud enough to be
  *   speech and ends after 400 ms quiet enough to be silence; it keeps 300 ms
  *   of audio either side of the speech, so a soft first or last syllable is
  *   not clipped; one shorter than 0.8 s with that padding (a cough, a click)
@@ -28,7 +27,7 @@
  *
  * The test for speech is energy against a threshold that follows the noise
  * floor of the last few seconds (three times its 20th percentile), between a
- * minimum and podcast-maker's fixed thresholds: a quiet room lets a quiet
+ * minimum and a fixed maximum: a quiet room lets a quiet
  * voice count, a noisy one does not count its fan, and a loud voice always
  * counts. The browser has already suppressed noise; a model-based VAD would
  * be another model to ship.
@@ -41,11 +40,8 @@
  * over everything from the first utterance to the last.
  */
 
-import {
-	VOICE_SAMPLE_RATE,
-	type VoiceLanguage,
-	type VoiceUpdate,
-} from "../../ipc/voice.js";
+import { VOICE_SAMPLE_RATE, type VoiceUpdate } from "../../ipc/voice.js";
+import type { VoiceLanguage } from "../../model/voiceInput.js";
 import { needsSpace } from "../../model/spokenText.js";
 
 export interface TranscribeOptions {
@@ -106,19 +102,19 @@ export const DEFAULT_TUNING: StreamTuning = {
 };
 
 /** 20 ms, in samples. */
-export const FRAME = Math.round(VOICE_SAMPLE_RATE * 0.02);
+export const FRAME_SAMPLES = Math.round(VOICE_SAMPLE_RATE * 0.02);
 
 /** RMS of each whole 20 ms frame of `samples`, 0 to 1. */
 export function frameLevels(samples: Int16Array): Float32Array {
-	const frames = Math.floor(samples.length / FRAME);
+	const frames = Math.floor(samples.length / FRAME_SAMPLES);
 	const out = new Float32Array(frames);
 	for (let f = 0; f < frames; f++) {
 		let sum = 0;
-		for (let i = f * FRAME; i < (f + 1) * FRAME; i++) {
+		for (let i = f * FRAME_SAMPLES; i < (f + 1) * FRAME_SAMPLES; i++) {
 			const v = samples[i]! / 32768;
 			sum += v * v;
 		}
-		out[f] = Math.sqrt(sum / FRAME);
+		out[f] = Math.sqrt(sum / FRAME_SAMPLES);
 	}
 	return out;
 }
@@ -126,7 +122,7 @@ export function frameLevels(samples: Int16Array): Float32Array {
 /**
  * The start and end thresholds over a noise floor: three times the floor,
  * held between `minLevel` and `startLevel`, and the end threshold in the
- * same proportion to it as podcast-maker's (0.02 to 0.03).
+ * same proportion to it as `endLevel` is to `startLevel`.
  */
 export function thresholds(
 	floor: number,
@@ -148,7 +144,7 @@ export interface Utterance {
 }
 
 function frames(seconds: number): number {
-	return Math.max(1, Math.round((seconds * VOICE_SAMPLE_RATE) / FRAME));
+	return Math.max(1, Math.round((seconds * VOICE_SAMPLE_RATE) / FRAME_SAMPLES));
 }
 
 /**
@@ -178,7 +174,7 @@ export class Segmenter {
 		this.startFrames = frames(tuning.startSeconds);
 		this.endFrames = frames(tuning.endSeconds);
 		this.paddingFrames = Math.round(
-			(tuning.paddingSeconds * VOICE_SAMPLE_RATE) / FRAME,
+			(tuning.paddingSeconds * VOICE_SAMPLE_RATE) / FRAME_SAMPLES,
 		);
 		this.minFrames = frames(tuning.minUtteranceSeconds);
 		this.maxFrames = Math.max(
@@ -338,7 +334,7 @@ export class DictationStream {
 		this.length += count;
 		const done = this.segmenter.length;
 		const levels = frameLevels(
-			this.samples.subarray(done * FRAME, this.length),
+			this.samples.subarray(done * FRAME_SAMPLES, this.length),
 		);
 		for (const level of levels) {
 			const utterance = this.segmenter.feed(level);
@@ -373,8 +369,11 @@ export class DictationStream {
 		this.closed = true;
 	}
 
-	private found(utterance: Utterance, end = utterance.end * FRAME): void {
-		const span = { start: utterance.start * FRAME, end };
+	private found(
+		utterance: Utterance,
+		end = utterance.end * FRAME_SAMPLES,
+	): void {
+		const span = { start: utterance.start * FRAME_SAMPLES, end };
 		this.first ??= span.start;
 		this.last = span.end;
 		if (this.transcriber.live) this.pending.push(span);
@@ -425,7 +424,7 @@ export class DictationStream {
 		if (span !== undefined) return this.final(span);
 		const open = this.segmenter.open;
 		if (open === undefined) return undefined;
-		const from = Math.max(open * FRAME, this.lastPartialAt);
+		const from = Math.max(open * FRAME_SAMPLES, this.lastPartialAt);
 		if (
 			this.length - from <
 			this.tuning.partialEverySeconds * VOICE_SAMPLE_RATE
@@ -433,7 +432,7 @@ export class DictationStream {
 			return undefined;
 		const at = this.length;
 		this.lastPartialAt = at;
-		const audio = this.samples.slice(open * FRAME, at);
+		const audio = this.samples.slice(open * FRAME_SAMPLES, at);
 		return this.transcriber
 			.transcribe(bytes(audio), this.options(true))
 			.then((words) => {

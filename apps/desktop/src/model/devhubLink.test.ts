@@ -3,8 +3,12 @@
  * open.
  */
 
+import { sshHost, workspaceRoot } from "./location.js";
+import { aWorkspaceId, anAgentId } from "./ids.testKit.js";
+import { taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
+  onThisMac,
   formatDevhubLink,
   isDevhubLink,
   linkToTarget,
@@ -12,13 +16,13 @@ import {
   owningWorkspace,
   parseDevhubLink,
   parseExternalDevhubUrl,
-  targetName,
+  linkTargetName,
   resolveDevhubLink,
   type DevhubLink,
   type LinkPlaces,
 } from "./devhubLink.js";
 
-const AGENT = "3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e";
+const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 
 function parsed(text: string): DevhubLink {
   const result = parseDevhubLink(text);
@@ -127,7 +131,7 @@ describe("parsing a devhub: link", () => {
       { kind: "workspace", workspace: "my app" },
       { kind: "file", path: "/Users/me/a b/c:d.ts", line: 4, column: 2 },
       { kind: "file", path: "/tmp/#x?.md" },
-      { kind: "escalation", id: 7 },
+      { kind: "escalation", id: escalationId(7) },
       { kind: "orchestrator" },
       { kind: "session", session: "abc-123" },
     ];
@@ -148,29 +152,37 @@ describe("parsing a devhub: link", () => {
 const PLACES: LinkPlaces = {
   workspaces: [
     {
-      id: "w1",
+      id: aWorkspaceId("w1"),
       label: "app",
-      root: "/Users/me/app",
-      local: true,
-      agents: [{ id: AGENT, displayName: "API fix", status: "working" }],
+      root: workspaceRoot("/Users/me/app"),
+      location: { kind: "local" },
+      agents: [{ id: AGENT, name: "API fix", drawn: { status: "working" } }],
     },
     {
-      id: "w2",
+      id: aWorkspaceId("w2"),
       label: "app-login",
-      root: "/Users/me/app/worktrees/login",
-      local: true,
-      agents: [{ id: "3f2a0000-0000", displayName: "Login", status: "idle" }],
+      root: workspaceRoot("/Users/me/app/worktrees/login"),
+      location: { kind: "local" },
+      agents: [
+        {
+          id: anAgentId("3f2a0000-0000"),
+          name: "Login",
+          drawn: { status: "idle" },
+        },
+      ],
     },
     {
-      id: "w3",
+      id: aWorkspaceId("w3"),
       label: "app",
-      root: "/srv/app",
-      local: false,
+      root: workspaceRoot("/srv/app"),
+      location: { kind: "ssh", host: sshHost("box") },
       agents: [],
     },
   ],
-  tasks: [{ id: 3, title: "列追加の作業", state: "answer" }],
-  escalations: [{ id: 12, taskId: 3, title: "列追加", state: "open" }],
+  tasks: [{ id: taskId(3), title: "列追加の作業" }],
+  escalations: [
+    { id: escalationId(12), taskId: taskId(3), title: "列追加", state: "open" },
+  ],
   orchestrator: true,
 };
 
@@ -179,7 +191,7 @@ describe("resolving a link against what is open", () => {
     const found = resolveDevhubLink(parsed(`devhub:agent/${AGENT}`), PLACES);
     expect(found).toMatchObject({
       found: true,
-      target: { kind: "agent", agent: { displayName: "API fix" } },
+      target: { kind: "agent", agent: { name: "API fix" } },
     });
     expect(resolveDevhubLink(parsed("devhub:agent/3f2a9c"), PLACES).found).toBe(
       true,
@@ -187,7 +199,7 @@ describe("resolving a link against what is open", () => {
     // Two agents start so, in two workspaces: it names neither.
     expect(resolveDevhubLink(parsed("devhub:agent/3f2a"), PLACES)).toEqual({
       found: false,
-      why: "そのエージェントは開いていません",
+      reason: "そのエージェントは開いていません",
     });
   });
 
@@ -206,18 +218,21 @@ describe("resolving a link against what is open", () => {
 
   it("puts a file in the workspace whose root is its nearest ancestor", () => {
     expect(
-      owningWorkspace("/Users/me/app/worktrees/login/a.ts", PLACES.workspaces)
-        ?.id,
+      owningWorkspace(
+        "/Users/me/app/worktrees/login/a.ts",
+        PLACES.workspaces,
+        onThisMac,
+      )?.id,
     ).toBe("w2");
-    expect(owningWorkspace("/Users/me/app/a.ts", PLACES.workspaces)?.id).toBe(
-      "w1",
-    );
-    expect(owningWorkspace("/Users/me/apple", PLACES.workspaces)).toBe(
-      undefined,
-    );
+    expect(
+      owningWorkspace("/Users/me/app/a.ts", PLACES.workspaces, onThisMac)?.id,
+    ).toBe("w1");
+    expect(
+      owningWorkspace("/Users/me/apple", PLACES.workspaces, onThisMac),
+    ).toBe(undefined);
     expect(resolveDevhubLink(parsed("devhub:file/etc/hosts"), PLACES)).toEqual({
       found: false,
-      why: "このファイルを含むワークスペースは開いていません",
+      reason: "このファイルを含むワークスペースは開いていません",
     });
   });
 
@@ -286,21 +301,21 @@ describe("a copied link", () => {
     const places: LinkPlaces = {
       workspaces: [
         {
-          id: "w1",
+          id: aWorkspaceId("w1"),
           label: "login-fix",
-          root: "/Users/me/app",
-          local: true,
-          agents: [{ id: AGENT, displayName: "API fix", status: "idle" }],
+          root: workspaceRoot("/Users/me/app"),
+          location: { kind: "local" },
+          agents: [{ id: AGENT, name: "API fix", drawn: { status: "idle" } }],
         },
       ],
-      tasks: [{ id: 3, title: "列追加", state: "answer" }],
+      tasks: [{ id: taskId(3), title: "列追加" }],
       escalations: [],
       orchestrator: true,
     };
     const found = resolveDevhubLink({ kind: "agent", agent: "3f2a" }, places);
     if (!found.found) throw new Error("not found");
     expect(linkToTarget(found.target)).toEqual({ kind: "agent", agent: AGENT });
-    expect(targetName(found.target)).toBe("API fix");
+    expect(linkTargetName(found.target)).toBe("API fix");
     const workspace = resolveDevhubLink(
       { kind: "workspace", workspace: "login-fix" },
       places,
@@ -309,8 +324,8 @@ describe("a copied link", () => {
     expect(formatDevhubLink(linkToTarget(workspace.target))).toBe(
       "devhub:workspace/w1",
     );
-    const task = resolveDevhubLink({ kind: "task", id: 3 }, places);
+    const task = resolveDevhubLink({ kind: "task", id: taskId(3) }, places);
     if (!task.found) throw new Error("not found");
-    expect(targetName(task.target)).toBe("%3 列追加");
+    expect(linkTargetName(task.target)).toBe("%3 列追加");
   });
 });

@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest";
-import {
-  ConfigError,
-  configToToml,
-  defaultConfig,
-  parseConfig,
-} from "./config.js";
+import { ConfigError } from "./configError.js";
+import { configOntoDocument } from "./configWriting.js";
+import { defaultConfig, parseConfig } from "./config.js";
 import {
   DEFAULT_SCRATCH_DAILY,
-  expandHome,
   nextLocalMidnight,
   scratchDailyPath,
   scratchDailyProblem,
 } from "./scratchDay.js";
+import { expandHome } from "./homePath.js";
 
 function scratchSetting(daily: string): string {
   return `version = 2\n[scratch]\ndaily = ${JSON.stringify(daily)}\n`;
@@ -35,9 +32,9 @@ describe("[scratch] daily", () => {
   it("reads a custom value and writes it back", () => {
     const config = parseConfig(scratchSetting("/data/[daily]/YYYY/MM-DD"));
     expect(config.scratch.daily).toBe("/data/[daily]/YYYY/MM-DD");
-    expect(parseConfig(configToToml(config)).scratch.daily).toBe(
-      "/data/[daily]/YYYY/MM-DD",
-    );
+    expect(
+      parseConfig(configOntoDocument("version = 4\n", config)).scratch.daily,
+    ).toBe("/data/[daily]/YYYY/MM-DD");
   });
 
   it("refuses what is not one folder per day, naming the key", () => {
@@ -82,6 +79,8 @@ describe("scratchDailyPath", () => {
       "/home/testuser/junk/20260903",
     );
     expect(expandHome("/abs/x", "/home/testuser")).toBe("/abs/x");
+    expect(expandHome("~", "/home/testuser")).toBe("/home/testuser");
+    expect(expandHome("~other/x", "/home/testuser")).toBe("~other/x");
   });
 });
 

@@ -1,21 +1,19 @@
 /**
- * A terminal pane's IME: where its preedit is drawn and where the hidden
+ * A terminal's IME: where its preedit is drawn and where the hidden
  * textarea — whose caret the IME opens its candidates at — is put.
  *
- * The rule of what is shown and what is sent is `grid/ime.ts`'s; what is
- * the terminal's own is the anchor. The cursor
- * the page knows is the one the program last drew, and a commit moves it
- * only once the program has echoed the text back through tmux and the
- * frame reached the page. A Japanese IME commits by itself: with a
+ * The rule of what is shown and what is sent is `model/ime.ts`'s; what is
+ * the terminal's own is the anchor. The cursor the page knows is the one the
+ * program last drew, and a commit moves it only once the program has echoed
+ * the text and the frame reached the page. A Japanese IME commits by itself: with a
  * conversion left unconfirmed, the next key ends that composition
  * (`compositionend`, its text sent) and starts the next one in the same
- * tick, long before the echo. Anchored on the cursor then, the new preedit
- * sat where the committed text began, over it, and stayed there: the
- * anchor was taken once, at the composition's first update.
+ * tick, long before the echo. Anchored on that cursor, the new preedit would
+ * sit where the committed text begins, over it.
  *
  * So the anchor is predicted: each commit moves it on by the cells its
  * text takes (`preeditLayout`, a wide character on two, wrapping at the
- * pane's edge as the pane will), from the last prediction while earlier
+ * screen's edge as the terminal will), from the last prediction while earlier
  * ones are still unechoed. The cursor the page sees then reconciles it
  * (`cursorSeen`): one that has reached a predicted end confirms it, one
  * between the commit's start and its predicted end is an echo still on its
@@ -26,23 +24,18 @@
  */
 
 import {
-  IDLE,
+  IME_IDLE,
   imeStep,
-  preeditLayout,
   type ImeEvent,
   type ImeState,
-} from "../../grid/ime";
+} from "../../../model/ime";
+import { preeditLayout } from "../../grid/preeditLayout";
 import { placeImeTextarea, PREDICTION_TTL_MS } from "../../grid/imeTextarea";
 
-/** A cursor in a pane: its cell, the pane's place and size, in cells. */
+/** The cursor's cell, on a screen of `cols` by `rows` cells. */
 export interface CursorCell {
-  /** The pane's tmux id (`-1` for a popup). */
-  readonly pane: number;
   readonly x: number;
   readonly y: number;
-  /** The pane's first cell in the window. */
-  readonly originX: number;
-  readonly originY: number;
   readonly cols: number;
   readonly rows: number;
 }
@@ -78,7 +71,7 @@ export function anchorCell(anchor: PreeditAnchor): CursorCell | undefined {
   return anchor.pending.at(-1)?.end ?? anchor.real;
 }
 
-/** The cursor after `text` is written at `at`, as the pane will wrap it. */
+/** The cursor after `text` is written at `at`, as the terminal will wrap it. */
 export function advance(at: CursorCell, text: string): CursorCell {
   let { x, y } = at;
   const cols = Math.max(1, at.cols);
@@ -99,7 +92,7 @@ export function advance(at: CursorCell, text: string): CursorCell {
     x = 0;
     y += 1;
   }
-  // Past the last row the pane scrolls: the cursor stays on that row.
+  // Past the last row the screen scrolls: the cursor stays on that row.
   return { ...at, x, y: Math.min(y, Math.max(0, at.rows - 1)) };
 }
 
@@ -119,15 +112,11 @@ export function committed(
   };
 }
 
-const samePane = (a: CursorCell, b: CursorCell) =>
-  a.pane === b.pane &&
-  a.cols === b.cols &&
-  a.rows === b.rows &&
-  a.originX === b.originX &&
-  a.originY === b.originY;
+const sameScreen = (a: CursorCell, b: CursorCell) =>
+  a.cols === b.cols && a.rows === b.rows;
 const sameCell = (a: CursorCell, b: CursorCell) =>
-  samePane(a, b) && a.x === b.x && a.y === b.y;
-/** Its place in reading order within its pane. */
+  sameScreen(a, b) && a.x === b.x && a.y === b.y;
+/** Its place in reading order on its screen. */
 const order = (c: CursorCell) => c.y * c.cols + c.x;
 
 /** The cursor the program drew, as a frame brought it. */
@@ -140,7 +129,7 @@ export function cursorSeen(
   const { pending, from } = anchor;
   const last = pending.at(-1);
   if (last === undefined || from === undefined) return settled;
-  if (!samePane(real, last.end) || !samePane(real, from)) return settled;
+  if (!sameScreen(real, from)) return settled;
   // An echo reached the end of a commit: those after it are still to come,
   // and are put after where it really ended.
   const reached = pending.findIndex((p) => sameCell(p.end, real));
@@ -190,15 +179,15 @@ export interface PreeditSurface {
   font(): string;
   /** The text's natural width in a font (`canvasMeasure` when left out). */
   readonly measure?: (text: string, font: string) => number | undefined;
-  /** A commit, to the pane as bytes. */
-  send(text: string): void;
+  /** A commit, to the program as bytes; whether it was taken (`ViewPort.send`). */
+  send(text: string): boolean;
   now(): number;
   later(run: () => void, ms: number): void;
 }
 
 /** The terminal's IME, its events in and the preedit and textarea out. */
 export class TerminalPreedit {
-  #ime: ImeState = IDLE;
+  #ime: ImeState = IME_IDLE;
   #anchor: PreeditAnchor = NO_ANCHOR;
   readonly #surface: PreeditSurface;
 
@@ -217,12 +206,15 @@ export class TerminalPreedit {
   /** A textarea event: what to draw, what to send. */
   event(event: ImeEvent): void {
     const surface = this.#surface;
-    const step = imeStep(this.#ime, event);
+    const step = imeStep(this.#ime, event, { pastes: true });
     this.#ime = step.state;
     if (event.type === "compositionstart")
       this.#anchor = expired(this.#anchor, surface.now());
-    if (step.commit !== undefined && step.commit.length > 0) {
-      surface.send(step.commit);
+    if (
+      step.commit !== undefined &&
+      step.commit.length > 0 &&
+      surface.send(step.commit)
+    ) {
       this.#anchor = committed(this.#anchor, step.commit, surface.now());
       surface.later(() => {
         const next = expired(this.#anchor, surface.now());
@@ -241,7 +233,7 @@ export class TerminalPreedit {
     this.place();
   }
 
-  /** A key went to the pane: no more predicting where its cursor goes. */
+  /** A key went to the program: no more predicting where its cursor goes. */
   keySent(): void {
     this.#anchor = forgotten(this.#anchor);
   }
@@ -260,8 +252,8 @@ export class TerminalPreedit {
     canvas.hidden = text === "";
     if (at === undefined) return;
     const { width, height } = cell();
-    const left = (at.originX + at.x) * width;
-    const top = (at.originY + at.y) * height;
+    const left = at.x * width;
+    const top = at.y * height;
     placeImeTextarea(input, {
       left,
       top,

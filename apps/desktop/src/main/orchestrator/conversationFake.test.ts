@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { sendAccountOf } from "../../model/sendLedger.js";
 import { ConversationFake } from "./conversationFake.testKit.js";
+
+const account = (fake: ConversationFake) => sendAccountOf(fake.transcript);
+const sending = (fake: ConversationFake) =>
+	fake.transcript.sending.map((one) => one.id);
 
 describe("the conversation fake", () => {
 	it("takes what waits when a turn starts, and answers it when the turn ends", () => {
 		const fake = new ConversationFake("a");
 		const first = fake.write("go");
-		expect(fake.sending).toEqual([first]);
+		expect(sending(fake)).toEqual([first]);
 		fake.status("working");
-		expect(fake.taken).toEqual([first]);
+		expect(account(fake).taken).toEqual([first]);
 		const second = fake.write("also");
-		expect(fake.taken).toEqual([first, second]);
+		expect(account(fake).taken).toEqual([first, second]);
 		fake.status("idle");
-		expect(fake.ends).toEqual([
-			{ id: "a:turn:1", answers: [first, second], outcome: "completed" },
+		expect(account(fake).ends).toEqual([
+			{ id: "a:entry:3", answers: [first, second], outcome: "completed" },
 		]);
 		expect(fake.conserved()).toEqual([]);
 	});
@@ -22,8 +27,9 @@ describe("the conversation fake", () => {
 		const words = fake.write("go");
 		fake.status("working", true);
 		fake.status("idle");
-		expect(fake.ends.at(-1)?.answers).toEqual([]);
-		expect(fake.sending).toEqual([words]);
+		expect(account(fake).lastTurnEnd).toBeDefined();
+		expect(account(fake).ends).toEqual([]);
+		expect(sending(fake)).toEqual([words]);
 	});
 
 	it("ends a turn at error as failed, answering what it took", () => {
@@ -31,8 +37,8 @@ describe("the conversation fake", () => {
 		const words = fake.write("go");
 		fake.status("working");
 		fake.status("error");
-		expect(fake.ends).toEqual([
-			{ id: "a:turn:1", answers: [words], outcome: "failed" },
+		expect(account(fake).ends).toEqual([
+			{ id: "a:entry:2", answers: [words], outcome: "failed" },
 		]);
 		expect(fake.running).toBe("none");
 		expect(fake.conserved()).toEqual([]);
@@ -44,7 +50,7 @@ describe("the conversation fake", () => {
 		fake.status("working");
 		fake.status("waiting");
 		expect(fake.running).toBe("work");
-		expect(fake.ends).toEqual([]);
+		expect(account(fake).ends).toEqual([]);
 	});
 
 	it("names what a restart drops, and keeps every send in exactly one place", () => {
@@ -52,10 +58,10 @@ describe("the conversation fake", () => {
 		const taken = fake.write("go");
 		fake.status("working");
 		const waiting = fake.write("then");
-		fake.drop("restart");
-		expect(fake.dropped).toEqual([
-			{ send: taken, reason: "restart" },
-			{ send: waiting, reason: "restart" },
+		fake.drop("cli_gone");
+		expect(account(fake).dropped).toEqual([
+			{ send: taken, reason: "cli_gone" },
+			{ send: waiting, reason: "cli_gone" },
 		]);
 		expect(fake.conserved()).toEqual([]);
 	});
@@ -74,7 +80,7 @@ describe("the conversation fake", () => {
 				else if (pick < 0.6) fake.status("working", random() < 0.2);
 				else if (pick < 0.85) fake.status("idle");
 				else if (pick < 0.92) fake.status("waiting");
-				else fake.drop("restart");
+				else fake.drop("cli_gone");
 				expect(fake.conserved()).toEqual([]);
 			}
 		}

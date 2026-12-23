@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import minimist from "minimist";
-import { startApp } from "../harness/app.mjs";
+import { startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const argv = minimist(process.argv.slice(2), {
@@ -152,7 +152,7 @@ async function busy(appPid, seconds) {
 }
 
 const app = await startApp(paths, {
-  port: 9300 + Math.floor(Math.random() * 500),
+  port: await freePort(),
   logPath: join(root, "app.log"),
   env: {
     PATH: `${bin}:${process.env.PATH}`,

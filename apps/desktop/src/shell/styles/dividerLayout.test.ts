@@ -1,25 +1,25 @@
 /*
  * The seams between a tree's panes are one line (`PaneSeam.tsx`), and an
- * extension page's pane has no frame round it (project-items#141). Painted by
+ * extension page's pane has no frame round it. Painted by
  * DevHub's own Electron from the real stylesheets, and read off the pixels:
  * what the eye sees, not what a rule says. The seam used to be the chrome's
  * colour either side of its hairline, a band of a second colour six pixels
  * wide; a page that is one web frame (the Review's) used to be ringed in the
  * accent, its one region always the current one. Then it was the line and a
  * five-pixel strip of ground to grab it by, which beside a page that is not
- * the ground's colour — a white web page in the browser — read as a gap
- * (project-items#190): the line is flush against both neighbours now.
+ * the ground's colour — a white web page in the browser — read as a gap:
+ * the line is flush against both neighbours now.
  */
 
+import { needs } from "../../model/needs.testKit";
 import { describe, expect, it } from "vitest";
-import { paletteVariables } from "../../ipc/palette";
+import { paletteVariables } from "../../model/palette";
 import {
   builtinThemes,
   shellPaletteOfTheme,
-  terminalPaletteOfTheme,
   type Theme,
 } from "../../model/themes/theme";
-import { layOut, layoutCommand, type Painted } from "./layoutPage";
+import { layOut, lacksLayout, type Painted } from "./layoutPage.testKit";
 
 /**
  * The Agent's ground (`.agents-main`), the seam — as wide as main lays it,
@@ -54,7 +54,7 @@ const themedSeam = (name: string, theme: Theme) => {
   const palette = paletteVariables(shellPaletteOfTheme(theme))
     .map(([property, value]) => `${property}:${value}`)
     .join(";");
-  const ground = terminalPaletteOfTheme(theme).background;
+  const ground = theme.background;
   return `<div data-measure data-pixels="${name}" data-shot="${name}" style="${palette};position:relative;width:60px;height:40px;background:var(--surface)">
     <div style="position:absolute;left:0;top:0;width:${String(AGENT)}px;height:40px;background:${ground}"></div>
     <div style="position:absolute;left:${String(AGENT + SEAM)}px;right:0;top:0;height:40px;background:var(--surface)"></div>
@@ -77,7 +77,7 @@ const frame = `<iframe srcdoc="<html style='background:${INSIDE}'></html>"></ifr
 
 const lonePage = (name: string, scheme: string) =>
   `<div data-measure class="page-host-page" style="color-scheme:${scheme};height:60px;width:80px">
-    <div class="devhub-extension-page" data-keys="">
+    <div class="devhub-extension-page">
       <div class="devhub-extension-page-region" data-type="frame" data-current="">
         <div class="devhub-extension-page-frame" data-pixels="${name}" data-shot="${name}">${frame}</div>
       </div>
@@ -86,7 +86,7 @@ const lonePage = (name: string, scheme: string) =>
 
 const splitPage = (name: string, scheme: string) =>
   `<div data-measure class="page-host-page" style="color-scheme:${scheme};height:60px;width:160px">
-    <div class="devhub-extension-page" data-keys="">
+    <div class="devhub-extension-page">
       <div class="devhub-extension-page-split" data-direction="horizontal">
         <div class="devhub-extension-page-pane">
           <div class="devhub-extension-page-region" data-type="frame" data-current="">
@@ -121,14 +121,12 @@ const edges = (painted: Painted) => [
 describe("the seam's ground", () => {
   it("is every theme's terminal ground: the shell's surface and the terminal's background are one colour", () => {
     for (const one of builtinThemes()) {
-      expect(shellPaletteOfTheme(one).surface, one.name).toBe(
-        terminalPaletteOfTheme(one).background,
-      );
+      expect(shellPaletteOfTheme(one).surface, one.name).toBe(one.background);
     }
   });
 });
 
-describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
+describe("divider and frame paint", needs(lacksLayout), () => {
   it("draws nothing in the gap between panes until it is dragged, and no frame round a lone page", async () => {
     const schemes = ["light", "dark"] as const;
     const { pixels, log } = await layOut(
@@ -202,9 +200,7 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
     // to the gap.
     for (const name of THEMED) {
       const { row } = shot(`themed-${name}`);
-      expect(row[0], name).toBe(
-        terminalPaletteOfTheme(theme(name)).background.toLowerCase(),
-      );
+      expect(row[0], name).toBe(theme(name).background.toLowerCase());
       // And no line at its edge: the gap beside it is the same ground here.
       expect(marks(row), name).toEqual([]);
     }

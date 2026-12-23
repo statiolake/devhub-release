@@ -5,9 +5,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { sidebarWorkspaces } from "../ipc/appShell.js";
-import { workspaceId } from "./domain.js";
-import { localWorkspace, scratchModel } from "./testWorkspaces.js";
+import { sidebarWorkspaces } from "./sidebarOrder.js";
+import { workspaceId } from "./ids.js";
+import { localWorkspace, scratchModel } from "./workspaces.testKit.js";
 
 const OPENED = workspaceId("550e8400-e29b-41d4-a716-4466554400a1");
 const BY_ORCHESTRATOR = workspaceId("550e8400-e29b-41d4-a716-4466554400a2");

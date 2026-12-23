@@ -21,11 +21,12 @@
  * the insert.
  */
 
+import { range } from "../types";
 import type { InsertContext, Placement, Pos } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineHook, defineInsertAction, defineState } from "../registry";
-import { graphemes } from "../text";
-import { cellsOf, continuationPrefix, leaderAt, wrapLine } from "../textFormat";
+import { cellsOf, graphemes } from "../text";
+import { continuationPrefix, leaderAt, wrapLine } from "../textFormat";
 
 // ---- where the insert started ------------------------------------------------------
 
@@ -170,8 +171,20 @@ export function leadersAt(
   });
 }
 
+/** The host's line break at every cursor; with `leaders`, a line comment's goes on on the new line. */
+export function newlineWithLeaders(ctx: InsertContext, leaders: boolean): void {
+  const each = leaders
+    ? leadersAt(
+        ctx,
+        ctx.insert.cursors().cursors.map((c) => c.head),
+      )
+    : [];
+  ctx.insert.newline();
+  continueLeaders(ctx, each);
+}
+
 /** Type each cursor's leader (`leadersAt`, by cursor) where Monaco's cursor now is. */
-export function continueLeaders(
+function continueLeaders(
   ctx: InsertContext,
   leaders: readonly (string | undefined)[],
 ): void {
@@ -180,15 +193,7 @@ export function continueLeaders(
   live.cursors.forEach(({ head }, index) => {
     const leader = leaders[index];
     if (leader === undefined) return;
-    const ref = ctx.edit(
-      {
-        startLineNumber: head.lineNumber,
-        startColumn: head.column,
-        endLineNumber: head.lineNumber,
-        endColumn: head.column,
-      },
-      leader,
-    );
+    const ref = ctx.edit(range(head, head), leader);
     placed.set(index, (after) => {
       const end = after.rangeOf(ref);
       return { lineNumber: end.endLineNumber, column: end.endColumn };

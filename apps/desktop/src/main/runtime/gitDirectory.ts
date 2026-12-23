@@ -14,28 +14,32 @@
  * chances to disagree about a linked worktree.
  */
 
+import { type ReadingMachine, readText } from "./wholeText.js";
 import { isAbsolute, join, resolve } from "node:path";
+import { goneFailure } from "./followedFolder.js";
 import type { Runtime } from "./runtime.js";
 
 /** A `.git` file naming a gitdir is a line, not a document. */
-const MAX_MARKER_BYTES = 4096;
+export const MAX_MARKER_BYTES = 4096;
+
+/** The path a worktree's `.git` file links to, as written. */
+export function gitdirLink(dotGit: string): string | undefined {
+	return /^gitdir:[ \t]*(\S.*?)\s*$/mu.exec(dotGit)?.[1];
+}
 
 export async function gitDirectoryOf(
-	runtime: Pick<Runtime, "stat" | "readTextFile">,
+	runtime: Pick<Runtime, "stat"> & ReadingMachine,
 	worktree: string,
 ): Promise<string> {
 	const dotGit = join(worktree, ".git");
 	const kind = await runtime.stat(dotGit);
 	if (kind === "directory") return dotGit;
-	if (kind === "absent") throw new Error(`${dotGit} does not exist`);
-	const text = await runtime.readTextFile(dotGit, MAX_MARKER_BYTES);
-	const line = text.split("\n")[0]?.trim() ?? "";
-	if (!line.startsWith("gitdir:")) {
+	if (kind === "absent") throw goneFailure(dotGit, "does not exist");
+	const text = await readText(runtime, dotGit, MAX_MARKER_BYTES);
+	if (text === undefined) throw goneFailure(dotGit, "does not exist");
+	const target = gitdirLink(text);
+	if (target === undefined) {
 		throw new Error(`${dotGit} is not a directory and does not name one`);
-	}
-	const target = line.slice("gitdir:".length).trim();
-	if (target.length === 0) {
-		throw new Error(`${dotGit} names an empty gitdir`);
 	}
 	return isAbsolute(target) ? target : resolve(worktree, target);
 }

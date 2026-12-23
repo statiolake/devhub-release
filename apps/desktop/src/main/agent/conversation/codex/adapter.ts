@@ -2,11 +2,13 @@
  * The Codex protocol adapter: `codex app-server`'s JSON-RPC lines in,
  * `ConversationEvent`s out; DevHub's commands in, JSON-RPC lines out.
  *
- * Pure: no I/O, no process, no clock. Whoever holds it (the conversation, in
- * stage 5) moves the lines.
+ * Pure: no I/O, no process, no clock. The conversation that holds it moves
+ * the lines.
  *
- * It implements the `ProtocolAdapter` seam both adapters share
- * (`../protocolAdapter.ts`); what follows is what Codex adds to it.
+ * It implements the `ProtocolAdapter` seam every adapter shares
+ * (`../protocolAdapter.ts`) and writes the transcript through the one
+ * `TranscriptWriter` (`../transcriptWriter.ts`); what follows is what Codex
+ * adds to them.
  *
  * # One path for live and replay
  *
@@ -62,97 +64,58 @@
  * DevHub's bug, not Codex's, and the caller's root reports it.
  */
 
+import { ASIDE_NOTHING_YET, asideMessage } from "../aside.js";
+import type { JsonValue } from "../../../../model/jsonValue.js";
+import { AsideThreads } from "./asideThreads.js";
+import { Refusal } from "../../../../model/refusal.js";
+import { CodexSession, type TurnStart } from "./session.js";
+import { unservedError } from "../unserved.js";
+import { CodexSentMessages, USER_MESSAGE_ID } from "./sentMessages.js";
 import {
-	EMPTY_SESSION,
-	answerTo,
-	TranscriptFold,
-	isSentOrigin,
-	rewindTargets,
-	entryId,
-	SENT_ORIGINS,
-	usedUpReset,
-	sameRunningTasks,
-	requestId,
-	type AnswerEntry,
-	type AssistantBlock,
-	type ConversationEvent,
-	type ConversationState,
-	type EntryId,
-	type JsonValue,
-	type PendingRequest,
-	type Question,
-	type McpAction,
-	type McpServer,
-	type McpServerStatus,
-	type McpState,
-	type RequestAnswer,
-	type RequestChoice,
-	type RequestId,
-	type SessionFacts,
-	type SendingMessage,
-	type DropReason,
-	sendOf,
-	type SubagentInfo,
-	type RunningTask,
-	type SentOrigin,
-	type LimitStop,
-	type ToolEntry,
-	type ImageRef,
-	type ToolOutput,
-	type ToolOutputPart,
-	type ToolStatus,
-	type Transcript,
-	type TranscriptEntry,
-	type Usage,
-	withRateLimits,
-	TranscriptInvariantError,
-	signInSaid,
-} from "../../../../model/conversation.js";
+	commandCard,
+	elicitationCard,
+	fileChangeCard,
+	permissionsCard,
+	codexQuestionsCard,
+	type CodexRequestCard,
+} from "./requests.js";
+import type { UserInput } from "./protocol/v2/UserInput.js";
+import type { TurnSteerParams } from "./protocol/v2/TurnSteerParams.js";
+import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.js";
+import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
+import type { ThreadRevertParams } from "./protocol/v2/ThreadRevertParams.js";
+import type { ThreadResumeParams } from "./protocol/v2/ThreadResumeParams.js";
+import type { ThreadGoalSetParams } from "./protocol/v2/ThreadGoalSetParams.js";
+import type { ThreadGoalClearParams } from "./protocol/v2/ThreadGoalClearParams.js";
+import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
+import type { SkillsListParams } from "./protocol/v2/SkillsListParams.js";
+import type { ModelListParams } from "./protocol/v2/ModelListParams.js";
+import type { ListMcpServerStatusParams } from "./protocol/v2/ListMcpServerStatusParams.js";
+import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
+import type { ServerRequest } from "./protocol/ServerRequest.js";
+import type { ServerNotification } from "./protocol/ServerNotification.js";
+import type { RequestId as RpcId } from "./protocol/RequestId.js";
+import { codexInitialize } from "./initialize.js";
+import type { InitializeParams } from "./protocol/InitializeParams.js";
+import { modeOf } from "./modes.js";
+import { codexMcpServer } from "./mcp.js";
+import { DrawnItems } from "./drawnItems.js";
 import {
-	elicitationChoices,
-	elicitationReply,
-	elicitationSubject,
-} from "../elicitation.js";
-import {
-	ProtocolMismatch,
-	RESTART_MARK,
-	requireStoppable,
-	type AdapterStep,
-	type ConversationCommand,
-	type McpRequest,
-	type ProtocolAdapter,
-	type RewindPlan,
-	type SettingName,
-} from "../protocolAdapter.js";
-import { toolTitle } from "../toolTitle.js";
-import { GOAL_COMMAND, type GoalRequest } from "../../../../model/goal.js";
-import {
-	NOTICE_WORDS,
-	noticeDetail,
-	type NoticeWords,
-} from "../../../../model/noticeWords.js";
-import { CODEX_MODES } from "../../../../model/cliDefaults.js";
-
-/** The agent, as the transcript's sentences name it. */
-const AGENT = "Codex";
-import {
-	Reader,
 	accountResponse,
 	anyObjectResponse,
-	goalCleared,
-	goalClearResponse,
-	goalUpdated,
-	messageTurn,
 	commandApproval,
 	decodeLine,
 	elicitation,
 	errorNotification,
 	fileChangeApproval,
+	goalCleared,
+	goalClearResponse,
+	goalUpdated,
 	initializeResponse,
 	itemNotification,
 	mcpServerStatusListResponse,
+	messageTurn,
 	modelListResponse,
-	skillsListResponse,
 	patchUpdated,
 	permissionsApproval,
 	planUpdated,
@@ -163,6 +126,7 @@ import {
 	rerouted,
 	reviewCompleted,
 	reviewStarted,
+	skillsListResponse,
 	summaryNotice,
 	summaryPartAdded,
 	textDelta,
@@ -174,45 +138,60 @@ import {
 	turnNotification,
 	userInputRequest,
 	warning,
-	type FileChange,
-	type Item,
 	type CodexMcpServer,
-	type ModelChoice,
-	type SkillChoice,
-	type ReasoningDelta,
 	type ThreadFacts,
 	type ThreadOpened,
 	type TurnErrorNotice,
 	type TurnFacts,
 } from "./decode.js";
-import type { InitializeParams } from "./protocol/InitializeParams.js";
-import type { RequestId as RpcId } from "./protocol/RequestId.js";
-import type { ServerNotification } from "./protocol/ServerNotification.js";
-import type { ServerRequest } from "./protocol/ServerRequest.js";
-import type { ApprovalsReviewer } from "./protocol/v2/ApprovalsReviewer.js";
-import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
-import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
+import { Reader } from "./reader.js";
+import type { Item } from "./items.js";
+import { ChildThreads, itemEntryId } from "./childThreads.js";
+import { TranscriptWriter } from "../transcriptWriter.js";
+import type { TranscriptFold } from "../../../../model/transcriptFold.js";
+import { markOf, RESTART_MARK, resumeMark } from "../journalMarks.js";
+import {
+	ProtocolMismatch,
+	neverWritten,
+	type AdapterStep,
+	type ConversationCommand,
+	type McpRequest,
+	type ProtocolAdapter,
+	type RewindPlan,
+} from "../protocolAdapter.js";
+import { OpenRequests } from "../openRequests.js";
+import { McpReport } from "../mcpReport.js";
+import { overOf, type HostEnding } from "../hostOver.js";
 import { codexBareThread, type CodexBareThread } from "../bare.js";
-import type { CommandExecutionRequestApprovalResponse } from "./protocol/v2/CommandExecutionRequestApprovalResponse.js";
-import type { FileChangeRequestApprovalResponse } from "./protocol/v2/FileChangeRequestApprovalResponse.js";
-import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
-import type { McpServerElicitationRequestResponse } from "./protocol/v2/McpServerElicitationRequestResponse.js";
-import type { ModelListParams } from "./protocol/v2/ModelListParams.js";
-import type { SkillsListParams } from "./protocol/v2/SkillsListParams.js";
-import type { ListMcpServerStatusParams } from "./protocol/v2/ListMcpServerStatusParams.js";
-import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.js";
-import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
-import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
-import type { ThreadGoalClearParams } from "./protocol/v2/ThreadGoalClearParams.js";
-import type { ThreadGoalSetParams } from "./protocol/v2/ThreadGoalSetParams.js";
-import type { ThreadResumeParams } from "./protocol/v2/ThreadResumeParams.js";
-import type { ThreadRevertParams } from "./protocol/v2/ThreadRevertParams.js";
-import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
-import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.js";
-import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.js";
-import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
-import type { TurnSteerParams } from "./protocol/v2/TurnSteerParams.js";
-import type { UserInput } from "./protocol/v2/UserInput.js";
+import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
+import type { GoalRequest } from "../../../../model/goal.js";
+import {
+	entryId,
+	requestId,
+	type AnswerEntry,
+	type EntryId,
+	type SentImage,
+	type TurnStopped,
+	type McpState,
+	type RequestAnswer,
+	type RequestId,
+	type SentOrigin,
+	type SessionAsk,
+	type SessionFacts,
+	type SettingName,
+	type Transcript,
+	isUp,
+	sentOrigin,
+	userOrigin,
+} from "../../../../model/conversation.js";
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
+import type { SessionId } from "../../../../model/ids.js";
+import { rewindTargets } from "../../../../model/conversationReadings.js";
+import { NO_USAGE, type Usage } from "../../../../model/usage.js";
+import { signInHow, signInSaid } from "../../../../model/providerWords.js";
+
+/** The agent, as the transcript's sentences name it. */
+const AGENT = AGENT_KIND_NAMES.codex;
 
 export interface CodexAdapterOptions {
 	/** DevHub's own version, sent as `clientInfo.version`. */
@@ -245,107 +224,16 @@ export interface CodexAdapterOptions {
 	 * instructions of DevHub's.
 	 */
 	readonly bare?: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Modes: approval policy, reviewer and sandbox presets.
-
-interface Mode {
-	readonly id: string;
-	readonly label: string;
-	readonly approvalPolicy: AskForApproval;
-	readonly approvalsReviewer: ApprovalsReviewer;
-	readonly sandboxPolicy: SandboxPolicy;
-}
-
-/** The sandbox policy of each of Codex's sandbox modes, as `turn/start` takes it. */
-const SANDBOX_POLICIES: Readonly<
-	Record<(typeof CODEX_MODES)[number]["sandbox"], SandboxPolicy>
-> = {
-	"read-only": { type: "readOnly", networkAccess: false },
-	"workspace-write": {
-		type: "workspaceWrite",
-		writableRoots: [],
-		networkAccess: false,
-		excludeTmpdirEnvVar: false,
-		excludeSlashTmp: false,
-	},
-	"danger-full-access": { type: "dangerFullAccess" },
-};
-
-/** `CODEX_MODES`, as `turn/start` sets them: Auto's approvals go to the reviewer. */
-const MODES: readonly Mode[] = CODEX_MODES.map((mode) => ({
-	id: mode.id,
-	label: mode.label,
-	approvalPolicy: mode.approvalPolicy,
-	approvalsReviewer: mode.id === "auto" ? "auto_review" : "user",
-	sandboxPolicy: SANDBOX_POLICIES[mode.sandbox],
-}));
-
-/** The preset a thread's policy pair is, if it is one; a hand-written config may be none. */
-function modeOf(
-	approvalPolicy: JsonValue,
-	sandbox: JsonValue,
-): string | undefined {
-	const sandboxType =
-		typeof sandbox === "object" && sandbox !== null && !Array.isArray(sandbox)
-			? (sandbox as { readonly type?: JsonValue }).type
-			: undefined;
-	return MODES.find(
-		(mode) =>
-			mode.approvalPolicy === approvalPolicy &&
-			mode.sandboxPolicy.type === sandboxType,
-	)?.id;
+	/**
+	 * Whether the server started now has `WORKSPACE_PROFILE`. Asked as it is
+	 * greeted: a folder's trust, which decides it, comes after this adapter.
+	 */
+	readonly profiles?: () => boolean;
 }
 
 // ---------------------------------------------------------------------------
 // Methods: every one the vendored protocol names is placed here, so a method a
 // new Codex adds is a compile error until someone decides what it means.
-
-/**
- * A server as the panel draws it. Codex's connection state leads; one it has
- * none for that waits on a sign-in (`authStatus` `notLoggedIn`) needs one.
- * `sign-in` is offered wherever Codex says there is none, `reconnect` for
- * every server that is not disabled (Codex keeps that in its config, which
- * DevHub does not write).
- */
-function codexMcpServer(server: CodexMcpServer): McpServer {
-	const status = codexMcpStatus(server);
-	const signIn =
-		status === "needs-sign-in" || server.authStatus === "notLoggedIn";
-	const actions: McpAction[] = [];
-	if (signIn && status !== "disabled") actions.push("sign-in");
-	if (status !== "disabled") actions.push("reconnect");
-	return {
-		name: server.name,
-		status,
-		said: server.runtimeStatus ?? server.authStatus,
-		error: server.toolsError ?? undefined,
-		source: server.pluginId === null ? undefined : `plugin ${server.pluginId}`,
-		actions,
-	};
-}
-
-function codexMcpStatus(server: CodexMcpServer): McpServerStatus {
-	switch (server.runtimeStatus) {
-		case "connected":
-			return "connected";
-		case "starting":
-		case "notStarted":
-			return "connecting";
-		case "authenticationRequired":
-			return "needs-sign-in";
-		case "failed":
-		case "cancelled":
-			return "failed";
-		case "disabled":
-			return "disabled";
-		case null:
-			return server.authStatus === "notLoggedIn" ? "needs-sign-in" : "unknown";
-		default:
-			return "unknown";
-	}
-}
 
 /** A method DevHub reads nothing from, and why. */
 interface Unused {
@@ -356,24 +244,8 @@ const unused = (why: string): Unused => ({ unused: why });
 type NotificationMethod = ServerNotification["method"];
 type RequestMethod = ServerRequest["method"];
 
-type ClientMethod =
-	| "initialize"
-	| "account/read"
-	| "thread/start"
-	| "thread/resume"
-	| "thread/fork"
-	| "thread/revert"
-	| "model/list"
-	| "skills/list"
-	| "mcpServerStatus/list"
-	| "config/mcpServer/reload"
-	| "turn/start"
-	| "turn/steer"
-	| "turn/interrupt"
-	| "thread/goal/set"
-	| "thread/goal/clear";
-
-const CLIENT_METHODS: readonly ClientMethod[] = [
+/** What DevHub asks of app-server: each has its answer read (`onResponse`). */
+const CLIENT_METHODS = [
 	"initialize",
 	"account/read",
 	"thread/start",
@@ -389,67 +261,15 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 	"turn/interrupt",
 	"thread/goal/set",
 	"thread/goal/clear",
-];
+] as const;
+type ClientMethod = (typeof CLIENT_METHODS)[number];
 
-/**
- * How many words (an item, a turn's start or end) DevHub keeps of a child
- * thread it cannot place yet. Many more than a subagent says in the moment
- * between its thread starting and the call that started it being reported;
- * a bound so a thread that is never placed cannot grow without end. A thread
- * that says more is given up (`abandoned`).
- */
-const HELD_LIMIT = 1000;
-
-const SUBAGENT_TURN_UNKNOWN =
-	"このサブエージェントがどのターンを実行中か Codex がまだ伝えていないため、中断する対象がありません。";
-
-/** JSON-RPC's own "method not found". */
-const METHOD_NOT_FOUND = -32601;
-
-/** DevHub's id for a user message it writes: whom for, then its own count (`devhub-person-3`). */
-const USER_MESSAGE_ID = new RegExp(
-	`^devhub-(${SENT_ORIGINS.join("|")})-(\\d+)$`,
-);
-
-/** Whom DevHub sent a user message for, by the id it gave it (`USER_MESSAGE_ID`). */
-function sentOrigin(match: RegExpExecArray): SentOrigin {
-	const origin = match[1];
-	if (!isSentOrigin(origin))
-		throw new Error(`${match[0]} names no origin DevHub sends for`);
-	return origin;
-}
-
-/**
- * The skill names words mention: each `$name` that starts a word, without
- * the punctuation a sentence puts after it.
- */
-function mentions(text: string): ReadonlySet<string> {
-	return new Set(
-		[...text.matchAll(/(?:^|\s)\$([\w:-]+(?:\.[\w:-]+)*)/gu)].map(
-			(match) => match[1]!,
-		),
-	);
-}
-
-/** A request the server made that DevHub is showing, and how each answer is spelled. */
+/** A request the server made that DevHub is showing. */
 interface OpenRequest {
 	readonly rpcId: RpcId;
 	/** The thread whose turn asked: the request ends with that turn. */
 	readonly thread: string;
-	readonly respond: (answer: RequestAnswer) => JsonValue;
 	/** For questions: the person's answer, as the reply DevHub wrote says it. */
-	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
-}
-
-/**
- * How a request answered by filling something in — questions, an
- * elicitation's form — is answered, and, for questions, how the answer reads
- * back.
- */
-interface FormReply {
-	readonly build: (
-		values: Extract<RequestAnswer, { kind: "answers" }>["values"],
-	) => JsonValue;
 	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
@@ -459,56 +279,8 @@ interface FormReply {
  */
 const LIST_EVERY_MODEL = { includeHidden: true } as const;
 
-interface Chosen {
-	model: string | undefined;
-	effort: string | undefined;
-	mode: string | undefined;
-}
-
-interface ThreadDefaults {
-	readonly model: string;
-	readonly effort: string | undefined;
-	readonly mode: string | undefined;
-	readonly cwd: string;
-}
-
-interface Tokens {
-	readonly input: number;
-	readonly output: number;
-	readonly cached: number;
-}
-
-const COLLAB_TITLES: Readonly<Record<string, string>> = {
-	spawnAgent: "サブエージェントを始める",
-	sendInput: "サブエージェントにメッセージを送る",
-	resumeAgent: "サブエージェントを再開する",
-	wait: "サブエージェントを待つ",
-	closeAgent: "サブエージェントを閉じる",
-	sendMessage: "サブエージェントにメッセージを送る",
-	followupTask: "サブエージェントに続きのタスクを渡す",
-	interruptAgent: "サブエージェントを中断する",
-	listAgents: "サブエージェントの一覧",
-};
-
 function rpcKey(id: RpcId): string {
 	return JSON.stringify(id);
-}
-
-function firstLine(text: string): string {
-	const line = text.split("\n", 1)[0] ?? "";
-	return line.length > 80 ? `${line.slice(0, 79)}…` : line;
-}
-
-/** How to sign Codex in again, in its documented command. */
-const CODEX_SIGN_IN =
-	"このエージェントのマシンのターミナルで `codex login` を実行してサインインし、もう一度試してください。";
-
-/**
- * The line the host puts in the journal between the server a `/resume`
- * stopped and the one it started for `thread` (`resumeSession`).
- */
-export function resumeMark(thread: string): string {
-	return JSON.stringify({ type: "devhub_resume", session: thread });
 }
 
 /**
@@ -535,26 +307,19 @@ export function openElsewhere(message: string): string {
  * conversation's stays.
  */
 interface ServerScope {
-	/**
-	 * The messages written and not yet taken, by the call that wrote each,
-	 * with the thread it went to and, once app-server has answered the call,
-	 * the turn it went to: the `turn/completed` of that turn answers it,
-	 * whether or not its item came back.
-	 */
-	readonly sending: Map<
-		string,
-		{
-			readonly thread: string;
-			readonly message: SendingMessage;
-			turn: string | undefined;
-		}
-	>;
-	readonly open: Map<RequestId, OpenRequest>;
+	/** What it asked the person and DevHub has not answered, or it has not said it took the answer of. */
+	readonly open: OpenRequests<OpenRequest>;
 	readonly responded: Set<string>;
 	readonly calls: Map<string, ClientMethod>;
 	/** The `config/mcpServer/reload` calls Codex has not answered, by id. */
 	readonly reloads: Set<string>;
-	mcpPages: CodexMcpServer[];
+	/**
+	 * The MCP servers being listed, one list at a time (`askMcpServers`): the
+	 * pages of it so far, and whether they were asked for again meanwhile.
+	 */
+	mcpListing:
+		| { readonly pages: readonly CodexMcpServer[]; again: boolean }
+		| undefined;
 	readonly sentMethods: Set<string>;
 	/** `thread/revert` requests DevHub made, by id: the turn each takes back from. */
 	readonly reverts: Map<string, string>;
@@ -562,73 +327,43 @@ interface ServerScope {
 	readonly switches: Set<string>;
 	/** `turn/interrupt` requests DevHub made, by id: the thread each interrupts. */
 	readonly interrupts: Map<string, string>;
+	/** The turn of the conversation's thread asked to stop, unless app-server refused. */
+	stopping: string | undefined;
 	runningTurn: string | undefined;
-	/** The turn each child thread is running, while it runs one. */
-	readonly childTurns: Map<string, string>;
-	/** Child threads app-server says the person may start and steer turns of. */
-	readonly directInput: Set<string>;
-	/**
-	 * What child threads said before DevHub knew which call started them, by
-	 * thread, to be drawn once each is linked (`link`): each item's latest
-	 * word and each turn's start and end, in the order first said, at most
-	 * `HELD_LIMIT` of them a thread. Deltas are not kept: the item's
-	 * completion carries what they add up to.
-	 */
-	readonly held: Map<string, Map<string, () => void>>;
-	/**
-	 * Child threads that said more than `HELD_LIMIT` before being placed:
-	 * what they say is not drawn, even once the call that started one is
-	 * named, since part of it is gone. One warning says so.
-	 */
-	readonly abandoned: Set<string>;
-	/** Running tools and streaming messages, by thread: a thread runs one turn at a time. */
-	readonly unfinished: Map<string, Set<EntryId>>;
-	/**
-	 * What `model/list` said: the pages so far while it is still listing,
-	 * every model once the last page is in, or why it could not list them.
-	 * Hidden models are listed too, since a thread may be on one (a resumed
-	 * thread keeps the model it was on); the picker offers them only then.
-	 */
-	listing:
-		| {
-				readonly state: "listing" | "listed";
-				readonly models: readonly ModelChoice[];
-		  }
-		| { readonly state: "failed"; readonly why: string };
 }
 
-function newServerScope(): ServerScope {
+function newServerScope(writer: TranscriptWriter): ServerScope {
 	return {
-		sending: new Map(),
-		open: new Map(),
+		open: new OpenRequests(writer),
 		responded: new Set(),
 		calls: new Map(),
 		reloads: new Set(),
-		mcpPages: [],
+		mcpListing: undefined,
 		sentMethods: new Set(),
 		reverts: new Map(),
 		switches: new Set(),
 		interrupts: new Map(),
+		stopping: undefined,
 		runningTurn: undefined,
-		childTurns: new Map(),
-		directInput: new Set(),
-		held: new Map(),
-		abandoned: new Set(),
-		unfinished: new Map(),
-		listing: {
-			state: "listing",
-			models: [],
-		},
 	};
 }
 
 export class CodexAdapter implements ProtocolAdapter {
-	/** The adapter's own fold of what it emits: what it reads its next steps from. */
-	private readonly fold = new TranscriptFold();
-	/** An earlier call threw; the bookkeeping may be half-updated. */
-	private spent = false;
-	/** The conversation is broken (signed out, refused, or a failure it reported). */
-	private broken = false;
+	private readonly asides = new AsideThreads({
+		write: (line) => this.writer.write(line),
+		answered: (id, outcome) =>
+			this.writer.emit({ type: "aside-answer", id, outcome }),
+		reader: () => this.reader,
+	});
+	private readonly writer = new TranscriptWriter({
+		agent: () => AGENT,
+		program: () => this.codexName,
+		adapter: () => AGENT,
+		noticeId: () => entryId(`notice/${(this.noticeCount += 1)}`),
+		mcp: () => this.mcpState(),
+		asked: () => this.asked(),
+		waits: () => this.sends.waiting,
+	});
 	private version: string | undefined;
 	/**
 	 * How many times app-server was started again (Restart session). A new
@@ -640,7 +375,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * What DevHub knows of the app-server running now; a new one replaces
 	 * this whole (`takeRestart`).
 	 */
-	private server = newServerScope();
+	private server = newServerScope(this.writer);
 	/** app-server was started again and its thread is not open yet: the thread DevHub draws is resumed, not drawn again. */
 	private reopening = false;
 	/**
@@ -654,28 +389,8 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	// What DevHub said (from `sent`), and the counters `encode` draws ids from.
 	private nextRpcId = 0;
-	private nextUserMessage = 0;
-	/**
-	 * The conversation's messages each turn of its thread took in and has not
-	 * ended yet, by the turn: handed back as an item of it, or written to it
-	 * (`answerSent`). The turn's end answers them (`TurnEndEntry.answers`).
-	 */
-	private readonly turnSends = new Map<string, string[]>();
-	private readonly chosen: Chosen = {
-		model: undefined,
-		effort: undefined,
-		mode: undefined,
-	};
-	/**
-	 * The model the main thread's running turn was rerouted to
-	 * (`model/rerouted`), shown as the session's model in place of the one it
-	 * was asked for. It belongs to that turn: the next `turn/start` and a model
-	 * chosen here both drop it, and the turn that is rerouted again says so again.
-	 */
-	private rerouted: string | undefined;
-
 	// What the server said (from `received`).
-	private mainThread: string | undefined;
+	private mainThread: SessionId | undefined;
 	/**
 	 * Whether Codex keeps the main thread, so a server started again can go
 	 * on with it (`thread/resume`): it was opened from what Codex keeps (a
@@ -690,29 +405,23 @@ export class CodexAdapter implements ProtocolAdapter {
 	private historyMode: ThreadFacts["historyMode"] | undefined;
 	/** The main thread's turns, each by the first message the person sent in it. */
 	private readonly turnMessages = new Map<string, EntryId>();
-	/**
-	 * The end of the last main-thread turn, when the plan's usage limit
-	 * stopped it and no rate limit known then was used up: the rate limits
-	 * Codex reports before the next turn starts say when it resets.
-	 */
-	private unresetLimit: EntryId | undefined;
-	private defaults: ThreadDefaults | undefined;
-	/** The skills `skills/list` named for the thread's directory; none until it answers. */
-	private skills: readonly SkillChoice[] = [];
-	/**
-	 * The MCP servers the last full `mcpServerStatus/list` named; undefined
-	 * until one has. The pages of one still listing are `mcpPages`.
-	 */
-	private mcpServers: readonly CodexMcpServer[] | undefined;
-	/** The last MCP request of the person's Codex refused (`McpState.failure`). */
-	private mcpFailure: string | undefined;
-	/** Child thread → the tool entry that started it. */
-	private readonly threadParents = new Map<string, EntryId>();
-	/** When each item started, by app-server's clock, as `item/started` said. */
-	private readonly itemTimes = new Map<EntryId, number>();
-	private readonly threadLabels = new Map<string, string>();
-	private readonly commandOutput = new Map<EntryId, string>();
-	private readonly fileChanges = new Map<EntryId, readonly FileChange[]>();
+	/** The reset of the limit the main thread's last turn stopped at, which Codex may say only after the turn. */
+	/** The servers the last full `mcpServerStatus/list` named; the pages of one still listing are `mcpListing`. */
+	private readonly mcp = new McpReport(codexMcpServer);
+	private readonly session = new CodexSession(this.writer);
+	private readonly sends = new CodexSentMessages(
+		this.writer,
+		() => this.mainThread,
+	);
+	private readonly children = new ChildThreads(
+		this.writer,
+		() => this.mainThread,
+	);
+	private readonly items = new DrawnItems(
+		this.writer,
+		this.children,
+		(key, text) => this.readPast(key, text, undefined),
+	);
 	private noticeCount = 0;
 	/**
 	 * The automatic approval reviews under way, by thread: started, not yet
@@ -721,54 +430,37 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * its completion draws.
 	 */
 	private readonly reviewing = new Map<string, Set<string>>();
-	/** The keys of the notices said once (`noticeOnce`). */
-	private readonly said = new Set<string>();
-	private total: Tokens | undefined;
-	private totalAtTurnStart: Tokens | undefined;
-	private usage: Usage | undefined;
-
-	// What the current call produced.
-	private events: ConversationEvent[] = [];
-	private writes: string[] = [];
+	/** What the thread had used when the turn running began. */
+	private usedAtTurnStart: Usage | undefined;
 
 	constructor(private readonly options: CodexAdapterOptions) {}
 
-	get transcript(): Transcript {
-		return this.fold.snapshot();
+	get fold(): TranscriptFold {
+		return this.writer.fold;
 	}
 
-	/** The transcript now, to read at once (`TranscriptFold.current`). */
-	private get current(): Transcript {
-		return this.fold.current;
+	get transcript(): Transcript {
+		return this.writer.transcript;
 	}
 
 	// -------------------------------------------------------------------------
 	// The port.
 
 	opening(): readonly string[] {
-		return this.lines(() => this.initialize());
+		return this.writer.lines(() => this.initialize());
 	}
 
 	/** The handshake's first link, for the first server and each one started again. */
 	private initialize(): void {
-		this.call("initialize", {
-			clientInfo: {
-				name: "devhub",
-				title: "DevHub",
-				version: this.options.clientVersion,
-			},
-			// The stable surface only: it is the one the vendored types describe.
-			capabilities: { experimentalApi: false, requestAttestation: false },
-		} satisfies InitializeParams);
+		this.call(
+			"initialize",
+			codexInitialize(this.options.clientVersion, this.options.profiles?.()),
+		);
 	}
 
 	encode(command: ConversationCommand): readonly string[] {
-		return this.lines(() => {
-			if (this.broken) {
-				throw new Error(
-					"the Codex conversation is broken and takes no more commands",
-				);
-			}
+		return this.writer.lines(() => {
+			this.writer.refuseIfBroken();
 			switch (command.kind) {
 				case "send":
 					return this.send(command.text, command.images, command.origin);
@@ -783,16 +475,38 @@ export class CodexAdapter implements ProtocolAdapter {
 					// one runs at most `yield_time_ms` (30 s at most) before its
 					// call returns and it goes on as a background terminal by
 					// itself. Nothing is offered (`foregroundTasks` stays empty).
-					throw new Error(
-						"Codex's app-server has no way to move a running command to the background",
-					);
+					return neverWritten(command);
 				case "answer":
 					return this.answer(command.request, command.answer);
 				case "mcp":
 					return this.mcpRequest(command.request);
 				case "goal":
 					return this.goalRequest(command.request);
+				case "aside":
+					return this.askAside(command);
 			}
+		});
+	}
+
+	/** Ask a side question on a fork of the main thread (`AsideThreads`). */
+	private askAside({
+		id,
+		question,
+		history,
+	}: Extract<ConversationCommand, { kind: "aside" }>): void {
+		const thread = this.resumable(this.mainThread);
+		if (thread === undefined)
+			throw new Refusal(
+				"Codex keeps nothing of a thread that has had no turn, so there is nothing to fork",
+				ASIDE_NOTHING_YET,
+			);
+		const { model, effort } = this.writer.current.session;
+		this.asides.ask(id, {
+			thread,
+			cwd: this.writer.current.session.cwd ?? this.options.cwd,
+			model: model.current,
+			effort: effort.current,
+			message: asideMessage(question, history, "read"),
 		});
 	}
 
@@ -815,7 +529,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		const threadId = this.mainThread;
 		if (
 			request.action === "clear" ||
-			(request.action === "set" && this.current.goal !== undefined)
+			(request.action === "set" && this.writer.current.goal !== undefined)
 		) {
 			this.call("thread/goal/clear", {
 				threadId,
@@ -840,20 +554,30 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * The call that carries an MCP request: `mcpServerStatus/list` for the
 	 * thread, or `config/mcpServer/reload`, which reconnects every server
 	 * with the configuration as it is now — Codex has no request that
-	 * reconnects one. An action not offered for that server now is DevHub's
-	 * bug: the panel draws only the offered.
+	 * reconnects one.
 	 */
 	private mcpRequest(request: McpRequest): void {
-		if (request.action === "refresh") return this.listMcpServers(undefined);
-		const server = this.current.mcp.servers?.find(
-			(each) => each.name === request.server,
-		);
-		if (server === undefined || !server.actions.includes(request.action)) {
-			throw new Error(
-				`${request.action} is not offered for the MCP server ${request.server} now`,
-			);
-		}
+		if (request.action === "refresh") return this.askMcpServers();
 		this.call("config/mcpServer/reload", undefined);
+	}
+
+	/**
+	 * Ask how the MCP servers stand now, one list at a time: a list comes in
+	 * pages, and two at once would be mixed. Asked while one is on its way,
+	 * they are asked again once it is in, since it may have been read before
+	 * what they are asked about (a reload) was done.
+	 */
+	private askMcpServers(): void {
+		if (this.server.mcpListing === undefined)
+			return this.listMcpServers(undefined);
+		this.server.mcpListing.again = true;
+	}
+
+	/** The list on its way is over: asked again if it was asked for meanwhile. */
+	private endMcpListing(): void {
+		const again = this.server.mcpListing?.again === true;
+		this.server.mcpListing = undefined;
+		if (again) this.listMcpServers(undefined);
 	}
 
 	private listMcpServers(cursor: string | undefined): void {
@@ -867,31 +591,27 @@ export class CodexAdapter implements ProtocolAdapter {
 	configure(which: SettingName, id: string): AdapterStep {
 		// Checked before the step, so a choice DevHub should not have offered
 		// is refused and leaves the adapter as it was, not spent.
-		this.refuseIfSpent();
+		this.writer.refuseIfSpent();
 		if (
 			!this.sessionFacts()[which].choices.some((choice) => choice.id === id)
 		) {
 			throw new Error(`${id} is not a ${which} this Codex offers`);
 		}
-		return this.step(undefined, () => {
-			this.choose(which, id);
+		return this.writer.step(undefined, () => {
+			this.session.choose(which, id);
 			this.publishSession();
 		});
 	}
 
 	rewind(message: EntryId): RewindPlan {
-		const lines = this.lines(() => {
-			if (this.broken) {
-				throw new Error(
-					"the Codex conversation is broken and takes no more commands",
-				);
-			}
+		const lines = this.writer.lines(() => {
+			this.writer.refuseIfBroken();
 			if (this.mainThread === undefined || this.historyMode !== "paginated") {
 				throw new Error(
 					`${this.codexName} cannot take back a turn of this thread: only a paginated thread can be reverted`,
 				);
 			}
-			if (!rewindTargets(this.current).has(message)) {
+			if (!rewindTargets(this.writer.current).has(message)) {
 				throw new Error(
 					`${message} is not a message the conversation can be rewound to now`,
 				);
@@ -925,30 +645,21 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * read-only, until this Agent was stopped. A server started again holds
 	 * only the thread it opens.
 	 */
-	resumeSession(session: string, history: readonly string[]): RewindPlan {
+	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
 		if (history.length > 0) {
 			throw new Error(
 				"Codex hands back a thread's past itself: a resume takes no history",
 			);
 		}
-		this.refuseIfSpent();
-		const { state, requests } = this.current;
-		if (
-			this.broken ||
-			this.mainThread === undefined ||
-			state.phase !== "ready" ||
-			state.turn !== "none" ||
-			requests.length > 0
-		) {
-			throw new Error(
-				"the Codex conversation is not idle, so it cannot go on with another thread now",
-			);
-		}
+		this.writer.refuseIfSpent();
+		this.writer.refuseUnlessIdle("go on with another thread");
+		if (this.mainThread === undefined)
+			throw new Error("Codex has no thread open to go on from");
 		return { kind: "restart", session: [], mark: [resumeMark(session)] };
 	}
 
 	restart(): RewindPlan & { readonly kind: "restart" } {
-		this.refuseIfSpent();
+		this.writer.refuseIfSpent();
 		// A conversation app-server stopped (signed out, a refused handshake)
 		// is the one a restart is most for: the new server's start ends it.
 		// app-server takes no thread on its command line: the new one is
@@ -957,19 +668,22 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	sent(line: string, at?: number): AdapterStep {
-		return this.step(at, () => this.noteSent(line));
+		return this.writer.step(at, () => this.noteSent(line));
 	}
 
 	received(line: string, at?: number): AdapterStep {
-		return this.step(at, () => {
-			// A stopped conversation reads nothing but a new server's start.
-			try {
-				if (!this.broken || line === RESTART_MARK) this.dispatch(line);
-				this.reportBackground();
-			} catch (error: unknown) {
-				if (!(error instanceof TranscriptInvariantError)) throw error;
-				this.invariantBroken(line, error);
+		return this.writer.read(line, at, () => {
+			const ending = overOf(line);
+			// A stopped conversation reads nothing but its server's end, and a
+			// new one's start.
+			const mark = markOf(line);
+			if (ending !== undefined) this.takeEnded(ending);
+			else if (mark?.type === "devhub_restart") this.takeRestart(undefined);
+			else if (!this.writer.broken) {
+				if (mark?.type === "devhub_resume") this.takeRestart(mark.session);
+				else this.dispatch(line);
 			}
+			this.children.report();
 		});
 	}
 
@@ -977,118 +691,22 @@ export class CodexAdapter implements ProtocolAdapter {
 	// Call plumbing.
 
 	/**
-	 * A line whose events do not fold into the transcript (its invariants,
-	 * `TranscriptInvariantError`): what it carried before the break stands,
-	 * the rest of it is skipped, and the conversation goes on — logged every
-	 * time, said in the transcript once per kind of line, as Claude's
-	 * adapter does (`oddity`). Never silent, never the conversation's end.
-	 */
-	private invariantBroken(line: string, error: TranscriptInvariantError): void {
-		let kind = "line";
-		let raw: JsonValue | undefined = line.slice(0, 2000);
-		try {
-			const parsed = JSON.parse(line) as unknown;
-			if (
-				typeof parsed === "object" &&
-				parsed !== null &&
-				!Array.isArray(parsed)
-			) {
-				const message = parsed as Record<string, unknown>;
-				raw = parsed as JsonValue;
-				const named = message["method"] ?? message["type"];
-				kind =
-					typeof named === "string"
-						? named
-						: message["id"] === undefined
-							? "line"
-							: "reply";
-			}
-		} catch {
-			// Not JSON: said as a line.
-		}
-		console.warn(
-			`[devhub] ${this.codexName}: a "${kind}" line does not fold into the transcript, skipped; the conversation goes on: ${error.message}`,
-		);
-		const key = `invariant/${kind}`;
-		if (this.said.has(key)) return;
-		this.said.add(key);
-		this.notice(
-			"warning",
-			NOTICE_WORDS.skipped(AGENT),
-			`${this.codexName} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`,
-			raw,
-			null,
-			undefined,
-			true,
-		);
-	}
-
-	private refuseIfSpent(): void {
-		if (this.spent) {
-			throw new Error(
-				"this Codex adapter is spent: an earlier line broke it, and it takes nothing further",
-			);
-		}
-	}
-
-	/** Runs one call. A throw leaves the adapter spent, since its bookkeeping may be half-updated. */
-	/**
-	 * The instant of the line being folded, in ms since the epoch: the CLI's
-	 * own time for it if it gave one, else when DevHub read or wrote it;
-	 * undefined for a line read back that carries no time. What an instant in
-	 * the transcript is taken from, and nothing else is.
-	 */
-	private lineAt: number | undefined;
-
-	private step(at: number | undefined, work: () => void): AdapterStep {
-		this.refuseIfSpent();
-		this.spent = true;
-		this.events = [];
-		this.writes = [];
-		this.lineAt = at;
-		work();
-		this.publishMcp();
-		this.spent = false;
-		return { events: this.events, replies: this.writes };
-	}
-
-	/**
-	 * The MCP servers as they stand after a step, emitted when that is news.
+	 * The MCP servers as they stand (`TranscriptWriterOptions.mcp`).
 	 * A reload DevHub asked for and Codex has not answered is working on
 	 * every server, since it reconnects them all.
 	 */
-	private publishMcp(): void {
+	private mcpState(): McpState {
 		const reloading = this.server.reloads.size > 0;
-		const servers = this.mcpServers?.map(codexMcpServer);
-		const mcp: McpState = {
-			servers,
-			pluginErrors: [],
-			working: reloading
-				? (servers ?? []).map((server) => ({
-						server: server.name,
-						action: "reconnect" as const,
-					}))
-				: [],
-			failure: this.mcpFailure,
-		};
-		if (JSON.stringify(mcp) === JSON.stringify(this.current.mcp)) return;
-		this.emit({ type: "mcp", mcp });
-	}
-
-	/**
-	 * `encode` and `opening`: lines only. Nothing is emitted, and nothing moves
-	 * but the id counters, and those only after every check has passed — so a
-	 * refused command (DevHub's own bug) leaves the adapter as it was, not spent.
-	 */
-	private lines(work: () => void): readonly string[] {
-		this.refuseIfSpent();
-		this.events = [];
-		this.writes = [];
-		work();
-		if (this.events.length > 0) {
-			throw new Error("encoding a Codex command produced events");
-		}
-		return this.writes;
+		return this.mcp.state(
+			(servers) =>
+				reloading
+					? servers.map((server) => ({
+							server: server.name,
+							action: "reconnect" as const,
+						}))
+					: [],
+			[],
+		);
 	}
 
 	/**
@@ -1097,7 +715,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	 */
 	private get reader(): Reader {
 		return new Reader(this.version, (path, detail) =>
-			this.noticeOnce(
+			this.writer.noticeOnce(
 				`drift/${path.replace(/\[\d+\]/gu, "[]")}`,
 				"info",
 				NOTICE_WORDS.unread(AGENT),
@@ -1116,7 +734,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		text: string,
 		raw: JsonValue | undefined,
 	): void {
-		this.noticeOnce(
+		this.writer.noticeOnce(
 			`past/${key}`,
 			"warning",
 			NOTICE_WORDS.unread(AGENT),
@@ -1125,160 +743,14 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** Every event goes through here, so the adapter's own copy is the fold's. */
-	private emit(event: ConversationEvent): void {
-		this.fold.apply(event);
-		this.events.push(event);
-		// The fold's ledger broke and was rebuilt (`ledgerBreakSaying`):
-		// logged and said every time.
-		for (const broke of this.fold.takeLedgerBreaks()) {
-			console.warn(`[devhub] ${this.codexName}: ${broke}`);
-			this.notice(
-				"error",
-				NOTICE_WORDS.ledgerBroke(AGENT),
-				`${this.codexName}: ${broke}`,
-				undefined,
-			);
-		}
-	}
-
-	private entry(id: EntryId): TranscriptEntry | undefined {
-		return this.fold.entry(id);
-	}
-
-	private setState(state: ConversationState): void {
-		this.emit({
-			type: "state",
-			state,
-			...(this.lineAt === undefined ? {} : { at: this.lineAt }),
-		});
-	}
-
-	/**
-	 * Whether a turn is under way on the conversation's thread: one
-	 * app-server started, or a message written to it that the end of no turn
-	 * has answered yet.
-	 */
-	private turnState(): "none" | "running" {
-		const written = [...this.server.sending.values()].some(
-			(each) => each.thread === this.mainThread,
-		);
-		return this.server.runningTurn !== undefined || written
-			? "running"
-			: "none";
+	/** The turn on the conversation's thread: one app-server started, or none. */
+	private turnNow(): void {
+		this.writer.turnNow(this.server.runningTurn !== undefined);
 	}
 
 	/** The turn state again, after a write or a refusal, while the conversation is ready and not being taken back. */
 	private publishTurn(): void {
-		const { state } = this.current;
-		if (state.phase !== "ready" || state.turn === "rewinding") return;
-		const turn = this.turnState();
-		if (state.turn !== turn) this.setState({ phase: "ready", turn });
-	}
-
-	/**
-	 * A turn of the conversation's thread ended: each message written to it
-	 * that app-server never handed back as an item is answered all the same,
-	 * drawn as the person's words where it was sending.
-	 */
-	private answerSent(threadId: string, turn: string): void {
-		if (threadId !== this.mainThread) return;
-		let answered = false;
-		const late: string[] = [];
-		for (const [call, each] of this.server.sending) {
-			if (each.thread !== threadId || each.turn !== turn) continue;
-			this.server.sending.delete(call);
-			answered = true;
-			this.emit({
-				type: "entry",
-				entry: {
-					kind: "user",
-					id: entryId(`${threadId}/sent/${each.message.id}`),
-					parent: null,
-					text: each.message.text,
-					images: each.message.images,
-					origin: each.message.origin,
-					rewindable: false,
-					send: each.message.id,
-				},
-			});
-			this.tookIn(turn, each.message.id);
-			late.push(each.message.id);
-		}
-		if (answered) this.emitSending();
-		// Its turn ended already (`turn/completed` came before the answer to
-		// the call that wrote it): that end answered it too.
-		const ended = this.entry(entryId(`${threadId}/turn/${turn}`));
-		if (ended?.kind === "turn-end" && late.length > 0) {
-			this.turnSends.delete(turn);
-			this.emit({
-				type: "entry",
-				entry: { ...ended, answers: [...ended.answers, ...late] },
-			});
-		}
-	}
-
-	/** Turn `turn` of the conversation's thread took in message `send`. */
-	private tookIn(turn: string, send: string): void {
-		const sends = this.turnSends.get(turn);
-		if (sends === undefined) this.turnSends.set(turn, [send]);
-		else sends.push(send);
-	}
-
-	/** Whether app-server is compacting the conversation now, which only a turn running does. */
-	private setCompacting(compacting: boolean): void {
-		const { state } = this.current;
-		if (compacting && (state.phase !== "ready" || state.turn !== "running"))
-			return;
-		if (this.current.compacting !== compacting)
-			this.emit({ type: "compacting", compacting });
-	}
-
-	/**
-	 * Says `words` in the transcript. `said` is the program's account of it
-	 * (DevHub's own, or Codex's text) and `raw` the event: the notice's
-	 * detail, never drawn; `said` is logged unless it is only information.
-	 */
-	private notice(
-		level: "info" | "warning" | "error",
-		words: NoticeWords,
-		said: string | undefined,
-		raw?: JsonValue,
-		parent: EntryId | null = null,
-		id: EntryId = entryId(`notice/${(this.noticeCount += 1)}`),
-		/** The caller logged it already, in its own words. */
-		logged = false,
-	): void {
-		if (said !== undefined && level !== "info" && !logged)
-			console.warn(`[devhub] ${said}`);
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "notice",
-				id,
-				parent,
-				level,
-				text: words.text,
-				...(words.quoted === undefined ? {} : { quoted: words.quoted }),
-				detail: noticeDetail(said, raw),
-			},
-		});
-	}
-
-	/**
-	 * A notice said once per `key` for the adapter's life: news that every
-	 * message carrying it would otherwise repeat, a flood saying one thing.
-	 */
-	private noticeOnce(
-		key: string,
-		level: "info" | "warning" | "error",
-		words: NoticeWords,
-		said: string | undefined,
-		raw: JsonValue | undefined,
-	): void {
-		if (this.said.has(key)) return;
-		this.said.add(key);
-		this.notice(level, words, said, raw);
+		if (isUp(this.writer.current.state)) this.turnNow();
 	}
 
 	private get codexName(): string {
@@ -1293,7 +765,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.nextRpcId += 1;
 		// A request that takes no params (`config/mcpServer/reload`) is sent
 		// without them.
-		this.writes.push(
+		this.writer.write(
 			JSON.stringify(
 				params === undefined ? { id, method } : { id, method, params },
 			),
@@ -1306,45 +778,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	private respond(id: RpcId, result: unknown): void {
-		this.writes.push(JSON.stringify({ id, result }));
-	}
-
-	/**
-	 * The conversation's messages written and not yet taken, as the transcript
-	 * shows them sending: those to its own thread, not to a subagent's.
-	 */
-	private emitSending(): void {
-		this.emit({
-			type: "sending",
-			sending: [...this.server.sending.values()].flatMap((each) =>
-				each.thread === this.mainThread ? [each.message] : [],
-			),
-		});
-	}
-
-	/**
-	 * The conversation's messages sending that will never be answered —
-	 * the one `call` wrote, or every one — named (`Transcript.dropped`).
-	 * A subagent's are not the conversation's.
-	 */
-	private dropSending(call: string | undefined, reason: DropReason): void {
-		const sends = [...this.server.sending].flatMap(([key, each]) =>
-			each.thread === this.mainThread && (call === undefined || key === call)
-				? [each.message.id]
-				: [],
-		);
-		// Every one: and those a turn took in that will never end now.
-		if (call === undefined) {
-			for (const taken of this.turnSends.values()) sends.push(...taken);
-			this.turnSends.clear();
-		}
-		if (sends.length > 0) this.emit({ type: "dropped", sends, reason });
-	}
-
-	/** The message DevHub wrote that entry `id` was drawn as, if it was drawn as one. */
-	private drawnSend(id: EntryId): string | undefined {
-		const drawn = this.entry(id);
-		return drawn === undefined ? undefined : sendOf(drawn);
+		this.writer.write(JSON.stringify({ id, result }));
 	}
 
 	private noteSent(line: string): void {
@@ -1353,25 +787,24 @@ export class CodexAdapter implements ProtocolAdapter {
 			readonly method?: string;
 			readonly params?: unknown;
 		};
+		if (this.asides.wrote(message.id)) return;
 		if (message.method === undefined) {
 			if (message.id === undefined)
 				throw new Error(
 					`DevHub sent Codex a line with neither method nor id: ${line}`,
 				);
 			this.server.responded.add(rpcKey(message.id));
-			for (const request of this.server.open.values()) {
-				if (
-					request.answered !== undefined &&
-					rpcKey(request.rpcId) === rpcKey(message.id)
-				) {
-					this.emit({
-						type: "entry",
-						entry: request.answered(
-							(message as { readonly result?: JsonValue }).result ?? null,
-						),
-					});
-				}
-			}
+			const key = rpcKey(message.id);
+			const asked = this.server.open.find(
+				(request) => rpcKey(request.rpcId) === key,
+			);
+			if (asked?.held.answered !== undefined)
+				this.writer.emit({
+					type: "entry",
+					entry: asked.held.answered(
+						(message as { readonly result?: JsonValue }).result ?? null,
+					),
+				});
 			return;
 		}
 		const threadOpen =
@@ -1384,7 +817,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		// refused the one a `/resume` started it for.
 		if (message.method === "thread/resume" && threadOpen && !this.reopening) {
 			this.server.switches.add(rpcKey(message.id));
-			this.setState({ phase: "ready", turn: "rewinding" });
+			this.writer.setState({ phase: "ready", turn: "rewinding" });
 		}
 		const method = CLIENT_METHODS.find((known) => known === message.method);
 		if (method === undefined)
@@ -1395,63 +828,41 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (typeof message.id === "number")
 			this.nextRpcId = Math.max(this.nextRpcId, message.id + 1);
 		if (method === "turn/start" || method === "turn/steer") {
-			const params = message.params as TurnStartParams | TurnSteerParams;
-			const match = USER_MESSAGE_ID.exec(params.clientUserMessageId ?? "");
-			if (match !== null) {
-				this.nextUserMessage = Math.max(
-					this.nextUserMessage,
-					Number(match[2]) + 1,
-				);
-				// Sending until its item comes back, or its turn ends.
-				this.server.sending.set(rpcKey(message.id), {
-					thread: params.threadId,
-					turn: undefined,
-					message: {
-						id: match[0],
-						text: params.input
-							.flatMap((input) => (input.type === "text" ? [input.text] : []))
-							.join("\n"),
-						images: params.input.flatMap((input) =>
-							input.type === "image" && "url" in input
-								? [dataImage(input.url)]
-								: [],
-						),
-						origin: sentOrigin(match),
-					},
-				});
-				this.emitSending();
-				// A message written is a turn under way until the turn that
-				// answers it ends.
-				if (params.threadId === this.mainThread) this.publishTurn();
-			}
+			const params = message.params as TurnStart | TurnSteerParams;
+			const wrote = this.sends.wrote(rpcKey(message.id), params);
+			// A message written is a turn under way until the turn that
+			// answers it ends.
+			if (wrote && params.threadId === this.mainThread) this.publishTurn();
 		}
-		// The person's next MCP request: what the last one ended in has been
-		// read, and this one's outcome replaces it.
 		if (method === "config/mcpServer/reload") {
-			this.mcpFailure = undefined;
+			this.mcp.asked("change");
 			this.server.reloads.add(rpcKey(message.id));
+		}
+		if (
+			method === "mcpServerStatus/list" &&
+			this.server.mcpListing === undefined
+		) {
+			this.server.mcpListing = { pages: [], again: false };
+			this.mcp.asked("list");
 		}
 		if (method === "turn/interrupt") {
 			const params = message.params as TurnInterruptParams;
 			this.server.interrupts.set(rpcKey(message.id), params.threadId);
+			if (params.threadId === this.mainThread)
+				this.server.stopping = params.turnId;
 		}
 		if (method === "thread/revert") {
 			const params = message.params as ThreadRevertParams;
 			this.server.reverts.set(rpcKey(message.id), params.beforeTurnId);
-			this.setState({ phase: "ready", turn: "rewinding" });
+			this.writer.setState({ phase: "ready", turn: "rewinding" });
 		}
-		if (method === "turn/start") {
-			// What a turn was started with is what the next one starts with too.
-			const params = message.params as TurnStartParams;
-			this.rerouted = undefined;
-			if (params.model != null) this.chosen.model = params.model;
-			if (params.effort != null) this.chosen.effort = params.effort;
-			const mode = MODES.find(
-				(candidate) =>
-					candidate.approvalPolicy === params.approvalPolicy &&
-					candidate.sandboxPolicy.type === params.sandboxPolicy?.type,
+		if (method === "initialize")
+			this.session.greeted(
+				(message.params as InitializeParams).capabilities?.experimentalApi ===
+					true,
 			);
-			if (mode !== undefined) this.chosen.mode = mode.id;
+		if (method === "turn/start") {
+			this.session.turnStartedWith(message.params as TurnStart);
 			this.publishSession();
 		}
 	}
@@ -1465,18 +876,11 @@ export class CodexAdapter implements ProtocolAdapter {
 			message = decodeLine(this.reader, line);
 		} catch (error) {
 			if (!(error instanceof ProtocolMismatch)) throw error;
-			return this.readPast(
-				"line",
-				`${this.codexName} printed a line DevHub cannot read (${error.message}); DevHub read past it.`,
-				line.slice(0, 2000),
-			);
+			return this.writer.unreadable(line, error.message);
 		}
 		switch (message.kind) {
-			case "restart":
-				return this.takeRestart(undefined);
-			case "resume":
-				return this.takeRestart(message.thread);
 			case "response": {
+				if (this.asides.replied(message.id, { result: message.result })) return;
 				const method = this.replyTo(message.id, line);
 				if (method === undefined) return;
 				try {
@@ -1494,6 +898,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				}
 			}
 			case "error": {
+				if (this.asides.replied(message.id, { refused: message.message }))
+					return;
 				const method = this.replyTo(message.id, line);
 				if (method === undefined) return;
 				return this.onErrorResponse(
@@ -1505,6 +911,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			}
 			case "notification": {
+				if (this.asides.notified(message.method, message.params)) return;
 				const route = Object.hasOwn(this.notifications, message.method)
 					? this.notifications[message.method as NotificationMethod]
 					: undefined;
@@ -1512,11 +919,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				// content arrives as items; one DevHub does not know is said quietly,
 				// once per method, so a new one Codex sends often is not a flood.
 				if (route === undefined) {
-					return this.noticeOnce(
-						`method/${message.method}`,
-						"info",
-						NOTICE_WORDS.undrawn(AGENT),
-						`${this.codexName} reported \`${message.method}\``,
+					return this.writer.undrawn(
+						message.method,
 						JSON.parse(line) as JsonValue,
 					);
 				}
@@ -1534,6 +938,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				return;
 			}
 			case "request": {
+				if (this.asides.asks(message.params))
+					return this.refuse(message.id, message.method);
 				const route = Object.hasOwn(this.requests, message.method)
 					? this.requests[message.method as RequestMethod]
 					: undefined;
@@ -1561,31 +967,42 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The host stopped app-server and started it again: the conversation
-	 * stays, and nothing the server that was stopped had going goes on
-	 * (`restarted`). What DevHub kept about that server goes with it — its
-	 * requests, the calls DevHub made of it, the handshake — and the new one
-	 * is greeted afresh, as a reply, so a replay does not greet it twice.
+	 * The host stopped app-server and started it again
+	 * (`TranscriptWriter.programReplaced`). What DevHub kept about that server
+	 * goes with it — its requests, the calls DevHub made of it, the handshake —
+	 * and the new one is greeted afresh, as a reply, so a replay does not greet
+	 * it twice.
 	 *
 	 * The handshake then resumes the thread already drawn (Restart session),
 	 * or — `thread`, a `/resume` — the other thread, which is drawn in place
 	 * of this one once the new server hands it back.
 	 */
 	private takeRestart(thread: string | undefined): void {
-		this.turnOpen(false);
-		this.broken = false;
-		this.dropSending(undefined, "restart");
-		this.emit({ type: "restarted" });
-		if (thread === undefined)
-			this.notice("info", NOTICE_WORDS.restarted(), undefined, undefined);
-		this.processEnded();
+		this.writer.programReplaced(
+			thread === undefined ? "restart" : "resume",
+			() => this.newServer(),
+		);
+		this.asides.ended();
 		this.starts += 1;
 		this.reopening = thread === undefined;
 		this.resuming =
 			thread === undefined ? undefined : { to: thread, from: this.mainThread };
-		this.server = newServerScope();
-		this.setState({ phase: "ready", turn: "rewinding" });
 		this.initialize();
+	}
+
+	/** What DevHub knew of the app-server that went goes whole. */
+	private newServer(): void {
+		this.server = newServerScope(this.writer);
+		this.sends.forget();
+		this.session.serverReplaced();
+		this.children.serverReplaced();
+		this.items.serverReplaced();
+	}
+
+	/** app-server ended (`TranscriptWriter.programEnded`): the next one is greeted once it is started. */
+	private takeEnded(ending: HostEnding): void {
+		this.writer.programEnded(ending, () => this.newServer());
+		this.asides.ended();
 	}
 
 	/** A request of the server's, named apart from a request of an earlier server's with the same id. */
@@ -1617,21 +1034,14 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 				this.publishSession();
 				if (!this.server.sentMethods.has("initialized")) {
-					this.writes.push(JSON.stringify({ method: "initialized" }));
+					this.writer.write(JSON.stringify({ method: "initialized" }));
 				}
 				return this.callOnce("account/read", {} satisfies GetAccountParams);
 			}
 			case "account/read": {
 				const account = accountResponse(this.reader, result);
 				if (account.account === null && account.requiresOpenaiAuth) {
-					this.broken = true;
-					return this.setState({
-						phase: "broken",
-						failure: {
-							code: "not_signed_in",
-							detail: `${this.codexName} はサインインしていません。${CODEX_SIGN_IN}`,
-						},
-					});
+					return this.writer.notSignedIn(undefined, signInHow("codex"));
 				}
 				return this.openThread();
 			}
@@ -1650,38 +1060,41 @@ export class CodexAdapter implements ProtocolAdapter {
 			}
 			case "model/list": {
 				const page = modelListResponse(this.reader, result);
-				const models = [
-					...(this.server.listing.state === "failed"
-						? []
-						: this.server.listing.models),
-					...page.models,
-				];
+				this.session.modelsListed(page.models, page.next !== null);
 				if (page.next !== null) {
-					this.server.listing = { state: "listing", models };
 					return this.call("model/list", {
 						...LIST_EVERY_MODEL,
 						cursor: page.next,
 					} satisfies ModelListParams);
 				}
-				this.server.listing = { state: "listed", models };
 				return this.publishSession();
 			}
 			case "skills/list":
-				this.skills = skillsListResponse(this.reader, result);
+				this.session.skillsListed(skillsListResponse(this.reader, result));
 				return this.publishSession();
 			case "mcpServerStatus/list": {
 				const page = mcpServerStatusListResponse(this.reader, result);
-				this.server.mcpPages.push(...page.servers);
-				if (page.next !== null) return this.listMcpServers(page.next);
-				this.mcpServers = this.server.mcpPages;
-				this.server.mcpPages = [];
-				return;
+				// None is open for the second of two at once, which a journal from
+				// before they went one at a time can hold: it is one by itself.
+				const pages = [
+					...(this.server.mcpListing?.pages ?? []),
+					...page.servers,
+				];
+				if (page.next !== null) {
+					this.server.mcpListing = {
+						pages,
+						again: this.server.mcpListing?.again ?? false,
+					};
+					return this.listMcpServers(page.next);
+				}
+				this.mcp.listed(pages);
+				return this.endMcpListing();
 			}
 			case "config/mcpServer/reload":
 				// Done: how the servers stand now is asked again.
 				anyObjectResponse(this.reader, result);
 				this.server.reloads.delete(rpcKey(id));
-				return this.listMcpServers(undefined);
+				return this.askMcpServers();
 			case "thread/revert":
 				threadRevertResponse(this.reader, result);
 				return this.onReverted(id);
@@ -1693,7 +1106,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				return anyObjectResponse(this.reader, result);
 			case "thread/goal/clear":
 				if (!goalClearResponse(this.reader, result))
-					this.notice(
+					this.writer.notice(
 						"info",
 						NOTICE_WORDS.noGoalToClear(AGENT),
 						`${this.codexName} had no goal to clear`,
@@ -1708,12 +1121,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				// Codex took a turn on the thread (DevHub starts turns only on
 				// the main one): it keeps the thread from now on.
 				this.mainThreadKept = true;
-				const sent = this.server.sending.get(rpcKey(id));
-				if (sent === undefined) return;
-				sent.turn = turn;
-				// Its turn already ended (`turn/completed` came first).
-				if (this.entry(entryId(`${sent.thread}/turn/${turn}`)) !== undefined)
-					this.answerSent(sent.thread, turn);
+				this.sends.wentTo(rpcKey(id), turn);
 				return;
 			}
 		}
@@ -1731,7 +1139,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			method === "thread/resume" &&
 			this.server.switches.delete(rpcKey(id!))
 		) {
-			this.notice(
+			this.writer.notice(
 				"error",
 				openElsewhere(message) === ""
 					? NOTICE_WORDS.threadNotContinued(AGENT, message)
@@ -1739,14 +1147,14 @@ export class CodexAdapter implements ProtocolAdapter {
 				`${this.codexName} did not go on with the thread: ${message}`,
 				raw,
 			);
-			return this.setState({ phase: "ready", turn: this.turnState() });
+			return this.turnNow();
 		}
 		if (method === "thread/resume" && this.resuming !== undefined) {
 			// The server started for the other thread refused it: it goes on
 			// with the thread already drawn, as a restart's would.
 			const from = this.resumable(this.resuming.from);
 			this.resuming = undefined;
-			this.notice(
+			this.writer.notice(
 				"error",
 				openElsewhere(message) === ""
 					? NOTICE_WORDS.threadNotContinued(AGENT, message)
@@ -1757,33 +1165,21 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.reopening = true;
 			// The thread drawn had no turn (`resumable`): one of the server's
 			// own takes its place, as a restart's would.
-			if (from === undefined)
-				return this.call("thread/start", {
-					cwd: this.options.cwd,
-					...this.instructions(),
-				} satisfies ThreadStartParams);
-			return this.call("thread/resume", {
-				threadId: from,
-				cwd: this.options.cwd,
-				...this.instructions(),
-			} satisfies ThreadResumeParams);
+			if (from === undefined) return this.startThread();
+			return this.resumeThread(from);
 		}
 		switch (method) {
 			case "initialize":
 			case "thread/start":
 			case "thread/resume":
 			case "thread/fork":
-				this.broken = true;
-				return this.setState({
-					phase: "broken",
-					failure: {
-						code: "refused",
-						detail: `${method} failed: ${message} (${code})${openElsewhere(message)}`,
-					},
-				});
+				return this.writer.breaks(
+					"refused",
+					`${method} failed: ${message} (${code})${openElsewhere(message)}`,
+				);
 			case "account/read":
 				// The account is read only to say "sign in" early; the thread will say it too.
-				this.notice(
+				this.writer.notice(
 					"warning",
 					NOTICE_WORDS.accountUnread(AGENT, message),
 					`${this.codexName} could not read the account: ${message}`,
@@ -1791,16 +1187,16 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 				return this.openThread();
 			case "model/list":
-				this.server.listing = { state: "failed", why: message };
+				this.session.modelsUnlisted(message);
 				this.publishSession();
-				return this.notice(
+				return this.writer.notice(
 					"warning",
 					NOTICE_WORDS.modelsUnlisted(AGENT, message),
 					`${this.codexName} could not list its models: ${message}`,
 					raw,
 				);
 			case "skills/list":
-				return this.notice(
+				return this.writer.notice(
 					"warning",
 					NOTICE_WORDS.skillsUnlisted(AGENT, message),
 					`${this.codexName} could not list its skills: ${message}`,
@@ -1808,47 +1204,43 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			// Said in the MCP panel, where the request was made.
 			case "mcpServerStatus/list":
-				this.server.mcpPages = [];
-				this.mcpFailure = `MCP サーバーの一覧に失敗しました: ${message}`;
-				return;
+				this.mcp.refused(
+					"list",
+					`MCP サーバーの一覧に失敗しました: ${message}`,
+				);
+				return this.endMcpListing();
 			case "config/mcpServer/reload":
 				this.server.reloads.delete(rpcKey(id!));
-				this.mcpFailure = `MCP サーバーの再接続に失敗しました: ${message}`;
+				this.mcp.refused(
+					"change",
+					`MCP サーバーの再接続に失敗しました: ${message}`,
+				);
 				return;
 			case "thread/revert":
 				this.server.reverts.delete(rpcKey(id!));
-				this.notice(
+				this.writer.notice(
 					"error",
 					NOTICE_WORDS.undoRefused(AGENT, message),
 					`${this.codexName} did not undo the last turn: ${message}`,
 					raw,
 				);
-				return this.setState({ phase: "ready", turn: this.turnState() });
+				return this.turnNow();
 			case "turn/start":
-				this.dropSending(rpcKey(id!), "start_refused");
-				this.server.sending.delete(rpcKey(id!));
-				this.emitSending();
-				this.publishTurn();
-				return this.notice(
-					"error",
-					NOTICE_WORDS.turnNotStarted(AGENT, message),
-					`${this.codexName} did not start the turn: ${message}`,
-					raw,
-				);
 			case "turn/steer":
-				this.dropSending(rpcKey(id!), "steer_refused");
-				this.server.sending.delete(rpcKey(id!));
-				this.emitSending();
+				this.sends.refused(
+					rpcKey(id!),
+					`${this.codexName} が受け取らなかったため、送れませんでした: ${message}`,
+				);
 				this.publishTurn();
-				return this.notice(
-					"error",
+				return this.writer.notice(
+					"warning",
 					NOTICE_WORDS.messageRefused(AGENT, message),
-					`${this.codexName} did not take the message: ${message}`,
+					`${this.codexName} did not take the message (${method}): ${message}`,
 					raw,
 				);
 			case "thread/goal/set":
 			case "thread/goal/clear":
-				return this.notice(
+				return this.writer.notice(
 					"error",
 					NOTICE_WORDS.goalRefused(AGENT, message),
 					`${this.codexName} refused ${method}: ${message}`,
@@ -1857,7 +1249,8 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "turn/interrupt": {
 				const thread = this.server.interrupts.get(rpcKey(id!));
 				this.server.interrupts.delete(rpcKey(id!));
-				return this.notice(
+				if (thread === this.mainThread) this.server.stopping = undefined;
+				return this.writer.notice(
 					"error",
 					thread === this.mainThread
 						? NOTICE_WORDS.interruptRefused(AGENT, message)
@@ -1881,9 +1274,23 @@ export class CodexAdapter implements ProtocolAdapter {
 		return text === undefined ? {} : { developerInstructions: text };
 	}
 
+	/** What every way of opening a thread says. */
+	private openedWith() {
+		return { cwd: this.options.cwd, ...this.instructions() };
+	}
+
+	private startThread(): void {
+		this.call("thread/start", this.openedWith() satisfies ThreadStartParams);
+	}
+
+	private resumeThread(threadId: string): void {
+		this.call("thread/resume", {
+			threadId,
+			...this.openedWith(),
+		} satisfies ThreadResumeParams);
+	}
+
 	private openThread(): void {
-		const { cwd } = this.options;
-		const instructions = this.instructions();
 		// A server started again goes on with the thread already open, or
 		// the one a `/resume` started it for.
 		const resumeThreadId =
@@ -1903,20 +1310,12 @@ export class CodexAdapter implements ProtocolAdapter {
 			// thread's own; the parent is not touched.
 			this.call("thread/fork", {
 				threadId: forkThreadId,
-				cwd,
-				...instructions,
+				...this.openedWith(),
 			} satisfies ThreadForkParams);
 		} else if (resumeThreadId === undefined) {
-			this.call("thread/start", {
-				cwd,
-				...instructions,
-			} satisfies ThreadStartParams);
+			this.startThread();
 		} else {
-			this.call("thread/resume", {
-				threadId: resumeThreadId,
-				cwd,
-				...instructions,
-			} satisfies ThreadResumeParams);
+			this.resumeThread(resumeThreadId);
 		}
 	}
 
@@ -1943,26 +1342,25 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.mainThread = thread.id;
 		this.mainThreadKept = method !== "thread/start" || thread.turns.length > 0;
 		this.historyMode = thread.historyMode;
-		this.rerouted = undefined;
-		this.defaults = {
+		this.session.opened({
 			model: opened.model,
 			effort: opened.reasoningEffort ?? undefined,
 			mode: modeOf(opened.approvalPolicy, opened.sandbox),
 			cwd: opened.cwd,
-		};
+		});
 		this.publishSession();
 		// A thread opened has no goal until Codex says (a resumed one's comes
 		// right after, as `thread/goal/updated`).
-		if (this.current.goal !== undefined)
-			this.emit({ type: "goal", goal: undefined });
+		if (this.writer.current.goal !== undefined)
+			this.writer.emit({ type: "goal", goal: undefined });
 		// The thread a restarted server resumes is the one drawn already.
 		if (!this.reopening)
 			for (const turn of thread.turns) this.replayTurn(thread.id, turn);
 		this.reopening = false;
 		// Its history tells of no subagent running on this server now.
-		this.processEnded();
-		this.emitSending();
-		this.setState({ phase: "ready", turn: this.turnState() });
+		this.writer.workEnded();
+		this.sends.tellSending();
+		this.turnNow();
 		this.callOnce("model/list", LIST_EVERY_MODEL satisfies ModelListParams);
 		this.callOnce("skills/list", {
 			cwds: [opened.cwd],
@@ -1976,63 +1374,19 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * expected.
 	 */
 	private leaveThread(opened: ThreadOpened): void {
-		this.turnOpen(false);
-		this.reportBackground(() => false);
-		this.dropSending(undefined, "resume");
-		this.emit({ type: "session-switched", session: opened.thread.id });
-		this.server.sending.clear();
-		this.emitSending();
+		this.writer.sessionSwitched(opened.thread.id);
+		this.sends.forget();
 		this.turnMessages.clear();
 		this.server.runningTurn = undefined;
-		this.threadParents.clear();
-		this.threadLabels.clear();
-		this.server.held.clear();
-		this.server.abandoned.clear();
-		this.server.unfinished.clear();
-		this.commandOutput.clear();
-		this.fileChanges.clear();
-		this.total = undefined;
-		this.totalAtTurnStart = undefined;
-		this.usage = undefined;
-	}
-
-	/**
-	 * What works in the background, as the transcript has it, after each line:
-	 * every subagent running. Codex starts each on a thread of its own that
-	 * runs beside the turn that started it, and tells of no other background
-	 * task — a command it keeps running after its call has returned reports no
-	 * end, so it cannot be listed honestly. `keep` leaves out calls about to be
-	 * taken back.
-	 */
-	private reportBackground(
-		keep: (entry: TranscriptEntry) => boolean = () => true,
-	): void {
-		const tasks: RunningTask[] = this.current.entries.flatMap((entry) =>
-			entry.kind === "tool" && entry.spawns?.state === "running" && keep(entry)
-				? [
-						{
-							id: entry.id,
-							kind: "subagent",
-							title: entry.spawns.label,
-							call: entry.id,
-							startedAt: this.itemTimes.get(entry.id),
-							// Stopped by interrupting its threads' turns, once one is known.
-							stoppable:
-								this.runningThreadsOf(entry.id).length > 0
-									? true
-									: { reason: SUBAGENT_TURN_UNKNOWN },
-						},
-					]
-				: [],
-		);
-		if (sameRunningTasks(tasks, this.current.backgroundTasks)) return;
-		this.emit({ type: "background-tasks", tasks });
+		this.children.forget();
+		this.items.forget();
+		this.usedAtTurnStart = undefined;
 	}
 
 	/** A turn `thread/resume` hands back whole: its items as completed, then its end. */
 	private replayTurn(threadId: string, turn: TurnFacts): void {
 		for (const item of turn.items)
-			this.onItem(threadId, turn.id, item, "completed");
+			this.onItem(threadId, turn.id, item, "completed", true);
 		if (turn.status === "inProgress") {
 			this.server.runningTurn = turn.id;
 		} else {
@@ -2045,161 +1399,16 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Session and usage.
 
-	private publishSession(): void {
-		const session = this.sessionFacts();
-		if (JSON.stringify(session) === JSON.stringify(this.current.session))
-			return;
-		this.emit({ type: "session", session });
-	}
-
-	/** The session as DevHub knows it now, the choices not yet sent included. */
 	private sessionFacts(): SessionFacts {
-		const model = this.rerouted ?? this.chosen.model ?? this.defaults?.model;
-		const { listing } = this.server;
-		const models = listing.state === "listed" ? listing.models : [];
-		const listed = models.find((candidate) => candidate.model === model);
-		// A model the whole list does not name is still the thread's: a choice
-		// of its own, with no efforts DevHub could offer for it.
-		const own =
-			listing.state === "listed" && model !== undefined && listed === undefined
-				? model
-				: undefined;
-		const unchangeable =
-			listing.state === "failed"
-				? `${this.codexName} はモデルを一覧できませんでした: ${listing.why}`
-				: own === undefined
-					? undefined
-					: `${this.codexName} のモデル一覧に ${own} がないため、その推論の強さはここでは分かりません`;
-		const efforts = listed?.efforts ?? [];
-		return {
-			...EMPTY_SESSION,
-			agentVersion: this.version,
-			sessionId: this.mainThread,
-			cwd: this.defaults?.cwd,
+		return this.session.facts({
+			version: this.version,
+			id: this.mainThread,
 			canRewind: this.historyMode === "paginated",
-			goals: { pause: true, budget: true },
-			model: {
-				current: model,
-				choices: [
-					...(own === undefined ? [] : [{ id: own, label: own }]),
-					...models
-						.filter((candidate) => !candidate.hidden || candidate === listed)
-						// Read by the name the thread reports, in the list and as the
-						// current value alike; Codex's display name goes beside it.
-						.map((candidate) => ({
-							id: candidate.model,
-							label: candidate.model,
-							detail: candidate.displayName,
-							// What a thread starts on when config.toml names no
-							// model: the Make default picker's built-in mark.
-							...(candidate.isDefault ? { builtInDefault: true as const } : {}),
-						})),
-				],
-				...(listing.state === "failed" ? { unchangeable } : {}),
-			},
-			effort: {
-				// What the next turn runs at: the effort chosen here, else the
-				// thread's own while its model is the one it opened with, else the
-				// model's default, which `model/list` names (a turn given no
-				// effort runs at it).
-				current:
-					this.chosen.effort ??
-					(this.chosen.model === undefined
-						? this.defaults?.effort
-						: undefined) ??
-					listed?.defaultEffort,
-				choices: efforts.map((effort) => ({
-					id: effort,
-					label: effort,
-					// What a thread on this model runs at when config.toml names
-					// no effort.
-					...(effort === listed?.defaultEffort
-						? { builtInDefault: true as const }
-						: {}),
-				})),
-				...(unchangeable === undefined ? {} : { unchangeable }),
-			},
-			mode: {
-				current: this.chosen.mode ?? this.defaults?.mode,
-				choices: MODES.map((mode) => ({ id: mode.id, label: mode.label })),
-			},
-			commands: [
-				{
-					trigger: "/",
-					name: "model",
-					description: "モデルを選ぶ",
-					argumentHint: undefined,
-					route: "model",
-				},
-				{
-					trigger: "/",
-					name: "effort",
-					description: "推論の強さを選ぶ",
-					argumentHint: undefined,
-					route: "effort",
-				},
-				{
-					trigger: "/",
-					name: "approvals",
-					description: "Codex が確認なしでできることを選ぶ",
-					argumentHint: undefined,
-					route: "mode",
-				},
-				{
-					trigger: "/",
-					name: "resume",
-					description: "このワークスペースの以前のスレッドを続ける",
-					argumentHint: undefined,
-					route: "resume",
-				},
-				{
-					trigger: "/",
-					name: "restart",
-					description:
-						"セッションを再起動する: Codex を始め直し、MCP サーバーにつなぎ直す",
-					argumentHint: undefined,
-					route: "restart",
-				},
-				{
-					trigger: "/",
-					name: "mcp",
-					description: "MCP サーバー: 状態の確認、再接続、サインイン",
-					argumentHint: undefined,
-					route: "mcp",
-				},
-				{
-					trigger: "/",
-					name: GOAL_COMMAND,
-					description:
-						"目標を決め、達成まで Codex に自分で続けさせる (pause・resume・clear も)",
-					argumentHint:
-						"[--budget <トークン数>] <目標> | pause | resume | clear",
-					route: "goal",
-				},
-				...this.skills.map((skill) => ({
-					trigger: "$" as const,
-					name: skill.name,
-					description: skill.description,
-					argumentHint: undefined,
-					route: "message" as const,
-				})),
-			],
-		};
+		});
 	}
 
-	private publishUsage(next: Partial<Usage>): void {
-		this.usage = {
-			inputTokens: undefined,
-			outputTokens: undefined,
-			cachedInputTokens: undefined,
-			contextTokens: undefined,
-			contextWindow: undefined,
-			costUsd: undefined,
-			rateLimits: undefined,
-			...this.usage,
-			...next,
-		};
-		this.emit({ type: "usage", usage: this.usage });
+	private publishSession(): void {
+		this.writer.session(this.sessionFacts());
 	}
 
 	// -------------------------------------------------------------------------
@@ -2224,141 +1433,47 @@ export class CodexAdapter implements ProtocolAdapter {
 					: review.status === "timedOut"
 						? (["warning", NOTICE_WORDS.approvalTimedOut(AGENT, said)] as const)
 						: (["info", NOTICE_WORDS.approvalAborted(AGENT, said)] as const);
-		this.notice(
+		this.writer.notice(
 			level,
 			words,
 			`${this.codexName} automatic approval review: ${review.status}`,
 			params as JsonValue,
-			this.parentOf(review.threadId) ?? null,
+			{ parent: this.children.parentOf(review.threadId) ?? null },
 		);
-	}
-
-	/** Where a thread's entries hang: the top level, under the call that started it, or nowhere known. */
-	private parentOf(threadId: string): EntryId | null | undefined {
-		if (threadId === this.mainThread) return null;
-		return this.threadParents.get(threadId);
-	}
-
-	/**
-	 * Whether what `threadId` says can be drawn now: the main thread's always,
-	 * a child thread's once it is linked to the call that started it, unless
-	 * it was given up before that.
-	 */
-	private placed(threadId: string): boolean {
-		return (
-			!this.server.abandoned.has(threadId) &&
-			this.parentOf(threadId) !== undefined
-		);
-	}
-
-	/**
-	 * Whether what `threadId` says is not to be drawn now. If the thread
-	 * waits for its link, `replay` waits under `key`: a later word under the
-	 * same key (an item's completion after its start) takes the earlier one's
-	 * place.
-	 */
-	private waits(threadId: string, key: string, replay: () => void): boolean {
-		if (this.placed(threadId)) return false;
-		if (this.server.abandoned.has(threadId)) return true;
-		const waiting =
-			this.server.held.get(threadId) ?? new Map<string, () => void>();
-		if (!waiting.has(key) && waiting.size === HELD_LIMIT) {
-			this.server.held.delete(threadId);
-			this.server.abandoned.add(threadId);
-			this.noticeOnce(
-				`unplaced/${threadId}`,
-				"warning",
-				NOTICE_WORDS.subagentUnplaced(AGENT),
-				`${this.codexName} said more on subagent thread ${threadId} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.`,
-				undefined,
-			);
-			return true;
-		}
-		waiting.set(key, replay);
-		this.server.held.set(threadId, waiting);
-		return true;
-	}
-
-	/**
-	 * A child thread is the work of the call `spawn`: its entries hang under
-	 * that call's, and what it said before DevHub knew so is drawn now, in the
-	 * order it said it. Codex names the call either way it reports one — a
-	 * `collabAgentToolCall` `spawnAgent` naming the thread, or a
-	 * `subAgentActivity` `started` (multi-agent v2, which draws no call
-	 * item) — and the first call named for a thread keeps it.
-	 */
-	private link(threadId: string, spawn: EntryId): void {
-		if (this.threadParents.has(threadId)) return;
-		this.threadParents.set(threadId, spawn);
-		// Given up: how the subagent stands is not known either.
-		if (this.server.abandoned.has(threadId))
-			return this.setSpawnState(threadId, "unknown", undefined);
-		const waiting = this.server.held.get(threadId);
-		this.server.held.delete(threadId);
-		for (const replay of waiting?.values() ?? []) replay();
-	}
-
-	private idOf(threadId: string, itemId: string): EntryId {
-		return entryId(`${threadId}/${itemId}`);
 	}
 
 	/** The main thread's goal as Codex holds it now; a subagent's thread's is not drawn. */
 	private onGoalUpdated(params: unknown): void {
 		const { threadId, goal } = goalUpdated(this.reader, params);
 		if (threadId !== this.mainThread) return;
-		this.emit({ type: "goal", goal });
+		this.writer.emit({ type: "goal", goal });
 	}
 
 	private onGoalCleared(params: unknown): void {
 		if (goalCleared(this.reader, params) !== this.mainThread) return;
-		if (this.current.goal !== undefined)
-			this.emit({ type: "goal", goal: undefined });
+		if (this.writer.current.goal !== undefined)
+			this.writer.emit({ type: "goal", goal: undefined });
 	}
 
 	private onTurnStarted(params: unknown): void {
 		const { threadId, turn } = turnNotification(this.reader, params);
 		if (
-			this.waits(threadId, `turn/started/${turn.id}`, () =>
+			this.children.waits(threadId, `turn/started/${turn.id}`, () =>
 				this.onTurnStarted(params),
 			)
 		)
 			return;
 		if (threadId !== this.mainThread) {
-			this.server.childTurns.set(threadId, turn.id);
-			// A subagent's thread taking a turn is the subagent running, whether
-			// or not a `subAgentActivity` item says so too.
-			this.setSpawnState(threadId, "running", undefined);
-			return;
+			return this.children.turnStarted(threadId, turn.id);
 		}
 		this.mainThreadKept = true;
 		this.server.runningTurn = turn.id;
-		this.unresetLimit = undefined;
-		this.totalAtTurnStart = this.total;
-		this.turnOpen(true);
+		this.usedAtTurnStart = this.writer.current.usage;
+		this.writer.turnOpen(true);
 		// app-server's own time for the turn, for one read back (a thread
 		// gone on with) that DevHub did not see start.
-		if (turn.startedAt !== null) this.lineAt ??= turn.startedAt * 1000;
-		this.setState({ phase: "ready", turn: "running" });
-	}
-
-	/** The reset of the usage limit the last turn stopped at, once a used-up window says it. */
-	private fillLimitReset(): void {
-		if (this.unresetLimit === undefined) return;
-		const resetsAt = usedUpReset(this.usage?.rateLimits);
-		if (resetsAt === undefined) return;
-		const end = this.entry(this.unresetLimit);
-		// Rewound away, or left with another thread: nothing to fill in.
-		if (end === undefined) {
-			this.unresetLimit = undefined;
-			return;
-		}
-		if (end.kind !== "turn-end") {
-			throw new Error(
-				`${this.unresetLimit}, the end of a turn a usage limit stopped, is a ${end.kind} entry`,
-			);
-		}
-		this.unresetLimit = undefined;
-		this.emit({ type: "entry", entry: { ...end, limit: { resetsAt } } });
+		if (turn.startedAtMs !== null) this.writer.lineAt ??= turn.startedAtMs;
+		this.turnNow();
 	}
 
 	private onTurnCompleted(params: unknown): void {
@@ -2372,7 +1487,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			);
 		}
 		if (
-			this.waits(threadId, `turn/completed/${turn.id}`, () =>
+			this.children.waits(threadId, `turn/completed/${turn.id}`, () =>
 				this.onTurnCompleted(params),
 			)
 		)
@@ -2390,35 +1505,26 @@ export class CodexAdapter implements ProtocolAdapter {
 		const running =
 			error.threadId === this.mainThread
 				? this.server.runningTurn
-				: this.server.childTurns.get(error.threadId);
+				: this.children.turnOf(error.threadId);
 		if (running === undefined || running !== error.turnId) return;
 		this.finishTurn(error.threadId, {
 			id: error.turnId,
 			status: "failed",
 			durationMs: null,
-			startedAt: null,
+			startedAtMs: null,
 			items: [],
-			error: error.message,
-			usageLimited: error.usageLimited,
-			unauthorized: error.unauthorized,
+			error,
 		});
 	}
 
-	/** Whether this app-server has a turn of the thread open (`Transcript.turnOpen`): said on a change only. */
-	private turnOpen(open: boolean): void {
-		if (this.current.turnOpen !== open) this.emit({ type: "turn-open", open });
-	}
-
 	private finishTurn(threadId: string, turn: TurnFacts): void {
-		// The plan's usage limit stopped the turn: the window it reset is the
-		// one used up, as the rate limits last reported it — or, when Codex
-		// says so only after the turn, as they report it then.
+		// Codex names no reset with the refusal: its windows say it.
 		this.endTurn(
 			threadId,
 			turn,
 			this.turnUsage(),
-			turn.usageLimited
-				? { resetsAt: usedUpReset(this.usage?.rateLimits) }
+			turn.error?.usageLimited === true
+				? { kind: "limit", resetsAt: undefined }
 				: undefined,
 		);
 		// The provider refused the sign-in (`unauthorized`, or a failed turn
@@ -2428,17 +1534,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		// and goes on with the turn. What it said is the reason.
 		if (
 			threadId === this.mainThread &&
-			(turn.unauthorized ||
-				(turn.status === "failed" && signInSaid(turn.error ?? undefined)))
+			(turn.error?.unauthorized === true ||
+				(turn.status === "failed" && signInSaid(turn.error?.message)))
 		) {
-			this.broken = true;
-			this.setState({
-				phase: "broken",
-				failure: {
-					code: "not_signed_in",
-					detail: `${turn.error === null ? "" : `${this.codexName} の応答: “${turn.error}”。`}${CODEX_SIGN_IN}`,
-				},
-			});
+			this.writer.notSignedIn(turn.error?.message, signInHow("codex"));
 		}
 	}
 
@@ -2453,100 +1552,130 @@ export class CodexAdapter implements ProtocolAdapter {
 		threadId: string,
 		turn: TurnFacts,
 		usage: Usage | undefined,
-		limit: LimitStop | undefined,
+		stopped: TurnStopped | undefined,
 	): void {
-		for (const id of this.server.unfinished.get(threadId) ?? []) {
-			const entry = this.entry(id);
-			if (entry?.kind === "tool" && entry.status === "running") {
-				this.emit({
-					type: "entry",
-					entry: { ...entry, status: "interrupted" },
-				});
-			} else if (entry?.kind === "assistant" && entry.streaming) {
-				this.emit({ type: "entry", entry: { ...entry, streaming: false } });
-			}
-		}
-		this.server.unfinished.delete(threadId);
+		this.items.turnEnded(threadId);
 		// Codex ends what a turn asked with the turn: an answer now would
 		// answer nothing.
-		for (const [id, request] of [...this.server.open]) {
-			if (request.thread !== threadId) continue;
-			this.server.open.delete(id);
-			this.emit({ type: "request-closed", request: id });
-		}
+		this.server.open.closeAll((request) => request.thread === threadId);
 		if (threadId !== this.mainThread) {
-			this.server.childTurns.delete(threadId);
-			this.setSpawnState(
-				threadId,
-				turn.status === "completed" ? "completed" : "failed",
-				undefined,
-			);
-			return;
+			return this.children.turnEnded(threadId, turn.status);
 		}
-		// Every call a turn made is reported by its end, so a child thread
-		// still waiting to be placed was started by none DevHub was told of.
-		for (const thread of this.server.held.keys()) {
-			this.noticeOnce(
-				`unplaced/${thread}`,
-				"warning",
-				NOTICE_WORDS.subagentUnplaced(AGENT),
-				`${this.codexName} ran subagent thread ${thread} but never said which call started it, so what that thread did is not shown.`,
-				undefined,
-			);
-		}
-		this.answerSent(threadId, turn.id);
-		const answers = this.turnSends.get(turn.id) ?? [];
-		this.turnSends.delete(turn.id);
+		this.children.sayUnplaced();
+		const answers = this.sends.answeredBy(threadId, turn.id);
+		const ended = entryId(`${threadId}/turn/${turn.id}`);
+		// The thread runs one turn at a time, so whichever ends for the first
+		// time is the one running, also under another id: a review starts under
+		// one and completes under the one `review/start` was answered with.
+		const again = this.writer.entry(ended) !== undefined;
 		const outcome = turn.status === "inProgress" ? "failed" : turn.status;
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "turn-end",
-				id: entryId(`${threadId}/turn/${turn.id}`),
-				outcome,
-				detail: turn.error ?? undefined,
-				usage,
-				durationMs: turn.durationMs ?? undefined,
-				limit,
-				answers,
-			},
+		this.writer.turnEnd({
+			id: ended,
+			outcome,
+			detail: turn.error?.message,
+			usage,
+			durationMs: turn.durationMs ?? undefined,
+			stopped,
+			answers,
 		});
-		this.unresetLimit =
-			limit !== undefined && limit.resetsAt === undefined
-				? entryId(`${threadId}/turn/${turn.id}`)
-				: undefined;
-		if (this.server.runningTurn === turn.id) {
+		if (!again || this.server.runningTurn === turn.id) {
 			this.server.runningTurn = undefined;
-			this.turnOpen(false);
+			this.writer.turnOpen(false);
 		}
-		this.setState({ phase: "ready", turn: this.turnState() });
+		this.turnNow();
 	}
 
 	private turnUsage(): Usage | undefined {
-		const now = this.total;
-		if (now === undefined) return undefined;
-		const before = this.totalAtTurnStart ?? { input: 0, output: 0, cached: 0 };
+		const now = this.writer.current.usage;
+		// Its rate limits may be told before any count is.
+		if (now?.inputTokens === undefined) return undefined;
+		const before = this.usedAtTurnStart;
+		const since = (
+			count: "inputTokens" | "outputTokens" | "cachedInputTokens",
+		) => (now[count] ?? 0) - (before?.[count] ?? 0);
 		return {
-			inputTokens: now.input - before.input,
-			outputTokens: now.output - before.output,
-			cachedInputTokens: now.cached - before.cached,
-			contextTokens: this.usage?.contextTokens,
-			contextWindow: this.usage?.contextWindow,
-			costUsd: undefined,
-			rateLimits: undefined,
+			...NO_USAGE,
+			inputTokens: since("inputTokens"),
+			outputTokens: since("outputTokens"),
+			cachedInputTokens: since("cachedInputTokens"),
+			contextTokens: now.contextTokens,
+			contextWindow: now.contextWindow,
 		};
 	}
 
-	/** Adds or replaces an item's entry, and remembers whether its thread's turn has to finish it. */
-	private put(entry: TranscriptEntry, threadId: string): void {
-		this.emit({ type: "entry", entry });
-		const open =
-			(entry.kind === "tool" && entry.status === "running") ||
-			(entry.kind === "assistant" && entry.streaming);
-		const set = this.server.unfinished.get(threadId) ?? new Set<EntryId>();
-		if (open) set.add(entry.id);
-		else set.delete(entry.id);
-		this.server.unfinished.set(threadId, set);
+	/** An item of a thread that is placed, as it stands; `past`: of a turn a thread read back has. */
+	private onItem(
+		threadId: string,
+		turnId: string,
+		item: Item,
+		phase: "started" | "completed",
+		past = false,
+	): void {
+		if (item.type === "userMessage")
+			return this.onUserMessage(threadId, turnId, item, past);
+		if (item.type === "contextCompaction" && threadId === this.mainThread) {
+			// The conversation's own compaction runs from the item's start
+			// to its end, and is drawn once done; a subagent's is only drawn.
+			this.writer.compacting(phase === "started");
+			if (phase === "started") return;
+		}
+		if (item.type === "unreadable")
+			return this.items.unreadable(threadId, item);
+		this.items.item(threadId, item, phase);
+	}
+
+	private onUserMessage(
+		threadId: string,
+		turnId: string,
+		item: Extract<Item, { type: "userMessage" }>,
+		past: boolean,
+	): void {
+		const id = itemEntryId(threadId, item.id);
+		const parent = this.children.parentOf(threadId)!;
+		const match = USER_MESSAGE_ID.exec(item.clientId ?? "");
+		const name = match === null ? item.clientId : match[0];
+		// The message DevHub wrote that this is, while it is sending —
+		// or, drawn again (a thread read back), as it was drawn.
+		const fresh = this.sends.isSending(threadId, name);
+		const send = fresh ? (name ?? undefined) : this.sends.drawnSend(id);
+		if (threadId === this.mainThread && !this.turnMessages.has(turnId))
+			this.turnMessages.set(turnId, id);
+		this.items.put(
+			{
+				kind: "user",
+				id,
+				parent,
+				text: item.content
+					.flatMap((input) => (input.type === "text" ? [input.text] : []))
+					.join("\n"),
+				images: item.content.flatMap((input) =>
+					input.type === "image" ? [input.image] : [],
+				),
+				// DevHub's own id says whom it sent the message for. Without
+				// one, a subagent's message is its parent Agent's.
+				origin: userOrigin(
+					match === null ? undefined : sentOrigin(match[1]),
+					past && threadId === this.mainThread,
+				),
+				rewindable:
+					threadId === this.mainThread && this.turnMessages.get(turnId) === id,
+				...(send === undefined ? {} : { send }),
+			},
+			threadId,
+		);
+		// In the same step as its entry.
+		this.sends.handedBack(name, fresh ? turnId : undefined);
+	}
+
+	private onPlanUpdated(params: unknown): void {
+		const plan = planUpdated(this.reader, params);
+		if (
+			this.children.waits(plan.threadId, `plan/${plan.turnId}`, () =>
+				this.onPlanUpdated(params),
+			)
+		)
+			return;
+		this.items.plan(plan);
 	}
 
 	private onItemNotification(
@@ -2558,22 +1687,16 @@ export class CodexAdapter implements ProtocolAdapter {
 			params,
 		);
 		if (item.type === "unreadable" && item.id === null) {
-			return this.notice(
-				"warning",
-				NOTICE_WORDS.unread(AGENT),
-				`${this.codexName} sent a \`${item.itemType}\` item DevHub cannot read (${item.why}).`,
-				item.raw,
-				this.parentOf(threadId) ?? null,
-			);
+			return this.items.unreadable(threadId, item);
 		}
 		if (
-			this.waits(threadId, `item/${item.id!}`, () =>
+			this.children.waits(threadId, `item/${item.id!}`, () =>
 				this.onItemNotification(params, phase),
 			)
 		)
 			return;
 		if (phase === "started" && startedAtMs !== null)
-			this.itemTimes.set(this.idOf(threadId, item.id!), startedAtMs);
+			this.writer.callMade(itemEntryId(threadId, item.id!), startedAtMs);
 		this.onItem(threadId, turnId, item, phase);
 	}
 
@@ -2587,1107 +1710,43 @@ export class CodexAdapter implements ProtocolAdapter {
 			);
 		}
 		this.server.reverts.delete(rpcKey(id));
-		const gone = this.current.entries.slice(
-			this.current.entries.findIndex((entry) => entry.id === from),
+		const gone = this.writer.current.entries.slice(
+			this.writer.current.entries.findIndex((entry) => entry.id === from),
 		);
 		// A subagent started in what goes is no longer the conversation's to show.
-		this.reportBackground((entry) => !gone.includes(entry));
-		this.turnOpen(false);
-		this.emit({ type: "rewound", from });
+		this.children.report((entry) => !gone.includes(entry));
+		this.writer.turnOpen(false);
+		this.writer.emit({ type: "rewound", from });
 		for (const [turnId, message] of [...this.turnMessages]) {
 			if (gone.some((entry) => entry.id === message))
 				this.turnMessages.delete(turnId);
 		}
-		this.setState({ phase: "ready", turn: this.turnState() });
-	}
-
-	private onItem(
-		threadId: string,
-		turnId: string,
-		item: Item,
-		phase: "started" | "completed",
-	): void {
-		const id = this.idOf(threadId, item.id ?? "");
-		const parent = this.parentOf(threadId);
-		if (parent === undefined) {
-			throw new Error(
-				`item ${item.id} of thread ${threadId} was drawn before that thread was placed`,
-			);
-		}
-		const streaming = phase === "started";
-		switch (item.type) {
-			case "userMessage": {
-				const match = USER_MESSAGE_ID.exec(item.clientId ?? "");
-				const name = match === null ? item.clientId : match[0];
-				// The message DevHub wrote that this is, while it is sending —
-				// or, drawn again (a thread read back), as it was drawn.
-				const fresh =
-					threadId === this.mainThread &&
-					[...this.server.sending.values()].some(
-						(each) => each.thread === threadId && each.message.id === name,
-					);
-				const send = fresh ? (name ?? undefined) : this.drawnSend(id);
-				if (threadId === this.mainThread && !this.turnMessages.has(turnId))
-					this.turnMessages.set(turnId, id);
-				this.put(
-					{
-						kind: "user",
-						id,
-						parent,
-						text: item.content
-							.flatMap((input) => (input.type === "text" ? [input.text] : []))
-							.join("\n"),
-						images: item.content.flatMap((input) =>
-							input.type === "image" ? [input.image] : [],
-						),
-						// DevHub's own id says whom it sent the message for. Without
-						// one, a subagent's message is its parent Agent's, not the
-						// person's; the Agent's own is the person's, typed at
-						// Codex's terminal in a thread read back.
-						origin:
-							match !== null
-								? sentOrigin(match)
-								: threadId === this.mainThread
-									? "person"
-									: "other",
-						rewindable:
-							threadId === this.mainThread &&
-							this.turnMessages.get(turnId) === id,
-						...(send === undefined ? {} : { send }),
-					},
-					threadId,
-				);
-				// In the conversation now, no longer sending: in the same step.
-				for (const [call, each] of this.server.sending) {
-					if (each.message.id === name) this.server.sending.delete(call);
-				}
-				// Taken in by the turn it is an item of, which answers it.
-				if (fresh && send !== undefined) this.tookIn(turnId, send);
-				return this.emitSending();
-			}
-			case "agentMessage":
-			case "plan":
-				return this.put(
-					{
-						kind: "assistant",
-						id,
-						parent,
-						blocks: [{ kind: "text", markdown: item.text }],
-						streaming,
-					},
-					threadId,
-				);
-			case "reasoning": {
-				this.put(
-					{
-						kind: "assistant",
-						id,
-						parent,
-						blocks: item.summary.map((text) => ({ kind: "thinking", text })),
-						streaming,
-					},
-					threadId,
-				);
-				const rawId = entryId(`${id}#raw`);
-				if (item.content.length > 0 || this.entry(rawId) !== undefined) {
-					this.put(
-						{
-							kind: "assistant",
-							id: rawId,
-							parent,
-							blocks: item.content.map((text) => ({ kind: "thinking", text })),
-							streaming,
-						},
-						threadId,
-					);
-				}
-				return;
-			}
-			case "commandExecution": {
-				const streamed = this.commandOutput.get(id);
-				const output =
-					item.aggregatedOutput !== null ||
-					item.exitCode !== null ||
-					streamed !== undefined
-						? [
-								commandPart(
-									item.exitCode ?? undefined,
-									item.aggregatedOutput ?? streamed ?? "",
-								),
-							]
-						: undefined;
-				if (phase === "completed") this.commandOutput.delete(id);
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						"commandExecution",
-						item.command,
-						{ command: item.command, cwd: item.cwd },
-						commandStatus(item.status, streaming),
-						output,
-					),
-					threadId,
-				);
-			}
-			case "fileChange": {
-				this.fileChanges.set(id, item.changes);
-				return this.put(
-					this.fileChangeEntry(
-						id,
-						parent,
-						item.changes,
-						commandStatus(item.status, streaming),
-					),
-					threadId,
-				);
-			}
-			case "mcpToolCall": {
-				const output: ToolOutput | undefined =
-					item.error !== null
-						? [{ kind: "text", text: item.error }]
-						: item.result === null
-							? undefined
-							: mcpParts(item.result);
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						`mcp:${item.server}/${item.tool}`,
-						toolTitle(
-							`mcp__${item.server}__${item.tool}`,
-							argumentsOf(item.arguments),
-						),
-						item.arguments,
-						toolCallStatus(item.status, streaming),
-						output,
-					),
-					threadId,
-				);
-			}
-			case "dynamicToolCall":
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						item.namespace === null
-							? item.tool
-							: `${item.namespace}/${item.tool}`,
-						toolTitle(item.tool, argumentsOf(item.arguments)),
-						item.arguments,
-						toolCallStatus(item.status, streaming),
-						item.output.length === 0
-							? undefined
-							: [{ kind: "text", text: item.output.join("\n") }],
-					),
-					threadId,
-				);
-			case "collabAgentToolCall":
-				return this.onCollab(id, parent, threadId, item, streaming);
-			case "subAgentActivity":
-				return this.onSubagentActivity(id, parent, threadId, item);
-			case "webSearch":
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						"webSearch",
-						item.query === "" && item.url !== null
-							? `Open: ${item.url}`
-							: `Search: ${item.query}`,
-						item.url === null
-							? { query: item.query }
-							: { query: item.query, url: item.url },
-						streaming ? "running" : "succeeded",
-						item.results === null
-							? undefined
-							: [
-									{
-										kind: "text",
-										text: JSON.stringify(item.results, null, 2),
-									},
-								],
-					),
-					threadId,
-				);
-			case "imageView":
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						"imageView",
-						`画像を見る: ${item.path}`,
-						{ path: item.path },
-						streaming ? "running" : "succeeded",
-						// A file on the Agent's machine, which the page names
-						// rather than opens.
-						[
-							{
-								kind: "image",
-								image: {
-									mediaType: "image/*",
-									source: { kind: "file", path: item.path },
-									label: item.path,
-								},
-							},
-						],
-					),
-					threadId,
-				);
-			case "imageGeneration":
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						"imageGeneration",
-						item.revisedPrompt === null
-							? "画像を生成"
-							: `画像を生成: ${firstLine(item.revisedPrompt)}`,
-						{ revisedPrompt: item.revisedPrompt },
-						imageGenerationStatus(item, streaming),
-						imageGenerationOutput(item),
-					),
-					threadId,
-				);
-			case "sleep":
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						"sleep",
-						`Sleep ${Math.round(item.durationMs / 1000)}s`,
-						{ durationMs: item.durationMs },
-						streaming ? "running" : "succeeded",
-						undefined,
-					),
-					threadId,
-				);
-			case "enteredReviewMode":
-				return this.notice(
-					"info",
-					NOTICE_WORDS.reviewStarted(item.review),
-					undefined,
-					undefined,
-					parent,
-					id,
-				);
-			case "exitedReviewMode":
-				return this.notice(
-					"info",
-					NOTICE_WORDS.reviewDone(item.review),
-					undefined,
-					undefined,
-					parent,
-					id,
-				);
-			case "contextCompaction":
-				// The conversation's own compaction runs from the item's start
-				// to its end, and is drawn once done; a subagent's is only drawn.
-				if (threadId === this.mainThread) {
-					this.setCompacting(streaming);
-					if (streaming) return;
-				}
-				return this.put(
-					{
-						kind: "compaction",
-						id,
-						parent,
-						trigger: undefined,
-						preTokens: undefined,
-						postTokens: undefined,
-					},
-					threadId,
-				);
-			case "other":
-				return this.notice(
-					"info",
-					NOTICE_WORDS.undrawn(AGENT),
-					`${this.codexName} ${item.itemType} item`,
-					item.raw,
-					parent,
-					id,
-				);
-			case "unknown":
-				return this.notice(
-					"warning",
-					NOTICE_WORDS.unread(AGENT),
-					`${this.codexName} sent a \`${item.itemType}\` item, which DevHub does not know.`,
-					item.raw,
-					parent,
-					id,
-				);
-			case "unreadable":
-				// Apart from the item's own entry, which a readable start or
-				// completion of the same item may draw as its kind.
-				return this.notice(
-					"warning",
-					NOTICE_WORDS.unread(AGENT),
-					`${this.codexName} sent a \`${item.itemType}\` item DevHub cannot read (${item.why}).`,
-					item.raw,
-					parent,
-					entryId(`${id}#unreadable`),
-				);
-		}
-	}
-
-	private tool(
-		id: EntryId,
-		parent: EntryId | null,
-		tool: string,
-		title: string,
-		input: JsonValue,
-		status: ToolStatus,
-		output: ToolEntry["output"],
-		spawns: SubagentInfo | undefined = undefined,
-		change: ToolEntry["change"] = undefined,
-	): ToolEntry {
-		return {
-			kind: "tool",
-			id,
-			parent,
-			tool,
-			title,
-			input,
-			status,
-			output,
-			spawns,
-			// Codex tells of no background task but a subagent's.
-			background: undefined,
-			// Codex sandboxes a turn, by its policy, not a call.
-			outsideSandbox: false,
-			// Codex's plan is an item of its own (`turn/plan/updated`).
-			plan: undefined,
-			denial: undefined,
-			change,
-			// Codex's questions are a request of their own, not a call's.
-			asked: undefined,
-		};
-	}
-
-	private fileChangeEntry(
-		id: EntryId,
-		parent: EntryId | null,
-		changes: readonly FileChange[],
-		status: ToolStatus,
-	): ToolEntry {
-		const title =
-			changes.length === 1
-				? `Edit: ${changes[0]!.path}`
-				: `Edit ${changes.length} files`;
-		return this.tool(
-			id,
-			parent,
-			"fileChange",
-			title,
-			{
-				changes: changes.map((change) => ({
-					path: change.path,
-					kind: change.kind,
-				})),
-			},
-			status,
-			undefined,
-			undefined,
-			changes.map((change) => ({
-				path: change.path,
-				unifiedDiff: change.diff,
-			})),
-		);
-	}
-
-	private onCollab(
-		id: EntryId,
-		parent: EntryId | null,
-		threadId: string,
-		item: Extract<Item, { type: "collabAgentToolCall" }>,
-		streaming: boolean,
-	): void {
-		let spawns: SubagentInfo | undefined;
-		if (item.tool === "spawnAgent") {
-			const receiver = item.receiverThreadIds[0];
-			const agentState =
-				receiver === undefined ? undefined : item.agentsStates[receiver];
-			spawns = {
-				label:
-					(receiver === undefined
-						? undefined
-						: this.threadLabels.get(receiver)) ?? "subagent",
-				prompt: item.prompt ?? "",
-				model: item.model ?? undefined,
-				state:
-					agentState !== undefined
-						? subagentState(agentState)
-						: item.status === "failed"
-							? "failed"
-							: "running",
-				takesMessages:
-					receiver !== undefined && this.server.directInput.has(receiver),
-			};
-		}
-		this.put(
-			this.tool(
-				id,
-				parent,
-				item.tool,
-				item.prompt === null
-					? COLLAB_TITLES[item.tool]!
-					: `${COLLAB_TITLES[item.tool]!}: ${firstLine(item.prompt)}`,
-				{
-					prompt: item.prompt,
-					model: item.model,
-					receiverThreadIds: item.receiverThreadIds,
-				},
-				collabStatus(item.status, streaming),
-				undefined,
-				spawns,
-			),
-			threadId,
-		);
-		if (item.tool === "spawnAgent") {
-			for (const receiver of item.receiverThreadIds) this.link(receiver, id);
-		}
-		// Any collab call may report on agents another call started.
-		for (const [agent, status] of Object.entries(item.agentsStates)) {
-			if (this.threadParents.get(agent) !== id)
-				this.setSpawnState(agent, subagentState(status), undefined);
-		}
-	}
-
-	/**
-	 * A subagent's news in the thread of the agent that runs it, as
-	 * multi-agent v2 reports its calls instead of a `collabAgentToolCall`.
-	 * `started` is the spawn call itself, by its call id: the subagent's card,
-	 * and the link from its thread to that card. `interacted` (a message or a
-	 * follow-up task) and `interrupted` are calls about a subagent already
-	 * started, drawn as such; the subagent's state follows its thread's turns,
-	 * since a message need not start one. `completed` is not a call but a
-	 * turn of the subagent's having ended, which its own `turn/completed`
-	 * says too; it counts unless the subagent is running a later turn.
-	 */
-	private onSubagentActivity(
-		id: EntryId,
-		parent: EntryId | null,
-		threadId: string,
-		item: Extract<Item, { type: "subAgentActivity" }>,
-	): void {
-		const child = item.agentThreadId;
-		this.relabel(child, item.agentPath);
-		const input = { agentThreadId: child, agentPath: item.agentPath };
-		switch (item.kind) {
-			case "started": {
-				// Its start and its completion each say it: the second keeps
-				// what the subagent's thread said in between.
-				const drawn = this.entry(id);
-				this.put(
-					this.tool(
-						id,
-						parent,
-						"spawnAgent",
-						`${COLLAB_TITLES["spawnAgent"]!}: ${item.agentPath}`,
-						input,
-						"succeeded",
-						undefined,
-						drawn?.kind === "tool" && drawn.spawns !== undefined
-							? drawn.spawns
-							: {
-									label: item.agentPath,
-									prompt: "",
-									model: undefined,
-									state: "running",
-									takesMessages: this.server.directInput.has(child),
-								},
-					),
-					threadId,
-				);
-				return this.link(child, id);
-			}
-			case "interacted":
-			case "interrupted": {
-				const tool =
-					item.kind === "interacted" ? "sendMessage" : "interruptAgent";
-				return this.put(
-					this.tool(
-						id,
-						parent,
-						tool,
-						`${COLLAB_TITLES[tool]!}: ${item.agentPath}`,
-						input,
-						"succeeded",
-						undefined,
-					),
-					threadId,
-				);
-			}
-			case "completed":
-				if (this.server.childTurns.has(child)) return;
-				return this.setSpawnState(child, "completed", item);
-		}
-	}
-
-	/** The spawn entry of a child thread, if DevHub knows it. */
-	private spawnEntry(threadId: string): ToolEntry | undefined {
-		const id = this.threadParents.get(threadId);
-		const entry = id === undefined ? undefined : this.entry(id);
-		return entry?.kind === "tool" && entry.spawns !== undefined
-			? entry
-			: undefined;
-	}
-
-	private setSpawnState(
-		threadId: string,
-		state: SubagentInfo["state"],
-		about: Item | undefined,
-	): void {
-		const entry = this.spawnEntry(threadId);
-		if (entry === undefined) {
-			if (about === undefined) return; // a status report about an agent DevHub never saw started
-			return this.noticeOnce(
-				`unstarted/${threadId}`,
-				"warning",
-				NOTICE_WORDS.subagentUnplaced(AGENT),
-				`${this.codexName} reported on subagent thread ${threadId}, which DevHub never saw started.`,
-				about as unknown as JsonValue,
-			);
-		}
-		this.spawnState(entry, state);
-	}
-
-	/** Where every change of a drawn subagent's state is made. */
-	private spawnState(entry: ToolEntry, state: SubagentInfo["state"]): void {
-		if (entry.spawns!.state === state) return;
-		this.emit({
-			type: "entry",
-			entry: { ...entry, spawns: { ...entry.spawns!, state } },
-		});
-	}
-
-	/**
-	 * The app-server that ran the subagents drawn so far is not the one DevHub
-	 * hears live: it was started again (a restart, live or read back from the
-	 * journal), or they were read from a thread's history. A subagent it ran
-	 * cannot be running now, and how it ended nobody said — so one drawn as
-	 * running is unknown, until its thread's own turn says otherwise.
-	 */
-	private processEnded(): void {
-		for (const entry of this.current.entries) {
-			if (entry.kind === "tool" && entry.spawns?.state === "running")
-				this.spawnState(entry, "unknown");
-		}
-	}
-
-	/** A child thread takes the person's messages: its spawn entry says so, once DevHub knows it. */
-	private takesMessages(threadId: string): void {
-		const entry = this.spawnEntry(threadId);
-		if (entry === undefined || entry.spawns!.takesMessages) return;
-		this.emit({
-			type: "entry",
-			entry: { ...entry, spawns: { ...entry.spawns!, takesMessages: true } },
-		});
-	}
-
-	private relabel(threadId: string, label: string): void {
-		this.threadLabels.set(threadId, label);
-		const entry = this.spawnEntry(threadId);
-		if (entry === undefined || entry.spawns!.label === label) return;
-		this.emit({
-			type: "entry",
-			entry: { ...entry, spawns: { ...entry.spawns!, label } },
-		});
-	}
-
-	// -------------------------------------------------------------------------
-	// Deltas.
-
-	/**
-	 * The streaming assistant entry a delta is for, or — for a message that
-	 * never started, or has ended (its turn ended first) — none: the item's
-	 * completion says it whole, and the delta is read past.
-	 */
-	private streamingEntry(
-		threadId: string,
-		itemId: string,
-		entry: EntryId = this.idOf(threadId, itemId),
-	) {
-		const found = this.entry(entry);
-		if (found?.kind !== "assistant" || !found.streaming) {
-			this.readPast(
-				`delta/${threadId}/${itemId}`,
-				`${this.codexName} streamed into ${itemId}, which is ${found === undefined ? "not a message that started" : found.kind === "assistant" ? "a message that has ended" : `a ${found.kind} entry`}; DevHub read past it.`,
-				undefined,
-			);
-			return undefined;
-		}
-		return found;
-	}
-
-	private onTextDelta(params: unknown): void {
-		const { threadId, itemId, delta } = textDelta(this.reader, params);
-		// A thread not yet placed: its item's completion, held, says it whole.
-		if (!this.placed(threadId)) return;
-		const entry = this.streamingEntry(threadId, itemId);
-		if (entry === undefined) return;
-		this.emit({ type: "text-delta", entry: entry.id, block: 0, text: delta });
-	}
-
-	/** Makes sure the reasoning entry has a thinking block at `index`, adding empty ones up to it. */
-	private reasoningBlock(
-		threadId: string,
-		itemId: string,
-		index: number,
-		raw: boolean,
-	) {
-		if (!this.placed(threadId)) return undefined;
-		const base = this.idOf(threadId, itemId);
-		const id = raw ? entryId(`${base}#raw`) : base;
-		if (raw && this.entry(id) === undefined) {
-			const summary = this.streamingEntry(threadId, itemId);
-			if (summary === undefined) return undefined;
-			this.put({ ...summary, id, blocks: [] }, threadId);
-		}
-		const entry = this.streamingEntry(threadId, itemId, id);
-		if (entry === undefined) return undefined;
-		if (entry.blocks.length <= index) {
-			const blocks: AssistantBlock[] = [...entry.blocks];
-			while (blocks.length <= index)
-				blocks.push({ kind: "thinking", text: "" });
-			this.emit({ type: "entry", entry: { ...entry, blocks } });
-		}
-		return id;
-	}
-
-	private onReasoningDelta(delta: ReasoningDelta, raw: boolean): void {
-		const id = this.reasoningBlock(
-			delta.threadId,
-			delta.itemId,
-			delta.index,
-			raw,
-		);
-		if (id === undefined) return;
-		this.emit({
-			type: "text-delta",
-			entry: id,
-			block: delta.index,
-			text: delta.delta,
-		});
-	}
-
-	private onCommandOutput(params: unknown): void {
-		const { threadId, itemId, delta } = textDelta(this.reader, params);
-		if (!this.placed(threadId)) return;
-		const id = this.idOf(threadId, itemId);
-		const entry = this.entry(id);
-		if (entry?.kind !== "tool") {
-			return this.readPast(
-				`output/${threadId}/${itemId}`,
-				`${this.codexName} sent output for ${itemId}, which is not a command that started; DevHub read past it.`,
-				undefined,
-			);
-		}
-		// A command's output can outlive its turn (a turn a usage limit
-		// ended while the command ran): it is still the command's, shown
-		// under whatever its status is now.
-		const output = (this.commandOutput.get(id) ?? "") + delta;
-		this.commandOutput.set(id, output);
-		this.emit({
-			type: "entry",
-			entry: {
-				...entry,
-				output: [commandPart(undefined, output)],
-			},
-		});
-	}
-
-	private onPatchUpdated(params: unknown): void {
-		const { threadId, itemId, changes } = patchUpdated(this.reader, params);
-		if (!this.placed(threadId)) return;
-		const id = this.idOf(threadId, itemId);
-		const entry = this.entry(id);
-		if (entry?.kind !== "tool") {
-			return this.readPast(
-				`patch/${threadId}/${itemId}`,
-				`${this.codexName} sent a patch for ${itemId}, which is not a file change that started; DevHub read past it.`,
-				undefined,
-			);
-		}
-		this.fileChanges.set(id, changes);
-		this.emit({
-			type: "entry",
-			entry: this.fileChangeEntry(id, entry.parent, changes, entry.status),
-		});
-	}
-
-	private onPlanUpdated(params: unknown): void {
-		const { threadId, turnId, plan } = planUpdated(this.reader, params);
-		if (
-			this.waits(threadId, `plan/${turnId}`, () => this.onPlanUpdated(params))
-		)
-			return;
-		const parent = this.parentOf(threadId)!;
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "assistant",
-				id: entryId(`${threadId}/plan/${turnId}`),
-				parent,
-				blocks: [
-					{
-						kind: "plan",
-						steps: plan.map((step) => ({
-							text: step.step,
-							status:
-								step.status === "inProgress" ? "in_progress" : step.status,
-						})),
-					},
-				],
-				streaming: false,
-			},
-		});
+		this.turnNow();
 	}
 
 	// -------------------------------------------------------------------------
 	// Requests from the server.
 
-	private openRequest(
+	/** Asks the person what app-server asked (`requests.ts`): about item `itemId`'s call, when it names one that is drawn. */
+	private ask(
 		rpcId: RpcId,
 		threadId: string,
 		itemId: string | undefined,
-		subject: PendingRequest["subject"],
-		choices: readonly (RequestChoice & { readonly result?: JsonValue })[],
-		answers: FormReply | undefined,
+		{ subject, choices, reply, answered }: CodexRequestCard,
 	): void {
-		const id = requestId(`codex/${this.serverKey(rpcId)}`);
 		const about =
 			itemId === undefined
 				? undefined
-				: this.entry(this.idOf(threadId, itemId));
-		const byChoice = new Map(
-			choices.map((choice) => [choice.id, choice.result]),
-		);
-		this.server.open.set(id, {
-			rpcId,
-			thread: threadId,
-			respond: (answer) => {
-				if (answer.kind === "answers") {
-					if (answers === undefined)
-						throw new Error(`request ${id} takes a choice, not answers`);
-					return answers.build(answer.values);
-				}
-				const result = byChoice.get(answer.choiceId);
-				if (result === undefined)
-					throw new Error(`request ${id} has no choice ${answer.choiceId}`);
-				if (answer.text !== undefined)
-					throw new Error(
-						`choice ${answer.choiceId} of request ${id} takes no text`,
-					);
-				return result;
-			},
-			answered: answers?.answered,
-		});
-		this.emit({
-			type: "request-opened",
-			request: {
-				id,
-				entry: about?.kind === "tool" ? about.id : undefined,
+				: this.writer.tool(itemEntryId(threadId, itemId))?.id;
+		this.server.open.asked(
+			{
+				id: requestId(`codex/${this.serverKey(rpcId)}`),
+				entry: about,
 				subject,
-				choices: choices.map(({ id: choiceId, label, tone, takesText }) => ({
-					id: choiceId,
-					label,
-					tone,
-					takesText,
-				})),
+				choices,
 			},
-		});
-	}
-
-	private onCommandApproval(rpcId: RpcId, params: unknown): void {
-		const request = commandApproval(this.reader, params);
-		const decide = (
-			decision: CommandExecutionRequestApprovalResponse["decision"],
-		): JsonValue =>
-			({
-				decision,
-			}) satisfies CommandExecutionRequestApprovalResponse as JsonValue;
-		const choices: (RequestChoice & { result: JsonValue })[] = [
-			{
-				id: "accept",
-				label: "今回だけ許可",
-				tone: "allow",
-				takesText: false,
-				result: decide("accept"),
-			},
-			{
-				id: "acceptForSession",
-				label: "このセッションで許可",
-				tone: "allow",
-				takesText: false,
-				result: decide("acceptForSession"),
-			},
-		];
-		if (request.execpolicyAmendment !== null) {
-			choices.push({
-				id: "execpolicy",
-				label: `\`${request.execpolicyAmendment.join(" ")}\` を常に許可`,
-				tone: "allow",
-				takesText: false,
-				result: decide({
-					acceptWithExecpolicyAmendment: {
-						execpolicy_amendment: [...request.execpolicyAmendment],
-					},
-				}),
-			});
-		}
-		request.networkAmendments.forEach((amendment, index) => {
-			choices.push({
-				id: `network:${index}`,
-				label: `${amendment.host} へのネットワークアクセスを常に${amendment.action === "allow" ? "許可" : "拒否"}`,
-				tone: amendment.action === "allow" ? "allow" : "deny",
-				takesText: false,
-				result: decide({
-					applyNetworkPolicyAmendment: {
-						network_policy_amendment: { ...amendment },
-					},
-				}),
-			});
-		});
-		choices.push(
-			{
-				id: "decline",
-				label: "拒否",
-				tone: "deny",
-				takesText: false,
-				result: decide("decline"),
-			},
-			{
-				id: "cancel",
-				label: "拒否してターンを停止",
-				tone: "deny",
-				takesText: false,
-				result: decide("cancel"),
-			},
-		);
-		const subject: PendingRequest["subject"] =
-			request.command !== null
-				? {
-						kind: "command",
-						command: request.command,
-						cwd: request.cwd ?? "",
-						reason: request.reason ?? undefined,
-					}
-				: {
-						kind: "tool",
-						tool: request.networkHost !== null ? "network" : request.kind,
-						title:
-							request.networkHost !== null
-								? `${request.networkHost} へのネットワークアクセス`
-								: request.kind === "writeStdin"
-									? "実行中のコマンドに書き込む"
-									: "コマンドを実行",
-						input: params as JsonValue,
-						reason: request.reason ?? undefined,
-					};
-		this.openRequest(
-			rpcId,
-			request.threadId,
-			request.itemId,
-			subject,
-			choices,
-			undefined,
-		);
-	}
-
-	private onFileChangeApproval(rpcId: RpcId, params: unknown): void {
-		const request = fileChangeApproval(this.reader, params);
-		const decide = (
-			decision: FileChangeRequestApprovalResponse["decision"],
-		): JsonValue =>
-			({ decision }) satisfies FileChangeRequestApprovalResponse as JsonValue;
-		const changes =
-			this.fileChanges.get(this.idOf(request.threadId, request.itemId)) ?? [];
-		this.openRequest(
-			rpcId,
-			request.threadId,
-			request.itemId,
-			{
-				kind: "file-change",
-				files: changes.map((change) => ({
-					path: change.path,
-					unifiedDiff: change.diff,
-				})),
-			},
-			[
-				{
-					id: "accept",
-					label: "今回だけ許可",
-					tone: "allow",
-					takesText: false,
-					result: decide("accept"),
-				},
-				{
-					id: "acceptForSession",
-					label: "このセッションで許可",
-					tone: "allow",
-					takesText: false,
-					result: decide("acceptForSession"),
-				},
-				{
-					id: "decline",
-					label: "拒否",
-					tone: "deny",
-					takesText: false,
-					result: decide("decline"),
-				},
-				{
-					id: "cancel",
-					label: "拒否してターンを停止",
-					tone: "deny",
-					takesText: false,
-					result: decide("cancel"),
-				},
-			],
-			undefined,
-		);
-	}
-
-	private onPermissionsApproval(rpcId: RpcId, params: unknown): void {
-		const request = permissionsApproval(this.reader, params);
-		const requested = request.permissions;
-		const granted = {
-			...(requested.network === null ? {} : { network: requested.network }),
-			...(requested.fileSystem === null
-				? {}
-				: { fileSystem: requested.fileSystem }),
-		};
-		const grant = (
-			scope: PermissionsRequestApprovalResponse["scope"],
-			permissions: JsonValue,
-		): JsonValue => ({ permissions, scope }) as JsonValue;
-		this.openRequest(
-			rpcId,
-			request.threadId,
-			request.itemId,
-			{
-				kind: "tool",
-				tool: "permissions",
-				title: "追加の権限を許可",
-				input: { cwd: request.cwd, ...granted },
-				reason: request.reason ?? undefined,
-			},
-			[
-				{
-					id: "turn",
-					label: "このターンで許可",
-					tone: "allow",
-					takesText: false,
-					result: grant("turn", granted),
-				},
-				{
-					id: "session",
-					label: "このセッションで許可",
-					tone: "allow",
-					takesText: false,
-					result: grant("session", granted),
-				},
-				// Granting nothing is how a permission request is declined.
-				{
-					id: "decline",
-					label: "拒否",
-					tone: "deny",
-					takesText: false,
-					result: grant("turn", {}),
-				},
-			],
-			undefined,
-		);
-	}
-
-	private onUserInput(rpcId: RpcId, params: unknown): void {
-		const request = userInputRequest(this.reader, params);
-		const questions = request.questions.map(
-			(question): Question => ({
-				id: question.id,
-				header: question.header,
-				text: question.question,
-				options: question.options.map((option) => ({
-					...option,
-					preview: undefined,
-				})),
-				multiSelect: false,
-				allowsOther: question.isOther,
-			}),
-		);
-		const parent = this.parentOf(request.threadId) ?? null;
-		this.openRequest(
-			rpcId,
-			request.threadId,
-			request.itemId,
-			{ kind: "question", questions },
-			[],
-			{
-				build: (values) => {
-					const answers: ToolRequestUserInputResponse["answers"] = {};
-					for (const question of request.questions) {
-						const value = values[question.id];
-						if (value === undefined)
-							throw new Error(`no answer to question ${question.id}`);
-						answers[question.id] = {
-							answers: typeof value === "string" ? [value] : [...value],
-						};
-					}
-					return {
-						answers,
-					} satisfies ToolRequestUserInputResponse as JsonValue;
-				},
-				answered: (result) => {
-					const { answers } = result as ToolRequestUserInputResponse;
-					return {
-						kind: "answer",
-						id: entryId(`answer/${this.serverKey(rpcId)}`),
-						parent,
-						answers: questions.map((question, index) =>
-							answerTo(
-								question,
-								answers[question.id]?.answers ?? [],
-								undefined,
-								request.questions[index]!.isSecret,
-							),
-						),
-					};
-				},
-			},
-		);
-	}
-
-	/**
-	 * An elicitation, answered by the one rule both CLIs' are
-	 * (`../elicitation.ts`), in app-server's words: remembering an acceptance
-	 * is `_meta.persist`, as Codex's own terminal UI sends it.
-	 */
-	private onElicitation(rpcId: RpcId, params: unknown): void {
-		const { threadId, elicitation: request } = elicitation(this.reader, params);
-		const name = JSON.stringify(rpcId);
-		const wire = (answer: RequestAnswer): JsonValue => {
-			const reply = elicitationReply(request, answer, name);
-			return {
-				action: reply.action,
-				content: (reply.content ??
-					null) as McpServerElicitationRequestResponse["content"],
-				_meta:
-					reply.remember === undefined ? null : { persist: reply.remember },
-			} satisfies McpServerElicitationRequestResponse as JsonValue;
-		};
-		this.openRequest(
-			rpcId,
-			threadId,
-			undefined,
-			elicitationSubject(request),
-			elicitationChoices(request).map((choice) => ({
-				...choice,
-				result: wire({ kind: "choice", choiceId: choice.id, text: undefined }),
-			})),
-			{
-				build: (values) => wire({ kind: "answers", values }),
-				answered: undefined,
-			},
+			reply,
+			{ rpcId, thread: threadId, answered },
 		);
 	}
 
@@ -3698,33 +1757,24 @@ export class CodexAdapter implements ProtocolAdapter {
 		route: Unused | undefined,
 		raw: JsonValue,
 	): void {
-		this.notice(
-			"warning",
-			NOTICE_WORDS.requestRefused(AGENT),
-			route === undefined
-				? `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not know; DevHub refused it.`
-				: `${this.codexName} asked DevHub for \`${method}\`, which DevHub does not do (${route.unused}); DevHub refused it.`,
-			raw,
-		);
+		this.writer.unserved(method, raw, route?.unused);
+		this.refuse(rpcId, method);
+	}
+
+	private refuse(rpcId: RpcId, method: string): void {
 		if (this.server.responded.has(rpcKey(rpcId))) return;
-		this.writes.push(
+		this.writer.write(
 			JSON.stringify({
 				id: rpcId,
-				error: {
-					code: METHOD_NOT_FOUND,
-					message: `DevHub does not handle ${method}`,
-				},
+				error: unservedError(method),
 			}),
 		);
 	}
 
 	private onResolved(params: unknown): void {
 		const { requestId: rpcId } = requestResolved(this.reader, params);
-		const id = requestId(`codex/${this.serverKey(rpcId)}`);
-		// A request DevHub declined with an error was never opened.
-		if (!this.server.open.has(id)) return;
-		this.server.open.delete(id);
-		this.emit({ type: "request-closed", request: id });
+		// None is open for one DevHub declined with an error.
+		this.server.open.close(requestId(`codex/${this.serverKey(rpcId)}`));
 	}
 
 	// -------------------------------------------------------------------------
@@ -3735,82 +1785,62 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * (`$name`) as the protocol's `skill` input, the way a client hands Codex
 	 * a skill, and its images.
 	 */
-	private inputOf(text: string, images: readonly ImageRef[]): UserInput[] {
+	private inputOf(text: string, images: readonly SentImage[]): UserInput[] {
 		// Images as data URLs, which app-server takes as it takes any image
 		// URL: the file is on the page's machine, not necessarily the Agent's.
 		return [
 			...(text === ""
 				? []
 				: [{ type: "text" as const, text, text_elements: [] }]),
-			...this.skills
-				.filter((skill) => mentions(text).has(skill.name))
-				.map(
-					(skill): UserInput => ({
-						type: "skill",
-						name: skill.name,
-						path: skill.path,
-					}),
-				),
-			...images.map((image): UserInput => {
-				if (image.source.kind !== "data") {
-					throw new Error(
-						`Codex is sent only an image's own bytes, not ${image.source.kind} ${JSON.stringify(image.label)}`,
-					);
-				}
-				return {
-					type: "image",
-					url: `data:${image.mediaType};base64,${image.source.base64}`,
-				};
-			}),
+			...this.session.skillsIn(text),
+			...images.map((image) => ({
+				type: "image" as const,
+				url: `data:${image.mediaType};base64,${image.source.base64}`,
+			})),
 		];
 	}
 
 	private send(
 		text: string,
-		images: readonly ImageRef[],
+		images: readonly SentImage[],
 		origin: SentOrigin,
 	): void {
-		const { state } = this.current;
+		const { state } = this.writer.current;
 		if (state.phase !== "ready" || this.mainThread === undefined) {
 			throw new Error(
 				`cannot send to a Codex conversation that is ${state.phase}`,
 			);
 		}
-		const input = this.inputOf(text, images);
-		const clientUserMessageId = `devhub-${origin}-${this.nextUserMessage}`;
-		this.nextUserMessage += 1;
-		if (this.server.runningTurn !== undefined) {
-			// Typing during a turn adds to it, as it does in Codex's own TUI.
+		this.say(this.mainThread, this.server.runningTurn, text, images, origin);
+	}
+
+	/**
+	 * A message to `thread`: added to the turn it is `running`, as typing during
+	 * one does in Codex's own TUI, or starting one. The conversation's own
+	 * thread is started on the settings chosen for it; a subagent's keeps its.
+	 */
+	private say(
+		thread: string,
+		running: string | undefined,
+		text: string,
+		images: readonly SentImage[],
+		origin: SentOrigin,
+	): void {
+		const message = {
+			threadId: thread,
+			input: this.inputOf(text, images),
+			clientUserMessageId: this.sends.id(origin),
+		};
+		if (running !== undefined)
 			this.call("turn/steer", {
-				threadId: this.mainThread,
-				input,
-				clientUserMessageId,
-				expectedTurnId: this.server.runningTurn,
+				...message,
+				expectedTurnId: running,
 			} satisfies TurnSteerParams);
-			return;
-		}
-		const mode = MODES.find((candidate) => candidate.id === this.chosen.mode);
-		// The server's workspace-write default is shown as Auto. Route its
-		// approvals to the reviewer while preserving its configured sandbox.
-		const approvalsReviewer =
-			mode?.approvalsReviewer ??
-			(this.defaults?.mode === "auto" ? "auto_review" : undefined);
-		this.call("turn/start", {
-			threadId: this.mainThread,
-			input,
-			clientUserMessageId,
-			approvalsReviewer,
-			...(this.chosen.model === undefined ? {} : { model: this.chosen.model }),
-			...(this.chosen.effort === undefined
-				? {}
-				: { effort: this.chosen.effort }),
-			...(mode === undefined
-				? {}
-				: {
-						approvalPolicy: mode.approvalPolicy,
-						sandboxPolicy: mode.sandboxPolicy,
-					}),
-		} satisfies TurnStartParams);
+		else
+			this.call("turn/start", {
+				...message,
+				...(thread === this.mainThread ? this.session.forTurn() : {}),
+			} satisfies TurnStart);
 	}
 
 	/**
@@ -3819,32 +1849,22 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * the one its entry is drawn for.
 	 */
 	private instruct(subagent: EntryId, text: string): void {
-		const thread = [...this.threadParents].find(
-			([, spawn]) => spawn === subagent,
-		)?.[0];
-		if (thread === undefined || !this.server.directInput.has(thread)) {
-			throw new Error(
-				`${subagent} started no subagent thread that takes the person's messages`,
-			);
-		}
-		const input = this.inputOf(text, []);
-		const clientUserMessageId = `devhub-person-${this.nextUserMessage}`;
-		this.nextUserMessage += 1;
-		const running = this.server.childTurns.get(thread);
-		if (running !== undefined) {
-			this.call("turn/steer", {
-				threadId: thread,
-				input,
-				clientUserMessageId,
-				expectedTurnId: running,
-			} satisfies TurnSteerParams);
-			return;
-		}
-		this.call("turn/start", {
-			threadId: thread,
-			input,
-			clientUserMessageId,
-		} satisfies TurnStartParams);
+		const thread = this.children.startedBy(subagent);
+		if (thread === undefined)
+			throw new Error(`${subagent} started no subagent thread`);
+		this.say(thread, this.children.turnOf(thread), text, [], "person");
+	}
+
+	/**
+	 * What app-server was asked and has not done (`Transcript.asked`): the
+	 * turn running to stop. A setting asks nothing of it: the next turn
+	 * carries it (`configure`), so it is chosen as it is asked for.
+	 */
+	private asked(): readonly SessionAsk[] {
+		const { stopping, runningTurn } = this.server;
+		return stopping !== undefined && stopping === runningTurn
+			? [{ control: "stop" }]
+			: [];
 	}
 
 	/** Interrupting when no turn runs asks for what is already true, and sends nothing. */
@@ -3858,12 +1878,13 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * A subagent stopped: the turn each of its threads is running is
+	 * A subagent stopped, by the call that started it: the turn each of its threads is running is
 	 * interrupted, as the main thread's is. Its row goes when those turns end.
 	 */
 	private stopSubagent(task: string): void {
-		const { call } = requireStoppable(this.current.backgroundTasks, task);
-		for (const [thread, turnId] of this.runningThreadsOf(call!)) {
+		for (const [thread, turnId] of this.children.runningThreadsOf(
+			entryId(task),
+		)) {
 			this.call("turn/interrupt", {
 				threadId: thread,
 				turnId,
@@ -3871,34 +1892,11 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
-	/** The subagent threads a spawn call started that are running a turn now, with that turn. */
-	private runningThreadsOf(spawn: EntryId): readonly [string, string][] {
-		return [...this.threadParents].flatMap(([thread, parent]) => {
-			const turn = this.server.childTurns.get(thread);
-			return parent === spawn && turn !== undefined ? [[thread, turn]] : [];
-		});
-	}
-
 	private answer(id: RequestId, answer: RequestAnswer): void {
-		const request = this.server.open.get(id);
-		if (request === undefined) throw new Error(`request ${id} is not open`);
-		if (this.server.responded.has(rpcKey(request.rpcId)))
+		const { reply, held } = this.server.open.answer(id, answer);
+		if (this.server.responded.has(rpcKey(held.rpcId)))
 			throw new Error(`request ${id} was already answered`);
-		this.respond(request.rpcId, request.respond(answer));
-	}
-
-	/**
-	 * Codex keeps no setting on the thread: model, effort and mode travel on
-	 * each `turn/start`, so choosing one writes nothing. The choice is held
-	 * here, shown at once (`configure` publishes the session), and carried by
-	 * the next `turn/start`, whose `sent` makes it survive a replay.
-	 */
-	private choose(which: SettingName, id: string): void {
-		this.chosen[which] = id;
-		if (which === "model") {
-			this.chosen.effort = undefined;
-			this.rerouted = undefined;
-		}
+		this.respond(held.rpcId, reply);
 	}
 
 	// -------------------------------------------------------------------------
@@ -3909,25 +1907,24 @@ export class CodexAdapter implements ProtocolAdapter {
 	} = {
 		error: (params) => {
 			const error = errorNotification(this.reader, params);
-			this.notice(
+			this.writer.notice(
 				error.willRetry ? "warning" : "error",
 				error.willRetry
 					? NOTICE_WORDS.agentRetrying(AGENT, error.message)
 					: NOTICE_WORDS.agentError(AGENT, error.message),
 				`${this.codexName} reported an error${error.willRetry ? " it will retry" : ""}`,
 				params as JsonValue,
-				this.parentOf(error.threadId) ?? null,
+				{ parent: this.children.parentOf(error.threadId) ?? null },
 			);
 			if (!error.willRetry) this.onTurnError(error);
 		},
 		"thread/started": (params) => {
 			const thread = threadStarted(this.reader, params);
 			if (thread.parentThreadId !== null && thread.agentNickname !== null) {
-				this.relabel(thread.id, thread.agentNickname);
+				this.children.relabel(thread.id, thread.agentNickname);
 			}
 			if (thread.parentThreadId !== null && thread.takesDirectInput) {
-				this.server.directInput.add(thread.id);
-				this.takesMessages(thread.id);
+				this.children.takesMessages(thread.id);
 			}
 		},
 		"thread/status/changed": unused(
@@ -3939,7 +1936,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		"thread/closed": (params) => {
 			const { threadId } = threadClosed(this.reader, params);
 			if (threadId === this.mainThread) {
-				this.notice(
+				this.writer.notice(
 					"warning",
 					NOTICE_WORDS.threadClosed(AGENT),
 					undefined,
@@ -3976,12 +1973,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		"thread/tokenUsage/updated": (params) => {
 			const usage = tokenUsage(this.reader, params);
 			if (usage.threadId !== this.mainThread) return;
-			this.total = {
-				input: usage.total.inputTokens,
-				output: usage.total.outputTokens,
-				cached: usage.total.cachedInputTokens,
-			};
-			this.publishUsage({
+			this.writer.usage({
 				inputTokens: usage.total.inputTokens,
 				outputTokens: usage.total.outputTokens,
 				cachedInputTokens: usage.total.cachedInputTokens,
@@ -4009,20 +2001,23 @@ export class CodexAdapter implements ProtocolAdapter {
 		"item/completed": (params) => this.onItemNotification(params, "completed"),
 		"rawResponseItem/completed": unused("DevHub does not ask for raw events"),
 		"rawResponse/completed": unused("DevHub does not ask for raw events"),
-		"item/agentMessage/delta": (params) => this.onTextDelta(params),
-		"item/plan/delta": (params) => this.onTextDelta(params),
+		"item/agentMessage/delta": (params) =>
+			this.items.text(textDelta(this.reader, params)),
+		"item/plan/delta": (params) =>
+			this.items.text(textDelta(this.reader, params)),
 		"command/exec/outputDelta": unused("DevHub runs no command/exec"),
 		"process/outputDelta": unused("DevHub runs no command/exec"),
 		"process/exited": unused("DevHub runs no command/exec"),
 		"item/commandExecution/outputDelta": (params) =>
-			this.onCommandOutput(params),
+			this.items.commandPrinted(textDelta(this.reader, params)),
 		"item/commandExecution/terminalInteraction": unused(
 			"the command's output already shows what it printed",
 		),
 		"item/fileChange/outputDelta": unused(
 			"deprecated; the server no longer sends it",
 		),
-		"item/fileChange/patchUpdated": (params) => this.onPatchUpdated(params),
+		"item/fileChange/patchUpdated": (params) =>
+			this.items.patch(patchUpdated(this.reader, params)),
 		"serverRequest/resolved": (params) => this.onResolved(params),
 		"item/mcpToolCall/progress": unused(
 			"progress messages are not drawn in v1",
@@ -4038,10 +2033,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		"account/gatewayOAuth/changed": unused("sign-in happens in a terminal"),
 		"account/rateLimits/updated": (params) => {
 			const { windows } = rateLimits(this.reader, params);
-			this.publishUsage({
-				rateLimits: withRateLimits(this.usage?.rateLimits, windows),
-			});
-			this.fillLimitReset();
+			this.writer.limits(windows);
 		},
 		"app/list/updated": unused("DevHub lists no Codex apps"),
 		"remoteControl/status/changed": unused("DevHub is the remote control"),
@@ -4053,26 +2045,31 @@ export class CodexAdapter implements ProtocolAdapter {
 		),
 		"fs/changed": unused("DevHub watches no files through Codex"),
 		"item/reasoning/summaryTextDelta": (params) =>
-			this.onReasoningDelta(reasoningSummaryDelta(this.reader, params), false),
+			this.items.reasoning(reasoningSummaryDelta(this.reader, params), false),
 		"item/reasoning/summaryPartAdded": (params) => {
 			const part = summaryPartAdded(this.reader, params);
-			this.reasoningBlock(part.threadId, part.itemId, part.summaryIndex, false);
+			this.items.reasoningBlock(
+				part.threadId,
+				part.itemId,
+				part.summaryIndex,
+				false,
+			);
 		},
 		"item/reasoning/textDelta": (params) =>
-			this.onReasoningDelta(reasoningTextDelta(this.reader, params), true),
+			this.items.reasoning(reasoningTextDelta(this.reader, params), true),
 		"thread/compacted": unused("the contextCompaction item says it"),
 		"model/rerouted": (params) => {
 			const reroute = rerouted(this.reader, params);
 			if (reroute.threadId === this.mainThread) {
-				this.rerouted = reroute.toModel;
+				this.session.reroutedTo(reroute.toModel);
 				this.publishSession();
 			}
-			this.notice(
+			this.writer.notice(
 				"info",
 				NOTICE_WORDS.modelSwitched(reroute.fromModel, reroute.toModel),
 				`rerouted: ${reroute.reason}`,
 				params as JsonValue,
-				this.parentOf(reroute.threadId) ?? null,
+				{ parent: this.children.parentOf(reroute.threadId) ?? null },
 			);
 		},
 		"model/verification": unused("model verification is not drawn in v1"),
@@ -4088,12 +2085,17 @@ export class CodexAdapter implements ProtocolAdapter {
 		),
 		warning: (params) => {
 			const note = warning(this.reader, params);
-			this.notice(
+			this.writer.notice(
 				"warning",
 				NOTICE_WORDS.agentWarning(AGENT, note.message),
 				`${this.codexName} sent a warning`,
 				params as JsonValue,
-				note.threadId === null ? null : (this.parentOf(note.threadId) ?? null),
+				{
+					parent:
+						note.threadId === null
+							? null
+							: (this.children.parentOf(note.threadId) ?? null),
+				},
 			);
 		},
 		// A review's own verdict comes while it is under way and its
@@ -4102,17 +2104,22 @@ export class CodexAdapter implements ProtocolAdapter {
 		guardianWarning: (params) => {
 			const note = warning(this.reader, params);
 			if (note.threadId !== null && this.reviewing.has(note.threadId)) return;
-			this.notice(
+			this.writer.notice(
 				"warning",
 				NOTICE_WORDS.approvalTurnStopped(AGENT, note.message),
 				`${this.codexName} stopped the turn on automatic approval review`,
 				params as JsonValue,
-				note.threadId === null ? null : (this.parentOf(note.threadId) ?? null),
+				{
+					parent:
+						note.threadId === null
+							? null
+							: (this.children.parentOf(note.threadId) ?? null),
+				},
 			);
 		},
 		deprecationNotice: (params) => {
 			const note = summaryNotice(this.reader, params);
-			this.notice(
+			this.writer.notice(
 				// Addressed to DevHub, which resumes a thread with its whole
 				// history to draw it: nothing for the person to do.
 				note.summary.startsWith("Full-history hydration is deprecated")
@@ -4128,7 +2135,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		},
 		configWarning: (params) => {
 			const note = summaryNotice(this.reader, params);
-			this.notice(
+			this.writer.notice(
 				"warning",
 				NOTICE_WORDS.agentWarning(
 					AGENT,
@@ -4171,15 +2178,49 @@ export class CodexAdapter implements ProtocolAdapter {
 			| ((id: RpcId, params: unknown) => void)
 			| Unused;
 	} = {
-		"item/commandExecution/requestApproval": (id, params) =>
-			this.onCommandApproval(id, params),
-		"item/fileChange/requestApproval": (id, params) =>
-			this.onFileChangeApproval(id, params),
-		"item/tool/requestUserInput": (id, params) => this.onUserInput(id, params),
-		"mcpServer/elicitation/request": (id, params) =>
-			this.onElicitation(id, params),
-		"item/permissions/requestApproval": (id, params) =>
-			this.onPermissionsApproval(id, params),
+		"item/commandExecution/requestApproval": (id, params) => {
+			const request = commandApproval(this.reader, params);
+			this.ask(
+				id,
+				request.threadId,
+				request.itemId,
+				commandCard(request, params as JsonValue),
+			);
+		},
+		"item/fileChange/requestApproval": (id, params) => {
+			const { threadId, itemId } = fileChangeApproval(this.reader, params);
+			this.ask(
+				id,
+				threadId,
+				itemId,
+				fileChangeCard(this.items.changesOf(threadId, itemId)),
+			);
+		},
+		"item/tool/requestUserInput": (id, params) => {
+			const request = userInputRequest(this.reader, params);
+			this.ask(
+				id,
+				request.threadId,
+				request.itemId,
+				codexQuestionsCard(request, {
+					id: entryId(`answer/${this.serverKey(id)}`),
+					parent: this.children.parentOf(request.threadId) ?? null,
+				}),
+			);
+		},
+		"mcpServer/elicitation/request": (id, params) => {
+			const asked = elicitation(this.reader, params);
+			this.ask(
+				id,
+				asked.threadId,
+				undefined,
+				elicitationCard(asked.elicitation, JSON.stringify(id)),
+			);
+		},
+		"item/permissions/requestApproval": (id, params) => {
+			const request = permissionsApproval(this.reader, params);
+			this.ask(id, request.threadId, request.itemId, permissionsCard(request));
+		},
 		"item/tool/call": unused("DevHub registers no dynamic tools"),
 		"account/chatgptAuthTokens/refresh": unused(
 			"DevHub never hands Codex credentials",
@@ -4188,201 +2229,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		applyPatchApproval: unused("a v1 approval; DevHub speaks v2"),
 		execCommandApproval: unused("a v1 approval; DevHub speaks v2"),
 	};
-}
-
-// ---------------------------------------------------------------------------
-// Status words.
-
-/**
- * A status as the page draws it. `null` is a status DevHub does not know
- * (said as drift where it was read): running while the item is, and once it
- * has ended, ended without saying it succeeded.
- */
-function commandStatus(
-	status: "inProgress" | "completed" | "failed" | "declined" | null,
-	streaming: boolean,
-): ToolStatus {
-	switch (status) {
-		case null:
-			return streaming ? "running" : "interrupted";
-		case "inProgress":
-			return "running";
-		case "completed":
-			return "succeeded";
-		case "failed":
-			return "failed";
-		case "declined":
-			return "denied";
-	}
-}
-
-function toolCallStatus(
-	status: "inProgress" | "completed" | "failed" | null,
-	streaming: boolean,
-): ToolStatus {
-	return commandStatus(status, streaming);
-}
-
-function collabStatus(
-	status: "inProgress" | "completed" | "failed" | "interrupted" | null,
-	streaming: boolean,
-): ToolStatus {
-	return status === "interrupted"
-		? "interrupted"
-		: commandStatus(status, streaming);
-}
-
-/** A subagent's state; `null` is a state DevHub does not know. */
-function subagentState(
-	status: CollabAgentStatus | null,
-): SubagentInfo["state"] {
-	switch (status) {
-		case null:
-			return "unknown";
-		case "pendingInit":
-		case "running":
-			return "running";
-		case "completed":
-		case "shutdown":
-			return "completed";
-		case "errored":
-		case "interrupted":
-			return "failed";
-		case "notFound":
-			return "unknown";
-	}
-}
-
-/**
- * An image generation's status, as upstream words it (`generating`,
- * `completed`, `failed`; the set is open): a failure says it failed whatever
- * the word, and a word DevHub does not know is the item's phase.
- */
-function imageGenerationStatus(
-	item: Extract<Item, { type: "imageGeneration" }>,
-	streaming: boolean,
-): ToolStatus {
-	if (item.failure !== null || item.status === "failed") return "failed";
-	if (item.status === "completed") return "succeeded";
-	return streaming ? "running" : "succeeded";
-}
-
-/** The image an image generation made: the file Codex saved, or the image it handed over. */
-function imageGenerationOutput(
-	item: Extract<Item, { type: "imageGeneration" }>,
-): ToolOutput | undefined {
-	if (item.failure !== null) {
-		return [
-			{
-				kind: "text",
-				text:
-					item.failure === "usageLimitExceeded"
-						? "画像生成が使用上限に達しました。"
-						: `画像生成に失敗しました (${item.failure})。`,
-			},
-		];
-	}
-	if (item.savedPath !== null) {
-		return [
-			{
-				kind: "image",
-				image: {
-					mediaType: "image/*",
-					source: { kind: "file", path: item.savedPath },
-					label: item.savedPath,
-				},
-			},
-		];
-	}
-	if (item.result !== null && item.result !== "") {
-		return [
-			{
-				kind: "image",
-				image: {
-					mediaType: "image/png",
-					source: { kind: "data", base64: item.result },
-					label: "image",
-				},
-			},
-		];
-	}
-	return item.fileId === null
-		? undefined
-		: [{ kind: "text", text: `Image ${item.fileId}` }];
-}
-
-/** An MCP result's text parts, or the result whole when it has none. */
-/** A call's arguments, as a title reads them: an object, or nothing to read. */
-function argumentsOf(value: JsonValue): { readonly [key: string]: JsonValue } {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as { readonly [key: string]: JsonValue })
-		: {};
-}
-
-/** An image sent as a data URL, read back as the page draws it. */
-function dataImage(url: string): ImageRef {
-	return {
-		mediaType: /^data:([^;,]+)/u.exec(url)?.[1] ?? "image/*",
-		source: { kind: "url", url },
-		label: "image",
-	};
-}
-
-/** A command's output as Codex gives it: stdout and stderr as one. */
-function commandPart(
-	exitCode: number | undefined,
-	output: string,
-): ToolOutputPart {
-	return {
-		kind: "command",
-		exitCode,
-		output,
-		stderr: undefined,
-		interrupted: false,
-	};
-}
-
-/**
- * An MCP tool's result, as MCP content: its text and its images (which carry
- * their pixels inline), in order. A result with neither is shown as the JSON
- * it is.
- */
-function mcpParts(result: JsonValue): ToolOutput {
-	const content =
-		typeof result === "object" && result !== null && !Array.isArray(result)
-			? (result as { readonly content?: JsonValue }).content
-			: undefined;
-	const parts = (Array.isArray(content) ? content : []).flatMap(
-		(part): ToolOutputPart[] => {
-			if (typeof part !== "object" || part === null || Array.isArray(part))
-				return [];
-			const { type, text, data, mimeType } = part as {
-				readonly [key: string]: JsonValue;
-			};
-			if (type === "text" && typeof text === "string")
-				return [{ kind: "text", text }];
-			if (
-				type === "image" &&
-				typeof data === "string" &&
-				typeof mimeType === "string"
-			) {
-				return [
-					{
-						kind: "image",
-						image: {
-							mediaType: mimeType,
-							source: { kind: "data", base64: data },
-							label: "image",
-						},
-					},
-				];
-			}
-			return [];
-		},
-	);
-	return parts.length > 0
-		? parts
-		: [{ kind: "text", text: JSON.stringify(result, null, 2) }];
 }
 
 /**

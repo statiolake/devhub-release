@@ -1,5 +1,5 @@
 /**
- * What main answers the broker (`ext/service`; `docs/editor-extensions.md`,
+ * What main answers the broker (`ext/service`; `docs/extensions.md`,
  * "The API"): the members that are the Mac's, not a part's or the
  * Editor page's. The broker has checked the capability; this checks what
  * the argument says (an `http`/`https` URL, a `devhub:` link, a Workspace
@@ -8,40 +8,88 @@
  * Agents are added to it by their rows.
  */
 
+import { isWebAddress } from "../../model/outsideLinks.js";
+import type { OpenSplit } from "../../ipc/editor.js";
 import type {
-	ActiveEditorWire,
+	PartRole,
+	PickedElement,
+	WorkspaceInfo,
+} from "../../../../../packages/extension-api/devhub.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import type {
 	MainServiceParams,
-	WorkspaceInfoWire,
+	PartFile,
+	TerminalRunArgs,
 } from "../../ipc/extensionBroker.js";
-import type { QuickPickRequestWire } from "../../ipc/contract.js";
-import type { JsonValue } from "../../ipc/extensionHost.js";
-import type { ContainerRef } from "../../model/domain.js";
-import type { PublishedTheme } from "../../model/publishedTheme.js";
+import {
+	type GivenAnswer,
+	type Questions,
+	typedAnswer,
+	wordOf,
+} from "../questions/questions.js";
+import type { ExtensionCommands } from "../shell/extensionCommands.js";
+import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
+import {
+	type PublishedTheme,
+	themeOfPublished,
+} from "../../model/publishedTheme.js";
 import { extensionRoles } from "../../model/themes/extensionRoles.js";
 import {
+	notALink,
 	isDevhubLink,
 	parseExternalDevhubUrl,
 } from "../../model/devhubLink.js";
-import type { PickedElement } from "../browser/comments.js";
+import { argumentReaders } from "../../model/extensions/arguments.js";
 import type { ExtensionSecrets } from "./secrets.js";
 import { workspaceKey, type ExtensionStorage } from "./storage.js";
-import { themeOfPublished } from "../editorHost/editorHost.js";
-import { MAX_FILE_BYTES } from "../editorHost/files.js";
+import {
+	DETECT,
+	EditorFiles,
+	MAX_FILE_BYTES,
+	type FilesRuntime,
+} from "../editorHost/files.js";
+import { partFiles } from "./partFiles.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 
 /** A Workspace's places, as `ExtensionHosts` has them (`WorkspacePlaces`). */
 export interface ServicePlaces {
-	readonly info: WorkspaceInfoWire;
+	readonly info: WorkspaceInfo;
 	/** The Workspace's machine: a file `editor.read` finds in no buffer is read there. */
 	readonly machine: ToolchainRuntime;
 	readonly toolchain: ToolchainRuntime;
+}
+
+/** The text of `file` as the Editor would open it, or a refusal that names it as the caller did. */
+async function textOnDisk(
+	machine: FilesRuntime,
+	file: string,
+	named: string,
+): Promise<string> {
+	const files = new EditorFiles(() => Promise.resolve(machine), {
+		local: true,
+		pollMs: 0,
+		onChange: () => undefined,
+	});
+	const read = await files.read(file, DETECT, true);
+	switch (read.kind) {
+		case "text":
+			return read.text;
+		case "absent":
+			throw new Error(`${named} is not there, so editor.read cannot read it`);
+		case "refused":
+			throw new Error(`editor.read did not read ${named}: ${read.reason}`);
+		case "large":
+			throw new Error(
+				`editor.read did not read ${named}: it is ${String(read.bytes)} bytes, past the ${String(MAX_FILE_BYTES / 1024 / 1024)} MiB it reads`,
+			);
+	}
 }
 
 export interface ExtensionServicesPorts {
 	readonly secrets: ExtensionSecrets;
 	readonly storage: Pick<ExtensionStorage, "get" | "set">;
 	/** Every open Workspace's facts (the folder the machine's). */
-	workspaces(): readonly WorkspaceInfoWire[];
+	workspaces(): readonly WorkspaceInfo[];
 	places(workspace: string): Promise<ServicePlaces>;
 	theme(): PublishedTheme | undefined;
 	/** The Editor's font: DevHub's monospace family and size. */
@@ -55,7 +103,10 @@ export interface ExtensionServicesPorts {
 		kind: "info" | "warning" | "error",
 		text: string,
 	): void;
-	ask(request: QuickPickRequestWire): Promise<number | string>;
+	/** What it asks the person, drawn under its name. */
+	readonly questions: Pick<Questions, "ask">;
+	/** Whether what it asks is of a command of its the person ran. */
+	readonly commands: Pick<ExtensionCommands, "actOf">;
 	/** The Agent beside the Workspace's current view, if one is. */
 	agentBeside(
 		workspace: string,
@@ -77,7 +128,7 @@ export interface ExtensionServicesPorts {
 		path: string,
 		at: { readonly line: number; readonly column: number } | undefined,
 		reveal: boolean,
-		split?: "horizontal" | "vertical" | "tab",
+		split?: OpenSplit,
 	): Promise<void>;
 	/**
 	 * The extension's page shown in the Workspace, where its every page is
@@ -85,8 +136,12 @@ export interface ExtensionServicesPorts {
 	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page.
 	 */
 	showPage(workspace: string, repository: string): Promise<void>;
-	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. */
-	attachContainer(workspace: string, ref: ContainerRef): Promise<void>;
+	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. `agreed` asks the person where it changes anything; false: they did not agree. */
+	attachContainer(
+		workspace: string,
+		ref: ContainerRef,
+		agreed: (question: string) => Promise<boolean>,
+	): Promise<boolean>;
 	/**
 	 * Follow a `devhub:` link as a chip's click does (`openDevhubUrl`): a link
 	 * that leads nowhere is said as that click's notice, not rejected.
@@ -114,43 +169,29 @@ export interface ExtensionServicesPorts {
 			value: JsonValue | undefined,
 		): Promise<unknown>;
 	};
-	/** A window of the Workspace's terminal running `argv` on its machine or in its toolchain. */
+	/** A window of the Workspace's terminal running `argv` in one of its places. */
 	runTerminal(
 		workspace: string,
 		argv: readonly string[],
-		options: { readonly title?: string; readonly in: "machine" | "toolchain" },
+		options: TerminalRunArgs[2],
 	): Promise<void>;
 	/**
-	 * A `pane` command (`devhub --tell pane …`'s words) for the Workspace on
-	 * screen, as the person: what it said, and its data.
+	 * A `pane` command (`devhub --tell pane …`'s words), as the person: what
+	 * it said, and its data. On `workspace` unless the words name one, else
+	 * on the Workspace on screen.
 	 */
 	runPane(
 		words: readonly string[],
+		workspace: string | undefined,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
 }
 
 /** The longest link `links.open` follows: a file's path, percent-encoded, with room. */
 export const MAX_LINK_LENGTH = 8192;
 
-function text(value: JsonValue | undefined, what: string): string {
-	if (typeof value !== "string") throw new Error(`${what} must be text`);
-	return value;
-}
-
-function items(value: JsonValue | undefined, what: string): JsonValue[] {
-	if (!Array.isArray(value)) throw new Error(`${what} must be a list`);
-	return value;
-}
-
-function record(
-	value: JsonValue | undefined,
-	what: string,
-): Record<string, JsonValue> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw new Error(`${what} must be an object`);
-	}
-	return value as Record<string, JsonValue>;
-}
+const { text, list, record, options } = argumentReaders(
+	(why) => new Error(why),
+);
 
 /** A `ContainerRef` from its wire form, each way with the fields it needs. */
 function containerRef(ref: Record<string, JsonValue>): ContainerRef {
@@ -178,6 +219,15 @@ export class ExtensionServices {
 
 	constructor(ports: ExtensionServicesPorts) {
 		this.#ports = ports;
+	}
+
+	/** Ask the person for `repository`: of their act, or by itself. */
+	#ask(
+		repository: string,
+		asked: Omit<Parameters<Questions["ask"]>[0], "act">,
+	): Promise<GivenAnswer> {
+		const { commands, questions } = this.#ports;
+		return questions.ask({ ...asked, act: commands.actOf(repository) });
 	}
 
 	async call(params: MainServiceParams): Promise<JsonValue> {
@@ -215,48 +265,56 @@ export class ExtensionServices {
 				return null;
 			}
 			case "ui.ask": {
-				const answers = items(args[1], "the answers").map((one) =>
+				const answers = list(args[1], "the answers").map((one) =>
 					record(one, "an answer"),
 				);
-				const chosen = await ports.ask({
-					title,
-					question: text(args[0], "the question"),
-					rows: answers.map((one) => ({
-						label: text(one["label"], "a label"),
-					})),
-				});
-				return typeof chosen === "number" &&
-					chosen >= 0 &&
-					chosen < answers.length
-					? (answers[chosen]?.["id"] ?? null)
-					: null;
+				// Its ids are its own, any JSON: the rows answer by number.
+				const word = wordOf(
+					await this.#ask(params.repository, {
+						who: title,
+						title,
+						question: text(args[0], "the question"),
+						rows: answers.map((one, index) => ({
+							word: String(index),
+							label: text(one["label"], "a label"),
+						})),
+					}),
+				);
+				return word === undefined
+					? null
+					: (answers[Number(word)]?.["id"] ?? null);
 			}
 			case "ui.input": {
-				const chosen = await ports.ask({
+				const answer = await this.#ask(params.repository, {
+					who: title,
 					title,
 					question: text(args[0], "the prompt"),
 					rows: [],
 					input: { default: typeof args[1] === "string" ? args[1] : "" },
 				});
-				return typeof chosen === "string" ? chosen : null;
+				return typedAnswer(answer) ?? null;
 			}
 			case "ui.pick": {
-				const rows = items(args[0], "the items").map((one) =>
+				const rows = list(args[0], "the items").map((one) =>
 					record(one, "an item"),
 				);
-				const chosen = await ports.ask({
-					title,
-					question: "",
-					rows: rows.map((one) => ({
-						label: text(one["label"], "a label"),
-						...(typeof one["description"] === "string"
-							? { detail: one["description"] }
-							: {}),
-					})),
-				});
-				return typeof chosen === "number" && chosen >= 0 && chosen < rows.length
-					? (rows[chosen]?.["value"] ?? null)
-					: null;
+				const word = wordOf(
+					await this.#ask(params.repository, {
+						who: title,
+						title,
+						question: "",
+						rows: rows.map((one, index) => ({
+							word: String(index),
+							label: text(one["label"], "a label"),
+							...(typeof one["description"] === "string"
+								? { detail: one["description"] }
+								: {}),
+						})),
+					}),
+				);
+				return word === undefined
+					? null
+					: (rows[Number(word)]?.["value"] ?? null);
 			}
 			case "ui.theme": {
 				const published = ports.theme();
@@ -268,17 +326,16 @@ export class ExtensionServices {
 					font: { family: font.family, size: font.size },
 				};
 			}
-			case "ui.active":
-				return this.#active(
-					params,
-					record(args[0], "the active editor") as unknown as ActiveEditorWire,
-				);
 			case "clipboard.write":
 				await ports.writeClipboard(text(args[0], "the text"));
 				return null;
 			case "layout.pane": {
 				const answer = await ports.runPane(
-					items(args[0], "the words").map((one) => text(one, "a word")),
+					// Read by the broker.
+					args[0] as readonly string[],
+					// A part of a Workspace's place acts on that Workspace; a `ui`
+					// part, which serves them all, on the one on screen.
+					params.role === "ui" ? undefined : (params.workspace ?? undefined),
 				);
 				return {
 					message: answer.message,
@@ -296,7 +353,7 @@ export class ExtensionServices {
 				} catch {
 					throw new Error(`${url} is not a URL`);
 				}
-				if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+				if (!isWebAddress(parsed)) {
 					throw new Error(
 						`browser.open takes http and https URLs, not ${parsed.protocol}`,
 					);
@@ -310,39 +367,38 @@ export class ExtensionServices {
 				return picked === undefined ? null : (picked as unknown as JsonValue);
 			}
 			case "workspace.terminal.run": {
-				const id = text(args[0], "the Workspace's id");
-				const argv = items(args[1], "the argv").map((one) =>
-					text(one, "an argument"),
-				);
-				if (argv.length === 0)
-					throw new Error("terminal.run needs a program to run");
-				const options =
-					args[2] === undefined || args[2] === null
-						? {}
-						: record(args[2], "the options");
-				const where = options["in"] ?? "machine";
-				if (where !== "machine" && where !== "toolchain") {
-					throw new Error(
-						`${String(where)} is not a place to run in (machine or toolchain)`,
-					);
-				}
-				await ports.runTerminal(id, argv, {
-					in: where,
-					...(typeof options["title"] === "string"
-						? { title: options["title"] }
-						: {}),
-				});
+				// Read by the broker, with where it may run (`broker/programs.ts`).
+				await ports.runTerminal(...(args as unknown as TerminalRunArgs));
 				return null;
 			}
 			case "workspace.attachContainer": {
 				const id = text(args[0], "the Workspace's id");
 				const ref = record(args[1], "the container's ref");
-				if (args[2] !== undefined && args[2] !== null) {
+				const attached = await ports.attachContainer(
+					id,
+					containerRef(ref),
+					async (question) =>
+						wordOf(
+							await this.#ask(params.repository, {
+								who: title,
+								title: `${title}: コンテナに接続`,
+								question,
+								rows: [
+									{ word: "attach", label: "接続", english: "Attach" },
+									{
+										word: "cancel",
+										label: "キャンセル",
+										english: "Cancel",
+										refuses: true,
+									},
+								],
+							}),
+						) === "attach",
+				);
+				if (!attached)
 					throw new Error(
-						"attachContainer's folder is not supported yet: it attaches the Workspace's own folder",
+						"The person did not agree to attach the container: the Workspace's toolchain is as it was. Ask again only when they want it.",
 					);
-				}
-				await ports.attachContainer(id, containerRef(ref));
 				return null;
 			}
 			case "agents.beside": {
@@ -375,20 +431,14 @@ export class ExtensionServices {
 						`links.open takes devhub: links, not ${JSON.stringify(url.slice(0, 80))}`,
 					);
 				const parsed = parseExternalDevhubUrl(url);
-				if (!parsed.ok)
-					throw new Error(
-						`${url} は devhub: リンクとして読めません: ${parsed.problem}`,
-					);
+				if (!parsed.ok) throw notALink(url, parsed.problem);
 				await ports.openDevhubLink(url);
 				return null;
 			}
 			case "workspace.editor.open": {
 				const id = text(args[0], "the Workspace's id");
-				const options =
-					args[2] === undefined || args[2] === null
-						? {}
-						: record(args[2], "the options");
-				const split = options["split"];
+				const how = options(args[2]);
+				const split = how["split"];
 				if (
 					split !== undefined &&
 					split !== null &&
@@ -400,16 +450,12 @@ export class ExtensionServices {
 						"editor.open's split must be horizontal, vertical or tab",
 					);
 				}
-				const info = (await ports.places(id)).info;
-				const file = await this.#machinePath(
-					params,
-					info,
-					text(args[1], "the file"),
-				);
+				// The machine's name of it, which the broker asked for (`ext/files`).
+				const file = text(args[1], "the file");
 				const at =
-					options["at"] === undefined || options["at"] === null
+					how["at"] === undefined || how["at"] === null
 						? undefined
-						: record(options["at"], "at");
+						: record(how["at"], "at");
 				await ports.openInEditor(
 					id,
 					file,
@@ -419,10 +465,10 @@ export class ExtensionServices {
 								line: Number(at["lineNumber"]),
 								column: Number(at["column"]),
 							},
-					options["reveal"] === true,
+					how["reveal"] === true,
 					...(split === undefined || split === null
 						? []
-						: [split as "horizontal" | "vertical" | "tab"]),
+						: [split as OpenSplit]),
 				);
 				return null;
 			}
@@ -434,23 +480,13 @@ export class ExtensionServices {
 				return null;
 			case "workspace.editor.read": {
 				// No buffer of it on the Editor page (the broker asked first): the disk's.
-				const id = text(args[0], "the Workspace's id");
+				const [id, named] = args as readonly [string, string];
 				const places = await ports.places(id);
-				const file = await this.#machinePath(
-					params,
-					places.info,
-					text(args[1], "the file"),
-				);
-				// `editor.read` is the Workspace's: its folder's files.
-				const folder = places.info.folder.replace(/\/+$/u, "");
-				if (!file.startsWith(`${folder}/`)) {
-					throw new Error(
-						`${file} is not in the Workspace's folder ${folder}, so editor.read cannot read it`,
-					);
-				}
-				return {
-					text: await places.machine.readTextFile(file, MAX_FILE_BYTES),
-				};
+				const reach = await partFiles(places, params.role);
+				// Read where it really is: the file that was looked at.
+				const found = await reach(named, "machine");
+				if ("beyond" in found) throw new Error(found.beyond);
+				return { text: await textOnDisk(places.machine, found.real, named) };
 			}
 			case "secrets.get":
 				return (await ports.secrets.get(args[0])) ?? null;
@@ -525,40 +561,20 @@ export class ExtensionServices {
 		return workspace;
 	}
 
-	/**
-	 * A toolchain part's `paths` as the machine names them (`to: "machine"`),
-	 * or the machine's as the toolchain does (`to: "place"`); `null` for one
-	 * not under a mount (`ext/paths`).
-	 */
-	async paths(
+	/** Which of `files` a part of `role` reaches, named in the other place (`ext/files`). */
+	async files(
 		workspace: string,
-		paths: readonly string[],
+		role: PartRole,
+		files: readonly string[],
 		to: "machine" | "place",
-	): Promise<(string | null)[]> {
-		const { toolchain } = await this.#ports.places(workspace);
-		return paths.map(
-			(path) =>
-				(to === "machine"
-					? toolchain.paths.toMachine(path)
-					: toolchain.paths.toToolchain(path)) ?? null,
+	): Promise<readonly PartFile[]> {
+		const reach = await partFiles(await this.#ports.places(workspace), role);
+		return Promise.all(
+			files.map(async (file) => {
+				const found = await reach(file, to);
+				return "beyond" in found ? found : { file: found.file };
+			}),
 		);
-	}
-
-	/** `path` as the machine names it, from the caller's place. */
-	async #machinePath(
-		params: MainServiceParams,
-		info: WorkspaceInfoWire,
-		path: string,
-	): Promise<string> {
-		if (params.role !== "toolchain") return path;
-		const { toolchain } = await this.#ports.places(info.id);
-		const mapped = toolchain.paths.toMachine(path);
-		if (mapped === undefined) {
-			throw new Error(
-				`${path} is not under a mount of the toolchain, so the Editor cannot name it`,
-			);
-		}
-		return mapped;
 	}
 
 	/** The storage key of the Workspace `id`: its folder on its machine. */
@@ -572,7 +588,7 @@ export class ExtensionServices {
 	/** A Workspace's facts with its folder named in the caller's place; none when unmounted there. */
 	async #inPlace(
 		params: MainServiceParams,
-		info: WorkspaceInfoWire,
+		info: WorkspaceInfo,
 	): Promise<JsonValue | undefined> {
 		const folder = await this.#named(params.role, info, info.folder);
 		return folder === undefined ? undefined : { ...info, folder };
@@ -581,35 +597,11 @@ export class ExtensionServices {
 	/** `path` (the machine's) as `role`'s place names it; `undefined` when not there. */
 	async #named(
 		role: MainServiceParams["role"],
-		info: WorkspaceInfoWire,
+		info: WorkspaceInfo,
 		path: string,
 	): Promise<string | undefined> {
 		if (role !== "toolchain") return path;
 		const { toolchain } = await this.#ports.places(info.id);
 		return toolchain.paths.toToolchain(path);
-	}
-
-	async #active(
-		params: MainServiceParams,
-		active: ActiveEditorWire,
-	): Promise<JsonValue> {
-		const workspace = params.workspace;
-		if (workspace === null) return null;
-		const { info } = await this.#ports.places(workspace);
-		const file = await this.#named(params.role, info, active.file);
-		if (file === undefined) return null;
-		return {
-			workspace: {
-				...info,
-				folder:
-					(await this.#named(params.role, info, info.folder)) ?? info.folder,
-			},
-			file,
-			languageId: active.languageId,
-			version: active.version,
-			selections: active.selections,
-			mode: active.mode,
-			settings: active.settings,
-		} as unknown as JsonValue;
 	}
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EditorPaneAskWire } from "../../ipc/contract.js";
+import type { EditorPaneAskWire } from "../../ipc/editor.js";
 import { EditorPanes } from "./panes.js";
 
 function panes() {

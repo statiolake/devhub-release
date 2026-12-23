@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { listedPlace, listLine } from "../../core/listLine";
 import {
+  grepQueryText,
+  inOrder,
   matcher,
   matchItem,
+  matchPlace,
   parseGrepQuery,
-  resultLine,
-  resultListText,
   rowExcerpt,
   utf16Index,
 } from "./grep";
@@ -30,6 +32,34 @@ describe("the live grep's query", () => {
       glob: "c",
     });
     expect(parseGrepQuery("a -- -w")).toEqual({ pattern: "a" });
+  });
+
+  it("is written as it is read", () => {
+    for (const query of [{ pattern: "a b" }, { pattern: "a", glob: "*.ts" }])
+      expect(parseGrepQuery(grepQueryText(query))).toEqual(query);
+  });
+});
+
+describe("the matches' order", () => {
+  it("is by path, a folder's files together, then line and column", () => {
+    const at = (path: string, line = 1, column = 1) => ({ path, line, column });
+    expect(
+      inOrder([
+        at("b"),
+        at("a-b/x"),
+        at("a/y", 10),
+        at("a/y", 9, 4),
+        at("a/y", 9, 2),
+        at("a/x"),
+      ]),
+    ).toEqual([
+      at("a/x"),
+      at("a/y", 9, 2),
+      at("a/y", 9, 4),
+      at("a/y", 10),
+      at("a-b/x"),
+      at("b"),
+    ]);
   });
 });
 
@@ -60,6 +90,8 @@ describe("a match", () => {
     });
     expect(matcher("Foo")?.flags).not.toContain("i");
     expect(matcher("foo")?.flags).toContain("i");
+    // The letter of an escape is not one of the pattern's, to rg as to the Editor.
+    expect(matcher("\\Wfoo")?.flags).toContain("i");
   });
 
   it("has no length when JavaScript cannot read the pattern", () => {
@@ -72,21 +104,13 @@ describe("a match", () => {
   });
 });
 
-describe("the result list", () => {
-  it("is rg --vimgrep's lines, and <CR> reads one back", () => {
-    const text = resultListText([
-      { path: "src/a.ts", line: 2, column: 5, text: "let 日本 = 1;" },
-      { path: "b:c.md", line: 10, column: 1, text: "x" },
-    ]);
-    expect(text).toBe("src/a.ts:2:5:let 日本 = 1;\nb:c.md:10:1:x");
-    const [first] = text.split("\n");
-    expect(resultLine(first)).toEqual({ path: "src/a.ts", line: 2, column: 5 });
-    expect(resultLine("src/a.ts:2:8:let 日本 = 1;")).toEqual({
-      path: "src/a.ts",
-      line: 2,
-      column: 6,
-    });
-    expect(resultLine("no match here")).toBeUndefined();
+describe("a match in a result list", () => {
+  it("is opened by <CR> at the match, past full-width characters and pairs", () => {
+    const text = "日本 = 😀x;";
+    const byte = new TextEncoder().encode("日本 = 😀").length + 1;
+    const place = matchPlace({ path: "src/a.ts", line: 2, column: byte, text });
+    expect(place.column).toBe(text.indexOf("x") + 1);
+    expect(listedPlace(listLine(place, text))).toEqual(place);
   });
 });
 

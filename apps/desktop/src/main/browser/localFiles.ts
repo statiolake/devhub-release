@@ -13,7 +13,7 @@
  *   the person signs in with, and every secret container's.
  * - **The one grant is 内蔵ブラウザで開く** (`shell/fileInBrowser.ts`): the
  *   person's own command on an HTML file in a Workspace's folder that they
- *   trust (`agent/folderTrust.ts`, the same trust an Agent starts under).
+ *   trust (`trust/folderTrust.ts`, the same trust an Agent starts under).
  *   The page opens in a profile of its own for that folder (`localProfile`),
  *   in memory, never the signed-in one, so it sees no sign-in's cookies.
  * - **That profile serves `file:` inside its folder only** (`serveFolder`):
@@ -21,12 +21,12 @@
  *   folder's own real path; anything else is refused, as everywhere.
  */
 
+import { contentTypeOf } from "../contentTypes.js";
 import { privacyRefusals } from "../shell/privacyRefusals.js";
 import { createHash } from "node:crypto";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
-import { extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isUnder } from "../agent/mcpServers.js";
+import { isWithin } from "../../model/pathWithin.js";
 
 /** The partitions of local folders' profiles start so; in memory (not `persist:`). */
 export const LOCAL_PARTITION_PREFIX = "devhub-local-";
@@ -104,44 +104,10 @@ export async function fileInside(
 	} catch {
 		return undefined;
 	}
-	return isUnder(real, root) ? real : undefined;
+	return isWithin(real, root) ? real : undefined;
 }
 
 /** The content types a local page's files are served with, by extension. */
-const CONTENT_TYPES: Record<string, string> = {
-	".html": "text/html; charset=utf-8",
-	".htm": "text/html; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".js": "text/javascript; charset=utf-8",
-	".mjs": "text/javascript; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".map": "application/json; charset=utf-8",
-	".txt": "text/plain; charset=utf-8",
-	".md": "text/plain; charset=utf-8",
-	".csv": "text/csv; charset=utf-8",
-	".xml": "application/xml",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".avif": "image/avif",
-	".ico": "image/x-icon",
-	".bmp": "image/bmp",
-	".wasm": "application/wasm",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".otf": "font/otf",
-	".mp4": "video/mp4",
-	".webm": "video/webm",
-	".mp3": "audio/mpeg",
-	".wav": "audio/wav",
-	".ogg": "audio/ogg",
-	".pdf": "application/pdf",
-};
-
 /**
  * The bytes of the file `url` names, when it is inside `root` (a real path)
  * as it is opened: the path resolved, the file opened once, and the opened
@@ -194,9 +160,7 @@ export function serveFolder(session: Electron.Session, root: string): void {
 			);
 		return new Response(new Uint8Array(file.bytes), {
 			headers: {
-				"content-type":
-					CONTENT_TYPES[extname(file.path).toLowerCase()] ??
-					"application/octet-stream",
+				"content-type": contentTypeOf(file.path) ?? "application/octet-stream",
 			},
 		});
 	});

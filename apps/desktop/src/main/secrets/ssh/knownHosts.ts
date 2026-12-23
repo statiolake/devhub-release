@@ -6,9 +6,8 @@
  * OpenSSH's own `ssh-add -h` matches one: through the keys known_hosts
  * holds for it.
  *
- * Read: `~/.ssh/known_hosts`, `~/.ssh/known_hosts2` and
- * `/etc/ssh/ssh_known_hosts`, `…2`. A line's names are matched as ssh does:
- * plain names and `[name]:port` (any port), `*` and `?` patterns, `!`
+ * Which files are read is the connection's (`OwnHosts.namesOf`). A line's
+ * names are matched as ssh does: plain names and `[name]:port` (any port), `*` and `?` patterns, `!`
  * negations, and hashed names (`|1|salt|hash`, HMAC-SHA1 of the name, which
  * matches `name` on the default port only). `@cert-authority` lines are not
  * a key of the host and are skipped; a `@revoked` key is never a match.
@@ -19,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** The known_hosts files read, in order. */
+/** The known_hosts files ssh reads where nothing says others, in order. */
 export function knownHostsFiles(home = homedir()): readonly string[] {
 	return [
 		join(home, ".ssh", "known_hosts"),
@@ -79,6 +78,11 @@ function globOf(pattern: string): RegExp {
 	return new RegExp(`^${escaped}$`, "iu");
 }
 
+/** The host of a pattern, without the port of `[name]:port`. */
+function hostOf(pattern: string): string {
+	return /^\[(.+)\]:\d+$/u.exec(pattern)?.[1] ?? pattern;
+}
+
 /** Whether one known_hosts pattern list names `name`. */
 export function patternsName(patterns: string, name: string): boolean {
 	if (patterns.startsWith("|1|")) {
@@ -93,9 +97,7 @@ export function patternsName(patterns: string, name: string): boolean {
 	for (const one of patterns.split(",")) {
 		const negated = one.startsWith("!");
 		const pattern = negated ? one.slice(1) : one;
-		const bracket = /^\[(.+)\]:\d+$/u.exec(pattern);
-		const host = bracket === null ? pattern : bracket[1]!;
-		if (!globOf(host).test(name)) continue;
+		if (!globOf(hostOf(pattern)).test(name)) continue;
 		if (negated) return false;
 		matched = true;
 	}
@@ -103,38 +105,25 @@ export function patternsName(patterns: string, name: string): boolean {
 }
 
 /**
- * The names of `names` that `blob` is a known host key of, by the files
- * (`knownHostsFiles`); empty when none, or when the key is revoked.
+ * The names `blob` is a known host key under, by `files`: those of `among`,
+ * or, without it, those written in the clear (a hashed line names nobody).
+ * None when no line has the key, or when one revokes it, whoever that line
+ * names.
  */
 export function namesOfHostKey(
 	blob: Buffer,
-	names: readonly string[],
-	files: readonly string[] = knownHostsFiles(),
+	files: readonly string[],
+	among?: readonly string[],
 ): readonly string[] {
-	const lines = readLines(files);
-	if (lines.some((line) => line.revoked && line.blob.equals(blob))) return [];
-	const keyed = lines.filter((line) => !line.revoked && line.blob.equals(blob));
-	return names.filter((name) =>
-		keyed.some((line) => patternsName(line.patterns, name)),
-	);
-}
-
-/**
- * The names a host key is known under, where known_hosts writes them in
- * the clear (a hashed line names nobody): for the approval's sentence.
- */
-export function plainNamesOfHostKey(
-	blob: Buffer,
-	files: readonly string[] = knownHostsFiles(),
-): readonly string[] {
-	const names = new Set<string>();
-	for (const line of readLines(files)) {
-		if (line.revoked || !line.blob.equals(blob)) continue;
-		if (line.patterns.startsWith("|")) continue;
-		for (const one of line.patterns.split(",")) {
-			if (one.startsWith("!") || /[*?]/u.test(one)) continue;
-			names.add(/^\[(.+)\]:\d+$/u.exec(one)?.[1] ?? one);
-		}
-	}
-	return [...names];
+	const lines = readLines(files).filter((line) => line.blob.equals(blob));
+	if (lines.some((line) => line.revoked)) return [];
+	if (among !== undefined)
+		return among.filter((name) =>
+			lines.some((line) => patternsName(line.patterns, name)),
+		);
+	const names = lines
+		.filter((line) => !line.patterns.startsWith("|"))
+		.flatMap((line) => line.patterns.split(","))
+		.filter((pattern) => !pattern.startsWith("!") && !/[*?]/u.test(pattern));
+	return [...new Set(names.map(hostOf))];
 }

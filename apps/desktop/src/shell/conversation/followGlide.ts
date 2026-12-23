@@ -34,23 +34,20 @@
  * moves past the end is under the composer, out of view, and out of the
  * scroll's reach.
  *
+ * What leaves above the end (an answered request folding to its line) moves
+ * everything the other way, and is the same glide: drawn up where it was,
+ * and let down to its place.
+ *
  * Under Reduce Motion nothing glides: the follow is the jump it always was.
  */
 
-/** How long the glide takes: WinUI's point to point duration. */
-export const FOLLOW_GLIDE_MS = 167;
-/** WinUI's point to point curve (`paneMotion.ts`), as CSS. */
-export const FOLLOW_GLIDE_EASING = "cubic-bezier(0.55, 0.55, 0, 1)";
+import { STILL_PX } from "../motion";
+import { reducedMotion } from "../reducedMotion";
+import { PANE_MS, POINT_TO_POINT_POINTS } from "../window/paneMotion";
 
-/** Closer than this is no move: sub-pixel rounding. */
-const STILL_PX = 0.5;
-
-function reducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
+/** WinUI's point to point, as a pane moves: how long the glide takes, and its curve as CSS. */
+export const FOLLOW_GLIDE_MS = PANE_MS.structural;
+export const FOLLOW_GLIDE_EASING = `cubic-bezier(${POINT_TO_POINT_POINTS.join(", ")})`;
 
 /** How far down `element`'s transform has it translated now, in px. */
 export function translatedY(element: HTMLElement): number {
@@ -65,8 +62,8 @@ export function translatedY(element: HTMLElement): number {
 
 export interface FollowGlide {
   /**
-   * The scroller has just been moved `by` px down to follow what arrived:
-   * draw the content where it was seen, and let it go to its place.
+   * The scroller has just been moved `by` px down to follow what arrived,
+   * or up (negative) as what was there left: draw the content where it was seen, and let it go to its place.
    */
   readonly follow: (by: number) => void;
   /** End any glide now, on the layout (the view jumped, or was set aside). */
@@ -81,7 +78,7 @@ export function followGlide(content: HTMLElement): FollowGlide {
     running = undefined;
   };
   const follow = (by: number) => {
-    if (by <= STILL_PX) return;
+    if (Math.abs(by) <= STILL_PX) return;
     if (reducedMotion() || typeof content.animate !== "function") {
       finish();
       return;

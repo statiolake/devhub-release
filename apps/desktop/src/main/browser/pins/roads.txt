@@ -1,0 +1,867 @@
+verb navigate <web>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli navigate (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated, Page.navigate https://app.example.com/b
+    log: cli navigate on the tab (https://app.example.com/b) ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli navigate (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb navigate <file>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli navigate (file:///etc/hosts) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cli navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli navigate (file:///etc/hosts) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb snapshot
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli snapshot refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated
+    log: cli snapshot on the tab ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli snapshot refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb take-screenshot
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli take-screenshot refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {"image":"","type":"png","url":"https://app.example.com/a"}
+    did: operated, Page.captureScreenshot
+    log: cli take-screenshot on the tab ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli take-screenshot refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+  full + a secret filled in:
+    refuses: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
+    did: operated
+    log: cli take-screenshot on the tab refused: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
+verb evaluate
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli evaluate refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {"result":"written-on-the-page"}
+    did: operated, Runtime.evaluate
+    log: cli evaluate on the tab ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli evaluate refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: operated
+    log: cli evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+verb press-key
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli press-key (a) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {"key":"a","tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated, a key
+    log: cli press-key on the tab (a) ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli press-key (a) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb click <no such tab>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli click (e5) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: タブ 9 はない。
+    did: nothing
+    log: cli click (e5) failed: タブ 9 はない。
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli click (e5) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb tabs
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-list refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    answers {"tabs":[{"index":0,"url":"https://app.example.com/a","title":"","current":false,"inFront":true,"inc
+    did: nothing
+    log: cli tabs-list ok
+verb tabs new <file>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-new (file:///etc/hosts) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: cli tabs-new (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli tabs-new (file:///etc/hosts) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb tabs new <web>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    answers {"incognito":true,"container":"1","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
+    did: a tab opened in a secret one, operated
+    log: cli tabs-new on the tab (https://app.example.com/b) ok
+  full / full + a secret filled in:
+    answers {"incognito":false,"container":"full","tab":1,"url":"https://app.example.com/a","title":"","snapshot
+    did: a tab opened in the full session, operated
+    log: cli tabs-new on the tab (https://app.example.com/b) ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb tabs new --container x
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    answers {"incognito":true,"container":"x","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
+    did: a tab opened in a secret one, operated
+    log: cli tabs-new on the tab (https://app.example.com/b) ok
+  full / full + a secret filled in:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「プライベート」が許可されていません。
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザの「プライベート」が許可されていません。
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb tabs new --container full
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + a secret filled in:
+    answers {"incognito":false,"container":"full","tab":1,"url":"https://app.example.com/a","title":"","snapshot
+    did: a tab opened in the full session, operated
+    log: cli tabs-new on the tab (https://app.example.com/b) ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli tabs-new (https://app.example.com/b) refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb tabs close
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli tabs-close refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {"tabs":[]}
+    did: a tab closed
+    log: cli tabs-close on the tab ok
+  full + the person has it:
+    refuses: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+    did: nothing
+    log: cli tabs-close refused: the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits unt
+verb console-messages
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli console-messages refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    answers {"messages":[]}
+    did: operated
+    log: cli console-messages on the tab ok
+verb logins
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli logins refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。
+    did: operated
+    log: cli logins on the tab refused: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。
+verb status
+  no grant:
+    answers {"grants":[],"holder":"off","tabs":0,"connections":0}
+    did: nothing
+    log: cli status ok
+  private:
+    answers {"grants":["private"],"holder":"agent","tabs":1,"connections":0}
+    did: nothing
+    log: cli status ok
+  full / full + a secret filled in:
+    answers {"grants":["full_session"],"holder":"agent","tabs":1,"connections":0}
+    did: nothing
+    log: cli status ok
+  full + the person has it:
+    answers {"grants":["full_session"],"holder":"person","tabs":1,"connections":0}
+    did: nothing
+    log: cli status ok
+verb log
+  no grant / private / full / full + the person has it / full + a secret filled in:
+    answers {"log":[]}
+    did: nothing
+    log: cli log ok
+verb cdp-endpoint
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli cdp-endpoint refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    answers {"endpoint":"ws://127.0.0.1…/devtools/browser/…"}
+    did: nothing
+    log: cli cdp-endpoint ok
+verb cdp-endpoint <from a host>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli cdp-endpoint refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: CDP の接続先は DevHub が動いているマシンの中からしか使えず、あなたはホストで動いています。
+    did: nothing
+    log: cli cdp-endpoint refused: CDP の接続先は DevHub が動いているマシンの中からしか使えず、あなたはホストで動いています。
+script goto <web>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers null
+    did: operated, Page.navigate https://app.example.com/b
+    log: script goto on the tab (https://app.example.com/b) ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script goto <file>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: script goto on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+    log: cli run (stdin) failed: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script newTab <file>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: script newTab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+    log: cli run (stdin) failed: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script newTab <web>
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    answers null
+    did: a tab opened in a secret one, operated
+    log: script newTab on the tab (https://app.example.com/b) ok: あなたのプライベートコンテナ 1
+    log: cli run (stdin) ok
+  full / full + a secret filled in:
+    answers null
+    did: a tab opened in the full session, operated
+    log: script newTab on the tab (https://app.example.com/b) ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script newTab full
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: script newTab (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    log: cli run (stdin) failed: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + a secret filled in:
+    answers null
+    did: a tab opened in the full session, operated
+    log: script newTab on the tab (https://app.example.com/b) ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script evaluate
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers "written-on-the-page"
+    did: operated, Runtime.evaluate
+    log: script evaluate on the tab ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.evaluate() は使えません (ページの内容を答えるため)。
+    did: operated
+    log: script evaluate on the tab refused: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.evaluate() は使えません (ページの内容を答えるため)。
+    log: cli run (stdin) failed: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.evaluate() は使えません (ページの内容を答えるため)。
+script screenshot
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers ""
+    did: operated, Page.captureScreenshot
+    log: script screenshot on the tab ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
+    did: operated
+    log: script screenshot on the tab refused: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
+    log: cli run (stdin) failed: このページでシークレットを入力した欄 (e5) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。
+script title
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    answers ""
+    did: nothing
+    log: cli run (stdin) ok
+script content
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it:
+    answers "written-on-the-page"
+    did: nothing
+    log: cli run (stdin) ok
+  full + a secret filled in:
+    refuses: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.content() は使えません (ページの内容を答えるため)。
+    did: nothing
+    log: script content on the tab refused: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.content() は使えません (ページの内容を答えるため)。
+    log: cli run (stdin) failed: DevHub がこのページにシークレットを入力したため、ページが変わるまで page.content() は使えません (ページの内容を答えるため)。
+script cookies
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: script cookies refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    log: cli run (stdin) failed: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + the person has it / full + a secret filled in:
+    answers [{"sameSite":"None","name":"sid","value":"of-the-person","domain":".example.com","path":"/","expires
+    did: cookies read
+    log: script cookies ok
+    log: cli run (stdin) ok
+script close
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers null
+    did: operated, a tab closed
+    log: script close on the tab ok
+    log: cli run (stdin) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+script locator(xpath).fill
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    did: operated
+    log: script locator.fill on the tab (locator('//input')) [18] failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    log: cli run (stdin) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: DevHub がこのページにシークレットを入力したため、ページが変わるまで、locator は要素を名前の全体でだけ探します: "//input" は使えません (値を少しずつ確かめられるため)。
+    did: operated
+    log: script locator.fill on the tab (locator('//input')) [18] refused: DevHub がこのページにシークレットを入力したため、ページが変わるまで、locator は要素を名前の全体でだけ探します: "//input" は使えません (値を少しずつ確かめられるため)。
+    log: cli run (stdin) failed: DevHub がこのページにシークレットを入力したため、ページが変わるまで、locator は要素を名前の全体でだけ探します: "//input" は使えません (値を少しずつ確かめられるため)。
+script locator(xpath).textContent
+  no grant:
+    refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it:
+    refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    did: nothing
+    log: script locator.textContent on the tab (locator('//input')) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    log: cli run (stdin) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+  full + a secret filled in:
+    refuses: DevHub がこのページにシークレットを入力したため、ページが変わるまで locator.textContent() は使えません (ページの内容を答えるため)。
+    did: nothing
+    log: script locator.textContent on the tab (locator('//input')) refused: DevHub がこのページにシークレットを入力したため、ページが変わるまで locator.textContent() は使えません (ページの内容を答えるため)。
+    log: cli run (stdin) failed: DevHub がこのページにシークレットを入力したため、ページが変わるまで locator.textContent() は使えません (ページの内容を答えるため)。
+cdp Runtime.evaluate
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {"result":{"value":"written-on-the-page"}}
+    did: operated, Runtime.evaluate
+    log: cdp Runtime.evaluate on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Runtime.evaluate <fails>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: Cannot find context
+    did: operated, Runtime.evaluate
+    log: cdp Runtime.evaluate on the tab failed: Cannot find context
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Runtime.evaluate <Electron's world>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: Runtime.evaluate は実行コンテキスト 2 には使えない。
+    did: operated
+    log: cdp Runtime.evaluate on the tab refused: Runtime.evaluate は実行コンテキスト 2 には使えない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.captureScreenshot
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {"data":""}
+    did: operated, Page.captureScreenshot
+    log: cdp Page.captureScreenshot on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.captureScreenshot on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.printToPDF
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {}
+    did: operated
+    log: cdp Page.printToPDF on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.printToPDF on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Accessibility.getFullAXTree
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {"nodes":[]}
+    did: operated
+    log: cdp Accessibility.getFullAXTree on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Accessibility.getFullAXTree on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp DOM.getDocument
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {}
+    did: operated, DOM.getDocument
+    log: cdp DOM.getDocument on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp DOM.getDocument on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.navigate <web>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {}
+    did: operated, Page.navigate https://app.example.com/b
+    log: cdp Page.navigate on the tab (https://app.example.com/b) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.navigate on the tab (https://app.example.com/b) refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.navigate <file>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cdp Page.navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.navigate on the tab (file:///etc/hosts) refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Network.loadNetworkResource <file>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cdp Network.loadNetworkResource on the tab refused: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Network.loadNetworkResource on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Input.insertText
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {}
+    did: operated, text put in
+    log: cdp Input.insertText on the tab [18] ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Input.insertText on the tab [18] refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp DOM.setFileInputFiles <no list>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: DOM.setFileInputFiles には files (パスのリスト) を渡す。
+    did: operated
+    log: cdp DOM.setFileInputFiles on the tab failed: DOM.setFileInputFiles には files (パスのリスト) を渡す。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp DOM.setFileInputFiles on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.crash
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    refuses: Page.crash は DevHub のブラウザでは使えない。
+    did: operated
+    log: cdp Page.crash on the tab refused: Page.crash は DevHub のブラウザでは使えない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.crash on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Page.bringToFront
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full:
+    answers {}
+    did: operated
+    log: cdp Page.bringToFront on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Page.bringToFront on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Security.setIgnoreCertificateErrors
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    answers {}
+    did: operated, Security.setIgnoreCertificateErrors
+    log: cdp Security.setIgnoreCertificateErrors on the tab ok
+  full:
+    refuses: Security.setIgnoreCertificateErrors は、このタブでは使えない。
+    did: nothing
+    log: cdp Security.setIgnoreCertificateErrors on the tab refused: Security.setIgnoreCertificateErrors は、このタブでは使えない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+  full + a secret filled in:
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+    did: nothing
+    log: cdp Security.setIgnoreCertificateErrors on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで evaluate と CDP の直接の命令は使えません。
+cdp Target.createTarget <web>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    answers {"targetId":"T1"}
+    did: a tab opened in a secret one, operated
+    log: cdp Target.createTarget on the tab (https://app.example.com/b) ok
+  full / full + a secret filled in:
+    answers {"targetId":"T1"}
+    did: a tab opened in the full session, operated
+    log: cdp Target.createTarget on the tab (https://app.example.com/b) ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Target.createTarget <file>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: cdp Target.createTarget (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Target.activateTarget
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {}
+    did: nothing
+    log: cdp Target.activateTarget on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Target.closeTarget
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    answers {"success":true}
+    did: a tab closed
+    log: cdp Target.closeTarget on the tab ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Target.closeTarget <not its own>
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + a secret filled in:
+    refuses: No target with given id found
+    did: nothing
+    log: cdp Target.closeTarget failed: No target with given id found
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Target.createBrowserContext
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: DevHub のブラウザのプロファイルはマスターのもの 1 つだけで、新しいコンテキストは作れない。
+    did: nothing
+    log: cdp Target.createBrowserContext refused: DevHub のブラウザのプロファイルはマスターのもの 1 つだけで、新しいコンテキストは作れない。
+cdp Browser.close
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: マスターのブラウザはエージェントが閉じるものではない。
+    did: nothing
+    log: cdp Browser.close refused: マスターのブラウザはエージェントが閉じるものではない。
+cdp Browser.setDownloadBehavior
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    answers {}
+    did: nothing
+    log: cdp Browser.setDownloadBehavior refused: 何も変えていない。
+cdp Browser.grantPermissions
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: Browser.grantPermissions は使えない。
+    did: nothing
+    log: cdp Browser.grantPermissions refused: Browser.grantPermissions は使えない。
+cdp Storage.getCookies
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: cdp Storage.getCookies refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + the person has it / full + a secret filled in:
+    answers {"cookies":[{"name":"sid","value":"of-the-person","domain":".example.com","path":"/","expires":-1,"h
+    did: cookies read
+    log: cdp Storage.getCookies ok
+cdp Storage.setCookies
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: cdp Storage.setCookies refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + a secret filled in:
+    answers {}
+    did: a cookie set
+    log: cdp Storage.setCookies ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp Storage.clearCookies
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private:
+    refuses: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+    did: nothing
+    log: cdp Storage.clearCookies refused: このエージェント（claude 1）には DevHub のブラウザの「Full Session」が許可されていません。
+  full / full + a secret filled in:
+    answers {}
+    did: cookies read, cookies cleared
+    log: cdp Storage.clearCookies ok
+  full + the person has it:
+    waits for the person
+    did: nothing
+    log: nothing
+cdp SystemInfo.getProcessInfo
+  no grant:
+    refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+    did: nothing
+    log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
+  private / full / full + the person has it / full + a secret filled in:
+    refuses: SystemInfo.getProcessInfo は DevHub のブラウザでは使えない。
+    did: nothing
+    log: cdp SystemInfo.getProcessInfo refused: SystemInfo.getProcessInfo は DevHub のブラウザでは使えない。

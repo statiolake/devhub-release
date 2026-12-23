@@ -34,9 +34,22 @@ from smoke_packaged_app import (
 	pane_path_problem,
 	launch_command,
 	outlives,
+	bundle_launch_command,
 	source_launch_command,
 	user_data_directory,
 )
+
+
+# The environment a run is started from: what it needs, and what it must not get.
+HOST = {
+	"HOME": "/home/tester",
+	"PATH": "/usr/bin",
+	"TMUX": "/tmp/tmux-0/default,1,0",
+	"NVIM": "/run/nvim.sock",
+	"CLAUDECODE": "1",
+	"GH_TOKEN": "a-token",
+	"DEVHUB_CONTROL_SOCKET": "/live/control.sock",
+}
 
 
 class Launch(unittest.TestCase):
@@ -44,10 +57,10 @@ class Launch(unittest.TestCase):
 
 	def setUp(self) -> None:
 		self.state = Path("/state")
-		self.argv, self.environment = launch_command(
+		self.argv, self.environment = bundle_launch_command(
 			Path("/bundle/DevHub.app/Contents/MacOS/DevHub"),
 			self.state,
-			{"HOME": "/home/tester", "PATH": "/usr/bin"},
+			HOST,
 		)
 
 	def test_runs_under_its_own_profile(self) -> None:
@@ -60,12 +73,26 @@ class Launch(unittest.TestCase):
 		config_home = Path(self.environment["XDG_CONFIG_HOME"])
 		self.assertTrue(config_home.is_relative_to(self.state))
 
+	def test_puts_its_tmux_socket_in_the_throwaway_state(self) -> None:
+		"""`TMUX_TMPDIR` is where the tmux server is asked about and ended."""
+		self.assertTrue(Path(self.environment["TMUX_TMPDIR"]).is_relative_to(self.state))
+
 	def test_publishes_its_theme_into_the_throwaway_state(self) -> None:
 		"""`XDG_STATE_HOME` moves the theme file the appearance check reads."""
 		self.assertTrue(Path(self.environment["XDG_STATE_HOME"]).is_relative_to(self.state))
 
-	def test_keeps_the_rest_of_the_environment(self) -> None:
-		"""The app still needs a HOME and a PATH to start at all."""
+	def test_is_given_an_allowlist_of_the_environment(self) -> None:
+		"""A token, or the tmux or DevHub it was started inside, never reaches it."""
+		for environment in (self.environment, launch_command(Path("/electron"), self.state, HOST)[1]):
+			for name in ("TMUX", "NVIM", "CLAUDECODE", "GH_TOKEN", "DEVHUB_CONTROL_SOCKET"):
+				self.assertNotIn(name, environment)
+
+	def test_a_layout_moves_home_too(self) -> None:
+		environment = launch_command(Path("/electron"), self.state, HOST)[1]
+		self.assertTrue(Path(environment["HOME"]).is_relative_to(self.state))
+
+	def test_a_bundle_keeps_home_and_the_path(self) -> None:
+		"""macOS finds the login keychain by HOME."""
 		self.assertEqual(self.environment["HOME"], "/home/tester")
 		self.assertEqual(self.environment["PATH"], "/usr/bin")
 
@@ -88,7 +115,7 @@ class SourceLaunch(unittest.TestCase):
 			Path("/repo"),
 			self.state,
 			["--no-sandbox"],
-			{"HOME": "/home/tester", "PATH": "/usr/bin"},
+			HOST,
 		)
 
 	def test_starts_dev_sh_with_the_extra_arguments(self) -> None:
@@ -128,7 +155,7 @@ class TmuxServer(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as scratch:
 			started = time.monotonic()
 			problem = check_tmux_server(
-				Path("/nonexistent/tmux"), {"TMUX_TMPDIR": scratch}, time.monotonic() + 0.5
+				Path("/nonexistent/tmux"), "devhub-smoke", {"TMUX_TMPDIR": scratch}, time.monotonic() + 0.5
 			)
 			self.assertGreaterEqual(time.monotonic() - started, 0.5)
 			self.assertIn("never came up: no socket at", problem or "")

@@ -2,27 +2,38 @@
  * `gr` and `gO` through the fake port.
  */
 
-import { FakeTree, oneWindow } from "../testing/tree";
+import { machineFile } from "../../../model/workspaceFile";
+import { FakeTree, oneWindow } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
-import type { DocumentSymbol, Feature, Location } from "../languageFeatures";
+import type {
+  DocumentSymbol,
+  Feature,
+  Location,
+} from "../../../model/languageRequests";
 import type { SessionStore } from "../../session/host";
 import { editBuffer } from "../../session/buffers";
-import { currentBuffer, type Session, type Step } from "../../session/model";
+import {
+  currentBuffer,
+  type Session,
+  type SessionStep,
+} from "../../session/model";
 import { openPath } from "../../session/open";
 import {
   FakeLanguageFeatures,
   FakePickers,
   fakeLanguages,
-} from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+} from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 function start(): Session {
-  const s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
+  const s = must(
+    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
+  );
   return must(editBuffer(s, { buffer: 1 }));
 }
 

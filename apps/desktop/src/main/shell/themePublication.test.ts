@@ -1,17 +1,18 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import {
-	ThemeCatalog,
-	terminalPaletteOfTheme,
-} from "../../model/themes/theme.js";
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
+import { ThemeCatalog } from "../../model/themes/theme.js";
 import {
 	publishedThemeOf,
 	type PublishedTheme,
 } from "../../model/publishedTheme.js";
 import { ThemePublication } from "./themePublication.js";
-import { themeEnvironmentArgs } from "../terminal/tmux.js";
+import { themeEnvironmentArgs } from "../terminal/serverEnvironment.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 let root: string;
 beforeEach(() => {
@@ -26,12 +27,7 @@ function theme(name: string, type: "dark" | "light" = "dark"): PublishedTheme {
 		type === "dark" ? "DevHub Dark" : "DevHub Light",
 	);
 	if (!base) throw new Error("no DevHub theme");
-	const resolved = { ...base, name };
-	return publishedThemeOf({
-		theme: resolved,
-		terminal: terminalPaletteOfTheme(resolved),
-		temporary: false,
-	});
+	return publishedThemeOf({ ...base, name }, false);
 }
 
 describe("publishing the theme", () => {
@@ -56,12 +52,12 @@ describe("publishing the theme", () => {
 		});
 		publication.publish(theme("A"));
 		publication.publish(theme("B", "light"));
-		expect(publication.environmentFor("local")).toMatchObject({
+		expect(publication.environmentFor(THIS_MACHINE)).toMatchObject({
 			DEVHUB_THEME: "B",
 			DEVHUB_THEME_KIND: "light",
 			DEVHUB_THEME_FILE: file,
 		});
-		expect(publication.environmentFor("ssh:box")).not.toHaveProperty(
+		expect(publication.environmentFor(machineOfHost("box"))).not.toHaveProperty(
 			"DEVHUB_THEME_FILE",
 		);
 		// The same value again is nothing to deliver.
@@ -114,7 +110,7 @@ describe("publishing the theme", () => {
 
 	it("is nothing before there is a value", () => {
 		const publication = new ThemePublication({ file: join(root, "t.json") });
-		expect(publication.environmentFor("local")).toEqual({});
+		expect(publication.environmentFor(THIS_MACHINE)).toEqual({});
 		expect(existsSync(join(root, "t.json"))).toBe(false);
 	});
 });

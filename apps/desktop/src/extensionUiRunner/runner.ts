@@ -1,5 +1,5 @@
 /**
- * The UI part runner's page (`docs/editor-extensions.md`, "Hosts and the
+ * The UI part runner's page (`docs/extensions.md`, "Hosts and the
  * one RPC"): a hidden, sandboxed renderer with no Node and no network
  * (`UI_RUNNER_CSP`), in which each `ui` part is a dedicated Worker.
  *
@@ -8,12 +8,17 @@
  * uncaught error, an unhandled rejection) or stops answering pings for
  * `hangMs` is terminated alone, and the broker is told (`part/exited`, its
  * `stderr` the reason) before the port closes; the broker restarts the
- * part under the restart rule. A part the broker stopped (`part/stop`)
- * ends the same way, with no `part/exited`.
+ * part under the restart rule. A part the broker stopped (`part/stop`) ends
+ * the same way with no `part/exited`: when its `deactivate` has ended, or
+ * `DEACTIVATE_MS` after it was asked, as a part's process is killed
+ * (`extensionHost/parts/processes.ts`).
  */
 
-import type { PartExitedParams } from "../ipc/extensionBroker.js";
-import type { JsonValue } from "../ipc/extensionHost.js";
+import type { JsonValue } from "../model/jsonValue.js";
+import {
+  DEACTIVATE_MS,
+  type PartExitedParams,
+} from "../ipc/extensionBroker.js";
 import type {
   FromWorker,
   ToWorker,
@@ -21,12 +26,14 @@ import type {
   UiRunnerWindowMessage,
 } from "./protocol.js";
 
-class RunningPart {
+class PartProcess {
   readonly #start: UiPartStart;
   readonly #port: MessagePort;
   readonly #worker: Worker;
   readonly #timer: ReturnType<typeof setInterval>;
   #answered = Date.now();
+  /** Set once the broker asked it to stop: what ends it if its `deactivate` does not. */
+  #stopping: ReturnType<typeof setTimeout> | undefined;
   #ended = false;
 
   constructor(start: UiPartStart, port: MessagePort) {
@@ -58,8 +65,18 @@ class RunningPart {
         `was terminated: it threw ${event.message}${event.filename === "" ? "" : ` (${event.filename}:${String(event.lineno)})`}`,
       );
     };
-    this.#port.onmessage = ({ data }: MessageEvent<JsonValue>) =>
+    this.#port.onmessage = ({ data }: MessageEvent<JsonValue>) => {
+      if (asksToStop(data)) {
+        this.#stopping ??= setTimeout(
+          () =>
+            this.end(
+              `was terminated: its deactivate had not ended ${String(DEACTIVATE_MS / 1000)} s after it was asked to stop`,
+            ),
+          DEACTIVATE_MS,
+        );
+      }
       this.#send({ kind: "rpc", data });
+    };
     // The broker let go of the part (Chromium's `close` on a port whose
     // other end closed): nothing is left for the Worker to answer.
     this.#port.addEventListener("close", () => this.end(undefined));
@@ -78,14 +95,21 @@ class RunningPart {
     running.add(this);
   }
 
-  /** Ends the Worker: `reason` is said to the broker, unless it was stopped. */
+  /**
+   * Ends the Worker. `reason`, when it did not end as it should, is logged,
+   * and said to the broker unless the broker is stopping it.
+   */
   end(reason: string | undefined): void {
     if (this.#ended) return;
     this.#ended = true;
     running.delete(this);
     clearInterval(this.#timer);
+    clearTimeout(this.#stopping);
     this.#worker.terminate();
     if (reason !== undefined) {
+      console.error(`the ui part of ${this.#start.repository} ${reason}`);
+    }
+    if (reason !== undefined && this.#stopping === undefined) {
       const params: PartExitedParams = {
         extension: this.#start.repository,
         role: "ui",
@@ -94,7 +118,6 @@ class RunningPart {
         stderr: reason,
       };
       this.#port.postMessage({ jsonrpc: "2.0", method: "part/exited", params });
-      console.error(`the ui part of ${this.#start.repository} ${reason}`);
     }
     this.#port.close();
   }
@@ -104,7 +127,17 @@ class RunningPart {
   }
 }
 
-const running = new Set<RunningPart>();
+/** Whether what the broker sent a part is its `part/stop`. */
+function asksToStop(data: JsonValue): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "method" in data &&
+    data.method === "part/stop"
+  );
+}
+
+const running = new Set<PartProcess>();
 
 window.addEventListener(
   "message",
@@ -119,7 +152,7 @@ window.addEventListener(
         );
         return;
       }
-      new RunningPart(message.start, port);
+      new PartProcess(message.start, port);
     } else if (message.devhubUiRunner === "endAll") {
       for (const part of [...running]) {
         part.end(`ended with the UI host: ${message.reason}`);

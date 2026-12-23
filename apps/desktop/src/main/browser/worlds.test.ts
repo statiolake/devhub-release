@@ -3,17 +3,13 @@ import { DebuggerMux } from "./debuggerMux.js";
 import { PolicyRefusal } from "./policy.js";
 import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
-import { ELECTRON_WORLD, PageWorlds } from "./worlds.js";
+import { PAGE_METHODS } from "./pageMethods.js";
+import { ELECTRON_WORLD, PageWorlds, WORLD_COMMANDS } from "./worlds.js";
 import type { GuestPage } from "./guestCommands.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 /** A page's own, for a mux whose test sends nothing that goes to it. */
-const unusedPage = new Proxy({} as GuestPage, {
-	get: (_target, name) => () => {
-		throw new Error(
-			`the test sent nothing for the page's own, yet ${String(name)} was asked`,
-		);
-	},
-});
+const unusedPage = fakeOf<GuestPage>("GuestPage", {});
 
 const FRAME = "F1";
 const main = {
@@ -227,6 +223,137 @@ describe("the worlds an Agent may reach", () => {
 				"",
 			),
 		).toBeUndefined();
+	});
+
+	it("takes a breakpoint's JavaScript only where the place is a script of the page's: its address of the web, or its id", () => {
+		const worlds = heard();
+		const parsed = (scriptId: string, url: string, context: typeof main) =>
+			worlds.event(
+				"Debugger.scriptParsed",
+				{
+					scriptId,
+					url,
+					executionContextId: context.id,
+					executionContextAuxData: context.auxData,
+				},
+				"",
+			);
+		parsed("9", "node:electron/js2c/sandbox_bundle", electronWorld);
+		parsed("10", "https://example.com/app.js", main);
+		parsed("11", "named-by-itself.js", main);
+		parsed("12", "https://example.com/both.js", electronWorld);
+		parsed("13", "https://example.com/both.js", main);
+		const byUrl = "Debugger.setBreakpointByUrl";
+		const condition = "true";
+		const refused = (method: string, params: Record<string, unknown>) =>
+			worlds.refuse(method, params, "");
+		for (const place of [
+			{ urlRegex: ".*" },
+			{ urlRegex: "^https://example\\.com/app\\.js$" },
+			{ scriptHash: "0" },
+			{ url: "" },
+			{ url: "node:electron/js2c/other" },
+			{ url: "named-by-itself.js" },
+			{ url: "https://example.com/not-loaded.js" },
+			{ url: ["https://example.com/app.js"] },
+		])
+			expect(
+				refused(byUrl, { ...place, lineNumber: 0, condition }),
+				JSON.stringify(place),
+			).toMatch(/condition.*Debugger\.scriptParsed/u);
+		expect(
+			refused(byUrl, {
+				url: "https://example.com/both.js",
+				lineNumber: 0,
+				condition,
+			}),
+		).toMatch(/には使えない/u);
+		expect(
+			refused("Debugger.setBreakpointOnFunctionCall", {
+				objectId: "55.1.1",
+				condition,
+			}),
+		).toMatch(/condition/u);
+		expect(
+			refused("Debugger.setBreakpoint", {
+				location: { scriptId: "99", lineNumber: 0 },
+				condition,
+			}),
+		).toMatch(/には使えない/u);
+		// The page's own, and a place with no JavaScript: a pause is not told.
+		for (const [method, params] of [
+			[byUrl, { url: "https://example.com/app.js", lineNumber: 0, condition }],
+			[
+				"Debugger.setBreakpoint",
+				{ location: { scriptId: "10", lineNumber: 0 }, condition },
+			],
+			[byUrl, { urlRegex: ".*", lineNumber: 0 }],
+			["Debugger.setBreakpointOnFunctionCall", { objectId: "55.1.1" }],
+		] as const)
+			expect(refused(method, params), JSON.stringify(params)).toBeUndefined();
+	});
+
+	it("carries only the parameters that were read, and no code or context on a command that was not", () => {
+		const worlds = heard();
+		for (const [method, params, name] of [
+			[
+				"Runtime.evaluate",
+				{ expression: "1", somethingNew: 1 },
+				"somethingNew",
+			],
+			["Page.reload", { scriptToEvaluateOnLoad: "1" }, undefined],
+			[
+				"DOM.focus",
+				{ nodeId: 1, uniqueContextId: "u.main" },
+				"uniqueContextId",
+			],
+			["CSS.enable", { expression: "1" }, "expression"],
+			[
+				"Runtime.evaluate",
+				{ expression: "$0", includeCommandLineAPI: true },
+				"includeCommandLineAPI",
+			],
+			["Runtime.evaluate", { expression: "1", contextId: 1 }, undefined],
+			[
+				"Runtime.evaluate",
+				{ expression: "1", includeCommandLineAPI: false },
+				undefined,
+			],
+			["WebAudio.getRealtimeData", { contextId: "graph" }, undefined],
+			["DOM.focus", { nodeId: 1 }, undefined],
+		] as const) {
+			const why = worlds.refuse(method, params, "");
+			if (name === undefined) expect(why, method).toBeUndefined();
+			else expect(why, method).toContain(`${method} の ${name} は使えない`);
+		}
+		// A context in a list, and an error's object, are judged as any other.
+		expect(
+			worlds.refuse(
+				"Debugger.setBlackboxExecutionContexts",
+				{ uniqueIds: ["u.main", "u.electron"] },
+				"",
+			),
+		).toMatch(/には使えない/u);
+		expect(
+			worlds.refuse(
+				"Runtime.getExceptionDetails",
+				{ errorObjectId: "55.2.1" },
+				"",
+			),
+		).toMatch(/には使えない/u);
+	});
+
+	it("has read every command of the domains that run code, and no other", () => {
+		expect(
+			[...PAGE_METHODS]
+				.filter((method) =>
+					/^(?:Runtime|Debugger|HeapProfiler)\./u.test(method),
+				)
+				.filter((method) => !Object.hasOwn(WORLD_COMMANDS, method)),
+		).toEqual([]);
+		expect(
+			Object.keys(WORLD_COMMANDS).filter((method) => !PAGE_METHODS.has(method)),
+		).toEqual([]);
 	});
 
 	it("keeps the scripts of Electron's world, refuses them by id and URL, and resumes a pause in one", () => {

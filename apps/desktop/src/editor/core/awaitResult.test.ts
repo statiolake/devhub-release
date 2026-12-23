@@ -1,5 +1,5 @@
 /**
- * Async results in the engine (`docs/editor-extensions.md` "Async
+ * Async results in the engine (`docs/language-servers.md` "Async
  * results"): `ChangeContext.awaitResult` and `MotionResult.defer`, through
  * stand-ins for the entries the LSP tasks write (`=` with a formatter,
  * `:lsp format`, and a deferred motion: `gd` with a definition provider,
@@ -7,9 +7,10 @@
  * a `FakePending` the test answers.
  */
 
-import { oneWindow } from "./testing/tree";
+import { machineFile } from "../../model/workspaceFile";
+import { oneWindow } from "./tree.testKit";
 import { describe, expect, it } from "vitest";
-import { bufferFlags, bufferForPath, editBuffer } from "../session/buffers";
+import { bufferFlags, bufferOfFile, editBuffer } from "../session/buffers";
 import { SessionStore } from "../session/host";
 import {
   bufferName,
@@ -17,16 +18,16 @@ import {
   currentWindow,
   withWindow,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../session/model";
 import { openPath } from "../session/open";
 import { diagnosticFloat } from "./actions/diagnostic";
-import { CANNOT_WAIT } from "./engine";
+import { CANNOT_WAIT } from "./engineCore";
 import { jumpList } from "./jumps";
 import { allPending, DEADLINE_MS, type JumpLocation } from "./pending";
 import { defineEx, defineMotion, defineOperator } from "./registry";
-import { FakePending } from "./testing/pending";
-import { vim, type Vim } from "./testing/vim";
+import { FakePending } from "./pending.testKit";
+import { vim, type Vim } from "./vim.testKit";
 
 /** The requests the stand-ins made, the last one last. */
 class Server {
@@ -105,7 +106,7 @@ function definition(server: Server) {
       }
       return {
         pos: cursor.head,
-        defer: server.request<JumpLocation>("textDocument/definition"),
+        defer: server.request<JumpLocation>("定義"),
       };
     },
   });
@@ -192,10 +193,10 @@ describe("a waiting command", () => {
     v.keys("u").is("|a\nb");
   });
 
-  it("shows the wait in the status bar after 300 ms", () => {
+  it("shows the wait in the status bar once it has lasted the clock's threshold", () => {
     const { v } = waitingVim("|a\nb");
     v.keys("=j");
-    v.clock.tick(299);
+    v.clock.tick(v.clock.waitAfterMs - 1);
     expect(v.engine.waitingFor?.busy).toBe(false);
     v.clock.tick(1);
     expect(v.engine.waitingFor?.busy).toBe(true);
@@ -211,7 +212,7 @@ describe("a waiting command", () => {
     expect(v.engine.waiting).toBe(false);
     expect(v.engine.lastFailed).toBe(true);
     expect(said(v)).toBe(
-      "割込まれました (待機中に入力した 2 keys を破棄しました)",
+      "割込まれました (待機中に入力した 2 個のキーを破棄しました)",
     );
     // the edit made before it waited stays, as one undo step
     v.is("|a!\nb");
@@ -229,7 +230,7 @@ describe("a waiting command", () => {
     expect(server.last().cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     expect(said(v)).toBe(
-      "E: fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 key を破棄しました)",
+      "E: fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 個のキーを破棄しました)",
     );
     expect(v.clock.pending).toBe(0);
   });
@@ -439,7 +440,7 @@ describe("repeating and replaying", () => {
     await server.last<string>().fail("down");
     expect(server.requests).toHaveLength(2);
     expect(said(v)).toBe(
-      "E: fake-ls: down (待機中に入力した 1 key を破棄しました)",
+      "E: fake-ls: down (待機中に入力した 1 個のキーを破棄しました)",
     );
     // the macro's `j` did not run
     expect(v.cursors.cursors[0].head.lineNumber).toBe(1);
@@ -521,8 +522,8 @@ describe("where it may not wait", () => {
 
 describe("a deferred motion", () => {
   function store(): SessionStore {
-    let s = must(openPath(oneWindow(), { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    let s = must(openPath(oneWindow(), { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = must(editBuffer(s, { buffer: 1 }));
     s = withWindow(s, { ...currentWindow(s), alternate: undefined });
     return new SessionStore({ session: s, effects: [] });
@@ -532,7 +533,7 @@ describe("a deferred motion", () => {
     const s = store();
     const { v, server } = waitingVim("a|b\nc|d\nef", s);
     v.keys("gd");
-    expect(v.engine.waitingFor?.what).toBe("textDocument/definition");
+    expect(v.engine.waitingFor?.what).toBe("定義");
     // the primary's (the first cursor's); the other is cancelled
     const [primary, other] = server.requests;
     expect(other.cancelled).toBe(1);
@@ -577,10 +578,10 @@ describe("a deferred motion", () => {
       file: { on: "machine", path: "/work/src/c.ts" },
       pos: { lineNumber: 1, column: 1 },
     });
-    expect(currentBuffer(s2.state).path).toBe("/work/src/c.ts");
+    expect(currentBuffer(s2.state).file?.path).toBe("/work/src/c.ts");
   });
 
-  it("opens a definition outside every mount as a marked container file (CW6)", async () => {
+  it("opens a definition outside every mount as a marked container file", async () => {
     const s = store();
     const { v, server } = waitingVim("a|b", s);
     v.keys("gd");
@@ -592,8 +593,7 @@ describe("a deferred motion", () => {
     const opened = currentBuffer(s.state);
     expect(opened).toMatchObject({
       kind: "file",
-      on: "toolchain",
-      path: "/usr/lib/rustlib/src/lib.rs",
+      file: { on: "toolchain", path: "/usr/lib/rustlib/src/lib.rs" },
     });
     expect(bufferName(s.state, opened)).toBe(
       "container:/usr/lib/rustlib/src/lib.rs",
@@ -604,9 +604,9 @@ describe("a deferred motion", () => {
         .head,
     ).toEqual({ lineNumber: 4, column: 3 });
     // The machine's file of the same path is another buffer.
-    expect(bufferForPath(s.state, "/usr/lib/rustlib/src/lib.rs")).toBe(
-      undefined,
-    );
+    expect(
+      bufferOfFile(s.state, machineFile("/usr/lib/rustlib/src/lib.rs")),
+    ).toBe(undefined);
   });
 
   it("is a text search after an operator (its own answer); no defer there", () => {
@@ -649,7 +649,7 @@ describe("an engine that goes", () => {
   });
 });
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }

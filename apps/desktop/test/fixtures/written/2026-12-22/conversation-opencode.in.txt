@@ -1,0 +1,49 @@
+0@1790000000000 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+232@1790000000000 {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/user/project","mcpServers":[]}}
+288@1790000001000 {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Run the tests"}]}}
+862@1790000002000 {"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"once"}}}
+1422@1790000003000 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Slowly think"}]}}
+1751@1790000005000 {"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Held words, changed"}]}}
+2087@1790000006000 {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Keep going"}]}}
+2276@1790000007000 {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"ses_1"}}
+2403@1790000008000 {"type":"devhub_aside","aside":{"id":"845dd075-cd47-451f-8415-ce9c449b6f76","question":"Why blue?","at":1790000008000}}
+2403@1790000008000 {"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/fork","method":"session/fork","params":{"sessionId":"ses_1","cwd":"/home/user/project","mcpServers":[]}}
+2512@1790000008000 {"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/turn","method":"session/prompt","params":{"sessionId":"ses_side11","prompt":[{"type":"text","text":"ここから先は、上の会話とは別の「横の質問」です。\n上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。\n下の質問に一度だけ、短く直接答える。\nツールは使えない (呼んでも断られ、答えずに終わったことになる)。ツールで調べないと答えられないなら、そう答える。\n\n質問: Why blue?"}]}}
+2955@1790000008000 {"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/leave","method":"session/close","params":{"sessionId":"ses_side11"}}
+2955@1790000009000 {"type":"devhub_aside","aside":{"id":"6588633d-0749-47b6-a41b-f9d09ec9706a","question":"Why not red?","by":"Reviewer","at":1790000009000}}
+3041@1790000009000 {"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/fork","method":"session/fork","params":{"sessionId":"ses_1","cwd":"/home/user/project","mcpServers":[]}}
+3150@1790000009000 {"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/turn","method":"session/prompt","params":{"sessionId":"ses_side14","prompt":[{"type":"text","text":"ここから先は、上の会話とは別の「横の質問」です。\n上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。\n下の質問に一度だけ、短く直接答える。\nツールは使えない (呼んでも断られ、答えずに終わったことになる)。ツールで調べないと答えられないなら、そう答える。\n\nこれまでの横の質問と答え:\n\n質問: Why blue?\n答え: Answer to: ここから先は、上の会話とは別の「横の質問」です。\n\n質問: Why not red?"}]}}
+3283@1790000009000 {"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/leave","method":"session/close","params":{"sessionId":"ses_side14"}}
+3283@1790000010000 {"type":"devhub_goal","record":{"n":1,"goal":{"objective":"The tests pass","status":"active","told":false,"seen":"turn-end/5","since":"turn-end/5","checks":0,"silent":0}}}
+3369@1790000010000 {"type":"devhub_goal","record":{"n":2,"goal":{"objective":"The tests pass","status":"active","told":true,"seen":"turn-end/5","since":"turn-end/5","checks":0,"silent":0}}}
+3369@1790000010000 {"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。\n\n目標: The tests pass"}],"_meta":{"devhub/origin":"goal"}}}
+3839@1790000010000 {"type":"devhub_goal","record":{"n":3,"goal":{"objective":"The tests pass","status":"active","told":true,"seen":"turn-end/6","since":"turn-end/5","checks":1,"silent":1,"tokensUsed":1000,"reason":"the tests were not run"}}}
+3839@1790000010000 {"type":"devhub_goal","record":{"n":4,"goal":{"objective":"The tests pass","status":"active","told":true,"seen":"turn-end/6","since":"turn-end/5","checks":1,"silent":1,"tokensUsed":1000,"reason":"the tests were not run"}}}
+3839@1790000010000 {"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"目標はまだ達成されていません: the tests were not run。続けてください。"}],"_meta":{"devhub/origin":"goal"}}}
+4250@1790000010000 {"type":"devhub_goal","record":{"n":5,"goal":{"objective":"The tests pass","status":"complete","told":true,"seen":"turn-end/7","since":"turn-end/5","checks":1,"silent":1,"tokensUsed":2000,"reason":"they pass"}}}
+4250@1790000011000 {"type":"devhub_loop","record":{"n":1,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000011000,"runs":0,"maxRuns":2,"until":1790604811000,"session":"ses_1"}}}
+4250@1790000011000 {"type":"devhub_loop","record":{"n":2,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000611000,"runs":1,"maxRuns":2,"until":1790604811000,"session":"ses_1"}}}
+4250@1790000011000 {"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Look at the build\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)"}],"_meta":{"devhub/origin":"loop"}}}
+4585@1790000612000 {"type":"devhub_loop","record":{"n":3,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790001211000,"runs":2,"maxRuns":2,"until":1790604811000,"session":"ses_1","ended":"runs"}}}
+4585@1790000612000 {"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Look at the build\n\n(DevHub の繰り返し、最後の 2 回目。)"}],"_meta":{"devhub/origin":"loop"}}}
+4920@1790000613000 {"jsonrpc":"2.0","id":10,"method":"session/prompt","params":{"sessionId":"ses_1","prompt":[{"type":"text","text":"Take this back"}]}}
+5310@1790000614000 {"jsonrpc":"2.0","id":11,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+5591@1790000614000 {"jsonrpc":"2.0","id":12,"method":"session/resume","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+5629@1790000615000 {"jsonrpc":"2.0","id":13,"method":"session/prompt","params":{"sessionId":"ses_fork27","prompt":[{"type":"text","text":"Said instead"}]}}
+5991@1790000616000 {"jsonrpc":"2.0","id":14,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+6224@1790000616000 {"jsonrpc":"2.0","id":15,"method":"session/resume","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+6262@1790000617000 {"jsonrpc":"2.0","id":16,"method":"session/prompt","params":{"sessionId":"ses_fork27","prompt":[{"type":"text","text":"After the restart"}]}}
+6603@1790000618000 {"type":"devhub_aside","aside":null}
+6603@1790000618000 {"type":"devhub_aside","aside":{"id":"78794679-73df-408f-a04c-66fb8222e111","question":"Why at all?","at":1790000618000}}
+6603@1790000618000 {"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/fork","method":"session/fork","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+6712@1790000618000 {"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/turn","method":"session/prompt","params":{"sessionId":"ses_side32","prompt":[{"type":"text","text":"ここから先は、上の会話とは別の「横の質問」です。\n上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。\n下の質問に一度だけ、短く直接答える。\nツールは使えない (呼んでも断られ、答えずに終わったことになる)。ツールで調べないと答えられないなら、そう答える。\n\n質問: Why at all?"}]}}
+7155@1790000618000 {"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/leave","method":"session/close","params":{"sessionId":"ses_side32"}}
+7155@1790000619000 {"jsonrpc":"2.0","id":17,"method":"session/prompt","params":{"sessionId":"ses_fork27","prompt":[{"type":"text","text":"Stays"}]}}
+7628@1790000620000 {"jsonrpc":"2.0","id":18,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+7936@1790000620000 {"jsonrpc":"2.0","id":19,"method":"session/resume","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+8024@1790001821000 {"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+8257@1790001821000 {"jsonrpc":"2.0","id":21,"method":"session/resume","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+8295@1790001821000 {"jsonrpc":"2.0","id":22,"method":"session/prompt","params":{"sessionId":"ses_fork27","prompt":[{"type":"text","text":"After the sleep"}]}}
+8730@1790001822000 {"jsonrpc":"2.0","id":23,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+8963@1790001822000 {"jsonrpc":"2.0","id":24,"method":"session/resume","params":{"sessionId":"ses_fork27","cwd":"/home/user/project","mcpServers":[]}}
+9001@1790001822000 {"jsonrpc":"2.0","id":25,"method":"session/prompt","params":{"sessionId":"ses_fork27","prompt":[{"type":"text","text":"After the end"}]}}

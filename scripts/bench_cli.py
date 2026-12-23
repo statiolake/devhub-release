@@ -2,7 +2,7 @@
 """How long each `devhub` command takes, and where the time goes.
 
 Runs each command `-n` times against the DevHub listening on
-`$DEVHUB_CONTROL_SOCKET` (set `DEVHUB_MACHINE` too, to ask as a host does)
+`$DEVHUB_CONTROL_SOCKET` (a host's own socket, to ask as that host does)
 with `DEVHUB_TRACE=1`, and prints, per command, the wall time — the first
 run, the median and the fastest — and the median of each stage the command
 traces (`cli/trace.go`):
@@ -38,7 +38,9 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from built_app import CONTROL_SOCKET_VARIABLE, LAUNCH_COMMAND_VARIABLE, cli_binary  # noqa: E402
+from product_metadata import DESKTOP_DIR  # noqa: E402
 
 # name -> (argv after `devhub`, stdin or None)
 COMMANDS: dict[str, tuple[list[str], str | None]] = {
@@ -62,7 +64,7 @@ def default_devhub() -> Path:
 	machine = platform.machine()
 	arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
 	system = "darwin" if sys.platform == "darwin" else "linux"
-	return REPO / "apps" / "desktop" / "out" / "cli" / f"{system}-{arch}" / "devhub"
+	return cli_binary(DESKTOP_DIR, f"{system}-{arch}")
 
 
 def parse_trace(stderr: str) -> dict[str, float]:
@@ -133,8 +135,8 @@ def main() -> int:
 	parser.add_argument("--json", action="store_true", help="one JSON object per command")
 	options = parser.parse_args()
 
-	if "DEVHUB_CONTROL_SOCKET" not in os.environ:
-		print("bench-cli: set DEVHUB_CONTROL_SOCKET to the socket of a running DevHub", file=sys.stderr)
+	if CONTROL_SOCKET_VARIABLE not in os.environ:
+		print(f"bench-cli: set {CONTROL_SOCKET_VARIABLE} to the socket of a running DevHub", file=sys.stderr)
 		return 2
 	names = options.commands or [n for n in COMMANDS if n != "open" or options.file]
 	unknown = [n for n in names if n not in COMMANDS]
@@ -146,7 +148,7 @@ def main() -> int:
 		return 2
 
 	env = dict(os.environ, DEVHUB_TRACE="1")
-	env.setdefault("DEVHUB_LAUNCH_COMMAND", '["/bin/false"]')
+	env.setdefault(LAUNCH_COMMAND_VARIABLE, '["/bin/false"]')
 	prefix: list[str] = []
 	if options.user:
 		keep = ",".join(k for k in env if k.startswith("DEVHUB_"))

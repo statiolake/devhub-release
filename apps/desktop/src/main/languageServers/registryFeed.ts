@@ -1,6 +1,6 @@
 /**
- * Which mason-registry DevHub reads (`docs/editor-extensions.md`, decision
- * 21): its **latest release**, asked of GitHub at the first need, at
+ * Which mason-registry DevHub reads (`docs/decisions/editor-extensions.md`,
+ * decision 21): its **latest release**, asked of GitHub at the first need, at
  * DevHub's start when the settings name a package, and every
  * `checkEveryMs` after, and kept on this machine so DevHub works offline
  * from the copy it has.
@@ -22,18 +22,24 @@
  * package's own files stay checked by the lock.
  */
 
+import { drawnLine } from "../../model/notice.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { JsonShapeRefused, readJsonFileAsync } from "../storage/jsonFile.js";
+import { replaceFile, writeFileAtomic } from "../../model/atomicFile.js";
 import {
 	download,
 	githubAssetUrl,
 	latestReleaseUrl,
 	MASON_REGISTRY,
+	notWhatWasPublished,
 	type PackageFetcher,
 } from "./fetch.js";
 import { MasonRegistry } from "./registry.js";
+import { failureText, reasonOf } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** Six hours: a registry release is cut on every push to it, several a day. */
 export const REGISTRY_CHECK_MS = 6 * 60 * 60 * 1000;
@@ -65,6 +71,17 @@ export interface RegistryCheck {
 
 const sha = (bytes: Uint8Array): string =>
 	createHash("sha256").update(bytes).digest("hex");
+
+function decodeKept(value: unknown): KeptRegistry {
+	const record = value as Partial<KeptRegistry> | null;
+	if (
+		typeof record?.tag !== "string" ||
+		typeof record.sha256 !== "string" ||
+		typeof record.checkedAt !== "string"
+	)
+		throw new JsonShapeRefused("it does not say tag, sha256 and checkedAt");
+	return record as KeptRegistry;
+}
 
 const API_HEADERS = {
 	accept: "application/vnd.github+json",
@@ -103,39 +120,26 @@ export class RegistryFeed {
 		return this.#loading;
 	}
 
-	/** The kept release, as `current.json` says; `undefined` with none. */
+	get #currentPath(): string {
+		return join(this.#directory, "current.json");
+	}
+
+	/**
+	 * The kept release, as `current.json` says; `undefined` with none. One that
+	 * does not read is set aside and said: GitHub is asked again.
+	 */
 	async kept(): Promise<KeptRegistry | undefined> {
-		const path = join(this.#directory, "current.json");
-		if (!existsSync(path)) return undefined;
-		const text = await readFile(path, "utf8");
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(text);
-		} catch (failure: unknown) {
-			throw new Error(
-				`${path} is not JSON (${failure instanceof Error ? failure.message : String(failure)})`,
-			);
-		}
-		const record = parsed as Partial<KeptRegistry>;
-		if (
-			typeof record.tag !== "string" ||
-			typeof record.sha256 !== "string" ||
-			typeof record.checkedAt !== "string"
-		) {
-			throw new Error(`${path} does not say tag, sha256 and checkedAt`);
-		}
-		return record as KeptRegistry;
+		const { value, refused } = await readJsonFileAsync(
+			this.#currentPath,
+			decodeKept,
+			"mason-registry の最新のリリースを GitHub に尋ね直します",
+		);
+		if (refused !== undefined) this.#options.log(drawnLine(refused));
+		return value;
 	}
 
 	async #load(): Promise<MasonRegistry> {
-		let kept: KeptRegistry | undefined;
-		try {
-			kept = await this.kept();
-		} catch (failure: unknown) {
-			this.#options.log(
-				`the kept mason-registry is not read, and GitHub is asked again: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
-		}
+		const kept = await this.#keptIfReadable();
 		if (kept !== undefined) {
 			const path = this.#zipPath(kept.tag);
 			const bytes = existsSync(path)
@@ -155,8 +159,11 @@ export class RegistryFeed {
 		try {
 			await this.check();
 		} catch (failure: unknown) {
-			throw new Error(
-				`DevHub has no copy of mason-registry and could not fetch one: ${failure instanceof Error ? failure.message : String(failure)}`,
+			const { message, shown } = reasonOf(failure);
+			throw new Refusal(
+				`DevHub has no copy of mason-registry and could not fetch one: ${message}`,
+				`パッケージの一覧（mason-registry）を取得できませんでした。${shown}`,
+				{ cause: failure },
 			);
 		}
 		if (this.#registry === undefined)
@@ -196,7 +203,7 @@ export class RegistryFeed {
 				`GitHub's latest release of ${repository} names no tag DevHub reads`,
 			);
 		}
-		const kept = await this.kept().catch(() => undefined);
+		const kept = await this.#keptIfReadable();
 		const checkedAt = now().toISOString();
 		if (kept?.tag === tag) {
 			if (this.#registry?.tag !== tag) {
@@ -208,7 +215,7 @@ export class RegistryFeed {
 					this.#registry = MasonRegistry.fromZip(bytes, tag);
 			}
 			if (this.#registry?.tag === tag) {
-				await this.#record({ ...kept, checkedAt });
+				this.#record({ ...kept, checkedAt });
 				return { tag };
 			}
 		}
@@ -231,16 +238,14 @@ export class RegistryFeed {
 		const bytes = await download(fetcher, url);
 		const actual = sha(bytes);
 		if (actual !== stated) {
-			throw new Error(
+			throw notWhatWasPublished(
+				url,
 				`${url} hashes to ${actual}, and its release's ${MASON_REGISTRY.checksums} states ${stated}: it is refused`,
 			);
 		}
 		const registry = MasonRegistry.fromZip(bytes, tag);
-		await mkdir(this.#directory, { recursive: true });
-		const path = this.#zipPath(tag);
-		await writeFile(`${path}.part`, bytes);
-		await rename(`${path}.part`, path);
-		await this.#record({ tag, sha256: actual, checkedAt });
+		await replaceFile(this.#zipPath(tag), (staged) => writeFile(staged, bytes));
+		this.#record({ tag, sha256: actual, checkedAt });
 		const was = this.#registry?.tag ?? kept?.tag;
 		this.#registry = registry;
 		for (const name of readdirSync(this.#directory)) {
@@ -278,7 +283,7 @@ export class RegistryFeed {
 		this.check().catch((failure: unknown) => {
 			const tag = this.#registry?.tag;
 			this.#options.log(
-				`DevHub could not ask GitHub for mason-registry's latest release${tag === undefined ? "" : `, and keeps ${tag}`}: ${failure instanceof Error ? failure.message : String(failure)}`,
+				`DevHub could not ask GitHub for mason-registry's latest release${tag === undefined ? "" : `, and keeps ${tag}`}: ${failureText(failure)}`,
 			);
 		});
 	}
@@ -287,10 +292,19 @@ export class RegistryFeed {
 		return join(this.#directory, `${tag}.json.zip`);
 	}
 
-	async #record(record: KeptRegistry): Promise<void> {
-		await mkdir(this.#directory, { recursive: true });
-		const path = join(this.#directory, "current.json");
-		await writeFile(`${path}.part`, `${JSON.stringify(record, null, 2)}\n`);
-		await rename(`${path}.part`, path);
+	/** `kept`, or none and said, when the file is there and could not be opened. */
+	async #keptIfReadable(): Promise<KeptRegistry | undefined> {
+		try {
+			return await this.kept();
+		} catch (failure: unknown) {
+			this.#options.log(
+				`the kept mason-registry is not read, and GitHub is asked again: ${failureText(failure)}`,
+			);
+			return undefined;
+		}
+	}
+
+	#record(record: KeptRegistry): void {
+		writeFileAtomic(this.#currentPath, `${JSON.stringify(record, null, 2)}\n`);
 	}
 }

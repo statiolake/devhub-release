@@ -15,7 +15,7 @@ if [ ! -x "$ELECTRON" ]; then
 	exit 1
 fi
 
-"$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.bench.json"
+"$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/tsconfig.bench.json"
 (cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
 # Isolated from any DevHub this shell runs in (CLAUDE.md): its own HOME, no

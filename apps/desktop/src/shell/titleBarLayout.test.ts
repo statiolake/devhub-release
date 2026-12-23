@@ -1,12 +1,12 @@
 /*
- * What gives way when the title bar is short of room (the design language,
- * "Title bar"): a control's word first, then the name's head, a glyph never.
- * Laid out by DevHub's own Electron from the real stylesheets. Keep awake
- * used to keep its word at 560 wide while the name was cut.
+ * Where the title bar's name is (the design language, "Title bar"): centred
+ * in the window whatever stands beside it, cut short when it does not fit and
+ * never pushed. Laid out by DevHub's own Electron from the real stylesheets.
  */
 
+import { needs } from "../model/needs.testKit";
 import { describe, expect, it } from "vitest";
-import { layOut, layoutCommand } from "./styles/layoutPage";
+import { layOut, lacksLayout } from "./styles/layoutPage.testKit";
 
 const SHEETS = [
   "shell/styles/tokens.css",
@@ -16,62 +16,65 @@ const SHEETS = [
 
 const GLYPH = `<svg viewBox="0 0 16 16"><path d="M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill="none" stroke="currentColor"/></svg>`;
 
-/** The bar as `TitleBar.tsx` draws it, `width` wide, Keep awake on. */
-const bar = (name: string, width: number, head: string) =>
-  `<div data-shot="${name}" style="width:${String(width)}px;background:var(--chrome);color-scheme:dark"><header class="title-bar" style="--traffic-light-span:76px;--titlebar-bar:38px">
+/** The bar as `TitleBar.tsx` draws it, `width` wide, Keep awake on; what is measured is `measured`. */
+const bar = (
+  name: string,
+  width: number,
+  head: string,
+  measured: "bar" | "awake",
+  unread?: string,
+) =>
+  `<div data-shot="${name}" style="width:${String(width)}px;background:var(--chrome);color-scheme:dark"><header ${measured === "bar" ? "data-measure" : ""} class="title-bar" style="--traffic-light-span:76px;--titlebar-bar:38px">
     <div class="title-bar-leading">${`<button class="mac-hit title-bar-button">${GLYPH}</button>`.repeat(3)}</div>
     <div class="title-bar-name"><span class="title-bar-name-head">${head}</span><span class="title-bar-name-tail"> — payments — DevHub</span></div>
-    <div class="title-bar-trailing"><button class="mac-hit title-bar-button title-bar-notifications">${GLYPH}</button><button data-measure class="mac-hit title-bar-button title-bar-keep-awake" aria-pressed="true">${GLYPH}<span class="title-bar-keep-awake-label"><span data-off="">Awake off</span><span>Awake on</span></span></button></div>
+    <div class="title-bar-trailing"><button class="mac-hit title-bar-button title-bar-notifications" ${unread === undefined ? "" : "data-unread data-on"}>${GLYPH}${unread === undefined ? "" : `<span class="title-bar-notifications-count">${unread}</span>`}</button><button ${measured === "awake" ? "data-measure" : ""} class="mac-hit title-bar-button title-bar-keep-awake" aria-pressed="true">${GLYPH}<span class="title-bar-keep-awake-label"><span data-off="">Awake off</span><span>Awake on</span></span></button></div>
   </header></div>`;
 
-const HEAD = "Running: pnpm exec vitest run --reporter=verbose";
+const SHORT = "index.ts";
+const LONG = "Running: pnpm exec vitest run --reporter=verbose";
 
-describe.skipIf(layoutCommand === undefined)(
-  "the title bar, short of room",
-  () => {
-    it("Keep awake loses its word, whole, before the name is cut, and keeps its glyph", async () => {
-      const { samples, log } = await layOut(
-        "title-bar-room",
-        SHEETS,
-        [
-          {
-            name: "awake",
-            variants: {
-              wide: bar("wide", 900, HEAD),
-              // Room for the name beside the glyph alone, not beside the word.
-              between: bar("between", 620, HEAD),
-              narrow: bar("narrow", 560, HEAD),
-              tight: bar("tight", 420, HEAD),
-            },
+describe("the title bar", needs(lacksLayout), () => {
+  it("has its name in the middle of the window, long or short, with the bell's count or without", async () => {
+    const { samples, log } = await layOut(
+      "title-bar-room",
+      SHEETS,
+      [
+        {
+          name: "bar",
+          variants: {
+            short: bar("short", 900, SHORT, "bar"),
+            counted: bar("counted", 900, SHORT, "bar", "12"),
+            long: bar("long", 560, LONG, "bar"),
+            longCounted: bar("long-counted", 560, LONG, "bar", "12"),
           },
-        ],
-        "2",
-        process.env["TITLE_BAR_SHOTS"],
-      );
-      expect(samples, log).toBeDefined();
-      const { wide, between, narrow, tight } = samples![0]!.variants;
-      const [glyph, word] = wide!.parts;
-      // With room: the glyph and the word on one line, the button as tall as
-      // the icon buttons beside it.
-      expect(wide!.height).toBe(24);
-      expect(word!.top).toBeLessThan(glyph!.top + glyph!.height);
-      expect(wide!.width).toBeGreaterThan(24 + word!.width);
-      for (const [name, short] of [
-        ["between", between!],
-        ["narrow", narrow!],
-        ["tight", tight!],
-      ] as const) {
-        const [mark, gone] = short.parts;
-        expect(short.height, name).toBe(24);
-        // The glyph is where it was, whole; the word is under the button's
-        // own height, cut, and not a letter of it is beside the glyph.
-        expect(mark!.width, name).toBe(16);
-        expect(gone!.top - mark!.top, name).toBeGreaterThanOrEqual(20);
-        expect(short.width, name).toBeLessThan(wide!.width);
-      }
-      // Once the name's head is being cut the control is the icon button.
-      expect(narrow!.width).toBe(24);
-      expect(tight!.width).toBe(24);
-    }, 150_000);
-  },
-);
+        },
+        {
+          name: "awake",
+          variants: {
+            wide: bar("wide", 900, SHORT, "awake"),
+            narrow: bar("narrow", 560, LONG, "awake"),
+          },
+        },
+      ],
+      "2",
+      process.env["TITLE_BAR_SHOTS"],
+    );
+    expect(samples, log).toBeDefined();
+    const bars = samples![0]!.variants;
+    for (const [name, one] of Object.entries(bars)) {
+      const [leading, , trailing] = one!.parts;
+      expect(trailing!.width, name).toBeCloseTo(leading!.width, 1);
+    }
+    // The count changes neither where the name is nor how much of it shows.
+    expect(bars["counted"]!.parts[1]!.width).toBe(
+      bars["short"]!.parts[1]!.width,
+    );
+    expect(bars["longCounted"]!.parts[1]!.width).toBe(
+      bars["long"]!.parts[1]!.width,
+    );
+    // The trailing end has its own room: a long name takes no word from it.
+    const { wide, narrow } = samples![1]!.variants;
+    expect(narrow!.width).toBe(wide!.width);
+    expect(narrow!.height).toBe(24);
+  }, 150_000);
+});

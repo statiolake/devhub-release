@@ -33,6 +33,27 @@ export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [
 	"stdio",
 ];
 
+/**
+ * Has Claude Code print `session_state_changed`, which it does only when
+ * asked: whether it has anything left to do. It is the one word it gives that
+ * nothing more follows a turn or the end of a background task; between that
+ * end and the first word of the turn it starts on it, its stream says nothing
+ * (half a second measured with claude 2.1.354, longer the longer the model
+ * takes to answer).
+ */
+export const SESSION_STATE_VARIABLE = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
+
+/**
+ * Turns Claude Code's own schedules off (`CronCreate` and what `/loop` makes
+ * of it): they fire only while its process runs, and DevHub stops an idle
+ * one. DevHub has its own for every Agent (`model/agentLoop.ts`), which
+ * `guiAgentInstructions` tells the Agent of.
+ */
+export const NO_SCHEDULES_VARIABLE = "CLAUDE_CODE_DISABLE_CRON";
+
+/** The tools of those schedules: the second is offered with the variable set too, so it is refused by name. */
+export const SCHEDULE_TOOLS = ["CronCreate", "ScheduleWakeup"] as const;
+
 export function claudeStructuredCommand(
 	cli: AgentSessionCommand,
 	/**
@@ -45,17 +66,26 @@ export function claudeStructuredCommand(
 	/** The `/devhub` launcher on the Agent's machine (`DevhubSkill.cli`), if one is written there. */
 	devhubCli?: string,
 ): AgentSessionCommand {
+	const env = {
+		...cli.env,
+		[SESSION_STATE_VARIABLE]: "1",
+		[NO_SCHEDULES_VARIABLE]: "1",
+	};
 	if (bare)
 		return {
 			...cli,
+			env,
 			args: [...cli.args, ...CLAUDE_BARE_FLAGS, ...CLAUDE_STRUCTURED_FLAGS],
 		};
 	const { args, appended } = withoutAppendedPrompt(cli.args);
 	return {
 		...cli,
+		env,
 		args: [
 			...args,
 			...CLAUDE_STRUCTURED_FLAGS,
+			"--disallowedTools",
+			...SCHEDULE_TOOLS,
 			APPEND_SYSTEM_PROMPT,
 			[...appended, guiAgentInstructions(devhubCli)].join("\n\n"),
 		],

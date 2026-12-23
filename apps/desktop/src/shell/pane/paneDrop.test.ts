@@ -1,8 +1,12 @@
+import { aPageId } from "../../model/ids.testKit";
+import type { PageId } from "../../model/pageId";
 import { describe, expect, it } from "vitest";
+import { newTab, single, split } from "../../model/layoutTree";
 import {
   edgeDropRect,
   paneDropAt,
   paneDropRect,
+  paneDropSays,
   paneDropWords,
   tabDropWords,
 } from "./paneDrop";
@@ -48,14 +52,76 @@ describe("where a dragged pane lands", () => {
     expect(
       paneDropWords("a", { edge: "left" }, { tab: 2, own: false }),
     ).toEqual(["move", "a", "left", "--tab", "3"]);
+  });
+
+  it("marks, along the tab's edge, the very place the pane or the tab takes there", () => {
+    const body = { x: 0, y: 0, width: 616, height: 308 };
+    const t = (id: PageId) => ({ id, of: "terminal" as const });
+    // a over b, with c in a tab of its own.
+    const two = split(
+      single(t(aPageId("a"))),
+      aPageId("a"),
+      "down",
+      t(aPageId("b")),
+      { focus: false },
+    );
+    const layout = newTab(two, t(aPageId("c")), false);
+    // The two there are one column: what comes beside them takes half.
+    const half = { x: 312, y: 0, width: 304, height: 308 };
+    expect(edgeDropRect(layout, { pane: aPageId("c") }, "right", body)).toEqual(
+      half,
+    );
+    expect(edgeDropRect(layout, { tab: 1 }, "right", body)).toEqual(half);
+    // Under them it is the third of three.
+    expect(edgeDropRect(layout, { pane: aPageId("c") }, "down", body)).toEqual({
+      x: 0,
+      y: 211,
+      width: 616,
+      height: 97,
+    });
+    // One of the two, along the other's side.
+    expect(edgeDropRect(layout, { pane: aPageId("a") }, "right", body)).toEqual(
+      half,
+    );
+    // A tab that takes none.
+    const locked = {
+      ...layout,
+      tabs: layout.tabs.map((tab, i) =>
+        i === 0 ? { ...tab, locked: true as const } : tab,
+      ),
+    };
     expect(
-      edgeDropRect({ x: 0, y: 0, width: 600, height: 300 }, "right"),
-    ).toEqual({ x: 400, y: 0, width: 200, height: 300 });
+      edgeDropRect(locked, { pane: aPageId("c") }, "right", body),
+    ).toBeUndefined();
+  });
+
+  it("is the page's in the middle, where the page there takes what is dragged, and its sides stay the layout's", () => {
+    const asked: string[] = [];
+    const at = (x: number, y: number) =>
+      paneDropAt({ x, y }, boxes, new Set(["a"]), undefined, (pane) => {
+        asked.push(pane);
+        return "page";
+      });
+    expect(at(308 + 150, 150)).toEqual({ pane: "b", where: "page" });
+    expect(at(308 + 20, 150)).toEqual({ pane: "b", where: "left" });
+    // Only the middle asks.
+    expect(asked).toEqual(["b"]);
+    // It is no `pane` command: the page carries it out.
+    expect(paneDropWords("a", { pane: "b", where: "page" })).toBeUndefined();
+    expect(tabDropWords(1, { pane: "b", where: "page" })).toBeUndefined();
+  });
+
+  it("says in words what letting go does", () => {
+    expect(paneDropSays({ pane: "b", where: "left" })).toBe("左に並べる");
+    expect(paneDropSays({ pane: "b", where: "swap" })).toBe("入れ替える");
+    expect(paneDropSays({ edge: "down" })).toBe("タブの下端に並べる");
+    expect(paneDropSays({ tab: 1 })).toBe("このタブに入れる");
+    expect(paneDropSays("new-tab")).toBe("新しいタブにする");
   });
 
   it("a whole tab never swaps: the middle of a pane is its nearest half", () => {
     const at = (x: number, y: number) =>
-      paneDropAt({ x, y }, boxes, new Set(["x"]), undefined, false);
+      paneDropAt({ x, y }, boxes, new Set(["x"]), undefined, () => undefined);
     expect(at(140, 150)).toEqual({ pane: "a", where: "left" });
     expect(tabDropWords(1, { pane: "a", where: "left" })).toEqual([
       "tab",

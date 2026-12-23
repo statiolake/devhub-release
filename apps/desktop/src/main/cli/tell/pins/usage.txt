@@ -1,0 +1,1228 @@
+devhub --tell — 動いている DevHub に、ウインドウでできることを頼む。
+
+usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
+
+  --json                           答えをテキストではなく JSON で出す (スクリプ
+                                   トとエージェント向け)
+  --as <name>                      DevHub が起動していない呼び出し元 (Claude
+                                   Desktop、スクリプト) の名前。agent wait
+                                   --any で何を読んだかをこの名前で記録し、マス
+                                   ターに聞くときもこの名前で呼ぶ。付けなければ
+                                   そうした呼び出し元はすべて 1 つの
+                                   "external"。DevHub の中では断る (呼び出し元
+                                   はそのエージェント)
+  --help, -h                       この説明。コマンドに付ければそのコマンドの、
+                                   名詞だけ (task、escalation、…) に付ければそ
+                                   の名詞のコマンドの説明だけ (-- より前ならど
+                                   こに置いてもよい)
+  --<flag> <文>|-                  文はどのコマンドでもフラグの値で渡す (位置引
+                                   数では渡さない)。相手に伝える言葉は --text、
+                                   題は --title、本文は --body、始めのメッセー
+                                   ジは --prompt、理由は --reason、記録は
+                                   --note。空白を含むならクォートし、長い文は -
+                                   で標準入力から読む (1 コマンドに 1 つ)
+  --                               これより後の語はすべて位置引数として読む (-
+                                   で始まる語など)。これより前で、どのコマンド
+                                   も取らないオプションは位置引数として読まずに
+                                   断る
+
+  skill                            この DevHub の devhub コマンドの /devhub ス
+                                   キル (SKILL.md)。DevHub が起動していないエー
+                                   ジェント (Claude Desktop、ほかのツール) はこ
+                                   れで CLI を学べる
+  skill --orchestrator             DevHub がリーダーにだけ渡す
+                                   /devhub-orchestrator スキル (SKILL.md): チー
+                                   ムのスキル (領域の知識だけ) の書き方 (DevHub
+                                   が起動していないリーダー向け)
+  skill --config                   /devhub-config スキル (SKILL.md):
+                                   settings.toml のすべてのキー、名前で断る
+                                   キー、編集の確かめ方
+  skill --member | --terminal | --browser
+                                   /devhub の隣の、必要なときに読むスキル: メン
+                                   バーの仕事 (エスカレーション、完了の報告)、
+                                   自分のターミナルのペーン (pane、term)、
+                                   DevHub のブラウザ
+  settings check [--file PATH [--as NAME] | --workspace W]
+                                   DevHub の settings.toml と、その隣の設定ツ
+                                   リーのファイル (と W 自身のツリーのファイル)
+                                   を DevHub と同じに読む。PATH だけなら、
+                                   DevHub のマシンでそのファイルを、名前か NAME
+                                   の示すファイル (例: --as settings.toml) とし
+                                   て読む。OK か、断られるもの (コード、キー、
+                                   行) と取り込まれないものを言う。断られる・取
+                                   り込まれないものがあれば 0 以外で終わる
+
+何かを始めたり作ったりするコマンドは、選ぶことをすべて引数で受け取る。必須のフラグには
+既定がないので、結果はマスターの設定や一覧の先頭に左右されない。値は profile list と
+issue actions で見る。足りない呼び出しは何も変えず、足りないフラグとその値を言う。
+
+workspaces
+  workspace list                   開いているワークスペースの一覧: id、名前、パ
+                                   ス、マシン、ブランチ、worktree、Issue、pull
+                                   request、未解決のレビューの会話、CI (--json:
+                                   行のツールチップの事実を "github" の下に (分
+                                   からなければ null) と fetchedAt)
+  workspace show <w>               1 つのワークスペースの詳細: ブランチ、
+                                   worktree、Issue (番号、題、状態、url、
+                                   Projects のレーン)、pull request (draft、レ
+                                   ビューの判定)、未解決の会話、CI の件数、いつ
+                                   の時点か
+  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]
+                                   フォルダをワークスペースとして開く (Cmd+Q
+                                   f)。--worktree なら、<path> のクローンの
+                                   <branch> の worktree を (なければ作って) 開
+                                   く。どこにもないブランチは origin の既定から
+                                   始める。Issue を示すブランチ (feature/123-x)
+                                   は Issue のフォルダ <repo>_123 に、示さない
+                                   ブランチ (investigate-api-500s: まだ Issue
+                                   のない作業) は <repo>_<branch> に置く。
+                                   --worktree-name はクローンの隣のフォルダ
+                                   <folder> にそのまま置き、リーダーの側 (リー
+                                   ダー、fork、管理下のエージェント) からは必須
+                                   (そこでは何も導かない)。--worktree なしなら
+                                   <path> そのもの。ここでは設定を読まない。開
+                                   いているワークスペースの id を <path> に渡す
+                                   と、そのマシン上のフォルダ (SSH ワークスペー
+                                   スならホスト上、git もそこで動く)
+  workspace manage <w>             ワークスペースを Orchestrator の管理下に置く
+                                   (Sidebar で Orchestrator 行の下に出る)。リー
+                                   ダーが作業のために開くフォルダと、エージェン
+                                   トを管理下に置いたフォルダは、もう管理下
+  workspace close <w> [--worktree keep|remove] [--agents stop]
+                      [--terminals close] [--discard-unsaved]
+                                   ウインドウと同じにワークスペースを閉じる。
+                                   シートが聞くことはそれぞれフラグで、当てはま
+                                   るときは必須: worktree のワークスペースなら
+                                   --worktree (remove はフォルダを消す。どのブ
+                                   ランチにもないコミットがあれば断る)、動いて
+                                   いるエージェントがあれば --agents stop、動い
+                                   ているターミナルがあれば --terminals close、
+                                   保存していないエディタがあれば
+                                   --discard-unsaved (名前を出す)。足りなければ
+                                   何も閉じず、要るものを並べる。Scratch、リー
+                                   ダーのもの、自分のワークスペースは閉じられな
+                                   い。選択中なら、手で閉じたときと同じく次の行
+                                   を選ぶ。ほかは何も動かない
+
+agents
+  profile list                     エージェントのプロファイルを、エージェントの
+                                   選択と同じに: id、名前、種類、GUI か TUI か
+                                   (種類で決まる: custom だけが TUI)、ここで始
+                                   められるか (と、なぜ無理か)。その下にプラン
+                                   の残り (usage が最後に読んだ、窓ごとの割合と
+                                   リセット) といまセッションを始められない理
+                                   由、いまメンバーを動かせるか (と、なぜ無理
+                                   か: bare、GUI なし、上限)、説明 (得手不得
+                                   手)。リーダーの側は、始めるたびにこの 2 つで
+                                   メンバーのプロファイルを選ぶ
+  agent list [--workspace <w>] [--meta KEY=VALUE]...
+                                   エージェントの一覧: id、名前、種類、状態 (と
+                                   その長さ)、未読の項目、開いている依頼、コン
+                                   テキスト、活動、メタデータ。--json は各エー
+                                   ジェントの agent show の全体を state に持
+                                   つ。--meta は与えたすべての組を持つエージェ
+                                   ントだけ残す
+  agent show <a>                   1 体の詳細: 種類、プロファイル、モデル、ワー
+                                   クスペース、状態といつからか、番、最後の活
+                                   動、開いている質問と許可の確認、未読の項目と
+                                   cursor、コンテキストの使用量、プロンプトのキ
+                                   ャッシュ、止まった・壊れた理由、管理下か、不
+                                   変条件に対してどうか (タスクと、それかタスク
+                                   が満たさない条項)。状態の全体は status <a>
+  agent new --workspace <w> --profile <p> --managed|--unmanaged
+            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+            [--task <t> --primary|--secondary]
+            [--model haiku|sonnet|opus|fable|<id>]
+            [--branch <b> --worktree-name <folder>]
+                                   エージェントを始め (Cmd+Q c)、--prompt があ
+                                   れば起動後に伝える (なければ待機)。--managed
+                                   は Orchestrator の管理下に置き (状態をリー
+                                   ダーが整える)、--unmanaged は外す (ウインド
+                                   ウの New Agent と同じ)。--unmanaged はマス
+                                   ター自身のターミナルからだけ: リーダーの側
+                                   (リーダー、fork、管理下のエージェント) から
+                                   は管理下になり --unmanaged は断る。GUI か
+                                   TUI かは選ばない: DevHub がプロファイルの種
+                                   類で決め、GUI のある種類は GUI で始める
+                                   (custom だけが TUI)。リーダーの側では GUI の
+                                   ないプロファイル (custom) は断る (issue
+                                   assign と DevHub の待ちの開始も同じ。agent
+                                   resume は GUI で続ける)。--task は最初からそ
+                                   のタスクに付け、--managed を取る
+                                   (--unmanaged --task は断る: タスクのエージェ
+                                   ントは Orchestrator のもの)。--task には
+                                   --primary か --secondary が必須: --primary
+                                   は主担当 (イベントとマスターの言葉が届く。前
+                                   の主担当は副担当として残る)、--secondary は
+                                   横に付ける (副担当: 並行の検証役など)。
+                                   --profile はいつも指定する: リーダーの側
+                                   (agent new、issue assign) は、得手不得手とプ
+                                   ランの残り (profile list) で毎回選ぶ。bare・
+                                   GUI なし・いま上限のものは断り、指定なしも断
+                                   って、いまメンバーを動かせるプロファイルを示
+                                   す。リーダーの側からは、Issue をリンクするタ
+                                   スクはここで断る (issue assign <url> --task
+                                   T … を使う: メンバーを付けて worktree を作
+                                   る)。--name は必須。クローンのメインのチェッ
+                                   クアウトを --workspace にすると、クローンの
+                                   隣の --worktree-name のフォルダの --branch
+                                   の worktree に置き換える (そこでは両方必須、
+                                   ほかのワークスペースでは断る。DevHub は名前
+                                   を決めない)。マスターはメインのチェックアウ
+                                   トにも両方を付けられる。<w> は開いていないフ
+                                   ォルダのパスでもよい: クローンのメインのチェ
+                                   ックアウトなら同じく --branch と
+                                   --worktree-name を取り (クローンではなく
+                                   worktree を作って開く)、ほかのフォルダはワー
+                                   クスペースとして選択もフォーカスもせずに開い
+                                   て、そこで始める。答えは何を開いたかを言う。
+                                   フォルダの信頼はいつもどおり始めるときにマス
+                                   ターに聞く。--model はプロファイルの引数の
+                                   --model に代えてそのモデルで動かす (Claude
+                                   のプロファイルだけ。別名か完全な id をそのま
+                                   ま渡す)。再起動・再開をまたいで残り、agent
+                                   list に出る
+  agent manage <a>                 エージェントを Orchestrator の管理下に置く
+                                   (再起動・再開をまたいで残る。agent list、
+                                   agent show、行に出る)。GUI エージェントだけ:
+                                   ターミナルは断る
+  agent rename <a> <name>
+  agent rename <a> --clear         行のメニューの Rename...: Sidebar、ペーン、
+                                   再開の一覧に出る名前 (--clear: DevHub の表示
+                                   名に戻す)
+  agent meta <a>
+  agent meta <a> set <key> <value>
+  agent meta <a> unset <key>       エージェント自身の KEY=VALUE のメタデータ
+                                   (自分のものもほかのものも:
+                                   role=reviewer、…。parent は始めたエージェン
+                                   トの id で、DevHub だけが付ける)。再起動をま
+                                   たいで残り、行のツールチップに出る。キーは英
+                                   字 1 つに [A-Za-z0-9_.-] が 31 個まで、値は
+                                   256 文字までの 1 行
+  agent read <a> [--last <n>] [--since <cursor>] [--full]
+                                   GUI エージェントの記録をテキストで。--since
+                                   に渡す cursor を出す。長い項目は 2,000 文字
+                                   で切り (ツールの出力は省く)、そう言って長さ
+                                   と全体を読む --entry を添える。--full は何も
+                                   切らない (--json: 全文。それ以外は truncated
+                                   と length)
+  agent read <a> --entry <id>      1 つの項目の全体。cursor は動かさない (agent
+                                   wait --any の未読は変わらない)
+  agent send <a> --text <t>|-      エージェントに話す。忙しい間はコンポーザーと
+                                   同じに並べる
+  agent interrupt <a>              エージェントのいまの番を止める
+  agent ask <a> --text <q>|-       GUI エージェントの会話について横で聞く (コン
+                                   ポーザーの /btw と同じ)。相手の番を止めず、
+                                   会話にも残さず、答えを出す (最長 5 分)。ツー
+                                   ルは使わせない (Codex は読むだけ)。リーダー
+                                   は自分のメンバーに聞ける。ほかのエージェント
+                                   には許可が要る (ask_agents)
+  agent goal <a> --text <t>|- [--budget <n>]
+  agent goal <a> pause|resume|clear
+                                   GUI エージェントの目標 (コンポーザーの /goal
+                                   と同じ): 決めると達成までエージェントが自分
+                                   で続ける。番の最中でもすぐ伝わる。--budget
+                                   はトークンの上限、pause・resume・--budget は
+                                   Claude Code の目標にはない
+  agent loop [<a>] [--every <d>] [--times <n>] --text <t>|-
+  agent loop [<a>] pause|resume|stop|next <d>
+                                   GUI エージェントの繰り返し (コンポーザーの
+                                   /loop と同じ): 同じ指示を <d> (5m、2h、1d。
+                                   1m 以上) ごとに送る。番の最中なら終わってか
+                                   ら、止まっていれば起こして送る。--every を省
+                                   くと送られた側が毎回 next 1m〜1h で次を決め
+                                   る (初めは 10m)。--times は送る回数で、
+                                   --every 45m --times 1 なら 45 分後に 1 回だ
+                                   け。<a> を省くと自分。1 つのエージェントに 1
+                                   つ
+  agent requests <a>               エージェントが待っている質問と許可の確認を、
+                                   id と番号つきの選択肢で
+  agent answer <a> <request> [--option <n>]... [--text <t>]
+                                   AskUserQuestion 型の質問に答える。許可の確認
+                                   は、DevHub が上げたエスカレーションへのマス
+                                   ターの答えをリーダーが渡す (--option を 1
+                                   つ、理由を取る選択肢には --text)
+  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
+                           [--q <question> ...]...
+                                   複数の質問のある依頼に 1 回で答える: --q で
+                                   各質問を指し (agent requests の番号、id、見
+                                   出し)、その選択肢 (質問ごとの番号。
+                                   multi-select なら複数) と自分の言葉
+                                   (--text、Other を取るとき) を続ける。--q で
+                                   指さない質問は、答えがないとエージェントに伝
+                                   わる
+  agent forward <a> <request> [--note <why>]
+                                   リーダーが管理下のメンバーの質問を、そのタス
+                                   クのエスカレーションとしてマスターに上げる
+                                   (マスターにしか決められないことだけ)。答えは
+                                   リーダーに戻り、リーダーが質問に答える
+  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
+                                   エージェントが待機・誰か待ち・そのどちらか
+                                   (既定: any) になったら戻る
+  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+                                   GUI エージェントのどれかに知らせが出たらすぐ
+                                   戻る: 未読の項目を持って待機しているか、まだ
+                                   見ていない依頼がある。どれが、なぜかと、読み
+                                   始める --since を出す。<a> なしなら自分以外
+                                   のすべての GUI エージェント。未読は agent
+                                   read (依頼なら agent requests) まで知らせの
+                                   ままなので、2 回の待ちの間のものも逃さない
+  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+                                   すべて (<a> なしなら自分以外のすべての GUI
+                                   エージェント) がその状態になったら戻る
+  agent stop <a>                   行と同じに閉じる。自分が始めたエージェント
+                                   (リーダーなら管理下のもの) は聞かずに閉じ、
+                                   ほかはそのペーンの pane close と同じくマス
+                                   ターに確かめてから閉じる。ほかのエージェント
+                                   への agent restart・manage・interrupt・
+                                   goal・loop・answer、task bind、それがいる
+                                   ワークスペースの workspace close も同じ
+                                   (agent send は聞かない)。忙しいエージェント
+                                   の番も止まり、ターミナルはエディタに移る
+  agent restart <a> [--profile <p>]
+                                   行のメニューと同じにセッションを再起動する
+                                   (エージェントは自分を閉じたり再起動したりで
+                                   きない)。--profile なしは同じプロファイルの
+                                   まま。--profile は同じ CLI の別のプロファイ
+                                   ルに切り替える (profile list): 同じセッショ
+                                   ンを <p> で続け、エージェントとペーンは残
+                                   る。CLI は <p> の環境変数・シークレット・ア
+                                   カウントで起動し直し、モデルは <p> のもの
+                                   (<p> の --model、なければ既定) で、前に
+                                   --model で選んだモデルは引き継がない。答えは
+                                   会話を引き継いだか (引き継げない CLI ではそ
+                                   う言う) とモデルを言う。忙しければ agent
+                                   stop と同じく番も止まる。別の CLI のプロファ
+                                   イルは断る (それは新しいエージェント)。止め
+                                   たタスクのエージェントは <p> と <p> のモデル
+                                   で再開する (agent resume)
+  session list [--workspace <w> | --all] [--profile <p>]
+           [--limit <n>] [--meta KEY=VALUE]...
+                                   再開できる以前の Claude/Codex のセッション
+                                   を、エージェントの選択と同じに: id、プロファ
+                                   イル、いつ、題かエージェント名、ブランチか
+                                   worktree、再開するフォルダとそれを開いている
+                                   ワークスペース、いま動かしているエージェン
+                                   ト、動かしたエージェントのメタデータ (停止・
+                                   終了後も残る) (既定: 自分のワークスペース、
+                                   20 件)。<w> は開いていないフォルダのパスでも
+                                   よい (下の <w>)。--all: このマシンのすべての
+                                   フォルダのものを新しい順に (各 CLI の最新 50
+                                   件を読む)。--meta は与えたすべての組を持つセ
+                                   ッションだけ残す
+  session meta <session> [--workspace <w>] [--profile <p>]
+               [set <key> <value> | unset <key>]
+                                   止まったセッションのメタデータ (agent meta
+                                   と同じキーと値)。エージェントが動かしている
+                                   セッションは、そのエージェントのもの。最近変
+                                   えた 500 セッションまで、それぞれ 180 日残る
+  agent resume <session> [--workspace <w>] [--profile <p>]
+               [--name <n>] [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--workspace <clone>]
+                                   タスク (%12) に付いた最新のエージェント、ま
+                                   たはタスクの止まったエージェントを id か名前
+                                   で、最新のセッション・そのフォルダ (SSH ホス
+                                   トでも)・名前・メタデータ・管理のまま戻し、
+                                   またタスクに付ける。--prompt は最初のメッ
+                                   セージ。--profile: 動いていたものではなくそ
+                                   のプロファイルで、そのプロファイルのモデル
+                                   (その --model、なければ既定) で続ける。セッ
+                                   ションが動いていたモデルは引き継がず、答えが
+                                   そう言う (知らない名前と、セッションと別の
+                                   CLI (Claude <-> Codex) は断る)。作業したエー
+                                   ジェントがない・セッションを再開できないとき
+                                   は、そう言って断る (そのときは新しいエージェ
+                                   ントを始める)。いま開いているものは再開しな
+                                   い: agent restart --profile でその場でプロフ
+                                   ァイルを切り替え、モデルを替えるなら先に
+                                   agent stop。開いているが壊れているもの (CLI
+                                   が終わった、停止に失敗した) は止めてセッショ
+                                   ンを始め直す。CLI がセッションを持っているか
+                                   は id で聞く。フォルダがなければ、DevHub が
+                                   見つけたクローン (か --workspace のもの) か
+                                   ら worktree を作り直す。セッションの形: その
+                                   セッションを新しい GUI エージェントで続ける
+                                   (選択と同じ)。開く場所はセッションのもの: そ
+                                   のフォルダか worktree (開くか、チェックアウ
+                                   トし直す)。開いていないフォルダは選択もフ
+                                   ォーカスもせずにワークスペースとして開く。
+                                   --workspace は探す場所: ワークスペースか、開
+                                   いていないフォルダのパス (既定: 自分のもの、
+                                   次に session list --all と同じにすべてのフォ
+                                   ルダのもの。設定ではなく、どこで動いているか
+                                   で決まる)。そこになくフォルダもないセッショ
+                                   ンはどこでも探し、そのクローンから worktree
+                                   を作り直す。取れるフォルダが複数あれば何も開
+                                   かずに並べるので、--workspace <path> を付け
+                                   る。--profile が要るのは、セッションの CLI
+                                   を動かすプロファイルが 2 つあるときだけ。い
+                                   つも GUI で続ける。新しいエージェントはセッ
+                                   ションのメタデータと付けた名前を取り戻す
+                                   (--name: その名前)。どちらの形も、--profile
+                                   がなければセッションのモデルで続ける。
+                                   --model: そのモデルで (安いものが失敗したら
+                                   強いものへ)
+
+group chat (docs/group-chat.md: ワークスペースの GUI エージェントとマスターの 1 つの会話。
+エージェントはマスターがグループのタブで加える)
+  group ask <handle> [<handle>...]
+                                   自分のグループの番の間に、発言をこのメンバー
+                                   たちに渡す: 自分の番が終わったあと、名指した
+                                   順に、この回の予算が続く限り話す (越えればマ
+                                   スターのために保留)。すぐ答える: 並べた (と
+                                   残りの予算)、もう予定にある、保留。読まれる
+                                   のは自分の番の最後の文で、コマンドは文を取ら
+                                   ない。自分のグループの番の外、自分自身、メン
+                                   バーでない handle は断る
+  group show [<w>]                 ワークスペースのグループ (既定: 自分のもの):
+                                   メンバーと handle、いま答える者、予定の者、
+                                   保留の指名、残りの予算、記録 (--json: すべ
+                                   て)
+
+issues
+  issue actions                    Assign Issue が出す Issue のアクション: id、
+                                   ラベル、文面
+  issue assign <url> --branch <name>|--root [--worktree] [--worktree-name <folder>]
+               --profile <p> --action <id>|none
+               --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
+               [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+               [--task <t> --primary|--secondary] [--offline] [--model <m>]
+               ([] 以外は必須)
+  issue assign <url> --branch <name>|--root --editor-only
+               [--repo <github-url>] [--workspace <w>] [--offline]
+                                   Issue か pull request を新しいエージェントに
+                                   渡す (Cmd+Q i): コードのリポジトリのクローン
+                                   で、--branch の worktree で (なければ作る。
+                                   pull request ならそのブランチ。--worktree と
+                                   書いても同じ)、または --root でクローンその
+                                   もので (--branch もあればそれに切り替え、な
+                                   ければそのまま)。コードのリポジトリは --repo
+                                   (https://github.com/OWNER/NAME)、なければ
+                                   --task の (か自分のタスクの) ワークスペース
+                                   のリポジトリ、なければ Issue のもの。クロー
+                                   ンは、ワークスペースとしてもう開いているもの
+                                   (このマシンでも SSH ホストでも)。開いていな
+                                   ければこのマシンのもの、なければ SSH ホスト
+                                   のもの。複数またはなしなら、各クローンとそれ
+                                   を開いているワークスペースを示して断る。
+                                   --workspace <w> は使うクローンの開いている
+                                   ワークスペースを指す (どのマシンでも。コード
+                                   のリポジトリのものであること)。--action は必
+                                   須: issue actions のどれか
+                                   (issue_assignment: Issue を読んで実装する)
+                                   で、その文面を最初のメッセージとして送る (レ
+                                   ビューのシートなし)。none は何も伝えない。
+                                   --managed / --unmanaged、--primary /
+                                   --secondary、--model は agent new と同じ。
+                                   --worktree-name は worktree をクローンの隣の
+                                   フォルダ <folder> にそのまま置く (なければ
+                                   Issue から <repo>_<N>)。管理下の開始には
+                                   --branch、--worktree-name (worktree のと
+                                   き)、--name、--task が必須。--task は項目の
+                                   タスク: その Issue (task new --issue) か、そ
+                                   の Issue の pull request のもの。管理下でな
+                                   い開始は DevHub の表示名を使える。エージェン
+                                   トの meta issue=<URL> が項目を指す。コードの
+                                   リポジトリが Issue と別 (トラッカーの Issue)
+                                   なら、PR はコードのリポジトリに置き
+                                   owner/repo#n で参照するようエージェントに伝
+                                   える。--editor-only はエディタを開くだけで
+                                   エージェントを始めない。--name は最初から
+                                   エージェントの名前を付ける (agent new --name
+                                   と同じ。既定: DevHub の表示名)。--branch な
+                                   ら、ブランチを探したり始めたりする前に一度
+                                   origin を fetch する。fetch に失敗すると git
+                                   の理由で止まる。--offline ならこのマシンのも
+                                   のを使い、答えでそう言う
+
+browser (ワークスペースのブラウザ。横のブラウザのペーンにあり、Playwright MCP のツールで操作する)
+  Web ページやローカルの開発サーバーを見る・撮るときは、このブラウザを使う。
+  Playwright や puppeteer を入れたり、ブラウザのスクリプトを書いたりしない。
+    browser navigate http://localhost:5173/
+    browser wait-for --load
+    browser take-screenshot --full-page        # PNG に保存される: そのファイルを読む
+  browser navigate <url> [--tab N]
+                                   browser_navigate: http(s)、about:blank (ロー
+                                   カルの HTML ファイルは、そのフォルダを http
+                                   で配信して localhost で開く)。サイトを最初に
+                                   開くとき、渡された URL、ローカルの開発サー
+                                   バーのため: サイトの中は snapshot と click
+                                   でたどり、URL を推測しない。答えの 1 行目
+                                   が、いまいるページと、頼んだ URL と違うとこ
+                                   ろ (サインイン画面など) に移されたかを言う
+  browser navigate-back [--tab N]  browser_navigate_back
+  browser navigate-forward [--tab N]
+  browser reload [--tab N]
+  browser snapshot [--tab N]       browser_snapshot: ページのアクセシビリティツ
+                                   リー。各要素に [ref=eN] が付く (要素がある間
+                                   ref は変わらない)
+  browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
+                [--modifiers Shift,Alt] [--tab N]
+                                   browser_click: 要素を見える範囲に入れて、い
+                                   まある所を押す。別のものに覆われていれば押さ
+                                   ずに、何が覆っているかを言う
+  browser type --ref e5 --text <text>|- [--element …] [--submit] [--slowly] [--tab N]
+                                   browser_type (欄の中身を置き換える。--slowly
+                                   は 1 キーずつ押して後ろに足す)
+  browser press-key <key> [--tab N]
+                                   browser_press_key: Enter、a、Control+a
+  browser hover --ref e6 [--element …] [--tab N]
+                                   browser_hover
+  browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …] [--tab N]
+  browser select-option --ref e7 --value a [--value b] [--element …] [--tab N]
+  browser fill-form --fields <json>|- [--tab N]
+                                   [{"name","type","ref","value"}, …]
+  browser wait-for [--time S] [--text <t>|-] [--text-gone T] [--load] [--handed-back] [--tab N]
+                                   待つのはこれだけ: ほかの動詞は自分では待たな
+                                   い (--load: ページの読み込みが終わるまで)
+  browser tabs list                browser_tabs: 開いているタブと、その番号
+  browser tabs new [<url>] [--incognito | --container <name>] [--background]
+  browser tabs select <index>
+  browser tabs close [<index>]
+  browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page] [--tab N]
+                                   表示範囲、ページ全体、または --ref の要素。F
+                                   (なければ一時ファイル) に書き、答えが場所を
+                                   言う。ホストからなら --json で中身を運ぶ
+  browser evaluate --function <js>|- [--ref e6 --element …] [--tab N]
+  browser console-messages [--tab N]
+  browser network-requests [--tab N]
+  browser handle-dialog --accept|--dismiss [--prompt-text T] [--tab N]
+                                   ページが開いたダイアログ (alert・confirm・
+                                   prompt、離れる前の確認) に答える。ダイアログ
+                                   はネイティブには出ず、答えの ### Modal state
+                                   に出る。答えるまでそのページへのほかのコマン
+                                   ドは断られる。マスターがペーンで先に答えるこ
+                                   ともある
+  browser file-upload --path F [--path G] [--ref e9] [--tab N]
+                                   ページが開いたファイル選択 (操作中はダイアロ
+                                   グを出さない) か、--ref の input にファイル
+                                   を送る。マスターが送信をエージェントに任せて
+                                   いなければマスターが承認する (任せていれば
+                                   ワークスペースのフォルダの中のファイルだ
+                                   け)。DevHub のあるマシンでだけ
+  browser downloads                自分のダウンロード: どこに保存したか (ワーク
+                                   スペースの .devhub/downloads。ダイアログは出
+                                   さない)、できなかったならなぜか。どの答え
+                                   も、前回から終わったものを言う
+  browser close [--tab N]          今のタブを閉じる
+  browser ask --text <text>|-      ブラウザをマスターに渡し (2FA、captcha)、返
+                                   されるまで待つ
+  browser logins [--tab N]         今のタブのページに合うログイン情報: ユーザー
+                                   ID、出どころ、ヒント (値は出さない)。ヒント
+                                   で使う ID を選ぶ
+  browser fill-login [--user <id>] [--username-ref e3] [--password-ref e5] [--otp] [--tab N]
+                                   DevHub がログインフォームに ID とパスワード
+                                   を入れる (あなたには値は渡らない)。入力のた
+                                   びにマスターが承認する。--user なしで候補が
+                                   複数ならマスターが選ぶ。欄は自動で見つけ、見
+                                   つからなければ ref で指す。送信はしない
+                                   (click か press-key Enter)。--otp: 直前に承
+                                   認したログインのワンタイムパスワードを、コー
+                                   ドの欄に入れる (2 分以内)。許可「ログイン情
+                                   報を入力する」が要る
+  browser fill-secret --ref e7 [--element …] <reference> [--tab N]
+                                   マスターが [secrets] for_agents に書いた参照
+                                   の値を 1 つの欄に入れる (PIN、API キーな
+                                   ど)。承認と許可は fill-login と同じ
+  browser status                   自分の許可と、だれが操作しているか
+  browser log                      自分がしたことの記録
+  browser cdp-endpoint             Playwright の connectOverCDP でつなぐ先。
+                                   DevHub のあるマシンでだけ
+  browser run <script.js>|- [--timeout <ms>]
+                                   Playwright の API に対するスクリプト (page、
+                                   browser、context がグローバル。最上位で
+                                   await できる。返したものが返る)。暗黙の待ち
+                                   はない。既定のタイムアウトは 60000 ms
+  --tab N はタブの番号 (tabs list の、0 から)。なければ自分の今のタブ。
+  マスターがこのエージェントに DevHub のブラウザ (Full Session かプライベート) を
+  許可していない間は断る (許可はエージェントごとで、[browser] agent_access がなければ
+  何もない)。そのときはマスターに一度許可を頼み、繰り返さず、
+  自分のブラウザを代わりに使わない。マスターが操作を引き取っている間も断る。
+
+pane / term (自分のワークスペースのターミナル: そのペーンとタブ、その中で動くもの。どの行も
+             --workspace <w> を取る。ペーンは id (r…、pane list の)、focused、self、または
+             場所: left、bottom-right、whole、… タブ 2 なら t2/right)
+  pane list                        ワークスペースのすべてのペーンを、id と場所
+                                   つきで
+  pane split <direction: "left"、"right"、"up"、"down" のいずれか> [<command: 文字列>…] [--of=<文字列>] [--size=<文字列>] [--focus] [--bound] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>]
+                                   横に新しいペーン（フラグがなければターミナ
+                                   ル）
+  pane tab new [<command: 文字列>…] [--focus] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>]
+                                   新しいタブ（--kind か --choose がなければ
+                                   ターミナル）
+  pane tab rename [<name: 文字列>…]
+                                   画面のタブに名前を付ける（空ならペーンのラベ
+                                   ルに戻す）
+  pane tab <which: "next"、"prev" のいずれか>
+                                   次か前のタブを表示する
+  pane tab <tab: 1 以上の整数>     タブ N を表示する（1 が最初）
+  pane tab move <to: 1 以上の整数>
+                                   画面のタブを N 番目に動かす
+  pane tab move <to: "next"、"prev" のいずれか>
+                                   画面のタブを 1 つ先か後に動かす
+  pane tab join <tab: 1 以上の整数> <side: "left"、"right"、"up"、"down" のいずれか> [--of=<文字列>]
+                                   タブ N の全体を画面のタブのその辺に入れる
+                                   （--of: 指したペーンのその側に）
+  pane focus <pane: 文字列>        ペーンにキーボードを渡す
+  pane focus [--choose]            マスターが選ぶペーン（どのタブでも）にキー
+                                   ボードを渡す
+  pane go <direction: "left"、"right"、"up"、"down" のいずれか>
+                                   フォーカスのあるペーンの隣にキーボードを渡す
+  pane move <pane: 文字列> <to: "left"、"right"、"up"、"down"、"new-tab" のいずれか> [--of=<文字列>] [--tab=<1 以上の整数>]
+                                   ペーンをタブの端に動かす（--of: 指したペーン
+                                   のその側に。--tab: タブ N のその端に）、また
+                                   は自分だけのタブに
+  pane move <pane: 文字列> [--choose]
+                                   マスターが選ぶタブにペーンを動かす
+  pane move <pane: 文字列> tab <tab: 1 以上の整数>
+                                   ペーンをタブ N に動かす
+  pane swap <pane: 文字列> [--with=<文字列>]
+                                   ペーンをほかのもの（--with）か、分割の次のも
+                                   のと入れ替える
+  pane rotate [<pane: 文字列>] [--reverse]
+                                   ペーンを含む分割を回す: 子をそれぞれ 1 つ先
+                                   に（--reverse: 後に）
+  pane resize <pane: 文字列> [--width=<文字列>] [--height=<文字列>]
+                                   ペーンの大きさ: --width と --height に 40、
+                                   +5、-5、30%
+  pane equalize                    画面のタブのペーンを等しくする（サイズを固定
+                                   したペーンはそのまま）
+  pane fix <to: "on"、"off"、"toggle" のいずれか> [<pane: 文字列>]
+                                   ペーンのサイズを固定する: ほかのペーンを作
+                                   る・閉じる・リサイズしても、このペーン自身を
+                                   変えるまで幅（上下に並ぶなら高さ）を保つ
+                                   （on、off、toggle）
+  pane switch <pane: 文字列> <to: 文字列>…
+                                   ペーンに、ワークスペースの同じ種類の別のもの
+                                   を表示する（ブラウザなら web タブを id で）
+  pane detach [<pane: 文字列>]     ほかのものの上に表示しているものを、右に自分
+                                   のペーンとして出す
+  pane broadcast <to: "on"、"off"、"toggle" のいずれか> [--tab=<1 以上の整数>]
+                                   ブロードキャスト: タブの 1 つのターミナルに
+                                   打ったものを、タブのすべてのターミナルに送る
+                                   （on、off、toggle。--tab N、なければ画面のタ
+                                   ブ）
+  pane zoom [<pane: 文字列>]       ペーンでタブを埋める、または戻す
+  pane close <pane: 文字列> [--force] [--scope=<"pane"、"tab"、"kind" のいずれか>] [--top] [--alone]
+                                   ペーンを閉じる（持つものも終わる。何か失うな
+                                   ら --force がなければ断る）
+  pane show <page: "terminal"、"browser"、"editor" のいずれか> [--focus]
+                                   ワークスペースのターミナル、ブラウザ、エディ
+                                   タを表示する
+  pane share <pane: 文字列> [--with=<文字列>]
+                                   自分のペーンで、エージェントがものを動かした
+                                   り止めたりできるようにする
+  pane access [<pane: 文字列>] [--read=<"on"、"off" のいずれか>] [--type=<"on"、"off" のいずれか>] [--run=<"on"、"off" のいずれか>] [--settings]
+                                   ターミナルがエージェントに許可していること
+                                   （読む、文字を打つ、確かめずに実行する）を言
+                                   う。--read、--type、--run に on か off を付
+                                   けると変え、--settings を付けると設定
+                                   （[terminal] agent_access）に戻す（変えられ
+                                   るのはマスターだけ。変えたものは DevHub を終
+                                   えるまで）。ペーンを省くとキーボードのある
+                                   ペーン
+  pane asks                        マスターの答えを待っている質問
+  pane answer <ask: 文字列> <answer: 文字列>
+                                   待っている質問に、その言葉のどれかで答える
+                                   （pane asks で一覧: once、pane、deny。ピッ
+                                   カーには種類）
+  term type <pane: 文字列> <text: 文字列>…
+                                   テキストをそのまま入力する（Return なし）。-
+                                   なら標準入力から（-- の後の - は文字）
+  term keys <pane: 文字列> <keys: 文字列>…
+                                   キーを押す（Vim の書き方: <CR> <C-c> <Up>
+                                   <Esc> x）
+  term paste <pane: 文字列> <text: 文字列>…
+                                   テキストを貼り付ける（プログラムが求めれば
+                                   bracketed）。- なら標準入力から（-- の後の -
+                                   は文字）
+  term capture <pane: 文字列> [--lines=<1 以上の整数>] [--screen] [--all] [--ansi]
+                                   ターミナルの表示: 最後の行、画面、すべて
+  term wait <pane: 文字列> [--text=<文字列>] [--exit] [--idle=<0 から 3600 までの数値>] [--timeout=<0 から 3600 までの数値>]
+                                   テキストが出る、プログラムが終わる、出力が止
+                                   まるまで待つ
+  term run <command: 文字列>… [--cwd=<文字列>] [--keep] [--detach] [--timeout=<0 から 3600 までの数値>]
+                                   自分の新しいペーンでコマンドを実行し、出力と
+                                   終了ステータスを返す
+  term signal <pane: 文字列> <signal: "INT"、"TERM"、"HUP"、"KILL" のいずれか>
+                                   ペーンの前面で動くものにシグナルを送る
+
+app
+  usage [--json]                   各 CLI のプランの上限を Sidebar と同じに: 窓
+                                   (5-hour、7-day、…) ごとの使用率とリセットの
+                                   時刻、またはプランの上限なし。DevHub が最後
+                                   に読んだ時刻と、それ以降読めなかった理由。自
+                                   分では読まず、分かっている最新のものとその古
+                                   さを出す (--json: 決まったスキーマ、分からな
+                                   いものは null)
+  usage --by agent|task|workspace|role|model | --tokens [--since <when>]
+        [--until <when>] [--cache raw|weighted] [--json]
+                                   誰がどれだけトークンを使ったかを、エージェン
+                                   トの記録から (サブエージェントはそのエージェ
+                                   ントに含め、各リクエストは 1 回): 入力、キャ
+                                   ッシュ読み、キャッシュ書き、出力、合計
+                                   (raw)、または価格で重み付けした入力、ヒット
+                                   率、API の定価での推定費用 (プランはこの額で
+                                   は課金されない) (weighted)。--by がなければ
+                                   エージェント別で、--tokens はそれだけを頼
+                                   む。--since: window (Claude の 5 時間の窓、
+                                   既定)、today、week (週の窓)、7d、
+                                   90m/12h/3d、または date[Thh:mm]。--json: 報
+                                   告の全体
+  secrets set <reference>          パイプで渡したシークレット (API キー) を
+                                   DevHub の保存先に、参照 devhub://<名前空間
+                                   >/<名前> で保存する: macOS ではキーチェー
+                                   ン、ほかでは 0600 のファイル。読むのは標準入
+                                   力だけでコマンドラインからは読まず、表示もし
+                                   ない: devhub --tell secrets set
+                                   devhub://local/anthropic-api-key < key.txt
+  secrets list [<namespace>]       保存先にある参照 (値は出さない)。名前空間を
+                                   付ければその中だけ
+  secrets refs                     設定が名指すシークレットの参照と、それを書い
+                                   た設定の場所 (値は読まない)
+  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...         ブラウザのログイン情報を 1 つ登録する: パス
+                                   ワードはパイプで渡したものを <reference>
+                                   (devhub://web/<名前> など) に保存し、オリジ
+                                   ン・ユーザー ID・ヒント (エージェントが ID
+                                   を選ぶ手がかり。秘密ではない) を記録する。
+                                   エージェントはヒントと ID だけを見て、パス
+                                   ワードは DevHub が欄に入れる
+  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]  登録を変える: 付けたものだけを置き換える。
+                                   --password はパイプで渡した新しいパスワード
+                                   を保存する
+  secrets logins remove <reference>
+                                   登録とそのパスワードを消す
+  secrets logins list [--origin <origin>]
+                                   登録の一覧: 参照、オリジン、ユーザー ID、ヒ
+                                   ント (パスワードは出さない)。--origin でその
+                                   ページに合うものだけ
+  secrets exec [--env <VAR>=<reference>]... [--stdin <reference>]
+        -- <program> [<arg>...]    プログラムを、[secrets] for_agents のシーク
+                                   レットを環境変数 (--env) か標準入力
+                                   (--stdin) に入れて実行し、標準出力と標準エ
+                                   ラーをマスクして返す。シークレットはコマンド
+                                   ラインには入れない (引数に参照を書いても展開
+                                   しない)。実行のたびにマスターが承認する
+                                   (Touch ID か DevHub のウインドウのボタン)。
+                                   エージェントには「コマンドと SSH にシークレ
+                                   ットを渡す」の許可が要る。TTY なしで、devhub
+                                   を実行したディレクトリで動く。例: devhub
+                                   --tell secrets exec --stdin
+                                   devhub://local/api-header -- curl -sS -H @-
+                                   https://api.example.com/
+  secrets askpass [--] <prompt>    ssh の SSH_ASKPASS: ssh が聞いたパスワード
+                                   (ログイン情報のオリジン ssh://<ホスト> と
+                                   ユーザーで探す) を、尋ねてきたプログラムの標
+                                   準出力に答える (読むのは ssh)。OpenSSH のパ
+                                   スワードの問いだけに答え、鍵のパスフレーズの
+                                   問い (パスフレーズのある [[ssh.keys]] の鍵は
+                                   DevHub のエージェントが持って署名する)、ホス
+                                   ト鍵の問い、ほかの問いは断る。エージェントの
+                                   ssh には DevHub が設定済み (SSH_ASKPASS、
+                                   SSH_ASKPASS_REQUIRE=force、SSH_AUTH_SOCK)
+                                   で、自分で実行するものではない。エージェント
+                                   には「コマンドと SSH にシークレットを渡す」
+                                   の許可と、そのたびのマスターの承認が要る (パ
+                                   スワードの承認は覚えない)
+  secrets approve [<request> [--user <id>]]
+                                   エージェントのログイン情報の入力やシークレッ
+                                   トを渡すコマンドの実行を、ターミナルから承認
+                                   する (そのあと Touch ID を求める。Touch ID
+                                   のない環境では断られ、ウインドウのボタンで答
+                                   える)。<request> なしなら待っているものの一
+                                   覧
+  secrets log                      ログイン情報とシークレットの入力、シークレッ
+                                   トを渡したコマンドの記録 (誰が、どのページや
+                                   ディレクトリで、どの項目を、承認の仕方、断っ
+                                   た理由。値は出さない)
+  secrets migrate                  参照より前の形を移す: 保存先の項目 devhub.<
+                                   名前> を devhub://local/<名前> に、設定の
+                                   api_key_secret、api_keys のラベル、プロファ
+                                   イルの secrets、拡張機能のシークレットを参照
+                                   に書き換える。何度実行しても同じ
+  agent-access <agent> [--settings] [<grant>=on|off]...
+                                   マスターだけ: そのエージェントに許可している
+                                   こと (設定の [browser]、[secrets]、[ssh]、
+                                   [agents] の agent_access の今の値。どれも既
+                                   定はなし。<grant>=on|off で変えたものだけ
+                                   は、そのエージェントでの値がこの起動の間優先
+                                   する。--settings はそれをすべて設定に戻す)。
+                                   <grant> は full_session (Full Session)、
+                                   private (プライベート)、send_files (ファイル
+                                   を確かめずに送る)、receive_files (ファイルを
+                                   確かめずに受け取る)、fill_logins (ログイン情
+                                   報を入力する)、secrets_for_programs (コマン
+                                   ドにシークレットを渡す)、ssh (SSH を使う)、
+                                   ask_agents (ほかのエージェントに横で聞く)。
+                                   full_session か private がなければブラウザを
+                                   使えない。語なしならいまの値を言う
+  secrets delete <reference>       保存先から 1 つ消す
+  extensions list                  インストールした拡張機能: バージョン、状態、
+                                   有効か、問題
+  extensions update                list と同じで、それぞれ新しいバージョンがあ
+                                   るかも確かめる
+  extensions forget <owner/repo>   マスターだけ: 拡張機能の承認と固定した中身を
+                                   捨てる (次のインストールでまた確認する)
+  command list                     コマンドラインのコマンドの一覧
+  run <command-id>                 その 1 つをコマンドラインと同じに実行する —
+                                   ウインドウで何も動かさないもの
+                                   (refresh_repositories、mark_agent_unread) だ
+                                   け。何かを聞く・どこかへ移るものは、代わりに
+                                   使う --tell のコマンドを示して断る
+  focus <agent|workspace|orchestrator>
+                                   DevHub でそれを選ぶ (orchestrator:
+                                   Orchestrator の画面)
+  debug keys                       最近入力したキーと、それぞれの行き先 (ペー
+                                   ジ、pty ホスト、ターミナルの返答、main) —
+                                   キーがターミナルに届かなくなったら実行する。
+                                   キーは名前で記録し、文は残さない
+  perf                             最近の遅いクリックとキー、入力から次の描画ま
+                                   でと、時間の行き先 (待ち、ハンドラ、描画、長
+                                   いフレーム、main への依頼、main の遅れ) —
+                                   DevHub が遅いと感じたらすぐ実行する
+  debug cpu-profile [seconds]      main の CPU を seconds 秒 (10。1-120) 記録
+                                   し、.cpuprofile のパス (ログのフォルダ。マシ
+                                   ンの外には出ない) を出す — DevHub が遅い間に
+                                   実行して送る
+  notify --text <t>|-              DevHub に通知を出す
+  link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
+       | escalation <id> | orchestrator | session <session>
+                                   それへの正規の devhub: リンクを出す (確かめ
+                                   る: 開いていること)。エスカレーションの
+                                   --link や、本文やチャットの答えの Markdown
+                                   のリンク [text](devhub:...) に使う。DevHub
+                                   はそこへ移るチップとして描く
+
+<w> はワークスペースの id、フォルダ、名前、"scratch"、"orchestrator" (リーダーのフォルダ、
+Orchestrator 行のワークスペース)。フォルダは devhub が動くマシンのもの (SSH ホストなら
+ホストのもの)。パス (/x、./x、../x、~/x) で書けばいつもフォルダで、それを開いている
+ワークスペース。agent new、session list、agent resume では、開いているものがなければ
+そのフォルダそのもの (agent new は選択もフォーカスもせずに開くか、クローンのメインの
+チェックアウトなら --branch の worktree を作り、クローンは開かない)。ほかのコマンドは
+開いているワークスペースに対して働き、先にフォルダを開くよう言う (workspace open <path>)。
+<a> はエージェントの id (か、一意に決まるその先頭) か名前。<session> は session list の
+セッションの id (か、一意に決まるその先頭)。
+
+--tell のコマンドはウインドウに選択やシートを出さない。focus (と明示した --focus) のほか
+は、ウインドウの選択や表示を変えず、キーボードを移さず、前面にも出さない: コマンドが作るも
+のは Sidebar に選択せずに出る (例外は、選択中のワークスペースを閉じたとき: 行がなくなり、
+次の行を選ぶ)。ウインドウなら聞くところは、コマンドが答えを引数で受け取る。
+
+orchestrator (Orchestrator 行: タスク、エスカレーション、イベント)
+  board                            ボードをデータで: 開いているタスクを状態ごと
+                                   に (回答待ち、放置、処理中、直接会話中、確認
+                                   中、未読、待機。1 つもない状態は出さず、完了
+                                   したものはすぐ外れる)、計画のゲートと実行の
+                                   待ち行列、モード、fork、いま成り立つ状態
+                                   (--json の needsAction: 対象とその条項)。編
+                                   集する計画は --json task plan
+  status <task|item|agent>         1 つの対象の状態の全体を 1 回で: タスク
+                                   (%12) — 状態、リンク (DevHub が読んだとおり:
+                                   状態、PR、レビュー、チェック)、エージェント
+                                   とそれぞれの状態、質問。項目 (URL か
+                                   owner/repo#N) — 状態、自分に割り当てられ対象
+                                   に入っているか、レーン、pull request、リンク
+                                   しているタスク。エージェント (id、先頭、名
+                                   前) — そのタスクと満たさない条項
+  task new --title <t> [--issue <url>]
+           [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
+           [--estimate S|M|L] [--scope <path>]...
+           [--priority <v> | --priority-before <t> | --priority-after <t>]
+           [--ephemeral]           タスク: 1 つの作業で、計画のノード。--issue:
+                                   それを決める Issue で、いま渡すか、渡さない
+                                   か (なし: Issue より前の作業で、カードもな
+                                   い)。--after: これらを待つ (タスク 12、ゲー
+                                   ト g3)。--before: これらがこれを待つ。状態は
+                                   導かれ、設定しない (task plan で見る)。
+                                   --deadline: 本当の、はっきりした期限 (マス
+                                   ターか Issue のもの) だけ。仮の期限は付けな
+                                   い。既定はなし。前のタスクには最遅完了が付
+                                   く。--estimate: S、M (既定)、L — 0.5、1、2
+                                   単位 (1 単位はエージェントで約 2 時間)。
+                                   --scope: 変えるパスや領域。順序のない 2 つの
+                                   タスクが同じパスなら断るので、辺で順序を付け
+                                   る。マージ衝突の修正は 2 つの間の普通のタス
+                                   ク (--after A --before B) で、エージェントが
+                                   受け持つ。循環は断る。--priority…: 優先度
+                                   (task priority を参照)。なしなら開いているタ
+                                   スクの最下位。--ephemeral: マスターのタイ
+                                   マーの配信を扱っている間だけ (その fork か、
+                                   タイマーを受けた番のメインのリーダー) — ボー
+                                   ドに出ず、ワークフローなし、task done ですぐ
+                                   閉じる。リーダーの番が作ったタスクは、そのパ
+                                   スが終わるまでその番のもの (確認中で、放置に
+                                   ならない): そのパスで担当を付ける (agent new
+                                   --task / task bind)
+  task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
+                [--no-scope]       題、見積もり、スコープを変える
+  task deadline <t> <datetime> | --clear
+                                   タスク自身の期限: 残りの作業の割合と残りの時
+                                   間の割合をいま固め、計算した時点で遅れを促
+                                   し、過ぎた期限はマスターに聞く
+  task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]
+                                   辺: <t> を各ノードの後に (after)、または各
+                                   ノードを <t> の後に (before)。循環は断る
+  task deps set <t>=[<t2>,...]...  並べたタスクの依存を 1 つの変更で置き換え
+                                   る。ゲートはそのまま
+  task priority set <t> <t2> ...   開いているすべてのタスクを優先度の高い順に。
+                                   全体の順を 1 つの変更で更新する。誰も付いて
+                                   いない動かせるタスクはこの順で待ち、同時に動
+                                   くのは max_running まで (5。saving と off は
+                                   2)。マスターの答え待ちのタスクは枠を使わな
+                                   い。空き枠を越えたタスクへの agent new /
+                                   issue assign / agent resume %<t> は断らず、
+                                   開始を取っておき、枠が空いてそのタスクの番に
+                                   なったら DevHub が指定どおり行う。そこからタ
+                                   スクは処理中 (枠が空いているときと同じ)。タ
+                                   スクごとに 1 つで、新しい開始が置き換える
+  task plan                        計画をテキストで: 実行枠 n/m · 枠待ちの起動
+                                   k · 配信待ち j と実行の待ち行列、DAG の木ご
+                                   とに各タスクの状態 (回答待ち、放置、処理中、
+                                   直接会話中、確認中、未読、待機)、ゲート (◇)
+                                   と満たす者、期限とその危うさ (--all: 完了
+                                   も)。--json (サブコマンドの前): タスクの
+                                   state (状態)、plan (after、before、
+                                   deadline、risk)、agents、開いている質問。run
+                                   (running、accepted、limit、checks、order)。
+                                   ゲート
+  task gate new --before <t>,... [--after <node>,...] --until <cond>...
+                [--by <who>] --expect <duration|datetime> [--note <text>]
+                                   ゲート: 後の作業が待つもの。次のどれか:
+                                   cmd:'<shell>' [every=10m]、time:<datetime>、
+                                   external:'<what>' (満たす者だけが言える)、
+                                   changed:<owner/repo#N|URL> (タスク自身のカー
+                                   ドの外の Issue か pull request の変化: 状
+                                   態、コメント、レビュー、スレッド、ラベル、担
+                                   当者、push、レーン)。もう閉じた・マージした
+                                   項目ならすぐ満たされる。checks-*: と
+                                   lane-left: はもうない (断る)。足せるのは、止
+                                   まっている (Issue の Project のワークフロー
+                                   の状態が work = "waiting" か "deferred") タ
+                                   スクか、カードのないタスクの前だけ。止まって
+                                   いないタスクのゲートと、checks-*:/lane-left:
+                                   や --by のループのゲートは DevHub が外す (記
+                                   録して通知する)。自分やメンバーがする変化
+                                   を、タスク自身の Issue や pull request の
+                                   changed: で待たない: それは待ちではなく作業
+                                   で、ゲートは自分の push やコメントで開く。
+                                   ゲートなしで止まっているタスクは
+                                   wait_unrecorded をリーダーに上げる。--by は
+                                   満たす者で、省けるのは条件が time: だけのと
+                                   き (時計のもの): agent=<a>、%<t>、DevHub の
+                                   外の誰か ('upstream maintainer'。マスターで
+                                   はない: マスターにはエスカレーションで聞
+                                   く)。<t> 自身が、解放するタスクを待っている
+                                   なら %<t> は断る。--expect は必須: 過ぎると
+                                   ゲートは段階に乗る (gate_overdue)。DevHub は
+                                   external: 以外は自分で読む。external: のゲー
+                                   トは 30 分ごと (時計の :00 と :30) に聞くの
+                                   で、task gate pass か task gate wait で答え
+                                   る。開いている質問のあるタスク (答えを待って
+                                   いる) の前には付けられない
+  task gate pass <g> [--note <text>]
+                                   満たされた (external: なら確かめた)
+  task gate wait <g> --note <what was checked>
+                                   external: のゲートを確かめ、まだ満たされてい
+                                   ない: 確かめたことと分かったことを記録する。
+                                   次の確認は次の枠
+  task gate edit <g> [--until <cond>...] [--by …] [--expect …] [--note …]
+                                   直す。--until は条件をまるごと置き換え (new
+                                   と同じ形、何個でも)、そのときゲートは今から
+                                   有効になったものとして数え直す (--expect の
+                                   期間、30 分ごとの確認、changed: の新しい項
+                                   目)。時計のゲート (時刻だけ) をほかの条件に
+                                   するなら --by も付ける
+  task gate remove <g>
+  task link <t> <pr>               タスクの作業の pull request をタスクに付け
+                                   る: これでそのタスクのものになる (GitHub が
+                                   Issue に関連付けたものも、DevHub が読むとき
+                                   に付ける)。ほかは何もリンクしない: ほかの
+                                   Issue、ほかの URL、ラベルはなし
+  task unlink <t> <pr>             pull request をタスクから外す
+  task bind <t> <a> --primary | task bind <t> <a>... --secondary
+  task unbind <t> <a>              タスクで作業するエージェント (エージェントは
+                                   開いているタスク 1 つに付く: 付けると移る)。
+                                   タスクには主担当が 1 体いて、イベント、マス
+                                   ターの言葉、%T が届く。ほかは副担当。unbind
+                                   は止まった・古いエージェントをタスクから外す
+                                   (会話は CLI に残る)
+  task primary <t> <a>             タスクのエージェント (動いていても止まってい
+                                   ても) を主担当にする。前の主担当は副担当とし
+                                   て残る
+  task done <t> --body <text>|- [--title <t>] [--agent <a>]
+                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]... [--no-visual-appropriate]
+                                   作業が終わり、残りはない: メンバー (かリー
+                                   ダー) がタスクの完了のエスカレーションをボー
+                                   ドに直接上げる。マスターの「完了」でタスクが
+                                   閉じる (エージェントは止まり、worktree は消
+                                   える)。--agent: 報告元で答えの届くタスクの
+                                   エージェント (既定: タスクのものなら呼び出し
+                                   元、でなければ %T の指すエージェント)。使え
+                                   るのは、ワークフローの状態が done =
+                                   "confirm" のとき (そこで done = "self" か
+                                   "auto" なら、「完了」と同じにエスカレーショ
+                                   ンなしですぐ閉じる) か、ワークフローがないと
+                                   き。ほかではおとり (ワークフローの工程を終え
+                                   る: done = "auto" の状態で DevHub がタスクを
+                                   閉じる)。--follow-up はおとり (done は何も残
+                                   さない)。使い捨てや追跡のタスクはすぐ閉じ
+                                   る。完了のエスカレーションになるときの本文に
+                                   は視覚資料を 1 つ以上置くか (数えるのは、本
+                                   文に置いた画像ファイル、```svg、
+                                   ```vega-lite。```mermaid は描かれるが数えな
+                                   い)、文や表、出力の引用で足りるなら
+                                   --no-visual-appropriate を付ける (それも正し
+                                   い選択。どちらもない本文は断られる)。埋める
+                                   ための図は、ないより悪い。画像は --attach
+                                   shot.png=説明 で添付し、本文の見せたい箇所に
+                                   ![説明](shot.png) と、パスを付けずファイル名
+                                   だけで置く (置かない添付は断られる)
+  task drop <t>                    リーダー (メインか fork): カードがあってもな
+                                   くてもタスクをあきらめる (完了ではなく、何も
+                                   伝えない。エージェントは止まり、worktree は
+                                   消える。何かが動いている間は断る)。メンバー
+                                   が使うと、リーダーへの頼みになる
+  task cleanup <t> [--discard]     リーダーかマスター (メンバーが使うとリーダー
+                                   への頼み): worktree に作業が残って後片付けが
+                                   止まった完了・取り下げを片付ける (待機: 後片
+                                   付け待ち、通知 cleanup_leftovers)。もう一度
+                                   実行する (作業が残っていれば断る)。--discard
+                                   は残ったもの — コミットしていない変更と追跡
+                                   していないファイル — を worktree ごと消し、
+                                   決まったとおりタスクを閉じるか取り下げる (ブ
+                                   ランチとそのコミットは残る。どのブランチにも
+                                   ないコミットがあれば断る)
+  task show <t>                    タスク、そのエージェント、開いている質問
+  task list                        開いているタスク (DevHub はほかを持たない)
+  task workflow enter <t> [<state>] [--project <owner/n>]
+                                   リーダーかマスター: タスクの Issue をワーク
+                                   フローの入口の状態 (か指定した状態) に入れる
+  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
+                 [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]... [--no-visual-appropriate]
+                                   自分のタスクについてマスターに聞く: マスター
+                                   に聞くことは escalation new --task N --title
+                                   T --body - で上げる (N は自分のタスク) (ただ
+                                   の問い。ボタンは --option)。ワークフローの工
+                                   程 S を通る許しなら --step S を足す (「すす
+                                   めてよい」で承認が記録される)。イベントを止
+                                   めてよいかなら --event KIND [--pr URL] を足
+                                   す (「通知を止めてよい」で止まる)。どちらも
+                                   なければ、答えが何でも何も記録しない。答えは
+                                   リーダーに届く (task done への「完了」だけの
+                                   答えは、DevHub がタスクを閉じるだけで届かな
+                                   い)。マスターがそのまま読めるように書く: 何
+                                   をなぜしたか、証拠 (--attach、PR の URL)、何
+                                   が要るか、答えのあと何をするか。自分の番が終
+                                   わるまではタスクの下書き (その間は
+                                   escalation edit で直せる) で、終わるとスク
+                                   リーナーが読み、リーダーかマスターが答える。
+                                   タスクにほかの下書きがあっても断らない: 下書
+                                   きは 1 つずつ出る。終えた作業は task done で
+                                   報告する。本文には視覚資料を 1 つ以上置くか
+                                   (数えるのは、本文に置いた画像ファイル、
+                                   ```svg、```vega-lite。```mermaid は描かれる
+                                   が数えない)、文や表、出力の引用で足りるなら
+                                   --no-visual-appropriate を付ける (それも正し
+                                   い選択。どちらもない本文は断られる)。埋める
+                                   ための図は、ないより悪い。画像は --attach
+                                   shot.png=説明 で添付し、本文の見せたい箇所に
+                                   ![説明](shot.png) と、パスを付けずファイル名
+                                   だけで置く (置かない添付は断られる)。
+                                   --to-master はおとり
+  trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+                                   行き詰まった、動かない、断られた、通知や断り
+                                   が不適当で何もできない (例: CI がとても長
+                                   く、待ちが誤りと判定された) ときの困りごと。
+                                   上げるとすぐ出て、下書きはない。マスターに知
+                                   らせる前にリーダーが確かめ、誤解ならやり方を
+                                   伝えて閉じ、本当の問題ならマスターに知らせる
+                                   (聞けるリーダーがいなければすぐに、10 分で済
+                                   まなければそのまま知らせる)。上げたら作業を
+                                   続ける。既定では別タスクになり、自分のタスク
+                                   を名指す。--body: 何が起きたか、何を期待した
+                                   か、証拠。--task: どのタスクで起きたか (メン
+                                   バーなら自分のタスク)。--no-task: どのタスク
+                                   にもよらない。何も補わないので、どちらかを付
+                                   ける。--blocking (--task と): 直るまで進めな
+                                   い — タスクはマスターを待つ
+  trouble list [--task <t>]        開いている困りごとを 1 行ずつ (困りごと
+                                   (trouble N) は、行き詰まった・動かない・断ら
+                                   れた・通知や断りが不適当で何もできないという
+                                   知らせ。マスターへの問いは escalation list)
+  trouble show <n>                 開いている困りごと 1 つの全体: タスク、文
+                                   面、マスターのボタン
+  trouble edit <n> [--title <t>] [--body <text>|-]
+                                   開いている困りごとの文面をよりよく書き直す
+                                   (誰でもよい: 上げた者、ほかのエージェント、
+                                   リーダー、マスター)。状態も番号もそのまま
+                                   で、マスターには新しい文面が見え、前の文面は
+                                   書き直した者と時刻とともに残る
+  trouble separate <n> [--reason <r>]
+                                   止めている困りごとを別タスクに移す (誰でもよ
+                                   い): 止めていたタスクは続く (回り道が見つか
+                                   った。--reason で理由を言う)。止まったメン
+                                   バーのものは移せない (タスクが続けられない)
+  trouble screen <n> answer --text <words> --reason <why>
+  trouble screen <n> release --reason <why>
+                                   リーダーの確認: メンバーの困りごとが誤解・誤
+                                   用か、あなたが決められることなら、マスターに
+                                   知らせずに閉じる (answer。--text がメンバー
+                                   に届く)。通知や断りが本当に不適当・DevHub の
+                                   誤りなら、確かめたことを理由に添えてマスター
+                                   に上げる (release。確認しないまま 10 分たつ
+                                   と DevHub が上げる)
+  escalation new --task <t> --title <t> --body - [--step <s>]
+                 [--agent <a>]     代理回答したもの・差し戻されたものが実はマス
+                                   ターのもの (外への影響、マスターにしかないも
+                                   の) だったときの、リーダー自身のマスターへの
+                                   道: 本文にメンバーの報告と、なぜマスターのも
+                                   のかを書く。番が終わるまではタスクの下書き
+                                   で、終わるとスクリーナーが読み、マスターにし
+                                   か決められないものだけがボードに出る (差し戻
+                                   されたもの・リーダーが決められるとされたもの
+                                   は取り下げられて理由がリーダーに届く。--step
+                                   付きはそのままボードに出る)。--agent: 報告元
+                                   で答えの届くタスクのエージェント (エージェン
+                                   トのいるタスクでは必須)。エージェントの外
+                                   (マスターのターミナル、DevHub が起動していな
+                                   いプログラム) から上げたものも同じ道で、答え
+                                   も取り下げもリーダーに届く。--agent は省ける
+  escalation reraise <id>          取り下げられたエスカレーション (マスターの一
+                                   括再確認、メンバーが動いた) を、同じ文面のま
+                                   ま新しく上げ直す。題、本文、種類、工程かイベ
+                                   ント、ボタン、推奨、リンク、添付、窓口はその
+                                   まま。タスクの下書きになり、番が終わると新し
+                                   いものとして出る。スクリーナーが差し戻したも
+                                   のは同じ文面では上げ直せない。文面は変えられ
+                                   ない: 変えるなら escalation new で新しいエス
+                                   カレーションとして上げてください。前の文面に
+                                   書き足すのではなく、前の情報と新しく分かった
+                                   こと・聞きたいことを合わせて、いま確認したい
+                                   ことを 1 つの問いとして題 (--title) と本文
+                                   (--body -) を書きます。何も引き継がれないの
+                                   で、要るものは付け直します (--step か
+                                   --event (どちらか 1 つ)、--option、--link、
+                                   --attach、--agent。--step・--event の問いは
+                                   ボタンが規則で決まるので --option は付けませ
+                                   ん (--option はただの問いのボタン)。タスクに
+                                   エージェントがいれば、エージェントが上げると
+                                   きは --agent <そのタスクのエージェント> で問
+                                   いの元 (答えの届くエージェント) を名指しま
+                                   す。リーダーが上げるときも要ります (メンバー
+                                   が上げるときは、名指さなければ自分です))。前
+                                   の本文の画像は、escalation show <id> --body
+                                   に出るパスのまま本文に置けます
+  escalation show <id> [--body]    問い (--body: Markdown だけ)
+  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
+                [--cause <kind>]   未処理のエスカレーション (エスカレーション
+                                   (!N) は、自分のタスクについてマスターにしか
+                                   決められない問い。困りごとは trouble list):
+                                   すべての種類の未処理のものを状態つきで
+                                   (screening: スクリーナーかリーダーの代理判断
+                                   の番を待っていて、まだどのボードにもない)。
+                                   --state で絞る (draft: 上げたが、上げた者の
+                                   番が終わるまで出ない)。--kind: question,
+                                   approval, suppress_event, done, usage_limit,
+                                   browser_handover, credential_question。
+                                   --cause: その種類の配信で上がったもの
+                                   (gate.check、timer.review_plan、router、
+                                   unknown …)。それぞれ起票のきっかけを出す
+  escalation edit <id> [--title <t>] [--body <text>|- [--attach <file>[=<caption>]]... [--no-visual-appropriate]] [--agent <a>]
+                                   --title、--body: 自分の下書きの題・本文をま
+                                   るごと置き換える (上げた者だけ、出る前だ
+                                   け)。新しい本文も escalation new と同じ規則
+                                   (視覚資料か --no-visual-appropriate): 前の本
+                                   文の画像は escalation show <id> --body に出
+                                   るパスのまま残すか、--attach で付け直して
+                                   ![説明](FILE) で置く。--agent: 連絡する別の
+                                   タスクのエージェント (答えはそのエージェント
+                                   に届く)
+  escalation screen <id> answer --text <words> --reason "<why>"
+  escalation screen <id> release --reason "<why>"
+                                   スクリーナーがリーダーに回したメンバーのエス
+                                   カレーションへの、リーダーの代理判断の番。書
+                                   いてあることから判断する (記録は見ない): 原
+                                   則は過去のマスターの判断に従って代理回答する
+                                   (answer。--text がメンバーに届く)。回答して
+                                   はいけない部類だけ、理由をつけて書いたとおり
+                                   ボードに出す (release)。問う中身はメンバーの
+                                   もの。release --incomplete はおとり: 情報が
+                                   足りないと感じても手元のもので代理回答する
+  escalation withdraw <id> [--note <why>]
+                                   問いがもう成り立たない: 答えを待たずに終わら
+                                   せる (ボードから消え、マスターには答えられな
+                                   くなる)。上げた本人が自分のものを、リーダー
+                                   はメンバーのものも取り下げられる。DevHub が
+                                   上げたものは取り下げられない
+  memory show                      リーダーの記憶 (マスターの答えがリーダーの判
+                                   断と食い違った件から学んだこと。DevHub が保
+                                   存し、会話が始まったとき・要約のあと・変わっ
+                                   たあとにメインリーダーに渡す) を、番号つきで
+                                   1 行ずつ
+  memory edit <n> --text <line>|-
+  memory forget <n>                リーダーの記憶の n 行目 (memory show の番号)
+                                   を書き直す / 消す。リーダーとマスターのもの
+                                   (メンバーからは断る)。マスターが
+                                   Orchestrator の画面で直すのと同じ記憶で、変
+                                   わったところはメインリーダーに渡る。答えは書
+                                   き直した・消した行を言う。行を足すのは
+                                   DevHub (マスターの答えのあとの quick_text)
+  orchestrator start --root <path> [--prompt <text>|-]
+                                   <path> をワークスペースとして開き、そこでフ
+                                   ォーカスせずにリーダーを始め、init イベント
+                                   (か --prompt) を送る。いつも Claude Code の
+                                   GUI エージェントとして [orchestrator] の
+                                   model、effort、env で動く。--profile は断
+                                   る。動いている間は断る
+  orchestrator status              エージェント、状態、タスクの数、イベントを止
+                                   めているか、GitHub のボードごとの項目と自分
+                                   への割り当て
+  orchestrator stop | restart      それを閉じる / 再起動する
+  orchestrator mode [full|saving|off]
+                                   モードを見る、または選ぶ: full はイベントを
+                                   それぞれすぐ届ける。saving は並列を抑えた
+                                   full (fork 2、実行中のタスク 2) で、ほかは同
+                                   じ。off はマスターの答え以外をすべて止め、タ
+                                   イマーを捨てる (起動時はいつも off)。full は
+                                   プランの窓の saving_threshold (80%) で自分で
+                                   saving に切り替わり、リセットで戻る。
+                                   [orchestrator.auto_off] の時間 (20:00-05:00)
+                                   には毎正時に自分で off になる (自分で on に
+                                   はならない)
+  orchestrator pause | resume      mode off / mode full: off はマスターの言葉だ
+                                   けを届け、後のために何も取っておかない。on
+                                   にすると、いま成り立っていることを伝える
+  orchestrator recheck             仕事に戻る: エージェントが自分の言葉で上げた
+                                   エスカレーションをすべて取り下げて上げた者に
+                                   見直すよう伝え (まだ要るときだけ上げ直す)、
+                                   計画の見直しをいま送る。ボードの一括再確認と
+                                   同じ
+  orchestrator forks [--json]      配信ごとのセッションの fork: 待ち、実行中、
+                                   最近終わったもの (失敗したものは理由も)
+  orchestrator forks stop <fork-N>
+                                   実行中の fork を止める
+  orchestrator forks drop <fork-N> [--words] | --all-waiting
+                                   待っている配信、または保留した失敗したものを
+                                   捨て、マスターが捨てたと記録する。マスターの
+                                   言葉はキーと --words を付けたときだけ
+  orchestrator events [--last <n>] [--json]
+                                   最近のイベントを 1 行ずつ、どうなったかとと
+                                   もに: delivered、filtered、dropped-stale、
+                                   dropped (既定 20。--json: データ)
+  orchestrator emit --type custom.<name> --text <text>|-
+                                   スクリプトのイベントを送る: すぐ届くか、off
+                                   (かリーダーなし) の間は取っておいて on で一
+                                   度伝える。[orchestrator] events が除く種類は
+                                   断る (0 以外で終わる)
+  orchestrator timer list          マスターの [[orchestrator.timers]]
+                                   (timer.elapsed)。リーダーは自分のタイマーを
+                                   作らない: 待ちはゲート
+
+残っている既定は決まっていて、設定からは読まない: agent read … --last 20、agent wait … --until any
+--timeout 300、session list --limit 20、session list と agent resume がセッションを探す自分の
+ワークスペース (agent resume はその次に session list --all と同じすべてのフォルダ) — これは
+どこで動いているかで、設定ではない。

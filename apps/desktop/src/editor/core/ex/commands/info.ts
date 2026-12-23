@@ -5,10 +5,13 @@
  * one line is its output buffer (`:reg`, `:marks`).
  */
 
-import { fileMarks, isFileMark, marks } from "../../actions/marks";
+import { valueText } from "../../registers";
+import { vimError } from "../../../../model/vimErrors";
+import { markAt, putMark } from "../../actions/marks";
 import { lastExecuted } from "../../actions/macro";
-import type { ExCommand, ExContext, RegisterValue } from "../../context";
+import type { ExCommand, ExContext } from "../../context";
 import { defineEx } from "../../registry";
+import { controlsShown } from "../../text";
 import { bufferName, bufferOf } from "../../../session/model";
 
 // ---- :reg :di --------------------------------------------------------------------
@@ -26,21 +29,6 @@ const REGISTER_ORDER = [
   "/",
 ];
 
-/** A register's text as `:reg` shows it: line ends as `^J`, control characters as `^X`. */
-function shown(value: RegisterValue): string {
-  const parts = value.values.map((lines) => lines.join("\n"));
-  let text = parts.join("\n");
-  if (value.type === "line") text += "\n";
-  return [...text]
-    .map((c) => {
-      const code = c.codePointAt(0) ?? 0;
-      if (code === 0x7f) return "^?";
-      if (code < 0x20) return `^${String.fromCodePoint(code + 64)}`;
-      return c;
-    })
-    .join("");
-}
-
 function listRegisters(ctx: ExContext, command: ExCommand): void {
   const wanted = [...command.args.replaceAll(/\s+/gu, "")];
   const names =
@@ -53,7 +41,7 @@ function listRegisters(ctx: ExContext, command: ExCommand): void {
     if (!value) continue;
     const type =
       value.type === "line" ? "l" : value.type === "block" ? "b" : "c";
-    rows.push(`  ${type}  "${name}   ${shown(value)}`);
+    rows.push(`  ${type}  "${name}   ${controlsShown(valueText(value))}`);
   }
   ctx.output(["Type Name Content", ...rows].join("\n"), `:${command.name}`);
 }
@@ -62,7 +50,7 @@ export const registers = defineEx({
   name: "registers",
   title: "レジスタの一覧",
   english: "List registers",
-  abbrev: "reg",
+  abbreviation: "reg",
   bar: true,
   args: "raw",
   run: listRegisters,
@@ -72,7 +60,7 @@ export const display = defineEx({
   name: "display",
   title: "レジスタの一覧（:registers と同じ）",
   english: "List registers (same as :registers)",
-  abbrev: "di",
+  abbreviation: "di",
   bar: true,
   args: "raw",
   run: listRegisters,
@@ -102,33 +90,24 @@ export const marksList = defineEx({
     const wanted = [...command.args.replaceAll(/\s+/gu, "")];
     const names =
       wanted.length > 0
-        ? MARK_ORDER.filter((n) => wanted.includes(n === "'" ? "'" : n))
+        ? MARK_ORDER.filter((n) => wanted.includes(n))
         : MARK_ORDER;
     const rows: string[] = [];
-    const local = ctx.get(marks);
-    const files = ctx.get(fileMarks);
     for (const name of names) {
-      let text: string;
-      let pos;
-      if (isFileMark(name)) {
-        const mark = files.get(name);
-        if (!mark) continue;
-        pos = mark.pos;
-        if (mark.buffer === ctx.buffer.id) {
-          text = ctx.buffer
-            .getLineContent(Math.min(pos.lineNumber, ctx.buffer.getLineCount()))
-            .replace(/^\s+/u, "");
-        } else {
-          const { state } = ctx.session;
-          text = bufferName(state, bufferOf(state, mark.buffer));
-        }
-      } else {
-        pos = local.get(name);
-        if (!pos) continue;
-        text = ctx.buffer
-          .getLineContent(Math.min(pos.lineNumber, ctx.buffer.getLineCount()))
-          .replace(/^\s+/u, "");
-      }
+      const mark = markAt(ctx, name);
+      if (mark === undefined) continue;
+      const { pos } = mark;
+      const text =
+        mark.buffer === ctx.buffer.id
+          ? ctx.buffer
+              .getLineContent(
+                Math.min(pos.lineNumber, ctx.buffer.getLineCount()),
+              )
+              .replace(/^\s+/u, "")
+          : bufferName(
+              ctx.session.state,
+              bufferOf(ctx.session.state, mark.buffer),
+            );
       rows.push(
         ` ${name} ${String(pos.lineNumber).padStart(6)} ${String(pos.column - 1).padStart(4)} ${text}`,
       );
@@ -162,32 +141,19 @@ export const lineNumber = defineEx({
 // ---- :mark :k --------------------------------------------------------------------
 
 function setMarkAt(ctx: ExContext, command: ExCommand): void {
-  const name = command.args.trim();
-  const mark = name === "`" ? "'" : name;
-  if (!/^(?:[a-zA-Z]|['[\]<>])$/u.test(mark)) {
-    ctx.error("E191: 引数には英字 1 文字か ' か ` を指定してください");
-    return;
-  }
   const spans = command.spans;
   const line = spans
     ? spans[spans.length - 1].end
     : ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber;
-  const pos = { lineNumber: line, column: 1 };
-  if (isFileMark(mark)) {
-    ctx.set(
-      fileMarks,
-      new Map(ctx.get(fileMarks)).set(mark, { buffer: ctx.buffer.id, pos }),
-    );
-  } else {
-    ctx.set(marks, new Map(ctx.get(marks)).set(mark, pos));
-  }
+  if (!putMark(ctx, command.args.trim(), { lineNumber: line, column: 1 }))
+    ctx.error("E191: 引数には英字 1 文字か ' か ` を指定してください");
 }
 
 export const mark = defineEx({
   name: "mark",
   title: "行にマークを付ける",
   english: "Set a mark on the line",
-  abbrev: "ma",
+  abbreviation: "ma",
   range: true,
   bar: true,
   args: "required",
@@ -210,7 +176,7 @@ export const undo = defineEx({
   name: "undo",
   title: "元に戻す",
   english: "Undo",
-  abbrev: "u",
+  abbreviation: "u",
   bar: true,
   args: "none",
   run(ctx) {
@@ -222,7 +188,7 @@ export const redo = defineEx({
   name: "redo",
   title: "やり直す",
   english: "Redo",
-  abbrev: "red",
+  abbreviation: "red",
   bar: true,
   args: "none",
   run(ctx) {
@@ -245,21 +211,19 @@ export const execute = defineEx({
     if (name === "@") {
       const last = ctx.get(lastExecuted);
       if (last === undefined) {
-        ctx.error("E748: 前に実行したレジスタがありません");
+        ctx.error(vimError.noLastRegister);
         return;
       }
       name = last;
     }
-    if (!ctx.registers.isValid(name) || /^[_+*]$/u.test(name)) {
-      ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
+    if (!ctx.registers.isRunnable(name)) {
+      ctx.error(vimError.registerName(name));
       return;
     }
     const value = ctx.registers.get(name);
     if (!value) {
       ctx.error(
-        name === ":"
-          ? "E30: 繰り返すコマンドがありません"
-          : `E748: レジスタ ${name} は空です`,
+        name === ":" ? vimError.noLastCommand : vimError.emptyRegister(name),
       );
       return;
     }

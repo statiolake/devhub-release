@@ -26,15 +26,20 @@ func randomHex(bytes int) string {
 	return hex.EncodeToString(buffer)
 }
 
+// MarkerPath is the marker named by id under a temporary directory. The app
+// takes no other name (protocol.ts), and testdata/requests.jsonl has this one.
+func MarkerPath(temporaryDirectory, id string) string {
+	return filepath.Join(temporaryDirectory, "devhub-wait-"+id, "marker")
+}
+
 // CreateMarker makes the file a --wait holds the terminal open for: the
 // app deletes it once the editor is closed. It exists before the request
 // that names it, so "not there" can only mean "closed".
 func CreateMarker(temporaryDirectory string) (string, error) {
-	directory := filepath.Join(temporaryDirectory, "devhub-wait-"+randomHex(6))
-	if err := os.MkdirAll(directory, 0o700); err != nil {
+	marker := MarkerPath(temporaryDirectory, randomHex(6))
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		return "", err
 	}
-	marker := filepath.Join(directory, "marker")
 	file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -60,7 +65,9 @@ func MarkerWorld(marker, socketPath string) WaitWorld {
 			_, err := os.Stat(marker)
 			return err == nil
 		},
-		DevhubAnswers: func() bool { return SocketAnswers(socketPath, LivenessTimeout) },
+		// A DevHub that is starting is another run than the one that opened the
+		// file: that one is gone.
+		DevhubAnswers: func() bool { return Ping(socketPath, LivenessTimeout) == Running },
 		SocketPath:    socketPath,
 		Pause:         time.Sleep,
 	}

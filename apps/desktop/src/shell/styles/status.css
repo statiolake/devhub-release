@@ -1,0 +1,120 @@
+/* ---- Status: a state's mark and its word ----------------------------------
+   One vocabulary for every state (`docs/design-language.md`, "Status"): a
+   12 mark in a 16 box with a shape of its own, and its word beside it where
+   there is room. The colour is the second telling, never the only one. */
+.mac-status {
+  display: inline-flex;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.mac-status-mark {
+  display: inline-grid;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  place-items: center;
+}
+
+.mac-status-mark > svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* The spinner as a mark: 12 in the mark's 16 box. */
+.mac-status-mark.mac-spinner {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: 2px;
+}
+
+/* Something a turn left going turns at a walk. */
+.mac-status-mark[data-shape="arcs"] {
+  animation: mac-spin calc(25 * var(--motion-base) * var(--motion-travel))
+    linear infinite;
+}
+
+/* A state that changes turns in the mark's box: the old mark, laid over
+   the new one, fades out as the new fades in; the check of done pops in. */
+.mac-status-marks {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.mac-status-mark[data-turned]:not(.mac-spinner, [data-shape="arcs"]) {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.mac-status-mark[data-turned][data-shape="check"] {
+  animation: mac-pop-in var(--motion-slower) var(--ease-pop);
+}
+
+.mac-status-mark.mac-status-was {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+}
+
+@keyframes mac-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-scale-pop));
+  }
+}
+
+/* Each state's colour: the second telling, after its shape. A state with
+   none here is drawn in the secondary ink (gate, unknown). */
+.mac-status[data-status="background"] .mac-status-mark {
+  color: var(--status-background);
+}
+
+.mac-status[data-status="checking"] .mac-status-mark {
+  color: var(--status-working);
+}
+
+.mac-status[data-status="asking"] {
+  color: var(--status-waiting);
+}
+
+/* Direct talk is a state the person is in: its mark and its word in the
+   accent, wherever it is shown (the board, the Sidebar's row, under the
+   composer), so it is not missed. */
+.mac-status[data-status="direct"] {
+  color: var(--accent);
+}
+
+.mac-status[data-status="idle"] .mac-status-mark {
+  color: var(--status-idle);
+}
+
+.mac-status[data-status="done"] .mac-status-mark {
+  color: var(--status-done);
+}
+
+.mac-status:is([data-status="failed"], [data-status="neglected"]) {
+  color: var(--status-error);
+}
+
+.mac-status[data-status="denied"] .mac-status-mark {
+  color: var(--status-error);
+}
+
+.mac-status:is(
+    [data-status="held"],
+    [data-status="unseen"],
+    [data-status="interrupted"]
+  )
+  .mac-status-mark {
+  color: var(--tertiary);
+}
+
+.mac-status[data-status="unread"] .mac-status-mark {
+  color: var(--accent);
+}

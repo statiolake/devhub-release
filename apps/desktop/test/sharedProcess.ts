@@ -9,7 +9,8 @@
  */
 
 import { afterAll, vi } from "vitest";
-import { removeTempDirs } from "../src/model/testTemp.js";
+import { removeTempDirs } from "../src/model/temp.testKit.js";
+import { flushUnwrittenFiles } from "../src/main/storage/unwrittenFiles.js";
 import {
   lifecycleLeftForTests,
   resetLifecycleForTests,
@@ -25,6 +26,9 @@ afterAll(() => {
   // Said here, against the file that did it, not in the file that meets it.
   const left = lifecycleLeftForTests();
   if (left !== undefined) resetLifecycleForTests();
+  // A file of DevHub's own still to be written would be
+  // written after its directory was removed, and make it again.
+  flushUnwrittenFiles(() => undefined);
   removeTempDirs();
   vi.useRealTimers();
   vi.unstubAllGlobals();

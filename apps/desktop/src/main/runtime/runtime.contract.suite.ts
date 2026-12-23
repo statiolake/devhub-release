@@ -1,13 +1,9 @@
 /**
  * What any `Runtime` must do, asked of every implementation there is.
  *
- * There is one today, so this reads as a test of `LocalRuntime`. It is not:
- * it is the definition of the interface, written as cases rather than as a
- * docstring, and the remote runtime will be run through the same function.
- * That is the only way the promise the seam makes — *a feature that works on
- * one machine works on the other* — can be checked rather than asserted, and
- * writing it now is what stops the remote arm from being built against
- * whatever the local one happens to do.
+ * The definition of the interface, written as cases rather than as a
+ * docstring: the one way the promise the seam makes — *a feature that works on
+ * one machine works on the other* — is checked rather than asserted.
  *
  * A suite, not a test file: vitest does not collect it, and each runtime's
  * own test file runs it once (`runtime.contract.test.ts` for the local one,
@@ -15,16 +11,38 @@
  * local instance again inside every file that runs another.
  */
 
+import { needs } from "../../model/needs.testKit.js";
+import { lacksPermissions } from "../../model/scratch.testKit.js";
 import { Buffer } from "node:buffer";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+	chmod,
+	link,
+	lstat,
+	mkdir,
+	mkdtemp,
+	open,
+	readdir,
+	readFile,
+	realpath,
+	rm,
+	stat,
+	symlink,
+	truncate,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalise } from "../cli/canonical.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
-import { RuntimeFileError, type ExecLimits, type Runtime } from "./runtime.js";
-import { closed, nextMessage, testChannel } from "./testPorts.js";
+import type { ExecLimits, Runtime } from "./runtime.js";
+import { closed, nextMessage, testChannel } from "./ports.testKit.js";
+import { ANY_VERSION, versionOf } from "./wholeFile.js";
+import { readText, writeNewText, writeText } from "./wholeText.js";
+import { versionsBy } from "./filesByCommand.js";
+import { listingVersion } from "./wholeFileScripts.js";
 
 const TRUNCATING: ExecLimits = {
 	stdoutBytes: 64 * 1024,
@@ -151,8 +169,8 @@ export function describeRuntimeContract(
 
 			it("runs a command that names no environment in the machine's own, never an empty one", async () => {
 				// The default that keeps a caller who forgets `env` from
-				// starting a shell whose PATH finds none of the person's tools
-				// (statiolake/project-items#315).
+				// starting a shell whose PATH finds none of the person's tools.
+				//
 				const machine = await runtime.environment();
 				expect(machine["PATH"]).toBeTruthy();
 				const result = await runtime.exec({
@@ -320,7 +338,7 @@ export function describeRuntimeContract(
 					argv: ["/bin/sh", "-c", "cat; echo eof"],
 					env: { PATH: process.env["PATH"] },
 					cancel: new CancellationToken(),
-					from: far,
+					source: far,
 				});
 				const iterator = running.stdout[Symbol.asyncIterator]();
 				near.postMessage(new TextEncoder().encode("ping\n"));
@@ -350,7 +368,7 @@ export function describeRuntimeContract(
 					argv: ["/bin/sh", "-c", "cat; echo eof"],
 					env: { PATH: process.env["PATH"] },
 					cancel: new CancellationToken(),
-					from: far,
+					source: far,
 				});
 				near.postMessage(new TextEncoder().encode("a"));
 				near.postMessage(null);
@@ -439,27 +457,61 @@ export function describeRuntimeContract(
 				);
 			});
 
-			it("reads a file, bounded, and stops at the bound", async () => {
-				await writeFile(join(scratch, "long"), "abcdefghij");
-				expect(await runtime.readTextFile(join(scratch, "long"), 4)).toBe(
-					"abcd",
+			it("reads a text whole or not at all", async () => {
+				const path = join(scratch, "long");
+				await writeFile(path, "abcdefghij");
+				await expect(readText(runtime, path, 4)).rejects.toThrow(
+					/大きすぎるため読みませんでした（10 バイト/u,
 				);
-				expect(await runtime.readTextFile(join(scratch, "long"), 100)).toBe(
-					"abcdefghij",
-				);
+				expect(await readText(runtime, path, 10)).toBe("abcdefghij");
+				expect(
+					await readText(runtime, join(scratch, "absent"), 10),
+				).toBeUndefined();
 			});
 
-			it("names the path and the errno when it could not look", async () => {
-				await expect(
-					runtime.readTextFile(join(scratch, "absent"), 10),
-				).rejects.toBeInstanceOf(RuntimeFileError);
+			it("writes a text over whatever is there, and a new one only where the name is free", async () => {
+				const path = join(scratch, "written");
+				await writeText(runtime, path, "hi", 0o600);
+				await writeText(runtime, path, "ho", 0o600);
+				expect(await writeNewText(runtime, path, "mine", 0o600)).toBe(false);
+				// What is there already says the same: it is still not one made here.
+				expect(await writeNewText(runtime, path, "ho", 0o600)).toBe(false);
+				expect(await readText(runtime, path, 64)).toBe("ho");
+				expect(
+					await writeNewText(runtime, join(scratch, "free"), "x", 0o600),
+				).toBe(true);
 			});
 
-			it("writes a file and reads back what it wrote", async () => {
-				await runtime.writeTextFile(join(scratch, "written"), "hi", 0o600);
-				expect(await runtime.readTextFile(join(scratch, "written"), 64)).toBe(
-					"hi",
-				);
+			it("takes a name as a name, whatever a shell would make of it", async () => {
+				// Asked as folders they are not: the refusal names each one, and
+				// must not run it.
+				const names = [
+					"$(touch ran)",
+					"`touch ran`",
+					"a \"b\" 'c' \\ $HOME",
+					"-n",
+				];
+				for (const name of names) {
+					const path = join(scratch, name);
+					for (const ask of [
+						() => runtime.readdir(path),
+						() => runtime.realpath(path),
+					])
+						await expect(ask()).rejects.toMatchObject({
+							path,
+							code: "ENOENT",
+						});
+					await writeFile(path, "x");
+					await expect(runtime.readdir(path)).rejects.toMatchObject({
+						path,
+						code: "ENOTDIR",
+					});
+					expect(await runtime.realpath(path)).toBe(
+						join(await runtime.realpath(scratch), name),
+					);
+				}
+				// The fake host's commands run in this process's directory.
+				expect(existsSync("ran")).toBe(false);
 			});
 
 			it("lists a directory, saying which entries are directories", async () => {
@@ -489,12 +541,25 @@ export function describeRuntimeContract(
 				);
 			});
 
+			it("canonicalises a file that is a link, by way of others, to where it really is", async () => {
+				const real = await runtime.realpath(scratch);
+				await runtime.makeDirectory(join(scratch, "in"));
+				await runtime.makeDirectory(join(scratch, "out", "deep"));
+				await writeFile(join(scratch, "out", "deep", "leaf"), "x");
+				await symlink("deep/leaf", join(scratch, "out", "near"));
+				await symlink("../out/near", join(scratch, "in", "far"));
+				expect(await runtime.realpath(join(scratch, "in", "far"))).toBe(
+					join(real, "out", "deep", "leaf"),
+				);
+			});
+
 			it("resolves a path for an open in one answer as the walk does step by step", async () => {
 				const real = await runtime.realpath(scratch);
 				await runtime.makeDirectory(join(scratch, "project", "src"));
 				await writeFile(join(scratch, "project", "src", "main.ts"), "");
 				await symlink(join(real, "project"), join(scratch, "link"));
 				await symlink(join(real, "nowhere"), join(scratch, "dangling"));
+				await symlink("project/../nowhere", join(scratch, "relative"));
 				await symlink(
 					join(real, "project", "src", "main.ts"),
 					join(scratch, "file-link"),
@@ -503,6 +568,7 @@ export function describeRuntimeContract(
 				const stepByStep = {
 					stat: (path: string) => runtime.stat(path),
 					realpath: (path: string) => runtime.realpath(path),
+					linkAt: (path: string) => runtime.linkAt(path),
 				};
 				for (const path of [
 					join(scratch, "link", "src", "main.ts"),
@@ -511,6 +577,8 @@ export function describeRuntimeContract(
 					join(scratch, "link", "new", "deeper", "x.ts"),
 					join(scratch, "link", "src") + "/",
 					join(scratch, "dangling"),
+					join(scratch, "dangling", "new.ts"),
+					join(scratch, "relative"),
 					join(scratch, "file-link"),
 					"/",
 				]) {
@@ -522,6 +590,11 @@ export function describeRuntimeContract(
 					await canonicalise(runtime, join(scratch, "link", "src", "new.ts")),
 				).toEqual({
 					path: join(real, "project", "src", "new.ts"),
+					exists: false,
+					isDirectory: false,
+				});
+				expect(await canonicalise(runtime, join(scratch, "relative"))).toEqual({
+					path: join(real, "nowhere"),
 					exists: false,
 					isDirectory: false,
 				});
@@ -582,6 +655,7 @@ export function describeRuntimeContract(
 					() => {
 						fired += 1;
 					},
+					() => {},
 				);
 				// Kept writing until it is seen: arming a watch is not
 				// instantaneous on every platform, and a single write racing the
@@ -612,6 +686,7 @@ export function describeRuntimeContract(
 					() => {
 						fired += 1;
 					},
+					() => {},
 				);
 				await writtenUntilFired(
 					() =>
@@ -627,9 +702,367 @@ export function describeRuntimeContract(
 			it("refuses a folder that is not a checkout at all", async () => {
 				await runtime.makeDirectory(join(scratch, "plain"));
 				await expect(
-					runtime.watchGitDirectory(join(scratch, "plain"), () => {}),
+					runtime.watchGitDirectory(
+						join(scratch, "plain"),
+						() => {},
+						() => {},
+					),
 				).rejects.toThrow();
 			});
+		});
+
+		describe("a whole file, read or saved in one act", () => {
+			const bytes = (text: string) => Buffer.from(text, "utf8");
+			const version = (text: string) => versionOf(bytes(text));
+			const upTo = (atMost: number) => ({ atMost });
+			const MUCH = upTo(1 << 20);
+
+			it("reads its bytes as they are, a NUL and an empty file included", async () => {
+				const path = join(scratch, "f");
+				const body = Buffer.from([0, 10, 13, 255, 0, 10]);
+				await writeFile(path, body);
+				expect(await runtime.readFile(path, MUCH)).toEqual({
+					kind: "bytes",
+					bytes: body,
+				});
+				await writeFile(path, "");
+				expect(await runtime.readFile(path, MUCH)).toEqual({
+					kind: "bytes",
+					bytes: Buffer.alloc(0),
+				});
+			});
+
+			it("says a file's own path where a link led to it", async () => {
+				const folder = join(await realpath(scratch), "d");
+				const path = join(folder, "日 本");
+				await mkdir(folder);
+				await writeFile(path, "one\n");
+				await symlink("d/日 本", join(folder, "..", "file"));
+				await symlink("d", join(folder, "..", "folder"));
+				const found = { kind: "bytes", bytes: bytes("one\n") };
+				expect(await runtime.readFile(path, MUCH)).toEqual(found);
+				for (const link of ["file", "folder/日 本"])
+					expect(
+						await runtime.readFile(join(folder, "..", link), MUCH),
+					).toEqual({ ...found, real: path });
+			});
+
+			it("says what is no file to read or to save into", async () => {
+				const none = join(scratch, "permission denied.txt");
+				expect(await runtime.readFile(none, MUCH)).toEqual({ kind: "absent" });
+				expect(await runtime.readFile(scratch, MUCH)).toEqual({
+					kind: "directory",
+				});
+				expect(await runtime.readFile("/dev/null", MUCH)).toEqual({
+					kind: "special",
+				});
+				for (const over of [null, ANY_VERSION, version("x")]) {
+					expect(await runtime.saveFile(scratch, bytes("x"), over)).toEqual({
+						kind: "directory",
+					});
+					expect(await runtime.saveFile("/dev/null", bytes("x"), over)).toEqual(
+						{ kind: "special" },
+					);
+				}
+			});
+
+			it("says the size of one that is too large, and sends none of it", async () => {
+				const path = join(scratch, "large");
+				await writeFile(path, "1234");
+				expect((await runtime.readFile(path, upTo(4))).kind).toBe("bytes");
+				expect(await runtime.readFile(path, upTo(3))).toEqual({
+					kind: "large",
+					size: 4,
+				});
+				// Sparse: read, it would be past every limit there is.
+				await truncate(path, 8 * 1024 ** 3);
+				expect(
+					await runtime.readFile(path, { ...MUCH, unless: version("1234") }),
+				).toEqual({ kind: "large", size: 8 * 1024 ** 3 });
+			});
+
+			it("does not send the version the asker has", async () => {
+				const path = join(scratch, "f");
+				await writeFile(path, "one\n");
+				const same = { kind: "same", version: version("one\n") };
+				expect(
+					await runtime.readFile(path, { ...MUCH, unless: version("one\n") }),
+				).toEqual(same);
+				expect(
+					await runtime.readFile(path, { ...MUCH, unless: ANY_VERSION }),
+				).toEqual(same);
+				expect(
+					await runtime.readFile(path, { ...MUCH, unless: version("two\n") }),
+				).toEqual({ kind: "bytes", bytes: bytes("one\n") });
+			});
+
+			it("tells the versions of many files and folders in one command", async () => {
+				const folder = join(scratch, "d");
+				const empty = join(scratch, "empty");
+				const large = join(scratch, "large");
+				await mkdir(join(folder, "a"), { recursive: true });
+				await mkdir(empty);
+				await writeFile(large, "12345");
+				for (const name of ["a.txt", "a b", ".dot", "B", "-l", "日本"])
+					await writeFile(join(folder, name), "1234");
+				const of = (as: "file" | "folder", path: string) => ({ as, path });
+				expect(
+					await versionsBy(
+						(request) => runtime.exec(request),
+						[
+							of("file", join(folder, "a b")),
+							of("folder", folder),
+							of("file", join(scratch, "gone")),
+							of("file", folder),
+							of("file", "/dev/null"),
+							of("file", large),
+							of("folder", large),
+							of("folder", join(scratch, "gone")),
+							of("folder", empty),
+							of("file", join(folder, "日本")),
+						],
+						4,
+					),
+				).toEqual([
+					version("1234"),
+					listingVersion(await runtime.readdir(folder)),
+					null,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					listingVersion([]),
+					version("1234"),
+				]);
+			});
+
+			it("saves over the version it was read at, and over no other", async () => {
+				const path = join(scratch, "f");
+				await writeFile(path, "one\n");
+				expect(
+					await runtime.saveFile(path, bytes("two\n"), version("one\n")),
+				).toEqual({
+					kind: "written",
+					version: version("two\n"),
+					created: false,
+				});
+				for (const over of [version("one\n"), null])
+					expect(await runtime.saveFile(path, bytes("mine\n"), over)).toEqual({
+						kind: "changed",
+					});
+				expect(await readFile(path, "utf8")).toBe("two\n");
+				// The answer to the first save lost: asked again, it is there.
+				expect(
+					await runtime.saveFile(path, bytes("two\n"), version("one\n")),
+				).toEqual({
+					kind: "written",
+					version: version("two\n"),
+					created: false,
+				});
+				expect(
+					(await runtime.saveFile(path, bytes(""), ANY_VERSION)).kind,
+				).toBe("written");
+				expect(await readFile(path, "utf8")).toBe("");
+			});
+
+			it("saves a new file only where nothing is, and none where one was", async () => {
+				const path = join(scratch, "new");
+				expect(
+					await runtime.saveFile(path, bytes("x"), version("was here")),
+				).toEqual({ kind: "changed" });
+				expect(existsSync(path)).toBe(false);
+				expect(await runtime.saveFile(path, bytes("x"), null)).toEqual({
+					kind: "written",
+					version: version("x"),
+					created: true,
+				});
+				expect(await readFile(path, "utf8")).toBe("x");
+				await expect(
+					runtime.saveFile(join(scratch, "no", "f"), bytes("x"), null),
+				).rejects.toMatchObject({ code: "ENOENT" });
+			});
+
+			it("keeps the file's mode, its other names and the link it is reached by", async () => {
+				const path = join(scratch, "run.sh");
+				await writeFile(path, "one\n");
+				await chmod(path, 0o751);
+				await link(path, join(scratch, "hard"));
+				await symlink(path, join(scratch, "soft"));
+				const before = await stat(path);
+				await runtime.saveFile(
+					join(scratch, "soft"),
+					bytes("two\n"),
+					version("one\n"),
+				);
+				const after = await stat(path);
+				expect(after.ino).toBe(before.ino);
+				expect(after.mode).toBe(before.mode);
+				expect(await readFile(join(scratch, "hard"), "utf8")).toBe("two\n");
+				expect((await lstat(join(scratch, "soft"))).isSymbolicLink()).toBe(
+					true,
+				);
+			});
+
+			it("gives a new file the mode asked, whatever the umask, and leaves an existing one its own", async () => {
+				const mode = async (path: string) => (await stat(path)).mode & 0o777;
+				for (const [name, wanted, over] of [
+					["private", 0o600, null],
+					["program", 0o755, ANY_VERSION],
+					["shared", 0o666, null],
+				] as const) {
+					const path = join(scratch, name);
+					expect(
+						(await runtime.saveFile(path, bytes("x"), over, wanted)).kind,
+					).toBe("written");
+					expect(await mode(path)).toBe(wanted);
+				}
+				const kept = join(scratch, "kept");
+				await writeFile(kept, "one\n");
+				await chmod(kept, 0o751);
+				for (const over of [version("one\n"), ANY_VERSION]) {
+					await runtime.saveFile(kept, bytes("two\n"), over, 0o600);
+					expect(await mode(kept)).toBe(0o751);
+				}
+				const named = join(scratch, "named");
+				await symlink(named, join(scratch, "to-named"));
+				await runtime.saveFile(
+					join(scratch, "to-named"),
+					bytes("x"),
+					null,
+					0o600,
+				);
+				expect(await mode(named)).toBe(0o600);
+			});
+
+			it("takes a file written while it was looked at for no version of it", async () => {
+				const path = join(scratch, "written");
+				await writeFile(path, "");
+				await truncate(path, 128 * 1024 ** 2);
+				const over = await runtime.readFile(path, {
+					atMost: 1024 ** 3,
+					unless: ANY_VERSION,
+				});
+				if (over.kind !== "same") throw new Error(over.kind);
+				// The same byte again and again: neither its size nor its version
+				// tells of it.
+				const file = await open(path, "r+");
+				let going = true;
+				const writing = (async () => {
+					while (going) {
+						await file.write(Buffer.alloc(1), 0, 1, 0);
+						await new Promise((next) => setTimeout(next, 1));
+					}
+				})();
+				try {
+					// Its kind alone: a failure would print the bytes.
+					expect((await runtime.readFile(path, upTo(1024 ** 3))).kind).toBe(
+						"changing",
+					);
+					expect(
+						await runtime.saveFile(path, bytes("mine\n"), over.version),
+					).toEqual({ kind: "changed" });
+				} finally {
+					going = false;
+					await writing;
+					await file.close();
+				}
+				expect((await stat(path)).size).toBe(128 * 1024 ** 2);
+			});
+
+			it("writes a link to nothing through, to the file it names", async () => {
+				const target = join(scratch, "target");
+				const dangling = join(scratch, "dangling");
+				await symlink(target, dangling);
+				expect(await runtime.readFile(dangling, MUCH)).toEqual({
+					kind: "absent",
+				});
+				expect(
+					await runtime.saveFile(dangling, bytes("x"), null),
+				).toMatchObject({ kind: "written", created: true });
+				expect(await readFile(target, "utf8")).toBe("x");
+				expect((await lstat(dangling)).isSymbolicLink()).toBe(true);
+			});
+
+			it("takes any name as a name", async () => {
+				for (const name of [
+					"$(touch ran)",
+					"`touch ran`",
+					"a \"b\" 'c' \\ $HOME",
+					"-n",
+					"two\nlines",
+					" lead",
+					"日本語 é.txt",
+					"*",
+				]) {
+					const path = join(scratch, name);
+					expect(await runtime.saveFile(path, bytes(name), null)).toMatchObject(
+						{ kind: "written", created: true },
+					);
+					expect(await runtime.readFile(path, MUCH)).toEqual({
+						kind: "bytes",
+						bytes: bytes(name),
+					});
+					expect(await readFile(path, "utf8")).toBe(name);
+				}
+				// The fake host's commands run in this process's directory.
+				expect(existsSync("ran")).toBe(false);
+			});
+
+			it(
+				"says what it may not read or write, and changes nothing",
+				needs(lacksPermissions),
+				async () => {
+					const path = join(scratch, "f");
+					await writeFile(path, "one\n");
+					await chmod(path, 0o444);
+					await expect(
+						runtime.saveFile(path, bytes("x"), version("one\n")),
+					).rejects.toMatchObject({ path, code: "EACCES" });
+					await chmod(path, 0o000);
+					await expect(runtime.readFile(path, MUCH)).rejects.toMatchObject({
+						path,
+						code: "EACCES",
+					});
+					await chmod(path, 0o600);
+					expect(await readFile(path, "utf8")).toBe("one\n");
+					// A folder it may not look into: not "nothing is there".
+					const shut = join(scratch, "shut");
+					await mkdir(shut);
+					await writeFile(join(shut, "f"), "one\n");
+					await chmod(shut, 0o000);
+					try {
+						for (const act of [
+							() => runtime.readFile(join(shut, "f"), MUCH),
+							() => runtime.saveFile(join(shut, "f"), bytes("x"), null),
+						])
+							await expect(act()).rejects.toMatchObject({ code: "EACCES" });
+					} finally {
+						await chmod(shut, 0o700);
+					}
+					expect(await readFile(join(shut, "f"), "utf8")).toBe("one\n");
+				},
+			);
+
+			it(
+				"saves a file in a folder it may not write to",
+				needs(lacksPermissions),
+				async () => {
+					const path = join(scratch, "f");
+					await writeFile(path, "one\n");
+					await chmod(scratch, 0o500);
+					try {
+						expect(
+							(await runtime.saveFile(path, bytes("two\n"), version("one\n")))
+								.kind,
+						).toBe("written");
+					} finally {
+						await chmod(scratch, 0o700);
+					}
+					expect(await readFile(path, "utf8")).toBe("two\n");
+					expect(await readdir(scratch)).toEqual(["f"]);
+				},
+			);
 		});
 
 		describe("reading", () => {

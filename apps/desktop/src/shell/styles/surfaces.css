@@ -1,0 +1,201 @@
+/* ------------------------------------------- floats over code (popover) */
+
+/* The card in the flow (`docs/design-language.md`, "Floats"): over nothing,
+   so it has a ring of the line and no shadow. The ring is inward: what holds
+   the card may contain its own paint. */
+:where(.mac-card) {
+  padding: var(--space-3);
+}
+
+.mac-card {
+  border-radius: var(--radius-large);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/*
+ * A float (`docs/design-language.md`, "Floats"): what stands over code for a
+ * moment — the Editor's hover, its completion menu and that menu's details,
+ * signature help, a diagnostic's float. One surface, one edge, one corner,
+ * one shadow, wherever it is mounted; the surfaces that compose it set only
+ * their size and their content.
+ */
+.mac-float {
+  --ground: var(--raised);
+  color: var(--primary);
+  background: var(--raised);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--elevation-float);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+}
+
+/* A float over code keeps the small corner. */
+.mac-float[data-shape="code"] {
+  border-radius: var(--radius-small);
+}
+
+/* A panel: a picker, a dialog, a notice, the plan's details. */
+.mac-float[data-shape="panel"] {
+  border-radius: var(--radius-large);
+}
+
+/* Over the window: a picker, the command line, a dialog. */
+.mac-float[data-height="modal"] {
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-modal);
+}
+
+/* A float with the keys: its ring is the accent. */
+.mac-float[data-focused] {
+  box-shadow:
+    0 0 0 1px var(--focus-ring),
+    var(--elevation-float);
+}
+
+/* Its sections (a signature, the prose, a diagnostic) are set apart by a
+   hairline across the float, as VS Code's hover sets its parts. */
+.mac-float-section + .mac-float-section {
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.mac-float-section {
+  padding: var(--space-1) var(--space-2);
+}
+
+/* Code in a float: the code role, a size under the prose. */
+.mac-float-code {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+/* ------------------------------------------------------------ severity */
+
+/*
+ * A severity's icon (`docs/design-language.md`, "Severity"): a codicon in
+ * its severity's colour — the Editor's gutter sign, an inline diagnostic,
+ * a float's diagnostic, a notice. Never a letter.
+ */
+.mac-severity::before {
+  display: inline-block;
+  width: 1em;
+  font: normal normal normal var(--icon-size-small) / 1 codicon;
+  text-align: center;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mac-severity-error {
+  --severity: var(--severity-error);
+  --severity-wash: var(--severity-error-wash);
+}
+
+.mac-severity-warning {
+  --severity: var(--severity-warning);
+  --severity-wash: var(--severity-warning-wash);
+}
+
+.mac-severity-info {
+  --severity: var(--severity-info);
+  --severity-wash: var(--severity-info-wash);
+}
+
+.mac-severity-hint {
+  --severity: var(--severity-hint);
+  --severity-wash: var(--severity-hint-wash);
+}
+
+.mac-severity {
+  color: var(--severity);
+}
+
+.mac-severity-error::before {
+  content: "\ea87"; /* codicon error */
+}
+
+.mac-severity-warning::before {
+  content: "\ea6c"; /* codicon warning */
+}
+
+.mac-severity-info::before {
+  content: "\ea74"; /* codicon info */
+}
+
+.mac-severity-hint::before {
+  content: "\ea61"; /* codicon lightbulb */
+}
+
+/* ---------------------------------------------------- toolbar, progress */
+
+/* A page's toolbar (`role="toolbar"`): its buttons, and words between them;
+   it wraps where the page is narrow. */
+.mac-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  /* As tall with words alone as with a button. */
+  min-height: calc(var(--control-height) + 2 * var(--space-1));
+  padding: var(--space-1) var(--space-2);
+}
+
+/* One wider than the row is cut in its own words, never by the edge. */
+.mac-toolbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mac-toolbar-text {
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+}
+
+.mac-toolbar-text[data-tone="error"] {
+  color: var(--severity-error);
+}
+
+.mac-toolbar-text[data-tone="warning"],
+.mac-toolbar-text[data-tone="changed"] {
+  color: var(--severity-warning);
+}
+
+/* The item the page's keys act on: the page keeps the focus itself, so the
+   one focus edge (`tokens.css`) is said for it here. */
+.mac-toolbar > [data-focused] {
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
+}
+
+/* How far something is (`role="progressbar"` on the track, the bar in it as
+   wide as it is far); how far is not known: `data-indeterminate`. */
+.mac-progress {
+  overflow: hidden;
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+}
+
+.mac-progress-bar {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Under Reduce Motion it stands still: the whole track, faint. */
+.mac-progress-bar[data-indeterminate] {
+  width: calc(100% - 70% * var(--motion-travel));
+  opacity: calc(0.5 + 0.5 * var(--motion-travel));
+  animation: mac-progress-slide calc(1.4s * var(--motion-travel)) ease-in-out
+    infinite;
+}
+
+@keyframes mac-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(333%);
+  }
+}

@@ -20,7 +20,7 @@
  * - the hit ratio is cache reads over reads, writes and fresh input.
  */
 
-import type { PromptCache } from "../../../../model/conversation.js";
+import type { PromptCache } from "../../../../model/usage.js";
 
 export interface CacheSample {
 	readonly inputTokens: number;

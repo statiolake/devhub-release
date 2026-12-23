@@ -8,23 +8,13 @@
  * has. Which page it is over is main's to know: nothing here names one.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
-import {
-	CHANNELS,
-	type PageBridge,
-	type PageOverlayAct,
-	type PageOverlayApi,
-	type PageOverlayWire,
-} from "../ipc/contract.js";
-import { on, pageBridge } from "./bridge.js";
+import { contextBridge } from "electron";
+import { PAGE_CALLS } from "../ipc/page.js";
+import { PAGE_OVERLAY_CALLS } from "../ipc/pageOverlay.js";
+import { familyBridge } from "./bridge.js";
 
-const devhub: PageBridge = pageBridge();
-
-const devhubPageOverlay: PageOverlayApi = {
-	onOverlay: (listener) => on<PageOverlayWire>(CHANNELS.pageOverlay, listener),
-	act: (act: PageOverlayAct) =>
-		ipcRenderer.invoke(CHANNELS.pageOverlayAct, act) as Promise<void>,
-};
-
-contextBridge.exposeInMainWorld("devhub", devhub);
-contextBridge.exposeInMainWorld("devhubPageOverlay", devhubPageOverlay);
+contextBridge.exposeInMainWorld("devhub", familyBridge(PAGE_CALLS));
+contextBridge.exposeInMainWorld(
+	"devhubPageOverlay",
+	familyBridge(PAGE_OVERLAY_CALLS),
+);

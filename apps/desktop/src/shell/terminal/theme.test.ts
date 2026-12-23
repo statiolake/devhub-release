@@ -11,15 +11,12 @@
  * font stack, no `fontBoundingBoxAscent`, and no layout, so it cannot say where
  * a glyph's ink lands in a cell; that was measured in an isolated Electron
  * instance instead, and the numbers are in the comment on
- * `AppearanceConfig.terminalLineHeight`.
+ * `AppearanceConfig.terminal_line_height`.
  */
 
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_TERMINAL_MARGIN,
-  terminalFontStack,
-  terminalSurfaceStyle,
-} from "./theme";
+import { APPEARANCE } from "../../model/configTables/appearance";
+import { terminalFontStack, terminalSurfaceStyle } from "./theme";
 
 /** The families `terminalFontStack` appends behind whatever was chosen. */
 const FALLBACKS = `ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace`;
@@ -88,10 +85,10 @@ describe("terminalFontStack", () => {
 describe("terminalSurfaceStyle", () => {
   it("never writes an unparsable margin, because `var()` would not fall back from one", () => {
     expect(terminalSurfaceStyle(undefined, undefined)).toEqual({
-      "--terminal-margin": `${DEFAULT_TERMINAL_MARGIN}px`,
+      "--terminal-margin": `${String(APPEARANCE.keys.terminal_margin.default)}px`,
     });
     expect(terminalSurfaceStyle(undefined, Number.NaN)).toEqual({
-      "--terminal-margin": `${DEFAULT_TERMINAL_MARGIN}px`,
+      "--terminal-margin": `${String(APPEARANCE.keys.terminal_margin.default)}px`,
     });
     expect(terminalSurfaceStyle(undefined, -8)).toEqual({
       "--terminal-margin": "0px",

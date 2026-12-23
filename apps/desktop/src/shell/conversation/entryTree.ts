@@ -2,7 +2,7 @@
  * The transcript as the page walks it: each entry's children, and the
  * requests about each tool call.
  *
- * `childrenOf` in `model/conversation.ts` answers the same question for one
+ * `childrenOf` in `model/conversationReadings.ts` answers the same question for one
  * parent by scanning every entry, which is right for a reading taken once and
  * quadratic for a page that draws every parent. This groups the entries in
  * one pass instead — and hands back the previous group for any parent whose
@@ -10,12 +10,13 @@
  * props as they were and `memo` can skip them.
  */
 
-import {
-  latestPlan,
-  type EntryId,
-  type PendingRequest,
-  type Transcript,
-  type TranscriptEntry,
+import { KeyedListeners } from "../../model/listeners";
+import { latestPlan } from "../../model/conversationReadings";
+import type {
+  EntryId,
+  PendingRequest,
+  Transcript,
+  TranscriptEntry,
 } from "../../model/conversation";
 
 export interface EntryTree {
@@ -97,6 +98,17 @@ export function entryTree(
   };
 }
 
+/** The entry `id` and every call it is under, the nearest first. */
+export function lineage(
+  entries: readonly TranscriptEntry[],
+  id: EntryId,
+): readonly EntryId[] {
+  const entry = entries.find((each) => each.id === id);
+  if (entry === undefined || entry.kind === "turn-end" || entry.parent === null)
+    return [id];
+  return [id, ...lineage(entries, entry.parent)];
+}
+
 const NO_CALLS: ReadonlySet<EntryId> = new Set();
 
 /** The calls as a set: the one before when it holds the same calls. */
@@ -154,7 +166,7 @@ export function changedParts(
 export class EntryTreeStore {
   #value: EntryTree;
   #published: EntryTree;
-  readonly #listeners = new Map<EntryId, Set<() => void>>();
+  readonly #listeners = new KeyedListeners<EntryId, () => void>();
 
   constructor(value: EntryTree) {
     this.#value = value;
@@ -173,22 +185,10 @@ export class EntryTreeStore {
     const after = this.#value;
     this.#published = after;
     if (before === after) return;
-    for (const id of changedParts(before, after)) {
-      const readers = this.#listeners.get(id);
-      if (readers) for (const listener of [...readers]) listener();
-    }
+    for (const id of changedParts(before, after)) this.#listeners.tell(id);
   }
 
   subscribe(id: EntryId, listener: () => void): () => void {
-    let readers = this.#listeners.get(id);
-    if (readers === undefined) {
-      readers = new Set();
-      this.#listeners.set(id, readers);
-    }
-    readers.add(listener);
-    return () => {
-      readers.delete(listener);
-      if (readers.size === 0) this.#listeners.delete(id);
-    };
+    return this.#listeners.add(id, listener);
   }
 }

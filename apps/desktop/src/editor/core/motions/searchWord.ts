@@ -20,90 +20,18 @@
  *   the `declarationJump` action (`actions/definition.ts`).
  */
 
+import { vimError } from "../../../model/vimErrors";
 import type { CommandContext, MotionContext, MotionResult } from "../context";
-import { ignorecase, wrapscan } from "../options/s1";
+import { ignorecase, wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
-import { findMatch, lastSearch, searchHistory } from "../search";
-import { pushHistory } from "../../../model/lineHistory";
-import {
-  charClassAt,
-  isBlank,
-  isKeywordClass,
-  ScriptClass,
-  graphemes,
-} from "../text";
+import { findMatch, sayMissed, searchForText } from "../search";
+import { keywordAt, wordPattern } from "../text";
 import type { Pos } from "../types";
 
-interface Word {
-  readonly text: string;
-  /** 0-based UTF-16 offset in its line. */
-  readonly start: number;
-  readonly line: number;
-}
-
-/** The keyword under or after `offset` (else the run of non-blanks) on the line, or `undefined`. */
-function wordAt(text: string, offset: number, line: number): Word | undefined {
-  let k = offset;
-  while (k < text.length && !isKeywordClass(charClassAt(text, k, false))) k++;
-  if (k < text.length) {
-    const cls = charClassAt(text, k, false);
-    let s = k;
-    let e = k;
-    while (s > 0 && charClassAt(text, s - 1, false) === cls) s--;
-    while (e < text.length && charClassAt(text, e, false) === cls) e++;
-    return { text: text.slice(s, e), start: s, line };
-  }
-  let c = offset;
-  while (c < text.length && isBlank(text[c])) c++;
-  if (c >= text.length) return undefined;
-  let s = c;
-  let e = c;
-  while (s > 0 && !isBlank(text[s - 1])) s--;
-  while (e < text.length && !isBlank(text[e])) e++;
-  return { text: text.slice(s, e), start: s, line };
-}
+type Word = NonNullable<ReturnType<typeof keywordAt>>;
 
 function wordUnder(ctx: MotionContext, head: Pos): Word | undefined {
-  return wordAt(
-    ctx.buffer.getLineContent(head.lineNumber),
-    head.column - 1,
-    head.lineNumber,
-  );
-}
-
-const CJK =
-  "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3006\\u30fc\\uff70\\uff9e\\uff9f\\uff10-\\uff19\\uff21-\\uff3a\\uff41-\\uff5a";
-
-/** A regular expression matching one character of a `charClassAt` class. */
-function classSource(cls: number): string {
-  switch (cls) {
-    case ScriptClass.Hiragana:
-      return "\\p{Script=Hiragana}";
-    case ScriptClass.Katakana:
-      return "[\\p{Script=Katakana}\\u30fc\\uff70\\uff9e\\uff9f]";
-    case ScriptClass.Kanji:
-      return "[\\p{Script=Han}\\u3006]";
-    case ScriptClass.FullwidthAlnum:
-      return "[\\uff10-\\uff19\\uff21-\\uff3a\\uff41-\\uff5a]";
-    case ScriptClass.Hangul:
-      return "\\p{Script=Hangul}";
-    default:
-      return `(?:(?![${CJK}])[\\p{L}\\p{N}_])`;
-  }
-}
-
-export function escapeRegExp(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
-}
-
-/** The pattern for `word`; `whole` is `\<word\>` (only a keyword has one). */
-function patternOf(word: string, whole: boolean): string {
-  const escaped = escapeRegExp(word);
-  if (!whole) return escaped;
-  const units = graphemes(word);
-  const first = charClassAt(word, 0, false);
-  const last = charClassAt(word, units[units.length - 1].index, false);
-  return `(?<!${classSource(first)})${escaped}(?!${classSource(last)})`;
+  return keywordAt(ctx.buffer.getLineContent(head.lineNumber), head.column - 1);
 }
 
 /** The start of the word at `head`, if it is the word searched for; else `head`. */
@@ -119,7 +47,7 @@ function startFor(ctx: MotionContext, head: Pos, word: Word): Pos {
  * `editor.ignore_case`; the message of a miss); `undefined` (with the
  * error) when there is none.
  */
-export function searchCount(
+export function nthMatch(
   ctx: CommandContext,
   pattern: string,
   backwards: boolean,
@@ -138,13 +66,7 @@ export function searchCount(
       wrap,
     );
     if (found === undefined) {
-      if (wrap) ctx.error(`E486: 見つかりません: ${pattern}`);
-      else
-        ctx.message(
-          backwards
-            ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
-            : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
-        );
+      sayMissed(ctx, pattern, backwards);
       return undefined;
     }
     // Going round says nothing: the status bar's count (`3/17`) says
@@ -159,7 +81,7 @@ function defineWordSearch(
   keys: string,
   backwards: boolean,
   whole: boolean,
-  modes?: readonly ("normal" | "operatorPending")[],
+  modes?: readonly ("normal" | "operator")[],
 ) {
   return defineMotion({
     id,
@@ -174,21 +96,12 @@ function defineWordSearch(
         ctx.cursors.cursors[ctx.cursors.primary].head,
       );
       if (word === undefined) {
-        ctx.error("E348: カーソルの位置に文字列がありません");
+        ctx.error(vimError.noStringUnderCursor);
         return undefined;
       }
-      const pattern = patternOf(
-        word.text,
-        whole && isKeywordClass(charClassAt(word.text, 0, false)),
-      );
-      ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));
-      ctx.set(lastSearch, {
-        pattern,
-        backwards,
-        offset: undefined,
-        noSmartcase: true,
-      });
-      const at = searchCount(
+      const pattern = wordPattern(word.text, whole && word.keyword);
+      searchForText(ctx, pattern, backwards);
+      const at = nthMatch(
         ctx,
         pattern,
         backwards,
@@ -206,14 +119,14 @@ export const searchWordForward = defineWordSearch(
   "*",
   false,
   true,
-  ["normal", "operatorPending"],
+  ["normal", "operator"],
 );
 export const searchWordBackward = defineWordSearch(
   "searchWordBackward",
   "#",
   true,
   true,
-  ["normal", "operatorPending"],
+  ["normal", "operator"],
 );
 export const searchWordForwardPartial = defineWordSearch(
   "searchWordForwardPartial",
@@ -256,21 +169,12 @@ function defineDeclaration(
         ctx,
         ctx.cursors.cursors[ctx.cursors.primary].head,
       );
-      if (
-        word === undefined ||
-        !isKeywordClass(charClassAt(word.text, 0, false))
-      ) {
+      if (word === undefined || !word.keyword) {
         ctx.error("E349: カーソルの位置には識別子がありません");
         return undefined;
       }
-      const pattern = patternOf(word.text, true);
-      ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));
-      ctx.set(lastSearch, {
-        pattern,
-        backwards: false,
-        offset: undefined,
-        noSmartcase: true,
-      });
+      const pattern = wordPattern(word.text, true);
+      searchForText(ctx, pattern, false);
       const regex = new RegExp(pattern, ctx.option(ignorecase) ? "iu" : "u");
       const last = cursor.head.lineNumber;
       for (let l = declarationStart(ctx, last, local); l <= last; l++) {
@@ -281,7 +185,7 @@ function defineDeclaration(
             type: "exclusive",
           };
       }
-      ctx.error(`E486: 見つかりません: ${pattern}`);
+      ctx.error(vimError.notFound(pattern));
       return undefined;
     },
   });

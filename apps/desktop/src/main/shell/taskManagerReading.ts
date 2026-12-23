@@ -4,8 +4,8 @@
  * The join is `buildTaskTree`'s (`diagnostics/taskTree.ts`), a pure function;
  * this is only where each of its inputs is read, once per refresh:
  *
- * - two `ps` runs for every process's parent, resident set, CPU, executable
- *   and command line (`processTable.ts`);
+ * - two `ps` runs for every process's parent, resident set, CPU, executable,
+ *   start and command line (`processTable.ts`);
  * - each process's footprint and what of it is in RAM: on macOS one
  *   `devhub-footprint` (`main/native/footprint.c`: `ri_phys_footprint` and
  *   `ri_resident_size`), on Linux each DevHub process's `/proc/<pid>/status`
@@ -18,76 +18,79 @@
  * - the system's memory (`systemMemory.ts`).
  *
  * Every process those commands are while they run is left out
- * (`TaskTreeInput.ignore`): a reading is not DevHub's cost.
+ * (`TaskTreeInput.ignore`): a reading is not DevHub's cost. They are
+ * the process host's children, or main's where that was given up on, and are
+ * known by what they were asked (`runBy`).
  *
  * Only this Mac's processes: what a Workspace on an ssh host runs there is
  * not shown.
  */
 
-import { execFile } from "node:child_process";
+import { FailureOnce } from "./failureOnce.js";
 import { access, readFile } from "node:fs/promises";
+import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
-import type { TaskSnapshotWire } from "../../ipc/taskManager.js";
+import type { RunningProcess } from "../../ipc/taskManager.js";
 import {
 	parseFootprints,
 	parseProcessTables,
 	parseProcStatus,
 	type ProcessMemory,
 	type ProcessRow,
-	PS_ARGS_ARGUMENTS,
+	PS_RUNNING_ARGUMENTS,
 	PS_STAT_ARGUMENTS,
+	processRead,
+	psEnvironment,
+	runBy,
+	runningArguments,
 } from "../diagnostics/processTable.js";
 import { readSystemMemory } from "../diagnostics/systemMemory.js";
 import {
 	buildTaskTree,
 	type ElectronProcess,
-	type TaskWorkspace,
+	type TaskReading,
+	type WorkspaceView,
 } from "../diagnostics/taskTree.js";
-import type { PtyProcesses } from "../pty/ptyServer.js";
+import { SERVER_LOOK_RECORD, type PtyProcesses } from "../pty/ptyServer.js";
+import { programOutput, runToEnd } from "../terminal/programRun.js";
 import { nativeHelperPath } from "./appRoot.js";
+import { childEnvironmentMade } from "./loginEnvironment.js";
 
 const FOOTPRINT_HELPER = nativeHelperPath("devhub-footprint");
 
-/**
- * A command's stdout, with its pid noted in `spawned` the moment it starts,
- * so the reading it is part of can leave it out.
- */
-function outputOf(
-	spawned: Set<number>,
-): (file: string, args: readonly string[]) => Promise<string> {
-	return (file, args) =>
-		new Promise((resolve, reject) => {
-			const child = execFile(
-				file,
-				[...args],
-				{ maxBuffer: 16 * 1024 * 1024 },
-				(error, stdout) => {
-					if (error) reject(error);
-					else resolve(stdout);
-				},
-			);
-			if (child.pid !== undefined) spawned.add(child.pid);
-		});
-}
+/** How long one command of a reading may take. */
+const READING_TIMEOUT_MS = 10_000;
 
-let lastFootprintFailure: string | undefined;
+type Output = (file: string, args: readonly string[]) => Promise<string>;
+
+const output: Output = async (file, args) =>
+	programOutput({
+		file,
+		args,
+		env: psEnvironment(await childEnvironmentMade()),
+		timeoutMs: READING_TIMEOUT_MS,
+	});
+
+/** A reading is taken every two seconds: its failures are not said as often. */
+const failures = new FailureOnce();
 
 /** The footprints on macOS; nothing elsewhere, or when the helper fails. */
 async function readFootprints(
-	run: (file: string, args: readonly string[]) => Promise<string>,
+	run: Output,
 ): Promise<Map<number, ProcessMemory> | undefined> {
 	if (process.platform !== "darwin") return undefined;
 	try {
 		await access(FOOTPRINT_HELPER);
-		return parseFootprints(await run(FOOTPRINT_HELPER, []));
+		const read = parseFootprints(await run(FOOTPRINT_HELPER, []));
+		failures.succeeded("footprints");
+		return read;
 	} catch (error: unknown) {
-		const reason = error instanceof Error ? error.message : String(error);
-		if (reason !== lastFootprintFailure) {
+		const reason = failureText(error);
+		if (failures.failed("footprints", reason)) {
 			console.warn(
 				`[devhub] task manager: no footprints, showing the resident set: ${reason}`,
 			);
 		}
-		lastFootprintFailure = reason;
 		return undefined;
 	}
 }
@@ -127,14 +130,12 @@ async function readProcStatuses(
 
 export interface TaskReadingSources {
 	/** The model's Workspaces, in the Sidebar's order. */
-	workspaces(): readonly TaskWorkspace[];
+	workspaces(): readonly WorkspaceView[];
 	/** DevHub's own pages, by renderer pid. */
 	pages(): readonly { readonly pid: number; readonly name: string }[];
 	/** This Mac's PTY server, or nothing to say when it is not up. */
 	pty(): Promise<PtyProcesses>;
 }
-
-let lastPtyFailure: string | undefined;
 
 const NO_PTY_SERVER: PtyProcesses = {
 	server: undefined,
@@ -144,30 +145,38 @@ const NO_PTY_SERVER: PtyProcesses = {
 
 export async function takeTaskReading(
 	sources: TaskReadingSources,
-): Promise<TaskSnapshotWire> {
-	const spawned = new Set<number>();
-	const output = outputOf(spawned);
-	const [stat, args, footprints, system, pty] = await Promise.all([
-		output("/bin/ps", PS_STAT_ARGUMENTS),
-		output("/bin/ps", PS_ARGS_ARGUMENTS),
-		readFootprints(output),
+): Promise<TaskReading> {
+	/** The commands of this reading, as `ps` prints them. */
+	const asked: string[] = [SERVER_LOOK_RECORD];
+	const ask: Output = (file, args) => {
+		asked.push([file, ...args].join(" "));
+		return output(file, args);
+	};
+	const [stat, running, footprints, system, pty] = await Promise.all([
+		ask("/bin/ps", PS_STAT_ARGUMENTS),
+		ask("/bin/ps", PS_RUNNING_ARGUMENTS),
+		readFootprints(ask),
 		readSystemMemory({
 			platform: process.platform,
-			run: output,
+			run: ask,
 			read: (path) => readFile(path, "utf8").catch(() => undefined),
 		}),
-		sources.pty().catch((error: unknown) => {
-			// Every PTY is then shown under nobody, so the reason is said —
-			// once per reason, not every two seconds.
-			const reason = error instanceof Error ? error.message : String(error);
-			if (reason !== lastPtyFailure) {
-				console.warn(
-					`[devhub] task manager: the PTY server could not be read: ${reason}`,
-				);
-			}
-			lastPtyFailure = reason;
-			return NO_PTY_SERVER;
-		}),
+		sources.pty().then(
+			(read) => {
+				failures.succeeded("ptys");
+				return read;
+			},
+			(error: unknown) => {
+				// Every PTY is then shown under nobody, so the reason is said.
+				const reason = failureText(error);
+				if (failures.failed("ptys", reason)) {
+					console.warn(
+						`[devhub] task manager: the PTY server could not be read: ${reason}`,
+					);
+				}
+				return NO_PTY_SERVER;
+			},
+		),
 	]);
 	const electronProcesses: ElectronProcess[] = electron.app
 		.getAppMetrics()
@@ -176,15 +185,7 @@ export async function takeTaskReading(
 			type: metric.type,
 			name: metric.name ?? metric.serviceName,
 		}));
-	const processes = parseProcessTables(stat, args);
-	// The client `PtyServer.processes` runs is this reading too; it is
-	// started beside `ps` without a pid this can note, and is known by what
-	// it asks (`PROCESS_SERVER_RECORD`).
-	for (const row of processes) {
-		if (row.ppid === process.pid && row.args.includes("process-server")) {
-			spawned.add(row.pid);
-		}
-	}
+	const processes = parseProcessTables(stat, running);
 	const memory =
 		footprints ??
 		(process.platform === "linux"
@@ -193,7 +194,7 @@ export async function takeTaskReading(
 					...(pty.server === undefined ? [] : [pty.server]),
 				])
 			: undefined);
-	const tree = buildTaskTree({
+	const { table, endable } = buildTaskTree({
 		takenAt: Date.now(),
 		processes,
 		...(memory === undefined
@@ -205,23 +206,33 @@ export async function takeTaskReading(
 							? ("rss-swap" as const)
 							: ("footprint" as const),
 				}),
-		ignore: spawned,
+		ignore: runBy(
+			processes,
+			new Set([process.pid, ...electronProcesses.map((one) => one.pid)]),
+			asked,
+		),
 		electron: electronProcesses,
 		pages: sources.pages(),
 		workspaces: sources.workspaces(),
 		pty,
 	});
-	return { ...tree, system };
+	return { table: { ...table, system }, endable };
 }
 
-/** The command line a pid runs now, or nothing when it has gone. */
-export async function commandOf(pid: number): Promise<string | undefined> {
-	try {
-		const args = (
-			await outputOf(new Set())("/bin/ps", ["-o", "args=", "-p", String(pid)])
-		).trim();
-		return args.length > 0 ? args : undefined;
-	} catch {
-		return undefined;
-	}
+/** The process a pid is now, or nothing when it is none's (`processRead`). */
+export async function processAt(
+	pid: number,
+): Promise<RunningProcess | undefined> {
+	const { code, signal, stdout, stderr } = await runToEnd({
+		file: "/bin/ps",
+		args: runningArguments(pid),
+		env: psEnvironment(await childEnvironmentMade()),
+		timeoutMs: READING_TIMEOUT_MS,
+	});
+	return processRead(pid, {
+		code,
+		signal,
+		stdout: stdout.toString("utf8"),
+		stderr: stderr.toString("utf8"),
+	});
 }

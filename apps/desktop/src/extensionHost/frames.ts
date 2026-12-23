@@ -1,5 +1,5 @@
 /**
- * A web frame's files (`docs/editor-extensions.md`, "Web frames"),
+ * A web frame's files (`docs/extensions.md`, "Web frames"),
  * read where they are: by the UI host from an extension's `page/`, or by a
  * `machine` or `toolchain` part's own process from a directory it served
  * (`frames.serve`), under its own `--permission`. Both read through
@@ -9,7 +9,8 @@
  */
 
 import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, join, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { isWithin } from "../model/pathWithin.js";
 
 /** Why `path` is not a file of the frame's directory, or `undefined`. */
 export function framePathProblem(path: string): string | undefined {
@@ -34,7 +35,7 @@ export async function readConfined(
   if (problem !== undefined) throw new Error(problem);
   const base = await realpath(root);
   const target = await realpath(join(base, path));
-  if (!target.startsWith(base.endsWith(sep) ? base : `${base}${sep}`)) {
+  if (target === base || !isWithin(target, base)) {
     throw new Error(`"${path}" leads outside the frame's directory`);
   }
   return new Uint8Array(await readFile(target));

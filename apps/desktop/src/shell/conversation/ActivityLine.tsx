@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { timeLength, tokenCount } from "../../model/amounts";
 import type { Transcript } from "../../model/conversation";
 import {
   type Activity,
   activityLabel,
   deriveActivity,
   estimateTokens,
-  formatElapsed,
-  formatTokens,
 } from "./activity";
+import { Waiting } from "../components/shell/SurfaceState";
 import { useSourceNow } from "./sourceClock";
-
-/** How long the line takes to fade out once the turn ends (`--motion-base`). */
-export const ACTIVITY_EXIT_MS = 180;
+import { motionMs } from "../motion";
 
 /**
  * The line at the end of the transcript while a turn runs, as the CLI draws
@@ -24,18 +22,25 @@ export const ACTIVITY_EXIT_MS = 180;
  * not moved. When the turn ends it fades for a moment, then is gone, its
  * room kept empty for the next turn's line.
  *
- * While DevHub still reads the conversation's past (`isRestoring`) the line
- * says so in place of any turn's, and goes the same way once the reader says
- * the past is all there: a conversation opened again, or gone on with by
- * `/resume`, never looks whole while it is not. Before anything of it has
- * been read it is the transcript's only line.
+ * While what the conversation waits for is not there (its Agent's start, its
+ * past being read: `isRestoring`) the wait stands here in place of any turn's
+ * line: a conversation opened again, or gone on with by `/resume`, never
+ * looks whole while it is not. Before anything of it is drawn the wait is the
+ * transcript's own, in its middle (`ConversationSurface`), and nothing is
+ * said here.
  */
 export function ActivityLine({
   transcript,
+  partial,
+  awaited,
 }: {
   readonly transcript: Transcript;
+  /** The page has only its end (`isRestoring`). */
+  readonly partial: boolean;
+  /** What the conversation waits for, said here; absent: nothing is. */
+  readonly awaited: string | undefined;
 }) {
-  const activity = deriveActivity(transcript);
+  const activity = deriveActivity(transcript, partial);
   const running = activity !== undefined;
   const now = useSourceNow(running);
   // The last activity and its turn's start, kept through the fade-out after
@@ -52,9 +57,15 @@ export function ActivityLine({
     const timer = setTimeout(() => {
       last.current = undefined;
       setGone((count) => count + 1);
-    }, ACTIVITY_EXIT_MS);
+    }, motionMs("--motion-exit"));
     return () => clearTimeout(timer);
   }, [running]);
+  if (awaited !== undefined)
+    return (
+      <div className="conversation-activity-slot">
+        <Waiting key={awaited} line label={awaited} />
+      </div>
+    );
   const shown = last.current?.activity;
   const startedAt = last.current?.startedAt;
   // Idle, its room is kept (`conversation-activity-slot`, as tall as the
@@ -65,14 +76,12 @@ export function ActivityLine({
     return <div className="conversation-activity-slot" aria-hidden="true" />;
   const label = activityLabel(shown);
   const tokens = estimateTokens(transcript);
-  // The past being read is no turn: nothing of one is counted.
-  const meta =
-    shown.phase === "restoring"
-      ? ""
-      : [
-          ...(startedAt === undefined ? [] : [formatElapsed(now - startedAt)]),
-          ...(tokens > 0 ? [`↓ ~${formatTokens(tokens)} トークン`] : []),
-        ].join(" · ");
+  const meta = [
+    ...(startedAt === undefined
+      ? []
+      : [timeLength(now - startedAt, { running: true })]),
+    ...(tokens > 0 ? [`↓ ~${tokenCount(tokens)} トークン`] : []),
+  ].map((fact, index) => (index === 0 ? fact : ` · ${fact}`));
   return (
     <div
       className="conversation-activity"
@@ -81,7 +90,7 @@ export function ActivityLine({
       role="status"
       aria-live="off"
     >
-      {shown.phase === "permission" ? (
+      {shown.phase === "asking" ? (
         <span className="conversation-activity-waiting" aria-hidden="true" />
       ) : (
         <span className="mac-spinner" aria-hidden="true" />
@@ -90,7 +99,11 @@ export function ActivityLine({
       <span key={label} className="conversation-activity-label">
         {label}
       </span>
-      <span className="conversation-activity-meta">{meta}</span>
+      <span className="conversation-activity-facts">
+        {meta.map((fact, index) => (
+          <span key={index}>{fact}</span>
+        ))}
+      </span>
     </div>
   );
 }

@@ -16,17 +16,13 @@
 
 import type { MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import {
-  charClassAt,
-  lastGraphemeStart,
-  nextGrapheme,
-  previousGrapheme,
-} from "../text";
+import { charClassAt, isBlank, lastGraphemeStart } from "../text";
+import { dec, inc, type At } from "../textWalk";
 import type { Lines } from "../buffer";
 import type { Cursor, Pos } from "../types";
 
 /** Vim's cursor in a buffer: `col` is a 0-based offset and may be the line's end (Vim's NUL). */
-class Walker {
+class Walker implements At {
   line: number;
   col: number;
 
@@ -59,37 +55,15 @@ class Walker {
 
   /** The tab or space under the cursor (`VIM_ISWHITE`). */
   get white(): boolean {
-    const ch = this.text[this.col];
-    return ch === " " || ch === "\t";
+    return isBlank(this.text[this.col]);
   }
 
-  /** Vim's `inc`: 0 moved in the line, 2 onto its end, 1 to the next line, -1 at the end of the buffer. */
   inc(): number {
-    const text = this.text;
-    if (this.col < text.length) {
-      this.col = nextGrapheme(text, this.col);
-      return this.col < text.length ? 0 : 2;
-    }
-    if (this.line < this.lines.getLineCount()) {
-      this.line++;
-      this.col = 0;
-      return 1;
-    }
-    return -1;
+    return inc(this.lines, this);
   }
 
-  /** Vim's `dec`: 0 moved in the line, 1 to the end of the line above, -1 at the start of the buffer. */
   dec(): number {
-    if (this.col > 0) {
-      this.col = previousGrapheme(this.text, this.col);
-      return 0;
-    }
-    if (this.line > 1) {
-      this.line--;
-      this.col = this.text.length;
-      return 1;
-    }
-    return -1;
+    return dec(this.lines, this);
   }
 
   /** Move over the characters of class `cls`; whether the buffer's edge stopped it. */

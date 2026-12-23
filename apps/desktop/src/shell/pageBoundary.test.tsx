@@ -84,10 +84,13 @@ describe("a component that threw while rendering", () => {
     quiet.mockRestore();
 
     expect(raiseFailure).toHaveBeenCalledTimes(1);
-    const raised = raiseFailure.mock.calls[0]?.[0] as { detail?: string };
+    const raised = raiseFailure.mock.calls[0]?.[0] as {
+      detail?: string;
+      technical?: string;
+    };
     expect(raised.detail).toContain("the sidebar could not be drawn");
     // The component stack is the diagnosis, and React hands it over once.
-    expect(raised.detail).toContain("Breaks");
+    expect(raised.technical).toContain("Breaks");
   });
   it("offers the way back: loading the page again, the same on every page", () => {
     const quiet = vi

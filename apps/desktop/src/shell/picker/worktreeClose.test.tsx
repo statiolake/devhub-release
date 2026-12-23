@@ -26,6 +26,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PickerContext, type PickerValue } from "./PickerContext";
+import { snapshotOf, updated } from "./sheet.fixture";
 import { WorktreeClose } from "./WorktreeClose";
 
 // jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
@@ -35,20 +36,20 @@ Element.prototype.scrollIntoView = vi.fn();
 const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
 
 function mount(dirty: boolean | undefined) {
-  const dispatch = vi.fn(async () => ({}) as never);
-  const answerWorktreeClose = vi.fn(async () => ({}) as never);
-  const reportFailure = vi.fn();
+  const outcome = updated(snapshotOf([]));
+  const dispatch = vi.fn<PickerValue["dispatch"]>(async () => outcome);
+  const answerWorktreeClose = vi.fn<PickerValue["answerWorktreeClose"]>(
+    async () => outcome,
+  );
+  const reportFailure = vi.fn<PickerValue["reportFailure"]>();
   const onDismiss = vi.fn();
+  const given: Partial<PickerValue> = {
+    dispatch,
+    answerWorktreeClose,
+    reportFailure,
+  };
   render(
-    <PickerContext.Provider
-      value={
-        {
-          dispatch,
-          answerWorktreeClose,
-          reportFailure,
-        } as unknown as PickerValue
-      }
-    >
+    <PickerContext.Provider value={given as PickerValue}>
       <WorktreeClose
         workspaceId={WORKSPACE_ID}
         label="widget_fix"

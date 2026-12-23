@@ -45,20 +45,23 @@
  * contents, because a menu accelerator would decide it for the whole
  * application and take Select All away from the editor.
  *
- * There is no on-screen hint that the prefix is armed. The window has no
- * status bar to put one in. Somewhere to show it is a real gap; inventing a
- * floating badge for it is not this module's call.
+ * While a sequence waits for its next key the window shows the keys so far,
+ * in the title bar (`shell/ChordKeys.tsx`), and the Sidebar's rows wear
+ * their digits (`setArmingObserver`).
  */
 
+import { selectedWorkspace } from "../../model/sidebarOrder.js";
 import {
 	isPaneCommandName,
 	type PaneCommandName,
 } from "../../model/paneCommands.js";
 import { electron } from "../electron.js";
-import { type TerminalAccess } from "../../model/terminalModes.js";
-import type { PrivacyPane } from "../../model/macPrivacy.js";
-import { type AgentGrant } from "../../model/browserAccess.js";
-import { isModifierEvent, readKey } from "../../model/vimKeys.js";
+import {
+	isModifierEvent,
+	isModifierKey,
+	type Key,
+	readKey,
+} from "../../model/vimKeys.js";
 import {
 	extensionCommandOf,
 	MainKeymap,
@@ -69,14 +72,14 @@ import { hostPlatform } from "../../model/keyNotation.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
 import { keyPlaceOf, type KeySurface } from "./keySurface.js";
-import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
+	notACommand,
 	isBoundCommandId,
 	isPageCommandId,
 	pageCommandRepository,
+	commandById,
 } from "../../model/commands.js";
-import type { TogglePlace } from "../../model/intents.js";
-import type { BrowserOpener } from "../../model/fileOpeners.js";
+import type { LineAnswer } from "../../model/commandLine.js";
 import {
 	type BrowserCommandId,
 	isBrowserCommand,
@@ -84,32 +87,55 @@ import {
 import {
 	resolveChord,
 	type ChordEffect,
-	type WorkspacePage,
+	type PlainCommandId,
+	type KeyStroke,
 } from "./chords.js";
 import { KeyRouter, type RoutedKey } from "./keyRouter.js";
-import type { KeyStroke } from "./chords.js";
 import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
-import type { AppSnapshotWire, NavigationContext } from "../../ipc/appShell.js";
+import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { FindAct } from "../../ipc/window.js";
+import { Refusal } from "../../model/refusal.js";
+
+/** An effect the host's table performs: all but those whose owner says whether it had something to do. */
+type ActedEffect = Exclude<
+	ChordEffect,
+	{
+		readonly kind:
+			| "terminal-zoom"
+			| "browser"
+			| "find-in-page"
+			| "focus-question";
+	}
+>;
+type ActedKind = ActedEffect["kind"];
+type ActedEffectOf<K extends ActedKind> = K extends PlainCommandId
+	? { readonly kind: PlainCommandId }
+	: Extract<ActedEffect, { readonly kind: K }>;
 
 /**
- * What a chord needs from the rest of the app.
+ * What each effect of a chord does, by its kind: one nobody performs does
+ * not compile. The Orchestrator's start is waited for by who runs it by its
+ * name (`CommandRan.settled`); any other is done once it is called, and one
+ * that settles later says its failure (`ChordHost.reportFailure`).
+ */
+export type ChordEffects = {
+	readonly [K in ActedKind]: (
+		effect: ActedEffectOf<K>,
+	) => K extends "orchestrator_start" ? Promise<void> : void | Promise<void>;
+};
+
+/**
+ * What a chord needs from the rest of the app (`chordHost.ts`): what each
+ * effect does, and the questions and the acts that are no effect of the
+ * registry's commands.
  *
  * Deliberately the same handful of commands the rest of DevHub can already be
  * asked for by pointing at something: a chord is another way to raise a command
  * DevHub has, never a second implementation of one.
  */
-export interface ChordHost {
-	/** The model as the page sees it, or nothing before the first projection. */
-	snapshot(): AppSnapshotWire | undefined;
-	/**
-	 * Go there, and take the keyboard along.
-	 *
-	 * Both moves below are a person going somewhere from the keyboard, so both
-	 * end with the keyboard in what they selected — out of the Sidebar too, if
-	 * that is where the chord was typed, because a chord is not the Sidebar's
-	 * own Return.
-	 */
-	selectContext(context: NavigationContext, reason?: "explicit"): void;
+export interface ChordHost extends ChordEffects {
+	/** The model as the page sees it, with what main alone knows that a command is resolved by. */
+	snapshot(): AppSnapshotWire;
 	/**
 	 * Somebody did something on this surface — a key the chords and the
 	 * history keys did not want (a modifier alone aside), a click, a scroll.
@@ -117,6 +143,12 @@ export interface ChordHost {
 	 * and if so the place on screen enters Back and Forward's history.
 	 */
 	interacted(surface: KeySurface): void;
+	/**
+	 * A key went down, whatever it is for and wherever it goes: a question
+	 * that came up by itself waits until none has for a while
+	 * (`Modals.keyPressed`).
+	 */
+	keyPressed(): void;
 	/**
 	 * Where input to `contents` lands: the region of the window's document
 	 * that holds its focus, or the page `contents` is (`keySurface.ts`).
@@ -132,81 +164,32 @@ export interface ChordHost {
 	 * name: run for the person; a failure is said.
 	 */
 	runPaneCommand(name: PaneCommandName, args: readonly string[]): void;
-	/** Ask the tab on screen's new name, then `pane tab rename` it. */
-	renameTab(): void;
 	/**
-	 * Show the Workspace's page — its tree, its browser's tab in front, its
-	 * Editor — with the keyboard in it (`AppController.showWorkspacePage`).
+	 * Whether a question of the whole window has the keyboard: no key acts
+	 * behind it, and the question itself says so (`Modals.standsBefore`).
 	 */
-	showWorkspacePage(workspaceId: string, page: WorkspacePage): void;
+	questionStandsBefore(): boolean;
+	/** A key's command had nothing to act on: answered where the keys are (`Panes.nothingToDo`). */
+	nothingToDo(): void;
 	/**
 	 * `show_page:<owner/repo>`: that extension's page, a pane of the
 	 * Workspace's tree right of the focused one.
 	 */
 	showPage(workspaceId: string, repository: string): void;
-	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
-	browserTakeOver(workspaceId: string): void;
-	/** One browser grant of an Agent's, checked or unchecked. */
-	toggleAgentGrant(agentId: string, grant: AgentGrant): void;
-	/** Agents' access to the Workspace's terminals, Off or on again. */
-	toggleTerminalAgents(workspaceId: string): void;
-	/** Agents' access to the Workspace's terminals, as chosen. */
-	setTerminalAccess(workspaceId: string, access: TerminalAccess): void;
 	/**
 	 * A browser pane's act on the page in front of the Workspace's browser
 	 * (`BrowserCommandId`). Answers whether it took the key: `Esc` with
 	 * nothing under way declines, and the key travels on to the page.
 	 */
 	browserCommand(workspaceId: string, command: BrowserCommandId): boolean;
-	/** The Workspace's Editor, its Markdown preview opened or closed. */
-	toggleMarkdownPreview(workspaceId: string): void;
-	/** The Workspace's Editor's current file, an HTML one, in a browser (`model/fileOpeners.ts`). */
-	openEditorFileInBrowser(workspaceId: string, where: BrowserOpener): void;
-	/** Put the keyboard on the Sidebar's selected row — the way into the tree. */
-	focusSidebar(): void;
-	/** Show the Sidebar as its icon rail, or give it its width back. */
-	toggleSidebar(): void;
 	/**
-	 * Jump out to Scratch or the Orchestrator, or back to where the jump out
-	 * started — a move like `selectContext`, to a place only the model knows.
+	 * The one find bar, on the page with the keyboard. Answers whether it took
+	 * the key: a page that cannot be searched, and a step with no bar open,
+	 * decline it.
 	 */
-	togglePlace(place: TogglePlace): void;
-	openWorkspacePicker(): void;
-	/** Every workspace and Agent, as a list to choose from. */
-	openTabPicker(): void;
-	/** Ask which Agent to start in this workspace — the sidebar's `+`. */
-	openAgentPicker(workspaceId: string): void;
-	/** Take an Issue and start work on it — the sidebar's Issue button. */
-	openIssuePicker(): void;
-	/** Ask which of this Agent's configured actions to send it. */
-	openAgentActions(agentId: string): void;
-	/** Ask what this Agent should be called — the row's Rename. */
-	renameAgent(agentId: string): void;
-	/** Owe this Agent a look again — the row menu's Mark as Unread. */
-	markAgentUnread(agentId: string): void;
-	/** `DevHub: Attach Container…`: choose one on the machine, attach it. */
-	attachContainer(workspaceId: string): void;
-	/** `DevHub: Detach Container`. */
-	detachContainer(workspaceId: string): void;
-	/** `DevHub: Reopen in Container`: the folder's dev container. */
-	reopenInContainer(workspaceId: string): void;
-	/** `DevHub: Open Container Terminal`. */
-	openContainerTerminal(workspaceId: string): void;
-	/** The Workspace's focused terminal enters its scrollback mode. */
-	terminalScrollMode(workspaceId: string): void;
-	/** Manage with Orchestrator (`set_workspace_managed`). */
-	manageWorkspace(workspaceId: string): void;
-	/**
-	 * The same for the selected Agent (`set_agent_managed`): the person
-	 * handing it to the orchestrator, which is told.
-	 */
-	manageAgent(agentId: string): void;
-	/** Put away whichever failure the window in front is showing. */
-	dismissAlert(): void;
-	/** Put up the notification history, every one marked seen. */
-	openNotificationHistory(): void;
-	/** Every notification gone from the history, as its すべて消す does. */
-	clearNotificationHistory(): void;
+	findInPage(act: FindAct): boolean;
+	/** `focus_question`. Answers whether a question waits where the keyboard is. */
+	focusQuestion(): boolean;
 	/**
 	 * Zoom every Agent pane's text one step, or forget the zoom.
 	 *
@@ -223,132 +206,36 @@ export interface ChordHost {
 	 * swallowed.
 	 */
 	runExtensionCommand(command: ExtensionCommand, args: readonly string[]): void;
-	/** Something a key could not do, said where the person sees it. */
-	reportKeyFailure(text: string): void;
-	/** A key's command that settled later and failed: said where the person sees it. */
+	/** What a key could not do, or a command of one that settled later and failed: said where the person sees it. */
 	reportFailure(error: unknown): void;
-	/**
-	 * Back or Forward through the places the window has shown — `Cmd+Q ,`
-	 * and `Cmd+Q .` (`navigate_back` / `navigate_forward`).
-	 *
-	 * Answers whether it took the key, on the zoom's terms: it declines while
-	 * a question is up, and a declined key travels on untouched.
-	 */
-	navigateHistory(direction: NavigationDirection): boolean;
-	/**
-	 * Put a `devhub:` link on the clipboard, canonical or as Markdown, and
-	 * say so — the row menu's Copy Link, by key.
-	 */
-	copyLink(link: string, markdown: boolean): void;
-	/** Stop this Agent, asking first exactly as the row's own close does. */
-	closeAgent(agentId: string): void;
-	/** Restart this Agent's session, asking first exactly as the row menu's Restart Session does. */
-	restartAgent(agentId: string): void;
-	/** Close it — and delete the worktree, if that is what it is. */
-	closeWorkspace(workspaceId: string): void;
-	/** Open the newest of what was closed again (`model/recentlyClosed.ts`). */
-	reopenClosed(): void;
-	/** What was closed lately, as a list to choose from. */
-	openRecentlyClosed(): void;
-	/**
-	 * Put the rows in this order — the Sidebar's own drag, under a key.
-	 *
-	 * `workspaceId` absent is the top-level rows; present is that workspace's
-	 * Agents. Where a row may go was decided before this was raised, by the one
-	 * rule the pointer obeys too.
-	 */
-	reorderEntries(order: readonly string[], workspaceId?: string): void;
-	/** Look at every workspace's branch, pull request and Issue again, now. */
-	refreshRepositories(): void;
-	/** The list of chords, drawn from the registry they are run from. */
-	openChordHelp(): void;
-	openSettings(): void;
-	/** Main's log file, `DevHub: Open Log`. */
-	openLog(): void;
-	/** A pane of macOS's privacy settings, in System Settings. */
-	openPrivacySettings(pane: PrivacyPane): void;
-	/** Theme: Preview…: wear themes for the session only. */
-	previewColorTheme(): void;
-	/** The Task Manager window, or away with it when it is in front. */
-	openTaskManager(): void;
-	/** The Token Manager window, or away with it when it is in front. */
-	openTokenManager(): void;
-	/** Put the `devhub` launcher on the PATH, and say where it went. */
-	installCli(): void;
-	/** The person's Chrome or Edge cookies into DevHub's browser, for the sites they pick. */
-	importFromBrowser(): void;
-	/** Store the clipboard's text in DevHub's store, at a reference the person types. */
-	saveClipboardAsSecret(): void;
-	/** Move the old secrets to references, and say what moved. */
-	migrateSecrets(): void;
-	/** Start the pty host afresh; every terminal attaches again. */
-	restartTerminals(): void;
-	/** The Agent's session in its other presentation (the row menu's Continue in …). */
-	continueAgent(agentId: string): void;
-	/** Direct talk with the Agent on or off, whichever it is not. */
-	toggleDirectTalk(agentId: string): void;
-	/** Look for a Workspace that is not available again. */
-	retryWorkspace(workspaceId: string): void;
-	/** Ask where a Workspace that is not available is now, and look there. */
-	locateWorkspace(workspaceId: string): void;
-	/** The title bar's Keep awake, on or off. */
-	keepAwake(on: boolean): void;
-	/** The Web Inspector on whatever the keyboard is in. */
-	openDeveloperTools(): void;
-	/** DevHub's help, in the system's browser. */
-	openHelp(): void;
-	/** Quit DevHub. */
-	quit(): void;
-	/** The Orchestrator's recheck of every escalation and its plan. */
-	recheckOrchestrator(): void;
-	/**
-	 * The Orchestrator started, as the board's button starts it: settles
-	 * once it has, rejected with why it did not (a line, a button waits for
-	 * it; a key's failure is said by `reportFailure`).
-	 */
-	startOrchestrator(): Promise<void>;
-	/** タスクを削除… / タスクとワークツリーを削除… (`taskDeletion.ts`): asked first. */
-	deleteTask(taskId: number, worktree: boolean): void;
-	/** The Orchestrator screen, its request composer open. */
-	openOrchestratorRequest(): void;
-	/** 「リーダーの記憶…」: the Orchestrator screen, its memory editor open. */
-	openOrchestratorMemory(): void;
-	/** The Orchestrator's mode: the person's choice. */
-	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
-	/** Put the keys on the window's status bar. */
-	focusStatusBar(): void;
-	/** Open the last picker closed, as it was. */
-	resumePicker(): void;
-	/** Ask which mode, in the picker, and set it. */
-	pickOrchestratorMode(): void;
-	/** メインリーダーを再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
-	restartOrchestrator(clean: boolean): void;
-	/** Every command, by name — `Cmd+Q :`. */
-	openCommandLine(): void;
 }
 
 /**
  * The input source that follows the arming, once the keyboard is installed.
  *
- * Nothing routes a key before `installKeyboard` attaches the handler, so the
+ * Nothing routes a key before `installMainKeyboard` attaches the handler, so the
  * only arming it can miss is a test's driving `handleInput` directly.
  */
 let inputSource: ChordInputSource | undefined;
-let armingObserver: ((armed: boolean) => void) | undefined;
+let armingObserver: ArmingObserver | undefined;
 const router = new KeyRouter(new MainKeymap([], hostPlatform()), {
-	armed: () => {
-		inputSource?.armed();
-		armingObserver?.(true);
+	armed: (keys, digits) => {
+		if (keys.length === 1) inputSource?.armed();
+		armingObserver?.({ keys, digits });
 	},
 	disarmed: () => {
-		armingObserver?.(false);
+		armingObserver?.(undefined);
 	},
 });
 
-/** Told whenever the prefix is armed or disarmed; the Sidebar numbers its rows by it. */
-export function setArmingObserver(
-	observer: ((armed: boolean) => void) | undefined,
-): void {
+/** Told of the sequence under way each time it grows (`ArmingListener.armed`), and `undefined` when it ends. */
+type ArmingObserver = (
+	armed:
+		| { readonly keys: readonly Key[]; readonly digits: readonly number[] }
+		| undefined,
+) => void;
+
+export function setArmingObserver(observer: ArmingObserver | undefined): void {
 	armingObserver = observer;
 }
 let installed = false;
@@ -412,10 +299,10 @@ export type CommandOutcome = "done" | "nothing" | "declined";
 
 /**
  * What running a command came to, and, for one whose act settles later
- * (`startOrchestrator`), that act: resolved once done, rejected with why
+ * (`orchestrator_start`), that act: resolved once done, rejected with why
  * it failed.
  */
-export interface CommandRan {
+interface CommandRan {
 	readonly outcome: CommandOutcome;
 	readonly settled?: Promise<void>;
 }
@@ -430,238 +317,38 @@ function perform(
 		return {
 			outcome: host.terminalZoom(effect.direction) ? "done" : "declined",
 		};
+	if (effect.kind === "find-in-page")
+		return { outcome: host.findInPage(effect.act) ? "done" : "declined" };
+	if (effect.kind === "focus-question")
+		return { outcome: host.focusQuestion() ? "done" : "nothing" };
 	if (effect.kind === "browser")
 		return {
 			outcome: host.browserCommand(effect.workspaceId, effect.command)
 				? "done"
 				: "declined",
 		};
-	const settled = performEffect(host, effect, reason);
-	return settled === undefined
-		? { outcome: "done" }
-		: { outcome: "done", settled };
+	if (effect.kind === "orchestrator_start")
+		return { outcome: "done", settled: host[effect.kind](effect) };
+	const settling = act(
+		host,
+		effect.kind === "select-context"
+			? { ...effect, reason: effect.reason ?? reason }
+			: effect,
+	);
+	// Nobody waits for one that settles later: its failure is said.
+	if (settling instanceof Promise)
+		settling.catch((error: unknown) => {
+			host.reportFailure(error);
+		});
+	return { outcome: "done" };
 }
 
-/** Do `effect`; what settles later is returned (`CommandRan.settled`). */
-function performEffect(
-	host: ChordHost,
-	effect: Exclude<ChordEffect, { kind: "terminal-zoom" | "browser" }>,
-	reason?: "explicit",
-): Promise<void> | undefined {
-	switch (effect.kind) {
-		case "select-context": {
-			const why = effect.reason ?? reason;
-			if (why === undefined) host.selectContext(effect.context);
-			else host.selectContext(effect.context, why);
-			return;
-		}
-		case "show-workspace-page":
-			host.showWorkspacePage(effect.workspaceId, effect.page);
-			return;
-		case "browser-take-over":
-			host.browserTakeOver(effect.workspaceId);
-			return;
-		case "toggle-agent-grant":
-			host.toggleAgentGrant(effect.agentId, effect.grant);
-			return;
-		case "toggle-terminal-agents":
-			host.toggleTerminalAgents(effect.workspaceId);
-			return;
-		case "set-terminal-access":
-			host.setTerminalAccess(effect.workspaceId, effect.access);
-			return;
-		case "toggle-markdown-preview":
-			host.toggleMarkdownPreview(effect.workspaceId);
-			return;
-		case "open-editor-file-in-browser":
-			host.openEditorFileInBrowser(effect.workspaceId, effect.where);
-			return;
-		case "focus-sidebar":
-			host.focusSidebar();
-			return;
-		case "toggle-sidebar":
-			host.toggleSidebar();
-			return;
-		case "toggle-place":
-			host.togglePlace(effect.place);
-			return;
-		case "open-workspace-picker":
-			host.openWorkspacePicker();
-			return;
-		case "open-tab-picker":
-			host.openTabPicker();
-			return;
-		case "open-agent-picker":
-			host.openAgentPicker(effect.workspaceId);
-			return;
-		case "open-issue-picker":
-			host.openIssuePicker();
-			return;
-		case "open-agent-actions":
-			host.openAgentActions(effect.agentId);
-			return;
-		case "rename-agent":
-			host.renameAgent(effect.agentId);
-			return;
-		case "pane-words":
-			host.runPaneCommand("pane", effect.words);
-			return;
-		case "rename-tab":
-			host.renameTab();
-			return;
-		case "mark-agent-unread":
-			host.markAgentUnread(effect.agentId);
-			return;
-		case "dismiss-alert":
-			host.dismissAlert();
-			return;
-		case "open-notification-history":
-			host.openNotificationHistory();
-			return;
-		case "clear-notification-history":
-			host.clearNotificationHistory();
-			return;
-		case "close-agent":
-			host.closeAgent(effect.agentId);
-			return;
-		case "restart-agent":
-			host.restartAgent(effect.agentId);
-			return;
-		case "close-workspace":
-			host.closeWorkspace(effect.workspaceId);
-			return;
-		case "attach-container":
-			host.attachContainer(effect.workspaceId);
-			return;
-		case "detach-container":
-			host.detachContainer(effect.workspaceId);
-			return;
-		case "reopen-in-container":
-			host.reopenInContainer(effect.workspaceId);
-			return;
-		case "terminal-scroll-mode":
-			host.terminalScrollMode(effect.workspaceId);
-			return;
-		case "open-container-terminal":
-			host.openContainerTerminal(effect.workspaceId);
-			return;
-		case "manage-workspace":
-			host.manageWorkspace(effect.workspaceId);
-			return;
-		case "manage-agent":
-			host.manageAgent(effect.agentId);
-			return;
-		case "reopen-closed":
-			host.reopenClosed();
-			return;
-		case "open-recently-closed":
-			host.openRecentlyClosed();
-			return;
-		case "reorder-entries":
-			host.reorderEntries(effect.order, effect.workspaceId);
-			return;
-		case "refresh-repositories":
-			host.refreshRepositories();
-			return;
-		case "open-chord-help":
-			host.openChordHelp();
-			return;
-		case "open-settings":
-			host.openSettings();
-			return;
-		case "open-log":
-			host.openLog();
-			return;
-		case "open-privacy-settings":
-			host.openPrivacySettings(effect.pane);
-			return;
-		case "preview-color-theme":
-			host.previewColorTheme();
-			return;
-		case "open-task-manager":
-			host.openTaskManager();
-			return;
-		case "open-token-manager":
-			host.openTokenManager();
-			return;
-		case "install-cli":
-			host.installCli();
-			return;
-		case "import-from-browser":
-			host.importFromBrowser();
-			return;
-		case "save-clipboard-as-secret":
-			host.saveClipboardAsSecret();
-			return;
-		case "migrate-secrets":
-			host.migrateSecrets();
-			return;
-		case "restart-terminals":
-			host.restartTerminals();
-			return;
-		case "continue-agent":
-			host.continueAgent(effect.agentId);
-			return;
-		case "toggle-direct-talk":
-			host.toggleDirectTalk(effect.agentId);
-			return;
-		case "retry-workspace":
-			host.retryWorkspace(effect.workspaceId);
-			return;
-		case "locate-workspace":
-			host.locateWorkspace(effect.workspaceId);
-			return;
-		case "keep-awake":
-			host.keepAwake(effect.on);
-			return;
-		case "open-developer-tools":
-			host.openDeveloperTools();
-			return;
-		case "open-help":
-			host.openHelp();
-			return;
-		case "quit":
-			host.quit();
-			return;
-		case "orchestrator-recheck":
-			host.recheckOrchestrator();
-			return;
-		case "orchestrator-start":
-			return host.startOrchestrator();
-		case "delete-task":
-			host.deleteTask(effect.taskId, effect.worktree);
-			return;
-		case "orchestrator-request":
-			host.openOrchestratorRequest();
-			return;
-		case "orchestrator-memory":
-			host.openOrchestratorMemory();
-			return;
-		case "orchestrator-mode":
-			host.setOrchestratorMode(effect.mode);
-			return;
-		case "focus-status-bar":
-			host.focusStatusBar();
-			return;
-		case "resume-picker":
-			host.resumePicker();
-			return;
-		case "orchestrator-mode-pick":
-			host.pickOrchestratorMode();
-			return;
-		case "orchestrator-restart":
-			host.restartOrchestrator(effect.clean);
-			return;
-		case "open-command-line":
-			host.openCommandLine();
-			return;
-		case "navigate-history":
-			host.navigateHistory(effect.direction);
-			return;
-		case "copy-link":
-			host.copyLink(effect.link, effect.markdown);
-			return;
-	}
+/** Do `effect`, by the host's row of its kind. */
+function act<K extends ActedKind>(
+	host: ChordEffects,
+	effect: ActedEffectOf<K> & { readonly kind: K },
+): void | Promise<void> {
+	return host[effect.kind](effect);
 }
 
 /**
@@ -686,17 +373,24 @@ export function runCommand(
 }
 
 /**
- * `runCommand` for a caller that waits for the act (the command line, a
- * button): what it came to, with the act to wait for, whose failure is
- * the caller's to say.
+ * `runCommand` for who waits for the command chosen by its name (the command
+ * line, a button, a phone): nothing once it is done, or that it has nothing
+ * to act on now, by its title. What settles later is waited for, and its
+ * failure is the caller's to say.
  */
-export function runCommandSettled(
+export async function runNamedCommand(
 	host: ChordHost,
 	commandId: string,
 	args: readonly string[] = [],
-	reason?: "explicit",
-): CommandRan {
-	return commandRan(host, commandId, args, reason);
+): Promise<LineAnswer | undefined> {
+	const ran = commandRan(host, commandId, args, "explicit");
+	if (ran.outcome !== "done")
+		return {
+			kind: "refused",
+			reason: `「${commandById(commandId)?.title ?? commandId}」は今は何もできません`,
+		};
+	await ran.settled;
+	return undefined;
 }
 
 /** A failure of what settles later, said: nobody waits for a key's. */
@@ -726,18 +420,14 @@ function commandRan(
 	if (!isBoundCommandId(commandId)) {
 		// The Editor's commands are bound in its modes and run there; any
 		// other name is none DevHub has. Said, never dropped.
-		host.reportKeyFailure(`${commandId} は DevHub のコマンドではありません`);
+		host.reportFailure(new Refusal(notACommand(commandId)));
 		return { outcome: "nothing" };
 	}
-	// Before the first projection there is no model to resolve against, and a
-	// command that arrives then has nothing to act on.
 	const snapshot = host.snapshot();
-	if (!snapshot) return { outcome: "nothing" };
 	if (isPageCommandId(commandId)) {
-		// The Workspace in view's, where the Editor's chord would go.
-		const effect = resolveChord("show_editor", snapshot);
-		if (effect?.kind !== "show-workspace-page") return { outcome: "nothing" };
-		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
+		const inView = selectedWorkspace(snapshot);
+		if (inView === undefined) return { outcome: "nothing" };
+		host.showPage(inView.id, pageCommandRepository(commandId));
 		return { outcome: "done" };
 	}
 	const effect = resolveChord(commandId, snapshot);
@@ -769,6 +459,7 @@ export function handleInput(
 	editing: (role: EditingRole) => void,
 ): void {
 	if (input.type !== "keyDown") return;
+	if ("url" in surface && surface.recordsKeys === true) return;
 	const decision = router.route(routedKeyOf(input, surface));
 	// `forward` and `pass` both mean the same thing to Electron: leave the
 	// event alone and let the surface have it. They are separate decisions
@@ -789,7 +480,13 @@ export function handleInput(
 		editing(command.role);
 		return;
 	}
-	// A one-key binding whose owner declines it (a zoom while a question is
+	// A question stands: what the keys name is not done behind it. A binding
+	// of one key is the question's own then, as if bound to nothing.
+	if (decision.kind === "run" && host.questionStandsBefore()) {
+		if (decision.binding.keys.length > 1) take();
+		return;
+	}
+	// A one-key binding whose owner declines it (a zoom while a picker is
 	// up) leaves the key to the surface, as if it were bound to nothing.
 	if (decision.kind === "run" && decision.binding.keys.length === 1) {
 		if (runBinding(host, decision.binding) !== "declined") take();
@@ -801,9 +498,9 @@ export function handleInput(
 	// a surface would be worse than one that did nothing.
 	take();
 	if (decision.kind !== "run") return;
-	// A command with nothing to act on — no agents, no seventh workspace —
-	// is a no-op by design, not a failure.
-	runBinding(host, decision.binding);
+	// A command with nothing to act on — no agents, no seventh workspace,
+	// nothing closed to open again — is no failure: the pane's edge answers.
+	if (runBinding(host, decision.binding) === "nothing") host.nothingToDo();
 }
 
 /**
@@ -829,24 +526,6 @@ export function isPointerInteraction(input: {
 	);
 }
 
-/** Keys that are only held for another: pressed alone, they do nothing. */
-const MODIFIER_KEYS = new Set([
-	"Meta",
-	"Control",
-	"Shift",
-	"Alt",
-	"AltGraph",
-	"CapsLock",
-	"Fn",
-	"FnLock",
-	"Hyper",
-	"Super",
-	"Symbol",
-	"SymbolLock",
-	"NumLock",
-	"ScrollLock",
-]);
-
 /**
  * A key input that is somebody doing something where the keys are: a key
  * pressed that is not a modifier alone (the first half of every chord, of
@@ -856,18 +535,22 @@ export function isKeyInteraction(input: {
 	readonly type: string;
 	readonly key: string;
 }): boolean {
-	return input.type === "keyDown" && !MODIFIER_KEYS.has(input.key);
+	return input.type === "keyDown" && !isModifierKey(input.key);
 }
 
 function attach(contents: Electron.WebContents, host: ChordHost): void {
 	// Every pointer event this contents receives passes here, so the test is a
-	// field read; only a press or a scroll goes further.
+	// field read; only a press or a scroll goes further. An input method's keys
+	// come here and never to `before-input-event`.
 	contents.on("input-event", (_event, input) => {
-		if (isPointerInteraction(input)) {
+		if (input.type === "rawKeyDown" || input.type === "keyDown") {
+			host.keyPressed();
+		} else if (isPointerInteraction(input)) {
 			host.interacted(host.surfaceOf(contents));
 		}
 	});
 	contents.on("before-input-event", (event, input) => {
+		if (input.type === "keyDown") host.keyPressed();
 		if (host.held(contents, input)) {
 			event.preventDefault();
 			return;
@@ -889,7 +572,7 @@ function attach(contents: Electron.WebContents, host: ChordHost): void {
 /**
  * Adopt the table the configuration produced: the router is one object for
  * the whole process (one arming, one table), and this is called again
- * every time the file changes (`main/shell/appController.ts`).
+ * every time the file changes (`runningKeymap.ts`).
  */
 export function setKeymap(keymap: MainKeymap): void {
 	router.setKeymap(keymap);
@@ -899,17 +582,19 @@ export function setKeymap(keymap: MainKeymap): void {
  * Install once, for every web contents this process will ever own.
  *
  * `port` is the input source the chords switch (see `chordInputSource.ts`) —
- * none where there is no input source to switch (`chordInputSourcePort`) —
- * and `report` is the root surface its failure is said on.
+ * none where there is no input source to switch (`chordInputSourcePort`). A
+ * failure of its is said as a key's is.
  */
-export function installKeyboard(
+export function installMainKeyboard(
 	port: InputSourcePort | undefined,
-	report: (failure: unknown) => void,
 	host: ChordHost,
 ): void {
 	if (installed) return;
 	installed = true;
-	if (port !== undefined) inputSource = new ChordInputSource(port, report);
+	if (port !== undefined)
+		inputSource = new ChordInputSource(port, (failure) => {
+			host.reportFailure(failure);
+		});
 	// Leaving DevHub ends a chord. See `KeyRouter.leave`.
 	electron.app.on("did-resign-active", () => {
 		router.leave();

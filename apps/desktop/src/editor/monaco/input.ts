@@ -21,15 +21,21 @@
  *   text is typed through the view's `type` and given to the engine as a
  *   commit, as an IME commit is.
  * - **compositions**: Monaco types them; the engine hears each commit once
- *   (`ime.ts`), in the bubble phase on the Editor's element, after Monaco's own handler
+ *   (`model/ime.ts`), in the bubble phase on the Editor's element, after Monaco's own handler
  *   on the textarea has applied it.
  */
 
+import { isTyping } from "../core/types";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { ACT_KEYS } from "../core/keys";
 import type { Key, Mode } from "../core/types";
 import type { InsertPrimitives } from "../core/view";
-import { IME_IDLE, imeStep, type ImeEvent, type ImeState } from "./ime";
+import {
+  IME_IDLE,
+  imeStep,
+  type ImeEvent,
+  type ImeState,
+} from "../../model/ime";
 import { readKey } from "./keys";
 
 /** What the listeners drive: the engine's input, and what they read of it. */
@@ -53,9 +59,8 @@ export interface InputOptions {
   /** Whether Option is Meta (`[terminal] mac_option_is_meta`). */
   readonly optionIsMeta: () => boolean;
   /**
-   * An event someone else takes (a keydown, a paste, copy or cut, or a drop
-   * at the command line's input while it has the focus): the listeners
-   * leave it alone.
+   * An event someone else takes (what is typed, composed, pasted, copied or
+   * dropped at a field drawn in the root): the listeners leave it alone.
    */
   readonly passThrough?: (event: Event) => boolean;
   /** A paste's text, before `<Paste>` reaches the engine. */
@@ -74,8 +79,6 @@ export const CLIPBOARD_KEYS: Readonly<Record<"paste" | "copy" | "cut", Key>> = {
   cut: ACT_KEYS.cut,
 };
 
-const inserting = (mode: Mode) => mode === "insert" || mode === "replace";
-
 /** Install the listeners; the result removes them. */
 export function listenInput(options: InputOptions): { dispose(): void } {
   const { root: win, target } = options;
@@ -83,7 +86,6 @@ export function listenInput(options: InputOptions): { dispose(): void } {
   let ime: ImeState = IME_IDLE;
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (options.passThrough?.(event)) return;
     const read = readKey(event, options.optionIsMeta(), layout);
     if (read.kind === "compose") return;
     layout.learn(event);
@@ -93,7 +95,6 @@ export function listenInput(options: InputOptions): { dispose(): void } {
   };
 
   const onClipboard = (event: ClipboardEvent) => {
-    if (options.passThrough?.(event)) return;
     event.preventDefault();
     event.stopPropagation();
     const kind = event.type as "paste" | "copy" | "cut";
@@ -110,12 +111,11 @@ export function listenInput(options: InputOptions): { dispose(): void } {
   };
 
   const onDrop = (event: DragEvent) => {
-    if (options.passThrough?.(event)) return;
     // Files from the OS are opened, not typed: the page's (`page/drops.ts`).
     if (event.dataTransfer?.types.includes("Files") === true) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!inserting(target.mode) || target.awaitsChar) return;
+    if (!isTyping(target.mode) || target.awaitsChar) return;
     const text = event.dataTransfer?.getData("text/plain") ?? "";
     if (text === "") return;
     options.insert.type(text);
@@ -142,17 +142,23 @@ export function listenInput(options: InputOptions): { dispose(): void } {
   // The focus left the Editor, or the window went to the back.
   const onBlur = () => step({ type: "reset" });
 
+  // What a field of its own hears in the root is the field's, all of it.
+  const ours =
+    <E extends Event>(listener: (event: E) => void): EventListener =>
+    (event) => {
+      if (options.passThrough?.(event) !== true) listener(event as E);
+    };
   const capture: [string, EventListener][] = [
-    ["keydown", onKeyDown as EventListener],
-    ["paste", onClipboard as EventListener],
-    ["copy", onClipboard as EventListener],
-    ["cut", onClipboard as EventListener],
-    ["drop", onDrop as EventListener],
+    ["keydown", ours(onKeyDown)],
+    ["paste", ours(onClipboard)],
+    ["copy", ours(onClipboard)],
+    ["cut", ours(onClipboard)],
+    ["drop", ours(onDrop)],
   ];
   const bubble: [string, EventListener][] = [
-    ["compositionstart", onCompositionStart],
-    ["compositionend", onCompositionEnd as EventListener],
-    ["input", onInput],
+    ["compositionstart", ours(onCompositionStart)],
+    ["compositionend", ours(onCompositionEnd)],
+    ["input", ours(onInput)],
     ["focusout", onBlur],
   ];
   for (const [type, listener] of capture) {

@@ -28,6 +28,7 @@ import {
 	type SshConfigContents,
 	type SshConfigHost,
 } from "../../model/sshConfig.js";
+import { expandHome } from "../../model/homePath.js";
 
 /** How deep `Include` may nest. OpenSSH's own limit is 16. */
 const MAX_INCLUDE_DEPTH = 16;
@@ -47,12 +48,6 @@ export function sshConfigPath(home = homedir()): string {
  */
 function includeRoot(home: string): string {
 	return join(home, ".ssh");
-}
-
-function expandTilde(pattern: string, home: string): string {
-	if (pattern === "~") return home;
-	if (pattern.startsWith("~/")) return join(home, pattern.slice(2));
-	return pattern;
 }
 
 /**
@@ -107,7 +102,7 @@ async function matchInclude(
 	pattern: string,
 	home: string,
 ): Promise<readonly string[]> {
-	const expanded = expandTilde(pattern, home);
+	const expanded = expandHome(pattern, home);
 	const absolute = isAbsolute(expanded)
 		? expanded
 		: join(includeRoot(home), expanded);

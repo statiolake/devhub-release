@@ -65,6 +65,10 @@ describe("libghostty-vt binding", () => {
 		// A reset (`ESC c`) turns mode 2027 off; the binding turns it on again.
 		p.write(enc("\x1bc👍🏽|"));
 		expect(p.read(true).dirty[0].cells.slice(0, 3)).toEqual(["👍🏽", "", "|"]);
+		// So does `DECRST 2027`, wherever a chunk ends in it.
+		p.write(enc("\r\x1b[K\x1b[?20"));
+		p.write(enc("27l👍🏽|"));
+		expect(p.read(true).dirty[0].cells.slice(0, 3)).toEqual(["👍🏽", "", "|"]);
 		p.dispose();
 	});
 
@@ -145,6 +149,152 @@ describe("libghostty-vt binding: its own scrollback", () => {
 		expect(up.back).toBe(4);
 		p.scroll("bottom");
 		expect(rowText(p.read(true), 2)).toBe("line 9");
+	});
+
+	it("reads a row of the history as the screen read it", () => {
+		const p = pane(12, 3);
+		p.write(
+			enc(
+				"a\u0301 👨‍👩‍👧 状態 \x1b[44m \x1b[0m\x1b[1;31mx\x1b[0m\r\n1234567890a漢字",
+			),
+		);
+		const shown = p.read(true).dirty;
+		p.write(enc("\r\n\r\n\r\n\r\n"));
+		expect(p.viewport.top).toBeGreaterThan(2);
+		for (const { y, cells } of shown)
+			expect(p.screenRow(y)?.cells).toEqual(cells);
+		// The wide character that did not fit is on the next row.
+		expect(p.screenRow(1)?.wrapped).toBe(true);
+		expect(p.screenRow(2)?.cells.slice(0, 2)).toEqual(["漢", ""]);
+		expect(p.screenRow(p.screenRows)).toBeUndefined();
+		p.dispose();
+	});
+
+	it("reads the rows under the screen and leaves the view where it was", () => {
+		const p = pane(20, 3);
+		p.write(
+			enc(
+				Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join("\r\n"),
+			),
+		);
+		p.read(true);
+		p.scroll(-4);
+		const at = p.viewport;
+		const below = p.rowsBelow(2);
+		expect(below.map((row) => [row.y, row.cells.join("").trimEnd()])).toEqual([
+			[3, "line 6"],
+			[4, "line 7"],
+		]);
+		expect(p.viewport).toEqual(at);
+		expect(rowText(p.read(true), 0)).toBe("line 3");
+		// One row up from the bottom: only that row is under it, and the view
+		// comes back up from the bottom it went to.
+		p.scroll(3);
+		const one = p.viewport;
+		expect(one.back).toBe(1);
+		expect(p.rowsBelow(2).map((row) => row.cells.join("").trimEnd())).toEqual([
+			"line 9",
+		]);
+		expect(p.viewport).toEqual(one);
+		p.scroll("bottom");
+		expect(p.rowsBelow(2)).toEqual([]);
+		p.dispose();
+	});
+});
+
+describe("libghostty-vt binding: a screen cleared whole", () => {
+	/** Every row kept, trailing blanks dropped, and how many are history. */
+	const kept = (p: VtPane) => {
+		const rows = Array.from({ length: p.screenRows }, (_, y) =>
+			(p.screenRow(y)?.cells.join("") ?? "").trimEnd(),
+		);
+		while (rows.at(-1) === "") rows.pop();
+		return { history: p.scrollbackRows, rows, cursor: p.cursor };
+	};
+	const fed = (text: string, size: number) => {
+		const p = lib.open(60, 10, 100);
+		const bytes = enc(text);
+		for (let i = 0; i < bytes.length; i += size)
+			p.write(bytes.subarray(i, i + size));
+		const what = kept(p);
+		p.dispose();
+		return what;
+	};
+
+	// Expected: what tmux 3.7c, its options at their defaults, holds after the
+	// same bytes in a 60×10 pane (`history_size`, `capture-pane -S -`, the
+	// cursor).
+	it.each<[string, string, number, string[], [number, number]]>([
+		[
+			"ED 0 from home (Ctrl+L under tmux's terminfo)",
+			"a\r\nb\r\nc\x1b[H\x1b[Jz",
+			3,
+			["a", "b", "c", "z"],
+			[1, 0],
+		],
+		[
+			"ED 2 from home (under xterm's)",
+			"a\r\nb\r\nc\x1b[H\x1b[2Jz",
+			3,
+			["a", "b", "c", "z"],
+			[1, 0],
+		],
+		[
+			"ED 2 where the cursor is, which stays there",
+			"a\r\nb\r\nc\x1b[2Jz",
+			3,
+			["a", "b", "c", "", "", " z"],
+			[2, 2],
+		],
+		[
+			"ED 2 with the cursor placed by a scroll region (DECOM)",
+			"a\r\nb\r\nc\r\nd\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b[2Jz\x1b[Hq",
+			4,
+			["a", "b", "c", "d", "", "q", "  z"],
+			[1, 1],
+		],
+		[
+			"a second clear, of a blank screen",
+			"a\r\nb\x1b[H\x1b[2J\x1b[H\x1b[2Jz",
+			2,
+			["a", "b", "z"],
+			[1, 0],
+		],
+		[
+			"ED 0 not from home: part of the screen",
+			"a\r\nb\r\nc\x1b[2;1H\x1b[Jz",
+			0,
+			["a", "z"],
+			[1, 1],
+		],
+		[
+			"the history erased after (ED 3, `clear`)",
+			"a\r\nb\x1b[H\x1b[2J\x1b[3Jz",
+			0,
+			["z"],
+			[1, 0],
+		],
+		[
+			"the alternate screen, which has no history",
+			"a\r\nb\x1b[?1049h\x1b[Hx\r\ny\x1b[H\x1b[2J\x1b[?1049lz",
+			0,
+			["a", "bz"],
+			[2, 1],
+		],
+	])("keeps what tmux keeps: %s", (_, text, history, rows, [x, y]) => {
+		const expected = { history, rows, cursor: { x, y } };
+		expect(fed(text, Infinity)).toEqual(expected);
+		// Wherever the output is cut into chunks.
+		expect(fed(text, 1)).toEqual(expected);
+	});
+
+	it("drops a sequence cut in two with the screen it belonged to", () => {
+		const p = pane();
+		p.write(enc("a\x1b[2"));
+		p.reset();
+		p.write(enc("Jb"));
+		expect(kept(p).rows).toEqual(["Jb"]);
+		p.dispose();
 	});
 });
 

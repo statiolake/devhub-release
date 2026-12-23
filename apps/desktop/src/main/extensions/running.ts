@@ -1,42 +1,37 @@
 /**
- * Main's side of running extensions (`docs/editor-extensions.md`,
+ * Main's side of running extensions (`docs/extensions.md`,
  * "Activation and processes"): what the broker may run, the approval, and
  * the extension unpacked in a part's place. Main carries none of the
  * parts' messages.
  *
  * - **What may run** (`config`): each configured extension that is
- *   `enabled`, installed at its configured tag and allowed what that
- *   version asks for (`approvedFor`), with what the lock approved, its
+ *   `enabled` and stands as `installed` (`installedExtensions`: at its
+ *   configured tag, allowed what that version asks for, and holding nothing
+ *   another that runs has), with what the lock approved, its
  *   `hosts` grants and its settings over the manifest's defaults. One not
  *   installed or not allowed does not run and asks nothing: Settings ▸
  *   Extensions shows it with its Install or Allow (`service.ts`).
- * - **Delivery** (`deliver`): on this Mac a part runs from the unpacked
+ * - **Delivery** (`deliver`): on this machine a part runs from the unpacked
  *   directory; elsewhere the locked asset is unpacked by digest
  *   (`deliverExtension`).
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type {
 	BrokerConfig,
 	BrokerExtension,
 } from "../../ipc/extensionBroker.js";
-import {
-	describeProblems,
-	manifestRefusal,
-	otherApi,
-	parseHostGrants,
-} from "../../ipc/extensionManifest.js";
+import { parseHostGrants } from "../../model/extensions/capabilities.js";
 import type { Config } from "../../model/config.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { approvedFor } from "./approval.js";
-import { taskKeyConflict } from "./checks.js";
 import { deliverExtension } from "./deliver.js";
-import { readInstalledManifest, versionDirectory } from "./install.js";
+import { installedExtensions, keptAsset } from "./installed.js";
 import type { ExtensionLock } from "./lock.js";
 
 export interface RunningExtensionsOptions {
 	/** `<userData>/extensions`. */
 	readonly root: string;
+	/** Read when asked for: one that cannot be read is said then (`installedExtensions`). */
 	readonly lock: () => ExtensionLock;
 	readonly config: () => Config["extensions"];
 	/** This Mac's runtime id: a part there runs from the unpacked directory. */
@@ -44,13 +39,14 @@ export interface RunningExtensionsOptions {
 	readonly log: (line: string) => void;
 	/**
 	 * Why an enabled extension installed at its version does not run (its
-	 * directory gone, its manifest not this DevHub's), or `undefined` once
+	 * directory gone, its manifest not this DevHub's, another holding what
+	 * it takes), or `undefined` once
 	 * it runs or is not configured: a standing notice of the repository.
 	 */
 	readonly said: (repository: string, why: string | undefined) => void;
 	/**
 	 * The person's own commands (`userCommands.ts`), one more extension
-	 * that runs on this Mac alone; `undefined` with none.
+	 * that runs on this machine alone; `undefined` with none.
 	 */
 	readonly user?: () => BrokerExtension | undefined;
 }
@@ -73,61 +69,29 @@ export class RunningExtensions {
 	#runnable(): Map<string, Runnable> {
 		const found = new Map<string, Runnable>();
 		const notRunning = new Map<string, string>();
-		for (const [repository, configured] of Object.entries(
-			this.#options.config(),
+		const config = this.#options.config();
+		for (const [repository, stands] of installedExtensions(
+			this.#options.root,
+			this.#options.lock(),
+			config,
 		)) {
+			const configured = config[repository]!;
 			if (!configured.enabled) continue;
-			const entry = this.#options.lock().get(repository);
-			if (entry?.tag !== configured.version) continue;
-			const directory = versionDirectory(
-				this.#options.root,
-				repository,
-				entry.tag,
-				entry.sha256,
-			);
-			if (!existsSync(directory)) {
-				notRunning.set(
-					repository,
-					`${repository} ${entry.tag} は実行されません: ${directory} がありません。${entry.tag} をインストールし直してください`,
-				);
-				continue;
-			}
-			const read = readInstalledManifest(directory);
-			if (!read.ok) {
-				const subject = `${repository} ${entry.tag}`;
-				notRunning.set(
-					repository,
-					otherApi(read.problems) === undefined
-						? `${subject} は実行されません: ${describeProblems(read.problems)}`
-						: manifestRefusal(read.problems, subject),
-				);
-				continue;
-			}
-			const approved = approvedFor(entry, read.manifest);
-			// Not allowed yet: Settings ▸ Extensions shows it with its Allow.
-			if (approved === null) continue;
-			const keyConflict = taskKeyConflict(
-				{ repository, manifest: read.manifest },
-				[...found.values()].map(({ extension }) => extension),
-			);
-			if (keyConflict !== undefined) {
-				notRunning.set(
-					repository,
-					`${repository} ${entry.tag} は実行されません: ${keyConflict.message}`,
-				);
-				continue;
-			}
+			if ("problem" in stands) notRunning.set(repository, stands.problem);
+			// Not installed or not allowed yet: Settings ▸ Extensions shows it.
+			if (stands.state !== "installed") continue;
+			const { entry, manifest, approved, directory } = stands;
 			found.set(repository, {
 				extension: {
 					repository,
-					manifest: read.manifest,
+					manifest,
 					tag: entry.tag,
 					approved,
 					grants: [...parseHostGrants(configured.hosts).grants],
 					directory,
 					secrets: configured.secrets,
 				},
-				tgz: () => new Uint8Array(readFileSync(`${directory}.tgz`)),
+				tgz: () => new Uint8Array(readFileSync(keptAsset(directory))),
 				sha256: entry.sha256,
 			});
 		}
@@ -137,7 +101,7 @@ export class RunningExtensions {
 			found.set(user.repository, {
 				extension: user,
 				tgz: () => {
-					throw new Error("the person's commands run on this Mac only");
+					throw new Error("the person's commands run on this machine only");
 				},
 				sha256: user.tag,
 			});

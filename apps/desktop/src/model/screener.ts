@@ -7,12 +7,13 @@
  * CLI's one-shot mode (`main/orchestrator/oneShot.ts`), any other as a GUI
  * session (`main/orchestrator/quickAsk.ts`). It sees only what the escalation
  * carries — its kind, title, body, buttons, links and how many files are
- * attached — and judges it by `SCREENER_CRITERIA` (`model/ruleCards.ts`):
+ * attached — and the facts DevHub read of its task (its steps, its Issue
+ * and pull requests), and judges it by `SCREENER_CRITERIA` (`model/ruleCards.ts`):
  * back to its raiser, straight to the master, or to the leader. In the
- * same reply it summarises the escalation (statiolake/project-items#304):
+ * same reply it summarises the escalation:
  * kept on it (`Escalation.summary`), never shown to the person, it is
  * what the main leader is told the escalation was when the master
- * answers it (`OrchestratorService.#sendLeaderCopy`).
+ * answers it (`AnswerCopies.#sendLeaderCopy`).
  *
  * Pure: the question and the reading of its reply.
  */
@@ -29,6 +30,7 @@ import {
   SCREENER_ORDER,
 } from "./ruleCards.js";
 import { STEP_FACTS_NAME, concernsBlock } from "./escalationBrief.js";
+import { bothRead, type Reason } from "./refusal.js";
 
 /** The label of the summary section of the screener's reply. */
 const SUMMARY_LABEL = "要約:";
@@ -48,15 +50,16 @@ export type ScreenedText = Pick<
 
 /**
  * The screener's question about `escalation`, `attachments` files with it,
- * its task's step facts (`steps`, `stepFactsLine`: said in every case, so
- * criterion 4 is never guessed at) and what DevHub's pre-checks found
+ * the facts of its task (`facts`: `stepFactsLine` and `cardFactsLine`, said
+ * in every case, so neither criterion 4 nor what exists already is guessed
+ * at) and what DevHub's pre-checks found
  * (`concerns`, `model/escalationBrief.ts`): put to it to weigh with the
  * rest, never a verdict of their own.
  */
 export function screenerPrompt(
   escalation: ScreenedText,
   attachments: number,
-  steps: string,
+  facts: readonly string[],
   concerns: readonly string[] = [],
 ): string {
   const { selfContained, worth, toMaster, stepless } = SCREENER_CRITERIA;
@@ -95,7 +98,7 @@ export function screenerPrompt(
           "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる: その通知 (CI の失敗、レビューのスレッド、作業が止まっている等) はメンバーの次の一手で消せるものではないか。メンバーが「自分のせいではない」「することがない」と取り違えているだけなら return で正しい一手を返す。本当に対応できない・不要な通知 (外の都合で長く続く、タスクと関係がない) で、止めてよいかがマスターにしか決められないときだけ master に上げる。リーダーが決められるなら leader。",
         ]),
     "",
-    steps,
+    ...facts,
     ...(concerns.length === 0 ? [] : ["", concernsBlock(concerns)]),
     "",
     `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。3 行目に「${SUMMARY_LABEL}」とだけ書き、4 行目から 3 行以内でこのエスカレーションの要約を日本語で: マスターに何を決めてほしいか、その拠り所 (効いている事実)、選択肢。要約は判定によらず必ず書く。ほかには何も書かない。`,
@@ -136,7 +139,7 @@ export type ScreenerReply =
       /** The escalation, summarised for the main leader (`Escalation.summary`). */
       readonly summary: string;
     }
-  | { readonly kind: "unreadable"; readonly why: string };
+  | { readonly kind: "unreadable"; readonly reason: Reason };
 
 /**
  * The reply read: its first line one verdict word (Markdown emphasis,
@@ -152,7 +155,10 @@ export function screenerReplyOf(reply: string): ScreenerReply {
     .filter((line) => line !== "");
   const [first, ...rest] = lines;
   if (first === undefined)
-    return { kind: "unreadable", why: "スクリーナーが何も答えなかった" };
+    return {
+      kind: "unreadable",
+      reason: bothRead("スクリーナーが何も答えなかった"),
+    };
   const word = first
     .replace(/[*`"'「」]/gu, "")
     .replace(/[:：。.]$/u, "")
@@ -161,14 +167,20 @@ export function screenerReplyOf(reply: string): ScreenerReply {
   if (!isScreenerVerdict(word))
     return {
       kind: "unreadable",
-      why: `スクリーナーの答えの 1 行目が判定 (${SCREENER_VERDICTS.join(" / ")}) でない: ${JSON.stringify(first.slice(0, 80))}`,
+      reason: {
+        message: `スクリーナーの答えの 1 行目が判定 (${SCREENER_VERDICTS.join(" / ")}) でない: ${JSON.stringify(first.slice(0, 80))}`,
+        shown: "スクリーナーの答えに判定がありませんでした",
+      },
     };
   const label = rest.findIndex((line) => summaryHead(line) !== undefined);
   const reason = (label === -1 ? rest : rest.slice(0, label)).join(" ").trim();
   if (reason === "")
     return {
       kind: "unreadable",
-      why: `スクリーナーが ${word} の理由を書かなかった`,
+      reason: {
+        message: `スクリーナーが ${word} の理由を書かなかった`,
+        shown: "スクリーナーが判定の理由を書きませんでした",
+      },
     };
   const summary =
     label === -1
@@ -180,7 +192,7 @@ export function screenerReplyOf(reply: string): ScreenerReply {
   if (summary === "")
     return {
       kind: "unreadable",
-      why: "スクリーナーがエスカレーションの要約を書かなかった",
+      reason: bothRead("スクリーナーがエスカレーションの要約を書かなかった"),
     };
   return { kind: "verdict", verdict: word, reason, summary };
 }
@@ -195,12 +207,12 @@ function summaryHead(line: string): string | undefined {
   return match === null ? undefined : (match[1] ?? "").trim();
 }
 
-/** Who released an escalation the screener sent straight to the master (`Escalation.screened.by`). */
+/** Who released an escalation the screener sent straight to the master (`Screening.released`). */
 export const SCREENER_BY = "screener";
 
 /**
  * The release note of an escalation the screener sent straight to the
- * master (`Escalation.screened.reason`): its reason is one fact, kept on
+ * master (`Screening.released`): its reason is one fact, kept on
  * the screener's verdict (`Escalation.screener.reason`) — the board, the
  * CLI and the log read it there.
  */
@@ -209,7 +221,7 @@ export const SCREENER_RELEASE_NOTE =
 
 /**
  * The release note of the leader's own escalation put on the board because
- * the screener gave no verdict (`OrchestratorService.#screened`): the
+ * the screener gave no verdict (`Screening.#screened`): the
  * leader judged it the master's when it raised it, and the failure, with
  * why, is on the screener's record (`Escalation.screener`), said on its row.
  */

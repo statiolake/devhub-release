@@ -1,5 +1,5 @@
 /**
- * The Editor's pickers' candidates (`docs/editor-tasks.md` P1, P2): what
+ * The Editor's pickers' candidates: what
  * each source lists, and how one is named. Listing, ranking, the order and
  * the selection are the one picker's (`model/picker.ts`, drawn by
  * `shell/components/shell/Picker.tsx`); `pickers.ts` feeds it the search's
@@ -7,15 +7,16 @@
  *
  * - **files** and **buffers** are ranked by the one scorer, a path's
  *   basename first.
- * - **grep**'s items are the search's own results for the query, in its
- *   order: nothing is filtered (`ordered`).
+ * - **grep**'s items are the search's own results for the query, by path:
+ *   nothing is filtered (`ordered`).
  */
 
 import type { BufferNumber } from "../../session/model";
 
 export type PickerSource = "files" | "buffers" | "grep" | "symbols";
 
-export type PickerItem =
+/** One of what a source lists. */
+export type FoundItem =
   /** A file of the Workspace's folder, `path` relative to it. */
   | { readonly kind: "file"; readonly path: string }
   /** A buffer: `name` as `:ls` gives it, `path` its file's absolute path when it has one. */
@@ -26,11 +27,6 @@ export type PickerItem =
       readonly path?: string;
       readonly modified: boolean;
     }
-  /**
-   * A grep match: `path` relative to the folder, the 1-based line, and the
-   * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
-   * not known).
-   */
   /**
    * A symbol of the buffer (`gO`, `symbols.ts`): LSP's kind by name, the
    * containers' names, the position of its name (UTF-16 column, 1-based) and
@@ -46,6 +42,11 @@ export type PickerItem =
       readonly column: number;
       readonly path: string;
     }
+  /**
+   * A grep match: `path` relative to the folder, the 1-based line, and the
+   * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
+   * not known).
+   */
   | {
       readonly kind: "match";
       readonly path: string;
@@ -66,7 +67,7 @@ export interface PickerStatus {
 }
 
 /** What identifies an item across batches and rankings. */
-export function itemKey(item: PickerItem): string {
+export function itemKey(item: FoundItem): string {
   switch (item.kind) {
     case "file":
       return `f:${item.path}`;
@@ -77,24 +78,4 @@ export function itemKey(item: PickerItem): string {
     case "symbol":
       return `s:${String(item.line)}:${String(item.column)}:${item.name}`;
   }
-}
-
-/** The text the fuzzy matcher reads. */
-export function itemText(item: PickerItem): string {
-  switch (item.kind) {
-    case "file":
-      return item.path;
-    case "buffer":
-      return item.name;
-    case "match":
-      return item.text;
-    case "symbol":
-      return item.name;
-  }
-}
-
-/** The base name and the folder of a path (`"a/b/c.ts"` → `["c.ts", "a/b"]`). */
-export function splitPath(path: string): readonly [string, string] {
-  const at = path.lastIndexOf("/");
-  return at < 0 ? [path, ""] : [path.slice(at + 1), path.slice(0, at)];
 }

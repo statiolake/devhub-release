@@ -18,10 +18,13 @@
  * is a page by the same rule: opening it again brings its tab forward.
  */
 
+import { isWebAddress } from "../../model/outsideLinks.js";
+import type { BrowserContainer } from "../../model/browserContainer.js";
+
 /** A tab as the rule sees it: its container and the address it shows. */
 export interface ReusableTab {
 	readonly id: number;
-	readonly container: number;
+	readonly container: BrowserContainer;
 	/** The page it shows or is loading; "" for none yet. */
 	readonly url: string;
 }
@@ -47,12 +50,7 @@ export function samePageKey(url: string): string | undefined {
 	} catch {
 		return undefined;
 	}
-	if (
-		parsed.protocol !== "http:" &&
-		parsed.protocol !== "https:" &&
-		parsed.protocol !== "file:"
-	)
-		return undefined;
+	if (!isWebAddress(parsed) && parsed.protocol !== "file:") return undefined;
 	parsed.hash = "";
 	if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/"))
 		parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
@@ -78,12 +76,13 @@ export function linkTabAction(
 	tabs: readonly ReusableTab[],
 	activeId: number | undefined,
 	url: string,
-	container: number,
+	container: BrowserContainer,
 ): LinkTabAction {
 	const key = samePageKey(url);
 	if (key === undefined) return { kind: "open" };
 	const matches = tabs.filter(
-		(tab) => tab.container === container && samePageKey(tab.url) === key,
+		(tab) =>
+			tab.container.number === container.number && samePageKey(tab.url) === key,
 	);
 	const tab = matches.find((one) => one.id === activeId) ?? matches[0];
 	if (tab === undefined) return { kind: "open" };

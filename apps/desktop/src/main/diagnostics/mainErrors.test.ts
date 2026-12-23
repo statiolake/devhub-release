@@ -18,6 +18,7 @@ import {
 	StartupRefusal,
 	UNCAUGHT_TITLE,
 } from "./mainErrors.js";
+import { Refusal } from "../../model/refusal.js";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -134,6 +135,25 @@ describe("an error main did not catch", () => {
 			"box the file is refused: state.json: why",
 			"exit 1",
 		]);
+	});
+
+	it("shows any refusal's own sentence, and logs its own words with the stack", () => {
+		const logged = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const box = vi.fn();
+		exitWithError(
+			STARTUP_FAILED_TITLE,
+			new Refusal("x.json was not opened: EISDIR", "x.json を開けません。"),
+			{ showErrorBox: box, exit: () => undefined },
+		);
+		expect(box).toHaveBeenCalledWith(
+			STARTUP_FAILED_TITLE,
+			"x.json を開けません。",
+		);
+		expect(String(logged.mock.calls[0]?.[0])).toMatch(
+			/x\.json was not opened: EISDIR\n\s+at /u,
+		);
 	});
 
 	it("exits even when the box itself fails", () => {

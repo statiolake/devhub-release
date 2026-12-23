@@ -12,11 +12,16 @@
  * recolours DevHub at once.
  */
 
+import type { AppearanceConfig } from "../../model/configTables/appearance.js";
+
 /** What Electron's `nativeTheme.themeSource` accepts. */
 type ThemeSource = "system" | "light" | "dark";
 
+/** What `appearance.mode` may be: the settings' own list. */
+type Mode = AppearanceConfig["mode"];
+
 /** What DevHub tells Electron, for each appearance it can be asked for. */
-const THEME_SOURCE: Readonly<Record<string, ThemeSource>> = {
+const THEME_SOURCE: Readonly<Record<Mode, ThemeSource>> = {
 	// `system` is the only value under which Electron reports the real OS.
 	auto: "system",
 	light: "light",
@@ -25,7 +30,7 @@ const THEME_SOURCE: Readonly<Record<string, ThemeSource>> = {
 
 export class AppearanceMode {
 	private write: ((value: ThemeSource) => void) | undefined;
-	private mode = "auto";
+	private mode: Mode = "auto";
 
 	/**
 	 * Take ownership of Electron's `nativeTheme.themeSource`: from here on,
@@ -66,25 +71,16 @@ export class AppearanceMode {
 	 * assigning `themeSource` makes Electron fire `nativeTheme`'s `updated`
 	 * event, and that is what carries the new appearance into each workbench and
 	 * back out to the shell's chrome.
-	 *
-	 * An unknown mode is a broken invariant rather than something to work
-	 * around. The config loader rejects anything but these three, so arriving
-	 * here with a fourth means the two lists have drifted apart, and the useful
-	 * thing to do is say so where it happened.
 	 */
-	apply(mode: string): void {
-		const source = THEME_SOURCE[mode];
-		if (source === undefined) {
-			throw new Error(`DevHub has no appearance called ${mode}`);
-		}
+	apply(mode: Mode): void {
 		this.mode = mode;
 		// Before `ownNativeTheme()` there is nothing to write to. Remembering
 		// the answer is enough: taking ownership applies the latest one.
-		this.write?.(source);
+		this.write?.(THEME_SOURCE[mode]);
 	}
 
 	/** The appearance DevHub is running in. */
-	current(): string {
+	current(): Mode {
 		return this.mode;
 	}
 }

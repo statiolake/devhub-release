@@ -1,6 +1,10 @@
+import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
+import { heldMachines } from "../runtime/machineHolds.js";
 import { SessionSweeper, sweepAccounting, sweepPlan } from "./sessionSweep.js";
-import { freshState, heldAgentIds } from "../../model/persistence.js";
+import { freshState } from "../../model/stateRecord.js";
+import { heldAgentIds } from "../../model/snapshotKeys.js";
+import { refuseEnding, toAdopt } from "../terminal/owner.js";
 import { portFailure } from "../terminal/ports.js";
 import type {
 	AgentHostFiles,
@@ -9,7 +13,7 @@ import type {
 	SweepAdapter,
 } from "./sessionSweep.js";
 import type { MarkedSession, OwnedSessionRecord } from "../terminal/ports.js";
-import type { RuntimeId } from "../runtime/runtime.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const WORKSPACE_ONE = "11111111-1111-4111-8111-111111111111";
 const WORKSPACE_TWO = "22222222-2222-4222-8222-222222222222";
@@ -59,12 +63,12 @@ const SCRATCH: OwnedSessionRecord = {
 function accounting(
 	workspaces: readonly string[],
 	agents: readonly string[],
-	terminals: readonly string[] = [],
+	whole = true,
 ): SweepAccounting {
 	return {
+		whole,
 		workspaces: new Set(workspaces),
 		agents: new Set(agents),
-		terminals: new Set(terminals),
 	};
 }
 
@@ -106,12 +110,14 @@ class FakeMachine implements SweepAdapter {
 	}
 
 	async closeMarkedSession(record: OwnedSessionRecord): Promise<void> {
+		// As the runtime's (`OwnedSessions`): the server's own session never,
+		// and one that is gone already done.
+		if (record.kind === "pty-session") throw portFailure("conflict");
 		const found = this.marked.find(
 			(one) => one.record.sessionName === record.sessionName,
 		);
-		// As the runtime's: only while it carries this DevHub's id.
-		if (found !== undefined && found.owner !== this.owner)
-			throw new Error(`${record.sessionName} is not this DevHub's`);
+		if (found === undefined) return;
+		refuseEnding(record.sessionName, found.owner, this.owner);
 		this.killed.push(record.sessionName);
 		this.marked = this.marked.filter(
 			(one) => one.record.sessionName !== record.sessionName,
@@ -119,11 +125,18 @@ class FakeMachine implements SweepAdapter {
 	}
 
 	async adoptMarkedSession(record: OwnedSessionRecord): Promise<void> {
+		if (record.kind === "pty-session") return;
+		const found = this.marked.find(
+			(one) => one.record.sessionName === record.sessionName,
+		);
+		if (
+			found === undefined ||
+			!toAdopt(record.sessionName, found.owner, this.owner)
+		)
+			return;
 		this.adopted.push(record.sessionName);
 		this.marked = this.marked.map((one) =>
-			one.record.sessionName === record.sessionName && one.owner === undefined
-				? { ...one, owner: this.owner }
-				: one,
+			one === found ? { ...one, owner: this.owner } : one,
 		);
 	}
 }
@@ -144,27 +157,27 @@ class FakeHostFiles implements AgentHostFiles {
 }
 
 class FakeWorld implements SessionSweepWorld {
-	readonly adapters = new Map<RuntimeId, FakeMachine>();
-	readonly hostFiles = new Map<RuntimeId, FakeHostFiles>();
-	remembered_: string[] = [];
-	workspaceMachines_: RuntimeId[] = ["local"];
+	readonly adapters = new Map<MachineId, FakeMachine>();
+	readonly hostFiles = new Map<MachineId, FakeHostFiles>();
+	remembered_: MachineId[] = [];
+	workspaceMachines_: MachineId[] = [THIS_MACHINE];
 	accounted_: SweepAccounting = accounting([], []);
-	readonly forgotten: RuntimeId[] = [];
-	readonly postponements: [RuntimeId, string | undefined][] = [];
-	readonly asked: RuntimeId[] = [];
-	readonly hanging = new Set<RuntimeId>();
+	readonly forgotten: MachineId[] = [];
+	readonly postponements: [MachineId, string | undefined][] = [];
+	readonly asked: MachineId[] = [];
+	readonly hanging = new Set<MachineId>();
 	/** Hosts that would ask for a Tailscale sign-in to be opened. */
-	readonly checked = new Set<RuntimeId>();
-	readonly openedQuietly: RuntimeId[] = [];
+	readonly checked = new Set<MachineId>();
+	readonly openedQuietly: MachineId[] = [];
 
-	async opensQuietly(machine: RuntimeId): Promise<boolean> {
+	async opensQuietly(machine: MachineId): Promise<boolean> {
 		this.openedQuietly.push(machine);
 		if (this.checked.has(machine)) return false;
 		const found = this.adapters.get(machine);
 		return found !== undefined && found.unreachable === undefined;
 	}
 
-	async adapterFor(machine: RuntimeId): Promise<SweepAdapter> {
+	async adapterFor(machine: MachineId): Promise<SweepAdapter> {
 		this.asked.push(machine);
 		if (this.hanging.has(machine)) return new Promise(() => undefined);
 		const found = this.adapters.get(machine);
@@ -173,7 +186,7 @@ class FakeWorld implements SessionSweepWorld {
 		return found;
 	}
 
-	async hostFilesFor(machine: RuntimeId): Promise<AgentHostFiles> {
+	async hostFilesFor(machine: MachineId): Promise<AgentHostFiles> {
 		let files = this.hostFiles.get(machine);
 		if (!files) {
 			files = new FakeHostFiles();
@@ -186,25 +199,25 @@ class FakeWorld implements SessionSweepWorld {
 		return this.accounted_;
 	}
 
-	workspaceMachines(): readonly RuntimeId[] {
+	workspaceMachines(): readonly MachineId[] {
 		return this.workspaceMachines_;
 	}
 
-	remembered(): readonly string[] {
+	remembered(): readonly MachineId[] {
 		return this.remembered_;
 	}
 
-	forget(machine: RuntimeId): void {
+	forget(machine: MachineId): void {
 		this.forgotten.push(machine);
 		this.remembered_ = this.remembered_.filter((one) => one !== machine);
 	}
 
-	postponed(machine: RuntimeId, reason: string | undefined): void {
+	postponed(machine: MachineId, reason: string | undefined): void {
 		this.postponements.push([machine, reason]);
 	}
 
-	readonly strayReports: [RuntimeId, string[]][] = [];
-	strays(machine: RuntimeId, sessions: readonly MarkedSession[]): void {
+	readonly strayReports: [MachineId, string[]][] = [];
+	strays(machine: MachineId, sessions: readonly MarkedSession[]): void {
 		this.strayReports.push([
 			machine,
 			sessions.map((one) => one.record.sessionName),
@@ -226,13 +239,10 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 			temporary_name: "Codex",
 			status: "waiting" as const,
 			unread: { kind: "none" as const },
-			runtime_health: "healthy" as const,
-			control_state: { kind: "idle" as const },
 		});
 		state.workspaces = [
 			{
 				workspace_id: WORKSPACE_ONE,
-				selected_path: "/w",
 				canonical_path: "/w",
 				pinned: false,
 				lifecycle: { kind: "available" },
@@ -255,11 +265,11 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 		const held = heldAgentIds(heldState());
 		expect(held).toEqual([AGENT_TWO]);
 		expect(
-			unaccountedSessions(sessions, sweepAccounting(model, [], held)),
+			unaccountedSessions(sessions, sweepAccounting(model, held, true)),
 		).toEqual([]);
 		// Without it, its session is one nothing accounts for.
 		expect(
-			unaccountedSessions(sessions, sweepAccounting(model, [], [])).map(
+			unaccountedSessions(sessions, sweepAccounting(model, [], true)).map(
 				(session) => session.sessionName,
 			),
 		).toEqual([`ag-${AGENT_TWO}`]);
@@ -268,23 +278,57 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 	it("keeps its session and host files through a sweep", async () => {
 		const world = new FakeWorld();
 		world.adapters.set(
-			"local",
+			THIS_MACHINE,
 			new FakeMachine([agentSession(AGENT_TWO, WORKSPACE_ONE)]),
 		);
-		world.hostFiles.set("local", new FakeHostFiles([AGENT_TWO]));
-		// What `appController` accounts with: the model's, the launching, and
-		// the held ones of its state.
-		world.accounted_ = sweepAccounting(model, [], heldAgentIds(heldState()));
-		await new SessionSweeper(world).sweep("local");
-		expect(world.adapters.get("local")!.killed).toEqual([]);
-		expect(world.hostFiles.get("local")!.removed).toEqual([]);
+		world.hostFiles.set(THIS_MACHINE, new FakeHostFiles([AGENT_TWO]));
+		// What `appController` accounts with: the model's, and the held ones of
+		// its state.
+		world.accounted_ = sweepAccounting(model, heldAgentIds(heldState()), true);
+		await new SessionSweeper(world).sweep(THIS_MACHINE);
+		expect(world.adapters.get(THIS_MACHINE)!.killed).toEqual([]);
+		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([]);
 	});
 
-	it("accounts for an Agent being launched, and takes every terminal session", () => {
-		const accounted = sweepAccounting(model, [AGENT_TWO], []);
-		expect([...accounted.agents].sort()).toEqual([AGENT_ONE, AGENT_TWO]);
+	it("closes and removes nothing in a run that did not begin from the last state saved, and goes on asking that machine", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const world = new FakeWorld();
+		world.workspaceMachines_ = [];
+		world.adapters.set(
+			THIS_MACHINE,
+			new FakeMachine([SCRATCH, agentSession(AGENT_TWO, WORKSPACE_TWO)]),
+		);
+		world.hostFiles.set(THIS_MACHINE, new FakeHostFiles([AGENT_TWO]));
+		world.accounted_ = accounting([], [], false);
+		await new SessionSweeper(world).sweep(THIS_MACHINE);
+		expect(world.adapters.get(THIS_MACHINE)!.killed).toEqual([]);
+		expect(world.adapters.get(THIS_MACHINE)!.adopted).toEqual([]);
+		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([]);
+		expect(world.forgotten).toEqual([]);
+		// The next run knows, and takes them.
+		world.accounted_ = accounting([], []);
+		await new SessionSweeper(world).sweep(THIS_MACHINE);
+		expect(world.adapters.get(THIS_MACHINE)!.killed).toHaveLength(2);
+		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([AGENT_TWO]);
+		vi.restoreAllMocks();
+	});
+
+	it("takes every terminal session", () => {
+		const accounted = sweepAccounting(model, [], true);
+		expect([...accounted.agents]).toEqual([AGENT_ONE]);
 		expect([...accounted.workspaces]).toEqual([WORKSPACE_ONE]);
-		expect(accounted.terminals.size).toBe(0);
+		const terminal: OwnedSessionRecord = {
+			kind: "terminal",
+			terminalId: AGENT_ONE,
+			workspaceId: WORKSPACE_ONE,
+			sessionName: `tm-${AGENT_ONE}`,
+		};
+		expect(
+			unaccountedSessions(
+				[workspaceSession(WORKSPACE_ONE), terminal],
+				accounted,
+			),
+		).toEqual([terminal]);
 	});
 });
 
@@ -318,26 +362,6 @@ describe("which owned sessions nothing accounts for", () => {
 			"devhub-scratch",
 			`ws-${WORKSPACE_TWO.slice(0, 20)}`,
 			`ag-${AGENT_TWO}`,
-		]);
-	});
-
-	it("keeps a pane terminal its Workspace lists, and reaps one nothing lists", () => {
-		const terminal = (terminalId: string): OwnedSessionRecord => ({
-			kind: "terminal",
-			terminalId,
-			workspaceId: WORKSPACE_ONE,
-			sessionName: `tm-${terminalId}`,
-		});
-		const stray = unaccountedSessions(
-			[
-				workspaceSession(WORKSPACE_ONE),
-				terminal(AGENT_ONE),
-				terminal(AGENT_TWO),
-			],
-			accounting([WORKSPACE_ONE], [], [AGENT_ONE]),
-		);
-		expect(stray.map((session) => session.sessionName)).toEqual([
-			`tm-${AGENT_TWO}`,
 		]);
 	});
 });
@@ -417,11 +441,11 @@ describe("whose sessions a sweep may close", () => {
 			mine(agentSession(AGENT_ONE, WORKSPACE_ONE)),
 			theirs(agentSession(AGENT_TWO, WORKSPACE_TWO)),
 		];
-		world.adapters.set("ssh:example", host);
-		world.workspaceMachines_ = ["local", "ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
 		// Neither Agent is in this profile's model any more.
 		world.accounted_ = accounting([], []);
-		await new SessionSweeper(world).sweep("ssh:example");
+		await new SessionSweeper(world).sweep(machineOfHost("example"));
 		expect(host.killed).toEqual([`ag-${AGENT_ONE}`]);
 		expect(host.sessions.map((one) => one.sessionName)).toEqual([
 			`ag-${AGENT_TWO}`,
@@ -433,15 +457,15 @@ describe("whose sessions a sweep may close", () => {
 		const world = new FakeWorld();
 		const local = new FakeMachine([]);
 		local.marked = [before(agentSession(AGENT_ONE, WORKSPACE_ONE))];
-		world.adapters.set("local", local);
+		world.adapters.set(THIS_MACHINE, local);
 		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 		const sweeper = new SessionSweeper(world);
-		await sweeper.sweep("local");
+		await sweeper.sweep(THIS_MACHINE);
 		expect(local.adopted).toEqual([`ag-${AGENT_ONE}`]);
 		expect(local.killed).toEqual([]);
 		// Adopted, it is this DevHub's: once the Agent is gone, it is closed.
 		world.accounted_ = accounting([WORKSPACE_ONE], []);
-		await sweeper.sweep("local");
+		await sweeper.sweep(THIS_MACHINE);
 		expect(local.killed).toEqual([`ag-${AGENT_ONE}`]);
 	});
 });
@@ -453,11 +477,11 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 			workspaceSession(WORKSPACE_TWO),
 			agentSession(AGENT_TWO, WORKSPACE_TWO),
 		]);
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
 		// The Workspace that was on it has been closed, so the machine is only
 		// in the persisted set — which is the whole case this exists for.
-		world.remembered_ = ["ssh:example"];
+		world.remembered_ = [machineOfHost("example")];
 
 		await new SessionSweeper(world).sweepAll();
 
@@ -476,9 +500,9 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 			workspaceSession(WORKSPACE_ONE),
 			agentSession(AGENT_ONE, WORKSPACE_ONE),
 		]);
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.workspaceMachines_ = ["local", "ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
 		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 
 		await new SessionSweeper(world).sweepAll();
@@ -496,9 +520,9 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		// wrong about it.
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.remembered_ = ["ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.remembered_ = [machineOfHost("example")];
 
 		await new SessionSweeper(world).sweepAll();
 
@@ -507,9 +531,9 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 
 	it("drops a machine that came up clean and has no Workspace left", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("ssh:example", new FakeMachine([]));
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.remembered_ = ["ssh:example"];
+		world.adapters.set(machineOfHost("example"), new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.remembered_ = [machineOfHost("example")];
 
 		await new SessionSweeper(world).sweepAll();
 
@@ -519,7 +543,7 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 
 	it("keeps this Mac even when it is clean, because a Workspace is always on it", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
 
 		await new SessionSweeper(world).sweepAll();
 
@@ -529,11 +553,11 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	it("leaves a host no Workspace is on pending when it would ask for a sign-in, and sweeps it when it connects", async () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.remembered_ = ["ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.remembered_ = [machineOfHost("example")];
 		// No master up, and Tailscale would hold a connection for a check.
-		world.checked.add("ssh:example");
+		world.checked.add(machineOfHost("example"));
 		const sweeper = new SessionSweeper(world);
 
 		await sweeper.sweepAll();
@@ -545,19 +569,54 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		expect(sweeper.pending).toEqual(["ssh:example"]);
 		expect(world.forgotten).toEqual([]);
 
-		world.checked.delete("ssh:example");
-		sweeper.machineCameBack("ssh:example");
-		await sweeper.sweep("ssh:example");
+		world.checked.delete(machineOfHost("example"));
+		sweeper.machineCameBack(machineOfHost("example"));
+		await sweeper.sweep(machineOfHost("example"));
 
 		expect(host.killed).toEqual([`ws-${WORKSPACE_TWO.slice(0, 20)}`]);
 		expect(sweeper.pending).toEqual([]);
 	});
 
+	it("is on a machine no Workspace is on until it has swept it, and says so", async () => {
+		const world = new FakeWorld();
+		const host = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.remembered_ = [machineOfHost("example")];
+		const sweeper = new SessionSweeper(world);
+
+		const swept = sweeper.sweepAll();
+		// While it is opened, and then while its sessions are listed.
+		expect(heldMachines()).toEqual(["ssh:example"]);
+		const list = vi.spyOn(host, "markedSessions");
+		list.mockImplementation(async () => {
+			expect(heldMachines()).toEqual(["ssh:example"]);
+			return [];
+		});
+		await swept;
+		expect(list).toHaveBeenCalled();
+		list.mockRestore();
+		expect(heldMachines()).toEqual([]);
+
+		// Not opened, it is not on it any more either.
+		world.checked.add(machineOfHost("example"));
+		world.remembered_ = [machineOfHost("example")];
+		await sweeper.sweepAll();
+		expect(sweeper.pending).toEqual(["ssh:example"]);
+		expect(heldMachines()).toEqual([]);
+
+		// One with a Workspace on it is held by that alone.
+		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
+		const again = sweeper.sweep(machineOfHost("example"));
+		expect(heldMachines()).toEqual([]);
+		await again;
+	});
+
 	it("opens a machine a Workspace is on as it is, not quietly", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.adapters.set("ssh:example", new FakeMachine([]));
-		world.workspaceMachines_ = ["local", "ssh:example"];
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.adapters.set(machineOfHost("example"), new FakeMachine([]));
+		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
 		await new SessionSweeper(world).sweepAll();
 		expect(world.openedQuietly).toEqual([]);
 		expect([...world.asked].sort()).toEqual(["local", "ssh:example"]);
@@ -566,10 +625,10 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	it("is not held up by a machine that does not answer", async () => {
 		const world = new FakeWorld();
 		const local = new FakeMachine([SCRATCH]);
-		world.adapters.set("local", local);
-		world.workspaceMachines_ = ["ssh:waiting", "local"];
+		world.adapters.set(THIS_MACHINE, local);
+		world.workspaceMachines_ = [machineOfHost("waiting"), THIS_MACHINE];
 		// A host waiting on a sign-in: its adapter does not come back.
-		world.hanging.add("ssh:waiting");
+		world.hanging.add(machineOfHost("waiting"));
 		const sweeper = new SessionSweeper(world);
 
 		void sweeper.sweepAll();
@@ -582,9 +641,9 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
 		host.unreachable = "ssh: connect to host example port 22: Host is down";
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.workspaceMachines_ = ["local", "ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
 		world.accounted_ = accounting([], []);
 		const sweeper = new SessionSweeper(world);
 
@@ -595,8 +654,8 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		expect(world.forgotten).toEqual([]);
 
 		host.unreachable = undefined;
-		sweeper.machineCameBack("ssh:example");
-		await sweeper.sweep("ssh:example");
+		sweeper.machineCameBack(machineOfHost("example"));
+		await sweeper.sweep(machineOfHost("example"));
 
 		expect(host.killed).toEqual([`ws-${WORKSPACE_TWO.slice(0, 20)}`]);
 		expect(sweeper.pending).toEqual([]);
@@ -605,10 +664,10 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	it("ignores a machine coming back that nothing is waiting on", async () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
-		world.adapters.set("ssh:example", host);
+		world.adapters.set(machineOfHost("example"), host);
 		const sweeper = new SessionSweeper(world);
 
-		sweeper.machineCameBack("ssh:example");
+		sweeper.machineCameBack(machineOfHost("example"));
 		await Promise.resolve();
 
 		expect(host.listings).toBe(0);
@@ -618,9 +677,9 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
 		host.adapterAvailable = false;
-		world.adapters.set("ssh:example", host);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.remembered_ = ["ssh:example"];
+		world.adapters.set(machineOfHost("example"), host);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
+		world.remembered_ = [machineOfHost("example")];
 
 		await new SessionSweeper(world).sweepAll();
 
@@ -631,28 +690,21 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	it("asks every machine even when one of them fails", async () => {
 		const world = new FakeWorld();
 		const good = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
-		world.adapters.set("ssh:good", good);
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
+		world.adapters.set(machineOfHost("good"), good);
+		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
 		// `ssh:bad` has no adapter at all, which is a machine that cannot be
 		// reached.
-		world.workspaceMachines_ = ["local", "ssh:bad", "ssh:good"];
+		world.workspaceMachines_ = [
+			THIS_MACHINE,
+			machineOfHost("bad"),
+			machineOfHost("good"),
+		];
 		const sweeper = new SessionSweeper(world);
 
 		await sweeper.sweepAll();
 
 		expect(good.killed).toEqual([`ws-${WORKSPACE_TWO.slice(0, 20)}`]);
 		expect(sweeper.pending).toEqual(["ssh:bad"]);
-	});
-
-	it("skips a persisted name that spells no machine, and sweeps the rest", async () => {
-		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([SCRATCH]));
-		world.remembered_ = ["not a machine"];
-		const sweeper = new SessionSweeper(world);
-
-		expect(sweeper.machines()).toEqual(["local"]);
-		await sweeper.sweepAll();
-		expect(sweeper.pending).toEqual([]);
 	});
 });
 
@@ -666,34 +718,39 @@ describe("sweeping the GUI Agents' host files", () => {
 	it("removes the directory of an Agent nothing accounts for, and keeps the rest", async () => {
 		const world = new FakeWorld();
 		world.adapters.set(
-			"local",
+			THIS_MACHINE,
 			new FakeMachine([agentSession(AGENT_TWO, WORKSPACE_ONE)]),
 		);
-		world.hostFiles.set("local", new FakeHostFiles([AGENT_ONE, AGENT_TWO]));
+		world.hostFiles.set(
+			THIS_MACHINE,
+			new FakeHostFiles([AGENT_ONE, AGENT_TWO]),
+		);
 		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 
-		await new SessionSweeper(world).sweep("local");
+		await new SessionSweeper(world).sweep(THIS_MACHINE);
 
-		expect(world.adapters.get("local")!.killed).toEqual([`ag-${AGENT_TWO}`]);
-		expect(world.hostFiles.get("local")!.removed).toEqual([AGENT_TWO]);
-		expect(world.hostFiles.get("local")!.directories).toEqual([AGENT_ONE]);
+		expect(world.adapters.get(THIS_MACHINE)!.killed).toEqual([
+			`ag-${AGENT_TWO}`,
+		]);
+		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([AGENT_TWO]);
+		expect(world.hostFiles.get(THIS_MACHINE)!.directories).toEqual([AGENT_ONE]);
 	});
 
 	it("does not forget a machine it just removed host files from", async () => {
 		const world = new FakeWorld();
-		world.workspaceMachines_ = ["local"];
-		world.remembered_ = ["ssh:build.example.com"];
-		world.adapters.set("ssh:build.example.com", new FakeMachine([]));
+		world.workspaceMachines_ = [THIS_MACHINE];
+		world.remembered_ = [machineOfHost("build.example.com")];
+		world.adapters.set(machineOfHost("build.example.com"), new FakeMachine([]));
 		world.hostFiles.set(
-			"ssh:build.example.com",
+			machineOfHost("build.example.com"),
 			new FakeHostFiles([AGENT_TWO]),
 		);
 
-		await new SessionSweeper(world).sweep("ssh:build.example.com");
+		await new SessionSweeper(world).sweep(machineOfHost("build.example.com"));
 
-		expect(world.hostFiles.get("ssh:build.example.com")!.removed).toEqual([
-			AGENT_TWO,
-		]);
+		expect(
+			world.hostFiles.get(machineOfHost("build.example.com"))!.removed,
+		).toEqual([AGENT_TWO]);
 		expect(world.forgotten).toEqual([]);
 	});
 
@@ -707,7 +764,7 @@ describe("sweeping the GUI Agents' host files", () => {
 		// host state at …". The startup sweep and an SSH host coming back
 		// both run while Agents can be launched.
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		world.accounted_ = accounting([WORKSPACE_ONE], []);
 		const files = new FakeHostFiles([]);
 		files.list = async () => {
@@ -716,9 +773,9 @@ describe("sweeping the GUI Agents' host files", () => {
 			files.directories = [AGENT_ONE];
 			return [...files.directories];
 		};
-		world.hostFiles.set("local", files);
+		world.hostFiles.set(THIS_MACHINE, files);
 
-		await new SessionSweeper(world).sweep("local");
+		await new SessionSweeper(world).sweep(THIS_MACHINE);
 
 		expect(files.removed).toEqual([]);
 		expect(files.directories).toEqual([AGENT_ONE]);
@@ -726,10 +783,10 @@ describe("sweeping the GUI Agents' host files", () => {
 
 	it("postpones a machine whose host files cannot be read, like one that does not answer", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		world.hostFilesFor = () => Promise.reject(new Error("permission denied"));
 
-		const outcome = await new SessionSweeper(world).sweep("local");
+		const outcome = await new SessionSweeper(world).sweep(THIS_MACHINE);
 
 		expect(outcome).toEqual({ kind: "postponed", reason: "permission denied" });
 		expect(world.postponements).toEqual([["local", "permission denied"]]);
@@ -737,7 +794,7 @@ describe("sweeping the GUI Agents' host files", () => {
 
 	it("ends a sweep DevHub stopped on its way out as stopped, not as a machine that failed", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		let fail: (error: Error) => void = () => undefined;
 		world.hostFilesFor = () =>
 			new Promise((_resolve, reject) => {
@@ -745,7 +802,7 @@ describe("sweeping the GUI Agents' host files", () => {
 			});
 		const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const sweeper = new SessionSweeper(world);
-		const sweeping = sweeper.sweep("local");
+		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		// The quit stops the sweep; what it was waiting on then fails under it.
@@ -766,7 +823,7 @@ describe("sweeping the GUI Agents' host files", () => {
 
 	it("still says a sweep that failed for another reason after it was stopped", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		let fail: (error: Error) => void = () => undefined;
 		world.hostFilesFor = () =>
 			new Promise((_resolve, reject) => {
@@ -774,7 +831,7 @@ describe("sweeping the GUI Agents' host files", () => {
 			});
 		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const sweeper = new SessionSweeper(world);
-		const sweeping = sweeper.sweep("local");
+		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		// Stopped, but what failed is not the stop: the pages are still served
@@ -792,13 +849,13 @@ describe("sweeping the GUI Agents' host files", () => {
 
 	it("says a postponed machine until a sweep of it finishes", async () => {
 		const world = new FakeWorld();
-		world.adapters.set("local", new FakeMachine([]));
+		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		const files = world.hostFilesFor.bind(world);
 		world.hostFilesFor = () => Promise.reject(new Error("permission denied"));
 		const sweeper = new SessionSweeper(world);
-		await sweeper.sweep("local");
+		await sweeper.sweep(THIS_MACHINE);
 		world.hostFilesFor = files;
-		await sweeper.sweep("local");
+		await sweeper.sweep(THIS_MACHINE);
 		expect(world.postponements).toEqual([
 			["local", "permission denied"],
 			["local", undefined],

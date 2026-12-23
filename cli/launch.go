@@ -12,9 +12,12 @@ import (
 )
 
 const (
-	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
-	InstallCommandHint    = "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」"
-	LaunchTimeout         = 30 * time.Second
+	InstallCommandHint = "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」"
+	// How long the socket of a DevHub this started may take to be there. The
+	// socket is the first thing of a start, so this is the time to a process
+	// of DevHub's; the start itself, once the socket answers, is DevHub's to
+	// give up on (START_LIMIT_MS in devhubStart.ts), and longer.
+	LaunchTimeout = 30 * time.Second
 	// How often the socket is looked at while DevHub starts. A socket file
 	// that is not there yet is a failed connect, which costs nothing, so the
 	// look is often: DevHub is answered within this of being up.
@@ -29,6 +32,9 @@ type Launcher struct {
 	CannotStart func(reason string) string
 	Open        func() error // returns once started, or with why not
 	Answers     func() bool
+	// Waiting says that the command waits for DevHub to start, once this
+	// starts it; nil says nothing.
+	Waiting func()
 	// Pause waits one poll, or less if the start fails meanwhile (its
 	// error, then).
 	Pause func(time.Duration, <-chan error) error
@@ -50,7 +56,7 @@ func ParseLaunchCommand(raw string) ([]string, error) {
 func systemLauncher(socketPath string) Launcher {
 	return Launcher{
 		SocketPath: socketPath,
-		Answers:    func() bool { return SocketAnswers(socketPath, LivenessTimeout) },
+		Answers:    func() bool { return Ping(socketPath, LivenessTimeout) != Nobody },
 		Pause:      pauseOrFail,
 		Now:        time.Now,
 	}
@@ -68,13 +74,26 @@ func CommandLauncher(socketPath string, command []string, env []string) Launcher
 	return launcher
 }
 
+// NoLauncher asks a DevHub that runs, and starts none: there is no launch
+// command to start it with (why). DevHub's own askpass is run so
+// (apps/desktop/src/main/secrets/ssh/sshSecrets.ts).
+func NoLauncher(socketPath string, why error) Launcher {
+	launcher := systemLauncher(socketPath)
+	launcher.Description = "なし"
+	launcher.CannotStart = func(reason string) string {
+		return fmt.Sprintf("DevHub が %s で待ち受けていません。%s", socketPath, reason)
+	}
+	launcher.Open = func() error { return why }
+	return launcher
+}
+
 // ForwardedSocketLauncher is a host's: DevHub runs where the window is.
 func ForwardedSocketLauncher(socketPath, machine string) Launcher {
 	nothing := fmt.Sprintf("DevHub が %s で待ち受けていません。", socketPath)
 	launcher := systemLauncher(socketPath)
 	launcher.Description = "なし (DevHub は " + machine + " では動きません)"
 	launcher.CannotStart = func(string) string {
-		return fmt.Sprintf("%s\nDevHub はこのウィンドウのマシンで動き、転送したソケットで %s に届いているので、ここからは起動できません。DevHub が動いていて、%s のウィンドウが開いたままか確かめてください。", nothing, machine, machine)
+		return fmt.Sprintf("%s\nDevHub はこのウインドウのマシンで動き、転送したソケットで %s に届いているので、ここからは起動できません。DevHub が動いていて、%s のウインドウが開いたままか確かめてください。", nothing, machine, machine)
 	}
 	launcher.Open = func() error { return errors.New(nothing) }
 	return launcher
@@ -114,7 +133,8 @@ func withoutVariable(env []string, name string) []string {
 }
 
 // SendOrLaunch sends; if nobody is there, starts DevHub, waits for its
-// socket to answer, and sends again.
+// socket to answer, and sends again. The socket answers from the first of the
+// start: DevHub itself holds the request until it has started (Session.Held).
 func SendOrLaunch(send func() (Response, error), launcher Launcher) (Response, error) {
 	response, err := send()
 	if !errors.Is(err, ErrNotRunning) {
@@ -130,6 +150,9 @@ func SendOrLaunch(send func() (Response, error), launcher Launcher) (Response, e
 // first: a start that failed, or an answer. A start that failed is said as
 // soon as it fails, not at the next poll.
 func LaunchAndWait(launcher Launcher) error {
+	if launcher.Waiting != nil {
+		launcher.Waiting()
+	}
 	failed := make(chan error, 1)
 	go func() {
 		if err := launcher.Open(); err != nil {

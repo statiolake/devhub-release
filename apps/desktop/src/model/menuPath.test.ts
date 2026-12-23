@@ -3,7 +3,7 @@ import { menuPath, settingsPath } from "./menuPath.js";
 
 describe("a menu path in running text", () => {
   it("reads as its steps, ▸ between them", () => {
-    expect(settingsPath("拡張機能").replaceAll("⁠", "")).toBe(
+    expect(settingsPath("Extensions").replaceAll("⁠", "")).toBe(
       "設定 ▸ 拡張機能",
     );
   });

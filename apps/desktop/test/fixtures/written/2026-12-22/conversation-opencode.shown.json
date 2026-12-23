@@ -1,0 +1,66 @@
+{
+	"entries": [
+		"person: Run the tests",
+		"tool: execute succeeded",
+		"agent: The tests pass.",
+		"turn: completed",
+		"person: Slowly think",
+		"agent: Answer to: Slowly think",
+		"turn: completed",
+		"person: Held words, changed",
+		"agent: Answer to: Held words, changed",
+		"turn: completed",
+		"person: Keep going",
+		"agent: Going on",
+		"turn: interrupted",
+		"goal: 次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。\n\n目標: The tests pass",
+		"agent: Answer to: 次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。",
+		"turn: completed",
+		"goal: 目標はまだ達成されていません: the tests were not run。続けてください。",
+		"agent: Answer to: 目標はまだ達成されていません: the tests were not run。続けてください。",
+		"turn: completed",
+		"loop: Look at the build\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)",
+		"agent: Answer to: Look at the build",
+		"turn: completed",
+		"loop: Look at the build\n\n(DevHub の繰り返し、最後の 2 回目。)",
+		"agent: Answer to: Look at the build",
+		"turn: completed",
+		"person: Said instead",
+		"agent: Answer to: Said instead",
+		"turn: completed",
+		"notice: セッションを再起動しました。",
+		"person: After the restart",
+		"agent: Answer to: After the restart",
+		"turn: completed",
+		"person: Stays",
+		"agent: Answer to: Stays",
+		"turn: completed",
+		"notice: OpenCode を巻き戻せませんでした。何も取り消していません。",
+		"notice: セッションを再起動しました。",
+		"person: After the sleep",
+		"agent: Answer to: After the sleep",
+		"turn: completed",
+		"notice: セッションを再起動しました。",
+		"person: After the end",
+		"agent: Answer to: After the end",
+		"turn: completed"
+	],
+	"requests": [],
+	"asides": [
+		[
+			"person",
+			"Why at all?",
+			"answered",
+			"Answer to: ここから先は、上の会話とは別の「横の質問」です。"
+		]
+	],
+	"goal": [
+		"The tests pass",
+		"complete"
+	],
+	"loop": [
+		"Look at the build",
+		2,
+		"runs"
+	]
+}

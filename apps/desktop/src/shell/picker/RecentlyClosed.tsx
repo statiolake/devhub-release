@@ -10,7 +10,7 @@
 
 import { useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
-import type { RecentlyClosedRowWire } from "../../ipc/contract";
+import type { RecentlyClosedRowWire } from "../../ipc/modals";
 
 export interface RecentlyClosedProps {
   readonly rows: readonly RecentlyClosedRowWire[];

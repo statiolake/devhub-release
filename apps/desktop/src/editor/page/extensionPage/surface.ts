@@ -1,34 +1,44 @@
 /**
- * A surface's extension pages: the Editor page's `page` buffers or a
- * page host's side tabs, on the surface's port to the UI host's broker
+ * A surface's extension pages: a page host's, on its port to the UI host's
+ * broker
  * (`extensionHost/broker/pages.ts`). Each page is opened with `page/open`
- * (a long wait: the part may wait on the person's approval), drawn from
+ * (a long wait: the part may be starting), drawn from
  * `page/render`, and tells the broker what happens on it (`page/event`).
  * A new port (the UI host started again) opens every page again, and the
  * part draws it again. Pure: no DOM, no bridge.
  */
 
+import type { Engine } from "../../core/engine";
+import { failureStack, failureText } from "../../../model/failure";
+import { Listeners } from "../../../model/listeners";
+import type { Mode } from "../../core/types";
+import type { SearchCount } from "../frames";
+import {
+  EXTENSION_COMMAND_MS,
+  type ExtensionCommandWire,
+} from "../../../ipc/extensionCommands";
+import type { JsonValue } from "../../../model/jsonValue";
 import type {
   ActionItem,
   FrameSource,
   Json,
   PageNode,
+  PageNotice as SaidNotice,
   RevealTarget,
 } from "../../../../../../packages/extension-api/devhub";
+import type { Wording } from "../../../model/notice";
+import type { PageNotice } from "../../../shell/pageNotices/registry";
+import type { QuickPickRequestWire } from "../../../ipc/quickPick";
 import {
+  type FrameTheme,
   FRAME_GONE,
-  type PageSaidWire,
-  type QuickPickRequestWire,
   type WebFrameReadWire,
   type WebFramesBridge,
-} from "../../../ipc/contract";
-import type {
-  ExtensionCommandWire,
-  ExtensionInfoWire,
-  PageNoticeWire,
-} from "../../../ipc/extensionBroker";
-import type { JsonValue, RpcPeer } from "../../../ipc/extensionHost";
-import type { BoundCommands } from "../../core/execute";
+} from "../../../ipc/webFrames";
+import type { ExtensionInfoWire } from "../../../ipc/extensionBroker";
+import { RPC_ERRORS, RpcError, type RpcPeer } from "../../../ipc/extensionHost";
+import { failureWords } from "../../../shell/failure";
+import type { BoundCommands } from "../../core/services";
 import {
   clickFormField,
   clickRow,
@@ -40,6 +50,7 @@ import {
   endFilter,
   helpQuestion,
   initialPage,
+  focusedRegion,
   pageKey,
   renderPage,
   revealRow,
@@ -48,8 +59,9 @@ import {
   type PageEffect,
   type Choice,
   type PageKey,
-  type Question,
-  type PageState,
+  type PageStep,
+  type QuickPickQuestion,
+  type ExtensionPageState,
 } from "./model";
 
 /**
@@ -64,12 +76,33 @@ export type PageStatus =
   /** The part has rendered. */
   | { readonly kind: "ready" }
   /** It could not be opened (no UI host, refused, not approved): why. */
-  | { readonly kind: "failed"; readonly message: string };
+  | ({ readonly kind: "failed" } & Unopened);
+
+/** Why a page could not be opened; that it could not is its page's to say. */
+type Unopened = Pick<Wording, "detail" | "technical">;
+
+/** The broker's refusal is a sentence; the rest is the program's. */
+const unopened = (message: string, refused: boolean): Unopened =>
+  refused ? { detail: message } : { technical: message };
 
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
   /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
   key(key: PageKey): "done" | "beep";
+  /** `f` with the engine of the side that has the keys: an act asked of the view by no key. */
+  does(f: (engine: Engine) => void): "done" | "beep";
+  /** Where its cursor is and what it searches, for a status line. */
+  status(): ViewStatus | undefined;
+}
+
+/** What a view says of itself, as an Editor's window does (`frames.ts`). */
+export interface ViewStatus {
+  readonly mode: Mode;
+  readonly line: number;
+  readonly column: number;
+  /** A side by side diff's side. */
+  readonly side?: "old" | "new";
+  readonly search?: SearchCount;
 }
 
 /** What a drawn web frame gives its page. */
@@ -83,18 +116,24 @@ export interface PageFrame {
 }
 
 export class ExtensionPage {
-  #state: PageState;
+  #state: ExtensionPageState;
   readonly #views = new Map<string, PageView>();
   readonly #frames = new Map<string, PageFrame>();
   /** Why a frame's file could not be had, by its token. */
   readonly #frameFailures = new Map<string, string>();
   #status: PageStatus = { kind: "starting" };
   #badge: number | string | undefined;
-  /** The part's notices (`Page.setNotices`), as the broker checked them. */
-  #notices: readonly PageNoticeWire[] = [];
+  /** The part's notices (`Page.setNotices`), their buttons its actions. */
+  #notices: readonly PageNotice[] = [];
   #shown = false;
   #asking = false;
-  readonly #listeners = new Set<() => void>();
+  /**
+   * The page takes the keys back: from its web frame (`<Esc><Esc>`), from a
+   * button of its own pressed. Set by where it is drawn; undrawn, there are
+   * no keys to take.
+   */
+  takeKeys: () => void = () => undefined;
+  readonly #listeners = new Listeners<() => void>();
 
   constructor(
     private readonly surface: PageSurface,
@@ -104,12 +143,12 @@ export class ExtensionPage {
     this.#state = initialPage();
   }
 
-  get state(): PageState {
+  get state(): ExtensionPageState {
     return this.#state;
   }
 
   /** What a view tells the person (`PageSurface.say`). */
-  say(said: PageSaidWire): void {
+  say(said: Wording): void {
     this.surface.say(said);
   }
 
@@ -127,7 +166,7 @@ export class ExtensionPage {
   }
 
   /** What the part says is wrong with the page, drawn among its page notices. */
-  get notices(): readonly PageNoticeWire[] {
+  get notices(): readonly PageNotice[] {
     return this.#notices;
   }
 
@@ -141,8 +180,7 @@ export class ExtensionPage {
   }
 
   subscribe(listener: () => void): () => void {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    return this.#listeners.add(listener);
   }
 
   /** A key, the page having the keys: whether it beeped. */
@@ -150,9 +188,14 @@ export class ExtensionPage {
     // The quick pick has the keys while it asks.
     if (this.#asking) return false;
     const step = pageKey(this.#state, key);
-    this.#set(step.state);
-    const beeped = this.#carry(step.effects);
+    const beeped = this.#take(step);
     return step.beep === true || beeped;
+  }
+
+  /** `f` with the engine of the view that has the page's keys, as `PageView.does`; nothing where none has. */
+  inView(f: (engine: Engine) => void): void {
+    const region = focusedRegion(this.#state);
+    if (region !== undefined) this.#views.get(region.key)?.does(f);
   }
 
   /** The filter's text (`/`), live. */
@@ -167,16 +210,12 @@ export class ExtensionPage {
 
   /** A row clicked. */
   click(region: string, row: string): void {
-    const step = clickRow(this.#state, region, row);
-    this.#set(step.state);
-    this.#carry(step.effects);
+    this.#take(clickRow(this.#state, region, row));
   }
 
   /** A form field clicked: pressed or entered as `<CR>` does. */
   pressField(region: string, index: number): void {
-    const step = clickFormField(this.#state, region, index);
-    this.#set(step.state);
-    this.#carry(step.effects);
+    this.#take(clickFormField(this.#state, region, index));
   }
 
   /** The form input's text, live. */
@@ -186,9 +225,7 @@ export class ExtensionPage {
 
   /** `<Esc>` or `<CR>` in the form's input: leave it, a change reported. */
   leaveField(): void {
-    const step = endField(this.#state);
-    this.#set(step.state);
-    this.#carry(step.effects);
+    this.#take(endField(this.#state));
   }
 
   /** A code or diff view pressed: it has the keys. */
@@ -208,9 +245,7 @@ export class ExtensionPage {
 
   /** A toolbar's or `empty`'s item pressed. */
   pressStrip(region: string, index: number): void {
-    const step = clickStrip(this.#state, region, index);
-    this.#set(step.state);
-    this.#carry(step.effects);
+    this.#take(clickStrip(this.#state, region, index));
   }
 
   /** A row double-clicked or a button pressed: its action. */
@@ -226,6 +261,16 @@ export class ExtensionPage {
     };
   }
 
+  /** What the view in `region` says of itself, while one is drawn. */
+  viewStatus(region: string): ViewStatus | undefined {
+    return this.#views.get(region)?.status();
+  }
+
+  /** What a view says of itself is not what it was. */
+  viewMoved(): void {
+    this.surface.viewMoved();
+  }
+
   /** A web frame drawn in `region`; the result is its going. */
   attachFrame(region: string, frame: PageFrame): () => void {
     this.#frames.set(region, frame);
@@ -235,8 +280,8 @@ export class ExtensionPage {
   }
 
   /** A web frame's token, registered with main before its iframe loads. */
-  openFrame(source: FrameSource): Promise<string> {
-    return this.surface.openFrame(this, source);
+  openFrame(source: FrameSource, theme: FrameTheme): Promise<string> {
+    return this.surface.openFrame(this, source, theme);
   }
 
   closeFrame(token: string): void {
@@ -269,7 +314,7 @@ export class ExtensionPage {
   /** The frame gave the keys back (`<Esc><Esc>`). */
   leaveFrame(region: string): void {
     this.clickView(region);
-    this.surface.onLeaveFrame(this);
+    this.takeKeys();
   }
 
   /** Text to the clipboard: a view's yank. */
@@ -295,6 +340,7 @@ export class ExtensionPage {
     if (shown === this.#shown) return;
     this.#shown = shown;
     this.surface.event(this, { event: shown ? "show" : "hide" });
+    this.#changed();
   }
 
   // ---- the surface's ----------------------------------------------------------------
@@ -304,11 +350,16 @@ export class ExtensionPage {
     this.#set(renderPage(this.#state, regions));
   }
 
-  failed(message: string): void {
-    this.#status = { kind: "failed", message };
+  failed(why: Unopened): void {
+    this.#status = { kind: "failed", ...why };
     // What the part said is its run's: a part that is gone says nothing.
     this.#notices = [];
     this.#changed();
+  }
+
+  /** 再試行, where the page says it could not be opened: it is opened as at first. */
+  openAgain(): void {
+    this.surface.openAgain(this);
   }
 
   starting(): void {
@@ -323,15 +374,38 @@ export class ExtensionPage {
     this.#changed();
   }
 
-  setNotices(notices: readonly PageNoticeWire[]): void {
-    this.#notices = notices;
+  setNotices(notices: readonly SaidNotice[]): void {
+    this.#notices = notices.map(({ key, actions = [], close, ...words }) => ({
+      ...words,
+      key: `extension:${key}`,
+      actions: actions.map(({ label, action }) => ({
+        label,
+        run: () => {
+          this.act(action, {});
+        },
+      })),
+      ...(close === undefined
+        ? {}
+        : {
+            close: () => {
+              this.act(close, {});
+            },
+          }),
+    }));
     this.#changed();
   }
 
+  /** `page.reveal`'s target focused; the page is shown by main (`BrokerPages`). */
   reveal(target: RevealTarget | undefined): void {
     if (target !== undefined && "row" in target) {
       this.#set(revealRow(this.#state, target.node, target.row));
     }
+  }
+
+  /** A step's state, then its effects; whether one beeped. */
+  #take(step: PageStep): boolean {
+    this.#set(step.state);
+    return this.#carry(step.effects);
   }
 
   /** The effects done; whether one beeped. */
@@ -355,7 +429,7 @@ export class ExtensionPage {
   }
 
   /** A row's menu, `g?` or a select's options in DevHub's quick pick; the choice's effect is then done. */
-  async #ask(question: Question): Promise<void> {
+  async #ask(question: QuickPickQuestion): Promise<void> {
     this.#asking = true;
     try {
       const answer = await this.surface.ask({
@@ -368,6 +442,7 @@ export class ExtensionPage {
             ? {}
             : { unavailable: choice.unavailable }),
         })),
+        own: true,
       });
       // Cancelled is -1; a row not offered (`unavailable`) does nothing.
       const chosen =
@@ -379,14 +454,14 @@ export class ExtensionPage {
     }
   }
 
-  #set(state: PageState): void {
+  #set(state: ExtensionPageState): void {
     if (state === this.#state) return;
     this.#state = state;
     this.#changed();
   }
 
   #changed(): void {
-    for (const listener of [...this.#listeners]) listener();
+    this.#listeners.tell();
   }
 }
 
@@ -399,12 +474,11 @@ function fromBase64(text: string): Uint8Array {
   return bytes;
 }
 
-/** A command waits for its part to start (the approval may wait on the person) and run. */
-const COMMAND_TIMEOUT_MS = 10 * 60_000;
-
 export class PageSurface {
   readonly #pages = new Map<string, ExtensionPage>();
   #rpc: RpcPeer | undefined;
+  /** Why no port will come: the UI host is down, and stays so until it is asked for (`askForPort`). */
+  #down: string | undefined;
   /** Something wanted the UI host (a page, an Editor extension's command) before its port came. */
   #waiting: (() => void)[] = [];
   /**
@@ -418,7 +492,7 @@ export class PageSurface {
    * read-only view refuses): DevHub's notice, the one way it says
    * anything. Set by the surface's owner.
    */
-  say: (said: PageSaidWire) => void = () => {
+  say: (said: Wording) => void = () => {
     throw new Error("this surface cannot tell the person anything");
   };
   /**
@@ -442,10 +516,12 @@ export class PageSurface {
    */
   writeClipboard: (text: string) => Promise<void> = () =>
     Promise.reject(new Error("this surface cannot write the clipboard"));
-  /** Revealed: the surface shows the page (the Editor its window, the area its tab). */
-  onReveal: (page: ExtensionPage) => void = () => undefined;
-  /** A web frame gave the keys back: the surface takes them. Set by the surface's owner. */
-  onLeaveFrame: (page: ExtensionPage) => void = () => undefined;
+  /** The port asked for again, a UI host that is down started for it. Set by the surface's owner. */
+  askForPort: () => void = () => {
+    throw new Error("this surface cannot ask for the UI host's port");
+  };
+  /** A view's `status` changed. Set by an owner that says it. */
+  viewMoved: () => void = () => undefined;
   #frameBridge: WebFramesBridge | undefined;
   /**
    * Every web frame of the document, by token: its surface, page and
@@ -455,7 +531,7 @@ export class PageSurface {
    * to the surface whose frame it is (`useFrames`). A listener per surface
    * had each surface answer every read, and the first answer won — another
    * Workspace's surface saying the frame was gone before its own surface
-   * read the file (statiolake/project-items#322).
+   * read the file.
    */
   static readonly #frames = new Map<
     string,
@@ -471,8 +547,14 @@ export class PageSurface {
   /** A new port to the UI host: every page is opened on it again. */
   connect(rpc: RpcPeer): void {
     this.#rpc = rpc;
+    this.#down = undefined;
     rpc.on("page/render", ({ pageId, regions }) => {
       this.#pages.get(pageId)?.rendered(regions as unknown as PageNode[]);
+    });
+    rpc.on("page/failed", ({ pageId, message, refused }) => {
+      const page = this.#pages.get(pageId);
+      if (page?.status.kind === "starting")
+        page.failed(unopened(message, refused));
     });
     rpc.on("page/badge", ({ pageId, badge }) => {
       this.#pages.get(pageId)?.setBadge(badge ?? undefined);
@@ -484,13 +566,18 @@ export class PageSurface {
       this.#pages.get(pageId)?.framePosted(frame, message as Json);
     });
     rpc.on("page/reveal", ({ pageId, target }) => {
-      const page = this.#pages.get(pageId);
-      if (page === undefined) return;
-      this.onReveal(page);
-      page.reveal((target ?? undefined) as RevealTarget | undefined);
+      this.#pages
+        .get(pageId)
+        ?.reveal((target ?? undefined) as RevealTarget | undefined);
     });
     for (const page of this.#pages.values()) this.#open(page);
     for (const wake of this.#waiting.splice(0)) wake();
+  }
+
+  /** The UI host is down, and is not started again by itself: every page says why. */
+  hostDown(message: string): void {
+    this.#down = message;
+    for (const page of this.#pages.values()) page.failed({ detail: message });
   }
 
   /** Main's side of the web frames (the page's bridge): the surface answers its reads. */
@@ -503,14 +590,18 @@ export class PageSurface {
     });
   }
 
-  async openFrame(page: ExtensionPage, source: FrameSource): Promise<string> {
+  async openFrame(
+    page: ExtensionPage,
+    source: FrameSource,
+    theme: FrameTheme,
+  ): Promise<string> {
     const bridge = this.#frameBridge;
     if (bridge === undefined) {
       throw new Error("this surface cannot draw web frames");
     }
     const token = crypto.randomUUID();
     PageSurface.#frames.set(token, { surface: this, page, source });
-    await bridge.register(token);
+    await bridge.register(token, theme);
     return token;
   }
 
@@ -547,9 +638,17 @@ export class PageSurface {
       });
       bridge.answer({ id, bytes: fromBase64(bytes) });
     } catch (failure: unknown) {
-      const message =
-        failure instanceof Error ? failure.message : String(failure);
-      frame?.page.frameFailed(token, message);
+      const message = failureText(failure);
+      // The page draws the broker's refusal; anything else is the program's,
+      // and on this page's console.
+      const refused =
+        failure instanceof RpcError && failure.code === RPC_ERRORS.refused;
+      if (!refused)
+        console.error(
+          `[devhub] ${path} of a frame was not read:`,
+          failureStack(failure),
+        );
+      frame?.page.frameFailed(token, refused ? message : failureWords(failure));
       bridge.answer({ id, error: message });
     }
   }
@@ -567,6 +666,22 @@ export class PageSurface {
     this.#pages.set(id, page);
     this.#open(page);
     return page;
+  }
+
+  /** `page`, which could not be opened, opened again; the keys the press took are its again. */
+  openAgain(page: ExtensionPage): void {
+    if (this.#pages.get(page.id) !== page) return;
+    if (this.#rpc === undefined || this.#rpc.closed) {
+      // They wait for the one port, which opens them all as it comes.
+      this.#down = undefined;
+      for (const each of this.#pages.values()) each.starting();
+      this.askForPort();
+    } else {
+      // An open given up on (`PAGE_OPEN_TIMEOUT_MS`) may be there still.
+      this.#notify({ pageId: page.id, event: "close" });
+      this.#open(page);
+    }
+    page.takeKeys();
   }
 
   /** The page is gone (its buffer wiped, its tab's extension removed). */
@@ -598,7 +713,7 @@ export class PageSurface {
   /** `:{Ex} words…`: the command part started if need be, then run. */
   async run(extension: string, words: readonly string[]): Promise<void> {
     const rpc = await this.#port();
-    await rpc.request("ext/run", { extension, words }, COMMAND_TIMEOUT_MS);
+    await rpc.request("ext/run", { extension, words }, EXTENSION_COMMAND_MS);
   }
 
   /** Tab after `:{Ex} words…`: the subcommand ids, then the part's own. */
@@ -611,7 +726,7 @@ export class PageSurface {
       await rpc.request(
         "ext/complete",
         { extension, words },
-        COMMAND_TIMEOUT_MS,
+        EXTENSION_COMMAND_MS,
       )
     ).candidates;
   }
@@ -641,7 +756,10 @@ export class PageSurface {
 
   #open(page: ExtensionPage): void {
     const rpc = this.#rpc;
-    if (rpc === undefined || rpc.closed) return;
+    if (rpc === undefined || rpc.closed) {
+      if (this.#down !== undefined) page.failed({ detail: this.#down });
+      return;
+    }
     page.starting();
     rpc
       .request(
@@ -663,7 +781,11 @@ export class PageSurface {
           // A port replaced meanwhile opens it again on the new one.
           if (rpc !== this.#rpc || this.#pages.get(page.id) !== page) return;
           page.failed(
-            failure instanceof Error ? failure.message : String(failure),
+            unopened(
+              failureText(failure),
+              failure instanceof RpcError &&
+                failure.code === RPC_ERRORS.refused,
+            ),
           );
         },
       );

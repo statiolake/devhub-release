@@ -23,7 +23,7 @@
  * - a `retry-after` is waited out; an exhausted primary limit
  *   (`x-ratelimit-remaining: 0`) waits for `x-ratelimit-reset`; a secondary
  *   limit said without either waits at least a minute, doubling each time it
- *   is hit again (up to `MAX_BACKOFF_MS`), and success forgets it. While it
+ *   is hit again (up to `REST_MAX_BACKOFF_MS`), and success forgets it. While it
  *   waits, a request is refused at once with when it may go again — never
  *   queued for minutes, never sent;
  * - every answer's rate headers feed what the board shows
@@ -42,19 +42,31 @@
  * in what is thrown.
  */
 
+import { holdOn, usedUp } from "../../model/githubBudget.js";
 import {
-	GitHubUnavailable,
+	answeredWith,
+	answerUnreadable,
+	credentialsRefused,
+	type GitHubUnavailable,
 	isRateRefusal,
+	limitReached,
 	noteGitHubCall,
 	noteRateHeaders,
+	notReached,
+	refusalSentence,
+	GITHUB_API,
+	GITHUB_TIMEOUT_MS,
+	gitHubBudgets,
+	noteHold,
+	refuseWhileHeld,
 } from "./githubHttp.js";
 
-const API = "https://api.github.com";
-const REQUEST_TIMEOUT_MS = 20_000;
 /** The least a secondary limit said without `retry-after` is waited out. */
 export const SECONDARY_BACKOFF_MS = 60_000;
 /** The most it is backed off to. */
-export const MAX_BACKOFF_MS = 15 * 60_000;
+export const REST_MAX_BACKOFF_MS = 15 * 60_000;
+/** The most requests sent in a minute, whoever asks. */
+export const REST_PER_MINUTE = 300;
 /** The least time between two writes (GitHub: "at least one second"). */
 export const WRITE_GAP_MS = 1000;
 /** How many URLs' answers are kept; the least recently used go first. */
@@ -73,8 +85,10 @@ interface Entry {
 
 /** What one `get` gives. */
 export interface RestAnswer {
-	/** The body; an array's pages joined when `pages` asked for more than one. */
+	/** The body; an array's pages joined when it was read by pages (`more`). */
 	readonly body: unknown;
+	/** How many pages it is, each a request. */
+	readonly pages: number;
 	/**
 	 * Whether it differs from the last answer to the same request. True the
 	 * first time too — `known` says whether there was a last answer.
@@ -100,9 +114,6 @@ export interface GitHubRestOptions {
 
 /** How the client stands, for a status line and tests. */
 export interface GitHubRestState {
-	/** Until when it refuses to send (a limit GitHub said), and why. */
-	readonly pausedUntil?: number;
-	readonly pausedWhy?: string;
 	/** Requests sent since the process started, and how many were answered 304. */
 	readonly sent: number;
 	readonly notModified: number;
@@ -132,8 +143,6 @@ export class GitHubRest {
 	readonly #waiting: (() => void)[] = [];
 	/** When each request of the last minute was sent. */
 	#sentAt: number[] = [];
-	#pausedUntil: number | undefined;
-	#pausedWhy: string | undefined;
 	#backoffMs = SECONDARY_BACKOFF_MS;
 	#sent = 0;
 	#notModified = 0;
@@ -142,7 +151,7 @@ export class GitHubRest {
 	#lastWriteAt: number | undefined;
 
 	constructor(options: GitHubRestOptions = {}) {
-		this.#base = options.base ?? API;
+		this.#base = options.base ?? GITHUB_API;
 		this.#fetch = options.fetch ?? ((...args) => fetch(...args));
 		this.#now = options.now ?? Date.now;
 		this.#sleep =
@@ -152,33 +161,21 @@ export class GitHubRest {
 					setTimeout(resolve, ms);
 				}));
 		this.#maxConcurrent = options.maxConcurrent ?? 4;
-		this.#perMinute = options.perMinute ?? 300;
+		this.#perMinute = options.perMinute ?? REST_PER_MINUTE;
 	}
 
 	state(): GitHubRestState {
-		const paused =
-			this.#pausedUntil !== undefined && this.#pausedUntil > this.#now();
 		return {
-			...(paused
-				? {
-						pausedUntil: this.#pausedUntil!,
-						...(this.#pausedWhy === undefined
-							? {}
-							: { pausedWhy: this.#pausedWhy }),
-					}
-				: {}),
 			sent: this.#sent,
 			notModified: this.#notModified,
 		};
 	}
 
-	/** For tests: forget every answer and every limit. */
+	/** For tests: forget every answer, and how long it backs off. */
 	reset(): void {
 		this.#cache.clear();
 		this.#pageCounts.clear();
 		this.#sentAt = [];
-		this.#pausedUntil = undefined;
-		this.#pausedWhy = undefined;
 		this.#backoffMs = SECONDARY_BACKOFF_MS;
 		this.#sent = 0;
 		this.#notModified = 0;
@@ -186,42 +183,42 @@ export class GitHubRest {
 	}
 
 	/**
-	 * GET `path` (`/repos/o/r/issues/1?…`), conditionally. With `pages` above
-	 * one, follows `rel="next"` up to that many pages, each page conditional
-	 * on its own; the bodies (arrays) are joined. Throws `GitHubUnavailable`
+	 * GET `path` (`/repos/o/r/issues/1?…`), conditionally. With `more`, the
+	 * page after one it says yes of is read too (`rel="next"`), each page
+	 * conditional on its own; the bodies (arrays) are joined. No count bounds
+	 * the pages: this client's limits do (`#slot`). Throws `GitHubUnavailable`
 	 * (with the status, when GitHub answered one) for anything but 200/304.
 	 */
 	async get(
 		path: string,
 		token: string,
-		options: { readonly pages?: number } = {},
+		options: { readonly more?: (page: unknown) => boolean } = {},
 	): Promise<RestAnswer> {
 		const first = path.startsWith("http") ? path : `${this.#base}${path}`;
-		const pages = Math.max(1, options.pages ?? 1);
+		const { more } = options;
 		const bodies: unknown[] = [];
 		const stamps: string[] = [];
 		let changed = false;
 		let known = true;
 		let url: string | undefined = first;
-		let count = 0;
-		while (url !== undefined && count < pages) {
+		while (url !== undefined) {
 			const one = await this.#one(url, token);
 			bodies.push(one.body);
 			stamps.push(one.stamp);
 			changed ||= one.changed;
 			known &&= one.known;
-			count += 1;
-			url = one.next;
+			url = more?.(one.body) === true ? one.next : undefined;
 		}
-		if (pages > 1) {
-			if (this.#pageCounts.get(first) !== count) changed = true;
-			this.#pageCounts.set(first, count);
+		const pages = bodies.length;
+		if (more !== undefined) {
+			if (this.#pageCounts.get(first) !== pages) changed = true;
+			this.#pageCounts.set(first, pages);
 		}
 		const body =
-			pages > 1 && bodies.every((one) => Array.isArray(one))
+			more !== undefined && bodies.every((one) => Array.isArray(one))
 				? (bodies as unknown[][]).flat()
 				: bodies[0];
-		return { body, changed, known, stamp: stamps.join(" ") };
+		return { body, pages, changed, known, stamp: stamps.join(" ") };
 	}
 
 	async #one(
@@ -245,13 +242,13 @@ export class GitHubRest {
 				...(entry.next === undefined ? {} : { next: entry.next }),
 			};
 		}
-		this.#refuseWhilePaused();
+		refuseWhileHeld("rest", this.#now());
 		await this.#slot();
 		try {
-			this.#refuseWhilePaused();
+			refuseWhileHeld("rest", this.#now());
 			const response = await this.#send(url, token, { entry });
 			const now = this.#now();
-			noteRateHeaders("rest", response.headers, now);
+			const seen = noteRateHeaders("rest", response.headers, now);
 			const poll = Number(response.headers.get("x-poll-interval") ?? "");
 			const notBefore =
 				Number.isFinite(poll) && poll > 0 ? now + poll * 1000 : undefined;
@@ -273,7 +270,7 @@ export class GitHubRest {
 				};
 			}
 			if (response.status !== 200) {
-				throw await this.#refusal(response, url, now);
+				throw await this.#refusal(response, url, now, seen);
 			}
 			this.#backoffMs = SECONDARY_BACKOFF_MS;
 			const body = await this.#body(response, now);
@@ -335,35 +332,27 @@ export class GitHubRest {
 		body: unknown,
 	): Promise<unknown> {
 		const url = path.startsWith("http") ? path : `${this.#base}${path}`;
-		this.#refuseWhilePaused();
+		refuseWhileHeld("rest", this.#now());
 		if (this.#lastWriteAt !== undefined) {
 			const wait = this.#lastWriteAt + WRITE_GAP_MS - this.#now();
 			if (wait > 0) await this.#sleep(wait);
 		}
 		await this.#slot();
 		try {
-			this.#refuseWhilePaused();
+			refuseWhileHeld("rest", this.#now());
 			this.#lastWriteAt = this.#now();
 			const response = await this.#send(url, token, { method, body });
 			const now = this.#now();
-			noteRateHeaders("rest", response.headers, now);
+			const seen = noteRateHeaders("rest", response.headers, now);
 			if (response.status < 200 || response.status > 299)
-				throw await this.#refusal(response, url, now);
+				throw await this.#refusal(response, url, now, seen);
 			this.#backoffMs = SECONDARY_BACKOFF_MS;
 			if (response.status === 204) {
 				noteGitHubCall("rest", undefined, now);
 				return undefined;
 			}
 			const text = await response.text().catch((error: unknown) => {
-				const failure = new GitHubUnavailable(
-					`GitHub's answer could not be read: ${error instanceof Error ? error.message : String(error)}`,
-				);
-				noteGitHubCall(
-					"rest",
-					{ reason: failure.message, rateLimited: false },
-					now,
-				);
-				throw failure;
+				throw this.#failed(answerUnreadable(error), now);
 			});
 			noteGitHubCall("rest", undefined, now);
 			if (text.trim() === "") return undefined;
@@ -383,15 +372,7 @@ export class GitHubRest {
 		try {
 			return (await response.json()) as unknown;
 		} catch (error: unknown) {
-			const failure = new GitHubUnavailable(
-				`GitHub's answer could not be read: ${error instanceof Error ? error.message : String(error)}`,
-			);
-			noteGitHubCall(
-				"rest",
-				{ reason: failure.message, rateLimited: false },
-				now,
-			);
-			throw failure;
+			throw this.#failed(answerUnreadable(error), now);
 		}
 	}
 
@@ -408,7 +389,7 @@ export class GitHubRest {
 		const controller = new AbortController();
 		const timer = setTimeout(() => {
 			controller.abort();
-		}, REQUEST_TIMEOUT_MS);
+		}, GITHUB_TIMEOUT_MS);
 		this.#sent += 1;
 		this.#sentAt.push(this.#now());
 		try {
@@ -433,14 +414,20 @@ export class GitHubRest {
 				signal: controller.signal,
 			});
 		} catch (error: unknown) {
-			// The network's words, never the request (which carries the token).
-			const reason =
-				error instanceof Error ? error.message : "GitHub could not be reached.";
-			noteGitHubCall("rest", { reason, rateLimited: false }, this.#now());
-			throw new GitHubUnavailable(reason);
+			throw this.#failed(notReached(error), this.#now());
 		} finally {
 			clearTimeout(timer);
 		}
+	}
+
+	/** `failure`, said to the call log as the request's. */
+	#failed(
+		failure: GitHubUnavailable,
+		now: number,
+		rateLimited = false,
+	): GitHubUnavailable {
+		noteGitHubCall("rest", { reason: failure.reason, rateLimited }, now);
+		return failure;
 	}
 
 	/**
@@ -453,104 +440,53 @@ export class GitHubRest {
 		response: Response,
 		url: string,
 		now: number,
+		seen: ReturnType<typeof noteRateHeaders>,
 	): Promise<GitHubUnavailable> {
-		const refusal = await this.#refusalOf(response, url, now);
+		const refusal = await this.#refusalOf(response, url, now, seen);
 		const status = response.status;
-		if (status === 401 || status === 403 || status === 429 || status >= 500)
-			noteGitHubCall(
-				"rest",
-				{
-					reason: refusal.message,
-					rateLimited: isRateRefusal(status, response.headers, refusal.message),
-				},
-				now,
-			);
-		return refusal;
+		return status === 401 || status === 403 || status === 429 || status >= 500
+			? this.#failed(refusal, now, refusal.limited)
+			: refusal;
 	}
 
 	async #refusalOf(
 		response: Response,
 		url: string,
 		now: number,
+		seen: ReturnType<typeof noteRateHeaders>,
 	): Promise<GitHubUnavailable> {
-		const said = await Promise.resolve()
-			.then(() => response.json() as unknown)
-			.then((one: unknown) =>
-				typeof one === "object" &&
-				one !== null &&
-				typeof (one as { message?: unknown }).message === "string"
-					? (one as { message: string }).message.replace(/\.$/u, "")
-					: undefined,
-			)
-			.catch(() => undefined);
+		const said = await refusalSentence(response);
 		const status = response.status;
 		const where = url.startsWith(this.#base)
 			? url.slice(this.#base.length)
 			: url;
-		if (status === 401)
-			return new GitHubUnavailable(
-				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
-				status,
-			);
-		if (status === 403 || status === 429) {
-			const retry = Number(response.headers.get("retry-after") ?? "");
-			const remaining = response.headers.get("x-ratelimit-remaining");
-			const reset = Number(response.headers.get("x-ratelimit-reset") ?? "");
-			const secondary =
-				status === 429 || /secondary rate limit|abuse/iu.test(said ?? "");
-			if (Number.isFinite(retry) && retry > 0) {
-				this.#pause(
-					now + retry * 1000,
-					`GitHub said to retry after ${String(retry)} s`,
-				);
-			} else if (remaining === "0" && Number.isFinite(reset) && reset > 0) {
-				this.#pause(
-					Math.max(now, reset * 1000),
-					"GitHub's REST rate limit is used up until it resets",
-				);
-			} else if (secondary) {
-				this.#pause(
-					now + this.#backoffMs,
-					`GitHub's secondary rate limit: waiting ${String(Math.round(this.#backoffMs / 1000))} s`,
-				);
-				this.#backoffMs = Math.min(MAX_BACKOFF_MS, this.#backoffMs * 2);
-			} else if (said === undefined) {
-				return new GitHubUnavailable(
-					"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
-					status,
-				);
-			}
+		if (status === 401) return credentialsRefused(status);
+		const answered = answeredWith(status, said, where.split("?")[0] ?? where);
+		if (!isRateRefusal(status, response.headers, said))
+			return status === 403 && said === undefined
+				? credentialsRefused(status)
+				: answered;
+		// What the answer itself says to wait for; one that does not is
+		// waited out longer each time in a row.
+		const { rate } = seen;
+		if (rate?.remaining === 0 && rate.resetAt > now)
+			noteHold("rest", usedUp("rest", rate.resetAt));
+		else if (seen.hold === undefined) {
+			noteHold("rest", {
+				until: now + this.#backoffMs,
+				reason: {
+					message: `GitHub's secondary rate limit: waiting ${String(Math.round(this.#backoffMs / 1000))} s`,
+					shown: "GitHub の短い時間あたりの要求数の上限に達しました",
+				},
+			});
+			this.#backoffMs = Math.min(REST_MAX_BACKOFF_MS, this.#backoffMs * 2);
 		}
-		return new GitHubUnavailable(
-			`GitHub answered ${String(status)} to ${where.split("?")[0] ?? where}${said === undefined ? "" : `: ${said}`}.`,
+		return limitReached(
+			answered.reason.message,
+			holdOn(gitHubBudgets().rest, now)?.until,
 			status,
+			now,
 		);
-	}
-
-	#pause(until: number, why: string): void {
-		if (this.#pausedUntil === undefined || until > this.#pausedUntil) {
-			this.#pausedUntil = until;
-			this.#pausedWhy = why;
-		}
-	}
-
-	#refuseWhilePaused(): void {
-		const until = this.#pausedUntil;
-		if (until === undefined) return;
-		if (until <= this.#now()) {
-			this.#pausedUntil = undefined;
-			this.#pausedWhy = undefined;
-			return;
-		}
-		const failure = new GitHubUnavailable(
-			`${this.#pausedWhy ?? "GitHub asked DevHub to wait"}: not asking again before ${new Date(until).toISOString()}.`,
-		);
-		noteGitHubCall(
-			"rest",
-			{ reason: failure.message, rateLimited: true },
-			this.#now(),
-		);
-		throw failure;
 	}
 
 	/** A place among the requests in flight, and in the minute's budget. */

@@ -3,20 +3,15 @@
  * ran each CLI session, kept once the Agent is stopped or closed
  * (`model/sessionMeta.ts` has what is kept and for how long).
  *
- * Read once at startup. Each write replaces the file whole (a temporary file
- * renamed over it) and is synchronous, as `agentRecords.ts`'s are. A file
- * that does not read as this one is moved aside to `<path>.corrupt` and the
- * index starts empty; `refused` says so, for the caller to tell the person.
+ * Read once at startup. Each write replaces the file whole
+ * (`storage/jsonFile.ts`) and is synchronous: once an Agent is closed this is
+ * the only place its session's metadata is. A file that does not read as this
+ * one is moved aside to `<path>.corrupt` and the index starts empty;
+ * `refused` says so, for the caller to tell the person. An entry that does not
+ * read is left out, the file as it was kept there, and `mended` says so.
  */
 
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
+import type { FileSaid } from "../../storage/fileSaid.js";
 import type { AgentMeta } from "../../../model/agentMeta.js";
 import {
 	decodeSessionMeta,
@@ -25,9 +20,18 @@ import {
 	SessionMetaRefused,
 	sessionMetaOf,
 	type SessionMetaRecord,
+	SESSION_META_VERSION,
 } from "../../../model/sessionMeta.js";
-import type { SessionNameKind } from "../../../model/sessionNames.js";
-import { setAside } from "../../storage/jsonFile.js";
+import type { SessionNameKind } from "../../../model/agentProfile.js";
+import type { SessionId } from "../../../model/ids.js";
+import type { Mend, Mended } from "../../../model/stateReading.js";
+import {
+	JsonShapeRefused,
+	keepAside,
+	readJsonFile,
+	refuseNewer,
+} from "../../storage/jsonFile.js";
+import { writeFileAtomic } from "../../../model/atomicFile.js";
 
 export class SessionMetaFile {
 	readonly #path: string;
@@ -47,29 +51,33 @@ export class SessionMetaFile {
 	static load(
 		path: string,
 		now: () => number = Date.now,
-	): { readonly index: SessionMetaFile; readonly refused: string | undefined } {
-		if (!existsSync(path))
-			return { index: new SessionMetaFile(path, [], now), refused: undefined };
-		try {
-			const records = decodeSessionMeta(
-				JSON.parse(readFileSync(path, "utf8")),
-				now(),
-			);
-			return {
-				index: new SessionMetaFile(path, records, now),
-				refused: undefined,
-			};
-		} catch (error: unknown) {
-			if (
-				!(error instanceof SyntaxError || error instanceof SessionMetaRefused)
-			)
-				throw error;
-			const aside = setAside(path);
-			return {
-				index: new SessionMetaFile(path, [], now),
-				refused: `${path} を読めませんでした (${error.message})。${aside} に移し、止めたセッションのメタデータは空から始めます。`,
-			};
-		}
+	): {
+		readonly index: SessionMetaFile;
+		readonly refused: FileSaid | undefined;
+		/** What of it did not read, and where the file as it was is kept. */
+		readonly mended?: Mended;
+	} {
+		const mends: Mend[] = [];
+		const { value, refused } = readJsonFile(
+			path,
+			(read) => {
+				refuseNewer(read, SESSION_META_VERSION);
+				try {
+					return decodeSessionMeta(read, now(), mends);
+				} catch (error: unknown) {
+					if (error instanceof SessionMetaRefused)
+						throw new JsonShapeRefused(error.message);
+					throw error;
+				}
+			},
+			"止めたセッションのメタデータは空から始めます",
+		);
+		const index = new SessionMetaFile(path, value ?? [], now);
+		if (mends.length === 0) return { index, refused };
+		const file = keepAside(path);
+		// Written now, so that the next start has nothing of it to say again.
+		writeFileAtomic(path, encodeSessionMeta(index.records));
+		return { index, refused, mended: { file, mends } };
 	}
 
 	get path(): string {
@@ -81,7 +89,7 @@ export class SessionMetaFile {
 		return this.#records;
 	}
 
-	of(kind: SessionNameKind, session: string): SessionMetaRecord | undefined {
+	of(kind: SessionNameKind, session: SessionId): SessionMetaRecord | undefined {
 		return sessionMetaOf(this.#records, kind, session);
 	}
 
@@ -91,7 +99,7 @@ export class SessionMetaFile {
 	 */
 	remember(
 		kind: SessionNameKind,
-		session: string,
+		session: SessionId,
 		meta: AgentMeta,
 		name?: { readonly name: string; readonly named: boolean },
 		managed = false,
@@ -110,14 +118,7 @@ export class SessionMetaFile {
 		});
 		if (next === this.#records) return false;
 		this.#records = next;
-		this.#write();
+		writeFileAtomic(this.#path, encodeSessionMeta(this.#records));
 		return true;
-	}
-
-	#write(): void {
-		mkdirSync(dirname(this.#path), { recursive: true });
-		const temporary = `${this.#path}.tmp`;
-		writeFileSync(temporary, encodeSessionMeta(this.#records));
-		renameSync(temporary, this.#path);
 	}
 }

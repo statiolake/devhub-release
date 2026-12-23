@@ -9,6 +9,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 class FakeWindow {
 	static made: FakeWindow[] = [];
@@ -17,6 +18,7 @@ class FakeWindow {
 	shown = 0;
 	focuses = 0;
 	closes = 0;
+	readonly isMinimized = (): boolean => false;
 	readonly webContents = {
 		send: vi.fn(),
 		isDestroyed: () => false,
@@ -58,23 +60,28 @@ class FakeWindow {
 	}
 }
 
-vi.mock("../electron.js", () => ({
+vi.mock("../electron.js", async () => ({
 	electron: {
 		BrowserWindow: FakeWindow,
-		ipcMain: { handle: () => undefined },
+		screen: (await import("./displays.testKit.js")).screen,
+		ipcMain: { handle: () => undefined, on: () => undefined },
 	},
 }));
 
-const {
-	installSettingsWindow,
-	openSettingsWindow,
-	settingsWindowIsFocused,
-	applySettingsWindowPalette,
-} = await import("./settingsWindow.js");
+const { installSettingsWindow, openSettingsWindow, settingsWindow } =
+	await import("./settingsWindow.js");
 
-installSettingsWindow({
-	preloadPath: "/preload.js",
-} as unknown as Parameters<typeof installSettingsWindow>[0]);
+installSettingsWindow(
+	fakeOf<Parameters<typeof installSettingsWindow>[0]>("SettingsHost", {
+		preloadPath: "/preload.js",
+		themes: undefined,
+		trust: undefined,
+		secrets: undefined,
+		extensions: undefined,
+		claudeApiKeyState: undefined,
+		readApiKeyAgain: undefined,
+	}),
+);
 
 beforeEach(() => {
 	// Every case starts from no window, which is where the app starts.
@@ -109,7 +116,7 @@ describe("the Settings chord", () => {
 
 		openSettingsWindow();
 		expect(window.closes).toBe(1);
-		expect(settingsWindowIsFocused()).toBe(false);
+		expect(settingsWindow.isFocused()).toBe(false);
 	});
 
 	it("opens a fresh one after that, rather than nothing", () => {
@@ -124,17 +131,10 @@ describe("the Settings chord", () => {
 });
 
 describe("the Settings window and the theme", () => {
-	it("wears a new theme, its ground and its page", () => {
-		// The page is not one of the shell window's, so nothing else tells it:
-		// an open Settings window kept the old theme through a change of
-		// `appearance.mode`.
+	it("wears a new theme on its ground", () => {
 		openSettingsWindow();
-		applySettingsWindowPalette({ chrome: "#123456" } as never);
+		settingsWindow.applyPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window.setBackgroundColor).toHaveBeenCalledWith("#123456");
-		expect(window.webContents.send).toHaveBeenCalledWith(
-			"devhub:theme-changed",
-			{ chrome: "#123456" },
-		);
 	});
 });

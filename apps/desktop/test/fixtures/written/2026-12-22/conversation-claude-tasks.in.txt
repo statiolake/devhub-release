@@ -1,0 +1,32 @@
+0@1790000000000 {"type":"control_request","request_id":"boot-a:1","request":{"subtype":"initialize"}}
+564@1790000000000 {"type":"control_request","request_id":"boot-a:2","request":{"subtype":"mcp_status"}}
+564@1790000001000 {"type":"user","uuid":"d5b0e701-e334-4850-a736-596be4621b79","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}},{"type":"text","text":"Look at these"}]},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+4348@1790000001000 {"type":"control_request","request_id":"boot-a:3","request":{"subtype":"mcp_status"}}
+4348@1790000002000 {"type":"user","uuid":"d5b0e701-8a8b-45bf-92a1-0c977897df9c","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}}]},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+6878@1790000002000 {"type":"control_request","request_id":"boot-a:4","request":{"subtype":"mcp_status"}}
+6878@1790000003000 {"type":"user","uuid":"d5b0e701-d59b-4459-b114-4c3dcb544d7a","message":{"role":"user","content":"Show me the logo"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+10274@1790000003000 {"type":"control_request","request_id":"boot-a:5","request":{"subtype":"mcp_status"}}
+10274@1790000004000 {"type":"user","uuid":"d5b0e701-0db7-4900-ae9a-1835e2557b54","message":{"role":"user","content":"Find the reducer"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+16215@1790000004000 {"type":"control_request","request_id":"boot-a:6","request":{"subtype":"mcp_status"}}
+16215@1790000005000 {"type":"user","uuid":"d5b0e701-d339-4a22-bd74-e440e67a46ad","message":{"role":"user","content":"In the background: survey the docs"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+20522@1790000005000 {"type":"control_request","request_id":"boot-a:7","request":{"subtype":"mcp_status"}}
+20522@1790000006000 {"type":"user","uuid":"d5b0e701-5037-463a-bd16-7a3a2eb1d058","message":{"role":"user","content":"In the background: npm run dev"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+24499@1790000006000 {"type":"control_request","request_id":"boot-a:8","request":{"subtype":"mcp_status"}}
+24499@1790000007000 {"type":"user","uuid":"d5b0e701-92c7-42da-8d9a-7d7233d4470c","message":{"role":"user","content":"In the background: npm run watch"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+28567@1790000007000 {"type":"control_request","request_id":"boot-a:9","request":{"subtype":"mcp_status"}}
+28567@1790000008000 {"type":"user","uuid":"d5b0e701-c732-477c-8ea5-3588dfedbd2e","message":{"role":"user","content":"End the oldest: completed"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+31206@1790000008000 {"type":"control_request","request_id":"boot-a:10","request":{"subtype":"mcp_status"}}
+34856@1790000008000 {"type":"control_request","request_id":"boot-a:11","request":{"subtype":"mcp_status"}}
+34856@1790000009000 {"type":"user","uuid":"d5b0e701-c499-4add-b002-ca616274b5bb","message":{"role":"user","content":"End the oldest: failed"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+37493@1790000009000 {"type":"control_request","request_id":"boot-a:12","request":{"subtype":"mcp_status"}}
+41054@1790000009000 {"type":"control_request","request_id":"boot-a:13","request":{"subtype":"mcp_status"}}
+41054@1790000010000 {"type":"control_request","request_id":"boot-a:14","request":{"subtype":"stop_task","task_id":"b105"}}
+41854@1790000011000 {"type":"user","uuid":"d5b0e701-0767-4e5e-9da5-9f541cd2f52b","message":{"role":"user","content":"Build it"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+42683@1790000012000 {"type":"control_request","request_id":"boot-a:15","request":{"subtype":"background_tasks","tool_use_id":"toolu_172"}}
+46207@1790000012000 {"type":"control_request","request_id":"boot-a:16","request":{"subtype":"mcp_status"}}
+46207@1790000013000 {"type":"user","uuid":"d5b0e701-032e-4835-aa16-a6bf689ccd35","message":{"role":"user","content":"In the background: survey the tests"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+50607@1790000013000 {"type":"control_request","request_id":"boot-a:17","request":{"subtype":"mcp_status"}}
+50748@1790000014000 {"type":"control_request","request_id":"boot-a:18","request":{"subtype":"initialize"}}
+51313@1790000015000 {"type":"control_request","request_id":"boot-a:19","request":{"subtype":"mcp_status"}}
+51313@1790000015000 {"type":"user","uuid":"d5b0e701-26da-47df-a779-cf24850b6cc9","message":{"role":"user","content":"In the background: survey what is left"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+55962@1790000015000 {"type":"control_request","request_id":"boot-a:20","request":{"subtype":"mcp_status"}}

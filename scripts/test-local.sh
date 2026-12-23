@@ -12,8 +12,8 @@
 #                                            typecheck, and the vitest files that reach
 #                                            those files (scripts/related-tests.mjs);
 #                                            scripts and cli when they changed. No
-#                                            Electron suites, no app: run the full
-#                                            suite before pushing.
+#                                            Electron suites, no app: those are in
+#                                            a run of every stage.
 #   scripts/test-local.sh vitest pty         just those stages (provisioning is skipped
 #                                            unless named; with --changed, on the change)
 #   scripts/test-local.sh --no-provision     every stage, assuming a provisioned tree
@@ -26,7 +26,7 @@
 #               Electron (scripts/electron-path.sh) and the desktop build,
 #               which builds the tmux, bash and OpenSSH DevHub bundles
 #               into out/tmux, out/bash and out/openssh (scripts/build_tools.py:
-#               cached by the key of their inputs; the other architecture's
+#               cached by the key of what is run; the other architecture's
 #               in Docker) and needs Go, for the devhub command in cli/.
 #               Idempotent: a second run is seconds. Not the app bundle:
 #               packaging (scripts/build-app.sh) is macOS-only.
@@ -34,14 +34,13 @@
 #   lint        pnpm run lint                                      checks
 #   typecheck   pnpm run typecheck (the desktop's main included)   checks
 #   vitest      @devhub/desktop vitest                             test-desktop
-#   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
-#               plus DevHub's browser under Electron (test/browser), and the
-#               Editor page under Electron (test/editor), and the rest of
-#               test:pty but the latency guard (its own stage, below).
-#               The first two run their real-tmux tests on the bundled tmux
-#               (out/tmux, `build:binaries`), never the machine's own.
+#   pty         the Electron suites (test:pty: every folder of     test-desktop
+#               apps/desktop/test that apps/desktop/test/electron-suites.sh
+#               finds) but the latency guard (its own stage, below), side by
+#               side. A real tmux is the bundled one (out/tmux,
+#               `build:binaries`), never the machine's own.
 #   scripts     pnpm run test:scripts                              checks
-#   cli         pnpm run test:cli (gofmt, go vet, go test in cli/) checks
+#   cli         pnpm run test:cli (cli/, Go)                       checks
 #   app         the app smoke test (scripts/smoke_packaged_app.py). On macOS
 #               against dist/DevHub.app when one is built; on Linux against
 #               the packaged layout (package-nightly.py --layout-only) on an
@@ -50,7 +49,8 @@
 #               frame by frame on the source build, and where the keys go
 #               after `devhub FILE` from a focused terminal, typed as X input
 #               (Linux only: xdotool), and the window's document crashed with
-#               nothing lost (test/app/).
+#               nothing lost, and the keys in an extension page's web frame
+#               (test/app/).
 #   latency     the last of test:pty, the latency guard (test/latency: a  test-desktop
 #               key's way to the screen in a terminal and in Monaco while
 #               three conversations stream), after the suites and on its
@@ -63,9 +63,9 @@
 #               in the whole app (test/app/pane-latency.mjs: a split, a
 #               tab, the keyboard moved, a zoom, a close;
 #               docs/pane-motion.md, "The card first").
-#   quit        quitting the source build while it is busy: five seeds of
-#               test/app/quit-fuzz.mjs (every scenario once, every way of
-#               quitting once), one app at a time on an Xvfb display. Not in
+#   quit        quitting the source build while it is busy or still
+#               starting: six seeds of test/app/quit-fuzz.mjs (every scenario
+#               and every way of quitting), one app at a time on an Xvfb display. Not in
 #               CI. Run after the suites, not beside them: its apps take the
 #               cores that vitest's clock-timed tests need.
 #
@@ -90,13 +90,21 @@
 #   stage reuses; DEVHUB_REBUILD=1 builds anyway) and the devhub command.
 # - fmt and lint keep a cache (node_modules/.cache) and look again only at
 #   what changed; prettier runs in shares side by side, eslint on its threads.
-#   Go keeps its build cache (/var/tmp/devhub-test-cache for the test user).
+#   Go keeps its build cache (/var/cache/devhub-test for the test user).
+#
+# The summary ends with what vitest did not check on this machine: each reason
+# a test gave for not running (what is missing, and what brings it), and how
+# many tests it kept from it.
 #
 # Under root, the test stages run as the unprivileged user `devhub-test`
 # (created by `provision`): tests that make a directory unwritable and expect a
 # write to fail cannot fail for root, so CI's macOS runner (not root) and this
 # machine would disagree. Only the scratch directories those tests write are
 # handed to that user. DEVHUB_TEST_USER=root keeps everything as root.
+#
+# Of the environment it is started in, a run keeps what
+# apps/desktop/test/harness/passed.mjs names and nothing else; a variable that a
+# stage is to read is added there.
 #
 # Free disk is reported at the end with what the install keeps.
 set -uo pipefail
@@ -114,6 +122,22 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+
+# This run starts again as itself with what a test may have of the environment
+# (an allowlist, `apps/desktop/test/harness/passed.mjs`) and nothing else: not
+# the credentials nor the session of whoever started it. A test that prints or
+# keeps its environment would print or keep them, and a CLI that finds its own
+# session's variables is not the one CI's tests meet. An `exec` keeps the
+# process id, which is how the second start knows itself.
+if [ "${DEVHUB_TEST_CLEANED:-}" != "$$" ]; then
+	without=()
+	while IFS= read -r -d '' name; do
+		if [ "$name" = . ]; then named=1; else without+=(-u "$name"); fi
+	done < <(node apps/desktop/test/harness/passed.mjs refused)
+	[ "${named:-}" = 1 ] || { echo "test-local: which variables a test may have was not told (node apps/desktop/test/harness/passed.mjs refused, above), so nothing was run" >&2; exit 1; }
+	exec env ${without[@]+"${without[@]}"} DEVHUB_TEST_CLEANED="$$" "$BASH" "$REPO_ROOT/scripts/test-local.sh" "$@"
+fi
+unset DEVHUB_TEST_CLEANED
 OS="$(uname -s)"
 ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app latency quit)
 DEFAULT_STAGES=("${ALL_STAGES[@]}")
@@ -203,11 +227,16 @@ TEST_HOME=""
 # they write is under their own HOME or the system temp directory.
 TEST_WRITABLE=(
 	.spike
+	node_modules/.vitest-cache
 	apps/desktop/.test-scratch
+	apps/desktop/node_modules/.cache/frame-parts
 	apps/desktop/node_modules/.vite
 	apps/desktop/node_modules/.vite-temp
 	apps/desktop/out/test-terminal
 	apps/desktop/out/test-browser
+	# The browser suite's script page: its compiled modules take `out` for the
+	# app's folder (`main/shell/appRoot.ts`).
+	apps/desktop/out/out
 	apps/desktop/out/test-editor
 	apps/desktop/out/test-settings
 	apps/desktop/out/test-title-bar
@@ -476,7 +505,7 @@ stamp_write() { # name hash witness
 }
 
 # The desktop build, unless the last one was of exactly these inputs: its
-# sources, the workspace's lockfile, and the key of its tools' inputs.
+# sources, the workspace's lockfile, and the key of its tools.
 # DEVHUB_REBUILD=1 builds regardless.
 desktop_build() {
 	local stamp witness=apps/desktop/out/bundle/main.js
@@ -493,7 +522,7 @@ desktop_build() {
 
 # The devhub command (cli/, Go) the tests run, unless out/cli holds a build
 # of the same sources.
-devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/build-devhub-cli.mjs -- "$(go version 2>/dev/null)"; }
+devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/{build-devhub-cli,targets}.mjs apps/desktop/src/main/shell/layout.json -- "$(go version 2>/dev/null)"; }
 devhub_cli_build() {
 	local stamp witness=apps/desktop/out/cli/SHA256SUMS
 	stamp="$(devhub_cli_hash)"
@@ -687,7 +716,7 @@ stage_vitest() {
 	[ "${DEVHUB_TEST_SERIAL:-0}" = 1 ] || beside="$(in_stages pty app | wc -l | tr -d ' ')"
 	timeout_ms="${DEVHUB_TEST_TIMEOUT_MS:-$((5000 * (1 + beside)))}"
 	echo "vitest: a test's budget ${timeout_ms} ms ($beside suite(s) beside it; DEVHUB_TEST_TIMEOUT_MS)"
-	local vitest=(node_modules/.bin/vitest run --pool=threads --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms")
+	local vitest=(node_modules/.bin/vitest run --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms")
 	local pids=() names=() i name
 	for i in $(seq 1 "$workers"); do
 		name="vitest-$i"
@@ -746,6 +775,18 @@ stage_vitest() {
 		        timings[name] = round(result["endTime"] - result["startTime"])
 		if merged is not None:
 		    json.dump(merged, open(os.path.join(log_dir, "vitest.json"), "w"))
+		    # What did not run, by why (`meta.notChecked`,
+		    # apps/desktop/src/model/needs.testKit.ts): the summary repeats it.
+		    skipped = {}
+		    for result in merged["testResults"]:
+		        for one in result["assertionResults"]:
+		            if one["status"] in ("skipped", "pending", "todo"):
+		                why = one["meta"].get("notChecked", "It does not say why.")
+		                skipped.setdefault(why, []).append(os.path.basename(result["name"]))
+		    for why, files in sorted(skipped.items()):
+		        named = sorted(set(files))
+		        more = f" and {len(named) - 3} more" if len(named) > 3 else ""
+		        print(f"not checked: {len(files)} test(s) of {', '.join(named[:3])}{more}. {why}")
 		if timings:
 		    try:
 		        os.makedirs(os.path.dirname(timings_path), exist_ok=True)
@@ -765,7 +806,8 @@ stage_vitest() {
 # test which window has the focus, which another suite's windows would take).
 # Xvfb picks the free display itself (scripts/with-xvfb.sh), so they do not
 # race for one.
-PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost)
+# shellcheck disable=SC2207 # folders' names: no blanks in them.
+PTY_RUNS=($(apps/desktop/test/electron-suites.sh --list))
 
 pty_runs() {
 	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0
@@ -900,50 +942,33 @@ stage_lint() {
 	(cd apps/desktop && node_modules/.bin/eslint --cache --cache-location node_modules/.cache/eslint/ --no-warn-ignored --concurrency auto "${files[@]}")
 }
 
-# typecheck: each `tsgo -p` of the package's `typecheck` script, side by side
-# (they share nothing; one after another they leave cores idle).
-stage_typecheck() {
-	local commands=() pids=() i failed=0 command
-	while IFS= read -r command; do commands+=("$command"); done < <(
-		node -p 'require("./apps/desktop/package.json").scripts.typecheck.split(" && ").join("\n")'
-	)
-	for i in "${!commands[@]}"; do
-		(cd apps/desktop && PATH="$PWD/node_modules/.bin:$PATH" eval "${commands[$i]}") >"$LOG_DIR/typecheck-$i.log" 2>&1 &
-		pids+=($!)
-	done
-	for i in "${!commands[@]}"; do
-		if wait "${pids[$i]}"; then
-			echo "ok    ${commands[$i]}"
-		else
-			failed=1
-			echo "FAIL  ${commands[$i]}"
-			cat "$LOG_DIR/typecheck-$i.log"
-		fi
-	done
-	return "$failed"
-}
+# typecheck: every program of the desktop, side by side (its `typecheck`).
+stage_typecheck() { pnpm run typecheck; }
+
+# What `pnpm run <name>` runs, for the test user, who has no pnpm.
+package_script() { node -p 'require("./package.json").scripts[process.argv[1]]' "$1"; }
 
 stage_scripts() {
 	prepare_test_user || return 1
-	as_test_user python3 -m unittest discover -s scripts -p '*_test.py'
+	as_test_user bash -c "$(package_script test:scripts)"
 }
 
-# The `devhub` command (cli/, Go): gofmt, vet and its tests, as the test
-# user, with a Go cache of that user's own.
+# The `devhub` command (cli/, Go), as the test user, with a Go cache of that
+# user's own.
 stage_cli() {
 	prepare_test_user || return 1
-	(cd cli && test -z "$(gofmt -l .)") || { (cd cli && gofmt -l .); return 1; }
 	# Go's build cache outlives the run (a fresh one compiles the standard
 	# library again, most of this stage); the test user's own, kept apart.
 	local cache="${XDG_CACHE_HOME:-$HOME/.cache}/go-build" gopath="${GOPATH:-$HOME/go}"
 	if [ -n "$TEST_USER" ]; then
-		cache="/var/tmp/devhub-test-cache/go-build"
-		gopath="/var/tmp/devhub-test-cache/go"
+		# Made by root where only root makes things: nobody else can have put a
+		# link at the name.
+		cache="/var/cache/devhub-test/go-build"
+		gopath="/var/cache/devhub-test/go"
 		mkdir -p "$cache" "$gopath"
-		chown "$TEST_USER:" /var/tmp/devhub-test-cache "$cache" "$gopath"
+		chown "$TEST_USER:" "$cache" "$gopath"
 	fi
-	(cd cli && as_test_user env GOCACHE="$cache" GOPATH="$gopath" go vet -p "$(vitest_workers)" ./...) || return 1
-	(cd cli && as_test_user env GOCACHE="$cache" GOPATH="$gopath" go test -p "$(vitest_workers)" -count=1 ./...)
+	as_test_user env GOCACHE="$cache" GOPATH="$gopath" GOFLAGS="-p=$(vitest_workers)" bash -c "$(package_script test:cli)"
 }
 
 stage_app() {
@@ -964,15 +989,18 @@ stage_app() {
 		# the keys go after `devhub FILE` (real X input), then the window's
 		# document crashed and what it held drawn again, its right areas
 		# answering while its pages and frames load, a press at the window
-		# reaching the browser's page, what it draws and keeps doing while
+		# reaching the browser's page, the keys and a press in an extension
+		# page's web frame, what it draws and keeps doing while
 		# minimized, a launch that restores an Agent with a notice to say
-		# before its runtimes are up, the command line, the one picker
-		# (Go to and the Editor's files, one component), the terminal's panes
+		# before its runtimes are up, one whose login shell takes its time, the
+		# command line, the one picker
+		# (Go to and the Editor's files, one component), the trust question
+		# coming up while a message is typed, the terminal's panes
 		# through `devhub --tell pane|term` (and a question to the person
 		# answered from the CLI), the title bar's Back and Forward pressed
 		# for as long as each is enabled, and the smoke test of the packaged
 		# app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" paned="$LOG_DIR/app-pane-cli.log" walked="$LOG_DIR/app-history-back.log" started=$SECONDS
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" framed="$LOG_DIR/app-extension-frame-keys.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" slow="$LOG_DIR/app-slow-login-shell.log" line="$LOG_DIR/app-command-line.log" picked="$LOG_DIR/app-pickers.log" questioned="$LOG_DIR/app-question-by-itself.log" paned="$LOG_DIR/app-pane-cli.log" evened="$LOG_DIR/app-even-panes.log" walked="$LOG_DIR/app-history-back.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
 			reaped ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
@@ -987,19 +1015,27 @@ stage_app() {
 			sided=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
 			clicked=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/extension-frame-keys.mjs >"$framed" 2>&1
+			framed_=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/background-drawing.mjs >"$behind" 2>&1
 			drawn=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/restored-agents-start.mjs >"$restored" 2>&1
 			restarted=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/slow-login-shell.mjs >"$slow" 2>&1
+			slow_=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
 			lined=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/pane-cli.mjs >"$paned" 2>&1
 			paned_=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/even-panes.mjs >"$evened" 2>&1
+			evened_=$?
+			reaped ../../scripts/with-xvfb.sh node test/app/question-by-itself.mjs >"$questioned" 2>&1
+			questioned_=$?
 			reaped ../../scripts/with-xvfb.sh node test/app/history-back.mjs >"$walked" 2>&1
 			walked_=$?
 			../../scripts/with-xvfb.sh node test/app/pickers.mjs >"$picked" 2>&1
 			picked_=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$walked_" = 0 ] && [ "$picked_" = 0 ]
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$framed_" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$slow_" = 0 ] && [ "$lined" = 0 ] && [ "$paned_" = 0 ] && [ "$evened_" = 0 ] && [ "$questioned_" = 0 ] && [ "$walked_" = 0 ] && [ "$picked_" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
@@ -1013,8 +1049,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line" "$paned" "$walked" "$picked"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, the command line, the terminal's panes from the CLI, Back and Forward pressed, and the one picker: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$framed" "$behind" "$restored" "$slow" "$line" "$paned" "$evened" "$questioned" "$walked" "$picked"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, the keys in an extension's frame, what it does while minimized, a launch restoring an Agent, a login shell that takes its time, the command line, the terminal's panes from the CLI, a question that comes up while a message is typed, Back and Forward pressed, and the one picker: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
@@ -1022,8 +1058,8 @@ stage_app() {
 	fi
 }
 
-# Quitting while busy (test/app/quit-fuzz.mjs): five seeds, six apart, which
-# are every scenario once and every way of quitting once.
+# Quitting while busy or starting (test/app/quit-fuzz.mjs): six seeds in a
+# row, which are every scenario and every way of quitting.
 stage_quit() {
 	local build="$LOG_DIR/quit-build.log"
 	if [ "$BUILT" != 1 ]; then
@@ -1032,9 +1068,9 @@ stage_quit() {
 	fi
 	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
 	if [ "$OS" = Linux ]; then
-		(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+		(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 6)
 	else
-		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 6)
 	fi
 }
 
@@ -1042,6 +1078,7 @@ summarize() {
 	local total=$((SECONDS - STARTED_ALL)) line
 	printf '\n\033[1m==> summary\033[0m  (%dm%02ds; logs in %s)\n' $((total / 60)) $((total % 60)) "${LOG_DIR#"$REPO_ROOT"/}"
 	for line in "${RESULTS[@]}"; do echo "  $line"; done
+	[[ " ${RESULTS[*]}" != *" vitest "* ]] || sed -n 's/^not checked: /  &/p' "$LOG_DIR/vitest.log"
 	echo "  disk: $(df -h "$REPO_ROOT" | awk 'NR==2 {print $4 " free of " $2}'); installed:"
 	du -sh node_modules apps/desktop/node_modules "$(dirname "$(dirname "$(apps/desktop/scripts/electron-path.sh 2>/dev/null)")")" 2>/dev/null | sed 's/^/    /'
 	keep_failed_logs

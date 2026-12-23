@@ -8,7 +8,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkflowAgent, WorkflowRun } from "../../model/conversation";
-import { WorkflowCard, duration } from "./WorkflowCard";
+import { WorkflowCard } from "./WorkflowCard";
 
 afterEach(cleanup);
 
@@ -85,6 +85,36 @@ describe("a workflow's card", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that how it ended is not known, and counts no time, once its CLI ended with it running", () => {
+    const { container } = render(
+      <WorkflowCard
+        run={{
+          ...RUN,
+          state: "unknown",
+          startedAt: 0,
+          agents: [agent(1, 1, "done"), agent(2, 1, "unknown")],
+        }}
+      />,
+    );
+    const facts = container.querySelector(".conversation-workflow-facts");
+    expect(facts).toHaveTextContent(/^不明 · エージェント 1\/2 · 3 秒 · /);
+    expect(screen.getByText("完了 1 · 不明 1")).toBeInTheDocument();
+    expect(container.querySelector('[data-state="running"]')).toBeNull();
+  });
+
+  it("says of a stopped run one word, on its mark and beside it", () => {
+    const { container } = render(
+      <WorkflowCard run={{ ...RUN, state: "interrupted" }} />,
+    );
+    const head = container.querySelector(".conversation-workflow-head")!;
+    expect(within(head as HTMLElement).getByRole("img")).toHaveAccessibleName(
+      "中断",
+    );
+    expect(
+      head.querySelector(".conversation-workflow-facts"),
+    ).toHaveTextContent(/^中断 · /);
+  });
+
   it("draws each agent's last activity, or its error's first line", () => {
     render(<WorkflowCard run={RUN} />);
     expect(screen.getByText("Grep: TODO")).toBeInTheDocument();
@@ -95,16 +125,10 @@ describe("a workflow's card", () => {
   it("ends with the CLI's summary once the run has ended", () => {
     render(
       <WorkflowCard
-        run={{ ...RUN, state: "completed", summary: "Workflow completed" }}
+        run={{ ...RUN, state: "succeeded", summary: "Workflow completed" }}
       />,
     );
     expect(screen.getByText("Workflow completed")).toBeInTheDocument();
     expect(screen.getByText(/^完了/)).toBeInTheDocument();
-  });
-
-  it("writes durations short", () => {
-    expect(duration(4_400)).toBe("4s");
-    expect(duration(62_000)).toBe("1m 2s");
-    expect(duration(3_725_000)).toBe("1h 2m");
   });
 });

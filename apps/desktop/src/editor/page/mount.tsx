@@ -19,13 +19,13 @@
  * not the Editor's.
  */
 
+import { ownBuffer } from "../session/ownBuffers";
+import { machineFile } from "../../model/workspaceFile";
+import { markPage } from "../../shell/pageMarks";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type {
-  EditorBridge,
-  EditorPaneAskWire,
-  EditorThemeWire,
-} from "../../ipc/contract";
+import type { EditorBridge } from "../../ipc/contract";
+import type { EditorPaneAskWire, EditorThemeWire } from "../../ipc/editor";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
 import { Chrome, type StatusPageCard } from "./Chrome";
@@ -40,20 +40,26 @@ import {
   currentWindowIfAny,
   failed,
   machinePath,
+  isModified,
 } from "../session/model";
 import type { TreeTabs } from "../session/treeTabs";
 import { isHtmlFile } from "../../model/fileOpeners";
 
+import { FileAsks } from "./FileAsks";
+import { EmptyWindows } from "./EmptyWindows";
+import { UnreadWindows } from "./UnreadWindows";
 import { FileTreeWindows } from "./fileTree/FileTree";
+import { DiskDiffWindows } from "./diskDiff/DiskDiffWindows";
 import { PAGE_INPUT } from "./extensionPage/List";
+import { LINE_EDITOR } from "./lineEditor";
 import { editorWindowDrop } from "./drops";
-import { filesBuffer } from "../session/fileTree";
+import { followOwnFind } from "./ownFind";
 import { declarePageDrop } from "../../shell/pageDrops/registry";
-import { MarkdownPreview } from "./markdownPreview/preview";
+import { PreviewWindowsModel } from "./markdownPreview/preview";
 import { LspTraceWindows } from "./lspTrace/TraceView";
 import {
   PreviewWindows,
-  type PreviewPorts,
+  type PreviewWindowPorts,
 } from "./markdownPreview/PreviewWindows";
 import { FileTree, overTree } from "./fileTree/tree";
 import { PickerLayer } from "./picker/Picker";
@@ -65,9 +71,8 @@ import {
   EXTENSION_HOST_PORT_MESSAGE,
   type ExtensionHostEndWire,
 } from "../../ipc/extensionHost";
-// The codicon font the severity and status icons draw with (`macos.css`).
-import "monaco-editor/features/codicon/register";
 import "./editor.css";
+import { failureWords } from "../../shell/failure";
 
 /** What the document's CSP refused, as it was refused. */
 const cspViolations: string[] = [];
@@ -99,11 +104,6 @@ export interface EditorMountOptions {
    * change. The result stops hearing.
    */
   readonly tree: (listener: (tree: TreeTabs) => void) => () => void;
-  /**
-   * Read the tree now and hear it (`tree`'s listeners): after a pane
-   * command's answer, whose reading the page may not have heard yet.
-   */
-  readonly readTree: () => Promise<void>;
   /**
    * The key of a window's page: what its status items (`Chrome`) and its
    * page notices (`declarePageNotices`) are registered under.
@@ -141,18 +141,8 @@ export async function mountEditor(
   chromeLayer.className = "devhub-editor-page devhub-editor-chrome";
   chromeSlot.element.append(chromeLayer);
 
-  /**
-   * The editor's background when its node first appeared, before any
-   * frame: in a window's frame, wherever its place holds it.
-   */
+  /** The first window's background as its editor was made, before any frame. */
   let firstBackground: string | undefined;
-  const watchFirst = new MutationObserver(() => {
-    const node = document.querySelector(".devhub-editor-frame .monaco-editor");
-    if (!node || firstBackground !== undefined) return;
-    firstBackground = getComputedStyle(node).backgroundColor;
-    watchFirst.disconnect();
-  });
-  watchFirst.observe(document.body, { childList: true, subtree: true });
 
   let theme: EditorThemeWire | undefined;
   /** The controller, once made: a theme after the first is worn by it. */
@@ -169,7 +159,7 @@ export async function mountEditor(
         first = false;
         resolve(next);
       } else {
-        started.controller?.setTheme(next);
+        started.controller?.windows.setTheme(next);
       }
     };
     subscribeEditorTheme(heard);
@@ -231,12 +221,13 @@ export async function mountEditor(
       },
       openLink: (url) => bridge.openEditorLink(url),
       runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
+      askFolderTrust: (folder) => bridge.askFolderTrust(folder),
+      addLanguageServer: (language) => bridge.addLanguageServer(language),
       commandLineEntries: () =>
         bridge.commandLineNow().then((now) => now.entries),
       runCommandLine: (line) => bridge.runCommandLine(line),
-      setRunSetting: (key, value, language) => {
-        bridge.setEditorSetting(key, value, language);
-      },
+      setRunSetting: (key, value, language) =>
+        bridge.setEditorSetting(key, value, language),
       persistSetting: (key, value, language) =>
         bridge.persistEditorSetting(key, value, language),
       listDirectory: (path) => bridge.listEditorDirectory(path),
@@ -250,6 +241,10 @@ export async function mountEditor(
       watchFiles: (files) => {
         bridge.watchEditorFiles(files);
       },
+      followGit: (follow) => {
+        bridge.followEditorGit(follow);
+      },
+      readGitBase: (path) => bridge.readEditorGitBase(path),
       tellModified: (names) => {
         bridge.tellEditorModified(names);
       },
@@ -265,12 +260,16 @@ export async function mountEditor(
       createPath: (path, directory) => bridge.createEditorPath(path, directory),
       renamePath: (from, to) => bridge.renameEditorPath(from, to),
       removePath: (path) => bridge.deleteEditorPath(path),
-      runPane: (words, byKey) =>
-        bridge.runEditorPane(words, byKey).then(() => options.readTree()),
+      runPane: (words, byKey) => bridge.runEditorPane(words, byKey),
       tellWindows: (windows) => {
         bridge.tellEditorWindows(windows);
       },
-      listenFrame: (frame) => listenOn(frame),
+      listenFrame: (frame) => {
+        const node = frame.querySelector(".monaco-editor");
+        if (node !== null)
+          firstBackground ??= getComputedStyle(node).backgroundColor;
+        return listenOn(frame);
+      },
     },
   );
   started.controller = controller;
@@ -303,7 +302,7 @@ export async function mountEditor(
     controller.hosts.state(state);
   });
   bridge.startExtensionHosts();
-  // The file tree (FT1): drawn in its window (`session/fileTree.ts`).
+  // The file tree: drawn in its window (`session/ownBuffers.ts`).
   const tree = new FileTree(
     where.root,
     {
@@ -311,8 +310,7 @@ export async function mountEditor(
       op: (op) => bridge.editorTreeOp(op),
       reveal: (path) => bridge.revealEditorPath(path),
       writeClipboard: (text) => bridge.writeClipboard(text),
-      runPane: (words) =>
-        bridge.runEditorPane(words, false).then(() => options.readTree()),
+      runPane: (words) => bridge.runEditorPane(words, false),
       showMenu: (request) => bridge.showContextMenu(request),
       entries: () => bridge.editorFileTreeEntries(),
       runEntry: (repository, id, root, paths) =>
@@ -330,7 +328,7 @@ export async function mountEditor(
   bridge.onEditorDirectoryChanged((change) => {
     tree.listingChanged(change);
   });
-  // The pickers (P1): their keys are taken before the engine's.
+  // The pickers: their keys are taken before the engine's.
   const pickerPorts: PickerPorts = {
     search: (request) => {
       bridge.searchEditorFiles(request);
@@ -340,8 +338,8 @@ export async function mountEditor(
     },
     readFile: (path, atMost) =>
       bridge.readEditorFile(
-        { on: "machine", path },
-        controller.decoding(),
+        machineFile(path),
+        controller.files.decoding(),
         false,
         atMost,
       ),
@@ -361,35 +359,71 @@ export async function mountEditor(
       return true;
     },
   };
-  // Whoever has the keys draws the filled caret (`controller.syncActive`);
-  // the tree's search is counted on its window's status bar.
-  controller.treeSearch = () => tree.searchCount();
+  // Whoever has the keys draws the filled caret (`EditorWindows.syncActive`);
+  // the tree's place and its search are counted on its window's status bar.
+  controller.treeStatus = () => {
+    const { cursor, rows } = tree.view();
+    const search = tree.searchCount();
+    return {
+      place: { line: cursor + 1, rows: rows.length },
+      ...(search === undefined ? {} : { search }),
+    };
+  };
   controller.treeCommand = (id) => tree.lineCommand(id);
   tree.subscribe(() => {
-    controller.syncActive();
+    controller.windows.syncActive();
     controller.statusChanged();
   });
   pickers.subscribe(() => {
-    controller.syncActive();
+    controller.windows.syncActive();
   });
   bridge.onEditorFileChanged((change) => {
-    controller.fileChanged(change);
+    controller.files.fileChanged(change);
+  });
+  // What each window's tab wears of it: its buffer unsaved, its file's state.
+  let markedPages = new Set<string>();
+  const markPages = () => {
+    const { windows } = controller.session;
+    const now = new Set<string>();
+    for (const [window, { buffer }] of windows) {
+      const page = options.statusKey(window);
+      now.add(page);
+      const git = controller.git.stateOf(buffer);
+      markPage(page, {
+        modified: isModified(bufferOf(controller.session, buffer)),
+        ...(git === undefined ? {} : { git }),
+      });
+    }
+    for (const page of markedPages)
+      if (!now.has(page)) markPage(page, undefined);
+    markedPages = now;
+  };
+  const offMarks = controller.subscribe(markPages);
+  bridge.onEditorGit((reading) => {
+    controller.git.heard(reading);
   });
   // The files main opens here, held until now (`opens.ts`): once the
   // page has read the tree, which says the window each opens in.
   void treeRead.then(() =>
     followOpens(controller, {
-      onOpen: (listener) => bridge.onEditorOpen(listener),
+      // Heard before the held ones are taken: none falls between.
+      onOpen: async (listener) => {
+        bridge.onEditorOpen(listener);
+        const { opens, waited } = await bridge.takeEditorOpens();
+        for (const open of opens) listener(open);
+        return waited;
+      },
       closed: (path) => {
         bridge.tellEditorClosed(path);
       },
     }),
   );
   // The Markdown preview (`toggle_markdown_preview`, the command line or a chord).
-  const preview = new MarkdownPreview(controller);
+  const preview = new PreviewWindowsModel(controller);
   bridge.onEditorToggleMarkdownPreview(() => {
     preview.toggle();
   });
+  const offFind = followOwnFind(controller, preview);
   // `open_in_builtin_browser` / `open_in_system_browser`: the current
   // window's file, when it is an HTML file on the Workspace's machine
   // (`model/fileOpeners.ts`); main refuses one on another machine.
@@ -407,7 +441,7 @@ export async function mountEditor(
       .openEditorFileInBrowser(path, where)
       .catch(controller.floatPorts.reportFailure);
   });
-  const previewPorts: PreviewPorts = {
+  const previewPorts: PreviewWindowPorts = {
     // As a float's: the engine's clipboard follows, a failure is the root's.
     writeClipboard: controller.floatPorts.writeClipboard,
     openLink: (url) => bridge.openEditorLink(url),
@@ -427,18 +461,18 @@ export async function mountEditor(
   // Quitting, or this page about to be discarded: what is not sent yet
   // goes now (the page gets no pagehide), and where each window is.
   bridge.onEditorFlush(() => {
-    controller.flushSave();
+    controller.persistence.flushSave();
     bridge.editorFlushed(
-      controller.viewStates(),
+      controller.views.all(controller.windows.mounted),
       controller.settingLocals(),
       tree.kept(),
     );
   });
-  // The tree: its tabs and the place with the keyboard (`setTree`), and
+  // The tree: its tabs and the place with the keyboard (`places.set`), and
   // where this Workspace's windows are drawn (`setSlot`) — while this page
   // is the Workspace's (`stop`).
   const offTree = options.tree((now) => {
-    controller.setTree(now);
+    controller.places.set(now);
     readTree();
   });
   // What is dropped on a window drawn at its place (`drops.ts`): each is a
@@ -459,8 +493,8 @@ export async function mountEditor(
           tree,
           window,
           () =>
-            controller.mountedWindows().get(window)?.buffer ===
-            filesBuffer(controller.session),
+            controller.windows.mounted.get(window)?.buffer ===
+            ownBuffer(controller.session, "files"),
           where.remote,
         ),
       );
@@ -468,7 +502,7 @@ export async function mountEditor(
     // The keyboard placed on its place before its frame was there
     // (`window/keyboard.ts`): it lands now, where the Editor may put it
     // (`EditorController.focus`).
-    const m = controller.mountedWindows().get(window);
+    const m = controller.windows.mounted.get(window);
     if (
       element !== undefined &&
       m !== undefined &&
@@ -477,7 +511,7 @@ export async function mountEditor(
       controller.focus();
   });
   // The tree's asks: a window for a place it makes, windows it ended.
-  const answerAsk = (ask: EditorPaneAskWire) => {
+  const answerAsk = async (ask: EditorPaneAskWire) => {
     try {
       if (ask.kind === "open") {
         const window = controller.openWindowFor({
@@ -485,26 +519,43 @@ export async function mountEditor(
           ...(ask.from === undefined ? {} : { from: Number(ask.from) }),
           ...(ask.file === undefined ? {} : { file: ask.file }),
         });
-        controller.reportWindows();
+        controller.places.report();
         bridge.answerEditorPane(ask.id, { window: String(window) });
+      } else if (ask.kind === "save") {
+        const left = await controller.saveFor(ask.windows?.map(Number));
+        controller.places.report();
+        bridge.answerEditorPane(
+          ask.id,
+          left === undefined
+            ? { done: true }
+            : {
+                error: `「${left}」を保存できなかったため、閉じていません。理由はエディタに出ています。`,
+              },
+        );
       } else {
         controller.closeWindowsFor(ask.windows.map(Number), ask.force);
-        controller.reportWindows();
+        controller.places.report();
         bridge.answerEditorPane(ask.id, { done: true });
       }
     } catch (error) {
       bridge.answerEditorPane(ask.id, {
-        error: error instanceof Error ? error.message : String(error),
+        error: failureWords(error),
       });
     }
   };
-  bridge.onEditorPaneAsk(answerAsk);
-  controller.reportWindows();
+  // Heard before the held ones are taken, as the opens are.
+  bridge.onEditorPaneAsk((ask) => {
+    void answerAsk(ask);
+  });
+  void bridge.takeEditorPaneAsks().then((held) => {
+    for (const ask of held) void answerAsk(ask);
+  });
+  controller.places.report();
 
   // A drop types through the current window's view, as an IME commit does.
   const insert: InsertPrimitives = {
     type: (text) => {
-      controller.outside(() => {
+      controller.texts.changing(() => {
         controller.current().view.insert.type(text);
       });
     },
@@ -527,16 +578,7 @@ export async function mountEditor(
   };
   // The keys: the tree's while its window has the focus (made from the
   // new-page picker, `<D-q>h` goes to it like any pane).
-  const editorIdle = () => {
-    const engine = controller.currentMounted()?.engine;
-    return (
-      engine !== undefined &&
-      engine.mode === "normal" &&
-      !engine.pending &&
-      engine.question === undefined &&
-      engine.awaitedLine === undefined
-    );
-  };
+  const editorIdle = () => controller.windows.current?.engine.idle === true;
   // The file tree's window: every key the tree's but the window's own
   // (the command line).
   const toTree = (key: string) => tree.focused && editorIdle() && key !== ":";
@@ -567,11 +609,15 @@ export async function mountEditor(
       }
       // The Markdown preview's window: its scroll keys, the rest the engine's.
       if (preview.current && editorIdle() && preview.key(key)) return;
+      // Compared with the disk, the window's keys are the view's.
+      if (editorIdle() && controller.diskDiff.key(key)) return;
       if (pickers.resultKey(key)) return;
       controller.target.handleKey(key);
+      preview.search();
     },
     handleCommit: (text) => {
-      if (!tree.focused && !pickers.open) controller.target.handleCommit(text);
+      if (!tree.focused && !pickers.open && !controller.diskDiff.shown)
+        controller.target.handleCommit(text);
     },
   };
   // What is heard on the page and on each window's frame: the keys, the
@@ -586,26 +632,27 @@ export async function mountEditor(
       // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
       // Option types its character (an option of its own is later's).
       optionIsMeta: () => false,
-      // A picker's and a float's fields take their own keys, pastes and
+      // A picker's, the find bar's and a float's fields take their own keys, pastes and
       // drops. (The command line is not in the page: `lineLayer.ts`.)
       // A drop on the file tree is the tree's (`fileTree/tree.ts`).
       passThrough: (event) =>
         (event.type === "drop" && overTree(event.target)) ||
         (event.target instanceof HTMLElement &&
-          (event.target.closest(".picker") !== null ||
+          (event.target.closest(".picker, .find-bar") !== null ||
+            event.target.closest(`.${LINE_EDITOR}`) !== null ||
             event.target.classList.contains(FLOAT_INPUT) ||
             event.target.classList.contains(PAGE_INPUT))),
       onPasteText: (text) => {
-        controller.pasted(text);
+        controller.clipboard.pasted(text);
       },
-      clipboardText: () => controller.clipboard(),
+      clipboardText: () => controller.clipboard.read(),
     });
     const composing = () => {
-      controller.composing = true;
+      controller.texts.composing = true;
     };
     // After the input's own listener: the commit is heard first.
     const composed = () => {
-      controller.composing = false;
+      controller.texts.composing = false;
     };
     // The clipboard copy the engine reads synchronously is read again
     // whenever the Editor gets the focus (another app may have copied).
@@ -616,7 +663,7 @@ export async function mountEditor(
           controller.owns(event.relatedTarget)
         )
       )
-        controller.refreshClipboard();
+        void controller.clipboard.refresh();
     };
     // The middle button pastes nothing anywhere in the Editor: Chromium on
     // Linux pastes the X primary selection on its release into the focused
@@ -653,16 +700,20 @@ export async function mountEditor(
   window.addEventListener("focus", () => {
     const active = document.activeElement;
     if (active !== null && controller.owns(active))
-      controller.refreshClipboard();
+      void controller.clipboard.refresh();
   });
   // A change made just before the document goes is kept all the same.
   window.addEventListener("pagehide", () => {
-    controller.flushSave();
+    controller.persistence.flushSave();
   });
 
   createRoot(chromeLayer).render(
     <StrictMode>
+      <UnreadWindows controller={controller} />
+      <EmptyWindows controller={controller} />
+      <FileAsks controller={controller} />
       <FileTreeWindows controller={controller} tree={tree} />
+      <DiskDiffWindows controller={controller} />
       <PreviewWindows
         controller={controller}
         preview={preview}
@@ -693,7 +744,7 @@ export async function mountEditor(
   registerLineOpener(
     (at) => controller.owns(at) || controller.drawnIn(at),
     () => {
-      controller.openCommandLine();
+      controller.line.openCommandLine();
     },
   );
 
@@ -729,10 +780,13 @@ export async function mountEditor(
   return () => {
     offTree();
     offSlots();
+    offMarks();
+    offFind();
+    for (const page of markedPages) markPage(page, undefined);
     for (const window of dropped)
       declarePageDrop(options.statusKey(window), undefined);
-    for (const m of controller.mountedWindows().values()) m.host.remove();
-    controller.endFileNotices();
+    for (const m of controller.windows.mounted.values()) m.host.remove();
+    controller.files.endFileNotices();
     chromeSlot.dispose();
   };
 }

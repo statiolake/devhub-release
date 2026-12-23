@@ -25,6 +25,8 @@
  * not know.
  */
 
+import { Refusal } from "../../model/refusal.js";
+
 /** The methods that never reach a guest's debugger. */
 export const GUEST_METHODS: ReadonlySet<string> = new Set([
 	"Input.dispatchKeyEvent",
@@ -36,6 +38,7 @@ export const GUEST_METHODS: ReadonlySet<string> = new Set([
 /** What this needs of a tab's page: Electron's own input into it, and its reload. */
 export interface GuestPage {
 	reload(): void;
+	isLoadingMainFrame(): boolean;
 	reloadIgnoringCache(): void;
 	insertText(text: string): Promise<void>;
 	sendInputEvent(event: Electron.KeyboardInputEvent): void;
@@ -49,7 +52,7 @@ export interface GuestPage {
 }
 
 /** A command the page's own cannot say: refused, with why. */
-export class GuestRefusal extends Error {}
+export class GuestRefusal extends Refusal {}
 
 /** CDP's modifier bits (`Input.dispatchKeyEvent`'s `modifiers`). */
 const MODIFIERS: readonly (readonly [
@@ -160,6 +163,27 @@ export function keyEvents(
 	}
 }
 
+/**
+ * Read the page again, and answer whether it is. A page that is the answer to
+ * a form is not: Chromium asks first whether to send the form again, a
+ * question Electron does not have, and nothing happens.
+ */
+export function readAgain(
+	page: Pick<
+		GuestPage,
+		"reload" | "reloadIgnoringCache" | "isLoadingMainFrame"
+	>,
+	ignoreCache = false,
+): boolean {
+	if (ignoreCache) page.reloadIgnoringCache();
+	else page.reload();
+	return page.isLoadingMainFrame();
+}
+
+/** Why an Agent's reload of such a page is refused. */
+export const ANSWERS_A_FORM =
+	"このページはフォームを送信した答えなので、読み込み直していません (読み込み直すと、同じフォームがもう一度送信され、注文や登録が二重になることがあるため)。同じアドレスをフォームなしで開くなら `devhub --tell browser navigate <url>`、フォームをもう一度送るなら、その画面に戻って自分で送信してください。ページが変わっているかを見るだけなら snapshot で足ります。";
+
 /** Do one of `GUEST_METHODS` with the page's own; CDP's answer, `{}`. */
 export async function deliverToGuest(
 	page: GuestPage,
@@ -171,8 +195,8 @@ export async function deliverToGuest(
 			throw new GuestRefusal(
 				"Page.reload の scriptToEvaluateOnLoad は使えない。スクリプトは Page.addScriptToEvaluateOnNewDocument で足す。",
 			);
-		if (params["ignoreCache"] === true) page.reloadIgnoringCache();
-		else page.reload();
+		if (!readAgain(page, params["ignoreCache"] === true))
+			throw new GuestRefusal(ANSWERS_A_FORM);
 		return {};
 	}
 	if (method === "Input.insertText") {

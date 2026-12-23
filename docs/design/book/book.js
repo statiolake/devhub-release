@@ -135,7 +135,6 @@
         ["controls.html", "Controls, menus, tooltips"],
         ["residents.html", "Terminal, Editor, Agent, browser"],
         ["settings.html", "Settings and the phone"],
-        ["extension.html", "Extension pages"],
       ],
     ],
     [
@@ -205,13 +204,17 @@
     const lines = o.detail ? ' data-lines="2"' : "";
     const level = o.level ? ` data-level="${o.level}"` : "";
     const unread = o.unread ? " data-unread" : "";
-    const glyph =
-      o.glyph === undefined
+    // An Agent's row in the Sidebar leads with its status mark (`mark`).
+    const glyph = o.mark
+      ? `<span class="dh-row-glyph">${o.mark}</span>`
+      : o.glyph === undefined
         ? ""
         : `<span class="dh-row-glyph"${o.tone ? ` style="color:var(--${o.tone})"` : ""}>${o.glyph === "spinner" ? '<span class="dh-spinner"></span>' : icon(o.glyph)}</span>`;
     const detail = o.detail
       ? `<span class="dh-row-detail">${o.detail}</span>`
-      : "";
+      : o.beside
+        ? `<span class="dh-row-beside">${o.beside}</span>`
+        : "";
     const accessory = o.accessory
       ? `<span class="dh-row-accessory">${o.accessory}</span>`
       : "";
@@ -267,7 +270,7 @@
     const sel = o.selected || "devhub";
     const st = (id) => (id === sel ? (o.keys ? "current" : "selected") : "");
     return (
-      `<aside class="dh-sidebar"><div class="dh-sidebar-scroll">` +
+      `<aside class="dh-sidebar"><div class="dh-sidebar-scroll"><div class="dh-sidebar-orchestrator">` +
       row({ glyph: "orchestrator", label: "Orchestrator", state: st("orch") }) +
       // The Orchestrator's work: the Workspaces it manages, their Agents
       // under them, in one column under its row.
@@ -276,66 +279,62 @@
             level: 1,
             glyph: "folder",
             label: "devhub-strip",
-            detail: "strip-rewrite",
+            beside: "strip-rewrite",
           }) +
           row({
             level: 2,
-            glyph: "agent",
+            mark: spinner,
             label: "strip-rewrite",
-            accessory: spinner,
           }) +
           row({
             level: 1,
             glyph: "folder",
             label: "devhub-borders",
-            detail: "border-audit",
+            beside: "border-audit",
           }) +
           row({
             level: 2,
-            glyph: "agent",
+            mark: status("waiting"),
             label: "border-audit",
-            accessory: status("waiting"),
             unread: true,
           })
         : "") +
+      `</div>` +
       row({ glyph: "terminal", label: "Scratch", state: st("scratch") }) +
       `<div class="dh-section"><span>Workspaces</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("issue")}</span><span class="dh-hit dh-iconbtn" data-size="small">${icon("plus")}</span></div>` +
       row({
         glyph: "folder",
         label: "devhub",
-        detail: "design-spec",
+        beside: "design-spec",
         state: st("devhub"),
         accessory: '<span class="dh-badge">3</span>',
       }) +
       row({
         level: 1,
-        glyph: "agent",
+        mark: spinner,
         label: "Rewrite the tab strip",
-        accessory: spinner,
       }) +
       row({
         level: 1,
-        glyph: "agent",
+        mark: status("waiting"),
         label: "Audit borders in shell.css",
-        accessory: status("waiting"),
         unread: true,
       }) +
       row({
         level: 1,
-        glyph: "agent",
+        mark: status("idle"),
         label: "Fix flaky pty test",
-        accessory: status("idle"),
       }) +
       row({
         glyph: "folder",
         label: "dotfiles",
-        detail: "main",
+        beside: "main",
         state: st("dotfiles"),
       }) +
       row({
         glyph: "globe",
         label: "api-gateway",
-        detail: "build-01 · release/2.4",
+        beside: "build-01 · release/2.4",
         state: st("api"),
         accessory: status("error"),
       }) +
@@ -404,7 +403,7 @@
 
   /** A pane's handle: one element in two sizes. At rest (`at: "rest"`) it
    *  is a small translucent mark that holds only the pane's state, and is
-   *  absent when there is none; near the pointer it widens into the handle
+   *  absent when there is none; asked for, it widens into the handle
    *  (the default); `at: "mid"` is a frame of the way between. `under`: the
    *  icon of the page beneath the one shown; `shared`; `zoomed`. `locked`:
    *  the pane is in a locked tab, so there is no grip and no close. */
@@ -468,7 +467,7 @@
       `${prompt("~/src/devhub")}git status --short\n` +
       ` ${T("yellow", "M")} apps/desktop/src/shell/components/tabStrip/tabStrip.css\n` +
       ` ${T("yellow", "M")} apps/desktop/src/shell/styles/tokens.css\n` +
-      `${T("green", "A ")} docs/design/critique.md\n` +
+      `${T("green", "A ")} docs/design/primitives.md\n` +
       `${T("red", "??")} docs/design/book/\n` +
       `${prompt("~/src/devhub")}${caret}`,
     logs:
@@ -1067,7 +1066,7 @@
     const w = o.width || 1440;
     const h = o.height || 900;
     return (
-      `<div class="dh dh-window" data-sidebar="${o.sidebar === false ? "hidden" : "shown"}" style="width:${w}px;height:${h}px">` +
+      `<div class="dh dh-window" data-sidebar="${o.sidebar || "open"}" style="width:${w}px;height:${h}px">` +
       titlebar({ title: o.title, narrow: w < 900 }) +
       sidebar(o.sidebarOptions) +
       `<div class="dh-main">${o.tabs ? strip(o.tabs, o.stripOptions) : ""}<div class="dh-body">${o.body}</div>${statusbar(o.status)}</div>` +

@@ -7,7 +7,7 @@
  * asking whether the member is making progress, or its turn only waits —
  * on a background task, or in a foreground call (a sleep, a poll). Never
  * an idle member with nothing running, nor a turn waiting on the person. On either
- * wait DevHub acts, then tells (`OrchestratorService.#watchWaiting`): it
+ * wait DevHub acts, then tells (`WaitChecks.watchWaiting`): it
  * interrupts the member's turn when one runs — never its background work,
  * which goes on — then instructs it (`illegal_wait`, the task's
  * `instruction`): stop waiting and go on with other work or end the turn;
@@ -20,13 +20,11 @@
  * (`activityExcerpt`).
  */
 
-/** How often a member is looked at: the least between two checks of it. */
-export const WAIT_CHECK_MS = 10 * 60_000;
+import type { WaitVerdict } from "../../model/waitVerdict.js";
+import type { TaskId } from "../../model/orchestrationIds.js";
 
 /** The most of the transcript's end the question carries. */
 export const WAIT_EXCERPT_CHARS = 4_000;
-
-export type WaitVerdict = "background" | "foreground" | "progress" | "unclear";
 
 /** The question one member's activity is judged with (`activityExcerpt`). */
 export function waitPrompt(excerpt: string): string {
@@ -71,13 +69,13 @@ const WAIT_REPORT_EXCERPT_CHARS = 1_500;
 
 /**
  * The 困りごと DevHub files for a member told not to wait that waits the
- * same way again (`OrchestratorService.#waitAgain`): how it waits, why
+ * same way again (`WaitChecks.#waitAgain`): how it waits, why
  * DevHub thinks that wrong, and the evidence — for the leader and the
  * master to check, since the wait may be needed and DevHub wrong.
  */
 export function waitAgainReport(
 	name: string,
-	task: number,
+	task: TaskId,
 	verdict: "background" | "foreground",
 	excerpt: string,
 ): string {

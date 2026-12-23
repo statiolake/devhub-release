@@ -5,14 +5,16 @@
  * `[( [{ ]) ]}` go to the count'th unmatched bracket around the cursor.
  *
  * Brackets in a double-quoted string, in a `'x'` character literal, or
- * escaped by a backslash are skipped, unless the search starts there
- * (then only brackets in the same state, on the same line, count), as in
- * Vim's `findmatchlimit`.
+ * escaped by a backslash are skipped, but for those in quotes on the line of
+ * a search that starts in quotes. The search goes on past the quotes: `[{`
+ * in a string goes to the block it is in. `%` on an escaped bracket goes to
+ * an escaped one.
  */
 
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import type { Pos } from "../types";
+import { firstNonBlankOf } from "../targets";
 
 const OPEN = "([{";
 const CLOSE = ")]}";
@@ -61,7 +63,7 @@ interface Scan {
   readonly open: string;
   readonly close: string;
   readonly forward: boolean;
-  /** The brackets that count are in quotes (the search started in some). */
+  /** The search started in quotes: brackets in quotes on its line count too. */
   readonly inQuote: boolean;
   /** The brackets that count are backslash-escaped. */
   readonly escaped: boolean;
@@ -83,7 +85,6 @@ function findUnmatched(
   const other = scan.forward ? scan.open : scan.close;
   let depth = 0;
   for (let line = from.lineNumber; line >= 1 && line <= last; line += step) {
-    if (scan.inQuote && line !== from.lineNumber) return undefined;
     const text = ctx.buffer.getLineContent(line);
     const quoted = quotedColumns(text);
     let i =
@@ -95,7 +96,7 @@ function findUnmatched(
     for (; i >= 0 && i < text.length; i += step) {
       const c = text[i];
       if (c !== same && c !== other) continue;
-      if (quoted[i] !== scan.inQuote) continue;
+      if (quoted[i] && !(scan.inQuote && line === from.lineNumber)) continue;
       if (isEscaped(text, i) !== scan.escaped) continue;
       if (c === other) depth++;
       else if (depth === 0) return { lineNumber: line, column: i + 1 };
@@ -136,11 +137,6 @@ function scanAround(
   };
 }
 
-function firstNonBlank(text: string): number {
-  const m = /\S/u.exec(text);
-  return m ? m.index + 1 : Math.max(1, text.length);
-}
-
 export const matchPair = defineMotion({
   id: "matchPair",
   numbered: true,
@@ -158,10 +154,7 @@ export const matchPair = defineMotion({
         Math.max(1, Math.floor((count * lines + 99) / 100)),
       );
       return {
-        pos: {
-          lineNumber,
-          column: firstNonBlank(ctx.buffer.getLineContent(lineNumber)),
-        },
+        pos: firstNonBlankOf(ctx.buffer, lineNumber),
         type: "linewise",
       };
     }

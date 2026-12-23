@@ -9,21 +9,16 @@
  * then stays on screen is the board's rule (`main/shell/noticeBoard.ts`), and
  * `toasts/toast.test.tsx` is where it is asserted.
  *
- * The two halves used to be one callback, and which one ran was decided by a
- * prop. That made "a failure arrived" and "a failure happened" the same event
- * on a page that had nowhere to draw one: the failure went round main and back
- * for the rest of the session.
+ * "A failure happened" is this page's to raise; "a failure arrived" is not. A
+ * page that raised what arrived would send it round main and back for the rest
+ * of the session.
  */
 
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AgentProfiles,
-  AppAppearance,
-  AppError,
-  AppSnapshot,
-} from "../ipc/appShell";
+import type { AppAppearanceWire, AppSnapshotWire } from "../ipc/appShell";
+import type { AppErrorWire } from "../ipc/failure";
 import { ShellPageProvider } from "./ShellPageContext";
 import type { ShellPageBridge } from "../ipc/contract";
 import { useShellPage } from "./ShellPageContext";
@@ -31,27 +26,22 @@ import {
   ON_SCRATCH,
   SCRATCH_ID,
   scratchWorkspace,
-} from "./components/sidebar/scratchFixture";
+} from "./components/sidebar/scratch.fixture";
+import { stands } from "./state.fixture";
+import { fakeOf } from "../model/fake.testKit";
 
 const SNAPSHOT = {
   schemaVersion: 1,
   revision: 1,
   readiness: "ready",
-  editorHost: { status: "ready" },
-  layout: { kind: "unavailable" },
   selection: { context: ON_SCRATCH },
   sidebar: { width: 240 },
   smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
-const APPEARANCE = { sequence: 1 } as unknown as AppAppearance;
-const PROFILES = {
-  sequence: 1,
-  availability: "available",
-  profiles: [],
-} as unknown as AgentProfiles;
+const APPEARANCE = {} as unknown as AppAppearanceWire;
 
 /** What this page does with a failure of its own: hand it to main. */
 function Probe() {
@@ -69,34 +59,19 @@ function Probe() {
 }
 
 function mount() {
-  const raised: AppError[] = [];
-  const client = {
-    getSnapshot: async () => SNAPSHOT,
-    getAppearance: async () => APPEARANCE,
-    getAgentProfiles: async () => PROFILES,
-    replay: async () => ({ cursor: 0, events: [], snapshot: SNAPSHOT }),
+  const raised: AppErrorWire[] = [];
+  const client = fakeOf<ShellPageBridge>("ShellPageBridge", {
     dispatch: vi.fn(async () => ({ kind: "updated", snapshot: SNAPSHOT })),
-    onSnapshot: () => () => undefined,
+    onSnapshot: stands(SNAPSHOT),
     onTheme: () => () => undefined,
-    onAppearance: () => () => undefined,
-    getWindowTitle: async () => "DevHub",
+    onAppearance: stands(APPEARANCE),
     onWindowTitle: () => () => undefined,
-    onAgentProfiles: () => () => undefined,
-    onWorkspacePicker: () => () => undefined,
-    getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-    onRepositoryStatus: () => () => undefined,
-    startWorkspacePicker: async () => "",
-    cancelWorkspacePicker: async () => undefined,
-    selectWorkspacePicker: async () => ({}) as never,
     chooseWorkspaceFolder: async () => undefined,
-    openSettings: async () => undefined,
-    openLink: async () => undefined,
     openModal: async () => "",
-    closeModal: async () => undefined,
-    raiseFailure: (error: AppError) => {
+    raiseFailure: (error: AppErrorWire) => {
       raised.push(error);
     },
-  } as unknown as ShellPageBridge;
+  });
   // The bridge is what a page has, so the fake is installed the way the
   // preload installs the real one.
   window.devhub = client;

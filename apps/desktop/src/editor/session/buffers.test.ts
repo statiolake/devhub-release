@@ -1,34 +1,35 @@
 /**
- * Ported from devhubVim's `vimBuffers.test.ts` ("the list"), as model
- * tests over a session, plus numbering, the alternate buffer and `:bd`.
+ * The buffer list, numbering, the alternate buffer and `:bd`, as model tests
+ * over a session.
  */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import {
   addBuffer,
   bufferFlags,
   deleteBuffers,
-  editAlternate,
+  alternateBuffer,
   editBuffer,
   edgeBuffer,
   findBuffer,
   formatBufferLine,
   listBuffers,
   noteCursors,
-  setModified,
   stepBuffer,
   updateBuffer,
 } from "./buffers";
+import { setModified } from "./session.testKit";
 import {
   bufferOf,
   currentWindow,
   type BufferNumber,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 import { openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
-import { oneWindow } from "../core/testing/tree";
+import { oneWindow } from "../core/tree.testKit";
 
 const start = (): Session => oneWindow();
 
@@ -38,7 +39,7 @@ function windowOn(s: Session, buffer: BufferNumber | "new"): Session {
   return must(goToWindow(must(made.step), made.window, { place: false }));
 }
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   expect(step.beep).toBeUndefined();
   return step.session;
@@ -53,23 +54,23 @@ function cursorAt(s: Session, line: number): Session {
 }
 
 /**
- * devhubVim's list: 1 src/main.ts shown at line 12; 2 src/util.ts modified,
+ * The list: 1 src/main.ts shown at line 12; 2 src/util.ts modified,
  * hidden, line 3; 3 README.md unlisted and unloaded; 4 wiped (numbers are
  * not reused); 5 src/main.test.ts not loaded, line 7; 6 a read-only one.
  * The current window shows 1, its alternate is 2.
  */
 function theList(): Session {
   let s = start();
-  s = must(openPath(s, { path: "src/main.ts" })); // the [No Name] buffer 1 takes it
-  s = must(openPath(s, { path: "src/util.ts" }));
+  s = must(openPath(s, { file: machineFile("src/main.ts") })); // the [No Name] buffer 1 takes it
+  s = must(openPath(s, { file: machineFile("src/util.ts") }));
   s = cursorAt(s, 3);
   s = setModified(s, 2, true);
-  s = must(openPath(s, { path: "README.md" }));
+  s = must(openPath(s, { file: machineFile("README.md") }));
   s = cursorAt(s, 1);
-  s = must(openPath(s, { path: "/work/tmp.txt" }));
-  s = must(openPath(s, { path: "src/main.test.ts" }));
+  s = must(openPath(s, { file: machineFile("/work/tmp.txt") }));
+  s = must(openPath(s, { file: machineFile("src/main.test.ts") }));
   s = cursorAt(s, 7);
-  s = must(openPath(s, { path: "設定" }));
+  s = must(openPath(s, { file: machineFile("設定") }));
   s = updateBuffer(s, 6, { readOnly: true });
   s = must(deleteBuffers(s, { buffers: [5] }));
   s = must(deleteBuffers(s, { buffers: [4], wipe: true }));
@@ -89,16 +90,16 @@ function theList(): Session {
 describe("session buffers: numbers and names", () => {
   it("numbers are given once and never again; the same path is the same buffer", () => {
     let s = start();
-    s = must(openPath(s, { path: "a.ts" }));
+    s = must(openPath(s, { file: machineFile("a.ts") }));
     expect(currentWindow(s).buffer).toBe(1); // the empty [No Name] took the file
-    s = must(openPath(s, { path: "b.ts" }));
+    s = must(openPath(s, { file: machineFile("b.ts") }));
     expect(currentWindow(s).buffer).toBe(2);
-    s = must(openPath(s, { path: "./x/../a.ts" }));
+    s = must(openPath(s, { file: machineFile("./x/../a.ts") }));
     expect(currentWindow(s).buffer).toBe(1);
-    s = must(openPath(s, { path: "/work/b.ts" }));
+    s = must(openPath(s, { file: machineFile("/work/b.ts") }));
     expect(currentWindow(s).buffer).toBe(2);
     s = must(deleteBuffers(s, { buffers: [1], wipe: true }));
-    const again = addBuffer(s, "a.ts");
+    const again = addBuffer(s, machineFile("a.ts"));
     expect(again.buffer).toBe(3);
   });
 
@@ -118,11 +119,14 @@ describe("session buffers: numbers and names", () => {
       '  3u     "README.md"                    行 1',
     );
     // a name past column 40 still gets one blank; outside the root the full path
-    const long = addBuffer(s, "a/very/long/path/to/some/file/deep/inside.ts");
+    const long = addBuffer(
+      s,
+      machineFile("a/very/long/path/to/some/file/deep/inside.ts"),
+    );
     expect(
       formatBufferLine(long.session, bufferOf(long.session, long.buffer)),
     ).toBe('  7      "a/very/long/path/to/some/file/deep/inside.ts" 行 0');
-    const outside = addBuffer(s, "/etc/hosts");
+    const outside = addBuffer(s, machineFile("/etc/hosts"));
     expect(
       formatBufferLine(
         outside.session,
@@ -131,9 +135,9 @@ describe("session buffers: numbers and names", () => {
     ).toBe('  7      "/etc/hosts"                   行 0');
   });
 
-  it(":ls marks a container file `c` (a sixth column), names it `container:/…` and keeps it with `:ls c` (CW6)", () => {
+  it(":ls marks a container file `c` (a sixth column), names it `container:/…` and keeps it with `:ls c`", () => {
     const s = theList();
-    const added = addBuffer(s, "/etc/hosts", "toolchain");
+    const added = addBuffer(s, { on: "toolchain", path: "/etc/hosts" });
     const t = added.session;
     const entry = bufferOf(t, added.buffer);
     expect(formatBufferLine(t, entry)).toBe(
@@ -141,8 +145,10 @@ describe("session buffers: numbers and names", () => {
     );
     expect(listBuffers(t, { flags: "c" }).map((b) => b.number)).toEqual([7]);
     // The machine's /etc/hosts is another buffer; the container's is found again.
-    expect(addBuffer(t, "/etc/hosts").buffer).toBe(8);
-    expect(addBuffer(t, "/etc/hosts", "toolchain").buffer).toBe(7);
+    expect(addBuffer(t, machineFile("/etc/hosts")).buffer).toBe(8);
+    expect(addBuffer(t, { on: "toolchain", path: "/etc/hosts" }).buffer).toBe(
+      7,
+    );
   });
 
   it(":ls {flags} keeps the buffers that have them all", () => {
@@ -237,15 +243,15 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
 
   it("each window has its own alternate; a split starts with its window's; CTRL-^ goes there and back", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    s = must(openPath(s, { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     expect(currentWindow(s).alternate).toBe(1);
     s = windowOn(s, 2); // the tree's window for a split of it
     const top = currentWindow(s).id;
     expect(currentWindow(s)).toMatchObject({ buffer: 2, alternate: 1 });
-    s = must(openPath(s, { path: "c" }));
+    s = must(openPath(s, { file: machineFile("c") }));
     expect(currentWindow(s)).toMatchObject({ buffer: 3, alternate: 2 });
-    s = must(editAlternate(s));
+    s = must(editBuffer(s, { buffer: alternateBuffer(s).buffer! }));
     expect(currentWindow(s)).toMatchObject({
       id: top,
       buffer: 2,
@@ -254,16 +260,16 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
     // the other window kept its own
     const other = [...s.windows.values()].find((w) => w.id !== top);
     expect(other).toMatchObject({ buffer: 2, alternate: 1 });
-    expect(editAlternate(start()).error).toBe(
+    expect(alternateBuffer(start()).error).toBe(
       "E23: 直前のファイルがありません",
     );
   });
 
   it(":b of an unlisted buffer lists it again; a window comes back to its cursors in a buffer", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" }));
+    s = must(openPath(s, { file: machineFile("a") }));
     s = cursorAt(s, 5);
-    s = must(openPath(s, { path: "b" }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = must(deleteBuffers(s, { buffers: [1] }));
     expect(bufferOf(s, 1)).toMatchObject({ listed: false, loaded: false });
     const step = editBuffer(s, { buffer: 1 });
@@ -284,11 +290,11 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
 describe("session buffers: :bd :bw", () => {
   it(":bd of a modified buffer needs !, which drops its changes (E89); :bd again is E516", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    s = must(openPath(s, { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = setModified(s, 1, true);
     expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
-      "E89: バッファ 1 に保存していない変更があります (! を付けると変更を破棄します)",
+      'E89: "a" に保存していない変更があります（! を付けると変更を破棄します）',
     );
     const done = deleteBuffers(s, { buffers: [1], force: true });
     expect(done.effects).toEqual([
@@ -298,7 +304,7 @@ describe("session buffers: :bd :bw", () => {
     expect(bufferOf(s, 1)).toMatchObject({
       listed: false,
       loaded: false,
-      modified: false,
+      text: undefined,
     });
     expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
       "E516: 削除するバッファがありません",
@@ -307,11 +313,11 @@ describe("session buffers: :bd :bw", () => {
 
   it(":bd: every window on the buffer shows another, the current one included; no place closes", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" })); // 1
-    s = must(openPath(s, { path: "b" })); // 2, alternate 1
+    s = must(openPath(s, { file: machineFile("a") })); // 1
+    s = must(openPath(s, { file: machineFile("b") })); // 2, alternate 1
     s = windowOn(s, 1); // window 2 on a
     s = windowOn(s, 2); // window 3 on b
-    s = must(openPath(s, { path: "c" })); // window 3 on c (3), alternate 2
+    s = must(openPath(s, { file: machineFile("c") })); // window 3 on c (3), alternate 2
     s = must(goToWindow(s, 1, { place: false }));
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
@@ -325,8 +331,8 @@ describe("session buffers: :bd :bw", () => {
 
   it(":bd in the only window shows another buffer", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" })); // 1
-    s = must(openPath(s, { path: "c" })); // 2, alternate 1
+    s = must(openPath(s, { file: machineFile("a") })); // 1
+    s = must(openPath(s, { file: machineFile("c") })); // 2, alternate 1
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
     expect([...s.windows.keys()]).toEqual([1]);
@@ -335,7 +341,7 @@ describe("session buffers: :bd :bw", () => {
 
   it(":bd of the last buffer leaves the last window on a new empty buffer; :bw forgets the number", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" }));
+    s = must(openPath(s, { file: machineFile("a") }));
     const step = deleteBuffers(s, { buffers: [1], wipe: true });
     s = must(step);
     expect(step.effects).toEqual([
@@ -350,17 +356,18 @@ describe("session buffers: :bd :bw", () => {
 
   it("several buffers one after another; the first that fails stops it, the ones before stay deleted", () => {
     let s = start();
-    for (const p of ["a", "b", "c"]) s = must(openPath(s, { path: p }));
+    for (const p of ["a", "b", "c"])
+      s = must(openPath(s, { file: machineFile(p) }));
     s = setModified(s, 2, true);
     const step = deleteBuffers(s, { buffers: [1, 2, 3] });
-    expect(step.error).toMatch(/^E89: バッファ 2 /u);
+    expect(step.error).toMatch(/^E89: "b" /u);
     expect(bufferOf(step.session, 1).listed).toBe(false);
     expect(bufferOf(step.session, 3).listed).toBe(true);
   });
 
   it("with three cursors noted, :ls says the primary's line", () => {
     let s = start();
-    s = must(openPath(s, { path: "a" }));
+    s = must(openPath(s, { file: machineFile("a") }));
     const at = (line: number) => ({
       head: { lineNumber: line, column: 1 },
       anchor: { lineNumber: line, column: 1 },
@@ -371,8 +378,8 @@ describe("session buffers: :bd :bw", () => {
     });
     expect(formatBufferLine(s, bufferOf(s, 1))).toMatch(/行 4$/u);
     // the window keeps all three for when it comes back
-    s = must(openPath(s, { path: "b" }));
-    s = must(editAlternate(s));
+    s = must(openPath(s, { file: machineFile("b") }));
+    s = must(editBuffer(s, { buffer: alternateBuffer(s).buffer! }));
     expect(currentWindow(s).cursorsByBuffer.get(1)?.cursors).toHaveLength(3);
   });
 });

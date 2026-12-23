@@ -2,7 +2,7 @@
  * The seam between a structured CLI's lines and the normalized conversation.
  *
  * One adapter per GUI Agent, one implementation per protocol (Claude's
- * stream-json, Codex's app-server JSON-RPC). It does no I/O: it is handed the
+ * stream-json, Codex's app-server JSON-RPC, ACP). It does no I/O: it is handed the
  * lines the CLI printed and the lines DevHub wrote, and it answers with
  * `ConversationEvent`s and with the lines to write. That is what lets the same
  * code replay a journal after a restart and follow a live stream — and lets a
@@ -26,20 +26,22 @@
  * kind, and goes on. A throw that leaves the adapter reaches the one loop that
  * feeds lines in, which turns it into a broken conversation; the adapter is
  * then spent and refuses every further call, because its bookkeeping may be
- * half-updated.
+ * half-updated (`TranscriptWriter`, which keeps what every adapter needs).
  */
 
+import type { TranscriptFold } from "../../../model/transcriptFold.js";
+import type { SessionId } from "../../../model/ids.js";
 import type {
 	ConversationEvent,
 	EntryId,
-	ImageRef,
+	SentImage,
 	McpAction,
 	RequestAnswer,
 	RequestId,
-	RunningTask,
 	SentOrigin,
-	Transcript,
+	SettingName,
 } from "../../../model/conversation.js";
+import type { AsidePair } from "../../../model/aside.js";
 import type { GoalRequest } from "../../../model/goal.js";
 
 export type ConversationCommand =
@@ -53,8 +55,8 @@ export type ConversationCommand =
 	| {
 			readonly kind: "send";
 			readonly text: string;
-			/** Images attached to the words, each its own bytes (`source.kind` "data"). */
-			readonly images: readonly ImageRef[];
+			/** Images attached to the words. */
+			readonly images: readonly SentImage[];
 			readonly origin: SentOrigin;
 	  }
 	/**
@@ -99,7 +101,27 @@ export type ConversationCommand =
 	 * whatever the turn is doing; what the CLI makes of it arrives as
 	 * `Transcript.goal`, a refusal as a notice.
 	 */
-	| { readonly kind: "goal"; readonly request: GoalRequest };
+	| { readonly kind: "goal"; readonly request: GoalRequest }
+	/**
+	 * A side question (`model/aside.ts`), only where `SessionFacts.aside` is
+	 * "request": answered from the conversation as it is now and `history`,
+	 * whatever the turn is doing, without either touching the other. What
+	 * comes of it arrives as an `aside-answer` of its `id`, always one: a CLI
+	 * that refuses, or is gone first, is a failed one.
+	 */
+	| {
+			readonly kind: "aside";
+			readonly id: string;
+			readonly question: string;
+			readonly history: readonly AsidePair[];
+	  };
+
+/**
+ * What is asked of a conversation as a command: all but a message. Words go
+ * through what the conversation holds, the person's and DevHub's own alike
+ * (`heldQueue.ts`), and nothing else writes one.
+ */
+export type AskedCommand = Exclude<ConversationCommand, { kind: "send" }>;
 
 export type McpRequest =
 	| { readonly action: "refresh" }
@@ -107,9 +129,6 @@ export type McpRequest =
 			readonly action: Exclude<McpAction, "sign-in">;
 			readonly server: string;
 	  };
-
-/** The three settings a session offers choices for, as `SessionFacts` names them. */
-export type SettingName = "model" | "effort" | "mode";
 
 /**
  * How a rewind is carried out. Either the protocol has a request for it,
@@ -129,9 +148,6 @@ export type RewindPlan =
 			readonly mark: readonly string[];
 	  };
 
-/** The line the host puts in the journal between the CLI a restart stopped and the one it started. */
-export const RESTART_MARK = JSON.stringify({ type: "devhub_restart" });
-
 export interface AdapterStep {
 	readonly events: readonly ConversationEvent[];
 	/** Lines the protocol requires DevHub to write back at once. */
@@ -139,8 +155,13 @@ export interface AdapterStep {
 }
 
 export interface ProtocolAdapter {
-	/** Every event this adapter has produced, folded. */
-	readonly transcript: Transcript;
+	/**
+	 * The conversation's one transcript: this adapter folds in what the CLI
+	 * says and does, each event as it is produced, and whoever has the
+	 * conversation what DevHub adds to it (what is held, a loop, a side
+	 * question).
+	 */
+	readonly fold: TranscriptFold;
 	/** The lines to write right after the CLI starts (the handshake). Not for a replay: those are in `in.log`. */
 	opening(): readonly string[];
 	/** The lines that carry `command`. Changes nothing until they come back through `sent`. */
@@ -173,13 +194,13 @@ export interface ProtocolAdapter {
 	 * that session (Claude's `--resume`, Codex's handshake `thread/resume`),
 	 * so that no process holds on to the session left.
 	 * `history` is the session's past as `devhub_history` lines, for a protocol
-	 * whose CLI prints none of it (`claudeHistory`); a protocol that is handed
+	 * whose CLI prints none of it (`sessionHistory`); a protocol that is handed
 	 * its past takes none. Changes nothing, like `encode`. The adapter emits
 	 * `session-switched` once the CLI has the other session, followed by that
 	 * session's past, and holds the turn `rewinding` in between. Throws while
 	 * a turn runs or a request is open.
 	 */
-	resumeSession(session: string, history: readonly string[]): RewindPlan;
+	resumeSession(session: SessionId, history: readonly string[]): RewindPlan;
 	/**
 	 * How to stop the CLI and start it again on the session it is on
 	 * (Restart session): always the CLI started again by its host, on that
@@ -226,21 +247,11 @@ export class ProtocolMismatch extends Error {
 }
 
 /**
- * The background task a `stop-task` command names, which must be running and
- * stoppable: the page offers the command for no other, so any other is a bug.
+ * A command this adapter has no line for: the conversation refuses it by what
+ * the adapter said of the Agent (`refusedCommand`), so it never comes here.
  */
-export function requireStoppable(
-	tasks: readonly RunningTask[],
-	id: string,
-): RunningTask {
-	const task = tasks.find((each) => each.id === id);
-	if (task === undefined) {
-		throw new Error(`${id} is not a background task running now`);
-	}
-	if (task.stoppable !== true) {
-		throw new Error(
-			`background task ${id} cannot be stopped from DevHub: ${task.stoppable.reason}`,
-		);
-	}
-	return task;
+export function neverWritten(command: ConversationCommand): never {
+	throw new Error(
+		`a ${command.kind} command came to an adapter that offers none`,
+	);
 }

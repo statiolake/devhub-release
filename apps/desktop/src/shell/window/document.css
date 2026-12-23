@@ -16,9 +16,11 @@
  * person can see and means to use (a browser pane's chrome, a tree's strip,
  * seam or placeholder, a menu, a sheet, a toast). Nothing else is over a
  * page, or it takes no pointer there:
- * - the shell region's ground is under the pages (`--z-behind`, the
- *   `.surface` in `shell.css`), though it is positioned and comes later,
- *   and its layout box (`.app-shell-content`) takes no pointer;
+ * - the shell region's ground is under the pages (`--z-behind`, the empty
+ *   `.surface` in `layout.css`), though it is positioned and comes later,
+ *   and its layout box (`.app-shell-content`) takes no pointer. What the
+ *   ground says for the person (a Workspace that could not be opened) is in
+ *   the document's order and takes its presses: no page is shown then;
  * - on macOS, a region shown is never the window's drag band (`no-drag`);
  * - a Workspace's tree paints nothing under its places and takes no pointer
  *   there (`.region[data-region=tree]`, `pane/panePage.css`), and a browser
@@ -28,7 +30,8 @@
  * - what DevHub draws over a page an Agent operates (its guard, cursor
  *   and pins) is the page's overlay, a view of DevHub's own over it
  *   (`pageOverlay/`), not the document;
- * - a divider's drag shield (`window/dragShield.ts`) lasts the drag only.
+ * - what is dragged holds the pointer from its press until it lets go
+ *   (`window/pointerDrag.ts`): no page under it is moved out of its way.
  * What floats out of a pane's frame is drawn in the float layer
  * (`window/floats.ts`, after the root): while it shows anything, every
  * page is its still. A notice stands beside the live pages instead.
@@ -48,13 +51,18 @@ body,
   height: 100%;
 }
 
+/* A region is no control and has no focus mark: the keys are in it bare when
+   nothing in it takes them, as while its content is still to come. */
 .region {
   position: absolute;
   overflow: hidden;
+  outline: none;
 }
 
 /* A pane's page is a card on the chrome (`docs/design-language.md`,
-   "Panes"): the region clips what the page draws to the card's corners. */
+   "Panes"): the region clips what the page draws to the card's corners.
+   The keys in its bare region (a browser's page has them, in its own view)
+   are said by the pane's edge. */
 .region[data-region="page"] {
   border-radius: var(--radius-large);
 }
@@ -90,7 +98,7 @@ body,
 }
 
 /* The Sidebar's resize handle is the gap past its trailing edge
-   (`shell.css`, `.sidebar-resize-handle`), outside the region's box.
+   (`sidebar.css`, `.sidebar-resize-handle`), outside the region's box.
 
    The Sidebar layer (`tokens.css`): over every pane and the status bar,
    docked or floating, with everything it draws. The one region that makes
@@ -105,7 +113,7 @@ body,
 }
 
 /* A region shown is never the window's drag band (macOS): the band
-   (`.window-drag-strip`, `shell.css`) spans the window's top under every
+   (`.window-drag-strip`, `layout.css`) spans the window's top under every
    region, and Electron takes its rectangle for the window whatever is drawn
    over it, unless what is over it says `no-drag`. Over a region, a press
    is the region's.
@@ -159,8 +167,9 @@ body,
 #browser-stills > .browser-still {
   position: absolute;
   display: block;
-  /* The web content is clipped to the card's lower corners. */
-  border-radius: 0 0 var(--radius-large) var(--radius-large);
+  /* The live view's corners, all four (`main/browser/tabViews.ts`, rule g):
+     nothing moves as a page is covered and comes back. */
+  border-radius: var(--radius-large);
   overflow: hidden;
   background: var(--browser-canvas);
 }
@@ -178,7 +187,7 @@ body,
   left: -10000px;
   top: 0;
   width: 1200px;
-  height: 800px;
+  height: 100%;
   border: 0;
   visibility: hidden;
   pointer-events: none;

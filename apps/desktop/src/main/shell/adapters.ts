@@ -1,64 +1,87 @@
 /**
- * Where the parts of an effect DevHub's shell does not own get filled in.
+ * What the shell asks of the two subsystems that live outside this directory.
  *
- * The coordinator emits effects; something has to perform them. Three of them
- * belong to subsystems that live outside this directory — terminals and Agents
- * are both tmux sessions on DevHub's own socket (`main/terminal`,
- * `main/agent`) — so those register an adapter here and the effect runner
- * calls it.
+ * The coordinator emits effects; something has to perform them. Those about
+ * terminals and Agents are performed on DevHub's own tmux socket
+ * (`main/terminal`, `main/agent`), behind these two interfaces: each is made
+ * whole by its wiring (`terminalWiring.ts`, `agentWiring.ts`) and is its
+ * `adapter`. Before the wiring is made there is none, and each has a *stated*
+ * answer for that:
  *
- * Every adapter is optional and the absence of one is a *stated* answer, not a
- * silent default:
+ * - **Agents.** Nothing else can launch, stop or observe one: an Agent effect
+ *   is refused, saying so.
+ * - **Terminals.** A terminal exists only because the adapter's side created
+ *   it. Without one there are no terminals, so "close the workspace's
+ *   terminals" is already true and the step completes.
  *
- * - **Agents.** Nothing else can launch, stop or observe one. With no adapter,
- *   an Agent effect fails loudly, because a build with no Agent runtime cannot
- *   pretend an Agent started.
- * - **Terminals.** A terminal exists only because a terminal adapter created
- *   it. With no adapter there are no terminals, so "close the workspace's
- *   terminals" is already true and the step completes — that is a fact about
- *   the build, not an assumption about the world.
- *
- * Editors are deliberately not one of these. The shell owns every workbench
- * view itself, and VS Code's renderer has already told main whether a view
- * holds unsaved work, so the App Controller answers that question directly
- * (`inspectEditors`) rather than through a seam. There was an `EditorInspector`
- * here that nothing ever registered; the branch for its absence was the whole
- * of the behaviour, and it said "could not verify" every time.
+ * Editors are deliberately not one of these: the App Controller reads what a
+ * close would lose from the Editor's host itself (`EditorHost.unsaved`).
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import type { InjectedOrigin } from "../../model/conversation.js";
-import type { RuntimeId } from "../runtime/runtime.js";
-import type { DeliveryResult } from "../agent/injection.js";
+import type { Workspace } from "../../model/workspace.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { AgentLaunchStep } from "../../model/agentLaunch.js";
+import type { AgentProfile } from "../../model/agentProfile.js";
+import type { AgentReconciliation } from "../../model/agent.js";
+import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
+import {
+	type CloseInspectionInputs,
+	type ResourceInspection,
+	type UnsavedEditorsInspection,
+	CLEAN,
+} from "../../model/closeInspection.js";
 import type {
-	AgentId,
-	AgentProfile,
-	AgentPresentation,
-	CloseInspectionInputs,
-	ResourceInspection,
-	UnsavedEditorsInspection,
-	WorkspaceId,
-} from "../../model/domain.js";
-import type {
+	AgentCloseResult,
 	AgentLaunchResult,
-	AgentStopResult,
-	AgentReconciliationResult,
-} from "./adapterTypes.js";
+} from "../../model/intents.js";
+
+/** Something to say to an Agent, as its caller gives it (`AgentAdapter.queueInjection`). */
+export interface InjectionRequest {
+	readonly agentId: AgentId;
+	readonly text: string;
+	/** Who is having it said, as the conversation labels it. */
+	readonly origin: InjectedOrigin;
+	/** It waits on the person confirming the wording. */
+	readonly review?: boolean;
+	/**
+	 * The person's pictures with the words (`orchestrator/personPictures.ts`),
+	 * by path: read now, as the message's image blocks.
+	 */
+	readonly pictures?: readonly string[] | undefined;
+	/** Told once what became of it (`WordsToSay.settled`). */
+	readonly settled?: (outcome: WordsOutcome) => void;
+}
+
+/** What an Agent's launch says while it goes on. */
+export interface AgentLaunchSays {
+	/** What it does now. */
+	step(step: AgentLaunchStep): void;
+	/**
+	 * Its machine waits for the person (a Tailscale sign-in), so it may be
+	 * long: whoever waits for the Agent is not to wait for that. It goes on by
+	 * itself once the machine is there.
+	 */
+	held(): void;
+}
 
 export interface AgentAdapter {
+	/**
+	 * Start an Agent the model has, in `place`: known once its Workspace is
+	 * open, which the launch waits for (`workspaceOpenings.ts`). It answers once the Agent has started,
+	 * its launch failed, or it was closed (`close`, its
+	 * Workspace's close), which ends the launch where it is and undoes it.
+	 */
 	launch(
 		workspaceId: WorkspaceId,
 		agentId: AgentId,
 		profile: AgentProfile,
-		presentation: AgentPresentation,
-		workspaceRoot: string,
-		/**
-		 * What the Agent will be called (the launch runs before it is in the
-		 * model): the name its trust question asks for it by.
-		 */
-		name: string,
+		place: Promise<Workspace>,
+		says: AgentLaunchSays,
 	): Promise<AgentLaunchResult>;
-	stop(agentId: AgentId): Promise<AgentStopResult>;
-	terminate(agentId: AgentId): Promise<AgentStopResult>;
+	/** End whatever there is of an Agent, started or not; one already gone is closed. */
+	close(agentId: AgentId): Promise<AgentCloseResult>;
 	/**
 	 * One round against one machine.
 	 *
@@ -69,50 +92,35 @@ export interface AgentAdapter {
 	 * reported as ended.
 	 */
 	reconcile(
-		machine: RuntimeId,
+		machine: MachineId,
 		agentId?: AgentId,
-	): Promise<AgentReconciliationResult>;
+	): Promise<AgentReconciliation>;
 	/** Close every Agent belonging to a workspace. Resolves when they are gone. */
 	closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void>;
 	/**
-	 * Hold an intent to say something to an Agent.
+	 * Hold something to say to an Agent.
 	 *
 	 * It does not go now, and it may not go at all. The Agent may be mid-turn,
-	 * or stopped on a question that wants a keypress rather than a sentence, and
-	 * the queue waits for a settled idle prompt; and an intent queued for review
-	 * waits additionally on the person confirming the wording. Callers build the
-	 * text and say which of those two waits apply; when it is delivered is not
-	 * theirs to decide. See `agent/injection.ts`.
+	 * or stopped on a question, and the words wait for its prompt; and words
+	 * held for review wait additionally on the person confirming the wording.
+	 * Callers build the text and say which of those two waits apply; when it is
+	 * delivered is not theirs to decide. See `agent/conversation/heldRecord.ts`.
 	 *
-	 * Returns the intent's id, which is what a review sheet later confirms or
+	 * Returns its id, which is what a review sheet later confirms or
 	 * cancels. Throws if the text is empty, which is a caller's bug rather than
-	 * a state of the world: a bare Enter into an Agent's prompt is not a no-op.
+	 * a state of the world, and when it cannot be held (a picture of it gone).
+	 * Throws, with words for whoever asked, for an Agent whose state is never
+	 * known (`turnReadable`): it would wait for good.
 	 */
-	queueInjection(
-		agentId: AgentId,
-		text: string,
-		/** Who is having it said, as the conversation labels it. */
-		origin: InjectedOrigin,
-		review: boolean,
-		interrupts?: boolean,
-		/** Told once what became of it: sent (its CLI took it), or not (cancelled, the agent ended). */
-		settled?: (sent: boolean) => void,
-		/**
-		 * The person's pictures with the words (`orchestrator/personPictures.ts`):
-		 * read when it is sent, as the message's image blocks.
-		 */
-		pictures?: readonly string[],
-		/** Told once what became of it, and where it went (`DeliveryResult`). */
-		delivered?: (result: DeliveryResult) => void,
-	): string;
+	queueInjection(injection: InjectionRequest): string;
 	/** The wording as the person settled on it. False if it is no longer there. */
 	confirmInjection(
 		agentId: AgentId,
 		injectionId: string,
 		text: string,
-	): boolean;
+	): Promise<boolean>;
 	/** Drop an intent unsent. False if it is no longer there. */
-	cancelInjection(agentId: AgentId, injectionId: string): boolean;
+	cancelInjection(agentId: AgentId, injectionId: string): Promise<boolean>;
 }
 
 export interface TerminalAdapter {
@@ -121,29 +129,10 @@ export interface TerminalAdapter {
 	/** What a close confirmation should say about this workspace's terminals. */
 	inspect(workspaceId: WorkspaceId): Promise<{
 		readonly processes: ResourceInspection;
+		/** How many are at their prompt. */
+		readonly idle: number;
 	}>;
 }
-
-let agentAdapter: AgentAdapter | undefined;
-let terminalAdapter: TerminalAdapter | undefined;
-
-export function registerAgentAdapter(adapter: AgentAdapter): void {
-	agentAdapter = adapter;
-}
-
-export function registerTerminalAdapter(adapter: TerminalAdapter): void {
-	terminalAdapter = adapter;
-}
-
-export function agents(): AgentAdapter | undefined {
-	return agentAdapter;
-}
-
-export function terminals(): TerminalAdapter | undefined {
-	return terminalAdapter;
-}
-
-const CLEAN: ResourceInspection = { kind: "clean" };
 
 /**
  * Collect what a close confirmation needs, asking whoever owns each answer.
@@ -155,16 +144,20 @@ const CLEAN: ResourceInspection = { kind: "clean" };
  */
 export async function inspectWorkspaceResources(
 	workspaceId: WorkspaceId,
+	terminal: TerminalAdapter | undefined,
 	agents: ResourceInspection,
 	unsavedEditors: UnsavedEditorsInspection,
+	looseCommits: ResourceInspection,
+	idleAgents: number,
 ): Promise<CloseInspectionInputs> {
-	const terminal = terminals();
 	const terminalInspection = terminal
 		? await terminal.inspect(workspaceId)
-		: { processes: CLEAN };
+		: { processes: CLEAN, idle: 0 };
 	return {
 		agents,
 		terminalProcesses: terminalInspection.processes,
 		unsavedEditors,
+		looseCommits,
+		idle: { agents: idleAgents, terminals: terminalInspection.idle },
 	};
 }

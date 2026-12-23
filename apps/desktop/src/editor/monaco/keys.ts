@@ -21,7 +21,7 @@
  * insert mode the engine types it through Monaco's own `type` command.
  */
 
-import { BaseKeys } from "../../shell/surfaces/baseKeys";
+import { type BaseKeys, US_ONLY } from "../../shell/surfaces/baseKeys";
 import {
   readKey as readKeyWith,
   type KeyInput,
@@ -29,9 +29,6 @@ import {
 } from "../../model/vimKeys";
 
 export type { KeyInput, KeyRead } from "../../model/vimKeys";
-
-/** No layout learned: what `code` says, the US layout. */
-const US_ONLY = new BaseKeys();
 
 /** `model/vimKeys.ts`' `readKey`, with the US layout when none is learned. */
 export function readKey(

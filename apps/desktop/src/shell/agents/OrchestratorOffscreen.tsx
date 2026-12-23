@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { offscreen, type Offscreen, type Side } from "./offscreen";
+import { offscreen, type Offscreen, type EdgeSide } from "./offscreen";
 import { barFoot, revealNode } from "./revealNode";
 
 /**
@@ -8,7 +8,7 @@ import { barFoot, revealNode } from "./revealNode";
  * (`revealNode`: the keys on it, the diagram glides to it, it beats once).
  */
 
-const SIDES: readonly { readonly side: Side; readonly arrow: string }[] = [
+const SIDES: readonly { readonly side: EdgeSide; readonly arrow: string }[] = [
   { side: "top", arrow: "↑" },
   { side: "left", arrow: "←" },
   { side: "right", arrow: "→" },

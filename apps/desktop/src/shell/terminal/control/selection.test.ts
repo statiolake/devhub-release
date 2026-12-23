@@ -12,14 +12,8 @@ import {
   type Rows,
   type Selection,
 } from "./selection";
-import {
-  linkSpan,
-  openableLink,
-  plainIssueAt,
-  plainPathAt,
-  plainUrlAt,
-} from "./links";
-import { applyView, GRID, newTerminalView, setMarks } from "./terminalView";
+import { linkSpan, plainIssueAt, plainPathAt, plainUrlAt } from "./links";
+import { applyView, newTerminalView, setMarks } from "./terminalView";
 
 /** Rows from lines of text, a wide character followed by its `""` half. */
 function rows(lines: string[], width: number, wrapped: number[] = []): Rows {
@@ -45,6 +39,17 @@ const sel = (
   head: { x: head[0], y: head[1] },
   unit,
 });
+
+/** The colours of a view's marks, each its own. */
+const COLORS = {
+  foreground: 0xffffff,
+  background: 0,
+  selection: 1,
+  found: 2,
+  current: 3,
+  currentText: 4,
+};
+const NO_MARKS = { selection: [], found: [], current: [], underline: [] };
 
 describe("selection geometry", () => {
   const screen = rows(["$ echo hello-world (x)", "second line", ""], 24);
@@ -88,6 +93,9 @@ describe("selection geometry", () => {
       "abcdefghi",
     );
     expect(selectedText(sel([0, 2], [0, 2], "line"), wrapped)).toBe("next");
+    // The blanks a wide character left as it did not fit are not the program's.
+    const wide = rows(["ab cd", "日本 x"], 7, [0]);
+    expect(selectedText(sel([0, 1], [0, 1], "line"), wide)).toBe("ab cd日本 x");
     // A word goes on across the wrap too.
     expect(selectedText(sel([4, 0], [4, 0], "word"), wrapped)).toBe(
       "abcdefghi",
@@ -300,13 +308,6 @@ describe("links", () => {
       plainUrlAt(rows(["devhub:task/12"], 20), { x: 3, y: 0 }),
     ).toBeUndefined();
   });
-
-  it("opens the web, mail and FTP, and nothing that could run something here", () => {
-    expect(openableLink("https://example.com")).toBe(true);
-    expect(openableLink("mailto:a@b.c")).toBe(true);
-    expect(openableLink("file:///Applications/Calculator.app")).toBe(false);
-    expect(openableLink("x-custom:run")).toBe(false);
-  });
 });
 
 describe("the frames carry their links into the view", () => {
@@ -317,10 +318,7 @@ describe("the frames carry their links into the view", () => {
     kind: "pane" as const,
     seq: 1,
     modes: {
-      mouse: 0,
-      sgrMouse: false,
-      bracketedPaste: false,
-      focusEvents: false,
+      mouse: false,
       alternateScreen: false,
     },
     frame: {
@@ -341,7 +339,11 @@ describe("the frames carry their links into the view", () => {
   });
 
   it("keeps each cell's link id and the URI the frame names, and the wrapped rows", () => {
-    const view = newTerminalView({ foreground: 0, background: 0xffffff });
+    const view = newTerminalView({
+      ...COLORS,
+      foreground: 0,
+      background: 0xffffff,
+    });
     applyView(
       view,
       frame(
@@ -359,24 +361,52 @@ describe("the frames carry their links into the view", () => {
   });
 
   it("draws DevHub's selection and the hovered link over the cells, and takes them away", () => {
-    const view = newTerminalView({ foreground: 0, background: 0xffffff });
+    const view = newTerminalView({
+      ...COLORS,
+      foreground: 0,
+      background: 0xffffff,
+    });
     applyView(view, frame([{ y: 0, text: "abcdef" }]));
-    const grid = view.state.grids.get(GRID);
+    const { grid } = view.state;
     const own = grid?.hls[1];
     setMarks(view, {
+      ...NO_MARKS,
       selection: [{ y: 0, x0: 1, x1: 2 }],
       underline: [{ y: 0, x0: 2, x1: 3 }],
     });
     const hl = (x: number) => view.state.hl.get(grid?.hls[x] ?? 0) ?? {};
-    expect(hl(1).background).toBe(view.selection);
+    expect(hl(1).background).toBe(view.colors.selection);
     expect(hl(2)).toMatchObject({
-      background: view.selection,
+      background: view.colors.selection,
       underline: true,
     });
     expect(hl(3).underline).toBe(true);
     expect(hl(3).background).toBeUndefined();
-    setMarks(view, { selection: [], underline: [] });
+    setMarks(view, NO_MARKS);
     expect(grid?.hls[1]).toBe(own);
     expect(view.marks).toBeUndefined();
+  });
+
+  it("draws what the find bar found, the current match over a selection", () => {
+    const view = newTerminalView(COLORS);
+    applyView(view, frame([{ y: 0, text: "abcdef" }]));
+    const { colors } = view;
+    setMarks(view, {
+      ...NO_MARKS,
+      selection: [{ y: 0, x0: 2, x1: 3 }],
+      found: [
+        { y: 0, x0: 0, x1: 0 },
+        { y: 0, x0: 2, x1: 2 },
+      ],
+      current: [{ y: 0, x0: 2, x1: 2 }],
+    });
+    const hl = (x: number) =>
+      view.state.hl.get(view.state.grid?.hls[x] ?? 0) ?? {};
+    expect(hl(0).background).toBe(colors.found);
+    expect(hl(2)).toMatchObject({
+      background: colors.current,
+      foreground: colors.currentText,
+    });
+    expect(hl(3).background).toBe(colors.selection);
   });
 });

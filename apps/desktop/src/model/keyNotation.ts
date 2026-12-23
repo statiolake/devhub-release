@@ -247,6 +247,8 @@ export function formatKeys(text: string): string {
  */
 export const PLATFORMS = ["mac", "windows", "linux"] as const;
 export type Platform = (typeof PLATFORMS)[number];
+/** Every one but the Mac: where Ctrl is what Cmd is there. */
+export const OFF_MAC: readonly Platform[] = ["windows", "linux"];
 
 /**
  * The platform this code runs on: the renderer's user agent. Main has no
@@ -336,3 +338,7 @@ export function displayKeys(
     },
   );
 }
+
+/** A tooltip's words for something with keys: `名前（⌘P）`; the name alone with none. */
+export const withKeys = (name: string, keys: string | undefined): string =>
+  keys === undefined || keys === "" ? name : `${name}（${keys}）`;

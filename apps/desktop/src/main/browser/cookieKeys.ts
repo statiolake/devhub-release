@@ -16,15 +16,20 @@
  * never in an argument, a file or a log.
  */
 
-import { execFile } from "node:child_process";
-import { childEnvironment } from "../shell/loginEnvironment.js";
-import { type ChromiumBrowser, type ImportPlatform } from "./chromiumStore.js";
+import { ITEM_NOT_FOUND } from "../secrets/keychainStatus.js";
+import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
+import {
+	type ChromiumBrowser,
+	type ImportPlatform,
+	safeStorageOf,
+} from "./chromiumStore.js";
 import {
 	chromiumKey,
 	type CookieKeys,
 	LINUX_ITERATIONS,
 	MAC_ITERATIONS,
 } from "./cookieCrypto.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** A tool's answer: its exit, and what it wrote. */
 export interface ToolResult {
@@ -46,32 +51,23 @@ export type RunTool = (
  */
 const TOOL_TIMEOUT_MS = 120_000;
 
-export const runTool: RunTool = (file, args) =>
-	new Promise((resolve) => {
-		execFile(
+export const runTool: RunTool = async (file, args) => {
+	try {
+		const { code, stdout } = await runToEnd({
 			file,
-			[...args],
-			{
-				env: childEnvironment(),
-				timeout: TOOL_TIMEOUT_MS,
-				encoding: "buffer",
-				maxBuffer: 1 << 20,
-			},
-			(error, stdout) => {
-				const code =
-					error === null
-						? 0
-						: typeof (error as { code?: unknown }).code === "number"
-							? (error as { code: number }).code
-							: null;
-				resolve({
-					missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT",
-					code,
-					stdout,
-				});
-			},
-		);
-	});
+			args,
+			timeoutMs: TOOL_TIMEOUT_MS,
+		});
+		return { missing: false, code, stdout };
+	} catch (failure: unknown) {
+		if (!(failure instanceof ProgramFailure)) throw failure;
+		return {
+			missing: failure.end === "missing",
+			code: null,
+			stdout: Buffer.alloc(0),
+		};
+	}
+};
 
 /** The keys, and what the person is told about a key that could not be had. */
 export interface ObtainedKeys {
@@ -81,7 +77,7 @@ export interface ObtainedKeys {
 }
 
 /** A key the import cannot go on without: said, in the person's words. */
-export class KeyUnavailable extends Error {}
+export class KeyUnavailable extends Refusal {}
 
 export async function cookieKeys(
 	browser: ChromiumBrowser,
@@ -89,7 +85,7 @@ export async function cookieKeys(
 	run: RunTool = runTool,
 ): Promise<ObtainedKeys> {
 	if (platform === "darwin") {
-		const service = `${browser.macKeyName} Safe Storage`;
+		const service = safeStorageOf(browser, platform);
 		const answer = await run("/usr/bin/security", [
 			"find-generic-password",
 			"-w",
@@ -100,7 +96,7 @@ export async function cookieKeys(
 		]);
 		if (answer.code !== 0 || answer.stdout.length === 0) {
 			throw new KeyUnavailable(
-				answer.code === 44
+				answer.code === ITEM_NOT_FOUND
 					? `キーチェーンに「${service}」がありません。${browser.label} を一度起動してから、もう一度実行してください。`
 					: answer.code === null
 						? `キーチェーンの「${service}」を読む許可の確認が時間内に終わりませんでした。もう一度実行してください。`
@@ -133,7 +129,7 @@ async function linuxKeyringPassword(
 	| { readonly password: Buffer; readonly problem?: undefined }
 	| { readonly password?: undefined; readonly problem: string }
 > {
-	const label = `${browser.linuxKeyName} Safe Storage`;
+	const label = safeStorageOf(browser, "linux");
 	const said: string[] = [];
 	let secretTool = "secret-tool がインストールされていません";
 	for (const schema of [

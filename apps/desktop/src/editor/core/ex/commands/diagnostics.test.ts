@@ -3,17 +3,23 @@
  * fake `LspHost`.
  */
 
-import { FakeTree, oneWindow } from "../../testing/tree";
+import { machineFile } from "../../../../model/workspaceFile";
+import { FakeTree, oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { FileDiagnostics, LspHost } from "../../context";
-import type { Diagnostic } from "../../languageFeatures";
+import type { Diagnostic } from "../../../../model/languageRequests";
 import { editBuffer } from "../../../session/buffers";
-import { currentBuffer, type Session, type Step } from "../../../session/model";
+import {
+  currentBuffer,
+  type Session,
+  type SessionStep,
+} from "../../../session/model";
 import { openPath } from "../../../session/open";
-import { vim } from "../../testing/vim";
+import { listedPlace } from "../../listLine";
+import { vim } from "../../vim.testKit";
 import { diagnostics } from "./diagnostics";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -39,7 +45,9 @@ const d = (
 });
 
 function setup(files: readonly FileDiagnostics[] | Error) {
-  let s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
+  let s = must(
+    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
+  );
   s = must(editBuffer(s, { buffer: 1 }));
   const tree = new FakeTree(s);
   const session = tree.store;
@@ -52,6 +60,7 @@ function setup(files: readonly FileDiagnostics[] | Error) {
     restart: () => Promise.reject(new Error("not asked")),
     stop: () => Promise.reject(new Error("not asked")),
     trace: () => Promise.reject(new Error("not asked")),
+    add: () => Promise.reject(new Error("not asked")),
     diagnostics: () => {
       asked.push("diagnostics");
       return files instanceof Error
@@ -87,13 +96,17 @@ describe(":diagnostics", () => {
     await tree.made();
     const list = currentBuffer(session.state).list;
     expect(list?.title).toBe("診断: 2 件");
-    // The current buffer's column is the line's bytes (`é` is two), as grep's.
     expect(list?.text).toBe(
       [
-        "/w/a.rs:1:7:エラー: mismatched types expected i32 (rustc(E0308))",
+        "/w/a.rs:1:6:エラー: mismatched types expected i32 (rustc(E0308))",
         "/w/b.rs:3:2:警告: unused",
       ].join("\n"),
     );
+    // `<CR>` on a line goes to its diagnostic, not to a place in its message.
+    expect(list?.text.split("\n").map((one) => listedPlace(one))).toEqual([
+      { file: machineFile("/w/a.rs"), line: 1, column: 6 },
+      { file: machineFile("/w/b.rs"), line: 3, column: 2 },
+    ]);
   });
 
   it("says when there are none, and a host's failure is the command's error", async () => {

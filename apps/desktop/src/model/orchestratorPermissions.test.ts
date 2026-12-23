@@ -4,41 +4,12 @@ import {
   GRANT_HEAD,
   grantMessage,
   permissionProblem,
-  withGrant,
+  withPermissionGrant,
 } from "./orchestratorPermissions.js";
 import { withOrchestratorSkill } from "../main/orchestrator/orchestratorSkill.js";
-import { eventsMessage } from "../main/orchestrator/events.js";
-import { parseTellArguments, TELL_USAGE } from "../main/cli/tell/command.js";
-import { makeTempDir } from "./testTemp.js";
-
-/**
- * The leader's commands, as `devhub --tell`'s usage lists them: the command
- * words (no `<arguments>`, no flags) at the head of each line of its
- * orchestrator section.
- */
-function leaderCommands(): readonly string[] {
-  const lines = TELL_USAGE.split("\n");
-  const start = lines.findIndex((line) => line.startsWith("orchestrator ("));
-  expect(start).toBeGreaterThan(0);
-  const end = lines.findIndex((line, at) => at > start && /^\S/u.test(line));
-  return usageCommands(lines.slice(start + 1, end));
-}
-
-/** The command words at the head of each indented usage line. */
-function usageCommands(lines: readonly string[]): readonly string[] {
-  const commands = new Set<string>();
-  for (const line of lines) {
-    const head = /^ {2}([a-z][a-z-]*(?: [a-z][a-z-]*)*)/u.exec(line);
-    if (head !== null) commands.add(head[1]!);
-  }
-  return [...commands];
-}
-
-function granted(command: string): boolean {
-  return DEFAULT_ORCHESTRATOR_PERMISSIONS.some(
-    (entry) => command === entry || command.startsWith(`${entry} `),
-  );
-}
+import { eventsMessage } from "../main/orchestrator/eventWords.js";
+import { VERB_CARDS, type VerbCard } from "./verbCards.js";
+import { makeTempDir } from "./temp.testKit.js";
 
 describe("orchestrator permissions", () => {
   it("grants the charter's own work by default", () => {
@@ -51,47 +22,77 @@ describe("orchestrator permissions", () => {
     expect(grant).toContain("[orchestrator] permissions");
   });
 
-  it("grants every leader command of the CLI by default", () => {
-    const commands = leaderCommands();
-    // The section is read: the screening verbs are in it.
-    expect(commands).toContain("escalation screen");
-    expect(commands).toContain("escalation reraise");
-    expect(commands.filter((command) => !granted(command))).toEqual([]);
+  it("lets the leader run these unasked by default", () => {
+    expect([...DEFAULT_ORCHESTRATOR_PERMISSIONS].sort()).toEqual(
+      `
+        agent answer
+        agent ask
+        agent forward
+        agent interrupt
+        agent new
+        agent read
+        agent requests
+        agent resume
+        agent send
+        agent stop
+        agent wait
+        board
+        escalation edit
+        escalation list
+        escalation new
+        escalation reraise
+        escalation screen
+        escalation show
+        escalation withdraw
+        issue actions
+        issue assign
+        link agent
+        memory edit
+        memory forget
+        memory show
+        orchestrator events
+        orchestrator forks
+        orchestrator restart
+        orchestrator status
+        orchestrator stop
+        orchestrator timer list
+        status
+        task
+        trouble edit
+        trouble list
+        trouble new
+        trouble screen
+        trouble separate
+        trouble show
+        workspace open
+      `
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== ""),
+    );
   });
 
-  it("grants no command the CLI retired or never had", () => {
-    const all = usageCommands(TELL_USAGE.split("\n"));
-    for (const entry of DEFAULT_ORCHESTRATOR_PERMISSIONS) {
-      const parsed = parseTellArguments(entry.split(" "));
-      const message = parsed.kind === "invalid" ? parsed.message : "";
-      expect(message, entry).not.toMatch(/はなくなりました/u);
-      expect(
-        all.some(
-          (command) => command === entry || command.startsWith(`${entry} `),
-        ),
-        entry,
-      ).toBe(true);
-    }
-    // A noun granted verb by verb is granted whole: every verb the usage
-    // has for it (trouble list and trouble show came with #255).
-    for (const noun of ["trouble", "escalation"])
-      expect(
-        all.filter(
-          (command) => command.startsWith(`${noun} `) && !granted(command),
-        ),
-        noun,
-      ).toEqual([]);
-    // What the check catches.
-    const answer = parseTellArguments(["escalation", "answer"]);
-    expect(answer.kind === "invalid" && answer.message).toMatch(
-      /はなくなりました/u,
-    );
+  it("lets it run nothing unasked that it may not run", () => {
+    expect(
+      (Object.entries(VERB_CARDS) as [string, VerbCard][])
+        .filter(
+          ([, { unasked, by }]) =>
+            unasked !== undefined && !by.includes("leader"),
+        )
+        .map(([verb]) => verb),
+    ).toEqual([]);
+    for (const entry of DEFAULT_ORCHESTRATOR_PERMISSIONS)
+      expect(permissionProblem(entry), entry).toBeUndefined();
   });
 
   it("leaves agent goal out of the default, grantable when the person lists it", () => {
     expect(DEFAULT_ORCHESTRATOR_PERMISSIONS).not.toContain("agent goal");
     expect(permissionProblem("agent goal")).toBeUndefined();
     expect(grantMessage(["agent goal"])).toContain("agent goal");
+  });
+
+  it("has agent ask in the default: the leader reads and writes to its members already", () => {
+    expect(DEFAULT_ORCHESTRATOR_PERMISSIONS).toContain("agent ask");
   });
 
   it("never grants an irreversible operation", () => {
@@ -108,11 +109,11 @@ describe("orchestrator permissions", () => {
   });
 
   it("puts the grant after the message once, and nothing when none is granted", () => {
-    const once = withGrant("hello", ["task"]);
+    const once = withPermissionGrant("hello", ["task"]);
     expect(once.startsWith("hello")).toBe(true);
     expect(once).toContain(GRANT_HEAD);
-    expect(withGrant(once, ["task"])).toBe(once);
-    expect(withGrant("hello", [])).toBe("hello");
+    expect(withPermissionGrant(once, ["task"])).toBe(once);
+    expect(withPermissionGrant("hello", [])).toBe("hello");
   });
 
   it("says the grant in devhub.init, and nothing when none is granted", () => {

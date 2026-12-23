@@ -2,7 +2,8 @@
  * Troubles (`docs/orchestrator.md`, "困りごと"): **a report that
  * DevHub is wrong** — not an escalation. Their own store
  * (`TasksFile.troubles`), their own numbers (`trouble N`, `devhub:trouble/N`),
- * no draft, no screening, no hour. A task may hold several, but one
+ * no draft, no hour, and it stands while the leader checks it
+ * (`model/screening.ts`). A task may hold several, but one
  * stands at a time (the oldest; `model/forMaster.ts`). **Stronger than an
  * escalation**: never beside one — raised on a task, what is shown there
  * goes back to the task's draft (held, never withdrawn), and nothing else
@@ -11,39 +12,50 @@
  * - **Blocking** (`blocking`): on the task with the problem, its error
  *   state — nothing is told about the task and no rung moves while it
  *   stands (`judge`). The ladder's master rung raises one by rule
- *   (`origin: "rule"`, its `ladder` the event's row); an agent that cannot
+ *   (`ranOut`, for the event's row); an agent that cannot
  *   go on raises one with `--blocking`; DevHub raises one when it could not
  *   correct a member (an interrupt or a wait check that failed, words its
  *   CLI never took), while a member stands stopped (`stopKey`: not
  *   signed in, its provider or CLI failed, DevHub could not read it), and
  *   while a close or drop it decided stays held at work left in the
- *   task's worktrees past the leader (`cleanup_leftovers`, #206).
+ *   task's worktrees past the leader (`cleanup_leftovers`). Those that say a
+ *   task stands still hold nothing (`holdsNothing`): its own
+ *   (`"task_stalled"`), and the one of a cause several tasks share
+ *   (`causeOf`) — held by it, nothing would ever get them going.
+ * - **On several tasks** (`tasks`): the report of a shared cause stands on
+ *   each task the cause stops (`troubleOn`), as one report: one alert, one
+ *   number, and either button acts for all of them. It ends only once each of
+ *   its tasks was shown free of the cause (`over`): neither button closes it.
+ *   The person says that they know (`seen`), and it is before them no more.
  * - **Separate**: on a task of its own (`Task.tracking`), naming the task
  *   it came from (`about`): the work goes on. An agent's report is
  *   separate by default; a task-less event's master rung is one too.
- * - **It ends by the person** (`handled`: 「再試行」 or 「閉じる」, the two
- *   buttons of every report), never by its member running or a timer; and
- *   one raised for a condition (`condition`: a member's stop, a cleanup's
- *   hold) also by its reading (`over`): the pass it reads false, or its
- *   task closing; closed by the person while it holds, the next pass
- *   raises it again (one stands per condition). A rule-raised one reports
- *   that a ladder ran out (`ladder`), which happened: it stands until
- *   handled. A separate report's task closes when the report is handled,
- *   never before (#172).
+ * - **One DevHub raised for a condition** (`condition`: an event its ladder
+ *   ran out on, a member's stop, a cleanup's hold, …) stands only while that
+ *   reads true: it ends by its reading (`over`), or with the task the
+ *   condition is about; closed by the person while it holds, it is raised
+ *   again (one stands per condition).
+ * - **Any other** — an agent's or the person's, a failure of DevHub's that
+ *   happened once — ends by the person (`handled`: 「再試行」 or 「閉じる」, its
+ *   two buttons). A separate report's task closes when the report is
+ *   handled, never before.
  * - **Anyone may revise its words** (`trouble edit`, `reviseTrouble`): the words
  *   it had are kept (`revisions`).
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { saysMore } from "./refusal.js";
+import { troubleRef } from "./raised.js";
+import type { Condition } from "./condition.js";
+import type { TaskId, TroubleId, TaskIdOrNone } from "./orchestrationIds.js";
 import { taskSubject } from "./subject.js";
-
-/** Who raised it: the ladder's master rung, an agent (`devhub --tell trouble new`), or DevHub on a failure it saw. */
-export type TroubleOrigin = "rule" | "agent" | "devhub";
+import type { Reason } from "./refusal.js";
+import { type Reported, unreleased } from "./screening.js";
 
 /**
- * How the person handled it: one of the two buttons every report has
- * (`TROUBLE_ACTIONS`), each carried out in main by rule. The master's words
+ * How the person handled it: one of the two buttons a report has
+ * (`troubleButtons`), each carried out in main by rule. The master's words
  * about a report are neither: they go by its task's own bar, to whoever
  * receives the master's words for that task, as any instruction does.
  * - `retry` 「再試行」: the report closes and what it says failed is done
@@ -53,8 +65,8 @@ export type TroubleOrigin = "rule" | "agent" | "devhub";
  *   cleanup run again, discarding nothing); an agent's
  *   report, the raiser asked by the master's words to try again. Failing
  *   again, it is reported again.
- * - `close` 「閉じる」: the report as if it had never been raised
- *   (statiolake/project-items#392): nothing else is done by rule, and
+ * - `close` 「閉じる」: the report as if it had never been raised:
+ *   nothing else is done by rule, and
  *   nothing it did stays in what drives the work — the rules it held back
  *   take over by themselves (what is held under it shown, the nags and
  *   DevHub's raises again, a member that can run runs); a rule-raised
@@ -62,40 +74,19 @@ export type TroubleOrigin = "rule" | "agent" | "devhub";
  *   (its ladder kept by nothing); what DevHub reads each pass and still
  *   holds is reported again. The handled report stays as history only.
  * - `over` (DevHub's, not a button): the condition it stands for
- *   (`Trouble.condition`) read false — a member's stop that no longer
- *   reads, a cleanup no longer held — or its task closed.
- * - `resolved` (the leader's, `trouble resolve`): its review found it a
- *   misunderstanding or settled it; the raiser is told how.
+ *   (`Trouble.condition`) read false, or the task that is about closed.
+ * - `resolved` (the leader's, `trouble screen … answer`): it found it a
+ *   misunderstanding or settled it; the raiser is told how. One DevHub
+ *   raised, only once what it was raised for is over.
  */
 export type TroubleHandling = "retry" | "close" | "over" | "resolved";
 
-/**
- * An agent's report under the leader's review (`Trouble.review`): raised
- * and standing as any (a blocking one holds its task), but the master is
- * not alerted until the leader passes it (`trouble pass`) or resolves it
- * (`trouble resolve`). A review not done in `TROUBLE_REVIEW_MS`, or with no
- * leader to do it, passes by itself: no report waits on the leader.
- */
-export interface TroubleReview {
-  readonly at: number;
-  /** Passed to the master: by whom (`leader`, `devhub`), why. */
-  readonly passed?: {
-    readonly at: number;
-    readonly by: string;
-    readonly reason: string;
-  };
-}
+/** How long a report's alert waits for the leader's check before it goes to the person by itself. */
+export const TROUBLE_SCREENING_MS = 10 * 60_000;
 
-/** How long a report waits for the leader's review before it passes by itself. */
-export const TROUBLE_REVIEW_MS = 10 * 60_000;
-
-/** Whether report `one` waits for the leader's review: the master not alerted yet. */
-export function underReview(one: Trouble): boolean {
-  return (
-    one.handled === undefined &&
-    one.review !== undefined &&
-    one.review.passed === undefined
-  );
+/** Whether report `one` waits for the leader's check: the person not alerted yet. */
+export function inScreening(one: Trouble): boolean {
+  return troubleOpen(one) && unreleased(one);
 }
 
 /** A report's text as it stood before a revision (`trouble edit`), and who revised it, when. */
@@ -108,42 +99,54 @@ export interface TroubleRevision {
   readonly markdown: string;
 }
 
-export interface Trouble {
+export interface Trouble extends Reported {
   /** Its number (`trouble N`): a count of its own, apart from the escalations. */
-  readonly id: number;
+  readonly id: TroubleId;
   /** The task it is on: the task with the problem (blocking), or its own (separate). */
-  readonly taskId: number;
+  readonly taskId: TaskIdOrNone;
+  /**
+   * Every task it stands on, `taskId` the first of them: the report of a cause
+   * they share (`causeOf`), be it one. Absent: `taskId` alone, any
+   * other report.
+   */
+  readonly tasks?: readonly TaskId[];
+  /**
+   * The tasks it stood on that do not stand still now — at work, held by
+   * something else — while nothing has shown its cause gone for them: it is
+   * not on them, and is on them again, saying nothing anew, when they stand
+   * still on the cause again. Absent: none.
+   */
+  readonly resting?: readonly TaskId[];
+  /**
+   * The person knows of its cause (「知らせを止める」, of a report on a shared
+   * cause): it stands before them no more — not counted, not alerted, holding
+   * nothing back — for as long as it is open. Its tasks go on saying the
+   * cause, and offering 「再試行」.
+   */
+  readonly seen?: { readonly at: number };
   /** A separate report's task of origin, when it came from one. */
-  readonly about?: number;
+  readonly about?: TaskId;
   readonly blocking: boolean;
-  readonly origin: TroubleOrigin;
-  /** The agent that raised it (`origin: "agent"`). */
-  readonly agentId?: string;
   readonly title: string;
+  /** Its body, the person's to read; an Agent reads `troubleText`. */
   readonly markdown: string;
   /**
-   * The condition it stands for, read each pass (principle 1, "Level"): a
-   * member's stop (`stopCondition`), or a close held at work left in its
-   * task's worktrees (`cleanup_leftovers`, read off `Task.cleanupHold`). Closed by DevHub (`over`) the pass it
-   * reads false. Absent: a report of something that happened, standing
-   * until the person handles it.
+   * What it rests on — the facts read, who was told what, their words —
+   * apart from what the person is told and can do (`markdown`): theirs under
+   * 「詳細」, an Agent's in `troubleText`. Absent: `markdown` is all of it.
    */
-  readonly condition?: ReportCondition;
+  readonly record?: string;
+  /** The failure it reports, of which `markdown` quotes the person's words. */
+  readonly reason?: Reason;
   /**
-   * A rule-raised report's notice whose ladder ran out (`origin: "rule"`):
-   * the ledger row neither the member nor the leader settled. What it
-   * reports happened — nobody settled it, which may be DevHub misreading —
-   * so it is no condition it stands for: it stands until the person
-   * handles it, the row gone or not, its task closed or not (never
-   * swallowed). The row names the ladder either button starts again from
-   * its first responder.
+   * The condition it stands for, read each pass (principle 1, "Level",
+   * `Conditions.reads`): of a rule-raised one, the ledger
+   * row neither the member nor the leader settled, whose ladder starts again
+   * from its first responder once the report ends. Closed by DevHub (`over`)
+   * the pass it reads false. Absent: a report of something that happened,
+   * standing until the person handles it.
    */
-  readonly ladder?: ReportCondition;
-  /**
-   * A report DevHub raised on a failure it saw (`origin: "devhub"`): what
-   * failed and about what — one stands per key.
-   */
-  readonly key?: string;
+  readonly condition?: Condition;
   readonly at: number;
   /** Moved to a separate task (`trouble separate`, by anyone): by whom, why. */
   readonly moved?: {
@@ -154,11 +157,9 @@ export interface Trouble {
   readonly handled?: {
     readonly at: number;
     readonly how: TroubleHandling;
-    /** Why, when the leader resolved it (`trouble resolve`). */
+    /** Why, when the leader settled it (`trouble screen … answer`). */
     readonly reason?: string;
   };
-  /** The leader's review of an agent's report (`TroubleReview`). */
-  readonly review?: TroubleReview;
   /**
    * Its revisions, oldest first (`trouble edit`): anyone may revise a report's
    * words into a better one, and the words it had are kept here, with who
@@ -167,66 +168,82 @@ export interface Trouble {
   readonly revisions?: readonly TroubleRevision[];
 }
 
+/**
+ * Report `one`'s body as an Agent reads it: with its record, and the failure it reports in
+ * full, where the person's words of it say less.
+ */
+export function troubleText(
+  one: Pick<Trouble, "markdown" | "record" | "reason">,
+): string {
+  const { markdown, record, reason } = one;
+  const whole = record === undefined ? markdown : `${markdown}\n\n${record}`;
+  const more = reason === undefined ? undefined : saysMore(reason);
+  return more === undefined
+    ? whole
+    : [
+        whole,
+        "",
+        "## 失敗の内容",
+        ...more.split("\n").map((line) => `> ${line}`),
+      ].join("\n");
+}
+
 /** Whether `one` still stands: not handled. */
 export function troubleOpen(one: Trouble): boolean {
   return one.handled === undefined;
 }
 
-/** What a report stands for (`Trouble.condition`): subject, kind and marks, as the ledger keys a row. */
-export interface ReportCondition {
-  readonly subject: string;
-  readonly kind: string;
-  readonly marks: string;
+/** Whether report `one` is on task `taskId`: the one place that says it. */
+export function troubleOn(
+  one: Pick<Trouble, "taskId" | "tasks">,
+  taskId: TaskId,
+): boolean {
+  return one.tasks === undefined
+    ? one.taskId === taskId
+    : one.tasks.includes(taskId);
 }
 
-/** The condition kind of a member's stop (`stopCondition`). */
-export const STOP_CONDITION = "member_stopped";
-
 /**
- * What the report DevHub raises while task `taskId`'s member `agentId`
- * stands stopped stands for: the stop, read each pass (`LiveAgent.stop`).
+ * Report `one`, of a cause several tasks share, on tasks `ids` now and resting
+ * on `resting` (`Trouble.resting`), in their order; undefined: on none any
+ * more, it is over.
  */
-export function stopCondition(
-  taskId: number,
-  agentId: string,
-): ReportCondition {
+export function onTasks(
+  one: Trouble,
+  ids: readonly TaskId[],
+  resting: readonly TaskId[] = [],
+): Trouble | undefined {
+  const inOrder = (all: readonly TaskId[]) => [...all].sort((a, b) => a - b);
+  const tasks = inOrder(ids);
+  const rest = inOrder(resting);
+  const first = tasks[0] ?? rest[0];
+  if (first === undefined) return undefined;
+  const { resting: _was, ...kept } = one;
+  void _was;
   return {
-    subject: taskSubject(taskId),
-    kind: STOP_CONDITION,
-    marks: `agent=${agentId}`,
+    ...kept,
+    taskId: first,
+    tasks,
+    ...(rest.length === 0 ? {} : { resting: rest }),
   };
 }
 
 /**
- * The key of the report DevHub raises while a task's member stands
- * stopped (`AgentStop`: not signed in, its provider or CLI failed, DevHub
- * could not read it): one per stopped agent, standing while the stop reads.
+ * Whether report `one` holds nothing on task `taskId`: it says that this task
+ * stands still, so the passes go on trying under it, and what they find is
+ * read as if it were not there. Moved to a task of its own (`trouble
+ * separate`), it holds that one, as any separate report.
  */
-export function stopKey(agentId: string): string {
-  return `member_stopped agent=${agentId}`;
-}
-
-/**
- * The operation a report DevHub raised on its own reading (`key`)
- * records, which 「再試行」 runs again:
- * - `wait_check <agent>`: the look at a member's long turn, run again now
- *   on the turn as it is then (a judgment read fresh);
- * - `member_stopped agent=<agent>` (`stopKey`): the stopped member got
- *   going again on its session, going on from where it stopped.
- * Others (words its member never took, an anomaly in DevHub's records, an
- * interrupt that failed) are read again by the next pass by themselves:
- * nothing to run here.
- */
-export function troubleKeyRetry(
-  key: string | undefined,
-):
-  | { readonly kind: "wait_check" | "member_stopped"; readonly agentId: string }
-  | undefined {
-  const check = /^wait_check (\S+)$/u.exec(key ?? "");
-  if (check !== null) return { kind: "wait_check", agentId: check[1]! };
-  const stop = /^member_stopped agent=(\S+)$/u.exec(key ?? "");
-  if (stop !== null) return { kind: "member_stopped", agentId: stop[1]! };
-  return undefined;
+export function holdsNothing(
+  one: Pick<Trouble, "condition">,
+  taskId: TaskId,
+): boolean {
+  const { condition } = one;
+  return (
+    condition?.kind === "shared_cause" ||
+    (condition?.kind === "task_stalled" &&
+      condition.subject === taskSubject(taskId))
+  );
 }
 
 /** The most revisions a report keeps (`Trouble.revisions`), the oldest going first. */
@@ -235,7 +252,7 @@ export const REVISIONS_KEPT = 20;
 /**
  * Report `one` revised by `by` (`trouble edit`): its title and body replaced
  * where given, the words it had kept as a revision. Anyone may: a report
- * is revised into a better one (the owner, #195). It stays as it was
+ * is revised into a better one. It stays as it was
  * otherwise — open, its number, its place in the order.
  */
 export function reviseTrouble(
@@ -285,197 +302,44 @@ export function keptTroubles(reports: readonly Trouble[]): readonly Trouble[] {
   return reports.filter((one) => !gone.has(one.id));
 }
 
-/** `trouble N`, as said in the CLI and the agents' texts. */
-export function troubleRef(id: number): string {
-  return `trouble ${String(id)}`;
-}
-
-/** 「困りごと N」, as the person reads it: the board, a desktop notification. */
-export function troubleMark(id: number): string {
-  return `困りごと ${String(id)}`;
-}
-
-/** The person's buttons on a report: what each does is `TroubleHandling`'s. */
+/**
+ * The person's buttons on a report: what `retry` and `close` do is
+ * `TroubleHandling`'s; `seen` is `Trouble.seen`.
+ */
 export const TROUBLE_BUTTONS = {
   retry: "再試行",
   close: "閉じる",
+  seen: "知らせを止める",
 } as const;
 
+export type TroubleButton = keyof typeof TROUBLE_BUTTONS;
+
+export function isTroubleButton(value: unknown): value is TroubleButton {
+  return typeof value === "string" && Object.hasOwn(TROUBLE_BUTTONS, value);
+}
+
 /**
- * The buttons every report offers, in their order (the owner:
- * 「全ての不具合報告はリトライと閉じるを用意しておけばいいよ」): the board's
- * quick replies and `task show`'s `actions:` line.
+ * The buttons report `one` offers now, in their order: the board's quick
+ * replies and `task show`'s `actions:` line. One on a shared cause (`tasks`)
+ * is not the person's to close: it ends with its cause, and what they can say
+ * is that they know, once.
  */
-export const TROUBLE_ACTIONS: readonly (keyof typeof TROUBLE_BUTTONS)[] = [
-  "retry",
-  "close",
-];
+export function troubleButtons(
+  one: Pick<Trouble, "tasks" | "seen">,
+): readonly TroubleButton[] {
+  if (one.tasks === undefined) return ["retry", "close"];
+  return one.seen === undefined ? ["retry", "seen"] : ["retry"];
+}
+
+/** How a handled report ended, as its task's history says it. */
+export const TROUBLE_ENDED: Readonly<Record<TroubleHandling, string>> = {
+  retry: `「${TROUBLE_BUTTONS.retry}」で閉じました`,
+  close: `「${TROUBLE_BUTTONS.close}」で閉じました`,
+  over: "原因がなくなったので、ひとりでに閉じました",
+  resolved: "リーダーが確かめて閉じました",
+};
 
 /** The title of a separate report's own task. */
 export function troubleTaskTitle(report: Pick<Trouble, "title">): string {
   return `困りごと: ${report.title}`.slice(0, 200);
-}
-
-/** A stored report read back; undefined when it does not read. */
-export function troubleFrom(value: unknown): Trouble | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const one = value as Record<string, unknown>;
-  const { id, taskId, about, blocking, origin, agentId, title, markdown } = one;
-  const at = one["at"];
-  if (
-    typeof id !== "number" ||
-    typeof taskId !== "number" ||
-    typeof blocking !== "boolean" ||
-    (origin !== "rule" && origin !== "agent" && origin !== "devhub") ||
-    typeof title !== "string" ||
-    typeof markdown !== "string" ||
-    typeof at !== "number"
-  )
-    return undefined;
-  const record = (key: string): Record<string, unknown> | undefined => {
-    const field = one[key];
-    return typeof field === "object" && field !== null
-      ? (field as Record<string, unknown>)
-      : undefined;
-  };
-  // A rule-raised report kept its ladder's row as `condition` before a
-  // report raised for a condition was level (a member's stop): the same
-  // row, read as its `ladder`.
-  const stored = record("condition");
-  const ladder = record("ladder") ?? (origin === "rule" ? stored : undefined);
-  const condition = origin === "rule" ? undefined : stored;
-  const moved = record("moved");
-  const handled = record("handled");
-  // Words for the leader and 「直した・読み直して」 were ways of handling it
-  // that are gone (`readTasksFile` converts them, said); a handling that
-  // does not read would read the report as open again. Neither is read past.
-  // 「既知: 通知しない」 (`mute`) was a button before every report had the
-  // two (#195): its mute is the task's (`Task.suppressed`), and the report
-  // it handled reads as closed.
-  const how = handled?.["how"] === "mute" ? "close" : handled?.["how"];
-  if (
-    "answer" in one ||
-    (one["handled"] !== undefined &&
-      (handled === undefined ||
-        typeof handled["at"] !== "number" ||
-        (how !== "retry" &&
-          how !== "close" &&
-          how !== "over" &&
-          how !== "resolved")))
-  )
-    return undefined;
-  const revisions = Array.isArray(one["revisions"])
-    ? one["revisions"].flatMap((each: unknown): TroubleRevision[] => {
-        if (typeof each !== "object" || each === null) return [];
-        const r = each as Record<string, unknown>;
-        return typeof r["at"] === "number" &&
-          typeof r["by"] === "string" &&
-          typeof r["title"] === "string" &&
-          typeof r["markdown"] === "string"
-          ? [
-              {
-                at: r["at"],
-                by: r["by"],
-                title: r["title"],
-                markdown: r["markdown"],
-              },
-            ]
-          : [];
-      })
-    : [];
-  return {
-    id,
-    taskId,
-    ...(typeof about === "number" ? { about } : {}),
-    blocking,
-    origin,
-    ...(typeof agentId === "string" ? { agentId } : {}),
-    title,
-    markdown,
-    ...(condition !== undefined &&
-    typeof condition["subject"] === "string" &&
-    typeof condition["kind"] === "string" &&
-    typeof condition["marks"] === "string"
-      ? {
-          condition: {
-            subject: condition["subject"],
-            kind: condition["kind"],
-            marks: condition["marks"],
-          },
-        }
-      : // A stop's report stored before it carried its condition: the
-        // same stop, read as it is now.
-        typeof one["key"] === "string" &&
-          troubleKeyRetry(one["key"])?.kind === "member_stopped"
-        ? {
-            condition: stopCondition(
-              taskId,
-              troubleKeyRetry(one["key"])!.agentId,
-            ),
-          }
-        : {}),
-    ...(ladder !== undefined &&
-    typeof ladder["subject"] === "string" &&
-    typeof ladder["kind"] === "string" &&
-    typeof ladder["marks"] === "string"
-      ? {
-          ladder: {
-            subject: ladder["subject"],
-            kind: ladder["kind"],
-            marks: ladder["marks"],
-          },
-        }
-      : {}),
-    ...(typeof one["key"] === "string" ? { key: one["key"] } : {}),
-    at,
-    ...(moved !== undefined &&
-    typeof moved["at"] === "number" &&
-    typeof moved["by"] === "string"
-      ? {
-          moved: {
-            at: moved["at"],
-            by: moved["by"],
-            ...(typeof moved["reason"] === "string"
-              ? { reason: moved["reason"] }
-              : {}),
-          },
-        }
-      : {}),
-    ...(handled === undefined
-      ? {}
-      : {
-          handled: {
-            at: handled["at"] as number,
-            how: how as TroubleHandling,
-            ...(typeof handled["reason"] === "string"
-              ? { reason: handled["reason"] }
-              : {}),
-          },
-        }),
-    ...reviewFrom(record("review")),
-    ...(revisions.length === 0 ? {} : { revisions }),
-  };
-}
-
-/** A stored review read back (`Trouble.review`); nothing when it does not read. */
-function reviewFrom(review: Record<string, unknown> | undefined): {
-  readonly review?: TroubleReview;
-} {
-  if (review === undefined || typeof review["at"] !== "number") return {};
-  const passed = review["passed"];
-  const p =
-    typeof passed === "object" && passed !== null
-      ? (passed as Record<string, unknown>)
-      : undefined;
-  return {
-    review: {
-      at: review["at"],
-      ...(p !== undefined &&
-      typeof p["at"] === "number" &&
-      typeof p["by"] === "string" &&
-      typeof p["reason"] === "string"
-        ? { passed: { at: p["at"], by: p["by"], reason: p["reason"] } }
-        : {}),
-    },
-  };
 }

@@ -3,14 +3,13 @@
  * `docs/keybindings.md`): the `global` bindings and the focused region's,
  * resolved in front of every surface.
  *
- * A port of the Tauri app's `src-tauri/src/keyboard.rs`, grown from DevHub's
- * Command-Q chord layer into the table's first layer. DevHub's surfaces are
- * whole applications in their own right — the Editor, a terminal, a web
- * page — and they want their own keys, so DevHub's own commands are mostly
- * two-key sequences behind Command-Q (`<D-q>…`): quitting on a single
- * Command-Q next to an editor is a keypress away from losing everything.
- * `forward_prefix` (`<D-q><D-q>`) lets the key that completed it through to
- * the surface, which is what actually quits.
+ * This is the table's first layer. DevHub's surfaces are whole applications
+ * in their own right — the Editor, a terminal, a web page — and they want
+ * their own keys, so DevHub's own commands are mostly two-key sequences
+ * behind Command-Q (`<D-q>…`): quitting on a single Command-Q next to an
+ * editor is a keypress away from losing everything. `forward_prefix`
+ * (`<D-q><D-q>`) lets the key that completed it through to the surface, which
+ * is what actually quits.
  *
  * A key that begins a binding's sequence and does not complete it arms the
  * layer: the next keys belong to the sequence until it completes (`run`),
@@ -21,13 +20,15 @@
  * Outside an armed sequence this router never invents a key event, and a key
  * no binding claims travels on as it always did (`pass`).
  *
- * It says when it is armed and when it stops being (`ArmingListener`),
- * every time and for every reason, because one thing outside it has to follow
- * the arming exactly: the input source, which is ASCII-capable for as long as
- * a sequence is armed (`chordInputSource.ts`).
+ * It says the keys an armed sequence has so far and when it stops being armed
+ * (`ArmingListener`), every time and for every reason, because two things
+ * outside it follow the arming exactly: the input source, which is
+ * ASCII-capable for as long as a sequence is armed (`chordInputSource.ts`),
+ * and what the window says of it (`setArmingObserver`).
  */
 
 import type { Binding, MainKeymap, Region } from "../../model/keybindings.js";
+import { SELECT_ENTRY_COMMANDS } from "../../model/commands.js";
 import type { Key } from "../../model/vimKeys.js";
 import type { ArmingListener } from "./chordInputSource.js";
 
@@ -114,6 +115,19 @@ export class KeyRouter {
 		return this.pending.length > 0;
 	}
 
+	/** The digits that, typed after `keys`, select the row of the Sidebar they number. */
+	private digits(
+		keys: readonly Key[],
+		region: Region | undefined,
+	): readonly number[] {
+		return SELECT_ENTRY_COMMANDS.flatMap(({ id, ordinal }) => {
+			const next = this.keymap.lookup([...keys, String(ordinal)], region);
+			return next.kind === "binding" && next.binding.command === id
+				? [ordinal!]
+				: [];
+		});
+	}
+
 	route(input: RoutedKey): RouteDecision {
 		const key = input.key;
 		// **A bare modifier is not a key.** Chromium delivers a `keyDown` for
@@ -145,7 +159,7 @@ export class KeyRouter {
 		const found = this.keymap.lookup(keys, input.region);
 		if (found.kind === "prefix") {
 			this.pending = keys;
-			if (!wasArmed) this.listener.armed();
+			this.listener.armed(keys, this.digits(keys, input.region));
 			return { kind: "armed" };
 		}
 		this.disarm();

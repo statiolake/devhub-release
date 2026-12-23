@@ -76,9 +76,32 @@ describe("an Agent's Markdown, parsed in a render worker", () => {
         expect(key, `a ${one.tagName}'s ${key}`).not.toBe("style");
       }
     }
-    expect(JSON.stringify(tree)).not.toMatch(
-      /alert|position:fixed|display:none/,
+  });
+
+  it("shows raw HTML as the text it was written as, so no word of it is lost", () => {
+    const shown = (source: string) =>
+      JSON.parse(JSON.stringify(markdownToHast(source, "settled")), (_, v) => {
+        if (v?.type === "text") return v.value;
+        if (v?.tagName === "br") return "⏎";
+        if (Array.isArray(v?.children)) return v.children.join("");
+        return v;
+      });
+    expect(shown("run `x` with --profile <id> (or <url>)")).toBe(
+      "run x with --profile <id> (or <url>)",
     );
+    expect(shown("<Button>\n  one\n</Button>")).toBe(
+      "<Button>⏎  one⏎</Button>",
+    );
+    expect(shown("a<!-- note -->b\n\n<!-- a block -->")).toBe("ab");
+    expect(shown("| a |\n| - |\n| one<br>two<br/>three |")).toContain(
+      "one⏎two⏎three",
+    );
+  });
+
+  it("leaves the HTML of the person's own file out of its preview", () => {
+    const tree = markdownToHast('<p align="center">\n\nwords\n\n</p>', "lines");
+    expect(JSON.stringify(tree)).not.toContain("center");
+    expect(JSON.stringify(tree)).toContain("words");
   });
 
   it("empties an address of an unsafe scheme, keeps the safe ones and devhub:", () => {

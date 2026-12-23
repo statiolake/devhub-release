@@ -1,32 +1,35 @@
 /**
  * A view's news (`ipc/terminalControl.ts`) as the grid painter takes it
- * (`../../grid/painter.ts`): the terminal's one grid, filling the surface,
+ * (`../../grid/painter.ts`): the grid, filling the surface with the rows under the screen beneath it (`VtFrame.below`, shown as the
+ * wheel rests between rows),
  * its styles as the grid's styles, and what DevHub draws over its cells
  * (its selection, the hovered link).
  *
- * Pure: the surface (`ControlTerminalSurface.tsx`) owns the painter.
+ * Pure: the surface's display (`display.ts`) owns the painter.
  */
 
-import type {
-  ControlToPage,
-  CopySpan,
-  PaneModes,
-  VtCursor,
-  VtFrame,
-  VtStyle,
-} from "../../../ipc/terminalControl";
-import { mixColors } from "../../grid/painter";
-import { CONTROL_Z } from "./stacking";
 import {
-  emptyChanges,
+  BELOW_ROWS,
+  type ControlToPage,
+  type CopySpan,
+  type PaneModes,
+  type VtCursor,
+  type VtFrame,
+  type VtRow,
+  type VtStyle,
+} from "../../../ipc/terminalControl";
+import { fadedInto } from "../../grid/painter";
+import {
   initialGridState,
-  type GridBox,
+  NO_CHANGES,
   type HlAttr,
-  type GridState,
   type GridChanges,
+  type GridView,
 } from "../../grid/state";
+import type { UnderlineKind } from "../../grid/strokes";
 
-const UNDERLINES: Readonly<Record<number, keyof HlAttr>> = {
+/** The engine's number for an underline (`VtStyle.underline`). */
+const UNDERLINES: Readonly<Record<number, UnderlineKind>> = {
   1: "underline",
   2: "underdouble",
   3: "undercurl",
@@ -51,24 +54,21 @@ export function hlOf(
   if (style.strikethrough === true) hl.strikethrough = true;
   const underline =
     style.underline !== undefined ? UNDERLINES[style.underline] : undefined;
-  if (underline !== undefined)
-    (hl as Record<string, unknown>)[underline] = true;
+  if (underline !== undefined) hl[underline] = true;
   const ground = style.bg ?? defaults.background;
   // Faint (SGR 2): the ink half way to its ground, as terminals draw it.
   if (style.faint === true)
-    hl.foreground = mixColors(style.fg ?? defaults.foreground, ground, 50);
+    hl.foreground = fadedInto(style.fg ?? defaults.foreground, ground, 50);
   // Hidden (SGR 8): ink the colour of its ground.
   if (style.invisible === true) hl.foreground = ground;
   return hl;
 }
 
-/** The terminal's grid in the painter. */
-export const GRID = 1;
-
-export interface TerminalView {
-  readonly state: GridState;
+export interface TerminalView extends GridView {
   cols: number;
   rows: number;
+  /** As the engine drew them (`VtFrame.below`, at most `BELOW_ROWS`). */
+  below: number;
   cursor: VtCursor | undefined;
   /** The modes the page encodes input by; absent until the first frame. */
   modes: PaneModes | undefined;
@@ -76,7 +76,7 @@ export interface TerminalView {
    * What DevHub draws over the cells of its own: its selection
    * (`selection.ts`) and the link under the pointer, underlined (`links.ts`).
    */
-  marks: Marks | undefined;
+  marks: ViewMarks | undefined;
   /** The cells' OSC 8 link ids (`VtRow.links`), row-major; 0 none. */
   linkIds: Uint32Array | undefined;
   /** The link ids' URIs, as the frames last named them. */
@@ -85,26 +85,45 @@ export interface TerminalView {
   readonly wrapped: Set<number>;
   /** Cells drawn in another look (a selection), and their own hl. */
   readonly overrides: Map<number, number>;
-  /** The selection's colour (the theme's selection). */
-  selection: number;
+  /** The selection's colour (the theme's selection), and the find bar's matches'. */
+  colors: MarkColors;
   /** The engine's style ids, and the marks' looks, as highlights of the one table. */
   readonly hlIds: Map<string, number>;
 }
 
 /** DevHub's own marks on the terminal (`setMarks`). */
-export interface Marks {
+export interface ViewMarks {
   readonly selection: readonly CopySpan[];
+  /** What the find bar found, and which of it is current. */
+  readonly found: readonly CopySpan[];
+  readonly current: readonly CopySpan[];
   readonly underline: readonly CopySpan[];
 }
 
-export function newTerminalView(fallback: {
-  foreground: number;
-  background: number;
-}): TerminalView {
+/** What DevHub's marks are drawn in (`colorsOf`). */
+export interface MarkColors {
+  readonly selection: number;
+  readonly found: number;
+  readonly current: number;
+  /** The text of the current match. */
+  readonly currentText: number;
+}
+
+export function newTerminalView(
+  colors: MarkColors & {
+    readonly foreground: number;
+    readonly background: number;
+  },
+): TerminalView {
   return {
-    state: initialGridState({ ...fallback, special: fallback.foreground }),
+    state: initialGridState({
+      foreground: colors.foreground,
+      background: colors.background,
+      special: colors.foreground,
+    }),
     cols: 0,
     rows: 0,
+    below: 0,
     cursor: undefined,
     modes: undefined,
     marks: undefined,
@@ -112,7 +131,7 @@ export function newTerminalView(fallback: {
     linkUris: new Map(),
     wrapped: new Set(),
     overrides: new Map(),
-    selection: mixColors(fallback.foreground, fallback.background, 25),
+    colors,
     hlIds: new Map(),
   };
 }
@@ -127,42 +146,54 @@ function hlId(view: TerminalView, key: string): number {
 }
 
 /** The engine's frame into the grid. */
-function applyFrame(
-  view: TerminalView,
-  frame: VtFrame,
-  changes: GridChanges,
-): void {
+function applyFrame(view: TerminalView, frame: VtFrame): void {
   for (const [styleId, style] of frame.styles)
     view.state.hl.set(
       hlId(view, `style:${String(styleId)}`),
       hlOf(style, view.state.defaults),
     );
-  let grid = view.state.grids.get(GRID);
+  let { grid } = view.state;
+  // The screen's rows, and the rows under it.
+  const height = frame.rows + BELOW_ROWS;
   if (
     grid === undefined ||
     grid.width !== frame.cols ||
-    grid.height !== frame.rows
+    grid.height !== height
   ) {
-    const size = frame.cols * frame.rows;
+    const size = frame.cols * height;
     grid = {
-      id: GRID,
       width: frame.cols,
-      height: frame.rows,
+      height,
       chars: new Array<string>(size).fill(" "),
       hls: new Int32Array(size),
       dirty: new Set(),
     };
-    view.state.grids.set(GRID, grid);
-    for (let row = 0; row < frame.rows; row++) grid.dirty.add(row);
-    changes.grids.add(GRID);
+    view.state.grid = grid;
+    for (let row = 0; row < height; row++) grid.dirty.add(row);
     view.linkIds = undefined;
+    view.below = 0;
     view.wrapped.clear();
     view.overrides.clear();
   }
   if (frame.links !== undefined)
     for (const [link, uri] of frame.links) view.linkUris.set(link, uri);
   const overrides = view.overrides;
-  for (const row of frame.dirty) {
+  // At the bottom nothing is under the screen: what was is blanked.
+  const blank =
+    frame.back === 0 && view.below > 0
+      ? Array.from(
+          { length: view.below },
+          (_, i): VtRow => ({
+            y: frame.rows + i,
+            cells: new Array<string>(frame.cols).fill(" "),
+            styles: new Uint32Array(frame.cols),
+          }),
+        )
+      : [];
+  if (frame.below !== undefined) view.below = frame.below.length;
+  else if (frame.back === 0) view.below = 0;
+  const below = (frame.below ?? []).filter((row) => row.y >= frame.rows);
+  for (const row of [...frame.dirty, ...blank, ...below]) {
     if (row.y >= grid.height) continue;
     const at = row.y * grid.width;
     // The row is the engine's again: what was drawn over it is redrawn.
@@ -189,32 +220,28 @@ export function applyView(
   view: TerminalView,
   message: ControlToPage,
 ): GridChanges {
-  const changes = emptyChanges();
   switch (message.kind) {
     case "layout":
       view.cols = message.cols;
       view.rows = message.rows;
-      changes.layout = true;
-      return changes;
+      return { whole: true, scrolled: 0 };
     case "pane":
-      if (message.frame.scrolled !== undefined)
-        changes.scrolled.set(GRID, message.frame.scrolled);
-      applyFrame(view, message.frame, changes);
+      applyFrame(view, message.frame);
       if (view.marks !== undefined) drawMarks(view);
       view.cursor = message.frame.cursor;
       view.modes = message.modes;
-      changes.cursor = true;
-      return changes;
+      return { whole: false, scrolled: message.frame.scrolled ?? 0 };
     case "failure":
     case "clipboard":
+    case "found":
     case "ended":
-      return changes;
+      return NO_CHANGES;
   }
 }
 
 /** The cells drawn over put back to their own look. */
 function undraw(view: TerminalView): void {
-  const grid = view.state.grids.get(GRID);
+  const { grid } = view.state;
   if (grid === undefined) return;
   for (const [cell, hl] of view.overrides) {
     grid.hls[cell] = hl;
@@ -232,10 +259,11 @@ function over(
   hl: number,
   ground: number | undefined,
   underline: boolean,
+  ink: number | undefined,
 ): number {
   const id = hlId(
     view,
-    `over:${String(ground)}:${underline ? "u" : ""}:${String(hl)}`,
+    `over:${String(ground)}:${underline ? "u" : ""}${String(ink)}:${String(hl)}`,
   );
   const base = view.state.hl.get(hl) ?? {};
   view.state.hl.set(
@@ -249,6 +277,7 @@ function over(
           ...(base.reverse === true
             ? { foreground: base.background ?? view.state.defaults.background }
             : {}),
+          ...(ink === undefined ? {} : { foreground: ink }),
           ...(underline ? { underline: true } : {}),
         },
   );
@@ -256,25 +285,22 @@ function over(
 }
 
 /**
- * DevHub's own selection and the hovered link's underline: drawn over the
- * cells in the selection colour, cell for cell. Empty spans take them away.
+ * DevHub's own selection, the find bar's matches and the hovered link's
+ * underline: drawn over the cells in their colours, cell for cell. Empty spans take them away.
  */
-export function setMarks(view: TerminalView, marks: Marks): GridChanges {
-  const changes = emptyChanges();
-  if (JSON.stringify(view.marks ?? null) === JSON.stringify(marks))
-    return changes;
-  view.marks =
-    marks.selection.length === 0 && marks.underline.length === 0
-      ? undefined
-      : marks;
+export function setMarks(view: TerminalView, marks: ViewMarks): void {
+  if (JSON.stringify(view.marks ?? null) === JSON.stringify(marks)) return;
+  view.marks = Object.values(marks).every(
+    (spans: readonly CopySpan[]) => spans.length === 0,
+  )
+    ? undefined
+    : marks;
   drawMarks(view);
-  changes.grids.add(GRID);
-  return changes;
 }
 
 function drawMarks(view: TerminalView): void {
   const marks = view.marks;
-  const grid = view.state.grids.get(GRID);
+  const { grid } = view.state;
   undraw(view);
   if (marks === undefined || grid === undefined) return;
   const grounds = new Map<number, number>();
@@ -286,28 +312,25 @@ function drawMarks(view: TerminalView): void {
         fn(y * grid.width + x);
     }
   };
-  each(marks.selection, (cell) => grounds.set(cell, view.selection));
+  const { colors } = view;
+  const inks = new Map<number, number>();
+  each(marks.found, (cell) => grounds.set(cell, colors.found));
+  each(marks.selection, (cell) => grounds.set(cell, colors.selection));
+  each(marks.current, (cell) => {
+    grounds.set(cell, colors.current);
+    inks.set(cell, colors.currentText);
+  });
   each(marks.underline, (cell) => underlined.add(cell));
   for (const cell of new Set([...grounds.keys(), ...underlined])) {
     const own = view.overrides.get(cell) ?? grid.hls[cell];
     view.overrides.set(cell, own);
-    grid.hls[cell] = over(view, own, grounds.get(cell), underlined.has(cell));
+    grid.hls[cell] = over(
+      view,
+      own,
+      grounds.get(cell),
+      underlined.has(cell),
+      inks.get(cell),
+    );
     grid.dirty.add(Math.floor(cell / grid.width));
   }
-}
-
-/** Where the grid goes: the whole surface, from its first cell. */
-export function terminalBoxes(view: TerminalView): GridBox[] {
-  return view.state.grids.has(GRID)
-    ? [
-        {
-          grid: GRID,
-          row: 0,
-          col: 0,
-          width: view.cols,
-          height: view.rows,
-          z: CONTROL_Z.panes,
-        },
-      ]
-    : [];
 }

@@ -12,30 +12,31 @@
  * nothing is `stdWatch.test.ts`'s: no file system here misbehaves on cue.)
  */
 
+import { FAKE_TMUX } from "../../src/main/runtime/sshRuntime.testKit";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runtimeUnavailableMessage } from "../../src/ipc/settings";
-import { makeSocketDir } from "../../src/model/testScratch";
+import { runtimeUnavailable } from "../../src/model/runtimeMissing";
+import type { MachineNames } from "../../src/model/machineName";
+import { makeSocketDir } from "../../src/model/scratch.testKit";
 import {
   FAKE_SSH,
   FAKE_SSH_VERSION,
 } from "../../src/main/runtime/fakeSsh.fixture";
 import { SshRuntime } from "../../src/main/runtime/ssh";
-import type { ToolDelivery } from "../../src/main/runtime/toolDelivery";
 import { APP_ROOT } from "../../src/main/shell/appRoot";
 import { OperationDeadline } from "../../src/main/terminal/command";
 import { CancellationToken } from "../../src/main/terminal/ports";
-
-const FAKE_TMUX: ToolDelivery = {
-  tool: "tmux",
-  version: "3.7c",
-  directory: ".devhub-server/tmux",
-  tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
 
 const HOST = "build-box.example.com";
 
@@ -58,7 +59,8 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 beforeAll(async () => {
-  scratch = await mkdtemp(join(tmpdir(), "devhub-std-place-"));
+  // Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
+  scratch = await realpath(await mkdtemp(join(tmpdir(), "devhub-std-place-")));
   sockets = makeSocketDir("stdp");
   await mkdir(join(scratch, "bin"));
   await writeFile(join(scratch, "bin", "ssh"), FAKE_SSH);
@@ -83,8 +85,10 @@ afterAll(async () => {
   await rm(sockets, { recursive: true, force: true });
 });
 
-/** A folder the part may read, and a linked worktree whose git directory is outside it. */
-async function place(name: string): Promise<{ work: string; linked: string }> {
+/** A folder the part may read, a linked worktree whose git directory is outside it, and a file there. */
+async function place(
+  name: string,
+): Promise<{ work: string; linked: string; secret: string }> {
   const work = join(scratch, name, "work");
   const outside = join(scratch, name, "outside");
   await mkdir(work, { recursive: true });
@@ -93,7 +97,13 @@ async function place(name: string): Promise<{ work: string; linked: string }> {
   git(outside, "commit", "-q", "--allow-empty", "-m", "one");
   const linked = join(work, "linked");
   git(outside, "worktree", "add", "-q", "-b", "feature", linked);
-  return { work, linked };
+  const secret = join(outside, "secret");
+  await writeFile(secret, "x");
+  await writeFile(join(work, "a=b"), '#!/bin/sh\nprintf %s "$1"\n');
+  await writeFile(join(work, "lost"), "#!/no/such/interpreter\n");
+  await chmod(join(work, "a=b"), 0o700);
+  await chmod(join(work, "lost"), 0o700);
+  return { work, linked, secret };
 }
 
 /** A machine part's Node: Electron's, with the flags `exec` and `fs.read: [work]` give. */
@@ -115,27 +125,40 @@ interface Said {
   readonly missing: { readonly name: string; readonly message: string };
   readonly path: string;
   readonly environment: string;
+  readonly nodeProgram: readonly string[];
+  readonly part: string;
+  readonly equals: string;
+  readonly noInterpreter: { readonly name: string; readonly message: string };
+  readonly notItself: { readonly name: string };
   readonly cancelled: unknown;
   readonly burst: { readonly mode: string; readonly settled: number };
   readonly denied: { readonly name: string; readonly message: string };
 }
 
-function expectPart(said: Said, linked: string, where: string): void {
+function expectPart(said: Said, linked: string, machine: MachineNames): void {
   expect(said.node.startsWith("v24.")).toBe(true);
   expect(said.permission).toBe(true);
   expect(said.missing).toEqual({
     name: "ProgramUnavailable",
-    message: runtimeUnavailableMessage({
+    message: runtimeUnavailable({
       kind: "unavailable",
       configured: "devhub-no-such-program",
       lookup: {
         kind: "path",
         directories: said.path.split(":").filter((d) => d !== ""),
       },
-      ...(where === "" ? {} : { where }),
-    }),
+      machine,
+    }).message,
   });
   expect(said.environment).toBe("the place's");
+  // A program written in Node is not held to the part's flags; the part is.
+  expect(said.nodeProgram).toEqual(["none", "--no-warnings"]);
+  expect(said.part).toBe("ERR_ACCESS_DENIED");
+  expect(said.equals).toBe("one");
+  expect(said.noInterpreter.message).toMatch(
+    /the interpreter its first line names is not there$/u,
+  );
+  expect(said.notItself.name).toBe("ExecError");
   expect(said.cancelled).toEqual({
     lines: ["started"],
     ended: { name: "ExecCancelled", message: "/bin/sh was cancelled" },
@@ -151,8 +174,12 @@ function expectPart(said: Said, linked: string, where: string): void {
 
 describe("std in a machine part's Node", () => {
   it("on this machine", async () => {
-    const { work, linked } = await place("local");
-    const [program = "", ...args] = partArgv(work, { work, linked });
+    const { work, linked, secret } = await place("local");
+    const [program = "", ...args] = partArgv(work, {
+      work,
+      linked,
+      outside: secret,
+    });
     const out = execFileSync(program, args, {
       encoding: "utf8",
       env: {
@@ -162,11 +189,11 @@ describe("std in a machine part's Node", () => {
       },
       timeout: 60_000,
     });
-    expectPart(JSON.parse(out) as Said, linked, "");
+    expectPart(JSON.parse(out) as Said, linked, {});
   }, 90_000);
 
   it("over the fake ssh, in the login environment read there", async () => {
-    const { work, linked } = await place("ssh");
+    const { work, linked, secret } = await place("ssh");
     const runtime = new SshRuntime({
       host: HOST,
       controlDirectory: join(sockets, "c"),
@@ -182,7 +209,7 @@ describe("std in a machine part's Node", () => {
     });
     try {
       const result = await runtime.exec({
-        argv: partArgv(work, { work, linked, host: HOST }),
+        argv: partArgv(work, { work, linked, outside: secret, host: HOST }),
         env: { ELECTRON_RUN_AS_NODE: "1" },
         deadline: OperationDeadline.in(60_000),
         cancel: new CancellationToken(),
@@ -193,11 +220,9 @@ describe("std in a machine part's Node", () => {
         },
       });
       expect(result.code, result.stderr.toString("utf8")).toBe(0);
-      expectPart(
-        JSON.parse(result.stdout.toString("utf8")) as Said,
-        linked,
-        ` on ${HOST}`,
-      );
+      expectPart(JSON.parse(result.stdout.toString("utf8")) as Said, linked, {
+        host: HOST,
+      });
     } finally {
       await runtime.dispose();
     }

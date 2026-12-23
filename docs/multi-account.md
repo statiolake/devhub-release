@@ -1,7 +1,6 @@
 # Several accounts: going on with the next one when one runs out
 
-Status: **built** (project-items#8), for Claude GUI Agents on this Mac.
-Two separate options:
+For Claude Agents on this Mac. Two separate options:
 
 - **`[claude] accounts`**: several Claude subscriptions. When the one an
   Agent uses runs out, the Agent moves to the next and the conversation
@@ -30,7 +29,7 @@ kind = "claude"                      # ~/.claude, the usual sign-in
 id = "claude-b"
 display_name = "Claude (B)"
 kind = "claude"
-env = { CLAUDE_CONFIG_DIR = "/Users/me/.claude-b" }
+env = { CLAUDE_CONFIG_DIR = "/Users/user/.claude-b" }
 
 [claude]
 accounts = ["claude", "claude-b"]    # used in this order
@@ -39,14 +38,14 @@ accounts = ["claude", "claude-b"]    # used in this order
 Sign the second one in: `CLAUDE_CONFIG_DIR=~/.claude-b claude`, then
 `/login` with the other account.
 
-Fewer than two accounts: nothing changes. Settings refuses an id that is not
+With fewer than two accounts there is nothing to move to. Settings refuses an id that is not
 a Claude profile, or the same id twice.
 
 ### When an account counts as out
 
 - **Its usage reading is at the limit.** DevHub reads each listed account's
   windows on its own (the same reader as the Sidebar, with that profile's
-  environment). The 5-hour window at 100%, or the weekly at
+  environment), and takes what an Agent on it reports. The 5-hour window at 100%, or the weekly at
   `api_switch_weekly_percent`, is out until its reset.
 - **An Agent on it was stopped at the usage limit.** Out until the reset the
   CLI named.
@@ -57,12 +56,13 @@ again.
 ### What happens
 
 - **An idle Agent** whose account is out is moved before its next turn.
-- **An Agent stopped at the limit** is moved and sent
-  `[agents] resume_after_limit_message`, at once.
+- **An Agent stopped at the limit** is moved, and goes on from the stop at
+  once ("Going on after a usage limit" in [agent-gui.md](agent-gui.md)).
 - **A running turn is never moved.** It is moved when the turn ends.
 - **A new Agent** starts on the first account with room.
-- **Every account out:** the existing order takes over, unchanged: the API
-  key (`api_switch`), extra usage, then waiting for the reset.
+- **Every account out:** the order of [claude-billing.md](claude-billing.md)
+  takes over: the API key (`api_switch`), extra usage, then waiting for the
+  reset.
 - **No moving back early.** An Agent stays on its new account until that one
   is out too.
 
@@ -72,10 +72,24 @@ API switch uses. Before the CLI starts, DevHub copies the session file
 beside it) into the new account's config dir, then starts the CLI there with
 `--resume <id>`. The old copy stays.
 
+**Where a session is.** The listed accounts are one store: a session is in the
+account that has its newest copy (`ClaudeAccounts.holding`), whichever profile
+its Agent was started from. Everything that reads a session asks that: the past
+drawn when a closed Agent is opened again, whether it is still there, its
+preview, an ended Agent's conversation, and carrying it to another folder. The
+list of past sessions looks through every account's folder and shows each
+session once, from the account that holds it. A start copies that same copy, in
+each project folder that has it. A profile that is not listed, and any profile
+on another machine, keeps its sessions in its own folder.
+
+A sign-in to an MCP server from an Agent's pane runs with the account the Agent
+is on now, so what it saves is where that Agent's CLI reads it.
+
 ### What you see
 
 - The Agent's row shows the account name (like the `API` tag).
-- One notice per move, e.g. `Fixer goes on with the Claude account “Claude (B)”: “Claude” stopped at its usage limit (resets 14:00).`
+- One notice per move, naming the Agent, the account it goes on with, the one
+  it left, why, and when that one resets.
 - `[accounts] …` lines in `devhub-main.log`: an account out or back, a move,
   a session copied.
 - Which account each Agent is on is kept across a restart of DevHub
@@ -83,7 +97,7 @@ beside it) into the new account's config dir, then starts the CLI there with
 
 ### Not covered yet
 
-- Agents on an SSH host, and terminal (TUI) Agents: unchanged.
+- Agents on an SSH host stay on their profile's account.
 - The Sidebar's usage readout still shows the first Claude profile only.
 - `[orchestrator.purposes]` does not know about accounts.
 - Codex: not built (no Codex here to check that a copied rollout resumes).
@@ -107,18 +121,16 @@ api_keys = [                          # used in this order
 Each entry is a secret reference ([secrets.md](secrets.md)): a key in
 DevHub's store, named as you like. On macOS each is a Keychain item whose
 service is the reference itself (account `devhub`); elsewhere a 0600 file
-`secrets/<namespace>/<name>` under DevHub's user data. Store each key once,
-piped in:
-
-```sh
-pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key
-pbpaste | devhub --tell secrets set devhub://personal/anthropic-api-key
-```
+`secrets/<namespace>/<name>` under DevHub's user data. The list is also in
+Settings ▸ 一般, **API キーを使う順**: add a reference, move one up, remove it.
+Once the list names
+them, each stands under 未登録 in Settings ▸ シークレット until you type it
+there ([secrets.md](secrets.md#the-settings-page)); from a terminal,
+`devhub --tell secrets set <reference>` reads it from stdin.
 
 An `op://` reference is read from 1Password through your `op` CLI at each
 start of the API backend, or once per DevHub run when its vault is in
-`[secrets] remember_until_quit` (`docs/secrets.md`, "1Password"). A label (`"work"`) is refused: `devhub --tell secrets migrate`
-rewrites the labels of before to `devhub://local/anthropic-api-key.<label>`.
+`[secrets] remember_until_quit` (`docs/secrets.md`, "1Password").
 
 ### What happens
 
@@ -127,9 +139,10 @@ rewrites the labels of before to `devhub://local/anthropic-api-key.<label>`.
 - When the API refuses that key with "credit balance is too low", the key is
   out for 6 hours (time to add credit in the Console), and the Agent is
   restarted on the next key and told to go on. One notice, and
-  `[api-keys] …` in the log.
+  `[api-keys] …` in the log. A restart that failed says so, and puts no other
+  key out.
 - With every key out, the API is out as before: Agents go back to the
-  subscription when idle, with one notice.
+  subscription once no turn of theirs runs, with one notice.
 - `api_monthly_limit_usd` stays one limit on DevHub's tracked API spend,
   across all keys.
 
@@ -142,7 +155,7 @@ Checked here (Linux, offline), in the tests:
 - the settings, written and read back (`config.test.ts`);
 - **the move itself, for real**: a session copied to another config dir by
   DevHub's copy is resumed there by the installed `claude -p --resume`,
-  which writes to the copy (`claudeSessionFiles.test.ts`: a local command,
+  which writes to the copy (`sessionFiles.test.ts`: a local command,
   no model, no network);
 - on Linux, each config dir keeps its own sign-in file
   (`<config>/.credentials.json`).

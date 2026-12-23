@@ -5,7 +5,7 @@
  * shows it, else a new window right of the current one. An extension's
  * split or tab is a new window as asked. At its line and column, and the
  * page focused — but for an Agent's open (`focus: false`), which leaves the
- * keys where they are (#335).
+ * keys where they are.
  *
  * A `devhub --wait` open goes to a tab of its own (`pane tab new`), so
  * `:wq` closing its place leaves the person's places as they were. It is
@@ -16,21 +16,22 @@
  * started had been shown already.
  */
 
-import type { EditorOpenWire } from "../../ipc/contract";
-import { bufferForPath } from "../session/buffers";
+import { normalisePath } from "../../model/pathNames";
+import { machineFile } from "../../model/workspaceFile";
+import type { EditorOpenWire } from "../../ipc/editor";
+import { bufferOfFile } from "../session/buffers";
 import {
-  normalisePath,
   windowsShowing,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../session/model";
-import { openPath } from "../session/open";
+import { openPath, placeOf } from "../session/open";
 import { openOutside, type OutsideOpener } from "./openOutside";
 
 /** What this needs of the controller. */
 export interface OpenTarget extends OutsideOpener {
   readonly store: { readonly state: Session };
-  apply(step: Step): void;
+  apply(step: SessionStep): void;
   subscribe(listener: () => void): () => void;
   focus(): void;
 }
@@ -43,7 +44,7 @@ export interface OpenPorts {
 
 /** Whether `path` is still open here: its buffer loaded and shown in some window. */
 export function stillOpen(session: Session, path: string): boolean {
-  const buffer = bufferForPath(session, path);
+  const buffer = bufferOfFile(session, machineFile(path));
   if (buffer === undefined) return false;
   if (session.buffers.get(buffer)?.loaded !== true) return false;
   return windowsShowing(session, buffer).length > 0;
@@ -62,7 +63,7 @@ export async function followOpens(
         if (!shown) waited.set(path, true);
         continue;
       }
-      const buffer = bufferForPath(s, path);
+      const buffer = bufferOfFile(s, machineFile(path));
       if (!shown && buffer !== undefined) continue;
       waited.delete(path);
       ports.closed(path);
@@ -70,30 +71,23 @@ export async function followOpens(
   };
   target.subscribe(check);
   const still = await ports.onOpen((open) => {
-    const at =
-      open.line === undefined
-        ? undefined
-        : {
-            lineNumber: Math.max(1, open.line),
-            column: Math.max(1, open.column ?? 1),
-          };
     const state = target.store.state;
     const focus = open.focus !== false;
     // A tab or a split asked for is a new window; anything else is the
     // Editor window last used's (`openOutside`).
-    const file = { path: open.path, ...(at === undefined ? {} : { at }) };
+    const opened = { file: machineFile(open.path), ...placeOf(open) };
     target.apply(
       open.wait || open.split === "tab"
-        ? openPath(state, { ...file, tab: true })
+        ? openPath(state, { ...opened, tab: true })
         : open.split === undefined
           ? openOutside(target, {
-              ...file,
+              ...opened,
               ...(state.current === undefined ? {} : { beside: state.current }),
               focus,
             })
           : // As `:sp {file}` and `:vs {file}`: below, to the right.
             openPath(state, {
-              ...file,
+              ...opened,
               split: open.split === "horizontal" ? "below" : "right",
               focus,
             }),

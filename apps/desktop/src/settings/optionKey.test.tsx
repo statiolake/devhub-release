@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -20,13 +20,13 @@ async function open(macOptionIsMeta: boolean | "left") {
   const config = testConfig();
   const { saves, client } = testClient({
     ...config,
-    terminal: { ...config.terminal, macOptionIsMeta },
+    terminal: { ...config.terminal, mac_option_is_meta: macOptionIsMeta },
   });
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
   return {
     popup: screen.getByLabelText("Option キー"),
-    saved: () => saves.map((save) => save.terminal.macOptionIsMeta),
+    saved: () => saves.map((save) => save.terminal.mac_option_is_meta),
   };
 }
 

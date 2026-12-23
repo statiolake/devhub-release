@@ -15,8 +15,8 @@
  * what the typed row below is for.
  */
 
-import type { PickerItem } from "./Picker";
-import { joinPath } from "../../../model/projects";
+import type { PickerChoice, PickerItem } from "./Picker";
+import { typedIn } from "../../../model/projects";
 
 /**
  * The row that means "the folder I just typed".
@@ -26,13 +26,13 @@ import { joinPath } from "../../../model/projects";
  * person cloning into a folder no source knows about types the path and takes
  * this row, which is the same thing the field it replaced did.
  */
-export const CLONE_INTO_TYPED = "devhub:clone-into-typed";
+const CLONE_INTO_TYPED = "devhub:clone-into-typed";
 
 /** Where a clone of `name` would land under `parent`, as a row's second line. */
 function landing(parent: string, name: string | undefined): string {
   return name === undefined
     ? "このフォルダにクローン"
-    : `${joinPath(parent, name)} として配置`;
+    : `${typedIn(parent, name)} として配置`;
 }
 
 /**
@@ -44,7 +44,7 @@ function landing(parent: string, name: string | undefined): string {
  * is the order of `workspace_sources` — the same order every other list of
  * candidates in DevHub is in.
  */
-export function cloneParentItems(
+function cloneParentItems(
   parents: readonly string[],
   repositoryName: string | undefined,
 ): readonly PickerItem[] {
@@ -57,7 +57,7 @@ export function cloneParentItems(
 }
 
 /** The typed-path row, described in terms of what was typed. */
-export function cloneTypedItem(repositoryName: string | undefined): PickerItem {
+function cloneTypedItem(repositoryName: string | undefined): PickerItem {
   return {
     id: CLONE_INTO_TYPED,
     // Not offered until the field has something in it: with an empty field
@@ -70,4 +70,22 @@ export function cloneTypedItem(repositoryName: string | undefined): PickerItem {
         ? "入力欄の内容をそのまま使用"
         : `クローンはその中に ${repositoryName} として配置`,
   };
+}
+
+/** The list of the step that asks where to clone `repositoryName`, of the `parents` main offers. */
+export function cloneParentList(
+  parents: readonly string[],
+  repositoryName: string | undefined,
+) {
+  return {
+    items: cloneParentItems(parents, repositoryName),
+    pinned: [cloneTypedItem(repositoryName)],
+    emptyNoItems: "クローン先のフォルダを入力してください。",
+    emptyNoMatch: "一致するフォルダはありません。直接入力してください。",
+  };
+}
+
+/** The folder a row of that list stands for: its own, or the one typed. */
+export function cloneParentOf({ id, query }: PickerChoice): string {
+  return id === CLONE_INTO_TYPED ? query : id;
 }

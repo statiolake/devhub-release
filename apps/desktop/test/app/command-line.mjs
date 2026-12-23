@@ -41,7 +41,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -49,13 +48,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  installDevhub,
+  terminalOrigin,
+  freePort,
+} from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "dh-line-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 // The person's own command, and two bindings in `global`: one to it, with
 // its words, and one to a command the file does not register.
 writeFileSync(
@@ -140,9 +145,7 @@ const targets = async () =>
  * (a script run on each new document) lasts as long as it does.
  */
 async function documentSession() {
-  const document = (await targets()).find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+  const document = (await targets()).find(isShellDocument);
   if (document === undefined) throw new Error("no window document");
   const ws = new WebSocket(document.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -174,9 +177,7 @@ async function documentSession() {
 
 /** What the window's document answers, or `undefined` before it is there. */
 async function inDocument(expression) {
-  const document = (await targets()).find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+  const document = (await targets()).find(isShellDocument);
   if (document === undefined) return undefined;
   return evaluate(document.webSocketDebuggerUrl, expression).catch(
     () => undefined,
@@ -241,6 +242,19 @@ async function texts(selector) {
 const notified = async (needle) =>
   (await texts(".toast-summary, .toast")).filter((t) => t.includes(needle))
     .length;
+
+/**
+ * The notice of `needle` put away by its chord: said again while it is up it
+ * is the same notice, so only one that is gone can be seen to come again.
+ */
+async function putAway(needle) {
+  key("super+q");
+  key("shift+d");
+  await until(
+    `the notice of ${needle} put away`,
+    async () => (await notified(needle)) === 0,
+  );
+}
 
 /** `expression` in the Settings window, if it is open. */
 async function inSettings(expression) {
@@ -483,6 +497,22 @@ try {
     await noLine();
   });
 
+  await test("a Japanese title is found by a word inside it", async () => {
+    await open();
+    // As an input method commits it: `type` has the keys of ASCII only.
+    await inDocument(`document.execCommand("insertText", false, "取り込")`);
+    await lineSays("the word typed", (now) => now.text === "取り込");
+    key("ctrl+x");
+    key("ctrl+o");
+    await lineSays("the command it is in the title of", (now) =>
+      now.menu.some((row) => offers(row, "import_from_browser")),
+    );
+    key("ctrl+e");
+    await lineSays("the menu closed", (now) => now.menu.length === 0);
+    key("ctrl+c");
+    await noLine();
+  });
+
   await test("<Tab> puts a name from the table in the line; <CR> takes it and the next <CR> runs it as its key does", async () => {
     await open();
     type("open_settin");
@@ -532,11 +562,11 @@ try {
     );
     // The keyboard on the Sidebar, by name: the same key, the same command.
     await onSidebar();
-    const second = await notified("hello from a key");
+    await putAway("hello from a key");
     key("ctrl+F7");
     await until(
       "the command's notice again",
-      async () => (await notified("hello from a key")) > second,
+      async () => (await notified("hello from a key")) > 0,
     );
   });
 
@@ -701,7 +731,7 @@ try {
     // The Workspace on screen: the file opened in it.
     const workspace = await until("the Workspace on screen", () =>
       inDocument(
-        `window.devhub.getSnapshot().then((s) => s.selection.context.workspaceId)`,
+        `new Promise((heard) => window.devhub.onSnapshot(heard)).then((s) => s.selection.context.workspaceId)`,
       ),
     );
     const act = (words) =>
@@ -819,19 +849,32 @@ try {
       inDocument(
         `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, left: Math.round(box.left), top: Math.round(box.top), right: Math.round(box.right), bottom: Math.round(box.bottom) }; })`,
       );
+    /** `check` of the panes once nothing of them moves: panes that make room glide there. */
+    const atRest = (what, check) => {
+      let last = "";
+      return until(what, async () => {
+        const now = await panes();
+        const said = JSON.stringify(now);
+        const still = said === last;
+        last = said;
+        return still && now !== undefined && check(now) ? now : undefined;
+      });
+    };
     /** `<D-q>` and a key: the one more pane it opened, with the mark. */
     const opens = async (stroke, what) => {
-      const before = await panes();
+      const before = await atRest(
+        `the panes at rest before ${what}`,
+        () => true,
+      );
       const from = before.find((one) => one.focused);
       assert.ok(from, `a pane with the keys before ${what}`);
       key("super+q");
       key(stroke);
-      const after = await until(what, async () => {
-        const now = await panes();
-        const made = now?.filter(
+      const after = await atRest(what, (now) => {
+        const made = now.filter(
           (one) => !before.some((old) => old.id === one.id),
         );
-        return made?.length === 1 && made[0].focused ? now : undefined;
+        return made.length === 1 && made[0].focused;
       });
       const made = after.find(
         (one) => !before.some((old) => old.id === one.id),
@@ -866,24 +909,28 @@ try {
       const length = Math.min(mine.length, theirs.length);
       return length > 0 && mine.slice(0, length) === theirs.slice(0, length);
     };
-    // `V` follows the tree's one rule for a split (`splitPlace`,
-    // `docs/design-language.md`): to the right while both halves keep
-    // 240, stacked under the pane once they would not. Both are met here:
-    // this window, one of several in its tab, is too narrow to halve; the
-    // terminal alone in a tab of its own, further down, is wide enough.
+    // `V` follows the tree's one rule for a split (`docs/design-language.md`):
+    // to the right, the row's panes sharing its width evenly, while each
+    // keeps 240; stacked under the pane once one would not. Both are met
+    // here: this window's row has room for one more, and then for none.
     const LEAST = 240;
-    // A pane's cells round its half: within a cell or two of the line
+    // A pane's cells round its share: within a cell or two of the line
     // either answer is the rule's.
     const NEAR = 24;
-    /** Where `V` put the pane it made: "right" or "under", as the rule says for the width it was asked from. */
-    const placedByRule = async (split) => {
-      const half = (split.from.right - split.from.left) / 2;
-      const from = await origin(split.from.id);
-      const where = JSON.stringify([split.from, from, split.made]);
+    /** Where `V` put the pane it made: "right" or "under", as the rule says for the row it was asked in. */
+    const placedByRule = (split) => {
+      const row = split.before.filter(
+        (one) => one.top === split.from.top && one.bottom === split.from.bottom,
+      );
+      const share =
+        row.reduce((sum, one) => sum + one.right - one.left, 0) /
+        (row.length + 1);
+      const from = split.after.find((one) => one.id === split.from.id);
+      const where = JSON.stringify([split.before, split.after]);
       if (split.made.left >= from.right - 2 && split.made.top === from.top) {
         assert.ok(
-          half >= LEAST - NEAR,
-          `to the right though its half would be ${String(half)} wide: ${where}`,
+          share >= LEAST - NEAR,
+          `to the right though each would be ${String(share)} wide: ${where}`,
         );
         return "right";
       }
@@ -892,17 +939,27 @@ try {
         `neither right of the pane nor under it: ${where}`,
       );
       assert.ok(
-        half < LEAST + NEAR,
-        `stacked though its half would be ${String(half)} wide: ${where}`,
+        share < LEAST + NEAR,
+        `stacked though each would be ${String(share)} wide: ${where}`,
       );
       return "under";
     };
-    const narrow = await opens("V", "a window beside or under");
+    const roomy = await opens("V", "a window to the right");
+    assert.equal(roomy.made.of, "editor");
+    assert.equal(
+      placedByRule(roomy),
+      "right",
+      "a row with room for one more takes it",
+    );
+    await until("the window to the right on the same buffer", () =>
+      sameAs(roomy.from.id),
+    );
+    const narrow = await opens("V", "a window under");
     assert.equal(narrow.made.of, "editor");
     assert.equal(
-      await placedByRule(narrow),
+      placedByRule(narrow),
       "under",
-      "a window too narrow to halve is stacked under",
+      "a window in a row with no room for one more is stacked under",
     );
     await until("the new window with the keys, on the same buffer", () =>
       sameAs(narrow.from.id),
@@ -936,6 +993,7 @@ try {
       );
     });
     await closes("the window below closed");
+    await closes("the window under closed");
     await closes("the window to the right closed");
 
     // From a terminal, in a folder it went to.
@@ -965,7 +1023,7 @@ try {
     const beside = await opens("V", "a terminal to the right");
     assert.equal(beside.made.of, "terminal");
     // Right of it or under it, as its width says (this tab is crowded).
-    await placedByRule(beside);
+    placedByRule(beside);
     await until("the new terminal with the keys", () =>
       inDocument(
         `document.activeElement?.closest(".pane-page")?.dataset.pane === "${beside.made.id}"`,
@@ -990,13 +1048,13 @@ try {
       ),
     );
     assert.equal(await pwd("tab", "the tab's terminal's folder"), folder);
-    // Alone in its tab the terminal is wide enough to halve: to the right.
+    // Alone in its tab the terminal has the room: to the right.
     const wide = await opens("V", "a terminal to the right of the tab's");
     assert.equal(wide.made.of, "terminal");
     assert.equal(
-      await placedByRule(wide),
+      placedByRule(wide),
       "right",
-      "a terminal wide enough to halve splits to the right",
+      "a terminal alone in its tab splits to the right",
     );
     key("super+q");
     key("X");
@@ -1007,12 +1065,12 @@ try {
     await closes("the terminal to the right closed");
   });
 
-  await test("<D-q>v asks what opens to the right in the one picker: a row for each thing that can be made, an Agent of each profile among them, answered from the CLI too", async () => {
-    /** `devhub --tell pane …` as the person, from a terminal of DevHub's. */
+  await test("<D-q>v asks what opens to the right in the one picker: a row for each thing that can be made, an Agent of each profile among them, listed to the CLI, which picks none of them from outside the person's terminal", async () => {
+    /** `devhub --tell pane …`, saying it is a terminal of DevHub's: it is in none. */
     const tell = (...words) =>
       execFileSync(app.cliPath, ["--tell", "pane", ...words], {
         cwd: paths.workspaceA,
-        env: { ...app.cliEnv, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+        env: { ...app.cliEnv, ...terminalOrigin() },
         timeout: 30_000,
       }).toString();
     const terminals = () =>
@@ -1034,7 +1092,13 @@ try {
     assert.ok(rows.includes("new:agent:fake"), asked[2]);
     assert.ok(rows.includes("new:editor"), asked[2]);
     assert.ok(!rows.includes("new:agent"), asked[2]);
-    tell("answer", asked[1], "new:terminal");
+    assert.throws(
+      () => tell("answer", asked[1], "new:terminal"),
+      /DevHub のウインドウに出ている質問で行ってください/u,
+      "an answer from no terminal of the person's is refused",
+    );
+    type("New Terminal");
+    key("Return");
     await until(
       "a terminal more, to the right",
       async () => (await terminals()) === before + 1,
@@ -1056,7 +1120,7 @@ try {
     // The Workspace on screen and a file of its folder.
     const root = await until("the Workspace's folder", () =>
       inDocument(
-        `window.devhub.getSnapshot().then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
+        `new Promise((heard) => window.devhub.onSnapshot(heard)).then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
       ),
     );
     const name = "tree-chosen.txt";
@@ -1160,7 +1224,7 @@ try {
       );
     const root = await until("the Workspace's folder", () =>
       inDocument(
-        `window.devhub.getSnapshot().then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
+        `new Promise((heard) => window.devhub.onSnapshot(heard)).then((s) => s.workspaces.find((one) => one.id === s.selection.context.workspaceId)?.root)`,
       ),
     );
     const name = "over-terminal.txt";
@@ -1213,20 +1277,42 @@ try {
     // folder (the tab's terminal opened in the folder of the one before it,
     // wherever that one went).
     const bin = join(paths.root, "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(
-      join(bin, "devhub"),
-      [
-        "#!/bin/sh",
-        `export DEVHUB_CONTROL_SOCKET=${JSON.stringify(app.cliEnv.DEVHUB_CONTROL_SOCKET)}`,
-        `export DEVHUB_LAUNCH_COMMAND='["/bin/false"]'`,
-        `exec ${JSON.stringify(app.cliPath)} "$@"`,
-        "",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
+    installDevhub(bin, app.userData);
     type(`export PATH=${bin}:$PATH; cd ${root}`);
     key("Return");
+    // What gives a permission is taken from the terminal the person typed it
+    // in, and from nowhere else.
+    const access = join(root, "over-terminal.access");
+    rmSync(access, { force: true });
+    type(
+      `devhub --tell pane access self --run on; echo $? > over-terminal.access`,
+    );
+    key("Return");
+    await until("the terminal's grant turned on from it", () =>
+      existsSync(access) ? readFileSync(access, "utf8").trim() === "0" : false,
+    );
+    assert.throws(
+      () =>
+        execFileSync(
+          app.cliPath,
+          [
+            "--tell",
+            "pane",
+            "access",
+            "--workspace",
+            root,
+            alone.id,
+            "--run",
+            "on",
+          ],
+          {
+            cwd: paths.workspaceA,
+            env: { ...app.cliEnv, ...terminalOrigin() },
+            timeout: 30_000,
+          },
+        ),
+      /ステータスバー右のターミナルの項目で行ってください/u,
+    );
     // The file, typed in the terminal: an Editor window in the terminal's
     // place, the command still waiting.
     type(`devhub ${name}; echo $? > over-terminal.exit`);
@@ -1374,11 +1460,11 @@ try {
       async () => (await notified("hello again")) > before,
     );
     await noLine();
-    const once = await notified("hello again");
+    await putAway("hello again");
     type("@:");
     await until(
       "the command's notice again, by @:",
-      async () => (await notified("hello again")) > once,
+      async () => (await notified("hello again")) > 0,
     );
   });
 
@@ -1645,10 +1731,10 @@ try {
       // The next line has it back, the newest of the history.
       type(":");
       await lineSays("the next line, with the keys", (now) => now.focused);
-      key("Down");
-      key("Tab");
+      // As the notice said: `<Up>` recalls the line typed before.
+      key("Up");
       await lineSays(
-        "the kept line back, the first row of the history",
+        "the kept line back, the newest of the history",
         (now) => now.text === "echo kept",
       );
     });

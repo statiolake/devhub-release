@@ -5,9 +5,9 @@
  * that no failure has two ways onto the screen.
  */
 
-import type { AppErrorWire } from "../../ipc/appShell.js";
+import type { AppErrorWire } from "../../ipc/failure.js";
 import { StaleCompletion, type ProviderEvent } from "../../model/intents.js";
-import { errorWire, NamedFailure } from "../../model/wire.js";
+import { errorWire, NamedFailure } from "../../model/failure.js";
 import { isInvariantViolation } from "./invariant.js";
 
 export type CompletionRefusal =
@@ -34,6 +34,12 @@ export type CompletionRefusal =
  *   condition, or the app notice. Drawing it again was a second route to the
  *   screen: for a machine it put an app notice back on every round the
  *   machine condition exists to say once.
+ * - A refusal the coordinator itself says is drawn (`reported`: a launch that
+ *   failed is said on its Agent, an opening on its Workspace) is drawn there
+ *   and nowhere else.
+ * - A worktree that was not to be had is the answer of whoever asked for it (a
+ *   command, a sheet's question), who says it: nothing is drawn beside it
+ *   (`askerSays`).
  * - Anything else has not been drawn yet, and the app notice is where it is.
  *
  * Whatever main has drawn, by either route, reaches the request in the same
@@ -45,7 +51,13 @@ export function completionRefusal(
 	event: ProviderEvent,
 	error: unknown,
 ): CompletionRefusal {
-	return refusalOf(error, event.type === "operation_failed");
+	const refusal = refusedCompletion(error, event.type === "operation_failed");
+	return refusal.kind === "answer" &&
+		refusal.publish !== undefined &&
+		event.type === "workspace_path_unresolved" &&
+		event.askerSays === true
+		? { kind: "answer", rejection: error }
+		: refusal;
 }
 
 /**
@@ -53,7 +65,7 @@ export function completionRefusal(
  * completion, or an intent the coordinator refused on the spot — given
  * whether it was already drawn at its subject.
  */
-export function refusalOf(
+export function refusedCompletion(
 	error: unknown,
 	drawnAtSubject: boolean,
 ): CompletionRefusal {
@@ -63,7 +75,7 @@ export function refusalOf(
 	}
 	const drawn = errorWire(error);
 	const rejection = new NamedFailure({ ...drawn, reported: true });
-	return drawnAtSubject
+	return drawnAtSubject || drawn.reported === true
 		? { kind: "answer", rejection }
 		: { kind: "answer", publish: drawn, rejection };
 }

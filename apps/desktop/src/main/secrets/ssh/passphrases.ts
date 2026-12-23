@@ -1,0 +1,140 @@
+/**
+ * The passphrases of SSH keys the person had DevHub remember
+ * (`docs/secrets.md`, "SSH"; `docs/decisions/secrets.md`, record 15).
+ *
+ * A passphrase is a value of DevHub's store under its key's identity,
+ * `devhub://ssh-passphrases/<SHA-256 of the public key, in hex>`: a
+ * namespace only DevHub's SSH agent reads (`PASSPHRASE_NAMESPACE`), so no
+ * setting, Agent or program is given one. `<state>/ssh-passphrases.json`
+ * (0600) says which file each opens: the reference, the file's path and the
+ * key's fingerprint, none of them secret.
+ *
+ * One is kept only after it opened the key (`openKeyFile`), so what is
+ * remembered worked when it was; a file that has become another key since is
+ * told by its fingerprint (`sshSecrets.ts`).
+ */
+
+import type { FileSaid } from "../../storage/fileSaid.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import {
+	devhubRef,
+	PASSPHRASE_NAMESPACE,
+	SECRETS_PAGE,
+	type DevhubRef,
+	secretRefName,
+} from "../../../model/secretRef.js";
+import { SecretRecords } from "../secretRecords.js";
+import type { SecretStore } from "../secretStore.js";
+import { fingerprint, parsePrivateKey, type HeldKey } from "./sshKeys.js";
+
+/** Which key file a remembered passphrase opens: nothing in it is secret. */
+export interface RememberedPassphrase {
+	/** Where the passphrase is: `devhub://ssh-passphrases/<digest>`. */
+	readonly ref: string;
+	/** The key's file, an absolute path. */
+	readonly file: string;
+	/** The key's, as `ssh-keygen -l` prints it. */
+	readonly fingerprint: string;
+}
+
+/**
+ * The key at `file`, opened with `passphrase` (`undefined`: as it is, which
+ * only a key that has none allows); throws saying why it was not.
+ */
+export function openKeyFile(
+	file: string,
+	passphrase: string | undefined,
+): HeldKey {
+	return parsePrivateKey(readFileSync(file, "utf8"), passphrase);
+}
+
+/** Where the passphrase of the key with this public blob is kept. */
+export function passphraseRef(blob: Buffer): DevhubRef {
+	return devhubRef(
+		PASSPHRASE_NAMESPACE,
+		createHash("sha256").update(blob).digest("hex"),
+	);
+}
+
+/** `<state>/ssh-passphrases.json` (`../secretRecords.ts`) and the passphrases it names. */
+export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
+	readonly #store: Pick<SecretStore, "set" | "delete">;
+
+	constructor(
+		path: string,
+		store: Pick<SecretStore, "set" | "delete">,
+		onUnread?: (said: FileSaid) => void,
+	) {
+		super(
+			path,
+			{
+				under: "keys",
+				decode: (fields) => ({
+					ref: fields.text("ref"),
+					file: fields.text("file"),
+					fingerprint: fields.text("fingerprint"),
+				}),
+				unread: `これは、覚えた SSH の鍵のパスフレーズがどの鍵のファイルのものかの記録です。ファイルには手を付けていません。読めるようになるまで、覚えたパスフレーズは使われず (ssh が要るときに尋ねます)、新しく覚えることも消すこともできません。パスフレーズは保存先に残っています。`,
+				anew: `${SECRETS_PAGE}でパスフレーズを登録し直してください。`,
+			},
+			onUnread,
+		);
+		this.#store = store;
+	}
+
+	/**
+	 * Remember `passphrase`, which opened `key` at `file`: the value first,
+	 * then the record, and the value taken back when the record could not be
+	 * written, so none is kept that nothing names. A file it was remembered
+	 * for as another key is this key's now.
+	 */
+	async keep(
+		file: string,
+		key: HeldKey,
+		passphrase: string,
+	): Promise<RememberedPassphrase> {
+		const ref = passphraseRef(key.blob);
+		const kept = {
+			ref: ref.uri,
+			file,
+			fingerprint: fingerprint(key.blob),
+		};
+		const before = this.list();
+		await this.#store.set(ref, passphrase);
+		try {
+			this.change((all) => [...all.filter((one) => one.file !== file), kept]);
+		} catch (failure: unknown) {
+			if (!before.some((one) => one.ref === ref.uri))
+				await this.#store.delete(ref);
+			throw failure;
+		}
+		// The key that was at this path is at no path any more.
+		for (const gone of before)
+			if (gone.file === file && gone.ref !== ref.uri)
+				await this.#dropValue(gone.ref);
+		return kept;
+	}
+
+	/**
+	 * Forget the passphrase at `ref`, and every file it opens: the record stays
+	 * when the value could not be taken away. Whether there was one.
+	 */
+	async remove(ref: DevhubRef): Promise<boolean> {
+		// Read first: nothing is taken away while the record cannot be written.
+		const recorded = this.list().some((one) => one.ref === ref.uri);
+		const deleted = await this.#store.delete(ref);
+		if (recorded)
+			this.change((all) => all.filter((one) => one.ref !== ref.uri));
+		return deleted || recorded;
+	}
+
+	/** The value at `ref`, unless a record still names it. */
+	async #dropValue(ref: string): Promise<void> {
+		if (this.list().some((one) => one.ref === ref)) return;
+		await this.#store.delete(
+			devhubRef(PASSPHRASE_NAMESPACE, secretRefName(ref)),
+		);
+	}
+}

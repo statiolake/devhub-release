@@ -1,8 +1,8 @@
 /**
- * The host program on the place it runs (`docs/editor-extensions.md`, "Hosts
+ * The host program on the place it runs (`docs/extensions.md`, "Hosts
  * and the one RPC"): the app's own `out/extension-host/host.js` on this Mac,
  * and on an SSH host or in a container the same bytes written to
- * `~/<serverDataFolderName>/extension-host/<digest>/host.js`, as the `devhub`
+ * `~/.devhub-server/extension-host/<digest>/host.js`, as the `devhub`
  * command is delivered (`runtime/bundledTool.ts`): keyed by the build, so
  * two DevHubs of different builds on one host each find their own.
  *
@@ -11,12 +11,14 @@
  * (`ssh`) and in a container (`docker exec`): no `kind` is asked.
  */
 
+import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
+import { machineWhere } from "../../model/machineName.js";
 
 /** The bundle, read once from the app. */
 export interface HostScript {
@@ -75,9 +77,7 @@ export async function deliverHostScript(
 	const program = `${target}/host.js`;
 	if ((await place.stat(program)) === "file") return program;
 	const written = await place.exec({
-		argv: [
-			"/bin/sh",
-			"-c",
+		argv: machineScript(
 			[
 				'target=$1; staging="$1.writing.$$"',
 				'rm -rf -- "$staging" || exit 1',
@@ -87,10 +87,9 @@ export async function deliverHostScript(
 				'rm -rf -- "$target" || exit 1',
 				'exec mv -- "$staging" "$target"',
 			].join("\n"),
+			[target, script.packageJson],
 			"deliver-extension-host",
-			target,
-			script.packageJson,
-		],
+		),
 		stdin: script.bytes,
 		deadline: OperationDeadline.in(DELIVERY_TIMEOUT_MS),
 		cancel: new CancellationToken(),
@@ -101,12 +100,8 @@ export async function deliverHostScript(
 		},
 	});
 	if (written.code !== 0) {
-		const said = written.stderr.toString("utf8").trim();
 		throw new Error(
-			`DevHub could not write the extension host to ${target}${place.where}` +
-				(said.length === 0
-					? ` (sh exited ${String(written.code ?? written.signal)})`
-					: `: ${said}`),
+			`DevHub could not write the extension host to ${target}${machineWhere(place.names)}: ${whyFailed(written)}`,
 		);
 	}
 	return program;

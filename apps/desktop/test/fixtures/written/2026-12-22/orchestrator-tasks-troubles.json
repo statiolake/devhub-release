@@ -1,0 +1,130 @@
+{
+ "version": 11,
+ "nextTask": 5,
+ "nextEscalation": 12,
+ "tasks": [
+  {
+   "id": 1,
+   "title": "移行",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [
+    {
+     "agentId": "a1b2c3d4-0000-4000-8000-000000000001",
+     "name": "W",
+     "sessions": [],
+     "boundAt": 1
+    }
+   ],
+   "primary": "a1b2c3d4-0000-4000-8000-000000000001",
+   "createdAt": 1,
+   "updatedAt": 1
+  },
+  {
+   "id": 2,
+   "title": "掃除",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1
+  },
+  {
+   "id": 3,
+   "title": "権限の確認: W を追跡",
+   "rev": 1,
+   "premiseRev": 1,
+   "tracking": true,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1798049028358,
+   "updatedAt": 1798049028358,
+   "priority": 0
+  },
+  {
+   "id": 4,
+   "title": "使えるプロファイルがない を追跡",
+   "rev": 1,
+   "premiseRev": 1,
+   "tracking": true,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1798049028358,
+   "updatedAt": 1798049028358,
+   "priority": -1
+  }
+ ],
+ "escalations": [
+  {
+   "id": 1,
+   "taskId": 1,
+   "title": "鍵が要る",
+   "question": {
+    "markdown": "本文",
+    "at": 2
+   },
+   "links": [],
+   "createdAt": 2,
+   "agentId": "a1b2c3d4-0000-4000-8000-000000000001",
+   "origin": "member",
+   "kind": "question"
+  },
+  {
+   "id": 4,
+   "taskId": 3,
+   "title": "権限の確認: W",
+   "question": {
+    "markdown": "rm -rf build",
+    "at": 3
+   },
+   "links": [],
+   "createdAt": 3,
+   "agentId": "a1b2c3d4-0000-4000-8000-000000000001",
+   "origin": "devhub",
+   "kind": "question",
+   "condition": {
+    "subject": "task 1",
+    "kind": "permission",
+    "marks": "agent=a1b2c3d4-0000-4000-8000-000000000001 request=r1"
+   }
+  }
+ ],
+ "troubles": [
+  {
+   "id": 1,
+   "taskId": 2,
+   "blocking": true,
+   "origin": "rule",
+   "title": "DevHub の不具合: %2 の start_member がリーダーの 2 回の番で片づかない",
+   "markdown": "DevHub は start_member (担当のメンバーがいない) をリーダーに 2 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。\n\n担当がいない",
+   "ladder": {
+    "subject": "task 2",
+    "kind": "start_member",
+    "marks": "none"
+   },
+   "at": 5
+  }
+ ],
+ "nextTrouble": 2,
+ "gates": [],
+ "nextGate": 1,
+ "edges": [],
+ "standings": [
+  {
+   "subject": "task 2",
+   "kind": "start_member",
+   "marks": "none",
+   "text": "担当がいない",
+   "at": 5,
+   "rungs": [
+    {
+     "to": "leader",
+     "at": 5,
+     "text": "担当がいない"
+    }
+   ]
+  }
+ ]
+}

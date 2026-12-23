@@ -9,15 +9,19 @@
  * weighs, cache taken into account, not to forecast a bill.
  *
  * Each row: base input, output, and the cache read price, which is not one
- * multiple of input across models (0.1× on most, 0.05× on Opus 5.5 and Sonnet
- * 5.5, 0.025× on Fable 5.1 and 5.2). Cache writes are 1.25× base input for the
- * 5-minute TTL and 2× for the 1-hour one, on every model. Fast mode, where a
- * model has it, is its own row of prices (`fast`). Haiku 5.5 has a long-prompt
- * tier: a request whose prompt (input, cache reads and writes together) is over
- * 100K tokens is priced at `longPrompt`.
+ * multiple of input across models (0.1× on most, 0.05× on Opus and Sonnet 5.5
+ * and 5.6, 0.025× on Fable 5.1 and 5.2). Cache writes are 1.25× base input for
+ * the 5-minute TTL and 2× for the 1-hour one, on every model. Fast mode, where
+ * a model has it, is its own row of prices (`fast`), the cache's multiples
+ * applied to its input price. Haiku 5.5 has a long-prompt tier: a request
+ * whose prompt (input, cache reads and writes together) is over 100K tokens is
+ * priced at `longPrompt`.
  *
- * Pinned 2026-11-13 from Anthropic's published model table. A model not in it
- * (Codex's, an older Claude) is shown with its tokens and no cost: "unpriced".
+ * Pinned at `PRICES_AS_OF` from Anthropic's pricing page
+ * (platform.claude.com/docs/en/about-claude/pricing). A row is one model and
+ * no other: a model not in the table (Codex's, a Claude newer than the table)
+ * is shown under its own name, with its tokens and no cost — "unpriced" —
+ * never at the price of the version before it.
  *
  * Pure: no I/O.
  */
@@ -40,7 +44,7 @@ export interface ModelPrice extends TokenRates {
 }
 
 /** When the table was taken from Anthropic's published prices. */
-export const PRICES_AS_OF = "2026-11-13";
+export const PRICES_AS_OF = "2026-12-22";
 
 /** Cache writes, as multiples of base input. */
 export const CACHE_WRITE_5M = 1.25;
@@ -52,7 +56,6 @@ const rates = (
   cacheRead: number,
 ): TokenRates => ({ input, output, cacheRead });
 
-/** Most specific first: `claude-opus-5-5` before `claude-opus-5`. */
 export const PRICE_TABLE: readonly ModelPrice[] = [
   {
     model: "claude-fable-5-2",
@@ -60,24 +63,48 @@ export const PRICE_TABLE: readonly ModelPrice[] = [
     ...rates(8, 40, 0.2),
     fast: rates(16, 80, 0.4),
   },
-  { model: "claude-mythos-5-2", label: "Mythos 5.2", ...rates(8, 40, 0.2) },
+  {
+    model: "claude-mythos-5-2",
+    label: "Mythos 5.2",
+    ...rates(8, 40, 0.2),
+    fast: rates(16, 80, 0.4),
+  },
   { model: "claude-fable-5-1", label: "Fable 5.1", ...rates(10, 50, 0.25) },
   { model: "claude-mythos-5-1", label: "Mythos 5.1", ...rates(10, 50, 0.25) },
   { model: "claude-fable-5", label: "Fable 5", ...rates(10, 50, 1) },
   { model: "claude-mythos-5", label: "Mythos 5", ...rates(10, 50, 1) },
+  {
+    model: "claude-opus-5-6",
+    label: "Opus 5.6",
+    ...rates(4, 20, 0.2),
+    // Published for Claude Models on Google Cloud (Anthropic managed): the
+    // Claude API runs this model at standard speed only.
+    fast: rates(8, 40, 0.4),
+  },
   {
     model: "claude-opus-5-5",
     label: "Opus 5.5",
     ...rates(4, 20, 0.2),
     fast: rates(8, 40, 0.4),
   },
-  { model: "claude-opus-5", label: "Opus 5", ...rates(5, 25, 0.5) },
+  {
+    model: "claude-opus-5",
+    label: "Opus 5",
+    ...rates(5, 25, 0.5),
+    fast: rates(10, 50, 1),
+  },
   { model: "claude-opus-4-8", label: "Opus 4.8", ...rates(5, 25, 0.5) },
   { model: "claude-opus-4-7", label: "Opus 4.7", ...rates(5, 25, 0.5) },
   { model: "claude-opus-4-6", label: "Opus 4.6", ...rates(5, 25, 0.5) },
+  { model: "claude-opus-4-5", label: "Opus 4.5", ...rates(5, 25, 0.5) },
+  { model: "claude-opus-4-1", label: "Opus 4.1", ...rates(15, 75, 1.5) },
+  { model: "claude-opus-4", label: "Opus 4", ...rates(15, 75, 1.5) },
+  { model: "claude-sonnet-5-6", label: "Sonnet 5.6", ...rates(2, 10, 0.1) },
   { model: "claude-sonnet-5-5", label: "Sonnet 5.5", ...rates(2, 10, 0.1) },
   { model: "claude-sonnet-5", label: "Sonnet 5", ...rates(2, 10, 0.2) },
   { model: "claude-sonnet-4-6", label: "Sonnet 4.6", ...rates(3, 15, 0.3) },
+  { model: "claude-sonnet-4-5", label: "Sonnet 4.5", ...rates(3, 15, 0.3) },
+  { model: "claude-sonnet-4", label: "Sonnet 4", ...rates(3, 15, 0.3) },
   {
     model: "claude-haiku-5-5",
     label: "Haiku 5.5",
@@ -88,32 +115,56 @@ export const PRICE_TABLE: readonly ModelPrice[] = [
 ];
 
 /**
- * The model id as the price table names it: lower case, without a provider
- * prefix (`anthropic.`, `us.anthropic.`), a context suffix (`[1m]`), a
- * Vertex `@version` or a date (`-20251001`).
+ * The model id as the price table names it: lower case, without what says
+ * where or how the same model is served — a provider's prefix (`anthropic.`,
+ * `global.anthropic.`, a Bedrock profile's ARN up to it), a context suffix
+ * (`[1m]`), a Vertex `@version`, a Bedrock revision (`-v1:0`) and the
+ * snapshot's date before it (`-20251001`). A version number is the model's
+ * own and stays.
  */
 export function canonicalModel(model: string): string {
   return model
     .trim()
     .toLowerCase()
     .replace(/\[[^\]]*\]$/u, "")
-    .replace(/^(?:[a-z]{2,4}\.)?anthropic\./u, "")
+    .replace(/^(?:\S*[./])?anthropic\./u, "")
     .replace(/@.*$/u, "")
-    .replace(/-\d{8}$/u, "")
-    .replace(/-v\d+(?::\d+)?$/u, "");
+    .replace(/-v\d+(?::\d+)?$/u, "")
+    .replace(/-\d{8}$/u, "");
 }
 
-/** The price row of a model, or undefined: unpriced. */
+/** Whether two names are one model's, however each is served or dated. */
+export function sameModel(a: string, b: string): boolean {
+  return canonicalModel(a) === canonicalModel(b);
+}
+
+/** The price row of this very model, or undefined: unpriced. */
 export function priceOf(model: string): ModelPrice | undefined {
   const id = canonicalModel(model);
-  return PRICE_TABLE.find(
-    (row) => id === row.model || id.startsWith(`${row.model}-`),
-  );
+  return PRICE_TABLE.find((row) => row.model === id);
 }
 
 /** A short name for a model: the table's label, else its id. */
 export function modelLabel(model: string): string {
   return priceOf(model)?.label ?? canonicalModel(model);
+}
+
+/**
+ * What a request with no price ran on, by name: its model, and `Fast` where
+ * the model has a price and its fast mode has none.
+ */
+export function unpricedName(model: string, fast: boolean): string {
+  const label = modelLabel(model);
+  return fast && priceOf(model) !== undefined ? `${label} Fast` : label;
+}
+
+/**
+ * How requests on `names` (`unpricedName`) count against a limit
+ * (`limitRatesFor`), in the words every place that shows the limit's sum or
+ * refuses by it says so with.
+ */
+export function countedAtDearest(names: readonly string[]): string {
+  return `価格のない ${names.join("、")} は最も高い価格で計算`;
 }
 
 /** What one request read, wrote and generated. */
@@ -126,7 +177,10 @@ export interface TokenCounts {
   readonly cacheWrite1h: number;
 }
 
-/** The rates one request is priced at, or undefined: unpriced. */
+/**
+ * The rates one request is priced at, or undefined: unpriced, as a fast
+ * request is on a model with no fast price (never at its standard one).
+ */
 export function ratesFor(
   model: string,
   counts: TokenCounts,
@@ -134,12 +188,37 @@ export function ratesFor(
 ): TokenRates | undefined {
   const row = priceOf(model);
   if (row === undefined) return undefined;
-  if (fast && row.fast !== undefined) return row.fast;
+  if (fast) return row.fast;
   const prompt =
     counts.input + counts.cacheRead + counts.cacheWrite5m + counts.cacheWrite1h;
   if (row.longPrompt !== undefined && prompt > row.longPrompt.overTokens)
     return row.longPrompt;
   return row;
+}
+
+/** The table's dearest price for each kind of token, fast mode and long prompts included. */
+const DEAREST: TokenRates = (() => {
+  const all = PRICE_TABLE.flatMap((row) => [
+    row,
+    ...(row.fast === undefined ? [] : [row.fast]),
+    ...(row.longPrompt === undefined ? [] : [row.longPrompt]),
+  ]);
+  const most = (kind: keyof TokenRates) =>
+    Math.max(...all.map((one) => one[kind]));
+  return rates(most("input"), most("output"), most("cacheRead"));
+})();
+
+/**
+ * The rates one request counts at against a limit: its own, or, where it has
+ * no price, the dearest of the table, so that what it cost does not pass
+ * under the limit. For the limit alone: a cost is shown as unpriced.
+ */
+export function limitRatesFor(
+  model: string,
+  counts: TokenCounts,
+  fast = false,
+): TokenRates {
+  return ratesFor(model, counts, fast) ?? DEAREST;
 }
 
 /**

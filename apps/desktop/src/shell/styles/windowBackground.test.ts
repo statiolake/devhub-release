@@ -10,12 +10,12 @@
  * the canvas over it.
  */
 
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
 const read = (relative: string): string =>
-  readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+  readSheet(fileURLToPath(new URL(relative, import.meta.url)));
 
 const STYLESHEET = "windowBackground.css";
 
@@ -26,7 +26,7 @@ const stylesheetsOf = (entry: string): readonly string[] =>
   );
 
 const WINDOW_PAGES = [
-  ["the window's document", "../main.tsx"],
+  ["the window's document", "../start.ts"],
   ["Settings", "../../settings/SettingsApp.tsx"],
 ] as const;
 

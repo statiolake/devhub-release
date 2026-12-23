@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { aPageId } from "./ids.testKit.js";
 import { readTmuxLayout } from "./tmuxWindowLayout.js";
 
 const ids = (pane: number) =>
-  pane < 10 ? `rpane000${String(pane)}` : undefined;
+  pane < 10 ? aPageId(`rpane000${String(pane)}`) : undefined;
 
 describe("a tmux window's layout read as a tree", () => {
   it("reads one pane", () => {

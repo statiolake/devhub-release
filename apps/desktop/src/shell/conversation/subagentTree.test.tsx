@@ -27,8 +27,14 @@ import {
   codexLines,
   codexTranscript,
   type ClaudeLine,
-} from "./adapterFixtures";
-import { draw, entry, installResizeObserver, topLevel } from "./surfaceTestKit";
+} from "./adapters.fixture";
+import {
+  draw,
+  entry,
+  installResizeObserver,
+  keysOn,
+  topLevel,
+} from "./surface.testKit";
 
 beforeAll(() => {
   installResizeObserver();
@@ -114,7 +120,7 @@ describe("a Claude subagent (Task)", () => {
     draw(claudeTranscript(CLAUDE));
     const subagent = subagentOf(TASK);
     expect(subagent.open).toBe(false);
-    expect(subagent).toHaveAttribute("data-state", "completed");
+    expect(subagent).toHaveAttribute("data-state", "succeeded");
     expect(subagent.querySelector("summary")).toHaveTextContent(
       /Explore.*haiku/,
     );
@@ -198,8 +204,7 @@ describe("a Claude subagent (Task)", () => {
     });
     expect(subagentOf(TASK)).toContainElement(card);
     expect(subagentOf(TASK).open).toBe(true);
-    const allow = within(card).getAllByRole("button")[0]!;
-    fireEvent.click(allow);
+    fireEvent.click(within(card).getByRole("button", { name: "今回だけ許可" }));
     await waitFor(() => expect(actions.answer).toHaveBeenCalledOnce());
   });
 
@@ -228,11 +233,11 @@ describe("a Claude subagent (Task)", () => {
     );
     fireEvent(subagentOf(TASK), new Event("toggle"));
     await waitFor(() => expect(subagentOf(TASK).open).toBe(true));
-    expect(
+    expect(keysOn()).toBe(
       within(entry("tool:toolu_grep")).getByRole("group", {
         name: "エージェントが回答を待っている",
       }),
-    ).toHaveFocus();
+    );
   });
 
   it("marks a subagent that failed", () => {

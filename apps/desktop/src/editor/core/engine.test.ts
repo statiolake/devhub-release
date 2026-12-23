@@ -1,16 +1,15 @@
 /**
  * The engine loop on its own, with a table keymap and a small executor of
  * this file's (the registries' executor is `execute.ts`, tested with the
- * entries). Ported: devhubVim's "modes stay consistent" suite
- * (`vimEngine.test.ts`) and "escape cancels one thing at a time".
+ * entries): modes stay consistent, and escape cancels one thing at a time.
  */
 
 import { describe, expect, it, vi } from "vitest";
-import type { EngineCore, Executor } from "./engine";
+import type { EngineCore, Executor } from "./engineCore";
 import { parseKeys } from "./keys";
 import type { Command, Target } from "./parser";
-import { tableKeymap } from "./testing/tableKeymap";
-import { vim as harness, type Vim } from "./testing/vim";
+import { tableKeymap } from "./tableKeymap.testKit";
+import { vim as harness, type Vim } from "./vim.testKit";
 import type { Cursor, Range } from "./types";
 
 const op = (id: string) =>
@@ -38,7 +37,7 @@ const keymap = tableKeymap({
     o: action("openBelow"),
     v: action("visual"),
     V: action("visualLine"),
-    x: { kind: "alias", keys: parseKeys("dl") },
+    x: { kind: "alias", id: "x", keys: parseKeys("dl") },
     "<C-t>": action("throw"),
   },
   visual: {
@@ -49,7 +48,7 @@ const keymap = tableKeymap({
     V: action("visualLine"),
     "<C-t>": action("throw"),
   },
-  operatorPending: {
+  operator: {
     l: motion("right"),
     j: motion("down"),
     w: motion("word"),
@@ -192,6 +191,7 @@ function plainNormal(v: Vim, what: string) {
   expect(v.mode, what).toBe("normal");
   expect(v.engine.pending, what).toBe(false);
   expect(v.engine.awaitedLine, what).toBeUndefined();
+  expect(v.engine.idle, what).toBe(true);
   expect(v.view.shown?.mode, what).toBe("normal");
   expect(v.view.inputEditable, what).toBe(false);
   for (const c of v.view.shown?.set.cursors ?? []) {

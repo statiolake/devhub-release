@@ -41,6 +41,19 @@ export type AnswerRole =
   | "destructive"
   | "cancel";
 
+/**
+ * The role of a question's row at `index`, the first being the asker's own
+ * way on: one that refuses is Cancel (`refuses`; an Agent's own choice says
+ * the same as its tone, `deny`), and any other a second way on.
+ */
+export function answerRole(
+  row: { readonly refuses?: true },
+  index: number,
+): "default" | "alternative" | "cancel" {
+  if (row.refuses === true) return "cancel";
+  return index === 0 ? "default" : "alternative";
+}
+
 /** Leading to trailing. */
 export const ANSWER_ROW: readonly AnswerRole[] = [
   "contribution",
@@ -59,14 +72,28 @@ export const ANSWER_COLUMN: readonly AnswerRole[] = [
   "contribution",
 ];
 
-/** Whether the answers, side by side at their own widths, are wider than their row. */
+/**
+ * Whether the answers, side by side at their own widths, are wider than
+ * their row, or one of them gives way (`flex-shrink`) and fills it: its own
+ * width is not to be read then, and alone on its line it stands as in a
+ * column. Each width is read to the whole pixel, so the sum can be half
+ * a pixel over for each of them, the row's own among them: a row that is as
+ * wide as its answers is not one they do not fit.
+ */
 function overflows(row: HTMLElement): boolean {
   const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
   const buttons = [...row.children] as HTMLElement[];
   const wide =
     buttons.reduce((sum, one) => sum + one.offsetWidth, 0) +
     gap * Math.max(0, buttons.length - 1);
-  return wide > row.clientWidth;
+  return (
+    wide - row.clientWidth > (buttons.length + 1) / 2 ||
+    buttons.some(
+      (one) =>
+        Number(getComputedStyle(one).flexShrink) > 0 &&
+        one.offsetWidth >= row.clientWidth,
+    )
+  );
 }
 
 /** One role's button, or the alternatives' buttons in their own order. */

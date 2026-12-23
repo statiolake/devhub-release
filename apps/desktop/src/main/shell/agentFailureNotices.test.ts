@@ -6,100 +6,39 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { AgentFailureStateWire, AgentWire } from "../../ipc/appShell.js";
-import { NoticeJournal } from "../diagnostics/notices.js";
-import { AgentFailureNotices } from "./agentFailureNotices.js";
-import { NoticeBoard } from "./noticeBoard.js";
+import type { Agent } from "../../model/agent.js";
+import { type AgentInjection, NO_INJECTION } from "../../model/agentReading.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { injectionFailures } from "./agentFailureNotices.js";
+import { quietNotices } from "./notices.testKit.js";
 
-function agent(
-	failure: AgentFailureStateWire | undefined,
-	more: Partial<AgentWire> = {},
-): AgentWire {
-	return {
-		id: "agent-1",
-		workspaceId: "workspace-1",
-		displayName: "Codex 1",
-		ordinal: 1,
-		profileId: "codex",
-		profileKind: "codex",
-		presentation: "gui",
-		status: "error",
-		runtimeHealth: "healthy",
-		controlState: { kind: "running" },
-		unread: undefined,
-		activity: undefined,
-		injection: { kind: "idle" },
-		...(failure === undefined ? {} : { failure }),
-		...more,
-	} as unknown as AgentWire;
-}
-
-function wired() {
-	const board = new NoticeBoard({
-		changed: () => undefined,
-		journal: new NoticeJournal({ write: () => undefined }),
-		copy: () => undefined,
+function said(injection: AgentInjection) {
+	const agent = fakeOf<Agent>("Agent", {
+		id: "agent-1" as Agent["id"],
+		reading: fakeOf<Agent["reading"]>("AgentRoundReading", { injection }),
 	});
-	const notices = new AgentFailureNotices({
-		report: (notice) => board.report(notice),
-		resolve: (key) => {
-			board.resolve(key);
-		},
-	});
-	const toast = () => {
-		const toasts = board.toasts();
-		expect(toasts).toHaveLength(1);
-		return toasts[0]!;
-	};
-	return { board, notices, toast };
+	return injectionFailures({ agents: [agent], agentLabel: () => "Codex 1" });
 }
 
 describe("a message DevHub could not send to an Agent", () => {
-	function queued(lastResult: AgentWire["injection"]["lastResult"]) {
-		return agent(undefined, {
-			injection: { queued: 1, waitingFor: "agent_busy", lastResult },
-		});
-	}
-
 	it("is a toast with the reason, while it is the last thing its queue says", () => {
-		const { board, notices, toast } = wired();
-		notices.observe([
-			queued({ kind: "failed", reason: "tmux send-keys failed" }),
+		const { board } = quietNotices();
+		board.standing("s", said({ queued: 1, failed: "tmux send-keys failed" }));
+		expect(board.toasts()).toMatchObject([
+			{
+				summary: "Codex 1 へのメッセージを送信できませんでした。",
+				detail:
+					"キューに残っています。エージェントの準備ができたら送信します。",
+				level: "error",
+				// tmux's words are copied, not drawn.
+				actions: [{ label: "詳細をコピー", copies: true }],
+			},
 		]);
-		expect(toast()).toMatchObject({
-			summary: "Codex 1 へのメッセージを送信できませんでした。",
-			detail: "キューに残っています。エージェントの準備ができたら送信します。",
-			level: "error",
-			// tmux's words are copied, not drawn.
-			actions: ["詳細をコピー"],
-		});
-		notices.observe([queued({ kind: "sent" })]);
+		board.standing("s", said({ queued: 0 }));
 		expect(board.toasts()).toEqual([]);
 	});
 
-	it("is the only toast of an Agent that failed too: the failure is its page's", () => {
-		const { board, notices, toast } = wired();
-		notices.observe([
-			agent(
-				{ code: "conversation_refused" },
-				{
-					injection: {
-						queued: 1,
-						waitingFor: "agent_busy",
-						lastResult: { kind: "failed", reason: "no" },
-					},
-				},
-			),
-		]);
-		expect(board.toasts()).toHaveLength(1);
-		expect(toast().summary).toBe(
-			"Codex 1 へのメッセージを送信できませんでした。",
-		);
-	});
-
-	it("says nothing of an Agent's own failure", () => {
-		const { board, notices } = wired();
-		notices.observe([agent({ code: "conversation_refused" })]);
-		expect(board.toasts()).toEqual([]);
+	it("says nothing of an Agent whose queue has nothing to say", () => {
+		expect(said(NO_INJECTION)).toEqual([]);
 	});
 });

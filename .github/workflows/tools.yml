@@ -2,7 +2,7 @@ name: Tools
 
 # Builds DevHub's tools for the run that calls it: the binaries DevHub
 # carries that have no good upstream distribution (tmux, bash and OpenSSH),
-# one tarball per target (scripts/build_tools.py, docs/bundled-binaries.md).
+# for each target (scripts/build_tools.py, docs/bundled-binaries.md).
 # Nothing is published: the app built later in the same run bundles them.
 #
 #   Build: tools darwin-arm64 ─┐
@@ -13,19 +13,25 @@ name: Tools
 # ./.github/workflows/tools.yml`). Each of their jobs that builds the app
 # downloads the three artifacts into the tools cache, ~/.cache/devhub/tools,
 # where `build_tools.py` (run by the app build's `fetch-binaries.mjs`) finds
-# every target's build of this tree's key and builds nothing. A macOS runner
-# has no Docker, so it could not build the Linux targets itself.
+# every tool of every target under this tree's keys and builds nothing. A
+# macOS runner has no Docker, so it could not build the Linux targets itself.
 #
 # The same script, with the same key, builds on a developer's machine: a
 # target is built natively when it is the machine's own, and in a container
 # otherwise. Here every target has a runner of its own architecture, so each
 # builds natively. macos-15 is Apple Silicon, the image the app is built on.
 #
-# The key is the digest of every file the tools' build reads
-# (`build_tools.py --print-key`; the list is `INPUTS` there, nowhere else).
-# Each target's build is kept in the Actions cache under it, so a run whose
-# inputs are unchanged takes the previous build in seconds; a change to any
-# input builds again (a few minutes per target).
+# The key is the digest of what is run to build that target's tools, and of
+# the baseline check they pass here (`build_tools.py --print-key TARGET`;
+# scripts/build_recipe.py says what is in it). Each target's build is kept in
+# the Actions cache under it, so a run that would run the same thing takes the
+# previous build in seconds; a change to a pin, a patch or an option builds
+# again (a few minutes per target), and a change to a comment does not.
+#
+# A build is checked once. The cache is saved at the end of a job whose every
+# step succeeded, the baseline check among them, so what a later run takes
+# from it are bytes that passed: that run installs no compiler, takes them or
+# fails (`--cached`), and checks nothing again. A changed check is another key.
 #
 # It runs on the public mirror only (`endsWith(github.repository,
 # '-release')`), where CI and the nightly run (docs/ci.md).
@@ -51,7 +57,7 @@ jobs:
           # Not ubuntu-latest: Ubuntu 26.04's GCC defaults to
           # -march=x86-64-v3 and its musl-tools' libc.a is built so, which
           # made an earlier build's bash and tmux die of SIGILL on CPUs
-          # without AVX (issue #52). 24.04's are baseline x86-64, as is
+          # without AVX. 24.04's are baseline x86-64, as is
           # scripts/tools-build.Dockerfile's; the check below fails the build
           # if a runner ever brings AVX in again.
           - target: linux-x64
@@ -64,11 +70,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Name the build inputs
+      - name: Name the build
         id: key
-        run: echo "key=$(scripts/build_tools.py --print-key)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(scripts/build_tools.py --print-key ${{ matrix.target }})" >> "$GITHUB_OUTPUT"
 
-      # The tools cache build_tools.py reads and writes, per target and key.
+      # The tools cache build_tools.py reads and writes.
       - name: Restore the tools build
         id: cache
         uses: actions/cache@v4
@@ -85,27 +91,35 @@ jobs:
       # why). The same packages as scripts/tools-build.Dockerfile, and qemu
       # for the baseline check below.
       - name: Install the musl toolchain
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools build-essential patch qemu-user libkrb5-dev
+        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: musl-tools build-essential patch qemu-user libkrb5-dev
 
-      # Takes the cached build when there is one, and builds otherwise.
-      - name: Build the tools tarball
+      - name: Build the tools
+        if: steps.cache.outputs.cache-hit != 'true'
         run: scripts/build_tools.py ${{ matrix.target }} --out-dir dist
+
+      # A cache entry is never written twice, so one that is damaged stays so.
+      - name: Take the tools from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          scripts/build_tools.py ${{ matrix.target }} --cached --out-dir dist || {
+            echo "::error::The Actions cache entry devhub-tools-${{ matrix.target }}-${{ steps.key.outputs.key }} does not hold this target's tools. Delete it (Actions > Caches) and run this again: the tools are then built and checked."
+            exit 1
+          }
 
       # Each binary starts under qemu on the oldest CPU of its architecture
       # (x86-64 without AVX, ARMv8.0 without LSE), and none holds an
       # instruction beyond it (scripts/check_baseline_cpu.py).
       - name: Check every binary runs on a baseline CPU
-        if: runner.os == 'Linux'
-        run: scripts/check_baseline_cpu.py --disasm dist/*.tar.gz
+        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        run: scripts/check_baseline_cpu.py --disasm dist
 
-      - name: Hand the tarball to the jobs that build the app
+      - name: Hand the tools to the jobs that build the app
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: dist
           retention-days: 3
           if-no-files-found: error

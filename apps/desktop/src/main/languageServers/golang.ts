@@ -39,30 +39,37 @@
  *   by another `go` differs.
  */
 
+import { exitOf, machineScript } from "../runtime/machineScript.js";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
+import { programSaid } from "../../model/programSaid.js";
+import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
+import { runtimeUnavailableInJapanese } from "../../model/runtimeMissing.js";
+import { type ToolchainRuntime } from "../runtime/runtime.js";
 import {
-	runtimeUnavailableMessage,
-	type SettingsResolvedRuntimeWire,
-} from "../../ipc/settings.js";
-import { shellQuote } from "../runtime/quote.js";
-import {
-	machineName,
+	machineCalled,
 	machinePrefix,
-	type ToolchainRuntime,
-} from "../runtime/runtime.js";
-import { withoutLinks } from "../runtime/tailscaleCheck.js";
+	machineWhere,
+} from "../../model/machineName.js";
+import { withoutLinks } from "../../model/withoutLinks.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { LockedArtifact } from "./lock.js";
-import { PackageRefused, type PackagePlan } from "./registry.js";
+import {
+	withinPackage,
+	cannotInstall,
+	SERVER_INSTALL_TIMEOUT_MS,
+	PackageRefused,
+	type PackagePlan,
+} from "./registry.js";
+import { bothRead, reasonIn, Refusal } from "../../model/refusal.js";
 
 export type GolangPlan = Extract<PackagePlan, { kind: "golang" }>;
 
 /** What building on a place needs of it. */
 export type GoPlace = Pick<
 	ToolchainRuntime,
-	"where" | "exec" | "environment" | "resolveProgram"
+	"names" | "exec" | "environment" | "resolveProgram"
 >;
 
 /** A bin of a golang package: a file at the package's top, run as itself. */
@@ -71,14 +78,11 @@ export interface GolangBin {
 	readonly node: false;
 }
 
-/**
- * How long one build may take. The host waits 10 minutes for its servers
- * (`host/configuration`), so a build that takes longer is said before that.
- */
-export const GO_BUILD_TIMEOUT_MS = 9 * 60_000;
-
 /** Before each bin's `go version -m`, in the build's output. */
 const BIN_MARK = "devhub-golang-bin ";
+
+/** How the build's script ends where the person's `go` has a cache program. */
+const CACHE_PROGRAM_EXIT = 7;
 
 /** The lines of the build's output a failure carries. */
 const TAIL_LINES = 15;
@@ -114,11 +118,10 @@ export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 			throw new PackageRefused(
 				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、golang のパッケージにはないものです`,
 			);
-		if (path.startsWith("../") || path.startsWith("/") || path === "..")
-			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} がパッケージの外にあります (${path})`,
-			);
-		bins[name] = { path, node: false };
+		bins[name] = {
+			path: withinPackage(plan.package, name, path),
+			node: false,
+		};
 	}
 	return bins;
 }
@@ -145,12 +148,6 @@ export function goModules(said: string): LockedArtifact[] {
 		.sort((a, b) => a.url.localeCompare(b.url));
 }
 
-/** For a sentence, with its particle: `このマシンで`, `build-box で`. */
-function machineOf(place: Pick<GoPlace, "where">, particle: string): string {
-	const name = machineName(place.where);
-	return name === "" ? `このマシン${particle}` : `${name} ${particle}`;
-}
-
 /** The place's `go`, by absolute path, or why there is none. */
 export async function findGo(place: GoPlace): Promise<string> {
 	const environment = await place.environment();
@@ -160,13 +157,16 @@ export async function findGo(place: GoPlace): Promise<string> {
 	);
 	if (resolved.kind === "absolute_path" && resolved.value.startsWith("/"))
 		return resolved.value;
-	const why =
+	const { message, shown } = reasonIn(
 		resolved.kind === "unavailable"
-			? ` (${runtimeUnavailableMessage(resolved).replace(/\.$/u, "")})`
-			: ` (${resolved.value} に解決され、絶対パスではありません)`;
-	throw new Error(
-		`このパッケージは go でビルドしますが、${machineOf(place, "に")} go がありません${why}`,
+			? runtimeUnavailableInJapanese(resolved)
+			: bothRead(
+					`go は ${resolved.value} に解決され、絶対パスではありません。`,
+				),
+		(why) =>
+			`このパッケージは go でビルドしますが、使える go がありません。${why}${machineCalled(place.names, "に")} Go をインストールしてから、もう一度試してください。`,
 	);
+	throw new Refusal(message, shown);
 }
 
 /** Where a place keeps its builds and Go's state. */
@@ -207,9 +207,7 @@ export interface GoBuilt {
 
 function failureOf(stderr: Buffer): string {
 	return withoutLinks(
-		stderr
-			.toString("utf8")
-			.trim()
+		programSaid(stderr.toString("utf8"))
 			.split("\n")
 			.map((line) => line.trim())
 			.filter((line) => line !== "")
@@ -224,11 +222,10 @@ export async function builtManifest(
 	manifest: string,
 ): Promise<string | undefined> {
 	const asked = await place.exec({
-		argv: [
-			"/bin/sh",
-			"-c",
-			`f=${shellQuote(posix.join(directory, manifest))}; if [ -f "$f" ]; then cat -- "$f" || exit 1; fi; exit 0`,
-		],
+		argv: machineScript(
+			'if [ -f "$1" ]; then cat -- "$1" || exit 1; fi; exit 0',
+			[posix.join(directory, manifest)],
+		),
 		deadline: OperationDeadline.in(60_000),
 		cancel: new CancellationToken(),
 		limits: PROBE,
@@ -236,12 +233,53 @@ export async function builtManifest(
 	// Not an answer: never taken as "not installed", which would build
 	// over a working install.
 	if (asked.code !== 0)
-		throw new Error(
-			`DevHub は ${machinePrefix(place.where)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || `exit ${String(asked.code)}`}`,
+		throw new Refusal(
+			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || exitOf(asked)}`,
+			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした。`,
 		);
 	const text = asked.stdout.toString("utf8").trim();
 	return text === "" ? undefined : text;
 }
+
+/**
+ * The build: `$1` is `go`, `$2` the staging directory, `$3` the build's log,
+ * `$4` and `$5` Go's own directories, `$6` how many packages follow; then the
+ * packages, and each bin's name and path in the staging directory.
+ *
+ * A cache program would keep the build's cache outside DevHub's area, and an
+ * empty GOCACHEPROG does not clear one set by `go env -w`: such a `go` is
+ * not built with (`CACHE_PROGRAM_EXIT`).
+ */
+const BUILD_SCRIPT = [
+	"go=$1; staging=$2; log=$3; specs=$6",
+	'give_up() { rm -rf -- "$staging" "$log"; exit "$1"; }',
+	'rm -rf -- "$staging" && mkdir -p -- "$staging" "$4" "$5" || exit 1',
+	'cd -- "$staging" || exit 1',
+	': > "$log" || exit 1',
+	"shift 6",
+	'cacheprog=$("$go" env GOCACHEPROG) || { echo "go env GOCACHEPROG failed" >&2; give_up 5; }',
+	`if [ -n "$cacheprog" ]; then echo "go's GOCACHEPROG is set ($cacheprog), which would put the build's cache outside DevHub's area; DevHub does not build with a cache program" >&2; give_up ${String(CACHE_PROGRAM_EXIT)}; fi`,
+	'while [ "$specs" -gt 0 ]; do',
+	'  "$go" install -modcacherw "$1" >>"$log" 2>&1; code=$?',
+	`  if [ "$code" -ne 0 ]; then { printf 'go install %s failed (exit %s):\\n' "$1" "$code"; tail -n ${String(TAIL_LINES)} "$log"; } >&2; give_up 3; fi`,
+	"  shift; specs=$((specs - 1))",
+	"done",
+	// Each bin twice over: all are there before the first is asked about.
+	"unset name",
+	"for one do",
+	'  if [ -z "${name+set}" ]; then name=$one; continue; fi',
+	"  b=$staging/$one",
+	`  if [ ! -f "$b" ] || [ -h "$b" ] || [ ! -x "$b" ]; then printf 'the build made no %s (the bin %s)\\n' "$one" "$name" >&2; give_up 4; fi`,
+	"  unset name",
+	"done",
+	'rm -f -- "$log"',
+	'while [ "$#" -gt 0 ]; do',
+	`  printf '${BIN_MARK}%s\\n' "$1"`,
+	`  "$go" version -m "$staging/$2" || { printf 'go version -m %s failed (the bin %s)\\n' "$2" "$1" >&2; give_up 6; }`,
+	"  shift 2",
+	"done",
+	"exit 0",
+].join("\n");
 
 /**
  * `go install` of the plan's specs into a staging directory beside
@@ -256,51 +294,38 @@ export async function goBuild(
 ): Promise<GoBuilt> {
 	for (const spec of plan.specs)
 		if (spec.startsWith("-"))
-			throw new PackageRefused(
+			throw cannotInstall(
 				`${plan.package}'s go package ${spec} is not a package path`,
+				`${plan.package} が指す go のパッケージ ${spec} は、パッケージのパスではありません。`,
 			);
 	const go = await findGo(place);
 	const environment = await place.environment();
 	const staging = `${areas.directory}.${randomUUID().slice(0, 8)}.building`;
 	const log = `${staging}.log`;
-	const q = shellQuote;
-	const lines = [
-		`go=${q(go)}; staging=${q(staging)}; log=${q(log)}`,
-		`rm -rf -- "$staging" && mkdir -p -- "$staging" ${q(posix.join(areas.go, "path"))} ${q(posix.join(areas.go, "cache"))} || exit 1`,
-		`cd -- "$staging" || exit 1`,
-		`: > "$log" || exit 1`,
-		// A cache program would keep the build's cache outside DevHub's area,
-		// and an empty GOCACHEPROG does not clear one set by `go env -w`.
-		`cacheprog=$("$go" env GOCACHEPROG) || { echo "go env GOCACHEPROG failed" >&2; rm -rf -- "$staging" "$log"; exit 5; }`,
-		`if [ -n "$cacheprog" ]; then echo "go's GOCACHEPROG is set ($cacheprog), which would put the build's cache outside DevHub's area; DevHub does not build with a cache program" >&2; rm -rf -- "$staging" "$log"; exit 5; fi`,
-		...plan.specs.map(
-			(spec) =>
-				`"$go" install -modcacherw ${q(spec)} >>"$log" 2>&1; code=$?; if [ "$code" -ne 0 ]; then { echo "go install ${spec.replaceAll(/["$`\\]/gu, "")} failed (exit $code):"; tail -n ${String(TAIL_LINES)} "$log"; } >&2; rm -rf -- "$staging" "$log"; exit 3; fi`,
-		),
-		...Object.entries(bins).map(
-			([name, bin]) =>
-				`b="$staging"/${q(bin.path)}; if [ ! -f "$b" ] || [ -h "$b" ] || [ ! -x "$b" ]; then echo ${q(`the build made no ${bin.path} (the bin ${name})`)} >&2; rm -rf -- "$staging" "$log"; exit 4; fi`,
-		),
-		`rm -f -- "$log"`,
-		...Object.entries(bins).map(
-			([name, bin]) =>
-				`echo ${q(`${BIN_MARK}${name}`)}; "$go" version -m "$staging"/${q(bin.path)} || { echo ${q(`go version -m ${bin.path} failed (the bin ${name})`)} >&2; rm -rf -- "$staging"; exit 6; }`,
-		),
-		`exit 0`,
-	];
 	const result = await place.exec({
-		argv: ["/bin/sh", "-c", lines.join("\n")],
+		argv: machineScript(BUILD_SCRIPT, [
+			go,
+			staging,
+			log,
+			posix.join(areas.go, "path"),
+			posix.join(areas.go, "cache"),
+			String(plan.specs.length),
+			...plan.specs,
+			...Object.entries(bins).flatMap(([name, bin]) => [name, bin.path]),
+		]),
 		env: goEnvironment(environment, areas.go, staging),
-		deadline: OperationDeadline.in(GO_BUILD_TIMEOUT_MS),
+		deadline: OperationDeadline.in(SERVER_INSTALL_TIMEOUT_MS),
 		cancel: new CancellationToken(),
 		limits: PROBE,
 	});
 	if (result.code !== 0) {
 		const why = failureOf(result.stderr);
-		throw new Error(
-			why === ""
-				? `${machineOf(place, "での")} ${go} によるビルドに失敗しました (exit ${String(result.code)}${result.signal === null ? "" : `, ${result.signal}`})`
-				: `${why} (${machineOf(place, "で")} ${go} によりビルド)`,
+		const ended = exitOf(result);
+		throw new Refusal(
+			`${why || ended} (built by ${go}${machineWhere(place.names)})`,
+			result.code === CACHE_PROGRAM_EXIT
+				? `${machineCalled(place.names, "の")} go に GOCACHEPROG が設定されているため、ビルドしませんでした。GOCACHEPROG は、ビルドのキャッシュを DevHub の管理しない場所に置きます。環境変数か go env -w での設定を外してから、もう一度試してください。`
+				: `${machineCalled(place.names, "での")} ${go} によるビルドに失敗しました（${why === "" ? ended : `go: ${why}`}）。`,
 		);
 	}
 	const said = result.stdout.toString("utf8");
@@ -336,22 +361,23 @@ export async function goFinish(
 	manifest: string,
 	text: string,
 ): Promise<void> {
-	const q = shellQuote;
-	const script = [
-		`staging=${q(built.staging)}; directory=${q(directory)}`,
-		`cat > "$staging"/${q(manifest)} || exit 1`,
-		`rm -rf -- "$directory" && mkdir -p -- ${q(posix.dirname(directory))} && mv -- "$staging" "$directory" || exit 1`,
-	].join("\n");
 	const result = await place.exec({
-		argv: ["/bin/sh", "-c", script],
+		argv: machineScript(
+			[
+				'cat > "$1/$3" || exit 1',
+				'rm -rf -- "$2" && mkdir -p -- "$4" && mv -- "$1" "$2" || exit 1',
+			].join("\n"),
+			[built.staging, directory, manifest, posix.dirname(directory)],
+		),
 		stdin: new TextEncoder().encode(text),
 		deadline: OperationDeadline.in(60_000),
 		cancel: new CancellationToken(),
 		limits: PROBE,
 	});
 	if (result.code !== 0)
-		throw new Error(
-			`ビルドしたものを ${machinePrefix(place.where)}${directory} に置けませんでした: ${failureOf(result.stderr) || `exit ${String(result.code)}`}`,
+		throw new Refusal(
+			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした: ${failureOf(result.stderr) || exitOf(result)}`,
+			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした。`,
 		);
 }
 
@@ -359,7 +385,7 @@ export async function goFinish(
 export async function goDiscard(place: GoPlace, built: GoBuilt): Promise<void> {
 	await place
 		.exec({
-			argv: ["/bin/sh", "-c", `rm -rf -- ${shellQuote(built.staging)}`],
+			argv: machineScript('rm -rf -- "$1"', [built.staging]),
 			deadline: OperationDeadline.in(60_000),
 			cancel: new CancellationToken(),
 			limits: PROBE,

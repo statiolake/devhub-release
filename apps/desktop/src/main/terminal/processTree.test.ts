@@ -9,7 +9,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	REAP_SCRIPT,
-	TREE_SCRIPT,
+	PROCESS_TREE_SCRIPT,
 	treeLines,
 	treeProcesses,
 } from "./processTree.js";
@@ -26,8 +26,11 @@ afterEach(() => {
 		try {
 			process.kill(-child.pid!, "SIGKILL");
 		} catch (error) {
-			// The group is gone already: the reap in the test stopped it.
-			if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+			// The group is gone already: the reap in the test stopped it. Its
+			// shell may be a zombie this test has yet to reap, which macOS
+			// refuses a signal to with EPERM.
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ESRCH" && code !== "EPERM") throw error;
 		}
 	}
 });
@@ -43,7 +46,7 @@ function sleeper(): ChildProcess {
 
 function treeOf(pid: number) {
 	return treeProcesses(
-		execFileSync("/bin/sh", ["-c", TREE_SCRIPT, "tree", String(pid)], {
+		execFileSync("/bin/sh", ["-c", PROCESS_TREE_SCRIPT, "tree", String(pid)], {
 			encoding: "utf8",
 		}),
 	);

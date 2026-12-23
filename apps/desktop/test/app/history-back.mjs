@@ -1,5 +1,5 @@
-// The title bar's Back and Forward, pressed as a person presses them
-// (statiolake/project-items#256, #246): DevHub from this checkout on the
+// The title bar's Back and Forward, pressed as a person presses them:
+// DevHub from this checkout on the
 // harness profile (`test/harness/app.mjs`), a folder opened, a file opened
 // beside its terminal (the keys in the Editor), a second tab, another
 // Workspace, a tab closed — and after each, the real button clicked with
@@ -13,18 +13,22 @@
 //   scripts/with-xvfb.sh node test/app/history-back.mjs   (after the build)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  freePort,
+  trustUnder,
+} from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-back-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
@@ -32,23 +36,7 @@ const app = await startApp(paths, {
   // Everything under the run's root trusted, as Settings ▸ Trust would
   // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
   seed: (userData) => {
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: [
-          {
-            unit: { kind: "parent", machine: "local", path: root },
-            grantedAt: new Date().toISOString(),
-          },
-        ],
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
+    trustUnder(userData, root);
   },
 });
 
@@ -109,9 +97,7 @@ async function fromDocument(expression) {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
-  const document = targets.find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+  const document = targets.find(isShellDocument);
   if (document === undefined) return undefined;
   const session = await cdp(document.webSocketDebuggerUrl).catch(
     () => undefined,
@@ -174,7 +160,8 @@ const READ = `(() => {
   return {
     place: [...document.querySelectorAll(".region:not([data-hidden])")]
       .map((region) => region.dataset.regionKey)
-      .filter((key) => key !== undefined && key !== "sidebar")
+      // The Editor's own region draws nothing: its windows are pages.
+      .filter((key) => key !== undefined && key !== "sidebar" && !key.startsWith("editor:"))
       .sort()
       .join(" "),
     back: arrow("戻る"),

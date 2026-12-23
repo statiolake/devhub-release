@@ -1,6 +1,6 @@
 /**
  * A Workspace's `editor` for extensions, the Editor page's half
- * (`docs/editor-extensions.md`, "The API"): what the broker asks over
+ * (`docs/extensions.md`, "The API"): what the broker asks over
  * the page's port to the UI host (`editor/*`), files named as the machine
  * names them (the broker maps a toolchain part's).
  *
@@ -24,30 +24,36 @@
  *   setting's own value in that file's buffer, as `:setbuffer` there.
  */
 
+import { normalisePath } from "../../model/pathNames";
 import type {
-  EditorDecorationWire,
-  EditorDiagnosticWire,
-  TextEditWire,
-} from "../../ipc/extensionBroker";
-import type { DocFile, RpcPeer } from "../../ipc/extensionHost";
-import type { WorkspaceEdit } from "../core/languageFeatures";
+  Decoration,
+  Diagnostic,
+  TextEdit,
+} from "../../../../../packages/extension-api/devhub";
+import { machineFile, type FileRef } from "../../model/workspaceFile";
+import type { RpcPeer } from "../../ipc/extensionHost";
+import type { WorkspaceEdit } from "../../model/languageRequests";
 import type { Pos } from "../core/types";
-import { addList, bufferForPath, deleteBuffers } from "../session/buffers";
+import { bufferOfFile, deleteBuffers } from "../session/buffers";
 import {
-  currentWindowIfAny,
   isFailed,
-  normalisePath,
+  machinePath,
   type BufferNumber,
   type Session,
-  type Step,
+  type SessionStep,
+  isModified,
 } from "../session/model";
-import { splitWindow, tabWindow } from "../session/windows";
+import { listBelow } from "../session/windows";
 import type { ExtensionDiagnostics } from "./diagnostics";
+import { Refusal } from "../../model/refusal";
+
+const notOpen = (path: string) =>
+  new Error(`E: ${path} is not open in the Editor`);
 
 /** What this needs of the controller. */
 export interface ExtensionEditorTarget {
   readonly session: Session;
-  apply(step: Step): void;
+  apply(step: SessionStep): void;
   /** A loaded file buffer's text and language, once read; `undefined` before. */
   text(
     buffer: BufferNumber,
@@ -72,7 +78,7 @@ export interface ExtensionEditorTarget {
   ): string | undefined;
 }
 
-function contains(range: EditorDecorationWire["range"], at: Pos): boolean {
+function contains(range: Decoration["range"], at: Pos): boolean {
   const after = (l: number, c: number) =>
     at.lineNumber > l || (at.lineNumber === l && at.column >= c);
   const before = (l: number, c: number) =>
@@ -85,10 +91,7 @@ function contains(range: EditorDecorationWire["range"], at: Pos): boolean {
 
 export class ExtensionEditor {
   /** Decorations by extension and namespace, then file. */
-  readonly #decorations = new Map<
-    string,
-    Map<string, readonly EditorDecorationWire[]>
-  >();
+  readonly #decorations = new Map<string, Map<string, readonly Decoration[]>>();
   /** List buffers by the broker's id. */
   readonly #lists = new Map<string, BufferNumber>();
   #rpc: RpcPeer | undefined;
@@ -138,6 +141,17 @@ export class ExtensionEditor {
     return normalisePath(this.target.session.root, file);
   }
 
+  /** The buffer of `file`; refused where the Editor has none. */
+  #open(file: string): {
+    readonly path: string;
+    readonly buffer: BufferNumber;
+  } {
+    const path = this.#path(file);
+    const buffer = bufferOfFile(this.target.session, machineFile(path));
+    if (buffer === undefined) throw notOpen(path);
+    return { path, buffer };
+  }
+
   documents(): {
     file: string;
     languageId: string;
@@ -147,20 +161,16 @@ export class ExtensionEditor {
     const out = [];
     for (const entry of this.target.session.buffers.values()) {
       // An extension sees the machine's files: a container file is none.
-      if (
-        entry.kind !== "file" ||
-        entry.path === undefined ||
-        entry.on !== undefined
-      )
-        continue;
+      const file = machinePath(entry);
+      if (file === undefined) continue;
       const version = this.target.version(entry.number);
       const loaded = this.target.text(entry.number);
       if (version === undefined || loaded === undefined) continue;
       out.push({
-        file: entry.path,
+        file,
         languageId: loaded.languageId,
         version,
-        modified: entry.modified,
+        modified: isModified(entry),
       });
     }
     return out;
@@ -168,7 +178,7 @@ export class ExtensionEditor {
 
   /** The file's buffer and its version; `null` when none is loaded (the broker reads the disk). */
   read(file: string): { text: string; version: number } | null {
-    const buffer = bufferForPath(this.target.session, file);
+    const buffer = bufferOfFile(this.target.session, machineFile(file));
     if (buffer === undefined) return null;
     const loaded = this.target.text(buffer);
     const version = this.target.version(buffer);
@@ -178,24 +188,22 @@ export class ExtensionEditor {
 
   async edit(
     file: string,
-    edits: readonly TextEditWire[],
+    edits: readonly TextEdit[],
     version: number,
   ): Promise<void> {
-    const path = this.#path(file);
-    const buffer = bufferForPath(this.target.session, path);
-    const now = buffer === undefined ? undefined : this.target.version(buffer);
-    if (buffer === undefined || now === undefined)
-      throw new Error(`E: ${path} is not open in the Editor`);
+    const { path, buffer } = this.#open(file);
+    const now = this.target.version(buffer);
+    if (now === undefined) throw notOpen(path);
     if (this.target.session.buffers.get(buffer)?.readOnly === true)
-      throw new Error(`E21: 読み取り専用のため変更できません: ${path}`);
+      throw new Refusal(`E21: 読み取り専用のため変更できません: ${path}`);
     if (now !== version)
       throw new Error(
         `E: ${path} changed since the edit was made (version ${String(version)}, now ${String(now)}): nothing was changed`,
       );
     const refused = await this.target.applyEdit([
-      { file: { on: "machine", path }, version, edits },
+      { file: machineFile(path), version, edits },
     ]);
-    if (refused !== undefined) throw new Error(refused);
+    if (refused !== undefined) throw new Refusal(refused);
   }
 
   /**
@@ -208,19 +216,16 @@ export class ExtensionEditor {
     key: string,
     value: boolean | number | string | null,
   ): void {
-    const path = this.#path(file);
-    const buffer = bufferForPath(this.target.session, path);
-    if (buffer === undefined)
-      throw new Error(`E: ${path} is not open in the Editor`);
+    const { buffer } = this.#open(file);
     const refused = this.target.setInBuffer(buffer, key, value ?? undefined);
     if (refused !== undefined) throw new Error(`E: ${refused}`);
   }
 
   /** A buffer the hosts have changed: told to the broker (`editor.onDidChange`). */
   documentChanged(
-    file: DocFile,
+    file: FileRef,
     version: number,
-    changes: readonly TextEditWire[],
+    changes: readonly TextEdit[],
   ): void {
     if (file.on !== "machine") return;
     const rpc = this.#rpc;
@@ -232,7 +237,7 @@ export class ExtensionEditor {
     extension: string,
     namespace: string,
     file: string,
-    items: readonly EditorDecorationWire[],
+    items: readonly Decoration[],
   ): void {
     const key = `${extension}\u0000${namespace}`;
     const files = this.#decorations.get(key) ?? new Map();
@@ -246,15 +251,15 @@ export class ExtensionEditor {
     extension: string,
     source: string,
     file: string,
-    items: readonly EditorDiagnosticWire[],
+    items: readonly Diagnostic[],
   ): void {
     this.target.diagnostics.set(source, this.#path(file), items, extension);
   }
 
   /** Every extension's decorations of `file` (a buffer's path). */
-  decorationsOf(file: string | undefined): readonly EditorDecorationWire[] {
+  decorationsOf(file: string | undefined): readonly Decoration[] {
     if (file === undefined) return [];
-    const all: EditorDecorationWire[] = [];
+    const all: Decoration[] = [];
     for (const files of this.#decorations.values())
       all.push(...(files.get(file) ?? []));
     return all;
@@ -280,26 +285,16 @@ export class ExtensionEditor {
     readonly follow?: boolean;
   }): void {
     const s = this.target.session;
-    // Below the window with the keyboard; with none, in a tab of its own.
-    const from = currentWindowIfAny(s)?.id;
-    const added = addList(s, {
+    const { step, buffer } = listBelow(s, {
       title: params.title,
       text: params.text,
       ...(params.language === undefined ? {} : { language: params.language }),
       ...(params.follow === true ? { follow: true } : {}),
     });
-    const step =
-      from === undefined
-        ? tabWindow(added.session, { buffer: added.buffer })
-        : splitWindow(added.session, {
-            side: "below",
-            window: from,
-            buffer: added.buffer,
-          });
     this.target.apply(step);
     if (isFailed(step))
-      throw new Error(step.error ?? "the list buffer could not be shown");
-    this.#lists.set(params.id, added.buffer);
+      throw new Refusal(step.error ?? "一覧のバッファを表示できませんでした");
+    this.#lists.set(params.id, buffer);
   }
 
   closeList(id: string): void {
@@ -313,7 +308,7 @@ export class ExtensionEditor {
     });
     this.target.apply(step);
     if (isFailed(step))
-      throw new Error(step.error ?? "the list buffer could not be closed");
+      throw new Refusal(step.error ?? "一覧のバッファを閉じられませんでした");
   }
 
   #list(id: string): BufferNumber {

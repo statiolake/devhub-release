@@ -48,24 +48,14 @@ export interface ProfileLocations {
   readonly cliCommandName: string;
   /** Everything this DevHub owns on disk, under Application Support. */
   readonly dataDirectory: string;
-  /** VS Code's user-data directory — the single-instance boundary. */
+  /** Electron's user-data directory — the single-instance boundary. */
   readonly userDataDirectory: string;
-  readonly extensionsDirectory: string;
   /** Where `settings.toml` is read from. */
   readonly configDirectory: string;
+  /** What it tells programs outside it, under `$XDG_STATE_HOME`. */
+  readonly stateDirectory: string;
   /** The tmux server the terminals and Agents live on. */
   readonly tmuxSocketName: string;
-  /**
-   * VS Code's shared-data directory — `~/.devhub-shared` for the default
-   * profile.
-   *
-   * It is derived from `product.json`'s `sharedDataFolderName`, which is one
-   * string for the whole build and therefore the same for every profile: two
-   * DevHubs wrote their `sharedStorage` into one directory, which is the state
-   * every other location here exists to prevent. VS Code takes
-   * `--shared-data-dir` for it, so the profile answers it like everything else.
-   */
-  readonly sharedDataDirectory: string;
 }
 
 /**
@@ -120,9 +110,12 @@ export function profileLocations(
   // The convention for everything else under `~/.config`, and what lets a
   // test or a second instance be pointed somewhere else without moving HOME
   // and taking the Keychain, the caches and the app's whole identity with it.
-  const xdg = environment["XDG_CONFIG_HOME"];
-  const configRoot =
-    xdg !== undefined && xdg.startsWith("/") ? xdg : join(home, ".config");
+  const rootOf = (variable: string, ...otherwise: readonly string[]) => {
+    const xdg = environment[variable];
+    return xdg !== undefined && xdg.startsWith("/")
+      ? xdg
+      : join(home, ...otherwise);
+  };
   const suffix = isDefault ? "" : `-${profile}`;
   return {
     profile,
@@ -131,11 +124,24 @@ export function profileLocations(
     cliCommandName: `devhub${suffix}`,
     dataDirectory,
     userDataDirectory: join(dataDirectory, "editor"),
-    extensionsDirectory: join(dataDirectory, "extensions"),
-    configDirectory: join(configRoot, `devhub${suffix}`),
+    configDirectory: join(
+      rootOf("XDG_CONFIG_HOME", ".config"),
+      `devhub${suffix}`,
+    ),
+    stateDirectory: join(
+      rootOf("XDG_STATE_HOME", ".local", "state"),
+      `devhub${suffix}`,
+    ),
     tmuxSocketName: `devhub${suffix}`,
-    sharedDataDirectory: join(home, `.devhub-shared${suffix}`),
   };
+}
+
+/**
+ * Where DevHub keeps what is its own in a user-data directory, apart from
+ * what Electron keeps there: its state, its control socket, its skills.
+ */
+export function ownDirectory(userDataPath: string): string {
+  return join(userDataPath, "devhub");
 }
 
 /** The profile named by the environment, resolved against `home`. */

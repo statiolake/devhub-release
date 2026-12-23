@@ -4,9 +4,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Feature } from "../languageFeatures";
-import { FakeLanguageFeatures, FakeMenu } from "../testing/languageFeatures";
-import { vim, type VimOptions } from "../testing/vim";
+import type { Feature } from "../../../model/languageRequests";
+import { FakeLanguageFeatures, FakeMenu } from "../languageFeatures.testKit";
+import { vim, type VimOptions } from "../vim.testKit";
 import { acceptedLog } from "./completion";
 
 function setup(

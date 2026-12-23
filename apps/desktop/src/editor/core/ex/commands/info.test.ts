@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../../testing/vim";
+import { vim } from "../../vim.testKit";
 
 const text = (v: ReturnType<typeof vim>) => v.engine.message?.text;
 

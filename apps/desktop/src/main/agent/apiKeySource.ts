@@ -5,7 +5,14 @@
  * bridge reads and deletes (`sdkBridgeMain.ts`); nothing here holds it.
  */
 
-import { secretRef, type SecretRef } from "../../model/secretRef.js";
+import type { KeyRemedyWire, KeyStateWire } from "../../ipc/appShell.js";
+import { failureText } from "../../model/failure.js";
+import { RETRY_LABEL } from "../../model/noticeWords.js";
+import {
+	DEFAULT_API_KEY,
+	secretRef,
+	type SecretRef,
+} from "../../model/secretRef.js";
 
 /** The API key in use, as its reference. */
 export type ApiKeySource = SecretRef;
@@ -28,105 +35,148 @@ export function describeSource(source: ApiKeySource): string {
 export const KEY_PROBE_TTL_MS = 30_000;
 
 /**
- * Whether a key can be read now, said without it (`SecretResolver.readable`:
- * the store's probe, no prompt and no value): the SDK backend is chosen only
- * where one can (`claudeBilling.ts`). It may answer later (a Keychain call
- * can take a second).
+ * Whether a key is there now, said without it (`SecretResolver.readable`: the
+ * store's probe, no prompt and no value); refused, saying why, when the store
+ * could not tell.
  */
-export type KeyReadable = (source: ApiKeySource) => boolean | Promise<boolean>;
+export type KeyReadable = (source: ApiKeySource) => Promise<boolean>;
 
 /**
- * `KeyReadable`, kept for `KEY_PROBE_TTL_MS` per source: asked every round
- * and at each launch, so the store is asked at most twice a minute.
+ * What is known of a key that could not be read, for `why`: said with the
+ * person's act that reads it once more (`AgentBilling.readKeyAgain`), wherever
+ * it is shown. DevHub does not do it by itself where that asks the person
+ * (1Password).
+ */
+export function unreadKey(why: string): KeyStateWire {
+	return {
+		unread: `${why.trim().replace(/[。.]$/u, "")}。「${RETRY_LABEL}」（DevHub の設定の「API キー」にもあります）を押すと、もう一度読みます。`,
+	};
+}
+
+/** What is known of one source. */
+interface Probed {
+	/** The last answer, and when it came: what is said until the next one. */
+	last?: { readonly state: KeyStateWire; readonly at: number };
+	/** The question being asked now. */
+	asking?: Promise<KeyStateWire> | undefined;
+}
+
+const sameState = (
+	one: KeyStateWire | undefined,
+	other: KeyStateWire,
+): boolean =>
+	typeof one === "object" && typeof other === "object"
+		? one.unread === other.unread
+		: one === other;
+
+/**
+ * What is known of each API key (`KeyReadable`), kept for `KEY_PROBE_TTL_MS`:
+ * asked every round and at each launch, so the store is asked at most twice a
+ * minute of each.
  *
- * An answer that comes later never holds main up: until it comes,
- * `readable` says the previous answer (no, before the first), one question
- * at a time, and `changed` is called when it differs.
+ * An answer never holds main up: until it comes, `state` says the one before,
+ * one question of a source at a time, and `changed` is called when it differs.
+ * One that could not be had is kept as that, with why, and never as "missing".
  */
 export class KeyProbe {
-	#last:
-		| { readonly key: string; readonly at: number; readonly readable: boolean }
-		| undefined;
-
-	/** The last answer, kept across `invalidate`, so a change can be told. */
-	#said: { readonly key: string; readonly readable: boolean } | undefined;
+	readonly #sources = new Map<string, Probed>();
 
 	constructor(
 		private readonly probe: KeyReadable,
 		private readonly now: () => number = Date.now,
-		/** The answer for a source changed (a key stored or removed, by any means). */
+		/** What is known of a source changed (a key stored or removed, by any means). */
 		private readonly changed?: () => void,
 	) {}
 
-	readable(source: ApiKeySource): boolean {
-		const key = source.uri;
-		const now = this.now();
-		const last = this.#last;
-		if (
-			last !== undefined &&
-			last.key === key &&
-			now - last.at < KEY_PROBE_TTL_MS
-		)
-			return last.readable;
-		const before =
-			this.#said !== undefined && this.#said.key === key
-				? this.#said.readable
-				: false;
-		if (this.#asking === key) return before;
-		let answer: boolean | Promise<boolean>;
-		try {
-			answer = this.probe(source);
-		} catch {
-			answer = false;
+	#of(source: ApiKeySource): Probed {
+		let one = this.#sources.get(source.uri);
+		if (one === undefined) {
+			one = {};
+			this.#sources.set(source.uri, one);
 		}
-		if (typeof answer === "boolean") return this.#answered(key, now, answer);
-		this.#asking = key;
-		const generation = ++this.#generation;
-		void answer
-			.catch(() => false)
-			.then((readable) => {
-				if (this.#asking === key) this.#asking = undefined;
-				// Forgotten meanwhile (`invalidate`): the next question is the one that counts.
-				if (generation !== this.#generation) return;
-				this.#last = { key, at: this.now(), readable };
-				this.#said = { key, readable };
-				if (readable !== before) this.changed?.();
-			});
-		return before;
+		return one;
 	}
 
-	/** The question being asked now, for which source. */
-	#asking: string | undefined;
-	#generation = 0;
-
-	#answered(key: string, at: number, readable: boolean): boolean {
-		this.#last = { key, at, readable };
-		const said = this.#said;
-		this.#said = { key, readable };
-		if (said !== undefined && said.key === key && said.readable !== readable)
-			this.changed?.();
-		return readable;
+	/** What is known of `source`; undefined: nothing yet, the first answer is still to come. */
+	state(source: ApiKeySource): KeyStateWire | undefined {
+		void this.known(source);
+		return this.#of(source).last?.state;
 	}
 
-	/** Forget the answer: the bridge just failed to read the key, or one was stored. */
+	/** Whether `source` is known to be there: the SDK backend is chosen only then (`claudeBilling.ts`). */
+	readable(source: ApiKeySource): boolean {
+		return this.state(source) === "registered";
+	}
+
+	/** What `source` is, waited for when nothing is known of it, or nothing lately enough. */
+	known(source: ApiKeySource): Promise<KeyStateWire> {
+		const { asking, last } = this.#of(source);
+		if (asking !== undefined) return asking;
+		return last !== undefined && this.now() - last.at < KEY_PROBE_TTL_MS
+			? Promise.resolve(last.state)
+			: this.settled(source);
+	}
+
+	/** What `source` is now, asked anew and waited for: a key was just stored. */
+	settled(source: ApiKeySource): Promise<KeyStateWire> {
+		const one = this.#of(source);
+		const answered = (state: KeyStateWire) => {
+			// Asked again meanwhile, told (`learned`) or forgotten: what that
+			// comes to is the answer to this one too.
+			if (one.asking !== asking) return this.known(source);
+			this.#know(one, state);
+			return state;
+		};
+		const asking: Promise<KeyStateWire> = this.probe(source).then(
+			(there) => answered(there ? "registered" : "missing"),
+			(failure: unknown) => answered(unreadKey(failureText(failure))),
+		);
+		one.asking = asking;
+		return asking;
+	}
+
+	#know(one: Probed, state: KeyStateWire): void {
+		const before = one.last?.state;
+		one.last = { state, at: this.now() };
+		one.asking = undefined;
+		if (!sameState(before, state)) this.changed?.();
+	}
+
+	/**
+	 * What reading `source` for use came to, which is more than the probe can
+	 * tell: a locked Keychain says that the item is there, and refuses its value.
+	 */
+	learned(source: ApiKeySource, state: KeyStateWire): void {
+		this.#know(this.#of(source), state);
+	}
+
+	/** The store changed: every source is asked again. */
 	invalidate(): void {
-		this.#last = undefined;
-		this.#asking = undefined;
-		this.#generation += 1;
+		for (const one of this.#sources.values()) {
+			if (one.last !== undefined)
+				one.last = { ...one.last, at: Number.NEGATIVE_INFINITY };
+			one.asking = undefined;
+		}
 	}
 }
 
+/** Where a Claude API key is made: the Console's own page. */
+export const CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys";
+
 /**
- * How to add the missing key, as a command to run (never the key). A
- * 1Password reference is missing only once reading it failed in this run
- * (`SecretResolver.readable`): what to check. 1Password's own reason is in
- * DevHub's log line of that start (`[claude-billing] … starts on the CLI`).
+ * What the person does about `source`, a key that is `state` (`KeyProbe`), or
+ * about no key named at all, which registers one under DevHub's own name for
+ * it; undefined: nothing, since it is there, or it is not known yet. One that
+ * could not be read says what to do itself, 1Password's too: only DevHub's own
+ * store says that none is there (`SecretResolver.readable`).
  */
-export function addKeyHint(
+export function keyRemedy(
 	source: ApiKeySource | undefined,
-): string | undefined {
-	if (source === undefined) return undefined;
-	if (source.scheme === "devhub")
-		return `pbpaste | devhub --tell secrets set ${source.uri}`;
-	return `${source.uri} を 1Password から読めませんでした。1Password アプリを開いてロックを解除し、設定 > 開発者 の「1Password CLI と連携」がオンで、その項目とフィールドがあるか確かめてください (op が見つからないなら [runtimes] op にそのパスを書く)`;
+	state: KeyStateWire | undefined,
+): KeyRemedyWire | undefined {
+	if (source === undefined) return { register: DEFAULT_API_KEY };
+	if (state === undefined || state === "registered") return undefined;
+	return state === "missing"
+		? { register: source.uri }
+		: { hint: state.unread };
 }

@@ -6,21 +6,11 @@
  * a web page — in an escalation's `--link`, in a Markdown body, in a chat
  * answer — and DevHub draws it as a chip that goes there. This module is the
  * one place the syntax is read and written; the CLI checks a link against
- * what is open (`main/cli/tell/service.ts`), and the pages resolve one
+ * what is open (`main/cli/tell/verbs/link.ts`), and the pages resolve one
  * against the snapshot they draw (`resolveDevhubLink`).
  *
- * The syntax (`DEVHUB_LINK_FORMS`), every segment percent-encoded as a URI
- * component (`/` in a file path excepted):
- *
- * | link                                   | the place                              |
- * | -------------------------------------- | -------------------------------------- |
- * | `devhub:agent/<id or unique prefix>`   | an agent (≥ 4 characters of its id)    |
- * | `devhub:workspace/<id or name>`        | a workspace                            |
- * | `devhub:file/<absolute path>[:L[:C]]`  | a file, at line L, column C            |
- * | `devhub:task/<id>`                     | a task on the board                    |
- * | `devhub:escalation/<id>`               | an escalation: its task, on the board  |
- * | `devhub:orchestrator`                  | the Orchestrator screen                |
- * | `devhub:session/<session id>`          | the agent running that session         |
+ * The syntax is `DEVHUB_LINK_FORMS`, every segment percent-encoded as a URI
+ * component (`/` in a file path excepted).
  *
  * A file's path is written without its leading `/` (the one after `file` is
  * it): `/Users/me/app/src/a b.ts` at line 12 is
@@ -30,6 +20,18 @@
  *
  * Pure: no DOM, no Node. See `docs/orchestrator.md` (devhub: links).
  */
+
+import { isSessionId } from "./ids.js";
+import { readRaised, escalationRef } from "./raised.js";
+import type { Sent } from "../ipc/sent.js";
+import type { AgentSnapshot, WorkspaceSnapshot } from "./appModel.js";
+import type { DrawnAgent } from "./drawnAgent.js";
+import type { Escalation } from "./escalations.js";
+import type { Task } from "./tasks.js";
+import { type TaskId, taskId, type EscalationId } from "./orchestrationIds.js";
+import { Refusal } from "./refusal.js";
+import { nearestHolding } from "./pathWithin.js";
+import { baseName, stripSlashes } from "./pathNames.js";
 
 export const DEVHUB_SCHEME = "devhub:";
 
@@ -52,8 +54,8 @@ export type DevhubLink =
       readonly line?: number;
       readonly column?: number;
     }
-  | { readonly kind: "task"; readonly id: number }
-  | { readonly kind: "escalation"; readonly id: number }
+  | { readonly kind: "task"; readonly id: TaskId }
+  | { readonly kind: "escalation"; readonly id: EscalationId }
   | { readonly kind: "orchestrator" }
   | { readonly kind: "session"; readonly session: string };
 
@@ -73,7 +75,6 @@ export const DEVHUB_LINK_FORMS: readonly string[] = [
 ];
 
 const AGENT = /^[A-Za-z0-9-]{4,64}$/u;
-const SESSION = /^[A-Za-z0-9._-]{1,128}$/u;
 const POSITION = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su;
 const MAX_LINK = 4096;
 
@@ -90,7 +91,7 @@ function decode(segment: string, what: string): string {
   }
 }
 
-class LinkProblem extends Error {}
+class LinkProblem extends Refusal {}
 
 function hasControl(text: string): boolean {
   // eslint-disable-next-line no-control-regex
@@ -196,20 +197,19 @@ function parseOrThrow(text: string): DevhubLink {
         throw new LinkProblem(
           "devhub:task/ にはタスクの id (12) を付けてください。",
         );
-      return { kind: "task", id };
+      return { kind: "task", id: taskId(id) };
     }
     case "escalation": {
-      const match = /^(?:%23|#|!|e|E)?(\d{1,9})$/u.exec(rest);
-      const id = match === null ? 0 : Number(match[1]);
-      if (id < 1)
+      const named = readRaised(rest.replace(/^%23/u, "#"), "escalation");
+      if (named === undefined)
         throw new LinkProblem(
           "devhub:escalation/ にはエスカレーションの id (12) を付けてください。",
         );
-      return { kind: "escalation", id };
+      return { kind: "escalation", id: named.id };
     }
     case "session": {
       const session = decode(rest, "セッション");
-      if (!SESSION.test(session))
+      if (!isSessionId(session))
         throw new LinkProblem(
           "devhub:session/ にはセッション id を付けてください。",
         );
@@ -231,6 +231,14 @@ export function parseDevhubLink(text: string): DevhubLinkParse {
       return { ok: false, problem: error.message };
     throw error;
   }
+}
+
+/** That `text` is no `devhub:` link, for `problem` (`DevhubLinkParse`). */
+export function notALink(text: string, problem: string): Refusal {
+  return new Refusal(
+    `${text} は devhub: リンクとして読めません: ${problem}`,
+    `${text} は devhub: リンクとして読めません。`,
+  );
 }
 
 /**
@@ -307,12 +315,6 @@ export function formatDevhubLink(link: DevhubLink): string {
   }
 }
 
-/** The last segment of a path: what a file chip is called. */
-export function baseName(path: string): string {
-  const parts = path.split("/").filter((one) => one !== "");
-  return parts[parts.length - 1] ?? path;
-}
-
 /** `:12` or `:12:3`, or nothing. */
 export function positionSuffix(line?: number, column?: number): string {
   if (line === undefined) return "";
@@ -321,33 +323,32 @@ export function positionSuffix(line?: number, column?: number): string {
 
 // --- resolving against what is open -------------------------------------------
 
-/** What a link is resolved against: the snapshot's facts, structurally. */
-export interface LinkableAgent {
-  readonly id: string;
-  readonly displayName: string;
-  readonly status: string;
+/** What a link is resolved against, of a row as a page has it. */
+export interface LinkableAgent
+  extends Sent<AgentSnapshot, Record<"id" | "name", true>> {
+  readonly drawn: Pick<DrawnAgent, "status">;
 }
 
-export interface LinkableWorkspace {
-  readonly id: string;
-  readonly label: string;
-  readonly root: string;
-  /** `local`, or a host: a file is looked for on this Mac's first. */
-  readonly local: boolean;
+export interface LinkableWorkspace
+  extends Sent<
+    WorkspaceSnapshot,
+    Record<"id" | "label" | "root", true> & {
+      readonly location: { readonly kind: true; readonly host: true };
+    }
+  > {
   readonly agents: readonly LinkableAgent[];
 }
 
-export interface LinkableTask {
-  readonly id: number;
-  readonly title: string;
-  readonly state: string;
+/** On this Mac: a file is looked for here before a host's. */
+export function onThisMac(workspace: LinkableWorkspace): boolean {
+  return workspace.location.kind === "local";
 }
 
-export interface LinkableEscalation {
-  readonly id: number;
-  /** Its task: every escalation is on one. */
-  readonly taskId: number;
-  readonly title: string;
+export type LinkableTask = Pick<Task, "id" | "title">;
+
+export interface LinkableEscalation
+  extends Pick<Escalation, "id" | "taskId" | "title"> {
+  /** As the board says it (`EscalationWire.state`). */
   readonly state: string;
 }
 
@@ -387,32 +388,25 @@ export type ResolvedLink =
 
 export type LinkResolution =
   | { readonly found: true; readonly target: ResolvedLink }
-  | { readonly found: false; readonly why: string };
-
-function contains(root: string, path: string): boolean {
-  const base = root.endsWith("/") ? root : `${root}/`;
-  return path === root || path.startsWith(base);
-}
+  | { readonly found: false; readonly reason: string };
 
 /**
  * The open Workspace a file belongs to: the one whose root is its nearest
  * ancestor, this Mac's before a host's at the same depth.
  */
-export function owningWorkspace<W extends LinkableWorkspace>(
+export function owningWorkspace<W extends { readonly root: string }>(
   path: string,
   workspaces: readonly W[],
+  onThisMac: (workspace: W) => boolean,
 ): W | undefined {
-  let best: W | undefined;
-  for (const one of workspaces) {
-    if (!contains(one.root, path)) continue;
-    if (
-      best === undefined ||
-      one.root.length > best.root.length ||
-      (one.root.length === best.root.length && one.local && !best.local)
-    )
-      best = one;
-  }
-  return best;
+  return nearestHolding(
+    path,
+    [
+      ...workspaces.filter(onThisMac),
+      ...workspaces.filter((one) => !onThisMac(one)),
+    ],
+    (one) => stripSlashes(one.root),
+  );
 }
 
 /** One agent named by an id or a unique prefix of one (≥ 4 characters). */
@@ -457,7 +451,7 @@ export function resolveDevhubLink(
       );
       const one = agentByIdOrPrefix(link.agent, all);
       return one === undefined
-        ? { found: false, why: "そのエージェントは開いていません" }
+        ? { found: false, reason: "そのエージェントは開いていません" }
         : {
             found: true,
             target: {
@@ -470,22 +464,26 @@ export function resolveDevhubLink(
     case "workspace": {
       const workspace = workspaceByIdOrName(link.workspace, places.workspaces);
       return workspace === undefined
-        ? { found: false, why: "そのワークスペースは開いていません" }
+        ? { found: false, reason: "そのワークスペースは開いていません" }
         : { found: true, target: { kind: "workspace", workspace } };
     }
     case "file": {
-      const workspace = owningWorkspace(link.path, places.workspaces);
+      const workspace = owningWorkspace(
+        link.path,
+        places.workspaces,
+        onThisMac,
+      );
       return workspace === undefined
         ? {
             found: false,
-            why: "このファイルを含むワークスペースは開いていません",
+            reason: "このファイルを含むワークスペースは開いていません",
           }
         : { found: true, target: { ...link, workspace } };
     }
     case "task": {
       const task = places.tasks.find((one) => one.id === link.id);
       return task === undefined
-        ? { found: false, why: "そのタスクはありません" }
+        ? { found: false, reason: "そのタスクはありません" }
         : { found: true, target: { kind: "task", task } };
     }
     case "escalation": {
@@ -495,13 +493,13 @@ export function resolveDevhubLink(
           ? undefined
           : places.tasks.find((one) => one.id === escalation.taskId);
       return escalation === undefined || task === undefined
-        ? { found: false, why: "そのエスカレーションはありません" }
+        ? { found: false, reason: "そのエスカレーションはありません" }
         : { found: true, target: { kind: "escalation", escalation, task } };
     }
     case "orchestrator":
       return places.orchestrator
         ? { found: true, target: { kind: "orchestrator" } }
-        : { found: false, why: "Orchestrator の行がありません" };
+        : { found: false, reason: "Orchestrator の行がありません" };
     case "session":
       return { found: true, target: link };
   }
@@ -537,10 +535,10 @@ export function linkToTarget(target: ResolvedLink): DevhubLink {
 }
 
 /** What a place is called, as its chip names it: a Markdown link's text. */
-export function targetName(target: ResolvedLink): string {
+export function linkTargetName(target: ResolvedLink): string {
   switch (target.kind) {
     case "agent":
-      return target.agent.displayName;
+      return target.agent.name;
     case "workspace":
       return target.workspace.label;
     case "file":
@@ -548,7 +546,7 @@ export function targetName(target: ResolvedLink): string {
     case "task":
       return `%${String(target.task.id)} ${target.task.title}`;
     case "escalation":
-      return `!${String(target.escalation.id)} ${target.escalation.title}`;
+      return `${escalationRef(target.escalation.id)} ${target.escalation.title}`;
     case "orchestrator":
       return "Orchestrator";
     case "session":

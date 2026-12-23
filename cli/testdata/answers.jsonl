@@ -1,0 +1,10 @@
+{"held":true}
+{"ok":false,"message":"DevHub が動いていません。"}
+{"ok":true,"message":"opened /work/a.ts"}
+{"ok":true,"message":"","data":{"text":"from the Mac"}}
+{"ok":true,"message":"1 agent","data":{"agents":["A1"]},"json":true}
+{"ok":false,"message":"no such verb","usage":true}
+{"ok":false,"message":"text is piped in","stdin":true}
+{"ok":false,"message":"files","files":["/srv/app/shot.png"]}
+{"ok":true,"message":"opened /work/a.ts","waiting":true}
+{"ok":true,"message":"DevHub is starting.","starting":true}

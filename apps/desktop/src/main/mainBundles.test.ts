@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
-import { makeTempDir } from "../model/testTemp.js";
+import { makeTempDir } from "../model/temp.testKit.js";
 
 // The build of the Node-side bundles (`scripts/build-main-bundles.mjs`) and
 // the stacks of the processes that run them (`scripts/sourceMappedStacks.mjs`).

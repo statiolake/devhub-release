@@ -4,12 +4,13 @@
  * keys that say there is no server until their tasks land.
  */
 
-import { VIM_DISPLACED_ENTRIES } from "./testing/vimKeys";
-import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
+import { VIM_DISPLACED_ENTRIES } from "./vimKeys.testKit";
+import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
-import type { Language, WorkspaceEdit } from "./languageFeatures";
+import type { WorkspaceEdit } from "../../model/languageRequests";
+import type { Language } from "./languageFeatures";
 import { DEADLINE_MS } from "./pending";
-import { FakePending } from "./testing/pending";
+import { FakePending } from "./pending.testKit";
 import { OptionStore } from "./optionStore";
 import { builtinRegistry } from "./builtins";
 import { defineAction } from "./registry";
@@ -20,8 +21,8 @@ import {
   FakeMenu,
   FakeWorkspaceEdits,
   fakeLanguages,
-} from "./testing/languageFeatures";
-import { vim } from "./testing/vim";
+} from "./languageFeatures.testKit";
+import { vim } from "./vim.testKit";
 
 /** An action that notes `ctx.language` (`<F2>`, free in the built-in registry). */
 function languageProbe(): {
@@ -115,6 +116,7 @@ describe("editor.language bound to the page (OptionStore.bind)", () => {
       options.setLayers({
         file: { global: { "editor.language": "rust" }, languages: {} },
         run: { global: {}, languages: {} },
+        runRevision: 0,
       }),
     ).toEqual([
       "settings.toml: editor.language は global の範囲に値を持ちません（持てる範囲: buffer）",
@@ -242,17 +244,54 @@ describe("<C-y> and <C-e> and the completion menu", () => {
 });
 
 describe("the LSP keys until their tasks land", () => {
-  const said = (keys: string, features?: FakeLanguageFeatures) => {
+  const said = (keys: string, features = new FakeLanguageFeatures()) => {
     const v = vim("|ab", {
       // `<C-w>]` as Vim has it: the Editor does not bind it.
       entries: VIM_WINDOW_ENTRIES,
       options: { "editor.language": "rust" },
-      language: features ? { features } : {},
+      language: { features },
     }).keys(keys);
     return v.engine.message?.text;
   };
 
-  it("say there is no language server for the feature", () => {
+  it("say a server that is still coming, or does not run, before what the others offer", () => {
+    const features = new FakeLanguageFeatures();
+    features.away = {
+      coming: ["rust-analyzer"],
+      down: ["other"],
+      untrusted: [],
+    };
+    expect(said("K", features)).toBe(
+      "E: 言語サーバー rust-analyzer を起動しています。起動してから、もう一度実行してください",
+    );
+    features.away = { coming: [""], down: [], untrusted: [] };
+    expect(said("K", features)).toBe(
+      "E: 言語サーバーを起動しています。起動してから、もう一度実行してください",
+    );
+    features.away = {
+      coming: [],
+      down: ["rust-analyzer", "other"],
+      untrusted: [],
+    };
+    expect(said("K", features)).toBe(
+      "E: 言語サーバー rust-analyzer、other が動いていません。理由は :lsp info で確認できます",
+    );
+  });
+
+  it("say that the servers wait for the folder's trust, and the press that gives it", () => {
+    const features = new FakeLanguageFeatures();
+    features.away = {
+      coming: ["other"],
+      down: [],
+      untrusted: ["rust-analyzer"],
+    };
+    const says =
+      "フォルダを信頼していないため、言語サーバー rust-analyzer を起動していません。ステータスバーの「未信頼」を押して信頼すると、すぐに起動します";
+    for (const keys of ["K", "gd", "<C-]>"])
+      expect(said(keys, features)).toBe(`E: ${says}`);
+  });
+
+  it("say no server of the language offers the feature", () => {
     expect(said("K")).toBe(
       "E: rust の言語サーバーはどれもホバーを提供していません",
     );
@@ -294,14 +333,26 @@ describe("the LSP keys until their tasks land", () => {
     );
   });
 
+  it("say the language has no server, and the line that adds one, for every feature alike", () => {
+    for (const keys of ["K", "gd", "gr", "]d", "a<C-n>"])
+      expect(
+        vim("|ab", { options: { "editor.language": "rust" } }).keys(keys).engine
+          .message?.text,
+      ).toBe(
+        "E: rust の言語サーバーが設定されていません。:lsp add で追加できます",
+      );
+  });
+
   it("insert <C-s> does nothing without a server", () => {
     vim("|a").keys("i<C-s>b<Esc>").is("|ba");
   });
 
   it("DevHub's own keys reach the same commands", () => {
     const own = (keys: string) =>
-      vim("|ab", { options: { "editor.language": "rust" } }).keys(keys).engine
-        .message?.text;
+      vim("|ab", {
+        options: { "editor.language": "rust" },
+        language: { features: new FakeLanguageFeatures() },
+      }).keys(keys).engine.message?.text;
     const none = (what: string) =>
       `E: rust の言語サーバーはどれも${what}を提供していません`;
     expect(own("gh")).toBe(none("ホバー"));
@@ -354,7 +405,7 @@ describe("the fake LanguageFeatures", () => {
   });
 });
 
-describe("ctx.edits (LS6's seam)", () => {
+describe("ctx.edits", () => {
   /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `gR` will. */
   function editProbe(pending: FakePending<WorkspaceEdit>) {
     return defineAction({

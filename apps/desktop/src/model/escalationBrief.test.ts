@@ -1,13 +1,19 @@
+import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   bareReferences,
+  cardFactsLine,
   CONCERNS_HEAD,
   concernsBlock,
   stepFactsLine,
   screeningConcerns,
   urlsIn,
 } from "./escalationBrief.js";
-import { pendingSteps, type WorkflowState } from "./projectWorkflow.js";
+import {
+  moveHeldBy,
+  pendingSteps,
+  type WorkflowState,
+} from "./projectWorkflow.js";
 
 const plain = {
   title: "本番の API キーを入れてほしい",
@@ -39,6 +45,18 @@ describe("the pre-checks: suspicions put to the screener, never a refusal", () =
     expect(bareReferences("PR 12", ["devhub:escalation/12"])).toEqual([
       "PR 12",
     ]);
+  });
+
+  it("takes a count for no reference, and no link at all for no finding", () => {
+    expect(bareReferences("Issue 3 件と PR 12件、PR 2 つ", [])).toEqual([]);
+    expect(bareReferences("Issue 3 の件", [])).toEqual(["Issue 3"]);
+    expect(
+      screeningConcerns({
+        ...plain,
+        title: "検索が遅い件の Issue を起票してよいか",
+        body: "example/app に「検索が 3 秒かかる」という題で起票したい。",
+      }),
+    ).toEqual([]);
   });
 
   it("asks about words that point outside the report, in its title or body, one line each", () => {
@@ -77,12 +95,12 @@ describe("the pre-checks: suspicions put to the screener, never a refusal", () =
     expect(concernsBlock([])).toBe("");
   });
 
-  it("puts the lines under the owner's heading", () => {
+  it("puts the lines under its heading", () => {
     expect(concernsBlock(["a", "b"])).toBe(`${CONCERNS_HEAD}\n- a\n- b`);
   });
 });
 
-// statiolake/project-items#349: a plain question on a task with steps not
+// A plain question on a task with steps not
 // proceeded is shown what they gate, to be sent back to ask with --step.
 describe("the steps not proceeded, put to whoever screens a plain question", () => {
   const states: WorkflowState[] = [
@@ -98,14 +116,28 @@ describe("the steps not proceeded, put to whoever screens a plain question", () 
       { step: "review", gates: "leave", state: "work" },
       { step: "deliverable", gates: "enter", state: "publish" },
     ]);
-    expect(stepFactsLine(4, { kind: "pending", pending })).toMatch(
+    expect(stepFactsLine(taskId(4), { kind: "pending", pending })).toMatch(
       /「review」\(今の状態「work」から出る\)、「deliverable」\(状態「publish」に入る\)[^]*escalation new --task 4 --step/u,
     );
     expect(pendingSteps(states, here, () => true)).toEqual([]);
     expect(pendingSteps(states, { kind: "notRead" }, () => false)).toEqual([]);
   });
 
-  // statiolake/project-items#375: told nothing, the screener asked for
+  it("holds a move by the entry's step first, then by the exit of where it is; one not read holds the entry alone", () => {
+    const none = () => false;
+    const enter = { step: "deliverable", gates: "enter", state: "publish" };
+    expect(moveHeldBy(states, here, none, "publish")).toEqual(enter);
+    expect(moveHeldBy(states, { kind: "notRead" }, none, "publish")).toEqual(
+      enter,
+    );
+    expect(
+      moveHeldBy(states, here, (step) => step === "deliverable", "publish"),
+    ).toEqual({ step: "review", gates: "leave", state: "work" });
+    expect(moveHeldBy(states, here, none, "work")).toBeUndefined();
+    expect(moveHeldBy(states, here, () => true, "publish")).toBeUndefined();
+  });
+
+  // Told nothing, the screener asked for
   // --step on a task with none, round in a circle.
   it("says in every case whether --step may be asked for: never with no step pending", () => {
     for (const facts of [
@@ -113,14 +145,33 @@ describe("the steps not proceeded, put to whoever screens a plain question", () 
       { kind: "proceeded" as const },
       { kind: "unknown" as const, steps: [] },
     ])
-      expect(stepFactsLine(4, facts)).toContain(
+      expect(stepFactsLine(taskId(4), facts)).toContain(
         "--step を付けて上げ直すよう求めてはいけない",
       );
-    expect(stepFactsLine(4, { kind: "none" })).toContain(
+    expect(stepFactsLine(taskId(4), { kind: "none" })).toContain(
       "%4 は工程 (承認の段) のないタスクです",
     );
-    expect(stepFactsLine(4, { kind: "unknown", steps: ["review"] })).toContain(
-      "「review」",
+    expect(
+      stepFactsLine(taskId(4), { kind: "unknown", steps: ["review"] }),
+    ).toContain("「review」");
+  });
+});
+
+describe("the task's Issue and pull requests, put to whoever screens", () => {
+  it("says which exist and which do not, and that none is asked for", () => {
+    expect(cardFactsLine(taskId(4), { issue: undefined, pulls: [] })).toMatch(
+      /%4 の Issue はありません。PR はまだありません。ないものの URL は[^]*求めてはいけない/u,
+    );
+    expect(
+      cardFactsLine(taskId(4), {
+        issue: "https://github.com/example/app/issues/7",
+        pulls: [
+          "https://github.com/example/app/pull/8",
+          "https://github.com/example/app/pull/9",
+        ],
+      }),
+    ).toContain(
+      "Issue は https://github.com/example/app/issues/7。PR は https://github.com/example/app/pull/8、https://github.com/example/app/pull/9。",
     );
   });
 });

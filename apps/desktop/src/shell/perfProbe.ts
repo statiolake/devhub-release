@@ -6,7 +6,7 @@
  * code that the bundler drops. A build made with it calls whatever a
  * measurement harness put at `globalThis.__devhubPerf` over the DevTools
  * protocol — the moment a terminal's output has been parsed, for an
- * input-to-paint figure (docs/process-model.md, "How it was measured").
+ * input-to-paint figure (docs/process-model.md, "Measuring").
  * Nothing in DevHub defines that function, so even a probe build does nothing
  * until a harness asks.
  */

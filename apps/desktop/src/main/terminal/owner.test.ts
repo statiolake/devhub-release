@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devhubOwner, OWNER_FILE } from "./owner.js";
-import { isOwnerId } from "./tmux.js";
+import { isOwnerId } from "./owner.js";
 
 describe("this DevHub's owner id", () => {
 	it("is made once and kept: the next launch is the same DevHub", () => {
@@ -35,8 +35,8 @@ describe("this DevHub's owner id", () => {
 		expect(isOwnerId(made)).toBe(true);
 		expect(said).toHaveLength(1);
 		expect(said[0]).toMatch(/left running, as another DevHub's/);
-		expect(readdirSync(dir).some((name) => name.includes(".unread-"))).toBe(
-			true,
+		expect(readFileSync(join(dir, `${OWNER_FILE}.corrupt`), "utf8")).toBe(
+			"not an id\n",
 		);
 	});
 });

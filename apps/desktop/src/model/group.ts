@@ -24,7 +24,9 @@
  *   most its addressees plus the budget, unless the person continues.
  */
 
+import type { DistributiveOmit } from "./distributiveOmit.js";
 import { injected } from "./injectedTexts.js";
+import { Refusal } from "./refusal.js";
 
 /** One member of a group. */
 export interface GroupMember {
@@ -151,7 +153,11 @@ export type GroupInput =
       readonly words: string | undefined;
     }
   /** The floor's turn failed: never taken, dropped, interrupted, failed. */
-  | { readonly kind: "failed"; readonly agentId: string; readonly why: string }
+  | {
+      readonly kind: "failed";
+      readonly agentId: string;
+      readonly reason: string;
+    }
   /** The person skips the member the floor waits on. */
   | { readonly kind: "skip" }
   | { readonly kind: "continue"; readonly by: number }
@@ -162,7 +168,11 @@ export type GroupInput =
       readonly handle: string;
       readonly cli: string;
     }
-  | { readonly kind: "leave"; readonly agentId: string; readonly why: string }
+  | {
+      readonly kind: "leave";
+      readonly agentId: string;
+      readonly reason: string;
+    }
   | {
       readonly kind: "rename";
       readonly agentId: string;
@@ -185,7 +195,7 @@ export interface GroupStep {
 }
 
 /** A step refused: nothing changed; `message` says why. */
-export class GroupRefused extends Error {
+export class GroupRefused extends Refusal {
   override readonly name = "GroupRefused";
 }
 
@@ -242,6 +252,16 @@ export function mentionsIn(
       agentIds.push(member.agentId);
   }
   return { agentIds, unknown };
+}
+
+/** The mention (`mentionsIn`) being typed at `caret`, if any: where it starts and what is typed. */
+export function mentionBeingTyped(
+  text: string,
+  caret: number,
+): { readonly start: number; readonly typed: string } | undefined {
+  const match = /(?:^|\s)@([^\s@]*)$/u.exec(text.slice(0, caret));
+  if (match === null) return undefined;
+  return { start: caret - match[1]!.length - 1, typed: match[1]! };
 }
 
 /** Whose 発言, or the person's message, an entry is, as one line's speaker. */
@@ -401,7 +421,7 @@ class Run {
       case "answered":
         return this.answered(input.agentId, input.words);
       case "failed":
-        return this.failed(input.agentId, input.why);
+        return this.failed(input.agentId, input.reason);
       case "skip":
         return this.skip();
       case "continue":
@@ -411,7 +431,7 @@ class Run {
       case "join":
         return this.join(input.agentId, input.handle, input.cli);
       case "leave":
-        return this.leave(input.agentId, input.why);
+        return this.leave(input.agentId, input.reason);
       case "rename":
         return this.rename(input.agentId, input.handle);
       case "note":
@@ -776,23 +796,4 @@ class Run {
       },
     };
   }
-}
-
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
-  ? Omit<T, K>
-  : never;
-
-/** The member answering now, or the next one due, by handle; for the page and `group show`. */
-export function groupTurns(state: GroupState): {
-  readonly floor: string | undefined;
-  readonly queue: readonly string[];
-  readonly held: readonly string[];
-} {
-  const handle = (agentId: string) =>
-    state.members.find((one) => one.agentId === agentId)?.handle ?? agentId;
-  return {
-    floor: state.floor === undefined ? undefined : handle(state.floor.agentId),
-    queue: state.queue.map((due) => handle(due.agentId)),
-    held: state.held.map((one) => `${one.by} → ${handle(one.agentId)}`),
-  };
 }

@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { loadPage } from "../harness/page.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow } = require("electron");
@@ -46,12 +47,8 @@ function updates() {
   ].map((m) => ({ update: Number(m[1]), rects: Number(m[2]), bounds: m[3] }));
 }
 
-async function settled(window) {
-  await window.webContents.executeJavaScript(
-    `new Promise((resolve) => { const wait = () => document.body.dataset.ready ? setTimeout(resolve, 300) : setTimeout(wait, 20); wait(); })`,
-  );
-  await sleep(500);
-}
+/** How long the page and Electron's regions take to settle. */
+const SETTLE_MS = 800;
 
 /** A name far longer than the bar: cut with an ellipsis in its room. */
 const CUT = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12)}— devhub — DevHub`;
@@ -59,10 +56,12 @@ const CUT = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12)}�
 /** The band's region with every list at its top, and again scrolled. */
 async function check(window, chrome, title) {
   window.setContentSize(1000, 600);
-  await window.loadFile(PAGE, {
-    query: title === undefined ? { chrome } : { chrome, title },
-  });
-  await settled(window);
+  await loadPage(
+    window,
+    PAGE,
+    { query: title === undefined ? { chrome } : { chrome, title } },
+    SETTLE_MS,
+  );
   const sidebar = await window.webContents.executeJavaScript(
     `document.querySelector('.region[data-region="sidebar"]').getBoundingClientRect().width`,
   );
@@ -84,7 +83,7 @@ async function check(window, chrome, title) {
   // And the page laid out again, as a move to another display does, so the
   // renderer sends its regions again in the scrolled state.
   window.setContentSize(1040, 600);
-  await settled(window);
+  await sleep(SETTLE_MS);
   const after = updates().at(-1);
   assert.ok(
     after.update > before.update,

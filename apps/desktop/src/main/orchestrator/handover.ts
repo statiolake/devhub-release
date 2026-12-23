@@ -8,7 +8,7 @@
  *
  * - **A send** was written into the agent's conversation at a receipt (the
  *   conversation's `written` after it, `WriteReceipt`). It is held until
- *   the agent's facts reach it (`LiveAgent.written`): from there its status
+ *   the agent's facts reach it (`AgentInjection.written`): from there its status
  *   and `sending` say whether it works — the turn the words opened runs
  *   until the CLI ends it. Read off the same reading as the status, so a
  *   pass between the write and the next reading never reads the idle
@@ -27,6 +27,7 @@
  * A run held here still counts against the limit, and a start or resume
  * held here is still in flight.
  */
+import type { TaskId } from "../../model/orchestrationIds.js";
 import type { MemberRunKind } from "./runBackground.js";
 
 /** How long a start or resume handed over may go unseen at work before it is released anyway. */
@@ -40,24 +41,24 @@ export interface WriteAt {
 
 export interface HandoverPorts {
 	/** Whether a task is open: a run of one done or gone is released. */
-	readonly open: (task: number) => boolean;
+	readonly open: (task: TaskId) => boolean;
 	readonly now: () => number;
 	/** The open agents' facts now: whether `agent` is open, and its `written`. */
 	readonly written: (agent: string) => number | undefined;
 	/** Whether an agent of task `task` is at work now, or asks the person. */
-	readonly started: (task: number) => boolean;
-	readonly log?: (line: string) => void;
+	readonly started: (task: TaskId) => boolean;
+	readonly log: (line: string) => void;
 	/**
 	 * A start or resume handed over whose agent was never seen at work in
 	 * `HANDOVER_MS` was released: said as a failed start, not only logged,
 	 * when no agent of the task is there (one bound and at rest is the
 	 * loop's to nag).
 	 */
-	readonly lapsed?: (task: number, label: string, waited: number) => void;
+	readonly lapsed: (task: TaskId, label: string, waited: number) => void;
 }
 
 interface Handed {
-	readonly task: number;
+	readonly task: TaskId;
 	readonly label: string;
 	readonly kind: MemberRunKind;
 	/** When the agent took the words. */
@@ -75,7 +76,7 @@ export class Handovers {
 	 * The agent took a run's words now: held until its facts read them. A
 	 * send with nowhere to read it back (typed into a terminal) is not held.
 	 */
-	hold(task: number, label: string, kind: MemberRunKind, to?: WriteAt): void {
+	hold(task: TaskId, label: string, kind: MemberRunKind, to?: WriteAt): void {
 		if (kind === "send" && to === undefined) return;
 		this.#held.push({
 			task,
@@ -87,12 +88,12 @@ export class Handovers {
 	}
 
 	/** The tasks a run of which is held. */
-	tasks(): readonly number[] {
+	tasks(): readonly TaskId[] {
 		return this.#held.map((one) => one.task);
 	}
 
 	/** The start or resume of `task` held, by its label; undefined: none. */
-	startOf(task: number): string | undefined {
+	startOf(task: TaskId): string | undefined {
 		return this.#held.find((one) => one.task === task && one.kind === "start")
 			?.label;
 	}
@@ -103,7 +104,7 @@ export class Handovers {
 		if (run.to === undefined) return this.ports.started(run.task);
 		const written = this.ports.written(run.to.agent);
 		if (written === undefined) {
-			this.ports.log?.(
+			this.ports.log(
 				`[run.start] %${String(run.task)}: ${run.label}: its agent went before its facts read the words: released`,
 			);
 			return true;
@@ -125,10 +126,10 @@ export class Handovers {
 			this.#held.splice(this.#held.indexOf(run), 1);
 			released = true;
 			if (over) continue;
-			this.ports.log?.(
+			this.ports.log(
 				`[run.start] %${String(run.task)}: ${run.label}: handed over ${String(Math.round((now - run.at) / 1000))}s ago and its agent never seen at work: released`,
 			);
-			this.ports.lapsed?.(run.task, run.label, now - run.at);
+			this.ports.lapsed(run.task, run.label, now - run.at);
 		}
 		return released;
 	}

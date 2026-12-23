@@ -7,13 +7,15 @@
  * Pure (no `node:`): a `machine` or `toolchain` part's process uses it over
  * Node IPC (`runner.ts`), and a `ui` part's Worker over its port.
  *
- * The wire form is `API_MEMBERS`' (`extensionManifest.ts`): a member's
+ * The wire form is `API_MEMBERS`' (`model/extensions/apiMembers.ts`): a member's
  * arguments in order, as JSON; a Workspace's members carry the Workspace's
  * id first, a page's the page's, a list buffer's its own; a `Uint8Array` is
  * base64; a callback is the subscription. An answer of `null` is
  * `undefined` for the members whose result may be absent.
  */
 
+import { failureText } from "../../model/failure.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import type {
   ActionItem,
   Disposable,
@@ -32,16 +34,10 @@ import type {
   WorkspaceInfo,
 } from "../../../../../packages/extension-api/devhub.js";
 import type { PartInit } from "../../ipc/extensionBroker.js";
-import {
-  RPC_ERRORS,
-  RpcError,
-  type JsonValue,
-} from "../../ipc/extensionHost.js";
-import {
-  BROKER_MESSAGES,
-  isCapability,
-  type PartSettingsWire,
-} from "../../ipc/extensionManifest.js";
+import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
+import { BROKER_MESSAGES } from "../../model/extensions/apiMembers.js";
+import { isCapability } from "../../model/extensions/capabilities.js";
+import type { PartSettingsWire } from "../../model/extensions/extensionSettings.js";
 import { PermissionError } from "./api.js";
 
 /** How a part's context reaches the broker. */
@@ -240,7 +236,7 @@ export class PartContext {
       this.#subscriptions.delete(id);
       const error = partError(failure);
       this.#notify("log.error", [
-        `${member} was refused: ${error instanceof Error ? error.message : String(error)}`,
+        `${member} was refused: ${failureText(error)}`,
       ]);
     });
     return {
@@ -351,8 +347,8 @@ export class PartContext {
           await this.#call("workspace.terminal.run", [id, argv, options]);
         },
       },
-      attachContainer: async (ref, folder) => {
-        await this.#call("workspace.attachContainer", [id, ref, folder]);
+      attachContainer: async (ref) => {
+        await this.#call("workspace.attachContainer", [id, ref]);
       },
     };
   }
@@ -520,6 +516,7 @@ export class PartContext {
         send: async (agent, text) => {
           await this.#call("agents.send", [agent, text]);
         },
+        onDidChange: (fn) => this.#subscribe("agents.onDidChange", [], fn),
       },
       links: {
         handleFile: (fn) => this.#subscribe("links.handleFile", [], fn),

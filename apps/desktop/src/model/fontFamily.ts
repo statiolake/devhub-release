@@ -44,4 +44,4 @@ export function isValidFontFamily(value: string): boolean {
  * It is a sentence rather than a code because the only reason to show it is
  * that someone typed a value and needs to know what would be accepted instead.
  */
-export const FONT_FAMILY_RULE = `A font family is a CSS font-family value: a name such as Menlo, a name with spaces such as SF Mono, a quoted name such as "Fira Code", or a comma-separated list of them. It cannot be empty, cannot contain control characters, and is at most ${String(MAX_FONT_FAMILY_LENGTH)} characters.`;
+export const FONT_FAMILY_RULE = `フォントは CSS の font-family の値で書きます: 名前（Menlo、SF Mono、"Fira Code"）か、それをカンマで区切ったもの。空にはできず、制御文字は使えず、${String(MAX_FONT_FAMILY_LENGTH)} 文字までです。`;

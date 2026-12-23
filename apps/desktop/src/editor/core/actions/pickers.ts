@@ -1,6 +1,6 @@
 /**
- * The page's pickers, opened from normal mode (`docs/editor.md` "Pickers";
- * `page/picker/pickers.ts` draws them): files, live grep, the buffers, and
+ * The page's pickers, opened from normal mode (drawn by
+ * `page/picker/pickers.ts`): files, live grep, the buffers, and
  * the last picker again, as it was closed. With no pickers (a command
  * line, a page's code view) the command says so.
  *
@@ -16,7 +16,8 @@
 
 import type { ChangeContext } from "../context";
 import type { PickerKind } from "../languageFeatures";
-import { defineAction, offMac, onMac } from "../registry";
+import { offMac, onMac } from "../entryKeys";
+import { defineAction } from "../registry";
 
 const opener = (
   id: string,
@@ -31,6 +32,7 @@ const opener = (
     title,
     english,
     keys: [onMac(mac), offMac(pc)],
+    apart: true,
     run(ctx: ChangeContext) {
       if (!ctx.pickers.open(kind)) ctx.error("E: ここではピッカーを開けません");
     },

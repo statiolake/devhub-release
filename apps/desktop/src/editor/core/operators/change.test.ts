@@ -1,12 +1,11 @@
 /**
- * `c` (`:help c`). Ported from devhubVim's "operators with motions and
- * counts" (the `c` parts). `cw` as `ce` is M2's (`ctx.operator`); the
- * stand-in `w` here is a plain exclusive one.
+ * `c` (`:help c`), with motions and counts. `cw` as `ce` is the word motion's
+ * own (`ctx.operator`); the stand-in `w` here is a plain exclusive one.
  */
 
 import { describe, expect, it } from "vitest";
 import { defineMotion } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 import type { Pos, RegisterValue } from "../types";
 
 const char = (...values: string[][]): RegisterValue => ({
@@ -93,8 +92,17 @@ describe("c with motions and counts", () => {
     vim("  |a\nb\n    ‖c").keys("SX<Esc>").is("  |X\nb\n    ‖X");
   });
 
-  it("ci{ over whole lines is charwise: no indent kept", () => {
-    vim("if {\n  a;\n  |b;\n}").keys("ci{Z<Esc>").is("if {\n|Z\n}");
+  it("ci{ over whole lines keeps the first one's indent", () => {
+    vim("if {\n  a;\n    |b;\n}").keys("ci{Z<Esc>").is("if {\n  |Z\n}");
+  });
+
+  it("s and cl on an empty line, and ch at a line start, insert", () => {
+    vim("a\n|\nb").keys("sx<Esc>").is("a\n|x\nb");
+    vim("a\n|\nb").keys("clx<Esc>").is("a\n|x\nb");
+    const v = vim("|ab").keys("ylchx<Esc>");
+    v.is("|xab");
+    expect(v.register('"')).toEqual({ type: "char", values: [["a"]] });
+    expect(v.register("-")).toBeUndefined();
   });
 
   it("indent edge cases: empty, blank-only, tabs", () => {

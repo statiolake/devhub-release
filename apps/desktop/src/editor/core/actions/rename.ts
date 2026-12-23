@@ -1,5 +1,5 @@
 /**
- * `grn`: rename the symbol at the primary cursor (`docs/editor-extensions.md`
+ * `rename`: rename the symbol at the primary cursor (`docs/language-servers.md`
  * "Features, keys and how each is drawn").
  *
  * With `prepareRename` the server says whether the position can be renamed
@@ -10,30 +10,12 @@
  * command's undo step (`ctx.edits`). A server's error is the command's.
  */
 
+import { nameAt } from "../../../model/nameAt";
 import type { ChangeContext } from "../context";
 import { noLanguageServer } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 import type { Pos } from "../types";
-
-/** The word (letters, digits, `_`) the position is in or at the start of. */
-function wordAt(line: string, column: number): string | undefined {
-  const word = /[\p{L}\p{N}_]/u;
-  const chars = [...line];
-  // `column` is UTF-16; walk to the index of the character at it.
-  let index = 0;
-  let unit = 0;
-  while (index < chars.length && unit + chars[index].length <= column - 1) {
-    unit += chars[index].length;
-    index++;
-  }
-  if (index >= chars.length || !word.test(chars[index])) return undefined;
-  let start = index;
-  let end = index;
-  while (start > 0 && word.test(chars[start - 1])) start--;
-  while (end < chars.length && word.test(chars[end])) end++;
-  return chars.slice(start, end).join("");
-}
 
 function askName(ctx: ChangeContext, pos: Pos, placeholder: string): void {
   const typing = ctx.prompts.input({
@@ -70,20 +52,20 @@ export const rename = defineAction({
   keys: ["gR"],
   run(ctx) {
     if (!ctx.features.provides("rename")) {
-      ctx.error(noLanguageServer(ctx.language.id, "rename"));
+      ctx.error(noLanguageServer(ctx, "rename"));
       return;
     }
     const pos = ctx.cursors.cursors[ctx.cursors.primary].head;
     if (!ctx.features.provides("prepareRename")) {
-      const word = wordAt(
+      const word = nameAt(
         ctx.buffer.getLineContent(pos.lineNumber),
-        pos.column,
+        pos.column - 1,
       );
       if (word === undefined) {
         ctx.error("E: カーソル位置に名前を変更する単語がありません");
         return;
       }
-      askName(ctx, pos, word);
+      askName(ctx, pos, word.text);
       return;
     }
     const preparing = ctx.features.request("prepareRename", { pos });

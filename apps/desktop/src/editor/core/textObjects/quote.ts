@@ -5,15 +5,15 @@
  * of the line to tell the opening from the closing one. Elsewhere the
  * object is the quote before the cursor and the next one (or, with no quote
  * before, the first two after). `i` leaves out the quotes, but `2i` takes
- * them (and no blanks); `a` takes the blanks after the closing quote, or
+ * them (and no blanks), as `i` does once their inside is selected (`vi"i"`); `a` takes the blanks after the closing quote, or
  * before the opening one when none follow.
  */
 
 import type { TypedRange } from "../context";
-import { quoteescape } from "../options/t2";
+import { quoteescape } from "../options/quoteescape";
 import { defineTextObject } from "../registry";
-
-const isBlank = (c: string | undefined) => c === " " || c === "\t";
+import { isBlank } from "../text";
+import { order, type Cursor } from "../types";
 
 /** The next unescaped `quote` at or after `from`, or -1. An escape character skips the next one. */
 function nextQuote(
@@ -72,6 +72,23 @@ function findPair(
   return close < 0 ? undefined : [open, close];
 }
 
+/** Whether the selection is exactly `from`..`to` (exclusive) of the line. */
+function selected(
+  { anchor, head }: Cursor,
+  lineNumber: number,
+  from: number,
+  to: number,
+): boolean {
+  const [a, b] = order(anchor, head);
+  return (
+    a.lineNumber === lineNumber &&
+    b.lineNumber === lineNumber &&
+    b.column > a.column &&
+    a.column === from + 1 &&
+    b.column === to
+  );
+}
+
 function defineQuote(id: string, quote: string) {
   return defineTextObject({
     id,
@@ -84,7 +101,7 @@ function defineQuote(id: string, quote: string) {
       let [start, end] = pair; // the quotes' indices
       end += 1; // exclusive, after the closing quote
       if (kind === "inner") {
-        if (count < 2) {
+        if (count < 2 && !selected(cursor, lineNumber, start + 1, end - 1)) {
           start += 1;
           end -= 1;
         }

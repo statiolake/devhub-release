@@ -1,23 +1,36 @@
 /**
  * What an extension keeps (`ctx.storage`, `workspace.storage`;
- * `docs/editor-extensions.md`, "The API"): main's, on this Mac,
+ * `docs/extensions.md`, "The API"): main's, on this Mac,
  * `<userData>/extensions/storage/<owner>__<repo>.json`. One file per
  * extension: its DevHub-wide keys and, per Workspace (its folder on its
  * machine, so a container attached or not is the same Workspace), its own.
  *
  * - Values are JSON, at most `MAX_VALUE_BYTES` serialized; a key is a
  *   non-empty string. Setting `undefined` removes the key.
- * - A write is atomic (staged beside, renamed) and writes of one file run
- *   one after another. A file that cannot be read or parsed is an error
- *   said with its path, never an empty store: the next write would
- *   otherwise destroy what the person may still repair.
+ * - A write replaces the file whole, off main's thread, and "set" means on
+ *   disk (`storage/coalescedFile.ts`): sets made at once share a write. A
+ *   file that cannot be read or parsed is an error said with its path, never
+ *   an empty store: the next write would otherwise destroy what the person
+ *   may still repair.
  * - It is the extension's: `forget` does not touch it. A secret is never
  *   kept here (`secrets.ts`).
  */
 
-import { promises as fs } from "node:fs";
+import {
+	machineIdOf,
+	isMachineId,
+	machinePlace,
+} from "../../model/machineId.js";
+import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import { join } from "node:path";
-import type { JsonValue } from "../../ipc/extensionHost.js";
+import { CoalescedFile } from "../storage/coalescedFile.js";
+import {
+	JsonShapeRefused,
+	readJsonFileAsync,
+	refuseNewer,
+} from "../storage/jsonFile.js";
+import { Refusal } from "../../model/refusal.js";
 
 export const MAX_VALUE_BYTES = 1024 * 1024;
 const MAX_KEY_LENGTH = 256;
@@ -30,32 +43,24 @@ interface Stored {
 
 /** A Workspace as its storage names it: the folder on its machine. */
 export function workspaceKey(
-	machine:
-		| { readonly kind: "local" }
-		| { readonly kind: "ssh"; readonly host: string },
+	machine: WorkspaceInfo["machine"],
 	folder: string,
 ): string {
-	return `${machine.kind === "local" ? "local" : `ssh:${machine.host}`}\u0000${folder}`;
+	return `${machineIdOf(machine)}\u0000${folder}`;
 }
 
 /** `workspaceKey`'s machine and folder again. */
 export function parseWorkspaceKey(key: string): {
-	readonly machine:
-		| { readonly kind: "local" }
-		| { readonly kind: "ssh"; readonly host: string };
+	readonly machine: WorkspaceInfo["machine"];
 	readonly folder: string;
 } {
 	const cut = key.indexOf("\u0000");
 	const machine = cut < 0 ? "" : key.slice(0, cut);
 	const folder = key.slice(cut + 1);
-	if (cut < 0 || folder === "") {
+	if (!isMachineId(machine) || folder === "") {
 		throw new Error(`${JSON.stringify(key)} is not a Workspace's storage key`);
 	}
-	if (machine === "local") return { machine: { kind: "local" }, folder };
-	if (machine.startsWith("ssh:") && machine.length > 4) {
-		return { machine: { kind: "ssh", host: machine.slice(4) }, folder };
-	}
-	throw new Error(`${JSON.stringify(key)} is not a Workspace's storage key`);
+	return { machine: machinePlace(machine), folder };
 }
 
 function checkKey(key: unknown): asserts key is string {
@@ -73,10 +78,22 @@ export type StorageSetListener = (
 	key: string,
 ) => void;
 
+/** An extension's store, and the file that follows it. */
+interface Kept {
+	readonly stored: Stored;
+	readonly file: CoalescedFile;
+}
+
+function decodeStored(value: unknown): Stored {
+	refuseNewer(value, 1);
+	if ((value as Partial<Stored> | null)?.version !== 1)
+		throw new JsonShapeRefused("not version 1");
+	return value as Stored;
+}
+
 export class ExtensionStorage {
 	readonly #root: string;
-	readonly #cache = new Map<string, Promise<Stored>>();
-	readonly #writing = new Map<string, Promise<void>>();
+	readonly #cache = new Map<string, Promise<Kept>>();
 	readonly #didSet: StorageSetListener | undefined;
 
 	/** `didSet` hears each key written, once it is on disk. */
@@ -89,29 +106,26 @@ export class ExtensionStorage {
 		return join(this.#root, `${repository.replace("/", "__")}.json`);
 	}
 
-	#load(repository: string): Promise<Stored> {
+	#load(repository: string): Promise<Kept> {
 		let loaded = this.#cache.get(repository);
 		if (loaded === undefined) {
 			const path = this.#path(repository);
-			loaded = fs.readFile(path, "utf8").then(
-				(text) => {
-					try {
-						const parsed = JSON.parse(text) as Stored;
-						if (parsed.version !== 1) throw new Error("not version 1");
-						return parsed;
-					} catch (failure: unknown) {
-						throw new Error(
-							`${path} cannot be read (${failure instanceof Error ? failure.message : String(failure)}): repair or remove it`,
-						);
-					}
-				},
-				(failure: NodeJS.ErrnoException) => {
-					if (failure.code === "ENOENT") {
-						return { version: 1, global: {}, workspaces: {} } satisfies Stored;
-					}
-					throw new Error(`${path} cannot be read: ${failure.message}`);
-				},
-			);
+			loaded = readJsonFileAsync(path, decodeStored, {
+				refuse: ({ why, shown, todo, shownTodo }) =>
+					new Refusal(
+						`${path} cannot be read (${why}): ${todo}`,
+						`拡張機能のデータ ${path} を読めません（${shown}）。${shownTodo}`,
+					),
+			}).then(({ value }) => {
+				const stored = value ?? { version: 1, global: {}, workspaces: {} };
+				return {
+					stored,
+					file: new CoalescedFile(
+						path,
+						() => `${JSON.stringify(stored, null, "\t")}\n`,
+					),
+				};
+			});
 			// A failure is not kept: the next ask reads again.
 			loaded.catch(() => this.#cache.delete(repository));
 			this.#cache.set(repository, loaded);
@@ -126,7 +140,7 @@ export class ExtensionStorage {
 		key: unknown,
 	): Promise<JsonValue | undefined> {
 		checkKey(key);
-		const stored = await this.#load(repository);
+		const { stored } = await this.#load(repository);
 		const scope =
 			workspace === undefined ? stored.global : stored.workspaces[workspace];
 		return scope !== undefined && Object.hasOwn(scope, key)
@@ -149,7 +163,7 @@ export class ExtensionStorage {
 				`storage keeps at most ${String(MAX_VALUE_BYTES)} bytes a value; ${key} is larger`,
 			);
 		}
-		const stored = await this.#load(repository);
+		const { stored, file } = await this.#load(repository);
 		const scope =
 			workspace === undefined
 				? stored.global
@@ -159,12 +173,8 @@ export class ExtensionStorage {
 		if (workspace !== undefined && Object.keys(scope).length === 0) {
 			delete stored.workspaces[workspace];
 		}
-		const previous = this.#writing.get(repository) ?? Promise.resolve();
-		const next = previous
-			.catch(() => undefined)
-			.then(() => this.#write(repository, stored));
-		this.#writing.set(repository, next);
-		await next;
+		file.changed();
+		await file.written();
 		this.#didSet?.(repository, workspace, key);
 	}
 
@@ -174,17 +184,9 @@ export class ExtensionStorage {
 		key: unknown,
 	): Promise<readonly (readonly [string, JsonValue])[]> {
 		checkKey(key);
-		const stored = await this.#load(repository);
+		const { stored } = await this.#load(repository);
 		return Object.entries(stored.workspaces).flatMap(([workspace, scope]) =>
 			Object.hasOwn(scope, key) ? [[workspace, scope[key]!] as const] : [],
 		);
-	}
-
-	async #write(repository: string, stored: Stored): Promise<void> {
-		const path = this.#path(repository);
-		await fs.mkdir(this.#root, { recursive: true });
-		const staged = `${path}.${String(process.pid)}.new`;
-		await fs.writeFile(staged, `${JSON.stringify(stored, null, "\t")}\n`);
-		await fs.rename(staged, path);
 	}
 }

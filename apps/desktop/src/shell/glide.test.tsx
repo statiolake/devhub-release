@@ -10,7 +10,9 @@
 import { cleanup, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GLIDE_MS, useGlide } from "./glide";
+import { useGlide } from "./glide";
+import { motionMs } from "./motion";
+import { shedMotion, wearMotion } from "./motion.testKit";
 
 /** How often the layout was read: a commit that moves nothing reads none. */
 let reads = 0;
@@ -51,10 +53,12 @@ beforeEach(() => {
     matches: false,
     media: query,
   })) as unknown as typeof window.matchMedia;
+  wearMotion();
 });
 
 afterEach(() => {
   cleanup();
+  shedMotion();
   vi.restoreAllMocks();
 });
 
@@ -132,7 +136,10 @@ describe("useGlide", () => {
     view.rerender(<Board items={["a", "c", "b"]} />);
     const c = animations.find((each) => each.key === "c")!;
     expect(c.frames[0]).toMatchObject({ opacity: 0 });
-    expect(c.options).toMatchObject({ delay: GLIDE_MS, fill: "backwards" });
+    expect(c.options).toMatchObject({
+      delay: motionMs("--motion-slow"),
+      fill: "backwards",
+    });
     // Arriving where nothing moves, it rises in at once.
     animations.length = 0;
     view.rerender(<Board items={["a", "c", "b", "d"]} />);
@@ -140,14 +147,20 @@ describe("useGlide", () => {
     expect(animations[0]!.options).toMatchObject({ delay: 0 });
   });
 
-  it("moves nothing under Reduce Motion", () => {
+  it("moves nothing under Reduce Motion: what arrives only fades in, at once", () => {
     window.matchMedia = ((query: string) => ({
       matches: true,
       media: query,
     })) as unknown as typeof window.matchMedia;
+    wearMotion();
     const view = render(<Board items={["a", "b"]} />);
     view.rerender(<Board items={["b", "a", "c"]} />);
-    expect(animations).toEqual([]);
+    expect(animations.map((each) => each.key)).toEqual(["c"]);
+    expect(animations[0]!.frames[0]).toEqual({
+      opacity: 0,
+      transform: "translateY(0px) scale(1)",
+    });
+    expect(animations[0]!.options).toMatchObject({ delay: 0 });
   });
 
   it("moves things only when its cause changed, and measures nothing else", () => {

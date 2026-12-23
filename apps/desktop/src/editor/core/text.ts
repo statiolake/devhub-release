@@ -1,18 +1,14 @@
 /**
  * Text helpers with no editor state: graphemes, the word classes of
  * `w b e ge iw aw *` by script, screen cells, and the text work of a few
- * commands (CTRL-A, `g?`, `~`; `gq` is `textFormat.ts`). Ported from devhubVim's
- * `common/vimText.ts` and VS Code overlay's `scriptWordBoundaries.ts`
- * (`git show e9f5c8d6^:…`), where the script classes were a switch in VS
- * Code's core; here they are simply the rule.
+ * commands (CTRL-A, `g?`, `~`; `gq` is `textFormat.ts`).
  *
  * Indices here are 0-based UTF-16 offsets into one line's text (a `Pos`'s
  * `column` minus one).
  */
+import { GRAPHEMES } from "../../model/graphemes";
 
 // ---- graphemes --------------------------------------------------------------
-
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export interface Grapheme {
   /** The UTF-16 offset it starts at. */
@@ -22,7 +18,7 @@ export interface Grapheme {
 
 /** The line's graphemes (user-perceived characters), in order. */
 export function graphemes(text: string): Grapheme[] {
-  return [...SEGMENTER.segment(text)].map((s) => ({
+  return [...GRAPHEMES.segment(text)].map((s) => ({
     index: s.index,
     text: s.segment,
   }));
@@ -61,7 +57,7 @@ function holding(text: string, index: number): { start: number; end: number } {
   while (!surelyBreaks(text, from)) from--;
   let to = index + 1;
   while (!surelyBreaks(text, to)) to++;
-  const segment = SEGMENTER.segment(text.slice(from, to)).containing(
+  const segment = GRAPHEMES.segment(text.slice(from, to)).containing(
     index - from,
   );
   if (!segment) return { start: index, end: index + 1 };
@@ -93,6 +89,21 @@ export function previousGrapheme(text: string, index: number): number {
 /** The start of the line's last grapheme; 0 on an empty line. */
 export function lastGraphemeStart(text: string): number {
   return text.length === 0 ? 0 : graphemeStart(text, text.length - 1);
+}
+
+/** The blanks `text` begins with: a line's indent. */
+export function indentOf(text: string): string {
+  return /^[ \t]*/u.exec(text)?.[0] ?? "";
+}
+
+/**
+ * Where the line's first non-blank is, as `^` finds it: the last grapheme of
+ * a line of blanks alone, 0 on an empty one. A blank is a space or a tab; the
+ * full-width space is a character.
+ */
+export function firstNonBlankIndex(text: string): number {
+  const indent = indentOf(text).length;
+  return indent < text.length ? indent : lastGraphemeStart(text);
 }
 
 // ---- word classes by script ------------------------------------------------
@@ -213,7 +224,75 @@ export function isKeywordClass(cls: number): boolean {
   return cls === ScriptClass.Word || cls >= ScriptClass.Hiragana;
 }
 
-export function isBlank(ch: string): boolean {
+/** The keyword under or after `offset` on a line, else the run of non-blanks: the word `*` and `gb` take. */
+export function keywordAt(
+  text: string,
+  offset: number,
+):
+  | {
+      readonly start: number;
+      readonly end: number;
+      readonly text: string;
+      /** It is a keyword, which has an edge a match may be held to (`wordPattern`). */
+      readonly keyword: boolean;
+    }
+  | undefined {
+  const run = (from: number, same: (index: number) => boolean) => {
+    let start = from;
+    let end = from;
+    while (start > 0 && same(start - 1)) start--;
+    while (end < text.length && same(end)) end++;
+    return { start, end, text: text.slice(start, end) };
+  };
+  const classAt = (index: number) => charClassAt(text, index, false);
+  let k = offset;
+  while (k < text.length && !isKeywordClass(classAt(k))) k++;
+  if (k < text.length) {
+    const cls = classAt(k);
+    return { ...run(k, (index) => classAt(index) === cls), keyword: true };
+  }
+  let c = offset;
+  while (c < text.length && isBlank(text[c])) c++;
+  if (c >= text.length) return undefined;
+  return { ...run(c, (index) => !isBlank(text[index])), keyword: false };
+}
+
+export function escapeRegExp(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
+}
+
+/** A regular expression's source for one character of a keyword class. */
+function classSource(cls: number): string {
+  const sourceOf = (one: number) =>
+    CLASSES.find(([, named]) => named === one)?.[0].source ?? "";
+  if (cls !== ScriptClass.Word) return sourceOf(cls);
+  // A letter of a script with a class of its own is that class's.
+  const others = CLASSES.map(([, named]) => named).filter(
+    (named) => named !== cls && isKeywordClass(named),
+  );
+  return `(?:(?!${others.map(sourceOf).join("|")})${sourceOf(cls)})`;
+}
+
+/**
+ * The regular expression that finds `text` as it is; `whole`: as a word of
+ * its own (Vim's `\<text\>`), where the characters beside it are of another
+ * class than its first and its last. ー after hiragana, and a combining
+ * mark, go on with the word before them (`scriptClassAt`).
+ */
+export function wordPattern(text: string, whole: boolean): string {
+  const escaped = escapeRegExp(text);
+  if (!whole) return escaped;
+  const last = charClassAt(text, lastGraphemeStart(text), false);
+  const after = [
+    classSource(last),
+    "\\p{M}",
+    ...(last === ScriptClass.Hiragana ? ["[\\u30fc\\uff70]"] : []),
+  ].join("|");
+  return `(?<!${classSource(charClassAt(text, 0, false))})${escaped}(?!${after})`;
+}
+
+/** A space or a tab (Vim's `VIM_ISWHITE`). */
+export function isBlank(ch: string | undefined): boolean {
   return ch === " " || ch === "\t";
 }
 
@@ -227,6 +306,11 @@ const HALFWIDTH = /^[\uff61-\uff9f]/u;
 /** The cells a grapheme takes on screen in a monospace grid: 2 for East Asian wide and emoji. */
 export function cellWidth(grapheme: string): 1 | 2 {
   return WIDE.test(grapheme) && !HALFWIDTH.test(grapheme) ? 2 : 1;
+}
+
+/** The screen cells of `text` from column 0. */
+export function cellsOf(text: string, tabSize: number): number {
+  return vcolOf(text, text.length, tabSize);
 }
 
 /** The screen column (0-based) where the grapheme at `index` starts: tabs to `tabSize`, wide graphemes two. */
@@ -260,7 +344,9 @@ export function toggleCase(s: string): string {
   let out = "";
   for (const ch of s) {
     const up = ch.toUpperCase();
-    out += ch === up ? ch.toLowerCase() : up;
+    // A letter with no capital of its own (`ß`, whose is `SS`) stays.
+    if (graphemes(up).length > 1) out += ch;
+    else out += ch === up ? ch.toLowerCase() : up;
   }
   return out;
 }
@@ -393,4 +479,12 @@ export function addToNumber(
   }
   const out = (neg ? "-" : "") + s;
   return { start, end: e, text: out, cursor: start + out.length - 1 };
+}
+
+/** `text` with its control characters as Vim shows them: `^X`, a line break `^J`. */
+export function controlsShown(text: string): string {
+  // eslint-disable-next-line no-control-regex -- the control characters are what it shows
+  return text.replace(/[\0-\x1f\x7f]/gu, (c) =>
+    c === "\x7f" ? "^?" : `^${String.fromCharCode(c.charCodeAt(0) + 64)}`,
+  );
 }

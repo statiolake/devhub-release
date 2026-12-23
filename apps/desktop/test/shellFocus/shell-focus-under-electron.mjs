@@ -1,6 +1,6 @@
 /**
  * Where the keyboard is after a press in the Sidebar, in a real window with
- * real focus (statiolake/project-items#160).
+ * real focus.
  *
  * The window is DevHub's own `ShellWindow`, built as it ships; its document
  * is a stand-in (a Sidebar with a row and empty space under it, an Agent with
@@ -17,6 +17,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, ipcMain } = require("electron");
@@ -26,7 +27,6 @@ const PRELOAD = fileURLToPath(new URL("preload.cjs", import.meta.url));
 
 const BASE = {
   titleBar: "hidden",
-  density: "compact",
   sidebar: { width: 248, collapsed: false },
 };
 const ON_AGENT = { ...BASE, surface: { kind: "agent" }, keyboard: "agents" };
@@ -64,21 +64,36 @@ async function main() {
   const { ShellWindow } = await import(
     new URL("main/shell/shellWindow.js", OUT).href
   );
-  const { CHANNELS } = await import(new URL("ipc/contract.js", OUT).href);
-  // The stand-in preload names the contract's channels.
-  assert.equal(CHANNELS.placeKeyboard, "devhub:place-keyboard");
-  assert.equal(CHANNELS.getKeyboardPlacement, "devhub:get-keyboard-placement");
-  assert.equal(CHANNELS.contentFocused, "devhub:content-focused");
-  assert.equal(CHANNELS.documentBatch, "devhub:document-batch");
+  const { PageState } = await import(new URL("main/pageStates.js", OUT).href);
+  const { DOCUMENT_BATCH_CHANNEL, WINDOW_CALLS } = await import(
+    new URL("ipc/window.js", OUT).href
+  );
+  // The stand-in preload crosses on the document's own channels.
+  ipcMain.on("focus-test:channels", (event) => {
+    event.returnValue = {
+      documentBatch: DOCUMENT_BATCH_CHANNEL,
+      ...channelsOf(WINDOW_CALLS),
+    };
+  });
   const shell = new ShellWindow(
     PRELOAD,
     pathToFileURL(fileURLToPath(new URL("page.html", OUT))).href,
     undefined,
     "hidden",
   );
-  // What the app controller wires for the document (`appController.ts`).
-  ipcMain.handle(CHANNELS.getKeyboardPlacement, () => shell.placement());
-  ipcMain.on(CHANNELS.contentFocused, (_event, focus) => {
+  // What main answers the document of its keyboard (`windowCalls.ts`).
+  const placement = new PageState(
+    WINDOW_CALLS.onPlaceKeyboard.channel,
+    () => shell.keyboardAsked(),
+    false,
+    (_channel, error) => {
+      throw error;
+    },
+  );
+  ipcMain.on(WINDOW_CALLS.onPlaceKeyboard.channel, (event) => {
+    placement.listen(event.sender, undefined);
+  });
+  ipcMain.on(WINDOW_CALLS.contentFocused.channel, (_event, focus) => {
     shell.regionFocused(focus);
   });
   let failed = false;

@@ -1,9 +1,11 @@
 // The fixed world a harness run starts in (`app.mjs`, `test/perf/`): a
 // throwaway HOME, the `harness` profile's settings (fixed fonts, a fixed
 // theme), and two sample Workspaces whose files are the same on every run.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isolatedPaths } from "./isolated.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 export const appDir = join(here, "..", "..");
@@ -13,28 +15,33 @@ export const FONT = "DejaVu Sans Mono";
 export const THEME_LIGHT = "DevHub Light";
 export const THEME_DARK = "DevHub Dark";
 
-export function configSchemaVersion() {
-  const config = readFileSync(
-    join(appDir, "out", "model", "config.js"),
-    "utf8",
-  );
-  const match = /CONFIG_SCHEMA_VERSION = (\d+)/.exec(config);
-  if (!match)
-    throw new Error("no CONFIG_SCHEMA_VERSION in out/model/config.js");
-  return Number(match[1]);
-}
+const require = createRequire(import.meta.url);
+
+/**
+ * A module of the DevHub that is run, as built (`out/<path>.js`): what it
+ * decides, a file's place or a name, is asked of it. Read when asked, so that
+ * what needs no build can be imported without one.
+ */
+export const built = (path) => require(join(appDir, "out", `${path}.js`));
+
+/** Where the profile keeps everything, for an environment with these places. */
+export const locations = ({ home, config }) =>
+  built("model/profile").profileLocations(PROFILE, home, {
+    XDG_CONFIG_HOME: config,
+  });
 
 /** Where everything of a run lives, under `root`. */
 export function profilePaths(root) {
+  const isolated = isolatedPaths(root);
   return {
     root,
-    home: join(root, "home"),
-    config: join(root, "config"),
-    state: join(root, "state"),
-    tmux: join(root, "tmux"),
-    workspaceA: join(root, "home", "work", "alpha"),
-    workspaceB: join(root, "home", "work", "beta"),
-    settings: join(root, "config", `devhub-${PROFILE}`, "settings.toml"),
+    ...isolated,
+    workspaceA: join(isolated.home, "work", "alpha"),
+    workspaceB: join(isolated.home, "work", "beta"),
+    settings: join(
+      locations(isolated).configDirectory,
+      built("model/workspaceSettings").SETTINGS_FILE_NAME,
+    ),
   };
 }
 
@@ -48,7 +55,7 @@ function write(path, text) {
 export function writeSettings(paths, mode) {
   write(
     paths.settings,
-    `version = ${configSchemaVersion()}\n\n` +
+    `version = ${built("model/configTables/index").CONFIG_SCHEMA_VERSION}\n\n` +
       "[appearance]\n" +
       `mode = "${mode}"\n` +
       `theme = "light:${THEME_LIGHT},dark:${THEME_DARK}"\n` +

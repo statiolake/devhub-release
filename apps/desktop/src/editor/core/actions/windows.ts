@@ -1,5 +1,5 @@
 /**
- * The window actions (`docs/editor.md` "Buffers and windows"): Vim's
+ * The window actions (`docs/editor.md` "Buffers, windows, tab pages"): Vim's
  * `CTRL-W` commands, as entries a binding can name (`action:windowLeft`).
  * None has a default key: every key that acts on DevHub's panes is typed
  * after the prefix, the same for every kind of pane (`docs/keybindings.md`,
@@ -28,20 +28,23 @@
  * taken: places are not numbered.
  */
 
+import type { LayoutDirection } from "../../../model/layoutPlaces";
 import {
   closeWindow,
   focusPane,
   paneCommand,
   splitWindow,
-  type Direction,
   type FocusTarget,
-  type Side,
+  type SplitSide,
 } from "../../session/windows";
 import { paneOf, type BufferNumber } from "../../session/model";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 
-function focus(ctx: ChangeContext, target: FocusTarget | Direction): void {
+function focus(
+  ctx: ChangeContext,
+  target: FocusTarget | LayoutDirection,
+): void {
   ctx.session.apply(focusPane(ctx.session.state, target));
 }
 
@@ -53,47 +56,52 @@ function onPlace(ctx: ChangeContext, verb: string, ...words: string[]): void {
 
 export const nextWindow = defineAction({
   id: "nextWindow",
-  title: "次のウィンドウへ",
+  title: "次のペーンへ",
   english: "Next Window",
   keys: [],
+  apart: true,
   run: (ctx) => focus(ctx, "next"),
 });
 
 export const previousWindow = defineAction({
   id: "previousWindow",
-  title: "前のウィンドウへ",
+  title: "前のペーンへ",
   english: "Previous Window",
   keys: [],
+  apart: true,
   run: (ctx) => focus(ctx, "prev"),
 });
 
 export const lastAccessedWindow = defineAction({
   id: "lastAccessedWindow",
-  title: "直前のウィンドウへ",
+  title: "直前のペーンへ",
   english: "Last Accessed Window",
   keys: [],
+  apart: true,
   run: (ctx) => focus(ctx, "back"),
 });
 
 export const topWindow = defineAction({
   id: "topWindow",
-  title: "最初のウィンドウへ",
+  title: "最初のペーンへ",
   english: "First Window",
   keys: [],
+  apart: true,
   run: (ctx) => focus(ctx, "first"),
 });
 
 export const bottomWindow = defineAction({
   id: "bottomWindow",
-  title: "最後のウィンドウへ",
+  title: "最後のペーンへ",
   english: "Last Window",
   keys: [],
+  apart: true,
   run: (ctx) => focus(ctx, "last"),
 });
 
 function split(
   ctx: ChangeContext,
-  side: Side,
+  side: SplitSide,
   buffer?: BufferNumber | "new",
 ): void {
   ctx.session.apply(
@@ -107,123 +115,80 @@ function split(
 
 export const splitHorizontally = defineAction({
   id: "splitHorizontally",
-  title: "ウィンドウを上下に分割",
+  title: "ペーンを上下に分割",
   english: "Split Window Horizontally",
   keys: [],
+  apart: true,
   run: (ctx) => split(ctx, "below"),
 });
 
 export const splitVertically = defineAction({
   id: "splitVertically",
-  title: "ウィンドウを左右に分割",
+  title: "ペーンを左右に分割",
   english: "Split Window Vertically",
   keys: [],
+  apart: true,
   run: (ctx) => split(ctx, "right"),
 });
 
 export const newWindow = defineAction({
   id: "newWindow",
-  title: "新しいバッファのウィンドウを開く",
+  title: "新しいバッファのペーンを開く",
   english: "New Window",
   keys: [],
+  apart: true,
   run: (ctx) => split(ctx, "below", "new"),
 });
 
 export const closeThisWindow = defineAction({
   id: "closeThisWindow",
-  title: "このウィンドウを閉じる",
+  title: "このペーンを閉じる",
   english: "Close Window",
   keys: [],
-  run: (ctx) => void ctx.session.apply(closeWindow(ctx.session.state)),
-});
-
-export const quitThisWindow = defineAction({
-  id: "quitThisWindow",
-  title: "このウィンドウを終了",
-  english: "Quit Window",
-  keys: [],
+  apart: true,
   run: (ctx) => void ctx.session.apply(closeWindow(ctx.session.state)),
 });
 
 export const equalWindows = defineAction({
   id: "equalWindows",
-  title: "ウィンドウの大きさをそろえる",
+  title: "ペーンの大きさをそろえる",
   english: "Make Windows Equal Size",
   keys: [],
+  apart: true,
   run: (ctx) =>
     void ctx.session.apply(paneCommand(ctx.session.state, "equalize")),
 });
 
 export const exchangeWindows = defineAction({
   id: "exchangeWindows",
-  title: "ウィンドウを次のウィンドウと入れ替える",
+  title: "ペーンを次のペーンと入れ替える",
   english: "Exchange Windows",
   keys: [],
+  apart: true,
   run: (ctx) => onPlace(ctx, "swap"),
 });
 
 export const rotateWindowsDown = defineAction({
   id: "rotateWindowsDown",
-  title: "ウィンドウを下 / 右へ回す",
+  title: "ペーンを下 / 右へ回す",
   english: "Rotate Windows Down",
   keys: [],
+  apart: true,
   run: (ctx) => onPlace(ctx, "rotate"),
 });
 
 export const rotateWindowsUp = defineAction({
   id: "rotateWindowsUp",
-  title: "ウィンドウを上 / 左へ回す",
+  title: "ペーンを上 / 左へ回す",
   english: "Rotate Windows Up",
   keys: [],
+  apart: true,
   run: (ctx) => onPlace(ctx, "rotate", "--reverse"),
 });
 
-function toEdge(id: string, edge: Direction, title: string, english: string) {
-  return defineAction({
-    id,
-    title,
-    english,
-    keys: [],
-    run: (ctx) => onPlace(ctx, "move", edge),
-  });
-}
-
-export const windowToLeft = toEdge(
-  "windowToLeft",
-  "left",
-  "ウィンドウを左端へ移す",
-  "Move Window to Far Left",
-);
-export const windowToBottom = toEdge(
-  "windowToBottom",
-  "down",
-  "ウィンドウを下端へ移す",
-  "Move Window to Bottom",
-);
-export const windowToTop = toEdge(
-  "windowToTop",
-  "up",
-  "ウィンドウを上端へ移す",
-  "Move Window to Top",
-);
-export const windowToRight = toEdge(
-  "windowToRight",
-  "right",
-  "ウィンドウを右端へ移す",
-  "Move Window to Far Right",
-);
-
-export const windowToNewTab = defineAction({
-  id: "windowToNewTab",
-  title: "このウィンドウを新しいタブページへ移す",
-  english: "Move Window to New Tab",
-  keys: [],
-  run: (ctx) => onPlace(ctx, "move", "new-tab"),
-});
-
-function neighbour(
+function toEdge(
   id: string,
-  direction: Direction,
+  edge: LayoutDirection,
   title: string,
   english: string,
 ) {
@@ -232,6 +197,57 @@ function neighbour(
     title,
     english,
     keys: [],
+    apart: true,
+    run: (ctx) => onPlace(ctx, "move", edge),
+  });
+}
+
+export const windowToLeft = toEdge(
+  "windowToLeft",
+  "left",
+  "ペーンを左端へ移す",
+  "Move Window to Far Left",
+);
+export const windowToBottom = toEdge(
+  "windowToBottom",
+  "down",
+  "ペーンを下端へ移す",
+  "Move Window to Bottom",
+);
+export const windowToTop = toEdge(
+  "windowToTop",
+  "up",
+  "ペーンを上端へ移す",
+  "Move Window to Top",
+);
+export const windowToRight = toEdge(
+  "windowToRight",
+  "right",
+  "ペーンを右端へ移す",
+  "Move Window to Far Right",
+);
+
+export const windowToNewTab = defineAction({
+  id: "windowToNewTab",
+  title: "このペーンを新しいタブページへ移す",
+  english: "Move Window to New Tab",
+  keys: [],
+  apart: true,
+  run: (ctx) => onPlace(ctx, "move", "new-tab"),
+});
+
+function neighbour(
+  id: string,
+  direction: LayoutDirection,
+  title: string,
+  english: string,
+) {
+  return defineAction({
+    id,
+    title,
+    english,
+    keys: [],
+    apart: true,
     run: (ctx) => focus(ctx, direction),
   });
 }
@@ -239,25 +255,25 @@ function neighbour(
 export const windowLeft = neighbour(
   "windowLeft",
   "left",
-  "左のウィンドウへ",
+  "左のペーンへ",
   "Window Left",
 );
 export const windowDown = neighbour(
   "windowDown",
   "down",
-  "下のウィンドウへ",
+  "下のペーンへ",
   "Window Below",
 );
 export const windowUp = neighbour(
   "windowUp",
   "up",
-  "上のウィンドウへ",
+  "上のペーンへ",
   "Window Above",
 );
 export const windowRight = neighbour(
   "windowRight",
   "right",
-  "右のウィンドウへ",
+  "右のペーンへ",
   "Window Right",
 );
 
@@ -284,48 +300,54 @@ function resize(
 
 export const increaseHeight = defineAction({
   id: "increaseHeight",
-  title: "ウィンドウの高さを増やす",
+  title: "ペーンの高さを増やす",
   english: "Increase Window Height",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "height", "by"),
 });
 
 export const decreaseHeight = defineAction({
   id: "decreaseHeight",
-  title: "ウィンドウの高さを減らす",
+  title: "ペーンの高さを減らす",
   english: "Decrease Window Height",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "height", "by", -1),
 });
 
 export const setHeight = defineAction({
   id: "setHeight",
-  title: "ウィンドウの高さを設定する（カウントなしで最大）",
+  title: "ペーンの高さを設定する（カウントなしで最大）",
   english: "Set Window Height",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "height", "to"),
 });
 
 export const increaseWidth = defineAction({
   id: "increaseWidth",
-  title: "ウィンドウの幅を増やす",
+  title: "ペーンの幅を増やす",
   english: "Increase Window Width",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "width", "by"),
 });
 
 export const decreaseWidth = defineAction({
   id: "decreaseWidth",
-  title: "ウィンドウの幅を減らす",
+  title: "ペーンの幅を減らす",
   english: "Decrease Window Width",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "width", "by", -1),
 });
 
 export const setWidth = defineAction({
   id: "setWidth",
-  title: "ウィンドウの幅を設定する（カウントなしで最大）",
+  title: "ペーンの幅を設定する（カウントなしで最大）",
   english: "Set Window Width",
   keys: [],
+  apart: true,
   run: (ctx) => resize(ctx, "width", "to"),
 });

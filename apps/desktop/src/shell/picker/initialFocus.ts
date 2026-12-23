@@ -31,9 +31,19 @@
  * is not. A person who has tabbed to Cancel and come back from another app
  * finds the caret where they left it: the recovery fires only when focus is
  * nowhere, which is the one case where leaving it alone leaves the sheet dead.
+ *
+ * It is also the sheet's home (`data-focus-home`, `window/keyboard.ts`),
+ * where the keyboard goes back after a press anywhere in the sheet, and as
+ * one that stood over it closes. Said here, for every sheet, and not by each.
+ *
+ * A sheet that came up by itself takes none of it while it waits
+ * (`window/byItself.ts`): the field is focused as the wait ends, unless the
+ * person pressed something of the sheet, which has the focus then.
  */
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useFloatHost } from "../components/shell/floatHost";
+import { useWaits } from "../window/byItself";
 
 /**
  * A ref whose element takes the focus for as long as the sheet stands.
@@ -47,28 +57,49 @@ export function useInitialFocus<T extends HTMLElement>(
   prepare?: (element: T) => void,
 ): RefObject<T | null> {
   const ref = useRef<T | null>(null);
+  const waits = useWaits();
+  const waited = useRef(waits);
+  const waiting = useRef(waits);
+  waiting.current = waits;
+  const host = useFloatHost();
   /** Whether the element has ever been given the focus. */
   const taken = useRef(false);
   const take = useRef<() => void>(() => undefined);
   take.current = () => {
     const element = ref.current;
-    if (!element || document.activeElement === element) return;
+    if (!element) return;
+    // The placement may have put it there already, before this ran.
+    if (document.activeElement === element && taken.current) return;
     taken.current = true;
-    element.focus();
+    // A sheet taller than the window is read from its top, wherever its keys are.
+    element.focus({ preventScroll: true });
     prepare?.(element);
   };
+
+  // As it is laid out, before the placement or any other sheet's going asks.
+  useLayoutEffect(() => {
+    if (!waits && ref.current !== null) ref.current.dataset["focusHome"] = "";
+  });
 
   // No dependency list: this runs after every render, which is what makes "as
   // soon as it exists" true for a sheet whose field arrives late. It fires at
   // most once — after that the field has been offered the keyboard, and where
   // the focus goes next is the person's business.
   useEffect(() => {
-    if (taken.current) return;
+    if (taken.current || waits) return;
+    const active = document.activeElement;
+    if (waited.current && host.contains(active)) {
+      taken.current = true;
+      if (active === ref.current && ref.current !== null)
+        prepare?.(ref.current);
+      return;
+    }
     take.current();
   });
 
   useEffect(() => {
     const recover = () => {
+      if (waiting.current) return;
       // Nothing in the page holds the focus, so the keyboard the page was just
       // handed would go to the document. That is the dead sheet.
       const active = document.activeElement;

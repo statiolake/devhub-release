@@ -45,7 +45,7 @@
  *   they were recorded: an entry that is the place on screen is never a
  *   step. A Workspace recorded before its first pane was laid out is the
  *   tab it shows now; it was once a second entry that Back landed on with
- *   nothing moving (statiolake/project-items#256). A press that arrives
+ *   nothing moving. A press that arrives
  *   where the window already was is a fault the model throws, not a
  *   silent nothing.
  * - **It is bounded.** The oldest entries fall off the front; a history
@@ -98,6 +98,23 @@ export class NavigationHistory<T> {
   /** The cursor's entry's identity (see `ids`). */
   get currentId(): number {
     return this.ids[this.index];
+  }
+
+  /**
+   * What `of` reads in the entries, each once, the last one been to first:
+   * what is ahead of the cursor was left to go back, so it is later than what
+   * is behind.
+   */
+  latestFirst<P>(
+    of: (entry: T) => P,
+    same: (left: P, right: P) => boolean,
+  ): readonly P[] {
+    const found: P[] = [];
+    for (let at = this.entries.length - 1; at >= 0; at -= 1) {
+      const place = of(this.entries[at]);
+      if (!found.some((one) => same(one, place))) found.push(place);
+    }
+    return found;
   }
 
   /** For tests and for reading: every entry, oldest first. */

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "sessions": {
+    "local\n/work": "{\"version\":3,\"next\":{\"buffer\":3,\"window\":2},\"buffers\":[{\"number\":1,\"kind\":\"file\",\"path\":\"/work/a.ts\",\"listed\":true},{\"number\":2,\"kind\":\"file\",\"path\":\"/usr/lib/b.rs\",\"on\":\"toolchain\",\"listed\":true}],\"windows\":[{\"id\":1,\"buffer\":2,\"alternate\":1,\"cursors\":[]}]}"
+  }
+}

@@ -17,35 +17,38 @@
  * are URLs and files already in an escalation's folder.
  */
 
-import { copyFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { megabytes } from "../../model/amounts.js";
+import type { EscalationId } from "../../model/orchestrationIds.js";
+import {
+	notAPicture,
+	pictureFileName,
+	pictureKindOf,
+	type PictureKind,
+} from "../../model/pictures.js";
+import {
+	copyFileSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve, sep } from "node:path";
-import { codeRanges, IMAGE } from "../../model/escalationVisuals.js";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { codeRanges, IMAGE, isLocal } from "../../model/escalationVisuals.js";
+import { Refusal } from "../../model/refusal.js";
+import { isWithin } from "../../model/pathWithin.js";
+import { expandHome } from "../../model/homePath.js";
+import { embedType } from "../agent/conversation/embedFiles.js";
+import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
 
-/** A file and a body's files, at most. */
-export const MAX_FILE = 10 * 1024 * 1024;
-export const MAX_TOTAL = 25 * 1024 * 1024;
-
-/** What is taken in: pictures, SVG included. */
-const IMAGE_EXTENSIONS = new Set([
-	".png",
-	".jpg",
-	".jpeg",
-	".gif",
-	".webp",
-	".avif",
-	".bmp",
-	".svg",
-]);
-
-export class EscalationFileError extends Error {
+export class EscalationFileError extends Refusal {
 	override readonly name = "EscalationFileError";
 }
 
 export interface ImportPlace {
 	/** `<userData>/devhub/escalations`: each escalation's folder is under it. */
 	readonly storeRoot: string;
-	readonly id: number;
+	readonly id: EscalationId;
 	/** What a relative path is relative to; absent, a relative path is refused. */
 	readonly baseDir: string | undefined;
 	/** The folders a file may be taken from. */
@@ -61,27 +64,6 @@ export interface Imported {
 	readonly files: readonly { readonly from: string; readonly to: string }[];
 }
 
-function isLocal(target: string): boolean {
-	return (
-		target !== "" &&
-		!/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target) &&
-		!target.startsWith("//") &&
-		!target.startsWith("#")
-	);
-}
-
-function extensionOf(path: string): string {
-	const name = basename(path);
-	const dot = name.lastIndexOf(".");
-	return dot <= 0 ? "" : name.slice(dot).toLowerCase();
-}
-
-function inside(path: string, root: string): boolean {
-	return (
-		path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
-	);
-}
-
 function realOrUndefined(path: string): string | undefined {
 	try {
 		return realpathSync(path);
@@ -90,19 +72,11 @@ function realOrUndefined(path: string): string | undefined {
 	}
 }
 
-/** A name for the copy: its index, and the original's name made safe. */
-function copyName(index: number, from: string): string {
-	const safe = basename(from)
-		.replace(/[^\p{L}\p{N}._-]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
-	return `${String(index + 1)}-${safe === "" ? "image" : safe}`;
-}
-
 /**
  * Copy the local images `markdown` names into the escalation's folder and
  * point the references at the copies. Throws `EscalationFileError`, naming
- * the reference, when one is outside the allowed folders, not there, or too
- * large; nothing is copied then.
+ * the reference, when one is outside the allowed folders, not there, no
+ * picture by its bytes (`model/pictures.ts`), or too large; nothing is copied then.
  */
 export function importEscalationFiles(
 	markdown: string,
@@ -138,15 +112,14 @@ export function importEscalationFiles(
 		} catch {
 			path = target;
 		}
-		if (!IMAGE_EXTENSIONS.has(extensionOf(path))) continue;
-		const absolute =
-			path === "~" || path.startsWith("~/")
-				? join(home, path.slice(1))
-				: isAbsolute(path)
-					? path
-					: place.baseDir === undefined
-						? undefined
-						: resolve(place.baseDir, path);
+		// A deck, a diagram's source: embedded in place, and no picture.
+		if (embedType(path)?.startsWith("image/") === false) continue;
+		const full = expandHome(path, home);
+		const absolute = isAbsolute(full)
+			? full
+			: place.baseDir === undefined
+				? undefined
+				: resolve(place.baseDir, full);
 		if (absolute === undefined)
 			throw new EscalationFileError(
 				`${path} is relative, and the escalation names no workspace or agent it is relative to: give an absolute path.`,
@@ -154,11 +127,11 @@ export function importEscalationFiles(
 		const real = realOrUndefined(absolute);
 		if (real === undefined)
 			throw new EscalationFileError(
-				`${path} is not there (${absolute}) on this Mac. A file on an SSH host or in a container goes with --attach ${path} instead: the devhub command reads it where it runs.`,
+				`${path} is not there (${absolute}) on this machine. A file on an SSH host or in a container goes with --attach ${path} instead: the devhub command reads it where it runs.`,
 			);
 		// Already one of an escalation's own: nothing to take.
-		if (inside(real, storeRoot)) continue;
-		if (!roots.some((root) => inside(real, root)))
+		if (isWithin(real, storeRoot)) continue;
+		if (!roots.some((root) => isWithin(real, root)))
 			throw new EscalationFileError(
 				`${path} is outside the open workspaces and the orchestrator's folder: it is not taken into the escalation.`,
 			);
@@ -191,16 +164,24 @@ export function importEscalationFiles(
 			`the images come to ${megabytes(total)}; an escalation takes at most ${megabytes(maxTotal)} of them.`,
 		);
 
+	const kinds = new Map<string, PictureKind>();
+	for (const source of sources) {
+		const kind = pictureKindOf(readFileSync(source));
+		if (kind === undefined) throw new EscalationFileError(notAPicture(source));
+		kinds.set(source, kind);
+	}
+
 	const folder = join(place.storeRoot, String(place.id));
 	mkdirSync(folder, { recursive: true });
 	const taken = new Map<string, string>();
 	const existing = new Set<string>();
 	for (const source of sources) {
-		let index = 0;
-		let to = join(folder, copyName(index, source));
+		const name = pictureFileName(basename(source), kinds.get(source)!);
+		let index = 1;
+		let to = join(folder, `${String(index)}-${name}`);
 		while (existing.has(to) || exists(to)) {
 			index += 1;
-			to = join(folder, copyName(index, source));
+			to = join(folder, `${String(index)}-${name}`);
 		}
 		existing.add(to);
 		copyFileSync(source, to);
@@ -231,8 +212,4 @@ function exists(path: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-function megabytes(bytes: number): string {
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

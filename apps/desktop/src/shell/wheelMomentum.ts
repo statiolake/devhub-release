@@ -21,11 +21,10 @@
  *   and no settle of its own.
  */
 
+import { FRAME_MS } from "./landing";
+
 /** How long the speed is read over (ms). */
 export const RATE_MS = 64;
-
-/** A frame, at 60 Hz (ms). */
-const FRAME_MS = 16;
 
 /** A gap this long at speed is a lift: what follows is the momentum (ms). */
 const LIFT_GAP_MS = 24;

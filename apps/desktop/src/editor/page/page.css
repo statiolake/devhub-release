@@ -1,0 +1,273 @@
+/* `.devhub-editor-page` is where DevHub draws as the Editor: the page, each
+   window's frame, and the command line wherever it is mounted
+   (`CommandLine.tsx`), so Monaco and its completion menu are drawn by the
+   same rules in all. The page's box is `.devhub-editor-root`: laid over the
+   Workspace's tree, it holds the windows not drawn and lets the pointer
+   through to the places under it. What it draws over them (a question,
+   the float, the pickers) floats out of the windows' frames: it is drawn
+   in the window's float layer, over the page's box
+   (`.devhub-editor-chrome`, `shell/window/floats.ts`). */
+.devhub-editor-root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--primary);
+  pointer-events: none;
+}
+
+/* The page's floats, in the float layer's slot over the page's box: no
+   box of its own, so what it holds is placed in the slot. */
+.devhub-editor-chrome {
+  display: contents;
+  color: var(--primary);
+}
+
+/* Monaco's own floats (its context views: a menu, a hover), in the float
+   layer (`monaco/load.ts`, `monacoFloats`): a box of no size at the
+   window's top left, which each view is placed from. Its tier is the
+   menus', and it holds the tiers Monaco gives its views itself. */
+.devhub-monaco-floats {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+:where(#floats) .devhub-monaco-floats {
+  z-index: var(--z-pane-menu);
+}
+
+/* The windows whose places are not drawn: their editors still run (the
+   current one takes a notice's line), out of sight. */
+.devhub-editor-held {
+  position: absolute;
+  visibility: hidden;
+  overflow: hidden;
+  width: 0;
+  height: 0;
+}
+
+/* A window as drawn at its place (`editorWindows.ts`): its path line over its
+   editor, filling the place's slot (`window/slots.ts`). */
+.devhub-editor-frame {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--primary);
+  outline: none;
+}
+
+/* The path line: the window's first line. The folders in `--secondary`,
+   the name in `--primary`, a 12 chevron between; it starts at the gutter
+   and has no line under it. Cut at its head: the name stays. The line runs
+   from the right so that its ellipsis is at the left; the path in it is
+   isolated and runs from the left (`addPathLine`), so nothing is reordered. */
+.devhub-editor-path {
+  direction: rtl;
+  flex: none;
+  overflow: hidden;
+  height: var(--row-height);
+  padding: 0 var(--gutter);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--row-height);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.devhub-editor-path-part:last-of-type {
+  color: var(--primary);
+}
+
+.devhub-editor-path .devhub-editor-path-chevron.codicon {
+  margin: 0 var(--space-1);
+  font-size: var(--icon-size-small);
+  vertical-align: middle;
+}
+
+/* One host per window, laid out by the page at its slot's size, never by
+   Monaco's `automaticLayout`. */
+.devhub-editor-window {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* Monaco's own z-indexes, and an extension's page over it, stay inside
+     the window, under the page's chrome (`tokens.css`, "One stacking
+     order"). */
+  isolation: isolate;
+}
+
+/* Monaco keeps its internal order; the extension's page
+   (`--z-raised`) is over all of it. */
+.devhub-editor-window > .monaco-editor {
+  isolation: isolate;
+}
+
+/* Focus is the status line's, never a ring (`docs/editor.md`). */
+.devhub-editor-page .monaco-editor,
+.devhub-editor-page .monaco-editor :focus {
+  outline: none;
+}
+
+/* The carets and highlights are `monaco/view.css`'s. */
+
+/* ---- the chrome: VS Code's look, DevHub's UI font ------------------------- */
+
+/* Every colour, size and shape here is the design language's
+   (`docs/design-language.md`, `tokens.css`, the primitives in `macos.css`):
+   the chrome is `--chrome` with the UI's type, as VS Code's status bar and
+   tab strip are its side bar's ground; text the person wrote or that keeps
+   its columns is the code role, which on the Editor's surfaces is the
+   Editor's own font. Only the view's own colours (the caret, a search's
+   matches, a yank's flash, a diff's grounds) are the Editor's
+   (`--devhub-editor-*`, `monacoTheme.ts`). */
+.devhub-editor-page {
+  --font-mono: var(--devhub-editor-font);
+}
+
+/* ---- the pointer ----------------------------------------------------------- */
+
+/* Monaco's stylesheets bring the pointing hand over what they draw as
+   controls (scrollbar arrows, hover links, select boxes, the widgets of the
+   features the page does not load): DevHub's rule is the arrow over
+   controls, never `cursor: pointer` (`styles/cursor.test.ts`), so each is
+   given back what it inherits. The I-beam over the text is Monaco's own
+   and stays. Every selector of Monaco 0.58's that sets the hand is here. */
+.devhub-editor-page
+  :is(
+    .monaco-action-bar .action-item,
+    .monaco-text-button,
+    .monaco-button-dropdown,
+    .monaco-dropdown > .dropdown-label,
+    .monaco-hover a:hover:not(.disabled),
+    .hover-row.status-bar .actions .action-container,
+    .monaco-list.mouse-support .monaco-list-row,
+    .monaco-scrollable-element > .scrollbar > .scra,
+    .monaco-select-box,
+    .monaco-action-bar .action-item .monaco-select-box,
+    .monaco-select-box-dropdown-container
+      > .select-box-dropdown-list-container
+      .monaco-list
+      .monaco-list-row,
+    .monaco-switch,
+    .monaco-custom-toggle,
+    .monaco-list
+      .monaco-scrollable-element
+      .monaco-tree-sticky-container
+      .monaco-tree-sticky-row:hover,
+    .mtkoverflow,
+    .revertButton,
+    .monaco-editor .diff-hidden-lines .center a:hover .codicon,
+    .monaco-editor .diff-hidden-lines div.breadcrumb-item,
+    .monaco-editor .diff-hidden-lines-disclosure .center,
+    .monaco-editor .fold-unchanged,
+    .monaco-editor .arrow-revert-change:hover,
+    .monaco-editor .margin-view-zones .lightbulb-glyph:hover,
+    .monaco-editor .lightBulbWidget:hover,
+    .monaco-editor
+      .glyph-margin-widgets
+      .cgmr[class*="codicon-gutter-lightbulb"],
+    .monaco-editor .codelens-decoration > a:hover,
+    .colorpicker-color-decoration,
+    .hc-light .colorpicker-color-decoration,
+    .colorpicker-header .picked-color,
+    .colorpicker-header .original-color,
+    .colorpicker-header .close-button,
+    .colorpicker-body .insert-button,
+    .monaco-editor .find-widget .button,
+    .monaco-editor .margin-view-overlays .codicon-folding-manual-collapsed,
+    .monaco-editor .margin-view-overlays .codicon-folding-manual-expanded,
+    .monaco-editor .margin-view-overlays .codicon-folding-expanded,
+    .monaco-editor .margin-view-overlays .codicon-folding-collapsed,
+    .monaco-editor .marker-widget .descriptioncontainer .filename,
+    .monaco-editor .goto-definition-link,
+    .monaco-editor .monaco-hover .hover-row .verbosity-actions-inner .codicon,
+    .monaco-editor .monaco-hover .hover-copy-button:hover,
+    .monaco-editor .suggest-preview-additional-widget .button,
+    .monaco-editor .ghost-text-decoration.clickable,
+    .monaco-editor .ghost-text-decoration-preview.clickable,
+    .monaco-editor .suggest-preview-text.clickable .ghost-text,
+    .inlineCompletions-char-insert,
+    .monaco-editor .detected-link-active,
+    .monaco-editor .parameter-hints-widget .docs a:hover,
+    .monaco-editor .parameter-hints-widget.multiple .button,
+    .monaco-editor .peekview-widget .head .peekview-title.clickable,
+    .monaco-editor .rename-box .rename-suggestions-button,
+    .monaco-editor .sticky-widget .sticky-line-content:hover,
+    .monaco-editor .suggest-widget .monaco-list .monaco-list-row,
+    .monaco-editor
+      .suggest-details
+      > .monaco-scrollable-element
+      > .body
+      > .header
+      > .codicon-close,
+    .action-widget .monaco-list .monaco-list-row,
+    .action-widget .action-list-header .action-list-header-dismiss
+  ) {
+  cursor: inherit;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .codelens-decoration
+  > a:hover
+  .codicon::before,
+.devhub-editor-page .monaco-editor .inline-folded:after,
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .right
+  > .readMore::before {
+  cursor: inherit;
+}
+
+/* A window whose file is not there to show (`UnreadWindows.tsx`): its ground
+   over Monaco, which has only the empty stand-in to draw. A press goes
+   through, but on a button: it makes the window current. */
+.devhub-editor-unread {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  pointer-events: none;
+}
+
+/* An empty unnamed buffer's keys (`EmptyWindows.tsx`): over the text, which
+   keeps the pointer. */
+.devhub-editor-hints {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: grid;
+  place-content: center;
+  pointer-events: none;
+}
+
+/* What stands about the window's file (`FileAsks.tsx`): notices, over the
+   text's last lines at the trailing edge, where they hide the least of what
+   is worked on; they take no room of the text's, so nothing moves. */
+.devhub-editor-file-asks {
+  position: absolute;
+  z-index: var(--z-raised);
+  right: var(--space-3);
+  bottom: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: var(--notice-width);
+  max-width: calc(100% - 2 * var(--space-3));
+  max-height: calc(100% - 2 * var(--space-2));
+  overflow-y: auto;
+}

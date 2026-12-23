@@ -19,6 +19,8 @@
  * may not be embedded, is one quiet line naming it.
  */
 
+import { PICTURE_TYPES } from "../../model/pictures";
+import { parentPath } from "../../model/pathNames";
 import {
   memo,
   useContext,
@@ -29,7 +31,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { EmbedFileWire } from "../../ipc/conversation";
+import type { EmbedFileWire } from "../../ipc/embeds";
+import { failureWords } from "../failure";
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import {
   EmbedBaseContext,
@@ -105,8 +108,8 @@ function Note({ children }: { readonly children: ReactNode }) {
 }
 
 /** The header a file being read has: its name, which opens nothing yet. */
-function readingSource(path: string): EmbedSource {
-  return { shown: path, absolute: path, open: () => undefined };
+function readingSource(name: string, path: string): EmbedSource {
+  return { name, path, absolute: path, open: () => undefined };
 }
 
 /** Whether `element` is on screen, and the page shown. */
@@ -139,6 +142,7 @@ export const FileEmbed = memo(function FileEmbed({
     resolvePaths,
     readEmbedFile,
     embedSignature,
+    filesGone,
     openFile,
     reportFailure,
   } = useConversationActions();
@@ -168,7 +172,7 @@ export const FileEmbed = memo(function FileEmbed({
       if (current)
         setState({
           kind: "failed",
-          error: error instanceof Error ? error.message : String(error),
+          error: failureWords(error),
         });
     });
     return () => {
@@ -176,8 +180,11 @@ export const FileEmbed = memo(function FileEmbed({
     };
   }, [embeddable, cwd, path, resolvePaths, readEmbedFile]);
 
-  // While it is on screen and the page is shown, look for a change.
-  const watched = state.kind === "file" ? state : undefined;
+  // While it is on screen and the page is shown, look for a change: nobody
+  // tells main of one, the file being any on the Agent's machine. One that can
+  // be read no more stays as it was drawn.
+  const watched =
+    state.kind === "file" && filesGone === undefined ? state : undefined;
   useEffect(() => {
     if (watched === undefined || !onScreen) return;
     let current = true;
@@ -223,7 +230,7 @@ export const FileEmbed = memo(function FileEmbed({
       const url = imageUrl({
         mediaType: file.mediaType.startsWith("image/")
           ? file.mediaType
-          : `image/${extensionOf(absolute).slice(1).replace("jpg", "jpeg")}`,
+          : (PICTURE_TYPES[extensionOf(absolute)] ?? file.mediaType),
         source: { kind: "data", base64: base64Of(file.bytes) },
         label: alt,
       });
@@ -238,14 +245,15 @@ export const FileEmbed = memo(function FileEmbed({
     () =>
       state.kind === "file"
         ? {
-            shown: path,
+            name: alt || path,
+            path,
             absolute: state.absolute,
             open: () => {
               void openFile(state.absolute, undefined).catch(reportFailure);
             },
           }
         : undefined,
-    [state, path, openFile, reportFailure],
+    [state, alt, path, openFile, reportFailure],
   );
 
   let body: ReactNode;
@@ -257,6 +265,12 @@ export const FileEmbed = memo(function FileEmbed({
         {extensionOf(path) === "" ? "" : `（${extensionOf(path)}）`}。
       </Note>
     );
+  } else if (state.kind !== "file" && filesGone !== undefined) {
+    body = (
+      <Note>
+        埋め込みなし: <code>{path}</code> — {filesGone}
+      </Note>
+    );
   } else if (state.kind === "reading") {
     // A picture's figure is drawn while its file is read, its picture's box
     // already in place (`RasterPreview`), so its bytes arriving fill it
@@ -266,7 +280,7 @@ export const FileEmbed = memo(function FileEmbed({
       picture === undefined ? (
         <div className="conversation-embed-reading" aria-busy="true" />
       ) : (
-        <EmbedSourceContext.Provider value={readingSource(path)}>
+        <EmbedSourceContext.Provider value={readingSource(alt || path, path)}>
           <FencePreview
             key={picture.id}
             kind={picture}
@@ -296,8 +310,7 @@ export const FileEmbed = memo(function FileEmbed({
       </Note>
     );
   } else {
-    const folder =
-      state.absolute.slice(0, state.absolute.lastIndexOf("/")) || "/";
+    const folder = parentPath(state.absolute);
     body = (
       <EmbedSourceContext.Provider value={source}>
         <EmbedBaseContext.Provider value={folder}>
@@ -323,21 +336,9 @@ export const FileEmbed = memo(function FileEmbed({
   );
 });
 
-/** The pictures a line of text, or a table cell, draws in place. */
-const INLINE_PICTURES: Readonly<Record<string, string>> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".bmp": "image/bmp",
-  ".svg": "image/svg+xml",
-};
-
 /** Whether a local image inside a line (a table cell) is drawn in place. */
 export function isInlinePicture(path: string): boolean {
-  return extensionOf(path) in INLINE_PICTURES;
+  return extensionOf(path) in PICTURE_TYPES;
 }
 
 /**
@@ -377,7 +378,7 @@ export const InlineImage = memo(function InlineImage({
       if (file === null) return null;
       const mediaType = file.mediaType.startsWith("image/")
         ? file.mediaType
-        : INLINE_PICTURES[extensionOf(absolute)];
+        : PICTURE_TYPES[extensionOf(absolute)];
       return mediaType === undefined
         ? null
         : `data:${mediaType};base64,${base64Of(file.bytes)}`;

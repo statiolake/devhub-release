@@ -1,5 +1,5 @@
 /**
- * The LSP trace (`docs/editor-extensions.md`, "The LSP trace"): each
+ * The LSP trace (`docs/language-servers.md`, "The LSP trace"): each
  * server's conversation with DevHub, as its connection saw each message
  * cross the server's pipes (`connection.ts`, the one recording point), and
  * what happened around it: the process's start, exit and restarts, its
@@ -23,7 +23,7 @@
  * - **Cut.** A string longer than `TRACE_STRING` characters, an array longer
  *   than `TRACE_ITEMS` and whatever is past `TRACE_NODES` values are cut,
  *   saying so in place and the payload's whole size; a method the page asks
- *   for whole (`LspTraceLevel.full`) is never cut.
+ *   for whole (`LspTraceLevel.full`) is cut only past `TRACE_DEPTH` levels.
  * - **Redacted, by one rule** (`redact`, `redactText`): a value under a key
  *   that names a secret, every value of an environment, and a string shaped
  *   as a credential are replaced with `REDACTED` before they are kept, so
@@ -33,9 +33,12 @@
  *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
  */
 
+import { failureText } from "../../model/failure.js";
+import { setCapped } from "./capped.js";
+import { REDACTED, scrubSecrets } from "../../model/secretShapes.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import {
   LSP_TRACE_ENTRIES as TRACE_ENTRIES,
-  type JsonValue,
   type LspTraceEntry,
   type LspTraceInit,
   type LspTraceLevel,
@@ -51,11 +54,10 @@ export const TRACE_STRING = 4_096;
 export const TRACE_ITEMS = 100;
 /** Values kept of one payload at most. */
 export const TRACE_NODES = 20_000;
+/** Values deeper than this in a payload are cut, asked for whole or not: what reads one goes as deep as it does. */
+export const TRACE_DEPTH = 200;
 /** How often what was recorded goes to the pages that want it. */
 export const TRACE_FLUSH_MS = 100;
-/** What a secret is replaced with: the call log's mark (`broker/callLog.ts`). */
-export const REDACTED = "‹redacted›";
-
 /** Messages kept whatever the level: what the server says to the person. */
 export const ALWAYS_RECORDED: ReadonlySet<string> = new Set([
   "window/logMessage",
@@ -101,21 +103,6 @@ export function keyHolds(key: string): "secret" | "environment" | undefined {
     : undefined;
 }
 
-/** Strings shaped as credentials, wherever they are: each with what it keeps. */
-const SECRET_SHAPES: readonly [RegExp, string][] = [
-  // GitHub's tokens (Copilot's sign-in carries them).
-  [/\b(?:gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/gu, REDACTED],
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gu, `$1 ${REDACTED}`],
-  [/\b(authorization\s*:\s*)[^\r\n]+/giu, `$1${REDACTED}`],
-  // A URL's user and password: `https://me:pw@proxy:8080`.
-  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/giu, `$1${REDACTED}@`],
-  // `--token=…`, `GITHUB_TOKEN=…`, `password=…`.
-  [
-    /\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|apikey|api_key|credentials?)=)("[^"]*"|'[^']*'|[^\s&"',;]+)/giu,
-    `$1${REDACTED}`,
-  ],
-];
-
 /**
  * `text` with every credential-shaped part replaced, and every secret
  * `known` by value (the broker's, in the UI host).
@@ -124,10 +111,8 @@ export function redactText(
   text: string,
   known?: (text: string) => string,
 ): string {
-  let out = known === undefined ? text : known(text);
-  if (out.length < 8) return out;
-  for (const [shape, by] of SECRET_SHAPES) out = out.replace(shape, by);
-  return out;
+  const out = known === undefined ? text : known(text);
+  return out.length < 8 ? out : scrubSecrets(out);
 }
 
 /**
@@ -155,7 +140,7 @@ function keptText(
 // ---- keeping a payload -------------------------------------------------------------
 
 interface Keeping {
-  /** Keep it whole: never cut. */
+  /** Keep it whole: cut by its depth alone. */
   readonly whole: boolean;
   /** Secrets known by value. */
   readonly known: ((text: string) => string) | undefined;
@@ -165,35 +150,32 @@ interface Keeping {
 
 /** The JSON length of `value`, near enough (escapes are not counted). */
 export function jsonSize(value: unknown): number {
-  if (value === null || value === undefined) return 4;
-  switch (typeof value) {
-    case "string":
-      return value.length + 2;
-    case "number":
-      return String(value).length;
-    case "boolean":
-      return value ? 4 : 5;
-    case "object": {
-      if (Array.isArray(value)) {
-        let size = 2 + Math.max(0, value.length - 1);
-        for (const item of value) size += jsonSize(item);
-        return size;
+  let size = 0;
+  const waiting: unknown[] = [value];
+  while (waiting.length > 0) {
+    const one = waiting.pop();
+    if (one === null || one === undefined) size += 4;
+    else if (typeof one === "string") size += one.length + 2;
+    else if (typeof one === "number") size += String(one).length;
+    else if (typeof one === "boolean") size += one ? 4 : 5;
+    else if (Array.isArray(one)) {
+      size += 2 + Math.max(0, one.length - 1);
+      for (const item of one) waiting.push(item);
+    } else if (typeof one === "object") {
+      const items = Object.entries(one).filter(
+        ([, item]) => item !== undefined,
+      );
+      size += 2 + Math.max(0, items.length - 1);
+      for (const [key, item] of items) {
+        size += key.length + 3;
+        waiting.push(item);
       }
-      let size = 2;
-      let first = true;
-      for (const [key, item] of Object.entries(value)) {
-        if (item === undefined) continue;
-        size += (first ? 0 : 1) + key.length + 3 + jsonSize(item);
-        first = false;
-      }
-      return size;
     }
-    default:
-      return 0;
   }
+  return size;
 }
 
-function keep(value: unknown, keeping: Keeping): JsonValue {
+function keep(value: unknown, keeping: Keeping, depth = 0): JsonValue {
   keeping.nodes++;
   if (!keeping.whole && keeping.nodes > TRACE_NODES) {
     keeping.cut = true;
@@ -210,13 +192,19 @@ function keep(value: unknown, keeping: Keeping): JsonValue {
     case "boolean":
       return value;
     case "object": {
+      if (depth >= TRACE_DEPTH) {
+        keeping.cut = true;
+        return `…[cut: deeper than ${String(TRACE_DEPTH)} levels]`;
+      }
       if (Array.isArray(value)) {
         const items = value as readonly unknown[];
         const kept =
           keeping.whole || items.length <= TRACE_ITEMS
             ? items
             : items.slice(0, TRACE_ITEMS);
-        const out: JsonValue[] = kept.map((item) => keep(item, keeping));
+        const out: JsonValue[] = kept.map((item) =>
+          keep(item, keeping, depth + 1),
+        );
         if (kept.length < items.length) {
           keeping.cut = true;
           out.push(`…[${String(items.length - kept.length)} more items]`);
@@ -233,7 +221,7 @@ function keep(value: unknown, keeping: Keeping): JsonValue {
             typeof item === "object" && item !== null && !Array.isArray(item)
               ? Object.fromEntries(Object.keys(item).map((k) => [k, REDACTED]))
               : REDACTED;
-        else out[key] = keep(item, keeping);
+        else out[key] = keep(item, keeping, depth + 1);
       }
       return out;
     }
@@ -254,6 +242,9 @@ export function redact(
 }
 
 // ---- summaries -------------------------------------------------------------------
+
+/** `value` as JSON, for the start of it to be shown: cut as the record is. */
+const jsonOf = (value: unknown): string => JSON.stringify(redact(value).value);
 
 /** FNV-1a, 32 bits, of the UTF-16 code units: a document text's fingerprint. */
 export function fnv1a(text: string): string {
@@ -434,7 +425,7 @@ function resultSummary(method: string | undefined, result: unknown): string {
     }
   }
   const r = record(result);
-  if (r === undefined) return firstLine(JSON.stringify(result), 80);
+  if (r === undefined) return firstLine(jsonOf(result), 80);
   switch (method) {
     case "initialize": {
       const info = record(r["serverInfo"]);
@@ -457,7 +448,7 @@ function resultSummary(method: string | undefined, result: unknown): string {
           ? contents
           : typeof record(contents)?.["value"] === "string"
             ? (record(contents)!["value"] as string)
-            : JSON.stringify(contents ?? "");
+            : jsonOf(contents ?? "");
       return `${String(text.length)} chars`;
     }
     case "textDocument/semanticTokens/full":
@@ -526,9 +517,9 @@ export function summaryOf(
           ? resultSummary(method, payload)
           : kind === "error"
             ? errorSummary(payload)
-            : firstLine(JSON.stringify(payload) ?? "", 120);
+            : firstLine(jsonOf(payload), 120);
   } catch (failure: unknown) {
-    summary = `(not summarised: ${failure instanceof Error ? failure.message : String(failure)})`;
+    summary = `(not summarised: ${failureText(failure)})`;
   }
   return redactText(firstLine(summary, 240), known);
 }
@@ -658,15 +649,13 @@ export class TraceRing implements TraceSink {
       const doc = docOf(params);
       if (hasId) {
         const seq = this.#seq + 1;
-        this.#asked.set(idKey(dir, id), {
-          seq,
-          at,
-          method,
-          ...(doc === undefined ? {} : { doc }),
-        });
-        // Never answered: the oldest is let go past the record's own length.
-        if (this.#asked.size > TRACE_ENTRIES)
-          this.#asked.delete(this.#asked.keys().next().value!);
+        // One never answered is let go past the record's own length.
+        setCapped(
+          this.#asked,
+          idKey(dir, id),
+          { seq, at, method, ...(doc === undefined ? {} : { doc }) },
+          TRACE_ENTRIES,
+        );
         this.#message({
           at,
           kind: "request",

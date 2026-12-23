@@ -25,8 +25,8 @@ once (a notice) and DevHub's own theme is worn for that half. The default is
 `light:DevHub Light,dark:DevHub Dark`.
 
 A change to the file applies at once: the window, the terminals and the
-Editor are recoloured live. **Theme: Preview…** (the command line, or
-Settings ▸ General ▸ Appearance ▸ Preview Themes…) lists every theme and wears
+Editor are recoloured live. **テーマ: プレビュー…** (the command line, or
+Settings ▸ 一般 ▸ 外観, 「テーマをプレビュー…」) lists every theme and wears
 the one under the cursor while the list is open; Return keeps it for the
 session and Escape goes back. It writes nothing: `settings.toml` stays the
 source of truth, and the next save, Reload or restart wears what it says.
@@ -34,9 +34,8 @@ source of truth, and the next save, Reload or restart wears what it says.
 ## Built in
 
 - **DevHub Dark** and **DevHub Light**: the terminal colours of VS Code's
-  "Dark 2026" and "Light 2026", which were DevHub's defaults before its themes
-  were its own (`model/themes/devhubThemes.ts`).
-- **The collection**: 267 themes from
+  "Dark 2026" and "Light 2026" (`model/themes/devhubThemes.ts`).
+- **The collection**: the themes of
   [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes),
   the collection Ghostty ships, at a pinned commit
   (`model/themes/builtinThemes.generated.ts`, about 48 KB). The collection is
@@ -82,9 +81,7 @@ it. A table DevHub cannot use is refused with its path, as any setting is
 `#rrggbb` / `#rgb`, a palette that is not exactly sixteen colours, a key it
 does not know, a missing `background`, `foreground` or `palette`, or a name
 `appearance.theme` could not spell (one with a comma, or starting `light:` /
-`dark:`). `neovim_colorscheme` and `neovim_plugin`, which named a theme's
-own colorscheme for the Neovim DevHub used to host, are retired: a theme that
-still has them loads, the keys are ignored and Settings names them once.
+`dark:`).
 
 ## What is derived from it
 
@@ -100,11 +97,11 @@ still has them loads, the keys are ignored and Settings names them once.
 | `accentInk` | whichever of the background and the foreground holds more contrast on the accent                                                                     |
 
 Everything else (hairlines, washes, raised and sunken surfaces, status
-colours) is derived from those in `tokens.css`, as before.
+colours) is derived from those in `tokens.css`.
 
 **The terminals**: the theme's colours as they are.
 
-**The programs in the terminals**: the theme is published as before
+**The programs in the terminals**: the theme is published to them
 (`DEVHUB_THEME`, `DEVHUB_FZF_COLORS`, `~/.local/state/devhub/theme.json`;
 [window-and-pages.md](window-and-pages.md), "Terminal
 programs").
@@ -115,11 +112,9 @@ made from the theme (`model/themes/editorRoles.ts`), below.
 ## Programs in the terminal follow the theme
 
 Every program in a DevHub terminal can see the theme, with no DevHub-specific
-support: DevHub names no editor and no colorscheme. tmux's own colours (the
-status line, pane borders) are ANSI colours of the terminal's palette, which
-is the theme's, so they follow with it.
+support: DevHub names no editor and no colorscheme.
 
-- **Environment**, for panes started after a change: stated in each DevHub
+- **Environment**, for terminals started after a change: stated in each DevHub
   tmux server's global environment (`set-environment -g`): `DEVHUB_THEME`
   (name), `DEVHUB_THEME_KIND` and `DEVHUB_THEME_BACKGROUND` (`dark`/`light`),
   `DEVHUB_THEME_COLORS`, `DEVHUB_FZF_COLORS`, and `DEVHUB_THEME_FILE`.
@@ -147,25 +142,25 @@ the page's own colours (the status lines, the tab line, the command line).
 
 **Workbench colours** (`EditorColors`):
 
-| VS Code id                                                              | From                                                                                                                                                 |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `editor.background`, `editor.foreground`                                | the theme's background and foreground                                                                                                                |
-| `editor.lineHighlightBackground`                                        | background → foreground, 7% (OKLab): a step without a new hue                                                                                        |
-| `editor.selectionBackground`                                            | the theme's selection, while the text reads on it at 3.5:1; else the ground tinted toward a bluish foreground                                        |
-| `editor.findMatchHighlightBackground`                                   | yellow mixed 30% into the ground, the text kept                                                                                                      |
-| `editor.findMatchBackground`                                            | orange (the match being typed toward)                                                                                                                |
-| `editor.rangeHighlightBackground`                                       | blue (a yank's flash)                                                                                                                                |
-| `editorCursor.foreground`, `editorCursor.background`                    | the theme's `cursor` and `cursor_text`                                                                                                               |
-| `editorLineNumber.foreground`                                           | the comment colour 30% toward the background; the current line's is the foreground                                                                   |
-| `editorWhitespace.foreground`, `editorIndentGuide.*`                    | 18% (the active guide 28%)                                                                                                                           |
-| `editorBracketMatch.background`                                         | 20%                                                                                                                                                  |
-| `editorGroup.border`                                                    | 28%: between windows, around the command line                                                                                                        |
-| `statusBar.*`                                                           | 13%, the foreground on it: the current window's status line and tab page                                                                             |
-| `tab.inactive*`                                                         | 7%, the comment colour on it: every other window's and tab page                                                                                      |
-| `focusBorder`                                                           | blue                                                                                                                                                 |
-| `editorError.foreground`, `editorWarning.foreground`                    | red, yellow                                                                                                                                          |
-| `diffEditor.insertedLineBackground`, `diffEditor.removedLineBackground` | green, red mixed 14% into the ground, the text kept: an extension's `diffView` (XT9), inline as decorations and side by side in Monaco's diff editor |
-| `diffEditor.insertedTextBackground`, `diffEditor.removedTextBackground` | 30%: the characters changed within a line, side by side                                                                                              |
+| VS Code id                                                              | From                                                                                                                                           |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `editor.background`, `editor.foreground`                                | the theme's background and foreground                                                                                                          |
+| `editor.lineHighlightBackground`                                        | background → foreground, 7% (OKLab): a step without a new hue                                                                                  |
+| `editor.selectionBackground`                                            | the theme's selection, while the text reads on it at 3.5:1; else the ground tinted toward a bluish foreground                                  |
+| `editor.findMatchHighlightBackground`                                   | yellow mixed 30% into the ground, the text kept                                                                                                |
+| `editor.findMatchBackground`                                            | orange (the match being typed toward)                                                                                                          |
+| `editor.rangeHighlightBackground`                                       | blue (a yank's flash)                                                                                                                          |
+| `editorCursor.foreground`, `editorCursor.background`                    | the theme's `cursor` and `cursor_text`                                                                                                         |
+| `editorLineNumber.foreground`                                           | the comment colour 30% toward the background; the current line's is the foreground                                                             |
+| `editorWhitespace.foreground`, `editorIndentGuide.*`                    | 18% (the active guide 28%)                                                                                                                     |
+| `editorBracketMatch.background`                                         | 20%                                                                                                                                            |
+| `editorGroup.border`                                                    | 28%: between windows, around the command line                                                                                                  |
+| `statusBar.*`                                                           | 13%, the foreground on it: the current window's status line and tab page                                                                       |
+| `tab.inactive*`                                                         | 7%, the comment colour on it: every other window's and tab page                                                                                |
+| `focusBorder`                                                           | blue                                                                                                                                           |
+| `editorError.foreground`, `editorWarning.foreground`                    | red, yellow                                                                                                                                    |
+| `diffEditor.insertedLineBackground`, `diffEditor.removedLineBackground` | green, red mixed 14% into the ground, the text kept: an extension's `diffView`, inline as decorations and side by side in Monaco's diff editor |
+| `diffEditor.insertedTextBackground`, `diffEditor.removedTextBackground` | 30%: the characters changed within a line, side by side                                                                                        |
 
 **Token colours** (TextMate scopes, a rule matching a scope and every scope
 under it):
@@ -193,6 +188,6 @@ with no hue in a theme whose others have one, or a copy of an earlier slot, is g
 theme's typical lightness and chroma. A theme that is grey throughout stays
 grey, and keywords are told by weight instead.
 
-A Neovim run in a terminal wears its own colorscheme; the theme reaches it
-only as any terminal program's does (the `DEVHUB_THEME*` variables and
-`theme.json`, above). DevHub no longer pushes a colorscheme into one.
+An editor run in a terminal wears its own colours; the theme reaches it only as
+it reaches any program there (the `DEVHUB_THEME*` variables and `theme.json`,
+above).

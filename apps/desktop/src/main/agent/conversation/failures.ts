@@ -10,13 +10,19 @@
  * drawn as "DevHub could not finish what it was doing." over its own words.
  *
  * Which kind a failure is decides only its title; the words that say what
- * happened are the raiser's, its detail.
+ * happened are the raiser's, its detail: one sentence, or a `Reason` where
+ * whoever asked is told more than the person (what failed the host's link).
  */
 
-import type { AppErrorCodeWire } from "../../../ipc/appShell.js";
-import { errorWireAt, NamedFailure, withDetail } from "../../../model/wire.js";
+import type { AppErrorCodeWire } from "../../../ipc/failure.js";
+import {
+	errorWireAt,
+	NamedFailure,
+	withReason,
+} from "../../../model/failure.js";
+import { bothRead, type Reason } from "../../../model/refusal.js";
 
-type ConversationFailureCode = Extract<
+type ConversationAppErrorCode = Extract<
 	AppErrorCodeWire,
 	| "conversation_refused"
 	| "conversation_stopped"
@@ -27,19 +33,30 @@ type ConversationFailureCode = Extract<
 /**
  * How a failure is made: its cause, and — for one made again on the far side
  * of a wire (`agentEngine/protocol.ts`) — the moment the first was made, which
- * is when it happened. Without one it happened now.
+ * is when it happened. Without one it happened now. `reported`: the
+ * conversation shows it itself (`AppErrorWire.reported`).
  */
 export interface ConversationFailureOptions extends ErrorOptions {
 	readonly timestampMs?: number;
+	readonly reported?: true | undefined;
 }
 
-abstract class ConversationFailure extends NamedFailure {
+abstract class ConversationAppError extends NamedFailure {
 	constructor(
-		code: ConversationFailureCode,
-		reason: string,
-		{ timestampMs, ...options }: ConversationFailureOptions = {},
+		code: ConversationAppErrorCode,
+		reason: string | Reason,
+		{ timestampMs, reported, ...options }: ConversationFailureOptions = {},
 	) {
-		super(withDetail(errorWireAt(code, timestampMs), reason), options);
+		super(
+			{
+				...withReason(
+					errorWireAt(code, timestampMs),
+					typeof reason === "string" ? bothRead(reason) : reason,
+				),
+				...(reported === undefined ? {} : { reported }),
+			},
+			options,
+		);
 	}
 }
 
@@ -47,16 +64,16 @@ abstract class ConversationFailure extends NamedFailure {
  * The conversation will not take what it was asked, now or with this CLI,
  * and `reason` says what to do instead.
  */
-export class ConversationRefused extends ConversationFailure {
-	constructor(reason: string, options?: ConversationFailureOptions) {
+export class ConversationRefused extends ConversationAppError {
+	constructor(reason: string | Reason, options?: ConversationFailureOptions) {
 		super("conversation_refused", reason, options);
 		this.name = "ConversationRefused";
 	}
 }
 
 /** The conversation stopped while, or before, it was doing what it was asked. */
-export class ConversationStopped extends ConversationFailure {
-	constructor(reason: string, options?: ConversationFailureOptions) {
+export class ConversationStopped extends ConversationAppError {
+	constructor(reason: string | Reason, options?: ConversationFailureOptions) {
 		super("conversation_stopped", reason, options);
 		this.name = "ConversationStopped";
 	}
@@ -64,13 +81,13 @@ export class ConversationStopped extends ConversationFailure {
 
 /**
  * A session DevHub was asked to go on with cannot be gone on with: the one a
- * launch or a `/resume` names is not there, or not whole, or the one a
- * terminal Agent is in cannot be told, or a GUI Agent's CLI has named none
- * yet. A launch that ends in one is the profile's refusal instead
+ * launch or a `/resume` names is not there, or not whole, or the one a CLI
+ * an earlier DevHub ran in a terminal is in cannot be told, or an Agent's CLI
+ * has named none yet. A launch that ends in one is the profile's refusal instead
  * (`portRefusal`).
  */
-export class SessionNotResumable extends ConversationFailure {
-	constructor(reason: string, options?: ConversationFailureOptions) {
+export class SessionNotResumable extends ConversationAppError {
+	constructor(reason: string | Reason, options?: ConversationFailureOptions) {
 		super("conversation_not_resumable", reason, options);
 		this.name = "SessionNotResumable";
 	}
@@ -81,8 +98,8 @@ export class SessionNotResumable extends ConversationFailure {
  * machine: it did not answer, it answered with a failure, or what it holds
  * is not in the shape the CLI writes.
  */
-export class SessionsUnreadable extends ConversationFailure {
-	constructor(reason: string, options?: ConversationFailureOptions) {
+export class SessionsUnreadable extends ConversationAppError {
+	constructor(reason: string | Reason, options?: ConversationFailureOptions) {
 		super("sessions_unreadable", reason, options);
 		this.name = "SessionsUnreadable";
 	}

@@ -8,7 +8,7 @@
  */
 
 import { basename } from "node:path";
-import type { Notice } from "../shell/noticeBoard.js";
+import type { BoardNotice } from "../shell/noticeBoard.js";
 
 /** What the notice's buttons do, the host's. */
 export interface DownloadNoticeActs {
@@ -24,7 +24,7 @@ export function downloadNotice(
 		readonly by?: string;
 	},
 	acts: DownloadNoticeActs,
-): Notice {
+): BoardNotice {
 	const name = basename(download.path);
 	const reveal = {
 		label: "フォルダに表示",
@@ -33,7 +33,7 @@ export function downloadNotice(
 	const by =
 		download.by === undefined
 			? ""
-			: `${download.by} のページが、あなたに聞かずに (「ファイルを確かめずに受け取る」) `;
+			: `${download.by} のページが、あなたに聞かずに（「ファイルを確かめずに受け取る」）`;
 	if (download.state === "completed")
 		return {
 			level: "info",

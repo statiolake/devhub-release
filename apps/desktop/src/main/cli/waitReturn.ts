@@ -48,6 +48,7 @@
  * be a rule nobody else follows.
  */
 
+import type { PaneWait } from "../pane/paneWaits.js";
 import {
 	sameSelection,
 	type NavigationSelection,
@@ -60,6 +61,10 @@ interface WaitSelectionRecord {
 	readonly produced: NavigationSelection;
 }
 
+/** Who waits, as one word. */
+const keyOf = ({ machine, marker }: PaneWait): string =>
+	`${machine}\0${marker}`;
+
 export class WaitSelectionReturns {
 	private readonly records = new Map<string, WaitSelectionRecord>();
 
@@ -71,11 +76,11 @@ export class WaitSelectionReturns {
 	 * lasts, and the rule below counts them.
 	 */
 	push(
-		markerPath: string,
+		wait: PaneWait,
 		before: NavigationSelection,
 		produced: NavigationSelection,
 	): void {
-		this.records.set(markerPath, { before, produced });
+		this.records.set(keyOf(wait), { before, produced });
 	}
 
 	/**
@@ -88,17 +93,18 @@ export class WaitSelectionReturns {
 	 * over, and a record kept past its wait would fire on somebody else's.
 	 */
 	take(
-		markerPath: string,
+		wait: PaneWait,
 		current: NavigationSelection,
 	): NavigationSelection | undefined {
-		const record = this.records.get(markerPath);
+		const key = keyOf(wait);
+		const record = this.records.get(key);
 		if (record === undefined) return undefined;
 		// A `Map` keeps the order things were put into it, so "a wait that began
 		// after this one and has not ended" is a question this can answer
 		// without a second structure that could disagree about the order.
 		const inFlight = [...this.records.keys()];
-		const laterWaitStands = inFlight.indexOf(markerPath) < inFlight.length - 1;
-		this.records.delete(markerPath);
+		const laterWaitStands = inFlight.indexOf(key) < inFlight.length - 1;
+		this.records.delete(key);
 		// A wait that arranged nothing has nothing to put back. Asked here
 		// rather than refused at `push`, so that it is still a wait in flight
 		// for the rule above while it lasts.

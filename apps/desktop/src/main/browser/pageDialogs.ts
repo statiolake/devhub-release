@@ -11,7 +11,7 @@
  * "prompt() is not supported.", and the preload gives the page Chromium's
  * own back (`preload/tabPage.ts`), so a prompt is the same `-run-dialog`
  * as an alert or a confirm; a frame's `prompt` is Chromium's already. A
- * tab's page has DevHub's listener instead (`WorkspaceBrowserImpl.wire`): the
+ * tab's page has DevHub's listener instead (`HeldDialogs.watch`): the
  * dialog waits, held, and is asked in the pane's question float, and the
  * Agent whose page it is learns of it and answers it with `handle-dialog`
  * (or CDP's `Page.handleJavaScriptDialog`). Whoever answers first answers
@@ -22,14 +22,16 @@
  * The words here are pure, so they are tested without a window.
  */
 
-export type PageDialogType = "alert" | "confirm" | "prompt" | "beforeunload";
+import type { PageDialogType } from "../../model/browserStates.js";
+import { type AgentRoad } from "./audit.js";
+import type { QuestionRow } from "../questions/questions.js";
 
 /** A dialog a tab's page opened and that waits for its answer. */
 export interface PageDialog {
 	/** DevHub's id for it, unique in the run. */
 	readonly id: number;
 	readonly type: PageDialogType;
-	/** The page's words (none for `beforeunload`). */
+	/** The page's words (none for `beforeunload` and `resend`). */
 	readonly message: string;
 	/** What a `prompt`'s field holds at first. */
 	readonly defaultText?: string;
@@ -45,7 +47,7 @@ export type DialogAnswerer =
 	| {
 			readonly kind: "agent";
 			readonly agentId: string;
-			readonly road: "cli" | "cdp" | "script";
+			readonly road: AgentRoad;
 	  };
 
 /** Electron's `dialogType` as one of DevHub's; an unknown one is an alert (one answer, OK). */
@@ -77,23 +79,52 @@ export function dialogHost(site: string): string {
 
 /**
  * Whether the page waits on it: every dialog but `beforeunload`, which
- * Electron answered already (the page stayed, and goes on).
+ * Electron answered already (the page stayed, and goes on), and `resend`,
+ * which is DevHub's.
  */
 export function dialogBlocks(dialog: Pick<PageDialog, "type">): boolean {
-	return dialog.type !== "beforeunload";
+	return dialog.type !== "beforeunload" && dialog.type !== "resend";
 }
 
-/** A dialog's kind in Japanese: `確認ダイアログ (confirm)`. */
+/** A dialog's kind in Japanese: `確認ダイアログ（confirm）`. */
 export function dialogKindWords(type: PageDialogType): string {
 	switch (type) {
 		case "alert":
-			return "メッセージ (alert)";
+			return "メッセージ（alert）";
 		case "confirm":
-			return "確認ダイアログ (confirm)";
+			return "確認ダイアログ（confirm）";
 		case "prompt":
-			return "入力ダイアログ (prompt)";
+			return "入力ダイアログ（prompt）";
 		case "beforeunload":
-			return "離れる前の確認 (beforeunload)";
+			return "離れる前の確認（beforeunload）";
+		case "resend":
+			return "フォームをもう一度送る前の確認";
+	}
+}
+
+/** The answers the person is given: the one that goes on first; an alert has no other. */
+export function dialogRows(
+	type: PageDialogType,
+): readonly QuestionRow<"accept" | "deny">[] {
+	switch (type) {
+		case "alert":
+			return [{ word: "accept", label: "OK" }];
+		case "confirm":
+		case "prompt":
+			return [
+				{ word: "accept", label: "OK" },
+				{ word: "deny", label: "キャンセル", refuses: true },
+			];
+		case "beforeunload":
+			return [
+				{ word: "accept", label: "離れる" },
+				{ word: "deny", label: "とどまる", refuses: true },
+			];
+		case "resend":
+			return [
+				{ word: "accept", label: "もう一度送る" },
+				{ word: "deny", label: "やめる", refuses: true },
+			];
 	}
 }
 
@@ -105,7 +136,7 @@ export function dialogModalLine(dialog: PageDialog): string {
 	const from = `${dialogHost(dialog.site)} の${dialogKindWords(dialog.type)}`;
 	// A page the person drives: theirs to answer, and the Agent waits.
 	if (dialog.agentId === undefined)
-		return `- [ダイアログ] ${from}${dialog.message === "" ? "" : `: ${JSON.stringify(dialog.message)}`} — マスターが操作しているページのもので、答えるのはマスターだけ。${dialogBlocks(dialog) ? "答えるまでページは止まっている。" : ""}ペインでの答えを待つ`;
+		return `- [ダイアログ] ${from}${dialog.message === "" ? "" : `: ${JSON.stringify(dialog.message)}`} — マスターが操作しているページのもので、答えるのはマスターだけ。${dialogBlocks(dialog) ? "答えるまでページは止まっている。" : ""}ペーンでの答えを待つ`;
 	switch (dialog.type) {
 		case "alert":
 			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} — 答えるまでページは止まっている。'devhub --tell browser handle-dialog --accept' で閉じる`;
@@ -115,12 +146,14 @@ export function dialogModalLine(dialog: PageDialog): string {
 			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} (既定の入力 ${JSON.stringify(dialog.defaultText ?? "")}) — 答えるまでページは止まっている。'devhub --tell browser handle-dialog --accept --prompt-text T' で T を入れて OK (--prompt-text なしなら既定の入力のまま)、キャンセルなら --dismiss`;
 		case "beforeunload":
 			return `- [ダイアログ] ${from}: ページが離れるのを止めた (入力した内容が失われるかもしれないため)。ページはそのまま。離れてよいなら 'devhub --tell browser handle-dialog --accept' のあと、1 分以内に同じ移動をもう一度する (今度は止められない)。とどまるなら --dismiss`;
+		case "resend":
+			return `- [ダイアログ] ${from}: 答えるのはマスターだけ。ペーンでの答えを待つ`;
 	}
 }
 
 /** Why a command on a page whose dialog waits is refused: the dialog, and how to answer it. */
 export function dialogWaitingRefusal(dialog: PageDialog): string {
-	return `このタブのページはダイアログの答えを待って止まっているため、ほかのコマンドは届かない。先に答える (マスターがペインで答えてもよい):\n${dialogModalLine(dialog)}`;
+	return `このタブのページはダイアログの答えを待って止まっているため、ほかのコマンドは届かない。先に答える (マスターがペーンで答えてもよい):\n${dialogModalLine(dialog)}`;
 }
 
 /**
@@ -146,13 +179,15 @@ export function dialogAnswerWords(
 				: "キャンセルで答えた";
 		case "beforeunload":
 			return accept ? "「離れる」で答えた" : "「とどまる」で答えた";
+		case "resend":
+			return accept ? "「もう一度送る」で答えた" : "「やめる」で答えた";
 	}
 }
 
-/** Who answered, as the log and the Agent read it: `マスターがペインで`, `エージェントが CDP で`. */
+/** Who answered, as the log and the Agent read it: `マスターがペーンで`, `エージェントが CDP で`. */
 export function dialogAnswererWords(by: DialogAnswerer): string {
 	return by.kind === "person"
-		? "マスターがペインで"
+		? "マスターがペーンで"
 		: `エージェントが${by.road === "cdp" ? " CDP " : by.road === "script" ? "スクリプト" : "コマンド"}で`;
 }
 

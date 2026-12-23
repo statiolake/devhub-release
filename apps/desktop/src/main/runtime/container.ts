@@ -28,18 +28,27 @@
  *   the machine it said it on.
  */
 
+import type { MachineId } from "../../model/machineId.js";
+import { MINUTE_MS } from "../../model/clock.js";
 import { Buffer } from "node:buffer";
 import { posix } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { RollingTally } from "../diagnostics/rollingTally.js";
-import {
-	runtimeUnavailableMessage,
-	type SettingsResolvedRuntimeWire,
-} from "../../ipc/settings.js";
-import type { ContainerAttachment, ContainerRef } from "../../model/domain.js";
+import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
+import { runtimeUnavailable } from "../../model/runtimeMissing.js";
+import type { ContainerAttachment } from "../../model/container.js";
+import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken, portFailure } from "../terminal/ports.js";
-import type { Pty } from "../terminal/pty.js";
+import {
+	CancellationToken,
+	type PortFailure,
+	portFailure,
+} from "../terminal/ports.js";
+import {
+	machineCalled,
+	machineWhere,
+	type MachineNames,
+} from "../../model/machineName.js";
 import type { StreamLaunch } from "./byteStream.js";
 import {
 	dockerRefusal as dockerRefusalOf,
@@ -51,32 +60,30 @@ import {
 	type InspectedContainer,
 } from "./dockerJson.js";
 import { pathMapFromMounts, type PathMap } from "./pathMap.js";
-import { shellQuote } from "./quote.js";
 import {
-	describeFailure,
-	lastLine,
-	PROBE_LIMITS,
-	PROBE_TIMEOUT_MS,
-	RemoteShellRuntime,
-	remoteScript,
-	SCRIPT_MARKER,
 	type RemoteMachine,
+	RemoteShellRuntime,
 } from "./remoteShellRuntime.js";
 import {
+	PROBE_LIMITS,
+	PROBE_TIMEOUT_MS,
+	remoteScript,
+	scriptRefusal,
+} from "./remoteScript.js";
+import {
 	containerToolchainId,
-	RuntimeFileError,
 	type ExecRequest,
 	type ExecResult,
 	type Runtime,
 	type RuntimeCadence,
-	type TerminalLauncher,
+	RuntimeFileError,
 	type ToolchainId,
 	type ToolchainReading,
 	type ToolchainRuntime,
 } from "./runtime.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
-
-const A_MINUTE = 60 * 1000;
+import { programSaid, programWhy } from "../../model/programSaid.js";
+import { failureText } from "../../model/failure.js";
 
 /** The label the dev container CLI writes the merged definition into. */
 export const DEVCONTAINER_METADATA_LABEL = "devcontainer.metadata";
@@ -90,7 +97,7 @@ export const DEVCONTAINER_METADATA_LABEL = "devcontainer.metadata";
 export type ContainerMachine = Pick<
 	Runtime,
 	| "id"
-	| "where"
+	| "names"
 	| "cadence"
 	| "environment"
 	| "exec"
@@ -134,11 +141,14 @@ export class DockerOnMachine {
 		return this.machine.commandLaunch([this.program, ...args]);
 	}
 
-	/** For a sentence: `this Mac`, or the host. */
+	/** For a sentence of the person's, with what follows the name. */
+	machineShown(after: string): string {
+		return machineCalled(this.machine.names, after);
+	}
+
+	/** For a log and whoever asked: `this machine`, or the host. */
 	get machineLabel(): string {
-		return this.machine.where === ""
-			? "this Mac"
-			: this.machine.where.replace(/^ on /u, "");
+		return this.machine.names.host ?? "this machine";
 	}
 }
 
@@ -146,16 +156,17 @@ export class DockerOnMachine {
  * Whether a finished `docker` command is Docker refusing (the shared reader's
  * rule, `std/docker`'s): the result's buffers are read as text.
  */
-export function dockerRefusal(result: {
+export function dockerResultRefusal(result: {
 	readonly code: number | null;
 	readonly stdout?: Buffer;
 	readonly stderr: Buffer;
 }): DockerRefusal | undefined {
-	return dockerRefusalOf({
+	const refusal = dockerRefusalOf({
 		code: result.code,
 		stdout: result.stdout?.toString("utf8"),
 		stderr: result.stderr.toString("utf8"),
 	});
+	return refusal && { ...refusal, said: programSaid(refusal.said) };
 }
 
 /**
@@ -177,45 +188,108 @@ export function containerRefName(ref: ContainerRef): string {
 	}
 }
 
-/** How a ref reads in a sentence. */
+/** How a ref reads in a sentence, after its article. */
 export function describeContainerRef(ref: ContainerRef): string {
 	switch (ref.by) {
 		case "name":
-			return `the container ${ref.name}`;
+			return `container ${ref.name}`;
 		case "compose":
-			return `the Compose service ${ref.project}/${ref.service}`;
+			return `Compose service ${ref.project}/${ref.service}`;
 		case "devcontainer":
-			return `the dev container of ${ref.configFile}`;
+			return `dev container of ${ref.configFile}`;
 	}
 }
 
+/** How it reads in a sentence of the person's. */
+export function containerRefShown(ref: ContainerRef): string {
+	switch (ref.by) {
+		case "name":
+			return `コンテナ ${ref.name}`;
+		case "compose":
+			return `Compose サービス ${ref.project}/${ref.service}`;
+		case "devcontainer":
+			return `${ref.configFile} の Dev Container`;
+	}
+}
+
+/** The labels Compose writes on every container it makes. */
+export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
+const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
+/** The labels the dev container CLI writes on the one it makes of a folder. */
+const DEVCONTAINER_FOLDER_LABEL = "devcontainer.local_folder";
+const DEVCONTAINER_CONFIG_LABEL = "devcontainer.config_file";
+
 /**
- * `docker ps`'s filters for a ref (`container-workspaces.md`, "Finding it").
- * A dev container is the folder's: `devcontainer.local_folder` is the
- * Workspace's folder on the machine.
+ * The labels a container a ref names has (`container-workspaces.md`,
+ * "Finding it"); none when it is named by its name. A dev container is the
+ * folder's: `folder` is the Workspace's on the machine.
  */
+function labelsOf(
+	ref: Exclude<ContainerRef, { readonly by: "name" }>,
+	folder: string,
+): Readonly<Record<string, string>> {
+	switch (ref.by) {
+		case "compose":
+			return {
+				[COMPOSE_PROJECT_LABEL]: ref.project,
+				[COMPOSE_SERVICE_LABEL]: ref.service,
+			};
+		case "devcontainer":
+			return {
+				[DEVCONTAINER_FOLDER_LABEL]: folder,
+				[DEVCONTAINER_CONFIG_LABEL]: ref.configFile,
+			};
+	}
+}
+
+/** `docker ps`'s filters for a ref. */
 export function containerFilters(
 	ref: ContainerRef,
 	folder: string,
 ): readonly string[] {
-	switch (ref.by) {
-		case "name":
-			return ["--filter", `name=^/${ref.name}$`];
-		case "compose":
-			return [
-				"--filter",
-				`label=com.docker.compose.project=${ref.project}`,
-				"--filter",
-				`label=com.docker.compose.service=${ref.service}`,
-			];
-		case "devcontainer":
-			return [
-				"--filter",
-				`label=devcontainer.local_folder=${folder}`,
-				"--filter",
-				`label=devcontainer.config_file=${ref.configFile}`,
-			];
-	}
+	// Docker reads the name as a regular expression, and a name may hold a `.`.
+	if (ref.by === "name")
+		return ["--filter", `name=^/${ref.name.replaceAll(".", "\\.")}$`];
+	return Object.entries(labelsOf(ref, folder)).flatMap(([name, value]) => [
+		"--filter",
+		`label=${name}=${value}`,
+	]);
+}
+
+/** Whether `container`, already inspected, is the one the ref names. */
+export function refNames(
+	ref: ContainerRef,
+	folder: string,
+	container: InspectedContainer,
+): boolean {
+	if (ref.by === "name") return ref.name === container.name;
+	return Object.entries(labelsOf(ref, folder)).every(
+		([name, value]) => container.labels[name] === value,
+	);
+}
+
+/**
+ * The refs `container`'s labels make, the one that survives most first:
+ * `folder`'s dev container, by its definition, and its Compose service. None
+ * says no other container has the same labels.
+ */
+export function labelledRefs(
+	container: InspectedContainer,
+	folder: string,
+): readonly Exclude<ContainerRef, { readonly by: "name" }>[] {
+	const { labels } = container;
+	const configFile = labels[DEVCONTAINER_CONFIG_LABEL];
+	const project = labels[COMPOSE_PROJECT_LABEL];
+	const service = labels[COMPOSE_SERVICE_LABEL];
+	return [
+		...(labels[DEVCONTAINER_FOLDER_LABEL] === folder &&
+		configFile?.startsWith("/") === true
+			? [{ by: "devcontainer" as const, configFile }]
+			: []),
+		...(project === undefined || service === undefined
+			? []
+			: [{ by: "compose" as const, project, service }]),
+	];
 }
 
 /** What a dev container's definition says about who and in what environment. */
@@ -256,7 +330,7 @@ export function devContainerMetadata(
 		parsed = JSON.parse(raw);
 	} catch (failure: unknown) {
 		throw new Error(
-			`the ${DEVCONTAINER_METADATA_LABEL} label is not JSON: ${describeFailure(failure)}`,
+			`the ${DEVCONTAINER_METADATA_LABEL} label is not JSON: ${failureText(failure)}`,
 			{ cause: failure },
 		);
 	}
@@ -326,6 +400,10 @@ export function containerUser(
 	return attachment.user ?? metadata?.remoteUser ?? metadata?.containerUser;
 }
 
+/** What the person does about a container that is not there. */
+const CHOOSE_ANOTHER =
+	"「コンテナをアタッチ…」で別のコンテナを選ぶか、「コンテナをデタッチ」で外してください。";
+
 /**
  * The container a ref names on the machine, inspected. Two are refused,
  * naming both; none is gone.
@@ -338,11 +416,18 @@ export async function locateContainer(
 	const found = await findContainer(docker, ref, folder);
 	if (found === undefined) {
 		throw portFailure("unavailable", {
-			detail: `There is no ${describeContainerRef(ref).replace(/^the /u, "")} on ${docker.machineLabel}: it is gone. ${
-				ref.by === "devcontainer"
-					? "Build it with DevHub: Reopen in Container, choose another container, or detach it."
-					: "Choose another container, or detach it."
-			}`,
+			reason: {
+				message: `There is no ${describeContainerRef(ref)} on ${docker.machineLabel}: it is gone. ${
+					ref.by === "devcontainer"
+						? "Build it with DevHub: Reopen in Container, choose another container, or detach it."
+						: "Choose another container, or detach it."
+				}`,
+				shown: `${docker.machineShown("に")} ${containerRefShown(ref)} がありません。${
+					ref.by === "devcontainer"
+						? "「コンテナで開き直す」でビルドするか、"
+						: ""
+				}${CHOOSE_ANOTHER}`,
+			},
 		});
 	}
 	return found;
@@ -371,10 +456,15 @@ export async function findContainer(
 	if (only === undefined) return undefined;
 	if (second !== undefined) {
 		throw portFailure("unavailable", {
-			detail:
-				`${capitalised(describeContainerRef(ref))} names ${String(found.length)} containers on ${docker.machineLabel}: ` +
-				`${found.map((each) => `${each.name} (${each.id.slice(0, 12)})`).join(", ")}. ` +
-				"DevHub attaches to one container; attach to one of them by name.",
+			reason: {
+				message:
+					`The ${describeContainerRef(ref)} names ${String(found.length)} containers on ${docker.machineLabel}: ` +
+					`${found.map((each) => `${each.name} (${each.id.slice(0, 12)})`).join(", ")}. ` +
+					"DevHub attaches to one container; attach to one of them by name.",
+				shown:
+					`${docker.machineShown("に")} ${containerRefShown(ref)} が ${String(found.length)} 個あります（${found.map((each) => each.name).join("、")}）。` +
+					"「コンテナをアタッチ…」で、そのうちの 1 つを選んでください。",
+			},
 		});
 	}
 	const inspected = await docker.run([
@@ -410,18 +500,18 @@ export async function startIfStopped(
 	docker: DockerOnMachine,
 	container: InspectedContainer,
 ): Promise<boolean> {
-	if (container.paused) {
-		throw portFailure("unavailable", {
-			detail: `The container ${container.name} on ${docker.machineLabel} is paused; unpause it (docker unpause ${container.name}) and DevHub will use it.`,
-		});
-	}
+	if (container.paused) throw notRunning(docker, container.name, container);
 	if (container.running) return false;
 	const started = await docker.run(["start", container.id], {
 		deadline: OperationDeadline.in(START_TIMEOUT_MS),
 	});
 	if (started.code !== 0) {
+		const said = programWhy(started.stderr.toString("utf8"));
 		throw portFailure("unavailable", {
-			detail: `DevHub could not start the container ${container.name} on ${docker.machineLabel} (it was ${container.status}): ${lastLine(started.stderr.toString("utf8"))}`,
+			reason: {
+				message: `DevHub could not start the container ${container.name} on ${docker.machineLabel} (it was ${container.status}): ${said}`,
+				shown: `${docker.machineShown("の")}コンテナ ${container.name} を起動できませんでした（docker: ${said}）。`,
+			},
 		});
 	}
 	return true;
@@ -431,24 +521,66 @@ export async function startIfStopped(
 const START_TIMEOUT_MS = 60_000;
 
 /**
+ * The container `name` runs nothing now, and what changes that: read from what
+ * Docker said as it refused a command, or from how it says the container is.
+ */
+function notRunning(
+	docker: DockerOnMachine,
+	name: string,
+	from:
+		| { readonly kind: "gone" | "stopped" | "paused"; readonly said: string }
+		| Pick<InspectedContainer, "paused" | "status">,
+): PortFailure {
+	const [kind, why] =
+		"kind" in from
+			? [from.kind, `docker: ${from.said}`]
+			: [from.paused ? "paused" : "stopped", from.status];
+	const container = `The container ${name} on ${docker.machineLabel}`;
+	const shown = `${docker.machineShown("の")}コンテナ ${name}`;
+	const reason = {
+		gone: {
+			message: `${container} is gone (${why})`,
+			shown: `${shown} がなくなりました（${why}）。${CHOOSE_ANOTHER}`,
+		},
+		stopped: {
+			message: `${container} has stopped (${why}); start it (docker start ${name}) and DevHub will use it.`,
+			shown: `${shown} は停止しています（${why}）。docker start ${name} で起動すると、DevHub から使えます。`,
+		},
+		paused: {
+			message: `${container} is paused (${why}); unpause it (docker unpause ${name}) and DevHub will use it.`,
+			shown: `${shown} は一時停止中です（${why}）。docker unpause ${name} で再開すると、DevHub から使えます。`,
+		},
+	}[kind];
+	return portFailure("unavailable", { reason });
+}
+
+/**
  * A `docker` command that failed, in Docker's words and naming the machine:
  * a daemon that did not answer, or anything else it said.
  */
-function dockerFailure(docker: DockerOnMachine, result: ExecResult): Error {
-	const refusal = dockerRefusal(result);
-	const said = lastLine(result.stderr.toString("utf8"));
-	if (refusal?.kind === "daemon") {
-		return portFailure("unavailable", {
-			detail: `Docker on ${docker.machineLabel} is not answering: ${refusal.said}`,
-		});
-	}
+export function dockerFailure(
+	docker: DockerOnMachine,
+	result: Pick<ExecResult, "code" | "stdout" | "stderr">,
+): PortFailure {
+	const refusal = dockerResultRefusal(result);
+	if (refusal?.kind === "daemon") return dockerSilent(docker, refusal.said);
+	const said = programWhy(result.stderr.toString("utf8"));
 	return portFailure("failed", {
-		detail: `docker on ${docker.machineLabel} failed (exit ${String(result.code)}): ${said}`,
+		reason: {
+			message: `docker on ${docker.machineLabel} failed (exit ${String(result.code)}): ${said}`,
+			shown: `${docker.machineShown("の")} docker が失敗しました（docker: ${said}）。`,
+		},
 	});
 }
 
-function capitalised(sentence: string): string {
-	return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+/** Docker's daemon does not answer: the person starts it. */
+function dockerSilent(docker: DockerOnMachine, said: string): PortFailure {
+	return portFailure("unavailable", {
+		reason: {
+			message: `Docker on ${docker.machineLabel} is not answering: ${said}`,
+			shown: `${docker.machineShown("の")} Docker が応答しません（docker: ${said}）。Docker を起動してから、もう一度試してください。`,
+		},
+	});
 }
 
 /**
@@ -474,7 +606,7 @@ export async function canonicalMounts(
 					return mount;
 				}
 				console.warn(
-					`[devhub] ${machine.id}: the mount source ${mount.source} could not be resolved (${describeFailure(failure)}); mapping it as Docker spells it`,
+					`[devhub] ${machine.id}: the mount source ${mount.source} could not be resolved (${failureText(failure)}); mapping it as Docker spells it`,
 				);
 				return mount;
 			}
@@ -496,6 +628,20 @@ export interface ContainerToolchainOptions {
 	readonly delivery: (tool: HostTool) => ToolDelivery;
 }
 
+/** How a container stands to its toolchain (`ContainerToolchain`). */
+type ContainerStanding =
+	/** The last command reached it. */
+	| { readonly at: "up" }
+	/** Docker refused the last command, or did not answer: the next one tries. */
+	| { readonly at: "refusing" }
+	/**
+	 * It may be stopped, gone or made anew: this computer slept, or it went
+	 * from under a command. Which one the ref names is asked before anything.
+	 */
+	| { readonly at: "unsure" }
+	/** The ref names another container now: nothing more runs in this one, ever. */
+	| { readonly at: "rebuilt"; readonly failure: PortFailure };
+
 /**
  * One container's toolchain, bound to one Docker id. See the file comment.
  */
@@ -504,7 +650,7 @@ export class ContainerToolchain
 	implements ToolchainRuntime
 {
 	readonly id: ToolchainId;
-	readonly where: string;
+	readonly names: MachineNames;
 	override readonly paths: PathMap;
 	/** The Docker id this toolchain runs in, for as long as it lives. */
 	readonly containerId: string;
@@ -523,13 +669,10 @@ export class ContainerToolchain
 	readonly #folder: string;
 	readonly #remoteEnv: Readonly<Record<string, string | null>> | undefined;
 	readonly #delivery: (tool: HostTool) => ToolDelivery;
-	readonly #recentExecs = new RollingTally(A_MINUTE);
-	#connected = true;
-	/** Set once another id is found for the ref: everything here refuses. */
-	#superseded: Error | undefined;
-	/** Set by a wake or a container gone from under a command: ask again first. */
-	#recheck = false;
-	#checking: Promise<void> | undefined;
+	readonly #recentExecs = new RollingTally(MINUTE_MS);
+	/** Moved by `#moves` alone. */
+	#standing: ContainerStanding = { at: "up" };
+	#looking: Promise<InspectedContainer> | undefined;
 
 	constructor(options: ContainerToolchainOptions) {
 		super();
@@ -548,11 +691,18 @@ export class ContainerToolchain
 			options.docker.machine.id,
 			options.container.id,
 		);
-		this.where = ` in the container ${options.container.name}${options.docker.machine.where}`;
+		this.names = {
+			...options.docker.machine.names,
+			container: options.container.name,
+		};
 	}
 
 	protected override get machineName(): string {
-		return `the container ${this.containerName}${this.#docker.machine.where}`;
+		return `the container ${this.containerName}${machineWhere(this.#docker.machine.names)}`;
+	}
+
+	override get machineShown(): string {
+		return `${this.#docker.machineShown("の")}コンテナ ${this.containerName}`;
 	}
 
 	get cadence(): RuntimeCadence {
@@ -561,7 +711,29 @@ export class ContainerToolchain
 
 	/** Whether another container now answers to this one's ref. */
 	get superseded(): boolean {
-		return this.#superseded !== undefined;
+		return this.#standing.at === "rebuilt";
+	}
+
+	/**
+	 * What just happened to it. One it is not known which container is stays
+	 * so until that is asked (`found`), whatever a command that was already out
+	 * comes back with; and one that was rebuilt stays rebuilt.
+	 */
+	#moves(
+		to:
+			| "answered"
+			| "refused"
+			| "unsure"
+			| "found"
+			| { readonly rebuilt: PortFailure },
+	): void {
+		if (this.#standing.at === "rebuilt") return;
+		if (typeof to === "object")
+			this.#standing = { at: "rebuilt", failure: to.rebuilt };
+		else if (to === "unsure") this.#standing = { at: "unsure" };
+		else if (to === "found") this.#standing = { at: "up" };
+		else if (this.#standing.at !== "unsure")
+			this.#standing = { at: to === "answered" ? "up" : "refusing" };
 	}
 
 	/**
@@ -569,7 +741,7 @@ export class ContainerToolchain
 	 * rebuilt meanwhile, so the next command asks which it is first.
 	 */
 	resumed(): void {
-		this.#recheck = true;
+		this.#moves("unsure");
 	}
 
 	/**
@@ -577,17 +749,15 @@ export class ContainerToolchain
 	 * something said to, and started when it is stopped. Rejects, as every
 	 * later call will, when the ref now names another container.
 	 */
-	async reconnect(): Promise<void> {
-		if (this.#superseded !== undefined) throw this.#superseded;
-		if (!this.#recheck) return;
-		await this.#check(true);
+	reconnect(): Promise<void> {
+		return this.#bound(true);
 	}
 
 	reading(): ToolchainReading {
 		const machine = this.#docker.machine.reading();
 		return {
 			id: this.id,
-			connected: this.#connected && this.#superseded === undefined,
+			connected: this.#standing.at === "up",
 			// The transport's: a `docker exec` rides the machine's connection.
 			masterPid: machine.masterPid,
 			medianRoundTripMs: machine.medianRoundTripMs,
@@ -615,7 +785,7 @@ export class ContainerToolchain
 	}
 
 	protected override async run(request: ExecRequest): Promise<ExecResult> {
-		await this.#bound();
+		await this.#bound(false);
 		const script = remoteScript(request);
 		activityCounters.record(
 			COUNTER.process(`${this.id}/${posix.basename(request.argv[0] ?? "")}`),
@@ -631,30 +801,26 @@ export class ContainerToolchain
 				onOutput: request.onOutput,
 			});
 		} catch (failure: unknown) {
-			this.#connected = false;
-			this.lastFailure = describeFailure(failure);
+			this.#moves("refused");
+			this.lastFailure = failureText(failure);
 			throw failure;
 		}
 		const refused = this.#refusal(result);
 		if (refused !== undefined) throw refused;
-		this.#connected = true;
-		if (result.code === 127) {
-			const stderr = result.stderr.toString("utf8");
-			if (stderr.includes(SCRIPT_MARKER)) {
-				throw portFailure("unavailable", { detail: lastLine(stderr) });
-			}
-		}
+		this.#moves("answered");
+		const missing = scriptRefusal(result, this.names);
+		if (missing !== undefined) throw missing;
 		return result;
 	}
 
 	/**
 	 * `docker exec -i` of the script, as the machine launches a long-lived
 	 * command: on a host that is `ssh -T` and then this. The base class's
-	 * `spawnStream` hands it the request's ends (`streamEnds`), so a duplex
+	 * `spawnStream` hands it the request's ends (`StreamEnds`), so a duplex
 	 * stream or a link rides it unchanged.
 	 */
 	protected override async streamLaunch(script: string): Promise<StreamLaunch> {
-		await this.#bound();
+		await this.#bound(false);
 		activityCounters.record(COUNTER.process(`${this.id}/stream`));
 		const launch = await this.#docker.launch(this.#execArgs(script));
 		return {
@@ -663,49 +829,6 @@ export class ContainerToolchain
 				launch.refusal?.(end) ??
 				this.#refusal({ code: end.code, stderr: end.stderr }),
 		};
-	}
-
-	/**
-	 * A file written as `writeFile` writes one here: a new file gets `mode`,
-	 * an existing one keeps its own (and its owner), since a container file
-	 * (`/etc/hosts`) is the container's and not DevHub's to re-permission.
-	 */
-	override async writeTextFile(
-		path: string,
-		text: string,
-		mode: number,
-	): Promise<void> {
-		const quoted = shellQuote(path);
-		const result = await this.sh(
-			[
-				`if [ -e ${quoted} ]; then exec cat > ${quoted}; fi`,
-				`: > ${quoted} && chmod ${mode.toString(8).padStart(4, "0")} ${quoted} && exec cat > ${quoted}`,
-			].join("\n"),
-			{ stdin: Buffer.from(text, "utf8") },
-		);
-		if (result.code !== 0) throw this.fileError(path, result);
-	}
-
-	/** Nothing opens a terminal in a toolchain: the container terminal is the machine's tmux running `docker exec -it`. */
-	spawnPty(): Pty {
-		throw new Error(
-			`DevHub opens no pseudo-terminal${this.where}: a container terminal is a tmux window on the machine`,
-		);
-	}
-
-	/** No `devhub` command is installed in a container. */
-	override terminalLauncher(): Promise<TerminalLauncher> {
-		return Promise.reject(
-			new Error(`DevHub installs no devhub command${this.where}`),
-		);
-	}
-
-	protected override publishControlSocket(): Promise<{
-		readonly unreachable: string | undefined;
-	}> {
-		return Promise.reject(
-			new Error(`DevHub publishes no control socket${this.where}`),
-		);
 	}
 
 	#execArgs(script: string): readonly string[] {
@@ -729,38 +852,27 @@ export class ContainerToolchain
 		readonly stdout?: Buffer;
 		readonly stderr: Buffer;
 	}): Error | undefined {
-		const refusal = dockerRefusal(result);
+		const refusal = dockerResultRefusal(result);
 		if (refusal === undefined) return undefined;
-		this.#connected = false;
 		this.lastFailure = refusal.said;
-		const on = this.#docker.machineLabel;
-		switch (refusal.kind) {
-			case "daemon":
-				return portFailure("unavailable", {
-					detail: `Docker on ${on} is not answering: ${refusal.said}`,
-				});
-			case "gone":
-				this.#recheck = true;
-				return portFailure("unavailable", {
-					detail: `The container ${this.containerName} on ${on} is gone: ${refusal.said}`,
-				});
-			case "stopped":
-				this.#recheck = true;
-				return portFailure("unavailable", {
-					detail: `The container ${this.containerName} on ${on} has stopped: ${refusal.said}`,
-				});
-			case "paused":
-				return portFailure("unavailable", {
-					detail: `The container ${this.containerName} on ${on} is paused: ${refusal.said}`,
-				});
+		if (refusal.kind === "daemon") {
+			this.#moves("refused");
+			return dockerSilent(this.#docker, refusal.said);
 		}
+		this.#moves(refusal.kind === "paused" ? "refused" : "unsure");
+		return notRunning(this.#docker, this.containerName, {
+			kind: refusal.kind,
+			said: refusal.said,
+		});
 	}
 
-	/** Every command's first step: refuse when superseded, ask again when told to. */
-	async #bound(): Promise<void> {
-		if (this.#superseded !== undefined) throw this.#superseded;
-		if (!this.#recheck) return;
-		await this.#check(false);
+	/**
+	 * Every command's first step: refused when it was rebuilt, and asked which
+	 * it is when that is not known. `start`: a reconnect, which starts it.
+	 */
+	async #bound(start: boolean): Promise<void> {
+		if (this.#standing.at === "rebuilt") throw this.#standing.failure;
+		if (this.#standing.at === "unsure") await this.#check(start);
 	}
 
 	/**
@@ -769,42 +881,46 @@ export class ContainerToolchain
 	 * filesystem that is not the one DevHub delivered into. The same id is
 	 * this one still, started when `start` says a reconnect is under way.
 	 */
-	#check(start: boolean): Promise<void> {
-		const checking = (this.#checking ??= (async () => {
-			const found = await locateContainer(
-				this.#docker,
-				this.#ref,
-				this.#folder,
-			);
-			if (found.id !== this.containerId) {
-				this.#superseded = portFailure("unavailable", {
-					detail:
-						`${capitalised(describeContainerRef(this.#ref))} on ${this.#docker.machineLabel} is a new container now ` +
+	async #check(start: boolean): Promise<void> {
+		const found = await this.#look();
+		if (found.id !== this.containerId) {
+			const failure = portFailure("unavailable", {
+				reason: {
+					message:
+						`The ${describeContainerRef(this.#ref)} on ${this.#docker.machineLabel} is a new container now ` +
 						`(${found.id.slice(0, 12)}, was ${this.containerId.slice(0, 12)}): nothing more runs in the old one, ` +
 						"and DevHub delivers into the new one afresh.",
-				});
-				this.#connected = false;
-				throw this.#superseded;
-			}
-			if (start) await startIfStopped(this.#docker, found);
-			else if (!found.running || found.paused) {
-				throw portFailure("unavailable", {
-					detail: `The container ${this.containerName} on ${this.#docker.machineLabel} is ${found.status}.`,
-				});
-			}
-			this.#recheck = false;
-			this.#connected = true;
-		})().finally(() => {
-			this.#checking = undefined;
-		}));
-		return checking;
+					shown: `${this.#docker.machineShown("の")} ${containerRefShown(this.#ref)} が作り直されたため、前のコンテナではもう何も実行しません。新しいコンテナを使います。`,
+				},
+			});
+			this.#moves({ rebuilt: failure });
+			throw failure;
+		}
+		if (start) await startIfStopped(this.#docker, found);
+		else if (!found.running || found.paused) {
+			const failure = notRunning(this.#docker, this.containerName, found);
+			this.lastFailure = failureText(failure);
+			throw failure;
+		}
+		this.#moves("found");
+	}
+
+	/** The container the ref names now: one look at a time, whoever asks. */
+	#look(): Promise<InspectedContainer> {
+		this.#looking ??= locateContainer(
+			this.#docker,
+			this.#ref,
+			this.#folder,
+		).finally(() => {
+			this.#looking = undefined;
+		});
+		return this.#looking;
 	}
 }
 
 /** A container `ContainerToolchains` started while opening its toolchain. */
 export interface ContainerStarted {
-	/** The machine's `RuntimeId`. */
-	readonly machine: string;
+	readonly machine: MachineId;
 	readonly folder: string;
 	readonly ref: ContainerRef;
 	readonly containerId: string;
@@ -969,7 +1085,7 @@ export class ContainerToolchains {
 				await machine.resolveProgram(this.#dockerProgram, searchPath);
 			if (resolved.kind === "unavailable") {
 				throw portFailure("unavailable", {
-					detail: runtimeUnavailableMessage(resolved),
+					reason: runtimeUnavailable(resolved),
 				});
 			}
 			return resolved.value;

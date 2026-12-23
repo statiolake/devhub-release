@@ -1,0 +1,290 @@
+/* --------------------------------------------------------- status items */
+
+/* An item's icon: a codicon, the item's colour. Its box is the glyph's, not a
+   line's, so what centres the box centres the glyph beside its words. */
+.mac-icon {
+  display: inline-flex;
+}
+
+.mac-icon::before {
+  display: inline-block;
+  font: normal normal normal var(--icon-size-small) / 1 codicon;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* One said by its character (a page's node names any icon there is). */
+.mac-icon[data-icon]::before {
+  content: attr(data-icon);
+}
+
+.mac-list-glyph > .mac-icon::before {
+  font-size: var(--icon-size);
+}
+
+.mac-icon-check::before {
+  content: "\eab2";
+}
+
+.mac-icon-circle-slash::before {
+  content: "\eabd";
+}
+
+.mac-icon-record::before {
+  content: "\eba7";
+}
+
+.mac-icon-plug::before {
+  content: "\eb2d";
+}
+
+/* ---- Flag, place chip, item link ------------------------------------------
+   `docs/design-language.md`, "Status, flag, place chip, item link". */
+
+/* A flag is a fact beside a state, never a state: a pill, quiet on the
+   wash; a warning or a danger on its severity's wash in its colour. */
+.mac-flag {
+  display: inline-flex;
+  min-width: 0;
+  height: var(--leading-tight);
+  flex: none;
+  align-items: center;
+  padding: 0 calc(var(--space-1) + 2px);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  /* It arrives in its place; where it can go again it leaves by a fade
+     (`motion.tsx`, `LingeringList`). */
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
+}
+
+.mac-flag[data-tone="warning"] {
+  background: var(--severity-warning-wash);
+  color: var(--severity-warning);
+}
+
+.mac-flag[data-tone="danger"] {
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+}
+
+/* The place chip (`components/PlaceChip.tsx`): a place inside DevHub by
+   its current name, pressed to go there. The kind's glyph (or an Agent's
+   status mark), the name; on the button's fill, a pill. */
+.mac-place-chip {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--control-height-small);
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--primary);
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  vertical-align: middle;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+:where(button).mac-place-chip:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+:where(button).mac-place-chip:active:not(:disabled) {
+  background: var(--fill-pressed);
+  transition-duration: 0s;
+}
+
+.mac-place-chip:disabled {
+  color: var(--tertiary);
+}
+
+.mac-place-chip-glyph {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+  color: var(--secondary);
+}
+
+/* An Agent's status mark in the glyph's place: the 12 mark without its
+   16 box, so the name starts where it does after a glyph. */
+.mac-place-chip .mac-status-mark {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: 0;
+}
+
+.mac-place-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mac-place-chip-sub {
+  flex: none;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Facts about the place after its name (an Agent's model and effort):
+   quiet, each whole or not there at all. One line high and wrapping, so a
+   fact that does not fit goes to the clipped second line — the last one
+   first, then the one before it; only then is the name cut. An empty
+   first item (`.mac-place-chip-facts-line`) lets the first fact wrap too. A later fact's "·" is its own
+   and leaves with it. */
+.mac-place-chip-facts {
+  display: flex;
+  min-width: 0;
+  height: 1lh;
+  flex: 0 9999 auto;
+  flex-wrap: wrap;
+  overflow: hidden;
+  color: var(--secondary);
+}
+
+/* The first line's own item: as high as the line, so the line the first
+   fact wraps to is the clipped one. */
+.mac-place-chip-facts-line {
+  width: 0;
+  height: 1lh;
+  flex: none;
+}
+
+.mac-place-chip-fact {
+  flex: none;
+}
+
+.mac-place-chip-fact + .mac-place-chip-fact::before,
+.mac-place-chip-facts + .mac-place-chip-sub::before {
+  margin-inline: var(--space-1);
+  content: "·";
+}
+
+.mac-place-chip-facts + .mac-place-chip-sub::before {
+  margin-inline-start: 0;
+}
+
+/* Small, inside a card's line. */
+.mac-place-chip[data-size="small"] {
+  height: var(--leading-tight);
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+/* A place that has closed: the same chip in the faint ink, with no fill;
+   it goes nowhere. */
+.mac-place-chip[data-closed] {
+  background: none;
+  color: var(--tertiary);
+}
+
+.mac-place-chip[data-closed]
+  :is(.mac-place-chip-glyph, .mac-place-chip-sub, .mac-place-chip-facts) {
+  color: inherit;
+}
+
+/* A link that leads nowhere: its text, as text, and a quiet note. */
+.mac-place-missing-mark {
+  margin-left: var(--space-1);
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+}
+
+/* The item link (`agents/ItemRow.tsx`, its inline form): an Issue or a
+   pull request named in a line of other things. The state's glyph in the
+   state's colour, the number, the title cut at its end; no ground until
+   the wash under the pointer. The place chip's sibling: same height, same
+   line. */
+.mac-item-link {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--control-height-small);
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  vertical-align: middle;
+  /* A link's underline marks its label alone (below): never the facts
+     that ride in the same press target. Doubled, so it holds where a text
+     link's rule (a transcript's `a`) would underline the whole of it. */
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-item-link.mac-item-link {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+/* The label: the title, or the reference while no title is known. */
+.mac-item-link-label {
+  text-decoration: underline;
+  text-decoration-color: color-mix(
+    in srgb,
+    currentColor var(--ink-colour-line),
+    transparent
+  );
+  text-underline-offset: 2px;
+}
+
+.mac-item-link:is(:hover, :focus-visible) .mac-item-link-label {
+  text-decoration-color: currentColor;
+}
+
+.mac-item-link:hover {
+  background: var(--wash);
+}
+
+.mac-item-link:active {
+  background: var(--wash-strong);
+  transition-duration: 0s;
+}
+
+.mac-item-link-glyph {
+  display: inline-flex;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+  color: var(--tertiary);
+}
+
+.mac-item-link-glyph svg {
+  width: 100%;
+  height: 100%;
+}
+
+.mac-item-link-glyph[data-state="open"] {
+  color: var(--status-idle);
+}
+
+.mac-item-link-glyph[data-state="done"] {
+  color: var(--status-done);
+}
+
+.mac-item-link-glyph[data-state="closed"] {
+  color: var(--severity-error);
+}
+
+.mac-item-link-number {
+  flex: none;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-item-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

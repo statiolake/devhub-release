@@ -41,12 +41,17 @@
  * spaces and parentheses, so the fields are counted after its last `) `.
  * macOS has no `/proc`, and its `ps` says the start to the second; its pids
  * are handed out in order, so one recycled within the second is not a case.
+ * Its `lstart` column is padded with spaces to its width, which a `read` of
+ * the word back (or a trim) drops: so the word is said with its blanks made
+ * single spaces, the same however it is read back.
  *
  * `alive FILE`: the process whose pid `FILE` holds is running, and is the one
  * that started when `FILE.start` says. A host an earlier DevHub started wrote
  * no `.start`; its pid is taken as it was then, by `kill -0` alone.
  *
- * `same PID WORD`: the process at PID is still the one that started at WORD.
+ * `same PID WORD`: the process at PID is still the one that started at WORD,
+ * blanks in WORD made single spaces as `started` makes them: a `.start` a
+ * host from before that wrote holds macOS's padded column.
  *
  * No single quote in it: the host defines it again inside the single-quoted
  * script its CLI is started through.
@@ -56,10 +61,11 @@ export const PROCESS_START = `started() {
     _st=$(cat "/proc/$1/stat" 2>/dev/null) && _st=\${_st##*") "} &&
       set -- $_st && shift 19 && printf "%s\\n" "$1"
   else
-    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null
+    _st=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null) && set -- $_st &&
+      [ "$#" -gt 0 ] && printf "%s\\n" "$*"
   fi
 }
-same() { [ -n "$2" ] && [ "$(started "$1")" = "$2" ]; }
+same() { [ -n "$2" ] && _sw=$(started "$1") && set -- $2 && [ "$_sw" = "$*" ]; }
 alive() {
   _pid=$(cat "$1" 2>/dev/null) && [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null || return 1
   [ ! -f "$1.start" ] || same "$_pid" "$(cat "$1.start" 2>/dev/null)"
@@ -110,6 +116,31 @@ still() {
 }`;
 
 /**
+ * `descends PID ROOT…`: prints the root PID is, or is descended from (the
+ * nearest), and succeeds; fails when there is none. By the parent pids of
+ * one `procs` listing (so the chain is the one that held at that moment). A process re-parented away from a root
+ * (double-forked to init) is not descended from it. Only the pid is looked
+ * at: whoever asks says with `same` that PID is still the process meant.
+ * Needs `TREE_FUNCTION`.
+ */
+export const DESCENDS_FUNCTION = `descends() {
+  _dp=$1
+  shift
+  procs | awk -v pid="$_dp" -v roots="$*" '
+    BEGIN { n = split(roots, r, " "); for (i = 1; i <= n; i++) root[r[i]] = 1 }
+    { parent[$1] = $2 }
+    END {
+      p = pid
+      for (i = 0; i < 1000000; i++) {
+        if (p in root) { print p; exit 0 }
+        if (!(p in parent) || parent[p] == p) exit 1
+        p = parent[p]
+      }
+      exit 1
+    }'
+}`;
+
+/**
  * `reap LINES`: of the `pid start` lines `tree` printed, SIGTERM to each
  * process still the one read (`still`), and SIGKILL to those still running
  * after the grace — read again by pid and start first; returns non-zero, the
@@ -142,13 +173,13 @@ reap() {
 }`;
 
 /** Print the tree of the pids given as arguments (`tree`), `pid start` a line. */
-export const TREE_SCRIPT = `${PROCESS_START}
+export const PROCESS_TREE_SCRIPT = `${PROCESS_START}
 ${TREE_FUNCTION}
 [ "$#" -gt 0 ] || exit 0
 tree "$@"
 `;
 
-/** Stop what is still running of a tree `TREE_SCRIPT` printed, given as `$1` (`reap`). */
+/** Stop what is still running of a tree `PROCESS_TREE_SCRIPT` printed, given as `$1` (`reap`). */
 export const REAP_SCRIPT = `${PROCESS_START}
 ${TREE_FUNCTION}
 ${REAP_FUNCTION}
@@ -161,7 +192,7 @@ export interface TreeProcess {
 	readonly start: string;
 }
 
-/** The processes a `TREE_SCRIPT` printed; one whose start was not read is gone. */
+/** The processes a `PROCESS_TREE_SCRIPT` printed; one whose start was not read is gone. */
 export function treeProcesses(stdout: string): readonly TreeProcess[] {
 	return stdout.split("\n").flatMap((line) => {
 		const match = /^(\d+) (.+)$/u.exec(line.trim());

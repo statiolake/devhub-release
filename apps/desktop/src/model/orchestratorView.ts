@@ -18,10 +18,16 @@
  *
  * Pure: no DOM, no Node.
  */
+import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
 
-import type { OrchestratorPlaceWire } from "../ipc/appShell.js";
-
-export type OrchestratorView = OrchestratorPlaceWire;
+export type OrchestratorView =
+  /**
+   * The グラフ tab: the plan drawn as a diagram, with a node's popover open
+   * over it (`popover`: its ref, `t12` or `g3`) or none.
+   */
+  | { readonly kind: "graph"; readonly popover?: string }
+  /** A task's full page, over the diagram (開く, a `devhub:` link). */
+  | { readonly kind: "task"; readonly id: TaskId };
 
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
 
@@ -67,9 +73,9 @@ export function samePage(
  * place (`samePlace`). A node's popover over the diagram is not part of it —
  * it is the state of the entry, kept with it as a browser keeps an entry's
  * scroll (`NavigationHistory.keep`). So opening, moving or closing one
- * writes the entry on screen and is never a visit that cuts Forward off
- * (statiolake/project-items#166), and Back and Forward bring the entry back
- * with the popover it was left with (statiolake/project-items#188).
+ * writes the entry on screen and is never a visit that cuts Forward off,
+ * and Back and Forward bring the entry back
+ * with the popover it was left with.
  */
 export function placeView(view: OrchestratorView): OrchestratorView {
   return view.kind === "graph" && view.popover !== undefined
@@ -95,10 +101,8 @@ export function orchestratorPlace(
         ? { kind: "graph", popover: view["popover"] }
         : GRAPH_VIEW;
     case "task":
-      return typeof view["id"] === "number" &&
-        Number.isSafeInteger(view["id"]) &&
-        view["id"] > 0
-        ? { kind: "task", id: view["id"] }
+      return isNumbered(view["id"])
+        ? { kind: "task", id: taskId(view["id"]) }
         : undefined;
     default:
       return undefined;

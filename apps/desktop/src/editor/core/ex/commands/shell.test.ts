@@ -1,13 +1,16 @@
 /**
  * `:!`, filters, `:r !`, `:w !`, `!` and `%` expansion. The shell is a fake
- * the test answers by hand. Ported from devhubVim's `expandShellBang` and
- * `expandShellPercent` cases (`vimText.test.ts`).
+ * the test answers by hand.
  */
 
+import type {
+  ShellOutcome,
+  ShellRequest,
+} from "../../../../model/shellRequest";
 import { describe, expect, it } from "vitest";
-import type { ShellHost, ShellOutcome, ShellRequest } from "../../context";
+import type { ShellHost } from "../../context";
 import { defineEx } from "../../registry";
-import { vim, type Vim } from "../../testing/vim";
+import { vim, type Vim } from "../../vim.testKit";
 import {
   expandShellBang,
   expandShellPercent,
@@ -52,12 +55,12 @@ class FakeShell implements ShellHost {
   }
 }
 
-// `:r` and `:w` are E3's: stand-ins that route to this file's helpers.
+// `:r` and `:w` are `files.ts`'s: stand-ins that route to this file's helpers.
 const read = defineEx({
   name: "read",
   title: "read",
   english: "test",
-  abbrev: "r",
+  abbreviation: "r",
   range: true,
   zero: true,
   bang: true,
@@ -73,7 +76,7 @@ const write = defineEx({
   name: "write",
   title: "write",
   english: "test",
-  abbrev: "w",
+  abbreviation: "w",
   range: true,
   bang: true,
   machine: true,
@@ -109,21 +112,55 @@ describe("expansion", () => {
     const ctx = { cwd: "/ws", current: "/ws/src/a.test.ts" };
     expect(
       expandShellPercent("wc -l % %:h %:t %:r %:e %:p %:p:h \\%", ctx),
-    ).toEqual({
-      cmd: "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
-      // the two absolute ones, for the toolchain to rename
+    ).toMatchObject({
+      shown:
+        "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
       paths: [
-        { start: 48, end: 65 },
-        { start: 66, end: 73 },
+        "src/a.test.ts",
+        "src",
+        "a.test.ts",
+        "src/a.test",
+        "ts",
+        "/ws/src/a.test.ts",
+        "/ws/src",
       ],
     });
     expect(
       expandShellPercent("cat %", { cwd: "/ws", current: "/etc/hosts" }),
-    ).toEqual({ cmd: "cat /etc/hosts", paths: [{ start: 4, end: 14 }] });
+    ).toEqual({
+      cmd: 'cat "${devhub_path_1}"',
+      shown: "cat /etc/hosts",
+      paths: ["/etc/hosts"],
+    });
     expect(
       expandShellPercent("ls %:h", { cwd: "/ws", current: "/ws/a.ts" }),
-    ).toEqual({ cmd: "ls ." });
+    ).toMatchObject({ shown: "ls .", paths: ["."] });
+    expect(expandShellPercent("ls \\%", { cwd: "/ws" })).toEqual({
+      cmd: "ls %",
+      shown: "ls %",
+    });
+    // No program takes it for an option.
+    expect(
+      expandShellPercent("rm %", { cwd: "/ws", current: "/ws/-rf" }),
+    ).toMatchObject({ shown: "rm ./-rf", paths: ["./-rf"] });
     expect("error" in expandShellPercent("cat %", { cwd: "/ws" })).toBe(true);
+  });
+
+  it("% is one word in any quotes, whatever the file is called", () => {
+    const expand = (cmd: string) =>
+      expandShellPercent(cmd, { cwd: "/ws", current: "/ws/$(x) y.ts" });
+    const one = "${devhub_path_1}";
+    expect(expand("cat %.bak")).toEqual({
+      cmd: `cat "${one}".bak`,
+      shown: "cat '$(x) y.ts'.bak",
+      paths: ["$(x) y.ts"],
+    });
+    expect(expand('cat "a%"')).toMatchObject({ cmd: `cat "a${one}"` });
+    expect(expand("cat 'a%'")).toMatchObject({ cmd: `cat 'a'"${one}"''` });
+    expect(expand('echo "$(cat %)"')).toMatchObject({
+      cmd: `echo "$(cat "${one}")"`,
+    });
+    expect(expand("echo \\' %")).toMatchObject({ cmd: `echo \\' "${one}"` });
   });
 });
 
@@ -165,7 +202,7 @@ describe(":machine", () => {
 
   it("refuses :machine r file and :machine w file", () => {
     const { v, sh } = shellVim("|a");
-    // the stand-ins above throw on a file; E3's real ones say the error
+    // the stand-ins above throw on a file; the real ones say the error
     expect(() => v.keys(":machine r file<CR>")).toThrow("a file read");
     expect(sh.started).toHaveLength(0);
   });
@@ -204,10 +241,15 @@ describe(":!cmd", () => {
   it(":!! runs the previous command, % is the file, | is part of it", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!ls %:t | wc<CR>");
-    expect(sh.started[0].requests[0].command).toBe("ls a.ts | wc");
+    expect(sh.started[0].requests).toEqual([
+      { command: 'ls "${devhub_path_1}" | wc', paths: ["a.ts"] },
+    ]);
     sh.answer("");
+    expect(said(v)).toMatch(/^:!ls a\.ts \| wc/u);
     v.keys(":!!<CR>");
-    expect(sh.started[1].requests[0].command).toBe("ls a.ts | wc");
+    expect(sh.started[1].requests).toEqual([
+      { command: 'ls "${devhub_path_1}" | wc', paths: ["a.ts"] },
+    ]);
   });
 
   it("E34 without a previous command, E471 without one", () => {

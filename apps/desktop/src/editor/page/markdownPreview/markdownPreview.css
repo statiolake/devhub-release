@@ -1,0 +1,30 @@
+/* The Markdown preview in its window (`markdownPreview/PreviewWindows.tsx`):
+   the conversation's Markdown in the Editor's colours, over the window's
+   Monaco, which draws nothing of its own there. */
+.devhub-editor-preview {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  overflow: auto;
+  padding: var(--space-3) var(--space-6) var(--space-6);
+  background: var(--surface);
+  color: var(--primary);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+}
+
+.devhub-editor-preview-name {
+  margin-bottom: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.devhub-editor-preview-empty {
+  color: var(--secondary);
+}
+
+.devhub-editor-preview-body {
+  max-width: 860px;
+  user-select: text;
+}

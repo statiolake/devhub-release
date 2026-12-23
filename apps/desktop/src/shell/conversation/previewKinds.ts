@@ -21,6 +21,7 @@
  * always its source, see `Markdown.tsx`).
  */
 
+import { baseName } from "../../model/pathNames";
 import { FIGURE_KINDS } from "../../model/figures";
 import { isPatch } from "./patch";
 
@@ -169,7 +170,7 @@ export function previewKindOfFence(
 
 /** A path's extension, lower case with its dot: `a/Chart.SVG` → `.svg`. */
 export function extensionOf(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = baseName(path);
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
@@ -180,7 +181,7 @@ export function extensionOf(path: string): string {
  * empty.
  */
 export function previewKindsOfPath(path: string): readonly PreviewKind[] {
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const name = baseName(path).toLowerCase();
   return PREVIEW_KINDS.filter((kind) =>
     kind.extensions.some(
       (extension) => name.endsWith(extension) && name.length > extension.length,

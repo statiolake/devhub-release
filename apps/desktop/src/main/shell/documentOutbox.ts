@@ -7,7 +7,7 @@
  * title. Said as separate messages, each arrives in a task of its own, and
  * a frame drawn between two of them shows the new projection in the old
  * arrangement. So everything said in one turn of main's work is held and
- * sent as one message (`CHANNELS.documentBatch`) at its end, the first
+ * sent as one message (`DOCUMENT_BATCH_CHANNEL`) at its end, the first
  * microtask after it: before the answer to the request that caused it,
  * which goes out when its handler's promise settles. The document's
  * preload hands each part to its channel's listeners in order, in one task
@@ -15,7 +15,9 @@
  * in one frame.
  */
 
-import { CHANNELS } from "../../ipc/contract.js";
+import type { Pushed } from "../../ipc/calls.js";
+import { DOCUMENT_BATCH_CHANNEL } from "../../ipc/window.js";
+import type { StateOutbox } from "../pageStates.js";
 
 /** The document as its senders use it: a web contents' few members. */
 export interface DocumentTarget {
@@ -34,9 +36,14 @@ export interface DocumentTarget {
  */
 type Held =
 	| { readonly channel: string; readonly args: unknown[] }
-	| { readonly channel: string; readonly read: () => unknown[] | undefined };
+	| {
+			readonly channel: string;
+			readonly read: () => unknown;
+			/** The region it is said to, by its instance; absent: the document. */
+			readonly to: number | undefined;
+	  };
 
-export class DocumentOutbox implements DocumentTarget {
+export class DocumentOutbox implements DocumentTarget, StateOutbox {
 	readonly #held: Held[] = [];
 	#due = false;
 
@@ -55,17 +62,26 @@ export class DocumentOutbox implements DocumentTarget {
 		this.#hold({ channel, args });
 	}
 
+	/** Something a family says (`ipc/calls.ts`), with whatever else this turn says. */
+	tell<T>({ channel }: Pushed<T>, value: NoInfer<T>): void {
+		this.send(channel, value);
+	}
+
 	/**
-	 * A state the document holds only the newest of (the arrangement, where
-	 * the keyboard goes): said once a turn however often it moved in it,
-	 * `read` as the turn ends — nothing when it says nothing new
-	 * (`undefined`) — in the place it was first stated.
+	 * A state (`pageStates.ts`), of which the document holds only the newest:
+	 * said once a turn however often it moved in it, `read` as the turn ends —
+	 * nothing when it says nothing new (`undefined`) — in the place it first
+	 * changed. A region's is said as every push to it is: its instance first.
 	 */
-	state(channel: string, read: () => unknown[] | undefined): void {
+	state(channel: string, read: () => unknown, to?: number): void {
 		if (this.isDestroyed()) return;
-		if (this.#held.some((one) => "read" in one && one.channel === channel))
+		if (
+			this.#held.some(
+				(one) => "read" in one && one.channel === channel && one.to === to,
+			)
+		)
 			return;
-		this.#hold({ channel, read });
+		this.#hold({ channel, read, to });
 	}
 
 	#hold(one: Held): void {
@@ -94,8 +110,13 @@ export class DocumentOutbox implements DocumentTarget {
 		this.#due = false;
 		const held: [string, unknown[]][] = [];
 		for (const one of this.#held.splice(0)) {
-			const args = "read" in one ? one.read() : one.args;
-			if (args !== undefined) held.push([one.channel, args]);
+			if (!("read" in one)) {
+				held.push([one.channel, one.args]);
+				continue;
+			}
+			const now = one.read();
+			if (now !== undefined)
+				held.push([one.channel, one.to === undefined ? [now] : [one.to, now]]);
 		}
 		const contents = this.contents();
 		if (held.length === 0 || contents === undefined || contents.isDestroyed())
@@ -105,6 +126,6 @@ export class DocumentOutbox implements DocumentTarget {
 			contents.send(channel, ...args);
 			return;
 		}
-		contents.send(CHANNELS.documentBatch, held);
+		contents.send(DOCUMENT_BATCH_CHANNEL, held);
 	}
 }

@@ -15,6 +15,7 @@
  * `max` is brought inside them.
  */
 
+import { rowMove } from "../rowKeys";
 import type {
   ActionItem,
   FormField,
@@ -77,6 +78,31 @@ export function diffForm(
   };
 }
 
+/** A select's options asked in the quick pick, the one of `value` marked: choosing one does `effect`. */
+export function askOptions(
+  select: {
+    readonly label: string;
+    readonly options: readonly {
+      readonly label: string;
+      readonly value: string;
+    }[];
+  },
+  value: FieldValue,
+  effect: (value: string) => PageEffect,
+): PageEffect {
+  return {
+    type: "ask",
+    question: {
+      question: select.label,
+      choices: select.options.map((option) => ({
+        label: option.label,
+        ...(option.value === value ? { detail: "現在の値" } : {}),
+        effect: effect(option.value),
+      })),
+    },
+  };
+}
+
 function itemOf(node: FormNode, field: { id: string; value: FieldValue }) {
   const item: ActionItem = { node: node.id, field };
   return item;
@@ -120,21 +146,11 @@ function enter(node: FormNode, form: FormState): FormStep {
     case "select": {
       const value = fieldValue(form, field);
       return done(form, [
-        {
-          type: "ask",
-          question: {
-            question: field.label,
-            choices: field.options.map((option) => ({
-              label: option.label,
-              ...(option.value === value ? { detail: "current" } : {}),
-              effect: {
-                type: "action",
-                name: node.change,
-                item: itemOf(node, { id: field.id, value: option.value }),
-              },
-            })),
-          },
-        },
+        askOptions(field, value, (chosen) => ({
+          type: "action",
+          name: node.change,
+          item: itemOf(node, { id: field.id, value: chosen }),
+        })),
       ]);
     }
     case "text":
@@ -152,24 +168,19 @@ export function formKey(
   form: FormState,
   pending: readonly PageKey[],
   count: number | undefined,
+  halfPage: number,
 ): FormStep {
-  const at = (index: number): FormStep => {
-    if (node.fields.length === 0) return beep(form);
-    const focus = Math.max(0, Math.min(node.fields.length - 1, index));
-    return focus === form.focus ? beep(form) : done({ ...form, focus });
-  };
-  const typed = pending.join("");
-  if (typed === "gg") return at((count ?? 1) - 1);
+  const move = rowMove(pending, count, {
+    length: node.fields.length,
+    at: form.focus,
+    halfPage,
+  });
+  if (move !== undefined)
+    return move.kind === "beep"
+      ? beep(form)
+      : done({ ...form, focus: move.to });
   if (pending.length !== 1) return beep(form);
   switch (pending[0]) {
-    case "j":
-    case "<Down>":
-      return at(form.focus + (count ?? 1));
-    case "k":
-    case "<Up>":
-      return at(form.focus - (count ?? 1));
-    case "G":
-      return at(count === undefined ? node.fields.length - 1 : count - 1);
     case "<CR>":
     case "i":
     case "a":

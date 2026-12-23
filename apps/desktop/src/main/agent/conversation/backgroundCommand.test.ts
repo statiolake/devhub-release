@@ -6,6 +6,7 @@
  * the real Claude adapter and conversation.
  */
 
+import { conversationWith } from "./ports.testKit.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
@@ -23,8 +24,8 @@ import {
 } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { resumeOff } from "./limitResumeTestKit.js";
-import { AgentConversation, hostOn } from "./conversation.js";
+import type { AgentConversation } from "./conversation.js";
+import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -107,25 +108,17 @@ describe("Run in Background through a real host", () => {
 			env: { ...process.env, FAKE_AGENT_SCRIPT: FIXTURE },
 		});
 
-		const conversation = new AgentConversation(
-			hostOn(
+		const conversation = conversationWith({
+			host: hostOn(
 				new HostLink(new LocalRuntime(), directory),
 				(session) => guiAgentCli(profile, { env: {} }, session),
 				noHostInPlace,
 			),
-			new ClaudeAdapter("boot-a"),
-			() => undefined,
-			resumeOff(),
-		);
+			adapter: new ClaudeAdapter("boot-a"),
+		});
 		conversation.start();
 		await until(conversation, idle);
-		const say = (text: string) =>
-			conversation.command({
-				kind: "send",
-				images: [],
-				text,
-				origin: "person",
-			});
+		const say = (text: string) => conversation.submit(text, []);
 
 		await say("Build it");
 		// The command the turn waits on is offered once the CLI made it a task.
@@ -166,7 +159,7 @@ describe("Run in Background through a real host", () => {
 		const done = conversation.reading().transcript;
 		expect(workState(build(done))).toBe("succeeded");
 		expect(build(done).background).toEqual({
-			state: "completed",
+			state: "succeeded",
 			summary: "Build the app",
 		});
 		await conversation.stop();

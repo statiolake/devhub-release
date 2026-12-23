@@ -4,10 +4,9 @@
  *
  * DevHub has two Back buttons' worth of history and they must not be
  * confused. The app's (`model/navigationHistory.ts`) is the places the window
- * has shown: a Workspace, an Agent, a split. A page has its own: the
- * Editor's over cursor positions and files, a browser tab's over its
- * addresses. So everything here is decided **per region** of the window's
- * document (and per web contents for what is not the document).
+ * has shown: a Workspace, an Agent, a split. A browser tab's is over its
+ * addresses. So which one is meant is decided **per region** of the window's
+ * document.
  *
  * # No key of its own
  *
@@ -21,6 +20,7 @@
  * take nothing from a page, so they stay.
  */
 
+import { isBlankTab } from "../../model/browserAddress.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import {
 	regionOf,
@@ -32,11 +32,12 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
 /**
  * Whether input on this surface is somebody doing something *in the place on
  * screen*, which is what enters it into the app's history
- * (`AppModel.noteInteraction`): the Agents, the conversations, a terminal, and
- * any page that is not DevHub's own (a browser tab's). Not the Sidebar — a
- * click there is choosing where to go, not being somewhere — nor the title
- * bar (the Back and Forward live there), the modals, the page host's chrome,
- * the Editor, the Settings window, or a Web Inspector.
+ * (`AppModel.noteInteraction`): the Agents (a group's chat and the board with
+ * them), a terminal, an extension's page, and any page that is not DevHub's
+ * own (a browser tab's). Not the Sidebar — a click there is choosing where to
+ * go, not being somewhere — nor the title bar (the Back and Forward live
+ * there), the modals, the page host's chrome, the Editor, the Settings
+ * window, or a Web Inspector.
  */
 export function isDestinationSurface(surface: KeySurface): boolean {
 	const region = regionOf(surface);
@@ -44,60 +45,39 @@ export function isDestinationSurface(surface: KeySurface): boolean {
 	const url = "url" in surface ? surface.url : "";
 	if (url.startsWith(`${SHELL_ORIGIN}/`)) return false;
 	return (
-		url !== "" &&
+		!isBlankTab(url) &&
 		!url.startsWith("devtools:") &&
-		!url.startsWith("chrome:") &&
-		url !== "about:blank"
+		!url.startsWith("chrome:")
 	);
 }
 
 const DESTINATION_REGIONS: readonly DocumentRegion[] = [
 	"agents",
-	"conversations",
 	"terminal",
-];
-
-/** The regions whose only history is the window's. */
-const WINDOW_HISTORY_REGIONS: readonly DocumentRegion[] = [
-	"shell",
-	"sidebar",
-	"agents",
-	"conversations",
-	"terminal",
+	"page",
 ];
 
 /**
- * Whose history Back and Forward walk from a surface: the one place that
- * says so, for every way they are asked without the prefix (a browser
- * pane's own Back key over its chrome, the trackpad's swipe, the mouse's
- * side buttons, a toolbar's button).
+ * Whose history Back and Forward walk, asked without the prefix over or from
+ * a region of the window's document (the mouse's side buttons, the trackpad's
+ * swipe: `KeyboardPlace.history`):
  *
- * - `page`: a browser tab's page, and its pane's own chrome (the address,
- *   the strip, the toolbar). The tab's own web history
- *   (`BrowserHost.history`), and nothing else: a tab with nowhere to go
- *   back to stays, it does not fall through to the window's.
- * - `window`: the regions whose only history is the app's
- *   (`WINDOW_HISTORY_REGIONS`).
- * - neither: the Editor (its own keys), a modal, the Settings window.
+ * - `page`: a browser pane, its page and its own chrome (the address, the
+ *   strip, the toolbar). The tab's own web history (`BrowserHost.history`),
+ *   and nothing else: a tab with nowhere to go back to stays, it does not
+ *   fall through to the window's.
+ * - neither: a modal, which is answered and not left.
+ * - `window`: everywhere else. An Editor has a history of its own for its
+ *   keys (the jump list, `<C-o>`) and none for the pointer.
  *
  * `Cmd+Q ,` / `.` are the window's from anywhere: the prefix is how the
- * window is reached from a page or an Editor.
+ * window is reached from a page.
  */
 export type HistoryOwner = "page" | "window";
 
-export function historyOwner(surface: KeySurface): HistoryOwner | undefined {
-	const region = regionOf(surface);
+export function historyOwner(region: DocumentRegion): HistoryOwner | undefined {
 	if (region === "pageHost") return "page";
-	if (region !== undefined)
-		return WINDOW_HISTORY_REGIONS.includes(region) ? "window" : undefined;
-	// Not the document: a page of somebody else's is a browser tab's.
-	return isDestinationSurface(surface) ? "page" : undefined;
-}
-
-/** Whether this surface is one of DevHub's own that walk app history. */
-export function isAppHistorySurface(surface: KeySurface): boolean {
-	const region = regionOf(surface);
-	return region !== undefined && WINDOW_HISTORY_REGIONS.includes(region);
+	return region === "modal" ? undefined : "window";
 }
 
 /**

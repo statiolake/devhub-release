@@ -10,17 +10,19 @@
  *
  * Every command an Agent names passes `pageMethodAllowed` here, the one
  * place both roads go through, so neither can reach past its page
- * (`policy.ts`). A navigation is held to the web as well: `Page.navigate`
- * and a new tab's URL must be `http(s)` or `about:blank`.
+ * (`policy.ts`). A navigation is held to the web as well
+ * (`navigationRefusal`), whichever road sends it.
  *
  * `Runtime.enable` is the one command whose answer depends on who asked
  * first: Chromium reports the page's execution contexts to the attachment
  * when it is enabled, and an attachment already enabled hears nothing new.
  * A client that enables it later — Playwright connecting after the CLI's
- * driver — would never learn the page's main world, and wait for it for
- * ever. So the mux keeps the contexts it has heard of and tells them to
- * each later client that enables Runtime; and it never forwards
- * `Runtime.disable`, which would take Runtime from the others too.
+ * driver, or two of them attaching to a page as it is made — would never
+ * learn the page's main world, or learn it before it can place it, and wait
+ * for it for ever. So the mux keeps the contexts it has heard of and tells
+ * them to every client but the first that enables Runtime, answered or not
+ * yet; and it never forwards `Runtime.disable`, which would take Runtime from
+ * the others too.
  *
  * And it holds every client to the page's own JavaScript worlds
  * (`worlds.ts`): a command naming Electron's isolated world — where
@@ -31,20 +33,28 @@
  * first, so it is judged against contexts it has heard of, never a guess.
  */
 
+import { failureStack } from "../../model/failure.js";
+import { Listeners } from "../../model/listeners.js";
 import {
 	deliverToGuest,
 	type GuestPage,
 	GUEST_METHODS,
 } from "./guestCommands.js";
 import {
-	agentNavigable,
-	notNavigableMessage,
+	draggedFiles,
+	navigationRefusal,
 	pageMethodAllowed,
+	refusedMethodMessage,
+	NotAllowed,
 	PolicyRefusal,
 } from "./policy.js";
-import { DocumentGuard } from "./documentGuard.js";
-import { PagePress, touchRefusal } from "./pagePress.js";
+import { inputRefusal } from "./filledPage.js";
+import { keepClipboard } from "./clipboardKept.js";
+import { DocumentGuard, type EndMethod } from "./documentGuard.js";
+import type { LookMethod } from "./pagePoint.js";
+import { PagePress } from "./pagePress.js";
 import { PageWorlds } from "./worlds.js";
+import { Refusal } from "../../model/refusal.js";
 
 export type DebuggerEventListener = (
 	method: string,
@@ -81,7 +91,7 @@ export interface DebuggerTarget {
 }
 
 /** The browser is switched off for Agents: said to the Agent as is. */
-export class GateClosed extends Error {}
+export class GateClosed extends NotAllowed {}
 
 export interface MuxClient {
 	/** Send one command, held to the policy. Rejects with `PolicyRefusal` for one it refuses. */
@@ -99,39 +109,46 @@ export function refuseOnParameters(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
 ): string | undefined {
-	if (method === "Page.navigate") {
+	if (method === "Page.navigate" || method === "Network.loadNetworkResource") {
 		const url = params["url"];
-		if (typeof url !== "string" || !agentNavigable(url)) {
-			return `Page.navigate: ${notNavigableMessage(String(url))}`;
-		}
+		// An address that is not text is no address, whatever it reads as.
+		const refused = navigationRefusal(
+			typeof url === "string" ? url : JSON.stringify(url ?? null),
+		);
+		if (refused !== undefined) return refused;
 	}
+	// A drag's files are given by the person's leave (`cdpEndpoint.ts`,
+	// `draggedFiles`): no road sends them on as they were named.
+	if (draggedFiles(method, params) !== undefined)
+		return refusedMethodMessage("DOM.setFileInputFiles");
 	return undefined;
 }
 
 /**
- * What `DebuggerMux.devhub` sends: the comments' commands, and the fill of a
- * login (`loginFill.ts`): finding and focusing its fields in DevHub's world,
+ * What `DebuggerMux.devhub` sends: the comments' commands, with what finding
+ * an element's frame and box takes (`pagePoint.ts`), and the fill of a login
+ * (`loginFill.ts`): finding and focusing its fields in DevHub's world,
  * inserting the value, and removing what an Agent left on the tab before a
- * document may be filled. Nothing else.
+ * document may be filled; and what hands a page the files the person allowed
+ * it. Nothing else.
  */
 export type DevHubMethod =
+	| LookMethod
 	| "DOM.enable"
 	| "Overlay.enable"
 	| "Overlay.disable"
 	| "Overlay.setInspectMode"
 	| "Overlay.hideHighlight"
-	| "Page.getFrameTree"
 	| "Page.createIsolatedWorld"
-	| "DOM.resolveNode"
-	| "Runtime.callFunctionOn"
-	| "Runtime.releaseObject"
+	| "Runtime.releaseObjectGroup"
 	| "Page.captureScreenshot"
 	| "DOM.setFileInputFiles"
-	| "DOM.describeNode"
+	| "Accessibility.getFullAXTree"
 	| "DOM.focus"
+	| "Page.reload"
 	| "Input.insertText"
-	| "Page.removeScriptToEvaluateOnNewDocument"
-	| "Fetch.disable";
+	| "Input.dispatchDragEvent"
+	| EndMethod;
 
 /** A page's file chooser, held instead of a dialog while an Agent has the page. */
 export interface FileChooserOpened {
@@ -152,15 +169,19 @@ export type AgentCommandListener = (
 
 export class DebuggerMux {
 	private readonly target: DebuggerTarget;
-	private readonly listeners = new Set<DebuggerEventListener>();
-	private readonly commandListeners = new Set<AgentCommandListener>();
+	private readonly listeners = new Listeners<DebuggerEventListener>();
+	private readonly commandListeners = new Listeners<AgentCommandListener>();
 	private wired = false;
 	/** Input commands an Agent has sent that have not answered yet. */
 	private inputInFlight = 0;
 	/** When the last Agent input answered, for the grace after it. */
 	private lastInputAt = 0;
-	/** Per session (`""` the page's own), whether Runtime is enabled on the attachment. */
-	private readonly runtimeEnabled = new Set<string>();
+	/**
+	 * Per session (`""` the page's own), the enabling of Runtime on the
+	 * attachment, from when it is sent: its contexts have been told once it
+	 * settles.
+	 */
+	private readonly runtimeEnabled = new Map<string, Promise<unknown>>();
 	/** Per session, the execution contexts Chromium has reported and not destroyed. */
 	private readonly contexts = new Map<
 		string,
@@ -180,7 +201,7 @@ export class DebuggerMux {
 	private focusEmulated = false;
 	/** Whether file choosers were last intercepted on the attachment. */
 	private choosersHeld = false;
-	private readonly chooserListeners = new Set<
+	private readonly chooserListeners = new Listeners<
 		(chooser: FileChooserOpened) => void
 	>();
 	/** The attachment is the mux's own (not one it found already made). */
@@ -192,7 +213,7 @@ export class DebuggerMux {
 	 * (`documentGuard.ts`): the CDP endpoint, `browser evaluate` and a
 	 * script's `page.evaluate` tell it, and a fill reads and locks it.
 	 */
-	readonly guard = new DocumentGuard();
+	readonly guard: DocumentGuard;
 
 	/**
 	 * `page` is the page's own `webContents`: what its debugger does not
@@ -201,7 +222,10 @@ export class DebuggerMux {
 	constructor(
 		target: DebuggerTarget,
 		private readonly page: GuestPage,
+		guard = new DocumentGuard(),
 	) {
+		this.guard = guard;
+		guard.on(this);
 		this.target = target;
 	}
 
@@ -217,7 +241,8 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * A client: hears every event, and sends through the policy. `gate`
+	 * A client: hears every event it may be told (`DocumentGuard.told`), and
+	 * sends through the policy. `gate`
 	 * answers why an Agent may not act now (the browser is switched off for
 	 * Agents), checked before every command — so a sequence of commands in
 	 * flight stops at the next one when the person switches it off.
@@ -227,28 +252,32 @@ export class DebuggerMux {
 		options: { readonly gate?: () => string | undefined } = {},
 	): MuxClient {
 		this.ensureAttached();
-		this.listeners.add(listener);
+		const off = this.listeners.add((method, params, sessionId) => {
+			const told = this.guard.told(method, params);
+			if (told !== undefined) listener(method, told, sessionId);
+		});
 		let open = true;
 		this.clientCount += 1;
 		this.clientsChanged();
 		return {
 			send: async (method, params = {}, sessionId) => {
-				if (!open) throw new Error("このページへの接続は閉じている。");
+				if (!open) throw new Refusal("このページへの接続は閉じている。");
 				const shut = options.gate?.();
 				if (shut !== undefined) throw new GateClosed(shut);
 				if (!pageMethodAllowed(method)) throw new PolicyRefusal(method);
-				const refused =
-					refuseOnParameters(method, params) ?? touchRefusal(method);
-				if (refused !== undefined) throw new Error(refused);
-				if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
+				const refused = refuseOnParameters(method, params);
+				if (refused !== undefined) throw new NotAllowed(refused);
+				if (this.target.isDestroyed()) throw new Refusal("タブは閉じている。");
 				this.ensureAttached();
 				const key = sessionId ?? "";
 				if (method === "Runtime.disable") return {};
 				if (this.worlds.read(method, params).namesContext)
-					await this.ensureRuntime(key, sessionId);
+					await this.enableRuntime(key, sessionId);
 				const outside = this.worlds.refuse(method, params, key);
 				if (outside !== undefined) throw new PolicyRefusal(method, outside);
-				if (method === "Runtime.enable" && this.runtimeEnabled.has(key)) {
+				if (method === "Runtime.enable") {
+					if (!this.runtimeEnabled.has(key))
+						return await this.enableRuntime(key, sessionId);
 					// Told once what this client sent before has answered, as
 					// Chromium would: Playwright files a context under its
 					// frame, and learns its frames from `Page.getFrameTree`,
@@ -264,19 +293,26 @@ export class DebuggerMux {
 				// drawing says it must: the Agent's cursor gliding to where it
 				// acts, so the person sees the press land where the cursor is.
 				const arrivals: Promise<void>[] = [];
-				for (const listener of [...this.commandListeners]) {
+				this.commandListeners.each((listener) => {
 					const arrival = listener(method, params, sessionId);
 					if (arrival !== undefined) arrivals.push(arrival);
-				}
+				});
 				if (arrivals.length > 0) {
 					await Promise.all(arrivals);
 					// The person may have switched Agents off, or closed the
 					// tab, while the cursor was on its way.
 					const shutNow = options.gate?.();
 					if (shutNow !== undefined) throw new GateClosed(shutNow);
-					if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
+					if (this.target.isDestroyed())
+						throw new Refusal("タブは閉じている。");
 				}
 				const input = method.startsWith("Input.");
+				if (input && this.guard.locked()) {
+					const held = inputRefusal(method, params);
+					if (held !== undefined)
+						throw new NotAllowed(`${held}${this.guard.where()}`);
+					await keepClipboard(this);
+				}
 				if (input) this.inputInFlight += 1;
 				try {
 					if (GUEST_METHODS.has(method))
@@ -286,7 +322,6 @@ export class DebuggerMux {
 					if (this.press.handles(method, params))
 						return await this.press.mouse(params, sessionId);
 					const answer = await this.command(method, params, sessionId);
-					if (method === "Runtime.enable") this.runtimeEnabled.add(key);
 					const refused = this.worlds.refuseAnswer(method, answer, key);
 					if (refused !== undefined) {
 						await this.command(
@@ -294,7 +329,7 @@ export class DebuggerMux {
 							{ objectId: refused.objectId },
 							sessionId,
 						).catch(() => undefined);
-						throw new PolicyRefusal(method, refused.why);
+						throw new PolicyRefusal(method, refused.reason);
 					}
 					return answer;
 				} finally {
@@ -307,7 +342,7 @@ export class DebuggerMux {
 			close: () => {
 				if (!open) return;
 				open = false;
-				this.listeners.delete(listener);
+				off();
 				this.clientCount -= 1;
 				this.clientsChanged();
 			},
@@ -321,8 +356,7 @@ export class DebuggerMux {
 	 * arriving where an input acts); it never rejects.
 	 */
 	onAgentCommand(listener: AgentCommandListener): () => void {
-		this.commandListeners.add(listener);
-		return () => this.commandListeners.delete(listener);
+		return this.commandListeners.add(listener);
 	}
 
 	/**
@@ -354,7 +388,7 @@ export class DebuggerMux {
 		params: Readonly<Record<string, unknown>> = {},
 		sessionId?: string,
 	): Promise<unknown> {
-		if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
+		if (this.target.isDestroyed()) throw new Refusal("タブは閉じている。");
 		this.ensureAttached();
 		// DevHub's typing for an Agent (a fill) is the Agent's input, not the
 		// person's (`agentInputActive`).
@@ -387,15 +421,13 @@ export class DebuggerMux {
 	 * (`DOM.setFileInputFiles`, through `devhub`).
 	 */
 	onFileChooser(listener: (chooser: FileChooserOpened) => void): () => void {
-		this.chooserListeners.add(listener);
-		return () => this.chooserListeners.delete(listener);
+		return this.chooserListeners.add(listener);
 	}
 
 	/** Hear the page's events as a client does, without sending as one: DevHub's own. */
 	listen(listener: DebuggerEventListener): () => void {
 		this.ensureAttached();
-		this.listeners.add(listener);
-		return () => this.listeners.delete(listener);
+		return this.listeners.add(listener);
 	}
 
 	/**
@@ -439,7 +471,7 @@ export class DebuggerMux {
 			.catch((error: unknown) => {
 				console.warn(
 					"[devhub] browser: the page's file chooser was not taken over:",
-					error,
+					failureStack(error),
 				);
 			});
 	}
@@ -459,7 +491,10 @@ export class DebuggerMux {
 			enabled: held,
 		}).catch((error: unknown) => {
 			// Only a page that went as it was attached: said, not hidden.
-			console.warn("[devhub] browser: focus emulation was not changed:", error);
+			console.warn(
+				"[devhub] browser: focus emulation was not changed:",
+				failureStack(error),
+			);
 		});
 	}
 
@@ -469,6 +504,7 @@ export class DebuggerMux {
 	 * will never answer it.
 	 */
 	dispose(): void {
+		this.guard.gone();
 		this.abandon("closed");
 		this.listeners.clear();
 		this.commandListeners.clear();
@@ -512,6 +548,7 @@ export class DebuggerMux {
 			if (verdict === "keep") return;
 			this.track(method, params, sessionId);
 			this.guard.hear(method, params, sessionId);
+			if (this.guard.locked()) this.goOnUnheard(method, params, sessionId);
 			if (method === "Page.fileChooserOpened") {
 				const node = params["backendNodeId"];
 				if (typeof node === "number") {
@@ -520,16 +557,14 @@ export class DebuggerMux {
 						...(sessionId.length === 0 ? {} : { sessionId }),
 						multiple: params["mode"] === "selectMultiple",
 					};
-					for (const listener of [...this.chooserListeners]) listener(chooser);
+					this.chooserListeners.tell(chooser);
 				}
 			}
-			for (const listener of [...this.listeners]) {
-				listener(
-					method,
-					params,
-					sessionId.length === 0 ? undefined : sessionId,
-				);
-			}
+			this.listeners.tell(
+				method,
+				params,
+				sessionId.length === 0 ? undefined : sessionId,
+			);
 		});
 		this.target.debugger.on("detach", () => {
 			// Chromium let go (the page crashed, or DevTools took it): the
@@ -540,6 +575,31 @@ export class DebuggerMux {
 			this.worlds.clear();
 			this.press.clear();
 		});
+	}
+
+	/**
+	 * What waits for a client that is not told of it, on a page DevHub filled a
+	 * secret into, goes on by itself: a pause at an Agent's breakpoint, and a
+	 * target (a popup, a frame, a worker) held for a debugger, which is let go
+	 * and run.
+	 */
+	private goOnUnheard(
+		method: string,
+		params: Record<string, unknown>,
+		sessionId: string,
+	): void {
+		const from = sessionId.length === 0 ? undefined : sessionId;
+		const unlessGone = () => undefined;
+		if (method === "Debugger.paused")
+			void this.command("Debugger.resume", {}, from).catch(unlessGone);
+		const child = params["sessionId"];
+		if (method === "Target.attachedToTarget" && typeof child === "string")
+			void this.command("Runtime.runIfWaitingForDebugger", {}, child)
+				.catch(unlessGone)
+				.then(() =>
+					this.command("Target.detachFromTarget", { sessionId: child }, from),
+				)
+				.catch(unlessGone);
 	}
 
 	/** Keep the execution contexts, for a client that enables Runtime later. */
@@ -572,16 +632,23 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * Runtime enabled on the attachment for session `key`, so every context
-	 * of it has been told (Chromium tells them before it answers).
+	 * Runtime enabled on the attachment for session `key`, once: every context
+	 * of it has been told when this settles (Chromium tells them before it
+	 * answers).
 	 */
-	private async ensureRuntime(
+	private enableRuntime(
 		key: string,
 		sessionId: string | undefined,
-	): Promise<void> {
-		if (this.runtimeEnabled.has(key)) return;
-		await this.command("Runtime.enable", {}, sessionId);
-		this.runtimeEnabled.add(key);
+	): Promise<unknown> {
+		const standing = this.runtimeEnabled.get(key);
+		if (standing !== undefined) return standing;
+		const enabled = this.command("Runtime.enable", {}, sessionId);
+		this.runtimeEnabled.set(key, enabled);
+		enabled.catch(() => {
+			if (this.runtimeEnabled.get(key) === enabled)
+				this.runtimeEnabled.delete(key);
+		});
+		return enabled;
 	}
 
 	/**
@@ -633,7 +700,7 @@ export class DebuggerMux {
 
 /** A command refused because its page went: why, by name. */
 function went(reason: string): Error {
-	return new Error(`タブのページは、応答する前に${pageGoneWords(reason)}。`);
+	return new Refusal(`タブのページは、応答する前に${pageGoneWords(reason)}。`);
 }
 
 /** Electron's words for a renderer that went, and `closed`, as a phrase. */

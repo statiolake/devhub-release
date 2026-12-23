@@ -1,16 +1,23 @@
 /**
  * `<userData>/extensions/lock.json`: what each install pinned
- * (`docs/editor-extensions.md`, "Packaging, versions, updates").
+ * (`docs/extensions.md`, "Packaging, versions, updates").
  *
  * One entry per repository: the tag, the sha256 of the asset, the
  * capabilities the person approved for that version, and when. An asset
  * whose bytes differ for a tag already locked is refused (the tag was
  * moved); `forget` lets the person accept it again
- * (`devhub --tell extensions forget <repo>`, wired by the CLI's row).
+ * (`devhub --tell extensions forget <repo>`).
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { isRecord } from "../../model/record.js";
+import { JsonShapeRefused, recordForm } from "../storage/jsonFile.js";
+import { PinnedFile } from "../storage/pinnedFile.js";
+import { Refusal } from "../../model/refusal.js";
+import {
+	isCapability,
+	type ApprovedCapabilities,
+} from "../../model/extensions/capabilities.js";
+import { PART_ROLES } from "../../model/extensions/manifest.js";
 
 export interface LockEntry {
 	readonly repository: string;
@@ -21,7 +28,7 @@ export interface LockEntry {
 	 * the approval question is answered (`approval.ts`, calls
 	 * `recordApproval`).
 	 */
-	readonly approved?: Readonly<Record<string, readonly string[]>>;
+	readonly approved?: ApprovedCapabilities;
 	/** ISO time of the install. */
 	readonly installedAt: string;
 }
@@ -35,23 +42,33 @@ export type LockCheck =
 			readonly message: string;
 	  };
 
+const LOCK = recordForm(1, "extensions");
 const SHA256 = /^[0-9a-f]{64}$/u;
 
 export class ExtensionLock {
-	readonly #path: string;
-	#entries: LockEntry[];
+	readonly #file: PinnedFile<LockEntry>;
 
+	/** Read at once: a lock that cannot be is refused before anything is run. */
 	constructor(path: string) {
-		this.#path = path;
-		this.#entries = readEntries(path);
+		this.#file = new PinnedFile(path, {
+			nameOf: (entry) => entry.repository,
+			decode: decodeEntries,
+			text: LOCK.text,
+			refuse: ({ why, shown, todo, shownTodo }) =>
+				new Refusal(
+					`${path} cannot be read (${why}): ${todo}; until then DevHub runs and installs no extension, since what was approved is in it`,
+					`拡張機能の承認を記録したファイル ${path} を読めません（${shown}）。${shownTodo}それまで、DevHub は拡張機能を動かさず、インストールもしません。`,
+				),
+		});
+		this.#file.entries();
 	}
 
 	list(): readonly LockEntry[] {
-		return this.#entries;
+		return this.#file.entries();
 	}
 
 	get(repository: string): LockEntry | undefined {
-		return this.#entries.find((entry) => entry.repository === repository);
+		return this.#file.get(repository);
 	}
 
 	/**
@@ -59,11 +76,8 @@ export class ExtensionLock {
 	 * different tag of the same repository is a new version, not a move.
 	 */
 	check(repository: string, tag: string, sha256: string): LockCheck {
-		const entry = this.#entries.find(
-			(candidate) =>
-				candidate.repository === repository && candidate.tag === tag,
-		);
-		if (entry === undefined) return { kind: "new" };
+		const entry = this.get(repository);
+		if (entry?.tag !== tag) return { kind: "new" };
 		if (entry.sha256 === sha256) return { kind: "same", entry };
 		return {
 			kind: "moved",
@@ -90,69 +104,36 @@ export class ExtensionLock {
 			...entry,
 			...(kept?.approved === undefined ? {} : { approved: kept.approved }),
 		};
-		this.#entries = [
-			...this.#entries.filter((e) => e.repository !== entry.repository),
-			next,
-		];
-		this.#write();
+		this.#file.put(next);
 		return next;
 	}
 
 	/** The person's answer to the approval question for the locked version. */
-	recordApproval(
-		repository: string,
-		approved: Readonly<Record<string, readonly string[]>>,
-	): void {
+	recordApproval(repository: string, approved: ApprovedCapabilities): void {
 		const entry = this.get(repository);
 		if (entry === undefined) {
-			throw new Error(`${repository} is not installed, so nothing is approved`);
+			throw new Refusal(
+				`${repository} is not installed, so nothing is approved`,
+				`${repository} はインストールされていません。`,
+			);
 		}
-		this.#entries = this.#entries.map((e) =>
-			e === entry ? { ...e, approved } : e,
-		);
-		this.#write();
+		this.#file.put({ ...entry, approved });
 	}
 
 	/** `devhub --tell extensions forget`: the lock lets go; false when none. */
 	forget(repository: string): boolean {
-		const before = this.#entries.length;
-		this.#entries = this.#entries.filter((e) => e.repository !== repository);
-		if (this.#entries.length === before) return false;
-		this.#write();
-		return true;
-	}
-
-	#write(): void {
-		mkdirSync(dirname(this.#path), { recursive: true });
-		const staged = `${this.#path}.${String(process.pid)}.part`;
-		writeFileSync(
-			staged,
-			`${JSON.stringify({ version: 1, extensions: this.#entries }, null, "\t")}\n`,
-		);
-		renameSync(staged, this.#path);
+		return this.#file.forget(repository);
 	}
 }
 
-function readEntries(path: string): LockEntry[] {
-	let text: string;
-	try {
-		text = readFileSync(path, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-		throw error;
-	}
-	// A lock that cannot be read is never replaced by an empty one: that
-	// would forget every pin without the person saying so.
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch (error) {
-		throw new Error(`${path} is not valid JSON: ${(error as Error).message}`);
-	}
-	const list = (parsed as { extensions?: unknown } | null)?.extensions;
-	if (!Array.isArray(list)) throw new Error(`${path} has no "extensions" list`);
+function decodeEntries(value: unknown): LockEntry[] {
+	const list = LOCK.body(value);
+	if (!Array.isArray(list))
+		throw new JsonShapeRefused('it has no "extensions" list');
 	return list.map((raw: unknown, index) => {
-		const entry = raw as Partial<LockEntry> | null;
+		const entry = raw as
+			| (Partial<Omit<LockEntry, "approved">> & { approved?: unknown })
+			| null;
 		if (
 			typeof entry?.repository !== "string" ||
 			typeof entry.tag !== "string" ||
@@ -160,8 +141,42 @@ function readEntries(path: string): LockEntry[] {
 			!SHA256.test(entry.sha256) ||
 			typeof entry.installedAt !== "string"
 		) {
-			throw new Error(`${path}: extensions[${String(index)}] is malformed`);
+			throw new JsonShapeRefused(`extensions[${String(index)}] is malformed`);
 		}
-		return entry as LockEntry;
+		return {
+			repository: entry.repository,
+			tag: entry.tag,
+			sha256: entry.sha256,
+			installedAt: entry.installedAt,
+			...(entry.approved === undefined
+				? {}
+				: { approved: decodeApproved(entry.approved, index) }),
+		};
 	});
+}
+
+/**
+ * What was approved, of the roles and capabilities there are: one this
+ * DevHub does not know lets nothing be done, so it is not kept.
+ */
+function decodeApproved(value: unknown, index: number): ApprovedCapabilities {
+	const at = `extensions[${String(index)}].approved`;
+	if (!isRecord(value)) throw new JsonShapeRefused(`${at} is malformed`);
+	const written = value as Readonly<Record<string, unknown>>;
+	return Object.fromEntries(
+		PART_ROLES.flatMap((role) => {
+			const names = Object.hasOwn(written, role) ? written[role] : undefined;
+			if (names === undefined) return [];
+			if (!Array.isArray(names))
+				throw new JsonShapeRefused(`${at}.${role} is malformed`);
+			return [
+				[
+					role,
+					names.filter(
+						(name: unknown) => typeof name === "string" && isCapability(name),
+					),
+				],
+			];
+		}),
+	);
 }

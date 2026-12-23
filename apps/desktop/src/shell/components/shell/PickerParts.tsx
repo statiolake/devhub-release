@@ -2,7 +2,7 @@
  * The quick pick's look, in parts: the header band, the search glyph and a
  * row's text. `Picker` is drawn from them, and so is every question DevHub
  * draws where the state is someone else's. One look, whoever decides
- * (`docs/native-picker.md`, "Quick pick").
+ * (`docs/native-picker.md`, "The quick pick").
  */
 
 import type { ReactNode } from "react";
@@ -43,18 +43,37 @@ export function PickerHeader({
   );
 }
 
-export function PickerSearchGlyph() {
+/** A magnifier, wherever a search is said: with an arrow up for one that goes backward. */
+export function SearchGlyph({
+  backward = false,
+  className,
+}: {
+  readonly backward?: boolean;
+  readonly className?: string;
+}) {
   return (
     <svg
-      className="picker-search-glyph"
+      className={className}
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
       focusable="false"
     >
       <circle cx="7" cy="7" r="4.2" />
       <path d="M10.2 10.2 13.4 13.4" />
+      {backward ? <path d="M7 9V5m-1.5 1.5L7 5l1.5 1.5" /> : null}
     </svg>
   );
+}
+
+/** A failure in the sheet's note: the error's mark, then the sentence. */
+export function PickerProblem({ children }: { readonly children: string }) {
+  return <div className="picker-note-failure">{children}</div>;
 }
 
 /** A row's glyph, name and second line, inside its `mac-list-row`. */
@@ -80,7 +99,7 @@ export function PickerRowText({
       <span className="mac-list-text">
         <span className="mac-list-title">{label}</span>
         {/* A row that cannot be chosen says why on its second line, in
-            place of what else it would say: a row is never three lines. */}
+            place of what else it would say, and whole: it wraps. */}
         {unavailable !== undefined ? (
           <span className="mac-list-subtitle picker-unavailable">
             {unavailable}

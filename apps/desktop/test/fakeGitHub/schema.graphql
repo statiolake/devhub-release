@@ -1,5 +1,5 @@
 # What the fake GitHub answers in GraphQL: the fields DevHub's queries select
-# (`src/main/orchestrator/githubItems.ts`). `githubFakeSchema.test.ts` holds
+# (`src/main/orchestrator/githubQuery.ts`). `githubFakeSchema.test.ts` holds
 # every query the app builds against it, so a field the app starts to ask
 # for cannot be left out here.
 scalar URI
@@ -99,6 +99,7 @@ type ProjectV2 {
 type ProjectV2ItemFieldSingleSelectValue {
   name: String
   optionId: String
+  color: String
 }
 union ProjectV2ItemFieldValue = ProjectV2ItemFieldSingleSelectValue
 type ProjectV2Item {
@@ -138,14 +139,25 @@ type ReviewThread {
   comments(first: Int, last: Int): CommentConn
 }
 type ReviewThreadConn {
+  totalCount: Int!
   pageInfo: PageInfo
   nodes: [ReviewThread]
 }
+type StateCount {
+  state: String!
+  count: Int!
+}
+type StatusCheckRollupContextConn {
+  totalCount: Int!
+  checkRunCountsByState: [StateCount!]
+  statusContextCountsByState: [StateCount!]
+}
 type StatusCheckRollup {
   state: String
+  contexts: StatusCheckRollupContextConn!
 }
 type Commit {
-  oid: String
+  oid: String!
   statusCheckRollup: StatusCheckRollup
 }
 type PullRequestCommit {
@@ -182,6 +194,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   commits(last: Int): CommitConn
 }
 type SearchConn {
+  issueCount: Int!
   pageInfo: PageInfo
   nodes: [Referenced]
 }

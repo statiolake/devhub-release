@@ -1,18 +1,29 @@
+// @vitest-environment jsdom
+
 /** Files dropped on an Editor window: what is done. */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
-import { bufferOf, windowOf, type Session, type Step } from "../session/model";
+import {
+  bufferOf,
+  windowOf,
+  type Session,
+  type SessionStep,
+} from "../session/model";
 import { openWindow } from "../session/windows";
-import { oneWindow } from "../core/testing/tree";
-import { carryOutDrop, type DropTarget } from "./drops";
-import { DropRefusal } from "../../shell/pageDrops/registry";
+import { oneWindow } from "../core/tree.testKit";
+import { carryOutDrop, editorWindowDrop, type DropTarget } from "./drops";
+import type { FileTree } from "./fileTree/tree";
+import { toAppError } from "../../shell/failure";
 
 /** Window 1 on `a.ts` (current), window 2 on `b.ts`. */
 function world(): Session {
   const made = openWindow(oneWindow("a.ts"), {});
-  return openPath(made.step.session, { path: "b.ts", window: made.window })
-    .session;
+  return openPath(made.step.session, {
+    file: machineFile("b.ts"),
+    window: made.window,
+  }).session;
 }
 
 class FakeTarget implements DropTarget {
@@ -26,7 +37,7 @@ class FakeTarget implements DropTarget {
   markJump(window: number) {
     this.jumps.push(window);
   }
-  runStep(step: Step) {
+  runStep(step: SessionStep) {
     expect(step.error).toBeUndefined();
     this.session = step.session;
     return Promise.resolve();
@@ -58,14 +69,14 @@ describe("carrying out a drop", () => {
     );
     const s = target.session;
     // An Editor window shows its buffers in turn: the drop switches it.
-    expect(bufferOf(s, windowOf(s, left).buffer).path).toBe("/work/c.ts");
-    expect(bufferOf(s, windowOf(s, 1).buffer).path).toBe("/work/a.ts");
+    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe("/work/c.ts");
+    expect(bufferOf(s, windowOf(s, 1).buffer).file?.path).toBe("/work/a.ts");
     expect(target.jumps).toEqual([left]);
     expect(
-      [...s.buffers.values()].some((one) => one.path === "/work/d.ts"),
+      [...s.buffers.values()].some((one) => one.file?.path === "/work/d.ts"),
     ).toBe(true);
     expect(
-      [...s.buffers.values()].some((one) => one.path === "/work/lib"),
+      [...s.buffers.values()].some((one) => one.file?.path === "/work/lib"),
     ).toBe(false);
     await new Promise((settle) => setTimeout(settle, 0));
     expect(target.said).toEqual(["フォルダは開けません: lib"]);
@@ -86,13 +97,61 @@ describe("carrying out a drop", () => {
     } catch (error: unknown) {
       refused = error;
     }
-    expect(refused).toBeInstanceOf(DropRefusal);
-    expect((refused as DropRefusal).message).toBe(
-      "このワークスペースは nas にあるため、この Mac のファイルは開けません",
-    );
-    expect((refused as DropRefusal).detail).toBe("/Users/me/notes.md");
+    expect(toAppError(refused)).toMatchObject({
+      code: "operation_failed",
+      summary:
+        "このワークスペースは nas にあるため、このマシンのファイルは開けません",
+      detail: "/Users/me/notes.md",
+    });
     expect(target.session).toBe(before);
     expect(target.focused).toBe(0);
+  });
+
+  it("near a side of an Editor window: beside it, that half marked; in its middle: in it", async () => {
+    const target = new FakeTarget(world());
+    const element = document.createElement("div");
+    element.getBoundingClientRect = () => new DOMRect(100, 100, 300, 300);
+    const { files } = editorWindowDrop(
+      target,
+      {} as FileTree,
+      2,
+      () => false,
+      undefined,
+    );
+    const at = (x: number, y: number) =>
+      ({
+        page: "p",
+        element,
+        target: element,
+        source: "tree",
+        copy: false,
+        x,
+        y,
+      }) as const;
+    expect(files!.over(at(250, 250))).toEqual({
+      effect: "copy",
+      mark: element,
+    });
+    expect(files!.over(at(120, 250))).toEqual({
+      effect: "copy",
+      mark: element,
+      side: "left",
+    });
+    const sent: SessionStep[] = [];
+    const run = target.runStep.bind(target);
+    target.runStep = (step) => {
+      sent.push(step);
+      return run(step);
+    };
+    await files!.take({
+      ...at(120, 250),
+      entries: [{ path: "/work/c.ts", folder: false }],
+      say: () => undefined,
+    });
+    expect(JSON.stringify(sent[0]!.effects)).toContain('"split","left"');
+    expect(
+      bufferOf(target.session, windowOf(target.session, 2).buffer).file?.path,
+    ).toBe("/work/b.ts");
   });
 
   it("a File with no path on disk is nothing to open", () => {

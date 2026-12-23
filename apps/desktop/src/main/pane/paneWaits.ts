@@ -10,21 +10,34 @@
  * that went away and ends by itself.
  */
 
-import { leaves, type WorkspaceLayout } from "../../model/layoutTree.js";
+import type { PageId } from "../../model/pageId.js";
+import { machineId } from "../../model/machineId.js";
+import { allPanes, type WorkspaceLayout } from "../../model/layoutShape.js";
+import { runtimeById } from "../runtime/registry.js";
+import type { MachineId } from "../../model/machineId.js";
 
-/** A marker to remove, on the machine it was made on. */
+/**
+ * A command that waits: the marker it watches, on the machine it runs on.
+ * That machine is the one its request came from, whatever Workspace the file
+ * opens in, and two machines may use one path.
+ */
 export interface PaneWait {
 	readonly marker: string;
-	readonly machine: string;
+	readonly machine: MachineId;
+}
+
+/** Tell the command its wait is over: the marker is removed, where it waits. */
+export async function endWait({ marker, machine }: PaneWait): Promise<void> {
+	await runtimeById(machineId(machine)).removeTree(marker);
 }
 
 export class PaneWaits {
 	/** Each Workspace's waited panes: pane → who waits on it. */
-	private readonly waits = new Map<string, Map<string, PaneWait[]>>();
+	private readonly waits = new Map<string, Map<PageId, PaneWait[]>>();
 
 	/** A command waits on `pane` of `workspaceId`. */
-	wait(workspaceId: string, pane: string, wait: PaneWait): void {
-		const byPane = this.waits.get(workspaceId) ?? new Map<string, PaneWait[]>();
+	wait(workspaceId: string, pane: PageId, wait: PaneWait): void {
+		const byPane = this.waits.get(workspaceId) ?? new Map<PageId, PaneWait[]>();
 		byPane.set(pane, [...(byPane.get(pane) ?? []), wait]);
 		this.waits.set(workspaceId, byPane);
 	}
@@ -40,7 +53,7 @@ export class PaneWaits {
 		const byPane = this.waits.get(workspaceId);
 		if (byPane === undefined) return [];
 		const shown = new Set(
-			layout === undefined ? [] : leaves(layout).map((one) => one.id),
+			layout === undefined ? [] : allPanes(layout).map((one) => one.id),
 		);
 		const over: PaneWait[] = [];
 		for (const [pane, waits] of [...byPane]) {

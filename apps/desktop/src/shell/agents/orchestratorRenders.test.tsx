@@ -8,6 +8,8 @@
  * while the orchestrator was on screen.
  */
 
+import { taskId, escalationId } from "../../model/orchestrationIds";
+import { regrouped } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -17,14 +19,17 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
+import type { AppSnapshotWire } from "../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { forgetEntryStates } from "./orchestratorHistory";
-import { askingTask, questionWire } from "./taskFixture";
+import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
-import { agentsValue } from "./agentsFixture";
+import { agentsValue } from "./agents.fixture";
 
 // jsdom lays nothing out, so there is nothing for a node's popover to watch
 // its pane's size by.
@@ -61,10 +66,28 @@ vi.mock("./planGraph", async (original) => {
   };
 });
 
+const nodes = vi.hoisted(() => ({ drawn: 0 }));
+
+vi.mock("./NodeState", async (original) => {
+  const real = await original<typeof import("./NodeState")>();
+  return {
+    ...real,
+    nodeFlags: (...args: Parameters<typeof real.nodeFlags>) => {
+      nodes.drawn += 1;
+      return real.nodeFlags(...args);
+    },
+  };
+});
+
 window.devhub = {
+  saveDraft: () => Promise.resolve(true),
+  onDraftElsewhere: () => () => undefined,
+  onDraftPictures: () => () => undefined,
+  getDraftPictures: () => Promise.resolve([]),
+  addDraftPicture: () => Promise.resolve(null),
+  dropDraftPicture: () => Promise.resolve(),
   onFocusOrchestratorHalf: () => () => undefined,
   previewLayout: vi.fn(() => Promise.resolve()),
-  setEscalationDrafts: vi.fn(() => Promise.resolve()),
   conversation: { resolvePaths: () => Promise.resolve([]) },
   resolveEscalationPaths: () => Promise.resolve([]),
   readEscalationEmbed: () => Promise.resolve(null),
@@ -73,12 +96,12 @@ window.devhub = {
 
 const TASKS = Array.from({ length: 12 }, (_, index) => {
   const id = index + 1;
-  return askingTask(id, {
+  return askingTask(taskId(id), {
     title: `task ${String(id)}`,
     escalations: [
       questionWire({
-        id,
-        taskId: id,
+        id: escalationId(id),
+        taskId: taskId(id),
         title: `task ${String(id)}`,
         question: {
           markdown: "## 背景\n\n本文 `x`\n\n```sql\nSELECT 1;\n```",
@@ -94,7 +117,7 @@ const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   revision: 1,
   orchestratorAgentId: "orch",
-  answer: TASKS,
+  tasks: [...TASKS],
 };
 
 const WORKSPACES = [
@@ -102,10 +125,10 @@ const WORKSPACES = [
 ] as const;
 
 /** A new app snapshot, saying the same of the Workspaces. */
-function snapshot(): AppSnapshot {
+function snapshot(): AppSnapshotWire {
   return {
     workspaces: JSON.parse(JSON.stringify(WORKSPACES)) as unknown,
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 const base = agentsValue({
@@ -114,7 +137,7 @@ const base = agentsValue({
   reportFailure: vi.fn(),
 });
 
-function page(value: AgentsValue, shot: AppSnapshot) {
+function page(value: AgentsValue, shot: AppSnapshotWire) {
   return (
     <AgentsValueProvider value={value}>
       <OrchestratorBoard snapshot={shot} />
@@ -141,6 +164,7 @@ beforeEach(() => {
   })) as unknown as typeof window.matchMedia;
 });
 
+forgetOrchestratorMemory();
 afterEach(() => {
   cleanup();
   forgetEntryStates();
@@ -166,8 +190,7 @@ describe("what typing an answer draws again", () => {
       page(base, {
         ...snapshot(),
         orchestratorView: {
-          view: { kind: "task", id: 2 },
-          seq: 1,
+          view: { kind: "task", id: taskId(2) },
           arrived: "open",
         },
       }),
@@ -210,14 +233,31 @@ describe("what updates that are not about the board draw again", () => {
   });
 });
 
+describe("what pointing at a node draws again", () => {
+  it("no node, and nothing of the popover open over them", () => {
+    render(page(base, snapshot()));
+    fireEvent.click(screen.getByRole("button", { name: /task 1\b/u }));
+    expect(nodes.drawn).toBeGreaterThan(0);
+    reset();
+    nodes.drawn = 0;
+    const other = screen.getByRole("button", { name: /task 2\b/u });
+    fireEvent.mouseEnter(other);
+    fireEvent.mouseLeave(other);
+    fireEvent.focus(other);
+    fireEvent.blur(other);
+    expect(nodes.drawn).toBe(0);
+    expect(drawn).toEqual({ markdown: 0, layout: 0 });
+  });
+});
+
 describe("an escalation that names no task", () => {
   it("is on its tracking task, a node of the graph like any task: no section of escalations about no task over the plan", () => {
-    const tracking = askingTask(40, {
+    const tracking = askingTask(taskId(40), {
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
       escalations: [
         questionWire({
-          id: 40,
-          taskId: 40,
+          id: escalationId(40),
+          taskId: taskId(40),
           origin: "devhub",
           kind: "question",
           title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
@@ -227,7 +267,13 @@ describe("an escalation that names no task", () => {
     });
     const { container } = render(
       page(
-        { ...base, board: { ...BOARD, answer: [...TASKS, tracking] } },
+        {
+          ...base,
+          board: {
+            ...BOARD,
+            tasks: regrouped(BOARD, { answer: [...TASKS, tracking] }),
+          },
+        },
         snapshot(),
       ),
     );

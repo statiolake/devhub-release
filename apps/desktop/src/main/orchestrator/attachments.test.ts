@@ -6,11 +6,15 @@ import {
 	MAX_FILE,
 	placeEscalationAttachments,
 } from "./attachments.js";
-import { makeTempDir } from "../../model/testTemp.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
 const SVG = new TextEncoder().encode(
 	'<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>',
+);
+
+const AVIF = new Uint8Array(
+	Buffer.from("\0\0\0\x18ftypavif\0\0\0\0avifmif1", "latin1"),
 );
 
 function folder(): string {
@@ -23,18 +27,19 @@ describe("attachments", () => {
 			checkAttachments([
 				{ name: "a.png", bytes: PNG },
 				{ name: "b.svg", bytes: SVG },
+				{ name: "c.avif", bytes: AVIF },
+				{ name: "d.jpg", bytes: PNG },
 			]),
 		).not.toThrow();
-		expect(() => checkAttachments([{ name: "a.txt", bytes: PNG }])).toThrow(
-			/は画像ではありません/u,
-		);
-		expect(() => checkAttachments([{ name: "a.jpg", bytes: PNG }])).toThrow(
-			/中身はそうではありません/u,
-		);
+		expect(() =>
+			checkAttachments([
+				{ name: "a.png", bytes: new TextEncoder().encode("a log") },
+			]),
+		).toThrow(/^a\.png は画像として扱えません/u);
 		const big = new Uint8Array(MAX_FILE + 1);
 		big.set(PNG);
 		expect(() => checkAttachments([{ name: "big.png", bytes: big }])).toThrow(
-			/添付は 1 つ 10.0 MB までです/u,
+			/添付は 1 つ 10 MB までです/u,
 		);
 	});
 
@@ -56,6 +61,14 @@ describe("attachments", () => {
 		);
 		expect(out).not.toContain("## 添付");
 		expect(placeEscalationAttachments("body", into, [])).toBe("body");
+	});
+
+	it("names a copy by what it holds, whatever its file was called", () => {
+		const into = join(folder(), "14");
+		const out = placeEscalationAttachments("![a](shot.jpg)", into, [
+			{ name: "shot.jpg", bytes: PNG },
+		]);
+		expect(out).toBe(`![a](<${join(into, "a1-shot.jpg.png")}>)`);
 	});
 
 	it("refuses an attachment the body does not place, naming it and the embed, before writing anything", () => {

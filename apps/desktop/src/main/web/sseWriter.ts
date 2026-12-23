@@ -7,20 +7,19 @@
  * (`writableLength`) is under `cap`. Past it the stream is congested, and
  * frames wait here instead, by what they are:
  *
- * - **Superseded.** A push that is the whole state of something — the
- *   snapshot, the board, the repository status, a Workspace's review — has a
- *   key; a newer one with the same key replaces the one waiting, so only the
- *   latest is sent when the socket drains.
+ * - **Superseded.** What is the whole of something — a state
+ *   (`ipc/calls.ts`), that the stream is alive — has a key; a newer one with
+ *   the same key replaces the one waiting, so only the latest is sent when
+ *   the socket drains.
  * - **Kept.** A frame with no key — a conversation's events, a restart, a
  *   sign-out — is a step nothing later repeats. It waits in order; but once
  *   what waits passes `cap` too, the stream is closed (`destroy`) rather than
  *   letting one of them go: the page opens it again by itself and attaches
- *   its conversations afresh (`web/bridge.ts`, `onReopened`), which is how a
- *   phone gets what it missed.
+ *   its conversations afresh (`web/link.ts`), which is how a phone gets what
+ *   it missed.
  *
- * A stream congested for `stuckMs` with no drain is closed the same way.
- * Heartbeats are not written while congested. Each close says why
- * (`onClose`), for main's log.
+ * A stream congested for `stuckMs` with no drain is closed the same way. Each
+ * close says why (`onClose`), for main's log.
  */
 
 /** The socket side of a stream: what `ServerResponse` gives. */
@@ -38,11 +37,6 @@ export interface SseWriterOptions {
 	readonly stuckMs: number;
 	/** The stream was closed for being stuck; why, in words. */
 	readonly onClose: (why: string) => void;
-}
-
-/** A push as an SSE frame: `channel` and its payload, already JSON. */
-export function sseFrame(channel: string, payloadJson: string): string {
-	return `data: {"channel":${JSON.stringify(channel)},"payload":${payloadJson}}\n\n`;
 }
 
 export class SseWriter {
@@ -93,12 +87,6 @@ export class SseWriter {
 			this.#close(
 				`${String(this.#waitingBytes)} bytes waited for a socket that would not take them, and the next was a conversation's step, which is never dropped`,
 			);
-	}
-
-	/** A heartbeat comment; not written while congested. */
-	comment(text: string): void {
-		if (this.#closed || this.#congested()) return;
-		this.#sink.write(`: ${text}\n\n`);
 	}
 
 	/** The stream ended: nothing more is written, nothing is said. */

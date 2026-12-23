@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { errorWireAt, NamedFailure, withSummary } from "../../model/wire.js";
-import { signInFailure, unreachableFailure } from "../runtime/ssh.js";
+import { errorWireAt, NamedFailure, withSummary } from "../../model/failure.js";
+import { signInFailure, unreachableFailure } from "../runtime/sshFailures.js";
 import {
 	CloseTimeout,
 	sessionsLeftRunning,
@@ -109,7 +109,7 @@ describe("a close whose machine does not answer", () => {
 		// `worktree` is the one that must still stop the close: forgetting a
 		// workspace whose folder is still on a disk DevHub cannot see is
 		// forgetting where the work is.
-		for (const step of ["editor", "view", "worktree", "state"] as const) {
+		for (const step of ["editor", "worktree", "state"] as const) {
 			expect(
 				sessionsLeftRunning(step, "build-box.example.com", unreachable),
 			).toBeUndefined();

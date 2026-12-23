@@ -27,17 +27,8 @@
  * xterm.js (keyCode 220) and Terminal.app read it: a terminal has no `M-¥`.
  */
 
-/** Just enough of a keydown to learn from, so the rule can be tested. */
-export interface LearnableKey {
-  readonly key: string;
-  readonly code: string;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly isComposing?: boolean;
-  readonly keyCode?: number;
-}
+import { isImeComposing } from "../../model/ime";
+import type { KeyInput } from "../../model/vimKeys";
 
 /** `code` → [unshifted, shifted] on a US layout. */
 const US: Readonly<Record<string, readonly [string, string]>> = {
@@ -82,9 +73,9 @@ export class BaseKeys {
   private usLike = true;
 
   /** Note what a plain keydown types. Option chords teach nothing. */
-  learn(event: LearnableKey): void {
+  learn(event: KeyInput): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.isComposing === true || event.keyCode === 229) return;
+    if (isImeComposing(event)) return;
     if ([...event.key].length !== 1 || event.code === "") return;
     this.typed.set(slot(event.code, event.shiftKey), event.key);
   }
@@ -185,3 +176,6 @@ export function layoutMapSource(): LayoutMapSource | undefined {
     ? (keyboard as LayoutMapSource)
     : undefined;
 }
+
+/** No layout learned: what `code` says, the US layout. */
+export const US_ONLY = new BaseKeys();

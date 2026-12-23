@@ -3,8 +3,8 @@
 /**
  * The API part of the Usage popup's Claude section: absent with api_switch
  * off, a bar with a percentage and a short supplement below the 7-day bar
- * otherwise, the "(how…)" popover with the register command and Copy, read
- * at once rather than "not read yet", and never a key anywhere.
+ * otherwise, the button that registers a missing key, read at once rather
+ * than "not read yet", and never a key anywhere.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -16,16 +16,21 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TooltipLine } from "../../tooltip/lines";
 import type {
   ApiUsageLineWire,
-  TooltipLineWire,
   UsageLimitsWire,
-} from "../../../ipc/contract";
+} from "../../../ipc/usageLimits";
 import {
   apiUsageLine,
-  registerKey,
   type ApiLineFacts,
 } from "../../../main/agent/apiUsageLine";
+import { RETRY_LABEL } from "../../../model/noticeWords";
+import {
+  DEFAULT_API_KEY,
+  REGISTER_SECRET,
+  secretRef,
+} from "../../../model/secretRef";
 import { TooltipApp } from "../../tooltip/TooltipApp";
 import { resetTooltipForTests, showTooltip } from "../../tooltip/tooltipState";
 import { apiMeter, apiSupplement, apiUsedPercent } from "./apiUsage";
@@ -36,11 +41,16 @@ const KEY = "sk-ant-api03-SECRETVALUE";
 
 const facts: ApiLineFacts = {
   apiSwitch: true,
-  keyRegistered: true,
-  apiKey: "devhub://local/anthropic-api-key",
+  key: "registered",
+  apiKey: secretRef(DEFAULT_API_KEY),
   limitUsd: 100,
-  credit: { from: NOW, spendUsd: 23.4, limitUsd: 100, remainingUsd: 76.6 },
-  platform: "darwin",
+  credit: {
+    from: NOW,
+    spendUsd: 23.4,
+    countedUsd: 23.4,
+    limitUsd: 100,
+    remainingUsd: 76.6,
+  },
 };
 
 function limits(api: ApiUsageLineWire | undefined): UsageLimitsWire {
@@ -59,7 +69,7 @@ function limits(api: ApiUsageLineWire | undefined): UsageLimitsWire {
 }
 
 /** The popup's lines for this API part, as the Sidebar composes them. */
-function popupLines(api: ApiUsageLineWire | undefined): TooltipLineWire[] {
+function popupLines(api: ApiUsageLineWire | undefined): TooltipLine[] {
   const { container, unmount } = render(
     <UsageLimits limits={limits(api)} now={NOW} />,
   );
@@ -67,19 +77,19 @@ function popupLines(api: ApiUsageLineWire | undefined): TooltipLineWire[] {
     container
       .querySelector(".sidebar-usage")!
       .getAttribute("data-tooltip-lines")!,
-  ) as TooltipLineWire[];
+  ) as TooltipLine[];
   // The Sidebar column itself carries no API line any more.
   expect(container.textContent).not.toContain("API");
   unmount();
   return lines;
 }
 
-let copied: string[] = [];
-let opened: string[] = [];
+let registered: unknown[] = [];
+let readAgain = 0;
 
 beforeEach(() => {
-  copied = [];
-  opened = [];
+  registered = [];
+  readAgain = 0;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -89,12 +99,12 @@ beforeEach(() => {
   );
   window.devhub = {
     raiseFailure: () => undefined,
-    openLink: (url: string) => {
-      opened.push(url);
+    registerSecret: (request: unknown) => {
+      registered.push(request);
       return Promise.resolve();
     },
-    writeClipboard: (text: string) => {
-      copied.push(text);
+    readApiKeyAgain: () => {
+      readAgain += 1;
       return Promise.resolve();
     },
   };
@@ -108,7 +118,7 @@ afterEach(() => {
 });
 
 /** Draw the popup with these lines, in the real tooltip box. */
-function popup(lines: readonly TooltipLineWire[]) {
+function popup(lines: readonly TooltipLine[]) {
   const view = render(
     <TooltipApp windowSize={{ width: 1440, height: 900 }} column={248} />,
   );
@@ -132,20 +142,47 @@ describe("the API part of the Usage popup", () => {
     const labels = lines.flatMap((line) =>
       line.kind === "meter" ? [line.label] : [],
     );
-    expect(labels).toEqual(["5 時間枠", "7 日枠", "API"]);
+    expect(labels).toEqual(["5 時間枠", "週間枠", "API"]);
   });
 
   it("says each state in a short supplement", () => {
     const say = (more: Partial<ApiLineFacts>) =>
       apiSupplement(apiUsageLine({ ...facts, ...more })!);
-    expect(say({ keyRegistered: undefined })).toBe("使用不可 · API キーが必要");
+    expect(say({ key: "missing" })).toBe("使用不可 · API キーが必要");
+    expect(say({ key: { unread: "locked" } })).toBe(
+      "使用不可 · API キーを読めない",
+    );
     expect(say({ limitUsd: 0 })).toBe("上限に到達 · 月間上限 $0");
     expect(say({})).toBe("今月 ~$23.40 / $100（DevHub）");
-    expect(say({ credit: { ...facts.credit, spendUsd: 100 } })).toBe(
+    expect(say({ credit: { ...facts.credit, countedUsd: 100 } })).toBe(
       "今月 ~$100.00 / $100（DevHub） · 上限に到達",
     );
     expect(say({ credit: { ...facts.credit, exhausted: { at: NOW } } })).toBe(
       "クレジット切れ · API が拒否",
+    );
+    const unpriced = {
+      ...facts.credit,
+      countedUsd: 60,
+      unpricedModels: ["claude-opus-5-99"],
+    };
+    expect(say({ credit: unpriced })).toBe(
+      "今月 ~$60.00 / $100（DevHub） · 価格のない claude-opus-5-99 は最も高い価格で計算",
+    );
+    expect(say({ credit: { ...unpriced, countedUsd: 100 } })).toBe(
+      "今月 ~$100.00 / $100（DevHub） · 上限に到達 · 価格のない claude-opus-5-99 は最も高い価格で計算",
+    );
+  });
+
+  it("says that a spend not read whole keeps the API from use, and why", () => {
+    const of = (unread: NonNullable<ApiLineFacts["credit"]["unread"]>) =>
+      apiSupplement(
+        apiUsageLine({ ...facts, credit: { ...facts.credit, unread } })!,
+      );
+    expect(of({ kind: "reading" })).toContain(
+      "集計中 — 終わるまで API は使わない",
+    );
+    expect(of({ kind: "failed", why: "no home" })).toContain(
+      "読めない記録があり、API は使わない: no home",
     );
   });
 
@@ -203,55 +240,49 @@ describe("the API part of the Usage popup", () => {
     expect(meter).toHaveTextContent("~95%");
   });
 
-  it("opens how to register a key, with the command and Copy, by keyboard", async () => {
-    const register = registerKey("devhub://work/anthropic-api-key", "darwin");
-    const { container } = popup([apiMeter({ kind: "no-api-key", register })]);
-    const how = screen.getByRole("button", { name: "（登録方法…）" });
-    expect(how.tagName).toBe("BUTTON");
-    fireEvent.click(how);
-    const dialog = screen.getByRole("dialog", { name: "API キーを登録" });
-    const consoleLink = screen.getByRole("link", { name: "Console" });
-    expect(consoleLink).toHaveFocus();
-    expect(consoleLink).toHaveAttribute(
-      "href",
-      "https://platform.claude.com/settings/keys",
-    );
-    fireEvent.click(consoleLink);
-    expect(opened).toEqual(["https://platform.claude.com/settings/keys"]);
-    expect(dialog).toHaveTextContent(
-      "pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key",
-    );
-    const copy = screen.getByRole("button", { name: "コピー" });
-    expect(copy.tabIndex).toBe(0);
-    fireEvent.click(copy);
-    await vi.waitFor(() => expect(copy).toHaveTextContent("コピーしました"));
-    expect(copied).toEqual([
-      "pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key",
-    ]);
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(how).toHaveFocus();
+  it("offers to register the key it needs, by a button the keyboard reaches", () => {
+    const line = apiUsageLine({
+      ...facts,
+      key: "missing",
+      apiKey: secretRef("devhub://work/anthropic-api-key"),
+    })!;
+    expect(line).toEqual({
+      kind: "no-api-key",
+      register: "devhub://work/anthropic-api-key",
+    });
+    const { container } = popup([apiMeter(line)]);
+    const button = screen.getByRole("button", { name: REGISTER_SECRET });
+    expect(button.tabIndex).toBe(0);
+    fireEvent.click(button);
+    // Which one, and nothing else: where it is typed is Settings' matter.
+    expect(registered).toEqual([{ ref: "devhub://work/anthropic-api-key" }]);
+    expect(container.textContent).not.toContain("devhub --tell");
     expect(container.textContent).not.toContain(KEY);
   });
 
-  it("names the stdin form off macOS", () => {
-    const register = registerKey(undefined, "linux");
-    expect(register).toMatchObject({
-      command: "devhub --tell secrets set devhub://local/anthropic-api-key",
-      setting: 'api_keys = ["devhub://local/anthropic-api-key"]',
-      stdin: true,
-      consoleUrl: "https://platform.claude.com/settings/keys",
-    });
-    popup([apiMeter({ kind: "no-api-key", register })]);
-    fireEvent.click(screen.getByRole("button", { name: "（登録方法…）" }));
+  it("registers under DevHub's own name when the settings name no key", () => {
     expect(
-      screen.getByRole("dialog", { name: "API キーを登録" }),
-    ).toHaveTextContent("続けて Enter と Ctrl-D。");
+      apiUsageLine({ ...facts, key: undefined, apiKey: undefined }),
+    ).toEqual({ kind: "no-api-key", register: DEFAULT_API_KEY });
+  });
+
+  it("says why one that may be there cannot be read, with the button that reads it once more", () => {
+    const line = apiUsageLine({ ...facts, key: { unread: "it is locked" } })!;
+    popup([apiMeter(line)]);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: RETRY_LABEL }));
+    expect(readAgain).toBe(1);
+    expect(registered).toEqual([]);
+    expect(apiMeter(line).explain).toBe("it is locked");
+  });
+
+  it("is not drawn before anything is known of the key", () => {
+    expect(apiUsageLine({ ...facts, key: undefined })).toBeUndefined();
   });
 
   it("never carries a key value, in any state", () => {
     const states = [
-      apiUsageLine({ ...facts, keyRegistered: false }),
+      apiUsageLine({ ...facts, key: "missing" }),
       apiUsageLine({ ...facts, limitUsd: 0 }),
       apiUsageLine(facts),
       apiUsageLine({

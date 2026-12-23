@@ -14,7 +14,7 @@
          page put in a frame is never fetched, test/app/shell-security.mjs),
          and leaves the frame on its page. frame-src names the schemes a navigation is
          handed to main for: one it refused itself replaces the frame with
-         an error page (measured, XT14: an extension frame's own script
+         an error page (measured: an extension frame's own script
          navigating to the network killed the frame). Agents' HTML previews
          are srcdoc frames, which inherit this policy and add their own.
          devhub-app://diagrams is the diagrams frame (Mermaid, in a process
@@ -31,6 +31,8 @@
     <div id="root"></div>
     <!-- What floats out of a pane's frame (src/shell/window/floats.ts). -->
     <div id="floats"></div>
-    <script type="module" src="/src/shell/main.tsx"></script>
+    <!-- What the window says while DevHub starts (src/shell/styles/start.css). -->
+    <p id="starting" role="status">DevHub を起動中…</p>
+    <script type="module" src="/src/shell/start.ts"></script>
   </body>
 </html>

@@ -1,5 +1,5 @@
 /**
- * Search on the Workspace's machine (`docs/editor-tasks.md` P0): the
+ * Search on the Workspace's machine: the
  * Editor's file list and grep, one `EditorSearch` per Editor page.
  *
  * Each search is `rg` through `Runtime.spawnStream`, run in the Workspace's
@@ -11,30 +11,36 @@
  * user's pattern and glob are one word each. No `rg` (a build without one, a
  * host it cannot be installed on) is an `error` event with the reason.
  *
- * - **Files**: `rg --files --hidden --no-ignore-vcs -g '!{.git,...}'`.
- * - **Grep**: `rg --vimgrep --sort=path --smart-case` with the same filters,
- *   the pattern after `-e` and an optional `-g glob`. The folder is named
+ * - **Files**: `rg --files --hidden --no-ignore-vcs -g '!{.git,...}'`: a file
+ *   is opened by its name, a git-ignored one too (`.env`).
+ * - **Grep**: `rg --vimgrep --hidden --smart-case -g '!{.git,...}'`, the
+ *   pattern after `-e` and an optional `-g glob`. What `.gitignore` and its
+ *   like leave out is left out, as `rg` and VS Code do, unless the request
+ *   says otherwise (`ignored`). The matches come as `rg`'s threads find them,
+ *   the first at once: sorted here (`--sort`) they would be read by one
+ *   thread. The page orders what it shows. The folder is named
  *   (`.`) so that `rg` never reads the stdin DevHub holds open for the
  *   stream, and its `./` is taken off the paths.
  *
  * The results are streamed to the page in batches (`EditorSearchEventWire`),
- * paths relative to the folder. A newer request cancels the older one (the
- * page has one search going), and nothing is said for a cancelled search.
+ * paths relative to the folder. Each request is a search of its own, until
+ * the page cancels it: nothing is said for a cancelled one.
  * Results are capped (`MAX_FILES`, `MAX_MATCHES`): at the cap `rg` is
- * stopped and `done` says `capped`, so the page can show the count as a
- * lower bound. `rg` exit 1 is "nothing found"; exit 2 with results is a
+ * stopped and `done` says `capped`: there are more, and those sent are the
+ * ones found first. `rg` exit 1 is "nothing found"; exit 2 with results is a
  * `warning` (an unreadable folder), without any an `error` (a bad pattern).
  */
 
+import { programSaid } from "../../model/programSaid.js";
 import { StringDecoder } from "node:string_decoder";
 import type {
 	EditorGrepMatchWire,
 	EditorSearchEventWire,
 	EditorSearchRequestWire,
-} from "../../ipc/contract.js";
-import { failureText } from "../../model/wire.js";
+} from "../../ipc/editorFiles.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { failureReason } from "../failureReason.js";
 
 /** The most files one listing sends. */
 export const MAX_FILES = 100_000;
@@ -54,17 +60,18 @@ export function searchArgv(
 	rg: string,
 	request: EditorSearchRequestWire,
 ): readonly string[] {
-	const common = ["--hidden", "--no-ignore-vcs", "-g", SKIPPED];
-	if (request.kind === "files") return [rg, "--files", ...common];
+	const common = ["--hidden", "-g", SKIPPED];
+	if (request.kind === "files")
+		return [rg, "--files", "--no-ignore-vcs", ...common];
 	return [
 		rg,
 		"--vimgrep",
-		"--sort=path",
 		"--smart-case",
 		"--max-columns",
 		MAX_COLUMNS,
 		"--max-columns-preview",
 		...common,
+		...(request.ignored ? ["--no-ignore"] : []),
 		...(request.glob === undefined ? [] : ["-g", request.glob]),
 		"-e",
 		request.pattern,
@@ -79,7 +86,8 @@ interface Job {
 }
 
 export class EditorSearch {
-	private current: Job | undefined;
+	/** Those under way, by id. */
+	private readonly jobs = new Map<number, Job>();
 	private closed = false;
 
 	constructor(
@@ -89,31 +97,33 @@ export class EditorSearch {
 		private readonly send: (event: EditorSearchEventWire) => void,
 	) {}
 
-	/** Start a search; the one before it, if any, is cancelled. */
+	/** Start a search, in place of one of the same id (a page before this one's). */
 	start(request: EditorSearchRequestWire): void {
 		if (this.closed) return;
-		this.current?.cancel.cancel();
+		this.cancel(request.id);
 		const job: Job = { id: request.id, cancel: new CancellationToken() };
-		this.current = job;
-		void this.run(job, request).catch((error: unknown) => {
-			this.say(job, {
-				id: job.id,
-				kind: "error",
-				message: failureText(error),
+		this.jobs.set(job.id, job);
+		void this.run(job, request)
+			.catch((error: unknown) => {
+				this.say(job, {
+					id: job.id,
+					kind: "error",
+					message: failureReason(error, "a search of the Editor's"),
+				});
+			})
+			.finally(() => {
+				if (this.jobs.get(job.id) === job) this.jobs.delete(job.id);
 			});
-		});
 	}
 
 	cancel(id: number): void {
-		if (this.current?.id !== id) return;
-		this.current.cancel.cancel();
-		this.current = undefined;
+		this.jobs.get(id)?.cancel.cancel();
+		this.jobs.delete(id);
 	}
 
 	close(): void {
 		this.closed = true;
-		this.current?.cancel.cancel();
-		this.current = undefined;
+		for (const id of [...this.jobs.keys()]) this.cancel(id);
 	}
 
 	private say(job: Job, event: EditorSearchEventWire): void {
@@ -130,7 +140,7 @@ export class EditorSearch {
 		const rg = await this.runtime.rgProgram();
 		if (job.cancel.isCancelled) return;
 		if (rg.kind === "unavailable") {
-			this.say(job, { id, kind: "error", message: rg.reason });
+			this.say(job, { id, kind: "error", message: rg.reason.shown });
 			return;
 		}
 		const grep = request.kind === "grep";
@@ -203,7 +213,7 @@ export class EditorSearch {
 			this.say(job, {
 				id,
 				kind: "error",
-				message: `rg said a line that is not a match: ${unparsed}`,
+				message: `検索の答えを読めませんでした: ${unparsed}`,
 			});
 			return;
 		}
@@ -211,12 +221,14 @@ export class EditorSearch {
 			this.say(job, { id, kind: "done", count, capped: true });
 			return;
 		}
-		const said = end.stderr.toString("utf8").trim();
+		const said = programSaid(end.stderr.toString("utf8"));
+		const ending =
+			said === "" ? `rg が終了コード ${end.code} で終わりました` : said;
 		if (end.signal !== null) {
 			this.say(job, {
 				id,
 				kind: "error",
-				message: `rg was stopped by ${end.signal}${said === "" ? "" : `: ${said}`}`,
+				message: `検索が途中で止められました（${end.signal}${said === "" ? "" : `: ${said}`}）。もう一度検索してください`,
 			});
 		} else if (end.code === 0 || end.code === 1) {
 			this.say(job, { id, kind: "done", count, capped: false });
@@ -226,13 +238,13 @@ export class EditorSearch {
 				kind: "done",
 				count,
 				capped: false,
-				warning: said === "" ? `rg exited ${end.code}` : said,
+				warning: ending,
 			});
 		} else {
 			this.say(job, {
 				id,
 				kind: "error",
-				message: said === "" ? `rg exited ${end.code}` : said,
+				message: ending,
 			});
 		}
 	}

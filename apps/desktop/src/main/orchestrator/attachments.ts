@@ -16,26 +16,34 @@
  * them. One the body does not place is refused (`model/escalationVisuals.ts`):
  * nothing is listed under the body.
  *
- * Pictures only (PNG, JPEG, GIF, WebP, SVG), checked by their bytes, at most
+ * Pictures only (`model/pictures.ts`), told by their bytes, at most
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
  */
 
+import { megabytes } from "../../model/amounts.js";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
 import {
 	pointReferences,
 	sharedNames,
 	unreferencedAttachments,
 } from "../../model/escalationVisuals.js";
 import { unreferencedRefusal } from "./escalationRefusals.js";
+import { Refusal } from "../../model/refusal.js";
+import {
+	notAPicture,
+	pictureFileName,
+	pictureKindOf,
+} from "../../model/pictures.js";
 
-export { MAX_FILE, MAX_TOTAL };
+/** A file and a command's files, at most. */
+export const MAX_FILE = 10 * 1024 * 1024;
+export const MAX_TOTAL = 25 * 1024 * 1024;
 
 /** How long a caption may be. */
 export const CAPTION_LIMIT = 300;
 
-export class AttachmentError extends Error {
+export class AttachmentError extends Refusal {
 	override readonly name = "AttachmentError";
 }
 
@@ -44,74 +52,6 @@ export interface AttachmentFile {
 	readonly name: string;
 	readonly bytes: Uint8Array;
 	readonly caption?: string;
-}
-
-/** A kind of picture, told by its bytes. */
-interface PictureKind {
-	readonly extensions: readonly string[];
-	readonly mediaType: string;
-	/** A model reads it as an image (SVG is text to one). */
-	readonly model: boolean;
-	readonly matches: (bytes: Uint8Array) => boolean;
-}
-
-const KINDS: readonly PictureKind[] = [
-	{
-		extensions: [".png"],
-		mediaType: "image/png",
-		model: true,
-		matches: (b) => startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]),
-	},
-	{
-		extensions: [".jpg", ".jpeg"],
-		mediaType: "image/jpeg",
-		model: true,
-		matches: (b) => startsWith(b, [0xff, 0xd8, 0xff]),
-	},
-	{
-		extensions: [".gif"],
-		mediaType: "image/gif",
-		model: true,
-		matches: (b) => startsWith(b, [0x47, 0x49, 0x46, 0x38]),
-	},
-	{
-		extensions: [".webp"],
-		mediaType: "image/webp",
-		model: true,
-		matches: (b) =>
-			startsWith(b, [0x52, 0x49, 0x46, 0x46]) &&
-			String.fromCharCode(...b.subarray(8, 12)) === "WEBP",
-	},
-	{
-		extensions: [".svg"],
-		mediaType: "image/svg+xml",
-		model: false,
-		matches: (b) =>
-			/<svg[\s>]/u.test(new TextDecoder().decode(b.subarray(0, 4096))),
-	},
-];
-
-/**
- * What `bytes` are, when they are a picture a model reads as an image (PNG,
- * JPEG, GIF or WebP), told by the bytes alone: its media type and the
- * extension a copy is named with. Undefined: anything else.
- */
-export function modelPictureKind(
-	bytes: Uint8Array,
-): { readonly mediaType: string; readonly extension: string } | undefined {
-	const kind = KINDS.find((one) => one.model && one.matches(bytes));
-	return kind === undefined
-		? undefined
-		: { mediaType: kind.mediaType, extension: kind.extensions[0]! };
-}
-
-function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
-	return prefix.every((byte, index) => bytes[index] === byte);
-}
-
-function extensionOf(name: string): string {
-	const dot = name.lastIndexOf(".");
-	return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
 
 /** A caption: one line, trimmed, within the limit. */
@@ -135,16 +75,9 @@ export function checkCaption(caption: string | undefined): string | undefined {
 export function checkAttachments(files: readonly AttachmentFile[]): void {
 	let total = 0;
 	for (const file of files) {
-		const kind = KINDS.find((one) =>
-			one.extensions.includes(extensionOf(file.name)),
-		);
-		if (kind === undefined)
+		if (pictureKindOf(file.bytes) === undefined)
 			throw new AttachmentError(
-				`${file.name} は画像ではありません。添付は PNG、JPEG、GIF、WebP、SVG です (ログや差分は本文にコードブロックで書いてください)。`,
-			);
-		if (!kind.matches(file.bytes))
-			throw new AttachmentError(
-				`${file.name} は名前が ${extensionOf(file.name)} ですが、中身はそうではありません。`,
+				`${notAPicture(file.name)}ログや差分は本文にコードブロックで書いてください。`,
 			);
 		if (file.bytes.length > MAX_FILE)
 			throw new AttachmentError(
@@ -156,18 +89,6 @@ export function checkAttachments(files: readonly AttachmentFile[]): void {
 		throw new AttachmentError(
 			`添付が合わせて ${megabytes(total)} あります。1 回のコマンドで送れるのは ${megabytes(MAX_TOTAL)} までです。`,
 		);
-}
-
-export function megabytes(bytes: number): string {
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** A file name made safe for the folder it is written in. */
-function safeName(name: string): string {
-	const safe = basename(name)
-		.replace(/[^\p{L}\p{N}._-]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
-	return safe === "" || safe.startsWith(".") ? `image${safe}` : safe;
 }
 
 /**
@@ -198,9 +119,13 @@ export function placeEscalationAttachments(
 		);
 	const taken = new Set(safeReaddir(folder));
 	const copies = files.map((file, index) => {
-		let to = `a${String(index + 1)}-${safeName(file.name)}`;
+		const safe = pictureFileName(
+			basename(file.name),
+			pictureKindOf(file.bytes)!,
+		);
+		let to = `a${String(index + 1)}-${safe}`;
 		for (let n = 2; taken.has(to); n += 1)
-			to = `a${String(index + 1)}-${String(n)}-${safeName(file.name)}`;
+			to = `a${String(index + 1)}-${String(n)}-${safe}`;
 		taken.add(to);
 		const caption = checkCaption(file.caption);
 		return {

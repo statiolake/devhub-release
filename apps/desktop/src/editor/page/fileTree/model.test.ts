@@ -1,4 +1,4 @@
-import { freeName, transferPlan } from "../../../model/fileTreeCommands";
+import { transferPlan } from "../../../model/fileTreeCommands";
 import { describe, expect, it } from "vitest";
 import type { Key } from "../../core/types";
 import {
@@ -15,13 +15,13 @@ import {
   treeKey,
   treeRows,
   withListing,
-  type TreeEntry,
+  type FileTreeEntry,
   type TreeState,
   type TreeStep,
 } from "./model";
 
-const dir = (name: string): TreeEntry => ({ name, directory: true });
-const file = (name: string): TreeEntry => ({ name, directory: false });
+const dir = (name: string): FileTreeEntry => ({ name, directory: true });
+const file = (name: string): FileTreeEntry => ({ name, directory: false });
 
 /** A tree on /w with: src/ (a.ts, lib/ (x.ts)), docs/, .env, README.md, b10.txt, b9.txt */
 function tree(): TreeState {
@@ -160,6 +160,15 @@ describe("the file tree's keys", () => {
     ]);
   });
 
+  it("lists a folder that could not be listed again when it is opened again", () => {
+    const s = withListing(tree(), "/w/src", { kind: "failed", reason: "no" });
+    const opened = keys({ ...s, cursor: "/w/src" }, "l");
+    expect(opened.effects).toEqual([{ type: "list", directories: ["/w/src"] }]);
+    expect(
+      treeRows(opened.state).find((one) => one.path === "/w/src")?.status,
+    ).toBe("loading");
+  });
+
   it("h closes an open folder, else goes to the parent and closes it", () => {
     let s = keys(tree(), "j", "l", "l", "l").state; // src/ open, lib/ open, on lib
     expect(cursorName(s)).toBe("/w/src/lib");
@@ -186,10 +195,10 @@ describe("the file tree's keys", () => {
   it("<C-v> opens a file in a new window right, <C-x> below; on a folder, as <CR>", () => {
     const s = keys(tree(), "j", "<CR>").state; // src/ open
     expect(keys(s, "o", "j", "<C-v>").effects).toEqual([
-      { type: "open", path: "/w/.env", way: "vsplit" },
+      { type: "open", path: "/w/.env", way: "right" },
     ]);
     expect(keys(s, "o", "j", "<C-x>").effects).toEqual([
-      { type: "open", path: "/w/.env", way: "split" },
+      { type: "open", path: "/w/.env", way: "below" },
     ]);
     expect(keys(s, "<C-v>").state.expanded.has("/w/src")).toBe(false);
   });
@@ -242,7 +251,7 @@ describe("the file tree's keys", () => {
     const s = tree();
     const w = treeKey(s, "<C-w>");
     expect(w.beep).toBe(true);
-    expect(w.state.pending).toBeUndefined();
+    expect(w.state).toEqual(s);
     expect(treeKey(s, "x").beep).toBe(true);
   });
 });
@@ -277,7 +286,7 @@ describe("the file tree after a change", () => {
   });
 });
 
-describe("a drop on the tree (#324)", () => {
+describe("a drop on the tree", () => {
   it("lands in a folder row, a file row's folder, or the root below the rows", () => {
     const s = tree();
     expect(dropFolder(s, "/w/src")).toBe("/w/src");
@@ -298,23 +307,11 @@ describe("a drop on the tree (#324)", () => {
     });
     expect(transferPlan("/w/src", "/w/src/lib", "move")).toEqual({
       kind: "refused",
-      why: "src をそれ自身の中に移動することはできません",
+      reason: "src をそれ自身の中に移動することはできません",
     });
     expect(transferPlan("/w/src", "/w/src", "copy")).toEqual({
       kind: "refused",
-      why: "src をそれ自身の中にコピーすることはできません",
+      reason: "src をそれ自身の中にコピーすることはできません",
     });
-  });
-
-  it("takes a free name as Finder does, never one the folder has", async () => {
-    const has = (names: string[]) => (name: string) => names.includes(name);
-    expect(await freeName("a.txt", has([]))).toBe("a.txt");
-    expect(await freeName("a.txt", has(["a.txt"]))).toBe("a copy.txt");
-    expect(await freeName("a.txt", has(["a.txt", "a copy.txt"]))).toBe(
-      "a copy 2.txt",
-    );
-    expect(await freeName("src", has(["src"]))).toBe("src copy");
-    expect(await freeName(".env", has([".env"]))).toBe(".env copy");
-    expect(await freeName("a.tar.gz", has(["a.tar.gz"]))).toBe("a.tar copy.gz");
   });
 });

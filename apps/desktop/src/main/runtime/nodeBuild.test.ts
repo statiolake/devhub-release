@@ -81,14 +81,14 @@ describe("the Node build a host is given", () => {
 			});
 		}
 		const arm = build("arm64", SAID.ubuntu1804);
-		expect(arm.kind === "unavailable" && arm.reason).toMatch(
+		expect(arm.kind === "unavailable" && arm.reason.message).toMatch(
 			/no linux-arm64 build for a glibc older than 2\.28.*glibc 2\.27/u,
 		);
 	});
 
 	it("is none below glibc 2.17", () => {
 		const old = build("x64", "glibc 2.12\n");
-		expect(old.kind === "unavailable" && old.reason).toMatch(
+		expect(old.kind === "unavailable" && old.reason.message).toMatch(
 			/glibc 2\.17 or later.*2\.12/u,
 		);
 	});
@@ -105,14 +105,14 @@ describe("the Node build a host is given", () => {
 			}
 		}
 		const old = build("x64", SAID.alpine312);
-		expect(old.kind === "unavailable" && old.reason).toMatch(
+		expect(old.kind === "unavailable" && old.reason.message).toMatch(
 			/musl 1\.2\.3 or later \(Alpine 3\.16\).*musl 1\.1\.24/u,
 		);
 	});
 
 	it("is none when the host does not say", () => {
 		const said = build("x64", SAID.nothing);
-		expect(said.kind === "unavailable" && said.reason).toMatch(
+		expect(said.kind === "unavailable" && said.reason.message).toMatch(
 			/cannot tell.*ldd: not found/u,
 		);
 	});

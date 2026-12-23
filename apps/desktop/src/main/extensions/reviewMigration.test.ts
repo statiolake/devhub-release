@@ -1,3 +1,4 @@
+import { drawnLine } from "../../model/notice.js";
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +42,7 @@ function ports(storage = new ExtensionStorage(join(root, "storage"))) {
 			);
 		},
 		log: (line) => logged.push(line),
-		said: (text) => said.push(text),
+		said: (what) => said.push(`${drawnLine(what)}\n${what.technical ?? ""}`),
 	};
 	return { ports: value, storage, logged, said, gits };
 }
@@ -353,11 +354,9 @@ describe("review.json converted at startup", () => {
 		const { ports: given, said } = ports();
 		await convertReviewFile(given);
 		const left = await fs.readdir(root);
-		expect(
-			left.some((name) => name.startsWith("review.json.unreadable-")),
-		).toBe(true);
+		expect(left).toContain("review.json.corrupt");
 		expect(left).not.toContain("review.json");
-		expect(said[0]).toMatch(/を読めませんでした .*に移し/u);
+		expect(said[0]).toMatch(/を読めませんでした（.*に移し/u);
 	});
 
 	it("drops an entry whose key names no machine and folder", async () => {

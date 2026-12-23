@@ -20,8 +20,14 @@ import { readFileSync } from "node:fs";
 import { cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ToolEntry, TranscriptEntry } from "../../model/conversation";
-import { claudeLines, claudeTranscript } from "./adapterFixtures";
-import { draw, entry, installResizeObserver, topLevel } from "./surfaceTestKit";
+import { claudeLines, claudeTranscript } from "./adapters.fixture";
+import {
+  draw,
+  entry,
+  installResizeObserver,
+  topLevel,
+} from "./surface.testKit";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(installResizeObserver);
 afterEach(cleanup);
@@ -125,7 +131,7 @@ describe("a real claude session, as the page draws it", () => {
 
   it("wraps what a tool was given and printed, as the live pass read it", () => {
     // jsdom applies no stylesheet, so the rule is read where it is written.
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     const rule =
       /\*\/\n\.conversation-json,\s*\.conversation-output,\s*\.conversation-request-command\s*\{([^}]*)\}/.exec(
         css,
@@ -175,13 +181,13 @@ describe("a real claude session, as the page draws it", () => {
     const buttons = within(card!)
       .getAllByRole("button")
       .map((button) => [button.textContent, button.title]);
-    // Each face is the answer's name; its digit is in the tooltip.
-    expect(buttons).toEqual(
-      request.choices.map((choice, index) => [
-        `${choice.label}${choice.takesText ? "…" : ""}`,
-        `${choice.label} (${index + 1})`,
-      ]),
-    );
+    // Each face is the answer's name; its digit, of the CLI's order, is in the
+    // tooltip. The one Return presses is last in the row.
+    const [first, ...others] = request.choices.map((choice, index) => [
+      `${choice.label}${choice.takesText ? "…" : ""}`,
+      `${choice.label}（${index + 1}）`,
+    ]);
+    expect(buttons).toEqual([...others, first]);
     // The request is about the subagent's own Bash call, so its card stands
     // under that call, inside the subagent.
     const about = toolWhere(

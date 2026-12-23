@@ -1,3 +1,5 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import type { AgentId } from "../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import {
 	NoOrchestratorToRestart,
@@ -5,10 +7,10 @@ import {
 	type OrchestratorRestartPorts,
 } from "./restart.js";
 
-function ports(options: { running?: string; yes?: boolean } = {}) {
+function ports(options: { running?: AgentId; yes?: boolean } = {}) {
 	const calls: string[] = [];
 	const value: OrchestratorRestartPorts = {
-		agentId: () => ("running" in options ? options.running : "orch"),
+		agentId: () => ("running" in options ? options.running : anAgentId("orch")),
 		requeueLeaderTurns: () => {
 			calls.push("requeue");
 			return 2;
@@ -28,7 +30,7 @@ function ports(options: { running?: string; yes?: boolean } = {}) {
 		},
 		start: () => {
 			calls.push("start");
-			return Promise.resolve("orch-new");
+			return Promise.resolve(anAgentId("orch-new"));
 		},
 	};
 	return { value, calls };

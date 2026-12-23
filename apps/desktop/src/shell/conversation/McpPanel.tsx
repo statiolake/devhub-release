@@ -6,7 +6,10 @@
  * (`McpServer.actions`), drawn as they are offered, so one panel serves
  * Claude and Codex alike without asking which it is drawing. The list is the
  * CLI's answer to the status request the panel makes as it opens and that
- * every action it takes makes again when it is done.
+ * every action it takes makes again when it is done. Until the first answer
+ * the list is waited for, and says why when it does not come. While the CLI is
+ * connecting to a server the panel asks again by itself, since the CLI does
+ * not say when that is over (`FOLLOW_AFTER_MS`).
  *
  * A sign-in (`Transcript.mcpSignIn`) is the CLI's own `mcp login` running on
  * the Agent's machine: what it prints is drawn as it prints it, with its
@@ -14,18 +17,29 @@
  * the command's prompt — which is where the redirect URL is pasted back when
  * the browser cannot reach the command by itself.
  *
- * It is drawn as a sheet the way DevHub's pickers are — the same scrim,
- * heading, list and aside — but it is not a `Picker`: it is not a question
+ * It is a panel (`components/shell/Panel`) with a picker's bands — the
+ * heading, the list and the aside — and not a `Picker`: it is not a question
  * with one answer, it stays up while its actions run and their outcomes come
  * back, and its aside takes typing. What fails is said where it happened: a
- * request the CLI refused in the footer (`McpState.failure`), a sign-in that
+ * request the CLI refused in the footer (`McpState.failure`), or in the
+ * list's place when it was the list that was asked for, a sign-in that
  * failed in the sign-in, and a call that could not be made at all at the
  * page's root, like every other.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { floatLayer } from "../window/floats";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { OptionList, optionKeyMove } from "../components/OptionList";
+import { Panel } from "../components/shell/Panel";
+import { UnreadSurface, Waiting } from "../components/shell/SurfaceState";
+import { StatusMark, type Status } from "../components/StatusMark";
+import { Facts } from "../components/shell/Facts";
 import type {
   McpAction,
   McpServer,
@@ -33,8 +47,8 @@ import type {
   McpState,
 } from "../../model/conversation";
 import { findUrls } from "../../model/urlText";
-import { useInitialFocus } from "../picker/initialFocus";
-import { useKeysOffPanes } from "../window/keysOffPanes";
+import { failureWords } from "../failure";
+import { PickerProblem } from "../components/shell/PickerParts";
 
 export interface McpPanelActions {
   /** Ask the CLI how its MCP servers stand. */
@@ -69,6 +83,15 @@ const STATUS_WORDS: Readonly<Record<McpServer["status"], string>> = {
   unknown: "不明",
 };
 
+const STATUS_MARKS: Readonly<Record<McpServer["status"], Status>> = {
+  connected: "idle",
+  "needs-sign-in": "asking",
+  failed: "failed",
+  connecting: "working",
+  disabled: "held",
+  unknown: "unknown",
+};
+
 const ACTION_WORDS: Readonly<Record<McpAction, string>> = {
   "sign-in": "サインイン…",
   reconnect: "再接続",
@@ -79,9 +102,20 @@ const ACTION_WORDS: Readonly<Record<McpAction, string>> = {
 /** How a server's status reads: DevHub's word, and the CLI's when DevHub has none. */
 export function statusText(server: McpServer): string {
   return server.status === "unknown"
-    ? `${STATUS_WORDS.unknown} (${server.said})`
+    ? `${STATUS_WORDS.unknown}（${server.said}）`
     : STATUS_WORDS[server.status];
 }
+
+/**
+ * How long after the last time the CLI is asked again while it is connecting
+ * to a server: two minutes in all, further and further apart, and then the
+ * panel says how it stood last and leaves asking to the person. Not for ever:
+ * each answer names every server and is kept in the Agent's journal, and a
+ * question wakes an Agent that fell asleep.
+ */
+const FOLLOW_AFTER_MS = [
+  2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
+] as const;
 
 export function McpPanel({
   label,
@@ -92,155 +126,162 @@ export function McpPanel({
 }: McpPanelProps) {
   const headingId = useId();
   const questionId = useId();
-  const sheet = useInitialFocus<HTMLElement>();
-  useKeysOffPanes();
-  // A popup: over every view laid over this page while it is open.
+  const listId = useId();
   const { refresh, reportFailure } = actions;
-  // Asked as it opens: what the CLI said last may be a turn old.
-  useEffect(() => {
-    void refresh().catch(reportFailure);
-  }, [refresh, reportFailure]);
-
   const servers = mcp.servers;
-  const [selected, setSelected] = useState<string | undefined>(signIn?.server);
-  const current =
-    servers?.find((server) => server.name === selected) ?? servers?.[0];
+  /** Why the CLI could not be asked, the last time it was. */
+  const [unasked, setUnasked] = useState<string | undefined>(undefined);
+  const ask = useCallback(() => {
+    refresh().then(
+      () => setUnasked(undefined),
+      (error: unknown) => {
+        setUnasked(failureWords(error));
+        reportFailure(error);
+      },
+    );
+  }, [refresh, reportFailure]);
+  // Asked as it opens: what the CLI said last may be a turn old.
+  useEffect(ask, [ask]);
+  /** Why there is no list, while there is none. */
+  const unread = servers === undefined ? (mcp.failure ?? unasked) : undefined;
+  const refused = servers === undefined ? undefined : mcp.failure;
 
-  const move = (delta: 1 | -1) => {
-    if (servers === undefined || servers.length === 0) return;
-    const at = servers.findIndex((server) => server.name === current?.name);
-    const next = (at + delta + servers.length) % servers.length;
-    setSelected(servers[next]!.name);
+  /** The servers being connected to, and how often they were asked about since these are they. */
+  const connecting = (servers ?? [])
+    .filter((server) => server.status === "connecting")
+    .map((server) => server.name)
+    .join("\n");
+  const [followed, setFollowed] = useState({ connecting, times: 0 });
+  if (followed.connecting !== connecting) setFollowed({ connecting, times: 0 });
+  const next =
+    connecting === "" || unasked !== undefined
+      ? undefined
+      : FOLLOW_AFTER_MS[followed.times];
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => {
+      setFollowed((before) => ({ ...before, times: before.times + 1 }));
+      ask();
+    }, next);
+    return () => clearTimeout(timer);
+  }, [next, followed, ask]);
+  const followAgain = () => {
+    setFollowed({ connecting, times: 0 });
+    ask();
   };
 
-  return createPortal(
-    <div
-      className="mac-dialog-scrim mac"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+  const [selected, setSelected] = useState<string | undefined>(signIn?.server);
+  const at = Math.max(
+    0,
+    servers?.findIndex((server) => server.name === selected) ?? 0,
+  );
+  const current = servers?.[at];
+  const choose = (index: number) => {
+    setSelected(servers?.[index]?.name);
+  };
+  const options = useMemo(
+    () =>
+      (servers ?? []).map((server) => ({
+        id: server.name,
+        name: server.name,
+        glyph: (
+          <StatusMark
+            status={STATUS_MARKS[server.status]}
+            word={STATUS_WORDS[server.status]}
+          />
+        ),
+        subtitle: `${statusText(server)}${server.source === undefined ? "" : ` · ${server.source}`}`,
+      })),
+    [servers],
+  );
+
+  return (
+    <Panel
+      name={{ labelledBy: headingId }}
+      describedBy={questionId}
+      className="has-preview mcp-panel"
+      onKeyDown={(event) => {
+        // Typing in the sign-in's field is typing, not moving.
+        if (event.target instanceof HTMLInputElement) return;
+        const to = optionKeyMove(event, at, options.length, {
+          ends: true,
+          list: listId,
+        });
+        if (to === undefined) return;
+        event.preventDefault();
+        choose(to);
       }}
+      onClose={onClose}
     >
-      <section
-        ref={sheet}
-        tabIndex={-1}
-        className="mac-dialog picker has-preview mcp-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        aria-describedby={questionId}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-            return;
-          }
-          // Typing in the sign-in's field is typing, not moving.
-          if (event.target instanceof HTMLInputElement) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            move(event.key === "ArrowDown" ? 1 : -1);
-          }
-        }}
-      >
-        <header className="picker-header">
-          <div className="picker-heading">
-            <h2 className="picker-title" id={headingId}>
-              MCP サーバー
-            </h2>
-          </div>
-          <p className="picker-question mac-caption" id={questionId}>
-            {`${label} の MCP サーバー（CLI の報告による）。`}
-          </p>
-        </header>
-        <div className="picker-body">
-          <div className="picker-list">
-            {servers === undefined ? (
-              <p className="picker-empty mac-caption" role="status">
-                CLI に問い合わせ中…
-              </p>
-            ) : servers.length === 0 ? (
-              <p className="picker-empty mac-caption" role="status">
-                このエージェントには MCP サーバーが設定されていません。
-              </p>
-            ) : null}
-            <ul
-              className="mac-list picker-results"
-              role="listbox"
-              aria-label="MCP サーバー"
-              hidden={servers === undefined || servers.length === 0}
-            >
-              {(servers ?? []).map((server) => (
-                <li key={server.name}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={server.name === current?.name}
-                    data-current={
-                      server.name === current?.name ? "" : undefined
-                    }
-                    className="mac-list-row"
-                    tabIndex={-1}
-                    onClick={() => setSelected(server.name)}
-                  >
-                    <span
-                      className={`mcp-status-dot mcp-status-${server.status}`}
-                      aria-hidden="true"
-                    />
-                    <span className="mac-list-text">
-                      <span className="mac-list-title">{server.name}</span>
-                      <span className="mac-list-subtitle mac-caption">
-                        {statusText(server)}
-                        {server.source === undefined
-                          ? ""
-                          : ` · ${server.source}`}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <aside className="picker-aside">
-            {current === undefined ? null : (
-              <ServerDetail
-                server={current}
-                working={mcp.working.some(
-                  (each) => each.server === current.name,
-                )}
-                signIn={signIn?.server === current.name ? signIn : undefined}
-                signingInElsewhere={
-                  signIn?.phase === "running" && signIn.server !== current.name
-                    ? signIn.server
-                    : undefined
-                }
-                actions={actions}
-              />
-            )}
-          </aside>
+      <header className="picker-header">
+        <div className="picker-heading">
+          <h2 className="picker-title" id={headingId}>
+            MCP サーバー
+          </h2>
         </div>
-        <footer className="picker-footer">
-          {mcp.failure === undefined && mcp.pluginErrors.length === 0 ? null : (
-            <div className="picker-note mac-caption" role="status">
-              {mcp.failure === undefined ? null : (
-                <span className="picker-note-failure">{mcp.failure}</span>
-              )}
-              {mcp.pluginErrors.map((error) => (
-                <span key={error.plugin} className="picker-note-failure">
-                  {`プラグイン ${error.plugin} を読み込めませんでした: ${error.message}`}
-                </span>
-              ))}
-            </div>
+        <p className="picker-question mac-caption" id={questionId}>
+          {`${label} の MCP サーバー（CLI の報告による）。`}
+        </p>
+      </header>
+      <div className="picker-body">
+        <div className="picker-list">
+          {servers === undefined ? (
+            <UnreadSurface
+              what="MCP サーバーの一覧"
+              reading={{ failure: unread, again: ask }}
+              primary
+            />
+          ) : servers.length === 0 ? (
+            <p className="picker-empty mac-caption" role="status">
+              このエージェントには MCP サーバーが設定されていません。
+            </p>
+          ) : (
+            <OptionList
+              id={listId}
+              label="MCP サーバー"
+              options={options}
+              highlighted={at}
+              onChoose={choose}
+            />
           )}
-          <div className="picker-actions">
-            <button type="button" className="mac-button" onClick={onClose}>
-              閉じる
-            </button>
+        </div>
+        <aside className="picker-aside">
+          {current === undefined ? null : (
+            <ServerDetail
+              server={current}
+              working={mcp.working.some((each) => each.server === current.name)}
+              signIn={signIn?.server === current.name ? signIn : undefined}
+              signingInElsewhere={
+                signIn?.phase === "running" && signIn.server !== current.name
+                  ? signIn.server
+                  : undefined
+              }
+              askAgain={next === undefined ? followAgain : undefined}
+              actions={actions}
+            />
+          )}
+        </aside>
+      </div>
+      <footer className="picker-footer">
+        {refused === undefined && mcp.pluginErrors.length === 0 ? null : (
+          <div className="picker-note mac-caption" role="status">
+            {refused === undefined ? null : (
+              <PickerProblem>{refused}</PickerProblem>
+            )}
+            {mcp.pluginErrors.map((error) => (
+              <PickerProblem key={error.plugin}>
+                {`プラグイン ${error.plugin} を読み込めませんでした: ${error.message}`}
+              </PickerProblem>
+            ))}
           </div>
-        </footer>
-      </section>
-    </div>,
-    floatLayer(document),
+        )}
+        <div className="picker-actions">
+          <button type="button" className="mac-button" onClick={onClose}>
+            閉じる
+          </button>
+        </div>
+      </footer>
+    </Panel>
   );
 }
 
@@ -249,35 +290,61 @@ function ServerDetail({
   working,
   signIn,
   signingInElsewhere,
+  askAgain,
   actions,
 }: {
   readonly server: McpServer;
   readonly working: boolean;
   readonly signIn: McpSignIn | undefined;
   readonly signingInElsewhere: string | undefined;
+  /** Follow it again while it is connected to; absent while the panel does. */
+  readonly askAgain: (() => void) | undefined;
   readonly actions: McpPanelActions;
 }) {
   const { reportFailure } = actions;
   const running = signIn?.phase === "running";
+  const connecting = server.status === "connecting";
   return (
     <div className="mcp-detail">
       <h3 className="mcp-detail-name">{server.name}</h3>
-      <dl className="mcp-detail-facts">
-        <dt>状態</dt>
-        <dd>
-          {statusText(server)}
-          {working ? " — 処理中…" : ""}
-        </dd>
-        <dt>提供元</dt>
-        <dd>{server.source ?? "報告なし"}</dd>
-        {server.error === undefined ? null : (
-          <>
-            <dt>理由</dt>
-            <dd className="mcp-detail-error">{server.error}</dd>
-          </>
-        )}
-      </dl>
+      <Facts
+        facts={[
+          {
+            label: "状態",
+            values: [
+              <>
+                {connecting ? (
+                  askAgain === undefined ? (
+                    <Waiting line label={`${server.name} に接続中…`} />
+                  ) : (
+                    "最後に確認したときは接続中"
+                  )
+                ) : (
+                  statusText(server)
+                )}
+                {working ? " — 処理中…" : ""}
+              </>,
+            ],
+          },
+          { label: "提供元", values: [server.source ?? "報告なし"] },
+          ...(server.error === undefined
+            ? []
+            : [
+                {
+                  label: "理由",
+                  values: [
+                    <span className="mcp-detail-error">{server.error}</span>,
+                  ],
+                },
+              ]),
+        ]}
+      />
       <div className="mcp-detail-actions">
+        {connecting && askAgain !== undefined ? (
+          <button type="button" className="mac-button" onClick={askAgain}>
+            もう一度確認
+          </button>
+        ) : null}
         {server.actions.map((action) => (
           <button
             key={action}
@@ -396,17 +463,19 @@ function SignInView({
       </pre>
       {callback === undefined ? null : callback.kind === "forwarded" ? (
         <p className="mac-caption">
-          {`サインイン中はこの Mac の localhost:${String(callback.port)} を ${callback.to} に転送し、ブラウザのリダイレクトが届くようにする。`}
+          {`サインイン中はこのマシンの localhost:${String(callback.port)} を ${callback.to} に転送し、ブラウザのリダイレクトが届くようにする。`}
         </p>
       ) : (
-        <p className="mac-caption picker-note-failure">
-          {`localhost:${String(callback.port)} を転送できませんでした: ${callback.why} 代わりに、ブラウザが最後に開いたアドレスを下に貼り付けてください。`}
-        </p>
+        <div className="mac-caption">
+          <PickerProblem>
+            {`localhost:${String(callback.port)} を転送できませんでした: ${callback.reason} 代わりに、ブラウザが最後に開いたアドレスを下に貼り付けてください。`}
+          </PickerProblem>
+        </div>
       )}
       {signIn.failure === undefined ? null : (
-        <p className="mac-caption picker-note-failure" role="alert">
-          {signIn.failure}
-        </p>
+        <div className="mac-caption" role="alert">
+          <PickerProblem>{signIn.failure}</PickerProblem>
+        </div>
       )}
       {running ? (
         <form

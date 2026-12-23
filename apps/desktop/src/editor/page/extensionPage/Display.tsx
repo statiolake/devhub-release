@@ -14,11 +14,13 @@ import type {
   KbdNode,
   MarkdownNode,
   ProgressNode,
+  Role,
   TextNode,
 } from "../../../../../../packages/extension-api/devhub";
 import { displayKeys } from "../../../model/keyNotation";
+import { remarkUrls } from "../../../shell/conversation/remarkUrls";
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkUrls];
 
 const COMPONENTS = {
   a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
@@ -51,10 +53,23 @@ export function TextView({ node }: { readonly node: TextNode }) {
   );
 }
 
+/** A badge's tone as a flag's: a severity or a change is one of the flag's two, what is added or marked the accent. */
+const FLAG_TONE: Partial<Record<Role, "danger" | "warning" | "accent">> = {
+  error: "danger",
+  removed: "danger",
+  warning: "warning",
+  changed: "warning",
+  added: "accent",
+  accent: "accent",
+};
+
 export function BadgeView({ node }: { readonly node: BadgeNode }) {
   return (
     <div className="devhub-extension-page-flow">
-      <span className="devhub-extension-page-pill" data-tone={node.tone}>
+      <span
+        className="mac-flag"
+        data-tone={node.tone === undefined ? undefined : FLAG_TONE[node.tone]}
+      >
         {node.text}
       </span>
     </div>
@@ -70,7 +85,7 @@ export function ProgressView({ node }: { readonly node: ProgressNode }) {
         <div className="devhub-extension-page-dim">{node.label}</div>
       )}
       <div
-        className="devhub-extension-page-track"
+        className="mac-progress"
         role="progressbar"
         aria-label={node.label}
         aria-valuemin={0}
@@ -80,7 +95,7 @@ export function ProgressView({ node }: { readonly node: ProgressNode }) {
         }
       >
         <div
-          className="devhub-extension-page-bar"
+          className="mac-progress-bar"
           data-indeterminate={value === undefined ? "" : undefined}
           style={
             value === undefined
@@ -99,10 +114,7 @@ export function KbdView({ node }: { readonly node: KbdNode }) {
       {displayKeys(node.keys)
         .split(" ")
         .map((label, index) => (
-          <kbd
-            key={`${label}-${String(index)}`}
-            className="devhub-extension-page-kbd"
-          >
+          <kbd key={`${label}-${String(index)}`} className="mac-keycap">
             {label}
           </kbd>
         ))}

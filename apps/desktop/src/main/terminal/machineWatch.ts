@@ -10,28 +10,32 @@
  * spawn asks for one.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { PTY_SESSION } from "../pty/tmux/names.js";
 import type { MachinePtyEvent } from "../ptyHost/protocol.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
-import type { RuntimeId } from "../runtime/runtime.js";
 import { controlArgv } from "./attachments.js";
 import type { PtyPlan } from "./pty.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
 
 /** The machine's stream, as every view of its PTYs names it (`surfaces.ts`). */
-export function machineStreamKey(machine: RuntimeId): string {
+export function machineStreamKey(machine: MachineId): string {
 	return `${machine}\u0000${PTY_SESSION}`;
 }
 
 export interface MachineWatchOptions {
 	readonly ptyHost: PtyHostClient;
-	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
-	readonly onEvent: (machine: RuntimeId, event: MachinePtyEvent) => void;
+	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
+	/** The same, of a machine DevHub has not let go of (`TerminalRuntimes.built`). */
+	readonly built: (
+		machine: MachineId,
+	) => Promise<TmuxTerminalRuntime> | undefined;
+	readonly onEvent: (machine: MachineId, event: MachinePtyEvent) => void;
 	/**
 	 * The machine's tmux server died under its stream (said once, by the
 	 * runtime, as a command that saw it would): every PTY on it is gone.
 	 */
-	readonly onServerLost: (machine: RuntimeId, reason: string) => void;
+	readonly onServerLost: (machine: MachineId) => void;
 	/** A stream's end that could not be read: said, never dropped. */
 	readonly failed: (failure: unknown) => void;
 }
@@ -40,12 +44,12 @@ export class MachineWatch {
 	readonly #o: MachineWatchOptions;
 	/** Each watched stream's slot on its machine (an SSH session on a host). */
 	readonly #plans = new Map<string, PtyPlan>();
-	readonly #machines = new Map<string, RuntimeId>();
+	readonly #machines = new Map<string, MachineId>();
 	/** What each machine's stream has said last (`heard`), while it is up. */
-	readonly #heard = new Map<RuntimeId, number>();
+	readonly #heard = new Map<MachineId, number>();
 	#said = 0;
 	/** The PTYs a watch was last asked for from (`listed`), by machine. */
-	readonly #askedFor = new Map<RuntimeId, string>();
+	readonly #askedFor = new Map<MachineId, string>();
 
 	constructor(options: MachineWatchOptions) {
 		this.#o = options;
@@ -64,10 +68,11 @@ export class MachineWatch {
 			const machine = this.#machines.get(stream);
 			if (machine === undefined) return;
 			this.#heard.delete(machine);
+			// Of a machine let go of, the end of its stream is that.
 			void options
-				.runtimeFor(machine)
-				.then((runtime) => {
-					if (runtime.streamLost(reason)) options.onServerLost(machine, reason);
+				.built(machine)
+				?.then((runtime) => {
+					if (runtime.server.streamLost(reason)) options.onServerLost(machine);
 				})
 				.catch(options.failed);
 		});
@@ -80,7 +85,7 @@ export class MachineWatch {
 	 * watched, not up yet, or ended. A listing taken while this was a value
 	 * is the machine as it is for as long as the value stays.
 	 */
-	heard(machine: RuntimeId): number | undefined {
+	heard(machine: MachineId): number | undefined {
 		return this.#heard.get(machine);
 	}
 
@@ -89,7 +94,7 @@ export class MachineWatch {
 	 * the next listings can be learned of rather than asked for. A watch that
 	 * did not come up is asked again only once the machine's PTYs are others.
 	 */
-	listed(machine: RuntimeId, ids: readonly string[]): void {
+	listed(machine: MachineId, ids: readonly string[]): void {
 		if (ids.length === 0 || this.#plans.has(machineStreamKey(machine))) return;
 		const these = [...ids].sort().join(" ");
 		if (this.#askedFor.get(machine) === these) return;
@@ -98,21 +103,20 @@ export class MachineWatch {
 	}
 
 	/** Watch the machine's PTYs, if they are not watched now. */
-	async watch(machine: RuntimeId): Promise<void> {
+	async watch(machine: MachineId): Promise<void> {
 		const key = machineStreamKey(machine);
 		if (this.#plans.has(key)) return;
 		const runtime = await this.#o.runtimeFor(machine);
 		if (this.#plans.has(key)) return;
+		const client = runtime.streamClient();
 		const plan = runtime.ptyPlan({
-			file: runtime.tmuxPath(),
-			args: controlArgv(runtime.attachArgv(`=${PTY_SESSION}`)),
+			...client,
+			args: controlArgv(client.args),
 			pipes: true,
-			cwd: runtime.contextHome,
 			cols: 80,
 			rows: 24,
 			pixelWidth: 0,
 			pixelHeight: 0,
-			env: { ...runtime.tmuxEnv() },
 		});
 		if (plan === undefined)
 			throw new Error(`DevHub cannot reach ${machine} to watch its terminals`);

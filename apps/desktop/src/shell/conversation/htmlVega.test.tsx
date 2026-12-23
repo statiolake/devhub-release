@@ -8,7 +8,7 @@ import { COPY_THEME } from "./diagramTheme";
 import { HTML_CSP, HTML_SANDBOX, htmlDocument } from "./HtmlPreview";
 import { Markdown } from "./Markdown";
 import { previewKindOfFence, previewKindOfFile } from "./previewKinds";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 import { parseSpec, renderVegaLite, vegaConfig } from "./vegaLite";
 
 beforeAll(() => {

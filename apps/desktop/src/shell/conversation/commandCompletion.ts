@@ -9,11 +9,12 @@
  * the conversation it belongs to.
  */
 
-import { fuzzyMatch } from "../../model/fuzzy";
-import type {
-  SlashCommand,
-  Transcript,
-  TranscriptEntry,
+import { bestFirst, matching } from "../../model/picker";
+import {
+  mayStandInside,
+  type SlashCommand,
+  type Transcript,
+  type TranscriptEntry,
 } from "../../model/conversation";
 
 /** A name being typed after a trigger, and where its trigger starts in the text. */
@@ -25,50 +26,6 @@ export interface CompletionQuery {
   readonly end: number;
   /** Whether the trigger is the message's first word. */
   readonly leading: boolean;
-}
-
-/**
- * Built-in CLI commands, which act only as a message's first word. Mid-sentence
- * a `/` offers the Agent's other commands (skills, custom and plugin commands),
- * never these. The Agent's list does not say which are built in, so this is
- * the known set.
- */
-const BUILT_IN = new Set([
-  "add-dir",
-  "agents",
-  "trouble",
-  "clear",
-  "compact",
-  "config",
-  "context",
-  "cost",
-  "doctor",
-  "effort",
-  "exit",
-  "help",
-  "hooks",
-  "ide",
-  "login",
-  "logout",
-  "mcp",
-  "memory",
-  "model",
-  "output-style",
-  "permissions",
-  "plugin",
-  "quit",
-  "restart",
-  "resume",
-  "rewind",
-  "status",
-  "terminal-setup",
-  "usage",
-  "vim",
-]);
-
-/** Whether `/name` may be written (and so offered or tinted) away from the message's start. */
-export function midSentenceCommand(name: string): boolean {
-  return !BUILT_IN.has(name);
 }
 
 const JAPANESE =
@@ -139,27 +96,19 @@ export function completed(
   };
 }
 
-/** The commands typed after `query`'s trigger that match its name, best first; ties keep the Agent's order. */
+/** The commands typed after `query`'s trigger that match its name, best first (`bestFirst`); all in the Agent's order while no name is typed. */
 export function completions(
   commands: readonly SlashCommand[],
   query: CompletionQuery,
 ): readonly SlashCommand[] {
-  return commands
-    .filter((command) => command.trigger === query.trigger)
-    .filter(
-      (command) =>
-        query.leading ||
-        query.trigger === "$" ||
-        (command.route === "message" && midSentenceCommand(command.name)),
-    )
-    .flatMap((command, index) => {
-      const match = fuzzyMatch(query.name, command.name, { path: true });
-      return match === undefined
-        ? []
-        : [{ command, index, score: match.score }];
-    })
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map((candidate) => candidate.command);
+  const offered = commands.filter(
+    (command) =>
+      command.trigger === query.trigger &&
+      (query.leading || query.trigger === "$" || mayStandInside(command)),
+  );
+  return bestFirst(
+    matching(query.name, offered, { text: (command) => command.name }),
+  ).map((one) => one.item);
 }
 
 function personText(entry: TranscriptEntry): string | undefined {

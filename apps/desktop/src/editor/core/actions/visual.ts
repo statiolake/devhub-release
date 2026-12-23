@@ -2,10 +2,9 @@
  * Visual mode's own commands (`docs/editor.md` "Modes", "Multiple cursors"):
  * `v` `V` (enter, switch, leave), `{count}v` `{count}V`, `o`, `gv`, the
  * linewise operator keys `X D C R Y` (visual `S` is vim-surround's,
- * `operators/surround.ts`). (`:` with `'<,'>` is not here: it
- * needs F11's ex parser, and `lastVisual` is what `'<` `'>` will read.)
- * The operators themselves act on the selections in the engine (`d` `y`
- * `c`, and what O2, O3, O4 add), as do the text objects and the motions.
+ * `operators/surround.ts`). `:` with `'<,'>` is the command line's, and
+ * `lastVisual` is what `'<` `'>` read. The operators themselves act on the
+ * selections in the engine, as do the text objects and the motions.
  *
  * - `v` `V` start charwise or linewise visual mode in normal mode (every
  *   cursor starts a selection, so N cursors are N selections); the same key
@@ -20,7 +19,7 @@
  * - `gv` reselects the last selection, all its cursors; in visual mode it
  *   swaps the current selection with it. The last selection is
  *   `lastVisual`, recorded when a visual mode ends (for any reason). Its
- *   positions are not followed through edits (K1's marks do that), only
+ *   positions are not followed through edits (the marks do that), only
  *   clamped when used. After `X D C R Y`, which go linewise for their
  *   operator, it keeps the mode they began in (`vX` then `gv` is charwise,
  *   Vim's `VIsual_mode_orig`).
@@ -29,15 +28,13 @@
  *   of the block and `D C` go to the end of every line (`$`).
  */
 
-import type { ChangeContext, Pos, Place } from "../context";
+import { isVisual, order, type VisualMode } from "../types";
+import type { ChangeContext, Pos, AfterChange } from "../context";
 import { clampPos } from "../cursors";
 import { defineAction, defineHook, defineState } from "../registry";
 import { graphemes } from "../text";
-import { comparePos } from "../types";
 
-type VisualMode = "visual" | "visualLine" | "visualBlock";
-
-interface Selection {
+interface VisualSelection {
   readonly anchor: Pos;
   readonly head: Pos;
   /** The selection went to the line ends (`$` in a block). */
@@ -47,7 +44,7 @@ interface Selection {
 /** The last visual selection, as `gv` and the marks `'<` `'>` read it. */
 export interface SavedVisual {
   readonly mode: VisualMode;
-  readonly selections: readonly Selection[];
+  readonly selections: readonly VisualSelection[];
   readonly primary: number;
 }
 
@@ -70,9 +67,6 @@ const originalMode = defineState<VisualMode | undefined>({
   scope: "engine",
   init: () => undefined,
 });
-
-const isVisualMode = (mode: string): mode is VisualMode =>
-  mode === "visual" || mode === "visualLine" || mode === "visualBlock";
 
 function savedOf(
   mode: VisualMode,
@@ -101,7 +95,7 @@ export const recordVisual = defineHook({
   id: "recordVisual",
   on: "mode",
   run(ctx, event) {
-    if (!isVisualMode(event.from) || isVisualMode(event.to)) return;
+    if (!isVisual(event.from) || isVisual(event.to)) return;
     const saved = savedOf(event.from, ctx.cursors);
     const original = ctx.get(originalMode);
     ctx.set(
@@ -130,10 +124,6 @@ function columnOf(text: string, index: number): number {
 
 function clampLine(ctx: ChangeContext, line: number): number {
   return Math.min(Math.max(line, 1), ctx.buffer.getLineCount());
-}
-
-function ordered(a: Pos, b: Pos): [Pos, Pos] {
-  return comparePos(a, b) <= 0 ? [a, b] : [b, a];
 }
 
 // ---- v V -------------------------------------------------------------------------
@@ -167,7 +157,7 @@ function counted(
       : { mode: key, head: along(count) };
   }
   const sel = last.selections[last.primary];
-  const [start, end] = ordered(sel.anchor, sel.head);
+  const [start, end] = order(sel.anchor, sel.head);
   const lines = end.lineNumber - start.lineNumber + 1;
   const lineAfter = clampLine(ctx, from.lineNumber + lines * count - 1);
   const first = indexAt(lineText(start.lineNumber), start.column);
@@ -208,7 +198,10 @@ function counted(
   }
 }
 
-function enter(ctx: ChangeContext, key: "visual" | "visualLine"): void {
+function enter(
+  ctx: ChangeContext,
+  key: Exclude<VisualMode, "visualBlock">,
+): void {
   if (ctx.mode === key) {
     ctx.enterMode("normal");
     return;
@@ -223,7 +216,7 @@ function enter(ctx: ChangeContext, key: "visual" | "visualLine"): void {
     return;
   }
   const last = ctx.get(lastOperated);
-  const places: Place[] = [];
+  const places: AfterChange[] = [];
   let mode: VisualMode = key;
   for (const cursor of ctx.cursors.cursors) {
     const made = counted(ctx, cursor.head, ctx.count, key, last);
@@ -284,7 +277,7 @@ export const reselectVisual = defineAction({
       ctx.fail();
       return;
     }
-    if (isVisualMode(ctx.mode)) {
+    if (isVisual(ctx.mode)) {
       ctx.set(lastVisual, savedOf(ctx.mode, ctx.cursors));
     }
     const fit = (p: Pos) => clampPos(ctx.buffer, p, last.mode);
@@ -340,9 +333,9 @@ function linewise(
       }
       if (ctx.register !== undefined) keys.push('"', ctx.register);
       keys.push(operator);
-      if (isVisualMode(ctx.mode)) ctx.set(originalMode, ctx.mode);
+      if (isVisual(ctx.mode)) ctx.set(originalMode, ctx.mode);
       try {
-        if (!ctx.feedKeys(keys)) ctx.fail();
+        if (!ctx.feedKeys(keys, { noremap: true })) ctx.fail();
       } finally {
         ctx.set(originalMode, undefined);
       }

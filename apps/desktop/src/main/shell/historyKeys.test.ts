@@ -8,14 +8,13 @@
 import { describe, expect, it } from "vitest";
 import {
 	historyOwner,
-	isAppHistorySurface,
 	isDestinationSurface,
 	swipeDirection,
 } from "./historyKeys.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import type { KeyStroke } from "./chords.js";
 import {
-	regionOf,
+	keyPlaceOf,
 	type DocumentRegion,
 	type KeySurface,
 } from "./keySurface.js";
@@ -48,7 +47,7 @@ function historyDirectionFor(
 	const found = new MainKeymap(
 		[],
 		platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "linux",
-	).lookup([read.key], regionOf(surface));
+	).lookup([read.key], keyPlaceOf(surface));
 	if (found.kind !== "binding") return undefined;
 	if (found.binding.command === "navigate_back") return "back";
 	if (found.binding.command === "navigate_forward") return "forward";
@@ -78,8 +77,8 @@ describe("Back and Forward's keys", () => {
 		"shell",
 		"sidebar",
 		"agents",
-		"conversations",
 		"terminal",
+		"page",
 		"pageHost",
 		"editor",
 		"modal",
@@ -88,8 +87,8 @@ describe("Back and Forward's keys", () => {
 	it("are Cmd+Q , and Cmd+Q . wherever the keyboard is", () => {
 		const keymap = new MainKeymap([], "mac");
 		for (const surface of [...ALL_REGIONS.map(region), PAGE]) {
-			const back = keymap.lookup(["<D-q>", ","], regionOf(surface));
-			const forward = keymap.lookup(["<D-q>", "."], regionOf(surface));
+			const back = keymap.lookup(["<D-q>", ","], keyPlaceOf(surface));
+			const forward = keymap.lookup(["<D-q>", "."], keyPlaceOf(surface));
 			expect(back.kind === "binding" && back.binding.command).toBe(
 				"navigate_back",
 			);
@@ -131,11 +130,6 @@ describe("Back and Forward's keys", () => {
 				).toBeUndefined();
 			}
 	});
-
-	it("leave the Editor, a page host's chrome and a page out of the window's history", () => {
-		for (const surface of [region("editor"), region("pageHost"), PAGE])
-			expect(isAppHistorySurface(surface)).toBe(false);
-	});
 });
 
 describe("Back and Forward's other gestures", () => {
@@ -147,9 +141,9 @@ describe("Back and Forward's other gestures", () => {
 });
 
 describe("where input makes a place for Back and Forward", () => {
-	it("is a browser's page, the Agents, the conversations and a terminal", () => {
+	it("is a browser's page, the Agents, a terminal and an extension's page", () => {
 		expect(isDestinationSurface(PAGE)).toBe(true);
-		for (const name of ["agents", "conversations", "terminal"] as const)
+		for (const name of ["agents", "terminal", "page"] as const)
 			expect(isDestinationSurface(region(name))).toBe(true);
 	});
 
@@ -183,24 +177,17 @@ describe("where input makes a place for Back and Forward", () => {
 });
 
 describe("whose history Back and Forward walk", () => {
-	it("a browser tab's page and its pane's chrome: the page's; the app's regions: the window's; the rest: no one's", () => {
-		expect(historyOwner({ url: "https://example.com/a" })).toBe("page");
-		expect(historyOwner({ region: "pageHost" })).toBe("page");
+	it("a browser pane's: the page's; a modal's: no one's; everywhere else: the window's", () => {
+		expect(historyOwner("pageHost")).toBe("page");
+		expect(historyOwner("modal")).toBe(undefined);
 		for (const region of [
 			"shell",
 			"sidebar",
 			"agents",
-			"conversations",
 			"terminal",
+			"page",
+			"editor",
 		] as const)
-			expect(historyOwner({ region })).toBe("window");
-		expect(historyOwner({ region: "editor" })).toBe(undefined);
-		expect(historyOwner({ region: "modal" })).toBe(undefined);
-		// DevHub's own windows and a Web Inspector are no browser's page.
-		expect(historyOwner({ url: `${SHELL_ORIGIN}/settings.html` })).toBe(
-			undefined,
-		);
-		expect(historyOwner({ url: "devtools://devtools/x" })).toBe(undefined);
-		expect(historyOwner({ url: "about:blank" })).toBe(undefined);
+			expect(historyOwner(region), region).toBe("window");
 	});
 });

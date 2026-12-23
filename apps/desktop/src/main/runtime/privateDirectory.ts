@@ -10,6 +10,9 @@
  * behind the person's back.
  */
 
+import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { Refusal } from "../../model/refusal.js";
+
 /**
  * The lines, for a directory named by `path`: one shell word, quoted
  * (`shellQuote`) or a `"$var"`. It is read once into a variable of its own,
@@ -31,4 +34,21 @@ export function privateDirectoryLines(path: string): string[] {
 		`  exit 1`,
 		`fi`,
 	];
+}
+
+/**
+ * The same directory on this machine, for what is DevHub's alone: a socket is
+ * reached by whoever reaches its directory. Made if it is not there; one that
+ * is must be this login's own, and is shut to everybody else if it was not. A
+ * link the person made to a folder of their own is that folder. For a path
+ * whose last folder is DevHub's.
+ */
+export function privateDirectory(path: string): void {
+	mkdirSync(path, { recursive: true, mode: 0o700 });
+	const found = statSync(path);
+	if (found.uid !== process.getuid?.())
+		throw new Refusal(
+			`DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。${path} は別のユーザーのものです。これをほかへ移せば、DevHub がフォルダを作ります。`,
+		);
+	if ((found.mode & 0o077) !== 0) chmodSync(path, 0o700);
 }

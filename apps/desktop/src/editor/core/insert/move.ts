@@ -15,9 +15,10 @@
  * goes on.
  */
 
+import { scrollPages } from "../actions/scroll";
 import type { InsertContext, Placement } from "../context";
-import { positionAtWantX } from "../change";
-import { whichwrap } from "../options/m1";
+import { positionAtWantX, wantedX } from "../change";
+import { wraps } from "../options/whichwrap";
 import { defineInsertAction } from "../registry";
 import { nextGrapheme, previousGrapheme } from "../text";
 import type { Cursor, Pos } from "../types";
@@ -46,13 +47,9 @@ function moveAll(ctx: InsertContext, move: Mover): void {
     ctx.fail();
     return;
   }
-  ctx.breakUndo();
+  ctx.breakUndo("cursor");
   ctx.placeCursors(places, ctx.cursors.primary);
   ctx.restartInsert();
-}
-
-function wraps(ctx: InsertContext, flag: string): boolean {
-  return ctx.option(whichwrap).includes(flag);
 }
 
 const left: Mover = (ctx, { head }) => {
@@ -118,31 +115,17 @@ function word(entry: typeof wordForward, forward: boolean): Mover {
 
 function page(direction: 1 | -1) {
   return (ctx: InsertContext): void => {
-    const { first, last } = ctx.view.visibleViewLines();
-    const rows = ctx.view.windowRows();
-    const total = ctx.view.viewLineCount();
-    const step = Math.max(rows - 2, 1);
-    if (direction > 0 ? first >= total : first <= 1) {
+    const row = scrollPages(ctx, direction);
+    if (row === false) {
       ctx.fail();
       return;
     }
-    const top =
-      direction > 0 ? Math.min(first + step, total) : Math.max(first - step, 1);
-    ctx.view.scrollByViewLines(top - first);
     const index = ctx.cursors.primary;
     const cursor = ctx.cursors.cursors[index];
-    const row = ctx.view.modelToView(cursor.head).viewLine;
-    const bottom = top + (last - first);
-    const target = Math.min(Math.max(row, top), bottom);
     const x = xOf(ctx, cursor);
     const pos =
-      target === row
-        ? cursor.head
-        : ctx.view.positionAtX(
-            target,
-            x === "eol" ? Number.POSITIVE_INFINITY : x,
-          );
-    ctx.breakUndo();
+      row === undefined ? cursor.head : ctx.view.positionAtX(row, wantedX(x));
+    ctx.breakUndo("cursor");
     ctx.placeCursor(index, pos);
     ctx.restartInsert();
   };

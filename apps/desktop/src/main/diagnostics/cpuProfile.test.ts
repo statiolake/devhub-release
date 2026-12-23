@@ -5,7 +5,7 @@ import {
 	CpuProfileBusy,
 	cpuProfileName,
 } from "./cpuProfile.js";
-import { makeTempDir } from "../../model/testTemp.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("main's CPU profile on request", () => {
 	it("writes a .cpuprofile into the folder and says where, one at a time", async () => {

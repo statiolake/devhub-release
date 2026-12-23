@@ -1,5 +1,6 @@
 /**
- * How much of Claude's and Codex's rate limits is used, app-wide.
+ * How much of Claude's, Codex's and Antigravity's rate limits is used,
+ * app-wide.
  *
  * Two kinds of reading arrive here, through the one entry `observe`. DevHub
  * asks each CLI's account itself, in the background (`usageReaders.ts`: one
@@ -7,9 +8,10 @@
  * Agent having run a turn. And the running GUI Agents report the same limits
  * on their own (`usage.rateLimits` on a conversation's `usage` event —
  * Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`). A limit
- * belongs to the account, not to whoever read it, so every reading of one CLI
- * is a reading of the same limits, and the readout keeps one reading per
- * window of each CLI — Claude's five-hour, seven-day and per-model weeks,
+ * belongs to the account, not to whoever read it, so every reading of one
+ * account is a reading of the same limits. The readout is of the account the
+ * reader reads (a Claude Agent on another is not taken into it,
+ * `AgentBilling.reported`), and keeps one reading per window of each CLI — Claude's five-hour, seven-day and per-model weeks,
  * whichever the plan has, Codex's primary and secondary — in the order they
  * were first reported.
  *
@@ -68,39 +70,39 @@
  * A CLI nothing has reported for is said to be unknown rather than zero.
  */
 
-import type {
-	ExtraUsageWire,
-	UsageLimitsWire,
-	UsageNoteWire,
-} from "../../ipc/contract.js";
-import type {
-	ConversationEvent,
-	RateLimit,
-	ExtraUsage,
-	UsageReading,
-} from "../../model/conversation.js";
-import type { AgentId, AgentProfileKind } from "../../model/domain.js";
+import { isDeepStrictEqual } from "node:util";
+import type { KeyStateWire } from "../../ipc/appShell.js";
+import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
+import type { ConversationEvent } from "../../model/conversation.js";
+import {
+	sameWindow,
+	supersedes,
+	type ExtraUsage,
+	type UsageWindow,
+	type SeenUsageWindow,
+	type UsageReading,
+} from "../../model/usage.js";
+import type { AgentId } from "../../model/ids.js";
+import type { AgentProfileKind } from "../../model/agentProfile.js";
+import {
+	type CliLimits,
+	LIMITED_CLIS,
+	type LimitedCli,
+	type ReadExtraUsage,
+} from "../../model/usageClis.js";
 
 /**
- * The CLIs whose accounts have plan limits DevHub reads — the background
- * reader asks them, and they are the two with a GUI Agent that reports them.
+ * The CLIs listed on the wire even before anything has been said of them:
+ * the two whose profiles are kinds of their own, read whenever Settings has
+ * one. Antigravity is an ACP profile found by asking it (`usageReaders.ts`),
+ * so it is listed once its reader has said anything — a reading, a note or a
+ * problem — and a DevHub with no Antigravity never lists it.
  */
-export const LIMITED_CLIS = ["claude", "codex"] as const;
-export type LimitedCli = (typeof LIMITED_CLIS)[number];
+const LISTED_ALWAYS: readonly LimitedCli[] = ["claude", "codex"];
 
-/**
- * How far apart two resets of one window may be said (see the top of this
- * file): far more than any source's rounding, far less than a window.
- */
-export const SAME_RESET_MS = 10 * 60_000;
-
-/** Why DevHub's reader's latest attempt at one CLI gave nothing, as the wire says it. */
-export type UsageReaderProblem = NonNullable<
-	UsageLimitsWire["clis"][number]["problem"]
->;
-
-/** Who read a CLI's limits last, as the wire says it. */
-export type UsageRead = NonNullable<UsageLimitsWire["clis"][number]["read"]>;
+/** What DevHub's reader says of a CLI besides a reading, and why its latest attempt gave none. */
+export type UsageNote = NonNullable<CliLimits["note"]>;
+export type UsageProblem = NonNullable<CliLimits["problem"]>;
 
 /**
  * The readout with, per window, when its reading was last taken or confirmed
@@ -108,29 +110,27 @@ export type UsageRead = NonNullable<UsageLimitsWire["clis"][number]["read"]>;
  */
 export interface UsageReport {
 	/**
-	 * `[claude] api_switch` on: whether its API key is registered (can be
-	 * read now), yes or no, never the key; absent: the switch is off.
+	 * `[claude] api_switch` on: what is known of its API key, never the key;
+	 * absent: the switch is off, or nothing is known yet.
 	 */
-	readonly claudeApiKey?: boolean;
-	readonly clis: readonly (Omit<UsageLimitsWire["clis"][number], "windows"> & {
-		readonly windows?: readonly (NonNullable<
-			UsageLimitsWire["clis"][number]["windows"]
-		>[number] & { readonly seenAt?: number })[];
+	readonly claudeApiKey?: KeyStateWire;
+	readonly clis: readonly (Omit<CliLimits, "windows"> & {
+		readonly windows?: readonly SeenUsageWindow[];
 	})[];
 }
 
 export class UsageLimits {
-	readonly #latest = new Map<LimitedCli, Map<string, RateLimit>>();
+	readonly #latest = new Map<LimitedCli, Map<string, UsageWindow>>();
 	/** When each window's latest reading was taken or confirmed, by `cli/window`. */
 	readonly #seenAt = new Map<string, number>();
 
-	constructor(private readonly now: () => number = Date.now) {}
-	readonly #notes = new Map<LimitedCli, UsageNoteWire>();
-	readonly #read = new Map<LimitedCli, UsageRead>();
+	constructor(readonly now: () => number = Date.now) {}
+	readonly #notes = new Map<LimitedCli, UsageNote>();
+	readonly #read = new Map<LimitedCli, NonNullable<CliLimits["read"]>>();
 	/** When a GUI Agent last moved each CLI's readout. */
 	readonly #agentAt = new Map<LimitedCli, number>();
-	readonly #problems = new Map<LimitedCli, UsageReaderProblem>();
-	readonly #extra = new Map<LimitedCli, ExtraUsageWire>();
+	readonly #problems = new Map<LimitedCli, UsageProblem>();
+	readonly #extra = new Map<LimitedCli, ReadExtraUsage>();
 
 	/** The account's extra usage as last read, or `undefined` for none; whether the readout changed. */
 	extraUsage(cli: LimitedCli, extra: ExtraUsage | undefined): boolean {
@@ -140,27 +140,10 @@ export class UsageLimits {
 			this.#extra.delete(cli);
 			return true;
 		}
-		const next: ExtraUsageWire = {
-			enabled: extra.enabled,
-			...(extra.monthlyLimit === undefined
-				? {}
-				: { monthlyLimit: extra.monthlyLimit }),
-			...(extra.used === undefined ? {} : { used: extra.used }),
-			...(extra.utilization === undefined
-				? {}
-				: { utilization: extra.utilization }),
-			...(extra.currency === undefined ? {} : { currency: extra.currency }),
-			readAt: this.now(),
-		};
-		this.#extra.set(cli, next);
-		return (
-			current === undefined ||
-			current.enabled !== next.enabled ||
-			current.monthlyLimit !== next.monthlyLimit ||
-			current.used !== next.used ||
-			current.utilization !== next.utilization ||
-			current.currency !== next.currency
-		);
+		this.#extra.set(cli, { ...extra, readAt: this.now() });
+		if (current === undefined) return true;
+		const { readAt: _, ...known } = current;
+		return !isDeepStrictEqual(known, extra);
 	}
 
 	/**
@@ -168,7 +151,7 @@ export class UsageLimits {
 	 * report that moved the readout (see the top of this file). A reader's
 	 * reading also takes back its problem. Always a change: the time moved.
 	 */
-	read(cli: LimitedCli, by: UsageRead["by"]): void {
+	read(cli: LimitedCli, by: "reader" | "agent"): void {
 		const at = this.now();
 		this.#read.set(cli, { at, by });
 		if (by === "agent") this.#agentAt.set(cli, at);
@@ -181,7 +164,7 @@ export class UsageLimits {
 	}
 
 	/** The reader's latest attempt gave nothing; whether it changed what the readout says. */
-	problem(cli: LimitedCli, problem: UsageReaderProblem): boolean {
+	problem(cli: LimitedCli, problem: UsageProblem): boolean {
 		const current = this.#problems.get(cli);
 		if (current?.at === problem.at && current.text === problem.text)
 			return false;
@@ -190,7 +173,7 @@ export class UsageLimits {
 	}
 
 	/** The window a reading of `window` would be compared with, if any. */
-	current(cli: LimitedCli, window: string): RateLimit | undefined {
+	current(cli: LimitedCli, window: string): UsageWindow | undefined {
 		return this.#latest.get(cli)?.get(window);
 	}
 
@@ -198,7 +181,7 @@ export class UsageLimits {
 	 * The reader's word on a CLI besides its windows, or `undefined` to take
 	 * it back; whether it changed what the readout says.
 	 */
-	note(cli: LimitedCli, note: UsageNoteWire | undefined): boolean {
+	note(cli: LimitedCli, note: UsageNote | undefined): boolean {
 		if (this.#notes.get(cli) === note) return false;
 		if (note === undefined) this.#notes.delete(cli);
 		else this.#notes.set(cli, note);
@@ -206,8 +189,8 @@ export class UsageLimits {
 	}
 
 	/** Take a reading of one window; whether it changed what the readout says. */
-	observe(cli: LimitedCli, reading: RateLimit): boolean {
-		const windows = this.#latest.get(cli) ?? new Map<string, RateLimit>();
+	observe(cli: LimitedCli, reading: UsageWindow): boolean {
+		const windows = this.#latest.get(cli) ?? new Map<string, UsageWindow>();
 		this.#latest.set(cli, windows);
 		const current = windows.get(reading.window);
 		if (current !== undefined && !supersedes(reading, current)) return false;
@@ -241,10 +224,10 @@ export class UsageLimits {
 		return changed;
 	}
 
-	/** The wire, each window with when it was last seen. */
+	/** What is known of each CLI, each window with when it was last seen. */
 	report(): UsageReport {
 		return {
-			clis: this.wire().clis.map((one) =>
+			clis: this.clis().map((one) =>
 				one.windows === undefined
 					? one
 					: {
@@ -258,60 +241,43 @@ export class UsageLimits {
 		};
 	}
 
-	wire(): UsageLimitsWire {
-		return {
-			clis: LIMITED_CLIS.map((cli) => {
-				const windows = [...(this.#latest.get(cli)?.values() ?? [])];
-				const note = this.#notes.get(cli);
-				const read = this.#read.get(cli);
-				const problem = this.#problems.get(cli);
-				const extraUsage = this.#extra.get(cli);
-				const besides = {
-					...(note === undefined ? {} : { note }),
-					...(extraUsage === undefined ? {} : { extraUsage }),
-					...(read === undefined ? {} : { read }),
-					...(problem === undefined ? {} : { problem }),
-				};
-				return windows.length === 0
-					? { cli, ...besides }
-					: {
+	/** What is known of each CLI: the listed ones, and any other something is known of. */
+	clis(): readonly CliLimits[] {
+		return LIMITED_CLIS.flatMap((cli) => {
+			const windows = [...(this.#latest.get(cli)?.values() ?? [])];
+			const note = this.#notes.get(cli);
+			const read = this.#read.get(cli);
+			const problem = this.#problems.get(cli);
+			const extraUsage = this.#extra.get(cli);
+			if (
+				!LISTED_ALWAYS.includes(cli) &&
+				windows.length === 0 &&
+				note === undefined &&
+				read === undefined &&
+				problem === undefined
+			)
+				return [];
+			const besides = {
+				...(note === undefined ? {} : { note }),
+				...(extraUsage === undefined ? {} : { extraUsage }),
+				...(read === undefined ? {} : { read }),
+				...(problem === undefined ? {} : { problem }),
+			};
+			return windows.length === 0
+				? [{ cli, ...besides }]
+				: [
+						{
 							cli,
 							...besides,
-							windows: windows.map((reading) => ({
-								window: reading.window,
-								...(reading.durationMinutes === undefined
-									? {}
-									: { durationMinutes: reading.durationMinutes }),
-								...(reading.usedPercent === undefined
-									? {}
-									: { usedPercent: reading.usedPercent }),
-								...(reading.resetsAt === undefined
-									? {}
-									: { resetsAt: reading.resetsAt }),
-							})),
-						};
-			}),
-		};
+							windows,
+						},
+					];
+		});
 	}
-}
 
-/** Two readings whose resets are within `SAME_RESET_MS`: one window. */
-function sameWindow(next: RateLimit, current: RateLimit): boolean {
-	return (
-		next.resetsAt !== undefined &&
-		current.resetsAt !== undefined &&
-		Math.abs(next.resetsAt - current.resetsAt) <= SAME_RESET_MS
-	);
-}
-
-export function supersedes(next: RateLimit, current: RateLimit): boolean {
-	if (next.resetsAt === undefined || current.resetsAt === undefined) {
-		return true;
+	wire(): UsageLimitsWire {
+		return { clis: this.clis() };
 	}
-	if (!sameWindow(next, current)) {
-		return next.resetsAt > current.resetsAt;
-	}
-	return (next.usedPercent ?? 0) >= (current.usedPercent ?? 0);
 }
 
 /**
@@ -322,12 +288,15 @@ export function supersedes(next: RateLimit, current: RateLimit): boolean {
  * conversation was being closed: its last word cannot be attributed, and is
  * not a limit anybody is looking at, so it is not taken. A GUI Agent of any
  * other kind is a broken rule — only Claude and Codex have a GUI — and says
- * so.
+ * so. `drawn`: whether the Agent's report is of the account the readout is of
+ * (`AgentBilling.reported`); another account's says nothing of its windows.
  */
 export function usageLimitsListener(
 	limits: UsageLimits,
 	kindOf: (agentId: AgentId) => AgentProfileKind | undefined,
 	publish: (wire: UsageLimitsWire) => void,
+	drawn: (agentId: AgentId, readings: readonly UsageWindow[]) => boolean = () =>
+		true,
 ): (agentId: AgentId, revision: number, event: ConversationEvent) => void {
 	return (agentId, _revision, event) => {
 		if (event.type !== "usage") return;
@@ -340,6 +309,7 @@ export function usageLimitsListener(
 				`a ${kind} Agent reported a rate limit, but only Claude and Codex have a GUI`,
 			);
 		}
+		if (!drawn(agentId, readings)) return;
 		// Every window is observed, whether or not an earlier one changed.
 		const changed = readings
 			.map((reading) => limits.observe(kind, reading))
@@ -370,8 +340,8 @@ export function usageReadingListener(
 	},
 ): {
 	deliver(cli: LimitedCli, reading: UsageReading): void;
-	note(cli: LimitedCli, note: UsageNoteWire): void;
-	problem(cli: LimitedCli, problem: UsageReaderProblem): void;
+	note(cli: LimitedCli, note: UsageNote): void;
+	problem(cli: LimitedCli, problem: UsageProblem): void;
 } {
 	/** When each window's refusal was last logged, so a held window is said now and then. */
 	const refusedLogged = new Map<string, number>();
@@ -384,7 +354,7 @@ export function usageReadingListener(
 					const held = limits.current(cli, window.window);
 					if (held === undefined || supersedes(window, held)) continue;
 					const key = `${cli}/${window.window}`;
-					const now = Date.now();
+					const now = limits.now();
 					if (now - (refusedLogged.get(key) ?? -Infinity) < LOG_AGAIN_MS) {
 						continue;
 					}
@@ -425,7 +395,7 @@ export function usageReadingListener(
 export const LOG_AGAIN_MS = 15 * 60_000;
 
 /** A window as a log line says it: `5-hour 34% resets 2026-09-28T14:59:59.559Z`. */
-export function describeWindow(window: RateLimit): string {
+export function describeWindow(window: UsageWindow): string {
 	const used =
 		window.usedPercent === undefined
 			? "?"

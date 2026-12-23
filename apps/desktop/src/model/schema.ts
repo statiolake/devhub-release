@@ -6,8 +6,11 @@
  * (`ValueOf`, from one `as const` declaration).
  *
  * It has: `boolean`; `number` (optionally `integer`, with bounds);
- * `string` (optionally completed from a set the context knows); `literal`
- * (one string); `enum` (one of some strings); `list` of one schema; `object`
+ * `string` (optionally completed from a set the context knows); `words`
+ * (some of a set of words in one string, with commas between: Vim's lists
+ * of flags); `literal`
+ * (one string); `enum` (one of some words, `true` and `false` among them
+ * when it takes them); `list` of one schema; `object`
  * with declared keys, each optional or not. Each may carry a description
  * and a default.
  *
@@ -16,6 +19,10 @@
  * defaults computed from other values, and no constraint between two
  * values: those are the command's or the setting's own check. Pure.
  */
+
+import { isRecord } from "./record.js";
+import { failureText } from "./failure.js";
+import { joined } from "./japaneseSpacing.js";
 
 /** The sets only the context knows, a string completes from. */
 export type CandidateSource = "file" | "buffer" | "workspace" | "command";
@@ -38,11 +45,16 @@ export type Schema =
       readonly candidates?: CandidateSource;
       readonly default?: string;
     })
+  | (Common & {
+      readonly type: "words";
+      readonly of: readonly string[];
+      readonly default?: string;
+    })
   | (Common & { readonly type: "literal"; readonly value: string })
   | (Common & {
       readonly type: "enum";
-      readonly values: readonly string[];
-      readonly default?: string;
+      readonly values: readonly (string | boolean)[];
+      readonly default?: string | boolean;
     })
   | (Common & {
       readonly type: "list";
@@ -73,7 +85,7 @@ export type ValueOf<S> = S extends { readonly type: "boolean" }
             readonly values: readonly (infer V)[];
           }
         ? V
-        : S extends { readonly type: "string" }
+        : S extends { readonly type: "string" | "words" }
           ? string
           : S extends { readonly type: "list"; readonly of: infer O }
             ? readonly ValueOf<O>[]
@@ -105,30 +117,7 @@ export function isStructured(schema: Schema): boolean {
   return schema.type === "list" || schema.type === "object";
 }
 
-const quote = (s: string) => JSON.stringify(s);
-
-/** A printable ASCII character: English, a number, a quote, a brace. */
-const ASCII = /^[!-~]$/u;
-/** Full-width punctuation, which takes no space on either side. */
-const PUNCTUATION = "（）「」、。";
-
-/** Two parts joined, with a space only between English (or a number) and Japanese. */
-function glue(a: string, b: string): string {
-  const x = a.at(-1);
-  const y = b.at(0);
-  if (x === undefined || y === undefined) return a + b;
-  if (/\s/u.test(x) || /\s/u.test(y)) return a + b;
-  if (PUNCTUATION.includes(x) || PUNCTUATION.includes(y)) return a + b;
-  return ASCII.test(x) === ASCII.test(y) ? a + b : `${a} ${b}`;
-}
-
-/**
- * The parts of a Japanese sentence that embeds English (a value, a key, a
- * flag), spaced as the UI glossary says: `"x" は 1 以上の整数ではありません`.
- */
-export function sentence(...parts: readonly string[]): string {
-  return parts.reduce(glue, "");
-}
+const quote = (word: string | boolean) => JSON.stringify(word);
 
 /** What a string completes from, as its value is named. */
 const CANDIDATE_WORDS: Readonly<Record<CandidateSource, string>> = {
@@ -159,6 +148,8 @@ export function describeSchema(schema: Schema): string {
       return schema.candidates === undefined
         ? "文字列"
         : CANDIDATE_WORDS[schema.candidates];
+    case "words":
+      return `${schema.of.map(quote).join("、")} のカンマ区切り`;
     case "literal":
       return quote(schema.value);
     case "enum":
@@ -166,7 +157,7 @@ export function describeSchema(schema: Schema): string {
         ? quote(schema.values[0])
         : `${schema.values.map(quote).join("、")} のいずれか`;
     case "list":
-      return sentence(describeSchema(schema.of), "のリスト");
+      return joined(describeSchema(schema.of), "のリスト");
     case "object":
       return `オブジェクト { ${Object.entries(schema.keys)
         .map(([key, p]) => `${key}${p.optional === true ? "?" : ""}`)
@@ -176,7 +167,7 @@ export function describeSchema(schema: Schema): string {
 
 /** `value は what ではありません`, spaced. */
 function isNot(value: string, what: string): string {
-  return sentence(value, "は", what, "ではありません");
+  return joined(value, "は", what, "ではありません");
 }
 
 export type Checked =
@@ -217,12 +208,19 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
     }
     case "string":
       return typeof value === "string" ? { value } : fail("");
+    case "words": {
+      if (typeof value !== "string") return fail("");
+      const strange = value
+        .split(",")
+        .find((word) => word !== "" && !schema.of.includes(word));
+      return strange === undefined
+        ? { value }
+        : fail(`${quote(strange)} はありません`);
+    }
     case "literal":
       return value === schema.value ? { value } : fail("");
     case "enum":
-      return typeof value === "string" && schema.values.includes(value)
-        ? { value }
-        : fail("");
+      return schema.values.some((one) => one === value) ? { value } : fail("");
     case "list": {
       if (!Array.isArray(value)) return fail("");
       const out: unknown[] = [];
@@ -234,8 +232,7 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
       return { value: out };
     }
     case "object": {
-      if (typeof value !== "object" || value === null || Array.isArray(value))
-        return fail("");
+      if (!isRecord(value)) return fail("");
       const record = value as Record<string, unknown>;
       const out: Record<string, unknown> = {};
       for (const key of Object.keys(record))
@@ -257,6 +254,31 @@ export function checkValue(schema: Schema, value: unknown, path = ""): Checked {
   }
 }
 
+/**
+ * Whether `value` is of the schema's kind, whatever the schema says of it
+ * beyond that: a number out of its bounds is, and so is a word that is not
+ * one of an enumeration's, but a string is not a number.
+ */
+export function isOfKind(schema: Schema, value: unknown): boolean {
+  switch (schema.type) {
+    case "boolean":
+    case "number":
+    case "string":
+      return typeof value === schema.type;
+    case "words":
+    case "literal":
+      return typeof value === "string";
+    case "enum":
+      return schema.values.some((one) => typeof one === typeof value);
+    case "list":
+      return (
+        Array.isArray(value) && value.every((one) => isOfKind(schema.of, one))
+      );
+    case "object":
+      return isRecord(value);
+  }
+}
+
 /** A value as a message quotes it. */
 export function shown(value: unknown): string {
   if (value === undefined) return "（値なし）";
@@ -264,61 +286,88 @@ export function shown(value: unknown): string {
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
+/** How a value of a list or an object is written, as a refusal says it. */
+const AS_JSON = "JSON で書いてください";
+
 /**
- * An untyped word of a command line read as the schema: `4` is a number
- * for a number, `true` a boolean for a boolean, any word a string for a
- * string or the literal or enum it spells. A list or an object is never a
- * word (it is written as JSON).
+ * A value given as text (a word of a command line, an argument), read as
+ * the schema says it is written: `4` is a number for a number, `true` a
+ * boolean for a boolean, any text a string for a string (`4`, `true` and
+ * `[x]` too) or the literal or enum it spells, and a list or an object is
+ * its JSON. What the text looks like decides nothing.
  */
 export function coerceWord(schema: Schema, word: string): Checked {
   switch (schema.type) {
     case "boolean":
       return word === "true" || word === "false"
         ? { value: word === "true" }
-        : { error: isNot(word, "true か false") };
+        : { error: isNot(typed(word), "true か false") };
     case "number": {
       const n = word.trim() === "" ? Number.NaN : Number(word);
       const why = checkNumber(schema, n);
       return why === undefined
         ? { value: n }
-        : { error: isNot(word, describeSchema(schema)) };
+        : { error: isNot(typed(word), describeSchema(schema)) };
     }
     case "string":
+    case "words":
     case "literal":
-    case "enum":
       return checkValue(schema, word);
+    case "enum":
+      return checkValue(
+        schema,
+        schema.values.find((one) => String(one) === word) ?? word,
+      );
     case "list":
     case "object":
-      return {
-        error: `${isNot(word, describeSchema(schema))}（JSON で書いてください）`,
-      };
+      return coerceJson(schema, word);
   }
 }
 
-/** A quoted string read as the schema: only ever a string (or the literal or enum it spells). */
-export function coerceString(schema: Schema, text: string): Checked {
-  return schema.type === "string" ||
-    schema.type === "literal" ||
-    schema.type === "enum"
-    ? checkValue(schema, text)
-    : { error: isNot(`文字列 ${quote(text)}`, describeSchema(schema)) };
+/** Text as a message says it: as typed, shortened, an empty one visible. */
+function typed(text: string): string {
+  if (text === "") return '""';
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
-/** A JSON value read as the schema: only a list or an object takes one. */
-export function coerceJson(schema: Schema, value: unknown): Checked {
-  if (!isStructured(schema))
+/** The JSON of a list or an object, read and checked. */
+function coerceJson(schema: Schema, text: string): Checked {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
     return {
-      error: sentence(
-        shown(value),
-        "は JSON です。",
-        describeSchema(schema),
-        "は JSON では書きません",
-      ),
+      error: `${isNot(typed(text), describeSchema(schema))}。${AS_JSON}（JSON として読めません: ${failureText(error)}）`,
     };
+  }
   const checked = checkValue(schema, value);
-  return "error" in checked && checked.path !== undefined
-    ? { error: `${checked.path.replace(/^\./u, "")}: ${checked.error}` }
-    : checked;
+  if (!("error" in checked)) return checked;
+  // Another kind of value altogether, or what is wrong and where in it.
+  if (typeof value !== "object" || value === null)
+    return { error: `${checked.error}。${AS_JSON}` };
+  return checked.path === undefined
+    ? checked
+    : { error: `${checked.path.replace(/^\./u, "")}: ${checked.error}` };
+}
+
+/**
+ * A quoted string of a line read as the schema: only ever a string (or the
+ * literal or enum it spells).
+ */
+export function coerceString(schema: Schema, text: string): Checked {
+  if (
+    schema.type === "string" ||
+    schema.type === "words" ||
+    schema.type === "literal" ||
+    schema.type === "enum"
+  )
+    return checkValue(schema, text);
+  const error = isNot(`文字列 ${quote(text)}`, describeSchema(schema));
+  return {
+    error: isStructured(schema)
+      ? `${error}。引用符で囲まずに ${AS_JSON}`
+      : error,
+  };
 }
 
 /** The words a schema can be, for completion: a literal's, an enum's, a boolean's. */
@@ -327,7 +376,7 @@ export function schemaWords(schema: Schema): readonly string[] {
     case "literal":
       return [schema.value];
     case "enum":
-      return schema.values;
+      return schema.values.map(String);
     case "boolean":
       return ["true", "false"];
     default:

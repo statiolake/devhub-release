@@ -45,7 +45,7 @@ export function LinkedText({
           {shown}
         </PathLink>
       ) : span.kind === "task" || span.kind === "escalation" ? (
-        <RefLink key={span.start} kind={span.kind} id={span.id}>
+        <RefLink key={span.start} to={span}>
           {shown}
         </RefLink>
       ) : (

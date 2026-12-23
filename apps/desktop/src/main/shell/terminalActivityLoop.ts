@@ -73,26 +73,11 @@ export function terminalObservations(
 		grouped.get(reading.workspaceId)?.push({
 			id: reading.id,
 			running: reading.running,
+			...(reading.program === undefined ? {} : { program: reading.program }),
 		});
 	}
 	return [...grouped].map(([workspaceId, observed]) => ({
 		workspaceId,
 		panes: observed,
 	}));
-}
-
-/** Say a machine's failure once per reason, not once per round. */
-export class FailureOnce {
-	readonly #last = new Map<string, string>();
-
-	/** Whether this reason is new for this machine (and so worth logging). */
-	failed(machine: string, reason: string): boolean {
-		if (this.#last.get(machine) === reason) return false;
-		this.#last.set(machine, reason);
-		return true;
-	}
-
-	succeeded(machine: string): void {
-		this.#last.delete(machine);
-	}
 }

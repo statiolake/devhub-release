@@ -6,8 +6,8 @@
  *
  * - `tools`: DevHub's own build of tmux, bash and OpenSSH, the tools with
  *   no good upstream distribution, made by `scripts/build_tools.py` for this
- *   build: one tarball per platform, each tool's tarball as its build
- *   script wrote it. A build of the same inputs (its key) is taken from the
+ *   build: one tarball per tool and platform, each named by the key of what
+ *   is run to build it. A build of the same key is taken from the
  *   tools cache; anything else is built, this machine's natively and a
  *   Linux one of another architecture in a container. Nothing is
  *   downloaded for it and no release is asked. OpenSSH is this machine's
@@ -49,8 +49,9 @@
  * build with a warm cache needs no network. Nothing here asks which
  * repository the checkout is: every build is made from the tree alone.
  *
- * `out/host-tools/manifest.json` records the tools' key (`toolsKey`), which
- * names DevHub's ssh build at runtime (`bundledSshBuild`).
+ * `out/host-tools/manifest.json` also records the key of the ssh in
+ * `out/openssh` (`opensshKey`), which names that build at runtime
+ * (`bundledSshBuild`).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -71,24 +72,18 @@ import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { download } from "./download.mjs";
+import { HOSTS, layout, product, TARGETS, toolsFor } from "./targets.mjs";
 
 const LABEL = "fetch-binaries";
 const root = fileURLToPath(new URL("..", import.meta.url));
-const out = join(root, "out");
-const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 
-/** The Linux machines DevHub reaches over SSH. */
-const HOSTS = ["linux-x64", "linux-arm64"];
+/** The tools unpacked for this machine. */
+const OWN_TOOLS = toolsFor("here");
 /** The tools a host is given from the bundle, beside the `devhub` command. */
-const HOST_TOOLS = ["tmux", "bash", "rg", "node"];
-/** The tools in each of DevHub's own tools tarballs (`scripts/build_tools.py`). */
-const TOOLS = ["tmux", "bash", "openssh"];
-
+const HOST_TOOLS = toolsFor("hosts");
 const here = `${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
-if (!["darwin-arm64", ...HOSTS].includes(here)) {
-  fail(
-    `DevHub bundles for darwin-arm64, linux-x64 and linux-arm64, not ${here}`,
-  );
+if (!TARGETS.includes(here)) {
+  fail(`DevHub bundles for ${TARGETS.join(", ")}, not ${here}`);
 }
 
 const cache = join(
@@ -107,7 +102,9 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
  * The tools upstream releases, which are not DevHub's own. Node is for the
  * hosts alone (pinned for Linux only): this Mac's is Electron's, run as Node.
  */
-const UPSTREAM_TOOLS = ["rg", "node"];
+const UPSTREAM_TOOLS = Object.keys(layout.programs).filter(
+  (tool) => product[`${tool}DownloadUrls`] !== undefined,
+);
 
 /**
  * Node's builds for one Linux host (`linux-x64`): the keys of
@@ -120,17 +117,19 @@ const nodeBuilds = (platform) =>
     .sort();
 
 /**
- * The tools tarball of every platform in `platforms`, by
- * `scripts/build_tools.py`: from its cache when a build of these inputs is
- * there, otherwise built (this machine's here, a Linux one of another
- * architecture in a container), or the build ends with why.
- * `{ key, tarballs: { platform: path } }`.
+ * DevHub's own tools for every platform in `platforms`, by
+ * `scripts/build_tools.py`: each from its cache when a build of the same key
+ * is there, otherwise built (this machine's here, a Linux one of another
+ * architecture in a container), or the build ends with why. Each is checked
+ * against the version `product.json` pins and the sha256 its build stated.
+ * `{ [platform]: { [tool]: { key, version, path, sha256 } } }`.
  */
-function toolsTarballs(platforms) {
+function ownToolArchives(platforms) {
   const directory = mkdtempSync(join(tmpdir(), "devhub-tools-"));
   const listing = join(directory, "paths.json");
+  let built;
   try {
-    const built = spawnSync(
+    const ran = spawnSync(
       "python3",
       [
         join(root, "..", "..", "scripts", "build_tools.py"),
@@ -140,16 +139,32 @@ function toolsTarballs(platforms) {
       ],
       { stdio: "inherit" },
     );
-    if (built.error !== undefined || built.status !== 0) {
+    if (ran.error !== undefined || ran.status !== 0) {
       fail(
         `scripts/build_tools.py ${platforms.join(" ")} failed ` +
-          `(${built.error?.message ?? `exit ${built.status}`}; its reason is above)`,
+          `(${ran.error?.message ?? `exit ${ran.status}`}; its reason is above)`,
       );
     }
-    return JSON.parse(readFileSync(listing, "utf8"));
+    built = JSON.parse(readFileSync(listing, "utf8"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+  for (const [platform, tools] of Object.entries(built)) {
+    for (const [tool, { version, path, sha256: stated }] of Object.entries(
+      tools,
+    )) {
+      const pinned = product[`${tool}Version`];
+      if (version !== pinned) {
+        fail(
+          `${path} is ${platform}'s ${tool} ${version}; product.json pins ${pinned}`,
+        );
+      }
+      if (sha256(readFileSync(path)) !== stated) {
+        fail(`${path} is not the sha256 its tool.json states`);
+      }
+    }
+  }
+  return built;
 }
 
 /**
@@ -390,13 +405,15 @@ function topLevel(archive, binary) {
   return top;
 }
 
-/** Where the binary is in its tool's directory (`toolBinaryPath`). */
-const binaryPath = (tool) =>
-  tool === "rg" ? tool : tool === "openssh" ? "bin/ssh" : `bin/${tool}`;
+/** Where the binary is in its tool's directory. */
+const binaryPath = (tool) => layout.programs[tool].path;
+/** Where a tool is unpacked for this machine, beneath `apps/desktop`. */
+const toolPath = (tool) => posix.join(layout.tools, tool);
+const ownBinary = (tool) => posix.join(toolPath(tool), binaryPath(tool));
 
-/** Unpacks `archive` into `out/<name>`, unless the stamp says it is there. */
+/** Unpacks `archive` as this machine's `name`, unless the stamp says it is there. */
 function unpackInto(name, archive, identity) {
-  const target = join(out, name);
+  const target = join(root, toolPath(name));
   const stamp = join(target, ".devhub-source");
   if (
     existsSync(stamp) &&
@@ -417,49 +434,6 @@ function unpackInto(name, archive, identity) {
   rmSync(staging, { recursive: true, force: true });
   writeFileSync(stamp, `${identity}\n`);
   return true;
-}
-
-/**
- * One platform's tools tarball, opened: its `tools.json`, checked against
- * the key and `product.json`, and each tool's tarball verified.
- */
-function openTools(archive, platform, key) {
-  const directory = join(
-    cache,
-    "tools-unpacked",
-    `${platform}-${sha256(readFileSync(archive)).slice(0, 16)}`,
-  );
-  const top = `devhub-tools-${platform}`;
-  if (!existsSync(join(directory, top, "tools.json"))) {
-    rmSync(`${directory}.part`, { recursive: true, force: true });
-    mkdirSync(`${directory}.part`, { recursive: true });
-    execFileSync("tar", ["-xzf", archive, "-C", `${directory}.part`]);
-    rmSync(directory, { recursive: true, force: true });
-    renameSync(`${directory}.part`, directory);
-  }
-  const manifest = JSON.parse(
-    readFileSync(join(directory, top, "tools.json"), "utf8"),
-  );
-  if (manifest.key !== key || manifest.platform !== platform) {
-    fail(
-      `${archive} is ${manifest.platform}'s tools ${manifest.key}, not ${platform}'s ${key}`,
-    );
-  }
-  const tools = {};
-  for (const tool of TOOLS) {
-    const entry = manifest.tools?.[tool];
-    if (entry?.version !== product[`${tool}Version`]) {
-      fail(
-        `${archive} holds ${tool} ${entry?.version}; product.json pins ${product[`${tool}Version`]}`,
-      );
-    }
-    const path = join(directory, top, entry.file);
-    if (sha256(readFileSync(path)) !== entry.sha256) {
-      fail(`${archive}: ${entry.file} is not the sha256 its tools.json states`);
-    }
-    tools[tool] = { path, sha256: entry.sha256 };
-  }
-  return tools;
 }
 
 /**
@@ -497,41 +471,32 @@ async function toolArchives(tool, platform, tools) {
       },
     };
   }
-  return { [platform]: { ...tools[tool], file: file(platform) } };
+  const { path, sha256: digest } = tools[tool];
+  return { [platform]: { path, sha256: digest, file: file(platform) } };
 }
 
 // --- this machine's ---------------------------------------------------------
 
-const built = toolsTarballs([...new Set([here, ...HOSTS])]);
-const ownTools = {};
-for (const [platform, path] of Object.entries(built.tarballs)) {
-  ownTools[platform] = openTools(path, platform, built.key);
-}
+const ownTools = ownToolArchives([...new Set([here, ...HOSTS])]);
 
-const rg = await upstreamAsset("rg", here);
-const unpacked = [
-  unpackInto("rg", rg, product.rgDownloadSha256[here]) && "rg",
-  unpackInto("tmux", ownTools[here].tmux.path, ownTools[here].tmux.sha256) &&
-    "tmux",
-  unpackInto("bash", ownTools[here].bash.path, ownTools[here].bash.sha256) &&
-    "bash",
-  unpackInto(
-    "openssh",
-    ownTools[here].openssh.path,
-    ownTools[here].openssh.sha256,
-  ) && "openssh",
-].filter(Boolean);
-const reported = execFileSync(join(out, "tmux", "bin", "tmux"), ["-V"], {
+const unpacked = [];
+for (const tool of OWN_TOOLS) {
+  const { path, sha256: digest } = (
+    await toolArchives(tool, here, ownTools[here])
+  )[here];
+  if (unpackInto(tool, path, digest)) unpacked.push(tool);
+}
+const reported = execFileSync(join(root, ownBinary("tmux")), ["-V"], {
   encoding: "utf8",
 }).trim();
 if (reported !== `tmux ${product.tmuxVersion}`) {
   fail(
-    `out/tmux/bin/tmux says ${JSON.stringify(reported)}; product.json pins tmux ${product.tmuxVersion}`,
+    `${ownBinary("tmux")} says ${JSON.stringify(reported)}; product.json pins tmux ${product.tmuxVersion}`,
   );
 }
 // `ssh -V` answers on stderr, and with an empty environment: what the app
 // checks at its first ssh (`sshClient.ts`), checked here first.
-const sshSaid = spawnSync(join(out, "openssh", "bin", "ssh"), ["-V"], {
+const sshSaid = spawnSync(join(root, ownBinary("openssh")), ["-V"], {
   encoding: "utf8",
   env: {},
 });
@@ -541,15 +506,15 @@ if (
   !sshFirst.startsWith(`OpenSSH_${product.opensshVersion},`)
 ) {
   fail(
-    `out/openssh/bin/ssh says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
+    `${ownBinary("openssh")} says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
       `product.json pins OpenSSH_${product.opensshVersion}`,
   );
 }
 
 // --- every host's -----------------------------------------------------------
 
-const hostTools = join(out, "host-tools");
-const manifest = { toolsKey: built.key, tools: {} };
+const hostTools = join(root, layout.hostTools);
+const manifest = { opensshKey: ownTools[here].openssh.key, tools: {} };
 for (const tool of HOST_TOOLS) {
   manifest.tools[tool] = {
     version: product[`${tool}Version`],
@@ -589,8 +554,7 @@ writeFileSync(
 );
 
 console.log(
-  `${LABEL}: out/tmux, out/bash, out/rg, out/openssh for ${here}` +
-    ` (tools ${built.key})` +
+  `${LABEL}: ${OWN_TOOLS.map(toolPath).join(", ")} for ${here}` +
     (unpacked.length > 0
       ? ` (unpacked ${unpacked.join(", ")})`
       : " (as they were)") +

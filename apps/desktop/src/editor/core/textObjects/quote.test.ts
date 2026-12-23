@@ -1,10 +1,7 @@
-/**
- * Quote objects. Ported from devhubVim's "text objects" and "text objects
- * with nested brackets and quotes", with Vim's own cases for the rest.
- */
+/** Quote objects, nested in brackets too. */
 
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 
 const vim = (text: string) => harness(text);
 
@@ -39,6 +36,13 @@ describe("with c", () => {
     vim('x = "a|b" y').keys('ci"Z<Esc>').is('x = "|Z" y');
     vim("x = 'a|b'").keys("ci'Z<Esc>").is("x = '|Z'");
     vim('x = "|" y').keys('ci"Z<Esc>').is('x = "|Z" y');
+  });
+});
+
+describe('i" again on what it selected', () => {
+  it("takes the quotes too", () => {
+    vim('a "b| c" d').keys('vi"i"d').is("a | d");
+    vim('a "b| c" d').keys('vi"d').is('a "|" d');
   });
 });
 

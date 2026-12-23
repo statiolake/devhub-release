@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The person's moves around the window, timed (statiolake/project-items#275):
+// The person's moves around the window, timed:
 // switching Workspaces from the Sidebar, the pane keys, a picker and the
 // command line, and the browser — a link to a new tab, a link in the same
 // tab, Back, a tab closed. Against an isolated DevHub that
@@ -45,6 +45,7 @@ import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import minimist from "minimist";
+import { terminalOrigin } from "../harness/app.mjs";
 
 const argv = minimist(process.argv.slice(2), {
   boolean: ["main-profile", "renders", "busy", "cost"],
@@ -70,7 +71,7 @@ const devhub = (args, cwd = state.paths.home) =>
   execFileSync(state.cliPath, args, {
     cwd,
     // The person's own `devhub`, from a terminal of DevHub's.
-    env: { ...state.env, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+    env: { ...state.env, ...terminalOrigin() },
     timeout: 60_000,
   }).toString();
 
@@ -514,7 +515,7 @@ if (argv["main-profile"]) {
       ["--tell", "debug", "cpu-profile", String(seconds)],
       {
         cwd: state.paths.home,
-        env: { ...state.env, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+        env: { ...state.env, ...terminalOrigin() },
       },
     );
     let out = "";

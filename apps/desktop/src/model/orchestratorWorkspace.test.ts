@@ -5,22 +5,17 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { sidebarWorkspaces } from "../ipc/appShell.js";
-import {
-  AgentProfile,
-  agentId,
-  agentProfileId,
-  CLEAN_CLOSE_INSPECTION,
-  DomainError,
-  DomainErrorCode,
-  workspaceId,
-} from "./domain.js";
+import { addRunningAgent } from "./agents.testKit.js";
+import { sidebarWorkspaces } from "./sidebarOrder.js";
+import { AgentProfile } from "./agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "./ids.js";
+import { DomainError, DomainErrorCode } from "./domainError.js";
 import {
   drawn,
   localWorkspace,
   scratchModel,
   SCRATCH_PATH,
-} from "./testWorkspaces.js";
+} from "./workspaces.testKit.js";
 
 const ROOT = "/Users/me/orchestrator";
 const WS_ROOT = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
@@ -79,7 +74,7 @@ describe("the Orchestrator row's Workspace", () => {
     const model = withRootOpen();
     model.setOrchestratorRoot("/somewhere/else");
     expect(model.orchestratorWorkspaceId).toBeUndefined();
-    model.addAgent(WS_ROOT, ORCH, claude, "gui");
+    addRunningAgent(model, WS_ROOT, ORCH, claude);
     model.setOrchestratorAgent(ORCH);
     expect(model.orchestratorWorkspaceId).toBe(WS_ROOT);
     // It stopped: the Workspace at a root that is not the configured one is
@@ -100,35 +95,27 @@ describe("the Orchestrator row's Workspace", () => {
   it("cannot be closed, as Scratch cannot", () => {
     const model = withRootOpen();
     model.setOrchestratorRoot(ROOT);
-    expect(
-      codeOf(() =>
-        model.closeWorkspace(WS_ROOT, CLEAN_CLOSE_INSPECTION, drawn(model)),
-      ),
-    ).toBe(DomainErrorCode.OrchestratorCannotClose);
+    expect(codeOf(() => model.closeWorkspace(WS_ROOT, drawn(model)))).toBe(
+      DomainErrorCode.OrchestratorCannotClose,
+    );
     expect(model.workspace(WS_ROOT)).toBeDefined();
   });
 
   it("selects its agents and its editor like any Workspace's, the orchestrator itself being the row", () => {
     const model = withRootOpen();
     model.setOrchestratorRoot(ROOT);
-    model.addAgent(WS_ROOT, ORCH, claude, "gui");
-    model.addAgent(WS_ROOT, HELPER, claude, "tui");
+    addRunningAgent(model, WS_ROOT, ORCH, claude);
+    addRunningAgent(model, WS_ROOT, HELPER, claude);
     model.setOrchestratorAgent(ORCH);
 
     // A helper is a place in the Workspace's tree: selecting it shows the
     // tree, with the helper on screen.
     model.selectContext({ kind: "agent", agentId: HELPER });
-    expect(model.snapshot().layout).toEqual({
-      kind: "editor",
-      editor: { kind: "workspace-editor", workspaceId: WS_ROOT },
-    });
+    expect(model.snapshot().showing).toBe(WS_ROOT);
     model.setWindowFocused(true);
     expect(model.isAgentVisible(HELPER)).toBe(true);
     model.selectContext({ kind: "workspace", workspaceId: WS_ROOT });
-    expect(model.snapshot().layout).toEqual({
-      kind: "editor",
-      editor: { kind: "workspace-editor", workspaceId: WS_ROOT },
-    });
+    expect(model.snapshot().showing).toBe(WS_ROOT);
     model.selectContext({ kind: "agent", agentId: ORCH });
     expect(model.selection.context).toEqual({ kind: "orchestrator" });
   });
@@ -136,9 +123,9 @@ describe("the Orchestrator row's Workspace", () => {
   it("lands a close of its last helper on the Orchestrator row, not on its agent's pane", () => {
     const model = withRootOpen();
     model.setOrchestratorRoot(ROOT);
-    model.addAgent(WS_ROOT, ORCH, claude, "gui");
-    model.addAgent(WS_ROOT, HELPER, claude, "tui");
-    model.addAgent(WS_APP, OTHER, claude, "tui");
+    addRunningAgent(model, WS_ROOT, ORCH, claude);
+    addRunningAgent(model, WS_ROOT, HELPER, claude);
+    addRunningAgent(model, WS_APP, OTHER, claude);
     model.setOrchestratorAgent(ORCH);
     model.selectContext({ kind: "agent", agentId: HELPER });
     model.agentExited(HELPER);

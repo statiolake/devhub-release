@@ -1,13 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { TranscriptInvariantError } from "../../../../model/conversation.js";
-import { RESTART_MARK } from "../protocolAdapter.js";
+import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
+import { RESTART_MARK } from "../journalMarks.js";
 import {
 	conservationProblems,
 	sendAccount,
 	seeded,
-	foldOf,
-	BareFold,
+	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
 import { AcpAdapter } from "../acp/adapter.js";
@@ -57,7 +56,7 @@ function answering(request: string, answer: string): string {
  */
 class Walk {
 	readonly adapter = fresh();
-	readonly bare = new BareFold();
+	readonly page = new PageFold();
 	readonly lines: Crossed[] = [];
 	readonly written = new Set<string>();
 	/** Prompts written under the id of one written before (none, ever). */
@@ -73,7 +72,7 @@ class Walk {
 
 	sent(line: string): void {
 		this.lines.push({ dir: "in", line });
-		this.bare.take(this.adapter.sent(line));
+		this.page.take(this.adapter.sent(line));
 		const call = JSON.parse(line) as { id?: number; method?: string };
 		if (call.method === "session/prompt" && call.id !== undefined) {
 			const id = String(call.id);
@@ -86,7 +85,7 @@ class Walk {
 	received(line: string): string[] {
 		this.lines.push({ dir: "out", line });
 		const step = this.adapter.received(line);
-		this.bare.take(step);
+		this.page.take(step);
 		return [...step.replies];
 	}
 
@@ -129,8 +128,8 @@ class Walk {
 		return [
 			...conservationProblems(this.adapter.transcript, this.written),
 			...this.reused.map((id) => `${id} was written again`),
-			...ledgerProblems(foldOf(this.adapter)),
-			...this.bare.problems(foldOf(this.adapter)),
+			...ledgerProblems(this.adapter.fold),
+			...this.page.problems(this.adapter.fold),
 		];
 	}
 }
@@ -169,7 +168,7 @@ describe("the prompts written to OpenCode", () => {
 		const prompt = String(walk.prompt);
 		walk.restart();
 		expect(walk.adapter.transcript.dropped).toEqual([
-			{ send: prompt, reason: "restart" },
+			{ send: prompt, reason: "cli_gone" },
 		]);
 		expect(walk.problems()).toEqual([]);
 	});
@@ -192,38 +191,13 @@ describe("the prompts written to OpenCode", () => {
 		]);
 		expect(walk.problems()).toEqual([]);
 	});
-
-	it("says a prompt is unread until the turn's first update, and not once it ends", () => {
-		const walk = new Walk();
-		walk.send("hi");
-		const prompt = String(walk.prompt);
-		expect(walk.adapter.transcript.unread).toEqual([prompt]);
-		walk.end(false);
-		expect(walk.adapter.transcript.unread).toEqual([]);
-		walk.send("look");
-		walk.received(
-			JSON.stringify({
-				jsonrpc: "2.0",
-				method: "session/update",
-				params: {
-					sessionId: "s",
-					update: {
-						sessionUpdate: "agent_message_chunk",
-						content: { type: "text", text: "on it" },
-					},
-				},
-			}),
-		);
-		expect(walk.adapter.transcript.unread).toEqual([]);
-	});
 });
 
 describe("a prompt DevHub writes", () => {
-	it("is named by its call, unread, taken, answered and dropped, never by an id written before, and a replay names it the same", () => {
+	it("is named by its call, taken, answered and dropped, never by an id written before, and a replay names it the same", () => {
 		const walk = new Walk();
 		walk.send("hi");
 		const first = String(walk.prompt);
-		expect(walk.adapter.transcript.unread).toEqual([first]);
 		expect(
 			walk.adapter.transcript.entries.flatMap((entry) =>
 				entry.kind === "user" ? [entry.send] : [],
@@ -240,7 +214,7 @@ describe("a prompt DevHub writes", () => {
 		expect(second).not.toBe(first);
 		walk.restart();
 		expect(walk.adapter.transcript.dropped).toEqual([
-			{ send: second, reason: "restart" },
+			{ send: second, reason: "cli_gone" },
 		]);
 		walk.send("again");
 		expect(walk.problems()).toEqual([]);
@@ -286,7 +260,7 @@ describe("whether OpenCode has a turn open", () => {
 		expect(walk.adapter.transcript.turnOpen).toBe(false);
 		expect(walk.adapter.transcript.dropped.at(-1)).toEqual({
 			send: prompt,
-			reason: "restart",
+			reason: "cli_gone",
 		});
 		expect(walk.problems()).toEqual([]);
 	});
@@ -295,13 +269,11 @@ describe("whether OpenCode has a turn open", () => {
 describe("a line OpenCode sent that breaks the transcript's invariants", () => {
 	it("is skipped, logged and said once, and the conversation goes on", () => {
 		const walk = new Walk();
-		const fold = (
-			walk.adapter as unknown as { fold: { apply: (e: unknown) => void } }
-		).fold;
+		const fold = walk.adapter.fold;
 		const apply = fold.apply.bind(fold);
 		let breakNext = true;
-		fold.apply = (event: unknown) => {
-			if (breakNext && (event as { type: string }).type === "turn-open") {
+		fold.apply = (event) => {
+			if (breakNext && event.type === "turn-open") {
 				breakNext = false;
 				throw new TranscriptInvariantError("a test's broken fold");
 			}
@@ -330,7 +302,7 @@ describe("a line OpenCode sent that breaks the transcript's invariants", () => {
 		}
 		expect(logged).toEqual([
 			expect.stringMatching(
-				/a "session\/update" line does not fold into the transcript, skipped; the conversation goes on: a test's broken fold/u,
+				/a "session\/update" line DevHub could not follow \(a test's broken fold\); DevHub skipped it$/u,
 			),
 		]);
 		expect(

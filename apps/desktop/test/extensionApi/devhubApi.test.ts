@@ -4,7 +4,7 @@
  * later part kind WASM), the sample extension compiles against it resolved
  * through the package's `exports` as esbuild and Node would, misuse does
  * not compile, and every member of the API is a message in
- * `API_MEMBERS` (`src/ipc/extensionManifest.ts`).
+ * `API_MEMBERS` (`src/model/extensions/apiMembers.ts`).
  */
 
 import {
@@ -25,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   API_MEMBERS,
   EXTENSION_API_VERSION,
-} from "../../src/ipc/extensionManifest";
+} from "../../src/model/extensions/apiMembers";
 
 const PACKAGE = fileURLToPath(
   new URL("../../../../packages/extension-api/", import.meta.url),

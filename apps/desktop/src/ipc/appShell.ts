@@ -1,70 +1,91 @@
 /**
  * The App Shell wire contract: everything main projects and the page draws.
  *
- * These types were generated from Rust (`crates/devhub-app-core/src/shell.rs`)
- * in the Tauri app and shipped as a schema plus a runtime validator, because
- * the two sides were different languages and a payload could disagree with the
- * type it claimed to be. Both sides are TypeScript now and import this file, so
- * the type *is* the check: there is no second language to drift from, and a
- * generated validator with no generator behind it is a copy that rots.
+ * What a page asks for is checked as it is declared (`pageIntent`); what main
+ * says is TypeScript on both sides. The shapes are camelCase, and a union is
+ * tagged by `kind`.
  *
- * The shapes themselves are unchanged — camelCase, `kind`-tagged unions — so a
- * snapshot from either implementation reads the same.
+ * A shape the model owns is not spelled again here: a list names the fields
+ * of it that leave main, and both the type and the value come from the list
+ * (`ipc/sent.ts`). What is spelled here is what only the wire has: a field
+ * main adds, and one the projection (`model/wire.ts`) says in another way.
  */
 
-import type { TaskCommandsWire } from "./extensionManifest.js";
-import type { BrowserPageFacts } from "../model/browserCommands.js";
+import { session } from "./takes.js";
+import type { DrawnAgent } from "../model/drawnAgent.js";
+import type { QuestionAnswerWire } from "./quickPick.js";
+import type { PageLook } from "../model/pageKinds.js";
+import type { Theme } from "../model/themes/theme.js";
+import { call, family, state } from "./calls.js";
+import type { TaskCommandsWire } from "./extensionCommands.js";
+import type { SentFields, Sent } from "./sent.js";
+import {
+	agent,
+	by,
+	flag,
+	type PageGiven,
+	kinds,
+	kindsOf,
+	listOf,
+	made,
+	named,
+	oneOf,
+	optional,
+	readBy,
+	such,
+	type Taken,
+	takes,
+	text,
+	whole,
+	workspace,
+} from "./takes.js";
+import type {
+	AgentSnapshot as ModelAgent,
+	AppSnapshot as ModelSnapshot,
+	WorkspaceSnapshot as ModelWorkspace,
+} from "../model/appModel.js";
+import type { BrowserChromeWire } from "./pageHost.js";
+import type { PromptCache } from "../model/usage.js";
+import type { MachineSilence } from "../model/machineSilence.js";
+import { type AgentId, agentProfileId } from "../model/ids.js";
+import { AGENT_NAME_RULE, isAgentName } from "../model/agentName.js";
+import type { AgentFailure } from "../model/agentFailure.js";
+import type { AgentLaunch } from "../model/agentLaunch.js";
+import type { AgentProfile } from "../model/agentProfile.js";
+import type { AgentStatus } from "../model/agentStatus.js";
+import type { Close } from "../model/close.js";
+import type { ContainerAttachment } from "../model/container.js";
+import type { NavigationContext } from "../model/navigationContext.js";
+import type { WorkspaceLocation } from "../model/location.js";
+import type {
+	ResourceInspection,
+	UnsavedEditorsInspection,
+} from "../model/closeInspection.js";
+import type { AgentGrant, HeldGrants, TerminalGrant } from "../model/grants.js";
+import {
+	type AppReadiness,
+	confirmationId,
+	type ConfirmationOutcomePurpose,
+} from "../model/intents.js";
+import {
+	type OrchestratorView,
+	orchestratorPlace,
+} from "../model/orchestratorView.js";
+import { isSidebarWidth } from "../model/sidebarWidth.js";
+import {
+	type SmartButtonsSpot,
+	smartButtonsSpot,
+} from "../model/smartButtons.js";
+import type { TerminalActivity } from "../model/terminalActivity.js";
 
 export const APP_SHELL_SCHEMA_VERSION = 1 as const;
 export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
-export const MIN_SIDEBAR_WIDTH = 200 as const;
-export const MAX_SIDEBAR_WIDTH = 400 as const;
-export const DEFAULT_SIDEBAR_WIDTH = 248 as const;
 
-/**
- * An Agent's control lifecycle, as the model states it.
- *
- * The tag alone used to cross, and `stop-failed` arrived on the page with its
- * reason removed — DevHub knew why the Agent would not stop and the row could
- * only say that it would not. A boundary that drops a variant's payload is the
- * boundary deciding what the model meant, so the union crosses whole and the
- * row renders `closeDiagnosticLabel(diagnostic)`.
- */
-export type AgentControlStateWire =
-	| { readonly kind: "running" }
-	| { readonly kind: "stopping" }
-	| {
-			readonly kind: "stop-failed";
-			readonly diagnostic: CloseDiagnosticWire;
-	  };
-export type AgentProfileKindWire =
-	| "codex"
-	| "claude"
-	| "cursor"
-	| "opencode"
-	| "acp"
-	| "custom";
-/**
- * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's
- * conversation view. Mirrors `AgentPresentation`.
- */
-export type AgentPresentationWire = "tui" | "gui";
-/**
- * An Agent a Workspace opening should start once it is open: which profile.
- * How it is shown is DevHub's (a GUI wherever the kind has one).
- */
-export interface AgentLaunchWire {
-	readonly profileId: string;
-}
-export interface AgentProfileWire {
-	readonly displayName: string;
-	readonly id: string;
-	readonly kind: AgentProfileKindWire;
-	/**
-	 * What a launch from this profile is: a GUI wherever its kind has one
-	 * (statiolake/project-items#337). Nothing launches it the other way.
-	 */
-	readonly presentation: AgentPresentationWire;
+export interface AgentProfileWire
+	extends Sent<
+		AgentProfile,
+		Record<"id" | "displayName" | "kind" | "presentation", true>
+	> {
 	/**
 	 * A Claude profile's own `--model` (`model/agentModel.ts`); absent when its
 	 * arguments name none, or it is not Claude's.
@@ -82,118 +103,90 @@ export interface AgentProfilesWire {
 	readonly availability: AgentProfilesAvailabilityWire;
 	readonly diagnostic?: AgentProfilesDiagnosticWire | null;
 	readonly profiles: readonly AgentProfileWire[];
-	readonly sequence: number;
 }
-export type AgentStatusWire =
-	| "working"
-	/** Its turn is over; something it started still works in the background. */
-	| "background"
-	| "waiting"
-	| "idle"
-	| "error"
-	/** No detector for this Agent's kind; nobody has read its screen. */
-	| "unknown";
-export type AgentInjectionWaitWire =
-	| "nothing_queued"
-	/** Composed, but nobody has agreed to the wording yet. */
-	| "awaiting_review"
-	| "settling"
-	| "agent_busy"
-	| "agent_asking"
-	| "agent_unreadable";
-
-/** How the last thing DevHub meant to say to an Agent ended. */
-export type AgentInjectionResultWire =
-	| { readonly kind: "sent" }
-	| { readonly kind: "cancelled" }
-	| { readonly kind: "failed"; readonly reason: string };
-
-export interface AgentInjectionWire {
-	readonly queued: number;
-	readonly waitingFor: AgentInjectionWaitWire;
-	readonly lastResult: AgentInjectionResultWire | undefined;
-}
+/** Where the launch of an Agent that has not started stands. */
+export const AGENT_LAUNCH_FIELDS = {
+	kind: true,
+	step: true,
+	blank: true,
+} as const satisfies SentFields<AgentLaunch>;
+/**
+ * What is known of an API key, said without it: it is there; none is; or it
+ * could not be looked at (a locked Keychain), and may be there: `unread` says
+ * why, complete on its own.
+ */
+export type KeyStateWire =
+	| "registered"
+	| "missing"
+	| { readonly unread: string };
 
 /**
- * Why an operation on one Agent was refused. Mirrors `AgentFailureCode`.
- *
- * Drawn in that Agent's own pane and on its own row, never as an app-wide
- * alert: a failure is shown at its subject. See `AGENT_FAILURE_CODES`.
+ * What the person does about an API key that cannot be had, never the key:
+ * register it at the reference `register` (`ShellBridge.registerSecret`),
+ * which is offered only where none is there, or what `hint` says of why it
+ * could not be read.
  */
-export type AgentFailureWire =
-	| "agent_runtime_unavailable"
-	| "tmux_command_failed"
-	| "tmux_command_timed_out"
-	| "tmux_session_conflict"
-	| "agent_profile_unavailable"
-	| "workspace_unavailable"
-	| "conversation_host_lost"
-	| "conversation_protocol_mismatch"
-	| "conversation_not_signed_in"
-	| "conversation_refused"
-	| "conversation_failed"
-	| "conversation_release_failed"
-	| "machine_sign_in";
+export type KeyRemedyWire =
+	| { readonly register: string; readonly hint?: undefined }
+	| { readonly register?: undefined; readonly hint: string };
 
-export interface AgentFailureStateWire {
-	readonly code: AgentFailureWire;
-	/** A sentence about DevHub's own configuration. Never provider output. */
-	readonly detail?: string;
-	/** Following the conversation again can get past it: its toast offers Retry. */
-	readonly retryable?: true;
-	/**
-	 * `machine_sign_in`: the machine's Tailscale sign-in, as it stands. While
-	 * it waits, the machine's own notice says it, with its link
-	 * (`tailscaleSignInNotice.ts`); once it failed, the Agent's toast offers
-	 * Retry (`AppController.startAgentAgain`).
-	 */
-	readonly signIn?:
-		| {
-				readonly state: "waiting";
-				readonly host: string;
-				readonly url?: string;
-		  }
-		| {
-				readonly state: "failed";
-				readonly host: string;
-				readonly reason: string;
-		  };
-	/** The Agent has not started: Retry starts it (`AppController.startAgentAgain`). */
-	readonly notStarted?: true;
-}
+/**
+ * Why an operation on one Agent was refused: drawn in that Agent's own pane
+ * and on its own row, never as an app-wide alert (a failure is shown at its
+ * subject). While a machine's Tailscale sign-in (`signIn`) waits, the
+ * machine's own notice says it, with its link (`tailscaleSignInNotice.ts`);
+ * once it failed, the Agent's toast offers Retry
+ * (`FailureAnswers.startAgain`).
+ */
+export const AGENT_FAILURE_FIELDS = {
+	code: true,
+	reason: { message: true, shown: true },
+	retryable: true,
+	signIn: { state: true, host: true, url: true },
+} as const satisfies SentFields<AgentFailure>;
+export type AgentFailureStateWire = Sent<
+	AgentFailure,
+	typeof AGENT_FAILURE_FIELDS
+>;
 
-export interface AgentWire {
-	readonly controlState: AgentControlStateWire;
+/** A Claude conversation's prompt cache. */
+export const PROMPT_CACHE_FIELDS = {
+	ttlSeconds: true,
+	ttlKnown: true,
+	expiresAt: true,
+	hitRatio: true,
+	requests: true,
+	misses: true,
+	recacheTokens: true,
+	autoCompactAt: true,
+} as const satisfies SentFields<PromptCache>;
+export type PromptCacheWire = Sent<PromptCache, typeof PROMPT_CACHE_FIELDS>;
+
+/**
+ * Each GUI Claude Agent's prompt cache, by the Agent's id, as DevHub worked it
+ * out from its conversation's usage; an Agent with nothing to say about one is
+ * not in it. A state of its own, not a part of the snapshot: it moves with
+ * every request to the model, and all it draws is a line of a row's tooltip.
+ */
+export type PromptCachesWire = Readonly<Record<string, PromptCacheWire>>;
+
+/**
+ * An Agent as a page is sent it: the Agent's own (`AGENT_FIELDS`), and beside
+ * it what main joins to it, each under a name of its own.
+ */
+export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
+	/** How it is drawn, which is not its own to say (`drawnAgent`). */
+	readonly drawn: DrawnAgent;
 	/**
-	 * What this Agent may do, checked (`model/browserAccess.ts`): its
-	 * browser grants and the ones beside them, the fact `BrowserHost` keeps,
-	 * added to every snapshot a page is handed (`AppController.projected`).
+	 * What this Agent may do, checked (`model/grants.ts`): its
+	 * browser grants and the ones beside them, with whose word each is, the fact `BrowserAgents` keeps,
+	 * added to every snapshot a page is handed (`Projection`).
 	 * Absent only in a snapshot that did not come through main (a test's).
 	 */
-	readonly grants?: readonly AgentGrantWire[];
-	/**
-	 * The refusal this Agent's pane and toast are still showing, or nothing.
-	 *
-	 * It is retired by the next reconcile that reads this Agent and by nothing
-	 * else — no dismiss, no timer. The pane simply stops drawing it when the
-	 * condition it describes stops being true.
-	 */
-	readonly failure?: AgentFailureStateWire;
-	readonly displayName: string;
-	/**
-	 * `displayName` is a name a person gave it — renamed, or named when it was
-	 * started — rather than the label DevHub made up ("Claude", "Claude 2").
-	 * A name somebody gave leads the Agent's row; a label does not. Absent is
-	 * DevHub's label.
-	 */
-	readonly named?: true;
-	/** Its own key/value pairs (`model/agentMeta.ts`); absent when it has none. */
-	readonly meta?: Readonly<Record<string, string>>;
-	/** Under the orchestrator's management (`Agent.managed`); absent is not. */
-	readonly managed?: true;
+	readonly grants?: HeldGrants<AgentGrant>;
 	/**
 	 * Direct talk: the person talks with it themselves
-	 * (`OrchestratorService.isDirectTalk`), so it is theirs to look at for now
+	 * (`DirectTalk.isDirectTalk`), so it is theirs to look at for now
 	 * (`orchestratorsAgent`); absent is not.
 	 */
 	readonly direct?: true;
@@ -224,11 +217,18 @@ export interface AgentWire {
 		readonly resetsAt?: number;
 		readonly agents: readonly string[];
 		/**
-		 * No API key can be read: 「API で続ける」 is not offered; `hint` is
-		 * the command that adds one (never a key).
+		 * No API key can be read: 「API で続ける」 is not offered, and this is
+		 * what the person does about it.
 		 */
-		readonly noKey?: { readonly hint?: string };
+		readonly noKey?: KeyRemedyWire;
 	};
+	/**
+	 * DevHub's questions to the person about this Agent's use of a secret
+	 * (`Credentials.questions`: a login filled, a command run with a secret,
+	 * a use of ssh), oldest first: drawn as cards in its conversation and
+	 * answered through `answerCredentialQuestion`. Absent: none.
+	 */
+	readonly credentialQuestions?: readonly CredentialQuestionWire[];
 	/**
 	 * The model a Claude Agent was started on, as its arguments name it
 	 * (`--model`): its profile's own, or the one its launch chose over it
@@ -236,75 +236,10 @@ export interface AgentWire {
 	 */
 	readonly model?: string;
 	/**
-	 * The model its start chose over its profile's (`--model`,
-	 * `AgentProfile.chosenModel`): the row's quiet badge. Absent when it
-	 * chose none — `model` is then the profile's, `[agents.<cli>]`'s default
-	 * or a resumed session's.
+	 * Its conversation stands at a turn that was cut, its program gone in the
+	 * middle of it (`stoppedAt`): said on its row until the next turn.
 	 */
-	readonly chosenModel?: string;
-	readonly id: string;
-	readonly ordinal: number;
-	readonly profileId: string;
-	/** The kind of CLI the Agent runs: which of Continue in GUI / in terminal it has. */
-	readonly profileKind: AgentProfileKindWire;
-	/** Fixed when the Agent was launched. See `AgentPresentationWire`. */
-	readonly presentation: AgentPresentationWire;
-	readonly runtimeHealth: RuntimeHealthWire;
-	readonly status: AgentStatusWire;
-	/**
-	 * Why this Agent is owed a look, or nothing if it has been read.
-	 *
-	 * The status it went into while nobody was watching, so the Sidebar can
-	 * draw the mark in that status's own colour. See `wantsAttention`.
-	 */
-	readonly unread: AgentStatusWire | undefined;
-	/**
-	 * What the Agent says it is doing, in its own words.
-	 *
-	 * The pane title its program set, read on the reconcile cadence beside its
-	 * status. Absent until it has said something — see `main/agent/activity.ts`
-	 * for what counts as saying something.
-	 */
-	readonly activity: string | undefined;
-	/**
-	 * A GUI Claude Agent's prompt cache, as DevHub worked it out from its
-	 * conversation's usage. Absent when there is nothing to say about one.
-	 * See `PromptCache` in `model/conversation.ts`.
-	 */
-	readonly promptCache?: PromptCacheWire;
-	/**
-	 * The turn running is upkeep of the conversation, not work on its task: a
-	 * `/compact` (DevHub's before the prompt cache goes cold, or the person's).
-	 * Absent when it is not. See `isMaintenanceTurn` in `model/conversation.ts`.
-	 */
-	readonly maintenance?: true;
-	/**
-	 * The turn running answers its Workspace's group chat (`isGroupTurn`):
-	 * read in the group, so no "finished" notification is raised for it.
-	 */
-	readonly groupTurn?: true;
-	/**
-	 * Its idle CLI is stopped to free memory, the row and conversation staying:
-	 * said as a badge beside its status, never in its name or activity. Absent
-	 * while it runs. See `ConversationReading.asleep`.
-	 */
-	readonly asleep?: true;
-	/**
-	 * Text DevHub is holding for this Agent, and why it has not gone yet.
-	 *
-	 * `queued` is how many instructions are waiting; `waitingFor` is the reason
-	 * the first of them has not been typed into the pane — nobody has confirmed
-	 * the wording yet, or the Agent is busy, or stopped on a question, or
-	 * showing a screen nothing can read. `lastResult` is how the previous one
-	 * ended. See `main/agent/injection.ts`.
-	 */
-	readonly injection: AgentInjectionWire;
-	/**
-	 * The ids of the actions ticked as automatic for this Agent: sent on their
-	 * own when their Smart Button would appear. See `model/automaticActions.ts`.
-	 */
-	readonly automaticActions: readonly string[];
-	readonly workspaceId: string;
+	readonly turnCut?: true;
 }
 
 /**
@@ -315,8 +250,6 @@ export interface AgentWire {
  * and be wrong about.
  */
 export interface AppAppearanceWire {
-	readonly sequence: number;
-	readonly sidebarDensity: AppSidebarDensityWire;
 	/**
 	 * Which chrome this window was built with.
 	 *
@@ -354,489 +287,74 @@ export interface AppAppearanceWire {
 	 */
 	readonly terminalMacOptionIsMeta: boolean | "left";
 }
-/**
- * The buttons a failure's code offers wherever it is drawn: `open_settings`
- * opens DevHub's settings, `open_microphone_settings` System Settings at
- * Privacy & Security → Microphone. A retry is not one of them: what trying
- * again means is the caller's, and it offers it as an action of its own
- * (`main/shell/noticeBoard.ts`).
- */
-export type AppErrorActionWire = "open_settings" | "open_microphone_settings";
-export type AppErrorCodeWire =
-	| "invalid_intent"
-	| "request_refused"
-	| "unknown_context"
-	| "workspace_unavailable"
-	| "workspace_closing"
-	| "workspace_close_failed"
-	| "operation_pending"
-	| "persistence_degraded"
-	/**
-	 * Something DevHub did not expect failed: the catch-all. Never shown bare —
-	 * its title says what failed where the raiser knows, and its detail is
-	 * always the cause's own words (`errorWire`, `describeFailure`).
-	 */
-	| "unexpected_failure"
-	/**
-	 * `settings.toml` could not be used: it would not read, would not parse,
-	 * or said something DevHub refuses.
-	 *
-	 * Its own code because it is the cause of everything that needs settings
-	 * failing after it, and a person told only that something failed is told
-	 * the consequence and not the file, the key or the reason. The detail
-	 * says all three.
-	 */
-	| "settings_refused"
-	/**
-	 * A file DevHub was asked to open is not there (or is a folder): a link
-	 * in a conversation to a file that has gone since it was drawn. Its own
-	 * code so it is said as itself, and not as the catch-all, which would
-	 * latch every other unexplained failure behind the same identity.
-	 */
-	| "file_not_found"
-	| "editor_unavailable"
-	/** It kept dying, so DevHub stopped building it again. */
-	| "editor_restart_exhausted"
-	/**
-	 * A theme `[appearance] theme` names is neither built in nor one of the
-	 * file's `[themes.*]` (`main/shell/shellTheme.ts`), or Theme: Preview…
-	 * could not wear the one under its cursor.
-	 *
-	 * Its own code because the consequence is a fallback and not a failed
-	 * action: DevHub wears its own theme for that half instead. Said once per
-	 * name.
-	 */
-	| "color_theme_unavailable"
-	/** The Agent Surface has no live channel to its Agent. */
-	| "agent_not_connected"
-	/** The Agent is gone: it ended, or something ended it. */
-	| "agent_exited"
-	/** The Agent runtime is not answering, so no Agent can be started. */
-	| "agent_runtime_unavailable"
-	/** The profile cannot start this Agent the way it was asked to. */
-	| "agent_profile_unavailable"
-	/** The Agent Surface asked to attach and got no answer in time. */
-	| "agent_attach_timed_out"
-	/**
-	 * A session DevHub was asked to go on with cannot be gone on with: a GUI
-	 * Agent's CLI has not named one yet, which Claude session a terminal
-	 * Agent is in cannot be told, the one a `/resume` names is not there.
-	 * The detail says which (`SessionNotResumable`).
-	 */
-	| "conversation_not_resumable"
-	/**
-	 * A GUI Agent's conversation will not take what it was asked, and says
-	 * why: a turn is running, it is being taken back, a held message is open
-	 * to change or already gone, its CLI cannot take turns back
-	 * (`ConversationRefused`). Nothing is wrong; the person does something
-	 * else first.
-	 */
-	| "conversation_refused"
-	/**
-	 * A GUI Agent's conversation stopped while, or before, it was asked
-	 * something: it stopped taking input, or it stopped before a rewind or a
-	 * `/resume` was over (`ConversationStopped`).
-	 */
-	| "conversation_stopped"
-	/**
-	 * What a CLI keeps of its sessions on the Workspace's machine could not be
-	 * read: the machine did not answer, the CLI would not list them, or a
-	 * file is not in the shape the CLI writes it in (`SessionsUnreadable`).
-	 */
-	| "sessions_unreadable"
-	/**
-	 * The machine a Workspace is on did not answer, or answered in a way
-	 * DevHub cannot use: a host that is not reachable, a Docker that is not
-	 * running, a container not built or not running, a login environment it
-	 * could not read (`PortFailure` "unavailable", and the like).
-	 */
-	| "machine_unavailable"
-	/** The machine did not answer DevHub's command inside its bound. */
-	| "machine_timed_out"
-	/** The machine ran DevHub's command and refused it. */
-	| "machine_command_failed"
-	/**
-	 * DevHub stopped connecting to the machine until the person signs in
-	 * again: its Tailscale sign-in did not finish (`signInFailure` in
-	 * `runtime/ssh.ts`). Not the machine gone: a sign-in that goes through
-	 * opens it again.
-	 */
-	| "machine_sign_in_failed"
-	/** What was asked was cancelled before it finished. */
-	| "operation_cancelled"
-	/** A file or folder DevHub needs could not be read (`RuntimeFileError`). */
-	| "file_unreadable"
-	/** GitHub did not give DevHub what it asked for (`GitHubUnavailable`). */
-	| "github_unavailable"
-	/** An agent action's wording is empty, so there is nothing to send. */
-	| "agent_action_empty"
-	/**
-	 * An extension's version DevHub will not install or allow, and why, in
-	 * the person's words (`InstallRefused`): its own code so the refusal is
-	 * said as itself, never under the catch-all's "request failed".
-	 */
-	| "extension_refused"
-	/** A request DevHub accepted never reached an answer. */
-	| "operation_timed_out"
-	/**
-	 * A branch was going to start from the remote's default branch, and the
-	 * fetch that makes that current did not work.
-	 *
-	 * Its own code because it is the one failure here with a second answer: the
-	 * copy of `origin` already on disk is usable, and whether to start from
-	 * something that may be days old is the person's decision, not DevHub's.
-	 */
-	| "git_fetch_failed"
-	/**
-	 * A workspace was closed while its machine was unreachable, so the sessions
-	 * on that machine are still running.
-	 *
-	 * Its own code because the close *succeeded* — the row is gone, the folder
-	 * is forgotten — and the one thing that did not happen is invisible from
-	 * here: processes on a computer this one cannot currently reach. A close
-	 * that stayed stuck instead was the old behaviour and the worse one; a
-	 * close that completed and said nothing would be worse still.
-	 */
-	| "workspace_sessions_left_running"
-	/** tmux ran DevHub's command and refused it. */
-	| "tmux_command_failed"
-	/** tmux did not answer DevHub's command inside its bound. */
-	| "tmux_command_timed_out"
-	/** The session DevHub needs is not the session that is there. */
-	| "tmux_session_conflict"
-	/**
-	 * tmux's socket path does not fit in a socket address (`sun_path`: 104
-	 * bytes on macOS, with its NUL), so no tmux client can reach a server.
-	 *
-	 * Its own code because it used to be read as a conflict — "another DevHub
-	 * owns it" — which sent the reader looking for a second DevHub that did not
-	 * exist. The detail names the path, its length and the fix.
-	 */
-	| "terminal_socket_path_too_long"
-	/**
-	 * tmux could not use its socket or the directory it lives in — permission
-	 * denied, unsafe permissions, something that is not a socket — so no tmux
-	 * client can reach a server. The detail is tmux's own line naming the path.
-	 */
-	| "terminal_socket_unusable"
-	/**
-	 * The `devhub` command could not be put on a machine, or cannot reach
-	 * DevHub from there: its panes have no `devhub`. The detail names the
-	 * machine and why.
-	 */
-	| "terminal_launcher_unavailable"
-	/**
-	 * The state file was from an older DevHub and moving it forward changed
-	 * something the person did not do — a Workspace merged into another,
-	 * Agents removed. Nothing failed; it is said because it happened without
-	 * them.
-	 */
-	| "state_migrated"
-	/**
-	 * A Claude Agent was switched to API billing at the subscription's usage
-	 * limit, or back once it reset (`[claude] api_switch`). Nothing failed.
-	 */
-	| "api_billing_switched"
-	/**
-	 * A chord could not put an ASCII-capable input source in place, so with an
-	 * input method on, a chord's second key goes to the input method instead
-	 * (`main/shell/chordInputSource.ts`).
-	 *
-	 * Its own code because, like the settings file, the consequence is a
-	 * missing feature and not a failed action: chords still work while the
-	 * input source is already ASCII-capable, and only this one thing is gone.
-	 * Said once; DevHub does not try again until it is started again.
-	 */
-	| "input_source_unavailable"
-	/**
-	 * A CLI's usage limits could not be read in the background
-	 * (`main/shell/usageReaders.ts`): its process would not start or stopped,
-	 * it refused the request, or it answered in a shape DevHub does not read.
-	 *
-	 * Its own code because, like the input source, the consequence is a
-	 * missing reading and not a failed action: the Sidebar goes on with what
-	 * GUI Agents report. Said once per run of failures; the next reading
-	 * asks again.
-	 */
-	| "usage_unreadable"
-	/**
-	 * `Cmd+Q Shift+T` could not bring back what was closed — its folder is
-	 * gone, its session cannot be resumed, its machine did not answer. The
-	 * detail says which and what became of the entry (`model/recentlyClosed.ts`).
-	 */
-	| "closed_not_reopened"
-	/**
-	 * Attach Container… could not list or attach a container on the
-	 * Workspace's machine: no `docker`, a daemon that does not answer, a
-	 * container that is gone or mounts nothing of the folder. The detail
-	 * says which, in Docker's words and naming the machine.
-	 */
-	| "container_unavailable"
-	/**
-	 * A `devhub:` link opened from outside DevHub — Slack, Notes, a browser
-	 * (`main/shell/openFromUrl.ts`) — leads nowhere: it does not read as a
-	 * link, or names nothing open, or an Agent that is gone. The detail says
-	 * which, in one sentence.
-	 */
-	| "link_unavailable"
-	/**
-	 * A file DevHub does not open in a browser
-	 * (`main/shell/fileInBrowser.ts`): not HTML, outside the Workspace's
-	 * folder, in a folder not trusted, or on another machine. The detail says
-	 * which, and what would let it open.
-	 */
-	| "file_not_opened";
+/** What the Orchestrator screen's left pane shows: a view, or a page over it. */
+const ORCHESTRATOR_PLACE_FIELDS = {
+	kind: true,
+	popover: true,
+	id: true,
+} as const satisfies SentFields<OrchestratorView>;
+export type OrchestratorPlaceWire = Sent<
+	OrchestratorView,
+	typeof ORCHESTRATOR_PLACE_FIELDS
+>;
 
 /**
- * The sentence each failure is shown as.
- *
- * It lives with the code rather than with whoever raises one, because the
- * same failure has to read the same way wherever it is drawn — the page's
- * error area, a Surface that failed, a log line. A raising site that writes
- * its own words is how one condition ends up with two names.
+ * The model's word on what the Orchestrator pane shows, in the snapshot: the
+ * pane draws it (`usePaneView`). `arrived` says which way it came, for the
+ * stack's motion: back slides in from the leading edge.
  */
-export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
-	invalid_intent: "その操作は今は使用できません。",
-	// The refusal's own sentence (`Refusal.shown`) says why and what to do.
-	request_refused: "その操作はできません。",
-	unknown_context: "選択していた項目はもうありません。",
-	workspace_unavailable: "ワークスペースを使用できません。",
-	workspace_closing: "ワークスペースは閉じている途中です。",
-	workspace_close_failed: "ワークスペースを正常に閉じられませんでした。",
-	operation_pending: "前の操作がまだ進行中です。",
-	operation_timed_out: "要求された操作が完了しませんでした。",
-	// What kind of thing broke; which file and the operating system's own
-	// words are the technical detail (`APP_ERROR_NOTICE`).
-	persistence_degraded: "DevHub の保存データを読み書きできませんでした。",
-	unexpected_failure: "DevHub は処理を完了できませんでした。",
-	settings_refused: "DevHub の設定ファイルを使用できませんでした。",
-	file_not_found: "ファイルが見つかりません。",
-	editor_unavailable: "エディタを起動できませんでした。",
-	editor_restart_exhausted:
-		"エディタが繰り返し停止したため、再起動をやめました。",
-	color_theme_unavailable:
-		"DevHub の設定で指定したカラーテーマが使用できないため、DevHub 標準のテーマを適用しています。",
-	agent_not_connected: "エージェントの画面を表示できません。",
-	agent_exited: "エージェントが終了しました。",
-	agent_runtime_unavailable: "エージェントを実行できません。",
-	agent_profile_unavailable:
-		"このプロファイルからエージェントを起動できませんでした。",
-	agent_attach_timed_out: "エージェントの画面を時間内に表示できませんでした。",
-	conversation_not_resumable: "このセッションを続けられません。",
-	conversation_refused: "エージェントの会話ではその操作はできません。",
-	conversation_stopped: "エージェントの会話が停止しました。",
-	sessions_unreadable: "エージェントのセッションを読み取れませんでした。",
-	machine_unavailable: "マシンを使用できません。",
-	machine_timed_out: "マシンが時間内に応答しませんでした。",
-	machine_command_failed: "マシンが DevHub の要求を実行できませんでした。",
-	machine_sign_in_failed: "マシンに接続するには、再サインインが必要です。",
-	operation_cancelled: "リクエストはキャンセルされました。",
-	file_unreadable: "必要なファイルまたはフォルダを読み取れませんでした。",
-	github_unavailable: "GitHub から取得できませんでした。",
-	agent_action_empty: "この Agent Action には送る内容がありません。",
-	extension_refused: "この拡張機能の版は使えません。",
-	git_fetch_failed: "リモートから最新の変更を取得できませんでした。",
-	// It names no host, because the detail does: one workspace's close can
-	// leave things behind on exactly one machine, and which one is the fact
-	// worth carrying rather than repeating in two places.
-	workspace_sessions_left_running:
-		"ワークスペースは閉じましたが、接続できなかったマシンでターミナルがまだ動いています。",
-	// Three sentences rather than one, because they are three different things
-	// to do next. "The agent runtime is unavailable" was said for all of them,
-	// which sent the reader to look at a tmux that was answering perfectly.
-	tmux_command_failed: "ターミナルが操作を受け付けませんでした。",
-	tmux_command_timed_out: "ターミナルが時間内に応答しませんでした。",
-	tmux_session_conflict: "ターミナルの状態が DevHub の記録と一致しません。",
-	terminal_socket_path_too_long:
-		"DevHub のデータフォルダのパスが長すぎるため、ターミナルを起動できません。",
-	terminal_socket_unusable: "ターミナルを起動できません。",
-	terminal_launcher_unavailable:
-		"このマシンのターミナルでは devhub コマンドを使用できません。",
-	api_billing_switched: "Claude エージェントの課金方法が変わりました。",
-	state_migrated:
-		"このバージョン向けに保存済みのワークスペースを更新しました。",
-	input_source_unavailable: "入力ソースを切り替えられませんでした。",
-	usage_unreadable: "CLI の使用量の上限を読み取れませんでした。",
-	closed_not_reopened: "閉じたものを元に戻せませんでした。",
-	container_unavailable: "そのコンテナを使用できませんでした。",
-	link_unavailable: "DevHub リンクを開けませんでした。",
-	file_not_opened: "このファイルはブラウザで開きません。",
-};
+export const ORCHESTRATOR_VIEW_FIELDS = {
+	view: ORCHESTRATOR_PLACE_FIELDS,
+	arrived: true,
+} as const satisfies SentFields<ModelSnapshot["orchestratorView"]>;
+export type OrchestratorViewStateWire = Sent<
+	ModelSnapshot["orchestratorView"],
+	typeof ORCHESTRATOR_VIEW_FIELDS
+>;
+
+const confirmation = made(confirmationId, "a question's id");
+
 /**
- * How each failure is raised as a notice, where it is not the plain case
- * (an error whose detail is the raiser's sentence to the person). Decided
- * here, by the code, never where one is raised:
- *
- * - `level`: `info` where nothing failed: an answer to what the person just
- *   did, or a fact to know.
- * - `raw`: the detail the raiser gives is the program's or the operating
- *   system's own words, so it is the technical detail (journaled, copied by
- *   「詳細をコピー」), never the sentence.
- * - `advice`: the one thing to do, drawn as the detail (after the raiser's
- *   own, when that is drawn).
+ * What a page asks the model for: the model's own intents (`UserIntent`),
+ * those a page may raise, with what each takes. Main's own (a rename back, a
+ * container attached, a Workspace opened) are not among them, and a page that
+ * asks for one is refused.
  */
-export interface AppErrorNotice {
-	readonly level?: "info";
-	readonly raw?: true;
-	readonly advice?: string;
-}
-
-export const APP_ERROR_NOTICE: Readonly<
-	Partial<Record<AppErrorCodeWire, AppErrorNotice>>
-> = {
-	// An answer to a key or a command that does nothing now: one line.
-	invalid_intent: { level: "info", raw: true },
-	// A refusal is an answer to what the person just did, in their words.
-	request_refused: { level: "info" },
-	unknown_context: { level: "info", raw: true },
-	operation_pending: { level: "info", raw: true },
-	workspace_closing: { level: "info", raw: true },
-	state_migrated: { level: "info", raw: true },
-	usage_unreadable: { level: "info", raw: true },
-	// Facts to know: nothing failed.
-	api_billing_switched: { level: "info" },
-	machine_sign_in_failed: { level: "info" },
-	// How it ended, or what DevHub could not do after, in the program's words.
-	agent_exited: { raw: true },
-	unexpected_failure: { raw: true },
-	persistence_degraded: {
-		raw: true,
-		advice:
-			"ディスクの空き容量と、フォルダに書き込めることを確認してください。",
-	},
-	editor_restart_exhausted: { advice: "DevHub を再起動してください。" },
-	agent_not_connected: {
-		raw: true,
-		advice: "少し待ってから、もう一度エージェントを開いてください。",
-	},
-	agent_attach_timed_out: {
-		raw: true,
-		advice: "もう一度エージェントを開いてください。",
-	},
-	agent_runtime_unavailable: {
-		raw: true,
-		advice: "マシンに接続できることを確認して、もう一度試してください。",
-	},
-	tmux_command_failed: { raw: true, advice: "もう一度試してください。" },
-	tmux_command_timed_out: {
-		raw: true,
-		advice: "マシンへの接続を確認して、もう一度試してください。",
-	},
-	tmux_session_conflict: {
-		raw: true,
-		advice: "ワークスペースを閉じて、開き直してください。",
-	},
-	terminal_socket_path_too_long: {
-		raw: true,
-		advice: "より短いパスのフォルダを使って DevHub を起動してください。",
-	},
-	terminal_socket_unusable: {
-		raw: true,
-		advice: "DevHub を再起動してください。",
-	},
-	terminal_launcher_unavailable: { raw: true },
-};
-
-export type AppErrorModuleWire =
-	| "app"
-	| "config"
-	| "state"
-	| "editor"
-	| "bridge"
-	| "agent"
-	| "terminal"
-	| "settings"
-	| "diagnostics";
-export interface AppErrorWire {
-	readonly actions: readonly AppErrorActionWire[];
-	readonly code: AppErrorCodeWire;
-	readonly detail?: string | null;
-	readonly module: AppErrorModuleWire;
-	readonly runtimeVersion: string;
-	readonly summary: string;
-	readonly timestampMs: number;
+export const pageIntent = kinds("type", {
 	/**
-	 * Main has already drawn this failure where its subject is — the Agent's
-	 * pane, the Workspace's row, the machine's condition, or the app notice —
-	 * and hands it to the request that was waiting only so that it is answered
-	 * in the same words. Whoever receives it reads it and does not raise it
-	 * again: that would be a second notice for one failure.
+	 * `reason: "explicit"`: somebody chose to go there — a click on its Sidebar
+	 * row — so it is a place for Back and Forward at once. Absent is passing
+	 * through (the Sidebar's keyboard), recorded only once something is done
+	 * there (`NavigationReason`, `model/intents.ts`).
 	 */
-	readonly reported?: true;
-}
-/**
- * What the Orchestrator screen's left pane shows: the plan's diagram
- * (`graph`, with a node's popover or none) or a task's full page pushed
- * over it (`task`). Part of a history entry whenever the
- * Orchestrator row is selected — the popover as the entry's state, not
- * part of the place (`placeView` in `model/orchestratorView.ts`).
- */
-export type OrchestratorPlaceWire =
-	/**
-	 * The グラフ tab: the plan drawn as a diagram, with a node's popover open
-	 * over it (`popover`: its ref, `t12` or `g3`) or none.
-	 */
-	| { readonly kind: "graph"; readonly popover?: string }
-	/** A task's full page, over the diagram (開く, a `devhub:` link). */
-	| { readonly kind: "task"; readonly id: number };
-
-/**
- * The model's word on the Orchestrator pane, in the snapshot.
- *
- * `seq` moves only when the *model* moved the pane — Back or Forward onto an
- * entry with another view, a `devhub:task` link — never for what the
- * pane said it drew itself, so the pane follows `seq`, not `view`, and a
- * report of its own never comes back to it as an order. `arrived` says
- * which way, for the stack's motion: back slides in from the leading edge.
- */
-export interface OrchestratorViewStateWire {
-	readonly view: OrchestratorPlaceWire;
-	readonly seq: number;
-	readonly arrived: "back" | "forward" | "open";
-}
-
-export type AppIntentWire =
-	| {
-			readonly context: ContextWire;
-			/**
-			 * `"explicit"`: somebody chose to go there — a click on its Sidebar
-			 * row, the command line's `focus` — so it is a place for Back and
-			 * Forward at once. Absent is passing through (`Cmd+Q N`/`P`, the
-			 * Sidebar's keyboard), recorded only once something is done there.
-			 * See `NavigationReason` in `model/intents.ts`.
-			 */
-			readonly reason?: "explicit";
-			readonly type: "select_context";
-	  }
-	| { readonly type: "resize_sidebar"; readonly width: number }
+	select_context: {
+		context: kindsOf<NavigationContext, "kind">("kind", {
+			workspace: { workspaceId: workspace },
+			agent: { agentId: agent },
+			orchestrator: {},
+		}),
+		reason: optional(oneOf("explicit")),
+	},
+	resize_sidebar: {
+		width: such(whole, isSidebarWidth, "a width the Sidebar has"),
+	},
 	/** Show the Sidebar as its icon rail, or give it its width back. */
-	| { readonly type: "toggle_sidebar" }
-	/**
-	 * Back, or Forward, through the places this window has shown — the title
-	 * bar's arrows. See `model/navigationHistory.ts`.
-	 */
-	| {
-			readonly type: "navigate_history";
-			readonly direction: "back" | "forward";
-	  }
+	toggle_sidebar: {},
 	/**
 	 * The Orchestrator pane shows `view`, selecting the Orchestrator row if it
 	 * is not. `reason: "explicit"` is a navigation — a card opened, a
 	 * `devhub:task` link, a file opened — and pushes an entry; absent
 	 * writes the entry in place (a tab, a task that left the board).
-	 * `drawn` says the pane already shows it, so `seq` does not move.
 	 */
-	| {
-			readonly type: "show_orchestrator_view";
-			readonly view: OrchestratorPlaceWire;
-			readonly reason?: "explicit";
-			readonly drawn?: boolean;
-	  }
+	show_orchestrator_view: {
+		view: readBy(orchestratorPlace, "a view of the Orchestrator pane"),
+		reason: optional(oneOf("explicit")),
+	},
 	/**
-	 * A task's own way back to the board:
-	 * Back, when Back leads there; otherwise a navigation there.
+	 * A task's own way back to the board: Back, when Back leads there;
+	 * otherwise a navigation there.
 	 */
-	| { readonly type: "leave_orchestrator_view"; readonly drawn?: boolean }
+	leave_orchestrator_view: {},
 	/**
 	 * Where the top-level rows go, whole, as the person just arranged them.
 	 *
@@ -845,129 +363,83 @@ export type AppIntentWire =
 	 * out, and cannot come to a different answer from the sidebar the person was
 	 * looking at.
 	 */
-	| { readonly type: "reorder_workspaces"; readonly order: readonly string[] }
+	reorder_workspaces: { order: listOf(workspace) },
 	/** The same, one level down: every Agent of this workspace, in order. */
-	| {
-			readonly type: "reorder_agents";
-			readonly workspaceId: string;
-			readonly order: readonly string[];
-	  }
-	/** The title bar's Keep awake switch (`main/shell/keepAwake.ts`). */
-	| { readonly type: "keep_awake"; readonly on: boolean }
+	reorder_agents: { workspaceId: workspace, order: listOf(agent) },
+	/** The Keep awake switch (`main/shell/keepAwake.ts`). */
+	keep_awake: { on: flag },
 	/**
-	 * Where one presentation's Smart Buttons were dragged to: anchored to an
-	 * edge of the composer (or corner), or free in whole pixels from the
+	 * Where the GUI Agents' Smart Buttons were dragged to: anchored to an
+	 * edge of the composer, or free in whole pixels from the
 	 * pane's right and bottom edges; absent puts them back in their default
 	 * spot. See `model/smartButtons.ts`.
 	 */
-	| {
-			readonly type: "place_smart_buttons";
-			readonly presentation: AgentPresentationWire;
-			readonly spot?: SmartButtonsSpotWire;
-	  }
-	| { readonly type: "open_workspace_picker" }
-	/** The title bar's bell: main puts up the notification history. */
-	| { readonly type: "open_notification_history" }
-	| {
-			readonly profileId: string;
-			/**
-			 * An earlier session of the profile's CLI to go on with, by the id
-			 * `listAgentSessions` gave it. Absent starts afresh.
-			 */
-			readonly resume?: string;
-			readonly type: "request_create_agent";
-			readonly workspaceId: string;
-	  }
-	| {
-			readonly agentId: string;
-			readonly displayName: string;
-			readonly type: "rename_agent";
-	  }
-	/** Back to DevHub's own label for it: the name nobody gave it. */
-	| {
-			readonly agentId: string;
-			readonly type: "reset_agent_name";
-	  }
-	/** One of its own key/value pairs (`model/agentMeta.ts`); no value unsets it. */
-	| {
-			readonly agentId: string;
-			readonly key: string;
-			readonly value?: string;
-			readonly type: "set_agent_meta";
-	  }
+	place_smart_buttons: {
+		spot: optional(readBy(smartButtonsSpot, "a spot of the Smart Buttons")),
+	},
+	/**
+	 * `resume`: an earlier session of the profile's CLI to go on with, by the id
+	 * `listAgentSessions` gave it. Absent starts afresh.
+	 */
+	create_agent: {
+		workspaceId: workspace,
+		profileId: made(agentProfileId, "an Agent profile's id"),
+		resume: optional(session),
+	},
+	rename_agent: {
+		agentId: agent,
+		name: such(text, isAgentName, AGENT_NAME_RULE),
+	},
 	/**
 	 * Under the orchestrator's management (`AgentWire.managed`): an Agent
 	 * row's Manage with Orchestrator. Main tells the orchestrator
 	 * (`person.manage_agent`); never the orchestrator itself. The person
 	 * never takes one out: only DevHub does, not through the page.
 	 */
-	| {
-			readonly agentId: string;
-			readonly managed: true;
-			readonly type: "set_agent_managed";
-	  }
+	set_agent_managed: { agentId: agent, managed: oneOf(true) },
 	/**
-	 * Attach a container as the Workspace's toolchain, or detach it
-	 * (`container` absent). Main raises it after finding the container
-	 * (`main/shell/containers.ts`); the page's rows ask main to choose
-	 * (`chooseWorkspaceContainer`) and detach by raising this alone.
+	 * Detach the container that is the Workspace's toolchain. One is attached
+	 * by main, once it has found it (`main/shell/workspaceContainers.ts`).
 	 */
-	| {
-			readonly workspaceId: string;
-			readonly container?: ContainerAttachmentWire;
-			readonly type: "set_workspace_container";
-	  }
-	/**
-	 * Under the orchestrator's management (`WorkspaceWire.managed`): the
-	 * Sidebar's Manage with Orchestrator. The person never takes one out:
-	 * only DevHub does, not through the page.
-	 */
-	| {
-			readonly workspaceId: string;
-			readonly managed: true;
-			readonly type: "set_workspace_managed";
-	  }
-	| {
-			readonly agentId: string;
-			readonly actionId: string;
-			readonly automatic: boolean;
-			readonly type: "set_automatic_action";
-	  }
-	| { readonly agentId: string; readonly type: "stop_agent" }
-	| {
-			readonly confirmationId: string;
-			readonly type: "confirm_stop_agent";
-	  }
-	| {
-			readonly confirmationId: string;
-			readonly type: "confirm_continue_agent";
-	  }
-	| { readonly agentId: string; readonly type: "restart_agent" }
-	| {
-			readonly confirmationId: string;
-			readonly type: "confirm_restart_agent";
-	  }
-	| { readonly agentId: string; readonly type: "retry_stop_agent" }
-	| { readonly agentId: string; readonly type: "mark_agent_unread" }
-	| { readonly agentId: string; readonly type: "reconcile_agent" }
-	| { readonly type: "retry_workspace"; readonly workspaceId: string }
-	| {
-			readonly path: string;
-			readonly type: "locate_workspace";
-			readonly workspaceId: string;
-	  }
+	set_workspace_container: {
+		workspaceId: workspace,
+		container: optional(
+			by(
+				(_given): _given is never => false,
+				"left out: main alone attaches one",
+			),
+		),
+	},
+	/** The same of a Workspace (`WorkspaceWire.managed`), and only ever into it. */
+	set_workspace_managed: { workspaceId: workspace, managed: oneOf(true) },
+	set_automatic_action: {
+		agentId: agent,
+		actionId: such(named, (id) => id.length <= 256, "an action's id"),
+		automatic: flag,
+	},
+	request_close_agent: { agentId: agent },
+	confirm_close_agent: { confirmationId: confirmation },
+	restart_agent: { agentId: agent },
+	confirm_restart_agent: { confirmationId: confirmation },
+	mark_agent_unread: { agentId: agent },
 	/**
 	 * Answer the question a close asked before it did anything.
 	 *
 	 * The page cannot *start* a close. A close has a question about the folder
 	 * that only main can ask (`closeWorkspaceOrWorktree`), and every question a
 	 * close has is answered before its first destructive step — so main owns
-	 * the way in, and the page's half is answering.
+	 * the way in, and the page's half is answering. `save`: 保存して閉じる, the
+	 * unsaved files are written first.
 	 */
-	| {
-			readonly confirmationId: string;
-			readonly type: "confirm_close_workspace";
-	  };
+	confirm_close_workspace: {
+		confirmationId: confirmation,
+		save: optional(oneOf(true)),
+	},
+});
+export type PageIntent = Taken<typeof pageIntent>;
+/** The same as a page spells it, its ids plain text. */
+export type AppIntentWire = PageGiven<PageIntent>;
+
 export type AppOutcomeWire =
 	| { readonly kind: "noop"; readonly snapshot: AppSnapshotWire }
 	| { readonly kind: "updated"; readonly snapshot: AppSnapshotWire }
@@ -987,32 +459,25 @@ export type AppOutcomeWire =
 			readonly kind: "persistence_degraded";
 			readonly snapshot: AppSnapshotWire;
 	  };
-export type AppReadiness = "starting" | "ready" | "unavailable";
-export type AppSidebarDensityWire = "compact" | "comfortable";
 export type AppTitleBarWire = "shown" | "hidden";
-export interface AppSnapshotWire {
-	readonly editorHost: EditorHostWire;
-	/** What the content area holds for the selected context. */
-	readonly layout: LayoutWire;
+export interface AppSnapshotWire
+	extends Sent<
+		ModelSnapshot,
+		Record<"revision" | "scratchWorkspaceId" | "historyEntry", true> & {
+			readonly sidebar: typeof SIDEBAR_FIELDS;
+			readonly smartButtons: typeof SMART_BUTTONS_FIELDS;
+		}
+	> {
+	/** The Workspace the content area holds; absent: none (`AppModel.showing`). */
+	readonly showing?: string;
 	readonly readiness: AppReadiness;
-	readonly revision: number;
 	readonly schemaVersion: 1;
-	readonly selection: SelectionWire;
-	/**
-	 * The Workspace in `workspaces` that is Scratch: today's daily folder.
-	 *
-	 * Always present and always one of `workspaces`. It is an ordinary
-	 * Workspace — Agents, editor, close sheet and all — and this id is the
-	 * whole of what makes it the Sidebar's entry 1, drawn as "Scratch".
-	 * Yesterday's folder is an ordinary row. Selecting Scratch is selecting
-	 * this Workspace.
-	 */
-	readonly scratchWorkspaceId: string;
+	readonly selection: { readonly context: ContextWire };
 	/**
 	 * The agent the Orchestrator row shows, while one is assigned. It is
 	 * drawn on that row, not under its Workspace.
 	 */
-	readonly orchestratorAgentId?: string;
+	readonly orchestratorAgentId?: AgentId;
 	/**
 	 * The enabled extensions' task entries (`command.task`), in the
 	 * configuration's order: a task's action area offers those whose `when`
@@ -1026,7 +491,6 @@ export interface AppSnapshotWire {
 	 * open. See `docs/orchestrator.md`.
 	 */
 	readonly orchestratorWorkspaceId?: string;
-	readonly sidebar: SidebarWire;
 	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
 	readonly keepAwake?: true;
 	/**
@@ -1044,13 +508,12 @@ export interface AppSnapshotWire {
 	 */
 	readonly keysByLine?: Readonly<Record<string, readonly string[]>>;
 	/**
-	 * Where each presentation's Smart Buttons were dragged to; a presentation
-	 * that is absent has them in their default spot.
+	 * Which settings DevHub runs on: the revision of the file as it was last
+	 * accepted. What a page read that follows from the settings is read again
+	 * when it moves (`shell/model/settingsRevision.ts`). Main's, added to the
+	 * model's snapshot (`projected`); absent: no file was accepted yet.
 	 */
-	readonly smartButtons: {
-		readonly tui?: SmartButtonsSpotWire;
-		readonly gui?: SmartButtonsSpotWire;
-	};
+	readonly settingsRevision?: string;
 	readonly workspaces: readonly WorkspaceWire[];
 	/**
 	 * Whether Back and Forward would go anywhere: what enables the title
@@ -1060,17 +523,9 @@ export interface AppSnapshotWire {
 	 * fixture of the page — still reads, and reads as nowhere to go, which is
 	 * also the truth of a window that has only ever shown one thing.
 	 */
-	readonly history?: {
-		readonly canGoBack: boolean;
-		readonly canGoForward: boolean;
-	};
-	/**
-	 * The history entry on screen, when the place on screen is one: what a
-	 * page files per-entry state under (the board's scroll, its folded
-	 * lanes), as a browser keeps scroll per entry. Absent for a place only
-	 * passed through, and in fixtures.
-	 */
-	readonly historyEntry?: number;
+	readonly history?: Sent<ModelSnapshot["history"], typeof HISTORY_FIELDS>;
+	/** What was selected before now, the latest first (`ModelSnapshot.visited`); absent: not said. */
+	readonly visited?: readonly ContextWire[];
 	/** The Orchestrator pane, as the model has it (`OrchestratorViewStateWire`). */
 	readonly orchestratorView?: OrchestratorViewStateWire;
 	/**
@@ -1087,289 +542,182 @@ export interface AppSnapshotWire {
 	 */
 	readonly keysInPanes?: true;
 	/**
-	 * The page in front of the selected Workspace's browser, as its
-	 * commands ask (`model/browserCommands.ts`): main's, like
-	 * `recentlyClosed`; absent when the browser has no tab.
+	 * The selected Workspace's browser, which its commands ask of
+	 * (`model/browserCommands.ts`): main's, like `recentlyClosed`.
 	 */
-	readonly browserPage?: BrowserPageFacts;
+	readonly browser?: BrowserChromeWire;
 }
 
-/** A Smart Buttons box's distance from its pane's right and bottom edges. */
-export interface SmartButtonsOffsetWire {
-	readonly right: number;
-	readonly bottom: number;
-}
+const SMART_BUTTONS_SPOT_FIELDS = {
+	anchored: true,
+	along: true,
+	right: true,
+	bottom: true,
+} as const satisfies SentFields<SmartButtonsSpot>;
+export type SmartButtonsSpotWire = Sent<
+	SmartButtonsSpot,
+	typeof SMART_BUTTONS_SPOT_FIELDS
+>;
+export const SMART_BUTTONS_FIELDS = {
+	gui: SMART_BUTTONS_SPOT_FIELDS,
+} as const satisfies SentFields<ModelSnapshot["smartButtons"]>;
+
+export const SIDEBAR_FIELDS = {
+	width: true,
+	collapsed: true,
+} as const satisfies SentFields<ModelSnapshot["sidebar"]>;
+
+export const HISTORY_FIELDS = {
+	canGoBack: true,
+	canGoForward: true,
+} as const satisfies SentFields<ModelSnapshot["history"]>;
+
+const CLOSE_RESOURCE_FIELDS = {
+	kind: true,
+	count: true,
+	each: true,
+	diagnostic: true,
+	reason: { message: true, shown: true },
+} as const satisfies SentFields<ResourceInspection>;
+export type CloseResourceWire = Sent<
+	ResourceInspection,
+	typeof CLOSE_RESOURCE_FIELDS
+>;
+
+const UNSAVED_EDITORS_FIELDS = {
+	kind: true,
+	tabs: true,
+	diagnostic: true,
+	reason: { message: true, shown: true },
+} as const satisfies SentFields<UnsavedEditorsInspection>;
+export type UnsavedEditorsWire = Sent<
+	UnsavedEditorsInspection,
+	typeof UNSAVED_EDITORS_FIELDS
+>;
 
 /**
- * A Smart Buttons box attached to an edge of what it stands on (`top` or
- * `side`), `along` pixels in from that edge's far corner.
+ * The question an act asks before it does anything. Its subject is *in* it,
+ * not beside it: a question that cannot say what it is about is one that can
+ * be answered about the wrong thing.
  */
-export interface SmartButtonsAnchoredWire {
-	readonly anchored: "top" | "side";
-	readonly along: number;
-}
+export const CONFIRMATION_FIELDS = {
+	kind: true,
+	inspection: {
+		workspaceId: true,
+		workspaceLabel: true,
+		agents: CLOSE_RESOURCE_FIELDS,
+		terminalProcesses: CLOSE_RESOURCE_FIELDS,
+		unsavedEditors: UNSAVED_EDITORS_FIELDS,
+		looseCommits: CLOSE_RESOURCE_FIELDS,
+		idle: { agents: true, terminals: true },
+	},
+	worktree: true,
+	agentId: true,
+} as const satisfies SentFields<ConfirmationOutcomePurpose>;
+export type ConfirmationPurposeWire = Sent<
+	ConfirmationOutcomePurpose,
+	typeof CONFIRMATION_FIELDS
+>;
 
-export type SmartButtonsSpotWire =
-	| SmartButtonsOffsetWire
-	| SmartButtonsAnchoredWire;
-
+/** What is selected. */
+export const CONTEXT_FIELDS = {
+	kind: true,
+	workspaceId: true,
+	agentId: true,
+} as const satisfies SentFields<NavigationContext>;
+export type ContextWire = Sent<NavigationContext, typeof CONTEXT_FIELDS>;
+/** A theme's colours, as a terminal wears them. */
+export const TERMINAL_PALETTE_FIELDS = {
+	background: true,
+	foreground: true,
+	cursor: true,
+	cursorText: true,
+	selectionBackground: true,
+	selectionForeground: true,
+	palette: true,
+} as const satisfies SentFields<Theme>;
+export type TerminalPaletteWire = Sent<Theme, typeof TERMINAL_PALETTE_FIELDS>;
 /**
- * The content area, for this selection.
- *
- * A Workspace's tree of places (Scratch's among them), whether the
- * Workspace or one of its Agents is selected; nothing at all when the
- * Workspace cannot be shown, in which case the workspace's own `state` is
- * what says why.
+ * Both schemes travel together, for which one applies is the page's business.
+ * Main sends the worn theme's colours as both: they are the colours of the one
+ * theme DevHub is wearing, whichever scheme it put the page in.
  */
-export type LayoutWire =
-	| { readonly kind: "editor"; readonly editorKey: string }
-	/**
-	 * The Orchestrator row: the board, and the orchestrator agent's pane
-	 * beside it — absent while none is assigned. See `docs/orchestrator.md`.
-	 */
-	| { readonly kind: "orchestrator"; readonly agentKey?: string }
-	| { readonly kind: "unavailable" };
-
-export type CloseDiagnosticWire =
-	| "root_missing"
-	| "root_inaccessible"
-	| "close_agents_unknown"
-	| "close_terminal_unknown"
-	| "close_editor_unknown"
-	| "close_editor_starting"
-	| "close_editor_unresponsive"
-	| "close_editor_vetoed"
-	| "cleanup_failed"
-	| "runtime_unavailable"
-	| "editor_restart_exhausted"
-	| "editor_unavailable";
-export interface CloseInspectionWire {
-	readonly agents: CloseResourceWire;
-	readonly terminalProcesses: CloseResourceWire;
-	readonly unsavedEditors: UnsavedEditorsWire;
-	readonly workspaceId: string;
-	readonly workspaceLabel: string;
-}
-export type CloseResourceWire =
-	| { readonly kind: "clean" }
-	| { readonly count: number; readonly kind: "busy" }
-	| {
-			readonly diagnostic: CloseDiagnosticWire;
-			readonly kind: "unknown";
-			/** Why, when the diagnostic's stock words do not say. */
-			readonly reason?: string;
-	  };
-/**
- * The workbench's unsaved editors, for the close confirmation. `tabs` are the
- * names the tabs show and are never empty; `unknown` is a workbench whose
- * answer could not be had, which the sheet says rather than reading as clean.
- */
-export type UnsavedEditorsWire =
-	| { readonly kind: "clean" }
-	| { readonly kind: "unsaved"; readonly tabs: readonly string[] }
-	| {
-			readonly diagnostic: CloseDiagnosticWire;
-			readonly kind: "unknown";
-			/** Why, when the diagnostic's stock words do not say. */
-			readonly reason?: string;
-	  };
-export type ConfirmationPurposeWire =
-	| {
-			readonly inspection: CloseInspectionWire;
-			readonly kind: "workspace_close";
-			/** What Confirm does to the worktree folder. */
-			readonly worktree: "keep" | "remove" | "remove-anyway";
-	  }
-	/**
-	 * Stopping this Agent. The subject is *in* the purpose, not beside it: a
-	 * question that cannot say what it is about is a question that can be
-	 * answered about the wrong thing.
-	 */
-	| {
-			readonly agentId: string;
-			readonly kind: "agent_stop";
-	  }
-	/**
-	 * Carrying this Agent on in `presentation`, which stops it once the new
-	 * one runs: asked when it is not idle, as a stop is.
-	 */
-	| {
-			readonly agentId: string;
-			readonly kind: "agent_continue";
-			readonly presentation: AgentPresentationWire;
-	  }
-	/**
-	 * Starting this GUI Agent's CLI again on its session, which stops the one
-	 * running: asked when it is not idle, as a stop is.
-	 */
-	| { readonly agentId: string; readonly kind: "agent_restart" };
-export type ContextWire =
-	| { readonly kind: "workspace"; readonly workspaceId: string }
-	| { readonly agentId: string; readonly kind: "agent" }
-	/** The Orchestrator row, above Scratch. */
-	| { readonly kind: "orchestrator" };
-export type EditorHostWire =
-	| { readonly status: "starting" }
-	| { readonly status: "ready" }
-	| {
-			readonly detail?: string | null;
-			readonly status: "failed";
-			readonly summary: string;
-	  };
-export type ReplayEventKindWire =
-	| "snapshot"
-	| "noop"
-	| "error"
-	| "operation_completed";
-export interface ReplayEventWire {
-	readonly kind: ReplayEventKindWire;
-	readonly sequence: number;
-}
-export interface ReplayWire {
-	readonly cursor: number;
-	readonly events: readonly ReplayEventWire[];
-	readonly historyGap: boolean;
-	readonly snapshot: AppSnapshotWire;
-}
-export type RuntimeHealthWire =
-	| "starting"
-	| "healthy"
-	| "degraded"
-	| "unavailable"
-	| "failed";
-export interface SelectionWire {
-	readonly context: ContextWire;
-}
-export interface SidebarWire {
-	readonly width: number;
-	/**
-	 * Whether the Sidebar is shown as its icon rail.
-	 *
-	 * Not "hidden": a Sidebar with nothing in its place would take away the one
-	 * thing that says what is open and which Agent wants you, and would leave
-	 * the window's traffic lights sitting on a workbench. Collapsed, it keeps
-	 * the same rows in the same order reduced to their glyph column, and the
-	 * width it keeps is the one the lights need anyway.
-	 *
-	 * It is beside `width` because it is the same kind of fact — where the
-	 * Sidebar's trailing edge is — and the two are restored together.
-	 */
-	readonly collapsed: boolean;
-}
-export interface TerminalPaletteWire {
-	readonly ansi: readonly string[];
-	readonly background: string;
-	readonly cursor: string;
-	readonly cursorText: string;
-	readonly foreground: string;
-	readonly selectionBackground: string;
-	/**
-	 * Absent when the theme leaves the selection's foreground unset: a
-	 * selected cell keeps its own colour.
-	 */
-	readonly selectionForeground: string | undefined;
-}
 export interface TerminalThemeWire {
 	readonly dark: TerminalPaletteWire;
 	readonly light: TerminalPaletteWire;
 }
-/**
- * A Workspace's availability, as the model states it.
- *
- * The union crosses whole. It used to be a tag with an optional
- * `stateDiagnostic` beside it, which made `{ available, cleanup_failed }` and
- * a `closing-failed` with no reason both writable — invalid states the model
- * had made unrepresentable, representable again one function call later.
- *
- * It says nothing about a close. That is `WorkspaceCloseWire`, beside it,
- * because a folder that has gone missing and a close that stopped are two
- * facts and either used to overwrite the other.
- */
-export type WorkspaceStateWire =
-	| { readonly kind: "available" }
-	| { readonly kind: "unavailable"; readonly reason: CloseDiagnosticWire };
+/** Whether a Workspace's folder is there, and why not, or that it is not open. */
+export const WORKSPACE_STATE_FIELDS = {
+	kind: true,
+	reason: true,
+	detail: true,
+	step: true,
+} as const satisfies SentFields<ModelWorkspace["state"]>;
+export type WorkspaceStateWire = Sent<
+	ModelWorkspace["state"],
+	typeof WORKSPACE_STATE_FIELDS
+>;
 
-/** The steps a close is made of, in order. Mirrors `CloseStep`. */
-export type CloseStepWire =
-	| "editor"
-	| "agents"
-	| "terminal"
-	| "view"
-	| "worktree"
-	| "state";
+/** What the close of a Workspace or an Agent has to say, so its row can say it. */
+export const CLOSE_FIELDS = {
+	kind: true,
+	step: true,
+	diagnostic: true,
+	detail: true,
+} as const satisfies SentFields<Close>;
+export type CloseWire = Sent<Close, typeof CLOSE_FIELDS>;
 
-/**
- * What a Workspace's close has to say, so the row can say it.
- *
- * There is no progress in it, because there is no resumable midpoint: a close
- * is a fixed sequence of idempotent steps, and one that stopped is repeated
- * from the start next time. What a failure leaves behind is which step stopped
- * and why — the sentence a person reads.
- */
-export type WorkspaceCloseWire =
-	| { readonly kind: "idle" }
-	| { readonly kind: "running" }
-	| {
-			readonly kind: "failed";
-			readonly step: CloseStepWire;
-			readonly diagnostic: CloseDiagnosticWire;
-			/**
-			 * What the tool that refused actually said — git's last line, an
-			 * errno. The diagnostic names the kind of failure and this names
-			 * *this* failure; without it every `git worktree remove` refusal
-			 * read "A cleanup step did not finish" and the one sentence that
-			 * said what to do about it never left main.
-			 */
-			readonly detail?: string;
-	  };
-/**
- * Where a Workspace's folder is, as the page is told it.
- *
- * The page needs it to say which host a row is on. Nothing else branches on
- * it any more: git, worktrees, terminals and Agents all run on the Workspace's
- * own machine, so a surface either shows what it has or shows the failure that
- * names the host — there is no third thing for the page to decide.
- */
-export type WorkspaceLocationWire =
-	| { readonly kind: "local" }
-	| { readonly kind: "ssh"; readonly host: string };
-
-/** What a Workspace's Agents may do with its terminals (`WorkspaceWire.agentAccess`). */
-export interface AgentAccessWire {
-	readonly terminal: "off" | "text" | "full";
-}
-
-/** One of an Agent's browser grants (`model/browserAccess.ts`). */
-export type BrowserGrantWire =
-	| "full_session"
-	| "private"
-	| "send_files"
-	| "receive_files"
-	| "fill_logins";
-
-/** One of an Agent's grants: the browser's, or one beside them (`model/browserAccess.ts`). */
-export type AgentGrantWire = BrowserGrantWire | "secrets_for_programs";
+/** What a page is sent of an Agent, as the snapshot has it. */
+export const AGENT_FIELDS = {
+	id: true,
+	workspaceId: true,
+	profile: { id: true, kind: true, chosenModel: true },
+	presentation: true,
+	name: true,
+	named: true,
+	meta: true,
+	parent: true,
+	managed: true,
+	ordinal: true,
+	close: CLOSE_FIELDS,
+	activity: true,
+	asleep: true,
+	standing: { at: true },
+	loop: true,
+	goal: true,
+	undelivered: true,
+	draftEnds: true,
+	automaticActions: true,
+	failure: AGENT_FAILURE_FIELDS,
+	launch: AGENT_LAUNCH_FIELDS,
+} as const satisfies SentFields<ModelAgent>;
 
 /**
- * One access changed by the person (`AgentsBridge.setAgentAccess`): the
- * Workspace's terminals, or one browser grant of one of its Agents.
+ * Where a Workspace's folder is: which host a row is on. The path is
+ * `WorkspaceWire.root`, so it is not said twice.
  */
-export type AgentAccessChangeWire =
-	| { readonly terminal: AgentAccessWire["terminal"] }
-	| {
-			readonly agentId: string;
-			readonly grant: AgentGrantWire;
-			readonly on: boolean;
-	  };
+export const WORKSPACE_LOCATION_FIELDS = {
+	kind: true,
+	host: true,
+} as const satisfies SentFields<WorkspaceLocation>;
+export type WorkspaceLocationWire = Sent<
+	WorkspaceLocation,
+	typeof WORKSPACE_LOCATION_FIELDS
+>;
 
-export interface WorkspaceWire {
+export interface WorkspaceWire
+	extends Sent<
+		ModelWorkspace,
+		Record<
+			"id" | "label" | "root" | "key" | "canCreateAgent" | "terminalEnded",
+			true
+		> & {
+			readonly location: typeof WORKSPACE_LOCATION_FIELDS;
+			readonly state: typeof WORKSPACE_STATE_FIELDS;
+			readonly close: typeof CLOSE_FIELDS;
+		}
+	> {
 	readonly agents: readonly AgentWire[];
-	readonly canCreateAgent: boolean;
-	readonly id: string;
-	readonly label: string;
-	readonly location: WorkspaceLocationWire;
-	/** The folder's path, whichever machine it is on. */
-	readonly root: string;
 	/**
 	 * The same folder, written the way a person writes it: `~/projects/widget`.
 	 *
@@ -1388,20 +736,21 @@ export interface WorkspaceWire {
 	 */
 	readonly displayRoot: string;
 	/**
-	 * What the Workspace's Agents may do with its terminals
-	 * (`model/terminalModes.ts`): the fact main keeps
-	 * (`TerminalAccessStore`), added to every snapshot a page is handed
-	 * (`AppController.projected`). Absent only in a snapshot that did not
+	 * What each of the Workspace's panes' terminal lets Agents do with it
+	 * (`model/terminalAccess.ts`), by pane id: the fact main keeps (its
+	 * `GrantStore` of terminals), added to every snapshot a page is handed
+	 * (`Projection`). Absent only in a snapshot that did not
 	 * come through main (a test's). Each Agent's grants are its own
 	 * (`AgentWire.grants`).
 	 */
-	readonly agentAccess?: AgentAccessWire;
+	readonly terminalAccess?: Readonly<Record<string, HeldGrants<TerminalGrant>>>;
 	/**
-	 * What makes this Workspace this one: the path for a local folder, and the
-	 * host and path together for a remote one. Two hosts' `/src/api` are two
-	 * rows, and only this tells them apart.
+	 * Its machine does not answer (`Runtime.silence`): since when, and what
+	 * DevHub does about it. Added as `terminalAccess` is. What is drawn from
+	 * the machine is not current while this is here, and says so where it
+	 * stands. Absent: it answers, or it is this computer.
 	 */
-	readonly key: string;
+	readonly silence?: MachineSilence;
 	/**
 	 * The rows this one is grouped with: a repository and its worktrees share
 	 * one, and everything else is a group of one.
@@ -1414,15 +763,12 @@ export interface WorkspaceWire {
 	 * a second answer waiting to disagree with the order on screen.
 	 */
 	readonly groupKey: string;
-	readonly selectedPath: string;
-	readonly state: WorkspaceStateWire;
-	readonly close: WorkspaceCloseWire;
 	/**
 	 * The Agent last selected in this workspace, if it is still running.
 	 *
 	 * What `Cmd+Q Cmd+J` comes back to. See `AppModel.lastAgentIn`.
 	 */
-	readonly lastAgentId?: string;
+	readonly lastAgentId?: AgentId;
 	/**
 	 * Under the orchestrator's management (`Workspace.managed`, the same flag
 	 * as `AgentWire.managed`), so the Sidebar draws it under the Orchestrator
@@ -1442,16 +788,16 @@ export interface WorkspaceWire {
 	 */
 	readonly pinned?: true;
 	/**
-	 * Its terminal is gone without its programs being seen to end, and why
-	 * (`Workspace.terminalEnded`); present only while it has no layout.
-	 */
-	readonly terminalEnded?: string;
-	/**
 	 * What each of its terminal panes is called, by id (`model/pageLabel.ts`):
 	 * main's, from the PTY server, for a pane never drawn as for one on
 	 * screen. Absent while it has none.
 	 */
 	readonly terminalLabels?: Readonly<Record<string, string>>;
+	/**
+	 * What its panes' pages that are drawn as other than their kind are drawn
+	 * as (the file tree), by id. Absent while there is none.
+	 */
+	readonly pageLooks?: Readonly<Record<string, PageLook>>;
 	/**
 	 * The pages its Agents are acting on in their turns, by kind and id
 	 * (`pageTouchKey`): the Agent's id. The tab and the panes showing one
@@ -1468,320 +814,90 @@ export interface WorkspaceWire {
 }
 
 /** See `WorkspaceWire.terminals` and `model/terminalActivity.ts`. */
-export interface TerminalActivityWire {
-	readonly status: AgentStatusWire;
-	readonly unread?: AgentStatusWire;
+export interface TerminalActivityWire
+	extends Sent<TerminalActivity, Record<"status", true>> {
+	readonly unread?: AgentStatus;
 }
 
-export type SnapshotReadiness = AppReadiness;
-export type NavigationContext = ContextWire;
-export type SelectionSnapshot = SelectionWire;
-export type SurfaceLayout = LayoutWire;
-export type AgentStatus = AgentStatusWire;
-export type RuntimeHealth = RuntimeHealthWire;
-export type AgentControlState = AgentControlStateWire;
-export type WorkspaceState = WorkspaceStateWire;
-export type WorkspaceSnapshot = WorkspaceWire;
+/** A Workspace's container (`docs/container-workspaces.md`). */
+export const CONTAINER_FIELDS = {
+	ref: {
+		by: true,
+		name: true,
+		project: true,
+		service: true,
+		configFile: true,
+	},
+	user: true,
+	startedId: true,
+} as const satisfies SentFields<ContainerAttachment>;
+export type ContainerAttachmentWire = Sent<
+	ContainerAttachment,
+	typeof CONTAINER_FIELDS
+>;
 
-/** `ContainerRef` on the wire: the same three ways to name a container. */
-export type ContainerRefWire =
-	| { readonly by: "name"; readonly name: string }
-	| {
-			readonly by: "compose";
-			readonly project: string;
-			readonly service: string;
-	  }
-	| { readonly by: "devcontainer"; readonly configFile: string };
-
-/** `ContainerAttachment` on the wire (`docs/container-workspaces.md`). */
-export interface ContainerAttachmentWire {
-	readonly ref: ContainerRefWire;
-	readonly user?: string;
-	readonly startedId?: string;
-}
-/** A Claude conversation's prompt cache. See `PromptCache` in `model/conversation.ts`. */
-export interface PromptCacheWire {
-	readonly ttlSeconds: number;
-	readonly ttlKnown: boolean;
-	/** When it goes cold, ms since the epoch; absent when it is already cold. */
-	readonly expiresAt: number | undefined;
-	readonly hitRatio: number | undefined;
-	readonly requests: number;
-	readonly misses: number;
-	readonly recacheTokens: number | undefined;
-	/** When DevHub will auto-compact before it goes cold; absent when it will not. */
-	readonly autoCompactAt?: number | undefined;
-}
-
-export type AgentSnapshot = AgentWire;
-export type SidebarSnapshot = SidebarWire;
-export type AppSnapshot = AppSnapshotWire;
-export type AppIntent = AppIntentWire;
-export type AppOutcome = AppOutcomeWire;
-export type AppError = AppErrorWire;
-export type AppErrorCode = AppErrorCodeWire;
-export type AppAppearance = AppAppearanceWire;
-export type AppEventCursor = ReplayWire;
-export type AgentProfile = AgentProfileWire;
-export type AgentProfiles = AgentProfilesWire;
 export type AppLoadState =
 	| { readonly status: "loading" }
-	| { readonly status: "ready"; readonly snapshot: AppSnapshot };
+	| { readonly status: "ready"; readonly snapshot: AppSnapshotWire };
 
-export function contextKey(context: NavigationContext): string {
-	switch (context.kind) {
-		case "workspace":
-			return `workspace:${context.workspaceId}`;
-		case "agent":
-			return `agent:${context.agentId}`;
-		case "orchestrator":
-			return "orchestrator";
-	}
-}
-export function isContextSelected(
-	selected: NavigationContext,
-	candidate: NavigationContext,
-): boolean {
-	return contextKey(selected) === contextKey(candidate);
-}
-export function workspaceById(
-	snapshot: AppSnapshot,
-	workspaceId: string,
-): WorkspaceSnapshot | undefined {
-	return snapshot.workspaces.find((workspace) => workspace.id === workspaceId);
-}
 /**
- * The Workspaces in the order the Sidebar lists them: Scratch first, as entry
- * 1, then every other Workspace in the snapshot's order.
- *
- * The one statement of "Scratch is entry 1", shared by the page that draws
- * the rows and the chord layer that counts them, so a digit and the row it
- * names cannot come to disagree. A snapshot whose Scratch is not among its
- * Workspaces is a broken snapshot, and it throws.
+ * One question of DevHub's about a secret, as a page draws it
+ * (`main/secrets/credentials.ts`, `CredentialQuestion`): its words are
+ * DevHub's, and the answers are its rows.
  */
-export function sidebarWorkspaces<
-	W extends {
-		readonly id: string;
-		readonly managed?: boolean | undefined;
-		readonly pinned?: boolean | undefined;
-		readonly agents?:
-			| readonly {
-					readonly managed?: boolean | undefined;
-					readonly direct?: boolean | undefined;
-			  }[]
-			| undefined;
-	},
->(snapshot: {
-	readonly workspaces: readonly W[];
-	readonly scratchWorkspaceId: string;
-	readonly orchestratorWorkspaceId?: string | undefined;
-}): {
-	readonly scratch: W;
-	/** The Orchestrator row's Workspace, drawn as that row, above Scratch. */
-	readonly orchestrator: W | undefined;
+export interface CredentialQuestionWire {
+	readonly id: string;
+	readonly title: string;
+	readonly question: string;
+	readonly rows: readonly QuestionAnswerWire[];
 	/**
-	 * The Workspaces the orchestrator manages (`managed`), in the
-	 * order they arrive in: drawn under the Orchestrator row, in their lanes
-	 * (`orchestratorLanes.ts`), with their managed agents.
+	 * What the person types with the row whose word is `row`: the field's
+	 * name, and the checkbox that keeps what was typed, when offered.
+	 * Masked as typed; the other rows take nothing typed.
 	 */
-	readonly managed: readonly W[];
-	/**
-	 * The person's: the rows below Scratch, and what the digits count. Only
-	 * a Workspace the person opened (`pinned`: prefix `f` or `i`, or
-	 * `devhub --tell` from their side) is one; one
-	 * the orchestrator opened by itself is not listed, though it exists and
-	 * works. A Workspace holding an agent of the person's own is among them
-	 * too, with those agents (`holdsOwnAgents`); a managed one is then one
-	 * Workspace drawn in both places, each with its own agents.
-	 */
-	readonly rows: readonly W[];
-} {
-	const scratch = snapshot.workspaces.find(
-		(workspace) => workspace.id === snapshot.scratchWorkspaceId,
-	);
-	if (scratch === undefined) {
-		throw new Error(
-			`Scratch ${snapshot.scratchWorkspaceId} is not one of the snapshot's workspaces`,
-		);
-	}
-	const orchestrator =
-		snapshot.orchestratorWorkspaceId === undefined
-			? undefined
-			: snapshot.workspaces.find(
-					(workspace) =>
-						workspace.id === snapshot.orchestratorWorkspaceId &&
-						workspace !== scratch,
-				);
-	const rest = snapshot.workspaces.filter(
-		(workspace) => workspace !== scratch && workspace !== orchestrator,
-	);
-	return {
-		scratch,
-		orchestrator,
-		managed: rest.filter((workspace) => workspace.managed === true),
-		rows: rest.filter(
-			(workspace) => workspace.pinned === true || holdsOwnAgents(workspace),
-		),
+	readonly input?: {
+		readonly row: string;
+		readonly label: string;
+		readonly remember?: string;
 	};
 }
 
-/**
- * Whether the Sidebar draws `agent` under the Orchestrator row, as the
- * orchestrator's work, rather than among the person's rows. Managed, and the
- * person not in direct talk with it: one they are talking with themselves
- * is one they are looking at, so it stands among their rows, with their
- * treatment (unread marks), until direct talk ends. The one rule every
- * reader of the two sections uses, so the rows drawn and the order walked
- * cannot disagree.
- */
-export function orchestratorsAgent(agent: {
-	readonly managed?: boolean | undefined;
-	readonly direct?: boolean | undefined;
-}): boolean {
-	return agent.managed === true && agent.direct !== true;
-}
+/** The model as main projects it. How a page asks for a change is `INTENT_CALLS`. */
+export const PROJECTION_CALLS = family("projection", {
+	onSnapshot: state<AppSnapshotWire>({ phone: "hears", aside: "revision" }),
+	/** The window's alone: a phone has no tooltips. */
+	onPromptCaches: state<PromptCachesWire>(),
+});
 
 /**
- * Whether `agent`, in `workspace`, is the orchestrator's own: the
- * orchestrator agent and the helpers in its Workspace (its forks, its leader
- * turns), or one it manages (`orchestratorsAgent`) — what the Orchestrator
- * row is and draws under it (`orchestratorItems`). What the person is told
- * of them is the escalations they raise, never their turns
- * (`main/shell/agentNotifications.ts`).
+ * How the window's document asks for a change: an intent, answered with the
+ * snapshot it left. The window's alone, for where its keyboard goes next is
+ * part of it.
  */
-export function orchestratorOwns(
-	snapshot: { readonly orchestratorWorkspaceId?: string | undefined },
-	workspace: { readonly id: string },
-	agent: {
-		readonly managed?: boolean | undefined;
-		readonly direct?: boolean | undefined;
+export const INTENT_CALLS = family(
+	"intent",
+	{
+		dispatch: call<(intent: AppIntentWire) => AppOutcomeWire, [PageIntent]>({
+			heard: takes(["intent", pageIntent]),
+		}),
 	},
-): boolean {
-	return (
-		(snapshot.orchestratorWorkspaceId !== undefined &&
-			workspace.id === snapshot.orchestratorWorkspaceId) ||
-		orchestratorsAgent(agent)
-	);
-}
+	"window",
+);
 
-/**
- * A Workspace with an agent of the person's own in it (one not the
- * orchestrator's, `orchestratorsAgent`): among the person's rows with
- * those agents, whoever opened it. A managed one is drawn under the
- * Orchestrator row too, with the orchestrator's agents. Being among the
- * person's rows (`sidebarWorkspaces(...).rows`) is what keeps a Workspace
- * open once its last agent has gone (`main/shell/unheldWorkspaces.ts`):
- * one here only for the person's agents — the orchestrator let go of it
- * (the done sweep's `release`), or DevHub opened it for a session it
- * resumed — is closed once they have gone.
- */
-export function holdsOwnAgents(workspace: {
-	readonly managed?: boolean | undefined;
-	readonly agents?:
-		| readonly {
-				readonly managed?: boolean | undefined;
-				readonly direct?: boolean | undefined;
-		  }[]
-		| undefined;
-}): boolean {
-	return (workspace.agents ?? []).some((agent) => !orchestratorsAgent(agent));
-}
+/** The same of a phone's page: what it asks for moves no keyboard. */
+export const PHONE_INTENT_CALLS = family("phoneIntent", {
+	dispatch: call<(intent: AppIntentWire) => AppOutcomeWire, [PageIntent]>({
+		heard: takes(["intent", pageIntent]),
+		phone: "acts",
+	}),
+});
 
-/**
- * Every Workspace in the order main walks the Sidebar: the Orchestrator
- * row's, the Workspaces under it, Scratch, then the person's rows. The one
- * list `Cmd+Q N`/`]`, the tab picker, the Task Manager and a close's landing
- * read, so none of them can leave a Workspace out.
- */
-export function sidebarOrder<W>(parts: {
-	readonly scratch: W;
-	readonly orchestrator: W | undefined;
-	readonly managed: readonly W[];
-	readonly rows: readonly W[];
-}): readonly W[] {
-	// A Workspace drawn in both places (`holdsOwnAgents`) is one Workspace,
-	// walked once: where it first stands, under the Orchestrator row.
-	return [
-		...new Set([
-			...(parts.orchestrator === undefined ? [] : [parts.orchestrator]),
-			...parts.managed,
-			parts.scratch,
-			...parts.rows,
-		]),
-	];
-}
-/**
- * One row of the Sidebar's tree: a Workspace's own row, or one of its Agents.
- * Generic over the id types so the model, whose ids are branded, and the
- * pages and chords, whose ids are plain strings, read the same list.
- */
-export type TabOf<W extends string, A extends string> =
-	| { readonly kind: "workspace"; readonly workspaceId: W }
-	| { readonly kind: "agent"; readonly agentId: A };
+/** What the person wrote in their settings about how DevHub should look. */
+export const APPEARANCE_CALLS = family("appearance", {
+	onAppearance: state<AppAppearanceWire>({ phone: "hears" }),
+});
 
-/**
- * The tab order: every row of the tree, of both kinds, each Workspace
- * followed by its Agents, over Workspaces already in the order the Sidebar
- * draws them (Scratch first — see `sidebarWorkspaces`).
- *
- * The one list `Cmd+Q N`/`P` and `]`/`[` walk and a Workspace's close lands
- * by (`AppModel.repairSelection`), so where you go next and where a close
- * puts you cannot come to disagree. An Agent's close lands by the same
- * function over its own Workspace alone, so it stays in that Workspace.
- */
-export function tabOrder<W extends string, A extends string>(
-	workspaces: readonly {
-		readonly id: W;
-		readonly agents: readonly { readonly id: A }[];
-	}[],
-): readonly TabOf<W, A>[] {
-	return workspaces.flatMap((workspace): TabOf<W, A>[] => [
-		{ kind: "workspace", workspaceId: workspace.id },
-		...workspace.agents.map(
-			(agent): TabOf<W, A> => ({ kind: "agent", agentId: agent.id }),
-		),
-	]);
-}
-
-/**
- * Where a tab stands in the tab order.
- *
- * Every tab stands on its own row — an editor on its Workspace's, an Agent on
- * its own — and nowhere else. A tab that is not in the list is a caller
- * reading a list that no longer exists, and it throws.
- */
-export function tabPosition<W extends string, A extends string>(
-	tabs: readonly TabOf<W, A>[],
-	tab: TabOf<W, A>,
-): number {
-	const at = tabs.findIndex((candidate) =>
-		candidate.kind === "workspace"
-			? tab.kind === "workspace" && tab.workspaceId === candidate.workspaceId
-			: tab.kind === "agent" && tab.agentId === candidate.agentId,
-	);
-	if (at < 0) {
-		throw new Error(`${JSON.stringify(tab)} is not a row of the tab order`);
-	}
-	return at;
-}
-export function workspaceForContext(
-	snapshot: AppSnapshot,
-	context: NavigationContext,
-): WorkspaceSnapshot | undefined {
-	if (context.kind === "workspace") {
-		return workspaceById(snapshot, context.workspaceId);
-	}
-	if (context.kind === "agent") {
-		return snapshot.workspaces.find((workspace) =>
-			workspace.agents.some((agent) => agent.id === context.agentId),
-		);
-	}
-	return undefined;
-}
-/** Keep pointer updates bounded before they cross the intent seam. */
-export function clampSidebarWidth(width: number): number {
-	return Math.max(
-		MIN_SIDEBAR_WIDTH,
-		Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)),
-	);
-}
+/** The agents Settings knows how to start, and whether discovery could say. */
+export const AGENT_PROFILE_CALLS = family("agentProfiles", {
+	onAgentProfiles: state<AgentProfilesWire>({ phone: "hears" }),
+});

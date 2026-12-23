@@ -14,30 +14,53 @@
  * drive it with the keyboard and the rows rather than with a form's buttons.
  */
 
+import type { GitHubLogin } from "../../../model/github";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
+import { SheetLeave } from "../../picker/sheetLeave";
 import { CloneProjectSheet } from "./ProjectSheets";
-import type { GitHubLoginWire } from "../../../ipc/contract";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-const SIGNED_IN: GitHubLoginWire = { kind: "login", login: "octocat" };
+const SIGNED_IN: GitHubLogin = { kind: "login", login: "octocat" };
 
-function mount(login: GitHubLoginWire = SIGNED_IN, initialQuery?: string) {
+function mount(
+  login: GitHubLogin = SIGNED_IN,
+  initialQuery?: string,
+  left?: () => void,
+  unanswered?: string,
+) {
   const cloneProject = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     cloneProject,
-    cloneParentDirectories: vi.fn().mockResolvedValue(["/projects"]),
+    cloneParentDirectories: vi.fn().mockResolvedValue({
+      folders: ["/projects"],
+      unanswered:
+        unanswered === undefined
+          ? undefined
+          : { message: "for an Agent", shown: unanswered },
+    }),
     githubLogin: vi.fn().mockResolvedValue(login),
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pickerCandidates: undefined,
+    pickerBusy: undefined,
+    pickerSourceCount: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
-      <CloneProjectSheet initialQuery={initialQuery} onDismiss={vi.fn()} />
+      <SheetLeave.Provider value={left}>
+        <CloneProjectSheet initialQuery={initialQuery} onDismiss={vi.fn()} />
+      </SheetLeave.Provider>
     </PickerContext.Provider>,
   );
   return { cloneProject };
@@ -65,6 +88,16 @@ async function takeCloneRow(preview: RegExp) {
 async function cloneInto() {
   fireEvent.click(await screen.findByRole("option", { name: /^\/projects/u }));
 }
+
+describe("the clone sheet's folders", () => {
+  it("has the source that did not answer said under them", async () => {
+    const unanswered =
+      "答えなかったソースがあるため、足りないものがあるかもしれません。「repos」: ghq を実行できません（コマンドが見つかりません）。設定の「ワークスペースのソース」を確かめてください。";
+    mount(SIGNED_IN, "devhub", undefined, unanswered);
+    await takeCloneRow(/https:\/\/github\.com\/octocat\/devhub\.git を/u);
+    expect(await screen.findByText(unanswered)).toBeInTheDocument();
+  });
+});
 
 describe("the clone sheet reading what was typed", () => {
   it("takes a bare name as this person's own repository", async () => {
@@ -155,6 +188,23 @@ describe("the clone sheet reading what was typed", () => {
     expect(
       await screen.findByRole("textbox", { name: "プロジェクトをクローン" }),
     ).toHaveValue("example/widget");
+  });
+
+  it("is left by Escape while it clones, and does not go back to the repository", async () => {
+    const left = vi.fn();
+    const { cloneProject } = mount(SIGNED_IN, undefined, left);
+    cloneProject.mockReturnValue(new Promise(() => undefined));
+    await type("example/widget");
+    await takeCloneRow(/https:.* としてクローン/u);
+    await cloneInto();
+    expect(cloneProject).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("textbox", { name: "プロジェクトをクローン" }),
+    ).toBeNull();
   });
 
   it("offers no way to clone what it cannot read, and says why", async () => {

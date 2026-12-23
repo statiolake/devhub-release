@@ -33,6 +33,7 @@
  * one pair find it once; a pair overlapping another one found fails there).
  */
 
+import { wholeLines } from "../lineSpans";
 import type {
   AfterEdits,
   ChangeContext,
@@ -40,20 +41,27 @@ import type {
   EditRef,
   OperatorTarget,
   Pos,
-  Range,
   TextObjectContext,
   TypedRange,
 } from "../context";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
-import type { CharCount, TextObjectSpec } from "../registry";
-import { defineAction, defineOperator, defineState } from "../registry";
+import {
+  type ActionMode,
+  type CharCount,
+  type TextObjectSpec,
+  defineAction,
+  defineOperator,
+  defineState,
+} from "../registry";
 import { angle, brace, bracket, paren } from "../textObjects/bracket";
 import { paragraph } from "../textObjects/paragraph";
 import { backtick, doubleQuote, singleQuote } from "../textObjects/quote";
 import { sentenceObject } from "../textObjects/sentence";
 import { tag } from "../textObjects/tag";
 import { bigWord, word } from "../textObjects/word";
-import { comparePos } from "../types";
+import { comparePos, range } from "../types";
+import { indentOf } from "../text";
+import { firstNonBlankOf } from "../targets";
 
 // ---- the characters ---------------------------------------------------------------
 
@@ -170,7 +178,7 @@ interface Indent {
   readonly expandtab: boolean;
 }
 
-function indentOf(ctx: ChangeContext): Indent {
+function indentSettings(ctx: ChangeContext): Indent {
   return {
     tabstop: ctx.option(tabstop),
     shiftwidth: ctx.option(shiftwidth),
@@ -254,17 +262,6 @@ function wrap(
 
 // ---- surrounding ------------------------------------------------------------------
 
-const leadingBlanks = (s: string) => /^[ \t]*/u.exec(s)?.[0] ?? "";
-
-function lineRange(ctx: ChangeContext, start: number, end: number): Range {
-  return {
-    startLineNumber: start,
-    startColumn: 1,
-    endLineNumber: end,
-    endColumn: ctx.buffer.getLineMaxColumn(end),
-  };
-}
-
 /** The cursor goes to the start of where `ref`'s text is now. */
 function toStartOf(ref: EditRef) {
   return (after: AfterEdits): Pos => {
@@ -286,7 +283,7 @@ function surroundTarget(
   special: boolean,
   trim: boolean,
 ): void {
-  const indent = indentOf(ctx);
+  const indent = indentSettings(ctx);
   const buffer = ctx.buffer;
   let first: EditRef;
   if (target.type === "block") {
@@ -298,11 +295,11 @@ function surroundTarget(
     );
     first = refs[0];
   } else if (target.type === "line") {
-    const range = lineRange(ctx, target.startLine, target.endLine);
+    const range = wholeLines(ctx.buffer, target.startLine, target.endLine);
     const text = buffer.getValueInRange(range);
     first = ctx.edit(
       range,
-      wrap(text, d, "line", special, leadingBlanks(text), indent),
+      wrap(text, d, "line", special, indentOf(text), indent),
     );
   } else {
     let text = buffer.getValueInRange(target.range);
@@ -314,7 +311,7 @@ function surroundTarget(
         text = text.slice(0, m.index);
       }
     }
-    const initspaces = leadingBlanks(
+    const initspaces = indentOf(
       buffer.getLineContent(target.range.startLineNumber),
     );
     first = ctx.edit(
@@ -330,12 +327,12 @@ function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
   const buffer = ctx.buffer;
   const startText = buffer.getLineContent(start);
   const lastText = buffer.getLineContent(last);
-  const firstNonBlank = leadingBlanks(startText).length;
+  const firstNonBlank = indentOf(startText).length;
   const lastNonBlank = lastText.replace(/[ \t]+$/u, "").length;
   if (startText.trim() === "" && last === start) {
     return {
       type: "char",
-      range: lineRange(ctx, start, start),
+      range: wholeLines(ctx.buffer, start, start),
     };
   }
   return {
@@ -352,7 +349,7 @@ function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
 function surroundOperator(
   id: string,
   keys: string[],
-  modes: ("normal" | "visual")[],
+  modes: ActionMode[],
   special: (target: OperatorTarget) => boolean,
 ) {
   return defineOperator({
@@ -433,15 +430,6 @@ const pos = (lineNumber: number, column: number): Pos => ({
   lineNumber,
   column,
 });
-
-function rangeBetween(a: Pos, b: Pos): Range {
-  return {
-    startLineNumber: a.lineNumber,
-    startColumn: a.column,
-    endLineNumber: b.lineNumber,
-    endColumn: b.column,
-  };
-}
 
 /** A text object's range at `cursor`, run as after an operator. */
 function object(
@@ -572,7 +560,7 @@ function findPair(
   const t = target.char;
   const cur = cursor.head;
   const buffer = ctx.buffer;
-  const textOf = (a: Pos, b: Pos) => buffer.getValueInRange(rangeBetween(a, b));
+  const textOf = (a: Pos, b: Pos) => buffer.getValueInRange(range(a, b));
   if (OBJECTS[t]) {
     const range = object(ctx, OBJECTS[t], cursor, n, "inner");
     return range && { object: range };
@@ -731,17 +719,14 @@ export const deleteSurround = defineAction({
           );
         }
       }
-      const ref = ctx.edit(rangeBetween(start, end), text);
+      const ref = ctx.edit(range(start, end), text);
       // What was inside starts on the next line: the cursor goes there.
       const nextLine = text.startsWith("\n");
       ctx.placeCursor(cursor, (after) => {
         const r = after.rangeOf(ref);
         if (!nextLine) return pos(r.startLineNumber, r.startColumn);
         const line = r.startLineNumber + 1;
-        return pos(
-          line,
-          leadingBlanks(after.buffer.getLineContent(line)).length + 1,
-        );
+        return firstNonBlankOf(after.buffer, line);
       });
     }
     if (pairs.length > 0) ctx.set(lastRemoved, pairs[0].found.removed);
@@ -780,7 +765,7 @@ function changeSurroundAction(
         for (const { object: o, cursor } of objects)
           surroundTarget(ctx, o, cursor, d, special, false);
       }
-      const indent = indentOf(ctx);
+      const indent = indentSettings(ctx);
       for (const { found, cursor } of pairs) {
         const d = delimiters(replacement, found.removed);
         if (!d) {
@@ -799,11 +784,11 @@ function changeSurroundAction(
               extraspace: "",
             }
           : d;
-        const initspaces = leadingBlanks(
+        const initspaces = indentOf(
           ctx.buffer.getLineContent(found.start.lineNumber),
         );
         const ref = ctx.edit(
-          rangeBetween(found.start, found.end),
+          range(found.start, found.end),
           wrap(k, dd, "char", special, initspaces, indent),
         );
         ctx.placeCursor(cursor, toStartOf(ref));

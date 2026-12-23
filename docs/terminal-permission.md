@@ -1,66 +1,148 @@
-# What Agents may do with a Workspace's terminals
+# What Agents may do with a terminal
 
-One **terminal access** per Workspace says what anyone but the person — an
-Agent, a `devhub` run outside DevHub — may write to its terminals, and the
-one fact the pane gate reads (`PaneService.mayAct`,
-`main/pane/paneService.ts`). `model/terminalModes.ts` holds the three, their
-words and what each does; the status bar, the phone's sheet, Settings,
-`devhub --tell terminal-access`, `pane list` and the Agents' refusal say
-them from it.
+Each **terminal** carries what anyone but the person — an Agent, a `devhub`
+run outside DevHub — may do with it, as **grants** of the one grant list
+(`model/grants.ts`, the group ターミナル): the list, words, store,
+status item and Settings group an Agent's browser grants use
+(`docs/browser.md`, "What an Agent may do"), with the terminal as the
+holder (`docs/decisions/layout.md`, record 2). What each grant lets
+through is one rule, `terminalVerdict` in `model/terminalAccess.ts`, which
+the pane gate reads (`PaneRights`, `main/pane/paneRights.ts`); the
+status bar, Settings, `pane access`, `pane list` and the refusals say the
+grants from the list.
 
-| Access          | Agents may                                                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Off**         | write nothing: no text, no key, no command, no new terminal given a command. Refused at once, nobody asked; no grant and no answer lets it                                                                         |
-| **Text only**   | type text and press keys that only edit or move; anything that runs (Return, a control or Alt key, a function key, a paste with a newline, `term run`, `pane split\|tab new -- CMD`) asks the person first (below) |
-| **Full access** | type and run without asking, Return included                                                                                                                                                                       |
+| Grant                          | Anyone but the person may                                                                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **画面を読む** (`read`)        | read what the terminal shows: `term capture`, `term wait` (which returns what it matched and watches the screen)                                                                                                   |
+| **文字を打つ** (`type`)        | type text and press keys that only edit or move; anything that runs (Return, a control or Alt key, a function key, a paste with a newline, `term run`, `pane split\|tab new -- CMD`) asks the person first (below) |
+| **確かめずに実行する** (`run`) | type and run without the question, Return included                                                                                                                                                                 |
 
-Arranging, stopping and closing panes is apart from it: an Agent does those
-in its own panes and in those the person let it have, and asks in the
-others (`docs/decisions/layout.md`, "Who may do what").
+They are independent checks, not a ladder:
 
-**Text only is the default** (`[terminal] agent_access = "text"`): it is
-what DevHub did before there was a choice (statiolake/project-items#272's
-gate), so nothing an Agent did stops working, and nothing runs without the
-person's word. Off would break every Agent that uses a terminal; Full access
-gives up the guard #272 added after an Agent's `term run` ran a command
-nobody had allowed. A Workspace starts with the setting's value — a new one,
-and every one whenever DevHub starts — and the person changes its own for
-this run.
+- **Without 文字を打つ nothing is written**: no text, no key, no command.
+  Refused at once, nobody asked; no answer and no pane let to the caller
+  lets it, its own pane included. 確かめずに実行する only takes the
+  question away, so alone it lets nothing through.
+- **Without 画面を読む the screen is not read**, so what the terminal
+  prints (a token, an `env`) does not reach an Agent's model. A caller
+  still reads its own panes and those the person let it have (`pane
+share`, 「このペーン」): their output is what it ran or was handed. A
+  `term wait` looks again each time, so the grant taken away ends it.
+- 文字を打つ without 画面を読む is a terminal an Agent writes to and
+  cannot look at; 画面を読む alone, one it looks at and writes nothing to.
 
-## Text only: the question
+`pane list` and `pane access` (with no flag) are never refused: they show
+the tree (each pane's command, title and folder, not its screen) and each
+terminal's grants, for an Agent to read before it tries. Like the rest of
+the gate, this guards against a mistake, not an adversary: the processes
+an Agent runs can still reach the terminals by other means.
 
-Running something asks the person in the window: 許可 (今回だけ), 許可
-(このペーンはこの相手に任せる) or 拒否. The CLI lists the question (`pane
-asks`) and answers it (`pane answer <id> once|pane|deny`); only the person
-answers. No answer within 90 seconds, the question closed, or the asking
-command gone, is no. A pane the person handed over — `pane share`, or
-「このペーン」 to the question — runs without asking for that caller. A
-switch to Off while the question waits makes its answer too late: nothing
-runs.
+Arranging, stopping and closing panes is apart from the grants: an Agent
+does those in its own panes and in those the person let it have, and asks
+in the others (`docs/decisions/layout.md`, "Who may do what").
 
-**Why per Workspace, not per Agent** (as the browser's grants are,
-`docs/browser.md`, "What an Agent may do"): the gate guards writes from
-anyone but the person, an Agent or a `devhub` run outside DevHub, which
-has no Agent to hold a grant; and the three are one ladder (typing, then
-running), not independent checks.
+**The person is never held to them**: they type and run anything.
 
-## Where it is changed
+## What a terminal starts with, and how long a change lasts
 
-- **The status bar**: Full access · Text only · Off, with the terminal's
-  glyph, while a terminal of the Workspace has the keys (not a browser's
-  or a conversation's: each switch stands where its surface has the keys);
-  in the browser's order, the most an Agent may do first; on the phone, in the status sheet (a swipe up
-  from the foot, or its handle).
-- **The command line** (no default key), for the current Workspace:
-  `toggle_terminal_agents` (Off, or on again at `[terminal] agent_access`,
-  Text only when that is Off too)
-  and `terminal_access_full` / `_text` / `_off`, which the status bar's
-  choices run as the line does (the phone's sheet sets its page's
-  Workspace directly: a command names no Workspace).
-- **`devhub --tell terminal-access [full|text|off] [--workspace W]`**: the
-  person's only (an Agent is refused it); no word says it.
-- **Settings** (ターミナル → エージェント) and `[terminal] agent_access`: what
-  each Workspace starts with.
+Every terminal starts at `[terminal] agent_access`, a list of the grants
+like `[browser] agent_access`:
 
-`pane list` says the access on its first line, for an Agent to read before
-it tries. The person is never held to it: they type and run anything.
+```toml
+[terminal]
+agent_access = ["read", "type"]  # the default
+```
+
+With the default an Agent reads and types, and nothing runs without the
+person's word. `[]` keeps
+Agents out of every terminal the person has not opened to them;
+`["read", "type", "run"]` gives up the question. Every terminal follows
+the setting as it is now, so a change reaches the open ones at once. A
+grant the person checks or unchecks on a terminal is that pane's alone,
+over the setting, for this run: it is kept nowhere, and the pane's other
+grants still follow the setting. The card says of each grant whose word it
+is (設定から, ここで許可, ここで外した), `pane access` says which were set
+on the terminal, and 「すべて設定に戻す」 under the card's checks, or `pane
+access <pane> --settings`, puts them all back to the setting. That can give
+what was taken there, so it is the person's as giving is.
+
+The choice ends with the terminal, whichever way it ends: its pane closed
+(from the window or by a command), its program ended, its server lost,
+its Workspace closed. A terminal that comes later, or one that comes back
+(a session left running on a host whose Workspace is opened again),
+starts from the setting. A terminal under an Editor window has not ended
+and keeps its choice.
+
+A terminal that is not made yet (`term run`, `pane split|tab new -- CMD`)
+is judged by what it would start with: refused without 文字を打つ, run
+unasked with 確かめずに実行する, asked otherwise. A terminal with no
+command is made whatever the default.
+
+The default is for a file that does not have the key. A key that is
+there and cannot be read (not a list, or a list with a name that is not
+one of the three) gives **no grants**, not the default, until it is
+rewritten: the notice names the key, says how it is written and that
+nothing is granted meanwhile. It is the rule of every `agent_access` key
+(`docs/decisions/layout.md`, record 2, "A default that cannot be read
+gives nothing").
+
+The same holds above the key. A `[terminal]` that is not a table gives no
+grants, and so does a settings file that does not read at all when DevHub
+starts (not TOML, or not readable): DevHub then runs on its defaults,
+but with no grants in any terminal, until the file is fixed and saved,
+which it reads at once. The notice for the file says so, with each such
+key and the value in force (record 2, "A permission that cannot be read
+is at its strictest"). A file that stops reading later changes nothing:
+DevHub keeps the settings it last accepted.
+
+## The question
+
+Without 確かめずに実行する, running something asks the person in the
+window: 今回だけ許可, この相手にはこのペーンをいつも許可 or 拒否. The
+CLI lists the question (`pane asks`) and answers it (`pane answer <id>
+once|pane|deny`): only the person allows, from the window or a terminal that
+only they have used (`docs/secrets.md`, "What only you give"), and any
+caller but an Agent may refuse. Closing the question is their
+no. With no answer within 90 seconds, or the asking command gone, nothing
+runs either, and the Agent is told that nobody answered, not that the
+person refused. A pane the person
+handed over — `pane share`, or 「このペーン」 to the question — runs
+without asking for that caller. 文字を打つ taken away while the question
+waits makes its answer too late: nothing runs.
+
+## Where it is seen and changed
+
+- **The terminal's page**: one item on the right of the status bar, the
+  terminal's glyph with 許可 and how many grants are on (`許可 2`), or
+  `許可なし`; which are on is its tooltip. Its card is the checked rows of
+  an Agent's grants (`CheckMenu`): one press checks or unchecks one grant
+  of that terminal, and the menu stays open. The item and the card are
+  the Agent's (`docs/browser.md`, "Where they are changed"): as short and
+  as bounded.
+- **`pane access [<pane>] [--read on|off] [--type on|off] [--run
+on|off]`**, a line of the `pane` command: with no flag it says the
+  pane's grants, to anyone; with one it sets them, the person's only (an
+  Agent is refused, with the words to ask the person in). The status
+  item runs it for its pane; the command line, for the pane with the
+  keys; `devhub --tell pane access …`, from a terminal of DevHub's that
+  only the person has used, or from any shell to turn one off.
+- **Settings**, General, 「エージェントの許可の既定」: the three grants
+  beside the Agents', marked （ターミナル）, and `[terminal] agent_access`:
+  what each terminal starts with.
+- **`pane list`** says each terminal's grants on its row (`許可: 読む・入力`)
+  and the default on its first line; its data has `agentAccess` per pane
+  and `defaultAgentAccess`.
+
+The phone has no page of a terminal, so it shows and sets none.
+
+## What an Agent is told
+
+A refusal for want of a grant names the terminal, the grant, what was not
+done, that the grants are that terminal's and the person's to set, the
+words to pass on with where the person checks it (the terminal's status
+item, the command line's `pane access`), that it asks once and neither
+retries nor reaches the terminal another way, and what to do when nobody
+can be asked (`terminalGrantRefusal`). A new terminal's names the setting
+(`newTerminalRefusal`). Every refusal for want of a grant, an Agent's
+(the browser, logins, secrets, SSH) or a terminal's, says these in this
+order: one function builds them (`grantRefusal`, `model/grants.ts`).

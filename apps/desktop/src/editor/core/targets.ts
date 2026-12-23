@@ -12,18 +12,45 @@
  *
  * Blocks are measured in screen cells (`text.ts`: tabs to the tab size,
  * wide characters two), the monospace reading; the visual block feature
- * (V2) builds its own from the view where it needs pixels.
+ * (`actions/visualBlock.ts`) builds its own from the view where it needs pixels.
  */
 
 import type { Lines } from "./buffer";
-import type { MotionType, OperatorTarget, TypedRange } from "./context";
+import type {
+  ChangeContext,
+  EditRef,
+  MotionType,
+  OperatorTarget,
+  TypedRange,
+} from "./context";
 import type { Forced } from "./parser";
-import { cellWidth, colOfVcol, nextGrapheme, vcolOf } from "./text";
-import type { Pos, Range } from "./types";
-import { comparePos, rangeEnd, rangeStart } from "./types";
+import {
+  cellWidth,
+  colOfVcol,
+  nextGrapheme,
+  previousGrapheme,
+  vcolOf,
+  indentOf,
+  firstNonBlankIndex,
+} from "./text";
+import {
+  comparePos,
+  rangeEnd,
+  rangeStart,
+  type Pos,
+  type Range,
+  type TextEdit,
+  type VisualMode,
+  range,
+  order,
+} from "./types";
 
-function order(a: Pos, b: Pos): [Pos, Pos] {
-  return comparePos(a, b) <= 0 ? [a, b] : [b, a];
+/** The place of `lineNumber`'s first non-blank (`firstNonBlankIndex`). */
+export function firstNonBlankOf(lines: Lines, lineNumber: number): Pos {
+  return {
+    lineNumber,
+    column: firstNonBlankIndex(lines.getLineContent(lineNumber)) + 1,
+  };
 }
 
 /** The position after the grapheme at `p`: past the line end it is the next line's start. */
@@ -40,20 +67,32 @@ export function afterGrapheme(lines: Lines, p: Pos): Pos {
   return p;
 }
 
-function char(start: Pos, end: Pos): TypedRange {
+/** The last line a range covers: one that ends at a line's start leaves that line out. */
+export function lastLineOf(start: Pos, end: Pos): number {
+  return end.column === 1 && end.lineNumber > start.lineNumber
+    ? end.lineNumber - 1
+    : end.lineNumber;
+}
+
+/** The last position the text `start`..`end` covers: a character, or the end of a line whose break it takes. */
+export function lastCovered(lines: Lines, start: Pos, end: Pos): Pos {
+  if (comparePos(end, start) <= 0) return start;
+  const lineNumber = lastLineOf(start, end);
+  const text = lines.getLineContent(lineNumber);
   return {
-    type: "char",
-    range: {
-      startLineNumber: start.lineNumber,
-      startColumn: start.column,
-      endLineNumber: end.lineNumber,
-      endColumn: end.column,
-    },
+    lineNumber,
+    column:
+      lineNumber < end.lineNumber
+        ? text.length + 1
+        : previousGrapheme(text, end.column - 1) + 1,
   };
 }
 
-function firstNonBlankColumn(text: string): number {
-  return (/^[ \t]*/u.exec(text)?.[0].length ?? 0) + 1;
+function char(start: Pos, end: Pos): TypedRange {
+  return {
+    type: "char",
+    range: range(start, end),
+  };
 }
 
 /** The cells the character at `p` takes on screen (one past a line's end), `end` exclusive. */
@@ -163,7 +202,11 @@ export function motionTarget(
       endLine: end.lineNumber,
     };
   }
-  if (kind === "inclusive") return char(start, afterGrapheme(lines, end));
+  if (kind === "inclusive") {
+    // An empty line has no character to take, and its end is not one.
+    const empty = lines.getLineContent(end.lineNumber) === "";
+    return char(start, empty ? end : afterGrapheme(lines, end));
+  }
   if (
     forced === undefined &&
     !noExclusiveAdjust &&
@@ -172,7 +215,7 @@ export function motionTarget(
   ) {
     const previous = end.lineNumber - 1;
     const startText = lines.getLineContent(start.lineNumber);
-    if (start.column <= firstNonBlankColumn(startText)) {
+    if (start.column <= indentOf(startText).length + 1) {
       return { type: "line", startLine: start.lineNumber, endLine: previous };
     }
     return char(start, {
@@ -188,7 +231,7 @@ export function selectionTarget(
   lines: Lines,
   anchor: Pos,
   head: Pos,
-  mode: "visual" | "visualLine" | "visualBlock",
+  mode: VisualMode,
   tabSize: number,
   toEol: boolean,
 ): TypedRange {
@@ -235,7 +278,66 @@ function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
   return lineB[0] <= lineA[1] && lineA[0] <= lineB[1];
 }
 
-function startOf(t: OperatorTarget): Pos {
+/** The first and last line a target covers (a characterwise one ending at a line's start leaves that line out). */
+export function linesOf(target: OperatorTarget): [number, number] {
+  if (target.type !== "char") return [target.startLine, target.endLine];
+  const start = rangeStart(target.range);
+  return [start.lineNumber, lastLineOf(start, rangeEnd(target.range))];
+}
+
+/**
+ * The edit that puts `put` in the place of the lines `first`..`last`, with
+ * the line breaks that go with them: no `put` removes the lines, and
+ * `last` one before `first` puts them in before `first` (after the last
+ * line: `first` one past it).
+ *
+ * The last line has no line break after it, so an edit that reaches it
+ * begins at the end of the line before; every other one is from line start
+ * to line start, and leaves what is on the lines around it alone.
+ */
+export function linesEdit(
+  lines: Lines,
+  first: number,
+  last: number,
+  put: readonly string[],
+): TextEdit {
+  const count = lines.getLineCount();
+  const endOf = (line: number) => lines.getLineContent(line).length + 1;
+  if (last < count)
+    return {
+      range: {
+        startLineNumber: first,
+        startColumn: 1,
+        endLineNumber: last + 1,
+        endColumn: 1,
+      },
+      text: put.map((line) => `${line}\n`).join(""),
+    };
+  const whole = first === 1;
+  return {
+    range: {
+      startLineNumber: whole ? 1 : first - 1,
+      startColumn: whole ? 1 : endOf(first - 1),
+      endLineNumber: count,
+      endColumn: endOf(count),
+    },
+    text: whole ? put.join("\n") : put.map((line) => `\n${line}`).join(""),
+  };
+}
+
+/** `linesEdit`, made. */
+export function editLines(
+  ctx: Pick<ChangeContext, "buffer" | "edit">,
+  first: number,
+  last: number,
+  put: readonly string[],
+): EditRef {
+  const { range, text } = linesEdit(ctx.buffer, first, last, put);
+  return ctx.edit(range, text);
+}
+
+/** Where a target's text begins (a block's: its first line's part). */
+export function startOf(t: TypedRange): Pos {
   if (t.type === "char") return rangeStart(t.range);
   if (t.type === "block") return rangeStart(t.ranges[0]);
   return { lineNumber: t.startLine, column: 1 };
@@ -263,7 +365,14 @@ function mergeBlocks(
       endColumn: Math.max(...here.map((r) => r.endColumn)),
     });
   }
-  return { ...a, startLine, endLine, ranges, toEol: a.toEol || b.toEol };
+  return {
+    ...a,
+    startLine,
+    endLine,
+    ranges,
+    start: rangeStart(ranges[0]),
+    toEol: a.toEol || b.toEol,
+  };
 }
 
 /**

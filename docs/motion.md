@@ -8,9 +8,8 @@ own design (`docs/pane-motion.md`) is these rules applied to panes.
 Motion is one part of the design language (`docs/design-language.md`); its
 durations and easings are its tokens.
 
-What the person asked for:
-
-> 全体としてちょっとずつガタガタ感というか不安感があるところがあると思う。たとえばメッセージを送信したあとアニメーションではいるのにその後（追加の要素が入って？）clsみたいにガタついたり。アニメーションの始点と終点がしっかり一致して停止しなきゃいけない。手になじむ道具であるためには不安にならない、例えばワープしないとか驚かないとか、そういう一貫した手触りがすごくだいじ
+A tool that fits the hand is never unsettling: nothing warps, nothing startles,
+and a motion's start and end are exactly where things are.
 
 ## The rules
 
@@ -55,31 +54,63 @@ What the person asked for:
 5. **Input is never delayed.** No key, click or scroll waits for a motion.
    Filter results, a typed character, a selection: drawn in the frame they
    happen. A motion is decoration over a layout that is already final.
-6. **Reduce Motion is respected.** The motion tokens take every distance
-   and scale to nothing (`tokens.css`), so arrivals only fade; glides do
-   not run; loops stop. State changes stay visible.
+6. **Reduce Motion is respected, in one place.** The end of `tokens.css` is
+   the only rule that asks for it: every distance and scale token goes to
+   nothing, so arrivals and leavings only fade, and so does
+   `--motion-travel` (1 otherwise), by which whatever travels, turns,
+   changes size or repeats with no end multiplies its time or its own
+   distance. So a thing that moves is there at once, a loop stands in its
+   resting look, and a look that turns in place (a colour, an edge, an
+   opacity) turns as ever: state changes stay visible. A new motion needs
+   no Reduce Motion rule of its own, and a sheet that writes one is refused
+   (`motionRules.test.ts`); the two that remain swap a picture that turns by
+   itself (the spinner, the caret of a growing answer) for a still one.
+   Script that moves a thing itself (a glide, a pane, a scroll) asks
+   `reducedMotion.ts` and puts it at its end; script that only waits a
+   stylesheet's motion out reads the same tokens (`motionMs`) and asks
+   nothing.
+
+7. **A thing is placed by its box, never by what motion moves.** `translate`,
+   `scale` and `rotate` belong to the arrival and the leaving, which animate
+   them: a panel centred by `translate: -50% 0` flies out of its place as it
+   leaves. Insets, margins and alignment place it (`motionRules.test.ts`).
+8. **What arrives with a motion leaves with one.** A float drawn by a
+   condition is given to `Lingers` (`shell/motion.tsx`), which keeps it, inert,
+   for its leaving. Opened again before it has left, it turns round where it is
+   and stays itself; it is not cut, and does not arrive a second time
+   (`useLeave`). What its closing gives back (the keys, Back and Forward) is
+   given at once, not after the fade. The one exception is the command line:
+   it is typed into at once, so it is there, and gone, in one frame.
+9. **What would be laid out anew on every frame is not animated.** Folding the
+   docked Sidebar is a cut: every terminal and page beside it changes width
+   with it, and would be laid out again for each frame of a glide. The floating
+   Sidebar covers what is beside it and glides.
+10. **What is already there answers where it is.** A refused key pressed again
+    while its notice is up moves that notice once (`nudge`), and adds no second
+    one.
 
 ## What may animate
 
 The tokens in `apps/desktop/src/shell/styles/tokens.css` are the only
-durations and curves:
+durations and curves, and script reads them there (`motionMs`,
+`shell/motion.tsx`):
 
-| what                                                                                      | duration                                                                            | easing                                                        | moves                                                                            |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| a response that follows a level as it moves (the dictation ring, a smart button's press)  | `--motion-instant` 80 ms                                                            | `linear`                                                      | `box-shadow`, colour                                                             |
-| hover, press, focus edge                                                                  | `--motion-fast` 120 ms                                                              | `--ease-standard`                                             | colour, `scale()` on press                                                       |
-| something arriving (an entry, a card, a notice, a line)                                   | `--motion-base` 180 ms / `--motion-slow` 240 ms                                     | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in            |
-| a popover                                                                                 | `--motion-base`                                                                     | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                                       |
-| a small control popping in (Stop, the way back to the end, a check)                       | `--motion-slower` 320 ms                                                            | `--ease-pop`                                                  | from `--motion-scale-pop`                                                        |
-| something leaving                                                                         | `--motion-exit` 140 ms                                                              | `--ease-exit`                                                 | fades, half a rise, in place                                                     |
-| a change of place (FLIP glide)                                                            | 240 ms (`GLIDE_MS`)                                                                 | `--ease-standard`                                             | `translate()` only                                                               |
-| a transcript following an entry that arrived (`followGlide.ts`)                           | 167 ms (`FOLLOW_GLIDE_MS`)                                                          | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                             |
-| a disclosure opening or closing                                                           | `--motion-slow`                                                                     | `--ease-standard`                                             | its own block size                                                               |
-| a scroll by the wheel in a terminal ("Scrolling")                                         | 120 ms (`GLIDE_MS`)                                                                 | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                                |
-| panes as their layout changes (`docs/pane-motion.md`)                                     | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                             |
-| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`)          | 240–480 ms by distance (`revealMs`)                                                 | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                                    |
-| that node's one beat on arrival                                                           | 640 ms swell, 1.2 s light                                                           | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone              |
-| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival                   | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once |
+| what                                                                                      | duration                                                          | easing                                                        | moves                                                                                                                  |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| a response that follows a level as it moves (the dictation ring, a smart button's press)  | `--motion-instant` 80 ms                                          | `linear`                                                      | `box-shadow`, colour                                                                                                   |
+| hover, press, focus edge                                                                  | `--motion-fast` 120 ms                                            | `--ease-standard`                                             | colour                                                                                                                 |
+| something arriving (an entry, a card, a notice, a line)                                   | `--motion-base` 180 ms / `--motion-slow` 240 ms                   | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in                                                  |
+| a popover                                                                                 | `--motion-base`                                                   | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                                                                             |
+| a small control popping in (Stop, the way back to the end, a check)                       | `--motion-slower` 320 ms                                          | `--ease-pop`                                                  | from `--motion-scale-pop`                                                                                              |
+| something leaving                                                                         | `--motion-exit` 140 ms                                            | `--ease-exit`                                                 | fades, half a rise, in place                                                                                           |
+| a change of place (FLIP glide)                                                            | `--motion-slow` 240 ms (`glide.ts`)                               | `--ease-standard`                                             | `translate()` only                                                                                                     |
+| a transcript following an entry that arrived (`followGlide.ts`)                           | `FOLLOW_GLIDE_MS`                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                                                                   |
+| a disclosure opening or closing                                                           | `--motion-slow`                                                   | `--ease-standard`                                             | its own block size                                                                                                     |
+| a scroll by the wheel in a terminal ("Scrolling")                                         | `GLIDE_MS`                                                        | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                                                                      |
+| panes as their layout changes (`docs/pane-motion.md`)                                     | 167 ms (zoom 250, a key's step 83, a drag 0)                      | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()`, `opacity`, a clip and the edge box ([its exceptions](pane-motion.md#what-is-not-transform-and-opacity)) |
+| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`)          | 240–480 ms by distance (`revealMs`)                               | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                                                                          |
+| that node's one beat on arrival                                                           | 640 ms swell, 1.2 s light                                         | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone                                                    |
+| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once                                       |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -108,42 +139,46 @@ A theme change is not a motion: the new colours land in one frame
 
 ## Scrolling
 
-What the person said: scrolling with the wheel caught, and looked as if
-the content were being rewritten. Two rules, on the terminal's panes:
+The rules, on the terminal's history:
 
-1. **Every wheel tick scrolls at least one line, and no pixel is lost**
-   (`shell/grid/wheelLines.ts`). A mouse notch is a few pixels on a Mac
-   (4 for a slow turn), 120 on Linux, and a trackpad's first event of a
-   swipe one or two: an event that starts a movement — the first after a
-   pause of 50 ms (`TICK_GAP_MS`), or the first the other way — is a tick,
-   and moves a whole line however small it is. Inside a movement the
-   pixels add up and every whole line is given as it is reached; the line
-   a tick took ahead of its pixels is paid back by the pixels after it, so
-   a swipe moves by exactly the lines its pixels make. 50 ms is the gap
-   that tells them apart: a trackpad (momentum included) sends an event
-   every frame, 8–17 ms; a slowly turned wheel sends its notches 60 ms and
-   more apart.
-2. **What moves glides, and only by a transform, ending on the program's
-   own picture.** The program (tmux) scrolls by whole lines in its
-   own grid; DevHub draws the new grid moved back by the rows it scrolled,
-   with a snapshot of what was on screen (the "ghost") beside it, and lets
-   it go to rest (`grid/scrollGlide.ts`, `GridPainter`). Only what the program
-   drew is ever shown; its last frame is the grid as the program drew it.
+1. **The wheel moves the history by its pixels, and rests where they end**
+   (`shell/grid/wheelPixels.ts`). A trackpad is followed to the pixel, its
+   momentum as the OS sends it, and the view stops wherever it stops,
+   between two rows if that is where it is. A mouse's notch (lines, pages,
+   a delta of 50 px or more, or Chromium's notch count `wheelDeltaY` in
+   multiples of 120 — a Mac's slowly turned notch is a few pixels) moves
+   its own pixels, at least a row, and glides there; it too rests between
+   rows. A movement's first event decides which it is, to its end
+   (`WheelKind`), so a flick's fast events are never taken for notches. The engine scrolls by whole rows; the page holds the rows under
+   the screen as well (`VtFrame.below`, `BELOW_ROWS`) and moves the
+   display by the rest, a row ahead of the wheel the way it goes, so the
+   row it comes to is drawn before it gets there.
+2. **What moves glides, and only by a transform, ending on what the engine
+   drew.** The engine's view moves by whole rows; DevHub draws the new
+   grid moved back by the rows it scrolled, with a snapshot of what was on
+   screen (the "ghost") beside it, and lets it go on to its rest
+   (`grid/scrollGlide.ts`, `GridPainter`). The display never stands where
+   neither the grid nor the snapshot drew: a wheel faster than the rows
+   come waits at the edge of what is drawn for the next frame.
+3. **What is line-based by protocol stays in lines**: a key or a paste
+   (the view comes down to where the program writes), the scrollback mode,
+   a view put back where it was — the display lands on the grid's row.
+   A program that scrolls itself gets the wheel in steps
+   (`shell/grid/wheelLines.ts`: every tick at least a step, no pixel lost).
 
-**Timings.** Every scroll of a tmux pane's copy mode glides in **120 ms on an ease-out cubic** (`GLIDE_MS`): VS Code's
-smooth wheel scroll (125 ms), on the curve a scroll decelerates by. It
-leaves at three times its mean speed, so its first 16 ms frame covers 36%
-of the way, half in 25 ms and 90% in 65 ms; a glide from rest sets off as
-of the frame before, so the frame a scroll lands in already moves.
+**Timings.** A notch glides **on an ease-out cubic** (`GLIDE_MS`), the curve a
+scroll decelerates by. It leaves at three times its mean speed, so its first 16
+ms frame covers 36% of the way, half in 25 ms and 90% in 65 ms; a glide from
+rest sets off as of the frame before, so the frame a scroll lands in already
+moves.
 
-**Fastest first, and taken on at speed.** The person: 「最初よりも中間のほう
-が移動量が多くて、典型的な詰まった感じがする」. One curve does all of it
+**Fastest first, and taken on at speed.** One curve does all of it
 (`shell/landing.ts`'s `glideOn`): whenever a glide's end changes — a key
-mid-glide, the next tmux scroll — it is taken on
+mid-glide, the next notch — it is taken on
 from where the content is, at the speed it has or faster. Velocity never
 drops at a retarget.
 
-**A momentum's tail in tmux.** A trackpad's momentum (after a lift, or
+**A momentum's tail in lines** (a program that takes the mouse; the history follows the momentum's own pixels instead). A trackpad's momentum (after a lift, or
 dying away) is modelled once (`shell/wheelMomentum.ts`, `WheelMomentum`):
 its speed, its decay fitted as a Mac's (exponential, τ ≈ 220 ms, to the
 speed where its events stop), and so where it will stop. In whole lines: a line is given a glide ahead of the momentum (and once all but
@@ -151,62 +186,45 @@ reached), a stop nearer the line already shown moves nothing more, and a
 momentum's line glides as long as the momentum takes to its next line or
 its stop (`WheelLines.glideMs`), so the pane slows continuously onto its
 last line as the momentum ends. **A movement never gives a line back**: a
-lead the momentum falls short of stays owed to its later pixels. Before,
-when the prediction fell, the lines taken ahead were given back the other
-way — tmux scrolled back, and the person saw a scroll and then a
-correction — on 68% of the Mac flick fixtures (`wheelLines.test.ts`, "a
-movement never scrolls back"). The momentum's first speed is its first
+lead the momentum falls short of stays owed to its later pixels, or it would be
+seen as a scroll and then a correction (`wheelLines.test.ts`, "a movement never
+scrolls back"). The momentum's first speed is its first
 event's pixels over the gap since the finger's last event (`LIFT_GAP_MS`
-or more), not over one frame, which had read a 33 ms lift as twice the
-speed: a gentle flick went 14 lines up and then 7 back.
+or more), not over one frame, which would read a 33 ms lift as twice the
+speed.
 
 **Per surface.**
 
-- **tmux, a shell's history (copy mode):** drawn by the page in the
-  wheel's own frame, from lines of the history tmux sent ahead, when the
-  binding is a plain scroll (`docs/terminal-mode.md`, "The wheel, drawn
-  ahead"); tmux's turn follows and lands on the same picture. One
-  WheelUpPane/WheelDownPane
-  binding turn per line, the person's own binding (`-N 1` is a line). The
-  tick that puts the pane into copy mode scrolls it too (tmux's
-  `copy-mode -e` alone only enters). Lines that come while the last ones
-  are being scrolled are merged into one `send-keys -X -N n` when the
-  binding is a plain scroll (`scaledWheel`), so a flick does not queue a
-  round trip per line. One wheel event's lines are one message
-  (`lines`) and one turn: sent a message a line, a notch's first line was
-  scrolled on its own and the rest a round trip later, and the pane glided,
-  all but stopped, and glided again. The page knows how far the mode scrolled from its
-  state (`history - scroll`, `copyScrolled`) and slides the next picture in
-  from there (`copyShift`); leaving copy mode by scrolling to the end
-  slides down to the live screen — by the live history less the mode's top
-  line (`copy-mode-closed`'s `history`), so output that came while the
-  mode's copy stood still is slid past, not snapped in after the glide.
-- **tmux, a program that takes the mouse** (less `--mouse`, htop, vim or
-  Neovim): a wheel report per line, by the same rule, so a tick is at least
-  one. It is not smooth, and cannot be: DevHub only forwards the wheel;
-  the program decides how far to scroll and redraws its screen as text,
-  and nothing says by how many rows it moved (guessing it from the rows
-  would slide a screen that changed for another reason). The step is the
+- **The terminal's history** (the pty host's engine, `VtPane.scroll`): rules 1 and 2. A trackpad's display is where the fingers put
+  it in the wheel's own frame (the events of a frame are added up and
+  taken in it, `HistoryScroll.requestTick`), the rows the engine has to move
+  asked for in the same frame as one `wheel` message; each frame says how
+  many `wheel` messages it took (`VtFrame.wheels`), so the page knows
+  which lines it asked for are in the picture (`WheelsOwed`) and never
+  asks twice. Hit-testing, the selection, the cursor and a preedit move
+  with the display: a click on the half row at the foot is that row.
+- **A program that takes the mouse** (less `--mouse`, htop, vim or
+  Neovim): a wheel report for three rows of the wheel's pixels (rule 3),
+  since three rows is what most programs scroll for one: the text moves
+  about as far as the history would, and a tick is at least one report.
+  It is not smooth, and cannot be: DevHub only forwards the wheel; the
+  program decides how far to scroll and redraws its screen as text, and
+  nothing says by how many rows it moved (guessing it from the rows would
+  slide a screen that changed for another reason). The step is the
   program's own.
+- **A full-screen program that takes no mouse** (less, man): an arrow key
+  for each row, so it moves as far as the history would, a row at a time.
 
-**Reduce Motion:** a tick lands on its line at once, and a tmux pane's
-scroll is drawn at once; a trackpad is still followed, which is the
-person's own hand, not an animation.
-
-Measured on Xvfb at deviceScaleFactor 2, 60 fps screen captures, the
-content's offset frame by frame: over a shell's history nothing moved at
-all before (the wheel's binding never reached the pane: its
-`if-shell` arm aimed at `=` was run outside a mouse event); after, a 4 px
-tick is one line, gliding 8, 27, 30, 32, 33 px (dpr 2) and
-resting; a 120 px notch is 7 lines in one glide, never back.
+**Reduce Motion:** a notch lands on its rest at once, and a key's scroll
+is drawn at once; a trackpad is still followed, which is the person's own
+hand, not an animation.
 
 Checked end to end by `apps/desktop/test/app/terminal-scroll.mjs` (the
 `app` stage of `scripts/test-local.sh`): the harness's DevHub, a pane of
-colour-coded lines, notches, three Mac flicks replayed at their own times
-and leaving copy mode after output; per frame the content's place from
-the canvas and ghost the page placed. Each moves one way, a notch is one
-glide, the old and new pictures meet on consecutive lines, and the rest is
-tmux's view to the pixel.
+colour-coded lines, notches and three Mac flicks replayed at their own times;
+per frame the content's place from the canvas and ghost the page placed. Each
+moves one way, a notch is one glide, the old and new pictures meet on
+consecutive lines, and it rests where its pixels end.
 
 ## Start and end equal the layout
 
@@ -232,13 +250,20 @@ arrival's delay), and it rises in once the last of them has landed — so in no
 frame is a new row over one still passing through. Name leaves, never their
 containers, or a child glides twice. The
 Orchestrator board uses it for its cards and lane headings, and the Sidebar
-for its rows when the Orchestrator row's group changes shape (a lane
-change, an arrival, a fold): `cause` says which commits may move things,
+for its rows when which rows there are, or their order, changes (a lane
+change, a row dropped elsewhere, a Workspace or an Agent arriving): `cause` says which commits may move things,
 and no other commit is measured — a commit that moves nothing forces no
-layout (it did on every Sidebar commit, a forced style and layout of the
-whole document each time, statiolake/project-items#275), and `dimBeyond` dips a row that passes
+layout, and `dimBeyond` dips a row that passes
 over others to faint on the way (`docs/orchestrator.md`, "The
 orchestrator's work in the Sidebar").
+
+What goes out and comes back (the floating Sidebar's card) is a transition
+between its two resting values, never a keyframe animation for each way: a
+keyframe starts at its own beginning, so one that begins while the other is
+running jumps to it, and a transition starts from where the thing is drawn
+and takes only the time that part of the way needs. The card's trailing edge
+and the Agents' indent move by one registered number (`--sidebar-fold`,
+`shell.css`), so they turn round together.
 
 Anything positioned from a measurement (the Smart Buttons on the
 composer) is placed in the frame the measurement changes in — a
@@ -248,25 +273,15 @@ stands on by a frame through every resize.
 ## Regions move with their document
 
 The window is one document (`docs/window-and-pages.md`), and every region
-of it — the Sidebar, the Agents, a conversation, a terminal, the Editor, a
-browser tab's `<webview>` — is laid out by the same style pass and painted in
+of it — the Sidebar, the Agents, a conversation, a terminal, the Editor — is laid out by the same style pass and painted in
 the same frame. A change of arrangement (the Sidebar collapsing, a split's
 Agent half coming or going, the Orchestrator's conversation beside its
 board), a divider being dragged and the window being resized move and
 resize every region together, with no picture of an old size drawn at a new
-place. The one exception is a browser tab's page, which its own renderer
-draws again at the new size: until it has, Chromium shows its last frame
-(not measured frame by frame yet).
-
-It was not always so. The window used to be several pages, each in its own
-view, laid out by main; a view moved and resized at once drew its old
-picture at its new place until its page caught up (209px off for one to
-three frames, measured on Xvfb at deviceScaleFactor 2, 60 fps captures), so
-main moved such a view in two steps and held back a new view until its page
-had drawn at its size (the content growing out of the window's top-left
-corner on the Mac before that: 「スクラッチとかを最初に開いた時、左上一点から右下に伸びるような
-アニメーションになるが、このアニメーションはなくしたい」). Both went with the views
-(`docs/decisions/window.md`).
+place. The one exception is a browser tab's page, a view of main's over the document
+(`docs/browser.md`): it is laid once the document has said the new place, and
+its own renderer draws it again at the new size; until it has, Chromium shows
+its last frame.
 
 ## Following new entries
 
@@ -303,6 +318,10 @@ The rules that keep it exact:
   at that moment (read off the computed style) plus the new scroll
   distance, and every glide ends on `none`. Nothing jitters, nothing warps,
   and the end is the layout to the pixel.
+- **What leaves is the same glide, the other way.** An answered request folds
+  to its line, and everything above comes down to the end: drawn up where it
+  was, and let down to its place. Only a change of the transcript does this; a
+  disclosure folding under the person's click is followed frame by frame.
 - **Not following, nothing moves.** A transcript the person has scrolled up
   in is held by scroll anchoring as before; what arrives rises in at the
   end, out of view, and "New output" says so.
@@ -326,14 +345,27 @@ What will appear later has its room already, at its final size:
 - **A placeholder is the size of what replaces it.** The "sending" bubble
   carries the empty actions row and the spacing its echo will have, so the
   echo takes its place without moving anything.
+- **What has no size until it is drawn keeps no room.** A diagram is its code
+  until it is drawn, and how tall the picture is is known only then. A room
+  guessed for it (a fixed shape, the code's own height) would be wrong for
+  nearly every diagram, and either jump all the same or leave a gap for good.
+  So it turns once, and what is being read holds still ("Scroll anchoring").
 - **What comes and goes with a state keeps its room.** The activity line's
   room is kept while no turn runs (`conversation-activity-slot`); the
   composer's footer row keeps a line for the context readout.
-- **What floats keeps no room.** The Smart Buttons on the composer and the
-  way back to the end float over the transcript's last lines; the
-  transcript ends right above the composer. (A reserve for the buttons,
-  held at the most they had ever taken, was a gap at the foot of every
-  conversation, and was removed.)
+- **What stands over the composer has a row of its own.** The Smart Buttons'
+  room is kept above the composer whether or not one is offered, as tall as
+  their row is (`--smart-buttons-room`, none where the person dragged them
+  elsewhere): they lie on no words, at any width, and one coming moves
+  nothing.
+- **A button that comes and goes keeps its place.** Stop is the first of the
+  composer's buttons, laid out unseen while no turn runs, so the microphone
+  and Send are always where the hand knows them.
+- **What is known is drawn with its page.** A new Agent's conversation is
+  empty before anything has read it: its page arrives whole, the empty state
+  and the composer together, with a line kept for what its start waits for.
+  What only the CLI can say (its model, its mode, the Smart Buttons) comes
+  into its own room, together.
 - **A row's parts are there from the row's first frame.** An answer's
   Copy row is drawn with its first block of text, empty or not.
 - **Images have a size before they are decoded.** A thumbnail is a fixed
@@ -346,14 +378,11 @@ What will appear later has its room already, at its final size:
   charts a script draws have) from its first frame, with the picture
   scaled down into it. Its one rule: a picture taller than the box deepens
   it, once, at its foot, to at most a square; nothing else ever changes it,
-  and a decode changes nothing. Measured with an answer embedding a 4:3
-  PNG and a portrait screenshot in a table: what followed them jumped 488
-  and 706px in one frame before; after, nothing below them moves.
+  and a decode changes nothing.
 - **An escalation's composer keeps its quick replies' row** while its
   question has none, so a question with options arriving fills the row
   (each reply rising in, in its place) instead of lifting the composer's
-  top edge 32px in one frame; measured, its layout shift went from 0.0027
-  to 0.
+  top edge.
 - **Skippable content is born visible.** `content-visibility: auto` lays a
   new element out at its placeholder size (`contain-intrinsic-size`) for a
   frame; the last chunk and the transcript's last lines are never skipped.
@@ -361,12 +390,10 @@ What will appear later has its room already, at its final size:
   styled, so never overlays, on the Mac too: every list that can grow
   keeps the bar's gutter (`scrollbar-gutter: stable`; `both-edges` where
   the column is centred). Content never sits under a bar: where there is
-  no room to keep for one — compact mode's rail, one 26px entry in a 40px
+  no room to keep for one — compact mode's rail, one 28px entry in a 40px
   pane — no bar is drawn and the pointer grows the rail into the floating
   Sidebar, which has its gutter (`tokens.css`; guarded in
-  `scrollbars.test.ts`). There is no exception: the one there was, the
-  tmux prompt's completion menu, went with the prompt (Step 3 of
-  `docs/decisions/layout.md`).
+  `scrollbars.test.ts`). There is no exception.
 - **Skeletons equal the content.** A loading state is the height of what
   loads into it, or the place is empty until the content is ready.
 
@@ -375,7 +402,12 @@ What will appear later has its room already, at its final size:
 A transcript follows its end while it is at the end, and stays exactly
 where it is otherwise (`followScroll.ts`). Scrolled up, the browser's own
 `overflow-anchor` keeps the line being read still while things above it
-change; following, the end is the anchor and `overflow-anchor` is off. New
+change; following, the end is the anchor and `overflow-anchor` is off. A
+diagram is never that line itself: its code is replaced by its picture, and an
+anchor inside it would go with it and leave the text under it to jump. The
+text above it in the view is, or else its foot
+(`.conversation-diagram-place`): text above a diagram never moves, and the
+text under it moves only when there is something above to hold instead. New
 output is followed by the scroll, shown as one glide of the whole transcript
 when an entry arrived ("Following new entries"); entries never move
 relative to one another. Anything
@@ -383,10 +415,23 @@ that changes the transcript's length without new output (a reserve, a
 status line) must not change it at all — see the reserved-space rules —
 because a followed transcript moves by every pixel of it.
 
+What the person opens or closes in it stays where they pressed it, whatever it
+is (a tool's row, a thinking block, a plan, 「すべて表示」), and grows and
+shrinks below. To open something is to read it, as scrolling up is: nothing
+that arrives carries it away, and the end is followed again once the person
+goes to it, sends a message, or closes what they opened with the end in view.
+Closed at the end, the room it took is kept under it until something
+fills it or they scroll up.
+
 ## No surprises
 
 - New information arrives where the person expects it: at the end of a
   transcript, at the top of a ranked lane, in the corner for notices.
+- A hint about what to press next (the digits on the Sidebar's rows while
+  the prefix waits) is said after `--wait-after`, once the person has paused: a
+  chord typed through changes nothing on the screen.
+- A press lights nothing the keys only pass through: a Sidebar row is drawn
+  as having the keys when they come by the keyboard (`:focus-visible`).
 - Nothing appears from nowhere: what arrives rises and fades in, in its
   final place. Nothing leaves by teleporting others: what leaves fades in
   place, and what was under it closes up once, by a glide where the
@@ -417,11 +462,7 @@ because a followed transcript moves by every pixel of it.
   is read off its header; a picture whose size is known has it on the
   element, and one whose size is not is a box of the same shape before and
   after it arrives, deepened only by a taller picture.
-- `apps/desktop/src/main/shell/shellWindow.test.ts` and
-  `windowLayout.test.ts`: a view moved and resized by a change of
-  arrangement waits off the window at its new size until its page has
-  drawn, then lands at that size; a drag is followed at once.
-- `apps/desktop/src/shell/agents/orchestratorScreen.test.tsx`: the answer
+- `apps/desktop/src/shell/agents/orchestratorComposer.test.tsx`: the answer
   composer keeps its quick replies' row while there are none.
 - `apps/desktop/src/shell/conversation/followGlide.test.tsx`: following an
   entry that arrived glides from where the transcript was seen to `none`,
@@ -432,12 +473,6 @@ because a followed transcript moves by every pixel of it.
   bubble has its echo's structure (so its height), an answer's Copy row is
   there from its first block, the activity line's room is kept, and Copy
   keeps its place when Rewind comes and goes.
-
-Measured in the running app — layout-shift entries and every element's
-place frame by frame, plus the screen — sending a message in a GUI
-conversation went from a cumulative layout shift of 0.596 to 0.034 (what
-remains is the answer growing at the transcript's end), with no entry
-above the end moving after it has landed.
 
 ## Known, not yet fixed
 

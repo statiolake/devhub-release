@@ -7,8 +7,8 @@
 
 import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
-import { FakeTree, oneWindow } from "../core/testing/tree";
-import { vim } from "../core/testing/vim";
+import { FakeTree, oneWindow } from "../core/tree.testKit";
+import { vim } from "../core/vim.testKit";
 import { failed } from "./model";
 import { splitWindow } from "./windows";
 import { nextTab } from "./treeTabs";
@@ -31,7 +31,7 @@ const split = defineAction({
 const fail = defineAction({
   title: "テスト",
   english: "Test",
-  id: "quitThisWindow",
+  id: "closeThisWindow",
   keys: ["<C-w>q"],
   run(ctx) {
     ctx.session.apply(failed(ctx.session.state, "E37: 書き込まれていません"));

@@ -84,14 +84,14 @@
       <table class="spec">
         <tr><th>Place</th><th>The app today</th><th>Becomes</th></tr>
         <tr><td>Counts bar, ground</td><td>A sticky band across the pane on <code>--chrome</code> with a <code>--line</code> border, pushing the graph down</td><td>Gone from the page: the counts are its items in the window’s <a href="statusbar.html">status bar</a>. The graph starts at the card’s inset</td></tr>
-        <tr><td>Counts bar, second row (owner decision)</td><td>待機, 未読込, ゲート, 放置</td><td>Gone: only 回答待ち, メンバー and リーダー</td></tr>
+        <tr><td>Counts bar, second row</td><td>待機, 未読込, ゲート, 放置</td><td>Gone: only 回答待ち, メンバー and リーダー</td></tr>
         <tr><td>Counts</td><td>Its own markup: a word and a number, its own spinner, colour per state</td><td>Status items: status mark, word, tabular number; the tone is on the mark</td></tr>
         <tr><td>Node, shape</td><td><code>--radius-panel</code>, <code>--raised</code>, inset <code>--line</code></td><td>A node is a card: <code>--radius-large</code>, as the app has it; ground and edge kept</td></tr>
         <tr><td>Node, state</td><td>A semibold word in the state’s colour (colour alone)</td><td>The status primitive: the state’s mark (its own shape) and the word in the ink</td></tr>
-        <tr><td>Node, flags</td><td>Their own pills (14% and 16% mixes, a “⧗” character, <code>--status-working</code> for a warning)</td><td>The flag pill, and only キュー待ち: 後片付け保留, 範囲の衝突, the void-gate flag and the “+N” overflow go (owner decision)</td></tr>
+        <tr><td>Node, flags</td><td>Their own pills (14% and 16% mixes, a “⧗” character, <code>--status-working</code> for a warning)</td><td>The flag pill, and only キュー待ち: 後片付け保留, 範囲の衝突, the void-gate flag and the “+N” overflow go</td></tr>
         <tr><td>Node, Agents</td><td>The main Agent as a bordered pill; other Agents’ marks</td><td>The main Agent is the place chip, small; marks from the one vocabulary</td></tr>
         <tr><td>Node that asks</td><td>Accent ink, a 14px glow, a ripple every 2.4s</td><td>An accent hairline and a 3px <code>--selection-focused</code> ring in place of the glow; the ripple stays, as specified above</td></tr>
-        <tr><td>Node late, overdue, or a gate overdue</td><td>1.5px error edge</td><td>Gone with the deadlines (owner decision); no node has an error edge. An abandoned task is told by its state, as in the app</td></tr>
+        <tr><td>Node late, overdue, or a gate overdue</td><td>1.5px error edge</td><td>Gone with the deadlines; no node has an error edge. An abandoned task is told by its state, as in the app</td></tr>
         <tr><td>Gate</td><td>A pill (<code>--radius-pill</code>) on <code>--surface</code> with an edge in the waiting colour</td><td>The node’s shape with no fill: the hairline and the gate’s diamond mark; its check line kept</td></tr>
         <tr><td>Node unread</td><td>Dashed edge</td><td>Kept, in <code>--line-strong</code></td></tr>
         <tr><td>Node under the pointer or the keys</td><td>1.5px focus-ring edge and a shadow</td><td>The focus edge; no shadow (a node does not float)</td></tr>
@@ -100,8 +100,8 @@
         <tr><td>Critical path</td><td>Not marked</td><td>Not marked: the graph shows it by its shape; nothing is added (decided)</td></tr>
         <tr><td>Popover, shape</td><td>Its own inset line and <code>--shadow-deep</code>, <code>--radius-panel</code>, padded 8 by 12</td><td>The float: <code>--raised</code>, <code>--elevation-float</code>, <code>--radius-large</code> (a panel, and it holds the composer), the float’s inset</td></tr>
         <tr><td>Popover, facts</td><td>Item rows, Agent pills, a workspace chip and a definition list, each with its own look</td><td>One line of place chips (Workspace, Agent) and item links (Issue, pull requests); no definition list</td></tr>
-        <tr><td>Popover, contents (owner decision)</td><td>Also estimate, step and Project, pin, question age, requester, request, instruction, start, wait check, deadline and latest finish, needs-action, before and after links</td><td>Gone: only the Workspace, the Agent, the Issue, its pull requests, the question and the composer</td></tr>
-        <tr><td>Deadline flags and a gate’s time (owner decision)</td><td>期限超過, 間に合わない, 遅れ気味 on a node; “予定” and what is left of it on a gate</td><td>Gone from the screen</td></tr>
+        <tr><td>Popover, contents</td><td>Also estimate, step and Project, pin, question age, requester, request, instruction, start, wait check, deadline and latest finish, needs-action, before and after links</td><td>Gone: only the Workspace, the Agent, the Issue, its pull requests, the question and the composer</td></tr>
+        <tr><td>Deadline flags and a gate’s time</td><td>期限超過, 間に合わない, 遅れ気味 on a node; “予定” and what is left of it on a gate</td><td>Gone from the screen</td></tr>
         <tr><td>Popover, foot</td><td>One of two fields (answer, instruct), each with its own look</td><td>The conversation’s composer, always there; send answers or instructs</td></tr>
       </table>
     </main>

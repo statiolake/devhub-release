@@ -11,6 +11,7 @@
  * are the tests that say both are true.
  */
 
+import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -20,21 +21,25 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
-import type { MenuCommand } from "../../../ipc/contract";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
+import { installRoleKeys } from "../../accessibility/roleKeys";
 
-/** What main has asked the page to do, replayable from the test. */
-let listeners: ((command: MenuCommand) => void)[] = [];
+// As the page's document has them.
+installRoleKeys(document);
+
+/** Who hears `focus_sidebar` from main. */
+let listeners: (() => void)[] = [];
 const focusSurface = vi.fn(() => Promise.resolve());
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface,
-  onMenuCommand: (listener: (command: MenuCommand) => void) => {
+  onFocusSidebar: (listener: () => void) => {
     listeners.push(listener);
     return () => {
       listeners = listeners.filter((one) => one !== listener);
@@ -43,15 +48,16 @@ window.devhub = {
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
-function send(command: MenuCommand): void {
+function focusSidebar(): void {
   act(() => {
-    for (const listener of [...listeners]) listener(command);
+    for (const listener of [...listeners]) listener();
   });
 }
 
@@ -66,28 +72,21 @@ function agent(id: string, workspaceId: string, ordinal: number) {
     id,
     workspaceId,
     ordinal,
-    displayName: id,
-    profileId: "p",
-    status: "idle",
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    name: id,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: "idle", unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   };
 }
 
-function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
+function snapshotOn(
+  context: AppSnapshotWire["selection"]["context"],
+): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -101,7 +100,6 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: { kind: "available" },
         pinned: true,
         close: { kind: "idle" },
@@ -109,20 +107,21 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
         agents: [agent("a-1", "w-1", 0)],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-function mount(snapshot: AppSnapshot) {
-  const value = {
+function mount(snapshot: AppSnapshotWire) {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />
@@ -132,16 +131,16 @@ function mount(snapshot: AppSnapshot) {
 
 describe("focus_sidebar", () => {
   it("puts the keyboard on the workspace row that is selected", () => {
-    mount(snapshotOn({ kind: "workspace", workspaceId: "w-1" }));
-    send("focus_sidebar");
+    mount(snapshotOn({ kind: "workspace", workspaceId: aWorkspaceId("w-1") }));
+    focusSidebar();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: /widget ワークスペース/ }),
     );
   });
 
   it("puts it on the Agent row when an Agent is what is selected", () => {
-    mount(snapshotOn({ kind: "agent", agentId: "a-1" }));
-    send("focus_sidebar");
+    mount(snapshotOn({ kind: "agent", agentId: anAgentId("a-1") }));
+    focusSidebar();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: /^a-1/ }),
     );
@@ -149,15 +148,15 @@ describe("focus_sidebar", () => {
 
   it("lands on Scratch, the tree's first row, when Scratch is selected", () => {
     mount(snapshotOn(ON_SCRATCH));
-    send("focus_sidebar");
+    focusSidebar();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
     );
   });
 
   it("leaves the tree walkable from there: the arrows move the focus", () => {
-    mount(snapshotOn({ kind: "workspace", workspaceId: "w-1" }));
-    send("focus_sidebar");
+    mount(snapshotOn({ kind: "workspace", workspaceId: aWorkspaceId("w-1") }));
+    focusSidebar();
     fireEvent.keyDown(document.activeElement as HTMLElement, {
       key: "ArrowDown",
     });
@@ -169,8 +168,8 @@ describe("focus_sidebar", () => {
 
 describe("Escape in the Sidebar", () => {
   it("asks main to hand the keyboard back, from a row", () => {
-    mount(snapshotOn({ kind: "workspace", workspaceId: "w-1" }));
-    send("focus_sidebar");
+    mount(snapshotOn({ kind: "workspace", workspaceId: aWorkspaceId("w-1") }));
+    focusSidebar();
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
     expect(focusSurface).toHaveBeenCalledTimes(1);
   });

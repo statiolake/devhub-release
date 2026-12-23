@@ -1,0 +1,2805 @@
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+at rest
+holder: resumable
+holder: resumable + failed: cleanup 1
+holder: resumable + failed: cleanup 3
+holder: resumable + readFailed: 1
+holder: resumable + readFailed: 3
+holder: resumable + no leader
+holder: resumable + limited: cards
+holder: resumable + limited: re-read
+rereading + limited: re-read
+failed: cleanup 1
+failed: cleanup 1 + readFailed: 1
+failed: cleanup 1 + readFailed: 3
+failed: cleanup 1 + no leader
+failed: cleanup 1 + limited: cards
+failed: cleanup 1 + limited: re-read
+failed: cleanup 3
+failed: cleanup 3 + readFailed: 1
+failed: cleanup 3 + readFailed: 3
+failed: cleanup 3 + no leader
+failed: cleanup 3 + limited: cards
+failed: cleanup 3 + limited: re-read
+readFailed: 1
+readFailed: 1 + no leader
+readFailed: 1 + limited: cards
+readFailed: 1 + limited: re-read
+readFailed: 3
+readFailed: 3 + no leader
+readFailed: 3 + limited: cards
+readFailed: 3 + limited: re-read
+no leader
+no leader + limited: cards
+no leader + limited: re-read
+limited: cards
+limited: re-read
+
+# 処理中 / 進行中 | due: - | active | does: - | reads: -
+holder: resumable + working
+holder: none + working
+holder: unfollowed + working
+holder: sessionsNotRead + working
+working
+working + background
+working + asks: prompt
+working + asks: question
+working + direct
+working + leaderTurn: going
+working + leaderTurn: no profile
+working + screener
+working + rereading
+working + held: cleanup
+working + held: gated
+working + held: blocked
+working + held: paused state
+working + held: cards unread
+working + mode: off
+working + away
+working + screeningDue
+working + event: member
+working + event: leader
+working + event: master
+working + muted
+working + before: escalation
+working + before: trouble
+working + before: stall
+working + known: no_leader
+working + known: card example/app#7
+working + unshown: draft
+working + unshown: screener's
+working + unshown: leader's
+working + reported: stall
+working + reported: other
+working + failed: read 1
+working + failed: leader_turn 1
+working + failed: cleanup 1
+working + failed: cleanup 3
+working + readFailed: 1
+working + readFailed: 3
+working + tracking
+working + no leader
+working + no sessionsRead
+working + no factsRead
+working + limited: cards
+working + limited: re-read
+working + stood
+
+# 放置 (次: メンバーが残したバックグラウンドの作業を見守る) / 放置 / 次: メンバーが残したバックグラウンドの作業を見守る | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: -
+holder: resumable + background
+background
+background + reported: stall
+background + reported: other
+background + failed: cleanup 1
+background + failed: cleanup 3
+background + readFailed: 1
+background + readFailed: 3
+background + no leader
+background + no factsRead
+background + limited: cards
+background + limited: re-read
+
+# 回答待ち / 回答待ち | due: - | escalated | does: - | reads: no_progress
+holder: resumable + asks: prompt
+holder: resumable + asks: question
+holder: resumable + before: escalation
+holder: resumable + before: trouble
+asks: prompt
+asks: prompt + rereading
+asks: prompt + away
+asks: prompt + event: member
+asks: prompt + event: leader
+asks: prompt + event: master
+asks: prompt + muted
+asks: prompt + before: escalation
+asks: prompt + before: trouble
+asks: prompt + before: stall
+asks: prompt + known: no_leader
+asks: prompt + known: card example/app#7
+asks: prompt + unshown: draft
+asks: prompt + unshown: screener's
+asks: prompt + unshown: leader's
+asks: prompt + reported: stall
+asks: prompt + reported: other
+asks: prompt + failed: read 1
+asks: prompt + failed: leader_turn 1
+asks: prompt + failed: cleanup 1
+asks: prompt + failed: cleanup 3
+asks: prompt + readFailed: 1
+asks: prompt + readFailed: 3
+asks: prompt + tracking
+asks: prompt + no leader
+asks: prompt + no sessionsRead
+asks: prompt + no factsRead
+asks: prompt + limited: cards
+asks: prompt + limited: re-read
+asks: prompt + stood
+asks: question
+asks: question + rereading
+asks: question + away
+asks: question + event: member
+asks: question + event: leader
+asks: question + event: master
+asks: question + muted
+asks: question + before: escalation
+asks: question + before: trouble
+asks: question + before: stall
+asks: question + known: no_leader
+asks: question + known: card example/app#7
+asks: question + unshown: draft
+asks: question + unshown: screener's
+asks: question + unshown: leader's
+asks: question + reported: stall
+asks: question + reported: other
+asks: question + failed: read 1
+asks: question + failed: leader_turn 1
+asks: question + failed: cleanup 1
+asks: question + failed: cleanup 3
+asks: question + readFailed: 1
+asks: question + readFailed: 3
+asks: question + tracking
+asks: question + no leader
+asks: question + no sessionsRead
+asks: question + no factsRead
+asks: question + limited: cards
+asks: question + limited: re-read
+asks: question + stood
+rereading + before: escalation
+rereading + before: trouble
+away + before: escalation
+away + before: trouble
+event: member + before: escalation
+event: member + before: trouble
+event: leader + before: escalation
+event: leader + before: trouble
+event: master + before: escalation
+event: master + before: trouble
+muted + before: escalation
+muted + before: trouble
+before: escalation
+before: escalation + known: no_leader
+before: escalation + known: card example/app#7
+before: escalation + unshown: draft
+before: escalation + unshown: screener's
+before: escalation + unshown: leader's
+before: escalation + reported: stall
+before: escalation + reported: other
+before: escalation + failed: read 1
+before: escalation + failed: leader_turn 1
+before: escalation + failed: cleanup 1
+before: escalation + failed: cleanup 3
+before: escalation + readFailed: 1
+before: escalation + readFailed: 3
+before: escalation + tracking
+before: escalation + no leader
+before: escalation + no sessionsRead
+before: escalation + no factsRead
+before: escalation + limited: cards
+before: escalation + limited: re-read
+before: escalation + stood
+before: trouble
+before: trouble + known: no_leader
+before: trouble + known: card example/app#7
+before: trouble + unshown: draft
+before: trouble + unshown: screener's
+before: trouble + unshown: leader's
+before: trouble + reported: stall
+before: trouble + reported: other
+before: trouble + failed: read 1
+before: trouble + failed: leader_turn 1
+before: trouble + failed: cleanup 1
+before: trouble + failed: cleanup 3
+before: trouble + readFailed: 1
+before: trouble + readFailed: 3
+before: trouble + tracking
+before: trouble + no leader
+before: trouble + no sessionsRead
+before: trouble + no factsRead
+before: trouble + limited: cards
+before: trouble + limited: re-read
+before: trouble + stood
+
+# 直接会話中 / 直接会話中 | due: - | active | does: - | reads: no_progress
+holder: resumable + direct
+asks: prompt + direct
+asks: question + direct
+direct
+direct + leaderTurn: going
+direct + leaderTurn: no profile
+direct + screener
+direct + rereading
+direct + mode: off
+direct + away
+direct + words: leader's
+direct + questionDue
+direct + screeningDue
+direct + event: member
+direct + event: leader
+direct + event: master
+direct + muted
+direct + before: escalation
+direct + before: trouble
+direct + before: stall
+direct + known: no_leader
+direct + known: card example/app#7
+direct + unshown: draft
+direct + unshown: screener's
+direct + unshown: leader's
+direct + reported: stall
+direct + reported: other
+direct + failed: read 1
+direct + failed: leader_turn 1
+direct + failed: cleanup 1
+direct + failed: cleanup 3
+direct + readFailed: 1
+direct + readFailed: 3
+direct + tracking
+direct + no leader
+direct + no sessionsRead
+direct + no factsRead
+direct + limited: cards
+direct + limited: re-read
+direct + stood
+
+# 確認中 / 確認中 | due: - | active | does: - | reads: no_progress
+holder: resumable + leaderTurn: going
+asks: prompt + leaderTurn: going
+asks: question + leaderTurn: going
+leaderTurn: going
+leaderTurn: going + screener
+leaderTurn: going + rereading
+leaderTurn: going + mode: off
+leaderTurn: going + away
+leaderTurn: going + answerDue
+leaderTurn: going + questionDue
+leaderTurn: going + screeningDue
+leaderTurn: going + event: member
+leaderTurn: going + event: leader
+leaderTurn: going + event: master
+leaderTurn: going + muted
+leaderTurn: going + before: escalation
+leaderTurn: going + before: trouble
+leaderTurn: going + before: stall
+leaderTurn: going + known: no_leader
+leaderTurn: going + known: card example/app#7
+leaderTurn: going + unshown: draft
+leaderTurn: going + unshown: screener's
+leaderTurn: going + unshown: leader's
+leaderTurn: going + reported: stall
+leaderTurn: going + reported: other
+leaderTurn: going + failed: read 1
+leaderTurn: going + failed: leader_turn 1
+leaderTurn: going + failed: cleanup 1
+leaderTurn: going + failed: cleanup 3
+leaderTurn: going + readFailed: 1
+leaderTurn: going + readFailed: 3
+leaderTurn: going + tracking
+leaderTurn: going + no leader
+leaderTurn: going + no sessionsRead
+leaderTurn: going + no factsRead
+leaderTurn: going + limited: cards
+leaderTurn: going + limited: re-read
+leaderTurn: going + stood
+leaderTurn: no profile + screener
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+holder: resumable + leaderTurn: no profile
+leaderTurn: no profile
+leaderTurn: no profile + answerDue
+leaderTurn: no profile + questionDue
+leaderTurn: no profile + screeningDue
+leaderTurn: no profile + event: member
+leaderTurn: no profile + event: leader
+leaderTurn: no profile + event: master
+leaderTurn: no profile + muted
+leaderTurn: no profile + unshown: draft
+leaderTurn: no profile + unshown: screener's
+leaderTurn: no profile + unshown: leader's
+leaderTurn: no profile + reported: stall
+leaderTurn: no profile + reported: other
+leaderTurn: no profile + failed: read 1
+leaderTurn: no profile + failed: leader_turn 1
+leaderTurn: no profile + failed: cleanup 1
+leaderTurn: no profile + failed: cleanup 3
+leaderTurn: no profile + readFailed: 1
+leaderTurn: no profile + readFailed: 3
+leaderTurn: no profile + tracking
+leaderTurn: no profile + no leader
+leaderTurn: no profile + no sessionsRead
+leaderTurn: no profile + no factsRead
+leaderTurn: no profile + limited: cards
+leaderTurn: no profile + limited: re-read
+leaderTurn: no profile + stood
+
+# 確認中 / 確認中 | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + screener
+screener
+screener + rereading
+screener + away
+screener + muted
+screener + before: stall
+screener + known: no_leader
+screener + known: card example/app#7
+screener + reported: stall
+screener + reported: other
+screener + failed: read 1
+screener + failed: leader_turn 1
+screener + failed: cleanup 1
+screener + failed: cleanup 3
+screener + readFailed: 1
+screener + readFailed: 3
+screener + tracking
+screener + no leader
+screener + no sessionsRead
+screener + no factsRead
+screener + limited: cards
+screener + limited: re-read
+screener + stood
+rereading + muted
+rereading + failed: read 1
+rereading + failed: leader_turn 1
+rereading + tracking
+
+# 確認中 / 確認中 | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+holder: resumable + rereading
+rereading
+rereading + reported: stall
+rereading + failed: cleanup 1
+rereading + failed: cleanup 3
+rereading + readFailed: 1
+rereading + readFailed: 3
+rereading + no leader
+rereading + limited: cards
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: - | reads: -
+holder: resumable + held: cleanup
+holder: none + held: cleanup
+holder: unfollowed + held: cleanup
+holder: sessionsNotRead + held: cleanup
+background + held: cleanup
+rereading + held: cleanup
+held: cleanup
+held: cleanup + away
+held: cleanup + muted
+held: cleanup + reported: stall
+held: cleanup + reported: other
+held: cleanup + failed: read 1
+held: cleanup + failed: leader_turn 1
+held: cleanup + failed: cleanup 1
+held: cleanup + failed: cleanup 3
+held: cleanup + readFailed: 1
+held: cleanup + readFailed: 3
+held: cleanup + tracking
+held: cleanup + no leader
+held: cleanup + no sessionsRead
+held: cleanup + no factsRead
+held: cleanup + limited: cards
+held: cleanup + limited: re-read
+held: cleanup + stood
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: - | reads: -
+holder: resumable + held: usage
+holder: none + held: usage
+holder: unfollowed + held: usage
+holder: sessionsNotRead + held: usage
+working + held: usage
+background + held: usage
+rereading + held: usage
+held: usage
+held: usage + away
+held: usage + muted
+held: usage + reported: stall
+held: usage + reported: other
+held: usage + failed: read 1
+held: usage + failed: leader_turn 1
+held: usage + failed: cleanup 1
+held: usage + failed: cleanup 3
+held: usage + readFailed: 1
+held: usage + readFailed: 3
+held: usage + tracking
+held: usage + no leader
+held: usage + no sessionsRead
+held: usage + no factsRead
+held: usage + limited: cards
+held: usage + limited: re-read
+held: usage + stood
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: - | reads: -
+holder: resumable + held: stopped
+holder: none + held: stopped
+holder: unfollowed + held: stopped
+holder: sessionsNotRead + held: stopped
+working + held: stopped
+background + held: stopped
+rereading + held: stopped
+held: stopped
+held: stopped + away
+held: stopped + words: leader's
+held: stopped + words: person's
+held: stopped + muted
+held: stopped + reported: stall
+held: stopped + reported: other
+held: stopped + failed: read 1
+held: stopped + failed: leader_turn 1
+held: stopped + failed: cleanup 1
+held: stopped + failed: cleanup 3
+held: stopped + readFailed: 1
+held: stopped + readFailed: 3
+held: stopped + tracking
+held: stopped + no leader
+held: stopped + no sessionsRead
+held: stopped + no factsRead
+held: stopped + limited: cards
+held: stopped + limited: re-read
+held: stopped + stood
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: - | reads: -
+holder: resumable + held: stopped with the network
+holder: none + held: stopped with the network
+holder: unfollowed + held: stopped with the network
+holder: sessionsNotRead + held: stopped with the network
+working + held: stopped with the network
+background + held: stopped with the network
+rereading + held: stopped with the network
+held: stopped with the network
+held: stopped with the network + words: leader's
+held: stopped with the network + words: person's
+held: stopped with the network + muted
+held: stopped with the network + reported: stall
+held: stopped with the network + reported: other
+held: stopped with the network + failed: read 1
+held: stopped with the network + failed: leader_turn 1
+held: stopped with the network + failed: cleanup 1
+held: stopped with the network + failed: cleanup 3
+held: stopped with the network + readFailed: 1
+held: stopped with the network + readFailed: 3
+held: stopped with the network + tracking
+held: stopped with the network + no leader
+held: stopped with the network + no sessionsRead
+held: stopped with the network + no factsRead
+held: stopped with the network + limited: cards
+held: stopped with the network + limited: re-read
+held: stopped with the network + stood
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: - | reads: -
+holder: resumable + held: gated
+holder: none + held: gated
+holder: unfollowed + held: gated
+holder: sessionsNotRead + held: gated
+background + held: gated
+rereading + held: gated
+held: gated
+held: gated + away
+held: gated + muted
+held: gated + reported: stall
+held: gated + reported: other
+held: gated + failed: read 1
+held: gated + failed: leader_turn 1
+held: gated + failed: cleanup 1
+held: gated + failed: cleanup 3
+held: gated + readFailed: 1
+held: gated + readFailed: 3
+held: gated + tracking
+held: gated + no leader
+held: gated + no sessionsRead
+held: gated + no factsRead
+held: gated + limited: cards
+held: gated + limited: re-read
+held: gated + stood
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: - | reads: -
+holder: resumable + held: blocked
+holder: none + held: blocked
+holder: unfollowed + held: blocked
+holder: sessionsNotRead + held: blocked
+background + held: blocked
+rereading + held: blocked
+held: blocked
+held: blocked + away
+held: blocked + muted
+held: blocked + reported: stall
+held: blocked + reported: other
+held: blocked + failed: read 1
+held: blocked + failed: leader_turn 1
+held: blocked + failed: cleanup 1
+held: blocked + failed: cleanup 3
+held: blocked + readFailed: 1
+held: blocked + readFailed: 3
+held: blocked + tracking
+held: blocked + no leader
+held: blocked + no sessionsRead
+held: blocked + no factsRead
+held: blocked + limited: cards
+held: blocked + limited: re-read
+held: blocked + stood
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: - | reads: -
+holder: resumable + held: paused state
+holder: none + held: paused state
+holder: unfollowed + held: paused state
+holder: sessionsNotRead + held: paused state
+background + held: paused state
+rereading + held: paused state
+held: paused state
+held: paused state + away
+held: paused state + muted
+held: paused state + reported: stall
+held: paused state + reported: other
+held: paused state + failed: read 1
+held: paused state + failed: leader_turn 1
+held: paused state + failed: cleanup 1
+held: paused state + failed: cleanup 3
+held: paused state + readFailed: 1
+held: paused state + readFailed: 3
+held: paused state + tracking
+held: paused state + no leader
+held: paused state + no sessionsRead
+held: paused state + no factsRead
+held: paused state + limited: cards
+held: paused state + limited: re-read
+held: paused state + stood
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: -
+holder: resumable + held: cards unread
+holder: none + held: cards unread
+holder: unfollowed + held: cards unread
+holder: sessionsNotRead + held: cards unread
+background + held: cards unread
+rereading + held: cards unread
+held: cards unread
+held: cards unread + questionDue
+held: cards unread + screeningDue
+held: cards unread + event: member
+held: cards unread + event: leader
+held: cards unread + event: master
+held: cards unread + muted
+held: cards unread + reported: stall
+held: cards unread + reported: other
+held: cards unread + failed: cleanup 1
+held: cards unread + failed: cleanup 3
+held: cards unread + no leader
+held: cards unread + no sessionsRead
+held: cards unread + no factsRead
+held: cards unread + limited: re-read
+
+# 待機 (オフ) / 待機 / オフ | due: - | left | does: - | reads: no_progress
+holder: resumable + mode: off
+asks: question + mode: off
+rereading + mode: off
+mode: off
+mode: off + away
+mode: off + questionDue
+mode: off + screeningDue
+mode: off + event: member
+mode: off + event: leader
+mode: off + event: master
+mode: off + muted
+mode: off + unshown: draft
+mode: off + unshown: screener's
+mode: off + unshown: leader's
+mode: off + reported: stall
+mode: off + reported: other
+mode: off + failed: read 1
+mode: off + failed: leader_turn 1
+mode: off + failed: cleanup 1
+mode: off + failed: cleanup 3
+mode: off + readFailed: 1
+mode: off + readFailed: 3
+mode: off + tracking
+mode: off + no leader
+mode: off + no sessionsRead
+mode: off + no factsRead
+mode: off + limited: cards
+mode: off + limited: re-read
+mode: off + stood
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + away
+rereading + away
+away
+away + muted
+away + reported: stall
+away + reported: other
+away + failed: read 1
+away + failed: leader_turn 1
+away + failed: cleanup 1
+away + failed: cleanup 3
+away + readFailed: 1
+away + readFailed: 3
+away + tracking
+away + no leader
+away + no sessionsRead
+away + no factsRead
+away + limited: cards
+away + limited: re-read
+away + stood
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: instruct by resume | reads: no_progress
+holder: resumable + words: leader's
+holder: resumable + words: person's
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: no_progress
+holder: resumable + answerDue
+answerDue
+answerDue + questionDue
+answerDue + screeningDue
+answerDue + event: member
+answerDue + event: leader
+answerDue + event: master
+answerDue + muted
+answerDue + unshown: draft
+answerDue + unshown: screener's
+answerDue + unshown: leader's
+answerDue + reported: stall
+answerDue + reported: other
+answerDue + failed: cleanup 1
+answerDue + failed: cleanup 3
+answerDue + readFailed: 1
+answerDue + readFailed: 3
+answerDue + tracking
+answerDue + no sessionsRead
+answerDue + no factsRead
+answerDue + limited: cards
+answerDue + limited: re-read
+
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+holder: resumable + questionDue
+questionDue
+questionDue + screeningDue
+questionDue + failed: cleanup 1
+questionDue + failed: cleanup 3
+questionDue + readFailed: 1
+questionDue + readFailed: 3
+questionDue + no leader
+questionDue + limited: cards
+questionDue + limited: re-read
+
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+holder: resumable + screeningDue
+screeningDue
+screeningDue + failed: cleanup 1
+screeningDue + failed: cleanup 3
+screeningDue + readFailed: 1
+screeningDue + readFailed: 3
+screeningDue + no leader
+screeningDue + limited: cards
+screeningDue + limited: re-read
+
+# 放置 (次: 「前のターンから何も動いていない」をメンバーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をメンバーに伝える | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by resume | reads: no_progress
+holder: resumable + event: member
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by resume | reads: no_progress
+holder: resumable + event: leader
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by resume | reads: no_progress
+holder: resumable + event: master
+
+# 待機 (マスターが通知を止めた) / 待機 / マスターが通知を止めた | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + muted
+muted
+muted + reported: stall
+muted + reported: other
+muted + failed: cleanup 1
+muted + failed: cleanup 3
+muted + readFailed: 1
+muted + readFailed: 3
+muted + no leader
+muted + no sessionsRead
+muted + no factsRead
+muted + limited: cards
+muted + limited: re-read
+muted + stood
+
+# 回答待ち / 回答待ち | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+holder: resumable + before: stall
+rereading + before: stall
+before: stall
+before: stall + known: no_leader
+before: stall + known: card example/app#7
+before: stall + reported: stall
+before: stall + failed: cleanup 1
+before: stall + failed: cleanup 3
+before: stall + readFailed: 1
+before: stall + readFailed: 3
+before: stall + no leader
+before: stall + limited: cards
+before: stall + limited: re-read
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+holder: resumable + known: no_leader
+rereading + known: no_leader
+known: no_leader
+known: no_leader + reported: stall
+known: no_leader + failed: cleanup 1
+known: no_leader + failed: cleanup 3
+known: no_leader + readFailed: 1
+known: no_leader + readFailed: 3
+known: no_leader + no leader
+known: no_leader + limited: cards
+known: no_leader + limited: re-read
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+holder: resumable + known: card example/app#7
+rereading + known: card example/app#7
+known: card example/app#7
+known: card example/app#7 + reported: stall
+known: card example/app#7 + failed: cleanup 1
+known: card example/app#7 + failed: cleanup 3
+known: card example/app#7 + readFailed: 1
+known: card example/app#7 + readFailed: 3
+known: card example/app#7 + no leader
+known: card example/app#7 + limited: cards
+known: card example/app#7 + limited: re-read
+
+# 放置 (次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す) / 放置 / 次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: no_progress
+holder: resumable + unshown: draft
+event: member + unshown: draft
+event: leader + unshown: draft
+event: master + unshown: draft
+muted + unshown: draft
+unshown: draft
+unshown: draft + reported: stall
+unshown: draft + reported: other
+unshown: draft + failed: cleanup 1
+unshown: draft + failed: cleanup 3
+unshown: draft + readFailed: 1
+unshown: draft + readFailed: 3
+unshown: draft + tracking
+unshown: draft + no leader
+unshown: draft + no sessionsRead
+unshown: draft + no factsRead
+unshown: draft + limited: cards
+unshown: draft + limited: re-read
+
+# 放置 (次: エスカレーションの代理判断を始める) / 放置 / 次: エスカレーションの代理判断を始める | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: no_progress
+holder: resumable + unshown: screener's
+holder: resumable + unshown: leader's
+event: member + unshown: screener's
+event: member + unshown: leader's
+event: leader + unshown: screener's
+event: leader + unshown: leader's
+event: master + unshown: screener's
+event: master + unshown: leader's
+muted + unshown: screener's
+muted + unshown: leader's
+unshown: screener's
+unshown: screener's + reported: stall
+unshown: screener's + reported: other
+unshown: screener's + failed: cleanup 1
+unshown: screener's + failed: cleanup 3
+unshown: screener's + readFailed: 1
+unshown: screener's + readFailed: 3
+unshown: screener's + tracking
+unshown: screener's + no leader
+unshown: screener's + no sessionsRead
+unshown: screener's + no factsRead
+unshown: screener's + limited: cards
+unshown: screener's + limited: re-read
+unshown: leader's
+unshown: leader's + reported: stall
+unshown: leader's + reported: other
+unshown: leader's + failed: cleanup 1
+unshown: leader's + failed: cleanup 3
+unshown: leader's + readFailed: 1
+unshown: leader's + readFailed: 3
+unshown: leader's + tracking
+unshown: leader's + no sessionsRead
+unshown: leader's + no factsRead
+unshown: leader's + limited: cards
+unshown: leader's + limited: re-read
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: wait pass (何をするか決める) | quiescent | does: - | reads: no_progress
+holder: resumable + reported: stall
+reported: stall
+reported: stall + failed: cleanup 1
+reported: stall + failed: cleanup 3
+reported: stall + readFailed: 1
+reported: stall + readFailed: 3
+reported: stall + no leader
+reported: stall + limited: cards
+reported: stall + limited: re-read
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: reported elsewhere | quiescent | does: - | reads: no_progress
+holder: resumable + reported: other
+reported: other
+reported: other + failed: cleanup 1
+reported: other + failed: cleanup 3
+reported: other + readFailed: 1
+reported: other + readFailed: 3
+reported: other + no leader
+reported: other + limited: cards
+reported: other + limited: re-read
+reported: other + stood
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + failed: read 1
+muted + failed: read 1
+reported: stall + failed: read 1
+reported: other + failed: read 1
+failed: read 1
+failed: read 1 + readFailed: 1
+failed: read 1 + readFailed: 3
+failed: read 1 + tracking
+failed: read 1 + no leader
+failed: read 1 + no sessionsRead
+failed: read 1 + no factsRead
+failed: read 1 + limited: cards
+failed: read 1 + limited: re-read
+failed: read 1 + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: - | reads: no_progress
+holder: resumable + failed: read 3
+muted + failed: read 3
+reported: stall + failed: read 3
+reported: other + failed: read 3
+failed: read 3
+failed: read 3 + readFailed: 1
+failed: read 3 + readFailed: 3
+failed: read 3 + tracking
+failed: read 3 + no leader
+failed: read 3 + no sessionsRead
+failed: read 3 + no factsRead
+failed: read 3 + limited: cards
+failed: read 3 + limited: re-read
+failed: read 3 + stood
+no factsRead + stood
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + failed: leader_turn 1
+muted + failed: leader_turn 1
+reported: stall + failed: leader_turn 1
+reported: other + failed: leader_turn 1
+failed: leader_turn 1
+failed: leader_turn 1 + readFailed: 1
+failed: leader_turn 1 + readFailed: 3
+failed: leader_turn 1 + tracking
+failed: leader_turn 1 + no leader
+failed: leader_turn 1 + no sessionsRead
+failed: leader_turn 1 + no factsRead
+failed: leader_turn 1 + limited: cards
+failed: leader_turn 1 + limited: re-read
+failed: leader_turn 1 + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+holder: resumable + failed: leader_turn 3
+muted + failed: leader_turn 3
+reported: stall + failed: leader_turn 3
+reported: other + failed: leader_turn 3
+failed: leader_turn 3
+failed: leader_turn 3 + readFailed: 1
+failed: leader_turn 3 + readFailed: 3
+failed: leader_turn 3 + tracking
+failed: leader_turn 3 + no sessionsRead
+failed: leader_turn 3 + no factsRead
+failed: leader_turn 3 + limited: cards
+failed: leader_turn 3 + limited: re-read
+failed: leader_turn 3 + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+holder: resumable + failed: words 1
+muted + failed: words 1
+reported: stall + failed: words 1
+reported: other + failed: words 1
+failed: words 1
+failed: words 1 + readFailed: 1
+failed: words 1 + readFailed: 3
+failed: words 1 + tracking
+failed: words 1 + no leader
+failed: words 1 + no sessionsRead
+failed: words 1 + no factsRead
+failed: words 1 + limited: cards
+failed: words 1 + limited: re-read
+failed: words 1 + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: - | reads: no_progress
+holder: resumable + failed: send 3
+muted + failed: send 3
+reported: stall + failed: send 3
+reported: other + failed: send 3
+failed: send 3
+failed: send 3 + readFailed: 1
+failed: send 3 + readFailed: 3
+failed: send 3 + tracking
+failed: send 3 + no leader
+failed: send 3 + no sessionsRead
+failed: send 3 + no factsRead
+failed: send 3 + limited: cards
+failed: send 3 + limited: re-read
+failed: send 3 + stood
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: - | reads: no_progress
+holder: resumable + ending
+screener + ending
+rereading + ending
+away + ending
+muted + ending
+known: no_leader + ending
+known: card example/app#7 + ending
+reported: stall + ending
+reported: other + ending
+failed: read 1 + ending
+failed: read 3 + ending
+failed: leader_turn 1 + ending
+failed: leader_turn 3 + ending
+failed: words 1 + ending
+failed: send 3 + ending
+readFailed: 1 + ending
+readFailed: 3 + ending
+ending
+ending + tracking
+ending + no leader
+ending + no sessionsRead
+ending + no factsRead
+ending + limited: cards
+ending + limited: re-read
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: - | reads: no_progress
+holder: resumable + tracking
+muted + tracking
+reported: stall + tracking
+reported: other + tracking
+failed: cleanup 1 + tracking
+failed: cleanup 3 + tracking
+readFailed: 1 + tracking
+readFailed: 3 + tracking
+tracking
+tracking + no leader
+tracking + no sessionsRead
+tracking + no factsRead
+tracking + limited: cards
+tracking + limited: re-read
+
+# 放置 (次: 開いているエージェントの会話を読み終えるのを待つ) / 放置 / 次: 開いているエージェントの会話を読み終えるのを待つ | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: -
+holder: resumable + no sessionsRead
+holder: none + no sessionsRead
+holder: sessionsNotRead
+holder: sessionsNotRead + background
+holder: sessionsNotRead + words: leader's
+holder: sessionsNotRead + words: person's
+holder: sessionsNotRead + questionDue
+holder: sessionsNotRead + event: member
+holder: sessionsNotRead + event: leader
+holder: sessionsNotRead + event: master
+holder: sessionsNotRead + reported: stall
+holder: sessionsNotRead + reported: other
+holder: sessionsNotRead + failed: cleanup 1
+holder: sessionsNotRead + failed: cleanup 3
+holder: sessionsNotRead + readFailed: 1
+holder: sessionsNotRead + readFailed: 3
+holder: sessionsNotRead + no leader
+holder: sessionsNotRead + no sessionsRead
+holder: sessionsNotRead + no factsRead
+holder: sessionsNotRead + limited: cards
+holder: sessionsNotRead + limited: re-read
+background + no sessionsRead
+
+# 放置 (次: GitHub からカードの状態を読み直す) / 放置 / 次: GitHub からカードの状態を読み直す | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: no_progress
+holder: resumable + no factsRead
+event: member + no factsRead
+event: leader + no factsRead
+event: master + no factsRead
+reported: stall + no factsRead
+reported: other + no factsRead
+failed: cleanup 1 + no factsRead
+failed: cleanup 3 + no factsRead
+readFailed: 1 + no factsRead
+readFailed: 3 + no factsRead
+no leader + no factsRead
+no factsRead
+no factsRead + limited: re-read
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+holder: resumable + stood
+failed: cleanup 1 + stood
+failed: cleanup 3 + stood
+readFailed: 1 + stood
+readFailed: 3 + stood
+no leader + stood
+limited: cards + stood
+limited: re-read + stood
+stood
+
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none
+holder: none + words: leader's
+holder: none + words: person's
+holder: none + event: member
+holder: none + failed: cleanup 1
+holder: none + failed: cleanup 3
+holder: none + readFailed: 1
+holder: none + readFailed: 3
+holder: none + no leader
+holder: none + limited: cards
+holder: none + limited: re-read
+
+# 放置 (次: メンバーが残したバックグラウンドの作業を見守る) / 放置 / 次: メンバーが残したバックグラウンドの作業を見守る | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: start_member
+holder: none + background
+
+# 回答待ち / 回答待ち | due: - | escalated | does: - | reads: start_member
+holder: none + asks: prompt
+holder: none + asks: question
+holder: none + before: escalation
+holder: none + before: trouble
+
+# 直接会話中 / 直接会話中 | due: - | active | does: - | reads: start_member
+holder: none + direct
+
+# 確認中 / 確認中 | due: - | active | does: - | reads: start_member
+holder: none + leaderTurn: going
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_profile, its escalation first | active | does: - | reads: start_member
+holder: none + leaderTurn: no profile
+
+# 確認中 / 確認中 | due: - | quiescent | does: - | reads: start_member
+holder: none + screener
+
+# 確認中 / 確認中 | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none + rereading
+
+# 待機 (オフ) / 待機 / オフ | due: - | left | does: - | reads: start_member
+holder: none + mode: off
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: - | reads: start_member
+holder: none + away
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: start_member
+holder: none + answerDue
+
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: question | reads: start_member
+holder: none + questionDue
+
+# 放置 (次: 何をするか決める) / 放置 / 次: 何をするか決める | due: wait pass (何をするか決める) | quiescent | does: screen | reads: start_member
+holder: none + screeningDue
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by resume | reads: start_member
+holder: none + event: leader
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by resume | reads: start_member
+holder: none + event: master
+
+# 待機 (マスターが通知を止めた) / 待機 / マスターが通知を止めた | due: - | quiescent | does: - | reads: start_member
+holder: none + muted
+
+# 回答待ち / 回答待ち | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none + known: card example/app#7
+
+# 放置 (次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す) / 放置 / 次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: start_member
+holder: none + unshown: draft
+
+# 放置 (次: エスカレーションの代理判断を始める) / 放置 / 次: エスカレーションの代理判断を始める | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: start_member
+holder: none + unshown: screener's
+holder: none + unshown: leader's
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: wait pass (何をするか決める) | quiescent | does: - | reads: start_member
+holder: none + reported: stall
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: reported elsewhere | quiescent | does: - | reads: start_member
+holder: none + reported: other
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: start_member
+holder: none + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: - | reads: start_member
+holder: none + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: start_member
+holder: none + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: start_member
+holder: none + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: - | reads: start_member
+holder: none + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: - | reads: start_member
+holder: none + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: - | reads: start_member
+holder: none + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: - | reads: start_member
+holder: none + tracking
+
+# 放置 (次: GitHub からカードの状態を読み直す) / 放置 / 次: GitHub からカードの状態を読み直す | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: start_member
+holder: none + no factsRead
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait pass | quiescent | does: - | reads: start_member
+holder: none + stood
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | quiescent | does: - | reads: -
+holder: unfollowed
+holder: unfollowed + background
+holder: unfollowed + rereading
+holder: unfollowed + away
+holder: unfollowed + words: leader's
+holder: unfollowed + words: person's
+holder: unfollowed + event: member
+holder: unfollowed + muted
+holder: unfollowed + reported: stall
+holder: unfollowed + reported: other
+holder: unfollowed + failed: read 1
+holder: unfollowed + failed: leader_turn 1
+holder: unfollowed + failed: cleanup 1
+holder: unfollowed + failed: cleanup 3
+holder: unfollowed + readFailed: 1
+holder: unfollowed + readFailed: 3
+holder: unfollowed + tracking
+holder: unfollowed + no leader
+holder: unfollowed + no sessionsRead
+holder: unfollowed + no factsRead
+holder: unfollowed + limited: cards
+holder: unfollowed + limited: re-read
+holder: unfollowed + stood
+
+# 回答待ち / 回答待ち | due: - | escalated | does: - | reads: -
+holder: unfollowed + asks: prompt
+holder: unfollowed + asks: question
+holder: unfollowed + before: escalation
+holder: unfollowed + before: trouble
+holder: sessionsNotRead + asks: prompt
+holder: sessionsNotRead + asks: question
+holder: sessionsNotRead + before: escalation
+holder: sessionsNotRead + before: trouble
+background + asks: prompt
+background + asks: question
+background + before: escalation
+background + before: trouble
+asks: prompt + held: cleanup
+asks: prompt + held: usage
+asks: prompt + held: stopped
+asks: prompt + held: stopped with the network
+asks: prompt + held: gated
+asks: prompt + held: blocked
+asks: prompt + held: paused state
+asks: prompt + held: cards unread
+asks: question + held: cleanup
+asks: question + held: usage
+asks: question + held: stopped
+asks: question + held: stopped with the network
+asks: question + held: gated
+asks: question + held: blocked
+asks: question + held: paused state
+asks: question + held: cards unread
+held: cleanup + before: escalation
+held: cleanup + before: trouble
+held: usage + before: escalation
+held: usage + before: trouble
+held: stopped + before: escalation
+held: stopped + before: trouble
+held: stopped with the network + before: escalation
+held: stopped with the network + before: trouble
+held: gated + before: escalation
+held: gated + before: trouble
+held: blocked + before: escalation
+held: blocked + before: trouble
+held: paused state + before: escalation
+held: paused state + before: trouble
+held: cards unread + before: escalation
+held: cards unread + before: trouble
+
+# 直接会話中 / 直接会話中 | due: - | active | does: - | reads: -
+holder: unfollowed + direct
+holder: sessionsNotRead + direct
+background + direct
+direct + held: cleanup
+direct + held: usage
+direct + held: stopped
+direct + held: stopped with the network
+direct + held: gated
+direct + held: blocked
+direct + held: paused state
+direct + held: cards unread
+
+# 確認中 / 確認中 | due: - | active | does: - | reads: -
+holder: unfollowed + leaderTurn: going
+holder: sessionsNotRead + leaderTurn: going
+background + leaderTurn: going
+leaderTurn: going + held: cleanup
+leaderTurn: going + held: usage
+leaderTurn: going + held: stopped
+leaderTurn: going + held: stopped with the network
+leaderTurn: going + held: gated
+leaderTurn: going + held: blocked
+leaderTurn: going + held: paused state
+leaderTurn: going + held: cards unread
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+holder: unfollowed + leaderTurn: no profile
+
+# 確認中 / 確認中 | due: - | quiescent | does: - | reads: -
+holder: unfollowed + screener
+holder: sessionsNotRead + screener
+background + screener
+screener + held: cleanup
+screener + held: usage
+screener + held: stopped
+screener + held: stopped with the network
+screener + held: gated
+screener + held: blocked
+screener + held: paused state
+screener + held: cards unread
+
+# 待機 (オフ) / 待機 / オフ | due: - | left | does: - | reads: -
+holder: unfollowed + mode: off
+holder: sessionsNotRead + mode: off
+background + mode: off
+held: cleanup + mode: off
+held: usage + mode: off
+held: stopped + mode: off
+held: stopped with the network + mode: off
+held: gated + mode: off
+held: blocked + mode: off
+held: paused state + mode: off
+held: cards unread + mode: off
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | active | does: answer | reads: -
+holder: unfollowed + answerDue
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | quiescent | does: question | reads: -
+holder: unfollowed + questionDue
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | quiescent | does: screen | reads: -
+holder: unfollowed + screeningDue
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | quiescent | does: tell leader by resume, held | reads: -
+holder: unfollowed + event: leader
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | quiescent | does: tell master by resume, held | reads: -
+holder: unfollowed + event: master
+
+# 回答待ち / 回答待ち | due: - | quiescent | does: - | reads: -
+holder: unfollowed + before: stall
+held: cleanup + before: stall
+held: usage + before: stall
+held: stopped + before: stall
+held: stopped with the network + before: stall
+held: gated + before: stall
+held: blocked + before: stall
+held: paused state + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: - | quiescent | does: - | reads: -
+holder: unfollowed + known: no_leader
+held: cleanup + known: no_leader
+held: usage + known: no_leader
+held: stopped + known: no_leader
+held: stopped with the network + known: no_leader
+held: gated + known: no_leader
+held: blocked + known: no_leader
+held: paused state + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: - | quiescent | does: - | reads: -
+holder: unfollowed + known: card example/app#7
+held: cleanup + known: card example/app#7
+held: usage + known: card example/app#7
+held: stopped + known: card example/app#7
+held: stopped with the network + known: card example/app#7
+held: gated + known: card example/app#7
+held: blocked + known: card example/app#7
+held: paused state + known: card example/app#7
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: - | escalated | does: - | reads: -
+holder: unfollowed + unshown: draft
+holder: unfollowed + unshown: screener's
+holder: unfollowed + unshown: leader's
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: REPORT github | quiescent | does: - | reads: -
+holder: unfollowed + failed: read 3
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+holder: unfollowed + failed: leader_turn 3
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: REPORT no_leader | quiescent | does: - | reads: -
+holder: unfollowed + failed: words 1
+
+# 待機 (追跡外のエージェント) / 待機 / 追跡外のエージェント | due: REPORT failed send | quiescent | does: - | reads: -
+holder: unfollowed + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: - | reads: -
+holder: unfollowed + ending
+holder: sessionsNotRead + ending
+background + ending
+held: cleanup + ending
+held: usage + ending
+held: stopped + ending
+held: stopped with the network + ending
+held: gated + ending
+held: blocked + ending
+held: paused state + ending
+held: cards unread + ending
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+holder: sessionsNotRead + leaderTurn: no profile
+background + leaderTurn: no profile
+
+# 確認中 / 確認中 | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: -
+holder: sessionsNotRead + rereading
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: - | reads: -
+holder: sessionsNotRead + away
+background + away
+held: stopped with the network + away
+held: cards unread + away
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: -
+holder: sessionsNotRead + answerDue
+background + answerDue
+
+# 放置 (次: 開いているエージェントの会話を読み終えるのを待つ) / 放置 / 次: 開いているエージェントの会話を読み終えるのを待つ | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: screen | reads: -
+holder: sessionsNotRead + screeningDue
+
+# 待機 (マスターが通知を止めた) / 待機 / マスターが通知を止めた | due: - | quiescent | does: - | reads: -
+holder: sessionsNotRead + muted
+background + muted
+
+# 回答待ち / 回答待ち | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: -
+holder: sessionsNotRead + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: -
+holder: sessionsNotRead + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: -
+holder: sessionsNotRead + known: card example/app#7
+
+# 放置 (次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す) / 放置 / 次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: -
+holder: sessionsNotRead + unshown: draft
+background + unshown: draft
+
+# 放置 (次: エスカレーションの代理判断を始める) / 放置 / 次: エスカレーションの代理判断を始める | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: -
+holder: sessionsNotRead + unshown: screener's
+holder: sessionsNotRead + unshown: leader's
+background + unshown: screener's
+background + unshown: leader's
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: read 1
+background + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: read 3
+background + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: leader_turn 1
+background + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: leader_turn 3
+background + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: words 1
+background + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: - | reads: -
+holder: sessionsNotRead + failed: send 3
+background + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: - | reads: -
+holder: sessionsNotRead + tracking
+background + tracking
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait sessions | quiescent | does: - | reads: -
+holder: sessionsNotRead + stood
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: - | left | does: - | reads: -
+holder: terminal
+holder: terminal + background
+holder: terminal + asks: prompt
+holder: terminal + asks: question
+holder: terminal + screener
+holder: terminal + rereading
+holder: terminal + held: cleanup
+holder: terminal + held: usage
+holder: terminal + held: stopped
+holder: terminal + held: stopped with the network
+holder: terminal + held: gated
+holder: terminal + held: blocked
+holder: terminal + held: paused state
+holder: terminal + held: cards unread
+holder: terminal + mode: off
+holder: terminal + away
+holder: terminal + words: leader's
+holder: terminal + words: person's
+holder: terminal + questionDue
+holder: terminal + screeningDue
+holder: terminal + event: member
+holder: terminal + event: leader
+holder: terminal + event: master
+holder: terminal + muted
+holder: terminal + before: escalation
+holder: terminal + before: trouble
+holder: terminal + before: stall
+holder: terminal + known: no_leader
+holder: terminal + known: card example/app#7
+holder: terminal + unshown: draft
+holder: terminal + unshown: screener's
+holder: terminal + unshown: leader's
+holder: terminal + reported: stall
+holder: terminal + reported: other
+holder: terminal + failed: read 1
+holder: terminal + failed: leader_turn 1
+holder: terminal + failed: cleanup 1
+holder: terminal + failed: cleanup 3
+holder: terminal + readFailed: 1
+holder: terminal + readFailed: 3
+holder: terminal + tracking
+holder: terminal + no leader
+holder: terminal + no sessionsRead
+holder: terminal + no factsRead
+holder: terminal + limited: cards
+holder: terminal + limited: re-read
+holder: terminal + stood
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: - | active | does: - | reads: -
+holder: terminal + working
+holder: terminal + direct
+holder: terminal + leaderTurn: going
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+holder: terminal + leaderTurn: no profile
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: - | active | does: answer | reads: -
+holder: terminal + answerDue
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: REPORT github | left | does: - | reads: -
+holder: terminal + failed: read 3
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: REPORT failed leader_turn, its escalation first | left | does: - | reads: -
+holder: terminal + failed: leader_turn 3
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: REPORT no_leader | left | does: - | reads: -
+holder: terminal + failed: words 1
+
+# 待機 (ターミナルのエージェント) / 待機 / ターミナルのエージェント | due: REPORT failed send | left | does: - | reads: -
+holder: terminal + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | left | does: - | reads: -
+holder: terminal + ending
+
+# 処理中 / 進行中 | due: - | active | does: instruct by send | reads: -
+working + words: leader's
+working + words: person's
+
+# 処理中 / 進行中 | due: - | active | does: answer | reads: -
+working + answerDue
+
+# 処理中 / 進行中 | due: - | active | does: question | reads: -
+working + questionDue
+
+# 処理中 / 進行中 | due: REPORT github | active | does: - | reads: -
+working + failed: read 3
+
+# 処理中 / 進行中 | due: REPORT failed leader_turn, its escalation first | active | does: - | reads: -
+working + failed: leader_turn 3
+
+# 処理中 / 進行中 | due: REPORT no_leader | active | does: - | reads: -
+working + failed: words 1
+
+# 処理中 / 進行中 | due: REPORT failed send | active | does: - | reads: -
+working + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | active | does: - | reads: -
+working + ending
+
+# 確認中 / 確認中 | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: -
+background + rereading
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: -
+background + words: leader's
+background + words: person's
+
+# 放置 (次: メンバーが残したバックグラウンドの作業を見守る) / 放置 / 次: メンバーが残したバックグラウンドの作業を見守る | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: question | reads: -
+background + questionDue
+
+# 放置 (次: メンバーが残したバックグラウンドの作業を見守る) / 放置 / 次: メンバーが残したバックグラウンドの作業を見守る | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: screen | reads: -
+background + screeningDue
+
+# 放置 (次: 「前のターンから何も動いていない」をメンバーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をメンバーに伝える | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: -
+background + event: member
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: -
+background + event: leader
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: -
+background + event: master
+
+# 回答待ち / 回答待ち | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: -
+background + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: -
+background + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait background (メンバーが残したバックグラウンドの作業を見守る) | quiescent | does: - | reads: -
+background + known: card example/app#7
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait background | quiescent | does: - | reads: -
+background + stood
+
+# 回答待ち / 回答待ち | due: - | active | does: - | reads: no_progress
+asks: prompt + leaderTurn: no profile
+asks: question + leaderTurn: no profile
+leaderTurn: no profile + before: escalation
+leaderTurn: no profile + before: trouble
+
+# 確認中 / 確認中 | due: - | escalated | does: - | reads: no_progress
+asks: prompt + screener
+asks: question + screener
+screener + before: escalation
+screener + before: trouble
+screener + unshown: draft
+screener + unshown: screener's
+screener + unshown: leader's
+
+# 回答待ち / 回答待ち | due: - | left | does: - | reads: no_progress
+asks: prompt + mode: off
+mode: off + before: escalation
+mode: off + before: trouble
+mode: off + before: stall
+
+# 回答待ち / 回答待ち | due: - | active | does: instruct by send | reads: no_progress
+asks: prompt + words: leader's
+asks: prompt + words: person's
+asks: question + words: leader's
+asks: question + words: person's
+words: leader's + before: escalation
+words: leader's + before: trouble
+words: person's + before: escalation
+words: person's + before: trouble
+
+# 回答待ち / 回答待ち | due: - | active | does: answer | reads: no_progress
+asks: prompt + answerDue
+asks: question + answerDue
+answerDue + before: escalation
+answerDue + before: trouble
+
+# 回答待ち / 回答待ち | due: - | escalated | does: question | reads: no_progress
+asks: prompt + questionDue
+asks: question + questionDue
+questionDue + before: escalation
+questionDue + before: trouble
+
+# 回答待ち / 回答待ち | due: - | escalated | does: screen | reads: no_progress
+asks: prompt + screeningDue
+asks: question + screeningDue
+screeningDue + before: escalation
+screeningDue + before: trouble
+
+# 回答待ち / 回答待ち | due: REPORT github | escalated | does: - | reads: no_progress
+asks: prompt + failed: read 3
+asks: question + failed: read 3
+before: escalation + failed: read 3
+before: trouble + failed: read 3
+
+# 回答待ち / 回答待ち | due: REPORT failed leader_turn, its escalation first | escalated | does: - | reads: no_progress
+asks: prompt + failed: leader_turn 3
+asks: question + failed: leader_turn 3
+before: escalation + failed: leader_turn 3
+before: trouble + failed: leader_turn 3
+
+# 回答待ち / 回答待ち | due: REPORT no_leader | escalated | does: - | reads: no_progress
+asks: prompt + failed: words 1
+asks: question + failed: words 1
+before: escalation + failed: words 1
+before: trouble + failed: words 1
+
+# 回答待ち / 回答待ち | due: REPORT failed send | escalated | does: - | reads: no_progress
+asks: prompt + failed: send 3
+asks: question + failed: send 3
+before: escalation + failed: send 3
+before: trouble + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | escalated | does: - | reads: no_progress
+asks: prompt + ending
+asks: question + ending
+unshown: draft + ending
+unshown: screener's + ending
+unshown: leader's + ending
+
+# 直接会話中 / 直接会話中 | due: - | active | does: instruct by send | reads: no_progress
+direct + words: person's
+
+# 直接会話中 / 直接会話中 | due: - | active | does: answer | reads: no_progress
+direct + answerDue
+
+# 直接会話中 / 直接会話中 | due: REPORT github | active | does: - | reads: no_progress
+direct + failed: read 3
+
+# 直接会話中 / 直接会話中 | due: REPORT failed leader_turn, its escalation first | active | does: - | reads: no_progress
+direct + failed: leader_turn 3
+
+# 直接会話中 / 直接会話中 | due: REPORT no_leader | active | does: - | reads: no_progress
+direct + failed: words 1
+
+# 直接会話中 / 直接会話中 | due: REPORT failed send | active | does: - | reads: no_progress
+direct + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | active | does: - | reads: no_progress
+direct + ending
+leaderTurn: going + ending
+leaderTurn: no profile + ending
+
+# 確認中 / 確認中 | due: - | active | does: instruct by send | reads: no_progress
+leaderTurn: going + words: leader's
+leaderTurn: going + words: person's
+screener + words: leader's
+screener + words: person's
+
+# 確認中 / 確認中 | due: REPORT github | active | does: - | reads: no_progress
+leaderTurn: going + failed: read 3
+
+# 確認中 / 確認中 | due: REPORT failed leader_turn, its escalation first | active | does: - | reads: no_progress
+leaderTurn: going + failed: leader_turn 3
+
+# 確認中 / 確認中 | due: REPORT no_leader | active | does: - | reads: no_progress
+leaderTurn: going + failed: words 1
+
+# 確認中 / 確認中 | due: REPORT failed send | active | does: - | reads: no_progress
+leaderTurn: going + failed: send 3
+
+# 確認中 / 確認中 | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + rereading
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: cleanup
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: usage
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: stopped
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: stopped with the network
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: gated
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: blocked
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: paused state
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: REPORT no_profile, its escalation first | active | does: - | reads: -
+leaderTurn: no profile + held: cards unread
+
+# 待機 (オフ) / 待機 / オフ | due: - | active | does: - | reads: no_progress
+leaderTurn: no profile + mode: off
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + away
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_profile, its escalation first | active | does: instruct by send | reads: no_progress
+leaderTurn: no profile + words: leader's
+leaderTurn: no profile + words: person's
+
+# 回答待ち / 回答待ち | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT no_profile, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + known: card example/app#7
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | active | does: - | reads: no_progress
+leaderTurn: no profile + failed: read 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | active | does: - | reads: no_progress
+leaderTurn: no profile + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | active | does: - | reads: no_progress
+leaderTurn: no profile + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | active | does: - | reads: no_progress
+leaderTurn: no profile + failed: send 3
+
+# 確認中 / 確認中 | due: - | left | does: - | reads: no_progress
+screener + mode: off
+
+# 確認中 / 確認中 | due: - | active | does: answer | reads: no_progress
+screener + answerDue
+
+# 確認中 / 確認中 | due: - | quiescent | does: question | reads: no_progress
+screener + questionDue
+
+# 確認中 / 確認中 | due: - | quiescent | does: screen | reads: no_progress
+screener + screeningDue
+
+# 確認中 / 確認中 | due: - | quiescent | does: tell member by send | reads: no_progress
+screener + event: member
+
+# 確認中 / 確認中 | due: - | quiescent | does: tell leader by send | reads: no_progress
+screener + event: leader
+
+# 確認中 / 確認中 | due: - | quiescent | does: tell master by send | reads: no_progress
+screener + event: master
+
+# 確認中 / 確認中 | due: REPORT github | quiescent | does: - | reads: no_progress
+screener + failed: read 3
+rereading + failed: read 3
+
+# 確認中 / 確認中 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+screener + failed: leader_turn 3
+rereading + failed: leader_turn 3
+
+# 確認中 / 確認中 | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+screener + failed: words 1
+rereading + failed: words 1
+
+# 確認中 / 確認中 | due: REPORT failed send | quiescent | does: - | reads: no_progress
+screener + failed: send 3
+rereading + failed: send 3
+
+# 確認中 / 確認中 | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: no_progress
+rereading + words: leader's
+rereading + words: person's
+
+# 確認中 / 確認中 | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: no_progress
+rereading + answerDue
+
+# 確認中 / 確認中 | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+rereading + questionDue
+
+# 確認中 / 確認中 | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+rereading + screeningDue
+
+# 確認中 / 確認中 | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: no_progress
+rereading + event: member
+
+# 確認中 / 確認中 | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: no_progress
+rereading + event: leader
+
+# 確認中 / 確認中 | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: no_progress
+rereading + event: master
+
+# 確認中 / 確認中 | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: no_progress
+rereading + unshown: draft
+
+# 確認中 / 確認中 | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: no_progress
+rereading + unshown: screener's
+rereading + unshown: leader's
+
+# 確認中 / 確認中 | due: reported elsewhere | quiescent | does: - | reads: no_progress
+rereading + reported: other
+
+# 確認中 / 確認中 | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: no_progress
+rereading + no sessionsRead
+
+# 確認中 / 確認中 | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: no_progress
+rereading + no factsRead
+
+# 確認中 / 確認中 | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+rereading + stood
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | active | does: instruct by send | reads: -
+held: cleanup + words: leader's
+held: cleanup + words: person's
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | active | does: answer | reads: -
+held: cleanup + answerDue
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: question | reads: -
+held: cleanup + questionDue
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: screen | reads: -
+held: cleanup + screeningDue
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: tell member by send, held | reads: -
+held: cleanup + event: member
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: tell leader by send, held | reads: -
+held: cleanup + event: leader
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | quiescent | does: tell master by send, held | reads: -
+held: cleanup + event: master
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: - | escalated | does: - | reads: -
+held: cleanup + unshown: draft
+held: cleanup + unshown: screener's
+held: cleanup + unshown: leader's
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT github | quiescent | does: - | reads: -
+held: cleanup + failed: read 3
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: cleanup + failed: leader_turn 3
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT no_leader | quiescent | does: - | reads: -
+held: cleanup + failed: words 1
+
+# 待機 (後片付け待ち: 完了したが worktree に作業が残っている) / 待機 / 後片付け待ち: 完了したが worktree に作業が残っている | due: REPORT failed send | quiescent | does: - | reads: -
+held: cleanup + failed: send 3
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | active | does: instruct by send | reads: -
+held: usage + words: leader's
+held: usage + words: person's
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | active | does: answer | reads: -
+held: usage + answerDue
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: question | reads: -
+held: usage + questionDue
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: screen | reads: -
+held: usage + screeningDue
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell member by send, held | reads: -
+held: usage + event: member
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell leader by send, held | reads: -
+held: usage + event: leader
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | quiescent | does: tell master by send, held | reads: -
+held: usage + event: master
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: - | escalated | does: - | reads: -
+held: usage + unshown: draft
+held: usage + unshown: screener's
+held: usage + unshown: leader's
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT github | quiescent | does: - | reads: -
+held: usage + failed: read 3
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: usage + failed: leader_turn 3
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: usage + failed: words 1
+
+# 待機 (claude の使用上限、05:18 に再開) / 待機 / claude の使用上限、05:18 に再開 | due: REPORT failed send | quiescent | does: - | reads: -
+held: usage + failed: send 3
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | active | does: answer | reads: -
+held: stopped + answerDue
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: question | reads: -
+held: stopped + questionDue
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: screen | reads: -
+held: stopped + screeningDue
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: tell member by send, held | reads: -
+held: stopped + event: member
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: tell leader by send, held | reads: -
+held: stopped + event: leader
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | quiescent | does: tell master by send, held | reads: -
+held: stopped + event: master
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: - | escalated | does: - | reads: -
+held: stopped + unshown: draft
+held: stopped + unshown: screener's
+held: stopped + unshown: leader's
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT github | quiescent | does: - | reads: -
+held: stopped + failed: read 3
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: stopped + failed: leader_turn 3
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT no_leader | quiescent | does: - | reads: -
+held: stopped + failed: words 1
+
+# 待機 (claude のサインイン切れ) / 待機 / claude のサインイン切れ | due: REPORT failed send | quiescent | does: - | reads: -
+held: stopped + failed: send 3
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | active | does: answer | reads: -
+held: stopped with the network + answerDue
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: question | reads: -
+held: stopped with the network + questionDue
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: screen | reads: -
+held: stopped with the network + screeningDue
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: tell member by send, held | reads: -
+held: stopped with the network + event: member
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: tell leader by send, held | reads: -
+held: stopped with the network + event: leader
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | quiescent | does: tell master by send, held | reads: -
+held: stopped with the network + event: master
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: - | escalated | does: - | reads: -
+held: stopped with the network + unshown: draft
+held: stopped with the network + unshown: screener's
+held: stopped with the network + unshown: leader's
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: REPORT github | quiescent | does: - | reads: -
+held: stopped with the network + failed: read 3
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: stopped with the network + failed: leader_turn 3
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: stopped with the network + failed: words 1
+
+# 待機 (claude の失敗で停止) / 待機 / claude の失敗で停止 | due: REPORT failed send | quiescent | does: - | reads: -
+held: stopped with the network + failed: send 3
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | active | does: instruct by send | reads: -
+held: gated + words: leader's
+held: gated + words: person's
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | active | does: answer | reads: -
+held: gated + answerDue
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: question | reads: -
+held: gated + questionDue
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: screen | reads: -
+held: gated + screeningDue
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: tell member by send, held | reads: -
+held: gated + event: member
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: tell leader by send, held | reads: -
+held: gated + event: leader
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | quiescent | does: tell master by send, held | reads: -
+held: gated + event: master
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: - | escalated | does: - | reads: -
+held: gated + unshown: draft
+held: gated + unshown: screener's
+held: gated + unshown: leader's
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: REPORT github | quiescent | does: - | reads: -
+held: gated + failed: read 3
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: gated + failed: leader_turn 3
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: gated + failed: words 1
+
+# 待機 (前が未了) / 待機 / 前が未了 | due: REPORT failed send | quiescent | does: - | reads: -
+held: gated + failed: send 3
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | active | does: instruct by send | reads: -
+held: blocked + words: leader's
+held: blocked + words: person's
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | active | does: answer | reads: -
+held: blocked + answerDue
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: question | reads: -
+held: blocked + questionDue
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: screen | reads: -
+held: blocked + screeningDue
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: tell member by send, held | reads: -
+held: blocked + event: member
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: tell leader by send, held | reads: -
+held: blocked + event: leader
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | quiescent | does: tell master by send, held | reads: -
+held: blocked + event: master
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: - | escalated | does: - | reads: -
+held: blocked + unshown: draft
+held: blocked + unshown: screener's
+held: blocked + unshown: leader's
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: REPORT github | quiescent | does: - | reads: -
+held: blocked + failed: read 3
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: blocked + failed: leader_turn 3
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: blocked + failed: words 1
+
+# 待機 (ブロック中) / 待機 / ブロック中 | due: REPORT failed send | quiescent | does: - | reads: -
+held: blocked + failed: send 3
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | active | does: instruct by send | reads: -
+held: paused state + words: leader's
+held: paused state + words: person's
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | active | does: answer | reads: -
+held: paused state + answerDue
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: question | reads: -
+held: paused state + questionDue
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: screen | reads: -
+held: paused state + screeningDue
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: tell member by send, held | reads: -
+held: paused state + event: member
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: tell leader by send, held | reads: -
+held: paused state + event: leader
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | quiescent | does: tell master by send, held | reads: -
+held: paused state + event: master
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: - | escalated | does: - | reads: -
+held: paused state + unshown: draft
+held: paused state + unshown: screener's
+held: paused state + unshown: leader's
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: REPORT github | quiescent | does: - | reads: -
+held: paused state + failed: read 3
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: paused state + failed: leader_turn 3
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: paused state + failed: words 1
+
+# 待機 (寝かせ中) / 待機 / 寝かせ中 | due: REPORT failed send | quiescent | does: - | reads: -
+held: paused state + failed: send 3
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: -
+held: cards unread + words: leader's
+held: cards unread + words: person's
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: -
+held: cards unread + answerDue
+
+# 回答待ち / 回答待ち | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: -
+held: cards unread + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: -
+held: cards unread + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: -
+held: cards unread + known: card example/app#7
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: -
+held: cards unread + unshown: draft
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: -
+held: cards unread + unshown: screener's
+held: cards unread + unshown: leader's
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: retry read | quiescent | does: - | reads: -
+held: cards unread + failed: read 1
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: REPORT github | quiescent | does: - | reads: -
+held: cards unread + failed: read 3
+held: cards unread + stood
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: retry leader_turn | quiescent | does: - | reads: -
+held: cards unread + failed: leader_turn 1
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: -
+held: cards unread + failed: leader_turn 3
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: REPORT no_leader | quiescent | does: - | reads: -
+held: cards unread + failed: words 1
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: REPORT failed send | quiescent | does: - | reads: -
+held: cards unread + failed: send 3
+
+# 未読 (カード未読: GitHub から読めない: HTTP 502（05:18 に読み直す）) / 読込失敗 | due: retry read | quiescent | does: - | reads: -
+held: cards unread + readFailed: 1
+
+# 未読 (カード未読: GitHub から読めない: HTTP 502（05:18 に読み直す）) / 読込失敗 | due: REPORT github | quiescent | does: - | reads: -
+held: cards unread + readFailed: 3
+
+# 未読 (カード未読: GitHub から読み込み中) / 読込中 | due: wait closing (後片付け中) | quiescent | does: - | reads: -
+held: cards unread + tracking
+
+# 未読 (カード未読: GitHub の rate limit: 残り 3/5000) / 読込待ち | due: wait rate_limit (GitHub の利用制限が明けるのを待って、読み直す) | quiescent | does: - | reads: -
+held: cards unread + limited: cards
+
+# 待機 (オフ) / 待機 / オフ | due: - | active | does: instruct by send | reads: no_progress
+mode: off + words: leader's
+mode: off + words: person's
+
+# 待機 (オフ) / 待機 / オフ | due: - | active | does: answer | reads: no_progress
+mode: off + answerDue
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: - | left | does: - | reads: no_progress
+mode: off + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: - | left | does: - | reads: no_progress
+mode: off + known: card example/app#7
+
+# 待機 (オフ) / 待機 / オフ | due: REPORT github | left | does: - | reads: no_progress
+mode: off + failed: read 3
+
+# 待機 (オフ) / 待機 / オフ | due: REPORT failed leader_turn, its escalation first | left | does: - | reads: no_progress
+mode: off + failed: leader_turn 3
+
+# 待機 (オフ) / 待機 / オフ | due: REPORT no_leader | left | does: - | reads: no_progress
+mode: off + failed: words 1
+
+# 待機 (オフ) / 待機 / オフ | due: REPORT failed send | left | does: - | reads: no_progress
+mode: off + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | left | does: - | reads: no_progress
+mode: off + ending
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | active | does: instruct by send | reads: no_progress
+away + words: leader's
+away + words: person's
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | active | does: answer | reads: no_progress
+away + answerDue
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: question | reads: no_progress
+away + questionDue
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: screen | reads: no_progress
+away + screeningDue
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: tell member by send, held | reads: no_progress
+away + event: member
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: tell leader by send, held | reads: no_progress
+away + event: leader
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | quiescent | does: tell master by send, held | reads: no_progress
+away + event: master
+
+# 回答待ち / 回答待ち | due: - | quiescent | does: - | reads: no_progress
+away + before: stall
+muted + before: stall
+before: stall + failed: read 1
+before: stall + failed: leader_turn 1
+before: stall + tracking
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: - | quiescent | does: - | reads: no_progress
+away + known: no_leader
+muted + known: no_leader
+known: no_leader + failed: read 1
+known: no_leader + failed: leader_turn 1
+known: no_leader + tracking
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: - | quiescent | does: - | reads: no_progress
+away + known: card example/app#7
+muted + known: card example/app#7
+known: card example/app#7 + failed: read 1
+known: card example/app#7 + failed: leader_turn 1
+known: card example/app#7 + tracking
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: - | escalated | does: - | reads: no_progress
+away + unshown: draft
+away + unshown: screener's
+away + unshown: leader's
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: REPORT github | quiescent | does: - | reads: no_progress
+away + failed: read 3
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+away + failed: leader_turn 3
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+away + failed: words 1
+
+# 待機 (ネットワーク待ち) / 待機 / ネットワーク待ち | due: REPORT failed send | quiescent | does: - | reads: no_progress
+away + failed: send 3
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: no_progress
+words: leader's
+words: leader's + screeningDue
+words: leader's + event: member
+words: leader's + event: leader
+words: leader's + event: master
+words: leader's + muted
+words: leader's + unshown: draft
+words: leader's + unshown: screener's
+words: leader's + unshown: leader's
+words: leader's + reported: stall
+words: leader's + reported: other
+words: leader's + failed: cleanup 1
+words: leader's + failed: cleanup 3
+words: leader's + readFailed: 1
+words: leader's + readFailed: 3
+words: leader's + tracking
+words: leader's + no leader
+words: leader's + no sessionsRead
+words: leader's + no factsRead
+words: leader's + limited: cards
+words: leader's + limited: re-read
+words: person's
+words: person's + screeningDue
+words: person's + event: member
+words: person's + event: leader
+words: person's + event: master
+words: person's + muted
+words: person's + unshown: draft
+words: person's + unshown: screener's
+words: person's + unshown: leader's
+words: person's + reported: stall
+words: person's + reported: other
+words: person's + failed: cleanup 1
+words: person's + failed: cleanup 3
+words: person's + readFailed: 1
+words: person's + readFailed: 3
+words: person's + tracking
+words: person's + no leader
+words: person's + no sessionsRead
+words: person's + no factsRead
+words: person's + limited: cards
+words: person's + limited: re-read
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: instruct by send, answer | reads: no_progress
+words: leader's + answerDue
+words: person's + answerDue
+
+# 放置 (次: 預かっている言葉を渡す) / 放置 / 次: 預かっている言葉を渡す | due: wait words (預かっている言葉を渡す) | active | does: instruct by send, question | reads: no_progress
+words: leader's + questionDue
+words: person's + questionDue
+
+# 回答待ち / 回答待ち | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: no_progress
+words: leader's + before: stall
+words: person's + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: no_progress
+words: leader's + known: no_leader
+words: person's + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait words (預かっている言葉を渡す) | active | does: instruct by send | reads: no_progress
+words: leader's + known: card example/app#7
+words: person's + known: card example/app#7
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | active | does: instruct by send | reads: no_progress
+words: leader's + failed: read 1
+words: person's + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | active | does: instruct by send | reads: no_progress
+words: leader's + failed: read 3
+words: person's + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | active | does: instruct by send | reads: no_progress
+words: leader's + failed: leader_turn 1
+words: person's + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | active | does: instruct by send | reads: no_progress
+words: leader's + failed: leader_turn 3
+words: person's + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | active | does: instruct by send | reads: no_progress
+words: leader's + failed: words 1
+words: person's + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | active | does: instruct by send | reads: no_progress
+words: leader's + failed: send 3
+words: person's + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | active | does: instruct by send | reads: no_progress
+words: leader's + ending
+words: person's + ending
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait words | active | does: instruct by send | reads: no_progress
+words: leader's + stood
+words: person's + stood
+
+# 回答待ち / 回答待ち | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: no_progress
+answerDue + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: no_progress
+answerDue + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait words (預かっている言葉を渡す) | active | does: answer | reads: no_progress
+answerDue + known: card example/app#7
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | active | does: answer | reads: no_progress
+answerDue + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | active | does: answer | reads: no_progress
+answerDue + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | active | does: answer | reads: no_progress
+answerDue + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | active | does: answer | reads: no_progress
+answerDue + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | active | does: answer | reads: no_progress
+answerDue + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | active | does: answer | reads: no_progress
+answerDue + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | active | does: answer | reads: no_progress
+answerDue + ending
+
+# 放置 (次: リーダーが動き出すのを待って、伝える) / 放置 / 次: リーダーが動き出すのを待って、伝える | due: wait leader (リーダーが動き出すのを待って、伝える) | active | does: answer | reads: no_progress
+answerDue + no leader
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait words | active | does: answer | reads: no_progress
+answerDue + stood
+
+# 放置 (次: 「前のターンから何も動いていない」をメンバーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をメンバーに伝える | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: question | reads: no_progress
+questionDue + event: member
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: question | reads: no_progress
+questionDue + event: leader
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: question | reads: no_progress
+questionDue + event: master
+
+# 待機 (マスターが通知を止めた) / 待機 / マスターが通知を止めた | due: - | quiescent | does: question | reads: no_progress
+questionDue + muted
+
+# 回答待ち / 回答待ち | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+questionDue + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+questionDue + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+questionDue + known: card example/app#7
+
+# 放置 (次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す) / 放置 / 次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: question | reads: no_progress
+questionDue + unshown: draft
+
+# 放置 (次: エスカレーションの代理判断を始める) / 放置 / 次: エスカレーションの代理判断を始める | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: question | reads: no_progress
+questionDue + unshown: screener's
+questionDue + unshown: leader's
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: wait pass (何をするか決める) | quiescent | does: question | reads: no_progress
+questionDue + reported: stall
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: reported elsewhere | quiescent | does: question | reads: no_progress
+questionDue + reported: other
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: question | reads: no_progress
+questionDue + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: question | reads: no_progress
+questionDue + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: question | reads: no_progress
+questionDue + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: question | reads: no_progress
+questionDue + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: question | reads: no_progress
+questionDue + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: question | reads: no_progress
+questionDue + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: question | reads: no_progress
+questionDue + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: question | reads: no_progress
+questionDue + tracking
+
+# 放置 (次: 開いているエージェントの会話を読み終えるのを待つ) / 放置 / 次: 開いているエージェントの会話を読み終えるのを待つ | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: no_progress
+questionDue + no sessionsRead
+reported: stall + no sessionsRead
+reported: other + no sessionsRead
+failed: cleanup 1 + no sessionsRead
+failed: cleanup 3 + no sessionsRead
+readFailed: 1 + no sessionsRead
+readFailed: 3 + no sessionsRead
+no leader + no sessionsRead
+no sessionsRead
+no sessionsRead + no factsRead
+no sessionsRead + limited: cards
+no sessionsRead + limited: re-read
+
+# 放置 (次: GitHub からカードの状態を読み直す) / 放置 / 次: GitHub からカードの状態を読み直す | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: question | reads: no_progress
+questionDue + no factsRead
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait pass | quiescent | does: question | reads: no_progress
+questionDue + stood
+
+# 放置 (次: 「前のターンから何も動いていない」をメンバーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をメンバーに伝える | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: screen | reads: no_progress
+screeningDue + event: member
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: screen | reads: no_progress
+screeningDue + event: leader
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: screen | reads: no_progress
+screeningDue + event: master
+
+# 待機 (マスターが通知を止めた) / 待機 / マスターが通知を止めた | due: - | quiescent | does: screen | reads: no_progress
+screeningDue + muted
+
+# 回答待ち / 回答待ち | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+screeningDue + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+screeningDue + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+screeningDue + known: card example/app#7
+
+# 放置 (次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す) / 放置 / 次: エスカレーションの下書きを、上げたエージェントの番が終わったら出す | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: screen | reads: no_progress
+screeningDue + unshown: draft
+
+# 放置 (次: エスカレーションの代理判断を始める) / 放置 / 次: エスカレーションの代理判断を始める | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: screen | reads: no_progress
+screeningDue + unshown: screener's
+screeningDue + unshown: leader's
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: wait pass (何をするか決める) | quiescent | does: screen | reads: no_progress
+screeningDue + reported: stall
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: reported elsewhere | quiescent | does: screen | reads: no_progress
+screeningDue + reported: other
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: screen | reads: no_progress
+screeningDue + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: screen | reads: no_progress
+screeningDue + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: screen | reads: no_progress
+screeningDue + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: screen | reads: no_progress
+screeningDue + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: screen | reads: no_progress
+screeningDue + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: screen | reads: no_progress
+screeningDue + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: screen | reads: no_progress
+screeningDue + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: screen | reads: no_progress
+screeningDue + tracking
+
+# 放置 (次: 開いているエージェントの会話を読み終えるのを待つ) / 放置 / 次: 開いているエージェントの会話を読み終えるのを待つ | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: screen | reads: no_progress
+screeningDue + no sessionsRead
+
+# 放置 (次: GitHub からカードの状態を読み直す) / 放置 / 次: GitHub からカードの状態を読み直す | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: screen | reads: no_progress
+screeningDue + no factsRead
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait pass | quiescent | does: screen | reads: no_progress
+screeningDue + stood
+
+# 放置 (次: 「前のターンから何も動いていない」をメンバーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をメンバーに伝える | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: no_progress
+event: member
+event: member + muted
+event: member + reported: stall
+event: member + reported: other
+event: member + failed: cleanup 1
+event: member + failed: cleanup 3
+event: member + readFailed: 1
+event: member + readFailed: 3
+event: member + no leader
+event: member + no sessionsRead
+event: member + limited: cards
+
+# 回答待ち / 回答待ち | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: no_progress
+event: member + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: no_progress
+event: member + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: tell no_progress member (「前のターンから何も動いていない」をメンバーに伝える) | quiescent | does: tell member by send | reads: no_progress
+event: member + known: card example/app#7
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: tell member by send | reads: no_progress
+event: member + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: tell member by send | reads: no_progress
+event: member + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: tell member by send | reads: no_progress
+event: member + tracking
+
+# 放置 (次: GitHub の利用制限が明けるのを待って、読み直す) / 放置 / 次: GitHub の利用制限が明けるのを待って、読み直す | due: wait rate_limit (GitHub の利用制限が明けるのを待って、読み直す) | quiescent | does: tell member by send | reads: no_progress
+event: member + limited: re-read
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood tell no_progress member | quiescent | does: tell member by send | reads: no_progress
+event: member + stood
+
+# 放置 (次: 「前のターンから何も動いていない」をリーダーに伝える) / 放置 / 次: 「前のターンから何も動いていない」をリーダーに伝える | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: no_progress
+event: leader
+event: leader + muted
+event: leader + reported: stall
+event: leader + reported: other
+event: leader + failed: cleanup 1
+event: leader + failed: cleanup 3
+event: leader + readFailed: 1
+event: leader + readFailed: 3
+event: leader + no sessionsRead
+event: leader + limited: cards
+
+# 回答待ち / 回答待ち | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: tell no_progress leader (「前のターンから何も動いていない」をリーダーに伝える) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + known: card example/app#7
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: tell leader by send | reads: no_progress
+event: leader + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: tell leader by send | reads: no_progress
+event: leader + tracking
+
+# 放置 (次: リーダーが動き出すのを待って、伝える) / 放置 / 次: リーダーが動き出すのを待って、伝える | due: wait leader (リーダーが動き出すのを待って、伝える) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + no leader
+
+# 放置 (次: GitHub の利用制限が明けるのを待って、読み直す) / 放置 / 次: GitHub の利用制限が明けるのを待って、読み直す | due: wait rate_limit (GitHub の利用制限が明けるのを待って、読み直す) | quiescent | does: tell leader by send | reads: no_progress
+event: leader + limited: re-read
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood tell no_progress leader | quiescent | does: tell leader by send | reads: no_progress
+event: leader + stood
+
+# 放置 (次: 「前のターンから何も動いていない」をマスターに伝える) / 放置 / 次: 「前のターンから何も動いていない」をマスターに伝える | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: no_progress
+event: master
+event: master + muted
+event: master + reported: stall
+event: master + reported: other
+event: master + failed: cleanup 1
+event: master + failed: cleanup 3
+event: master + readFailed: 1
+event: master + readFailed: 3
+event: master + no leader
+event: master + no sessionsRead
+event: master + limited: cards
+
+# 回答待ち / 回答待ち | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: no_progress
+event: master + before: stall
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: no_progress
+event: master + known: no_leader
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: tell no_progress master (「前のターンから何も動いていない」をマスターに伝える) | quiescent | does: tell master by send | reads: no_progress
+event: master + known: card example/app#7
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | quiescent | does: tell master by send | reads: no_progress
+event: master + failed: send 3
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: wait closing (後片付け中) | quiescent | does: tell master by send | reads: no_progress
+event: master + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: - | quiescent | does: tell master by send | reads: no_progress
+event: master + tracking
+
+# 放置 (次: GitHub の利用制限が明けるのを待って、読み直す) / 放置 / 次: GitHub の利用制限が明けるのを待って、読み直す | due: wait rate_limit (GitHub の利用制限が明けるのを待って、読み直す) | quiescent | does: tell master by send | reads: no_progress
+event: master + limited: re-read
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood tell no_progress master | quiescent | does: tell master by send | reads: no_progress
+event: master + stood
+
+# 回答待ち / 回答待ち | due: wait closing (後片付け中) | escalated | does: - | reads: no_progress
+before: escalation + ending
+before: trouble + ending
+
+# 回答待ち / 回答待ち | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: no_progress
+before: stall + unshown: draft
+
+# 回答待ち / 回答待ち | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: no_progress
+before: stall + unshown: screener's
+before: stall + unshown: leader's
+
+# 回答待ち / 回答待ち | due: reported elsewhere | quiescent | does: - | reads: no_progress
+before: stall + reported: other
+
+# 回答待ち / 回答待ち | due: REPORT github | quiescent | does: - | reads: no_progress
+before: stall + failed: read 3
+
+# 回答待ち / 回答待ち | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+before: stall + failed: leader_turn 3
+
+# 回答待ち / 回答待ち | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+before: stall + failed: words 1
+
+# 回答待ち / 回答待ち | due: REPORT failed send | quiescent | does: - | reads: no_progress
+before: stall + failed: send 3
+
+# 回答待ち / 回答待ち | due: wait closing (後片付け中) | quiescent | does: - | reads: no_progress
+before: stall + ending
+
+# 回答待ち / 回答待ち | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: no_progress
+before: stall + no sessionsRead
+
+# 回答待ち / 回答待ち | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: no_progress
+before: stall + no factsRead
+
+# 回答待ち / 回答待ち | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+before: stall + stood
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: no_progress
+known: no_leader + unshown: draft
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: no_progress
+known: no_leader + unshown: screener's
+known: no_leader + unshown: leader's
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: reported elsewhere | quiescent | does: - | reads: no_progress
+known: no_leader + reported: other
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT github | quiescent | does: - | reads: no_progress
+known: no_leader + failed: read 3
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+known: no_leader + failed: leader_turn 3
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+known: no_leader + failed: words 1
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT failed send | quiescent | does: - | reads: no_progress
+known: no_leader + failed: send 3
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: no_progress
+known: no_leader + no sessionsRead
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: no_progress
+known: no_leader + no factsRead
+
+# 待機 (リーダーが動いていない) / 待機 / リーダーが動いていない | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+known: no_leader + stood
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait draft (エスカレーションの下書きを、上げたエージェントの番が終わったら出す) | escalated | does: - | reads: no_progress
+known: card example/app#7 + unshown: draft
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait screening (エスカレーションの代理判断を始める) | escalated | does: - | reads: no_progress
+known: card example/app#7 + unshown: screener's
+known: card example/app#7 + unshown: leader's
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: reported elsewhere | quiescent | does: - | reads: no_progress
+known: card example/app#7 + reported: other
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT github | quiescent | does: - | reads: no_progress
+known: card example/app#7 + failed: read 3
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT failed leader_turn, its escalation first | quiescent | does: - | reads: no_progress
+known: card example/app#7 + failed: leader_turn 3
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT no_leader | quiescent | does: - | reads: no_progress
+known: card example/app#7 + failed: words 1
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT failed send | quiescent | does: - | reads: no_progress
+known: card example/app#7 + failed: send 3
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait sessions (開いているエージェントの会話を読み終えるのを待つ) | quiescent | does: - | reads: no_progress
+known: card example/app#7 + no sessionsRead
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: wait github (GitHub からカードの状態を読み直す) | quiescent | does: - | reads: no_progress
+known: card example/app#7 + no factsRead
+
+# 待機 (GitHub からカードを読めない) / 待機 / GitHub からカードを読めない | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+known: card example/app#7 + stood
+
+# 待機 (カードの読み直しが失敗、05:18 に再試行) / 待機 / カードの読み直しが失敗、05:18 に再試行 | due: - | escalated | does: - | reads: no_progress
+unshown: draft + failed: read 1
+unshown: screener's + failed: read 1
+unshown: leader's + failed: read 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT github | escalated | does: - | reads: no_progress
+unshown: draft + failed: read 3
+unshown: screener's + failed: read 3
+unshown: leader's + failed: read 3
+
+# 待機 (リーダーへの伝達が失敗、05:18 に再試行) / 待機 / リーダーへの伝達が失敗、05:18 に再試行 | due: - | escalated | does: - | reads: no_progress
+unshown: draft + failed: leader_turn 1
+unshown: screener's + failed: leader_turn 1
+unshown: leader's + failed: leader_turn 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed leader_turn, its escalation first | escalated | does: - | reads: no_progress
+unshown: draft + failed: leader_turn 3
+unshown: screener's + failed: leader_turn 3
+unshown: leader's + failed: leader_turn 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader | escalated | does: - | reads: no_progress
+unshown: draft + failed: words 1
+unshown: screener's + failed: words 1
+unshown: leader's + failed: words 1
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT failed send | escalated | does: - | reads: no_progress
+unshown: draft + failed: send 3
+unshown: screener's + failed: send 3
+unshown: leader's + failed: send 3
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait draft, its escalation first | escalated | does: - | reads: no_progress
+unshown: draft + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait screening, its escalation first | escalated | does: - | reads: no_progress
+unshown: screener's + stood
+unshown: leader's + stood
+
+# 放置 (次: リーダーが動き出すのを待って、エスカレーションの代理判断を任せる) / 放置 / 次: リーダーが動き出すのを待って、エスカレーションの代理判断を任せる | due: wait screening_leader (リーダーが動き出すのを待って、エスカレーションの代理判断を任せる) | escalated | does: - | reads: no_progress
+unshown: leader's + no leader
+
+# 放置 (次: ほかのタスクに出ている報告への対応を待つ) / 放置 / 次: ほかのタスクに出ている報告への対応を待つ | due: REPORT stood wait pass | quiescent | does: - | reads: no_progress
+reported: stall + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT no_leader, its escalation first | quiescent | does: - | reads: no_progress
+failed: leader_turn 3 + no leader
+
+# 待機 (後片付けが失敗、05:18 に再試行) / 待機 / 後片付けが失敗、05:18 に再試行 | due: retry cleanup | quiescent | does: - | reads: no_progress
+failed: cleanup 1 + ending
+
+# 待機 (後片付けが失敗、05:18 に再試行) / 待機 / 後片付けが失敗、05:18 に再試行 | due: REPORT failed cleanup | quiescent | does: - | reads: no_progress
+failed: cleanup 3 + ending
+
+# 待機 (後片付け中) / 待機 / 後片付け中 | due: REPORT stood wait closing | quiescent | does: - | reads: no_progress
+ending + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait closing | quiescent | does: - | reads: no_progress
+tracking + stood
+
+# 放置 (次: 進められないことを報告する) / 放置 / 次: 進められないことを報告する | due: REPORT stood wait sessions | quiescent | does: - | reads: no_progress
+no sessionsRead + stood
+
+# 放置 (次: GitHub の利用制限が明けるのを待って、読み直す) / 放置 / 次: GitHub の利用制限が明けるのを待って、読み直す | due: wait rate_limit (GitHub の利用制限が明けるのを待って、読み直す) | quiescent | does: - | reads: no_progress
+no factsRead + limited: cards

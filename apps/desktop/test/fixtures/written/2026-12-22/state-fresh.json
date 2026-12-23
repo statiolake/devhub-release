@@ -1,0 +1,30 @@
+{
+  "schema_version": 16,
+  "workspaces": [],
+  "session_machines": [],
+  "recently_closed": [],
+  "session_names": [],
+  "agent_aliases": [],
+  "removed_worktrees": [],
+  "navigation": {},
+  "sidebar": {
+    "width": 248,
+    "collapsed": false,
+    "order": []
+  },
+  "split": {},
+  "terminal": {
+    "zoom_percent": 100
+  },
+  "smart_buttons": {},
+  "tmux": {
+    "effective_socket_name": "devhub",
+    "transition": {
+      "kind": "stable"
+    }
+  },
+  "shutdown": {
+    "clean": true,
+    "launch_generation": 0
+  }
+}

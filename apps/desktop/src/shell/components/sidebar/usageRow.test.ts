@@ -87,7 +87,7 @@ describe("a usage row", () => {
     expect(usageRow([near, five], NOW)).toMatchObject({
       window: "5-hour",
       level: "near",
-      caption: "7 日枠の上限に接近",
+      caption: "週間枠 80%（上限に接近）",
     });
     const reset = { ...five, usedPercent: 91, resetsAt: NOW - HOUR };
     const at = { ...near, usedPercent: 95 };
@@ -96,7 +96,7 @@ describe("a usage row", () => {
       usedPercent: 0,
       stale: true,
       level: "at",
-      caption: "7 日枠の上限にほぼ到達",
+      caption: "週間枠 95%（上限にほぼ到達）",
     });
   });
 

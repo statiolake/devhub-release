@@ -1,12 +1,15 @@
+import { bothRead } from "./refusal.js";
 import { describe, expect, it } from "vitest";
+import { CONFIG_SCHEMA_VERSION } from "./configTables/index.js";
 import {
-  CONFIG_SCHEMA_VERSION,
   configDocument,
   defaultConfig,
-  ConfigError,
   interpretConfig as interpretDocument,
-  profilePresentation,
 } from "./config.js";
+import { ConfigError } from "./configError.js";
+import { settingValueRefusal as valueRefusal } from "./configTables/declare.js";
+import { wrongIn } from "./configTables/fileValues.js";
+import { ORCHESTRATOR } from "./configTables/orchestrator.js";
 
 const interpretConfig = (document: Record<string, unknown>) =>
   interpretDocument({ version: CONFIG_SCHEMA_VERSION, ...document });
@@ -23,12 +26,22 @@ function refusalOf(
   return undefined;
 }
 
+/** Where `orchestrator`, everything else at its default, is not what the table takes. */
+function wrongAt(orchestrator: Partial<typeof DEFAULT_ORCHESTRATOR>) {
+  const wrong = wrongIn(
+    ORCHESTRATOR,
+    { ...DEFAULT_ORCHESTRATOR, ...orchestrator },
+    [],
+  );
+  return wrong && [...wrong.path, ...(wrong.refusal.at ?? [])];
+}
+
 /** Each key `orchestrator` names is refused by name, saying why it went. */
 function expectRefusedKeys(orchestrator: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(orchestrator))
     expect(refusalOf({ orchestrator: { [key]: value } })).toMatchObject({
       code: "retired_key",
-      path: `orchestrator.${key}`,
+      path: ["orchestrator", key],
       hint: expect.stringMatching(
         new RegExp(
           `^orchestrator\\.${key} は使われなくなりました。.+このキーは削除してください。$`,
@@ -45,40 +58,36 @@ function expectRefusedPatterns(patterns: readonly string[]): void {
       refusalOf({ orchestrator: { events: ["*", pattern] } }),
     ).toMatchObject({
       code: "invalid_orchestrator",
-      path: "orchestrator.events",
+      path: ["orchestrator", "events"],
       hint: expect.stringContaining(JSON.stringify(pattern)),
     });
 }
 import {
-  DEFAULT_ORCHESTRATOR,
   PURPOSES,
   PURPOSE_FALLBACK,
-  autoOffDue,
-  nextAutoOffAt,
-  DEFAULT_ORCHESTRATOR_EVENTS,
-  eventAllowed,
-  eventPatternProblem,
-  formatInterval,
-  orchestratorProblem,
-  parseInterval,
-  githubHealth,
-  parseProjectRef,
-  projectUrl,
-  renderEventPrompt,
-  orchestratorLaunchProfile,
   deliveryPurpose,
   pickPurposeProfile,
   workingPurposes,
   type Unusable,
-} from "./orchestratorSettings.js";
-import { ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
+} from "./orchestratorPurposes.js";
+import { autoOffDue, nextAutoOffAt } from "./autoOff.js";
+import {
+  eventAllowed,
+  eventPatternProblem,
+  renderEventPrompt,
+} from "./orchestratorEvents.js";
+import { formatInterval, parseInterval } from "./interval.js";
+import { parseProjectRef } from "./projectRef.js";
+import { orchestratorLaunchProfile } from "./orchestratorLaunch.js";
+import { DEFAULT_ORCHESTRATOR } from "./config.testKit.js";
+import { ORCHESTRATOR_LAUNCH_ID, presentationOf } from "./agentProfile.js";
 
 describe("[orchestrator] settings", () => {
   it("refuses the removed plan_first, saying the skill decides it now", () => {
     expect(() =>
       interpretConfig({ orchestrator: { plan_first: ["claude"] } }),
     ).toThrow(
-      /retired_key at orchestrator\.plan_first: .*方針を先にリーダーと相談するかどうかはスキルで決める/u,
+      /^orchestrator\.plan_first .*方針を先にリーダーと相談するかどうかはスキルで決める.*retired_key/u,
     );
   });
 
@@ -111,10 +120,10 @@ describe("[orchestrator] settings", () => {
         },
       }),
     ).toThrow(
-      /invalid_orchestrator_purpose at orchestrator\.purposes\.gate_checker/u,
+      /^orchestrator\.purposes\.gate_checker: .*invalid_orchestrator_purpose/u,
     );
     // The orchestrator's side starts GUI agents only: a custom profile is
-    // a terminal (statiolake/project-items#337).
+    // a terminal.
     const terminal = [
       {
         id: "mine",
@@ -140,7 +149,7 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { presentation: "tui" } }),
     ).toThrow(
-      /retired_key at orchestrator\.presentation: .*常に GUI エージェント/u,
+      /^orchestrator\.presentation .*いつも GUI エージェント.*retired_key/u,
     );
     // `[orchestrator.tiers]` became purposes: refused, no shim.
     expect(() =>
@@ -148,19 +157,19 @@ describe("[orchestrator] settings", () => {
         orchestrator: { tiers: { standard: "claude" } },
       }),
     ).toThrow(
-      /retired_key at orchestrator\.tiers: .*の内容は別の場所に移りました。DevHub 自身の起動は用途ごとのプロファイル.*起動のたびにリーダーが/u,
+      /^\[orchestrator\.tiers\] .*の内容は別の場所に移りました。DevHub 自身の起動は用途ごとのプロファイル.*起動のたびにリーダーが.*retired_key/u,
     );
     expect(() =>
       interpretConfig({ orchestrator: { tier_limit_percent: 80 } }),
     ).toThrow(
-      /retired_key at orchestrator\.tier_limit_percent: .*`\[orchestrator\.purposes\]`/u,
+      /^orchestrator\.tier_limit_percent .*`\[orchestrator\.purposes\]`.*retired_key/u,
     );
   });
 
   it("refuses [orchestrator] delivery: every delivery is a fork of the leader", () => {
     for (const delivery of ["fork", "scratch"])
       expect(() => interpretConfig({ orchestrator: { delivery } })).toThrow(
-        /retired_key at orchestrator\.delivery: .*リーダーのセッションのフォーク/u,
+        /^orchestrator\.delivery .*リーダーのセッションのフォーク.*retired_key/u,
       );
     expect(
       configDocument(interpretConfig({}))["orchestrator"],
@@ -170,7 +179,7 @@ describe("[orchestrator] settings", () => {
   it("refuses [orchestrator] review: every fork returns its summary to the main leader", () => {
     for (const review of ["on", "off"])
       expect(() => interpretConfig({ orchestrator: { review } })).toThrow(
-        /retired_key at orchestrator\.review: .*要約をメインリーダーに返し/u,
+        /^orchestrator\.review .*要約をメインリーダーに返し.*retired_key/u,
       );
   });
 
@@ -180,7 +189,7 @@ describe("[orchestrator] settings", () => {
         orchestrator: { purposes: { handler: "claude" } },
       }),
     ).toThrow(
-      /retired_key at orchestrator\.purposes\.handler: .*リーダーのフォーク/u,
+      /^orchestrator\.purposes\.handler .*リーダーのフォーク.*retired_key/u,
     );
   });
 
@@ -198,7 +207,7 @@ describe("[orchestrator] settings", () => {
         }),
       ).toMatchObject({
         code: "retired_key",
-        path: `orchestrator.purposes.${purpose}`,
+        path: ["orchestrator", "purposes", purpose],
         hint: expect.stringMatching(
           /は使われなくなりました。メンバーのプロファイルは、起動のたびにリーダーが.*`description`.*このキーは削除してください。$/u,
         ),
@@ -278,7 +287,7 @@ describe("[orchestrator] settings", () => {
           id === "claude-api"
             ? pass === "paid"
               ? { route: "api" }
-              : { provider: "claude", why: "weekly 100%" }
+              : { provider: "claude", reason: bothRead("weekly 100%") }
             : undefined,
       ),
     ).toMatchObject({ profile: "codex", purpose: "quick_text" });
@@ -296,12 +305,12 @@ describe("[orchestrator] settings", () => {
         },
       ],
     });
-    expect(read.agentProfiles[0]).toMatchObject({
+    expect(read.agent_profiles[0]).toMatchObject({
       hidden: true,
       description: "cheap text work",
     });
     expect(
-      interpretConfig(configDocument(read)).agentProfiles[0],
+      interpretConfig(configDocument(read)).agent_profiles[0],
     ).toMatchObject({ hidden: true, description: "cheap text work" });
   });
 
@@ -312,12 +321,12 @@ describe("[orchestrator] settings", () => {
         { id: "plain", kind: "codex", display_name: "Plain" },
       ],
     });
-    expect(read.agentProfiles[0]).toMatchObject({ bare: true });
-    expect(read.agentProfiles[1]).not.toHaveProperty("bare");
+    expect(read.agent_profiles[0]).toMatchObject({ bare: true });
+    expect(read.agent_profiles[1]).not.toHaveProperty("bare");
     expect(
-      interpretConfig(configDocument(read)).agentProfiles[0],
+      interpretConfig(configDocument(read)).agent_profiles[0],
     ).toMatchObject({ bare: true });
-    expect(profilePresentation(read.agentProfiles[0]!)).toBe("gui");
+    expect(presentationOf(read.agent_profiles[0]!.kind)).toBe("gui");
     expect(
       refusalOf({
         agent_profiles: [
@@ -325,7 +334,7 @@ describe("[orchestrator] settings", () => {
         ],
       }),
     ).toMatchObject({ code: "invalid_profile" });
-    // No profile chooses a terminal any more (#337): the key itself goes.
+    // No profile chooses a terminal any more: the key itself goes.
     expect(
       refusalOf({
         agent_profiles: [
@@ -353,10 +362,17 @@ describe("[orchestrator] settings", () => {
       purpose: "screener",
     });
     const limits = new Map<string, Unusable>([
-      ["luna", { provider: "codex", why: "primary 95%", until: 2_000 }],
+      [
+        "luna",
+        { provider: "codex", reason: bothRead("primary 95%"), until: 2_000 },
+      ],
       [
         "haiku",
-        { provider: "claude", why: "a usage limit was hit", until: 1_000 },
+        {
+          provider: "claude",
+          reason: bothRead("a usage limit was hit"),
+          until: 1_000,
+        },
       ],
     ]);
     expect(
@@ -391,7 +407,7 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { profile: "claude" } }),
     ).toThrow(
-      /retired_key at orchestrator\.profile: .*`orchestrator\.model` と `orchestrator\.effort`/u,
+      /^orchestrator\.profile .*`orchestrator\.model` と `orchestrator\.effort`.*retired_key/u,
     );
   });
 
@@ -419,6 +435,10 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { env: { "1BAD": "x" } } }),
     ).toThrow(/orchestrator\.env/u);
+    // What a fork is started on is a model's name in every record of it.
+    expect(() =>
+      interpretConfig({ orchestrator: { model: "claude opus" } }),
+    ).toThrow(/orchestrator\.model/u);
     // It always runs Claude Code, from the person's Claude command, in the GUI.
     expect(
       orchestratorLaunchProfile(read.orchestrator, [
@@ -440,14 +460,15 @@ describe("[orchestrator] settings", () => {
     );
   });
 
-  it("defaults root to ~/orchestrator, and does not write the default back", () => {
+  it("defaults root to ~/orchestrator, and states it", () => {
     expect(DEFAULT_ORCHESTRATOR.root).toBe("~/orchestrator");
     expect(interpretConfig({}).orchestrator.root).toBe("~/orchestrator");
     expect(
       interpretConfig({ orchestrator: { root: "~/workspace/work/x" } })
         .orchestrator.root,
     ).toBe("~/workspace/work/x");
-    expect(configDocument(defaultConfig())["orchestrator"]).toEqual({
+    expect(configDocument(defaultConfig())["orchestrator"]).toMatchObject({
+      root: "~/orchestrator",
       event_prompt: DEFAULT_ORCHESTRATOR.event_prompt,
     });
   });
@@ -463,14 +484,14 @@ describe("[orchestrator] settings", () => {
     ] as const)
       expect(() => interpretConfig({ orchestrator: at })).toThrow(
         new RegExp(
-          `retired_key at orchestrator\\.(github\\.)?${key}: .*Project のワークフローに置き換わりました。.*work = "${work}".*Workflows`,
+          `^orchestrator\\.(github\\.)?${key} .*Project のワークフローに置き換わりました。.*work = "${work}".*Workflows.*retired_key`,
           "u",
         ),
       );
     expect(() =>
       interpretConfig({ orchestrator: { in_progress_lane: "In Progress" } }),
     ).toThrow(
-      /retired_key at orchestrator\.in_progress_lane: .*DevHub はもうカードを動かしません/u,
+      /^orchestrator\.in_progress_lane .*DevHub はもうカードを動かしません.*retired_key/u,
     );
   });
 
@@ -484,7 +505,7 @@ describe("[orchestrator] settings", () => {
         },
       }),
     ).toThrow(
-      /retired_key at orchestrator\.github\.in_progress_lanes: .*DevHub はもうカードを動かさない/u,
+      /^orchestrator\.github\.in_progress_lanes .*DevHub はもうカードを動かさない.*retired_key/u,
     );
   });
 
@@ -492,7 +513,7 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { saving_interval: "5m" } }),
     ).toThrow(
-      /retired_key at orchestrator\.saving_interval: .*保存モードはもう配信を溜めたり/u,
+      /^orchestrator\.saving_interval .*Saving はもう配信を溜めたり.*retired_key/u,
     );
   });
 
@@ -516,7 +537,6 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.timers).toEqual([
       { name: "tick", interval: "5m" },
     ]);
-    expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
       events: ["person.*", "!person.new_request", "gate.check"],
@@ -524,36 +544,36 @@ describe("[orchestrator] settings", () => {
       timers: [{ name: "tick", interval: "5m" }],
     });
     expect(interpretConfig({}).orchestrator.events).toEqual(
-      DEFAULT_ORCHESTRATOR_EVENTS,
+      DEFAULT_ORCHESTRATOR.events,
     );
   });
 
   it("refuses what does not read, by the key it is about", () => {
-    const with_ = (patch: Partial<typeof DEFAULT_ORCHESTRATOR>) =>
-      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, ...patch });
-    expect(with_({ events: ["GitHub!"] })).toBe("events");
+    expect(wrongAt({ events: ["GitHub!"] })).toEqual(["events"]);
     expect(
-      with_({
+      wrongAt({
         github: {
           ...DEFAULT_ORCHESTRATOR.github,
           projects: ["my-org"],
         },
       }),
-    ).toBe("github.projects");
+    ).toEqual(["github", "projects"]);
     expect(
-      with_({ github: { ...DEFAULT_ORCHESTRATOR.github, interval: "5s" } }),
-    ).toBe("github.interval");
+      wrongAt({ github: { ...DEFAULT_ORCHESTRATOR.github, interval: "5s" } }),
+    ).toEqual(["github", "interval"]);
     expect(
-      with_({
+      wrongAt({
         timers: [
           { name: "tick", interval: "5m" },
           { name: "tick", interval: "1h" },
         ],
       }),
-    ).toBe("timers[1].name");
-    expect(with_({ timers: [{ name: "t", interval: "5" }] })).toBe(
-      "timers[0].interval",
-    );
+    ).toEqual(["timers", 1, "name"]);
+    expect(wrongAt({ timers: [{ name: "t", interval: "5" }] })).toEqual([
+      "timers",
+      0,
+      "interval",
+    ]);
   });
 
   it("refuses a retired usage_thresholds and the retired types of the events redesign, saying why", () => {
@@ -581,7 +601,7 @@ describe("[orchestrator] settings", () => {
       interpretConfig({ orchestrator: { events: ["*", "gate.check"] } })
         .orchestrator.events,
     ).toEqual(["*", "gate.check"]);
-    expect(eventAllowed("timer.review_plan", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(
+    expect(eventAllowed("timer.review_plan", DEFAULT_ORCHESTRATOR.events)).toBe(
       true,
     );
   });
@@ -593,9 +613,9 @@ describe("[orchestrator] settings", () => {
         .max_running,
     ).toBe(3);
     for (const bad of [0, 21, 2.5])
-      expect(
-        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, max_running: bad }),
-      ).toBe("max_running");
+      expect(valueRefusal(ORCHESTRATOR.keys.max_running, bad)).toMatchObject({
+        code: "invalid_orchestrator",
+      });
     expect(
       configDocument({
         ...defaultConfig(),
@@ -646,7 +666,7 @@ describe("[orchestrator] settings", () => {
       expect(refusalOf({ orchestrator: { events: ["*", old] } })).toMatchObject(
         {
           code: "invalid_orchestrator",
-          path: "orchestrator.events",
+          path: ["orchestrator", "events"],
           hint: expect.stringContaining(`\`${now}\` に改名されました`),
         },
       );
@@ -654,9 +674,9 @@ describe("[orchestrator] settings", () => {
 
   it("defaults the events to the 待機中 and 停滞 ones, without 不明; an old unaccounted pattern is valid and matches nothing", () => {
     for (const type of ["escalation.stalled", "waiting.changed"])
-      expect(eventAllowed(type, DEFAULT_ORCHESTRATOR_EVENTS)).toBe(true);
-    expect(DEFAULT_ORCHESTRATOR_EVENTS).not.toContain("unaccounted");
-    expect(DEFAULT_ORCHESTRATOR_EVENTS).not.toContain("escalation.taken");
+      expect(eventAllowed(type, DEFAULT_ORCHESTRATOR.events)).toBe(true);
+    expect(DEFAULT_ORCHESTRATOR.events).not.toContain("unaccounted");
+    expect(DEFAULT_ORCHESTRATOR.events).not.toContain("escalation.taken");
     expect(eventPatternProblem("unaccounted")).toBe(false);
     expect(
       interpretConfig({
@@ -680,7 +700,7 @@ describe("[orchestrator] settings", () => {
     expect(eventPatternProblem("!agent.started")).toBe(false);
     expect(eventPatternProblem("a b")).toBe(true);
     // The default is everything: there is no chatter left to filter.
-    expect(eventAllowed("usage.threshold", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(
+    expect(eventAllowed("usage.threshold", DEFAULT_ORCHESTRATOR.events)).toBe(
       true,
     );
   });
@@ -706,101 +726,13 @@ describe("[orchestrator] settings", () => {
   });
 });
 
-describe("GitHub polling's health", () => {
-  it("is the mode, unless an active one failed or is short of rate limit", () => {
-    const now = Date.parse("2026-12-01T10:00:00Z");
-    const apis = (remaining: number) => ({
-      rest: { rates: [] },
-      graphql: {
-        lastOkAt: now,
-        rates: [
-          {
-            resource: "graphql",
-            limit: 5000,
-            remaining,
-            used: 5000 - remaining,
-            resetAt: now + 3_600_000,
-            readAt: now,
-          },
-        ],
-      },
-    });
-    expect(githubHealth({ state: "idle" })).toEqual({ health: "idle" });
-    expect(githubHealth({ state: "active", apis: apis(4000) }, now)).toEqual({
-      health: "active",
-    });
-    expect(githubHealth({ state: "active", problem: "HTTP 502" })).toEqual({
-      health: "backing_off",
-      why: "HTTP 502",
-    });
-    expect(githubHealth({ state: "active", apis: apis(50) }, now)).toEqual({
-      health: "backing_off",
-      why: "rate limit low (50 left)",
-    });
-    expect(githubHealth({ state: "active", apis: apis(1000) }, now).why).toBe(
-      "rate limit at 20%: polling slower",
-    );
-    // A low reading whose window is over is not believed.
-    expect(
-      githubHealth({ state: "active", apis: apis(50) }, now + 3_600_000),
-    ).toEqual({ health: "active" });
-  });
-
-  it("backs off while an API's last requests failed for a rate limit, whatever the headers said", () => {
-    const now = Date.parse("2026-12-01T10:00:00Z");
-    expect(
-      githubHealth(
-        {
-          state: "active",
-          apis: {
-            graphql: { rates: [] },
-            rest: {
-              lastOkAt: now - 10_000,
-              lastFailure: {
-                at: now - 1_000,
-                reason: "GitHub answered 429: Too Many Requests.",
-                rateLimited: true,
-              },
-              rates: [
-                {
-                  resource: "core",
-                  limit: 5000,
-                  remaining: 4999,
-                  used: 1,
-                  resetAt: now + 60_000,
-                  readAt: now - 10_000,
-                },
-              ],
-            },
-          },
-        },
-        now,
-      ),
-    ).toEqual({
-      health: "backing_off",
-      why: "REST rate limit: GitHub answered 429: Too Many Requests.",
-    });
-  });
-
-  it("links a board to its page", () => {
-    expect(projectUrl("acme/7")).toBe(
-      "https://github.com/orgs/acme/projects/7",
-    );
-    expect(projectUrl("nope")).toBeUndefined();
-  });
-});
-
 describe("saving_threshold", () => {
-  it("defaults to 80 and is not written while it is the default", () => {
+  it("defaults to 80, and is stated", () => {
     const config = interpretConfig({});
     expect(config.orchestrator.saving_threshold).toBe(80);
-    expect(
-      (
-        configDocument(config)["orchestrator"] as
-          | Record<string, unknown>
-          | undefined
-      )?.["saving_threshold"],
-    ).toBeUndefined();
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: { saving_threshold: 80 },
+    });
   });
 
   it("is read and written back when set", () => {
@@ -814,13 +746,24 @@ describe("saving_threshold", () => {
   });
 
   it("is a whole percent from 1 to 100", () => {
+    const { saving_threshold } = ORCHESTRATOR.keys;
     for (const bad of [0, 101, 80.5])
-      expect(
-        orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, saving_threshold: bad }),
-      ).toBe("saving_threshold");
-    expect(
-      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, saving_threshold: 100 }),
-    ).toBeUndefined();
+      expect(valueRefusal(saving_threshold, bad)).toMatchObject({
+        code: "invalid_orchestrator",
+      });
+    expect(valueRefusal(saving_threshold, 100)).toBeUndefined();
+  });
+});
+
+describe("usage_limit_percent", () => {
+  it("is a percent from 1 to 100", () => {
+    const { usage_limit_percent } = ORCHESTRATOR.keys;
+    for (const bad of [0.5, 101])
+      expect(valueRefusal(usage_limit_percent, bad)).toMatchObject({
+        code: "invalid_orchestrator",
+      });
+    for (const good of [1, 97.5, 100])
+      expect(valueRefusal(usage_limit_percent, good)).toBeUndefined();
   });
 });
 
@@ -866,17 +809,15 @@ describe("auto_off: the nightly switch's window", () => {
       }).orchestrator.auto_off,
     ).toEqual({ enabled: false, from: "20:00", until: "06:00" });
     expect(
-      orchestratorProblem({
-        ...DEFAULT_ORCHESTRATOR,
+      wrongAt({
         auto_off: { ...NIGHT, from: "8pm" },
       }),
-    ).toBe("auto_off.from");
+    ).toEqual(["auto_off", "from"]);
     expect(
-      orchestratorProblem({
-        ...DEFAULT_ORCHESTRATOR,
+      wrongAt({
         auto_off: { ...NIGHT, until: "20:00" },
       }),
-    ).toBe("auto_off.until");
+    ).toEqual(["auto_off", "until"]);
     const document = configDocument({
       ...defaultConfig(),
       orchestrator: {
@@ -886,6 +827,6 @@ describe("auto_off: the nightly switch's window", () => {
     });
     expect(
       (document["orchestrator"] as Record<string, unknown>)["auto_off"],
-    ).toEqual({ enabled: true, from: "21:00" });
+    ).toEqual({ ...NIGHT, enabled: true, from: "21:00" });
   });
 });

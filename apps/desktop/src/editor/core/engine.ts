@@ -17,7 +17,7 @@
  *   extra cursors. Pressed again it does nothing.
  *
  * A command may wait for an answer (`ExShell.run`, `ChangeContext.awaitResult`,
- * `docs/editor-extensions.md` "Async results"): one `Wait` at a time,
+ * `docs/language-servers.md` "Async results"): one `CommandWait` at a time,
  * editor-wide (`EngineShared.wait`). Keys typed meanwhile are dropped (the
  * shell) or held and given after the answer (a result); `<C-c>` cancels;
  * fed keys after the waiting command (a macro's rest) are kept and go on
@@ -32,291 +32,78 @@
  * drive; the engine owns the state it runs against (`EngineCore`).
  */
 
+import { failureText } from "../../model/failure";
+import type { ShellOutcome } from "../../model/shellRequest";
 import type { TextBuffer } from "./buffer";
 import { UNRESOLVED } from "./change";
-import { clamp, isVisual, normalise } from "./cursors";
-import { CHAR_KEY, COMMIT_KEY } from "./keys";
-import { keymapMode, transition, type ModeEvent } from "./modes";
-import type { Binding, Command, Keymap, LineKind, ParserState } from "./parser";
+import { clamp, normalise } from "./cursors";
 import {
+  typedText,
+  parseKeys,
+  CHAR_KEY,
+  COMMIT_KEY,
+  ESCAPE_KEYS,
+} from "./keys";
+import { keymapMode, transition, type ModeEvent } from "./modes";
+import {
+  type BoundTo,
+  type Command,
+  type Keymap,
+  type ParserState,
+  type StepResult,
   awaitedLine,
   awaitsChar,
   commit,
   INITIAL,
   isPending,
-  pressAction,
+  press,
   step,
   submitLine,
 } from "./parser";
+import { bindingOf, type KeyedEntry } from "./keymapTables";
+import { keyNotation } from "./entryKeys";
 import { graphemes, nextGrapheme, previousGrapheme } from "./text";
 import {
+  type CmdlineKind,
   cmdlineKey,
   openCmdline,
   type CmdlineEnv,
   type CmdlineState,
 } from "./cmdline";
 import { lineStart } from "./ex/parse";
-import type {
-  HookEvent,
-  InsertOptions,
-  Question,
-  ShellOutcome,
-} from "./context";
+import type { HookEvent, InsertOptions, CommandQuestion } from "./context";
+import { insertedText, withCount, type InsertLogItem } from "./repeat";
+import { NO_CLOCK, type EngineClock, type PendingAnswer } from "./pending";
 import {
-  insertedText,
-  withCount,
-  type ChangeRecord,
-  type InsertLogItem,
-} from "./repeat";
-import { BUSY_AFTER_MS, NO_CLOCK, type Clock, type Pending } from "./pending";
-import type { CursorPlaces, CursorSet, Key, Mode } from "./types";
-import type { WindowView } from "./view";
+  isTyping,
+  isVisual,
+  placesOf,
+  type CursorPlaces,
+  type CursorSet,
+  type Key,
+  type Mode,
+} from "./types";
+import type { InsertPrimitives, WindowView } from "./view";
+import {
+  type EngineMessage,
+  type Outcome,
+  type FeedOptions,
+  type EngineCore,
+  type KeyHandoff,
+  type Executor,
+  EngineShared,
+  type CommandWait,
+  type FedRun,
+  type WaitingFor,
+} from "./engineCore";
 
 /** How deep fed keys may feed keys (a macro running itself): Vim's 'maxmapdepth'. */
 const MAX_FEED_DEPTH = 1000;
 
-/** The keys that are `<Esc>` to the engine, in every mode. */
-export const ESCAPE_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
-
-export interface Message {
-  /** The plain text, as Vim prints it (a listing's or an output's too). */
-  readonly text: string;
-  /** An error (`E…`), drawn in the error colour. */
-  readonly error: boolean;
-  /**
-   * A command's output (`:ls`, `:reg`, `:!`, `:lsp info`, `--help`), named
-   * by the command (`:ls`): more than one line is the page's output buffer
-   * of that name (`page/output.ts`), one line the message line.
-   */
-  readonly output?: string;
+/** What was typed while something was waited for, dropped because it did not come: said so. */
+export function droppedKeys(n: number): string {
+  return `待機中に入力した ${String(n)} 個のキーを破棄しました`;
 }
-
-/** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */
-export interface Outcome {
-  readonly failed: boolean;
-  /** `.` repeats it (its entry says so). */
-  readonly repeatable?: boolean;
-  /** What `.` repeats, when not the command itself (a visual operator: the amount of text). */
-  readonly record?: Command;
-}
-
-/** How fed keys are taken (`EngineCore.feedKeys`). */
-export interface FeedOptions {
-  /** Everything they change is one undo step. */
-  readonly oneUndoStep?: boolean;
-  /**
-   * They are looked up in DevHub's defaults alone, not through the
-   * person's bindings (Vim's `noremap`: what a binding of theirs feeds).
-   */
-  readonly noremap?: boolean;
-}
-
-/** The state the executor works on. Only the executor (`execute.ts`) and the engine use it. */
-export interface EngineCore {
-  readonly buffer: TextBuffer;
-  readonly view: WindowView;
-  readonly mode: Mode;
-  readonly cursors: CursorSet;
-  /**
-   * Change the mode, then clamp the cursors by its caret rule. `operator`:
-   * the operator whose command changes it (the mode hook hears it).
-   */
-  setMode(event: ModeEvent, operator?: string): void;
-  /** Set the cursors (clamped by the mode's caret rule, normalised). */
-  setCursors(set: CursorSet): void;
-  /**
-   * Places with curswant set again from where they are (after an undo, a
-   * click): measured when a command first needs it (`UNRESOLVED` until
-   * then), as Vim's `w_set_curswant`.
-   */
-  placesToSet(places: CursorPlaces): CursorSet;
-  setMessage(message: Message | undefined): void;
-  /** The register a macro is being recorded into (`q`), or `undefined`. */
-  readonly recording: string | undefined;
-  /** Record every key typed from now on (`qa`). */
-  startRecording(register: string): void;
-  /** Stop recording: the keys typed since, without those of the command that stops it. */
-  stopRecording(): readonly Key[];
-  /**
-   * Insert or replace mode has begun (the command's change is applied): its
-   * session logs what is typed until `<Esc>`, which types it `count`−1
-   * times more; `beforeEach` runs now (`0`) and before each repetition
-   * (`1`, `2`, …). The view's cursors are the engine's after each.
-   */
-  beginInsert(
-    options: InsertOptions,
-    beforeEach: ((repetition: number) => void) | undefined,
-  ): void;
-  /** `i_CTRL-O`: normal mode for the next command, then back to insert mode; `then` is fed there at once. */
-  oneNormalCommand(then?: readonly Key[]): void;
-  /** The running command's keys go into the insert log as `items` (`InsertContext.logAs`). */
-  logAs(items: readonly InsertLogItem[]): void;
-  /** The insert starts again after this command (`InsertContext.restartInsert`). */
-  restartInsert(): void;
-  /** Close the undo step (none while `feedKeys` keeps one step). */
-  undoStop(): void;
-  /** Everything `f` changes is one undo step (an ex line); nested, the outermost one. */
-  oneUndoStep<T>(f: () => T): T;
-  /** Undo `count` steps; how many there were. The cursors go where each started. */
-  undo(count: number): number;
-  /** Redo `count` steps; how many there were. */
-  redo(count: number): number;
-  /** `.`: the last change again, at every cursor, with `count` in place of its own. */
-  repeatLast(count: number | undefined): Outcome;
-  /** Keys as if typed (a macro, `:normal`); stops at the first command that fails. */
-  feedKeys(keys: readonly Key[], options?: FeedOptions): Outcome;
-  /**
-   * An action run by its name (`:action:<id>`) in this mode, as if its key
-   * were typed, after `count` when one is given: it runs now, or waits for
-   * its characters or its line.
-   */
-  pressAction(
-    binding: Extract<Binding, { kind: "action" }>,
-    count: number | undefined,
-  ): Outcome;
-  /**
-   * An ex command waits for the shell (`ExShell.run`): `start` begins the
-   * work and is given `done`, to call once, later, with the answer; it
-   * returns what stops it. `resume` then runs, in one undo step, and says
-   * whether the command went well. False, and nothing waits, when keys are
-   * fed or `.` replays: they cannot wait for an answer.
-   */
-  suspendForShell(
-    start: (done: (outcome: ShellOutcome) => void) => { cancel(): void },
-    resume: (outcome: ShellOutcome) => boolean,
-  ): boolean;
-  /**
-   * A command waits for `pending` (`ChangeContext.awaitResult`): keys typed
-   * meanwhile are held, `<C-c>` cancels, `deadlineMs` fails it (`"person"`:
-   * a choice only the person makes, so no deadline and no busy status;
-   * `"none"`: DevHub's own answer, which comes or fails by itself, so no
-   * deadline drops what was typed, but its busy status says it is late;
-   * `ignoreChanges`: the answer does not depend on the text, so the buffer
-   * changing meanwhile does not fail it). `resume`
-   * then runs with the answer, in the waiting command's undo step, and says
-   * whether it went well; fed keys after the command go on after it. Fed
-   * keys and `.` may wait; the caller refuses an ex line's middle. Throws
-   * when a command waits already (`suspended`).
-   */
-  suspendForResult<T>(
-    pending: Pending<T>,
-    deadlineMs: number | "person" | "none",
-    resume: (value: T) => boolean,
-    ignoreChanges?: boolean,
-  ): void;
-  /** A command waits for an answer (`suspendForShell`, `suspendForResult`), in any of the editor's engines. */
-  readonly suspended: boolean;
-  /** Stop the wait just begun and drop what it held (a line it cannot wait in). */
-  withdrawWait(): void;
-  /**
-   * Take the next input typed while a command waited, as if typed now: the
-   * waiting engine gives them, each to the current window's engine.
-   */
-  takeHeld(): void;
-  /**
-   * A command asks for one key (`ChangeContext.ask`, `:s///c`): `question`
-   * is shown until one of its answers is typed (other keys are dropped);
-   * `answer` then runs and says whether it went well. It may ask again.
-   * The command and every answer to its questions are one undo step. False,
-   * and nothing asks, when keys are fed or `.` replays.
-   */
-  suspendForKey(question: Question, answer: (key: Key) => boolean): boolean;
-  /** The question asked, while one waits for its key. */
-  readonly question: Question | undefined;
-  /** Take the question back unanswered (a line it cannot wait in). */
-  withdrawQuestion(): void;
-  /** What the last insert typed (`".`), or `undefined` before any. */
-  readonly lastInserted: string | undefined;
-  /** An option's value (`registry.ts` defines them). */
-  option(name: string): unknown;
-  /** Tell the hooks (`defineHook`): a jump, a change of mode. */
-  emit(event: HookEvent): void;
-  /** Keys are fed or `.` replays: nothing may wait for an answer (`suspendForKey`). */
-  readonly fed: boolean;
-  /**
-   * Run `f` here as the rest of what `from` was running (an ex line's next
-   * command after a window change): fed in this engine too when it was fed
-   * there.
-   */
-  continueFrom<T>(from: EngineCore, f: () => T): T;
-}
-
-/**
- * Where keys fed after a window change go (`EngineOptions.elsewhere`): the
- * new current window's engine; `error` when they cannot go on (its file is
- * still being read); `undefined` while this engine's window is current.
- */
-export type Handoff = EngineCore | { readonly error: string } | undefined;
-
-export type Executor = (command: Command, core: EngineCore) => Outcome;
-
-/**
- * What the engines of one editor share (`EngineOptions.shared`), as Vim has
- * one of each: `.`'s last change, what the last insert typed (`".`), and
- * the macro being recorded (`q`). A change made in one window is repeated
- * by `.` in another; a recording goes on across a window change.
- */
-export class EngineShared {
-  lastChange: ChangeRecord | undefined;
-  lastInserted: string | undefined;
-  macro: { readonly register: string; readonly keys: Key[] } | undefined;
-  /** The command waiting for an answer, in whichever engine (one at a time, as the page has one keyboard). */
-  wait: Wait | undefined;
-  /** The inputs typed while it waits for a result, in order (`Wait.kind` `"result"`). */
-  held: InsertLogItem[] = [];
-}
-
-/** A command waiting for an answer (`suspendForShell`, `suspendForResult`). */
-export interface Wait {
-  readonly engine: Engine;
-  /**
-   * `"shell"`: typed keys are dropped (Vim reads none before the command
-   * ends) and the answer is an undo step of its own. `"result"`: they are
-   * held, and the answer joins the waiting command's undo step.
-   */
-  readonly kind: "shell" | "result";
-  /** Who answers and what is asked (a result's), for the status bar. */
-  readonly about:
-    | { readonly server: string; readonly what: string }
-    | undefined;
-  /** Stop the work (CTRL-C, the deadline, a withdrawal). */
-  readonly cancel: () => void;
-  /** The error when the buffer's text moved meanwhile. */
-  readonly stale: string;
-  /** The answer is not for a text: it is taken whatever the buffer did meanwhile. */
-  readonly ignoreChanges: boolean;
-  /** The buffer's version once the command that waits has ended: the answer is for that text. */
-  version: number | undefined;
-  /** It has lasted `BUSY_AFTER_MS`: the status bar shows it. */
-  busy: boolean;
-  /** Stop its timers (the deadline, the busy status). */
-  readonly timers: (() => void)[];
-  /** What `.` repeats once it went well (the waiting command, when repeatable). */
-  record: ChangeRecord | undefined;
-  /**
-   * Keys fed after the waiting command (a macro's rest, `2@a`'s second),
-   * given after the answer, each run as it was fed: with the person's
-   * bindings, or without them (`noremap`, a `keys` binding's).
-   */
-  readonly rest: FedRun[];
-}
-
-/** Keys fed together, and whether the person's bindings are looked up for them. */
-interface FedRun {
-  readonly keys: readonly Key[];
-  readonly noremap: boolean;
-}
-
-/** What `Engine.waitingFor` says: the wait the status bar shows. */
-export interface WaitingFor {
-  readonly server: string;
-  readonly what: string;
-  /** It has lasted `BUSY_AFTER_MS`. */
-  readonly busy: boolean;
-}
-
-/** Why a command cannot wait where it is (an ex line's middle, `:g`, `:normal`, a second wait). */
-export const CANNOT_WAIT = "E: ここでは言語サーバーを待てません";
 
 export interface EngineOptions {
   readonly buffer: TextBuffer;
@@ -325,6 +112,8 @@ export interface EngineOptions {
   readonly execute: Executor;
   /** The cursors to start with (default: one at 1:1). */
   readonly cursors?: CursorPlaces;
+  /** `cursors` is a place opened, not where the window was (`EngineCore.arrive`). */
+  readonly arriving?: boolean;
   /** The mode to start in; insert or replace starts an insert there, as `:startinsert` does. */
   readonly mode?: Mode;
   /** An option's value; default: none is known (every lookup is `undefined`). */
@@ -342,9 +131,9 @@ export interface EngineOptions {
    * (`<C-w>j` in a macro, `:normal`): asked between whole commands.
    * Default: they stay here.
    */
-  readonly elsewhere?: () => Handoff;
+  readonly elsewhere?: () => KeyHandoff;
   /** The deadlines' and the busy status's timers (`pending.ts`); default: none fires. */
-  readonly clock?: Clock;
+  readonly clock?: EngineClock;
   /**
    * How an answer, a deadline or the busy status that comes later enters
    * the engine (the page: as one of its engine calls, so what follows a
@@ -365,7 +154,7 @@ export class Engine implements EngineCore {
   private mode_: Mode;
   private cursorSet: CursorSet;
   private parser: ParserState = INITIAL;
-  private messageNow: Message | undefined;
+  private messageNow: EngineMessage | undefined;
   private failedNow = false;
   /** The insert or replace mode session, while one is on. */
   private session:
@@ -379,7 +168,7 @@ export class Engine implements EngineCore {
       }
     | undefined;
   private readonly shared: EngineShared;
-  private readonly elsewhere: () => Handoff;
+  private readonly elsewhere: () => KeyHandoff;
   /** `.` is replaying: nothing is logged or recorded as the last change. */
   private replaying = false;
   /** Keys are fed (`feedKeys`), not typed: a macro does not record them. */
@@ -410,7 +199,7 @@ export class Engine implements EngineCore {
    * (`:action:macroRecord`) leaves the whole line out.
    */
   private runningLine = 0;
-  private readonly clock: Clock;
+  private readonly clock: EngineClock;
   private readonly wake: (f: () => void) => void;
   /** The command line typed by held keys so far (`takeHeld`): the page's line starts with it. */
   private heldLine: CmdlineState | undefined;
@@ -419,7 +208,7 @@ export class Engine implements EngineCore {
   /** A command's question waiting for its key (`suspendForKey`). */
   private asked:
     | {
-        readonly question: Question;
+        readonly question: CommandQuestion;
         readonly answer: (key: Key) => boolean;
         /** The buffer's version once the command that asked has ended: the answer is for that text. */
         version: number | undefined;
@@ -427,6 +216,8 @@ export class Engine implements EngineCore {
     | undefined;
   /** The undo step a command that asks or waits for a result holds open until it is done. */
   private holdingUndo = false;
+  /** The cursors shown next are at a place opened (`arrive`). */
+  private arriving = false;
 
   constructor(options: EngineOptions) {
     this.buffer = options.buffer;
@@ -457,8 +248,9 @@ export class Engine implements EngineCore {
     this.cursorSet = clamp(this.buffer, this.placesToSet(places), this.modeNow);
     // Begun in insert or replace mode, its insert is there from the start:
     // what is typed is logged, and `<Esc>` ends it, as after `i`.
-    if (this.mode_ === "insert" || this.mode_ === "replace")
+    if (isTyping(this.mode_))
       this.session = { options: {}, beforeEach: undefined, log: [] };
+    this.arriving = options.arriving === true;
     this.show();
   }
 
@@ -481,6 +273,10 @@ export class Engine implements EngineCore {
 
   // ---- what the page and the tests read -------------------------------------
 
+  get returnsTo(): Mode | undefined {
+    return this.oneCommand;
+  }
+
   get mode(): Mode {
     return this.modeNow;
   }
@@ -494,14 +290,31 @@ export class Engine implements EngineCore {
     return isPending(this.parser);
   }
 
-  /** The keys of the pending command, for the status line ('showcmd'). */
-  get pendingKeys(): readonly Key[] {
-    return this.parser.typed;
+  /** The command part typed (`d/`, `3:`), to go on with it later (`goOnWith`). */
+  get partTyped(): ParserState {
+    return this.parser;
+  }
+
+  /** The command part typed is `part` again, as it was left. */
+  goOnWith(part: ParserState): void {
+    this.guard(() => {
+      this.parser = part;
+    });
   }
 
   /** The command line the engine waits for (`:`, `/`, `?`), or `undefined`. */
-  get awaitedLine(): LineKind | undefined {
+  get awaitedLine(): CmdlineKind | undefined {
     return awaitedLine(this.parser);
+  }
+
+  /** Whether the next key starts a command: plain normal mode, with nothing part typed, asked or awaited. */
+  get idle(): boolean {
+    return (
+      this.mode === "normal" &&
+      !this.pending &&
+      this.question === undefined &&
+      this.awaitedLine === undefined
+    );
   }
 
   /**
@@ -529,7 +342,7 @@ export class Engine implements EngineCore {
     return awaitsChar(this.parser);
   }
 
-  get message(): Message | undefined {
+  get message(): EngineMessage | undefined {
     return this.messageNow;
   }
 
@@ -589,7 +402,7 @@ export class Engine implements EngineCore {
     if (this.shared.wait)
       throw new Error("engine: a command is waiting already");
     let started = false;
-    const wait: Wait = {
+    const wait: CommandWait = {
       engine: this,
       kind: "shell",
       about: undefined,
@@ -617,7 +430,7 @@ export class Engine implements EngineCore {
   }
 
   suspendForResult<T>(
-    pending: Pending<T>,
+    pending: PendingAnswer<T>,
     deadlineMs: number | "person" | "none",
     resume: (value: T) => boolean,
     ignoreChanges = false,
@@ -625,7 +438,7 @@ export class Engine implements EngineCore {
     if (this.shared.wait)
       throw new Error("engine: a command is waiting already");
     this.holdUndo();
-    const wait: Wait = {
+    const wait: CommandWait = {
       engine: this,
       kind: "result",
       about: { server: pending.server, what: pending.what },
@@ -653,7 +466,7 @@ export class Engine implements EngineCore {
         });
       },
       (error: unknown) => {
-        const words = error instanceof Error ? error.message : String(error);
+        const words = failureText(error);
         this.wake(() => {
           this.answerWait(wait, failing(`E: ${pending.server}: ${words}`));
         });
@@ -662,7 +475,7 @@ export class Engine implements EngineCore {
     // A person's choice has no deadline and is not a wait to show.
     if (deadlineMs === "person") return;
     wait.timers.push(
-      this.clock.after(BUSY_AFTER_MS, () => {
+      this.clock.after(this.clock.waitAfterMs, () => {
         this.wake(() => {
           if (this.shared.wait === wait) wait.busy = true;
         });
@@ -696,7 +509,7 @@ export class Engine implements EngineCore {
   }
 
   /** The wait is over: its timers stop, and nothing waits. */
-  private endWait(wait: Wait): void {
+  private endWait(wait: CommandWait): void {
     for (const stop of wait.timers.splice(0)) stop();
     if (this.shared.wait === wait) this.shared.wait = undefined;
   }
@@ -707,7 +520,7 @@ export class Engine implements EngineCore {
    * meanwhile. On a failure both are dropped, and the message says how many
    * typed inputs were.
    */
-  private answerWait(wait: Wait, go: () => boolean): void {
+  private answerWait(wait: CommandWait, go: () => boolean): void {
     if (this.shared.wait !== wait) return;
     if (wait.engine !== this) {
       wait.engine.answerWait(wait, go);
@@ -770,7 +583,7 @@ export class Engine implements EngineCore {
   /**
    * The inputs typed while a command waited that no engine could take
    * after it (the current window's file was being read): the page gives
-   * them as typed, where F10 holds them until the read is done. Empty
+   * them as typed, and the page holds them until the read is done. Empty
    * while a command waits.
    */
   leftHeld(): readonly InsertLogItem[] {
@@ -785,7 +598,7 @@ export class Engine implements EngineCore {
     const n = this.shared.held.length;
     this.shared.held = [];
     if (n === 0) return;
-    const said = `待機中に入力した ${String(n)} ${n === 1 ? "key" : "keys"} を破棄しました`;
+    const said = droppedKeys(n);
     const m = this.messageNow;
     this.messageNow =
       m === undefined
@@ -799,7 +612,7 @@ export class Engine implements EngineCore {
     if ("commit" in item) {
       this.recordKeys(graphemes(item.commit).map((g) => g.text));
       // Monaco types a commit in insert mode before the engine hears it.
-      const inserting = this.modeNow === "insert" || this.modeNow === "replace";
+      const inserting = isTyping(this.modeNow);
       if (inserting && !this.awaitsChar) this.view.insert.type(item.commit);
       this.processCommit(item.commit);
       return;
@@ -822,9 +635,8 @@ export class Engine implements EngineCore {
     this.heldLine = result.state;
     if (result.done === "submit") {
       this.heldLine = undefined;
-      const submitted = submitLine(this.parser, result.state.text);
-      this.parser = submitted.state;
-      if (submitted.command) this.runLine(submitted.command, this.heldLineKeys);
+      const command = this.take(submitLine(this.parser, result.state.text));
+      if (command) this.runLine(command, this.heldLineKeys);
     } else if (result.done === "cancel") {
       this.leaveLine();
     }
@@ -848,11 +660,14 @@ export class Engine implements EngineCore {
     this.undoStop();
   }
 
-  get question(): Question | undefined {
+  get question(): CommandQuestion | undefined {
     return this.asked?.question;
   }
 
-  suspendForKey(question: Question, answer: (key: Key) => boolean): boolean {
+  suspendForKey(
+    question: CommandQuestion,
+    answer: (key: Key) => boolean,
+  ): boolean {
     if (this.fed) return false;
     if (this.asked) throw new Error("engine: a question is asked already");
     this.holdUndo();
@@ -918,17 +733,44 @@ export class Engine implements EngineCore {
     });
   }
 
+  /**
+   * `keys` at once, by DevHub's own bindings: what is chosen from a menu,
+   * which does the same whatever the person's keys are.
+   */
+  feed(keys: readonly Key[]): void {
+    this.guard(() => {
+      this.recordKeys(keys);
+      this.feedKeys(keys, { noremap: true });
+    });
+  }
+
+  /**
+   * What `entry` does in this mode, asked for by its name and not by a key:
+   * whatever the person's keys are, and as if typed (the menu is seen, a
+   * macro records DevHub's keys for it). While something waits (a command,
+   * a question, a line) it does nothing: that has the keys.
+   */
+  act(entry: KeyedEntry): void {
+    if (this.shared.wait || this.asked || this.awaitedLine !== undefined)
+      return;
+    this.guard(() => {
+      const [first] = entry.keys;
+      const keys = first === undefined ? [] : parseKeys(keyNotation(first));
+      this.recordKeys(keys);
+      if (this.session && isTyping(this.modeNow))
+        this.session.log.push(...keys.map((key) => ({ key })));
+      const { command } = this.press(this.parser, bindingOf(entry), keys);
+      if (command) this.run(command);
+    });
+  }
+
   /** One key, typed or fed. */
   private processKey(key: Key): void {
     if (ESCAPE_KEYS.includes(key)) {
       this.escape();
       return;
     }
-    if (
-      this.session &&
-      !this.replaying &&
-      (this.modeNow === "insert" || this.modeNow === "replace")
-    ) {
+    if (this.session && !this.replaying && isTyping(this.modeNow)) {
       this.session.log.push({ key });
     }
     const result = step(
@@ -938,23 +780,45 @@ export class Engine implements EngineCore {
       this.keymap,
       this.lookupContext(),
     );
-    this.parser = result.state;
     // A binding of the person's in insert mode: its keys are no part of
     // what the insert typed; what it feeds is, as it is typed.
     if (
       result.command?.kind === "feed" &&
       this.session &&
       !this.replaying &&
-      (this.modeNow === "insert" || this.modeNow === "replace")
+      isTyping(this.modeNow)
     ) {
       this.session.log.splice(-result.command.keys.length);
     }
-    if (result.cancelled) {
-      this.failedNow = true;
-      if (this.oneCommand !== undefined && this.modeNow === "normal")
-        this.backToInsert();
+    const command = this.take(result);
+    if (command) this.run(command);
+  }
+
+  /**
+   * What the parser made of a key, a commit or a line: its state, and the
+   * command to run. What was dropped has failed, and an absent key says so
+   * (`absentKeys.ts`), each once.
+   */
+  private take(result: StepResult): Command | undefined {
+    this.parser = result.state;
+    if (!result.cancelled) return result.command;
+    this.failedNow = true;
+    const { absent } = result;
+    if (absent !== undefined && !this.shared.absentSaid.has(absent)) {
+      this.shared.absentSaid.add(absent);
+      this.messageNow = { text: `E: ${absent}`, error: true };
     }
-    if (result.command) this.run(result.command);
+    if (this.oneCommand !== undefined && this.modeNow === "normal")
+      this.backToInsert();
+    return undefined;
+  }
+
+  /** What was pending is given up: nothing, but for an absent key, which says so all the same. */
+  private drop(): void {
+    const { absent } = this.parser;
+    this.parser = INITIAL;
+    if (absent !== undefined)
+      this.take({ state: INITIAL, cancelled: true, absent: absent.say });
   }
 
   /**
@@ -964,7 +828,7 @@ export class Engine implements EngineCore {
   private lookupContext() {
     return {
       recording: this.shared.macro !== undefined,
-      noremap: this.noremapNow || this.replaying,
+      noremap: this.bare,
       // Fed keys and `.` never see the menu (`InsertContext.menu`).
       menu: this.modeNow === "insert" && !this.fed && this.menuShown(),
       option: (name: string) => this.optionOf(name),
@@ -995,19 +859,18 @@ export class Engine implements EngineCore {
   private processCommit(text: string): void {
     {
       if (this.awaitsChar) {
-        const result = commit(this.parser, text);
-        this.parser = result.state;
-        if (result.command) this.run(result.command);
+        const command = this.take(commit(this.parser, text));
+        if (command) this.run(command);
         return;
       }
-      if (this.modeNow === "insert" || this.modeNow === "replace") {
+      if (isTyping(this.modeNow)) {
         // Monaco has typed it: log it, take the cursors it left, and run
         // the mode's <Commit> entry, if it has one (replace mode overwrites).
         if (this.session && !this.replaying)
           this.session.log.push({ commit: text });
         this.cursorSet = clamp(
           this.buffer,
-          this.placesToSet(this.view.insert.cursors()),
+          this.placesToSet(this.insert.cursors()),
           this.modeNow,
         );
         const found = this.keymap.lookup(
@@ -1032,7 +895,7 @@ export class Engine implements EngineCore {
       }
       // Outside insert mode a commit is no command: dropped, and what was
       // pending goes with it.
-      this.parser = INITIAL;
+      this.drop();
     }
   }
 
@@ -1043,15 +906,13 @@ export class Engine implements EngineCore {
       // which fed keys get by themselves.
       const start = this.lineStart;
       const typed = line.startsWith(start)
-        ? graphemes(line.slice(start.length)).map((g) => g.text)
-        : ["<C-u>", ...graphemes(line).map((g) => g.text)];
+        ? typedText(line.slice(start.length))
+        : ["<C-u>", ...typedText(line)];
       this.recordKeys([...typed, "<CR>"]);
       // Held keys that began it were recorded one by one: theirs too.
       const held = this.heldLine === undefined ? 0 : this.heldLineKeys;
       this.heldLine = undefined;
-      const result = submitLine(this.parser, line);
-      this.parser = result.state;
-      const command = result.command;
+      const command = this.take(submitLine(this.parser, line));
       if (command === undefined) return;
       this.runLine(command, held + typed.length + 1);
     });
@@ -1082,7 +943,7 @@ export class Engine implements EngineCore {
   /** The command line is left: nothing pending; `:` from visual mode has left visual mode (Vim). */
   private leaveLine(): void {
     const kind = this.awaitedLine;
-    this.parser = INITIAL;
+    this.drop();
     this.heldLine = undefined;
     if (kind === ":" && isVisual(this.modeNow)) this.setMode("escape");
   }
@@ -1111,7 +972,7 @@ export class Engine implements EngineCore {
         selects &&
         this.session &&
         this.oneCommand === undefined &&
-        (this.modeNow === "insert" || this.modeNow === "replace")
+        isTyping(this.modeNow)
       ) {
         this.oneCommand = this.modeNow;
         this.oneCommandAtEol = [];
@@ -1185,7 +1046,11 @@ export class Engine implements EngineCore {
     };
   }
 
-  setMessage(message: Message | undefined): void {
+  arrive(): void {
+    this.arriving = true;
+  }
+
+  setMessage(message: EngineMessage | undefined): void {
     this.messageNow = message;
   }
 
@@ -1195,6 +1060,29 @@ export class Engine implements EngineCore {
 
   emit(event: HookEvent): void {
     this.listener(event);
+  }
+
+  /** The keys are read without the person's bindings: `.`, a count's repetitions, `:normal!`, what a binding feeds. */
+  private get bare(): boolean {
+    return this.noremapNow || this.replaying;
+  }
+
+  get insert(): InsertPrimitives {
+    return this.fed ? this.view.insertFed : this.view.insert;
+  }
+
+  /**
+   * Where an insert's undo step ends, as in stock Neovim. Typed by the
+   * person: at Monaco's typing stops (`insert`), at a key that edits
+   * (CTRL-W, CTRL-U, a paste) and at one that moves the cursor. Keys that
+   * run as if typed (a macro, `:normal`) have the edits' alone: CTRL-W and
+   * CTRL-U are default mappings there that end the step first. Keys read
+   * without mappings have none.
+   */
+  breakUndo(by: "edit" | "cursor"): void {
+    if (by === "edit" ? this.bare : this.fed) return;
+    // Not `undoStop`: a macro and `:normal` keep one step but for this.
+    this.buffer.pushStackElement();
   }
 
   get fed(): boolean {
@@ -1329,6 +1217,12 @@ export class Engine implements EngineCore {
     options: InsertOptions,
     beforeEach: ((repetition: number) => void) | undefined,
   ): void {
+    // The insert `i_CTRL-O` interrupted (`<C-o>o`, `<C-o>cw`) ends for the
+    // one its command begins: one `<Esc>` leaves insert mode.
+    if (this.oneCommand !== undefined) {
+      this.oneCommand = undefined;
+      this.session = undefined;
+    }
     if (this.session) throw new Error("engine: insert mode began twice");
     this.session = { options, beforeEach, log: [] };
     // Monaco's cursors are the engine's from here on (a `.` types at them
@@ -1340,6 +1234,18 @@ export class Engine implements EngineCore {
       this.beforeRepetition(0);
     } finally {
       this.replaying = wasReplaying;
+    }
+    this.emit({ type: "insertStart" });
+  }
+
+  stepFrom<T>(cursors: CursorSet, f: () => T): T {
+    const version = this.buffer.getAlternativeVersionId();
+    try {
+      return f();
+    } finally {
+      // Higher: text of its own (an undo goes back to a lower one).
+      if (this.buffer.getAlternativeVersionId() > version)
+        this.shared.stepsFrom(this.buffer.id).set(version, placesOf(cursors));
     }
   }
 
@@ -1355,20 +1261,14 @@ export class Engine implements EngineCore {
   }
 
   logAs(items: readonly InsertLogItem[]): void {
-    if (
-      !this.session ||
-      (this.modeNow !== "insert" && this.modeNow !== "replace")
-    ) {
+    if (!this.session || !isTyping(this.modeNow)) {
       throw new Error("engine: logAs outside insert mode");
     }
     this.loggedAs = items;
   }
 
   restartInsert(): void {
-    if (
-      !this.session ||
-      (this.modeNow !== "insert" && this.modeNow !== "replace")
-    ) {
+    if (!this.session || !isTyping(this.modeNow)) {
       throw new Error("engine: restartInsert outside insert mode");
     }
     this.restartAsked = true;
@@ -1396,10 +1296,7 @@ export class Engine implements EngineCore {
   }
 
   oneNormalCommand(then: readonly Key[] = []): void {
-    if (
-      !this.session ||
-      (this.modeNow !== "insert" && this.modeNow !== "replace")
-    ) {
+    if (!this.session || !isTyping(this.modeNow)) {
       throw new Error("engine: oneNormalCommand outside insert mode");
     }
     this.oneCommandAsked = true;
@@ -1442,41 +1339,53 @@ export class Engine implements EngineCore {
    * run several commands (`.`, a count, `feedKeys`).
    */
   private syncInsertCursors(): void {
-    if (this.modeNow === "insert" || this.modeNow === "replace")
+    if (isTyping(this.modeNow))
       this.view.showCursors(this.cursorSet, this.modeNow);
   }
 
   undoStop(): void {
-    if (this.noUndoStops === 0) this.buffer.pushStackElement();
+    if (this.noUndoStops > 0) return;
+    this.buffer.pushStackElement();
+    // What `stepFrom` kept for this version was of a step now undone for good.
+    this.shared
+      .stepsFrom(this.buffer.id)
+      .delete(this.buffer.getAlternativeVersionId());
   }
 
   oneUndoStep<T>(f: () => T): T {
-    this.undoStop();
-    this.noUndoStops++;
-    try {
-      return f();
-    } finally {
-      this.noUndoStops--;
+    return this.stepFrom(this.cursorSet, () => {
       this.undoStop();
-    }
+      this.noUndoStops++;
+      try {
+        return f();
+      } finally {
+        this.noUndoStops--;
+        this.undoStop();
+      }
+    });
   }
 
   undo(count: number): number {
-    return this.history(count, () => this.buffer.undo());
+    return this.history(count, true);
   }
 
   redo(count: number): number {
-    return this.history(count, () => this.buffer.redo());
+    return this.history(count, false);
   }
 
-  private history(count: number, step: () => CursorPlaces | undefined): number {
+  private history(count: number, undoing: boolean): number {
     let done = 0;
     for (; done < count; done++) {
-      const places = step();
+      const places = undoing ? this.buffer.undo() : this.buffer.redo();
       if (!places) break;
+      const started =
+        undoing &&
+        this.shared
+          .stepsFrom(this.buffer.id)
+          .get(this.buffer.getAlternativeVersionId());
       this.cursorSet = clamp(
         this.buffer,
-        this.placesToSet(places),
+        this.placesToSet(started || places),
         this.modeNow,
       );
     }
@@ -1562,10 +1471,9 @@ export class Engine implements EngineCore {
           if (result.done === "submit") {
             const text = line.text;
             line = undefined;
-            const submitted = submitLine(this.parser, text);
-            this.parser = submitted.state;
             this.failedNow = false;
-            if (submitted.command) this.run(submitted.command);
+            const command = this.take(submitLine(this.parser, text));
+            if (command) this.run(command);
             if (this.failedNow) return { failed: true };
             if (this.suspendAt(keys, index)) return { failed: false };
           } else if (result.done === "cancel") {
@@ -1591,18 +1499,36 @@ export class Engine implements EngineCore {
   }
 
   pressAction(
-    binding: Extract<Binding, { kind: "action" }>,
+    binding: Extract<BoundTo, { kind: "action" }>,
     count: number | undefined,
   ): Outcome {
-    const result = pressAction(
+    this.failedNow = false;
+    const { command } = this.press(
       count === undefined ? this.parser : { ...this.parser, count },
       binding,
+      [],
+    );
+    // Run from the line, its keys are the line's (`runningKeys`).
+    if (command) this.run({ ...command, keys: this.runningKeys });
+    return { failed: this.failedNow };
+  }
+
+  /** `binding`, asked for with no key looked up, from `state`; the parser goes on from it. */
+  private press(
+    state: ParserState,
+    binding: BoundTo,
+    keys: readonly Key[],
+  ): StepResult {
+    const result = press(
+      state,
+      binding,
+      keys,
+      keymapMode(this.modeNow),
+      this.keymap,
+      this.lookupContext(),
     );
     this.parser = result.state;
-    this.failedNow = false;
-    // Run from the line, its keys are the line's (`runningKeys`).
-    if (result.command) this.run({ ...result.command, keys: this.runningKeys });
-    return { failed: this.failedNow };
+    return result;
   }
 
   /** A command among fed `keys` began to wait at `index`: the keys after it wait with it. */
@@ -1617,7 +1543,7 @@ export class Engine implements EngineCore {
   private replay(log: readonly InsertLogItem[]): void {
     for (const item of log) {
       if ("commit" in item) {
-        this.view.insert.type(item.commit);
+        this.insert.type(item.commit);
         this.processCommit(item.commit);
       } else {
         this.processKey(item.key);
@@ -1668,7 +1594,7 @@ export class Engine implements EngineCore {
   /** `<Esc>`: one thing at a time. */
   private escape(): void {
     if (isPending(this.parser)) {
-      this.parser = INITIAL;
+      this.drop();
       if (this.oneCommand !== undefined && this.modeNow === "normal")
         this.backToInsert();
       return;
@@ -1679,7 +1605,7 @@ export class Engine implements EngineCore {
       this.backToInsert();
       return;
     }
-    if (mode === "insert" || mode === "replace") {
+    if (isTyping(mode)) {
       // Leave insert mode as Vim does: the cursor one grapheme left.
       this.leaveInsert();
       return;
@@ -1762,7 +1688,7 @@ export class Engine implements EngineCore {
       attempt(() => this.buffer.pushStackElement());
       attempt(() => this.show());
       this.messageNow = {
-        text: `E: ${error instanceof Error ? error.message : String(error)}`,
+        text: `E: ${failureText(error)}`,
         error: true,
       };
       if (failures.length === 1) throw error;
@@ -1775,11 +1701,12 @@ export class Engine implements EngineCore {
 
   /** Tell the view the cursors and whether its input is editable. */
   private show(): void {
-    const editable = this.modeNow === "insert" || this.modeNow === "replace";
+    const editable = isTyping(this.modeNow);
     this.view.setInputEditable(editable);
     this.view.showCursors(this.cursorSet, this.modeNow);
     const primary = this.cursorSet.cursors[this.cursorSet.primary];
-    this.view.reveal(primary.head, "minimal");
+    this.view.reveal(primary.head, this.arriving ? "place" : "minimal");
+    this.arriving = false;
   }
 }
 

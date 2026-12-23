@@ -3,6 +3,7 @@ import { builtinRegistry, entriesOf } from "./builtins";
 import type { MotionContext } from "./context";
 import { parseKeys, printKeys } from "./keys";
 import { RESERVED, type KeymapMode } from "./parser";
+import { keyNotation } from "./entryKeys";
 import {
   defineAction,
   defineAlias,
@@ -13,15 +14,14 @@ import {
   defineOption,
   defineState,
   defineTextObject,
-  keyNotation,
   Registry,
   type Entry,
   type When,
 } from "./registry";
-import { vim } from "./testing/vim";
+import { vim } from "./vim.testKit";
 import { viewRegistry } from "./view/mode";
 import { PLATFORMS, type Platform } from "../../model/keyNotation";
-import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
+import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import type { Cursor, Pos } from "./types";
 
 /** A registry of `entries` alone, its keymap the Mac's. */
@@ -62,7 +62,7 @@ function sharesOnlyByWhen(b: {
 const MODES: readonly KeymapMode[] = [
   "normal",
   "visual",
-  "operatorPending",
+  "operator",
   "textObject",
   "insert",
   "replace",
@@ -83,17 +83,17 @@ describe("the built-in keymap on each platform", () => {
         .bindings()
         .find((b) => b.table === table && printKeys(b.keys) === keys)
         ?.sources.join(" ");
-    expect(on("mac", "insert", "<D-v>")).toBe("insert guiPasteInsert");
+    expect(on("mac", "insert", "<D-v>")).toBe("insert:guiPasteInsert");
     expect(on("linux", "insert", "<D-v>")).toBeUndefined();
-    expect(on("linux", "insert", "<C-v>")).toBe("insert guiPasteInsert");
-    expect(on("windows", "insert", "<C-v>")).toBe("insert guiPasteInsert");
+    expect(on("linux", "insert", "<C-v>")).toBe("insert:guiPasteInsert");
+    expect(on("windows", "insert", "<C-v>")).toBe("insert:guiPasteInsert");
     expect(on("mac", "insert", "<C-v>")).toBeUndefined();
     // Vim's Control keys stay where they are Vim's.
-    expect(on("linux", "normal", "<C-a>")).toBe("action increment");
-    expect(on("linux", "visual", "<C-v>")).toBe("action visualBlock");
+    expect(on("linux", "normal", "<C-a>")).toBe("action:increment");
+    expect(on("linux", "visual", "<C-v>")).toBe("action:visualBlock");
     // An act's own key is on every platform.
     for (const platform of PLATFORMS)
-      expect(on(platform, "insert", "<Paste>")).toBe("insert guiPasteInsert");
+      expect(on(platform, "insert", "<Paste>")).toBe("insert:guiPasteInsert");
   });
 
   it("binds a key naming its modes in those alone", () => {
@@ -102,12 +102,12 @@ describe("the built-in keymap on each platform", () => {
         .bindings()
         .find((b) => b.table === table && printKeys(b.keys) === keys)
         ?.sources.join(" ");
-    expect(on("mac", "visual", "<D-s>")).toBe("action guiWrite");
-    expect(on("mac", "normal", "<D-s>")).toBe("action pickResume");
-    expect(on("mac", "visual", "<D-f>")).toBe("alias guiSearch");
-    expect(on("mac", "normal", "<D-f>")).toBe("action pickGrep");
-    expect(on("linux", "normal", "<C-S-f>")).toBe("action pickGrep");
-    expect(on("linux", "normal", "<C-s>")).toBe("action guiWrite");
+    expect(on("mac", "visual", "<D-s>")).toBe("action:guiWrite");
+    expect(on("mac", "normal", "<D-s>")).toBe("action:pickResume");
+    expect(on("mac", "visual", "<D-f>")).toBe("alias:guiSearch");
+    expect(on("mac", "normal", "<D-f>")).toBe("action:pickGrep");
+    expect(on("linux", "normal", "<C-S-f>")).toBe("action:pickGrep");
+    expect(on("linux", "normal", "<C-s>")).toBe("action:guiWrite");
   });
 
   it("refuses a key in a mode its entry has not, on every platform", () => {
@@ -170,14 +170,12 @@ describe("the built-in keymap", () => {
       list.push(b.keys.join("\u0000"));
       tables.set(b.table, list);
     }
-    const base = tables.get("operatorPending") ?? [];
+    const base = tables.get("operator") ?? [];
     const clashes: string[] = [];
     for (const [table, keys] of tables) {
       // after an operator, its own table and the motions are one keymap,
       // its own keys first
-      const all = table.startsWith("operatorPending:")
-        ? [...keys, ...base]
-        : keys;
+      const all = table.startsWith("operator:") ? [...keys, ...base] : keys;
       const bound = new Set(all);
       // A key that is a proper prefix of another: one of the other's own
       // proper prefixes, so each key's prefixes are looked up once.
@@ -198,9 +196,9 @@ describe("the built-in keymap", () => {
 
   it("claims none of the grammar's keys", () => {
     for (const b of bindings) {
-      const mode = (
-        b.table.startsWith("operatorPending:") ? undefined : b.table
-      ) as KeymapMode | undefined;
+      const mode = (b.table.startsWith("operator:") ? undefined : b.table) as
+        | KeymapMode
+        | undefined;
       if (mode)
         expect(RESERVED[mode], `${b.table} ${printKeys(b.keys)}`).not.toContain(
           b.keys[0],
@@ -209,7 +207,7 @@ describe("the built-in keymap", () => {
     expect(MODES.every((m) => RESERVED[m] !== undefined)).toBe(true);
   });
 
-  it("has the F4 samples", () => {
+  it("has h, l and d in normal mode", () => {
     const has = (table: string, keys: string) =>
       bindings.some((b) => b.table === table && printKeys(b.keys) === keys);
     expect(has("normal", "h") && has("normal", "l") && has("normal", "d")).toBe(
@@ -218,9 +216,7 @@ describe("the built-in keymap", () => {
     expect(has("normal", "x") && has("visual", "x") && has("normal", ":")).toBe(
       true,
     );
-    expect(has("textObject", "w") && has("operatorPending:delete", "d")).toBe(
-      true,
-    );
+    expect(has("textObject", "w") && has("operator:delete", "d")).toBe(true);
   });
 });
 
@@ -258,7 +254,7 @@ describe("the registry checks what it is given", () => {
 
   it("two entries on one key", () => {
     expect(() => registryOf([motion("a", ["q"]), action("b", ["q"])])).toThrow(
-      /motion a and action b both claim q in normal mode/u,
+      /motion:a and action:b both claim q in normal mode/u,
     );
   });
 
@@ -395,7 +391,7 @@ describe("the registry checks what it is given", () => {
       operator("delete", ["d"]),
     ]);
     const after = (operatorId: string, keys: string) =>
-      registry.keymap.lookup("operatorPending", parseKeys(keys), {
+      registry.keymap.lookup("operator", parseKeys(keys), {
         operator: operatorId,
         recording: false,
         option: () => undefined,
@@ -516,7 +512,7 @@ describe("the samples", () => {
     });
     const unknown = vim("|a").keys(":frob<CR>");
     expect(unknown.engine.message).toEqual({
-      text: "E492: そのコマンドはありません: frob",
+      text: "E492: frob というコマンドはありません",
       error: true,
     });
     expect(unknown.engine.lastFailed).toBe(true);

@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseTomlValue,
-  type TomlValue,
-  renderTomlDocument,
-  renderValue,
-  TomlSyntaxError,
-  updateTomlDocument,
-} from "./tomlDocument.js";
+import { updateTomlDocument } from "./tomlDocument.js";
+import { parseTomlValue } from "./tomlSource.js";
+import { type TomlValue, renderValue, TomlSyntaxError } from "./tomlValue.js";
 
 describe("reading", () => {
   it("reads scalars, arrays, tables and arrays of tables", () => {
@@ -101,11 +96,11 @@ describe("editing in place", () => {
   it("appends a new key under the table it belongs to", () => {
     const next = updateTomlDocument(source, {
       ...document,
-      appearance: { ...appearance, sidebar_density: "comfortable" },
+      appearance: { ...appearance, title_bar: "hidden" },
     });
     const lines = next.split("\n");
     const table = lines.indexOf("[appearance]");
-    const added = lines.indexOf('sidebar_density = "comfortable"');
+    const added = lines.indexOf('title_bar = "hidden"');
     expect(added).toBeGreaterThan(table);
     // Still inside `[appearance]`, before the next heading.
     expect(added).toBeLessThan(lines.indexOf("[[agent_profiles]]"));
@@ -373,22 +368,44 @@ describe("editing in place", () => {
     expect(parseTomlValue(next)).toEqual({ version: 1, general: {} });
   });
 
-  it("rewrites an empty inline table it wrote itself as a heading", () => {
-    // An empty inline table is the empty marker, not a claim on the spelling —
-    // the same sentence `key = []` gets. A document DevHub wrote as
-    // `chords = {}` is one nobody chose the spelling of.
+  it("fills an empty inline table where it stands", () => {
     const written =
-      'version = 1\n\n[keybindings]\nprefix = "Cmd+q"\nchords = {}\n';
-    const next = updateTomlDocument(written, {
+      'version = 1\n\n[keybindings]\nprefix = "Cmd+q"\nchords = {} # none\n';
+    const withChords = (chords: Record<string, TomlValue>) => ({
       version: 1,
-      keybindings: { prefix: "Cmd+q", chords: {} },
+      keybindings: { prefix: "Cmd+q", chords },
     });
-    expect(next).not.toContain("chords = {}");
-    expect(next).toContain("[keybindings.chords]");
-    expect(parseTomlValue(next)).toEqual({
-      version: 1,
-      keybindings: { prefix: "Cmd+q", chords: {} },
-    });
+    expect(updateTomlDocument(written, withChords({}))).toBe(written);
+    expect(updateTomlDocument(written, withChords({ a: "b" }))).toBe(
+      written.replace("{}", '{ a = "b" }'),
+    );
+  });
+
+  it("gives a last line without an end one, before another follows it", () => {
+    expect(updateTomlDocument("size = 1 # one", { size: 1, wide: 2 })).toBe(
+      "size = 1 # one\nwide = 2\n",
+    );
+  });
+
+  it("leaves a dotted key that does not change, whatever else does", () => {
+    const dotted = 'agents.claude.model = "opus" # one line\nsize = 1\n';
+    expect(
+      updateTomlDocument(dotted, {
+        agents: { claude: { model: "opus" } },
+        size: 2,
+      }),
+    ).toBe(dotted.replace("size = 1", "size = 2"));
+  });
+
+  it("writes a new table's heading where it has a key or nothing at all, not over tables alone", () => {
+    expect(
+      updateTomlDocument("version = 1\n", {
+        version: 1,
+        agent_actions: { issue: { mine: { template: "x" } }, always: {} },
+      }),
+    ).toBe(
+      'version = 1\n\n[agent_actions.issue.mine]\ntemplate = "x"\n\n[agent_actions.always]\n',
+    );
   });
 
   it("keeps an inline table the person actually spelled inline", () => {
@@ -450,7 +467,7 @@ describe("editing in place", () => {
       appearance: {
         ...appearance,
         terminal_font_size: 15,
-        sidebar_density: "comfortable",
+        title_bar: "hidden",
       },
       general: { import_login_environment: false },
     });
@@ -459,16 +476,366 @@ describe("editing in place", () => {
       appearance: {
         ...appearance,
         terminal_font_size: 15,
-        sidebar_density: "comfortable",
+        title_bar: "hidden",
       },
       general: { import_login_environment: false },
     });
   });
 });
 
-describe("rendering a whole document", () => {
+describe("a list, entry by entry", () => {
+  const blocks = [
+    "version = 1",
+    "",
+    "# my key for the sidebar",
+    "[[keybindings]]",
+    'command = "toggle_sidebar" # comment on the line',
+    'keys = "<D-1>"',
+    "",
+    "# my other key",
+    "[[keybindings]]",
+    'keys = "<D-2>"',
+    'command = "next_agent"',
+    "",
+    "[general]",
+    "notice_seconds = 8",
+    "",
+  ].join("\n");
+  const sidebar = { keys: "<D-1>", command: "toggle_sidebar" };
+  const next = { keys: "<D-2>", command: "next_agent" };
+  const saved = (keybindings: readonly Record<string, TomlValue>[]): string =>
+    updateTomlDocument(blocks, {
+      version: 1,
+      keybindings,
+      general: { notice_seconds: 8 },
+    });
+
+  it("leaves entries without an id as they are, comments included, when another key changes", () => {
+    expect(
+      updateTomlDocument(blocks, {
+        version: 1,
+        keybindings: [sidebar, next],
+        general: { notice_seconds: 9 },
+      }),
+    ).toBe(blocks.replace("notice_seconds = 8", "notice_seconds = 9"));
+  });
+
+  it("changes an entry without an id where it is", () => {
+    expect(saved([sidebar, { ...next, command: "previous_agent" }])).toBe(
+      blocks.replace("next_agent", "previous_agent"),
+    );
+  });
+
+  it("removes an entry without an id with its own comment only", () => {
+    const text = saved([next]);
+    expect(text).not.toContain("toggle_sidebar");
+    expect(text).not.toContain("# my key for the sidebar");
+    expect(text).toContain(blocks.slice(blocks.indexOf("# my other key")));
+  });
+
+  it("puts a new entry after the one it follows", () => {
+    const added = { keys: "<D-3>", command: "next_workspace" };
+    const text = saved([sidebar, added, next]);
+    expect(parseTomlValue(text)["keybindings"]).toEqual([sidebar, added, next]);
+    expect(text).toContain("# my key for the sidebar\n[[keybindings]]");
+    expect(text).toContain("# comment on the line");
+    expect(text.indexOf("next_workspace")).toBeLessThan(
+      text.indexOf("# my other key"),
+    );
+  });
+
+  it("moves an entry with its own text", () => {
+    const text = saved([next, sidebar]);
+    expect(parseTomlValue(text)["keybindings"]).toEqual([next, sidebar]);
+    for (const own of [
+      '# my key for the sidebar\n[[keybindings]]\ncommand = "toggle_sidebar" # comment on the line\nkeys = "<D-1>"\n',
+      '# my other key\n[[keybindings]]\nkeys = "<D-2>"\ncommand = "next_agent"\n',
+    ])
+      expect(text).toContain(own);
+  });
+
+  const lines = [
+    "projects = [",
+    '  "org/7", # ours',
+    "",
+    "  # the big one",
+    '  "org/8",',
+    '  "org/9" # theirs',
+    "]",
+    "",
+  ].join("\n");
+  const projects = (...wanted: string[]): string =>
+    updateTomlDocument(lines, { projects: wanted });
+
+  it("keeps the lines and comments of an array over several lines", () => {
+    expect(projects("org/7", "org/8", "org/9")).toBe(lines);
+    expect(projects("org/7", "org/9")).toBe(
+      lines.replace('\n  # the big one\n  "org/8",\n', ""),
+    );
+    expect(projects("org/7", "org/1", "org/9")).toBe(
+      lines.replace("org/8", "org/1"),
+    );
+    expect(projects("org/7", "org/8", "org/9", "org/10")).toBe(
+      lines.replace('"org/9" # theirs\n', '"org/9", # theirs\n  "org/10"\n'),
+    );
+  });
+
+  it("moves an element with its comments", () => {
+    const text = projects("org/8", "org/7", "org/9");
+    expect(parseTomlValue(text)).toEqual({
+      projects: ["org/8", "org/7", "org/9"],
+    });
+    expect(text).toContain('"org/7", # ours\n');
+    expect(text).toContain('  # the big one\n  "org/8",\n');
+  });
+});
+
+/** The documents below, as their tests change them. */
+interface Changing {
+  readonly agents: {
+    readonly claude: {
+      model: string;
+      effort?: string;
+      limits?: { hour: number; day: { soft: number } };
+      env?: { A: string };
+    };
+  };
+  readonly box: { wide: number; readonly tall: { min: number; max?: number } };
+  readonly line: { a?: number; b: string; c?: boolean };
+}
+
+describe("a key, however its path is spelled", () => {
+  /** `text` once `change` was made to what it says. */
+  function changed(text: string, change: (document: Changing) => void): string {
+    const document = parseTomlValue(text);
+    change(document as unknown as Changing);
+    const next = updateTomlDocument(
+      text,
+      document as Record<string, TomlValue>,
+    );
+    expect(parseTomlValue(next)).toEqual(document);
+    return next;
+  }
+
+  const dotted = [
+    "# models",
+    "[agents]",
+    "# the big one",
+    'claude . "model" = "opus"   # mine',
+    'claude.env.A = "1" # a',
+    'codex.model = "o3" # theirs',
+    "",
+  ].join("\n");
+
+  it("changes a key written with dots where it stands", () => {
+    expect(
+      changed(dotted, ({ agents }) => {
+        agents.claude.model = "sonnet";
+      }),
+    ).toBe(dotted.replace("opus", "sonnet"));
+  });
+
+  it("writes a new key with the dots of the ones beside it, and takes out one with its line", () => {
+    expect(
+      changed(dotted, ({ agents }) => {
+        agents.claude.effort = "high";
+        agents.claude.limits = { hour: 1, day: { soft: 2 } };
+        delete agents.claude.env;
+      }),
+    ).toBe(
+      dotted.replace(
+        'claude.env.A = "1" # a\n',
+        'claude.effort = "high"\nclaude.limits.hour = 1\nclaude.limits.day.soft = 2\n',
+      ),
+    );
+  });
+
+  it("changes, adds and takes out keys between braces, comments kept", () => {
+    const inline = [
+      "box = {",
+      "  # how wide",
+      "  wide = 1, # cells",
+      "  tall.min = 2 # rows",
+      "} # the box",
+      "line = { a = 1, b = 'x' } # both",
+      "",
+    ].join("\n");
+    expect(
+      changed(inline, ({ box, line }) => {
+        box.wide = 3;
+        box.tall.max = 4;
+        line.a = 2;
+        line.c = true;
+      }),
+    ).toBe(
+      [
+        "box = {",
+        "  # how wide",
+        "  wide = 3, # cells",
+        "  tall.min = 2, # rows",
+        "  tall.max = 4",
+        "} # the box",
+        "line = { a = 2, b = 'x', c = true } # both",
+        "",
+      ].join("\n"),
+    );
+    expect(
+      changed(inline, ({ line }) => {
+        delete line.a;
+      }),
+    ).toBe(inline.replace("a = 1, ", ""));
+  });
+
+  it("changes an array on one line element by element", () => {
+    const text = "projects = ['org/7', 'org/8'] # ours\n";
+    const projects = (...wanted: string[]) =>
+      updateTomlDocument(text, { projects: wanted });
+    expect(projects("org/8", "org/9")).toBe(
+      "projects = ['org/8', \"org/9\"] # ours\n",
+    );
+    expect(projects()).toBe("projects = [] # ours\n");
+  });
+
+  it("keeps the comments of nobody in a list that is empty now", () => {
+    const text =
+      'projects = [\n  # what we work on\n\n  # the big one\n  "org/8", # ours\n]\n';
+    expect(updateTomlDocument(text, { projects: [] })).toBe(
+      "projects = [\n  # what we work on\n\n]\n",
+    );
+  });
+});
+
+describe("an entry that moved or got another id", () => {
+  const sources = [
+    "# the first",
+    "[[sources]]",
+    'id = "a" # a',
+    'path = "~/a" # where',
+    "",
+    "# the second",
+    "[[sources]]",
+    'id = "b"',
+    'path = "~/b"',
+    "",
+    "# the third",
+    "[[sources]]",
+    'id = "c"',
+    'path = "~/c"',
+    "",
+  ].join("\n");
+  const source = (id: string, path = `~/${id}`) => ({ id, path });
+
+  it("keeps its text and comments when it changed as well", () => {
+    const text = updateTomlDocument(sources, {
+      sources: [source("b"), source("c"), source("a", "~/z")],
+    });
+    expect(text).toBe(
+      `${sources.slice(sources.indexOf("# the second"))}\n${sources
+        .slice(0, sources.indexOf("\n\n# the second") + 1)
+        .replace("~/a", "~/z")}`,
+    );
+  });
+
+  it("is the same entry under another id", () => {
+    expect(
+      updateTomlDocument(sources, {
+        sources: [source("z", "~/a"), source("b"), source("c")],
+      }),
+    ).toBe(sources.replace('id = "a"', 'id = "z"'));
+  });
+
+  it("takes the sub-tables written apart from it with it", () => {
+    const text = [
+      "[[things]]",
+      'id = "a"',
+      "",
+      "[[things]]",
+      'id = "b"',
+      "",
+      "[box]",
+      "wide = 1",
+      "",
+      "# of b",
+      "[things.env]",
+      'A = "1" # a',
+      "",
+      "[[things]]",
+      'id = "c"',
+      "",
+    ].join("\n");
+    const box = { wide: 1 };
+    const moved: Record<string, TomlValue> = {
+      things: [
+        { id: "a" },
+        { id: "c" },
+        { id: "b", env: { A: "2" }, more: { x: 1 } },
+      ],
+      box,
+    };
+    const next = updateTomlDocument(text, moved);
+    expect(parseTomlValue(next)).toEqual(moved);
+    expect(next).toContain('# of b\n[things.env]\nA = "2" # a\n');
+    expect(updateTomlDocument(text, { things: [], box })).toBe(
+      "things = []\n\n[box]\nwide = 1\n\n",
+    );
+  });
+});
+
+describe("a list of tables in an entry of another", () => {
+  it("moves with it, its own entries moved and changed as well", () => {
+    const text = [
+      "[[things]]",
+      'id = "a"',
+      "",
+      "[[things]]",
+      'id = "b"',
+      "# one",
+      "[[things.rows]]",
+      "n = 1",
+      'text = "p" # p',
+      "# two",
+      "[[things.rows]]",
+      "n = 2 # n",
+      "",
+      "[[things]]",
+      'id = "c"',
+      "",
+    ].join("\n");
+    expect(
+      updateTomlDocument(text, {
+        things: [
+          { id: "a" },
+          { id: "c" },
+          { id: "b", rows: [{ n: 2 }, { n: 1, text: "longer" }] },
+        ],
+      }),
+    ).toBe(
+      [
+        "[[things]]",
+        'id = "a"',
+        "",
+        "[[things]]",
+        'id = "c"',
+        "",
+        "[[things]]",
+        'id = "b"',
+        "# two",
+        "[[things.rows]]",
+        "n = 2 # n",
+        "",
+        "# one",
+        "[[things.rows]]",
+        "n = 1",
+        'text = "longer" # p',
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("a document from nothing", () => {
   it("puts scalars first, then tables, then arrays of tables", () => {
-    const text = renderTomlDocument({
+    const text = updateTomlDocument("", {
       version: 1,
       general: { import_login_environment: true },
       agent_profiles: [{ id: "codex", env: { TOKEN: "x" } }],

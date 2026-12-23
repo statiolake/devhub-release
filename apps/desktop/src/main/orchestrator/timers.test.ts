@@ -1,6 +1,7 @@
-import { dispatcherIn } from "./eventsFixture.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { dispatcherIn } from "./events.fixture.js";
 import { describe, expect, it } from "vitest";
-import type { OrchestratorTimerConfig } from "../../model/orchestratorSettings.js";
+import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import type { OrchestratorEvent } from "./events.js";
 import { OrchestratorTimers } from "./timers.js";
 
@@ -34,7 +35,7 @@ function clock() {
 	};
 }
 
-function world(defaults: OrchestratorTimerConfig[]) {
+function world(defaults: OrchestratorConfig["timers"][number][]) {
 	const time = clock();
 	const fired: OrchestratorEvent[] = [];
 	const timers = new OrchestratorTimers({
@@ -86,7 +87,7 @@ describe("the orchestrator's timers", () => {
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "saving",
-			orchestrator: () => "orch",
+			orchestrator: () => anAgentId("orch"),
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
@@ -126,7 +127,7 @@ describe("the orchestrator's timers", () => {
 		const sent: string[] = [];
 		const dispatcher = dispatcherIn({
 			mode: "off",
-			orchestrator: () => "orch",
+			orchestrator: () => anAgentId("orch"),
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,

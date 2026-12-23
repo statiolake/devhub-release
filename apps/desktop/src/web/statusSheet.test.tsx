@@ -20,10 +20,7 @@ import {
   resetStatus,
   type StatusItem,
 } from "../shell/statusBar/registry";
-import {
-  agentGrantsItem,
-  terminalAccessItem,
-} from "../shell/statusBar/agentAccess";
+import { agentGrantsItem } from "../shell/statusBar/agentAccess";
 import { StatusSheet } from "./StatusSheet";
 
 afterEach(() => {
@@ -86,32 +83,23 @@ describe("the phone's status sheet", () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
-  it("makes the switches usable: one press chooses a terminal access, and the grants' card checks a grant", () => {
-    const terminal = vi.fn();
+  it("makes the switches usable: the grants' card checks a grant", () => {
     const browser = vi.fn();
     registerStatus("p", [
-      terminalAccessItem("text", terminal, 2),
-      agentGrantsItem("Claude", [], browser, 3, false, [
+      agentGrantsItem("Claude", { on: [], here: [] }, browser, 3, false, [
         "full_session",
         "private",
       ]),
     ]);
     render(<StatusSheet page="p" />);
     fireEvent.click(screen.getByRole("button", { name: /ステータス/u }));
-    const terminals = screen.getByRole("radiogroup", {
-      name: /ターミナルでエージェントができること/u,
-    });
-    fireEvent.click(
-      terminals.querySelector<HTMLElement>('[data-choice="off"]')!,
-    );
-    expect(terminal).toHaveBeenCalledExactlyOnceWith("off");
     expect(screen.getByText(/^Claude に許可していること/u)).toBeVisible();
     const item = document.querySelector('[data-item="agent-access.grants"]')!;
     fireEvent.click(item.querySelector("button[aria-expanded]")!);
     const rows = [...item.querySelectorAll('[role="menuitemcheckbox"]')];
     // The phone sets the containers only, as before grants were per Agent.
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-      "フルセッション",
+      "Full Session",
       "プライベート",
     ]);
     fireEvent.click(rows[1]!);
@@ -135,5 +123,27 @@ describe("the phone's status sheet", () => {
     finger("pointerdown", foot - 200);
     finger("pointermove", foot - 300);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("takes the keys as it opens, and gives them back where they were on Escape", () => {
+    registerStatus("p", [
+      {
+        id: "x",
+        side: "left",
+        order: 0,
+        text: "x",
+        tooltip: "x",
+        press: vi.fn(),
+      },
+    ]);
+    render(<StatusSheet page="p" />);
+    const handle = screen.getByRole("button", { name: /ステータス/u });
+    handle.focus();
+    fireEvent.click(handle);
+    const sheet = screen.getByRole("dialog", { name: "ステータス" });
+    expect(sheet).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(handle).toHaveFocus();
   });
 });

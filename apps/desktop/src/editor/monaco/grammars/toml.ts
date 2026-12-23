@@ -1,7 +1,7 @@
 /**
  * TOML, which Monaco ships no grammar for (its `ini` is another language): a
  * minimal Monarch grammar registered by `load.ts` under the id `toml`
- * (`docs/editor-extensions.md` "Languages, roots and feature switches"). Tables, keys, the four kinds
+ * (`docs/language-servers.md` "Languages, roots and feature switches"). Tables, keys, the four kinds
  * of string, numbers, booleans, dates and comments.
  */
 

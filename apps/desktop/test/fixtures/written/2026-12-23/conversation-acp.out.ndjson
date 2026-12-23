@@ -1,0 +1,57 @@
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":{}}},"authMethods":[{"id":"fake-login","name":"Fake login","description":"Run `fake-acp-agent --login` in a terminal"}],"agentInfo":{"name":"fake-acp","title":"Fake ACP Agent","version":"0.0.1"}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"sess-1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hel"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"lo"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I would run the tests next."}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-222502","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}}}}
+{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"sess-1","toolCall":{"toolCallId":"call-222502","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-222502","status":"completed"}}}
+{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-222640","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}}}}
+{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"sessionId":"sess-1","toolCall":{"toolCallId":"call-222640","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-222640","status":"failed"}}}
+{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"work-1","title":"Run the tests","kind":"execute","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"work-1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"worked (1)"}}}}
+{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","id":2,"method":"fs/read_text_file","params":{"sessionId":"sess-1","path":"a.txt"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"refused: -32601 DevHub does not offer fs/read_text_file"}}}}
+{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"_fake/odd_notice","params":{"sessionId":"sess-1"}}
+{"jsonrpc":"2.0","id":3,"method":"_fake/odd_request","params":{"sessionId":"sess-1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"refused: -32601 DevHub does not offer _fake/odd_request"}}}}
+{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"Invalid params: no such command: no such thing"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"waiting"}}}}
+{"jsonrpc":"2.0","id":10,"result":{"stopReason":"cancelled"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I would run the tests next."}}}}
+{"jsonrpc":"2.0","id":11,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"work-2","title":"Run the tests","kind":"execute","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"work-2","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"worked (2)"}}}}
+{"jsonrpc":"2.0","id":12,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"work-3","title":"Run the tests","kind":"execute","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"work-3","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"worked (3)"}}}}
+{"jsonrpc":"2.0","id":13,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I would run the tests next."}}}}
+{"jsonrpc":"2.0","id":14,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I would run the tests next."}}}}
+{"jsonrpc":"2.0","id":15,"result":{"stopReason":"end_turn"}}
+{"type":"devhub_restart"}
+{"jsonrpc":"2.0","id":16,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":{}}},"authMethods":[{"id":"fake-login","name":"Fake login","description":"Run `fake-acp-agent --login` in a terminal"}],"agentInfo":{"name":"fake-acp","title":"Fake ACP Agent","version":"0.0.1"}}}
+{"jsonrpc":"2.0","id":17,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hel"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"lo"}}}}
+{"jsonrpc":"2.0","id":18,"result":{"stopReason":"end_turn"}}
+{"type":"devhub_over","kind":"exited","code":143,"said":"Terminated"}
+{"type":"devhub_restart"}
+{"jsonrpc":"2.0","id":19,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":{}}},"authMethods":[{"id":"fake-login","name":"Fake login","description":"Run `fake-acp-agent --login` in a terminal"}],"agentInfo":{"name":"fake-acp","title":"Fake ACP Agent","version":"0.0.1"}}}
+{"jsonrpc":"2.0","id":20,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I would run the tests next."}}}}
+{"jsonrpc":"2.0","id":21,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-229460","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}}}}
+{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"sess-1","toolCall":{"toolCallId":"call-229460","title":"Edit a.txt","kind":"edit","status":"pending","rawInput":{"path":"a.txt"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}

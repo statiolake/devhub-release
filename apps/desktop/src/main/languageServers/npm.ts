@@ -16,7 +16,6 @@
  * installed is recorded in the lock by its `resolved` URL and `integrity`.
  */
 
-import { spawn } from "node:child_process";
 import {
 	existsSync,
 	readdirSync,
@@ -24,15 +23,19 @@ import {
 	readlinkSync,
 	statSync,
 } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { NodeProgram } from "../runtime/runtime.js";
 import { readTar, writeEntries, type ArchiveEntry } from "./archive.js";
 import type { LockedArtifact } from "./lock.js";
-import { PackageRefused } from "./registry.js";
+import { runToEnd } from "../terminal/programRun.js";
+import { cannotInstall, SERVER_INSTALL_TIMEOUT_MS } from "./registry.js";
 import type { PlaceTarget } from "./target.js";
-import { childEnvironment } from "../shell/loginEnvironment.js";
+import { childEnvironmentMade } from "../shell/loginEnvironment.js";
+import { replaceDirectory } from "../../model/atomicFile.js";
+import { Refusal } from "../../model/refusal.js";
+import { appLacks } from "../runtime/appPrograms.js";
 
 /** How npm is run here. */
 export interface NpmProgram {
@@ -59,15 +62,16 @@ export async function npmFromNodeTarball(
 		const match = /^[^/]+\/lib\/node_modules\/npm\/(.+)$/u.exec(entry.path);
 		if (match?.[1] !== undefined) npm.push({ ...entry, path: match[1] });
 	}
-	if (!npm.some((one) => one.path === "bin/npm-cli.js"))
-		throw new Error(
+	if (!npm.some((one) => one.path === "bin/npm-cli.js")) {
+		const { message, shown } = appLacks(
+			"npm",
 			"the Node DevHub carries has no npm (lib/node_modules/npm/bin/npm-cli.js)",
 		);
-	const staging = `${directory}.unpacking`;
-	await rm(staging, { recursive: true, force: true });
-	writeEntries(staging, npm);
-	await mkdir(join(root, "npm"), { recursive: true });
-	await rename(staging, directory);
+		throw new Refusal(message, shown);
+	}
+	await replaceDirectory(directory, (staging) => {
+		writeEntries(staging, npm);
+	});
 	return cli;
 }
 
@@ -79,30 +83,29 @@ export function npmPlatform(place: PlaceTarget): string[] {
 	return flags;
 }
 
-function run(
+/** npm, run to its end: what it printed, its errors last. */
+async function run(
 	program: NpmProgram,
 	args: readonly string[],
 	cwd: string,
 ): Promise<{ code: number | null; output: string }> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(program.node.path, [program.cli, ...args], {
-			cwd,
-			env: { ...childEnvironment(), ...program.node.environment },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		const chunks: Buffer[] = [];
-		child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
-		child.on("error", reject);
-		child.on("close", (code) =>
-			resolve({ code, output: Buffer.concat(chunks).toString("utf8") }),
-		);
+	const { code, stdout, stderr } = await runToEnd({
+		file: program.node.path,
+		name: "npm",
+		args: [program.cli, ...args],
+		cwd,
+		env: { ...(await childEnvironmentMade()), ...program.node.environment },
+		timeoutMs: SERVER_INSTALL_TIMEOUT_MS,
 	});
+	return {
+		code,
+		output: `${stdout.toString("utf8")}${stderr.toString("utf8")}`,
+	};
 }
 
 /** What the installed tree holds that DevHub did not run. */
 export interface Impurity {
-	/** A package that is built natively when installed: the install is refused. */
+	/** The package that is built natively (binding.gyp) when installed: the install is refused. */
 	readonly native: string | undefined;
 	/** Install scripts npm was told not to run (`--ignore-scripts`), said in the log. */
 	readonly scripts: readonly string[];
@@ -134,7 +137,7 @@ export function impurity(directory: string): Impurity {
 					native === undefined &&
 					(existsSync(join(path, "binding.gyp")) || parsed.gypfile === true)
 				)
-					native = `${who} is built natively (binding.gyp) when it is installed`;
+					native = who;
 				for (const script of ["preinstall", "install", "postinstall"]) {
 					const body = parsed.scripts?.[script];
 					if (body !== undefined) scripts.push(`${who}'s ${script} (${body})`);
@@ -170,14 +173,16 @@ export function npmBin(directory: string, bin: string): string {
 	try {
 		target = readlinkSync(link);
 	} catch {
-		throw new PackageRefused(
+		throw cannotInstall(
 			`npm installed no bin named ${bin} (node_modules/.bin/${bin})`,
+			`実行ファイル ${bin} は、npm がインストールしたものの中にありません。`,
 		);
 	}
 	const relative = posix.normalize(posix.join("node_modules/.bin", target));
 	if (relative.startsWith("../") || relative.startsWith("/"))
-		throw new PackageRefused(
+		throw cannotInstall(
 			`the bin ${bin} points out of the package (${target})`,
+			`実行ファイル ${bin} が、パッケージの外（${target}）を指しています。`,
 		);
 	return relative;
 }
@@ -211,14 +216,16 @@ export async function npmInstall(
 	);
 	if (code !== 0) {
 		const last = output.trim().split("\n").slice(-5).join(" / ");
-		throw new Error(
+		throw new Refusal(
 			`npm install ${specs.join(" ")} failed (exit ${String(code)}): ${last}`,
+			`npm install ${specs.join(" ")} に失敗しました（npm: ${last}）。`,
 		);
 	}
 	const { native, scripts } = impurity(directory);
 	if (native !== undefined) {
-		throw new PackageRefused(
-			`${native}, and a native build here would be this machine's, not the place's`,
+		throw cannotInstall(
+			`${native} is built natively (binding.gyp) when it is installed, and a native build here would be this machine's, not the place's`,
+			`${native} はインストールするときにそのマシン用にビルドするパッケージ（binding.gyp）で、DevHub はビルドしません。`,
 		);
 	}
 	return scripts;

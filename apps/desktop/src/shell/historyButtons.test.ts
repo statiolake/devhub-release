@@ -29,7 +29,10 @@ describe("the mouse's side buttons", () => {
     remove = installHistoryButtons(document, navigate);
     expect(press(3).defaultPrevented).toBe(true);
     expect(press(4).defaultPrevented).toBe(true);
-    expect(navigate.mock.calls).toEqual([["back"], ["forward"]]);
+    expect(navigate.mock.calls).toEqual([
+      ["back", document.body],
+      ["forward", document.body],
+    ]);
   });
 
   it("cancel the press too, and act only on the release", () => {

@@ -1,4 +1,6 @@
-import { VIM_WINDOW_ENTRIES } from "../testing/windowKeys";
+import { jumpList } from "../jumps";
+import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
+import { machineFile } from "../../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { editBuffer } from "../../session/buffers";
 import { SessionStore } from "../../session/host";
@@ -7,14 +9,14 @@ import {
   currentWindow,
   withWindow,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import type { TreeTabs } from "../../session/treeTabs";
-import { FakeTree, oneWindow } from "../testing/tree";
-import { vim } from "../testing/vim";
+import { FakeTree, oneWindow } from "../tree.testKit";
+import { vim } from "../vim.testKit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -22,8 +24,8 @@ function must(step: Step): Session {
 /** Buffers 1..3 (a, b, c) in one window showing the first. */
 function store(): SessionStore {
   let s = oneWindow("a");
-  s = must(openPath(s, { path: "b" }));
-  s = must(openPath(s, { path: "c" }));
+  s = must(openPath(s, { file: machineFile("b") }));
+  s = must(openPath(s, { file: machineFile("c") }));
   s = must(editBuffer(s, { buffer: 1 }));
   s = withWindow(s, { ...currentWindow(s), alternate: undefined });
   return new SessionStore({ session: s, effects: [] });
@@ -106,6 +108,15 @@ describe("]b [b ]B [B", () => {
     const s = store();
     vim("a‖bc", { session: s }).keys("]b");
     expect(currentWindow(s.state).alternate).toBe(1);
+  });
+
+  it("are jumps, as :bn and :b are: CTRL-O comes back", () => {
+    for (const keys of ["]b", "]B", "3<C-^>"]) {
+      const v = vim("a‖bc", { session: store() }).keys(keys);
+      expect(v.services?.state.get(jumpList, 1).entries).toMatchObject([
+        { buffer: 1 },
+      ]);
+    }
   });
 
   it("run once with N cursors", () => {

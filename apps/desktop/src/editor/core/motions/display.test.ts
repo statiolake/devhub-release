@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { defineOperator } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 
-// `d` stands in for O1's operator, under its id.
+// `d`: a stand-in for the operator, under its id.
 const del = defineOperator({
   id: "delete",
   keys: ["d"],
@@ -167,6 +167,69 @@ describe("H M L", () => {
 
   it("are linewise for an operator", () => {
     vim("1\n|2\n3\n4\n5", 5, 3).keys("dL").is("1\n|4\n5");
+  });
+
+  describe("with editor.scroll_off", () => {
+    /** Ten rows of thirty lines from `top`, three of them the margin. */
+    const from = (top: number, keys: string) => {
+      const v = harness(rows(30, top + 5), {
+        view: { height: 10 },
+        options: { "editor.scroll_off": 3 },
+      });
+      v.view.top = top;
+      return v.keys(keys);
+    };
+
+    it.each([
+      ["H", 8],
+      ["3H", 8],
+      ["5H", 9],
+      ["9H", 11],
+      ["M", 9],
+      ["L", 11],
+      ["3L", 11],
+      ["6L", 9],
+      ["9L", 8],
+    ])("%s keeps to the rows inside the margin", (keys, line) => {
+      // 5..14 on screen
+      const v = from(5, keys);
+      v.is(rows(30, line));
+      expect(v.view.top).toBe(5);
+    });
+
+    it("has no margin at the file's first and last line", () => {
+      from(1, "H").is(rows(30, 1));
+      from(1, "2H").is(rows(30, 2));
+      from(1, "L").is(rows(30, 7));
+      from(21, "L").is(rows(30, 30));
+      from(21, "2L").is(rows(30, 29));
+      from(21, "H").is(rows(30, 24));
+    });
+
+    it("has none for an operator", () => {
+      const v = harness("1\n2\n3\n4\n|5\n6\n7\n8\n9", {
+        view: { height: 6 },
+        options: { "editor.scroll_off": 2 },
+        entries: [del],
+      });
+      v.view.top = 3;
+      v.keys("dH").is("1\n2\n|6\n7\n8\n9");
+    });
+  });
+
+  it("pass over a line that begins above the rows the cursor keeps to", () => {
+    // rows: 1 / abcde / fghij / klmno / 3 / 4 / 5 / 6 / 7 / 8
+    const text = "1\nabcdefghijklmno\n3\n|4\n5\n6\n7\n8";
+    const third = "1\nabcdefghijklmno\n|3\n4\n5\n6\n7\n8";
+    const cut = vim(text, 5, 6);
+    cut.view.top = 3;
+    cut.keys("H").is(third);
+    const margin = harness(text, {
+      view: { wrap: 5, height: 6 },
+      options: { "editor.scroll_off": 2 },
+    });
+    margin.view.top = 2;
+    margin.keys("H").is(third);
   });
 
   it("collapse the cursors to the primary's", () => {

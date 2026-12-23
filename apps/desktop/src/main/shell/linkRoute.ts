@@ -1,28 +1,26 @@
 /**
- * Where a web page clicked in DevHub opens (`AppController.openLink`,
+ * Where a web page clicked in DevHub opens (`PagesShown.openLink`,
  * `docs/browser.md`): which Workspace's browser — its tab shown at its pane
  * in that Workspace's tree. Pure, over the model's and the repository
  * poll's answers, so the routing is tested without a window.
  */
 
-import type {
-	LinkTarget,
-	WorkspaceRepositoryWire,
-} from "../../ipc/contract.js";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
+import type { LinkTarget } from "../../ipc/links.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	type AgentId,
 	agentId as parseAgentId,
 	type WorkspaceId,
 	workspaceId as parseWorkspaceId,
-} from "../../model/domain.js";
+} from "../../model/ids.js";
 import {
 	branchNamesIssue,
 	issueFromBranch,
-	linkNamesItem,
 	parseGitHubItemUrl,
 	parseGitHubRepositoryOfPage,
 	sameRepositoryName,
+	isSameItem,
 } from "../../model/github.js";
 /** The model's answers a link's route is read from. */
 export type LinkRouteModel = Pick<
@@ -94,8 +92,8 @@ function checkoutOf(
 	if (item !== undefined) {
 		const named = only(
 			(entry) =>
-				linkNamesItem(entry.pullRequest?.url, item) ||
-				linkNamesItem(entry.issue?.url, item) ||
+				isSameItem(entry.pullRequest, item) ||
+				isSameItem(entry.issue, item) ||
 				(entry.branch !== undefined &&
 					(entry.issueRepository === undefined
 						? issueFromBranch(entry.branch)?.in !== undefined &&
@@ -110,26 +108,5 @@ function checkoutOf(
 		(entry) =>
 			entry.issueRepository !== undefined &&
 			sameRepositoryName(entry.issueRepository, repository),
-	);
-}
-
-/**
- * What a page sent as `openLink`'s target, checked: `LinkTarget`'s shape —
- * a Workspace, an Agent, or both.
- */
-export function isLinkTarget(value: unknown): value is LinkTarget {
-	if (typeof value !== "object" || value === null) return false;
-	const { workspaceId, agentId, page, ...rest } = value as Record<
-		string,
-		unknown
-	>;
-	return (
-		(workspaceId === undefined || typeof workspaceId === "string") &&
-		(agentId === undefined || typeof agentId === "string") &&
-		(page === undefined || typeof page === "string") &&
-		(workspaceId !== undefined ||
-			agentId !== undefined ||
-			page !== undefined) &&
-		Object.keys(rest).length === 0
 	);
 }

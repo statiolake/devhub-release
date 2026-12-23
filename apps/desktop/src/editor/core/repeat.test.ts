@@ -1,15 +1,11 @@
 /**
  * `.` over every kind of change (`docs/editor.md` "Undo, change grouping and
- * `.`"). Ported from devhubVim's "c and insert, dot repeat, undo", "dot
- * repeats c s x R and visual changes on the same amount of text", `"1p...`
- * and the `.` lines of its other suites, on the real entries, with N cursors
- * added. A feature's own `.` case is in its own test file; these are the
- * ones that cross features. Cases waiting on other tasks are listed in the
- * task report, not here.
+ * `.`"), on the real entries, with N cursors too. A feature's own `.` case is
+ * in its own test file; these are the ones that cross features.
  */
 
 import { describe, it } from "vitest";
-import { vimWithVimKeys as vim } from "./testing/vimKeys";
+import { vimWithVimKeys as vim } from "./vimKeys.testKit";
 
 describe(". repeats operators with their motions", () => {
   it("d with a motion, a new count replacing the recorded one", () => {

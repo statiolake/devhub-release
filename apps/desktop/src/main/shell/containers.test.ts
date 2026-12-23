@@ -17,22 +17,24 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { containerAttachment } from "../../model/domain.js";
+import { containerAttachment } from "../../model/container.js";
 import { ContainerToolchains, DockerOnMachine } from "../runtime/container.js";
 import { spawnSync } from "node:child_process";
 import { LocalRuntime } from "../runtime/local.js";
-import { shellQuote } from "../runtime/quote.js";
+import { shellQuote } from "../../model/shellQuote.js";
 import { PortFailure } from "../terminal/ports.js";
 import {
 	choiceDetail,
-	CONTAINER_SHELL_SCRIPT,
-	containerTerminalArgv,
 	dockerEnvironment,
 	containerTerminalWindow,
 	listAttachable,
 	refFor,
 	verifiedAttachment,
 } from "./containers.js";
+import {
+	CONTAINER_SHELL_SCRIPT,
+	containerTerminalArgv,
+} from "../terminal/containerTerminal.js";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
@@ -196,11 +198,22 @@ describe("the containers a Workspace could attach", () => {
 	it("says a daemon that does not answer, and never lists nothing for it", async () => {
 		await fake([]);
 		await writeFile(join(state, "down"), "");
-		await expect(
-			listAttachable(docker, { folder, home: undefined, current: undefined }),
-		).rejects.toThrow(
-			/docker on this Mac failed \(exit 1\): failed to connect/u,
-		);
+		const failure = await listAttachable(docker, {
+			folder,
+			home: undefined,
+			current: undefined,
+		}).catch((caught: unknown) => caught);
+		expect(failure).toMatchObject({
+			code: "unavailable",
+			reason: {
+				message: expect.stringMatching(
+					/^Docker on this machine is not answering: failed to connect/u,
+				) as string,
+				shown: expect.stringMatching(
+					/^この(?: Mac |マシン)の Docker が応答しません（docker: failed to connect .*）。Docker を起動してから/u,
+				) as string,
+			},
+		});
 	});
 
 	it("fails when a container vanishes between ps and inspect, rather than dropping it", async () => {
@@ -225,8 +238,7 @@ describe("the ref a chosen container is attached by", () => {
 	const choice = (over: Record<string, unknown> = {}) => ({
 		id: A,
 		name: "stack-web-1",
-		service: "stack/web",
-		devcontainer: undefined,
+		refs: [{ by: "compose" as const, project: "stack", service: "web" }],
 		unavailable: undefined,
 		attached: false,
 		...over,
@@ -266,7 +278,7 @@ describe("the ref a chosen container is attached by", () => {
 			home: undefined,
 			current: undefined,
 		});
-		expect(listed?.devcontainer).toBe(config);
+		expect(listed?.refs).toEqual([{ by: "devcontainer", configFile: config }]);
 		expect(choiceDetail(listed!)).toBe(`dev container · ${A.slice(0, 12)}`);
 		expect(await refFor(docker, listed!, folder)).toEqual({
 			by: "devcontainer",
@@ -276,19 +288,18 @@ describe("the ref a chosen container is attached by", () => {
 		const [other] = await listAttachable(docker, {
 			folder: join(state, "src"),
 			home: undefined,
-			current: undefined,
+			current: containerAttachment({
+				ref: { by: "devcontainer", configFile: config },
+			}),
 		});
-		expect(other?.devcontainer).toBeUndefined();
+		expect(other?.refs).toEqual([]);
+		expect(other?.attached).toBe(false);
 	});
 
 	it("is the name when Compose did not make it", async () => {
 		await fake([{ id: A, name: "plain", mounts: [bind(folder)] }]);
 		expect(
-			await refFor(
-				docker,
-				choice({ name: "plain", service: undefined }),
-				folder,
-			),
+			await refFor(docker, choice({ name: "plain", refs: [] }), folder),
 		).toEqual({ by: "name", name: "plain" });
 	});
 });
@@ -306,7 +317,10 @@ describe("the attachment a ref makes", () => {
 				home: undefined,
 				ref: { by: "name", name: "app" },
 			}),
-		).toEqual({ ref: { by: "name", name: "app" } });
+		).toMatchObject({
+			attachment: { ref: { by: "name", name: "app" } },
+			container: { id: A, name: "app" },
+		});
 	});
 
 	it("is refused for one that mounts nothing of the folder, with the reason", async () => {
@@ -321,8 +335,8 @@ describe("the attachment a ref makes", () => {
 			ref: { by: "name", name: "app" },
 		}).catch((failure: unknown) => failure);
 		expect(refused).toBeInstanceOf(PortFailure);
-		expect((refused as PortFailure).detail).toMatch(
-			/container app on this Mac mounts nothing of ~\/src\/app/u,
+		expect((refused as PortFailure).reason?.message).toMatch(
+			/container app on this machine mounts nothing of ~\/src\/app/u,
 		);
 	});
 
@@ -339,8 +353,8 @@ describe("the attachment a ref makes", () => {
 				ref: { by: "name", name: "app" },
 				startedId,
 			});
-		expect((await attach(A)).startedId).toBe(A);
-		expect((await attach(B)).startedId).toBeUndefined();
+		expect((await attach(A)).attachment.startedId).toBe(A);
+		expect((await attach(B)).attachment.startedId).toBeUndefined();
 	});
 
 	it("is refused for a container that is gone", async () => {
@@ -356,21 +370,28 @@ describe("the attachment a ref makes", () => {
 });
 
 describe("the container terminal's command", () => {
-	it("is docker exec -it into the container, for this Mac and for a host alike", () => {
-		const base = { containerId: A, user: "dev", folder: "/workspace" };
+	it("is docker exec -it into the container, for this machine and for a host alike", () => {
+		const base = {
+			containerId: A,
+			user: "dev",
+			folder: "/workspace",
+			mark: "m1",
+		};
 		const local = containerTerminalArgv({ ...base, docker: "/usr/bin/docker" });
-		expect(local.slice(0, 9)).toEqual([
+		expect(local.slice(0, 11)).toEqual([
 			"/usr/bin/docker",
 			"exec",
 			"-it",
 			"-u",
 			"dev",
+			"-e",
+			"DEVHUB_TERMINAL=m1",
 			"-w",
 			"/workspace",
 			A,
 			"/bin/sh",
 		]);
-		expect(local.slice(9, 11)).toEqual(["-c", CONTAINER_SHELL_SCRIPT]);
+		expect(local.slice(11, 13)).toEqual(["-c", CONTAINER_SHELL_SCRIPT]);
 		// The host's docker is the one its own machine resolved; nothing else differs.
 		const remote = containerTerminalArgv({
 			...base,
@@ -395,8 +416,9 @@ describe("the container terminal's command", () => {
 			containerId: A,
 			user: undefined,
 			folder: "/w",
+			mark: "m1",
 		});
-		expect(argv.slice(0, 6)).toEqual(["docker", "exec", "-it", "-w", "/w", A]);
+		expect(argv.slice(0, 4)).toEqual(["docker", "exec", "-it", "-e"]);
 	});
 
 	it("runs the user's shell from getent, and /bin/sh for no shell or a nologin one", async () => {
@@ -465,12 +487,14 @@ describe("the container terminal's command", () => {
 			DOCKER_HOST: "ssh://me@box",
 			DOCKER_CONTEXT: "colima",
 		});
-		expect(window.argv.slice(0, 8)).toEqual([
+		expect(window.argv.slice(0, 10)).toEqual([
 			docker.program,
 			"exec",
 			"-it",
 			"-u",
 			"dev",
+			"-e",
+			expect.stringMatching(/^DEVHUB_TERMINAL=[\w-]{36}$/u),
 			"-w",
 			"/workspace/src/app",
 			A,

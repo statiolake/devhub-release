@@ -23,9 +23,11 @@
  * (`window-size manual`), and nothing of tmux's is drawn.
  */
 
+import { failureText } from "../../../model/failure.js";
+import { Listeners } from "../../../model/listeners.js";
 import {
 	ControlParser,
-	commandLine,
+	tmuxCommandLine,
 	quoteData,
 	type ControlEvent,
 	type TmuxId,
@@ -38,14 +40,23 @@ import type {
 	PtyStream,
 } from "../ptyServer.js";
 import {
-	factsOf,
+	captureWords,
+	paneFacts,
 	PANE_STATE,
 	PANE_STATE_FIELDS,
 	restoreSequence,
 } from "./restore.js";
-import { PTY_TARGET, sendsFor, type PtyMouseModes } from "./input.js";
+import { PTY_TARGET, sendsFor } from "./input.js";
 import type { PageFacts } from "../../../model/pageLabel.js";
-import { PTY_BELL_MESSAGE, PTY_DIED_MESSAGE, PTY_OPTION } from "./names.js";
+import {
+	PTY_BELL_MESSAGE,
+	PTY_DIED_MESSAGE,
+	PTY_FACTS,
+	PTY_OPTION,
+	PTY_WRITTEN,
+	ptyEnd,
+} from "./names.js";
+import { FIELD_SEPARATOR } from "../../terminal/command.js";
 
 /** The control client's child, on pipes (`ptyHost/host.ts` starts it). */
 export interface StreamProcess {
@@ -59,34 +70,30 @@ export interface MachineStreamOptions {
 	readonly process: StreamProcess;
 	/** It ended: tmux exited, the session ended, or the connection did. */
 	readonly ended: (reason: string) => void;
-	/** Lines of history a snapshot carries. */
-	readonly history?: number;
 	/** Seconds behind before tmux pauses a pane (`pause-after`). */
 	readonly pauseAfter?: number;
 	/** Something tmux said that DevHub did not ask for: never dropped. */
 	readonly anomaly: (text: string) => void;
 }
 
-const FIELD = "\u001f";
 /** The subscription that says a PTY's title, program in front or folder changed. */
 const FACTS = "devhub-pty-facts";
-const FACTS_FORMAT = `#{pane_current_command}${FIELD}#{pane_current_path}${FIELD}#{pane_title}`;
+const FACTS_FORMAT = [PTY_FACTS.command, PTY_FACTS.cwd, PTY_FACTS.title].join(
+	FIELD_SEPARATOR,
+);
 
 /** `FACTS_FORMAT`'s value, read. */
 function readFacts(value: string): PageFacts {
-	const [command = "", cwd = "", ...title] = value.split(FIELD);
-	return { command, cwd, title: title.join(FIELD) };
+	const [command = "", cwd = "", ...title] = value.split(FIELD_SEPARATOR);
+	return { command, cwd, title: title.join(FIELD_SEPARATOR) };
 }
 /**
  * The subscription that says a PTY wrote: its window's last activity (to
  * the second) and where its screen stands, which move as it writes.
  */
 const WROTE = "devhub-pty-wrote";
-const WROTE_FORMAT =
-	"#{window_activity}:#{history_size}:#{cursor_x}:#{cursor_y}";
-const PANES_FORMAT = `#{pane_id}${FIELD}#{window_id}${FIELD}#{${PTY_OPTION}}`;
-const MOUSE_FORMAT =
-	"#{mouse_any_flag}#{mouse_button_flag}#{mouse_standard_flag}#{mouse_sgr_flag}";
+const WROTE_FORMAT = `#{window_activity}:${PTY_WRITTEN}`;
+const PANES_FORMAT = `#{pane_id}${FIELD_SEPARATOR}#{window_id}${FIELD_SEPARATOR}#{${PTY_OPTION}}`;
 /** The buffers a paste goes through (`input.ts`): not the clipboard's. */
 const PASTE_BUFFER_PREFIX = "devhub-paste-";
 
@@ -95,7 +102,7 @@ interface Placed {
 	readonly window: TmuxId;
 }
 
-interface Watcher {
+interface PaneWatcher {
 	readonly on: (event: PtyEvent) => void;
 	/** Until its snapshot is taken: its output is in the capture. */
 	syncing: boolean;
@@ -112,8 +119,8 @@ export class TmuxMachineStream implements PtyStream {
 	readonly #byId = new Map<string, Placed>();
 	readonly #byPane = new Map<TmuxId, string>();
 	readonly #byWindow = new Map<TmuxId, string>();
-	readonly #watchers = new Map<string, Set<Watcher>>();
-	readonly #subscribers = new Set<(event: PtyEvent) => void>();
+	readonly #watchers = new Map<string, Set<PaneWatcher>>();
+	readonly #subscribers = new Listeners<(event: PtyEvent) => void>();
 	/** Ids whose end was said: a window that closes after is not said again. */
 	readonly #exited = new Set<string>();
 	/** Ids this stream knew and whose PTY went: what is typed to one has no one to reach. */
@@ -159,8 +166,8 @@ export class TmuxMachineStream implements PtyStream {
 		}
 		if (placed === undefined || this.#ended)
 			throw new Error(`No PTY ${id} is running`);
-		const watcher: Watcher = { on, syncing: true, after: undefined };
-		const watchers = this.#watchers.get(id) ?? new Set<Watcher>();
+		const watcher: PaneWatcher = { on, syncing: true, after: undefined };
+		const watchers = this.#watchers.get(id) ?? new Set<PaneWatcher>();
 		this.#watchers.set(id, watchers);
 		watchers.add(watcher);
 		const dispose = () => {
@@ -180,78 +187,42 @@ export class TmuxMachineStream implements PtyStream {
 	}
 
 	subscribe(on: (event: PtyEvent) => void): { dispose(): void } {
-		this.#subscribers.add(on);
-		return {
-			dispose: () => {
-				this.#subscribers.delete(on);
-			},
-		};
+		return { dispose: this.#subscribers.add(on) };
 	}
 
-	input(id: string, input: PtyInput): void {
+	async input(id: string, input: PtyInput): Promise<void> {
 		if (this.#ended) return;
-		const known = this.#byId.get(id);
-		void (async () => {
-			// A PTY made a moment ago (a pane split in a broadcasting tab, and
-			// a key right after) is one this stream has not read yet: it is
-			// read, in the order asked, and what was typed is its. One that
-			// ended has no one to type to; any other is said, never dropped.
-			const placed = known ?? (await this.#placed(id));
-			if (this.#ended || this.#went.has(id)) return;
-			if (placed === undefined) {
-				this.#o.anomaly(
-					`${input.kind} for PTY ${id} was not sent: no such PTY is running`,
-				);
-				return;
-			}
-			const target = `%${String(placed.pane)}`;
-			let mouse: PtyMouseModes = {
-				any: false,
-				button: false,
-				standard: false,
-				sgr: false,
-			};
-			if (input.kind === "mouse") {
-				const read = await this.#command([
-					"display-message",
-					"-p",
-					"-t",
-					target,
-					MOUSE_FORMAT,
-				]);
-				const flags = read.lines[0] ?? "";
-				mouse = {
-					any: flags[0] === "1",
-					button: flags[1] === "1",
-					standard: flags[2] === "1",
-					sgr: flags[3] === "1",
-				};
-			}
-			// Written at once, in order: a key typed after a paste reaches the
-			// program after it, never inside it.
-			const sent: Promise<Reply>[] = [];
-			for (const words of sendsFor(input, mouse, "line")) {
-				const filled = words.map((word) =>
-					word === PTY_TARGET ? target : word,
-				);
-				const last = filled.at(-1);
-				// A paste's text is data: quoted as data, line breaks and all.
-				sent.push(
-					filled[0] === "set-buffer" && last !== undefined
-						? this.#command(filled.slice(0, -1), last)
-						: this.#command(filled),
-				);
-			}
-			for (const reply of await Promise.all(sent))
-				if (!reply.ok && !this.#ended)
-					this.#o.anomaly(
-						`${input.kind} for PTY ${id} was not taken: ${reply.lines.join(" ") || "tmux did not say why"}`,
-					);
-		})().catch((failure: unknown) => {
-			this.#o.anomaly(
-				`${input.kind} for PTY ${id} could not be sent: ${failure instanceof Error ? failure.message : String(failure)}`,
+		// A PTY made a moment ago (a pane split in a broadcasting tab, and
+		// a key right after) is one this stream has not read yet: it is
+		// read, in the order asked, and what was typed is its.
+		const placed = this.#byId.get(id) ?? (await this.#placed(id));
+		if (this.#hasEnded(id)) return;
+		if (placed === undefined) throw new Error(`no PTY ${id} is running`);
+		const target = `%${String(placed.pane)}`;
+		// Written at once, in order: a key typed after a paste reaches the
+		// program after it, never inside it.
+		const sent: Promise<Reply>[] = [];
+		for (const words of sendsFor(input, "line")) {
+			const filled = words.map((word) => (word === PTY_TARGET ? target : word));
+			const last = filled.at(-1);
+			// A paste's text is data: quoted as data, line breaks and all.
+			sent.push(
+				filled[0] === "set-buffer" && last !== undefined
+					? this.#command(filled.slice(0, -1), last)
+					: this.#command(filled),
 			);
-		});
+		}
+		const refused = (await Promise.all(sent)).find((reply) => !reply.ok);
+		if (refused === undefined || this.#hasEnded(id)) return;
+		// Refused as its pane went, which this stream may not have heard yet.
+		await this.#readPanes();
+		if (this.#hasEnded(id)) return;
+		throw new Error(refused.lines.join(" ") || "tmux did not say why");
+	}
+
+	/** Whether what is typed to `id` has nobody to reach: it went, or all did. */
+	#hasEnded(id: string): boolean {
+		return this.#ended || this.#went.has(id);
 	}
 
 	resize(id: string, size: PtySize): Promise<void> {
@@ -323,7 +294,7 @@ export class TmuxMachineStream implements PtyStream {
 				if (!listed.ok || this.#ended) return;
 				const seen = new Set<string>();
 				for (const line of listed.lines) {
-					const [paneText, windowText, id] = line.split(FIELD);
+					const [paneText, windowText, id] = line.split(FIELD_SEPARATOR);
 					const pane = Number(paneText?.slice(1));
 					const window = Number(windowText?.slice(1));
 					if (id === undefined || id === "" || !(pane >= 0) || !(window >= 0))
@@ -359,7 +330,7 @@ export class TmuxMachineStream implements PtyStream {
 		]);
 	}
 
-	async #snapshot(pane: TmuxId, watcher: Watcher): Promise<PtySnapshot> {
+	async #snapshot(pane: TmuxId, watcher: PaneWatcher): Promise<PtySnapshot> {
 		watcher.syncing = true;
 		watcher.after = undefined;
 		const target = `%${String(pane)}`;
@@ -371,18 +342,14 @@ export class TmuxMachineStream implements PtyStream {
 			"-p",
 			"-t",
 			target,
-			PANE_STATE_FIELDS.join(FIELD),
+			PANE_STATE_FIELDS.join(FIELD_SEPARATOR),
 		]);
 		if (!state.ok) throw new Error(state.lines.join(" ") || "no such pane");
-		const fields = (state.lines[0] ?? "").split(FIELD);
+		const fields = (state.lines[0] ?? "").split(FIELD_SEPARATOR);
 		const alternate = fields[PANE_STATE.alternate] === "1";
-		const history = alternate ? 0 : (this.#o.history ?? 2000);
-		const capture = await this.#command(
-			["capture-pane", "-p", "-e", "-N", "-t", target, "-S", String(-history)],
-			() => {
-				watcher.after = [];
-			},
-		);
+		const capture = await this.#command(captureWords(target, fields), () => {
+			watcher.after = [];
+		});
 		if (!capture.ok) throw new Error(capture.lines.join(" ") || "no capture");
 		const cols = Number(fields[PANE_STATE.width]) || 80;
 		const rows = Number(fields[PANE_STATE.height]) || 24;
@@ -406,9 +373,10 @@ export class TmuxMachineStream implements PtyStream {
 			cols,
 			rows,
 			vt,
-			facts: factsOf(fields, FIELD),
+			facts: paneFacts(fields, FIELD_SEPARATOR),
 			alternate,
 			history: Math.max(0, capture.lines.length - rows),
+			historyLimit: Number(fields[PANE_STATE.historyLimit]) || 0,
 		};
 	}
 
@@ -456,16 +424,11 @@ export class TmuxMachineStream implements PtyStream {
 				const words = event.text.split(" ");
 				if (words[0] === PTY_DIED_MESSAGE && words[1] !== undefined) {
 					const id = words[1];
-					const status = words[2] ?? "";
-					const signal = words[3] ?? "";
 					this.#exited.add(id);
 					this.#emit(id, {
 						kind: "exited",
 						id,
-						exit: {
-							...(status === "" ? {} : { status: Number(status) }),
-							...(signal === "" ? {} : { signal }),
-						},
+						exit: ptyEnd(words[2], words[3]),
 					});
 					return;
 				}
@@ -521,7 +484,7 @@ export class TmuxMachineStream implements PtyStream {
 			kind: "clipboard",
 			text: buffer.lines.join("\n"),
 		};
-		for (const on of this.#subscribers) on(event);
+		this.#subscribers.tell(event);
 	}
 
 	/** A PTY's window is gone: its end, said once, and its place forgotten. */
@@ -537,12 +500,12 @@ export class TmuxMachineStream implements PtyStream {
 
 	/** Said to the subscribers only: nothing a view of the PTY draws. */
 	#tell(event: PtyEvent): void {
-		for (const on of this.#subscribers) on(event);
+		this.#subscribers.tell(event);
 	}
 
 	#emit(id: string, event: PtyEvent): void {
 		for (const watcher of this.#watchers.get(id) ?? []) watcher.on(event);
-		for (const on of this.#subscribers) on(event);
+		this.#subscribers.tell(event);
 	}
 
 	#command(words: readonly string[], data?: string): Promise<Reply>;
@@ -560,7 +523,7 @@ export class TmuxMachineStream implements PtyStream {
 				resolve(reply);
 			});
 			try {
-				const line = commandLine(words);
+				const line = tmuxCommandLine(words);
 				this.#o.process.write(
 					data === undefined ? `${line}\n` : `${line} ${quoteData(data)}\n`,
 				);
@@ -568,7 +531,7 @@ export class TmuxMachineStream implements PtyStream {
 				this.#replies.pop();
 				resolve({
 					ok: false,
-					lines: [failure instanceof Error ? failure.message : String(failure)],
+					lines: [failureText(failure)],
 				});
 			}
 		});

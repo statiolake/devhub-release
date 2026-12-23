@@ -1,11 +1,7 @@
 /**
  * One command is one change, undo and redo, insert sessions and `.`
- * (`docs/editor.md` "Undo, change grouping and `.`"). Ported from
- * devhubVim's `vimEngine.test.ts`: "u and CTRL-R … a count repeats them",
- * "c and insert, dot repeat, undo" and `3ix<Esc>`, with N-cursor cases.
- *
- * `w`, `c` and `f` are wave-1 entries (M2, O1, M4): the stand-ins below
- * take their ids, so these cases keep running once the real ones land.
+ * (`docs/editor.md` "Undo, change grouping and `.`"), with N cursors too.
+ * `w`, `c` and `f` are the stand-ins below, under their ids.
  */
 
 import { describe, expect, it } from "vitest";
@@ -18,7 +14,7 @@ import {
   defineOperator,
   defineState,
 } from "./registry";
-import { vim as harness } from "./testing/vim";
+import { vim as harness } from "./vim.testKit";
 
 const wordForward = defineMotion({
   id: "wordForward",
@@ -29,7 +25,7 @@ const wordForward = defineMotion({
     const text = ctx.buffer.getLineContent(lineNumber);
     let at = cursor.head.column - 1;
     if (ctx.operator === "change" && /\S/u.test(text[at] ?? "")) {
-      // `cw` is `ce` (M2's rule)
+      // `cw` is `ce`
       const end = at + (/^\S*/u.exec(text.slice(at))?.[0].length ?? 1) - 1;
       return { pos: { lineNumber, column: end + 1 }, type: "inclusive" };
     }
@@ -108,6 +104,14 @@ describe("u and CTRL-R, a count repeats them", () => {
     vim("ab|cd").keys("xu").is("ab|cd");
     vim("ab|cd").keys("xu<C-r>").is("ab|d");
     vim("a|bcd").keys("dwu").is("a|bcd");
+  });
+
+  it("u after a visual change goes to the selection's start, for . to repeat it", () => {
+    vim("a\n|b\nc\nd").keys("Vjdu").is("a\n|b\nc\nd");
+    vim("a\n|b\nc\nd").keys("Vjdu.").is("a\n|d");
+    vim("a |bcd e").keys("veduw").is("a bcd |e");
+    vim("a|bc\ndef").keys("<C-v>hjdu").is("|abc\ndef");
+    vim("|a\nb\nc").keys("VjJu").is("|a\nb\nc");
   });
 
   it("an insert is one step here (the fake view makes no typing stops)", () => {
@@ -223,7 +227,7 @@ describe("c and insert, dot repeat, undo", () => {
 });
 
 describe("what an insert does as it begins, and i_CTRL-O", () => {
-  // Test-only keys: A3's `o` and A6's `<C-o>` are built the same way.
+  // Test-only keys, built as `o` and `<C-o>` are.
   const openBelow = defineAction({
     title: "テスト",
     english: "Test",

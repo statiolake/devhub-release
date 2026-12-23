@@ -1,0 +1,20 @@
+{
+	"entries": [
+		"person: List the files in src",
+		"agent: Use ls.",
+		"tool: Bash succeeded",
+		"agent: There is one file: main.ts.",
+		"compaction",
+		"person: Now read main.ts",
+		"agent: It is empty.",
+		"person: After the resume",
+		"agent: Answer to: After the resume",
+		"turn: completed",
+		"person: Run the tests",
+		"tool: Bash running"
+	],
+	"requests": [
+		"tool"
+	],
+	"asides": []
+}

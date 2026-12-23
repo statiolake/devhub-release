@@ -1,6 +1,6 @@
 /**
- * The leader's words the master does not read (statiolake/project-items#183,
- * `docs/orchestrator.md`, "The leader's words the master does not read").
+ * The leader's words the master does not read
+ * (`docs/orchestrator.md`, "The leader's words the master does not read").
  *
  * The master reads the board — escalations — and, when they talk to the
  * main leader, its replies to them; nothing else of a leader's
@@ -23,10 +23,18 @@
  * unread, so the master reads them there; the turn closes as it would have.
  */
 
+import { type AgentId } from "../../model/ids.js";
+import type { TroubleRequest } from "./troubles.js";
+import { dateTime } from "../../model/clockTime.js";
+import { failureText } from "../../model/failure.js";
 import { injected } from "../../model/injectedTexts.js";
 import { turnWordsAfter } from "../../model/turns.js";
 import type { TranscriptEntry, UserOrigin } from "../../model/conversation.js";
-import type { RouterSend } from "./events.js";
+import type { RouterSend } from "./eventDispatcher.js";
+import { Refusal } from "../../model/refusal.js";
+import { agentAtTurn } from "../../model/agentStatus.js";
+import type { Agent } from "../../model/agent.js";
+import { QUICK_TEXT_TITLES } from "../../model/troubleSame.js";
 
 /** The most of a leader's last words quoted to the step and back to it. */
 export const WORDS_QUOTE_CHARS = 2000;
@@ -73,7 +81,7 @@ export type WordsUnreadCause =
 	| "not_taken";
 
 /** A check of a leader's last words that failed: its cause, and why in Japanese. */
-export class WordsUnread extends Error {
+export class WordsUnread extends Refusal {
 	constructor(
 		readonly kind: WordsUnreadCause,
 		message: string,
@@ -87,7 +95,7 @@ export function wordsUnreadOf(failure: unknown): WordsUnread {
 	if (failure instanceof WordsUnread) return failure;
 	return new WordsUnread(
 		"failed",
-		`quick_text が失敗した: ${failure instanceof Error ? failure.message : String(failure)}`,
+		`短い問いが失敗した: ${failureText(failure)}`,
 	);
 }
 
@@ -107,15 +115,12 @@ export async function readWords(
 		throw wordsUnreadOf(failure);
 	}
 	if (reply === undefined)
-		throw new WordsUnread(
-			"no_profile",
-			"quick_text に使えるプロファイルがない",
-		);
+		throw new WordsUnread("no_profile", "短い問いに使えるプロファイルがない");
 	const verdict = wordsVerdict(reply);
 	if (verdict === undefined)
 		throw new WordsUnread(
 			"unclear",
-			`quick_text の答えが YES でも NO でもない: ${JSON.stringify(reply.slice(0, 200))}`,
+			`短い問いの答えが YES でも NO でもない: ${JSON.stringify(reply.slice(0, 200))}`,
 		);
 	return verdict;
 }
@@ -139,15 +144,13 @@ export interface UnreadWords {
 
 /** The short title of a cause's trouble. */
 const UNREAD_TITLES: Readonly<Record<WordsUnreadCause, string>> = {
-	no_profile: "quick_text のプロファイルがない",
-	unclear: "quick_text の答えが読めない",
-	failed: "quick_text が失敗した",
+	...QUICK_TEXT_TITLES,
 	not_taken: "リーダーへのメッセージが届かない",
 };
 
 /**
  * The trouble DevHub raises for `unread` (`docs/orchestrator.md`, "The
- * leader's words the master does not read"): its key (one open per
+ * leader's words the master does not read"): its condition (one open per
  * cause: a cause that fails every turn, such as no profile, raises one,
  * and the turns after it while it is open are logged only), title and
  * body, which quote the words so the master reads them there.
@@ -155,10 +158,10 @@ const UNREAD_TITLES: Readonly<Record<WordsUnreadCause, string>> = {
 export function unreadWordsReport(
 	unread: UnreadWords,
 	now: number,
-): { readonly key: string; readonly title: string; readonly markdown: string } {
+): Pick<TroubleRequest, "condition" | "title" | "markdown"> {
 	const { failure } = unread;
 	return {
-		key: `unseen_words ${failure.kind}`,
+		condition: { subject: "devhub", kind: "unseen_words", marks: failure.kind },
 		title: `リーダーの言葉を確かめられない (${UNREAD_TITLES[failure.kind]})`,
 		markdown: [
 			`DevHub は、${unread.who} の番の最後の言葉にマスターあての内容があるかを確かめられませんでした。理由: ${failure.message}`,
@@ -166,7 +169,7 @@ export function unreadWordsReport(
 			quoted(unread.text),
 			[
 				...(unread.on === undefined ? [] : [`- 番のきっかけ: ${unread.on}`]),
-				`- 時刻: ${new Date(now).toISOString()}`,
+				`- 時刻: ${dateTime(now)}`,
 			].join("\n"),
 			"この困りごとが開いている間は、同じ理由で確かめられなかった番は DevHub のログに残すだけで、困りごとを新しく立てません。理由を取り除いたら閉じてください。",
 		].join("\n\n"),
@@ -235,26 +238,17 @@ export function leaderTurnOf(
 	};
 }
 
-/** The main leader as a pass sees it. */
-export interface RouterNow {
-	readonly id: string;
-	readonly status: string;
-	readonly sending?: boolean;
-	/** Its turn is upkeep (a `/compact`): not a turn to read. */
-	readonly maintenance?: boolean;
-}
-
 export interface RouterWordsPorts {
 	/** Its last turn (`leaderTurnOf`); undefined: none to read. */
-	readonly turn: (agentId: string) => Promise<LeaderTurn | undefined>;
+	readonly turn: (agentId: AgentId) => Promise<LeaderTurn | undefined>;
 	/** The step (`readWords`). */
 	readonly read: (text: string) => Promise<WordsVerdict>;
 	/** Write `text` to it as DevHub's own message. */
-	readonly tell: (agentId: string, text: string) => RouterSend;
+	readonly tell: (agentId: AgentId, text: string) => RouterSend;
 	readonly now: () => number;
-	readonly log?: (line: string) => void;
+	readonly log: (line: string) => void;
 	/** Its last words could not be checked: raised as a trouble (`unreadWordsReport`). */
-	readonly unread?: (unread: UnreadWords) => void;
+	readonly unread: (unread: UnreadWords) => void;
 }
 
 /**
@@ -280,26 +274,22 @@ export class RouterWords {
 		this.#ports = ports;
 	}
 
-	observe(router: RouterNow | undefined): void {
-		if (router === undefined) return;
+	observe(router: Agent | undefined): void {
+		if (router === undefined || router.notRead) return;
 		if (router.id !== this.#router) {
 			this.#router = router.id;
 			this.#worked = false;
 			this.#read = undefined;
 			this.#notes.clear();
 		}
-		if (
-			router.status === "working" ||
-			router.status === "background" ||
-			router.status === "waiting"
-		) {
-			if (router.maintenance !== true) this.#worked = true;
+		if (agentAtTurn(router.workStatus)) {
+			if (router.turnFor !== "upkeep") this.#worked = true;
 			return;
 		}
 		const now = this.#ports.now();
 		if (
-			router.status !== "idle" ||
-			router.sending === true ||
+			router.workStatus !== "idle" ||
+			router.sending ||
 			!this.#worked ||
 			this.#reading ||
 			now - this.#readAt < WORDS_READ_EVERY_MS
@@ -310,8 +300,8 @@ export class RouterWords {
 		const id = router.id;
 		void this.#readTurn(id)
 			.catch((failure: unknown) => {
-				this.#ports.log?.(
-					`[devhub] the main leader's last turn could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
+				this.#ports.log(
+					`[devhub] the main leader's last turn could not be read: ${failureText(failure)}`,
 				);
 			})
 			.finally(() => {
@@ -319,7 +309,7 @@ export class RouterWords {
 			});
 	}
 
-	async #readTurn(id: string): Promise<void> {
+	async #readTurn(id: AgentId): Promise<void> {
 		const turn = await this.#ports.turn(id);
 		if (this.#router !== id) return;
 		// Not over yet: read again at a later pass.
@@ -330,7 +320,7 @@ export class RouterWords {
 		for (const note of this.#notes)
 			if (turn.askedText.includes(note)) {
 				this.#notes.delete(note);
-				this.#ports.log?.(
+				this.#ports.log(
 					`[devhub] the main leader answered the note on its words: ${oneLine(turn.text)}`,
 				);
 				return;
@@ -338,10 +328,10 @@ export class RouterWords {
 		const text = turn.text?.trim() ?? "";
 		if (!UNREAD_ORIGINS.has(turn.origin) || text === "") return;
 		const unread = (failure: WordsUnread): void => {
-			this.#ports.log?.(
+			this.#ports.log(
 				`[devhub] the main leader's last words could not be checked for the master (${failure.message}): raised as a trouble (${oneLine(text)})`,
 			);
-			this.#ports.unread?.({
+			this.#ports.unread({
 				failure,
 				who: "メインのリーダー",
 				text,
@@ -359,13 +349,13 @@ export class RouterWords {
 		if (verdict === "record") return;
 		const note = wordsNote(text);
 		this.#notes.add(note);
-		this.#ports.log?.(
+		this.#ports.log(
 			`[devhub] the main leader ended a turn with words for the master, which the master does not read: told to raise them as an escalation (${oneLine(text)})`,
 		);
 		void Promise.resolve(this.#ports.tell(id, note)).then((taken) => {
-			if (taken !== false) return;
+			if (taken !== false && taken !== "withdrawn") return;
 			this.#notes.delete(note);
-			unread(NOTE_NOT_TAKEN);
+			if (taken === false) unread(NOTE_NOT_TAKEN);
 		});
 	}
 }

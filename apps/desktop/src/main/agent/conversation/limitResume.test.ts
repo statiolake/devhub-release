@@ -5,29 +5,25 @@
  * (`conversation.test.ts`).
  */
 
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RESET_MARGIN_MS } from "../../../model/conversationReadings.js";
+import { NO_USAGE } from "../../../model/usage.js";
+import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
-	applyEvents,
 	entryId,
 	type ConversationEvent,
 	type LimitResume,
 	type Transcript,
 } from "../../../model/conversation.js";
+import { applyEvents } from "../../../model/transcriptFold.js";
 import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../../model/testScratch.js";
-import { AgentRecords } from "./agentRecords.js";
-import {
-	LIMIT_RESUME_RECORDS,
 	LimitResumer,
-	RESET_MARGIN_MS,
+	type LimitDecision,
 	type LimitResumeSettings,
 } from "./limitResume.js";
-import { HandClock, memoryRecords, RESUME_ON } from "./limitResumeTestKit.js";
+import { HandClock, RESUME_ON } from "./limitResume.testKit.js";
+import type { OwnWords } from "./heldQueue.js";
+import { keeperPorts } from "./keeper.testKit.js";
 
 const NOW = 1_800_000_000_000;
 
@@ -36,17 +32,21 @@ const ready = (turn: "none" | "running"): ConversationEvent => ({
 	state: { phase: "ready", turn },
 });
 
-function turnEnd(id: string, resetsAt: number | undefined): ConversationEvent {
+function turnEnd(
+	id: string,
+	resetsAt: number | undefined,
+	detail?: string,
+): ConversationEvent {
 	return {
 		type: "entry",
 		entry: {
 			kind: "turn-end",
 			id: entryId(id),
 			outcome: "failed",
-			detail: undefined,
+			detail,
 			usage: undefined,
 			durationMs: undefined,
-			limit: { resetsAt },
+			stopped: { kind: "limit", resetsAt },
 			answers: [],
 		},
 	};
@@ -60,54 +60,64 @@ function limitedTurn(
 }
 
 /** A resumer watching a conversation that is folded as the test goes. */
-function watching(settings: LimitResumeSettings = RESUME_ON) {
+function watching(
+	settings: () => LimitResumeSettings = () => RESUME_ON,
+	keepFails: () => Error | undefined = () => undefined,
+) {
 	const clock = new HandClock(NOW);
-	const records = memoryRecords();
+	const kept: (LimitDecision | undefined)[] = [];
+	const said: OwnWords[] = [];
 	const shown: (LimitResume | undefined)[] = [];
-	let due = 0;
-	const resumer = new LimitResumer(
-		{
-			settings: () => settings,
-			record: {
-				get: () => records.get("agent"),
-				set: (record) => records.set("agent", record),
-			},
-			clock,
-		},
-		(resume) => shown.push(resume),
-		() => {
-			due += 1;
-		},
-	);
 	let transcript: Transcript = EMPTY_TRANSCRIPT;
-	let offset = 0;
+	const resumer: LimitResumer = new LimitResumer(
+		{
+			...keeperPorts({
+				clock,
+				transcript: () => transcript,
+				show: (event) => {
+					if (event.type === "limit-resume") shown.push(event.resume);
+				},
+				keepFails,
+				kept: (line) => {
+					if (line.type === "devhub_limit") kept.push(line.record.stop);
+				},
+			}),
+			// Taken by the test, when it asks.
+			say: (words) => {
+				said.push(words);
+			},
+		},
+		settings,
+	);
 	const see = (...events: ConversationEvent[]) => {
 		transcript = applyEvents(transcript, events);
-		offset += 100;
-		resumer.observe(transcript, offset);
+		resumer.follow(events);
 	};
 	return {
 		clock,
-		records,
+		kept,
 		resumer,
 		see,
 		shown: () => shown.at(-1),
-		due: () => due,
+		said,
 	};
 }
 
 describe("a stop at a usage limit", () => {
 	it("is resumed after its reset, with the margin", () => {
-		const { see, shown, records, clock, due, resumer } = watching();
+		const { see, shown, kept, clock, said } = watching();
 		see(...limitedTurn("t1", NOW + 3_600_000));
 		const at = NOW + 3_600_000 + RESET_MARGIN_MS;
 		expect(shown()).toEqual({ kind: "scheduled", at });
-		expect(records.get("agent")).toEqual({ entry: "t1", since: 100, at });
+		expect(kept).toEqual([{ entry: "t1", at }]);
 		clock.advance(at - NOW);
-		expect(due()).toBe(1);
-		expect(resumer.take()).toBe("続けて");
+		expect(said).toHaveLength(1);
+		expect(said[0]!.due()).toBe(true);
+		expect(said[0]!.take()).toMatchObject({
+			text: "続けて",
+			own: { type: "devhub_limit", record: { n: 2, stop: { entry: "t1" } } },
+		});
 		expect(shown()).toBeUndefined();
-		expect(records.get("agent")?.at).toBeUndefined();
 	});
 
 	it("is not resumed when its reset has already passed as it is seen", () => {
@@ -115,7 +125,8 @@ describe("a stop at a usage limit", () => {
 		see(...limitedTurn("t1", NOW - 1));
 		expect(shown()).toEqual({
 			kind: "unscheduled",
-			reason: "the limit had already reset when DevHub read it",
+			reason:
+				"DevHub が読んだときには、もうリセットされていました。続けるにはメッセージを送ってください",
 		});
 		expect(clock.pending).toBe(0);
 	});
@@ -131,8 +142,68 @@ describe("a stop at a usage limit", () => {
 		});
 	});
 
+	it("resets when the window the CLI reports used up does, however that window reads later", () => {
+		const { see, shown, resumer } = watching();
+		const window = (usedPercent: number, resetsAt: number) =>
+			({
+				type: "usage",
+				usage: {
+					...NO_USAGE,
+					rateLimits: [{ window: "5-hour", usedPercent, resetsAt }],
+				},
+			}) satisfies ConversationEvent;
+		see(...limitedTurn("t1", undefined));
+		expect(resumer.reported).toBeUndefined();
+		see(window(100, NOW + 60_000));
+		expect(shown()).toEqual({
+			kind: "scheduled",
+			at: NOW + 60_000 + RESET_MARGIN_MS,
+		});
+		// It has reset, and counts again.
+		see(window(2, NOW + 7_000_000));
+		expect(resumer.reported).toBe(NOW + 60_000);
+		// The CLI's own word of the stop is better.
+		see(turnEnd("t1", NOW + 90_000));
+		expect(resumer.reported).toBe(NOW + 90_000);
+		expect(shown()).toEqual({
+			kind: "scheduled",
+			at: NOW + 90_000 + RESET_MARGIN_MS,
+		});
+		see(ready("running"));
+		expect(resumer.reported).toBeUndefined();
+	});
+
+	const WORDS = "You've hit your usage limit. Try again in 2 hours.";
+
+	it("is resumed by the words it failed with, where nothing else says when", () => {
+		const { see, shown } = watching();
+		see(ready("running"), turnEnd("t1", undefined, WORDS), ready("none"));
+		expect(shown()).toEqual({
+			kind: "scheduled",
+			at: NOW + 2 * 3_600_000 + RESET_MARGIN_MS,
+		});
+		// The CLI's own time, said after, is the one it goes by.
+		see(turnEnd("t1", NOW + 7_000_000, WORDS));
+		expect(shown()).toEqual({
+			kind: "scheduled",
+			at: NOW + 7_000_000 + RESET_MARGIN_MS,
+		});
+	});
+
+	it("is not timed from words read back from the journal, which do not say when they were said", () => {
+		const { see, shown } = watching();
+		see(
+			{ type: "restoring", restoring: true },
+			ready("running"),
+			turnEnd("t1", undefined, WORDS),
+			ready("none"),
+		);
+		see({ type: "restoring", restoring: false });
+		expect(shown()).toMatchObject({ kind: "unscheduled" });
+	});
+
 	it("is over once the CLI is started again on its session", () => {
-		const { see, shown, clock, records } = watching();
+		const { see, shown, clock, kept } = watching();
 		see(...limitedTurn("t1", NOW + 60_000));
 		see(
 			{ type: "restarted" },
@@ -150,65 +221,82 @@ describe("a stop at a usage limit", () => {
 		);
 		expect(shown()).toBeUndefined();
 		expect(clock.pending).toBe(0);
-		expect(records.get("agent")).toMatchObject({ entry: "t1", at: undefined });
+		expect(kept.at(-1)).toEqual({ entry: "t1" });
 	});
 
 	it("is never written when Settings turned it off before it was due", () => {
 		let settings: LimitResumeSettings = RESUME_ON;
-		const clock = new HandClock(NOW);
-		const records = memoryRecords();
-		const resumer = new LimitResumer(
-			{
-				settings: () => settings,
-				record: {
-					get: () => records.get("agent"),
-					set: (record) => records.set("agent", record),
-				},
-				clock,
-			},
-			() => undefined,
-			() => undefined,
-		);
-		resumer.observe(
-			applyEvents(EMPTY_TRANSCRIPT, limitedTurn("t1", NOW + 60_000)),
-			100,
-		);
+		const { see, clock, said, kept } = watching(() => settings);
+		see(...limitedTurn("t1", NOW + 60_000));
 		settings = { ...RESUME_ON, enabled: false };
 		clock.advance(60_000 + RESET_MARGIN_MS);
-		expect(resumer.take()).toBeUndefined();
-		expect(records.get("agent")?.at).toBeUndefined();
-	});
-});
-
-describe("what DevHub keeps of it", () => {
-	let directory: string;
-	beforeEach(() => {
-		directory = makeScratchDir("limit-resumes");
-	});
-	afterEach(() => {
-		removeScratchDir(directory);
+		expect(said).toEqual([]);
+		expect(kept.at(-1)).toEqual({ entry: "t1" });
 	});
 
-	it("is read back as written, and a record that is not one is refused", () => {
-		const path = join(directory, "limit-resumes.json");
-		const agents = new Set(["agent-1"]);
-		const first = AgentRecords.load(path, LIMIT_RESUME_RECORDS, () => agents);
-		first.records.set("agent-1", { entry: "turn:1", since: 42, at: 7 });
-		const again = AgentRecords.load(path, LIMIT_RESUME_RECORDS, () => agents);
-		expect(again.records.get("agent-1")).toEqual({
-			entry: "turn:1",
-			since: 42,
-			at: 7,
-		});
-
-		writeFileSync(
-			path,
-			JSON.stringify({ version: 1, resumes: { "agent-1": { at: "soon" } } }),
+	it("is gone on with as the journal says once it is read back, whatever stops it passes on the way", () => {
+		const { see, shown, resumer, kept } = watching();
+		see(
+			{ type: "restoring", restoring: true },
+			...limitedTurn("t1", NOW + 60_000),
 		);
-		const refused = AgentRecords.load(path, LIMIT_RESUME_RECORDS, () => agents);
-		expect(refused.refused).toContain(
-			"the resume of agent-1 is not an entry, an offset and a time",
+		resumer.restore({ n: 1, stop: { entry: "t1", at: NOW + 90_000 } });
+		resumer.restore({ n: 2, stop: { entry: "t1" } });
+		see(...limitedTurn("t2", NOW + 120_000));
+		resumer.restore({ n: 3, stop: { entry: "t2", at: NOW + 150_000 } });
+		expect(shown()).toBeUndefined();
+		see({ type: "restoring", restoring: false });
+		expect(shown()).toEqual({ kind: "scheduled", at: NOW + 150_000 });
+		expect(kept).toEqual([]);
+	});
+
+	it("is not written once cancelled, and is as it was when that cannot be kept", async () => {
+		let fails: Error | undefined = new Error("no space left");
+		const { see, shown, resumer, kept, clock, said } = watching(
+			() => RESUME_ON,
+			() => fails,
 		);
-		expect(refused.records.get("agent-1")).toBeUndefined();
+		see(...limitedTurn("t1", NOW + 60_000));
+		await expect(resumer.cancel()).rejects.toThrow("no space left");
+		expect(shown()).toMatchObject({ kind: "scheduled" });
+		fails = undefined;
+		await resumer.cancel();
+		expect(shown()).toBeUndefined();
+		expect(kept.at(-1)).toEqual({ entry: "t1" });
+		clock.advance(600_000);
+		expect(said).toEqual([]);
+	});
+
+	it("is not timed where somebody else says when, nor by the DevHub that reads it back", async () => {
+		const { see, shown, resumer, kept, clock, said } = watching();
+		see(...limitedTurn("t1", NOW + 60_000));
+		await resumer.whenTold();
+		expect(shown()).toEqual({ kind: "told" });
+		expect(kept.at(-1)).toEqual({ entry: "t1", told: true });
+		clock.advance(600_000);
+		expect(said).toEqual([]);
+		// Their words move it on.
+		see(ready("running"));
+		expect(shown()).toBeUndefined();
+
+		const again = watching();
+		again.see(
+			{ type: "restoring", restoring: true },
+			...limitedTurn("t1", NOW + 60_000),
+		);
+		again.resumer.restore({ n: 2, stop: { entry: "t1", told: true } });
+		again.see({ type: "restoring", restoring: false });
+		expect(again.shown()).toEqual({ kind: "told" });
+		again.clock.advance(600_000);
+		expect(again.said).toEqual([]);
+	});
+
+	it("goes on at once on another account, whoever was to say when", async () => {
+		const { see, resumer, said } = watching();
+		see(...limitedTurn("t1", NOW + 60_000));
+		await resumer.whenTold();
+		resumer.lifted()!();
+		expect(said).toHaveLength(1);
+		expect(said[0]!.take()).toMatchObject({ text: RESUME_ON.message });
 	});
 });

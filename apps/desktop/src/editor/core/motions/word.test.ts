@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defineOperator } from "../registry";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 // `c` is another task's; this stands in under its id.
 const change = defineOperator({

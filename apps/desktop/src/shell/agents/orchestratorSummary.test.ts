@@ -1,19 +1,11 @@
+import { taskId } from "../../model/orchestrationIds";
 import { describe, expect, it } from "vitest";
-import type { OrchestratorBoardWire } from "../../ipc/contract";
+import { EMPTY_BOARD, type TaskWire } from "../../ipc/orchestratorBoard";
 import { summaryGroups } from "./OrchestratorSummary";
-import { taskWire } from "./taskFixture";
+import { taskWire } from "./task.fixture";
 
 describe("the summary's counts", () => {
-  const board = (waiting: readonly unknown[]) =>
-    ({
-      answer: [],
-      inProgress: [],
-      waiting,
-      plan: { gates: [] },
-    }) as unknown as Pick<
-      OrchestratorBoardWire,
-      "answer" | "inProgress" | "waiting" | "plan"
-    >;
+  const board = (tasks: readonly TaskWire[]) => ({ ...EMPTY_BOARD, tasks });
 
   it("are what calls the person and what runs: the person's, the members', the leaders'", () => {
     expect(summaryGroups(board([])).map((one) => one.name)).toEqual([
@@ -26,8 +18,8 @@ describe("the summary's counts", () => {
   it("count a task that waits or whose cards are not read nowhere: the diagram says those", () => {
     const groups = summaryGroups(
       board([
-        taskWire({ id: 1, state: "unread" }),
-        taskWire({ id: 2, plan: { state: "waiting" } }),
+        taskWire({ id: taskId(1), state: "unread" }),
+        taskWire({ id: taskId(2), state: "waiting" }),
       ]),
     );
     const counts = groups.flatMap((one) => one.counts);

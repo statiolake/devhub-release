@@ -1,10 +1,7 @@
-/**
- * `%`, `{N}%`, `[( [{ ]) ]}`. Ported from devhubVim's "% matches brackets
- * across lines", plus the quote and count cases.
- */
+/** `%` across lines and with quotes, `{N}%`, `[( [{ ]) ]}`. */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("%", () => {
   it("matches brackets across lines, both ways", () => {
@@ -89,6 +86,12 @@ describe("[( [{ ]) ]}", () => {
   it("skip quoted and escaped brackets", () => {
     vim('f(")" |x)').keys("])").is('f(")" x|)');
     vim("f(a \\\\) |x)").keys("])").is("f(a \\\\) x|)");
+  });
+
+  it("leave a string for the block it is in", () => {
+    vim('{\n  x("a |b");\n}').keys("[{").is('|{\n  x("a b");\n}');
+    vim('{\n  x("a |b");\n}').keys("]}").is('{\n  x("a b");\n|}');
+    vim('{\n  x("a |b");\n}').keys("[(").is('{\n  x|("a b");\n}');
   });
 
   it("are exclusive: d]) leaves the bracket, and work at every cursor", () => {

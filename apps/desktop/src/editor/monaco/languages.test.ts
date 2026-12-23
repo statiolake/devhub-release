@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * The languages `load.ts` registers (`docs/editor-extensions.md`
+ * The languages `load.ts` registers (`docs/language-servers.md`
  * "Languages, roots and feature switches"): a file's language by its name, the facts of DevHub's own
  * grammars once a model has them, their tokens, and large-file mode kept.
  */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { monacoUnderJsdom } from "./jsdom.testing";
+import { monacoUnderJsdom } from "./jsdom.testKit";
 import {
   foldingRules,
   languageFacts,

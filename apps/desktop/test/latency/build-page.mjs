@@ -21,7 +21,7 @@ await build({
       // The config file's `input` names every page; this test builds its
       // own and the diagrams frame the conversations draw Mermaid in.
       config(config) {
-        config.build.rollupOptions.input = {
+        config.build.rolldownOptions.input = {
           latency: fileURLToPath(new URL("./page.html", import.meta.url)),
           "mermaid-frame": fileURLToPath(
             new URL("../../mermaid-frame.html", import.meta.url),

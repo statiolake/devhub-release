@@ -3,8 +3,7 @@
  * `<config>/commands.ts`, run as an extension's `ui` part is, in the UI
  * part runner's sandboxed Worker (`uiRunner.ts`), with the extension API
  * alone (`packages/extension-api/devhub.d.ts`) and a fixed set of its
- * capabilities (`USER_CAPABILITIES`): no `host.*`, no secrets, nothing of
- * another Workspace.
+ * capabilities (`USER_CAPABILITIES`): no `host.*`, no secrets.
  *
  * - **Only the person's config directory**, never a Workspace's folder: a
  *   repository cannot add a command, so a folder that is not trusted adds
@@ -17,31 +16,33 @@
  * - **Into the broker** as one more extension under `USER_COMMANDS_REPOSITORY`,
  *   which no GitHub repository can be named, activated at startup.
  * - **Anomalies are said**: a file that does not strip, and every failure
- *   of the part (the broker's), as notices; a change of the file is taken
- *   at once (`RunningExtensions` is told again).
+ *   of the part (the broker's), as notices.
+ * - **Held, as `settings.toml` is**: the text read is the one DevHub runs
+ *   on (`read`, a `HeldFile`), not the disk's. A change of the file made
+ *   outside DevHub waits for the person's answer, with its diff
+ *   (`docs/decisions/settings-reload.md`); accepted, it is taken at once
+ *   (`RunningExtensions` is told again).
  */
 
+import type { Capability } from "../../../../../packages/extension-api/devhub.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
+import { failureText } from "../../model/failure.js";
 import {
-	EXTENSION_API_VERSION,
-	type Capability,
-	type ExtensionManifest,
-} from "../../ipc/extensionManifest.js";
-import { USER_COMMANDS_REPOSITORY } from "../../model/keybindings.js";
-
-/** The file of the person's commands, in their config directory. */
-export const USER_COMMANDS_FILE = "commands.ts";
+	USER_COMMANDS_FILE,
+	USER_COMMANDS_REPOSITORY,
+} from "../../model/keybindings.js";
 
 /**
- * What the person's commands may do: read and edit the Workspace's
- * buffers, ask and tell the person, write the clipboard, open a URL, run
- * in the Workspace's terminal, lay out its panes (`pane …`). Never this Mac's files, programs or network
- * (`host.*`), its secrets, its clipboard's contents, other Workspaces or
- * the Agents.
+ * What the person's commands may do. They are the person's own words, held
+ * from every other hand, so a program is started as a key binding of theirs
+ * starts one. Never this Mac's files and network by themselves (`host.*`),
+ * its secrets, its clipboard's contents, or a word sent to an Agent.
  */
 export const USER_CAPABILITIES: readonly Capability[] = [
 	"ui.read",
@@ -51,6 +52,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
 	"editor.write",
 	"terminal",
 	"layout",
+	"workspaces",
 	"clipboard.write",
 	"browser.open",
 	"settings.read",
@@ -61,6 +63,8 @@ export interface UserCommandsOptions {
 	readonly configDirectory: string;
 	/** Where the stripped part is written (`<userData>/user-commands`). */
 	readonly directory: string;
+	/** The file's text DevHub runs on (`HeldFile.text`); `undefined`: no file. */
+	readonly read: () => string | undefined;
 	/** What is wrong with the file now, or `undefined` once it reads. */
 	readonly said: (why: string | undefined) => void;
 }
@@ -78,20 +82,19 @@ export class UserCommands {
 		return join(this.#options.configDirectory, USER_COMMANDS_FILE);
 	}
 
-	/** The part, read from the file as it is now; `undefined` with no file or one that does not read (said). */
+	/** The part, from the file's text DevHub runs on; `undefined` with no file or one that does not read (said). */
 	extension(): BrokerExtension | undefined {
 		const file = this.file;
-		if (!existsSync(file)) {
-			this.#options.said(undefined);
-			return undefined;
-		}
 		let code: string;
-		let source: string;
 		try {
-			source = readFileSync(file, "utf8");
+			const source = this.#options.read();
+			if (source === undefined) {
+				this.#options.said(undefined);
+				return undefined;
+			}
 			code = stripTypeScriptTypes(source, { mode: "strip" });
 		} catch (error) {
-			this.#options.said(`${file} を読めません: ${(error as Error).message}`);
+			this.#options.said(`${file} を読めません: ${failureText(error)}`);
 			return undefined;
 		}
 		const directory = this.#options.directory;
@@ -115,7 +118,7 @@ export class UserCommands {
 
 const USER_MANIFEST: ExtensionManifest = {
 	name: "user",
-	title: "commands.ts",
+	title: USER_COMMANDS_FILE,
 	version: "0.0.0",
 	apiVersion: EXTENSION_API_VERSION,
 	activation: ["startup"],

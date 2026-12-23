@@ -11,8 +11,7 @@
  * folder by its path, before that folder is opened as anything.
  */
 
-import type { ReactNode } from "react";
-import type { WorkspacePlaceWire } from "../../ipc/contract";
+import type { RequestedLocation } from "../../model/location";
 import type { WorkspaceWire } from "../../ipc/appShell";
 import { usePicker } from "./PickerContext";
 import {
@@ -36,7 +35,7 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
 
   return (
     <FolderAgentPicker
-      title="新規エージェント"
+      title="新しいエージェント"
       // Until the projection has arrived there is no folder to read, and the
       // New rows are the whole of the answer.
       place={workspace === undefined ? undefined : placeOf(workspace)}
@@ -44,7 +43,7 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
       onResumedElsewhere={onDismiss}
       onChoose={(choice) => {
         void dispatch({
-          type: "request_create_agent",
+          type: "create_agent",
           workspaceId,
           profileId: choice.profileId,
           ...(choice.resume === undefined ? {} : { resume: choice.resume }),
@@ -64,7 +63,7 @@ export interface FolderAgentPickerProps {
    * are offered: a Workspace's root, or a folder not yet opened as one. The
    * sessions are read by path, so the two are the same question.
    */
-  readonly place: WorkspacePlaceWire | undefined;
+  readonly place: RequestedLocation | undefined;
   /** Which question this is, when it is one of a flow's. */
   readonly step?: number;
   /** Why the last attempt to start the one chosen did not work. */
@@ -92,19 +91,15 @@ export function FolderAgentPicker({
   onChoose,
   onCancel,
 }: FolderAgentPickerProps) {
-  const hint: ReactNode =
-    failure === undefined ? (
-      "エージェントはこのフォルダで起動します。"
-    ) : (
-      <span className="picker-note-failure">{failure}</span>
-    );
   return (
     <AgentProfilePicker
       title={title}
       question={undefined}
       step={step}
-      hint={hint}
+      hint="エージェントはこのフォルダで起動します。"
+      failure={failure}
       sessionsIn={place}
+      onThisMachine={place?.kind === "local"}
       preview="sessions"
       onOpenEditor={onOpenEditor}
       onResumedElsewhere={onResumedElsewhere}
@@ -115,8 +110,6 @@ export function FolderAgentPicker({
 }
 
 /** Where a Workspace is: its folder, on its machine. */
-function placeOf(workspace: WorkspaceWire): WorkspacePlaceWire {
-  return workspace.location.kind === "ssh"
-    ? { kind: "ssh", host: workspace.location.host, path: workspace.root }
-    : { kind: "local", path: workspace.root };
+function placeOf(workspace: WorkspaceWire): RequestedLocation {
+  return { ...workspace.location, path: workspace.root };
 }

@@ -14,7 +14,10 @@
 import type { AgentWire } from "../../ipc/appShell";
 import { clockTime } from "../../model/clockTime";
 import type { LimitResume } from "../../model/conversation";
+import { RETRY_LABEL } from "../../model/noticeWords";
+import { REGISTER_SECRET } from "../../model/secretRef";
 import type { PageNotice } from "../pageNotices/registry";
+import type { NoticeLevel } from "../../model/notice";
 
 /** The session billed to an API key, and why. */
 export function apiBillingNotice(
@@ -34,7 +37,7 @@ export function apiBillingNotice(
         level: "info",
         summary: "プロファイルが渡す API キーで実行中",
         detail:
-          "このエージェントのプロファイルは CLI に API キーを渡しています（プロファイルの secrets の ANTHROPIC_API_KEY）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。",
+          "このエージェントのプロファイルは CLI に API キーを渡しています（環境変数 ANTHROPIC_API_KEY）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。",
       };
 }
 
@@ -42,32 +45,33 @@ export function apiBillingNotice(
  * Claude's 5-hour limit stopped this Agent (`[claude] api_switch_five_hour =
  * "ask"`): go on with the API key now, or wait for the reset. One answer
  * covers every Agent stopped at that limit; unanswered, it goes at the
- * reset. Waiting is its own answer, the last.
+ * reset. Waiting is its own answer, the last. With no key registered, the
+ * answer that goes on is registering one: the Agents go on once it is. With
+ * one that could not be read, it is reading it once more (`readAgain`), after
+ * which the question offers the key.
  */
 export function apiAskNotice(
   ask: NonNullable<AgentWire["apiAsk"]>,
   answer: (choice: "api" | "wait") => void,
+  register: (ref: string) => void,
+  readAgain: () => void,
 ): PageNotice {
   const until =
     ask.resetsAt === undefined
       ? "リセット"
-      : new Date(ask.resetsAt).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          hourCycle: "h23",
-        });
+      : clockTime(ask.resetsAt, Date.now());
   const others = ask.agents.length - 1;
   const wait = { label: "待つ", run: () => answer("wait") };
+  const missing = ask.noKey?.register;
   const noKey =
     ask.noKey === undefined
       ? undefined
-      : `API キーが登録されていないため、リセットを待ちます。${
-          ask.noKey.hint === undefined ? "" : `追加するには: ${ask.noKey.hint}`
-        }`;
+      : (ask.noKey.hint ??
+        "API キーが登録されていません。登録すると API キーで続け、登録しなければリセットを待ちます。");
   return {
     key: "api-ask",
     level: "info",
-    summary: `Claude の 5 時間の上限: ${until}まで止まっています。`,
+    summary: `Claude の 5 時間枠を使い切りました: ${until}まで止まっています。`,
     detail: [
       noKey ?? "API キー（Agent SDK）に切り替えて続けるか、リセットを待つ。",
       others > 0
@@ -79,7 +83,9 @@ export function apiAskNotice(
     actions:
       ask.noKey === undefined
         ? [{ label: "API で続ける", run: () => answer("api") }, wait]
-        : [wait],
+        : missing === undefined
+          ? [{ label: RETRY_LABEL, run: readAgain }, wait]
+          : [{ label: REGISTER_SECRET, run: () => register(missing) }, wait],
   };
 }
 
@@ -87,23 +93,29 @@ export function apiAskNotice(
 export function limitResumeLine(
   resume: LimitResume,
   now: number,
-): readonly [string, "info" | "error", "キャンセル" | "閉じる"] {
+): readonly [string, NoticeLevel, "キャンセル" | "閉じる"] {
   switch (resume.kind) {
     case "scheduled":
       return [
-        `レート制限中 — ${clockTime(resume.at, now)} に再開`,
+        `使用上限に到達 — ${clockTime(resume.at, now)} に再開`,
         "info",
         "キャンセル",
       ];
     case "unscheduled":
       return [
-        `レート制限中 — 自動では再開しない: ${resume.reason}`,
+        `使用上限に到達 — 自動では再開しない: ${resume.reason}`,
+        "info",
+        "閉じる",
+      ];
+    case "told":
+      return [
+        "使用上限に到達 — リセット後、タスクの担当としてオーケストレーターが再開",
         "info",
         "閉じる",
       ];
     case "failed":
       return [
-        `レート制限中 — 再開できませんでした: ${resume.failure}`,
+        `使用上限に到達 — 再開できませんでした: ${resume.failure}`,
         "error",
         "閉じる",
       ];

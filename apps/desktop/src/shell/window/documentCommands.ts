@@ -5,14 +5,15 @@
  * runs its own for its Workspace.
  */
 
-import type { BoundCommands } from "../../editor/core/execute";
+import type { BoundCommands } from "../../editor/core/services";
 import { shellBridge } from "./bridge";
+import { worded } from "../failure";
 
 export const documentCommands: BoundCommands = {
   run: (command, args) => ({
     server: "DevHub",
     what: command,
-    settled: shellBridge().runBoundCommand(command, args),
+    settled: worded(shellBridge().runBoundCommand(command, args)),
     cancel: () => undefined,
   }),
 };

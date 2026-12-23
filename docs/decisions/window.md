@@ -7,9 +7,9 @@ changes.
 
 ## 1. One document per main window (2026-12)
 
-### The owner's rulings
+### The requirements
 
-Quoted as given:
+As given:
 
 - 「ウィンドウを複数のwebcontentsに分けるっていうのはvscode埋め込み時代の遺産だよね。…別に今となっては素直にレンダリングできるんじゃないか？」
   (Splitting a window into several webContents is a legacy of the VS Code
@@ -84,8 +84,7 @@ back to within a few ms of no conversation at all.
 At idle, an isolated instance (`test/harness/app.mjs`, one Workspace and
 its terminal, 15 s after it was shown): 23 Electron processes with 13
 renderers (2879 MB page) before, 11 with one renderer (1120 MB) after.
-With a GUI Agent on screen: 23 → 12, 2828 → 1215 MB. The table is in
-`docs/process-model.md`, phase 8.
+With a GUI Agent on screen: 23 → 12, 2828 → 1215 MB.
 
 ### The frame fallback
 
@@ -195,7 +194,7 @@ work (style, layout, paint of the growing paragraph), not in script, which
 no worker takes away. With 10 clauses both were under the pace (on 65–68,
 off 53–61) with the keys within bound. Keeping a formula already drawn out
 of React's comparison did not change it (65). The stream was left as it
-was; this is an owner decision (`docs/process-model.md`).
+was; this is a decision (`docs/process-model.md`).
 
 ### Measured while building it
 
@@ -244,7 +243,7 @@ Each of these was found by measurement, and the design follows from it.
   about half of 32 runs (by up to 20 ms; Element Timing's `renderTime`).
   So a test presses only once the frame with what it presses is presented
   (the browser suite's `presented`, `test/app/browser-clicks.mjs`), as a
-  divider's drag shield is pressed only once the lit divider is.
+  divider is pressed only once it is lit.
 - **Re-sending a CSS transition's duration as 0 cancels it.** The Agent's
   cursor keeps the glide's duration until the glide ends.
 
@@ -261,7 +260,7 @@ Linux CI cannot show these:
 - the launch flash;
 - crash recovery.
 
-### Left for the owner
+### Left open
 
 - A popup's own window is drawn at 100 %, not at its opener's zoom.
 - A tab-style `window.open` (no features) becomes a new tab without
@@ -273,7 +272,7 @@ Linux CI cannot show these:
 
 ## 2. Drawing in the background (2026-12)
 
-### The owner's ruling
+### The requirement
 
 "In general there is battery life to think of, so drawing that can be
 saved may be saved." The problem is the built-in browser. A page must not
@@ -371,9 +370,9 @@ once from Electron's channel and once from Chromium (Electron's
 ### What is unthrottled for another reason
 
 - **The UI part runner** (`extensions/uiRunner.ts`, `backgroundThrottling:
-false`). It is a window that is never shown, and its 1 s watch for hung
+false`, as every sandboxed page's, `main/sandboxedPage.ts`). It is a window that is never shown, and its 1 s watch for hung
   Workers runs on its timers. Throttled, it killed a Worker that answers at
-  once as hung (the pty stage's XT4, measured 2026-12).
+  once as hung (seen in the runner's own test under Electron, 2026-12).
 - **Nothing else.**
   - The shell window's `backgroundThrottling: false` ("a terminal still
     drains, a conversation still streams") was removed. Measured with the
@@ -428,3 +427,410 @@ minimize was reproduced with `test/app/x-minimize.py`.
 - **On each Electron upgrade:** `GUEST_INSTANCE_VISIBILITY_CHANGE` and
   `_sendInternal`, and what `setBackgroundThrottling(true)` undoes (the
   browser suite fails if either moves).
+
+## 3. One wait for every surface (2026-12)
+
+### The requirement
+
+Waiting looks the same everywhere and is never mistaken for a result. Before
+this a wait was said at once, after 300, 320 or 600 ms depending on the
+surface; some only spun; a file being read was an empty Editor, a folder being
+listed an empty folder, and a picker's preview the row before.
+
+### What was decided
+
+1. **One component and one number** (`Waiting`, `--wait-after`): the rule is
+   `docs/design-language.md`, section 12. The number is a token and script
+   reads it; no code writes it again. 320 ms is what most of the places that
+   held back already used.
+2. **"Nothing at all to show" is read of the document, not of the area.** A
+   wait is said at once only where the window would otherwise be blank
+   (DevHub starting, the Settings window's first reading). Read of the area,
+   every new terminal, every file opened and every row's preview would say it
+   at once and take it away a few frames later, which is the flash the
+   threshold is for. A blank area inside a window that stands is short, and
+   it is drawn so that it cannot be taken for content.
+3. **An area is cleared for a new thing at once, and named late.** The other
+   order, keeping the old content until the new comes, is kept only where the
+   old is still true of what the area names (a folder listed again, a
+   terminal attached again). A preview of another row, or another file's text
+   under this one's name, is wrong for as long as it stands, however short.
+4. **What is typed at a file being read is held only where it needs the
+   file.** Text and commands on the text are given to the file once it is
+   there, and never to the empty text that stands in for it. Every other
+   command (`:q`, another buffer or window, a picker, DevHub's own) runs at
+   once, and what was held goes with the file it was typed at. Holding
+   everything would make a file that never comes a window that cannot be
+   left by its own keys. A command says itself whether it is on the text
+   (`apart` in the Editor's registry); no list of them is kept elsewhere.
+5. **After a held `i`, `:q` is text.** Someone who types ahead means what
+   they would have typed at the file: `ihttp://…` must not open a command
+   line. `<Esc>` ends it, as it always does, and the next `:q` leaves.
+6. **"Try again" is where the failure is said**, for every reading: a file, a
+   folder, a preview, a group of Settings, a page. A reading whose only
+   second try is to close the window and open it again is a dead end, and one
+   said by a notice alone leaves its place looking as if there were nothing.
+7. **A wait without a limit says why it has none.** A limit was not given to
+   every wait: a search over a large tree or a question to the person is
+   right to last, and a limit there would be a failure DevHub made up. What
+   is required is that it can be left. A file and a folder are not of that
+   kind on any machine: a disk of this Mac can stop answering too (a network
+   drive), so they have the limits another machine's have.
+8. **A file not opened is said where its text would be**, not by a notice
+   over an empty editor, which reads as an empty file. Its button takes no
+   keyboard: the window's keys stay the Editor's, so `:e` and `:q` work.
+9. **A sheet is left at any moment, and leaving it cancels nothing.** Once a
+   row is taken Escape, Ctrl-C and a press outside all take the sheet away
+   and what was asked for goes on. The keys were refused before, so that no
+   Escape could cancel a clone, while a press outside left all the same and
+   the clone's end was said nowhere. Leaving is therefore not the question's
+   Cancel (which in the clone sheet is one question back) but the sheet's
+   own. How it ended is said by whoever still can: the sheet, under the field
+   that would answer the failure, or, once nobody waits there, a notice.
+   Work that ends after the person has gone on takes them nowhere: the
+   Workspace is opened beside what they are doing and the notice offers to
+   show it. A clone nobody waits for has no Cancel. It writes one new folder,
+   and stopping it is worth less than the risk of stopping it by a key that
+   meant "let me out".
+10. **A read or a save of this machine that did not answer is let go, and what
+    it holds is bounded.** Nothing takes back a file call the system has not answered:
+    it keeps one of Node's four file threads, which every file DevHub reads
+    or saves shares, and four stuck reads stop all of them. Without a bound,
+    a limit with "try again" beside it is the way there. So reads and saves
+    have two of the four at most, and while both are kept, further ones are
+    done by the command another machine's are (`fileThreads.ts`). Refusing
+    them instead would take every healthy disk's files away for as long as
+    one drive is dead; more threads would only put it off. A save let go may
+    still land, so it says what another machine's lost save says, and the
+    next save of that file begins once it has ended: one is under way however
+    often it is tried, and an older text never lands over a newer. Its
+    command is let go too and not ended, which could leave half a file.
+    Known, and left: what else main asks of this machine's disks (`stat`,
+    `realpath`) has no limit, and keeps a
+    thread for as long as the disk is silent.
+11. **A folder is followed only once it has just answered**, each time it comes
+    to be shown. To follow one here asks its disk on main's own thread
+    (`fs.watch`), so a folder of a drive that has gone since it was listed
+    would stop DevHub. Opened again, it is listed again and its last listing
+    stays meanwhile, which also shows what changed while nothing followed it.
+
+## 4. A list of its own for the inputs that are not the Editor's (2026-12)
+
+### The requirement
+
+There is one completion menu, Monaco's suggest widget, in the Editor and on
+the command line. The composer's commands, the group page's handles and the
+MCP panel's servers were three more lists, each with its own rows and keys.
+
+### What was decided
+
+1. **Those three are one component** (`components/OptionList.tsx`), and every
+   later input that is not the Editor's takes it. Two lists are what the two
+   kinds of input need; a third is a defect.
+2. **They do not join Monaco's menu.** It draws only inside a Monaco editor.
+   The composer holds pictures, grows with what is typed, sends with a key
+   the person sets and is typed into through an input method; as an Editor it
+   would have to be given each of those again, on every platform and on the
+   phone, to gain a menu that looks the same as this one does now.
+3. **The Editor does not join this list.** Its menu is asked for by language
+   servers, filters and ranks as Monaco does, and has a details panel beside
+   it, none of which a list of a dozen commands needs.
+4. **The input owns the highlight, the list draws it.** The keyboard never
+   leaves the input, so what a key does is a function the input asks
+   (`optionKey`), and Escape, whose meaning differs with what else the input
+   would do with it, stays the input's.
+
+## 5. One density for the Sidebar, and the rail stays (2026-12)
+
+### The requirement
+
+The Sidebar had two densities (`appearance.sidebar_density`) and, for them,
+sizes of its own: a glyph of 14 or 16 in a column of 16 or 18, a stroke for
+each, count badges of 17 × 16 and 14 × 13, marks of 9, 11 and 14. Every other
+list has one row and two sizes of glyph. The design language, for its part,
+hid the Sidebar in a narrow window and showed it over the content, which the
+app never did.
+
+### What was decided
+
+1. **One density, and the setting is retired.** Both densities had come to
+   the same row height, the one every list has, so what was left to choose was
+   a glyph two pixels larger and a little air. A density is a property of all
+   lists or of none: if one is ever wanted it is one switch over the row
+   heights (`docs/design-language.md`, "One density"). A `settings.toml` that
+   still has the key is told so, like every retired key, and the rest of the
+   file applies.
+2. **Every row is one line.** The branch stands beside the Workspace's name.
+   With a second line under it a Workspace would take the room of two rows to
+   say what is read once, in the list where the number of rows in sight is
+   what matters.
+3. **The marks and the counts are the language's.** 16 for what a row is, 12
+   for a mark on it, the shared badge for a count. A pull request's two marks
+   were 9 and 11 and had holes cut for them in the drawing under them, at
+   offsets worked out for one size; at 12 they hang past the button's corners,
+   where the row has air, and the drawing stays whole.
+4. **The Sidebar folds to the rail and is never hidden.** The rail answers the
+   two questions the Sidebar is there for, what is open and which Agent wants
+   the person; a hidden Sidebar answers neither until it is asked for, and
+   with no title bar it would leave the traffic lights on a page. 40 px is a
+   small price for that at 720. It follows that an Agent's row leads with its
+   status mark and not with a glyph, because the rail is that column alone,
+   and that the Sidebar's column stands where the rail centres it and not on
+   the gutter, so folding moves no mark.
+5. **No rule is added at a width.** The Sidebar is open or folded as the
+   person left it, in a narrow window as in a wide one, which is how it was.
+
+## 6. A Workspace is on screen from the ask (2026-12)
+
+### The requirement
+
+A folder on another machine was a row once its machine had answered: an SSH
+connection, a password, a Tailscale sign-in. Until then the sheet was all that
+said it had been asked for, and once that was left, nothing did.
+
+### What was decided
+
+1. **The state is the Workspace's** (`WorkspaceState`: `under_way`,
+   `failed`), the same one a launch is of its Agent (`Making`;
+   [`agents.md`](agents.md), "A launch is a state of the Agent"). Its row is
+   there, selected, in the frame after the ask, under the path that was asked
+   for. The path becomes the machine's own when it is known; when another
+   Workspace has that folder already, that one is what was asked for, and the
+   Agents asked for meanwhile are its.
+2. **What needs the folder does not see it.** `AppModel.workspaces` are the
+   open ones, which git, the Editor, the terminals and the CLI's list go by;
+   `rows` has the others too, for what is drawn. Nobody is handed a Workspace
+   that may have no folder and left to check.
+3. **An Agent can be asked for in it at once.** Its launch waits for the
+   folder, and its pane says so. Nothing else can be opened there until then,
+   and is refused in words.
+4. **What it waits for is said by its machine.** Connecting, a password, a
+   sign-in: `Runtime.silence` has those words for every row on the machine, so
+   the opening has none of its own beyond that it is being opened.
+5. **One that fails stays, with its reason, 再試行 and 閉じる, when the person
+   asked for it.** Trying again tries the Agents that waited for it too. One a
+   program asked for without going there goes, and the refusal is the
+   program's. A notice says the end only to a person who is somewhere else.
+6. **Closing it asks nothing and is at once**: nothing runs in it. The machine's answer, if one still comes, is dropped.
+7. **Whoever asks for an open Workspace waits for it**: `workspace open`,
+   `issue assign`, a session resumed there.
+8. **One that stays is there after a restart, not open**, with the Agents
+   that waited for it, its reason, 再試行 and 閉じる, as an Agent that had not
+   started is; one that was still being opened says that DevHub ended
+   meanwhile. It is not opened again by itself: that would ask for a password
+   nobody is waiting to be asked for. One a program asked for is not kept,
+   unless an Agent that stays is in it.
+9. **A folder on this computer has no such state**: it is open before a frame
+   could show it. Nor has a path that starts with `~`, whose place is the
+   machine's to say: there is nothing yet to call the row by.
+
+## 7. A worktree made for a Workspace is a step of its opening (2026-12)
+
+### The requirement
+
+A branch taken in the Workspace picker has its worktree made first when it has
+none. That may fetch, and it waits for its turn while another git runs in the
+same clone ([`agents.md`](agents.md), "Git that writes a clone takes turns").
+The Workspace was on screen once all of that was over.
+
+### What was decided
+
+1. **The Workspace has its row at once, on this computer too, and the opening
+   says how far it is** (its state's `step`): waiting for a git in the same
+   clone, DevHub's or somebody else's, then making the worktree, then opening
+   the folder. A branch that has its worktree goes straight to the last. The
+   row and the panes say it, an Agent's asked for with the branch too. A
+   refusal of git's stands there as any other reason does, and 再試行 asks for
+   the same worktree.
+2. **The row is under the path the worktree is expected at**, from the
+   branch's name or from where the list had it. Git's answer is the one that
+   counts. Where a Workspace is open on that path already there is no row of
+   its own meanwhile: which branch that folder holds is git's to say.
+3. **Closing the row cancels it, and leaves no worktree and no branch.** The
+   wait for a turn ends at once. A git that is running is not cut off: half a
+   worktree stops every later git in the clone, and a fetch may be the answer
+   others wait for. So a fetch ends as it would have and nothing follows it,
+   and a worktree that was being made is taken away in the same turn, with the
+   branch if it was made for it. Never by force: what somebody has put there
+   in between is theirs. A close that comes after the worktree is made and
+   before the folder is read leaves it, complete, as that branch's.
+4. **A restart in the middle leaves the row, to be tried again, and what git
+   had finished.** A worktree that is there is that branch's and is used the next time it is
+   asked for. One that git was stopped in the middle of is told apart by git's
+   own mark (`beingMade`), and the refusal it causes says how to remove it.
+5. **What makes its folder before its Workspace is asked for stays so.** Assign
+   Issue asks which Agent after the folder is there, since the answers are the
+   sessions kept for it. A session resumed in a worktree that is gone is
+   carried to the folder first, because its CLI looks for it there. Both say
+   it in their own sheet. A worktree the command line or the Orchestrator asks
+   for (`workspace open --worktree`, `agent new --branch`) is made before the
+   Workspace is asked for: nobody waits at the screen for it, and a refusal is
+   the asker's alone.
+
+## 8. Every worktree a Workspace is asked for on is made by its opening (2026-12)
+
+### The requirement
+
+Section 7 left out the ways that made the folder before they asked for its
+Workspace (its point 5): `agent new --branch`, `workspace open --worktree`,
+Assign Issue, a session resumed or a Workspace reopened in a worktree that is
+gone. While a fetch ran, or another git held the clone, the window showed
+nothing of any of them, and the Orchestrator's starts are most of them.
+
+### What was decided
+
+1. **There is one way: the opening finds or makes the worktree.** What each of
+   them asks for differs in its terms alone (`WorktreeWanted`): the work it is
+   for, a folder it is to have, whether an old copy of `origin` will do. The
+   row, its steps, the cancel and the retry are section 7's for all of them.
+2. **One a program asks for takes no focus.** Its row is where that program's
+   Workspaces are: under the Orchestrator, or among the person's.
+3. **The asker's answer, deadline and refusal are what they were.** It is
+   answered once the Workspace is open. The making has a git command's time
+   and not an operation's, row or no row. A refusal reaches the asker in git's
+   words and is said nowhere beside it, and the row goes; one the person is
+   looking at stays and says why.
+4. **Assign Issue's Workspace is there before its Agent question.** The
+   question still needs the folder, for the sessions kept of it. The Workspace
+   is not selected meanwhile. Going back from the question leaves it, as it
+   left the worktree on disk, but where the person sees it and can close it.
+   Work in the clone's own folder opens as it did, with the Agent.
+5. **A session is carried to its worktree between the opening and the launch.**
+   Its CLI looks for it there, and git says only then where that is.
+6. **A worktree that stays after its Workspace was closed is told.** Section
+   7's point 3 leaves one that a hook or somebody put files in. A notice gives
+   its path and git's reason, and opens it, so that closing it again asks
+   about it and can delete it.
+7. **A Workspace prepared for an Agent whose start waits is held by that
+   start.** The Orchestrator's starts wait for a run slot, and a Workspace of
+   its own with no Agent in it is closed after a minute, its worktree with it.
+   The start holds it open instead, and its row says what is waited for
+   (キュー待ち), until the Agent is there, the start fails or the task ends.
+
+## 9. Only words written for the person are drawn of a failure (2026-12)
+
+### The requirement
+
+A failure's notice showed the program's own words: a serialised failure, an
+id, an exception's message in English. The person can act on none of these,
+and what they could act on, the sentence written for them, stood beside them
+or behind them. A failure has to read as a sentence, whatever failed and
+wherever it is drawn, and what the program said has to stay at hand for a
+report.
+
+### What was decided
+
+1. **The kind of the error says whose words it carries.** `Refusal` existed
+   for what DevHub declines; it carries every sentence written for the person,
+   and no second kind was made. Telling the two apart by the message's
+   language or its form was not taken: an exception's message may be in
+   Japanese (a file's name is in it) and a sentence may hold English.
+2. **What nobody worded is one sentence.** It says that the failure is
+   DevHub's own, so that the person does not look for it in what they did.
+   The words the program gave are in 「詳細をコピー」 and the log.
+3. **A sentence does not lean on the program's words.** One that quoted an
+   exception (`…できませんでした: ENOENT…`) keeps the sentence and gives the
+   exception as its cause. The words of a tool the person uses (git, ssh,
+   Docker) are quoted: they are written for its user, and say what to fix.
+4. **One place decides it, for the desktop and the phone.** A boundary used to
+   word what crossed it, each in its own way. All of them now hand on the same
+   wire, and what draws it asks one function which words to draw.
+5. **What a command answers keeps the program's words.** Its reader, an Agent
+   or a person in a terminal, has the answer and nothing else. A refusal's
+   answer is what it was; an error nobody worded says first whose failure it
+   is.
+6. **A reason that is kept is kept for both readers.** An Agent's failed start
+   and a task's failed step held one text, the program's, which both the page
+   and `--tell` gave. Making the person's words of it where it is drawn was not
+   taken: by then the failure is a text, and who worded it is lost. The two
+   are written down together, in the shape a `Refusal` already has, and an
+   older file's one text is read by the rule every other failure is.
+7. **What can be done about it decides which failures are worded.** A port's or
+   a runtime's failure that the person can act on (a program not installed, a
+   permission, a full disk, a container stopped, a host key that changed)
+   says what to do next. A broken assumption, a stream cut mid-way or an
+   answer in a shape DevHub does not read stays the program's: a sentence for
+   it could only say again that it is DevHub's.
+8. **Every notice of a failure can be handed on.** The windows that draw their
+   own notices had the sentence alone. They have the same 「詳細をコピー」, by the
+   same rule of what it copies. A failure drawn in place, under a field, has
+   none: it is about what the person is typing.
+9. **An extension's refused requests stay English.** Their reader is the
+   extension's author.
+10. **A test holds the rule** for what the source shows: a plain error made
+    with a sentence in Japanese fails it.
+
+## 10. What the person asked for comes to the front where it is put up (2026-12)
+
+### The requirement
+
+A command pressed in the menu bar with the main window behind another, or by a
+key or a button in Settings, asked its question in the main window, out of
+sight: nothing was seen to happen. Each command that was found doing so was
+given a call of its own to bring the window forward, and the next one was found
+without it.
+
+### What was decided
+
+1. **The place that puts it up brings the window forward, not the command.**
+   A sheet, a question, a notice that is the answer and the command line are
+   all there is, and each is put up in one place. A command added later has
+   nothing to remember.
+2. **What is put up says whose act it is of.** A sheet by its kind, a question
+   by who asks. The act itself does not reach the place: the row that adds a
+   Workspace has the page open the picker, and a close asks once the close has
+   been tried, each a turn or more later. A new kind of sheet does not compile
+   until it is said of it.
+3. **A notice does not say it, so the answer has a call of its own.** A failure
+   reads the same whether a press or a sweep met it. The commands' failures all
+   pass one place and take that call there; the few acts whose whole answer is a
+   notice take it themselves.
+4. **What DevHub or an Agent puts up by itself never comes forward**, as before
+   (record 1, and `docs/browser.md`, "Never in the person's way"). A sheet that
+   either may put up stays: the person's own presses that lead to it are made in
+   the main window.
+5. **Not over another app: the person is told there.** The window comes
+   forward only while one of DevHub's has the keys, or its menu bar. A question
+   that took its time and found the person elsewhere waits, as one an Agent
+   asks does, and is told as that one is: the same notification, under the same
+   setting. Else it would stand unseen, with the act they asked for undone. It
+   is said in the one place that finds the window may not come. A failure of
+   their act is told too, since they think it done; that something came about
+   is not, and nothing DevHub reports by itself.
+
+### What was not chosen
+
+- _Every command brings the window forward as it runs._ A move by a key pressed
+  in Settings, a copied link and a refresh ask nothing there, and would take the
+  person from what they are doing.
+- _A mark carried from the command to what it puts up._ It would have to pass
+  through the page and through every wait on the way, and be lost in one.
+
+## 11. What nothing brings back goes only by the person's answer (2026-12)
+
+### The requirement
+
+A worktree with commits no branch has (made with HEAD detached, as in the
+middle of a rebase) was removed with them, clean as it looked. Then it was kept
+whatever was answered: a close the person had agreed to stopped at its last
+step, its Agents ended already, and could not be made to go on.
+
+### What was decided
+
+1. **The person closing it is asked, with how many there are.** They are counted
+   from git before the question, of a clean worktree too, whose close asks
+   nothing else. The answer is theirs, and the close goes through.
+2. **The answer covers what it was given to.** The count goes with the close.
+   More than that at the removal, and the worktree stays.
+3. **Nobody else is asked, so nobody else removes them.** The command line, the
+   sweeps, `task cleanup --discard` and the deletion of a task with its worktrees
+   are refused, with the `git branch` command that keeps the commits. There is
+   no flag for it: a flag would be an Agent's to give.
+4. **A refusal comes before anything is stopped.**
+
+### Added after
+
+5. **The person deleting a task with its worktrees is asked too**, where 3 had
+   them refused. It is their own act, as closing the worktree is: its question
+   counts these commits, 「変更を破棄して削除」 takes them, and 2 holds for it.
+   What stays refused is the task's cleanup by anybody else.

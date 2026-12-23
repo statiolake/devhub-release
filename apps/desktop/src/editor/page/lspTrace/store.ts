@@ -1,5 +1,5 @@
 /**
- * The page's copy of the hosts' LSP traces (`docs/editor-extensions.md`
+ * The page's copy of the hosts' LSP traces (`docs/language-servers.md`
  * "The LSP trace"), and the level it asks of them.
  *
  * - **The level** is on while a view is open or `editor.lsp_trace` is set;
@@ -16,6 +16,7 @@
  *   copy buttons, as the person asks.
  */
 
+import { Listeners } from "../../../model/listeners";
 import {
   LSP_TRACE_ENTRIES,
   type LspTraceEntry,
@@ -74,7 +75,7 @@ export class LspTraceStore {
   readonly #hosts: TraceHosts;
   readonly #report: (failure: unknown) => void;
   readonly #streams = new Map<string, TraceStream>();
-  readonly #listeners = new Set<() => void>();
+  readonly #listeners = new Listeners<() => void>();
   #list: readonly TraceStream[] | undefined;
   #version = 0;
   /** Each host's ends so far: a stream is one end's. */
@@ -115,8 +116,7 @@ export class LspTraceStore {
   }
 
   subscribe(listener: () => void): () => void {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    return this.#listeners.add(listener);
   }
 
   /** A view is open until the returned function is called. */
@@ -236,6 +236,6 @@ export class LspTraceStore {
   #changed(): void {
     this.#list = undefined;
     this.#version++;
-    for (const listener of this.#listeners) listener();
+    this.#listeners.tell();
   }
 }

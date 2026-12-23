@@ -1,29 +1,21 @@
 /**
- * The jumps a language server answers (`docs/editor-extensions.md`
- * "Features, keys and how each is drawn"): `CTRL-]` to the definition,
- * `CTRL-W ]` the same in a split above, `grt` to the type definition, `gri`
- * to the implementation, and `declarationJump` to the declaration, on no
- * key (Neovim gives `vim.lsp.buf.declaration()` none). `gd` `gD` are
- * `motions/searchWord.ts`'s text search, as in Neovim.
+ * The jumps a language server answers (`docs/language-servers.md`
+ * "Features, keys and how each is drawn"): `definitionJump` to the
+ * definition, `definitionSplit` the same in a split below, `typeDefinition`,
+ * `implementation`, and `declarationJump` to the declaration.
  *
  * Without a server for the feature each says so (`E: rust の言語サーバーはどれも定義を提供していません`). A server's error is the command's error: the
- * text is never searched instead. No answer is `E: <server>: 定義が見つかりません`. `CTRL-]` and `CTRL-W ]` go to the first definition; `grt` and
- * `gri` with several answers open them as a result list below the window
+ * text is never searched instead. No answer is `E: <server>: 定義が見つかりません`. The definition's and the declaration's go to the first answer;
+ * the type definition's and the implementation's with several answers open them as a result list below the window
  * (`<CR>` on a line opens it), with one jump.
  */
 
-import type { ChangeContext, ExContext } from "../context";
-import {
-  noLanguageServer,
-  type Feature,
-  type Location,
-  type RequestFeature,
-} from "../languageFeatures";
+import type { ChangeContext } from "../context";
+import type { Feature, RequestFeature } from "../../../model/languageRequests";
+import { noLanguageServer } from "../languageFeatures";
 import { jumpOf, showLocationList } from "../locations";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
-import { addBuffer, jumpToBuffer } from "../../session/buffers";
-import { splitWindow } from "../../session/windows";
 
 type Jumping = Extract<
   RequestFeature,
@@ -47,7 +39,7 @@ interface Options {
 /** Ask for `feature` at the primary cursor and go where it answers. */
 function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
   if (!ctx.features.provides(feature as Feature)) {
-    ctx.error(noLanguageServer(ctx.language.id, feature));
+    ctx.error(noLanguageServer(ctx, feature));
     return;
   }
   const head = ctx.cursors.cursors[ctx.cursors.primary].head;
@@ -67,37 +59,9 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
         );
         return;
       }
-      if (options.split === true) jumpInSplit(after, locations[0]);
-      else after.jumpTo(jumpOf(locations[0]));
+      after.jumpTo(jumpOf(locations[0]), { split: options.split === true });
     },
     { deadlineMs: DEADLINE_MS.short },
-  );
-}
-
-/** `CTRL-W ]`: a window above shows the location (a container file as its own marked buffer). */
-function jumpInSplit(ctx: ExContext, location: Location): void {
-  const session = ctx.session;
-  const added = addBuffer(
-    session.state,
-    location.file.path,
-    location.file.on === "toolchain" ? "toolchain" : undefined,
-  );
-  if (
-    !session.apply(
-      splitWindow(added.session, { side: "below", buffer: added.buffer }),
-    )
-  )
-    return;
-  session.apply(
-    jumpToBuffer(session.state, {
-      window: session.window,
-      cursors: ctx.cursors,
-      buffer: added.buffer,
-      pos: {
-        lineNumber: location.range.startLineNumber,
-        column: location.range.startColumn,
-      },
-    }),
   );
 }
 
@@ -111,7 +75,7 @@ export const definitionJump = defineAction({
 
 export const definitionSplit = defineAction({
   id: "definitionSplit",
-  title: "定義を分割したウィンドウで開く",
+  title: "定義を分割したペーンで開く",
   english: "Open Definition in Split",
   keys: [],
   run: (ctx) => go(ctx, "definition", { split: true }),

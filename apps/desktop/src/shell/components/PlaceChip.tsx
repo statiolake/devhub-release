@@ -12,21 +12,13 @@
  * with no fill, and goes nowhere.
  */
 
+import type { DevhubLinkKind } from "../../model/devhubLink";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import type { AgentStatus } from "../../ipc/appShell";
+import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import { StatusMark, agentStatus } from "./StatusMark";
 
-export type PlaceKind =
-  | "agent"
-  | "workspace"
-  | "file"
-  | "task"
-  | "escalation"
-  | "orchestrator"
-  | "session";
-
 /** A kind's word, for a chip's accessible name. */
-export const PLACE_KIND_LABEL: Readonly<Record<PlaceKind, string>> = {
+export const PLACE_KIND_LABEL: Readonly<Record<DevhubLinkKind, string>> = {
   agent: "エージェント",
   workspace: "ワークスペース",
   file: "ファイル",
@@ -36,7 +28,7 @@ export const PLACE_KIND_LABEL: Readonly<Record<PlaceKind, string>> = {
   session: "セッション",
 };
 
-function PlaceGlyph({ kind }: { readonly kind: PlaceKind }) {
+function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
   const path = (() => {
     switch (kind) {
       // A head and shoulders.
@@ -105,7 +97,7 @@ function PlaceGlyph({ kind }: { readonly kind: PlaceKind }) {
 }
 
 export interface PlaceChipProps {
-  readonly kind: PlaceKind;
+  readonly kind: DevhubLinkKind;
   /** The chip inside a card's line. */
   readonly size?: "small";
   /** An Agent's status, when known: its mark stands for the glyph. */
@@ -172,7 +164,10 @@ export function PlaceChip({
       {status === undefined ? (
         <PlaceGlyph kind={kind} />
       ) : (
-        <StatusMark status={agentStatus(status)} />
+        <StatusMark
+          status={agentStatus(status)}
+          word={agentStatusWord(status)}
+        />
       )}
       {children}
     </>

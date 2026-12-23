@@ -1,5 +1,9 @@
-import { OBSERVED_KINDS, type StandingKind } from "./standing.js";
-import type { TomlValue } from "./tomlDocument.js";
+import { isRecord } from "./record.js";
+import type { RowKind } from "./condition.js";
+import { retiredWord } from "./retiredWords.js";
+import { OBSERVED_KINDS } from "./row.js";
+import type { TomlValue } from "./tomlValue.js";
+import type { TomlPath } from "./tomlPath.js";
 
 const FIELDS = [
   "issue.state",
@@ -24,11 +28,11 @@ type Value = string | boolean;
 /**
  * The fact `approved`: the task's proceeded steps (docs/orchestrator.md,
  * "Workflows"). Not read from the facts but from the task's approvals
- * (`Approved`), so a state can say that a step is not proceeded yet
+ * (`StepApproval`), so a state can say that a step is not proceeded yet
  * (`contains` with `not = true`).
  */
 const APPROVED = "approved";
-type Condition = {
+type StateCondition = {
   readonly fact: Field | typeof APPROVED;
   readonly equals?: Value;
   readonly starts_with?: string;
@@ -37,7 +41,7 @@ type Condition = {
 };
 
 const WORK_STATES = ["active", "waiting", "deferred", "paused"] as const;
-type WorkState = (typeof WORK_STATES)[number];
+type NamedWorkState = (typeof WORK_STATES)[number];
 
 /**
  * How a task is done in a state (docs/orchestrator.md, "Workflows"):
@@ -56,8 +60,8 @@ export interface WorkflowState {
    * What the member does in the state. Absent exactly on a
    * `done = "auto"` state: nobody works there, DevHub closes the task.
    */
-  readonly work?: WorkState;
-  readonly when: readonly Condition[];
+  readonly work?: NamedWorkState;
+  readonly when: readonly StateCondition[];
   readonly instruction?: string;
   readonly entry?: WorkflowEntry;
   /**
@@ -78,7 +82,7 @@ export interface WorkflowState {
   /**
    * The step the person must let the task proceed to before it enters this
    * state (docs/orchestrator.md, "Workflows"): the state matches only while
-   * the step is proceeded (`Approved`) — recorded by 「すすめてよい」 on the
+   * the step is proceeded (`StepApproval`) — recorded by 「すすめてよい」 on the
    * member's escalation for it (`--step`, an `approval`), kept while the task stays in a state of the
    * step, consumed when it leaves. The gate is on entering, never on
    * staying.
@@ -105,35 +109,15 @@ export interface WorkflowState {
    * is told to nobody, and is said again once the task is read in a state
    * that does not mute it, if it still holds.
    */
-  readonly mute?: readonly StandingKind[];
+  readonly mute?: readonly RowKind[];
 }
 
 /** What `mute` takes, said when it is refused. */
 const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join(", ")}`;
 
-/** `work = "complete"`: gone, said by name with what replaces it. */
-export const WORK_COMPLETE_GONE =
-  'work = "complete" はなくなりました: 代わりに done = "auto" と書き (work はなし。タスクがその状態に入るとすぐ DevHub が閉じます)、complete がほかに待っていたもの (タスクの Issue とすべての PR が閉じたかマージ済み) のために、when に { fact = "cards.all_closed", equals = true } を足してください (docs/orchestrator.md「Workflows」)。';
-
-/** `done_allowed`: gone, said by name with what replaces it. */
-export const DONE_ALLOWED_GONE =
-  'done_allowed はなくなりました: done_allowed = true なら done = "confirm" (task done がマスターに聞く)、done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる) と書き、done_allowed を消してください (docs/orchestrator.md「Workflows」)。';
-
-/** `done_confirm`: gone, said by name with what replaces it. */
-export const DONE_CONFIRM_GONE =
-  'done_confirm はなくなりました: done_allowed = true と done_confirm = false なら done = "self" (task done ですぐ閉じる)、done_confirm = true なら done = "confirm" と書き、done_allowed と done_confirm を消してください (docs/orchestrator.md「Workflows」)。';
-
 /** What `done` takes, said when it is refused. */
 const DONE_RULE =
   'done には "confirm" (task done がマスターに聞く)、"self" (task done ですぐ閉じる)、"auto" (タスクがこの状態に入るとすぐ DevHub が閉じる) のどれかを書きます';
-
-/** `requires_review` on a state: gone, said by name with what replaces it. */
-export const REQUIRES_REVIEW_GONE =
-  'requires_review はなくなりました: マスターの承認はワークフローの工程になりました。マスターがその工程を承認してから入れる状態 (レビューのあとの状態) に approval = "<step>" と書き、requires_review を消してください (docs/orchestrator.md「Workflows」)。';
-
-/** `report.accepted` in a `when`: gone, said by name with what replaces it. */
-export const REPORT_ACCEPTED_GONE =
-  'report.accepted はなくなりました: マスターの承認が要る状態は approval = "<step>" で自分でそう言います (タスクの今の前提と PR の head についてその工程が承認されてから当てはまる)。この条件を消し、状態に approval を書いてください (docs/orchestrator.md「Workflows」)。';
 
 /** The workflow's primary entry point (validated: exactly one). */
 export function primaryEntryPoint(
@@ -150,6 +134,11 @@ export interface WorkflowEntry {
 export interface WorkflowPlacement {
   readonly lane: string | null;
   readonly assignees: readonly string[];
+}
+
+/** Where a card is, in words. */
+export function placementWords({ lane, assignees }: WorkflowPlacement): string {
+  return `レーン ${lane ?? "なし"}、担当者 ${assignees.join(", ") || "なし"}`;
 }
 
 /** DevHub's one write of a workflow placement: a state's `entry`. */
@@ -176,7 +165,7 @@ export type WorkflowReading =
   | { readonly kind: "notRead" };
 
 /** Whether a step is approved now; undefined: not known yet. */
-export type Approved = (step: string) => boolean | undefined;
+export type StepApproval = (step: string) => boolean | undefined;
 
 /** The steps a state names: its `approval` and its `exit_approval`. */
 export function stateSteps(state: WorkflowState): readonly string[] {
@@ -200,9 +189,49 @@ export interface PendingStep {
   readonly state: string;
 }
 
+/** The step still to be approved before a task enters `state`. */
+function entryHeldBy(
+  { approval }: WorkflowState,
+  approved: StepApproval,
+): string | undefined {
+  return approval !== undefined && approved(approval) !== true
+    ? approval
+    : undefined;
+}
+
+/** The step still to be approved before a task leaves `state`. */
+function exitHeldBy(
+  { exit_approval: approval }: WorkflowState,
+  approved: StepApproval,
+): string | undefined {
+  return approval !== undefined && approved(approval) !== true
+    ? approval
+    : undefined;
+}
+
+/**
+ * The step a move of the task into state `to` waits for: the entry of `to`,
+ * else the exit of the state it is read in. Undefined: no approval holds it.
+ */
+export function moveHeldBy(
+  states: readonly WorkflowState[],
+  reading: WorkflowReading,
+  approved: StepApproval,
+  to: string,
+): PendingStep | undefined {
+  const next = states.find((state) => state.name === to);
+  const entry = next && entryHeldBy(next, approved);
+  if (entry !== undefined) return { step: entry, gates: "enter", state: to };
+  if (reading.kind !== "matched" || reading.state.name === to) return undefined;
+  const exit = exitHeldBy(reading.state, approved);
+  return exit === undefined
+    ? undefined
+    : { step: exit, gates: "leave", state: reading.state.name };
+}
+
 /**
  * The steps of a task's workflow it may not pass yet, as its reading and
- * its approvals (`approved`) stand now (statiolake/project-items#349): each
+ * its approvals (`approved`) stand now: each
  * state's `approval` not proceeded (entering it), and the `exit_approval`
  * of the state the task is in, not proceeded (leaving it). A step leaving a
  * state the task is not in gates nothing now. Empty: every step proceeded,
@@ -211,28 +240,21 @@ export interface PendingStep {
 export function pendingSteps(
   states: readonly WorkflowState[],
   reading: WorkflowReading,
-  approved: Approved,
+  approved: StepApproval,
 ): readonly PendingStep[] {
   if (reading.kind === "notRead") return [];
   const here = reading.kind === "matched" ? reading.state : undefined;
+  const leaving = here && exitHeldBy(here, approved);
   return [
-    ...(here?.exit_approval !== undefined &&
-    approved(here.exit_approval) !== true
-      ? [
-          {
-            step: here.exit_approval,
-            gates: "leave" as const,
-            state: here.name,
-          },
-        ]
-      : []),
-    ...states.flatMap((state) =>
-      state.approval !== undefined &&
-      state !== here &&
-      approved(state.approval) !== true
-        ? [{ step: state.approval, gates: "enter" as const, state: state.name }]
-        : [],
-    ),
+    ...(here === undefined || leaving === undefined
+      ? []
+      : [{ step: leaving, gates: "leave" as const, state: here.name }]),
+    ...states.flatMap((state) => {
+      const step = state === here ? undefined : entryHeldBy(state, approved);
+      return step === undefined
+        ? []
+        : [{ step, gates: "enter" as const, state: state.name }];
+    }),
   ];
 }
 
@@ -268,7 +290,7 @@ export type WorkflowBreach =
 export function workflowBreach(
   states: readonly WorkflowState[],
   facts: WorkflowFacts,
-  approved: Approved,
+  approved: StepApproval,
   from: string | undefined,
   reading: WorkflowReading = readWorkflow(states, facts, approved),
 ): WorkflowBreach | undefined {
@@ -303,10 +325,9 @@ export function readWorkflow(
   states: readonly WorkflowState[],
   facts: WorkflowFacts,
   /**
-   * Whether a step is approved for the task's current premise
-   * (`approval`); undefined: not known yet (the head not read).
+   * Whether a step is approved (`approval`); undefined: not known yet.
    */
-  approved: Approved = () => false,
+  approved: StepApproval = () => false,
 ): WorkflowReading {
   const found: WorkflowState[] = [];
   for (const state of states) {
@@ -327,8 +348,7 @@ export function readWorkflow(
     found[0] ??
     states.find(
       (one) =>
-        one.when.length === 0 &&
-        (one.approval === undefined || approved(one.approval) === true),
+        one.when.length === 0 && entryHeldBy(one, approved) === undefined,
     );
   if (state !== undefined) return { kind: "matched", state };
   return { kind: "unmatched" };
@@ -338,14 +358,13 @@ export function readWorkflow(
 export function workflowEntries(
   states: readonly WorkflowState[],
   facts: WorkflowFacts,
-  approved: Approved = () => false,
+  approved: StepApproval = () => false,
 ): readonly (WorkflowState & { readonly entry: WorkflowEntry })[] {
   return states.flatMap((state) => {
     const entry = state.entry;
     if (entry === undefined || facts["issue.state"] !== "open") return [];
     // Its entry requires its approval.
-    if (state.approval !== undefined && approved(state.approval) !== true)
-      return [];
+    if (entryHeldBy(state, approved) !== undefined) return [];
     const after: WorkflowFacts = {
       ...facts,
       ...(entry.lane === undefined ? {} : { "issue.lane": entry.lane }),
@@ -367,9 +386,9 @@ export function workflowEntries(
   });
 }
 function matches(
-  condition: Condition,
+  condition: StateCondition,
   facts: WorkflowFacts,
-  approved: Approved,
+  approved: StepApproval,
 ): boolean | undefined {
   if (condition.fact === APPROVED) {
     // Validated: `contains`, naming a step of the workflow.
@@ -391,24 +410,21 @@ function matches(
   return condition.not === true ? !matched : matched;
 }
 
-function table(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/** Parse the workflow tables, reporting an invalid field by its settings path. */
+/** Parse the workflow tables, reporting an invalid field by where in them it is. */
 export function parseProjectWorkflows(
   value: unknown,
   /** `hint`: what to write instead, for a key or fact refused by name. */
-  fail: (path: string, hint?: string) => never,
+  fail: (path: TomlPath, hint?: string) => never,
 ): ProjectWorkflows {
-  if (!table(value)) return fail("");
+  if (!isRecord(value)) return fail([]);
   return Object.fromEntries(
     Object.entries(value).map(([project, entries]) => {
-      if (!Array.isArray(entries) || entries.length === 0) return fail(project);
+      if (!Array.isArray(entries) || entries.length === 0)
+        return fail([project]);
       const names = new Set<string>();
       const states = entries.map((entry: unknown, index): WorkflowState => {
-        const path = `${project}[${String(index)}]`;
-        if (!table(entry)) return fail(path);
+        const path = [project, index];
+        if (!isRecord(entry)) return fail(path);
         for (const key of Object.keys(entry))
           if (
             ![
@@ -425,62 +441,53 @@ export function parseProjectWorkflows(
               "mute",
             ].includes(key)
           )
-            return fail(
-              `${path}.${key}`,
-              key === "requires_review"
-                ? REQUIRES_REVIEW_GONE
-                : key === "done_allowed"
-                  ? DONE_ALLOWED_GONE
-                  : key === "done_confirm"
-                    ? DONE_CONFIRM_GONE
-                    : undefined,
-            );
+            return fail([...path, key], retiredWord("workflow state", key));
         const { name, work, when, instruction } = entry;
         if (typeof name !== "string" || name.trim() === "" || names.has(name))
-          return fail(`${path}.name`);
+          return fail([...path, "name"]);
         names.add(name);
-        if (work === "complete")
-          return fail(`${path}.work`, WORK_COMPLETE_GONE);
+        const workGone = retiredWord("workflow work", String(work));
+        if (workGone !== undefined) return fail([...path, "work"], workGone);
         const done = entry["done"];
         const doneMode = DONE_MODES.find((one) => one === done);
         if (done !== undefined && doneMode === undefined)
           return fail(
-            `${path}.done`,
+            [...path, "done"],
             `${DONE_RULE}。状態「${name}」には ${JSON.stringify(done)} と書かれています`,
           );
         const auto = doneMode === "auto";
         // A done = "auto" state is not worked in: the task closes there.
         if (auto && work !== undefined)
           return fail(
-            `${path}.work`,
+            [...path, "work"],
             `状態「${name}」は done = "auto" です: タスクが入るとすぐ DevHub が閉じるので、そこで作業する者はいません。work を消してください`,
           );
         const workState = WORK_STATES.find((one) => one === work);
-        if (!auto && workState === undefined) return fail(`${path}.work`);
+        if (!auto && workState === undefined) return fail([...path, "work"]);
         if (
           !Array.isArray(when) ||
           (when.length === 0 && index < entries.length - 1)
         )
-          return fail(`${path}.when`);
+          return fail([...path, "when"]);
         // Closing by rule is said by the state's own conditions, never by
         // "whatever else matches": a catch-all would close every task the
         // other states miss.
         if (auto && when.length === 0)
           return fail(
-            `${path}.done`,
+            [...path, "done"],
             `状態「${name}」は done = "auto" で条件がありません: ほかのどの状態にも当てはまらないタスクをすべて閉じてしまいます。作業が終わる条件を when に書いてください (例: { fact = "cards.all_closed", equals = true })`,
           );
         if (instruction !== undefined && typeof instruction !== "string")
-          return fail(`${path}.instruction`);
+          return fail([...path, "instruction"]);
         const entryPoint =
           entry["entry"] === undefined
             ? undefined
-            : readEntry(entry["entry"], `${path}.entry`, fail);
+            : readEntry(entry["entry"], [...path, "entry"], fail);
         // DevHub enters a task into a state to put work back in; entering
         // one that closes it would close the work instead.
         if (entryPoint !== undefined && (when.length === 0 || auto))
           return fail(
-            `${path}.entry`,
+            [...path, "entry"],
             auto
               ? `状態「${name}」は done = "auto" です: タスクを入れると閉じてしまいます。DevHub が入れるのは作業が続く状態だけです`
               : undefined,
@@ -491,17 +498,17 @@ export function parseProjectWorkflows(
           primary !== undefined &&
           (primary !== true || entryPoint === undefined)
         )
-          return fail(`${path}.primary_entry_point`);
+          return fail([...path, "primary_entry_point"]);
         const drop = entry["drop"];
         if (
           drop !== undefined &&
           (drop !== true || entryPoint !== undefined || primary !== undefined)
         )
-          return fail(`${path}.drop`);
+          return fail([...path, "drop"]);
         // Dropped or closed by rule: one state does one.
         if (drop !== undefined && auto)
           return fail(
-            `${path}.done`,
+            [...path, "done"],
             `状態「${name}」は drop = true で done = "auto" です: DevHub がそこでタスクを外しつつ完了として閉じることになります。どちらか一方にしてください`,
           );
         const approval = entry["approval"];
@@ -514,7 +521,7 @@ export function parseProjectWorkflows(
             primary !== undefined ||
             drop !== undefined)
         )
-          return fail(`${path}.approval`);
+          return fail([...path, "approval"]);
         const exitApproval = entry["exit_approval"];
         // Never on a state the task does not stay in: DevHub closes it
         // there (done = "auto") or drops it (drop).
@@ -525,7 +532,7 @@ export function parseProjectWorkflows(
             auto ||
             drop !== undefined)
         )
-          return fail(`${path}.exit_approval`);
+          return fail([...path, "exit_approval"]);
         const mute = entry["mute"];
         if (
           mute !== undefined &&
@@ -533,20 +540,20 @@ export function parseProjectWorkflows(
             mute.length === 0 ||
             new Set(mute).size !== mute.length ||
             !mute.every(
-              (one): one is StandingKind =>
+              (one): one is RowKind =>
                 typeof one === "string" &&
                 (OBSERVED_KINDS as ReadonlySet<string>).has(one),
             ))
         )
           return fail(
-            `${path}.mute`,
+            [...path, "mute"],
             `${MUTE_RULE}; the state 「${name}」 has ${JSON.stringify(mute)}`,
           );
         return {
           name,
           ...(workState === undefined ? {} : { work: workState }),
           when: when.map((condition: unknown, ordinal) =>
-            readCondition(condition, `${path}.when[${String(ordinal)}]`, fail),
+            readCondition(condition, [...path, "when", ordinal], fail),
           ),
           ...(instruction === undefined ? {} : { instruction }),
           ...(entryPoint === undefined ? {} : { entry: entryPoint }),
@@ -557,7 +564,7 @@ export function parseProjectWorkflows(
             ? {}
             : { exit_approval: exitApproval }),
           ...(doneMode === undefined ? {} : { done: doneMode }),
-          ...(mute === undefined ? {} : { mute: mute as StandingKind[] }),
+          ...(mute === undefined ? {} : { mute: mute as RowKind[] }),
         };
       });
       // `approved` names a step of this workflow: some state's approval
@@ -570,7 +577,7 @@ export function parseProjectWorkflows(
             !steps.has(condition.contains ?? "")
           )
             fail(
-              `${project}[${String(index)}].when[${String(ordinal)}].contains`,
+              [project, index, "when", ordinal, "contains"],
               `"${condition.contains ?? ""}" はこのワークフローの工程ではありません: approved には、どれかの状態の approval = "<step>" か exit_approval = "<step>" を書きます`,
             );
         }),
@@ -580,7 +587,7 @@ export function parseProjectWorkflows(
         states.filter((state) => state.primary_entry_point === true).length !==
         1
       )
-        return fail(`${project}.primary_entry_point`);
+        return fail([project, "primary_entry_point"]);
       return [project, states] as const;
     }),
   );
@@ -588,10 +595,10 @@ export function parseProjectWorkflows(
 
 function readEntry(
   value: unknown,
-  path: string,
-  fail: (path: string) => never,
+  path: TomlPath,
+  fail: (path: TomlPath) => never,
 ): WorkflowEntry {
-  if (!table(value)) return fail(path);
+  if (!isRecord(value)) return fail(path);
   const { lane, assign_to_me: assign } = value;
   if (
     Object.keys(value).some((key) => !["lane", "assign_to_me"].includes(key)) ||
@@ -608,22 +615,25 @@ function readEntry(
 
 function readCondition(
   value: unknown,
-  path: string,
-  fail: (path: string, hint?: string) => never,
-): Condition {
-  if (!table(value)) return fail(path);
+  path: TomlPath,
+  fail: (path: TomlPath, hint?: string) => never,
+): StateCondition {
+  if (!isRecord(value)) return fail(path);
   for (const key of Object.keys(value))
     if (!["fact", "equals", "starts_with", "contains", "not"].includes(key))
-      return fail(`${path}.${key}`);
-  if (value["fact"] === "report.accepted")
-    return fail(`${path}.fact`, REPORT_ACCEPTED_GONE);
+      return fail([...path, key]);
   const fact =
     value["fact"] === APPROVED
       ? APPROVED
       : FIELDS.find((one) => one === value["fact"]);
-  if (fact === undefined) return fail(`${path}.fact`);
+  if (fact === undefined)
+    return fail(
+      [...path, "fact"],
+      retiredWord("workflow fact", String(value["fact"])),
+    );
   const { equals, starts_with: startsWith, contains, not } = value;
-  if (not !== undefined && typeof not !== "boolean") return fail(`${path}.not`);
+  if (not !== undefined && typeof not !== "boolean")
+    return fail([...path, "not"]);
   const operators = [equals, startsWith, contains].filter(
     (one) => one !== undefined,
   );

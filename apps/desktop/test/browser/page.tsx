@@ -11,14 +11,14 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { PixelSeam } from "../../src/model/layoutTree";
+import type { PixelSeam } from "../../src/model/layoutPlaces";
 import { PaneSeam } from "../../src/shell/pane/PaneSeam";
 import { PageOverlayApp } from "../../src/pageOverlay/PageOverlayApp";
 import type {
   PageOverlayAct,
   PageOverlayApi,
   PageOverlayWire,
-} from "../../src/ipc/contract";
+} from "../../src/ipc/pageOverlay";
 import { documentModel } from "../../src/shell/model/documentModel";
 import { BrowserPlaces } from "../../src/shell/pageHost/browserPlaces";
 import { shellBridge } from "../../src/shell/window/bridge";
@@ -237,8 +237,9 @@ function Slots() {
 }
 
 /**
- * A tree's seam between a conversation and a page beside it: the
- * conversation's stand-in is selectable text, as a transcript is.
+ * A tree's seam between a conversation and a page beside it, laid where a
+ * drag asks for it, as the tree lays it: the conversation's stand-in is
+ * selectable text, as a transcript is.
  */
 function Seam() {
   const [seam, setSeam] = useState<PixelSeam | null>(null);
@@ -249,16 +250,17 @@ function Seam() {
     };
   }, []);
   if (seam === null) return null;
+  const left = seam.line.x - seam.sizes[0]!;
   return (
     <>
       <div
         id="conversation-stand-in"
         style={{
           position: "absolute",
-          left: seam.split.x,
-          top: seam.split.y,
-          width: seam.line.x - seam.split.x,
-          height: seam.split.height,
+          left,
+          top: seam.line.y,
+          width: seam.sizes[0],
+          height: seam.line.height,
           overflow: "auto",
           background: "#fff",
         }}
@@ -272,10 +274,16 @@ function Seam() {
         <div style={{ pointerEvents: "auto" }}>
           <PaneSeam
             seam={seam}
-            dragging={false}
             least={0}
-            onPreview={(shares) => window.seamMoves?.previews.push(shares[0]!)}
-            onCommit={(shares) => window.seamMoves?.commits.push(shares[0]!)}
+            onPreview={(sizes) => {
+              window.seamMoves?.previews.push(sizes[0]!);
+              setSeam({
+                ...seam,
+                sizes,
+                line: { ...seam.line, x: left + sizes[0]! },
+              });
+            }}
+            onCommit={(sizes) => window.seamMoves?.commits.push(sizes[0]!)}
             onCancel={() => undefined}
             onEqualize={() => undefined}
           />

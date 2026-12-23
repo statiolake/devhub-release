@@ -16,9 +16,11 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import type { LayoutRect } from "../../model/windowLayout";
+import type { LayoutRect } from "../../model/geometry";
+import { leavesBy } from "../components/shell/leavesBy";
+import { useDropped } from "../components/useDropped";
 import { useFloatSlot } from "../window/floats";
-import { Count, Lingers, motionMs } from "../motion";
+import { Lingers, motionMs, useLingeringOne } from "../motion";
 import { hintParts } from "./linkHint";
 import {
   statusHint,
@@ -26,6 +28,14 @@ import {
   watchStatus,
   type StatusItem,
 } from "./registry";
+import {
+  controlOf,
+  isPressable,
+  StatusChoices,
+  StatusGlyph,
+  StatusWords,
+} from "./StatusItemParts";
+import { keptClear } from "../toasts/clearPlaces";
 import "./statusBar.css";
 
 /** The left items from the left edge, the right items towards the right edge. */
@@ -64,11 +74,11 @@ export function fitted(
   return { left, right };
 }
 
-/** Where a card hangs (`StatusBar`): see `placeOf`. */
-interface CardPlace {
+/** Where a card hangs (`StatusBar`): see `cardPlace` and `fittedPlace`. */
+export interface CardPlace {
   readonly id: string;
   readonly edge: "left" | "right";
-  /** From the bar's `edge` to the item's edge on that side. */
+  /** From the bar's `edge` to the card's edge on that side. */
   readonly at: number;
   /** From the card's `edge` to its item's middle: where its tail points. */
   readonly tail: number;
@@ -81,10 +91,11 @@ const FOCUSABLE =
 /**
  * A card hangs from its item's edge on the side of the bar the item is on
  * (an item right of the bar's middle: the card's right edge on the item's
- * right edge, growing leftwards; left of it: the other way), so it never
- * runs off the bar, and its tail points at the item's middle.
+ * right edge, growing leftwards; left of it: the other way), and its tail
+ * points at the item's middle. A card wider than the room on that side
+ * gives way (`fittedPlace`).
  */
-export function placeOf(
+export function cardPlace(
   id: string,
   bar: HTMLElement,
   item: HTMLElement,
@@ -99,6 +110,27 @@ export function placeOf(
     at: Math.max(0, right ? outer.right - own.right : own.left - outer.left),
     tail: own.width / 2,
   };
+}
+
+/**
+ * The place of a card `width` wide that hangs at `place`, inside a bar
+ * `bar` wide between its insets: a card with less room from its item's
+ * edge to the bar's far inset than it is wide moves along the bar, towards
+ * the edge it hangs from, only as far as it must to be whole inside the
+ * bar. Its tail stays over its item's middle. The card is never wider than
+ * the bar between its insets (`.status-bar-card`), so there is always such
+ * a place.
+ */
+export function fittedPlace(
+  place: CardPlace,
+  width: number,
+  bar: number,
+  inset: number,
+): CardPlace {
+  const at = Math.max(inset, Math.min(place.at, bar - inset - width));
+  return at === place.at
+    ? place
+    : { ...place, at, tail: place.tail + (place.at - at) };
 }
 
 export function StatusBar({
@@ -122,23 +154,21 @@ export function StatusBar({
   const barRef = useCallback((own: HTMLDivElement | null) => {
     element.current = own;
     setBar(own);
+    const cleared = keptClear(own);
+    return () => {
+      cleared?.();
+      element.current = null;
+      setBar(null);
+    };
   }, []);
-  const [dropped, setDropped] = useState(0);
   const total = all.left.length + all.right.length;
   const measured = `${String(rect.width)}:${items.map((one) => `${one.id}=${one.text ?? ""}${String(one.count ?? "")}${one.choices?.options.map((option) => option.label).join("/") ?? ""}`).join("|")}`;
-  const last = useRef(measured);
-  if (last.current !== measured) {
-    last.current = measured;
-    if (dropped !== 0) setDropped(0);
-  }
-  useLayoutEffect(() => {
-    const own =
-      element.current?.querySelector(".status-bar-items:not([data-leaving])") ??
-      null;
-    if (own === null) return;
-    if (own.scrollWidth > own.clientWidth && dropped < total - 1)
-      setDropped(dropped + 1);
-  }, [dropped, total, measured]);
+  const dropped = useDropped(
+    () =>
+      element.current?.querySelector(".status-bar-items:not([data-leaving])"),
+    total - 1,
+    measured,
+  );
   const shown = fitted(all, dropped);
   // The page changed: the items it showed stay for their leaving, drawn
   // once more as they were; with motion off they are gone at once.
@@ -158,8 +188,8 @@ export function StatusBar({
     );
   } else drawn.current = { page, shown };
   // The one card open: its item's id, the edge of the bar it hangs from
-  // (its item's side of the bar's middle), how far in its item's edge is,
-  // and where its tail points, from that same edge: the item's middle.
+  // (its item's side of the bar's middle), how far in its edge is, and
+  // where its tail points, from that same edge: the item's middle.
   const [card, setCard] = useState<CardPlace>();
   const open = items.find((one) => one.id === card?.id && one.card);
   const cardElement = useRef<HTMLDivElement>(null);
@@ -197,18 +227,51 @@ export function StatusBar({
       cardElement.current?.contains(active) !== true
     )
       before.current = active;
-    setCard(placeOf(item.id, own, target));
+    setCard(cardPlace(item.id, own, target));
   };
   const openId = open?.id;
   // The keys go into the card as it opens: to its first control, or to the
   // card itself; a page in it takes them as it is drawn.
-  const slot = useFloatSlot(openId === undefined ? null : bar);
+  const drawnCard = useLingeringOne(
+    open === undefined || card === undefined ? undefined : { open, card },
+  );
+  const slot = useFloatSlot(drawnCard === undefined ? null : bar);
   useEffect(() => {
     if (openId === undefined) return;
     const own = cardElement.current;
     if (own === null || own.contains(document.activeElement)) return;
     (own.querySelector<HTMLElement>(FOCUSABLE) ?? own).focus();
   }, [openId, slot]);
+  // The card is placed again by what is drawn: by its own width, known
+  // only once it is drawn (a card wider than the room on its item's side
+  // gives way along the bar), and by where its item is then (the bar
+  // resized, an item changed its width, what the card holds changed). The
+  // place depends on neither the card's place nor its own result, so it
+  // is settled in one more drawing, before anything is seen.
+  useLayoutEffect(() => {
+    const own = element.current;
+    const drawn = cardElement.current;
+    if (card === undefined || own === null || drawn === null) return;
+    const item = [
+      ...own.querySelectorAll<HTMLElement>(
+        ".status-bar-items:not([data-leaving]) [data-item]",
+      ),
+    ].find((one) => one.dataset["item"] === card.id);
+    if (item === undefined) return;
+    const next = fittedPlace(
+      cardPlace(card.id, own, item),
+      drawn.offsetWidth,
+      own.getBoundingClientRect().width,
+      // The bar's inset is its own padding (`.status-bar`).
+      Number.parseFloat(getComputedStyle(own).paddingLeft) || 0,
+    );
+    if (
+      next.edge !== card.edge ||
+      next.at !== card.at ||
+      next.tail !== card.tail
+    )
+      setCard(next);
+  }, [card, slot, open, measured, dropped]);
   // Its item gone (the page changed, the item left): the card goes too.
   const gone = card !== undefined && openId === undefined;
   useEffect(() => {
@@ -254,27 +317,9 @@ export function StatusBar({
     };
   }, [openId]);
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (open !== undefined) close(true);
-      else back();
-      return;
-    }
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    // A card's keys are its own.
-    if (
-      event.target instanceof Element &&
-      event.target.closest(".status-bar-card") !== null
-    )
-      return;
-    const stops = [
-      ...(element.current?.querySelectorAll<HTMLElement>("button") ?? []),
-    ];
-    const at = stops.indexOf(document.activeElement as HTMLElement);
-    const next = stops[at + (event.key === "ArrowLeft" ? -1 : 1)];
-    if (next === undefined) return;
-    event.preventDefault();
-    next.focus();
+    if (!leavesBy(event)) return;
+    if (open !== undefined) close(true);
+    else back();
   };
   return (
     <div
@@ -301,32 +346,32 @@ export function StatusBar({
           event.preventDefault();
       }}
     >
-      {open === undefined || card === undefined || slot === null
+      {drawnCard === undefined || slot === null
         ? null
         : createPortal(
             <div
               ref={cardElement}
               className="status-bar-card"
               role="dialog"
-              aria-label={open.tooltip}
+              aria-label={drawnCard.item.open.tooltip}
               tabIndex={-1}
-              data-edge={card.edge}
+              data-leaving={drawnCard.leaving ? "" : undefined}
+              inert={drawnCard.leaving}
+              data-edge={drawnCard.item.card.edge}
               style={
                 {
-                  [card.edge]: `${String(card.at)}px`,
-                  "--status-card-tail": `${String(card.tail)}px`,
+                  [drawnCard.item.card.edge]:
+                    `${String(drawnCard.item.card.at)}px`,
+                  "--status-card-tail": `${String(drawnCard.item.card.tail)}px`,
                 } as CSSProperties
               }
               // Escape is the card's before anything in it hears it, a page's
               // keys included: it closes the card, and the keys go back.
               onKeyDownCapture={(event) => {
-                if (event.key !== "Escape") return;
-                event.preventDefault();
-                event.stopPropagation();
-                close(true);
+                if (leavesBy(event)) close(true);
               }}
             >
-              {open.card}
+              {drawnCard.item.open.card}
             </div>,
             slot,
           )}
@@ -447,81 +492,46 @@ function Item({
     );
   }
   if (item.choices !== undefined) {
-    const { options, chosen, choose } = item.choices;
     const set = (
-      <span
-        className="status-bar-item status-bar-choices mac-segmented"
-        role="radiogroup"
-        title={item.tooltip}
-        aria-label={item.tooltip}
-        data-item={item.id}
-      >
-        {options.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            tabIndex={-1}
-            className="mac-button"
-            data-size="small"
-            role="radio"
-            aria-checked={option.id === chosen}
-            title={option.tooltip}
-            data-choice={option.id}
-            onClick={() => {
-              if (option.id !== chosen) choose(option.id);
-            }}
-          >
-            {option.label}
-          </button>
-        ))}
-      </span>
+      <StatusChoices
+        choices={item.choices}
+        tooltip={item.tooltip}
+        className="status-bar-item status-bar-choices"
+        inBar
+        id={item.id}
+      />
     );
     if (item.icon === undefined) return set;
     // Named by its glyph where a page shows more than one set.
     return (
       <span className="status-bar-item status-bar-set">
-        <span className="status-bar-icon" aria-hidden="true">
-          {item.icon}
-        </span>
+        <StatusGlyph item={item} place="status-bar" />
         {set}
       </span>
     );
   }
-  const body = (
-    <>
-      {item.icon === undefined ? null : (
-        <span className="status-bar-icon" aria-hidden="true">
-          {item.icon}
-        </span>
-      )}
-      {item.text === undefined ? null : <span>{item.text}</span>}
-      {item.count === undefined ? null : (
-        <Count className="status-bar-count" text={String(item.count)} />
-      )}
-    </>
-  );
-  const pressable =
-    item.press !== undefined ||
-    item.on !== undefined ||
-    item.card !== undefined;
+  const body = <StatusWords item={item} place="status-bar" />;
   const common = {
-    className: pressable ? "mac-hit status-bar-item" : "status-bar-item",
     title: item.tooltip,
     "aria-label": item.tooltip,
     "data-item": item.id,
     "data-tone": item.tone,
     "data-mode": item.mode === true ? "" : undefined,
   } as const;
-  if (!pressable) return <span {...common}>{body}</span>;
+  if (!isPressable(item))
+    return (
+      <span className="status-bar-item" {...common}>
+        {body}
+      </span>
+    );
   return (
     <button
       type="button"
+      className="mac-hit status-bar-item"
       tabIndex={-1}
       {...common}
-      {...(item.on === undefined
-        ? {}
-        : { role: "switch", "aria-checked": item.on })}
-      {...(item.card === undefined ? {} : { "aria-expanded": open })}
+      {...controlOf(item, open)}
+      aria-haspopup={item.card === undefined ? undefined : "dialog"}
       onClick={(event) => {
         pressed(item, event.currentTarget);
       }}

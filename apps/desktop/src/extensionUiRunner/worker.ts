@@ -1,11 +1,11 @@
 /**
- * A `ui` part's Worker (`docs/editor-extensions.md`, "Hosts and the one
+ * A `ui` part's Worker (`docs/extensions.md`, "Hosts and the one
  * RPC"): no Node, no network, its one way out the runner page's relay of its
  * port to the broker. It answers the broker as a part's process does
  * (`extensionHost/parts/runner.ts`): `part/activate` with the context
  * (`context.ts`, the same module), another part's `part/call`, a
  * subscription's `part/event`, and `part/stop` (`deactivate`, then the
- * page ends it).
+ * page ends it, as it does when `deactivate` takes too long).
  *
  * `@devhub/api` and `std/exec`, `std/log` and `std/pages` are provided here,
  * bundled with this file: the std a part runs with is the DevHub it runs
@@ -13,6 +13,8 @@
  * it is refused by name.
  */
 
+import { failureText } from "../model/failure.js";
+import type { JsonValue } from "../model/jsonValue.js";
 import type { PartModule } from "../../../../packages/extension-api/devhub.js";
 import * as stdExec from "../../../../packages/extension-api/std/exec/index.js";
 import * as stdLog from "../../../../packages/extension-api/std/log/index.js";
@@ -23,8 +25,8 @@ import {
   PROVIDED_REGISTRY,
   providedSource,
 } from "../extensionHost/parts/provided.js";
-import type { PartInit } from "../ipc/extensionBroker.js";
-import { RpcPeer, type JsonValue } from "../ipc/extensionHost.js";
+import { type PartInit, PART_CALL_TIMEOUT_MS } from "../ipc/extensionBroker.js";
+import { RpcPeer } from "../ipc/extensionHost.js";
 import {
   PART_REQUIRE,
   partRequire,
@@ -41,9 +43,6 @@ export const UI_PROVIDED_MODULES: Readonly<Record<string, object>> = {
   "@devhub/api/std/pages": stdPages,
 };
 
-/** The part's calls wait as long as a process part's (`processes.ts`). */
-const PART_CALL_TIMEOUT_MS = 60_000;
-
 /** The Worker's global, as this file uses it (no WebWorker types here). */
 interface WorkerScope {
   postMessage(message: FromWorker): void;
@@ -58,12 +57,6 @@ interface WorkerScope {
 }
 
 const scope = globalThis as unknown as WorkerScope;
-
-function text(failure: unknown): string {
-  return failure instanceof Error
-    ? `${failure.name}: ${failure.message}`
-    : String(failure);
-}
 
 function blobUrl(source: string): string {
   return URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -97,7 +90,7 @@ async function loadPart(start: UiPartStart): Promise<Partial<PartModule>> {
     >;
   } catch (failure: unknown) {
     throw new Error(
-      `${start.main} could not be loaded (a ui part is one bundled file with only @devhub/api external): ${text(failure)}`,
+      `${start.main} could not be loaded (a ui part is one bundled file with only @devhub/api external): ${failureText(failure)}`,
     );
   }
   return (
@@ -208,7 +201,7 @@ function run(start: UiPartStart, first: readonly ToWorker[]): void {
 scope.addEventListener("unhandledrejection", ({ reason }) => {
   scope.postMessage({
     kind: "failed",
-    reason: `a promise was rejected and not handled: ${text(reason)}`,
+    reason: `a promise was rejected and not handled: ${failureText(reason)}`,
   });
 });
 

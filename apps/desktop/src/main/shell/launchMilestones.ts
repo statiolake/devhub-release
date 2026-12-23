@@ -3,7 +3,7 @@
  * layout tmux sent its new client: what the person waits for after the
  * window. Work that is on nobody's way but would compete
  * with it — the pages nothing on screen needs yet (`ShellWindow.openPage`),
- * the startup sweep (`AppController.startRuntimes`) — waits for it, or for
+ * the startup sweep (`AppController.sweepOnceDrawn`) — waits for it, or for
  * `waitMs` at most, so a launch with no terminal to show is not held up.
  */
 

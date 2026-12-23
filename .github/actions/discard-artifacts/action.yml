@@ -1,0 +1,23 @@
+name: Discard the run's artifacts
+description: >-
+  Deletes every artifact of the run it is part of. A workflow's jobs hand each
+  other files as artifacts, and nothing reads them once the last of those jobs
+  is done; kept, the app alone is over 500 MB a run. The job needs
+  `permissions: actions: write`.
+
+runs:
+  using: composite
+  steps:
+    - name: Delete them
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+          --jq '.artifacts[] | "\(.id) \(.name)"')"
+        while read -r id name; do
+          [ -n "$id" ] || continue
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          echo "deleted $name"
+        done <<< "$artifacts"

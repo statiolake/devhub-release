@@ -1,71 +1,79 @@
 /**
  * The revision-numbered application model and its immutable projection.
  *
- * A port of `crates/devhub-app-core/src/snapshot.rs`. `AppModel` owns the
- * Workspaces, their Agents, the selection and the sidebar; `snapshot()` is the
- * only way anything else reads them. Every mutation that changes anything bumps
- * the revision, which is what lets the App Shell drop a projection it has
- * already seen.
+ * `AppModel` owns the Workspaces, their Agents, the selection and the sidebar;
+ * `snapshot()` is the only way anything else reads them. Every mutation that
+ * changes anything bumps the revision, which is what lets the App Shell drop a
+ * projection it has already seen.
  */
 
-import {
-  focus as focusPane,
-  leaves,
-  lockedAt,
-  lockedPair,
-  putInNewTab,
-  remove as removePlace,
-  paneIdsOf,
-  pageOf,
-  pageTouchKey,
-  withoutLocked,
-  type PageKind,
-  type WorkspaceLayout,
-} from "./layoutTree.js";
-import { mintPageId } from "./paneCommands.js";
-import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
+import type { SessionId, AgentId, WorkspaceId } from "./ids.js";
 import {
   Agent,
-  AgentProfile,
-  type AgentPresentation,
-  AVAILABLE,
-  DomainError,
-  DomainErrorCode,
-  isWorkspaceAvailable,
-  locationKey,
-  locationLabel,
-  rootBasename,
-  rootParentComponents,
-  sameContext,
-  Workspace,
-  type AgentControlState,
-  type AgentFailure,
-  type AgentLimitStop,
-  type AgentStop,
-  type AgentId,
-  type AgentInjection,
-  type AgentProfileId,
   type AgentReconciliation,
   type AgentRestoreRecord,
-  type AgentStatus,
-  type CloseStep,
-  type ContainerAttachment,
-  type WorkspaceClose,
-  type CloseInspection,
-  type DiagnosticCode,
-  type DisplayPath,
-  type NavigationContext,
-  type RepositoryId,
-  type Repository,
-  type RuntimeHealth,
-  type SurfaceLayout,
-  type UnreadReason,
-  type WorkspaceId,
+  type AgentSpot,
+} from "./agent.js";
+import { AgentProfile } from "./agentProfile.js";
+import { DomainError, DomainErrorCode } from "./domainError.js";
+import {
+  isWorkspaceAvailable,
+  Workspace,
+  type WorktreeStep,
+} from "./workspace.js";
+import {
+  locationKey,
+  locationLabel,
+  rootParentComponents,
   type WorkspaceLocation,
-  type WorkspaceRoot,
-  type WorkspaceState,
-  AGENT_PRESENTATIONS,
-} from "./domain.js";
+} from "./location.js";
+import { sameContext, type NavigationContext } from "./navigationContext.js";
+import {
+  type AgentAsk,
+  type AgentLaunchStep,
+  PLAIN_ASK,
+} from "./agentLaunch.js";
+import type { AgentFailure } from "./agentFailure.js";
+import {
+  type AgentStatus,
+  agentAtWork,
+  agentAwaitsPerson,
+  agentTurnEnded,
+} from "./agentStatus.js";
+import type { ContainerAttachment } from "./container.js";
+import { type CloseFailure, type DiagnosticCode, isClosing } from "./close.js";
+import type { AgentRoundReading } from "./agentReading.js";
+import type { PageId } from "./pageId.js";
+import {
+  focus as focusPane,
+  laidAt,
+  lockedAt,
+  type PanePlace,
+} from "./layoutTree.js";
+import {
+  agentPaneId,
+  type AgentSeat,
+  type LockedTab,
+  seated,
+} from "./agentSeats.js";
+import {
+  paneHolding,
+  allPanes,
+  paneIdsOf,
+  tabIndexOf as indexOfTab,
+  type WorkspaceLayout,
+} from "./layoutShape.js";
+import {
+  pageHeld,
+  pageTouchKey,
+  type PageKind,
+  type PageLook,
+  type PageRef,
+} from "./pageKinds.js";
+import { NO_META, type AgentMeta } from "./agentMeta.js";
+import { turnReadable } from "./turns.js";
+import { isOwnSession, PARENT_KEY } from "./ownSessions.js";
+import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
 import {
   copySpot,
   isSmartButtonsSpot,
@@ -79,23 +87,21 @@ import {
   nextTerminalZoomPercent,
   type TerminalZoomDirection,
 } from "./terminalZoom.js";
-import { ORCHESTRATOR_NAME, SCRATCH_NAME } from "../ipc/windowTitles.js";
-import {
-  promptCacheWrittenAt,
-  type PermissionAsk,
-  type PromptCache,
-  type TurnOutcome,
-  type QuestionAsk,
-  type SessionRuns,
-} from "./conversation.js";
+import { ORCHESTRATOR_NAME, SCRATCH_NAME } from "./windowTitles.js";
+import { isSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "./sidebarWidth.js";
 import type {
   TerminalActivity,
   WorkspaceTerminalObservation,
 } from "./terminalActivity.js";
-import { tabOrder, tabPosition } from "../ipc/appShell.js";
 import {
-  NavigationHistory,
+  landingTab,
+  selectedWorkspace,
+  tabOrder,
+  type TabOf,
+} from "./sidebarOrder.js";
+import {
   type NavigationDirection,
+  NavigationHistory,
 } from "./navigationHistory.js";
 import {
   GRAPH_VIEW,
@@ -105,11 +111,7 @@ import {
   samePage,
   type OrchestratorView,
 } from "./orchestratorView.js";
-
-export const APP_SNAPSHOT_SCHEMA_VERSION = 1;
-export const SIDEBAR_MIN_WIDTH = 200;
-export const SIDEBAR_MAX_WIDTH = 400;
-export const SIDEBAR_DEFAULT_WIDTH = 248;
+import { baseName } from "./pathNames.js";
 
 function fail(code: DomainErrorCode): never {
   throw new DomainError(code);
@@ -137,82 +139,90 @@ export interface SidebarSnapshot {
   readonly collapsed: boolean;
 }
 
-export interface AgentSnapshot {
-  readonly id: AgentId;
-  readonly workspaceId: WorkspaceId;
-  readonly profile: AgentProfile;
-  /** How it was launched to be shown. See `AgentPresentation`. */
-  readonly presentation: AgentPresentation;
-  readonly profileId: AgentProfileId;
-  readonly profileKind: AgentProfile["kind"];
-  readonly profileDisplayName: string;
-  readonly displayName: string;
+/** What a snapshot takes of an Agent (`Agent`), and of the last round's reading of it. */
+const SHOWN_OF_AGENT = [
+  "id",
+  "workspaceId",
+  "profile",
+  "presentation",
+  "name",
+  "named",
+  "meta",
+  "managed",
+  "ordinal",
+  "status",
+  "close",
+  "unread",
+  "automaticActions",
+  "failure",
+  "launch",
+  "ask",
+  "draftEnds",
+] as const satisfies readonly (keyof Agent)[];
+const SHOWN_OF_READING = [
+  "activity",
+  "promptCache",
+  "asleep",
+  "lastTurn",
+  "standing",
+  "loop",
+  "goal",
+  "undelivered",
+] as const satisfies readonly (keyof AgentRoundReading)[];
+
+/**
+ * An Agent as it was when the snapshot was taken: read to be drawn, sent or
+ * saved, and never changed. What is decided about an Agent asks the `Agent`.
+ */
+export interface AgentSnapshot
+  extends Readonly<Pick<Agent, (typeof SHOWN_OF_AGENT)[number]>>,
+    Pick<AgentRoundReading, (typeof SHOWN_OF_READING)[number]> {
   /**
-   * Whether a person gave it `displayName`, rather than DevHub. A name somebody
-   * gave an Agent is what tells it apart, so it leads its row; a label DevHub
-   * made up does not. See `Agent.named`.
+   * The Agent whose conversation this one is shown in (`AppModel.parentOf`):
+   * absent, an Agent of its own.
    */
-  readonly named: boolean;
-  /** Its own key/value pairs (`agentMeta.ts`). */
-  readonly meta: Readonly<Record<string, string>>;
-  /** Under the orchestrator's management (`Agent.managed`). */
-  readonly managed: boolean;
-  readonly ordinal: number;
-  readonly status: AgentStatus;
-  readonly runtimeHealth: RuntimeHealth;
-  readonly controlState: AgentControlState;
-  /**
-   * Why this Agent is owed a look, or nothing if it has been read.
-   *
-   * The reason is the status it went into while nobody was watching, so the
-   * Sidebar's dot can be drawn in that status's own colour.
-   */
-  readonly unread: UnreadReason | undefined;
-  /** What the Agent says it is doing, or nothing if it has not said. */
-  readonly activity: string | undefined;
-  /** Its prompt cache, for a GUI Claude Agent that has reported one. */
-  readonly promptCache: PromptCache | undefined;
-  /** The turn running is upkeep, not work (`isMaintenanceTurn`). */
-  readonly maintenance?: boolean;
-  /** The turn running answers the group chat (`isGroupTurn`). */
-  readonly groupTurn?: true;
-  /** Its idle CLI is stopped (`ConversationReading.asleep`); GUI only. */
-  readonly asleep?: true;
-  /** Which context a message sent now lands in (`contextKey`); GUI only. */
-  readonly contextKey?: string;
-  readonly injection: AgentInjection;
-  /** The actions ticked as automatic for it. */
-  readonly automaticActions: readonly string[];
-  /** The refusal this Agent's pane is still showing, or nothing. */
-  readonly failure: AgentFailure | undefined;
+  readonly parent?: AgentId;
 }
 
-export interface WorkspaceSnapshot {
-  readonly id: WorkspaceId;
+/** `keys` of `of`, those it has: what a reading leaves out stays left out. */
+function said<T extends object, K extends keyof T>(
+  of: T,
+  keys: readonly K[],
+): Pick<T, K> {
+  const out: Partial<Pick<T, K>> = {};
+  for (const key of keys) if (key in of) out[key] = of[key];
+  return out as Pick<T, K>;
+}
+
+/** What a snapshot takes of a Workspace (`Workspace`). */
+const SHOWN_OF_WORKSPACE = [
+  "id",
+  "location",
+  "root",
+  "key",
+  "state",
+  "ask",
+  "close",
+  "canCreateAgent",
+  "managed",
+  "pinned",
+  "container",
+] as const satisfies readonly (keyof Workspace)[];
+
+/**
+ * A Workspace as it was when the snapshot was taken: read to be drawn, sent
+ * or saved, and never changed. What is decided about one asks the
+ * `Workspace`.
+ */
+export interface WorkspaceSnapshot
+  extends Readonly<Pick<Workspace, (typeof SHOWN_OF_WORKSPACE)[number]>> {
+  /** What it is called beside the others (`AppModel.labels`). */
   readonly label: string;
-  /** Where the folder is, machine included. See `WorkspaceLocation`. */
-  readonly location: WorkspaceLocation;
-  /** The folder's path, whichever machine it is on. `location.path`. */
-  readonly root: WorkspaceRoot;
-  readonly selectedPath: DisplayPath;
-  /** What makes this Workspace this one. See `locationKey`. */
-  readonly key: string;
-  readonly repositoryId: RepositoryId | undefined;
-  readonly state: WorkspaceState;
-  /** What its close has to say. See `WorkspaceClose`. */
-  readonly close: WorkspaceClose;
   readonly agents: readonly AgentSnapshot[];
-  readonly canCreateAgent: boolean;
   /** The Agent last selected here, if it is still running. */
   readonly lastAgentId: AgentId | undefined;
   /** What its own terminals are doing. See `terminalActivity.ts`. */
   readonly terminals: TerminalActivity;
-  /** Whether the orchestrator manages it. See `Workspace.managed`. */
-  readonly managed: boolean;
-  /** Whether the person opened it. See `Workspace.pinned`. */
-  readonly pinned: boolean;
-  /** The container attached as its toolchain. See `Workspace.container`. */
-  readonly container?: ContainerAttachment;
   /** Its terminal's layout (`layoutTree.ts`); absent while it has none. */
   readonly terminalLayout?: WorkspaceLayout;
   /**
@@ -227,6 +237,8 @@ export interface WorkspaceSnapshot {
    * main's, from the PTY server, for every pane whether drawn or not.
    */
   readonly terminalLabels: Readonly<Record<string, string>>;
+  /** Of its panes' pages, those drawn as other than their kind (the file tree), by id. */
+  readonly pageLooks: Readonly<Record<string, PageLook>>;
   /** The pages its Agents are acting on in their turns. See `AppModel.touchPage`. */
   readonly touches: PageTouches;
 }
@@ -247,25 +259,7 @@ export interface WorkspaceSnapshot {
  */
 export type PageTouches = Readonly<Record<string, AgentId>>;
 
-/**
- * Whether the app has an editor host to draw against.
- *
- * In the Tauri app this tracked a VS Code Server that had to be started and
- * could refuse to. The workbench is a native view here, so `ready` is the
- * normal state — the type is kept because the App Shell renders all three and
- * a future host failure has to have somewhere to land.
- */
-export type EditorHostState =
-  | { readonly kind: "starting" }
-  | { readonly kind: "ready" }
-  | {
-      readonly kind: "failed";
-      readonly summary: string;
-      readonly detail?: string;
-    };
-
 export interface AppSnapshot {
-  readonly schemaVersion: number;
   readonly revision: number;
   readonly selection: NavigationSelection;
   /**
@@ -285,8 +279,8 @@ export interface AppSnapshot {
    * Orchestrator row, and its other Agents are drawn under it.
    */
   readonly orchestratorWorkspaceId: WorkspaceId | undefined;
-  /** What the content area holds for that selection. */
-  readonly layout: SurfaceLayout;
+  /** The Workspace the content area holds for that selection. See `AppModel.showing`. */
+  readonly showing: WorkspaceId | undefined;
   readonly workspaces: readonly WorkspaceSnapshot[];
   readonly sidebar: SidebarSnapshot;
   /**
@@ -312,11 +306,10 @@ export interface AppSnapshot {
    */
   readonly terminalZoomPercent: number;
   /**
-   * Where each presentation's Smart Buttons were dragged to, if anywhere. See
+   * Where the GUI Agents' Smart Buttons were dragged to, if anywhere. See
    * `model/smartButtons.ts`.
    */
   readonly smartButtons: SmartButtonsPlacement;
-  readonly editorHost: EditorHostState;
   /**
    * Whether Back and Forward would go anywhere — what the title bar's arrows
    * are enabled by. See `model/navigationHistory.ts`.
@@ -331,13 +324,19 @@ export interface AppSnapshot {
    */
   readonly historyEntry?: number;
   /**
-   * The Orchestrator pane as the model has it. `seq` moves only when the
-   * model moved it (Back, Forward, a link), never for the pane's own word.
+   * Where the person was before the place on screen, each once, the latest
+   * first (`NavigationHistory.latestFirst`): the order Go to lists it in. A
+   * tab in which an Agent had the keyboard is that Agent, however the
+   * Workspace was come to.
+   */
+  readonly visited: readonly NavigationContext[];
+  /**
+   * What the Orchestrator pane shows, and which way it came to it (Back,
+   * Forward, or opened).
    */
   readonly orchestratorView: {
     readonly view: OrchestratorView;
-    readonly seq: number;
-    readonly arrived: "back" | "forward" | "open";
+    readonly arrived: NavigationDirection | "open";
   };
 }
 
@@ -356,8 +355,8 @@ export interface AppSnapshot {
  */
 export interface NavigationPlace {
   readonly selection: NavigationSelection;
-  readonly pane?: string;
-  readonly tab?: readonly string[];
+  readonly pane?: PageId;
+  readonly tab?: readonly PageId[];
   readonly view?: OrchestratorView;
 }
 
@@ -367,19 +366,8 @@ export interface WorkspaceCloseRollback {
   readonly index: number;
   readonly selectionBefore: NavigationSelection;
   readonly selectionAfter: NavigationSelection;
-}
-
-function sameEditorHost(
-  left: EditorHostState,
-  right: EditorHostState,
-): boolean {
-  if (left.kind !== right.kind) {
-    return false;
-  }
-  if (left.kind === "failed" && right.kind === "failed") {
-    return left.summary === right.summary && left.detail === right.detail;
-  }
-  return true;
+  /** What was held for it beside it (`besideWorkspaces`), in that order. */
+  readonly beside: readonly unknown[];
 }
 
 /**
@@ -413,90 +401,29 @@ export function wantsAttention(
   previous: AgentStatus,
   next: AgentStatus,
 ): boolean {
-  return MOVING.has(previous) && YOUR_TURN.has(next);
-}
-
-/** Statuses in which an Agent gets somewhere without the person. */
-const MOVING: ReadonlySet<AgentStatus> = new Set(["working", "background"]);
-
-/** Statuses in which nothing moves until the person acts. */
-const YOUR_TURN: ReadonlySet<AgentStatus> = new Set([
-  "idle",
-  "waiting",
-  "error",
-]);
-
-/** One Agent as `AppModel.agentRoster` reads it. */
-export interface RosterAgent {
-  readonly id: AgentId;
-  /** Its label among its Workspace's agents (the snapshot's). */
-  readonly name: string;
-  /** Its own name (`Agent.displayName`), as a task's record keeps it. */
-  readonly displayName: string;
-  readonly named: boolean;
-  readonly profile: Agent["profile"];
-  readonly workspaceId: WorkspaceId;
-  readonly workspaceLabel: string;
-  /** Its Workspace's folder, machine included. */
-  readonly location: WorkspaceLocation;
-  readonly status: AgentStatus;
-  readonly stopping: boolean;
-  readonly presentation: AgentPresentation;
-  /** Under the orchestrator's management. */
-  readonly managed: boolean;
-  /** Its profile's CLI. */
-  readonly kind: string;
-  /** Messages waiting to be typed into it. */
-  readonly queued: number;
-  /** Its conversation's `written`, read with its status (`AgentInjection.written`); GUI only. */
-  readonly written?: number;
-  /** Since when DevHub's words have waited for it (`AgentInjection.silentSince`). */
-  readonly silentSince?: number;
-  /** DevHub's words written to it and not yet taken (`AgentInjection.inFlight`). */
-  readonly inFlight?: true;
-  /**
-   * When a response of its main conversation last wrote or read its prompt
-   * cache (`promptCacheWrittenAt`); absent while none has (a CLI that
-   * reports no cache never does).
-   */
-  readonly cacheWrittenAt?: number;
-  readonly maintenance: boolean;
-  readonly contextKey?: string;
-  /** The model and effort its session runs on (`sessionRuns`); GUI only. */
-  readonly runs?: SessionRuns;
-  /** The permission prompt it waits on (`permissionAsk`); GUI only. */
-  readonly permission?: PermissionAsk;
-  /** The question it asks through its CLI's question tool; GUI only. */
-  readonly question?: QuestionAsk;
-  /** The usage limit its conversation stands stopped at; GUI only. */
-  readonly limitStop?: AgentLimitStop;
-  /** The failure its conversation stands stopped by (`AgentStop`); GUI only. */
-  readonly stop?: AgentStop;
-  /** How its conversation's last turn ended (`lastTurnOutcome`); GUI only. */
-  readonly lastTurn?: TurnOutcome;
+  return agentAtWork(previous) && agentAwaitsPerson(next);
 }
 
 /** No terminal on screen (`AppModel.terminalsOnScreen`). */
 const NO_LABELS: Readonly<Record<string, string>> = Object.freeze({});
+const NO_LOOKS: Readonly<Record<string, PageLook>> = Object.freeze({});
+
+/** Whether `before` holds what `now` does. */
+function holds(
+  before: Readonly<Record<string, string>>,
+  now: ReadonlyMap<string, string>,
+): boolean {
+  const keys = Object.keys(before);
+  return (
+    keys.length === now.size && keys.every((id) => now.get(id) === before[id])
+  );
+}
 const NO_TOUCHES: PageTouches = Object.freeze({});
 
-/**
- * The statuses an Agent's turn ends in: the prompt is the person's again
- * (`idle`), its turn is over with work of its own still going
- * (`background`), or it failed. `waiting` is inside a turn: it asked the
- * person and goes on with the answer.
- */
-const TURN_ENDS: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
-  "idle",
-  "background",
-  "error",
-]);
 const NOTHING_ON_SCREEN: ReadonlySet<string> = new Set();
 
 export class AppModel {
   private readonly workspaceList: Workspace[] = [];
-  private readonly repositoryMap = new Map<RepositoryId, Repository>();
-  private readonly nextAgentOrdinals = new Map<string, number>();
   /**
    * Which Workspace is Scratch. See `AppSnapshot.scratchWorkspaceId`.
    *
@@ -544,16 +471,16 @@ export class AppModel {
    */
   private windowFocusedValue = true;
   /**
-   * The Agent last selected in each workspace, by workspace id.
+   * The Agent the person was last in, in each workspace, by workspace id.
    *
    * What `toggle_workspace_agent` (`Cmd+Q Cmd+J`) comes back to. It is per
    * workspace because that is the question being asked — "the Agent I was in,
    * *here*" — and one global "last Agent" would send the chord to another
    * folder the first time you changed workspace.
    *
-   * Recorded by `selectContext` and by nothing else, so an Agent the model
-   * selected on its own (the successor to one that exited) does not become
-   * somewhere you asked to be. An entry whose Agent has gone is dropped when it
+   * Recorded wherever an Agent gets the keys: arriving at it (`arriveAt`),
+   * its pane given them (`followFocusedPlace`), a new one opened. An entry
+   * whose Agent has gone is dropped when it
    * is read, not when it exits: the exit path has enough rules already, and a
    * stale id answers the only question anybody asks of it — "is it still
    * there?" — perfectly well.
@@ -587,6 +514,7 @@ export class AppModel {
    * the `--root` of an orchestrator being started), canonical, on this Mac:
    * the open Workspace there is the Orchestrator row's while no orchestrator
    * agent says otherwise. Main tells the model; it is never persisted.
+   * Undefined: main has not said it yet, at a start.
    */
   private orchestratorRootValue: string | undefined;
   /**
@@ -596,25 +524,49 @@ export class AppModel {
    */
   private keepAwakeValue = false;
   /**
-   * Each Workspace's terminal layout (`layoutTree.ts`): its tabs and the
-   * panes in them. Absent: it has no terminal yet, or its last pane closed.
+   * Each Workspace's layout as it was last arranged (`layoutTree.ts`): its
+   * tabs and the panes in them. Absent: nothing was laid out in it yet, or
+   * its last pane closed. Written by `arrange` alone and read by
+   * `terminalLayout`, which has every Agent where it is now.
    */
-  private readonly terminalLayoutsValue = new Map<
-    WorkspaceId,
-    WorkspaceLayout
+  private readonly arranged = new Map<WorkspaceId, WorkspaceLayout>();
+  /** What `terminalLayout` last answered, and of what. */
+  private readonly seatedLayouts = new WeakMap<
+    Workspace,
+    {
+      readonly of: WorkspaceLayout | undefined;
+      readonly seats: string;
+      readonly layout: WorkspaceLayout | undefined;
+    }
   >();
   /** Why a Workspace's terminal is gone, while it has none (`terminalEnded`). */
   private readonly terminalEndedValue = new Map<WorkspaceId, string>();
   /** The pages Agents act on in their turns (`touches`), not persisted. */
   private readonly touchesValue = new Map<WorkspaceId, PageTouches>();
-  /** What each terminal pane is called (`terminalLabels`), not persisted. */
+  /** What each pane but an Agent's is called (`paneLabelsIn`), not persisted. */
   private readonly terminalLabelsValue = new Map<
     WorkspaceId,
     Readonly<Record<string, string>>
   >();
+  /** What the pages drawn as other than their kind are drawn as, not persisted. */
+  private readonly pageLooksValue = new Map<
+    WorkspaceId,
+    Readonly<Record<string, PageLook>>
+  >();
+  /**
+   * What is held for a Workspace under its id and goes when it closes: its
+   * terminals' layout and what is said of them. A close taken back brings
+   * all of it back.
+   */
+  private readonly besideWorkspaces: readonly Map<WorkspaceId, unknown>[] = [
+    this.arranged,
+    this.terminalEndedValue,
+    this.terminalLabelsValue,
+    this.pageLooksValue,
+    this.touchesValue,
+  ];
   private terminalZoomPercentValue = TERMINAL_ZOOM_NONE;
   private smartButtonsValue: SmartButtonsPlacement = {};
-  private editorHost: EditorHostState = { kind: "starting" };
   private revision = 0;
   /**
    * The places this window has shown *and the person did something in*, for
@@ -636,8 +588,7 @@ export class AppModel {
    * back to it, as the pane's own memory does.
    */
   private orchestratorViewValue: OrchestratorView = GRAPH_VIEW;
-  private orchestratorViewSeq = 0;
-  private orchestratorViewArrived: "back" | "forward" | "open" = "open";
+  private orchestratorViewArrived: NavigationDirection | "open" = "open";
   /** Whether a view still names something (an escalation still on the board). */
   private orchestratorViewExists: (view: OrchestratorView) => boolean = () =>
     true;
@@ -645,6 +596,7 @@ export class AppModel {
   constructor(scratch: Workspace) {
     this.workspaceList.push(scratch);
     this.scratchId = scratch.id;
+    this.managedWithItsAgents(scratch);
     this.selectionValue = {
       context: { kind: "workspace", workspaceId: scratch.id },
     };
@@ -695,7 +647,7 @@ export class AppModel {
   }
 
   /** Main's answer to where the orchestrator's folder is (undefined: none). */
-  setOrchestratorRoot(root: string | undefined): void {
+  setOrchestratorRoot(root: string): void {
     if (root === this.orchestratorRootValue) return;
     this.orchestratorRootValue = root;
     this.bumpRevision();
@@ -706,16 +658,8 @@ export class AppModel {
     if (id !== undefined && this.agent(id) === undefined)
       fail(DomainErrorCode.UnknownAgent);
     if (id === this.orchestratorAgentValue) return;
-    const before = this.orchestratorAgentValue;
     this.orchestratorAgentValue = id;
-    // Shown on its own row, the orchestrator agent has no place in a tree;
-    // the one it was before is taken in by its Workspace's.
-    if (id !== undefined) this.unplaceAgent(id);
-    // The locked tab first: the leader's pane no longer shows the one
-    // released, so its Workspace's tree takes it in as a pane of its own.
-    this.keepOrchestratorTab();
-    const was = before === undefined ? undefined : this.agent(before);
-    if (was !== undefined) this.placeAgent(was.workspaceId, was.id, false);
+    this.followShown();
     this.readVisibleAgent();
     this.bumpRevision();
   }
@@ -741,24 +685,24 @@ export class AppModel {
     }
     const id = existing?.id ?? day.id;
     if (id === this.scratchId) return false;
-    // Yesterday's Scratch stays in the Sidebar as an ordinary row.
-    this.workspaceList
-      .find((one) => one.id === this.scratchId)
-      ?.setPinned(true);
+    const before = this.workspace(this.scratchId);
     this.scratchId = id;
+    // Yesterday's Scratch stays in the Sidebar as an ordinary row.
+    before?.setPinned(true);
+    for (const one of [before, this.workspace(id)])
+      if (one !== undefined) this.managedWithItsAgents(one);
     this.bumpRevision();
     return true;
   }
 
   snapshot(): AppSnapshot {
     return {
-      schemaVersion: APP_SNAPSHOT_SCHEMA_VERSION,
       revision: this.revision,
       selection: this.selectionValue,
       scratchWorkspaceId: this.scratchId,
       orchestratorAgentId: this.orchestratorAgentId,
       orchestratorWorkspaceId: this.orchestratorWorkspaceId,
-      layout: this.resolveLayout(this.selectionValue),
+      showing: this.showing,
       workspaces: this.workspaceSnapshots(),
       sidebar: {
         width: this.sidebarWidthValue,
@@ -768,7 +712,6 @@ export class AppModel {
       keepAwake: this.keepAwakeValue,
       terminalZoomPercent: this.terminalZoomPercentValue,
       smartButtons: this.smartButtonsValue,
-      editorHost: this.editorHost,
       history: {
         canGoBack: this.canNavigate("back"),
         canGoForward: this.canNavigate("forward"),
@@ -776,12 +719,35 @@ export class AppModel {
       ...(this.samePlace(this.history.current, this.place())
         ? { historyEntry: this.history.currentId }
         : {}),
+      visited: this.visited(),
       orchestratorView: {
         view: this.orchestratorViewValue,
-        seq: this.orchestratorViewSeq,
         arrived: this.orchestratorViewArrived,
       },
     };
+  }
+
+  private visited(): readonly NavigationContext[] {
+    const now = this.atKeyboard(this.place());
+    return this.history
+      .latestFirst((place) => this.atKeyboard(place), sameContext)
+      .filter((context) => !sameContext(context, now));
+  }
+
+  /** What had the keyboard in a place: the Agent whose pane it was, else the selection. */
+  private atKeyboard(place: NavigationPlace): NavigationContext {
+    const { context } = place.selection;
+    const workspaceId = this.treeOf(context);
+    const layout =
+      workspaceId === undefined ? undefined : this.terminalLayout(workspaceId);
+    const pane =
+      layout === undefined || place.pane === undefined
+        ? undefined
+        : allPanes(layout).find((one) => one.id === place.pane);
+    const agentId = pane?.of === "agent" ? pageHeld(pane) : undefined;
+    return agentId === undefined
+      ? context
+      : { kind: "agent", agentId: agentId as AgentId };
   }
 
   /** The place on screen, as an entry would record it. */
@@ -795,9 +761,7 @@ export class AppModel {
         ? selection.context.workspaceId
         : this.agent(selection.context.agentId)?.workspaceId;
     const layout =
-      workspaceId === undefined
-        ? undefined
-        : this.terminalLayoutsValue.get(workspaceId);
+      workspaceId === undefined ? undefined : this.terminalLayout(workspaceId);
     const tab = layout?.tabs[layout.active];
     return tab === undefined
       ? { selection }
@@ -816,11 +780,11 @@ export class AppModel {
   /**
    * Where an entry is in its Workspace's tree now: the tab that holds the
    * pane that had the keys, else one that holds another pane the tab had
-   * (a tab is the panes in it: it has no name of its own). An entry
-   * recorded while nothing was laid out is the tab selecting it shows
-   * now: its Agent's, else the one on screen in its Workspace.
-   * Undefined: the tab is gone, every pane of it closed, or nothing is
-   * laid out there.
+   * (a tab is the panes in it: it has no name of its own). An Agent's is
+   * the tab its own pane is in, wherever that is now: selecting it shows
+   * that one (`arriveAt`). An entry recorded while nothing was laid out
+   * is the tab on screen in its Workspace. Undefined: the tab is gone,
+   * every pane of it closed, or nothing is laid out there.
    */
   private tabOf(
     entry: NavigationPlace,
@@ -828,30 +792,22 @@ export class AppModel {
     const context = entry.selection.context;
     const workspaceId = this.treeOf(context);
     const layout =
-      workspaceId === undefined
-        ? undefined
-        : this.terminalLayoutsValue.get(workspaceId);
+      workspaceId === undefined ? undefined : this.terminalLayout(workspaceId);
     if (workspaceId === undefined || layout === undefined) return undefined;
-    if (entry.pane === undefined) {
-      const own =
-        context.kind === "agent"
-          ? leaves(layout).find(
-              (one) => one.of === "agent" && pageOf(one) === context.agentId,
-            )?.id
-          : undefined;
-      const index =
-        own === undefined
-          ? -1
-          : layout.tabs.findIndex((tab) => paneIdsOf(tab.root).includes(own));
-      return { workspaceId, index: index >= 0 ? index : layout.active };
-    }
-    for (const pane of [entry.pane, ...(entry.tab ?? [])]) {
+    const own =
+      context.kind === "agent"
+        ? paneHolding(layout, "agent", context.agentId)
+        : undefined;
+    for (const pane of [own, entry.pane, ...(entry.tab ?? [])]) {
+      if (pane === undefined) continue;
       const index = layout.tabs.findIndex((tab) =>
         paneIdsOf(tab.root).includes(pane),
       );
       if (index >= 0) return { workspaceId, index };
     }
-    return undefined;
+    return entry.pane === undefined
+      ? { workspaceId, index: layout.active }
+      : undefined;
   }
 
   /**
@@ -891,11 +847,17 @@ export class AppModel {
   };
 
   /**
-   * An entry is there to go back to while its selection is, and its tab
-   * of the tree — a closed tab is passed over as a closed Agent is.
+   * An entry is there to go back to while its selection is, with a place of
+   * its own, and its tab of the tree — a closed tab is passed over as a
+   * closed Agent is, and so is an Agent that another place shows now
+   * (`shownAs`): that place is an entry where the person was in it.
    */
   private placeExists = (entry: NavigationPlace): boolean =>
     this.contextExists(entry.selection.context) &&
+    sameContext(
+      this.shownAs(entry.selection.context),
+      entry.selection.context,
+    ) &&
     (entry.pane === undefined || this.tabOf(entry) !== undefined) &&
     (entry.view === undefined || this.orchestratorViewExists(entry.view));
 
@@ -922,15 +884,10 @@ export class AppModel {
    * changing under the same place (a tab chosen, an escalation that left the
    * board): the entry on screen is written over, as `replaceState` does, and
    * nothing is selected that was not.
-   *
-   * `drawn` is the pane saying it already shows it: `seq` stays, so the pane
-   * is never told to draw what it drew. Everyone else (a link from the
-   * conversation, Back) moves `seq`, and the pane follows it.
    */
   showOrchestratorView(
     view: OrchestratorView,
     reason?: NavigationReason,
-    drawn = false,
   ): void {
     // A popover is the entry's state, not a place (`placeView`): opening,
     // moving or closing one on the diagram writes the entry on screen
@@ -940,10 +897,7 @@ export class AppModel {
     // over it.
     const moved = !sameOrchestratorView(this.orchestratorViewValue, view);
     this.orchestratorViewValue = view;
-    if (moved && !drawn) {
-      this.orchestratorViewSeq += 1;
-      this.orchestratorViewArrived = "open";
-    }
+    if (moved) this.orchestratorViewArrived = "open";
     const onIt = this.selectionValue.context.kind === "orchestrator";
     if (!onIt) {
       // Only a navigation takes the window there; a late word from a pane
@@ -968,7 +922,7 @@ export class AppModel {
   }
 
   /**
-   * An escalation's own way back to the board — its ‹, Esc, an answer sent.
+   * An escalation's own way back to the board — its button, Esc, an answer sent.
    *
    * It means "up to the page under". When Back leads to exactly that page
    * (the escalation was opened from this board) it *is* Back, so Forward
@@ -977,7 +931,7 @@ export class AppModel {
    * pane was left — it is a navigation to the board, recorded, so Back from
    * the board returns to the escalation and Back again to the Agent.
    */
-  leaveOrchestratorView(drawn = false): void {
+  leaveOrchestratorView(): void {
     if (this.selectionValue.context.kind !== "orchestrator") return;
     const parent = parentView(this.orchestratorViewValue);
     if (sameOrchestratorView(parent, this.orchestratorViewValue)) return;
@@ -989,7 +943,7 @@ export class AppModel {
     // sent): the diagram under it, written into the entry. It was never a
     // step of the history, so closing it is never one either.
     if (this.orchestratorViewValue.kind === "graph") {
-      this.showOrchestratorView(parent, undefined, drawn);
+      this.showOrchestratorView(parent);
       return;
     }
     const back = this.history.peek("back", this.placeExists, this.place());
@@ -1000,10 +954,10 @@ export class AppModel {
       back.view !== undefined &&
       samePage(back.view, parent)
     ) {
-      this.navigateHistory("back", drawn);
+      this.navigateHistory("back");
       return;
     }
-    this.showOrchestratorView(parent, "explicit", drawn);
+    this.showOrchestratorView(parent, "explicit");
   }
 
   /** Whether Back (or Forward) would select anything. */
@@ -1021,7 +975,7 @@ export class AppModel {
    * click on its row would; the place of its Workspace's tree that had the
    * keys has them again (`NavigationPlace.pane`).
    */
-  navigateHistory(direction: NavigationDirection, drawn = false): boolean {
+  navigateHistory(direction: NavigationDirection): boolean {
     // Back with a popover open over the diagram closes it, and nothing else
     // moves — as a lightbox is closed (`closeLightboxInstead`): it is not a
     // place, so the cursor stays where it is, and its entry is left without
@@ -1029,10 +983,7 @@ export class AppModel {
     if (direction === "back" && this.popoverOnScreen()) {
       this.orchestratorViewValue = GRAPH_VIEW;
       this.history.keep(this.place());
-      if (!drawn) {
-        this.orchestratorViewSeq += 1;
-        this.orchestratorViewArrived = direction;
-      }
+      this.orchestratorViewArrived = direction;
       this.bumpRevision();
       return true;
     }
@@ -1058,10 +1009,7 @@ export class AppModel {
     // while the row was not on screen, and the entry brings it back.
     if (found.view !== undefined) {
       this.orchestratorViewValue = found.view;
-      if (!drawn) {
-        this.orchestratorViewSeq += 1;
-        this.orchestratorViewArrived = direction;
-      }
+      this.orchestratorViewArrived = direction;
     }
     // The place that had the keys has them again — given them before the
     // selection moves, so the place the selection arrives at is the entry's.
@@ -1069,7 +1017,7 @@ export class AppModel {
     // tab gives them to.
     const at = found.pane === undefined ? undefined : this.tabOf(found);
     if (at !== undefined) {
-      const layout = this.terminalLayoutsValue.get(at.workspaceId)!;
+      const layout = this.terminalLayout(at.workspaceId)!;
       const tab = layout.tabs[at.index]!;
       this.setTerminalLayout(
         at.workspaceId,
@@ -1133,18 +1081,6 @@ export class AppModel {
     return !this.samePlace(this.history.current, this.place());
   }
 
-  setEditorHostState(state: EditorHostState): boolean {
-    if (sameEditorHost(this.editorHost, state)) {
-      return false;
-    }
-    this.editorHost = state;
-    return true;
-  }
-
-  get editorHostState(): EditorHostState {
-    return this.editorHost;
-  }
-
   get selection(): NavigationSelection {
     return this.selectionValue;
   }
@@ -1172,24 +1108,47 @@ export class AppModel {
   }
 
   /**
-   * The Agent beside a Workspace's pages: what an extension's page
-   * (`agents.beside`) and the review's send go to. The Agent with the keys
-   * when it is this Workspace's; else the one of it last with the keys,
-   * since the page that asks is itself what has the keys while the person
-   * acts in it; else the Workspace's only Agent. An Agent in another
-   * Workspace is never beside, and with several and none ever selected
-   * there is no telling which is meant: none.
+   * The Agent the person is with in a Workspace: the one with the keys when
+   * it is this Workspace's; else the one of it last with the keys, since a
+   * page that asks is itself what has the keys while the person acts in it;
+   * else the Workspace's only Agent. An Agent in another Workspace is never
+   * it, and with several and none ever selected there is no telling which is
+   * meant: none.
    */
-  agentBeside(workspaceId: WorkspaceId): AgentId | undefined {
+  agentInView(workspaceId: WorkspaceId): AgentId | undefined {
     const context = this.selectionValue.context;
     if (
       context.kind === "agent" &&
       this.workspaceForAgent(context.agentId)?.id === workspaceId
     )
       return context.agentId;
-    const last = this.lastAgentIn(workspaceId);
-    if (last !== undefined) return last;
-    const agents = this.workspace(workspaceId)?.agents ?? [];
+    return (
+      this.lastAgentIn(workspaceId) ?? this.onlyAgentOf(workspaceId, () => true)
+    );
+  }
+
+  /**
+   * The Agent beside a Workspace's pages: what an extension's page
+   * (`agents.beside`), the review's send and the browser's comments go to.
+   * The one the person is with (`agentInView`) when it takes words
+   * (`turnReadable`), else the Workspace's only Agent that does.
+   */
+  agentBeside(workspaceId: WorkspaceId): AgentId | undefined {
+    const id = this.agentInView(workspaceId);
+    const agent = id === undefined ? undefined : this.agent(id);
+    return agent !== undefined && turnReadable(agent)
+      ? id
+      : this.onlyAgentOf(workspaceId, turnReadable);
+  }
+
+  /** The Workspace's one Agent of those `counts` says yes to, not its own Agents' children; none when there are several. */
+  private onlyAgentOf(
+    workspaceId: WorkspaceId,
+    counts: (agent: Agent) => boolean,
+  ): AgentId | undefined {
+    const agents = (this.workspace(workspaceId)?.agents ?? []).filter(
+      (agent) => counts(agent) && this.parentOfAgent(agent) === undefined,
+    );
     return agents.length === 1 ? agents[0]?.id : undefined;
   }
 
@@ -1204,63 +1163,39 @@ export class AppModel {
     this.lastAgentByWorkspace.set(workspaceId, agentId);
   }
 
+  /**
+   * The open Workspaces: the folders there are to read, watch and run in.
+   * One being opened is not among them (`Workspace.opened`), so nothing goes
+   * to a folder that has not been found; it is one of the `rows`.
+   */
   get workspaces(): readonly Workspace[] {
+    return this.workspaceList.every((one) => one.opened)
+      ? this.workspaceList
+      : this.workspaceList.filter((one) => one.opened);
+  }
+
+  /** Every Workspace on screen: the open ones, and those being opened. */
+  get rows(): readonly Workspace[] {
     return this.workspaceList;
   }
 
-  /**
-   * Every Agent's name, Workspace label and run facts, read off the model
-   * directly: what the orchestrator reads on every projection, without
-   * building the whole snapshot (layout, history, every Workspace's
-   * fields) for it. The names and labels are the snapshot's own.
-   */
-  agentRoster(): readonly RosterAgent[] {
-    const labels = this.labels();
-    return this.workspaceList.flatMap((workspace) => {
-      const label = labels.get(workspace.id)!;
-      return workspace.agents.map((agent) => ({
-        id: agent.id,
-        name: agentLabelFor(agent, workspace.agents),
-        displayName: agent.displayName,
-        named: agent.named,
-        profile: agent.profile,
-        workspaceId: workspace.id,
-        workspaceLabel: label,
-        location: workspace.location,
-        status: agent.status,
-        stopping: agent.controlState.kind !== "running",
-        presentation: agent.presentation,
-        managed: agent.managed === true,
-        kind: agent.profile.kind,
-        queued: agent.injection.queued,
-        ...(agent.injection.written === undefined
-          ? {}
-          : { written: agent.injection.written }),
-        ...(agent.injection.silentSince === undefined
-          ? {}
-          : { silentSince: agent.injection.silentSince }),
-        ...(agent.injection.inFlight === true ? { inFlight: true } : {}),
-        ...cacheWrittenAtOf(agent.promptCache),
-        maintenance: agent.maintenance,
-        ...(agent.contextKey === undefined
-          ? {}
-          : { contextKey: agent.contextKey }),
-        ...(agent.runs === undefined ? {} : { runs: agent.runs }),
-        ...(agent.permission === undefined
-          ? {}
-          : { permission: agent.permission }),
-        ...(agent.question === undefined ? {} : { question: agent.question }),
-        ...(agent.limitStop === undefined
-          ? {}
-          : { limitStop: agent.limitStop }),
-        ...(agent.stop === undefined ? {} : { stop: agent.stop }),
-        ...(agent.lastTurn === undefined ? {} : { lastTurn: agent.lastTurn }),
-      }));
-    });
+  /** Workspace `id`'s label, as the Sidebar has it (`labels`). */
+  workspaceLabel(id: WorkspaceId): string {
+    return this.labels().get(this.requireWorkspace(id).id)!;
+  }
+
+  /** The Agents shown in Agent `id`'s conversation (`parentOf`). */
+  childrenOf(id: AgentId): readonly Agent[] {
+    return this.agents.filter((agent) => this.parentOfAgent(agent) === id);
+  }
+
+  /** Every Agent there is, those of a Workspace being opened too. */
+  get agents(): readonly Agent[] {
+    return this.workspaceList.flatMap((workspace) => workspace.agents);
   }
 
   restoreSidebar(width: number, collapsed: boolean): boolean {
-    if (width < SIDEBAR_MIN_WIDTH || width > SIDEBAR_MAX_WIDTH) {
+    if (!isSidebarWidth(width)) {
       fail(DomainErrorCode.InvalidSidebarWidth);
     }
     if (
@@ -1302,20 +1237,16 @@ export class AppModel {
     return true;
   }
 
-  /** Restoring is setting, minus the revision bump on an unchanged value. */
-  restoreWorkspaceOrder(order: readonly WorkspaceId[]): boolean {
-    return this.setWorkspaceOrder(order);
-  }
-
   /**
    * Put a workspace's Agents in the order a person arranged them.
    *
    * Straight through to the Workspace, because for Agents the list *is* the
    * order and there is nothing else to keep in step with it. Unknown workspace
-   * or an order that does not name exactly the Agents it has is a failure and
-   * not a silent partial rearrangement: both mean the caller was working from a
-   * list that no longer exists, and guessing which half of it still holds would
-   * put Agents somewhere nobody asked for.
+   * or an order that does not name exactly the Agents with a row is a failure
+   * and not a silent partial rearrangement: both mean the caller was working
+   * from a list that no longer exists, and guessing which half of it still
+   * holds would put Agents somewhere nobody asked for. Those shown in a
+   * parent's conversation (`parentOf`) have no row to arrange: they go last.
    */
   setAgentOrder(workspaceId: WorkspaceId, order: readonly AgentId[]): boolean {
     const workspace = this.workspace(workspaceId);
@@ -1323,13 +1254,19 @@ export class AppModel {
       fail(DomainErrorCode.UnknownWorkspace);
     }
     const before = workspace.agents.map((agent) => agent.id);
+    const next = [
+      ...order,
+      ...before.filter(
+        (id) => this.parentOf(id) !== undefined && !order.includes(id),
+      ),
+    ];
     if (
-      before.length === order.length &&
-      before.every((id, at) => id === order[at])
+      before.length === next.length &&
+      before.every((id, at) => id === next[at])
     ) {
       return false;
     }
-    workspace.reorderAgents(order);
+    workspace.reorderAgents(next);
     this.bumpRevision();
     return true;
   }
@@ -1348,7 +1285,7 @@ export class AppModel {
   }
 
   setSidebarWidth(width: number): boolean {
-    if (width < SIDEBAR_MIN_WIDTH || width > SIDEBAR_MAX_WIDTH) {
+    if (!isSidebarWidth(width)) {
       fail(DomainErrorCode.InvalidSidebarWidth);
     }
     if (this.sidebarWidthValue === width) {
@@ -1360,33 +1297,19 @@ export class AppModel {
   }
 
   /**
-   * Put one presentation's Smart Buttons where they were dragged — anchored
+   * Put the GUI Agents' Smart Buttons where they were dragged — anchored
    * or free — or back in their default spot (`spot` absent). A spot out of
    * range is a bug in the caller — the page clamps a drag to the pane before
    * it drops it.
    */
-  placeSmartButtons(
-    presentation: AgentPresentation,
-    spot: SmartButtonsSpot | undefined,
-  ): boolean {
+  placeSmartButtons(spot: SmartButtonsSpot | undefined): boolean {
     if (spot !== undefined && !isSmartButtonsSpot(spot)) {
       fail(DomainErrorCode.InvalidSmartButtonsOffset);
     }
-    if (sameSpot(this.smartButtonsValue[presentation], spot)) return false;
-    const { [presentation]: _dropped, ...others } = this.smartButtonsValue;
-    this.smartButtonsValue =
-      spot === undefined
-        ? others
-        : { ...others, [presentation]: copySpot(spot) };
+    if (sameSpot(this.smartButtonsValue.gui, spot)) return false;
+    this.smartButtonsValue = spot === undefined ? {} : { gui: copySpot(spot) };
     this.bumpRevision();
     return true;
-  }
-
-  /** Restoring is placing each, minus the revision bump on an unchanged value. */
-  restoreSmartButtons(placement: SmartButtonsPlacement): void {
-    for (const presentation of AGENT_PRESENTATIONS) {
-      this.placeSmartButtons(presentation, placement[presentation]);
-    }
   }
 
   get terminalZoomPercent(): number {
@@ -1405,7 +1328,7 @@ export class AppModel {
     );
   }
 
-  private setTerminalZoomPercent(percent: number): boolean {
+  setTerminalZoomPercent(percent: number): boolean {
     if (!isTerminalZoomPercent(percent)) {
       fail(DomainErrorCode.InvalidTerminalZoom);
     }
@@ -1415,33 +1338,6 @@ export class AppModel {
     this.terminalZoomPercentValue = percent;
     this.bumpRevision();
     return true;
-  }
-
-  /** Restoring is setting, minus the revision bump on an unchanged value. */
-  restoreTerminalZoom(percent: number): boolean {
-    return this.setTerminalZoomPercent(percent);
-  }
-
-  registerRepository(repository: Repository): void {
-    const existing = this.repositoryMap.get(repository.id);
-    if (existing) {
-      if (existing.equals(repository)) {
-        return;
-      }
-      fail(DomainErrorCode.RepositoryIdentityConflict);
-    }
-    for (const candidate of this.repositoryMap.values()) {
-      if (
-        repository.aliases.some((remote) => candidate.matchesRemote(remote))
-      ) {
-        fail(DomainErrorCode.RepositoryRemoteConflict);
-      }
-    }
-    this.repositoryMap.set(repository.id, repository);
-  }
-
-  repository(id: RepositoryId): Repository | undefined {
-    return this.repositoryMap.get(id);
   }
 
   workspace(id: WorkspaceId): Workspace | undefined {
@@ -1461,105 +1357,229 @@ export class AppModel {
     ) {
       fail(DomainErrorCode.DuplicateWorkspaceRoot);
     }
-    if (
-      workspace.repositoryId !== undefined &&
-      !this.repositoryMap.has(workspace.repositoryId)
-    ) {
-      fail(DomainErrorCode.UnknownRepository);
-    }
     this.workspaceList.push(workspace);
     this.bumpRevision();
   }
 
-  associateRepository(
-    id: WorkspaceId,
-    repository: RepositoryId | undefined,
-  ): void {
-    if (repository !== undefined && !this.repositoryMap.has(repository)) {
-      fail(DomainErrorCode.UnknownRepository);
+  /**
+   * The Agent whose conversation Agent `id` is shown in, as a vendor's own
+   * subagent is shown in its caller's (`docs/agent-gui.md`, "Subagents"), or
+   * none: it is an Agent of its own.
+   *
+   * The one rule: a session DevHub started for itself (`isOwnSession`) is
+   * shown in the conversation of the Agent it was started for, or, that one
+   * gone (a leader started again), of the orchestrator agent there is now.
+   * With neither there it is an Agent of its own, so it is always somewhere.
+   * An Agent that an Agent started for the person (`agent new`), whatever its
+   * `parent` pair says, is one of its own.
+   *
+   * An Agent with a parent has that one place: no pane, no row, no mark or
+   * selection of its own. Selecting it selects its parent.
+   */
+  parentOf(id: AgentId): AgentId | undefined {
+    const agent = this.agent(id);
+    return agent === undefined ? undefined : this.parentOfAgent(agent);
+  }
+
+  /**
+   * Whether Agent `id` is `caller`'s to end: one it started (`PARENT_KEY`,
+   * or started by one it started), and for the orchestrator and the
+   * sessions acting for it, every Agent under its management. Any other is
+   * the person's, or another Agent's.
+   */
+  agentIsOf(id: AgentId, caller: AgentId): boolean {
+    const leads =
+      caller === this.orchestratorAgentId ||
+      (this.orchestratorAgentId !== undefined &&
+        this.parentOf(caller) === this.orchestratorAgentId);
+    const seen = new Set<string>();
+    for (
+      let at = this.agents.find((one) => one.id === id);
+      at !== undefined && !seen.has(at.id);
+
+    ) {
+      if (leads && at.managed) return true;
+      seen.add(at.id);
+      const parent = at.meta[PARENT_KEY];
+      if (parent === caller) return true;
+      at = this.agents.find((one) => one.id === parent);
     }
-    const workspace = this.workspace(id);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    if (workspace.setRepositoryId(repository)) {
-      this.bumpRevision();
-    }
+    return false;
+  }
+
+  private parentOfAgent(agent: Agent): AgentId | undefined {
+    if (!isOwnSession(agent.meta)) return undefined;
+    const named = agent.meta[PARENT_KEY];
+    const parent = this.workspaceList
+      .flatMap((workspace) => workspace.agents)
+      .find((one) => one.id === named);
+    return parent === undefined || isOwnSession(parent.meta)
+      ? this.orchestratorAgentId
+      : parent.id;
   }
 
   /**
    * Add an Agent at a pane of its own in its Workspace's tree, and select
-   * it. How the Agent itself is shown, `agentPresentation`, is the
-   * launch's and has no default here — the launch has already decided it.
+   * it.
    */
   addAgent(
     owner: WorkspaceId,
     id: AgentId,
     profile: AgentProfile,
-    agentPresentation: AgentPresentation,
     focus?: IntentFocus,
     /** The name it is started with, as a person's (`Agent.named`). */
     name?: string,
-    /** Its pane is being made in the tree by whoever asked (`create_agent`'s `placed`). */
-    placed = false,
+    /** Where its pane goes, where whoever asked says (`create_agent`'s `place`). */
+    place?: PanePlace,
+    /** Its own pairs from its first moment (`create_agent`'s `meta`). */
+    meta: AgentMeta = NO_META,
+    ask: AgentAsk = PLAIN_ASK,
+    /** Where it was before it was closed (`create_agent`'s `at`). */
+    at: AgentSpot = {},
   ): void {
     if (this.agent(id)) {
       fail(DomainErrorCode.DuplicateAgent);
-    }
-    const key = ordinalKey(owner, profile.id);
-    const ordinal = this.nextAgentOrdinals.get(key) ?? 1;
-    if (ordinal === Number.MAX_SAFE_INTEGER) {
-      fail(DomainErrorCode.OrdinalExhausted);
     }
     const workspace = this.workspace(owner);
     if (!workspace) {
       fail(DomainErrorCode.UnknownWorkspace);
     }
-    const agent = Agent.create(id, owner, profile, ordinal, agentPresentation);
+    const agent = Agent.create(
+      id,
+      owner,
+      profile,
+      this.freeOrdinal(owner, profile),
+      firstLaunchStep(workspace),
+      ask,
+    );
     if (name !== undefined) agent.rename(name);
-    workspace.addAgent(agent);
-    this.nextAgentOrdinals.set(key, ordinal + 1);
-    if (!placed) this.placeAgent(owner, id, focus !== "none");
+    for (const [pair, value] of Object.entries(meta))
+      agent.setMeta(pair, value);
+    // One of DevHub's own opens nothing: it is shown in its parent's
+    // conversation, or, with no parent, once the person selects it. A place
+    // that is not there any more refuses the Agent, before there is one.
+    const layout =
+      place === undefined && isOwnSession(meta)
+        ? undefined
+        : laidAt(
+            this.terminalLayout(owner),
+            agentPane(id),
+            place ?? {
+              kind: "tab",
+              focus: focus !== "none",
+              ...(at.tab === undefined ? {} : { at: at.tab }),
+            },
+          );
+    workspace.addAgent(agent, at.row);
+    if (layout !== undefined) this.arrange(owner, layout);
     // A new Agent is somewhere the person went on purpose — unless it was
     // started from the command line (`IntentFocus`), which goes nowhere.
     if (focus !== "none") {
       this.selectionValue = { context: { kind: "agent", agentId: id } };
       this.lastAgentByWorkspace.set(owner, id);
       this.recordSelection();
-    }
+    } else if (place !== undefined) this.followFocusedPlace(owner);
     this.bumpRevision();
   }
 
-  /** The label Agent `id` is shown by (`agentLabelFor`), as the snapshot says it. */
-  agentLabel(id: AgentId): string {
-    const agent = this.requireAgent(id);
-    const workspace = this.workspaceForAgent(id);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    return agentLabelFor(agent, workspace.agents);
+  /**
+   * The number an Agent of `profile` gets in `owner`: the lowest that no
+   * other there with DevHub's own label has. It keeps it, so that whoever
+   * comes or goes beside it, an Agent is called what it was; one opened again
+   * is given back the number it had while that is free.
+   */
+  private freeOrdinal(
+    owner: WorkspaceId,
+    profile: AgentProfile,
+    except?: AgentId,
+  ): number {
+    const taken = new Set(
+      (this.workspace(owner)?.agents ?? [])
+        .filter(
+          (one) =>
+            one.id !== except && !one.named && one.profile.id === profile.id,
+        )
+        .map((one) => one.ordinal),
+    );
+    let ordinal = 1;
+    while (taken.has(ordinal)) ordinal += 1;
+    return ordinal;
   }
 
   /**
-   * The label an Agent of `profile` added to `owner` now would be shown by
-   * (`agentLabelFor`): what its launch, which runs before it is added, calls
-   * it — the trust question its start asks (`agent/folderTrust.ts`).
+   * What Agent `id` is called (`Agent.name`), as the snapshot says it:
+   * the one name for whatever the person or an Agent is told of it.
    */
-  launchLabel(owner: WorkspaceId, profile: AgentProfile): string {
-    const workspace = this.workspace(owner);
-    if (!workspace) {
-      fail(DomainErrorCode.UnknownWorkspace);
-    }
-    const ordinal =
-      this.nextAgentOrdinals.get(ordinalKey(owner, profile.id)) ?? 1;
-    const unnamedSiblings = workspace.agents.filter(
-      (candidate) =>
-        candidate.temporaryName === undefined &&
-        candidate.profile.id === profile.id,
+  agentLabel(id: AgentId): string {
+    return this.requireAgent(id).name;
+  }
+
+  /**
+   * Where Agent `id` is among its Workspace's rows and tabs, for it to be
+   * opened again there (`create_agent`'s `at`).
+   */
+  agentSpot(id: AgentId): AgentSpot {
+    const workspace = this.workspaceForAgent(id);
+    if (workspace === undefined) return {};
+    const layout = this.terminalLayout(workspace.id);
+    const pane =
+      layout === undefined ? undefined : paneHolding(layout, "agent", id);
+    const tab =
+      layout === undefined || pane === undefined
+        ? undefined
+        : indexOfTab(layout, pane);
+    return {
+      row: workspace.agents.findIndex((one) => one.id === id),
+      ...(tab === undefined ? {} : { tab }),
+    };
+  }
+
+  /** `agentLabel`, of one that may have gone; undefined: it has. */
+  agentLabelIfOpen(id: AgentId): string | undefined {
+    return this.agent(id) === undefined ? undefined : this.agentLabel(id);
+  }
+
+  /** Agent `id` runs `session` (`Agent.session`): main's to know, no news to a page. */
+  setAgentSession(id: AgentId, session: SessionId): void {
+    this.requireAgent(id).setSession(session);
+  }
+
+  /** `ids` are the Agents something is written to and not sent (`Agent.written`). */
+  setAgentsWritten(ids: ReadonlySet<string>): void {
+    const changed = this.agents.filter((agent) =>
+      agent.setWritten(ids.has(agent.id)),
     );
-    return unnamedSiblings.length === 0
-      ? profile.displayName
-      : `${profile.displayName} ${String(ordinal)}`;
+    if (changed.length > 0) this.bumpRevision();
+  }
+
+  /** DevHub declines Agent `id`'s question `request`; undefined: no longer (`Agent.declining`). */
+  declineAgentQuestion(id: AgentId, request: string | undefined): void {
+    this.agent(id)?.declineQuestion(request);
+  }
+
+  /** Agent `id`'s launch goes on, at `step`; at its first one with none. */
+  agentLaunchAt(id: AgentId, step?: AgentLaunchStep): void {
+    const agent = this.requireAgent(id);
+    if (agent.launchAt(step ?? firstLaunchStep(this.workspaceForAgent(id)!)))
+      this.bumpRevision();
+  }
+
+  /** Agent `id`'s launch failed (`Agent.launchFailed`). */
+  agentLaunchFailed(id: AgentId, failure: AgentFailure): void {
+    this.requireAgent(id).launchFailed(failure);
+    this.bumpRevision();
+  }
+
+  /** Agent `id` stays however its launch ends (`Agent.launchStays`). */
+  agentLaunchStays(id: AgentId): void {
+    this.requireAgent(id).launchStays();
+    this.bumpRevision();
+  }
+
+  /** Agent `id` has started, running `profile` (`Agent.launched`). */
+  agentLaunched(id: AgentId, profile: AgentProfile): void {
+    this.requireAgent(id).launched(profile);
+    this.bumpRevision();
   }
 
   restoreAgent(record: AgentRestoreRecord): void {
@@ -1574,16 +1594,8 @@ export class AppModel {
     if (agent.workspaceId !== record.workspaceId) {
       fail(DomainErrorCode.AgentWorkspaceMismatch);
     }
-    if (agent.ordinal === Number.MAX_SAFE_INTEGER) {
-      fail(DomainErrorCode.OrdinalExhausted);
-    }
-    const key = ordinalKey(record.workspaceId, agent.profile.id);
     workspace.restoreAgent(agent);
-    const next = agent.ordinal + 1;
-    this.nextAgentOrdinals.set(
-      key,
-      Math.max(this.nextAgentOrdinals.get(key) ?? next, next),
-    );
+    this.managedWithItsAgents(workspace);
     this.bumpRevision();
   }
 
@@ -1598,9 +1610,9 @@ export class AppModel {
     }
   }
 
-  renameAgent(id: AgentId, displayName: string): void {
+  renameAgent(id: AgentId, name: string): void {
     const agent = this.requireAgent(id);
-    if (agent.rename(displayName)) {
+    if (agent.rename(name)) {
       this.bumpRevision();
     }
   }
@@ -1608,29 +1620,28 @@ export class AppModel {
   /**
    * Agent `id` runs from `profile` from now on (a switch of profile, done
    * by its restart: `Coordinator`'s `restart_agent` with a profile). Another
-   * profile numbers it as the next of that profile in its Workspace, as an
-   * Agent started from it would be; the same profile (its arguments read
-   * again) keeps its number.
+   * profile numbers it as an Agent started from it would be; the same profile
+   * (its arguments read again) keeps its number.
    */
   switchAgentProfile(id: AgentId, profile: AgentProfile): void {
     const agent = this.requireAgent(id);
-    if (agent.profile.id === profile.id) {
-      agent.switchProfile(profile, agent.ordinal);
-      this.bumpRevision();
-      return;
-    }
-    const key = ordinalKey(agent.workspaceId, profile.id);
-    const ordinal = this.nextAgentOrdinals.get(key) ?? 1;
-    if (ordinal === Number.MAX_SAFE_INTEGER) {
-      fail(DomainErrorCode.OrdinalExhausted);
-    }
-    agent.switchProfile(profile, ordinal);
-    this.nextAgentOrdinals.set(key, ordinal + 1);
+    agent.switchProfile(
+      profile,
+      agent.profile.id === profile.id
+        ? agent.ordinal
+        : this.freeOrdinal(agent.workspaceId, profile, id),
+    );
     this.bumpRevision();
   }
 
   resetAgentName(id: AgentId): void {
-    if (this.requireAgent(id).resetName()) {
+    const agent = this.requireAgent(id);
+    if (agent.resetName()) {
+      // Its number may be another's since: a named one holds none.
+      agent.moveTo(
+        agent.workspaceId,
+        this.freeOrdinal(agent.workspaceId, agent.profile, id),
+      );
       this.bumpRevision();
     }
   }
@@ -1638,6 +1649,7 @@ export class AppModel {
   /** One of an Agent's own pairs set, or removed with no value. */
   setAgentMeta(id: AgentId, key: string, value: string | undefined): void {
     if (this.requireAgent(id).setMeta(key, value)) {
+      this.followShown();
       this.bumpRevision();
     }
   }
@@ -1646,20 +1658,30 @@ export class AppModel {
    * Put an Agent under the orchestrator's management, or take it out.
    *
    * Managed is one flag, said of Agents and Workspaces alike: an Agent put
-   * under management puts its Workspace there too (`Workspace.managed`), so
-   * the Workspace stays under the Orchestrator row when that Agent has gone.
+   * under management puts its Workspace there too (`managedWithItsAgents`),
+   * so the Workspace stays under the Orchestrator row when that Agent has gone.
    * Only DevHub takes an Agent out (a terminal kept managed from before,
-   * `releaseTerminalAgents`), and leaves its Workspace as it is. Scratch is
-   * a row of its own and is never marked.
+   * `releaseTerminalAgents`), and leaves its Workspace as it is.
    */
   setAgentManaged(id: AgentId, managed: boolean): void {
     const agent = this.requireAgent(id);
     let changed = agent.setManaged(managed);
-    if (managed && agent.workspaceId !== this.scratchId) {
-      changed =
-        this.requireWorkspace(agent.workspaceId).setManaged(true) || changed;
-    }
+    changed =
+      this.managedWithItsAgents(this.requireWorkspace(agent.workspaceId)) ||
+      changed;
     if (changed) this.bumpRevision();
+  }
+
+  /**
+   * A Workspace holding a managed Agent is managed; Scratch is a row of its
+   * own and never is. Returns whether that changed it.
+   */
+  private managedWithItsAgents(workspace: Workspace): boolean {
+    if (workspace.id === this.scratchId) return workspace.setManaged(false);
+    return (
+      workspace.agents.some((agent) => agent.managed) &&
+      workspace.setManaged(true)
+    );
   }
 
   pinWorkspace(id: WorkspaceId): void {
@@ -1724,14 +1746,12 @@ export class AppModel {
     const agent = this.requireAgent(id);
     // A working spell that was not work — upkeep, a restart of the CLI on its
     // session, the past read again after a restart of DevHub (the reading
-    // before said so: `maintenance`) — ends owing nothing: the mark the
+    // before said so: `turnFor`) — ends owing nothing: the mark the
     // Agent had (kept in `state.json`) stays as it was.
     // So does a group turn: it is read in the group, whose tab says so
     // (`docs/group-chat.md`).
     const attention =
-      wantsAttention(agent.status, status) &&
-      !agent.maintenance &&
-      !agent.groupTurn;
+      wantsAttention(agent.status, status) && agent.turnFor === undefined;
     // Reading the Agent is what retires its last refusal, and the only thing
     // that does. See `Agent.clearFailure`. A reading that itself says the
     // Agent is failing puts that failure in its pane instead.
@@ -1740,16 +1760,23 @@ export class AppModel {
     const moved = agent.setStatus(status);
     if (moved) changed = true;
     // A turn that ended leaves what it touched: the status moving into one
-    // that hands the prompt back (`TURN_ENDS`). Not a reading that says it
+    // that hands the prompt back (`agentTurnEnded`). Not a reading that says it
     // again, which would end a touch made before the reading caught up with
     // the turn.
     if (
       moved &&
-      TURN_ENDS.has(status) &&
+      agentTurnEnded(status) &&
       this.untouch((agentId) => agentId === id)
     )
       changed = true;
-    if (attention && !this.isAgentVisible(id) && agent.setUnread(status)) {
+    // One shown in its parent's conversation has no mark of its own to be
+    // read off: what it asks is its parent's to show.
+    if (
+      attention &&
+      !this.isAgentVisible(id) &&
+      this.parentOf(id) === undefined &&
+      agent.setUnread(status)
+    ) {
       changed = true;
     }
     if (changed) {
@@ -1788,22 +1815,33 @@ export class AppModel {
   }
 
   /**
-   * The Agents on screen while the window is in front: the orchestrator
-   * agent on its row, and every Agent whose pane is on screen
-   * (`placesOnScreen`).
+   * Whether the person can see task `id` and what it asks of them right now:
+   * the window is in front, and the Orchestrator's pane shows its page, or
+   * the diagram with its popover open. `isAgentVisible`, of a task.
+   */
+  isTaskVisible(id: number): boolean {
+    if (!this.windowFocusedValue) return false;
+    if (this.selectionValue.context.kind !== "orchestrator") return false;
+    const view = this.orchestratorViewValue;
+    return (
+      (view.kind === "task" && view.id === id) ||
+      (view.kind === "graph" && view.popover === `t${String(id)}`)
+    );
+  }
+
+  /**
+   * The Agents on screen while the window is in front: every one whose pane is
+   * (`placesOnScreen`), the orchestrator agent's on its row among them.
    */
   private visibleAgentIds(): readonly AgentId[] {
     if (!this.windowFocusedValue) return [];
-    const layout = this.resolveLayout(this.selectionValue);
-    if (layout.kind === "orchestrator")
-      return layout.agent?.kind === "agent" ? [layout.agent.agentId] : [];
     return this.workspaceList.flatMap((workspace) => {
-      const tree = this.terminalLayoutsValue.get(workspace.id);
+      const tree = this.terminalLayout(workspace.id);
       const shown = this.placesOnScreen(workspace.id);
-      return (tree === undefined ? [] : leaves(tree)).flatMap((pane) =>
+      return (tree === undefined ? [] : allPanes(tree)).flatMap((pane) =>
         pane.of === "agent" && shown.has(pane.id)
           ? workspace.agents
-              .filter((agent) => agent.id === pageOf(pane))
+              .filter((agent) => agent.id === pageHeld(pane))
               .map((agent) => agent.id)
           : [],
       );
@@ -1888,11 +1926,8 @@ export class AppModel {
    */
   private placesOnScreen(workspaceId: WorkspaceId): ReadonlySet<string> {
     if (!this.windowFocusedValue) return NOTHING_ON_SCREEN;
-    const shown =
-      this.selectedWorkspaceId() === workspaceId &&
-      this.resolveLayout(this.selectionValue).kind === "editor";
-    if (!shown) return NOTHING_ON_SCREEN;
-    const layout = this.terminalLayoutsValue.get(workspaceId);
+    if (this.showing !== workspaceId) return NOTHING_ON_SCREEN;
+    const layout = this.terminalLayout(workspaceId);
     const tab = layout?.tabs[layout.active];
     if (tab === undefined) return NOTHING_ON_SCREEN;
     return new Set(
@@ -1911,25 +1946,6 @@ export class AppModel {
     return changed;
   }
 
-  /** What the Agent says it is doing, as of the round that read its pane. */
-  setAgentInjection(id: AgentId, injection: AgentInjection): void {
-    if (this.requireAgent(id).setInjection(injection)) {
-      this.bumpRevision();
-    }
-  }
-
-  setAgentActivity(id: AgentId, activity: string | undefined): void {
-    if (this.requireAgent(id).setActivity(activity)) {
-      this.bumpRevision();
-    }
-  }
-
-  setAgentRuntimeHealth(id: AgentId, health: RuntimeHealth): void {
-    if (this.requireAgent(id).setRuntimeHealth(health)) {
-      this.bumpRevision();
-    }
-  }
-
   reconcileAgents(reconciliation: AgentReconciliation): void {
     for (const observation of reconciliation.observations) {
       if (!this.agent(observation.agentId)) {
@@ -1943,111 +1959,33 @@ export class AppModel {
       }
     }
     for (const observation of reconciliation.observations) {
-      if (exited.has(observation.agentId)) {
-        continue;
-      }
-      this.setAgentStatus(
-        observation.agentId,
-        observation.status,
-        observation.failure,
-      );
-      this.setAgentActivity(observation.agentId, observation.activity);
-      if (
-        this.requireAgent(observation.agentId).setPromptCache(
-          observation.promptCache,
-        )
-      ) {
-        this.bumpRevision();
-      }
-      if (
-        this.requireAgent(observation.agentId).setMaintenance(
-          observation.maintenance === true,
-        )
-      ) {
-        this.bumpRevision();
-      }
-      if (
-        this.requireAgent(observation.agentId).setGroupTurn(
-          observation.groupTurn === true,
-        )
-      ) {
-        this.bumpRevision();
-      }
-      if (
-        this.requireAgent(observation.agentId).setAsleep(
-          observation.asleep === true,
-        )
-      ) {
-        this.bumpRevision();
-      }
-      // Read by main only (the orchestrator's deliveries): no revision.
-      this.requireAgent(observation.agentId).setContextKey(
-        observation.contextKey,
-      );
-      // The board names them on the Agent's pill: a change is news.
-      if (this.requireAgent(observation.agentId).setRuns(observation.runs)) {
-        this.bumpRevision();
-      }
-      // The orchestrator raises it on the board: a new prompt is news even
-      // when the status stays `waiting`.
-      if (
-        this.requireAgent(observation.agentId).setPermission(
-          observation.permission,
-        )
-      ) {
-        this.bumpRevision();
-      }
-      if (
-        this.requireAgent(observation.agentId).setQuestion(observation.question)
-      ) {
-        this.bumpRevision();
-      }
-      // Read by main only (the orchestrator's usage waits): no revision.
-      this.requireAgent(observation.agentId).setLimitStop(
-        observation.limitStop,
-      );
-      this.requireAgent(observation.agentId).setStop(observation.stop);
-      this.requireAgent(observation.agentId).setLastTurn(observation.lastTurn);
-      this.setAgentInjection(observation.agentId, observation.injection);
-      this.setAgentRuntimeHealth(
-        observation.agentId,
-        observation.runtimeHealth,
-      );
+      const { agentId, status, failure, ...reading } = observation;
+      if (exited.has(agentId)) continue;
+      const agent = this.requireAgent(agentId);
+      // Asked about while it started, and it failed since: that is newer.
+      if (agent.launch?.kind === "failed") continue;
+      // First: whether a working spell was work is what the reading before
+      // this one said of it.
+      this.setAgentStatus(agentId, status, failure);
+      if (agent.observe(reading)) this.bumpRevision();
     }
     for (const id of [...exited].sort()) {
       this.agentExited(id);
     }
   }
 
-  requestAgentStop(id: AgentId): void {
-    if (this.requireAgent(id).requestStop()) {
-      this.bumpRevision();
-    }
-  }
-
-  retryAgentStop(id: AgentId): void {
-    const agent = this.requireAgent(id);
-    if (agent.controlState.kind === "stopping") {
-      return;
-    }
-    if (!agent.canRetryStop) {
-      fail(DomainErrorCode.InvalidAgentControlTransition);
-    }
-    if (agent.requestStop()) {
-      this.bumpRevision();
-    }
-  }
-
-  markAgentStopFailed(id: AgentId, diagnostic: DiagnosticCode): void {
-    if (this.requireAgent(id).markStopFailed(diagnostic)) {
-      this.bumpRevision();
-    }
-  }
-
-  returnAgentToRunning(id: AgentId): void {
-    if (this.requireAgent(id).returnToRunning()) {
-      this.bumpRevision();
-    }
+  /**
+   * The place that shows `context`, however it was asked for (a link, the
+   * command line): its own, but for an Agent shown in its parent's
+   * conversation (`parentOf`), which is there, and the orchestrator agent,
+   * which is shown on its own row.
+   */
+  private shownAs(context: NavigationContext): NavigationContext {
+    if (context.kind !== "agent") return context;
+    const agentId = this.parentOf(context.agentId) ?? context.agentId;
+    return agentId === this.orchestratorAgentId
+      ? { kind: "orchestrator" }
+      : { kind: "agent", agentId };
   }
 
   /**
@@ -2059,20 +1997,31 @@ export class AppModel {
    * (`NavigationReason`).
    */
   selectContext(context: NavigationContext, reason?: NavigationReason): void {
-    // The orchestrator agent is shown on its own row: selecting it is
-    // selecting that row, however it was asked for.
-    if (
-      context.kind === "agent" &&
-      context.agentId === this.orchestratorAgentId
-    ) {
-      context = { kind: "orchestrator" };
-    }
+    context = this.shownAs(context);
     this.ensureContextExists(context);
+    const changed = this.arriveAt(context);
+    // Going there on purpose is being there: it enters Back and Forward's
+    // history now, by the rule an interaction would record it by — so the
+    // row of the place already recorded adds nothing.
+    const recorded = reason === "explicit" && this.recordSelection();
+    if (changed || recorded) {
+      this.bumpRevision();
+    }
+  }
+
+  /**
+   * The person is at `context` from now on: it is the selection, its place
+   * in its Workspace's tree is on screen with the keys, and what is seen
+   * there is read. The one way to arrive, whether they chose it
+   * (`selectContext`) or what they were in went (`repairSelection`), so the
+   * row the Sidebar marks and the pane with the keys are the same place.
+   * Returns whether the selection moved or something was read.
+   */
+  private arriveAt(context: NavigationContext): boolean {
     // The Orchestrator's row is its Workspace's locked tab, on screen.
     if (context.kind === "orchestrator") {
       const own = this.orchestratorWorkspaceId;
-      const layout =
-        own === undefined ? undefined : this.terminalLayoutsValue.get(own);
+      const layout = own === undefined ? undefined : this.terminalLayout(own);
       const locked = layout?.tabs.findIndex((tab) => tab.locked === true);
       if (
         own !== undefined &&
@@ -2081,50 +2030,47 @@ export class AppModel {
         locked >= 0 &&
         layout.active !== locked
       )
-        this.terminalLayoutsValue.set(own, { ...layout, active: locked });
+        this.arrange(own, { ...layout, active: locked });
     }
-    // Selecting an Agent is giving its place the keys (`placeAgent`).
-    if (context.kind === "agent") {
-      const owner = this.agent(context.agentId)?.workspaceId;
-      if (owner !== undefined) this.placeAgent(owner, context.agentId, true);
-    }
-    const next: NavigationSelection = { context };
-    // Choosing an Agent is what makes it the one this workspace comes back to.
-    // Recorded on the way in, whether or not the selection actually moves, so
-    // re-selecting the Agent you are already in still answers the question.
+    // Being at an Agent is its place having the keys, in a tab of its own
+    // where it had none (`AgentSeat`), and it
+    // is the one this Workspace comes back to. Recorded whether or not the
+    // selection moves, so re-selecting the Agent you are already in still
+    // answers the question.
     if (context.kind === "agent") {
       const owner = this.agent(context.agentId)?.workspaceId;
       if (owner !== undefined) {
+        const layout = this.terminalLayout(owner);
+        const pane =
+          layout === undefined
+            ? undefined
+            : paneHolding(layout, "agent", context.agentId);
+        this.arrange(
+          owner,
+          layout === undefined || pane === undefined
+            ? laidAt(layout, agentPane(context.agentId), {
+                kind: "tab",
+                focus: true,
+              })
+            : focusPane(layout, pane),
+        );
         this.lastAgentByWorkspace.set(owner, context.agentId);
       }
     }
+    const next: NavigationSelection = { context };
     const moved = !sameSelection(this.selectionValue, next);
     this.selectionValue = next;
-    // Choosing something puts the keyboard in it, out of any terminal pane.
-    // Selecting an Agent is reading it, because selecting it is what makes it
-    // the thing being looked at — asked of the new selection, and answered by
-    // the same predicate the window's focus is answered by, so a selection
-    // made while DevHub is behind another app reads nothing. Re-selecting what
+    // Being at an Agent is reading it, because that is what makes it the
+    // thing being looked at — asked of the new selection, and answered by
+    // the same predicate the window's focus is answered by, so an arrival
+    // while DevHub is behind another app reads nothing. Re-selecting what
     // is already selected still reads it: an Agent marked unread by hand while
     // it was on screen is read again by clicking it.
     // A Workspace's terminals are read by the same two events (see
     // `terminalActivity.ts`).
     const readAgent = this.readVisibleAgent();
     const readTerminals = this.readVisibleTerminals();
-    // Going there on purpose is being there: it enters Back and Forward's
-    // history now, by the rule an interaction would record it by — so the
-    // row of the place already recorded adds nothing.
-    const recorded = reason === "explicit" && this.recordSelection();
-    if (moved || readAgent || readTerminals || recorded) {
-      this.bumpRevision();
-    }
-  }
-
-  /**
-   * Scratch, and back again. `togglePlace("scratch")`.
-   */
-  toggleScratch(): void {
-    this.togglePlace("scratch");
+    return moved || readAgent || readTerminals;
   }
 
   /**
@@ -2168,12 +2114,13 @@ export class AppModel {
 
   //#region the page host: the Workspace's terminal and browser
 
-  /** The Workspace the selection is in, whether its row or one of its Agents. */
+  /** The Workspace the selection is in (`selectedWorkspace`). */
   selectedWorkspaceId(): WorkspaceId | undefined {
-    const context = this.selectionValue.context;
-    if (context.kind === "workspace") return context.workspaceId;
-    if (context.kind === "orchestrator") return this.orchestratorWorkspaceId;
-    return this.agent(context.agentId)?.workspaceId;
+    return selectedWorkspace({
+      workspaces: this.workspaceList,
+      orchestratorWorkspaceId: this.orchestratorWorkspaceId,
+      selection: this.selectionValue,
+    })?.id;
   }
 
   /** Whether the Keep awake switch is on. */
@@ -2191,29 +2138,46 @@ export class AppModel {
 
   /** A Workspace went: so does its layout. */
   private forgetLayout(workspaceId: WorkspaceId): void {
-    this.terminalLayoutsValue.delete(workspaceId);
-    this.terminalEndedValue.delete(workspaceId);
-    this.terminalLabelsValue.delete(workspaceId);
-    this.touchesValue.delete(workspaceId);
+    for (const held of this.besideWorkspaces) held.delete(workspaceId);
   }
 
   /**
-   * What a Workspace's terminal panes are called, by id: main's pane layer
-   * is the one writer (`main/pane/treeLayout.ts`).
+   * What each pane of `workspace` is called, by id: an Agent's by the Agent's
+   * label as it is now (`Agent.name`), any other's as the pane layer said.
+   */
+  private paneLabelsIn(workspace: Workspace): Readonly<Record<string, string>> {
+    const said = this.terminalLabelsValue.get(workspace.id) ?? NO_LABELS;
+    const layout = this.terminalLayout(workspace.id);
+    const agents = (layout === undefined ? [] : allPanes(layout)).flatMap(
+      (pane) => {
+        if (pane.of !== "agent") return [];
+        const agent = workspace.agents.find((one) => one.id === pageHeld(pane));
+        return agent === undefined ? [] : [[pane.id, agent.name] as const];
+      },
+    );
+    return agents.length === 0
+      ? said
+      : { ...said, ...Object.fromEntries(agents) };
+  }
+
+  /**
+   * What a Workspace's panes are called, by id, but its Agents'
+   * (`paneLabelsIn`): main's pane layer is the one writer
+   * (`main/pane/treeLayout.ts`).
    */
   setTerminalLabels(
     workspaceId: WorkspaceId,
     labels: ReadonlyMap<string, string>,
+    looks: ReadonlyMap<string, PageLook>,
   ): void {
     if (!this.workspaceList.some((one) => one.id === workspaceId)) return;
-    const before = this.terminalLabelsValue.get(workspaceId) ?? NO_LABELS;
-    const keys = Object.keys(before);
     if (
-      keys.length === labels.size &&
-      keys.every((id) => labels.get(id) === before[id])
+      holds(this.terminalLabelsValue.get(workspaceId) ?? NO_LABELS, labels) &&
+      holds(this.pageLooksValue.get(workspaceId) ?? NO_LOOKS, looks)
     )
       return;
     this.terminalLabelsValue.set(workspaceId, Object.fromEntries(labels));
+    this.pageLooksValue.set(workspaceId, Object.fromEntries(looks));
     this.bumpRevision();
   }
 
@@ -2221,10 +2185,10 @@ export class AppModel {
    * Agent `agentId` acts on a page of its Workspace: a pane or a terminal by
    * `pane`/`term` (main's `PaneService`), a browser tab by its verbs,
    * scripts and CDP commands (`AgentBrowser.touch`). Kept until its turn
-   * ends — its status next moves into one of `TURN_ENDS`, whatever the
-   * reading said at the act (a screen read lags the turn's start) — or, for
+   * ends — its status next is one a turn ends in (`agentTurnEnded`), whatever the
+   * reading said at the act (a round lags the turn's start) — or, for
    * a browser tab, until the person has the browser (`handOverPages`). An
-   * Agent whose turns are not read (`unknown`: no detector for its screen)
+   * Agent whose turns are not read (`unknown`: the person's own command)
    * keeps it until it ends or the person takes the page. The last Agent to
    * act on a page has it.
    */
@@ -2278,20 +2242,76 @@ export class AppModel {
     return changed;
   }
 
-  /** A Workspace's terminal layout; undefined when it has no terminal. */
+  /**
+   * A Workspace's layout: as it was last arranged, with every Agent where it
+   * is now (`seated`). Undefined: nothing is laid out in it.
+   */
   terminalLayout(workspaceId: WorkspaceId): WorkspaceLayout | undefined {
-    return this.terminalLayoutsValue.get(workspaceId);
+    const workspace = this.workspace(workspaceId);
+    if (workspace === undefined) return undefined;
+    const of = this.arranged.get(workspaceId);
+    const agents = new Map(
+      workspace.agents.map((agent) => [agent.id, this.seatOf(agent)] as const),
+    );
+    const locked = this.lockedTabOf(workspaceId);
+    const seats = JSON.stringify([[...agents], locked]);
+    const last = this.seatedLayouts.get(workspace);
+    if (last !== undefined && last.of === of && last.seats === seats)
+      return last.layout;
+    const layout = seated(of, agents, locked, ORCHESTRATOR_NAME);
+    this.seatedLayouts.set(workspace, { of, seats, layout });
+    return layout;
+  }
+
+  private seatOf(agent: Agent): AgentSeat {
+    if (
+      agent.id === this.orchestratorAgentId ||
+      this.parentOfAgent(agent) !== undefined
+    )
+      return "none";
+    return isOwnSession(agent.meta) || isClosing(agent) ? "may" : "pane";
+  }
+
+  /**
+   * The Orchestrator row's Workspace has one locked tab, its first: the board
+   * and the leader's pane (`docs/orchestrator.md`). With no leader the pane
+   * holds no Agent, and its page offers Start. At a start of DevHub the saved
+   * layout is there before main has said which Workspace that is: the tab
+   * stays as it was saved, its widths with it.
+   */
+  private lockedTabOf(workspaceId: WorkspaceId): LockedTab {
+    const leader = this.orchestratorAgentId;
+    if (workspaceId === this.orchestratorWorkspaceId)
+      return { kind: "own", leader };
+    return leader === undefined && this.orchestratorRootValue === undefined
+      ? { kind: "unsaid" }
+      : { kind: "none" };
+  }
+
+  /** The one write of a Workspace's layout (undefined: nothing is left of it). */
+  private arrange(
+    workspaceId: WorkspaceId,
+    layout: WorkspaceLayout | undefined,
+  ): void {
+    if (layout === undefined) this.arranged.delete(workspaceId);
+    else {
+      this.arranged.set(workspaceId, layout);
+      this.terminalEndedValue.delete(workspaceId);
+    }
   }
 
   /** Why a Workspace's terminal is gone, while it has none. */
   terminalEnded(workspaceId: WorkspaceId): string | undefined {
-    return this.terminalEndedValue.get(workspaceId);
+    return this.terminalLayout(workspaceId) === undefined
+      ? this.terminalEndedValue.get(workspaceId)
+      : undefined;
   }
 
   /**
-   * Set a Workspace's terminal layout (undefined: it has none; `ended`:
-   * and it went without its programs being seen to end, why). Main's pane
-   * layer is the one writer (`main/pane/treeLayout.ts`).
+   * The layout of a Workspace arranged by its pages' own layer
+   * (`main/pane/treeLayout.ts`): what the person or an Agent did to its panes,
+   * or a page that came or went. Undefined: it has none; `ended`: and it went
+   * without its programs being seen to end, why.
    */
   setTerminalLayout(
     workspaceId: WorkspaceId,
@@ -2303,12 +2323,11 @@ export class AppModel {
     }
     const why = layout === undefined ? ended : undefined;
     if (
-      this.terminalLayoutsValue.get(workspaceId) === layout &&
-      this.terminalEndedValue.get(workspaceId) === why
+      this.terminalLayout(workspaceId) === layout &&
+      this.terminalEnded(workspaceId) === why
     )
       return;
-    if (layout === undefined) this.terminalLayoutsValue.delete(workspaceId);
-    else this.terminalLayoutsValue.set(workspaceId, layout);
+    this.arrange(workspaceId, layout);
     if (why === undefined) this.terminalEndedValue.delete(workspaceId);
     else this.terminalEndedValue.set(workspaceId, why);
     this.followFocusedPlace(workspaceId);
@@ -2324,44 +2343,18 @@ export class AppModel {
   ): void {
     for (const [workspaceId, layout] of layouts) {
       if (this.workspaceList.some((one) => one.id === workspaceId))
-        this.terminalLayoutsValue.set(workspaceId, layout);
+        this.arrange(workspaceId, layout);
     }
-    for (const workspace of this.workspaceList)
-      for (const agent of workspace.agents)
-        if (agent.id !== this.orchestratorAgentValue)
-          this.placeAgent(workspace.id, agent.id, false);
-    this.keepOrchestratorTab();
   }
 
   /**
-   * An Agent is owned by its pane in its Workspace's tree
-   * (`docs/decisions/layout.md`): every Agent has one, but the orchestrator
-   * agent, shown on its own row. One with none is taken in as a tab of its
-   * own; `focus` gives its pane the keys and its tab the screen.
+   * The Agent selected is shown somewhere else now (it leads, or another's
+   * conversation shows it): the person is there. Asked where that changes.
    */
-  private placeAgent(
-    workspaceId: WorkspaceId,
-    agentId: AgentId,
-    focus: boolean,
-  ): void {
-    if (agentId === this.orchestratorAgentValue) return;
-    const layout = this.terminalLayoutsValue.get(workspaceId);
-    const pane = (layout === undefined ? [] : leaves(layout)).find(
-      (one) => one.of === "agent" && pageOf(one) === agentId,
-    );
-    const next =
-      pane === undefined
-        ? putInNewTab(
-            layout,
-            { id: mintPageId(), of: "agent", page: agentId },
-            focus,
-          )
-        : focus && layout !== undefined
-          ? focusPane(layout, pane.id)
-          : layout;
-    if (next === undefined || next === layout) return;
-    this.terminalLayoutsValue.set(workspaceId, next);
-    this.terminalEndedValue.delete(workspaceId);
+  private followShown(): void {
+    const { context } = this.selectionValue;
+    const shown = this.shownAs(context);
+    if (!sameContext(shown, context)) this.arriveAt(shown);
   }
 
   /**
@@ -2372,16 +2365,16 @@ export class AppModel {
   private followFocusedPlace(workspaceId: WorkspaceId): void {
     const context = this.selectionValue.context;
     if (this.selectedWorkspaceId() !== workspaceId) return;
-    const layout = this.terminalLayoutsValue.get(workspaceId);
+    const layout = this.terminalLayout(workspaceId);
     const tab = layout?.tabs[layout.active];
     const pane =
       layout === undefined || tab === undefined
         ? undefined
-        : leaves(layout).find((one) => one.id === tab.focused);
+        : allPanes(layout).find((one) => one.id === tab.focused);
     const agentId =
       pane?.of === "agent"
         ? this.workspace(workspaceId)?.agents.find(
-            (one) => one.id === pageOf(pane),
+            (one) => one.id === pageHeld(pane),
           )?.id
         : undefined;
     // The Orchestrator row's locked tab is the row itself.
@@ -2402,74 +2395,36 @@ export class AppModel {
     this.recordSelection();
   }
 
-  /** An Agent gone, or on the Orchestrator's row: its pane goes. */
-  private unplaceAgent(agentId: AgentId): void {
-    for (const [workspaceId, layout] of [...this.terminalLayoutsValue]) {
-      let next: WorkspaceLayout | undefined = layout;
-      for (const one of leaves(layout))
-        if (
-          one.of === "agent" &&
-          pageOf(one) === agentId &&
-          next &&
-          // The leader's pane stays, whoever leads (`keepOrchestratorTab`).
-          !lockedAt(next, one.id)
-        )
-          next = removePlace(next, one.id);
-      if (next === layout) continue;
-      if (next === undefined) this.terminalLayoutsValue.delete(workspaceId);
-      else this.terminalLayoutsValue.set(workspaceId, next);
-    }
-  }
-
   //#endregion
 
   /**
-   * The one pane that decides what the content area holds, and what it points
-   * at. Everything the page draws in it comes from here.
+   * Whether there is anything worth drawing in this Workspace's content area.
+   *
+   * A folder that is not there has nothing to show, and neither has a Workspace
+   * whose close is running: its workbench view is being taken down as part of
+   * that close, so the pane says the close is happening rather than drawing a
+   * workbench that is about to vanish under it. One being opened, or that did
+   * not open, has the panes of its Agents, which say so themselves; with none
+   * the content area does.
    */
-  resolveLayout(selection: NavigationSelection): SurfaceLayout {
-    const context = selection.context;
-    if (context.kind === "orchestrator") {
-      // The row's Workspace on screen, its locked tab first
-      // (`keepOrchestratorTab`); with no Workspace at its folder yet, the
-      // board and Start alone.
-      const own = this.orchestratorWorkspaceId;
-      const workspace = own === undefined ? undefined : this.workspace(own);
-      if (workspace !== undefined && showable(workspace))
-        return {
-          kind: "editor",
-          editor: { kind: "workspace-editor", workspaceId: workspace.id },
-        };
-      const agent = this.orchestratorAgentId;
-      return {
-        kind: "orchestrator",
-        agent:
-          agent === undefined ? undefined : { kind: "agent", agentId: agent },
-      };
-    }
-    if (context.kind === "workspace") {
-      const workspace = this.workspace(context.workspaceId);
-      if (!workspace || !showable(workspace)) {
-        return { kind: "unavailable" };
-      }
-      return {
-        kind: "editor",
-        editor: { kind: "workspace-editor", workspaceId: workspace.id },
-      };
-    }
+  private showable(workspace: Workspace): boolean {
+    return (
+      !isClosing(workspace) &&
+      (isWorkspaceAvailable(workspace.state) ||
+        (!workspace.opened && this.terminalLayout(workspace.id) !== undefined))
+    );
+  }
 
-    // An Agent is a pane in its Workspace's tree: selecting it is the
-    // Workspace's tree on screen with that pane given the keys
-    // (`placeAgent`).
-    const agent = this.agent(context.agentId);
-    const workspace = agent ? this.workspace(agent.workspaceId) : undefined;
-    if (!agent || !workspace || !showable(workspace)) {
-      return { kind: "unavailable" };
-    }
-    return {
-      kind: "editor",
-      editor: { kind: "workspace-editor", workspaceId: workspace.id },
-    };
+  /**
+   * The Workspace whose tree the content area holds: the selection's, one of
+   * its Agents' selected or not, and the Orchestrator row's its own. None
+   * where the selection has none (the Orchestrator's row with no Workspace at
+   * its folder yet) or it is not `showable`, which its own state says why.
+   */
+  get showing(): WorkspaceId | undefined {
+    const id = this.selectedWorkspaceId();
+    const workspace = id === undefined ? undefined : this.workspace(id);
+    return workspace !== undefined && this.showable(workspace) ? id : undefined;
   }
 
   /**
@@ -2480,10 +2435,9 @@ export class AppModel {
   agentExited(id: AgentId): void {
     const position = this.findAgentPosition(id);
     const workspace = this.workspaceList[position.workspaceIndex];
-    const before = tabOrder([workspace]);
+    const before = tabOrder([this.rowsOf(workspace)]);
     workspace.removeAgent(id);
     this.untouch((agentId) => agentId === id);
-    this.unplaceAgent(id);
     this.repairSelection(before);
     this.bumpRevision();
   }
@@ -2499,7 +2453,9 @@ export class AppModel {
    * name exactly the Workspaces there are is a caller reading a list that no
    * longer exists.
    */
-  private tabs(drawn: readonly WorkspaceId[]): readonly NavigationContext[] {
+  private tabs(
+    drawn: readonly WorkspaceId[],
+  ): readonly TabOf<WorkspaceId, AgentId>[] {
     if (
       drawn.length !== this.workspaceList.length ||
       new Set(drawn).size !== drawn.length ||
@@ -2509,87 +2465,104 @@ export class AppModel {
         `the drawn order [${drawn.join(", ")}] does not name the open workspaces`,
       );
     }
-    return tabOrder(drawn.map((id) => this.requireWorkspace(id)));
+    return tabOrder(drawn.map((id) => this.rowsOf(this.requireWorkspace(id))));
+  }
+
+  /** A Workspace as `tabOrder` reads it: its Agents, each with its parent. */
+  private rowsOf(workspace: Workspace): {
+    readonly id: WorkspaceId;
+    readonly agents: readonly Pick<AgentSnapshot, "id" | "parent">[];
+  } {
+    return {
+      id: workspace.id,
+      agents: workspace.agents.map((agent) => ({
+        id: agent.id,
+        ...this.parentIn(agent),
+      })),
+    };
+  }
+
+  /** An Agent's `parent` as a snapshot carries it (`AgentSnapshot.parent`). */
+  private parentIn(agent: Agent): Pick<AgentSnapshot, "parent"> {
+    const parent = this.parentOfAgent(agent);
+    return parent === undefined ? {} : { parent };
   }
 
   /**
-   * The selection, after something was removed from under it.
+   * The selection, after something was removed from under it: it lands by the
+   * one rule (`landingTab`), and is left where it is when it did not go.
    *
-   * **A close lands on the next row of what held it, and on the previous one
-   * when there is no next.** `before` is the rows of the thing the removed
-   * row belonged to, as they stood before the removal:
+   * `before` is the rows of the thing the removed row belonged to, as they
+   * stood before the removal:
    *
    * - An Agent belongs to its Workspace, so `before` is that Workspace's own
    *   rows — its row, then its Agents (`agentExited`). Closing an Agent lands
    *   on the Agent under it; closing its Workspace's last Agent lands on the
    *   Agent above it; closing its only Agent lands on the Workspace's own
    *   row, the one row before it. The selection never leaves the Workspace,
-   *   Scratch included, and the last row on screen is only another last
-   *   Agent.
+   *   Scratch included.
    * - A Workspace belongs to the Sidebar, so `before` is every row as drawn
    *   (`tabs`, the list `Cmd+Q N` and `]` walk). A Workspace closes with no
    *   Agents left — they are removed first, each by the rule above — so
    *   closing one lands on the next Workspace's row, or on the row above it
    *   when it was drawn last.
    *
-   * One method for every removal: an Agent stopped from its row, from the
-   * chord or from the confirmation sheet, an Agent that exited on its own, a
-   * Workspace closed any way it can be. Whatever the departed row was shown
-   * as, the successor is shown on its own: `beside` was asked for about a row
-   * that is gone. A selection that did not go is left where it is.
+   * The tree's own answer to which tab or pane comes after the one that went
+   * (`layoutTree.ts`, `remove`) is overruled by it: the row landed on is on
+   * screen with the keys (`arriveAt`).
    */
-  private repairSelection(before: readonly NavigationContext[]): void {
+  private repairSelection(
+    before: readonly TabOf<WorkspaceId, AgentId>[],
+  ): void {
     const selected = this.selectionValue.context;
-    if (this.contextExists(selected) || selected.kind === "orchestrator")
+    if (selected.kind === "orchestrator" || this.contextExists(selected))
       return;
-    const rows = before.filter(
-      (tab): tab is Exclude<NavigationContext, { kind: "orchestrator" }> =>
-        tab.kind !== "orchestrator",
+    const landed = landingTab(
+      before,
+      selected,
+      (tab) => this.contextExists(tab),
+      this,
     );
-    const at = tabPosition(rows, selected);
-    const successor =
-      rows.slice(at + 1).find((tab) => this.contextExists(tab)) ??
-      rows
-        .slice(0, at)
-        .reverse()
-        .find((tab) => this.contextExists(tab));
     // A Workspace's row outlives its Agents and Scratch cannot close, so
     // there is always a row left.
-    if (successor === undefined) {
+    if (landed === undefined) {
       throw new Error("a removal left no row to select");
     }
-    // The Orchestrator row's Workspace, and its agent, are drawn as that
-    // row: a close under it that lands on either lands on the row.
-    this.selectionValue = {
-      context: this.isOrchestratorRow(successor)
-        ? { kind: "orchestrator" }
-        : successor,
-    };
+    this.arriveAt(landed);
   }
 
-  closeWorkspace(
-    id: WorkspaceId,
-    inspection: CloseInspection,
-    drawn: readonly WorkspaceId[],
-  ): void {
-    if (inspection.kind !== "clean") {
-      fail(DomainErrorCode.WorkspaceNotClean);
-    }
+  /** Why Workspace `id` has no close, if it has none. */
+  private rowStays(id: WorkspaceId): DomainErrorCode | undefined {
+    // Today's folder is what Scratch *is*; it stops being Scratch at midnight,
+    // not by being closed. Yesterday's is an ordinary Workspace and closes like
+    // one.
+    if (id === this.scratchId) return DomainErrorCode.ScratchCannotClose;
+    // The Orchestrator row's Workspace is that row, and the row has no close.
+    if (id === this.orchestratorWorkspaceId)
+      return DomainErrorCode.OrchestratorCannotClose;
+    return undefined;
+  }
+
+  /** Why a close of Workspace `id` would be refused now, before anything of it is read or asked. */
+  closeRefusal(id: WorkspaceId): DomainErrorCode | undefined {
+    return (
+      this.rowStays(id) ??
+      (isClosing(this.requireWorkspace(id))
+        ? DomainErrorCode.WorkspaceClosing
+        : undefined)
+    );
+  }
+
+  closeWorkspace(id: WorkspaceId, drawn: readonly WorkspaceId[]): void {
     const index = this.workspaceList.findIndex(
       (workspace) => workspace.id === id,
     );
     if (index < 0) {
       fail(DomainErrorCode.UnknownWorkspace);
     }
-    // Today's folder is what Scratch *is*; it stops being Scratch at midnight,
-    // not by being closed. Yesterday's is an ordinary Workspace and closes like
-    // one.
-    if (id === this.scratchId) {
-      fail(DomainErrorCode.ScratchCannotClose);
-    }
-    // The Orchestrator row's Workspace is that row, and the row has no close.
-    if (id === this.orchestratorWorkspaceId) {
-      fail(DomainErrorCode.OrchestratorCannotClose);
+    const stays = this.rowStays(id);
+    if (stays !== undefined) {
+      fail(stays);
     }
     if (this.workspaceList[index].agents.length > 0) {
       fail(DomainErrorCode.WorkspaceHasLiveAgents);
@@ -2604,7 +2577,6 @@ export class AppModel {
   /** Close, but keep everything needed to put it back if the save fails. */
   closeWorkspaceForPersistence(
     id: WorkspaceId,
-    inspection: CloseInspection,
     drawn: readonly WorkspaceId[],
   ): WorkspaceCloseRollback {
     const index = this.workspaceList.findIndex(
@@ -2613,14 +2585,16 @@ export class AppModel {
     if (index < 0) {
       fail(DomainErrorCode.UnknownWorkspace);
     }
-    const workspace = this.workspaceList[index].clone();
+    const workspace = this.workspaceList[index];
     const selectionBefore = this.selectionValue;
-    this.closeWorkspace(id, inspection, drawn);
+    const beside = this.besideWorkspaces.map((held) => held.get(id));
+    this.closeWorkspace(id, drawn);
     return {
       workspace,
       index,
       selectionBefore,
       selectionAfter: this.selectionValue,
+      beside,
     };
   }
 
@@ -2637,17 +2611,17 @@ export class AppModel {
     }
     const index = Math.min(rollback.index, this.workspaceList.length);
     this.workspaceList.splice(index, 0, rollback.workspace);
+    for (const [at, held] of this.besideWorkspaces.entries()) {
+      const was = rollback.beside[at];
+      if (was !== undefined) held.set(rollback.workspace.id, was);
+    }
     if (sameSelection(this.selectionValue, rollback.selectionAfter)) {
       this.selectionValue = rollback.selectionBefore;
     }
     this.bumpRevision();
   }
 
-  relocateWorkspace(
-    id: WorkspaceId,
-    location: WorkspaceLocation,
-    selectedPath: DisplayPath,
-  ): void {
+  relocateWorkspace(id: WorkspaceId, location: WorkspaceLocation): void {
     const index = this.workspaceList.findIndex(
       (workspace) => workspace.id === id,
     );
@@ -2666,27 +2640,69 @@ export class AppModel {
     ) {
       fail(DomainErrorCode.DuplicateWorkspaceRoot);
     }
-    if (
-      workspace.key === locationKey(location) &&
-      workspace.selectedPath === selectedPath
-    ) {
+    if (workspace.key === locationKey(location)) {
       if (workspace.markAvailable()) {
         this.bumpRevision();
       }
       return;
     }
-    workspace.relocate(location, selectedPath);
+    workspace.relocate(location);
     this.bumpRevision();
   }
 
-  markWorkspaceUnavailable(id: WorkspaceId, reason: DiagnosticCode): void {
-    if (this.requireWorkspace(id).markUnavailable(reason)) {
+  /**
+   * The folder of Workspace `id`, which was being opened, is `location`:
+   * answers with the Workspace that has it, which is that one, unless another
+   * row has the folder already (it was asked for by another of its names).
+   * Then what was put in the new row goes to that one, and the new one goes.
+   */
+  workspaceOpened(id: WorkspaceId, location: WorkspaceLocation): WorkspaceId {
+    const row = this.requireWorkspace(id);
+    const key = locationKey(location);
+    const there = this.workspaceList.find(
+      (one) => one !== row && one.key === key,
+    );
+    if (there === undefined) {
+      row.relocate(location);
+      this.bumpRevision();
+      return id;
+    }
+    if (!isWorkspaceAvailable(there.state)) there.relocate(location);
+    if (row.pinned) there.setPinned(true);
+    const { context } = this.selectionValue;
+    const selected = this.selectedWorkspaceId() === id;
+    this.forgetLayout(id);
+    this.workspaceList.splice(this.workspaceList.indexOf(row), 1);
+    for (const agent of row.agents) {
+      agent.moveTo(there.id, this.freeOrdinal(there.id, agent.profile));
+      there.restoreAgent(agent);
+    }
+    if (selected)
+      this.selectContext(
+        context.kind === "agent"
+          ? context
+          : { kind: "workspace", workspaceId: there.id },
+      );
+    this.bumpRevision();
+    return there.id;
+  }
+
+  /** Workspace `id` could not be opened: its row stays, saying why. */
+  workspaceOpeningFailed(id: WorkspaceId, detail: string): void {
+    if (this.requireWorkspace(id).openingFailed(detail)) {
       this.bumpRevision();
     }
   }
 
-  markWorkspaceAvailable(id: WorkspaceId): void {
-    if (this.requireWorkspace(id).markAvailable()) {
+  /** Workspace `id` is being opened, again when it could not be, at `step`. */
+  workspaceOpeningAt(id: WorkspaceId, step?: WorktreeStep): void {
+    if (this.requireWorkspace(id).openingAt(step)) {
+      this.bumpRevision();
+    }
+  }
+
+  markWorkspaceUnavailable(id: WorkspaceId, reason: DiagnosticCode): void {
+    if (this.requireWorkspace(id).markUnavailable(reason)) {
       this.bumpRevision();
     }
   }
@@ -2704,13 +2720,20 @@ export class AppModel {
     }
   }
 
-  markWorkspaceCloseFailed(
-    id: WorkspaceId,
-    step: CloseStep,
-    diagnostic: DiagnosticCode,
-    detail?: string,
-  ): void {
-    if (this.requireWorkspace(id).closeFailed(step, diagnostic, detail)) {
+  markWorkspaceCloseFailed(id: WorkspaceId, why: CloseFailure): void {
+    if (this.requireWorkspace(id).closeFailed(why)) {
+      this.bumpRevision();
+    }
+  }
+
+  beginAgentClose(id: AgentId): void {
+    if (this.requireAgent(id).beginClose()) {
+      this.bumpRevision();
+    }
+  }
+
+  markAgentCloseFailed(id: AgentId, why: CloseFailure): void {
+    if (this.requireAgent(id).closeFailed(why)) {
       this.bumpRevision();
     }
   }
@@ -2739,14 +2762,6 @@ export class AppModel {
       fail(DomainErrorCode.UnknownWorkspace);
     }
     return workspace;
-  }
-
-  /** Whether this row is drawn as the Orchestrator row (`repairSelection`). */
-  private isOrchestratorRow(context: NavigationContext): boolean {
-    if (context.kind === "orchestrator") return true;
-    if (context.kind === "agent")
-      return context.agentId === this.orchestratorAgentId;
-    return context.workspaceId === this.orchestratorWorkspaceId;
   }
 
   /** Whether this context still names something. `selectContext`'s gate, asked. */
@@ -2781,44 +2796,7 @@ export class AppModel {
   }
 
   private bumpRevision(): void {
-    this.keepOrchestratorTab();
     this.revision += 1;
-  }
-
-  /**
-   * The Orchestrator row's Workspace has one locked tab, its first: the
-   * board and the leader's pane (`lockedPair`, `docs/orchestrator.md`).
-   * Kept as the Workspace, or the leader, becomes another; a Workspace
-   * that is no longer the row's has none. With no leader the pane holds
-   * no Agent, and its page offers Start.
-   */
-  private keepOrchestratorTab(): void {
-    const own = this.orchestratorWorkspaceId;
-    const leader = this.orchestratorAgentId;
-    for (const workspace of this.workspaceList) {
-      const layout = this.terminalLayoutsValue.get(workspace.id);
-      if (workspace.id === own) {
-        const next = lockedPair(
-          layout,
-          [
-            { of: "board" },
-            leader === undefined
-              ? { of: "agent" }
-              : { of: "agent", page: leader },
-          ],
-          mintPageId,
-          ORCHESTRATOR_NAME,
-        );
-        if (next === layout) continue;
-        this.terminalLayoutsValue.set(workspace.id, next);
-        this.terminalEndedValue.delete(workspace.id);
-      } else if (layout !== undefined) {
-        const next = withoutLocked(layout);
-        if (next === layout) continue;
-        if (next === undefined) this.terminalLayoutsValue.delete(workspace.id);
-        else this.terminalLayoutsValue.set(workspace.id, next);
-      }
-    }
   }
 
   /** Write the selection into the history, if it moved. */
@@ -2843,59 +2821,21 @@ export class AppModel {
   private workspaceSnapshots(): WorkspaceSnapshot[] {
     const labels = this.labels();
     return this.workspaceList.map((workspace) => ({
-      id: workspace.id,
+      ...said(workspace, SHOWN_OF_WORKSPACE),
       label: labels.get(workspace.id)!,
-      location: workspace.location,
-      root: workspace.root,
-      key: workspace.key,
-      selectedPath: workspace.selectedPath,
-      repositoryId: workspace.repositoryId,
-      state: workspace.state,
-      close: workspace.close,
-      canCreateAgent: workspace.canCreateAgent,
       lastAgentId: this.lastAgentIn(workspace.id),
       terminals: workspace.terminals.activity,
-      managed: workspace.managed,
-      pinned: workspace.pinned,
-      ...(workspace.container === undefined
-        ? {}
-        : { container: workspace.container }),
-      ...(this.terminalLayoutsValue.has(workspace.id)
-        ? { terminalLayout: this.terminalLayoutsValue.get(workspace.id)! }
-        : {}),
-      ...(this.terminalEndedValue.has(workspace.id)
-        ? { terminalEnded: this.terminalEndedValue.get(workspace.id)! }
-        : {}),
-      terminalLabels: this.terminalLabelsValue.get(workspace.id) ?? NO_LABELS,
+      ...laidOut(
+        this.terminalLayout(workspace.id),
+        this.terminalEnded(workspace.id),
+      ),
+      terminalLabels: this.paneLabelsIn(workspace),
+      pageLooks: this.pageLooksValue.get(workspace.id) ?? NO_LOOKS,
       touches: this.touchesValue.get(workspace.id) ?? NO_TOUCHES,
       agents: workspace.agents.map((agent) => ({
-        id: agent.id,
-        workspaceId: agent.workspaceId,
-        profile: agent.profile,
-        presentation: agent.presentation,
-        profileId: agent.profile.id,
-        profileKind: agent.profile.kind,
-        profileDisplayName: agent.profile.displayName,
-        displayName: agentLabelFor(agent, workspace.agents),
-        named: agent.named,
-        meta: agent.meta,
-        managed: agent.managed,
-        ordinal: agent.ordinal,
-        status: agent.status,
-        runtimeHealth: agent.runtimeHealth,
-        controlState: agent.controlState,
-        unread: agent.unread,
-        activity: agent.activity,
-        promptCache: agent.promptCache,
-        ...(agent.maintenance ? { maintenance: true } : {}),
-        ...(agent.groupTurn ? { groupTurn: true as const } : {}),
-        ...(agent.asleep ? { asleep: true as const } : {}),
-        ...(agent.contextKey === undefined
-          ? {}
-          : { contextKey: agent.contextKey }),
-        injection: agent.injection,
-        automaticActions: agent.automaticActions,
-        failure: agent.failure,
+        ...said(agent, SHOWN_OF_AGENT),
+        ...said(agent.reading, SHOWN_OF_READING),
+        ...this.parentIn(agent),
       })),
     }));
   }
@@ -2926,7 +2866,7 @@ export class AppModel {
       else if (workspace.id === orchestrator)
         out.set(workspace.id, ORCHESTRATOR_NAME);
       else {
-        const basename = rootBasename(workspace.root);
+        const basename = baseName(workspace.root);
         const group = byBasename.get(basename);
         if (group === undefined) byBasename.set(basename, [workspace]);
         else group.push(workspace);
@@ -2981,61 +2921,21 @@ function collisionLabel(
   return `${basename} — ${locationLabel(workspace.location)}`;
 }
 
-/**
- * The shortest name that tells two Agents in one Workspace apart.
- *
- * The same rule as `labels` one level down, and for the same reason: a name
- * is as long as the collision makes it and no longer. The ordinal exists to
- * separate siblings — "Codex 1" from "Codex 2" — so a Workspace holding one
- * Codex has nothing to separate, and the number is a character every row of
- * the Sidebar carries to say nothing.
- *
- * A name the person typed is theirs, and is neither shortened nor counted: an
- * Agent renamed "Investigator" is not a second Codex the remaining one has to
- * be numbered against.
- *
- * This is the name the whole application shows — the Sidebar row, the window
- * title, the rename sheet — because it is computed where the snapshot is, and
- * the snapshot is what every one of those reads. The Agent's own `displayName`
- * is untouched; it is what gets written down, and a name that shortened itself
- * on disk would come back different when a sibling arrived.
- */
-/**
- * Whether there is anything worth drawing in this Workspace's content area.
- *
- * A folder that is not there has nothing to show, and neither has a Workspace
- * whose close is running: its workbench view is being taken down as part of
- * that close, so the pane says the close is happening rather than drawing a
- * workbench that is about to vanish under it.
- */
-function showable(workspace: Workspace): boolean {
-  return (
-    isWorkspaceAvailable(workspace.state) && workspace.close.kind !== "running"
-  );
+/** Where a launch in `workspace` begins: its machine reached, if that is another one. */
+function firstLaunchStep(workspace: Workspace): AgentLaunchStep {
+  return workspace.location.kind === "ssh" ? "connecting" : "starting";
 }
 
-function agentLabelFor(agent: Agent, siblings: readonly Agent[]): string {
-  const chosen = agent.temporaryName;
-  if (chosen !== undefined) return chosen;
-  const collisions = siblings.filter(
-    (candidate) =>
-      candidate.temporaryName === undefined &&
-      candidate.profile.id === agent.profile.id,
-  );
-  return collisions.length === 1
-    ? agent.profile.displayName
-    : agent.displayName;
+/** The pane an Agent is given. */
+function agentPane(id: AgentId): PageRef {
+  return { id: agentPaneId(id), of: "agent", page: id };
 }
 
-function ordinalKey(owner: WorkspaceId, profile: AgentProfileId): string {
-  return `${owner}\u0000${profile}`;
-}
-
-export { AVAILABLE };
-
-function cacheWrittenAtOf(cache: PromptCache | undefined): {
-  readonly cacheWrittenAt?: number;
-} {
-  const at = promptCacheWrittenAt(cache);
-  return at === undefined ? {} : { cacheWrittenAt: at };
+/** What a Workspace's snapshot says of its layout: it, or why there is none. */
+function laidOut(
+  layout: WorkspaceLayout | undefined,
+  ended: string | undefined,
+): Pick<WorkspaceSnapshot, "terminalLayout" | "terminalEnded"> {
+  if (layout !== undefined) return { terminalLayout: layout };
+  return ended === undefined ? {} : { terminalEnded: ended };
 }

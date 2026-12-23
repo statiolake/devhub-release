@@ -1,24 +1,33 @@
 /** The tree shown again (`tree.ts`, "What it shows, kept"): revealed to the open file, else as it was left. */
 
+import { withOwnBuffer } from "../../session/ownBuffers";
+import { parseKeys } from "../../../model/vimKeys";
+import { placeTables } from "../placeTables.testKit";
+import { machineFile } from "../../../model/workspaceFile";
 import { afterAll, describe, expect, it } from "vitest";
 import type {
-  ContextMenuRequestWire,
-  EditorFileTreeViewWire,
   EditorListingWire,
   EditorTreeOpWire,
-} from "../../../ipc/contract";
+} from "../../../ipc/editorFiles";
+import type { EditorFileTreeViewWire } from "../../../ipc/editor";
+import type { ContextMenu } from "../../../ipc/contextMenu";
 import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
-import { addBuffer } from "../../session/buffers";
-import { withFilesBuffer } from "../../session/fileTree";
+import { addBuffer, movedBuffers, unsavedAt } from "../../session/buffers";
 import {
   addEntry,
   addWindow,
+  bufferOf,
   emptySession,
   paneOf,
+  withBuffer,
+  type BufferEntry,
   type Session,
   type WindowId,
 } from "../../session/model";
 import { FileTree, type TreeEditor, type TreePorts } from "./tree";
+import { fakeOf } from "../../../model/fake.testKit";
+import type { Notice } from "../../../model/notice";
+import type { QuickPickRequestWire } from "../../../ipc/quickPick";
 
 /** The Workspace's files; a folder is any path's prefix. */
 const DISK = ["/w/a/b/c.ts", "/w/a/d.ts", "/w/e.ts", "/w/f/g.ts"];
@@ -42,7 +51,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
   const text =
     file === undefined
       ? addEntry(session, { kind: "untitled" })
-      : addBuffer(session, file);
+      : addBuffer(session, machineFile(file));
   session = text.session;
   const editorWindow = addWindow(session, {
     buffer: text.buffer,
@@ -53,10 +62,16 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
   /** What each step applied asked main for (a pane closed, focused). */
   const effects: unknown[] = [];
   const listed: string[] = [];
+  /** The folders main was told to follow, each time it was. */
+  const followed: (readonly string[])[] = [];
   const ops: EditorTreeOpWire[] = [];
   const clipboard: string[] = [];
+  const reported: Notice[] = [];
+  /** What the person types where the tree asks for a name, then gives up. */
+  const names: string[] = [];
+  const asked: QuickPickRequestWire[] = [];
   const panes: (readonly string[])[] = [];
-  const menus: ContextMenuRequestWire[] = [];
+  const menus: ContextMenu[] = [];
   const choose: { next: string | undefined } = { next: undefined };
   const entries: {
     repository: string;
@@ -114,39 +129,67 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
       entries.push({ repository, id, root, paths });
       return Promise.resolve();
     },
-    watch: () => undefined,
-    ask: () => Promise.resolve(0),
+    watch: (directories) => {
+      followed.push(directories);
+    },
+    ask: (request) => {
+      asked.push(request);
+      return Promise.resolve(names.shift() ?? 0);
+    },
     remote: undefined,
   };
-  const editor = {
+  const did = (step: {
+    readonly session: Session;
+    readonly effects?: unknown;
+  }) => {
+    effects.push(step.effects);
+    set(step.session);
+  };
+  const editor = fakeOf<TreeEditor>("TreeEditor", {
     get session() {
       return session;
     },
-    apply: (step: {
-      readonly session: Session;
-      readonly effects?: unknown;
-    }) => {
-      effects.push(step.effects);
-      set(step.session);
+    apply: did,
+    runStep: did,
+    moved: (from: string, to: string) => {
+      did(movedBuffers(session, from, to));
     },
+    unsavedAt: (path: string) => unsavedAt(session, path),
     focus: () => undefined,
     hasKeys: () => true,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    report: () => undefined,
+    report: (notice: Notice) => {
+      reported.push(notice);
+    },
     waitsForKey: () => false,
     textWindow: (): WindowId => editorWindow.window,
     markJump: () => undefined,
-  } as unknown as TreeEditor;
+  });
   const tree = new FileTree("/w", ports, editor, restored);
   let treeWindow: WindowId | undefined;
   return {
     tree,
     listed,
+    followed,
     ops,
     clipboard,
+    reported,
+    names,
+    asked,
+    /** A buffer of `path`, which is not on the disk, with unsaved text. */
+    unsaved(path: string) {
+      const added = addBuffer(session, machineFile(path));
+      set(
+        withBuffer(added.session, {
+          ...bufferOf(added.session, added.buffer),
+          loaded: true,
+          text: { empty: false, modified: true } as BufferEntry["text"],
+        }),
+      );
+    },
     panes,
     menus,
     choose,
@@ -157,7 +200,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     effects,
     /** Another window on the tree, current: its id. */
     show(): WindowId {
-      const files = withFilesBuffer(session);
+      const files = withOwnBuffer(session, "files");
       const added = addWindow(files.session, {
         buffer: files.buffer,
         cursorsByBuffer: new Map(),
@@ -206,6 +249,37 @@ describe("the tree of a page discarded and made again", () => {
     expect(view.rows[view.cursor]?.path).toBe("/w/f");
     // The cursor given back did not move: the kept scroll stays.
     expect(view.sight).toBe(false);
+  });
+});
+
+describe("the folders main follows", () => {
+  it("are those whose listing has come, never one still waited for", async () => {
+    const p = page(undefined);
+    p.show();
+    expect(p.followed.flat()).toEqual([]);
+    await settle();
+    expect(p.followed.at(-1)).toEqual(["/w"]);
+    p.tree.clickRow("/w/f");
+    expect(p.followed.at(-1)).toEqual(["/w"]);
+    await settle();
+    expect(p.followed.at(-1)).toEqual(["/w", "/w/f"]);
+  });
+
+  it("are asked again when they are opened again, their last listing staying, and followed once that has answered", async () => {
+    const p = page(undefined);
+    p.show();
+    await settle();
+    p.tree.clickRow("/w/f");
+    await settle();
+    p.tree.clickRow("/w/f");
+    expect(p.followed.at(-1)).toEqual(["/w"]);
+    p.listed.length = 0;
+    p.tree.clickRow("/w/f");
+    expect(p.listed).toEqual(["/w/f"]);
+    expect(paths(p.tree)).toContain("/w/f/g.ts");
+    expect(p.followed.at(-1)).toEqual(["/w"]);
+    await settle();
+    expect(p.followed.at(-1)).toEqual(["/w", "/w/f"]);
   });
 });
 
@@ -261,6 +335,24 @@ describe("the tree shown", () => {
     expect([...p.listed].sort()).toEqual(["/w", "/w/f"]);
   });
 
+  it("keeps its rows while the machine does not answer, not when the folder is gone", async () => {
+    const p = page(undefined);
+    p.show();
+    await settle();
+    const before = paths(p.tree);
+    p.tree.listingChanged({
+      directory: "/w",
+      listing: { kind: "failed", reason: "接続が切れました", unanswered: true },
+    });
+    expect(paths(p.tree)).toEqual(before);
+    expect(p.tree.view().failed).toBeUndefined();
+    p.tree.listingChanged({
+      directory: "/w",
+      listing: { kind: "failed", reason: "ありません" },
+    });
+    expect(p.tree.view().failed).toBe("ありません");
+  });
+
   it("a listing that comes does not ask for sight; a cursor move does", async () => {
     const p = page(undefined);
     p.show();
@@ -294,26 +386,44 @@ describe("two windows on the one tree", () => {
 // file: the files run after this one in its worker read their own.
 afterAll(forgetPersonBindings);
 
+const UNSAVED = (name: string) =>
+  `${name} には、保存していない変更を持つバッファがあります。先にそのバッファを保存するか閉じてください`;
+
 describe("the file operations", () => {
   const keys = (p: ReturnType<typeof page>, ...typed: string[]) => {
     for (const key of typed) p.tree.handleKey(key);
   };
   // DevHub's defaults for `files`, as main sends them.
+  const row = (keys: string, command: string) => ({
+    keys: parseKeys(keys),
+    place: "files" as const,
+    command,
+    args: [],
+    source: "default" as const,
+  });
   setPersonBindings({
     bindings: [],
     taken: [],
-    places: {
+    places: placeTables({
       files: [
-        { keys: "<D-c>", command: "files:copy", source: "default" },
-        { keys: "<D-x>", command: "files:cut", source: "default" },
-        { keys: "<D-v>", command: "files:paste", source: "default" },
-        { keys: "<D-d>", command: "files:duplicate", source: "default" },
-        { keys: "gy", command: "files:copyPath", source: "default" },
-        { keys: "Y", command: "files:copyRelativePath", source: "default" },
+        row("<D-c>", "files:copy"),
+        row("<D-x>", "files:cut"),
+        row("<D-v>", "files:paste"),
+        row("<D-d>", "files:duplicate"),
+        row("gy", "files:copyPath"),
+        row("Y", "files:copyRelativePath"),
+        row("<CR>", "files:cut"),
       ],
-      picker: [],
-      field: [],
-    },
+    }),
+  });
+
+  it("a press on a folder opens it, whatever the person has `<CR>` for", async () => {
+    const p = page(undefined);
+    p.show();
+    await settle();
+    p.tree.clickRow("/w/f");
+    await settle();
+    expect(p.listed).toContain("/w/f");
   });
 
   it("copy and paste: one copy into the folder of the row, main naming it", async () => {
@@ -408,6 +518,37 @@ describe("the file operations", () => {
       items.find((item) => item.id === "newFile")?.enabled,
     ).toBeUndefined();
     expect(items.map((item) => item.label)).toContain("Open folder");
+  });
+
+  it("a file is not renamed onto the path of an unsaved buffer: the name is asked again, saying why", async () => {
+    const p = page("/w/e.ts");
+    p.show();
+    await settle();
+    p.unsaved("/w/new.ts");
+    p.names.push("new.ts");
+    await p.tree.command("rename", "/w/e.ts");
+    expect(p.ops).toEqual([]);
+    expect(p.asked.map((one) => one.input?.problem)).toEqual([
+      undefined,
+      UNSAVED("new.ts"),
+    ]);
+  });
+
+  it("nor is a file moved there, alone or under a folder: the others go", async () => {
+    const p = page("/w/e.ts");
+    p.show();
+    await settle();
+    p.unsaved("/w/f/e.ts");
+    p.unsaved("/w/f/a/b/new.ts");
+    await p.tree.dropped("/w/f", "tree", false, [
+      "/w/e.ts",
+      "/w/a",
+      "/w/a/d.ts",
+    ]);
+    expect(p.ops).toMatchObject([{ kind: "transfer", paths: ["/w/a/d.ts"] }]);
+    expect(p.reported.map((one) => one.detail)).toEqual([
+      `e.ts: ${UNSAVED("e.ts")}\na: ${UNSAVED("new.ts")}`,
+    ]);
   });
 
   it("a row is not marked to land in itself or under itself", async () => {

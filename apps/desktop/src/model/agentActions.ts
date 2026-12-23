@@ -21,10 +21,13 @@
  * and the skill notation is translated for whichever agent is being spoken to.
  */
 
-import type { AgentStatusWire } from "../ipc/appShell.js";
-import type { WorkspaceRepositoryWire } from "../ipc/contract.js";
-import type { AgentProfileKind, ConfiguredAgentAction } from "./config.js";
-import { errorWireAt, NamedFailure, withDetail } from "./wire.js";
+import { gitHubItemUrl, isItemOpen } from "./github.js";
+import type { AgentStatus } from "./agentStatus.js";
+import type { WorkspaceRepositoryWire } from "../ipc/repositoryStatus.js";
+import type { AgentProfileKind } from "./agentProfile.js";
+import type { Config } from "./config.js";
+import type { ConfiguredAgentAction } from "./configTables/agentActions.js";
+import { errorWireAt, NamedFailure, withDetail } from "./failure.js";
 
 /**
  * What makes DevHub say an action.
@@ -72,6 +75,17 @@ export const ACTION_TRIGGERS: readonly AgentActionTrigger[] = [
   "always",
 ];
 
+/** The actions the person has on, as they are arranged; `trigger`'s alone when given. */
+export function enabledActions(
+  config: Pick<Config, "agent_actions">,
+  trigger?: AgentActionTrigger,
+): readonly ConfiguredAgentAction[] {
+  return config.agent_actions.filter(
+    (action) =>
+      action.enabled && (trigger === undefined || action.trigger === trigger),
+  );
+}
+
 /** Whether a trigger is a Smart Button's: every one but the Issue flow. */
 export function isSmartButtonTrigger(trigger: AgentActionTrigger): boolean {
   return trigger !== "issue";
@@ -88,7 +102,7 @@ export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
   draft_pull_request: "ドラフトのプルリクエスト",
   unresolved_review_comments: "未解決のレビューコメント",
   ci_failing: "失敗している CI",
-  always: "常に",
+  always: "いつも",
 };
 
 /**
@@ -101,7 +115,12 @@ export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
  */
 export type SmartButtonRepository = Pick<
   WorkspaceRepositoryWire,
-  "branch" | "defaultBranch" | "dirty" | "ahead" | "pullRequest"
+  | "branch"
+  | "defaultBranch"
+  | "dirty"
+  | "ahead"
+  | "pullRequest"
+  | "pullRequestUnknown"
 >;
 
 /**
@@ -128,7 +147,8 @@ export type SmartButtonRepository = Pick<
  *     from it. It does not wait for the branch to be pushed — the wording asks
  *     the Agent to push first if it has to. Not knowing which branch is the
  *     trunk means not offering it, the rule "DevHub cannot tell" gets
- *     everywhere else. A merged or closed pull request still counts as one:
+ *     everywhere else, and so is GitHub not having said yet what is out from
+ *     the branch. A merged or closed pull request still counts as one:
  *     the button is for the branch that never had one, and a merged branch
  *     offering a second would be suggesting the work be done again.
  *   - `draft_pull_request`: the branch's pull request is a draft.
@@ -142,30 +162,31 @@ export type SmartButtonRepository = Pick<
  *     always-true condition would fire on every idle.
  */
 export function smartButtonTriggers(
-  status: AgentStatusWire,
+  status: AgentStatus,
   repository: SmartButtonRepository | undefined,
 ): readonly AgentActionTrigger[] {
   if (status !== "idle" && status !== "background") return [];
   if (repository === undefined) return ["always"];
   const pullRequest = repository.pullRequest;
   const live =
-    pullRequest !== undefined &&
-    (pullRequest.state === "open" || pullRequest.state === "draft");
+    pullRequest?.pull !== undefined && isItemOpen(pullRequest.state)
+      ? pullRequest.pull
+      : undefined;
   const holds: Readonly<Record<AgentActionTrigger, boolean>> = {
     issue: false,
     commit: repository.dirty === true,
     push: repository.ahead !== undefined && repository.ahead > 0,
     pull_request:
       pullRequest === undefined &&
+      repository.pullRequestUnknown !== true &&
       repository.branch !== undefined &&
       repository.defaultBranch !== undefined &&
       repository.branch !== repository.defaultBranch,
     draft_pull_request: pullRequest?.state === "draft",
     unresolved_review_comments:
-      live &&
-      (pullRequest.conversations.unresolved > 0 ||
-        pullRequest.conversations.uncounted > 0),
-    ci_failing: live && pullRequest.checks?.state === "failing",
+      live !== undefined &&
+      (live.conversations.unresolved > 0 || live.conversations.uncounted > 0),
+    ci_failing: live?.checks?.state === "failing",
     always: true,
   };
   return ACTION_TRIGGERS.filter((trigger) => holds[trigger]);
@@ -185,19 +206,21 @@ export function smartButtonTriggers(
  */
 export function smartButtonValues(
   repository: SmartButtonRepository | undefined,
-): Readonly<Record<string, string>> {
-  const values: Record<string, string> = {};
+): ActionValues {
+  const values: { -readonly [Name in keyof ActionValues]: string } = {};
   if (repository?.branch !== undefined) values["BRANCH"] = repository.branch;
   const pullRequest = repository?.pullRequest;
   if (pullRequest !== undefined) {
-    values["PR_URL"] = pullRequest.url;
+    values["PR_URL"] = gitHubItemUrl(pullRequest);
     values["PR_NO"] = String(pullRequest.number);
-    const { unresolved, uncounted } = pullRequest.conversations;
-    values["UNRESOLVED"] =
-      uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
-    if (pullRequest.checks !== undefined) {
-      values["FAILING"] = String(pullRequest.checks.failing);
+    const { pull } = pullRequest;
+    if (pull !== undefined) {
+      const { unresolved, uncounted } = pull.conversations;
+      values["UNRESOLVED"] =
+        uncounted > 0 ? `${String(unresolved)}+` : String(unresolved);
     }
+    if (pull?.checks !== undefined)
+      values["FAILING"] = String(pull.checks.failing);
   }
   return values;
 }
@@ -217,7 +240,7 @@ export const DEFAULT_ACTION_ID = "issue_assignment";
  * a sentence to a program that reads sentences — which is exactly why it has to
  * be editable.
  */
-const ISSUE_ASSIGNMENT_TEMPLATE = `このIssueを読み、実装をしてください。
+const ISSUE_ASSIGNMENT_TEMPLATE = `この Issue を読み、実装をしてください。
 {{ISSUE_URL}}
 ブランチ名は feature/{{ISSUE_NO}}-<short-name> としてデフォルトブランチから切ってください。
 feature/{{ISSUE_NO}}-wip となっている場合は、適切な名前に変えてください。
@@ -227,32 +250,69 @@ export const DEFAULT_ACTION_NAME = "Issue に取り組む";
 
 export const DEFAULT_ACTION_TEMPLATE = ISSUE_ASSIGNMENT_TEMPLATE;
 
+/** What a template can name, without the braces: each is filled for some trigger. */
+type ActionVariable =
+  | "ISSUE_URL"
+  | "ISSUE_NO"
+  | "BRANCH"
+  | "PR_URL"
+  | "PR_NO"
+  | "UNRESOLVED"
+  | "FAILING";
+
+/** The values there are for them. One not known is not in it. */
+export type ActionValues = Partial<Readonly<Record<ActionVariable, string>>>;
+
 /**
- * The names a template may use, without the braces, per trigger.
+ * What each trigger fills, and nothing else is filled for it
+ * (`renderAgentAction`): Settings lists these, and names the others a message
+ * has.
  *
- * A property of the trigger and not of the wording: the Issue flow knows a URL
- * and a number, and a Smart Button fired from a Workspace knows the branch it
- * is standing on and the pull request out from it (`smartButtonValues`).
- * Offering `{{ISSUE_URL}}` on a commit button would be offering a hole that is
- * never filled.
- *
- * Committing is offered nothing, and that is not an oversight: it happens
- * entirely inside the working tree, and the branch's name is not a fact the
- * sentence needs. Naming a variable that the shipped wording has no use for
- * would be advertising a hole for somebody to type.
+ * The Issue flow knows a URL and a number. A Smart Button knows the branch of
+ * its Workspace, and the pull request out from it: where the trigger does not
+ * say there is one, it may have no value, and the message is then looked at
+ * before it goes (`unfilledIn`). `pull_request` is the trigger of a branch
+ * that has none.
  */
 export const ACTION_VARIABLES: Readonly<
-  Record<AgentActionTrigger, readonly string[]>
+  Record<AgentActionTrigger, readonly ActionVariable[]>
 > = {
   issue: ["ISSUE_URL", "ISSUE_NO"],
-  commit: [],
-  push: ["BRANCH"],
+  commit: ["BRANCH", "PR_URL", "PR_NO"],
+  push: ["BRANCH", "PR_URL", "PR_NO"],
   pull_request: ["BRANCH"],
   draft_pull_request: ["PR_URL", "PR_NO", "BRANCH"],
   unresolved_review_comments: ["PR_URL", "PR_NO", "UNRESOLVED", "BRANCH"],
   ci_failing: ["PR_URL", "PR_NO", "BRANCH", "FAILING"],
-  always: [],
+  always: ["BRANCH", "PR_URL", "PR_NO"],
 };
+
+/** Every one of them, once, as a set to look a name up in. */
+const KNOWN_VARIABLES: ReadonlySet<string> = new Set(
+  Object.values(ACTION_VARIABLES).flat(),
+);
+
+/**
+ * The variables of DevHub's still in `text`, each once: in a message as it is
+ * to be sent, those with no value; in a template, those `trigger` does not
+ * fill. Any other `{{…}}` is the person's own text.
+ */
+export function unfilledIn(
+  text: string,
+  trigger?: AgentActionTrigger,
+): readonly string[] {
+  const filled: readonly string[] =
+    trigger === undefined ? [] : ACTION_VARIABLES[trigger];
+  const names = [...text.matchAll(VARIABLE)].map(([, name]) => name);
+  return [...new Set(names)].filter(
+    (name) => KNOWN_VARIABLES.has(name) && !filled.includes(name),
+  );
+}
+
+/** `names` as a template writes them, for a sentence. */
+export function variablesSaid(names: readonly string[]): string {
+  return names.map((name) => `{{${name}}}`).join("、");
+}
 
 /**
  * The wording DevHub ships for the Smart Buttons.
@@ -379,6 +439,9 @@ export const BUILT_IN_ACTIONS: readonly {
   },
 ];
 
+/** `{{NAME}}` in a template. */
+const VARIABLE = /\{\{([A-Z0-9_]+)\}\}/gu;
+
 /**
  * `{{NAME}}`, replaced.
  *
@@ -391,7 +454,7 @@ export function fillVariables(
   template: string,
   values: Readonly<Record<string, string>>,
 ): string {
-  return template.replace(/\{\{([A-Z0-9_]+)\}\}/gu, (whole, name: string) =>
+  return template.replace(VARIABLE, (whole, name: string) =>
     Object.prototype.hasOwnProperty.call(values, name) ? values[name] : whole,
   );
 }
@@ -407,13 +470,10 @@ export function fillVariables(
  * because guessing a syntax for a program nobody has confirmed is how a prompt
  * turns into a command that means something else.
  *
- * "Every other agent" is `custom` and `cursor`, and the two are here for
- * different reasons. `custom` names a program DevHub knows nothing about.
- * Cursor DevHub can now read the *screen* of, but reading a screen says nothing
- * about how that CLI spells a skill, and this file has no capture to answer it
- * from — so the safe answer is the literal one. Having a manifest is not the
- * same as knowing the dialect, and the moment those two are treated as one
- * question is the moment a sentence becomes a slash command.
+ * `custom` names a program DevHub knows nothing about. Speaking a CLI's
+ * protocol is not knowing how it spells a skill either, and nothing here has
+ * seen how the rest spell one, so the safe answer for them is the literal one
+ * too.
  *
  * Only at the start of a line. `$HOME` in the middle of a sentence is a
  * variable somebody is talking about, and a price is not a skill.
@@ -427,18 +487,28 @@ export function applySkillNotation(
 }
 
 /**
- * The whole of what is sent: the wording, filled in, in the agent's dialect.
+ * The whole of what is sent: the wording, filled in with what its trigger
+ * fills (`ACTION_VARIABLES`), in the agent's dialect.
  *
  * A wording that comes to nothing — a template somebody left empty in
  * `settings.toml` — is refused here, naming the action, because there is
  * nothing to send and the person pressed a button expecting something to be.
  */
 export function renderAgentAction(
-  action: Pick<ConfiguredAgentAction, "id" | "display_name" | "template">,
-  values: Readonly<Record<string, string>>,
+  action: Pick<
+    ConfiguredAgentAction,
+    "id" | "display_name" | "template" | "trigger"
+  >,
+  values: ActionValues,
   kind: AgentProfileKind,
 ): string {
-  const text = applySkillNotation(fillVariables(action.template, values), kind);
+  const filled = Object.fromEntries(
+    ACTION_VARIABLES[action.trigger].flatMap((name) => {
+      const value = values[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+  const text = applySkillNotation(fillVariables(action.template, filled), kind);
   if (text.trim().length === 0) {
     throw new AgentActionEmpty(
       `Agent Action「${action.display_name}」（${action.id}）には文面がありません: settings.toml のテンプレートが空になるため、送る内容がありません。`,

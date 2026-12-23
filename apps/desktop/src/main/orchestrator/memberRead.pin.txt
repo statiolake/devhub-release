@@ -1,0 +1,150 @@
+unread: unknown; router done done
+unread, words held: unknown works sending; router on on
+unread, words held for the next word: unknown; router done done
+unread, words written: unknown works sending; router on on
+unread, words written and silent: unknown works sending; router on silent
+unread, words held and silent: unknown works sending; router on silent
+broken: error stopped; router done done
+broken, words held: error stopped sending; router on on
+broken, words held for the next word: error stopped; router done done
+broken, words written: error stopped sending; router on on
+broken, words written and silent: error stopped sending; router on silent
+broken, words held and silent: error stopped sending; router on silent
+broken at its prompt: error stopped; router done done
+broken at its prompt, words held: error stopped sending; router on on
+broken at its prompt, words held for the next word: error stopped; router done done
+broken at its prompt, words written: error stopped sending; router on on
+broken at its prompt, words written and silent: error stopped sending; router on silent
+broken at its prompt, words held and silent: error stopped sending; router on silent
+crashed: error stopped; router done done
+crashed, words held: error stopped sending; router on on
+crashed, words held for the next word: error stopped; router done done
+crashed, words written: error stopped sending; router on on
+crashed, words written and silent: error stopped sending; router on silent
+crashed, words held and silent: error stopped sending; router on silent
+asks a permission: waiting; router on on
+asks a permission, words held: waiting sending; router on on
+asks a permission, words held for the next word: waiting; router on on
+asks a permission, words written: waiting sending; router on on
+asks a permission, words written and silent: waiting sending; router on silent
+asks a permission, words held and silent: waiting sending; router on silent
+asks a question: waiting; router on on
+asks a question, words held: waiting sending; router on on
+asks a question, words held for the next word: waiting; router on on
+asks a question, words written: waiting sending; router on on
+asks a question, words written and silent: waiting sending; router on silent
+asks a question, words held and silent: waiting sending; router on silent
+asks by a form: waiting stopped; router on on
+asks by a form, words held: waiting works sending; router on on
+asks by a form, words held for the next word: waiting stopped; router on on
+asks by a form, words written: waiting works sending; router on on
+asks by a form, words written and silent: waiting works sending; router on silent
+asks by a form, words held and silent: waiting works sending; router on silent
+rewinding: working stopped; router on on
+rewinding, words held: working stopped sending; router on on
+rewinding, words held for the next word: working stopped; router on on
+rewinding, words written: working stopped sending; router on on
+rewinding, words written and silent: working stopped sending; router on silent
+rewinding, words held and silent: working stopped sending; router on silent
+at a turn: working works runs; router on on
+at a turn, words held: working works runs sending; router on on
+at a turn, words held for the next word: working works runs; router on on
+at a turn, words written: working works runs sending; router on on
+at a turn, words written and silent: working works sending; router on silent
+at a turn, words held and silent: working works sending; router on silent
+at a /compact: working stopped; router on on
+at a /compact, words held: working stopped sending; router on on
+at a /compact, words held for the next word: working stopped; router on on
+at a /compact, words written: working stopped sending; router on on
+at a /compact, words written and silent: working stopped sending; router on silent
+at a /compact, words held and silent: working stopped sending; router on silent
+a message going: working works runs; router on on
+a message going, words held: working works runs sending; router on on
+a message going, words held for the next word: working works runs; router on on
+a message going, words written: working works runs sending; router on on
+a message going, words written and silent: working works sending; router on silent
+a message going, words held and silent: working works sending; router on silent
+a message open: waiting stopped; router on on
+a message open, words held: waiting works sending; router on on
+a message open, words held for the next word: waiting stopped; router on on
+a message open, words written: waiting works sending; router on on
+a message open, words written and silent: waiting works sending; router on silent
+a message open, words held and silent: waiting works sending; router on silent
+written: idle works sending; router on on
+written, words held: idle works sending; router on on
+written, words held for the next word: idle works sending; router on on
+written, words written: idle works sending; router on on
+written, words written and silent: idle works sending; router on silent
+written, words held and silent: idle works sending; router on silent
+a /compact written: idle works sending; router on on
+a /compact written, words held: idle works sending; router on on
+a /compact written, words held for the next word: idle works sending; router on on
+a /compact written, words written: idle works sending; router on on
+a /compact written, words written and silent: idle works sending; router on silent
+a /compact written, words held and silent: idle works sending; router on silent
+in the background: background background stopped; router on on
+in the background, words held: background works background sending; router on on
+in the background, words held for the next word: background background stopped; router on on
+in the background, words written: background works background sending; router on on
+in the background, words written and silent: background works background sending; router on silent
+in the background, words held and silent: background works background sending; router on silent
+in the background, failed: error stopped; router done done
+in the background, failed, words held: error stopped sending; router on on
+in the background, failed, words held for the next word: error stopped; router done done
+in the background, failed, words written: error stopped sending; router on on
+in the background, failed, words written and silent: error stopped sending; router on silent
+in the background, failed, words held and silent: error stopped sending; router on silent
+at rest: idle stopped; router done done
+at rest, words held: idle works sending; router on on
+at rest, words held for the next word: idle stopped; router done done
+at rest, words written: idle works sending; router on on
+at rest, words written and silent: idle works sending; router on silent
+at rest, words held and silent: idle works sending; router on silent
+at rest, asleep: idle stopped; router done done
+at rest, asleep, words held: idle works sending; router on on
+at rest, asleep, words held for the next word: idle stopped; router done done
+at rest, asleep, words written: idle works sending; router on on
+at rest, asleep, words written and silent: idle works sending; router on silent
+at rest, asleep, words held and silent: idle works sending; router on silent
+at rest, interrupted: idle stopped; router done done
+at rest, interrupted, words held: idle works sending; router on on
+at rest, interrupted, words held for the next word: idle stopped; router done done
+at rest, interrupted, words written: idle works sending; router on on
+at rest, interrupted, words written and silent: idle works sending; router on silent
+at rest, interrupted, words held and silent: idle works sending; router on silent
+at rest, failed: error stopped; router done done
+at rest, failed, words held: error stopped sending; router on on
+at rest, failed, words held for the next word: error stopped; router done done
+at rest, failed, words written: error stopped sending; router on on
+at rest, failed, words written and silent: error stopped sending; router on silent
+at rest, failed, words held and silent: error stopped sending; router on silent
+at rest, at a limit: error stopped; router done done
+at rest, at a limit, words held: error stopped sending; router on on
+at rest, at a limit, words held for the next word: error stopped; router done done
+at rest, at a limit, words written: error stopped sending; router on on
+at rest, at a limit, words written and silent: error stopped sending; router on silent
+at rest, at a limit, words held and silent: error stopped sending; router on silent
+at rest, DevHub to speak: working works runs; router on on
+at rest, DevHub to speak, words held: working works runs sending; router on on
+at rest, DevHub to speak, words held for the next word: working works runs; router on on
+at rest, DevHub to speak, words written: working works runs sending; router on on
+at rest, DevHub to speak, words written and silent: working works sending; router on silent
+at rest, DevHub to speak, words held and silent: working works sending; router on silent
+failed, DevHub to speak: error stopped; router done done
+failed, DevHub to speak, words held: error stopped sending; router on on
+failed, DevHub to speak, words held for the next word: error stopped; router done done
+failed, DevHub to speak, words written: error stopped sending; router on on
+failed, DevHub to speak, words written and silent: error stopped sending; router on silent
+failed, DevHub to speak, words held and silent: error stopped sending; router on silent
+in the background, DevHub to speak: background background stopped; router on on
+in the background, DevHub to speak, words held: background works background sending; router on on
+in the background, DevHub to speak, words held for the next word: background background stopped; router on on
+in the background, DevHub to speak, words written: background works background sending; router on on
+in the background, DevHub to speak, words written and silent: background works background sending; router on silent
+in the background, DevHub to speak, words held and silent: background works background sending; router on silent
+its past read again: working stopped; router on on
+its past read again, words held: working stopped sending; router on on
+its past read again, words held for the next word: working stopped; router on on
+its past read again, words written: working stopped sending; router on on
+its past read again, words written and silent: working stopped sending; router on silent
+its past read again, words held and silent: working stopped sending; router on silent

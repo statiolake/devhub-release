@@ -95,7 +95,7 @@ describe("the registry itself", () => {
 
   it("puts the Orchestrator on Shift+O, and gives the bare o to the panes", () => {
     expect(commandById("toggle_orchestrator")).toMatchObject({
-      label: "Orchestrator",
+      title: "Orchestrator",
       category: "Navigate",
       needs: "nothing",
       defaultKeys: ["<D-q>O"],
@@ -167,63 +167,66 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "s")).toBe("pane");
     expect(commandFor(bindings, "S")).toBe("pane");
     expect(commandById("focus_sidebar")?.defaultKeys).toEqual([]);
-    expect([...LINE_ONLY_COMMANDS]).toEqual([
-      "focus_sidebar",
-      "focus_status_bar",
-      "show_terminal",
-      "open_log",
-      "open_files_privacy_settings",
-      "open_full_disk_access_settings",
-      "open_recently_closed",
-      "preview_color_theme",
-      "open_task_manager",
-      "open_token_manager",
-      "install_cli",
-      "restart_terminals",
-      "toggle_broadcast",
-      "orchestrator_full",
-      "orchestrator_saving",
-      "orchestrator_off",
-      "orchestrator_mode",
-      "orchestrator_restart",
-      "orchestrator_clean_restart",
-      "toggle_terminal_agents",
-      "terminal_access_full",
-      "terminal_access_text",
-      "terminal_access_off",
-      "browser_access_full_session",
-      "browser_access_private",
-      "browser_access_send_files",
-      "browser_access_receive_files",
-      "browser_access_fill_logins",
-      "agent_access_secrets_for_programs",
-      "browser_new_full_session_tab",
-      "import_from_browser",
-      "save_clipboard_as_secret",
-      "migrate_secrets",
-      "attach_container",
-      "detach_container",
-      "reopen_in_container",
-      "open_container_terminal",
-      "toggle_markdown_preview",
-      "open_in_builtin_browser",
-      "open_in_system_browser",
-      "continue_in_terminal",
-      "continue_in_gui",
-      "toggle_direct_talk",
-      "retry_workspace",
-      "locate_workspace",
-      "toggle_keep_awake",
-      "open_developer_tools",
-      "open_help",
-      "quit",
-      "clear_notification_history",
-      "orchestrator_start",
-      "orchestrator_recheck",
-      "orchestrator_memory",
-      "delete_task",
-      "delete_task_and_worktree",
-    ]);
+    expect([...LINE_ONLY_COMMANDS].sort()).toEqual(
+      [
+        "focus_sidebar",
+        "focus_status_bar",
+        "show_terminal",
+        "show_group",
+        "group_agent",
+        "open_log",
+        "open_files_privacy_settings",
+        "open_full_disk_access_settings",
+        "open_recently_closed",
+        "preview_color_theme",
+        "open_task_manager",
+        "open_token_manager",
+        "install_cli",
+        "restart_terminals",
+        "toggle_broadcast",
+        "orchestrator_full",
+        "orchestrator_saving",
+        "orchestrator_off",
+        "orchestrator_mode",
+        "orchestrator_restart",
+        "orchestrator_clean_restart",
+        "browser_access_full_session",
+        "browser_access_private",
+        "browser_access_send_files",
+        "browser_access_receive_files",
+        "browser_access_fill_logins",
+        "agent_access_secrets_for_programs",
+        "agent_access_ssh",
+        "agent_access_ask_agents",
+        "agent_access_reset",
+        "browser_new_full_session_tab",
+        "browser_clear_site_data",
+        "import_from_browser",
+        "register_secret",
+        "migrate_secrets",
+        "attach_container",
+        "detach_container",
+        "reopen_in_container",
+        "open_container_terminal",
+        "toggle_markdown_preview",
+        "open_in_builtin_browser",
+        "open_in_system_browser",
+        "open_cli_in_terminal",
+        "toggle_direct_talk",
+        "retry_workspace",
+        "locate_workspace",
+        "toggle_keep_awake",
+        "open_developer_tools",
+        "open_help",
+        "quit",
+        "clear_notification_history",
+        "orchestrator_start",
+        "orchestrator_recheck",
+        "orchestrator_memory",
+        "delete_task",
+        "delete_task_and_worktree",
+      ].sort(),
+    );
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });
 
@@ -234,8 +237,8 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "T")).toBe("pane");
     // `Cmd+Q T` toggled the workbench's terminal once; it stays unbound.
     expect(commandFor(bindings, "t")).toBeUndefined();
-    expect(commandById("reopen_closed")?.label).toBe(
-      "閉じたエージェントまたはワークスペースを開き直す",
+    expect(commandById("reopen_closed")?.title).toBe(
+      "閉じたタブ、エージェント、ワークスペースを開き直す",
     );
     expect(keysForCommand(bindings, "open_recently_closed")).toEqual([]);
   });
@@ -251,113 +254,8 @@ describe("the registry itself", () => {
     expect(isCommandId("focus_pane_left")).toBe(false);
   });
 
-  it("ships exactly this table after the prefix (docs/keybindings.md)", () => {
-    // The whole default table: every key that acts on DevHub's UI is one
-    // stroke after the prefix, and nothing else is bound there.
-    const expected: Record<string, string> = {
-      "<D-q>": "forward_prefix",
-      h: "pane go left",
-      j: "pane go down",
-      k: "pane go up",
-      l: "pane go right",
-      H: "pane move focused left",
-      J: "pane move focused down",
-      K: "pane move focused up",
-      L: "pane move focused right",
-      v: "pane split right --choose --focus",
-      s: "pane split down --choose --focus",
-      V: "pane split right --same --focus",
-      S: "pane split down --same --focus",
-      c: "pane tab new --choose --focus",
-      C: "pane tab new --same --focus",
-      n: "next_tab",
-      "<D-n>": "next_tab",
-      p: "previous_tab",
-      "<D-p>": "previous_tab",
-      N: "pane tab move next",
-      P: "pane tab move prev",
-      x: "close_selection",
-      X: "pane close focused --scope tab",
-      z: "pane zoom",
-      T: "pane move focused new-tab",
-      o: "pane focus next",
-      w: "pane focus --choose",
-      m: "pane move focused --choose",
-      "=": "pane equalize",
-      F: "pane fix toggle",
-      "<Left>": "pane resize focused --width -5",
-      "<Right>": "pane resize focused --width +5",
-      "<Up>": "pane resize focused --height +5",
-      "<Down>": "pane resize focused --height -5",
-      "<D-x>": "pane swap focused",
-      "<D-o>": "pane rotate",
-      "<M-o>": "pane rotate --reverse",
-      ",": "navigate_back",
-      ".": "navigate_forward",
-      r: "rename_selection",
-      ":": "open_command_line",
-      "?": "show_chord_help",
-      ")": "next_workspace",
-      "(": "previous_workspace",
-      "<D-]>": "next_agent",
-      "<D-[>": "previous_agent",
-      "}": "next_unread_agent",
-      "{": "previous_unread_agent",
-      "<M-Up>": "move_entry_up",
-      "<M-Down>": "move_entry_down",
-      g: "open_tab_picker",
-      "<D-j>": "toggle_workspace_agent",
-      "<D-S-j>": "toggle_scratch",
-      O: "toggle_orchestrator",
-      "<D-b>": "show_browser",
-      "<D-e>": "show_editor",
-      "<D-t>": "browser_take_over",
-      e: "focus_editor",
-      b: "toggle_sidebar",
-      "[": "terminal_scroll_mode",
-      f: "add_workspace",
-      A: "add_agent",
-      i: "open_issue_picker",
-      a: "send_agent_action",
-      u: "mark_agent_unread",
-      R: "restart_agent",
-      W: "close_workspace",
-      M: "toggle_workspace_managed",
-      "<D-S-t>": "reopen_closed",
-      "<D-r>": "refresh_repositories",
-      "<D-s>": "resume_picker",
-      D: "dismiss_alert",
-      d: "detach_page",
-      "<D-m>": "open_notification_history",
-      "<lt>": "open_settings",
-      "+": "orchestrator_request",
-      y: "copy_link",
-      Y: "copy_markdown_link",
-      ...Object.fromEntries(
-        Array.from({ length: 10 }, (_, n) => [
-          String(n),
-          `select_entry_${String(n)}`,
-        ]),
-      ),
-    };
-    for (const platform of PLATFORMS) {
-      const actual: Record<string, string> = {};
-      for (const binding of defaultBindings(platform)) {
-        if (binding.place !== "global") continue;
-        expect(binding.keys[0], printKeys(binding.keys)).toBe("<D-q>");
-        // One stroke after the prefix: no family of keys under a letter.
-        expect(binding.keys.length, printKeys(binding.keys)).toBe(2);
-        actual[printKeys(binding.keys.slice(1))] = [
-          binding.command,
-          ...binding.args,
-        ].join(" ");
-      }
-      expect(actual, platform).toEqual(expected);
-    }
-  });
-
   /**
-   * The owner's rule: a page gets every key it could want, so a key of
+   * The rule: a page gets every key it could want, so a key of
    * DevHub's that is not specific to the page it is pressed in is typed
    * after the prefix (`docs/keybindings.md` "Only the prefix",
    * `docs/design-language.md` "Keys"). Every default without the prefix is
@@ -366,9 +264,9 @@ describe("the registry itself", () => {
    */
   const PAGE_REGIONS: ReadonlySet<string> = new Set([
     "editor",
+    "preview",
     "terminal",
     "agents",
-    "conversations",
     "pageHost",
     "browser",
     ...PAGE_PLACE_NAMES,
@@ -439,6 +337,35 @@ describe("the registry itself", () => {
         "a browser's own stop, over the page only; with nothing under way it is declined and the page has it",
       ],
     ]);
+  /** The one find bar's keys, in the pages it searches. */
+  const FIND_UNPREFIXED: Readonly<Record<string, string>> = {
+    ...Object.fromEntries(
+      ["terminal", "agents", "preview", "browser", "pageHost"].flatMap(
+        (place) => [
+          [
+            `${place} <D-f> find_in_page`,
+            "the platform's find, over a page that can be searched only: else the page's",
+          ],
+          [
+            `${place} <F3> find_in_page_next`,
+            "the find bar's next match, while the bar is open only: else the page's",
+          ],
+          [
+            `${place} <S-F3> find_in_page_previous`,
+            "the find bar's previous match, while the bar is open only: else the page's",
+          ],
+        ],
+      ),
+    ),
+    ...Object.fromEntries(
+      ["agents", "preview", "browser", "pageHost"].map((place) => [
+        `${place} <C-f> find_in_page`,
+        "Windows' and Linux's find, over a page that can be searched only",
+      ]),
+    ),
+    "terminal <C-S-f> find_in_page":
+      "a terminal's find on Linux, where Control+F is its program's",
+  };
   const UNPREFIXED: Readonly<Record<string, string>> = {
     "agents <D-_> terminal_zoom_in":
       "the terminal page's own text size, as a terminal app's Cmd+Shift+-",
@@ -452,18 +379,6 @@ describe("the registry itself", () => {
       "the terminal page's own text size, as a terminal app's Cmd+0",
     "agents <D-)> terminal_zoom_reset":
       "the terminal page's own text size, as a terminal app's Cmd+Shift+0",
-    "conversations <D-_> terminal_zoom_in":
-      "the conversation is drawn at the terminal's size: its own text size",
-    "conversations <D-=> terminal_zoom_in":
-      "the conversation is drawn at the terminal's size: its own text size",
-    "conversations <D-+> terminal_zoom_in":
-      "the conversation is drawn at the terminal's size: its own text size",
-    "conversations <D--> terminal_zoom_out":
-      "the conversation is drawn at the terminal's size: its own text size",
-    "conversations <D-0> terminal_zoom_reset":
-      "the conversation is drawn at the terminal's size: its own text size",
-    "conversations <D-)> terminal_zoom_reset":
-      "the conversation is drawn at the terminal's size: its own text size",
     "terminal <D-_> terminal_zoom_in":
       "the terminal page's own text size, as a terminal app's Cmd+Shift+-",
     "terminal <D-=> terminal_zoom_in":
@@ -546,11 +461,46 @@ describe("the registry itself", () => {
       "the one picker's own key: read only while a picker has the keys",
     "picker <C-l> picker:send":
       "the one picker's own key: read only while a picker has the keys",
+    "picker <D-i> picker:scope":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <M-i> picker:scope":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <Tab> picker:complete":
+      "the one picker's own key: read only while a picker has the keys",
     "field <D-CR> field:submit":
       "a DevHub-drawn text field's own key: read only while the field has the keys",
     "field <C-CR> field:submit":
       "a DevHub-drawn text field's own key: read only while the field has the keys",
+    "field <D-S-m> field:dictate":
+      "a DevHub-drawn text field's own key: read only while the field has the keys",
+    "field <C-S-m> field:dictate":
+      "a DevHub-drawn text field's own key: read only while the field has the keys",
+    "picker <M-CR> picker:makeDefault":
+      "a list of settings' own key: read only while the list is open",
+    "screen <C-S-c> screen:copy":
+      "the terminal's own copy, as every terminal's off the Mac: Control-C is the program's",
+    "screen <D-S-o> screen:openLink":
+      "the terminal's own key: a Command chord no program there hears",
+    "screen <C-S-o> screen:openLink":
+      "the terminal's own key: Control with Shift, which a program cannot tell from Control",
+    ...Object.fromEntries(
+      [
+        "<M-Up> move:up",
+        "<M-Down> move:down",
+        "<M-Left> move:left",
+        "<M-Right> move:right",
+        "<M-Home> move:reset",
+      ].map((row) => [
+        `move ${row}`,
+        "what is moved has the keyboard: read only by a row, a task or a box that can be dragged",
+      ]),
+    ),
+    "popover <M-Left> popover:back":
+      "the popover's own Back: read only while the popover has the keys",
+    "popover <D-[> popover:back":
+      "the popover's own Back, as a browser's on the Mac: read only while the popover has the keys",
     ...BROWSER_UNPREFIXED,
+    ...FIND_UNPREFIXED,
   };
 
   it("takes no key without the prefix but a page's own, each named with why", () => {

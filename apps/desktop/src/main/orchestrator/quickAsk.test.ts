@@ -1,3 +1,5 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import { taskId, escalationId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
 
 // No quick_text step runs a program of its own: each is a GUI session.
@@ -15,8 +17,16 @@ vi.mock("node:child_process", () => {
 	};
 });
 
-import type { Transcript, TranscriptEntry } from "../../model/conversation.js";
 import {
+	EMPTY_TRANSCRIPT,
+	type RunningTask,
+	type Transcript,
+	type TranscriptEntry,
+} from "../../model/conversation.js";
+import {
+	GOAL_REASON_CHARS,
+	goalPrompt,
+	goalVerdict,
 	QUICK_ASK_TIMEOUT_MS,
 	quickAsk,
 	quickReplyOf,
@@ -26,8 +36,8 @@ import {
 } from "./quickAsk.js";
 
 const candidates = [
-	{ id: 3, taskId: 1, title: "本番DB" },
-	{ id: 7, taskId: 2, title: "リリース日" },
+	{ id: escalationId(3), taskId: taskId(1), title: "本番DB" },
+	{ id: escalationId(7), taskId: taskId(2), title: "リリース日" },
 ];
 
 const user = (text: string): TranscriptEntry =>
@@ -51,12 +61,24 @@ const ended = (
 ): TranscriptEntry =>
 	({ kind: "turn-end", id: `end:${outcome}`, outcome }) as never;
 
-type Seen = Pick<Transcript, "entries" | "dropped" | "state">;
-const ready = (entries: readonly TranscriptEntry[]): Seen => ({
+const ready = (
+	entries: readonly TranscriptEntry[],
+	backgroundTasks: readonly RunningTask[] = [],
+	turn: "none" | "running" = "none",
+): Transcript => ({
+	...EMPTY_TRANSCRIPT,
 	entries,
-	dropped: [],
-	state: { phase: "ready", turn: "none" },
+	state: { phase: "ready", turn },
+	backgroundTasks,
 });
+const search: RunningTask = {
+	id: "b1",
+	kind: "subagent",
+	title: "Search the logs",
+	call: undefined,
+	startedAt: undefined,
+	stoppable: true,
+};
 
 /**
  * DevHub's sessions as a test sees them: each started session answers its
@@ -68,11 +90,11 @@ function sessions(
 ): QuickSessionPorts & {
 	readonly started: string[];
 	readonly closed: string[];
-	readonly seen: Map<string, Seen[]>;
+	readonly seen: Map<string, Transcript[]>;
 } {
 	const started: string[] = [];
 	const closed: string[] = [];
-	const seen = new Map<string, Seen[]>();
+	const seen = new Map<string, Transcript[]>();
 	const reads = new Map<string, number>();
 	let clock = 0;
 	return {
@@ -81,7 +103,7 @@ function sessions(
 		seen,
 		start: async (prompt) => {
 			started.push(prompt);
-			const id = `quick-${String(started.length)}`;
+			const id = anAgentId(`quick-${String(started.length)}`);
 			reads.set(id, 0);
 			seen.set(id, []);
 			return id;
@@ -101,8 +123,11 @@ function sessions(
 		close: (agentId) => {
 			closed.push(agentId);
 		},
-		sleep: async (ms) => {
-			clock += ms;
+		moves: {
+			mark: () => 0,
+			after: async (_mark, _ids, ms) => {
+				clock += Math.min(ms, 500);
+			},
 		},
 		now: () => clock,
 	};
@@ -144,8 +169,10 @@ describe("a quick_text step is a GUI session of its own", () => {
 				{
 					...broken,
 					transcript: async () => ({
+						...EMPTY_TRANSCRIPT,
 						entries: [],
 						dropped: [],
+						backgroundTasks: [],
 						state: {
 							phase: "broken",
 							failure: { code: "not_signed_in", detail: "Not logged in" },
@@ -154,20 +181,33 @@ describe("a quick_text step is a GUI session of its own", () => {
 				},
 				"q",
 			),
-		).rejects.toThrow("Not logged in");
+		).rejects.toMatchObject({
+			message: expect.stringContaining(
+				"(not_signed_in): Not logged in",
+			) as string,
+			shown:
+				"短い問いが失敗しました。CLI の会話が止まりました（CLI: Not logged in）。",
+		});
 		expect(broken.closed).toEqual(["quick-1"]);
 		expect(
 			quickReplyOf({
+				...EMPTY_TRANSCRIPT,
 				...ready([]),
-				dropped: [{ send: "s", reason: "start_refused" }],
+				dropped: [{ send: "s", reason: "refused" }],
 			}),
 		).toEqual({
 			kind: "failed",
-			why: "its CLI dropped the question (start_refused)",
+			reason: {
+				message: "its CLI dropped the question (refused)",
+				shown: "CLI が質問を受け取りませんでした。",
+			},
 		});
 		expect(
 			quickReplyOf(ready([user("q"), said("half"), ended("interrupted")])),
-		).toEqual({ kind: "failed", why: "its turn ended interrupted" });
+		).toMatchObject({
+			kind: "failed",
+			reason: { message: "its turn ended interrupted" },
+		});
 		expect(quickReplyOf(ready([user("q"), said("so far")]))).toEqual({
 			kind: "waiting",
 		});
@@ -177,9 +217,35 @@ describe("a quick_text step is a GUI session of its own", () => {
 		});
 	});
 
+	it("is not answered while what its turn started works in the background: the answer is the last turn's", async () => {
+		const first = [user("q"), said("started a search"), ended("completed")];
+		expect(quickReplyOf(ready(first, [search]))).toEqual({
+			kind: "waiting",
+			background: "Search the logs",
+		});
+		// The turn the CLI starts on its result.
+		expect(quickReplyOf(ready(first, [], "running"))).toEqual({
+			kind: "waiting",
+		});
+		expect(
+			quickReplyOf(ready([...first, said("PROGRESS"), ended("completed")])),
+		).toEqual({ kind: "answered", text: "PROGRESS" });
+
+		const ports = sessions(() => "x");
+		await expect(
+			quickAsk(
+				{ ...ports, transcript: async () => ready(first, [search]) },
+				"q",
+			),
+		).rejects.toThrow(
+			"its turn is over, and what it started in the background still works (Search the logs)",
+		);
+		expect(ports.closed).toEqual(["quick-1"]);
+	});
+
 	it("asks with the answer and every candidate, and reads back only candidates' ids", () => {
 		const prompt = relatedPrompt(
-			{ id: 1, title: "移行", text: "月曜に" },
+			{ id: escalationId(1), title: "移行", text: "月曜に" },
 			candidates,
 		);
 		expect(prompt).toContain("月曜に");
@@ -187,5 +253,41 @@ describe("a quick_text step is a GUI session of its own", () => {
 		expect(relatedIds("7, 99", candidates)).toEqual([7]);
 		expect(relatedIds("NONE", candidates)).toEqual([]);
 		expect(relatedIds("I am not sure", candidates)).toBeUndefined();
+	});
+});
+
+describe("whether a goal is met", () => {
+	it("is asked with the goal, what the Agent did and its last words", () => {
+		const prompt = goalPrompt("全テストを通す", "ran the tests", "2 つ失敗");
+		expect(prompt).toContain("--- goal\n全テストを通す");
+		expect(prompt).toContain("ran the tests");
+		expect(prompt).toContain("--- the agent's last words\n2 つ失敗");
+		expect(goalPrompt("x", "y", undefined)).not.toContain("last words");
+	});
+
+	it("is read off the first word alone", () => {
+		expect(goalVerdict("MET: 全部通った")).toEqual({
+			kind: "met",
+			reason: "全部通った",
+		});
+		expect(goalVerdict("**NOT_YET**: 2 つ失敗。\nMET ではない")).toEqual({
+			kind: "not_yet",
+			reason: "2 つ失敗。 MET ではない",
+		});
+		expect(goalVerdict("IMPOSSIBLE: 権限がない")?.kind).toBe("impossible");
+		expect(goalVerdict("MET")).toEqual({ kind: "met", reason: "" });
+	});
+
+	it("is no answer without one, or unmet without why", () => {
+		expect(goalVerdict("")).toBeUndefined();
+		expect(goalVerdict("The goal is MET")).toBeUndefined();
+		expect(goalVerdict("METRICS: fine")).toBeUndefined();
+		expect(goalVerdict("NOT_YET:")).toBeUndefined();
+	});
+
+	it("keeps so much of the reason", () => {
+		expect(goalVerdict(`NOT_YET: ${"x".repeat(5000)}`)?.reason).toHaveLength(
+			GOAL_REASON_CHARS + 1,
+		);
 	});
 });

@@ -20,10 +20,10 @@
   <body>
     <main>
       <h1>Decided</h1>
-      <p class="lead">A record, not part of the guideline: the choices the owner made, each with what was chosen and why. The book and <code>docs/design-language.md</code> are drawn and written with them.</p>
+      <p class="lead">A record, not part of the guideline: the choices made, each with what was chosen and why. The book and <code>docs/design-language.md</code> are drawn and written with them.</p>
       <table class="spec">
         <tr><th>Question</th><th>Chosen</th><th>Why</th><th>Where</th></tr>
-        <tr><td><b>1. The pane’s handle</b></td><td>Icons only, on demand: a small translucent mark at the card’s top right when the pane has state (stack, shared, zoom), nothing otherwise, widening into the handle while the pointer is near that corner.</td><td>It takes no height, and a handle is not a title bar; state stays visible without the pointer.</td><td><a href="panes.html">Panes, gaps, handle</a></td></tr>
+        <tr><td><b>1. The pane’s handle</b></td><td>Icons only, on demand: a small translucent mark at the card’s top right when the pane has state (stack, shared, zoom), nothing otherwise, widening into the handle once the pointer rests in the gap at that corner, never from over the page.</td><td>It takes no height, covers nothing the page has unless asked for, and is not a title bar; state stays visible without the pointer.</td><td><a href="panes.html">Panes, gaps, handle</a></td></tr>
         <tr><td><b>2. The strip with one tab</b></td><td>Always shown.</td><td>One geometry: a second tab does not move every pane by 36px.</td><td><a href="tabs.html">Tab strip and tab</a></td></tr>
         <tr><td><b>3. A zoomed pane</b></td><td>Stays a rounded card with the gap. Zoom is said by the card’s focus edge (a lone pane has none), by the mark and by the handle’s zoom button. No control in the strip.</td><td>It reads as the focused pane grown to the whole tab, with no second geometry and no second place to look.</td><td><a href="window-zoomed.html">A zoomed pane</a></td></tr>
         <tr><td><b>4. The default button</b></td><td>A tonal fill (ink 10%), regular weight, no visible border; one accent primary only where the keys are.</td><td>A button reads as part of its surface until it matters, and is never mistaken for a field.</td><td><a href="controls.html">Controls</a></td></tr>
@@ -56,7 +56,7 @@
       <p>A status line inside a split pane is hard to read, so there is one bar. Each page registers its items and the bar shows those of the page that has the keys: the Editor’s line, the plan’s counts, mode and GitHub, a conversation’s switches. No pane has a status line and no page a bar at its top; the bar that floated at a pane’s top left as the handle’s pair is gone. It is drawn on the chrome at the window’s bottom edge, 24 high, 32 from the lowest card’s bottom edge to the window’s; a card (one, or two small ones) was drawn and not taken. It is always there at one height, so no pane changes size when the keys go from one kind of page to another. A page that has modes puts its mode first on the left: the Editor’s, and a terminal’s (its scrollback mode), which then says its title. See <a href="statusbar.html">Status bar</a>.</p>
 
       <h2>Decided: the focused pane’s edge turns to the accent, 1px</h2>
-      <p>Of five forms (an edge with a glow, a lift, the others receding, a bar on one edge, the 2px line inside the card) the owner chose the plainest: the card’s own edge turns to <code>--focus-ring</code> at 1px, drawn on the edge outside the card, and nothing else. No glow, nothing inside the card. A zoomed pane wears the same; a lone unzoomed pane has no focus edge. See <a href="panes.html">Panes</a>.</p>
+      <p>Of five forms (an edge with a glow, a lift, the others receding, a bar on one edge, the 2px line inside the card) the plainest was chosen: the card’s own edge turns to <code>--focus-ring</code> at 1px, drawn on the edge outside the card, and nothing else. No glow, nothing inside the card. A zoomed pane wears the same; a lone unzoomed pane has no focus edge. See <a href="panes.html">Panes</a>.</p>
       <style>
         .focus-board { display: flex; flex-direction: column; gap: 8px; }
         .focus-board .dh { display: flex; width: 100%; padding: 8px; background: var(--chrome); }
@@ -118,7 +118,7 @@
       </table>
       <p>Chroma (OKLCH) goes from 0.03–0.19 to 0.02–0.08 in light and from 0.03–0.15 to 0.02–0.07 in dark. The cost is distance between neighbours: the smallest difference between two of the six (OKLab) falls from 0.079 to 0.048 in light and from 0.086 to 0.045 in dark, so two groups are closer than before, and a group is still named by its chip.</p>
       <h2>Decided: a field is a well with a quiet edge</h2>
-      <p>A default button is a tonal fill with no border; a field beside it as a strong hairline box looked out of place. Of three forms (a well alone, a well with a quiet edge, the hairline box) the owner chose the second, and it is now the one field form everywhere: fields, selects, search, the browser’s address, the composer. See <a href="controls.html">Controls</a>.</p>
+      <p>A default button is a tonal fill with no border; a field beside it as a strong hairline box looked out of place. Of three forms (a well alone, a well with a quiet edge, the hairline box) the second was chosen, and it is now the one field form everywhere: fields, selects, search, the browser’s address, the composer. See <a href="controls.html">Controls</a>.</p>
       <div id="fields"></div>
       <table class="spec">
         <tr><th>Measured</th><th>Light: card / chrome / float</th><th>Dark: card / chrome / float</th></tr>

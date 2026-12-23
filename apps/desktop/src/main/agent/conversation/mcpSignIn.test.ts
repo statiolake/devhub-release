@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { McpSignIn } from "../../../model/conversation.js";
 import type { PtyRequest } from "../../runtime/runtime.js";
+import { portFailure } from "../../terminal/ports.js";
 import type { Pty } from "../../terminal/pty.js";
 import {
 	McpSignInRun,
@@ -21,6 +22,7 @@ import {
 	terminalText,
 	type SignInMachine,
 } from "./mcpSignIn.js";
+import { Refusal } from "../../../model/refusal.js";
 
 const AUTHORIZE =
 	"https://auth.example.com/authorize?response_type=code&client_id=abc" +
@@ -117,8 +119,9 @@ function machine(
 			forwards.push(port);
 			if (kind === "refusing") {
 				return Promise.reject(
-					new Error(
+					new Refusal(
 						`DevHub could not forward localhost:${String(port)} to build-box: bind: Address already in use`,
+						`localhost:${String(port)} を build-box に転送できませんでした: bind: Address already in use`,
 					),
 				);
 			}
@@ -217,7 +220,7 @@ describe("an MCP sign-in", () => {
 
 	it("says so when the server could not be reconnected after signing in", async () => {
 		const { run: started, shown } = run(machine("local"), {}, () =>
-			Promise.reject(new Error("The conversation has stopped taking input")),
+			Promise.reject(new Refusal("The conversation has stopped taking input")),
 		);
 		await prompted(shown);
 		started.input("");
@@ -279,7 +282,8 @@ describe("an MCP sign-in", () => {
 		expect(shown.at(-1)?.callback).toEqual({
 			kind: "unforwarded",
 			port: 43117,
-			why: "DevHub could not forward localhost:43117 to build-box: bind: Address already in use",
+			reason:
+				"localhost:43117 を build-box に転送できませんでした: bind: Address already in use",
 		});
 		started.input("http://localhost:43117/callback?code=c0de");
 		const ended = await started.finished;
@@ -303,13 +307,12 @@ describe("an MCP sign-in", () => {
 	it("fails with the reason when the machine cannot run it", async () => {
 		const on: SignInMachine = {
 			...machine("remote"),
-			environment: () =>
-				Promise.reject(new Error("build-box could not be reached: timed out")),
+			environment: () => Promise.reject(portFailure("timed_out")),
 		};
 		const { run: started } = run(on);
 		const ended = await started.finished;
 		expect(ended.phase).toBe("failed");
-		expect(ended.failure).toBe("build-box could not be reached: timed out");
+		expect(ended.failure).toBe("マシンが時間内に応答しませんでした。");
 	});
 });
 

@@ -8,9 +8,9 @@ import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 import { clampPos } from "../cursors";
 import { marks } from "./marks";
-import { isBlank, nextGrapheme } from "../text";
+import { indentOf, nextGrapheme } from "../text";
 import { formatSettings } from "../options/formatoptions";
-import { continueLeaders, leadersAt } from "../insert/wrap";
+import { leadersAt, newlineWithLeaders } from "../insert/wrap";
 
 /** Put every cursor at the column `columnOf` gives for its line. */
 function placeAtColumn(
@@ -26,18 +26,13 @@ function placeAtColumn(
   });
 }
 
-function indentLength(text: string): number {
-  let n = 0;
-  while (n < text.length && isBlank(text[n])) n++;
-  return n;
-}
-
 export const insertBefore = defineAction({
   id: "insertBefore",
   title: "カーソルの前から挿入",
   english: "Insert Before Cursor",
   keys: ["i"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     ctx.startInsert({ count });
   },
@@ -49,6 +44,7 @@ export const appendAfter = defineAction({
   english: "Append After Cursor",
   keys: ["a"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     ctx.cursors.cursors.forEach((cursor, index) => {
       const { lineNumber, column } = cursor.head;
@@ -68,8 +64,9 @@ export const insertFirstNonBlank = defineAction({
   english: "Insert at First Non-Blank",
   keys: ["I"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
-    placeAtColumn(ctx, (text) => indentLength(text) + 1);
+    placeAtColumn(ctx, (text) => indentOf(text).length + 1);
     ctx.startInsert({ count });
   },
 });
@@ -80,6 +77,7 @@ export const insertColumnOne = defineAction({
   english: "Insert at Column One",
   keys: [],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     placeAtColumn(ctx, () => 1);
     ctx.startInsert({ count });
@@ -93,6 +91,7 @@ export const insertAtLastStop = defineAction({
   english: "Insert Where Insert Last Stopped",
   keys: ["gi"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     const stop = ctx.get(marks).get("^");
     if (stop) {
@@ -108,6 +107,7 @@ export const appendAtEnd = defineAction({
   english: "Append at Line End",
   keys: ["A"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     placeAtColumn(ctx, (text) => text.length + 1);
     ctx.startInsert({ count });
@@ -125,19 +125,13 @@ export const openBelow = defineAction({
   english: "Open Line Below",
   keys: ["o"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     placeAtColumn(ctx, (text) => text.length + 1);
     ctx.startInsert({
       count,
       beforeEach: (insert) => {
-        const leaders = formatSettings(insert).leaderOnOpen
-          ? leadersAt(
-              insert,
-              insert.insert.cursors().cursors.map((c) => c.head),
-            )
-          : [];
-        insert.insert.newline();
-        continueLeaders(insert, leaders);
+        newlineWithLeaders(insert, formatSettings(insert).leaderOnOpen);
       },
     });
   },
@@ -157,26 +151,20 @@ export const openAbove = defineAction({
   english: "Open Line Above",
   keys: ["O"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     ctx.startInsert({
       count,
       beforeEach: (insert, repetition) => {
         const onOpen = formatSettings(insert).leaderOnOpen;
         if (repetition > 0) {
-          const leaders = onOpen
-            ? leadersAt(
-                insert,
-                insert.insert.cursors().cursors.map((c) => c.head),
-              )
-            : [];
-          insert.insert.newline();
-          continueLeaders(insert, leaders);
+          newlineWithLeaders(insert, onOpen);
           return;
         }
         insert.cursors.cursors.forEach((cursor, index) => {
           const { lineNumber } = cursor.head;
           const text = insert.buffer.getLineContent(lineNumber);
-          const indent = text.slice(0, indentLength(text));
+          const indent = indentOf(text);
           const leader = onOpen
             ? leadersAt(insert, [{ lineNumber, column: text.length + 1 }])[0]
             : undefined;

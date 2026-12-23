@@ -5,20 +5,26 @@
  * mark in a 16 box with a shape no other state has and a colour, and its
  * word beside it where there is room. No state is told by colour alone.
  *
- * Its word is its accessible name and its tooltip. A surface that shows
- * the mark alone (the Sidebar, the tab strip) leaves `worded` out.
- *
  * What an Agent, a task and a call's work each call their states is theirs
- * (`AgentStatus`, `TaskStateKind`, `WorkState`); `agentStatus`, `taskStatus`
- * and `workStatus` say which state of the vocabulary each is, so the same
- * state is the same mark wherever it is drawn.
+ * (`AgentStatus`, `TaskStateKind`, `WorkState`), the word included
+ * (`agentStatusWord`, `TASK_STATE_DISPLAY_WORDS`, `WORK_STATE_WORDS`);
+ * the vocabulary has the shapes. `agentStatus`, `taskStatus` and
+ * `workStatus` say which shape each state is, so the same state is the same
+ * mark wherever it is drawn.
+ *
+ * The word is handed in and is the mark's accessible name and its tooltip,
+ * with why it is so where that is known (`why`). A surface that shows the
+ * mark alone (the Sidebar, the tab strip) leaves `worded` out.
  */
 
 import { useRef, useState, type ReactNode } from "react";
-import type { AgentStatus } from "../../ipc/appShell";
-import type { OrchestratorBoardWire, TaskWire } from "../../ipc/contract";
-import type { WorkState } from "../../model/conversation";
-import { DIRECT_TALK_STATE } from "../../model/directTalk";
+import type { AgentStatus } from "../../model/agentStatus";
+import type {
+  OrchestratorBoardWire,
+  TaskWire,
+} from "../../ipc/orchestratorBoard";
+import { WORK_STATE_WORDS, type WorkState } from "../../model/conversation";
+import { whatStands } from "../../model/forMaster";
 import type { TaskStateKind } from "../../model/taskState";
 import { motionMs } from "../motion";
 
@@ -41,29 +47,30 @@ export type Status =
   | "interrupted"
   | "unknown";
 
-/** Each state's shape, by name, and its word. */
-export const STATUSES: Readonly<
-  Record<Status, { readonly shape: string; readonly word: string }>
-> = {
-  working: { shape: "spinner", word: "処理中" },
+/** Each state's shape, by name. */
+export const STATUS_SHAPES: Readonly<Record<Status, string>> = {
+  working: "spinner",
   // Its turn is over and something it started still goes: the ring in
   // four arcs, turning at a walk.
-  background: { shape: "arcs", word: "バックグラウンド" },
-  asking: { shape: "disc", word: "応答待ち" },
-  idle: { shape: "ring", word: "待機" },
-  done: { shape: "check", word: "完了" },
-  failed: { shape: "cross", word: "失敗" },
-  held: { shape: "bars", word: "保留" },
-  unseen: { shape: "dashed-ring", word: "未読込" },
-  neglected: { shape: "triangle", word: "放置" },
-  gate: { shape: "diamond", word: "ゲート" },
-  unread: { shape: "dot", word: "未読" },
-  direct: { shape: "bubble", word: DIRECT_TALK_STATE },
-  checking: { shape: "ring-dot", word: "確認中" },
-  denied: { shape: "slash", word: "拒否" },
-  interrupted: { shape: "square", word: "中断" },
-  unknown: { shape: "dash", word: "不明" },
+  background: "arcs",
+  asking: "disc",
+  idle: "ring",
+  done: "check",
+  failed: "cross",
+  held: "bars",
+  unseen: "dashed-ring",
+  neglected: "triangle",
+  gate: "diamond",
+  unread: "dot",
+  direct: "bubble",
+  checking: "ring-dot",
+  denied: "slash",
+  interrupted: "square",
+  unknown: "dash",
 };
+
+/** A mark and the word it says, as one thing: what a row hands its mark. */
+export type SaidStatus = Pick<StatusMarkProps, "status" | "word">;
 
 const SHAPES: Readonly<Record<string, ReactNode>> = {
   arcs: (
@@ -98,9 +105,11 @@ const SHAPES: Readonly<Record<string, ReactNode>> = {
 };
 
 /**
- * An Agent's status as the vocabulary says it. An idle Agent that went
- * idle while nobody watched is unread; any other status already says what
- * to look at, so being unread adds nothing to it.
+ * An Agent's status as the vocabulary says it. An Agent owed a look is
+ * unread where its status says nothing to look at: it is idle, or what it is
+ * doing is not known (not read yet since DevHub started), which takes nothing
+ * from the look it is owed. Any other status already says what to look at, so
+ * being unread adds nothing to it.
  */
 export function agentStatus(
   status: AgentStatus,
@@ -118,7 +127,7 @@ export function agentStatus(
     case "error":
       return "failed";
     case "unknown":
-      return "unknown";
+      return unread === undefined ? "unknown" : "unread";
   }
 }
 
@@ -135,7 +144,8 @@ export const TROUBLE_STOPPED_WORD = "困りごとで停止中";
 
 /**
  * Whether a task is stopped on a trouble raised on it: an open blocking
- * report stands on it (`TaskWire.troubles`, its error state). The one
+ * report stands on it before the person (`whatStands`, its error state) — one
+ * they said they know of is why it is 待機, no more. The one
  * fact the Orchestrator's node, the Sidebar's Agent row and the status
  * bar's count say it from.
  */
@@ -145,17 +155,17 @@ export function troubleStopped(
   return (
     task !== undefined &&
     task.done === undefined &&
-    (task.troubles ?? []).some((report) => report.blocking)
+    whatStands([], task.troubles ?? []).troubles.some(
+      (report) => report.blocking,
+    )
   );
 }
 
 /** The open tasks a board holds that are stopped on a trouble. */
 export function troubleStoppedTasks(
-  board: Pick<OrchestratorBoardWire, "answer" | "inProgress" | "waiting">,
+  board: Pick<OrchestratorBoardWire, "tasks">,
 ): readonly TaskWire[] {
-  return [...board.answer, ...board.inProgress, ...board.waiting].filter(
-    troubleStopped,
-  );
+  return board.tasks.filter(troubleStopped);
 }
 
 /**
@@ -191,6 +201,11 @@ export function taskStatus(
   }
 }
 
+/** The mark of a call's work, with its word. */
+export function workMark(state: WorkState): SaidStatus {
+  return { status: workStatus(state), word: WORK_STATE_WORDS[state] };
+}
+
 /** How a call's work is going, as the vocabulary says it. */
 export function workStatus(state: WorkState): Status {
   switch (state) {
@@ -222,7 +237,7 @@ function Mark({
   readonly turned?: boolean;
   readonly onGone?: () => void;
 }) {
-  const shape = STATUSES[status].shape;
+  const shape = STATUS_SHAPES[status];
   // What turns is this box and not an svg: Chromium cannot run a transform
   // animation of an svg on the compositor (docs/motion.md). The spinner is
   // the one spinner (`.mac-spinner`).
@@ -258,11 +273,12 @@ function Mark({
 export interface StatusMarkProps {
   readonly status: Status;
   /**
-   * The state's word where the surface has a more exact one than the
-   * vocabulary's (`待機 (オフ)`, `エラー`). It is the mark's accessible
-   * name and tooltip, and what is drawn beside it when `worded`.
+   * The state's word, from what it is the state of. It is the mark's
+   * accessible name and tooltip, and what is drawn beside it when `worded`.
    */
-  readonly word?: string;
+  readonly word: string;
+  /** Why it is so: said with the word in its name and its tooltip, never drawn. */
+  readonly why?: string | undefined;
   /** Draw the word beside the mark: where there is room for it. */
   readonly worded?: boolean;
 }
@@ -272,7 +288,7 @@ export interface StatusMarkProps {
  * turns in the mark's box: the old mark fades out over the new one fading
  * in; the check of done pops in (`macos.css`, `.mac-status`).
  */
-export function StatusMark({ status, word, worded }: StatusMarkProps) {
+export function StatusMark({ status, word, why, worded }: StatusMarkProps) {
   const shown = useRef(status);
   const [was, setWas] = useState<Status>();
   if (shown.current !== status) {
@@ -280,14 +296,14 @@ export function StatusMark({ status, word, worded }: StatusMarkProps) {
     shown.current = status;
     setWas(motionMs("--motion-fast") === 0 ? undefined : old);
   }
-  const said = word ?? STATUSES[status].word;
+  const whole = why === undefined ? word : `${word}: ${why}`;
   return (
     <span
       className="mac-status"
       data-status={status}
       role="img"
-      aria-label={said}
-      title={said}
+      aria-label={whole}
+      title={whole}
     >
       <span className="mac-status-marks">
         <Mark key={status} status={status} turned={was !== undefined} />
@@ -304,7 +320,7 @@ export function StatusMark({ status, word, worded }: StatusMarkProps) {
       </span>
       {worded === true ? (
         <span className="mac-status-word" aria-hidden="true">
-          {said}
+          {word}
         </span>
       ) : null}
     </span>

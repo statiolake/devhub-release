@@ -5,6 +5,7 @@
 # docs/ci.md.
 #
 #   Decide ──> Tools ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+#          └─> Build: third-party sources ──────────────────────────────────┘
 #
 # 18:00 UTC is 03:00 the next morning in JST, so the build that runs is the one
 # for the day's work. A scheduled run first asks scripts/nightly-build-needed.sh
@@ -25,8 +26,9 @@
 # Releases are immutable there (the repository's "immutable releases"
 # setting), so a release is never replaced or deleted: each build is a new
 # release, tagged `nightly-<date in JST>` (`-2`, `-3`, ... for a second build
-# that day), and marked the repository's latest. Its one asset has the same
-# name every night, `DevHub-darwin-arm64.zip`, so
+# that day), and marked the repository's latest. Its assets have the same
+# names every night, `DevHub-darwin-arm64.zip` and the tools' source,
+# `DevHub-third-party-sources.tar`, so
 # `<repository>/releases/latest/download/DevHub-darwin-arm64.zip` is always
 # the newest nightly. It is the only release the repository publishes.
 #
@@ -93,6 +95,38 @@ jobs:
     needs: decide
     if: needs.decide.outputs.needed == 'true'
     uses: ./.github/workflows/tools.yml
+
+  # The source of every tool the app carries that DevHub builds (bash and
+  # readline under the GPL among them) and of the GCC runtime libraries it
+  # carries from Alpine, fetched from each pin and checked against it, with
+  # the patches and build scripts
+  # (scripts/third_party.py --sources). Fetched here rather than taken from
+  # the Tools job, which fetches nothing when its cache holds the build. A
+  # source that cannot be fetched fails the run before anything is
+  # published: the release always carries its source.
+  sources:
+    name: "Build: third-party sources"
+    needs: decide
+    if: needs.decide.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Fetch every source the release attaches
+        run: scripts/third_party.py --sources dist/sources --tar dist/DevHub-third-party-sources.tar
+
+      - name: Hand the sources to the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: third-party-sources
+          path: dist/DevHub-third-party-sources.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # The app: built, then tested as the packaged thing people download, then
@@ -168,7 +202,7 @@ jobs:
           name: DevHub-darwin-arm64-${{ steps.meta.outputs.date }}-${{ steps.meta.outputs.sha }}
           path: dist/*.zip
           compression-level: 0
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   # Tests against the packaged app, unpacked from the zip that will be
@@ -203,7 +237,7 @@ jobs:
 
   publish:
     name: "Publish: nightly release"
-    needs: [package, test-app]
+    needs: [package, test-app, sources]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -211,6 +245,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.package.outputs.artifact }}
+          path: dist
+
+      - name: Collect the sources
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-sources
           path: dist
 
       - name: Write the release notes
@@ -237,6 +277,18 @@ jobs:
 
           Requires macOS 15 or later on Apple Silicon. There is no update
           mechanism: replace the app with the next nightly.
+
+          `DevHub-third-party-sources.tar` is the source of every tool
+          DevHub builds and ships in the app (GNU bash with its readline,
+          under the GPL; tmux, libevent, ncurses, OpenSSH, LibreSSL, zlib;
+          whisper.cpp): the upstream tarballs and patches its build used,
+          each checked against its pin in the build scripts, and those
+          scripts; and of the GCC runtime libraries (libgcc, libstdc++) it
+          carries from Alpine Linux, with Alpine's build recipe and patches
+          (`SOURCES.txt` lists each). The rest of the build is
+          this release's source archive. The licences are in
+          `DevHub.app/Contents/Resources/licenses`, named by its
+          `THIRD-PARTY-NOTICES.txt`.
           NOTES
           {
             echo ""
@@ -279,7 +331,8 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Nightly $DATE ($SHA)" \
             --notes-file dist/notes.md \
-            dist/DevHub-darwin-arm64.zip
+            dist/DevHub-darwin-arm64.zip \
+            dist/DevHub-third-party-sources.tar
 
       - name: Check the release is immutable and latest
         env:
@@ -301,3 +354,25 @@ jobs:
           fi
           url="$GITHUB_SERVER_URL/$GH_REPO/releases/latest/download/DevHub-darwin-arm64.zip"
           echo "$TAG is published, immutable and latest: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # What the jobs handed each other is of no use once they are done
+  # (discard-artifacts): what people download is the release. A failed job
+  # run again alone finds nothing to collect: run the whole workflow again
+  # instead.
+  discard:
+    name: "Clean up: artifacts of this run"
+    needs: [decide, tools, sources, package, test-app, publish]
+    if: always() && needs.decide.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Discard the artifacts
+        uses: ./.github/actions/discard-artifacts

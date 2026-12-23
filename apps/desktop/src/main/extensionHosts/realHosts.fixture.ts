@@ -5,6 +5,7 @@
  * test's Node delivered as a host's, and mesh ports of Node's.
  */
 
+import { deliveredDirectory } from "../runtime/machineHome.js";
 import { execFileSync } from "node:child_process";
 import {
 	chmod,
@@ -17,49 +18,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { SshRuntime } from "../runtime/ssh.js";
-import { electronShaped } from "../runtime/testPorts.js";
+import { electronShaped } from "../runtime/ports.testKit.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { readHostScript, type HostScript } from "./delivery.js";
 import type { MeshChannel } from "./hosts.js";
-import {
-	FAKE_SSH_VERSION,
-	FAKE_SSH_VERSION_LINE,
-} from "../runtime/fakeSsh.fixture.js";
-
-/** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
-const FAKE_SSH = `#!/bin/sh
-${FAKE_SSH_VERSION_LINE}
-control=''
-operation=''
-host=''
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
-    -O) operation="$2"; shift 2;;
-    -tt|-T|-q) shift;;
-    --) shift; break;;
-    *) host="$1"; shift;;
-  esac
-done
-marker="\${control%/*}/fake-master"
-case "$operation" in
-  check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
-         echo "Master running (pid=4242)"; exit 0;;
-  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
-esac
-[ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && : > "$marker"
-exec /bin/sh -c "$1"
-`;
-
-const FAKE_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "3.7c",
-	directory: ".devhub-server/tmux",
-	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
+import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
+import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
 
 export interface RealHosts {
 	readonly script: HostScript;
@@ -94,7 +60,7 @@ export async function realHosts(): Promise<RealHosts> {
 	const node: ToolDelivery = {
 		tool: "node",
 		version: "test",
-		directory: ".devhub-server/node",
+		directory: deliveredDirectory("node"),
 		tarball: async () => {
 			const top = join(workshop, "node-test");
 			await mkdir(join(top, "bin"), { recursive: true });

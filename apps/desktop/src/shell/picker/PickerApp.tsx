@@ -15,8 +15,8 @@
 
 import { PickerProvider } from "./PickerContext";
 import { shellBridge } from "../window/bridge";
-import type { ModalRequest, OpenModal } from "../../ipc/contract";
-import { useMemo, useState } from "react";
+import type { ModalRequest, OpenModal } from "../../ipc/modals";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   PickerResume,
   awaitResumed,
@@ -24,6 +24,7 @@ import {
   takeResumed,
   type PickerStood,
 } from "./resume";
+import { SheetLeave } from "./sheetLeave";
 import { bellAnchor } from "../components/shell/TitleBar";
 import { WorkspacePicker } from "../components/shell/WorkspacePicker";
 import { AgentPicker } from "./AgentPicker";
@@ -58,6 +59,10 @@ function reopener(request: ModalRequest): (() => void) | undefined {
     case "agent-actions":
       return () => {
         void shellBridge().openModal(request);
+      };
+    case "chord-help":
+      return () => {
+        void shellBridge().runCommandLine("show_chord_help");
       };
     case "recently-closed":
       return () => {
@@ -108,24 +113,43 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
     }),
     [id, initial],
   );
+  // Closed once: a sheet that was left is answered later all the same, by what
+  // it set going, and by then another may have been closed since.
+  const closed = useRef(false);
+  const close = useCallback(
+    (response?: number | string) => {
+      if (closed.current) return;
+      closed.current = true;
+      closeModal({ id, request }, response);
+    },
+    [id, request],
+  );
+  const leave = useCallback(() => {
+    close();
+  }, [close]);
   return (
     <PickerResume.Provider value={resume}>
-      <Opened modal={modal} />
+      <SheetLeave.Provider value={leave}>
+        <Opened modal={modal} close={close} />
+      </SheetLeave.Provider>
     </PickerResume.Provider>
   );
 }
 
-function Opened({ modal }: { readonly modal: OpenModal }) {
-  const { id, request } = modal;
-  const close = (_id: string, response?: number | string) => {
-    closeModal(modal, response);
-  };
+function Opened({
+  modal,
+  close,
+}: {
+  readonly modal: OpenModal;
+  readonly close: (response?: number | string) => void;
+}) {
+  const { request } = modal;
   switch (request.kind) {
     case "workspace-picker":
       return (
         <WorkspacePicker
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -134,7 +158,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <AgentPicker
           workspaceId={request.workspaceId}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -142,7 +166,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
       return (
         <IssueAssignmentPicker
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -151,7 +175,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <AgentRename
           agentId={request.agentId}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -163,7 +187,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
           actionName={request.actionName}
           text={request.text}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -171,7 +195,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
       return (
         <TabPicker
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -180,7 +204,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <AgentActions
           agentId={request.agentId}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -193,7 +217,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
           branch={request.branch}
           dirty={request.dirty}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -201,8 +225,8 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
       return (
         <ChordHelp
           rows={request.rows}
-          onDismiss={() => {
-            close(id);
+          onDismiss={(chosen) => {
+            close(chosen);
           }}
         />
       );
@@ -211,7 +235,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <QuickPick
           request={request}
           onDismiss={(answer) => {
-            close(id, answer);
+            close(answer);
           }}
         />
       );
@@ -220,10 +244,10 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <VoiceConsentPicker
           consent={request.consent}
           onDownload={() => {
-            close(id, 0);
+            close(0);
           }}
           onCancel={() => {
-            close(id, -1);
+            close(-1);
           }}
         />
       );
@@ -233,7 +257,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
           rows={request.rows}
           current={request.current}
           onDismiss={(chosen) => {
-            close(id, chosen);
+            close(chosen);
           }}
         />
       );
@@ -242,7 +266,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <RecentlyClosed
           rows={request.rows}
           onDismiss={(chosen) => {
-            close(id, chosen);
+            close(chosen);
           }}
         />
       );
@@ -255,7 +279,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
             : { confirmed: request.confirmed })}
           {...(request.atBell === true ? bellAnchor() : {})}
           onDismiss={(chosen) => {
-            close(id, chosen);
+            close(chosen);
           }}
         />
       );
@@ -263,13 +287,10 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
       return (
         <TrustReview
           review={request.review}
-          onTrust={(checked) => {
-            // Main closes the sheet once it has the answer.
-            void shellBridge().answerTrust(request.review.batchId, checked);
-          }}
-          onCancel={() => {
-            close(id);
-          }}
+          // Main closes the sheet once it has the answer.
+          onAnswer={(shown, checked) =>
+            shellBridge().answerTrust(request.review.sheetId, shown, checked)
+          }
         />
       );
     case "cookie-import":
@@ -277,13 +298,14 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <CookieImport
           source={request.source}
           sites={request.sites}
-          keyNote={request.keyNote}
+          same={request.same}
+          keptOut={request.keptOut}
           onImport={(choice) => {
             // Main closes the sheet once it has the answer.
             void shellBridge().answerCookieImport(request.importId, choice);
           }}
           onCancel={() => {
-            close(id);
+            close();
           }}
         />
       );
@@ -292,7 +314,7 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <CloseConfirmation
           request={request}
           onDismiss={() => {
-            close(id);
+            close();
           }}
         />
       );

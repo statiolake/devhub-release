@@ -17,13 +17,17 @@
  * streamed token) leaves it and the animation alone; the animation runs once,
  * when the attribute first applies.
  *
+ * A chunk of a long transcript filled after the first draw
+ * (`entryChunks.tsx`) is the transcript loading, whatever arrives in the same
+ * draw: its entries are counted, and never fresh.
+ *
  * It answers how many draws have marked an entry fresh, so following the
  * end can glide to what arrived rather than jump (`followGlide.ts`); call it
  * before `useFollowScroll`, so the count is read after it was taken.
  */
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
-import { isChunk } from "./chunkElements";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { isChunk, UNFILLED } from "./chunkElements";
 
 /** More new entries than this at once is a load, not output arriving. */
 export const FRESH_LIMIT = 4;
@@ -35,6 +39,17 @@ function entriesIn(nodes: Iterable<Node>, into: Map<string, HTMLElement>) {
     else if (node instanceof HTMLElement && node.dataset.entryId !== undefined)
       into.set(node.dataset.entryId, node);
   }
+}
+
+/** Watch the children of `parent`, and of the chunks in it, and the chunks being filled. */
+function observeChildren(observer: MutationObserver, parent: Element): void {
+  observer.observe(parent, {
+    childList: true,
+    attributes: true,
+    attributeFilter: [UNFILLED],
+  });
+  for (const child of parent.children)
+    if (isChunk(child)) observeChildren(observer, child);
 }
 
 /**
@@ -56,21 +71,68 @@ export function useFreshEntries(
       }
     | undefined
   >(undefined);
+  const take = useCallback(
+    (records: readonly MutationRecord[]) => {
+      const element = content.current;
+      const state = watch.current;
+      if (!element || !state || records.length === 0) return;
+      const filled = new Set<Node>();
+      for (const record of records)
+        if (record.type === "attributes") filled.add(record.target);
+      const added = new Map<string, HTMLElement>();
+      const loaded = new Map<string, HTMLElement>();
+      const removed = new Map<string, HTMLElement>();
+      for (const record of records) {
+        for (const node of record.addedNodes)
+          if (isChunk(node)) observeChildren(state.observer, node as Element);
+        entriesIn(
+          record.addedNodes,
+          filled.has(record.target) ? loaded : added,
+        );
+        entriesIn(record.removedNodes, removed);
+      }
+      // An entry drawn again in the same draw (moved, or drawn anew under its
+      // id) is neither new nor gone, nor is one drawn and gone within it.
+      const arrived: HTMLElement[] = [];
+      let delta = loaded.size;
+      for (const [id, node] of added) {
+        if (removed.has(id) || !node.isConnected) continue;
+        arrived.push(node);
+        delta += 1;
+      }
+      for (const id of removed.keys()) if (!added.has(id)) delta -= 1;
+      const before = state.count;
+      const count = (before ?? 0) + delta;
+      // Nothing drawn yet, or emptied: whatever comes next is a load.
+      state.count = count <= 0 ? undefined : count;
+      if (state.count === undefined) {
+        delete element.dataset.settled;
+        return;
+      }
+      if (before === undefined) {
+        settle(element);
+        return;
+      }
+      if (arrived.length === 0 || arrived.length > FRESH_LIMIT) return;
+      const echoed = [...removed.keys()].some(
+        (id) => id.startsWith("sending:") && !added.has(id),
+      );
+      let marked = false;
+      for (const child of arrived) {
+        if (echoed && child.dataset.kind === "user") continue;
+        child.dataset.fresh = "";
+        marked = true;
+      }
+      if (marked) arrivals.current += 1;
+    },
+    [content],
+  );
   useLayoutEffect(() => {
     const element = content.current;
     if (!element) return;
-    const observer = new MutationObserver(() => undefined);
-    const observe = (target: Node) =>
-      observer.observe(target, { childList: true });
-    const observeChunks = (parent: Element) => {
-      for (const child of parent.children) {
-        if (!isChunk(child)) continue;
-        observe(child);
-        observeChunks(child);
-      }
-    };
-    observe(element);
-    observeChunks(element);
+    // What is drawn between two revisions: chunks filled.
+    const observer = new MutationObserver((records) => take(records));
+    observeChildren(observer, element);
     const present = new Map<string, HTMLElement>();
     entriesIn(element.children, present);
     watch.current = {
@@ -82,59 +144,10 @@ export function useFreshEntries(
       observer.disconnect();
       watch.current = undefined;
     };
-  }, [content]);
+  }, [content, take]);
   useLayoutEffect(() => {
-    const element = content.current;
-    const state = watch.current;
-    if (!element || !state) return;
-    const records = state.observer.takeRecords();
-    if (records.length === 0) return;
-    const added = new Map<string, HTMLElement>();
-    const removed = new Map<string, HTMLElement>();
-    for (const record of records) {
-      const observe = (node: Node) => {
-        if (!isChunk(node)) return;
-        state.observer.observe(node, { childList: true });
-        for (const child of (node as Element).children) observe(child);
-      };
-      for (const node of record.addedNodes) observe(node);
-      entriesIn(record.addedNodes, added);
-      entriesIn(record.removedNodes, removed);
-    }
-    // An entry drawn again in the same draw (moved, or drawn anew under its
-    // id) is neither new nor gone, nor is one drawn and gone within it.
-    const arrived: HTMLElement[] = [];
-    let delta = 0;
-    for (const [id, node] of added) {
-      if (removed.has(id) || !node.isConnected) continue;
-      arrived.push(node);
-      delta += 1;
-    }
-    for (const id of removed.keys()) if (!added.has(id)) delta -= 1;
-    const before = state.count;
-    const count = (before ?? 0) + delta;
-    // Nothing drawn yet, or emptied: whatever comes next is a load.
-    state.count = count <= 0 ? undefined : count;
-    if (state.count === undefined) {
-      delete element.dataset.settled;
-      return;
-    }
-    if (before === undefined) {
-      settle(element);
-      return;
-    }
-    if (arrived.length === 0 || arrived.length > FRESH_LIMIT) return;
-    const echoed = [...removed.keys()].some(
-      (id) => id.startsWith("sending:") && !added.has(id),
-    );
-    let marked = false;
-    for (const child of arrived) {
-      if (echoed && child.dataset.kind === "user") continue;
-      child.dataset.fresh = "";
-      marked = true;
-    }
-    if (marked) arrivals.current += 1;
-  }, [content, revision]);
+    if (watch.current) take(watch.current.observer.takeRecords());
+  }, [take, revision]);
   return arrivals;
 }
 

@@ -7,17 +7,17 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   type ConversationEvent,
   type ToolEntry,
 } from "../../model/conversation";
-import { anchoredScrollTop } from "./Clip";
-import { diffRows, shownPath } from "./EntryParts";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { put, tool, transcriptOf } from "./transcriptFixtures";
+import { shownPath } from "../../model/toolCallWords";
+import { diffRows } from "./patch";
+import { draw, entry, installResizeObserver } from "./surface.testKit";
+import { entryEvent, tool, foldedTranscript } from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 afterEach(() => {
@@ -42,7 +42,7 @@ const PATCH = [
 ].join("\n");
 
 function edit(status: ToolEntry["status"]) {
-  return put(
+  return entryEvent(
     tool("t1", "Edit: src/x.ts", {
       status,
       change: [{ path: `${CWD}/src/x.ts`, unifiedDiff: PATCH }],
@@ -88,7 +88,7 @@ describe("a call's readable view", () => {
   it("is the file change, drawn row by row under the row and outside its fold, whatever the call's status", () => {
     for (const status of ["running", "succeeded", "failed"] as const) {
       cleanup();
-      draw(transcriptOf([IN_CWD, edit(status)]));
+      draw(foldedTranscript([IN_CWD, edit(status)]));
       const view = readable("t1")!;
       expect(view).not.toBeNull();
       expect(view.closest("details")).toBeNull();
@@ -117,9 +117,9 @@ describe("a call's readable view", () => {
 
   it("leaves out the numbers and the bare `@@` of a diff made from a call's input", () => {
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
-        put(
+        entryEvent(
           tool("t1", "MultiEdit: src/x.ts", {
             status: "running",
             change: [
@@ -151,15 +151,15 @@ describe("a call's readable view", () => {
 
   it("is the one slot every kind of readable view is drawn in", () => {
     draw(
-      transcriptOf([
+      foldedTranscript([
         IN_CWD,
         edit("succeeded"),
-        put(
+        entryEvent(
           tool("t2", "TodoWrite: 0 of 1 done", {
             plan: [{ text: "Read", status: "pending" }],
           }),
         ),
-        put(
+        entryEvent(
           tool("t3", "Screenshot", {
             output: [
               {
@@ -173,7 +173,9 @@ describe("a call's readable view", () => {
             ],
           }),
         ),
-        put(tool("t4", "Bash: ls", { output: [{ kind: "text", text: "a" }] })),
+        entryEvent(
+          tool("t4", "Bash: ls", { output: [{ kind: "text", text: "a" }] }),
+        ),
       ]),
     );
     expect(readable("t1")!.querySelector(".conversation-diff")).not.toBeNull();
@@ -199,7 +201,7 @@ describe("a long readable view", () => {
 
   it("is cut with its end fading, and opens whole and closes again", () => {
     laidOut(400);
-    draw(transcriptOf([IN_CWD, edit("succeeded")]));
+    draw(foldedTranscript([IN_CWD, edit("succeeded")]));
     const clip = readable("t1")!.querySelector(".conversation-clip")!;
     expect(clip).toHaveAttribute("data-long");
     expect(clip).not.toHaveAttribute("data-open");
@@ -211,32 +213,10 @@ describe("a long readable view", () => {
 
   it("is not cut when it fits", () => {
     laidOut(80);
-    draw(transcriptOf([IN_CWD, edit("succeeded")]));
+    draw(foldedTranscript([IN_CWD, edit("succeeded")]));
     expect(
       readable("t1")!.querySelector(".conversation-clip"),
     ).not.toHaveAttribute("data-long");
     expect(screen.queryByRole("button", { name: "すべて表示" })).toBeNull();
-  });
-
-  it("keeps the button that closed it where it was on screen", () => {
-    expect(anchoredScrollTop(5000, 600, -2400)).toBe(2000);
-    laidOut(400);
-    draw(transcriptOf([IN_CWD, edit("succeeded")]));
-    fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
-    const scroller = document.querySelector<HTMLElement>(
-      ".conversation-body .conversation-scroll",
-    )!;
-    scroller.scrollTop = 5000;
-    // Open, the button is at 600 on screen; closed, the content above it
-    // shrank by 3000.
-    let top = 600;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
-      () => ({ top }) as DOMRect,
-    );
-    act(() => {
-      screen.getByRole("button", { name: "折りたたむ" }).click();
-      top = -2400;
-    });
-    expect(scroller.scrollTop).toBe(2000);
   });
 });

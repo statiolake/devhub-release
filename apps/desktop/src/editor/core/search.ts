@@ -10,7 +10,12 @@
  * `editor.smart_case` decide the case (`patternMatchCase`).
  */
 
+import { failureText } from "../../model/failure";
+import { pushHistory } from "../../model/lineHistory";
+import { vimError } from "../../model/vimErrors";
 import type { Lines } from "./buffer";
+import type { CommandContext, StateRef } from "./context";
+import { wrapscan } from "./options/search";
 import { defineState } from "./registry";
 import { graphemes } from "./text";
 import type { Pos } from "./types";
@@ -48,8 +53,98 @@ export function regexError(pattern: string): string | undefined {
     new RegExp(pattern, "gmu");
     return undefined;
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return failureText(e);
   }
+}
+
+/** A pattern and what goes with it for its case. */
+type Pattern = Pick<LastSearch, "pattern" | "noSmartcase">;
+
+/** `wanted` where a command can search for it, or the error that says why not. */
+export function checkedPattern<P extends Pattern>(
+  wanted: P | undefined,
+): P | { readonly error: string } {
+  if (wanted === undefined) return { error: vimError.noPreviousPattern };
+  const invalid = regexError(wanted.pattern);
+  return invalid === undefined
+    ? wanted
+    : { error: vimError.pattern(wanted.pattern, invalid) };
+}
+
+/** What a command searches for: `typed`, or with nothing typed the last search, its case as it was. */
+export function patternOf(
+  ctx: { get<T>(ref: StateRef<T>): T },
+  typed?: string,
+): Pattern | { readonly error: string } {
+  return checkedPattern(
+    typed === undefined || typed === ""
+      ? ctx.get(lastSearch)
+      : { pattern: typed },
+  );
+}
+
+/**
+ * `patternOf` made the last search, as Vim does: one that does not compile
+ * too, so that `n` says so again rather than find what was searched before.
+ * `how`: the direction and offset asked for; the last search's without one.
+ */
+export function takePattern(
+  ctx: Pick<CommandContext, "get" | "set">,
+  typed: string | Pattern | undefined,
+  how?: Pick<LastSearch, "backwards" | "offset">,
+): Pattern | { readonly error: string } {
+  const last = ctx.get(lastSearch);
+  const wanted: Pattern | undefined =
+    typed === undefined || typed === ""
+      ? last
+      : typeof typed === "string"
+        ? { pattern: typed }
+        : typed;
+  if (wanted !== undefined)
+    ctx.set(lastSearch, {
+      pattern: wanted.pattern,
+      noSmartcase: wanted.noSmartcase,
+      backwards: how?.backwards ?? last?.backwards ?? false,
+      offset: how === undefined ? last?.offset : how.offset,
+    });
+  return checkedPattern(wanted);
+}
+
+/** A piece of the text (`*`, `gd`) becomes the last search, and one of the lines typed. */
+export function searchForText(
+  ctx: Pick<CommandContext, "get" | "set">,
+  pattern: string,
+  backwards: boolean,
+): void {
+  ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));
+  ctx.set(lastSearch, {
+    pattern,
+    backwards,
+    offset: undefined,
+    noSmartcase: true,
+  });
+}
+
+/** What a search that found nothing says: nowhere, or not up to the end it stops at. */
+export function missedText(
+  ctx: Pick<CommandContext, "option">,
+  pattern: string,
+  backwards: boolean,
+): string {
+  return ctx.option(wrapscan)
+    ? vimError.notFound(pattern)
+    : vimError.notFoundToTheEnd(pattern, backwards);
+}
+
+/** A cursor's search found nothing. One that stopped at the end fails for that cursor alone: the others go on. */
+export function sayMissed(
+  ctx: Pick<CommandContext, "option" | "error" | "message">,
+  pattern: string,
+  backwards: boolean,
+): void {
+  const text = missedText(ctx, pattern, backwards);
+  if (ctx.option(wrapscan)) ctx.error(text);
+  else ctx.message(text);
 }
 
 /**
@@ -74,7 +169,7 @@ export function patternMatchCase(
 
 /** Whether the last search matches case, by the options (`editor.ignore_case`, `editor.smart_case`). */
 export function searchMatchCase(
-  search: LastSearch,
+  search: Pattern,
   ignorecase: boolean,
   smartcase: boolean,
 ): boolean {
@@ -156,15 +251,19 @@ export function mayCrossLines(pattern: string): boolean {
   return false;
 }
 
-/** The text as the patterns see it, and where each line starts in it. */
-class Text {
+/** Lines `first`..`last` of a buffer (all of them, unless said) as the patterns see them: joined, and where each starts. */
+export class JoinedLines {
   readonly value: string;
   private readonly starts: number[] = [];
 
-  constructor(lines: Lines) {
+  constructor(
+    lines: Lines,
+    private readonly first = 1,
+    readonly last = lines.getLineCount(),
+  ) {
     const parts: string[] = [];
     let at = 0;
-    for (let l = 1; l <= lines.getLineCount(); l++) {
+    for (let l = first; l <= last; l++) {
       const text = lines.getLineContent(l);
       this.starts.push(at);
       parts.push(text);
@@ -173,11 +272,22 @@ class Text {
     this.value = parts.join("\n");
   }
 
-  offset(p: Pos): number {
-    return this.starts[p.lineNumber - 1] + p.column - 1;
+  /** The offset `line` starts at. */
+  startOf(line: number): number {
+    return this.starts[line - this.first];
   }
 
-  pos(offset: number): Pos {
+  /** The offset of `line`'s end, before its line break. */
+  endOf(line: number): number {
+    return line < this.last ? this.startOf(line + 1) - 1 : this.value.length;
+  }
+
+  offset(p: Pos): number {
+    return this.startOf(p.lineNumber) + p.column - 1;
+  }
+
+  /** The line `offset` is on. */
+  lineAt(offset: number): number {
     let lo = 0;
     let hi = this.starts.length - 1;
     while (lo < hi) {
@@ -185,7 +295,12 @@ class Text {
       if (this.starts[mid] <= offset) lo = mid;
       else hi = mid - 1;
     }
-    return { lineNumber: lo + 1, column: offset - this.starts[lo] + 1 };
+    return lo + this.first;
+  }
+
+  pos(offset: number): Pos {
+    const lineNumber = this.lineAt(offset);
+    return { lineNumber, column: offset - this.startOf(lineNumber) + 1 };
   }
 }
 
@@ -194,16 +309,17 @@ interface Versioned {
   getVersionId(): number;
 }
 
-const texts = new WeakMap<Lines, { version: number; text: Text }>();
+const texts = new WeakMap<Lines, { version: number; text: JoinedLines }>();
 
 /** The whole text of `lines`, joined once per version of a buffer that has versions. */
-function textOf(lines: Lines): Text {
+export function joinedLines(lines: Lines): JoinedLines {
   const versioned = lines as Partial<Versioned>;
-  if (typeof versioned.getVersionId !== "function") return new Text(lines);
+  if (typeof versioned.getVersionId !== "function")
+    return new JoinedLines(lines);
   const version = versioned.getVersionId();
   const kept = texts.get(lines);
   if (kept?.version === version) return kept.text;
-  const text = new Text(lines);
+  const text = new JoinedLines(lines);
   texts.set(lines, { version, text });
   return text;
 }
@@ -220,7 +336,7 @@ export interface Match {
   readonly end: Pos;
 }
 
-export interface Found {
+export interface FoundMatch {
   readonly match: Match;
   /** The search went around the end (or start) of the buffer. */
   readonly wrapped: boolean;
@@ -240,13 +356,13 @@ export function findMatch(
   from: Pos,
   backwards: boolean,
   wrap: boolean,
-): Found | undefined {
+): FoundMatch | undefined {
   const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
   if (!mayCrossLines(pattern))
     return findInLines(lines, regex, from, backwards, wrap);
-  const text = textOf(lines);
+  const text = joinedLines(lines);
   const here = text.offset(from);
-  const found = (m: RegExpExecArray, wrapped: boolean): Found => ({
+  const found = (m: RegExpExecArray, wrapped: boolean): FoundMatch => ({
     match: {
       start: text.pos(m.index),
       end: text.pos(m.index + m[0].length),
@@ -288,13 +404,13 @@ function findInLines(
   from: Pos,
   backwards: boolean,
   wrap: boolean,
-): Found | undefined {
+): FoundMatch | undefined {
   const count = lines.getLineCount();
   const match = (
     line: number,
     m: RegExpExecArray,
     wrapped: boolean,
-  ): Found => ({
+  ): FoundMatch => ({
     match: {
       start: { lineNumber: line, column: m.index + 1 },
       end: { lineNumber: line, column: m.index + m[0].length + 1 },
@@ -384,7 +500,7 @@ export function matchesIn(
     }
     return out;
   }
-  const text = textOf(lines);
+  const text = joinedLines(lines);
   const end =
     last >= lines.getLineCount()
       ? text.value.length

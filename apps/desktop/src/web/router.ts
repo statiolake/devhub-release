@@ -8,11 +8,16 @@
  * selection: what the window at the desk shows is the window's own.
  */
 
+import type { AgentId } from "../model/ids";
+import { isNumbered, taskId, type TaskId } from "../model/orchestrationIds";
+import { Listeners } from "../model/listeners";
+
 export type Route =
   | { readonly kind: "agents" }
-  | { readonly kind: "agent"; readonly agentId: string }
-  | { readonly kind: "orchestrator" }
-  | { readonly kind: "task"; readonly id: number }
+  | { readonly kind: "agent"; readonly agentId: AgentId }
+  /** `popover`: the node whose popover is open over the diagram, the entry's state and no part of the address. */
+  | { readonly kind: "orchestrator"; readonly popover?: string }
+  | { readonly kind: "task"; readonly id: TaskId }
   /** An address that names nothing: the Sidebar is shown, and says so. */
   | { readonly kind: "unknown"; readonly path: string };
 
@@ -35,11 +40,13 @@ export function parseRoute(pathname: string): Route {
     return { kind: "orchestrator" };
   if (first === "task" && parts.length === 2 && /^\d+$/.test(second ?? "")) {
     const id = Number(second);
-    if (Number.isSafeInteger(id) && id > 0) return { kind: "task", id };
+    if (isNumbered(id)) return { kind: "task", id: taskId(id) };
   }
   if (first === "agent" && second !== undefined && parts.length === 2) {
     const agentId = segment(second);
-    if (agentId !== undefined) return { kind: "agent", agentId };
+    // As the address has it: whether there is one, the snapshot says.
+    if (agentId !== undefined)
+      return { kind: "agent", agentId: agentId as AgentId };
   }
   return { kind: "unknown", path: pathname };
 }
@@ -61,7 +68,7 @@ export function routePath(route: Route): string {
 }
 
 /** The route a pane's back arrow goes up to: the pane it was opened from. */
-export function parentOf(route: Route): Route | undefined {
+export function routeUp(route: Route): Route | undefined {
   switch (route.kind) {
     case "task":
       return { kind: "orchestrator" };
@@ -83,8 +90,8 @@ export interface Router {
    * behind this one (so Forward comes back), else that pane pushed.
    */
   up(): void;
-  back(): void;
-  forward(): void;
+  /** Open, move or close (`undefined`) the diagram's popover: this entry's state, never a step. */
+  keepPopover(ref: string | undefined): void;
   subscribe(listener: (route: Route) => void): () => void;
 }
 
@@ -93,20 +100,35 @@ interface EntryState {
   readonly devhub: true;
   /** The path of the entry behind this one, when the page pushed it. */
   readonly from?: string;
+  /** The popover open over the diagram, when the entry is the Orchestrator's. */
+  readonly popover?: string;
 }
 
 export function createRouter(window: Window): Router {
-  const listeners = new Set<(route: Route) => void>();
-  let route = parseRoute(window.location.pathname);
+  const listeners = new Listeners<(route: Route) => void>();
+  const stateNow = () => window.history.state as Partial<EntryState> | null;
+  const read = (): Route => {
+    const at = parseRoute(window.location.pathname);
+    const popover = stateNow()?.popover;
+    return at.kind === "orchestrator" && popover !== undefined
+      ? { ...at, popover }
+      : at;
+  };
+  let route = read();
   const changed = () => {
-    route = parseRoute(window.location.pathname);
-    for (const listener of [...listeners]) listener(route);
+    route = read();
+    listeners.tell(route);
   };
   window.addEventListener("popstate", changed);
   // The first entry is the page's too (a deep link, a reload): marked, and
   // `/` named as what it is.
   window.history.replaceState(
-    { devhub: true } satisfies EntryState,
+    {
+      devhub: true,
+      ...(route.kind === "orchestrator" && route.popover !== undefined
+        ? { popover: route.popover }
+        : {}),
+    } satisfies EntryState,
     "",
     routePath(route) + window.location.search,
   );
@@ -130,10 +152,9 @@ export function createRouter(window: Window): Router {
       changed();
     },
     up: () => {
-      const parent = parentOf(route);
+      const parent = routeUp(route);
       if (parent === undefined) return;
-      const state = window.history.state as Partial<EntryState> | null;
-      if (state?.from === routePath(parent)) window.history.back();
+      if (stateNow()?.from === routePath(parent)) window.history.back();
       else {
         window.history.pushState(
           { devhub: true, from: window.location.pathname },
@@ -143,13 +164,20 @@ export function createRouter(window: Window): Router {
         changed();
       }
     },
-    back: () => window.history.back(),
-    forward: () => window.history.forward(),
+    keepPopover: (ref) => {
+      const { popover: _was, ...state } = stateNow() ?? {};
+      window.history.replaceState(
+        {
+          ...state,
+          devhub: true,
+          ...(ref === undefined ? {} : { popover: ref }),
+        } satisfies EntryState,
+        "",
+      );
+      changed();
+    },
     subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+      return listeners.add(listener);
     },
   };
 }

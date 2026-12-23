@@ -1,9 +1,21 @@
+import { gateRef, type NodeRef } from "../../model/plan";
+import { anAgentId } from "../../model/ids.testKit";
+import {
+  taskId,
+  type TaskId,
+  type GateId,
+  gateId,
+} from "../../model/orchestrationIds";
 import { describe, expect, it } from "vitest";
-import { EMPTY_BOARD, type GateWire, type TaskWire } from "../../ipc/contract";
+import {
+  EMPTY_BOARD,
+  type GateWire,
+  type TaskWire,
+} from "../../ipc/orchestratorBoard";
 import { NODE_HEIGHT, NODE_WIDTH, crossings, planGraph } from "./planGraph";
-import { askingTask, taskWire, type TaskOverrides } from "./taskFixture";
+import { askingTask, taskWire, type TaskOverrides } from "./task.fixture";
 
-const after = (ref: string, satisfied = false) => ({
+const after = (ref: NodeRef, satisfied = false) => ({
   ref,
   kind: ref.startsWith("t") ? ("task" as const) : ("gate" as const),
   satisfied,
@@ -12,8 +24,8 @@ const after = (ref: string, satisfied = false) => ({
 });
 
 function task(
-  id: number,
-  preds: string[] = [],
+  id: TaskId,
+  preds: NodeRef[] = [],
   patch: TaskOverrides = {},
 ): TaskWire {
   return taskWire({
@@ -22,7 +34,6 @@ function task(
     ...(preds.length === 0 ? {} : { state: "waiting" as const }),
     ...patch,
     plan: {
-      state: preds.length === 0 ? "runnable" : "waiting",
       after: preds.map((one) => after(one)),
       before: [],
       ...patch.plan,
@@ -31,13 +42,13 @@ function task(
 }
 
 function gate(
-  id: number,
-  preds: string[] = [],
+  id: GateId,
+  preds: NodeRef[] = [],
   patch: Partial<GateWire> = {},
 ): GateWire {
   return {
     id,
-    ref: `g${String(id)}`,
+    ref: gateRef(id),
     state: preds.length === 0 ? "open" : "waiting",
     conditions: [
       {
@@ -60,11 +71,13 @@ function graph(
 ) {
   return planGraph({
     ...EMPTY_BOARD,
-    inProgress: tasks.filter((one) => one.state !== "waiting"),
-    waiting: tasks.filter((one) => one.state === "waiting"),
+    tasks: [
+      ...tasks.filter((one) => one.state.kind !== "waiting"),
+      ...tasks.filter((one) => one.state.kind === "waiting"),
+    ],
     plan: {
       gates,
-      run: { running: [], limit: 5, order },
+      run: { running: [], limit: 5, order: order.map(taskId) },
     },
   });
 }
@@ -76,10 +89,10 @@ it("draws a node a quarter wider than the 208 it was", () => {
 describe("the plan's diagram", () => {
   it("puts the roots in the first column and each node at its longest path from a root, a join right of the deeper of what it waits on", () => {
     const drawn = graph([
-      task(1),
-      task(2, ["t1"]),
-      task(3, ["t2"]),
-      task(4, ["t1", "t3"]),
+      task(taskId(1)),
+      task(taskId(2), ["t1"]),
+      task(taskId(3), ["t2"]),
+      task(taskId(4), ["t1", "t3"]),
     ]);
     const layer = Object.fromEntries(
       drawn.nodes.map((one) => [one.ref, one.layer]),
@@ -107,8 +120,15 @@ describe("the plan's diagram", () => {
 
   it("stacks the roots top to bottom: the tasks in the plan order, then the gates", () => {
     const drawn = graph(
-      [task(1), task(2), task(3), task(4), task(5, ["g7"]), task(6, ["t2"])],
-      [gate(7)],
+      [
+        task(taskId(1)),
+        task(taskId(2)),
+        task(taskId(3)),
+        task(taskId(4)),
+        task(taskId(5), ["g7"]),
+        task(taskId(6), ["t2"]),
+      ],
+      [gate(gateId(7))],
       [3, 5, 1, 2, 6, 4],
     );
     const roots = drawn.nodes
@@ -118,14 +138,16 @@ describe("the plan's diagram", () => {
     // The tasks first, in the plan order; the gates below.
     expect(roots).toEqual(["t3", "t1", "t2", "t4", "g7"]);
     // The roots keep the order through the sweeps: re-ordering moves them.
-    const again = graph([task(1), task(2), task(3)], [], [2, 3, 1]).nodes.map(
-      (one) => one.ref,
-    );
+    const again = graph(
+      [task(taskId(1)), task(taskId(2)), task(taskId(3))],
+      [],
+      [2, 3, 1],
+    ).nodes.map((one) => one.ref);
     expect(again).toEqual(["t2", "t3", "t1"]);
   });
 
   it("leaves done tasks out (a met gate is deleted from the plan), and what waited only on them is a root", () => {
-    const drawn = graph([task(2, ["t1", "g1"])], []);
+    const drawn = graph([task(taskId(2), ["t1", "g1"])], []);
     expect(drawn.nodes.map((one) => [one.ref, one.layer])).toEqual([["t2", 0]]);
     expect(drawn.edges).toEqual([]);
   });
@@ -133,12 +155,12 @@ describe("the plan's diagram", () => {
   it("draws a gate with its satisfier, and a task's state at a glance", () => {
     const drawn = planGraph({
       ...EMPTY_BOARD,
-      answer: [askingTask(5)],
-      inProgress: [
-        task(6, [], {
+      tasks: [
+        askingTask(taskId(5)),
+        task(taskId(6), [], {
           agents: [
             {
-              agentId: "a",
+              agentId: anAgentId("a"),
               name: "a",
               live: true,
               status: "working",
@@ -146,24 +168,21 @@ describe("the plan's diagram", () => {
             },
           ],
         }),
-        task(7, [], {
-          plan: { state: "runnable", after: [], before: [] },
+        task(taskId(7), [], {
+          plan: { after: [], before: [] },
         }),
-        task(8, [], {
-          plan: { state: "runnable", after: [], before: [] },
+        task(taskId(8), [], {
+          plan: { after: [], before: [] },
         }),
-      ],
-      waiting: [
-        task(9, ["g2"], {
+        task(taskId(9), ["g2"], {
           plan: {
-            state: "waiting",
             after: [after("g2")],
             before: [],
             risk: "late",
           },
         }),
       ],
-      plan: { gates: [gate(2, [], { stalled: true })] },
+      plan: { gates: [gate(gateId(2), [], { stalled: true })] },
     });
     const node = (ref: string) => drawn.nodes.find((one) => one.ref === ref)!;
     expect(node("t5").state).toBe("answer");
@@ -194,11 +213,11 @@ describe("the plan's diagram", () => {
   it("orders each layer by the barycenter of what it hangs from, so lines do not cross needlessly", () => {
     // Children listed against their parents' order: 13 under 1, 12 under 2.
     const drawn = graph([
-      task(1),
-      task(2),
-      task(12, ["t2"]),
-      task(13, ["t1"]),
-      task(20, ["t12", "t13"]),
+      task(taskId(1)),
+      task(taskId(2)),
+      task(taskId(12), ["t2"]),
+      task(taskId(13), ["t1"]),
+      task(taskId(20), ["t12", "t13"]),
     ]);
     expect(crossings(drawn)).toBe(0);
     const order = (ref: string) =>
@@ -212,10 +231,10 @@ describe("the plan's diagram", () => {
 
   it("brings each line into a join at a point of its own, in the order of where they come from", () => {
     const drawn = graph([
-      task(1),
-      task(2),
-      task(3),
-      task(4, ["t1", "t2", "t3"]),
+      task(taskId(1)),
+      task(taskId(2)),
+      task(taskId(3)),
+      task(taskId(4), ["t1", "t2", "t3"]),
     ]);
     const end = (from: string) => {
       const path = drawn.edges.find((one) => one.from === from)!.path;
@@ -227,22 +246,21 @@ describe("the plan's diagram", () => {
   });
 
   it("routes a line over more than one layer beside the nodes it passes, never through one", () => {
-    // The plan of the screenshots, in shape: #18 → #21 passes #23's layer,
-    // #17 → #20 and the gates' lines too.
+    // 18 → 21 passes 23's layer, 17 → 20 and the gates' lines too.
     const drawn = graph(
       [
-        task(15),
-        task(16),
-        task(17),
-        task(24),
-        task(18, ["t15", "g4"]),
-        task(19, ["t16", "g5"]),
-        task(20, ["t17"]),
-        task(23, ["t18", "t24"]),
-        task(21, ["t18", "t19", "t23"]),
-        task(25, ["t15", "t21"]),
+        task(taskId(15)),
+        task(taskId(16)),
+        task(taskId(17)),
+        task(taskId(24)),
+        task(taskId(18), ["t15", "g4"]),
+        task(taskId(19), ["t16", "g5"]),
+        task(taskId(20), ["t17"]),
+        task(taskId(23), ["t18", "t24"]),
+        task(taskId(21), ["t18", "t19", "t23"]),
+        task(taskId(25), ["t15", "t21"]),
       ],
-      [gate(4, ["t15"]), gate(5)],
+      [gate(gateId(4), ["t15"]), gate(gateId(5))],
     );
     const boxes = drawn.nodes;
     // The roots: the tasks, then the gates. The other columns are free.
@@ -287,7 +305,11 @@ describe("the diagram's coordinates", () => {
     drawn.nodes.find((one) => one.ref === ref)!.y;
 
   it("lays a chain out at one height: its lines straight across", () => {
-    const drawn = graph([task(1), task(2, ["t1"]), task(3, ["t2"])]);
+    const drawn = graph([
+      task(taskId(1)),
+      task(taskId(2), ["t1"]),
+      task(taskId(3), ["t2"]),
+    ]);
     expect(y(drawn, "t2")).toBe(y(drawn, "t1"));
     expect(y(drawn, "t3")).toBe(y(drawn, "t1"));
     for (const edge of drawn.edges) {
@@ -298,11 +320,11 @@ describe("the diagram's coordinates", () => {
 
   it("puts a root's two children around its height, apart, rather than packed at the top", () => {
     const drawn = graph([
-      task(1),
-      task(2),
-      task(3),
-      task(4, ["t2"]),
-      task(5, ["t2"]),
+      task(taskId(1)),
+      task(taskId(2)),
+      task(taskId(3)),
+      task(taskId(4), ["t2"]),
+      task(taskId(5), ["t2"]),
     ]);
     const root = y(drawn, "t2") + NODE_HEIGHT / 2;
     const [a, b] = [y(drawn, "t4"), y(drawn, "t5")].sort((p, q) => p - q);
@@ -313,14 +335,12 @@ describe("the diagram's coordinates", () => {
   it("orders the roots by the plan order alone, whatever each task is doing, the gates below by the highest task each holds", () => {
     const drawn = planGraph({
       ...EMPTY_BOARD,
-      answer: [
-        askingTask(3, { plan: { state: "runnable", after: [], before: [] } }),
-      ],
-      inProgress: [
-        task(1, [], {
+      tasks: [
+        askingTask(taskId(3), { plan: { after: [], before: [] } }),
+        task(taskId(1), [], {
           agents: [
             {
-              agentId: "a",
+              agentId: anAgentId("a"),
               name: "a",
               live: true,
               status: "working",
@@ -328,21 +348,21 @@ describe("the diagram's coordinates", () => {
             },
           ],
         }),
-        task(2, [], {
+        task(taskId(2), [], {
           plan: {
-            state: "runnable",
             after: [],
             before: [],
           },
         }),
+        task(taskId(4), ["g8"]),
+        task(taskId(5), ["g9"]),
       ],
-      waiting: [task(4, ["g8"]), task(5, ["g9"])],
       plan: {
-        gates: [gate(8), gate(9)],
+        gates: [gate(gateId(8)), gate(gateId(9))],
         run: {
-          running: [1],
+          running: [taskId(1)],
           limit: 5,
-          order: [2, 5, 3, 1, 4],
+          order: [2, 5, 3, 1, 4].map(taskId),
         },
       },
     });

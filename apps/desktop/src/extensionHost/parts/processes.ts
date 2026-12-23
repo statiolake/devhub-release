@@ -1,5 +1,5 @@
 /**
- * A machine or toolchain host's parts (`docs/editor-extensions.md`,
+ * A machine or toolchain host's parts (`docs/extensions.md`,
  * "Activation and processes"): one process per part instance, the host
  * program run with `--part` by the place's Node under the part's seat belt
  * (`flags.ts`), over Node IPC.
@@ -18,34 +18,65 @@
  * - **Stop**: `deactivate`, then the process is killed 5 s later if it has
  *   not ended. A host that ends stops every part first (`stopAll`), and a
  *   part whose host is gone (its IPC channel closed) ends itself.
+ * - **Its paths are canonical** on its machine (`placed`): the host program,
+ *   the extension's directory, its `main`, the folder and `${git}`. Node's
+ *   permission model refuses the part a `readlink` of a link above what it
+ *   was granted, and loading a module reads its path's links: a home behind
+ *   a symlink (`/home` → `/var/home`, or a Mac's `/var` → `/private/var`)
+ *   would end every part before its `activate`.
  */
 
+import { programSaid } from "../../model/programSaid.js";
+import { LAST_LINES } from "../../model/restartBudget.js";
+import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
+import { failureText } from "../../model/failure.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import { fork, type ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
-import type {
-  PartAddress,
-  PartCallParams,
-  PartEventParams,
-  PartStartParams,
+import {
+  DEACTIVATE_MS,
+  type PartAddress,
+  type PartCallParams,
+  type PartEventParams,
+  type PartInit,
+  type PartStartParams,
+  PART_CALL_TIMEOUT_MS,
 } from "../../ipc/extensionBroker.js";
 import {
+  type HostLogLevel,
   RPC_ERRORS,
   RpcError,
   RpcPeer,
-  type JsonValue,
   type RpcChannel,
 } from "../../ipc/extensionHost.js";
-import { GIT_DIRECTORIES, type PartRole } from "../../ipc/extensionManifest.js";
+import { GIT_DIRECTORIES } from "../../model/extensions/manifest.js";
 import { gitReadPaths, permissionArguments } from "./flags.js";
 
-/** A part's own calls may wait on a person (`ui.ask`) or a long build. */
-export const PART_CALL_TIMEOUT_MS = 60 * 60_000;
+/**
+ * `path` with no link in it. One that does not resolve (a folder gone) is
+ * left as given: the fork, or the part reading it, says what is wrong.
+ */
+function canonical(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 
-/** How long `deactivate` has before the process is killed. */
-export const DEACTIVATE_MS = 5_000;
-
-/** Lines of a part's output kept for its crash message. */
-const OUTPUT_LINES = 5;
+/** The part's paths as its machine resolves them (see the top). */
+function placed(init: PartInit): PartInit {
+  return {
+    ...init,
+    extension: {
+      ...init.extension,
+      directory: canonical(init.extension.directory),
+    },
+    main: canonical(init.main),
+    ...(init.root === undefined ? {} : { root: canonical(init.root) }),
+  };
+}
 
 /** Node IPC as a channel: a forked process's, or the part's own `process`. */
 export function ipcChannel(end: {
@@ -77,7 +108,7 @@ export interface PartProcessesOptions {
   /** This Node is Electron's: the part is told to run as Node. */
   readonly electron: boolean;
   readonly environment: NodeJS.ProcessEnv;
-  readonly log: (level: "info" | "warn" | "error", text: string) => void;
+  readonly log: (level: HostLogLevel, text: string) => void;
 }
 
 interface Running {
@@ -117,7 +148,9 @@ export class PartProcesses {
 
   /** Start a part's process and run its `activate`. */
   async start(params: PartStartParams): Promise<null> {
-    const { init, node } = params;
+    const { node } = params;
+    const init = placed(params.init);
+    const hostProgram = canonical(this.#options.hostProgram);
     const address: PartAddress = {
       extension: init.extension.repository,
       role: init.role,
@@ -131,15 +164,15 @@ export class PartProcesses {
     const execArgv = permissionArguments(node, {
       extension: init.extension.directory,
       root: init.root ?? init.extension.directory,
-      hostProgram: dirname(this.#options.hostProgram),
+      hostProgram: dirname(hostProgram),
       git:
         init.root !== undefined && node.fs.read.includes(GIT_DIRECTORIES)
-          ? gitReadPaths(init.root)
+          ? gitReadPaths(init.root).map(canonical)
           : [],
     });
     const env: NodeJS.ProcessEnv = { ...this.#options.environment };
     if (this.#options.electron) env["ELECTRON_RUN_AS_NODE"] = "1";
-    const child = fork(this.#options.hostProgram, ["--part"], {
+    const child = fork(hostProgram, ["--part"], {
       execPath: this.#options.execPath,
       execArgv,
       env,
@@ -158,7 +191,7 @@ export class PartProcesses {
       for (const line of chunk.toString("utf8").split("\n")) {
         if (line.trim() === "") continue;
         output.push(line);
-        if (output.length > OUTPUT_LINES) output.shift();
+        if (output.length > LAST_LINES) output.shift();
       }
     };
     child.stdout?.on("data", keep);
@@ -197,11 +230,11 @@ export class PartProcesses {
     child.on("error", (error) => {
       this.#options.log(
         "error",
-        `the ${init.role} part of ${init.extension.name} could not be started: ${error.message}`,
+        `the ${init.role} part of ${init.extension.name} could not be started: ${failureText(error)}`,
       );
       // A fork that never ran opens no channel and may never exit: its
       // activation fails now, with why, not at the call's timeout.
-      output.push(error.message);
+      output.push(failureText(error));
       rpc.close();
     });
     this.#relay(running);
@@ -210,10 +243,10 @@ export class PartProcesses {
     } catch (failure: unknown) {
       running.stopping = true;
       child.kill("SIGKILL");
-      const said = output.join("\n");
+      const said = programSaid(output.join("\n"));
       throw new RpcError({
         code: RPC_ERRORS.refused,
-        message: `the ${init.role} part of ${init.extension.name} did not activate: ${failure instanceof Error ? failure.message : String(failure)}${said === "" ? "" : `\n${said}`}`,
+        message: `the ${init.role} part of ${init.extension.name} did not activate: ${failureText(failure)}${said === "" ? "" : `\n${said}`}`,
       });
     }
     return null;

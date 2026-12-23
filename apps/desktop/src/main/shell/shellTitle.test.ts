@@ -1,9 +1,12 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import { knownItem, pullState } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { shellTitleFor, titleText, workReference } from "./shellTitle.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/contract.js";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { OrchestratorTitleTask, ShellTitleFacts } from "./shellTitle.js";
 import type { TaskStateKind } from "../../model/taskState.js";
-import { agentId, workspaceId } from "../../model/domain.js";
+import { agentId, workspaceId } from "../../model/ids.js";
+import { bothRead } from "../../model/refusal.js";
 
 const WORKSPACE = workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
 const AGENT = agentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
@@ -13,7 +16,7 @@ const SCRATCH = workspaceId("0c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5");
 function facts(
 	overrides: Partial<ShellTitleFacts> & {
 		readonly activity?: string | undefined;
-		readonly displayName?: string;
+		readonly name?: string;
 		readonly named?: boolean;
 	} = {},
 ): ShellTitleFacts {
@@ -30,7 +33,7 @@ function facts(
 				agents: [
 					{
 						id: AGENT,
-						displayName: overrides.displayName ?? "Claude 1",
+						name: overrides.name ?? "Claude 1",
 						named: overrides.named ?? false,
 						activity: overrides.activity,
 					},
@@ -56,20 +59,14 @@ function row(
 	};
 }
 
-const ISSUE_123 = {
-	url: "https://github.com/acme/widget/issues/123",
-	number: 123,
+const ISSUE_123 = knownItem("https://github.com/acme/widget/issues/123", {
 	title: "ログイン修正",
-	state: "open",
-} as const;
+});
 
-const PULL_130 = {
-	number: 130,
-	url: "https://github.com/acme/widget/pull/130",
+const PULL_130 = knownItem("https://github.com/acme/widget/pull/130", {
 	title: "Tidy the reconciler",
-	state: "open",
-	conversations: { unresolved: 0, uncounted: 0 },
-} as const;
+	pull: pullState(),
+});
 
 describe("the shell window's title", () => {
 	it("names the file, the workspace and DevHub while the Editor is showing one", () => {
@@ -109,7 +106,7 @@ describe("the shell window's title", () => {
 					editorElement: "reconciler.ts",
 				}),
 			),
-		).toBe("Reading the reconciler — widget — DevHub");
+		).toBe("Claude 1 · Reading the reconciler — widget — DevHub");
 	});
 
 	it("falls back to the Agent's name when it has said nothing", () => {
@@ -125,23 +122,19 @@ describe("the shell window's title", () => {
 		).toBe("Claude 1 — widget — DevHub");
 	});
 
-	/**
-	 * The row's rule (`agentLeadingText`): a name a person gave the Agent leads
-	 * its row, so it is what the window is called after too.
-	 */
-	it("is called after the name somebody gave the Agent, over what it is doing", () => {
+	it("leads with the name somebody gave the Agent, as its row does", () => {
 		expect(
 			shellTitleFor(
 				facts({
 					selection: {
 						context: { kind: "agent", agentId: AGENT },
 					},
-					displayName: "Investigator",
+					name: "Investigator",
 					named: true,
 					activity: "Reading the reconciler",
 				}),
 			),
-		).toBe("Investigator — widget — DevHub");
+		).toBe("Investigator · Reading the reconciler — widget — DevHub");
 	});
 
 	it("never loses DevHub or the workspace, whatever is selected", () => {
@@ -201,7 +194,7 @@ describe("the Issue in the shell window's title", () => {
 					activity: "Reading the reconciler",
 				}),
 			),
-		).toBe("Reading the reconciler — widget #123 — DevHub");
+		).toBe("Claude 1 · Reading the reconciler — widget #123 — DevHub");
 	});
 
 	it("names the pull request, as PR #N, on a branch that names no Issue", () => {
@@ -229,7 +222,11 @@ describe("the Issue in the shell window's title", () => {
 			// The branch names #123 and GitHub has not answered yet, or could
 			// not: the row shows no Issue, and neither does the title.
 			[row(WORKSPACE, { pending: { number: 123 } })],
-			[row(WORKSPACE, { unavailable: { number: 123, reason: "offline" } })],
+			[
+				row(WORKSPACE, {
+					unavailable: { number: 123, reason: bothRead("offline") },
+				}),
+			],
 			// Another Workspace's Issue is not this one's.
 			[row(SCRATCH, { issue: ISSUE_123 })],
 		]) {
@@ -242,10 +239,7 @@ describe("the Issue in the shell window's title", () => {
 	it("names the repository when the Issue lives in another one", () => {
 		const repositories = [
 			row(WORKSPACE, {
-				issue: {
-					...ISSUE_123,
-					url: "https://github.com/acme/plan/issues/123",
-				},
+				issue: { ...ISSUE_123, repository: "plan" },
 			}),
 		];
 		expect(shellTitleFor(facts({ repositories }))).toBe(
@@ -289,11 +283,7 @@ describe("the Issue in the shell window's title", () => {
 			[
 				row(WORKSPACE, {
 					branch: "feature/128-tooltips",
-					issue: {
-						...ISSUE_123,
-						number: 128,
-						url: "https://github.com/acme/widget/issues/128",
-					},
+					issue: knownItem("https://github.com/acme/widget/issues/128"),
 				}),
 			],
 			[row(WORKSPACE, { branch: "tidy", pullRequest: PULL_130 })],
@@ -320,9 +310,16 @@ describe("the shell window's title on the Orchestrator screen", () => {
 	function running(
 		title: string,
 		agentIds: readonly string[],
-		state: TaskStateKind = "processing",
+		kind: Exclude<
+			TaskStateKind,
+			"unread" | "waiting" | "neglected"
+		> = "processing",
 	): OrchestratorTitleTask {
-		return { title, state, agents: agentIds.map((id) => ({ agentId: id })) };
+		return {
+			title,
+			state: { kind },
+			agents: agentIds.map((id) => ({ agentId: anAgentId(id) })),
+		};
 	}
 
 	function orchestrator(
@@ -339,7 +336,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 					agents: [
 						{
 							id: CHILD,
-							displayName: "helper",
+							name: "helper",
 							named: true,
 							activity: "Reading decisions.md",
 						},
@@ -348,12 +345,12 @@ describe("the shell window's title on the Orchestrator screen", () => {
 				{
 					id: WORKSPACE,
 					label: "#123 ログイン修正",
-					agents: [{ id: WORKER, displayName: "Claude 1", named: false }],
+					agents: [{ id: WORKER, name: "Claude 1", named: false }],
 				},
 				{
 					id: PAYMENTS,
 					label: "payments",
-					agents: [{ id: PAYER, displayName: "Claude 2", named: false }],
+					agents: [{ id: PAYER, name: "Claude 2", named: false }],
 				},
 			],
 			editorElement: "ignored.ts",
@@ -413,10 +410,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 					row(PAYMENTS, {
 						repositoryUrl: "https://github.com/acme/payments",
 						issueRepository: { owner: "acme", repository: "payments" },
-						issue: {
-							...ISSUE_123,
-							url: "https://github.com/acme/payments/issues/123",
-						},
+						issue: { ...ISSUE_123, repository: "payments" },
 					}),
 				]),
 			),
@@ -429,10 +423,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 					row(PAYMENTS, {
 						repositoryUrl: "https://github.com/acme/payments",
 						issueRepository: { owner: "acme", repository: "payments" },
-						pullRequest: {
-							...PULL_130,
-							url: "https://github.com/acme/payments/pull/130",
-						},
+						pullRequest: { ...PULL_130, repository: "payments" },
 					}),
 				]),
 			),
@@ -465,7 +456,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 			shellTitleFor(
 				orchestrator([running("x", [])], { kind: "agent", agentId: CHILD }),
 			),
-		).toBe("helper — Orchestrator — DevHub");
+		).toBe("helper · Reading decisions.md — Orchestrator — DevHub");
 	});
 
 	it("puts a subject on one line and cuts a long one near 80 characters", () => {

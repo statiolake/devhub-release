@@ -18,23 +18,34 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
-function mount(pickerSourceCount: number | undefined) {
-  const value = {
+function mount(
+  pickerSourceCount: number | undefined,
+  pickerLeftOut = 0,
+  pickerUnanswered?: string,
+) {
+  const value = fakeOf<PickerValue>("PickerValue", {
     pickerCandidates: [],
     pickerBusy: false,
     pickerSourceCount,
+    pickerLeftOut,
+    pickerUnanswered,
     startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
+    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
     cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
     selectWorkspacePicker: vi.fn(),
     chooseWorkspaceFolder: vi.fn(),
     listSshHosts: vi.fn().mockResolvedValue([]),
     openSshWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <WorkspacePicker onDismiss={vi.fn()} />
@@ -74,10 +85,32 @@ describe("a workspace picker with nothing to show", () => {
     // exactly as they always are.
     mount(0);
     expect(
-      screen.getByRole("option", { name: /新規プロジェクト/u }),
+      screen.getByRole("option", { name: /新しいプロジェクト/u }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("option", { name: /プロジェクトをクローン/u }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a workspace picker with a source that did not answer", () => {
+  it("says so under the list, with how many more there are", () => {
+    mount(2, 240, "「repos」: ghq を実行できません。");
+    expect(
+      screen.getByText(
+        "「repos」: ghq を実行できません。 ほかに 240 件あります。名前を入力して絞り込むと表示されます。",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a workspace picker with more than it was given", () => {
+  it("says how many more there are, and how to reach them", () => {
+    mount(1, 240);
+    expect(
+      screen.getByText(
+        "ほかに 240 件あります。名前を入力して絞り込むと表示されます。",
+      ),
     ).toBeInTheDocument();
   });
 });

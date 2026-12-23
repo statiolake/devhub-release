@@ -2,7 +2,8 @@
  * devhub-exec-clean: run a program with nothing open but its stdin, stdout
  * and stderr.
  *
- *   devhub-exec-clean [--die-with <pid>] <path> <argv0> [args...]
+ *   devhub-exec-clean [--die-with <pid>] [--held <fd> group|alone]
+ *                     <path> <argv0> [args...]
  *
  * Every descriptor above 2 is marked close-on-exec, then <path> is executed
  * with argv[0] = <argv0>. The program it runs is the same process (same pid,
@@ -16,7 +17,7 @@
  * listening socket, Chromium's shared-memory and snapshot files, a utility
  * process's own channel — and DevHub's tmux server, started by a short-lived
  * `tmux` command, lives for days holding them: the next DevHub could not bind
- * the debugging port while it lived (docs/process-model.md, finding 9).
+ * the debugging port while it lived (docs/decisions/processes.md, record 2).
  * node-pty already does this for the PTYs it opens; this is the same for
  * everything started through `child_process` (`main/terminal/cleanSpawn.ts`).
  *
@@ -44,6 +45,12 @@
  *
  * If <pid> is already gone (it is no longer this process's parent), the
  * program is not started: the exit status is 125.
+ *
+ * `--held <fd> group|alone`: before the program is run, a line for DevHub's
+ * watcher of what is to end with it (`main/terminal/endsWithOwner.ts`) is
+ * written on <fd>: `+ ` and this process, or the group it leads. Said here
+ * and not by whoever started this, who may be killed between the program's
+ * start and saying so. The descriptors under <fd> are the program's own.
  *
  * Plain POSIX plus Linux's close_range and prctl, and kqueue elsewhere.
  */
@@ -168,12 +175,28 @@ static int die_with(pid_t owner) {
 #endif
 }
 
+/* Tell the watcher on `fd` of this process, or of the group it leads. */
+static int tell_held(int fd, int group) {
+	char line[32];
+	int length = snprintf(line, sizeof line, "+ %s%ld\n", group ? "-" : "", (long)getpid());
+	/* A watcher that is gone is an answer here, not the end of the program. */
+	void (*before)(int) = signal(SIGPIPE, SIG_IGN);
+	ssize_t written;
+	do written = write(fd, line, (size_t)length);
+	while (written < 0 && errno == EINTR);
+	int error = errno;
+	signal(SIGPIPE, before);
+	errno = error;
+	return written == length ? 0 : -1;
+}
+
 static void usage(void) {
-	fputs("usage: devhub-exec-clean [--die-with <pid>] <path> <argv0> [args...]\n", stderr);
+	fputs("usage: devhub-exec-clean [--die-with <pid>] [--held <fd> group|alone] <path> <argv0> [args...]\n", stderr);
 }
 
 int main(int argc, char **argv) {
 	int first = 1;
+	int own = STDERR_FILENO + 1;
 	if (argc > 1 && strcmp(argv[1], "--die-with") == 0) {
 		if (argc < 3) {
 			usage();
@@ -191,13 +214,27 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "devhub-exec-clean: cannot tie to %ld: %s\n", owner, strerror(errno));
 		first = 3;
 	}
+	if (argc > first && strcmp(argv[first], "--held") == 0) {
+		char *end = NULL;
+		long fd = argc - first < 3 ? 0 : strtol(argv[first + 1], &end, 10);
+		if (fd <= STDERR_FILENO || fd > 1024 || *end != '\0') {
+			usage();
+			return 2;
+		}
+		own = (int)fd;
+		if (tell_held(own, strcmp(argv[first + 2], "group") == 0) != 0)
+			fprintf(stderr, "devhub-exec-clean: cannot tell the watcher: %s\n", strerror(errno));
+		first += 3;
+	}
 	if (argc - first < 2) {
 		usage();
 		return 2;
 	}
-	mark_cloexec_from(STDERR_FILENO + 1);
+	mark_cloexec_from(own);
 	char *path = argv[first];
-	execv(path, &argv[first + 1]);
+	/* `p` for a script with no `#!`, which `sh` runs, as Node's own spawn has
+	 * it; the path has a slash, so nothing is searched for. */
+	execvp(path, &argv[first + 1]);
 	int error = errno;
 	fprintf(stderr, "devhub-exec-clean: %s: %s\n", path, strerror(error));
 	return error == ENOENT ? 127 : 126;

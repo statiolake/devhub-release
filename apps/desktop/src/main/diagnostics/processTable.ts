@@ -3,7 +3,8 @@
  *
  * The Task Manager reads the table once per refresh and nothing else per
  * process. It is two `ps` runs, joined by pid (`parseProcessTables`): one for
- * the numbers with the executable last, one for the command line. Each text
+ * the numbers with the executable last, one for which process it is: when it
+ * started and its command line (`RunningProcess`). Each text
  * column is then the last of its line, which is the only place `ps` prints
  * one whole — macOS truncates a `comm` that is not last to a few characters
  * (".lo", "De", "Ce") — and no split has to guess where the executable ends
@@ -16,41 +17,97 @@
  * readable.
  */
 
-/** The arguments `ps` is run with. `-A` is every process, on macOS and Linux. */
-export const PS_ARGUMENTS: readonly string[] = [
-	"-A",
-	"-o",
-	"pid=,ppid=,rss=,pcpu=,comm=,args=",
-];
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { programSaid } from "../../model/programSaid.js";
+import type { RunningProcess } from "../../ipc/taskManager.js";
+import { baseName } from "../../model/pathNames.js";
+import { Refusal } from "../../model/refusal.js";
 
 /**
  * The two runs `parseProcessTables` joins: the numbers with the executable
- * last, and the command line. `state` begins with `Z` for a zombie, on macOS
- * and Linux.
+ * last, and which process it is. `-A` is every process and `state` begins
+ * with `Z` for a zombie, on macOS and Linux.
  */
 export const PS_STAT_ARGUMENTS: readonly string[] = [
 	"-A",
 	"-o",
 	"pid=,ppid=,rss=,pcpu=,state=,comm=",
 ];
-export const PS_ARGS_ARGUMENTS: readonly string[] = ["-A", "-o", "pid=,args="];
+const RUNNING_COLUMNS = "pid=,lstart=,args=";
+/**
+ * `-ww`: the command line whole, whatever width `ps` thinks it has (Linux's
+ * takes `COLUMNS` for one even into a pipe). A process is known by all of it.
+ */
+export const PS_RUNNING_ARGUMENTS: readonly string[] = [
+	"-ww",
+	"-A",
+	"-o",
+	RUNNING_COLUMNS,
+];
+/** The same of one pid, for `parseRunning`. */
+export const runningArguments = (pid: number): readonly string[] => [
+	"-ww",
+	"-o",
+	RUNNING_COLUMNS,
+	"-p",
+	String(pid),
+];
 
-export interface ProcessRow {
-	readonly pid: number;
+/**
+ * The environment those runs need: `lstart` in English, whose shape
+ * `parseRunning` knows. Only the times' language is set, since `ps` spells a
+ * command line by the characters' (`LC_CTYPE`), and `LC_ALL` would win over
+ * both.
+ */
+export function psEnvironment(
+	environment: Readonly<Record<string, string>>,
+): Record<string, string> {
+	const { LC_ALL, ...rest } = environment;
+	return {
+		...rest,
+		...(LC_ALL === undefined ? {} : { LANG: LC_ALL, LC_CTYPE: LC_ALL }),
+		LC_TIME: "C",
+	};
+}
+
+export interface ProcessRow extends RunningProcess {
 	readonly ppid: number;
 	/** Resident set size, in KiB, as `ps` reports it. */
 	readonly rssKb: number;
 	readonly cpuPercent: number;
 	/** The executable, as `ps` names it: a path on macOS, a name on Linux. */
 	readonly comm: string;
-	/** The whole command line. */
-	readonly args: string;
 	/**
 	 * It has exited: a zombie waiting for its parent to reap it, or a process
 	 * macOS could no longer read the command line of because it is ending,
 	 * which `ps` prints as `(name)`.
 	 */
 	readonly exited?: boolean;
+}
+
+/**
+ * The pids of the commands `parents` ran, each command as `ps` prints it or
+ * a word only it has. One that ended before the second run saw it has only
+ * its executable for a command line, and is known by that.
+ */
+export function runBy(
+	rows: readonly ProcessRow[],
+	parents: ReadonlySet<number>,
+	commands: readonly string[],
+): ReadonlySet<number> {
+	const programs = new Set(
+		commands.map((command) => baseName(command.split(" ")[0] ?? "")),
+	);
+	return new Set(
+		rows
+			.filter(
+				(row) =>
+					parents.has(row.ppid) &&
+					(commands.some((command) => row.args.includes(command)) ||
+						(row.args === row.comm && programs.has(baseName(row.comm)))),
+			)
+			.map((row) => row.pid),
+	);
 }
 
 const ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.,]+)\s+(.*)$/u;
@@ -77,31 +134,111 @@ export function parseProcessTable(stdout: string): ProcessRow[] {
 }
 
 const STAT_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.,]+)\s+(\S+)\s(.*)$/u;
-const ARGS_ROW = /^\s*(\d+)\s(.*)$/u;
+const RUNNING_ROW =
+	/^\s*(\d+)\s+(?:(\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4})(?:\s|$))?(.*)$/u;
 
 /**
- * Every row of the two runs (`PS_STAT_ARGUMENTS`, `PS_ARGS_ARGUMENTS`),
+ * Which process each pid is, read by what `ps` documents of the three
+ * columns, on macOS (`ps(1)`) as on Linux:
+ *
+ * - `pid`: a number, padded on the left.
+ * - `lstart`: `strftime`'s `%c`, which in the C locale (`psEnvironment`) is
+ *   `Tue Nov  3 09:12:02 2026`, the day padded with a space; the column is
+ *   padded on the right.
+ * - `args` (`command` is its other name): the rest of the line. It is one
+ *   line: a line break in it is printed as an escape or a `?`.
+ *
+ * The start is to the second, as `lstart` is
+ * (`started` in `../terminal/processTree.ts` says why that is enough).
+ */
+export function parseRunning(stdout: string): Map<number, RunningProcess> {
+	const running = new Map<number, RunningProcess>();
+	for (const line of stdout.split("\n")) {
+		const match = RUNNING_ROW.exec(line);
+		if (!match) continue;
+		const pid = Number(match[1]);
+		const started = match[2];
+		running.set(pid, {
+			pid,
+			...(started === undefined ? {} : { started }),
+			args: match[3]!.trim(),
+		});
+	}
+	return running;
+}
+
+/** What one `ps` came to. */
+export interface PsRun extends ProgramEnded {
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
+/**
+ * The process `pid` is, from what `ps` (`runningArguments`) came to; nothing
+ * when it is none's, which `ps` says by printing nothing and exiting with 1.
+ * Anything else it cannot read whole is refused: a process is ended on this
+ * reading, so one that is not known is never taken for the one confirmed.
+ */
+export function processRead(
+	pid: number,
+	ps: PsRun,
+): RunningProcess | undefined {
+	if (ps.code === 1 && ps.stdout.trim() === "" && ps.stderr.trim() === "")
+		return undefined;
+	const read = parseRunning(ps.stdout).get(pid);
+	if (ps.code === 0 && read?.started !== undefined && read.args !== "")
+		return read;
+	const [why, reason] =
+		ps.code !== 0 || ps.stderr.trim() !== ""
+			? psFailed(ps)
+			: [
+					"what ps printed is not a pid, a start time and a command line",
+					"ps の出力から開始時刻とコマンドラインがわかりませんでした",
+				];
+	throw new Refusal(
+		`process ${String(pid)} was left alone: which process it is now could not be read (${why}); try again, and if it stays so, end it with kill in a terminal`,
+		`プロセス ${String(pid)} が確認したものかどうか確かめられないため、終了しませんでした。${reason}。もう一度試し、それでも同じならターミナルから kill で終了してください。`,
+	);
+}
+
+/** Why `ps` gave no answer, in English and in Japanese. */
+function psFailed(ps: PsRun): readonly [string, string] {
+	const said = programSaid(ps.stderr);
+	const [ended, end] =
+		ps.signal === null
+			? [
+					`ps ended with ${String(ps.code)}`,
+					`ps が ${String(ps.code)} で終わりました`,
+				]
+			: [
+					`ps was stopped by ${ps.signal}`,
+					`ps が ${ps.signal} で止められました`,
+				];
+	return said === ""
+		? [ended, end]
+		: [`${ended}: ${said}`, `${end}（${said}）`];
+}
+
+/**
+ * Every row of the two runs (`PS_STAT_ARGUMENTS`, `PS_RUNNING_ARGUMENTS`),
  * joined by pid. A process the second run did not see — it started or ended
- * in between — has its executable as its command line.
+ * in between — has its executable as its command line, and no start.
  */
 export function parseProcessTables(
 	statOutput: string,
-	argsOutput: string,
+	runningOutput: string,
 ): ProcessRow[] {
-	const argsOf = new Map<number, string>();
-	for (const line of argsOutput.split("\n")) {
-		const match = ARGS_ROW.exec(line);
-		if (match) argsOf.set(Number(match[1]), match[2]!.trim());
-	}
+	const running = parseRunning(runningOutput);
 	const rows: ProcessRow[] = [];
 	for (const line of statOutput.split("\n")) {
 		const match = STAT_ROW.exec(line);
 		if (!match) continue;
 		const [, pid, ppid, rss, cpu, state, rest] = match;
 		const comm = rest!.trim();
-		const args = argsOf.get(Number(pid));
+		const { started, args } = running.get(Number(pid)) ?? {};
 		rows.push({
 			pid: Number(pid),
+			...(started === undefined ? {} : { started }),
 			ppid: Number(ppid),
 			rssKb: Number(rss),
 			cpuPercent: Number(cpu!.replace(",", ".")) || 0,
@@ -139,7 +276,7 @@ export function splitCommand(text: string): {
 		const comm = text.slice(0, at);
 		const args = text.slice(at + 1).trimStart();
 		const first = args.split(" ")[0] ?? "";
-		if (basename(first).replace(/^-/u, "").startsWith(basename(comm))) {
+		if (baseName(first).replace(/^-/u, "").startsWith(baseName(comm))) {
 			return { comm, args };
 		}
 	}
@@ -147,10 +284,6 @@ export function splitCommand(text: string): {
 	return at === undefined
 		? { comm: text, args: text }
 		: { comm: text.slice(0, at), args: text.slice(at + 1).trimStart() };
-}
-
-function basename(path: string): string {
-	return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** Interpreters whose script is the better name for what they run. */
@@ -190,10 +323,10 @@ function packageOf(path: string): string | undefined {
 	return undefined;
 }
 
-/** The executable's name: `comm`'s basename, or argv[0]'s where Linux cut it. */
+/** The executable's name: `comm`'s baseName, or argv[0]'s where Linux cut it. */
 function executableName(row: Pick<ProcessRow, "comm" | "args">): string {
-	const name = basename(row.comm).replace(/^-/u, "") || row.comm;
-	const first = basename(row.args.split(" ")[0] ?? "").replace(/^-/u, "");
+	const name = baseName(row.comm).replace(/^-/u, "") || row.comm;
+	const first = baseName(row.args.split(" ")[0] ?? "").replace(/^-/u, "");
 	// An executable named for its version (the Claude CLI installs itself as
 	// `versions/2.1.0`) is better called what it calls itself.
 	if (/^v?\d+(\.\d+)+$/u.test(name) && first !== "") return first;
@@ -233,15 +366,15 @@ export function processName(row: Pick<ProcessRow, "comm" | "args">): string {
 		.filter((one) => one.length > 0 && !one.startsWith("-"));
 	let at = 0;
 	// argv[0] when the command line did not start with the path: `node`.
-	const first = basename(words[0] ?? "");
+	const first = baseName(words[0] ?? "");
 	if (first === executable || INTERPRETERS.test(first)) at += 1;
-	if (RUNNERS.has(basename(words[at] ?? ""))) {
+	if (RUNNERS.has(baseName(words[at] ?? ""))) {
 		at += 1;
 		if (RUNNER_VERBS.has(words[at] ?? "")) at += 1;
 	}
 	const word = words[at];
 	if (word === undefined) return executable;
-	return word.startsWith("@") ? word : basename(word);
+	return word.startsWith("@") ? word : baseName(word);
 }
 
 /**

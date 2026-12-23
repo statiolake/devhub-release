@@ -11,19 +11,25 @@
  * a conversation made again is one attached again, its scroll lost.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LayoutChild } from "../../model/windowLayout";
+import type { PlacedChild } from "../../model/windowLayout";
+import {
+  browserPageFocused,
+  resetKeyboardForTests,
+  setBrowserPages,
+} from "./keyboard";
 import { Region } from "./Region";
 
 window.devhub = { raiseFailure: () => undefined } as never;
 
 afterEach(cleanup);
 
-const AGENTS: LayoutChild = {
+const AGENTS: PlacedChild = {
   identity: { kind: "agents" },
   rect: { x: 248, y: 38, width: 900, height: 700 },
   visible: true,
@@ -44,6 +50,44 @@ function regionOf(container: HTMLElement): HTMLElement {
 }
 
 describe("a region", () => {
+  it("of a browser's pane takes the document's focus for whichever tab's page the pane shows", () => {
+    const pane = (page: string): PlacedChild => ({
+      ...AGENTS,
+      identity: {
+        kind: "page",
+        workspaceId: aWorkspaceId("w1"),
+        of: "browser",
+        page,
+        pane: "p1",
+      },
+    });
+    setBrowserPages((workspaceId, tab) => ({
+      key: `${workspaceId}/${String(tab)}`,
+      shown: () => true,
+      focus: () => undefined,
+    }));
+    const drawn = (page: string) => (
+      <>
+        <input />
+        <Region child={pane(page)}>
+          <Held />
+        </Region>
+      </>
+    );
+    try {
+      const { rerender, container } = render(drawn("1"));
+      // The pane goes to another of its tabs: the region stays.
+      rerender(drawn("2"));
+      container.querySelector("input")!.focus();
+      // The person presses the page: the element they were in has the focus
+      // no more, so the next press that moves no keys leaves them the page's.
+      browserPageFocused({ workspaceId: "w1", tab: 2 });
+      expect(document.activeElement).toBe(regionOf(container));
+    } finally {
+      resetKeyboardForTests();
+    }
+  });
+
   it("is laid at the layout's rectangle, whatever the zoom", () => {
     for (const zoom of [undefined, 1, 1.25, 2]) {
       const { container, unmount } = render(

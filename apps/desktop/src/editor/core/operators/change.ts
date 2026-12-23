@@ -11,12 +11,13 @@
 
 import type { Placement } from "../context";
 import { defineOperator } from "../registry";
-import { isBlank } from "../text";
+import { indentOf } from "../text";
 import { storeDeleted } from "./delete";
 
 export const changeOperator = defineOperator({
   id: "change",
   keys: ["c"],
+  inserts: true,
   run(ctx, targets) {
     storeDeleted(ctx, targets);
     const placed = new Map<number, Placement[]>();
@@ -44,15 +45,8 @@ export const changeOperator = defineOperator({
       } else {
         // 'autoindent' (on, as Neovim's default; `O` carries the indent the
         // same way): the first line's leading blanks stay (`:help cc`).
-        // A charwise object over whole lines (`ci{`) keeps none.
         const first = ctx.buffer.getLineContent(target.startLine);
-        let indent = 0;
-        while (
-          !target.charwise &&
-          indent < first.length &&
-          isBlank(first[indent])
-        )
-          indent++;
+        const indent = indentOf(first).length;
         ctx.edit(
           {
             startLineNumber: target.startLine,

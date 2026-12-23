@@ -1,5 +1,5 @@
 /**
- * The Editor's pickers (`docs/editor-tasks.md` P1), drawn as the one
+ * The Editor's pickers, drawn as the one
  * picker (`shell/components/shell/Picker.tsx`): its field, its keys, its
  * rows, its ranking — the same control as every list in DevHub. What is
  * the Editor's here is only the edge:
@@ -19,36 +19,36 @@
  *   a result list (`pickers.ts`).
  */
 
+import { machineFile } from "../../../model/workspaceFile";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
+import { baseName } from "../../../model/pathNames";
+import { placeKeys } from "../personKeymap";
 import {
   marked,
   Picker,
-  type PickerItem as Row,
-} from "../../../shell/components/shell/Picker";
-import { bufferForPath } from "../../session/buffers";
-import type { EditorController } from "../controller";
-import { FileGlyph, SymbolGlyph } from "./icons";
-import { rowExcerpt } from "./grep";
-import {
-  itemKey,
-  itemText,
-  splitPath,
   type PickerItem,
-  type PickerSource,
-} from "./model";
+} from "../../../shell/components/shell/Picker";
+import { Failure, Waiting } from "../../../shell/components/shell/SurfaceState";
+import { bufferOfFile } from "../../session/buffers";
+import type { EditorController } from "../controller";
+import { fileRow, cutShortNote } from "./fileRow";
+import { SymbolGlyph } from "../icons";
+import { rowExcerpt } from "./grep";
+import { itemKey, type FoundItem, type PickerSource } from "./model";
 import {
   GREP_DEBOUNCE,
   type OpenPicker,
   type PickerPorts,
   type Pickers,
 } from "./pickers";
-import { Preview } from "./preview";
+import { ItemPreview, type PreviewSaid } from "./preview";
 
 /** What each picker asks, as the one picker's title. */
 const TITLE: Record<PickerSource, string> = {
@@ -62,6 +62,20 @@ const TITLE: Record<PickerSource, string> = {
 const PLACEHOLDER: Partial<Record<PickerSource, string>> = {
   grep: "パターン -- -g glob",
 };
+
+/** What each picker's source is answering with, while it does. */
+const WAITING: Record<PickerSource, string> = {
+  files: "ファイルの一覧を読み込み中…",
+  buffers: "バッファの一覧を読み込み中…",
+  grep: "ファイル内のテキストを検索中…",
+  symbols: "シンボルの一覧を読み込み中…",
+};
+
+/** What live grep looks in (`picker:scope`). */
+const SCOPES = [
+  { id: "tracked", label: ".gitignore の除外に従う" },
+  { id: "ignored", label: "除外中のファイルも" },
+] as const;
 
 const EMPTY: Record<
   PickerSource,
@@ -77,27 +91,13 @@ const EMPTY: Record<
 };
 
 /** A candidate as the one picker's row. */
-function rowOf(item: PickerItem): Row {
-  const id = itemKey(item);
+function rowOf(item: FoundItem): PickerItem {
   switch (item.kind) {
-    case "file": {
-      const [base, dir] = splitPath(item.path);
+    case "file":
+      return fileRow(item.path);
+    case "buffer":
       return {
-        id,
-        label: base,
-        ...(dir === "" ? {} : { description: dir }),
-        searchText: item.path,
-        glyph: <FileGlyph />,
-      };
-    }
-    case "buffer": {
-      const [base, dir] = splitPath(item.name);
-      return {
-        id,
-        label: base,
-        ...(dir === "" ? {} : { description: dir }),
-        searchText: itemText(item),
-        glyph: <FileGlyph />,
+        ...fileRow(item.name, item),
         ...(item.modified
           ? {
               accessory: () => (
@@ -108,33 +108,27 @@ function rowOf(item: PickerItem): Row {
             }
           : {}),
       };
-    }
     case "symbol": {
       const where = [item.symbolKind, item.container]
         .filter((one) => one !== undefined)
         .join(" · ");
       return {
-        id,
+        id: itemKey(item),
         label: item.name,
         ...(where === "" ? {} : { description: where }),
-        searchText: itemText(item),
+        searchText: item.name,
         glyph: <SymbolGlyph />,
         accessory: () => `:${String(item.line)}`,
       };
     }
     case "match": {
-      const [base, dir] = splitPath(item.path);
       const excerpt = rowExcerpt(item.text, item.column);
       const start = item.column - 1;
       const positions: number[] = [];
       for (let i = start; i < start + item.length; i++) positions.push(i);
       return {
-        id,
-        label: base,
-        ...(dir === "" ? {} : { description: dir }),
         // The search found it: nothing here matches it again (`ordered`).
-        searchText: item.path,
-        glyph: <FileGlyph />,
+        ...fileRow(item.path, item),
         accessory: () => `:${String(item.line)}`,
         detail: (
           <span className="devhub-picker-text">
@@ -153,8 +147,8 @@ function rowOf(item: PickerItem): Row {
 }
 
 /** The rows of a list of candidates, each made once (a listing can be 100,000). */
-const rows = new WeakMap<PickerItem, Row>();
-function rowsOf(items: readonly PickerItem[]): readonly Row[] {
+const rows = new WeakMap<FoundItem, PickerItem>();
+function rowsOf(items: readonly FoundItem[]): readonly PickerItem[] {
   return items.map((item) => {
     let made = rows.get(item);
     if (made === undefined) {
@@ -166,8 +160,11 @@ function rowsOf(items: readonly PickerItem[]): readonly Row[] {
 }
 
 /** The rows of the last list, kept so a list that grew stays the list it grew from. */
-function useRows(items: readonly PickerItem[]): readonly Row[] {
-  const kept = useRef<{ items: readonly PickerItem[]; rows: readonly Row[] }>({
+function useRows(items: readonly FoundItem[]): readonly PickerItem[] {
+  const kept = useRef<{
+    items: readonly FoundItem[];
+    rows: readonly PickerItem[];
+  }>({
     items: [],
     rows: [],
   });
@@ -247,19 +244,24 @@ function PickerPanel({
     [pickers],
   );
   const onActiveChange = useCallback(
-    (row: Row | undefined) => {
+    (row: PickerItem | undefined) => {
       pickers.activeChanged(row?.id);
     },
     [pickers],
   );
   const lineEnv = useMemo(() => controller.cmdlineEnv(), [controller]);
 
-  const note =
-    status.error !== undefined ? (
-      <span className="picker-note-failure">{status.error}</span>
-    ) : status.warning !== undefined ? (
-      status.warning
-    ) : undefined;
+  const more = placeKeys("picker", "scope");
+  const nothing =
+    grep && !state.ignored
+      ? `結果なし。除外中のファイルは検索していません${more === undefined ? "" : `（${more} で検索）`}`
+      : empty.noMatch;
+
+  const note = cutShortNote(
+    status,
+    grep ? "一致" : "ファイル",
+    state.items.length,
+  );
 
   return (
     <div ref={panel} className="devhub-picker">
@@ -273,15 +275,13 @@ function PickerPanel({
         {...(state.active === undefined ? {} : { initialActive: state.active })}
         items={items}
         ordered={grep}
-        busy={status.loading}
+        waiting={status.loading ? WAITING[state.source] : undefined}
         capped={status.capped}
         // A grep with nothing typed has searched nothing: no news to give.
         {...(grep && state.query.trim() === "" && !status.loading
           ? {}
           : {
-              ...(empty.noMatch === undefined
-                ? {}
-                : { emptyNoMatch: empty.noMatch }),
+              ...(nothing === undefined ? {} : { emptyNoMatch: nothing }),
               ...(empty.noItems === undefined
                 ? {}
                 : { emptyNoItems: empty.noItems }),
@@ -295,6 +295,18 @@ function PickerPanel({
         onCancel={(query) => {
           pickers.close(query);
         }}
+        {...(grep
+          ? {
+              scope: {
+                name: "検索するファイル",
+                options: SCOPES,
+                chosen: state.ignored ? "ignored" : "tracked",
+                onChoose: (id: string) => {
+                  pickers.setIgnored(id === "ignored");
+                },
+              },
+            }
+          : {})}
         onSend={(query) => {
           pickers.send(query);
         }}
@@ -327,18 +339,24 @@ function PreviewPane({
   readonly ports: PickerPorts;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const note = useRef<HTMLParagraphElement>(null);
+  const [said, setSaid] = useState<PreviewSaid>();
 
   useEffect(() => {
-    if (!host.current || !note.current) return;
-    const made = new Preview(host.current, note.current, {
-      loadedModel: (path) => {
-        const buffer = bufferForPath(controller.session, path);
-        return buffer === undefined ? undefined : controller.modelOf(buffer);
+    if (!host.current) return;
+    const made = new ItemPreview(
+      host.current,
+      {
+        loaded: (path) => {
+          const buffer = bufferOfFile(controller.session, machineFile(path));
+          return buffer === undefined
+            ? Promise.resolve(undefined)
+            : controller.whenShown(buffer);
+        },
+        readFile: (path, atMost) => ports.readFile(path, atMost),
+        font: controller.windows.font,
       },
-      readFile: (path, atMost) => ports.readFile(path, atMost),
-      font: controller.editorFont,
-    });
+      setSaid,
+    );
     made.show(pickers.previewTarget());
     const off = pickers.subscribe(() => {
       made.show(pickers.previewTarget());
@@ -352,7 +370,51 @@ function PreviewPane({
   return (
     <div className="devhub-picker-preview">
       <div ref={host} className="devhub-picker-preview-editor" />
-      <p ref={note} className="devhub-picker-note" hidden />
+      {said === undefined ? null : (
+        <PreviewInstead said={said} pickers={pickers} />
+      )}
     </div>
   );
+}
+
+/** What the preview says in the text's place. */
+function PreviewInstead({
+  said,
+  pickers,
+}: {
+  readonly said: PreviewSaid;
+  readonly pickers: Pickers;
+}) {
+  switch (said.kind) {
+    case "reading":
+      return (
+        <Waiting
+          key={said.path}
+          label={`${baseName(said.path)} を読み込み中…`}
+        />
+      );
+    case "note":
+      return <p className="devhub-picker-note">{said.text}</p>;
+    case "unopened": {
+      const { summary, detail, again } = said.file;
+      return (
+        <Failure
+          summary={summary}
+          detail={detail}
+          actions={
+            again && {
+              quiet: {
+                label: again.label,
+                run: () => {
+                  again.run();
+                  // The query keeps the keys.
+                  pickers.focusQuery();
+                },
+              },
+            }
+          }
+        />
+      );
+    }
+  }
 }

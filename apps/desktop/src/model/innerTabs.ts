@@ -7,6 +7,7 @@
  * first, in their order; every other container is a **group**: a chip and
  * its tabs, in the order the containers were first opened.
  */
+import { GROUP_COLOURS } from "./themes/meaningColours.js";
 
 /** A tab is never narrower than this; under it, something leaves the row. */
 export const INNER_TAB_MIN = 64;
@@ -14,8 +15,8 @@ export const INNER_TAB_MIN = 64;
 export const INNER_TAB_GAP = 2;
 /** Before a group's chip. */
 export const INNER_GROUP_MARGIN = 6;
-/** How many group colours there are (`--group-1` to `--group-6`). */
-export const GROUP_COLOURS = 6;
+/** How many group colours there are (`--group-1` and on). */
+export const GROUP_COLOUR_COUNT = GROUP_COLOURS.length;
 
 /** One run of a row: the kept session's tabs (`key` absent) or a group. */
 export interface InnerRun<Tab> {
@@ -51,7 +52,7 @@ export function innerRuns<Tab>(
 }
 
 /**
- * Each open group's colour (1 to `GROUP_COLOURS`). A group keeps the colour
+ * Each open group's colour (1 to `GROUP_COLOUR_COUNT`). A group keeps the colour
  * it has while it is open; a new one takes the lowest colour no open group
  * has, and past six the least used.
  */
@@ -66,10 +67,10 @@ export function groupColours(
   }
   for (const key of open) {
     if (next.has(key)) continue;
-    const used = new Array<number>(GROUP_COLOURS + 1).fill(0);
+    const used = new Array<number>(GROUP_COLOUR_COUNT + 1).fill(0);
     for (const colour of next.values()) used[colour] = (used[colour] ?? 0) + 1;
     let best = 1;
-    for (let colour = 2; colour <= GROUP_COLOURS; colour += 1)
+    for (let colour = 2; colour <= GROUP_COLOUR_COUNT; colour += 1)
       if ((used[colour] ?? 0) < (used[best] ?? 0)) best = colour;
     next.set(key, best);
   }

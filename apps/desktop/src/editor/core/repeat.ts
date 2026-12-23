@@ -12,8 +12,14 @@
 import type { Command } from "./parser";
 import type { Key } from "./types";
 
-/** One thing done in insert mode: a key, or the text an IME committed. */
-export type InsertLogItem = { readonly key: Key } | { readonly commit: string };
+/**
+ * One thing done in insert mode: a key, or the text an IME committed.
+ * `typed` is the text a key put in that it does not say (`<C-r>a`): `".` has
+ * it, and `.` does the key again.
+ */
+export type InsertLogItem =
+  | { readonly key: Key; readonly typed?: string }
+  | { readonly commit: string };
 
 export interface ChangeRecord {
   readonly command: Command;
@@ -28,13 +34,14 @@ export function withCount(command: Command, count: number): Command {
 
 /**
  * The text an insert typed (`".`): its characters and commits, `<CR>` as a
- * line break, `<BS>` taking back what it typed last. Keys with other
- * meanings (`<C-w>`, `<C-r>a`) leave it as it is.
+ * line break, `<BS>` taking back what it typed last, and what a key put in
+ * (`typed`: `<C-r>a`). Keys with other meanings (`<C-w>`) leave it as it is.
  */
 export function insertedText(log: readonly InsertLogItem[]): string {
   let text = "";
   for (const item of log) {
     if ("commit" in item) text += item.commit;
+    else if (item.typed !== undefined) text += item.typed;
     else if (item.key === "<CR>") text += "\n";
     else if (item.key === "<Tab>") text += "\t";
     else if (item.key === "<BS>") text = [...text].slice(0, -1).join("");

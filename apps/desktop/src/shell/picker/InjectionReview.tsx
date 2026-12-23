@@ -6,8 +6,8 @@
  * chain. Two waits run at once — a person reading a rendered template, and a
  * CLI drawing its first prompt — and neither is made to queue behind the other.
  * Whichever finishes second is the one the send waits on: confirming does not
- * type anything, it only removes the queue's reason for refusing
- * (`main/agent/injection.ts`).
+ * send anything, it only lets the words go when their turn comes
+ * (`main/agent/conversation/heldRecord.ts`).
  *
  * Escape cancels the message and nothing else. The agent stays running, because
  * it was started for a reason and reading its first instruction and deciding
@@ -21,9 +21,12 @@
  * dialog up with the message as typed.
  */
 
+import { agentById } from "../../model/snapshotReading";
 import { useCallback } from "react";
 import { Dialog } from "../components/shell/Dialog";
-import { agentAtPrompt } from "../../model/domain";
+import { unfilledIn, variablesSaid } from "../../model/agentActions";
+import { agentAtPrompt } from "../../model/agentStatus";
+import { beingClosed } from "../../model/close";
 import { usePicker } from "./PickerContext";
 
 export interface InjectionReviewProps {
@@ -51,11 +54,8 @@ export function InjectionReview({
    * gone", and reading them as one thing would put a failure on screen for
    * every message DevHub ever queues.
    */
-  const agents =
-    state.status === "ready"
-      ? state.snapshot.workspaces.flatMap((workspace) => workspace.agents)
-      : undefined;
-  const agent = agents?.find((candidate) => candidate.id === agentId);
+  const snapshot = state.status === "ready" ? state.snapshot : undefined;
+  const agent = snapshot && agentById(snapshot, agentId);
 
   /**
    * The agent this message was for is not there to receive it.
@@ -66,12 +66,14 @@ export function InjectionReview({
    * stays, says what happened, and offers only the way out.
    */
   const gone =
-    agents !== undefined &&
-    (agent === undefined || agent.controlState.kind !== "running")
+    snapshot !== undefined && (agent === undefined || beingClosed(agent))
       ? agent === undefined
-        ? "そのエージェントは終了したため、このメッセージは送信できません。"
+        ? "そのエージェントは閉じられたため、このメッセージは送信できません。"
         : "そのエージェントはもう実行されていないため、このメッセージは送信できません。"
       : undefined;
+
+  /** The variables with no value, which are in the message as written. */
+  const unfilled = unfilledIn(text);
 
   /**
    * Closing is cancelling, wherever the close came from.
@@ -91,7 +93,7 @@ export function InjectionReview({
       question={
         agent === undefined
           ? "送信前にプロンプトを確認"
-          : `${agent.displayName} に送信する前にプロンプトを確認`
+          : `${agent.name} に送信する前にプロンプトを確認`
       }
       field={{
         label: "送信するメッセージ",
@@ -103,11 +105,16 @@ export function InjectionReview({
       // starting behind it, so "waiting for the agent" is news rather than
       // an excuse. Once it cannot go, or did not, the dialog says that in
       // this line's place: one line either way.
-      note={
-        agent !== undefined && agentAtPrompt(agent.status)
+      // Before it, what of the message has no value: the reason to look.
+      note={`${
+        unfilled.length === 0
+          ? ""
+          : `${variablesSaid(unfilled)} に入る値がありません。`
+      }${
+        agent !== undefined && agentAtPrompt(agent.drawn.status)
           ? "エージェントは準備完了です。確認するとすぐに送信します。"
           : "確認後、エージェントのプロンプトが空いたら送信します。"
-      }
+      }`}
       {...(gone === undefined ? {} : { problem: gone })}
       answers={{
         default: {

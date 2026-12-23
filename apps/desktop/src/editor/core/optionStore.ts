@@ -7,6 +7,12 @@
  * run's value over the file's (main's layers, given to every page:
  * `setLayers`), then the declared default.
  *
+ * What is set for this run is main's: `set` at the global or the language
+ * scope asks main (`SettingsOwner.setRun`) and keeps what was asked over
+ * main's layers only while it is on its way, so it is in effect at once. It
+ * goes once the layers that have it have come, or with main's refusal,
+ * which is said.
+ *
  * - A buffer's indent settings (`backing`: `editor.tab_width` …) live in
  *   the `TextBuffer`'s own options too: each buffer the store is told of
  *   (`attach`) is given the value in effect, again whenever a layer under
@@ -21,28 +27,58 @@
  *   Editor's own: main tells them with the layers.
  */
 
+import type { GlobalLayers, LocalValues } from "../../model/settingLayers";
 import type { TextBuffer } from "./buffer";
 import type { OptionValue } from "./context";
 import type { AnyOptionEntry, Registry } from "./registry";
 import type { BufferId } from "./types";
-import { checkValue } from "../../model/schema";
+import { failureText } from "../../model/failure";
+import { Refusal } from "../../model/refusal";
 import { settingFile, type SettingSource } from "../../model/settingCommands";
-import type {
-  FileValues,
-  SettingDeclaration,
-  SettingScope,
+import {
+  heldAt,
+  settingRefusal,
+  type LayerValues,
+  type SettingDeclaration,
+  type SettingScope,
 } from "../../model/settingLayers";
 
-/** The two layers main keeps, each global and per language: the file's values and the run-time ones. */
-export interface GlobalLayers {
-  readonly file: FileValues;
-  readonly run: FileValues;
-  /** The extensions' settings, declared as DevHub's are (absent: as they were). */
-  readonly declarations?: readonly SettingDeclaration[];
+/** Main, whose the global layers of the settings are, as a page's store asks it. */
+export interface SettingsOwner {
+  /**
+   * Set a value for this run (`undefined`: drop it), global or (`language`)
+   * that language's, for every page: the layers' `runRevision` that has it;
+   * rejects with why not.
+   */
+  setRun(
+    name: string,
+    value: OptionValue | undefined,
+    language?: string,
+  ): Promise<number>;
+  /** Write a value to the setting's file, as the Settings window does. */
+  persist(
+    name: string,
+    value: OptionValue | undefined,
+    language?: string,
+  ): Promise<void>;
+  /**
+   * What `setRun` was asked has been answered, so the values in effect may
+   * be others than were shown; `refused`: it was taken back, and why.
+   */
+  answered(refused?: string): void;
+}
+
+/** A value for this run on its way to main. */
+interface Asked {
+  readonly name: string;
+  readonly value: OptionValue | undefined;
+  readonly language: string | undefined;
+  /** The `runRevision` that has it, once main has said yes. */
+  revision?: number;
 }
 
 /** A value in effect, where it comes from, and the language it was looked up by. */
-export interface Resolved {
+export interface ResolvedOption {
   readonly value: OptionValue;
   readonly source: SettingSource;
   /** The buffer's language, for a language source. */
@@ -50,32 +86,22 @@ export interface Resolved {
 }
 
 /** A setting as the store reads it: an option entry, or an extension's declaration. */
-export interface Setting {
-  readonly name: string;
-  readonly default: OptionValue;
-  readonly schema: AnyOptionEntry["schema"];
-  readonly scopes: readonly SettingScope[];
-  readonly description: string;
-  readonly info?: AnyOptionEntry["info"];
-  readonly backing?: AnyOptionEntry["backing"];
-  readonly validate?: AnyOptionEntry["validate"];
-}
+export type StoreSetting = SettingDeclaration &
+  Partial<Pick<AnyOptionEntry, "info" | "backing">>;
 
-/** Values by setting key, and per language. */
-interface Layer {
-  readonly global: Map<string, OptionValue>;
-  readonly languages: Map<string, Map<string, OptionValue>>;
-}
-
-const newLayer = (): Layer => ({ global: new Map(), languages: new Map() });
+const NOTHING: LayerValues = { global: {}, languages: {} };
 
 export class OptionStore {
-  private readonly file = newLayer();
-  private readonly run = newLayer();
+  /** Main's layers as last told, without what the page's settings refuse. */
+  private file = NOTHING;
+  private run = NOTHING;
+  private runRevision = 0;
+  /** Set here for this run and not in main's layers yet, oldest first. */
+  private asked: readonly Asked[] = [];
   private readonly perBuffer = new Map<BufferId, Map<string, OptionValue>>();
   private readonly perWindow = new Map<number, Map<string, OptionValue>>();
   /** The extensions' settings (`declare`), by key. */
-  private readonly declared = new Map<string, Setting>();
+  private readonly declared = new Map<string, StoreSetting>();
   /** Buffer and window values kept for a setting not declared yet (an extension's, before main told it). */
   private pending: LocalValues | undefined;
   /** The buffers whose own indent options follow the layers (`attach`). */
@@ -90,26 +116,29 @@ export class OptionStore {
   /** What the page binds a setting to (`bind`). */
   private readonly bound = new Map<string, OptionBinding>();
 
-  constructor(private readonly registry: Registry) {}
+  constructor(
+    private readonly registry: Registry,
+    private readonly owner?: SettingsOwner,
+  ) {}
 
   /** A setting by key: DevHub's option entry, or an extension's declaration. */
-  find(name: string): Setting | undefined {
+  find(name: string): StoreSetting | undefined {
     return this.registry.option(name) ?? this.declared.get(name);
   }
 
-  /** Every setting: DevHub's in definition order, then the extensions'. */
-  list(): readonly Setting[] {
+  /** Every setting: DevHub's in the order they are declared, then the extensions'. */
+  list(): readonly StoreSetting[] {
     return [...this.registry.options(), ...this.declared.values()];
   }
 
-  private entry(name: string): Setting {
+  private entry(name: string): StoreSetting {
     const entry = this.find(name);
     if (!entry) throw new Error(`options: no setting ${JSON.stringify(name)}`);
     return entry;
   }
 
   private local(
-    entry: Setting,
+    entry: StoreSetting,
     scope: "buffer" | "window",
     buffer: TextBuffer,
     window: number,
@@ -127,35 +156,36 @@ export class OptionStore {
   }
 
   /** The value in effect and where it comes from. */
-  resolve(name: string, buffer: TextBuffer, window = 0): Resolved {
+  resolve(name: string, buffer: TextBuffer, window = 0): ResolvedOption {
     const entry = this.entry(name);
-    const bound = this.bound.get(entry.name);
+    const bound = this.bound.get(entry.key);
     if (bound) return { value: bound.get(buffer), source: "buffer" };
     if (entry.info) {
       const info = entry.info as (b: TextBuffer) => OptionValue;
       return {
-        value: this.provided.get(entry.name)?.(buffer) ?? info(buffer),
+        value: this.provided.get(entry.key)?.(buffer) ?? info(buffer),
         source: "buffer",
       };
     }
     for (const scope of ["buffer", "window"] as const) {
-      const value = this.local(entry, scope, buffer, window)?.get(entry.name);
+      const value = this.local(entry, scope, buffer, window)?.get(entry.key);
       if (value !== undefined) return { value, source: scope };
     }
     if (entry.scopes.includes("language")) {
       const language = this.languageOf(buffer);
-      const run = this.run.languages.get(language)?.get(entry.name);
-      if (run !== undefined)
-        return { value: run, source: "language-run", language };
-      const file = this.file.languages.get(language)?.get(entry.name);
-      if (file !== undefined)
-        return { value: file, source: "language-file", language };
+      const held = this.held(entry.key, language);
+      if (held !== undefined)
+        return { value: held.value, source: `language-${held.from}`, language };
     }
     return this.globalValue(entry);
   }
 
   /** `resolve` in an attached buffer, by its id; `undefined` when none is attached. */
-  resolveIn(name: string, id: BufferId, window = 0): Resolved | undefined {
+  resolveIn(
+    name: string,
+    id: BufferId,
+    window = 0,
+  ): ResolvedOption | undefined {
     const buffer = this.buffers.get(id);
     return buffer === undefined
       ? undefined
@@ -175,15 +205,24 @@ export class OptionStore {
   }
 
   /** The extensions' settings (`declare`). */
-  extensionSettings(): readonly Setting[] {
+  extensionSettings(): readonly StoreSetting[] {
     return [...this.declared.values()];
   }
 
-  private globalValue(entry: Setting): Resolved {
-    const run = this.run.global.get(entry.name);
-    if (run !== undefined) return { value: run, source: "run" };
-    const file = this.file.global.get(entry.name);
-    if (file !== undefined) return { value: file, source: "file" };
+  /** The value at a scope main keeps, by what is on its way there and its layers. */
+  private held(name: string, language?: string): ReturnType<typeof heldAt> {
+    const asked = this.asked
+      .filter((one) => one.name === name && one.language === language)
+      .at(-1);
+    if (asked?.value !== undefined) return { value: asked.value, from: "run" };
+    const { file } = this;
+    const run = asked === undefined ? this.run : NOTHING;
+    return heldAt({ run, file }, name, language);
+  }
+
+  private globalValue(entry: StoreSetting): ResolvedOption {
+    const held = this.held(entry.key);
+    if (held !== undefined) return { value: held.value, source: held.from };
     return { value: entry.default, source: "default" };
   }
 
@@ -198,9 +237,9 @@ export class OptionStore {
     if (
       entry.scopes.some((s) => s !== "global") ||
       entry.info !== undefined ||
-      this.bound.has(entry.name)
+      this.bound.has(entry.key)
     )
-      throw new Error(`options: ${entry.name} is not global only`);
+      throw new Error(`options: ${entry.key} is not global only`);
     return this.globalValue(entry).value;
   }
 
@@ -217,32 +256,80 @@ export class OptionStore {
     if (layers.declarations !== undefined) this.declare(layers.declarations);
     // Said as the file or the command that set it (`settings.toml`,
     // `:setglobal`; a language's with it: `settings.toml (go)`).
-    const fill = (into: Layer, values: FileValues, file: boolean) => {
-      into.global.clear();
-      into.languages.clear();
-      for (const [name, value] of Object.entries(values.global)) {
-        const why = this.refusal(name, value, "global");
-        const where = file ? settingFile(name) : ":setglobal";
-        if (why !== undefined) refused.push(`${where}: ${why}`);
-        else into.global.set(name, value);
-      }
-      for (const [language, byKey] of Object.entries(values.languages))
-        for (const [name, value] of Object.entries(byKey)) {
-          const why = this.refusal(name, value, "language");
-          const where = file
-            ? `${settingFile(name)} (${language})`
-            : `:setlanguage (${language})`;
-          if (why !== undefined) refused.push(`${where}: ${why}`);
-          else this.mapOf(into.languages, language).set(name, value);
-        }
+    const taken = (values: LayerValues, file: boolean): LayerValues => {
+      const accepted = (
+        byKey: Readonly<Record<string, OptionValue>>,
+        scope: SettingScope,
+        where: (name: string) => string,
+      ) =>
+        Object.fromEntries(
+          Object.entries(byKey).filter(([name, value]) => {
+            const why = this.refusal(name, value, scope);
+            if (why !== undefined) refused.push(`${where(name)}: ${why}`);
+            return why === undefined;
+          }),
+        );
+      return {
+        global: accepted(values.global, "global", (name) =>
+          file ? settingFile(name) : ":setglobal",
+        ),
+        languages: Object.fromEntries(
+          Object.entries(values.languages).map(([language, byKey]) => [
+            language,
+            accepted(byKey, "language", (name) =>
+              file
+                ? `${settingFile(name)} (${language})`
+                : `:setlanguage (${language})`,
+            ),
+          ]),
+        ),
+      };
     };
-    fill(this.file, layers.file, true);
-    fill(this.run, layers.run, false);
+    this.file = taken(layers.file, true);
+    this.run = taken(layers.run, false);
+    this.runRevision = layers.runRevision;
+    this.dropArrived();
     const pending = this.pending;
     this.pending = undefined;
     if (pending !== undefined) refused.push(...this.restoreLocals(pending));
     for (const buffer of this.buffers.values()) this.sync(buffer);
     return refused;
+  }
+
+  /** What was on its way and is in main's layers by now is theirs. */
+  private dropArrived(): void {
+    this.asked = this.asked.filter(
+      ({ revision }) => revision === undefined || revision > this.runRevision,
+    );
+  }
+
+  /**
+   * Ask main for a value of this run, in effect here from now. Main's answer
+   * and its layers come in either order.
+   */
+  private ask(
+    owner: SettingsOwner,
+    name: string,
+    value: OptionValue | undefined,
+    language: string | undefined,
+  ): void {
+    const asked: Asked = { name, value, language };
+    this.asked = [...this.asked, asked];
+    const settled = (refused?: string) => {
+      for (const buffer of this.buffers.values()) this.sync(buffer, true);
+      owner.answered(refused);
+    };
+    owner.setRun(name, value, language).then(
+      (revision) => {
+        asked.revision = revision;
+        this.dropArrived();
+        settled();
+      },
+      (failure: unknown) => {
+        this.asked = this.asked.filter((one) => one !== asked);
+        settled(failureText(failure));
+      },
+    );
   }
 
   /**
@@ -257,13 +344,7 @@ export class OptionStore {
     for (const one of declarations) {
       if (this.registry.option(one.key))
         throw new Error(`options: ${one.key} is DevHub's own setting`);
-      this.declared.set(one.key, {
-        name: one.key,
-        default: one.default,
-        schema: one.schema,
-        scopes: one.scopes,
-        description: one.description,
-      });
+      this.declared.set(one.key, one);
     }
   }
 
@@ -274,15 +355,9 @@ export class OptionStore {
     scope: SettingScope,
   ): string | undefined {
     const entry = this.find(name);
-    if (!entry) return `${name} という設定はありません`;
-    if (!entry.scopes.includes(scope))
-      return scopeRefusal(name, scope, entry.scopes);
-    if (entry.info) return readOnly(entry.name);
-    const checked = checkValue(entry.schema, value);
-    if ("error" in checked) return `${name}: ${checked.error}`;
-    return (
-      entry.validate as ((v: OptionValue) => string | undefined) | undefined
-    )?.(value as OptionValue);
+    if (entry?.info && value !== undefined && entry.scopes.includes(scope))
+      return readOnly(entry.key);
+    return settingRefusal(name, entry, value, scope);
   }
 
   /**
@@ -317,7 +392,7 @@ export class OptionStore {
     const indent: Record<string, OptionValue> = {};
     for (const entry of this.registry.options())
       if (entry.backing)
-        indent[entry.backing] = this.resolve(entry.name, buffer).value;
+        indent[entry.backing] = this.resolve(entry.key, buffer).value;
     const last = this.synced.get(buffer.id);
     this.synced.set(buffer.id, indent);
     const given = changed
@@ -335,7 +410,7 @@ export class OptionStore {
     name: string,
     value: (buffer: TextBuffer) => OptionValue | undefined,
   ): void {
-    this.provided.set(this.entry(name).name, value);
+    this.provided.set(this.entry(name).key, value);
   }
 
   /**
@@ -351,9 +426,9 @@ export class OptionStore {
       entry.info ||
       entry.backing
     ) {
-      throw new Error(`options: ${entry.name} cannot be bound`);
+      throw new Error(`options: ${entry.key} cannot be bound`);
     }
-    this.bound.set(entry.name, binding);
+    this.bound.set(entry.key, binding);
   }
 
   /** A new window's values are those of the window it was split from (Vim). */
@@ -369,10 +444,9 @@ export class OptionStore {
 
   /**
    * Set a setting at a scope it admits, or drop the value there
-   * (`undefined`): why not, or `undefined` once done. The global and the
-   * language scope here are the run-time layer (the page's copy of
-   * main's: main is told by the caller, `:setglobal`, `:setlanguage`); the
-   * language is the buffer's.
+   * (`undefined`): why not, or `undefined` once done. A value at the global
+   * or the language scope is this run's, which main is asked for (`ask`);
+   * the language is the buffer's.
    */
   set(
     name: string,
@@ -382,13 +456,9 @@ export class OptionStore {
     window = 0,
   ): string | undefined {
     const entry = this.entry(name);
-    if (value !== undefined) {
-      const why = this.refusal(name, value, scope);
-      if (why !== undefined) return why;
-    } else if (!entry.scopes.includes(scope)) {
-      return scopeRefusal(name, scope, entry.scopes);
-    }
-    const bound = this.bound.get(entry.name);
+    const why = this.refusal(name, value, scope);
+    if (why !== undefined) return why;
+    const bound = this.bound.get(entry.key);
     if (bound) {
       if (value === undefined)
         return `${name} はバッファ自身の値のため、外せる値はありません`;
@@ -397,23 +467,46 @@ export class OptionStore {
       if (why === undefined) this.sync(buffer, true);
       return why;
     }
-    const values =
-      scope === "buffer"
-        ? this.mapOf(this.perBuffer, buffer.id)
-        : scope === "window"
-          ? this.mapOf(this.perWindow, window)
-          : scope === "language"
-            ? this.mapOf(this.run.languages, this.languageOf(buffer))
-            : this.run.global;
-    if (value === undefined) values.delete(entry.name);
-    else values.set(entry.name, value);
+    if (scope === "buffer" || scope === "window") {
+      const values =
+        scope === "buffer"
+          ? this.mapOf(this.perBuffer, buffer.id)
+          : this.mapOf(this.perWindow, window);
+      if (value === undefined) values.delete(entry.key);
+      else values.set(entry.key, value);
+    } else {
+      if (this.owner === undefined) return NO_OWNER;
+      const language =
+        scope === "language" ? this.languageOf(buffer) : undefined;
+      this.ask(this.owner, entry.key, value, language);
+    }
     // A buffer's language is what its language values are looked up by.
-    if (entry.backing || entry.name === "editor.language") {
+    if (entry.backing || entry.key === "editor.language") {
       const changed = !entry.backing;
       if (scope === "buffer") this.sync(buffer, changed);
       else for (const one of this.buffers.values()) this.sync(one, changed);
     }
     return undefined;
+  }
+
+  /** Write a value to its setting's file (`--persist`), the global one or the buffer's language's; rejects with why not. */
+  persist(
+    name: string,
+    value: OptionValue | undefined,
+    scope: "global" | "language",
+    buffer: TextBuffer,
+  ): Promise<void> {
+    if (this.owner === undefined)
+      return Promise.reject(
+        new Refusal("ここには設定ファイルがないため、書き込めません"),
+      );
+    const why = this.refusal(name, value, scope);
+    if (why !== undefined) return Promise.reject(new Refusal(why));
+    return this.owner.persist(
+      name,
+      value,
+      scope === "language" ? this.languageOf(buffer) : undefined,
+    );
   }
 
   private mapOf<K>(
@@ -477,18 +570,6 @@ export class OptionStore {
   }
 }
 
-/** A buffer's and a window's own values, by id (`OptionStore.locals`). */
-export interface LocalValues {
-  readonly buffers: readonly {
-    readonly id: number;
-    readonly values: Readonly<Record<string, OptionValue>>;
-  }[];
-  readonly windows: readonly {
-    readonly id: number;
-    readonly values: Readonly<Record<string, OptionValue>>;
-  }[];
-}
-
 /** What a bound setting is read from and set through (`OptionStore.bind`). */
 export interface OptionBinding {
   get(buffer: TextBuffer): OptionValue;
@@ -501,11 +582,6 @@ function readOnly(name: string): string {
   return `${name} はファイルから読んだままの値で、表示するだけです。設定はできません`;
 }
 
-/** A setting asked for at a scope it does not admit (`buffer`, `global`, …: the scopes' names). */
-export function scopeRefusal(
-  name: string,
-  scope: string,
-  scopes: readonly string[],
-): string {
-  return `${name} は ${scope} の範囲に値を持ちません（持てる範囲: ${scopes.join(", ")}）`;
-}
+/** Why a store with no main behind it (a sheet's command line) sets nothing for the whole run. */
+const NO_OWNER =
+  "ここでは全体や言語ごとの設定を変えられません。エディタのウインドウで :setglobal か :setlanguage を実行してください";

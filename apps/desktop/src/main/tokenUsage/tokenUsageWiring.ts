@@ -9,33 +9,38 @@
  * - **Who**: each reading first writes down the session every Agent runs now
  *   (asked of its CLI no more often than `SESSION_EVERY_MS` per Agent), so
  *   the tokens are its after it is gone.
- * - **The index**: `token-usage.json` in DevHub's user data folder, replaced
- *   whole by a rename.
+ * - **The index**: `token-usage.json` in DevHub's user data folder, written
+ *   off main's thread (`storage/coalescedFile.ts`).
  */
 
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { ConfiguredAgentProfile } from "../../model/config.js";
-import { agentProfileId } from "../../model/domain.js";
-import type { ApiBilled, SessionOwner } from "../../model/tokenReport.js";
+import { isThisMachine, type MachineId } from "../../model/machineId.js";
+import { failureText } from "../../model/failure.js";
+import { type SessionId, agentProfileId } from "../../model/ids.js";
+import { join } from "node:path";
+import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
+import type { SessionOwner } from "../../model/tokenReport.js";
 import type { TokenCli } from "../../model/tokenTranscripts.js";
 import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
-import {
-	claudeConfigDirectory,
-	codexHome,
-	type SessionProfile,
-} from "../agent/conversation/resume.js";
+import { claudeConfigDirectory } from "../agent/conversation/claude/sessions.js";
+import { codexHome } from "../agent/conversation/codex/sessions.js";
+import type { SessionProfile } from "../agent/conversation/sessionReading.js";
 import type { Runtime } from "../runtime/runtime.js";
 import {
 	runtimeTranscriptMachine,
 	type TranscriptMachine,
 } from "./transcriptMachine.js";
 import {
+	sourceKey,
 	TokenUsageService,
 	type TokenReportContext,
+	type LostSource,
 	type TokenSource,
 } from "./tokenUsageService.js";
-import { readJsonFileAsync } from "../storage/jsonFile.js";
+import type { FileSaid } from "../storage/fileSaid.js";
+import { CoalescedFile } from "../storage/coalescedFile.js";
+import { readJsonFileAsync, refuseNewer } from "../storage/jsonFile.js";
+import { TOKEN_INDEX_VERSION } from "../../model/tokenIndex.js";
+import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
 /** A running Agent's session is asked of its CLI again after this long. */
 export const SESSION_EVERY_MS = 30_000;
@@ -44,7 +49,7 @@ export interface TokenUsagePorts {
 	readonly userDataPath: string;
 	profiles(): readonly ConfiguredAgentProfile[];
 	/** This Mac, and every SSH host a Workspace is open on. */
-	machines(): readonly { readonly id: string; readonly runtime: Runtime }[];
+	machines(): readonly { readonly id: MachineId; readonly runtime: Runtime }[];
 	/** Every Claude and Codex Agent open now, and who it is. */
 	agents(): readonly {
 		readonly id: string;
@@ -52,8 +57,10 @@ export interface TokenUsagePorts {
 		readonly owner: SessionOwner;
 	}[];
 	/** The CLI session an Agent runs, as its CLI says; undefined: not yet. */
-	sessionOf(agentId: string): Promise<string | undefined>;
+	sessionOf(agentId: string): Promise<SessionId | undefined>;
 	context(): TokenReportContext;
+	/** The index did not read, for the person to be told. */
+	fileSaid(said: FileSaid): void;
 }
 
 export interface TokenUsage {
@@ -64,7 +71,9 @@ export interface TokenUsage {
 	): Promise<TokenReportWire>;
 	save(): Promise<void>;
 	/** DevHub's own API-billed cost from `from` to `to`, from what is read so far, starting the next reading (`TokenUsageService.apiBilledCost`). */
-	apiBilledCost(from: number, to: number, billed: ApiBilled): number;
+	apiBilledCost: TokenUsageService["apiBilledCost"];
+	/** Once that is whole, or cannot be (`TokenUsageService.spendRead`). */
+	spendRead(): Promise<void>;
 }
 
 const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
@@ -78,29 +87,35 @@ const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
 });
 
 export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
-	const path = join(ports.userDataPath, "token-usage.json");
-	const machines = new Map<string, TranscriptMachine>();
-	const sessions = new Map<string, { session?: string; at: number }>();
+	const path = join(ports.userDataPath, USER_DATA_FILES.tokenUsage);
+	const machines = new Map<MachineId, TranscriptMachine>();
+	const sessions = new Map<string, { session?: SessionId; at: number }>();
+	let index: () => unknown = () => undefined;
+	const file = new CoalescedFile(path, () => JSON.stringify(index()));
 	const service = new TokenUsageService({
 		now: Date.now,
-		// An index that does not read is set aside and said in the log, never
+		// An index that does not read is set aside and said, never
 		// written over unseen (`storage/jsonFile.ts`): what it held is read
 		// again from the transcripts.
 		load: async () => {
 			const read = await readJsonFileAsync(
 				path,
-				(value) => value,
+				(value) => {
+					refuseNewer(
+						(value as { index?: unknown } | null)?.index,
+						TOKEN_INDEX_VERSION,
+					);
+					return value;
+				},
 				"トークン使用量はトランスクリプトから読み直します",
 			);
-			if (read.refused !== undefined)
-				console.error(`[devhub] token usage: ${read.refused}`);
+			if (read.refused !== undefined) ports.fileSaid(read.refused);
 			return read.value;
 		},
-		save: async (value) => {
-			await mkdir(dirname(path), { recursive: true });
-			const temporary = `${path}.${String(process.pid)}.tmp`;
-			await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-			await rename(temporary, path);
+		save: (value) => {
+			index = value;
+			file.changed();
+			return file.written();
 		},
 		sources: async () => {
 			const kinds = ports
@@ -108,33 +123,38 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 				.filter((one) => one.kind === "claude" || one.kind === "codex");
 			const found = await Promise.all(
 				ports.machines().flatMap(({ id, runtime }) =>
-					kinds.map(async (profile): Promise<TokenSource | undefined> => {
-						try {
-							const cli = profile.kind as TokenCli;
-							const root =
-								cli === "claude"
-									? await claudeConfigDirectory(
-											runtime,
-											sessionProfile(profile),
-										)
-									: await codexHome(runtime, sessionProfile(profile));
-							let machine = machines.get(id);
-							if (machine === undefined) {
-								machine = runtimeTranscriptMachine(runtime);
-								machines.set(id, machine);
+					kinds.map(
+						async (profile): Promise<TokenSource | LostSource | undefined> => {
+							try {
+								const cli = profile.kind as TokenCli;
+								const root =
+									cli === "claude"
+										? await claudeConfigDirectory(
+												runtime,
+												sessionProfile(profile),
+											)
+										: await codexHome(runtime, sessionProfile(profile));
+								let machine = machines.get(id);
+								if (machine === undefined) {
+									machine = runtimeTranscriptMachine(runtime);
+									machines.set(id, machine);
+								}
+								return { root: { machine: id, cli, root }, machine };
+							} catch (error: unknown) {
+								// A host that cannot say its home now is read at a later reading.
+								return isThisMachine(id)
+									? { cli: profile.kind as TokenCli, lost: failureText(error) }
+									: undefined;
 							}
-							return { root: { machine: id, cli, root }, machine };
-						} catch {
-							// A host that cannot say its home now is read at a later reading.
-							return undefined;
-						}
-					}),
+						},
+					),
 				),
 			);
 			const seen = new Set<string>();
-			return found.filter((one): one is TokenSource => {
+			return found.filter((one): one is TokenSource | LostSource => {
 				if (one === undefined) return false;
-				const key = `${one.root.machine}\u0000${one.root.cli}\u0000${one.root.root}`;
+				if ("lost" in one) return true;
+				const key = sourceKey(one.root);
 				if (seen.has(key)) return false;
 				seen.add(key);
 				return true;
@@ -185,7 +205,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			return service.report(query, ports.context());
 		},
 		save: () => service.save(),
-		apiBilledCost: (from, to, billed) =>
-			service.apiBilledCost(from, to, billed),
+		apiBilledCost: (from, to, use) => service.apiBilledCost(from, to, use),
+		spendRead: () => service.spendRead(),
 	};
 }

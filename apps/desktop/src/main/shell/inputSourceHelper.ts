@@ -16,14 +16,24 @@
  * person, and how often, is `ChordInputSource`'s to decide.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { dirname } from "node:path";
 
-import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
+import {
+	errorWireAt,
+	failureText,
+	NamedFailure,
+	withDetail,
+} from "../../model/failure.js";
+import {
+	type LineProcess,
+	PendingRequests,
+	spawnLineProcess,
+} from "../process/lineProcess.js";
+import type { MachineCommand } from "../runtime/runtime.js";
+import { nativeHelperPath } from "./appRoot.js";
 import type { InputSourcePort } from "./chordInputSource.js";
 
-export const INPUT_SOURCE_HELPER = "devhub-input-source";
+const INPUT_SOURCE_HELPER = "devhub-input-source";
 
 /**
  * The port chords switch on this platform: the helper, where the build puts
@@ -33,13 +43,11 @@ export const INPUT_SOURCE_HELPER = "devhub-input-source";
  * started. On macOS a helper that is missing is a failure like any other.
  */
 export function chordInputSourcePort(
-	appRoot: string,
 	platform: NodeJS.Platform = process.platform,
+	path = nativeHelperPath(INPUT_SOURCE_HELPER),
 ): InputSourceHelper | undefined {
 	if (platform !== "darwin") return undefined;
-	return new InputSourceHelper(
-		join(appRoot, "out", "native", INPUT_SOURCE_HELPER),
-	);
+	return new InputSourceHelper(path);
 }
 
 function unavailable(detail: string): NamedFailure {
@@ -48,75 +56,50 @@ function unavailable(detail: string): NamedFailure {
 	);
 }
 
-interface Waiting {
-	readonly resolve: (fields: readonly string[]) => void;
-	readonly reject: (failure: unknown) => void;
-}
-
 export class InputSourceHelper implements InputSourcePort {
-	private readonly child: ChildProcess;
-	private readonly waiting: Waiting[] = [];
-	private broken: NamedFailure | undefined;
+	readonly #child: LineProcess;
+	readonly #waiting: PendingRequests<string>;
+	/** Requests sent, and lines come back: the nth line answers the nth request. */
+	#asked = 0;
+	#answered = 0;
+	#broken: NamedFailure | undefined;
 
 	constructor(private readonly path: string) {
-		this.child = spawn(path, [], { stdio: ["pipe", "pipe", "inherit"] });
-		this.child.on("error", (error) => {
-			this.fail(`${path} could not be started: ${error.message}`);
-		});
-		this.child.on("exit", (code, signal) => {
-			this.fail(
-				`${path} stopped (${signal === null ? `exit code ${String(code)}` : signal}).`,
-			);
-		});
-		this.child.stdin?.on("error", (error) => {
-			this.fail(`${path} stopped reading: ${error.message}`);
-		});
-		const stdout = this.child.stdout;
-		if (stdout === null) throw new Error("spawned with a stdout pipe");
-		createInterface({ input: stdout }).on("line", (line) => {
-			this.answer(line);
+		this.#child = spawnLineProcess(
+			{
+				file: path,
+				args: [],
+				env: { ...process.env } as MachineCommand["env"],
+			},
+			dirname(path),
+		);
+		this.#waiting = new PendingRequests(this.#child);
+		this.#child.onLine((line) => {
+			this.#answered += 1;
+			this.#waiting.answer(String(this.#answered), line);
 		});
 	}
 
 	async selectAscii(): Promise<void> {
-		const reply = await this.request("ascii");
+		const reply = await this.#request("ascii");
 		if (reply[0] === "unchanged" && reply.length === 2) return;
 		if (reply[0] === "switched" && reply.length === 3) return;
-		throw this.malformed("ascii", reply);
+		// DevHub's own helper answering outside its protocol: a broken build.
+		throw new Error(`${this.path} answered "ascii" with "${reply.join("\t")}"`);
 	}
 
-	private request(line: string): Promise<readonly string[]> {
-		if (this.broken) return Promise.reject(this.broken);
-		return new Promise((resolve, reject) => {
-			this.waiting.push({ resolve, reject });
-			this.child.stdin?.write(`${line}\n`);
-		});
-	}
-
-	private answer(line: string): void {
-		const waiting = this.waiting.shift();
-		if (waiting === undefined) {
-			this.fail(`${this.path} said something nobody asked for: ${line}`);
-			return;
+	async #request(line: string): Promise<readonly string[]> {
+		this.#asked += 1;
+		const answer = this.#waiting.wait(String(this.#asked));
+		if (!this.#waiting.ended.aborted) this.#child.send(line);
+		let fields: readonly string[];
+		try {
+			fields = (await answer).split("\t");
+		} catch (failure: unknown) {
+			this.#broken ??= unavailable(failureText(failure));
+			throw this.#broken;
 		}
-		const fields = line.split("\t");
-		if (fields[0] === "error") {
-			waiting.reject(unavailable(fields.slice(1).join(" ")));
-			return;
-		}
-		waiting.resolve(fields);
-	}
-
-	/** DevHub's own helper answering outside its protocol: a broken build. */
-	private malformed(request: string, reply: readonly string[]): Error {
-		return new Error(
-			`${this.path} answered "${request}" with "${reply.join("\t")}"`,
-		);
-	}
-
-	private fail(detail: string): void {
-		if (this.broken) return;
-		this.broken = unavailable(detail);
-		for (const waiting of this.waiting.splice(0)) waiting.reject(this.broken);
+		if (fields[0] === "error") throw unavailable(fields.slice(1).join(" "));
+		return fields;
 	}
 }

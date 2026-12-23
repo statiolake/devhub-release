@@ -2,6 +2,7 @@
  * The one rule for a file DevHub reads a secret from (`secretFile.ts`).
  */
 
+import { needs } from "../../model/needs.testKit.js";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -15,8 +16,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	makeScratchDir,
 	removeScratchDir,
-	skipUnlessHeld,
-} from "../../model/testScratch.js";
+	lacksPermissions,
+} from "../../model/scratch.testKit.js";
 import {
 	readSecretFile,
 	SECRET_FILE_BYTES,
@@ -49,7 +50,7 @@ describe("a file DevHub reads a secret from", () => {
 			// Set after: the umask takes bits off a mode given at creation.
 			chmodSync(path, mode);
 			expect(refusal(path)).toContain(
-				`(mode ${mode.toString(8).padStart(4, "0")})。DevHub はシークレットを 0600 のファイルからだけ読みます`,
+				`（mode ${mode.toString(8).padStart(4, "0")}）。DevHub はシークレットを 0600 のファイルからだけ読みます`,
 			);
 		}
 	});
@@ -86,6 +87,10 @@ describe("a file DevHub reads a secret from", () => {
 			expect(await readSecretFile(join(directory, "none"))).toEqual({
 				kind: "absent",
 			});
+			// Nor the folder it would be in: that name is a file's.
+			expect(await readSecretFile(join(path, "none"))).toEqual({
+				kind: "absent",
+			});
 		});
 
 		it("reads one of the most it may hold, and refuses one byte over it", async () => {
@@ -99,7 +104,7 @@ describe("a file DevHub reads a secret from", () => {
 			writeFileSync(path, "k".repeat(SECRET_FILE_BYTES + 1));
 			expect(await readSecretFile(path)).toEqual({
 				kind: "refused",
-				why: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
+				reason: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
 			});
 		});
 
@@ -111,7 +116,7 @@ describe("a file DevHub reads a secret from", () => {
 			symlinkSync(target, link);
 			expect(await readSecretFile(link)).toEqual({
 				kind: "refused",
-				why: `${link} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
+				reason: `${link} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
 			});
 		});
 
@@ -120,20 +125,19 @@ describe("a file DevHub reads a secret from", () => {
 			expect(spawnSync("mkfifo", ["-m", "600", path]).status).toBe(0);
 			const read = await readSecretFile(path);
 			expect(read).toMatchObject({ kind: "refused" });
-			expect(read.kind === "refused" && read.why).toContain(
+			expect(read.kind === "refused" && read.reason).toContain(
 				"はファイルではありません",
 			);
 		});
 
-		it("says why one cannot be opened", async (context) => {
-			skipUnlessHeld(context);
+		it("says why one cannot be opened", needs(lacksPermissions), async () => {
 			const path = join(directory, "key");
 			writeFileSync(path, "sk-x");
 			chmodSync(path, 0o000);
 			const read = await readSecretFile(path);
 			expect(read).toMatchObject({ kind: "refused" });
-			expect(read.kind === "refused" && read.why).toContain(
-				`${path} を開けませんでした (EACCES`,
+			expect(read.kind === "refused" && read.reason).toContain(
+				`${path} を開けませんでした（権限がありません）`,
 			);
 		});
 	});

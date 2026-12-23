@@ -5,7 +5,7 @@
  * A snapshot arrives as a new tree each time (structured clone), so a row
  * memoised on its Workspace or Agent would draw again on every snapshot
  * even when nothing about it moved — 2.5–3 times a second while an Agent
- * streams (`docs/process-model.md`, phase 7c). `shareStructure` keeps the
+ * streams (`docs/decisions/processes.md`, record 4). `shareStructure` keeps the
  * last tree's object wherever the new one is equal, so "unchanged" is
  * `===` and `React.memo` can see it.
  *

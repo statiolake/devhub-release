@@ -7,18 +7,20 @@
 
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: () => Promise.resolve(""),
   focusSurface: () => Promise.resolve(),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -33,8 +35,6 @@ describe("an Agent moved to another account, on API billing", () => {
       schemaVersion: 1,
       revision: 1,
       readiness: "ready",
-      editorHost: { status: "ready" },
-      layout: { kind: "unavailable" },
       selection: { context: ON_SCRATCH },
       sidebar: { width: 248 },
       smartButtons: {},
@@ -46,31 +46,28 @@ describe("an Agent moved to another account, on API billing", () => {
             {
               id: "a-1",
               workspaceId: SCRATCH_ID,
-              profileId: "claude",
-              displayName: "Fixer",
+              profile: { id: "claude", kind: "claude", chosenModel: "opus" },
+              name: "Fixer",
               named: true,
               ordinal: 1,
               model: "opus",
-              chosenModel: "opus",
               billing: "api",
               account: "Claude (B)",
-              status: "idle",
-              runtimeHealth: "healthy",
-              controlState: { kind: "running" },
-              injection: { queued: 0, waitingFor: "nothing_queued" },
+              drawn: { status: "idle", unread: undefined },
+              close: { kind: "idle" },
             },
           ],
         },
       ],
-    } as unknown as AppSnapshot;
-    const value = {
-      snapshot,
-      agentStates: {},
+    } as unknown as AppSnapshotWire;
+    const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn(),
-      repositoryStatus: { sequence: 1, workspaces: [] },
-      agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+      repositoryStatus: { workspaces: [] },
+      agentProfiles: { availability: "available", profiles: [] },
       usageLimits: { clis: [] },
-    } as unknown as SidebarValue;
+      appearance: undefined,
+      board: undefined,
+    });
 
     const { container } = render(
       <SidebarContext.Provider value={value}>
@@ -91,8 +88,6 @@ describe("an Agent moved to another account, on API billing", () => {
       schemaVersion: 1,
       revision: 1,
       readiness: "ready",
-      editorHost: { status: "ready" },
-      layout: { kind: "unavailable" },
       selection: { context: ON_SCRATCH },
       sidebar: { width: 248 },
       smartButtons: {},
@@ -104,28 +99,26 @@ describe("an Agent moved to another account, on API billing", () => {
             {
               id: "a-1",
               workspaceId: SCRATCH_ID,
-              profileId: "claude",
-              displayName: "Claude 1",
+              profile: { id: "claude", kind: "claude", chosenModel: undefined },
+              name: "Claude 1",
               ordinal: 1,
               // `[agents.claude] model` put it on its command line.
               model: "opus",
-              status: "idle",
-              runtimeHealth: "healthy",
-              controlState: { kind: "running" },
-              injection: { queued: 0, waitingFor: "nothing_queued" },
+              drawn: { status: "idle", unread: undefined },
+              close: { kind: "idle" },
             },
           ],
         },
       ],
-    } as unknown as AppSnapshot;
-    const value = {
-      snapshot,
-      agentStates: {},
+    } as unknown as AppSnapshotWire;
+    const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn(),
-      repositoryStatus: { sequence: 1, workspaces: [] },
-      agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+      repositoryStatus: { workspaces: [] },
+      agentProfiles: { availability: "available", profiles: [] },
       usageLimits: { clis: [] },
-    } as unknown as SidebarValue;
+      appearance: undefined,
+      board: undefined,
+    });
     const { container } = render(
       <SidebarContext.Provider value={value}>
         <Sidebar snapshot={snapshot} />

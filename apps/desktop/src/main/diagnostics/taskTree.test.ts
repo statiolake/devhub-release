@@ -4,6 +4,7 @@
  * sums that make a Workspace's total.
  */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { TaskRowWire } from "../../ipc/taskManager.js";
@@ -74,18 +75,18 @@ const input: TaskTreeInput = {
 	],
 	workspaces: [
 		{
-			id: "w1",
+			id: aWorkspaceId("w1"),
 			label: "widget",
-			detail: "~/src/widget",
+			displayRoot: "~/src/widget",
 			agents: [
 				{
-					id: "a1",
-					label: "Fix the build",
+					id: anAgentId("a1"),
+					name: "Fix the build",
 					detail: "claude · terminal",
 				},
 			],
 		},
-		{ id: "w2", label: "notes", agents: [] },
+		{ id: aWorkspaceId("w2"), label: "notes", agents: [] },
 	],
 	pty: {
 		server: 200,
@@ -93,13 +94,18 @@ const input: TaskTreeInput = {
 		// build's view, still attached.
 		clients: [131, 150],
 		ptys: [
-			pty({ id: "rterm0001", kind: "terminal", workspaceId: "w1", pid: 201 }),
-			pty({ id: "a1", kind: "agent", workspaceId: "w1", pid: 210 }),
+			pty({
+				id: anAgentId("rterm0001"),
+				kind: "terminal",
+				workspaceId: "w1",
+				pid: 201,
+			}),
+			pty({ id: anAgentId("a1"), kind: "agent", workspaceId: "w1", pid: 210 }),
 		],
 	},
 };
 
-const tree = buildTaskTree(input);
+const { table: tree, endable } = buildTaskTree(input);
 
 function find(rows: readonly TaskRowWire[], id: string): TaskRowWire {
 	const walk = (level: readonly TaskRowWire[]): TaskRowWire | undefined => {
@@ -117,7 +123,9 @@ function find(rows: readonly TaskRowWire[], id: string): TaskRowWire {
 /** The rows below, as `label[pid]` and their own children. */
 function shape(row: TaskRowWire): unknown {
 	const name =
-		row.pid === undefined ? row.label : `${row.label}[${String(row.pid)}]`;
+		row.process === undefined
+			? row.label
+			: `${row.label}[${String(row.process.pid)}]`;
 	return row.children.length === 0 ? name : { [name]: row.children.map(shape) };
 }
 const KIB = 1024;
@@ -151,7 +159,7 @@ describe("attributing processes", () => {
 				"Network Service[102]",
 				"ウインドウのページ[110]",
 				"サイドバーのページ[111]",
-				"ターミナルホスト (pty)[130]",
+				"ターミナルホスト（pty）[130]",
 			],
 		});
 	});
@@ -160,16 +168,15 @@ describe("attributing processes", () => {
 		// 230: a shell on the server that is no PTY of this DevHub's.
 		expect(shape(find(tree.rows, "pty-server"))).toEqual({
 			"PTY サーバー": [
-				{ "PTY サーバー (tmux)[200]": ["zsh[230]"] },
+				{ "PTY サーバー（tmux）[200]": ["zsh[230]"] },
 				"PTY サーバーのクライアント[131]",
 				"PTY サーバーのクライアント[150]",
 			],
 		});
 		const other = find(tree.rows, "other");
 		expect(shape(other)).toEqual({ その他: ["git[140]"] });
-		expect(other.children[0]!.detail).toBe(
-			"from メイン · git status --porcelain=v2",
-		);
+		expect(other.children[0]!.detail).toBe("from メイン");
+		expect(other.children[0]!.process?.args).toBe("git status --porcelain=v2");
 	});
 
 	it("leaves out what DevHub did not start", () => {
@@ -186,6 +193,10 @@ describe("attributing processes", () => {
 		for (const pid of [100, 101, 110, 130, 131, 150, 200]) {
 			expect(killable(pid), String(pid)).toBe(false);
 		}
+		// What main may end is what a row offers it on: a process of the
+		// machine with no row (1, 300) is not.
+		expect([...endable.keys()].filter((pid) => !killable(pid))).toEqual([]);
+		expect(endable.has(1) || endable.has(300)).toBe(false);
 	});
 });
 
@@ -273,7 +284,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 			),
 		),
 	);
-	const gui = buildTaskTree({
+	const { table: gui } = buildTaskTree({
 		takenAt: 0,
 		processes: twoRuns,
 		electron: [
@@ -283,16 +294,21 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 		pages: [],
 		workspaces: [
 			{
-				id: "w1",
+				id: aWorkspaceId("w1"),
 				label: "widget",
-				agents: [{ id: "a1", label: "Codex", detail: "codex · GUI" }],
+				agents: [{ id: anAgentId("a1"), name: "Codex", detail: "codex · GUI" }],
 			},
 		],
 		pty: {
 			server: 200,
 			clients: [],
 			ptys: [
-				pty({ id: "a1", kind: "agent-host", workspaceId: "w1", pid: 210 }),
+				pty({
+					id: anAgentId("a1"),
+					kind: "agent-host",
+					workspaceId: "w1",
+					pid: 210,
+				}),
 			],
 		},
 		ignore: new Set([152]),
@@ -360,7 +376,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 	});
 
 	it("says a utility's name as words", () => {
-		expect(utilityLabel("pty-host [7]")).toBe("ターミナルホスト (pty)");
+		expect(utilityLabel("pty-host [7]")).toBe("ターミナルホスト（pty）");
 		expect(utilityLabel("agent-host")).toBe("Agent host");
 		expect(utilityLabel("some-new-thing")).toBe("Some new thing");
 		expect(utilityLabel("Network Service")).toBe("Network Service");
@@ -369,7 +385,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 
 describe("a journal stream no Agent here owns", () => {
 	it("is DevHub's own work, not Other", () => {
-		const stray = buildTaskTree({
+		const { table: stray } = buildTaskTree({
 			takenAt: 0,
 			processes: parseProcessTables(
 				"  100 1 1000 0.0 S /x/DevHub\n  140 100 2000 0.0 S /bin/sh\n",

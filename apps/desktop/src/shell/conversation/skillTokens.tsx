@@ -19,12 +19,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { SlashCommand } from "../../model/conversation";
-import {
-  midSentenceCommand,
-  nameLength,
-  opensCommand,
-} from "./commandCompletion";
+import { mayStandInside, type SlashCommand } from "../../model/conversation";
+import { nameLength, opensCommand } from "./commandCompletion";
 
 export interface TextSegment {
   readonly text: string;
@@ -34,12 +30,12 @@ export interface TextSegment {
 
 const TRAILING = /[.,;:!?)\]}"'`]+$/u;
 
-/** `trigger + name` for every command, to look a typed word up. */
-export function skillWords(
-  commands: readonly SlashCommand[],
-): ReadonlySet<string> {
-  return new Set(
-    commands.map((command) => `${command.trigger}${command.name}`),
+/** Every command by `trigger + name`, to look a typed word up. */
+export type SkillWords = ReadonlyMap<string, SlashCommand>;
+
+export function skillWords(commands: readonly SlashCommand[]): SkillWords {
+  return new Map(
+    commands.map((command) => [`${command.trigger}${command.name}`, command]),
   );
 }
 
@@ -49,7 +45,7 @@ export function skillWords(
  */
 export function tokenizeSkills(
   text: string,
-  words: ReadonlySet<string>,
+  words: SkillWords,
 ): readonly TextSegment[] {
   if (words.size === 0 || text === "") return [{ text, skill: false }];
   const segments: TextSegment[] = [];
@@ -69,8 +65,7 @@ export function tokenizeSkills(
       word = word.replace(TRAILING, "");
       if (!words.has(word)) continue;
     }
-    if (word[0] === "/" && start !== 0 && !midSentenceCommand(word.slice(1)))
-      continue;
+    if (start !== 0 && !mayStandInside(words.get(word)!)) continue;
     flush(start);
     segments.push({ text: word, skill: true });
     plain = start + word.length;
@@ -79,7 +74,7 @@ export function tokenizeSkills(
   return segments;
 }
 
-const SkillWordsContext = createContext<ReadonlySet<string>>(new Set());
+const SkillWordsContext = createContext<SkillWords>(new Map());
 
 /** The Agent's commands, for the person's messages in this surface. */
 export function SkillWordsProvider({
@@ -97,7 +92,7 @@ export function SkillWordsProvider({
   );
 }
 
-export function useSkillWords(): ReadonlySet<string> {
+export function useSkillWords(): SkillWords {
   return useContext(SkillWordsContext);
 }
 

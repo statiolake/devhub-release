@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../../model/testSupport.testKit";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -26,19 +27,22 @@ const EXCEPTIONS: readonly { file: RegExp; text: RegExp }[] = [
   // A disclosure opens to its height under the person's click; only what
   // is under it moves, and only because they asked.
   {
-    file: /conversation\/conversation\.css$/,
-    text: /block-size var\(--motion-slow\)/,
+    file: /conversation\/transcript\.css$/,
+    text: /block-size calc\(var\(--motion-slow\)/,
   },
   // A Sidebar row collapsing as it leaves: it ends at zero, where the
   // layout without it ends too.
-  { file: /styles\/shell\.css$/, text: /^row-exit$/ },
+  { file: /sidebar\/sidebar\.css$/, text: /^row-exit$/ },
   // The Smart Buttons' box gliding onto the spot it was dropped near: it is
   // absolutely placed over the pane, so its own place moves nothing else.
-  { file: /agents\/smartButtons\.css$/, text: /right var\(--motion-slow\)/ },
+  {
+    file: /agents\/smartButtons\.css$/,
+    text: /right calc\(var\(--motion-slow\)/,
+  },
   // A pane's handle widening from its mark: it is absolutely placed over
   // the card's corner, its right edge fixed, and moves nothing else
   // (`docs/design-language.md`, "The handle"; the decisions page).
-  { file: /pane\/panePage\.css$/, text: /width var\(--motion-fast\)/ },
+  { file: /pane\/panePage\.css$/, text: /width calc\(var\(--motion-fast\)/ },
 ];
 
 function stylesheets(directory: string): string[] {
@@ -46,6 +50,16 @@ function stylesheets(directory: string): string[] {
     const path = join(directory, each.name);
     if (each.isDirectory()) return stylesheets(path);
     return each.name.endsWith(".css") ? [path] : [];
+  });
+}
+
+/** Every module of the app, tests and what only they use apart. */
+function scripts(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
+    const path = join(directory, each.name);
+    if (each.isDirectory())
+      return each.name === "node_modules" ? [] : scripts(path);
+    return /\.tsx?$/.test(each.name) && !isTestSupport(each.name) ? [path] : [];
   });
 }
 
@@ -111,13 +125,190 @@ describe("motion", () => {
   });
 
   /*
+   * `translate`, `scale` and `rotate` are motion's: an arrival and a leaving
+   * animate them (`mac-arrive`, `mac-leave`), and a thing placed by one is
+   * taken out of its place as it leaves. A thing is placed by its box
+   * (insets, margins, alignment).
+   */
+  it("places nothing by a property the arrival and the leaving animate", () => {
+    /** The look something leaves in, and a picture that never leaves. */
+    const RESTING = [
+      /:not\((?::popover-open|\[open\])\)$/,
+      /\.agent-row::(?:before|after)$/,
+    ];
+    const offending = sheets.flatMap(({ path, css }) => {
+      let still = css;
+      for (const match of [...css.matchAll(/@keyframes\s+[\w-]+\s*\{/g)])
+        still = still.replace(
+          block(css, match.index + match[0].length),
+          () => "}",
+        );
+      return [...still.matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(
+        ([, selector, body]) =>
+          /(?:^|[;\s])(?:translate|scale|rotate)\s*:(?!\s*none)/.test(body!) &&
+          !RESTING.some((each) => each.test(selector!.trim()))
+            ? [`${path}: ${selector!.trim().replace(/\s+/g, " ")}`]
+            : [],
+      );
+    });
+    expect(offending).toEqual([]);
+  });
+
+  /*
+   * Reduce Motion is said once, by the tokens (`tokens.css`, its end): what
+   * travels, turns, changes size or repeats multiplies its time or its
+   * distance by `--motion-travel`, or is drawn with a distance or scale token,
+   * and everything else fades as ever.
+   */
+  describe("under Reduce Motion", () => {
+    const flat = (value: string) => value.replace(/\s+/g, " ").trim();
+    const TRAVELS =
+      /^(?:transform|translate|scale|rotate|--[\w-]+|content-visibility)$/;
+    /** Transforms eased at full length because their distance is a token's. */
+    const TOKEN_DISTANCE = [
+      ".conversation-activity",
+      ".conversation-transcript[data-settled] :is(.conversation-request, .conversation-notice)",
+      ".smart-button, .smart-buttons-auto",
+      // An extension's floats, leaving by half a rise as DevHub's do.
+      ".mac-float[popover], dialog.mac-dialog",
+    ];
+    /** Each declaration of `property`, with the selector it is under. */
+    const declared = (property: RegExp) =>
+      sheets.flatMap(({ path, css }) =>
+        [
+          ...css.matchAll(
+            new RegExp(
+              `(?<![\\w-])(?:${property.source})\\s*:([^;}]*)[;}]`,
+              "g",
+            ),
+          ),
+        ].map((match) => {
+          const open = css.lastIndexOf("{", match.index);
+          const before = Math.max(
+            css.lastIndexOf("}", open),
+            css.lastIndexOf(";", open),
+            css.lastIndexOf("{", open - 1),
+          );
+          return {
+            path,
+            selector: flat(css.slice(before + 1, open)),
+            value: flat(match[1]!),
+          };
+        }),
+      );
+
+    it("is asked for in one sheet, and for the two pictures that turn by themselves", () => {
+      const asking = sheets.flatMap(({ path, css }) =>
+        [...css.matchAll(/@media[^{]*prefers-reduced-motion[^{]*\{/g)].map(
+          (match) => ({
+            path,
+            body: block(css, match.index + match[0].length),
+          }),
+        ),
+      );
+      expect(asking.map(({ path }) => path).sort()).toEqual([
+        "shell/conversation/toolCalls.css",
+        "shell/styles/buttons.css",
+        "shell/styles/tokens.css",
+      ]);
+      for (const { path, body } of asking)
+        if (!path.endsWith("tokens.css"))
+          for (const [, property] of body.matchAll(/([\w-]+)\s*:[^;{]*;/g))
+            expect(property, path).toMatch(/^mask/);
+    });
+
+    it("leaves no time to what travels", () => {
+      const offending = declared(/transition/).flatMap(
+        ({ path, selector, value }) =>
+          value
+            .split(",")
+            .map((each) => each.trim())
+            .filter((each) => {
+              const property = each.split(" ")[0]!;
+              return (
+                TRAVELS.test(property) ||
+                (LAYOUT.test(property) && property.replace(LAYOUT, "") === "")
+              );
+            })
+            .filter(
+              (each) =>
+                !each.includes("var(--motion-travel)") &&
+                !TOKEN_DISTANCE.includes(selector),
+            )
+            .map((each) => `${path}: ${selector} { transition: ${each} }`),
+      );
+      expect(offending).toEqual([]);
+    });
+
+    it("stops what repeats, and moves nothing in a keyframe but by the tokens", () => {
+      const animations = declared(/animation/).flatMap(({ path, value }) =>
+        value.split(/,(?![^(]*\))/).map((each) => ({
+          path,
+          each: each.trim(),
+          still: each.includes("var(--motion-travel)"),
+        })),
+      );
+      expect(
+        animations.filter(
+          ({ each, still }) => /\binfinite\b/.test(each) && !still,
+        ),
+      ).toEqual([]);
+      const names = (which: boolean) =>
+        animations
+          .filter(({ still }) => still === which)
+          .map(({ each }) => each.split(" ")[0]!);
+      const moving = new Set(names(false));
+      const stands = new Set(names(true).filter((name) => !moving.has(name)));
+      const offending = sheets.flatMap(({ path, css }) =>
+        [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{/g)].flatMap((match) => {
+          const name = match[1]!;
+          if (stands.has(name)) return [];
+          const body = block(css, match.index + match[0].length);
+          return [
+            ...body.matchAll(
+              /(?<![\w-])(transform|translate|scale|rotate|max-height)\s*:([^;}]*)/g,
+            ),
+          ]
+            .filter(
+              ([, property, value]) =>
+                !value!.includes("var(--motion-") &&
+                !/^(?:none|(?:translate[XY]?|scale)\([01]\))$/.test(
+                  flat(value!),
+                ) &&
+                // The height a leaving row starts from is where it stands.
+                !(property === "max-height" && flat(value!) === "6rem"),
+            )
+            .map(([text]) => `${path}: @keyframes ${name} { ${flat(text)} }`);
+        }),
+      );
+      expect(offending).toEqual([]);
+    });
+
+    it("is asked for by script in one module", () => {
+      const asking = scripts(ROOT)
+        .filter((path) =>
+          readFileSync(path, "utf8").includes("prefers-reduced-motion"),
+        )
+        .map((path) => path.slice(ROOT.length));
+      expect(asking).toEqual(["shell/reducedMotion.ts"]);
+    });
+  });
+
+  /*
    * A scrollbar never takes room it did not have: a list that can grow
    * keeps the bar's gutter, and none gives it up (`scrollbar-gutter:
-   * auto`).
+   * auto`). A box that never scrolls (`overflow: hidden`) has no bar to
+   * keep room for.
    */
   it("never gives up a scrollbar's gutter", () => {
     const giving = sheets
-      .filter(({ css }) => /scrollbar-gutter\s*:\s*auto\b/.test(css))
+      .filter(({ css }) =>
+        [...css.matchAll(/\{([^{}]*)\}/g)].some(
+          ([, rule = ""]) =>
+            /scrollbar-gutter\s*:\s*auto\b/.test(rule) &&
+            !/overflow\s*:\s*hidden\b/.test(rule),
+        ),
+      )
       .map(({ path }) => path);
     expect(giving).toEqual([]);
   });
@@ -140,17 +331,7 @@ describe("motion", () => {
     const KEYFRAME_LAYOUT =
       /\b(?:width|height|left|top|right|bottom|inset|margin[A-Za-z]*|padding[A-Za-z]*|fontSize|lineHeight|clipPath)\s*:\s*(?:px\(|`|"|\d)/;
 
-    function sources(directory: string): string[] {
-      return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
-        const path = join(directory, each.name);
-        if (each.isDirectory())
-          return each.name === "node_modules" ? [] : sources(path);
-        return /\.tsx?$/.test(each.name) && !/\.test\.tsx?$/.test(each.name)
-          ? [path]
-          : [];
-      });
-    }
-    const animating = sources(ROOT)
+    const animating = scripts(ROOT)
       .map((path) => ({
         path: path.slice(ROOT.length).replace(/^\//, ""),
         text: readFileSync(path, "utf8"),
@@ -166,7 +347,7 @@ describe("motion", () => {
     // Seen as a window that stopped for good on a split: an animation of
     // `clip-path` beside one of transform or opacity hangs DevHub's
     // Chromium. A clip that moves is written a frame at a time
-    // (`paneGlide.ts`, `clipWith`), and no keyframe a module hands to
+    // (`paneGlide.ts`, `runTogether`), and no keyframe a module hands to
     // `animate` names one.
     it("never animates a clip", () => {
       const pane = animating.find(({ path }) => GEOMETRY.includes(path));

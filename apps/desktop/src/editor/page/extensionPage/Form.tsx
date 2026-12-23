@@ -6,14 +6,14 @@
  * field. The rules are `formModel.ts`'s.
  */
 
+import { isImeComposing } from "../../../model/ime";
 import { useEffect, useRef } from "react";
 import type {
   FormField,
   FormNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { Chevron } from "../fileTree/icons";
+import { actionTitle } from "./actionTitle";
 import { fieldValue, type FormState } from "./formModel";
-import { displayKeys } from "../../../model/keyNotation";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 
@@ -88,15 +88,10 @@ function FieldRow({
       {field.kind === "button" ? (
         <button
           type="button"
-          className="devhub-extension-page-button"
+          className="mac-button"
           tabIndex={-1}
           aria-disabled={disabled === undefined ? undefined : true}
-          title={
-            disabled ??
-            (field.key === undefined
-              ? undefined
-              : `${field.label} (${displayKeys(field.key)})`)
-          }
+          title={disabled ?? actionTitle(field)}
           onPointerDown={(event) => {
             event.preventDefault();
           }}
@@ -116,7 +111,8 @@ function FieldRow({
                   ref={(element) => {
                     inputRef.current = element;
                   }}
-                  className={`${PAGE_INPUT} devhub-extension-page-textarea`}
+                  className={`mac-field ${PAGE_INPUT}`}
+                  data-size="panel"
                   aria-label={field.label}
                   aria-invalid={error === undefined ? undefined : true}
                   aria-describedby={error === undefined ? undefined : errorId}
@@ -127,7 +123,7 @@ function FieldRow({
                     page.typeField(event.target.value);
                   }}
                   onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
+                    if (isImeComposing(event.nativeEvent)) return;
                     if (event.key === "Escape") {
                       event.preventDefault();
                       page.leaveField();
@@ -139,7 +135,7 @@ function FieldRow({
                   ref={(element) => {
                     inputRef.current = element;
                   }}
-                  className={PAGE_INPUT}
+                  className={`mac-field ${PAGE_INPUT}`}
                   aria-label={field.label}
                   aria-invalid={error === undefined ? undefined : true}
                   aria-describedby={error === undefined ? undefined : errorId}
@@ -150,7 +146,7 @@ function FieldRow({
                     page.typeField(event.target.value);
                   }}
                   onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
+                    if (isImeComposing(event.nativeEvent)) return;
                     if (event.key === "Enter" || event.key === "Escape") {
                       event.preventDefault();
                       page.leaveField();
@@ -159,39 +155,39 @@ function FieldRow({
                 />
               )
             ) : field.kind === "checkbox" ? (
-              <span
-                className="devhub-extension-page-checkbox"
-                role="checkbox"
-                aria-checked={value === true}
+              <input
+                type="checkbox"
+                className="mac-checkbox"
+                tabIndex={-1}
+                checked={value === true}
                 aria-label={field.label}
-                onClick={press}
-              >
-                {value === true ? "✓" : ""}
-              </span>
+                onPointerDown={(event) => {
+                  // The page keeps the keys; the press is the model's.
+                  event.preventDefault();
+                }}
+                onChange={press}
+              />
             ) : (
               <div
-                className="devhub-extension-page-box"
+                className={`${field.kind === "select" ? "mac-popup" : "mac-field"} devhub-extension-page-box`}
                 role={field.kind === "select" ? "combobox" : "textbox"}
                 aria-label={field.label}
                 aria-readonly="true"
                 aria-expanded={field.kind === "select" ? false : undefined}
                 aria-invalid={error === undefined ? undefined : true}
                 aria-describedby={error === undefined ? undefined : errorId}
-                data-multiline={
+                data-size={
                   field.kind === "text" && field.multiline === true
-                    ? ""
+                    ? "panel"
                     : undefined
                 }
                 onClick={press}
               >
                 {field.kind === "select" ? (
-                  <>
-                    <span>
-                      {field.options.find((option) => option.value === value)
-                        ?.label ?? String(value)}
-                    </span>
-                    <Chevron open />
-                  </>
+                  <span>
+                    {field.options.find((option) => option.value === value)
+                      ?.label ?? String(value)}
+                  </span>
                 ) : String(value) === "" ? (
                   <span className="devhub-extension-page-dim">
                     {field.kind === "text" ? (field.placeholder ?? "") : ""}
@@ -202,13 +198,14 @@ function FieldRow({
               </div>
             )}
             {error === undefined ? null : (
-              <div
+              <p
                 id={errorId}
-                className="devhub-extension-page-error"
+                className="mac-field-note"
+                data-tone="error"
                 role="alert"
               >
                 {error}
-              </div>
+              </p>
             )}
           </div>
         </>

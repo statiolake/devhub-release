@@ -12,10 +12,14 @@
  * a macro runs are not recorded again.
  */
 
+import { keysOfText } from "../keys";
+import { valueText } from "../registers";
+import { vimError } from "../../../model/vimErrors";
+import { failureText } from "../../../model/failure";
 import type { ChangeContext } from "../context";
-import { parseKeys } from "../keys";
+import { onEachLine } from "../eachLine";
 import { defineAction, defineState } from "../registry";
-import type { Key, RegisterValue } from "../types";
+import type { Key } from "../types";
 
 /** The register `@@` runs: the last one `@` ran (`":` included). */
 export const lastExecuted = defineState<string | undefined>({
@@ -34,23 +38,6 @@ export const lastRecorded = defineState<string | undefined>({
 /** The registers `q` records into (`:help q`): letters, digits and `"`. */
 const RECORDABLE = /^[a-zA-Z0-9"]$/u;
 
-/** A register's text as Vim runs it: a linewise register ends in a line end. */
-function textOf(value: RegisterValue): string {
-  const text = value.values.flat().join("\n");
-  return value.type === "line" ? `${text}\n` : text;
-}
-
-/** The keys of a register's text: raw control characters (a macro yanked from Vim) are keys too. */
-function keysOf(text: string): Key[] {
-  return parseKeys(
-    text
-      .replaceAll("\x1b", "<Esc>")
-      .replaceAll("\r", "<CR>")
-      .replaceAll("\n", "<CR>")
-      .replaceAll("\t", "<Tab>"),
-  );
-}
-
 /**
  * Run register `name` `count` times. False (and the command failed) where
  * the register is empty or invalid, or a command in it failed: the rest of
@@ -60,44 +47,48 @@ function run(ctx: ChangeContext, name: string, count: number): boolean {
   if (name === ":") {
     const line = ctx.registers.get(":");
     if (line === undefined) {
-      ctx.error("E30: 繰り返すコマンドがありません");
+      ctx.error(vimError.noLastCommand);
       return false;
     }
     const text = line.values.flat().join("\n");
     // The first repetition that fails stops the count.
-    for (let i = 0; i < count; i++) if (!ctx.runEx(text)) return false;
-    return true;
+    return ctx.oneUndoStep(() => {
+      for (let i = 0; i < count; i++) if (!ctx.runEx(text)) return false;
+      return true;
+    });
   }
-  if (!ctx.registers.isValid(name) || /^[_+*]$/u.test(name)) {
-    ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
+  if (!ctx.registers.isRunnable(name)) {
+    ctx.error(vimError.registerName(name));
     return false;
   }
   const value = ctx.registers.get(name);
   if (value === undefined) {
-    ctx.error(`E748: レジスタ ${name} は空です`);
+    ctx.error(vimError.emptyRegister(name));
     return false;
   }
   let keys: Key[];
   try {
-    keys = keysOf(textOf(value));
+    keys = keysOfText(valueText(value));
   } catch (e) {
-    ctx.error(e instanceof Error ? e.message : String(e));
+    ctx.error(failureText(e));
     return false;
   }
-  for (let i = 0; i < count; i++) {
-    if (!ctx.feedKeys(keys)) {
-      ctx.fail();
-      return false;
+  return ctx.oneUndoStep(() => {
+    for (let i = 0; i < count; i++) {
+      if (!ctx.feedKeys(keys, { oneUndoStep: true })) {
+        ctx.fail();
+        return false;
+      }
     }
-  }
-  return true;
+    return true;
+  });
 }
 
 /** `@{char}`: `@` is the register last run, anything else a register. */
 function resolve(ctx: ChangeContext, char: string): string | undefined {
   if (char !== "@") return char;
   const last = ctx.get(lastExecuted);
-  if (last === undefined) ctx.error("E748: 前に実行したレジスタがありません");
+  if (last === undefined) ctx.error(vimError.noLastRegister);
   return last;
 }
 
@@ -179,12 +170,10 @@ export const executeVisual = defineAction({
       for (let l = Math.min(a, h); l <= Math.max(a, h); l++) lines.add(l);
     }
     ctx.enterMode("normal");
-    // As `:normal` on a range: the lines are numbered once, not followed
-    // through what the macro does to the text.
-    for (const line of [...lines].sort((a, b) => a - b)) {
-      if (line > ctx.buffer.getLineCount()) break;
-      ctx.placeCursors([{ lineNumber: line, column: 1 }], 0);
-      if (!run(ctx, name, count)) return;
-    }
+    onEachLine(
+      ctx,
+      [...lines].sort((a, b) => a - b),
+      () => run(ctx, name, count),
+    );
   },
 });

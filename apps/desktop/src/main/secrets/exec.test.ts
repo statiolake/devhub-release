@@ -1,15 +1,17 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Redactions } from "../../model/redactions.js";
+import { person } from "./person.testKit.js";
+import { handedOut } from "./handedOut.js";
 import type { DevhubRef } from "../../model/secretRef.js";
 import { AuditLog } from "../browser/audit.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
 	CredentialRefused,
 	Credentials,
-	type ApprovalQuestion,
+	type CredentialQuestion,
 } from "./credentials.js";
+import { questionsFor } from "../questions/questions.testKit.js";
 import {
 	EXEC_STDOUT_BYTES,
 	argvReference,
@@ -20,7 +22,7 @@ import {
 import { LoginBook } from "./logins.js";
 import { SecretResolver } from "./resolver.js";
 import { OpSource } from "./sources/op.js";
-import type { AgentGrant } from "../../model/browserAccess.js";
+import type { AgentGrant } from "../../model/grants.js";
 
 /** Test values: no secret. */
 const VALUE = "value-for-tests-only";
@@ -28,10 +30,9 @@ const HEADER = "X-Example: header-for-tests";
 
 interface Fake {
 	readonly credentials: Credentials;
-	readonly questions: ApprovalQuestion[];
+	readonly questions: CredentialQuestion[];
 	readonly execs: ExecRequest[];
 	readonly audit: AuditLog;
-	readonly redactions: Redactions;
 	grants: AgentGrant[];
 	output: (request: ExecRequest) => Partial<ExecResult>;
 }
@@ -47,15 +48,14 @@ function setup(
 		"devhub://local/github-token": VALUE,
 		"devhub://local/api-header": HEADER,
 	};
-	const redactions = new Redactions();
 	const resolver = new SecretResolver({
 		store: {
 			label: "file",
 			get: (ref: DevhubRef) => Promise.resolve(values[ref.uri]),
+			whyAbsent: () => Promise.resolve(undefined),
 			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
 		},
 		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
-		redactions,
 		// No `op` here: 1Password is refused as missing, never run.
 		op: new OpSource({
 			program: () =>
@@ -66,9 +66,11 @@ function setup(
 				}),
 		}),
 	});
-	const questions: ApprovalQuestion[] = [];
+	const questions: CredentialQuestion[] = [];
 	const audit = new AuditLog(undefined);
+	const register = questionsFor().questions;
 	const credentials = new Credentials({
+		questions: register,
 		// Never read: a program run looks up no login.
 		book: new LoginBook(join(tmpdir(), "devhub-exec-test-logins.json")),
 		resolver,
@@ -78,23 +80,18 @@ function setup(
 				"devhub://local/github-token",
 				"devhub://local/api-header",
 			],
-		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
 		approver: {
-			ask: (question) => {
-				questions.push(question);
-				return options.answer?.() ?? Promise.resolve("1");
-			},
 			touchId: () => false,
 			promptTouchId: () => Promise.resolve(true),
 		},
 		audit,
 	});
+	person(register, credentials, questions, () => options.answer?.() ?? "1");
 	return {
 		credentials,
 		questions,
 		execs: [],
 		audit,
-		redactions,
 		grants: ["secrets_for_programs"],
 		output: () => ({ stdout: Buffer.from("ok\n") }),
 	};
@@ -108,7 +105,7 @@ function run(fake: Fake, over: Partial<ExecAsk> = {}) {
 			grants: () => fake.grants,
 			toggle: (grant) => `toggle ${grant}`,
 			runtime: {
-				where: "",
+				names: {},
 				exec: (request) => {
 					fake.execs.push(request);
 					const base: ExecResult = {
@@ -200,7 +197,7 @@ describe("a program run with secrets", () => {
 		});
 		const outcome = await run(fake);
 		// `TellService.run` masks every answer with this set.
-		const said = fake.redactions.apply(execAnswer(outcome).message);
+		const said = handedOut.masked(execAnswer(outcome).message);
 		expect(said).not.toContain(VALUE);
 		expect(said).not.toContain(Buffer.from(VALUE).toString("base64"));
 		expect(said).not.toContain(Buffer.from(VALUE).toString("hex"));
@@ -234,7 +231,7 @@ describe("a program run with secrets", () => {
 		).rejects.toThrow(/引数.*参照を値に置き換えません/su);
 		expect(fake.execs).toEqual([]);
 		expect(fake.questions).toEqual([]);
-		expect(fake.audit.history(1)[0]).toMatchObject({
+		expect(fake.audit.history(1).entries[0]).toMatchObject({
 			action: "secrets-exec",
 			outcome: "refused",
 		});
@@ -246,7 +243,7 @@ describe("a program run with secrets", () => {
 		const refused = run(fake);
 		await expect(refused).rejects.toThrow(CredentialRefused);
 		await expect(refused).rejects.toThrow(
-			/「コマンドと SSH にシークレットを渡す」の許可がない.*ステータスバーの許可の項目.*toggle secrets_for_programs/su,
+			/「コマンドにシークレットを渡す」の許可がない.*ステータスバー右の許可の項目.*toggle secrets_for_programs/su,
 		);
 		expect(fake.questions).toEqual([]);
 		expect(fake.execs).toEqual([]);
@@ -257,7 +254,7 @@ describe("a program run with secrets", () => {
 		fake.grants = [];
 		await run(fake, {
 			agentId: undefined,
-			agentName: "エージェントでない端末",
+			agentName: "エージェントでないターミナル",
 		});
 		expect(fake.questions).toHaveLength(1);
 	});
@@ -275,7 +272,9 @@ describe("a program run with secrets", () => {
 		const fake = setup({ answer: () => Promise.resolve("deny") });
 		await expect(run(fake)).rejects.toThrow(/実行していません/u);
 		expect(fake.execs).toEqual([]);
-		expect(fake.audit.history(1)[0]).toMatchObject({ outcome: "refused" });
+		expect(fake.audit.history(1).entries[0]).toMatchObject({
+			outcome: "refused",
+		});
 	});
 
 	it("looks at the grant again after the person answered", async () => {
@@ -303,7 +302,7 @@ describe("a program run with secrets", () => {
 	it("logs every run with the argv, the directory and the references, never a value", async () => {
 		const fake = setup();
 		await run(fake);
-		const [line] = fake.audit.history(1);
+		const [line] = fake.audit.history(1).entries;
 		expect(line).toMatchObject({
 			agentId: "agent-1",
 			action: "secrets-exec",
@@ -328,5 +327,90 @@ describe("a program run with secrets", () => {
 		expect(answer.message).toContain("### stdout\nout");
 		expect(answer.message).toContain("### stderr\nerr");
 		expect(answer.data).toMatchObject({ exitCode: 3 });
+	});
+});
+
+/**
+ * Who a value is read for, case by case: what each asker comes to with each
+ * reference, by what the person does. A change of who may read one is a line
+ * of this table.
+ */
+describe("who gets a secret to a program", () => {
+	const ASKERS = {
+		"an Agent with the grant": { grants: ["secrets_for_programs"], over: {} },
+		"an Agent with every other grant": {
+			grants: ["full_session", "private", "fill_logins", "send_files"],
+			over: {},
+		},
+		"a terminal that is no Agent's": {
+			grants: [],
+			over: { agentId: undefined, agentName: "ターミナル" },
+		},
+	} as const satisfies Record<
+		string,
+		{ readonly grants: readonly AgentGrant[]; readonly over: Partial<ExecAsk> }
+	>;
+	const REFS = {
+		listed: "devhub://local/github-token",
+		"not listed": "devhub://local/other",
+		"an ssh key's passphrase": "devhub://ssh/id",
+		"no reference": "github-token",
+	} as const;
+	const PERSON = ["approves", "refuses", "takes the grant away, and approves"];
+
+	const cases = Object.keys(ASKERS).flatMap((asker) =>
+		Object.keys(REFS).flatMap((ref) =>
+			PERSON.map((person) => ({ asker, ref, person })),
+		),
+	);
+	const RUNS = new Set([
+		"an Agent with the grant | listed | approves",
+		"a terminal that is no Agent's | listed | approves",
+		// It had none to take.
+		"a terminal that is no Agent's | listed | takes the grant away, and approves",
+	]);
+	const ASKED = new Set([
+		"an Agent with the grant | listed",
+		"a terminal that is no Agent's | listed",
+	]);
+
+	it.each(cases)("$asker | $ref | the person $person", async (one) => {
+		const { grants, over } = ASKERS[one.asker as keyof typeof ASKERS];
+		const fake = setup({
+			answer: () => {
+				if (one.person.startsWith("takes")) fake.grants = [];
+				return Promise.resolve(one.person === "refuses" ? "deny" : "1");
+			},
+		});
+		fake.grants = [...grants];
+		const given = [
+			{ name: "TOKEN", ref: REFS[one.ref as keyof typeof REFS] },
+		] as const;
+		for (const asked of [
+			{ env: given },
+			{ env: [], stdin: given[0].ref },
+		] as const) {
+			fake.execs.length = 0;
+			fake.questions.length = 0;
+			fake.grants = [...grants];
+			const came = await run(fake, { ...over, ...asked }).then(
+				() => "ran",
+				(failure: unknown) =>
+					failure instanceof CredentialRefused ? "refused" : String(failure),
+			);
+			const runs = RUNS.has(`${one.asker} | ${one.ref} | ${one.person}`);
+			expect(came).toBe(runs ? "ran" : "refused");
+			// Refused: no value was delivered, and nothing ran.
+			expect(fake.execs.length > 0).toBe(runs);
+			expect(fake.questions.length).toBe(
+				ASKED.has(`${one.asker} | ${one.ref}`) ? 1 : 0,
+			);
+			expect(fake.audit.history(1).entries[0]).toMatchObject({
+				action: "secrets-exec",
+				url: "/home/user/app",
+				target: `gh api user [${asked.env.length === 0 ? "標準入力" : "TOKEN"}=${given[0].ref}]`,
+				outcome: runs ? "ok" : "refused",
+			});
+		}
 	});
 });

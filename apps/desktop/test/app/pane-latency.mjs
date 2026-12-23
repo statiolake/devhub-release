@@ -34,7 +34,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { startApp, terminalOrigin, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 /** Rounds: each key is measured once a round, and its median bounded. */
@@ -74,7 +74,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-panelat-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
@@ -310,7 +310,7 @@ try {
       ["--tell", "term", "capture", "--workspace", paths.workspaceA, pane],
       {
         cwd: paths.workspaceA, // The person's own `devhub`, from a terminal of DevHub's: not asked about.
-        env: { ...app.cliEnv, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+        env: { ...app.cliEnv, ...terminalOrigin() },
         timeout: 30_000,
       },
     ).toString();

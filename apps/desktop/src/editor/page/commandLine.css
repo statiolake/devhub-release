@@ -1,0 +1,171 @@
+/* ---- the command line: one place for every line (`lineLayer.ts`) ----------
+   The top of the window, where its sheets drop, over everything, a notice
+   too, with nothing dimmed: what a line previews (`:s`, a search's
+   matches) stays in sight. Whatever opened it, it is here. */
+
+.devhub-command-line-layer {
+  position: fixed;
+  top: calc(var(--titlebar-height) + var(--space-2));
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-command-line-layer {
+  z-index: var(--z-sheet);
+}
+
+/* The line is the picker (`docs/design-language.md`, "Picker and command
+   line"): the float is the field and the list, every picker's one width
+   (`--picker-width`) whatever is typed; a command's meaning is the completion menu's details, beside the
+   menu. No box and no edge inside it. */
+.devhub-editor-cmdline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  color: var(--primary);
+  background: var(--raised);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-modal);
+  pointer-events: auto;
+}
+
+.devhub-editor-cmdline-field {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-height-double);
+  /* The picker's input: on the gutter, the prompt in the 16 column, so the
+     line starts on the rows' label line (40). */
+  padding: 0 var(--gutter);
+}
+
+.devhub-editor-cmdline-kind {
+  flex: none;
+  display: flex;
+  width: var(--icon-size);
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-weight: var(--weight-semibold);
+  color: var(--tertiary);
+}
+
+/* The line: one line of the Editor's own component (`lineEditor.ts`), as
+   high as one of its lines. */
+.devhub-editor-cmdline-line {
+  flex: 1;
+  min-width: 0;
+}
+
+/* No second box: the line's ground is the float's. */
+.devhub-editor-cmdline-line .monaco-editor {
+  --vscode-editor-background: var(--raised);
+  --vscode-editorGutter-background: var(--raised);
+}
+
+/* The completion menu hangs under the line's own line, inside the field:
+   it is dropped below the field (`--cmdline-menu-drop`, measured by
+   `CommandLine.tsx`) and `--space-1` clear of it, so its rounded surface
+   never touches the line's. Its details follow it (`fitDetails`). */
+.devhub-editor-cmdline .monaco-editor .suggest-widget {
+  margin-top: calc(var(--cmdline-menu-drop, 0px) + var(--space-1));
+}
+
+/* Before the Editor's theme is worn the line takes its keys but shows
+   nothing: no frame of Monaco's own look (`CommandLine.tsx`). */
+.devhub-editor-cmdline[data-unworn] .devhub-editor-cmdline-line {
+  opacity: 0;
+}
+
+/* What a search line finds, at the field's end (`3/17`; none: `0/0`). */
+.devhub-editor-cmdline-count {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.devhub-editor-cmdline-count[data-none] {
+  color: var(--severity-error);
+}
+
+/* Why the line typed failed, under the field: said in the float, with the
+   error's mark before it and no edge of its own. */
+.devhub-editor-cmdline-note {
+  padding: var(--space-2) var(--gutter);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  /* A command's help is lines (`helpText`). */
+  white-space: pre-wrap;
+  color: var(--secondary);
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+/* The lines run before and the commands typed towards. */
+.devhub-editor-cmdline-body {
+  display: flex;
+  min-height: 0;
+  border-top: var(--hairline) solid var(--line-soft);
+}
+
+.devhub-editor-cmdline-history {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(10 * var(--row-height) + 2 * var(--inset));
+  margin: 0;
+  padding: var(--inset);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+/* A row is the one row (`.mac-list-row`): the line in the code role, what
+   the command does beside it, its key at the end. */
+.devhub-editor-cmdline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.devhub-editor-cmdline-row[aria-disabled="true"] {
+  color: var(--tertiary);
+}
+
+.devhub-editor-cmdline-row-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+}
+
+.devhub-editor-cmdline-row-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  color: var(--secondary);
+}
+
+.devhub-editor-cmdline-row[aria-disabled="true"]
+  .devhub-editor-cmdline-row-title {
+  color: inherit;
+}

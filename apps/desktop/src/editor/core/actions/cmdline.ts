@@ -16,7 +16,7 @@
  * visual mode the selection stays for it (`ex/parse.ts` `actionLine`).
  */
 
-import { isVisual } from "../cursors";
+import { isVisual } from "../types";
 import { actionLine } from "../ex/parse";
 import { defineAction } from "../registry";
 

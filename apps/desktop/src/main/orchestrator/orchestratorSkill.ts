@@ -33,16 +33,20 @@ import {
 	readdirSync,
 	readFileSync,
 	readSync,
-	renameSync,
 	rmSync,
 	statSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { AgentProfile } from "../../model/domain.js";
+import type { AgentProfile } from "../../model/agentProfile.js";
+import { failureText } from "../../model/failure.js";
 import { devhubSkillPaths } from "../agent/devhubSkill.js";
+import { writeFileAtomic, isMissing } from "../../model/atomicFile.js";
+import { ownDirectory } from "../../model/profile.js";
 import { charterFor, type CharterRole } from "./orchestratorCharter.js";
+import { failureReason } from "../failureReason.js";
+import { Refusal } from "../../model/refusal.js";
 
 export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
 
@@ -66,7 +70,7 @@ export interface OrchestratorSkill {
 export function orchestratorSkillPaths(
 	userDataPath: string,
 ): OrchestratorSkill {
-	const root = join(userDataPath, "devhub", "orchestrator-skill");
+	const root = join(ownDirectory(userDataPath), "orchestrator-skill");
 	return {
 		root,
 		skillFile: join(
@@ -108,29 +112,6 @@ export function orchestratorSkillAnswer(userDataPath: string): {
 	};
 }
 
-/**
- * Whether `agentId` is to be launched with the orchestrator's skill: it is
- * the agent the Orchestrator row is assigned to, or it is a new agent in the
- * workspace `orchestrator start` is making its agent in (`starting`, with the
- * agents that were there before) — launched before the row is assigned to it.
- * Every other agent is ordinary, and is not.
- */
-export function isOrchestratorAgent(
-	agentId: string,
-	state: {
-		readonly assigned: string | undefined;
-		readonly starting:
-			| { readonly workspaceId: string; readonly before: ReadonlySet<string> }
-			| undefined;
-		readonly agentsIn: (workspaceId: string) => readonly string[];
-	},
-): boolean {
-	if (state.assigned === agentId) return true;
-	const starting = state.starting;
-	if (starting === undefined || starting.before.has(agentId)) return false;
-	return state.agentsIn(starting.workspaceId).includes(agentId);
-}
-
 /** The skill as a launch takes it: with where its charter is written (`writeCharter`). */
 export type OrchestratorLaunchSkill = OrchestratorSkill & {
 	/** Where a Claude launch writes its charter (`charterDirectory`). */
@@ -139,15 +120,15 @@ export type OrchestratorLaunchSkill = OrchestratorSkill & {
 
 export const APPEND_SYSTEM_PROMPT_FILE = "--append-system-prompt-file";
 
+/** The most of a profile's own prompt file DevHub puts before the charter. */
+const PROMPT_FILE_BYTES = 1024 * 1024;
+
 /**
  * The profile's own `--append-system-prompt-file`, taken out of `args`: its
  * path, and the arguments without it. Claude takes one such file (measured:
  * of two, only the last reaches the model), so the orchestrator's has to
  * carry the profile's too.
  */
-/** The most of a profile's own prompt file DevHub puts before the charter. */
-const PROMPT_FILE_BYTES = 1024 * 1024;
-
 function ownPromptFile(args: readonly string[]): {
 	readonly path: string | undefined;
 	readonly rest: readonly string[];
@@ -159,8 +140,9 @@ function ownPromptFile(args: readonly string[]): {
 		if (argument === APPEND_SYSTEM_PROMPT_FILE) {
 			path = args[index + 1];
 			if (path === undefined) {
-				throw new Error(
+				throw new Refusal(
 					`the profile's ${APPEND_SYSTEM_PROMPT_FILE} is its last argument, with no file after it`,
+					`プロファイルの args の最後が ${APPEND_SYSTEM_PROMPT_FILE} で、そのあとにファイルがありません。`,
 				);
 			}
 			index += 1;
@@ -210,8 +192,9 @@ export function withOrchestratorSkill<
 		// Read here, by DevHub: a relative path would be DevHub's working
 		// directory's, not the Agent's that Claude reads it from.
 		if (!isAbsolute(own.path)) {
-			throw new Error(
+			throw new Refusal(
 				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} is not an absolute path, and the orchestrator's charter goes in the same file: give the file's whole path`,
+				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} は絶対パスではありません。Orchestrator の指示も同じファイルに入れて渡すため、絶対パスで指定してください。`,
 			);
 		}
 		let theirs: string;
@@ -223,7 +206,11 @@ export function withOrchestratorSkill<
 			const fd = openSync(own.path, constants.O_RDONLY | constants.O_NONBLOCK);
 			try {
 				const found = fstatSync(fd);
-				if (!found.isFile()) throw new Error("it is not a regular file");
+				if (!found.isFile())
+					throw new Refusal(
+						"it is not a regular file",
+						"通常のファイルではありません",
+					);
 				// Read to one byte past the limit, and no more: that byte is
 				// what says a file is over it.
 				const buffer = Buffer.alloc(PROMPT_FILE_BYTES + 1);
@@ -241,16 +228,18 @@ export function withOrchestratorSkill<
 					if (length === buffer.length) break;
 				}
 				if (length > PROMPT_FILE_BYTES)
-					throw new Error(
+					throw new Refusal(
 						`it is over the ${String(PROMPT_FILE_BYTES)} bytes DevHub takes`,
+						`DevHub が受け取れる大きさ (${String(PROMPT_FILE_BYTES)} バイト) を超えています`,
 					);
 				theirs = buffer.toString("utf8", 0, length);
 			} finally {
 				closeSync(fd);
 			}
 		} catch (failure: unknown) {
-			throw new Error(
-				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} could not be read, and the orchestrator's charter goes in the same file: ${failure instanceof Error ? failure.message : String(failure)}`,
+			throw new Refusal(
+				`the profile's ${APPEND_SYSTEM_PROMPT_FILE} ${own.path} could not be read, and the orchestrator's charter goes in the same file: ${failureText(failure)}`,
+				`プロファイルの ${APPEND_SYSTEM_PROMPT_FILE} の ${own.path} を読めませんでした: ${failureReason(failure, `${own.path} was not read`)}`,
 				{ cause: failure },
 			);
 		}
@@ -269,7 +258,7 @@ export function withOrchestratorSkill<
 
 /** Where `writeCharter` keeps the charters: beside the skill, not under its `--add-dir`. */
 export function charterDirectory(userDataPath: string): string {
-	return join(userDataPath, "devhub", "orchestrator-charter");
+	return join(ownDirectory(userDataPath), "orchestrator-charter");
 }
 
 /**
@@ -292,7 +281,7 @@ export function writeCharter(directory: string, text: string): string {
 	try {
 		present = readFileSync(path, "utf8");
 	} catch (failure: unknown) {
-		if ((failure as { code?: string }).code !== "ENOENT") throw failure;
+		if (!isMissing(failure)) throw failure;
 	}
 	if (present === text) {
 		// Taken again: a sweep running meanwhile (`sweepCharters`) leaves it.
@@ -300,12 +289,13 @@ export function writeCharter(directory: string, text: string): string {
 		utimesSync(path, now, now);
 		return path;
 	}
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	const temporary = `${path}.${String(process.pid)}.new`;
-	writeFileSync(temporary, text, { mode: 0o600 });
-	renameSync(temporary, path);
+	writeFileAtomic(path, text);
 	return path;
 }
+
+/** A charter's file name (`writeCharter`): 32 hex digits of its text's sha256, `.md`. */
+const CHARTER_NAME = /^[0-9a-f]{32}\.md$/u;
+const CHARTER_NAMES = /(?<![0-9a-f])[0-9a-f]{32}\.md(?![A-Za-z0-9])/gu;
 
 /**
  * Remove the charters no running program was started with (`commandLines`:
@@ -317,10 +307,6 @@ export function writeCharter(directory: string, text: string): string {
  * directory in `ps` (a symlink, a space `ps` shows differently) keeps one
  * by mistake or takes one away. What could not be removed is said, by path.
  */
-/** A charter's file name (`writeCharter`): 32 hex digits of its text's sha256, `.md`. */
-const CHARTER_NAME = /^[0-9a-f]{32}\.md$/u;
-const CHARTER_NAMES = /(?<![0-9a-f])[0-9a-f]{32}\.md(?![A-Za-z0-9])/gu;
-
 export function sweepCharters(
 	directory: string,
 	commandLines: string,
@@ -330,8 +316,7 @@ export function sweepCharters(
 	try {
 		names = readdirSync(directory);
 	} catch (failure: unknown) {
-		if ((failure as { code?: string }).code === "ENOENT")
-			return { removed: [], failed: [] };
+		if (isMissing(failure)) return { removed: [], failed: [] };
 		throw failure;
 	}
 	const live = new Set(commandLines.match(CHARTER_NAMES) ?? []);
@@ -345,9 +330,7 @@ export function sweepCharters(
 			rmSync(path, { force: true });
 			removed.push(path);
 		} catch (failure: unknown) {
-			failed.push(
-				`${path}: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
+			failed.push(`${path}: ${failureText(failure)}`);
 		}
 	}
 	return { removed, failed };
@@ -406,12 +389,12 @@ fork やサブエージェントへの指示、ゲートの仕組み。これら
    - Claude: \`<root>/.claude/skills/<name>/SKILL.md\` (frontmatter の \`name\` と \`description\`)。
    - Codex: 同じ SKILL.md と、\`<root>/AGENTS.md\` に「/<name> か $<name> で始まったら .claude/skills/<name>/SKILL.md を読む」。
 4. **settings.toml は書かない** (マスターのファイル)。必要なら次の行を示して、自分で入れてもらう
-   (Settings ▸ General ▸ Orchestrator でも可)。反映は \`devhub --tell orchestrator restart\`。
+   (Settings ▸ General ▸ Orchestrator でも可)。反映は、マスターが \`devhub --tell orchestrator restart\` を実行したとき。
 
        [orchestrator]
        event_prompt = "/make-progress {EVENT}"
 
-   スキルは文脈に一度だけ展開されることがあるので、毎回読み直す前提を置かず、SKILL.md は短く保つ。
+   スキルは Context に一度だけ展開されることがあるので、毎回読み直す前提を置かず、SKILL.md は短く保つ。
 5. 改訂の依頼には、同じ手順で差分だけ直す。
 `;
 }

@@ -10,10 +10,17 @@
  * - **Naming and finding** an element run in an isolated world of DevHub's
  *   own (`DEVHUB_WORLD`, `elementIdentity.ts`): the page shares its DOM with
  *   that world and nothing else, and Agents are kept out of it (`worlds.ts`).
+ *   One in an iframe is named and found in the iframe (`elementFinder.ts`),
+ *   and drawn over where the page has it. An iframe of another site, or a
+ *   sandboxed one, is out of the debugger's reach: a press into one while
+ *   picking is told to no one but that page, and the drawer says so
+ *   (`pressed`).
  * - **Pins** are drawn over the page by a window of DevHub's
  *   (`commentPins.ts`), where each element is now: measured again every
- *   `TICK_MS` while the Workspace has comments on the page in front. One the
- *   page no longer has is **detached**: still listed, still sent, said so.
+ *   `TICK_MS` while the Workspace has comments on the page in front. One
+ *   whose element has no place there now is still listed and still sent, and
+ *   what became of it is said (`Unpinned`): the page no longer has it, it is
+ *   not drawn, or its iframe went out of reach.
  * - **For an extension** (`browser.pickElement`, `pickFor`): the same
  *   picker, one pick, and the element's `PickedElement` answered to the
  *   extension instead of a comment added: nothing listed, no pin, no
@@ -25,7 +32,8 @@
  *   come back to it, said.
  */
 
-import { containerWords } from "../../model/browserContainer.js";
+import type { PickedElement } from "../../../../../packages/extension-api/devhub.js";
+import { containerWords, keeps } from "../../model/browserContainer.js";
 import { randomUUID } from "node:crypto";
 import {
 	mkdirSync,
@@ -35,7 +43,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { BrowserCommentsWire } from "../../ipc/contract.js";
+import type { BrowserCommentsWire } from "../../ipc/pageHost.js";
+import { failureText } from "../../model/failure.js";
 import { toPane } from "./agentCursor.js";
 import {
 	addRefusal,
@@ -43,18 +52,32 @@ import {
 	commentWords,
 	onPage,
 	type BrowserComment,
-	type PickedElement,
+	type Unpinned,
 } from "./comments.js";
-import type { DrawnPin } from "../../ipc/contract.js";
+import type { DrawnPin } from "../../ipc/pageOverlay.js";
+import type { DevHubMethod } from "./debuggerMux.js";
+import { screenshotRefusal } from "./loginFill.js";
+import { handedOut } from "../secrets/handedOut.js";
+import type { RunPictures } from "./runPictures.js";
 import {
-	DEVHUB_WORLD,
-	IDENTIFY_SOURCE,
-	LOCATE_SOURCE,
-	type ElementIdentity,
-	type Located,
-} from "./elementIdentity.js";
+	findElements,
+	focusedUnreachable,
+	nameElement,
+	type FoundElement,
+	type NamedElement,
+	type UnreachableFrame,
+} from "./elementFinder.js";
+import {
+	inDocument,
+	shared,
+	UNSEEN_FRAME,
+	viewportOf,
+	type PageSender,
+	type Rect,
+} from "./pagePoint.js";
 import type { BrowserTab } from "./types.js";
-import { FULL_SESSION, type WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** How often the commented elements of the page in front are measured again. */
 export const TICK_MS = 300;
@@ -77,8 +100,10 @@ const HIGHLIGHT = {
 };
 
 export interface CommentsPorts {
-	/** Where the elements' pictures are written. */
+	/** Where the elements' pictures are written, of pages that are kept (`keeps`). */
 	readonly folder: string;
+	/** And of the others. */
+	readonly runPictures: RunPictures;
 	/** A Workspace's browser, made if it is not yet. */
 	browser(workspaceId: string): WorkspaceBrowserImpl;
 	/** A Workspace's browser, only if it is made. */
@@ -87,7 +112,7 @@ export interface CommentsPorts {
 	publish(workspaceId: string): void;
 	/** Show the Workspace's page host on ブラウザ, the keys in its chrome. */
 	showChrome(workspaceId: string): void;
-	/** The Agent comments go to: the one last selected in the Workspace, else its only one. */
+	/** The Agent comments go to: the one beside the Workspace's pages (`AppModel.agentBeside`). */
 	target(
 		workspaceId: string,
 	): { readonly agentId: string; readonly name: string } | undefined;
@@ -124,20 +149,25 @@ interface Picking {
 	 * since a press before then is the page's own.
 	 */
 	armed: boolean;
+	/** How many elements Chromium's picker has told. */
+	told: number;
+	/** The last press picked nothing: why, for the drawer, until one picks. */
+	missed?: string;
 }
 
 export class BrowserComments {
 	private readonly ports: CommentsPorts;
 	private readonly lists = new Map<string, BrowserComment[]>();
 	private readonly picking = new Map<string, Picking>();
-	private readonly detached = new Map<string, Set<string>>();
+	/** What became of the comments with no pin on the page in front, by comment id. */
+	private readonly unpinned = new Map<string, ReadonlyMap<string, Unpinned>>();
 	private readonly notes = new Map<
 		string,
 		{ readonly tone: "done" | "error"; readonly text: string }
 	>();
-	/** DevHub's world in each tab's current document, by the tab. */
-	private readonly worlds = new WeakMap<BrowserTab, number>();
 	private readonly busy = new Set<string>();
+	/** Whom each drawer was last told its comments go to (`wire`). */
+	private readonly saidTo = new Map<string, string | undefined>();
 	private timer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(
@@ -163,8 +193,11 @@ export class BrowserComments {
 	/** What the drawer draws, or nothing when there is nothing to say. */
 	wire(workspaceId: string): BrowserCommentsWire | undefined {
 		const list = this.list(workspaceId);
-		const note = this.notes.get(workspaceId);
 		const armed = this.picking.get(workspaceId);
+		const note =
+			armed?.missed === undefined
+				? this.notes.get(workspaceId)
+				: ({ tone: "error", text: armed.missed } as const);
 		const picking = armed?.armed === true;
 		if (list.length === 0 && !picking && note === undefined) return undefined;
 		const front = this.ports.existing(workspaceId)?.activeTab();
@@ -172,8 +205,9 @@ export class BrowserComments {
 			front === undefined || front.contents.isDestroyed()
 				? ""
 				: front.contents.getURL();
-		const detached = this.detached.get(workspaceId);
+		const unpinned = this.unpinned.get(workspaceId);
 		const target = this.ports.target(workspaceId);
+		this.saidTo.set(workspaceId, target?.name);
 		const forExtension = picking ? armed?.forExtension : undefined;
 		return {
 			picking,
@@ -187,11 +221,9 @@ export class BrowserComments {
 				text: one.text,
 				selector: one.selector,
 				comment: one.comment,
-				where: !onPage(one, url)
-					? "elsewhere"
-					: detached?.has(one.id) === true
-						? "detached"
-						: "here",
+				where: onPage(one, url)
+					? (unpinned?.get(one.id) ?? "here")
+					: "elsewhere",
 			})),
 			...(target === undefined ? {} : { to: target.name }),
 			...(note === undefined ? {} : { note }),
@@ -240,21 +272,22 @@ export class BrowserComments {
 				? ""
 				: tab.contents.getURL();
 		if (tab === undefined || !/^https?:\/\//iu.test(url))
-			throw new Error(
+			throw new Refusal(
 				"There is no web page in front to comment on: open one in this workspace's browser first.",
+				"コメントを付けるページが前面にありません。先にこのワークスペースのブラウザでページを開いてください。",
 			);
 		// Its first page still loading: no debugger may attach yet
 		// (`WorkspaceBrowserImpl.handedOut`).
 		if (!browser.handedOut(tab))
-			throw new Error(
+			throw new Refusal(
 				"前面のページはまだ読み込み中です。ページが出てから要素を選んでください。",
 			);
 		if (forExtension === undefined) {
 			const refused = addRefusal(this.list(workspaceId).length);
-			if (refused !== undefined) throw new Error(refused);
-		} else if (tab.container !== FULL_SESSION) {
-			throw new Error(
-				`前面のページは ${containerWords(tab)} にあるため、${forExtension.title} には何も渡しません。要素を選ぶには、コンテナの外で開いてください。`,
+			if (refused !== undefined) throw new Refusal(refused);
+		} else if (!keeps(tab.container)) {
+			throw new Refusal(
+				`前面のページは ${containerWords(tab.container)} にあるため、${forExtension.title} には何も渡しません。要素を選ぶには、コンテナの外で開いてください。`,
 			);
 		}
 		this.stopPicking(workspaceId);
@@ -265,6 +298,8 @@ export class BrowserComments {
 			if (method === "Overlay.inspectNodeRequested") {
 				const id = params["backendNodeId"];
 				if (typeof id !== "number") return;
+				picking.told += 1;
+				delete picking.missed;
 				if (forExtension === undefined) void this.picked(workspaceId, tab, id);
 				else void this.pickedFor(workspaceId, tab, id, forExtension);
 			} else if (method === "Overlay.inspectModeCanceled") {
@@ -279,6 +314,7 @@ export class BrowserComments {
 			},
 			...(forExtension === undefined ? {} : { forExtension }),
 			armed: false,
+			told: 0,
 		};
 		this.picking.set(workspaceId, picking);
 		try {
@@ -288,8 +324,9 @@ export class BrowserComments {
 		} catch (error: unknown) {
 			// Off without answering an extension: the refusal below is its answer.
 			this.end(workspaceId);
-			throw new Error(
-				`Could not start picking an element on this page: ${message(error)}`,
+			throw new Refusal(
+				`Could not start picking an element on this page: ${failureText(error)}`,
+				"このページで要素を選び始められませんでした。ページを再読み込みしてから、もう一度試してください。",
 			);
 		}
 		// Stopped, or picking again, while it was armed: that one says.
@@ -319,6 +356,30 @@ export class BrowserComments {
 		return picking;
 	}
 
+	/**
+	 * The person pressed in a tab's page, in whichever process draws it there.
+	 * While picking, that is an element picked, unless the press went into an
+	 * iframe out of the debugger's reach: Chromium's picker is not in it, so
+	 * the press was that page's and no pick is told. Said in the drawer, with
+	 * what to do instead, once the pick has had its time to come. It is not
+	 * held back (`pressing`, `workspaceBrowser.ts`, says why).
+	 */
+	async pressed(workspaceId: string, tab: BrowserTab): Promise<void> {
+		const picking = this.picking.get(workspaceId);
+		if (picking?.tab !== tab || !picking.armed) return;
+		const { told } = picking;
+		await new Promise((resolve) => setTimeout(resolve, TICK_MS));
+		const over = () =>
+			this.picking.get(workspaceId) !== picking ||
+			picking.told !== told ||
+			tab.contents.isDestroyed();
+		if (over()) return;
+		const frame = await focusedUnreachable(sender(tab));
+		if (frame === undefined || over()) return;
+		picking.missed = unreachableWords(frame);
+		this.published(workspaceId);
+	}
+
 	private async arm(tab: BrowserTab): Promise<void> {
 		await tab.mux.devhub("Overlay.setInspectMode", {
 			mode: "searchForNode",
@@ -338,24 +399,20 @@ export class BrowserComments {
 				.devhub("Overlay.setInspectMode", { mode: "none" })
 				.catch(() => undefined);
 			const refused = addRefusal(this.list(workspaceId).length);
-			if (refused !== undefined) throw new Error(refused);
-			const identity = await this.identify(tab, backendNodeId);
+			if (refused !== undefined) throw new Refusal(refused);
+			const element = await nameElement(sender(tab), backendNodeId);
 			const id = randomUUID();
-			const screenshot = await this.picture(tab, identity, id).catch(
-				() => undefined,
-			);
+			const hidden = (await screenshotRefusal(tab)) !== undefined;
+			const screenshot = hidden
+				? undefined
+				: await this.picture(tab, element, id).catch(() => undefined);
 			const comment: BrowserComment = {
 				id,
-				url: tab.contents.getURL(),
-				title: tab.contents.getTitle(),
-				selector: identity.selector,
-				xpath: identity.xpath,
-				tag: identity.tag,
-				text: identity.text,
-				box: identity.box,
+				...readFrom(tab, element),
 				comment: "",
 				...(screenshot === undefined ? {} : { screenshot }),
-				...(tab.container === FULL_SESSION ? {} : { secret: true }),
+				...(hidden ? { unpictured: true } : {}),
+				...(keeps(tab.container) ? {} : { secret: true }),
 				at: Date.now(),
 			};
 			// Armed again before the comment shows: once it is listed, the
@@ -363,6 +420,11 @@ export class BrowserComments {
 			await this.rearm(workspaceId, tab, this.list(workspaceId).length + 1);
 			this.lists.set(workspaceId, [...this.list(workspaceId), comment]);
 			this.notes.delete(workspaceId);
+			if (hidden)
+				this.notes.set(workspaceId, {
+					tone: "done",
+					text: "DevHub が入力したシークレットの値がページに見えているので、このコメントには画像を付けていません (画像の中の値は伏せられないため)。",
+				});
 			this.saved();
 			this.ensureTimer();
 			// Its words are written in the drawer: the keys go there.
@@ -370,7 +432,7 @@ export class BrowserComments {
 		} catch (error: unknown) {
 			this.notes.set(workspaceId, {
 				tone: "error",
-				text: `Could not comment on that element: ${message(error)}`,
+				text: `Could not comment on that element: ${failureText(error)}`,
 			});
 			await this.rearm(workspaceId, tab, this.list(workspaceId).length);
 		} finally {
@@ -393,19 +455,16 @@ export class BrowserComments {
 		if (this.picking.get(workspaceId)?.forExtension !== forExtension) return;
 		this.end(workspaceId);
 		try {
-			const identity = await this.identify(tab, backendNodeId);
+			const element = await nameElement(sender(tab), backendNodeId);
 			forExtension.resolve({
-				url: tab.contents.getURL(),
-				title: tab.contents.getTitle(),
-				selector: identity.selector,
-				xpath: identity.xpath,
-				tag: identity.tag,
-				text: identity.text,
-				box: identity.box,
+				...readFrom(tab, element),
 			});
 		} catch (error: unknown) {
 			forExtension.reject(
-				new Error(`Could not name that element: ${message(error)}`),
+				new Refusal(
+					`Could not name that element: ${failureText(error)}`,
+					"選んだ要素を特定できませんでした。ページを再読み込みしてから、もう一度選んでください。",
+				),
 			);
 		}
 	}
@@ -426,79 +485,32 @@ export class BrowserComments {
 		if (this.picking.get(workspaceId)?.tab !== tab) await disarm(tab);
 	}
 
-	/** DevHub's world in the tab's document, made once per document. */
-	private async world(tab: BrowserTab, fresh = false): Promise<number> {
-		const known = this.worlds.get(tab);
-		if (known !== undefined && !fresh) return known;
-		const { frameTree } = (await tab.mux.devhub("Page.getFrameTree")) as {
-			frameTree: { frame: { id: string } };
-		};
-		const { executionContextId } = (await tab.mux.devhub(
-			"Page.createIsolatedWorld",
-			{ frameId: frameTree.frame.id, worldName: DEVHUB_WORLD },
-		)) as { executionContextId: number };
-		this.worlds.set(tab, executionContextId);
-		return executionContextId;
-	}
-
-	/** Run `run` in DevHub's world, made again once when the document it was in has gone. */
-	private async inWorld<T>(
-		tab: BrowserTab,
-		run: (context: number) => Promise<T>,
-	): Promise<T> {
-		try {
-			return await run(await this.world(tab));
-		} catch {
-			return run(await this.world(tab, true));
-		}
-	}
-
-	private async identify(
-		tab: BrowserTab,
-		backendNodeId: number,
-	): Promise<ElementIdentity> {
-		return this.inWorld(tab, async (executionContextId) => {
-			const { object } = (await tab.mux.devhub("DOM.resolveNode", {
-				backendNodeId,
-				executionContextId,
-			})) as { object: { objectId?: string } };
-			if (object.objectId === undefined)
-				throw new Error("the element could not be reached");
-			try {
-				const answer = (await tab.mux.devhub("Runtime.callFunctionOn", {
-					objectId: object.objectId,
-					functionDeclaration: IDENTIFY_SOURCE,
-					returnByValue: true,
-				})) as {
-					result: { value?: ElementIdentity };
-					exceptionDetails?: { text?: string };
-				};
-				if (answer.exceptionDetails !== undefined || !answer.result.value)
-					throw new Error(
-						answer.exceptionDetails?.text ?? "the element could not be named",
-					);
-				return answer.result.value;
-			} finally {
-				void tab.mux
-					.devhub("Runtime.releaseObject", { objectId: object.objectId })
-					.catch(() => undefined);
-			}
-		});
-	}
-
-	/** The element as it looks, cut out of the page with a margin: a JPEG of DevHub's. */
+	/**
+	 * The element as it looks, cut out of the page with a margin: a JPEG of
+	 * DevHub's. What is in sight of it, past the edges of the iframe it is in
+	 * and of the page's area being nothing of the element's.
+	 */
 	private async picture(
 		tab: BrowserTab,
-		identity: ElementIdentity,
+		{ shown }: NamedElement,
 		id: string,
 	): Promise<string | undefined> {
 		const pad = 8;
-		const { box, scroll } = identity;
-		const x = Math.max(0, box.x - pad);
-		const y = Math.max(0, box.y - pad);
-		const width = Math.min(box.x + box.width + pad, 10_000) - x;
-		const height = Math.min(box.y + box.height + pad, 10_000) - y;
-		if (width < 1 || height < 1) return undefined;
+		const viewport = await viewportOf(sender(tab));
+		const seen =
+			shown &&
+			shared(
+				{
+					x: shown.x - pad,
+					y: shown.y - pad,
+					width: shown.width + 2 * pad,
+					height: shown.height + 2 * pad,
+				},
+				{ x: 0, y: 0, width: viewport.width, height: viewport.height },
+			);
+		if (seen === undefined || seen.width < 1 || seen.height < 1)
+			return undefined;
+		const { width, height } = seen;
 		const scale = Math.min(
 			1,
 			PICTURE_MAX.width / width,
@@ -507,11 +519,17 @@ export class BrowserComments {
 		const { data } = (await tab.mux.devhub("Page.captureScreenshot", {
 			format: "jpeg",
 			quality: 85,
-			clip: { x: x + scroll.x, y: y + scroll.y, width, height, scale },
+			clip: { ...inDocument(viewport, seen), width, height, scale },
 		})) as { data: string };
+		// The page may have shown a secret meanwhile, or gone.
+		const refused = await screenshotRefusal(tab);
+		if (refused !== undefined || tab.contents.isDestroyed()) return undefined;
+		const bytes = Buffer.from(data, "base64");
+		if (!keeps(tab.container))
+			return this.ports.runPictures.write(`${id}.jpg`, bytes, tab.container);
 		mkdirSync(this.ports.folder, { recursive: true });
 		const path = join(this.ports.folder, `${id}.jpg`);
-		writeFileSync(path, Buffer.from(data, "base64"));
+		writeFileSync(path, bytes);
 		return path;
 	}
 
@@ -540,7 +558,7 @@ export class BrowserComments {
 			workspaceId,
 			list.filter((one) => one !== gone),
 		);
-		removePicture(gone);
+		this.removePicture(gone);
 		this.notes.delete(workspaceId);
 		this.saved();
 		this.published(workspaceId);
@@ -560,11 +578,16 @@ export class BrowserComments {
 				this.edit(workspaceId, id, text);
 		}
 		const list = this.list(workspaceId);
-		if (list.length === 0) throw new Error("There are no comments to send.");
+		if (list.length === 0)
+			throw new Refusal(
+				"There are no comments to send.",
+				"送るコメントがありません。",
+			);
 		const target = this.ports.target(workspaceId);
 		if (target === undefined)
-			throw new Error(
-				"This workspace has no Agent to send the comments to: start or open one first.",
+			throw new Refusal(
+				"This workspace has no Agent to send the comments to: start one with a conversation, or select the one meant.",
+				"コメントの送信先のエージェントが決まりません。会話のできるエージェントを始めるか、送る相手を一度選んでください。",
 			);
 		let total = 0;
 		const sent = list.map((one): BrowserComment => {
@@ -582,13 +605,15 @@ export class BrowserComments {
 			total += size;
 			return one;
 		});
-		const text = commentsMessage(
-			sent,
-			this.detached.get(workspaceId) ?? new Set(),
+		const text = handedOut.masked(
+			commentsMessage(sent, this.unpinned.get(workspaceId)),
 		);
 		const pictures = sent.flatMap((one) =>
 			one.screenshot === undefined ? [] : [one.screenshot],
 		);
+		for (const path of pictures)
+			if (this.ports.runPictures.has(path))
+				this.ports.runPictures.goesIn(path, SENT_KEPT_MS);
 		this.ports.deliver(target.agentId, text, pictures, (delivered) => {
 			if (delivered) {
 				this.notes.set(workspaceId, {
@@ -610,7 +635,7 @@ export class BrowserComments {
 		this.stopPicking(workspaceId);
 		this.sweep();
 		this.lists.set(workspaceId, []);
-		this.detached.delete(workspaceId);
+		this.unpinned.delete(workspaceId);
 		this.notes.set(workspaceId, {
 			tone: "done",
 			text: `${countWords(list.length)} sent to ${target.name}: it reads them at its next prompt.`,
@@ -637,13 +662,34 @@ export class BrowserComments {
 			this.stopPicking(workspaceId);
 	}
 
+	/**
+	 * The Agents, their names or which one is selected may have moved: each
+	 * drawer with comments to send says whom they go to now.
+	 */
+	targetsMoved(): void {
+		for (const [workspaceId, list] of this.lists)
+			if (
+				list.length > 0 &&
+				this.saidTo.get(workspaceId) !== this.ports.target(workspaceId)?.name
+			)
+				this.ports.publish(workspaceId);
+	}
+
+	private removePicture({ screenshot }: BrowserComment): void {
+		if (screenshot === undefined) return;
+		if (this.ports.runPictures.has(screenshot))
+			this.ports.runPictures.remove(screenshot);
+		else rmSync(screenshot, { force: true });
+	}
+
 	/** A Workspace closed: its comments and their pictures go with it. */
 	forget(workspaceId: string): void {
 		this.stopPicking(workspaceId);
-		for (const one of this.list(workspaceId)) removePicture(one);
+		for (const one of this.list(workspaceId)) this.removePicture(one);
 		const had = this.lists.delete(workspaceId);
-		this.detached.delete(workspaceId);
+		this.unpinned.delete(workspaceId);
 		this.notes.delete(workspaceId);
+		this.saidTo.delete(workspaceId);
 		if (had) this.saved();
 	}
 
@@ -697,7 +743,7 @@ export class BrowserComments {
 		}
 	}
 
-	/** One measurement of a Workspace's page in front: its pins drawn, its detached ones said. */
+	/** One measurement of a Workspace's page in front: its pins drawn, and what became of those with none said. */
 	async locate(
 		workspaceId: string,
 		browser: WorkspaceBrowserImpl,
@@ -709,63 +755,41 @@ export class BrowserComments {
 		const tab = browser.pageShown();
 		if (tab === undefined || tab.contents.isDestroyed()) return;
 		const url = tab.contents.getURL();
-		const here = list
-			.map((one) => ({ one }))
-			.filter(({ one }) => onPage(one, url));
+		const here = list.filter((one) => onPage(one, url));
 		if (here.length === 0) return;
 		// Not while the document is still coming: every element would read as gone.
 		if (tab.contents.isLoading()) return;
-		let found: readonly Located[];
+		let found: readonly FoundElement[];
 		try {
-			found = await this.inWorld(tab, async (executionContextId) => {
-				const answer = (await tab.mux.devhub("Runtime.callFunctionOn", {
-					executionContextId,
-					functionDeclaration: LOCATE_SOURCE,
-					arguments: [
-						{ value: here.map(({ one }) => [one.selector, one.xpath]) },
-					],
-					returnByValue: true,
-				})) as { result: { value?: Located[] } };
-				return answer.result.value ?? [];
-			});
+			found = await findElements(sender(tab), here);
 		} catch {
+			// A document of the page went while it was looked in: the next
+			// measurement finds what is there then.
 			return;
 		}
 		if (tab !== browser.pageShown() || tab.contents.getURL() !== url) return;
 		const zoom = tab.zoom ?? 1;
 		const rects = new Map<string, DrawnPin["rect"]>();
-		const gone = new Set(
-			[...(this.detached.get(workspaceId) ?? [])].filter(
-				(id) => !here.some(({ one }) => one.id === id),
-			),
+		const before =
+			this.unpinned.get(workspaceId) ?? new Map<string, Unpinned>();
+		// Another page's comments stay as they were last found.
+		const unpinned = new Map(
+			[...before].filter(([id]) => !here.some((one) => one.id === id)),
 		);
-		here.forEach(({ one }, index) => {
-			const box = found[index];
-			if (box === null || box === undefined) {
-				gone.add(one.id);
-				return;
-			}
-			rects.set(
-				one.id,
-				toPane(
-					[
-						box.x,
-						box.y,
-						box.x + box.width,
-						box.y,
-						box.x + box.width,
-						box.y + box.height,
-						box.x,
-						box.y + box.height,
-					],
-					zoom,
-				),
-			);
+		here.forEach(({ id }, index) => {
+			const one = found[index]!;
+			if (one.kind !== "drawn") unpinned.set(id, one.kind);
+			// Scrolled out of its iframe's sight, it has no pin until it is
+			// back, as one scrolled out of the page's.
+			else if (one.at.shown !== undefined)
+				rects.set(id, toPane(corners(one.at.shown), zoom));
 		});
 		browser.pins.measure(tab, url, rects);
-		const before = this.detached.get(workspaceId) ?? new Set<string>();
-		if (before.size !== gone.size || [...gone].some((id) => !before.has(id))) {
-			this.detached.set(workspaceId, gone);
+		if (
+			before.size !== unpinned.size ||
+			[...unpinned].some(([id, kind]) => before.get(id) !== kind)
+		) {
+			this.unpinned.set(workspaceId, unpinned);
 			this.published(workspaceId);
 		}
 	}
@@ -798,6 +822,51 @@ export class BrowserComments {
 	}
 }
 
+/** DevHub's own road to a tab's page (`DebuggerMux.devhub`), for finding what is in it. */
+function sender(tab: BrowserTab): PageSender<DevHubMethod> {
+	return (method, params, sessionId) =>
+		tab.mux.devhub(method, params, sessionId);
+}
+
+/** What finds a picked element again, as a comment and an extension have it. */
+/**
+ * What a comment, or an extension, is given of the page and its element. A
+ * secret DevHub handed out is masked in it: it is kept on disk and leaves
+ * DevHub.
+ */
+function readFrom(
+	{ contents }: BrowserTab,
+	{ shown: _shown, ...element }: NamedElement,
+) {
+	return {
+		...element,
+		url: handedOut.masked(contents.getURL()),
+		title: handedOut.masked(contents.getTitle()),
+		text: handedOut.masked(element.text),
+	};
+}
+
+/** A box's corners, clockwise from the top left, as a quad has them. */
+function corners({ x, y, width, height }: Rect): readonly number[] {
+	return [x, y, x + width, y, x + width, y + height, x, y + height];
+}
+
+/** An address longer than this is not written out in the drawer. */
+const ADDRESS_MAX = 200;
+
+/** Why a press into an iframe out of reach picked nothing, and what to do instead. */
+function unreachableWords({ src }: UnreachableFrame): string {
+	const web = /^https?:\/\//iu.test(src);
+	return [
+		`${web ? `${new URL(src).host} の` : ""}枠（iframe）の中が押されました。`,
+		`${UNSEEN_FRAME}ため、中の要素を選べません。クリックは枠の中のページに届いています。`,
+		web
+			? `中の要素を選ぶには、枠のページ${src.length > ADDRESS_MAX ? "" : ` (${src}) `}をタブで開いてください。`
+			: "",
+		"枠全体のことなら、すぐ外側の要素を選んで書いてください。",
+	].join("");
+}
+
 /**
  * Chromium's picker off. `Overlay.disable` as well: with the mode `none`
  * alone the page heard no click any more (measured on this Electron).
@@ -810,15 +879,6 @@ async function disarm(tab: BrowserTab): Promise<void> {
 	await tab.mux.devhub("Overlay.disable").catch(() => undefined);
 }
 
-function removePicture(comment: BrowserComment): void {
-	if (comment.screenshot !== undefined)
-		rmSync(comment.screenshot, { force: true });
-}
-
 function countWords(count: number): string {
 	return count === 1 ? "1 comment" : `${String(count)} comments`;
-}
-
-function message(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

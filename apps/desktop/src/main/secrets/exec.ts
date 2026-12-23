@@ -30,7 +30,7 @@
  *    start leaves is removed after it. The stdin value goes down the
  *    program's stdin pipe.
  * 7. Its stdout and stderr come back as the answer, which `TellService.run`
- *    masks with main's redaction set as it masks every answer. An output cut
+ *    masks (`handedOut.ts`) as it masks every answer. An output cut
  *    at the cap drops the tail where a value's head could stand unmatched.
  *
  * Every run, approved or refused, is a line of `credentials-audit.jsonl`
@@ -38,42 +38,54 @@
  * value.
  */
 
+import type { OutputStream } from "../terminal/childRun.js";
+import { type ProgramEnded, endedWords } from "../../model/endedWords.js";
+import { failureText } from "../../model/failure.js";
 import {
+	SECRET_NOT_HANDED,
 	secretsForProgramsRefusal,
 	type AgentGrant,
-} from "../../model/browserAccess.js";
-import type { SecretRef } from "../../model/secretRef.js";
+} from "../../model/grants.js";
+import { type SecretRef, holdsReference } from "../../model/secretRef.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { handedOut } from "./handedOut.js";
+import { handOut } from "./handOut.js";
 import {
 	CredentialRefused,
-	quoteWord,
+	programWords,
+	viaWords,
 	type ApprovedVia,
 	type Credentials,
+	type ProgramRequest,
 } from "./credentials.js";
 import {
 	freshSlot,
+	dropSecrets,
 	placeSecret,
 	withSecretReader,
 	type SecretLocations,
 } from "./secretLaunch.js";
 import type { SecretValue } from "./secretValue.js";
+import { EXEC_TIMEOUT_MS } from "../../model/verbCards.js";
 
-/** How long a program may run before DevHub stops it. */
-export const EXEC_TIMEOUT_MS = 10 * 60_000;
 /** How much of its stdout and stderr is read. */
 export const EXEC_STDOUT_BYTES = 1024 * 1024;
 export const EXEC_STDERR_BYTES = 256 * 1024;
 
-/** What `secrets exec` asks for, as the CLI parsed it. */
+/**
+ * What `secrets exec` asks for, as the CLI parsed it: its references are text.
+ * Once each is known to be one an Agent may use, it is the `ProgramRequest`
+ * everything after goes by.
+ */
 export interface ExecAsk {
 	/** The asking Agent; undefined: a terminal that is not an Agent's. */
 	readonly agentId: string | undefined;
 	/** Its name, or what a terminal that is not an Agent's is called. */
 	readonly agentName: string;
-	/** Where the question is shown. */
-	readonly workspaceId: string;
+	/** Where it asks from; undefined: no Workspace of DevHub's. */
+	readonly workspaceId: string | undefined;
 	readonly env: readonly { readonly name: string; readonly ref: string }[];
 	readonly stdin?: string;
 	readonly argv: readonly string[];
@@ -83,34 +95,28 @@ export interface ExecAsk {
 
 export interface ExecPorts {
 	readonly credentials: Credentials;
-	/** The Agent's grants now (`BrowserHost.grants`). */
+	/** The Agent's grants now (`BrowserAgents.grants`). */
 	grants(agentId: string): readonly AgentGrant[];
 	/** How the person checks a grant, as the command line labels it. */
 	toggle(grant: AgentGrant): string;
 	/** The machine the caller runs on. */
-	readonly runtime: Pick<Runtime, "exec" | "where">;
+	readonly runtime: Pick<Runtime, "exec" | "names">;
 }
 
 /** What the program did. */
-export interface ExecOutcome {
+export interface ExecOutcome extends ProgramEnded {
 	readonly command: string;
 	readonly directory: string;
 	readonly via: ApprovedVia;
-	/** Its exit code; null when a signal ended it. */
-	readonly code: number | null;
-	readonly signal: string | null;
 	readonly stdout: string;
 	readonly stderr: string;
 	/** Which output was cut at its cap. */
-	readonly cut: readonly ("stdout" | "stderr")[];
+	readonly cut: readonly OutputStream[];
 }
-
-/** A secret reference standing in an argv word: `devhub://…`, `op://…`. */
-const REFERENCE_IN_WORD = /(?:^|[^A-Za-z0-9+.-])(?:devhub|op):\/\//u;
 
 /** The first word of `argv` that holds a secret reference, if one does. */
 export function argvReference(argv: readonly string[]): string | undefined {
-	return argv.find((word) => REFERENCE_IN_WORD.test(word));
+	return argv.find(holdsReference);
 }
 
 /** What an Agent reads when a word of its argv holds a reference. */
@@ -131,15 +137,10 @@ export async function execWithSecrets(
 	ask: ExecAsk,
 ): Promise<ExecOutcome> {
 	const { credentials } = ports;
-	const command = ask.argv.map((word) => quoteWord(word)).join(" ");
-	const directory = `${ask.cwd}${ports.runtime.where}`;
-	const given = [
-		...ask.env.map((one) => `${one.name}=${one.ref}`),
-		...(ask.stdin === undefined ? [] : [`標準入力=${ask.stdin}`]),
-	].join("、");
+	const { command, directory, given } = programWords(ask, ports.runtime.names);
 	const log = (outcome: Outcome, detail: string) => {
 		credentials.record({
-			agentId: ask.agentId ?? "(エージェントでない端末)",
+			agentId: ask.agentId ?? "（エージェントでないターミナル）",
 			road: "cli",
 			action: "secrets-exec",
 			url: directory,
@@ -148,109 +149,78 @@ export async function execWithSecrets(
 			detail,
 		});
 	};
-	const refuse = (message: string): never => {
-		log("refused", message);
-		throw new CredentialRefused(message);
+	const refused = (failure: unknown) => {
+		log("refused", failureText(failure));
 	};
-	const granted = () =>
-		ask.agentId === undefined ||
-		ports.grants(ask.agentId).includes("secrets_for_programs");
 
 	const word = argvReference(ask.argv);
-	if (word !== undefined) refuse(argvReferenceRefusal(word));
-	if (!granted())
-		refuse(secretsForProgramsRefusal(ask.agentName, given, ports.toggle));
-	let env: { readonly name: string; readonly ref: SecretRef }[];
-	let stdinRef: SecretRef | undefined;
-	try {
-		const notDone = "渡しませんでした (何も実行していません)";
-		env = ask.env.map((one) => ({
-			name: one.name,
-			ref: credentials.agentRef(one.ref, notDone),
-		}));
-		stdinRef =
-			ask.stdin === undefined
+	if (word !== undefined) {
+		const failure = new CredentialRefused(argvReferenceRefusal(word));
+		refused(failure);
+		throw failure;
+	}
+	return handOut({
+		noGrant: () =>
+			ask.agentId === undefined ||
+			ports.grants(ask.agentId).includes("secrets_for_programs")
 				? undefined
-				: credentials.agentRef(ask.stdin, notDone);
-	} catch (failure: unknown) {
-		return refuse(failure instanceof Error ? failure.message : String(failure));
-	}
-
-	let via: ApprovedVia;
-	try {
-		via = await credentials.approveProgram({
-			agentId: ask.agentId,
-			agentName: ask.agentName,
-			workspaceId: ask.workspaceId,
-			env,
-			...(stdinRef === undefined ? {} : { stdin: stdinRef }),
-			argv: ask.argv,
-			cwd: ask.cwd,
-			where: ports.runtime.where,
-			...(ask.gone === undefined ? {} : { gone: ask.gone }),
-		});
-	} catch (failure: unknown) {
-		return refuse(failure instanceof Error ? failure.message : String(failure));
-	}
-	// The grant may have gone while the person was asked.
-	if (!granted())
-		refuse(secretsForProgramsRefusal(ask.agentName, given, ports.toggle));
-
-	const why = `${ask.agentName} の secrets exec (${ask.argv[0] ?? ""})`;
-	let values: { readonly name: string; readonly value: SecretValue }[];
-	let stdin: SecretValue | undefined;
-	try {
-		values = [];
-		for (const one of env)
-			values.push({
-				name: one.name,
-				value: await credentials.resolveRef(one.ref, why, "実行していません"),
-			});
-		stdin =
-			stdinRef === undefined
-				? undefined
-				: await credentials.resolveRef(stdinRef, why, "実行していません");
-	} catch (failure: unknown) {
-		return refuse(failure instanceof Error ? failure.message : String(failure));
-	}
-
-	const approved = `承認: ${viaWords(via)}`;
-	try {
-		const outcome = await run(ports.runtime, ask, values, stdin, credentials);
-		log(
-			"ok",
-			`${approved}、${outcome.signal === null ? `終了コード ${String(outcome.code)}` : `シグナル ${outcome.signal}`}`,
-		);
-		return { command, directory, via, ...outcome };
-	} catch (failure: unknown) {
-		const message =
-			failure instanceof Error ? failure.message : String(failure);
-		log("failed", `${approved}、${message}`);
-		throw new CredentialRefused(
-			`${command} を ${directory} で実行できませんでした: ${message}`,
-		);
-	}
-}
-
-/** How an approval was given, as the log and the answer say it. */
-function viaWords(via: ApprovedVia): string {
-	switch (via) {
-		case "touch-id":
-			return "Touch ID";
-		case "dialog":
-			return "ダイアログのボタン";
-		case "remembered":
-			return "DevHub を終えるまで覚えた承認";
-	}
+				: secretsForProgramsRefusal(ask.agentName, given, ports.toggle),
+		approve: async () => {
+			const { stdin, ...rest } = ask;
+			const request: ProgramRequest = {
+				...rest,
+				env: ask.env.map((one) => ({
+					name: one.name,
+					ref: credentials.agentRef(one.ref, SECRET_NOT_HANDED),
+				})),
+				...(stdin === undefined
+					? {}
+					: { stdin: credentials.agentRef(stdin, SECRET_NOT_HANDED) }),
+				machine: ports.runtime.names,
+			};
+			return { request, via: await credentials.approveProgram(request) };
+		},
+		refused,
+		give: async ({ request, via }) => {
+			const value = (ref: SecretRef) =>
+				credentials.resolveRef(
+					ref,
+					`${request.agentName} の secrets exec (${request.argv[0] ?? ""})`,
+					"実行していません",
+				);
+			const values: { readonly name: string; readonly value: SecretValue }[] =
+				[];
+			let stdin: SecretValue | undefined;
+			try {
+				for (const one of request.env)
+					values.push({ name: one.name, value: await value(one.ref) });
+				if (request.stdin !== undefined) stdin = await value(request.stdin);
+			} catch (failure: unknown) {
+				refused(failure);
+				throw failure;
+			}
+			const approved = `承認: ${viaWords(via)}`;
+			try {
+				const outcome = await run(ports.runtime, request, values, stdin);
+				log("ok", `${approved}、${endedWords(outcome)}`);
+				return { command, directory, via, ...outcome };
+			} catch (failure: unknown) {
+				const message = failureText(failure);
+				log("failed", `${approved}、${message}`);
+				throw new CredentialRefused(
+					`${command} を ${directory} で実行できませんでした: ${message}`,
+				);
+			}
+		},
+	});
 }
 
 /** The program itself: delivered, run, its delivery files gone after. */
 async function run(
-	runtime: Pick<Runtime, "exec" | "where">,
-	ask: ExecAsk,
+	runtime: Pick<Runtime, "exec" | "names">,
+	request: ProgramRequest,
 	values: readonly { readonly name: string; readonly value: SecretValue }[],
 	stdin: SecretValue | undefined,
-	credentials: Credentials,
 ): Promise<Omit<ExecOutcome, "command" | "directory" | "via">> {
 	const slot = freshSlot();
 	const locations: Record<string, string> = {};
@@ -258,13 +228,13 @@ async function run(
 	const stop = () => {
 		cancel.cancel();
 	};
-	ask.gone?.addEventListener("abort", stop, { once: true });
+	request.gone?.addEventListener("abort", stop, { once: true });
 	try {
 		for (const { name, value } of values)
 			locations[name] = await placeSecret(runtime, `${slot}.${name}`, value);
 		const result = await runtime.exec({
-			argv: withSecretReader(ask.argv, locations as SecretLocations),
-			cwd: ask.cwd,
+			argv: withSecretReader(request.argv, locations as SecretLocations),
+			cwd: request.cwd,
 			stdin:
 				stdin === undefined
 					? new Uint8Array()
@@ -277,13 +247,9 @@ async function run(
 				overflow: { kind: "truncate" },
 			},
 		});
-		const held = Math.max(0, credentials.redactions.longest() - 1);
-		const cut: ("stdout" | "stderr")[] = [];
-		const text = (
-			bytes: Buffer,
-			cap: number,
-			which: "stdout" | "stderr",
-		): string => {
+		const held = Math.max(0, handedOut.longest() - 1);
+		const cut: OutputStream[] = [];
+		const text = (bytes: Buffer, cap: number, which: OutputStream): string => {
 			const read = bytes.toString("utf8");
 			if (bytes.length < cap) return read;
 			cut.push(which);
@@ -297,24 +263,11 @@ async function run(
 			cut,
 		};
 	} finally {
-		ask.gone?.removeEventListener("abort", stop);
+		request.gone?.removeEventListener("abort", stop);
 		// A start that never read its files (the directory was not there,
 		// the program was stopped first) leaves them: gone now, not in ten
 		// minutes.
-		const left = Object.values(locations);
-		if (left.length > 0)
-			await runtime
-				.exec({
-					argv: ["rm", "-f", "--", ...left],
-					deadline: OperationDeadline.in(30_000),
-					cancel: new CancellationToken(),
-					limits: {
-						stdoutBytes: 4096,
-						stderrBytes: 4096,
-						overflow: { kind: "truncate" },
-					},
-				})
-				.catch(() => undefined);
+		await dropSecrets(runtime, Object.values(locations));
 	}
 }
 
@@ -326,17 +279,13 @@ export function execAnswer(outcome: ExecOutcome): {
 	readonly message: string;
 	readonly data: Record<string, unknown>;
 } {
-	const ended =
-		outcome.signal === null
-			? `終了コード ${String(outcome.code)}`
-			: `シグナル ${outcome.signal} で終了`;
 	const section = (name: string, text: string) =>
 		text === ""
 			? `### ${name}\n(なし)`
 			: `### ${name}\n${text.replace(/\n$/u, "")}`;
 	return {
 		message: [
-			`### Result\n${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${ended}。出力の中のシークレットの値は ●●●● (n 文字) に置き換えています。`,
+			`### Result\n${outcome.command} を ${outcome.directory} でシークレットを渡して実行しました (${viaWords(outcome.via)})。${endedWords(outcome)} で終了しました。出力の中のシークレットの値は ●●●● (n 文字) に置き換えています。`,
 			section("stdout", outcome.stdout),
 			section("stderr", outcome.stderr),
 		].join("\n"),

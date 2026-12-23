@@ -2,13 +2,14 @@
  * The pages' notices, said as DevHub's notices (`docs/page-notices.md`).
  *
  * The window's document tells its page notices whole whenever they move
- * (`ShellBridge.tellPageNotices`); each is a keyed fact of main's notice
+ * (`PAGE_NOTICE_CALLS`); each is a keyed fact of main's notice
  * board (`noticeBoard.ts`) for as long as the document declares it: the
  * toast at the window's top right, then the notification history with its
  * buttons, until the page stops declaring it.
  *
- * - **Which page.** Its summary starts with the page's name, and its first
- *   button is 「そのページを表示」, which brings the page in front.
+ * - **Which page.** Its summary starts with the page's name, and while the
+ *   page is not in view its first button is 「そのページを表示」, which brings
+ *   the page in front.
  * - **The same key** is the same notice: its words and buttons are updated
  *   in place. A document that tells the same words again says nothing new.
  * - **A key no longer declared** is resolved; a document that goes takes
@@ -28,11 +29,10 @@
  */
 
 import type {
-	NoticeLevel,
 	PageNoticePressWire,
 	PageNoticeSaidWire,
-} from "../../ipc/contract.js";
-import type { Notice, NoticeAction } from "./noticeBoard.js";
+} from "../../ipc/pageNotices.js";
+import type { BoardAction, FactNotice } from "./noticeBoard.js";
 
 /** The button that brings a notice's page in front. */
 export const SHOW_PAGE_LABEL = "そのページを表示";
@@ -41,153 +41,108 @@ export const SHOW_PAGE_LABEL = "そのページを表示";
 export interface PageNoticeDocument {
 	readonly id: number;
 	isDestroyed(): boolean;
-	/** A press, back to the document (`CHANNELS.pageNoticePress`). */
+	/** A press, back to the document (`PAGE_NOTICE_CALLS.onPageNoticePress`). */
 	press(press: PageNoticePressWire): void;
 }
 
 export interface PageNoticeRelayPorts<D extends PageNoticeDocument> {
-	readonly report: (notice: Notice & { readonly key: string }) => number;
-	readonly resolve: (key: string) => void;
+	/** One document's notices, whole (`noticeBoard.ts`, rule 11). */
+	readonly standing: (source: string, notices: readonly FactNotice[]) => void;
 	/** The page's name, as the person knows it; throws for a page there is none of. */
 	readonly name: (document: D, page: string) => string;
+	/** Whether the page is on screen in the window now. */
+	readonly inView: (page: string) => boolean;
 	/** Bring the page in front, with the keys. */
 	readonly reveal: (document: D, page: string) => Promise<void> | void;
 }
 
-interface Said {
-	/** The board's key. */
-	readonly key: string;
-	/** What it says, to know a telling that changes nothing. */
-	readonly words: string;
-}
-
-/** The words of a notice and its buttons' labels: what is drawn. */
-function wordsOf(notice: PageNoticeSaidWire): string {
-	return JSON.stringify([
-		notice.level,
-		notice.summary,
-		notice.detail ?? "",
-		notice.actions,
-		notice.closable,
-	]);
-}
-
-/** One page notice as it came over the wire, checked. */
-export function pageNoticeSaid(value: unknown): PageNoticeSaidWire {
-	const v = value as Partial<Record<keyof PageNoticeSaidWire, unknown>> | null;
-	const levels: readonly unknown[] = ["error", "info"];
-	if (
-		typeof v !== "object" ||
-		v === null ||
-		typeof v.page !== "string" ||
-		v.page === "" ||
-		typeof v.key !== "string" ||
-		v.key === "" ||
-		!levels.includes(v.level) ||
-		typeof v.summary !== "string" ||
-		(v.detail !== undefined && typeof v.detail !== "string") ||
-		!Array.isArray(v.actions) ||
-		v.actions.some((one) => typeof one !== "string") ||
-		typeof v.closable !== "boolean" ||
-		(v.again !== undefined && v.again !== true)
-	)
-		throw new Error("a page notice is not one");
-	return {
-		page: v.page,
-		key: v.key,
-		level: v.level as NoticeLevel,
-		summary: v.summary,
-		...(v.detail === undefined ? {} : { detail: v.detail }),
-		actions: v.actions as readonly string[],
-		closable: v.closable,
-		...(v.again === true ? { again: true as const } : {}),
-	};
+function sourceOf(document: { readonly id: number }): string {
+	return `page-notice:${String(document.id)}`;
 }
 
 export class PageNoticeRelay<D extends PageNoticeDocument> {
-	/** Each document's notices standing, by page and key. */
-	readonly #standing = new Map<number, Map<string, Said>>();
+	/** Each document's notices, as it last told them. */
+	readonly #told = new Map<
+		number,
+		{ readonly document: D; readonly notices: readonly PageNoticeSaidWire[] }
+	>();
 	readonly #ports: PageNoticeRelayPorts<D>;
 
 	constructor(ports: PageNoticeRelayPorts<D>) {
 		this.#ports = ports;
 	}
 
-	/** `document`'s whole set now (`ShellBridge.tellPageNotices`). */
-	told(document: D, value: unknown): void {
-		if (!Array.isArray(value))
-			throw new Error("a document's page notices are not a list");
-		const notices = value.map(pageNoticeSaid);
-		const standing = this.#standing.get(document.id) ?? new Map<string, Said>();
-		const ids = new Set<string>();
-		for (const notice of notices) {
-			const id = `${notice.page}\u0000${notice.key}`;
-			if (ids.has(id))
-				throw new Error(`page notices of ${notice.page} share a key`);
-			ids.add(id);
-		}
-		// What is no longer declared first: a notice that cannot be said
-		// below leaves the rest as they are.
-		for (const [id, said] of standing)
-			if (!ids.has(id)) {
-				this.#ports.resolve(said.key);
-				standing.delete(id);
-			}
-		if (standing.size === 0) this.#standing.delete(document.id);
-		else this.#standing.set(document.id, standing);
-		let failed: unknown;
-		for (const notice of notices) {
-			const id = `${notice.page}\u0000${notice.key}`;
-			const key = `page-notice:${String(document.id)}:${notice.page}:${notice.key}`;
-			const words = wordsOf(notice);
-			const had = standing.get(id);
-			// The same words while it stands, or while the person keeps it put
-			// away (the history cleared): nothing new.
-			if (had?.words === words) continue;
-			const quiet = had === undefined && notice.again === true;
-			try {
-				this.#ports.report({
-					key,
-					level: notice.level,
-					summary: `${this.#ports.name(document, notice.page)}: ${notice.summary}`,
-					...(notice.detail === undefined ? {} : { detail: notice.detail }),
-					actions: this.#actions(document, notice),
-					...(notice.closable
-						? {
-								putAway: () => {
-									this.#press(document, notice, "close");
-								},
-							}
-						: {}),
-					...(quiet ? { quiet: true as const } : {}),
-				});
-			} catch (error: unknown) {
-				// Not standing: said again at the next telling. The first
-				// failure is thrown once the rest are said.
-				failed ??= error;
-				continue;
-			}
-			standing.set(id, { key, words });
-			this.#standing.set(document.id, standing);
-		}
-		if (failed !== undefined) throw failed;
+	/** `document`'s whole set now (`PAGE_NOTICE_CALLS`). */
+	told(document: D, notices: readonly PageNoticeSaidWire[]): void {
+		const ids = new Set(notices.map(({ page, key }) => `${page}\u0000${key}`));
+		if (ids.size !== notices.length)
+			throw new Error("two page notices of one page share a key");
+		if (notices.length === 0) this.#told.delete(document.id);
+		else this.#told.set(document.id, { document, notices });
+		this.#say(document, notices);
+	}
+
+	/** What is on screen may have moved: a page in view offers no way to it. */
+	moved(): void {
+		for (const { document, notices } of this.#told.values())
+			this.#say(document, notices);
 	}
 
 	/** The document is gone (closed, reloaded): its notices go with it. */
 	gone(document: { readonly id: number }): void {
-		for (const said of this.#standing.get(document.id)?.values() ?? [])
-			this.#ports.resolve(said.key);
-		this.#standing.delete(document.id);
+		if (this.#told.delete(document.id))
+			this.#ports.standing(sourceOf(document), []);
 	}
 
-	#actions(document: D, notice: PageNoticeSaidWire): NoticeAction[] {
+	/**
+	 * One that cannot be said (it is of no page) leaves the rest as they are;
+	 * its failure is thrown once they are said.
+	 */
+	#say(document: D, notices: readonly PageNoticeSaidWire[]): void {
+		const said: FactNotice[] = [];
+		let failed: unknown;
+		for (const notice of notices)
+			try {
+				said.push(this.#fact(document, notice));
+			} catch (error: unknown) {
+				failed ??= error;
+			}
+		this.#ports.standing(sourceOf(document), said);
+		if (failed !== undefined) throw failed;
+	}
+
+	#fact(document: D, notice: PageNoticeSaidWire): FactNotice {
+		const { page, key, detail, technical, level } = notice;
+		return {
+			key: `${sourceOf(document)}:${page}:${key}`,
+			level,
+			detail,
+			technical,
+			summary: `${this.#ports.name(document, page)}: ${notice.summary}`,
+			actions: this.#actions(document, notice),
+			...(notice.closable
+				? {
+						putAway: () => {
+							this.#press(document, notice, "close");
+						},
+					}
+				: {}),
+			...(notice.again === true ? { quiet: true as const } : {}),
+		};
+	}
+
+	#actions(document: D, notice: PageNoticeSaidWire): BoardAction[] {
 		return [
-			{
-				label: SHOW_PAGE_LABEL,
-				run: () => this.#ports.reveal(document, notice.page),
-			},
-			...notice.actions.map((label, index) => ({
-				label,
+			...(this.#ports.inView(notice.page)
+				? []
+				: [
+						{
+							label: SHOW_PAGE_LABEL,
+							run: () => this.#ports.reveal(document, notice.page),
+						},
+					]),
+			...notice.actions.map((button, index) => ({
+				...button,
 				run: () => {
 					this.#press(document, notice, index);
 				},

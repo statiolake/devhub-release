@@ -1,13 +1,12 @@
 /**
- * `d` (`:help d`). Ported from devhubVim's "operators with motions and
- * counts" and the delete parts of "dd yy p P". Motions are stand-ins under
- * their exact ids (M1, M2, M5/M6 land them).
+ * `d` (`:help d`), with motions and counts. The motions are stand-ins under
+ * their exact ids.
  */
 
 import { describe, expect, it } from "vitest";
 import type { MotionResult, TypedRange } from "../context";
 import { defineMotion, defineTextObject } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 import type { Pos, RegisterValue } from "../types";
 
 const char = (...values: string[][]): RegisterValue => ({
@@ -19,7 +18,7 @@ const line = (...values: string[][]): RegisterValue => ({
   values,
 });
 
-// Stand-ins for other wave-1 motions, under their exact ids.
+// Stand-ins for the motions, under their exact ids.
 const wordForward = defineMotion({
   id: "wordForward",
   keys: ["w"],
@@ -270,5 +269,24 @@ describe("d at N cursors", () => {
   it("u undoes all the cursors' deletes in one step, . repeats", () => {
     vim("|aa bb\n|cc dd").keys("dwu").is("|aa bb\n|cc dd");
     vim("|a b c d\n|e f g h").keys("dw.").is("|c d\n|g h");
+  });
+});
+
+describe("an inclusive motion that ends on an empty line", () => {
+  it("leaves the line end", () => {
+    vim("ab|c\n\nd").keys("d2$").is("a|b\nd");
+    vim("ab c\n|\nd").keys("cgeX<Esc>").is("ab |X\nd");
+    expect(vim("ab c\n|\nd").keys("yge").register("0")).toEqual({
+      type: "char",
+      values: [["c", ""]],
+    });
+  });
+});
+
+describe("a block on one line", () => {
+  it('is a small delete, in "-', () => {
+    const v = vim("|abc").keys("<C-v>ld");
+    expect(v.register("-")).toEqual({ type: "block", values: [["ab"]] });
+    expect(v.register("1")).toBeUndefined();
   });
 });

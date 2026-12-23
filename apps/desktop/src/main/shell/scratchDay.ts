@@ -26,18 +26,12 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
-import {
-	displayPath,
-	workspaceId as parseWorkspaceId,
-	Workspace,
-	workspaceLocation,
-} from "../../model/domain.js";
-import {
-	expandHome,
-	nextLocalMidnight,
-	scratchDailyPath,
-} from "../../model/scratchDay.js";
-import { failureText } from "../../model/wire.js";
+import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
+import { Workspace } from "../../model/workspace.js";
+import { workspaceLocation } from "../../model/location.js";
+import { expandHome } from "../../model/homePath.js";
+import { nextLocalMidnight, scratchDailyPath } from "../../model/scratchDay.js";
+import { failureText } from "../../model/failure.js";
 import { privacyRefusals } from "./privacyRefusals.js";
 
 export interface ScratchDay {
@@ -54,11 +48,7 @@ export async function scratchDay(
 ): Promise<ScratchDay> {
 	const id = parseWorkspaceId(randomUUID());
 	const at = (path: string): Workspace =>
-		new Workspace(
-			id,
-			workspaceLocation({ kind: "local", path }),
-			displayPath(path),
-		);
+		new Workspace(id, workspaceLocation({ kind: "local", path }));
 	const path = expandHome(scratchDailyPath(daily, now), home);
 	let canonical: string;
 	try {
@@ -85,7 +75,7 @@ export async function scratchDay(
  * Keeps Scratch on today's folder under the `daily` DevHub is running on.
  *
  * Launch is not here: the model is built with today's Scratch already in it
- * (`createAppController`), from the same `scratchDay`. From then on, every
+ * (`startingState`), from the same `scratchDay`. From then on, every
  * moment that can change the answer works it out again from the clock and
  * the current `daily` and hands it to `adopt`; adopting the same folder twice
  * is a no-op, so asking too often costs nothing and asking too rarely is the

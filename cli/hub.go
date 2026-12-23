@@ -39,6 +39,10 @@ import (
 	"syscall"
 )
 
+// What DevHub and the hub both know of each other (the word, the protocol, the
+// frames) is the app's to say (main/terminal/hubChild.ts), and testdata/known.json
+// holds these to it.
+
 // HubCommand is the hidden word that starts the hub.
 const HubCommand = "__hub"
 

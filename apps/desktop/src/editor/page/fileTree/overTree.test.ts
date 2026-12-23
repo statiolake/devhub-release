@@ -2,7 +2,7 @@
 
 /**
  * A drop on the file tree is the tree's, never the page's open in its
- * window (statiolake/project-items#324): `overTree` is what the page's drop
+ * window: `overTree` is what the page's drop
  * listener (`drops.ts`) and the Editor's input (`mount.tsx`) ask.
  */
 

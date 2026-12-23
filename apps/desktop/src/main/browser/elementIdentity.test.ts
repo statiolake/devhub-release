@@ -6,18 +6,18 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+	FIND_SOURCE,
 	IDENTIFY_SOURCE,
-	LOCATE_SOURCE,
 	type ElementIdentity,
-	type Located,
 } from "./elementIdentity.js";
 
 const identify = new Function(`return (${IDENTIFY_SOURCE})`)() as (
 	this: Element,
 ) => ElementIdentity;
-const locate = new Function(`return (${LOCATE_SOURCE})`)() as (
-	wanted: readonly (readonly [string, string])[],
-) => Located[];
+const find = new Function(`return (${FIND_SOURCE})`)() as (
+	selector: string,
+	xpath: string,
+) => Element | null;
 
 const of = (selector: string): ElementIdentity =>
 	identify.call(document.querySelector(selector)!);
@@ -84,18 +84,11 @@ describe("finding it again", () => {
 	it("finds by the selector, else by the XPath, and says null when the page no longer has it", () => {
 		const save = of("[data-testid=save]");
 		const span = of("ul li:nth-of-type(3) span");
-		const found = locate([
-			[save.selector, save.xpath],
-			["#gone", span.xpath],
-			["#gone", "/html/body/nothing"],
-			["::bad selector", ""],
-		]);
-		expect(found[0]).not.toBeNull();
-		expect(found[1]).not.toBeNull();
-		expect(found[2]).toBeNull();
-		expect(found[3]).toBeNull();
-		document.querySelector("[data-testid=save]")!.remove();
+		expect(find(save.selector, save.xpath)?.id).toBe("save-button");
+		expect(find("#gone", span.xpath)?.textContent).toBe("Three");
+		expect(find("#gone", "/html/body/nothing")).toBeNull();
+		expect(find("::bad selector", "")).toBeNull();
 		document.querySelector("form")!.remove();
-		expect(locate([[save.selector, save.xpath]])[0]).toBeNull();
+		expect(find(save.selector, save.xpath)).toBeNull();
 	});
 });

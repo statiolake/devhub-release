@@ -10,37 +10,53 @@
  * (`fixtures/README.md`).
  */
 
-import { SessionNotResumable } from "../failures.js";
-import type { PastSession, PreviewLine } from "../resume.js";
+import { whyFailed } from "../../../runtime/machineScript.js";
+import { isJsonObject } from "../../../../model/jsonValue.js";
+import type { SessionId } from "../../../../model/ids.js";
+import { SessionNotResumable, SessionsUnreadable } from "../failures.js";
+import {
+	listedId,
+	type PastSession,
+	type PreviewLine,
+	type SessionProfile,
+	askMachine,
+} from "../sessionReading.js";
+import { isWithin } from "../../../../model/pathWithin.js";
+import { stripSlashes } from "../../../../model/pathNames.js";
+import type { Runtime } from "../../../runtime/runtime.js";
+import { profileRun, withSecretReader } from "../../../secrets/secretLaunch.js";
+import { OperationDeadline } from "../../../terminal/command.js";
+import { CancellationToken } from "../../../terminal/ports.js";
+import { machineNote } from "../../../../model/machineName.js";
 
 /** One session of `opencode session list --format json`. */
-interface ListedSession {
-	readonly id: string;
+interface OpencodeListedSession {
+	readonly id: SessionId;
 	readonly title: string;
 	readonly updated: number | undefined;
 	readonly directory: string | undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
  * What `opencode session list --format json` printed, as sessions. The CLI
  * prints nothing at all for a project with none. Exported for its tests.
  */
-export function parseOpencodeListing(stdout: string): readonly ListedSession[] {
+export function parseOpencodeListing(
+	stdout: string,
+): readonly OpencodeListedSession[] {
 	const text = stdout.trim();
 	if (text.length === 0) return [];
 	const value: unknown = JSON.parse(text);
 	if (!Array.isArray(value)) {
 		throw new Error("opencode session list did not print a list");
 	}
-	return value.flatMap((each): ListedSession[] => {
-		if (!isRecord(each) || typeof each["id"] !== "string") return [];
+	return value.flatMap((each): OpencodeListedSession[] => {
+		if (!isJsonObject(each)) return [];
+		const id = listedId("opencode", each["id"]);
+		if (id === undefined) return [];
 		return [
 			{
-				id: each["id"],
+				id,
 				title: typeof each["title"] === "string" ? each["title"] : "",
 				updated:
 					typeof each["updated"] === "number" ? each["updated"] : undefined,
@@ -51,12 +67,6 @@ export function parseOpencodeListing(stdout: string): readonly ListedSession[] {
 	});
 }
 
-/** `path` is `root` or a folder under it. */
-function within(root: string, path: string): boolean {
-	const base = root.replace(/\/+$/u, "");
-	return path === base || path.startsWith(`${base}/`);
-}
-
 /**
  * The listed sessions that ran in `cwd`, or in any of `roots` (a
  * repository's checkouts), newest first. OpenCode goes on with a session in
@@ -64,7 +74,7 @@ function within(root: string, path: string): boolean {
  * checkout it ran in is said by `placeSessions`.
  */
 export function opencodePastSessions(
-	listed: readonly ListedSession[],
+	listed: readonly OpencodeListedSession[],
 	cwd: string,
 	roots: readonly string[],
 	limit: number,
@@ -73,7 +83,9 @@ export function opencodePastSessions(
 		.filter(
 			(session) =>
 				session.directory !== undefined &&
-				[cwd, ...roots].some((root) => within(root, session.directory!)),
+				[cwd, ...roots].some((root) =>
+					isWithin(session.directory!, stripSlashes(root)),
+				),
 		)
 		.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
 		.slice(0, limit)
@@ -96,7 +108,7 @@ function partsText(parts: unknown): string {
 	return parts
 		.filter(
 			(part): part is { text: string } =>
-				isRecord(part) &&
+				isJsonObject(part) &&
 				part["type"] === "text" &&
 				typeof part["text"] === "string" &&
 				part["synthetic"] !== true,
@@ -112,12 +124,12 @@ export function opencodePreview(
 ): readonly PreviewLine[] {
 	const value: unknown = JSON.parse(stdout);
 	const messages =
-		isRecord(value) && Array.isArray(value["messages"])
+		isJsonObject(value) && Array.isArray(value["messages"])
 			? value["messages"]
 			: [];
 	const lines: PreviewLine[] = [];
 	for (const message of messages) {
-		if (!isRecord(message) || !isRecord(message["info"])) continue;
+		if (!isJsonObject(message) || !isJsonObject(message["info"])) continue;
 		const role = message["info"]["role"];
 		const said = partsText(message["parts"]);
 		if (said.trim().length === 0) continue;
@@ -137,20 +149,75 @@ export function opencodePreview(
  */
 export function opencodePaneSession(
 	commands: readonly string[],
-	listed: readonly ListedSession[],
+	listed: readonly OpencodeListedSession[],
 	cwd: string,
 	where: string,
-): string {
+): SessionId {
 	if (!commands.some((command) => /opencode/iu.test(command))) {
 		throw new SessionNotResumable(
-			`このターミナルのエージェントのペイン (${where}) に OpenCode のプロセスがありません。終了したか、まだ始まっていないのかもしれません。調べたプロセス: ${commands.join(", ") || "なし"}。`,
+			`このターミナルのエージェントのペーン（${where}）に OpenCode のプロセスがありません。終了したか、まだ始まっていないのかもしれません。調べたプロセス: ${commands.join(", ") || "なし"}。`,
 		);
 	}
 	const [newest] = opencodePastSessions(listed, cwd, [], 1);
 	if (newest === undefined) {
 		throw new SessionNotResumable(
-			`このターミナルのエージェントの OpenCode (${where}) には、まだ ${cwd} のセッションがありません。OpenCode は最初のメッセージからセッションを書きます。`,
+			`このターミナルのエージェントの OpenCode（${where}）には、まだ ${cwd} のセッションがありません。OpenCode は最初のメッセージからセッションを書きます。`,
 		);
 	}
 	return newest.id;
+}
+
+/**
+ * `opencode <args>` run in `cwd` with the profile's environment, as its
+ * stdout: OpenCode's documented commands are how its sessions are read.
+ */
+export async function opencodeCommand(
+	runtime: Runtime,
+	profile: SessionProfile,
+	cwd: string,
+	args: readonly string[],
+	what: string,
+): Promise<string> {
+	const started = await profileRun(profile, runtime);
+	const answer = await askMachine(
+		runtime,
+		what,
+	)({
+		argv: withSecretReader([profile.command, ...args], started.secrets),
+		cwd,
+		env: started.env,
+		deadline: OperationDeadline.in(30_000),
+		cancel: new CancellationToken(),
+		limits: {
+			stdoutBytes: 64 * 1024 * 1024,
+			stderrBytes: 64 * 1024,
+			overflow: {
+				kind: "fail",
+				failure: () => new Error(`${what}: it printed more than DevHub reads`),
+			},
+		},
+	});
+	if (answer.code !== 0) {
+		throw new SessionsUnreadable(
+			`${what}${machineNote(runtime.names)}: ${whyFailed(answer)}`,
+		);
+	}
+	return answer.stdout.toString("utf8");
+}
+
+/** The sessions of the project `cwd` is in (`opencode session list`). */
+export async function listOpencode(
+	runtime: Runtime,
+	profile: SessionProfile,
+	cwd: string,
+): Promise<ReturnType<typeof parseOpencodeListing>> {
+	return parseOpencodeListing(
+		await opencodeCommand(
+			runtime,
+			profile,
+			cwd,
+			["session", "list", "--format", "json"],
+			"opencode がセッションを一覧できませんでした",
+		),
+	);
 }

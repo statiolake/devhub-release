@@ -1,50 +1,41 @@
 /**
  * This machine, behind the `Runtime` interface.
  *
- * Every method here is code that already existed somewhere else, moved rather
- * than rewritten: `exec` is `runBounded`, `spawnPty` is `openPty`, the probes
- * are the `node:fs/promises` calls the callers used to make inline, and
- * `watchGitDirectory` is the pair of `fs.watch`es `HeadWatcher` used to arm for
- * itself. That is deliberate, and it is the property that makes the seam
- * boring: if a local Workspace behaves differently after this file exists,
- * something was rewritten that should not have been.
+ * Every method is the plain call for it: `exec` is `runBounded`, `spawnPty` is
+ * `openPty`, the probes are `node:fs/promises`, and `watchGitDirectory` is two
+ * followed folders (`followedFolder.ts`).
  *
  * There is exactly one instance (`registry.ts`), because there is exactly one
- * of this machine. It keeps no connection and can lose nothing, so unlike the
+ * of this machine. It keeps no connection and can lose none, so unlike the
  * remote arm it has no reconnect and no cache to rebuild — its `reading()` is
- * a count and a latency that will read as zero, which is the true answer.
+ * a count and a latency that will read as zero, which is the true answer. A
+ * disk of it can go away all the same (a network drive), so a file and a
+ * folder are read within the limits every machine has (`fileThreads.ts`).
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
-import { Buffer } from "node:buffer";
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { existsSync } from "node:fs";
 import { REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS } from "./cadence.js";
-import {
-	mkdir,
-	open,
-	readdir,
-	realpath,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
-import { RollingTally } from "../diagnostics/rollingTally.js";
-import { runBounded } from "../terminal/command.js";
+import { RoundTrips } from "./roundTrips.js";
+import { OperationDeadline, runBounded } from "../terminal/command.js";
+import { PortFailure } from "../terminal/ports.js";
 import { openPty, type Pty, type PtyPlan } from "../terminal/pty.js";
+import { followFolder, type FollowFailed } from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
-import { cliBinaryPath } from "../cli/install.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { cliBinaryPath } from "../shell/appRoot.js";
 import { bundledBash, bundledBashMissing } from "./bundledBash.js";
 import { claudeShellEnvironment } from "./agentShell.js";
-import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
+import { openByteStream, type StreamLaunch } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
-import { childEnvironment } from "../shell/loginEnvironment.js";
+import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 import { bundledRg, bundledRgMissing } from "./bundledRg.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
-import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
+import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
 	RuntimeFileError,
 	type ByteStream,
@@ -56,8 +47,6 @@ import {
 	type PtyRequest,
 	type Runtime,
 	type RuntimeCadence,
-	type MachineCommand,
-	type RuntimeId,
 	type RuntimeReading,
 	type StreamRequest,
 	type TerminalLauncher,
@@ -67,7 +56,24 @@ import {
 	type TmuxProgram,
 	type Watcher,
 } from "./runtime.js";
-import { failureText } from "../../model/wire.js";
+import { failureText } from "../../model/failure.js";
+import { FileThreads, beforeDeadline } from "./fileThreads.js";
+import { listBy, readFileBy, saveFileBy } from "./filesByCommand.js";
+import { PROBE_TIMEOUT_MS } from "./remoteScript.js";
+import {
+	FILE_LOOK_TIMEOUT_MS,
+	readHere,
+	saveHere,
+	transferTimeoutMs,
+	type FileAsk,
+	type FileFound,
+	type FileSaved,
+} from "./wholeFile.js";
+import { meansAbsent } from "./meansAbsent.js";
+import { appLacks } from "./appPrograms.js";
+import { Refusal } from "../../model/refusal.js";
+import type { MachineNames } from "../../model/machineName.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
 /**
  * What the loops cost on this machine.
@@ -75,9 +81,7 @@ import { failureText } from "../../model/wire.js";
  * The numbers are the ones the loops have always used — `agentReconciler.ts`'s
  * 300 ms and `repositoryStatus.ts`'s minute — and `headWatchPollMs` is
  * `undefined` because a local `HEAD` is a real filesystem event and not
- * something anybody has to ask about. Until the loops are taught to read a
- * cadence they still hold their own copies of these two numbers; when they are,
- * these are the copies that survive.
+ * something anybody has to ask about.
  *
  * `repositoryFocusRefreshMinIntervalMs` is the odd one out: it is not how often
  * a loop runs but how recently one must have run for focusing the window to
@@ -91,39 +95,69 @@ export const LOCAL_CADENCE: RuntimeCadence = {
 	headWatchPollMs: undefined,
 };
 
-/** How many recent round trips a median is taken over. */
-const LATENCY_SAMPLES = 16;
-const A_MINUTE = 60 * 1000;
+/** Why a save here is `unanswered`. */
+const DISK_SILENT = "ディスクが時間内に応答しませんでした。";
 
-/** The errnos that mean "there is nothing at this path", and only those. */
-function meansAbsent(error: unknown): boolean {
-	const code = (error as NodeJS.ErrnoException | undefined)?.code;
-	return code === "ENOENT" || code === "ENOTDIR";
-}
+/** The longest a timer goes: a command that is to end by itself. */
+const UNTIL_IT_ENDS_MS = 2 ** 31 - 1;
 
+/**
+ * A file's failure here by its errno, one that did not answer in time
+ * included: as the system names it of a drive that it gave up on itself.
+ */
 function fileError(path: string, error: unknown): RuntimeFileError {
+	if (error instanceof RuntimeFileError) return error;
+	if (error instanceof PortFailure)
+		return new RuntimeFileError(
+			path,
+			error.code === "timed_out" ? "ETIMEDOUT" : failureText(error),
+			{ cause: error },
+		);
 	const code = (error as NodeJS.ErrnoException | undefined)?.code;
 	return new RuntimeFileError(path, code ?? failureText(error), {
 		cause: error,
 	});
 }
 
+/**
+ * What a script of DevHub's own runs in, where it calls nothing but the
+ * system's programs (`sh`, `ps`, `tail`, `awk`): where macOS and Linux keep
+ * them, and NixOS, which has them in its current system. It needs neither the
+ * login shell's answer nor anything of the environment DevHub was started in.
+ */
+export const SYSTEM_ENVIRONMENT: Readonly<Record<string, string>> =
+	Object.freeze({
+		PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin",
+	});
+
 export class LocalRuntime implements Runtime {
+	readonly #environment: () => Promise<Readonly<Record<string, string>>>;
 	#scratchDirectory: string | undefined;
 
-	readonly id: RuntimeId = "local";
-	readonly where = "";
+	constructor(
+		/** What a command given no environment of its own runs in. */
+		environment: () => Promise<
+			Readonly<Record<string, string>>
+		> = childEnvironmentMade,
+	) {
+		this.#environment = environment;
+	}
+
+	readonly id: MachineId = THIS_MACHINE;
+	readonly names: MachineNames = {};
 	readonly cadence = LOCAL_CADENCE;
 	readonly paths = IDENTITY_PATH_MAP;
 
-	/** Round-trip times of the last few execs, newest last. */
-	readonly #latencies: number[] = [];
+	readonly #roundTrips = new RoundTrips();
+	/** One for this machine: the threads it shares out are the process's. */
+	readonly #fileThreads = new FileThreads();
 	/**
-	 * Execs of the last minute, counted rather than listed: a rate is a count,
-	 * and a list of every exec since launch is what this used to be. See
-	 * `diagnostics/rollingTally.ts`.
+	 * The save of each path asked last, until it has ended, whoever still
+	 * waits for it: the next of that path begins after it. However often a
+	 * save is tried again at a disk that does not answer, one is under way,
+	 * and an older text never lands over a newer.
 	 */
-	readonly #recentExecs = new RollingTally(A_MINUTE);
+	readonly #saves = new Map<string, Promise<void>>();
 	#lastFailure: string | undefined;
 
 	home(): Promise<string> {
@@ -131,7 +165,8 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * What a command on this machine runs in: `childEnvironment()`, the one
+	 * What a command on this machine runs in: `childEnvironment` (but for
+	 * whoever was made with another: `SYSTEM_ENVIRONMENT`), the one
 	 * environment every program DevHub starts here gets — this machine's login
 	 * environment with DevHub's own runtime variables taken back out
 	 * (`loginEnvironment.ts`), fixed once when it was imported, so a terminal
@@ -139,7 +174,7 @@ export class LocalRuntime implements Runtime {
 	 * copy taken before the import would have kept the launcher's PATH.
 	 */
 	environment(): Promise<Readonly<Record<string, string>>> {
-		return Promise.resolve(childEnvironment());
+		return this.#environment();
 	}
 
 	/**
@@ -173,13 +208,16 @@ export class LocalRuntime implements Runtime {
 
 	/** The `devhub` command the app build left in `out/cli` for this machine. */
 	devhubProgram(): Promise<ToolProgram> {
-		const path = cliBinaryPath(APP_ROOT);
+		const path = cliBinaryPath();
 		return Promise.resolve(
 			existsSync(path)
 				? { kind: "resolved", path }
 				: {
 						kind: "unavailable",
-						reason: `This build of DevHub has no devhub command (${path} is missing); \`pnpm --filter @devhub/desktop build:devhub-cli\` builds it.`,
+						reason: appLacks(
+							"devhub",
+							`This build of DevHub has no devhub command (${path} is missing); \`pnpm --filter @devhub/desktop build:devhub-cli\` builds it.`,
+						),
 					},
 		);
 	}
@@ -217,8 +255,10 @@ export class LocalRuntime implements Runtime {
 	 */
 	claudeShell(): Promise<Readonly<Record<string, string>>> {
 		const bash = bundledBash();
-		if (bash === undefined)
-			return Promise.reject(new Error(bundledBashMissing()));
+		if (bash === undefined) {
+			const { message, shown } = bundledBashMissing();
+			return Promise.reject(new Refusal(message, shown));
+		}
 		return Promise.resolve(claudeShellEnvironment(bash));
 	}
 
@@ -231,8 +271,7 @@ export class LocalRuntime implements Runtime {
 		// milliseconds, so nothing outside the process can see how many there
 		// are; counted here, the rate is a fact rather than a guess.
 		activityCounters.record(COUNTER.process(basename(file)));
-		const startedAt = Date.now();
-		this.#recentExecs.record();
+		const ended = this.#roundTrips.begun();
 		try {
 			const output = await runBounded(
 				{
@@ -247,10 +286,10 @@ export class LocalRuntime implements Runtime {
 				request.stdin,
 				request.onOutput,
 			);
-			this.#record(startedAt);
+			ended();
 			return output;
 		} catch (failure: unknown) {
-			this.#record(startedAt);
+			ended();
 			this.#lastFailure = failureText(failure);
 			throw failure;
 		}
@@ -294,7 +333,7 @@ export class LocalRuntime implements Runtime {
 				env: request.env ?? (await this.environment()),
 			}),
 			request.cancel,
-			streamEnds(request),
+			request,
 		);
 	}
 
@@ -328,89 +367,82 @@ export class LocalRuntime implements Runtime {
 		}
 	}
 
-	/**
-	 * Read at most `maxBytes` of a file, as UTF-8.
-	 *
-	 * Bounded rather than whole, because every caller of this reads a marker —
-	 * a `.git` file, a config — and a marker that turned out to be a gigabyte
-	 * is a fact about the file, not an amount of memory to spend on it.
-	 */
-	async readTextFile(path: string, maxBytes: number): Promise<string> {
-		let handle;
+	async readFile(path: string, ask: FileAsk): Promise<FileFound> {
 		try {
-			handle = await open(path, "r");
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
-		try {
-			const buffer = Buffer.alloc(maxBytes);
-			const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-			return buffer.subarray(0, bytesRead).toString("utf8");
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		} finally {
-			await handle.close();
-		}
-	}
-
-	async writeTextFile(path: string, text: string, mode: number): Promise<void> {
-		try {
-			await writeFile(path, text, { mode });
-		} catch (error: unknown) {
-			throw fileError(path, error);
-		}
-	}
-
-	async writeNewTextFile(
-		path: string,
-		text: string,
-		mode: number,
-	): Promise<boolean> {
-		let handle;
-		try {
-			handle = await open(path, "wx", mode);
-		} catch (error: unknown) {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				(error as { code?: string }).code === "EEXIST"
-			) {
-				return false;
-			}
-			throw fileError(path, error);
-		}
-		// Created here, so a write that fails part way (a full disk) takes the
-		// file with it: half of it is nobody's file.
-		try {
-			await handle.writeFile(text, "utf8");
-			await handle.close();
-		} catch (error: unknown) {
-			const also: string[] = [];
-			await handle.close().catch((closing: unknown) => {
-				also.push(`it could not be closed: ${failureText(closing)}`);
-			});
-			await rm(path, { force: true }).catch((removal: unknown) => {
-				also.push(
-					`the partly written file could not be removed: ${failureText(removal)}`,
-				);
-			});
-			throw fileError(
-				path,
-				also.length === 0
-					? error
-					: new Error([failureText(error), ...also].join("; and ")),
+			return await this.#fileThreads.run(
+				FILE_LOOK_TIMEOUT_MS,
+				(underWay) => readHere(path, ask, underWay),
+				() => readFileBy((request) => this.exec(request), path, ask),
 			);
+		} catch (error: unknown) {
+			throw fileError(path, error);
 		}
-		return true;
+	}
+
+	async saveFile(
+		path: string,
+		bytes: Uint8Array,
+		over: string | null,
+		mode?: number,
+	): Promise<FileSaved> {
+		const limitMs = transferTimeoutMs(bytes.byteLength);
+		const before = this.#saves.get(path) ?? Promise.resolve();
+		let ended!: () => void;
+		const mine = new Promise<void>((resolve) => {
+			ended = resolve;
+		}).then(() => {
+			if (this.#saves.get(path) === mine) this.#saves.delete(path);
+		});
+		this.#saves.set(path, mine);
+		const begun = (save: Promise<FileSaved>): Promise<FileSaved> => {
+			save.then(ended, ended);
+			return save;
+		};
+		try {
+			await beforeDeadline(OperationDeadline.in(limitMs), before);
+		} catch {
+			// Never begun: its turn passes as it comes.
+			void before.then(ended);
+			return { kind: "unanswered", reason: DISK_SILENT };
+		}
+		try {
+			return await this.#fileThreads.run(
+				limitMs,
+				(underWay) => begun(saveHere(path, bytes, over, mode, underWay)),
+				// Let go at the limit and not ended: it may be half way through.
+				() =>
+					beforeDeadline(
+						OperationDeadline.in(limitMs),
+						begun(
+							saveFileBy(
+								(request) => this.exec(request),
+								path,
+								bytes,
+								over,
+								mode,
+								OperationDeadline.in(UNTIL_IT_ENDS_MS),
+							),
+						),
+					),
+			);
+		} catch (error: unknown) {
+			if (error instanceof PortFailure && error.code === "timed_out")
+				return { kind: "unanswered", reason: DISK_SILENT };
+			throw fileError(path, error);
+		}
 	}
 
 	async readdir(path: string): Promise<readonly DirEntry[]> {
 		try {
-			const entries = await readdir(path, { withFileTypes: true });
-			return entries.map((entry) => ({
-				name: entry.name,
-				directory: entry.isDirectory(),
-			}));
+			return await this.#fileThreads.run(
+				PROBE_TIMEOUT_MS,
+				async () =>
+					(await readdir(path, { withFileTypes: true })).map((entry) => ({
+						name: entry.name,
+						directory: entry.isDirectory(),
+					})),
+				() => listBy((request) => this.exec(request), path),
+			);
 		} catch (error: unknown) {
 			throw fileError(path, error);
 		}
@@ -440,6 +472,20 @@ export class LocalRuntime implements Runtime {
 		}
 	}
 
+	async linkAt(path: string): Promise<string | undefined> {
+		try {
+			return await readlink(path);
+		} catch (error: unknown) {
+			// EINVAL: something else is there.
+			if (
+				meansAbsent(error) ||
+				(error as NodeJS.ErrnoException).code === "EINVAL"
+			)
+				return undefined;
+			throw fileError(path, error);
+		}
+	}
+
 	/**
 	 * The git directory and its `refs/`, watched.
 	 *
@@ -451,27 +497,28 @@ export class LocalRuntime implements Runtime {
 	async watchGitDirectory(
 		worktree: string,
 		onChange: () => void,
+		trouble: FollowFailed,
 	): Promise<Watcher> {
 		const gitDirectory = await gitDirectoryOf(this, worktree);
-		const watchers: FSWatcher[] = [];
-		try {
-			watchers.push(watch(gitDirectory, () => onChange()));
-			// A linked worktree's git directory has a `refs/` only for its own
-			// per-worktree refs, and an older git (2.43, say) makes none until
-			// there is such a ref; its branches live in the common directory.
-			const refs = join(gitDirectory, "refs");
-			if (existsSync(refs)) {
-				watchers.push(watch(refs, { recursive: true }, () => onChange()));
-			}
-		} catch (failure: unknown) {
-			for (const watcher of watchers) watcher.close();
-			throw failure;
-		}
-		for (const watcher of watchers) {
-			// A watcher that dies is a checkout that stopped being watched, and
-			// the caller has to be able to say so.
-			watcher.on("error", () => onChange());
-		}
+		const failures = new Map<string, unknown>();
+		const follow = (under: string, recursive: boolean) =>
+			followFolder({
+				folder: join(gitDirectory, under),
+				recursive,
+				where: async () => join(await gitDirectoryOf(this, worktree), under),
+				changed: onChange,
+				anew: onChange,
+				trouble: (failure) => {
+					if (failure === undefined) failures.delete(under);
+					else failures.set(under, failure);
+					trouble([...failures.values()][0]);
+				},
+			});
+		// A linked worktree's git directory has a `refs/` only for its own
+		// per-worktree refs, and an older git (2.43, say) makes none until
+		// there is such a ref; its branches live in the common directory. It is
+		// followed once it is there.
+		const watchers = [follow("", false), follow("refs", true)];
 		return {
 			close: () => {
 				for (const watcher of watchers) watcher.close();
@@ -501,27 +548,45 @@ export class LocalRuntime implements Runtime {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
 	}
 
-	/** Already here. See `Runtime.commandFromHere`. */
-	commandFromHere(command: MachineCommand): Promise<MachineCommand> {
-		return Promise.resolve(command);
-	}
-
 	/** Nothing is multiplexed to this Mac from this Mac. */
 	resumed(): void {
 		// Deliberately nothing: see `Runtime.resumed`.
 	}
 
+	silence(): undefined {
+		return undefined;
+	}
+
+	reach(): Promise<void> {
+		return Promise.resolve();
+	}
+
+	openQuietly(): Promise<boolean> {
+		return Promise.resolve(true);
+	}
+
+	tailscaleSignIn(): undefined {
+		return undefined;
+	}
+
+	cancelTailscaleSignIn(): void {
+		// None ever stands here: see `Runtime.tailscaleSignIn`.
+	}
+
+	retryTailscaleSignIn(): Promise<void> {
+		return Promise.resolve();
+	}
+
 	reading(): RuntimeReading {
-		const sorted = [...this.#latencies].sort((left, right) => left - right);
 		return {
 			id: this.id,
 			// This machine is where main is running, so the question does not
 			// have a second answer.
 			connected: true,
 			masterPid: undefined,
-			medianRoundTripMs: sorted[Math.floor(sorted.length / 2)] ?? 0,
+			medianRoundTripMs: this.#roundTrips.medianMs(),
 			reconcileIntervalMs: this.cadence.reconcileIntervalMs,
-			execsLastMinute: this.#recentExecs.count(),
+			execsLastMinute: this.#roundTrips.lastMinute(),
 			// Nothing to multiplex: main is already on this machine.
 			muxSessionsHeld: 0,
 			muxSessionsWaiting: 0,
@@ -533,10 +598,5 @@ export class LocalRuntime implements Runtime {
 			loginEnvironmentNames: [],
 			lastFailure: this.#lastFailure,
 		};
-	}
-
-	#record(startedAt: number): void {
-		this.#latencies.push(Date.now() - startedAt);
-		if (this.#latencies.length > LATENCY_SAMPLES) this.#latencies.shift();
 	}
 }

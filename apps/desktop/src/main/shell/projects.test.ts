@@ -5,12 +5,17 @@
  * leads the clone list. Unset, both are what the workspace sources imply.
  */
 
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Config, WorkspaceSource } from "../../model/config.js";
+import type { Config } from "../../model/config.js";
+import type { WorkspaceSource } from "../../model/configTables/workspaceSources.js";
 import { defaultConfig } from "../../model/config.js";
-import { cloneParentChoices, defaultProjectDirectory } from "./projects.js";
+import {
+	cloneParentChoices,
+	createProject,
+	defaultProjectDirectory,
+} from "./projects.js";
 
 const source: WorkspaceSource = {
 	type: "filesystem",
@@ -29,7 +34,7 @@ function configWith(
 ): Config {
 	return {
 		...defaultConfig(),
-		workspaceSources: [...sources],
+		workspace_sources: [...sources],
 		projects: { directory },
 	};
 }
@@ -84,5 +89,19 @@ describe("the folders a clone is offered", () => {
 		expect(cloneParentChoices(configWith(undefined, []), [])).toEqual([
 			homedir(),
 		]);
+	});
+});
+
+describe("a new project's folder", () => {
+	it("is refused in the person's words where it cannot be made new", async () => {
+		await expect(createProject(tmpdir())).rejects.toThrow(
+			`${tmpdir()} はすでにあります。`,
+		);
+		await expect(createProject("code/demo")).rejects.toThrow(
+			"絶対パスで入力してください",
+		);
+		await expect(createProject(" ")).rejects.toThrow(
+			"パスを入力してください。",
+		);
 	});
 });

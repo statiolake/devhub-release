@@ -4,6 +4,7 @@
  * drawn bolder with `terminal_font_thicken`.
  */
 
+import { APPEARANCE } from "../../model/configTables/appearance";
 import { terminalFontStack } from "../terminal/theme";
 import type { FontSpec } from "./painter";
 
@@ -15,9 +16,9 @@ export interface TerminalFontSettings {
   readonly terminalFontThicken?: boolean | undefined;
 }
 
-/** `model/config.ts`' defaults, for a page that has no appearance yet. */
-const DEFAULT_SIZE = 13;
-const DEFAULT_LINE_HEIGHT = 1;
+/** The settings' own defaults, for a page that has no appearance yet. */
+const { terminal_font_size: SIZE, terminal_line_height: LINE_HEIGHT } =
+  APPEARANCE.keys;
 
 /** The terminal panes' font, from the appearance. */
 export function terminalCellFont(
@@ -25,8 +26,8 @@ export function terminalCellFont(
 ): FontSpec {
   return {
     family: terminalFontStack(appearance?.terminalFontFamily),
-    size: appearance?.terminalFontSize ?? DEFAULT_SIZE,
-    lineHeight: appearance?.terminalLineHeight ?? DEFAULT_LINE_HEIGHT,
+    size: appearance?.terminalFontSize ?? SIZE.default,
+    lineHeight: appearance?.terminalLineHeight ?? LINE_HEIGHT.default,
     ...(appearance?.terminalFontThicken === true ? { thicken: true } : {}),
   };
 }

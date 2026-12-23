@@ -23,45 +23,38 @@
  *   kind's own channels (a terminal's).
  */
 
+import { runCommandLine } from "../window/runCommandLine";
+import { paneActs, paneMenu } from "./paneMenu";
 import { historyDirectionOfButton } from "../historyButtons";
-import {
-  memo,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { memo, useCallback, useContext, useMemo } from "react";
 import { paneSlot } from "../window/slots";
 import { placingKeyboard } from "../window/keyboard";
 import { shellBridge } from "../window/bridge";
 import { documentModel, useModel } from "../model/documentModel";
 import { TerminalSurface } from "../terminal/TerminalSurface";
-import { pageSurfaceKey } from "../../ipc/terminal";
-import {
-  leaves,
-  lockedAt,
-  receivesBroadcast,
-  renderings,
-  pageOf,
-} from "../../model/layoutTree";
+import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal";
+import { allPanes } from "../../model/layoutShape";
+import { lockedAt, receivesBroadcast } from "../../model/layoutTree";
+import { renderings } from "../../model/layoutRenderings";
+import { pageHeld } from "../../model/pageKinds";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import {
   useAgentGrantsItems,
-  useTerminalAccessItems,
+  useTerminalGrantsItems,
 } from "../statusBar/agentAccess";
 import { BroadcastGlyph, PageKindGlyph } from "./PaneHandle";
-import type { PageKind } from "../../model/layoutTree";
+import type { PageKind } from "../../model/pageKinds";
 import { Failure } from "../components/shell/SurfaceState";
+import { MachineSilent } from "../components/shell/MachineSilent";
 import { AgentsProvider, useAgentsPart } from "../agents/AgentsContext";
 import { AgentsDevhubLinks } from "../agents/devhubLinks";
 import { AgentPane } from "../agents/AgentPane";
-import { OrchestratorStart } from "../agents/OrchestratorScreen";
+import { OrchestratorStart } from "../agents/OrchestratorStart";
 import { HeldBoard } from "../agents/HeldBoard";
-import { ForkGroup, ForkPaneHeader } from "../agents/OrchestratorForks";
 import "../agents/orchestrator.css";
-import type { AgentPresentationWire } from "../../ipc/appShell";
+import type { TerminalGrant } from "../../model/grants";
+import type { AgentPresentation } from "../../model/agentProfile";
 import { PageHostProvider } from "../pageHost/pageHostBridge";
 import { ExtensionPageFrame } from "../pageHost/PageHostPages";
 import { GroupChatPage } from "../pageHost/GroupPage";
@@ -112,10 +105,10 @@ export const PageApp = memo(function PageApp({
       )?.layout;
       if (workspace === undefined || layout === undefined) return undefined;
       const rendered = renderings(layout);
-      const pane = leaves(layout).find(
+      const pane = allPanes(layout).find(
         (one) =>
           one.of === of &&
-          pageOf(one) === page &&
+          pageHeld(one) === page &&
           rendered.get(one.id)?.kind === "live",
       );
       if (pane === undefined) return undefined;
@@ -126,8 +119,14 @@ export const PageApp = memo(function PageApp({
           visible &&
           tab !== undefined &&
           tab.focused === pane.id &&
-          leaves({ tabs: [tab], active: 0 }).some((one) => one.id === pane.id),
+          allPanes({ tabs: [tab], active: 0 }).some(
+            (one) => one.id === pane.id,
+          ),
         leader: of === "agent" && lockedAt(layout, pane.id),
+        locked: lockedAt(layout, pane.id),
+        alone:
+          tab !== undefined &&
+          allPanes({ tabs: [tab], active: 0 }).length === 1,
         presentation:
           of === "agent"
             ? (workspace.agents.find((agent) => agent.id === page)
@@ -137,6 +136,7 @@ export const PageApp = memo(function PageApp({
         label: workspace.label,
         broadcast: of === "terminal" && receivesBroadcast(layout, pane.id),
         appearance: of === "terminal" ? appearance : undefined,
+        silent: of === "terminal" && workspace.silence !== undefined,
       };
     },
   );
@@ -189,7 +189,7 @@ export const PageApp = memo(function PageApp({
       ) : of === "group" ? (
         instance === undefined ? null : (
           <PageHostProvider instance={instance}>
-            <GroupChatPage visible={visible} />
+            <GroupChatPage workspaceId={workspaceId} visible={visible} />
           </PageHostProvider>
         )
       ) : of === "browser" ? (
@@ -205,16 +205,35 @@ export const PageApp = memo(function PageApp({
         )
       ) : of === "editor" ? (
         // An Editor window: its Editor moves its frame into this slot.
-        <div className="pane-page-slot" ref={slot} />
+        <>
+          <div className="pane-page-slot" ref={slot} />
+          <MachineSilent workspaceId={workspaceId} />
+        </>
       ) : of === "terminal" ? (
         <>
           <TerminalStatus
             workspaceId={workspaceId}
+            pane={view.pane}
             title={view.title ?? "ターミナル"}
             broadcast={view.broadcast}
             stop={() => {
               bridge
                 .paneAct(workspaceId, ["broadcast", "off"])
+                .catch(reportFailure);
+            }}
+            grant={(grant, on) => {
+              bridge
+                .paneAct(workspaceId, [
+                  "access",
+                  view.pane,
+                  `--${grant}`,
+                  on ? "on" : "off",
+                ])
+                .catch(reportFailure);
+            }}
+            resetGrants={() => {
+              bridge
+                .paneAct(workspaceId, ["access", view.pane, "--settings"])
                 .catch(reportFailure);
             }}
           />
@@ -224,13 +243,25 @@ export const PageApp = memo(function PageApp({
             appearance={view.appearance}
             hideTitle
             hidden={!visible}
+            silent={view.silent}
+            menu={() =>
+              paneMenu(
+                {
+                  act: paneActs(bridge, workspaceId, reportFailure),
+                  command: runCommandLine,
+                },
+                view.pane,
+                view,
+              )
+            }
           />
+          <MachineSilent workspaceId={workspaceId} terminal />
         </>
       ) : (
         // A kind with a pane in the tree and no renderer in the window
         // yet: said where the person looks, never an empty box.
         <Failure
-          summary={`${of} はこのウィンドウにまだ表示できません。`}
+          summary={`${of} はこのウインドウにまだ表示できません。`}
           technical={`${of} ${page} has no renderer in the window`}
         />
       )}
@@ -250,7 +281,7 @@ function AgentPage({
 }: {
   readonly agentId: string;
   readonly visible: boolean;
-  readonly presentation: AgentPresentationWire;
+  readonly presentation: AgentPresentation;
 }) {
   return (
     <AgentsProvider>
@@ -276,7 +307,7 @@ function HeldAgent({
 }: {
   readonly agentId: string;
   readonly visible: boolean;
-  readonly presentation: AgentPresentationWire;
+  readonly presentation: AgentPresentation;
 }) {
   const holds = useMemo(() => [agentId], [agentId]);
   // What this Agent may do with its Workspace's browser: its own grants,
@@ -284,8 +315,8 @@ function HeldAgent({
   useStatusItems("agent-access", useAgentGrantsItems(agentId, 2));
   return (
     <AgentPane
-      activeKey={visible ? `agent:${agentId}` : undefined}
-      page={`agent:${agentId}`}
+      activeKey={visible ? agentSurfaceKey(agentId) : undefined}
+      page={agentSurfaceKey(agentId)}
       presentation={presentation}
       holds={holds}
     />
@@ -294,7 +325,7 @@ function HeldAgent({
 
 /**
  * The Orchestrator's board, in the first pane of its Workspace's locked
- * tab (`AppModel.keepOrchestratorTab`).
+ * tab (`model/agentSeats.ts`).
  */
 function BoardPage({ visible }: { readonly visible: boolean }) {
   return (
@@ -310,9 +341,8 @@ function BoardPage({ visible }: { readonly visible: boolean }) {
 
 /**
  * The leader's pane, the locked tab's second: the orchestrator agent's own
- * pane, an ordinary Agent pane, with its forks under its composer — one
- * opened fills the pane, over the leader's conversation, until Back — and,
- * while no orchestrator is assigned, Start.
+ * pane, an ordinary Agent pane, and, while no orchestrator is assigned,
+ * Start.
  */
 function LeaderPage({ visible }: { readonly visible: boolean }) {
   return (
@@ -330,100 +360,66 @@ function LeaderPage({ visible }: { readonly visible: boolean }) {
 
 function HeldLeader({ visible }: { readonly visible: boolean }) {
   const board = useAgentsPart("board");
-  const reportFailure = useAgentsPart("reportFailure");
-  const [openFork, setOpenFork] = useState<string | undefined>(undefined);
-  const back = useCallback(() => {
-    setOpenFork(undefined);
-  }, []);
-  // Away from the pane and back is the leader's conversation again.
-  useEffect(() => {
-    if (!visible) setOpenFork(undefined);
-  }, [visible]);
-  // The leader, its presentation and whether the fork opened is still an
-  // Agent: nothing else of the snapshot.
+  // The leader and its presentation: nothing else of the snapshot.
   const view = useModel(["snapshot"], ({ snapshot }) => {
     if (snapshot === undefined) return undefined;
     const leader = snapshot.orchestratorAgentId;
-    const agents = snapshot.workspaces.flatMap((one) => one.agents);
     return {
       leader,
       presentation:
-        agents.find((agent) => agent.id === leader)?.presentation ?? "tui",
-      forkLives:
-        openFork !== undefined && agents.some((agent) => agent.id === openFork),
+        snapshot.workspaces
+          .flatMap((one) => one.agents)
+          .find((agent) => agent.id === leader)?.presentation ?? "tui",
     };
   });
-  const forks = useMemo(() => board.forks ?? [], [board]);
   const leader = view?.leader;
-  const held = useMemo(
-    (): readonly string[] =>
-      leader === undefined
-        ? []
-        : [
-            leader,
-            ...forks.flatMap((one) =>
-              one.agentId === undefined ? [] : [one.agentId],
-            ),
-          ],
-    [leader, forks],
+  const holds = useMemo(
+    (): readonly string[] => (leader === undefined ? [] : [leader]),
+    [leader],
   );
   if (view === undefined) return null;
   if (leader === undefined) return <OrchestratorStart board={board} />;
-  const presentation: AgentPresentationWire = view.presentation;
-  const fork = view.forkLives ? openFork : undefined;
   return (
-    <>
-      {fork === undefined ? null : (
-        <ForkPaneHeader
-          fork={forks.find((one) => one.agentId === fork)}
-          back={back}
-        />
-      )}
-      <AgentPane
-        activeKey={visible ? `agent:${fork ?? leader}` : undefined}
-        page={`agent:${fork ?? leader}`}
-        presentation={presentation}
-        holds={held}
-        footerExtra={(agentId) =>
-          agentId === leader && forks.length > 0 ? (
-            <ForkGroup
-              forks={forks}
-              openFork={setOpenFork}
-              routeFork={(key) => {
-                void shellBridge()
-                  .routeOrchestratorFork(key)
-                  .catch(reportFailure);
-              }}
-              dropFork={(key) => {
-                void shellBridge()
-                  .dropOrchestratorFork(key)
-                  .catch(reportFailure);
-              }}
-            />
-          ) : undefined
-        }
-      />
-    </>
+    <AgentPane
+      activeKey={visible ? agentSurfaceKey(leader) : undefined}
+      page={agentSurfaceKey(leader)}
+      presentation={view.presentation}
+      holds={holds}
+    />
   );
 }
 
 /**
  * A terminal's status items after its mode: its title as its tab says it,
  * and, while its tab broadcasts, the broadcast item, which turns it off;
- * on the right, what the Workspace's Agents may do with its terminals.
+ * on the right, what this terminal lets Agents do with it (`grant` runs
+ * its `pane access` line).
  */
 function TerminalStatus({
   workspaceId,
+  pane,
   title,
   broadcast,
   stop,
+  grant,
+  resetGrants,
 }: {
   readonly workspaceId: string;
+  readonly pane: string;
   readonly title: string;
   readonly broadcast: boolean;
   readonly stop: () => void;
+  readonly grant: (grant: TerminalGrant, on: boolean) => void;
+  readonly resetGrants: () => void;
 }) {
-  const access = useTerminalAccessItems(workspaceId, 1);
+  const access = useTerminalGrantsItems(
+    workspaceId,
+    pane,
+    title,
+    grant,
+    resetGrants,
+    1,
+  );
   useStatusItems("terminal", [
     ...access,
     {

@@ -27,34 +27,27 @@ import {
 } from "../../../../model/commandLine";
 import {
   SETTING_COMMANDS,
-  SETTING_ENGLISH,
-  SETTING_TITLES,
   settingCommands,
   settingFile,
   settingRequest,
-  settingSaid,
+  editorSettingSaid,
   type SettingCommand,
 } from "../../../../model/settingCommands";
-import type { SettingScope } from "../../../../model/settingLayers";
-import type { ExContext, OptionInfo, OptionValue } from "../../context";
+import type {
+  SettingDeclaration,
+  SettingScope,
+} from "../../../../model/settingLayers";
+import type { ExContext, OptionValue } from "../../context";
 import { DEADLINE_MS } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
 
 /** The five commands' declarations over the settings this page has (DevHub's and the extensions'). */
 function declarations(ctx: ExContext): readonly CommandDeclaration[] {
-  return settingCommands(
-    ctx.options.list().map((info) => ({
-      key: info.name,
-      schema: info.schema,
-      default: info.default,
-      scopes: info.scopes,
-      description: info.description,
-    })),
-  );
+  return settingCommands(ctx.options.list());
 }
 
-function said(info: OptionInfo, ctx: ExContext): string {
-  return settingSaid(info.name, ctx.options.resolve(info.name));
+function said(info: SettingDeclaration, ctx: ExContext): string {
+  return editorSettingSaid(info.key, ctx.options.resolve(info.key));
 }
 
 function run(name: SettingCommand, ctx: ExContext, args: string): void {
@@ -76,7 +69,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   if (request.kind === "list") {
     const rows: string[] = [];
     for (const info of ctx.options.list()) {
-      if (ctx.options.resolve(info.name).value === info.default) continue;
+      if (ctx.options.resolve(info.key).value === info.default) continue;
       rows.push(said(info, ctx));
     }
     // One changed setting is still a listing: its own buffer, as `:set`'s.
@@ -98,8 +91,8 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   if (request.persist) {
     // `:set` writes the global value; `:setlanguage` the language's.
     const written = name === "setlanguage" ? "language" : "global";
-    const file = settingFile(info.name);
-    const settled = ctx.options.persist(info.name, value, written);
+    const file = settingFile(info.key);
+    const settled = ctx.options.persist(info.key, value, written);
     ctx.awaitResult(
       { server: "DevHub", what: file, settled, cancel: () => {} },
       (after) => {
@@ -110,8 +103,8 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     return;
   }
   const scope: SettingScope =
-    SETTING_COMMANDS[name] ?? info.scopes[info.scopes.length - 1];
-  const refused = ctx.options.set(info.name, value, scope);
+    SETTING_COMMANDS[name].scope ?? info.scopes[info.scopes.length - 1];
+  const refused = ctx.options.set(info.key, value, scope);
   if (refused !== undefined) {
     ctx.error(`E: ${refused}`);
     return;
@@ -119,12 +112,12 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   ctx.message(said(info, ctx));
 }
 
-const define = (name: SettingCommand, abbrev: string): ExEntry =>
+const define = (name: SettingCommand, abbreviation: string): ExEntry =>
   defineEx({
     name,
-    title: SETTING_TITLES[name],
-    english: SETTING_ENGLISH[name],
-    abbrev,
+    title: SETTING_COMMANDS[name].title,
+    english: SETTING_COMMANDS[name].english,
+    abbreviation,
     args: "raw",
     bar: true,
     complete: "option",

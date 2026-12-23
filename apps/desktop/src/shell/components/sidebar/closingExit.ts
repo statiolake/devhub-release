@@ -17,35 +17,30 @@
  * dozen exit animations at once.
  */
 
+import type { WorkspaceId } from "../../../model/ids";
+import { isClosing } from "../../../model/close";
 import { useEffect, useRef, useState } from "react";
-import type { WorkspaceSnapshot } from "../../../ipc/appShell";
-
-/**
- * How long a ghost stands. The same number as `--motion-base`, which the
- * `row-exit` animation in `shell.css` runs for; the animation is what the person sees and this is only what
- * keeps the element alive long enough to finish it, so if one changes the
- * other has to.
- */
-export const CLOSING_EXIT_MS = 180;
+import type { WorkspaceWire } from "../../../ipc/appShell";
+import { motionMs } from "../../motion";
 
 export interface ExitingRow {
-  readonly id: string;
+  readonly id: WorkspaceId;
   readonly label: string;
   /** Where the row was, so the ghost stands in its own place and not at the end. */
   readonly index: number;
 }
 
 interface SeenRow {
-  readonly id: string;
+  readonly id: WorkspaceId;
   readonly label: string;
   readonly closing: boolean;
 }
 
-function seen(workspaces: readonly WorkspaceSnapshot[]): SeenRow[] {
+function seen(workspaces: readonly WorkspaceWire[]): SeenRow[] {
   return workspaces.map((workspace) => ({
     id: workspace.id,
     label: workspace.label,
-    closing: workspace.close.kind === "running",
+    closing: isClosing(workspace),
   }));
 }
 
@@ -57,7 +52,7 @@ function seen(workspaces: readonly WorkspaceSnapshot[]): SeenRow[] {
  */
 export function rowsThatLeft(
   before: readonly SeenRow[],
-  after: readonly WorkspaceSnapshot[],
+  after: readonly WorkspaceWire[],
 ): ExitingRow[] {
   const present = new Set(after.map((workspace) => workspace.id));
   const left: ExitingRow[] = [];
@@ -70,7 +65,7 @@ export function rowsThatLeft(
 }
 
 export type SidebarRowEntry =
-  | { readonly kind: "workspace"; readonly workspace: WorkspaceSnapshot }
+  | { readonly kind: "workspace"; readonly workspace: WorkspaceWire }
   | { readonly kind: "exiting"; readonly row: ExitingRow };
 
 /**
@@ -83,7 +78,7 @@ export type SidebarRowEntry =
  * was.
  */
 export function mergeExitingRows(
-  workspaces: readonly WorkspaceSnapshot[],
+  workspaces: readonly WorkspaceWire[],
   exiting: readonly ExitingRow[],
 ): SidebarRowEntry[] {
   const entries: SidebarRowEntry[] = workspaces.map((workspace) => ({
@@ -100,7 +95,8 @@ export function mergeExitingRows(
 }
 
 /**
- * The ghosts to draw beside the live rows.
+ * The ghosts to draw beside the live rows, each for as long as its leaving
+ * takes: `--motion-exit`, which `row-exit` (`sidebar.css`) runs for.
  *
  * The timer is per batch rather than per row: rows that went together came
  * from one close and go together, and a timer each would only be more things
@@ -114,7 +110,7 @@ export function mergeExitingRows(
  * only thing that cancels them is the Sidebar going away.
  */
 export function useClosingExit(
-  workspaces: readonly WorkspaceSnapshot[],
+  workspaces: readonly WorkspaceWire[],
 ): readonly ExitingRow[] {
   const previous = useRef<SeenRow[]>(seen(workspaces));
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -129,7 +125,7 @@ export function useClosingExit(
     timers.current.push(
       setTimeout(() => {
         setExiting((current) => current.filter((row) => !gone.has(row.id)));
-      }, CLOSING_EXIT_MS),
+      }, motionMs("--motion-exit")),
     );
   }, [workspaces]);
 

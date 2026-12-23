@@ -23,7 +23,7 @@
  *   program (ruff's binary in its wheel's scripts) runs as itself.
  */
 
-import { spawn } from "node:child_process";
+import { Refusal } from "../../model/refusal.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -34,9 +34,10 @@ import {
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { LockedArtifact } from "./lock.js";
-import { PackageRefused } from "./registry.js";
-import type { PlaceTarget } from "./target.js";
-import { childEnvironment } from "../shell/loginEnvironment.js";
+import { runToEnd } from "../terminal/programRun.js";
+import { cannotInstall, SERVER_INSTALL_TIMEOUT_MS } from "./registry.js";
+import { placeTargetName, type PlaceTarget } from "./target.js";
+import { childEnvironmentMade } from "../shell/loginEnvironment.js";
 
 /** How pip is run here. */
 export interface PipProgram {
@@ -86,8 +87,9 @@ export function pipPlatform(
 			place.arch === "arm64" ? "macosx_11_0_arm64" : "macosx_10_13_x86_64",
 		);
 	} else {
-		throw new PackageRefused(
+		throw cannotInstall(
 			`DevHub cannot name pip's wheels for ${place.os} ${place.arch}${place.libc === undefined ? "" : ` (${place.libc})`}`,
+			`${placeTargetName(place)} 向けの Python のパッケージ（wheel）を、DevHub は選べません。`,
 		);
 	}
 	const [major = "3", minorVersion = "13"] = version.split(".");
@@ -118,25 +120,24 @@ function compareVersions(
 	return 0;
 }
 
-function run(
+/** pip, run to its end: what it printed, its errors last. */
+async function run(
 	python: string,
 	args: readonly string[],
 	cwd: string,
 ): Promise<{ code: number | null; output: string }> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(python, ["-I", "-m", "pip", ...args], {
-			cwd,
-			env: { ...childEnvironment(), PIP_CONFIG_FILE: "/dev/null" },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		const chunks: Buffer[] = [];
-		child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
-		child.on("error", reject);
-		child.on("close", (code) =>
-			resolve({ code, output: Buffer.concat(chunks).toString("utf8") }),
-		);
+	const { code, stdout, stderr } = await runToEnd({
+		file: python,
+		name: "pip",
+		args: ["-I", "-m", "pip", ...args],
+		cwd,
+		env: { ...(await childEnvironmentMade()), PIP_CONFIG_FILE: "/dev/null" },
+		timeoutMs: SERVER_INSTALL_TIMEOUT_MS,
 	});
+	return {
+		code,
+		output: `${stdout.toString("utf8")}${stderr.toString("utf8")}`,
+	};
 }
 
 /**
@@ -188,12 +189,16 @@ export async function pipInstall(
 				line.includes("Could not find a version that satisfies"),
 			);
 		if (missing !== undefined) {
-			throw new PackageRefused(
-				`pip found no wheel for ${place.os}_${place.arch}${place.libc === undefined ? "" : `_${place.libc}`} (${missing.replace(/^ERROR:\s*/u, "").trim()}). DevHub installs wheels only: a source build would run the package's own build here${platform.length === 0 ? "" : ", for this machine and not the place"}`,
+			const said = missing.replace(/^ERROR:\s*/u, "").trim();
+			throw cannotInstall(
+				`pip found no wheel for ${place.os}_${place.arch}${place.libc === undefined ? "" : `_${place.libc}`} (${said}). DevHub installs wheels only: a source build would run the package's own build here${platform.length === 0 ? "" : ", for this machine and not the place"}`,
+				`${placeTargetName(place)} 向けの wheel が見つかりませんでした（pip: ${said}）。DevHub は wheel だけをインストールし、ソースからはビルドしません。`,
 			);
 		}
-		throw new Error(
-			`pip install ${specs.join(" ")} failed (exit ${String(code)}): ${lines.slice(-5).join(" / ")}`,
+		const last = lines.slice(-5).join(" / ");
+		throw new Refusal(
+			`pip install ${specs.join(" ")} failed (exit ${String(code)}): ${last}`,
+			`pip install ${specs.join(" ")} に失敗しました（pip: ${last}）。`,
 		);
 	}
 	return pipArtifacts(report);
@@ -276,8 +281,9 @@ export function pythonBin(
 	};
 	if (kind === "pyvenv") {
 		if (!/^[\w.]+$/u.test(target))
-			throw new PackageRefused(
+			throw cannotInstall(
 				`${packageName}'s bin ${name} runs the module ${target}, which is not a module name`,
+				`${packageName} の実行ファイル ${name} が指す ${target} は、Python のモジュール名ではありません。`,
 			);
 		return write(
 			`import runpy\nrunpy.run_module(${JSON.stringify(target)}, run_name="__main__", alter_sys=True)\n`,
@@ -296,8 +302,9 @@ export function pythonBin(
 	}
 	const placed = join(site, "bin", target);
 	if (!existsSync(placed))
-		throw new PackageRefused(
+		throw cannotInstall(
 			`${packageName} installed no script named ${target} (no console_scripts entry, no site/bin/${target})`,
+			`${packageName} の実行ファイル ${name} が指すスクリプト ${target} は、インストールしたものの中にありません。`,
 		);
 	const head = readFileSync(placed).subarray(0, 2).toString("latin1");
 	if (head !== "#!") return { path: `site/bin/${target}`, python: false };

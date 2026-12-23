@@ -19,20 +19,27 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
+import { installRoleKeys } from "../../accessibility/roleKeys";
+
+// As the page's document has them.
+installRoleKeys(document);
 
 const focusSurface = vi.fn(() => Promise.resolve());
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface,
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  lookedAtWorkspace: () => Promise.resolve(),
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -43,13 +50,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function snapshot(collapsed: boolean): AppSnapshot {
+function snapshot(collapsed: boolean): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
@@ -65,7 +70,6 @@ function snapshot(collapsed: boolean): AppSnapshot {
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: { kind: "available" },
         pinned: true,
         close: { kind: "idle" },
@@ -75,40 +79,33 @@ function snapshot(collapsed: boolean): AppSnapshot {
             id: "a-1",
             workspaceId: "w-1",
             ordinal: 0,
-            displayName: "Codex",
-            profileId: "p",
-            status: "idle",
-            runtimeHealth: "healthy",
-            controlState: { kind: "running" },
-            unread: "idle",
+            name: "Codex",
+            profile: { id: "p", kind: "claude", chosenModel: undefined },
+            drawn: { status: "idle", unread: "idle" },
+            close: { kind: "idle" },
             activity: undefined,
-            injection: {
-              queued: 0,
-              waitingFor: "nothing_queued",
-              lastResult: undefined,
-            },
           },
         ],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 function mount(
   collapsed = false,
   dispatch = vi.fn().mockResolvedValue(undefined),
 ) {
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch,
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    dismissIntentError: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot(collapsed)} />
@@ -188,7 +185,7 @@ describe("a pointer selection hands the keyboard to what was selected", () => {
           applied = resolve;
         }),
     );
-    mount(false, dispatch as unknown as ReturnType<typeof vi.fn>);
+    mount(false, dispatch);
     clickWithPointer(row("agent:a-1"));
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(focusSurface).not.toHaveBeenCalled();
@@ -221,9 +218,8 @@ describe("a keyboard selection stays in the Sidebar", () => {
 
   it("keeps the keys in the tree while the arrows walk it", () => {
     mount();
-    const tree = screen.getByRole("tree");
     row("workspace:w-1").focus();
-    fireEvent.keyDown(tree, { key: "ArrowDown" });
+    fireEvent.keyDown(row("workspace:w-1"), { key: "ArrowDown" });
     expect(document.activeElement).toBe(row("agent:a-1"));
     expect(focusSurface).not.toHaveBeenCalled();
   });

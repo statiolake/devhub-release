@@ -9,10 +9,11 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { submitKeys } from "../../editor/page/personKeymap";
 import { requestId, type RequestChoice } from "../../model/conversation";
 import type { FormField } from "../../model/elicitationForm";
-import { draw, installResizeObserver } from "./surfaceTestKit";
-import { opened, transcriptOf } from "./transcriptFixtures";
+import { aMomentLater, draw, installResizeObserver } from "./surface.testKit";
+import { opened, foldedTranscript } from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 
@@ -28,7 +29,7 @@ function elicitation(
   url?: string,
   choices: readonly RequestChoice[] = CHOICES,
 ) {
-  return transcriptOf([
+  return foldedTranscript([
     opened({
       id: requestId("e1"),
       entry: undefined,
@@ -79,18 +80,25 @@ const COUNT: FormField = {
 };
 
 describe("an elicitation with no fields", () => {
-  it("is a confirmation: Accept, Decline and Cancel, numbered in that order, and no schema", () => {
+  it("is a confirmation: Accept at the row's end, each with the digit of the Agent's order, and no schema", () => {
     draw(elicitation([]));
     const buttons = [...card().querySelectorAll("button")];
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "承認",
-      "拒否",
       "キャンセル",
+      "拒否",
+      "承認",
     ]);
-    // The order is the digits': each is told with its key.
+    // The digits are the Agent's order's: each is told with its key.
     expect(
       buttons.map((button) => button.getAttribute("aria-keyshortcuts")),
-    ).toEqual(["1", "2", "3"]);
+    ).toEqual(["3", "2", "1"]);
+    // Each says a key that presses it: the digits, and the send key on the one
+    // that goes on, which it presses from a field as well.
+    expect(buttons.map((button) => button.dataset["key"])).toEqual([
+      "3",
+      "2",
+      submitKeys(),
+    ]);
     expect(card()).toHaveTextContent('Allow Computer Use to use "Notes"?');
     expect(card().querySelector(".conversation-json")).toBeNull();
   });
@@ -108,6 +116,7 @@ describe("an elicitation with no fields", () => {
 
   it("accepts from the keyboard with 1", async () => {
     const { actions } = draw(elicitation([]));
+    aMomentLater();
     fireEvent.keyDown(card(), { key: "1" });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("e1", {
@@ -143,30 +152,31 @@ describe("a confirmation that offers to remember its acceptance", () => {
     },
     {
       id: "remember:always",
-      label: "常に承認",
+      label: "いつも承認",
       tone: "allow",
       takesText: false,
     },
     ...CHOICES,
   ];
 
-  it("offers each way of remembering after Accept and before Decline", () => {
+  it("offers each way of remembering before the refusal and Accept", () => {
     draw(elicitation([], undefined, REMEMBERING));
     expect(
       [...card().querySelectorAll("button")].map(
         (button) => button.textContent,
       ),
     ).toEqual([
-      "承認",
       "このセッションで承認",
-      "常に承認",
-      "拒否",
+      "いつも承認",
       "キャンセル",
+      "拒否",
+      "承認",
     ]);
   });
 
   it("answers a way of remembering with that choice", async () => {
     const { actions } = draw(elicitation([], undefined, REMEMBERING));
+    aMomentLater();
     fireEvent.keyDown(card(), { key: "3" });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("e1", {

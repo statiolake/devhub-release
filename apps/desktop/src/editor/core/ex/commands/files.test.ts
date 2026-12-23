@@ -1,17 +1,19 @@
-import { oneWindow } from "../../testing/tree";
+import { oneWindow } from "../../tree.testKit";
+import { machineFile } from "../../../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { addBuffer, setModified, updateBuffer } from "../../../session/buffers";
+import { addBuffer, updateBuffer } from "../../../session/buffers";
+import { setModified } from "../../../session/session.testKit";
 import { SessionStore } from "../../../session/host";
-import { type Session } from "../../../session/model";
+import { type Session, isModified } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { defineEx } from "../../registry";
 import { jumpList } from "../../jumps";
-import { vim } from "../../testing/vim";
+import { vim } from "../../vim.testKit";
 
 /** Buffer 1 as the file `/work/a.txt`, or untitled. */
 function store(file = true, patch?: (s: Session) => Session): SessionStore {
   let s = oneWindow();
-  if (file) s = openPath(s, { path: "a.txt" }).session;
+  if (file) s = openPath(s, { file: machineFile("a.txt") }).session;
   if (patch) s = patch(s);
   return new SessionStore({ session: s, effects: [] });
 }
@@ -103,6 +105,32 @@ describe(":w {file}, :w >>, :[range]w", () => {
     ]);
   });
 
+  it("no file another buffer has loaded (E139), whatever is written to it", () => {
+    const s = store(
+      true,
+      (now) =>
+        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
+    );
+    const v = vim("a|bc\nd", { session: s });
+    for (const line of ["w b.txt", "w! b.txt", "w! >> b.txt", "1w! b.txt"]) {
+      v.keys(`:${line}<CR>`);
+      expect(v.engine.message?.text).toMatch(/^E139: /u);
+    }
+    expect(effects(s)).toEqual([]);
+  });
+
+  it("a file whose buffer is not loaded is written, but never a second buffer's", () => {
+    const listed = (now: Session) =>
+      addBuffer(now, machineFile("/work/b.txt")).session;
+    const s = store(true, listed);
+    vim("a|bc", { session: s }).keys(":w b.txt<CR>");
+    expect(effects(s)).toMatchObject([{ path: "/work/b.txt" }]);
+    const u = store(false, listed);
+    const v = vim("a|bc", { session: u }).keys(":w b.txt<CR>");
+    expect(v.engine.message?.text).toMatch(/^E139: /u);
+    expect(effects(u)).toEqual([]);
+  });
+
   it("a range writes those lines; a part of its own file needs ! (E140)", () => {
     const s = store();
     const v = vim("a|bc\nd\ne", { session: s }).keys(":2,3w part<CR>");
@@ -157,7 +185,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
   it(":up writes a modified buffer only; :wa every modified one", () => {
     const s = store(true, (now) =>
       setModified(
-        openPath(now, { path: "b.txt", split: "below" }).session,
+        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
         1,
         true,
       ),
@@ -201,7 +229,8 @@ describe(":sav", () => {
   it("needs a name (E471) and not one another buffer has (E139)", () => {
     const s = store(
       true,
-      (now) => openPath(now, { path: "b.txt", split: "below" }).session,
+      (now) =>
+        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
     );
     const v = vim("a|bc", { session: s }).keys(":sav<CR>");
     expect(v.engine.message?.text).toMatch(/^E471: /u);
@@ -236,8 +265,8 @@ describe(":e, :ene", () => {
     const s = store(true, (now) => setModified(now, 1, true));
     vim("a|bc", { session: s }).keys(":e b.txt<CR>");
     expect(effects(s)).toEqual([{ type: "loadBuffer", buffer: 2 }].slice(1));
-    expect(s.state.buffers.get(2)?.path).toBe("/work/b.txt");
-    expect(s.state.buffers.get(1)?.modified).toBe(true);
+    expect(s.state.buffers.get(2)?.file?.path).toBe("/work/b.txt");
+    expect(isModified(s.state.buffers.get(1)!)).toBe(true);
   });
 
   it(":e re-edits: reloadBuffer; E37 when modified, :e! anyway; E32 untitled", () => {
@@ -281,7 +310,7 @@ describe("ZZ and ZQ", () => {
       name: "xit",
       title: "xit",
       english: "test",
-      abbrev: "x",
+      abbreviation: "x",
       bang: true,
       run: (ctx, command) => {
         said.push(`x${command.bang ? "!" : ""}`);
@@ -292,7 +321,7 @@ describe("ZZ and ZQ", () => {
       name: "quit",
       title: "quit",
       english: "test",
-      abbrev: "q",
+      abbreviation: "q",
       bang: true,
       run: (_ctx, command) => {
         said.push(`q${command.bang ? "!" : ""}`);
@@ -318,7 +347,10 @@ describe(":e and :b are jumps", () => {
   });
 
   it(":b N puts where the cursor was on the jump list; :b of this buffer does not", () => {
-    const s = store(true, (now) => addBuffer(now, "b.txt").session);
+    const s = store(
+      true,
+      (now) => addBuffer(now, machineFile("b.txt")).session,
+    );
     const v = vim("a\n|b", { session: s }).keys(":b 1<CR>");
     expect(v.services?.state.get(jumpList, 1).entries).toEqual([]);
     v.keys(":b 2<CR>");
@@ -328,12 +360,14 @@ describe(":e and :b are jumps", () => {
   });
 });
 
-describe("container files (CW6)", () => {
+describe("container files", () => {
   /** Buffer 1 as the container file `/etc/hosts`. */
   const inContainer = () =>
     store(
       false,
-      (now) => openPath(now, { path: "/etc/hosts", on: "toolchain" }).session,
+      (now) =>
+        openPath(now, { file: { on: "toolchain", path: "/etc/hosts" } })
+          .session,
     );
 
   it(":e container:/… opens one, apart from the machine's file of that path; :sp and :tabe too", () => {
@@ -344,17 +378,17 @@ describe("container files (CW6)", () => {
     expect(v.engine.message).toBeUndefined();
     expect(s.state.buffers.get(2)).toMatchObject({
       kind: "file",
-      path: "/etc/hosts",
-      on: "toolchain",
+      file: { on: "toolchain", path: "/etc/hosts" },
     });
     v.keys(":e /etc/hosts<CR>");
-    expect(s.state.buffers.get(3)).toMatchObject({ path: "/etc/hosts" });
-    expect(s.state.buffers.get(3)?.on).toBeUndefined();
+    expect(s.state.buffers.get(3)).toMatchObject({
+      file: machineFile("/etc/hosts"),
+    });
+    expect(s.state.buffers.get(3)?.file?.on).toBe("machine");
     v.keys(":sp container:/etc/hosts<CR>:tabe container:/etc/passwd<CR>");
     expect(s.state.buffers.size).toBe(4);
     expect(s.state.buffers.get(4)).toMatchObject({
-      path: "/etc/passwd",
-      on: "toolchain",
+      file: { on: "toolchain", path: "/etc/passwd" },
     });
   });
 

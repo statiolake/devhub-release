@@ -40,12 +40,16 @@ describe("floatKey", () => {
     expect(press("G")).toEqual([{ kind: "scroll", to: "bottom" }]);
   });
 
-  it("gg goes to the top; g and another key does nothing and forgets the g", () => {
+  it("gg goes to the top; g and another key are the text's", () => {
     expect(press("g", "g")).toEqual([
       { kind: "none" },
       { kind: "scroll", to: "top" },
     ]);
-    expect(press("g", "j", "g", "g")[1]).toEqual({ kind: "none" });
+    expect(press("g", "d", "g", "g")[1]).toEqual({
+      kind: "pass",
+      keys: ["g", "d"],
+    });
+    expect(press("g", "<Esc>")[1]).toEqual({ kind: "close" });
     expect(press("g", "j", "j")[2]).toEqual({
       kind: "scroll",
       by: "line",
@@ -53,14 +57,14 @@ describe("floatKey", () => {
     });
   });
 
-  it("y copies; <Esc>, q and <C-c> close; other keys do nothing", () => {
+  it("y copies; <Esc>, q and <C-c> close; any other key is the text's", () => {
     expect(press("y")).toEqual([{ kind: "copy" }]);
     for (const key of ["<Esc>", "q", "<C-c>"])
       expect(press(key)).toEqual([{ kind: "close" }]);
     expect(press("x", "<CR>", ":")).toEqual([
-      { kind: "none" },
-      { kind: "none" },
-      { kind: "none" },
+      { kind: "pass", keys: ["x"] },
+      { kind: "pass", keys: ["<CR>"] },
+      { kind: "pass", keys: [":"] },
     ]);
   });
 });

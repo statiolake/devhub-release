@@ -16,11 +16,7 @@
  */
 
 import { injected } from "./injectedTexts.js";
-import { DECOY_NAMES, DECOYS, type DecoyName } from "./ruleCards.js";
-
-export function isDecoyName(value: string): value is DecoyName {
-  return (DECOY_NAMES as readonly string[]).includes(value);
-}
+import { DECOYS, type DecoyName } from "./ruleCards.js";
 
 /** A decoy's answer, its placeholders filled. */
 export function decoyAnswer(

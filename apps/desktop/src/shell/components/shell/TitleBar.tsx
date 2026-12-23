@@ -42,8 +42,8 @@
  * app's history** (`model/navigationHistory.ts`), never an editor's. The bar
  * is the shell's chrome, above every surface at once, so an arrow here whose
  * meaning changed with which pane last had the keyboard would be a button you
- * could not predict by looking at it; the editor's own Back and Forward are
- * VS Code's, on VS Code's keys and the mouse's side buttons over the editor.
+ * could not predict by looking at it; the Editor's own is its jump list, on
+ * its keys.
  * Each is disabled when there is nowhere it would go, which the model answers
  * with the same rule the move itself obeys, skipped places and all.
  *
@@ -62,13 +62,15 @@
  * (`picker/PickerApp.tsx`, `bellAnchor`).
  */
 
+import type { NavigationDirection } from "../../../model/navigationHistory";
+import { commandLabel } from "../../../model/commands";
 import { nameWithKeys, type KeysByLine } from "../../../model/keybindings";
 import { useKeysByLine } from "../../model/keysByLine";
-import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
 import { useModel } from "../../model/documentModel";
-import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
-import type { PopoverAnchorWire } from "../../../ipc/contract";
+import { splitTitle } from "../../../model/windowTitles";
+import type { LayoutRect } from "../../../model/geometry";
 import { Count, Lingers } from "../../motion";
+import { ChordKeys } from "../../ChordKeys";
 import { runCommandLine } from "../../window/runCommandLine";
 
 export interface TitleBarProps {
@@ -146,7 +148,7 @@ function BellMark() {
  * document draws both, so its box is read where it is drawn. None while the
  * bar is not drawn: then the history is a sheet.
  */
-export function bellAnchor(): { anchor?: PopoverAnchorWire } {
+export function bellAnchor(): { anchor?: LayoutRect } {
   const bell = document.querySelector(".title-bar-notifications");
   if (bell === null) return {};
   const box = bell.getBoundingClientRect();
@@ -167,7 +169,7 @@ export function notificationsTitle(
   keys: KeysByLine | undefined,
 ): string {
   const head = nameWithKeys(
-    NOTIFICATION_HISTORY,
+    commandLabel("open_notification_history"),
     ["open_notification_history"],
     keys,
   );
@@ -179,7 +181,7 @@ export function notificationsTitle(
 function ChevronMark({
   direction,
 }: {
-  readonly direction: "back" | "forward";
+  readonly direction: NavigationDirection;
 }) {
   return (
     <svg
@@ -200,8 +202,8 @@ function ChevronMark({
 }
 
 /**
- * The window's name, in the room the controls leave. Cut with an ellipsis when
- * it does not fit; the whole of it is the window's own title (`setTitle`, the
+ * The window's name, centred in the window whatever stands beside it. Cut with
+ * an ellipsis when it does not fit; the whole of it is the window's own title (`setTitle`, the
  * same string: the window menu and Mission Control say it), and the text stays
  * whole in the page for a screen reader. Never a tooltip: the name is the drag
  * handle's, cut or not, and a tooltip would need the pointer.
@@ -216,23 +218,6 @@ function TitleName({ text }: { readonly text: string }) {
       <span className="title-bar-name-tail">{tail}</span>
     </div>
   );
-}
-
-/**
- * `{element} — {workspace} — DevHub` as the part that gives way and the part
- * that stays (`shellWindowTitle`): the last two segments are the tail, so an
- * element with a ` — ` of its own is still all head.
- */
-export function splitTitle(text: string): {
-  readonly head: string;
-  readonly tail: string;
-} {
-  const parts = text.split(TITLE_SEPARATOR);
-  if (parts.length < 3) return { head: "", tail: text };
-  return {
-    head: parts.slice(0, -2).join(TITLE_SEPARATOR),
-    tail: `${TITLE_SEPARATOR}${parts.slice(-2).join(TITLE_SEPARATOR)}`,
-  };
 }
 
 export function TitleBar({
@@ -252,9 +237,13 @@ export function TitleBar({
         <button
           type="button"
           className="mac-hit title-bar-button"
-          aria-label="サイドバーの表示切替"
+          aria-label={commandLabel("toggle_sidebar")}
           aria-pressed={!sidebarCollapsed}
-          title={nameWithKeys("サイドバーの表示切替", ["toggle_sidebar"], keys)}
+          title={nameWithKeys(
+            commandLabel("toggle_sidebar"),
+            ["toggle_sidebar"],
+            keys,
+          )}
           onClick={() => {
             runCommandLine("toggle_sidebar");
           }}
@@ -264,8 +253,12 @@ export function TitleBar({
         <button
           type="button"
           className="mac-hit title-bar-button"
-          aria-label="戻る"
-          title={nameWithKeys("戻る", ["navigate_back"], keys)}
+          aria-label={commandLabel("navigate_back")}
+          title={nameWithKeys(
+            commandLabel("navigate_back"),
+            ["navigate_back"],
+            keys,
+          )}
           disabled={!canGoBack}
           onClick={() => {
             runCommandLine("navigate_back");
@@ -276,8 +269,12 @@ export function TitleBar({
         <button
           type="button"
           className="mac-hit title-bar-button"
-          aria-label="進む"
-          title={nameWithKeys("進む", ["navigate_forward"], keys)}
+          aria-label={commandLabel("navigate_forward")}
+          title={nameWithKeys(
+            commandLabel("navigate_forward"),
+            ["navigate_forward"],
+            keys,
+          )}
           disabled={!canGoForward}
           onClick={() => {
             runCommandLine("navigate_forward");
@@ -285,9 +282,10 @@ export function TitleBar({
         >
           <ChevronMark direction="forward" />
         </button>
+        <ChordKeys />
       </div>
       {/*
-        In the room between the two ends, cut with an ellipsis there: a long
+        Centred in the window, cut with an ellipsis at the two ends: a long
         title (an Agent's running command) never reaches a control or the
         lights. Inert to the pointer, so the band under it stays a drag handle,
         until it is cut and its full text is a tooltip.
@@ -299,7 +297,9 @@ export function TitleBar({
           className="mac-hit title-bar-button title-bar-notifications"
           aria-label={notificationsTitle(unreadNotifications, keys)}
           title={notificationsTitle(unreadNotifications, keys)}
-          {...(unreadNotifications > 0 ? { "data-unread": "" } : {})}
+          {...(unreadNotifications > 0
+            ? { "data-unread": "", "data-on": "" }
+            : {})}
           onClick={() => {
             runCommandLine("open_notification_history");
           }}
@@ -319,12 +319,13 @@ export function TitleBar({
         <button
           type="button"
           className="mac-hit title-bar-button title-bar-keep-awake"
-          aria-label="スリープ防止"
+          aria-label={commandLabel("toggle_keep_awake")}
           aria-pressed={keepAwake}
+          data-on={keepAwake ? "" : undefined}
           title={
             keepAwake
-              ? "Awake on: この Mac はアイドル時にスリープしない"
-              : "Awake off: この Mac はアイドル時にスリープすることがある"
+              ? "Awake on: このマシンはアイドル時にスリープしない"
+              : "Awake off: このマシンはアイドル時にスリープすることがある"
           }
           // The command (`toggle_keep_awake`), as the command line runs it.
           onClick={() => {

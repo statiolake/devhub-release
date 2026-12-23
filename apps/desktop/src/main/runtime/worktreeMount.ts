@@ -1,11 +1,11 @@
 /**
  * What a git worktree needs from its dev container to still be a repository
- * (`docs/container-workspaces.md`: restored from `e9f5c8d6^`).
+ * (`docs/container-workspaces.md`, "Attaching and creating").
  *
  * Git itself runs on the machine (the Workspace's runtime), so DevHub's own
  * git never needs this. A toolchain that runs git does: a build script that
  * stamps a commit, a language server that reads history, `devhub toolchain --
- * git status`. So `devcontainer up` is given these mounts, as before.
+ * git status`. So `devcontainer up` is given these mounts.
  *
  * A linked worktree is a checkout without a repository of its own: its `.git`
  * is a one-line file, `gitdir: <path>`, naming its record inside the main
@@ -54,7 +54,8 @@
  *
  * Docker Compose: `--mount` is not something DevHub can rely on reaching a
  * Compose service, so nothing is added and the person is told which volumes
- * the compose file needs.
+ * the compose file needs. Nor is anything added for a path with a `"` in it,
+ * which a mount has no way to write (`quoted`), and the reason is said.
  *
  * A mount is fixed when a container is created. A container made without
  * these mounts (one built before, or by hand) keeps working, without git in
@@ -62,9 +63,16 @@
  * it finds for them.
  */
 
+import { asRecord } from "../../model/record.js";
+import { readWorkTreeAnswer } from "../shell/folderInGit.js";
+import { type SavingMachine, writeText } from "./wholeText.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { failureText } from "../../model/failure.js";
 import type { Runtime } from "./runtime.js";
+import { isWithin, pathBelow } from "../../model/pathWithin.js";
+import { plainJson } from "../../model/jsonc.js";
+import { gitdirLink } from "./gitDirectory.js";
 
 /** Where common dirs are mounted in a container. */
 export const CONTAINER_GIT_ROOT = "/opt/devhub/git";
@@ -103,7 +111,7 @@ export type WorktreeMount =
 			readonly reason: string;
 	  };
 
-/** What `git rev-parse --path-format=absolute` said about the folder. */
+/** Where the folder is in git (`shell/folderInGit.ts`), and its link. */
 export interface WorktreeFacts {
 	readonly toplevel: string;
 	readonly gitDir: string;
@@ -121,22 +129,20 @@ export type ContainerLayout =
 	| { readonly kind: "single"; readonly containerToplevel: string };
 
 /**
- * The three lines of `git rev-parse --path-format=absolute --show-toplevel
- * --git-dir --git-common-dir`, or `undefined` for any other answer.
+ * git's answer to `WORK_TREE_ARGUMENTS`, each path in the one spelling it is
+ * compared with docker's in; undefined for any other answer.
  */
-export function parseRevParse(
-	stdout: string,
+export function worktreeFacts(
+	output: string,
 ): Omit<WorktreeFacts, "dotGit"> | undefined {
-	const lines = stdout.split("\n").map((line) => line.trim());
-	const [toplevel = "", gitDir = "", commonDir = ""] = lines;
-	if (![toplevel, gitDir, commonDir].every((line) => line.startsWith("/"))) {
-		return undefined;
-	}
-	return {
-		toplevel: canonicalPath(toplevel),
-		gitDir: canonicalPath(gitDir),
-		commonDir: canonicalPath(commonDir),
-	};
+	const place = readWorkTreeAnswer(output);
+	return (
+		place && {
+			toplevel: canonicalPath(place.toplevel),
+			gitDir: canonicalPath(place.gitDir),
+			commonDir: canonicalPath(place.commonDir),
+		}
+	);
 }
 
 /**
@@ -148,22 +154,14 @@ export function canonicalPath(path: string): string {
 	return posix.resolve("/", path);
 }
 
-/** The path a worktree's `.git` file links to, as written. */
-export function gitdirLink(dotGit: string): string | undefined {
-	const found = /^gitdir:\s*(.+?)\s*$/mu.exec(dotGit);
-	return found?.[1];
-}
-
-/** Whether `path` is `folder` or inside it. */
-function within(folder: string, path: string): boolean {
-	const rest = posix.relative(folder, path);
-	return rest !== ".." && !rest.startsWith("../") && !posix.isAbsolute(rest);
-}
+/** The fields of a `--mount`-style string, each as written: a comma in quotes parts none. */
+const mountParts = (mount: string): readonly string[] =>
+	mount.match(/(?:[^,"]|"[^"]*")+/gu) ?? [];
 
 /** `source` and `target` of a `--mount`-style string, unquoted. */
 function mountFields(mount: string): { source?: string; target?: string } {
 	const fields = new Map<string, string>();
-	for (const part of mount.match(/(?:[^,"]|"[^"]*")+/gu) ?? []) {
+	for (const part of mountParts(mount)) {
 		const at = part.indexOf("=");
 		if (at < 0) continue;
 		fields.set(
@@ -209,7 +207,7 @@ export function containerLayout(
 		);
 		if (source?.startsWith("/") === true && target?.startsWith("/") === true) {
 			const from = canonicalPath(source);
-			if (within(from, toplevel)) {
+			if (isWithin(toplevel, from)) {
 				return {
 					kind: "single",
 					containerToplevel: posix.resolve(
@@ -307,7 +305,7 @@ export function planWorktreeMount(
 				`"gitdir: ${fixed}/worktrees/${name}".`,
 		};
 	}
-	return {
+	const overlay = {
 		kind: "overlay",
 		commonDir,
 		containerCommonDir: fixed,
@@ -319,11 +317,52 @@ export function planWorktreeMount(
 			: "unsupported" in workspace
 				? { note: workspace.unsupported }
 				: { workspace }),
-	};
+	} as const;
+	const mounts = mountable(() => [
+		quoted(facts.toplevel),
+		...upArguments(overlay),
+	]);
+	return "unsupported" in mounts
+		? {
+				kind: "unsupported",
+				commonDir,
+				reason:
+					`${mounts.unsupported} So the repository's .git (${commonDir}) ` +
+					`is not mounted and git will not work inside the container. ` +
+					`Take the " out of that path: rename the folder, or change the ` +
+					`path in the definition if it is the container's.`,
+			}
+		: overlay;
 }
 
+/** A path that cannot be in a mount, and why. */
+class Unmountable extends Error {}
+
+/**
+ * `path` as a field of the comma-separated list a mount is written as: one
+ * with a comma in quotes. Those quotes have no way to hold a `"`, which would
+ * end them and let the rest of the path be read as more fields: such a path
+ * is refused.
+ */
 function quoted(path: string): string {
+	if (path.includes('"'))
+		throw new Unmountable(
+			`${path} has a " in it, which cannot be written in a mount`,
+		);
 	return path.includes(",") ? `"${path}"` : path;
+}
+
+/** What `make` makes, or why it cannot: a path of it cannot be in a mount. */
+function mountable<T extends object>(
+	make: () => T,
+): T | { readonly unsupported: string } {
+	try {
+		return make();
+	} catch (failure: unknown) {
+		if (failure instanceof Unmountable)
+			return { unsupported: `${failure.message}.` };
+		throw failure;
+	}
 }
 
 /**
@@ -345,7 +384,7 @@ export function upArguments(mount: WorktreeMount): readonly string[] {
 }
 
 /** The machine's files, as much of its runtime as the plan writes with. */
-export type WorktreeFiles = Pick<Runtime, "stat" | "writeTextFile">;
+export type WorktreeFiles = Pick<Runtime, "stat"> & SavingMachine;
 
 /**
  * Write the files the plan needs on the machine before `up`: the container's
@@ -364,34 +403,31 @@ export async function writeWorktreeFiles(
 	let unwritten: string | undefined;
 	if (mount.workspace !== undefined) {
 		try {
-			await files.writeTextFile(
+			await writeText(
+				files,
 				mount.workspace.file,
 				mount.workspace.content,
 				0o644,
 			);
 		} catch (failure: unknown) {
-			unwritten = `DevHub could not write ${mount.workspace.file} (${describe(failure)}), so the worktree is not placed where its main checkout would be.`;
+			unwritten = `DevHub could not write ${mount.workspace.file} (${failureText(failure)}), so the worktree is not placed where its main checkout would be.`;
 			const { workspace: _dropped, ...rest } = mount;
 			planned = rest;
 		}
 	}
 	try {
 		if ((await files.stat(mount.dotGitFile)) === "absent") {
-			await files.writeTextFile(mount.dotGitFile, mount.dotGitContent, 0o644);
+			await writeText(files, mount.dotGitFile, mount.dotGitContent, 0o644);
 		}
 	} catch (failure: unknown) {
 		return {
 			mount: { kind: "none" },
-			unwritten: `DevHub could not write ${mount.dotGitFile} (${describe(failure)}), so the repository's .git is not mounted and git will not work inside the container.`,
+			unwritten: `DevHub could not write ${mount.dotGitFile} (${failureText(failure)}), so the repository's .git is not mounted and git will not work inside the container.`,
 		};
 	}
 	return unwritten === undefined
 		? { mount: planned }
 		: { mount: planned, unwritten };
-}
-
-function describe(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
 }
 
 /*
@@ -452,38 +488,12 @@ export function mainCheckout(commonDir: string): string | undefined {
  * A `devcontainer.json` (JSON with comments and trailing commas) as an
  * object, or `undefined` when it is not one.
  */
-export function parseJsonc(text: string): Record<string, unknown> | undefined {
-	let out = "";
-	let i = 0;
-	while (i < text.length) {
-		const c = text[i] ?? "";
-		if (c === '"') {
-			let j = i + 1;
-			while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-			out += text.slice(i, j + 1);
-			i = j + 1;
-		} else if (c === "/" && text[i + 1] === "/") {
-			while (i < text.length && text[i] !== "\n") i += 1;
-		} else if (c === "/" && text[i + 1] === "*") {
-			const end = text.indexOf("*/", i + 2);
-			i = end < 0 ? text.length : end + 2;
-		} else {
-			out += c;
-			i += 1;
-		}
-	}
-	// Trailing commas, now that comments are gone; a string is skipped whole.
-	const json = out.replace(
-		/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/gu,
-		(all, str, rest) => (typeof str === "string" ? all : (rest as string)),
-	);
+export function parseDevcontainerJson(
+	text: string,
+): Record<string, unknown> | undefined {
 	try {
-		const parsed: unknown = JSON.parse(json);
-		return typeof parsed === "object" &&
-			parsed !== null &&
-			!Array.isArray(parsed)
-			? (parsed as Record<string, unknown>)
-			: undefined;
+		const parsed: unknown = JSON.parse(plainJson(text));
+		return asRecord(parsed);
 	} catch {
 		return undefined;
 	}
@@ -491,7 +501,7 @@ export function parseJsonc(text: string): Record<string, unknown> | undefined {
 
 /** `mount` with its source field replaced. */
 function withSource(mount: string, source: string): string {
-	return (mount.match(/(?:[^,"]|"[^"]*")+/gu) ?? [])
+	return mountParts(mount)
 		.map((part) =>
 			/^\s*(source|src)\s*=/iu.test(part) ? `source=${quoted(source)}` : part,
 		)
@@ -510,8 +520,20 @@ export function planWorkspace(
 	main: string,
 	gitDir: string,
 ): WorkspaceOverride | { readonly unsupported: string } {
-	const sub = posix.relative(toplevel, canonicalPath(hostFolder));
-	if (sub === ".." || sub.startsWith("../")) {
+	return mountable(() =>
+		workspacePlan(raw, hostFolder, toplevel, main, gitDir),
+	);
+}
+
+function workspacePlan(
+	raw: Record<string, unknown>,
+	hostFolder: string,
+	toplevel: string,
+	main: string,
+	gitDir: string,
+): WorkspaceOverride | { readonly unsupported: string } {
+	const sub = pathBelow(canonicalPath(hostFolder), toplevel);
+	if (sub === undefined) {
 		return { unsupported: `${hostFolder} is not inside ${toplevel}.` };
 	}
 	const mainFolder = posix.join(main, sub);
@@ -529,6 +551,8 @@ export function planWorkspace(
 		containerToplevel = posix.join("/workspaces", posix.basename(main));
 		workspaceMount = `type=bind,source=${quoted(toplevel)},target=${quoted(containerToplevel)},consistency=cached`;
 	} else if (typeof stated === "string") {
+		// Its variables put the main checkout's path in the mount's text.
+		quoted(mainFolder);
 		const resolved = asMain(stated);
 		const { source, target } = mountFields(resolved);
 		if (source?.startsWith("/") !== true || target?.startsWith("/") !== true) {
@@ -540,7 +564,7 @@ export function planWorkspace(
 			};
 		}
 		const from = canonicalPath(source);
-		if (!within(from, main)) {
+		if (!isWithin(main, from)) {
 			return {
 				unsupported:
 					`its workspaceMount source (${source}) is neither the main ` +

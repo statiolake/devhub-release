@@ -1,12 +1,13 @@
 /*
- * The strip's new-tab button stands on the tabs' centre line (#228): laid
+ * The strip's new-tab button stands on the tabs' centre line: laid
  * out by DevHub's own Electron from the real stylesheets, and read off the
  * boxes. The strip used to put its children at its top, so the button (24)
  * stood 2px above the centre of the tabs (28).
  */
 
+import { needs } from "../../../model/needs.testKit";
 import { describe, expect, it } from "vitest";
-import { layOut, layoutCommand } from "../../styles/layoutPage";
+import { layOut, lacksLayout } from "../../styles/layoutPage.testKit";
 
 const SHEETS = [
   "shell/styles/tokens.css",
@@ -20,7 +21,7 @@ const tab = (label: string, current: boolean) =>
 const strip = (scheme: string) =>
   `<div data-measure data-shot="${scheme}" class="devhub-tabs" role="tablist" style="color-scheme:${scheme}">${tab("zsh", true)}${tab("design-language.md", false)}<button type="button" class="mac-icon-button devhub-tabs-new"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button><button type="button" class="mac-hit devhub-tabs-more">+3</button></div>`;
 
-describe.skipIf(layoutCommand === undefined)("the tab strip, laid out", () => {
+describe("the tab strip, laid out", needs(lacksLayout), () => {
   it("centres the new-tab button and the count on the tabs' line, in the row above the gap to the panes", async () => {
     const { samples, log } = await layOut(
       "tab-strip",
@@ -50,18 +51,18 @@ describe.skipIf(layoutCommand === undefined)("the tab strip, laid out", () => {
     }
   }, 150_000);
 
-  // Selection never changes what an item measures (#251): the current tab
+  // Selection never changes what an item measures: the current tab
   // used to be medium, so a tab grew when it was switched to and an
   // ellipsised title lost a letter.
-  it("a tab is as wide, and its title cut at the same place, current or not and unread or not", async () => {
+  it("a tab is as wide, and its title cut at the same place, current or not", async () => {
     const LONG = "docs/design-language-and-its-implementation-plan.md";
-    type State = "rest" | "current" | "unread";
+    type State = "rest" | "current";
     const one = (shot: string, label: string, is: State, on: "tab" | "label") =>
-      `<div class="devhub-tabs" role="tablist" data-shot="${shot}-${is}"><div ${on === "tab" ? "data-measure" : ""} class="mac-hit devhub-tab" role="tab" aria-selected="${String(is === "current")}"><span ${on === "label" ? "data-measure" : ""} class="devhub-tab-label">${label}</span>${is === "unread" ? '<span class="devhub-tab-unread"></span>' : ""}</div></div>`;
+      `<div class="devhub-tabs" role="tablist" data-shot="${shot}-${is}"><div ${on === "tab" ? "data-measure" : ""} class="mac-hit devhub-tab" role="tab" aria-selected="${String(is === "current")}"><span ${on === "label" ? "data-measure" : ""} class="devhub-tab-label">${label}</span></div></div>`;
     const sample = (name: string, label: string, on: "tab" | "label") => ({
       name,
       variants: Object.fromEntries(
-        (["rest", "current", "unread"] as const).map((is) => [
+        (["rest", "current"] as const).map((is) => [
           is,
           one(name, label, is, on),
         ]),
@@ -81,8 +82,8 @@ describe.skipIf(layoutCommand === undefined)("the tab strip, laid out", () => {
     expect(samples, log).toBeDefined();
     const of = (name: string) =>
       samples!.find((one) => one.name === name)!.variants;
-    // The tab's own box: the mark of an unread one takes its place beside
-    // the title, so only the current one is compared.
+    // The tab's own box. An Agent's state is its mark in the icon's place
+    // (`TabStrip`), so no state adds an element to it.
     for (const name of ["fits", "cut"])
       expect(of(name)["current"]!.width, name).toBe(of(name)["rest"]!.width);
     expect(of("fits")["rest"]!.width).toBeLessThan(220);
@@ -91,7 +92,6 @@ describe.skipIf(layoutCommand === undefined)("the tab strip, laid out", () => {
     // it is cut at the same letter.
     const title = of("cut-title");
     expect(title["rest"]!.scrollWidth).toBeGreaterThan(title["rest"]!.width);
-    for (const is of ["current", "unread"])
-      expect(title[is]!.scrollWidth, is).toBe(title["rest"]!.scrollWidth);
+    expect(title["current"]!.scrollWidth).toBe(title["rest"]!.scrollWidth);
   }, 150_000);
 });

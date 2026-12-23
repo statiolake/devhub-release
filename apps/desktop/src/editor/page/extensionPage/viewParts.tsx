@@ -1,5 +1,5 @@
 /**
- * What a `codeView` and a `diffView` share (`docs/editor-extensions.md`
+ * What a `codeView` and a `diffView` share (`docs/extensions.md`
  * "Code in a page"): the Editor's Monaco (`monaco/load.ts`) read-only with
  * its theme and font (`monaco/theme.ts`), the mark column (Monaco's glyph
  * margin, before the numbers), and the view zones that hold a diff's
@@ -18,6 +18,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,25 +28,27 @@ import {
 import { createPortal } from "react-dom";
 import type {
   Action,
-  CodeSource,
   Composer,
   Role,
   Thread,
   ViewMark,
 } from "../../../../../../packages/extension-api/devhub";
-import type { EditorThemeWire } from "../../../ipc/contract";
+import type { EditorThemeWire } from "../../../ipc/editor";
 import { readKey } from "../../monaco/keys";
 import { usePageNotices } from "../../../shell/pageNotices/registry";
-import { languageForPath } from "../../monaco/languageConfig";
 import { monaco } from "../../monaco/load";
-import { editorOptions, fontOptions } from "../../monaco/options";
+import {
+  editorOptions,
+  fontOptions,
+  SCROLLBAR_SIZE,
+} from "../../monaco/options";
 import {
   subscribeEditorTheme,
   THEME_NAME,
   wornEditorTheme,
 } from "../../monaco/theme";
+import { actionTitle } from "./actionTitle";
 import { MarkdownView } from "./Display";
-import { displayKeys } from "../../../model/keyNotation";
 import { submitsField } from "../personKeymap";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
@@ -55,28 +58,6 @@ import { CommandLine } from "../CommandLine";
 /** The Editor's theme as this page wears it; none until main's first word. */
 export function useEditorTheme(): EditorThemeWire | undefined {
   return useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
-}
-
-/** A view's text, or why there is none. */
-export function sourceText(
-  source: CodeSource,
-): { readonly text: string } | { readonly problem: string } {
-  if ("text" in source) return { text: source.text };
-  return {
-    problem: `${source.file}: パートが指定したファイルのビューはまだ読み込まれていません。パートがテキストを渡します`,
-  };
-}
-
-/** A view's language: the part's, else by the file's name, else plain text. */
-export function viewLanguage(
-  language: string | undefined,
-  ...sources: CodeSource[]
-): string {
-  if (language !== undefined) return language;
-  for (const source of sources) {
-    if ("file" in source) return languageForPath(source.file);
-  }
-  return "plaintext";
 }
 
 let models = 0;
@@ -123,8 +104,8 @@ export function viewOptions(
     scrollbar: {
       vertical: "auto",
       horizontal: "auto",
-      verticalScrollbarSize: 10,
-      horizontalScrollbarSize: 10,
+      verticalScrollbarSize: SCROLLBAR_SIZE,
+      horizontalScrollbarSize: SCROLLBAR_SIZE,
       useShadows: false,
     },
   };
@@ -367,20 +348,20 @@ function ZoneContent({
 
 function ActionButton({
   action,
+  primary,
   onPress,
 }: {
   readonly action: Action;
+  /** The way on: a composer's submit. */
+  readonly primary?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <button
       type="button"
-      className="devhub-view-button"
-      title={
-        action.key === undefined
-          ? undefined
-          : `${action.label} (${displayKeys(action.key)})`
-      }
+      className="mac-button"
+      data-kind={primary === true ? "primary" : undefined}
+      title={actionTitle(action)}
       onClick={onPress}
     >
       {action.label}
@@ -454,8 +435,8 @@ export function revealZone(
 
 /**
  * The comment being written. Its text is the person's until they leave it
- * (`<Esc>`, a click elsewhere): then the change is reported, as a form
- * field's is. The `field` place's `field:submit` (`model/pagePlaces.ts`:
+ * (`<Esc>`, a click elsewhere, another tab in its place): then the change is
+ * reported, as a form field's is. The `field` place's `field:submit` (`model/pagePlaces.ts`:
  * `<D-CR>` on the Mac, `<C-CR>` on Windows and Linux) and the submit's key
  * submit; the cancel's key cancels.
  */
@@ -491,6 +472,18 @@ export function ComposerView({
     });
   };
 
+  // A field that goes away with the keys in it is not blurred, as when its
+  // tab gives way to another. A layout effect's cleanup, since the page's
+  // surface is closed in an effect's, which runs after.
+  const reportNow = useRef(report);
+  reportNow.current = report;
+  useLayoutEffect(
+    () => () => {
+      reportNow.current(latest.current.draft);
+    },
+    [],
+  );
+
   // Keys by a native listener: Monaco's own, on the editor's element, never
   // hear the field's.
   useEffect(() => {
@@ -513,6 +506,7 @@ export function ComposerView({
         });
       } else if (now.cancel.key !== undefined && read.key === now.cancel.key) {
         event.preventDefault();
+        told.current = value;
         page.act(now.cancel.name, { node, field: { id: now.id, value } });
       } else if (read.key === "<Esc>") {
         event.preventDefault();
@@ -538,7 +532,8 @@ export function ComposerView({
             focusWhenPlaced(element);
           }
         }}
-        className={`devhub-view-composer-input ${PAGE_INPUT}`}
+        className={`mac-field devhub-view-composer-input ${PAGE_INPUT}`}
+        data-size="panel"
         value={draft}
         placeholder={composer.placeholder}
         aria-label={composer.placeholder ?? composer.submit.label}
@@ -553,6 +548,7 @@ export function ComposerView({
       <div className="devhub-view-actions">
         <ActionButton
           action={composer.submit}
+          primary
           onPress={() => {
             report(draft);
             page.act(composer.submit.name, {

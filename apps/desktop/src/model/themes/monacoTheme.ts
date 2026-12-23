@@ -12,6 +12,7 @@
  * (`editor/page/editor.css`).
  */
 
+import { SEVERITY_RANK } from "../languageRequests.js";
 import { contrast, isDark, mix } from "./color.js";
 import {
   editorRoles,
@@ -167,13 +168,6 @@ function behindText(roles: EditorRoles, color: string, start: number): string {
   }
   return mix(bg, color, 0.1);
 }
-
-const SEVERITIES: ReadonlySet<string> = new Set([
-  "error",
-  "warning",
-  "info",
-  "hint",
-]);
 
 /** A completion's kind in the colour the buffer gives what it names (Atom's
  *  autocomplete: a function's icon is the functions' colour), from the
@@ -341,7 +335,7 @@ export function editorTheme(theme: Theme): EditorTheme {
       // `--severity-*`, `tokens.css`).
       ...Object.fromEntries(
         Object.entries(extensionRoles(theme))
-          .filter(([role]) => !SEVERITIES.has(role))
+          .filter(([role]) => !(role in SEVERITY_RANK))
           .map(([role, color]) => [`--devhub-editor-role-${role}`, color]),
       ),
     },

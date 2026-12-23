@@ -9,8 +9,8 @@
  * and there is no width at which it stops being readable. This component
  * keeps the three things only the row can know:
  *
- * - **When.** As soon as the pointer is on a row (`HOVER_DELAY_MS`, which is
- *   nothing now), and as soon as the keyboard reaches one. A pointer that
+ * - **When.** As soon as the pointer is on a row (`HOVER_DELAY_MS`
+ *   is 0), and as soon as the keyboard reaches one. A pointer that
  *   passes over a row inside one event turn still raises nothing.
  * - **One tooltip for the whole tree**, not one per row (`tooltipState.ts`
  *   holds one).
@@ -26,7 +26,8 @@
  */
 
 import { useCallback, useEffect, useRef } from "react";
-import type { TooltipLineWire } from "../../../ipc/contract";
+import { regionKey } from "../../../model/windowLayout";
+import type { TooltipLine } from "../../tooltip/lines";
 import {
   hideTooltip,
   releaseTooltip,
@@ -35,13 +36,21 @@ import {
 import type { PromptCacheWire } from "../../../ipc/appShell";
 import { promptCacheFacts } from "./promptCacheFacts";
 import { tooltipLines } from "./rowDescription";
+import { SETTLED_MS } from "../../../model/hand";
 
 /**
- * How often a tooltip that counts something down is drawn again while it is
- * up. Only the lines that changed are sent, so this is a second's clock, not a
- * second's redraw.
+ * How often a tooltip that is up is compared with its row: a prompt cache
+ * counts down, and what a branch is about is read again because somebody looks
+ * (`onLook`). Only the lines that changed are sent, so this is a second's
+ * clock, not a second's redraw.
  */
 const LIVE_TICK_MS = 1000;
+
+/**
+ * How long the pointer rests on a Workspace's row before it counts as somebody
+ * looking at it (`onLook`): one that crosses the Sidebar asks nothing of GitHub.
+ */
+const LOOK_REST_MS = SETTLED_MS;
 
 /**
  * How long the pointer is on a row before its tooltip is drawn: not at all.
@@ -64,9 +73,8 @@ const HOVER_DELAY_MS = 0;
  * list the row's accessible name is made of, serialised onto the element that
  * raises it. Nothing smaller in the Sidebar carries one: no mark, glyph or
  * button inside a row has a hover of its own, so the pointer on any of them is
- * the pointer on its row, and what they would have said — *Retry close*,
- * *Close worktree…*, *Retry stop*, the Issue, the pull request, the dev
- * container — is a line in the row's. `data-tooltip`, a plain string, is still
+ * the pointer on its row, and what they would have said — why a close or a
+ * stop failed, the Issue, the pull request — is a line in the row's. `data-tooltip`, a plain string, is still
  * read, for a one-line element; the Sidebar draws none today.
  *
  * It is on the element rather than in a lookup because *which* element the
@@ -83,11 +91,11 @@ const HOVER_DELAY_MS = 0;
 export function tooltipFor(
   element: HTMLElement,
   now: number = Date.now(),
-): readonly TooltipLineWire[] | undefined {
+): readonly TooltipLine[] | undefined {
   const rich = element.dataset["tooltipLines"];
   if (rich !== undefined && rich !== "") {
     const parsed: unknown = JSON.parse(rich);
-    const lines = Array.isArray(parsed) ? (parsed as TooltipLineWire[]) : [];
+    const lines = Array.isArray(parsed) ? (parsed as TooltipLine[]) : [];
     // An Agent's prompt cache is a countdown, so its line is composed at the
     // moment it is drawn rather than when the row was: see `LIVE_TICK_MS`.
     const cache = element.dataset["tooltipCache"];
@@ -115,6 +123,11 @@ export interface RowTooltipProps {
    * the overlay. The next row the pointer goes to is asked as usual.
    */
   readonly generation?: () => number;
+  /**
+   * Somebody looks at this Workspace's row: what it says is read again if it
+   * is old, and the tooltip says it as it comes (`LIVE_TICK_MS`).
+   */
+  readonly onLook?: (workspaceId: string) => void;
 }
 
 /**
@@ -124,10 +137,13 @@ export interface RowTooltipProps {
  */
 function inSidebar(target: Element): boolean {
   const region = target.closest<HTMLElement>("[data-region-key]");
-  return region === null || region.dataset["regionKey"] === "sidebar";
+  return (
+    region === null ||
+    region.dataset["regionKey"] === regionKey({ kind: "sidebar" })
+  );
 }
 
-export function RowTooltip({ generation }: RowTooltipProps = {}) {
+export function RowTooltip({ generation, onLook }: RowTooltipProps = {}) {
   const hide = useCallback(() => {
     hideTooltip();
   }, []);
@@ -146,7 +162,7 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     releaseTooltip();
   }, []);
 
-  /** The countdown's clock, while a tooltip is up (`show`). */
+  /** The clock a tooltip that is up is compared with its row on (`show`). */
   const ticking = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const tick = useRef<() => void>(() => undefined);
 
@@ -190,7 +206,7 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
         height: bottom - top,
       },
     });
-    // Counted down while it is up, and only then (`tick`).
+    // Compared with its row while it is up, and only then (`tick`).
     if (ticking.current === undefined)
       ticking.current = setInterval(() => {
         tick.current();
@@ -199,12 +215,25 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
 
   const anchor = useRef<HTMLElement | null>(null);
   const resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const looking = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const looked = useRef(onLook);
+  useEffect(() => {
+    looked.current = onLook;
+  }, [onLook]);
 
   useEffect(() => {
     const cancelRest = () => {
+      clearTimeout(looking.current);
       if (resting.current === undefined) return;
       clearTimeout(resting.current);
       resting.current = undefined;
+    };
+    const lookAt = (element: HTMLElement) => {
+      const workspaceId = element.dataset["tooltipWorkspace"];
+      if (workspaceId === undefined) return;
+      looking.current = setTimeout(() => {
+        looked.current?.(workspaceId);
+      }, LOOK_REST_MS);
     };
     const anchorFor = (event: Event): HTMLElement | undefined => {
       const target = event.target;
@@ -222,6 +251,7 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
       if (!element) return;
       cancelRest();
       anchor.current = element;
+      lookAt(element);
       const arrivedIn = generation?.();
       resting.current = setTimeout(() => {
         resting.current = undefined;
@@ -236,6 +266,7 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
       if (!element) return;
       cancelRest();
       anchor.current = element;
+      lookAt(element);
       show(element);
     };
     const left = (event: Event): boolean => {
@@ -270,8 +301,8 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
-    // A countdown in a tooltip that is up is drawn again as it changes;
-    // the row left, the clock stops.
+    // A tooltip that is up is drawn again as its row changes; the row left,
+    // the clock stops.
     const stopTicking = () => {
       clearInterval(ticking.current);
       ticking.current = undefined;
@@ -282,7 +313,6 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
         stopTicking();
         return;
       }
-      if (current.element.dataset["tooltipCache"] === undefined) return;
       const lines = tooltipFor(current.element);
       if (lines !== undefined && JSON.stringify(lines) !== current.text)
         show(current.element);

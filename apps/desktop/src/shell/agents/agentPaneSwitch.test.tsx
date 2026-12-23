@@ -8,13 +8,19 @@
  * (`useNoReplayOnShow` in `conversation/freshEntries.ts`), not a remount.
  */
 
+import { anAgentId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentWire, AppSnapshot } from "../../ipc/appShell";
+import type { AgentWire, AppSnapshotWire } from "../../ipc/appShell";
 import { AgentPane } from "./AgentPane";
-import { holdingAll } from "../model/modelFixture";
+import { holdingAll } from "../model/model.fixture";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
+import { isPhoneCommand } from "../../model/phoneCommands";
+import { pageDropOf, resetPageDrops } from "../pageDrops/registry";
+import { StatusPage } from "../statusBar/registry";
+import type { ShownWork } from "./childAgents";
 
 const mounts: string[] = [];
 const unmounts: string[] = [];
@@ -26,14 +32,21 @@ function Counted({ id, hidden }: { id: string; hidden: boolean }) {
   return <div data-testid={id} data-hidden={hidden ? "" : undefined} />;
 }
 
+/** What each conversation was last given to show besides its transcript. */
+const shownWork = new Map<string, ShownWork | undefined>();
 vi.mock("./ConversationPane", () => ({
   ConversationPane: ({
     agentId,
     hidden,
+    shown,
   }: {
     agentId: string;
     hidden: boolean;
-  }) => <Counted id={agentId} hidden={hidden} />,
+    shown?: ShownWork;
+  }) => {
+    shownWork.set(agentId, shown);
+    return <Counted id={agentId} hidden={hidden} />;
+  },
 }));
 vi.mock("../terminal/TerminalSurface", () => ({
   TerminalSurface: ({
@@ -47,9 +60,6 @@ vi.mock("../terminal/TerminalSurface", () => ({
 // What floats over the pane is the selected Agent's and is drawn afresh for
 // each; it is not what is under test.
 vi.mock("./SmartButtons", () => ({ SmartButtons: () => null }));
-vi.mock("../components/shell/InjectionStatus", () => ({
-  InjectionStatus: () => null,
-}));
 // The failure's notice reads its remedies' carrier; no Agent here fails.
 vi.mock("./AgentsContext", () => ({
   useAgentsPart: () => vi.fn(),
@@ -57,6 +67,7 @@ vi.mock("./AgentsContext", () => ({
 
 afterEach(() => {
   cleanup();
+  resetPageDrops();
   mounts.length = 0;
   unmounts.length = 0;
 });
@@ -64,15 +75,16 @@ afterEach(() => {
 function agent(id: string, presentation: "gui" | "tui"): AgentWire {
   return {
     id,
-    displayName: id,
+    name: id,
     workspaceId: "w-1",
     presentation,
-    controlState: { kind: "running" },
-    injection: { queued: 0, waitingFor: "nothing_queued" },
+    profile: { id: "claude", kind: "claude", chosenModel: undefined },
+    drawn: { status: "idle", unread: undefined },
+    close: { kind: "idle" },
   } as unknown as AgentWire;
 }
 
-function snapshot(): AppSnapshot {
+function snapshot(): AppSnapshotWire {
   return {
     smartButtons: {},
     workspaces: [
@@ -87,7 +99,7 @@ function snapshot(): AppSnapshot {
         ],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 describe("switching Agents", () => {
@@ -127,6 +139,64 @@ describe("switching Agents", () => {
   });
 });
 
+describe("an Agent shown in another's conversation", () => {
+  it("is given to its parent's conversation with the delivery it handles; no other conversation has it", () => {
+    const given = snapshot();
+    const [workspace] = given.workspaces;
+    const all: AppSnapshotWire = {
+      ...given,
+      workspaces: [
+        {
+          ...workspace!,
+          agents: [
+            ...workspace!.agents,
+            {
+              ...agent("fork-of-1", "gui"),
+              drawn: { status: "working", unread: undefined },
+              parent: "gui-1",
+            } as AgentWire,
+          ],
+        },
+      ],
+    };
+    const fork = {
+      key: "fork-1",
+      agentId: anAgentId("fork-of-1"),
+      label: "!12 の対応",
+      state: "working" as const,
+      tasks: [],
+      queuedAt: 0,
+    };
+    const waits = {
+      key: "fork-2",
+      label: "%7 の対応",
+      state: "queued" as const,
+      tasks: [],
+      queuedAt: 0,
+    };
+    holdingAll(all, {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "gui-1",
+      forks: [fork, waits],
+    });
+    const { queryByTestId } = render(
+      <AgentPane
+        holds={["gui-1", "gui-2"]}
+        activeKey="agent:gui-1"
+        presentation="gui"
+      />,
+    );
+    expect(queryByTestId("fork-of-1")).toBeNull();
+    expect(shownWork.get("gui-1")).toMatchObject({
+      agents: [
+        { agent: { id: "fork-of-1", drawn: { status: "working" } }, fork },
+      ],
+      deliveries: [waits],
+    });
+    expect(shownWork.get("gui-2")).toBeUndefined();
+  });
+});
+
 describe("the two pages", () => {
   it("each mount only their own Agents: the terminals one page, the conversations the other", () => {
     for (const presentation of ["tui", "gui"] as const) {
@@ -147,5 +217,25 @@ describe("the two pages", () => {
       ).toBe(presentation === "tui");
       unmount();
     }
+  });
+});
+
+describe("an Agent dropped on the page", () => {
+  it("is taken where the page has groups, and not on the phone's; files are on both", () => {
+    const pane = (mayRun?: typeof isPhoneCommand) => (
+      <StatusPage.Provider value="agent-page">
+        <AgentPane
+          holds={holdingAll(snapshot())}
+          activeKey="agent:gui-1"
+          presentation="gui"
+          {...(mayRun === undefined ? {} : { mayRun })}
+        />
+      </StatusPage.Provider>
+    );
+    const { rerender } = render(pane());
+    expect(pageDropOf("agent-page").page).toBeDefined();
+    rerender(pane(isPhoneCommand));
+    expect(pageDropOf("agent-page").page).toBeUndefined();
+    expect(pageDropOf("agent-page").files).toBeDefined();
   });
 });

@@ -11,6 +11,11 @@
  * under it saying why, when it failed — so a bad diagram never costs the
  * transcript anything but a picture.
  *
+ * How tall the picture is is known only once it is drawn, so no room can be
+ * kept for it. What is being read holds still instead: the scroll is
+ * anchored on the text around the diagram, never on its code
+ * (`.conversation-diagram-place`; `docs/motion.md`, "Scroll anchoring").
+ *
  * One of the previewable kinds (`previewKinds.ts`), drawn through
  * `Preview.tsx`, which owns the toggle to its source. The header is the code
  * block's, quiet and icon-only: the language, that toggle, and a copy — of the picture as
@@ -25,7 +30,7 @@
  * dark theme would otherwise be light-grey lines that vanish on white.
  */
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
@@ -38,11 +43,13 @@ import {
 } from "./diagramSvg";
 import { svgToPng } from "./diagramCopy";
 import { COPY_THEME, useDiagramTheme, type DiagramTheme } from "./diagramTheme";
+import { useDrawn, type Renderer } from "./kept";
 import { drawnMermaid, renderMermaid } from "./mermaid";
 import { drawnVegaLite, renderVegaLite } from "./vegaLite";
 import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
+import { Refusal } from "../../model/refusal";
 
 /** The items a right-click on a drawn diagram offers, in order. */
 export const DIAGRAM_MENU = [
@@ -50,9 +57,6 @@ export const DIAGRAM_MENU = [
   { id: "copy-image-white", label: "画像をコピー（白背景）" },
   { id: "copy-source", label: "ソースをコピー" },
 ] as const;
-
-/** What a copied picture is painted on: nothing, or a sheet of paper. */
-const WHITE = "#ffffff";
 
 /** The picture drawn for pasting elsewhere: in `COPY_THEME`, not the screen's. */
 export async function pictureForCopy(
@@ -63,17 +67,20 @@ export async function pictureForCopy(
     kind === "svg"
       ? prepareSvg(code, { color: COPY_THEME.ink })
       : await RENDERERS[kind].render(code, COPY_THEME);
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) throw new Refusal(result.error);
   return result;
 }
 
 type MenuId = (typeof DIAGRAM_MENU)[number]["id"];
 
-/** The kinds drawn by a library, later: each one's drawing and what it has already drawn. */
-const RENDERERS = {
+/** The kinds drawn by a library, later. */
+const RENDERERS: Record<
+  Exclude<DiagramKind, "svg">,
+  Renderer<SvgResult, DiagramTheme>
+> = {
   mermaid: { render: renderMermaid, drawn: drawnMermaid },
   "vega-lite": { render: renderVegaLite, drawn: drawnVegaLite },
-} as const;
+};
 
 /** What a picture of each kind is called, for its `alt` and its failure line. */
 const NAMES: Record<
@@ -99,28 +106,12 @@ function useDrawing(
     () => (kind === "svg" ? prepareSvg(code, { color: theme.ink }) : undefined),
     [kind, code, theme.ink],
   );
-  const [later, setLater] = useState<
-    { readonly code: string; readonly result: SvgResult } | undefined
-  >(() => {
-    if (kind === "svg") return undefined;
-    const result = RENDERERS[kind].drawn(code, theme);
-    return result === undefined ? undefined : { code, result };
-  });
-  useEffect(() => {
-    if (kind === "svg") return;
-    let current = true;
-    void RENDERERS[kind].render(code, theme).then((result) => {
-      if (current) setLater({ code, result });
-    });
-    return () => {
-      current = false;
-    };
-  }, [kind, code, theme]);
-  if (svg !== undefined) return svg;
-  // A drawing in the last theme stands until this one's arrives, so a theme
-  // change does not flash the code; a drawing of other words is not this one.
-  if (later === undefined || later.code !== code) return PENDING;
-  return later.result;
+  const later = useDrawn(
+    kind === "svg" ? undefined : RENDERERS[kind],
+    code,
+    theme,
+  );
+  return svg ?? later ?? PENDING;
 }
 
 export const Diagram = memo(function Diagram({
@@ -136,27 +127,27 @@ export const Diagram = memo(function Diagram({
   const theme = useDiagramTheme();
   const drawing = useDrawing(kind, code, theme);
 
-  if (drawing.ok === "pending") {
-    return <CodeBlock code={code} info={info} settled />;
-  }
-  if (!drawing.ok) {
-    return (
-      <div className="conversation-diagram-failed">
-        <CodeBlock code={code} info={info} settled />
-        <p className="conversation-diagram-error" role="note">
-          {NAMES[kind].what} を描画できません: {drawing.error}
-        </p>
-      </div>
-    );
-  }
   return (
-    <DrawnDiagram
-      kind={kind}
-      code={code}
-      info={info}
-      picture={drawing}
-      toggle={toggle}
-    />
+    <div className="conversation-diagram-place">
+      {drawing.ok === "pending" ? (
+        <CodeBlock code={code} info={info} settled />
+      ) : drawing.ok ? (
+        <DrawnDiagram
+          kind={kind}
+          code={code}
+          info={info}
+          picture={drawing}
+          toggle={toggle}
+        />
+      ) : (
+        <div className="conversation-diagram-failed">
+          <CodeBlock code={code} info={info} settled />
+          <p className="conversation-diagram-error" role="note">
+            {NAMES[kind].what} を描画できません: {drawing.error}
+          </p>
+        </div>
+      )}
+    </div>
   );
 });
 
@@ -177,15 +168,15 @@ function DrawnDiagram({
   const url = useMemo(() => svgDataUrl(picture.svg), [picture.svg]);
   const [enlarged, setEnlarged] = useState(false);
 
-  const copyImage = async (ground: string | undefined) => {
+  const pngOn = async (ground: string | undefined) => {
     const printed = await pictureForCopy(kind, code);
-    await writeClipboardImage(
-      await svgToPng(printed.svg, printed.size, ground),
-    );
+    return svgToPng(printed.svg, printed.size, ground);
   };
+  const copyImage = (ground: string | undefined) =>
+    writeClipboardImage(pngOn(ground));
   const run: Record<MenuId, () => Promise<void>> = {
     "copy-image-transparent": () => copyImage(undefined),
-    "copy-image-white": () => copyImage(WHITE),
+    "copy-image-white": () => copyImage(COPY_THEME.background),
     "copy-source": () => writeClipboard(code),
   };
 

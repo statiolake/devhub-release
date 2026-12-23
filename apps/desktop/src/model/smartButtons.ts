@@ -1,20 +1,17 @@
 /**
- * Where an Agent pane's Smart Buttons stand.
+ * Where a GUI Agent's Smart Buttons stand.
  *
- * The box has a default spot per presentation — attached to the top right of
- * a GUI Agent's composer, in the bottom right corner of a terminal above what
- * became of a queued message — and a person may drag it anywhere in the pane.
- * Where they put it is remembered per presentation, not per Agent: it is a
- * preference about how a kind of pane is laid out ("not over my prompt"),
- * which every terminal Agent shares, and one that had to be made again for
- * each new Agent would be one nobody makes. Absent is the default spot, and
- * going back to it (a double-click on the handle) is forgetting the spot,
+ * The box has a default spot, attached to the top right of the composer, and
+ * a person may drag it anywhere in the pane. Where they put it is one place
+ * for every GUI Agent, not each one's own: it is a preference about how the
+ * pane is laid out ("not over my prompt"), and one that had to be made again
+ * for each new Agent would be one nobody makes. Absent is the default spot, and
+ * going back to it (a double-click) is forgetting the spot,
  * so there is no copy of the default anywhere to go stale.
  *
  * **Anchored or free.** What is remembered is a *spot*. An anchored spot is
- * attached to what the default spot stands on — the *anchor*: a GUI Agent's
- * composer, a terminal's queued-message status or, with none, its bottom
- * right corner — on one of the anchor's edges (`top`: standing on it;
+ * attached to what the default spot stands on — the *anchor*, the composer —
+ * on one of the anchor's edges (`top`: standing on it;
  * `side`: beside its right edge), `along` pixels in from the anchor's right
  * (top) or bottom (side) edge. It is measured from the anchor every time it
  * is drawn, so a composer that grows as a prompt is typed carries the box up
@@ -38,7 +35,7 @@
  * own would lose it with every reload of the page.
  */
 
-import type { AgentPresentation } from "./domain.js";
+import type { Edges, Size } from "./geometry.js";
 
 export interface SmartButtonsOffset {
   readonly right: number;
@@ -53,7 +50,7 @@ export interface SmartButtonsAnchored {
   readonly along: number;
 }
 
-/** Where a box is: anchored to the composer (or corner), or a free offset. */
+/** Where a box is: anchored to the composer, or a free offset. */
 export type SmartButtonsSpot = SmartButtonsOffset | SmartButtonsAnchored;
 
 export function isAnchoredSpot(
@@ -62,10 +59,10 @@ export function isAnchoredSpot(
   return "anchored" in spot;
 }
 
-/** The spot a person dragged each presentation's box to, if they did. */
-export type SmartButtonsPlacement = Readonly<
-  Partial<Record<AgentPresentation, SmartButtonsSpot>>
->;
+/** The spot a person dragged the GUI Agents' box to, if they did. */
+export interface SmartButtonsPlacement {
+  readonly gui?: SmartButtonsSpot;
+}
 
 /**
  * Larger than any display, and small enough that a number past it is a bug
@@ -100,6 +97,13 @@ export function isSmartButtonsSpot(value: SmartButtonsSpot): boolean {
   return isSmartButtonsOffset(value);
 }
 
+/** A spot as a page or the state file says it, with nothing beside it; undefined where it is none. */
+export function smartButtonsSpot(given: unknown): SmartButtonsSpot | undefined {
+  if (typeof given !== "object" || given === null) return undefined;
+  const spot = copySpot(given as SmartButtonsSpot);
+  return isSmartButtonsSpot(spot) ? spot : undefined;
+}
+
 /** The spot, with nothing but its own fields (for the wire and the file). */
 export function copySpot(spot: SmartButtonsSpot): SmartButtonsSpot {
   return isAnchoredSpot(spot)
@@ -122,19 +126,6 @@ export function sameSpot(
     );
   }
   return a.right === b.right && a.bottom === b.bottom;
-}
-
-export interface Size {
-  readonly width: number;
-  readonly height: number;
-}
-
-/** A rectangle as `getBoundingClientRect` gives it. */
-export interface Box {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
 }
 
 /**
@@ -175,19 +166,6 @@ export function draggedOffset(
 }
 
 /**
- * How far from where it went down a pointer has to move before the press is a
- * drag. The whole box is what is dragged, buttons included, so under it a
- * press is a click — of the button under it, or on the box's own ground —
- * and nothing is remembered. Past it the press is a drag, and the button it
- * started on is not pressed. Four pixels is more than the drift of a click
- * on a trackpad, tap-to-click included, and less than any move meant as one.
- */
-export const SMART_BUTTONS_DRAG_THRESHOLD = 4;
-
-/** The gap between a terminal pane's corner and the box, as `--space-3`. */
-export const SMART_BUTTONS_MARGIN = 12;
-
-/**
  * How near an anchor's edge, in pixels, a dragged box has to come to snap to
  * it: a trackpad's slack, and less than one button's height, so a box can
  * still be put just clear of the composer.
@@ -202,28 +180,11 @@ export interface SmartButtonsSpacing {
   readonly gap: number;
 }
 
-/**
- * What a box is anchored to: the element, or with none (a terminal with no
- * queued-message status) a line `SMART_BUTTONS_MARGIN` above the pane's
- * bottom edge, ending as far in from its right — less the gap, so standing
- * on it at its right end is that corner.
- */
-export function anchorBox(
-  pane: Box,
-  anchor: Box | undefined,
-  spacing: SmartButtonsSpacing,
-): Box {
-  if (anchor !== undefined) return anchor;
-  const right = pane.right - SMART_BUTTONS_MARGIN;
-  const top = pane.bottom - SMART_BUTTONS_MARGIN + spacing.gap;
-  return { top, right, bottom: top, left: pane.left + SMART_BUTTONS_MARGIN };
-}
-
 /** The offset an anchored spot is at, given where the anchor is now. */
 export function anchoredOffset(
   spot: SmartButtonsAnchored,
-  pane: Box,
-  anchor: Box,
+  pane: Edges,
+  anchor: Edges,
   box: Size,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
@@ -242,8 +203,8 @@ export function anchoredOffset(
 /** The offset a spot — anchored or free — is at, before the clamp. */
 export function spotOffset(
   spot: SmartButtonsSpot,
-  pane: Box,
-  anchor: Box,
+  pane: Edges,
+  anchor: Edges,
   box: Size,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
@@ -272,8 +233,8 @@ export function defaultSpot(
  */
 export function snapSpot(
   offset: SmartButtonsOffset,
-  pane: Box,
-  anchor: Box,
+  pane: Edges,
+  anchor: Edges,
   box: Size,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsSpot {
@@ -281,8 +242,7 @@ export function snapSpot(
   const boxBottom = pane.bottom - offset.bottom;
   const boxLeft = boxRight - box.width;
   const boxTop = boxBottom - box.height;
-  // Overlapping counts touching, so a zero-size anchor (a corner) has a box
-  // that reaches it.
+  // Overlapping counts touching.
   const across = boxLeft <= anchor.right && boxRight >= anchor.left;
   const upDown = boxTop <= anchor.bottom && boxBottom >= anchor.top;
   const toTop = Math.abs(boxBottom - (anchor.top - spacing.gap));
@@ -296,30 +256,4 @@ export function snapSpot(
     return { anchored: "top", along: along(anchor.right - boxRight) };
   }
   return { anchored: "side", along: along(anchor.bottom - boxBottom) };
-}
-
-/**
- * The default spot's offset, out of what it is attached to.
- *
- * A GUI Agent's box sits on its composer's top edge, touching it, its right
- * edge inset past the composer's rounded corner (`inset`). A terminal's sits
- * in the pane's bottom right corner — above the queued-message status when
- * there is one, which is `anchor` then — `SMART_BUTTONS_MARGIN` from the
- * edges. With no anchor at all it is that corner.
- */
-export function defaultOffset(
-  pane: Box,
-  anchor: Box | undefined,
-  spacing: SmartButtonsSpacing,
-): SmartButtonsOffset {
-  if (anchor === undefined) {
-    return { right: SMART_BUTTONS_MARGIN, bottom: SMART_BUTTONS_MARGIN };
-  }
-  return anchoredOffset(
-    defaultSpot(spacing),
-    pane,
-    anchor,
-    { width: 0, height: 0 },
-    spacing,
-  );
 }

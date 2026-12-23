@@ -1,7 +1,7 @@
 /**
  * The PTY server's commands (`../ptyServer.ts`) on tmux: each PTY is one
  * window of the machine's `devhub-pty` session, driven through the
- * machine's runtime (`terminal/tmux.ts`, "The PTY session"), whose
+ * machine's runtime (`terminal/tmux.ts`), whose
  * exact-record rules — the window's id and owner read in the same permit as
  * the write, the server's marker — every operation here keeps.
  *
@@ -9,15 +9,16 @@
  * (`boundary.test.ts` holds the line).
  */
 
+import type { MachineId } from "../../../model/machineId.js";
 import { posix } from "node:path";
-import { readLayout } from "../../../model/layoutTree.js";
+import { readLayout } from "../../../model/layoutRead.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import type { PtyWindow, TmuxTerminalRuntime } from "../../terminal/tmux.js";
+import type { PtyWindow, PtyWindowSpec } from "../../terminal/ptyWindows.js";
+import type { TmuxTerminalRuntime } from "../../terminal/tmux.js";
 import type {
 	AdoptedTab,
 	PtyInfo,
 	PtyInput,
-	PtyListing,
 	PtyProcesses,
 	PtyServer,
 	PtySignal,
@@ -26,52 +27,36 @@ import type {
 	PtySpec,
 	PtyText,
 } from "../ptyServer.js";
-import type { RuntimeId } from "../../runtime/runtime.js";
 import { sendsFor } from "./input.js";
-import { factsOf, PANE_STATE, restoreSequence } from "./restore.js";
+import { paneFacts, PANE_STATE, restoreSequence } from "./restore.js";
 import { FIELD_SEPARATOR } from "../../terminal/command.js";
-
-/** How much history a snapshot carries above the screen. */
-export const SNAPSHOT_HISTORY = 2000;
+import { programRunning } from "../../terminal/paneActivity.js";
 
 /** Each machine's PTY server, over that machine's runtime. */
 export function tmuxPtyServers(
-	runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>,
-): (machine: RuntimeId) => Promise<PtyServer> {
+	runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>,
+): (machine: MachineId) => Promise<PtyServer> {
 	return async (machine) => new TmuxPtyServer(await runtimeFor(machine));
 }
 
 /** A PTY window as the port says a PTY. */
-function ptyInfoOf(window: PtyWindow): PtyInfo {
+function ptyInfoOf({
+	pane: _pane,
+	owner: _owner,
+	jobs: _jobs,
+	from,
+	shell,
+	...info
+}: PtyWindow): PtyInfo {
 	return {
-		id: window.id,
-		kind: window.kind,
-		workspaceId: window.workspaceId,
-		pid: window.pid,
-		cols: window.cols,
-		rows: window.rows,
-		activity: window.activity,
-		command: window.command,
-		written: window.written,
-		cwd: window.cwd,
-		tty: window.tty,
-		...(window.argv === undefined ? {} : { argv: window.argv }),
-		title: window.title,
-		...(window.exited === undefined ? {} : { exited: window.exited }),
-		...(window.shell === undefined
-			? {}
-			: { shell: posix.basename(window.shell) }),
-		...adoptedOf(window.from),
-		...(window.context === undefined ? {} : { context: window.context }),
+		...info,
+		...(shell === undefined ? {} : { shell: posix.basename(shell) }),
+		...adoptedOf(from),
 	};
 }
 
 export class TmuxPtyServer implements PtyServer {
 	constructor(private readonly runtime: TmuxTerminalRuntime) {}
-
-	get available(): boolean {
-		return this.runtime.adapterAvailable;
-	}
 
 	async spawn(spec: PtySpec, cancel = new CancellationToken()): Promise<void> {
 		await this.runtime.ptySpawn(windowSpec(spec), cancel);
@@ -85,12 +70,21 @@ export class TmuxPtyServer implements PtyServer {
 	}
 
 	async list(
-		screensOf: readonly string[] = [],
 		cancel = new CancellationToken(),
-		argv = false,
-	): Promise<PtyListing> {
-		const listing = await this.runtime.ptyList(screensOf, cancel, argv);
-		return { ptys: listing.windows.map(ptyInfoOf), screens: listing.screens };
+		front = false,
+	): Promise<readonly PtyInfo[]> {
+		return (await this.runtime.ptyList(cancel, front)).map((window) => {
+			const pty = ptyInfoOf(window);
+			if (!front || pty.kind !== "terminal") return pty;
+			const { jobs } = window;
+			return {
+				...pty,
+				front: {
+					...(jobs === undefined ? {} : { argv: jobs.argv }),
+					...programRunning(pty, jobs),
+				},
+			};
+		});
 	}
 
 	async processes(cancel = new CancellationToken()): Promise<PtyProcesses> {
@@ -115,11 +109,7 @@ export class TmuxPtyServer implements PtyServer {
 		input: PtyInput,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		await this.runtime.ptySend(
-			id,
-			(window) => sendsFor(input, window.mouse, "argv"),
-			cancel,
-		);
+		await this.runtime.ptySend(id, sendsFor(input, "argv"), cancel);
 	}
 
 	async signal(
@@ -138,11 +128,7 @@ export class TmuxPtyServer implements PtyServer {
 		id: string,
 		cancel = new CancellationToken(),
 	): Promise<PtySnapshot> {
-		const { fields, lines } = await this.runtime.ptySnapshot(
-			id,
-			SNAPSHOT_HISTORY,
-			cancel,
-		);
+		const { fields, lines } = await this.runtime.ptySnapshot(id, cancel);
 		const cols = Number(fields[PANE_STATE.width]) || 0;
 		const rows = Number(fields[PANE_STATE.height]) || 0;
 		const alternate = fields[PANE_STATE.alternate] === "1";
@@ -150,9 +136,10 @@ export class TmuxPtyServer implements PtyServer {
 			cols,
 			rows,
 			vt: new TextEncoder().encode(restoreSequence(lines, fields)),
-			facts: factsOf(fields, FIELD_SEPARATOR),
+			facts: paneFacts(fields, FIELD_SEPARATOR),
 			alternate,
 			history: Math.max(0, lines.length - rows),
+			historyLimit: Number(fields[PANE_STATE.historyLimit]) || 0,
 		};
 	}
 
@@ -166,22 +153,12 @@ export class TmuxPtyServer implements PtyServer {
 	}
 }
 
-function windowSpec(spec: PtySpec) {
-	return {
-		id: spec.id,
-		kind: spec.owner.kind,
-		workspaceId: spec.workspaceId,
-		root: spec.root,
-		...(spec.command === undefined ? {} : { command: spec.command }),
-		...(spec.size === undefined ? {} : { size: spec.size }),
-		keepAfterExit: spec.keepAfterExit,
-		...(spec.title === undefined ? {} : { title: spec.title }),
-		...(spec.context === undefined ? {} : { context: spec.context }),
-	};
+function windowSpec({ owner, ...spec }: PtySpec): PtyWindowSpec {
+	return { ...spec, kind: owner.kind };
 }
 
 /**
- * The tab a terminal pane was in before it moved (`ptyAdoptTerminals`), as
+ * The tab a terminal pane was in before it moved (`olderSessions.ts`), as
  * it was written; nothing when there is none or it does not read, and the
  * pane then comes back as a tab of its own.
  */
@@ -197,21 +174,22 @@ export function adoptedOf(from: string | undefined): {
 	}
 	if (typeof value !== "object" || value === null) return {};
 	const tab = value as Record<string, unknown>;
-	const { group, order, active, focused, zoomed } = tab;
+	const { group, order, active } = tab;
 	if (
 		typeof group !== "string" ||
 		typeof order !== "number" ||
-		typeof active !== "boolean" ||
-		typeof focused !== "string" ||
-		(zoomed !== undefined && typeof zoomed !== "string")
+		typeof active !== "boolean"
 	)
 		return {};
 	const read = readLayout({
-		tabs: [{ root: tab["root"], focused }],
+		tabs: [
+			{ root: tab["root"], focused: tab["focused"], zoomed: tab["zoomed"] },
+		],
 		active: 0,
 	});
-	const root = read?.tabs[0]?.root;
-	if (root === undefined) return {};
+	const laid = read?.tabs[0];
+	if (laid === undefined) return {};
+	const { root, focused, zoomed } = laid;
 	return {
 		adopted: {
 			group,

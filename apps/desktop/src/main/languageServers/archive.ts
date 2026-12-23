@@ -25,6 +25,8 @@ import {
 } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
+import { type Reason, Refusal } from "../../model/refusal.js";
+import { BLOCK, safePath, tarRecords } from "../tar.js";
 
 /** One entry of an archive, its path relative and normalised. */
 export type ArchiveEntry =
@@ -43,21 +45,6 @@ export type ArchiveEntry =
 
 /** Far past any language server; a bomb stops here. */
 const MAX_UNPACKED = 2 * 1024 * 1024 * 1024;
-const BLOCK = 512;
-
-/** The safe, normalised relative path of an entry, or why it is refused. */
-export function safePath(name: string): string {
-	if (name.includes("\0") || name.includes("\\"))
-		throw new Error(`"${name}" is not a path DevHub unpacks`);
-	if (name.startsWith("/")) throw new Error(`"${name}" is an absolute path`);
-	const normal = posix
-		.normalize(name)
-		.replace(/^\.\//u, "")
-		.replace(/\/$/u, "");
-	if (normal === ".." || normal.split("/").includes(".."))
-		throw new Error(`"${name}" leaves the package's directory`);
-	return normal;
-}
 
 function safeLink(path: string, target: string): string {
 	if (target.startsWith("/"))
@@ -70,77 +57,13 @@ function safeLink(path: string, target: string): string {
 
 // --- tar --------------------------------------------------------------------
 
-function field(header: Uint8Array, start: number, length: number): string {
-	const end = header.indexOf(0, start);
-	const stop = end === -1 || end > start + length ? start + length : end;
-	return new TextDecoder().decode(header.subarray(start, stop));
-}
-
-function octal(header: Uint8Array, start: number, length: number): number {
-	const text = field(header, start, length).trim();
-	if (text === "") return 0;
-	if (!/^[0-7]+$/u.test(text))
-		throw new Error(`bad number "${text}" in a tar header`);
-	return parseInt(text, 8);
-}
-
-function paxRecords(bytes: Uint8Array): Record<string, string> {
-	const text = new TextDecoder().decode(bytes);
-	const records: Record<string, string> = {};
-	let at = 0;
-	while (at < text.length) {
-		const space = text.indexOf(" ", at);
-		if (space === -1) break;
-		const length = Number(text.slice(at, space));
-		if (!Number.isInteger(length) || length <= 0) break;
-		const record = text.slice(space + 1, at + length - 1);
-		const equals = record.indexOf("=");
-		if (equals !== -1)
-			records[record.slice(0, equals)] = record.slice(equals + 1);
-		at += length;
-	}
-	return records;
-}
-
 /** Every entry of a tar. */
 export function readTar(tar: Uint8Array): ArchiveEntry[] {
 	const entries: ArchiveEntry[] = [];
 	const files = new Map<string, Uint8Array>();
-	let offset = 0;
-	let longName: string | undefined;
-	let longLink: string | undefined;
-	let pax: Record<string, string> = {};
-	while (offset + BLOCK <= tar.length) {
-		const header = tar.subarray(offset, offset + BLOCK);
-		if (header.every((byte) => byte === 0)) break;
-		const size = octal(header, 124, 12);
-		const type = String.fromCharCode(header[156] ?? 0);
-		const body = tar.subarray(offset + BLOCK, offset + BLOCK + size);
-		offset += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
-		if (type === "x") {
-			pax = paxRecords(body);
-			continue;
-		}
-		if (type === "g") continue;
-		if (type === "L") {
-			longName = field(body, 0, body.length);
-			continue;
-		}
-		if (type === "K") {
-			longLink = field(body, 0, body.length);
-			continue;
-		}
-		const prefix = field(header, 345, 155);
-		const short = field(header, 0, 100);
-		const name =
-			pax["path"] ?? longName ?? (prefix === "" ? short : `${prefix}/${short}`);
-		const link = pax["linkpath"] ?? longLink ?? field(header, 157, 100);
-		pax = {};
-		longName = undefined;
-		longLink = undefined;
+	for (const { name, link, type, executable, body } of tarRecords(tar)) {
 		const path = safePath(name);
 		if (path === "" || path === ".") continue;
-		const mode = octal(header, 100, 8);
 		switch (type) {
 			case "0":
 			case "\0":
@@ -151,7 +74,7 @@ export function readTar(tar: Uint8Array): ArchiveEntry[] {
 					kind: "file",
 					path,
 					bytes,
-					executable: (mode & 0o111) !== 0,
+					executable,
 				});
 				break;
 			}
@@ -171,7 +94,7 @@ export function readTar(tar: Uint8Array): ArchiveEntry[] {
 					kind: "file",
 					path,
 					bytes: source,
-					executable: (mode & 0o111) !== 0,
+					executable,
 				});
 				break;
 			}
@@ -285,7 +208,8 @@ export function unpackDownload(
 	if (/\.tar$/u.test(base)) return readTar(bytes);
 	if (/\.(?:zip|vsix)$/u.test(base)) return readZip(bytes);
 	const unreadable = unreadableArchive(base);
-	if (unreadable !== undefined) throw new Error(unreadable);
+	if (unreadable !== undefined)
+		throw new Refusal(unreadable.message, unreadable.shown);
 	if (/\.gz$/u.test(base)) {
 		return [
 			{
@@ -300,10 +224,13 @@ export function unpackDownload(
 }
 
 /** Why DevHub cannot unpack a download named `name`, or undefined when it can. */
-export function unreadableArchive(name: string): string | undefined {
+export function unreadableArchive(name: string): Reason | undefined {
 	const base = posix.basename(name);
 	return /\.(?:tar\.xz|txz|tar\.bz2|tbz2?|tar\.zst|xz|bz2|zst|7z)$/u.test(base)
-		? `${base} is compressed in a way Node cannot read (xz, bzip2, zstd or 7z), so DevHub does not unpack it`
+		? {
+				message: `${base} is compressed in a way Node cannot read (xz, bzip2, zstd or 7z), so DevHub does not unpack it`,
+				shown: `${base} は、DevHub が展開できない形式（xz、bzip2、zstd、7z）です。`,
+			}
 		: undefined;
 }
 

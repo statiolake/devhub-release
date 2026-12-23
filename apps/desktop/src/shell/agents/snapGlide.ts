@@ -11,7 +11,7 @@
  * let go of:
  *
  * - **onto the edge** (`data-snapping="in"`): a short decelerating glide,
- *   `SNAP_IN_MS`, so it slides in and sticks;
+ *   `--motion-base`, so it slides in and sticks;
  * - **off the edge** (`data-snapping="out"`): a spring with a little
  *   overshoot (`SNAP_OUT_SPRING`), so it catches up with the pointer
  *   elastically — the pointer keeps moving meanwhile, the place follows it
@@ -27,9 +27,8 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-
-/** How long the glide onto the edge takes. */
-export const SNAP_IN_MS = 180;
+import { motionMs } from "../motion";
+import { reducedMotion } from "../reducedMotion";
 
 /**
  * The spring off the edge, per unit mass: about 12% overshoot, at rest in
@@ -83,6 +82,8 @@ type Motion =
       readonly kind: "in";
       readonly from: Offset;
       readonly start: number;
+      /** How long it takes. */
+      readonly over: number;
     }
   | {
       readonly kind: "out";
@@ -90,13 +91,6 @@ type Motion =
       velocity: Offset;
       last: number;
     };
-
-function reducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 /** "on" snapped mid-drag, "off" carried freely, `undefined` not carried. */
 function snapOf(element: HTMLElement): "on" | "off" | undefined {
@@ -122,7 +116,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
     const each = motion.current;
     if (each === undefined) return { x: 0, y: 0 };
     if (each.kind === "out") return each.offset;
-    const left = 1 - easeOutCubic((now - each.start) / SNAP_IN_MS);
+    const left = 1 - easeOutCubic((now - each.start) / each.over);
     return { x: each.from.x * left, y: each.from.y * left };
   };
 
@@ -149,7 +143,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
     const each = motion.current;
     if (each === undefined) return;
     if (each.kind === "in") {
-      if (now - each.start >= SNAP_IN_MS) {
+      if (now - each.start >= each.over) {
         stop(element);
         return;
       }
@@ -195,6 +189,11 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
       return;
     }
     // The place jumped onto the edge or off it: drawn where it was, then let go.
+    const over = motionMs("--motion-base");
+    if (snap === "on" && over === 0) {
+      stop(element);
+      return;
+    }
     const now = performance.now();
     const was = current(now);
     const from = {
@@ -203,7 +202,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
     };
     motion.current =
       snap === "on"
-        ? { kind: "in", from, start: now }
+        ? { kind: "in", from, start: now, over }
         : {
             kind: "out",
             offset: from,

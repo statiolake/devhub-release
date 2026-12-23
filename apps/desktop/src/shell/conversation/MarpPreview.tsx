@@ -17,7 +17,6 @@
 
 import {
   memo,
-  useEffect,
   useMemo,
   useState,
   type KeyboardEvent,
@@ -28,13 +27,8 @@ import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import { svgToPng } from "./diagramCopy";
 import { svgDataUrl } from "./diagramSvg";
-import {
-  drawnMarp,
-  rememberMarp,
-  renderMarp,
-  type MarpDeck,
-  type MarpResult,
-} from "./marp";
+import { useDrawn, type Renderer } from "./kept";
+import { drawnMarp, renderMarp, type MarpDeck, type MarpResult } from "./marp";
 import type { PreviewProps } from "./Preview";
 import {
   headerLanguage,
@@ -68,36 +62,19 @@ export function deckName(source: string): string {
   return title?.trim() || "slides";
 }
 
-type Drawing = MarpResult | { readonly ok: "pending" };
-
-function useDeck(code: string): Drawing {
-  const [drawing, setDrawing] = useState<
-    { readonly code: string; readonly result: MarpResult } | undefined
-  >(() => {
-    const result = drawnMarp(code);
-    return result === undefined ? undefined : { code, result };
-  });
-  useEffect(() => {
-    let current = true;
-    void renderMarp(code).then((result) => {
-      rememberMarp(code, result);
-      if (current) setDrawing({ code, result });
-    });
-    return () => {
-      current = false;
-    };
-  }, [code]);
-  if (drawing === undefined || drawing.code !== code) return { ok: "pending" };
-  return drawing.result;
-}
+/** A deck has a theme of its own, whatever DevHub's is. */
+const MARP: Renderer<MarpResult, undefined> = {
+  render: renderMarp,
+  drawn: drawnMarp,
+};
 
 export const MarpPreview = memo(function MarpPreview({
   code,
   info,
   toggle,
 }: PreviewProps) {
-  const drawing = useDeck(code);
-  if (drawing.ok === "pending") {
+  const drawing = useDrawn(MARP, code, undefined);
+  if (drawing === undefined) {
     return <CodeBlock code={code} info={info} settled />;
   }
   if (!drawing.ok) {
@@ -145,7 +122,7 @@ function SlideViewer({
   const png = (slide: string) =>
     svgToPng(slide, deck.size, undefined, window.devicePixelRatio, 0);
   const run: Record<SlideMenuId, () => Promise<void>> = {
-    "copy-slide": async () => writeClipboardImage(await png(deck.slides[at]!)),
+    "copy-slide": () => writeClipboardImage(png(deck.slides[at]!)),
     "copy-source": () => writeClipboard(code),
     "save-pdf": async () => {
       await saveSlidesPdf({

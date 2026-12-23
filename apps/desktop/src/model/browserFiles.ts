@@ -2,7 +2,7 @@
  * Files between an Agent and a page in DevHub's browser (`docs/browser.md`,
  * "Files: downloads and uploads"): where an Agent's downloads are kept.
  * Whether a file it names for a page is sent without the person confirming
- * it is one of its grants (`send_files`, `model/browserAccess.ts`).
+ * it is one of its grants (`send_files`, `model/grants.ts`).
  */
 
 import { DEVHUB_FOLDER } from "./devhubFolder.js";

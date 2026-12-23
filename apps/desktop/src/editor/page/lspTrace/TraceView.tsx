@@ -1,5 +1,5 @@
 /**
- * The LSP trace drawn (`docs/editor-extensions.md` "The LSP trace"): each
+ * The LSP trace drawn (`docs/language-servers.md` "The LSP trace"): each
  * window drawn (`Mounted`) that shows the `lspTrace` buffer has the
  * conversation over its Monaco, in the window's own element (a portal), as
  * the Markdown preview is (`PreviewWindows.tsx`).
@@ -22,6 +22,7 @@
  *   DOM, each row's height measured once drawn.
  */
 
+import { ownBuffer } from "../../session/ownBuffers";
 import {
   useEffect,
   useLayoutEffect,
@@ -32,7 +33,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { lspTraceBuffer } from "../../session/lspTrace";
 import type { EditorController } from "../controller";
 import { PAGE_INPUT } from "../extensionPage/List";
 import {
@@ -74,23 +74,23 @@ function clock(at: number): string {
   return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
 }
 
-function stateBadge(state: RequestState | undefined): {
+/** How a request stands, as a flag beside it (`.mac-flag`): its words and its tone. */
+function stateFlag(state: RequestState | undefined): {
   text: string;
-  tone: "" | "warn" | "error";
+  tone?: "warning" | "danger";
 } | null {
   if (state === undefined) return null;
   switch (state.kind) {
     case "answered":
-      return state.failed ? { text: "エラー", tone: "error" } : null;
+      return state.failed ? { text: "エラー", tone: "danger" } : null;
     case "cancelled":
-      return { text: "キャンセル", tone: "warn" };
+      return { text: "キャンセル", tone: "warning" };
     case "pending":
       return {
         text: `待機中 ${String(Math.floor(state.waitedMs / 1000))} 秒`,
-        tone: "",
       };
     case "unanswered":
-      return { text: state.why, tone: "error" };
+      return { text: state.reason, tone: "danger" };
   }
 }
 
@@ -143,7 +143,7 @@ function Bubble({
     );
   }
   const out = entry.dir === "out";
-  const badge = stateBadge(state);
+  const flag = stateFlag(state);
   const failed = entry.kind === "error" || entry.kind === "malformed";
   return (
     <div
@@ -185,16 +185,18 @@ function Bubble({
               {String(entry.elapsedMs)} ms
             </span>
           )}
-          {badge === null ? null : (
-            <span className={`lsp-trace-badge lsp-trace-badge-${badge.tone}`}>
-              {badge.text}
+          {flag === null ? null : (
+            <span className="mac-flag" data-tone={flag.tone}>
+              {flag.text}
             </span>
           )}
           <span className="lsp-trace-time">{clock(entry.at)}</span>
           {entry.payload === undefined ? null : (
             <button
               type="button"
-              className="lsp-trace-expand"
+              className="mac-button"
+              data-kind="quiet"
+              data-size="small"
               title="ペイロードを JSON で表示"
               onClick={(event) => {
                 event.stopPropagation();
@@ -293,7 +295,7 @@ export function TraceView({
     const map = new Map<string, TraceRow>();
     for (const stream of streams)
       for (const entry of stream.entries) {
-        const key = rowKey(stream, entry);
+        const key = rowKey(stream, entry.seq);
         map.set(key, { key, stream, entry });
       }
     return map;
@@ -404,7 +406,7 @@ export function TraceView({
   const copy = (what: string, text: string, count: number) => {
     ports.writeClipboard(text).then(
       () => {
-        setSaid(`${what}をコピーしました (${String(count)} 行)`);
+        setSaid(`${what}をコピーしました（${String(count)} 行）`);
       },
       (failure: unknown) => {
         ports.reportFailure(failure);
@@ -451,6 +453,7 @@ export function TraceView({
             >
               <input
                 type="checkbox"
+                className="mac-checkbox"
                 checked={shown.has(stream.key)}
                 onChange={(event) => {
                   const next = new Set(hidden);
@@ -476,6 +479,7 @@ export function TraceView({
             <label key={kind} className="lsp-trace-chip">
               <input
                 type="checkbox"
+                className="mac-checkbox"
                 checked={kinds.has(kind)}
                 onChange={(event) => {
                   const next = new Set(kinds);
@@ -490,7 +494,7 @@ export function TraceView({
         </div>
         <div className="lsp-trace-bar">
           <input
-            className={`${PAGE_INPUT} lsp-trace-field`}
+            className={`mac-field ${PAGE_INPUT} lsp-trace-field`}
             placeholder="メソッド・要約・テキストで絞り込み"
             value={text}
             onChange={(event) => {
@@ -498,17 +502,17 @@ export function TraceView({
             }}
           />
           <input
-            className={`${PAGE_INPUT} lsp-trace-field`}
-            placeholder="ドキュメント (URI の一部)"
+            className={`mac-field ${PAGE_INPUT} lsp-trace-field`}
+            placeholder="ドキュメント（URI の一部）"
             value={doc}
             onChange={(event) => {
               setDoc(event.target.value);
             }}
           />
           <input
-            className={`${PAGE_INPUT} lsp-trace-field`}
-            placeholder="省略せず残すメソッド (カンマ区切り)"
-            title="これらのメソッドのペイロードは長くても切り詰めずに記録します (秘密は伏せたまま)"
+            className={`mac-field ${PAGE_INPUT} lsp-trace-field`}
+            placeholder="省略せず残すメソッド（カンマ区切り）"
+            title="これらのメソッドのペイロードは長くても切り詰めずに記録します（秘密は伏せたまま）"
             value={full}
             onChange={(event) => {
               setFull(event.target.value);
@@ -522,6 +526,7 @@ export function TraceView({
         <div className="lsp-trace-bar">
           <button
             type="button"
+            className="mac-button"
             disabled={selected.size === 0}
             onClick={() => {
               copyRows(
@@ -530,10 +535,11 @@ export function TraceView({
               );
             }}
           >
-            選択をコピー ({String(selected.size)})
+            選択をコピー（{String(selected.size)}）
           </button>
           <button
             type="button"
+            className="mac-button"
             onClick={() => {
               copyRows("表示中の会話", rows);
             }}
@@ -543,6 +549,7 @@ export function TraceView({
           <span className="lsp-trace-last">
             <button
               type="button"
+              className="mac-button"
               onClick={() => {
                 copyRows(`直近 ${lastSeconds} 秒`, lastRows());
               }}
@@ -550,7 +557,7 @@ export function TraceView({
               直近
             </button>
             <input
-              className={`${PAGE_INPUT} lsp-trace-seconds`}
+              className={`mac-field ${PAGE_INPUT} lsp-trace-seconds`}
               value={lastSeconds}
               inputMode="numeric"
               onChange={(event) => {
@@ -561,6 +568,7 @@ export function TraceView({
           </span>
           <button
             type="button"
+            className="mac-button"
             onClick={() => {
               copy("JSON Lines", jsonLines(rows), rows.length);
             }}
@@ -569,6 +577,7 @@ export function TraceView({
           </button>
           <button
             type="button"
+            className="mac-button"
             onClick={() => {
               store.clear();
               setSelected(new Set());
@@ -624,15 +633,18 @@ export function TraceView({
         </div>
       </div>
       {unseen > 0 ? (
-        <button
-          type="button"
-          className="lsp-trace-unseen"
-          onClick={() => {
-            setFollow(true);
-          }}
-        >
-          一時停止中 · 新しい行 {String(unseen)} 件 ↓
-        </button>
+        <div className="mac-float lsp-trace-unseen">
+          <button
+            type="button"
+            className="mac-button"
+            data-size="small"
+            onClick={() => {
+              setFollow(true);
+            }}
+          >
+            一時停止中 · 新しい行 {String(unseen)} 件 ↓
+          </button>
+        </div>
       ) : null}
     </div>
   );
@@ -649,13 +661,13 @@ export function LspTraceWindows({
 }) {
   useSyncExternalStore(
     (listener) => controller.subscribe(listener),
-    () => controller.chrome(),
+    () => controller.chrome.now(),
   );
-  const buffer = lspTraceBuffer(controller.session);
+  const buffer = ownBuffer(controller.session, "lspTrace");
   if (buffer === undefined) return null;
   return (
     <>
-      {[...controller.mountedWindows().values()].flatMap((m) =>
+      {[...controller.windows.mounted.values()].flatMap((m) =>
         m.buffer !== buffer
           ? []
           : [

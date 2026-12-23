@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, configDocument, interpretConfig } from "./config.js";
+import { ConfigError } from "./configError.js";
+import { configDocument, interpretConfig } from "./config.js";
 import {
   parseProjectWorkflows,
   primaryEntryPoint,
@@ -8,6 +9,7 @@ import {
   workflowEntries,
   workflowSteps,
 } from "./projectWorkflow.js";
+import { spelled } from "./tomlPath.js";
 
 const definition = {
   "acme/7": [
@@ -41,7 +43,7 @@ const definition = {
   ],
 };
 const workflows = parseProjectWorkflows(definition, (path) => {
-  throw new Error(path);
+  throw new Error(spelled(path));
 });
 const states = workflows["acme/7"]!;
 
@@ -121,7 +123,7 @@ describe("Project workflow snapshots", () => {
 describe("an Issue's assignment, as a workflow's conditions say it", () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path) => {
-      throw new Error(path);
+      throw new Error(spelled(path));
     });
   const open = { fact: "issue.state", equals: "open" };
   const theirs = {
@@ -260,7 +262,9 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
 describe("a state's mute: the observed events not said while the task is in it", () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(`${path}${hint === undefined ? "" : `: ${hint}`}`);
+      throw new Error(
+        `${spelled(path)}${hint === undefined ? "" : `: ${hint}`}`,
+      );
     });
   const theirs = (mute: unknown) => ({
     "acme/7": [
@@ -320,7 +324,7 @@ describe("a state's mute: the observed events not said while the task is in it",
   it("takes only events observed on the cards, each once, and at least one: anything else is refused naming them", () => {
     for (const bad of [[], "ci_failing", ["ci"], ["no_progress"], [1]])
       expect(() => parse(theirs(bad))).toThrow(
-        /acme\/7\[0\]\.mute: mute には、タスクのカードで見るイベントを.*ci_failing, review_comments/u,
+        /"acme\/7"\[0\]\.mute: mute には、タスクのカードで見るイベントを.*ci_failing, review_comments/u,
       );
     expect(() => parse(theirs(["ci_failing", "ci_failing"]))).toThrow(/mute/u);
   });
@@ -329,7 +333,7 @@ describe("a state's mute: the observed events not said while the task is in it",
 describe("the primary entry point", () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path) => {
-      throw new Error(path);
+      throw new Error(spelled(path));
     });
   const [closed, author, reader] = definition["acme/7"];
   const { primary_entry_point: _primary, ...plainReader } = reader!;
@@ -353,7 +357,7 @@ describe("the primary entry point", () => {
 
   it("is refused when a workflow has none, or more than one", () => {
     expect(() => parse({ "acme/7": [closed, author, plainReader] })).toThrow(
-      "acme/7.primary_entry_point",
+      '"acme/7".primary_entry_point',
     );
     expect(() =>
       parse({
@@ -367,7 +371,7 @@ describe("the primary entry point", () => {
           reader,
         ],
       }),
-    ).toThrow("acme/7.primary_entry_point");
+    ).toThrow('"acme/7".primary_entry_point');
   });
 
   it("is refused on a state without an entry, or when it is not true", () => {
@@ -379,12 +383,12 @@ describe("the primary entry point", () => {
           plainReader,
         ],
       }),
-    ).toThrow("acme/7[1].primary_entry_point");
+    ).toThrow('"acme/7"[1].primary_entry_point');
     expect(() =>
       parse({
         "acme/7": [closed, author, { ...reader, primary_entry_point: false }],
       }),
-    ).toThrow("acme/7[2].primary_entry_point");
+    ).toThrow('"acme/7"[2].primary_entry_point');
   });
 
   it("is refused on load with the rule said", () => {
@@ -399,7 +403,7 @@ describe("the primary entry point", () => {
         },
       }),
     ).toThrow(
-      /orchestrator\.github\.workflows\.acme\/7\.primary_entry_point: Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け/u,
+      /orchestrator\.github\.workflows\."acme\/7"\.primary_entry_point: Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け/u,
     );
   });
 });
@@ -407,7 +411,9 @@ describe("the primary entry point", () => {
 describe('approval = "<step>" on a state', () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+      throw new Error(
+        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
+      );
     });
   const [closed, author, reader] = definition["acme/7"];
   const merge = {
@@ -496,7 +502,7 @@ describe('approval = "<step>" on a state', () => {
         "acme/7": [{ ...closed, requires_review: true }, author, reader],
       }),
     ).toThrow(
-      /acme\/7\[0\]\.requires_review: requires_review はなくなりました.*approval = "<step>"/u,
+      /"acme\/7"\[0\]\.requires_review: requires_review はなくなりました.*approval = "<step>"/u,
     );
     expect(() =>
       parse({
@@ -510,7 +516,7 @@ describe('approval = "<step>" on a state', () => {
         ],
       }),
     ).toThrow(
-      /acme\/7\[2\]\.when\[4\]\.fact: report\.accepted はなくなりました.*approval = "<step>"/u,
+      /"acme\/7"\[2\]\.when\[4\]\.fact: report\.accepted はなくなりました.*approval = "<step>"/u,
     );
     // The settings say it too, as the key's hint.
     expect(() =>
@@ -549,7 +555,9 @@ describe('approval = "<step>" on a state', () => {
 describe('the fact approved: { fact = "approved", contains = "<step>" }', () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+      throw new Error(
+        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
+      );
     });
   const [closed, , reader] = definition["acme/7"];
   // Two states in one lane: the team's lanes cannot be changed.
@@ -649,7 +657,7 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
     expect(() =>
       parse({ "acme/7": [closed, reader, unknown, publish] }),
     ).toThrow(
-      /acme\/7\[2\]\.when\[2\]\.contains: "deliverable" はこのワークフローの工程ではありません/u,
+      /"acme\/7"\[2\]\.when\[2\]\.contains: "deliverable" はこのワークフローの工程ではありません/u,
     );
     for (const condition of [
       { fact: "approved", equals: "publish" },
@@ -665,7 +673,7 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
             publish,
           ],
         }),
-      ).toThrow(/acme\/7\[2\]\.when\[2\]/u);
+      ).toThrow(/"acme\/7"\[2\]\.when\[2\]/u);
   });
 });
 
@@ -720,27 +728,27 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
   it("is refused, naming the state, for any other value", () => {
     for (const done of ["yes", true, ""])
       expect(refusal([closed, { ...author, done }, reader])).toMatch(
-        /acme\/7\[1\]\.done[\s\S]*"confirm"[\s\S]*「author」/u,
+        /"acme\/7"\[1\]\.done[\s\S]*"confirm"[\s\S]*「author」/u,
       );
   });
 
   it('on a done = "auto" state, refuses a work, an entry, a drop and a catch-all when, each naming the state', () => {
     expect(refusal([{ ...closed, work: "paused" }, author, reader])).toMatch(
-      /acme\/7\[0\]\.work[\s\S]*「closed」[\s\S]*work を消してください/u,
+      /"acme\/7"\[0\]\.work[\s\S]*「closed」[\s\S]*work を消してください/u,
     );
     expect(
       refusal([{ ...closed, entry: { lane: "Done" } }, author, reader]),
-    ).toMatch(/acme\/7\[0\]\.entry[\s\S]*「closed」[\s\S]*閉じてしまいます/u);
+    ).toMatch(/"acme\/7"\[0\]\.entry[\s\S]*「closed」[\s\S]*閉じてしまいます/u);
     expect(refusal([{ ...closed, drop: true }, author, reader])).toMatch(
-      /acme\/7\[0\]\.done[\s\S]*「closed」[\s\S]*drop = true/u,
+      /"acme\/7"\[0\]\.done[\s\S]*「closed」[\s\S]*drop = true/u,
     );
     expect(refusal([author, reader, { ...closed, when: [] }])).toMatch(
-      /acme\/7\[2\]\.done[\s\S]*「closed」[\s\S]*条件がありません/u,
+      /"acme\/7"\[2\]\.done[\s\S]*「closed」[\s\S]*条件がありません/u,
     );
     // Every other state still needs its work.
     const { work: _work, ...idle } = author;
     void _work;
-    expect(refusal([closed, idle, reader])).toMatch(/acme\/7\[1\]\.work/u);
+    expect(refusal([closed, idle, reader])).toMatch(/"acme\/7"\[1\]\.work/u);
   });
 
   it('refuses work = "complete", done_allowed and done_confirm by name, saying what to write', () => {
@@ -751,12 +759,12 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
         reader,
       ]),
     ).toMatch(
-      /acme\/7\[0\]\.work[\s\S]*work = "complete" はなくなりました[\s\S]*done = "auto"[\s\S]*cards\.all_closed/u,
+      /"acme\/7"\[0\]\.work[\s\S]*work = "complete" はなくなりました[\s\S]*done = "auto"[\s\S]*cards\.all_closed/u,
     );
     expect(
       refusal([closed, { ...author, done_allowed: true }, reader]),
     ).toMatch(
-      /acme\/7\[1\]\.done_allowed[\s\S]*done_allowed はなくなりました[\s\S]*done = "confirm"[\s\S]*done = "self"/u,
+      /"acme\/7"\[1\]\.done_allowed[\s\S]*done_allowed はなくなりました[\s\S]*done = "confirm"[\s\S]*done = "self"/u,
     );
     expect(
       refusal([
@@ -768,7 +776,7 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
     expect(
       refusal([closed, { ...author, done_confirm: false }, reader]),
     ).toMatch(
-      /acme\/7\[1\]\.done_confirm[\s\S]*done_confirm はなくなりました[\s\S]*done = "self"/u,
+      /"acme\/7"\[1\]\.done_confirm[\s\S]*done_confirm はなくなりました[\s\S]*done = "self"/u,
     );
   });
 });
@@ -797,7 +805,7 @@ describe("the fact cards.all_closed", () => {
       ],
     },
     (path) => {
-      throw new Error(path);
+      throw new Error(spelled(path));
     },
   )["acme/7"]!;
 
@@ -829,10 +837,10 @@ describe("the fact cards.all_closed", () => {
           ],
         },
         (path) => {
-          throw new Error(path);
+          throw new Error(spelled(path));
         },
       ),
-    ).toThrow("acme/7[0].when[0]");
+    ).toThrow('"acme/7"[0].when[0]');
   });
 });
 
@@ -871,7 +879,7 @@ describe("default_workflow: the workflow of a task on no Project with one", () =
 describe("a state marked drop", () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path) => {
-      throw new Error(path);
+      throw new Error(spelled(path));
     });
   const [closed, author, reader] = definition["acme/7"];
   const dropping = {
@@ -918,22 +926,24 @@ describe("a state marked drop", () => {
           { ...dropping, entry: { lane: "Todo" } },
         ],
       }),
-    ).toThrow("acme/7[3].drop");
+    ).toThrow('"acme/7"[3].drop');
     expect(() =>
       parse({ "acme/7": [closed, author, { ...reader, drop: true }] }),
-    ).toThrow("acme/7[2].drop");
+    ).toThrow('"acme/7"[2].drop');
     expect(() =>
       parse({
         "acme/7": [closed, author, reader, { ...dropping, drop: false }],
       }),
-    ).toThrow("acme/7[3].drop");
+    ).toThrow('"acme/7"[3].drop');
   });
 });
 
 describe("guarded moves: workflowBreach", () => {
   const parse = (value: unknown) =>
     parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+      throw new Error(
+        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
+      );
     });
   const [closed, , reader] = definition["acme/7"];
   const lane = (name: string) => [

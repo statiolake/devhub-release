@@ -1,0 +1,72 @@
+{
+ "version": 11,
+ "nextTask": 3,
+ "nextEscalation": 1,
+ "tasks": [
+  {
+   "id": 1,
+   "title": "A",
+   "rev": 1,
+   "premiseRev": 1,
+   "issue": "https://github.com/acme/app/issues/1",
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1,
+   "priority": 0
+  },
+  {
+   "id": 2,
+   "title": "B",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1,
+   "priority": -1
+  }
+ ],
+ "escalations": [],
+ "gates": [
+  {
+   "id": 1,
+   "conditions": [
+    {
+     "kind": "external",
+     "what": "Bob から"
+    }
+   ],
+   "by": {
+    "kind": "party",
+    "name": "unknown"
+   },
+   "note": "Bob から (made from a wait, its satisfier a guess: task gate edit --by names the real one)",
+   "createdAt": 1
+  },
+  {
+   "id": 2,
+   "conditions": [
+    {
+     "kind": "time",
+     "at": 99
+    }
+   ],
+   "by": {
+    "kind": "clock"
+   },
+   "createdAt": 1
+  }
+ ],
+ "nextGate": 3,
+ "edges": [
+  {
+   "from": "g1",
+   "to": "t2"
+  },
+  {
+   "from": "g2",
+   "to": "t2"
+  }
+ ]
+}

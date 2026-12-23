@@ -74,16 +74,6 @@ func TestParseFileAndPosition(t *testing.T) {
 	}
 }
 
-func TestExpandPath(t *testing.T) {
-	for raw, want := range map[string]string{
-		"~": "/home/u", "~/x": "/home/u/x", "/abs": "/abs", "rel/x": "/w/rel/x", "~x": "/w/~x",
-	} {
-		if got := ExpandPath(raw, "/w", "/home/u"); got != want {
-			t.Errorf("ExpandPath(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}
-
 func TestOkWith(t *testing.T) {
 	cases := map[string]string{
 		`{"b":1,"a":[2]}`: "{\n  \"ok\": true,\n  \"b\": 1,\n  \"a\": [\n    2\n  ]\n}",

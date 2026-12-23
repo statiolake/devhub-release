@@ -28,27 +28,22 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SettingsError, SettingsSnapshot } from "../ipc/settings";
+import type { SettingsRead } from "../ipc/settings";
 import type { SettingsClient } from "./client";
 import { SettingsApp } from "./SettingsApp";
 import { reportUnhandled } from "../shell/failure";
-import {
-  testClient,
-  testConfig,
-  testSnapshot,
-  TEST_SAVE_DELAY_MS,
-} from "./testHarness";
+import { testClient, testConfig, testSnapshot } from "./settings.testKit";
+import { Refusal } from "../model/refusal";
+import { ConfigError, type ConfigDiagnostic } from "../model/configError";
+import { namedFailure } from "../model/failure";
 
 Element.prototype.scrollIntoView = vi.fn();
 
 afterEach(cleanup);
 
-const REFUSAL: SettingsError = {
-  code: "invalid_config",
-  diagnostic: {
-    code: "invalid_socket_name",
-    path: "runtimes.tmux_socket_name",
-  },
+const REFUSAL: ConfigDiagnostic = {
+  code: "invalid_socket_name",
+  path: ["runtimes", "tmux_socket_name"],
 };
 
 /**
@@ -58,35 +53,32 @@ const REFUSAL: SettingsError = {
 function harness({ refuse = false }: { refuse?: boolean } = {}) {
   const base = testClient(testConfig());
   let attempts = 0;
+  let told = 100;
   const attempted = () => attempts;
-  let refusal: SettingsError = REFUSAL;
-  let push: ((next: SettingsSnapshot) => void) | undefined;
+  let refusal: ConfigDiagnostic = REFUSAL;
+  let push: ((read: SettingsRead) => void) | undefined;
   const client: SettingsClient = {
     ...base.client,
-    save: (request) => {
+    change: async (change) => {
       attempts += 1;
-      return refuse ? Promise.reject(refusal) : base.client.save(request);
+      const answer = await base.client.change(change);
+      return refuse
+        ? { ...answer, refused: namedFailure(new ConfigError(refusal)).wire }
+        : answer;
     },
-    subscribe: (listener) => {
+    onSnapshot: (listener) => {
       push = listener;
-      return () => {
-        push = undefined;
-      };
+      return base.client.onSnapshot(listener);
     },
   };
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   return {
     saves: base.saves,
     /** What the next save is refused with. */
-    refuseWith: (next: SettingsError) => {
+    refuseWith: (next: ConfigDiagnostic) => {
       refusal = next;
     },
-    /**
-     * Change a value and let the debounced save land — the only way this
-     * window produces a refusal. The debounce is 400ms and `waitFor`'s budget
-     * is longer, so real timers are enough and the window's own asynchrony is
-     * left alone.
-     */
+    /** Change a value and let its save land: the only way this window produces a refusal. */
     refuseASave: async ({
       expectAlert = true,
     }: { expectAlert?: boolean } = {}) => {
@@ -105,19 +97,19 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
       );
     },
     /** DevHub says what it has, unasked. */
-    push: async (sequence: number, socketName = "devhub-elsewhere") => {
+    push: async (socketName = "devhub-elsewhere") => {
       await act(async () => {
-        push?.(
-          testSnapshot(
+        push?.({
+          revision: (told += 1),
+          value: testSnapshot(
             testConfig({
               runtimes: {
                 ...testConfig().runtimes,
-                tmuxSocketName: socketName,
+                tmux_socket_name: socketName,
               },
             }),
-            sequence,
           ),
-        );
+        });
       });
     },
   };
@@ -137,7 +129,7 @@ describe("what an arriving snapshot may do to the Settings window", () => {
 
     // Something else changed the file. The refusal is still the answer to what
     // this person did, and it stays.
-    await push(9);
+    await push();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
 
@@ -146,7 +138,7 @@ describe("what an arriving snapshot may do to the Settings window", () => {
     const field = await socketField();
     fireEvent.change(field, { target: { value: "devhub-mine" } });
 
-    await push(9, "devhub-elsewhere");
+    await push("devhub-elsewhere");
 
     expect(await socketField()).toHaveValue("devhub-mine");
   });
@@ -155,25 +147,12 @@ describe("what an arriving snapshot may do to the Settings window", () => {
     const { push } = harness();
     await socketField();
 
-    await push(9, "devhub-elsewhere");
+    await push("devhub-elsewhere");
 
     const field = await socketField();
     await waitFor(() => {
       expect(field).toHaveValue("devhub-elsewhere");
     });
-  });
-
-  it("is ignored when it is older than what the window already has", async () => {
-    const { push } = harness();
-    await push(9, "devhub-newer");
-    const field = await socketField();
-    await waitFor(() => {
-      expect(field).toHaveValue("devhub-newer");
-    });
-
-    await push(2, "devhub-older");
-
-    expect(field).toHaveValue("devhub-newer");
   });
 });
 
@@ -186,13 +165,13 @@ describe("how long a refusal stays on the Settings window", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("goes when the person starts something else, and comes back if it is still true", async () => {
+  it("is still there after another change refused for the same reason", async () => {
     const { refuseASave } = harness({ refuse: true });
     await refuseASave();
 
-    // Every action retires what is on screen — that is the second of the three
-    // gestures, and it is why a refusal never outlives the thing it was about.
-    // This one is still true, so it is raised again by its own save.
+    // The next change's answer retires what is on screen, which is why a
+    // refusal never outlives the thing it was about. This one is still true,
+    // so it is raised again by its own save.
     await refuseASave();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
@@ -202,9 +181,12 @@ describe("how long a refusal stays on the Settings window", () => {
     await refuseASave();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
 
-    refuseWith({ code: "external_edit_conflict" });
+    refuseWith({ code: "conflict" });
     await refuseASave();
-    expect(screen.getByRole("alert")).not.toHaveTextContent(/ソケット/u);
+    // The first goes as the second change is answered.
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).not.toHaveTextContent(/ソケット/u);
+    });
   });
 });
 
@@ -221,11 +203,11 @@ describe("how long a refusal stays on the Settings window", () => {
 describe("a failure that began in the Settings window", () => {
   it("is drawn in the Settings window, beside the refusals and not in them", async () => {
     const { client } = testClient(testConfig());
-    render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+    render(<SettingsApp client={client} />);
     await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
-      reportUnhandled(new Error("the tmux socket could not be opened"));
+      reportUnhandled(new Refusal("the tmux socket could not be opened"));
     });
 
     expect(
@@ -235,11 +217,11 @@ describe("a failure that began in the Settings window", () => {
 
   it("is the person's to put away, like every other alert DevHub draws", async () => {
     const { client } = testClient(testConfig());
-    render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+    render(<SettingsApp client={client} />);
     await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
-      reportUnhandled(new Error("the tmux socket could not be opened"));
+      reportUnhandled(new Refusal("the tmux socket could not be opened"));
     });
     await act(async () => {
       screen.getByRole("button", { name: "閉じる" }).click();
@@ -248,5 +230,31 @@ describe("a failure that began in the Settings window", () => {
     expect(
       screen.queryByText("the tmux socket could not be opened"),
     ).toBeNull();
+  });
+});
+
+describe("the log's folder", () => {
+  it("that cannot be opened says so and why, and offers no reading of the settings", async () => {
+    const base = testClient(testConfig());
+    const why = "/var/log/x を開けませんでした（権限がありません）。";
+    render(
+      <SettingsApp
+        client={{
+          ...base.client,
+          openLogFolder: () =>
+            Promise.reject(namedFailure(new Refusal("no", why))),
+        }}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "詳細" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "ログをファイルマネージャーで表示",
+      }),
+    );
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent("ログのフォルダを開けませんでした。");
+    expect(said).toHaveTextContent(why);
+    expect(screen.queryByRole("button", { name: "再読み込み" })).toBeNull();
   });
 });

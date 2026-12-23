@@ -22,9 +22,23 @@ import type {
 } from "../ipc/taskManager";
 import { REFRESH_MS, TaskManagerApp } from "./TaskManagerApp";
 import { reportUnhandled } from "../shell/failure";
-import { visibleRows } from "./rows";
+import { shownRows } from "../shell/components/TreeTable";
+import { isRowOpen, sortTaskRows, type SortKey } from "./rows";
+import { Refusal } from "../model/refusal";
+import { fakeOf } from "../model/fake.testKit";
 
 const MB = 1024 ** 2;
+
+const visibleRows = (
+  rows: readonly TaskRowWire[],
+  key: SortKey,
+  toggled: ReadonlySet<string>,
+) =>
+  shownRows(
+    rows,
+    (level) => sortTaskRows(level, key),
+    (one, depth) => isRowOpen(one, depth, toggled),
+  );
 
 function row(
   id: string,
@@ -47,8 +61,14 @@ function row(
   };
 }
 
-const ANALYZER = row("pid:122", "rust-analyzer", 1800, 48, {
+const ANALYZER_PROCESS = {
   pid: 122,
+  started: "Tue Nov  3 09:12:02 2026",
+  args: "/x/rust-analyzer --stdio",
+};
+const ANALYZER = row("pid:122", "rust-analyzer", 1800, 48, {
+  detail: "rterm0001",
+  process: ANALYZER_PROCESS,
   actions: ["kill"],
 });
 const SNAPSHOT: TaskSnapshotWire = {
@@ -100,17 +120,19 @@ const SNAPSHOT: TaskSnapshotWire = {
 function client(): TaskManagerApi & {
   [K in keyof TaskManagerApi]: ReturnType<typeof vi.fn>;
 } {
-  return {
+  return fakeOf("Bridge", {
     snapshot: vi.fn(() => Promise.resolve(SNAPSHOT)),
     stopAgent: vi.fn(() => Promise.resolve()),
     reveal: vi.fn(() => Promise.resolve()),
     kill: vi.fn(() => Promise.resolve()),
     copy: vi.fn(() => Promise.resolve()),
     close: vi.fn(() => Promise.resolve()),
-  } as never;
+  });
 }
 
 beforeEach(() => {
+  // A document with no layout has none.
+  Element.prototype.scrollIntoView = vi.fn();
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 afterEach(() => {
@@ -192,6 +214,29 @@ describe("the table", () => {
     ).toEqual(["widget", "ターミナル", "Fix the build", "DevHub"]);
   });
 
+  it("is walked and folded from the keyboard, a button in a row pressed by its own keys", async () => {
+    const grid = await shown(client());
+    const current = () =>
+      document
+        .getElementById(grid.getAttribute("aria-activedescendant") ?? "")
+        ?.querySelector(".tm-label")?.textContent;
+    fireEvent.keyDown(grid, { key: "End" });
+    expect(current()).toBe("DevHub");
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(current()).toBe("widget");
+    const row = within(grid).getByText("widget").closest("[role=row]")!;
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(
+      within(grid).getAllByRole("button", { name: "表示" })[0]!,
+      {
+        key: "Enter",
+      },
+    );
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("asks again while visible, one request at a time", async () => {
     const api = client();
     await shown(api);
@@ -225,7 +270,7 @@ describe("what a row does", () => {
   it("hands each action to main", async () => {
     const api = client();
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "停止" }));
+    fireEvent.click(within(grid).getByRole("button", { name: "閉じる" }));
     expect(api.stopAgent).toHaveBeenCalledWith("a1");
     fireEvent.click(within(grid).getAllByRole("button", { name: "表示" })[0]!);
     expect(api.reveal).toHaveBeenCalledWith({
@@ -240,6 +285,7 @@ describe("what a row does", () => {
     fireEvent.click(within(grid).getByRole("button", { name: "終了…" }));
     const question = await screen.findByRole("alertdialog");
     expect(question).toHaveTextContent("「rust-analyzer」を終了しますか？");
+    expect(question).toHaveTextContent("rterm0001 · /x/rust-analyzer --stdio");
     fireEvent.click(
       within(question).getByRole("button", { name: "キャンセル" }),
     );
@@ -251,7 +297,7 @@ describe("what a row does", () => {
         name: "終了",
       }),
     );
-    expect(api.kill).toHaveBeenCalledWith(122);
+    expect(api.kill).toHaveBeenCalledWith(ANALYZER_PROCESS);
   });
 
   it("copies the snapshot, and Escape closes the window", async () => {
@@ -271,32 +317,46 @@ describe("what a row does", () => {
    */
   it("says why the copy was refused, in this window", async () => {
     const api = client();
-    api.copy.mockRejectedValueOnce(new Error("the clipboard is locked"));
+    api.copy.mockRejectedValueOnce(new Refusal("the clipboard is locked"));
     await shown(api);
     fireEvent.click(
       screen.getByRole("button", { name: "スナップショットをコピー" }),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "the clipboard is locked",
-    );
+    // Named by what was tried, it is a failure.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("コピーできませんでした");
+    expect(alert).toHaveTextContent("the clipboard is locked");
   });
 
   it("says what this page let go of, in this window", async () => {
     await shown(client());
     act(() => {
-      reportUnhandled(new Error("a listener threw"));
+      reportUnhandled(new Refusal("a listener threw"));
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("status")).toHaveTextContent(
       "a listener threw",
     );
   });
 
+  it("has what the program said behind 「詳細をコピー」, never on screen", async () => {
+    await shown(client());
+    act(() => {
+      reportUnhandled(new TypeError("x is undefined"));
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).not.toHaveTextContent("x is undefined");
+    expect(
+      within(alert).getByRole("button", { name: "詳細をコピー" }),
+    ).toBeInTheDocument();
+  });
+
   it("says why an action was refused", async () => {
     const api = client();
-    api.stopAgent.mockRejectedValueOnce(new Error("it is on screen"));
+    api.stopAgent.mockRejectedValueOnce(new Refusal("it is on screen"));
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "停止" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    fireEvent.click(within(grid).getByRole("button", { name: "閉じる" }));
+    // A refusal has its own level, here as in the window: the info's.
+    expect(await screen.findByRole("status")).toHaveTextContent(
       "it is on screen",
     );
   });

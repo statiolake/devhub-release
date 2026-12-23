@@ -31,10 +31,14 @@ const Usage = `devhub — 動いている DevHub をターミナルから操作�
                                    同じようにファイルを開き、カーソルをその
                                    行と列に置きます
   devhub --agent <profile> [-- <args>...]
-                                   今いるディレクトリを含むワークスペースに
+                                   今いるフォルダを含むワークスペースに
                                    そのプロファイルのエージェントを追加して
                                    選びます。<args> はプロファイル自身の引数の
-                                   あとに付きます
+                                   あとに付きます。<args> を付けられるのは、
+                                   DevHub のあるマシンで自分で開いた DevHub の
+                                   ターミナルからだけです。エージェントが実行
+                                   したら 'devhub --tell agent new --unmanaged'
+                                   と同じ開始です
 
   devhub -v|--version              DevHub のバージョンとビルド元のコミットを
                                    出力します
@@ -42,22 +46,22 @@ const Usage = `devhub — 動いている DevHub をターミナルから操作�
                                    とメモリ、DevHub がポーリングする頻度) を
                                    JSON で出力します。率を出すには、間隔が
                                    分かっている 2 回の読み取りを比べてください
-  devhub --tell <subcommand> ...   ウィンドウでできることを DevHub に頼みます:
+  devhub --tell <subcommand> ...   ウインドウでできることを DevHub に頼みます:
                                    ワークスペースとエージェントの一覧、
                                    ワークスペースを開く、エージェントの起動、
                                    Issue を渡す、エージェントを読む・送る・
                                    答える。全部は 'devhub --tell help' で
                                    見られます
   devhub toolchain -- <cmd> [args...]
-                                   今いるディレクトリを含むワークスペースの
+                                   今いるフォルダを含むワークスペースの
                                    ツールチェーンでコマンドを実行します:
                                    コンテナが付いていればその中、なければ
                                    このマシン。stdin・stdout・stderr と終了
                                    ステータスはそのまま通ります。語はシェル
                                    文字列ではなくコマンドの argv です
   devhub clipboard copy            パイプで渡されたものを DevHub の Mac の
-                                   クリップボードに入れます。ホストのペイン
-                                   からでも Mac のペインからと同じです
+                                   クリップボードに入れます。ホストのペーン
+                                   からでも Mac のペーンからと同じです
   devhub clipboard paste           Mac のクリップボードを出力します
   devhub clipboard --as <tool> [--] <args>
                                    同じことを pbcopy・pbpaste・xclip・xsel・
@@ -129,7 +133,7 @@ func ParseArguments(argv []string) Command {
 }
 
 // AsksForHelp is the one rule for help, as `--tell`'s words read it in the
-// app (apps/desktop/src/main/cli/words.ts): `--help` or `-h` before any `--`
+// app (apps/desktop/src/model/argumentWords.ts): `--help` or `-h` before any `--`
 // is help wherever it stands, never an argument. After `--` the words are
 // the agent's or the toolchain command's.
 func AsksForHelp(argv []string) bool {

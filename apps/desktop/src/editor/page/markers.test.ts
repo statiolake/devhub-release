@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Diagnostic } from "../core/languageFeatures";
+import type { Diagnostic } from "../../model/languageRequests";
 import { virtualTextOf } from "./markers";
 
 const d = (severity: Diagnostic["severity"], message: string): Diagnostic => ({

@@ -9,8 +9,11 @@
  * row's Workspace.
  */
 
+import { noAgentActions } from "../conversation/agentAsks";
+import { pageActions } from "../conversation/pageActions";
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
-import type { LinkTarget, WorkspaceRepositoryWire } from "../../ipc/contract";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
+import type { LinkTarget } from "../../ipc/links";
 import { knownRepositories } from "../../model/issueReferences";
 import { Markdown } from "../conversation/Markdown";
 import {
@@ -25,7 +28,10 @@ import {
 } from "../conversation/issueLinks";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
+import { nearestHolding } from "../../model/pathWithin";
+import { stripSlashes } from "../../model/pathNames";
 import "../conversation/conversation.css";
+import { resolveInFolders } from "../../model/foldersInTurn";
 
 /**
  * Where a thread's file paths are looked for and opened, beyond its `cwd`:
@@ -49,53 +55,16 @@ export interface ThreadPlaces {
 
 const NO_PLACES: ThreadPlaces = { bases: [], workspaces: [] };
 
-/**
- * Which of `paths` name a file on this Mac: relative to `cwd`, and then —
- * for the ones that did not — to each of `bases` in turn. An absolute path
- * is asked about once.
- */
-export async function resolveInBases(
-  resolve: (
-    cwd: string | undefined,
-    paths: readonly string[],
-  ) => Promise<readonly (string | null)[]>,
-  cwd: string | undefined,
-  bases: readonly string[],
-  paths: readonly string[],
-): Promise<readonly (string | null)[]> {
-  const found = [...(await resolve(cwd, paths))];
-  for (const base of bases) {
-    if (base === cwd) continue;
-    const missing = paths.flatMap((path, index) =>
-      found[index] === null && !path.startsWith("/") && !path.startsWith("~/")
-        ? [index]
-        : [],
-    );
-    if (missing.length === 0) break;
-    const more = await resolve(
-      base,
-      missing.map((index) => paths[index]!),
-    );
-    missing.forEach((index, at) => {
-      found[index] = more[at] ?? null;
-    });
-  }
-  return found;
-}
-
-/** The open Workspace whose folder is the nearest one holding `path`. */
+/** The open Workspace a file or folder is in, the nearest one: a Workspace's own folder is in the one around it. */
 export function workspaceHolding(
   workspaces: ThreadPlaces["workspaces"],
   path: string,
 ): string | undefined {
-  let best: { id: string; length: number } | undefined;
-  for (const one of workspaces) {
-    const root = one.root.replace(/\/+$/u, "");
-    if (!path.startsWith(`${root}/`)) continue;
-    if (best === undefined || root.length > best.length)
-      best = { id: one.id, length: root.length };
-  }
-  return best?.id;
+  return nearestHolding(
+    path,
+    workspaces.filter((one) => stripSlashes(one.root) !== path),
+    (one) => stripSlashes(one.root),
+  )?.id;
 }
 
 /**
@@ -112,44 +81,17 @@ function useThreadActions(
 ): ConversationActions {
   return useMemo(() => {
     const bridge = shellBridge();
-    const none = () =>
-      Promise.reject(new Error("an escalation's thread sends nothing"));
     return {
-      writeClipboard: (text) => bridge.writeClipboard(text),
-      writeClipboardImage: (png) => bridge.writeClipboardImage(png),
-      writeClipboardRich: (content) => bridge.writeClipboardRich(content),
-      saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
-      saveSlideImages: (request) => bridge.saveSlideImages(request),
-      showContextMenu: (request) => bridge.showContextMenu(request),
+      ...noAgentActions(() =>
+        Promise.reject(new Error("an escalation's thread sends nothing")),
+      ),
+      ...pageActions(),
       openLink: (url, where) => bridge.openLink(url, linkTarget, where),
-      send: none,
-      startEditingPending: none,
-      editPending: none,
-      stopEditingPending: none,
-      removePending: none,
-      sendPendingNow: none,
-      instruct: none,
-      rewind: none,
-      cancelLimitResume: none,
-      interrupt: none,
-      stopTask: none,
-      goal: none,
-      runInBackground: none,
-      answer: none,
-      setSetting: none,
-      cliDefaults: () => Promise.resolve(undefined),
-      setCliDefault: none,
-      profileChoices: () => Promise.resolve([]),
-      switchProfile: none,
-      openResume: () => undefined,
-      openMcp: () => undefined,
-      restart: none,
-      saveDraft: () => Promise.resolve(),
       // On this Mac, through the conversation's own readers, whether or not
       // the agent is still there: an escalation's pictures are copied into
       // its own folder when it is raised.
       resolvePaths: (cwd, paths) =>
-        resolveInBases(
+        resolveInFolders(
           (base, some) => bridge.resolveEscalationPaths(base, some),
           cwd,
           places.bases,
@@ -176,7 +118,6 @@ function useThreadActions(
           workspace === undefined ? undefined : { workspaceId: workspace },
         );
       },
-      copyText: (text) => bridge.copyText(text),
       reportFailure,
     } satisfies ConversationActions;
   }, [places, reportFailure, linkTarget]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EditorNoticeWire } from "../../ipc/contract";
+import type { EditorNoticeWire } from "../../ipc/editor";
 import { EditorNotices, errorNotice } from "./notices";
 
 function board() {
@@ -34,7 +34,7 @@ describe("the Editor's notices", () => {
       {
         key: "held:1",
         summary: "a.txt の何かが続いています",
-        actions: ["再読み込み", "上書き保存"],
+        actions: [{ label: "再読み込み" }, { label: "上書き保存" }],
         handle: "held:1",
       },
     ]);

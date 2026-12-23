@@ -7,7 +7,7 @@
  * give the same condition two shapes.
  *
  * Every client runs in the pty host (`main/ptyHost/`): main hands the page a
- * port to it (`TERMINAL_CHANNELS.port`) and says so in the attach's answer,
+ * port to it (`TERMINAL_PORT_CHANNEL`) and says so in the attach's answer,
  * and from then on the client's news arrives on that port and the page's
  * requests go back on it — main is not on the path. Attach and detach are
  * main's.
@@ -15,7 +15,7 @@
  * A message for a surface that has already unbound is dropped here, which is
  * the only place that can know it.
  *
- * **When the host ends.** Main says so (`TERMINAL_CHANNELS.restarted`). Each
+ * **When the host ends.** Main says so (`TERMINAL_CALLS.onRestarted`). Each
  * surface whose client was there is handed one last message, `ended` with the
  * reason `host_restarted`, so it shows that it is reconnecting and attaches
  * again; an attach main had not answered yet is answered with that refusal;
@@ -24,17 +24,20 @@
 
 import { ipcRenderer } from "electron";
 import {
-	TERMINAL_CHANNELS,
+	TERMINAL_CALLS,
+	TERMINAL_PORT_CHANNEL,
 	TerminalFailure,
-	revivedKey,
 	type DevhubTerminalApi,
-	type TerminalAttachReply,
 	type TerminalAttachRequest,
 	type TerminalDetachRequest,
 	type TerminalResult,
 } from "../ipc/terminal.js";
-import type { ControlRequest, ControlToPage } from "../ipc/terminalControl.js";
+import type { ViewRequest, ControlToPage } from "../ipc/terminalControl.js";
 import type { PageToPtyHost, PtyHostToPage } from "../main/ptyHost/protocol.js";
+import { familyBridge } from "./bridge.js";
+
+/** What main answers and says, as it does: the surface's own API is made of it below. */
+const main = familyBridge(TERMINAL_CALLS);
 
 interface Channel {
 	readonly listener: (message: unknown) => void;
@@ -76,12 +79,6 @@ function forget(channelId: string, attachmentId: string): void {
 	else retired.set(channelId, ids);
 }
 
-const revived = new Set<(surfaceKey?: string) => void>();
-ipcRenderer.on(TERMINAL_CHANNELS.revived, (_event, surfaceKey: unknown) => {
-	const only = revivedKey(surfaceKey);
-	for (const listener of [...revived]) listener(only);
-});
-
 let host: { port: MessagePort; generation: number } | undefined;
 const replies = new Map<number, (result: TerminalResult<void>) => void>();
 let nextRequest = 1;
@@ -92,7 +89,7 @@ const restarted = (): TerminalResult<never> => ({
 });
 
 ipcRenderer.on(
-	TERMINAL_CHANNELS.port,
+	TERMINAL_PORT_CHANNEL,
 	(event, { generation }: { generation: number }) => {
 		const port = event.ports[0];
 		if (port === undefined) return;
@@ -127,35 +124,32 @@ ipcRenderer.on(
 	},
 );
 
-ipcRenderer.on(
-	TERMINAL_CHANNELS.restarted,
-	(_event, { generation }: { generation: number }) => {
-		if (host?.generation === generation) {
-			host.port.close();
-			host = undefined;
-			for (const reply of [...replies.values()]) reply(restarted());
-			replies.clear();
+main.onRestarted(({ generation }) => {
+	if (host?.generation === generation) {
+		host.port.close();
+		host = undefined;
+		for (const reply of [...replies.values()]) reply(restarted());
+		replies.clear();
+	}
+	for (const channel of channels.values()) {
+		if (channel.hosted === undefined) {
+			channel.restartedDuringAttach = generation;
+			continue;
 		}
-		for (const channel of channels.values()) {
-			if (channel.hosted === undefined) {
-				channel.restartedDuringAttach = generation;
-				continue;
-			}
-			if (
-				channel.hosted !== generation ||
-				channel.ended ||
-				channel.attachmentId === undefined
-			) {
-				continue;
-			}
-			channel.ended = true;
-			channel.listener({
-				kind: "ended",
-				reason: "host_restarted",
-			} satisfies ControlToPage);
+		if (
+			channel.hosted !== generation ||
+			channel.ended ||
+			channel.attachmentId === undefined
+		) {
+			continue;
 		}
-	},
-);
+		channel.ended = true;
+		channel.listener({
+			kind: "ended",
+			reason: "host_restarted",
+		} satisfies ControlToPage);
+	}
+});
 
 /** A request to the host for a client it runs, answered on the same port. */
 function toHost(
@@ -189,11 +183,7 @@ export const terminalApi: DevhubTerminalApi = {
 			restartedDuringAttach: undefined,
 		};
 		channels.set(channelId, channel);
-		const reply = (await ipcRenderer.invoke(
-			TERMINAL_CHANNELS.attach,
-			channelId,
-			request,
-		)) as TerminalAttachReply;
+		const reply = await main.attach(channelId, request);
 		const result = reply.result;
 		if (!result.ok) {
 			if (channels.get(channelId) === channel) channels.delete(channelId);
@@ -215,7 +205,7 @@ export const terminalApi: DevhubTerminalApi = {
 		return result;
 	},
 
-	control: (channelId, request: ControlRequest) => {
+	control: (channelId, request: ViewRequest) => {
 		const channel = hostedChannel(channelId);
 		if (channel === undefined) return Promise.resolve(restarted());
 		return toHost(channel, "control", request);
@@ -226,11 +216,7 @@ export const terminalApi: DevhubTerminalApi = {
 		if (channel?.hosted !== undefined && channel.ended === false) {
 			retire(channelId, request.attachmentId);
 		}
-		const result = (await ipcRenderer.invoke(
-			TERMINAL_CHANNELS.detach,
-			channelId,
-			request,
-		)) as TerminalResult<void>;
+		const result = await main.detach(channelId, request);
 		// Only the channel this detach was for: the surface may have started
 		// its next attach, on the same channel id, while this was answered.
 		if (
@@ -244,14 +230,6 @@ export const terminalApi: DevhubTerminalApi = {
 		return result;
 	},
 
-	restart: async () => {
-		await ipcRenderer.invoke(TERMINAL_CHANNELS.restart);
-	},
-
-	onRevived: (listener) => {
-		revived.add(listener);
-		return () => {
-			revived.delete(listener);
-		};
-	},
+	restart: main.restart,
+	onRevived: main.onRevived,
 };

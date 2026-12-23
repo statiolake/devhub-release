@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { charterFor } from "../main/orchestrator/orchestratorCharter.js";
 import {
@@ -9,12 +7,19 @@ import {
   terminalSkillText,
 } from "../main/agent/devhubSkill.js";
 import {
-  SCREEN_VERDICTS,
+  parseTellArguments,
   TELL_USAGE,
   type TellVerb,
 } from "../main/cli/tell/command.js";
-import { ASKED_KINDS } from "./escalations.js";
+import { SCREEN_VERDICTS } from "./screening.js";
+import {
+  PINNED_LINES,
+  shellWords,
+} from "../main/cli/tell/pinnedLines.testKit.js";
+import { textAt } from "./documents.testKit.js";
+import { ASKED_KINDS } from "./escalationKinds.js";
 import { INJECTED_TEXTS } from "./injectedTexts.js";
+import { rowRulesTable } from "./row.js";
 import {
   charterKinds,
   charterVerdicts,
@@ -25,15 +30,19 @@ import {
   CONTACT_RULE,
   kindsTable,
   memberSkillKinds,
-  LEADERS_OWN,
   RAISE_NEW,
-  VERB_CARDS,
+  screenerTable,
   VERDICT_CARDS,
-  verbsTable,
   verdictsTable,
-  type CardedVerb,
-  type VerbReader,
 } from "./ruleCards.js";
+import {
+  VERB_CARDS,
+  verbsTable,
+  type CardedVerb,
+  type VerbCaller,
+  type VerbCard,
+  type VerbReader,
+} from "./verbCards.js";
 
 // Every verb has a card, and every card is a verb (a decoy is chosen by
 // its trigger, not a verb of its own): checked by the typecheck.
@@ -46,7 +55,7 @@ const everyVerbCarded: [Uncarded, NoVerb] extends [never, never]
 const CLI = "devhub";
 
 /** The texts each reader is given. */
-const SURFACES: Readonly<Record<Exclude<VerbReader, "person">, string>> = {
+const SURFACES: Readonly<Record<Exclude<VerbReader, "help">, string>> = {
   leader: charterFor("fork", CLI),
   gate: charterFor("gate", CLI),
   member: memberSkillText(CLI),
@@ -63,16 +72,14 @@ function escape(text: string): string {
 
 /** Whether `text` names the verb spelled `spelled`, as words of its own. */
 function names(text: string, spelled: string): boolean {
-  // A word of its own: `browser_handover` (a kind) does not name `browser`.
-  return new RegExp(`(^|[^a-z_-])${escape(spelled)}([^a-z_-]|$)`, "u").test(
+  // A word of its own: `browser_handover` (a kind) does not name `browser`,
+  // nor does a string in a script's code (`getByRole("link")`) name `link`.
+  return new RegExp(`(^|[^a-z_"-])${escape(spelled)}([^a-z_"-]|$)`, "u").test(
     text,
   );
 }
 
-const CARDS = Object.entries(VERB_CARDS) as [
-  CardedVerb,
-  (typeof VERB_CARDS)[CardedVerb],
-][];
+const CARDS = Object.entries(VERB_CARDS) as [CardedVerb, VerbCard][];
 
 /** The first words of every verb that takes more than one. */
 const NOUNS = [
@@ -100,7 +107,9 @@ function commandsIn(text: string, code: boolean): readonly string[] {
     : [text];
   const pattern = new RegExp(
     // Not `gh issue view`: another CLI's.
-    `(?<![a-z-])(?<!gh )(${NOUNS.join("|")}) ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?(?: ([a-z][a-z-]*))?`,
+    // Nor `agent a1b2`: an id. Nor what ssh prints of the ssh-agent
+    // (`… from agent: agent refused operation`).
+    `(?<![a-z-])(?<!gh )(?<!from agent: )(${NOUNS.join("|")}) ([a-z][a-z-]*)(?!\\d)(?: ([a-z][a-z-]*)(?!\\d))?(?: ([a-z][a-z-]*)(?!\\d))?`,
     "gu",
   );
   return spans.flatMap((span) =>
@@ -129,16 +138,96 @@ describe("the verb cards", () => {
     expect(everyVerbCarded).toBe(true);
   });
 
-  it("each name an entry of --help, which describes every verb", () => {
+  it("are each told of in --help: by their own entries, or by the text their card names", () => {
+    const told = (head: string) =>
+      TELL_USAGE.includes(`\n  ${head}`) || TELL_USAGE.includes(`\n${head}`);
     expect(
-      CARDS.filter(
-        ([, card]) =>
-          !(
-            TELL_USAGE.includes(`\n  ${card.help}`) ||
-            TELL_USAGE.includes(`\n${card.help}`)
-          ),
+      CARDS.filter(([, { help }]) =>
+        "in" in help
+          ? !told(help.in)
+          : help.length === 0 ||
+            !help.every((one) => told(one.synopsis.split("\n")[0]!)),
       ).map(([verb]) => verb),
     ).toEqual([]);
+  });
+
+  it("say in --help every flag they take, and take every flag it says", () => {
+    // By the line they are typed as: an entry may tell of several verbs,
+    // and one line may be several verbs'.
+    const teller = (card: VerbCard): VerbCard | undefined => {
+      const { help } = card;
+      return "in" in help
+        ? CARDS.map(([, one]) => one).find(
+            (one) =>
+              !("in" in one.help) &&
+              one.help.some(({ synopsis }) =>
+                synopsis.split("\n").some((line) => line.startsWith(help.in)),
+              ),
+          )
+        : card;
+    };
+    const lines = new Map<string, { said: Set<string>; taken: Set<string> }>();
+    for (const [verb, card] of CARDS) {
+      const by = teller(card);
+      // `pane` and `term` are told of by their own declarations.
+      if (by === undefined) continue;
+      const line =
+        "lineOf" in by
+          ? by.lineOf
+          : by === card
+            ? verb
+            : CARDS.find(([, one]) => one === by)![0];
+      const flags = lines.get(line) ?? { said: new Set(), taken: new Set() };
+      lines.set(line, flags);
+      if ("takes" in card)
+        for (const flag of card.takes.flags ?? [])
+          if (flag.unsaid === undefined) flags.taken.add(`--${flag.name}`);
+      if (!("in" in card.help))
+        for (const { synopsis } of card.help)
+          for (const [flag] of synopsis.matchAll(/--[a-z][a-z-]*/gu))
+            flags.said.add(flag);
+    }
+    expect(lines.size).toBeGreaterThan(100);
+    for (const [line, { said, taken }] of lines)
+      expect({ line, flags: [...said].sort() }).toEqual({
+        line,
+        flags: [...taken].sort(),
+      });
+  });
+
+  it("let every text be piped in (TEXT_RULE): what an agent is told, a prompt, a body, a reason, a note", () => {
+    const texts = [
+      "text",
+      "prompt",
+      "body",
+      "reason",
+      "note",
+      "function",
+      "fields",
+    ];
+    expect(
+      CARDS.flatMap(([verb, card]) =>
+        "takes" in card
+          ? (card.takes.flags ?? [])
+              .filter(
+                (flag) =>
+                  flag.unsaid === undefined &&
+                  flag.schema !== undefined &&
+                  texts.includes(flag.name) !== (flag.stdin === true),
+              )
+              .map((flag) => `${verb} --${flag.name}`)
+          : [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("each are read by a line that is some verb's", () => {
+    for (const [verb, card] of CARDS)
+      if ("lineOf" in card)
+        expect({
+          verb,
+          read: "takes" in VERB_CARDS[card.lineOf as CardedVerb],
+        }).toEqual({ verb, read: true });
   });
 
   it("each name someone who is told of the verb", () => {
@@ -151,29 +240,35 @@ describe("the verb cards", () => {
 
   it("say exactly which texts tell of each verb", () => {
     const wrong = (
-      Object.entries(SURFACES) as [Exclude<VerbReader, "person">, string][]
+      Object.entries(SURFACES) as [Exclude<VerbReader, "help">, string][]
     ).flatMap(([reader, text]) =>
       CARDS.filter(
-        ([, card]) =>
-          names(text, card.spelled) !==
-          (card.for as readonly VerbReader[]).includes(reader),
+        ([, card]) => names(text, card.spelled) !== card.for.includes(reader),
       ).map(([verb]) => `${verb} for ${reader}`),
     );
     expect(wrong).toEqual([]);
-    // A verb no role's text tells of is the person's, from --help alone.
+    // One a text tells of is not one that --help alone tells of.
     expect(
       CARDS.filter(
-        ([, card]) =>
-          (card.for as readonly VerbReader[]).includes("person") &&
-          card.for.length > 1,
+        ([, card]) => card.for.includes("help") && card.for.length > 1,
       ).map(([verb]) => verb),
     ).toEqual([]);
   });
 
-  it("tell a verb only the leader and the master may run to the leader alone", () => {
+  it("tell a role of no verb it may not run, but one whose card says what to do instead", () => {
+    const WHO: Readonly<Partial<Record<VerbReader, VerbCaller>>> = {
+      leader: "leader",
+      gate: "leader",
+      member: "member",
+    };
     expect(
-      [...LEADERS_OWN].filter(
-        (verb) => VERB_CARDS[verb].for.join() !== "leader",
+      CARDS.flatMap(([verb, card]) =>
+        card.for
+          .filter(
+            (reader) =>
+              WHO[reader] !== undefined && !card.by.includes(WHO[reader]),
+          )
+          .map((reader) => `${verb} for ${reader}`),
       ),
     ).toEqual([]);
   });
@@ -188,13 +283,31 @@ describe("the verb cards", () => {
     expect(named.length).toBeGreaterThan(50);
     expect(named.filter((words) => !isVerb(words))).toEqual([]);
   });
+
+  it("are the only commands a refused line is sent to", () => {
+    const refusals = PINNED_LINES.map((line) =>
+      parseTellArguments(shellWords(line)),
+    ).flatMap((parsed) => (parsed.kind === "invalid" ? [parsed.message] : []));
+    const named = refusals.flatMap((message) =>
+      // The one that is gone is named to say so.
+      commandsIn(message.replace(/[a-z][a-z -]*(?=はなくなり)/gu, ""), false),
+    );
+    expect(named.length).toBeGreaterThan(200);
+    expect(named.filter((words) => !isVerb(words))).toEqual([]);
+  });
 });
 
 describe("the kind cards", () => {
-  it("are every kind: the three an agent asks (named by what it carries), task done's and DevHub's own (usage_limit, browser_handover)", () => {
+  it("are every kind: the three an agent asks (named by what it carries), task done's and DevHub's own (usage_limit, browser_handover, credential_question)", () => {
     expect(ASKED_KINDS).toEqual(["question", "approval", "suppress_event"]);
     expect(Object.keys(KIND_CARDS).sort()).toEqual(
-      [...ASKED_KINDS, "done", "usage_limit", "browser_handover"].sort(),
+      [
+        ...ASKED_KINDS,
+        "done",
+        "usage_limit",
+        "browser_handover",
+        "credential_question",
+      ].sort(),
     );
   });
 
@@ -203,9 +316,9 @@ describe("the kind cards", () => {
     // What the rendering must say, written out: an escalation is anything
     // asked of the master; the only difference is the one effect DevHub
     // adds to its first button, chosen by what it is about — never a kind
-    // named (statiolake/project-items#194).
+    // named.
     expect(charterKinds()).toMatch(
-      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」・「断る」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
     expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");
@@ -227,7 +340,7 @@ describe("the kind cards", () => {
   });
 });
 
-describe("raising anew (RAISE_NEW, statiolake/project-items#387)", () => {
+describe("raising anew (RAISE_NEW)", () => {
   it("says the rules escalation new refuses by, from the cards: the kinds with buttons by rule take no --option, and the leader names --agent", () => {
     expect(KIND_CARDS.approval.options).toBeDefined();
     expect(KIND_CARDS.suppress_event.options).toBeDefined();
@@ -254,10 +367,7 @@ describe("the verdict cards", () => {
 });
 
 describe("the spec's tables", () => {
-  const spec = readFileSync(
-    join(__dirname, "../../../../docs/orchestrator.md"),
-    "utf8",
-  );
+  const spec = textAt("docs/orchestrator.md");
 
   // A rendered table is not the formatter's: each stands in a region
   // prettier leaves as it is, so formatting the spec (the fmt stage checks
@@ -265,10 +375,12 @@ describe("the spec's tables", () => {
   const kept = (table: string) =>
     `<!-- prettier-ignore-start -->\n\n${table}\n\n<!-- prettier-ignore-end -->\n`;
 
-  it("are rendered from the cards, each in a region the formatter leaves", () => {
+  it("are rendered from the cards and the ledger's rules, each in a region the formatter leaves", () => {
     const tables = {
+      rows: rowRulesTable(),
       kinds: kindsTable(),
       verdicts: verdictsTable(INJECTED_TEXTS.decoy_screen_incomplete.text),
+      screener: screenerTable(),
       decoys: decoysTable(),
       verbs: verbsTable(),
     };

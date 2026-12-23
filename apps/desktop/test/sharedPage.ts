@@ -3,16 +3,27 @@
  *
  * The jsdom files share a worker (`vite.config.ts`, the `page` project) so
  * that each does not pay for a worker, a jsdom and React of its own. What a
- * fresh worker gave a file for free is given here instead: vitest forgets the
- * app's modules before each file (the project's `isolate`), so a module-level
- * store starts empty, and after it everything the file can have left on the page is taken back — the
- * document, storage, listeners, timers, and any global or prototype it
- * replaced.
+ * fresh worker gave a file for free is given here instead: the app's modules
+ * are forgotten before each file (`freshModules.ts`), so a module-level store
+ * starts empty, and after it everything the file can have left on the page is
+ * taken back — the document, storage, listeners, timers, and any global or
+ * prototype it replaced.
  */
 
-import { afterAll, vi } from "vitest";
+// Before the testing library, which keeps the `act` React has as it is
+// imported: the one put in order here.
+import { endActs } from "./reactActs.js";
+import { configure } from "@testing-library/react";
+import { afterAll, afterEach, vi } from "vitest";
+import { followMouse, releaseMouse } from "./reactMouse.js";
 
 type Restore = () => void;
+
+/** What a file defined for good (not configurable), which nothing can take off the page. */
+const left: string[] = [];
+
+/** Monaco's name for the window, which it gives once and reads again after. */
+const MONACO_WINDOW = "vscodeWindowId";
 
 /** Prototypes test files patch (`scrollIntoView`, `getBoundingClientRect`, …). */
 function patchedPrototypes(): object[] {
@@ -57,12 +68,9 @@ function snapshotOwn(target: object, setters = false): Restore {
   }
   return () => {
     for (const key of Reflect.ownKeys(target)) {
-      if (!before.has(key)) {
-        try {
-          Reflect.deleteProperty(target, key);
-        } catch {
-          // Not configurable: it came with the page.
-        }
+      if (before.has(key) || key === MONACO_WINDOW) continue;
+      if (!Reflect.deleteProperty(target, key)) {
+        left.push(String(key));
       }
     }
     for (const [key, descriptor] of before) {
@@ -195,6 +203,18 @@ function fromLibrary(): boolean {
   });
 }
 
+// `findBy…` and `waitFor` give up after one second of their own, which a busy
+// machine spends on a few draws: whether what they wait for comes is then the
+// machine's answer. They wait as long as the test may take (5 s), short of its
+// end so that what did not come is what the failure names.
+configure({ asyncUtilTimeout: 4_500 });
+
+followMouse();
+
+// After the test's own hooks: a hook set first is run last.
+afterEach(releaseMouse);
+afterEach(endActs);
+
 afterAll(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -215,4 +235,8 @@ afterAll(() => {
   localStorage.clear();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
+  if (left.length > 0)
+    throw new Error(
+      `This file left ${left.splice(0).join(", ")} on the page for good, and every later file in the worker has it. Define it configurable, or in a frame of the test's own.`,
+    );
 });

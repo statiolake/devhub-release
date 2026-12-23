@@ -1,0 +1,49 @@
+{
+  "schema_version": 16,
+  "workspaces": [
+    {
+      "workspace_id": "d3485eed-5404-4381-b1df-208118f59119",
+      "selected_path": "/dev/a",
+      "canonical_path": "/dev/a",
+      "location": {
+        "kind": "local"
+      },
+      "pinned": true,
+      "lifecycle": {
+        "kind": "available"
+      },
+      "agents": []
+    }
+  ],
+  "session_machines": [],
+  "recently_closed": [],
+  "session_names": [],
+  "agent_aliases": [],
+  "removed_worktrees": [],
+  "navigation": {},
+  "sidebar": {
+    "width": 248,
+    "collapsed": false,
+    "order": []
+  },
+  "split": {},
+  "terminal": {
+    "zoom_percent": 100
+  },
+  "smart_buttons": {
+    "gui": {
+      "right": 40,
+      "bottom": 120
+    }
+  },
+  "tmux": {
+    "effective_socket_name": "devhub",
+    "transition": {
+      "kind": "stable"
+    }
+  },
+  "shutdown": {
+    "clean": true,
+    "launch_generation": 0
+  }
+}

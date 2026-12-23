@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Build the bash DevHub runs Claude Code in: on every host, and inside the app.
+"""The build of the bash DevHub runs Claude Code in: on every host, and inside the app.
+
+This script builds nothing itself: `recipe` states the whole build as data,
+and `scripts/build_tools.py` performs it (`build_recipe.py`).
 
 Claude Code runs its Bash tool in a bash or a zsh (`CLAUDE_CODE_SHELL`, else
 `$SHELL`, else whichever it finds on `PATH`), and DevHub runs only the binaries
 it carries or delivers, never whatever happens to be installed
 (docs/bundled-binaries.md). So DevHub builds a bash the same way it builds
-tmux (`build_tmux.py`, whose helpers this script uses and whose conventions it
-keeps), builds it beside tmux for every app build (`build_tools.py`), and
+tmux (`build_tmux.py`, whose environment and checks this script uses and whose
+conventions it keeps), beside it, for every app build (`build_tools.py`), and
 installs it the same way, into the user's own home directory, on a Claude
 Agent's first start on that host:
 
@@ -39,41 +42,27 @@ ftp.gnu.org (`bash53-001` …), each of which bumps the patch level `bash
 --version` reports. All of them are applied, each pinned by sha256, so the
 version DevHub publishes is `5.3.<number of patches>` and says so on the host.
 
-    scripts/build_bash.py linux-x64 [--out-dir dist]
+    scripts/build_tools.py --tools bash --out-dir dist      builds this machine's
 """
 
 from __future__ import annotations
 
-import argparse
-import os
-import shutil
-import subprocess
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from build_tmux import (
-	REPO_ROOT,
-	TARGETS,
-	Source,
-	build_env,
-	check_baseline,
-	check_static,
-	check_tool_layout,
-	configure,
-	fetch,
-	host_target,
-	make_jobs,
-	pack,
-	run,
-	unpack,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from build_recipe import Answers, Configure, Entry, Recipe, Run, Unpack  # noqa: E402
+from build_sources import Pinned, Source, pins  # noqa: E402
+from build_tmux import environment, licenses, linkage  # noqa: E402
 
 # bash 5.3 is the newest release. Its digest and every patch's below are the
 # ones Homebrew's formula pins for the same files from the same GNU mirrors;
 # they were written here from that formula, not from a download of our own
 # (ftp.gnu.org was out of reach where this was written), so the first build
-# that fetches them is the check — and a mismatch stops it, by `fetch`.
+# that fetches them is the check — and a mismatch stops it.
 BASH = Source(
 	name="bash",
 	version="5.3",
@@ -136,27 +125,20 @@ PATCHES = tuple(
 # is what `bash --version` prints once every patch is applied.
 VERSION = f"{BASH.version}.{len(PATCHES)}"
 
-
-def tarball_name(os_name: str, arch: str, version: str) -> str:
-	"""This tool's tarball, as DevHub's tools tarball carries it (`build_tools.py`)."""
-	return f"devhub-bash-{os_name}-{arch}-{version}.tar.gz"
+# Every file the build downloads.
+DOWNLOADS: tuple[Pinned, ...] = (*SOURCES, *PATCHES)
 
 
-def top_level_dir(os_name: str, arch: str) -> str:
-	"""The single directory inside the tarball, which the install moves into place."""
-	return f"devhub-bash-{os_name}-{arch}"
-
-
-def bash_env(os_name: str, prefix: Path) -> dict[str, str]:
-	"""`build_tmux.build_env`, and bash's own termcap rather than the machine's.
+def bash_environment(target: str) -> dict[str, str]:
+	"""`build_tmux.environment`, and bash's own termcap rather than the machine's.
 
 	`bash_cv_termcap_lib` is the answer configure would otherwise find by
 	searching for `tgetent` in whatever is installed; stated, it is bash's
 	bundled `lib/termcap` on every runner.
 	"""
-	env = build_env(os_name, prefix)
-	env["bash_cv_termcap_lib"] = "gnutermcap"
-	if os_name == "darwin":
+	stated = environment(target)
+	stated["bash_cv_termcap_lib"] = "gnutermcap"
+	if target.startswith("darwin-"):
 		# On Apple, `lib/termcap/ltcap.h` leaves `__private_extern__` as the
 		# compiler's storage class, which is `extern` with hidden visibility:
 		# `tparam.c`'s `__private_extern__ char *BC, *UP;` then only declares
@@ -166,149 +148,55 @@ def bash_env(os_name: str, prefix: Path) -> dict[str, str]:
 		# and the link failed. Spelled away, the termcap library defines all
 		# three, as it does on Linux, and readline none; hiding them is
 		# nothing to a program that is one executable.
-		env["CPPFLAGS"] = f"{env['CPPFLAGS']} -D__private_extern__="
-	return env
+		stated["CPPFLAGS"] += " -D__private_extern__="
+	return stated
 
 
-def configure_command(prefix: Path, static: bool) -> list[str]:
-	"""bash's configure, for a binary that needs nothing on the host."""
-	command = [
-		"./configure",
-		f"--prefix={prefix}",
-		"--without-bash-malloc",
-		"--disable-nls",
-	]
-	if static:
-		command.append("--enable-static-link")
-	return command
-
-
-def patch_command(patch: Path) -> list[str]:
-	"""How one upstream patch is applied: from the tree's root, `-p0`, as GNU says."""
-	return ["patch", "-p0", "--forward", "--batch", "-i", str(patch)]
-
-
-def build_bash(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> Path:
-	"""Configure and make bash in `tree`, and return the binary."""
-	configure(configure_command(prefix, static), tree, env, (BASH.sha256, *(patch.sha256 for patch in PATCHES)))
-	run(["make", f"-j{make_jobs()}"], tree, env)
-	binary = tree / "bash"
-	if not binary.is_file():
-		raise SystemExit(f"bash's make produced no {binary}")
-	return binary
-
-
-def stage(binary: Path, license_file: Path, into: Path) -> None:
-	"""`bin/bash` at 0755 and the licence beside it; nothing else is needed."""
-	if into.exists():
-		shutil.rmtree(into)
-	(into / "bin").mkdir(parents=True)
-	shutil.copy2(binary, into / "bin" / "bash")
-	(into / "bin" / "bash").chmod(0o755)
-	(into / "licenses").mkdir()
-	shutil.copy2(license_file, into / "licenses" / "bash.txt")
-
-
-def reports_version(first_line: str, version: str) -> bool:
-	"""Whether `bash --version`'s first line is the patch level that was pinned.
-
-	`GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-musl)`.
-	"""
-	return f"version {version}(" in first_line
-
-
-def verify(staged: Path, os_name: str, version: str) -> None:
-	"""Static, runs, and is the version that was pinned — before it goes anywhere."""
-	binary = staged / "bin" / "bash"
-	check_static(binary, os_name)
-	check_baseline(binary, os_name)
-	reported = subprocess.run(
-		[str(binary), "--version"], capture_output=True, text=True, check=True
-	).stdout.splitlines()
-	first = reported[0] if reported else ""
-	if not reports_version(first, version):
-		raise SystemExit(f"expected bash {version} from --version, got {first!r}")
-	print(f"  {first}")
-	# The one thing Claude Code asks of it: run a command string.
-	said = subprocess.run(
-		[str(binary), "-c", 'printf "%s" "$BASH_VERSION"'],
-		capture_output=True,
-		text=True,
-		check=True,
-	).stdout
-	if not said.startswith(version):
-		raise SystemExit(f"bash -c reported BASH_VERSION {said!r}, not {version}")
-
-
-def check_layout(tarball: Path) -> str:
-	"""Read the finished tarball back: one directory, `bin/bash`, the licence."""
-	return check_tool_layout(tarball, "bash", (source.name for source in SOURCES))
-
-
-def build(target: str, out_dir: Path, work: Path) -> Path:
-	"""Build one target end to end and return the tarball."""
-	os_name, _, arch = target.partition("-")
-	if target != host_target():
-		raise SystemExit(
-			f"cannot build {target} on {host_target()}: there is no cross-build here, "
-			"and a bash for another architecture is not something this machine can "
-			"run `--version` against. scripts/build_tools.py builds it in a container of that architecture."
-		)
-
-	prefix = work / "prefix"
-	trees = work / "src"
-	staged = work / top_level_dir(os_name, arch)
-	env = bash_env(os_name, prefix)
-
-	# A fresh tree every time: patches applied twice do not apply.
-	if trees.exists():
-		shutil.rmtree(trees)
-	tree = unpack(fetch(BASH, work / "downloads"), trees)
-	for patch in PATCHES:
-		run(patch_command(fetch(patch, work / "downloads")), tree, env)
-
-	print(f"bash {VERSION}")
-	binary = build_bash(tree, prefix, env, static=os_name == "linux")
-	stage(binary, tree / BASH.license_file, staged)
-	verify(staged, os_name, VERSION)
-
-	tarball = out_dir / tarball_name(os_name, arch, VERSION)
-	pack(staged, tarball, top_level_dir(os_name, arch))
-	check_layout(tarball)
-	print(f"{tarball.name}: {tarball.stat().st_size / 1e6:.1f} MB")
-	return tarball
-
-
-def main() -> int:
-	parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-	# The same targets as tmux.
-	parser.add_argument("targets", nargs="*", choices=TARGETS)
-	parser.add_argument(
-		"--print-version",
-		action="store_true",
-		help="print the pinned bash version (with its patch level) and exit",
+def recipe(target: str) -> Recipe:
+	"""The whole build of `target`'s bash."""
+	tree = f"{{src}}/{BASH.unpacked}"
+	binary = "{stage}/bin/bash"
+	return Recipe(
+		tool="bash",
+		target=target,
+		version=VERSION,
+		pins=pins(DOWNLOADS),
+		files={},
+		environment=bash_environment(target),
+		steps=(
+			Unpack(BASH.label, BASH.archive),
+			# From the tree's root, `-p0`, as GNU says.
+			*(
+				Run(
+					BASH.label,
+					"patch",
+					("patch", "-p0", "--forward", "--batch", "-i", f"{{pinned}}/{patch.archive}"),
+					tree,
+				)
+				for patch in PATCHES
+			),
+			Configure(
+				BASH.label,
+				(
+					"./configure",
+					# Nothing is installed from here: it only decides the paths
+					# compiled in (what `--debugger` starts), the system's.
+					"--prefix=/usr",
+					"--without-bash-malloc",
+					"--disable-nls",
+					*(("--enable-static-link",) if target.startswith("linux-") else ()),
+				),
+				tree,
+			),
+			Run(BASH.label, "compile", ("make", "-j{jobs}"), tree),
+		),
+		contents={"bin/bash": Entry(f"{tree}/bash", 0o755), **licenses(SOURCES)},
+		checks=(
+			*linkage(binary, target),
+			# `GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-musl)`: the
+			# patch level that was pinned.
+			Answers((binary, "--version"), stdout=rf"GNU bash, version {re.escape(VERSION)}\(.*"),
+			# The one thing Claude Code asks of it: run a command string.
+			Answers((binary, "-c", 'printf "%s" "$BASH_VERSION"'), stdout=rf"{re.escape(VERSION)}\(.*"),
+		),
 	)
-	parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist")
-	parser.add_argument(
-		"--work-dir",
-		type=Path,
-		default=REPO_ROOT / "bash-build",
-		help="where the sources are unpacked and built (gitignored; kept, so a "
-		"second run reuses the downloads)",
-	)
-	args = parser.parse_args()
-
-	if args.print_version:
-		print(VERSION)
-		return 0
-	if not args.targets:
-		parser.error("name at least one target, or pass --print-version")
-
-	print(f"bash {VERSION}")
-	for target in args.targets:
-		build(target, args.out_dir, args.work_dir / target)
-	return 0
-
-
-if __name__ == "__main__":
-	sys.exit(main())

@@ -1,12 +1,11 @@
 /**
- * A `codeView` (`docs/editor-extensions.md` "Code in a page"): one
+ * A `codeView` (`docs/extensions.md` "Code in a page"): one
  * read-only model in the Editor's Monaco, Monarch's colouring, the file's
  * line numbers (a range's from its first line), folding off, the marks in
  * the column before the numbers. Its keys are read-only Vim's (
  * `viewKeys.ts`), in the view's own lines (a range's first is line 1).
  */
 
-import { Failure } from "../../../shell/components/shell/SurfaceState";
 import { useEffect, useRef, useState } from "react";
 import type { CodeViewNode } from "../../../../../../packages/extension-api/devhub";
 import { monaco } from "../../monaco/load";
@@ -18,11 +17,9 @@ import {
   markDecorations,
   selected,
   setText,
-  sourceText,
   useEditorTheme,
   ViewLine,
   ViewRefused,
-  viewLanguage,
   viewModel,
   viewOptions,
 } from "./viewParts";
@@ -33,23 +30,27 @@ export default function CodeView({
   page,
   region,
   node,
+  focused,
 }: {
   readonly page: ExtensionPage;
   readonly region: string;
   readonly node: CodeViewNode;
+  /** The page's keys act on this view. */
+  readonly focused: boolean;
 }) {
   const theme = useEditorTheme();
   const host = useRef<HTMLDivElement | null>(null);
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor>();
   const [keys, setKeys] = useState<ViewKeys>();
-  const source = sourceText(node.source);
-  const shown =
-    "text" in source ? codeText(source.text, node.lines) : undefined;
+  useEffect(() => {
+    keys?.setKeys(focused);
+  }, [keys, focused]);
+  const shown = codeText(node.source.text, node.lines);
   const first = useRef(1);
-  first.current = shown?.first ?? 1;
+  first.current = shown.first;
   const marks = useRef(node.marks ?? []);
   marks.current = node.marks ?? [];
-  const ready = theme !== undefined && shown !== undefined;
+  const ready = theme !== undefined;
   const decorations = useRef<
     monaco.editor.IEditorDecorationsCollection | undefined
   >(undefined);
@@ -93,18 +94,13 @@ export default function CodeView({
   }, [ready, page, region]);
 
   // What the part drew: the text, the language, the numbers, the marks.
-  const text = shown?.text;
-  const firstLine = shown?.first ?? 1;
+  const { text, first: firstLine } = shown;
   useEffect(() => {
-    if (editor === undefined || text === undefined || theme === undefined)
-      return;
+    if (editor === undefined || theme === undefined) return;
     const model = editor.getModel();
     if (model === null) return;
     setText(model, text);
-    monaco.editor.setModelLanguage(
-      model,
-      viewLanguage(node.language, node.source),
-    );
+    monaco.editor.setModelLanguage(model, node.language ?? "plaintext");
     editor.updateOptions({
       ...fontOptions(theme),
       lineNumbers: (n) => String(n + firstLine - 1),
@@ -124,12 +120,6 @@ export default function CodeView({
     keys?.update(node);
   }, [editor, keys, node, text, firstLine, theme]);
 
-  if ("problem" in source) {
-    return (
-      // Nothing to show in the view: the view's own state, in its place.
-      <Failure summary={source.problem} />
-    );
-  }
   return (
     <>
       <ViewRefused region={region} keys={keys} />

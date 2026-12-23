@@ -1,6 +1,6 @@
 /**
  * DevHub's browser profile: one persistent partition, `persist:devhub-browser`,
- * configured once (`docs/browser.md`, "The session model").
+ * configured once (`docs/browser.md`, "The profile").
  *
  * One profile for every Agent's browser and every tab: the person signs in
  * once and every Agent is signed in. It lives under the DevHub profile's user
@@ -18,27 +18,42 @@
  * - **The user agent** is Chromium's own, without `Electron/…`.
  */
 
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { isWebAddress } from "../../model/outsideLinks.js";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { failureText } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
+import {
+	CAMERA_PERMISSION,
+	MICROPHONE_PERMISSION,
+} from "../../model/sitePermissions.js";
 import { electron } from "../electron.js";
 import { refuseFiles } from "./localFiles.js";
 
 // Downloading is a site's permission (`DOWNLOAD_PERMISSION`): asked of the
-// person in the pane (今回だけ許可 / このサイトを常に許可 / 許可しない)
+// person in the pane (`PageQuestions.askPermission`)
 // and, said for good, kept per site with the others (`browser.json`'s
 // `permissions`).
 
+/** What a download the person is still asked about is named, before a name of its own. */
+export const ASKED_PREFIX = ".devhub-asked-";
+
 export const BROWSER_PARTITION = "persist:devhub-browser";
 
+/** A page's `navigator.clipboard.write`: granted, but on a page a secret was filled into (`BrowserHost`). */
+export const COPY_PERMISSION = "clipboard-sanitized-write";
+
 /**
- * Granted without asking: they give a page nothing of the person's.
+ * Granted without asking, unless it is held back of the page as it is
+ * (`said`): they give a page nothing of the person's.
  * `storage-access` and `top-level-storage-access` (the Storage Access API, a
  * sign-in or SSO frame asking for its own cookies) only let an embedded site
  * use its own cookies in the person's own profile — sign-in flows need it,
  * and asking each time added nothing (`docs/browser.md`, "Permissions").
  */
 const GRANTED = new Set([
-	"clipboard-sanitized-write",
+	COPY_PERMISSION,
 	"persistent-storage",
 	"window-management",
 	"keyboardLock",
@@ -57,9 +72,28 @@ export function permissionWithoutAsking(
 }
 
 /**
+ * The permissions Chromium's `permission` asks for: `media` is the camera,
+ * the microphone or both, as its details say (both, where they do not).
+ */
+function permissionNames(
+	permission: string,
+	media: readonly (string | undefined)[],
+): readonly string[] {
+	if (permission !== "media") return [permission];
+	const camera = media.includes("video");
+	const microphone = media.includes("audio");
+	const both = camera === microphone;
+	return [
+		...(camera || both ? [CAMERA_PERMISSION] : []),
+		...(microphone || both ? [MICROPHONE_PERMISSION] : []),
+	];
+}
+
+/**
  * A profile's permissions: the fixed answers above, then what the person
- * said for good (`remembered`), then the person asked. The kept profile and
- * every incognito one are set up the same way.
+ * has said (`said`: for good, or of the page as it is), then the person
+ * asked for what they have not. The kept profile and every incognito one are
+ * set up the same way.
  *
  * `openExternal` is Chromium launching another app by itself, for a
  * navigation to its scheme that no guard of the tab's stopped. It is never
@@ -71,10 +105,14 @@ export function handlePermissions(
 	session: Electron.Session,
 	ask: (
 		contents: Electron.WebContents,
-		permission: string,
+		permissions: readonly string[],
 		origin: string,
 	) => Promise<boolean>,
-	remembered: (origin: string, permission: string) => boolean | undefined,
+	said: (
+		contents: Electron.WebContents | null,
+		permission: string,
+		origin: string,
+	) => boolean | undefined,
 	outside: (contents: Electron.WebContents, url: string) => void,
 ): void {
 	session.setPermissionRequestHandler(
@@ -90,17 +128,30 @@ export function handlePermissions(
 				return;
 			}
 			const fixed = permissionWithoutAsking(permission);
-			if (fixed !== undefined) return callback(fixed);
 			const origin = originOf(details.requestingUrl ?? contents.getURL());
-			const said = remembered(origin, permission);
-			if (said !== undefined) return callback(said);
-			ask(contents, permission, origin).then(callback, () => callback(false));
+			if (fixed !== undefined)
+				return callback(fixed && said(contents, permission, origin) !== false);
+			const names = permissionNames(
+				permission,
+				(details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [],
+			);
+			const answers = names.map((one) => said(contents, one, origin));
+			if (answers.includes(false)) return callback(false);
+			const open = names.filter((_, index) => answers[index] === undefined);
+			if (open.length === 0) return callback(true);
+			ask(contents, open, origin).then(callback, () => callback(false));
 		},
 	);
 	session.setPermissionCheckHandler(
-		(_contents, permission, requestingOrigin) =>
-			permissionWithoutAsking(permission) ??
-			remembered(originOf(requestingOrigin), permission) === true,
+		(contents, permission, requestingOrigin, details) => {
+			const origin = originOf(requestingOrigin);
+			const fixed = permissionWithoutAsking(permission);
+			if (fixed !== undefined)
+				return fixed && said(contents, permission, origin) !== false;
+			return permissionNames(permission, [details.mediaType]).every(
+				(one) => said(contents, one, origin) === true,
+			);
+		},
 	);
 }
 /** Refused without asking, with why in `docs/browser.md`. */
@@ -110,15 +161,21 @@ const REFUSED = new Set(["notifications", "fullscreen", "openExternal"]);
 export interface BrowserSessionHooks {
 	/**
 	 * Ask the person, in the pane of the tab that asked, whether `origin` may
-	 * use `permission`. Answers `true` to allow.
+	 * use `permissions`. Answers `true` to allow.
 	 */
 	askPermission(
 		contents: Electron.WebContents,
-		permission: string,
+		permissions: readonly string[],
 		origin: string,
 	): Promise<boolean>;
 	/** What the person said for this site before, if they said it for good. */
 	rememberedPermission(origin: string, permission: string): boolean | undefined;
+	/** What they said of the page `contents` shows, until it is left. */
+	heldPermission(
+		contents: Electron.WebContents,
+		permission: string,
+		origin: string,
+	): boolean | undefined;
 	/**
 	 * A page of `contents` goes to another app by a road Chromium would have
 	 * launched it on: asked of the person as every such link is
@@ -142,8 +199,7 @@ export function downloadSite(
 	for (const url of [pageUrl, fileUrl]) {
 		try {
 			const parsed = new URL(url);
-			if (parsed.protocol === "http:" || parsed.protocol === "https:")
-				return parsed.origin;
+			if (isWebAddress(parsed)) return parsed.origin;
 		} catch {
 			// Not a URL: the next one, or none.
 		}
@@ -203,8 +259,10 @@ export interface DownloadHooks {
  *
  * The path is set at once — Chromium shows its own dialog for a download
  * left without one — and a download waiting for the person's answer is
- * paused there: resumed on a yes, cancelled (its partial file gone with
- * it) on a no.
+ * paused, under a name of DevHub's own (`ASKED_PREFIX`): bytes that came
+ * already are not the file the page named until the person says yes. On a
+ * yes it goes on and takes its name when it ends; on a no it is cancelled,
+ * its file gone with it.
  */
 export function saveDownloads(
 	session: Electron.Session,
@@ -221,12 +279,11 @@ export function saveDownloads(
 				contents,
 				item,
 				item.getFilename() || "download",
-				`the download folder could not be made: ${failure instanceof Error ? failure.message : String(failure)}`,
+				`保存先のフォルダを用意できなかった: ${failureText(failure)}`,
 			);
 			return;
 		}
 		const path = uniquePath(folder, item.getFilename() || "download");
-		item.setSavePath(path);
 		const refusal = downloadRefusal(
 			downloadSite(contents.getURL(), item.getURL()),
 		);
@@ -237,9 +294,12 @@ export function saveDownloads(
 			allowed = Promise.reject(failure);
 		}
 		if (allowed === true) {
+			item.setSavePath(path);
 			hooks.started(contents, item, path);
 			return;
 		}
+		const asked = join(folder, `${ASKED_PREFIX}${randomUUID()}`);
+		item.setSavePath(asked);
 		if (allowed === false) {
 			item.cancel();
 			hooks.started(contents, item, path, refusal);
@@ -249,14 +309,28 @@ export function saveDownloads(
 		// It may end while the person is asked (bytes already there, the
 		// tab closed): what is done on the answer goes by how it ended.
 		let ended: string | undefined;
+		let said = false;
+		/** The file whole and allowed: it takes its name, never over a file. */
+		const named = (): string | undefined => {
+			try {
+				if (taken(path)) throw new Refusal("同じ名前のファイルができた");
+				renameSync(asked, path);
+				return undefined;
+			} catch (failure: unknown) {
+				return `${path} に保存できなかった (${asked} にある): ${failureText(failure)}`;
+			}
+		};
+		let unnamed: string | undefined;
 		item.once("done", (_done, state) => {
 			ended = state;
+			if (said && state === "completed") unnamed = named();
+			if (unnamed !== undefined) answered(unnamed);
 		});
 		const answered = hooks.started(contents, item, path, undefined, true);
 		const refuse = (why: string): void => {
 			if (ended === undefined) item.cancel();
 			// Saved before the answer came: a no leaves nothing behind.
-			else if (ended === "completed") rmSync(path, { force: true });
+			else if (ended === "completed") rmSync(asked, { force: true });
 			answered(why);
 		};
 		allowed.then(
@@ -265,13 +339,13 @@ export function saveDownloads(
 					refuse(refusal);
 					return;
 				}
-				answered();
+				said = true;
+				if (ended === "completed") answered(named());
+				else answered();
 				if (ended === undefined) item.resume();
 			},
 			(failure: unknown) => {
-				refuse(
-					`許可を聞けなかった: ${failure instanceof Error ? failure.message : String(failure)}`,
-				);
+				refuse(`許可を聞けなかった: ${failureText(failure)}`);
 			},
 		);
 	});
@@ -289,9 +363,13 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 	refuseFiles(session);
 	handlePermissions(
 		session,
+		(contents, permissions, origin) =>
+			hooks.askPermission(contents, permissions, origin),
 		(contents, permission, origin) =>
-			hooks.askPermission(contents, permission, origin),
-		(origin, permission) => hooks.rememberedPermission(origin, permission),
+			hooks.rememberedPermission(origin, permission) ??
+			(contents === null
+				? undefined
+				: hooks.heldPermission(contents, permission, origin)),
 		(contents, url) => {
 			hooks.outside(contents, url);
 		},
@@ -317,7 +395,12 @@ export function originOf(url: string): string {
 	}
 }
 
-/** A path in `directory` for `name` that is not a file yet: `name (2).ext`, … */
+/** Whether a name is taken: by a link that leads nowhere too, which a write would follow. */
+function taken(path: string): boolean {
+	return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+}
+
+/** A path in `directory` for `name` that nothing has yet: `name (2).ext`, … */
 export function uniquePath(directory: string, name: string): string {
 	const safe =
 		[...basename(name)].filter((char) => char.charCodeAt(0) >= 32).join("") ||
@@ -325,25 +408,8 @@ export function uniquePath(directory: string, name: string): string {
 	const extension = extname(safe);
 	const stem = safe.slice(0, safe.length - extension.length);
 	let candidate = join(directory, safe);
-	for (let index = 2; existsSync(candidate); index += 1) {
+	for (let index = 2; taken(candidate); index += 1) {
 		candidate = join(directory, `${stem} (${String(index)})${extension}`);
 	}
 	return candidate;
-}
-
-/**
- * Whether a URL is one a page may navigate to without asking. The web, a
- * blank page, and data/blob documents inside it. Another scheme is a link
- * out of the browser (`mailto:`, `zoommtg:`) and is the person's to follow;
- * `devhub:` is never followed from a page, since it names places in DevHub.
- */
-export function pageNavigable(url: string): "go" | "external" | "never" {
-	if (/^(https?|about|data|blob):/iu.test(url)) return "go";
-	if (
-		/^(devhub|file|chrome|chrome-extension|devtools|javascript|view-source|devhub-app):/iu.test(
-			url,
-		)
-	)
-		return "never";
-	return "external";
 }

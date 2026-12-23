@@ -3,7 +3,7 @@
  * from outside"): `devhub <file>`, the Review tab's エディタで開く, a
  * conversation's file link, the Orchestrator's escalations. Main never edits
  * the page's session; it hands the page an open and the page carries it out
- * with F8's `openPath`.
+ * with the session's `openPath`.
  *
  * - **Held until the page listens.** The open that shows a Workspace's
  *   エディタ tab for the first time is what creates its page, so it arrives
@@ -13,20 +13,21 @@
  * - **`--wait`.** An open with a wait marker is followed until the page says
  *   its file is closed — no window shows its buffer any more, or the buffer
  *   was unloaded or wiped (`:q`, `:wq`, `:x`, `ZZ`, `:bd`). Then the marker
- *   is removed on the Workspace's machine and the waiting `devhub` returns.
+ *   is removed on the machine that waits and the waiting `devhub` returns.
  *   A page that goes (its Workspace closed, its view ended) ends every wait
  *   it held: nothing waits on an editor that is not there.
  */
 
-import type { EditorOpenWire, EditorOpensWire } from "../../ipc/contract.js";
+import type { PaneWait } from "../pane/paneWaits.js";
+import type { EditorOpenWire, EditorOpensWire } from "../../ipc/editor.js";
 
 export class EditorOpens {
 	/** Opens not taken yet, by Workspace. */
 	private readonly pending = new Map<string, EditorOpenWire[]>();
 	/** The Workspaces whose page has taken its opens and hears new ones. */
 	private readonly listening = new Set<string>();
-	/** Each Workspace's waited files: path → the markers waiting on it. */
-	private readonly waits = new Map<string, Map<string, string[]>>();
+	/** Each Workspace's waited files: path → who waits on it. */
+	private readonly waits = new Map<string, Map<string, PaneWait[]>>();
 
 	/**
 	 * An open for `workspaceId`'s page. Answers whether it is to be sent now
@@ -35,11 +36,11 @@ export class EditorOpens {
 	open(
 		workspaceId: string,
 		open: EditorOpenWire,
-		waitMarkerPath: string | undefined,
+		wait: PaneWait | undefined,
 	): boolean {
-		if (waitMarkerPath !== undefined) {
+		if (wait !== undefined) {
 			const byPath = this.waits.get(workspaceId) ?? new Map();
-			byPath.set(open.path, [...(byPath.get(open.path) ?? []), waitMarkerPath]);
+			byPath.set(open.path, [...(byPath.get(open.path) ?? []), wait]);
 			this.waits.set(workspaceId, byPath);
 		}
 		if (this.listening.has(workspaceId)) return true;
@@ -64,8 +65,8 @@ export class EditorOpens {
 		};
 	}
 
-	/** The page says a waited file is closed: the markers to remove. */
-	closed(workspaceId: string, path: string): readonly string[] {
+	/** The page says a waited file is closed: who waited for it. */
+	closed(workspaceId: string, path: string): readonly PaneWait[] {
 		const byPath = this.waits.get(workspaceId);
 		const markers = byPath?.get(path) ?? [];
 		byPath?.delete(path);
@@ -83,7 +84,7 @@ export class EditorOpens {
 	}
 
 	/** The page went: it hears nothing more, and every marker it held is to be removed. */
-	pageGone(workspaceId: string): readonly string[] {
+	pageGone(workspaceId: string): readonly PaneWait[] {
 		this.listening.delete(workspaceId);
 		const markers = [...(this.waits.get(workspaceId)?.values() ?? [])].flat();
 		this.waits.delete(workspaceId);

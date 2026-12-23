@@ -11,9 +11,12 @@
  * replace. `<CR>` breaks the line without overwriting anything, and `<BS>`
  * right after it joins the line again. An IME commit (`<Commit>`, typed by
  * Monaco before the cursor) overwrites as many characters as it has, each
- * as if typed alone. `<Del>` is insert mode's entry (`insert/basic.ts`).
+ * as if typed alone. `<Tab>` overwrites one character with the tab insert
+ * mode would type. `<Del>` is insert mode's entry (`insert/basic.ts`).
  */
 
+import type { InsertContext, Pos } from "../context";
+import { tabAt } from "../options/indent";
 import { defineAction, defineInsertAction, defineState } from "../registry";
 import { graphemes, nextGrapheme, previousGrapheme } from "../text";
 
@@ -37,47 +40,65 @@ export const replaceMode = defineAction({
   english: "Replace Mode",
   keys: ["R"],
   repeatable: true,
+  inserts: true,
   run(ctx, count) {
     ctx.set(overwritten, []);
     ctx.startInsert({ replace: true, count });
   },
 });
 
+/** `textAt` over the character under each cursor. */
+function overwrite(
+  ctx: InsertContext,
+  textAt: (head: Pos, line: string) => string,
+): void {
+  const before = ctx.get(overwritten);
+  const next: (readonly Overwritten[])[] = [];
+  ctx.cursors.cursors.forEach((cursor, index) => {
+    const { lineNumber, column } = cursor.head;
+    const line = ctx.buffer.getLineContent(lineNumber);
+    const endColumn =
+      column - 1 < line.length ? nextGrapheme(line, column - 1) + 1 : column;
+    const typed = textAt(cursor.head, line);
+    const ref = ctx.edit(
+      {
+        startLineNumber: lineNumber,
+        startColumn: column,
+        endLineNumber: lineNumber,
+        endColumn,
+      },
+      typed,
+    );
+    ctx.placeCursor(index, (after) => {
+      const end = after.rangeOf(ref);
+      return {
+        lineNumber: end.endLineNumber,
+        column: end.endColumn,
+      };
+    });
+    next[index] = [
+      ...(before[index] ?? []),
+      { typed, original: line.slice(column - 1, endColumn - 1) },
+    ];
+  });
+  ctx.set(overwritten, next);
+}
+
 export const replaceChar = defineInsertAction({
   id: "replaceChar",
   keys: ["<Char>"],
   modes: ["replace"],
   run(ctx) {
-    const typed = ctx.chars[0];
-    const before = ctx.get(overwritten);
-    const next: (readonly Overwritten[])[] = [];
-    ctx.cursors.cursors.forEach((cursor, index) => {
-      const { lineNumber, column } = cursor.head;
-      const line = ctx.buffer.getLineContent(lineNumber);
-      const endColumn =
-        column - 1 < line.length ? nextGrapheme(line, column - 1) + 1 : column;
-      const ref = ctx.edit(
-        {
-          startLineNumber: lineNumber,
-          startColumn: column,
-          endLineNumber: lineNumber,
-          endColumn,
-        },
-        typed,
-      );
-      ctx.placeCursor(index, (after) => {
-        const end = after.rangeOf(ref);
-        return {
-          lineNumber: end.endLineNumber,
-          column: end.endColumn,
-        };
-      });
-      next[index] = [
-        ...(before[index] ?? []),
-        { typed, original: line.slice(column - 1, endColumn - 1) },
-      ];
-    });
-    ctx.set(overwritten, next);
+    overwrite(ctx, () => ctx.chars[0]);
+  },
+});
+
+export const replaceTab = defineInsertAction({
+  id: "replaceTab",
+  keys: ["<Tab>"],
+  modes: ["replace"],
+  run(ctx) {
+    overwrite(ctx, (head, line) => tabAt(ctx, line, head.column - 1));
   },
 });
 

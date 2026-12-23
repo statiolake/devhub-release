@@ -1,7 +1,6 @@
 /**
- * Ex commands on lines (`:help :d`, `:help :m` ...). F4's sample holds
- * `:{n}`; E2 adds `:d :y :m :t :co :j :> :< :pu :norm :sort :ret :le :ri
- * :ce` here (`:undo :redo :ma :k :@` and the lists are `info.ts`'s).
+ * Ex commands on lines (`:help :d`, `:help :m` ...): `:{n}`, `:d :y :m :t
+ * :co :j :> :< :pu :norm :sort :ret :le :ri :ce` (`:undo :redo :ma :k :@` and the lists are `info.ts`'s).
  *
  * A range typed is one span (or the spans `ex/dispatch.ts` makes of it);
  * without one each command has its default, `.` (every cursor's line) or
@@ -9,23 +8,35 @@
  * ex line is one undo step however many cursors there are.
  */
 
+import { keysOfText } from "../../keys";
+import {
+  fromEnds,
+  type LineSpan,
+  mergeSharing,
+  mergeTouching,
+} from "../../lineSpans";
+import { LineReader } from "../../../../model/lineHead";
+import { vimError } from "../../../../model/vimErrors";
+import { failureText } from "../../../../model/failure";
 import type { ExCommand, ExContext, Pos, Range } from "../../context";
-import { parseKeys } from "../../keys";
+import { onEachLine } from "../../eachLine";
+import { setIndent, shiftLines } from "../../indents";
 import { expandtab, shiftwidth, tabstop } from "../../options/indent";
-import { textwidth } from "../../options/o4";
+import { textwidth } from "../../options/textwidth";
 import { formatSettings } from "../../options/formatoptions";
-import { joinRules, joinStep } from "../../textFormat";
-import { ignorecase, smartcase } from "../../options/s1";
+import { indentOfCells, joinRules, joinStep } from "../../textFormat";
+import { ignorecase, smartcase } from "../../options/search";
 import { defineEx, type ExEntry } from "../../registry";
-import { lastSearch, patternMatchCase, regexError } from "../../search";
-import { vcolOf } from "../../text";
+import { patternOf, searchMatchCase } from "../../search";
+import { vcolOf, indentOf } from "../../text";
 import type { Key } from "../../types";
 import {
   exSpans,
+  primarySpan,
   parseExCommand,
   resolveCommand,
-  type Span,
 } from "../dispatch";
+import { editLines, firstNonBlankOf } from "../../targets";
 
 /** `:{n}`: a line that is only a range goes to its last line, keeping the column ('nostartofline'). */
 export const gotoLine = defineEx({
@@ -45,11 +56,8 @@ export const gotoLine = defineEx({
 
 // ---- helpers ---------------------------------------------------------------------
 
-const indentOf = (line: string) => /^[ \t]*/u.exec(line)?.[0] ?? "";
-const firstNonBlank = (text: string) => indentOf(text).length + 1;
-
 /** The lines `start`..`end` of the buffer. */
-function linesOf(ctx: ExContext, span: Span): string[] {
+function linesOf(ctx: ExContext, span: LineSpan): string[] {
   const out: string[] = [];
   for (let l = span.start; l <= span.end; l++) {
     out.push(ctx.buffer.getLineContent(l));
@@ -64,60 +72,11 @@ function writableRegister(
 ): { readonly name: string | undefined } | undefined {
   const name = command.register;
   if (name === undefined) return { name };
-  if (!ctx.registers.isValid(name) || /^[.:/%]$/u.test(name)) {
-    ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
+  if (!ctx.registers.isWritable(name)) {
+    ctx.error(vimError.registerName(name));
     return undefined;
   }
   return { name };
-}
-
-/** Spans that touch (`2,3` and `4,5`) are one stretch of lines to cut out. */
-function stretches(spans: readonly Span[]): Span[] {
-  const out: Span[] = [];
-  for (const span of spans) {
-    const last = out[out.length - 1];
-    if (last && span.start <= last.end + 1) {
-      out[out.length - 1] = {
-        start: last.start,
-        end: Math.max(last.end, span.end),
-      };
-    } else out.push(span);
-  }
-  return out;
-}
-
-/** The range that removes lines `start`..`end`, with the line break that goes with them. */
-function lineRange(ctx: ExContext, { start, end }: Span): Range {
-  const last = ctx.buffer.getLineCount();
-  if (end < last) {
-    return {
-      startLineNumber: start,
-      startColumn: 1,
-      endLineNumber: end + 1,
-      endColumn: 1,
-    };
-  }
-  if (start > 1) {
-    return {
-      startLineNumber: start - 1,
-      startColumn: ctx.buffer.getLineMaxColumn(start - 1),
-      endLineNumber: end,
-      endColumn: ctx.buffer.getLineMaxColumn(end),
-    };
-  }
-  return {
-    startLineNumber: 1,
-    startColumn: 1,
-    endLineNumber: end,
-    endColumn: ctx.buffer.getLineMaxColumn(end),
-  };
-}
-
-/** The index of the span the primary cursor is in, else the first. */
-function primarySpan(ctx: ExContext, spans: readonly Span[]): number {
-  const line = ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber;
-  const found = spans.findIndex((s) => line >= s.start && line <= s.end);
-  return Math.max(found, 0);
 }
 
 // ---- :d :y -----------------------------------------------------------------------
@@ -126,7 +85,7 @@ export const del = defineEx({
   name: "delete",
   title: "行を削除する",
   english: "Delete lines",
-  abbrev: "d",
+  abbreviation: "d",
   range: true,
   bar: true,
   args: "none",
@@ -140,8 +99,8 @@ export const del = defineEx({
       type: "line",
       values: spans.map((s) => linesOf(ctx, s)),
     });
-    const groups = stretches(spans);
-    for (const group of groups) ctx.edit(lineRange(ctx, group), "");
+    const groups = mergeTouching(spans);
+    for (const group of groups) editLines(ctx, group.start, group.end, []);
     // The cursor goes to the line that is now where the lines were, at its
     // first non-blank.
     let removed = 0;
@@ -152,10 +111,7 @@ export const del = defineEx({
         buffer: { getLineCount(): number; getLineContent(n: number): string };
       }) => {
         const at = Math.min(line, after.buffer.getLineCount());
-        return {
-          lineNumber: at,
-          column: firstNonBlank(after.buffer.getLineContent(at)),
-        };
+        return firstNonBlankOf(after.buffer, at);
       };
     });
     ctx.placeCursors(places, primarySpan(ctx, spans));
@@ -166,7 +122,7 @@ export const yank = defineEx({
   name: "yank",
   title: "行をレジスタにコピーする",
   english: "Yank lines into a register",
-  abbrev: "y",
+  abbreviation: "y",
   range: true,
   bar: true,
   args: "none",
@@ -199,7 +155,7 @@ function destinations(
   );
   const range = parsed.range;
   if (parsed.error !== undefined || !range || range.addresses.length !== 1) {
-    ctx.error("E14: 行の指定が正しくありません");
+    ctx.error(vimError.lineRange);
     return undefined;
   }
   const resolved = resolveCommand(ctx, { ...parsed, entry });
@@ -213,7 +169,7 @@ function destinations(
 function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   const address = command.args.trim();
   if (address === "") {
-    ctx.error("E14: 行の指定が正しくありません");
+    ctx.error(vimError.lineRange);
     return;
   }
   const spans = exSpans(ctx, command, ".");
@@ -224,14 +180,14 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   else if (dests.length === 1) to = spans.map(() => dests[0]);
   else if (spans.length === 1 && !move) to = spans.flatMap(() => dests);
   else {
-    ctx.error("E14: 行の指定が正しくありません");
+    ctx.error(vimError.lineRange);
     return;
   }
-  const pairs: { span: Span; dest: number }[] =
+  const pairs: { span: LineSpan; dest: number }[] =
     spans.length === 1 && to.length > 1
       ? to.map((dest) => ({ span: spans[0], dest }))
       : spans.map((span, i) => ({ span, dest: to[i] }));
-  const groups = stretches(spans);
+  const groups = mergeTouching(spans);
   if (move) {
     for (const { dest } of pairs) {
       if (groups.some((g) => dest >= g.start && dest < g.end)) {
@@ -245,28 +201,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   const inserted = pairs.map(({ span, dest }) => {
     const noop = move && (dest === span.start - 1 || dest === span.end);
     if (noop) return undefined;
-    const text = linesOf(ctx, span).join("\n");
-    if (dest < last) {
-      return ctx.edit(
-        {
-          startLineNumber: dest + 1,
-          startColumn: 1,
-          endLineNumber: dest + 1,
-          endColumn: 1,
-        },
-        `${text}\n`,
-      );
-    }
-    const end = ctx.buffer.getLineMaxColumn(last);
-    return ctx.edit(
-      {
-        startLineNumber: last,
-        startColumn: end,
-        endLineNumber: last,
-        endColumn: end,
-      },
-      `\n${text}`,
-    );
+    return editLines(ctx, dest + 1, dest, linesOf(ctx, span));
   });
   if (move) {
     // Only what was moved is cut out; a span moved next to itself stays.
@@ -274,7 +209,8 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
       .filter((_, i) => inserted[i] !== undefined)
       .map((p) => p.span)
       .sort((a, b) => a.start - b.start);
-    for (const group of stretches(moved)) ctx.edit(lineRange(ctx, group), "");
+    for (const group of mergeTouching(moved))
+      editLines(ctx, group.start, group.end, []);
   }
   const wantX = ctx.cursors.cursors[ctx.cursors.primary].wantX;
   const places = pairs.map(({ span, dest }, i) => {
@@ -306,7 +242,7 @@ const moveEntry: ExEntry = defineEx({
   name: "move",
   title: "行を指定した行の下に移動する",
   english: "Move lines below the given line",
-  abbrev: "m",
+  abbreviation: "m",
   range: true,
   zero: true,
   bar: true,
@@ -318,7 +254,7 @@ const copyEntry: ExEntry = defineEx({
   name: "copy",
   title: "行を指定した行の下に複製する",
   english: "Copy lines below the given line",
-  abbrev: "co",
+  abbreviation: "co",
   range: true,
   zero: true,
   bar: true,
@@ -347,7 +283,7 @@ export const join = defineEx({
   name: "join",
   title: "行を連結する",
   english: "Join lines",
-  abbrev: "j",
+  abbreviation: "j",
   range: true,
   bar: true,
   bang: true,
@@ -358,18 +294,12 @@ export const join = defineEx({
     const last = ctx.buffer.getLineCount();
     // A single line is joined with the next, as Vim's `:j` and `:3j`; the
     // last line has none.
-    const runs: Span[] = [];
-    for (const span of spans) {
-      const end = span.end === span.start ? span.end + 1 : span.end;
-      if (end > last) continue;
-      const before = runs[runs.length - 1];
-      if (before && span.start <= before.end) {
-        runs[runs.length - 1] = {
-          start: before.start,
-          end: Math.max(before.end, end),
-        };
-      } else runs.push({ start: span.start, end });
-    }
+    const runs = mergeSharing(
+      spans.flatMap(({ start, end }) => {
+        const to = end === start ? end + 1 : end;
+        return to > last ? [] : [{ start, end: to }];
+      }),
+    );
     if (runs.length === 0) {
       ctx.fail();
       return;
@@ -402,10 +332,7 @@ export const join = defineEx({
       runs.map((run) => {
         const line = run.start - removed;
         removed += run.end - run.start;
-        return (after) => ({
-          lineNumber: line,
-          column: firstNonBlank(after.buffer.getLineContent(line)),
-        });
+        return (after) => firstNonBlankOf(after.buffer, line);
       }),
       primarySpan(ctx, runs),
     );
@@ -414,38 +341,13 @@ export const join = defineEx({
 
 // ---- :> :< -----------------------------------------------------------------------
 
-/** The whitespace of `width` cells from column 0 (`editor.insert_spaces`, `editor.tab_width`). */
-function whitespace(ctx: ExContext, width: number): string {
-  if (width <= 0) return "";
-  if (ctx.option(expandtab)) return " ".repeat(width);
-  const size = ctx.option(tabstop);
-  return "\t".repeat(Math.floor(width / size)) + " ".repeat(width % size);
-}
-
-/** Set a line's indent to `width` cells; no edit when it is already that. */
-function setIndent(ctx: ExContext, line: number, width: number): void {
-  const text = ctx.buffer.getLineContent(line);
-  const indent = indentOf(text);
-  const next = whitespace(ctx, Math.max(0, width));
-  if (next === indent) return;
-  ctx.edit(
-    {
-      startLineNumber: line,
-      startColumn: 1,
-      endLineNumber: line,
-      endColumn: indent.length + 1,
-    },
-    next,
-  );
-}
-
 function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   // `:>>>` shifts three times; `:> 3` is a count of lines, taken here when
   // it follows the `>`s (it is only read by the parser right after the name).
   const match = /^([<>]*)\s*(\d+)?\s*$/u.exec(command.args);
   const mark = sign > 0 ? ">" : "<";
   if (!match || match[1].replaceAll(mark, "") !== "") {
-    ctx.error(`E488: 余分な文字があります: ${command.args.trim()}`);
+    ctx.error(vimError.trailing(command.args.trim()));
     return;
   }
   const times = 1 + match[1].length;
@@ -453,26 +355,19 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   if (match[2] !== undefined) {
     const n = Number(match[2]);
     if (n === 0) {
-      ctx.error("E939: 回数には正の数を指定してください");
+      ctx.error(vimError.count);
       return;
     }
-    const total = ctx.buffer.getLineCount();
-    spans = spans.map((s) => ({
-      start: s.end,
-      end: Math.min(s.end + n - 1, total),
-    }));
+    spans = fromEnds(spans, n, ctx.buffer.getLineCount());
   }
-  const size = ctx.option(tabstop);
   const delta = sign * ctx.option(shiftwidth) * times;
-  for (const span of spans) {
-    for (let l = span.start; l <= span.end; l++) {
-      const text = ctx.buffer.getLineContent(l);
-      // an empty line stays empty
-      if (text === "") continue;
-      const indent = indentOf(text);
-      setIndent(ctx, l, vcolOf(indent, indent.length, size) + delta);
-    }
-  }
+  shiftLines(
+    ctx,
+    spans.flatMap(({ start, end }) =>
+      Array.from({ length: end - start + 1 }, (_, i) => start + i),
+    ),
+    delta,
+  );
   // The cursor goes to the last line, keeping its column.
   const wantX = ctx.cursors.cursors[ctx.cursors.primary].wantX;
   ctx.placeCursors(
@@ -509,7 +404,7 @@ export const put = defineEx({
   name: "put",
   title: "レジスタの中身を行の下に貼り付ける",
   english: "Put a register's contents below the line",
-  abbrev: "pu",
+  abbreviation: "pu",
   range: true,
   zero: true,
   bang: true,
@@ -519,12 +414,12 @@ export const put = defineEx({
   run(ctx, command) {
     const name = command.register;
     if (name !== undefined && !ctx.registers.isValid(name)) {
-      ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
+      ctx.error(vimError.registerName(name));
       return;
     }
     const value = ctx.registers.get(name);
     if (!value) {
-      ctx.error(`E353: レジスタ ${name ?? '"'} には何もありません`);
+      ctx.error(vimError.nothingInRegister(name ?? '"'));
       return;
     }
     const spans = exSpans(ctx, command, ".");
@@ -532,46 +427,18 @@ export const put = defineEx({
     const last = ctx.buffer.getLineCount();
     const edits = spans.map((span, i) => {
       // below line `span.end` (`:0put` and `:put!` on line 1: above the first)
-      const lines = each[i].values[0];
-      const text = lines.join("\n");
       const above = command.bang && span.end >= 1;
       const before = above ? span.end : span.end + 1;
-      if (before <= last) {
-        return {
-          above: true,
-          edit: ctx.edit(
-            {
-              startLineNumber: before,
-              startColumn: 1,
-              endLineNumber: before,
-              endColumn: 1,
-            },
-            `${text}\n`,
-          ),
-        };
-      }
-      const end = ctx.buffer.getLineMaxColumn(last);
       return {
-        above: false,
-        edit: ctx.edit(
-          {
-            startLineNumber: last,
-            startColumn: end,
-            endLineNumber: last,
-            endColumn: end,
-          },
-          `\n${text}`,
-        ),
+        above: before <= last,
+        edit: editLines(ctx, before, before - 1, each[i].values[0]),
       };
     });
     ctx.placeCursors(
       edits.map(({ above, edit }) => (after) => {
         const range = after.rangeOf(edit);
         const line = above ? range.endLineNumber - 1 : range.endLineNumber;
-        return {
-          lineNumber: line,
-          column: firstNonBlank(after.buffer.getLineContent(line)),
-        };
+        return firstNonBlankOf(after.buffer, line);
       }),
       primarySpan(ctx, spans),
     );
@@ -580,52 +447,38 @@ export const put = defineEx({
 
 // ---- :normal ---------------------------------------------------------------------
 
-/** The keys of `:normal`'s argument: Vim notation, raw control characters as the keys they are. */
-function keysOfArgs(text: string): Key[] {
-  return parseKeys(
-    text
-      .replaceAll("\x1b", "<Esc>")
-      .replaceAll("\r", "<CR>")
-      .replaceAll("\n", "<CR>")
-      .replaceAll("\t", "<Tab>"),
-  );
-}
-
 export const normal = defineEx({
   name: "normal",
   title: "各行でノーマルモードのキーを実行する",
   english: "Run Normal mode keys on each line",
-  abbrev: "norm",
+  abbreviation: "norm",
   range: true,
   bang: true,
   args: "required",
   run(ctx, command) {
     let keys: Key[];
     try {
-      keys = keysOfArgs(command.args);
+      keys = keysOfText(command.args);
     } catch (e) {
-      ctx.error(e instanceof Error ? e.message : String(e));
+      ctx.error(failureText(e));
       return;
     }
     // A command not finished when the keys end is left, as if <Esc> was typed.
-    const run = () => ctx.feedKeys([...keys, "<Esc>"], { oneUndoStep: true });
+    // `!`: DevHub's own keys, without the person's bindings.
+    const run = () =>
+      ctx.feedKeys([...keys, "<Esc>"], {
+        oneUndoStep: true,
+        noremap: command.bang,
+      });
     if (!command.spans) {
       if (!run()) ctx.fail();
       return;
     }
-    // Each line of the range, numbered once, not followed through what the keys do.
     const lines: number[] = [];
     for (const span of command.spans) {
       for (let l = span.start; l <= span.end; l++) lines.push(l);
     }
-    for (const line of lines) {
-      if (line > ctx.buffer.getLineCount()) break;
-      ctx.placeCursors([{ lineNumber: line, column: 1 }], 0);
-      if (!run()) {
-        ctx.fail();
-        return;
-      }
-    }
+    onEachLine(ctx, lines, run);
   },
 });
 
@@ -667,27 +520,17 @@ function parseSortArgs(args: string): SortOptions | string {
     else if (c === "r") useMatch = true;
     else if (c === "n" || c === "f" || c === "x" || c === "o" || c === "b") {
       if (number !== undefined && number !== c) {
-        return "E474: 引数が正しくありません";
+        return vimError.argument();
       }
       number = c;
     } else if (!/[A-Za-z0-9"|]/u.test(c)) {
       // a pattern between two of `c`
-      let end = i + 1;
-      let text = "";
-      while (end < args.length && args[end] !== c) {
-        if (args[end] === "\\" && end + 1 < args.length) {
-          if (args[end + 1] !== c) text += "\\";
-          text += args[end + 1];
-          end += 2;
-          continue;
-        }
-        text += args[end];
-        end++;
-      }
-      if (end >= args.length) return "E474: 引数が正しくありません";
+      const r = new LineReader(args, i + 1);
+      const { text, closed } = r.delimited(c);
+      if (!closed) return vimError.argument();
       pattern = text;
-      i = end;
-    } else return `E474: 引数が正しくありません: ${args.slice(i)}`;
+      i = r.i - 1;
+    } else return vimError.argument(args.slice(i));
   }
   return { ignoreCase, unique, number, useMatch, pattern };
 }
@@ -706,7 +549,7 @@ export const sort = defineEx({
   name: "sort",
   title: "行を並べ替える",
   english: "Sort lines",
-  abbrev: "sor",
+  abbreviation: "sor",
   range: true,
   bang: true,
   args: "raw",
@@ -718,28 +561,17 @@ export const sort = defineEx({
     }
     let regex: RegExp | undefined;
     if (options.pattern !== undefined) {
-      let pattern = options.pattern;
-      if (pattern === "") {
-        const previous = ctx.get(lastSearch)?.pattern;
-        if (previous === undefined) {
-          ctx.error("E35: 以前の検索パターンがありません");
-          return;
-        }
-        pattern = previous;
-      }
-      const invalid = regexError(pattern);
-      if (invalid !== undefined) {
-        ctx.error(
-          `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
-        );
+      const wanted = patternOf(ctx, options.pattern);
+      if ("error" in wanted) {
+        ctx.error(wanted.error);
         return;
       }
-      const matchCase = patternMatchCase(
-        pattern,
+      const matchCase = searchMatchCase(
+        wanted,
         ctx.option(ignorecase),
         ctx.option(smartcase),
       );
-      regex = new RegExp(pattern, matchCase ? "u" : "iu");
+      regex = new RegExp(wanted.pattern, matchCase ? "u" : "iu");
     }
     const spans = exSpans(ctx, command, "%");
     let first: number | undefined;
@@ -801,19 +633,12 @@ export const sort = defineEx({
       let ordered = command.bang
         ? [...sorted, ...unmatched]
         : [...unmatched, ...sorted];
+      // `u`: of lines that are the same, one after another, the first.
       if (options.unique) {
-        ordered = ordered.filter(
-          (item, i) => i === 0 || fold(item.text) !== fold(ordered[i - 1].text),
+        const all = ordered;
+        ordered = all.filter(
+          (item, i) => i === 0 || fold(item.text) !== fold(all[i - 1].text),
         );
-      }
-      // `u` compares with the line before it that was kept
-      if (options.unique) {
-        const kept: SortLine[] = [];
-        for (const item of ordered) {
-          const before = kept[kept.length - 1];
-          if (!before || fold(item.text) !== fold(before.text)) kept.push(item);
-        }
-        ordered = kept;
       }
       first ??= span.start;
       const next = ordered.map((i) => i.text);
@@ -829,10 +654,7 @@ export const sort = defineEx({
       );
     }
     ctx.placeCursors(
-      spans.map((span) => (after) => ({
-        lineNumber: span.start,
-        column: firstNonBlank(after.buffer.getLineContent(span.start)),
-      })),
+      spans.map((span) => (after) => firstNonBlankOf(after.buffer, span.start)),
       primarySpan(ctx, spans),
     );
   },
@@ -844,7 +666,7 @@ export const retab = defineEx({
   name: "retab",
   title: "タブとスペースの並びを今のタブ設定で直す",
   english: "Redo tabs and spaces by the current tab settings",
-  abbrev: "ret",
+  abbreviation: "ret",
   range: true,
   bang: true,
   bar: true,
@@ -855,7 +677,7 @@ export const retab = defineEx({
     let next = size;
     if (arg !== "") {
       if (!/^\d+$/u.test(arg)) {
-        ctx.error(`E474: 引数が正しくありません: ${arg}`);
+        ctx.error(vimError.argument(arg));
         return;
       }
       next = Number(arg);
@@ -881,19 +703,9 @@ export const retab = defineEx({
           if (!wide) continue;
           const start = vcolOf(text, m.index, size);
           const cells = vcolOf(text, m.index + run.length, size) - start;
-          let spaces = cells;
-          let tabs = 0;
-          if (!noTabs) {
-            const first = next - (start % next);
-            if (spaces >= first) {
-              spaces -= first;
-              tabs++;
-            }
-            tabs += Math.floor(spaces / next);
-            spaces -= Math.floor(spaces / next) * next;
-          }
           out +=
-            text.slice(from, m.index) + "\t".repeat(tabs) + " ".repeat(spaces);
+            text.slice(from, m.index) +
+            indentOfCells(cells, next, noTabs, start);
           from = m.index + run.length;
         }
         out += text.slice(from);
@@ -932,7 +744,7 @@ function align(
 ): void {
   const arg = command.args.trim();
   if (arg !== "" && !/^\d+$/u.test(arg)) {
-    ctx.error(`E474: 引数が正しくありません: ${arg}`);
+    ctx.error(vimError.argument(arg));
     return;
   }
   const number = arg === "" ? undefined : Number(arg);
@@ -962,10 +774,9 @@ function align(
   // The cursors stay on their lines, at the first non-blank.
   const { cursors, primary } = ctx.cursors;
   ctx.placeCursors(
-    cursors.map((c) => (after) => ({
-      lineNumber: c.head.lineNumber,
-      column: firstNonBlank(after.buffer.getLineContent(c.head.lineNumber)),
-    })),
+    cursors.map(
+      (c) => (after) => firstNonBlankOf(after.buffer, c.head.lineNumber),
+    ),
     primary,
   );
 }
@@ -974,7 +785,7 @@ export const left = defineEx({
   name: "left",
   title: "行を左寄せにする",
   english: "Left-align lines",
-  abbrev: "le",
+  abbreviation: "le",
   range: true,
   bar: true,
   args: "raw",
@@ -985,7 +796,7 @@ export const right = defineEx({
   name: "right",
   title: "行を右寄せにする",
   english: "Right-align lines",
-  abbrev: "ri",
+  abbreviation: "ri",
   range: true,
   bar: true,
   args: "raw",
@@ -996,7 +807,7 @@ export const center = defineEx({
   name: "center",
   title: "行を中央寄せにする",
   english: "Center lines",
-  abbrev: "ce",
+  abbreviation: "ce",
   range: true,
   bar: true,
   args: "raw",

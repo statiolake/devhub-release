@@ -11,10 +11,10 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { ConversationActionsProvider } from "./ConversationContext";
 import { Markdown } from "./Markdown";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 import { closeTopLightbox, reportLightboxes } from "./lightboxLayer";
 import { ImageStrip } from "./EntryParts";
-import { readFileSync } from "node:fs";
+import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -61,7 +61,7 @@ describe("a drawing opened large", () => {
     const backdrop = document.querySelector(".conversation-lightbox")!;
     expect(backdrop).toContainElement(screen.getByRole("dialog"));
     expect(backdrop.parentElement).toBe(document.getElementById("floats"));
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     const rule = /\n\.conversation-lightbox\s*\{[^}]*\}/u.exec(css)![0];
     expect(rule).toMatch(/position:\s*fixed;/u);
     const tier = /:where\(#floats\) \.conversation-lightbox\s*\{[^}]*\}/u.exec(
@@ -175,7 +175,7 @@ describe("a picture opened from its thumbnail", () => {
   });
 
   it("holds the page behind it still: its overlay and stage contain their scroll", () => {
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     for (const selector of [
       ".conversation-lightbox",
       ".conversation-lightbox-stage",

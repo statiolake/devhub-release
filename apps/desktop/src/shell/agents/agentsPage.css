@@ -1,13 +1,7 @@
 /*
- * The Agents' own frame: the region's whole box.
- *
- * `styles/shell.css` describes an Agent's pane as one pane in a row: `flex: 1`
- * beside the workbench's hole, and `position: absolute; inset: 0` over it when
- * an Agent covers the area instead of sitting beside it. Neither is true here.
- * The region *is* the rectangle the owner decided — the whole content area, or
- * the trailing share of a split — so the pane simply fills it, and the two
- * presentations that used to be a class on this element are two rectangles in
- * `model/windowLayout.ts`.
+ * The Agents' own frame: the region's whole box. The region *is* the rectangle
+ * the owner decided (`model/windowLayout.ts`) — the whole content area, or the
+ * trailing share of a split — so the pane simply fills it.
  */
 
 .agents-page {

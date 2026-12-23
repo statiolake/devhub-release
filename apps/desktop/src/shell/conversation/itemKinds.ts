@@ -15,7 +15,7 @@
  *
  * `unknown` (DevHub is not signed in to GitHub) and a refusal (said, once
  * for its batch, through `reportFailure`) are asked about again only after
- * `ASK_AGAIN_MS`, when a link of that number is drawn again.
+ * `KIND_ASK_AGAIN_MS`, when a link of that number is drawn again.
  */
 
 import {
@@ -25,116 +25,64 @@ import {
   useEffect,
   useSyncExternalStore,
 } from "react";
-import type { ItemKindWire } from "../../ipc/contract";
-import type { IssueReference } from "../../model/github";
+import type { ItemKindWire } from "../../ipc/links";
+import { type IssueReference, issueName } from "../../model/github";
+import { AskedInBatches } from "./askedInBatches";
 
 /** How long a kind not known is left before it is asked about again. */
-export const ASK_AGAIN_MS = 60_000;
+export const KIND_ASK_AGAIN_MS = 60_000;
 
 /** At most this many references in one request. */
 const BATCH = 100;
 
-type Resolve = (
-  items: readonly IssueReference[],
-) => Promise<readonly ItemKindWire[]>;
-
 function keyOf(item: IssueReference): string {
-  return `${item.owner}/${item.repository}#${String(item.number)}`.toLowerCase();
+  return issueName(item).toLowerCase();
 }
 
 export class ItemKinds {
   /** A reference's key → what main said, and when (for `unknown`). */
-  readonly #known = new Map<
-    string,
-    { readonly kind: ItemKindWire; readonly at: number }
-  >();
-  readonly #queued = new Map<string, IssueReference>();
-  readonly #asking = new Set<string>();
-  readonly #listeners = new Map<string, Set<() => void>>();
-  #scheduled = false;
+  readonly #kinds: AskedInBatches<IssueReference, ItemKindWire>;
 
   constructor(
-    private readonly resolve: Resolve,
-    private readonly reportFailure: (error: unknown) => void,
+    resolve: (
+      items: readonly IssueReference[],
+    ) => Promise<readonly ItemKindWire[]>,
+    reportFailure: (error: unknown) => void,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.#kinds = new AskedInBatches<IssueReference, ItemKindWire>({
+      resolve,
+      batch: BATCH,
+      unanswered: "unknown",
+      what: "references the page",
+      reportFailure,
+      now,
+    });
+  }
 
   /** What `item` is, `undefined` until main has said. */
   kind(item: IssueReference): ItemKindWire | undefined {
-    return this.#known.get(keyOf(item))?.kind;
+    return this.#kinds.known(keyOf(item))?.answer;
   }
 
   /**
    * Ask about `item` in the next batch, unless it is known, being asked, or
-   * not known since less than `ASK_AGAIN_MS` ago.
+   * not known since less than `KIND_ASK_AGAIN_MS` ago.
    */
   want(item: IssueReference): void {
     const key = keyOf(item);
-    if (this.#asking.has(key)) return;
-    const known = this.#known.get(key);
+    const known = this.#kinds.known(key);
     if (
       known !== undefined &&
-      (known.kind !== "unknown" || this.now() - known.at < ASK_AGAIN_MS)
+      (known.answer !== "unknown" || this.now() - known.at < KIND_ASK_AGAIN_MS)
     )
       return;
-    this.#asking.add(key);
-    this.#queued.set(key, item);
-    if (this.#scheduled) return;
-    this.#scheduled = true;
-    queueMicrotask(() => this.#flush());
+    this.#kinds.ask(key, item);
   }
 
   /** `listener` is called when what `item` is may have changed. */
   subscribe(item: IssueReference, listener: () => void): () => void {
-    const key = keyOf(item);
-    let readers = this.#listeners.get(key);
-    if (readers === undefined) {
-      readers = new Set();
-      this.#listeners.set(key, readers);
-    }
-    readers.add(listener);
-    return () => {
-      readers.delete(listener);
-      if (readers.size === 0) this.#listeners.delete(key);
-    };
-  }
-
-  #flush(): void {
-    this.#scheduled = false;
-    const entries = [...this.#queued];
-    this.#queued.clear();
-    for (let at = 0; at < entries.length; at += BATCH)
-      void this.#answer(entries.slice(at, at + BATCH));
-  }
-
-  async #answer(
-    entries: readonly (readonly [string, IssueReference])[],
-  ): Promise<void> {
-    let kinds: readonly ItemKindWire[];
-    try {
-      kinds = await this.resolve(entries.map(([, item]) => item));
-      if (kinds.length !== entries.length)
-        throw new Error(
-          `main answered ${String(kinds.length)} of ${String(entries.length)} references the page asked about`,
-        );
-    } catch (error: unknown) {
-      kinds = entries.map(() => "unknown");
-      this.reportFailure(error);
-    }
-    const at = this.now();
-    entries.forEach(([key], index) => {
-      this.#asking.delete(key);
-      const kind = kinds[index] ?? "unknown";
-      const before = this.#known.get(key)?.kind;
-      this.#known.set(key, { kind, at });
-      if (before !== kind) this.#emit(key);
-    });
-  }
-
-  #emit(key: string): void {
-    const readers = this.#listeners.get(key);
-    if (readers === undefined) return;
-    for (const listener of [...readers]) listener();
+    return this.#kinds.subscribe(keyOf(item), listener);
   }
 }
 

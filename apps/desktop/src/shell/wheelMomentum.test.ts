@@ -6,7 +6,7 @@ import {
   landingLine,
   tailBias,
 } from "./wheelMomentum";
-import { macFlick } from "./wheelMomentum.fixtures";
+import { macFlick } from "./wheelMomentum.fixture";
 
 describe("the place ahead", () => {
   it("rounds the way the motion goes, never back", () => {

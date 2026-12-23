@@ -5,15 +5,17 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { NoticeJournal } from "../diagnostics/notices.js";
+import { handedOut } from "../secrets/handedOut.js";
 import {
 	NOTICE_HISTORY_LIMIT,
-	NOTICE_LEVELS,
 	NOTICE_STACK_LIMIT,
 	NoticeBoard,
+	type SaidStates,
 } from "./noticeBoard.js";
 import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
+import { Refusal } from "../../model/refusal.js";
 
-function board() {
+function board(said?: SaidStates) {
 	const lines: string[] = [];
 	const changed = vi.fn();
 	const copied: string[] = [];
@@ -23,6 +25,7 @@ function board() {
 		journal: new NoticeJournal({ write: (line) => lines.push(line) }),
 		copy: (text) => copied.push(text),
 		clock: () => now,
+		...(said === undefined ? {} : { said }),
 	});
 	return {
 		board: made,
@@ -35,6 +38,84 @@ function board() {
 		shown: () => made.toasts().map((toast) => toast.summary),
 	};
 }
+
+describe("the facts one source says whole (rule 11)", () => {
+	const fact = (key: string, more: object = {}) => ({
+		key,
+		summary: `${key} が失敗しました`,
+		detail: "理由",
+		...more,
+	});
+
+	it("stand while they are among them, each resolved once it is not", () => {
+		const { board: b, shown } = board();
+		b.standing("s", [fact("a"), fact("b")]);
+		b.standing("other", [fact("c")]);
+		b.standing("s", [fact("b")]);
+		expect(shown()).toEqual(["b が失敗しました", "c が失敗しました"]);
+		b.standing("s", []);
+		expect(shown()).toEqual(["c が失敗しました"]);
+		b.standing("s", [fact("b")]);
+		expect(shown()).toHaveLength(2);
+	});
+
+	it("are left as the person left them until their words move, whatever their buttons do", () => {
+		const { board: b, shown } = board();
+		b.standing("s", [fact("a")]);
+		b.hide(b.toasts()[0]!.id, "person");
+		b.standing("s", [fact("a")]);
+		expect(shown()).toEqual([]);
+		b.clear();
+		b.standing("s", [
+			fact("a", { actions: [{ label: "再試行", run: () => undefined }] }),
+		]);
+		expect(b.history()).toEqual([]);
+		b.standing("s", [fact("a", { detail: "別の理由" })]);
+		expect(shown()).toHaveLength(1);
+	});
+
+	it("take their buttons in place, and tell nobody of a set that is drawn as it was", () => {
+		const { board: b, changed } = board();
+		const first = vi.fn();
+		const last = vi.fn();
+		const press = (run: () => void) => [{ label: "再試行", run }];
+		b.standing("s", [fact("a", { actions: press(first) })]);
+		changed.mockClear();
+		b.standing("s", [fact("a", { actions: press(last) })]);
+		expect(changed).not.toHaveBeenCalled();
+		b.act(b.toasts()[0]!.id, 0);
+		expect(first).not.toHaveBeenCalled();
+		expect(last).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("a secret value in a notice", () => {
+	it("is masked on the screen, in the history, in the journal and in what 「詳細をコピー」 copies", () => {
+		const value = "value-of-the-notice-test";
+		handedOut.add(value);
+		const { board: b, lines, copied } = board();
+		const run = vi.fn();
+		const id = b.report({
+			key: `op:${value}`,
+			summary: `${value} を読めません`,
+			detail: `理由: ${value}`,
+			technical: `op read ${value}`,
+			actions: [{ label: "再試行", run }],
+		});
+		const toast = b.toasts()[0];
+		expect(JSON.stringify([toast, b.history()])).not.toContain(value);
+		const copy = (toast?.actions ?? []).findIndex((one) => one.copies === true);
+		b.act(id, copy);
+		expect(copied.join()).not.toContain(value);
+		expect(lines.join().replaceAll(`op:${value}`, "")).not.toContain(value);
+		b.conditions("vault", [{ key: "locked", summary: `${value} は施錠中` }]);
+		expect(JSON.stringify(b.toasts())).not.toContain(value);
+		b.conditions("vault", []);
+		// The key is no word of it: what raised it takes it down by it.
+		b.resolve(`op:${value}`);
+		expect(b.toasts()).toEqual([]);
+	});
+});
 
 describe("a failure that stands (a key)", () => {
 	it("is one toast while it stands, its words moving in place", () => {
@@ -72,7 +153,7 @@ describe("a failure that stands (a key)", () => {
 		b.hide(id, "timeout");
 		expect(b.toasts()).toEqual([]);
 		expect(b.history()[0]).toMatchObject({
-			actions: ["再試行"],
+			actions: [{ label: "再試行" }],
 			unread: true,
 		});
 		b.act(id, 0);
@@ -95,6 +176,17 @@ describe("a failure that stands (a key)", () => {
 		b.again("tailscale-sign-in-waiting:ssh:a");
 		expect(b.toasts().map((toast) => toast.id)).toEqual([id]);
 		b.again("nothing-standing");
+		// By its id, an event too: until it was acted on.
+		const event = b.report({
+			summary: "failed",
+			actions: [{ label: "再試行", run: () => undefined }],
+		});
+		b.hide(event, "timeout");
+		b.again(event);
+		expect(b.toasts().map((toast) => toast.id)).toContain(event);
+		b.act(event, 0);
+		b.again(event);
+		expect(b.toasts().map((toast) => toast.id)).not.toContain(event);
 		expect(shown()).toEqual(["sign in"]);
 	});
 });
@@ -111,12 +203,42 @@ describe("an event (no key)", () => {
 		expect(shown()).toEqual(["Opening failed.", "Opening failed."]);
 		b.hide(one, "timeout");
 		expect(shown()).toEqual(["Opening failed."]);
-		expect(b.history().map((entry) => entry.actions)).toEqual([[], ["再試行"]]);
+		expect(b.history().map((entry) => entry.actions)).toEqual([
+			[],
+			[{ label: "再試行" }],
+		]);
 		// Answered from the history: the same button, run once.
 		b.act(one, 0);
 		b.act(one, 0);
 		expect(retried).toHaveBeenCalledTimes(1);
 		expect(b.history().map((entry) => entry.actions)).toEqual([[], []]);
+	});
+
+	it("said again as it is on screen is that notice, not a second one", () => {
+		const { board: b, shown } = board();
+		const refused = { summary: "Locked.", detail: "Unlock it first." };
+		const id = b.report(refused);
+		expect(b.toasts()[0]).not.toHaveProperty("again");
+		expect(b.report({ ...refused })).toBe(id);
+		expect(b.report({ ...refused })).toBe(id);
+		expect(shown()).toEqual(["Locked."]);
+		expect(b.toasts()[0]?.again).toBe(2);
+		expect(b.history()).toHaveLength(1);
+		// Off the screen it is over: the next is a notice of its own.
+		b.hide(id, "timeout");
+		expect(b.report(refused)).not.toBe(id);
+		expect(shown()).toEqual(["Locked."]);
+	});
+
+	it("in the same words with another retry is another failure: neither button is lost", () => {
+		const { board: b, shown } = board();
+		const retry = (run: () => void) => ({
+			summary: "Opening failed.",
+			actions: [{ label: "再試行", run }],
+		});
+		b.report(retry(vi.fn()));
+		b.report(retry(vi.fn()));
+		expect(shown()).toEqual(["Opening failed.", "Opening failed."]);
 	});
 
 	it("closes once one of its buttons is pressed, and is not pressed twice", () => {
@@ -137,7 +259,7 @@ describe("an event (no key)", () => {
 		const retried = vi.fn();
 		const id = b.report({ summary: "Opening failed." });
 		b.offer(id, { label: "再試行", run: retried });
-		expect(b.toasts()[0]?.actions).toEqual(["再試行"]);
+		expect(b.toasts()[0]?.actions).toEqual([{ label: "再試行" }]);
 		b.act(id, 0);
 		expect(retried).toHaveBeenCalledTimes(1);
 		b.offer(id, { label: "再試行", run: retried });
@@ -178,8 +300,31 @@ describe("a button that fails", () => {
 			undefined,
 		]);
 		expect(b.toasts().map((toast) => toast.actions)).toEqual([
-			[COPY_DETAIL_LABEL],
-			[COPY_DETAIL_LABEL],
+			[{ label: COPY_DETAIL_LABEL, copies: true }],
+			[{ label: COPY_DETAIL_LABEL, copies: true }],
+		]);
+	});
+
+	it("says why an action was refused, in the refusal's words for the person", () => {
+		const { board: b } = board();
+		const id = b.report({
+			summary: "one",
+			actions: [
+				{
+					label: "取り消す",
+					run: () => {
+						throw new Refusal("w1 has moved on", "もう取り消せません。");
+					},
+				},
+			],
+		});
+		b.act(id, 0);
+		expect(b.toasts()).toMatchObject([
+			{
+				summary: "取り消すを実行できませんでした。",
+				detail: "もう取り消せません。",
+				actions: [],
+			},
 		]);
 	});
 });
@@ -212,7 +357,7 @@ describe("the notification history and the bell", () => {
 		expect(shown()).toEqual([]);
 		expect(b.history()[0]).toMatchObject({
 			summary: "failed",
-			actions: ["再試行"],
+			actions: [{ label: "再試行" }],
 		});
 		b.act(id, 0);
 		expect(retried).toHaveBeenCalledTimes(1);
@@ -319,8 +464,12 @@ describe("an info notice (an answer asked for, a result not on screen)", () => {
 		expect(shown()).toEqual(["a.txt は既にあります。", "全 80 行"]);
 	});
 
-	it("the levels are two", () => {
-		expect(NOTICE_LEVELS).toEqual(["error", "info"]);
+	it("is journaled without its detail, which may be the person's own words", () => {
+		const { board: b, lines } = board();
+		b.report({ summary: "削除しました。", level: "info", detail: "my words" });
+		expect(b.toasts()[0]?.detail).toBe("my words");
+		expect(lines.join("\n")).toContain("削除しました。");
+		expect(lines.join("\n")).not.toContain("my words");
 	});
 
 	it("in one line offers no copy of the program's words: they are journaled only", () => {
@@ -341,13 +490,17 @@ describe("how long a notice is on screen (the board's, never the raiser's)", () 
 			["info", false],
 		]);
 		b.clear();
-		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building…" },
+		]);
 		expect(b.toasts().at(-1)).toMatchObject({ level: "info", bound: true });
 	});
 
 	it("one bound to a condition is on screen exactly while it holds, and never in the history", () => {
 		const { board: b, shown } = board();
-		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building…" },
+		]);
 		expect(shown()).toEqual(["building…"]);
 		// Neither the clock nor the history puts it away.
 		const [toast] = b.toasts();
@@ -357,7 +510,9 @@ describe("how long a notice is on screen (the board's, never the raiser's)", () 
 		expect(b.history()).toEqual([]);
 		expect(b.unread()).toBe(0);
 		// Said again, it is the same notice, its words in place.
-		b.conditions("build", [{ key: "build", summary: "building 2…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building 2…" },
+		]);
 		expect(b.toasts().map((one) => [one.id, one.summary])).toEqual([
 			[toast?.id, "building 2…"],
 		]);
@@ -371,38 +526,52 @@ describe("how long a notice is on screen (the board's, never the raiser's)", () 
 
 	it("one put away by the person stays away while its condition holds, and is a new notice when it holds again", () => {
 		const { board: b, shown } = board();
-		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building…" },
+		]);
 		b.dismissNewest();
 		expect(shown()).toEqual([]);
-		b.conditions("build", [{ key: "build", summary: "building 2…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building 2…" },
+		]);
 		expect(shown()).toEqual([]);
 		b.conditions("build", []);
-		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building…" },
+		]);
 		expect(shown()).toEqual(["building…"]);
 		expect(b.history()).toEqual([]);
 	});
 
 	it("one whose subject is in view holds, undrawn, and is the same notice drawn again when it is not", () => {
 		const { board: b, shown } = board();
-		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
+		b.conditions("browser", [
+			{ key: "b", level: "info", summary: "operated", inView: true },
+		]);
 		expect(shown()).toEqual([]);
-		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		b.conditions("browser", [{ key: "b", level: "info", summary: "operated" }]);
 		const [toast] = b.toasts();
 		expect(shown()).toEqual(["operated"]);
-		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
+		b.conditions("browser", [
+			{ key: "b", level: "info", summary: "operated", inView: true },
+		]);
 		expect(shown()).toEqual([]);
-		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		b.conditions("browser", [{ key: "b", level: "info", summary: "operated" }]);
 		expect(b.toasts().map((one) => one.id)).toEqual([toast?.id]);
 		// Put away, it stays away across the view's comings and goings.
 		b.hide(toast?.id ?? -1, "person");
-		b.conditions("browser", [{ key: "b", summary: "operated", inView: true }]);
-		b.conditions("browser", [{ key: "b", summary: "operated" }]);
+		b.conditions("browser", [
+			{ key: "b", level: "info", summary: "operated", inView: true },
+		]);
+		b.conditions("browser", [{ key: "b", level: "info", summary: "operated" }]);
 		expect(shown()).toEqual([]);
 	});
 
 	it("never shows more than the stack's limit: the oldest goes to the history, unread", () => {
 		const { board: b, shown } = board();
-		b.conditions("build", [{ key: "build", summary: "building…" }]);
+		b.conditions("build", [
+			{ key: "build", level: "info", summary: "building…" },
+		]);
 		for (let n = 1; n <= NOTICE_STACK_LIMIT + 1; n += 1)
 			b.report({ summary: `failure ${String(n)}` });
 		// One bound to a condition is not what makes room: it holds.
@@ -423,7 +592,7 @@ describe("the history is the notice again: the same words, the same buttons", ()
 		const retried = vi.fn();
 		const id = b.report({
 			key: "settings",
-			summary: "設定を読み取れませんでした。",
+			summary: "設定を読み込めませんでした。",
 			detail: "ファイルを直すと、読み直します。",
 			actions: [
 				{ label: "設定を開く", run: opened },
@@ -444,7 +613,7 @@ describe("the history is the notice again: the same words, the same buttons", ()
 		// The fact no longer holds: its words stay, its buttons go.
 		b.resolve("settings");
 		expect(b.history()[0]).toMatchObject({
-			summary: "設定を読み取れませんでした。",
+			summary: "設定を読み込めませんでした。",
 			actions: [],
 		});
 	});
@@ -478,7 +647,10 @@ describe("the program's own words (technical)", () => {
 			summary: "ページを表示できませんでした。",
 			detail: "もう一度試してください。",
 			// The notice's own answer is the last button.
-			actions: [COPY_DETAIL_LABEL, "再試行"],
+			actions: [
+				{ label: COPY_DETAIL_LABEL, copies: true },
+				{ label: "再試行" },
+			],
 		});
 		expect(JSON.stringify(b.toasts())).not.toContain("TypeError");
 		expect(lines[0]).toContain("TypeError: x is undefined");
@@ -487,8 +659,129 @@ describe("the program's own words (technical)", () => {
 			"ページを表示できませんでした。\nもう一度試してください。\nTypeError: x is undefined",
 		]);
 		// Copying did not answer it: its own button is still there.
-		expect(b.toasts()[0]?.actions).toEqual([COPY_DETAIL_LABEL, "再試行"]);
+		expect(b.toasts()[0]?.actions).toEqual([
+			{ label: COPY_DETAIL_LABEL, copies: true },
+			{ label: "再試行" },
+		]);
 		b.act(id, 1);
 		expect(retried).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("a notice with an input", () => {
+	it("hands what was typed to the button pressed, and keeps it nowhere", () => {
+		const { board: b, lines } = board();
+		const taken: unknown[] = [];
+		b.conditions("ask", [
+			{
+				key: "ask:1",
+				summary: "build.example.com のパスワード",
+				input: { action: 1, label: "パスワード", remember: "覚える" },
+				actions: [
+					{ label: "やめる", run: (typed) => taken.push(["no", typed]) },
+					{ label: "送る", run: (typed) => taken.push(["yes", typed]) },
+				],
+			},
+		]);
+		const [toast] = b.toasts();
+		expect(toast?.input).toEqual({
+			action: 1,
+			label: "パスワード",
+			remember: "覚える",
+		});
+		// The other button takes nothing typed.
+		b.act(toast!.id, 0, { text: "typed-for-tests", remember: true });
+		b.act(toast!.id, 1, { text: "typed-for-tests", remember: true });
+		expect(taken).toEqual([
+			["no", undefined],
+			["yes", { text: "typed-for-tests", remember: true }],
+		]);
+		// Not in what is drawn, the history or the journal.
+		expect(JSON.stringify(b.toasts())).not.toContain("typed-for-tests");
+		expect(JSON.stringify(b.history())).not.toContain("typed-for-tests");
+		expect(lines.join("\n")).not.toContain("typed-for-tests");
+	});
+
+	it("hands nothing typed to a notice that has no input", () => {
+		const { board: b } = board();
+		const taken: unknown[] = [];
+		const id = b.report({
+			summary: "saved",
+			level: "info",
+			actions: [{ label: "開く", run: (typed) => taken.push(typed) }],
+		});
+		b.act(id, 0, { text: "typed-for-tests", remember: false });
+		expect(taken).toEqual([undefined]);
+	});
+});
+
+describe("a standing note (`once`)", () => {
+	const note = (state: string, summary = "読んでいません") => ({
+		key: "unread",
+		level: "info" as const,
+		summary,
+		once: state,
+	});
+
+	it("is on screen once for each state of its cause, and in the history all along", () => {
+		const { board: b, shown } = board();
+		const id = b.report(note("a"));
+		expect(shown()).toEqual(["読んでいません"]);
+		b.hide(id, "timeout");
+		b.report(note("a"));
+		expect(shown()).toEqual([]);
+		expect(b.history()).toHaveLength(1);
+		b.report(note("b", "もう 1 件"));
+		expect(shown()).toEqual(["もう 1 件"]);
+		expect(b.history()).toHaveLength(1);
+	});
+
+	it("said before a restart is in the history, read, and not on screen", () => {
+		const said = new Map<string, string>();
+		const states: SaidStates = {
+			holds: (key, state) => said.get(key) === state,
+			keep: (key, state) => void said.set(key, state),
+			drop: (key) => void said.delete(key),
+		};
+		board(states).board.report(note("a"));
+		const { board: after, shown } = board(states);
+		after.report(note("a"));
+		expect(shown()).toEqual([]);
+		expect(after.unread()).toBe(0);
+		expect(after.history()).toHaveLength(1);
+	});
+
+	it("is said again once its cause ended and came back, not once it was only taken down", () => {
+		const { board: b, shown } = board();
+		b.report(note("a"));
+		b.withdraw("unread");
+		expect(shown()).toEqual([]);
+		b.report(note("a"));
+		expect(shown()).toEqual([]);
+		b.resolve("unread");
+		b.report(note("a"));
+		expect(shown()).toEqual(["読んでいません"]);
+	});
+
+	it("is not said again after a failure under its key, when its state is the one it was", () => {
+		const { board: b, shown } = board();
+		b.report(note("a"));
+		const id = b.report({ key: "unread", summary: "壊れています" });
+		b.hide(id, "person");
+		b.report(note("a"));
+		expect(shown()).toEqual([]);
+		expect(b.history()[0]?.summary).toBe("読んでいません");
+	});
+
+	it("is put away by the button that leaves it, and stays in the history", () => {
+		const { board: b, shown } = board();
+		const id = b.report({
+			...note("a"),
+			actions: [{ label: "今はしない", run: () => undefined, leaves: true }],
+		});
+		b.act(id, 0);
+		expect(shown()).toEqual([]);
+		expect(b.history()).toHaveLength(1);
+		expect(b.holds("unread")).toBe(true);
 	});
 });

@@ -15,37 +15,39 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { contextBridge, ipcRenderer } = require("electron");
 
-const { channels, portMessage } = ipcRenderer.sendSync("side-test:channels");
+const { channels, port, portMessage } =
+  ipcRenderer.sendSync("side-test:channels");
 const none = () => () => undefined;
 
 /** The page host half of the window's bridge (`ShellBridge.pageHost`). */
 const side = {
-  getPageHost: () => ipcRenderer.invoke("side-test:side"),
   onPageHost: none,
-  getGroup: () => ipcRenderer.invoke("side-test:group"),
   onGroup: none,
   groupAct: () => Promise.resolve(),
   act: () => Promise.resolve(),
   onFocusAddress: none,
+  getKnownAddresses: () => Promise.resolve([]),
   askPage: () => Promise.resolve(-1),
   tellPage: (said) => ipcRenderer.invoke("side-test:said", said),
   startPageHostPages: () => {
     ipcRenderer.send(channels.startPageHostPages, 1);
   },
+  onExtensionHostState: none,
   writeClipboard: (text) => ipcRenderer.invoke("side-test:clipboard", text),
-  // As `preload/bridge.ts`'s `webFramesBridge` (XT14).
+  // The web frames' (`src/ipc/webFrames.ts`).
   frames: {
-    register: (token) => ipcRenderer.invoke(channels.frameRegister, token),
+    register: (token, theme) =>
+      ipcRenderer.invoke(channels.register, token, theme),
     unregister: (token) => {
-      ipcRenderer.send(channels.frameUnregister, token);
+      ipcRenderer.send(channels.unregister, token);
     },
     onRead: (listener) => {
       const handler = (_event, request) => listener(request);
-      ipcRenderer.on(channels.frameRead, handler);
-      return () => ipcRenderer.removeListener(channels.frameRead, handler);
+      ipcRenderer.on(channels.onRead, handler);
+      return () => ipcRenderer.removeListener(channels.onRead, handler);
     },
     answer: (answer) => {
-      ipcRenderer.send(channels.frameAnswer, answer);
+      ipcRenderer.send(channels.answer, answer);
     },
   },
 };
@@ -58,12 +60,9 @@ contextBridge.exposeInMainWorld("devhub", {
   // The Editor's theme the window's document wears (`ShellDocument`).
   onEditorTheme: (listener) => {
     const handler = (_event, theme) => listener(theme);
-    ipcRenderer.on(channels.editorThemeChanged, handler);
-    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
-      if (theme !== null) listener(theme);
-    });
-    return () =>
-      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
+    ipcRenderer.on(channels.onEditorTheme, handler);
+    ipcRenderer.send(channels.onEditorTheme);
+    return () => ipcRenderer.removeListener(channels.onEditorTheme, handler);
   },
   showContextMenu: () => Promise.resolve(undefined),
   // The page draws one right area, instance 1.
@@ -72,8 +71,8 @@ contextBridge.exposeInMainWorld("devhub", {
 
 // As `src/preload/shell.ts`: main posts the instance and the end as one
 // message, and the document is told both.
-ipcRenderer.on(channels.extensionHostPort, (event, [instance, end]) => {
-  const port = event.ports[0];
-  if (port === undefined) return;
-  window.postMessage({ type: portMessage, instance, end }, "*", [port]);
+ipcRenderer.on(port, (event, [instance, end]) => {
+  const [transferred] = event.ports;
+  if (transferred === undefined) return;
+  window.postMessage({ type: portMessage, instance, end }, "*", [transferred]);
 });

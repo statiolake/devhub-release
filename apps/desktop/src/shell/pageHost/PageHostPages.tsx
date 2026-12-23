@@ -4,7 +4,11 @@
  * drawn here, by the Editor's renderer (`editor/page/extensionPage`), on
  * the Workspace's own port to the UI host's broker (`startPageHostPages`): a
  * page is opened when its place is first drawn, and stays open while it
- * is placed; shown while its place is on screen.
+ * is placed; shown while its place is on screen. What it draws is drawn from
+ * the first time it is shown and stays in the document while it is open, off
+ * screen in its hidden region (`Region.tsx`: skipped, inert), as a terminal's
+ * does: a web frame keeps its document, and with it its scroll, its folds and
+ * its selection.
  *
  * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
  * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
@@ -13,7 +17,7 @@
  * line (`LINE_EDITOR`) keep their own.
  */
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import {
   EXTENSION_HOST_PORT_MESSAGE,
   RpcPeer,
@@ -35,6 +39,8 @@ import {
 } from "./pageHostBridge";
 import { useModel } from "../model/documentModel";
 import { documentCommands } from "../window/documentCommands";
+import { mayTakeFocus } from "../window/keyboard";
+import { watchKeys } from "../window/paneKeys";
 import { StatusPage } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import { Waiting } from "../components/shell/SurfaceState";
@@ -42,7 +48,7 @@ import { Waiting } from "../components/shell/SurfaceState";
 /** Each Workspace's surface, by its region instance: made on first use. */
 const surfaces = new Map<number, PageSurface>();
 
-/** The area's surface: made, and its port asked for, on first use. */
+/** A page host's surface: made, and its port asked for, on first use. */
 export function pageHostSurface({
   instance,
   bridge,
@@ -76,7 +82,7 @@ export function pageHostSurface({
     if (data.instance !== instance) return;
     const port = event.ports[0];
     if (port === undefined || data.end === undefined) {
-      throw new Error("side page: the UI host's end came without its port");
+      throw new Error("page host: the UI host's end came without its port");
     }
     // Crossed a newer end on the way: never used.
     if (data.end.generation <= newest) {
@@ -93,7 +99,14 @@ export function pageHostSurface({
       }),
     );
   });
-  bridge.startPageHostPages();
+  bridge.onExtensionHostState((state) => {
+    if (state.state === "down")
+      made.hostDown(state.message ?? "UI ホストが停止しています。");
+  });
+  made.askForPort = () => {
+    bridge.startPageHostPages();
+  };
+  made.askForPort();
   return made;
 }
 
@@ -129,8 +142,12 @@ export function ExtensionPageFrame({
       surface.close(id);
     };
   }, [surface, id, repository]);
-  if (!visible) return null;
-  return <PageHostPage id={id} title={title} />;
+  // Not before it is first shown: a page restored and not looked at yet
+  // loads no frame.
+  const [drawn, draw] = useState(visible);
+  if (visible && !drawn) draw(true);
+  if (!drawn) return null;
+  return <PageHostPage id={id} title={title} visible={visible} />;
 }
 
 /**
@@ -181,39 +198,65 @@ export function StatusPageCard({
   );
 }
 
-/** The page in front: drawn, shown, and given the keys. */
+/**
+ * The page drawn, and the home of its region's keys: it takes them as it
+ * comes on screen if they are its region's (`mayTakeFocus`) and nothing in it
+ * has them, and gives them on to its current region's web frame once that can
+ * take them (`Frame.tsx`).
+ */
 function PageHostPage({
   id,
   title,
+  visible,
 }: {
   readonly id: string;
   readonly title: string;
+  readonly visible: boolean;
 }) {
   const region = usePageHost();
   const surface = pageHostSurface(region);
   const page: ExtensionPage | undefined = surface.pages.get(id);
   const host = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (page === undefined) return;
+    if (page === undefined || !visible) return;
     page.setShown(true);
-    host.current?.focus();
-    // A web frame gives the keys back to the page it is in.
-    const leave = () => {
+    const own = host.current;
+    // The placement may have put the keys in its frame already
+    // (`regionShown`): they stay there.
+    if (
+      own !== null &&
+      !own.contains(document.activeElement) &&
+      mayTakeFocus(own)
+    )
+      own.focus();
+    const takeKeys = () => {
       host.current?.focus();
     };
-    const before = surface.onLeaveFrame;
-    surface.onLeaveFrame = leave;
+    page.takeKeys = takeKeys;
     return () => {
       page.setShown(false);
-      if (surface.onLeaveFrame === leave) surface.onLeaveFrame = before;
+      if (page.takeKeys === takeKeys) page.takeKeys = () => undefined;
     };
-  }, [page, surface]);
+  }, [page, visible]);
+  const [keys, setKeys] = useState(false);
+  useEffect(() => {
+    const own = host.current;
+    return own === null ? undefined : watchKeys(own, setKeys);
+  }, [page]);
   if (page === undefined) return null;
   return (
     <div
       ref={host}
       className="page-host-page"
+      data-focus-home=""
       tabIndex={0}
+      onPointerDown={(event) => {
+        // A button of the page takes no focus of its own (its press is the
+        // page's), so a press of it brings the keys to the page.
+        const own = event.currentTarget;
+        if (event.defaultPrevented && !own.contains(document.activeElement))
+          own.focus();
+      }}
       onKeyDownCapture={(event) => {
         // A page's field and a code view's `/` `?` line keep their keys.
         if (
@@ -229,7 +272,7 @@ function PageHostPage({
         page.key(read.key);
       }}
     >
-      <ExtensionPageView page={page} title={title} keys />
+      <ExtensionPageView page={page} title={title} keys={keys} />
     </div>
   );
 }

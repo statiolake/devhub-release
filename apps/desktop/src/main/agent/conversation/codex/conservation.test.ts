@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
-	applyEvent,
 	type Transcript,
-	TranscriptInvariantError,
 } from "../../../../model/conversation.js";
 import {
-	RESTART_MARK,
+	applyEvent,
+	TranscriptInvariantError,
+} from "../../../../model/transcriptFold.js";
+import { RESTART_MARK } from "../journalMarks.js";
+import {
 	type AdapterStep,
 	type ConversationCommand,
 } from "../protocolAdapter.js";
@@ -16,8 +18,7 @@ import {
 	conservationProblems,
 	sendAccount,
 	seeded,
-	foldOf,
-	BareFold,
+	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
@@ -67,7 +68,7 @@ const turn = (id: string, status: string) => ({
  */
 class Walk {
 	readonly adapter = new CodexAdapter(OPTIONS);
-	readonly bare = new BareFold();
+	readonly page = new PageFold();
 	transcript: Transcript = EMPTY_TRANSCRIPT;
 	readonly lines: Line[] = [];
 	readonly written = new WrittenSends();
@@ -84,7 +85,7 @@ class Walk {
 	}
 
 	#fold(step: AdapterStep): void {
-		this.bare.take(step);
+		this.page.take(step);
 		for (const event of step.events)
 			this.transcript = applyEvent(this.transcript, event);
 		this.written.see(this.transcript);
@@ -208,8 +209,8 @@ class Walk {
 		return [
 			...conservationProblems(this.transcript, this.written.ids),
 			...this.written.reused.map((id) => `${id} was written again`),
-			...ledgerProblems(foldOf(this.adapter)),
-			...this.bare.problems(foldOf(this.adapter)),
+			...ledgerProblems(this.adapter.fold),
+			...this.page.problems(this.adapter.fold),
 		];
 	}
 }
@@ -274,11 +275,11 @@ describe("the messages written to Codex", () => {
 		send("four");
 		walk.restart();
 		expect(walk.transcript.dropped).toEqual([
-			{ send: "devhub-person-0", reason: "start_refused" },
-			{ send: "devhub-person-2", reason: "steer_refused" },
+			{ send: "devhub-person-0", reason: "refused" },
+			{ send: "devhub-person-2", reason: "refused" },
 			// Taken into the turn, never handed back nor answered by its end.
-			{ send: "devhub-person-1", reason: "restart" },
-			{ send: "devhub-person-3", reason: "restart" },
+			{ send: "devhub-person-1", reason: "cli_gone" },
+			{ send: "devhub-person-3", reason: "cli_gone" },
 		]);
 		expect(walk.problems()).toEqual([]);
 	});
@@ -397,7 +398,7 @@ describe("whether Codex has a turn open", () => {
 		expect(walk.transcript.turnOpen).toBe(true);
 		walk.restart();
 		expect(walk.transcript.turnOpen).toBe(false);
-		expect(walk.transcript.dropped.at(-1)?.reason).toBe("restart");
+		expect(walk.transcript.dropped.at(-1)?.reason).toBe("cli_gone");
 		expect(walk.problems()).toEqual([]);
 		const replayed = new CodexAdapter(OPTIONS);
 		let again: Transcript = EMPTY_TRANSCRIPT;
@@ -413,13 +414,11 @@ describe("whether Codex has a turn open", () => {
 describe("a line that breaks the transcript's invariants", () => {
 	it("is skipped, logged and said once, and the conversation goes on", () => {
 		const walk = new Walk();
-		const fold = (
-			walk.adapter as unknown as { fold: { apply: (e: unknown) => void } }
-		).fold;
+		const fold = walk.adapter.fold;
 		const apply = fold.apply.bind(fold);
 		let breakNext = true;
-		fold.apply = (event: unknown) => {
-			if (breakNext && (event as { type: string }).type === "turn-open") {
+		fold.apply = (event) => {
+			if (breakNext && event.type === "turn-open") {
 				breakNext = false;
 				throw new TranscriptInvariantError("a test's broken fold");
 			}
@@ -436,7 +435,7 @@ describe("a line that breaks the transcript's invariants", () => {
 		}
 		expect(logged).toEqual([
 			expect.stringMatching(
-				/a "turn\/started" line does not fold into the transcript, skipped; the conversation goes on: a test's broken fold/u,
+				/a "turn\/started" line DevHub could not follow \(a test's broken fold\); DevHub skipped it$/u,
 			),
 		]);
 		expect(

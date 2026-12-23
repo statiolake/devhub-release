@@ -7,21 +7,27 @@
  * Each request is `sh -c <command>` through the target's `exec`, in the
  * Workspace's folder as that target names it (`paths.toToolchain`; the
  * identity without a container), with the request's text as stdin. The
- * machine absolute paths `%` put in the command (`ShellRequestWire.paths`)
- * are renamed the same way, a path the container does not see being an
- * error rather than the machine's spelling. The command runs in the
+ * names `%` stands for (`ShellRequest.paths`) are arguments, each in
+ * the variable the command has in its place (`model/shellPaths.ts`), so a
+ * file's name is never read as shell text; the machine's absolute ones are
+ * renamed the same way, a path the container does not see being an error
+ * rather than the machine's spelling. The command runs in the
  * target's own environment (its login environment: `PATH` and the rest),
  * which its `exec` gives a request that names none. The user's command
  * is one argv word, never joined into a shell string by DevHub: the one
  * shell is the explicit `sh -c`, whose script only redirects stderr onto
  * stdout (so the output is in the order the command wrote it, as Vim's
- * 'shellredir') and evaluates the word. Nothing secret goes in argv.
+ * 'shellredir'), sets those variables and evaluates the word. Nothing
+ * secret goes in argv.
  *
  * A request is cancelled by its `CancellationToken` (CTRL-C, or the page
  * going away). Output past `OUTPUT_LIMIT` is an error, not a cut.
  */
 
-import type { ShellOutcomeWire, ShellRequestWire } from "../../ipc/contract.js";
+import { machineScript } from "../runtime/machineScript.js";
+import { failureText } from "../../model/failure.js";
+import type { ShellOutcome, ShellRequest } from "../../model/shellRequest.js";
+import { shellPathVariable } from "../../model/shellPaths.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -31,9 +37,22 @@ export const OUTPUT_LIMIT = 16 * 1024 * 1024;
 /** How long a command may run: a filter or `make` is not a probe. */
 const BUDGET_MS = 60 * 60 * 1000;
 
-/** `sh -c` of a script that evaluates its first argument with stderr on stdout. */
-export function shellArgv(command: string): readonly string[] {
-	return ["/bin/sh", "-c", 'exec 2>&1; eval "$1"', "devhub-shell", command];
+/**
+ * `sh -c` of a script that evaluates its first argument with stderr on
+ * stdout, each of `paths` in the variable the command names it by.
+ */
+export function shellArgv(
+	command: string,
+	paths: readonly string[] = [],
+): readonly string[] {
+	const script = [
+		"exec 2>&1",
+		...paths.map(
+			(_, index) => `${shellPathVariable(index)}=\${${String(index + 2)}}`,
+		),
+		'eval "$1"',
+	].join("; ");
+	return machineScript(script, [command, ...paths], "devhub-shell");
 }
 
 /** Where a Workspace's commands run: its machine, and its toolchain (the machine, or its container). */
@@ -43,32 +62,26 @@ export interface ShellTargets {
 	toolchain(): Promise<ToolchainRuntime>;
 }
 
-/** `request.command` with the machine's paths `%` put in it named as `target` names them. */
-function commandIn(
+/** The names `%` stands for in `request`'s command, the machine's absolute ones as `target` names them. */
+function pathsIn(
 	target: ToolchainRuntime,
-	request: ShellRequestWire,
-): string {
-	if (target.paths.mounts === undefined || request.paths === undefined)
-		return request.command;
-	let command = request.command;
-	for (const { start, end } of [...request.paths].sort(
-		(a, b) => b.start - a.start,
-	)) {
-		const machinePath = request.command.slice(start, end);
-		const mapped = target.paths.toToolchain(machinePath);
+	request: ShellRequest,
+): readonly string[] {
+	return (request.paths ?? []).map((path) => {
+		if (!path.startsWith("/")) return path;
+		const mapped = target.paths.toToolchain(path);
 		if (mapped === undefined)
-			throw new Error(`${machinePath} is not in the container`);
-		command = command.slice(0, start) + mapped + command.slice(end);
-	}
-	return command;
+			throw new Error(`${path} is not in the container`);
+		return mapped;
+	});
 }
 
 export async function runShellRequests(
 	targets: ShellTargets,
 	root: string,
-	requests: readonly ShellRequestWire[],
+	requests: readonly ShellRequest[],
 	cancel: CancellationToken,
-): Promise<ShellOutcomeWire> {
+): Promise<ShellOutcome> {
 	try {
 		const toolchain = requests.some((request) => request.machine !== true)
 			? await targets.toolchain()
@@ -82,9 +95,7 @@ export async function runShellRequests(
 				if (cwd === undefined)
 					throw new Error(`the folder ${root} is not in the container`);
 				const done = await target.exec({
-					argv: shellArgv(
-						onMachine ? request.command : commandIn(target, request),
-					),
+					argv: shellArgv(request.command, pathsIn(target, request)),
 					cwd,
 					...(request.stdin === undefined
 						? {}
@@ -114,7 +125,7 @@ export async function runShellRequests(
 	} catch (error) {
 		if (cancel.isCancelled) return { error: "Interrupted" };
 		return {
-			error: `E: ${error instanceof Error ? error.message : String(error)}`,
+			error: `E: ${failureText(error)}`,
 		};
 	}
 }
@@ -128,8 +139,8 @@ export class ShellJobs {
 		id: number,
 		targets: ShellTargets,
 		root: string,
-		requests: readonly ShellRequestWire[],
-	): Promise<ShellOutcomeWire> {
+		requests: readonly ShellRequest[],
+	): Promise<ShellOutcome> {
 		const key = `${page}:${id}`;
 		const token = new CancellationToken();
 		this.jobs.set(key, token);

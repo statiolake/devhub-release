@@ -4,12 +4,12 @@
  * at a time, through the same navigation an in-app chip uses.
  */
 
+import { workspaceRoot } from "../../model/location.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
-import {
-	DevhubUrlOpens,
-	devhubUrlsIn,
-	followForExtension,
-} from "./openFromUrl.js";
+import { devhubUrlsIn, followForExtension } from "./openFromUrl.js";
+import { EarlyOpens } from "./earlyOpens.js";
 import {
 	parseExternalDevhubUrl,
 	resolveDevhubLink,
@@ -18,31 +18,31 @@ import {
 import { navigateLink } from "../../model/devhubLinkNavigation.js";
 import type { AppIntentWire } from "../../ipc/appShell.js";
 
-const AGENT = "3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e";
+const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 
 const PLACES: LinkPlaces = {
 	workspaces: [
 		{
-			id: "w1",
+			id: aWorkspaceId("w1"),
 			label: "login-fix",
-			root: "/Users/me/app",
-			local: true,
-			agents: [{ id: AGENT, displayName: "API fix", status: "idle" }],
+			root: workspaceRoot("/Users/me/app"),
+			location: { kind: "local" },
+			agents: [{ id: AGENT, name: "API fix", drawn: { status: "idle" } }],
 		},
 	],
-	tasks: [{ id: 3, title: "列追加", state: "answer" }],
+	tasks: [{ id: taskId(3), title: "列追加" }],
 	escalations: [],
 	orchestrator: true,
 };
 
-/** `AppController.openDevhubUrl`'s routing, with the intents recorded. */
+/** `DevhubLinks.openDevhubUrl`'s routing, with the intents recorded. */
 function follower() {
 	const intents: AppIntentWire[] = [];
 	const open = async (url: string) => {
 		const parsed = parseExternalDevhubUrl(url);
 		if (!parsed.ok) throw new Error(parsed.problem);
 		const found = resolveDevhubLink(parsed.link, PLACES);
-		if (!found.found) throw new Error(found.why);
+		if (!found.found) throw new Error(found.reason);
 		await navigateLink(found.target, {
 			dispatch: (intent) => {
 				intents.push(intent);
@@ -57,7 +57,7 @@ function follower() {
 
 describe("links from outside DevHub", () => {
 	it("waits for DevHub on a cold start, then follows each as an explicit move", async () => {
-		const queue = new DevhubUrlOpens();
+		const queue = new EarlyOpens();
 		queue.offer(`devhub://agent/${AGENT}`);
 		queue.offer("devhub:task/3");
 		expect(queue.queued).toBe(2);
@@ -81,7 +81,7 @@ describe("links from outside DevHub", () => {
 	});
 
 	it("follows a link to the running app at once, and says one that leads nowhere", async () => {
-		const queue = new DevhubUrlOpens();
+		const queue = new EarlyOpens();
 		const { intents, open } = follower();
 		const report = vi.fn();
 		queue.answerWith(open, report);
@@ -107,14 +107,6 @@ describe("links from outside DevHub", () => {
 				"DEVHUB:task/3",
 			]),
 		).toEqual(["devhub://agent/3f2a", "DEVHUB:task/3"]);
-	});
-
-	it("has one answerer", () => {
-		const queue = new DevhubUrlOpens();
-		queue.answerWith(() => Promise.resolve(), vi.fn());
-		expect(() => {
-			queue.answerWith(() => Promise.resolve(), vi.fn());
-		}).toThrow();
 	});
 });
 

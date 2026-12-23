@@ -13,7 +13,8 @@
  * Pure.
  */
 
-import type { LayoutNode } from "./layoutTree.js";
+import type { PageId } from "./pageId.js";
+import type { LayoutNode } from "./layoutShape.js";
 
 /**
  * The tree of `layout`, each pane named by `idOf(paneNumber)`; undefined
@@ -21,7 +22,7 @@ import type { LayoutNode } from "./layoutTree.js";
  */
 export function readTmuxLayout(
   layout: string,
-  idOf: (pane: number) => string | undefined,
+  idOf: (pane: number) => PageId | undefined,
 ): LayoutNode | undefined {
   const body = /^[0-9a-f]{4},(.+)$/u.exec(layout)?.[1];
   if (body === undefined) return undefined;

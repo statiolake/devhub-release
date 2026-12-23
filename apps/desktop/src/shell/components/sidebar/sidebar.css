@@ -1,0 +1,174 @@
+/* The Sidebar's column: its frame, its sections, its tree, and a row leaving
+   it. */
+
+.sidebar {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
+  flex-direction: column;
+  background: transparent;
+}
+
+/* The Sidebar is the only pane that reveals the window's
+   material; the Surface paints itself opaquely over it. When there is no
+   material to reveal — Reduce Transparency, or a window that could not take
+   one — the same chrome has to be painted by CSS instead. */
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar {
+    background: var(--chrome);
+  }
+}
+
+:root[data-window-material="none"] .sidebar {
+  background: var(--chrome);
+}
+
+.sidebar-scroll-region {
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  flex: 1;
+  /* No trailing padding: the bar's kept room is the trailing inset
+     (`tokens.css`, the scrollbar). */
+  padding: var(--sidebar-scroll-inset) 0 var(--space-4)
+    var(--sidebar-scroll-inset);
+}
+
+/* A section's heading: a row tall, `--space-3` above it, the section's
+   actions on the heading's row, at its end; never in the air between
+   rows (`docs/design-language.md`, "Sidebar"). An `h2`, so a screen reader
+   finds two groups and not one flat list of rows. */
+.sidebar-section-heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-height);
+  margin-top: var(--space-3);
+  padding-inline: var(--space-2) 2px;
+}
+
+.sidebar-section-heading h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-section-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--row-gap);
+}
+
+.workspace-tree,
+.agent-tree {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+/* ------------------------------------------------------- closing a row */
+
+/*
+ * A workspace on its way out: greyed, inert, and visibly working.
+ *
+ * The grey is the same 0.55 an Agent being closed wears, because they are the same
+ * statement — this row is busy ending and there is nothing to do to it. The
+ * inertness is real and not a look: `closing` is a state the model refuses
+ * operations in, and `pointer-events: none` is only what keeps a pointer from
+ * asking a question that is going to be answered "no". Focus is taken away
+ * for the same reason, in `WorkspaceRow.tsx`, where the row stops being a tab
+ * stop; a row nobody can click but everybody can Tab into is half-disabled.
+ */
+.sidebar-tree-item.is-closing {
+  opacity: var(--dim);
+  animation: row-closing-breathe
+    calc(10 * var(--motion-base) * var(--motion-travel)) var(--ease-standard)
+    infinite;
+  pointer-events: none;
+}
+
+/*
+ * The pulse rides on the grey rather than on the colour: a row that changed
+ * hue while it closed would be a fifth status to learn, and the only thing
+ * this has to say is "still going". It breathes between two dimnesses, which
+ * at this amplitude reads as activity at the edge of vision and never pulls
+ * the eye off whatever the person is actually doing.
+ */
+@keyframes row-closing-breathe {
+  0%,
+  100% {
+    opacity: var(--dim);
+  }
+  50% {
+    opacity: calc(var(--dim) / 2);
+  }
+}
+
+/*
+ * The row's exit.
+ *
+ * A workspace that finished closing is gone from the projection, so without
+ * this the row would vanish between two frames and the list would jump. The
+ * ghost is rendered for exactly as long as this animation runs
+ * (`closingExit.ts` reads the same token) and holds no
+ * state of its own: it is the row's last frame, fading and collapsing out of
+ * the way so the rows below arrive where the eye can follow them.
+ */
+.sidebar-tree-item.is-exiting {
+  overflow: hidden;
+  animation: row-exit var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+/* The start height is stated rather than measured: `max-height` cannot
+   animate out of `none`, and a row — one line or two — is never near 6rem, so
+   the value clamps nothing and the collapse still ends at zero. Under Reduce
+   Motion it keeps its height while it fades, and the rows below are in its
+   place once it has gone. */
+@keyframes row-exit {
+  0% {
+    max-height: 6rem;
+    opacity: 0.55;
+  }
+  100% {
+    max-height: calc((1 - var(--motion-travel)) * 6rem);
+    opacity: 0;
+  }
+}
+
+.sidebar-row[data-close="running"] {
+  opacity: var(--dim);
+}
+
+/* Nothing open: one quiet sentence on the rows' label column (the empty
+   state's type, `--tertiary` at `--text-small`), broken where its words
+   break rather than leaving one character on a line of its own. */
+.sidebar-empty {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2)
+    var(--sidebar-text-inset);
+  color: var(--tertiary);
+  font-size: var(--text-small);
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+/* The gap between the Sidebar and the panes (the inset): the resize handle
+   (`.mac-sash`, which draws it), hung past the Sidebar's trailing edge. */
+.sidebar-resize-handle {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 0;
+  left: 100%;
+  width: var(--inset);
+  height: 100%;
+}

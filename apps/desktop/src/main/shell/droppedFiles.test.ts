@@ -1,8 +1,10 @@
 /** Files dropped on an Agent's page: the person's choice, and the copy (`droppedFiles.ts`). */
 
+import { sshHost } from "../../model/location.js";
 import { describe, expect, it } from "vitest";
-import type { QuickPickRequestWire } from "../../ipc/contract.js";
+import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { WorkspaceLocationWire } from "../../ipc/appShell.js";
+import { questionsFor } from "../questions/questions.testKit.js";
 import {
 	NO_WORKSPACE,
 	placeDroppedFiles,
@@ -10,21 +12,19 @@ import {
 } from "./droppedFiles.js";
 
 function ports(
+	/** The row picked, by its number; -1 to close the question. */
 	answer: number,
 	location: WorkspaceLocationWire = { kind: "local" },
 ): DroppedFilesPorts & {
-	asked: QuickPickRequestWire[];
+	asked: readonly QuickPickRequestWire[];
 	copied: (readonly string[])[];
 } {
-	const asked: QuickPickRequestWire[] = [];
+	const { questions, drawn } = questionsFor(() => Promise.resolve(answer));
 	const copied: (readonly string[])[] = [];
 	return {
-		asked,
+		asked: drawn,
 		copied,
-		ask: (request) => {
-			asked.push(request);
-			return Promise.resolve(answer);
-		},
+		questions,
 		location: (id) => (id === "w1" ? location : undefined),
 		copy: (_id, paths) => {
 			copied.push(paths);
@@ -77,12 +77,12 @@ describe("files dropped on an Agent's page", () => {
 	});
 
 	it("a Workspace on another machine: the copy is there, unavailable, saying why", async () => {
-		const p = ports(-1, { kind: "ssh", host: "nas" });
+		const p = ports(-1, { kind: "ssh", host: sshHost("nas") });
 		expect(await placeDroppedFiles(p, "w1", ["/a.png"], false)).toEqual({
 			kind: "cancelled",
 		});
 		expect(p.asked[0]?.rows[1]?.unavailable).toBe(
-			"このワークスペースは nas にあるため、この Mac のファイルはコピーできません",
+			"このワークスペースは nas にあるため、このマシンのファイルはコピーできません",
 		);
 	});
 
@@ -102,6 +102,6 @@ describe("files dropped on an Agent's page", () => {
 	it("a Workspace no longer open is a failure", async () => {
 		await expect(
 			placeDroppedFiles(ports(0), "gone", ["/a.png"], false),
-		).rejects.toThrow("no longer open");
+		).rejects.toThrow("もう開いていません");
 	});
 });

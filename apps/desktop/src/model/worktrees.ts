@@ -1,4 +1,5 @@
 import { issueFromBranch, type GitHubItem } from "./github.js";
+import { baseName, joinPath, parentPath } from "./pathNames.js";
 
 /**
  * Where the worktree for a piece of work goes.
@@ -27,6 +28,89 @@ import { issueFromBranch, type GitHubItem } from "./github.js";
 export type WorkItem = Pick<GitHubItem, "kind" | "number">;
 
 /**
+ * The work a worktree is made for: an Issue or a pull request it is assigned
+ * to an Agent for, or simply a branch somebody named (the workspace picker's
+ * branch rows, a session resumed on the branch it ran on, `workspace open
+ * --worktree`).
+ *
+ * A branch picked by name exists already — here, or on a remote it was listed
+ * from — so, like a pull request's, it is checked out and never created. One
+ * named to be made (`create`: the picker's New Branch row, `workspace open
+ * --worktree`) is work that has no Issue yet — the investigation an Issue is
+ * written from — and is started from the remote's default branch, as an
+ * Issue's is, when it is nowhere yet. Either way the folder is named for the
+ * branch (`branchWorktreeDirectory`), or for the Issue its name carries.
+ */
+export type WorktreeWork =
+  | WorkItem
+  | { readonly kind: "branch"; readonly create?: boolean };
+
+/**
+ * What became of the fetch an assignment starts with.
+ *
+ * - `fetched`: `origin` was fetched just now, so what the refs say about it is
+ *   what it has today, and the remote can be asked which branch is its default.
+ * - `on-disk`: it was not — the fetch failed and the person said to go on with
+ *   the copy on this machine, or there is no `origin` to fetch — so the refs
+ *   are what there is, and nothing more is asked of the network.
+ */
+export type OriginFetch = "fetched" | "on-disk";
+
+/** On what terms a worktree is made, and where. */
+export interface WorktreeTerms {
+  /**
+   * Go ahead from the `origin` already on disk when the fetch fails.
+   *
+   * Absent means no: a fetch that fails stops the worktree and is reported,
+   * and this is set only when the person has been shown the reason and said
+   * to carry on anyway.
+   */
+  readonly allowStaleBase?: boolean;
+  /**
+   * The fetch this assignment already began with (`fetchOriginFirst`).
+   *
+   * Present, `origin` is not fetched again: `fetched` reads the refs as
+   * current and asks the remote for its default branch, `on-disk` reads them
+   * as they are and asks the network nothing. Absent, the operation fetches
+   * for itself, as a branch picked in the workspace picker does.
+   */
+  readonly origin?: OriginFetch;
+  /**
+   * The folder the work was in before: a session's, a closed Workspace's.
+   *
+   * It is the answer while it is there, whatever its branch is now. Removed,
+   * the worktree is made again in it, in place of the name the work gives it:
+   * it is where the CLI kept the session, and where its own resume looks
+   * first. Something else in that place falls back to the usual name.
+   */
+  readonly folder?: string;
+  /**
+   * The worktree's folder name, given by whoever asked (`--worktree-name`
+   * from the orchestrator's side): the folder beside the clone, taken
+   * exactly. Never falls back on another name: a folder there already, or
+   * the branch checked out in another worktree, is refused.
+   */
+  readonly folderName?: string;
+  /**
+   * The orchestrator's side asked: one made now is marked as its
+   * (`ORCHESTRATOR_LOCK_REASON`), one found is left as it is. What it made is
+   * all its sweep removes (`main/shell/finishedWork.ts`).
+   */
+  readonly forOrchestrator?: true;
+}
+
+/**
+ * The worktree a Workspace is opened on (`open_folder`): the branch's where it
+ * has one, else one made for it first.
+ */
+export interface WorktreeWanted extends WorktreeTerms {
+  /** A folder of the clone, on the Workspace's machine: where git is run. */
+  readonly clone: string;
+  readonly work: WorktreeWork;
+  readonly branch: string;
+}
+
+/**
  * What a worktree is named by: the Issue's number.
  *
  * An Issue is its own number. A pull request is named by the Issue it is for
@@ -41,13 +125,38 @@ export type WorkItem = Pick<GitHubItem, "kind" | "number">;
  * (`owner-repo-128`): its number alone would be the folder of the
  * checkout's own Issue 128.
  */
-export function worktreeLabel(work: WorkItem, branch: string): string {
+export function worktreeFolderLabel(work: WorkItem, branch: string): string {
   const named = issueFromBranch(branch);
   const number =
     work.kind === "issue" ? work.number : (named?.number ?? work.number);
   return named?.in !== undefined && named.number === number
     ? `${named.in.owner}-${named.in.repository}-${String(number)}`
     : String(number);
+}
+
+/**
+ * Whether git takes `name` for a branch to make: its own rule
+ * (`git check-ref-format --branch`), asked before a branch of that name is
+ * offered.
+ */
+export function canNameBranch(name: string): boolean {
+  return (
+    name !== "" &&
+    name !== "@" &&
+    name !== "HEAD" &&
+    !name.startsWith("-") &&
+    !name.endsWith(".") &&
+    !name.includes("..") &&
+    !name.includes("@{") &&
+    // eslint-disable-next-line no-control-regex -- git refuses control characters
+    !/[\u0000-\u0020\u007f~^:?*[\\]/u.test(name) &&
+    name
+      .split("/")
+      .every(
+        (part) =>
+          part !== "" && !part.startsWith(".") && !part.endsWith(".lock"),
+      )
+  );
 }
 
 /**
@@ -75,35 +184,20 @@ export function namedWorktreeDirectory(
   mainWorktree: string,
   name: string,
 ): string {
-  const parent = parentDirectory(mainWorktree);
-  return parent === "/" ? `/${name}` : `${parent}/${name}`;
-}
-
-/** The directory part of a path, with no trailing separator. */
-function parentDirectory(path: string): string {
-  const trimmed = path.replace(/\/+$/u, "");
-  const cut = trimmed.lastIndexOf("/");
-  return cut <= 0 ? "/" : trimmed.slice(0, cut);
-}
-
-/** The last segment of a path. */
-export function baseName(path: string): string {
-  const trimmed = path.replace(/\/+$/u, "");
-  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  return joinPath(parentPath(mainWorktree), name);
 }
 
 /**
  * `{main worktree's parent}/{repo}_{number}` — a sibling of the repository,
- * named for the repository and the Issue (see `worktreeLabel`).
+ * named for the repository and the Issue (see `worktreeFolderLabel`).
  */
 export function worktreeDirectory(
   mainWorktree: string,
   work: WorkItem,
   branch: string,
 ): string {
-  const parent = parentDirectory(mainWorktree);
-  const name = `${baseName(mainWorktree)}_${worktreeLabel(work, branch)}`;
-  return parent === "/" ? `/${name}` : `${parent}/${name}`;
+  const name = `${baseName(mainWorktree)}_${worktreeFolderLabel(work, branch)}`;
+  return joinPath(parentPath(mainWorktree), name);
 }
 
 /**
@@ -123,16 +217,34 @@ export function branchWorktreeDirectory(
   branch: string,
 ): string {
   const named = issueFromBranch(branch);
-  const parent = parentDirectory(mainWorktree);
   const suffix =
     named !== undefined
-      ? worktreeLabel({ kind: "issue", number: named.number }, branch)
+      ? worktreeFolderLabel({ kind: "issue", number: named.number }, branch)
       : branch
           .trim()
           .replace(/[^A-Za-z0-9._-]+/gu, "-")
           .replace(/^[-.]+|-+$/gu, "");
   const name = `${baseName(mainWorktree)}_${suffix.length > 0 ? suffix : "branch"}`;
-  return parent === "/" ? `/${name}` : `${parent}/${name}`;
+  return joinPath(parentPath(mainWorktree), name);
+}
+
+/**
+ * Where a new worktree goes, of the clone whose main worktree is given: the
+ * folder named by whoever asked, else the work's.
+ */
+export function newWorktreeDirectory(
+  mainWorktree: string,
+  {
+    work,
+    branch,
+    folderName,
+  }: Pick<WorktreeWanted, "work" | "branch" | "folderName">,
+): string {
+  if (folderName !== undefined)
+    return namedWorktreeDirectory(mainWorktree, folderName);
+  return work.kind === "branch"
+    ? branchWorktreeDirectory(mainWorktree, branch)
+    : worktreeDirectory(mainWorktree, work, branch);
 }
 
 /**
@@ -141,9 +253,67 @@ export function branchWorktreeDirectory(
  * ran in one of this repository's worktrees, even after the folder is gone.
  */
 export function worktreeSiblingPrefix(mainWorktree: string): string {
-  const parent = parentDirectory(mainWorktree);
   const name = `${baseName(mainWorktree)}_`;
-  return parent === "/" ? `/${name}` : `${parent}/${name}`;
+  return joinPath(parentPath(mainWorktree), name);
+}
+
+/**
+ * The DevHub worktree of `clone` that `folder` is in (`<clone>_<name>`,
+ * `worktreeSiblingPrefix`); undefined when it is named otherwise.
+ */
+export function worktreeFolderOf(
+  clone: string,
+  folder: string,
+): string | undefined {
+  return worktreeNamedBy(worktreeSiblingPrefix(clone), folder);
+}
+
+/** The folder starting with `prefix` (`worktreeSiblingPrefix`) that `path` is or is in. */
+export function worktreeNamedBy(
+  prefix: string,
+  path: string,
+): string | undefined {
+  if (!path.startsWith(prefix)) return undefined;
+  const [named] = path.slice(prefix.length).split("/");
+  return named ? `${prefix}${named}` : undefined;
+}
+
+/**
+ * The clones `folder` could be a DevHub worktree of, by its name alone, each
+ * with that worktree's folder: a `_` of any name on its way may be the one
+ * that ends the clone's.
+ */
+export function possibleClonesOf(
+  folder: string,
+): readonly { readonly clone: string; readonly worktree: string }[] {
+  const parts = folder.split("/");
+  return parts.slice(1).flatMap((part, index) => {
+    const parent = parts.slice(0, index + 1).join("/");
+    return [...part.matchAll(/_/gu)].flatMap(({ index: cut }) => {
+      const clone = `${parent}/${part.slice(0, cut)}`;
+      const worktree = cut > 0 ? worktreeFolderOf(clone, folder) : undefined;
+      return worktree === undefined ? [] : [{ clone, worktree }];
+    });
+  });
+}
+
+/**
+ * The main checkout the checkout of `repository` is a worktree of; undefined:
+ * it is the repository itself, or no repository. Said of the checkout a
+ * folder sits in: one inside the repository is no worktree of it.
+ */
+export function worktreeOf(
+  repository:
+    | {
+        readonly mainWorktree?: string;
+        readonly worktree?: string;
+      }
+    | undefined,
+): string | undefined {
+  return repository?.worktree !== undefined &&
+    repository.worktree !== repository.mainWorktree
+    ? repository.mainWorktree
+    : undefined;
 }
 
 /**
@@ -177,10 +347,37 @@ export function closingDeletesWorktree(
     | undefined,
   root: string,
 ): boolean {
-  return (
-    repository?.mainWorktree !== undefined &&
-    repository.worktree !== undefined &&
-    repository.worktree !== repository.mainWorktree &&
-    repository.worktree === root
-  );
+  return worktreeOf(repository) !== undefined && repository?.worktree === root;
+}
+
+/** The worktree a close of its Workspace deletes, as git last said it is. */
+export interface ClosingFolder {
+  readonly root: string;
+  readonly branch: string | undefined;
+  /** Whether it holds changes not committed; undefined: it could not be told. */
+  readonly dirty: boolean | undefined;
+}
+
+/** The folder a close of the Workspace at `root` deletes (`closingDeletesWorktree`), if it deletes one. */
+export function closingFolder(
+  repository:
+    | (NonNullable<Parameters<typeof closingDeletesWorktree>[0]> &
+        Partial<Pick<ClosingFolder, "branch" | "dirty">>)
+    | undefined,
+  root: string,
+): ClosingFolder | undefined {
+  return closingDeletesWorktree(repository, root)
+    ? { root, branch: repository?.branch, dirty: repository?.dirty }
+    : undefined;
+}
+
+/**
+ * How a worktree that goes is removed. A clean one without --force: git still
+ * refuses if that was a stale look. Any other only once whoever closes it
+ * said that it goes with what is in it, which is what --force is.
+ */
+export function worktreeRemoval({
+  dirty,
+}: Pick<ClosingFolder, "dirty">): "remove" | "remove-anyway" {
+  return dirty === false ? "remove" : "remove-anyway";
 }

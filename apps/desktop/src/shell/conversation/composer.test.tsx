@@ -5,22 +5,26 @@
  *
  * ⌘Return sends and Return (with Shift or without) is a new line, in every
  * field where something is written to send; nothing is sent while an input
- * method is composing; text is cleared only once the Agent has it; `/` offers the
- * Agent's own commands; ↑ and ↓ walk what the person said to this Agent; Esc
+ * method is composing; a send empties the field in the frame of the key, however
+ * long DevHub takes to answer, and its words come back only if DevHub could not
+ * hold the message; `/` offers the Agent's own commands; ↑ and ↓ walk what the person said to this Agent; Esc
  * and Ctrl+C stop a running turn and nothing else; the pickers offer the
  * session's own choices and show only what the session says is current; and
  * every call that fails is handed to the page's root.
  */
 
+import { sessionId } from "../../model/ids";
+import { aWorkspaceId } from "../../model/ids.testKit";
+import type { ShownLoop } from "../../model/agentLoop";
 import { displayKeys, hostPlatform } from "../../model/keyNotation";
 import { submitKeys } from "../../editor/page/personKeymap";
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
 import { inputOf } from "../pageDrops/registry";
 import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
@@ -33,25 +37,41 @@ import {
   expect,
   it,
   vi,
+  onTestFinished,
 } from "vitest";
 import {
   EMPTY_SESSION,
   entryId,
   pendingId,
+  type PendingMessage,
   type ConversationEvent,
   type ConversationState,
   type SessionFacts,
   type SlashCommand,
+  type Transcript,
+  type InjectedOrigin,
 } from "../../model/conversation";
-import {
-  COMPOSER_PLACEHOLDER,
-  DRAFT_PAUSE_MS,
-  REWIND_NOTE,
-  composerPlaceholder,
-} from "./Composer";
+import { OWN_COMMANDS } from "../../model/composerLine";
+import type { DraftPart } from "../../model/draft";
+import * as diagramCopy from "./diagramCopy";
+import { REWIND_NOTE } from "./UserView";
+import { COMPOSER_PLACEHOLDER, composerPlaceholder } from "./composerWords";
+import { DRAFT_REPORT_MS } from "../draftReport";
 import { PENDING_TOOLTIP } from "./QueuedMessages";
-import { SectionText } from "./findInTranscript";
 import {
+  ConversationActionsProvider,
+  StandingRequestsProvider,
+} from "./ConversationContext";
+import { StandingBar } from "./StandingBar";
+import { SectionText } from "./findInTranscript";
+import type { ChildIdentity } from "../../model/windowLayout";
+import {
+  place,
+  registerRegion,
+  resetKeyboardForTests,
+} from "../window/keyboard";
+import {
+  aMomentLater,
   draw,
   entry,
   fakeActions,
@@ -60,15 +80,17 @@ import {
   openSetting,
   settingPicker,
   settingValue,
-} from "./surfaceTestKit";
+  keysOn,
+} from "./surface.testKit";
 import {
   opened,
-  put,
+  entryEvent,
   tool,
   toolRequest,
-  transcriptOf,
+  foldedTranscript,
   user,
-} from "./transcriptFixtures";
+} from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(() => {
   installResizeObserver();
@@ -116,7 +138,21 @@ const SESSION: SessionFacts = {
   commands: COMMANDS,
   canRewind: false,
   goals: undefined,
+  aside: undefined,
 };
+
+/** A message that waits for the Agent. */
+const waitingFor = (id: string, text: string): ConversationEvent => ({
+  type: "pending",
+  pending: [
+    {
+      id: pendingId(id),
+      text,
+      images: [],
+      state: { kind: "waiting" },
+    },
+  ],
+});
 
 const RUNNING: ConversationEvent = {
   type: "state",
@@ -127,7 +163,7 @@ function withSession(
   events: readonly ConversationEvent[] = [],
   session: SessionFacts = SESSION,
 ) {
-  return transcriptOf([{ type: "session", session }, ...events]);
+  return foldedTranscript([{ type: "session", session }, ...events]);
 }
 
 /** The composer, found whether or not its pane is shown. */
@@ -175,7 +211,7 @@ describe("skill names", () => {
   });
 
   it("tints the person's sent message the same way", () => {
-    draw(withSession([put(user("u1", "/review the diff, /foo"))]));
+    draw(withSession([entryEvent(user("u1", "/review the diff, /foo"))]));
     const text = document.querySelector(".conversation-user-text");
     expect(
       [...(text?.querySelectorAll(".conversation-skill") ?? [])].map(
@@ -187,38 +223,51 @@ describe("skill names", () => {
 });
 
 describe("sending", () => {
-  it("sends on ⌘Return and clears the text once the Agent has it", async () => {
-    const { actions } = draw(withSession());
+  /** A DevHub that never answers what it is sent. */
+  const silent = () =>
+    fakeActions({ send: vi.fn(() => new Promise<void>(() => undefined)) });
+
+  it("sends on ⌘Return and empties the field in the same frame, answered or not", () => {
+    const { actions } = draw(withSession(), silent());
     type("fix the build");
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("fix the build", []);
-    await waitFor(() => expect(composer()).toHaveValue(""));
+    expect(actions.send).toHaveBeenCalledWith("fix the build", [], {
+      words: "",
+    });
+    expect(composer()).toHaveValue("");
+    expect(composer()).toBeEnabled();
   });
 
-  it("sends once when ⌘Return is pressed again before the cleared field is drawn", async () => {
-    let answer: () => void = () => undefined;
-    const actions = fakeActions({
-      send: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            answer = resolve;
-          }),
-      ),
-    });
-    draw(withSession(), actions);
+  it("sends each message typed while DevHub has not answered, in order, and none twice", () => {
+    const { actions } = draw(withSession(), silent());
+    type("first");
+    press("Enter", SEND);
+    // Pressed again on the field the send has emptied: still that send.
+    press("Enter", SEND);
+    type("second");
+    press("Enter", SEND);
+    // The same words again are a new message.
+    type("second");
+    press("Enter", SEND);
+    expect(vi.mocked(actions.send).mock.calls).toEqual([
+      ["first", [], { words: "" }],
+      ["second", [], { words: "" }],
+      ["second", [], { words: "" }],
+    ]);
+    expect(composer()).toHaveValue("");
+  });
+
+  it("sends once for a key held down", () => {
+    const { actions } = draw(
+      withSession([RUNNING, waitingFor("held:1", "look at the tests")]),
+      silent(),
+    );
     type("only once");
     press("Enter", SEND);
-    // Main has answered and the send is no longer in flight, but the field
-    // cleared is not drawn yet (a slow frame): the press reads it as it was.
-    answer();
-    for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
-    press("Enter", SEND);
+    press("Enter", { ...SEND, repeat: true });
+    press("Enter", { ...SEND, repeat: true });
     expect(actions.send).toHaveBeenCalledOnce();
-    await waitFor(() => expect(composer()).toHaveValue(""));
-    // Words typed again, even the same, are a new message.
-    type("only once");
-    press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledTimes(2);
+    expect(actions.sendPendingNow).not.toHaveBeenCalled();
   });
 
   it("leaves Return and Shift+Return to the field, as a new line, and sends nothing", () => {
@@ -263,7 +312,7 @@ describe("sending", () => {
     ).toHaveTextContent(`${submitKeys()} で送信、${displayKeys("↩")} で改行`);
     expect(screen.getByRole("button", { name: "送信" })).toHaveAttribute(
       "title",
-      `送信 (${submitKeys()})`,
+      `送信（${submitKeys()}）`,
     );
   });
 
@@ -275,19 +324,34 @@ describe("sending", () => {
     expect(screen.getByRole("button", { name: "送信" })).toBeDisabled();
   });
 
-  it("keeps the text and reports the failure when the send does not reach the Agent", async () => {
-    const lost = new Error("the host did not answer");
-    const actions = fakeActions({ send: vi.fn(() => Promise.reject(lost)) });
+  it("gives the words back ahead of what was typed since, the caret where it was in that, when DevHub could not hold them", async () => {
+    const lost = new Error("disk full");
+    let refuse: (error: Error) => void = () => undefined;
+    const actions = fakeActions({
+      send: vi.fn(
+        () =>
+          new Promise<void>((_, reject) => {
+            refuse = reject;
+          }),
+      ),
+    });
     draw(withSession(), actions);
     type("do not lose this");
     press("Enter", SEND);
-    await waitFor(() =>
-      expect(actions.reportFailure).toHaveBeenCalledWith(lost),
-    );
-    expect(composer()).toHaveValue("do not lose this");
+    composer().focus();
+    type("typed since");
+    composer().setSelectionRange(5, 5);
+    await act(async () => {
+      refuse(lost);
+    });
+    expect(actions.reportFailure).toHaveBeenCalledWith(lost);
+    expect(composer()).toHaveValue("do not lose this\n\ntyped since");
+    const caret = "do not lose this\n\ntyped".length;
+    expect(composer().selectionStart).toBe(caret);
+    expect(composer().selectionEnd).toBe(caret);
   });
 
-  it("keeps what was typed after the send went out", async () => {
+  it("touches nothing typed or attached after the send went out, whenever it is answered", async () => {
     let deliver: () => void = () => {};
     const actions = fakeActions({
       send: vi.fn(
@@ -300,20 +364,228 @@ describe("sending", () => {
     draw(withSession(), actions);
     type("first");
     press("Enter", SEND);
-    type("second, typed while the first was on its way");
-    deliver();
-    await waitFor(() => expect(actions.send).toHaveBeenCalledOnce());
-    await Promise.resolve();
-    expect(composer()).toHaveValue(
-      "second, typed while the first was on its way",
-    );
+    // The very words sent, typed again: they are not the ones sent.
+    type("first");
+    await act(async () => {
+      deliver();
+    });
+    expect(composer()).toHaveValue("first");
   });
 
   it("sends mid-turn too: the CLI decides what a message during a turn means", () => {
     const { actions } = draw(withSession([RUNNING]));
     type("also check the tests");
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("also check the tests", []);
+    expect(actions.send).toHaveBeenCalledWith("also check the tests", [], {
+      words: "",
+    });
+  });
+});
+
+describe("a goal", () => {
+  const withGoal = () => {
+    const base = withSession();
+    return {
+      ...base,
+      session: {
+        ...base.session,
+        goals: { by: "cli", pause: true, budget: true },
+        commands: [
+          ...base.session.commands,
+          {
+            trigger: "/" as const,
+            name: "goal",
+            description: "",
+            argumentHint: undefined,
+            route: "goal" as const,
+          },
+        ],
+      },
+    } as Transcript;
+  };
+
+  it("leaves the field as a message does, is the draft until the CLI is asked, and comes back if it could not be", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const actions = fakeActions({
+      goal: vi.fn(
+        () =>
+          new Promise<void>((_, reject) => {
+            refuse = reject;
+          }),
+      ),
+    });
+    draw(withGoal(), actions);
+    type("/goal ship it");
+    press("Enter", SEND);
+    expect(actions.goal).toHaveBeenCalledWith(
+      { action: "set", objective: "ship it", tokenBudget: undefined },
+      "typed",
+    );
+    expect(composer()).toHaveValue("");
+    fireEvent(window, new Event("pagehide"));
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("/goal ship it");
+    await act(async () => {
+      refuse(new Error("the host is gone"));
+    });
+    expect(composer()).toHaveValue("/goal ship it");
+    expect(actions.reportFailure).toHaveBeenCalledOnce();
+  });
+
+  it("the CLI's goal does not take stays in the field, with why", async () => {
+    const { actions } = draw(withGoal());
+    type("/goal");
+    press("Enter", SEND);
+    await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
+    expect(actions.goal).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("/goal");
+  });
+});
+
+describe("a goal over the composer", () => {
+  it("says whose the checks are, and offers a failed one again", () => {
+    const base = withSession();
+    const { actions } = draw({
+      ...base,
+      session: {
+        ...base.session,
+        goals: { by: "devhub", pause: true, budget: false },
+      },
+      goal: {
+        objective: "ship it",
+        status: "check-failed",
+        tokensUsed: undefined,
+        tokenBudget: undefined,
+        timeUsedSeconds: undefined,
+        checks: 2,
+        lastReason: "no answer came",
+      },
+    });
+    const row = screen.getByRole("status", { name: /^目標 \(確認に失敗\)/ });
+    expect(row).toHaveTextContent("DevHub が 2 回確認して未達");
+    expect(row).toHaveTextContent("no answer came");
+    expect(row).toHaveAttribute("data-mark", "waiting");
+    fireEvent.click(within(row).getByRole("button", { name: "再試行" }));
+    expect(actions.goal).toHaveBeenCalledWith({ action: "resume" }, "pressed");
+  });
+
+  it("says nothing of the checks that found it unmet once it is met", () => {
+    const base = withSession();
+    draw({
+      ...base,
+      session: {
+        ...base.session,
+        goals: { by: "devhub", pause: true, budget: false },
+      },
+      goal: {
+        objective: "ship it",
+        status: "complete",
+        tokensUsed: undefined,
+        tokenBudget: undefined,
+        timeUsedSeconds: undefined,
+        checks: 2,
+        lastReason: "every test passes",
+      },
+    });
+    const row = screen.getByRole("status", { name: /^目標 \(達成\)/ });
+    expect(row).toHaveTextContent("DevHub が確認");
+    expect(row).not.toHaveTextContent("未達");
+  });
+
+  it("says when a failed check is tried again by itself", () => {
+    const base = withSession();
+    draw({
+      ...base,
+      session: {
+        ...base.session,
+        goals: { by: "devhub", pause: true, budget: false },
+      },
+      goal: {
+        objective: "ship it",
+        status: "check-waiting",
+        tokensUsed: undefined,
+        tokenBudget: undefined,
+        timeUsedSeconds: undefined,
+        checks: 0,
+        lastReason: "no answer came",
+        retryAt: Date.now() + 60_000,
+      },
+    });
+    const row = screen.getByRole("status", { name: /再試行待ち/ });
+    expect(row).toHaveTextContent(/次回 .*DevHub が確認/);
+    expect(within(row).getByRole("button", { name: "再試行" })).toBeVisible();
+  });
+});
+
+describe("a loop", () => {
+  const next = Date.now() + 600_000;
+  const loop: ShownLoop = {
+    instruction: "look at the build",
+    by: { kind: "person" },
+    paced: "fixed",
+    every: 600_000,
+    next,
+    runs: 2,
+    maxRuns: 100,
+    until: next + 86_400_000,
+    session: sessionId("s1"),
+    paused: undefined,
+    ended: undefined,
+    failure: undefined,
+    due: false,
+  };
+
+  it("is asked for by its line, whatever the Agent's own commands are", () => {
+    const { actions } = draw(withSession());
+    type("/loop 10m look at the build");
+    press("Enter", SEND);
+    expect(actions.loop).toHaveBeenCalledWith({
+      action: "set",
+      instruction: "look at the build",
+      every: 600_000,
+      times: undefined,
+    });
+    expect(actions.send).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("");
+  });
+
+  it("says over the composer when it comes next, and stops at a press", () => {
+    const { actions } = draw({ ...withSession(), loop });
+    const row = screen.getByRole("status", { name: /^繰り返し \(動作中\)/ });
+    expect(row).toHaveTextContent(/次回 .*10 分ごと · 2\/100 回/);
+    fireEvent.click(within(row).getByRole("button", { name: "一時停止" }));
+    fireEvent.click(within(row).getByRole("button", { name: "止める" }));
+    expect(vi.mocked(actions.loop).mock.calls).toEqual([
+      [{ action: "pause" }],
+      [{ action: "stop" }],
+    ]);
+  });
+
+  it("has no button on a page that may not ask, and still says how it stands", () => {
+    render(
+      <StandingRequestsProvider value={false}>
+        <ConversationActionsProvider value={fakeActions()}>
+          <StandingBar transcript={{ ...withSession(), loop }} />
+        </ConversationActionsProvider>
+      </StandingRequestsProvider>,
+    );
+    const row = screen.getByRole("status", { name: /^繰り返し \(動作中\)/ });
+    expect(row).toHaveTextContent(/次回 /);
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  it("leaves what is being typed as it is when it comes", () => {
+    const { redraw } = draw({ ...withSession(), loop });
+    type("half a sen");
+    redraw({ ...withSession(), loop: { ...loop, due: true } });
+    redraw({ ...withSession(), loop: { ...loop, runs: 3 } });
+    expect(composer()).toHaveValue("half a sen");
+  });
+
+  it("says why it stands paused, and how to go on", () => {
+    draw({ ...withSession(), loop: { ...loop, paused: "program" } });
+    const row = screen.getByRole("status", { name: /一時停止中/ });
+    expect(row).toHaveTextContent("プログラムが止まったため");
+    expect(within(row).getByRole("button", { name: "再開" })).toBeVisible();
   });
 });
 
@@ -331,7 +603,7 @@ describe("when the conversation takes no input", () => {
         phase: "broken",
         failure: { code: "protocol_mismatch", detail: "assistant.content" },
       },
-      "この会話はこれ以上入力を受け付けません: エージェントの出力を読み取れませんでした。",
+      "この会話はこれ以上入力を受け付けません: エージェントの出力を読み込めませんでした。",
     ],
   ];
   for (const [state, reason] of cases) {
@@ -349,7 +621,41 @@ describe("when the conversation takes no input", () => {
     expect(composer()).toHaveAttribute("placeholder", COMPOSER_PLACEHOLDER);
   });
 
-  it("takes input while the Agent cannot take it yet, saying it waits", () => {
+  it("says of an Agent whose launch failed that it goes once the Agent is started again", () => {
+    expect(composerPlaceholder({ phase: "connecting" }, true)).toMatch(
+      /再試行/u,
+    );
+  });
+
+  it("says of a CLI started again no more than that it is being made ready: a restart rewinds nothing", () => {
+    expect(composerPlaceholder({ phase: "ready", turn: "rewinding" })).toBe(
+      "エージェントの準備中… 完了したら送信",
+    );
+  });
+
+  it("says that it connects only once that has lasted", () => {
+    vi.useFakeTimers();
+    document.documentElement.style.setProperty("--wait-after", "320ms");
+    try {
+      const state = { phase: "connecting" } as const;
+      draw(withSession([{ type: "state", state }]));
+      const said = () => composer().getAttribute("placeholder");
+      expect(said()).toBe(COMPOSER_PLACEHOLDER);
+      act(() => {
+        vi.advanceTimersByTime(319);
+      });
+      expect(said()).toBe(COMPOSER_PLACEHOLDER);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(said()).toBe(composerPlaceholder(state));
+    } finally {
+      document.documentElement.style.removeProperty("--wait-after");
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes input while the Agent cannot take it yet, saying it waits", async () => {
     for (const state of [
       { phase: "connecting" },
       { phase: "ready", turn: "rewinding" },
@@ -357,16 +663,18 @@ describe("when the conversation takes no input", () => {
       cleanup();
       const { actions } = draw(withSession([{ type: "state", state }]));
       expect(composer()).toBeEnabled();
-      expect(composer()).toHaveAttribute(
-        "placeholder",
-        composerPlaceholder(state),
+      await waitFor(() =>
+        expect(composer()).toHaveAttribute(
+          "placeholder",
+          composerPlaceholder(state),
+        ),
       );
       expect(composerPlaceholder(state)).toMatch(/… .*たら送信$/);
       // The settings are the CLI's: they wait for it.
       expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
       type("later");
       press("Enter", SEND);
-      expect(actions.send).toHaveBeenCalledWith("later", []);
+      expect(actions.send).toHaveBeenCalledWith("later", [], { words: "" });
     }
   });
 });
@@ -377,12 +685,25 @@ describe("slash commands", () => {
     type("/");
     const list = screen.getByRole("listbox", { name: "コマンド" });
     const options = within(list).getAllByRole("option");
+    // DevHub's own first, on every Agent.
     expect(options.map((option) => option.textContent)).toEqual([
+      ...OWN_COMMANDS.map(
+        ({ name, argumentHint, description }) =>
+          `/${name}${argumentHint ?? ""}${description}`,
+      ),
       "/review[path]Review the current diff",
       "/compactSummarize the conversation so far",
       "/modelChoose the model",
     ]);
     expect(options[0]).toHaveAttribute("aria-selected", "true");
+    // The keys stay in the field, which says the highlighted row, and still
+    // does when the focus comes back to it with no card to lend itself to.
+    const field = composer();
+    act(() => {
+      field.blur();
+      field.focus();
+    });
+    expect(field).toHaveAttribute("aria-activedescendant", options[0]!.id);
   });
 
   it("says the highlighted command's whole description under the list, and keeps it in view as the arrows move", () => {
@@ -396,7 +717,7 @@ describe("slash commands", () => {
     ).getAllByRole("option");
     expect(options[1]).toHaveAttribute("aria-selected", "true");
     expect(options[1]).toHaveAccessibleDescription(
-      "Summarize the conversation so far",
+      OWN_COMMANDS[1]!.description,
     );
     expect(options[0]).not.toHaveAccessibleDescription();
     expect(scrolled.mock.contexts.at(-1)).toBe(options[1]);
@@ -412,19 +733,19 @@ describe("slash commands", () => {
     // Drawn as DevHub's other lists are.
     expect(option).toHaveClass("mac-list-row");
     // jsdom applies no stylesheet, so the rules are read where they are written.
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
-    const rule = (selector: string) =>
-      new RegExp(`\\n${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(
-        css,
-      )?.[1] ?? "";
-    expect(rule(".conversation-completion")).toMatch(/white-space:\s*nowrap/);
-    const name = rule(".conversation-completion-name");
+    // The bodies of every rule that names the part.
+    const css = readSheet("src/shell/styles/macos.css");
+    const rule = (part: string) =>
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(([, selector]) =>
+          selector!.split(",").some((one) => one.trim().endsWith(part)),
+        )
+        .map(([, , body]) => body)
+        .join("");
+    const name = rule(".mac-option-name");
     expect(name).toMatch(/flex:\s*none/);
     expect(name).toMatch(/white-space:\s*nowrap/);
-    for (const cut of [
-      ".conversation-completion-hint",
-      ".conversation-completion-description",
-    ]) {
+    for (const cut of [".mac-option-hint", ".mac-option-description"]) {
       const each = rule(cut);
       expect(each, cut).toMatch(/white-space:\s*nowrap/);
       expect(each, cut).toMatch(/overflow:\s*hidden/);
@@ -446,7 +767,7 @@ describe("slash commands", () => {
   it("completes a message command into the text with Enter or Tab, and sends nothing", () => {
     const { actions } = draw(withSession());
     type("/");
-    press("ArrowDown");
+    for (let at = 0; at <= OWN_COMMANDS.length; at += 1) press("ArrowDown");
     press("Enter");
     expect(composer()).toHaveValue("/compact ");
     expect(actions.send).not.toHaveBeenCalled();
@@ -461,7 +782,7 @@ describe("slash commands", () => {
     press("Enter", { isComposing: true });
     expect(composer()).toHaveValue("/rev");
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("/rev", []);
+    expect(actions.send).toHaveBeenCalledWith("/rev", [], { words: "" });
   });
 
   it("opens the header's picker for a command DevHub handles itself", () => {
@@ -492,7 +813,7 @@ describe("slash commands", () => {
     type("/zzz");
     expect(screen.queryByRole("listbox")).toBeNull();
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("/zzz", []);
+    expect(actions.send).toHaveBeenCalledWith("/zzz", [], { words: "" });
   });
 });
 
@@ -538,7 +859,7 @@ describe("skills", () => {
       within(screen.getByRole("listbox", { name: "コマンド" }))
         .getAllByRole("option")
         .map((option) => option.textContent?.slice(0, 1)),
-    ).toEqual(["/", "/", "/"]);
+    ).toEqual(["/", "/", "/", ...OWN_COMMANDS.map(() => "/")]);
     // Not in the middle of a word, and not once the name is done.
     type("a$re");
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -557,22 +878,22 @@ describe("skills", () => {
 
 describe("history", () => {
   const said = withSession([
-    put(user("u1", "first thing")),
-    put(user("u2", "from a template", "injection")),
-    put(user("u3", "second thing")),
-    put(user("u4", "second thing")),
-    put(
+    entryEvent(user("u1", "first thing")),
+    entryEvent(user("u2", "from a template", "injection")),
+    entryEvent(user("u3", "second thing")),
+    entryEvent(user("u4", "second thing")),
+    entryEvent(
       tool("task", "タスク", {
         spawns: {
           label: "Explore",
           prompt: "",
           model: undefined,
-          state: "completed",
+          state: "succeeded",
           takesMessages: false,
         },
       }),
     ),
-    put(user("sub", "a subagent's prompt", "person", "task")),
+    entryEvent(user("sub", "a subagent's prompt", "person", "task")),
   ]);
 
   it("walks what the person said to this Agent, newest first, on an empty composer", () => {
@@ -603,7 +924,9 @@ describe("history", () => {
 
 describe("stopping a turn", () => {
   it("stops a running turn on Esc or Ctrl+C, from the composer, the transcript, or with the keyboard nowhere", () => {
-    const { actions } = draw(withSession([RUNNING, put(user("u1", "go"))]));
+    const { actions } = draw(
+      withSession([RUNNING, entryEvent(user("u1", "go"))]),
+    );
     press("Escape");
     fireEvent.keyDown(composer(), { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.querySelector(".conversation-scroll")!, {
@@ -616,12 +939,12 @@ describe("stopping a turn", () => {
 
   it("leaves those keys alone while the pane is not the one shown, or when they are typed outside it", () => {
     const { actions, redraw } = draw(
-      withSession([RUNNING, put(user("u1", "go"))]),
+      withSession([RUNNING, entryEvent(user("u1", "go"))]),
     );
     const elsewhere = document.createElement("input");
     document.body.append(elsewhere);
     fireEvent.keyDown(elsewhere, { key: "Escape" });
-    redraw(withSession([RUNNING, put(user("u1", "go"))]), true);
+    redraw(withSession([RUNNING, entryEvent(user("u1", "go"))]), true);
     fireEvent.keyDown(document.body, { key: "Escape" });
     elsewhere.remove();
     expect(actions.interrupt).not.toHaveBeenCalled();
@@ -635,6 +958,39 @@ describe("stopping a turn", () => {
     press("Escape", { isComposing: true });
     fireEvent.keyDown(composer(), { key: "c", metaKey: true });
     expect(actions.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("centres the glyph of Stop and of Send by its box, as a button that is never busy does", () => {
+    draw(withSession([RUNNING]));
+    for (const name of ["停止", "送信"])
+      expect(
+        screen
+          .getByRole("button", { name })
+          .querySelector(".mac-button-glyph > :first-child > svg"),
+      ).not.toBeNull();
+    // jsdom applies no stylesheet: on a line of text the glyph sat 3px high.
+    expect(readSheet("src/shell/styles/macos.css")).toMatch(
+      /\.mac-button-glyph > :not\(\.mac-spinner\) \{\s*display: flex;\s*align-items: center;\s*\}/u,
+    );
+  });
+
+  it("keeps Stop's place among the buttons while no turn runs, so none of them moves", () => {
+    const { redraw } = draw(withSession());
+    const buttons = () => [
+      ...document.querySelectorAll(".conversation-composer-actions > button"),
+    ];
+    const idle = buttons();
+    expect(idle[0]).toHaveClass("conversation-stop");
+    expect(idle[0]).toBeDisabled();
+    expect(idle[0]).toHaveAttribute("data-idle");
+    redraw(withSession([RUNNING]));
+    expect(buttons()).toEqual(idle);
+    expect(screen.getByRole("button", { name: "停止" })).toBe(idle[0]);
+    expect(idle[0]).not.toHaveAttribute("data-idle");
+    // jsdom applies no stylesheet: unseen, and laid out.
+    expect(readSheet("src/shell/conversation/composer.css")).toMatch(
+      /\.conversation-composer-actions > \[data-idle\] \{\s*visibility: hidden;\s*\}/u,
+    );
   });
 
   it("offers Stop in the header only while a turn runs, and reports a stop that failed", async () => {
@@ -656,6 +1012,58 @@ describe("focus", () => {
   it("puts the keyboard in the composer of a shown pane while it connects, since what is typed is held", () => {
     draw(withSession([{ type: "state", state: { phase: "connecting" } }]));
     expect(composer()).toHaveFocus();
+  });
+
+  describe("beside another pane of the window", () => {
+    const pane = (page: string): ChildIdentity => ({
+      kind: "page",
+      workspaceId: aWorkspaceId("w"),
+      of: page === "1" ? "terminal" : "agent",
+      page,
+      pane: page,
+    });
+    const BROKEN: ConversationEvent = {
+      type: "state",
+      state: {
+        phase: "broken",
+        failure: { code: "not_signed_in", detail: "" },
+      },
+    };
+    /** The conversation in the window's Agent pane, a terminal beside it. */
+    const beside = (event: ConversationEvent) => {
+      Element.prototype.checkVisibility ??= () => true;
+      const drawn = draw(withSession([event]));
+      const terminal = document.createElement("textarea");
+      terminal.dataset["focusHome"] = "";
+      const other = document.createElement("div");
+      other.append(terminal);
+      document.body.append(other);
+      registerRegion(pane("1"), other);
+      registerRegion(pane("2"), drawn.container);
+      return { ...drawn, terminal };
+    };
+    afterEach(() => {
+      resetKeyboardForTests();
+      document.body.replaceChildren();
+    });
+
+    it("leaves the keyboard with someone typing there when the conversation becomes able to take input", () => {
+      const { redraw, terminal } = beside(BROKEN);
+      expect(composer()).toBeDisabled();
+      place({ identity: pane("1"), sequence: 1 });
+      expect(terminal).toHaveFocus();
+      redraw(withSession());
+      expect(composer()).toBeEnabled();
+      expect(terminal).toHaveFocus();
+    });
+
+    it("takes the keyboard once it can when the person opened it before then", () => {
+      const { redraw, container } = beside(BROKEN);
+      place({ identity: pane("2"), sequence: 1 });
+      expect(container).toHaveFocus();
+      redraw(withSession());
+      expect(composer()).toHaveFocus();
+    });
   });
 
   it("puts the keyboard in the composer when the pane is shown", () => {
@@ -794,13 +1202,6 @@ describe("the header", () => {
     draw(withSession());
     expect(document.querySelector(".conversation-context")).toBeNull();
   });
-
-  it("has no Continue in terminal of its own: that is the pane's floating button", () => {
-    draw(withSession());
-    expect(
-      screen.queryByRole("button", { name: "ターミナルで続ける" }),
-    ).toBeNull();
-  });
 });
 
 describe("/resume", () => {
@@ -910,7 +1311,7 @@ describe("/restart", () => {
 
 describe("requests from the keyboard", () => {
   const waiting = withSession([
-    put(tool("t1", "Bash: npm test", { status: "running" })),
+    entryEvent(tool("t1", "Bash: npm test", { status: "running" })),
     opened(toolRequest("r1", "t1")),
   ]);
 
@@ -920,13 +1321,14 @@ describe("requests from the keyboard", () => {
       name: /回答待ちのリクエスト 1 件/,
     });
     fireEvent.click(line);
-    expect(
+    expect(keysOn()).toBe(
       screen.getByRole("group", { name: "エージェントが回答を待っている" }),
-    ).toHaveFocus();
+    );
   });
 
   it("presses a choice with its number", async () => {
     const { actions } = draw(waiting);
+    aMomentLater();
     const card = screen.getByRole("group", {
       name: "エージェントが回答を待っている",
     });
@@ -942,6 +1344,7 @@ describe("requests from the keyboard", () => {
 
   it("opens the text field for a numbered choice that takes text, and types digits there", () => {
     const { actions } = draw(waiting);
+    aMomentLater();
     const card = screen.getByRole("group", {
       name: "エージェントが回答を待っている",
     });
@@ -955,7 +1358,7 @@ describe("requests from the keyboard", () => {
     const { actions } = draw(
       withSession([
         RUNNING,
-        put(tool("t1", "Bash: npm test", { status: "running" })),
+        entryEvent(tool("t1", "Bash: npm test", { status: "running" })),
         opened(toolRequest("r1", "t1")),
       ]),
     );
@@ -971,7 +1374,7 @@ describe("requests from the keyboard", () => {
   it("says how many are waiting when there are several", () => {
     draw(
       withSession([
-        put(tool("t1", "Bash: a", { status: "running" })),
+        entryEvent(tool("t1", "Bash: a", { status: "running" })),
         opened(toolRequest("r1", "t1")),
         opened(toolRequest("r2", undefined)),
       ]),
@@ -986,7 +1389,10 @@ describe("requests from the keyboard", () => {
 
 describe("rewinding", () => {
   const REWINDS: SessionFacts = { ...SESSION, canRewind: true };
-  const TWO = [put(user("u1", "first")), put(user("u2", "second"))];
+  const TWO = [
+    entryEvent(user("u1", "first")),
+    entryEvent(user("u2", "second")),
+  ];
 
   function rewindButton(id: string) {
     return within(entry(id)).queryByRole("button", {
@@ -1076,15 +1482,13 @@ describe("messages waiting to be sent", () => {
         id: pendingId("held:1"),
         text: "look at the tests",
         images: [],
-        failure: undefined,
-        editing: false,
+        state: { kind: "waiting" },
       },
       {
         id: pendingId("held:2"),
         text: "and the docs",
         images: [],
-        failure: "the host is gone",
-        editing: false,
+        state: { kind: "stands", failure: "the host is gone" },
       },
     ],
   };
@@ -1116,7 +1520,7 @@ describe("messages waiting to be sent", () => {
     type("one more");
     fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
-    expect(actions.send).toHaveBeenCalledWith("one more", []);
+    expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
 
   it("are the transcript's last lines, after the activity line, in its scroll and not over the composer", () => {
@@ -1142,8 +1546,7 @@ describe("messages waiting to be sent", () => {
               id: pendingId("held:1"),
               text: long,
               images: [],
-              failure: undefined,
-              editing: false,
+              state: { kind: "waiting" },
             },
           ],
         },
@@ -1154,7 +1557,7 @@ describe("messages waiting to be sent", () => {
     );
     expect(cut).toHaveAttribute("data-find-fold");
     expect(cut).toHaveTextContent("line 79");
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     expect(css).toMatch(
       /\.conversation-pending-item \.conversation-clip-box:not\(\[data-open\]\) \{\s*max-height: 6lh;/,
     );
@@ -1169,52 +1572,16 @@ describe("messages waiting to be sent", () => {
     expect(text.text).not.toContain("未送信");
   });
 
-  it("takes ⌘Return pressed again before main answers as the same send, not another", async () => {
+  it("sends typed words at once while a waiting message sent now is not answered yet", () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
-    let answer: () => void = () => undefined;
     vi.mocked(actions.sendPendingNow).mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          answer = resolve;
-        }),
+      () => new Promise<void>(() => undefined),
     );
     fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     type("one more");
     fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
-    expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
-    expect(actions.send).not.toHaveBeenCalled();
-    await act(async () => {
-      answer();
-    });
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
-    expect(actions.send).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
-    expect(actions.send).toHaveBeenCalledTimes(1);
-  });
-
-  it("takes Send now pressed again, or ⌘Return, before main answers as the same send", async () => {
-    const { actions } = draw(withSession([RUNNING, HELD]));
-    let answer: () => void = () => undefined;
-    vi.mocked(actions.sendPendingNow).mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          answer = resolve;
-        }),
-    );
-    const now = () =>
-      within(item("look at the tests")).getByRole("button", {
-        name: "今すぐ送信",
-      });
-    fireEvent.click(now());
-    fireEvent.click(now());
-    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
-    expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      answer();
-    });
-    fireEvent.click(now());
-    expect(actions.sendPendingNow).toHaveBeenCalledTimes(2);
+    expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
 
   it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {
@@ -1236,6 +1603,111 @@ describe("messages waiting to be sent", () => {
     );
     expect(item("and the docs")).toHaveTextContent("未送信");
     expect(item("and the docs")).toHaveAttribute("data-failed");
+  });
+
+  it("says on a message behind one that was not sent that it waits for that one, and lets each be sent or removed", () => {
+    const held = (id: string, text: string, failure?: string) => ({
+      id: pendingId(id),
+      text,
+      images: [],
+      state:
+        failure === undefined
+          ? { kind: "waiting" as const }
+          : { kind: "stands" as const, failure },
+    });
+    const { actions } = draw(
+      withSession([
+        {
+          type: "pending",
+          pending: [
+            held("held:1", "first", "ホストは終わっています"),
+            held("held:2", "second"),
+          ],
+        },
+      ]),
+    );
+    expect(item("first")).toHaveTextContent("未送信: ホストは終わっています");
+    expect(
+      item("second").querySelector(".conversation-pending-label"),
+    ).toHaveTextContent(
+      "待機中 · 2/2 · 前にある未送信のメッセージを送るか削除すると送信",
+    );
+    fireEvent.click(
+      within(item("second")).getByRole("button", { name: "今すぐ送信" }),
+    );
+    expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:2"));
+    fireEvent.click(
+      within(item("second")).getByRole("button", { name: "削除" }),
+    );
+    expect(actions.removePending).toHaveBeenCalledWith(pendingId("held:2"));
+  });
+
+  it("lists DevHub's own beside the person's: whose, what it waits for, sent now or removed and never changed", () => {
+    const devhubs = (
+      id: string,
+      text: string,
+      origin: InjectedOrigin,
+      state: PendingMessage["state"] = { kind: "waiting" },
+    ): PendingMessage => ({
+      id: pendingId(id),
+      text,
+      images: [],
+      state,
+      devhub: { origin },
+    });
+    const events = (last: readonly ConversationEvent[]) =>
+      withSession([
+        ...last,
+        {
+          type: "pending",
+          pending: [
+            devhubs("held:1", "a report came", "orchestrator"),
+            devhubs("held:2", "take this Issue", "injection", {
+              kind: "review",
+            }),
+          ],
+        },
+      ]);
+    const { actions } = draw(events([RUNNING]));
+    const label = (text: string) =>
+      item(text).querySelector(".conversation-pending-label");
+    expect(item("a report came")).toHaveTextContent("Orchestrator から送信");
+    expect(label("a report came")).toHaveTextContent(/^待機中 · 1\/2$/);
+    const inReport = within(item("a report came"));
+    expect(inReport.queryByRole("button", { name: "編集" })).toBeNull();
+    fireEvent.click(inReport.getByRole("button", { name: "今すぐ送信" }));
+    expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
+    fireEvent.click(inReport.getByRole("button", { name: "削除" }));
+    expect(actions.removePending).toHaveBeenCalledWith(pendingId("held:1"));
+
+    expect(label("take this Issue")).toHaveTextContent("文面の確認待ち");
+    expect(
+      within(item("take this Issue")).getByRole("button", {
+        name: "今すぐ送信",
+      }),
+    ).toBeDisabled();
+    cleanup();
+
+    draw(
+      events([
+        {
+          type: "entry",
+          entry: {
+            kind: "turn-end",
+            id: entryId("turn:failed"),
+            outcome: "failed",
+            detail: "overloaded",
+            usage: undefined,
+            durationMs: undefined,
+            stopped: undefined,
+            answers: [],
+          },
+        },
+      ]),
+    );
+    expect(label("a report came")).toHaveTextContent(
+      "ターンが失敗しているため、次のターンが正常に終わると送信",
+    );
   });
 
   it("sends one now, or removes it", () => {
@@ -1276,6 +1748,12 @@ describe("messages waiting to be sent", () => {
       pendingId("held:1"),
     );
     expect(actions.interrupt).not.toHaveBeenCalled();
+    // The keyboard is the composer's again, and the same Esc still held down
+    // stops no turn there.
+    const composer = screen.getByLabelText("エージェントへのメッセージ");
+    expect(composer).toHaveFocus();
+    fireEvent.keyDown(composer, { key: "Escape", repeat: true });
+    expect(actions.interrupt).not.toHaveBeenCalled();
 
     edit();
     fireEvent.change(await screen.findByLabelText("送信待ちのメッセージ"), {
@@ -1293,6 +1771,27 @@ describe("messages waiting to be sent", () => {
       expect(screen.queryByLabelText("送信待ちのメッセージ")).toBeNull(),
     );
     expect(actions.stopEditingPending).toHaveBeenCalledTimes(1);
+    expect(composer).toHaveFocus();
+  });
+
+  it("gives the keyboard it had to the composer as it goes, and leaves it where the person has put it", async () => {
+    const { redraw } = draw(withSession([RUNNING, HELD]));
+    const composer = screen.getByLabelText("エージェントへのメッセージ");
+    fireEvent.click(
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
+    );
+    expect(await screen.findByLabelText("送信待ちのメッセージ")).toHaveFocus();
+    redraw(withSession([RUNNING]));
+    expect(composer).toHaveFocus();
+  });
+
+  it("has its buttons on the line over its bubble, so the bubble's width moves none of them", () => {
+    draw(withSession([RUNNING, HELD]));
+    const one = item("look at the tests");
+    const label = one.querySelector(".conversation-pending-label");
+    for (const name of ["今すぐ送信", "編集", "削除"])
+      expect(label).toContainElement(within(one).getByRole("button", { name }));
+    expect(label?.lastElementChild).toHaveClass("conversation-pending-actions");
   });
 
   it("is changed under the composer's keys: Return is a new line, and nothing is saved while an input method is composing", async () => {
@@ -1313,7 +1812,7 @@ describe("messages waiting to be sent", () => {
     expect(actions.editPending).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "保存" })).toHaveAttribute(
       "title",
-      `保存 (${submitKeys()})`,
+      `保存（${submitKeys()}）`,
     );
   });
 
@@ -1325,7 +1824,7 @@ describe("messages waiting to be sent", () => {
     const field = await screen.findByLabelText("送信待ちのメッセージ");
     expect(field).toHaveAttribute("rows", "3");
     // jsdom applies no stylesheet, so the rule is read where it is written.
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     const rule = (selector: string) =>
       new RegExp(`\\n${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(
         css,
@@ -1397,7 +1896,7 @@ describe("a message to a subagent", () => {
   const spawned = (takesMessages: boolean) =>
     withSession([
       RUNNING,
-      put(
+      entryEvent(
         tool("task", "spawnAgent: list src/", {
           status: "running",
           spawns: {
@@ -1463,7 +1962,7 @@ describe("a message to a subagent", () => {
 
 describe("an answer typed into a request", () => {
   const DENYING = withSession([
-    put(tool("t1", "Bash: rm -rf build", { status: "running" })),
+    entryEvent(tool("t1", "Bash: rm -rf build", { status: "running" })),
     opened(toolRequest("r1", "t1")),
   ]);
   const ASKING = withSession([
@@ -1523,11 +2022,66 @@ describe("an answer typed into a request", () => {
       }),
     );
   });
+
+  it("is there again when the card is drawn anew, told to main as it goes away", async () => {
+    const part = { kind: "request", request: "q1", part: "answers" } as const;
+    const actions = fakeActions({
+      keptDraft: vi.fn((asked: DraftPart) =>
+        Promise.resolve(
+          asked.kind === "request" && asked.part === "answers"
+            ? JSON.stringify({ targets: "Free" })
+            : "",
+        ),
+      ),
+    });
+    const { unmount } = draw(ASKING, actions);
+    const field = screen.getByRole("textbox", { name: "Targets: その他" });
+    await waitFor(() => expect(field).toHaveValue("Free"));
+    expect(actions.keptDraft).toHaveBeenCalledWith(part);
+    fireEvent.change(field, { target: { value: "FreeBSD" } });
+    unmount();
+    expect(actions.saveDraft).toHaveBeenLastCalledWith(
+      JSON.stringify({ targets: "FreeBSD" }),
+      part,
+    );
+  });
+
+  it("comes back in the choice it was typed into, without the keys", async () => {
+    const actions = fakeActions({
+      keptDraft: vi.fn(() =>
+        Promise.resolve(JSON.stringify({ choice: "deny", text: "use the" })),
+      ),
+    });
+    draw(DENYING, actions);
+    const field = await screen.findByRole("textbox", { name: "Deny" });
+    expect(field).toHaveValue("use the");
+    expect(field).not.toHaveFocus();
+  });
+
+  it("is kept while the conversation is read again, its request not there yet", () => {
+    const { actions, redraw } = draw(ASKING);
+    redraw({ ...withSession([]), restoring: true });
+    redraw(ASKING);
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it("is over once its request is withdrawn", () => {
+    const { actions, redraw } = draw(ASKING);
+    redraw(withSession([]));
+    for (const part of ["answers", "choice"] as const)
+      expect(actions.saveDraft).toHaveBeenCalledWith("", {
+        kind: "request",
+        request: "q1",
+        part,
+      });
+  });
 });
 
 describe("images", () => {
   const png = (name: string) =>
-    new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
+    new File([new Uint8Array([137, 80, 78, 71, 13, 10])], name, {
+      type: "image/png",
+    });
   const box = () =>
     document.querySelector<HTMLElement>(".conversation-composer-box")!;
 
@@ -1547,16 +2101,18 @@ describe("images", () => {
     expect(screen.queryByRole("button", { name: "one.png を削除" })).toBeNull();
     type("what is this?");
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("what is this?", [
-      {
-        mediaType: "image/png",
-        source: { kind: "data", base64: "iVBORw==" },
-        label: "two.png",
-      },
-    ]);
-    await waitFor(() =>
-      expect(screen.queryByRole("list", { name: "添付した画像" })).toBeNull(),
+    expect(actions.send).toHaveBeenCalledWith(
+      "what is this?",
+      [
+        {
+          mediaType: "image/png",
+          source: { kind: "data", base64: "iVBORw0K" },
+          label: "two.png",
+        },
+      ],
+      { words: "" },
     );
+    expect(screen.queryByRole("list", { name: "添付した画像" })).toBeNull();
   });
 
   it("the box is its page's input for a drop: pictures attached (sent without words), paths typed at the caret", async () => {
@@ -1581,9 +2137,11 @@ describe("images", () => {
     );
     expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("", [
-      expect.objectContaining({ label: "drop.png" }),
-    ]);
+    expect(actions.send).toHaveBeenCalledWith(
+      "",
+      [expect.objectContaining({ label: "drop.png" })],
+      { words: "" },
+    );
     act(() => {
       found?.input.insert("/Users/me/a b.png");
     });
@@ -1595,7 +2153,9 @@ describe("images", () => {
     const input = document.querySelector<HTMLInputElement>(
       ".conversation-composer-actions input[type=file]",
     )!;
-    expect(input.accept).toBe("image/png,image/jpeg,image/gif,image/webp");
+    expect(input.accept).toBe(
+      "image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp,image/svg+xml",
+    );
     const click = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "画像を添付" }));
     expect(click).toHaveBeenCalledOnce();
@@ -1606,13 +2166,17 @@ describe("images", () => {
       ).toBeInTheDocument(),
     );
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("", [
-      {
-        mediaType: "image/png",
-        source: { kind: "data", base64: "iVBORw==" },
-        label: "IMG_0001.png",
-      },
-    ]);
+    expect(actions.send).toHaveBeenCalledWith(
+      "",
+      [
+        {
+          mediaType: "image/png",
+          source: { kind: "data", base64: "iVBORw0K" },
+          label: "IMG_0001.png",
+        },
+      ],
+      { words: "" },
+    );
   });
 
   it("refuses a file that is not an image a model takes, at the page's root, naming it", async () => {
@@ -1626,9 +2190,43 @@ describe("images", () => {
     expect(
       (vi.mocked(actions.reportFailure).mock.calls[0]![0] as Error).message,
     ).toBe(
-      "notes.pdf は添付できません: エージェントが受け付ける画像は PNG、JPEG、GIF、WebP です。",
+      "notes.pdf は画像として扱えません。扱えるのは、中身が PNG、JPEG、GIF、WebP、AVIF、BMP、SVG の画像です。",
     );
     expect(screen.queryByRole("list", { name: "添付した画像" })).toBeNull();
+  });
+
+  it("sends one a CLI may not read as a PNG made of it, by its bytes and not its name, and says one that cannot be made", async () => {
+    const { actions } = draw(withSession());
+    const made = vi
+      .spyOn(diagramCopy, "pngOf")
+      .mockResolvedValue(new Uint8Array([137, 80, 78, 71, 13, 10]));
+    onTestFinished(() => made.mockRestore());
+    const svg = () => new File(["<svg/>"], "logo.jpg", { type: "image/jpeg" });
+    fireEvent.paste(composer(), { clipboardData: { files: [svg()] } });
+    await screen.findByRole("button", { name: "logo.png を削除" });
+    expect(made).toHaveBeenCalledWith(
+      `data:image/svg+xml;base64,${btoa("<svg/>")}`,
+    );
+    press("Enter", SEND);
+    expect(actions.send).toHaveBeenCalledWith(
+      "",
+      [
+        {
+          mediaType: "image/png",
+          source: { kind: "data", base64: "iVBORw0K" },
+          label: "logo.png",
+        },
+      ],
+      { words: "" },
+    );
+    made.mockRejectedValue(new Error("no pixels"));
+    fireEvent.paste(composer(), { clipboardData: { files: [svg()] } });
+    await waitFor(() => expect(actions.reportFailure).toHaveBeenCalledOnce());
+    expect(
+      (vi.mocked(actions.reportFailure).mock.calls[0]![0] as Error).message,
+    ).toBe(
+      "logo.jpg は添付できません: エージェントに送るための PNG にできませんでした（SVG の画像です）。",
+    );
   });
 
   it("leaves text pasted as text", () => {
@@ -1653,17 +2251,120 @@ describe("the unsent draft", () => {
     await act(async () => {});
   }
 
-  it("is reported once typing pauses, not on every keystroke", () => {
+  it("is reported as typing begins, then as it is at each interval for as long as it goes on, and its end", () => {
     const { actions } = draw(withSession());
+    const said = () =>
+      vi.mocked(actions.saveDraft).mock.calls.map(([words]) => words);
+    const all = "fix the build";
+    // Four keys an interval, with no pause.
+    for (let typed = 1; typed <= all.length; typed += 1) {
+      type(all.slice(0, typed));
+      act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS / 4));
+      expect(typed - said().at(-1)!.length).toBeLessThan(4);
+    }
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
+    expect(said()).toEqual(["f", "fix ", "fix the ", "fix the buil", all]);
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 3));
+    expect(said()).toHaveLength(5);
+    type("fix the build now");
+    expect(said().at(-1)).toBe("fix the build now");
+  });
+
+  it("that main could not keep is told again as it changes, not over and over", async () => {
+    const actions = fakeActions({
+      beginDraft: vi.fn(() => Promise.reject(new Error("disk full"))),
+    });
+    draw(withSession(), actions, false, NOT_YET);
     type("fix");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS - 1));
+    await settle();
+    for (let each = 0; each < 5; each += 1) {
+      act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
+      await settle();
+    }
+    expect(actions.beginDraft).toHaveBeenCalledTimes(1);
     type("fix the");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS - 1));
-    type("fix the build");
-    expect(actions.saveDraft).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    await settle();
+    expect(actions.beginDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it("gone on with on a phone is in the field, ahead of what the phone did not know was typed here", async () => {
+    const elsewhere = new Set<(words: string) => void>();
+    const { actions } = draw(
+      withSession(),
+      fakeActions({
+        onDraftElsewhere: (listener) => {
+          elsewhere.add(listener);
+          return () => elsewhere.delete(listener);
+        },
+      }),
+    );
+    const goesOn = (words: string) => {
+      act(() => {
+        for (const listener of elsewhere) listener(words);
+      });
+    };
+    type("fix");
+    await settle();
+    goesOn("fix the build");
+    expect(composer()).toHaveValue("fix the build");
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).toHaveBeenCalledTimes(1);
-    expect(actions.saveDraft).toHaveBeenCalledWith("fix the build");
+    // Written there before main heard what is typed here.
+    type("fix the build now");
+    goesOn("fix the tests");
+    const both = "fix the tests\n\nfix the build now";
+    expect(composer()).toHaveValue(both);
+    // Main's was one side's alone: told at once.
+    expect(actions.saveDraft).toHaveBeenLastCalledWith(both);
+    // An IME's composition is not broken off, nor what is written there lost.
+    await settle();
+    fireEvent.compositionStart(composer());
+    goesOn("and the docs");
+    expect(composer()).toHaveValue(`and the docs\n\n${both}`);
+  });
+
+  it("has its pictures again, and says by name which attached one is not kept and why", async () => {
+    const image = {
+      mediaType: "image/png",
+      source: { kind: "data", base64: "iVBORw0K" },
+      label: "kept.png",
+    } as const;
+    const add = vi.fn(() => Promise.resolve("上限です。"));
+    const drop = vi.fn(() => Promise.resolve());
+    const { actions } = draw(
+      withSession(),
+      fakeActions({
+        draftPictures: {
+          get: () => Promise.resolve([{ id: "p-1", image }]),
+          add,
+          drop,
+          heard: () => () => undefined,
+        },
+      }),
+    );
+    await settle();
+    // Main has it already, and is not told of it again.
+    expect(add).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "送信" }));
+    expect(actions.send).toHaveBeenCalledWith("", [image], { words: "" });
+    expect(drop).not.toHaveBeenCalled();
+    vi.useRealTimers();
+    fireEvent.paste(composer(), {
+      clipboardData: {
+        files: [
+          new File([new Uint8Array([137, 80, 78, 71, 13, 10])], "new.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+    const said = await screen.findByText(
+      /「new\.png」は下書きと一緒に残せません/u,
+    );
+    expect(said).toHaveTextContent("上限です。");
+    fireEvent.click(screen.getByRole("button", { name: "new.png を削除" }));
+    expect(said).not.toBeInTheDocument();
+    expect(drop).toHaveBeenCalledOnce();
   });
 
   it("is reported at once when the page is unloaded, the composer loses the keyboard, or it goes away", () => {
@@ -1682,47 +2383,89 @@ describe("the unsent draft", () => {
     expect(actions.saveDraft).toHaveBeenLastCalledWith("four");
     expect(actions.saveDraft).toHaveBeenCalledTimes(4);
     // Nothing is said twice: the pause that was pending has nothing new.
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
     expect(actions.saveDraft).toHaveBeenCalledTimes(4);
   });
 
-  it("comes back into the composer when main says what it kept, ahead of anything typed since", () => {
-    const actions = fakeActions();
+  it("comes back into the composer when main says what it kept, ahead of anything typed since", async () => {
+    const answers: ((kept: string) => void)[] = [];
+    const actions = fakeActions({
+      beginDraft: vi.fn(
+        () => new Promise<string>((resolve) => answers.push(resolve)),
+      ),
+    });
     const { answerDraft } = draw(withSession(), actions, false, NOT_YET);
-    type("and the docs");
     // Until main has said, an empty or new composer must not replace its copy.
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
     fireEvent(window, new Event("pagehide"));
+    expect(actions.beginDraft).not.toHaveBeenCalled();
+    type("and the docs");
     expect(actions.saveDraft).not.toHaveBeenCalled();
+    answers[0]?.("look at the tests");
+    await settle();
     answerDraft("look at the tests");
     expect(composer()).toHaveValue("look at the tests\n\nand the docs");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
-    expect(actions.saveDraft).toHaveBeenCalledWith(
-      "look at the tests\n\nand the docs",
-    );
+    // Which is what main has: nothing more is said of it.
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it("is main's to keep before main has said what it has, typed on, left or unloaded", async () => {
+    const answers: ((kept: string) => void)[] = [];
+    const actions = fakeActions({
+      beginDraft: vi.fn(
+        () => new Promise<string>((resolve) => answers.push(resolve)),
+      ),
+    });
+    const { answerDraft } = draw(withSession(), actions, false, NOT_YET);
+    type("and the");
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
+    type("and the docs");
+    fireEvent(window, new Event("pagehide"));
+    const [first, second] = vi.mocked(actions.beginDraft).mock.calls;
+    expect(first?.[1]).toBe("and the");
+    expect(second).toEqual([first?.[0], "and the docs"]);
+    // The attachment, read before or after that: main's answer to it counts.
+    answerDraft("look at the tests\n\nand the");
+    expect(composer()).toHaveValue("and the docs");
+    answers[0]?.("look at the tests");
+    await settle();
+    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    answers[1]?.("look at the tests");
+    await settle();
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
+    expect(composer()).toHaveValue("look at the tests\n\nand the docs");
+    expect(actions.saveDraft).not.toHaveBeenCalled();
+    type("look at the tests");
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
+    expect(actions.saveDraft).toHaveBeenCalledWith("look at the tests");
   });
 
   it("restored as it was is not reported again", () => {
     const { actions } = draw(withSession(), fakeActions(), false, "kept");
     expect(composer()).toHaveValue("kept");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS * 2));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS * 2));
     fireEvent(window, new Event("pagehide"));
     expect(actions.saveDraft).not.toHaveBeenCalled();
   });
 
-  it("is cleared at once by sending it, and by emptying the field", async () => {
+  it("is cleared at once by sending it, and by emptying the field", () => {
     const { actions } = draw(withSession(), fakeActions(), false, "kept");
+    // Main has the words before it is told the field holds none (`Drafts`).
+    vi.mocked(actions.saveDraft).mockImplementation(() => {
+      if (vi.mocked(actions.saveDraft).mock.calls.length === 1)
+        expect(actions.send).toHaveBeenCalledWith("kept", [], { words: "" });
+      return Promise.resolve();
+    });
     press("Enter", SEND);
-    expect(actions.send).toHaveBeenCalledWith("kept", []);
-    await settle();
     expect(composer()).toHaveValue("");
     expect(actions.saveDraft).toHaveBeenCalledTimes(1);
     expect(actions.saveDraft).toHaveBeenLastCalledWith("");
 
     type("second thoughts");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     type("");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).toHaveBeenLastCalledWith("");
   });
 
@@ -1734,8 +2477,7 @@ describe("the unsent draft", () => {
           id: pendingId("held:1"),
           text: "look at the tests",
           images: [],
-          failure: undefined,
-          editing: false,
+          state: { kind: "waiting" },
         },
       ],
     };
@@ -1746,7 +2488,7 @@ describe("the unsent draft", () => {
     fireEvent.change(screen.getByLabelText("送信待ちのメッセージ"), {
       target: { value: "look at the unit tests" },
     });
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).toHaveBeenLastCalledWith(
       "look at the unit tests\n\nand the docs",
     );
@@ -1754,7 +2496,7 @@ describe("the unsent draft", () => {
     fireEvent.keyDown(screen.getByLabelText("送信待ちのメッセージ"), {
       key: "Escape",
     });
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     expect(actions.saveDraft).toHaveBeenLastCalledWith("and the docs");
   });
 
@@ -1766,8 +2508,7 @@ describe("the unsent draft", () => {
           id: pendingId("held:1"),
           text: "look at the tests",
           images: [],
-          failure: undefined,
-          editing: false,
+          state: { kind: "waiting" },
         },
       ],
     };
@@ -1776,7 +2517,9 @@ describe("the unsent draft", () => {
     await settle();
     const field = screen.getByLabelText("送信待ちのメッセージ");
     fireEvent.change(field, { target: { value: "look at the unit tests" } });
-    expect(actions.saveDraft).not.toHaveBeenCalled();
+    expect(actions.saveDraft).not.toHaveBeenCalledWith(
+      "look at the unit tests",
+    );
     fireEvent.blur(field);
     expect(actions.saveDraft).toHaveBeenLastCalledWith(
       "look at the unit tests",
@@ -1784,13 +2527,13 @@ describe("the unsent draft", () => {
   });
 
   it("hands a report that failed to the page's root", async () => {
-    const refused = new Error("drafts.json: disk full");
+    const refused = new Error("unsent.json: disk full");
     const actions = fakeActions({
       saveDraft: vi.fn(() => Promise.reject(refused)),
     });
     draw(withSession(), actions);
     type("words");
-    act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
+    act(() => vi.advanceTimersByTime(DRAFT_REPORT_MS));
     await settle();
     expect(actions.reportFailure).toHaveBeenCalledWith(refused);
   });

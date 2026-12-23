@@ -1,0 +1,363 @@
+/**
+ * The profiles Agents are started from (`agentProfiles.ts`): what a launch
+ * from one is asked to run, its command on the Workspace's machine, and which
+ * one an Agent can be switched to.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultConfig, type Config } from "../../model/config.js";
+import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
+import { agentId, sessionId } from "../../model/ids.js";
+import type { AgentRestoreRecord } from "../../model/agent.js";
+import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
+import { workspaceLocation } from "../../model/location.js";
+import { addRunningAgent } from "../../model/agents.testKit.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
+import { failureText } from "../../model/failure.js";
+import { codexStructuredArgs } from "../agent/conversation/sessionArgs.js";
+import { toDomainProfile } from "./domainProfile.js";
+import type { AgentProfilesPorts } from "./agentProfiles.js";
+import { basename, dirname } from "node:path";
+import { agentCliMissing } from "../../model/runtimeMissing.js";
+import { bothRead } from "../../model/refusal.js";
+
+const resolveProgram = vi.fn();
+vi.mock("../runtime/registry.js", async (original) => ({
+	...(await original<typeof import("../runtime/registry.js")>()),
+	runtimeFor: () => ({
+		id: "local",
+		resolveProgram: (command: string, path: string) =>
+			resolveProgram(command, path),
+	}),
+}));
+/** The commands of the profiles whose CLI keeps the session asked for. */
+const keeps = new Set<string>();
+vi.mock("../agent/conversation/resume.js", async (original) => ({
+	...(await original<typeof import("../agent/conversation/resume.js")>()),
+	sessionPresent: async (_runtime: unknown, profile: { command: string }) =>
+		keeps.has(profile.command),
+}));
+
+const { AgentProfiles } = await import("./agentProfiles.js");
+
+const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const HERE = workspaceLocation({ kind: "local", path: "/projects/app" });
+
+const profile = (
+	id: string,
+	more: Partial<ConfiguredAgentProfile> = {},
+): ConfiguredAgentProfile => ({
+	id,
+	display_name: id,
+	kind: "claude",
+	command: id,
+	args: [],
+	env: {},
+	...more,
+});
+
+const PROFILES = [
+	profile("claude", { args: ["--model", "own"] }),
+	profile("second", { description: "for long work" }),
+	profile("quiet", { hidden: true }),
+	profile("bare", { bare: true }),
+	profile("codex", { kind: "codex" }),
+];
+
+function world(ports: Partial<AgentProfilesPorts> = {}) {
+	const config: Config = { ...defaultConfig(), agent_profiles: [...PROFILES] };
+	const model = scratchModel();
+	addRunningAgent(
+		model,
+		model.scratchWorkspaceId,
+		AGENT,
+		toDomainProfile(PROFILES[0]!),
+	);
+	return new AgentProfiles({
+		config: () => config,
+		model: () => model,
+		session: async () => sessionId("session-1"),
+		sessionModel: () => undefined,
+		left: () => ({}),
+		searchPath: () => "/usr/bin",
+		missing: (resolved) => ({
+			message: `not found: ${JSON.stringify(resolved)}`,
+			shown: "見つかりません。",
+		}),
+		signInOf: () => undefined,
+		...ports,
+	});
+}
+
+/** What a refusal says, whichever way it was raised. */
+const said = async (asked: Promise<unknown>): Promise<string> =>
+	failureText(
+		await asked.then(
+			() => "not refused",
+			(e: unknown) => e,
+		),
+	);
+
+beforeEach(() => {
+	keeps.clear();
+	resolveProgram.mockReset();
+	resolveProgram.mockImplementation(async (command: string) => ({
+		kind: "resolved",
+		value: `/opt/bin/${command}`,
+	}));
+});
+
+describe("the profiles there are", () => {
+	it("are listed for a new Agent with those whose command is not on this machine marked, and those of another machine as they are", async () => {
+		const profiles = world({
+			searchPath: () => dirname(process.execPath),
+			config: () => ({
+				...defaultConfig(),
+				agent_profiles: [
+					profile("here", { command: basename(process.execPath) }),
+					profile("gone", { command: "no-such-command-anywhere" }),
+					profile("quiet", { hidden: true }),
+				],
+			}),
+		});
+		const problems = async (at: Parameters<typeof profiles.offeredIn>[0]) =>
+			(await profiles.offeredIn(at)).map(({ id, problem }) => [id, problem]);
+		expect(
+			await problems(
+				workspaceLocation({ kind: "local", path: "/projects/app" }),
+			),
+		).toEqual([
+			["here", undefined],
+			["gone", agentCliMissing("no-such-command-anywhere")],
+		]);
+		expect(await problems(undefined)).toEqual([
+			["here", undefined],
+			["gone", undefined],
+		]);
+	});
+
+	it("are offered without the hidden ones, and the same each time they are asked for", () => {
+		const profiles = world();
+		const offered = profiles.wire();
+		expect(offered.profiles.map((one) => one.id)).toEqual([
+			"claude",
+			"second",
+			"bare",
+			"codex",
+		]);
+		const all = profiles.wire(true);
+		expect(all.profiles.map((one) => one.id)).toContain("quiet");
+		expect(profiles.wire()).toEqual(offered);
+	});
+
+	it("are all listed for the command line, each with what it is for", () => {
+		const listed = world({
+			left: (id) =>
+				id === "second"
+					? { limited: { reason: bothRead("at its limit") } }
+					: {},
+		}).listed();
+		const of = (id: string) => listed.find((one) => one.id === id);
+		expect(listed.map((one) => one.id)).toEqual(PROFILES.map((one) => one.id));
+		expect(of("second")).toMatchObject({
+			description: "for long work",
+			limited: { reason: bothRead("at its limit") },
+		});
+		expect(of("quiet")).toMatchObject({ hidden: true });
+		expect(of("bare")).toMatchObject({ bare: true });
+		expect(of("claude")).not.toHaveProperty("purposes");
+	});
+
+	it("say why a session of one could not start, and nothing when it could", async () => {
+		const profiles = world();
+		expect(await profiles.problemAt(HERE, "claude")).toBeUndefined();
+		expect(await profiles.problemAt(HERE, "gone")).toBe(
+			"「gone」というエージェントプロファイルはありません。",
+		);
+	});
+
+	it("include the orchestrator's own launch, which no setting lists", () => {
+		const profiles = world();
+		expect(profiles.configured(ORCHESTRATOR_LAUNCH_ID)).toMatchObject({
+			id: ORCHESTRATOR_LAUNCH_ID,
+			kind: "claude",
+			command: "claude",
+		});
+		expect(profiles.configured("second")?.description).toBe("for long work");
+		expect(profiles.configured("gone")).toBeUndefined();
+	});
+});
+
+describe("what a launch is asked to run", () => {
+	it("is refused in words when nobody has the profile, or its CLI has no such session or model", () => {
+		const profiles = world();
+		expect(profiles.forLaunch("gone", [], undefined, undefined)).toMatchObject({
+			kind: "failed",
+			reason: bothRead("「gone」というエージェントプロファイルはありません。"),
+		});
+		expect(
+			profiles.forLaunch("codex", [], undefined, { name: "m", chosen: true }),
+		).toMatchObject({ kind: "failed", code: "agent_profile_unavailable" });
+	});
+
+	it("goes on with a session on the model it was given, and says a model chosen now", () => {
+		const profiles = world({
+			sessionModel: (session) =>
+				session === "session-1" ? "given" : undefined,
+		});
+		const resumed = profiles.forLaunch(
+			"claude",
+			[],
+			sessionId("session-1"),
+			undefined,
+		);
+		if (resumed.kind === "failed") throw new Error(resumed.reason.message);
+		expect(resumed.profile.args.join(" ")).toContain("--model given");
+		expect(resumed.profile.args.join(" ")).not.toContain("--model own");
+		expect(resumed.profile.args.slice(-2)).toEqual(["--resume", "session-1"]);
+		expect(resumed.chosenModel).toBeUndefined();
+
+		const chosen = profiles.forLaunch("claude", ["--extra"], undefined, {
+			name: "chosen",
+			chosen: true,
+		});
+		if (chosen.kind === "failed") throw new Error(chosen.reason.message);
+		expect(chosen.profile.args).toContain("--extra");
+		expect(chosen.profile.args.join(" ")).toContain("--model chosen");
+		expect(chosen.chosenModel).toBe("chosen");
+	});
+
+	it("is what an Agent an earlier run left without starting is on", () => {
+		const model = scratchModel();
+		const left = (
+			last: number,
+			profileId: string,
+			kind: "claude" | "codex",
+			ask: AgentRestoreRecord["ask"],
+		) => {
+			const id = agentId(`550e8400-e29b-41d4-a716-44665544010${String(last)}`);
+			model.restoreAgent({
+				id,
+				workspaceId: model.scratchWorkspaceId,
+				profile: toDomainProfile(profile(profileId, { kind })),
+				ordinal: last,
+				ask,
+			});
+			return () => model.agent(id)!.profile;
+		};
+		const resumed = left(1, "codex", "codex", {
+			extraArgs: ["--extra"],
+			resume: sessionId("session-1"),
+		});
+		const bare = left(2, "bare", "claude", { extraArgs: [] });
+		const chosen = left(3, "claude", "claude", {
+			extraArgs: [],
+			model: { name: "chosen", chosen: true },
+		});
+		// Its profile is another CLI's by now, and one nobody has any more.
+		const changed = left(4, "codex", "claude", { extraArgs: ["--extra"] });
+		const gone = left(5, "gone", "claude", { extraArgs: ["--extra"] });
+
+		const profiles = world({ model: () => model });
+		profiles.profileUnstarted();
+
+		const asked = profiles.forLaunch(
+			"codex",
+			["--extra"],
+			sessionId("session-1"),
+			undefined,
+		);
+		if (asked.kind === "failed") throw new Error(asked.reason.message);
+		expect(resumed()).toEqual(toDomainProfile(asked.profile));
+		expect(codexStructuredArgs(resumed().args).resumeThreadId).toBe(
+			"session-1",
+		);
+		expect(bare().bare).toBe(true);
+		expect(chosen().chosenModel).toBe("chosen");
+		expect(changed()).toMatchObject({ kind: "claude", args: [] });
+		expect(gone()).toMatchObject({ id: "gone", args: [] });
+	});
+
+	it("runs the command its machine found, or says why there is none", async () => {
+		const profiles = world();
+		const found = await profiles.resolvedOn(HERE, "second", [], undefined);
+		expect(found).toMatchObject({
+			kind: "resolved",
+			profile: { command: "/opt/bin/second" },
+		});
+		expect(resolveProgram).toHaveBeenLastCalledWith("second", "/usr/bin");
+
+		resolveProgram.mockResolvedValue({ kind: "unavailable" });
+		const place = { kind: "local", path: "/projects/app" } as const;
+		const unread = await said(profiles.forSessions(place, "second"));
+		expect(unread).toContain("not found: ");
+		// Nothing was started: what failed is the reading of its sessions.
+		expect(unread).toContain(
+			"エージェントのセッションを読み込めませんでした。",
+		);
+	});
+});
+
+describe("switching an Agent's profile", () => {
+	it("offers its CLI's own, the one it runs from marked, with what is left", () => {
+		const choices = world({
+			left: (id) => (id === "second" ? { left: { kind: "none" } } : {}),
+		}).choicesFor(AGENT);
+		expect(choices).toEqual([
+			{ id: "claude", label: "claude", current: true, left: {} },
+			{
+				id: "second",
+				label: "second",
+				current: false,
+				description: "for long work",
+				left: { left: { kind: "none" } },
+			},
+		]);
+	});
+
+	it("is refused before anything is touched for another CLI, a bare one and no profile", async () => {
+		const profiles = world();
+		for (const [id, words] of [
+			["gone", "「gone」というエージェントプロファイルはありません。"],
+			["codex", "codex"],
+			["bare", "ツールのない素のセッション"],
+			[ORCHESTRATOR_LAUNCH_ID, "というエージェントプロファイルはありません。"],
+		] as const)
+			expect(await said(profiles.toSwitchTo(AGENT, id))).toContain(words);
+		expect(resolveProgram).not.toHaveBeenCalled();
+	});
+
+	it("carries the session, unless only the old profile's CLI keeps it", async () => {
+		const profiles = world();
+		keeps.add("/opt/bin/second");
+		const switched = await profiles.toSwitchTo(AGENT, "second");
+		expect(switched).toMatchObject({
+			conversation: "carried",
+			model: defaultConfig().agents.claude.model,
+			profile: { id: "second", command: "/opt/bin/second" },
+		});
+		expect(switched.profile.args.slice(-2)).toEqual(["--resume", "session-1"]);
+
+		keeps.clear();
+		keeps.add("claude");
+		expect(await said(profiles.toSwitchTo(AGENT, "second"))).toContain(
+			"セッションを別の場所に保存していて",
+		);
+	});
+});
+
+describe("an open Agent's profile", () => {
+	it("says its configured arguments and its own model", () => {
+		const profiles = world();
+		expect(profiles.argsOf(AGENT)).toEqual(["--model", "own"]);
+		expect(profiles.profileModel("claude")).toBe("own");
+		expect(profiles.profileModel("codex")).toBeUndefined();
+	});
+
+	it("starts nothing new once the settings have it no longer: a page drawn asks, and that is no refusal", () => {
+		const profiles = world({
+			config: () => ({ ...defaultConfig(), agent_profiles: [] }),
+		});
+		expect(profiles.argsOf(AGENT)).toBeUndefined();
+	});
+});

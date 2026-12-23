@@ -93,7 +93,7 @@ describe("a page's popup", () => {
 		});
 	});
 
-	it("is not shown by itself when an Agent's act opened it: a window shown is a window focused (#335)", () => {
+	it("is not shown by itself when an Agent's act opened it: a window shown is a window focused", () => {
 		expect(
 			popupWindowOptions(undefined, "", true, guestPreferences(PRELOAD)),
 		).toMatchObject({

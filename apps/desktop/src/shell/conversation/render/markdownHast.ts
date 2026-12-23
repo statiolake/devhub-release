@@ -6,8 +6,9 @@
  *
  * GitHub's extensions (tables, strikethrough, task lists, autolinks), DevHub's
  * URLs (`remarkUrls.ts`) and math typeset by KaTeX. Raw HTML in the source is
- * not drawn at all: the text came out of a model, and the page will not
- * become whatever markup it chose to write. That, and the rule a link's or a
+ * its own text (`htmlAsText`): the text came out of a model, and the page will
+ * not become whatever markup it chose to write, nor lose the words that only
+ * look like markup (`--profile <id>`). That, and the rule a link's or a
  * picture's address is held to (`urlTransform`), is what makes an Agent's
  * Markdown safe to draw: no element comes from the source but the ones
  * Markdown itself makes, no attribute but theirs, and no address with a
@@ -150,6 +151,44 @@ function finish(node: Root | RootContent): void {
   if ("children" in node) for (const child of node.children) finish(child);
 }
 
+const lineBreak = (): Element => ({
+  type: "element",
+  tagName: "br",
+  properties: {},
+  children: [],
+});
+
+/** The nodes that hold blocks: HTML directly in one is a block of its own. */
+const BLOCK_PARENTS = new Set([
+  "root",
+  "blockquote",
+  "listItem",
+  "footnoteDefinition",
+]);
+
+/**
+ * Raw HTML, as what it says: a `<br>` is the line break Markdown has no other
+ * word for in a table's cell, a comment is nothing, and any other tag is the
+ * text it was written as. A block of HTML is a paragraph, its lines kept.
+ */
+function htmlAsText(
+  _state: unknown,
+  node: { readonly value: string },
+  parent: { readonly type: string } | undefined,
+): Element | ElementContent[] | undefined {
+  const value = node.value.replace(/<!--[\s\S]*?(?:-->|$)/gu, "").trim();
+  if (value === "") return undefined;
+  const parts = value
+    .split(/<br\s*\/?>|\n/iu)
+    .flatMap((line, index): ElementContent[] => [
+      ...(index === 0 ? [] : [lineBreak()]),
+      ...(line === "" ? [] : [{ type: "text" as const, value: line }]),
+    ]);
+  return BLOCK_PARENTS.has(parent?.type ?? "root")
+    ? { type: "element", tagName: "p", properties: {}, children: parts }
+    : parts;
+}
+
 const processors = new Map<MarkdownMode, ReturnType<typeof processorFor>>();
 
 function processorFor(mode: MarkdownMode) {
@@ -157,16 +196,19 @@ function processorFor(mode: MarkdownMode) {
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkUrls)
-    .use(remarkMath)
-    // HTML in the source is dropped, not drawn (`allowDangerousHtml` off).
-    .use(remarkRehype);
-  if (mode === "unsettled") return base.use(rehypeKatex, KATEX_OPTIONS);
+    .use(remarkMath);
+  // The person's own file has its source beside it: its layout's HTML is left
+  // out (`allowDangerousHtml` off), not written over the document.
   if (mode === "lines")
     return base
+      .use(remarkRehype)
       .use(rehypeSourceLines)
       .use(rehypeKatex, KATEX_OPTIONS)
       .use(rehypeLinks);
-  return base.use(rehypeKatex, KATEX_OPTIONS).use(rehypeLinks);
+  const drawn = base
+    .use(remarkRehype, { handlers: { html: htmlAsText } })
+    .use(rehypeKatex, KATEX_OPTIONS);
+  return mode === "unsettled" ? drawn : drawn.use(rehypeLinks);
 }
 
 /** `source`, parsed as `mode` says. */

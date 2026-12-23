@@ -1,5 +1,5 @@
 /**
- * `:qa` (`docs/editor.md` "Buffers and windows"): every window of the
+ * `:qa` (`docs/editor.md` "Buffers, windows, tab pages"): every window of the
  * Editor closed, all or none, through the one close rule — the same close
  * of a set `:tabclose` sends, of every place of the Editor's
  * kind (`pane close --scope kind`). `:q` and its rules are `closeWindow`
@@ -9,12 +9,12 @@
 
 import {
   currentWindowId,
-  failed,
+  failedUnsaved,
   ok,
   pane,
   paneOf,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 import { closing } from "./windows";
 
@@ -22,7 +22,7 @@ import { closing } from "./windows";
 export function quitAll(
   session: Session,
   args: { readonly force?: boolean } = {},
-): Step {
+): SessionStep {
   if ([...session.buffers.values()].some((e) => e.writing === true)) {
     return ok(session, [
       { type: "quitAfterWrites", all: true, force: args.force === true },
@@ -32,7 +32,7 @@ export function quitAll(
     args.force === true
       ? undefined
       : closing(session, [...session.windows.keys()]);
-  if (refused !== undefined) return failed(session, refused);
+  if (refused !== undefined) return failedUnsaved(session, refused);
   return ok(session, [
     pane(
       "close",

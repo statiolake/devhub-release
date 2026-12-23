@@ -1,0 +1,30 @@
+/** A Projects (v2) board, as the settings and the tasks name it: `OWNER/NUMBER`. */
+
+/** The same Project, as `OWNER/NUMBER` ignoring case. */
+export function sameProject(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** `my-org/7`: a Projects (v2) board, by its owner's login and its number. */
+export function projectRefProblem(ref: string): boolean {
+  return parseProjectRef(ref) === undefined;
+}
+
+export function parseProjectRef(
+  ref: string,
+): { readonly owner: string; readonly number: number } | undefined {
+  const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/(\d{1,9})$/u.exec(
+    ref.trim(),
+  );
+  if (match === null) return undefined;
+  const number = Number(match[2]);
+  return number > 0 ? { owner: match[1]!, number } : undefined;
+}
+
+/** A board's page on GitHub: `https://github.com/orgs/OWNER/projects/N`. */
+export function projectUrl(ref: string): string | undefined {
+  const parsed = parseProjectRef(ref);
+  return parsed === undefined
+    ? undefined
+    : `https://github.com/orgs/${parsed.owner}/projects/${String(parsed.number)}`;
+}

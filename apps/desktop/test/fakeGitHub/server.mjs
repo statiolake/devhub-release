@@ -307,6 +307,7 @@ function toG(c) {
     headRepository: { nameWithOwner: c.repo },
     author: userG(c.author),
     reviewThreads: () => ({
+      totalCount: c.reviewThreads.length,
       pageInfo: none,
       nodes: c.reviewThreads.map((t) => ({
         isResolved: t.resolved,
@@ -321,7 +322,20 @@ function toG(c) {
         {
           commit: {
             oid: c.head.sha,
-            statusCheckRollup: rollup === null ? null : { state: rollup },
+            statusCheckRollup:
+              rollup === null
+                ? null
+                : {
+                    state: rollup,
+                    contexts: {
+                      totalCount: c.checks.length,
+                      checkRunCountsByState: c.checks.map((k) => ({
+                        state: (k.conclusion ?? "in_progress").toUpperCase(),
+                        count: 1,
+                      })),
+                      statusContextCountsByState: [],
+                    },
+                  },
           },
         },
       ],
@@ -337,12 +351,10 @@ const root = {
     resetAt: new Date(Date.now() + 3600e3).toISOString(),
   }),
   // DevHub searches what is assigned to the viewer and open.
-  search: () => ({
-    pageInfo: none,
-    nodes: all()
-      .filter((c) => open(c) && c.assignees.includes(S.viewer))
-      .map(toG),
-  }),
+  search: () => {
+    const mine = all().filter((c) => open(c) && c.assignees.includes(S.viewer));
+    return { issueCount: mine.length, pageInfo: none, nodes: mine.map(toG) };
+  },
   repositoryOwner: ({ login }) =>
     login === S.project.owner
       ? {

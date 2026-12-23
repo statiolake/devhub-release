@@ -1,28 +1,25 @@
 import { writeFile } from "node:fs/promises";
+import { addRunningAgent } from "./agents.testKit.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppModel } from "./appModel.js";
-import { coordinatorFor, drawn } from "./testWorkspaces.js";
+import { coordinatorFor, drawn } from "./workspaces.testKit.js";
+import { AgentProfile } from "./agentProfile.js";
 import {
-  AgentProfile,
   agentId,
   agentProfileId,
-  CLEAN_CLOSE_INSPECTION,
-  DomainError,
-  DomainErrorCode,
-  displayPath,
-  Workspace,
   workspaceId,
-  workspaceLocation,
   type WorkspaceId,
-} from "./domain.js";
-import {
-  hydrateModel,
-  JsonStateStore,
-  stateFromSnapshot,
-  STATE_SCHEMA_VERSION,
-} from "./persistence.js";
-import { makeScratchDir, removeScratchDir } from "./testScratch.js";
+} from "./ids.js";
+import { DomainError, DomainErrorCode } from "./domainError.js";
+import { Workspace } from "./workspace.js";
+import { workspaceLocation } from "./location.js";
+import { operationId } from "./intents.js";
+import { hydrateModel } from "./stateProjection.js";
+import { JsonStateStore } from "../main/storage/stateStore.js";
+import { STATE_SCHEMA_VERSION } from "./stateRecord.js";
+import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
+import { stateFromSnapshot } from "./state.testKit.js";
 
 const YESTERDAY = workspaceId("550e8400-e29b-41d4-a716-446655440001");
 const TODAY = workspaceId("550e8400-e29b-41d4-a716-446655440002");
@@ -37,11 +34,7 @@ const codex = AgentProfile.create(
 );
 
 function folder(id: WorkspaceId, path: string): Workspace {
-  return new Workspace(
-    id,
-    workspaceLocation({ kind: "local", path }),
-    displayPath(path),
-  );
+  return new Workspace(id, workspaceLocation({ kind: "local", path }));
 }
 
 const yesterday = (): Workspace => folder(YESTERDAY, "/data/junk/20260922");
@@ -59,7 +52,7 @@ function codeOf(run: () => unknown): DomainErrorCode | undefined {
 /** Yesterday's Scratch, with an Agent created in it and selected. */
 function yesterdayWithAgent(): AppModel {
   const model = new AppModel(yesterday());
-  model.addAgent(YESTERDAY, AGENT, codex, "tui");
+  addRunningAgent(model, YESTERDAY, AGENT, codex);
   return model;
 }
 
@@ -73,10 +66,7 @@ describe("Scratch is today's daily-folder Workspace", () => {
     });
     expect(snapshot.workspaces.map((one) => one.label)).toEqual(["Scratch"]);
     expect(snapshot.workspaces[0]?.root).toBe("/data/junk/20260923");
-    expect(snapshot.layout).toEqual({
-      kind: "editor",
-      editor: { kind: "workspace-editor", workspaceId: TODAY },
-    });
+    expect(snapshot.showing).toBe(TODAY);
   });
 
   it("takes Agents like any Workspace", () => {
@@ -90,7 +80,7 @@ describe("Scratch is today's daily-folder Workspace", () => {
     const model = new AppModel(today());
     expect(
       codeOf(() => {
-        model.closeWorkspace(TODAY, CLEAN_CLOSE_INSPECTION, drawn(model));
+        model.closeWorkspace(TODAY, drawn(model));
       }),
     ).toBe(DomainErrorCode.ScratchCannotClose);
   });
@@ -120,12 +110,12 @@ describe("midnight", () => {
     const model = new AppModel(yesterday());
     model.adoptScratchDay(today());
     model.selectContext({ kind: "workspace", workspaceId: YESTERDAY });
-    model.toggleScratch();
+    model.togglePlace("scratch");
     expect(model.snapshot().selection.context).toEqual({
       kind: "workspace",
       workspaceId: TODAY,
     });
-    model.closeWorkspace(YESTERDAY, CLEAN_CLOSE_INSPECTION, drawn(model));
+    model.closeWorkspace(YESTERDAY, drawn(model));
     expect(model.snapshot().workspaces.map((one) => one.id)).toEqual([TODAY]);
   });
 
@@ -151,16 +141,14 @@ describe("midnight", () => {
   it("goes through the coordinator as one intent", () => {
     const coordinator = coordinatorFor(new AppModel(yesterday()));
     const fresh = today();
-    coordinator.dispatchUser({
-      intentId: "00000000-0000-4000-8000-000000000001" as never,
-      operationId: "00000000-0000-4000-8000-000000000002" as never,
-      intent: {
+    coordinator.dispatchUser(
+      {
         type: "adopt_scratch_day",
         workspaceId: fresh.id,
         location: fresh.location,
-        selectedPath: fresh.selectedPath,
       },
-    });
+      operationId("00000000-0000-4000-8000-000000000002"),
+    );
     expect(coordinator.snapshot().scratchWorkspaceId).toBe(TODAY);
   });
 });
@@ -168,7 +156,7 @@ describe("midnight", () => {
 describe("launch", () => {
   it("reconciles a state file from yesterday: yesterday's row, today's Scratch", () => {
     const written = stateFromSnapshot(yesterdayWithAgent().snapshot());
-    const model = hydrateModel(written, [codex], today());
+    const model = hydrateModel(written, today());
     const snapshot = model.snapshot();
     expect(snapshot.scratchWorkspaceId).toBe(TODAY);
     const old = snapshot.workspaces.find((one) => one.id === YESTERDAY);
@@ -178,11 +166,7 @@ describe("launch", () => {
 
   it("keeps today's Workspace, and its id, when the file already has it", () => {
     const written = stateFromSnapshot(new AppModel(today()).snapshot());
-    const model = hydrateModel(
-      written,
-      [],
-      folder(PROJECT, "/data/junk/20260923"),
-    );
+    const model = hydrateModel(written, folder(PROJECT, "/data/junk/20260923"));
     expect(model.snapshot().scratchWorkspaceId).toBe(TODAY);
     expect(model.snapshot().workspaces).toHaveLength(1);
   });
@@ -190,7 +174,7 @@ describe("launch", () => {
   it("writes being on Scratch as Scratch, so tomorrow opens tomorrow's", () => {
     const written = stateFromSnapshot(new AppModel(yesterday()).snapshot());
     expect(written.navigation).toEqual({});
-    const model = hydrateModel(written, [], today());
+    const model = hydrateModel(written, today());
     expect(model.snapshot().selection.context).toEqual({
       kind: "workspace",
       workspaceId: TODAY,
@@ -250,12 +234,9 @@ describe("migrating a version-9 state file", () => {
     expect(load.metadata.migrated).toBe(true);
     expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
     expect(load.state.navigation).toEqual({});
-    expect(load.state.tmux.transition).toMatchObject({
-      kind: "old_cleaned",
-      required: [{ kind: "workspace", workspace_id: PROJECT }],
-    });
+    expect(load.state.tmux).toEqual({ effective_socket_name: "devhub" });
 
-    const model = hydrateModel(load.state, [], today());
+    const model = hydrateModel(load.state, today());
     const snapshot = model.snapshot();
     expect(snapshot.scratchWorkspaceId).toBe(TODAY);
     expect(snapshot.selection.context).toEqual({
@@ -267,7 +248,7 @@ describe("migrating a version-9 state file", () => {
     );
   });
 
-  it("refuses a version-10 file that still names the folderless context", async () => {
+  it("takes the default selection for a version-10 file that still names the folderless context, and says so", async () => {
     const written = stateFromSnapshot(new AppModel(today()).snapshot());
     const path = join(directory, "state.json");
     await writeFile(
@@ -279,6 +260,10 @@ describe("migrating a version-9 state file", () => {
       { mode: 0o600 },
     );
     const load = await new JsonStateStore(path).loadState();
-    expect(load.metadata.corruptionDetail).toContain("navigation.context.kind");
+    expect(load.metadata.corruptionDetail).toBeUndefined();
+    expect(load.state.navigation.context).toBeUndefined();
+    expect(load.metadata.mended?.mends[0]?.reason).toContain(
+      "navigation.context.kind",
+    );
   });
 });

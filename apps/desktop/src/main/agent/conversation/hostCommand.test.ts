@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { savesTexts } from "../../runtime/textFile.testKit.js";
 import type { DirEntry, FileKind, Runtime } from "../../runtime/runtime.js";
 import {
 	agentHostFiles,
 	agentStateDirectory,
 	guiAgentCli,
+	seedJournal,
 } from "./hostCommand.js";
+import { fakeOf } from "../../../model/fake.testKit.js";
 
 const TAG = "0123456789ab";
 const AGENT = "550e8400-e29b-41d4-a716-4466554400d0";
@@ -12,7 +15,7 @@ const AGENT = "550e8400-e29b-41d4-a716-4466554400d0";
 /** A machine with a home and one directory listing, and the removals asked of it. */
 function machine(entries: readonly DirEntry[] | "absent") {
 	const removed: string[] = [];
-	const runtime = {
+	const runtime = fakeOf<Runtime>("Runtime", {
 		home: () => Promise.resolve("/home/testuser"),
 		stat: (): Promise<FileKind> =>
 			Promise.resolve(entries === "absent" ? "absent" : "directory"),
@@ -21,7 +24,10 @@ function machine(entries: readonly DirEntry[] | "absent") {
 			removed.push(path);
 			return Promise.resolve();
 		},
-	} as unknown as Runtime;
+		ptyPlan: undefined,
+		deepestExisting: undefined,
+		linkAt: () => Promise.resolve(undefined),
+	});
 	return { runtime, removed };
 }
 
@@ -81,5 +87,24 @@ describe("Cursor's GUI command", () => {
 			"--force",
 			"acp",
 		]);
+	});
+});
+
+describe("a new Agent's journal", () => {
+	it("begins with what its CLI does not print, and DevHub's own lines before anything of it", async () => {
+		const written = new Map<string, string>();
+		const runtime = fakeOf<Runtime>("Runtime", {
+			names: {},
+			saveFile: savesTexts((path, text) => written.set(path, text)),
+			ptyPlan: undefined,
+			deepestExisting: undefined,
+			linkAt: () => Promise.resolve(undefined),
+		});
+		await seedJournal(runtime, "/state", ["one", "two"], ["own"]);
+		expect(written.get("/state/out")).toBe("one\ntwo\n");
+		expect(written.get("/state/in.log")).toMatch(/^0@\d+ own\n$/u);
+		written.clear();
+		await seedJournal(runtime, "/state", [], []);
+		expect(written.size).toBe(0);
 	});
 });

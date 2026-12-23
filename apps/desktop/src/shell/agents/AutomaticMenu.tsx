@@ -1,0 +1,154 @@
+/**
+ * The Smart Buttons' automatic actions: the bolt, its panel, and when each
+ * fires.
+ */
+
+import type { AgentActionTrigger } from "../../model/agentActions";
+import type { AgentWire } from "../../ipc/appShell";
+import type { AgentActionWire } from "../../ipc/agentActions";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Lingers } from "../motion";
+import { withinLightbox } from "../conversation/Lightbox";
+import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
+
+/** When an automatic action fires, in a line, by its trigger. */
+export const FIRES_WHEN: Partial<Record<AgentActionTrigger, string>> = {
+  commit: "未コミットの変更が残ったターンの後",
+  push: "ブランチに未プッシュのコミットがあるとき",
+  unresolved_review_comments: "新しいレビューコメントが届いたとき",
+  ci_failing: "CI が失敗し始めたとき",
+};
+
+/**
+ * The header's bolt and its panel: every action that may be automatic for
+ * this Agent, each switch with what makes it fire — including the ones whose
+ * button is not on screen now.
+ */
+export function AutomaticMenu({
+  agent,
+  choices,
+  ticked,
+  open,
+  setOpen,
+  set,
+}: {
+  readonly agent: AgentWire;
+  readonly choices: readonly AgentActionWire[];
+  readonly ticked: readonly string[];
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly set: (actionId: string, automatic: boolean) => Promise<unknown>;
+}) {
+  const own = useRef<HTMLSpanElement | null>(null);
+  const menu = useRef<HTMLDivElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
+  const id = useId();
+  // Where the panel was when it opened, in the window. Toggling an action
+  // adds or removes buttons and so moves the box; the panel stays put until
+  // it is closed.
+  const [frozen, setFrozen] = useState<{ left: number; top: number }>();
+  useLayoutEffect(() => {
+    if (!open) {
+      setFrozen(undefined);
+      return;
+    }
+    const rect = menu.current?.getBoundingClientRect();
+    if (rect) setFrozen({ left: rect.left, top: rect.top });
+  }, [open]);
+  const count = choices.filter((choice) => ticked.includes(choice.id)).length;
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: Event) => {
+      if (withinLightbox(event.target)) return;
+      if (!own.current?.contains(event.target as Node | null)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // The keyboard goes back to what opened it, before its row goes.
+      if (menu.current?.contains(document.activeElement))
+        button.current?.focus();
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, setOpen]);
+  return (
+    <span ref={own} className="smart-buttons-automatic">
+      <button
+        ref={button}
+        type="button"
+        className="mac-button smart-buttons-auto"
+        data-size="small"
+        aria-label="自動アクション"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        title={
+          count > 0
+            ? `${String(count)} を ${agent.name} に自動で送信 — 選択する`
+            : `${agent.name} に自動で送るアクションを選択`
+        }
+        {...(count > 0 ? { "data-armed": "" } : {})}
+        onClick={() => setOpen(!open)}
+      >
+        <BoltIcon />
+        {count > 0 ? (
+          <span className="smart-buttons-auto-count">{count}</span>
+        ) : null}
+      </button>
+      <Lingers>
+        {open ? (
+          <div
+            className="mac-float mac-menu smart-buttons-menu"
+            role="menu"
+            id={id}
+            aria-label={`${agent.name} の自動アクション`}
+            ref={menu}
+            {...(frozen === undefined ? {} : { "data-frozen": "" })}
+            style={
+              frozen === undefined
+                ? undefined
+                : {
+                    position: "fixed",
+                    left: `${String(frozen.left)}px`,
+                    top: `${String(frozen.top)}px`,
+                    right: "auto",
+                    bottom: "auto",
+                  }
+            }
+          >
+            <CheckMenuIntro>
+              ボタンが出るのと同時に {agent.name} に自動で送信
+            </CheckMenuIntro>
+            <CheckRows
+              options={choices.map((choice) => {
+                const when = FIRES_WHEN[choice.trigger];
+                return {
+                  id: choice.id,
+                  label: choice.displayName,
+                  ...(when === undefined ? {} : { detail: when }),
+                  on: ticked.includes(choice.id),
+                };
+              })}
+              toggle={(id, on) => {
+                void set(id, on);
+              }}
+            />
+          </div>
+        ) : null}
+      </Lingers>
+    </span>
+  );
+}
+
+function BoltIcon() {
+  return (
+    <svg viewBox="0 0 10 12" width="10" height="12" aria-hidden="true">
+      <path d="M6 0 0 7h4l-1 5 6-7H5z" />
+    </svg>
+  );
+}

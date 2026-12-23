@@ -15,9 +15,9 @@
  * stacked over that one while it is open (`lightboxLayer.ts`).
  *
  * Esc, the close button or a click outside the content closes it, and the
- * focus goes back where it was. It arrives the way a popover does (a fade
- * and a small scale, `conversation-popover-in` on the motion tokens), and
- * without motion when the person asks for less.
+ * focus goes back where it was at once, while it fades. It arrives the way a
+ * popover does (a fade and a small scale, `picker-popover-in` on the
+ * motion tokens), and without motion when the person asks for less.
  */
 
 import {
@@ -28,7 +28,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { leavesBy } from "../components/shell/leavesBy";
 import { floatLayer } from "../window/floats";
+import { motionMs } from "../motion";
 import { CloseIcon } from "./icons";
 import { lightboxOpened } from "./lightboxLayer";
 
@@ -51,18 +53,47 @@ export function Lightbox({
   // Closed by a Back or a Forward while open, too (`closeTopLightbox`).
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => lightboxOpened(() => close.current()), []);
+  /** Fading, already closed for everything but the eye. */
+  const [leaving, setLeaving] = useState(false);
+  /** What closing gives back at once: the keys, and Back and Forward. */
+  const givesBack = useRef<() => void>(() => undefined);
+  const gone = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const leave = () => {
+    if (gone.current !== undefined) return;
+    const ms = motionMs("--motion-exit");
+    if (ms === 0) {
+      close.current();
+      return;
+    }
+    givesBack.current();
+    setLeaving(true);
+    gone.current = setTimeout(() => close.current(), ms);
+  };
+  const leaves = useRef(leave);
+  leaves.current = leave;
   useEffect(() => {
     const before = document.activeElement;
+    const closed = lightboxOpened(() => leaves.current());
     dialog.current?.focus();
-    return () => {
+    let given = false;
+    const give = () => {
+      if (given) return;
+      given = true;
+      closed();
       if (before instanceof HTMLElement && before.isConnected) before.focus();
+    };
+    givesBack.current = give;
+    return () => {
+      clearTimeout(gone.current);
+      give();
     };
   }, []);
   return createPortal(
     <div
       className="conversation-lightbox"
       data-lightbox=""
+      data-leaving={leaving ? "" : undefined}
+      inert={leaving}
       // Its presses and clicks are its own: through the portal they would
       // bubble to the React tree it opened from (a graph popover, the
       // escalation page), and an outside-click check there must not see
@@ -84,7 +115,7 @@ export function Lightbox({
           event.target === event.currentTarget ||
           event.target === dialog.current
         )
-          onClose();
+          leave();
       }}
     >
       <div
@@ -95,10 +126,8 @@ export function Lightbox({
         aria-label={label}
         tabIndex={-1}
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
+          if (leavesBy(event)) {
+            leave();
             return;
           }
           onKeyDown?.(event);
@@ -111,7 +140,7 @@ export function Lightbox({
           data-size="small"
           aria-label="閉じる"
           title="閉じる"
-          onClick={onClose}
+          onClick={leave}
         >
           <CloseIcon />
         </button>

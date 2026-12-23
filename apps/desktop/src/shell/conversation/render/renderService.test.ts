@@ -87,6 +87,19 @@ describe("the render workers", () => {
     expect(service.markdown("x", "settled")).toBeInstanceOf(Promise);
   });
 
+  it("ask a worker that failed nothing more, and say why once none is left", async () => {
+    const { service, workers } = pool();
+    workers[0]!.fail("no module");
+    const held = [
+      service.markdown("a", "settled"),
+      service.markdown("b", "settled"),
+    ];
+    expect(workers.map((one) => one.asked.length)).toEqual([0, 2]);
+    workers[1]!.fail("out of memory");
+    for (const each of [...held, service.markdown("c", "settled")])
+      await expect(each).rejects.toThrow(/render worker failed: out of memory/);
+  });
+
   it("in a document with no workers, are done in place: the same tree, at once", () => {
     const service = new InPlaceRenderService();
     const tree = service.markdown("**b**", "settled");

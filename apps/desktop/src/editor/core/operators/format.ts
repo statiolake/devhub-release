@@ -9,33 +9,18 @@
  * `gq` leaves the cursor on the first non-blank of the last formatted line;
  * `gw` keeps it on the same text (the same word, and the same place in it).
  * `gq` is a language server's range formatter when one provides it
- * (`formatting.ts`, `docs/editor-extensions.md` "Features, keys and how
+ * (`formatting.ts`, `docs/language-servers.md` "Features, keys and how
  * each is drawn"); `gw` never is (`:help gw`: 'formatprg' and 'formatexpr'
  * are not used by it).
  */
 
-import type { ChangeContext, OperatorTarget, Place } from "../context";
+import { mergeTouching, wholeLines } from "../lineSpans";
+import type { ChangeContext, OperatorTarget, AfterChange } from "../context";
 import { formatSettings } from "../options/formatoptions";
-import { formatSpans, mergeSpans } from "../formatting";
+import { formatSpans } from "../formatting";
 import { defineOperator } from "../registry";
 import { formatLines, leaderAt } from "../textFormat";
-
-/** The lines a target covers (a characterwise one ending at a line start leaves that line out). */
-function linesOf(target: OperatorTarget): [number, number] {
-  if (target.type === "char") {
-    const { startLineNumber, endLineNumber, endColumn } = target.range;
-    return [
-      startLineNumber,
-      endColumn === 1 && endLineNumber > startLineNumber
-        ? endLineNumber - 1
-        : endLineNumber,
-    ];
-  }
-  return [target.startLine, target.endLine];
-}
-
-const firstNonBlank = (text: string) =>
-  (/^[ \t]*/u.exec(text)?.[0].length ?? 0) + 1;
+import { firstNonBlankOf, linesOf } from "../targets";
 
 /** Where a line's text starts, its comment leader aside. */
 type LeaderEnd = (line: string) => number;
@@ -108,12 +93,7 @@ function format(
       before.length !== out.length || before.some((l, i) => l !== out[i]);
     const edit = changed
       ? ctx.edit(
-          {
-            startLineNumber: start + p,
-            startColumn: 1,
-            endLineNumber: last - s,
-            endColumn: ctx.buffer.getLineMaxColumn(last - s),
-          },
+          wholeLines(ctx.buffer, start + p, last - s),
           out.slice(p, out.length - s).join(ctx.buffer.getEOL()),
         )
       : undefined;
@@ -125,7 +105,7 @@ function format(
       leader,
     );
 
-    ctx.placeCursor(target.cursor, (after): Place => {
+    ctx.placeCursor(target.cursor, (after): AfterChange => {
       // The line the formatted text starts on, after every cursor's edit.
       const top = edit
         ? after.rangeOf(edit).startLineNumber - p
@@ -139,10 +119,7 @@ function format(
         return { lineNumber: top + at.line, column: at.column + 1 };
       }
       const lineNumber = top + out.length - 1;
-      return {
-        lineNumber,
-        column: firstNonBlank(after.buffer.getLineContent(lineNumber)),
-      };
+      return firstNonBlankOf(after.buffer, lineNumber);
     });
   }
 }
@@ -152,7 +129,7 @@ function formatByServer(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],
 ): void {
-  const spans = mergeSpans(
+  const spans = mergeTouching(
     targets.map((t) => {
       const [start, end] = linesOf(t);
       return { start, end };
@@ -166,13 +143,7 @@ function formatByServer(
           lineNumber: last,
           column: 1,
         }).lineNumber;
-        return {
-          lineNumber,
-          column: Math.min(
-            firstNonBlank(placed.buffer.getLineContent(lineNumber)),
-            Math.max(1, placed.buffer.getLineMaxColumn(lineNumber) - 1),
-          ),
-        };
+        return firstNonBlankOf(placed.buffer, lineNumber);
       });
     }
   });

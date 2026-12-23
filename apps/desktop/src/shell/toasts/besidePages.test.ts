@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { besidePages, overlaps } from "./besidePages";
+import { besidePages, boxesOverlap, stackPlace } from "./besidePages";
 
 describe("whether two boxes share area", () => {
   it("is true where they share area, never where they only touch", () => {
     const page = { x: 100, y: 100, width: 200, height: 100 };
-    expect(overlaps(page, { x: 250, y: 150, width: 100, height: 100 })).toBe(
-      true,
-    );
-    expect(overlaps(page, { x: 300, y: 100, width: 50, height: 50 })).toBe(
+    expect(
+      boxesOverlap(page, { x: 250, y: 150, width: 100, height: 100 }),
+    ).toBe(true);
+    expect(boxesOverlap(page, { x: 300, y: 100, width: 50, height: 50 })).toBe(
       false,
     );
-    expect(overlaps(page, { x: 100, y: 0, width: 200, height: 100 })).toBe(
+    expect(boxesOverlap(page, { x: 100, y: 0, width: 200, height: 100 })).toBe(
       false,
     );
   });
@@ -39,7 +39,7 @@ describe("the notices, which stand while the person works", () => {
       ...stack,
       x: 1200 - (typeof right === "number" ? right : 0) - stack.width,
     };
-    expect(overlaps(box, page)).toBe(false);
+    expect(boxesOverlap(box, page)).toBe(false);
   });
 
   it("go past every page they meet", () => {
@@ -59,5 +59,64 @@ describe("the notices, which stand while the person works", () => {
         16,
       ),
     ).toBe("over");
+  });
+});
+
+describe("the notices and what they never cover", () => {
+  const stack = { y: 60, width: 360, heights: [120], gap: 8, counted: 24 };
+  const window = { width: 1200, height: 800 };
+  const words = { x: 700, y: 90, width: 480, height: 50 };
+
+  it("stand under the words, and at the top where they are not under the stack", () => {
+    const top = { right: undefined, down: 0, shown: 1 };
+    expect(stackPlace(stack, [], [], window, 16)).toEqual(top);
+    const aside = { ...words, x: 100 };
+    expect(stackPlace(stack, [], [aside], window, 16)).toEqual(top);
+    expect(stackPlace(stack, [], [words], window, 16)).toEqual({
+      right: undefined,
+      down: 90 + 50 + 16 - 60,
+      shown: 1,
+    });
+  });
+
+  it("stay beside the pages they meet lower down", () => {
+    const page = { x: 700, y: 150, width: 500, height: 600 };
+    expect(stackPlace(stack, [page], [words], window, 16)).toEqual({
+      right: 1200 - 700 + 16,
+      down: 0,
+      shown: 1,
+    });
+  });
+
+  it("stay at the top where the window has no room under the words", () => {
+    const low = { width: 1200, height: 220 };
+    expect(stackPlace(stack, [], [words], low, 16).down).toBe(0);
+  });
+
+  it("are as many as fit above where the person writes, with the line that counts the rest", () => {
+    const three = { ...stack, heights: [150, 100, 120] };
+    const small = { width: 650, height: 650 };
+    const at = (y: number) =>
+      stackPlace(
+        three,
+        [],
+        [{ x: 0, y, width: 650, height: 650 - y }],
+        small,
+        16,
+      );
+    const all = 60 + 150 + 8 + 100 + 8 + 120;
+    expect(at(all + 8)).toEqual({ right: undefined, down: 0, shown: 3 });
+    expect(at(all + 7).shown).toBe(2);
+    const two = 60 + 100 + 8 + 120 + 8 + 24;
+    expect(at(two + 8).shown).toBe(2);
+    expect(at(two + 7).shown).toBe(1);
+    // Not even one fits: it is still said.
+    expect(at(80)).toEqual({ right: undefined, down: 0, shown: 1 });
+  });
+
+  it("are fewer in a window too low for them all", () => {
+    const three = { ...stack, heights: [150, 100, 120] };
+    const low = { width: 1200, height: 400 };
+    expect(stackPlace(three, [], [], low, 16).shown).toBe(2);
   });
 });

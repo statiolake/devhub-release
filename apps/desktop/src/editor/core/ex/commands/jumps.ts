@@ -26,7 +26,7 @@ export const jumps = defineEx({
   name: "jumps",
   title: "ジャンプリストの一覧",
   english: "List the jump list",
-  abbrev: "ju",
+  abbreviation: "ju",
   args: "none",
   run(ctx) {
     const list = cleanJumps(ctx.get(jumpList));
@@ -49,7 +49,7 @@ export const clearjumps = defineEx({
   name: "clearjumps",
   title: "ジャンプリストを空にする",
   english: "Clear the jump list",
-  abbrev: "cle",
+  abbreviation: "cle",
   args: "none",
   run(ctx) {
     ctx.set(jumpList, emptyJumps);

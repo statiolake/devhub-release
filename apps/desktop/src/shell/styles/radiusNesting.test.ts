@@ -7,9 +7,15 @@
  * step instead); and a ground flush to a rounded container's corner does not
  * poke a square corner out of it.
  */
+import { needs } from "../../model/needs.testKit";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { LAYOUT_DIR, layOut, layoutCommand, type Cornered } from "./layoutPage";
+import {
+  LAYOUT_DIR,
+  layOut,
+  lacksLayout,
+  type Cornered,
+} from "./layoutPage.testKit";
 
 const SHEETS = [
   "shell/styles/tokens.css",
@@ -50,7 +56,7 @@ const SURFACES: Readonly<Record<string, string>> = {
   </div>`,
   menu: `<div class="mac-float mac-menu" role="menu" style="position:static;width:220px">${row("名前を変える", 'role="menuitem"')}${row("閉じる", 'role="menuitem" aria-selected="true"')}</div>`,
   picker: `<div class="picker-layer mac" style="position:static"><div class="picker" style="position:static;width:520px">
-    <div class="picker-search"><input class="picker-input" value="検索"><span class="picker-count mac-caption">2 件</span></div>
+    <div class="mac-field-box picker-search"><input class="picker-input" value="検索"><span class="picker-count mac-caption">2 件</span></div>
     <div class="picker-body"><div class="picker-list"><ul class="mac-list picker-results"><li>${row("一つ目", 'aria-selected="true"')}</li><li>${row("二つ目")}</li></ul></div></div>
     <footer class="picker-footer"><div class="picker-note mac-caption">⏎ 開く</div></footer>
   </div></div>`,
@@ -74,7 +80,7 @@ const SURFACES: Readonly<Record<string, string>> = {
   </div>`,
   tabs: `<div class="devhub-tabs" role="tablist" style="position:static">
     <div class="mac-hit devhub-tab" role="tab" aria-selected="true"><span class="devhub-tab-icon">${GLYPH}</span><span class="devhub-tab-label">main.ts</span><button class="mac-icon-button devhub-tab-close" data-size="small">${GLYPH}</button></div>
-    <div class="mac-hit devhub-tab" role="tab" aria-selected="false"><span class="devhub-tab-icon">${GLYPH}</span><span class="devhub-tab-label">README.md</span><span class="devhub-tab-unread"></span></div>
+    <div class="mac-hit devhub-tab" role="tab" aria-selected="false"><span class="devhub-tab-icon">${GLYPH}</span><span class="devhub-tab-label">README.md</span></div>
     <button class="mac-icon-button devhub-tabs-new">${GLYPH}</button>
   </div>
   <div style="display:flex;gap:4px;padding:8px"><button class="mac-inner-tab" aria-selected="true"><span class="mac-inner-tab-name">出力</span></button><button class="mac-inner-tab"><span class="mac-inner-tab-name">問題</span></button></div>`,
@@ -88,7 +94,7 @@ const SURFACES: Readonly<Record<string, string>> = {
     <div class="conversation-user-text">これを直して</div>
     <div class="conversation-tool-body"><pre>pnpm test</pre></div>
     <pre class="conversation-code"><code>const a = 1;</code></pre>
-    <div class="conversation-request">
+    <div class="mac-card conversation-request">
       <div class="conversation-request-title">Bash</div>
       <div class="conversation-request-scroll"><pre class="conversation-request-command">rm -rf build</pre></div>
       <div class="conversation-request-choices"><button class="mac-button conversation-request-choice"><span class="conversation-request-label">許可</span></button><button class="mac-button conversation-request-choice"><span class="conversation-request-label">拒否</span></button></div>
@@ -166,8 +172,9 @@ export function cornerFaults(surface: string, shapes: readonly Cornered[]) {
 }
 
 describe("the corners of the main surfaces", () => {
-  it.skipIf(layoutCommand === undefined)(
+  it(
     "are steps, never rounder than what holds them, and nest",
+    { timeout: 150_000, ...needs(lacksLayout) },
     async () => {
       const laid = await layOut(
         "radius",
@@ -193,7 +200,6 @@ describe("the corners of the main surfaces", () => {
       expect(Object.keys(laid.corners!)).toEqual(Object.keys(SURFACES));
       expect(faults).toEqual([]);
     },
-    150_000,
   );
 
   it("names what is wrong with a corner", () => {

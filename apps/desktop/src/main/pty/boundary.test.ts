@@ -1,6 +1,6 @@
 /**
  * The line the PTY port draws (`ptyServer.ts`): above it, nothing reaches
- * tmux. The runtime (`terminal/tmux.ts`) and the files beside it are the
+ * tmux. The runtime (`terminal/tmux*.ts`) and the files beside it are the
  * server's own, and `pty/tmux/` is the port's tmux side; any other file
  * that imports the runtime is one that has not moved behind the port yet,
  * and is named here. The list only shrinks: a file that moves comes off it
@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 const MAIN = fileURLToPath(new URL("..", import.meta.url));
 
@@ -31,13 +32,12 @@ function sources(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
 		const path = join(dir, name);
 		if (statSync(path).isDirectory()) return sources(path);
-		return /\.tsx?$/u.test(name) && !/\.(test|suite)\.ts$/u.test(name)
-			? [path]
-			: [];
+		return /\.tsx?$/u.test(name) && !isTestSupport(name) ? [path] : [];
 	});
 }
 
-const RUNTIME_IMPORT = /from\s+"(?:\.\.?\/)+(?:terminal\/)?tmux\.js"/u;
+const RUNTIME_IMPORT =
+	/from\s+"(?:\.\.?\/)+(?:terminal\/)?(?:tmux\w*|ptyWindows|olderSessions|ownedSessions|launchScripts|oneShotFiles|machineProcesses|operationGate|serverEnvironment)\.js"/u;
 
 describe("the PTY port's boundary", () => {
 	it("is crossed only by the server's own files and the ones not moved yet", () => {

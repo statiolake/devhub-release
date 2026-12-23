@@ -21,6 +21,7 @@
 
 import type { SvgSize } from "./diagramSvg";
 import { errorLine } from "./diagramSvg";
+import { KeptDrawings } from "./kept";
 
 /** A deck past this many characters is drawn as its source, with why. */
 export const MAX_MARP_SOURCE = 200_000;
@@ -140,8 +141,7 @@ export function deckOf(html: string, rawCss: string): MarpResult {
   };
 }
 
-const kept = new Map<string, Promise<MarpResult>>();
-const KEEP = 16;
+const decks = new KeptDrawings<MarpResult>(16);
 
 async function draw(source: string): Promise<MarpResult> {
   if (source.length > MAX_MARP_SOURCE) {
@@ -161,28 +161,21 @@ async function draw(source: string): Promise<MarpResult> {
 
 /** `source` drawn as slides, or the line that says why not. Never rejects. */
 export function renderMarp(source: string): Promise<MarpResult> {
-  const hit = kept.get(source);
-  if (hit !== undefined) return hit;
-  const result = draw(source).catch(
-    (error: unknown): MarpResult => ({ ok: false, error: errorLine(error) }),
-  );
-  kept.set(source, result);
-  if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
-  void result.then((outcome) => {
+  return decks.render(
+    source,
+    () =>
+      draw(source).catch(
+        (error: unknown): MarpResult => ({
+          ok: false,
+          error: errorLine(error),
+        }),
+      ),
     // A library that would not load is tried again for the next deck.
-    if (!outcome.ok && library === undefined) kept.delete(source);
-  });
-  return result;
+    (result) => !result.ok && library === undefined,
+  );
 }
 
 /** The same deck, if it has already been drawn: what a block drawn again starts from. */
-const arrived = new Map<string, MarpResult>();
-
 export function drawnMarp(source: string): MarpResult | undefined {
-  return arrived.get(source);
-}
-
-export function rememberMarp(source: string, result: MarpResult): void {
-  arrived.set(source, result);
-  if (arrived.size > KEEP) arrived.delete(arrived.keys().next().value!);
+  return decks.drawn(source);
 }

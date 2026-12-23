@@ -13,18 +13,15 @@
  * substitute pattern.
  */
 
+import { LineReader } from "../../../../model/lineHead";
 import { mapPos } from "../../cursors";
 import type { ExContext, Pos } from "../../context";
 import type { TextEdit } from "../../types";
 import { defineEx, defineHook, defineState } from "../../registry";
-import {
-  lastSearch,
-  patternMatchCase,
-  regexError,
-  searchMatchCase,
-} from "../../search";
-import { ignorecase, smartcase } from "../../options/s1";
-import { lastSubstitute } from "./substitute";
+import { joinedLines, searchMatchCase, takePattern } from "../../search";
+import { ignorecase, smartcase } from "../../options/search";
+import { lastSubstitute, NO_FLAGS } from "../lastSubstitute";
+import { firstNonBlankOf } from "../../targets";
 
 /** The lines still to visit, as the positions of their ends; `undefined` when no `:g` is running. */
 const marked = defineState<readonly Pos[] | undefined>({
@@ -39,17 +36,9 @@ export function parseGlobal(
 ): { pattern: string; command: string } | undefined {
   const d = args[0];
   if (d === undefined || /[A-Za-z0-9\s"|]/u.test(d)) return undefined;
-  let i = 1;
-  let pattern = "";
-  while (i < args.length && args[i] !== d) {
-    if (args[i] === "\\" && i + 1 < args.length) {
-      pattern += args[i + 1] === d ? d : args[i] + args[i + 1];
-      i += 2;
-      continue;
-    }
-    pattern += args[i++];
-  }
-  const command = i < args.length ? args.slice(i + 1).trimStart() : "";
+  const r = new LineReader(args, 1);
+  const pattern = r.pattern(d);
+  const command = args.slice(r.i).trimStart();
   return { pattern, command: command === "" ? "p" : command };
 }
 
@@ -105,65 +94,30 @@ function run(
     ctx.error("E147: :global の中では範囲付きの :global を使えません");
     return;
   }
-  const last = ctx.get(lastSearch);
-  let pattern: string;
-  let command: string;
-  if (args.trim() === "") {
-    if (last === undefined) {
-      ctx.error("E35: 以前の検索パターンがありません");
-      return;
-    }
-    pattern = last.pattern;
-    command = "p";
-  } else {
-    const parsed = parseGlobal(args);
-    if (parsed === undefined) {
-      ctx.error("E146: 正規表現は英字では区切れません");
-      return;
-    }
-    command = parsed.command;
-    if (parsed.pattern === "") {
-      if (last === undefined) {
-        ctx.error("E35: 以前の検索パターンがありません");
-        return;
-      }
-      pattern = last.pattern;
-    } else pattern = parsed.pattern;
-  }
-  const usesLast = last !== undefined && pattern === last.pattern;
-  const invalid = regexError(pattern);
-  if (invalid !== undefined) {
-    ctx.error(`E383: 検索パターンが正しくありません: ${pattern} (${invalid})`);
+  const parsed =
+    args.trim() === "" ? { pattern: "", command: "p" } : parseGlobal(args);
+  if (parsed === undefined) {
+    ctx.error("E146: 正規表現は英字では区切れません");
     return;
   }
-  const matchCase =
-    usesLast && last
-      ? searchMatchCase(last, ctx.option(ignorecase), ctx.option(smartcase))
-      : patternMatchCase(
-          pattern,
-          ctx.option(ignorecase),
-          ctx.option(smartcase),
-        );
-  ctx.set(lastSearch, {
-    pattern,
-    backwards: last?.backwards ?? false,
-    offset: last?.offset,
-  });
+  const { command } = parsed;
+  const wanted = takePattern(ctx, parsed.pattern);
+  if ("error" in wanted) {
+    ctx.error(wanted.error);
+    return;
+  }
+  const { pattern, noSmartcase } = wanted;
+  const matchCase = searchMatchCase(
+    wanted,
+    ctx.option(ignorecase),
+    ctx.option(smartcase),
+  );
   const substitute = ctx.get(lastSubstitute);
   ctx.set(lastSubstitute, {
     pattern,
-    noSmartcase: false,
+    noSmartcase: noSmartcase === true,
     replacement: substitute?.replacement ?? "",
-    flags: substitute?.flags ?? {
-      all: false,
-      ask: false,
-      count: false,
-      error: true,
-      print: false,
-      number: false,
-      list: false,
-      ignoreCase: undefined,
-    },
+    flags: substitute?.flags ?? NO_FLAGS,
   });
 
   // the lines of the range: where a match starts (one pass over the text)
@@ -176,34 +130,18 @@ function run(
         },
       ]
     : (ctx.command.spans ?? [{ start: 1, end: lineCount }]);
-  const starts: number[] = [];
-  const parts: string[] = [];
-  let at = 0;
-  for (let l = 1; l <= lineCount; l++) {
-    const text = ctx.buffer.getLineContent(l);
-    starts.push(at);
-    parts.push(text);
-    at += text.length + 1;
-  }
-  const value = parts.join("\n");
+  const text = joinedLines(ctx.buffer);
   const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
   const hit = new Set<number>();
   for (const span of spans) {
     for (let l = span.start; l <= span.end; ) {
-      regex.lastIndex = starts[l - 1];
-      const m = regex.exec(value);
+      regex.lastIndex = text.startOf(l);
+      const m = regex.exec(text.value);
       if (!m) break;
-      let lo = 0;
-      let hi = lineCount - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (starts[mid] <= m.index) lo = mid;
-        else hi = mid - 1;
-      }
-      // the line the match starts on
-      if (lo + 1 > span.end) break;
-      hit.add(lo + 1);
-      l = lo + 2;
+      const line = text.lineAt(m.index);
+      if (line > span.end) break;
+      hit.add(line);
+      l = line + 1;
     }
   }
   const lines: number[] = [];
@@ -249,19 +187,14 @@ function run(
   // left it on (`ctx.cursors` is where it was before them).
   const now = ctx.cursorsNow;
   const lineNumber = now.cursors[now.primary].head.lineNumber;
-  const text = ctx.buffer.getLineContent(lineNumber);
-  const blank = text.search(/\S/u);
-  ctx.placeCursors(
-    [{ lineNumber, column: blank >= 0 ? blank + 1 : Math.max(text.length, 1) }],
-    0,
-  );
+  ctx.placeCursors([firstNonBlankOf(ctx.buffer, lineNumber)], 0);
 }
 
 export const global = defineEx({
   name: "global",
   title: "パターンに一致する行ごとにコマンドを実行する",
   english: "Run a command on each line matching a pattern",
-  abbrev: "g",
+  abbreviation: "g",
   range: true,
   bang: true,
   args: "raw",
@@ -274,7 +207,7 @@ export const vglobal = defineEx({
   name: "vglobal",
   title: "パターンに一致しない行ごとにコマンドを実行する",
   english: "Run a command on each line not matching a pattern",
-  abbrev: "v",
+  abbreviation: "v",
   range: true,
   args: "raw",
   run(ctx, command) {

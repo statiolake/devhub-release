@@ -1,6 +1,6 @@
 /**
  * What `docker` says, read: the pure half of `@devhub/api/std/docker`
- * (`docs/editor-extensions.md`, "The standard library"). It imports nothing
+ * (`docs/extensions.md`, "The standard library"). It imports nothing
  * and uses no Node or DOM types, so `std/docker` reads with it in any part
  * and DevHub's main process reads with it too: `main/runtime/container.ts`,
  * `pathMap.ts` and `shell/containers.ts` import it through the symlink
@@ -21,13 +21,18 @@ export const JSON_FORMAT = "{{json .}}";
 /** What `docker ps` is asked for (`ps --no-trunc --format PS_FORMAT`). */
 export const PS_FORMAT = JSON_FORMAT;
 
-/** Docker's last non-empty line of a text, trimmed. */
-export function lastLine(text: string): string {
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  return lines[lines.length - 1] ?? "";
+/** What `docker start` ends with, after the daemon's sentence for each container. */
+const START_FAILED = /^(?:Error: )?failed to start containers: /iu;
+
+/** The line Docker ends with, but for `START_FAILED`, which says no reason. */
+function dockerSaid(stderr: string): string {
+  return (
+    stderr
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !START_FAILED.test(line))
+      .pop() ?? ""
+  );
 }
 
 type Json = Record<string, unknown>;
@@ -82,7 +87,7 @@ function jsonArray(stdout: string, command: string): Json[] {
 /** What stopped a `docker` command before the container ran anything. */
 export interface DockerRefusal {
   readonly kind: "daemon" | "gone" | "stopped" | "paused";
-  /** Docker's own last line. */
+  /** Docker's own line. */
   readonly said: string;
 }
 
@@ -94,8 +99,8 @@ export interface DockerRefusal {
  * `docker exec` exits 1 for a missing container, a stopped one and a daemon
  * that is not there (checked against Engine 29.9.3), and 1 is also what half
  * the commands DevHub runs return for ordinary reasons. So only a failure
- * that wrote nothing to stdout and whose last stderr line is one of Docker's
- * sentences counts: `Error response from daemon: …` for the container, and
+ * that wrote nothing to stdout and whose stderr ends with one of Docker's
+ * sentences counts (`dockerSaid`): `Error response from daemon: …` for the container, and
  * the client's own for a daemon it could not reach (`failed to connect to the
  * docker API` since 29, `Cannot connect to the Docker daemon` before, `error
  * during connect` on a remote context).
@@ -107,7 +112,7 @@ export function dockerRefusal(result: {
 }): DockerRefusal | undefined {
   if (result.code === 0 || result.code === null) return undefined;
   if (result.stdout !== undefined && result.stdout.length > 0) return undefined;
-  const said = lastLine(result.stderr);
+  const said = dockerSaid(result.stderr);
   if (
     /^(failed to connect to the docker API|Cannot connect to the Docker daemon|error during connect)/iu.test(
       said,

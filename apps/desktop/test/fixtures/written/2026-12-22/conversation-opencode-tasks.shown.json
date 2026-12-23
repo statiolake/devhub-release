@@ -1,0 +1,13 @@
+{
+	"entries": [
+		"other: Seen before",
+		"agent: Answer to: Seen before",
+		"other: Said before",
+		"agent: Answer to: Said before",
+		"person: And at this [image image/png data 96]",
+		"agent: Answer to: And at this",
+		"turn: completed"
+	],
+	"requests": [],
+	"asides": []
+}

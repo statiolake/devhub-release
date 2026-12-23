@@ -13,14 +13,9 @@
  */
 
 import type { CSSProperties } from "react";
-import type { Usage } from "../../model/conversation";
+import { tokenCount } from "../../model/amounts";
+import type { Usage } from "../../model/usage";
 import { usageLevel } from "../usageLevel";
-
-function tokens(count: number): string {
-  if (count < 1000) return `${count}`;
-  if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
-  return `${(count / 1_000_000).toFixed(1)}M`;
-}
 
 /** How full the context window is, when the CLI has said: 0–100, or undefined. */
 export function contextPercent(usage: Usage): number | undefined {
@@ -36,8 +31,8 @@ export function ContextUsage({ usage }: { readonly usage: Usage | undefined }) {
   const percent = contextPercent(usage);
   const words =
     percent !== undefined
-      ? `Context ${percent}% · ${tokens(usage.contextTokens)} / ${tokens(usage.contextWindow!)}`
-      : `Context ${tokens(usage.contextTokens)}`;
+      ? `Context ${percent}% · ${tokenCount(usage.contextTokens)} / ${tokenCount(usage.contextWindow!)}`
+      : `Context ${tokenCount(usage.contextTokens)}`;
   return (
     <div
       className="conversation-context"

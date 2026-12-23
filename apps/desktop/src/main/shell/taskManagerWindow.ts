@@ -1,18 +1,16 @@
 /**
  * The Task Manager window.
  *
- * A window of its own, made the way Settings is (`settingsWindow.ts`): its
- * own entry (`task-manager.html`), its own preload, a singleton, and the same
- * chord that opens it closes it while it is the window in front.
+ * A window of its own, made the way Settings and the Token Manager are
+ * (`pageWindow.ts`).
  *
  * Main keeps no timer for it. The page asks for a snapshot while it is
  * visible (`document.visibilityState`, which a minimised or covered window
  * loses), one at a time, about every two seconds; a hidden window costs
- * nothing. What main keeps is the last snapshot it answered with, because a
- * kill (asked in the window itself, never in a native box) is allowed
- * only for a process that snapshot offered it for, and only while that pid
- * still runs the same command line — a pid reused in between is
- * somebody else's process.
+ * nothing. What main keeps is its own last reading of the
+ * processes, because an end (asked in the window itself, never in a native
+ * box) is decided from it and from what the pid is at that moment
+ * (`endProcess`), never from what was drawn.
  *
  * Everything else a row can do is the host's: Sleep is the workbench
  * lifecycle's own freeze, Stop is an Agent's stop with its question, and
@@ -20,38 +18,49 @@
  */
 
 import { electron } from "../electron.js";
-import { pageIpc } from "../pageIpc.js";
-import { supervisePage } from "./pageRecovery.js";
-import { isQuitting } from "./lifecycle.js";
-import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
+import { answerCalls, pageIpc } from "../pageIpc.js";
+import { WINDOW_TITLES } from "../../model/windowTitles.js";
 import {
-	TASK_MANAGER_CHANNELS,
-	type TaskRevealWire,
-	type TaskRowWire,
-	type TaskSnapshotWire,
+	TASK_MANAGER_CALLS,
+	type RunningProcess,
+	sameProcess,
+	type TaskReveal,
 } from "../../ipc/taskManager.js";
-import type { ShellPalette } from "../../ipc/palette.js";
-import { CHANNELS } from "../../ipc/contract.js";
-import { taskSnapshotText } from "../diagnostics/taskTree.js";
-import { SHELL_ORIGIN } from "./shellPageProtocol.js";
-import { shellThemeIfInstalled } from "./shellTheme.js";
-import { menuBarOptions } from "./menuBar.js";
+import { type TaskReading, taskSnapshotText } from "../diagnostics/taskTree.js";
+import type { AgentId } from "../../model/ids.js";
+import { Refusal } from "../../model/refusal.js";
+import { PageWindow } from "./pageWindow.js";
 
 export interface TaskManagerHost {
 	readonly preloadPath: string;
 	/** One reading: `ps`, Electron, tmux and the model, joined. */
-	snapshot(): Promise<TaskSnapshotWire>;
-	/** The command line a pid runs now; undefined when it has gone. */
-	commandOf(pid: number): Promise<string | undefined>;
-	stopAgent(agentId: string): void;
-	reveal(target: TaskRevealWire): void;
+	read(): Promise<TaskReading>;
+	/** The process a pid is now; undefined when it is none's. */
+	processAt(pid: number): Promise<RunningProcess | undefined>;
+	stopAgent(agentId: AgentId): void;
+	reveal(target: TaskReveal): void;
 	/** `process.kill`, injected so a test kills nothing. */
 	signal(pid: number): void;
 }
 
 let host: TaskManagerHost | undefined;
-let window: Electron.BrowserWindow | undefined;
-let last: TaskSnapshotWire | undefined;
+let last: TaskReading | undefined;
+
+export const taskManagerWindow = new PageWindow({
+	page: "task-manager",
+	title: WINDOW_TITLES.taskManager,
+	label: "Task Manager",
+	// Wide enough for a name, a bar and three columns of numbers; tall
+	// enough for a few Workspaces open at once.
+	width: 760,
+	height: 600,
+	// Its toolbar whole: the title, the sorts and the copy.
+	minWidth: 640,
+	minHeight: 320,
+	closed: () => {
+		last = undefined;
+	},
+});
 
 export function installTaskManagerWindow(next: TaskManagerHost): void {
 	host = next;
@@ -67,121 +76,57 @@ function requireHost(): TaskManagerHost {
 
 /** Open the Task Manager — or, when it is the window in front, close it. */
 export function openTaskManagerWindow(): void {
-	const taskManager = requireHost();
-	if (window && !window.isDestroyed()) {
-		if (window.isFocused()) {
-			window.close();
-			return;
-		}
-		window.show();
-		window.focus();
-		return;
-	}
-	window = new electron.BrowserWindow({
-		// Wide enough for a name, a bar and three columns of numbers; tall
-		// enough for a few Workspaces open at once.
-		width: 760,
-		height: 600,
-		minWidth: 560,
-		minHeight: 320,
-		title: WINDOW_TITLES.taskManager,
-		titleBarStyle: "hiddenInset",
-		...menuBarOptions(),
-		backgroundColor: shellThemeIfInstalled()?.palette().chrome,
-		show: false,
-		webPreferences: {
-			preload: taskManager.preloadPath,
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
-		},
-	});
-	void window.loadURL(`${SHELL_ORIGIN}/task-manager.html`);
-	supervisePage(window.webContents, "task-manager", isQuitting);
-	window.once("ready-to-show", () => {
-		window?.show();
-	});
-	window.on("closed", () => {
-		window = undefined;
-		last = undefined;
-	});
-}
-
-/** The theme changed: the window's ground and its page follow. */
-export function applyTaskManagerPalette(palette: ShellPalette): void {
-	if (!window || window.isDestroyed()) return;
-	window.setBackgroundColor(palette.chrome);
-	window.webContents.send(CHANNELS.themeChanged, palette);
-}
-
-export function taskManagerWindowIsFocused(): boolean {
-	return window !== undefined && !window.isDestroyed() && window.isFocused();
-}
-
-export function taskManagerWindowContents(): Electron.WebContents | undefined {
-	return window === undefined || window.isDestroyed()
-		? undefined
-		: window.webContents;
-}
-
-function findRow(
-	rows: readonly TaskRowWire[],
-	pid: number,
-): TaskRowWire | undefined {
-	for (const row of rows) {
-		if (row.kind === "process" && row.pid === pid) return row;
-		const found = findRow(row.children, pid);
-		if (found) return found;
-	}
-	return undefined;
+	taskManagerWindow.toggle(requireHost().preloadPath);
 }
 
 /**
- * Kill one process the person confirmed in the window (its own dialog,
- * `TaskManagerApp`'s `KillQuestion`).
+ * End the process the person confirmed in the window (its own dialog,
+ * `TaskManagerApp`'s `KillQuestion`): SIGTERM, to that one process.
  *
- * Only a row the last snapshot offered Kill on — never DevHub's own core
- * processes, which no row offers it for — and only while the pid runs the
- * command line that row showed. SIGTERM, to that one process.
+ * The page says which process was confirmed, whole; the table may have been
+ * read again since. It is ended only while its pid is still that process,
+ * and only if main's last reading offered an end of that same process: it
+ * was under DevHub then, and is not one of DevHub's own.
  */
-export async function killFromTaskManager(pid: number): Promise<void> {
-	const taskManager = requireHost();
-	const row = last === undefined ? undefined : findRow(last.rows, pid);
-	if (!row?.actions.includes("kill")) {
-		throw new Error(
-			`process ${String(pid)} is not one the Task Manager may end`,
-		);
-	}
-	const now = await taskManager.commandOf(pid);
+export async function endProcess(confirmed: RunningProcess): Promise<void> {
+	const pid = String(confirmed.pid);
+	const now = await requireHost().processAt(confirmed.pid);
 	if (now === undefined) return;
-	if (row.detail !== undefined && !row.detail.endsWith(now)) {
-		throw new Error(
-			`process ${String(pid)} is running something else now, and was left alone`,
+	if (!sameProcess(now, confirmed)) {
+		throw new Refusal(
+			`process ${pid} is not the one that was confirmed any more, and was left alone; read the table again and choose from it`,
+			`プロセス ${pid} は確認したものから変わっていたため、終了しませんでした。表の今の行から選び直してください。`,
 		);
 	}
-	taskManager.signal(pid);
+	const offered = last?.endable.get(confirmed.pid);
+	if (offered === undefined || !sameProcess(now, offered)) {
+		throw new Refusal(
+			`process ${pid} is not one the Task Manager may end: it is DevHub's own, or nothing under DevHub`,
+			`プロセス ${pid} はここからは終了できません。DevHub 自身のプロセスか、DevHub の下にないプロセスです。`,
+		);
+	}
+	requireHost().signal(confirmed.pid);
 }
 
 function registerIpc(): void {
-	const handle = pageIpc().handle;
-	handle(TASK_MANAGER_CHANNELS.snapshot, async () => {
-		last = await requireHost().snapshot();
-		return last;
-	});
-	handle(TASK_MANAGER_CHANNELS.stopAgent, (_event, id: unknown) => {
-		requireHost().stopAgent(String(id));
-	});
-	handle(TASK_MANAGER_CHANNELS.reveal, (_event, target: TaskRevealWire) => {
-		requireHost().reveal(target);
-	});
-	handle(TASK_MANAGER_CHANNELS.kill, (_event, pid: unknown) =>
-		killFromTaskManager(Number(pid)),
-	);
-	handle(TASK_MANAGER_CHANNELS.copy, async () => {
-		const snapshot = last ?? (await requireHost().snapshot());
-		await electron.clipboard.writeText(taskSnapshotText(snapshot));
-	});
-	handle(TASK_MANAGER_CHANNELS.close, () => {
-		window?.close();
+	answerCalls(pageIpc(), TASK_MANAGER_CALLS, {
+		snapshot: async () => {
+			last = await requireHost().read();
+			return last.table;
+		},
+		stopAgent: (id) => {
+			requireHost().stopAgent(id);
+		},
+		reveal: (target) => {
+			requireHost().reveal(target);
+		},
+		kill: (confirmed) => endProcess(confirmed),
+		copy: async () => {
+			const { table } = last ?? (await requireHost().read());
+			await electron.clipboard.writeText(taskSnapshotText(table));
+		},
+		close: () => {
+			taskManagerWindow.close();
+		},
 	});
 }

@@ -26,15 +26,17 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { makeSocketDir } from "../src/model/testScratch";
+import {
+  bundledTmuxMissing,
+  bundledTmuxPath,
+} from "../src/main/terminal/bundledTmux";
+import type { Lack } from "../src/model/needs.testKit";
+import { makeSocketDir } from "../src/model/scratch.testKit";
 
 // The tmux DevHub runs, inside the app (`src/main/terminal/bundledTmux.ts`,
 // `out/tmux`, fetched by `build:binaries`, which `test` runs first): never the
 // machine's own, which is a version DevHub does not run.
-const BUNDLED_TMUX = fileURLToPath(
-  new URL("../out/tmux/bin/tmux", import.meta.url),
-);
+const BUNDLED_TMUX = bundledTmuxPath();
 
 /**
  * The bundled tmux, or nothing in a checkout that has not built it, where the
@@ -43,6 +45,10 @@ const BUNDLED_TMUX = fileURLToPath(
  * real-tmux test and was green.
  */
 export const TMUX = existsSync(BUNDLED_TMUX) ? BUNDLED_TMUX : undefined;
+
+/** Why a test cannot run it. */
+export const lacksTmux: Lack =
+  TMUX === undefined ? bundledTmuxMissing().message : undefined;
 
 function checkTmuxForCi(): void {
   if (TMUX === undefined && (process.env.CI ?? "") !== "") {

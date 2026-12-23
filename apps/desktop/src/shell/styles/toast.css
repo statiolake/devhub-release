@@ -9,9 +9,10 @@
  * not a visitor to it.
  *
  * # Where it is
-
- * Over every region of the window's document (`--z-toast`, over a dialog so
- * a notice is never missed), beside the browsers' live pages
+ *
+ * Over every region of the window's document (`--z-toast`) and under a
+ * dialog or a picker, whose answers it never covers (its time waits while
+ * one stands, `autoHide.ts`), beside the browsers' live pages
  * (`toasts/besidePages.ts`; in the float layer, over a page that is then
  * its still, only where the window leaves no room), at the top right
  * of the window's body, the gutter in from the tab strip and the window's
@@ -27,49 +28,90 @@
   top: calc(var(--titlebar-height) + var(--strip-height) + var(--gutter));
   right: var(--gutter);
   display: flex;
-  width: 360px;
+  width: var(--notice-width);
   max-width: calc(100vw - 2 * var(--gutter));
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-2);
 }
 /* A window of its own says its pages' notices itself
-   (`pageNotices/PageNoticesHere.tsx`): the same stack, at its top right, a
-   gutter in from its edges (over its toolbar, as the window's toasts are
-   over its strip's corner). */
-.page-notices-here {
-  position: fixed;
-  z-index: var(--z-toast);
-  top: calc(var(--titlebar-height, 0px) + var(--gutter));
-  right: var(--gutter);
+   (`pageNotices/PageNoticesHere.tsx`): in a row of their own under the page,
+   the inset in from the window's edges as the page's own card is. They stand
+   until what they say is mended, so they cover nothing: the page gives the
+   row its height from its foot, and what is above stays where it is. The
+   first notice is the lowest and the next ones come over it, so that none
+   moves the buttons of one that stands. */
+.page-with-notices {
   display: flex;
-  width: 360px;
-  max-width: calc(100vw - 2 * var(--gutter));
-  max-height: calc(100vh - var(--titlebar-height, 0px) - 2 * var(--gutter));
-  overflow-y: auto;
+  height: 100%;
   flex-direction: column;
-  align-items: stretch;
+}
+
+.page-over-notices {
+  min-height: 0;
+  flex: 1;
+}
+
+/* A list scrolled to its end, over the room that keeps it where it is
+   (`keepsPlace.ts`). */
+.page-over-notices [style*="--notice-room"]::after {
+  display: block;
+  height: var(--notice-room);
+  flex: none;
+  content: "";
+}
+
+.page-notices-here {
+  display: flex;
+  max-height: 50vh;
+  flex: none;
+  padding: 0 var(--inset) var(--inset);
+  overflow-y: auto;
+  flex-direction: column-reverse;
   gap: var(--space-2);
 }
 
+/* In the row it floats over nothing. */
 .page-notices-here > .toast {
-  animation: toast-in var(--motion-base) var(--ease-enter);
+  flex: none;
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
+  box-shadow: 0 0 0 1px var(--level-edge);
 }
 
 /* One notice. */
 /* A notice arrives as everything that arrives does (docs/motion.md): in its
-   final place, rising the shared distance and fading in — transform and
-   opacity only, so nothing laid out around it moves. Under
-   Reduce Motion the distance is nothing and it only fades. */
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-rise));
-  }
+   final place, by the one arrival (`macos.css`), so nothing laid out around
+   it moves. */
+.toast-stack > .toast {
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
-.toast-stack > .toast {
-  animation: toast-in var(--motion-base) var(--ease-enter);
+/* One there is no room for (`ToastStack.tsx`): laid out as wide as the stack,
+   so its height is known, and not seen. */
+.toast-stack > [data-waiting] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  animation: none;
+  visibility: hidden;
+}
+
+.toast-stack > .toast[data-quiet][data-waiting] {
+  left: auto;
+}
+
+/* How many those are, under the ones that are seen. */
+.toast-counted {
+  --ground: var(--raised);
+
+  padding: var(--space-1) var(--space-3);
+  align-self: flex-end;
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  color: var(--secondary);
+  font-size: var(--text-small);
 }
 
 /* A notice's parts (`toasts/NoticeParts.tsx`), on screen and in the
@@ -84,6 +126,8 @@
   grid-template-areas:
     "mark summary end"
     ". detail ."
+    ". more more"
+    ". input input"
     ". actions actions";
   padding: var(--space-3);
   column-gap: var(--space-3);
@@ -161,7 +205,7 @@
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
   /* The mark's height: a one-line summary centres on it. */
-  line-height: var(--space-5);
+  line-height: var(--leading);
   text-wrap: pretty;
 }
 
@@ -179,6 +223,39 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
   text-wrap: pretty;
+}
+
+/* What copies the detail: quiet, its words on the detail's edge. */
+.toast-more {
+  grid-area: more;
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
+  gap: var(--space-1);
+}
+
+/* What the person types before answering (a password): the one field
+   (`.mac-field`) under its name, the whole width, and the checkbox that
+   keeps what was typed under it. */
+.toast-input {
+  grid-area: input;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-top: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.toast-input-label {
+  color: var(--secondary);
+}
+
+.toast-input-remember {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--secondary);
 }
 
 /* The actions are the one button (`.mac-button`), default ones: a notice
@@ -205,7 +282,7 @@
  * parts with its time where the close was.
  */
 .picker-layer > .picker.notice-history {
-  width: 360px;
+  width: var(--notice-width);
   max-width: calc(100vw - 2 * var(--space-2));
 }
 
@@ -249,7 +326,7 @@
   color: var(--secondary);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
-  line-height: var(--space-5);
+  line-height: var(--leading);
 }
 
 .notice-history-none {

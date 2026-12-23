@@ -4,7 +4,8 @@
  * setting is a line: its name, a sentence under it at `--text-small` where
  * it adds something, its control at the line's end; lines parted by soft
  * dividers", and `settings.css`: a control never takes more than two thirds
- * of the line; a field of many lines, and a row with no name, take the line
+ * of the line; what is said there, not a control, has its first line on the
+ * name's; a field of many lines, and a row with no name, take the line
  * whole). Measured from the boxes on screen, not computed from the CSS.
  *
  * The answer is `{ lines, whole, nameless, facts }`: how many rows of each
@@ -65,6 +66,14 @@ export const MEASURE_ROWS = `(() => {
     const { ascent, descent } = metrics(style);
     const line = style.lineHeight === "normal" ? ascent + descent : parseFloat(style.lineHeight);
     return top + (height - line) / 2 + (line - (ascent + descent)) / 2 + ascent;
+  };
+  /** The baseline of the first line of an element's text, however it wraps. */
+  const firstBaseline = (el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const line = [...range.getClientRects()].find((rect) => rect.width > 0);
+    const { ascent, descent } = metrics(getComputedStyle(el));
+    return line.top + (line.height - (ascent + descent)) / 2 + ascent;
   };
   const isControl = (el) =>
     (el.tagName === "INPUT" && !["checkbox", "radio", "color", "range"].includes(el.type)) ||
@@ -171,12 +180,15 @@ export const MEASURE_ROWS = `(() => {
     fact("the control ends at the line's end", line.right - v.right);
     const inside = [...value.children].filter(shown).map((child) => child.getBoundingClientRect().right);
     if (inside.length > 0) fact("what the control holds ends at the line's end", v.right - Math.max(...inside));
-    fact("the name and the control share one centre line", centre(n) - centre(v));
+    // What is said, not a control, can wrap: its first line is on the name's.
+    const said = value.querySelector(".sf-fact");
+    if (said) fact("what is said has its first line on the name's baseline", firstBaseline(label ?? help) - firstBaseline(said));
+    else fact("the name and the control share one centre line", centre(n) - centre(v));
     fact("the name ends before the control starts", Math.max(0, n.right - v.left));
     fact("the control takes at most two thirds of the line", Math.max(0, v.width - ((line.right - line.left) * 2) / 3));
     // On one centre line, a name alone on one line and a control of one
     // line in the same size of text share a baseline too.
-    const first = label && !help ? firstText(value) : undefined;
+    const first = label && !help && !said ? firstText(value) : undefined;
     const oneLine = (element) => {
       const range = document.createRange();
       range.selectNodeContents(element);

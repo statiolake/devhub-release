@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /**
- * The F1 contract (`core/bufferContract.suite.ts`) on `MonacoBuffer` over a
+ * The contract (`core/bufferContract.suite.ts`) on `MonacoBuffer` over a
  * real `ITextModel`, as `core/stringBuffer.test.ts` runs it on the double.
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { bufferContract } from "../core/bufferContract.suite";
 import { MonacoBuffer, createModel, selectionsToPlaces } from "./buffer";
-import { monacoUnderJsdom } from "./jsdom.testing";
+import { monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
 
 beforeAll(monacoUnderJsdom);

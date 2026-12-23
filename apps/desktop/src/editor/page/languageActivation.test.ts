@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { RpcPeer } from "../../ipc/extensionHost";
 import { LanguageActivation } from "./languageActivation";
+import { fakeOf } from "../../model/fake.testKit";
 
 /** A port to the broker that records `ext/activate` and answers as `answer` says. */
 function port(
@@ -18,7 +19,7 @@ function port(
       return answer(params.event);
     },
   };
-  return { events, peer, rpc: peer as unknown as RpcPeer };
+  return { events, peer, rpc: fakeOf<RpcPeer>("RpcPeer", peer) };
 }
 
 describe("language activation from the Editor page", () => {

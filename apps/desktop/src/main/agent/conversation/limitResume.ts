@@ -7,9 +7,13 @@
  * the last thing in the conversation the conversation stands stopped at the
  * limit (`limitStop`). DevHub then writes a fixed message for the person
  * (`[agents] resume_after_limit_message`) through the conversation's one
- * send, `RESET_MARGIN_MS` after the window resets — never sooner than
+ * send, once the limit is over (`limitOverAt`) — never sooner than
  * `SOONEST_MS` after it was set to — and says so meanwhile as one line at
- * the end of the conversation (`Transcript.limitResume`).
+ * the end of the conversation (`Transcript.limitResume`). When the window
+ * resets is the one reading everybody goes by (`limitResetAt`): the CLI's own
+ * signal, else a window used up, else the words the turn failed with. The
+ * first two are what the conversation's reading says of the stop, to the
+ * accounts and the billing (`reported`).
  *
  * # One rule ends it
  *
@@ -20,33 +24,58 @@
  * thing looked at. So is the person pressing Cancel, and the Agent going
  * away (its conversation stops, and its record goes with it).
  *
+ * # Who says when
+ *
+ * The clock, at the reset. Or somebody who has more to weigh than that: a
+ * member of a task goes on when the Orchestrator has a place for it
+ * (`whenTold`), by words of its own, which are a held message like any other
+ * and end the stop as such. An Agent moved to what the limit is not of goes on
+ * at once, whichever it was (`lifted`).
+ *
+ * # The program that ran the Agent ended
+ *
+ * Nothing goes on by itself then (`Transcript.unasked`), this no more than
+ * what is held: its time is not waited for, and the line says so and how to
+ * go on. What was decided stays: where somebody has a word for the Agent and
+ * the stop stands still, it is due again.
+ *
  * # Across a restart of DevHub
  *
- * What DevHub decided about a stop is kept per Agent (`LimitResumeRecord`,
- * in `limit-resumes.json`): which stop, where in the journal it first stood,
- * and when its resume is due — or that it is over (sent, cancelled, failed).
- * A new DevHub replays the journal from the start, and the stops it passes
- * on the way are told apart by that record: the recorded stop picks up its
- * resume again (a time that passed while DevHub was down is `SOONEST_MS`
- * after it is seen), a stop before it in the journal is history, and a stop
- * after it is new. A new stop whose reset has already passed is not resumed:
- * it is one the journal holds from before, or one that ended while nobody
- * was following, and a message nobody asked for long after is not what the
- * person set this up for.
+ * What was decided about a stop is a line of DevHub's own in the journal
+ * (`LimitResumeRecord`, `ownLines.ts`), after the stop it is about: when its
+ * resume is due, or that it is over (sent, cancelled, failed). Reading the
+ * journal back decides nothing until it is read up to now: a stop on the way
+ * is history, and the one that stands at its end is gone on with as was
+ * decided (a time that passed while DevHub was down is `SOONEST_MS` after it
+ * is seen), or is new. A new stop whose reset has already passed is not
+ * resumed: it ended while nobody was following, and a message nobody asked
+ * for long after is not what the person set this up for.
  */
 
 import {
+	limitOverAt,
+	limitReset,
+	limitResetAt,
 	limitStop,
-	type EntryId,
-	type LimitResume,
-	type Transcript,
+} from "../../../model/conversationReadings.js";
+import type {
+	EntryId,
+	LimitResume,
+	Transcript,
 } from "../../../model/conversation.js";
-import { RecordRefused, type AgentRecordsKind } from "./agentRecords.js";
+import { DueTimer } from "./dueSend.js";
+import { goalMarker } from "./goalKeeper.js";
+import type { OwnWords, WrittenWords } from "./heldQueue.js";
+import { HostLinkFailure } from "./hostFailure.js";
+import { RecordKeeper, type KeeperPorts } from "./keeper.js";
+import type { OwnLine } from "./ownLines.js";
 
-/** How long after the reset the CLI reported the message is written: its clock and ours differ. */
-export const RESET_MARGIN_MS = 30_000;
 /** The soonest a resume is written after it was set: time to see it, and to cancel it. */
 export const SOONEST_MS = 30_000;
+
+/** Why it is not gone on with after its program ended, and what to do. */
+export const PROGRAM_GONE =
+	"エージェントのプログラムが終了しました。続けるにはメッセージを送ってください";
 
 export interface LimitResumeSettings {
 	/** `[agents] resume_after_limit`. */
@@ -55,231 +84,312 @@ export interface LimitResumeSettings {
 	readonly message: string;
 }
 
-/** What DevHub decided about the last usage-limit stop of one Agent. */
-export interface LimitResumeRecord {
+/** What DevHub decided about a usage-limit stop of the Agent's. */
+export interface LimitDecision {
 	/** The stop's `turn-end` entry. */
 	readonly entry: string;
-	/** The journal offset the conversation had read when the stop first stood. */
-	readonly since: number;
-	/** When the message is due, in epoch ms; undefined once it is over. */
-	readonly at: number | undefined;
+	/** When the message is due, in epoch ms; absent once it is over. */
+	readonly at?: number;
+	/** It is not gone on with by the clock, but by whoever says so (`whenTold`). */
+	readonly told?: true;
 }
 
-export const LIMIT_RESUME_RECORDS: AgentRecordsKind<LimitResumeRecord> = {
-	key: "resumes",
-	lost: "使用上限で止まった GUI エージェントは自動では再開しません",
-	decode: (value, agentId) => {
-		const record = value as Partial<Record<keyof LimitResumeRecord, unknown>>;
-		if (
-			typeof value !== "object" ||
-			value === null ||
-			typeof record.entry !== "string" ||
-			typeof record.since !== "number" ||
-			!(record.at === undefined || typeof record.at === "number")
-		) {
-			throw new RecordRefused(
-				`the resume of ${agentId} is not an entry, an offset and a time`,
-			);
-		}
-		return { entry: record.entry, since: record.since, at: record.at };
-	},
-};
-
-/** When things happen: the real clock in DevHub, a hand-turned one in a test. */
-export interface LimitResumeClock {
-	now(): number;
-	/** Call `then` after `ms`; the function returned calls it off. */
-	after(ms: number, then: () => void): () => void;
-}
-
-/** The longest delay a timer takes; a resume further off is timed again when it comes. */
-const LONGEST_TIMER_MS = 2 ** 31 - 1;
-
-export const REAL_CLOCK: LimitResumeClock = {
-	now: () => Date.now(),
-	after: (ms, then) => {
-		const timer = setTimeout(then, Math.min(ms, LONGEST_TIMER_MS));
-		return () => clearTimeout(timer);
-	},
-};
-
-export interface LimitResumeOptions {
-	readonly settings: () => LimitResumeSettings;
-	/** This Agent's record, kept across restarts. */
-	readonly record: {
-		get(): LimitResumeRecord | undefined;
-		set(record: LimitResumeRecord): void;
-	};
-	readonly clock: LimitResumeClock;
+/** The decision as the journal keeps it (`RecordKeeper`). */
+export interface LimitResumeRecord {
+	readonly n: number;
+	readonly stop: LimitDecision | undefined;
 }
 
 /** The stop standing now, as first seen. */
-interface Standing {
+interface SeenStop {
 	readonly entry: EntryId;
+	/** When it lifts, as the CLI reports it (`limitReset`): kept, for the window that says so says another once it has reset. */
+	readonly reported: number | undefined;
+	/** The same, else by the words it failed with (`limitResetAt`). */
 	readonly resetsAt: number | undefined;
-	readonly since: number;
+	/**
+	 * When it came to stand, for one DevHub saw happen: what its words count
+	 * from ("in 2 hours", "at 5 AM"). None for one read back from the journal,
+	 * which says nothing of when it was.
+	 */
+	readonly seen: number | undefined;
 }
 
-export class LimitResumer {
-	readonly #options: LimitResumeOptions;
-	readonly #show: (resume: LimitResume | undefined) => void;
-	readonly #due: () => void;
-	#standing: Standing | undefined;
-	#armed: { readonly at: number; readonly disarm: () => void } | undefined;
+/**
+ * `text`, while the conversation stands at the turn's end it stands at now:
+ * nobody has spoken since. Refused by the CLI for a turn of its own, which is
+ * over then, they are still to be said while nobody has spoken; refused for
+ * good, the refusal's notice is the conversation's last word.
+ */
+export function wordsWhileStopped(
+	transcript: () => Transcript,
+	text: string,
+	/** The line to keep with them, asked for as they are written. */
+	own?: () => OwnLine,
+): Pick<OwnWords, "due" | "take"> {
+	const { id } = goalMarker(transcript());
+	const spoken = () =>
+		transcript()
+			.entries.filter((each) => each.kind === "user" && each.parent === null)
+			.at(-1)?.id;
+	const last = spoken();
+	const due = () => goalMarker(transcript()).id === id;
+	const said = (): WrittenWords => ({
+		text,
+		...(own === undefined ? {} : { own: own() }),
+		refusal: {
+			again: () => spoken() === last,
+			stands: (why) =>
+				console.error(
+					"[devhub] the words that go on with a stopped turn were not sent:",
+					why,
+				),
+		},
+	});
+	return { due, take: () => (due() ? said() : undefined) };
+}
+
+export class LimitResumer extends RecordKeeper<LimitDecision> {
+	protected readonly origin = "after-limit";
+	protected readonly shows = "limit-resume";
+	readonly #timer: DueTimer;
+	#standing: SeenStop | undefined;
 	#shown: LimitResume | undefined;
-	/** The conversation is no longer followed: nothing is timed again. */
-	#stopped = false;
+	/** Where the conversation stood (`goalMarker`) as its words failed: said while it stands there. */
+	#failedAt: string | undefined;
 
 	constructor(
-		options: LimitResumeOptions,
-		/** Put what DevHub will do in the transcript (`limit-resume`). */
-		show: (resume: LimitResume | undefined) => void,
-		/** The message is due: the conversation takes it (`take`) in its turn. */
-		due: () => void,
+		ports: KeeperPorts,
+		private readonly settings: () => LimitResumeSettings,
 	) {
-		this.#options = options;
-		this.#show = show;
-		this.#due = due;
+		super(ports);
+		this.#timer = new DueTimer(ports.clock, () => this.#send());
 	}
 
-	/**
-	 * The conversation after an event (any but a `limit-resume`, which this
-	 * made), and the journal offset it had read then.
-	 */
-	observe(transcript: Transcript, offset: number): void {
+	/** Its message is to come, at its time. */
+	override get busy(): boolean {
+		return this.#shown?.kind === "scheduled";
+	}
+
+	override get comesAt(): number | undefined {
+		return this.#timer.at;
+	}
+
+	protected line(n: number, stop: LimitDecision | undefined): OwnLine {
+		return { type: "devhub_limit", record: { n, stop } };
+	}
+
+	/** What is shown is of the stop that stands and its time (`look`), not of the record alone. */
+	protected draw(): void {}
+
+	/** A record of the journal's, as it is read. */
+	restore({ n, stop }: LimitResumeRecord): void {
+		this.read(n, stop);
+	}
+
+	look(): void {
+		const transcript = this.ports.transcript();
 		const stop = limitStop(transcript);
 		const previous = this.#standing;
+		const standing = (
+			seen: number | undefined,
+			known?: number,
+		): SeenStop | undefined => {
+			if (stop === undefined) return undefined;
+			const windows = transcript.usage?.rateLimits;
+			const reported = limitReset(stop, windows, seen, known);
+			return {
+				entry: stop.entry,
+				reported,
+				resetsAt: limitResetAt({ ...stop, resetsAt: reported }, [], seen),
+				seen,
+			};
+		};
 		if (stop !== undefined && stop.entry === previous?.entry) {
-			this.#standing = { ...previous, resetsAt: stop.resetsAt };
+			const now = standing(previous.seen, previous.reported)!;
+			this.#standing = now;
+			// The CLI's own report, come after the end, is better than what it
+			// was timed by.
+			if (
+				this.#timer.at !== undefined &&
+				now.reported !== undefined &&
+				now.reported !== previous.reported
+			) {
+				this.#timer.disarm();
+				this.#schedule(now, now.reported);
+			}
 		} else {
 			// The stop that stood is over, and so is anything about it.
-			if (this.#armed !== undefined) this.#over();
-			this.#display(undefined);
-			this.#standing =
-				stop === undefined ? undefined : { ...stop, since: offset };
+			if (this.#timer.at !== undefined) this.#over();
+			// Words that failed after a restart, which ends the stop, failed still.
+			if (
+				this.#shown?.kind !== "failed" ||
+				goalMarker(transcript).id !== this.#failedAt
+			)
+				this.#display(undefined);
+			this.#standing = standing(
+				transcript.restoring ? undefined : this.ports.clock.now(),
+			);
 		}
+		if (!transcript.restoring) this.#decide();
+	}
+
+	/** When the limit it stands stopped at resets, as its CLI reports it: what the conversation's reading says of the stop. */
+	get reported(): number | undefined {
+		return this.#standing?.reported;
+	}
+
+	/**
+	 * The person pressed Cancel (or Dismiss): nothing is written for this stop,
+	 * now or after a restart. It goes on as it was when that cannot be kept.
+	 */
+	async cancel(): Promise<void> {
+		const entry = this.#standing?.entry;
+		if (entry !== undefined) await this.asked({ entry });
+		if (this.#standing?.entry !== entry) return;
+		this.#timer.disarm();
+		this.#display(undefined);
+	}
+
+	/** The stop that stands is gone on with when its owner says so, and not by the clock; kept as a Cancel is. */
+	async whenTold(): Promise<void> {
+		const entry = this.#standing?.entry;
+		if (entry === undefined) return;
+		await this.asked({ entry, told: true });
+		if (this.#standing?.entry !== entry) return;
+		this.#timer.disarm();
 		this.#decide();
 	}
 
 	/**
-	 * The person pressed Cancel (or Dismiss): nothing is written for this
-	 * stop, now or after a restart.
+	 * The limit it stands stopped at is not that of what its CLI is started
+	 * again on (`AgentConversation.restart`): what has its message said once
+	 * the CLI is back, if it stands at one. Neither the setting nor a Cancel is
+	 * asked: both are about waiting for the reset, and who moved the Agent did
+	 * so for it to go on.
 	 */
-	cancel(): void {
+	lifted(): (() => void) | undefined {
 		const standing = this.#standing;
-		if (standing === undefined) return;
-		this.#armed?.disarm();
-		this.#armed = undefined;
-		this.#record(standing, undefined);
-		this.#display(undefined);
+		if (standing === undefined) return undefined;
+		const words = this.#words(standing);
+		return () => this.#have(words);
 	}
 
 	/**
-	 * The message is due: its words, once, or nothing when it is not due
-	 * after all — cancelled meanwhile, turned off in Settings, or a timer that
-	 * came early. Whatever it returns, the resume is over; the caller writes
-	 * the words and says, through `failed`, if that did not happen.
+	 * The message is due: written when its turn comes, while the conversation
+	 * stands stopped there, or never, turned off in Settings meanwhile. Where
+	 * it stands is read before a sleeping CLI is woken for it, for that ends
+	 * the stop (`limitStop`). One that could not be written is said where the
+	 * resume was; nothing retries it.
 	 */
-	take(): string | undefined {
-		const armed = this.#armed;
+	#send(): void {
 		const standing = this.#standing;
-		if (armed === undefined || standing === undefined) return undefined;
-		const left = armed.at - this.#options.clock.now();
-		if (left > 0) {
-			this.#armed = {
-				at: armed.at,
-				disarm: this.#options.clock.after(left, this.#due),
-			};
-			return undefined;
-		}
-		this.#armed = undefined;
-		this.#record(standing, undefined);
+		this.#timer.disarm();
 		this.#display(undefined);
-		const settings = this.#options.settings();
-		return settings.enabled ? settings.message : undefined;
+		if (standing === undefined || this.#decided(standing)?.at === undefined)
+			return;
+		if (this.settings().enabled) this.#have(this.#words(standing));
+		else this.#over();
 	}
 
-	/** Writing the message failed, for `why`: said until the conversation moves on or it is dismissed. */
-	failed(why: string): void {
-		if (this.#standing === undefined) return;
-		this.#display({ kind: "failed", failure: why });
+	/** Have its words said; why they were not is said where the resume was. */
+	#have(words: Pick<OwnWords, "due" | "take">): void {
+		this.say(words).catch((failure: Error) => {
+			console.error(
+				"[devhub] the message after a usage limit was not sent:",
+				failure.message,
+			);
+			// Not due any more: the conversation moved on without them.
+			if (!words.due()) return;
+			this.#over();
+			this.#failedAt = goalMarker(this.ports.transcript()).id;
+			this.#display({
+				kind: "failed",
+				failure:
+					failure instanceof HostLinkFailure ? failure.shown : failure.message,
+			});
+		});
 	}
 
-	/** Stop timing: the conversation is no longer followed. What was decided is kept. */
-	stop(): void {
-		this.#stopped = true;
-		this.#armed?.disarm();
-		this.#armed = undefined;
+	#words({ entry }: SeenStop): Pick<OwnWords, "due" | "take"> {
+		return wordsWhileStopped(
+			this.ports.transcript,
+			this.settings().message,
+			// That it is over is kept with the message itself.
+			() => this.become({ entry }),
+		);
 	}
 
-	/** The conversation is followed again after a stop: what was decided is timed again. */
-	resume(): void {
-		if (!this.#stopped) return;
-		this.#stopped = false;
-		this.#decide();
+	/** What was decided about the stop that stands. */
+	#decided({ entry }: SeenStop): LimitDecision | undefined {
+		return this.value?.entry === entry ? this.value : undefined;
+	}
+
+	protected halt(): void {
+		this.#timer.disarm();
 	}
 
 	#decide(): void {
 		const standing = this.#standing;
-		if (standing === undefined || this.#armed !== undefined) return;
-		if (this.#shown?.kind === "failed") return;
-		const record = this.#options.record.get();
-		if (record?.entry === standing.entry) {
-			if (record.at !== undefined) this.#arm(record.at);
+		if (standing === undefined || this.#shown?.kind === "failed") return;
+		const decided = this.#decided(standing);
+		if (decided?.told === true) {
+			this.#timer.disarm();
+			this.#display({ kind: "told" });
 			return;
 		}
-		// A stop before the recorded one, passed on the way through the
-		// journal: what happened to it is history.
-		if (record !== undefined && standing.since < record.since) return;
-		const settings = this.#options.settings();
-		if (!settings.enabled) return;
+		if (this.ports.transcript().unasked) {
+			this.#timer.disarm();
+			this.#display({ kind: "unscheduled", reason: PROGRAM_GONE });
+			return;
+		}
+		if (this.#timer.at !== undefined || this.saying) return;
+		if (decided !== undefined) {
+			if (decided.at !== undefined) this.#arm(decided.at);
+			return;
+		}
+		if (!this.settings().enabled) return;
 		if (standing.resetsAt === undefined) {
 			this.#display({
 				kind: "unscheduled",
-				reason: "the CLI did not say when the limit resets",
+				reason:
+					"CLI がリセット時刻を知らせていません。続けるにはメッセージを送ってください",
 			});
 			return;
 		}
-		if (standing.resetsAt <= this.#options.clock.now()) {
+		if (standing.resetsAt <= this.ports.clock.now()) {
 			this.#display({
 				kind: "unscheduled",
-				reason: "the limit had already reset when DevHub read it",
+				reason:
+					"DevHub が読んだときには、もうリセットされていました。続けるにはメッセージを送ってください",
 			});
 			return;
 		}
-		const at = standing.resetsAt + RESET_MARGIN_MS;
-		this.#record(standing, at);
+		this.#schedule(standing, standing.resetsAt);
+	}
+
+	#schedule(standing: SeenStop, resetsAt: number): void {
+		const at = limitOverAt(resetsAt);
+		this.decide({ entry: standing.entry, at });
 		this.#arm(at);
 	}
 
 	#arm(due: number): void {
-		if (this.#stopped) return;
-		const now = this.#options.clock.now();
-		const at = Math.max(due, now + SOONEST_MS);
-		this.#armed = {
-			at,
-			disarm: this.#options.clock.after(at - now, this.#due),
-		};
+		if (!this.followed) return;
+		const at = Math.max(due, this.ports.clock.now() + SOONEST_MS);
+		this.#timer.arm(at);
 		this.#display({ kind: "scheduled", at });
 	}
 
 	#over(): void {
-		this.#armed?.disarm();
-		this.#armed = undefined;
-		if (this.#standing !== undefined) this.#record(this.#standing, undefined);
-	}
-
-	#record(standing: Standing, at: number | undefined): void {
-		this.#options.record.set({
-			entry: standing.entry,
-			since: standing.since,
-			at,
-		});
+		this.#timer.disarm();
+		if (this.#standing !== undefined)
+			this.decide({ entry: this.#standing.entry });
 	}
 
 	#display(resume: LimitResume | undefined): void {
 		if (JSON.stringify(resume) === JSON.stringify(this.#shown)) return;
 		this.#shown = resume;
-		this.#show(resume);
+		this.ports.show({ type: "limit-resume", resume });
 	}
 }

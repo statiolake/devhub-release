@@ -11,68 +11,46 @@
 import {
   complete,
   readHead,
+  type CommandDeclaration,
   type CommandTable,
   type Completions,
 } from "../../model/commandLine";
-import type { EditorCommandName } from "../../model/commandLineEntries";
-import {
-  FILE_TREE_COMMANDS,
-  type FileTreeCommandId,
-} from "../../model/fileTreeCommands";
-import { pageCommandId, pageCommandName } from "../../model/pagePlaces";
+import { exCommand } from "../../model/commandLineEntries";
+import { FILE_TREE_COMMANDS } from "../../model/fileTreeCommands";
+import { PLACE_NAMES } from "../../model/keybindings";
+import { pageCommandName } from "../../model/pagePlaces";
+import { entryName } from "../core/entryKeys";
 import { printKeys } from "../core/keys";
-import { actionRefusal, type Registry } from "../core/registry";
+import {
+  type ActionMode,
+  actionRefusal,
+  type Registry,
+} from "../core/registry";
 import type { LineCompleter } from "./lineFeatures";
 import { placeBindings } from "./personKeymap";
-
-/**
- * A line naming the file tree's command (`files:<id>`), and what follows
- * its name, or `undefined` for any other line.
- */
-export function fileTreeLine(
-  line: string,
-): { readonly id: FileTreeCommandId; readonly rest: string } | undefined {
-  const match = /^\s*(files:\S+)(.*)$/su.exec(line);
-  if (match === null) return undefined;
-  const id = pageCommandId("files", match[1] ?? "");
-  return id === undefined ? undefined : { id, rest: (match[2] ?? "").trim() };
-}
 
 /** Why a file tree command is refused on a line not opened over the tree. */
 export const NOT_OVER_THE_TREE =
   "ファイルツリーで開いたコマンドラインで使うコマンドです";
 
 /**
- * The Editor's commands by name, as its registry has them: its ex commands,
- * and its actions and aliases, each `action:<id>` / `alias:<id>` (the name
- * a binding gives it), with
- * the keys its entry is bound to here. `mode`: the mode a line in an
- * Editor was opened in, in which an action of another mode is refused
- * (`actionRefusal`); none where there is no Editor. And the file tree's
- * commands (`files:<id>`, `model/fileTreeCommands.ts`), with their keys in
- * the `files` place: `overTree`, the line was opened in the tree's window,
- * on whose cursor row they run; on any other line each is refused.
+ * The Editor's commands as the line names them: its registry's ex commands
+ * (`exCommand`), its actions and aliases, each `action:<id>` / `alias:<id>`
+ * (the name a binding gives it) with the keys its entry is bound to here,
+ * and the file tree's (`files:<id>`, `model/fileTreeCommands.ts`) with
+ * their keys in the `files` place. `at`: the mode the line was opened in,
+ * in which an action of another mode is refused (`actionRefusal`), and
+ * whether it was opened over the tree, on whose cursor row the tree's
+ * run. None where there is no Editor.
  */
-export function editorCommandNames(
+export function editorCommands(
   registry: Registry,
-  mode?: "normal" | "visual",
-  overTree = false,
-): readonly EditorCommandName[] {
-  const seen = new Set<string>();
-  const names: EditorCommandName[] = [];
-  for (const entry of registry.exCommands()) {
-    if (entry.name === "" || seen.has(entry.name)) continue;
-    seen.add(entry.name);
-    names.push({
-      name: entry.name,
-      title: entry.title,
-      english: entry.english,
-      ...(entry.abbrev !== undefined && entry.abbrev !== entry.name
-        ? { abbreviation: entry.abbrev }
-        : {}),
-      range: entry.range !== undefined && entry.range !== false,
-    });
-  }
+  at?: { readonly mode: ActionMode; readonly overTree: boolean },
+): readonly CommandDeclaration[] {
+  const commands = registry
+    .exCommands()
+    .filter((entry) => entry.name !== "")
+    .map((entry) => exCommand(entry, at !== undefined));
   const keys = new Map<string, string[]>();
   for (const one of registry.bindings()) {
     if (one.table !== "normal" && one.table !== "visual") continue;
@@ -84,33 +62,36 @@ export function editorCommandNames(
     }
   }
   for (const entry of [...registry.actions(), ...registry.aliases()]) {
-    const refused = mode === undefined ? undefined : actionRefusal(entry, mode);
-    names.push({
-      name: `${entry.kind}:${entry.id}`,
+    const why = at && actionRefusal(entry, at.mode);
+    commands.push({
+      name: entryName(entry),
+      category: PLACE_NAMES.editor,
       title: entry.title,
       english: entry.english,
-      range: false,
-      action: true,
-      keys: keys.get(`${entry.kind} ${entry.id}`) ?? [],
-      ...(refused === undefined ? {} : { refused }),
+      keys: keys.get(entryName(entry)) ?? [],
+      needs: "editor",
+      ...(at !== undefined && why === undefined ? {} : { disabled: true }),
+      ...(why === undefined ? {} : { reason: why }),
     });
   }
   const bindings = placeBindings("files");
   for (const command of FILE_TREE_COMMANDS) {
     const name = pageCommandName("files", command.id);
-    names.push({
+    commands.push({
       name,
+      category: PLACE_NAMES.editor,
       title: command.title,
       english: command.english,
-      range: false,
-      action: true,
       keys: bindings
         .filter((one) => one.command === name)
         .map((one) => printKeys(one.keys)),
-      ...(overTree ? {} : { refused: NOT_OVER_THE_TREE }),
+      needs: "tree",
+      ...(at?.overTree === true
+        ? {}
+        : { disabled: true, reason: NOT_OVER_THE_TREE }),
     });
   }
-  return names;
+  return commands;
 }
 
 /** The line's completion over `table`; `own` is the Editor's for its commands' own lines. */
@@ -124,7 +105,7 @@ export function lineCompleter(
     if (
       head.command?.ownLine === true &&
       head.command.needs === "editor" &&
-      caret > head.nameEnd
+      caret > head.nameTo
     )
       return own === undefined ? nothing(caret) : own(text, caret);
     return complete(now, text, caret, () => []);

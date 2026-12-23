@@ -1,0 +1,6 @@
+/* DevHub's sheets a frame's parts are taken from, in the shell's order
+   (`scripts/build-frame-parts.mjs` keeps the public ones). */
+@import "../shell/styles/tokens.css";
+@import "../shell/styles/macos.css";
+@import "../shell/styles/wait.css";
+@import "./frame.css";

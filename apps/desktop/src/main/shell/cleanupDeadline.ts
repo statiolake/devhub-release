@@ -14,9 +14,12 @@
  * and the next close runs the same steps again.
  */
 
-import type { CloseDiagnosticWire } from "../../ipc/appShell.js";
-import { CLOSE_STEPS, type CloseStep } from "../../model/domain.js";
-import { NamedFailure } from "../../model/wire.js";
+import {
+	CLOSE_STEPS,
+	type CloseStep,
+	type DiagnosticCode,
+} from "../../model/close.js";
+import { NamedFailure } from "../../model/failure.js";
 
 /**
  * Generous enough that a slow-but-working step still finishes. It is a bound
@@ -32,10 +35,9 @@ const CLOSE_TIMEOUT_DIAGNOSTIC = {
 	editor: "close_editor_unresponsive",
 	agents: "close_agents_unknown",
 	terminal: "close_terminal_unknown",
-	view: "cleanup_failed",
 	worktree: "cleanup_failed",
 	state: "cleanup_failed",
-} as const satisfies Record<CloseStep, CloseDiagnosticWire>;
+} as const satisfies Record<CloseStep, DiagnosticCode>;
 
 /**
  * The longest a close can legitimately take before anything has gone wrong.
@@ -49,7 +51,7 @@ const CLOSE_TIMEOUT_DIAGNOSTIC = {
 export const CLOSE_BUDGET_MS = CLOSE_STEPS.length * CLOSE_STEP_TIMEOUT_MS;
 
 export class CloseTimeout extends Error {
-	constructor(readonly diagnostic: CloseDiagnosticWire) {
+	constructor(readonly diagnostic: DiagnosticCode) {
 		super(`close step timed out: ${diagnostic}`);
 		this.name = "CloseTimeout";
 	}
@@ -80,7 +82,7 @@ export function withCloseDeadline<T>(
 /**
  * What a step left behind, when what stopped it was the machine not answering.
  *
- * The rule is the owner's — *as few resources as possible left behind, but the
+ * The rule — *as few resources as possible left behind, but the
  * close always completes* — and this is the whole of it, in one place, so that
  * neither of the two steps it applies to can grow its own version.
  *

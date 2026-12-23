@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "machine": "local",
+      "cli": "claude",
+      "path": "/home/user/.claude/projects/w/s-1.jsonl",
+      "session": "s-1",
+      "offset": 10,
+      "size": 10,
+      "mtimeMs": 1798000000000,
+      "state": {},
+      "records": [
+        {
+          "k": "m1:r1",
+          "t": 1798000000000,
+          "m": "example-model",
+          "c": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    }
+  ]
+}

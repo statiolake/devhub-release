@@ -19,26 +19,6 @@ export const yankOperator = defineOperator({
       values: targets.map((t) => targetText(ctx.buffer, t)),
     });
     setChangeMarks(ctx, targets);
-    for (const target of targets) {
-      if (target.type === "char") {
-        ctx.placeCursor(target.cursor, {
-          lineNumber: target.range.startLineNumber,
-          column: target.range.startColumn,
-        });
-      } else if (target.type === "block") {
-        const first = target.ranges[0];
-        ctx.placeCursor(target.cursor, {
-          lineNumber: first.startLineNumber,
-          column: first.startColumn,
-        });
-      } else {
-        // 'nostartofline': up to the first line keeping the column; `yy` stays.
-        const cursor = ctx.cursors.cursors[target.cursor];
-        ctx.placeCursor(target.cursor, {
-          lineNumber: target.startLine,
-          x: cursor.wantX,
-        });
-      }
-    }
+    for (const { cursor, start } of targets) ctx.placeCursor(cursor, start);
   },
 });

@@ -3,17 +3,20 @@
  * does not grow with the transcript, and snapshots that never change.
  */
 
+import { sessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_TRANSCRIPT,
-  TranscriptFold,
-  TranscriptInvariantError,
   UNREAD_TRANSCRIPT,
-  applyEvent,
   entryId,
   type ConversationEvent,
   type Transcript,
 } from "./conversation.js";
+import {
+  TranscriptFold,
+  TranscriptInvariantError,
+  applyEvent,
+} from "./transcriptFold.js";
 
 const READY: ConversationEvent = {
   type: "state",
@@ -104,7 +107,7 @@ function turnEnd(id: string): ConversationEvent {
       detail: undefined,
       usage: undefined,
       durationMs: 10,
-      limit: undefined,
+      stopped: undefined,
       answers: [],
     },
   };
@@ -148,7 +151,7 @@ const STREAM: ConversationEvent[] = [
   { type: "restarted" },
   READY,
   ...turn(6),
-  { type: "session-switched", session: "other" },
+  { type: "session-switched", session: sessionId("other") },
   ...turn(7),
 ];
 

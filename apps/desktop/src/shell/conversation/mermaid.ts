@@ -26,6 +26,7 @@ import {
   type SvgResult,
 } from "./diagramSvg";
 import type { DiagramTheme } from "./diagramTheme";
+import { KeptDrawings } from "./kept";
 import type { MermaidSvg } from "./mermaidDraw";
 
 /** The frame's page, at an origin of its own. */
@@ -85,7 +86,7 @@ function frameDrawer(): Drawer {
         resolve();
         return;
       }
-      waiting.get(data.id)?.(checked(data.result));
+      waiting.get(data.id)?.(checkedSvg(data.result));
       waiting.delete(data.id);
     });
   });
@@ -128,7 +129,7 @@ export function fromTheFrame(
 }
 
 /** The frame's answer, as the shape it must have: anything else is a fault. */
-export function checked(result: MermaidSvg): MermaidSvg {
+export function checkedSvg(result: MermaidSvg): MermaidSvg {
   if (result.ok === true && typeof result.svg === "string") return result;
   if (result.ok === false && typeof result.error === "string") return result;
   throw new Error(
@@ -136,10 +137,7 @@ export function checked(result: MermaidSvg): MermaidSvg {
   );
 }
 
-const kept = new Map<string, Promise<SvgResult>>();
-/** The same drawings, once they have arrived: what a block drawn again starts from. */
-const arrived = new Map<string, SvgResult>();
-const KEEP = 64;
+const drawings = new KeptDrawings<SvgResult>(64);
 
 function keyOf(source: string, theme: DiagramTheme): string {
   return `${JSON.stringify(theme)}\n${source}`;
@@ -154,7 +152,7 @@ export function drawnMermaid(
   source: string,
   theme: DiagramTheme,
 ): SvgResult | undefined {
-  return arrived.get(keyOf(source, theme));
+  return drawings.drawn(keyOf(source, theme));
 }
 
 /**
@@ -165,41 +163,24 @@ export function renderMermaid(
   source: string,
   theme: DiagramTheme,
 ): Promise<SvgResult> {
-  const key = keyOf(source, theme);
-  const hit = kept.get(key);
-  if (hit !== undefined) {
-    kept.delete(key);
-    kept.set(key, hit);
-    return hit;
-  }
-  const settled: Promise<SvgResult> =
-    source.length > MAX_MERMAID_SOURCE
-      ? Promise.resolve({
+  return drawings.render(
+    keyOf(source, theme),
+    async () => {
+      if (source.length > MAX_MERMAID_SOURCE)
+        return {
           ok: false,
           error: `図が大きすぎて描画できません（${source.length} 文字）。`,
-        })
-      : theDrawer()(source, theme).then((made) =>
-          made.ok
-            ? prepareSvg(made.svg, {
-                fromMermaid: true,
-                color: theme.ink,
-                maxLength: MAX_SVG_OUTPUT,
-              })
-            : made,
-        );
-  kept.set(key, settled);
-  if (kept.size > KEEP) {
-    const oldest = kept.keys().next().value!;
-    kept.delete(oldest);
-    arrived.delete(oldest);
-  }
-  void settled.then((outcome) => {
+        };
+      const made = await theDrawer()(source, theme);
+      return made.ok
+        ? prepareSvg(made.svg, {
+            fromMermaid: true,
+            color: theme.ink,
+            maxLength: MAX_SVG_OUTPUT,
+          })
+        : made;
+    },
     // A library that would not load is tried again for the next drawing.
-    if (!outcome.ok && "unloaded" in outcome) {
-      kept.delete(key);
-      return;
-    }
-    if (kept.has(key)) arrived.set(key, outcome);
-  });
-  return settled;
+    (result) => !result.ok && "unloaded" in result,
+  );
 }

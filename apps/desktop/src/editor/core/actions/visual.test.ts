@@ -1,12 +1,10 @@
 /**
- * `v V o gv {count}v`, `X D C R Y` and `:` in visual mode. Ported from
- * devhubVim's `vimEngine.test.ts` ("visual char and line", "gv, visual I A
- * …", "{count}v"), with N cursors added. Visual mode is entered with the
- * keys, through the real entries.
+ * `v V o gv {count}v`, `X D C R Y` and `:` in visual mode, with N cursors
+ * too. Visual mode is entered with the keys, through the real entries.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 import { lastVisual } from "./visual";
 
 describe("v V", () => {

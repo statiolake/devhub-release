@@ -2,13 +2,15 @@
 
 /**
  * The Smart Buttons as a person meets them: which are on screen, where the box
- * stands in each kind of pane, what pressing one does, and what dragging the
+ * stands over the composer, what pressing one does, and what dragging the
  * box does.
  *
  * Pressing one does not run git and does not talk to GitHub. It asks main to
  * say a sentence to the Agent, queued like every other (`runAgentAction`).
  */
 
+import { knownItem, pullState } from "../../model/github.testKit";
+import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -18,30 +20,24 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentWire, AppSnapshot } from "../../ipc/appShell";
-import type {
-  AgentActionWire,
-  WorkspaceRepositoryWire,
-} from "../../ipc/contract";
+import type { AgentWire, AppSnapshotWire } from "../../ipc/appShell";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
+import type { AgentActionWire } from "../../ipc/agentActions";
 import type { SmartButtonsSpot } from "../../model/smartButtons";
 import { AgentPane } from "./AgentPane";
 import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
-import {
-  easeOutCubic,
-  SNAP_IN_MS,
-  springAtRest,
-  springStep,
-} from "./snapGlide";
-import {
-  SMART_BUTTONS_EXIT_MS,
-  SMART_BUTTONS_SETTLE_MS,
-  SmartButtons,
-} from "./SmartButtons";
-import { agentsValue } from "./agentsFixture";
-import { holdingAll } from "../model/modelFixture";
+import { easeOutCubic, springAtRest, springStep } from "./snapGlide";
+import { SmartButtons } from "./SmartButtons";
+import { motionMs } from "../motion";
+import { shedMotion, wearMotion } from "../motion.testKit";
+import { agentsValue } from "./agents.fixture";
+import { holdingAll } from "../model/model.fixture";
 
-// The pane mounts a live terminal per running Agent, which wants a channel to
-// main; what floats over it is what is under test here.
+// The pane mounts each running Agent's conversation or terminal, which wants a
+// channel to main; what floats over it is what is under test here.
+vi.mock("./ConversationPane", () => ({
+  ConversationPane: () => <div className="conversation-composer-box" />,
+}));
 vi.mock("../terminal/TerminalSurface", () => ({
   TerminalSurface: () => <div data-testid="terminal" />,
 }));
@@ -85,40 +81,31 @@ const DIRTY: WorkspaceRepositoryWire = {
   defaultBranch: "main",
   dirty: true,
   ahead: 0,
-  pullRequest: {
-    number: 42,
-    url: "https://github.com/example/widget/pull/42",
+  pullRequest: knownItem("https://github.com/example/widget/pull/42", {
     title: "Tidy",
-    state: "open",
-    conversations: { unresolved: 0, uncounted: 0 },
-  },
+    pull: pullState(),
+  }),
 };
 
 function agent(over: Partial<AgentWire> = {}): AgentWire {
   return {
     id: "a-1",
-    displayName: "Claude 1",
+    name: "Claude 1",
     workspaceId: "w-1",
-    status: "idle",
-    presentation: "tui",
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
+    profile: { id: "claude", kind: "claude", chosenModel: undefined },
+    drawn: { status: "idle", unread: undefined },
+    presentation: "gui",
     ...over,
   } as unknown as AgentWire;
 }
 
 /**
  * Where each element is, by class: the pane is 1000×600 at the origin, a
- * composer's box spans its lower part, a status sits in its corner, and the
- * box is 240×24 wherever it is drawn.
+ * composer's box spans its lower part, and the box is 240×24 wherever it is drawn.
  */
 const RECTS: Record<string, DOMRect> = {
   "agent-pane": rect(0, 0, 1000, 600),
   "conversation-composer-box": rect(100, 480, 900, 580),
-  "agent-injection-status": rect(700, 560, 988, 588),
   "smart-buttons": rect(0, 0, 240, 24),
 };
 
@@ -166,6 +153,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  shedMotion();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -174,19 +162,20 @@ function mount({
   over = {},
   repository = DIRTY,
   stored,
-  status,
   actions = ACTIONS,
+  standing = false,
 }: {
+  /** Whether a panel (a goal, a loop) stands on the composer. */
+  standing?: boolean;
   actions?: readonly AgentActionWire[];
   over?: Partial<AgentWire>;
   repository?: WorkspaceRepositoryWire;
   stored?: SmartButtonsSpot;
-  status?: boolean;
 } = {}) {
   const runAgentAction = vi.fn(() => Promise.resolve({}));
   const dispatch = vi.fn(() => Promise.resolve(undefined));
   const value = agentsValue({
-    repositoryStatus: { sequence: 1, workspaces: [repository] },
+    repositoryStatus: { workspaces: [repository] },
     agentActions: actions,
     runAgentAction,
     dispatch,
@@ -196,12 +185,10 @@ function mount({
   render(
     <AgentsValueProvider value={value}>
       <div className="agent-pane">
-        <div data-surface-key="agent:a-1">
-          {shown.presentation === "gui" ? (
-            <div className="conversation-composer-box" />
-          ) : null}
+        <div data-surface-key="agent:a-1" className="conversation-dock">
+          {standing ? <div className="conversation-standings" /> : null}
+          <div className="conversation-composer-box" />
         </div>
-        {status ? <div className="agent-injection-status" /> : null}
         <SmartButtons agent={shown} stored={stored} />
       </div>
     </AgentsValueProvider>,
@@ -240,10 +227,11 @@ describe("which Smart Buttons are drawn", () => {
         ...DIRTY,
         ahead: 2,
         pullRequest: {
-          ...(DIRTY.pullRequest as NonNullable<
-            WorkspaceRepositoryWire["pullRequest"]
-          >),
-          checks: { state: "failing", total: 2, failing: 1, pending: 0 },
+          ...DIRTY.pullRequest!,
+          pull: {
+            conversations: { unresolved: 0, uncounted: 0 },
+            checks: { state: "failing", total: 2, failing: 1, pending: 0 },
+          },
         },
       },
     });
@@ -256,7 +244,11 @@ describe("which Smart Buttons are drawn", () => {
 
   it("draws no button while the Agent is not at its prompt, only the bare Auto bolt", () => {
     for (const status of ["working", "waiting", "unknown"]) {
-      mount({ over: { status } as Partial<AgentWire> });
+      mount({
+        over: {
+          drawn: { status: status, unread: undefined },
+        } as Partial<AgentWire>,
+      });
       expect(labels()).toEqual([]);
       expect(box()).toHaveAttribute("data-quiet");
       cleanup();
@@ -277,7 +269,12 @@ describe("which Smart Buttons are drawn", () => {
     mount({ actions, repository: DIRTY });
     expect(labels()).toEqual(["変更をコミット", "OK"]);
     cleanup();
-    mount({ actions, over: { status: "working" } as Partial<AgentWire> });
+    mount({
+      actions,
+      over: {
+        drawn: { status: "working", unread: undefined },
+      } as Partial<AgentWire>,
+    });
     expect(labels()).toEqual([]);
   });
 
@@ -292,7 +289,7 @@ describe("which Smart Buttons are drawn", () => {
     render(
       <AgentsValueProvider
         value={agentsValue({
-          repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+          repositoryStatus: { workspaces: [DIRTY] },
           agentActions: ACTIONS.filter((action) => action.trigger === "issue"),
           runAgentAction,
           dispatch: vi.fn(),
@@ -300,6 +297,7 @@ describe("which Smart Buttons are drawn", () => {
         })}
       >
         <div className="agent-pane">
+          <div className="conversation-composer-box" />
           <SmartButtons agent={agent()} stored={undefined} />
         </div>
       </AgentsValueProvider>,
@@ -316,13 +314,13 @@ describe("which Smart Buttons are drawn", () => {
 
 describe("a GUI Agent on screen with no composer under it", () => {
   // The Agent the page has on screen need not have a pane: the pool draws
-  // only running Agents, so one that is starting, stopped or in a Workspace
+  // only open Agents, so one that is being closed or is in a Workspace
   // that is not available is "on screen" with nothing drawn for it. This once
   // threw, and the page boundary drew "DevHub could not finish what it was doing."
   // over the whole Agents page.
   const value = () =>
     agentsValue({
-      repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+      repositoryStatus: { workspaces: [DIRTY] },
       agentActions: ACTIONS,
       runAgentAction: vi.fn(() => Promise.resolve({})),
       dispatch: vi.fn(() => Promise.resolve(undefined)),
@@ -337,10 +335,7 @@ describe("a GUI Agent on screen with no composer under it", () => {
               <div className="conversation-composer-box" />
             ) : null}
           </div>
-          <SmartButtons
-            agent={agent({ presentation: "gui" })}
-            stored={undefined}
-          />
+          <SmartButtons agent={agent()} stored={undefined} />
         </div>
       </AgentsValueProvider>
     );
@@ -365,7 +360,7 @@ describe("a GUI Agent on screen with no composer under it", () => {
     expect(box().style.right).toBe("116px");
   });
 
-  it("does not take down an Agents page whose Agent on screen is not running", () => {
+  it("does not take down an Agents page whose Agent on screen is being closed", () => {
     const snapshot = {
       smartButtons: {},
       workspaces: [
@@ -376,15 +371,10 @@ describe("a GUI Agent on screen with no composer under it", () => {
           displayRoot: "/example",
           state: { kind: "available" },
           close: { kind: "idle" },
-          agents: [
-            agent({
-              presentation: "gui",
-              controlState: { kind: "starting" },
-            } as unknown as Partial<AgentWire>),
-          ],
+          agents: [agent({ close: { kind: "running" } })],
         },
       ],
-    } as unknown as AppSnapshot;
+    } as unknown as AppSnapshotWire;
     expect(() =>
       render(
         <AgentsValueProvider value={value()}>
@@ -402,16 +392,41 @@ describe("a GUI Agent on screen with no composer under it", () => {
 
 describe("where the box stands", () => {
   it("stands on a GUI Agent's composer, touching it, inset past its corner", () => {
-    mount({ over: { presentation: "gui" } });
-    expect(box()).toHaveAttribute("data-presentation", "gui");
+    mount();
     // The composer's top is 120px above the pane's bottom; its right edge is
     // 100px in from the pane's, and the box 16px further in.
     expect(box().style.bottom).toBe("128px");
     expect(box().style.right).toBe("116px");
   });
 
+  it("stands there when the actions arrive after the page, as at a start", () => {
+    const shown = agent({ drawn: { status: "waiting", unread: undefined } });
+    const page = (actions: readonly AgentActionWire[]) => (
+      <AgentsValueProvider
+        value={agentsValue({
+          repositoryStatus: { workspaces: [DIRTY] },
+          agentActions: actions,
+          runAgentAction: vi.fn(() => Promise.resolve({})),
+          dispatch: vi.fn(() => Promise.resolve(undefined)),
+          reportFailure: vi.fn(),
+        })}
+      >
+        <div className="agent-pane">
+          <div data-surface-key="agent:a-1">
+            <div className="conversation-composer-box" />
+          </div>
+          <SmartButtons agent={shown} stored={undefined} />
+        </div>
+      </AgentsValueProvider>
+    );
+    const { rerender } = render(page([]));
+    rerender(page(ACTIONS));
+    expect(box().style.bottom).toBe("128px");
+    expect(box().style.right).toBe("116px");
+  });
+
   it("floats over the GUI transcript: the transcript keeps no room for it", () => {
-    mount({ over: { presentation: "gui" } });
+    mount();
     const surface = document.querySelector<HTMLElement>(
       '[data-surface-key="agent:a-1"]',
     )!;
@@ -419,20 +434,6 @@ describe("where the box stands", () => {
     // line was a gap at the foot of every conversation.
     expect(surface.style.getPropertyValue("--smart-buttons-reserve")).toBe("");
     expect(surface.getAttribute("style") ?? "").not.toContain("reserve");
-  });
-
-  it("stands in a terminal's bottom right corner", () => {
-    mount();
-    expect(box()).toHaveAttribute("data-presentation", "tui");
-    expect(box().style.right).toBe("12px");
-    expect(box().style.bottom).toBe("12px");
-  });
-
-  it("stands on a terminal's queued-message status when there is one", () => {
-    mount({ status: true });
-    // The status's top is 40px above the pane's bottom, plus a 4px gap.
-    expect(box().style.bottom).toBe("44px");
-    expect(box().style.right).toBe("12px");
   });
 
   it("stands where it was dragged, clamped to the pane as it is now", () => {
@@ -508,16 +509,15 @@ describe("dragging the box", () => {
       pointerId: 1,
     });
     expect(box()).toHaveAttribute("data-dragging");
-    expect(box().style.right).toBe("212px");
-    expect(box().style.bottom).toBe("112px");
+    expect(box().style.right).toBe("316px");
+    expect(box().style.bottom).toBe("228px");
     fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
     // The click the drag ends in lands on the button it started on, and is
     // swallowed.
     fireEvent.click(handle());
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
-      presentation: "tui",
-      spot: { right: 212, bottom: 112 },
+      spot: { right: 316, bottom: 228 },
     });
     expect(runAgentAction).not.toHaveBeenCalled();
   });
@@ -576,7 +576,6 @@ describe("dragging the box", () => {
       "released somewhere else in the page",
       () => fireEvent.pointerUp(document.body, { pointerId: 1 }),
     ],
-    ["the page losing focus", () => fireEvent.blur(window)],
     [
       "a context menu taking the pointer",
       () => fireEvent.contextMenu(document.body),
@@ -610,6 +609,27 @@ describe("dragging the box", () => {
     });
   }
 
+  it("goes on through the page losing the focus with the button held", () => {
+    const { dispatch } = mount();
+    fireEvent.pointerDown(handle(), {
+      button: 0,
+      clientX: 900,
+      clientY: 580,
+      pointerId: 1,
+    });
+    // A browser's page beside it had the keys, and has them again.
+    fireEvent.blur(window);
+    fireEvent.pointerMove(handle(), {
+      buttons: 1,
+      clientX: 700,
+      clientY: 480,
+      pointerId: 1,
+    });
+    expect(box()).toHaveAttribute("data-dragging");
+    fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
   it("stays where it was dropped until main answers, whatever the pointer does meanwhile", () => {
     const { dispatch } = mount();
     // Main has not answered yet.
@@ -628,7 +648,7 @@ describe("dragging the box", () => {
     });
     fireEvent.pointerUp(handle(), { clientX: 700, clientY: 480, pointerId: 1 });
     const dropped = [box().style.right, box().style.bottom];
-    expect(dropped).toEqual(["212px", "112px"]);
+    expect(dropped).toEqual(["316px", "228px"]);
     for (const buttons of [0, 1]) {
       fireEvent.pointerMove(handle(), {
         buttons,
@@ -642,7 +662,7 @@ describe("dragging the box", () => {
   });
 
   it("stops the box at the pane's edges", () => {
-    const { dispatch } = mount({ over: { presentation: "gui" } });
+    const { dispatch } = mount();
     fireEvent.pointerDown(handle(), {
       button: 0,
       clientX: 500,
@@ -658,7 +678,6 @@ describe("dragging the box", () => {
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
-      presentation: "gui",
       spot: { right: 760, bottom: 576 },
     });
   });
@@ -683,7 +702,6 @@ describe("dragging the box", () => {
 
   it("goes back to its default spot on a double-click of its own ground, not of a button", () => {
     const { dispatch } = mount({
-      over: { presentation: "gui" },
       stored: { right: 300, bottom: 200 },
     });
     fireEvent.doubleClick(handle());
@@ -691,12 +709,11 @@ describe("dragging the box", () => {
     fireEvent.doubleClick(box());
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
-      presentation: "gui",
     });
   });
 
   it("snaps to the composer's top edge and is remembered anchored", () => {
-    const { dispatch } = mount({ over: { presentation: "gui" } });
+    const { dispatch } = mount();
     // From the default spot (right 116, bottom 120) up 10px and left 84px:
     // still within the snap of the composer's top, so it stays on it.
     fireEvent.pointerDown(handle(), {
@@ -717,7 +734,6 @@ describe("dragging the box", () => {
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
-      presentation: "gui",
       spot: { anchored: "top", along: 100 },
     });
   });
@@ -726,8 +742,9 @@ describe("dragging the box", () => {
     vi.useFakeTimers({
       toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"],
     });
+    wearMotion("--motion-base");
     try {
-      mount({ over: { presentation: "gui" } });
+      mount();
       const move = (x: number, y: number) =>
         act(() => {
           fireEvent.pointerMove(handle(), {
@@ -769,7 +786,7 @@ describe("dragging the box", () => {
       expect(box()).toHaveAttribute("data-anchored", "top");
       expect(box()).toHaveAttribute("data-snapping", "in");
       expect(box().style.transform).toMatch(/^translate\(/);
-      act(() => vi.advanceTimersByTime(SNAP_IN_MS + 50));
+      act(() => vi.advanceTimersByTime(motionMs("--motion-base") + 50));
       expect(box()).not.toHaveAttribute("data-snapping");
       expect(box().style.transform).toBe("");
       fireEvent.pointerUp(handle(), { pointerId: 1 });
@@ -786,8 +803,9 @@ describe("dragging the box", () => {
       addEventListener() {},
       removeEventListener() {},
     })) as unknown as typeof window.matchMedia;
+    wearMotion();
     try {
-      mount({ over: { presentation: "gui" } });
+      mount();
       fireEvent.pointerDown(handle(), {
         button: 0,
         clientX: 800,
@@ -839,7 +857,7 @@ describe("dragging the box", () => {
   });
 
   it("glides only when a drag enters or leaves a snap, not while following", () => {
-    mount({ over: { presentation: "gui" } });
+    mount();
     const move = (x: number, y: number) =>
       act(() => {
         fireEvent.pointerMove(handle(), {
@@ -869,7 +887,6 @@ describe("dragging the box", () => {
 
   it("forgets a drop back on the default spot rather than storing a copy", () => {
     const { dispatch } = mount({
-      over: { presentation: "gui" },
       stored: { right: 300, bottom: 200 },
     });
     fireEvent.pointerDown(handle(), {
@@ -888,7 +905,6 @@ describe("dragging the box", () => {
     fireEvent.pointerUp(handle(), { pointerId: 1 });
     expect(dispatch).toHaveBeenCalledWith({
       type: "place_smart_buttons",
-      presentation: "gui",
     });
   });
 
@@ -901,13 +917,11 @@ describe("dragging the box", () => {
     fireEvent.keyDown(grip, { key: "ArrowUp", altKey: true });
     expect(dispatch).toHaveBeenLastCalledWith({
       type: "place_smart_buttons",
-      presentation: "tui",
       spot: { right: 300, bottom: 208 },
     });
     fireEvent.keyDown(grip, { key: "Home", altKey: true });
     expect(dispatch).toHaveBeenLastCalledWith({
       type: "place_smart_buttons",
-      presentation: "tui",
     });
   });
 });
@@ -915,7 +929,6 @@ describe("dragging the box", () => {
 describe("anchored to the composer", () => {
   it("rides on the composer as it grows", () => {
     mount({
-      over: { presentation: "gui" },
       stored: { anchored: "top", along: 40 },
     });
     expect(box()).toHaveAttribute("data-anchored", "top");
@@ -926,12 +939,45 @@ describe("anchored to the composer", () => {
     RECTS["conversation-composer-box"] = rect(100, 420, 900, 580);
     try {
       mount({
-        over: { presentation: "gui" },
         stored: { anchored: "top", along: 40 },
       });
       expect(box().style.bottom).toBe("188px");
     } finally {
       RECTS["conversation-composer-box"] = rect(100, 480, 900, 580);
+    }
+  });
+
+  it("stands on the panels over the composer, not over their words", () => {
+    RECTS["conversation-standings"] = rect(100, 420, 900, 480);
+    try {
+      mount({ stored: { anchored: "top", along: 40 }, standing: true });
+      expect(box().style.bottom).toBe("188px");
+      expect(box().style.right).toBe("140px");
+    } finally {
+      delete RECTS["conversation-standings"];
+    }
+  });
+
+  it("has as much room kept over the composer as it is tall, and none where the person put it elsewhere", () => {
+    const room = () =>
+      document
+        .querySelector<HTMLElement>(".agent-pane")!
+        .style.getPropertyValue("--smart-buttons-room");
+    mount();
+    expect(room()).toBe(`${String(RECTS["smart-buttons"]!.height + 8)}px`);
+    cleanup();
+    mount({ stored: { right: 40, bottom: 300 } });
+    expect(room()).toBe("0px");
+  });
+
+  it("waits unseen while its composer is set aside", () => {
+    const was = RECTS["conversation-composer-box"]!;
+    RECTS["conversation-composer-box"] = rect(0, 0, 0, 0);
+    try {
+      mount({ stored: { anchored: "top", along: 40 } });
+      expect(document.querySelector(".smart-buttons")).not.toBeVisible();
+    } finally {
+      RECTS["conversation-composer-box"] = was;
     }
   });
 
@@ -954,7 +1000,6 @@ describe("anchored to the composer", () => {
       },
     );
     mount({
-      over: { presentation: "gui" },
       stored: { anchored: "top", along: 40 },
     });
     expect(box().style.bottom).toBe("128px");
@@ -982,14 +1027,14 @@ describe("anchored to the composer", () => {
 
 /**
  * The box as the Agent pane draws it, beside everything else floating over
- * the pane — which is where the owner saw the buttons come twice, three
+ * the pane — which is where the buttons were seen to come twice, three
  * times, once more for every drag: each drop is a new snapshot, and a new
  * snapshot is the pane drawn again.
  */
 describe("the box in an Agent's pane", () => {
-  function snapshotWith(stored: SmartButtonsSpot | undefined): AppSnapshot {
+  function snapshotWith(stored: SmartButtonsSpot | undefined): AppSnapshotWire {
     return {
-      smartButtons: stored === undefined ? {} : { tui: stored },
+      smartButtons: stored === undefined ? {} : { gui: stored },
       workspaces: [
         {
           id: "w-1",
@@ -1001,20 +1046,18 @@ describe("the box in an Agent's pane", () => {
           agents: [
             agent({
               ordinal: 1,
-              profileId: "claude",
-              profileKind: "claude",
-              runtimeHealth: "healthy",
-              controlState: { kind: "running" },
+              profile: { id: "claude", kind: "claude", chosenModel: undefined },
+              close: { kind: "idle" },
             } as Partial<AgentWire>),
           ],
         },
       ],
-    } as unknown as AppSnapshot;
+    } as unknown as AppSnapshotWire;
   }
 
   it("stays one box with the same buttons however many times it is dragged", async () => {
     const value = agentsValue({
-      repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+      repositoryStatus: { workspaces: [DIRTY] },
       agentActions: ACTIONS,
       runAgentAction: vi.fn(() => Promise.resolve({})),
       dispatch: vi.fn(() => Promise.resolve(undefined)),
@@ -1025,7 +1068,7 @@ describe("the box in an Agent's pane", () => {
         <AgentPane
           holds={holdingAll(snapshotWith(stored))}
           activeKey="agent:a-1"
-          presentation="tui"
+          presentation="gui"
         />
       </AgentsValueProvider>
     );
@@ -1061,6 +1104,50 @@ describe("the box in an Agent's pane", () => {
       ).toHaveLength(1);
       expect(drawn()).toEqual(["変更をコミット"]);
     }
+  });
+});
+
+describe("the pane of a terminal", () => {
+  it("has no Smart Buttons: the state of the person's own command is not known", () => {
+    const snapshot = {
+      smartButtons: {},
+      workspaces: [
+        {
+          id: "w-1",
+          label: "example",
+          root: "/example",
+          displayRoot: "/example",
+          state: { kind: "available" },
+          close: { kind: "idle" },
+          agents: [
+            agent({
+              profile: { id: "mine", kind: "custom", chosenModel: undefined },
+              presentation: "tui",
+              close: { kind: "idle" },
+            } as unknown as Partial<AgentWire>),
+          ],
+        },
+      ],
+    } as unknown as AppSnapshotWire;
+    render(
+      <AgentsValueProvider
+        value={agentsValue({
+          repositoryStatus: { workspaces: [DIRTY] },
+          agentActions: ACTIONS,
+          runAgentAction: vi.fn(),
+          dispatch: vi.fn(),
+          reportFailure: vi.fn(),
+        })}
+      >
+        <AgentPane
+          holds={holdingAll(snapshot)}
+          activeKey="agent:a-1"
+          presentation="tui"
+        />
+      </AgentsValueProvider>,
+    );
+    expect(screen.getByTestId("terminal")).toBeInTheDocument();
+    expect(document.querySelector(".smart-buttons")).toBeNull();
   });
 });
 
@@ -1178,7 +1265,7 @@ function stubMotion(reduce: boolean) {
 function tree(over: Partial<AgentWire>, menuTop = 100) {
   RECTS["smart-buttons-menu"] = rect(10, menuTop, 270, menuTop + 80);
   const value = agentsValue({
-    repositoryStatus: { sequence: 1, workspaces: [DIRTY] },
+    repositoryStatus: { workspaces: [DIRTY] },
     agentActions: ACTIONS,
     runAgentAction: vi.fn(),
     dispatch: vi.fn(() => Promise.resolve(undefined)),
@@ -1188,7 +1275,9 @@ function tree(over: Partial<AgentWire>, menuTop = 100) {
   return (
     <AgentsValueProvider value={value}>
       <div className="agent-pane">
-        <div data-surface-key="agent:a-1" />
+        <div data-surface-key="agent:a-1">
+          <div className="conversation-composer-box" />
+        </div>
         <SmartButtons agent={shown} stored={undefined} />
       </div>
     </AgentsValueProvider>
@@ -1204,16 +1293,21 @@ describe("motion", () => {
 
   it("keeps a button that left mounted, exiting, until the animation is over", () => {
     vi.useFakeTimers();
+    wearMotion("--motion-exit");
     stubMotion(false);
     const { rerender } = render(tree({}));
     expect(labels()).toContain("変更をコミット");
-    rerender(tree({ status: "working" } as Partial<AgentWire>));
+    rerender(
+      tree({
+        drawn: { status: "working", unread: undefined },
+      } as Partial<AgentWire>),
+    );
     const line = screen
       .getByText("変更をコミット")
       .closest(".smart-button-line");
     expect(line).toHaveAttribute("data-exiting");
     act(() => {
-      vi.advanceTimersByTime(SMART_BUTTONS_EXIT_MS + 10);
+      vi.advanceTimersByTime(motionMs("--motion-exit"));
     });
     expect(labels()).toEqual([]);
   });
@@ -1224,13 +1318,18 @@ describe("motion", () => {
     const line = () =>
       screen.getByText("変更をコミット").closest(".smart-button-line");
     expect(line()).not.toHaveAttribute("data-entering");
-    rerender(tree({ status: "working" } as Partial<AgentWire>));
+    rerender(
+      tree({
+        drawn: { status: "working", unread: undefined },
+      } as Partial<AgentWire>),
+    );
     rerender(tree({}));
     expect(line()).toHaveAttribute("data-entering");
   });
 
   it("allows position transitions only briefly after a placement", () => {
     vi.useFakeTimers();
+    wearMotion("--motion-slow");
     stubMotion(false);
     render(tree({}));
     const box = screen.getByRole("toolbar", { name: "Smart Buttons" });
@@ -1241,16 +1340,32 @@ describe("motion", () => {
     });
     expect(box).toHaveAttribute("data-settling");
     act(() => {
-      vi.advanceTimersByTime(SMART_BUTTONS_SETTLE_MS + 10);
+      vi.advanceTimersByTime(motionMs("--motion-slow"));
     });
     expect(box).not.toHaveAttribute("data-settling");
   });
 
-  it("removes a button at once under reduced motion", () => {
+  it("keeps one for its fade under Reduce Motion too, where it shrinks by nothing", () => {
+    vi.useFakeTimers();
     stubMotion(true);
+    wearMotion();
     const { rerender } = render(tree({}));
-    rerender(tree({ status: "working" } as Partial<AgentWire>));
+    rerender(
+      tree({
+        drawn: { status: "working", unread: undefined },
+      } as Partial<AgentWire>),
+    );
+    expect(
+      screen.getByText("変更をコミット").closest(".smart-button-line"),
+    ).toHaveAttribute("data-exiting");
+    act(() => {
+      vi.advanceTimersByTime(motionMs("--motion-exit"));
+    });
     expect(labels()).toEqual([]);
+    const css = readFileSync("src/shell/agents/smartButtons.css", "utf8");
+    expect(css).toMatch(
+      /@keyframes smart-button-exit \{[^}]*transform: scale\(calc\(1 - 0\.2 \* var\(--motion-travel\)\)\);/u,
+    );
   });
 
   it("freezes the Auto panel where it opened, however the box moves", () => {
@@ -1262,7 +1377,14 @@ describe("motion", () => {
       left: "10px",
       top: "100px",
     });
-    rerender(tree({ status: "working" } as Partial<AgentWire>, 40));
+    rerender(
+      tree(
+        {
+          drawn: { status: "working", unread: undefined },
+        } as Partial<AgentWire>,
+        40,
+      ),
+    );
     expect(screen.getByRole("menu")).toHaveStyle({
       left: "10px",
       top: "100px",

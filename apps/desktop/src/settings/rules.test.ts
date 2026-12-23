@@ -1,44 +1,29 @@
 /**
- * The Settings window and the config loader agree about what is acceptable.
- *
- * `rules.ts` restates, in the page, rules whose authority is `model/config.ts`.
- * It has to: the loader runs in the main process and imports `node:fs`, so the
- * page cannot call it, and a refusal that arrives after a round trip as a
- * diagnostic code is not something a person can act on mid-word.
- *
- * Two statements of one rule is the arrangement that rots — one of them keeps
- * working and the other quietly stops. So the correspondence is a test rather
- * than a promise: every value in the corpus is put through the field's rule and
- * through the real validator, and the two have to reach the same verdict. When
- * they disagree the window is either refusing what DevHub would have taken, or
- * (worse) accepting what it will not.
- *
- * Adding a rule to `rules.ts` means adding it here.
+ * A field of a collection's entry refuses exactly what a save would, over a
+ * corpus of values: what it says is asked of the entry's declaration
+ * (`configTables/`), so that a field whose rule went missing would let
+ * through what `validateConfig` does not.
  */
 
 import { describe, expect, it } from "vitest";
+import { defaultConfig, validateConfig, type Config } from "../model/config.js";
 import {
-  defaultConfig,
-  validateConfig,
-  type Config,
+  AGENT_PROFILES,
   type ConfiguredAgentProfile,
+} from "../model/configTables/agentProfiles.js";
+import {
+  newSource,
+  WORKSPACE_SOURCES,
   type DateSource,
   type FilesystemSource,
   type WorkspaceKind,
-} from "../model/config.js";
+  type WorkspaceSource,
+} from "../model/configTables/workspaceSources.js";
 import {
-  argumentProblem,
   choiceOf,
-  dateTemplateProblem,
-  displayNameProblem,
-  environmentNameProblem,
-  excludeNameProblem,
-  idProblem,
-  kindsOf,
+  entryProblem,
+  workspaceKindsOf,
   MATCH_CHOICES,
-  runtimeProblem,
-  socketProblem,
-  workspacePathProblem,
 } from "./rules";
 
 /** Everything a free-text field in this window plausibly receives. */
@@ -109,8 +94,8 @@ const PROFILE: ConfiguredAgentProfile = {
 function base(): Config {
   return {
     ...defaultConfig(),
-    workspaceSources: [SOURCE],
-    agentProfiles: [PROFILE],
+    workspace_sources: [SOURCE],
+    agent_profiles: [PROFILE],
   };
 }
 
@@ -126,110 +111,94 @@ function accepted(config: Config): boolean {
   }
 }
 
+const sourceProblem = (next: WorkspaceSource, among = [SOURCE]) =>
+  entryProblem(WORKSPACE_SOURCES, among, 0, next, "ソース");
+const profileProblem = (next: ConfiguredAgentProfile) =>
+  entryProblem(AGENT_PROFILES, [PROFILE], 0, next, "プロファイル");
+
 /**
- * One field's rule against the loader, over the whole corpus.
- *
- * The failure message names the value and both verdicts, because "expected
- * true to be false" about the 19th string in a list is a failure nobody can
- * read.
+ * One field against the save, over the whole corpus. What is compared names
+ * the value and both verdicts, so that the 19th string that fails can be read.
  */
-function agree(
-  what: string,
-  rule: (value: string) => string | undefined,
-  place: (value: string) => Config,
-) {
+function sources(place: (value: string) => WorkspaceSource) {
   for (const value of CORPUS) {
-    const byLoader = accepted(place(value));
-    expect(
-      {
-        field: what,
-        value: JSON.stringify(value),
-        accepted: rule(value) === undefined,
-      },
-      rule(value) ?? "accepted by the field",
-    ).toEqual({
-      field: what,
-      value: JSON.stringify(value),
-      accepted: byLoader,
+    const source = place(value);
+    expect({ value, taken: sourceProblem(source) === undefined }).toEqual({
+      value,
+      taken: accepted({ ...base(), workspace_sources: [source] }),
     });
   }
 }
 
-describe("what the Settings fields refuse", () => {
-  it("matches the loader on identifiers", () => {
-    agree("workspace source id", idProblem, (id) => ({
-      ...base(),
-      workspaceSources: [{ ...SOURCE, id }],
-    }));
-    agree("agent profile id", idProblem, (id) => ({
-      ...base(),
-      agentProfiles: [{ ...PROFILE, id }],
-    }));
-  });
-
-  it("matches the loader on the programs DevHub runs", () => {
-    agree("runtimes.shell", runtimeProblem, (shell) => {
-      const config = base();
-      return { ...config, runtimes: { ...config.runtimes, shell } };
+function profiles(place: (value: string) => ConfiguredAgentProfile) {
+  for (const value of CORPUS) {
+    const profile = place(value);
+    expect({ value, taken: profileProblem(profile) === undefined }).toEqual({
+      value,
+      taken: accepted({ ...base(), agent_profiles: [profile] }),
     });
+  }
+}
+
+describe("what the fields of an entry refuse", () => {
+  it("is what a save refuses of a source", () => {
+    sources((id) => ({ ...SOURCE, id }));
+    sources((path) => ({ ...SOURCE, path }));
+    sources((path) => ({ ...DATED, path }));
+    sources((name) => ({ ...SOURCE, exclude_names: [name] }));
   });
 
-  it("matches the loader on the tmux socket name", () => {
-    agree("runtimes.tmux_socket_name", socketProblem, (tmux_socket_name) => {
-      const config = base();
-      return { ...config, runtimes: { ...config.runtimes, tmux_socket_name } };
-    });
+  it("is what a save refuses of a profile", () => {
+    profiles((id) => ({ ...PROFILE, id }));
+    profiles((display_name) => ({ ...PROFILE, display_name }));
+    profiles((command) => ({ ...PROFILE, command }));
+    profiles((key) => ({ ...PROFILE, env: { [key]: "value" } }));
+    profiles((argument) => ({ ...PROFILE, args: [argument] }));
   });
 
-  it("matches the loader on a workspace source's folder", () => {
-    agree("workspace source path", workspacePathProblem, (path) => ({
-      ...base(),
-      workspaceSources: [{ ...SOURCE, path }],
-    }));
+  it("says why in words for the field", () => {
+    expect(profileProblem({ ...PROFILE, description: "a".repeat(301) })).toBe(
+      "300 文字以内。",
+    );
+    expect(profileProblem({ ...PROFILE, display_name: " " })).toBe(
+      "空白だけの名前は使えません。",
+    );
+    expect(sourceProblem({ ...SOURCE, max_depth: 17 })).toContain("16");
+    expect(sourceProblem({ ...SOURCE, max_depth: 0 })).toBeDefined();
+    expect(
+      sourceProblem({ ...SOURCE, max_depth: Number("abc") }),
+    ).toBeDefined();
+    expect(
+      sourceProblem({ ...SOURCE, id: "other" }, [
+        SOURCE,
+        { ...SOURCE, id: "other" },
+      ]),
+    ).toBe("その識別子はほかのソースで使われています。");
   });
 
-  it("matches the loader on a dated source's folder", () => {
-    agree("date source path", dateTemplateProblem, (path) => ({
-      ...base(),
-      workspaceSources: [{ ...DATED, path }],
-    }));
+  it("does not blame what is typed for what was wrong before", () => {
+    const wrong = { ...SOURCE, max_depth: 40 };
+    expect(sourceProblem({ ...wrong, path: "~/src" }, [wrong])).toBeUndefined();
+    expect(sourceProblem({ ...wrong, path: "src" }, [wrong])).toBeDefined();
   });
+});
 
-  it("matches the loader on the names a source skips", () => {
-    agree("exclude name", excludeNameProblem, (name) => ({
-      ...base(),
-      workspaceSources: [{ ...SOURCE, exclude_names: [name] }],
-    }));
-  });
-
-  it("matches the loader on an agent profile's name", () => {
-    agree("display name", displayNameProblem, (display_name) => ({
-      ...base(),
-      agentProfiles: [{ ...PROFILE, display_name }],
-    }));
-  });
-
-  it("matches the loader on environment variable names", () => {
-    agree("environment key", environmentNameProblem, (key) => ({
-      ...base(),
-      agentProfiles: [{ ...PROFILE, env: { [key]: "value" } }],
-    }));
-  });
-
-  it("matches the loader on arguments", () => {
-    agree("agent argument", argumentProblem, (argument) => ({
-      ...base(),
-      agentProfiles: [{ ...PROFILE, args: [argument] }],
-    }));
+describe("a new source", () => {
+  it("is one a save takes, whatever its type", () => {
+    for (const type of ["filesystem", "command", "date"] as const)
+      expect(
+        accepted({ ...base(), workspace_sources: [newSource(type, "new")] }),
+        type,
+      ).toBe(true);
   });
 });
 
 describe("what a filesystem source can look for", () => {
   it("offers every set of kinds the loader accepts, and no other", () => {
     for (const [choice] of MATCH_CHOICES) {
-      const kinds = kindsOf(choice);
+      const kinds = workspaceKindsOf(choice);
       expect(
-        accepted({ ...base(), workspaceSources: [{ ...SOURCE, kinds }] }),
+        accepted({ ...base(), workspace_sources: [{ ...SOURCE, kinds }] }),
         choice,
       ).toBe(true);
       // Round trip: what the popup shows for a config is the choice that
@@ -243,10 +212,10 @@ describe("what a filesystem source can look for", () => {
     // is a config that saves and then comes back refused, naming `kinds`.
     const mixed: WorkspaceKind[] = ["directory", "git_repository"];
     expect(
-      accepted({ ...base(), workspaceSources: [{ ...SOURCE, kinds: mixed }] }),
+      accepted({ ...base(), workspace_sources: [{ ...SOURCE, kinds: mixed }] }),
     ).toBe(false);
-    expect(MATCH_CHOICES.map(([choice]) => kindsOf(choice))).not.toContainEqual(
-      mixed,
-    );
+    expect(
+      MATCH_CHOICES.map(([choice]) => workspaceKindsOf(choice)),
+    ).not.toContainEqual(mixed);
   });
 });

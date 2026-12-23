@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 import {
   findBackward,
   findForward,
@@ -95,8 +95,8 @@ describe("; and ,", () => {
   });
 });
 
-describe('devhubVim\'s suite "f t F T ; ,"', () => {
-  it("ports its cases", () => {
+describe("f t F T ; , together", () => {
+  it("find, stop before, and repeat either way", () => {
     v("|a,b,c,d").keys("f,").is("a|,b,c,d");
     v("|a,b,c,d").keys("2f,").is("a,b|,c,d");
     v("|a,b,c,d").keys("f,;").is("a,b|,c,d");

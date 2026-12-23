@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
-import type { ExtensionManifest } from "../../ipc/extensionManifest.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import {
@@ -12,13 +12,17 @@ import {
 	partServersWire,
 	uiServersWire,
 } from "./servers.js";
+import { Refusal } from "../../model/refusal.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
-const container = {
-	where: " in the container box",
+type SettingsServers = Parameters<typeof languageServersWire>[0];
+
+const container = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+	names: { container: "box" },
 	paths: pathMapFromMounts([
 		{ type: "bind", source: "/Users/me/w", destination: "/workspaces/w" },
 	]),
-} as unknown as ToolchainRuntime;
+});
 
 function extension(
 	repository: string,
@@ -53,41 +57,36 @@ const part = (id: string, command: string[]) =>
 
 describe("the servers a host runs", () => {
 	it("are the settings' for a toolchain host alone, a package's resolved by the packages", async () => {
-		const editor = {
-			options: {},
-			languageServers: {
+		const editor: SettingsServers = {
+			language_servers: {
 				ra: {
 					command: ["rust-analyzer"],
 					languages: ["rust"],
-					rootMarkers: ["Cargo.toml"],
-					rootRequired: false,
+					root_markers: ["Cargo.toml"],
+					root_required: false,
 					disable: [],
 				},
 				lua: {
 					command: [],
 					package: "lua-language-server",
 					languages: ["lua"],
-					rootMarkers: [],
-					rootRequired: false,
+					root_markers: [],
+					root_required: false,
 					disable: [],
 				},
 			},
-		} as never;
-		const place = { where: " on box" } as never;
+		};
+		const place = { names: { host: "box" } } as never;
 		const asked: string[] = [];
 		const packages = {
-			serverWire: (name: string, server: { package: string }) => {
-				asked.push(`${name}:${server.package}`);
+			installed: (
+				server: LspServerConfigWire,
+				wanted: { readonly package: string },
+			) => {
+				asked.push(`${server.name}:${wanted.package}`);
 				return Promise.resolve({
-					name,
-					source: { kind: "settings" as const },
+					...server,
 					command: ["/home/x/.devhub-server/language-servers/abc/bin/lua"],
-					languages: ["lua"],
-					rootMarkers: [],
-					rootRequired: false,
-					disable: [],
-					settings: {},
-					initOptions: {},
 				});
 			},
 		};
@@ -125,32 +124,28 @@ describe("the servers a host runs", () => {
 		expect(asked).toEqual(["lua:lua-language-server"]);
 	});
 
-	it("say a package still being installed, and give its outcome, not a second install, once it has ended", async () => {
-		const editor = {
-			options: {},
-			languageServers: {
+	it("say a package still being installed, and are asked for again once it has ended", async () => {
+		const editor: SettingsServers = {
+			language_servers: {
 				gopls: {
 					command: [],
 					package: "gopls",
 					languages: ["go"],
-					rootMarkers: ["go.mod"],
-					rootRequired: false,
+					root_markers: ["go.mod"],
+					root_required: false,
 					disable: [],
 				},
 			},
-		} as never;
-		const place = { id: "box", where: " on box" } as never;
+		};
+		const place = { id: "box", names: { host: "box" } } as never;
 		let finish: (wire: LspServerConfigWire) => void = () => undefined;
-		let installs = 0;
 		const packages = {
-			serverWire: () => {
-				installs += 1;
+			installed: () => {
 				return new Promise<LspServerConfigWire>((resolve) => {
 					finish = resolve;
 				});
 			},
 		};
-		const settled = new Map<string, LspServerConfigWire>();
 		let told = 0;
 		const first = await languageServersWire(
 			editor,
@@ -160,47 +155,19 @@ describe("the servers a host runs", () => {
 			() => {
 				told += 1;
 			},
-			settled,
 			1,
 			() => new Date(2026, 0, 1, 10, 0, 0),
 		);
 		expect(first.map((one) => [one.name, one.installing])).toEqual([
 			[
 				"gopls",
-				"DevHub が box のパッケージ gopls をインストールしています (10:00:00 から)。終わると言語サーバーが起動します",
+				"DevHub が box のパッケージ gopls をインストールしています（10:00:00 から）。終わると言語サーバーが起動します",
 			],
 		]);
-		const failed = {
-			...first[0]!,
-			installing: undefined,
-			unavailable:
-				"the language server package gopls on box: go was not found on PATH (searched /usr/bin, /bin)",
-		};
-		finish(failed);
+		expect(told).toBe(0);
+		finish({ ...first[0]!, installing: undefined, unavailable: "no go" });
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(told).toBe(1);
-		// The host is answered again with the outcome: no second install.
-		const again = await languageServersWire(
-			editor,
-			["toolchain"],
-			place,
-			packages,
-			() => undefined,
-			settled,
-		);
-		expect(again).toEqual([failed]);
-		expect(installs).toBe(1);
-		// Asked later (a host's next start): installed again, as before.
-		void languageServersWire(
-			editor,
-			["toolchain"],
-			place,
-			packages,
-			() => undefined,
-			settled,
-			1,
-		);
-		expect(installs).toBe(2);
 	});
 
 	it("resolve a part's server's package as a settings server's, the part its source (decision 23)", async () => {
@@ -236,32 +203,18 @@ describe("the servers a host runs", () => {
 			deliver: () => Promise.resolve("/ext"),
 		};
 		const packages = {
-			serverWire: (
-				name: string,
-				server: unknown,
-				_place: unknown,
-				from: unknown,
-			) => {
-				asked.push({ name, server, from });
+			installed: (server: LspServerConfigWire, wanted: unknown) => {
+				asked.push({ server, wanted });
 				return Promise.resolve({
-					name,
-					source: from as never,
+					...server,
 					// A Python bin: DevHub's Python first, then the part's words.
 					command: [
 						"/delivered/python",
 						"-I",
 						"/delivered/ruff",
-						"server",
-						"--config=/workspaces/w/ruff.toml",
+						...server.command.slice(1),
 					],
 					delivered: 3,
-					languages: ["python"],
-					rootMarkers: [],
-					rootRequired: false,
-					disable: [],
-					settings: {},
-					initOptions: {},
-					initOptionsSection: "ruff",
 				});
 			},
 		};
@@ -296,18 +249,17 @@ describe("the servers a host runs", () => {
 		]);
 		expect(asked).toEqual([
 			{
-				name: "ruff",
-				server: {
+				server: expect.objectContaining({
+					name: "ruff",
+					source: { kind: "part", extension: "o/python" },
 					command: ["ruff", "server", "--config=/workspaces/w/ruff.toml"],
+					languages: ["python"],
+					initOptionsSection: "ruff",
+				}) as unknown,
+				wanted: expect.objectContaining({
 					package: "ruff",
 					version: "0.17.6",
-					languages: ["python"],
-					rootMarkers: [],
-					rootRequired: false,
-					disable: [],
-					initOptionsSection: "ruff",
-				},
-				from: { kind: "part", extension: "o/python" },
+				}) as unknown,
 			},
 		]);
 		// No packages to install with: not run, unavailable with why (the
@@ -412,7 +364,7 @@ describe("the servers a host runs", () => {
 				deliver: (repository) => {
 					delivered.push(repository);
 					return repository === "o/far"
-						? Promise.reject(new Error("ssh dropped"))
+						? Promise.reject(new Refusal("ssh dropped"))
 						: Promise.resolve(`/home/x/.devhub-server/ext/${repository}`);
 				},
 			},
@@ -465,7 +417,7 @@ describe("the servers a host runs", () => {
 		]);
 	});
 
-	it("are a ui part's for the UI host: approved, ${root} and a taken name refused, said (LS14)", async () => {
+	it("are a ui part's for the UI host: approved, ${root} and a taken name refused, said", async () => {
 		const said: string[] = [];
 		const ui = (id: string, command: string[]) =>
 			({
@@ -534,7 +486,7 @@ describe("the servers a host runs", () => {
 			"o/again の言語サーバー ghost は実行しません: 同じ名前の言語サーバーがほかにあります",
 		]);
 	});
-	it("carry a part's initializationOptions and settings, DevHub's and the extension's versions filled (CP2)", async () => {
+	it("carry a part's initializationOptions and settings, DevHub's and the extension's versions filled", async () => {
 		const servers = await uiServersWire(
 			[
 				extension(

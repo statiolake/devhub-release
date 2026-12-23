@@ -9,19 +9,16 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { addRunningAgent } from "../../model/agents.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
-import { scratchModel } from "../../model/testWorkspaces.js";
-import {
-	AgentProfile,
-	agentId,
-	agentProfileId,
-	displayPath,
-	Workspace,
-	workspaceId,
-	workspaceLocation,
-} from "../../model/domain.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { Workspace } from "../../model/workspace.js";
+import { workspaceLocation } from "../../model/location.js";
 import { pageSurfaceKey, TerminalFailure } from "../../ipc/terminal.js";
 import { createSurfaceResolver } from "./terminalWiring.js";
+import { machineOfHost } from "../../model/machineId.js";
 
 const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
 const AG = agentId("550e8400-e29b-41d4-a716-4466554400a0");
@@ -30,23 +27,19 @@ const PANE = "rpane0001";
 /** A terminal of `workspace`'s layout, by its surface key. */
 const terminalOf = (workspace: string) => pageSurfaceKey(workspace, PANE);
 
-const codex = AgentProfile.create(
-	agentProfileId("codex"),
-	"Codex",
-	"codex",
-	"codex",
+const mine = AgentProfile.create(
+	agentProfileId("mine"),
+	"Mine",
+	"custom",
+	"my-agent",
 );
 
 function modelWithWorkspace(): AppModel {
 	const model = scratchModel();
 	model.addWorkspace(
-		new Workspace(
-			WS,
-			workspaceLocation({ kind: "local", path: ROOT }),
-			displayPath(ROOT),
-		),
+		new Workspace(WS, workspaceLocation({ kind: "local", path: ROOT })),
 	);
-	model.addAgent(WS, AG, codex, "tui");
+	addRunningAgent(model, WS, AG, mine);
 	return model;
 }
 
@@ -140,10 +133,9 @@ describe("a workspace whose folder is on another machine", () => {
 					host: "build.example.com",
 					path: "/srv/api",
 				}),
-				displayPath("/srv/api"),
 			),
 		);
-		model.addAgent(WS, AG, codex, "tui");
+		addRunningAgent(model, WS, AG, mine);
 		return model;
 	}
 
@@ -154,7 +146,7 @@ describe("a workspace whose folder is on another machine", () => {
 		// and a target without the machine could not tell them apart.
 		expect(resolverFor(remoteModel())(terminalOf(WS))).toMatchObject({
 			kind: "page",
-			machine: "ssh:build.example.com",
+			machine: machineOfHost("build.example.com"),
 			root: "/srv/api",
 		});
 	});
@@ -162,7 +154,7 @@ describe("a workspace whose folder is on another machine", () => {
 	it("names it on the Agent's target too", () => {
 		expect(resolverFor(remoteModel())(`agent:${AG}`)).toMatchObject({
 			kind: "agent",
-			machine: "ssh:build.example.com",
+			machine: machineOfHost("build.example.com"),
 			agentId: AG,
 		});
 	});

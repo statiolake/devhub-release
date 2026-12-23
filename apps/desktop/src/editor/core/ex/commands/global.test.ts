@@ -1,16 +1,16 @@
-/** `:g` and `:v`, ported from devhubVim's `parseGlobal` and engine cases. */
+/** `:g` and `:v`. */
 
 import { describe, expect, it } from "vitest";
 import { defineEx } from "../../registry";
-import { vim as makeVim } from "../../testing/vim";
+import { vim as makeVim } from "../../vim.testKit";
 import { parseGlobal } from "./global";
 
-/** Stand-in for E2's `:d`. */
+/** Stand-in for `:d`. */
 const del = defineEx({
   name: "delete",
   title: "delete",
   english: "test",
-  abbrev: "d",
+  abbreviation: "d",
   range: true,
   args: "none",
   run(ctx, command) {
@@ -57,6 +57,10 @@ describe("parseGlobal", () => {
 });
 
 describe(":g :v", () => {
+  it("u goes back to where it was typed", () => {
+    vim("xa\nb\nxc\nd|e").keys(":g/x/d<CR>u").is("xa\nb\nxc\nd|e");
+  });
+
   it("with :d :s :normal, one undo step", () => {
     vim("|a1\nb\na2\nc").keys(":g/a/d<CR>").is("b\n|c");
     expect(vim("|a1\nb\na2\nc").keys(":v/a/d<CR>").buffer.getValue()).toBe(

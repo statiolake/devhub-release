@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -41,18 +42,24 @@ function mount(
   const reportFailure = vi.fn();
   const onDismiss = vi.fn();
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     pickerCandidates: [],
     pickerBusy: false,
     pickerSourceCount: 1,
     startWorkspacePicker: vi.fn().mockResolvedValue(undefined),
+    listSelectionBranches: vi.fn().mockResolvedValue(undefined),
     cancelWorkspacePicker: vi.fn().mockResolvedValue(undefined),
     selectWorkspacePicker,
     chooseWorkspaceFolder: vi.fn(),
     listSshHosts: vi.fn().mockResolvedValue(hosts),
     openSshWorkspace,
     reportFailure,
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <WorkspacePicker onDismiss={onDismiss} />

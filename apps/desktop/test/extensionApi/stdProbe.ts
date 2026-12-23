@@ -3,10 +3,13 @@
  * `stdPlace.test.ts` under a part's Node flags, here and over the fake ssh.
  * It prints what it saw as one JSON line.
  *
- * argv: `{ work, linked, host? }`: a folder it may read, a linked worktree
- * whose git directory it may not, and the SSH host it stands on.
+ * argv: `{ work, linked, outside, host? }`: a folder it may read, a linked
+ * worktree whose git directory it may not, a file it may not, and the SSH
+ * host it stands on.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionContext } from "../../../../packages/extension-api/devhub.js";
 import {
   exec,
@@ -17,9 +20,10 @@ import {
   watchGit,
 } from "../../../../packages/extension-api/std/watch/index.js";
 
-const { work, linked, host } = JSON.parse(process.argv[2] ?? "{}") as {
+const { work, linked, outside, host } = JSON.parse(process.argv[2] ?? "{}") as {
   work: string;
   linked: string;
+  outside: string;
   host?: string;
 };
 const ctx = {
@@ -49,6 +53,36 @@ said["path"] = process.env["PATH"];
 said["environment"] = (
   await exec(ctx, ["/bin/sh", "-c", 'printf %s "$DEVHUB_STD_PROBE"'])
 ).stdout;
+
+// A program written in Node reads what the part may not, and has the
+// NODE_OPTIONS of the place (or of the call), never the part's flags.
+const nodeSays = [
+  process.execPath,
+  "-e",
+  `require("node:fs").readFileSync(${JSON.stringify(outside)}); process.stdout.write(process.env.NODE_OPTIONS ?? "none")`,
+];
+said["nodeProgram"] = [
+  (await exec(ctx, nodeSays, { env: { NODE_OPTIONS: undefined } })).stdout,
+  (await exec(ctx, nodeSays, { env: { NODE_OPTIONS: "--no-warnings" } }))
+    .stdout,
+];
+said["part"] = (() => {
+  try {
+    readFileSync(outside);
+    return "read";
+  } catch (error: unknown) {
+    return (error as { code?: string }).code;
+  }
+})();
+said["equals"] = (await exec(ctx, [join(work, "a=b"), "one"])).stdout;
+said["noInterpreter"] = await exec(ctx, [join(work, "lost")]).then(
+  () => "ran",
+  failure,
+);
+said["notItself"] = await exec(ctx, ["/bin/sh", "-c", "env no-such"]).then(
+  () => "ran",
+  failure,
+);
 
 const controller = new AbortController();
 const started = Date.now();

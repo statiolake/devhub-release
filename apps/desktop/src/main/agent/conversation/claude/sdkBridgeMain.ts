@@ -15,9 +15,15 @@ import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { failureText } from "../../../../model/failure.js";
 import { readSecretFile } from "../../../secrets/secretFile.js";
-import { runSdkBridge, type BridgeQueryFunction } from "./sdkBridge.js";
 import {
+	runSdkBridge,
+	STOPPED,
+	type BridgeQueryFunction,
+} from "./sdkBridge.js";
+import {
+	AS_NODE,
 	CLI_FLAG,
 	FALLBACK_FLAG,
 	KEY_FLAG,
@@ -77,7 +83,7 @@ export async function readApiKey(place: KeyPlace): Promise<string> {
 	let key: string | undefined;
 	try {
 		const read = await readSecretFile(place.path);
-		if (read.kind === "refused") throw new NoApiKey(read.why);
+		if (read.kind === "refused") throw new NoApiKey(read.reason);
 		key = read.kind === "read" ? read.text : undefined;
 	} finally {
 		await fs.rm(place.path, { force: true }).catch(() => undefined);
@@ -107,7 +113,7 @@ export async function runCliInstead(
 	if (fallback !== undefined)
 		await ports.writeFile(fallback).catch((error: unknown) => {
 			ports.complain(
-				`devhub-sdk-bridge: could not write ${fallback}: ${error instanceof Error ? error.message : String(error)}`,
+				`devhub-sdk-bridge: could not write ${fallback}: ${failureText(error)}`,
 			);
 		});
 	ports.complain(
@@ -115,8 +121,7 @@ export async function runCliInstead(
 	);
 	const env: Record<string, string> = {};
 	for (const [name, value] of Object.entries(ports.environment))
-		if (value !== undefined && name !== "ELECTRON_RUN_AS_NODE")
-			env[name] = value;
+		if (value !== undefined && name !== AS_NODE) env[name] = value;
 	const child = ports.spawn(program, [...cli], { stdio: "inherit", env });
 	for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const)
 		process.on(signal, () => {
@@ -124,7 +129,7 @@ export async function runCliInstead(
 		});
 	return new Promise<number>((resolve) => {
 		child.once("error", (error) => {
-			ports.complain(`devhub-sdk-bridge: ${error.message}`);
+			ports.complain(`devhub-sdk-bridge: ${failureText(error)}`);
 			resolve(127);
 		});
 		child.once("exit", (code, signal) => {
@@ -154,7 +159,7 @@ async function main(): Promise<void> {
 	}
 	const env = sdkEnvironment(process.env, key);
 	const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-	const bridge = await runSdkBridge({
+	const bridge = runSdkBridge({
 		argv: cli,
 		cwd: process.cwd(),
 		env,
@@ -171,7 +176,7 @@ async function main(): Promise<void> {
 	});
 	process.once("SIGTERM", () => {
 		bridge.stop();
-		process.exit(143);
+		process.exit(STOPPED);
 	});
 	process.once("SIGHUP", () => {
 		bridge.stop();
@@ -184,9 +189,7 @@ async function main(): Promise<void> {
 // Run as the program, not when a test imports it.
 if (process.argv[1]?.endsWith("sdkBridgeMain.js") === true) {
 	main().catch((error: unknown) => {
-		process.stderr.write(
-			`devhub-sdk-bridge: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
+		process.stderr.write(`devhub-sdk-bridge: ${failureText(error)}\n`);
 		process.exit(1);
 	});
 }

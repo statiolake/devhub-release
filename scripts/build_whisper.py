@@ -115,7 +115,10 @@ import urllib.request
 from pathlib import Path
 from typing import NamedTuple
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from built_app import LAYOUT  # noqa: E402
+from product_metadata import DARWIN_MINIMUM_VERSION, PRODUCT, REPO_ROOT  # noqa: E402
 DEFAULT_OUT_DIR = REPO_ROOT / "dist" / "whisper"
 
 WHISPER_CPP_REPOSITORY = "https://github.com/ggml-org/whisper.cpp"
@@ -135,12 +138,9 @@ class Model(NamedTuple):
 	sha256: str | None = None
 
 
-PRODUCT_FILE = REPO_ROOT / "apps" / "desktop" / "product.json"
-
-
 def pinned_models(product: dict | None = None) -> dict[str, Model]:
 	"""The models product.json pins, by file name: the app's pins, read here too."""
-	product = json.loads(PRODUCT_FILE.read_text()) if product is None else product
+	product = PRODUCT if product is None else product
 	return {
 		pin["file"]: Model(pin["sha1"], pin["size"], pin["minBytes"], pin["url"], pin.get("sha256"))
 		for pin in product["whisperModels"].values()
@@ -167,8 +167,9 @@ def chosen_model(env: dict[str, str] | None = None) -> str | None:
 		fail(f"{MODEL_ENV}={named} is not one of {', '.join(MODELS)}")
 	return named
 
-BINARY = "devhub-whisper"
-SERVER_BINARY = "devhub-whisper-server"
+# Named where the app looks for them (`layout.json`).
+BINARY = LAYOUT["speech"]["program"]
+SERVER_BINARY = LAYOUT["speech"]["server"]
 # (cmake target, installed name)
 PROGRAMS = (("whisper-cli", BINARY), ("whisper-server", SERVER_BINARY))
 STATEMENT = "whisper.json"
@@ -191,7 +192,7 @@ CMAKE_FLAGS = (
 	"-DWHISPER_BUILD_SERVER=ON",
 	"-DWHISPER_BUILD_EXAMPLES=ON",
 	"-DCMAKE_OSX_ARCHITECTURES=arm64",
-	"-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
+	f"-DCMAKE_OSX_DEPLOYMENT_TARGET={DARWIN_MINIMUM_VERSION}",
 )
 
 # Bump when the meaning of the binary key changes without its inputs changing.

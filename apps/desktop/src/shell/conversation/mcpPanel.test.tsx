@@ -16,7 +16,15 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  type Mock,
+  vi,
+} from "vitest";
 import {
   NO_MCP,
   type McpServer,
@@ -24,11 +32,17 @@ import {
   type McpState,
 } from "../../model/conversation";
 import { McpPanel, type McpPanelActions } from "./McpPanel";
+import { Refusal } from "../../model/refusal";
 
+beforeAll(() => {
+  // jsdom lays nothing out: the highlighted option is kept in sight as in
+  // the window.
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
 afterEach(cleanup);
 
 function actions(): McpPanelActions & {
-  readonly [K in keyof McpPanelActions]: ReturnType<typeof vi.fn>;
+  readonly [K in keyof McpPanelActions]: Mock;
 } {
   return {
     refresh: vi.fn(() => Promise.resolve()),
@@ -60,14 +74,16 @@ function server(
 }
 
 const SERVERS: readonly McpServer[] = [
-  server("docs", "connected", ["reconnect", "disable"], { source: "user" }),
+  server("docs", "connected", ["reconnect", "disable"], {
+    source: "自分の設定",
+  }),
   server("linear", "needs-sign-in", ["sign-in", "reconnect", "disable"], {
     said: "needs-auth",
-    source: "claudeai",
+    source: "claude.ai のコネクタ",
   }),
   server("db", "failed", ["reconnect", "disable"], {
     error: "HTTP 503",
-    source: "project",
+    source: "このプロジェクト",
   }),
   server("slow", "connecting", ["disable"], { said: "pending" }),
   server("off", "disabled", ["enable"]),
@@ -99,10 +115,71 @@ const buttons = () =>
   );
 
 describe("the MCP panel", () => {
-  it("asks the CLI how its servers stand as it opens, and says it is asking until it has said", () => {
+  it("asks the CLI how its servers stand as it opens, and waits for the list until it has said", () => {
     const { calls } = draw(NO_MCP);
     expect(calls.refresh).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent("CLI に問い合わせ中…");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "MCP サーバーの一覧を読み込み中…",
+    );
+  });
+
+  it("says in the list's place why there is none, and asks again from there", async () => {
+    draw({ ...NO_MCP, failure: "MCP サーバーの一覧に失敗しました: timed out" });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("timed out");
+    cleanup();
+
+    const refresh = vi.fn(() => Promise.reject(new Refusal("no CLI runs")));
+    const calls = { ...actions(), refresh };
+    draw(NO_MCP, calls);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no CLI runs");
+    expect(calls.reportFailure).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows a server the CLI is connecting to, further and further apart, and after two minutes says so and leaves asking to the person", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls } = draw({ ...NO_MCP, servers: SERVERS });
+      fireEvent.click(rows()[3]!);
+      const detail = () =>
+        document.querySelector(".mcp-detail dd")!.textContent;
+      const after = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      expect(calls.refresh).toHaveBeenCalledTimes(1);
+      await after(2_000);
+      expect(calls.refresh).toHaveBeenCalledTimes(2);
+      await after(2_000);
+      expect(calls.refresh).toHaveBeenCalledTimes(2);
+      await after(2_000);
+      expect(calls.refresh).toHaveBeenCalledTimes(3);
+      expect(detail()).toBe("slow に接続中…");
+      for (const next of [8_000, 16_000, 30_000, 30_000, 30_000])
+        await after(next);
+      expect(calls.refresh).toHaveBeenCalledTimes(8);
+      expect(detail()).toContain("最後に確認したときは接続中");
+      await after(600_000);
+      expect(calls.refresh).toHaveBeenCalledTimes(8);
+      fireEvent.click(screen.getByRole("button", { name: "もう一度確認" }));
+      expect(calls.refresh).toHaveBeenCalledTimes(9);
+      expect(detail()).toBe("slow に接続中…");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks once, as it opens, when no server is being connected to", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls } = draw({
+        ...NO_MCP,
+        servers: SERVERS.filter((each) => each.status !== "connecting"),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(calls.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says so when there are none", () => {
@@ -115,12 +192,12 @@ describe("the MCP panel", () => {
   it("lists every server with how it stands and where it is configured", () => {
     draw({ ...NO_MCP, servers: SERVERS });
     expect(rows().map((row) => row.textContent)).toEqual([
-      "docs接続済み · user",
-      "linearサインインが必要 · claudeai",
-      "db失敗 · project",
+      "docs接続済み · 自分の設定",
+      "linearサインインが必要 · claude.ai のコネクタ",
+      "db失敗 · このプロジェクト",
       "slow接続中…",
       "off無効",
-      "odd不明 (sleeping)",
+      "odd不明（sleeping）",
     ]);
   });
 
@@ -133,6 +210,7 @@ describe("the MCP panel", () => {
     expect(screen.getByText("HTTP 503")).toBeInTheDocument();
     fireEvent.click(rows()[3]!);
     expect(buttons()).toEqual(["無効にする"]);
+    expect(screen.getByRole("status")).toHaveTextContent("slow に接続中…");
     fireEvent.click(rows()[4]!);
     expect(buttons()).toEqual(["有効にする"]);
   });
@@ -217,7 +295,7 @@ describe("a sign-in in the MCP panel", () => {
     expect(calls.openLink).toHaveBeenCalledWith(URL);
     expect(
       screen.getByText(
-        "サインイン中はこの Mac の localhost:43117 を build-box に転送し、ブラウザのリダイレクトが届くようにする。",
+        "サインイン中はこのマシンの localhost:43117 を build-box に転送し、ブラウザのリダイレクトが届くようにする。",
       ),
     ).toBeInTheDocument();
     // One sign-in at a time.
@@ -252,7 +330,7 @@ describe("a sign-in in the MCP panel", () => {
       callback: {
         kind: "unforwarded",
         port: 43117,
-        why: "bind: Address already in use",
+        reason: "bind: Address already in use",
       },
       failure: "`claude mcp login linear` ended with exit code 1.",
     });

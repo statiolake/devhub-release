@@ -7,16 +7,15 @@
  */
 
 import { useEffect, useState } from "react";
-import { DEFAULT_NOTICE_SECONDS, type ToastWire } from "../../ipc/contract";
+import type { ToastWire } from "../../ipc/notices";
+import { GENERAL } from "../../model/configTables/general";
 import { shellBridge } from "../window/bridge";
+import { useWindowLayout } from "../window/arrangement";
 import { ToastStack } from "./ToastStack";
 
 export function ToastsApp() {
-  const [toasts, setToasts] = useState<readonly ToastWire[]>([]);
-  useEffect(() => shellBridge().notices.onNotices(setToasts), []);
-
-  const [hideAfterSeconds, setHideAfterSeconds] = useState(
-    DEFAULT_NOTICE_SECONDS,
+  const [hideAfterSeconds, setHideAfterSeconds] = useState<number>(
+    GENERAL.keys.notice_seconds.default,
   );
   useEffect(
     () =>
@@ -26,16 +25,20 @@ export function ToastsApp() {
     [],
   );
 
-  // After every listener above: effects run in order, so by now whatever main
-  // sends is drawn. What it holds is sent in answer to this.
-  useEffect(() => {
-    shellBridge().notices.reportListening();
-  }, []);
+  // After how long they stay up: effects run in order, so it is there first.
+  const [toasts, setToasts] = useState<readonly ToastWire[]>([]);
+  useEffect(() => shellBridge().notices.onNotices(setToasts), []);
+
+  const held = useWindowLayout((layout) => layout.modals.length > 0);
+
+  const regions = useWindowLayout((layout) => layout.regions);
 
   return (
     <ToastStack
       toasts={toasts}
       hideAfterSeconds={hideAfterSeconds}
+      held={held}
+      regions={regions}
       onDismiss={(id) => {
         shellBridge().notices.hide(id, "person");
       }}
@@ -45,8 +48,8 @@ export function ToastsApp() {
       onSeen={(id) => {
         shellBridge().notices.seen(id);
       }}
-      onAct={(id, index) => {
-        shellBridge().notices.act(id, index);
+      onAct={(id, index, typed) => {
+        shellBridge().notices.act(id, index, typed);
       }}
       onCopy={(text) => shellBridge().writeClipboard(text)}
     />

@@ -38,10 +38,13 @@
  * see `--force-disable-user-env` in `codeMain.ts`.
  */
 
-import { spawn } from "node:child_process";
+import { endedWords } from "../../model/endedWords.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { failureText } from "../../model/wire.js";
+import { failureText } from "../../model/failure.js";
+import { shellQuote } from "../../model/shellQuote.js";
+import type { Reason } from "../../model/refusal.js";
+import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
 
 /** How long the login shell gets before DevHub stops waiting for it. */
 export const LOGIN_ENVIRONMENT_TIMEOUT_MS = 10_000;
@@ -67,7 +70,7 @@ export type LoginEnvironment =
 	| {
 			readonly kind: "failed";
 			readonly shell: string;
-			readonly reason: string;
+			readonly reason: Reason;
 	  };
 
 export interface LoginEnvironmentOptions {
@@ -78,6 +81,8 @@ export interface LoginEnvironmentOptions {
 	readonly platform?: NodeJS.Platform;
 	readonly execPath?: string;
 	readonly timeoutMs?: number;
+	/** Aborts as DevHub quits (`lifecycle.ts`): the shell is ended, and not waited for. */
+	readonly quit?: AbortSignal;
 }
 
 /**
@@ -212,7 +217,7 @@ export function launchEnvironment(
 }
 
 /**
- * The import's answer and the environment it produced, once `startRuntimes`
+ * The import's answer and the environment it produced, once the start
  * has them (`establishChildEnvironment`). Module state because the question
  * "what environment does a child of DevHub get?" has one answer for the whole
  * process, and a value handed around is a value somebody captures too early.
@@ -223,7 +228,17 @@ let established:
 			readonly environment: Readonly<Record<string, string>>;
 	  }
 	| undefined;
+let made = handover();
 let earlyReadSaid = false;
+
+/** The environment to come, and the one hand that gives it. */
+function handover() {
+	let give!: (environment: Readonly<Record<string, string>>) => void;
+	const promise = new Promise<Readonly<Record<string, string>>>((resolve) => {
+		give = resolve;
+	});
+	return { promise, give };
+}
 
 /** The variables that have a value, which is all a shell's environment is. */
 function definedOnly(
@@ -238,9 +253,9 @@ function definedOnly(
 
 /**
  * Adopt the login environment into this process and fix the environment every
- * child DevHub starts on this machine gets: the one step `startRuntimes` takes,
- * once. Everything that starts a program reads the result through
- * `childEnvironment`, which is what keeps a launch from the Dock or a desktop
+ * child DevHub starts on this machine gets: once, at the start's step of it
+ * (`AppController.adoptEnvironment`). Everything that starts a program reads the
+ * result through `childEnvironment`, which is what keeps a launch from the Dock or a desktop
  * launcher from handing one tool the person's PATH and another launchd's.
  */
 export function establishChildEnvironment(
@@ -250,6 +265,7 @@ export function establishChildEnvironment(
 	adoptLoginEnvironment(target, login);
 	const environment = Object.freeze(definedOnly(launchEnvironment(target)));
 	established = { login, environment };
+	made.give(environment);
 	return environment;
 }
 
@@ -283,39 +299,50 @@ export function childEnvironment(): Readonly<Record<string, string>> {
 	return Object.freeze(definedOnly(launchEnvironment(process.env)));
 }
 
+/**
+ * `childEnvironment` once it is there, for a program that may be asked for
+ * while the login shell is still asked: it starts then. Only main imports, so
+ * nowhere else is it waited for.
+ */
+export function childEnvironmentMade(): Promise<
+	Readonly<Record<string, string>>
+> {
+	return established === undefined &&
+		(process as { readonly type?: string }).type === "browser"
+		? made.promise
+		: Promise.resolve(childEnvironment());
+}
+
 /** What became of the import, once it has been asked; `undefined` before. */
 export function establishedLoginEnvironment(): LoginEnvironment | undefined {
 	return established?.login;
 }
 
 /**
- * A "not on DevHub's PATH" sentence (no full stop), with why the PATH may be
- * short when the import failed or is off: the two are one fact, so they are
- * said together. Unchanged when the import happened (the program is simply
- * not where the login shell looks) or has not been asked yet.
+ * That something is "not on DevHub's PATH" (each sentence with no full stop),
+ * with why the PATH may be short when the import failed or is off: the two are
+ * one fact, so they are said together. Unchanged when the import happened (the
+ * program is simply not where the login shell looks) or has not been asked yet.
  */
-export function withPathShortfall(sentence: string): string {
+export function withPathShortfall(missing: Reason): Reason {
 	const login = established?.login;
-	return login === undefined ||
+	if (
+		login === undefined ||
 		login.kind === "imported" ||
 		login.kind === "unsupported"
-		? sentence
-		: `${sentence}. ${loginEnvironmentSummary(login)}`;
-}
-
-/** `withPathShortfall`, in Japanese, for the sentences the windows show. */
-export function withPathShortfallJa(sentence: string): string {
-	const login = established?.login;
-	return login === undefined ||
-		login.kind === "imported" ||
-		login.kind === "unsupported"
-		? sentence
-		: `${sentence}。${loginEnvironmentStatus(login)}`;
+	)
+		return missing;
+	const why = loginEnvironmentSaid(login);
+	return {
+		message: `${missing.message}. ${why.message}`,
+		shown: `${missing.shown}。${why.shown}`,
+	};
 }
 
 /** Forget the established environment: tests only. */
 export function resetChildEnvironmentForTests(): void {
 	established = undefined;
+	made = handover();
 	earlyReadSaid = false;
 }
 
@@ -328,33 +355,31 @@ export function resetChildEnvironmentForTests(): void {
  * has to read in both places, which is why it names the consequence rather
  * than the setting.
  */
-export function loginEnvironmentSummary(login: LoginEnvironment): string {
+export function loginEnvironmentSaid(login: LoginEnvironment): Reason {
 	switch (login.kind) {
 		case "imported":
-			return `Imported from ${login.shell}.`;
+			return {
+				message: `Imported from ${login.shell}.`,
+				shown: `${login.shell} から取り込み済み。`,
+			};
 		case "disabled":
-			return "Not imported. Everything DevHub runs, including the editor and its extensions, uses the environment DevHub was started with.";
+			return {
+				message:
+					"Not imported. Everything DevHub runs, including the editor and its extensions, uses the environment DevHub was started with.",
+				shown:
+					"取り込んでいない。DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使う。",
+			};
 		case "unsupported":
-			return "Not imported: this platform has no login shell to read.";
+			return {
+				message: "Not imported: this platform has no login shell to read.",
+				shown:
+					"取り込んでいない: このプラットフォームには読み取るログインシェルがない。",
+			};
 		case "failed":
-			return `DevHub could not read the environment from ${login.shell}: ${login.reason} Everything DevHub runs, including the editor and its extensions, falls back to the environment DevHub was started with, which may not have your tools on PATH.`;
-	}
-}
-
-/**
- * `loginEnvironmentSummary` as the Settings window says it, in Japanese. The
- * English one is what a runtime lookup's failure carries (and `devhub` prints).
- */
-export function loginEnvironmentStatus(login: LoginEnvironment): string {
-	switch (login.kind) {
-		case "imported":
-			return `${login.shell} から取り込み済み。`;
-		case "disabled":
-			return "取り込んでいない。DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使う。";
-		case "unsupported":
-			return "取り込んでいない: このプラットフォームには読み取るログインシェルがない。";
-		case "failed":
-			return `${login.shell} から環境を読み取れなかった: ${login.reason} DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使うため、PATH にツールがないことがある。`;
+			return {
+				message: `DevHub could not read the environment from ${login.shell}: ${login.reason.message} Everything DevHub runs, including the editor and its extensions, falls back to the environment DevHub was started with, which may not have your tools on PATH.`,
+				shown: `${login.shell} から環境を読み取れなかった: ${login.reason.shown} DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使うため、PATH にツールがないことがある。`,
+			};
 	}
 }
 
@@ -383,13 +408,13 @@ function printerCommand(
 	const name = basename(shell);
 	if (/^(?:pwsh|powershell)(?:-preview)?$/.test(name)) {
 		return {
-			command: `& '${execPath}' -p '''${mark}'' + JSON.stringify(process.env) + ''${mark}'''`,
+			command: `& '${execPath.replaceAll("'", "''")}' -p '''${mark}'' + JSON.stringify(process.env) + ''${mark}'''`,
 			args: ["-Login", "-Command"],
 		};
 	}
 	if (name === "nu") {
 		return {
-			command: `^'${execPath}' -p '"${mark}" + JSON.stringify(process.env) + "${mark}"'`,
+			command: `^${JSON.stringify(execPath)} -p '"${mark}" + JSON.stringify(process.env) + "${mark}"'`,
 			args: ["-i", "-l", "-c"],
 		};
 	}
@@ -400,7 +425,7 @@ function printerCommand(
 		};
 	}
 	return {
-		command: `'${execPath}' -p '"${mark}" + JSON.stringify(process.env) + "${mark}"'`,
+		command: `${shellQuote(execPath)} -p '"${mark}" + JSON.stringify(process.env) + "${mark}"'`,
 		// csh and tcsh have no `-l -c`; `-ic` is the whole of what they accept.
 		args: name === "tcsh" || name === "csh" ? ["-ic"] : ["-i", "-l", "-c"],
 	};
@@ -418,7 +443,10 @@ export async function resolveLoginEnvironment(
 		return {
 			kind: "failed",
 			shell: "your login shell",
-			reason: "SHELL is not set in the environment DevHub was started with.",
+			reason: {
+				message: "SHELL is not set in the environment DevHub was started with.",
+				shown: "DevHub を起動したときの環境に SHELL がない。",
+			},
 		};
 	}
 	return await readShellEnvironment(
@@ -426,41 +454,59 @@ export async function resolveLoginEnvironment(
 		options.execPath ?? process.execPath,
 		options.timeoutMs ?? LOGIN_ENVIRONMENT_TIMEOUT_MS,
 		processEnvironment,
+		options.quit,
 	);
 }
+
+function notStarted(shell: string, error: unknown): Reason {
+	return {
+		message: `${shell} could not be started (${errorText(error)}).`,
+		shown: `起動できなかった（${errorText(error)}）。`,
+	};
+}
+
+/** What the program that prints the shell's environment is started with. */
+const PRINTER_VARIABLES = {
+	ELECTRON_RUN_AS_NODE: "1",
+	ELECTRON_NO_ATTACH_CONSOLE: "1",
+	DEVHUB_RESOLVING_ENVIRONMENT: "1",
+} as const;
 
 function readShellEnvironment(
 	shell: string,
 	execPath: string,
 	timeoutMs: number,
 	processEnvironment: Readonly<Record<string, string | undefined>>,
+	quit: AbortSignal | undefined,
 ): Promise<LoginEnvironment> {
 	const mark = randomUUID().replaceAll("-", "").slice(0, 12);
 	const { command, args } = printerCommand(shell, execPath, mark);
-	// Clean first, then the three the printer itself needs. `variablesOf` drops
-	// those three again on the way back, so the shell is asked from — and
+	// Clean first, then what the printer itself needs. `variablesOf` drops
+	// it again on the way back, so the shell is asked from — and
 	// answers about — an environment with nothing of DevHub's in it.
 	const environment = {
 		...withoutDevHubRuntime(processEnvironment),
-		ELECTRON_RUN_AS_NODE: "1",
-		ELECTRON_NO_ATTACH_CONSOLE: "1",
-		DEVHUB_RESOLVING_ENVIRONMENT: "1",
+		...PRINTER_VARIABLES,
 	};
 	return new Promise<LoginEnvironment>((resolve) => {
-		const failed = (reason: string): void => {
+		const failed = (reason: Reason): void => {
 			resolve({ kind: "failed", shell, reason });
 		};
 		let child;
 		try {
-			child = spawn(shell, [...args, command], {
-				detached: true,
-				stdio: ["ignore", "pipe", "pipe"],
-				env: environment,
-			});
+			child = spawnWithOwner(
+				{
+					file: shell,
+					args: [...args, command],
+					env: environment,
+					what: "group",
+				},
+				"ignore",
+			);
 		} catch (error) {
 			// The shell named by SHELL is not something this machine can run.
 			// There is no second shell to try: see `loginShell`.
-			failed(`${shell} could not be started (${errorText(error)}).`);
+			failed(notStarted(shell, error));
 			return;
 		}
 		let settled = false;
@@ -468,16 +514,32 @@ function readShellEnvironment(
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			quit?.removeEventListener("abort", quitAsked);
 			resolve(value);
 		};
+		/**
+		 * Not waited for any more: ended, with what its profile was running —
+		 * its whole group (`detached`), and by SIGKILL, since an interactive
+		 * shell ignores SIGTERM.
+		 */
+		const giveUp = (reason: Reason): void => {
+			endGroup(child);
+			finish({ kind: "failed", shell, reason });
+		};
 		const timer = setTimeout(() => {
-			child.kill();
-			finish({
-				kind: "failed",
-				shell,
-				reason: `it did not answer within ${Math.round(timeoutMs / 1000)} seconds. Check your shell profile for a prompt or a slow command.`,
+			const seconds = String(Math.round(timeoutMs / 1000));
+			giveUp({
+				message: `it did not answer within ${seconds} seconds. Check your shell profile for a prompt or a slow command.`,
+				shown: `${seconds} 秒以内に応答しなかった。シェルの設定ファイルに、入力を待つコマンドや時間のかかるコマンドがないか確かめる。`,
 			});
 		}, timeoutMs);
+		const quitAsked = (): void => {
+			giveUp({
+				message: "DevHub was quit before it answered.",
+				shown: "応答する前に DevHub が終了した。",
+			});
+		};
+		quit?.addEventListener("abort", quitAsked, { once: true });
 		const chunks: Buffer[] = [];
 		child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
 		// stderr is drained rather than read: a profile that prints warnings is
@@ -487,7 +549,7 @@ function readShellEnvironment(
 			finish({
 				kind: "failed",
 				shell,
-				reason: `${shell} could not be started (${errorText(error)}).`,
+				reason: notStarted(shell, error),
 			});
 		});
 		child.on("close", (code, signal) => {
@@ -495,7 +557,10 @@ function readShellEnvironment(
 				finish({
 					kind: "failed",
 					shell,
-					reason: `it exited with code ${String(code)}${signal === null ? "" : ` on ${signal}`}.`,
+					reason: {
+						message: `it exited with code ${String(code)}${signal === null ? "" : ` on ${signal}`}.`,
+						shown: `${endedWords({ code, signal })} で終了した。`,
+					},
 				});
 				return;
 			}
@@ -505,8 +570,12 @@ function readShellEnvironment(
 				finish({
 					kind: "failed",
 					shell,
-					reason:
-						"it printed no environment. Check your shell profile for a command that exits or replaces the shell.",
+					reason: {
+						message:
+							"it printed no environment. Check your shell profile for a command that exits or replaces the shell.",
+						shown:
+							"環境が出力されなかった。シェルの設定ファイルに、シェルを終わらせるか置き換えるコマンドがないか確かめる。",
+					},
 				});
 				return;
 			}
@@ -517,7 +586,10 @@ function readShellEnvironment(
 				finish({
 					kind: "failed",
 					shell,
-					reason: `its environment could not be read (${errorText(error)}).`,
+					reason: {
+						message: `its environment could not be read (${errorText(error)}).`,
+						shown: `出力された環境を読み取れなかった（${errorText(error)}）。`,
+					},
 				});
 				return;
 			}
@@ -527,7 +599,7 @@ function readShellEnvironment(
 }
 
 /**
- * The variables DevHub keeps. The three the printer itself set are dropped:
+ * The variables DevHub keeps. What the printer itself was started with is dropped:
  * they describe how the environment was read, and passing them to a terminal
  * would make every shell DevHub starts believe it is a Node process.
  */
@@ -536,13 +608,7 @@ function variablesOf(parsed: unknown): Readonly<Record<string, string>> {
 	if (typeof parsed !== "object" || parsed === null) return variables;
 	for (const [name, value] of Object.entries(parsed)) {
 		if (typeof value !== "string") continue;
-		if (
-			name === "ELECTRON_RUN_AS_NODE" ||
-			name === "ELECTRON_NO_ATTACH_CONSOLE" ||
-			name === "DEVHUB_RESOLVING_ENVIRONMENT"
-		) {
-			continue;
-		}
+		if (Object.hasOwn(PRINTER_VARIABLES, name)) continue;
 		variables[name] = value;
 	}
 	return variables;

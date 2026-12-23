@@ -7,7 +7,7 @@
  * written, a Workspace closed while its host was unreachable (see
  * `sessionsLeftRunning`), an Agent whose launch was compensated for. Such a
  * session holds a process for the life of its tmux server with nothing left
- * that can reach or stop it, which is the opposite of the owner's rule: *as
+ * that can reach or stop it, which is the opposite of the rule: *as
  * few resources as possible left behind*.
  *
  * So there is one sweep, and it is machine-parameterised, because the sessions
@@ -49,6 +49,12 @@
  * beside the others, not after them: one host waiting on a sign-in, or not
  * answering, holds up no other.
  *
+ * **Not in a run that began without the last state saved.** What the model
+ * does not name is then not known to be gone (`SweepAccounting.whole`): its
+ * session and host files stay as they are, and the person has been told
+ * (`stateUnread.ts`). A session of a task's agent ends there when that
+ * agent's conversation is resumed (`AgentStarts`, `TaskAgent.ranAs`).
+ *
  * **A machine that does not answer is not a failure.** It stays in the set and
  * in `pending`, is visible in `devhub --metrics` as `pendingSweeps`, and is
  * swept when a runtime for it next connects — which is the transition
@@ -58,7 +64,8 @@
  * classification of failures that could disagree with `sessionsLeftRunning`.
  */
 
-import { runtimeMachine } from "../runtime/registry.js";
+import { machineId, type MachineId } from "../../model/machineId.js";
+import { whileOnMachine } from "../runtime/machineHolds.js";
 import {
 	CancellationToken,
 	PortFailure,
@@ -67,8 +74,7 @@ import {
 	type StateNames,
 } from "../terminal/ports.js";
 import { runtimesLetGo } from "./lifecycle.js";
-import type { RuntimeId } from "../runtime/runtime.js";
-import { failureText } from "../../model/wire.js";
+import { failureText, failureStack } from "../../model/failure.js";
 
 /** As much of a machine's tmux adapter as a sweep uses. */
 export interface SweepAdapter {
@@ -102,36 +108,39 @@ export interface AgentHostFiles {
 
 /** What the model still accounts for, read fresh for every sweep. */
 export interface SweepAccounting extends StateNames {
-	/** The Agents' terminals, by id (`model/agentTerminal.ts`). */
-	readonly terminals: ReadonlySet<string>;
+	/**
+	 * This run began from the last state saved. False: one not named here is not
+	 * known to be gone, and nothing of it is closed or removed.
+	 */
+	readonly whole: boolean;
 }
 
 export interface SessionSweepWorld {
 	/** One machine's adapter. Rejects when the machine cannot be reached. */
-	adapterFor(machine: RuntimeId): Promise<SweepAdapter>;
+	adapterFor(machine: MachineId): Promise<SweepAdapter>;
 	/** One machine's GUI Agent host directories. Rejects like `adapterFor`. */
-	hostFilesFor(machine: RuntimeId): Promise<AgentHostFiles>;
+	hostFilesFor(machine: MachineId): Promise<AgentHostFiles>;
 	accounted(): SweepAccounting;
 	/**
 	 * Open a machine no Workspace is on, without asking the person anything:
 	 * true once it is open. A host whose master is up is open; one that asks
 	 * for a Tailscale sign-in, or does not answer, is false, with nothing put
-	 * in front of the person (`SshRuntime#openQuietly`).
+	 * in front of the person (`Runtime.openQuietly`).
 	 */
-	opensQuietly(machine: RuntimeId): Promise<boolean>;
+	opensQuietly(machine: MachineId): Promise<boolean>;
 	/** Every machine a Workspace is on right now, this one always among them. */
-	workspaceMachines(): readonly RuntimeId[];
+	workspaceMachines(): readonly MachineId[];
 	/** The persisted set, as it was written: strings, not yet machines. */
-	remembered(): readonly string[];
+	remembered(): readonly MachineId[];
 	/** Take one machine out of the persisted set, and save. */
-	forget(machine: RuntimeId): void;
+	forget(machine: MachineId): void;
 	/**
 	 * One machine's sweep could not finish (`reason`), so what it would have
 	 * closed is still running until that machine next connects: for the
 	 * person, not only the log, and standing until a sweep of it finishes
 	 * (`reason` undefined).
 	 */
-	postponed(machine: RuntimeId, reason: string | undefined): void;
+	postponed(machine: MachineId, reason: string | undefined): void;
 	/**
 	 * DevHub's sessions on one machine that this DevHub did not make and its
 	 * model does not name (another Mac's DevHub on a shared host, or one from
@@ -139,36 +148,33 @@ export interface SessionSweepWorld {
 	 * Empty when there are none.
 	 */
 	strays(
-		machine: RuntimeId,
+		machine: MachineId,
 		sessions: readonly MarkedSession[],
 		personCommand: (args: readonly string[]) => string,
 	): void;
 }
 
 /**
- * What the sweep accounts for: every Workspace and Agent of the model, each
- * Agent being launched (its session and host files come before its row), and
+ * What the sweep accounts for: every Workspace and Agent of the model, and
  * each Agent held out of the model because its snapshot's plain-text key
  * could not be moved into the secret store (`heldAgentIds`): its session and
- * host files are kept as they are. No `tm-` session is anyone's now (the
- * Workspace's terminals are its tree's, `docs/decisions/layout.md`): the
- * sweep takes every one.
+ * host files are kept as they are.
  */
 export function sweepAccounting(
 	workspaces: Iterable<{
 		readonly id: string;
 		readonly agents: Iterable<{ readonly id: string }>;
 	}>,
-	launching: Iterable<string>,
 	held: Iterable<string>,
+	whole: boolean,
 ): SweepAccounting {
 	const ids = new Set<string>();
-	const agents = new Set<string>([...launching, ...held]);
+	const agents = new Set<string>(held);
 	for (const workspace of workspaces) {
 		ids.add(workspace.id);
 		for (const agent of workspace.agents) agents.add(agent.id);
 	}
-	return { workspaces: ids, agents, terminals: new Set<string>() };
+	return { workspaces: ids, agents, whole };
 }
 
 /** How one machine's sweep ended. */
@@ -176,7 +182,7 @@ export type SweepOutcome =
 	| { readonly kind: "swept"; readonly reaped: number }
 	| { readonly kind: "postponed"; readonly reason: string };
 
-/** Whether the model accounts for a session: its Workspace, Agent or terminal. */
+/** Whether the model accounts for a session: its Workspace or its Agent. */
 export function isAccounted(
 	session: OwnedSessionRecord,
 	accounted: SweepAccounting,
@@ -191,7 +197,9 @@ export function isAccounted(
 		case "agent":
 			return accounted.agents.has(session.agentId);
 		case "terminal":
-			return accounted.terminals.has(session.terminalId);
+			// A `tm-` session is an older build's: a Workspace's terminals are its
+			// tree's (`docs/decisions/layout.md`), so nothing accounts for it.
+			return false;
 		// The server's, as Scratch is, and holds what is accounted for one
 		// window at a time: never a session to close.
 		case "pty-session":
@@ -205,6 +213,8 @@ export function isAccounted(
 export interface SweepPlan {
 	/** This DevHub's, and done: nothing in its model names them. */
 	readonly close: readonly OwnedSessionRecord[];
+	/** This DevHub's, not named, and not known to be done: left running. */
+	readonly unsure: readonly OwnedSessionRecord[];
 	/** From before owners, and named by this DevHub's model: made its own. */
 	readonly adopt: readonly OwnedSessionRecord[];
 	/** Not this DevHub's to close: left running, and said. */
@@ -214,7 +224,8 @@ export interface SweepPlan {
 /**
  * What may be closed, decided without a tmux: a session is closed only when
  * it carries this DevHub's owner id (it made it) and its model no longer
- * names it (it is done). One another DevHub made — a second Mac on the same
+ * names it (it is done), which it says only when it began whole
+ * (`SweepAccounting.whole`). One another DevHub made — a second Mac on the same
  * host, another profile — is never closed whatever this model says; one from
  * before owners is this DevHub's when its model names it (adopted), and a
  * stray otherwise. Every kind is named in `isAccounted`: a new kind of
@@ -226,12 +237,13 @@ export function sweepPlan(
 	owner: string,
 ): SweepPlan {
 	const close: OwnedSessionRecord[] = [];
+	const unsure: OwnedSessionRecord[] = [];
 	const adopt: OwnedSessionRecord[] = [];
 	const strays: MarkedSession[] = [];
 	for (const session of sessions) {
 		const named = isAccounted(session.record, accounted);
 		if (session.owner === owner) {
-			if (!named) close.push(session.record);
+			if (!named) (accounted.whole ? close : unsure).push(session.record);
 		} else if (session.owner === undefined && named) {
 			adopt.push(session.record);
 		} else if (!named) {
@@ -240,14 +252,14 @@ export function sweepPlan(
 		// Another DevHub's session that this model names is an id clash
 		// nobody can make (ids are UUIDs): it is left as it is.
 	}
-	return { close, adopt, strays };
+	return { close, unsure, adopt, strays };
 }
 
 export class SessionSweeper {
 	readonly #world: SessionSweepWorld;
-	readonly #pending = new Set<RuntimeId>();
+	readonly #pending = new Set<MachineId>();
 	/** One sweep per machine at a time: two would race on the same kills. */
-	readonly #running = new Map<RuntimeId, Promise<SweepOutcome>>();
+	readonly #running = new Map<MachineId, Promise<SweepOutcome>>();
 	/** DevHub is going: what a sweep is still asking is not waited for. */
 	readonly #cancel = new CancellationToken();
 
@@ -256,28 +268,27 @@ export class SessionSweeper {
 	}
 
 	/** The machines a sweep could not finish with, for `devhub --metrics`. */
-	get pending(): readonly RuntimeId[] {
+	get pending(): readonly MachineId[] {
 		return [...this.#pending];
 	}
 
 	/**
 	 * Every machine to ask: the persisted set and the machines in use now.
 	 *
-	 * The union is what makes a state file written by an older DevHub — which
-	 * has no persisted set — sweep exactly the machines its Workspaces name,
-	 * without this file owning a second copy of how a machine is named.
+	 * The persisted set alone is not enough: a machine in use is asked though
+	 * nothing has remembered it yet.
 	 */
-	machines(): readonly RuntimeId[] {
-		const machines = new Set<RuntimeId>(this.#world.workspaceMachines());
+	machines(): readonly MachineId[] {
+		const machines = new Set<MachineId>(this.#world.workspaceMachines());
 		for (const raw of this.#world.remembered()) {
 			try {
-				machines.add(runtimeMachine(raw));
+				machines.add(machineId(raw));
 			} catch (error: unknown) {
 				// A name this build cannot read is not a reason to refuse the
 				// state file, and not a machine either: say so once and go on.
 				console.error(
 					`[devhub] sweep: ${raw} in session_machines names no machine`,
-					error instanceof Error ? error.message : error,
+					failureText(error),
 				);
 			}
 		}
@@ -298,7 +309,11 @@ export class SessionSweeper {
 		);
 	}
 
-	async #sweepQuietly(machine: RuntimeId): Promise<SweepOutcome> {
+	#sweepQuietly(machine: MachineId): Promise<SweepOutcome> {
+		return whileOnMachine(machine, () => this.#openedAndSwept(machine));
+	}
+
+	async #openedAndSwept(machine: MachineId): Promise<SweepOutcome> {
 		let open: boolean;
 		try {
 			open = await this.#world.opensQuietly(machine);
@@ -306,7 +321,7 @@ export class SessionSweeper {
 			open = false;
 			console.error(
 				`[devhub] sweep: opening ${machine} quietly failed`,
-				error instanceof Error ? error.stack : error,
+				failureStack(error),
 			);
 		}
 		if (open) return this.sweep(machine);
@@ -330,24 +345,32 @@ export class SessionSweeper {
 	 * Only the ones a sweep is waiting on: every other machine is one DevHub
 	 * has already finished with, and reconnecting to it is not news.
 	 */
-	machineCameBack(machine: RuntimeId): void {
+	machineCameBack(machine: MachineId): void {
 		if (!this.#pending.has(machine)) return;
 		void this.sweep(machine);
 	}
 
-	async sweep(machine: RuntimeId): Promise<SweepOutcome> {
+	async sweep(machine: MachineId): Promise<SweepOutcome> {
 		const running = this.#running.get(machine);
 		if (running) return running;
-		const sweep = this.#sweep(machine).finally(() => {
+		// One no Workspace is on is held for the sweep alone. One whose
+		// Workspaces go while it is swept is let go of with them, the sweep with
+		// it: it may be waiting on a sign-in nobody needs any more.
+		const sweep = (
+			this.#world.workspaceMachines().includes(machine)
+				? this.#sweep(machine)
+				: whileOnMachine(machine, () => this.#sweep(machine))
+		).finally(() => {
 			this.#running.delete(machine);
 		});
 		this.#running.set(machine, sweep);
 		return sweep;
 	}
 
-	async #sweep(machine: RuntimeId): Promise<SweepOutcome> {
+	async #sweep(machine: MachineId): Promise<SweepOutcome> {
 		let reaped = 0;
 		let removed = 0;
+		let left = 0;
 		try {
 			const adapter = await this.#world.adapterFor(machine);
 			// No tmux on that machine is no server on it, and therefore no
@@ -365,6 +388,7 @@ export class SessionSweeper {
 					await adapter.closeMarkedSession(session, cancel);
 					reaped += 1;
 				}
+				left = plan.unsure.length;
 				this.#world.strays(machine, plan.strays, (args) =>
 					adapter.personCommand(args),
 				);
@@ -382,9 +406,13 @@ export class SessionSweeper {
 			// starting in it.
 			const files = await this.#world.hostFilesFor(machine);
 			const listed = await files.list();
-			const agents = this.#world.accounted().agents;
+			const { agents, whole } = this.#world.accounted();
 			for (const agentId of listed) {
 				if (agents.has(agentId)) continue;
+				if (!whole) {
+					left += 1;
+					continue;
+				}
 				await files.remove(agentId);
 				removed += 1;
 			}
@@ -408,14 +436,20 @@ export class SessionSweeper {
 			console.error(
 				`[devhub] sweep: ${machine} could not be swept (${reason}); it will ` +
 					`be asked again when it next connects`,
-				error instanceof Error ? error.stack : error,
+				failureStack(error),
 			);
 			this.#world.postponed(machine, reason);
 			return { kind: "postponed", reason };
 		}
 		this.#pending.delete(machine);
 		this.#world.postponed(machine, undefined);
-		if (reaped > 0 || removed > 0) {
+		if (left > 0) {
+			console.info(
+				`[devhub] sweep: left ${String(left)} session(s) and Agent host ` +
+					`directories on ${machine} that nothing in DevHub accounts for: ` +
+					`this run did not begin from the last state saved`,
+			);
+		} else if (reaped > 0 || removed > 0) {
 			console.info(
 				`[devhub] sweep: closed ${String(reaped)} session(s) and removed ` +
 					`${String(removed)} Agent host directories on ${machine} ` +

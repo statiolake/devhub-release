@@ -1,8 +1,8 @@
 /**
- * A wheel's deltas as whole lines (`docs/motion.md`, "Scrolling"), for the
- * surfaces where a program scrolls by lines it is asked for: tmux (a
- * WheelUpPane per line, or a mouse report to a program that takes the
- * mouse).
+ * A wheel's deltas as whole steps (`docs/motion.md`, "Scrolling"), for a
+ * program that scrolls itself: a mouse report to one that takes the mouse,
+ * an arrow key to a pager that does not. A step's height is the caller's
+ * (`terminal/control/mouse.ts`); it is called a line here.
  *
  * The rule: **every tick is at least a line, and no pixel is lost.**
  *
@@ -19,12 +19,10 @@
  * - What a tick carries over its last whole line stays for the next one
  *   the same way; a pause forgives only what is owed (the next tick is a
  *   line again), never what was moved.
- *
- * `deltaMode` 1 is lines and 2 pages (Firefox, some mice), counted in
- * the same pixels.
  */
 
 import { WheelMomentum } from "../wheelMomentum";
+import { GLIDE_MS } from "./scrollGlide";
 
 /**
  * The longest pause inside one movement. A trackpad's events, momentum
@@ -33,17 +31,28 @@ import { WheelMomentum } from "../wheelMomentum";
  */
 export const TICK_GAP_MS = 50;
 
-/** How long a line's scroll glides on the surfaces that glide it (`smoothScroll.ts`'s `GLIDE_MS`). */
-const LINE_GLIDE_MS = 120;
-
 /** The longest a momentum's line glides (ms). */
 const MAX_GLIDE_MS = 600;
 
 /** The share of a line a momentum's lead may be short of it and still give it. */
 const MOMENTUM_NEAR = 0.4;
 
-/** Pixels an event takes to be a notch's, not a trackpad's (`smoothScroll.ts`'s too). */
-const FINE_PX = 50;
+/** Pixels an event takes to be a notch's, not a trackpad's */
+export const FINE_PX = 50;
+
+/**
+ * A wheel event's delta in pixels, `line` pixels a line and `page` lines a
+ * page: `deltaMode` 1 is lines and 2 pages (Firefox, some mice).
+ */
+export function pixelsOf(
+  delta: number,
+  deltaMode: number,
+  line: number,
+  page: number,
+): number {
+  if (deltaMode === 1) return delta * line;
+  return deltaMode === 2 ? delta * page * line : delta;
+}
 
 export class WheelLines {
   /** Pixels not given as lines yet (negative: a tick's line paid ahead). */
@@ -52,7 +61,7 @@ export class WheelLines {
   private readonly tail = new WheelMomentum();
   private dir = 0;
   private at = -Infinity;
-  private glide = LINE_GLIDE_MS;
+  private glide = GLIDE_MS;
 
   /** How long the lines last given should glide (ms): longer as a momentum dies. */
   get glideMs(): number {
@@ -71,12 +80,7 @@ export class WheelLines {
     now: number,
   ): number {
     if (delta === 0 || !(line > 0)) return 0;
-    let px =
-      deltaMode === 1
-        ? delta * line
-        : deltaMode === 2
-          ? delta * page * line
-          : delta;
+    let px = pixelsOf(delta, deltaMode, line, page);
     const dir = Math.sign(px);
     const tick = dir !== this.dir || now - this.at > TICK_GAP_MS;
     // A trackpad's momentum (fine pixels, after a lift or dying away) is
@@ -97,12 +101,12 @@ export class WheelLines {
     else if (tick) this.carry = dir * Math.max(0, dir * this.carry);
     this.dir = dir;
     this.carry += px;
-    // A momentum's lines are given a glide ahead (`LINE_GLIDE_MS`), and
+    // A momentum's lines are given a glide ahead (`GLIDE_MS`), and
     // once all but reached (`MOMENTUM_NEAR`): the last one's glide ends as
     // the momentum does, not after it; what is left of it moves nothing
     // (`WheelMomentum.bias`, quantized).
     const momentum = !tick && deltaMode === 0 && this.tail.momentum;
-    const lead = momentum ? dir * this.tail.ahead(LINE_GLIDE_MS) : 0;
+    const lead = momentum ? dir * this.tail.ahead(GLIDE_MS) : 0;
     let n = Math.trunc(
       (this.carry + lead) / line + dir * (momentum ? MOMENTUM_NEAR : 1e-6),
     );
@@ -120,18 +124,18 @@ export class WheelLines {
         ? Math.min(
             MAX_GLIDE_MS,
             Math.max(
-              LINE_GLIDE_MS,
+              GLIDE_MS,
               this.tail.timeTo(Math.max(0, line - dir * this.carry)),
             ),
           )
-        : LINE_GLIDE_MS;
+        : GLIDE_MS;
     return n;
   }
 
   /** Forget the movement (another pane, another window). */
   reset(): void {
     this.tail.reset();
-    this.glide = LINE_GLIDE_MS;
+    this.glide = GLIDE_MS;
     this.carry = 0;
     this.dir = 0;
     this.at = -Infinity;

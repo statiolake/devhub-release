@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { lookAtFollowed } from "../runtime/followedFolder.js";
 import { gitDirectoryOf } from "../runtime/gitDirectory.js";
 import { localRuntime } from "../runtime/registry.js";
 import { HEAD_DEBOUNCE_CEILING_MS, HeadWatcher } from "./headWatcher.js";
@@ -55,9 +56,12 @@ function repository(): string {
 /** A watcher that records how many times it was told something moved. */
 function watching(): { watcher: HeadWatcher; changes: () => number } {
 	let changes = 0;
-	const watcher = new HeadWatcher(() => {
-		changes += 1;
-	});
+	const watcher = new HeadWatcher(
+		() => {
+			changes += 1;
+		},
+		() => {},
+	);
 	cleanups.push(() => {
 		watcher.stop();
 	});
@@ -180,6 +184,34 @@ describe("watching for a checkout", () => {
 				setTimeout(resolve, HEAD_DEBOUNCE_CEILING_MS),
 			);
 			expect(since()).toBe(0);
+		},
+		CASE_TIMEOUT_MS,
+	);
+
+	it(
+		"notices a checkout in a repository made anew in the same place",
+		async () => {
+			const root = repository();
+			const { watcher, changes } = watching();
+			await watcher.arm([
+				{ key: "w-1", worktree: root, runtime: localRuntime() },
+			]);
+			await settled(changes);
+
+			rmSync(join(root, ".git"), { recursive: true });
+			git(root, "init", "-q", "-b", "main", ".");
+			git(root, "add", "file.txt");
+			git(root, "commit", "-qm", "again");
+			// Where the platform says nothing of it, the next look finds it.
+			await lookAtFollowed();
+			// The watch begins again, and what was missed is read, first.
+			await new Promise((resolve) =>
+				setTimeout(resolve, HEAD_DEBOUNCE_CEILING_MS * 2),
+			);
+			const since = await settled(changes);
+			git(root, "checkout", "-q", "-b", "after");
+			await until("the checkout was noticed", () => since() > 0);
+			expect(watcher.failures()).toEqual([]);
 		},
 		CASE_TIMEOUT_MS,
 	);

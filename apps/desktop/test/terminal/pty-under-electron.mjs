@@ -19,7 +19,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -40,6 +39,7 @@ import {
 } from "../../out/test-terminal/main/terminal/pty.js";
 import { AttachmentManager } from "../../out/test-terminal/main/terminal/attachments.js";
 import { TerminalSurfaces } from "../../out/test-terminal/main/terminal/surfaces.js";
+import { bundledTmux } from "../../out/test-terminal/main/terminal/bundledTmux.js";
 import { TmuxTerminalRuntime } from "../../out/test-terminal/main/terminal/tmux.js";
 import { pageTarget } from "../../out/test-terminal/main/terminal/ports.js";
 import { pageSurfaceKey } from "../../out/test-terminal/ipc/terminal.js";
@@ -49,19 +49,19 @@ import { PtyHost } from "../../out/test-terminal/main/ptyHost/host.js";
 import { machineStreamKey } from "../../out/test-terminal/main/terminal/machineWatch.js";
 import { LibGhosttyVt } from "../../out/test-terminal/main/ptyHost/vt/libghosttyVt.js";
 
+/** This build of the modules is not where the app keeps them, so the app is named. */
+const APP_DIR = fileURLToPath(new URL("../..", import.meta.url));
 /** Scratch lives inside the repository, never in the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
   new URL("../../../../.spike/", import.meta.url),
 );
 // The tmux DevHub runs, inside the app (out/tmux), as in test/tmuxSockets.ts.
-const TMUX = [
-  fileURLToPath(new URL("../../out/tmux/bin/tmux", import.meta.url)),
-].find((path) => existsSync(path));
+const TMUX = bundledTmux(APP_DIR);
 // On CI (`CI` set, as scripts/test-local.sh sets it too) a missing one fails,
 // as in test/tmuxSockets.ts, rather than skipping the tmux tests.
 if (TMUX === undefined && (process.env.CI ?? "") !== "") {
   throw new Error(
-    "CI is set and there is no bundled tmux at out/tmux/bin/tmux for the PTY tests: `pnpm --filter @devhub/desktop build:binaries` builds it",
+    "CI is set and there is no bundled tmux for the PTY tests: `pnpm --filter @devhub/desktop build:binaries` builds it",
   );
 }
 
@@ -261,10 +261,11 @@ test(
       const runtime = new TmuxTerminalRuntime({
         owner: "0123456789abcdef0123456789abcdef",
         // Nothing of an earlier build's to take in here.
+        historyLines: () => 2000,
         named: () => ({ workspaces: new Set(), agents: new Set() }),
         context: { home, environment: { ...process.env } },
         tmux: { kind: "resolved", value: { path: TMUX, basename: "tmux" } },
-        shell: { path: "/bin/sh", basename: "sh" },
+        shell: () => "",
         tmuxArgs: [],
         effectiveSocketName: socket,
         timeoutMs: 15_000,
@@ -436,18 +437,13 @@ test(
         readdirSync(home).filter((name) => name.startsWith(prefix));
       host.receive({
         type: "broadcast",
-        sets: [
-          [
-            { id: PANE, stream },
-            { id: OTHER, stream },
-          ],
-        ],
+        sets: [{ stream, ids: [PANE, OTHER] }],
       });
       await toHost({
         ...identity,
         message: { kind: "text", text: `: > ${home}/both-$$` },
       });
-      await toHost({ ...identity, message: { kind: "keys", keys: ["Enter"] } });
+      await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
       await waitFor(() => ran("both-").length === 2, "both shells to run it");
       // A paste goes to both as well.
       await toHost({
@@ -455,7 +451,7 @@ test(
         message: { kind: "paste", text: `: > ${home}/pasted-$$` },
       });
       // A bracketed paste is text in the line, not a run: Enter runs it.
-      await toHost({ ...identity, message: { kind: "keys", keys: ["Enter"] } });
+      await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
       await waitFor(
         () => ran("pasted-").length === 2,
         "both to take the paste",
@@ -487,7 +483,7 @@ test(
       // The whole point: the view is gone and the PTY is not.
       const listed = await server.list();
       assert.ok(
-        listed.ptys.some((pty) => pty.id === PANE && pty.exited === undefined),
+        listed.some((pty) => pty.id === PANE && pty.exited === undefined),
         "the PTY must survive its view",
       );
 

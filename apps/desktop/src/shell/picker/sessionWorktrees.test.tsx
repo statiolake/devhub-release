@@ -11,6 +11,7 @@
  * still says what the CLI called it.
  */
 
+import { sessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +19,8 @@ import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { AgentPicker } from "./AgentPicker";
 import { SessionPicker } from "../components/shell/SessionPicker";
-import type { PastSessionWire } from "../../ipc/contract";
+import type { PastSessionWire } from "../../ipc/sessions";
+import { fakeOf } from "../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -29,7 +31,7 @@ const PLACE = { kind: "local", path: ROOT };
 
 const SESSIONS: readonly PastSessionWire[] = [
   {
-    id: "s-here",
+    id: sessionId("s-here"),
     title: "Write the README",
     cwd: ROOT,
     branch: "main",
@@ -37,7 +39,7 @@ const SESSIONS: readonly PastSessionWire[] = [
     agentName: "Docs",
   },
   {
-    id: "s-topic",
+    id: sessionId("s-topic"),
     title: "Refactor the parser",
     cwd: "/projects/widget_topic",
     resumableHere: false,
@@ -48,7 +50,7 @@ const SESSIONS: readonly PastSessionWire[] = [
     },
   },
   {
-    id: "s-gone",
+    id: sessionId("s-gone"),
     title: "Old experiment",
     cwd: "/projects/widget_gone",
     resumableHere: false,
@@ -61,7 +63,7 @@ const SESSIONS: readonly PastSessionWire[] = [
  * offered all the same, since the resume cuts the branch again.
  */
 const LOST: PastSessionWire = {
-  id: "s-lost",
+  id: sessionId("s-lost"),
   title: "Deleted branch",
   cwd: "/projects/widget_lost",
   resumableHere: false,
@@ -79,7 +81,7 @@ function mountNewAgent(
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const reportFailure = vi.fn();
   const onDismiss = vi.fn();
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     dispatch,
     reportFailure,
     resumeSessionElsewhere,
@@ -96,13 +98,13 @@ function mountNewAgent(
         ],
       },
     },
+    missingAgentClis: vi.fn().mockResolvedValue({}),
     listAgentSessions: vi.fn((_place: unknown, profileId: string) =>
       Promise.resolve(profileId === "claude" ? sessions : []),
     ),
     previewAgentSession: vi.fn().mockResolvedValue([]),
     agentProfiles: {
       availability: "available",
-      sequence: 1,
       profiles: [
         {
           id: "claude",
@@ -112,7 +114,13 @@ function mountNewAgent(
         },
       ],
     },
-  } as unknown as PickerValue;
+    pickerCandidates: undefined,
+    pickerBusy: undefined,
+    pickerSourceCount: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <AgentPicker workspaceId={WORKSPACE} onDismiss={onDismiss} />
@@ -134,10 +142,10 @@ describe("New Agent's earlier sessions", () => {
     mountNewAgent();
     await screen.findByRole("option", { name: /Refactor the parser/u });
     expect(optionNames()).toEqual([
-      "新規 Claude セッション | New Claude Session",
-      "Claude セッション: Docs | Claude Session · Write the README · main",
-      "Claude セッション: Refactor the parser | Claude Session · topic（ワークツリー widget_topic）",
-      "Claude セッション: Old experiment | Claude Session · old（ワークツリー widget_gone、削除済み — 再作成）",
+      "新しいエージェント: Claude",
+      "Claude セッション: Docs | Write the README · main",
+      "Claude セッション: Refactor the parser | topic（ワークツリー widget_topic）",
+      "Claude セッション: Old experiment | old（ワークツリー widget_gone、削除済み — 再作成）",
     ]);
   });
 
@@ -148,7 +156,7 @@ describe("New Agent's earlier sessions", () => {
       target: { value: "docs" },
     });
     expect(optionNames()[0]).toBe(
-      "Claude セッション: Docs | Claude Session · Write the README · main",
+      "Claude セッション: Docs | Write the README · main",
     );
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "topic" },
@@ -209,7 +217,7 @@ describe("New Agent's earlier sessions", () => {
     expect(resumeSessionElsewhere).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "request_create_agent",
+        type: "create_agent",
         resume: "s-here",
       }),
     );
@@ -217,7 +225,14 @@ describe("New Agent's earlier sessions", () => {
 });
 
 describe("/resume", () => {
-  function mountResume() {
+  /** What going on there is told of a listed session. */
+  const there = ({ id, worktree, cwd }: PastSessionWire) => ({
+    id,
+    worktree,
+    cwd,
+  });
+
+  function mountResume(current?: string) {
     const onChoose = vi.fn();
     const onChooseElsewhere = vi.fn();
     render(
@@ -229,6 +244,7 @@ describe("/resume", () => {
           list: () => Promise.resolve([...SESSIONS, LOST]),
           preview: () => Promise.resolve([]),
         }}
+        current={current}
         onChoose={onChoose}
         onChooseElsewhere={onChooseElsewhere}
         onCancel={vi.fn()}
@@ -244,7 +260,7 @@ describe("/resume", () => {
     });
     expect(topic).toHaveTextContent("topic（ワークツリー widget_topic）");
     fireEvent.click(topic);
-    expect(onChooseElsewhere).toHaveBeenCalledWith(SESSIONS[1]);
+    expect(onChooseElsewhere).toHaveBeenCalledWith(there(SESSIONS[1]!));
     expect(onChoose).not.toHaveBeenCalled();
   });
 
@@ -256,7 +272,7 @@ describe("/resume", () => {
       "deleted（ワークツリー widget_lost、削除済み — 再作成）",
     );
     fireEvent.click(row);
-    expect(onChooseElsewhere).toHaveBeenCalledWith(LOST);
+    expect(onChooseElsewhere).toHaveBeenCalledWith(there(LOST));
     expect(onChoose).not.toHaveBeenCalled();
   });
 
@@ -264,5 +280,14 @@ describe("/resume", () => {
     const { onChoose } = mountResume();
     fireEvent.click(await screen.findByRole("option", { name: /^Docs/u }));
     expect(onChoose).toHaveBeenCalledWith("s-here");
+  });
+
+  it("says which one is the conversation it was asked in, and does not go on with it again", async () => {
+    const { onChoose } = mountResume("s-here");
+    const row = await screen.findByRole("option", { name: /^Docs/u });
+    expect(row).toHaveTextContent("いま開いている会話です。");
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(row);
+    expect(onChoose).not.toHaveBeenCalled();
   });
 });

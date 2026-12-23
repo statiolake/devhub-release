@@ -6,10 +6,11 @@
  * written, opened in the default browser.
  */
 
+import { knownItem, pullState } from "../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { WorkspaceRepositoryWire } from "../../ipc/contract";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import {
   IssueLink,
   IssuePlaceProvider,
@@ -23,8 +24,13 @@ import {
   entry,
   fakeActions,
   installResizeObserver,
-} from "./surfaceTestKit";
-import { assistant, put, tool, transcriptOf } from "./transcriptFixtures";
+} from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+} from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 afterEach(() => {
@@ -46,7 +52,7 @@ function links(): readonly HTMLAnchorElement[] {
 }
 
 function said(text: string) {
-  return transcriptOf([put(assistant("a1", text))]);
+  return foldedTranscript([entryEvent(assistant("a1", text))]);
 }
 
 describe("a reference in the Agent's prose", () => {
@@ -152,8 +158,8 @@ describe("a reference in a tool call", () => {
   it("links its output's references and leaves the row shut when one is followed", () => {
     const actions = fakeActions();
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: git log --oneline", {
             output: [
               {
@@ -223,14 +229,14 @@ describe("which repository a reference means", () => {
 
   it("reads a bare number by the entries before it, and never by one after it", () => {
     draw(
-      transcriptOf([
-        put(assistant("a1", "First #41.\n")),
-        put(
+      foldedTranscript([
+        entryEvent(assistant("a1", "First #41.\n")),
+        entryEvent(
           tool("t1", "Bash: gh issue list", {
             output: [{ kind: "text", text: "acme/tracker#41 open" }],
           }),
         ),
-        put(assistant("a2", "Then #41 and #42, not #50.\n")),
+        entryEvent(assistant("a2", "Then #41 and #42, not #50.\n")),
       ]),
       fakeActions(),
       false,
@@ -255,14 +261,13 @@ describe("issuePlaceOf", () => {
     workspaceId: "w-1",
     repositoryUrl: "https://github.com/me/widget",
     issueRepository: { owner: "example", repository: "widget" },
-    issue: { number: 128, title: "Tidy", state: "open", url: "u" },
-    pullRequest: {
-      number: 130,
+    issue: knownItem("https://github.com/example/widget/issues/128", {
+      title: "Tidy",
+    }),
+    pullRequest: knownItem("https://github.com/example/widget/pull/130", {
       title: "Tidy the sidebar",
-      url: "u",
-      state: "open",
-      conversations: { unresolved: 0, uncounted: 0 },
-    },
+      pull: pullState(),
+    }),
   };
   const other: WorkspaceRepositoryWire = {
     workspaceId: "w-2",

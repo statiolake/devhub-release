@@ -16,25 +16,30 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NotificationHistoryRowWire } from "../../ipc/contract";
-import { historyPress } from "../../model/notificationHistory";
+import {
+  historyPress,
+  type NotificationHistoryEntry,
+} from "../../model/notificationHistory";
 import { NotificationHistory } from "./NotificationHistory";
+import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
-const ROWS: readonly NotificationHistoryRowWire[] = [
+const ROWS: readonly NotificationHistoryEntry[] = [
   {
-    message: "DevHub could not save.",
+    id: 2,
+    at: Date.now(),
+    summary: "DevHub could not save.",
     detail: "disk full",
     level: "error",
-    when: "たった今",
-    actions: ["設定を開く", "再試行"],
+    actions: [{ label: "設定を開く" }, { label: "再試行" }],
     unread: true,
   },
   {
-    message: "コピーしました: devhub://x",
+    id: 1,
+    at: Date.now() - 5 * 60_000,
+    summary: "コピーしました: devhub://x",
     level: "info",
-    when: "5 分前",
     actions: [],
     unread: false,
   },
@@ -154,7 +159,7 @@ describe("the notification history", () => {
   it("draws no dim of its own around the float", () => {
     // A float's layer is clear: only a dialog dims the window. jsdom does
     // not cascade, so the rule itself is read.
-    const css = readFileSync("src/shell/styles/macos.css", "utf8");
+    const css = readSheet("src/shell/styles/macos.css");
     const rule = /\.picker-layer \{([^}]*)\}/.exec(css)?.[1];
     expect(rule).toBeDefined();
     expect(rule).not.toMatch(/background/);

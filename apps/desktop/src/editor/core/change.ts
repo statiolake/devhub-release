@@ -12,8 +12,8 @@
 
 import type { TextBuffer } from "./buffer";
 import { checkRange } from "./buffer";
-import type { AfterEdits, EditRef, Place, Placement } from "./context";
-import { clampPos, mapPos, normalise, rangesAfter } from "./cursors";
+import type { AfterEdits, EditRef, AfterChange, Placement } from "./context";
+import { clampPos, mapPos, normalise, rangesAfter, sortEdits } from "./cursors";
 import type {
   CursorPlaces,
   CursorSet,
@@ -22,7 +22,7 @@ import type {
   Range,
   TextEdit,
 } from "./types";
-import { comparePos, rangeEnd, rangeStart } from "./types";
+import { order, placesOf } from "./types";
 
 /** A curswant not known until the view has the text after (resolved by `resolveWantX`). */
 export const UNRESOLVED = Number.NaN;
@@ -50,6 +50,8 @@ export class Change {
   constructor(
     private readonly buffer: TextBuffer,
     private readonly before: CursorSet,
+    /** The mode the command started in. */
+    private readonly modeBefore: Mode,
   ) {}
 
   edit(range: Range, text: string): EditRef {
@@ -103,16 +105,34 @@ export class Change {
     let result: { set: CursorSet; atX: AtX[] } | undefined;
     const compute = (): CursorPlaces => {
       result = this.cursorsAfter(edits, mode);
-      return toPlaces(result.set);
+      return placesOf(result.set);
     };
     if (edits.length > 0) {
-      this.buffer.pushEditOperations(toPlaces(this.before), edits, compute);
+      this.buffer.pushEditOperations(this.undoPlaces(), edits, compute);
     } else {
       compute();
     }
     if (!result)
       throw new Error("change: the cursors after were never computed");
     return { ...result, edited: edits.length > 0 };
+  }
+
+  /**
+   * Where undo puts the cursors: where they were, and a selection's at its
+   * start (a block's at its top left), so that `.` there does the change again.
+   */
+  private undoPlaces(): CursorPlaces {
+    return {
+      cursors: this.before.cursors.map(({ anchor, head }) => {
+        const start = order(anchor, head)[0];
+        const at =
+          this.modeBefore === "visualBlock"
+            ? { ...start, column: Math.min(anchor.column, head.column) }
+            : start;
+        return { head: at, anchor: at };
+      }),
+      primary: this.before.primary,
+    };
   }
 
   private cursorsAfter(
@@ -143,7 +163,7 @@ export class Change {
         const anchor = mapPos(original.anchor, edits).pos;
         return { head, anchor, wantX: UNRESOLVED as number | "eol" };
       }
-      const place: Place =
+      const place: AfterChange =
         typeof placement === "function"
           ? placement(after)
           : mapPlace(placement, edits);
@@ -209,7 +229,7 @@ export class Change {
   }
 }
 
-function mapPlace(place: Place, edits: readonly TextEdit[]): Place {
+function mapPlace(place: AfterChange, edits: readonly TextEdit[]): AfterChange {
   if ("x" in place) {
     const line = mapPos({ lineNumber: place.lineNumber, column: 1 }, edits).pos;
     return { lineNumber: line.lineNumber, x: place.x };
@@ -224,25 +244,9 @@ function mapPlace(place: Place, edits: readonly TextEdit[]): Place {
   return mapPos(place, edits).pos;
 }
 
-function toPlaces(set: CursorSet): CursorPlaces {
-  return {
-    cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
-    primary: set.primary,
-  };
-}
-
-/** Monaco's edit order (by end, then start, then as given), with each edit's index. */
-function sortEdits(
-  edits: readonly TextEdit[],
-): { edit: TextEdit; index: number }[] {
-  return edits
-    .map((edit, index) => ({ edit, index }))
-    .sort(
-      (a, b) =>
-        comparePos(rangeEnd(a.edit.range), rangeEnd(b.edit.range)) ||
-        comparePos(rangeStart(a.edit.range), rangeStart(b.edit.range)) ||
-        a.index - b.index,
-    );
+/** A curswant as an x for `View.positionAtX`: a row's end is as far right as can be. */
+export function wantedX(wantX: number | "eol"): number {
+  return wantX === "eol" ? Number.POSITIVE_INFINITY : wantX;
 }
 
 /** A position's column on its line nearest a curswant x, through the view. */
@@ -255,5 +259,5 @@ export function positionAtWantX(
   x: number | "eol",
 ): Pos {
   const viewLine = view.modelToView({ lineNumber, column: 1 }).viewLine;
-  return view.positionAtX(viewLine, x === "eol" ? Number.POSITIVE_INFINITY : x);
+  return view.positionAtX(viewLine, wantedX(x));
 }

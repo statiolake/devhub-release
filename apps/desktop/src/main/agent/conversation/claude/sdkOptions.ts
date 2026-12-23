@@ -18,6 +18,8 @@
  *   `--allowedTools`/`--disallowedTools`, `--tools` → `tools` (`""`: `[]`,
  *   no built-in tool), `--setting-sources` → `settingSources` (`""`: `[]`),
  *   `--strict-mcp-config` → `strictMcpConfig`, `--plugin-dir` → `plugins`,
+ *   `--max-turns` → `maxTurns`, `--no-session-persistence` →
+ *   `persistSession` (`false`),
  *   `--append-system-prompt` → Claude Code's own system prompt with DevHub's
  *   instructions appended, `--system-prompt` → a custom one;
  * - DevHub's structured flags are the SDK's own business (`-p`, the formats,
@@ -30,7 +32,11 @@
  * `sdkEnvironment`'s.
  */
 
-import { CLAUDE_MODES } from "../../../../model/cliDefaults.js";
+import {
+	CLAUDE_EFFORTS,
+	CLAUDE_MODES,
+	CLAUDE_SKIP_PERMISSIONS,
+} from "../../../../model/cliDefaults.js";
 
 /** The options this argv sets; the rest (`canUseTool`, `env`, …) are the bridge's. */
 export interface SdkArgvOptions {
@@ -41,14 +47,8 @@ export interface SdkArgvOptions {
 	continue?: boolean;
 	sessionId?: string;
 	model?: string;
-	effort?: "low" | "medium" | "high" | "xhigh" | "max";
-	permissionMode?:
-		| "default"
-		| "acceptEdits"
-		| "bypassPermissions"
-		| "plan"
-		| "dontAsk"
-		| "auto";
+	effort?: (typeof CLAUDE_EFFORTS)[number];
+	permissionMode?: (typeof CLAUDE_MODES)[number]["id"];
 	allowDangerouslySkipPermissions?: boolean;
 	additionalDirectories?: string[];
 	settings?: string;
@@ -57,6 +57,8 @@ export interface SdkArgvOptions {
 	tools?: string[];
 	settingSources?: ("user" | "project" | "local")[];
 	strictMcpConfig?: boolean;
+	persistSession?: boolean;
+	maxTurns?: number;
 	plugins?: { type: "local"; path: string }[];
 	systemPrompt?:
 		| string
@@ -78,8 +80,8 @@ const SDK_OWN: Readonly<Record<string, boolean>> = {
 
 const SOURCES = new Set(["user", "project", "local"]);
 
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const MODES = new Set(CLAUDE_MODES.map((mode) => mode.id));
+const EFFORTS = new Set<string>(CLAUDE_EFFORTS);
+const MODES: ReadonlySet<string> = new Set(CLAUDE_MODES.map((mode) => mode.id));
 
 function list(value: string): string[] {
 	return value
@@ -107,6 +109,19 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 				throw new Error(`${flag} is given no value in the Agent's arguments`);
 			at += 1;
 			return next;
+		};
+		/** A flag of several words' values: after `=`, or every word up to the next flag, as Claude reads them. */
+		const values = (): string[] => {
+			const words = [value()];
+			while (
+				equals === -1 &&
+				argv[at + 1] !== undefined &&
+				!argv[at + 1]!.startsWith("-")
+			) {
+				at += 1;
+				words.push(argv[at]!);
+			}
+			return words;
 		};
 		if (Object.hasOwn(SDK_OWN, flag)) {
 			if (SDK_OWN[flag] === true && equals === -1) at += 1;
@@ -155,7 +170,7 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 					options.allowDangerouslySkipPermissions = true;
 				continue;
 			}
-			case "--dangerously-skip-permissions":
+			case CLAUDE_SKIP_PERMISSIONS:
 				options.permissionMode = "bypassPermissions";
 				options.allowDangerouslySkipPermissions = true;
 				continue;
@@ -163,16 +178,7 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 				options.allowDangerouslySkipPermissions = true;
 				continue;
 			case "--add-dir":
-				directories.push(value());
-				// `--add-dir a b` takes every word up to the next flag.
-				while (
-					equals === -1 &&
-					argv[at + 1] !== undefined &&
-					!argv[at + 1]!.startsWith("-")
-				) {
-					at += 1;
-					directories.push(argv[at]!);
-				}
+				directories.push(...values());
 				continue;
 			case "--settings":
 				options.settings = value();
@@ -181,18 +187,18 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 			case "--allowed-tools":
 				options.allowedTools = [
 					...(options.allowedTools ?? []),
-					...list(value()),
+					...values().flatMap(list),
 				];
 				continue;
 			case "--disallowedTools":
 			case "--disallowed-tools":
 				options.disallowedTools = [
 					...(options.disallowedTools ?? []),
-					...list(value()),
+					...values().flatMap(list),
 				];
 				continue;
 			case "--tools":
-				options.tools = list(value());
+				options.tools = values().flatMap(list);
 				continue;
 			case "--setting-sources": {
 				const sources = list(value());
@@ -207,6 +213,16 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 			case "--strict-mcp-config":
 				options.strictMcpConfig = true;
 				continue;
+			case "--no-session-persistence":
+				options.persistSession = false;
+				continue;
+			case "--max-turns": {
+				const turns = Number(value());
+				if (!Number.isSafeInteger(turns) || turns < 1)
+					throw new Error("--max-turns is given no number of turns");
+				options.maxTurns = turns;
+				continue;
+			}
 			case "--plugin-dir":
 				plugins.push({ type: "local", path: value() });
 				continue;
@@ -249,6 +265,9 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 	return options;
 }
 
+/** What makes DevHub's Electron a Node, for the bridge alone. */
+export const AS_NODE = "ELECTRON_RUN_AS_NODE";
+
 /**
  * Variables never handed on to the SDK's Claude Code from the Agent's own
  * environment. DevHub sets none of them anywhere; one inherited (DevHub run
@@ -267,7 +286,7 @@ export const NOT_PASSED_ON: readonly string[] = [
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_AUTH_TOKEN",
 	"CLAUDE_CODE_OAUTH_TOKEN",
-	"ELECTRON_RUN_AS_NODE",
+	AS_NODE,
 ];
 
 /**

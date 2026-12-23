@@ -4,6 +4,7 @@ import { pathOfHref } from "./textLinks";
 import {
   BROWSER_INSTRUCTIONS,
   FILE_LINK_INSTRUCTIONS,
+  LOOP_INSTRUCTIONS,
   guiAgentInstructions,
   RICH_OUTPUT_INSTRUCTIONS,
   SECRETS_INSTRUCTIONS,
@@ -48,7 +49,7 @@ describe("what GUI Agents are told about file links", () => {
     expect(FILE_LINK_INSTRUCTIONS).toContain(
       "GitHub などリモートの URL でリンクしない",
     );
-    expect(FILE_LINK_INSTRUCTIONS).toContain("作業ディレクトリからの相対パス");
+    expect(FILE_LINK_INSTRUCTIONS).toContain("作業フォルダからの相対パス");
   });
 });
 
@@ -134,12 +135,12 @@ describe("what GUI Agents are told about rich output", () => {
 
   it("is sent after the file links, on one line", () => {
     expect(guiAgentInstructions(undefined)).toBe(
-      `${FILE_LINK_INSTRUCTIONS} ${RICH_OUTPUT_INSTRUCTIONS} ${BROWSER_INSTRUCTIONS} ${SECRETS_INSTRUCTIONS}`,
+      `${FILE_LINK_INSTRUCTIONS} ${RICH_OUTPUT_INSTRUCTIONS} ${BROWSER_INSTRUCTIONS} ${SECRETS_INSTRUCTIONS} ${LOOP_INSTRUCTIONS}`,
     );
     expect(guiAgentInstructions(undefined)).not.toContain("\n");
   });
 
-  it("names the /devhub launcher by its full path first, so `devhub` below is that command (#383)", () => {
+  it("names the /devhub launcher by its full path first, so `devhub` below is that command", () => {
     const cli = "/home/user/.config/DevHub/devhub/agent-skill/bin/devhub";
     const text = guiAgentInstructions(cli);
     expect(text).toBe(
@@ -149,13 +150,30 @@ describe("what GUI Agents are told about rich output", () => {
     expect(text).not.toContain("\n");
   });
 
+  it("says how to move in the browser: the entrance opened, the rest walked, a captcha the person's", () => {
+    expect(BROWSER_INSTRUCTIONS).toMatch(
+      /navigate で開くのは入口 \([^)]*\) だけ/u,
+    );
+    expect(BROWSER_INSTRUCTIONS).toContain("snapshot で読んで click でたどる");
+    expect(BROWSER_INSTRUCTIONS).toMatch(
+      /エラーやサインイン画面なら、トップページに戻って/u,
+    );
+    expect(BROWSER_INSTRUCTIONS).toMatch(
+      /captcha [^。]*devhub --tell browser ask --text "<頼むこと>" でマスターに頼む/u,
+    );
+    // Its own example opens the entrance too, never an inner URL.
+    expect(BROWSER_INSTRUCTIONS).toContain("navigate <入口の URL>");
+    expect(BROWSER_INSTRUCTIONS).not.toContain("navigate <URL>");
+    expect(BROWSER_INSTRUCTIONS).not.toContain("\n");
+  });
+
   it("sends a program's secrets through secrets exec, never an argv, and passes a refusal on", () => {
     expect(SECRETS_INSTRUCTIONS).toContain("devhub --tell secrets exec --env");
     expect(SECRETS_INSTRUCTIONS).toContain("--stdin");
     expect(SECRETS_INSTRUCTIONS).toContain("[secrets] for_agents");
     expect(SECRETS_INSTRUCTIONS).toContain("引数に書いたりせず");
     expect(SECRETS_INSTRUCTIONS).toContain(
-      "「コマンドと SSH にシークレットを渡す」の許可がない",
+      "「コマンドにシークレットを渡す」や「SSH を使う」の許可がない",
     );
     expect(SECRETS_INSTRUCTIONS).toContain("繰り返さず");
     expect(SECRETS_INSTRUCTIONS).not.toContain("\n");
@@ -165,11 +183,13 @@ describe("what GUI Agents are told about rich output", () => {
     expect(SECRETS_INSTRUCTIONS).toContain("SSH_ASKPASS");
     expect(SECRETS_INSTRUCTIONS).toContain("SSH_AUTH_SOCK");
     expect(SECRETS_INSTRUCTIONS).toContain("sshpass");
-    expect(SECRETS_INSTRUCTIONS).toContain("ホスト鍵の問いには答えない");
+    expect(SECRETS_INSTRUCTIONS).toContain(
+      "変わったホスト鍵は誰も受け入れない",
+    );
     expect(SECRETS_INSTRUCTIONS).toContain("パスワードの承認は毎回");
     expect(SECRETS_INSTRUCTIONS).toContain("誰にも渡さない");
     expect(SECRETS_INSTRUCTIONS).toContain(
-      "許可がないあいだ DevHub の鍵は見えない",
+      "「SSH を使う」の許可がないあいだは何も渡されず",
     );
   });
 });

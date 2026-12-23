@@ -24,7 +24,8 @@
  * As every adapter, it learns what DevHub said only from `sent(line)` and what
  * the agent said only from `received(line)`: what it writes in a step is only a
  * proposal until it comes back through `sent`, which is what makes a replay
- * of the journal fold to the same transcript as the live run.
+ * of the journal fold to the same transcript as the live run. The transcript
+ * is written through the one `TranscriptWriter` (`../transcriptWriter.ts`).
  *
  * # What was checked against a real agent
  *
@@ -40,54 +41,87 @@
  * describes it, and is said so in `docs/agent-gui.md`.
  */
 
+import { isSessionId, type SessionId } from "../../../../model/ids.js";
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
+import { callTarget } from "../toolTitle.js";
 import {
-	EMPTY_SESSION,
-	TranscriptFold,
-	entryId,
-	requestId,
-	type AssistantBlock,
-	type ConversationEvent,
-	type ConversationState,
-	type EntryId,
-	type FileDiff,
-	type ImageRef,
+	isJsonObject,
+	type JsonObject,
 	type JsonValue,
-	type PendingRequest,
-	type PlanStep,
-	type RequestAnswer,
-	type RequestChoice,
-	type RequestId,
-	type RequestSubject,
-	type DropReason,
-	type SentOrigin,
-	type SessionFacts,
-	type Setting,
-	type SlashCommand,
-	type ToolEntry,
-	type ToolOutputPart,
-	type ToolStatus,
-	type Transcript,
-	type Usage,
-	TranscriptInvariantError,
-	signInSaid,
-} from "../../../../model/conversation.js";
-import { OPENCODE_FORK_ARG } from "../resume.js";
+} from "../../../../model/jsonValue.js";
+import { asideMessage } from "../aside.js";
+import { unservedError } from "../unserved.js";
+import { AsideSessions, type LeaveMethod } from "./asideSessions.js";
 import {
+	ACP_PROTOCOL_VERSION,
+	acpInitialize,
+	agentInfoOf,
+} from "./initialize.js";
+import {
+	contentImage,
+	contentText,
+	countField,
+	rpcErrorWords,
+	field,
+	needText,
+	stringField,
+} from "./wire.js";
+import { toolChange, acpToolOutput, toolStatus } from "./toolCalls.js";
+import { AcpSettings } from "./settings.js";
+import {
+	permissionCard,
+	planCard,
+	acpQuestionsCard,
+	type AcpRequestCard,
+	cancelLine,
+	SESSION_CANCEL,
+} from "./requests.js";
+import { TranscriptWriter } from "../transcriptWriter.js";
+import type { TranscriptFold } from "../../../../model/transcriptFold.js";
+import { OPENCODE_FORK_ARG } from "../sessionArgs.js";
+import {
+	FORK_AT,
+	markOf,
 	RESTART_MARK,
+	resumeMark,
+	rewindMark,
+	type JournalMark,
+} from "../journalMarks.js";
+import {
+	neverWritten,
+	ProtocolMismatch,
 	type AdapterStep,
 	type ConversationCommand,
 	type ProtocolAdapter,
 	type RewindPlan,
-	type SettingName,
 } from "../protocolAdapter.js";
+import { OpenRequests } from "../openRequests.js";
+import { overOf, type HostEnding } from "../hostOver.js";
+import { GOAL_COMMAND, type GoalControls } from "../../../../model/goal.js";
+import { sessionCommands } from "../../../../model/devhubCommands.js";
+import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import {
-	NOTICE_WORDS,
-	noticeDetail,
-	type NoticeWords,
-} from "../../../../model/noticeWords.js";
-
-/** The ACP version DevHub speaks. */
-export const ACP_PROTOCOL_VERSION = 1;
+	toolEntry,
+	entryId,
+	sentOrigin,
+	userOrigin,
+	requestId,
+	type AssistantBlock,
+	type EntryId,
+	type SentImage,
+	type PlanStep,
+	type RequestAnswer,
+	type RequestId,
+	type SentOrigin,
+	type SessionAsk,
+	type SessionFacts,
+	type SettingName,
+	type SlashCommand,
+	type Transcript,
+} from "../../../../model/conversation.js";
+import { signInHow, signInSaid } from "../../../../model/providerWords.js";
+import { NO_USAGE, type Usage } from "../../../../model/usage.js";
+import type { AcpStartModes } from "../../../../model/cliDefaults.js";
 
 /**
  * The profile kinds an ACP connection is behind: `opencode` (`opencode acp`),
@@ -103,61 +137,26 @@ export interface AcpAdapterOptions {
 	/** The Agent's working directory, which ACP wants absolute. */
 	readonly cwd: string;
 	/** A session to go on with (`session/load`), rather than a new one. */
-	readonly resumeSessionId: string | undefined;
+	readonly resumeSessionId: SessionId | undefined;
 	readonly kind: AcpAgentKind;
+	/**
+	 * The mode a session of each agent starts in, by the name it gives itself
+	 * in `initialize` (`agentInfo.name`). An agent named here is put in its
+	 * mode as each session opens, one gone on with included: Antigravity
+	 * keeps no mode with a session, and every CLI started again is on its
+	 * starting mode. One not named keeps the mode it opens in.
+	 */
+	readonly startModes?: AcpStartModes;
 }
 
 /**
- * The line the host puts in the journal between the CLI a `/resume` stopped
- * and the one it started for `session` (`resumeSession`).
+ * Where a `session/prompt` says whom DevHub wrote it for (`SentOrigin`), so a
+ * replay says the same: the protocol keeps `_meta` for the client's own.
  */
-export function opencodeResumeMark(session: string): string {
-	return JSON.stringify({ type: "devhub_resume", session });
-}
-
-/**
- * The line the host puts in the journal between the CLI a rewind stopped and
- * the one it started (`rewind`): `fresh` when the cut is before the first
- * message, so there is nothing to keep and a new session is begun. Otherwise
- * the new CLI's first line is the fork's outcome (`OPENCODE_FORK_SCRIPT`).
- */
-export function opencodeRewindMark(from: EntryId, fresh: boolean): string {
-	return JSON.stringify({ type: "devhub_rewind", from, fresh });
-}
-
-/**
- * DevHub's own commands, offered beside the agent's: `/restart`, since only
- * DevHub can start the CLI again, and for OpenCode, whose past sessions
- * DevHub lists (`../opencode/sessions.ts`), `/resume`, since ACP has no
- * picker of its own.
- */
-const RESUME_COMMAND: SlashCommand = {
-	trigger: "/",
-	name: "resume",
-	description: "このワークスペースの以前のセッションを続ける",
-	argumentHint: undefined,
-	route: "resume",
-};
-const RESTART_COMMAND: SlashCommand = {
-	trigger: "/",
-	name: "restart",
-	description: "セッションを再起動する: CLI を始め直す",
-	argumentHint: undefined,
-	route: "restart",
-};
+const ORIGIN_META = "devhub/origin";
 
 /** ACP's error code for a request refused for want of authentication (`auth_required`). */
 const ACP_AUTH_REQUIRED = -32000;
-
-/** How to sign Cursor in, in its documented command. */
-const CURSOR_SIGN_IN =
-	"このエージェントのマシンのターミナルで `cursor-agent login` を実行してサインインし (または CURSOR_API_KEY を設定し)、セッションを再起動してください。";
-
-/** How to sign OpenCode in, in its documented command. */
-const OPENCODE_SIGN_IN =
-	"このエージェントのマシンのターミナルで `opencode auth login` を実行してサインインし (OpenCode Go なら OpenCode Go を選んで API キーを貼り付け)、セッションを再起動してください。";
-
-type JsonObject = { readonly [key: string]: JsonValue };
 
 type ClientMethod =
 	| "initialize"
@@ -169,101 +168,12 @@ type ClientMethod =
 	| "session/set_config_option"
 	| "session/set_mode";
 
-interface OpenPermission {
+/** A request of the CLI's the person is shown, while it is open. */
+interface Asked {
 	/** The JSON-RPC id the CLI asked with. */
 	readonly rpc: string | number;
-	readonly options: readonly { readonly id: string; readonly kind: string }[];
+	/** The call a permission is about, drawn yet or not. */
 	readonly call: EntryId | undefined;
-	/** Cursor's `cursor/ask_question` / `cursor/create_plan`: how an answer is built. */
-	readonly cursor?:
-		| {
-				readonly kind: "questions";
-				readonly questions: readonly {
-					readonly id: string;
-					readonly options: readonly {
-						readonly id: string;
-						readonly label: string;
-					}[];
-				}[];
-		  }
-		| { readonly kind: "plan" };
-}
-
-/** A thing the CLI sent in a shape DevHub does not read. */
-class Unreadable extends Error {}
-
-function isObject(value: unknown): value is JsonObject {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function field(object: JsonObject, key: string): JsonValue | undefined {
-	return Object.hasOwn(object, key) ? object[key] : undefined;
-}
-
-function text(object: JsonObject, key: string): string | undefined {
-	const value = field(object, key);
-	return typeof value === "string" ? value : undefined;
-}
-
-function needText(object: JsonObject, key: string, where: string): string {
-	const value = text(object, key);
-	if (value === undefined) throw new Unreadable(`${where}.${key}: a string`);
-	return value;
-}
-
-function count(object: JsonObject, key: string): number | undefined {
-	const value = field(object, key);
-	return typeof value === "number" && Number.isFinite(value)
-		? value
-		: undefined;
-}
-
-/** The text of an ACP content block, or nothing for a block that carries none. */
-function contentText(block: JsonValue | undefined): string | undefined {
-	if (!isObject(block)) return undefined;
-	if (text(block, "type") === "text") return text(block, "text");
-	if (text(block, "type") === "resource_link") return text(block, "uri");
-	return undefined;
-}
-
-/** A unified diff of `oldText` to `newText`, whole-file, for a change ACP gives as both texts. */
-export function wholeFileDiff(
-	path: string,
-	before: string | undefined,
-	after: string,
-): string {
-	const lines = (value: string) =>
-		value.length === 0 ? [] : value.replace(/\n$/u, "").split("\n");
-	const old = before === undefined ? [] : lines(before);
-	const now = lines(after);
-	return [
-		`--- ${before === undefined ? "/dev/null" : path}`,
-		`+++ ${path}`,
-		`@@ -${old.length === 0 ? 0 : 1},${old.length} +${now.length === 0 ? 0 : 1},${now.length} @@`,
-		...old.map((line) => `-${line}`),
-		...now.map((line) => `+${line}`),
-		"",
-	].join("\n");
-}
-
-function toolStatus(raw: string | undefined): ToolStatus | undefined {
-	switch (raw) {
-		case "pending":
-		case "in_progress":
-			return "running";
-		case "completed":
-			return "succeeded";
-		case "failed":
-			return "failed";
-		default:
-			return undefined;
-	}
-}
-
-function choiceTone(kind: string): RequestChoice["tone"] {
-	if (kind.startsWith("allow")) return "allow";
-	if (kind.startsWith("reject")) return "deny";
-	return "neutral";
 }
 
 /**
@@ -279,40 +189,57 @@ interface CliScope {
 		string,
 		{ readonly which: SettingName; readonly value: string }
 	>;
-	/** Its permission requests DevHub has not answered. */
-	readonly open: Map<RequestId, OpenPermission>;
+	/** What it asked the person and DevHub has not answered. */
+	readonly open: OpenRequests<Asked>;
+	/** The prompt running as `session/cancel` was written: ACP answers it with that prompt's end. */
+	stopping: string | undefined;
 }
 
-function newCliScope(): CliScope {
+function newCliScope(writer: TranscriptWriter): CliScope {
 	return {
 		calls: new Map(),
 		asked: new Map(),
-		open: new Map(),
+		open: new OpenRequests(writer),
+		stopping: undefined,
 	};
 }
 
 export class AcpAdapter implements ProtocolAdapter {
-	private readonly fold = new TranscriptFold();
-	private spent = false;
-	private broken = false;
+	private readonly asides = new AsideSessions({
+		write: (line) => this.writer.write(line),
+		answered: (id, outcome) =>
+			this.writer.emit({ type: "aside-answer", id, outcome }),
+		agent: () => this.agent,
+		session: () => this.session,
+		leave: () => this.leaves,
+	});
+	private readonly writer = new TranscriptWriter({
+		agent: () => this.agent,
+		program: () => this.name,
+		adapter: () => this.name,
+		noticeId: () => this.nextId("notice"),
+		beforeNotice: () => this.endStreaming(),
+		asked: () => this.asked(),
+		// One prompt is one turn, from its writing to its answer: the CLI says
+		// of no other that it runs.
+		waits: () => this.prompt !== undefined,
+	});
 	private version: string | undefined;
 
 	/**
 	 * What DevHub knows of the agent process running now; a new one (a restart, a
 	 * rewind) replaces this whole.
 	 */
-	private cli = newCliScope();
+	private cli = newCliScope(this.writer);
 
 	// What DevHub said (from `sent`).
 	private nextRpcId = 0;
 	/** The prompt running now, by its call id: what the conversation names it (`UserEntry.send`). */
 	private prompt: string | undefined;
 	private prompts = 0;
-	/** The answer DevHub gave each permission, by the call it was about. */
-	private readonly refused = new Set<EntryId>();
 	/**
 	 * The person's messages of the session, in order, each with where a
-	 * rewind cuts it (`OPENCODE_FORK_SCRIPT`'s `user:` or `reply:`) once
+	 * rewind cuts it (`FORK_AT`) once
 	 * OpenCode has named one: the message's own id on a replay, its first
 	 * reply's in a live turn.
 	 */
@@ -321,9 +248,15 @@ export class AcpAdapter implements ProtocolAdapter {
 	private rewinding: EntryId | undefined;
 
 	// What the CLI said (from `received`).
+	/**
+	 * What the agent calls its session: any words it likes, handed back to it
+	 * alone. It is told of as a `SessionId` where it can be one.
+	 */
 	private session: string | undefined;
 	/** `agentInfo.title` (else `.name`) of `initialize`, for an agent of kind `acp`. */
 	private agentName: string | undefined;
+	/** The mode DevHub starts this agent's sessions in (`startModes`), once it has named itself. */
+	private startMode: AcpStartModes[string] | undefined;
 	/** The sign-in methods the agent advertised (`initialize`'s `authMethods`). */
 	private authMethods: readonly {
 		readonly id: string;
@@ -334,18 +267,15 @@ export class AcpAdapter implements ProtocolAdapter {
 	private canResume = false;
 	/** Whether the agent advertised `session/load` (`agentCapabilities.loadSession`). */
 	private canLoad = false;
+	/** Whether the agent advertised `session/fork` (`sessionCapabilities.fork`). */
+	private canFork = false;
+	/** How it lets go of a session it need not keep, if it advertised a way. */
+	private leaves: LeaveMethod | undefined;
 	/** `session/resume` (a restart) or `session/load` (a `/resume`) to make once greeted. */
-	private reopen: { readonly how: "resume" | "load"; readonly session: string };
-	private settings: {
-		model: Setting;
-		effort: Setting;
-		mode: Setting;
-	} = {
-		model: EMPTY_SESSION.model,
-		effort: EMPTY_SESSION.effort,
-		mode: EMPTY_SESSION.mode,
-	};
-	private effortOption: string | undefined;
+	private reopen:
+		| { readonly how: "resume"; readonly session: string }
+		| { readonly how: "load"; readonly session: SessionId | undefined };
+	private readonly settings = new AcpSettings();
 	private commands: readonly SlashCommand[] = [];
 	/** The entry streaming now, and the kind of block it streams. */
 	private streaming:
@@ -353,86 +283,76 @@ export class AcpAdapter implements ProtocolAdapter {
 		| undefined;
 	private loading = false;
 	private turnStarted: number | undefined;
-	private usage: Usage | undefined;
+	/**
+	 * Whether a turn's end says what the turn spent (`usage` on the prompt's
+	 * answer, which the protocol leaves open): what a goal's budget is kept by.
+	 * OpenCode's does; another's is known once one has.
+	 */
+	private countsTokens: boolean;
 	private entries = 0;
-	private readonly noticed = new Set<string>();
-
-	private events: ConversationEvent[] = [];
-	private writes: string[] = [];
 
 	constructor(private readonly options: AcpAdapterOptions) {
+		this.countsTokens = options.kind === "opencode";
 		this.reopen =
 			options.resumeSessionId === undefined
-				? { how: "load", session: "" }
+				? { how: "load", session: undefined }
 				: { how: "load", session: options.resumeSessionId };
 	}
 
-	get transcript(): Transcript {
-		return this.fold.snapshot();
+	get fold(): TranscriptFold {
+		return this.writer.fold;
 	}
 
-	private get current(): Transcript {
-		return this.fold.current;
+	get transcript(): Transcript {
+		return this.writer.transcript;
 	}
 
 	// -------------------------------------------------------------------------
 	// The port.
 
 	opening(): readonly string[] {
-		return this.lines(() => this.initialize());
+		return this.writer.lines(() => this.initialize());
 	}
 
 	private initialize(): void {
-		this.call("initialize", {
-			protocolVersion: ACP_PROTOCOL_VERSION,
-			// DevHub neither reads nor writes files for the agent, nor runs
-			// its terminals: the agent does both itself, in the Workspace it
-			// was started in (`onRequest` refuses any such request).
-			clientCapabilities: {
-				fs: { readTextFile: false, writeTextFile: false },
-				terminal: false,
-			},
-			clientInfo: {
-				name: "devhub",
-				title: "DevHub",
-				version: this.options.clientVersion,
-			},
-		});
+		this.call("initialize", acpInitialize(this.options.clientVersion));
 	}
 
 	encode(command: ConversationCommand): readonly string[] {
-		return this.lines(() => {
-			this.refuseIfBroken();
+		return this.writer.lines(() => {
+			this.writer.refuseIfBroken();
 			switch (command.kind) {
 				case "send":
 					return this.send(command.text, command.images, command.origin);
 				case "interrupt":
-					if (this.session === undefined || this.prompt === undefined) {
-						throw new Error(`no ${this.name} turn is running to interrupt`);
-					}
-					return this.notify("session/cancel", { sessionId: this.session });
+					if (this.session === undefined || this.prompt === undefined) return;
+					return this.writer.write(cancelLine(this.session));
 				case "answer":
 					return this.answer(command.request, command.answer);
+				// ACP tells of no subagents, background tasks or MCP servers, and
+				// its goal is DevHub's keeper's (`goalKeeper.ts`).
 				case "instruct":
-					throw new Error(`${this.name}'s subagents take no messages over ACP`);
 				case "stop-task":
-					throw new Error(`${this.name} reports no background tasks over ACP`);
 				case "background":
-					throw new Error(
-						`${this.name} has no way over ACP to move a call to the background`,
-					);
 				case "mcp":
-					throw new Error(`${this.name} reports no MCP servers over ACP`);
 				case "goal":
-					throw new Error(`${this.name} has no goal over ACP`);
+					return neverWritten(command);
+				case "aside":
+					if (this.session === undefined)
+						throw new Error(`${this.name} has no session open to fork`);
+					return this.asides.ask(command.id, {
+						session: this.session,
+						cwd: this.options.cwd,
+						message: asideMessage(command.question, command.history, "none"),
+					});
 			}
 		});
 	}
 
 	private send(
 		words: string,
-		images: readonly ImageRef[],
-		_origin: SentOrigin,
+		images: readonly SentImage[],
+		origin: SentOrigin,
 	): void {
 		if (this.session === undefined) {
 			throw new Error(`${this.name} has no session open yet`);
@@ -451,111 +371,34 @@ export class AcpAdapter implements ProtocolAdapter {
 				...images.map((image) => ({
 					type: "image",
 					mimeType: image.mediaType,
-					data: image.source.kind === "data" ? image.source.base64 : "",
+					data: image.source.base64,
 				})),
 			],
+			...(origin === "person" ? {} : { _meta: { [ORIGIN_META]: origin } }),
 		});
 	}
 
 	private answer(request: RequestId, answer: RequestAnswer): void {
-		const open = this.cli.open.get(request);
-		if (open === undefined) {
-			throw new Error(
-				`${request} is not a question ${this.name} is waiting on`,
-			);
-		}
-		if (open.cursor?.kind === "questions") {
-			if (answer.kind !== "answers")
-				throw new Error("Cursor's questions are answered with answers");
-			const answers = open.cursor.questions.flatMap((question) => {
-				const given = answer.values[question.id];
-				const labels =
-					given === undefined
-						? []
-						: typeof given === "string"
-							? [given]
-							: given;
-				const selectedOptionIds = labels.flatMap((label) => {
-					const option = question.options.find(
-						(candidate) => candidate.label === label || candidate.id === label,
-					);
-					return option === undefined ? [] : [option.id];
-				});
-				return selectedOptionIds.length === 0
-					? []
-					: [{ questionId: question.id, selectedOptionIds }];
-			});
-			this.writes.push(
-				JSON.stringify({
-					jsonrpc: "2.0",
-					id: open.rpc,
-					result: {
-						outcome:
-							answers.length === 0
-								? { outcome: "skipped" }
-								: { outcome: "answered", answers },
-					},
-				}),
-			);
-			return;
-		}
-		if (answer.kind !== "choice") {
-			throw new Error(
-				`a ${this.name} permission is answered with one of its choices`,
-			);
-		}
-		if (open.cursor?.kind === "plan") {
-			this.writes.push(
-				JSON.stringify({
-					jsonrpc: "2.0",
-					id: open.rpc,
-					result: {
-						outcome:
-							answer.choiceId === "accept"
-								? { outcome: "accepted" }
-								: answer.choiceId === "reject"
-									? {
-											outcome: "rejected",
-											...(answer.text ? { reason: answer.text } : {}),
-										}
-									: { outcome: "cancelled" },
-					},
-				}),
-			);
-			return;
-		}
-		if (!open.options.some((option) => option.id === answer.choiceId)) {
-			throw new Error(
-				`${answer.choiceId} is not one of the choices ${this.name} offered`,
-			);
-		}
-		this.writes.push(
-			JSON.stringify({
-				jsonrpc: "2.0",
-				id: open.rpc,
-				result: {
-					outcome: { outcome: "selected", optionId: answer.choiceId },
-				},
-			}),
-		);
+		const { reply, held } = this.cli.open.answer(request, answer);
+		this.respond(held.rpc, reply);
 	}
 
 	configure(which: SettingName, id: string): AdapterStep {
-		this.refuseIfSpent();
-		if (!this.settings[which].choices.some((choice) => choice.id === id)) {
+		this.writer.refuseIfSpent();
+		if (!this.settings.all[which].choices.some((choice) => choice.id === id)) {
 			throw new Error(`${id} is not a ${which} this ${this.name} offers`);
 		}
 		if (this.session === undefined) {
 			throw new Error(`${this.name} has no session open yet`);
 		}
 		const session = this.session;
-		return this.step(undefined, () => {
+		return this.writer.step(undefined, () => {
 			if (which === "mode") {
 				this.call("session/set_mode", { sessionId: session, modeId: id });
 			} else {
 				this.call("session/set_config_option", {
 					sessionId: session,
-					configId: which === "model" ? "model" : this.effortOption,
+					configId: this.settings.configId(which),
 					value: id,
 				});
 			}
@@ -563,14 +406,14 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	rewind(message: EntryId): RewindPlan {
-		this.refuseIfSpent();
+		this.writer.refuseIfSpent();
 		// ACP has no request that takes turns back: OpenCode's is its own
 		// server's fork (`OPENCODE_FORK_SCRIPT`), and no other agent has one.
 		if (this.options.kind !== "opencode")
 			throw new Error(
 				`${this.name} cannot be rewound: ACP has no request for it`,
 			);
-		this.refuseUnlessIdle("rewind");
+		this.writer.refuseUnlessIdle("rewind");
 		const at = this.said.findIndex((each) => each.id === message);
 		const cut = this.said[at]?.cut;
 		if (at < 0 || (at > 0 && cut === undefined) || this.session === undefined) {
@@ -580,31 +423,17 @@ export class AcpAdapter implements ProtocolAdapter {
 			return {
 				kind: "restart",
 				session: [],
-				mark: [opencodeRewindMark(message, true)],
+				mark: [rewindMark(message, true)],
 			};
 		}
 		return {
 			kind: "restart",
 			session: [OPENCODE_FORK_ARG, this.session, cut!],
-			mark: [opencodeRewindMark(message, false)],
+			mark: [rewindMark(message, false)],
 		};
 	}
 
-	private refuseUnlessIdle(what: string): void {
-		const { state, requests } = this.current;
-		if (
-			this.broken ||
-			state.phase !== "ready" ||
-			state.turn !== "none" ||
-			requests.length > 0
-		) {
-			throw new Error(
-				`the ${this.name} conversation is not idle, so it cannot ${what} now`,
-			);
-		}
-	}
-
-	resumeSession(session: string, history: readonly string[]): RewindPlan {
+	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
 		// Only OpenCode's past sessions are listed (`../opencode/sessions.ts`).
 		if (this.options.kind !== "opencode")
 			throw new Error(
@@ -615,163 +444,50 @@ export class AcpAdapter implements ProtocolAdapter {
 				"OpenCode hands back a session's past itself: a resume takes no history",
 			);
 		}
-		this.refuseIfSpent();
-		this.refuseUnlessIdle("go on with another session");
+		this.writer.refuseIfSpent();
+		this.writer.refuseUnlessIdle("go on with another session");
 		return {
 			kind: "restart",
 			session: [],
-			mark: [opencodeResumeMark(session)],
+			mark: [resumeMark(session)],
 		};
 	}
 
 	restart(): RewindPlan & { readonly kind: "restart" } {
-		this.refuseIfSpent();
+		this.writer.refuseIfSpent();
 		// An ACP agent takes no session on its command line: the new one is
 		// handed the session in the handshake (`openSession`).
 		return { kind: "restart", session: [], mark: [RESTART_MARK] };
 	}
 
 	sent(line: string, at?: number): AdapterStep {
-		return this.step(at, () => this.noteSent(line));
+		return this.writer.step(at, () => this.noteSent(line));
 	}
 
 	received(line: string, at?: number): AdapterStep {
-		return this.step(at, () => {
-			try {
-				this.dispatch(line);
-			} catch (error: unknown) {
-				if (!(error instanceof TranscriptInvariantError)) throw error;
-				this.invariantBroken(line, error);
-			}
+		return this.writer.read(line, at, () => {
+			const ending = overOf(line);
+			const mark = markOf(line);
+			if (ending !== undefined) this.takeEnded(ending);
+			else if (mark !== undefined) this.takeMark(mark);
+			else this.dispatch(line);
 		});
 	}
 
 	// -------------------------------------------------------------------------
 	// Plumbing.
 
-	/**
-	 * A line whose events do not fold into the transcript (its invariants,
-	 * `TranscriptInvariantError`): what it carried before the break stands,
-	 * the rest of it is skipped, and the conversation goes on — logged every
-	 * time, said in the transcript once per kind of line, as Claude's
-	 * adapter does (`oddity`). Never silent, never the conversation's end.
-	 */
-	private invariantBroken(line: string, error: TranscriptInvariantError): void {
-		let kind = "line";
-		let raw: JsonValue | undefined = line.slice(0, 2000);
-		try {
-			const parsed = JSON.parse(line) as unknown;
-			if (
-				typeof parsed === "object" &&
-				parsed !== null &&
-				!Array.isArray(parsed)
-			) {
-				const message = parsed as Record<string, unknown>;
-				raw = parsed as JsonValue;
-				const named = message["method"] ?? message["type"];
-				kind =
-					typeof named === "string"
-						? named
-						: message["id"] === undefined
-							? "line"
-							: "reply";
-			}
-		} catch {
-			// Not JSON: said as a line.
-		}
-		console.warn(
-			`[devhub] ${this.name}: a "${kind}" line does not fold into the transcript, skipped; the conversation goes on: ${error.message}`,
-		);
-		const key = `invariant/${kind}`;
-		if (this.noticed.has(key)) return;
-		this.noticed.add(key);
-		this.notice(
-			"warning",
-			NOTICE_WORDS.skipped(this.agent),
-			`${this.name} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`,
-			raw,
-			true,
-		);
-	}
-
-	private refuseIfSpent(): void {
-		if (this.spent) {
-			throw new Error(
-				`this ${this.name} adapter is spent: an earlier line broke it, and it takes nothing further`,
-			);
-		}
-	}
-
-	private refuseIfBroken(): void {
-		if (this.broken) {
-			throw new Error(
-				`the ${this.name} conversation is broken and takes no more commands`,
-			);
-		}
-	}
-
-	/**
-	 * The instant of the line being folded, in ms since the epoch: the CLI's
-	 * own time for it if it gave one, else when DevHub read or wrote it;
-	 * undefined for a line read back that carries no time. What an instant in
-	 * the transcript is taken from, and nothing else is.
-	 */
-	private lineAt: number | undefined;
-
-	private step(at: number | undefined, work: () => void): AdapterStep {
-		this.refuseIfSpent();
-		this.spent = true;
-		this.events = [];
-		this.writes = [];
-		this.lineAt = at;
-		work();
-		this.spent = false;
-		return { events: this.events, replies: this.writes };
-	}
-
-	private lines(work: () => void): readonly string[] {
-		this.refuseIfSpent();
-		this.events = [];
-		this.writes = [];
-		work();
-		if (this.events.length > 0) {
-			throw new Error(`encoding a ${this.name} command produced events`);
-		}
-		return this.writes;
-	}
-
-	private emit(event: ConversationEvent): void {
-		this.fold.apply(event);
-		this.events.push(event);
-		// The fold's ledger broke and was rebuilt (`ledgerBreakSaying`):
-		// logged and said every time.
-		for (const broke of this.fold.takeLedgerBreaks()) {
-			console.warn(`[devhub] ${this.name}: ${broke}`);
-			this.notice(
-				"error",
-				NOTICE_WORDS.ledgerBroke(this.agent),
-				`${this.name}: ${broke}`,
-				undefined,
-			);
-		}
-	}
-
-	private setState(state: ConversationState): void {
-		this.emit({
-			type: "state",
-			state,
-			...(this.lineAt === undefined ? {} : { at: this.lineAt }),
-		});
-	}
-
 	private call(method: ClientMethod, params: unknown): void {
 		const id = this.nextRpcId;
 		this.nextRpcId += 1;
-		this.writes.push(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+		this.writer.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 	}
 
-	private notify(method: string, params: unknown): void {
-		this.writes.push(JSON.stringify({ jsonrpc: "2.0", method, params }));
+	/** Every request DevHub answers is answered with its `outcome`. */
+	private respond(id: string | number, outcome: JsonValue): void {
+		this.writer.write(
+			JSON.stringify({ jsonrpc: "2.0", id, result: { outcome } }),
+		);
 	}
 
 	private nextId(prefix: string): EntryId {
@@ -779,58 +495,12 @@ export class AcpAdapter implements ProtocolAdapter {
 		return entryId(`${prefix}/${String(this.entries)}`);
 	}
 
-	/**
-	 * Says `words` in the transcript. `said` is the program's account of it
-	 * (DevHub's own, or the agent's text) and `raw` the event: the notice's
-	 * detail, never drawn; `said` is logged unless it is only information.
-	 */
-	private notice(
-		level: "info" | "warning" | "error",
-		words: NoticeWords,
-		said: string | undefined,
-		raw?: JsonValue,
-		/** The caller logged it already, in its own words. */
-		logged = false,
-	): void {
-		if (said !== undefined && level !== "info" && !logged)
-			console.warn(`[devhub] ${said}`);
-		this.endStreaming();
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "notice",
-				id: this.nextId("notice"),
-				parent: null,
-				level,
-				text: words.text,
-				...(words.quoted === undefined ? {} : { quoted: words.quoted }),
-				detail: noticeDetail(said, raw),
-			},
-		});
-	}
-
-	private noticeOnce(
-		key: string,
-		words: NoticeWords,
-		said: string | undefined,
-		raw: JsonValue | undefined,
-		level: "info" | "warning" = "info",
-	) {
-		if (this.noticed.has(key)) return;
-		this.noticed.add(key);
-		this.notice(level, words, said, raw);
-	}
-
 	/** The agent, as the transcript's sentences name it. */
 	private get agent(): string {
-		switch (this.options.kind) {
-			case "cursor":
-				return "Cursor";
-			case "opencode":
-				return "OpenCode";
-			default:
-				return this.agentName ?? "エージェント";
-		}
+		const { kind } = this.options;
+		return kind === "acp"
+			? (this.agentName ?? "エージェント")
+			: AGENT_KIND_NAMES[kind];
 	}
 
 	private get cursor(): boolean {
@@ -844,26 +514,19 @@ export class AcpAdapter implements ProtocolAdapter {
 	 * what it says. DevHub signs in to none of them itself.
 	 */
 	private get signIn(): string {
-		switch (this.options.kind) {
-			case "cursor":
-				return CURSOR_SIGN_IN;
-			case "opencode":
-				return OPENCODE_SIGN_IN;
-			case "acp": {
-				const offered =
-					this.authMethods.length === 0
-						? "`initialize` でサインイン方法を示していません。"
-						: `示しているサインイン方法: ${this.authMethods
-								.map(
-									(method) =>
-										`\`${method.id}\` (${[method.name, method.description]
-											.filter((part) => part !== undefined && part !== "")
-											.join(": ")})`,
-								)
-								.join(", ")}。`;
-				return `${offered}このエージェントのマシンのターミナルで、そのエージェントの説明書どおりにサインインし、セッションを再起動してください。`;
-			}
-		}
+		const how = signInHow(this.options.kind);
+		if (this.options.kind !== "acp") return how;
+		const offered = this.authMethods.map(
+			(method) =>
+				`\`${method.id}\` (${[method.name, method.description]
+					.filter((part) => part !== undefined && part !== "")
+					.join(": ")})`,
+		);
+		return `${
+			offered.length === 0
+				? "`initialize` でサインイン方法を示していません。"
+				: `示しているサインイン方法: ${offered.join(", ")}。`
+		}${how}`;
 	}
 
 	/** The agent as it named itself in `initialize`, else its kind's program. */
@@ -879,35 +542,33 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private publishSession(): void {
-		const session: SessionFacts = {
-			...this.current.session,
-			agentVersion: this.version,
-			sessionId: this.session,
-			cwd: this.options.cwd,
-			model: this.settings.model,
-			effort: this.settings.effort,
-			mode: this.settings.mode,
-			commands: [
-				...this.commands,
-				...(this.options.kind === "opencode"
-					? [RESUME_COMMAND, RESTART_COMMAND]
-					: [RESTART_COMMAND]
-				).filter(
-					(own) => !this.commands.some((command) => command.name === own.name),
-				),
-			],
-			canRewind: this.options.kind === "opencode",
-			goals: undefined,
+		const goals: GoalControls = {
+			by: "devhub",
+			pause: true,
+			budget: this.countsTokens,
 		};
-		if (JSON.stringify(session) !== JSON.stringify(this.current.session))
-			this.emit({ type: "session", session });
+		const session: SessionFacts = {
+			...this.writer.current.session,
+			agentVersion: this.version,
+			sessionId: this.named,
+			cwd: this.options.cwd,
+			...this.settings.all,
+			// A `/goal` or `/restart` of the agent's own gives way to DevHub's
+			// (`available_commands_update` says so of the goal).
+			commands: sessionCommands(
+				this.commands,
+				this.options.kind === "opencode" ? ["resume", "restart"] : ["restart"],
+				goals,
+			),
+			canRewind: this.options.kind === "opencode",
+			goals,
+			aside: this.canFork ? { way: "request", tools: "none" } : undefined,
+		};
+		this.writer.session(session);
 	}
 
 	private publishTurn(): void {
-		const { state } = this.current;
-		if (state.phase !== "ready") return;
-		const turn = this.prompt === undefined ? "none" : "running";
-		if (state.turn !== turn) this.setState({ phase: "ready", turn });
+		if (this.writer.current.state.phase === "ready") this.writer.turnNow(false);
 	}
 
 	// -------------------------------------------------------------------------
@@ -916,176 +577,189 @@ export class AcpAdapter implements ProtocolAdapter {
 	private noteSent(line: string): void {
 		if (line === RESTART_MARK) return;
 		const message = JSON.parse(line) as JsonObject;
+		if (this.asides.sent(message)) return;
 		const id = field(message, "id");
-		const method = text(message, "method");
+		const method = stringField(message, "method");
 		if (typeof id === "number")
 			this.nextRpcId = Math.max(this.nextRpcId, id + 1);
 		if (method === undefined) {
 			// An answer to a request of the CLI's: a permission.
-			const request = [...this.cli.open].find(([, each]) => each.rpc === id);
-			if (request === undefined) return;
-			this.cli.open.delete(request[0]);
+			const asked = this.cli.open.find((each) => each.rpc === id);
+			if (asked === undefined) return;
 			const result = field(message, "result");
-			const outcome = isObject(result) ? field(result, "outcome") : undefined;
-			const chosen = isObject(outcome) ? text(outcome, "optionId") : undefined;
-			const kind = request[1].options.find((each) => each.id === chosen)?.kind;
-			if (kind?.startsWith("reject") === true && request[1].call !== undefined)
-				this.refused.add(request[1].call);
-			this.emit({ type: "request-closed", request: request[0] });
+			const outcome = isJsonObject(result)
+				? field(result, "outcome")
+				: undefined;
+			const chosen = isJsonObject(outcome)
+				? stringField(outcome, "optionId")
+				: undefined;
+			const { request, held } = asked;
+			const choice = request.choices.find((each) => each.id === chosen);
+			this.cli.open.close(request.id);
+			if (choice?.tone === "deny" && held.call !== undefined)
+				this.writer.callRefused(held.call, undefined);
 			return;
 		}
 		const params = field(message, "params");
+		if (method === SESSION_CANCEL) this.cli.stopping = this.prompt;
 		if (id === undefined || typeof id === "object") return;
 		this.cli.calls.set(String(id), method as ClientMethod);
-		if (method === "session/prompt" && isObject(params)) {
+		if (method === "session/prompt" && isJsonObject(params)) {
 			const send = String(id);
 			this.prompt = send;
 			this.prompts += 1;
-			this.turnStarted = this.lineAt;
+			this.turnStarted = this.writer.lineAt;
 			this.endStreaming();
 			const prompt = field(params, "prompt");
 			const blocks = Array.isArray(prompt) ? prompt : [];
-			const images: ImageRef[] = blocks.flatMap((block) =>
-				isObject(block) && text(block, "type") === "image"
-					? [
-							{
-								mediaType: text(block, "mimeType") ?? "image/png",
-								source: { kind: "data", base64: text(block, "data") ?? "" },
-								label: "image",
-							},
-						]
-					: [],
-			);
+			const meta = field(params, "_meta");
+			const origin = isJsonObject(meta)
+				? stringField(meta, ORIGIN_META)
+				: undefined;
 			const entry = entryId(`prompt/${String(this.prompts)}`);
 			this.said.push({ id: entry, cut: undefined });
-			this.emit({
+			this.writer.emit({
 				type: "entry",
 				entry: {
 					kind: "user",
 					id: entry,
 					parent: null,
 					text: blocks.flatMap((block) => contentText(block) ?? []).join("\n"),
-					images,
-					origin: "person",
+					images: blocks.flatMap((block) => contentImage(block) ?? []),
+					// The person's words are written with no origin.
+					origin: sentOrigin(origin),
 					// The first message is cut before by beginning anew; a
 					// later one once OpenCode names a reply to it.
 					rewindable: this.said.length === 1,
 					send,
 				},
 			});
-			// Taken, and nothing said of it until the turn's first update.
-			this.emit({ type: "unread", sends: [send] });
 			this.publishTurn();
 		}
 		if (
 			(method === "session/set_config_option" ||
 				method === "session/set_mode") &&
-			isObject(params)
+			isJsonObject(params)
 		) {
 			const which: SettingName =
 				method === "session/set_mode"
 					? "mode"
-					: text(params, "configId") === "model"
+					: stringField(params, "configId") === "model"
 						? "model"
 						: "effort";
 			const value =
-				text(params, method === "session/set_mode" ? "modeId" : "value") ?? "";
+				stringField(
+					params,
+					method === "session/set_mode" ? "modeId" : "value",
+				) ?? "";
 			this.cli.asked.set(String(id), { which, value });
 		}
+	}
+
+	/**
+	 * What the agent was asked and has not done (`Transcript.asked`): the
+	 * prompt running to stop, until it ends; a setting, until its call is
+	 * answered.
+	 */
+	private asked(): readonly SessionAsk[] {
+		const settings = new Set(
+			[...this.cli.asked.values()].map((each) => each.which),
+		);
+		const { stopping } = this.cli;
+		return [
+			...(stopping !== undefined && stopping === this.prompt
+				? [{ control: "stop" } as const]
+				: []),
+			...(["model", "effort", "mode"] as const).flatMap((control) =>
+				settings.has(control) ? [{ control }] : [],
+			),
+		];
 	}
 
 	// -------------------------------------------------------------------------
 	// What the CLI printed.
 
+	private takeMark(mark: JournalMark): void {
+		switch (mark.type) {
+			case "devhub_restart":
+				return this.takeRestart(undefined);
+			case "devhub_resume":
+				return this.takeRestart(mark.session);
+			case "devhub_rewind":
+				return this.takeRewind(mark.from, mark.fresh);
+			case "devhub_forked":
+				return this.forked(mark.session);
+			case "devhub_fork_failed":
+				return this.forkFailed(mark.reason);
+		}
+	}
+
 	private dispatch(line: string): void {
-		if (line === RESTART_MARK) return this.takeRestart(undefined);
 		let message: unknown;
 		try {
 			message = JSON.parse(line);
 		} catch {
-			return this.noticeOnce(
-				"line",
-				NOTICE_WORDS.unread(this.agent),
-				`${this.name} printed a line that is not JSON; DevHub read past it.`,
-				line.slice(0, 2000),
-			);
+			return this.writer.unreadable(line, "it is not JSON");
 		}
-		if (!isObject(message)) return;
-		if (text(message, "type") === "devhub_resume") {
-			return this.takeRestart(needText(message, "session", "devhub_resume"));
-		}
-		if (text(message, "type") === "devhub_rewind") {
-			return this.takeRewind(
-				entryId(needText(message, "from", "devhub_rewind")),
-				field(message, "fresh") === true,
-			);
-		}
-		if (text(message, "type") === "devhub_forked") {
-			return this.forked(needText(message, "session", "devhub_forked"));
-		}
-		if (text(message, "type") === "devhub_fork_failed") {
-			return this.forkFailed(text(message, "reason") ?? "");
-		}
+		if (!isJsonObject(message)) return;
 		try {
-			const method = text(message, "method");
+			const method = stringField(message, "method");
 			const id = field(message, "id");
 			if (method === undefined) return this.onReply(id, message);
 			const params = field(message, "params");
-			if (id === undefined) return this.onNotification(method, params);
+			if (id === undefined) {
+				if (method === "session/update" && this.asides.notified(params)) return;
+				return this.onNotification(method, params);
+			}
+			if (
+				(typeof id === "string" || typeof id === "number") &&
+				this.asides.asks(method, id, params)
+			)
+				return;
 			return this.onRequest(method, id, params, message);
 		} catch (error) {
-			if (!(error instanceof Unreadable)) throw error;
-			this.noticeOnce(
-				`shape/${error.message}`,
+			if (!(error instanceof ProtocolMismatch)) throw error;
+			this.writer.noticeOnce(
+				`shape/${error.path}`,
+				"info",
 				NOTICE_WORDS.unread(this.agent),
-				`${this.name} sent something DevHub does not read at \`${error.message}\`; DevHub read past it.`,
+				`${this.name} sent something DevHub does not read at \`${error.path}\` (expected ${error.expected}); DevHub read past it.`,
 				message,
 			);
 		}
 	}
 
-	/**
-	 * The prompt running will never be answered: the CLI that took it is gone,
-	 * or opened its session afresh. Named (`Transcript.dropped`).
-	 */
-	private dropPrompt(reason: DropReason): void {
-		if (this.prompt === undefined) return;
-		this.read();
-		this.turnOpen(false);
-		this.emit({ type: "dropped", sends: [this.prompt], reason });
-		this.prompt = undefined;
-	}
-
-	/**
-	 * Whether the CLI has the prompt's turn open (`Transcript.turnOpen`): from
-	 * its first update of the prompt running — never a session's past read
-	 * back, which comes with no prompt — to its end. Said on a change only.
-	 */
-	private turnOpen(open: boolean): void {
-		if (this.current.turnOpen !== open) this.emit({ type: "turn-open", open });
-	}
-
-	/** The CLI said something of the prompt it took, or is done with it: no longer unread. */
-	private read(): void {
-		if (this.current.unread.length > 0)
-			this.emit({ type: "unread", sends: [] });
-	}
-
-	private takeRestart(session: string | undefined): void {
-		this.broken = false;
+	/** The CLI is gone, and another comes: what DevHub knew of it goes whole. */
+	private newCli(): void {
 		this.endStreaming();
-		this.dropPrompt("restart");
-		this.emit({ type: "restarted" });
-		if (session === undefined)
-			this.notice("info", NOTICE_WORDS.restarted(), undefined, undefined);
-		this.cli = newCliScope();
+		this.prompt = undefined;
+		this.cli = newCliScope(this.writer);
+		this.asides.ended();
+	}
+
+	private get named(): SessionId | undefined {
+		return this.session !== undefined && isSessionId(this.session)
+			? this.session
+			: undefined;
+	}
+
+	private takeRestart(session: SessionId | undefined): void {
+		this.writer.programReplaced(
+			session === undefined ? "restart" : "resume",
+			() => this.newCli(),
+		);
 		if (session !== undefined) {
 			this.reopen = { how: "load", session };
 		} else if (this.session !== undefined) {
 			this.reopen = { how: "resume", session: this.session };
 		}
-		this.setState({ phase: "ready", turn: "rewinding" });
 		this.initialize();
+	}
+
+	/** The CLI's program ended (`TranscriptWriter.programEnded`): the next one is greeted once it is started. */
+	private takeEnded(ending: HostEnding): void {
+		this.writer.programEnded(ending, () => this.newCli());
+		this.rewinding = undefined;
 	}
 
 	/**
@@ -1095,24 +769,20 @@ export class AcpAdapter implements ProtocolAdapter {
 	 * the session as it was.
 	 */
 	private takeRewind(from: EntryId, fresh: boolean): void {
-		this.broken = false;
-		this.endStreaming();
-		this.cli = newCliScope();
-		this.dropPrompt("rewind");
+		this.writer.programReplaced("rewind", () => this.newCli());
 		if (fresh) {
 			this.rewound(from);
 			this.session = undefined;
-			this.reopen = { how: "load", session: "" };
+			this.reopen = { how: "load", session: undefined };
 		} else {
 			this.rewinding = from;
 			if (this.session !== undefined)
 				this.reopen = { how: "resume", session: this.session };
 		}
-		this.setState({ phase: "ready", turn: "rewinding" });
 		this.initialize();
 	}
 
-	private forked(session: string): void {
+	private forked(session: SessionId): void {
 		const from = this.rewinding;
 		if (from === undefined) return;
 		this.rewinding = undefined;
@@ -1120,13 +790,12 @@ export class AcpAdapter implements ProtocolAdapter {
 		// The fork holds what came before `from` already: going on with it
 		// replays nothing.
 		this.reopen = { how: "resume", session };
-		this.usage = undefined;
 	}
 
 	private forkFailed(reason: string): void {
 		if (this.rewinding === undefined) return;
 		this.rewinding = undefined;
-		this.notice(
+		this.writer.notice(
 			"warning",
 			NOTICE_WORDS.rewindFailed(this.agent),
 			`${this.name} could not rewind: ${reason || "the session fork failed"}`,
@@ -1137,11 +806,21 @@ export class AcpAdapter implements ProtocolAdapter {
 	private rewound(from: EntryId): void {
 		const at = this.said.findIndex((each) => each.id === from);
 		if (at >= 0) this.said.splice(at);
-		this.emit({ type: "rewound", from });
+		this.writer.emit({ type: "rewound", from });
 	}
 
 	private onReply(id: JsonValue | undefined, message: JsonObject): void {
 		if (id === undefined || id === null || typeof id === "object") return;
+		const refused = field(message, "error");
+		if (
+			this.asides.replied(
+				id,
+				refused === undefined
+					? { result: field(message, "result") }
+					: { refused: rpcErrorWords(refused) },
+			)
+		)
+			return;
 		const key = String(id);
 		const method = this.cli.calls.get(key);
 		if (method === undefined) return;
@@ -1149,55 +828,59 @@ export class AcpAdapter implements ProtocolAdapter {
 		const error = field(message, "error");
 		if (error !== undefined) return this.onError(method, key, error);
 		const result = field(message, "result");
-		const body = isObject(result) ? result : {};
+		const body = isJsonObject(result) ? result : {};
 		switch (method) {
 			case "initialize": {
-				const info = field(body, "agentInfo");
-				if (isObject(info)) {
-					this.version = text(info, "version");
-					if (this.options.kind === "acp")
-						this.agentName = text(info, "title") ?? text(info, "name");
-				}
+				const info = agentInfoOf(body);
+				this.version = info.version;
+				const modes = this.options.startModes ?? {};
+				this.startMode =
+					info.name !== undefined && Object.hasOwn(modes, info.name)
+						? modes[info.name]
+						: undefined;
+				if (this.options.kind === "acp")
+					this.agentName = info.title ?? info.name;
 				const methods = field(body, "authMethods");
 				this.authMethods = (Array.isArray(methods) ? methods : []).flatMap(
 					(method) => {
-						if (!isObject(method)) return [];
-						const id = text(method, "id");
+						if (!isJsonObject(method)) return [];
+						const id = stringField(method, "id");
 						return id === undefined
 							? []
 							: [
 									{
 										id,
-										name: text(method, "name"),
-										description: text(method, "description"),
+										name: stringField(method, "name"),
+										description: stringField(method, "description"),
 									},
 								];
 					},
 				);
 				const capabilities = field(body, "agentCapabilities");
-				const sessions = isObject(capabilities)
+				const sessions = isJsonObject(capabilities)
 					? field(capabilities, "sessionCapabilities")
 					: undefined;
-				const resume = isObject(sessions)
-					? field(sessions, "resume")
-					: undefined;
-				this.canResume = resume !== undefined && resume !== null;
+				const offers = (what: string) =>
+					isJsonObject(sessions) && isJsonObject(field(sessions, what));
+				this.canResume = offers("resume");
+				this.canFork = offers("fork");
+				this.leaves = offers("delete")
+					? "session/delete"
+					: offers("close")
+						? "session/close"
+						: undefined;
 				this.canLoad =
-					isObject(capabilities) && field(capabilities, "loadSession") === true;
+					isJsonObject(capabilities) &&
+					field(capabilities, "loadSession") === true;
 				const version = field(body, "protocolVersion");
 				if (version !== ACP_PROTOCOL_VERSION) {
 					// The agent answered with a version DevHub does not speak:
 					// the specification has the client disconnect.
-					this.broken = true;
 					this.publishSession();
-					this.setState({
-						phase: "broken",
-						failure: {
-							code: "refused",
-							detail: `${this.name} speaks ACP protocol version ${JSON.stringify(version ?? null)}; DevHub speaks version ${String(ACP_PROTOCOL_VERSION)} only`,
-						},
-					});
-					return;
+					return this.writer.breaks(
+						"refused",
+						`${this.name} speaks ACP protocol version ${JSON.stringify(version ?? null)}; DevHub speaks version ${String(ACP_PROTOCOL_VERSION)} only`,
+					);
 				}
 				this.publishSession();
 				// Cursor wants its login method named before any session: the
@@ -1226,16 +909,23 @@ export class AcpAdapter implements ProtocolAdapter {
 				else this.session = this.reopen.session;
 				this.loading = false;
 				this.endStreaming();
-				this.readSettings(field(body, "configOptions"), field(body, "modes"));
+				// A session loaded can tell of a call its last turn never closed.
+				this.writer.turnLeft(this.writer.current.entries);
+				this.settings.read(field(body, "configOptions"), field(body, "modes"));
 				this.publishSession();
-				this.dropPrompt("session_reloaded");
-				this.setState({ phase: "ready", turn: "none" });
+				// Opened afresh, it answers no prompt it had.
+				this.writer.turnOpen(false);
+				this.writer.dropUnanswered();
+				this.prompt = undefined;
+				this.writer.setState({ phase: "ready", turn: "none" });
+				// Written with this reply, so before any message.
+				this.enterStartMode();
 				return;
 			}
 			case "session/prompt":
 				return this.endTurn(
 					key,
-					text(body, "stopReason"),
+					stringField(body, "stopReason"),
 					field(body, "usage"),
 				);
 			case "session/set_config_option":
@@ -1243,12 +933,9 @@ export class AcpAdapter implements ProtocolAdapter {
 				const asked = this.cli.asked.get(key);
 				this.cli.asked.delete(key);
 				if (field(body, "configOptions") !== undefined)
-					this.readSettings(field(body, "configOptions"), undefined);
+					this.settings.read(field(body, "configOptions"), undefined);
 				else if (asked !== undefined) {
-					this.settings[asked.which] = {
-						...this.settings[asked.which],
-						current: asked.value,
-					};
+					this.settings.set(asked.which, asked.value);
 				}
 				this.publishSession();
 				return;
@@ -1256,18 +943,47 @@ export class AcpAdapter implements ProtocolAdapter {
 		}
 	}
 
+	/**
+	 * Ask for the mode sessions start in, unless the session is in it. Only a
+	 * mode the agent offers is asked for; one it does not is said, with the
+	 * mode the session is in instead.
+	 */
+	private enterStartMode(): void {
+		const wanted = this.startMode;
+		const { current, choices } = this.settings.all.mode;
+		if (wanted === undefined || current === wanted.id) return;
+		if (choices.some((choice) => choice.id === wanted.id)) {
+			this.call("session/set_mode", {
+				sessionId: this.session,
+				modeId: wanted.id,
+			});
+			return;
+		}
+		this.writer.noticeOnce(
+			"start-mode",
+			"warning",
+			NOTICE_WORDS.startModeNotOffered(
+				this.agent,
+				wanted.label,
+				choices.find((choice) => choice.id === current)?.label ?? current,
+			),
+			`${this.name} does not offer the mode \`${wanted.id}\` DevHub starts its sessions in; it offers ${choices.map((choice) => `\`${choice.id}\``).join(", ") || "none"}, and stays in \`${current ?? "its own"}\`.`,
+			undefined,
+		);
+	}
+
 	private openSession(): void {
 		const cwd = this.options.cwd;
-		if (this.session === undefined && this.reopen.session === "") {
+		const { how, session } = this.reopen;
+		if (session === undefined) {
 			this.call("session/new", { cwd, mcpServers: [] });
 			return;
 		}
-		const { how, session } = this.reopen;
 		if (how === "resume" ? !this.canResume : !this.canLoad) {
 			// The agent did not advertise the request that would go on with
 			// the session (`sessionCapabilities.resume`, `loadSession`): a
 			// new session is begun, and said so.
-			this.notice(
+			this.writer.notice(
 				"warning",
 				NOTICE_WORDS.sessionNotCarried(this.agent),
 				`${this.name} cannot go on with session ${session}: it did not advertise \`${how === "resume" ? "session/resume" : "session/load"}\`. A new session was begun; the conversation above is not in it.`,
@@ -1278,8 +994,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		}
 		if (how === "load") {
 			if (this.session !== undefined && this.session !== session) {
-				this.emit({ type: "session-switched", session });
-				this.usage = undefined;
+				this.writer.sessionSwitched(session);
 				this.said.length = 0;
 			}
 			this.loading = true;
@@ -1290,13 +1005,11 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private onError(method: ClientMethod, key: string, error: JsonValue): void {
-		const words = isObject(error)
-			? (text(error, "message") ?? JSON.stringify(error))
-			: JSON.stringify(error);
+		const words = rpcErrorWords(error);
 		// ACP's own signal first (`auth_required`, -32000), else the
 		// provider's words (`signInSaid`).
 		const auth =
-			(isObject(error) && error["code"] === ACP_AUTH_REQUIRED) ||
+			(isJsonObject(error) && error["code"] === ACP_AUTH_REQUIRED) ||
 			signInSaid(words);
 		switch (method) {
 			case "initialize":
@@ -1304,20 +1017,15 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "session/new":
 			case "session/load":
 			case "session/resume":
-				this.broken = true;
 				this.endStreaming();
-				this.setState({
-					phase: "broken",
-					failure: {
-						code: auth ? "not_signed_in" : "refused",
-						detail: auth
-							? `${this.name} はサインインしていません: ${sentence(words)}。${this.signIn}`
-							: `${this.name} が \`${method}\` を拒否しました: ${words}`,
-					},
-				});
-				return;
+				return auth
+					? this.writer.notSignedIn(words, this.signIn)
+					: this.writer.breaks(
+							"refused",
+							`${this.name} が \`${method}\` を拒否しました: ${words}`,
+						);
 			case "session/prompt":
-				this.notice(
+				this.writer.notice(
 					"error",
 					auth
 						? NOTICE_WORDS.signedOut(this.agent, words)
@@ -1329,21 +1037,12 @@ export class AcpAdapter implements ProtocolAdapter {
 				// The provider refused the turn for want of a sign-in: the same
 				// stop as one at the session's opening, which Retry gets past
 				// once the person has signed in again.
-				if (auth) {
-					this.broken = true;
-					this.setState({
-						phase: "broken",
-						failure: {
-							code: "not_signed_in",
-							detail: `${this.name} はサインインしていません: ${sentence(words)}。${this.signIn}`,
-						},
-					});
-				}
+				if (auth) this.writer.notSignedIn(words, this.signIn);
 				return;
 			case "session/set_config_option":
 			case "session/set_mode":
 				this.cli.asked.delete(key);
-				this.notice(
+				this.writer.notice(
 					"warning",
 					NOTICE_WORDS.operationRefused(this.agent, words),
 					`${this.name} refused the setting: ${words}`,
@@ -1361,127 +1060,57 @@ export class AcpAdapter implements ProtocolAdapter {
 	): void {
 		if (this.prompt !== key) return;
 		const send = this.prompt;
-		this.read();
-		this.turnOpen(false);
+		this.writer.turnOpen(false);
 		this.prompt = undefined;
 		this.endStreaming();
-		this.interruptOpenCalls(stopReason === "cancelled");
-		for (const [request] of this.cli.open) {
-			this.emit({ type: "request-closed", request });
-		}
-		this.cli.open.clear();
-		const tokens = isObject(usage) ? usage : undefined;
+		this.writer.turnLeft(this.writer.current.entries);
+		this.cli.open.closeAll();
+		const tokens = isJsonObject(usage) ? usage : undefined;
 		const turnUsage: Usage | undefined =
 			tokens === undefined
 				? undefined
 				: {
-						inputTokens: count(tokens, "inputTokens"),
-						outputTokens: count(tokens, "outputTokens"),
-						cachedInputTokens: count(tokens, "cachedReadTokens"),
-						contextTokens: undefined,
-						contextWindow: undefined,
-						costUsd: undefined,
-						rateLimits: undefined,
+						...NO_USAGE,
+						inputTokens: countField(tokens, "inputTokens"),
+						outputTokens: countField(tokens, "outputTokens"),
+						cachedInputTokens: countField(tokens, "cachedReadTokens"),
 					};
+		if (
+			!this.countsTokens &&
+			(turnUsage?.inputTokens !== undefined ||
+				turnUsage?.outputTokens !== undefined)
+		) {
+			this.countsTokens = true;
+			this.publishSession();
+		}
 		const outcome =
 			stopReason === "cancelled"
 				? "interrupted"
 				: stopReason === "failed" || stopReason === "refusal"
 					? "failed"
 					: "completed";
-		this.emit({
-			type: "entry",
-			entry: {
-				kind: "turn-end",
-				id: entryId(`turn-end/${key}`),
-				outcome,
-				detail:
-					detail ??
-					(stopReason === "max_tokens"
-						? "モデルが出力の上限に達しました。"
-						: stopReason === "max_turn_requests"
-							? "ターンがモデルへのリクエストの上限に達しました。"
-							: stopReason === "refusal"
-								? "モデルが応答を拒否しました。"
-								: undefined),
-				usage: turnUsage,
-				durationMs:
-					this.turnStarted === undefined || this.lineAt === undefined
-						? undefined
-						: Math.max(0, this.lineAt - this.turnStarted),
-				limit: undefined,
-				// One prompt, one turn: it answers the prompt that started it.
-				answers: [send],
-			},
+		this.writer.turnEnd({
+			id: entryId(`turn-end/${key}`),
+			outcome,
+			detail:
+				detail ??
+				(stopReason === "max_tokens"
+					? "モデルが出力の上限に達しました。"
+					: stopReason === "max_turn_requests"
+						? "ターンがモデルへのリクエストの上限に達しました。"
+						: stopReason === "refusal"
+							? "モデルが応答を拒否しました。"
+							: undefined),
+			usage: turnUsage,
+			durationMs:
+				this.turnStarted === undefined || this.writer.lineAt === undefined
+					? undefined
+					: Math.max(0, this.writer.lineAt - this.turnStarted),
+			stopped: undefined,
+			// One prompt, one turn: it answers the prompt that started it.
+			answers: [send],
 		});
 		this.publishTurn();
-	}
-
-	/** Calls still running when the turn ended were stopped with it. */
-	private interruptOpenCalls(cancelled: boolean): void {
-		for (const entry of this.current.entries) {
-			if (entry.kind !== "tool" || entry.status !== "running") continue;
-			this.emit({
-				type: "entry",
-				entry: { ...entry, status: cancelled ? "interrupted" : "failed" },
-			});
-		}
-	}
-
-	private readSettings(
-		configOptions: JsonValue | undefined,
-		modes: JsonValue | undefined,
-	): void {
-		if (Array.isArray(configOptions)) {
-			for (const option of configOptions) {
-				if (!isObject(option)) continue;
-				const category = text(option, "category") ?? text(option, "id");
-				const which: SettingName | undefined =
-					category === "model"
-						? "model"
-						: category === "mode"
-							? "mode"
-							: category === "thought_level"
-								? "effort"
-								: undefined;
-				if (which === undefined) continue;
-				if (which === "effort") this.effortOption = text(option, "id");
-				const choices = field(option, "options");
-				this.settings[which] = {
-					current: text(option, "currentValue"),
-					choices: (Array.isArray(choices) ? choices : []).flatMap((choice) => {
-						if (!isObject(choice)) return [];
-						const value = text(choice, "value");
-						if (value === undefined) return [];
-						const detail = text(choice, "description");
-						return [
-							{
-								id: value,
-								label: text(choice, "name") ?? value,
-								...(detail === undefined ? {} : { detail }),
-							},
-						];
-					}),
-				};
-			}
-		}
-		// The older `modes` shape, which ACP keeps beside config options.
-		if (isObject(modes) && this.settings.mode.choices.length === 0) {
-			const available = field(modes, "availableModes");
-			this.settings.mode = {
-				current: text(modes, "currentModeId"),
-				choices: (Array.isArray(available) ? available : []).flatMap((mode) =>
-					isObject(mode) && text(mode, "id") !== undefined
-						? [
-								{
-									id: text(mode, "id")!,
-									label: text(mode, "name") ?? text(mode, "id")!,
-								},
-							]
-						: [],
-				),
-			};
-		}
 	}
 
 	private onRequest(
@@ -1491,210 +1120,60 @@ export class AcpAdapter implements ProtocolAdapter {
 		message: JsonObject,
 	): void {
 		if (typeof id !== "string" && typeof id !== "number") return;
-		if (method === "session/request_permission" && isObject(params)) {
-			return this.askPermission(id, params);
+		if (method === "session/request_permission" && isJsonObject(params)) {
+			return this.ask(
+				"permission",
+				id,
+				permissionCard(params, this.options.cwd),
+			);
 		}
-		if (this.cursor && isObject(params)) {
-			if (method === "cursor/ask_question")
-				return this.askQuestions(id, params);
-			if (method === "cursor/create_plan") return this.askPlan(id, params);
+		if (this.cursor && isJsonObject(params)) {
+			if (method === "cursor/ask_question") {
+				const card = acpQuestionsCard(params);
+				if (card !== undefined) return this.ask("cursor-question", id, card);
+				// Nothing DevHub can draw: Cursor waits on an answer, so skip it.
+				this.respond(id, { outcome: "skipped" });
+				return this.writer.noticeOnce(
+					"cursor/ask_question",
+					"info",
+					NOTICE_WORDS.unread(this.agent),
+					`${this.name} asked a question DevHub could not read; it was skipped.`,
+					params,
+				);
+			}
+			if (method === "cursor/create_plan")
+				return this.ask("cursor-plan", id, planCard(params));
 		}
 		// DevHub offered no files or terminals (`initialize`), and the agent
 		// does both itself: anything else it asks (`fs/*`, `terminal/*`, an
 		// extension DevHub does not read) is refused, and said.
-		this.writes.push(
+		this.writer.write(
 			JSON.stringify({
 				jsonrpc: "2.0",
 				id,
-				error: { code: -32601, message: `DevHub does not offer ${method}` },
+				error: unservedError(method),
 			}),
 		);
-		this.noticeOnce(
-			`request/${method}`,
-			NOTICE_WORDS.requestRefused(this.agent),
-			`${this.name} asked DevHub for \`${method}\`, which DevHub does not offer; it was refused.`,
-			message,
-			"warning",
+		this.writer.unserved(method, message);
+	}
+
+	/** Show the person what the CLI asked with `rpc`. */
+	private ask(name: string, rpc: string | number, card: AcpRequestCard): void {
+		const { subject, choices, reply, call } = card;
+		this.endStreaming();
+		this.cli.open.asked(
+			{
+				id: requestId(`${name}/${String(rpc)}/${String(this.prompts)}`),
+				entry:
+					call !== undefined && this.writer.entry(call) !== undefined
+						? call
+						: undefined,
+				subject,
+				choices,
+			},
+			reply,
+			{ rpc, call },
 		);
-	}
-
-	/** Cursor's `cursor/ask_question`: multiple-choice questions the agent waits on. */
-	private askQuestions(rpc: string | number, params: JsonObject): void {
-		const raw = field(params, "questions");
-		if (!Array.isArray(raw))
-			throw new Unreadable("cursor/ask_question.questions");
-		const asked = raw.flatMap((question) => {
-			if (!isObject(question)) return [];
-			const id = text(question, "id");
-			const prompt = text(question, "prompt");
-			const options = field(question, "options");
-			if (id === undefined || prompt === undefined || !Array.isArray(options))
-				return [];
-			return [
-				{
-					id,
-					prompt,
-					multi: field(question, "allowMultiple") === true,
-					options: options.flatMap((option) =>
-						isObject(option) && text(option, "id") !== undefined
-							? [
-									{
-										id: text(option, "id")!,
-										label: text(option, "label") ?? text(option, "id")!,
-									},
-								]
-							: [],
-					),
-				},
-			];
-		});
-		const usable = asked.filter((question) => question.options.length > 0);
-		if (usable.length === 0) {
-			// Nothing DevHub can draw: Cursor waits on an answer, so skip it.
-			this.writes.push(
-				JSON.stringify({
-					jsonrpc: "2.0",
-					id: rpc,
-					result: { outcome: { outcome: "skipped" } },
-				}),
-			);
-			this.noticeOnce(
-				"cursor/ask_question",
-				NOTICE_WORDS.unread(this.agent),
-				`${this.name} asked a question DevHub could not read; it was skipped.`,
-				params,
-			);
-			return;
-		}
-		const title = text(params, "title") ?? "Question";
-		const id = requestId(
-			`cursor-question/${String(rpc)}/${String(this.prompts)}`,
-		);
-		this.cli.open.set(id, {
-			rpc,
-			options: [],
-			call: undefined,
-			cursor: {
-				kind: "questions",
-				questions: asked.map((q) => ({ id: q.id, options: q.options })),
-			},
-		});
-		this.endStreaming();
-		this.emit({
-			type: "request-opened",
-			request: {
-				id,
-				entry: undefined,
-				subject: {
-					kind: "question",
-					questions: asked.map((q) => ({
-						id: q.id,
-						header: title,
-						text: q.prompt,
-						options: q.options.map((option) => ({
-							label: option.label,
-							description: "",
-							preview: undefined,
-						})),
-						multiSelect: q.multi,
-						allowsOther: false,
-					})),
-				},
-				choices: [],
-			},
-		});
-	}
-
-	/** Cursor's `cursor/create_plan`: a plan to accept or reject before it goes on. */
-	private askPlan(rpc: string | number, params: JsonObject): void {
-		const plan = text(params, "plan") ?? "";
-		const name = text(params, "name") ?? "Plan";
-		const overview = text(params, "overview");
-		const id = requestId(`cursor-plan/${String(rpc)}/${String(this.prompts)}`);
-		this.cli.open.set(id, {
-			rpc,
-			options: [],
-			call: undefined,
-			cursor: { kind: "plan" },
-		});
-		this.endStreaming();
-		this.emit({
-			type: "request-opened",
-			request: {
-				id,
-				entry: undefined,
-				subject: {
-					kind: "tool",
-					tool: "plan",
-					title: name,
-					input: { plan },
-					reason: overview,
-				},
-				choices: [
-					{
-						id: "accept",
-						label: "プランを承認",
-						tone: "allow",
-						takesText: false,
-					},
-					{ id: "reject", label: "却下", tone: "deny", takesText: true },
-					{
-						id: "cancel",
-						label: "キャンセル",
-						tone: "neutral",
-						takesText: false,
-					},
-				],
-			},
-		});
-	}
-
-	private askPermission(rpc: string | number, params: JsonObject): void {
-		const call = field(params, "toolCall");
-		const options = field(params, "options");
-		if (!isObject(call) || !Array.isArray(options))
-			throw new Unreadable("session/request_permission.params");
-		const callId = text(call, "toolCallId");
-		const entry = callId === undefined ? undefined : entryId(`tool/${callId}`);
-		const choices = options.flatMap((option): RequestChoice[] => {
-			if (!isObject(option)) return [];
-			const optionId = text(option, "optionId");
-			if (optionId === undefined) return [];
-			return [
-				{
-					id: optionId,
-					label: text(option, "name") ?? optionId,
-					tone: choiceTone(text(option, "kind") ?? ""),
-					takesText: false,
-				},
-			];
-		});
-		const id = requestId(`permission/${String(rpc)}/${String(this.prompts)}`);
-		this.cli.open.set(id, {
-			rpc,
-			options: options.flatMap((option) =>
-				isObject(option) && text(option, "optionId") !== undefined
-					? [
-							{
-								id: text(option, "optionId")!,
-								kind: text(option, "kind") ?? "",
-							},
-						]
-					: [],
-			),
-			call: entry,
-		});
-		const request: PendingRequest = {
-			id,
-			entry:
-				entry !== undefined && this.fold.entry(entry) !== undefined
-					? entry
-					: undefined,
-			subject: permissionSubject(call, this.options.cwd),
-			choices,
-		};
-		this.endStreaming();
-		this.emit({ type: "request-opened", request });
 	}
 
 	private onNotification(method: string, params: JsonValue | undefined): void {
@@ -1709,18 +1188,24 @@ export class AcpAdapter implements ProtocolAdapter {
 				].includes(method)
 			)
 				return;
-			return this.noticeOnce(
-				`method/${method}`,
-				NOTICE_WORDS.undrawn(this.agent),
-				`${this.name} reported \`${method}\``,
-				params,
-			);
+			return this.writer.undrawn(method, params);
 		}
-		if (!isObject(params)) throw new Unreadable("session/update.params");
-		this.read();
-		if (this.prompt !== undefined) this.turnOpen(true);
+		if (!isJsonObject(params))
+			throw new ProtocolMismatch(
+				"session/update.params",
+				"an object",
+				undefined,
+			);
+		// The CLI has the prompt's turn open from its first update of the prompt
+		// running — never a session's past read back, which comes with no prompt.
+		if (this.prompt !== undefined) this.writer.turnOpen(true);
 		const update = field(params, "update");
-		if (!isObject(update)) throw new Unreadable("session/update.params.update");
+		if (!isJsonObject(update))
+			throw new ProtocolMismatch(
+				"session/update.params.update",
+				"an object",
+				undefined,
+			);
 		const kind = needText(update, "sessionUpdate", "update");
 		switch (kind) {
 			case "agent_message_chunk":
@@ -1738,43 +1223,47 @@ export class AcpAdapter implements ProtocolAdapter {
 				const commands = field(update, "availableCommands");
 				this.commands = (Array.isArray(commands) ? commands : []).flatMap(
 					(command): SlashCommand[] => {
-						if (!isObject(command)) return [];
-						const name = text(command, "name");
+						if (!isJsonObject(command)) return [];
+						const name = stringField(command, "name");
 						if (name === undefined) return [];
 						const input = field(command, "input");
 						return [
 							{
 								trigger: "/",
 								name,
-								description: text(command, "description") ?? "",
-								argumentHint: isObject(input) ? text(input, "hint") : undefined,
+								description: stringField(command, "description") ?? "",
+								argumentHint: isJsonObject(input)
+									? stringField(input, "hint")
+									: undefined,
 								route: "message",
 							},
 						];
 					},
 				);
+				if (this.commands.some((command) => command.name === GOAL_COMMAND))
+					this.writer.noticeOnce(
+						"own-goal",
+						"info",
+						NOTICE_WORDS.ownGoalNotUsed(this.agent),
+						`${this.name} lists a /${GOAL_COMMAND} of its own; DevHub's is used.`,
+						undefined,
+					);
 				return this.publishSession();
 			}
 			case "current_mode_update": {
-				const mode = text(update, "currentModeId");
-				if (mode !== undefined)
-					this.settings.mode = { ...this.settings.mode, current: mode };
+				const mode = stringField(update, "currentModeId");
+				if (mode !== undefined) this.settings.set("mode", mode);
 				return this.publishSession();
 			}
 			case "config_option_update":
-				this.readSettings(field(update, "configOptions"), undefined);
+				this.settings.read(field(update, "configOptions"), undefined);
 				return this.publishSession();
 			case "usage_update":
 				return this.usageUpdate(update);
 			case "session_info_update":
 				return;
 			default:
-				return this.noticeOnce(
-					`update/${kind}`,
-					NOTICE_WORDS.undrawn(this.agent),
-					`${this.name} reported \`${kind}\``,
-					update,
-				);
+				return this.writer.undrawn(kind, update);
 		}
 	}
 
@@ -1782,15 +1271,15 @@ export class AcpAdapter implements ProtocolAdapter {
 		const streaming = this.streaming;
 		if (streaming === undefined) return;
 		this.streaming = undefined;
-		const entry = this.fold.entry(streaming.id);
+		const entry = this.writer.entry(streaming.id);
 		if (entry?.kind !== "assistant") return;
-		this.emit({ type: "entry", entry: { ...entry, streaming: false } });
+		this.writer.emit({ type: "entry", entry: { ...entry, streaming: false } });
 	}
 
 	private chunk(kind: "text" | "thinking", update: JsonObject): void {
 		const words = contentText(field(update, "content"));
 		if (words === undefined || words.length === 0) return;
-		const message = text(update, "messageId");
+		const message = stringField(update, "messageId");
 		if (kind === "text" && message?.startsWith("msg_") === true)
 			this.replyNamed(message);
 		const id =
@@ -1800,11 +1289,16 @@ export class AcpAdapter implements ProtocolAdapter {
 					: this.nextId(kind)
 				: entryId(`message/${message}/${kind}`);
 		if (this.streaming?.id === id) {
-			this.emit({ type: "text-delta", entry: id, block: 0, text: words });
+			this.writer.emit({
+				type: "text-delta",
+				entry: id,
+				block: 0,
+				text: words,
+			});
 			return;
 		}
 		this.endStreaming();
-		const existing = this.fold.entry(id);
+		const existing = this.writer.entry(id);
 		const before =
 			existing?.kind === "assistant"
 				? existing.blocks
@@ -1821,7 +1315,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			kind === "text"
 				? { kind: "text", markdown: before + words }
 				: { kind: "thinking", text: before + words };
-		this.emit({
+		this.writer.emit({
 			type: "entry",
 			entry: {
 				kind: "assistant",
@@ -1842,35 +1336,44 @@ export class AcpAdapter implements ProtocolAdapter {
 		if (this.loading || this.prompt === undefined) return;
 		const last = this.said.at(-1);
 		if (last === undefined || last.cut !== undefined) return;
-		last.cut = `reply:${message}`;
-		const entry = this.fold.entry(last.id);
+		last.cut = `${FORK_AT.reply}${message}`;
+		const entry = this.writer.entry(last.id);
 		if (entry?.kind === "user" && !entry.rewindable)
-			this.emit({ type: "entry", entry: { ...entry, rewindable: true } });
+			this.writer.emit({
+				type: "entry",
+				entry: { ...entry, rewindable: true },
+			});
 	}
 
 	/** The person's words, which ACP hands back only when it replays a session. */
 	private userChunk(update: JsonObject): void {
-		const words = contentText(field(update, "content"));
-		if (words === undefined) return;
+		const content = field(update, "content");
+		const words = contentText(content) ?? "";
+		const image = contentImage(content);
+		if (words === "" && image === undefined) return;
 		this.endStreaming();
-		const message = text(update, "messageId");
+		const message = stringField(update, "messageId");
 		const id =
 			message === undefined
 				? this.nextId("user")
 				: entryId(`message/${message}/user`);
-		const existing = this.fold.entry(id);
+		const existing = this.writer.entry(id);
+		const said = existing?.kind === "user" ? existing : undefined;
 		const cut =
-			message?.startsWith("msg_") === true ? `user:${message}` : undefined;
+			message?.startsWith("msg_") === true
+				? `${FORK_AT.user}${message}`
+				: undefined;
 		if (!this.said.some((each) => each.id === id)) this.said.push({ id, cut });
-		this.emit({
+		this.writer.emit({
 			type: "entry",
 			entry: {
 				kind: "user",
 				id,
 				parent: null,
-				text: existing?.kind === "user" ? existing.text + words : words,
-				images: [],
-				origin: "other",
+				text: (said?.text ?? "") + words,
+				images: [...(said?.images ?? []), ...(image ? [image] : [])],
+				// ACP hands back no word of whom DevHub wrote one for.
+				origin: userOrigin(undefined, this.loading),
 				rewindable: cut !== undefined || this.said[0]?.id === id,
 			},
 		});
@@ -1879,7 +1382,7 @@ export class AcpAdapter implements ProtocolAdapter {
 	private toolCall(update: JsonObject, first: boolean): void {
 		const callId = needText(update, "toolCallId", "tool_call");
 		const id = entryId(`tool/${callId}`);
-		const existing = this.fold.entry(id);
+		const existing = this.writer.entry(id);
 		if (!first && existing?.kind !== "tool") {
 			// An update of a call DevHub never saw start: drawn from what it says.
 		} else if (first || existing === undefined) {
@@ -1888,12 +1391,12 @@ export class AcpAdapter implements ProtocolAdapter {
 		const was = existing?.kind === "tool" ? existing : undefined;
 		const rawInput = field(update, "rawInput");
 		const input: JsonValue =
-			isObject(rawInput) && Object.keys(rawInput).length > 0
+			isJsonObject(rawInput) && Object.keys(rawInput).length > 0
 				? rawInput
 				: (was?.input ?? {});
 		const status =
-			toolStatus(text(update, "status")) ?? was?.status ?? "running";
-		const output = toolOutput(
+			toolStatus(stringField(update, "status")) ?? was?.status ?? "running";
+		const output = acpToolOutput(
 			field(update, "content"),
 			field(update, "rawOutput"),
 		);
@@ -1901,38 +1404,29 @@ export class AcpAdapter implements ProtocolAdapter {
 			field(update, "content"),
 			field(update, "rawOutput"),
 		);
-		const denied = status === "failed" && this.refused.has(id);
-		const entry: ToolEntry = {
-			kind: "tool",
+		const entry = toolEntry({
 			id,
 			parent: null,
-			tool: text(update, "kind") ?? was?.tool ?? "other",
-			title: text(update, "title") ?? was?.title ?? "tool",
+			tool: stringField(update, "kind") ?? was?.tool ?? "other",
+			title: stringField(update, "title") ?? was?.title ?? "tool",
 			input,
-			status: denied ? "denied" : status,
+			target: callTarget(input),
+			status,
 			output: output ?? was?.output,
-			spawns: undefined,
-			background: undefined,
-			outsideSandbox: false,
-			plan: undefined,
 			change: change ?? was?.change,
-			asked: undefined,
-			denial: denied
-				? { summary: `${this.name} の問い合わせ時に拒否`, detail: undefined }
-				: undefined,
-		};
-		this.emit({ type: "entry", entry });
+		});
+		this.writer.emit({ type: "entry", entry });
 	}
 
 	private plan(update: JsonObject): void {
 		const entries = field(update, "entries");
 		const steps: PlanStep[] = (Array.isArray(entries) ? entries : []).flatMap(
 			(step) => {
-				if (!isObject(step)) return [];
-				const status = text(step, "status");
+				if (!isJsonObject(step)) return [];
+				const status = stringField(step, "status");
 				return [
 					{
-						text: text(step, "content") ?? "",
+						text: stringField(step, "content") ?? "",
 						status:
 							status === "completed" || status === "in_progress"
 								? status
@@ -1942,7 +1436,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			},
 		);
 		this.endStreaming();
-		this.emit({
+		this.writer.emit({
 			type: "entry",
 			entry: {
 				kind: "assistant",
@@ -1955,126 +1449,18 @@ export class AcpAdapter implements ProtocolAdapter {
 	}
 
 	private usageUpdate(update: JsonObject): void {
-		const used = count(update, "used");
-		const size = count(update, "size");
+		const used = countField(update, "used");
+		const size = countField(update, "size");
 		const cost = field(update, "cost");
 		// A cancelled turn reports zero: nothing to say about the context then.
 		if (used === 0) return;
-		const usage: Usage = {
-			inputTokens: undefined,
-			outputTokens: undefined,
-			cachedInputTokens: undefined,
+		this.writer.usage({
 			contextTokens: used,
 			contextWindow: size,
 			costUsd:
-				isObject(cost) && text(cost, "currency") === "USD"
-					? count(cost, "amount")
+				isJsonObject(cost) && stringField(cost, "currency") === "USD"
+					? countField(cost, "amount")
 					: undefined,
-			rateLimits: undefined,
-		};
-		if (JSON.stringify(usage) === JSON.stringify(this.usage)) return;
-		this.usage = usage;
-		this.emit({ type: "usage", usage });
+		});
 	}
-}
-
-/** What a permission is about, as the page draws it. */
-function permissionSubject(call: JsonObject, cwd: string): RequestSubject {
-	const kind = text(call, "kind");
-	const raw = field(call, "rawInput");
-	const input = isObject(raw) ? raw : {};
-	const content = field(call, "content");
-	const diffs = (Array.isArray(content) ? content : []).flatMap(
-		(block): FileDiff[] => {
-			if (!isObject(block) || text(block, "type") !== "diff") return [];
-			const path = text(block, "path");
-			const after = text(block, "newText");
-			if (path === undefined || after === undefined) return [];
-			return [
-				{
-					path,
-					unifiedDiff: wholeFileDiff(path, text(block, "oldText"), after),
-				},
-			];
-		},
-	);
-	if (diffs.length > 0) return { kind: "file-change", files: diffs };
-	const command = text(input, "command");
-	if (kind === "execute" && command !== undefined) {
-		return {
-			kind: "command",
-			command,
-			cwd: text(input, "workdir") ?? cwd,
-			reason: text(input, "description"),
-		};
-	}
-	return {
-		kind: "tool",
-		tool: kind ?? "other",
-		title: text(call, "title") ?? "tool",
-		input,
-		reason: undefined,
-	};
-}
-
-function toolOutput(
-	content: JsonValue | undefined,
-	rawOutput: JsonValue | undefined,
-): ToolOutputPart[] | undefined {
-	const metadata = isObject(rawOutput)
-		? field(rawOutput, "metadata")
-		: undefined;
-	if (isObject(metadata) && typeof field(metadata, "exit") === "number") {
-		return [
-			{
-				kind: "command",
-				exitCode: count(metadata, "exit"),
-				output:
-					text(metadata, "output") ??
-					text(rawOutput as JsonObject, "output") ??
-					"",
-				stderr: undefined,
-				interrupted: false,
-			},
-		];
-	}
-	if (!Array.isArray(content)) return undefined;
-	const parts = content.flatMap((block): ToolOutputPart[] => {
-		if (!isObject(block) || text(block, "type") !== "content") return [];
-		const words = contentText(field(block, "content"));
-		return words === undefined ? [] : [{ kind: "text", text: words }];
-	});
-	return parts.length === 0 ? undefined : parts;
-}
-
-function toolChange(
-	content: JsonValue | undefined,
-	rawOutput: JsonValue | undefined,
-): FileDiff[] | undefined {
-	const metadata = isObject(rawOutput)
-		? field(rawOutput, "metadata")
-		: undefined;
-	const filediff = isObject(metadata) ? field(metadata, "filediff") : undefined;
-	if (isObject(filediff)) {
-		const file = text(filediff, "file");
-		const patch = text(filediff, "patch");
-		if (file !== undefined && patch !== undefined)
-			return [{ path: file, unifiedDiff: patch }];
-	}
-	if (!Array.isArray(content)) return undefined;
-	const diffs = content.flatMap((block): FileDiff[] => {
-		if (!isObject(block) || text(block, "type") !== "diff") return [];
-		const path = text(block, "path");
-		const after = text(block, "newText");
-		if (path === undefined || after === undefined) return [];
-		return [
-			{ path, unifiedDiff: wholeFileDiff(path, text(block, "oldText"), after) },
-		];
-	});
-	return diffs.length === 0 ? undefined : diffs;
-}
-
-/** An agent's words as a clause: a closing full stop of its own dropped, before DevHub's 「。」. */
-function sentence(words: string): string {
-	return words.trimEnd().replace(/[.。]$/u, "");
 }

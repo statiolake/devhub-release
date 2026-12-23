@@ -34,15 +34,15 @@
  * part with the microphone.
  */
 
+import { VOICE_SAMPLE_RATE } from "../../ipc/voice";
 import {
   DEFAULT_VOICE_LANGUAGE,
   VOICE_LANGUAGES,
-  VOICE_SAMPLE_RATE,
   type VoiceLanguage,
-} from "../../ipc/voice";
+} from "../../model/voiceInput";
 import { needsSpace } from "../../model/spokenText";
-import { failureWords, UserFacingFailure } from "../failure";
-import { displayKeys } from "../../model/keyNotation";
+import type { AppErrorWire } from "../../ipc/failure";
+import { failureWords, operationFailed } from "../failure";
 
 export const MICROPHONE_DENIED_TITLE = "マイクへのアクセスが拒否されています。";
 export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
@@ -54,51 +54,31 @@ export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
  * `getUserMedia` with `NotAllowedError` — says so, and offers the one place it
  * can be undone: System Settings' Microphone pane. Anything else is a voice
  * failure with its own words under it, and no button: neither "Try Again" nor
- * DevHub's settings would change the outcome.
+ * DevHub's settings would change the outcome. What Chromium says of a
+ * microphone that did not open is the program's word (`technical`).
  */
 export function dictationFailure(
   stage: "permission" | "open" | "transcribe",
   error: unknown,
-): UserFacingFailure {
-  const message = failureWords(error);
+): AppErrorWire {
   const denied =
     stage === "permission" ||
     (stage === "open" &&
       error instanceof Error &&
       (error.name === "NotAllowedError" || error.name === "SecurityError"));
   if (denied) {
-    return new UserFacingFailure(
+    return operationFailed(
       MICROPHONE_DENIED_TITLE,
-      stage === "permission"
-        ? message
-        : `マイクを開けませんでした: ${message}。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。`,
-      ["open_microphone_settings"],
+      "マイクを開けませんでした。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
+      { actions: ["open_microphone_settings"], cause: error },
     );
   }
-  return new UserFacingFailure(
+  return operationFailed(
     VOICE_FAILED_TITLE,
-    stage === "open" ? `マイクを開けませんでした: ${message}` : message,
-    [],
-  );
-}
-
-/** How the shortcut is written wherever the composer names it. */
-export const DICTATION_KEY = displayKeys("⌘⇧M");
-
-/** Whether a key press is the dictation shortcut. `code`, so a layout or an input method cannot move it. */
-export function isDictationKey(event: {
-  readonly code: string;
-  readonly metaKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly ctrlKey: boolean;
-}): boolean {
-  return (
-    event.code === "KeyM" &&
-    event.metaKey &&
-    event.shiftKey &&
-    !event.altKey &&
-    !event.ctrlKey
+    stage === "open"
+      ? "マイクを開けませんでした。マイクが接続されていて、ほかのアプリが使っていないことを確かめてから、もう一度試してください。"
+      : failureWords(error),
+    { cause: error },
   );
 }
 
@@ -332,8 +312,8 @@ export function saveLanguage(
 export const DICTATION_UNAVAILABLE_TITLE = "音声入力は使えません。";
 
 /** Pressing the microphone where there is no recogniser: why, said aloud. */
-export function dictationUnavailable(reason: string): UserFacingFailure {
-  return new UserFacingFailure(DICTATION_UNAVAILABLE_TITLE, reason, []);
+export function dictationUnavailable(reason: string): AppErrorWire {
+  return operationFailed(DICTATION_UNAVAILABLE_TITLE, reason);
 }
 
 /**

@@ -8,8 +8,9 @@
  * open one is DevHub's list rows with a check the size of their words.
  */
 
-import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import "@testing-library/jest-dom/vitest";
 import {
   act,
   cleanup,
@@ -19,8 +20,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CliDefaults } from "../../model/cliDefaults";
+import type { AgentProfileChoice } from "../../model/profileChoices";
 import { EMPTY_SESSION, type SessionFacts } from "../../model/conversation";
-import { UNKNOWN_VALUE } from "./SettingPickers";
 import {
   draw,
   fakeActions,
@@ -28,8 +29,9 @@ import {
   openSetting,
   settingPicker,
   settingValue,
-} from "./surfaceTestKit";
-import { transcriptOf } from "./transcriptFixtures";
+} from "./surface.testKit";
+import { foldedTranscript } from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(() => {
   installResizeObserver();
@@ -44,13 +46,13 @@ const MODELS = [
 ];
 
 function withSession(session: SessionFacts) {
-  return transcriptOf([{ type: "session", session }]);
+  return foldedTranscript([{ type: "session", session }]);
 }
 
 const picked = settingValue;
 
 describe("a session that has not named its settings yet", () => {
-  it("says the model, effort and permissions are not known yet", () => {
+  it("names each setting there is something to choose for, and draws no other", () => {
     // Claude before its first turn: the handshake listed the choices, and
     // nothing has named the current ones.
     draw(
@@ -60,11 +62,9 @@ describe("a session that has not named its settings yet", () => {
         mode: { current: undefined, choices: [{ id: "ask", label: "Ask" }] },
       }),
     );
-    expect(picked("モデル")).toBe(UNKNOWN_VALUE.model);
-    expect(picked("権限")).toBe(UNKNOWN_VALUE.mode);
-    const effort = document.querySelector('[data-setting="effort"]');
-    expect(effort).toHaveTextContent(`Effort${UNKNOWN_VALUE.effort}`);
-    expect(effort).toHaveAttribute("data-unknown");
+    expect(picked("モデル")).toBe("モデル");
+    expect(picked("権限")).toBe("権限");
+    expect(document.querySelector('[data-setting="effort"]')).toBeNull();
   });
 
   it("names the effort's choices once the model is known", () => {
@@ -82,7 +82,38 @@ describe("a session that has not named its settings yet", () => {
       }),
     );
     expect(picked("モデル")).toBe("Large");
-    expect(picked("Effort")).toBe(UNKNOWN_VALUE.effort);
+    expect(picked("Effort")).toBe("Effort");
+  });
+
+  it("says a change that waits for the turn running, and to what, where it is Busy", () => {
+    const session: SessionFacts = {
+      ...EMPTY_SESSION,
+      model: { current: "large", choices: MODELS },
+      effort: {
+        current: "low",
+        choices: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+    };
+    const effort = () =>
+      document.querySelector('[data-setting="effort"] button')!;
+    const { unmount } = draw({
+      ...withSession(session),
+      asked: [{ control: "effort", afterTurn: "high" }],
+    });
+    const words = "今のターンが終わると High に変わる";
+    expect(effort()).toHaveAttribute("data-busy");
+    expect(effort()).toHaveAttribute("title", `Effort: Low — ${words}`);
+    expect(effort()).toHaveAccessibleName(`Effort ${words}`);
+    expect(picked(`Effort ${words}`)).toBe("Low");
+    unmount();
+    // Nothing in its way: Busy, and no more to say.
+    draw({ ...withSession(session), asked: [{ control: "effort" }] });
+    expect(effort()).toHaveAttribute("data-busy");
+    expect(effort()).toHaveAttribute("title", "Effort: Low");
+    expect(effort()).toHaveAccessibleName("Effort");
   });
 
   it("shows no effort for a known model that takes none", () => {
@@ -95,7 +126,7 @@ describe("a session that has not named its settings yet", () => {
     expect(document.querySelector('[data-setting="effort"]')).toBeNull();
   });
 
-  it("says why the effort can't be changed when the Agent listed nothing for the session's model", () => {
+  it("draws no effort when the Agent listed nothing for the session's model", () => {
     const why = "the model list does not name old-model";
     draw(
       withSession({
@@ -108,12 +139,10 @@ describe("a session that has not named its settings yet", () => {
       }),
     );
     expect(picked("モデル")).toBe("old-model");
-    const effort = document.querySelector('[data-setting="effort"]');
-    expect(effort).toHaveTextContent(`Effort${UNKNOWN_VALUE.effort}${why}`);
-    expect(screen.queryByRole("combobox", { name: "Effort" })).toBeNull();
+    expect(document.querySelector('[data-setting="effort"]')).toBeNull();
   });
 
-  it("says an effort the Agent has not named yet is not known yet, and checks no level", () => {
+  it("calls an effort the Agent has not named yet by its own name, says why, and checks no level", () => {
     draw(
       withSession({
         ...EMPTY_SESSION,
@@ -124,7 +153,7 @@ describe("a session that has not named its settings yet", () => {
         },
       }),
     );
-    expect(picked("Effort")).toBe("まだ不明");
+    expect(picked("Effort")).toBe("Effort");
     expect(settingPicker("Effort").getAttribute("title")).toMatch(
       /まだ応答していない/,
     );
@@ -147,7 +176,10 @@ describe("a session that has not named its settings yet", () => {
       }),
     );
     expect(picked("モデル")).toBe("full-opus (opus)");
-    expect(settingPicker("モデル")).toHaveAttribute("title", "モデル: Opus");
+    expect(settingPicker("モデル")).toHaveAttribute(
+      "title",
+      "モデル: full-opus (opus) — Opus",
+    );
     expect(
       openSetting("モデル").map((row) => [row.textContent, row.title]),
     ).toEqual([
@@ -168,7 +200,6 @@ describe("a session that has not named its settings yet", () => {
     expect(picked("モデル")).toBe("Small");
     expect(picked("Effort")).toBe("high");
     expect(picked("権限")).toBe("Ask");
-    expect(document.querySelector("[data-unknown]")).toBeNull();
   });
 });
 
@@ -210,7 +241,7 @@ describe("an open picker", () => {
 
   it("closes on Esc without stopping the running turn", () => {
     const { actions } = draw(
-      transcriptOf([
+      foldedTranscript([
         { type: "session", session: THREE },
         { type: "state", state: { phase: "ready", turn: "running" } },
       ]),
@@ -235,7 +266,7 @@ describe("an open picker", () => {
     const { redraw } = draw(withSession(THREE));
     openSetting("モデル");
     const at = (turn: "rewinding" | "none") =>
-      transcriptOf([
+      foldedTranscript([
         { type: "session", session: THREE },
         { type: "state", state: { phase: "ready", turn } },
       ]);
@@ -278,7 +309,7 @@ describe("an open picker", () => {
 
 /** Every innermost rule of a stylesheet, comments dropped. */
 function rules(path: string): readonly { selector: string; body: string }[] {
-  const css = readFileSync(new URL(path, import.meta.url), "utf8").replace(
+  const css = readSheet(new URL(path, import.meta.url)).replace(
     /\/\*[\s\S]*?\*\//g,
     "",
   );
@@ -325,6 +356,34 @@ describe("how a picker is drawn", () => {
         ".conversation-setting-chevron svg",
       ),
     ).not.toBeNull();
+  });
+
+  it("keeps the menu in the composer's bar, in a browser that knows no anchors too", () => {
+    const sheet = readFileSync(
+      join(__dirname, "settingPicker.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//gu, "");
+    const [everywhere = "", anchored = ""] = sheet.split("@supports");
+    // Its place without an anchor: whole, and no wider than the bar.
+    const menu = /\.conversation-setting-menu \{([^}]*)\}/u;
+    const place = menu.exec(everywhere)?.[1];
+    expect(place).toMatch(/left: 0;/u);
+    expect(place).toMatch(/bottom: calc\(100% \+/u);
+    expect(place).toMatch(/max-width: min\(24em, 100%\);/u);
+    expect(everywhere).not.toMatch(/anchor\(/u);
+    // At its button, and in the bar where it would run past the bar's end.
+    expect(menu.exec(anchored)?.[1]).toMatch(
+      /position-try-fallbacks: --conversation-setting-within;/u,
+    );
+    expect(
+      /@position-try --conversation-setting-within \{([^}]*)\}/u.exec(
+        anchored,
+      )?.[1],
+    ).toMatch(/max-width: min\(24em, 100%\);/u);
+    // What the percentages are of.
+    expect(readFileSync(join(__dirname, "composer.css"), "utf8")).toMatch(
+      /\.conversation-composer-toolbar \{\s*position: relative;/u,
+    );
   });
 
   it("sizes the open list's rows as DevHub's list rows, never on its own", () => {
@@ -379,8 +438,11 @@ describe("the defaults for new sessions", () => {
   function drawn(defaults: CliDefaults = SETTINGS) {
     const cliDefaults = vi.fn(() => Promise.resolve(defaults));
     const setCliDefault = vi.fn(() => Promise.resolve());
-    draw(withSession(SESSION), fakeActions({ cliDefaults, setCliDefault }));
-    return { cliDefaults, setCliDefault };
+    const { settingsMoved } = draw(
+      withSession(SESSION),
+      fakeActions({ cliDefaults, setCliDefault }),
+    );
+    return { cliDefaults, setCliDefault, settingsMoved };
   }
 
   const marks = (rows: readonly HTMLElement[]) =>
@@ -400,7 +462,7 @@ describe("the defaults for new sessions", () => {
   });
 
   it("makes a row the default without changing the session, and reads the defaults again", async () => {
-    const { cliDefaults, setCliDefault } = drawn();
+    const { cliDefaults, setCliDefault, settingsMoved } = drawn();
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
     const rows = openSetting("Effort");
@@ -410,6 +472,7 @@ describe("the defaults for new sessions", () => {
     expect(max).not.toHaveAttribute("aria-disabled");
     fireEvent.click(max);
     expect(setCliDefault).toHaveBeenCalledWith("effort", "max");
+    settingsMoved("r2");
     await waitFor(() => expect(cliDefaults).toHaveBeenCalledTimes(2));
     expect(picked("Effort")).toBe("medium");
   });
@@ -552,16 +615,21 @@ describe("the defaults for new sessions", () => {
   });
 });
 
-describe("the profile picker (statiolake/project-items#318)", () => {
+describe("the profile picker", () => {
   const choices = [
     {
       id: "claude",
       label: "Claude",
       current: true,
       description: "ふだんの仕事",
-      left: "5h 残り 40%",
+      left: {
+        left: {
+          kind: "windows" as const,
+          windows: [{ window: "5-hour", percent: 40, resetsAt: null }],
+        },
+      },
     },
-    { id: "claude-work", label: "Claude (仕事)", current: false },
+    { id: "claude-work", label: "Claude (仕事)", current: false, left: {} },
   ];
 
   it("lists the profiles of the Agent's CLI with what each is for and has left, and switches on a choice", async () => {
@@ -581,13 +649,62 @@ describe("the profile picker (statiolake/project-items#318)", () => {
       "2",
     ]);
     expect(rows[0]!.querySelector(".mac-list-subtitle")!.textContent).toBe(
-      "ふだんの仕事 — 5h 残り 40%",
+      "ふだんの仕事 — 5 時間枠 残り 40%",
     );
     expect(rows[1]!.querySelector(".mac-list-subtitle")!.textContent).toBe(
       "残りは未取得",
     );
     fireEvent.click(rows[1]!);
     expect(switchProfile).toHaveBeenCalledWith("claude-work");
+  });
+
+  it("is Busy from the choice until the profiles are read as they are after the switch", async () => {
+    let read: readonly AgentProfileChoice[] = choices;
+    let switched: () => void = () => undefined;
+    draw(
+      withSession({
+        ...EMPTY_SESSION,
+        model: { current: "large", choices: MODELS },
+      }),
+      fakeActions({
+        profileChoices: vi.fn(() => Promise.resolve(read)),
+        switchProfile: vi.fn(
+          () => new Promise<void>((resolve) => (switched = resolve)),
+        ),
+      }),
+    );
+    await waitFor(() => expect(picked("プロファイル")).toBe("Claude"));
+    fireEvent.click(openSetting("プロファイル")[1]!);
+    expect(settingPicker("プロファイル")).toHaveAttribute("data-busy");
+    expect(picked("プロファイル")).toBe("Claude");
+    read = choices.map((each) => ({
+      ...each,
+      current: each.id === "claude-work",
+    }));
+    await act(async () => switched());
+    await waitFor(() =>
+      expect(settingPicker("プロファイル")).not.toHaveAttribute("data-busy"),
+    );
+    expect(picked("プロファイル")).toBe("Claude (仕事)");
+  });
+
+  it("is there as soon as a mended settings file has another profile", async () => {
+    let read: readonly AgentProfileChoice[] = [];
+    const profileChoices = vi.fn(() => Promise.resolve(read));
+    const { settingsMoved } = draw(
+      withSession({
+        ...EMPTY_SESSION,
+        model: { current: "large", choices: MODELS },
+      }),
+      fakeActions({ profileChoices }),
+    );
+    await waitFor(() => expect(profileChoices).toHaveBeenCalledTimes(1));
+    expect(document.querySelector('[data-setting="profile"]')).toBeNull();
+    read = choices;
+    settingsMoved("r2");
+    await waitFor(() =>
+      expect(document.querySelector('[data-setting="profile"]')).not.toBeNull(),
+    );
   });
 
   it("is not shown with no other profile of the CLI to switch to", async () => {

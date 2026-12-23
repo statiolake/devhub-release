@@ -3,17 +3,22 @@
  * "Requests"). `Cmd+Q +` ("Orchestrator: New Request…" in the command
  * line and the palette) opens a small composer at the board's top — the
  * conversation composer's box — that sends with `field:submit` (or its button)
- * and closes with Esc, giving the keyboard back to the board. Sent, it is
+ * and closes with Esc, giving the keyboard back to the board and keeping the
+ * words for when it is opened again (`docs/drafts.md`). Sent, it is
  * a 待機 task on the board at once (its title the first line, its words
  * kept with it), and the words go to the orchestrator as the person's own
  * message (held only while the mode is off).
  */
 
-import { BusyGlyph } from "../components/BusyGlyph";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
+import type { BoardDraftFor } from "../../model/draft";
+import { failureWords } from "../failure";
 import { shellBridge } from "../window/bridge";
-import { submitsField, submitKeys } from "../../editor/page/personKeymap";
-import { Answers } from "../components/shell/Answers";
+import { useBoardDraft, useBoardDrafts } from "./boardDrafts";
+import { draftHere } from "../draftBook";
+import { OrchestratorSheet } from "./OrchestratorSheet";
+
+const REQUEST: BoardDraftFor = { kind: "newRequest" };
 
 export function RequestComposer({
   onSend,
@@ -24,10 +29,7 @@ export function RequestComposer({
   readonly onClose: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>();
-  const field = useRef<HTMLTextAreaElement>(null);
+  const kept = useBoardDrafts();
   // `Cmd+Q +` from anywhere: main has shown the screen; the composer opens.
   useEffect(() => {
     const subscribe = shellBridge().onOpenOrchestratorRequest;
@@ -36,14 +38,33 @@ export function RequestComposer({
       setOpen(true);
     });
   }, []);
-  useEffect(() => {
-    if (open) field.current?.focus();
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    setFailure(undefined);
-    onClose();
-  };
+  if (!open || !kept) return null;
+  return (
+    <RequestSheet
+      opened={open}
+      onSend={onSend}
+      onClose={() => {
+        setOpen(false);
+        onClose();
+      }}
+    />
+  );
+}
+
+/** The composer while it is open: what was written before is in it (`draftBook.ts`). */
+function RequestSheet({
+  opened,
+  onSend,
+  onClose,
+}: {
+  readonly opened: boolean;
+  readonly onSend: (text: string) => Promise<void>;
+  readonly onClose: () => void;
+}) {
+  const [text, setText] = useState(() => draftHere(REQUEST).words);
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<string | undefined>();
+  const { over } = useBoardDraft(REQUEST, text, setText);
   const send = () => {
     const words = text.trim();
     if (words === "" || sending) return;
@@ -52,87 +73,36 @@ export function RequestComposer({
     onSend(words)
       .then(() => {
         setText("");
+        over();
         setSending(false);
-        close();
+        onClose();
       })
       .catch((error: unknown) => {
         setSending(false);
-        setFailure(error instanceof Error ? error.message : String(error));
+        setFailure(failureWords(error));
       });
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (submitsField(event.nativeEvent)) {
-      event.preventDefault();
-      send();
-    }
-  };
-  if (!open) return null;
   return (
-    <div
+    <OrchestratorSheet
       id="orchestrator-request-composer"
-      className="orchestrator-request-composer"
-      role="dialog"
-      aria-label="新規リクエスト"
-    >
-      <p className="orchestrator-request-hint">
-        リーダーへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
-      </p>
-      <div className="mac-field-box conversation-composer-box orchestrator-request-box">
-        <textarea
-          ref={field}
-          className="conversation-composer-input orchestrator-request-input"
-          aria-label="リクエスト"
-          placeholder="例: 請求書の CSV の文字化けを見つけて直す"
-          rows={3}
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-          }}
-          onKeyDown={onKeyDown}
-        />
-      </div>
-      {failure === undefined ? null : (
-        <p className="orchestrator-composer-error" role="alert">
-          {failure}
-        </p>
-      )}
-      <div className="orchestrator-request-actions">
-        <span className="orchestrator-request-keys">
-          {submitKeys()} で送信 · Esc で閉じる
-        </span>
-        <Answers
-          by={{
-            cancel: (
-              <button
-                type="button"
-                className="mac-button"
-                data-kind="quiet"
-                onClick={close}
-              >
-                キャンセル
-              </button>
-            ),
-            default: (
-              <button
-                type="button"
-                className="mac-button"
-                data-kind="primary"
-                data-busy={sending ? "" : undefined}
-                aria-busy={sending || undefined}
-                disabled={text.trim() === "" || sending}
-                onClick={send}
-              >
-                <BusyGlyph>送信</BusyGlyph>
-              </button>
-            ),
-          }}
-        />
-      </div>
-    </div>
+      opened={opened}
+      label="新しいリクエスト"
+      hint="リーダーへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。"
+      field={{
+        label: "リクエスト",
+        placeholder: "例: 請求書の CSV の文字化けを見つけて直す",
+        rows: 3,
+      }}
+      text={text}
+      onText={setText}
+      answer={{
+        label: "送信",
+        busy: sending,
+        disabled: text.trim() === "" || sending,
+        run: send,
+      }}
+      failure={failure}
+      onClose={onClose}
+    />
   );
 }

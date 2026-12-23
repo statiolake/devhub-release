@@ -125,7 +125,7 @@ function byKey(streams: readonly TraceStream[]): Map<string, TraceRow> {
   const map = new Map<string, TraceRow>();
   for (const stream of streams)
     for (const one of stream.entries) {
-      const key = rowKey(stream, one);
+      const key = rowKey(stream, one.seq);
       map.set(key, { key, stream, entry: one });
     }
   return map;
@@ -165,7 +165,7 @@ describe("the rows", () => {
     expect(state(9, 3020)).toEqual({ kind: "pending", waitedMs: 1000 });
     expect(state(9, 2020 + TRACE_ANSWER_MS + 1)).toEqual({
       kind: "unanswered",
-      why: "no answer in 60 s",
+      reason: "no answer in 60 s",
     });
   });
 
@@ -187,7 +187,7 @@ describe("the rows", () => {
       requestState(rows.get(`${stream.key}#9`)!, rows, pairs, T0 + 2200),
     ).toEqual({
       kind: "unanswered",
-      why: "never answered: the server started again",
+      reason: "never answered: the server started again",
     });
   });
 });
@@ -212,7 +212,7 @@ describe("the transcript", () => {
         "# client: DevHub; initializationOptions: (none)",
         "# capabilities: completion, hover",
         "# DevHub 0.1.0, Electron 44.12.2",
-        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
+        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are [redacted]",
         "+0.000 · devhub: started: /usr/bin/gopls (pid 42) in /w",
         "+0.004 → initialize #0 file:///w, DevHub",
         "+0.161 ← initialize #0 157ms gopls v0.20.0, 2 capabilities",
@@ -336,7 +336,7 @@ describe("the transcript", () => {
         "# client: DevHub 0.1.0; initializationOptions: editorInfo, editorPluginInfo",
         "# capabilities: executeCommand, inlineCompletion, textDocumentSync",
         "# DevHub ?, Electron ?",
-        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are ‹redacted›",
+        "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are [redacted]",
         "+0.000 ← window/logMessage warning: [relatedFiles] unknown language go",
         "+0.000 ! anomaly: the notification statusNotification, which nothing here hears × 6, last +1.364",
         `+0.277 ← window/logMessage info: ${long.slice(0, 160)}…`,

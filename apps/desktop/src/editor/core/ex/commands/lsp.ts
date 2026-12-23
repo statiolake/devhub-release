@@ -1,17 +1,20 @@
 /**
- * `:lsp` (`docs/editor-extensions.md`, "What the client does"), after
+ * `:lsp` (`docs/language-servers.md`, "What the client does"), after
  * Neovim 0.12's `:lsp`, over the Workspace's hosts (`ExContext.lsp`):
  *
  * - `:lsp info` (and `:lsp` alone): every server the hosts are given, as
  *   it stands for the current buffer — its state, and why when it is not
  *   serving it — and what keeps other servers away (`lspInfoText`), in
  *   the command output buffer, kept up to date while it is open;
+ * - `:lsp add`: Settings, at the server DevHub can add for the current
+ *   buffer's language (`model/knownLanguageServers.ts`), to be added there
+ *   with one press: nothing is written or installed by the line itself;
  * - `:lsp restart [name]`: stop it and start it again, its documents
  *   opened again (every server without a name);
  * - `:lsp stop [name]`: stop it (every server without a name); a document
  *   of its language opened later starts it again;
  * - `:lsp trace [name]`: the LSP trace, every server's or `name`'s, in a
- *   window below (`docs/editor-extensions.md` "The LSP trace");
+ *   window below (`docs/language-servers.md` "The LSP trace");
  * - `:lsp format`: format the whole buffer with its servers' formatter, the
  *   edits one undo step (`formatting.ts`; the buffer's `editor.indent_width` and
  *   `editor.insert_spaces` are the options sent).
@@ -20,26 +23,21 @@
  * a host's refusal is an error in its words.
  */
 
+import { vimError } from "../../../../model/vimErrors";
 import { LSP_INFO, lspInfoText } from "../../lspInfo";
 import { applyFormatting, formatOptions } from "../../formatting";
-import { noLanguageServer } from "../../languageFeatures";
-import { DEADLINE_MS, type Pending } from "../../pending";
+import { noLanguageServer, serversUntrusted } from "../../languageFeatures";
+import { askLater, DEADLINE_MS } from "../../pending";
 import { defineEx } from "../../registry";
 
-function asking<T>(ask: () => Promise<T>, what: string): Pending<T> {
-  let asked: Promise<T> | undefined;
-  return {
-    server: "DevHub",
-    what,
-    get settled() {
-      asked ??= ask();
-      return asked;
-    },
-    cancel: () => undefined,
-  };
-}
-
-const SUBCOMMANDS = ["info", "restart", "stop", "trace", "format"] as const;
+const SUBCOMMANDS = [
+  "info",
+  "add",
+  "restart",
+  "stop",
+  "trace",
+  "format",
+] as const;
 
 /** The subcommands that take a server's name. */
 const NAMED: ReadonlySet<string> = new Set(["restart", "stop", "trace"]);
@@ -68,8 +66,8 @@ function nothingActed(verb: string): string {
 
 export const lsp = defineEx({
   name: "lsp",
-  title: "言語サーバーの状態、再起動、停止、トレース、整形",
-  english: "Language servers: status, restart, stop, trace, format",
+  title: "言語サーバーの状態、追加、再起動、停止、トレース、整形",
+  english: "Language servers: status, add, restart, stop, trace, format",
   bar: true,
   args: "raw",
   complete: "extension",
@@ -81,20 +79,21 @@ export const lsp = defineEx({
     const [sub = "info", name, ...rest] = words;
     if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
       ctx.error(
-        `E: :lsp ${sub}: info、restart、stop、trace、format のいずれでもありません`,
+        `E: :lsp ${sub}: info、add、restart、stop、trace、format のいずれでもありません`,
       );
       return;
     }
     if (
       rest.length > 0 ||
-      ((sub === "info" || sub === "format") && name !== undefined)
+      ((sub === "info" || sub === "add" || sub === "format") &&
+        name !== undefined)
     ) {
-      ctx.error("E488: 余分な文字があります");
+      ctx.error(vimError.trailing());
       return;
     }
     if (sub === "format") {
       if (!ctx.features.provides("formatting")) {
-        ctx.error(noLanguageServer(ctx.language.id, "formatting"));
+        ctx.error(noLanguageServer(ctx, "formatting"));
         return;
       }
       ctx.awaitResult(
@@ -112,22 +111,31 @@ export const lsp = defineEx({
       case "info":
         ctx.output(lspInfoText(host.info()), LSP_INFO);
         return;
+      case "add":
+        ctx.awaitResult(
+          askLater("lsp add", () => host.add(ctx.language.id)),
+          () => undefined,
+          wait,
+        );
+        return;
       case "restart":
       case "stop":
         ctx.awaitResult(
-          asking(
-            () => (sub === "restart" ? host.restart(name) : host.stop(name)),
-            `lsp ${sub}`,
+          askLater(`lsp ${sub}`, () =>
+            sub === "restart" ? host.restart(name) : host.stop(name),
           ),
           (after, names) => {
-            if (names.length === 0) after.message(nothingActed(sub));
+            if (names.length === 0)
+              after.message(
+                serversUntrusted(after.features) ?? nothingActed(sub),
+              );
           },
           wait,
         );
         return;
       case "trace":
         ctx.awaitResult(
-          asking(() => host.trace(name), "lsp trace"),
+          askLater("lsp trace", () => host.trace(name)),
           () => undefined,
           wait,
         );

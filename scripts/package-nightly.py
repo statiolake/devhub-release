@@ -4,7 +4,7 @@
 A source run (apps/desktop/scripts/dev.sh) and the packaged app run the same
 thing: npm's Electron at the version apps/desktop/package.json pins, loading
 `apps/desktop` — `out/bundle/main.js` (the Node-side processes as bundles,
-apps/desktop/scripts/build-main-bundles.mjs, beside the module tree tsgo
+apps/desktop/scripts/build-main-bundles.mjs, beside the module tree tsc
 emitted) and the pages Vite built. Packaging copies that output into the bundle
 as it is; nothing is bundled again and nothing is archived, so there is one
 layout to reason about and Node's own resolver finds every dependency in every
@@ -52,7 +52,7 @@ Usage:
 
 `--layout-only DIR` writes only `Resources/app` (into DIR), on any platform:
 it is how the packaged layout is checked on Linux
-(scripts/check_packaged_layout.py). Everything else needs macOS.
+(scripts/smoke_packaged_app.py). Everything else needs macOS.
 
 Requires a built `apps/desktop` (`pnpm run build:packages`). The result is
 signed ad hoc, which is the minimum macOS accepts for a modified bundle on
@@ -64,6 +64,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,12 +74,22 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 
-import build_cache  # noqa: E402
+import app_zip  # noqa: E402
+import third_party  # noqa: E402
 from build_whisper import (  # noqa: E402
+	PROGRAMS as WHISPER_PROGRAMS,
 	DEFAULT_OUT_DIR as WHISPER_BUILD_DIR,
 	bundled_files as whisper_bundled_files,
 	ensure as ensure_whisper,
 	install_problems as whisper_install_problems,
+)
+from built_app import (  # noqa: E402
+	OWN_TOOLS,
+	cli_directory,
+	host_tools_directory,
+	tool_directory,
+	tool_program,
+	tool_programs,
 )
 from product_metadata import (  # noqa: E402
 	devhub_commit,
@@ -128,15 +139,13 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "bundle" / "main" / "main.js",
 		DESKTOP_DIR / "out" / "preload" / "shell.js",
 		DESKTOP_DIR / "out" / "vt" / "ghostty-vt.wasm",
-		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
-		DESKTOP_DIR / "out" / "rg" / "rg",
-		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
-		DESKTOP_DIR / "out" / "openssh" / "bin" / "ssh",
-		DESKTOP_DIR / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper",
-		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
+		*(program for tool in OWN_TOOLS for program in tool_programs(DESKTOP_DIR, tool)),
+		cli_directory(DESKTOP_DIR) / "SHA256SUMS",
 		DESKTOP_DIR / "out" / "extension-host" / "host.js",
 		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
-		DESKTOP_DIR / "out" / "host-tools" / "manifest.json",
+		DESKTOP_DIR / "out" / "browser-script" / "worker.js",
+		DESKTOP_DIR / "out" / "frame-parts" / "parts.css",
+		host_tools_directory(DESKTOP_DIR) / "manifest.json",
 		DESKTOP_DIR / "dist" / "shell" / "index.html",
 	):
 		if not required.exists():
@@ -144,7 +153,7 @@ def check_inputs() -> None:
 	# This machine's tmux and the pinned one: a tree fetched for another
 	# platform does not run, and one from before a bump says another version.
 	pinned = json.loads((DESKTOP_DIR / "product.json").read_text())["tmuxVersion"]
-	tmux = DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux"
+	tmux = tool_program(DESKTOP_DIR, "tmux")
 	try:
 		reported = subprocess.run([str(tmux), "-V"], capture_output=True, text=True, timeout=30).stdout.strip()
 	except OSError as error:
@@ -154,9 +163,9 @@ def check_inputs() -> None:
 			f"{tmux} answers {reported!r}, not tmux {pinned}\n"
 			"       fetch this machine's with: pnpm --filter @devhub/desktop build:binaries"
 		)
-	if _newest_mtime(REPO_ROOT / "cli") > _newest_mtime(DESKTOP_DIR / "out" / "cli"):
+	if _newest_mtime(REPO_ROOT / "cli") > _newest_mtime(cli_directory(DESKTOP_DIR)):
 		fail(
-			f"{DESKTOP_DIR / 'out' / 'cli'} is older than {REPO_ROOT / 'cli'}\n"
+			f"{cli_directory(DESKTOP_DIR)} is older than {REPO_ROOT / 'cli'}\n"
 			"       it would ship the previous devhub command — rebuild with: pnpm run build:packages"
 		)
 	for built in (DESKTOP_DIR / "out", DESKTOP_DIR / "dist"):
@@ -288,9 +297,14 @@ NODE_BUILTINS = set(
 # --- copying ---------------------------------------------------------------
 
 
+# Test support is told by its name (`src/model/testSupport.testKit.ts`). It
+# imports the test runner, which must not come along as a dependency.
+TEST_SUPPORT = re.compile(r"\.(?:test|testKit|suite|fixture)\.(?:js|d\.ts)$")
+
+
 def ignore_tests(directory: str, names: list[str]) -> set[str]:
 	"""Everything a running app never reads: tests, and nested installs."""
-	drop = {n for n in names if n.endswith((".test.js", ".test.d.ts", ".suite.js", ".suite.d.ts", ".map"))}
+	drop = {n for n in names if TEST_SUPPORT.search(n) or n.endswith(".map")}
 	# The bundles' source maps are what keeps a packaged app's stacks readable
 	# (apps/desktop/scripts/build-main-bundles.mjs).
 	if Path(directory).parent.name == "bundle" and Path(directory).parent.parent.name == "out":
@@ -398,19 +412,10 @@ def claude_sdk_executable(sdk_dir: Path, platform: str) -> tuple[str, Path]:
 
 
 def write_licenses(app: Path, electron_dir: Path) -> None:
-	licenses = app / "Contents" / "Resources" / "licenses"
-	licenses.mkdir(parents=True, exist_ok=True)
-	for source, name in (
-		(REPO_ROOT / "LICENSE", "DevHub-MIT.txt"),
-		(REPO_ROOT / "distribution" / "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"),
-		(electron_dir / "LICENSE", "Electron-MIT.txt"),
-		(electron_dir / "LICENSES.chromium.html", "Chromium-LICENSES.html"),
-	):
-		if not source.exists():
-			fail(f"missing licence text {source}")
-		shutil.copyfile(source, licenses / name)
-	for text in sorted((REPO_ROOT / "distribution" / "licenses").glob("*.txt")):
-		shutil.copyfile(text, licenses / text.name)
+	"""`Resources/licenses`: every licence text THIRD-PARTY-NOTICES.txt names
+	there (scripts/third_party.py), the npm packages' read from what
+	`Resources/app` carries, so it comes after `assemble_app_directory`."""
+	third_party.write_licenses(app / "Contents" / "Resources", electron_dir)
 
 
 def bundle_whisper(app: Path, whisper_dir: Path) -> None:
@@ -435,48 +440,23 @@ def bundle_whisper(app: Path, whisper_dir: Path) -> None:
 	# A Mach-O under Resources is sealed as a resource by the bundle's
 	# signature, not signed as code, and Apple Silicon kills an arm64 program
 	# with no signature of its own the moment it is spawned.
-	for program in ("devhub-whisper", "devhub-whisper-server"):
+	for _, program in WHISPER_PROGRAMS:
 		run(["codesign", "--force", "--sign", "-", str(target / program)])
 	print(f"    {directory_size(target) / 1e6:.0f} MB")
 
 
-def sign_bash(app: Path) -> None:
-	"""Sign the bash in `out/bash` the way the speech recogniser is signed: a
-	Mach-O under Resources, sealed by the bundle's signature and not signed
-	as code, so it gets its own."""
-	program = app / "Contents" / "Resources" / "app" / "out" / "bash" / "bin" / "bash"
-	run(["codesign", "--force", "--sign", "-", str(program)])
-	print(f"    signed, {program.stat().st_size / 1e6:.1f} MB")
-
-
-def sign_rg(app: Path) -> None:
-	"""Sign the ripgrep in `out/rg` as bash is signed."""
-	program = app / "Contents" / "Resources" / "app" / "out" / "rg" / "rg"
-	run(["codesign", "--force", "--sign", "-", str(program)])
-	print(f"    signed, {program.stat().st_size / 1e6:.1f} MB")
-
-
-def sign_tmux(app: Path) -> None:
-	"""Sign the tmux in `out/tmux` the way bash is signed: a Mach-O under
-	Resources, sealed by the bundle's signature and not signed as code."""
-	program = app / "Contents" / "Resources" / "app" / "out" / "tmux" / "bin" / "tmux"
-	run(["codesign", "--force", "--sign", "-", str(program)])
-	print(f"    {directory_size(program.parent.parent) / 1e6:.1f} MB")
-
-
-def sign_openssh(app: Path) -> None:
-	"""Give the ssh in `out/openssh` and its PKCS#11 helper an ad-hoc code
-	signature of their own, as tmux is given one.
+def sign_tool(app: Path, tool: str) -> None:
+	"""Give a tool's programs an ad-hoc code signature of their own.
 
 	A Mach-O under Resources is only sealed as a resource by the bundle's
 	signature, and Apple Silicon kills an arm64 program with no code signature
 	of its own when it is spawned. Signed here, each runs; a file changed
-	after signing is killed at its first `-V`, which DevHub reports as its ssh
-	not starting (`main/runtime/sshClient.ts`)."""
-	directory = app / "Contents" / "Resources" / "app" / "out" / "openssh"
-	for program in (directory / "bin" / "ssh", directory / "libexec" / "ssh-pkcs11-helper"):
+	after signing is killed at its first run, which DevHub reports as the tool
+	not starting (for its ssh, `main/runtime/sshClient.ts`)."""
+	app_dir = app / "Contents" / "Resources" / "app"
+	for program in tool_programs(app_dir, tool):
 		run(["codesign", "--force", "--sign", "-", str(program)])
-	print(f"    {directory_size(directory) / 1e6:.1f} MB")
+	print(f"    {directory_size(tool_directory(app_dir, tool)) / 1e6:.1f} MB")
 
 
 def node_platform() -> str:
@@ -564,9 +544,8 @@ def main() -> int:
 
 	step("bundle identity")
 	rebrand(app, nightly_plist(version, f"{date.today():%Y%m%d}", devhub_commit()))
-	write_licenses(app, base.parent)
-
 	assemble_app_directory(app / "Contents" / "Resources" / "app", node_platform())
+	write_licenses(app, base.parent)
 
 	step("speech recogniser")
 	if args.without_whisper:
@@ -574,14 +553,9 @@ def main() -> int:
 	else:
 		bundle_whisper(app, Path(args.whisper_dir).resolve())
 
-	step("bash")
-	sign_bash(app)
-	step("ripgrep")
-	sign_rg(app)
-	step("tmux")
-	sign_tmux(app)
-	step("OpenSSH")
-	sign_openssh(app)
+	for tool in OWN_TOOLS:
+		step(tool)
+		sign_tool(app, tool)
 
 	step("ad-hoc signature")
 	# Ad hoc is not notarisation: the first launch of a downloaded zip still
@@ -601,7 +575,7 @@ def main() -> int:
 		archive.unlink(missing_ok=True)
 		step(f"zip -> {archive}")
 		try:
-			argv, cwd = build_cache.zip_command(app, archive, args.zip_level)
+			argv, cwd = app_zip.zip_command(app, archive, args.zip_level)
 		except ValueError as error:
 			fail(str(error))
 		run(argv, cwd=cwd)

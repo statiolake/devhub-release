@@ -40,7 +40,10 @@ describe("tokenizeSkills", () => {
   });
 
   it("leaves a built-in command plain mid-sentence", () => {
-    const words = skillWords([command("/", "clear"), command("/", "review")]);
+    const words = skillWords([
+      { ...command("/", "clear"), firstOnly: true },
+      command("/", "review"),
+    ]);
     const marked = (text: string) =>
       tokenizeSkills(text, words)
         .filter((segment) => segment.skill)
@@ -90,7 +93,7 @@ describe("tokenizeSkills", () => {
   });
 
   it("is one plain run with no known names", () => {
-    expect(tokenizeSkills("/review", new Set())).toEqual([
+    expect(tokenizeSkills("/review", new Map())).toEqual([
       { text: "/review", skill: false },
     ]);
   });

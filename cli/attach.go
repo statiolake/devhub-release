@@ -6,9 +6,9 @@ import (
 	"os"
 )
 
-// What one `--tell` may carry: a file, and all of them. The app checks the
-// same (`main/orchestrator/attachments.ts`); these keep a request it would
-// refuse from being read and sent at all.
+// What one `--tell` may carry: a file, and all of them. The app's limits
+// (testdata/known.json), kept here too so that a request it would refuse is
+// not read and sent at all.
 const (
 	MaxAttachment      = 10 << 20
 	MaxAttachmentTotal = 25 << 20

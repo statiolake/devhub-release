@@ -93,6 +93,11 @@ const enum CellData {
 	HasHyperlink = 7,
 }
 
+/** `GhosttyCellContentTag`: what a raw cell holds; past these, a colour and no text. */
+const enum Content {
+	Grapheme = 1,
+}
+
 const enum BuildInfo {
 	VersionString = 5,
 }
@@ -120,11 +125,24 @@ interface FieldLayout {
 interface StructLayout {
 	readonly size: number;
 	readonly fields: Readonly<Record<string, FieldLayout | undefined>>;
+	/** Of a packed word, instead of `fields`. */
+	readonly bits?: Readonly<
+		Record<string, { readonly lsb: number } | undefined>
+	>;
 }
 
 type Fn = (...args: (number | bigint)[]) => number;
 type Exports = Readonly<Record<string, Fn>> & {
 	readonly memory: WebAssembly.Memory;
+};
+
+/** `GhosttyGridRef.x`: the cell of its row it is. */
+const GRID_REF_X = 4;
+/** Where a raw cell (`GhosttyCell`, 64 bits) has what `screenRow` reads. */
+const CELL_BITS: Readonly<Record<string, number>> = {
+	content_tag: 0,
+	content: 2,
+	wide: 42,
 };
 
 /** The struct fields read, where this binding reads them. */
@@ -135,6 +153,7 @@ const LAYOUTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
 	GhosttyPoint: { tag: 0, value: 8 },
 	GhosttyPointCoordinate: { x: 0, y: 4 },
 	GhosttyTerminalScrollViewport: { tag: 0, value: 8 },
+	GhosttyGridRef: { x: GRID_REF_X },
 };
 /** `GhosttyTerminalScrollViewport`: 24 bytes, its tag first. */
 const SCROLL_SIZE = 24;
@@ -155,6 +174,8 @@ const S = {
 	modeConfig: 44,
 	y: 48,
 	codepoints: 64,
+	/** A sequence of the binding's own (`#say`), up to `style`. */
+	sequence: 96,
 	style: 192,
 	/** A `GhosttyPoint` (24 bytes, 8-aligned), a `GhosttyGridRef` (8), a size. */
 	point: 208,
@@ -328,6 +349,9 @@ function checkLayouts(ex: Exports): void {
 			}
 		}
 	}
+	for (const [field, lsb] of Object.entries(CELL_BITS))
+		if (json.types?.["GhosttyCell"]?.bits?.[field]?.lsb !== lsb)
+			throw new VtLoadError(`GhosttyCell.${field} moved`);
 }
 
 /** `ghostty_mode`: a DEC private mode, or an ANSI one with the top bit. */
@@ -336,10 +360,14 @@ function modeKey(mode: number, ansi: boolean): number {
 }
 
 const GRAPHEME_CLUSTERING = 2027;
+/** DECOM: the cursor is placed relative to the scroll region. */
+const ORIGIN = 6;
 
 /**
- * One pane's engine. Mode 2027 (grapheme clustering) is on and kept on, since
- * that is how tmux lays text out whatever the program asks (`write`).
+ * One pane's engine, kept to what tmux makes of the same bytes (`write`):
+ * mode 2027 (grapheme clustering) is on and kept on, since that is how tmux
+ * lays text out whatever the program asks, and a screen that is cleared whole
+ * goes into the history first, as it goes into tmux's.
  */
 export class VtPane {
 	readonly #lib: LibGhosttyVt;
@@ -349,6 +377,8 @@ export class VtPane {
 	readonly #rowCells: number;
 	#input = 0;
 	#inputCap = 0;
+	/** The start of a sequence the last chunk ended in (`marks`). */
+	#held: Uint8Array = NOTHING;
 	#cols: number;
 	#rows: number;
 	#disposed = false;
@@ -392,7 +422,7 @@ export class VtPane {
 		this.#setUsize(TerminalOption.ScrollbackMaxLines, scrollback);
 		this.#setUsize(
 			TerminalOption.ScrollbackMaxBytes,
-			Math.max(1, scrollback) * Math.max(cols, 80) * 128,
+			Math.min(Math.max(1, scrollback) * Math.max(cols, 80) * 128, 2 ** 32 - 1),
 		);
 		this.#setMode(GRAPHEME_CLUSTERING, false, true);
 	}
@@ -405,31 +435,78 @@ export class VtPane {
 		return this.#rows;
 	}
 
-	/** Feed the pane's output, as tmux sent it. */
-	write(bytes: Uint8Array): void {
-		if (this.#disposed || bytes.length === 0) return;
-		const ex = this.#lib.ex;
+	/**
+	 * Feed the pane's output, as tmux sent it, in pieces cut where tmux does
+	 * something the engine would not (`marks`).
+	 */
+	write(chunk: Uint8Array): void {
+		if (this.#disposed || chunk.length === 0) return;
+		const bytes = joined(this.#held, chunk);
+		this.#held = NOTHING;
+		const { ex } = this.#lib;
 		if (bytes.length > this.#inputCap) {
 			if (this.#input !== 0) ex.ghostty_wasm_free(this.#input, this.#inputCap);
 			this.#inputCap = Math.max(bytes.length, 16384);
 			this.#input = ex.ghostty_wasm_alloc(this.#inputCap);
 		}
 		this.#lib.views().u8.set(bytes, this.#input);
-		// What follows a reset is laid out with clustering on again, so the chunk
-		// is written in pieces, each ending at a reset.
 		let from = 0;
-		for (const end of resetEnds(bytes)) {
-			ex.ghostty_terminal_vt_write(this.#term, this.#input + from, end - from);
-			this.#setMode(GRAPHEME_CLUSTERING, false, true);
+		const upTo = (end: number) => {
+			if (end > from)
+				ex.ghostty_terminal_vt_write(
+					this.#term,
+					this.#input + from,
+					end - from,
+				);
 			from = end;
+		};
+		for (const { kind, at, end } of marks(bytes)) {
+			if (kind === "cut") {
+				upTo(at);
+				this.#held = bytes.slice(at);
+				return;
+			}
+			if (kind === "reset") {
+				// What follows is laid out with clustering on again.
+				upTo(end);
+				this.#setMode(GRAPHEME_CLUSTERING, false, true);
+				continue;
+			}
+			upTo(at);
+			const { x, y } = this.cursor;
+			// Below the cursor is the whole screen only from the top left.
+			if (kind === "clear-below" && (x > 0 || y > 0)) continue;
+			this.#scrollIntoHistory();
 		}
-		if (from < bytes.length) {
-			ex.ghostty_terminal_vt_write(
-				this.#term,
-				this.#input + from,
-				bytes.length - from,
-			);
-		}
+		upTo(bytes.length);
+	}
+
+	/**
+	 * What is on the screen goes into the history, the cursor staying where it
+	 * is on the screen: what tmux does before a program clears the screen
+	 * whole (`scroll-on-clear`, on by default), and what the engine does only
+	 * at a prompt its shell marked (OSC 133). Without it the lines a clear
+	 * took were in tmux's history and not in the view's, until the next
+	 * snapshot. The alternate screen has no history, in either.
+	 */
+	#scrollIntoHistory(): void {
+		if (this.alternateScreen) return;
+		const { x, y } = this.cursor;
+		// `CSI 22 J`, kitty's and Ghostty's, takes the cursor home with it.
+		this.#say("\x1b[22J");
+		// Placed on the screen, not in the program's scroll region.
+		const origin = this.mode(ORIGIN);
+		this.#setMode(ORIGIN, false, false);
+		this.#say(`\x1b[${String(y + 1)};${String(x + 1)}H`);
+		this.#setMode(ORIGIN, false, origin);
+	}
+
+	/** Write a sequence of the binding's own to the engine. */
+	#say(sequence: string): void {
+		const { ex, s } = this.#lib;
+		const bytes = ascii(sequence);
+		this.#lib.views().u8.set(bytes, s + S.sequence);
+		ex.ghostty_terminal_vt_write(this.#term, s + S.sequence, bytes.length);
 	}
 
 	resize(cols: number, rows: number): void {
@@ -442,6 +519,7 @@ export class VtPane {
 	/** Forget everything, as a pane being resynchronised from `capture-pane`. */
 	reset(): void {
 		if (this.#disposed) return;
+		this.#held = NOTHING;
 		this.#lib.ex.ghostty_terminal_reset(this.#term);
 		this.#setMode(GRAPHEME_CLUSTERING, false, true);
 	}
@@ -619,6 +697,44 @@ export class VtPane {
 	}
 
 	/**
+	 * Up to `count` rows under what `read` shows, as `read` gives rows (their
+	 * text, styles and links), numbered on from the screen's last row
+	 * (`rows`, `rows + 1`, …): as many as there are under it. The viewport
+	 * is moved down to them and back, so it ends where it was; what `read`
+	 * gives next is read whole (`read(true)`), the render state having seen
+	 * the viewport move.
+	 */
+	rowsBelow(count: number): VtRow[] {
+		if (this.#disposed) return [];
+		const n = Math.min(Math.trunc(count), this.viewport.back);
+		if (n <= 0) return [];
+		const lib = this.#lib;
+		const { ex, s } = lib;
+		this.scroll(n);
+		const rows: VtRow[] = [];
+		try {
+			ex.ghostty_render_state_update(this.#render, this.#term);
+			lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
+			ex.ghostty_render_state_get(
+				this.#render,
+				RenderData.RowIterator,
+				s + S.out,
+			);
+			let y = 0;
+			while (
+				y < this.#rows &&
+				ex.ghostty_render_state_row_iterator_next(this.#rowIter) !== 0
+			) {
+				if (y >= this.#rows - n) rows.push({ ...this.#readRow(y), y: y + n });
+				y++;
+			}
+		} finally {
+			this.scroll(-n);
+		}
+		return rows;
+	}
+
+	/**
 	 * Row `y`'s cells as `read` gives them (`""` the right half of a wide
 	 * character), without marking anything read: what a copy-mode mouse
 	 * gesture steps the copy cursor over (`copyCursor.ts`).
@@ -657,45 +773,44 @@ export class VtPane {
 		const { ex, s } = lib;
 		const cols = this.#cols;
 		const cells = new Array<string>(cols).fill(" ");
+		const { dv, u8 } = lib.views();
+		u8.fill(0, s + S.point, s + S.point + 24);
+		dv.setUint32(s + S.point, PointScreen, true);
+		dv.setUint32(s + S.point + 12, y, true);
+		if (
+			ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) !==
+			SUCCESS
+		)
+			return undefined;
 		let wrapped = false;
+		if (ex.ghostty_grid_ref_row(s + S.ref, s + S.raw) === SUCCESS) {
+			const row = lib.views().dv.getBigUint64(s + S.raw, true);
+			lib.views().u8[s + S.flag] = 0;
+			ex.ghostty_row_get(row, RawRowData.Wrap, s + S.flag);
+			wrapped = lib.views().u8[s + S.flag] !== 0;
+		}
+		// The row is looked up once, and its cells are its reference's `x`, each
+		// one word read here (`CELL_BITS`): a find reads a whole history so.
 		for (let x = 0; x < cols; x++) {
-			const { dv, u8 } = lib.views();
-			u8.fill(0, s + S.point, s + S.point + 24);
-			dv.setUint32(s + S.point, PointScreen, true);
-			dv.setUint16(s + S.point + 8, x, true);
-			dv.setUint32(s + S.point + 12, y, true);
-			if (
-				ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) !==
-				SUCCESS
-			)
-				return x === 0 ? undefined : { cells, wrapped };
-			if (
-				x === 0 &&
-				ex.ghostty_grid_ref_row(s + S.ref, s + S.raw) === SUCCESS
-			) {
-				const row = lib.views().dv.getBigUint64(s + S.raw, true);
-				lib.views().u8[s + S.flag] = 0;
-				ex.ghostty_row_get(row, RawRowData.Wrap, s + S.flag);
-				wrapped = lib.views().u8[s + S.flag] !== 0;
-			}
+			lib.views().dv.setUint16(s + S.ref + GRID_REF_X, x, true);
 			if (ex.ghostty_grid_ref_cell(s + S.ref, s + S.raw) !== SUCCESS) continue;
-			const raw = lib.views().dv.getBigUint64(s + S.raw, true);
-			ex.ghostty_cell_get(raw, CellData.Wide, s + S.u32b);
-			const wide = lib.views().dv.getUint32(s + S.u32b, true);
+			const low = lib.views().dv.getUint32(s + S.raw, true);
+			const wide = (lib.views().dv.getUint32(s + S.raw + 4, true) >>> 10) & 3;
 			if (wide === Wide.SpacerTail) cells[x] = "";
-			else if (wide !== Wide.SpacerHead) cells[x] = this.#refText(raw);
+			else if (wide !== Wide.SpacerHead) {
+				const content = low & 3;
+				const base = content <= Content.Grapheme ? (low >>> 2) & 0x1fffff : 0;
+				if (content === Content.Grapheme) cells[x] = this.#refCluster(base);
+				else if (base !== 0) cells[x] = String.fromCodePoint(base);
+			}
 		}
 		return { cells, wrapped };
 	}
 
-	/** The text of the cell at the grid reference in `S.ref`, as `#readText` reads a cell. */
-	#refText(raw: bigint): string {
-		const lib = this.#lib;
-		const { ex, s } = lib;
-		lib.views().dv.setUint32(s + S.u32, 0, true);
-		ex.ghostty_cell_get(raw, CellData.Codepoint, s + S.u32);
-		const base = lib.views().dv.getUint32(s + S.u32, true);
-		lib.views().dv.setUint32(s + S.written, 0, true);
+	/** The grapheme cluster on `base` at the grid reference in `S.ref`, as `#readText` reads a cell. */
+	#refCluster(base: number): string {
+		const { ex, s } = this.#lib;
+		this.#lib.views().dv.setUint32(s + S.written, 0, true);
 		const ok =
 			ex.ghostty_grid_ref_graphemes(
 				s + S.ref,
@@ -703,16 +818,15 @@ export class VtPane {
 				GRAPHEME_CAP,
 				s + S.written,
 			) === SUCCESS;
+		const { dv } = this.#lib.views();
 		const length = ok
-			? Math.min(lib.views().dv.getUint32(s + S.written, true), GRAPHEME_CAP)
+			? Math.min(dv.getUint32(s + S.written, true), GRAPHEME_CAP)
 			: 0;
 		const points: number[] = [];
 		for (let i = 0; i < length; i++)
-			points.push(lib.views().dv.getUint32(s + S.graphemes + i * 4, true));
+			points.push(dv.getUint32(s + S.graphemes + i * 4, true));
 		// The cluster with its base first; a base alone when it has none.
-		if (points.length > 0 && points[0] !== base && base !== 0)
-			points.unshift(base);
-		if (points.length === 0 && base !== 0) points.push(base);
+		if (points[0] !== base && base !== 0) points.unshift(base);
 		return points.length === 0 ? " " : String.fromCodePoint(...points);
 	}
 
@@ -976,26 +1090,74 @@ export class VtPane {
 	}
 }
 
-/**
- * Where each RIS (`ESC c`) or `DECRST 2027` (`ESC [ ? 2 0 2 7 l`) ends: what
- * turns grapheme clustering off. A sequence split across two chunks is missed
- * (a pane's output arrives in lines, and both are rare).
- */
-function resetEnds(bytes: Uint8Array): number[] {
-	const decrst = [0x5b, 0x3f, 0x32, 0x30, 0x32, 0x37, 0x6c];
-	const ends: number[] = [];
+const NOTHING = new Uint8Array(0);
+const ascii = (text: string) => new TextEncoder().encode(text);
+
+/** A place where tmux and the engine take a pane's output differently (`VtPane.write`). */
+interface Mark {
+	/**
+	 * - `reset`: RIS (`ESC c`) or `DECRST 2027`, which turn grapheme
+	 *   clustering off.
+	 * - `clear`: ED 2, the whole screen erased.
+	 * - `clear-below`: ED 0, which erases the whole screen with the cursor at
+	 *   the top left: terminfo's `clear` for `tmux-256color` and `screen`, so
+	 *   what Ctrl+L sends.
+	 * - `cut`: the bytes end inside what may be one; the rest is to come.
+	 */
+	readonly kind: "reset" | "clear" | "clear-below" | "cut";
+	readonly at: number;
+	readonly end: number;
+}
+
+const ESC = 0x1b;
+const CSI = 0x5b; // [
+const RIS = 0x63; // c
+const ED = 0x4a; // J
+const PRIVATE = 0x3f; // ?
+/** `DECRST 2027`, after its `ESC [`. */
+const CLUSTERING_OFF = ascii("?2027l");
+
+/** Each `Mark` in `bytes`, in order. */
+function marks(bytes: Uint8Array): Mark[] {
+	const found: Mark[] = [];
 	// `indexOf` finds each ESC natively: a byte-by-byte loop here was a
-	// fifth of a large `cat`'s time in the pty host, profiled.
-	for (
-		let i = bytes.indexOf(0x1b);
-		i >= 0 && i < bytes.length - 1;
-		i = bytes.indexOf(0x1b, i + 1)
-	) {
-		if (bytes[i + 1] === 0x63) ends.push(i + 2);
-		else if (decrst.every((byte, k) => bytes[i + 1 + k] === byte))
-			ends.push(i + 1 + decrst.length);
+	// fifth of a large `cat`'s time in the pty host, profiled. Nearly every
+	// ESC starts a colour, which is let go at its third or fourth byte.
+	for (let at = bytes.indexOf(ESC); at >= 0; at = bytes.indexOf(ESC, at + 1)) {
+		let kind: Mark["kind"] | undefined;
+		let i = at + 1;
+		if (bytes[i] === RIS) kind = "reset";
+		else if (bytes[i] === CSI) {
+			const first = bytes[++i];
+			if (first === ED) kind = "clear-below";
+			else if (first === 0x30 && bytes[++i] === ED)
+				kind = "clear-below"; // 0J
+			else if (first === 0x32 && bytes[++i] === ED)
+				kind = "clear"; // 2J
+			else if (first === PRIVATE) {
+				let same = 1;
+				while (
+					same < CLUSTERING_OFF.length &&
+					bytes[++i] === CLUSTERING_OFF[same]
+				)
+					same++;
+				if (same === CLUSTERING_OFF.length) kind = "reset";
+			}
+		}
+		// `i` is at the byte that decided it, or past the last one there is.
+		if (kind !== undefined) found.push({ kind, at, end: i + 1 });
+		else if (i >= bytes.length)
+			found.push({ kind: "cut", at, end: bytes.length });
 	}
-	return ends;
+	return found;
+}
+
+function joined(head: Uint8Array, tail: Uint8Array): Uint8Array {
+	if (head.length === 0) return tail;
+	const both = new Uint8Array(head.length + tail.length);
+	both.set(head);
+	both.set(tail, head.length);
+	return both;
 }
 
 function rgbAt(u8: Uint8Array, at: number): number {

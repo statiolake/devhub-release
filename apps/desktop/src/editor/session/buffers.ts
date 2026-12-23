@@ -1,23 +1,28 @@
 /**
- * Buffers (`docs/editor.md` "Buffers, windows, tab pages"; devhubVim's
- * "Buffers"): numbering, the alternate buffer, opening a file in a window,
+ * Buffers (`docs/editor.md` "Buffers, windows, tab pages"): numbering, the alternate buffer, opening a file in a window,
  * `:ls`, `:b {N|name}`, `:bn` `:bp` `:bf` `:bl`, `CTRL-^`, `:bd` `:bw`, as
  * Vim computes them.
  */
 
+import { baseName, normalisePath } from "../../model/pathNames";
+import { isWithin } from "../../model/pathWithin";
+import { oneCaret } from "../core/types";
+import { vimError } from "../../model/vimErrors";
 import { vcolOf } from "../core/text";
+import { machineFile, sameFile, type FileRef } from "../../model/workspaceFile";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
   currentWindowIfAny,
   addEntry,
   bufferName,
-  normalisePath,
   bufferOf,
   currentWindow,
   currentWindowId,
   ensureLoaded,
   failed,
+  failedUnsaved,
   isShown,
+  machinePath,
   ok,
   andThen,
   beep,
@@ -27,49 +32,182 @@ import {
   withWindow,
   type BufferEntry,
   type BufferNumber,
-  type Effect,
+  type SessionEffect,
   type ListContent,
   type Session,
-  type Step,
+  type SessionStep,
   type WindowId,
+  isModified,
+  withCursorsIn,
 } from "./model";
 
+/** `file`, its path normalised: a machine one's may be relative to the root. */
+export function fileIn(session: Session, file: FileRef): FileRef {
+  const root = file.on === "machine" ? session.root : "/";
+  return { on: file.on, path: normalisePath(root, file.path) };
+}
+
 /**
- * The buffer of `path`, if the session has one: the machine's file, or
- * with `on` a container file's. A machine path and the same path in
- * the container are two buffers.
+ * The buffer of `file` (`fileIn`), if the session has one. A machine path
+ * and the same path in the container are two files, and two buffers. A path
+ * that is known to reach the same file (`real`, `links`) means its buffer.
  */
-export function bufferForPath(
+export function bufferOfFile(
   session: Session,
-  path: string,
-  on?: "toolchain",
+  file: FileRef,
 ): BufferNumber | undefined {
-  const full = normalisePath(on === undefined ? session.root : "/", path);
+  const full = fileIn(session, file);
   for (const entry of session.buffers.values()) {
-    if (entry.kind === "file" && entry.path === full && entry.on === on)
+    if (entry.file !== undefined && sameFile(entry.file, full))
       return entry.number;
+  }
+  for (const { file: own, real, links, number } of session.buffers.values()) {
+    if (own?.on !== full.on) continue;
+    if (real === full.path || links?.includes(full.path) === true)
+      return number;
   }
   return undefined;
 }
 
 /**
- * The buffer of `path` (with `on`, a container file's): the one the session
- * has (the same file is always the same buffer), or a new one, listed and
- * not loaded. A container path is absolute; a machine one may be relative
- * to the root.
+ * The buffer of `file` (`fileIn`): the one the session has (the same file
+ * is always the same buffer), or a new one, listed and not loaded.
  */
 export function addBuffer(
   session: Session,
-  path: string,
-  on?: "toolchain",
+  file: FileRef,
 ): { readonly session: Session; readonly buffer: BufferNumber } {
-  const found = bufferForPath(session, path, on);
+  const found = bufferOfFile(session, file);
   if (found !== undefined) return { session, buffer: found };
-  return addEntry(session, {
-    kind: "file",
-    path: normalisePath(on === undefined ? session.root : "/", path),
-    ...(on === undefined ? {} : { on }),
-  });
+  return addEntry(session, { kind: "file", file: fileIn(session, file) });
+}
+
+/**
+ * Whether a buffer other than `buffer` has machine file `path`: one whose
+ * text is loaded, or, where `buffer` is to `become` that file, any (a file
+ * has one buffer).
+ */
+export function hadByAnother(
+  session: Session,
+  buffer: BufferNumber,
+  path: string,
+  become: boolean,
+): boolean {
+  const other = bufferOfFile(session, machineFile(path));
+  if (other === undefined || other === buffer) return false;
+  return become || bufferOf(session, other).loaded;
+}
+
+/**
+ * Why nothing may be moved to `path`, if so: a buffer of a file at or under
+ * it has unsaved text, and what lands there would be a second buffer of its
+ * file. Asked before the disk is touched.
+ */
+export function unsavedAt(session: Session, path: string): string | undefined {
+  for (const entry of session.buffers.values()) {
+    const at = machinePath(entry);
+    if (at !== undefined && isModified(entry) && isWithin(at, path))
+      return `${baseName(at)} には、保存していない変更を持つバッファがあります。先にそのバッファを保存するか閉じてください`;
+  }
+  return undefined;
+}
+
+/**
+ * The buffers follow a move on the disk of `from` to `to`: every machine
+ * file's buffer at or under `from` is at or under `to`. A buffer that was
+ * there already, with nothing unsaved, is forgotten, and its windows show
+ * the one that moved: a file has one buffer. One with unsaved text (typed
+ * since `unsavedAt` was asked) stays that file's, and what moved stays at
+ * its old path, a file that is gone.
+ */
+export function movedBuffers(
+  session: Session,
+  from: string,
+  to: string,
+): SessionStep {
+  let step = ok(session);
+  for (const entry of session.buffers.values()) {
+    const { number, real } = entry;
+    if (
+      real !== undefined &&
+      entry.file?.on === "machine" &&
+      isWithin(real, from)
+    )
+      step = andThen(step, (s) =>
+        ok(withBuffer(s, { ...bufferOf(s, number), real: undefined })),
+      );
+    const path = machinePath(entry);
+    if (path === undefined || !isWithin(path, from)) continue;
+    const file = machineFile(to + path.slice(from.length));
+    // Where a link leads from its new place is told when it is read.
+    const follow = (s: Session) =>
+      ok(
+        withBuffer(s, {
+          ...bufferOf(s, number),
+          file,
+          real: undefined,
+          links: undefined,
+        }),
+      );
+    step = andThen(step, (s) => {
+      const there = bufferOfFile(s, file);
+      if (there === undefined || there === number) return follow(s);
+      if (isModified(bufferOf(s, there))) return ok(s);
+      return andThen(showInstead(s, there, number), follow);
+    });
+  }
+  return step;
+}
+
+/**
+ * Buffer `buffer`, just read, is the file at `real`: where another buffer has
+ * that file already, the other is the file's one buffer, as in Neovim. The
+ * windows that show `buffer` show the other, which its path means from now
+ * on, and it is forgotten. The other, or nothing when `buffer` is the only one.
+ */
+export function joinBuffer(
+  session: Session,
+  buffer: BufferNumber,
+  real: string | undefined,
+): { readonly step: SessionStep; readonly into: BufferNumber } | undefined {
+  const entry = bufferOf(session, buffer);
+  const { file } = entry;
+  if (file === undefined) return undefined;
+  const others = new Map(session.buffers);
+  others.delete(buffer);
+  const into = bufferOfFile(
+    { ...session, buffers: others },
+    { on: file.on, path: real ?? file.path },
+  );
+  if (into === undefined) return undefined;
+  const other = bufferOf(session, into);
+  const effects: SessionEffect[] = [];
+  const loaded = ensureLoaded(session, into, effects);
+  const step = andThen(
+    andThen(ok(loaded, effects), (s) => showInstead(s, buffer, into)),
+    (s) =>
+      ok(
+        withBuffer(s, {
+          ...bufferOf(s, into),
+          links: [...(other.links ?? []), file.path],
+        }),
+      ),
+  );
+  return { step, into };
+}
+
+/** The windows that show `gone` show `instead`, and `gone` is forgotten. */
+function showInstead(
+  session: Session,
+  gone: BufferNumber,
+  instead: BufferNumber,
+): SessionStep {
+  let step = ok(session);
+  for (const window of windowsShowing(session, gone))
+    step = andThen(step, (s) => editBuffer(s, { window, buffer: instead }));
+  return andThen(step, (s) =>
+    deleteBuffers(s, { buffers: [gone], wipe: true }),
+  );
 }
 
 /** A new empty untitled buffer (`:enew`, `:new`, `:tabnew`). */
@@ -118,32 +256,23 @@ export function noteCursors(
   cursors: CursorPlaces,
 ): Session {
   const win = windowOf(session, window);
-  const cursorsByBuffer = new Map(win.cursorsByBuffer);
-  cursorsByBuffer.set(win.buffer, cursors);
-  const entry = bufferOf(session, win.buffer);
-  return withBuffer(withWindow(session, { ...win, cursorsByBuffer }), {
-    ...entry,
+  const seen = withCursorsIn(win, win.buffer, cursors);
+  return withBuffer(withWindow(session, seen), {
+    ...bufferOf(session, win.buffer),
     lastCursor: cursors.cursors[cursors.primary].head,
   });
 }
 
-/** The buffer's text is modified (its model's alternative version id is not the saved one), or not. */
-export function setModified(
-  session: Session,
-  buffer: BufferNumber,
-  modified: boolean,
-): Session {
-  const entry = bufferOf(session, buffer);
-  return entry.modified === modified
-    ? session
-    : withBuffer(session, { ...entry, modified });
-}
-
-/** Any other field of a buffer the page knows about (`conflict`, `readOnly`). */
+/** What the page knows of a buffer: its text, once made, and what became of its file (`conflict`, `readOnly`). */
 export function updateBuffer(
   session: Session,
   buffer: BufferNumber,
-  patch: Partial<Pick<BufferEntry, "conflict" | "readOnly" | "writing">>,
+  patch: Partial<
+    Pick<
+      BufferEntry,
+      "text" | "conflict" | "readOnly" | "writing" | "real" | "links"
+    >
+  >,
 ): Session {
   return withBuffer(session, { ...bufferOf(session, buffer), ...patch });
 }
@@ -157,10 +286,10 @@ export function updateBuffer(
 export function editBuffer(
   session: Session,
   args: { readonly buffer: BufferNumber; readonly window?: WindowId },
-): Step {
+): SessionStep {
   const window = args.window ?? currentWindowId(session);
   const win = windowOf(session, window);
-  const effects: Effect[] = [];
+  const effects: SessionEffect[] = [];
   const entry = bufferOf(session, args.buffer);
   let s = entry.listed
     ? session
@@ -176,7 +305,8 @@ export function editBuffer(
  * A jump into another buffer (`CTRL-O` to an entry there, `` `A ``): the
  * window notes its `cursors` in the buffer it shows, so it comes back to
  * them, and shows `buffer` (`editBuffer`) with one cursor at `pos`.
- * A beep when the session has no such buffer (any more).
+ * A beep when the session has no such buffer (any more). `opened`: a place
+ * opened (a definition), not one of the person's own jumps back.
  */
 export function jumpToBuffer(
   session: Session,
@@ -185,35 +315,52 @@ export function jumpToBuffer(
     readonly cursors: CursorPlaces;
     readonly buffer: BufferNumber;
     readonly pos: Pos;
+    readonly opened?: true;
   },
-): Step {
+): SessionStep {
   if (!session.buffers.has(args.buffer)) {
     return beep(session);
   }
   const noted = noteCursors(session, args.window, args.cursors);
-  const win = windowOf(noted, args.window);
-  const cursorsByBuffer = new Map(win.cursorsByBuffer);
-  cursorsByBuffer.set(args.buffer, {
-    cursors: [{ head: args.pos, anchor: args.pos }],
-    primary: 0,
+  const { buffer, window, pos } = args;
+  const back = withCursorsIn(windowOf(noted, window), buffer, oneCaret(pos));
+  const shown = editBuffer(withWindow(noted, back), {
+    buffer,
+    window,
   });
-  return editBuffer(withWindow(noted, { ...win, cursorsByBuffer }), {
-    buffer: args.buffer,
-    window: args.window,
-  });
+  return args.opened === true
+    ? andThen(shown, (s) =>
+        ok(s, [{ type: "placeCursor", buffer, window, at: pos }]),
+      )
+    : shown;
 }
 
-/** `CTRL-^` / `:b#`: the window's alternate buffer (E23 without one). */
-export function editAlternate(
+/**
+ * Write `buffer` to its own file, as `:w` in a window on it does: an
+ * untitled one is E141, a read-only one E45 unless `force`.
+ */
+export function writeOwnFile(
   session: Session,
-  args: { readonly window?: WindowId } = {},
-): Step {
-  const window = args.window ?? currentWindowId(session);
-  const alternate = windowOf(session, window).alternate;
-  if (alternate === undefined || !session.buffers.has(alternate)) {
-    return failed(session, "E23: 直前のファイルがありません");
-  }
-  return editBuffer(session, { window, buffer: alternate });
+  buffer: BufferNumber,
+  force: boolean,
+): SessionStep {
+  const entry = bufferOf(session, buffer);
+  if (entry.file === undefined)
+    return failed(
+      session,
+      `E141: バッファ ${String(buffer)} には名前がありません`,
+    );
+  if (entry.readOnly === true && !force)
+    return failed(session, vimError.readOnly);
+  return ok(session, [{ type: "writeBuffer", buffer, force }]);
+}
+
+/** The current window's alternate buffer (`CTRL-^`). */
+export function alternateBuffer(session: Session): FoundBuffer {
+  const { alternate } = currentWindow(session);
+  return alternate === undefined || !session.buffers.has(alternate)
+    ? { error: vimError.noAlternateFile }
+    : { buffer: alternate };
 }
 
 // ---- the list ------------------------------------------------------------------------------
@@ -233,8 +380,8 @@ export function bufferFlags(session: Session, entry: BufferEntry): string {
         : " ") +
     (isShown(session, entry.number) ? "a" : entry.loaded ? "h" : " ") +
     (entry.readOnly === true ? "-" : " ") +
-    (entry.modified ? "+" : " ") +
-    (entry.on === "toolchain" ? "c" : "")
+    (isModified(entry) ? "+" : " ") +
+    (entry.file?.on === "toolchain" ? "c" : "")
   );
 }
 
@@ -271,7 +418,7 @@ export function listBuffers(
         [...want].every((f) => {
           switch (f) {
             case "+":
-              return b.modified;
+              return isModified(b);
             case "-":
             case "=":
               return b.readOnly === true;
@@ -286,7 +433,7 @@ export function listBuffers(
             case "#":
               return b.number === win?.alternate;
             case "c":
-              return b.on === "toolchain";
+              return b.file?.on === "toolchain";
             default:
               return true;
           }
@@ -296,7 +443,7 @@ export function listBuffers(
 }
 
 /** A buffer, or why there is none (a Vim error). */
-export type Found =
+export type FoundBuffer =
   | { readonly buffer: BufferNumber; readonly error?: undefined }
   | { readonly buffer?: undefined; readonly error: string };
 
@@ -327,20 +474,20 @@ export function findBuffer(
   session: Session,
   arg: string,
   options: { readonly ignoreCase?: boolean } = {},
-): Found {
+): FoundBuffer {
   const a = arg.trim();
   const win = currentWindow(session);
   if (/^\d+$/u.test(a)) {
     const n = Number(a);
     return session.buffers.has(n)
       ? { buffer: n }
-      : { error: `E86: バッファ ${String(n)} はありません` };
+      : { error: vimError.noBufferNumbered(n) };
   }
   if (a === "%") return { buffer: win.buffer };
   if (a === "#") {
     return win.alternate !== undefined && session.buffers.has(win.alternate)
       ? { buffer: win.alternate }
-      : { error: "E23: 直前のファイルがありません" };
+      : { error: vimError.noAlternateFile };
   }
   const explicitStart = a.startsWith("^");
   const explicitEnd = a.endsWith("$") && !a.endsWith("\\$");
@@ -348,7 +495,7 @@ export function findBuffer(
     a.slice(explicitStart ? 1 : 0, explicitEnd ? -1 : undefined),
   );
   const entries = [...session.buffers.values()]
-    .filter((b) => b.path !== undefined)
+    .filter((b) => b.file !== undefined)
     .sort((x, y) => x.number - y.number);
   let ambiguous = false;
   for (const listed of [true, false]) {
@@ -362,12 +509,12 @@ export function findBuffer(
           options.ignoreCase === true ? "iu" : "u",
         );
       } catch {
-        return { error: `E94: ${a} に当たるバッファはありません` };
+        return { error: vimError.noMatchingBuffer(a) };
       }
       const matches = entries.filter(
         (b) =>
           b.listed === listed &&
-          (re.test(bufferName(session, b)) || re.test(b.path ?? "")),
+          (re.test(bufferName(session, b)) || re.test(b.file?.path ?? "")),
       );
       if (matches.length === 1) return { buffer: matches[0].number };
       // once more than one matched, it stays ambiguous unless a later try finds one (buflist_findpat's -2)
@@ -378,7 +525,7 @@ export function findBuffer(
   return {
     error: ambiguous
       ? `E93: ${a} に当たるバッファが複数あります`
-      : `E94: ${a} に当たるバッファはありません`,
+      : vimError.noMatchingBuffer(a),
   };
 }
 
@@ -393,9 +540,9 @@ function listedInOrder(session: Session): BufferEntry[] {
  * current window's, in number order, round from the last to the first;
  * from an unlisted buffer as if it were in the list. E85 with none listed.
  */
-export function stepBuffer(session: Session, by: number): Found {
+export function stepBuffer(session: Session, by: number): FoundBuffer {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: "E85: バッファがありません" };
+  if (listed.length === 0) return { error: vimError.noBuffer };
   const current = currentWindow(session).buffer;
   let i = listed.findIndex((b) => b.number === current);
   if (i < 0) {
@@ -408,9 +555,9 @@ export function stepBuffer(session: Session, by: number): Found {
 }
 
 /** `:bf` / `:bl` (`[B` `]B`): the first / last listed buffer (E85 with none). */
-export function edgeBuffer(session: Session, last: boolean): Found {
+export function edgeBuffer(session: Session, last: boolean): FoundBuffer {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: "E85: バッファがありません" };
+  if (listed.length === 0) return { error: vimError.noBuffer };
   return { buffer: (last ? listed[listed.length - 1] : listed[0]).number };
 }
 
@@ -436,7 +583,7 @@ export function deleteBuffers(
     readonly force?: boolean;
     readonly wipe?: boolean;
   },
-): Step {
+): SessionStep {
   let step = ok(session);
   for (const buffer of args.buffers) {
     step = andThen(step, (s) =>
@@ -451,7 +598,7 @@ function deleteOne(
   buffer: BufferNumber,
   force: boolean,
   wipe: boolean,
-): Step {
+): SessionStep {
   const entry = session.buffers.get(buffer);
   if (!entry || (!wipe && !entry.listed && !entry.loaded)) {
     return failed(
@@ -459,27 +606,31 @@ function deleteOne(
       `E516: ${wipe ? "破棄する" : "削除する"}バッファがありません`,
     );
   }
-  if (entry.modified && !force) {
-    return failed(
-      session,
-      `E89: バッファ ${String(buffer)} に保存していない変更があります (! を付けると変更を破棄します)`,
-    );
+  if (isModified(entry) && !force) {
+    return failedUnsaved(session, buffer, "E89");
   }
   // Every window that shows it shows another buffer: its place stays
   // (a place closes by the tree's close rule, `:q`).
-  let step: Step = ok(session);
+  let step: SessionStep = ok(session);
   for (const window of windowsShowing(session, buffer)) {
     step = andThen(step, (s) => replaceIn(s, window, buffer));
   }
   return andThen(step, (s) => {
-    const effects: Effect[] = [];
+    const effects: SessionEffect[] = [];
     const e = bufferOf(s, buffer);
     if (e.loaded) {
-      effects.push({ type: "unloadBuffer", buffer, discard: e.modified });
+      effects.push({ type: "unloadBuffer", buffer, discard: isModified(e) });
     }
     if (!wipe) {
       return ok(
-        withBuffer(s, { ...e, listed: false, loaded: false, modified: false }),
+        withBuffer(s, {
+          ...e,
+          listed: false,
+          loaded: false,
+          text: undefined,
+          real: undefined,
+          links: undefined,
+        }),
         effects,
       );
     }
@@ -509,7 +660,7 @@ function replaceIn(
   session: Session,
   window: WindowId,
   gone: BufferNumber,
-): Step {
+): SessionStep {
   const win = windowOf(session, window);
   const listed = listedInOrder(session).filter((b) => b.number !== gone);
   const alternate =

@@ -12,9 +12,10 @@
  */
 
 import { watchHint } from "./registry";
+import { SETTLED_MS } from "../../model/hand";
 
 /** How long the pointer stays on a link before its origin is connected. */
-const REST_MS = 100;
+const REST_MS = SETTLED_MS;
 
 /** Whose hint is the pointer's: the document's links, a terminal's cells, a tab's page. */
 function pointers(source: string): boolean {

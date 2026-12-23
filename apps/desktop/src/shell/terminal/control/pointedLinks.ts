@@ -1,0 +1,261 @@
+/**
+ * The links of the terminal's output (docs/terminal-mode.md, "Links"): the
+ * one under the pointer, underlined, and the ones a click or a chord opens.
+ * What a link is, and which cells it covers, is `links.ts`'s; what only
+ * main knows of the words (whether a path is a file, which repository an
+ * Issue reference is of) is asked of it as the pointer comes over them.
+ */
+
+import { pointerShape } from "../../grid/pointer";
+import { failureWords } from "../../failure";
+import { setStatusHint } from "../../statusBar/registry";
+import type { TerminalLinkWire } from "../../../ipc/terminalSurface";
+import type { Wording } from "../../../model/notice";
+import type { ControlToPage } from "../../../ipc/terminalControl";
+import type { IssueContext } from "../../../model/issueReferences";
+import { hostPlatform } from "../../../model/keyNotation";
+import { surfaceBridge } from "../surfaceBridge";
+import type { TerminalDisplay } from "./display";
+import {
+  linkSpan,
+  plainIssueAt,
+  plainPathAt,
+  plainUrlAt,
+  type CellLink,
+  type PathSpanCells,
+} from "./links";
+import type { TerminalMarks } from "./marks";
+import type { Cell, Rows } from "./selection";
+
+/** Cmd (Ctrl on Linux) held: a click opens the link under it. */
+export const linkModifier = (event: MouseEvent | KeyboardEvent): boolean =>
+  hostPlatform() === "mac" ? event.metaKey : event.ctrlKey;
+
+/** A cell the pointer is over; `plain`: with Cmd held, plain text's links too. */
+type HoverAt = Cell & { readonly plain: boolean };
+
+export class PointedLinks {
+  readonly #surfaceKey: string;
+  readonly #grids: HTMLElement;
+  readonly #display: TerminalDisplay;
+  readonly #marks: TerminalMarks;
+  /** What the terminal answers. */
+  readonly #say: (said: Wording) => void;
+  #hoverAt: HoverAt | undefined;
+  /**
+   * What an Issue reference of the output is resolved against, as main
+   * said (`terminalIssueContext`): asked as the pointer comes over text
+   * with Cmd held, forgotten when it leaves the cells, so a repository
+   * cloned since is known.
+   */
+  #issueContext: IssueContext | undefined;
+  #issueAsked: Promise<void> | undefined;
+  /**
+   * The words of the output main said name a file (`terminalFileThere`),
+   * by their spelling: asked as the pointer comes over one with Cmd held,
+   * forgotten when it leaves the cells, so a file made since is found.
+   */
+  readonly #files = new Map<string, boolean | "asked">();
+
+  constructor(
+    surfaceKey: string,
+    grids: HTMLElement,
+    display: TerminalDisplay,
+    marks: TerminalMarks,
+    say: (said: Wording) => void,
+  ) {
+    this.#surfaceKey = surfaceKey;
+    this.#grids = grids;
+    this.#display = display;
+    this.#marks = marks;
+    this.#say = say;
+  }
+
+  /** The Issue or pull request reference under `at`, as a link to it. */
+  #issueAt(r: Rows, at: Cell): CellLink | undefined {
+    if (this.#issueContext !== undefined)
+      return plainIssueAt(r, at, this.#issueContext);
+    this.#issueAsked ??= surfaceBridge()
+      .terminalIssueContext(this.#surfaceKey)
+      .then((context) => {
+        if (this.#issueAsked === undefined) return;
+        this.#issueContext = context;
+        if (this.#hoverAt !== undefined) this.setHover(this.#hoverAt);
+      })
+      .catch((error: unknown) => {
+        this.#issueAsked = undefined;
+        this.#say({
+          summary: "この Issue の参照を調べられませんでした。",
+          detail: failureWords(error),
+        });
+      });
+    return undefined;
+  }
+
+  #linkAt(at: Cell, plain: boolean): CellLink | undefined {
+    const r = this.#display.rows();
+    if (r === undefined || !this.#display.inside(at)) return undefined;
+    if (at.x >= r.width || at.y >= r.height) return undefined;
+    const { view } = this.#display;
+    const ids = view.linkIds;
+    const osc =
+      ids === undefined
+        ? undefined
+        : linkSpan(
+            r,
+            (x, y) => ids[y * r.width + x] ?? 0,
+            (id) => view.linkUris.get(id),
+            at,
+          );
+    if (osc !== undefined || !plain) return osc;
+    return plainUrlAt(r, at) ?? this.#issueAt(r, at);
+  }
+
+  /** The file path under `at` that main said is a file. */
+  #fileAt(at: Cell): PathSpanCells | undefined {
+    const r = this.#display.rows();
+    if (r === undefined || !this.#display.inside(at)) return undefined;
+    if (at.x >= r.width || at.y >= r.height) return undefined;
+    const span = plainPathAt(r, at);
+    if (span === undefined) return undefined;
+    const files = this.#files;
+    const known = files.get(span.path);
+    if (known === undefined) {
+      files.set(span.path, "asked");
+      surfaceBridge()
+        .terminalFileThere(this.#surfaceKey, span.path)
+        .then((there) => {
+          if (files.get(span.path) !== "asked") return;
+          files.set(span.path, there);
+          if (there && this.#hoverAt !== undefined)
+            this.setHover(this.#hoverAt);
+        })
+        .catch((error: unknown) => {
+          files.delete(span.path);
+          this.#say({
+            summary: "このパスがファイルか調べられませんでした。",
+            detail: failureWords(error),
+          });
+        });
+    }
+    return known === true ? span : undefined;
+  }
+
+  /** Follow a link of the output; `over`: as a glance over this pane. */
+  #followLink(link: TerminalLinkWire, over: boolean): void {
+    surfaceBridge()
+      .openTerminalLink(this.#surfaceKey, link, over)
+      .catch((error: unknown) => {
+        this.#say({
+          summary: "リンクを開けませんでした。",
+          detail: failureWords(error),
+        });
+      });
+  }
+
+  /**
+   * Cmd+click (Ctrl+click on Linux) on a link opens it, whoever has the
+   * mouse. With Alt added it is a glance: opened over this pane. Answers
+   * whether there was one.
+   */
+  click(event: MouseEvent, at: Cell): boolean {
+    const span = this.#linkAt(at, true);
+    if (span !== undefined) {
+      this.#followLink({ kind: "url", url: span.uri }, event.altKey);
+      return true;
+    }
+    const file = this.#fileAt(at);
+    if (file !== undefined) {
+      this.#followLink(
+        {
+          kind: "file",
+          path: file.path,
+          ...(file.range === undefined ? {} : { range: file.range }),
+        },
+        event.altKey,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /** The pointer over a cell, or over none: the link there underlined. */
+  setHover(at: HoverAt | undefined): void {
+    this.#hoverAt = at;
+    const file =
+      at === undefined || !at.plain || this.#linkAt(at, true) !== undefined
+        ? undefined
+        : this.#fileAt(at);
+    const next =
+      at === undefined
+        ? undefined
+        : (this.#linkAt(at, at.plain) ??
+          (file === undefined
+            ? undefined
+            : { uri: file.path, start: file.start, end: file.end }));
+    if (JSON.stringify(next) === JSON.stringify(this.#marks.hover)) return;
+    pointerShape(this.#grids, next === undefined ? "" : "pointer");
+    // A reference resolved from its context says what it resolved to.
+    this.#grids.title =
+      next === undefined
+        ? ""
+        : next.names === undefined
+          ? next.uri
+          : `${next.names} — ${next.uri}`;
+    // Where it leads, in the window's status bar.
+    setStatusHint(`terminal:${this.#surfaceKey}`, next?.uri);
+    this.#marks.underline(next);
+  }
+
+  /** Cmd pressed or let go over a URL shows or hides its underline. */
+  modifierMoved(event: KeyboardEvent): void {
+    if (this.#hoverAt !== undefined)
+      this.setHover({ ...this.#hoverAt, plain: linkModifier(event) });
+  }
+
+  /** The pointer left the cells: what main said of them is forgotten. */
+  leave(): void {
+    this.#files.clear();
+    this.#issueContext = undefined;
+    this.#issueAsked = undefined;
+    this.setHover(undefined);
+  }
+
+  /** After a message: the hovered link is looked up again. */
+  after(message: ControlToPage): void {
+    if (
+      this.#hoverAt !== undefined &&
+      (message.kind === "pane" || message.kind === "layout")
+    )
+      this.setHover(this.#hoverAt);
+  }
+
+  /** Cmd+Shift+O (Ctrl+Shift+O on Linux): the link at the cursor. */
+  openAtCursor(): void {
+    const at = this.#display.view.cursor;
+    const span = at === undefined ? undefined : this.#linkAt(at, true);
+    // A reference there may be: main is being asked what it means.
+    if (
+      span === undefined &&
+      this.#issueContext === undefined &&
+      this.#issueAsked
+    ) {
+      void this.#issueAsked.then(() => {
+        if (this.#issueContext !== undefined) this.openAtCursor();
+      });
+      return;
+    }
+    if (span === undefined) {
+      this.#say({
+        summary: "カーソル位置にリンクがありません。",
+        level: "info",
+      });
+      return;
+    }
+    this.#followLink({ kind: "url", url: span.uri }, false);
+  }
+
+  dispose(): void {
+    setStatusHint(`terminal:${this.#surfaceKey}`, undefined);
+  }
+}

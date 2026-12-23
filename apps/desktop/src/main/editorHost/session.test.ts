@@ -1,7 +1,6 @@
 import {
 	existsSync,
 	mkdtempSync,
-	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -10,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSessions, sessionKey } from "./session.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 describe("the Editor's sessions", () => {
 	let dir: string;
@@ -23,20 +23,23 @@ describe("the Editor's sessions", () => {
 	});
 
 	const file = () => join(dir, "editor-sessions.json");
-	const A = sessionKey("local", "/work/a");
-	const B = sessionKey("ssh:host", "/work/a");
+	const A = sessionKey(THIS_MACHINE, "/work/a");
+	const B = sessionKey(machineOfHost("host"), "/work/a");
 
-	it("keeps one session per Workspace folder and machine, written once things settle", () => {
+	it("keeps one session per Workspace folder and machine, written once things settle", async () => {
 		const sessions = new EditorSessions(dir, 100);
 		sessions.set(A, "one");
 		sessions.set(A, "two");
 		sessions.set(B, "other");
 		expect(existsSync(file())).toBe(false);
 		vi.advanceTimersByTime(100);
+		await vi.waitFor(() => {
+			expect(existsSync(file())).toBe(true);
+		});
 		const again = new EditorSessions(dir);
 		expect(again.get(A)).toBe("two");
 		expect(again.get(B)).toBe("other");
-		expect(again.get(sessionKey("local", "/work/b"))).toBeUndefined();
+		expect(again.get(sessionKey(THIS_MACHINE, "/work/b"))).toBeUndefined();
 	});
 
 	it("leaves the file tree's place an older DevHub kept: the layout tree has it now", () => {
@@ -70,10 +73,8 @@ describe("the Editor's sessions", () => {
 		writeFileSync(file(), "{ not json");
 		const sessions = new EditorSessions(dir);
 		expect(sessions.get(A)).toBeUndefined();
-		expect(sessions.refused).toMatch(/を読めませんでした/u);
-		expect(readdirSync(dir).some((name) => name.includes(".unreadable-"))).toBe(
-			true,
-		);
+		expect(sessions.refused?.summary).toMatch(/を読めませんでした/u);
+		expect(readFileSync(`${file()}.corrupt`, "utf8")).toBe("{ not json");
 		sessions.set(A, "fresh");
 		sessions.flush();
 		expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({

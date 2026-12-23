@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { vim } from "./testing/vim";
+import { vim } from "./vim.testKit";
 
 // What the view reports of the mouse (`Engine.handleViewCursors`), as Vim's
 // mouse does it (`:help visual-mode`, `:help mouse-using`).

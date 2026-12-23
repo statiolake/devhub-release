@@ -40,13 +40,12 @@
  * something to push.
  */
 
+import type { Agent } from "./agent.js";
 import {
-  ACTION_TRIGGERS,
   smartButtonTriggers,
   type AgentActionTrigger,
   type SmartButtonRepository,
 } from "./agentActions.js";
-import type { AgentStatus } from "./domain.js";
 
 /** The triggers an action may be automatic for. See the module comment. */
 export const AUTOMATIC_TRIGGERS: readonly AgentActionTrigger[] = [
@@ -60,14 +59,9 @@ export function isAutomaticTrigger(trigger: AgentActionTrigger): boolean {
   return AUTOMATIC_TRIGGERS.includes(trigger);
 }
 
-/** What `AutomaticActions.observe` reads about one Agent. */
-export interface AutomaticAgent {
-  readonly agentId: string;
-  readonly status: AgentStatus;
-  /** Instructions already waiting for it (`AgentInjection.queued`). */
-  readonly queued: number;
-  /** The ids of the actions ticked as automatic for it. */
-  readonly automaticActions: readonly string[];
+/** An Agent, and what its Workspace's repository stands at. */
+export interface AgentAtRepository {
+  readonly agent: Agent;
   readonly repository: SmartButtonRepository | undefined;
 }
 
@@ -107,22 +101,23 @@ export class AutomaticActions {
    * often than that: it remembers, and says each event once.
    */
   observe(
-    agents: readonly AutomaticAgent[],
+    agents: readonly AgentAtRepository[],
     actions: readonly AutomaticActionChoice[],
   ): readonly AutomaticFiring[] {
     const firings: AutomaticFiring[] = [];
-    const present = new Set(agents.map((agent) => agent.agentId));
+    const present = new Set<string>(agents.map(({ agent }) => agent.id));
     for (const id of [...this.#states.keys()]) {
       if (!present.has(id)) {
         this.#states.delete(id);
         this.#ticked.delete(id);
       }
     }
-    for (const agent of agents) {
-      const keys = this.#advance(agent);
+    for (const one of agents) {
+      const { agent } = one;
+      const keys = this.#advance(one);
       const ticked = new Set(agent.automaticActions);
-      const before = this.#ticked.get(agent.agentId) ?? new Set<string>();
-      this.#ticked.set(agent.agentId, ticked);
+      const before = this.#ticked.get(agent.id) ?? new Set<string>();
+      this.#ticked.set(agent.id, ticked);
       // A box ticked just now: the event standing at this moment, if any,
       // is news to it and is sent once, like any other.
       for (const actionId of ticked) {
@@ -131,12 +126,13 @@ export class AutomaticActions {
           (action) => action.id === actionId,
         )?.trigger;
         if (trigger === undefined || !isAutomaticTrigger(trigger)) continue;
-        this.#state(agent.agentId, trigger).handled = undefined;
+        this.#state(agent.id, trigger).handled = undefined;
       }
-      if (agent.status !== "idle" || agent.queued > 0) continue;
+      if (agent.status !== "idle" || agent.reading.injection.queued > 0)
+        continue;
       for (const trigger of AUTOMATIC_TRIGGERS) {
         const key = keys.get(trigger);
-        const state = this.#state(agent.agentId, trigger);
+        const state = this.#state(agent.id, trigger);
         if (key === undefined || key === state.handled) continue;
         const chosen = actions.filter(
           (action) => action.trigger === trigger && ticked.has(action.id),
@@ -145,7 +141,7 @@ export class AutomaticActions {
         state.handled = key;
         for (const action of chosen) {
           firings.push({
-            agentId: agent.agentId,
+            agentId: agent.id,
             actionId: action.id,
             trigger,
           });
@@ -167,25 +163,28 @@ export class AutomaticActions {
   }
 
   /** Each automatic trigger's current event for this Agent, if it holds. */
-  #advance(agent: AutomaticAgent): ReadonlyMap<AgentActionTrigger, string> {
+  #advance({
+    agent,
+    repository,
+  }: AgentAtRepository): ReadonlyMap<AgentActionTrigger, string> {
     const keys = new Map<AgentActionTrigger, string>();
     // Nothing read about the repository yet, or not any more: no news either
     // way, so every condition stays where it was. Reading it as "nothing
     // holds" would end each episode, and the next reading would begin another
     // and send its action again.
-    if (agent.repository === undefined) {
+    if (repository === undefined) {
       for (const trigger of AUTOMATIC_TRIGGERS) {
-        const state = this.#state(agent.agentId, trigger);
+        const state = this.#state(agent.id, trigger);
         if (state.holding) keys.set(trigger, eventKey(trigger, state));
       }
       return keys;
     }
     // The condition as a button would be drawn for it, whatever the Agent is
     // doing: an event that happens while it works is sent once it is idle.
-    const holding = new Set(smartButtonTriggers("idle", agent.repository));
-    const pullRequest = agent.repository.pullRequest?.number;
+    const holding = new Set(smartButtonTriggers("idle", repository));
+    const pullRequest = repository.pullRequest?.number;
     for (const trigger of AUTOMATIC_TRIGGERS) {
-      const state = this.#state(agent.agentId, trigger);
+      const state = this.#state(agent.id, trigger);
       // Another pull request is another event, even with no reading between
       // the two in which the condition did not hold.
       const about =
@@ -205,7 +204,7 @@ export class AutomaticActions {
         state.count = 0;
       }
       if (trigger === "unresolved_review_comments") {
-        const conversations = agent.repository?.pullRequest?.conversations;
+        const conversations = repository.pullRequest?.pull?.conversations;
         const count =
           (conversations?.unresolved ?? 0) + (conversations?.uncounted ?? 0);
         state.count = Math.max(state.count, count);
@@ -246,9 +245,4 @@ function eventKey(trigger: AgentActionTrigger, state: TriggerState): string {
   return trigger === "unresolved_review_comments"
     ? `${String(state.episode)}:${String(state.count)}`
     : String(state.episode);
-}
-
-/** The triggers in the order the Settings and the box list them. */
-export function automaticTriggersInOrder(): readonly AgentActionTrigger[] {
-  return ACTION_TRIGGERS.filter(isAutomaticTrigger);
 }

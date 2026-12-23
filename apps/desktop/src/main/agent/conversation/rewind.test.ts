@@ -5,6 +5,7 @@
  * a second DevHub attaching to what the first left.
  */
 
+import { conversationWith } from "./ports.testKit.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
@@ -14,11 +15,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { rewindTargets, type Transcript } from "../../../model/conversation.js";
+import { rewindTargets } from "../../../model/conversationReadings.js";
+import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { resumeOff } from "./limitResumeTestKit.js";
-import { AgentConversation, hostOn } from "./conversation.js";
+import type { AgentConversation } from "./conversation.js";
+import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -66,7 +68,7 @@ describe("rewinding through a real host", () => {
 
 	it("starts the fake Claude again at the cut before an earlier message, drops every turn from it on, and a new DevHub replays to the same", async () => {
 		const directory = stateDirectory();
-		// A resumed launch, as Continue in GUI makes: its record already picks
+		// A resumed launch: its record already picks
 		// a session, which the rewind's must replace rather than follow.
 		const profile = {
 			kind: "claude",
@@ -122,12 +124,10 @@ describe("rewinding through a real host", () => {
 				(session) => guiAgentCli(profile, { env: {} }, session),
 				noHostInPlace,
 			);
-		const conversation = new AgentConversation(
-			hosted(new HostLink(new LocalRuntime(), directory)),
-			new ClaudeAdapter("boot-a"),
-			() => undefined,
-			resumeOff(),
-		);
+		const conversation = conversationWith({
+			host: hosted(new HostLink(new LocalRuntime(), directory)),
+			adapter: new ClaudeAdapter("boot-a"),
+		});
 		conversation.start();
 		await until(conversation, idle);
 		const turnsEnded = (count: number) => (transcript: Transcript) =>
@@ -163,12 +163,10 @@ describe("rewinding through a real host", () => {
 
 		const link = new HostLink(new LocalRuntime(), directory);
 		const written = (await link.sentLog()).length;
-		const again = new AgentConversation(
-			hosted(link),
-			new ClaudeAdapter("boot-b"),
-			() => undefined,
-			resumeOff(),
-		);
+		const again = conversationWith({
+			host: hosted(link),
+			adapter: new ClaudeAdapter("boot-b"),
+		});
 		again.start();
 		await until(
 			again,

@@ -1,7 +1,9 @@
 /** Files dropped from the OS on an Editor window: shown in it, as `:e` shows a file; the rest listed. */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { bufferForPath, setModified } from "./buffers";
+import { bufferOfFile } from "./buffers";
+import { setModified } from "./session.testKit";
 import { listDropped } from "./drop";
 import {
   bufferOf,
@@ -9,13 +11,13 @@ import {
   ok,
   windowOf,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 import { openChosen, openPath } from "./open";
 import { goToWindow, openWindow } from "./windows";
-import { oneWindow } from "../core/testing/tree";
+import { oneWindow } from "../core/tree.testKit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -25,12 +27,12 @@ function twoWindows(): { session: Session; left: number; right: number } {
   const made = openWindow(oneWindow("a.ts"), {});
   let s = must(made.step);
   s = must(goToWindow(s, made.window, { place: false }));
-  s = must(openPath(s, { path: "b.ts" }));
+  s = must(openPath(s, { file: machineFile("b.ts") }));
   return { session: s, left: 1, right: made.window };
 }
 
 /** The split a step asks the tree for, as its words. */
-function splitOf(step: Step): readonly string[] | undefined {
+function splitOf(step: SessionStep): readonly string[] | undefined {
   const effect = step.effects.find(
     (one) => one.type === "pane" && one.words[0] === "split",
   );
@@ -42,12 +44,16 @@ function openDropped(
   session: Session,
   window: number,
   paths: readonly string[],
-): Step {
+): SessionStep {
   const [first, ...rest] = paths;
   return listDropped(
     first === undefined
       ? ok(session)
-      : openChosen(session, { path: first, window, beside: window }),
+      : openChosen(session, {
+          file: machineFile(first),
+          window,
+          beside: window,
+        }),
     rest,
   );
 }
@@ -57,8 +63,10 @@ describe("a drop", () => {
     const { session, left, right } = twoWindows();
     const step = openDropped(session, left, ["/work/c.ts"]);
     const s = must(step);
-    expect(bufferOf(s, windowOf(s, left).buffer).path).toBe("/work/c.ts");
-    expect(bufferOf(s, windowOf(s, right).buffer).path).toBe("/work/b.ts");
+    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe("/work/c.ts");
+    expect(bufferOf(s, windowOf(s, right).buffer).file?.path).toBe(
+      "/work/b.ts",
+    );
     expect(splitOf(step)).toBeUndefined();
     expect(currentWindowId(s)).toBe(left);
   });
@@ -70,9 +78,12 @@ describe("a drop", () => {
       "/elsewhere/notes.md",
     ]);
     const s = must(step);
-    expect(bufferOf(s, a)).toMatchObject({ modified: true, loaded: true });
+    expect(bufferOf(s, a)).toMatchObject({
+      text: { modified: true },
+      loaded: true,
+    });
     // A file outside the Workspace folder opens as `:e /abs/path` does.
-    expect(bufferOf(s, windowOf(s, left).buffer).path).toBe(
+    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe(
       "/elsewhere/notes.md",
     );
   });
@@ -85,12 +96,12 @@ describe("a drop", () => {
       "/work/b.ts",
     ]);
     const s = must(step);
-    const d = bufferForPath(s, "/work/d.ts");
+    const d = bufferOfFile(s, machineFile("/work/d.ts"));
     expect(d).toBeDefined();
     expect(bufferOf(s, d!)).toMatchObject({ listed: true, loaded: false });
     // One that is open already stays the one buffer it is.
     expect(
-      [...s.buffers.values()].filter((one) => one.path === "/work/b.ts"),
+      [...s.buffers.values()].filter((one) => one.file?.path === "/work/b.ts"),
     ).toHaveLength(1);
   });
 

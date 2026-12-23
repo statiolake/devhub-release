@@ -1,14 +1,16 @@
 /*
- * The item link with its facts (#262), laid out by DevHub's own Electron in
+ * The item link with its facts, laid out by DevHub's own Electron in
  * a line of a popover and in a transcript's prose, where a text link's rule
  * reaches every `a`: one line, the chip's height. Captured light and dark
  * into `.spike/layout` — the underline is under the label alone.
  */
+import { needs } from "../../model/needs.testKit";
+import { gitHubItemUrl } from "../../model/github";
+import { knownItem, pullState } from "../../model/github.testKit";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { TaskIssueWire, TaskPullWire } from "../../ipc/contract";
-import { LAYOUT_DIR, layOut, layoutCommand } from "../styles/layoutPage";
+import { LAYOUT_DIR, layOut, lacksLayout } from "../styles/layoutPage.testKit";
 import { IssueItemLink, ItemLink, PullItemLink } from "./ItemRow";
 
 const SHEETS = [
@@ -21,31 +23,23 @@ const SHEETS = [
 
 const MENU = { open: () => undefined };
 
-const ISSUE: TaskIssueWire = {
-  url: "https://github.com/acme/app/issues/5",
-  repo: "acme/app",
-  number: 5,
+const ISSUE = knownItem("https://github.com/acme/app/issues/5", {
   title: "本番マイグレーションを直す",
-  state: "open",
-  lanes: ["In Progress"],
+  boards: [{ ref: "acme/7", lane: "In Progress" }],
   assignees: ["alice"],
-};
+});
 
-const PULL: TaskPullWire = {
-  url: "https://github.com/acme/app/pull/7",
-  repo: "acme/app",
-  number: 7,
+const PULL = knownItem("https://github.com/acme/app/pull/7", {
   title: "Fix the migration",
-  state: "open",
-  base: { branch: "develop" },
-};
+  pull: pullState({ base: "develop" }),
+});
 
 const LINKS = {
   issue: renderToStaticMarkup(<IssueItemLink issue={ISSUE} menu={MENU} />),
   pull: renderToStaticMarkup(<PullItemLink pull={PULL} menu={MENU} />),
   titled: renderToStaticMarkup(
     <ItemLink
-      url={ISSUE.url}
+      url={gitHubItemUrl(ISSUE)}
       glyph="issueOpen"
       state={undefined}
       number="#5"
@@ -55,7 +49,7 @@ const LINKS = {
   ),
   written: renderToStaticMarkup(
     <ItemLink
-      url={ISSUE.url}
+      url={gitHubItemUrl(ISSUE)}
       glyph="issueOpen"
       state={undefined}
       number="acme/app#9"
@@ -71,7 +65,7 @@ const measured = (html: string) =>
     'class="mac-item-link" data-measure=""',
   );
 
-describe.skipIf(layoutCommand === undefined)("an item link, laid out", () => {
+describe("an item link, laid out", needs(lacksLayout), () => {
   it("is one line at the chip's height, in a popover's line and in a transcript's prose", async () => {
     const { samples, log } = await layOut(
       "item-link",

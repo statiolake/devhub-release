@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "./command.js";
-import { fixtureReport } from "./tokensTestKit.js";
+import { PRICES_AS_OF } from "../../../model/tokenPrices.js";
+import { fixtureReport } from "./tokens.testKit.js";
 import { parseSince, tokensJson, tokensText } from "./tokens.js";
 
 const NOW = Date.parse("2026-11-13T10:00:00.000Z");
@@ -72,15 +73,20 @@ describe("devhub --tell usage --by", () => {
 		expect(lines[3]).toMatch(/^ {2}Survey the parser \(subagent\)/u);
 		const total = lines.find((line) => line.startsWith("Total"))!;
 		// Every request once: 10K input, 16K read, 11.6K written, 2K output.
-		expect(total).toMatch(/39\.6K$/u);
+		expect(total).toMatch(/39\.6k$/u);
 	});
 
 	it("says the weighted view with its cost, and that it is an estimate", () => {
 		const text = tokensText(fixtureReport(), "weighted", NOW);
 		expect(text).toMatch(/weighted in +output +hit rate +est\. cost/u);
-		expect(text).toMatch(/^Total .* \$0\.07$/mu);
+		// Codex's model has no price: the total is marked as without it.
+		expect(text).toMatch(/^Total .* \$0\.07\+$/mu);
+		expect(text).toMatch(/^Builder .* \$0\.07$/mu);
+		expect(text).toMatch(/ no price$/mu);
 		expect(text).toMatch(/a Claude plan is not billed this/u);
-		expect(text).toMatch(/12\.5K tokens on models with no pinned price/u);
+		expect(text).toMatch(
+			/12\.5k tokens on models with no pinned price \(gpt-5\.1-codex\)/u,
+		);
 	});
 
 	it("answers the whole report as JSON", () => {
@@ -90,7 +96,7 @@ describe("devhub --tell usage --by", () => {
 			cache: "weighted",
 			by: "model",
 			totals: { requests: 8 },
-			prices: { asOf: "2026-11-13" },
+			prices: { asOf: PRICES_AS_OF },
 		});
 		expect(json.rows.map((row) => row.id)).toContain("model:claude-opus-5-5");
 	});

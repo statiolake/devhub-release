@@ -1,12 +1,13 @@
 /** `session-meta.json`: written whole, read back at startup, moved aside when it does not read. */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { sessionId } from "../../../model/ids.js";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	makeScratchDir,
 	removeScratchDir,
-} from "../../../model/testScratch.js";
+} from "../../../model/scratch.testKit.js";
 import { SessionMetaFile } from "./sessionMetaFile.js";
 
 let directory: string;
@@ -30,7 +31,7 @@ describe("session-meta.json", () => {
 		expect(
 			index.remember(
 				"claude",
-				"c-1",
+				sessionId("c-1"),
 				{ parent: "orch" },
 				{
 					name: "Fixer",
@@ -41,7 +42,7 @@ describe("session-meta.json", () => {
 		expect(
 			index.remember(
 				"claude",
-				"c-1",
+				sessionId("c-1"),
 				{ parent: "orch" },
 				{
 					name: "Fixer",
@@ -51,7 +52,7 @@ describe("session-meta.json", () => {
 		).toBe(false);
 		expect(existsSync(`${path}.tmp`)).toBe(false);
 		const again = SessionMetaFile.load(path, () => 200).index;
-		expect(again.of("claude", "c-1")).toEqual({
+		expect(again.of("claude", sessionId("c-1"))).toEqual({
 			kind: "claude",
 			session: "c-1",
 			meta: { parent: "orch" },
@@ -59,17 +60,40 @@ describe("session-meta.json", () => {
 			named: true,
 			at: 100,
 		});
-		expect(again.of("codex", "c-1")).toBeUndefined();
-		again.remember("claude", "c-1", {});
+		expect(again.of("codex", sessionId("c-1"))).toBeUndefined();
+		again.remember("claude", sessionId("c-1"), {});
 		expect(SessionMetaFile.load(path).index.records).toEqual([]);
 	});
 
+	it("leaves out what does not read, keeps the file as it was, and says it once", () => {
+		SessionMetaFile.load(path).index.remember("claude", sessionId("c-1"), {
+			k: "v",
+		});
+		const document = JSON.parse(readFileSync(path, "utf8")) as {
+			sessions: unknown[];
+		};
+		document.sessions.push("nothing");
+		writeFileSync(path, JSON.stringify(document));
+		const { index, refused, mended } = SessionMetaFile.load(path);
+		expect(refused).toBeUndefined();
+		expect(index.of("claude", sessionId("c-1"))?.meta).toEqual({ k: "v" });
+		expect(mended?.file).toBe(`${path}.corrupt`);
+		expect(mended?.mends).toHaveLength(1);
+		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe(
+			JSON.stringify(document),
+		);
+		expect(statSync(`${path}.corrupt`).mode & 0o777).toBe(0o600);
+		expect(SessionMetaFile.load(path).mended).toBeUndefined();
+	});
+
 	it("moves a file that does not read aside and starts empty", () => {
-		SessionMetaFile.load(path).index.remember("claude", "c-1", { k: "v" });
+		SessionMetaFile.load(path).index.remember("claude", sessionId("c-1"), {
+			k: "v",
+		});
 		writeFileSync(path, "{ not json");
 		const { index, refused } = SessionMetaFile.load(path);
 		expect(index.records).toEqual([]);
-		expect(refused).toContain("に移し");
+		expect(refused?.detail).toContain("に移し");
 		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe("{ not json");
 	});
 });

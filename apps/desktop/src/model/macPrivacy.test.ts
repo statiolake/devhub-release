@@ -101,7 +101,7 @@ describe("privacyRefusal", () => {
 
   it("says a runtime's file error, which carries its errno as `code`", () => {
     const runtimeError = Object.assign(
-      new Error("読み取れませんでした（EPERM）"),
+      new Error("読み込めませんでした（EPERM）"),
       {
         path: `${HOME}/Downloads`,
         code: "EPERM",
@@ -173,7 +173,7 @@ describe("the notice", () => {
     if (refusal === undefined) throw new Error("not guarded");
     const words = privacyNoticeWords(refusal, "file_tree");
     expect(words.summary).toBe(
-      "ファイルツリーが「ダウンロード」フォルダ (~/Downloads) にアクセスできませんでした。",
+      "ファイルツリーが「ダウンロード」フォルダ（~/Downloads）にアクセスできませんでした。",
     );
     expect(words.detail).toContain("許可しない");
     expect(words.detail).toContain(

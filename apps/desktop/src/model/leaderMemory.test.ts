@@ -1,29 +1,33 @@
+import { anAgentId } from "./ids.testKit.js";
+import { escalationId, taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   LESSON_CHARS,
-  MEMORY_LINES,
-  lessonFailureFrom,
-  lessonFrom,
   lessonPrompt,
   lessonReplyOf,
-  lessonSkip,
   lessonsAsText,
   lessonsFromText,
+  lessonSkip,
+  MEMORY_LINES,
   memoryChanges,
   memoryCheck,
-  memoryGiving,
   memoryDigest,
-  memoryGivenFrom,
+  memoryGiving,
+  type MemoryLesson,
   memoryNotice,
   memoryText,
   withLesson,
-  type MemoryLesson,
 } from "./leaderMemory.js";
+import {
+  lessonFailureFrom,
+  lessonFrom,
+  memoryGivenFrom,
+} from "./tasksStorage/current/memory.js";
 import type { Escalation } from "./escalations.js";
 
 const asked = (change: Partial<Escalation> = {}): Escalation => ({
-  id: 7,
-  taskId: 3,
+  id: escalationId(7),
+  taskId: taskId(3),
   title: "本番DB の移行日",
   question: { markdown: "いつ移行しますか", at: 1 },
   links: [],
@@ -49,7 +53,7 @@ describe("which master's answers are read for a lesson", () => {
           answer: {
             markdown: "x",
             at: 2,
-            by: { kind: "handler", agentId: "a", reason: "r" },
+            by: { agentId: anAgentId("a"), reason: "r" },
           },
         }),
       ),
@@ -81,16 +85,18 @@ describe("the question and its reply", () => {
     const prompt = lessonPrompt(
       asked({
         summary: "移行日をいつにするか",
-        screened: { at: 1, by: "o", reason: "本番に触るのでマスターのもの" },
+        screening: {
+          released: { at: 1, by: "o", reason: "本番に触るのでマスターのもの" },
+        },
       }),
       [
         asked({
-          id: 5,
+          id: escalationId(5),
           title: "DB のバックアップ",
           answer: {
             markdown: "取らずに進める",
             at: 1,
-            by: { kind: "handler", agentId: "a", reason: "時間がない" },
+            by: { agentId: anAgentId("a"), reason: "時間がない" },
           },
         }),
       ],
@@ -141,7 +147,7 @@ describe("the question and its reply", () => {
   it("does not read an ADD to a full list: only NONE or REPLACE then", () => {
     const added = lessonReplyOf("ADD: 本番は聞く", MEMORY_LINES);
     expect(added.kind).toBe("unreadable");
-    expect(added.kind === "unreadable" && added.why).toMatch(/満杯/u);
+    expect(added.kind === "unreadable" && added.reason).toMatch(/満杯/u);
     expect(lessonReplyOf("NONE", MEMORY_LINES)).toEqual({ kind: "none" });
     expect(lessonReplyOf("REPLACE 4: まとめた", MEMORY_LINES)).toEqual({
       kind: "replace",
@@ -223,27 +229,38 @@ describe("what the main leader is given, and when", () => {
 
   it("is due in a new context, after a compaction and after a change; not again in the same", () => {
     const d = [lesson("a")];
-    const first = memoryCheck(undefined, "o", "s1:0", d);
+    const first = memoryCheck(undefined, anAgentId("o"), "s1:0", d);
     expect(first).toEqual({
       due: "context",
       next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });
-    expect(memoryCheck(first.next, "o", "s1:0", d).due).toBeUndefined();
-    expect(memoryCheck(first.next, "o", "s1:1", d).due).toBe("compaction");
-    expect(memoryCheck(first.next, "o", "s2:0", d).due).toBe("context");
-    expect(memoryCheck(first.next, "p", "s1:0", d).due).toBe("context");
     expect(
-      memoryCheck(first.next, "o", "s1:0", [lesson("a"), lesson("b")]),
+      memoryCheck(first.next, anAgentId("o"), "s1:0", d).due,
+    ).toBeUndefined();
+    expect(memoryCheck(first.next, anAgentId("o"), "s1:1", d).due).toBe(
+      "compaction",
+    );
+    expect(memoryCheck(first.next, anAgentId("o"), "s2:0", d).due).toBe(
+      "context",
+    );
+    expect(memoryCheck(first.next, anAgentId("p"), "s1:0", d).due).toBe(
+      "context",
+    );
+    expect(
+      memoryCheck(first.next, anAgentId("o"), "s1:0", [
+        lesson("a"),
+        lesson("b"),
+      ]),
     ).toMatchObject({ due: "changed", held: ["a"] });
     // Given before the session was known: learnt, not due.
-    const early = memoryCheck(undefined, "o", "-:0", d).next;
-    expect(memoryCheck(early, "o", "s1:0", d)).toEqual({
+    const early = memoryCheck(undefined, anAgentId("o"), "-:0", d).next;
+    expect(memoryCheck(early, anAgentId("o"), "s1:0", d)).toEqual({
       due: undefined,
       next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });
   });
 
-  // statiolake/project-items#351: a context that holds the copy given
+  // A context that holds the copy given
   // before is told only what changed; one that lacks it, the whole list.
   it("is only what changed where the context holds the earlier copy, the whole list where it does not", () => {
     expect(memoryChanges(["a", "b", "c"], ["a", "b", "c", "d"])).toEqual([

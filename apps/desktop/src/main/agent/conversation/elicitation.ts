@@ -18,8 +18,9 @@
  * so a mismatch names the CLI's version.
  */
 
+import { CANCEL, DENY } from "../../../model/requestChoices.js";
+import { isJsonObject, type JsonValue } from "../../../model/jsonValue.js";
 import type {
-	JsonValue,
 	RequestAnswer,
 	RequestChoice,
 	RequestSubject,
@@ -47,6 +48,28 @@ export interface Elicitation {
 	readonly remember: readonly Remember[];
 }
 
+/**
+ * An elicitation as its CLI asked it: a page to visit has no form to read, and
+ * only a form of no fields may be remembered.
+ */
+export function elicited(asked: {
+	readonly server: string;
+	readonly message: string;
+	readonly url: string | undefined;
+	readonly fields: () => readonly FormField[];
+	readonly remember: () => readonly Remember[];
+}): Elicitation {
+	const { server, message, url } = asked;
+	const fields = url === undefined ? asked.fields() : [];
+	return {
+		server,
+		message,
+		url,
+		fields,
+		remember: url === undefined && fields.length === 0 ? asked.remember() : [],
+	};
+}
+
 /** What the person answered, before the adapter spells it in its CLI's words. */
 export interface ElicitationReply {
 	readonly action: "accept" | "decline" | "cancel";
@@ -65,25 +88,15 @@ const REMEMBER_CHOICES: Readonly<Record<Remember, RequestChoice>> = {
 	},
 	always: {
 		id: "remember:always",
-		label: "常に承認",
+		label: "いつも承認",
 		tone: "allow",
 		takesText: false,
 	},
 };
 
-const DECLINE: RequestChoice = {
-	id: "decline",
-	label: "拒否",
-	tone: "deny",
-	takesText: false,
-};
+const DECLINE: RequestChoice = { id: "decline", ...DENY };
 
-const CANCEL: RequestChoice = {
-	id: "cancel",
-	label: "キャンセル",
-	tone: "neutral",
-	takesText: false,
-};
+const CANCELLED: RequestChoice = { id: "cancel", ...CANCEL };
 
 /** The card's subject; its fields are the form the card draws. */
 export function elicitationSubject(
@@ -108,7 +121,7 @@ export function elicitationChoices(
 	return [
 		...elicitation.remember.map((remember) => REMEMBER_CHOICES[remember]),
 		DECLINE,
-		CANCEL,
+		CANCELLED,
 	];
 }
 
@@ -154,7 +167,7 @@ export function elicitationReply(
 	switch (answer.choiceId) {
 		case DECLINE.id:
 			return { action: "decline", content: undefined, remember: undefined };
-		case CANCEL.id:
+		case CANCELLED.id:
 			return { action: "cancel", content: undefined, remember: undefined };
 		default:
 			throw new Error(
@@ -323,8 +336,7 @@ class Read {
 	}
 
 	fields(value: unknown, path: string): Fields {
-		if (typeof value !== "object" || value === null || Array.isArray(value))
-			return this.mismatch(path, "an object", value);
+		if (!isJsonObject(value)) return this.mismatch(path, "an object", value);
 		return value as Fields;
 	}
 

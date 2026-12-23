@@ -6,18 +6,21 @@
  * they can do. It names no code, id, method or event. Words the provider
  * wrote for the person (a usage limit and its reset, a refusal's reason, an
  * error addressed to the user) are content: the kinds that carry them quote
- * them under the sentence, unaltered (`quote`). Program matter (`detail`:
+ * them under the sentence, unaltered (`quote`; of a reply printed as JSON, the
+ * message in it: `failureSaid`). Program matter (`detail`:
  * DevHub's own technical account, codes and ids, the event as it came, a
  * note addressed to DevHub) is data on the notice: logged, and offered only
  * as 「詳細をコピー」, never drawn.
  *
- * An adapter can say nothing else: its `notice` takes `NoticeWords`, which
+ * An adapter can say nothing else: its `notice` takes `NoticeLine`, which
  * only this table makes. The arguments are content, never program text: the
  * agent's product name, a model's name, a file's path, and words an agent or
  * a teammate addressed to the person.
  */
 
-import type { JsonValue } from "./conversation.js";
+import type { JsonValue } from "./jsonValue.js";
+import { SAID_MS } from "./hand.js";
+import { failureSaid } from "./providerWords.js";
 
 declare const words: unique symbol;
 
@@ -26,15 +29,15 @@ declare const words: unique symbol;
  * and, for the kinds that carry them, the provider's own words to the
  * person (`quoted`), unaltered, drawn under the sentence as a quotation.
  */
-export interface NoticeWords {
+export interface NoticeLine {
   readonly text: string;
   readonly quoted: string | undefined;
   readonly [words]: true;
 }
 
 /** A sentence that stands alone. */
-function say(sentence: string): NoticeWords {
-  return { text: sentence, quoted: undefined } as NoticeWords;
+function say(sentence: string): NoticeLine {
+  return { text: sentence, quoted: undefined } as NoticeLine;
 }
 
 /**
@@ -43,11 +46,11 @@ function say(sentence: string): NoticeWords {
  * addressed to the user. Which kinds carry such words is decided here, by
  * the entry, never where a notice is raised.
  */
-function quote(sentence: string, said: string): NoticeWords {
+function quote(sentence: string, said: string): NoticeLine {
   return {
     text: sentence,
-    quoted: said.trim() === "" ? undefined : said,
-  } as NoticeWords;
+    quoted: said.trim() === "" ? undefined : failureSaid(said).words,
+  } as NoticeLine;
 }
 
 const GOES_ON = "会話はこのまま続けられます。";
@@ -108,21 +111,27 @@ export const NOTICE_WORDS = {
     say(
       `${agent} のターンの終わり方が DevHub の記録と合いませんでした。送信中の表示がおかしい場合は、エージェントを再起動してください。`,
     ),
+  /** Raised where the refusal is read, which cannot say whether DevHub holds the message again. */
   messageRefused: (agent: string, said: string) =>
     quote(
-      `${agent} がメッセージを受け取りませんでした。もう一度送ってください。`,
-      said,
-    ),
-  turnNotStarted: (agent: string, said: string) =>
-    quote(
-      `${agent} がターンを開始しませんでした。もう一度送ってください。`,
+      `${agent} がメッセージを受け取りませんでした。送信待ちに戻っていなければ、もう一度送ってください。`,
       said,
     ),
 
   // ------------------------------------------------------------ the session
   restarted: () => say("セッションを再起動しました。"),
+  /** The program went in the middle of a turn: it exited, or the machine went down. */
+  turnCut: (agent: string) =>
+    say(
+      `ターンの途中で ${agent} のプログラムが終了したため、ターンはここで切れています。「続ける」か次のメッセージで、続きから始まります。`,
+    ),
+  /** The program ended in an error with no turn running. */
+  programCrashed: (agent: string) =>
+    say(
+      `${agent} のプログラムが異常終了しました。次のメッセージを送ると、この会話の続きから始まります。`,
+    ),
   contextCleared: () =>
-    say("コンテキストを消去しました。ここから新しく始まります。"),
+    say("Context を消去しました。ここから新しく始まります。"),
   autoCompacted: () =>
     say(
       "しばらく操作がなくキャッシュの期限が近づいたため、会話を自動で Compact しました。",
@@ -151,8 +160,19 @@ export const NOTICE_WORDS = {
     say(
       `${agent} は前のセッションを続けられないため、新しいセッションを始めました。上の会話は新しいセッションに引き継がれていません。`,
     ),
+  /** The mode sessions start in is not one the agent offers here. */
+  startModeNotOffered: (
+    agent: string,
+    wanted: string,
+    current: string | undefined,
+  ) =>
+    say(
+      `設定にある権限モード「${wanted}」は、この環境かアカウントの ${agent} では使えません。${
+        current === undefined ? "エージェント自身のモード" : `「${current}」`
+      }のまま始めます。`,
+    ),
   accountUnread: (agent: string, said: string) =>
-    quote(`${agent} のアカウントを読み取れませんでした。`, said),
+    quote(`${agent} のアカウントを読み込めませんでした。`, said),
   modelsUnlisted: (agent: string, said: string) =>
     quote(
       `${agent} のモデルを一覧できませんでした。ここではモデルを変更できません。`,
@@ -176,6 +196,16 @@ export const NOTICE_WORDS = {
     quote(
       `${agent} は目標の変更を受け付けませんでした。理由は下のとおりです。目標はいまのまま変わっていません。`,
       said,
+    ),
+  /** An agent lists a `/goal` of its own over ACP, where DevHub's is every Agent's. */
+  ownGoalNotUsed: (agent: string) =>
+    say(
+      `${agent} にも /goal がありますが、DevHub では DevHub の /goal を使います。`,
+    ),
+  /** A Claude Code that kept its own schedules, which DevHub starts it without. */
+  ownSchedulesOn: (agent: string) =>
+    say(
+      `この ${agent} は自分の予定の機能を使えるままになっています。DevHub は待機中の CLI を止めるので、その予定は動かないことがあります。あとで、または繰り返し動かすには /loop を使ってください。`,
     ),
   /** A clear asked of an Agent that had no goal. */
   noGoalToClear: (agent: string) =>
@@ -274,8 +304,18 @@ export const NOTICE_WORDS = {
 
 /** The one label of the action that copies a notice's detail, on the board and in a transcript. */
 export const COPY_DETAIL_LABEL = "詳細をコピー";
+/** The one label of an action that runs the failed operation again. */
+export const RETRY_LABEL = "再試行";
+/** The one label of an action that takes back what the notice says was done. */
+export const UNDO_LABEL = "取り消す";
 /** What that button says for a moment once it has copied. */
 export const COPIED_LABEL = "コピーしました";
+/**
+ * How long a copy is said to be done, wherever it is said: a button's check,
+ * a tooltip's line, a notice's button, the notice of a copied link
+ * (`docs/design-language.md`, "Motion").
+ */
+export const COPIED_SHOWN_MS = SAID_MS;
 
 /**
  * A notice's detail: what the program said (`said`: DevHub's own technical

@@ -3,7 +3,7 @@
  * live, and goes there inside DevHub.
  *
  * The syntax and the resolving are `model/devhubLink.ts`'s. What the page
- * supplies is `DevhubLinks` — the places open now (from its snapshot and the
+ * supplies is `DevhubLinkActs` — the places open now (from its snapshot and the
  * board) and how to go to one — through `DevhubLinksProvider`; the Agents
  * page's is `shell/agents/devhubLinks.tsx`. The chip draws the place's
  * current name: an agent's display name and status mark, a workspace's name,
@@ -16,41 +16,44 @@
  * `reason: "explicit"`, the open-file routing, the board), never to the
  * system. A link to a task or an escalation that closed is what it was —
  * its number, its title, how and when it closed — read from main (the
- * archive, statiolake/project-items#207), quiet and going nowhere: there is
+ * archive), quiet and going nowhere: there is
  * nothing open to go to. A link that does not parse, or names nothing at
  * all — or a page with no provider — is the author's text, as text, with a
  * quiet Not found.
  */
 
+import { closedRef } from "../../model/archive";
+import { recordedTime } from "../../model/clockTime";
 import { useEffect, useState, type ReactNode } from "react";
+import { baseName } from "../../model/pathNames";
 import {
-  baseName,
   formatDevhubLink,
   linkToTarget,
+  onThisMac,
   parseDevhubLink,
   positionSuffix,
   resolveDevhubLink,
   type LinkPlaces,
   type ResolvedLink,
+  linkTargetName,
 } from "../../model/devhubLink";
-import type { AgentStatus } from "../../ipc/appShell";
-import type { ClosedLinkWire } from "../../ipc/contract";
+import type { ClosedLink } from "../../model/archive";
 import { PLACE_KIND_LABEL, PlaceChip } from "../components/PlaceChip";
 import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
 import type { BrowserOpener } from "../../model/fileOpeners";
 
-export interface DevhubLinks {
+export interface DevhubLinkActs {
   readonly places: LinkPlaces;
   /** Go there, as an explicit move. Rejects with what went wrong. */
   readonly navigate: (target: ResolvedLink) => Promise<void>;
   /** The open agent running `session`, or `null` (asked of main). */
   readonly sessionAgent: (session: string) => Promise<string | null>;
-  /** Task or escalation `id` closed, as main keeps it, or `null` (`ClosedLinkWire`). */
+  /** Task or escalation `id` closed, as main keeps it, or `null` (`ClosedLink`). */
   readonly closed: (
     kind: "task" | "escalation",
     id: number,
-  ) => Promise<ClosedLinkWire | null>;
+  ) => Promise<ClosedLink | null>;
   readonly reportFailure: (error: unknown) => void;
   /** Copy Link / Copy Markdown Link, through main, with its notice. */
   readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
@@ -60,7 +63,7 @@ export interface DevhubLinks {
    * A `devhub:file` link's HTML file in a browser (`model/fileOpeners.ts`),
    * in the browser of `workspaceId`, the Workspace that holds it. Absent
    * where there is no browser to ask; offered only for a Workspace on this
-   * Mac (`LinkableWorkspace.local`).
+   * Mac (`onThisMac`).
    */
   readonly openFileIn?: (
     path: string,
@@ -73,11 +76,11 @@ export interface DevhubLinks {
  * A published value (`publishedValue.tsx`): it changes with every app
  * snapshot, and a transcript holds many links.
  */
-const Links = createPublishedContext<DevhubLinks>();
+const Links = createPublishedContext<DevhubLinkActs>();
 
 export const DevhubLinksProvider = Links.Provider;
 
-export const useDevhubLinks: () => DevhubLinks | undefined = Links.useValue;
+export const useDevhubLinks: () => DevhubLinkActs | undefined = Links.useValue;
 
 /** The text an unusable link is left as, with the quiet mark. */
 function Missing({
@@ -100,16 +103,12 @@ function Chip({
   links,
 }: {
   readonly target: ResolvedLink;
-  readonly links: DevhubLinks;
+  readonly links: DevhubLinkActs;
 }) {
   const label = (() => {
     switch (target.kind) {
       case "agent":
-        return (
-          <span className="mac-place-chip-name">
-            {target.agent.displayName}
-          </span>
-        );
+        return <span className="mac-place-chip-name">{target.agent.name}</span>;
       case "workspace":
         return (
           <span className="mac-place-chip-name">{target.workspace.label}</span>
@@ -164,7 +163,7 @@ function Chip({
           ? {}
           : {
               file: target.path,
-              ...(openFileIn === undefined || !target.workspace.local
+              ...(openFileIn === undefined || !onThisMac(target.workspace)
                 ? {}
                 : {
                     openIn: (file: string, where: BrowserOpener) =>
@@ -178,12 +177,8 @@ function Chip({
   return (
     <PlaceChip
       kind={target.kind}
-      status={
-        target.kind === "agent"
-          ? (target.agent.status as AgentStatus)
-          : undefined
-      }
-      label={`${PLACE_KIND_LABEL[target.kind]} ${nameOf(target)}`}
+      status={target.kind === "agent" ? target.agent.drawn.status : undefined}
+      label={`${PLACE_KIND_LABEL[target.kind]} ${linkTargetName(target)}`}
       onPress={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -197,26 +192,6 @@ function Chip({
   );
 }
 
-/** A place's name, as its chip's accessible name says it. */
-function nameOf(target: ResolvedLink): string {
-  switch (target.kind) {
-    case "agent":
-      return target.agent.displayName;
-    case "workspace":
-      return target.workspace.label;
-    case "file":
-      return `${baseName(target.path)}${positionSuffix(target.line, target.column)}`;
-    case "task":
-      return `%${String(target.task.id)} ${target.task.title}`;
-    case "escalation":
-      return `!${String(target.escalation.id)} ${target.escalation.title}`;
-    case "orchestrator":
-      return "Orchestrator";
-    case "session":
-      return target.session.slice(0, 8);
-  }
-}
-
 /** A session link: the agent that runs it, once main has said which. */
 function SessionChip({
   session,
@@ -225,7 +200,7 @@ function SessionChip({
   href,
 }: {
   readonly session: string;
-  readonly links: DevhubLinks;
+  readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
   readonly href: string;
 }) {
@@ -275,11 +250,11 @@ function ClosedChip({
 }: {
   readonly kind: "task" | "escalation";
   readonly id: number;
-  readonly links: DevhubLinks;
+  readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
   readonly href: string;
 }) {
-  const [closed, setClosed] = useState<ClosedLinkWire | null | undefined>(
+  const [closed, setClosed] = useState<ClosedLink | null | undefined>(
     undefined,
   );
   useEffect(() => {
@@ -298,14 +273,14 @@ function ClosedChip({
   }, [links, kind, id]);
   if (closed === undefined || closed === null)
     return <Missing href={href}>{children}</Missing>;
-  const ref = `${kind === "task" ? "%" : "!"}${String(closed.id)}`;
+  const ref = closedRef(closed);
   const when = `${closed.how} ${closedDay(closed.at)}`;
   return (
     <PlaceChip
       kind={kind}
       closed
       href={href}
-      title={`${ref} は閉じています (${closed.how}, ${new Date(closed.at).toLocaleString()})${closed.taskId === undefined ? "" : `: %${String(closed.taskId)} のもの`}`}
+      title={`${ref} は閉じています（${closed.how}, ${recordedTime(closed.at)}）${closed.taskId === undefined ? "" : `: %${String(closed.taskId)} のもの`}`}
     >
       <span className="mac-place-chip-sub">{ref}</span>
       <span className="mac-place-chip-name">{closed.title}</span>

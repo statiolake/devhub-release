@@ -24,6 +24,7 @@ import type { LinkPort } from "../terminal/streamLink.js";
 import type { ControlRequest } from "./protocol.js";
 import { workspaceRootFor } from "./resolve.js";
 import type { ToolchainConnection } from "./controlServer.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** A pair of entangled ports: Electron's `MessageChannelMain` in DevHub. */
 export interface PortPair {
@@ -51,15 +52,15 @@ export async function toolchainTargetFor(
 ): Promise<ToolchainTarget> {
 	const root = workspaceRootFor(here, roots);
 	if (root === undefined) {
-		throw new Error(
+		throw new Refusal(
 			`${here} は開いているどのワークスペースにも入っていないので、ツールチェーンがありません。先に 'devhub <folder>' でフォルダを開いてください。`,
 		);
 	}
 	const toolchain = await toolchainOf(root);
 	const cwd = toolchain.paths.toToolchain(here);
 	if (cwd === undefined) {
-		throw new Error(
-			`${here} は ${root} のワークスペースのコンテナの中にありません。コンテナから見えるディレクトリで実行してください。`,
+		throw new Refusal(
+			`${here} は ${root} のワークスペースのコンテナの中にありません。コンテナから見えるフォルダで実行してください。`,
 		);
 	}
 	return { toolchain, cwd };
@@ -76,7 +77,7 @@ export function exitStatus(code: number | null, signal: string | null): number {
 			? undefined
 			: (constants.signals as Record<string, number | undefined>)[signal];
 	if (number === undefined) {
-		throw new Error(
+		throw new Refusal(
 			`the command ended without an exit status (${signal ?? "no signal"})`,
 		);
 	}
@@ -97,10 +98,6 @@ export async function runToolchain(
 	connection.onClose(() => {
 		cancel.cancel();
 	});
-	// The program's environment is the toolchain's own: the caller's is not
-	// sent, and a local `spawnStream` with none would run with no `PATH`.
-	const env = await target.toolchain.environment();
-
 	const stdin = channel();
 	const stderr = channel();
 	// Messages on a port wait for `start`; the command's stdin that arrives
@@ -128,10 +125,10 @@ export async function runToolchain(
 	const running = target.toolchain.spawnStream({
 		argv: request.argv,
 		cwd: target.cwd,
-		env,
+		// No env: the toolchain's own, never the caller's, which is not sent.
 		cancel,
-		from: stdin.port2,
-		errTo: stderr.port2,
+		source: stdin.port2,
+		errSink: stderr.port2,
 	});
 	const outputOver = (async () => {
 		for await (const chunk of running.stdout) {

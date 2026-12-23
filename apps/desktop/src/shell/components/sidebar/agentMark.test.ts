@@ -4,17 +4,25 @@
  * report.
  */
 
+import { anAgentId } from "../../../model/ids.testKit";
+import { taskId, troubleId } from "../../../model/orchestrationIds";
 import { describe, expect, it } from "vitest";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../../ipc/contract";
-import { taskWire } from "../../agents/taskFixture";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../../ipc/orchestratorBoard";
+import { taskWire } from "../../agents/task.fixture";
+import type { TaskStateKind } from "../../../model/taskState";
+import type { AgentLaunch } from "../../../model/agentLaunch";
+import type { AgentId } from "../../../model/ids";
 import { TROUBLE_STOPPED_WORD } from "../StatusMark";
 import { agentTooltipFacts } from "./rowDescription";
 import { agentMark } from "./status";
 
 const report = (blocking: boolean) => ({
-  id: 1,
+  id: troubleId(1),
   blocking,
-  origin: "agent" as const,
+  origin: "member" as const,
   title: "wrong",
   markdown: "",
   at: 1,
@@ -22,30 +30,32 @@ const report = (blocking: boolean) => ({
 
 function board(
   blocking: boolean | undefined,
-  list: "inProgress" | "waiting" | "answer" = "inProgress",
+  state: TaskStateKind = "processing",
 ): OrchestratorBoardWire {
   return {
     ...EMPTY_BOARD,
-    [list]: [
+    tasks: [
       taskWire({
-        id: 7,
+        id: taskId(7),
+        state,
         ...(blocking === undefined ? {} : { troubles: [report(blocking)] }),
       }),
     ],
-    agentStates: {
-      a: { task: { id: 7, title: "t", state: "processing" } },
-      b: {},
-    },
+    agentStates: { a: { taskId: taskId(7) }, b: {} },
   };
 }
 
-const agent = (id: string) =>
-  ({ id, status: "working", unread: undefined }) as const;
+const agent = (id: AgentId) =>
+  ({
+    id,
+    launch: undefined,
+    drawn: { status: "working", unread: undefined },
+  }) as const;
 
 describe("an Agent's mark in the Sidebar", () => {
-  it("is its task's stop when an open blocking trouble stands on its task, in whatever list the board has it", () => {
-    for (const list of ["inProgress", "waiting", "answer"] as const)
-      expect(agentMark(agent("a"), board(true, list))).toEqual({
+  it("is its task's stop when an open blocking trouble stands on its task, whatever the state", () => {
+    for (const state of ["processing", "waiting", "answer"] as const)
+      expect(agentMark(agent(anAgentId("a")), board(true, state))).toEqual({
         status: "failed",
         word: TROUBLE_STOPPED_WORD,
       });
@@ -53,20 +63,50 @@ describe("an Agent's mark in the Sidebar", () => {
 
   it("is its own status with no report, a report that does not block, or no task", () => {
     const own = { status: "working", word: "処理中" };
-    expect(agentMark(agent("a"), board(undefined))).toEqual(own);
-    expect(agentMark(agent("a"), board(false))).toEqual(own);
-    expect(agentMark(agent("b"), board(true))).toEqual(own);
-    expect(agentMark(agent("c"), EMPTY_BOARD)).toEqual(own);
+    expect(agentMark(agent(anAgentId("a")), board(undefined))).toEqual(own);
+    expect(agentMark(agent(anAgentId("a")), board(false))).toEqual(own);
+    expect(agentMark(agent(anAgentId("b")), board(true))).toEqual(own);
+    expect(agentMark(agent(anAgentId("c")), EMPTY_BOARD)).toEqual(own);
+  });
+
+  it("is its own status once the person knows of the trouble (「知らせを止める」)", () => {
+    const seen = { ...report(true), tasks: [taskId(7)], seen: { at: 2 } };
+    expect(
+      agentMark(agent(anAgentId("a")), {
+        ...board(undefined),
+        tasks: [taskWire({ id: taskId(7), troubles: [seen] })],
+      }),
+    ).toEqual({ status: "working", word: "処理中" });
+  });
+
+  it("is its launch while it has not started, whatever its status says", () => {
+    const starting = (launch: AgentLaunch) => ({
+      ...agent(anAgentId("b")),
+      drawn: { status: "unknown" as const, unread: undefined },
+      launch,
+    });
+    expect(
+      agentMark(
+        starting({ kind: "under_way", step: "connecting" }),
+        EMPTY_BOARD,
+      ),
+    ).toEqual({ status: "working", word: "接続中" });
+    expect(agentMark(starting({ kind: "failed" }), EMPTY_BOARD)).toEqual({
+      status: "failed",
+      word: "起動に失敗",
+    });
   });
 
   it("says the stop in the row's tooltip", () => {
     const row = {
-      ...agent("a"),
+      ...agent(anAgentId("a")),
       label: "A",
-      controlState: { kind: "running" },
+      close: { kind: "idle" },
     } as unknown as Parameters<typeof agentTooltipFacts>[0];
     expect(
-      agentTooltipFacts(row, undefined, undefined, true).map((one) => one.text),
+      agentTooltipFacts(row, undefined, board(true).tasks[0]).map(
+        (one) => one.text,
+      ),
     ).toContain(TROUBLE_STOPPED_WORD);
     expect(agentTooltipFacts(row).map((one) => one.text)).not.toContain(
       TROUBLE_STOPPED_WORD,

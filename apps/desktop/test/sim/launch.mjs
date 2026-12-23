@@ -4,7 +4,7 @@
 // the scratch root) and stays up until it is killed. For simulated use
 // (`docs/simulated-use.md`), never for a test stage.
 //
-//   node launch.mjs <root> [--port 9333] [--size 1400x900] [--scale 1]
+//   node launch.mjs <root> [--port <a free one>] [--size 1400x900] [--scale 1]
 //     [--settings-tail FILE] [--env NAME=VALUE]... [--puppet]
 //     [--trust alpha|beta|home|PATH]... [--mode dark|light]
 //
@@ -33,14 +33,18 @@
 // this writes that launcher as <root>/bin/devhub (the built CLI on this
 // app's control socket) and puts <root>/bin first on the app's PATH, which
 // its terminals and Agents inherit.
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { signalGroup } from "../../src/main/ownedProcess.testKit.ts";
-import { cliBinary, startApp } from "../harness/app.mjs";
-import { makeProfile, writeSettings } from "../harness/profile.mjs";
+import {
+  freePort,
+  installDevhub,
+  portInUse,
+  startApp,
+  trustUnder,
+} from "../harness/app.mjs";
+import { built, makeProfile, writeSettings } from "../harness/profile.mjs";
 
 const args = process.argv.slice(2);
 const root = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
@@ -63,7 +67,15 @@ args.forEach((a, i) => {
   env[k] = v.join("=");
 });
 const [w, h] = (opt("--size") ?? "1400x900").split("x").map(Number);
-const port = Number(opt("--port") ?? 9333);
+// Several of these may run side by side: a port of nobody's unless one is
+// named, and a named one that answers already is another's app.
+const port = Number(opt("--port") ?? (await freePort()));
+if (await portInUse(port)) {
+  console.error(
+    `port ${port} is in use: another DevHub may be there, and your input would go to it. Name another with --port, or leave it out for a free one (state.json says which).`,
+  );
+  process.exit(2);
+}
 const tail = opt("--settings-tail");
 
 const mode = opt("--mode") ?? "dark";
@@ -92,24 +104,7 @@ if (tail) {
     `\n${readFileSync(tail, "utf8").replaceAll("@HOME@", paths.home).replaceAll("@ROOT@", root)}`,
   );
 }
-// The launcher: the socket is read from state.json at each call, so it is
-// right whichever run of the app wrote it.
 const bin = join(root, "bin");
-mkdirSync(bin, { recursive: true });
-writeFileSync(
-  join(bin, "devhub"),
-  [
-    "#!/bin/sh",
-    "# The sim's 'devhub' on PATH (test/sim/launch.mjs).",
-    `state=${JSON.stringify(join(root, "state.json"))}`,
-    `DEVHUB_CONTROL_SOCKET=$(sed -n 's/.*"socket":"\\([^"]*\\)".*/\\1/p' "$state")`,
-    "export DEVHUB_CONTROL_SOCKET",
-    `export DEVHUB_LAUNCH_COMMAND='["/bin/false"]'`,
-    `exec ${JSON.stringify(cliBinary())} "$@"`,
-    "",
-  ].join("\n"),
-  { mode: 0o755 },
-);
 env.PATH = `${bin}:${env.PATH ?? process.env.PATH}`;
 // One run of the app; a restart (SIGHUP) is another, by this same process,
 // so its tmux server lives on: the harness ends the server when this
@@ -123,39 +118,22 @@ const start = async () => {
     logPath,
     env,
     seed: (userData) => {
-      if (trusted.length === 0) return;
+      installDevhub(bin, userData);
       const named = {
         alpha: paths.workspaceA,
         beta: paths.workspaceB,
         home: paths.home,
       };
-      const dir = join(userData, "devhub");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "folder-trust.json"),
-        JSON.stringify({
-          version: 3,
-          salt: randomBytes(32).toString("hex"),
-          units: trusted.map((name) => ({
-            unit: {
-              kind: "parent",
-              machine: "local",
-              path: realpathSync(named[name] ?? name),
-            },
-            grantedAt: new Date().toISOString(),
-          })),
-          servers: [],
-          legacyConfigs: [],
-        }),
-      );
+      if (trusted.length > 0)
+        trustUnder(userData, ...trusted.map((name) => named[name] ?? name));
     },
   }).catch((error) => {
     // The control socket lives deep in the scratch HOME (the user data
-    // directory), and a Unix socket path has at most 107 bytes: under a long
-    // root the app stops at startup with `listen EINVAL`.
+    // directory), and a Unix socket path has a limit: under a long root the
+    // app stops at startup with `listen EINVAL`.
     if (/listen EINVAL/.test(readFileSync(logPath, "utf8")))
       console.error(
-        `${root} is too long a root for the app's control socket (a Unix socket path is at most 107 bytes): use a short one, like /tmp/sim.`,
+        `${root} is too long a root for the app's control socket (a Unix socket path is at most ${built("main/runtime/socketDirectory").socketPathMost(process.platform)} bytes): use a short one, like /tmp/sim.`,
       );
     throw error;
   });

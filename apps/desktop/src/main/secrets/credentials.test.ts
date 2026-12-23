@@ -1,14 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { Redactions } from "../../model/redactions.js";
-import type { DevhubRef } from "../../model/secretRef.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { person } from "./person.testKit.js";
+import { type Questions } from "../questions/questions.js";
+import { questionsFor } from "../questions/questions.testKit.js";
+import { handedOut } from "./handedOut.js";
+import { SECRETS_PAGE, type DevhubRef } from "../../model/secretRef.js";
 import { AuditLog } from "../browser/audit.js";
 import {
 	CredentialRefused,
 	Credentials,
-	type ApprovalQuestion,
+	type CredentialQuestion,
 	type FillRequest,
 	type ProgramRequest,
 } from "./credentials.js";
@@ -79,18 +82,17 @@ afterEach(() => {
 });
 
 interface Setup {
+	readonly register: Questions;
 	readonly credentials: Credentials;
-	readonly questions: ApprovalQuestion[];
+	readonly questions: CredentialQuestion[];
 	readonly touchPrompts: string[];
-	readonly redactions: Redactions;
 }
 
 function setup(
 	options: {
 		answer?: (
-			question: ApprovalQuestion,
-			gone: AbortSignal,
-		) => Promise<string | undefined>;
+			question: CredentialQuestion,
+		) => Promise<string | undefined> | string | undefined;
 		touchId?: boolean;
 		touchApproves?: boolean;
 		forAgents?: readonly string[];
@@ -119,30 +121,26 @@ function setup(
 		"devhub://web/viewer": VALUE,
 		"devhub://local/staging-pin": "pin-for-tests",
 	};
-	const redactions = new Redactions();
 	const resolver = new SecretResolver({
 		store: {
 			label: "file",
 			get: (ref: DevhubRef) => Promise.resolve(values[ref.uri]),
+			whyAbsent: () => Promise.resolve(undefined),
 			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
 		},
 		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
-		redactions,
 		op: options.op ?? fakeOp({ missing: true }),
 	});
-	const questions: ApprovalQuestion[] = [];
+	const questions: CredentialQuestion[] = [];
 	const touchPrompts: string[] = [];
+	const register = questionsFor().questions;
 	const credentials = new Credentials({
+		questions: register,
 		book,
 		resolver,
 		sources: () => options.sources ?? ["devhub://web"],
 		forAgents: () => options.forAgents ?? [],
-		rememberUntilQuit: () => options.rememberUntilQuit ?? [],
 		approver: {
-			ask: (question, gone) => {
-				questions.push(question);
-				return options.answer?.(question, gone) ?? Promise.resolve("1");
-			},
 			touchId: () => options.touchId ?? false,
 			promptTouchId: (reason) => {
 				touchPrompts.push(reason);
@@ -151,7 +149,8 @@ function setup(
 		},
 		audit: new AuditLog(undefined),
 	});
-	return { credentials, questions, touchPrompts, redactions };
+	person(register, credentials, questions, options.answer ?? (() => "1"));
+	return { register, credentials, questions, touchPrompts };
 }
 
 async function request(
@@ -195,11 +194,22 @@ describe("the logins of a page", () => {
 		expect(credentials.noLogin(ORIGIN, list)).toContain("読めなかった出どころ");
 	});
 
+	it("says DevHub's own logins cannot be read, and what to do, rather than that there are none", async () => {
+		const { credentials } = setup();
+		writeFileSync(credentials.book.path, "{ half");
+		const list = await credentials.logins(`${ORIGIN}/login`);
+		expect(list.candidates).toEqual([]);
+		expect(list.unread).toHaveLength(1);
+		expect(list.unread[0]).toMatch(/^devhub:\/\/web: .*logins\.json/u);
+		expect(credentials.noLogin(ORIGIN, list)).toContain("読めなかった出どころ");
+		expect(readFileSync(credentials.book.path, "utf8")).toBe("{ half");
+	});
+
 	it("tells the person to register the site in DevHub or 1Password when every source was read", async () => {
 		const { credentials } = setup({ sources: ["devhub://other"] });
 		const list = await credentials.logins(`${ORIGIN}/login`);
 		const said = credentials.noLogin(ORIGIN, list);
-		expect(said).toContain("devhub --tell secrets logins add");
+		expect(said).toContain(SECRETS_PAGE);
 		expect(said).toContain("1Password");
 	});
 
@@ -265,7 +275,7 @@ describe("the logins of a 1Password vault", () => {
 
 	it("resolves the password and the code through op, a reference or an id in its argv, never a value", async () => {
 		const calls: string[][] = [];
-		const { credentials, redactions } = setup({
+		const { credentials } = setup({
 			sources: ["op://Private"],
 			op: fakeOp({ answer, calls }),
 		});
@@ -273,7 +283,7 @@ describe("the logins of a 1Password vault", () => {
 			.candidates;
 		const value = await credentials.value(candidate!, "fill-login");
 		expect(value.reveal("fill")).toBe("op-password-for-tests");
-		expect(redactions.apply("op-password-for-tests")).not.toContain(
+		expect(handedOut.masked("op-password-for-tests")).not.toContain(
 			"op-password-for-tests",
 		);
 		const code = await candidate!.otp!("fill-login --otp");
@@ -358,9 +368,9 @@ describe("the person's approval of a fill", () => {
 		});
 		expect(questions).toHaveLength(1);
 		expect(questions[0]!.question).toContain("Touch ID より弱い承認");
-		expect(questions[0]!.cliRefusal).toContain(
-			"pane answer では答えられません",
-		);
+		// DevHub's own question, never an Agent's request or a pane's.
+		expect(questions[0]!.card.agentId).toBe("agent-1");
+		expect(questions[0]!.card.input).toBeUndefined();
 		expect(questions[0]!.rows.map((row) => row.word)).toEqual(["1", "deny"]);
 	});
 
@@ -385,28 +395,75 @@ describe("the person's approval of a fill", () => {
 		expect(questions).toEqual([]);
 	});
 
-	it("refuses when the person says no, and when they close it", async () => {
+	it("refuses when the person says no", async () => {
 		const denied = setup({ answer: () => Promise.resolve("deny") });
 		await expect(
 			denied.credentials.approve(
 				await request(denied.credentials, { user: "alice@example.com" }),
 			),
 		).rejects.toThrow(/承認しなかった/u);
-		const closed = setup({ answer: () => Promise.resolve(undefined) });
-		await expect(
-			closed.credentials.approve(
-				await request(closed.credentials, { user: "alice@example.com" }),
-			),
-		).rejects.toThrow(CredentialRefused);
+	});
+
+	it("stands until the person answers: no time limit, each question its own, and only a row's word settles it", async () => {
+		vi.useFakeTimers();
+		try {
+			const { register, credentials, questions } = setup({
+				answer: () => undefined,
+			});
+			let settled = 0;
+			const asked = [1, 2].map(async () => {
+				const approved = await credentials.approve(
+					await request(credentials, { user: "alice@example.com" }),
+				);
+				settled += 1;
+				return approved;
+			});
+			await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+			expect(settled).toBe(0);
+			// A second question does not displace the first: both stand.
+			expect(credentials.questions().map((one) => one.id)).toEqual(
+				questions.map((one) => one.id),
+			);
+			expect(questions).toHaveLength(2);
+			expect(register.answer(questions[0]!.id, { word: "9" })).toBe(false);
+			expect(register.answer("q999", { word: "1" })).toBe(false);
+			expect(register.answer(questions[1]!.id, { word: "1" })).toBe(true);
+			await expect(asked[1]).resolves.toMatchObject({ via: "dialog" });
+			expect(credentials.questions().map((one) => one.id)).toEqual([
+				questions[0]!.id,
+			]);
+			// Answered once: the same answer again reaches nothing.
+			expect(register.answer(questions[1]!.id, { word: "1" })).toBe(false);
+			expect(register.answer(questions[0]!.id, { word: "deny" })).toBe(true);
+			await expect(asked[0]).rejects.toThrow(/承認しなかった/u);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("is refused by the escalation that points at it, and only that one: its Agent, its number and its time", async () => {
+		const { credentials, questions } = setup({ answer: () => undefined });
+		const asked = credentials.approve(
+			await request(credentials, { user: "alice@example.com" }),
+		);
+		await vi.waitFor(() => expect(questions).toHaveLength(1));
+		const [{ id: question, since }] = questions as [CredentialQuestion];
+		const agentId = "agent-1";
+		expect(credentials.refuse({ agentId: "agent-2", question, since })).toBe(
+			false,
+		);
+		expect(credentials.refuse({ agentId, question, since: since - 1 })).toBe(
+			false,
+		);
+		expect(credentials.refuse({ agentId, question, since })).toBe(true);
+		await expect(asked).rejects.toThrow(/承認しなかった/u);
+		expect(credentials.refuse({ agentId, question, since })).toBe(false);
 	});
 
 	it("withdraws the question when the command that asked is gone", async () => {
 		const gone = new AbortController();
-		const { credentials } = setup({
-			answer: (_question, signal) =>
-				new Promise((resolve) => {
-					signal.addEventListener("abort", () => resolve(undefined));
-				}),
+		const { register, credentials, questions } = setup({
+			answer: () => undefined,
 		});
 		const asked = credentials.approve(
 			await request(credentials, {
@@ -415,8 +472,13 @@ describe("the person's approval of a fill", () => {
 			}),
 		);
 		gone.abort();
-		await expect(asked).rejects.toThrow(/取り下げました/u);
+		// Withdrawn is said as withdrawn: it is nobody's answer.
+		await expect(asked).rejects.toThrow(
+			/取り下げました \(マスターは答えていません\)/u,
+		);
 		expect(credentials.pending()).toEqual([]);
+		expect(credentials.questions()).toEqual([]);
+		expect(register.answer(questions[0]!.id, { word: "1" })).toBe(false);
 	});
 
 	it("asks Touch ID after the choice where there is one, and refuses without it", async () => {
@@ -449,32 +511,29 @@ describe("the person's approval of a fill", () => {
 		const [waiting] = without.credentials.pending();
 		expect(waiting).toMatchObject({ agent: "Alice's Agent", where: ORIGIN });
 		expect(() =>
-			without.credentials.approveFromCli(waiting!.id, "alice@example.com"),
+			without.credentials.approveAtTerminal(waiting!.id, "alice@example.com"),
 		).toThrow(/Touch ID がない/u);
 		release("deny");
 		await expect(asked).rejects.toThrow(CredentialRefused);
 
 		const touch = setup({
 			touchId: true,
-			answer: (_question, gone) =>
-				new Promise((resolve) => {
-					gone.addEventListener("abort", () => resolve(undefined));
-				}),
+			answer: () => undefined,
 		});
 		const fromCli = touch.credentials.approve(await request(touch.credentials));
 		const [pending] = touch.credentials.pending();
 		expect(() =>
-			touch.credentials.approveFromCli(pending!.id, undefined),
+			touch.credentials.approveAtTerminal(pending!.id, undefined),
 		).toThrow(/--user/u);
 		expect(
-			touch.credentials.approveFromCli(pending!.id, "bob@example.com"),
+			touch.credentials.approveAtTerminal(pending!.id, "bob@example.com"),
 		).toContain("Touch ID");
 		await expect(fromCli).resolves.toMatchObject({
 			via: "touch-id",
 			chosen: { user: "bob@example.com" },
 		});
 		expect(() =>
-			touch.credentials.approveFromCli(pending!.id, undefined),
+			touch.credentials.approveAtTerminal(pending!.id, undefined),
 		).toThrow(/待っている承認/u);
 	});
 
@@ -492,6 +551,57 @@ describe("the person's approval of a fill", () => {
 		credentials.forget("agent-1");
 		await fill();
 		expect(questions).toHaveLength(2);
+	});
+
+	it("is asked with its warning whatever was remembered, typing it oneself first, in DevHub's window only", async () => {
+		const answers = ["1", "1", "deny"];
+		const { credentials, questions } = setup({
+			rememberUntilQuit: ["devhub://web"],
+			touchId: true,
+			answer: () => answers.shift(),
+		});
+		const fill = async (warning?: string) =>
+			credentials.approve({
+				...(await request(credentials, { user: "alice@example.com" })),
+				...(warning === undefined ? {} : { warning }),
+			});
+		await fill();
+		const warning =
+			"このサイトでは、エージェントがスクリプトを実行したことがある";
+		await expect(fill(warning)).resolves.toMatchObject({ via: "touch-id" });
+		const [, warned] = questions;
+		expect(warned!.question).toContain(warning);
+		expect(warned!.rows.map((row) => row.label)[0]).toBe("自分で入力する");
+		expect(warned!.rows).toHaveLength(2);
+		expect(warned!.card.touchId).toBe(false);
+		await expect(fill(warning)).rejects.toThrow(
+			/スクリプトを実行したことがある.*自分で入力することを選びました/u,
+		);
+		// What was remembered before is as it was where nothing warns.
+		await expect(fill()).resolves.toMatchObject({ via: "remembered" });
+	});
+
+	it("may have the site's data cleared instead: no Touch ID, nothing filled, and the Agent is told how it went", async () => {
+		const { credentials, questions } = setup({
+			touchId: false,
+			answer: () => "instead",
+		});
+		let run = () => Promise.resolve();
+		const fill = async () =>
+			credentials.approve({
+				...(await request(credentials, { user: "alice@example.com" })),
+				warning: "このサイトでは、エージェントがスクリプトを実行したことがある",
+				clearing: { site: "example.com", run: () => run() },
+			});
+		await expect(fill()).rejects.toThrow(
+			/サインインは切れています.*まだ入力していません.*もう一度頼んで/u,
+		);
+		expect(questions[0]!.rows.map((row) => row.label).at(-1)).toBe(
+			"example.com のデータを消す",
+		);
+		expect(questions[0]!.question).toContain("サインインも切れます");
+		run = () => Promise.reject(new Error("disk is full"));
+		await expect(fill()).rejects.toThrow(/消し切れませんでした.*disk is full/u);
 	});
 
 	it("is asked every time for a source not listed to be remembered", async () => {
@@ -520,11 +630,11 @@ describe("a secret an Agent may fill", () => {
 	});
 
 	it("is resolved through the resolver, so its value is masked from then on", async () => {
-		const { credentials, redactions } = setup();
+		const { credentials } = setup();
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
 			.candidates;
 		await credentials.value(candidate!, "fill-login");
-		expect(redactions.apply(`typed ${VALUE}`)).not.toContain(VALUE);
+		expect(handedOut.masked(`typed ${VALUE}`)).not.toContain(VALUE);
 	});
 });
 
@@ -534,7 +644,7 @@ describe("a one-time code", () => {
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
 			.candidates;
 		// DevHub's entries hold no code: nothing is opened.
-		credentials.openOtp("agent-1", 1, ORIGIN, candidate!);
+		credentials.openOtp("agent-1", 1, ORIGIN, candidate!, false);
 		expect(() => credentials.otpFor("agent-1", 1, ORIGIN)).toThrow(
 			/ワンタイムパスワードつきのログインがない/u,
 		);
@@ -543,8 +653,11 @@ describe("a one-time code", () => {
 			...candidate!,
 			otp: () => Promise.reject(new Error("not read in this test")),
 		};
-		credentials.openOtp("agent-1", 1, ORIGIN, withCode);
-		expect(credentials.otpFor("agent-1", 1, ORIGIN)).toBe(withCode);
+		credentials.openOtp("agent-1", 1, ORIGIN, withCode, true);
+		expect(credentials.otpFor("agent-1", 1, ORIGIN)).toMatchObject({
+			chosen: withCode,
+			warned: true,
+		});
 		expect(() => credentials.otpFor("agent-1", 2, ORIGIN)).toThrow(
 			CredentialRefused,
 		);
@@ -574,7 +687,7 @@ describe("the person's approval of a program run with secrets", () => {
 		],
 		argv: ["curl", "-sS", "https://api.example.com/a b"],
 		cwd: "/home/user/app",
-		where: "",
+		machine: {},
 		...over,
 	});
 
@@ -597,7 +710,17 @@ describe("the person's approval of a program run with secrets", () => {
 		expect(question!.question).toContain("/home/user/app");
 		expect(question!.question).toContain("Touch ID より弱い承認");
 		expect(question!.rows.map((row) => row.word)).toEqual(["1", "deny"]);
-		expect(question!.cliRefusal).toContain("pane answer では答えられません");
+		expect(question!.workspaceId).toBe("w1");
+	});
+
+	it("names no Workspace for one that asks from none", async () => {
+		const { credentials, questions } = setup({
+			forAgents: ["devhub://local/staging-pin"],
+		});
+		await credentials.approveProgram(
+			program(credentials, { agentId: undefined, workspaceId: undefined }),
+		);
+		expect(questions[0]).not.toHaveProperty("workspaceId");
 	});
 
 	it("refuses a reference that is not in [secrets] for_agents, naming where it is listed", () => {
@@ -605,7 +728,7 @@ describe("the person's approval of a program run with secrets", () => {
 		expect(() =>
 			credentials.agentRef(
 				"devhub://local/staging-pin",
-				"渡しませんでした (何も実行していません)",
+				"渡しませんでした（何も実行していません）",
 			),
 		).toThrow(/\[secrets\] for_agents にないため、渡しませんでした/u);
 	});
@@ -633,10 +756,7 @@ describe("the person's approval of a program run with secrets", () => {
 		const { credentials } = setup({
 			forAgents: ["devhub://local/staging-pin"],
 			touchId: true,
-			answer: (_question, gone) =>
-				new Promise((resolve) => {
-					gone.addEventListener("abort", () => resolve(undefined));
-				}),
+			answer: () => undefined,
 		});
 		const asked = credentials.approveProgram(program(credentials));
 		const [pending] = credentials.pending();
@@ -646,7 +766,7 @@ describe("the person's approval of a program run with secrets", () => {
 			choices: ["curl"],
 		});
 		expect(pending!.what).toContain("curl");
-		expect(credentials.approveFromCli(pending!.id, undefined)).toContain(
+		expect(credentials.approveAtTerminal(pending!.id, undefined)).toContain(
 			"Touch ID",
 		);
 		await expect(asked).resolves.toBe("touch-id");

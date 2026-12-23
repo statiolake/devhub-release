@@ -6,6 +6,7 @@ import {
 	dialogBlocks,
 	dialogHost,
 	dialogModalLine,
+	dialogRows,
 	dialogSite,
 	dialogWaitingRefusal,
 	pageDialogType,
@@ -38,6 +39,15 @@ describe("a page's dialog", () => {
 		expect(dialogHost("about:blank")).toBe("about:blank");
 	});
 
+	it("has OK alone for an alert, and the answer that goes on before the one that does not for the rest", () => {
+		const labels = (type: PageDialog["type"]) =>
+			dialogRows(type).map((row) => `${row.word} ${row.label}`);
+		expect(labels("alert")).toEqual(["accept OK"]);
+		expect(labels("confirm")).toEqual(["accept OK", "deny キャンセル"]);
+		expect(labels("prompt")).toEqual(["accept OK", "deny キャンセル"]);
+		expect(labels("beforeunload")).toEqual(["accept 離れる", "deny とどまる"]);
+	});
+
 	it("blocks its page, but a beforeunload, which Electron answered already", () => {
 		expect(dialogBlocks({ type: "alert" })).toBe(true);
 		expect(dialogBlocks({ type: "prompt" })).toBe(true);
@@ -46,7 +56,7 @@ describe("a page's dialog", () => {
 
 	it("tells the Agent what it asks and how to answer it", () => {
 		const line = dialogModalLine(confirm);
-		expect(line).toContain("example.com の確認ダイアログ (confirm)");
+		expect(line).toContain("example.com の確認ダイアログ（confirm）");
 		expect(line).toContain('"削除しますか？"');
 		expect(line).toContain("handle-dialog --accept");
 		expect(line).toContain("--dismiss");
@@ -89,7 +99,7 @@ describe("a page's dialog", () => {
 	});
 
 	it("names who answered", () => {
-		expect(dialogAnswererWords({ kind: "person" })).toBe("マスターがペインで");
+		expect(dialogAnswererWords({ kind: "person" })).toBe("マスターがペーンで");
 		expect(
 			dialogAnswererWords({ kind: "agent", agentId: "a1", road: "cdp" }),
 		).toBe("エージェントが CDP で");

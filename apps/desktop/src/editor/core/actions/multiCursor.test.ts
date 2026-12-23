@@ -5,7 +5,7 @@
  */
 
 import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("gb", () => {
   it("adds a cursor at the next match of the word, as a whole word", () => {

@@ -1,6 +1,7 @@
 /** The extension host's arguments (`entry.ts`). */
 
-import type { HostRole } from "../ipc/extensionHost.js";
+import type { PartRole } from "../../../../packages/extension-api/devhub.js";
+import { WORKSPACE_SIDES } from "../model/workspaceFile.js";
 
 /** What the arguments say, or why they say nothing. */
 export type HostArguments =
@@ -9,7 +10,7 @@ export type HostArguments =
     }
   | {
       readonly kind: "link";
-      readonly roles: readonly HostRole[];
+      readonly roles: readonly PartRole[];
       readonly workspace: string;
     }
   /** A part's own process (`parts/runner.ts`), forked by its host. */
@@ -18,7 +19,7 @@ export type HostArguments =
 
 export function parseHostArguments(argv: readonly string[]): HostArguments {
   if (argv.length === 1 && argv[0] === "--part") return { kind: "part" };
-  const roles = new Set<HostRole>();
+  const roles = new Set<PartRole>();
   let workspace: string | undefined;
   for (const word of argv) {
     if (word === "--ui") roles.add("ui");
@@ -52,9 +53,7 @@ export function parseHostArguments(argv: readonly string[]): HostArguments {
   }
   return {
     kind: "link",
-    roles: (["machine", "toolchain"] as const).filter((role) =>
-      roles.has(role),
-    ),
+    roles: WORKSPACE_SIDES.filter((role) => roles.has(role)),
     workspace,
   };
 }

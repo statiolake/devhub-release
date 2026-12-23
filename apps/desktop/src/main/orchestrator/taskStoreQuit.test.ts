@@ -11,23 +11,30 @@ import {
 	existsSync,
 	mkdtempSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TASKS_FILE, TaskStore, type TaskStoreIo } from "./taskStore.js";
+import { keepAside, setAside } from "../storage/jsonFile.js";
+import {
+	flushUnwrittenFiles,
+	onUnwrittenFiles,
+} from "../storage/unwrittenFiles.js";
+import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import type { TaskStoreIo } from "./tasksOnDisk.js";
 
 const dirs: string[] = [];
 afterEach(() => {
+	onUnwrittenFiles(() => undefined);
+	flushUnwrittenFiles(() => undefined);
 	for (const dir of dirs.splice(0))
 		rmSync(dir, { recursive: true, force: true });
 });
 
 /** A store on disk whose delayed writes wait in `later` until run. */
-function store() {
+function store(disk: { full: boolean } = { full: false }) {
 	const dir = mkdtempSync(join(tmpdir(), "devhub-tasks-quit-"));
 	dirs.push(dir);
 	const later: (() => void)[] = [];
@@ -35,12 +42,14 @@ function store() {
 		exists: existsSync,
 		read: (path) => readFileSync(path, "utf8"),
 		write: (path, text) => {
+			if (disk.full) throw new Error("ENOSPC: no space left on device");
 			writeFileSync(path, text);
 		},
 		append: (path, text) => {
 			appendFileSync(path, text);
 		},
-		moveAside: renameSync,
+		keepAside,
+		setAside,
 		later: (write) => later.push(write),
 	};
 	const written = () =>
@@ -51,6 +60,29 @@ function store() {
 			: [];
 	return { ...TaskStore.load(dir, io), later, written };
 }
+
+describe("a write that fails", () => {
+	it("is told, throws at nobody, and what waited is written by the next change's or the last one", () => {
+		const disk = { full: true };
+		const said: string[][] = [];
+		onUnwrittenFiles((files) =>
+			said.push([...files.values()].map((one) => one.reason)),
+		);
+		const { store: tasks, later, written } = store(disk);
+		tasks.createTask({ title: "A" }, 1);
+		later.splice(0).forEach((write) => write());
+		expect(said).toEqual([["ENOSPC: no space left on device"]]);
+		expect(written()).toEqual([]);
+		// The next change has a write of its own to come.
+		tasks.createTask({ title: "B" }, 2);
+		expect(later).toHaveLength(1);
+		tasks.writeNow();
+		expect(written()).toEqual([]);
+		disk.full = false;
+		flushUnwrittenFiles();
+		expect(written()).toEqual(["A", "B"]);
+	});
+});
 
 describe("the task store as DevHub quits", () => {
 	it("holds a change for its delayed write while DevHub runs", () => {

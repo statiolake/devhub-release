@@ -72,9 +72,18 @@ def base_app() -> Path:
 
 # What "About DevHub" says about who made it. The macOS About panel reads this
 # key straight from the running bundle, and Electron's own bundle arrives with
-# GitHub's. The licences of what DevHub redistributes ride along in
-# `Contents/Resources/licenses`, written by package-nightly.py.
-COPYRIGHT = "Copyright (C) 2026 DevHub contributors. MIT licensed."
+# GitHub's. The holder and year are LICENSE's own copyright line, read from
+# it so the two never disagree. The licences of what DevHub redistributes
+# ride along in `Contents/Resources/licenses`, written by package-nightly.py.
+def copyright_line(license_text: str) -> str:
+	"""LICENSE's `Copyright (c) <year> <holder>` line, as the About panel says it."""
+	for line in license_text.splitlines():
+		if line.startswith("Copyright "):
+			return f"{line.strip()}. MIT licensed."
+	raise SystemExit("LICENSE has no `Copyright` line for the bundle's About panel")
+
+
+COPYRIGHT = copyright_line((Path(__file__).resolve().parent.parent / "LICENSE").read_text())
 
 
 # What macOS shows in the microphone prompt, the first time the GUI Agent
@@ -362,7 +371,7 @@ def _stamp_state(base: Path) -> str:
 	All of them belong in the stamp. The Electron moves with its pinned version,
 	DevHub's version is now written into the plist and so a bumped version with
 	a kept clone is a bundle claiming the version before it, the names change
-	whenever `product-overrides.json` does, the icon changes
+	whenever `apps/desktop/product.json` does, the icon changes
 	whenever `scripts/package-icon.sh` is re-run, the checkout's path is written
 	into the launcher and so a clone carried to a new path is a clone pointing
 	at a checkout that is no longer there, and this file holds how a bundle is

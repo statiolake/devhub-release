@@ -1,39 +1,131 @@
 /**
- * The `devhub` command's requests, as the Go command sends them
- * (`cli/testdata/requests.jsonl`, written and checked by `cli/fixture_test.go`),
- * accepted by the app as they are. One statement of the protocol, read by
- * both suites (`docs/devhub-cli.md`).
+ * The two halves of the `devhub` command's protocol, held together by what
+ * each side writes in `cli/testdata/` (`cli/fixture_test.go` is the other
+ * half of this file). The command's requests and its input are written there
+ * and read here; the app's answers, its frames, how it expands a path and what both know without
+ * saying it are written here (`DEVHUB_UPDATE_FIXTURE=1`) and read there.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseControlRequest } from "./protocol.js";
+import { PEER_COMMAND } from "../secrets/ssh/sshPeer.js";
+import { CLIPBOARD_TOOLS } from "../terminal/clipboardShims.js";
+import { HUB_FRAME, HUB_COMMAND, HUB_PROTOCOL } from "../terminal/hubChild.js";
+import { MAX_FILE, MAX_TOTAL } from "../orchestrator/attachments.js";
+import { DEVHUB_VARIABLES } from "./devhubLine.js";
+import { INSTALL_COMMAND_HINT } from "./install.js";
+import {
+	MAX_CLIPBOARD_BYTES,
+	parseControlRequest,
+	parseToolchainInput,
+	REQUESTS,
+	type ControlHeld,
+	type ControlResponse,
+	type ToolchainFrame,
+} from "./protocol.js";
+import { expandPath } from "./resolve.js";
 import { tellFromWords } from "./tell/request.js";
 
-const FIXTURE = fileURLToPath(
-	new URL("../../../../../cli/testdata/requests.jsonl", import.meta.url),
-);
-const lines = readFileSync(FIXTURE, "utf8").split("\n").filter(Boolean);
+const fixture = (name: string) =>
+	fileURLToPath(
+		new URL(`../../../../../cli/testdata/${name}`, import.meta.url),
+	);
+const linesOf = (name: string) =>
+	readFileSync(fixture(name), "utf8").split("\n").filter(Boolean);
+const lines = linesOf("requests.jsonl");
+
+/** An answer for each field one can have: a new field does not compile without. */
+const ANSWERS: {
+	readonly [F in keyof Required<ControlResponse>]: ControlResponse & {
+		readonly [K in F]-?: ControlResponse[K];
+	};
+} = {
+	ok: { ok: false, message: "DevHub が動いていません。" },
+	message: { ok: true, message: "opened /work/a.ts" },
+	data: { ok: true, message: "", data: { text: "from the Mac" } },
+	json: { ok: true, message: "1 agent", data: { agents: ["A1"] }, json: true },
+	usage: { ok: false, message: "no such verb", usage: true },
+	stdin: { ok: false, message: "text is piped in", stdin: true },
+	files: { ok: false, message: "files", files: ["/srv/app/shot.png"] },
+	waiting: { ok: true, message: "opened /work/a.ts", waiting: true },
+	starting: { ok: true, message: "DevHub is starting.", starting: true },
+};
+const HELD: ControlHeld = { held: true };
+
+/** The fields of each of a union's kinds. */
+type FieldOf<T> = T extends unknown ? keyof T : never;
+/** A frame for each field one can have. */
+const FRAMES: { readonly [F in FieldOf<ToolchainFrame>]: ToolchainFrame } = {
+	held: HELD,
+	stdin: { stdin: true },
+	stdout: { stdout: "b3V0Cg==" },
+	stderr: { stderr: "ZXJyCg==" },
+	ok: { ok: true, code: 0 },
+	code: { ok: true, code: 130 },
+	message: { ok: false, message: "nothing ran" },
+};
+
+/** What the command knows of the app without being told: `cli/testdata/known.json`. */
+const KNOWN = {
+	variables: DEVHUB_VARIABLES,
+	installHint: INSTALL_COMMAND_HINT,
+	clipboardBytes: MAX_CLIPBOARD_BYTES,
+	attachmentBytes: MAX_FILE,
+	attachmentsBytes: MAX_TOTAL,
+	clipboardTools: CLIPBOARD_TOOLS,
+	hub: { command: HUB_COMMAND, protocol: HUB_PROTOCOL, frames: HUB_FRAME },
+	peerCommand: PEER_COMMAND,
+};
+
+/** Paths as typed, where, and what each is: the command expands an open's itself. */
+const PATHS = [
+	{ raw: "~", cwd: "/w", home: "/home/u" },
+	{ raw: "~", cwd: "/w", home: "/home/u/" },
+	{ raw: "~", cwd: "/w", home: "/" },
+	{ raw: "~/x", cwd: "/w", home: "/home/u" },
+	{ raw: "~/x", cwd: "/w", home: "/home/u/" },
+	{ raw: "~/x", cwd: "/w", home: "/" },
+	{ raw: "~/", cwd: "/w", home: "/home/u" },
+	{ raw: "~x", cwd: "/w", home: "/home/u" },
+	{ raw: "/abs", cwd: "/w", home: "/home/u" },
+	{ raw: "rel/x", cwd: "/w", home: "/home/u" },
+	{ raw: "rel/x", cwd: "/", home: "/home/u" },
+	{ raw: "../x", cwd: "/w", home: "/home/u" },
+].map((one) => ({ ...one, path: expandPath(one.raw, one.cwd, one.home) }));
+
+const asLines = (values: readonly unknown[]) =>
+	values.map((value) => `${JSON.stringify(value)}\n`).join("");
+
+describe("what the app says, and what both know", () => {
+	it.each([
+		["answers.jsonl", asLines([HELD, ...Object.values(ANSWERS)])],
+		["frames.jsonl", asLines(Object.values(FRAMES))],
+		["paths.jsonl", asLines(PATHS)],
+		["known.json", `${JSON.stringify(KNOWN, undefined, 2)}\n`],
+	])("is what the command's suite reads: %s", (name, now) => {
+		if (process.env["DEVHUB_UPDATE_FIXTURE"] === "1")
+			writeFileSync(fixture(name), now);
+		expect(readFileSync(fixture(name), "utf8")).toBe(now);
+	});
+});
 
 describe("what the devhub command sends", () => {
-	it("has every request kind the command uses", () => {
-		const kinds = new Set(
-			lines.map((line) => (JSON.parse(line) as { kind: string }).kind),
-		);
-		expect([...kinds].sort()).toEqual(
-			[
-				"activate",
-				"add-agent",
-				"clipboard",
-				"metrics",
-				"open",
-				"ping",
-				"tell",
-				"toolchain",
-				"version",
-				"wait-ended",
-			].sort(),
+	it("is every request there is, with every field one can carry", () => {
+		const sent = new Map<string, Set<string>>();
+		for (const line of lines) {
+			const { kind, ...fields } = JSON.parse(line) as { kind: string };
+			const seen = sent.get(kind) ?? new Set();
+			for (const field of Object.keys(fields)) seen.add(field);
+			sent.set(kind, seen);
+		}
+		expect(sent).toEqual(
+			new Map(
+				Object.entries(REQUESTS).map(([kind, fields]) => [
+					kind,
+					new Set(Object.keys(fields)),
+				]),
+			),
 		);
 	});
 
@@ -43,6 +135,11 @@ describe("what the devhub command sends", () => {
 			expect(parseControlRequest(line)).toEqual(JSON.parse(line));
 		});
 	}
+
+	it("is input the app takes, as sent", () => {
+		for (const line of linesOf("input.jsonl"))
+			expect(parseToolchainInput(line)).toEqual(JSON.parse(line));
+	});
 
 	it("carries group ask's handles, in order, to the app's verb", () => {
 		const asks = lines
@@ -61,7 +158,7 @@ describe("what the devhub command sends", () => {
 		]);
 	});
 
-	it("puts trouble's piped --body - where the '-' stood (#185)", () => {
+	it("puts trouble's piped --body - where the '-' stood", () => {
 		const troubles = lines
 			.map((line) => parseControlRequest(line))
 			.flatMap((request) =>

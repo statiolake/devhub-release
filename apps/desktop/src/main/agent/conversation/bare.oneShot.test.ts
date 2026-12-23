@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { Refusal } from "../../../model/refusal.js";
 import {
 	CLAUDE_BARE_FLAGS,
-	isOneShotKind,
 	oneShotArgs,
 	oneShotReply,
 	type OneShotExit,
@@ -14,14 +14,33 @@ const exit = (stdout: string, code = 0, stderr = ""): OneShotExit => ({
 	signal: null,
 });
 
-describe("a bare profile's one-shot run", () => {
-	it("is Claude's and Codex's only", () => {
-		expect(isOneShotKind("claude")).toBe(true);
-		expect(isOneShotKind("codex")).toBe(true);
-		for (const kind of ["opencode", "cursor", "acp"])
-			expect(isOneShotKind(kind)).toBe(false);
-	});
+/** What Claude writes around its result where its verbose output is on. */
+const AROUND = {
+	init: { type: "system", subtype: "init", session_id: "0b1c", tools: [] },
+	hook: { type: "system", subtype: "hook_response", stdout: "{}" },
+	said: { type: "assistant", message: { content: [] }, session_id: "0b1c" },
+	limits: { type: "rate_limit_event", rate_limit_info: {} },
+};
+const RESULT = {
+	type: "result",
+	subtype: "success",
+	is_error: false,
+	result: "YES",
+	session_id: "0b1c",
+};
+const YES = { text: "YES", session: "0b1c" };
 
+const refusalOf = (read: () => unknown): Refusal => {
+	try {
+		read();
+	} catch (error: unknown) {
+		if (error instanceof Refusal) return error;
+		throw error;
+	}
+	throw new Error("it was read");
+};
+
+describe("a bare profile's one-shot run", () => {
 	it("runs Claude as -p with the bare flags, the profile's arguments first, the question on stdin", () => {
 		const args = oneShotArgs("claude", ["--model", "haiku"], "/x/i.md");
 		expect(args).toEqual([
@@ -63,6 +82,98 @@ describe("a bare profile's one-shot run", () => {
 				),
 			),
 		).toEqual({ text: "YES", session: "0b1c" });
+	});
+
+	it("reads Claude's result out of the array of every message (its verbose output)", () => {
+		const { init, hook, said, limits } = AROUND;
+		expect(
+			oneShotReply(
+				"claude",
+				exit(JSON.stringify([hook, init, said, limits, RESULT])),
+			),
+		).toEqual(YES);
+	});
+
+	it("reads Claude's result among lines of others, last or not", () => {
+		const { init, limits } = AROUND;
+		const lines = [init, RESULT, limits].map((line) => JSON.stringify(line));
+		expect(
+			oneShotReply("claude", exit(`a wrapper's note\n${lines.join("\n")}\n`)),
+		).toEqual(YES);
+	});
+
+	it("takes Claude's last result, whatever its subtype and further fields", () => {
+		expect(
+			oneShotReply(
+				"claude",
+				exit(
+					JSON.stringify([
+						{ ...RESULT, result: "NO" },
+						{ ...RESULT, subtype: "not_known_yet", more: { of: "it" } },
+					]),
+				),
+			),
+		).toEqual(YES);
+	});
+
+	it("fails on an error result in the array, with the errors it lists", () => {
+		expect(() =>
+			oneShotReply(
+				"claude",
+				exit(
+					JSON.stringify([
+						AROUND.init,
+						{
+							type: "result",
+							subtype: "error_max_turns",
+							is_error: true,
+							errors: ["Reached the limit of 1 turn"],
+						},
+					]),
+					1,
+				),
+			),
+		).toThrow(
+			"claude answered with an error (error_max_turns: Reached the limit of 1 turn) (exit code 1)",
+		);
+	});
+
+	it("says what Claude wrote in place of a result, without secrets, and what to do", () => {
+		const refused = refusalOf(() =>
+			oneShotReply(
+				"claude",
+				exit(
+					JSON.stringify([
+						{ ...AROUND.init, apiKey: "not-for-a-log" },
+						AROUND.said,
+						AROUND.said,
+						{ text: "x".repeat(500) },
+					]),
+				),
+			),
+		);
+		expect(refused.message).toMatch(/^claude wrote no result \(exit code 0\)/u);
+		expect(refused.message).toContain(
+			"It wrote these messages: system/init, assistant, no type.",
+		);
+		expect(refused.message).toContain("update the CLI");
+		expect(refused.message).toContain(
+			'Its output starts: [{"type":"system","subtype":"init"',
+		);
+		expect(refused.message).not.toContain("not-for-a-log");
+		expect(refused.message).not.toContain("x".repeat(200));
+		expect(refused.shown).toContain(
+			"Claude Code の出力に答えが見つかりませんでした",
+		);
+	});
+
+	it("says so when Claude wrote no JSON, or nothing", () => {
+		expect(() => oneShotReply("claude", exit("Welcome!\n"))).toThrow(
+			/It wrote no JSON message\. .*Its output starts: Welcome!$/u,
+		);
+		expect(() => oneShotReply("claude", exit(""))).toThrow(
+			"claude wrote no result (exit code 0). It wrote nothing on stdout.",
+		);
 	});
 
 	it("fails on Claude's error result, with its words and its exit", () => {
@@ -158,6 +269,8 @@ describe("a bare profile's one-shot run", () => {
 				"codex",
 				exit(JSON.stringify({ type: "thread.started", thread_id: "t" })),
 			),
-		).toThrow("codex ended without completing its turn (exit code 0)");
+		).toThrow(
+			"codex ended without completing its turn (exit code 0). It wrote these messages: thread.started.",
+		);
 	});
 });

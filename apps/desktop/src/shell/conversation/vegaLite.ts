@@ -22,13 +22,16 @@
  * spec's own `config` wins over both.
  */
 
+import { isRecord } from "../../model/record";
 import {
   MAX_SVG_OUTPUT,
   errorLine,
   prepareSvg,
   type SvgResult,
 } from "./diagramSvg";
-import { mixHex, type DiagramTheme } from "./diagramTheme";
+import { paintedOn } from "../../model/themes/color";
+import type { DiagramTheme } from "./diagramTheme";
+import { KeptDrawings } from "./kept";
 
 /** A spec past this many characters is drawn as its source, with why. */
 export const MAX_VEGA_SOURCE = 512 * 1024;
@@ -99,13 +102,13 @@ export function vegaConfig(theme: DiagramTheme): Record<string, unknown> {
       // Calm, distinct hues that read on either ground.
       category: [
         theme.accent,
-        mixHex("#e8833a", theme.background, 0.9),
-        mixHex("#3aa676", theme.background, 0.9),
-        mixHex("#c2569a", theme.background, 0.9),
-        mixHex("#8a6fd1", theme.background, 0.9),
-        mixHex("#d4b23f", theme.background, 0.9),
-        mixHex("#4bb3c4", theme.background, 0.9),
-        mixHex("#9a7b5f", theme.background, 0.9),
+        paintedOn("#e8833a", theme.background, 0.9),
+        paintedOn("#3aa676", theme.background, 0.9),
+        paintedOn("#c2569a", theme.background, 0.9),
+        paintedOn("#8a6fd1", theme.background, 0.9),
+        paintedOn("#d4b23f", theme.background, 0.9),
+        paintedOn("#4bb3c4", theme.background, 0.9),
+        paintedOn("#9a7b5f", theme.background, 0.9),
       ],
     },
   };
@@ -126,7 +129,7 @@ export function parseSpec(
       error: `spec が JSON ではありません: ${errorLine(error)}`,
     };
   }
-  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+  if (!isRecord(spec)) {
     return { ok: false, error: "spec が JSON オブジェクトではありません。" };
   }
   return { ok: true, spec };
@@ -185,9 +188,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   }
 }
 
-const kept = new Map<string, Promise<SvgResult>>();
-const arrived = new Map<string, SvgResult>();
-const KEEP = 64;
+const charts = new KeptDrawings<SvgResult>(64);
 
 function keyOf(source: string, theme: DiagramTheme): string {
   return `${JSON.stringify(theme)}\n${source}`;
@@ -198,7 +199,7 @@ export function drawnVegaLite(
   source: string,
   theme: DiagramTheme,
 ): SvgResult | undefined {
-  return arrived.get(keyOf(source, theme));
+  return charts.drawn(keyOf(source, theme));
 }
 
 /** `source` drawn under `theme`, or the line that says why not. Never rejects. */
@@ -206,24 +207,13 @@ export function renderVegaLite(
   source: string,
   theme: DiagramTheme,
 ): Promise<SvgResult> {
-  const key = keyOf(source, theme);
-  const hit = kept.get(key);
-  if (hit !== undefined) return hit;
-  const result = draw(source, theme).catch(
-    (error: unknown): SvgResult => ({ ok: false, error: errorLine(error) }),
+  return charts.render(
+    keyOf(source, theme),
+    () =>
+      draw(source, theme).catch(
+        (error: unknown): SvgResult => ({ ok: false, error: errorLine(error) }),
+      ),
+    // Libraries that would not load are tried again for the next chart.
+    (result) => !result.ok && libraries === undefined,
   );
-  kept.set(key, result);
-  if (kept.size > KEEP) {
-    const oldest = kept.keys().next().value!;
-    kept.delete(oldest);
-    arrived.delete(oldest);
-  }
-  void result.then((outcome) => {
-    if (!outcome.ok && libraries === undefined) {
-      kept.delete(key);
-      return;
-    }
-    if (kept.has(key)) arrived.set(key, outcome);
-  });
-  return result;
 }

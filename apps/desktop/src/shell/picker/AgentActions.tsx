@@ -12,8 +12,10 @@
  * at first", and one of the two answers would eventually be wrong.
  */
 
-import { useEffect, useState } from "react";
-import type { AgentActionWire } from "../../ipc/contract";
+import { agentById } from "../../model/snapshotReading";
+import { useState } from "react";
+import { useReading } from "../useReading";
+import type { AgentActionWire } from "../../ipc/agentActions";
 import { TRIGGER_NAMES } from "../../model/agentActions";
 import { settingsPath } from "../../model/menuPath";
 import { Picker, type PickerItem } from "../components/shell/Picker";
@@ -27,29 +29,13 @@ export interface AgentActionsProps {
 
 export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
   const { agentActions, runAgentAction, state } = usePicker();
-  const [actions, setActions] = useState<readonly AgentActionWire[]>([]);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void agentActions().then((all) => {
-      if (!live) return;
-      setActions(all);
-      setLoaded(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, [agentActions]);
+  const [actions, setActions] = useState<readonly AgentActionWire[]>();
+  const { failure } = useReading(agentActions, setActions);
 
   const agent =
-    state.status === "ready"
-      ? state.snapshot.workspaces
-          .flatMap((workspace) => workspace.agents)
-          .find((candidate) => candidate.id === agentId)
-      : undefined;
+    state.status === "ready" ? agentById(state.snapshot, agentId) : undefined;
 
-  const items: readonly PickerItem[] = actions.map(
+  const items: readonly PickerItem[] = (actions ?? []).map(
     (action): PickerItem => ({
       id: action.id,
       label: action.displayName,
@@ -69,13 +55,22 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
       title="エージェントに送る"
       question={
         agent
-          ? `${agent.displayName} にどのアクションを送りますか？`
+          ? `${agent.name} にどのアクションを送りますか？`
           : "このエージェントにどのアクションを送りますか？"
       }
       items={items}
-      busy={!loaded}
+      waiting={
+        actions === undefined && failure === undefined
+          ? "アクションの一覧を読み込み中…"
+          : undefined
+      }
+      problem={failure}
       emptyNoMatch="一致する設定済みアクションはありません。"
-      emptyNoItems={`Agent Action が設定されていません。${settingsPath("アクション")} で記述できます。`}
+      emptyNoItems={
+        failure !== undefined
+          ? "アクションの一覧を取得できませんでした。"
+          : `Agent Action が設定されていません。${settingsPath("Actions")} で記述できます。`
+      }
       onChoose={({ id }) => {
         void runAgentAction(agentId, id);
         onDismiss();

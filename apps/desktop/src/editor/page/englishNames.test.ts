@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../core/builtins";
-import { editorCommandNames } from "./lineCompletion";
+import { editorCommands } from "./lineCompletion";
 import { complete } from "../../model/commandLine";
 import {
   commandLineEntries,
@@ -21,7 +21,8 @@ import {
 } from "../../model/commandLineEntries";
 import { COMMANDS } from "../../model/commands";
 import { defaultBindings } from "../../model/keybindings";
-import { openPicker, textOf } from "../../model/picker";
+import { openPicker, searchTextOf } from "../../model/picker";
+import { isTestSupport } from "../../model/testSupport.testKit";
 
 const JAPANESE = /[぀-ヿ一-鿿]/u;
 /** English: no Japanese, and a letter to read. */
@@ -35,7 +36,7 @@ const table = () =>
       available: () => true,
       extensions: [{ repository: "o/r", title: "Review", palette: [] }],
     }),
-    { commands: editorCommandNames(builtinRegistry("mac")), here: true },
+    editorCommands(builtinRegistry("mac"), { mode: "normal", overTree: false }),
   );
 
 describe("English names", () => {
@@ -80,18 +81,18 @@ describe("English names", () => {
 
   it("a picker row is matched by its English name as by its label", () => {
     const rows = [
-      { id: "new", label: "新規プロジェクト…", english: "New Project…" },
+      { id: "new", label: "新しいプロジェクト…", english: "New Project…" },
       {
         id: "clone",
         label: "プロジェクトをクローン…",
         english: "Clone Project…",
       },
     ];
-    expect(textOf(rows[0]!)).toBe("New Project…\n新規プロジェクト…");
+    expect(searchTextOf(rows[0]!)).toBe("New Project…\n新しいプロジェクト…");
     const found = (query: string) =>
       openPicker(rows, { query }).rows.map((one) => one.item.id);
     expect(found("clone")).toEqual(["clone"]);
-    expect(found("新規")).toEqual(["new"]);
+    expect(found("新しい")).toEqual(["new"]);
   });
 
   // The pickers' and quick picks' rows written out in the source: an
@@ -101,11 +102,13 @@ describe("English names", () => {
     const files = [
       ...["shell/picker", "shell/components/shell"].flatMap((dir) =>
         readdirSync(join(src, dir))
-          .filter((name) => /\.tsx?$/u.test(name) && !name.includes(".test."))
+          .filter((name) => /\.tsx?$/u.test(name) && !isTestSupport(name))
           // The Issue sheet's rows are its own work in progress.
           .filter((name) => name !== "IssueAssignmentPicker.tsx")
           .map((name) => join(dir, name)),
       ),
+      "main/pane/newPanes.ts",
+      "main/pane/paneRights.ts",
       "main/pane/paneService.ts",
       "main/pane/agentPages.ts",
       "main/pane/editorPages.ts",
@@ -121,9 +124,10 @@ describe("English names", () => {
       lines.forEach((line, index) => {
         if (!/^\s*(\{ )?(word: "[^"]*", )?label: ["`]/u.test(line)) return;
         if (!JAPANESE.test(line)) return;
-        // The label may run over a few lines; `english` follows it.
+        // The label may run over a few lines; `english` follows it, or
+        // `of`: what is there now, called by its own name.
         const near = lines.slice(index, index + 6);
-        if (!near.some((one) => /\benglish:/u.test(one)))
+        if (!near.some((one) => /\b(?:english|of):/u.test(one)))
           missing.push(`${file}:${String(index + 1)}`);
       });
     }

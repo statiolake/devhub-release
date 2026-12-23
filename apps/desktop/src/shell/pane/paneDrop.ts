@@ -2,17 +2,29 @@
  * Where a pane dragged by its handle's grip, or a tab dragged out of the
  * strip, would land (`docs/design-language.md`, "Dragging a pane"): on a
  * pane, the half where that pane would split or all of it (the middle
- * third each way) where the two would swap; within `EDGE` of the tab's
- * outer edge, that whole side of the tab; on a tab, that tab; past the
- * strip's last tab, a tab of its own. Pure but for `tabDropAt`, which
- * reads the strip.
+ * third each way) where the page there takes it or the two would swap;
+ * within `EDGE` of the tab's outer edge, that whole side of the tab; on a
+ * tab, that tab; past the strip's last tab, a tab of its own. Pure but for
+ * `tabDropAt`, which reads the strip.
  */
 
-import type { LayoutDirection } from "../../model/layoutTree";
-import type { LayoutRect } from "../../model/windowLayout";
+import type { PageId } from "../../model/pageId";
+import { DIRECTION_WORDS } from "../../model/layoutTree";
+import { joinTab, LayoutRefusal, move, unitOf } from "../../model/layoutTree";
+import { layOutPixels, type LayoutDirection } from "../../model/layoutPlaces";
+import {
+  paneIdsOf,
+  tabIndexOf,
+  type WorkspaceLayout,
+} from "../../model/layoutShape";
+import type { LayoutRect } from "../../model/geometry";
+import { PANE_SEAM } from "../../model/windowLayout";
+
+/** On a pane: beside it, in its place, or (`page`) the page there takes it. */
+export type PaneDropWhere = LayoutDirection | "swap" | "page";
 
 export type PaneDrop =
-  | { readonly pane: string; readonly where: LayoutDirection | "swap" }
+  | { readonly pane: string; readonly where: PaneDropWhere }
   /** A whole side of the tab on screen. */
   | { readonly edge: LayoutDirection }
   | { readonly tab: number }
@@ -49,8 +61,8 @@ export function paneDropAt(
   boxes: ReadonlyMap<string, LayoutRect>,
   unit: ReadonlySet<string>,
   onStrip: { readonly tab: number } | "new-tab" | undefined,
-  /** Whether the middle of a pane swaps: a pane does, a whole tab does not. */
-  swaps = true,
+  /** Whose the middle of a pane is; undefined: nobody's, its nearest side's. */
+  middle: (pane: string) => "swap" | "page" | undefined = () => "swap",
 ): PaneDrop | undefined {
   if (onStrip !== undefined) return onStrip;
   // The tab's own edge first: it has something to go beside only where
@@ -73,22 +85,34 @@ export function paneDropAt(
   }
   for (const [pane, box] of boxes) {
     if (unit.has(pane)) continue;
-    const fx = (point.x - box.x) / box.width;
-    const fy = (point.y - box.y) / box.height;
-    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) continue;
-    const third = (f: number) => f >= 1 / 3 && f <= 2 / 3;
-    if (swaps && third(fx) && third(fy)) return { pane, where: "swap" };
-    // The nearest edge, by the share of the pane it is away.
-    const sides: readonly (readonly [LayoutDirection, number])[] = [
-      ["left", fx],
-      ["right", 1 - fx],
-      ["up", fy],
-      ["down", 1 - fy],
-    ];
-    const nearest = sides.reduce((a, b) => (b[1] < a[1] ? b : a));
-    return { pane, where: nearest[0] };
+    const at = placeIn(point, box);
+    if (at === undefined) continue;
+    const whole = at.middle ? middle(pane) : undefined;
+    return { pane, where: whole ?? at.side };
   }
   return undefined;
+}
+
+/**
+ * Where in a pane's rectangle a point is: its nearest side, by the share of
+ * the pane it is away, and whether it is in the middle third each way.
+ */
+export function placeIn(
+  point: { readonly x: number; readonly y: number },
+  box: LayoutRect,
+): { readonly side: LayoutDirection; readonly middle: boolean } | undefined {
+  const fx = (point.x - box.x) / box.width;
+  const fy = (point.y - box.y) / box.height;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return undefined;
+  const third = (f: number) => f >= 1 / 3 && f <= 2 / 3;
+  const sides: readonly (readonly [LayoutDirection, number])[] = [
+    ["left", fx],
+    ["right", 1 - fx],
+    ["up", fy],
+    ["down", 1 - fy],
+  ];
+  const nearest = sides.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return { side: nearest[0], middle: third(fx) && third(fy) };
 }
 
 export function sameDrop(a: PaneDrop | undefined, b: PaneDrop | undefined) {
@@ -120,9 +144,22 @@ export function bodyOf(
   return all;
 }
 
+/** What a drop the layout does is, in words, said beside the pointer. */
+export function paneDropSays(drop: PaneDrop): string {
+  if (drop === "new-tab") return "新しいタブにする";
+  if ("tab" in drop) return "このタブに入れる";
+  if ("edge" in drop) return `タブの${DIRECTION_WORDS[drop.edge]}端に並べる`;
+  if (drop.where === "page")
+    throw new Error("what a page does with a drop is the page's to say");
+  return drop.where === "swap"
+    ? "入れ替える"
+    : `${DIRECTION_WORDS[drop.where]}に並べる`;
+}
+
 /**
- * The `pane` command a dragged pane's drop is. `shown` is the tab on
- * screen (0 first) and `own` whether that is the pane's own tab.
+ * The `pane` command a dragged pane's drop is; none for one the page
+ * takes. `shown` is the tab on screen (0 first) and `own` whether that is
+ * the pane's own tab.
  */
 export function paneDropWords(
   pane: string,
@@ -131,19 +168,25 @@ export function paneDropWords(
     tab: 0,
     own: true,
   },
-): readonly string[] {
+): readonly string[] | undefined {
   if (drop === "new-tab") return ["move", pane, "new-tab"];
   if ("tab" in drop) return ["move", pane, "tab", String(drop.tab + 1)];
   if ("edge" in drop)
     return shown.own
       ? ["move", pane, drop.edge]
       : ["move", pane, drop.edge, "--tab", String(shown.tab + 1)];
+  if (drop.where === "page") return undefined;
   return drop.where === "swap"
     ? ["swap", pane, "--with", drop.pane]
     : ["move", pane, drop.where, "--of", drop.pane];
 }
 
-/** Where the drop mark is drawn on the target's rectangle. */
+/**
+ * Where the mark of a drop on a pane is drawn, in its rectangle: the half
+ * on the side it goes to, or all of it. The half says the side, not the
+ * size: the row or column it comes into is shared evenly
+ * (`model/layoutShares.ts`, `cameIn`).
+ */
 export function paneDropRect(
   box: LayoutRect,
   where: LayoutDirection | "swap",
@@ -175,25 +218,47 @@ export function tabDropWords(
   if (drop === "new-tab" || "tab" in drop) return undefined;
   const join = ["tab", "join", String(tab + 1)];
   if ("edge" in drop) return [...join, drop.edge];
-  return drop.where === "swap"
+  return drop.where === "swap" || drop.where === "page"
     ? undefined
     : [...join, drop.where, "--of", drop.pane];
 }
 
-/** Where the mark of a drop on the tab's own edge is drawn: that third. */
+/**
+ * Where the mark of a drop along a whole side of the tab on screen is
+ * drawn: the very place what is dragged takes there, as the layout has it.
+ * None where the layout refuses it (a locked tab): nothing goes there.
+ */
 export function edgeDropRect(
-  body: LayoutRect,
+  layout: WorkspaceLayout,
+  source: { readonly pane: PageId } | { readonly tab: number },
   edge: LayoutDirection,
-): LayoutRect {
-  const third = { width: body.width / 3, height: body.height / 3 };
-  switch (edge) {
-    case "left":
-      return { ...body, width: third.width };
-    case "right":
-      return { ...body, x: body.x + 2 * third.width, width: third.width };
-    case "up":
-      return { ...body, height: third.height };
-    case "down":
-      return { ...body, y: body.y + 2 * third.height, height: third.height };
+  body: LayoutRect,
+): LayoutRect | undefined {
+  const { active } = layout;
+  const ids =
+    "pane" in source
+      ? unitOf(layout, source.pane)
+      : paneIdsOf(layout.tabs[source.tab]!.root);
+  let after: WorkspaceLayout;
+  try {
+    after =
+      "tab" in source
+        ? joinTab(layout, source.tab, { tab: active, side: edge })
+        : move(
+            layout,
+            source.pane,
+            tabIndexOf(layout, source.pane) === active
+              ? edge
+              : { tab: active, side: edge },
+          );
+  } catch (error) {
+    if (error instanceof LayoutRefusal) return undefined;
+    throw error;
   }
+  const { panes } = layOutPixels(
+    after.tabs[tabIndexOf(after, ids[0]!)!]!,
+    body,
+    PANE_SEAM,
+  );
+  return bodyOf(new Map(ids.map((id) => [id, panes.get(id)!])));
 }

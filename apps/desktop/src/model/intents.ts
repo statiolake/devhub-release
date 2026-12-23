@@ -1,54 +1,61 @@
 /**
- * The command algebra and the effect seam.
+ * What the coordinator is told (`coordinator.ts`): the intents, and what the
+ * effects it asked for came to.
  *
- * A port of `crates/devhub-app-core/src/application/{types,error,intent}.rs`.
  * Two things are deliberately separate here and must stay separate:
  *
  * - `UserIntent` is what a person asked for. It can never carry a provider
- *   observation, a canonical root, a generated identity, an inspection or a
- *   profile — those are results, and results do not arrive through the UI.
+ *   observation, a canonical root, a resolved profile or an inspection —
+ *   those are results, and results do not arrive through the UI.
  * - `ProviderEvent` is what an adapter finished doing, and it is accepted only
  *   against the exact operation generation that asked for it.
  */
 
-import type { PageKind, WorkspaceLayout } from "./layoutTree.js";
+import type { MachineId } from "./machineId.js";
+import type { NavigationDirection } from "./navigationHistory.js";
+import {
+  type SessionId,
+  type AgentId,
+  type AgentProfileId,
+  type WorkspaceId,
+  uuidId,
+} from "./ids.js";
+import type { AgentProfile } from "./agentProfile.js";
+import type { AgentFailureCode } from "./agentFailure.js";
+import type { AgentLaunchStep } from "./agentLaunch.js";
+import type { AgentObservation } from "./agentReading.js";
+import type { AgentReconciliation, AgentSpot } from "./agent.js";
+import type { AgentStatus } from "./agentStatus.js";
+import type { CloseFailure } from "./close.js";
+import type { ContainerAttachment } from "./container.js";
+import type { NavigationContext } from "./navigationContext.js";
+import {
+  type RequestedLocation,
+  type SshHost,
+  type WorkspaceLocation,
+  sshHost,
+} from "./location.js";
+import type { WorktreeStep } from "./workspace.js";
+import { DomainError, DomainErrorCode as Code } from "./domainError.js";
+import type { Brand } from "./brand.js";
+import type { PageKind, PageLook } from "./pageKinds.js";
+import type { WorkspaceLayout } from "./layoutShape.js";
+import type { PanePlace } from "./layoutTree.js";
 import type {
-  AgentId,
-  AgentProfile,
-  AgentFailureCode,
-  AgentProfileId,
-  AgentPresentation,
-  AgentReconciliation,
-  AgentStatus,
-  CloseStep,
   CloseInspectionInputs,
   CloseInspectionProjection,
-  ContainerAttachment,
-  DiagnosticCode,
-  DisplayPath,
-  NavigationContext,
-  RuntimeHealth,
-  RequestedLocation,
-  RuntimeId,
-  SshHost,
-  WorkspaceId,
-  WorkspaceLocation,
-} from "./domain.js";
-import {
-  DomainError,
-  DomainErrorCode as Code,
-  isCanonicalUuid,
-  sshHost,
-} from "./domain.js";
-import type { AppErrorWire } from "../ipc/appShell.js";
+} from "./closeInspection.js";
+import type { AppErrorWire } from "../ipc/failure.js";
 import type { AppSnapshot } from "./appModel.js";
+import type { AgentMeta } from "./agentMeta.js";
 import type { StartModel } from "./agentModel.js";
 import type { OrchestratorView } from "./orchestratorView.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
 import type { WorkspaceTerminalObservation } from "./terminalActivity.js";
+import type { WorktreeWanted } from "./worktrees.js";
+import type { Reason } from "./refusal.js";
 
-/** Native application lifecycle readiness owned by the coordinator. */
 /**
  * Whether an intent that makes something also goes there.
  *
@@ -80,31 +87,16 @@ export type NavigationReason = "explicit";
  */
 export type TogglePlace = "scratch" | "orchestrator";
 
+/** How far the application's own start has come, which the coordinator holds. */
 export type AppReadiness = "starting" | "ready" | "unavailable";
 
-declare const brand: unique symbol;
-type Brand<T, B extends string> = T & { readonly [brand]: B };
-
-export type IntentId = Brand<string, "IntentId">;
 export type OperationId = Brand<string, "OperationId">;
 export type ConfirmationId = Brand<string, "ConfirmationId">;
-export type ProviderEventId = Brand<string, "ProviderEventId">;
 
-function canonicalUuid<T extends string>(raw: string): Brand<string, T> {
-  if (!isCanonicalUuid(raw)) {
-    throw new DomainError(Code.InvalidId);
-  }
-  return raw as Brand<string, T>;
-}
-
-export const intentId = (raw: string): IntentId =>
-  canonicalUuid<"IntentId">(raw);
 export const operationId = (raw: string): OperationId =>
-  canonicalUuid<"OperationId">(raw);
+  uuidId<"OperationId">(raw);
 export const confirmationId = (raw: string): ConfirmationId =>
-  canonicalUuid<"ConfirmationId">(raw);
-export const providerEventId = (raw: string): ProviderEventId =>
-  canonicalUuid<"ProviderEventId">(raw);
+  uuidId<"ConfirmationId">(raw);
 
 /**
  * A completion is accepted only for the exact operation generation that asked
@@ -133,10 +125,6 @@ export function sameToken(
   );
 }
 
-export function tokenKey(token: OperationToken): string {
-  return `${token.operationId}#${String(token.generation)}`;
-}
-
 /**
  * A completion for an operation something newer already settled.
  *
@@ -148,7 +136,7 @@ export function tokenKey(token: OperationToken): string {
  * nothing.
  *
  * Everything the coordinator refuses that a person *is* told about is a
- * `NamedFailure` (`model/wire.ts`), and a completion for an operation it never
+ * `NamedFailure` (`model/failure.ts`), and a completion for an operation it never
  * started is DevHub's own bug, an `InvariantViolation`.
  */
 export class StaleCompletion extends Error {
@@ -247,34 +235,33 @@ export type UserIntent =
   /**
    * Back, or Forward: the selection before (or after) this one.
    *
-   * Raised by the title bar's arrows and by main for the keys, the mouse's
-   * side buttons and the trackpad's swipe. It carries only the direction —
+   * Raised by main (`KeyboardPlace.navigateHistory`) for the key, the title
+   * bar's arrows, the mouse's side buttons and the trackpad's swipe. It
+   * carries only the direction —
    * where that leads is the history the model keeps
    * (`model/navigationHistory.ts`). With nowhere to go it does nothing.
    */
   | {
       readonly type: "navigate_history";
-      readonly direction: "back" | "forward";
+      readonly direction: NavigationDirection;
     }
   /**
    * The Orchestrator pane shows `view`, the Orchestrator row selected with
    * it. `"explicit"` is a navigation — a card opened, a `devhub:escalation`
    * link, a file opened — and pushes an entry; absent writes the entry on
-   * screen in place (a tab, an escalation that left the board). `drawn`: the
-   * pane drew it already, so it is not told to (`AppModel.showOrchestratorView`).
+   * screen in place (a tab, an escalation that left the board).
    */
   | {
       readonly type: "show_orchestrator_view";
       readonly view: OrchestratorView;
       readonly reason?: NavigationReason;
-      readonly drawn?: boolean;
     }
   /**
-   * An escalation's own "back to the board" (its ‹, Esc, an answer sent), or
+   * An escalation's own "back to the board" (its button, Esc, an answer sent), or
    * a file's back to the tree: Back when Back leads to that page under,
    * otherwise a navigation to it (`AppModel.leaveOrchestratorView`).
    */
-  | { readonly type: "leave_orchestrator_view"; readonly drawn?: boolean }
+  | { readonly type: "leave_orchestrator_view" }
   /**
    * Scratch or the Orchestrator, and back again.
    *
@@ -304,7 +291,6 @@ export type UserIntent =
       readonly type: "adopt_scratch_day";
       readonly workspaceId: WorkspaceId;
       readonly location: WorkspaceLocation;
-      readonly selectedPath: DisplayPath;
     }
   /**
    * Where the top-level rows go, as the person just arranged them.
@@ -353,18 +339,22 @@ export type UserIntent =
       readonly direction: TerminalZoomDirection;
     }
   /**
-   * Where one presentation's Smart Buttons were dragged to — anchored to the
+   * Where the GUI Agents' Smart Buttons were dragged to — anchored to the
    * composer or free — or back to their default spot (`spot` absent). See
    * `model/smartButtons.ts`.
    */
   | {
       readonly type: "place_smart_buttons";
-      readonly presentation: AgentPresentation;
       readonly spot?: SmartButtonsSpot;
     }
   | {
       readonly type: "open_folder";
       readonly location: RequestedWorkspaceLocation;
+      /**
+       * The folder is this worktree's, found or made first: `location` is
+       * where it is expected, and git has the word on where it is.
+       */
+      readonly worktree?: WorktreeWanted;
       /** `"none"`: open it without selecting it (`IntentFocus`). */
       readonly focus?: IntentFocus;
       /**
@@ -374,8 +364,8 @@ export type UserIntent =
        */
       readonly managed?: true;
       /**
-       * The person opened it — every open of the window's, `AppController.
-       * openFolder`, where the rule is, and a `devhub --tell` open from the
+       * The person opened it — every open of the window's, `FolderOpens.open`,
+       * where the rule is, and a `devhub --tell` open from the
        * person's side (their shell, an Agent of their own) — so the
        * Workspace is pinned (`Workspace.pinned`), the one fact the Sidebar
        * lists by. Set by no other path; one that was open already is pinned
@@ -427,19 +417,12 @@ export type UserIntent =
        */
       readonly extraArgs?: readonly string[];
       /**
-       * Whether the Agent is a terminal or DevHub's conversation view.
-       *
-       * Absent means the profile's own default, which is every way of asking
-       * for an Agent except the picker's Command gesture.
-       */
-      readonly agentPresentation?: AgentPresentation;
-      /**
        * An earlier session of the profile's CLI in this Workspace, to go on
        * with instead of starting afresh: Claude's session id, Codex's thread
        * id — a past-session row of the agent picker. Only main knows how the
        * CLI is told, so this is the id alone.
        */
-      readonly resume?: string;
+      readonly resume?: SessionId;
       /**
        * The model the Agent runs on, over its profile's own (`agentModel.ts`):
        * a Claude profile only. Main puts it in the snapshot as its one
@@ -455,47 +438,24 @@ export type UserIntent =
       /** `"none"`: start it without selecting it (`IntentFocus`). */
       readonly focus?: IntentFocus;
       /**
-       * Its place is being made in its Workspace's tree by whoever asked
-       * (`pane split --kind agent`, `main/pane/agentPages.ts`), so the
-       * model gives it none of its own.
+       * Where its pane goes, where whoever asked says (`pane split --kind
+       * agent`, `main/pane/agentPages.ts`). Absent: a tab of its own.
        */
-      readonly placed?: true;
-    }
-  /**
-   * Carry an Agent's session on in the other presentation: a GUI Agent's in a
-   * terminal ("Continue in terminal"), a terminal Agent's in DevHub's
-   * conversation view ("Continue in GUI"). A new Agent in the same Workspace,
-   * from the same profile, resuming the session — and the first Agent stopped
-   * once that one is running. An Agent keeps the presentation it was launched
-   * with, so this is a second Agent, not the first one changing its mind.
-   *
-   * Asked about first when the Agent is not idle, exactly as a stop is: the
-   * first Agent's CLI is stopped, and whatever it is in the middle of stops
-   * with it (`confirm_continue_agent`).
-   */
-  | {
-      readonly type: "continue_agent";
-      readonly agentId: AgentId;
-      /** The presentation the new Agent has: the other one than `agentId`'s. */
-      readonly presentation: AgentPresentation;
+      readonly place?: PanePlace;
+      /** Where it was before it was closed: it is opened again there. */
+      readonly at?: AgentSpot;
       /**
-       * The session the Agent's CLI is in, which the new Agent resumes; none
-       * while the CLI has not named one (nothing said yet), when the new Agent
-       * starts a new session instead.
+       * Its own pairs from its first moment (`agentMeta.ts`): what DevHub
+       * starts for itself says so with them (`ownSessionMeta`), so it is
+       * never, even at first, an Agent with a tab of its own.
        */
-      readonly session: string | undefined;
-    }
-  | {
-      readonly type: "confirm_continue_agent";
-      readonly confirmationId: ConfirmationId;
+      readonly meta?: AgentMeta;
     }
   /**
    * Stop an Agent's CLI and start it again on the same session (Restart
    * session): the same Agent, pane and conversation, with a CLI that has
    * connected afresh to its MCP servers, read its configuration and plugins
-   * again, and is whatever version is installed now. A terminal Agent's CLI
-   * is started again in the same tmux pane (`respawn-pane -k`), resuming the
-   * session it was in — Claude's `--resume <id>`, Codex's `resume <id>`.
+   * again, and is whatever version is installed now.
    *
    * Asked about first when the Agent is not idle, exactly as a stop is: the
    * CLI is stopped where it stands, and whatever it is in the middle of stops
@@ -504,7 +464,7 @@ export type UserIntent =
    * With `profile`, it is a switch of profile: the CLI is started again on
    * the same session from another profile of the same CLI, the Agent, its
    * pane and its conversation kept. The profile is resolved, and every
-   * refusal said, before this is dispatched (`AppController.switchProfile`);
+   * refusal said, before this is dispatched (`CloseQuestions.switchProfile`);
    * the model takes it as the restart starts, before the CLI is touched.
    * Never from the page's wire: main composes it.
    */
@@ -520,9 +480,19 @@ export type UserIntent =
   | {
       readonly type: "rename_agent";
       readonly agentId: AgentId;
-      readonly displayName: string;
+      readonly name: string;
     }
   | { readonly type: "reset_agent_name"; readonly agentId: AgentId }
+  /**
+   * The Agent runs from `profile` from now on, of the same CLI: main says
+   * so of one it starts again by itself with other arguments (the session a
+   * terminal's CLI was in, `main/shell/terminalMoves.ts`).
+   */
+  | {
+      readonly type: "set_agent_profile";
+      readonly agentId: AgentId;
+      readonly profile: AgentProfile;
+    }
   | {
       readonly type: "set_agent_meta";
       readonly agentId: AgentId;
@@ -560,20 +530,39 @@ export type UserIntent =
       readonly actionId: string;
       readonly automatic: boolean;
     }
+  /**
+   * Launch again an Agent whose launch failed (`Agent.launch`): the same
+   * Agent, from its profile as the settings have it now.
+   */
+  | { readonly type: "retry_agent_launch"; readonly agentId: AgentId }
+  /** An Agent's launch goes on, at `step`. Main raises it; never saved. */
   | {
-      readonly type: "stop_agent";
+      readonly type: "agent_launch_step";
+      readonly agentId: AgentId;
+      readonly step: AgentLaunchStep;
+    }
+  /**
+   * The opening of a Workspace goes on, at `step`; none: its worktree is there.
+   * Main raises it; never saved.
+   */
+  | {
+      readonly type: "workspace_opening_step";
+      readonly workspaceId: WorkspaceId;
+      readonly step?: WorktreeStep;
+    }
+  | {
+      readonly type: "request_close_agent";
       readonly agentId: AgentId;
       /**
-       * Stopped without the question: its place was closed, and the
+       * Closed without the question: its place was closed, and the
        * place's close is what asked (`pane close`, `docs/decisions/layout.md`).
        */
       readonly force?: true;
     }
   | {
-      readonly type: "confirm_stop_agent";
+      readonly type: "confirm_close_agent";
       readonly confirmationId: ConfirmationId;
     }
-  | { readonly type: "retry_stop_agent"; readonly agentId: AgentId }
   /**
    * Put an Agent back in the unread pile.
    *
@@ -587,7 +576,7 @@ export type UserIntent =
    * cadence; the page has no way to send it, because nothing about it is a
    * thing a person asks for.
    */
-  | { readonly type: "reconcile_agents"; readonly machine: RuntimeId }
+  | { readonly type: "reconcile_agents"; readonly machine: MachineId }
   /**
    * Close this Workspace — first attempt or fifth, it is the same request.
    *
@@ -618,6 +607,8 @@ export type UserIntent =
   | {
       readonly type: "confirm_close_workspace";
       readonly confirmationId: ConfirmationId;
+      /** Its Editor's unsaved files are written first, and nothing closes unless all are. */
+      readonly save?: true;
     }
   /**
    * DevHub became, or stopped being, the window in front.
@@ -640,7 +631,17 @@ export type UserIntent =
    * while no orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`).
    * Raised by main and by nothing else.
    */
-  | { readonly type: "orchestrator_root_resolved"; readonly root?: string }
+  | { readonly type: "orchestrator_root_resolved"; readonly root: string }
+  /** What Agents' conversations say of them now, as they say it (`AgentRounds.changed`). */
+  | {
+      readonly type: "agents_observed";
+      readonly observations: readonly AgentObservation[];
+    }
+  /** The Agents something is written to and not sent, by main's `Drafts`; never saved with the model. */
+  | {
+      readonly type: "agents_written";
+      readonly agentIds: ReadonlySet<string>;
+    }
   /**
    * One round's reading of the Workspace terminals on one machine
    * (`terminalActivity.ts`). Raised by main's terminal-activity loop and by
@@ -670,6 +671,8 @@ export type UserIntent =
       readonly type: "terminal_labels_set";
       readonly workspaceId: WorkspaceId;
       readonly labels: ReadonlyMap<string, string>;
+      /** What those drawn as other than their kind are drawn as, by the pane's or the page's id. */
+      readonly looks: ReadonlyMap<string, PageLook>;
     }
   /**
    * An Agent acts on a page of its Workspace (`AppModel.touchPage`): a pane
@@ -694,26 +697,20 @@ export type UserIntent =
   | { readonly type: "window_closed" }
   | { readonly type: "quit" };
 
-export interface IntentEnvelope {
-  readonly intentId: IntentId;
-  readonly operationId: OperationId | undefined;
-  readonly intent: UserIntent;
-}
-
 /**
- * A stop or a termination, as the Agent port answered it.
+ * The close of an Agent, as the Agent port answered it.
  *
  * A failure is the same shape as `AgentLaunchResult`'s — `portRefusal`'s code
- * and the port's own sentence — because it is the same port refusing the same
+ * and the port's own reason — because it is the same port refusing the same
  * kind of call. It used to be `cleanup_failed` alone, and the person read
  * "the agent runtime is unavailable" about a tmux that had answered.
  */
-export type AgentStopResult =
-  | { readonly kind: "stopped" }
+export type AgentCloseResult =
+  | { readonly kind: "closed" }
   | {
       readonly kind: "failed";
       readonly code: AgentFailureCode;
-      readonly detail?: string;
+      readonly reason?: Reason;
     };
 
 /**
@@ -731,12 +728,15 @@ export type AgentProfileResolution =
       readonly kind: "failed";
       /** `agent_profile_unavailable`, or `workspace_unavailable` for one that closed meanwhile. */
       readonly code: AgentFailureCode;
-      /** Which profile, and what the lookup found — DevHub's own words. */
-      readonly detail: string;
+      /** Which profile, and what the lookup found. */
+      readonly reason: Reason;
     };
 
 export type AgentLaunchResult =
-  | { readonly kind: "started" }
+  /** `profile`: what it runs, its command as its machine has it. */
+  | { readonly kind: "started"; readonly profile: AgentProfile }
+  /** Its Agent was closed while it started: nothing of it is left. */
+  | { readonly kind: "closed" }
   | {
       readonly kind: "failed";
       /**
@@ -750,15 +750,17 @@ export type AgentLaunchResult =
        */
       readonly code: AgentFailureCode;
       /**
-       * What the adapter could say about the failure, in its own words.
+       * What the adapter could say about the failure, to each of its readers.
        *
-       * The diagnostic is the model's vocabulary and stays closed; this is the
-       * sentence the person reads underneath it. It is optional because an
-       * adapter that genuinely knows nothing more must not be made to invent
-       * something, and never carries user content — only the runtime's own
-       * refusal.
+       * The diagnostic is the model's vocabulary and stays closed; this is
+       * what the person reads underneath it, and what an Agent asking after
+       * the launch is told. It is optional because an adapter that genuinely
+       * knows nothing more must not be made to invent something, and never
+       * carries user content — only the runtime's own refusal.
        */
-      readonly detail?: string;
+      readonly reason?: Reason;
+      /** The reference of the secret it was refused for the want of, when that is why. */
+      readonly secret?: string;
     };
 
 /**
@@ -787,13 +789,7 @@ export type WorktreeDisposition = "keep" | "remove" | "remove-anyway";
  */
 export type WorkspaceCloseResult =
   | { readonly kind: "closed" }
-  | {
-      readonly kind: "failed";
-      readonly step: CloseStep;
-      readonly diagnostic: DiagnosticCode;
-      /** What the tool that refused said, in its own words. See `WorkspaceClose`. */
-      readonly detail?: string;
-    };
+  | ({ readonly kind: "failed" } & CloseFailure);
 
 export type ProviderEvent =
   | {
@@ -808,12 +804,17 @@ export type ProviderEvent =
        * read as a folder on this Mac.
        */
       readonly location: WorkspaceLocation;
-      readonly selectedPath: DisplayPath;
     }
+  /** The place could not be found, or made, and why. */
   | {
-      readonly type: "workspace_id_generated";
+      readonly type: "workspace_path_unresolved";
       readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
+      /** What whoever asked is refused with. */
+      readonly failure: AppErrorWire;
+      /** Why, as its row says it, which names the Workspace itself. */
+      readonly reason: string;
+      /** The refusal is said by whoever asked, and nowhere beside. */
+      readonly askerSays?: true;
     }
   | {
       readonly type: "workspace_inspection_completed";
@@ -822,10 +823,10 @@ export type ProviderEvent =
       readonly inspection: CloseInspectionInputs;
     }
   | {
-      readonly type: "agent_stop_completed";
+      readonly type: "agent_close_completed";
       readonly token: OperationToken;
       readonly agentId: AgentId;
-      readonly result: AgentStopResult;
+      readonly result: AgentCloseResult;
     }
   /** A GUI Agent's CLI was started again on its session, and is ready. */
   | {
@@ -834,21 +835,10 @@ export type ProviderEvent =
       readonly agentId: AgentId;
     }
   | {
-      readonly type: "agent_termination_completed";
-      readonly token: OperationToken;
-      readonly agentId: AgentId;
-      readonly result: AgentStopResult;
-    }
-  | {
       readonly type: "workspace_close_completed";
       readonly token: OperationToken;
       readonly workspaceId: WorkspaceId;
       readonly result: WorkspaceCloseResult;
-    }
-  | {
-      readonly type: "confirmation_id_generated";
-      readonly token: OperationToken;
-      readonly confirmationId: ConfirmationId;
     }
   | {
       readonly type: "profile_resolution_completed";
@@ -857,15 +847,8 @@ export type ProviderEvent =
       readonly result: AgentProfileResolution;
     }
   | {
-      readonly type: "agent_id_generated";
-      readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
-      readonly agentId: AgentId;
-    }
-  | {
       readonly type: "agent_launch_completed";
       readonly token: OperationToken;
-      readonly workspaceId: WorkspaceId;
       readonly agentId: AgentId;
       readonly result: AgentLaunchResult;
     }
@@ -879,7 +862,6 @@ export type ProviderEvent =
       readonly token: OperationToken;
       readonly agentId: AgentId;
       readonly status: AgentStatus;
-      readonly runtimeHealth: RuntimeHealth;
     }
   | {
       readonly type: "agent_exited";
@@ -914,16 +896,11 @@ export type ProviderEvent =
       readonly failure: AppErrorWire;
     };
 
-export interface ProviderEventEnvelope {
-  readonly eventId: ProviderEventId;
-  readonly event: ProviderEvent;
-}
-
 /**
  * What a confirmation is about, subject included.
  *
- * The subject is *inside* the purpose and not a sibling of it. `agent_stop`
- * used to carry nothing, so the identity of the Agent being stopped travelled
+ * The subject is *inside* the purpose and not a sibling of it. `agent_close`
+ * used to carry nothing, so the identity of the Agent being closed travelled
  * beside the answer instead of in it — and the page recovered it by sniffing
  * the request it had sent, which cannot work for a confirmation main raised on
  * its own. A question that cannot say what it is about is a question that can
@@ -937,20 +914,26 @@ export type ConfirmationOutcomePurpose =
       readonly worktree: WorktreeDisposition;
     }
   | {
-      readonly kind: "agent_stop";
+      readonly kind: "agent_close";
       readonly agentId: AgentId;
-    }
-  | {
-      readonly kind: "agent_continue";
-      readonly agentId: AgentId;
-      /** The presentation it goes on in, so the sheet can say where. */
-      readonly presentation: AgentPresentation;
     }
   | { readonly kind: "agent_restart"; readonly agentId: AgentId };
 
 export type IntentOutcome =
-  | { readonly kind: "noop"; readonly snapshot: AppSnapshot }
-  | { readonly kind: "updated"; readonly snapshot: AppSnapshot }
+  | {
+      readonly kind: "noop";
+      readonly snapshot: AppSnapshot;
+      /** The Workspace that has the folder (`open_folder`). */
+      readonly workspaceId?: WorkspaceId;
+    }
+  | {
+      readonly kind: "updated";
+      readonly snapshot: AppSnapshot;
+      /** The Agent the operation made (`create_agent`, a continue). */
+      readonly agentId?: AgentId;
+      /** The Workspace that has the folder (`open_folder`). */
+      readonly workspaceId?: WorkspaceId;
+    }
   | {
       readonly kind: "confirmation_required";
       readonly confirmationId: ConfirmationId;
@@ -964,14 +947,5 @@ export type IntentOutcome =
     }
   | { readonly kind: "detached"; readonly snapshot: AppSnapshot }
   | { readonly kind: "persistence_degraded"; readonly snapshot: AppSnapshot };
-
-export type ConfirmationPurpose =
-  | { readonly kind: "stop_agent"; readonly agentId: AgentId }
-  | { readonly kind: "continue_agent"; readonly agentId: AgentId }
-  | { readonly kind: "restart_agent"; readonly agentId: AgentId }
-  | {
-      readonly kind: "workspace_close";
-      readonly workspaceId: WorkspaceId;
-    };
 
 export type DetachReason = "window_closed" | "quit";

@@ -6,11 +6,12 @@
  * placeholders (`PaneApp`), and what the region holds for a renderer that
  * is not React's — a browser tab's view, laid by main at
  * the slot (`browserPlaces.ts`); an Editor window's Monaco, moved into it
- * by its Editor (`editor/page/controller.ts`) — is a slot element said
+ * by its Editor (`editor/page/editorWindows.ts`) — is a slot element said
  * here, by its Workspace, kind and page, and heard by that renderer.
  */
 
-import type { PageKind } from "../../model/layoutTree";
+import { KeyedListeners } from "../../model/listeners";
+import type { PageKind } from "../../model/pageKinds";
 
 /** A slot came (an element) or went (undefined). */
 export type SlotListener = (
@@ -20,7 +21,7 @@ export type SlotListener = (
 ) => void;
 
 const placed = new Map<string, HTMLElement>();
-const listeners = new Map<PageKind, Set<SlotListener>>();
+const listeners = new KeyedListeners<PageKind, SlotListener>();
 
 const keyOf = (workspaceId: string, of: PageKind, page: string) =>
   `${workspaceId}\u0000${of}\u0000${page}`;
@@ -39,8 +40,7 @@ export function paneSlot(
     if (placed.get(key) === element) return;
     placed.set(key, element);
   }
-  for (const listener of listeners.get(of) ?? [])
-    listener(workspaceId, page, element ?? undefined);
+  listeners.tell(of, workspaceId, page, element ?? undefined);
 }
 
 /**
@@ -48,16 +48,12 @@ export function paneSlot(
  * that comes or goes. The result stops hearing.
  */
 export function watchSlots(of: PageKind, listener: SlotListener): () => void {
-  const own = listeners.get(of) ?? new Set<SlotListener>();
-  listeners.set(of, own);
-  own.add(listener);
+  const off = listeners.add(of, listener);
   const prefix = `\u0000${of}\u0000`;
   for (const [key, element] of placed) {
     const at = key.indexOf(prefix);
     if (at < 0) continue;
     listener(key.slice(0, at), key.slice(at + prefix.length), element);
   }
-  return () => {
-    own.delete(listener);
-  };
+  return off;
 }

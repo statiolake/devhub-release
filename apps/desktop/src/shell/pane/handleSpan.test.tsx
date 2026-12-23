@@ -11,6 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { PaneHandle } from "./PaneHandle";
+import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -52,7 +53,7 @@ describe("the handle's span", () => {
   });
 
   it("is what a page's own tabs keep clear, with the handle's inset", () => {
-    const css = readFileSync("src/shell/styles/macos.css", "utf8");
+    const css = readSheet("src/shell/styles/macos.css");
     const rule = /\.mac-inner-tabs \{[^}]*\}/u.exec(css)?.[0] ?? "";
     expect(rule.replace(/\s+/gu, " ")).toMatch(
       /padding: 0 calc\(var\(--handle-span\) \+ var\(--inset\)[^;]*\) 0 var\(--inset\);/u,

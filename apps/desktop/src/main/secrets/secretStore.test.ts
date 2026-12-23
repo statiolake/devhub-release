@@ -6,10 +6,14 @@
 
 import {
 	chmodSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
+	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +27,8 @@ import {
 	runProgram,
 } from "./secretStore.js";
 import { SECRET_FILE_BYTES } from "./secretFile.js";
-import { devhubRef } from "../../model/secretRef.js";
+import { Refusal } from "../../model/refusal.js";
+import { devhubRef, SECRETS_PAGE } from "../../model/secretRef.js";
 
 const SECRET = "sk-ant-api03-not-a-real-key";
 
@@ -79,6 +84,16 @@ describe("the file store", () => {
 		]);
 	});
 
+	it("says what stands where its folder would be", async () => {
+		const parent = directory();
+		mkdirSync(parent);
+		const where = join(parent, "secrets");
+		writeFileSync(where, "not a folder");
+		await expect(new FileSecretStore(where).set(KEY, SECRET)).rejects.toThrow(
+			`${where} がフォルダではないため`,
+		);
+	});
+
 	it("lists references only, of one namespace or all, replaces in place, and deletes", async () => {
 		const store = new FileSecretStore(directory());
 		await store.set(OTHER, "one");
@@ -98,17 +113,79 @@ describe("the file store", () => {
 		expect(await store.get(KEY)).toBeUndefined();
 	});
 
-	it("refuses a file others can read", async () => {
+	it("refuses a file others can read, and writes nothing over it until it is repaired or removed", async () => {
 		const where = directory();
 		const store = new FileSecretStore(where);
 		await store.set(KEY, SECRET);
-		chmodSync(join(where, "work", "anthropic-api-key"), 0o644);
-		await expect(store.get(KEY)).rejects.toThrow(/0600/u);
+		const path = join(where, "work", "anthropic-api-key");
+		chmodSync(path, 0o644);
+		for (const asked of [
+			() => store.get(KEY),
+			() => store.has(KEY),
+			() => store.set(KEY, "another-value"),
+		]) {
+			const refusal = await asked().then(
+				() => undefined,
+				(error: unknown) => error as Error,
+			);
+			expect(refusal).toBeInstanceOf(Refusal);
+			expect(refusal?.message).toContain("0600");
+			expect(refusal?.message).toContain(SECRETS_PAGE);
+			expect(refusal?.message).not.toContain(SECRET);
+		}
+		// As it was, alone, and still among what is held.
+		expect(readFileSync(path, "utf8")).toBe(SECRET);
+		expect(statSync(path).mode & 0o777).toBe(0o644);
+		expect(readdirSync(join(where, "work"))).toEqual(["anthropic-api-key"]);
+		expect((await store.list()).map((ref) => ref.uri)).toEqual([KEY.uri]);
+		chmodSync(path, 0o600);
+		expect(await store.get(KEY)).toBe(SECRET);
+		chmodSync(path, 0o644);
+		expect(await store.delete(KEY)).toBe(true);
+		await store.set(KEY, "another-value");
+		expect(await store.get(KEY)).toBe("another-value");
+	});
+
+	it("neither follows a symlink where a secret would be nor puts a file in its place", async () => {
+		const where = directory();
+		const store = new FileSecretStore(where);
+		await store.set(OTHER, "one");
+		const target = join(where, "..", "elsewhere");
+		writeFileSync(target, SECRET, { mode: 0o600 });
+		const link = join(where, "local", "linked");
+		symlinkSync(target, link);
+		const ref = devhubRef("local", "linked");
+		await expect(store.set(ref, "another-value")).rejects.toThrow(
+			"シンボリックリンク",
+		);
+		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(readFileSync(target, "utf8")).toBe(SECRET);
+		// Listed, so that it can be removed; what it points at stays.
+		expect((await store.list("local")).map((one) => one.uri)).toContain(
+			ref.uri,
+		);
+		expect(await store.delete(ref)).toBe(true);
+		expect(readFileSync(target, "utf8")).toBe(SECRET);
 	});
 
 	it("refuses an empty value", async () => {
 		const store = new FileSecretStore(directory());
 		await expect(store.set(KEY, "")).rejects.toThrow("値が空のため");
+	});
+
+	it("says a devhub://local/ reference whose old item is there is not moved yet, and nothing of another", async () => {
+		const where = directory();
+		mkdirSync(where, { recursive: true, mode: 0o700 });
+		writeFileSync(join(where, "anthropic-api-key"), SECRET, { mode: 0o600 });
+		const store = new FileSecretStore(where);
+		const why = await store.whyAbsent(devhubRef("local", "anthropic-api-key"));
+		expect(why).toContain("devhub --tell secrets migrate");
+		expect(why).toContain("devhub.anthropic-api-key");
+		expect(why).not.toContain(SECRET);
+		expect(await store.whyAbsent(devhubRef("local", "other"))).toBeUndefined();
+		expect(
+			await store.whyAbsent(devhubRef("work", "anthropic-api-key")),
+		).toBeUndefined();
 	});
 
 	it("reads, lists and deletes the items of before references, for migrate alone", async () => {
@@ -143,9 +220,7 @@ describe("running security", () => {
 		const input = `add-generic-password -X ${"ab".repeat(2 * 1024 * 1024)}\n`;
 		const result = await runProgram("/bin/sh", ["-c", "exit 0"], input);
 		expect(result.code).not.toBe(0);
-		expect(result.failure).toMatch(
-			/^\/bin\/sh stopped reading its input \(.+\)$/u,
-		);
+		expect(result.failure).toBe("sh が入力を最後まで読まずに終わりました");
 		expect(result.failure).not.toContain("abab");
 		expect(result.failure).not.toContain("add-generic-password");
 	});
@@ -153,7 +228,21 @@ describe("running security", () => {
 	it("says, by name, a program that could not run", async () => {
 		const result = await runProgram("/nonexistent/security", ["-i"], "x\n");
 		expect(result.code).toBe(1);
-		expect(result.failure).toMatch(/^\/nonexistent\/security could not run/u);
+		expect(result.failure).toBe(
+			"/nonexistent/security か作業フォルダが見つからないため、起動できませんでした",
+		);
+	});
+
+	it("gives a program's exit code and what it printed, one that reads no input too", async () => {
+		expect(
+			await runProgram("/bin/sh", ["-c", "echo out; echo why >&2; exit 44"]),
+		).toEqual({ code: 44, stdout: "out\n", stderr: "why\n" });
+	});
+
+	it("says one that was stopped before its end", async () => {
+		const result = await runProgram("/bin/sh", ["-c", "kill -9 $$"]);
+		expect(result.code).toBe(1);
+		expect(result.failure).toBe("/bin/sh が SIGKILL で止められました");
 	});
 
 	it("puts the reason in the Keychain's refusal, the value never", async () => {
@@ -161,12 +250,13 @@ describe("running security", () => {
 			Promise.resolve({
 				code: 1,
 				stdout: "",
+				stderr: "",
 				failure: "/usr/bin/security stopped reading its input (write EPIPE)",
 			}),
 		);
 		const refusal = store.set(KEY, SECRET);
 		await expect(refusal).rejects.toThrow(
-			"キーチェーンが devhub://work/anthropic-api-key の保存を断りました (/usr/bin/security stopped reading its input (write EPIPE))",
+			"キーチェーンに devhub://work/anthropic-api-key を保存できませんでした（/usr/bin/security stopped reading its input (write EPIPE)）",
 		);
 		await refusal.catch((error: Error) => {
 			expect(error.message).not.toContain(SECRET);
@@ -176,11 +266,20 @@ describe("running security", () => {
 });
 
 describe("the Keychain store", () => {
-	function stub(answers: Record<string, { code: number; stdout: string }>) {
+	function stub(
+		answers: Record<
+			string,
+			{ code: number; stdout?: string; stderr?: string; failure?: string }
+		>,
+	) {
 		const calls: { args: readonly string[]; stdin?: string }[] = [];
 		const run: SecurityRunner = (args, stdin) => {
 			calls.push(stdin === undefined ? { args } : { args, stdin });
-			return Promise.resolve(answers[args[0]!] ?? { code: 0, stdout: "" });
+			return Promise.resolve({
+				stdout: "",
+				stderr: "",
+				...(answers[args[0]!] ?? { code: 0 }),
+			});
 		};
 		return { calls, store: new KeychainSecretStore(run) };
 	}
@@ -207,7 +306,10 @@ describe("the Keychain store", () => {
 
 	it("reads, probes without the value, deletes and lists the devhub:// items", async () => {
 		const { calls, store } = stub({
-			"find-generic-password": { code: 0, stdout: `${SECRET}\n` },
+			"find-generic-password": {
+				code: 0,
+				stderr: `password: "${SECRET}"\n`,
+			},
 			"dump-keychain": {
 				code: 0,
 				stdout: [
@@ -233,7 +335,7 @@ describe("the Keychain store", () => {
 				"devhub://work/anthropic-api-key",
 				"-a",
 				"devhub",
-				"-w",
+				"-g",
 			],
 			[
 				"find-generic-password",
@@ -254,12 +356,162 @@ describe("the Keychain store", () => {
 		]);
 	});
 
-	it("says a refused write, without the value", async () => {
-		const { store } = stub({ "-i": { code: 1, stdout: "" } });
+	/** What `security` prints of a value for `-g` (`print_buffer`). */
+	const printed = (value: string | Buffer): string => {
+		const bytes = Buffer.from(value as string);
+		const plain = (byte: number) =>
+			byte >= 0x20 && byte <= 0x7e && byte !== 0x5c;
+		const ascii = [...bytes]
+			.map((byte) =>
+				plain(byte)
+					? String.fromCharCode(byte)
+					: `\\${byte.toString(8).padStart(3, "0")}`,
+			)
+			.join("");
+		const text = bytes.some(plain) ? `"${ascii}"` : "";
+		if (bytes.every(plain)) return `password: ${text}\n`;
+		const hex = bytes.toString("hex").toUpperCase();
+		return `password: 0x${hex} ${text === "" ? "" : ` ${text}`}\n`;
+	};
+
+	it.each([
+		["printable text", SECRET],
+		["text with quotes", 'a"b" 0x41 "'],
+		["a value that is hex digits", "e38391e382b9"],
+		["a value that looks like what is printed of bytes", '0x41  "A"'],
+		["a backslash", "a\\b\\134"],
+		["Japanese", "合言葉"],
+		["Japanese and ASCII", "合言葉 pass"],
+		["lines", "-----BEGIN KEY-----\nabc\n-----END KEY-----\n"],
+		["a lone line end", "\n"],
+		["a byte order mark", "\ufeffa"],
+	])("reads back what was stored: %s", async (_, value) => {
+		const { store } = stub({
+			"find-generic-password": { code: 0, stderr: printed(value) },
+		});
+		expect(await store.get(KEY)).toBe(value);
+		expect(await store.legacy.get("github-token")).toBe(value);
+	});
+
+	it("has none in an empty item", async () => {
+		const { store } = stub({
+			"find-generic-password": { code: 0, stderr: printed("") },
+		});
+		expect(await store.get(KEY)).toBeUndefined();
+	});
+
+	it.each([
+		["bytes that are no text", printed(Buffer.from([0x41, 0xff]))],
+		["a form it does not know", `secret: ${SECRET}\n`],
+	])("refuses, never guessing and never saying it, %s", async (_, stderr) => {
+		const { store } = stub({ "find-generic-password": { code: 0, stderr } });
+		const failure = await store.get(KEY).catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(Refusal);
+		expect((failure as Error).message).toContain("読めませんでした");
+		expect((failure as Error).message).not.toContain(SECRET);
+		expect((failure as Error).message).not.toContain("41FF");
+	});
+
+	it("says a refused write with every reason given, without the value", async () => {
+		const hex = Buffer.from(SECRET).toString("hex");
+		const { store } = stub({
+			"-i": {
+				code: 45,
+				// An update that is refused goes on to add the item, which is there.
+				stderr: [
+					"security: SecKeychainItemModifyContent: User canceled the operation.",
+					"security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.",
+					`security: unknown command "${hex}"`,
+					"add-generic-password: returned -25299",
+				].join("\n"),
+			},
+		});
 		const failure = await store
 			.set(KEY, SECRET)
 			.catch((error: unknown) => error as Error);
-		expect(failure).toBeInstanceOf(Error);
-		expect((failure as Error).message).not.toContain(SECRET);
+		expect(failure).toBeInstanceOf(Refusal);
+		const said = (failure as Error).message;
+		expect(said).toContain(
+			"SecKeychainItemModifyContent: User canceled the operation. / SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.、security の終了コード 45",
+		);
+		expect(said).not.toContain(SECRET);
+		expect(said).not.toContain(hex);
 	});
+
+	it("refuses, asking nothing of the Keychain, a value whose command `security` would cut off", async () => {
+		const { calls, store } = stub({});
+		await store.set(KEY, "k".repeat(2011));
+		expect(calls[0]!.stdin!.length).toBeLessThanOrEqual(4095);
+		await expect(store.set(KEY, "k".repeat(2012))).rejects.toThrow(
+			"上限 2011 バイト",
+		);
+		expect(calls).toHaveLength(1);
+	});
+
+	const NOT_FOUND = {
+		code: 44,
+		stderr:
+			"security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n",
+	};
+
+	it("takes errSecItemNotFound, and nothing else, for no item there", async () => {
+		const { store } = stub({
+			"find-generic-password": NOT_FOUND,
+			"delete-generic-password": NOT_FOUND,
+		});
+		expect(await store.get(KEY)).toBeUndefined();
+		expect(await store.has(KEY)).toBe(false);
+		expect(await store.delete(KEY)).toBe(false);
+		expect(await store.legacy.get("github-token")).toBeUndefined();
+		expect(await store.legacy.has("github-token")).toBe(false);
+		expect(await store.legacy.delete("github-token")).toBe(false);
+	});
+
+	it.each([
+		[
+			"cancelled",
+			{ code: 128 },
+			"キャンセルされました、security の終了コード 128",
+		],
+		["refused", { code: 51 }, "許可がありません、security の終了コード 51"],
+		["locked, with no screen", { code: 36 }, "ロックされていて"],
+		["one with no words", { code: 53 }, "security の終了コード 53"],
+		[
+			"a search that could not be begun",
+			{
+				code: 44,
+				stderr: `security: SecKeychainSearchCreateFromAttributes: A default keychain could not be found.\n${NOT_FOUND.stderr}`,
+			},
+			"A default keychain could not be found.",
+		],
+		[
+			"not run",
+			{ code: 1, failure: "/usr/bin/security did not end within 120 seconds" },
+			"did not end within 120 seconds",
+		],
+	])(
+		"never says that nothing is there for one that is not told: %s",
+		async (_, end, why) => {
+			const { store } = stub({
+				"find-generic-password": end,
+				"delete-generic-password": end,
+				"dump-keychain": end,
+			});
+			for (const asked of [
+				() => store.get(KEY),
+				() => store.has(KEY),
+				() => store.delete(KEY),
+				() => store.list(),
+				() => store.whyAbsent(devhubRef("local", "github-token")),
+				() => store.legacy.get("github-token"),
+				() => store.legacy.has("github-token"),
+				() => store.legacy.delete("github-token"),
+				() => store.legacy.list(),
+			]) {
+				const failure = await asked().catch((error: unknown) => error);
+				expect(failure).toBeInstanceOf(Refusal);
+				expect((failure as Error).message).toContain(why);
+			}
+		},
+	);
 });

@@ -1,0 +1,51 @@
+/* ---- floats: the hover and every float (`page/Float.tsx`, `.mac-float`) ---- */
+
+/* Placed by `floatParts.ts`: the size is the content's up to 500 by 250,
+   then it scrolls up and down; text wraps at words, so nothing scrolls
+   across. */
+.devhub-editor-float {
+  position: absolute;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-editor-float {
+  z-index: var(--z-pane-popover);
+}
+
+.devhub-editor-float-content {
+  /* Up to the room it may take, where the text wraps (`Float.tsx`). */
+  width: max-content;
+}
+
+.devhub-editor-float .mac-float-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.devhub-editor-float .conversation-markdown {
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  user-select: text;
+}
+
+.devhub-editor-float .conversation-markdown > :first-child {
+  margin-top: 0;
+}
+
+.devhub-editor-float .conversation-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Code: the model's token colours (Monaco's classes). A long signature
+   wraps at a word at the float's width; only a word longer than the float
+   breaks. */
+.devhub-editor-float-code {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  user-select: text;
+}

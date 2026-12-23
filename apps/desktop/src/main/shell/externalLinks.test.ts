@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const opened: string[] = [];
 vi.mock("../electron.js", () => ({
@@ -25,10 +26,10 @@ type Listener = (event: {
 describe("a frame inside one of DevHub's pages", () => {
 	it("stays on the document it was given", () => {
 		const listeners = new Map<string, Listener>();
-		const contents = {
+		const contents = fakeOf<Electron.WebContents>("WebContents", {
 			setWindowOpenHandler: () => undefined,
 			on: (event: string, listener: Listener) => listeners.set(event, listener),
-		} as unknown as Electron.WebContents;
+		});
 		sendLinksToTheBrowser(contents);
 		const navigate = (url: string, isMainFrame: boolean) => {
 			const preventDefault = vi.fn();
@@ -58,13 +59,13 @@ describe("the window's document", () => {
 		let windowOpen:
 			| ((details: { url: string }) => { action: string })
 			| undefined;
-		const contents = {
+		const contents = fakeOf<Electron.WebContents>("WebContents", {
 			setWindowOpenHandler: (handler: typeof windowOpen) => {
 				windowOpen = handler;
 			},
 			on: (event: string, listener: (...args: unknown[]) => void) =>
 				listeners.set(event, listener),
-		} as unknown as Electron.WebContents;
+		});
 		sendLinksToTheBrowser(contents);
 		const navigate = (url: string) => {
 			const preventDefault = vi.fn();

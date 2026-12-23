@@ -4,6 +4,7 @@ import {
   READING_HEADING,
   READING_REPLY_CHARS,
   READING_REPORT_CHARS,
+  readingIn,
   troubleReadingOf,
   troubleReadingPrompt,
   troubleReadingSection,
@@ -11,7 +12,7 @@ import {
 
 afterEach(() => applyInjectedTexts({}));
 
-describe("the reading of a report DevHub raised (statiolake/project-items#342)", () => {
+describe("the reading of a report DevHub raised", () => {
   it("asks with the report's title and body, cut to its bound, no secret", () => {
     const prompt = troubleReadingPrompt({
       title: "DevHub の不具合",
@@ -44,5 +45,13 @@ describe("the reading of a report DevHub raised (statiolake/project-items#342)",
     expect(section).toContain(READING_HEADING);
     expect(section).toContain("確かめた事実ではありません");
     expect(section).toContain("> 一行目\n>\n> 二行目");
+  });
+
+  it("is found again in the report it was added to, and is nothing in one without it", () => {
+    const section = troubleReadingSection("一行目");
+    const report = `## 問題\nx${section}`;
+    expect(report.endsWith(readingIn(report))).toBe(true);
+    expect(readingIn(report)).toContain("> 一行目");
+    expect(readingIn("## 問題\nx")).toBe("");
   });
 });

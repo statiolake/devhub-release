@@ -1,22 +1,20 @@
 /**
  * The pieces a tool call and a request are drawn from: JSON as it came off the
- * wire, a unified diff, an image, a tool's output.
+ * wire, an image, a tool's output.
  */
 
+import type { JsonValue } from "../../model/jsonValue";
 import type {
-  FileDiff,
   ImageRef,
-  JsonValue,
   ToolOutput,
   ToolOutputPart,
 } from "../../model/conversation";
 import { useState } from "react";
-import { useAgentCwd, useConversationActions } from "./ConversationContext";
+import { useConversationActions } from "./ConversationContext";
 import { Lightbox, LightboxPicture } from "./Lightbox";
 import { imageMenu, linkMenuHandlers } from "./linkMenu";
-import { pngOf } from "./RasterPreview";
+import { pngOf } from "./diagramCopy";
 import { LinkedText } from "./LinkedText";
-import { PathLink } from "./pathLinks";
 
 export function JsonView({ value }: { readonly value: JsonValue }) {
   // A bare string is shown as itself: a command line or a path reads better
@@ -27,141 +25,6 @@ export function JsonView({ value }: { readonly value: JsonValue }) {
     <pre className="conversation-json">
       <code>{text}</code>
     </pre>
-  );
-}
-
-type LineKind = "add" | "remove" | "hunk" | "context";
-
-function lineKind(line: string): LineKind {
-  if (line.startsWith("@@")) return "hunk";
-  if (line.startsWith("+") && !line.startsWith("+++")) return "add";
-  if (line.startsWith("-") && !line.startsWith("---")) return "remove";
-  return "context";
-}
-
-export interface DiffRow {
-  readonly kind: LineKind;
-  readonly text: string;
-  /** The line's number in the file before and after, where the hunk says. */
-  readonly old: number | undefined;
-  readonly new: number | undefined;
-}
-
-/**
- * A unified diff as rows, each numbered as its hunk header says: a context
- * line in both files, a removed one in the old, an added one in the new. A
- * hunk without numbers (`@@` alone, a diff made from a call's input) numbers
- * nothing.
- */
-export function diffRows(unifiedDiff: string): readonly DiffRow[] {
-  let old: number | undefined;
-  let next: number | undefined;
-  return unifiedDiff.split("\n").map((text): DiffRow => {
-    const kind = lineKind(text);
-    if (kind === "hunk") {
-      const numbers = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(text);
-      old = numbers === null ? undefined : Number(numbers[1]);
-      next = numbers === null ? undefined : Number(numbers[2]);
-      return { kind, text, old: undefined, new: undefined };
-    }
-    const row: DiffRow = {
-      kind,
-      text,
-      old: kind === "add" ? undefined : old,
-      new: kind === "remove" ? undefined : next,
-    };
-    if (kind !== "add" && old !== undefined) old += 1;
-    if (kind !== "remove" && next !== undefined) next += 1;
-    return row;
-  });
-}
-
-/** A path inside the Agent's directory, relative to it; any other, whole. */
-export function shownPath(path: string, cwd: string | undefined): string {
-  if (cwd === undefined || cwd === "") return path;
-  const base = cwd.endsWith("/") ? cwd : `${cwd}/`;
-  return path.startsWith(base) ? path.slice(base.length) : path;
-}
-
-/** The first line a diff's hunks name in the file after it, where one does. */
-function firstNewLine(rows: readonly DiffRow[]): number | undefined {
-  return rows.find((row) => row.new !== undefined)?.new;
-}
-
-/**
- * Each file's change: its path (relative to the Agent's directory when inside
- * it, and a link to the file at its first changed hunk) over its lines, one
- * row each, numbered where the diff says, a long line wrapping under itself
- * rather than running off to the side.
- */
-export function DiffView({ files }: { readonly files: readonly FileDiff[] }) {
-  const cwd = useAgentCwd();
-  return (
-    <div className="conversation-diff">
-      {files.map((file, index) => {
-        const all = diffRows(file.unifiedDiff);
-        // A diff made from a call's input (`@@` alone) has no numbers to
-        // give: its columns are left out rather than drawn empty, and its
-        // first `@@` says nothing, so only a later one, between two hunks,
-        // is kept — as the rule between them.
-        const numbered = all.some(
-          (row) => row.old !== undefined || row.new !== undefined,
-        );
-        const rows = numbered
-          ? all
-          : all.filter((row, at) => at > 0 || row.kind !== "hunk");
-        const line = firstNewLine(rows);
-        return (
-          <div className="conversation-diff-file" key={`${index}:${file.path}`}>
-            <div className="conversation-diff-path" title={file.path}>
-              <PathLink
-                candidate={{
-                  path: file.path,
-                  range:
-                    line === undefined
-                      ? undefined
-                      : { kind: "line", line, column: 1 },
-                }}
-              >
-                {shownPath(file.path, cwd)}
-              </PathLink>
-            </div>
-            <div
-              className="conversation-diff-lines"
-              data-unnumbered={numbered ? undefined : ""}
-            >
-              {rows.map((row, at) => (
-                <div
-                  key={at}
-                  className="conversation-diff-line"
-                  data-line={row.kind}
-                >
-                  {numbered ? (
-                    <>
-                      <span
-                        className="conversation-diff-number"
-                        aria-hidden="true"
-                      >
-                        {row.old ?? ""}
-                      </span>
-                      <span
-                        className="conversation-diff-number"
-                        aria-hidden="true"
-                      >
-                        {row.new ?? ""}
-                      </span>
-                    </>
-                  ) : null}
-                  <span className="conversation-diff-text">
-                    {!numbered && row.kind === "hunk" ? "" : row.text}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
   );
 }
 
@@ -226,7 +89,7 @@ export function ImageView({
     () =>
       imageMenu({
         open: show,
-        copyImage: async () => writeClipboardImage(await pngOf(url)),
+        copyImage: () => writeClipboardImage(pngOf(url)),
         saveImage: async () =>
           saveSlideImages({
             images: [await pngOf(url)],

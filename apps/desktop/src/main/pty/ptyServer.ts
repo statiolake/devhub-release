@@ -19,13 +19,14 @@
  *   through main.
  */
 
+import type { PageId } from "../../model/pageId.js";
 import type { PageFacts } from "../../model/pageLabel.js";
-import type { LayoutNode } from "../../model/layoutTree.js";
+import type { LayoutNode } from "../../model/layoutShape.js";
 import type {
 	AgentSessionCommand,
 	CancellationToken,
 } from "../terminal/ports.js";
-import type { KeyStroke } from "../pane/ports.js";
+import type { Key } from "../../model/vimKeys.js";
 
 /** Whose a PTY is: what DevHub's model accounts for it by. */
 export type PtyOwner =
@@ -49,6 +50,8 @@ export interface PtySpec {
 	readonly root: string;
 	/** Absent: the login shell. */
 	readonly command?: AgentSessionCommand;
+	/** Variables for the login shell, where there is no `command` (which has its own). */
+	readonly env?: Readonly<Record<string, string>>;
 	/** Cells; absent, the server's default (80 × 24) until a view sizes it. */
 	readonly size?: PtySize;
 	/**
@@ -95,9 +98,26 @@ export interface AdoptedTab {
 	readonly order: number;
 	/** That tab was the one on screen. */
 	readonly active: boolean;
-	readonly focused: string;
-	readonly zoomed?: string;
+	readonly focused: PageId;
+	readonly zoomed?: PageId;
 	readonly root: LayoutNode;
+}
+
+/** What runs in front of a terminal, in its container where it is one's. */
+export interface PtyFront {
+	/** Its command line, when the system said. */
+	readonly argv?: string;
+	/**
+	 * The program that runs there, by name: what a close would end, as every
+	 * close decides it (`terminal/paneActivity.ts`, `programRunning`). Absent:
+	 * nothing, a shell at its prompt or an ended program.
+	 */
+	readonly running?: string;
+	/**
+	 * The command line of `running`, when that is a job Ctrl-Z stopped behind
+	 * the prompt and not what is in front.
+	 */
+	readonly stopped?: string;
 }
 
 /** A PTY as the server has it. */
@@ -131,18 +151,17 @@ export interface PtyInfo {
 	 */
 	readonly tty: string;
 	/**
-	 * The command line of what runs in front, when the listing asked for it
-	 * (`PtyServer.list`'s `argv`) and the system said.
+	 * A terminal, when the listing asked what runs in front of it
+	 * (`PtyServer.list`'s `front`).
 	 */
-	readonly argv?: string;
+	readonly front?: PtyFront;
 	/** The title its program set; "" none. */
 	readonly title: string;
-	/** Present once its program has ended (only a PTY kept after exit). */
+	/** Present once its program has ended (one kept after it, or a terminal's that ended at once). */
 	readonly exited?: PtyExit;
 	/**
-	 * A terminal started as the person's login shell: that shell's name
-	 * (`zsh`). While it is what runs in front (`command`), nothing else
-	 * does, and the pane may close without losing anything.
+	 * A terminal started as the person's shell: that shell's name
+	 * (`zsh`).
 	 */
 	readonly shell?: string;
 	/** A terminal pane from before step 3: the tab it was in (`AdoptedTab`). */
@@ -158,15 +177,11 @@ export interface PtyText {
 }
 
 /**
- * One look at a machine: every PTY DevHub's server holds there, and the
- * screens asked for, from one moment (a screen is never from a later PTY of
- * the same id). One look is one round trip, which over SSH is what a
- * reconcile round costs.
+ * What a program that looks at the server has in its argv, `processes` among
+ * them: how a Task Manager reading knows it for one of DevHub's own that has
+ * gone by the time it is drawn (`shell/taskManagerReading.ts`).
  */
-export interface PtyListing {
-	readonly ptys: readonly PtyInfo[];
-	readonly screens: ReadonlyMap<string, PtyText>;
-}
+export const SERVER_LOOK_RECORD = "server-look";
 
 /**
  * The server's own processes on its machine, and this DevHub's PTYs: what
@@ -180,32 +195,19 @@ export interface PtyProcesses {
 	readonly ptys: readonly PtyInfo[];
 }
 
-/** A mouse event, in cells of the PTY (0-based). */
-export interface PtyMouse {
-	readonly action: "press" | "release" | "move" | "wheel-up" | "wheel-down";
-	/** 0 left, 1 middle, 2 right; ignored for a move with none held and the wheel. */
-	readonly button: 0 | 1 | 2;
-	readonly x: number;
-	readonly y: number;
-	readonly shift?: boolean;
-	readonly alt?: boolean;
-	readonly ctrl?: boolean;
-}
-
 /**
  * What is written to a PTY, said by what it is rather than as bytes: the
- * server is the terminal its program talks to and knows its modes (whether
- * it asked for bracketed paste, which mouse reports it reads), so it is
+ * server is the terminal its program talks to and knows its modes (how it
+ * reads its cursor keys, whether it asked for bracketed paste), so it is
  * the server that encodes. Text is typed as it reads (no key in it is
  * interpreted); keys by name (`<CR>`, `<C-c>`); a paste bracketed when the
- * program asked for it; a mouse event as the program asked to be told; bytes
- * exactly.
+ * program asked for it; bytes exactly (a mouse report, which the view
+ * writes by its engine's modes: `ptyHost/mouseReport.ts`).
  */
 export type PtyInput =
 	| { readonly kind: "text"; readonly text: string }
-	| { readonly kind: "keys"; readonly keys: readonly KeyStroke[] }
+	| { readonly kind: "keys"; readonly keys: readonly Key[] }
 	| { readonly kind: "paste"; readonly text: string }
-	| { readonly kind: "mouse"; readonly event: PtyMouse }
 	| { readonly kind: "bytes"; readonly bytes: Uint8Array };
 
 /**
@@ -217,8 +219,10 @@ export interface PtySnapshot {
 	readonly rows: number;
 	readonly vt: Uint8Array;
 	readonly alternate: boolean;
-	/** Lines of history in `vt`, above the screen. */
+	/** Lines of history in `vt`, above the screen: all the PTY has. */
 	readonly history: number;
+	/** The most it keeps: what an engine fed from here keeps. */
+	readonly historyLimit: number;
 	/** Its title, program in front and folder, read with the screen. */
 	readonly facts: PageFacts;
 }
@@ -226,8 +230,6 @@ export interface PtySnapshot {
 export type PtySignal = "INT" | "TERM" | "HUP" | "KILL";
 
 export interface PtyServer {
-	/** False on a machine with no server: nothing can run there. */
-	readonly available: boolean;
 	/**
 	 * Start one; resolves once it runs. A start that throws left nothing
 	 * running: the PTY was made whole, or not at all. One of that id already
@@ -240,16 +242,16 @@ export interface PtyServer {
 	 */
 	respawn(spec: PtySpec, cancel?: CancellationToken): Promise<void>;
 	/**
-	 * Every PTY of this DevHub's on the machine, and the screens asked for.
-	 * A terminal's command line in front (`PtyInfo.argv`) only with `argv`:
+	 * Every PTY of this DevHub's on the machine, from one moment. One look is
+	 * one round trip, which over SSH is what a reconcile round costs.
+	 * What runs in front of a terminal (`PtyInfo.front`) only with `front`:
 	 * reading it runs processes on the machine, and only what a pane says it
-	 * runs needs it.
+	 * runs and what a close would end need it.
 	 */
 	list(
-		screensOf?: readonly string[],
 		cancel?: CancellationToken,
-		argv?: boolean,
-	): Promise<PtyListing>;
+		front?: boolean,
+	): Promise<readonly PtyInfo[]>;
 	/** The server's processes and every PTY of this DevHub's, in one look. */
 	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
 	resize(id: string, size: PtySize, cancel?: CancellationToken): Promise<void>;
@@ -314,7 +316,12 @@ export interface PtyStream {
 	): Promise<{ readonly snapshot: PtySnapshot; dispose(): void }>;
 	/** Every PTY's exits, titles, bells and clipboard (no output). */
 	subscribe(on: (event: PtyEvent) => void): { dispose(): void };
-	input(id: string, input: PtyInput): void;
+	/**
+	 * Written in the order it is called. Settles once the machine took it,
+	 * and rejects with why it did not; what is typed to a PTY that ended has
+	 * nobody to reach, and settles.
+	 */
+	input(id: string, input: PtyInput): Promise<void>;
 	/** Settles once the PTY has its new size (and its program was told). */
 	resize(id: string, size: PtySize): Promise<void>;
 }

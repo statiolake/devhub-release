@@ -11,6 +11,7 @@
  * What each gesture does is its owner's: the strip only says which tab.
  */
 
+import { GIT_STATE_WORDS, type GitFileState } from "../../../model/gitChanges";
 import {
   useLayoutEffect,
   useRef,
@@ -21,21 +22,34 @@ import {
   type ReactNode,
 } from "react";
 import { useGlide } from "../../glide";
+import { CutLead, CutName } from "../shell/CutName";
+import { StatusMark, type SaidStatus } from "../StatusMark";
 import { useLingering } from "../../motion";
 import "./tabStrip.css";
+import { DRAG_THRESHOLD } from "../../../model/hand";
 
 export interface StripTab {
   /** Its identity across renders. */
   readonly key: string;
   readonly icon: ReactNode;
   readonly label: string;
+  /**
+   * How much of the label's start says no more than its neighbours': it
+   * gives way first where there is no room (`model/tabNames.ts`).
+   */
+  readonly lead?: number;
+  /** Its label is a file's name, or path (`CutName`). */
+  readonly file?: boolean;
   /** Said dim after the label (a folder, a count), each with its own words for a reader. */
   readonly details?: readonly {
     readonly text: string;
     readonly label?: string;
   }[];
   readonly current: boolean;
+  /** Something in it is not saved: a dot where its close button is. */
   readonly modified?: boolean;
+  /** How git has its file: its name's colour, and a word in its tooltip. */
+  readonly git?: GitFileState;
   /** Its tooltip. */
   readonly title: string;
   /** Its close button's words; without them the tab has no close button. */
@@ -53,10 +67,14 @@ export interface StripTab {
    * the sentence the mark says. Drawn before the tab's close or lock.
    */
   readonly broadcast?: { readonly label: string; readonly glyph: ReactNode };
-  /** Something in it is at work: the spinner in place of its icon, with these words. */
-  readonly busy?: string;
-  /** Something in it finished or asks, unseen: an accent dot before the close, with these words. */
-  readonly unread?: string;
+  /**
+   * What an Agent in it is doing, where that is to be seen (it works, it
+   * asks, it failed, it finished unseen): the Sidebar's mark for it
+   * (`StatusMark`) in the icon's place, so a state never changes what
+   * the tab measures. `word` is the state's, as its row says it; `whose`
+   * is the Agent's name, said with it.
+   */
+  readonly state?: SaidStatus & { readonly whose: string };
   /**
    * An Agent is acting on it: a line in the Agent's colour (`colour`, a
    * colour token's value) along its foot, with these words.
@@ -95,6 +113,11 @@ export interface TabStripProps {
   /** Move tab `from` to index `to`. */
   readonly onMove?: (from: number, to: number) => void;
   readonly onNew?: () => void;
+  /** A right-click on a tab, where it was pressed: its menu. */
+  readonly onMenu?: (
+    index: number,
+    at: { readonly x: number; readonly y: number },
+  ) => void;
   /**
    * How many times a locked tab refused a key or a press: each new
    * count emphasises the lock marks for a moment.
@@ -125,9 +148,6 @@ interface TabDrag {
   readonly from: number;
   readonly slot: number;
 }
-
-/** How far the pointer moves with the button held before a press on a tab is a drag. */
-const DRAG_THRESHOLD = 4;
 
 /** A press on the strip that leaves the focus where it is. */
 const keepFocus = (event: MouseEvent) => {
@@ -172,6 +192,7 @@ export function TabStrip({
   onClose,
   onMove,
   onNew,
+  onMenu,
   lockRefused,
   paneDrop,
   onDragOut,
@@ -188,10 +209,18 @@ export function TabStrip({
   const closed = tabs.length < count.current;
   count.current = tabs.length;
   const drawn = useLingering(tabs, (tab) => tab.key, closed);
+  // The new-tab button closes up with the tabs once one has left. For a tab
+  // that opens it steps aside at once: the arrival waits for what glides out
+  // of its place.
+  const drawnBefore = useRef(drawn.length);
+  const closesUp = drawn.length < drawnBefore.current;
+  drawnBefore.current = drawn.length;
   useGlide(
     strip,
-    ".devhub-tab:not([data-leaving])",
-    (tab) => tab.dataset["tab"],
+    closesUp
+      ? ".devhub-tab:not([data-leaving]), .devhub-tabs-new"
+      : ".devhub-tab:not([data-leaving])",
+    (one) => one.dataset["tab"] ?? "+",
     drawn.map((one) => one.item.key).join("\u0000"),
     { arrival: "scale" },
   );
@@ -283,14 +312,26 @@ export function TabStrip({
         setDrag({ from, slot: next });
       }
     };
-    const end = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
+    const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", escape, true);
       if (strip.hasPointerCapture(pointer))
         strip.releasePointerCapture(pointer);
       setDrag(undefined);
+    };
+    // Escape gives the drag up: nothing is moved.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !dragged.current) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      stop();
+      if (out) onDragOut?.(from, undefined);
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      stop();
       if (out) {
         if (e.type === "pointerup") onDropOut?.(from);
         else onDragOut?.(from, undefined);
@@ -304,6 +345,7 @@ export function TabStrip({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
+    window.addEventListener("keydown", escape, true);
   };
   return (
     <div
@@ -342,7 +384,14 @@ export function TabStrip({
             data-leaving={leaving ? "" : undefined}
             inert={leaving}
             aria-selected={tab.current && !leaving}
-            title={tab.title}
+            title={[
+              tab.title,
+              ...(tab.modified === true
+                ? ["保存していない変更があります"]
+                : []),
+              ...(tab.git === undefined ? [] : [GIT_STATE_WORDS[tab.git]]),
+            ].join("\n")}
+            data-git={tab.git}
             data-modified={tab.modified === true ? "" : undefined}
             data-touched={tab.touched === undefined ? undefined : ""}
             aria-description={tab.touched?.label}
@@ -364,25 +413,40 @@ export function TabStrip({
               }
               onSelect(index);
             }}
+            onContextMenu={(event) => {
+              if (onMenu === undefined) return;
+              event.preventDefault();
+              onMenu(index, { x: event.clientX, y: event.clientY });
+            }}
             onAuxClick={(event) => {
               if (event.button !== 1 || close === undefined) return;
               event.preventDefault();
               onClose?.(index);
             }}
           >
-            {tab.busy === undefined ? (
-              <span className="devhub-tab-icon">{tab.icon}</span>
-            ) : (
-              <span
-                className="devhub-tab-icon"
-                role="img"
-                aria-label={tab.busy}
-                title={tab.busy}
-              >
-                <span className="mac-spinner" />
-              </span>
-            )}
-            <span className="devhub-tab-label">{tab.label}</span>
+            <span className="devhub-tab-icon">
+              {tab.state === undefined ? (
+                tab.icon
+              ) : (
+                <StatusMark
+                  status={tab.state.status}
+                  word={tab.state.word}
+                  why={tab.state.whose}
+                />
+              )}
+            </span>
+            <span className="devhub-tab-label">
+              {tab.lead === undefined || tab.lead === 0 ? null : (
+                <CutLead text={tab.label.slice(0, tab.lead)} />
+              )}
+              {tab.file === true ? (
+                <CutName name={tab.label.slice(tab.lead ?? 0)} />
+              ) : (
+                <span className="devhub-tab-tell">
+                  {tab.label.slice(tab.lead ?? 0)}
+                </span>
+              )}
+            </span>
             {(tab.details ?? []).map((detail, at) => (
               <span
                 key={at}
@@ -401,14 +465,6 @@ export function TabStrip({
               >
                 {tab.broadcast.glyph}
               </span>
-            )}
-            {tab.unread === undefined ? null : (
-              <span
-                className="devhub-tab-unread"
-                role="img"
-                aria-label={tab.unread}
-                title={tab.unread}
-              />
             )}
             {tab.locked === undefined ? null : (
               <span

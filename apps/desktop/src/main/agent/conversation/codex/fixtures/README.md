@@ -67,7 +67,7 @@ app-server printed, interleaved at the offsets DevHub's `in.log` recorded.
 
 - `signed-out.capture.ndjson` — codex-cli 0.156.1 with an empty `CODEX_HOME`:
   the handshake of an app-server that is not signed in. No prompt.
-- `codex-greeting.capture.ndjson` — the owner's signed-in app-server, one
+- `codex-greeting.capture.ndjson` — a real signed-in app-server (scrubbed), one
   greeting turn (gpt-6-luna, effort low, read-only sandbox).
 
 Approvals, file changes and subagents are still only in the hand-written files.

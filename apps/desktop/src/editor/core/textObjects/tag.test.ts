@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 function check(from: string, keys: string, to: string): void {
   vim(from).keys(keys).is(to);
@@ -55,7 +55,7 @@ describe("tag objects", () => {
   });
 
   it("visual: selects and grows", () => {
-    // `v` is V1's: the tests start in visual mode with one character.
+    // The tests start in visual mode with one character.
     check("<a>[f]oo</a>", "it", "<a>[fo|o]</a>");
     check("<a>[f]oo</a>", "at", "[<a>foo</a|>]");
     check("<a><b>[f]oo</b></a>", "it", "<a><b>[fo|o]</b></a>");

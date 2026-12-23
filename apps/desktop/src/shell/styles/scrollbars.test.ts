@@ -10,15 +10,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-const read = (relative: string): string =>
-  readFileSync(join(SRC, relative), "utf8");
+const read = (relative: string): string => readSheet(join(SRC, relative));
 
 /** Every page's entry: the window's one document, and each other window's. */
 const PAGES = [
-  "shell/main.tsx",
+  "shell/start.ts",
   "settings/SettingsApp.tsx",
   "taskManager/TaskManagerApp.tsx",
   "tokenManager/TokenManagerApp.tsx",
@@ -45,27 +45,19 @@ describe("scrollbars", () => {
       new RegExp(`\\n${selector.replaceAll(":", "\\:")} \\{([^}]*)\\}`).exec(
         tokens,
       )?.[1] ?? "";
-    expect(rule("::-webkit-scrollbar")).toMatch(/width:\s*10px/);
+    // The bar's room is the inset: a list that keeps it is as far from its
+    // trailing edge as from its leading one.
+    expect(rule("::-webkit-scrollbar")).toMatch(/width:\s*var\(--inset\)/);
     expect(rule("::-webkit-scrollbar-thumb")).toMatch(
-      /border:\s*3px solid transparent/,
+      /border:\s*2px solid transparent/,
     );
     expect(rule("::-webkit-scrollbar-thumb:hover")).toMatch(
-      /border-width:\s*2px/,
+      /border-width:\s*1px/,
     );
     // Monaco's slider is the same thumb, by the same two rules.
     expect(tokens).toMatch(/> \.slider,\n::-webkit-scrollbar-thumb \{/);
     expect(tokens).toMatch(
       /\.slider\.active\),\n::-webkit-scrollbar-thumb:hover \{/,
-    );
-  });
-
-  it("are hidden by one class, for what draws none", () => {
-    const tokens = read("shell/styles/tokens.css");
-    expect(tokens).toMatch(
-      /\n\.scrollbar-none,\n[^{]*\{\s*scrollbar-width: none;\s*\}/,
-    );
-    expect(tokens).toMatch(
-      /\n\.scrollbar-none::-webkit-scrollbar,\n[^{]*\{\s*display: none;\s*\}/,
     );
   });
 
@@ -78,20 +70,14 @@ describe("scrollbars", () => {
   it("are not drawn in compact mode's rail, which has no room for one", () => {
     const tokens = read("shell/styles/tokens.css");
     const rail = '.sidebar[data-collapsed="true"] .sidebar-scroll-region';
-    const hidden =
-      /\n(\.scrollbar-none,\n[^{]*)\{\s*scrollbar-width: none;/.exec(
-        tokens,
-      )?.[1];
-    expect(hidden).toContain(rail);
-    const gone =
-      /\n(\.scrollbar-none::-webkit-scrollbar,\n[^{]*)\{\s*display: none;/.exec(
-        tokens,
-      )?.[1];
-    expect(gone).toContain(`${rail}::-webkit-scrollbar`);
+    expect(tokens).toContain(`\n${rail} {\n  scrollbar-width: none;\n}`);
+    expect(tokens).toContain(
+      `\n${rail}::-webkit-scrollbar {\n  display: none;\n}`,
+    );
   });
 
   /*
-   * A drawn bar takes its 10px; a list that grew past its box narrowed by
+   * A drawn bar takes its 8px; a list that grew past its box narrowed by
    * that much the moment it did, and what was right-aligned in it stepped
    * left. Every list that can grow keeps the room (docs/motion.md).
    */
@@ -99,7 +85,6 @@ describe("scrollbars", () => {
     const lists: readonly (readonly [string, string])[] = [
       ["shell/styles/shell.css", ".sidebar-scroll-region"],
       ["shell/styles/macos.css", ".mac-list"],
-      ["shell/styles/macos.css", ".chord-help-rows"],
       ["shell/styles/macos.css", ".picker-aside"],
       ["shell/agents/orchestrator.css", ".orchestrator-graph"],
       ["shell/agents/orchestrator.css", ".orchestrator-thread"],
@@ -108,7 +93,6 @@ describe("scrollbars", () => {
       ["settings/settings.css", ".sf-form"],
       ["settings/settings.css", ".sf-list"],
       ["settings/settings.css", ".sf-detail"],
-      ["settings/settings.css", ".settings-theme-list"],
       ["taskManager/taskManager.css", ".tm-table"],
     ];
     for (const [file, selector] of lists) {

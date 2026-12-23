@@ -1,11 +1,10 @@
 /**
- * `h j k l <BS> <Space>` and the arrows. Ported from devhubVim's
- * `vimEngine.test.ts` ("h j k l and counts"), with 'whichwrap', curswant as
- * a pixel x and N cursors added.
+ * `h j k l <BS> <Space>` and the arrows, with counts, 'whichwrap', curswant
+ * as a pixel x and N cursors.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("h j k l and counts", () => {
   it("moves by characters and lines", () => {
@@ -173,7 +172,7 @@ describe("<BS> and <Space>, 'whichwrap'", () => {
     expect(v.option("editor.which_wrap")).toBe("b,s");
     expect(
       v.services?.options.set("editor.which_wrap", "b,x", "global", v.buffer),
-    ).toContain("E474");
+    ).toContain('"x" はありません');
     expect(
       v.services?.options.set("editor.which_wrap", "b", "global", v.buffer),
     ).toBeUndefined();

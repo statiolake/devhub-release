@@ -2,53 +2,45 @@
  * Opening an Agent on a machine Tailscale SSH holds for a sign-in, against
  * an ssh that is not one (`fakeSsh.fixture.ts`, `DEVHUB_FAKE_TAILSCALE`).
  *
- * The person's press is answered at once: the launch returns while the
- * machine waits, so the Agent is in the model and its pane is on screen,
- * saying the sign-in — its link, and Retry. The start goes on underneath and
- * runs once when the sign-in goes through; a Retry while it waits starts
- * nothing a second time. A sign-in that does not finish is said on the pane,
- * with its reason, and Retry starts the Agent again.
+ * The launch says at once that its machine waits for the person (`held`), so
+ * nobody is kept waiting for it, and the Agent's pane says the sign-in with
+ * its link. The launch goes on underneath and runs once when the sign-in
+ * goes through. One that does not finish is the launch's failure, with its
+ * reason; launched again, the Agent starts. Closed while it waits, it leaves
+ * nothing.
  */
 
+import { FAKE_TMUX } from "../runtime/sshRuntime.testKit.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppModel } from "../../model/appModel.js";
-import {
-	AgentProfile,
-	agentId,
-	agentProfileId,
-	displayPath,
-	Workspace,
-	workspaceId,
-	workspaceLocation,
-} from "../../model/domain.js";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { Workspace } from "../../model/workspace.js";
+import { workspaceLocation } from "../../model/location.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
 import {
 	memoryRecords,
 	AGENTS_OFF,
-} from "../agent/conversation/limitResumeTestKit.js";
-import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+} from "../agent/conversation/limitResume.testKit.js";
+import type { Runtime } from "../runtime/runtime.js";
 import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
 import { SshRuntime } from "../runtime/ssh.js";
-import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
-import { FakePtyServer } from "../pty/fakePtyServer.js";
-import { agents } from "./adapters.js";
+import { CancellationToken, PortFailure } from "../terminal/ports.js";
+import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
+import type { PtyServer } from "../pty/ptyServer.js";
+import { engineOn } from "../agentEngine/inMain.testKit.js";
 import { wireAgents } from "./agentWiring.js";
+import { bothRead } from "../../model/refusal.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const HOST = "tailnet-box";
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000f2");
-
-const FAKE_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "3.7c",
-	directory: ".devhub-server/tmux",
-	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
 
 let bin: string;
 let scratch: string;
@@ -88,7 +80,7 @@ async function until(
 /**
  * The wiring of one Workspace on a held machine. Its Agent's session is
  * made with a command on that machine, so the start waits where every
- * command there waits: on the sign-in.
+ * command there waits: on the sign-in, until it is given up (`cancel`).
  */
 function wired() {
 	const machine = new SshRuntime({
@@ -109,154 +101,200 @@ function wired() {
 		new Workspace(
 			WORKSPACE,
 			workspaceLocation({ kind: "local", path: "/srv/api" }),
-			displayPath("/srv/api"),
 		),
 	);
 	const sessionsMade: string[] = [];
-	const changed: RuntimeId[] = [];
-	const server = new FakePtyServer();
-	server.spawn = async () => {
-		const made = await machine.exec({
-			argv: ["/bin/echo", "made"],
-			deadline: OperationDeadline.in(500),
-			cancel: new CancellationToken(),
-			limits: {
-				stdoutBytes: 4096,
-				stderrBytes: 4096,
-				overflow: { kind: "truncate" },
-			},
-		});
+	/** Why each session that waited was not made. */
+	const givenUp: unknown[] = [];
+	const server: PtyServer = new FakePtyServer();
+	server.spawn = async (_spec, cancel = new CancellationToken()) => {
+		const made = await machine
+			.exec({
+				argv: ["/bin/echo", "made"],
+				deadline: OperationDeadline.in(500),
+				cancel,
+				limits: {
+					stdoutBytes: 4096,
+					stderrBytes: 4096,
+					overflow: { kind: "truncate" },
+				},
+			})
+			.catch((failure: unknown) => {
+				givenUp.push(failure);
+				throw failure;
+			});
 		sessionsMade.push(made.stdout.toString("utf8").trim());
 	};
+	const machineRuntime = () =>
+		fakeOf<Runtime>("Runtime", {
+			id: machine.id,
+			home: () => Promise.resolve("/home/testuser"),
+			makeDirectory: () => Promise.resolve(),
+			claudeShell: () => Promise.resolve({}),
+			names: { host: HOST },
+			ptyPlan: undefined,
+			deepestExisting: undefined,
+			linkAt: () => Promise.resolve(undefined),
+		});
 	const wiring = wireAgents({
 		ptys: () => Promise.resolve(server),
 		model: () => model,
 		machineOf: () => machine.id,
-		machineRuntime: () =>
-			({
-				id: machine.id,
-				home: () => Promise.resolve("/home/testuser"),
-				makeDirectory: () => Promise.resolve(),
-				claudeShell: () => Promise.resolve({}),
-				where: ` on ${HOST}`,
-			}) as unknown as Runtime,
+		machineRuntime,
 		report: (message) => {
 			throw new Error(`nothing ends in these tests: ${message}`);
 		},
+		observed: () => undefined,
 		clientVersion: "0.0.0-test",
 		profileTag: "0123456789ab",
 		settings: AGENTS_OFF,
-		limitResumes: memoryRecords(),
 		heldMessages: memoryRecords(),
-		injections: memoryRecords(),
+		goalJudge: NO_GOAL_JUDGE,
+		engine: engineOn(machineRuntime),
 		folderTrust: {
 			check: () =>
-				Promise.resolve({ servers: [], leftOut: [], projectRoot: "/srv/api" }),
+				Promise.resolve({
+					servers: [],
+					leftOut: [],
+					programsOff: [],
+					keepOut: [],
+					projectRoot: "/srv/api",
+				}),
 		},
 		signInOf: () => machine.tailscaleSignIn(),
-		startChanged: (_agentId, on) => changed.push(on),
 	});
-	const adapter = agents();
-	if (!adapter) throw new Error("the Agent adapter was not registered");
+	const { adapter } = wiring;
 	const profile = AgentProfile.create(
-		agentProfileId("codex"),
-		"Codex",
-		"codex",
-		"/usr/local/bin/codex",
+		agentProfileId("mine"),
+		"Mine",
+		"custom",
+		"/usr/local/bin/my-agent",
 		[],
 		new Map(),
-		"tui",
 	);
-	/** The person opens the Agent: the launch, then the model taking it. */
-	const open = async () => {
-		const result = await adapter.launch(
-			WORKSPACE,
-			AGENT,
-			profile,
-			"tui",
-			"/srv/api",
-			"Codex 1",
-		);
-		if (result.kind === "started")
-			model.addAgent(WORKSPACE, AGENT, profile, "tui");
+	const said: string[] = [];
+	/** The Agent launched as main launches it: the model has it already. */
+	const launch = async (
+		place = Promise.resolve(
+			fakeOf<Workspace>("Workspace", { id: WORKSPACE, root: "/srv/api" }),
+		),
+	) => {
+		const result = await adapter.launch(WORKSPACE, AGENT, profile, place, {
+			step: (step) => {
+				said.push(step);
+				model.agentLaunchAt(AGENT, step);
+			},
+			held: () => said.push("held"),
+		});
+		if (result.kind === "started") model.agentLaunched(AGENT, result.profile);
+		if (result.kind === "failed") model.agentLaunchFailed(AGENT, result);
 		return result;
 	};
+	model.addAgent(WORKSPACE, AGENT, profile);
 	/** What the pane of the Agent says after a round of its machine. */
 	const pane = async () => {
 		const round = await adapter.reconcile(machine.id);
 		return round.observations.find((each) => each.agentId === AGENT)?.failure;
 	};
-	return { machine, adapter, wiring, open, pane, sessionsMade, changed };
+	return {
+		machine,
+		adapter,
+		model,
+		launch,
+		said,
+		pane,
+		sessionsMade,
+		givenUp,
+	};
 }
 
 describe("an Agent opened on a machine waiting for its Tailscale sign-in", () => {
-	it("is on screen at once with the sign-in and Retry, and starts once when it goes through", async () => {
-		const { machine, wiring, open, pane, sessionsMade, changed } = wired();
+	it("says the sign-in on its pane, and starts once when it goes through", async () => {
+		const { machine, model, launch, said, pane, sessionsMade } = wired();
 
-		// Answered while the machine waits: no press goes unanswered.
-		expect(await open()).toEqual({ kind: "started" });
+		const launched = launch();
+		await until("whoever asked is let go", () => said.includes("held"));
 		expect(machine.tailscaleSignIn()?.kind).toBe("waiting");
-		expect(wiring.startOf(AGENT)).toEqual({
-			kind: "starting",
-			machine: machine.id,
-		});
+		expect(model.agent(AGENT)?.launch?.kind).toBe("under_way");
 
-		// Its pane says the sign-in, with the link and the Retry it offers.
 		const failure = await pane();
 		expect(failure).toMatchObject({
 			code: "machine_sign_in",
-			notStarted: true,
 			signIn: {
 				state: "waiting",
 				host: HOST,
 				url: "https://login.tailscale.com/a/fake1",
 			},
 		});
-		expect(failure?.detail).toContain(`Sign in to Tailscale for ${HOST}`);
-
-		// Retry while the sign-in still waits: the same pane, nothing started
-		// a second time.
-		wiring.retryStart(AGENT);
-		expect((await pane())?.code).toBe("machine_sign_in");
+		expect(failure?.reason?.message).toContain(
+			`Sign in to Tailscale for ${HOST}`,
+		);
+		expect(failure?.reason?.shown).toContain(
+			`お知らせから ${HOST} の Tailscale にサインインしてください。`,
+		);
 		expect(sessionsMade).toEqual([]);
 
 		await writeFile(join(tailscale, "approved"), "");
-		await until("the Agent has started", () => sessionsMade.length > 0);
-		await until("the start is over", () => wiring.startOf(AGENT) === undefined);
+		expect(await launched).toMatchObject({ kind: "started" });
 		expect(sessionsMade).toEqual(["made"]);
-		expect(changed).toContain(machine.id);
+		expect(model.agent(AGENT)?.launch).toBeUndefined();
 		expect(machine.tailscaleSignIn()).toBeUndefined();
 	});
 
-	it("says a sign-in that did not finish on the pane, and Retry starts it again", async () => {
-		const { machine, wiring, open, pane, sessionsMade } = wired();
+	it("fails with the reason of a sign-in that did not finish, and starts when it is launched again", async () => {
+		const { machine, model, launch, said, sessionsMade } = wired();
 
-		expect(await open()).toEqual({ kind: "started" });
-		await until(
-			"the sign-in waits",
-			() => machine.tailscaleSignIn()?.kind === "waiting",
-		);
+		const launched = launch();
+		await until("the sign-in waits", () => said.includes("held"));
 		machine.cancelTailscaleSignIn();
-		await until(
-			"the start failed",
-			() => wiring.startOf(AGENT)?.kind === "failed",
-		);
-
-		const failure = await pane();
-		expect(failure).toMatchObject({
+		expect(await launched).toMatchObject({
+			kind: "failed",
 			code: "machine_sign_in",
-			notStarted: true,
-			signIn: { state: "failed", host: HOST },
 		});
-		expect(failure?.detail).toContain("did not finish");
+		expect(model.agent(AGENT)?.launch).toEqual({ kind: "failed" });
 		expect(sessionsMade).toEqual([]);
 
-		// Retry: signs in again, and starts the Agent once it goes through.
 		await writeFile(join(tailscale, "approved"), "");
 		await machine.retryTailscaleSignIn();
-		wiring.retryStart(AGENT);
-		await until("the Agent has started", () => sessionsMade.length > 0);
+		expect(await launch()).toMatchObject({ kind: "started" });
 		expect(sessionsMade).toEqual(["made"]);
-		await until("the start is over", () => wiring.startOf(AGENT) === undefined);
+	});
+
+	it("waits for its Workspace to open, starts nothing when it does not, and is closed at once meanwhile", async () => {
+		const { adapter, launch, sessionsMade } = wired();
+		expect(
+			await launch(
+				Promise.reject(
+					new PortFailure("root_inaccessible", {
+						reason: bothRead("no such folder"),
+					}),
+				),
+			),
+		).toMatchObject({
+			kind: "failed",
+			code: "workspace_unavailable",
+			reason: bothRead("no such folder"),
+		});
+		const never = launch(new Promise(() => undefined));
+		await adapter.close(AGENT);
+		expect(await never).toEqual({ kind: "closed" });
+		expect(sessionsMade).toEqual([]);
+	});
+
+	it("is closed at once while it waits, and starts nothing when the sign-in goes through", async () => {
+		const { machine, adapter, launch, said, sessionsMade, givenUp } = wired();
+
+		const launched = launch();
+		await until("the sign-in waits", () => said.includes("held"));
+		expect(await adapter.close(AGENT)).toEqual({ kind: "closed" });
+		expect(await launched).toEqual({ kind: "closed" });
+		await until("its session is given up", () => givenUp.length === 1);
+
+		await writeFile(join(tailscale, "approved"), "");
+		await until(
+			"the sign-in is over",
+			() => machine.tailscaleSignIn() === undefined,
+		);
+		expect(sessionsMade).toEqual([]);
 	});
 });

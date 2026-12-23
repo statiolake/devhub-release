@@ -3,14 +3,14 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { CodeAction, Feature } from "../languageFeatures";
+import type { CodeAction, Feature } from "../../../model/languageRequests";
 import {
   FakeLanguageFeatures,
   FakePrompts,
   FakeWorkspaceEdits,
   fakeLanguages,
-} from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+} from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 

@@ -17,8 +17,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
-import type { BranchListWire } from "../../../ipc/contract";
-import { branchItems, newBranchItem, WorkspacePicker } from "./WorkspacePicker";
+import type { BranchListWire } from "../../../ipc/workspaceOpening";
+import { WorkspacePicker } from "./WorkspacePicker";
+import { branchItems, newBranchItem } from "./workspacePickerRows";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -56,7 +58,7 @@ const LIST: BranchListWire = {
 function mount(list: BranchListWire | undefined = LIST) {
   const openBranchWorkspace = vi.fn().mockResolvedValue(undefined);
   const onDismiss = vi.fn();
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     pickerCandidates: [],
     pickerBusy: false,
     pickerSourceCount: 1,
@@ -69,7 +71,12 @@ function mount(list: BranchListWire | undefined = LIST) {
     listSelectionBranches: vi.fn().mockResolvedValue(list),
     openBranchWorkspace,
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <WorkspacePicker onDismiss={onDismiss} />
@@ -118,6 +125,7 @@ describe("the workspace picker's branches", () => {
         "release/2.0",
         false,
         undefined,
+        undefined,
       );
     });
     await waitFor(() => {
@@ -129,11 +137,12 @@ describe("the workspace picker's branches", () => {
     const row = newBranchItem(LIST, "  investigate-api-500s ");
     expect(row?.id).toBe("devhub:new-branch:investigate-api-500s");
     expect(row?.label).toBe("investigate-api-500s");
-    expect(row?.accessory?.(false)).toBe("新規ブランチ");
+    expect(row?.accessory?.(false)).toBe("新しいブランチ");
     expect(row?.creates).toBe(true);
-    // A branch that is there is its own row; a name with a space is none.
+    // A branch that is there is its own row; what git refuses is none.
     expect(newBranchItem(LIST, "release/2.0")).toBeUndefined();
     expect(newBranchItem(LIST, "two words")).toBeUndefined();
+    expect(newBranchItem(LIST, "~/work/app")).toBeUndefined();
     expect(newBranchItem(LIST, "  ")).toBeUndefined();
     expect(newBranchItem(undefined, "investigate")).toBeUndefined();
   });
@@ -145,13 +154,14 @@ describe("the workspace picker's branches", () => {
       target: { value: "investigate-api-500s" },
     });
     fireEvent.click(
-      await screen.findByRole("option", { name: /新規ブランチ/u }),
+      await screen.findByRole("option", { name: /新しいブランチ/u }),
     );
     await waitFor(() => {
       expect(openBranchWorkspace).toHaveBeenCalledWith(
         PLACE,
         "investigate-api-500s",
         true,
+        undefined,
         undefined,
       );
     });
@@ -176,11 +186,11 @@ describe("the workspace picker's branches", () => {
       target: { value: "release" },
     });
     // The New Branch row follows the sheet's search, a beat after the key.
-    await screen.findByRole("option", { name: /新規ブランチ/u });
+    await screen.findByRole("option", { name: /新しいブランチ/u });
     expect(titles()[0]).toBe("release/2.0");
     expect(titles().at(-1)).toBe("release");
     expect(screen.getAllByRole("option").at(-1)).toHaveTextContent(
-      "新規ブランチ",
+      "新しいブランチ",
     );
     expect(selected()).toBe("release/2.0");
 
@@ -190,13 +200,13 @@ describe("the workspace picker's branches", () => {
     });
     await screen.findByRole("option", { name: /investigate-api-500s/u });
     expect(titles()).toEqual([
-      "新規プロジェクト…",
+      "新しいプロジェクト…",
       "プロジェクトをクローン…",
       "SSH: 接続…",
       "その他…",
       "investigate-api-500s",
     ]);
-    expect(selected()).toBe("新規プロジェクト…");
+    expect(selected()).toBe("新しいプロジェクト…");
 
     // Up from the top is New Branch, and Return there makes it.
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
@@ -207,6 +217,7 @@ describe("the workspace picker's branches", () => {
         PLACE,
         "investigate-api-500s",
         true,
+        undefined,
         undefined,
       );
     });
@@ -220,7 +231,7 @@ describe("the workspace picker's branches", () => {
       ).not.toBeInTheDocument();
     });
     expect(
-      screen.getByRole("option", { name: /新規プロジェクト/u }),
+      screen.getByRole("option", { name: /新しいプロジェクト/u }),
     ).toBeInTheDocument();
   });
 });

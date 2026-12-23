@@ -3,7 +3,8 @@
  * picks them when importing (`docs/browser.md`, "Importing cookies and
  * passwords from Chrome or Edge"): one row per site, with both counts, and
  * a choice of each kind apart — a site's cookies, its passwords, both or
- * neither.
+ * neither. A password that would replace one DevHub has is a row of its own,
+ * after its site's (`ReplacedLogin`).
  *
  * A **site** is a registrable domain, so `accounts.example.co.jp` and
  * `.example.co.jp` are one row, `example.co.jp`. DevHub carries no Public
@@ -19,8 +20,12 @@
  * hundreds of sites the person had to tick one by one would be ticked
  * wholesale anyway. The sensitive ones are recognised by name (the lists
  * below) and, for banks, by `bank` in the name; the person sees the reason
- * on the row and can check it.
+ * on the row and can check it. A password that would replace DevHub's starts
+ * unchecked too: DevHub's may be the newer one, and is gone once replaced.
  */
+
+import { LOGINS_NAMESPACE } from "./configTables/credentials.js";
+import type { Reason } from "./refusal.js";
 
 export type SensitiveKind = "bank" | "mail" | "identity";
 
@@ -31,33 +36,59 @@ export const SENSITIVE_LABELS: Readonly<Record<SensitiveKind, string>> = {
   identity: "ログイン・認証",
 };
 
-/**
- * What an import means for Agents, said on the sheet before it and in the
- * notice after it: the kept profile is what an Agent's grant フルセッション
- * gives (`model/browserAccess.ts`).
- */
-export const FULL_MODE_NOTE =
-  "ブラウザの「フルセッション」を許可したエージェントは、これらの Cookie（ログイン状態）も使えます。";
+/** What the import is headed, on each of its questions. */
+export const IMPORT_HEADING = "ブラウザの Cookie とパスワードを取り込む";
+
+/** The browser's saved passwords, where none of them can be brought in. */
+export interface PasswordsKeptOut {
+  readonly count: number;
+  /** Why, and what to do: whole sentences. */
+  readonly reason: Reason;
+}
 
 /**
- * The namespace of DevHub's store an import puts saved passwords in
- * (`devhub://web/<site>-<n>`): the one `[credentials] sources` lists by
- * default.
+ * What an import means for Agents, said on the sheet before it and in the
+ * notice after it: the kept profile is what an Agent's grant Full Session
+ * gives (`model/grants.ts`).
  */
-export const IMPORTED_LOGINS_NAMESPACE = "web";
+export const FULL_MODE_NOTE =
+  "ブラウザの「Full Session」を許可したエージェントは、これらの Cookie（ログイン状態）も使えます。";
 
 /**
  * What an import means for passwords: where they go, and that an Agent
  * never reads one (`docs/secrets.md`, "Logins in the browser").
  */
-export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (devhub://${IMPORTED_LOGINS_NAMESPACE}) になります。エージェントはその値を読めません。「ログイン情報を入力する」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
+export const PASSWORD_NOTE = `パスワードは DevHub のログイン情報 (devhub://${LOGINS_NAMESPACE}) になります。エージェントはその値を読めません。「ログイン情報を入力する」を許可したエージェントが頼んだときに、あなたの承認を得て DevHub が入力します。`;
 
-/** One row of the import sheet: a site, and how many cookies and saved passwords it has. */
+/**
+ * A login DevHub has with another password than the browser's for the same
+ * origin and user: what an import would replace. That they differ is all
+ * that is said of the two passwords.
+ */
+export interface ReplacedLogin {
+  /** DevHub's entry: `devhub://web/example.com-1`. */
+  readonly ref: string;
+  /** The host of the origin it is for: `console.example.com`. */
+  readonly host: string;
+  readonly user: string;
+}
+
+/**
+ * One row of the import sheet: a site, and how many cookies and saved
+ * passwords it has to bring in; or (`replaces`) the one saved password of
+ * the site that would replace DevHub's.
+ */
 export interface CookieSiteRow {
   readonly site: string;
   readonly cookies: number;
   readonly passwords: number;
   readonly sensitive?: SensitiveKind;
+  readonly replaces?: ReplacedLogin;
+}
+
+/** What tells a row from every other: its site, or the entry it replaces. */
+export function cookieRowKey(row: CookieSiteRow): string {
+  return row.replaces?.ref ?? row.site;
 }
 
 /** Second levels under a two-letter country code that are not registrable. */
@@ -213,11 +244,13 @@ export function sensitiveKindOf(site: string): SensitiveKind | undefined {
 
 /**
  * The sheet's rows: each site once, with its cookies (by `host_key`) and
- * saved passwords (by the host of the origin they are for) counted, by name.
+ * saved passwords (by the host of the origin they are for) counted, by name;
+ * and each password that would replace DevHub's, after its site.
  */
 export function cookieSiteRows(
   cookieHosts: Iterable<string>,
   passwordHosts: Iterable<string> = [],
+  replaced: Iterable<ReplacedLogin> = [],
 ): readonly CookieSiteRow[] {
   const counts = new Map<string, { cookies: number; passwords: number }>();
   const count = (host: string, kind: "cookies" | "passwords") => {
@@ -228,14 +261,26 @@ export function cookieSiteRows(
   };
   for (const host of cookieHosts) count(host, "cookies");
   for (const host of passwordHosts) count(host, "passwords");
-  return [...counts]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([site, { cookies, passwords }]) => {
+  const sites = [...counts].map(
+    ([site, { cookies, passwords }]): CookieSiteRow => {
       const sensitive = sensitiveKindOf(site);
       return sensitive === undefined
         ? { site, cookies, passwords }
         : { site, cookies, passwords, sensitive };
-    });
+    },
+  );
+  const replacing = [...replaced].map(
+    (login): CookieSiteRow => ({
+      site: siteOf(login.host),
+      cookies: 0,
+      passwords: 1,
+      replaces: login,
+    }),
+  );
+  // Stable: a site before what is replaced on it.
+  return [...sites, ...replacing].sort((a, b) =>
+    a.site < b.site ? -1 : a.site > b.site ? 1 : 0,
+  );
 }
 
 /** What an import brings in: a site's cookies, its saved passwords, or both. */
@@ -249,21 +294,34 @@ export const IMPORT_KIND_LABELS: Readonly<Record<ImportKind, string>> = {
   passwords: "パスワード",
 };
 
-/** The sites chosen, for each kind apart. */
-export type ImportChoice = Readonly<Record<ImportKind, readonly string[]>>;
-
 /**
- * What is checked when the sheet opens: each kind a site has, unless the
- * site is sensitive. A kind a site has none of is never checked.
+ * What was chosen: the sites, for each kind apart, and the entries of
+ * DevHub's whose password is replaced. A site chosen for its passwords
+ * replaces none.
  */
-export function initiallyChecked(
-  rows: readonly CookieSiteRow[],
-): Readonly<Record<ImportKind, ReadonlySet<string>>> {
-  const of = (kind: ImportKind) =>
-    new Set(
-      rows
-        .filter((row) => row.sensitive === undefined && row[kind] > 0)
-        .map((row) => row.site),
-    );
-  return { cookies: of("cookies"), passwords: of("passwords") };
+export type ImportChoice = Readonly<
+  Record<ImportKind | "replace", readonly string[]>
+>;
+
+/** What can be chosen of `rows`: each kind a site has, and each entry to replace. */
+export function importOffer(rows: readonly CookieSiteRow[]): ImportChoice {
+  const sites = (kind: ImportKind) =>
+    rows
+      .filter((row) => row.replaces === undefined && row[kind] > 0)
+      .map((row) => row.site);
+  return {
+    cookies: sites("cookies"),
+    passwords: sites("passwords"),
+    replace: rows.flatMap((row) =>
+      row.replaces === undefined ? [] : [row.replaces.ref],
+    ),
+  };
+}
+
+/** What is checked when the sheet opens: every site that is not sensitive, and nothing to replace. */
+export function initiallyChecked(rows: readonly CookieSiteRow[]): ImportChoice {
+  return {
+    ...importOffer(rows.filter((row) => row.sensitive === undefined)),
+    replace: [],
+  };
 }

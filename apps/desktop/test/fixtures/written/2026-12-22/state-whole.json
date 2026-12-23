@@ -1,0 +1,128 @@
+{
+  "schema_version": 16,
+  "workspaces": [
+    {
+      "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+      "selected_path": "/dev/a",
+      "canonical_path": "/dev/a",
+      "location": {
+        "kind": "ssh",
+        "host": "build.example.com"
+      },
+      "last_agent_id": "550e8400-e29b-41d4-a716-4466554400a0",
+      "managed": true,
+      "pinned": false,
+      "container": {
+        "ref": {
+          "by": "compose",
+          "project": "api",
+          "service": "web"
+        },
+        "user": "dev",
+        "started_id": "0123456789ab"
+      },
+      "lifecycle": {
+        "kind": "available"
+      },
+      "agents": [
+        {
+          "agent_id": "550e8400-e29b-41d4-a716-4466554400a0",
+          "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+          "profile_id": "codex",
+          "profile_kind": "codex",
+          "profile_display_name": "Codex",
+          "profile_command": "codex",
+          "profile_args": [
+            "--model",
+            "example-model"
+          ],
+          "profile_env": {
+            "EXAMPLE": "1"
+          },
+          "profile_secret_env": {
+            "EXAMPLE_KEY": "devhub://local/example"
+          },
+          "profile_chosen_model": "example-model",
+          "profile_bare": true,
+          "ordinal": 1,
+          "temporary_name": "Investigator",
+          "named": true,
+          "meta": {
+            "task": "example"
+          },
+          "managed": true,
+          "status": "idle",
+          "unread": "waiting",
+          "runtime_health": "healthy",
+          "control_state": {
+            "kind": "stop_failed",
+            "diagnostic": "cleanup_failed"
+          },
+          "provider_mapping": "opaque"
+        },
+        {
+          "agent_id": "550e8400-e29b-41d4-a716-4466554400a1",
+          "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+          "profile_id": "codex",
+          "ordinal": 2,
+          "status": "unknown",
+          "runtime_health": "healthy",
+          "control_state": {
+            "kind": "running"
+          },
+          "not_started": {
+            "extra_args": [
+              "--example"
+            ],
+            "resume": "session",
+            "model": {
+              "name": "example-model",
+              "chosen": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "session_machines": [
+    "local",
+    "ssh:build.example.com"
+  ],
+  "recently_closed": [],
+  "session_names": [],
+  "agent_aliases": [],
+  "removed_worktrees": [],
+  "navigation": {
+    "context": {
+      "kind": "agent",
+      "agent_id": "550e8400-e29b-41d4-a716-4466554400a0"
+    }
+  },
+  "sidebar": {
+    "width": 300,
+    "collapsed": true,
+    "order": [
+      "550e8400-e29b-41d4-a716-446655440000"
+    ]
+  },
+  "split": {},
+  "terminal": {
+    "zoom_percent": 100
+  },
+  "smart_buttons": {
+    "gui": {
+      "anchored": "side",
+      "along": 12
+    }
+  },
+  "tmux": {
+    "effective_socket_name": "devhub",
+    "transition": {
+      "kind": "stable"
+    }
+  },
+  "shutdown": {
+    "clean": true,
+    "launch_generation": 7
+  }
+}

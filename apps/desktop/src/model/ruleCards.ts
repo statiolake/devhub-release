@@ -9,18 +9,22 @@
  * Pure.
  */
 
+import type { ScreenVerdict, RaisedBy } from "./screening.js";
 import {
   ASKED_KIND_FLAG,
   ASKED_KINDS,
   KIND_CARDS,
   ruledKinds,
   type EscalationKind,
-  type EscalationOrigin,
   type KindCard,
-  type ScreenerVerdict,
   type Words,
-} from "./escalations.js";
+} from "./escalationKinds.js";
+import type { EscalationScreener, ScreenerVerdict } from "./escalations.js";
 import type { InjectedTextName } from "./injectedTexts.js";
+import type { ReasonReader } from "./refusal.js";
+import { timeLength } from "./amounts.js";
+import { TROUBLE_SCREENING_MS } from "./troubles.js";
+import { charCells } from "./terminalCells.js";
 
 export { KIND_CARDS, type KindCard, type Words };
 
@@ -34,23 +38,25 @@ export function kindButtons(kind: EscalationKind): readonly string[] {
 /**
  * What each of the two records an agent raises is, in one line: said in the
  * help, the skill and the charter, and where one `list` is mistaken for
- * the other's (statiolake/devhub#255).
+ * the other's.
  */
 export const ESCALATION_IS =
   "エスカレーション (!N) は、自分のタスクについてマスターにしか決められない問い";
 export const TROUBLE_IS =
   "困りごと (trouble N) は、行き詰まった・動かない・断られた・通知や断りが不適当で何もできないという知らせ";
+/** How a trouble an Agent raises reaches the master (`Troubles.fileTrouble`). */
+export const TROUBLE_CHECKED = `上げるとすぐ出て、下書きはない。マスターに知らせる前にリーダーが確かめ、誤解ならやり方を伝えて閉じ、本当の問題ならマスターに知らせる (聞けるリーダーがいなければすぐに、${timeLength(TROUBLE_SCREENING_MS)}で済まなければそのまま知らせる)`;
 /**
  * The bound on applying the master's answer to other open escalations
  * (the leader's `answered_next`, the charter): what only the master may
- * judge is never answered for them, however alike it looks
- * (statiolake/project-items#372).
+ * judge is never answered for them, however alike it looks.
+ *
  */
 export const NO_PROXY_FOR_MASTERS_OWN =
   "ただし、マスターしか判断してはいけないとされている内容は、同じに見えても代理回答しないでください";
 /**
  * Who names the contact (`--agent`), in one line: the rule
- * `OrchestratorService.#checkContact` refuses by. On a task with agents,
+ * `Escalations.#checkContact` refuses by. On a task with agents,
  * an agent's raise names the one the question is from — the leader's too;
  * a member's is itself unless it names another; one raised by no agent
  * (the person's terminal) may name none.
@@ -61,9 +67,8 @@ export const CONTACT_RULE =
 /**
  * How changed words are raised, in the words the raiser reads: a new
  * escalation (`escalation new`), never the old one reworded — `escalation
- * reraise` raises a withdrawn one again as it was (the owner: 「reraiseで
- * 本文が変わるの変では。それって別のescalationとして出せばいい」). It stands
- * on its own (statiolake/project-items#345): what is still needed restated
+ * reraise` raises a withdrawn one again as it was. It stands
+ * on its own: what is still needed restated
  * whole, the earlier information and what is asked now in one ask, never
  * the earlier text with something appended; and nothing is carried, so
  * what the old one named is named again. Said wherever the raiser is told
@@ -71,10 +76,10 @@ export const CONTACT_RULE =
  * skill, the charter, `escalation reraise`'s help and refusals) and judged
  * by the screener (`SCREENER_CRITERIA.selfContained`). The flags to name
  * again come with the rules `escalation new` refuses by
- * (`raiseConstraints`), so following it is refused for nothing
- * (statiolake/project-items#387).
+ * (`raiseConstraints`), so following it is refused for nothing.
+ *
  */
-export const RAISE_NEW = `escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (${raiseFlags()}。${raiseConstraints()})。本文にはスクリーンショット (--attach shot.png=説明 で添付し ![説明](shot.png) で置く。前の画像は escalation show <id> --body に出るパスのままでもよい) か図のコードブロックを置きます`;
+export const RAISE_NEW = `escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (${raiseFlags()}。${raiseConstraints()})。前の本文の画像は、escalation show <id> --body に出るパスのまま本文に置けます`;
 
 /** The flags `escalation new` carries over from nothing, as `RAISE_NEW` lists them. */
 function raiseFlags(): string {
@@ -131,18 +136,20 @@ export function charterKinds(): string {
             return `。「${special.button}」でそのイベントの条件が一度偽と読まれるかタスクが終わるまで通知しない`;
           case "decline_browser":
             return `。マスターがブラウザで操作して返すとエスカレは閉じ、メンバーはすぐ続ける。「${special.button}」(どの答えも) でブラウザの依頼はマスターの言葉とともに断られ、メンバーはすぐ続ける`;
+          case "decline_credential":
+            return `。答えはメンバーの会話に出ているカードでマスターが選び、選べばエスカレは閉じてメンバーはすぐ続ける。「${special.button}」でその頼みは断られ、メンバーはすぐ続ける`;
         }
       })
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — ${ruleSettledButtons()} — は届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — ${ruleSettledButtons()} — は届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new …))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /**
  * The special buttons whose rule settles all that follows them
  * (`SpecialButton.leaderActs` false), as the charter lists them: pressed
- * alone, they reach no leader (`toLeader`, statiolake/project-items#376).
+ * alone, they reach no leader (`toLeader`).
  */
 export function ruleSettledButtons(): string {
   return (Object.values(KIND_CARDS) as KindCard[])
@@ -186,6 +193,33 @@ export function kindsTable(): string {
   );
 }
 
+// --- What an escalation is about -------------------------------------------
+
+/**
+ * When the subject of an escalation is identified: written once here, read
+ * by everything that judges one or is told how to write one (the screener's
+ * criteria and verdicts, the leader's release, the charter, the member's
+ * skill, the spec). A URL is asked of what exists. What does not exist yet
+ * — an Issue to be filed, a pull request to be opened, and whether to make
+ * it may be the very question — has none, and is identified by what it
+ * will be. No rule in code asks for a link: whether one is wanted is a
+ * judgement about meaning, the screener's.
+ */
+export const SUBJECT_IDENTIFIED = {
+  ja: "すでにあるもの (Issue、PR、ファイル、ブランチ、環境など) は、どれのことかが URL や名前で書いてあれば特定できている。まだなく、これから作るもの (起票する Issue、出す PR、切るブランチなど。作ってよいかがこの問いそのもののこともある) は、何をどこに作るか (題、作る先、中身) が書いてあれば特定できている: まだないのだから URL がないのは当たり前で、足りないものではない",
+  en: "what exists (an Issue, pull request, file, branch, environment) is identified by its URL or name; what does not exist yet and is to be made (an Issue to file, a pull request to open, a branch to cut — whether to make it may be the very question) by what will be made and where (its title, its place, its content): it has no URL because it does not exist, and nothing is missing",
+} as const satisfies Words;
+
+/**
+ * What whoever sends an escalation back may ask its raiser for: only what
+ * the raiser can give now. Asked for more, the raiser can only raise the
+ * same again.
+ */
+export const SEND_BACK_ASKS = {
+  ja: "差し戻して求めてよいのは、上げた本人がいま書けることだけ。この問いに答えが出たあとでなければ存在しないもの (起票の許しを求める問いに、起票後の Issue の URL など) は求めない",
+  en: "a send-back asks only for what its raiser can write now, never for what exists only once this question is answered (the URL of the Issue whose filing is being asked about)",
+} as const satisfies Words;
+
 // --- Verdicts ------------------------------------------------------------
 
 /**
@@ -196,7 +230,7 @@ export function kindsTable(): string {
  */
 export interface VerdictCard {
   /** `escalation screen N <verdict>`. */
-  readonly verdict: "answer" | "release";
+  readonly verdict: ScreenVerdict;
   /** Its own arguments, as the charter writes them. */
   readonly args: Words;
   /** When the leader chooses it. */
@@ -219,8 +253,8 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "release",
     args: { ja: "", en: "" },
     when: {
-      ja: "例外。回答してはいけない部類 (マスターにしか決められない) のときだけ、--reason に理由を書く。報告がそのままボードに出る。対象 (Issue、PR、ファイルなど) が特定できないものは release しない: まず answer で、特定に要るもの (URL など) を書いて上げ直すようメンバーに頼む",
-      en: "the exception: it is not the leader's to answer (only the master can decide it), said with why. Never one whose subject cannot be identified: answer it first, asking the member to raise it again with what identifies it (the URL)",
+      ja: "例外。回答してはいけない部類 (マスターにしか決められない) のときだけ、--reason に理由を書く。報告がそのままボードに出る。対象が特定できないものは release しない: まず answer で、特定に要るもの (すでにあるものなら URL や名前、これから作るものなら何をどこに作るか) を書いて上げ直すようメンバーに頼む",
+      en: "the exception: it is not the leader's to answer (only the master can decide it), said with why. Never one whose subject cannot be identified: answer it first, asking the member to raise it again with what identifies it (the URL or name of what exists, what will be made and where of what does not yet)",
     },
     then: "on the board as the member wrote it, with its buttons",
   },
@@ -269,8 +303,8 @@ export function verdictsTable(decoyText: string): string {
  */
 export const SCREENER_CRITERIA = {
   selfContained: {
-    ja: "自己完結している: 経緯を知らない人がこの文面だけで判断できる。何についての問いか (対象の Issue、PR、ファイル、ブランチ、環境など) が特定できる。外を指す言葉 (「前回の件」「先ほどの」「上記」) がなく、Issue や PR は URL で書かれ、何が起きたか、何を決めてほしいか、選択肢ごとに何が起きるかが書いてある。前の問いの文面に「追記」「追加の質問」などを後から書き足した形 (前の問いと足したものを読み合わせないと、いま何を決めてほしいのかが分からない) は自己完結していない: 前の情報と新しい問いを合わせ、いま確認したいことを 1 つの問いに書き直してもらう",
-    en: "self-contained: someone who knows nothing of its history can decide from this text alone — what it is about (the Issue, pull request, file, branch or environment) can be identified, no pointer outside it (「前回の件」, 「先ほどの」, 「上記」), every Issue or pull request as its URL, what happened, what is to be decided and what each option leads to. An earlier question with additions appended after it (「追記」, a further question tacked on — what is asked now readable only by putting the two together) is not self-contained: it is to be written again as one ask, the earlier information and the new question together",
+    ja: `自己完結している: 経緯を知らない人がこの文面だけで判断できる。何についての問いか (対象) が特定できる。${SUBJECT_IDENTIFIED.ja}。外を指す言葉 (「前回の件」「先ほどの」「上記」) がなく、何が起きたか、何を決めてほしいか、選択肢ごとに何が起きるかが書いてある。前の問いの文面に「追記」「追加の質問」などを後から書き足した形 (前の問いと足したものを読み合わせないと、いま何を決めてほしいのかが分からない) は自己完結していない: 前の情報と新しい問いを合わせ、いま確認したいことを 1 つの問いに書き直してもらう`,
+    en: `self-contained: someone who knows nothing of its history can decide from this text alone — what it is about can be identified (${SUBJECT_IDENTIFIED.en}), no pointer outside it (「前回の件」, 「先ほどの」, 「上記」), what happened, what is to be decided and what each option leads to. An earlier question with additions appended after it (「追記」, a further question tacked on — what is asked now readable only by putting the two together) is not self-contained: it is to be written again as one ask, the earlier information and the new question together`,
   },
   worth: {
     ja: "エスカレーションに値する: 上げた本人が自分の作業では決められない、進められない問いがある (経過報告、調べれば分かること、自分で決めてよい実装上の選択ではない)",
@@ -281,14 +315,14 @@ export const SCREENER_CRITERIA = {
     en: "only the master can decide it: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), or muting an event (`--event`). Everything else — a design, implementation or plan choice, an order or priority, which agent does what, what follows from the master's decisions, any choice that can be undone — the leader decides for the master",
   },
   stepless: {
-    ja: "工程の承認を工程なしで求めていない: タスクのワークフローに、まだマスターの承認がない工程 (--step) があるとき、その工程が守る動き (その状態に入る・今の状態から出る。たとえばレビューの公開、マージ、次の段階へ進むこと) をしてよいかを --step のないふつうの問いで聞いていない。ふつうの問いへの「はい」は工程の承認を記録せず、メンバーは承認のないまま工程の守ることをしてしまう。そう読めるものは差し戻し、理由に escalation new --task <タスク> --step <工程> で上げ直すよう工程の名前つきで書く",
-    en: "it does not ask for a step's approval without the step: while the task's workflow has a step the master has not approved (`--step`), it does not ask, as a plain question with no `--step`, whether to make the move that step gates (entering its state or leaving the current one — publishing a review, merging, going on to the next stage). A yes to a plain question records no approval, and the member would do what the step guards unapproved; such a one is sent back, its reason naming the step to raise it with (`escalation new --task T --step S`)",
+    ja: "工程の承認を工程なしで求めていない: タスクのワークフローに、まだマスターの承認がない工程 (--step) があるとき、その工程が守る動き (その状態に入る・今の状態から出る。たとえばレビューの公開、マージ、次の段階へ進むこと) をしてよいかを --step のないふつうの問いで聞いていない。ふつうの問いへの「はい」は工程の承認を記録せず、メンバーは承認のないまま工程の守ることをしてしまう。そう読めるものは差し戻し、理由に escalation new --task <タスク> --step <工程> … で上げ直すよう工程の名前つきで書く",
+    en: "it does not ask for a step's approval without the step: while the task's workflow has a step the master has not approved (`--step`), it does not ask, as a plain question with no `--step`, whether to make the move that step gates (entering its state or leaving the current one — publishing a review, merging, going on to the next stage). A yes to a plain question records no approval, and the member would do what the step guards unapproved; such a one is sent back, its reason naming the step to raise it with (`escalation new --task T --step S …`)",
   },
 } as const satisfies Readonly<Record<string, Words>>;
 
 /**
- * The order the screener's criteria are judged in
- * (statiolake/project-items#362): what fails 1, 2 or 4 goes back to its
+ * The order the screener's criteria are judged in:
+ * what fails 1, 2 or 4 goes back to its
  * raiser first, even when what it asks would be the master's (3) — an
  * escalation whose subject cannot be identified is made clear before
  * anyone above decides it. `master` and `leader` are chosen only among
@@ -296,8 +330,8 @@ export const SCREENER_CRITERIA = {
  * member's skill and the spec.
  */
 export const SCREENER_ORDER = {
-  ja: "判定の順: まず基準 1・2・4 を見る。どれかを満たさなければ、ほかにマスターにしか決められない内容 (基準 3) が含まれていても、マスターにもリーダーにも回さず return で差し戻す。とくに対象 (Issue、PR、ファイル、ブランチ、環境など) が特定できない (URL や名前がない) ものは、何が要るかを理由に書いてまず明確化させる。master か leader かは、基準 1・2・4 を満たしたものの中でだけ選ぶ",
-  en: "the order: 1, 2 and 4 first. What fails one of them goes back to its raiser (`return`), even when it also asks what only the master can decide (3) — above all one whose subject (an Issue, pull request, file, branch or environment) cannot be identified, its reason saying what is missing. `master` or `leader` is chosen only among what passes 1, 2 and 4",
+  ja: "判定の順: まず基準 1・2・4 を見る。どれかを満たさなければ、ほかにマスターにしか決められない内容 (基準 3) が含まれていても、マスターにもリーダーにも回さず return で差し戻す。とくに対象が特定できないものは、何が要るかを理由に書いてまず明確化させる。master か leader かは、基準 1・2・4 を満たしたものの中でだけ選ぶ",
+  en: "the order: 1, 2 and 4 first. What fails one of them goes back to its raiser (`return`), even when it also asks what only the master can decide (3) — above all one whose subject cannot be identified, its reason saying what is missing. `master` or `leader` is chosen only among what passes 1, 2 and 4",
 } as const satisfies Words;
 
 /** A screener verdict's card. */
@@ -316,8 +350,8 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
     verdict: "return",
     label: "差し戻し",
     when: {
-      ja: "自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く (前の文面に書き足した形なら、1 つの問いとして書き直し escalation new で新しく上げるよう書く。工程の承認なら escalation new --task <タスク> --step <工程> で上げ直すよう書く)",
-      en: "not self-contained (its subject not identifiable among them), not worth escalating, or asking for a step's approval without the step — first, even when it also asks what only the master can decide",
+      ja: `自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く。${SEND_BACK_ASKS.ja} (前の文面に書き足した形なら、1 つの問いとして書き直し escalation new で新しく上げるよう書く。工程の承認なら escalation new --task <タスク> --step <工程> … で上げ直すよう書く)`,
+      en: `not self-contained (its subject not identifiable among them), not worth escalating, or a step's approval asked without the step (named in its reason, raised again with \`escalation new … --step S\`, which \`reraise\` cannot add) — first, even when it also asks what only the master can decide (\`SCREENER_ORDER\`); ${SEND_BACK_ASKS.en}`,
     },
     then: "withdrawn; its reason goes to the raiser (a member's `instruction`, the leader's `report_withdrawn`), which writes it again whole as a new escalation (`escalation new`: the earlier information and what is asked now in one ask, never the old text with something appended; `escalation reraise` raises one again only as it was) or goes on by itself",
   },
@@ -346,22 +380,18 @@ export const SCREENER_FAILED_LABEL = "スクリーナー失敗";
 
 /**
  * The screener's verdict on an escalation raised by `origin`, as the board
- * and the CLI say it: its label and reason. A failure goes one level up
+ * and the CLI say it to `reader`: its label and reason. A failure goes one level up
  * from its raiser: a member's to the leader, the leader's own to the
- * master (`OrchestratorService.#screened`).
+ * master (`Screening.#screened`).
  */
 export function screenerLine(
-  screener: {
-    readonly verdict: ScreenerVerdict | "failed";
-    readonly reason: string;
-  },
-  origin: EscalationOrigin,
+  screener: EscalationScreener,
+  origin: RaisedBy,
+  reader: ReasonReader,
 ): string {
-  const label =
-    screener.verdict === "failed"
-      ? `${SCREENER_FAILED_LABEL} (${origin === "leader" ? "あなたへ" : "リーダーへ"})`
-      : SCREENER_CARDS[screener.verdict].label;
-  return `${label}: ${screener.reason}`;
+  return screener.verdict === "failed"
+    ? `${SCREENER_FAILED_LABEL} (${origin === "leader" ? "あなたへ" : "リーダーへ"}): ${screener.reason[reader]}`
+    : `${SCREENER_CARDS[screener.verdict].label}: ${screener.reason}`;
 }
 
 /**
@@ -370,14 +400,14 @@ export function screenerLine(
  * sent back, and what only the master can decide (what release is for).
  */
 export function charterScreener(): string {
-  return `**エスカレーションは 1 段上がるごとにスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション。メンバー → スクリーナー → あなた、あなた → スクリーナー → マスター): メンバーのものは、文面だけで判断できないもの (対象が特定できないものを含む)・上げるに値しないものを、マスターにしか決められない内容を含んでいても先にメンバーに差し戻し、残りのうちマスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。あなた自身が上げたもの (エージェントの外から上がったものも) も同じ基準で読み、差し戻すものとあなたが決められるものはあなたに返し (取り下げて理由を伝える)、マスターにしか決められないものだけをボードに出す (${SCREENER_FAILED_LABEL}のときはそのまま出す)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。**工程の承認は --step 付きのものだけがスクリーナーを通らずマスターに上がる**。あなたに回った --step のない問いが、まだ承認のない工程 (事前確認に出る) が守る動きをしてよいかを聞いているなら、「はい」と代理回答しない: 工程の承認は記録されず、メンバーが承認のないまま進んでしまう。answer で、escalation new --task <タスク> --step <工程> で上げ直すよう伝える。`;
+  return `**エスカレーションは 1 段上がるごとにスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション。メンバー → スクリーナー → あなた、あなた → スクリーナー → マスター): メンバーのものは、文面だけで判断できないもの (対象が特定できないものを含む)・上げるに値しないものを、マスターにしか決められない内容を含んでいても先にメンバーに差し戻し、残りのうちマスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。あなた自身が上げたもの (エージェントの外から上がったものも) も同じ基準で読み、差し戻すものとあなたが決められるものはあなたに返し (取り下げて理由を伝える)、マスターにしか決められないものだけをボードに出す (${SCREENER_FAILED_LABEL}のときはそのまま出す)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。**工程の承認は --step 付きのものだけがスクリーナーを通らずマスターに上がる**。あなたに回った --step のない問いが、まだ承認のない工程 (事前確認に出る) が守る動きをしてよいかを聞いているなら、「はい」と代理回答しない: 工程の承認は記録されず、メンバーが承認のないまま進んでしまう。answer で、escalation new --task <タスク> --step <工程> … で上げ直すよう伝える。`;
 }
 
 /** The member skill's lines on the flow (Japanese Markdown). */
 export function memberSkillScreener(): string {
   const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
   return [
-    "上げたエスカレーションは、まずスクリーナー (経緯もトランスクリプトも知らず、文面だけを読む新しいセッション) が読む。次の 2 つを満たさなければ、マスターにしか決められない内容を含んでいても先に、理由をつけてあなたに差し戻す (対象の Issue や PR は URL で書く):",
+    "上げたエスカレーションは、まずスクリーナー (経緯もトランスクリプトも知らず、文面だけを読む新しいセッション) が読む。次の 2 つを満たさなければ、マスターにしか決められない内容を含んでいても先に、理由をつけてあなたに差し戻す:",
     `- ${selfContained.ja}。`,
     `- ${worth.ja}。`,
     `マスターに上がるのは次に当たるものだけ: ${toMaster.ja}。`,
@@ -495,823 +525,10 @@ export function decoysTable(): string {
   );
 }
 
-// --- Verbs ---------------------------------------------------------------
-
-/**
- * Who is told of a verb, by the text they are given: the leader (its
- * charter), the gate checker (its brief), a member (`/devhub-member`),
- * anyone DevHub starts (`/devhub`, `/devhub-terminal`, `/devhub-browser`),
- * the person (`--help` only: a caller with no context).
- */
-export type VerbReader = "leader" | "gate" | "member" | "anyone" | "person";
-
-/**
- * What a verb does, for the session roles (`main/orchestrator/sessionContext.ts`):
- *
- * - `read`: changes nothing — anyone's, on any subject;
- * - `transcript`: reads an agent's conversation (or waits on it) — read,
- *   and never a screening leader turn's, which judges a report from what
- *   it says;
- * - `upkeep`: the orchestrator's — the plan, the escalations' screening and
- *   withdrawal, its controls, a task's edits — never a member's;
- * - `gate`: upkeep a gate-check turn may do on its own gate;
- * - `act`: work on a task — a member's on its own task only.
- */
-export type VerbClass = "read" | "transcript" | "upkeep" | "gate" | "act";
-
-/** A CLI verb's card. */
-export interface VerbCard {
-  /** How it is typed, as its texts name it. */
-  readonly spelled: string;
-  /** The head of its entry in `--help`. */
-  readonly help: string;
-  /** Whose texts tell of it (`VerbReader`). */
-  readonly for: readonly VerbReader[];
-  /** What it does, for the roles (`VerbClass`): every verb says. */
-  readonly class: VerbClass;
-}
-
-/**
- * Every verb of `devhub --tell` (`TellVerb`; the test holds the two
- * equal), by its card. A decoy is no verb of its own: it is chosen by
- * its trigger (`DECOYS`).
- */
-export const VERB_CARDS = {
-  help: {
-    spelled: "help",
-    help: "usage: devhub --tell",
-    for: ["leader", "gate", "anyone"],
-    class: "read",
-  },
-  skill: { spelled: "skill", help: "skill", for: ["anyone"], class: "read" },
-  "settings-check": {
-    spelled: "settings check",
-    help: "settings check",
-    for: ["person"],
-    class: "read",
-  },
-  "workspace-list": {
-    spelled: "workspace list",
-    help: "workspace list",
-    for: ["anyone"],
-    class: "read",
-  },
-  "workspace-show": {
-    spelled: "workspace show",
-    help: "workspace show",
-    for: ["anyone"],
-    class: "read",
-  },
-  "workspace-open": {
-    spelled: "workspace open",
-    help: "workspace open",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "workspace-manage": {
-    spelled: "workspace manage",
-    help: "workspace manage",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "workspace-close": {
-    spelled: "workspace close",
-    help: "workspace close",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "profile-list": {
-    spelled: "profile list",
-    help: "profile list",
-    for: ["leader", "anyone"],
-    class: "read",
-  },
-  "agent-list": {
-    spelled: "agent list",
-    help: "agent list",
-    for: ["anyone"],
-    class: "read",
-  },
-  "agent-show": {
-    spelled: "agent show",
-    help: "agent show",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "agent-new": {
-    spelled: "agent new",
-    help: "agent new",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  "agent-manage": {
-    spelled: "agent manage",
-    help: "agent manage",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "agent-rename": {
-    spelled: "agent rename",
-    help: "agent rename",
-    for: ["anyone"],
-    class: "act",
-  },
-  "agent-meta": {
-    spelled: "agent meta",
-    help: "agent meta",
-    for: ["anyone"],
-    class: "act",
-  },
-  "agent-read": {
-    spelled: "agent read",
-    help: "agent read",
-    for: ["leader", "anyone"],
-    class: "transcript",
-  },
-  "agent-send": {
-    spelled: "agent send",
-    help: "agent send",
-    for: ["leader", "gate", "anyone"],
-    class: "act",
-  },
-  "agent-interrupt": {
-    spelled: "agent interrupt",
-    help: "agent interrupt",
-    for: ["anyone"],
-    class: "act",
-  },
-  "agent-goal": {
-    spelled: "agent goal",
-    help: "agent goal",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "agent-requests": {
-    spelled: "agent requests",
-    help: "agent requests",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "agent-answer": {
-    spelled: "agent answer",
-    help: "agent answer",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "agent-forward": {
-    spelled: "agent forward",
-    help: "agent forward",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "agent-wait": {
-    spelled: "agent wait",
-    help: "agent wait <a>",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "agent-wait-many": {
-    spelled: "agent wait --any",
-    help: "agent wait --any",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "agent-stop": {
-    spelled: "agent stop",
-    help: "agent stop",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "agent-restart": {
-    spelled: "agent restart",
-    help: "agent restart",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "session-list": {
-    spelled: "session list",
-    help: "session list",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "session-meta": {
-    spelled: "session meta",
-    help: "session meta",
-    for: ["anyone"],
-    class: "act",
-  },
-  "agent-resume": {
-    spelled: "agent resume",
-    help: "agent resume",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "group-ask": {
-    spelled: "group ask",
-    help: "group ask",
-    for: ["anyone"],
-    class: "act",
-  },
-  "group-show": {
-    spelled: "group show",
-    help: "group show",
-    for: ["anyone"],
-    class: "read",
-  },
-  "issue-actions": {
-    spelled: "issue actions",
-    help: "issue actions",
-    for: ["leader", "anyone"],
-    class: "read",
-  },
-  "issue-assign": {
-    spelled: "issue assign",
-    help: "issue assign",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  browser: {
-    spelled: "browser",
-    help: "browser navigate",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  "secrets-exec": {
-    spelled: "secrets exec",
-    help: "secrets exec",
-    for: ["anyone"],
-    class: "act",
-  },
-  "secrets-askpass": {
-    spelled: "secrets askpass",
-    help: "secrets askpass",
-    for: ["anyone"],
-    class: "act",
-  },
-  pane: {
-    spelled: "pane",
-    help: "pane split",
-    for: ["anyone"],
-    class: "act",
-  },
-  "pane-read": {
-    spelled: "pane list",
-    help: "pane list",
-    for: ["anyone"],
-    class: "read",
-  },
-  term: {
-    spelled: "term",
-    help: "term type",
-    for: ["anyone"],
-    class: "act",
-  },
-  "term-read": {
-    spelled: "term capture",
-    help: "term capture",
-    for: ["anyone"],
-    class: "read",
-  },
-  usage: {
-    spelled: "usage",
-    help: "usage  ",
-    for: ["leader", "anyone"],
-    class: "read",
-  },
-  "usage-tokens": {
-    spelled: "usage --by",
-    help: "usage --by",
-    for: ["anyone"],
-    class: "transcript",
-  },
-  "secrets-set": {
-    spelled: "secrets set",
-    help: "secrets set",
-    for: ["person"],
-    class: "act",
-  },
-  "agent-access": {
-    spelled: "agent-access",
-    help: "agent-access",
-    for: ["person"],
-    class: "act",
-  },
-  "terminal-access": {
-    spelled: "terminal-access",
-    help: "terminal-access",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-list": {
-    spelled: "secrets list",
-    help: "secrets list",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-delete": {
-    spelled: "secrets delete",
-    help: "secrets delete",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-refs": {
-    spelled: "secrets refs",
-    help: "secrets refs",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-migrate": {
-    spelled: "secrets migrate",
-    help: "secrets migrate",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-logins-add": {
-    spelled: "secrets logins add",
-    help: "secrets logins add",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-logins-edit": {
-    spelled: "secrets logins edit",
-    help: "secrets logins edit",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-logins-remove": {
-    spelled: "secrets logins remove",
-    help: "secrets logins remove",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-logins-list": {
-    spelled: "secrets logins list",
-    help: "secrets logins list",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-approve": {
-    spelled: "secrets approve",
-    help: "secrets approve",
-    for: ["person"],
-    class: "act",
-  },
-  "secrets-log": {
-    spelled: "secrets log",
-    help: "secrets log",
-    for: ["person"],
-    class: "act",
-  },
-  "extensions-list": {
-    spelled: "extensions list",
-    help: "extensions list",
-    for: ["person"],
-    class: "act",
-  },
-  "extensions-update": {
-    spelled: "extensions update",
-    help: "extensions update",
-    for: ["person"],
-    class: "act",
-  },
-  "extensions-forget": {
-    spelled: "extensions forget",
-    help: "extensions forget",
-    for: ["person"],
-    class: "act",
-  },
-  "command-list": {
-    spelled: "command list",
-    help: "command list",
-    for: ["anyone"],
-    class: "read",
-  },
-  run: {
-    spelled: "run",
-    help: "run <command-id>",
-    for: ["anyone"],
-    class: "act",
-  },
-  focus: {
-    spelled: "focus",
-    help: "focus",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "debug-keys": {
-    spelled: "debug keys",
-    help: "debug keys",
-    for: ["person"],
-    class: "act",
-  },
-  perf: { spelled: "perf", help: "perf", for: ["person"], class: "act" },
-  "debug-cpu-profile": {
-    spelled: "debug cpu-profile",
-    help: "debug cpu-profile",
-    for: ["person"],
-    class: "act",
-  },
-  notify: { spelled: "notify", help: "notify", for: ["anyone"], class: "act" },
-  link: {
-    spelled: "link",
-    help: "link agent",
-    for: ["leader", "member"],
-    class: "read",
-  },
-  board: {
-    spelled: "board",
-    help: "board",
-    for: ["member", "anyone"],
-    class: "read",
-  },
-  status: {
-    spelled: "status",
-    help: "status <task",
-    for: ["leader", "anyone"],
-    class: "read",
-  },
-  "task-new": {
-    spelled: "task new",
-    help: "task new",
-    for: ["leader", "anyone"],
-    class: "act",
-  },
-  "task-edit": {
-    spelled: "task edit",
-    help: "task edit",
-    for: ["leader", "member"],
-    class: "upkeep",
-  },
-  "task-deadline": {
-    spelled: "task deadline",
-    help: "task deadline",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-after": {
-    spelled: "task after",
-    help: "task after",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-before": {
-    spelled: "task before",
-    help: "task after",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-deps-set": {
-    spelled: "task deps set",
-    help: "task deps set",
-    for: ["leader", "anyone"],
-    class: "upkeep",
-  },
-  "task-priority": {
-    spelled: "task priority",
-    help: "task priority set",
-    for: ["leader", "anyone"],
-    class: "upkeep",
-  },
-  "task-plan": {
-    spelled: "task plan",
-    help: "task plan",
-    for: ["leader", "gate"],
-    class: "read",
-  },
-  "task-gate-new": {
-    spelled: "task gate new",
-    help: "task gate new",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-gate-pass": {
-    spelled: "task gate pass",
-    help: "task gate pass",
-    for: ["leader", "gate"],
-    class: "gate",
-  },
-  "task-gate-wait": {
-    spelled: "task gate wait",
-    help: "task gate wait",
-    for: ["leader", "gate"],
-    class: "gate",
-  },
-  "task-gate-edit": {
-    spelled: "task gate edit",
-    help: "task gate edit",
-    for: ["leader"],
-    class: "gate",
-  },
-  "task-gate-remove": {
-    spelled: "task gate remove",
-    help: "task gate remove",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-link": {
-    spelled: "task link",
-    help: "task link",
-    for: ["leader", "member"],
-    class: "act",
-  },
-  "task-unlink": {
-    spelled: "task unlink",
-    help: "task unlink",
-    for: ["leader", "member"],
-    class: "act",
-  },
-  "task-bind": {
-    spelled: "task bind",
-    help: "task bind",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-unbind": {
-    spelled: "task unbind",
-    help: "task unbind",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-primary": {
-    spelled: "task primary",
-    help: "task primary",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-done": {
-    spelled: "task done",
-    help: "task done",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  "task-drop": {
-    spelled: "task drop",
-    help: "task drop",
-    for: ["leader", "anyone"],
-    class: "upkeep",
-  },
-  "task-cleanup": {
-    spelled: "task cleanup",
-    help: "task cleanup",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "task-show": {
-    spelled: "task show",
-    help: "task show",
-    for: ["leader", "gate", "member", "anyone"],
-    class: "read",
-  },
-  "task-list": {
-    spelled: "task list",
-    help: "task list",
-    for: ["anyone"],
-    class: "read",
-  },
-  "task-workflow-enter": {
-    spelled: "task workflow enter",
-    help: "task workflow enter",
-    for: ["leader", "member"],
-    class: "upkeep",
-  },
-  "escalation-new": {
-    spelled: "escalation new",
-    help: "escalation new",
-    for: ["leader", "member"],
-    class: "act",
-  },
-  "trouble-new": {
-    spelled: "trouble new",
-    help: "trouble new",
-    for: ["leader", "gate", "member", "anyone"],
-    class: "act",
-  },
-  "trouble-list": {
-    spelled: "trouble list",
-    help: "trouble list",
-    for: ["leader", "member", "anyone"],
-    class: "read",
-  },
-  "trouble-show": {
-    spelled: "trouble show",
-    help: "trouble show",
-    for: ["leader", "member", "anyone"],
-    class: "read",
-  },
-  "memory-show": {
-    spelled: "memory show",
-    help: "memory show",
-    for: ["leader"],
-    class: "read",
-  },
-  "memory-edit": {
-    spelled: "memory edit",
-    help: "memory edit",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "memory-forget": {
-    spelled: "memory forget",
-    help: "memory forget",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "trouble-separate": {
-    spelled: "trouble separate",
-    help: "trouble separate",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  "trouble-resolve": {
-    spelled: "trouble resolve",
-    help: "trouble resolve",
-    for: ["leader"],
-    class: "act",
-  },
-  "trouble-pass": {
-    spelled: "trouble pass",
-    help: "trouble pass",
-    for: ["leader"],
-    class: "act",
-  },
-  "trouble-edit": {
-    spelled: "trouble edit",
-    help: "trouble edit",
-    for: ["leader", "member", "anyone"],
-    class: "act",
-  },
-  "escalation-reraise": {
-    spelled: "escalation reraise",
-    help: "escalation reraise",
-    for: ["leader", "member"],
-    class: "act",
-  },
-  "escalation-show": {
-    spelled: "escalation show",
-    help: "escalation show",
-    for: ["leader", "member", "anyone"],
-    class: "read",
-  },
-  "escalation-list": {
-    spelled: "escalation list",
-    help: "escalation list",
-    for: ["leader"],
-    class: "read",
-  },
-  "escalation-edit": {
-    spelled: "escalation edit",
-    help: "escalation edit",
-    for: ["leader", "member"],
-    class: "act",
-  },
-  "escalation-screen": {
-    spelled: "escalation screen",
-    help: "escalation screen",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "escalation-withdraw": {
-    spelled: "escalation withdraw",
-    help: "escalation withdraw",
-    for: ["leader"],
-    class: "upkeep",
-  },
-  "orchestrator-start": {
-    spelled: "orchestrator start",
-    help: "orchestrator start",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-status": {
-    spelled: "orchestrator status",
-    help: "orchestrator status",
-    for: ["person"],
-    class: "read",
-  },
-  "orchestrator-stop": {
-    spelled: "orchestrator stop",
-    help: "orchestrator stop",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-restart": {
-    spelled: "orchestrator restart",
-    help: "orchestrator stop | restart",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-mode": {
-    spelled: "orchestrator mode",
-    help: "orchestrator mode",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-pause": {
-    spelled: "orchestrator pause",
-    help: "orchestrator pause",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-resume": {
-    spelled: "orchestrator resume",
-    help: "orchestrator pause | resume",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-recheck": {
-    spelled: "orchestrator recheck",
-    help: "orchestrator recheck",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-forks": {
-    spelled: "orchestrator forks",
-    help: "orchestrator forks [",
-    for: ["person"],
-    class: "read",
-  },
-  "orchestrator-forks-stop": {
-    spelled: "orchestrator forks stop",
-    help: "orchestrator forks stop",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-forks-drop": {
-    spelled: "orchestrator forks drop",
-    help: "orchestrator forks drop",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-events": {
-    spelled: "orchestrator events",
-    help: "orchestrator events",
-    for: ["person"],
-    class: "read",
-  },
-  "orchestrator-emit": {
-    spelled: "orchestrator emit",
-    help: "orchestrator emit",
-    for: ["person"],
-    class: "upkeep",
-  },
-  "orchestrator-timer-list": {
-    spelled: "orchestrator timer list",
-    help: "orchestrator timer list",
-    for: ["person"],
-    class: "read",
-  },
-} as const satisfies Readonly<Record<string, VerbCard>>;
-
-/**
- * The verbs only the leader (the main leader, a fork) and the master (a
- * caller that is no agent) may run: any other agent's call is refused
- * (`TellService`). Their cards tell the leader alone, so no text teaches
- * them to a reader that cannot use them (`ruleCards.test.ts`).
- */
-export const LEADERS_OWN: ReadonlySet<CardedVerb> = new Set<CardedVerb>([
-  "memory-edit",
-  "memory-forget",
-]);
-
-/** The verbs that have a card. */
-export type CardedVerb = keyof typeof VERB_CARDS;
-
-/** The verbs whose card's class is one of `classes`. */
-export function verbsOfClass(
-  ...classes: readonly VerbClass[]
-): ReadonlySet<CardedVerb> {
-  return new Set(
-    (Object.keys(VERB_CARDS) as CardedVerb[]).filter((verb) =>
-      classes.includes(VERB_CARDS[verb].class),
-    ),
-  );
-}
-
-/** The spec's table of who is told of each verb ("Rule cards"). */
-export function verbsTable(): string {
-  const readers: readonly VerbReader[] = [
-    "leader",
-    "gate",
-    "member",
-    "anyone",
-    "person",
-  ];
-  return table(
-    ["reader", "verbs"],
-    readers.map((reader) => [
-      reader,
-      Object.values(VERB_CARDS)
-        .filter((card) => (card.for as readonly VerbReader[]).includes(reader))
-        .map((card) => `\`${card.spelled}\``)
-        .join(", "),
-    ]),
-  );
-}
-
 // --- Rendering -------------------------------------------------------------
 
 /** A Markdown table. */
-function table(
+export function table(
   head: readonly string[],
   rows: readonly (readonly string[])[],
 ): string {
@@ -1321,24 +538,10 @@ function table(
   );
 }
 
-/** How many columns `char` takes in a terminal: two for a wide (CJK, fullwidth) one. */
-function columns(char: string): number {
-  const code = char.codePointAt(0)!;
-  return (code >= 0x1100 && code <= 0x115f) ||
-    (code >= 0x2e80 && code <= 0xa4cf) ||
-    (code >= 0xac00 && code <= 0xd7a3) ||
-    (code >= 0xf900 && code <= 0xfaff) ||
-    (code >= 0xfe30 && code <= 0xfe4f) ||
-    (code >= 0xff00 && code <= 0xff60) ||
-    (code >= 0xffe0 && code <= 0xffe6)
-    ? 2
-    : 1;
-}
-
 /** How many columns `text` takes in a terminal. */
 export function textColumns(text: string): number {
   let width = 0;
-  for (const char of text) width += columns(char);
+  for (const char of text) width += charCells(char);
   return width;
 }
 
@@ -1363,13 +566,13 @@ export function wrap(text: string, width: number, indent: string): string {
       continue;
     }
     const last = pieces.at(-1);
-    const wide = columns(char) === 2;
+    const wide = charCells(char) === 2;
     const glued =
       last !== undefined &&
       !spaced &&
       (NO_LINE_START.has(char) ||
         NO_LINE_END.has([...last.text].at(-1)!) ||
-        (!wide && columns([...last.text].at(-1)!) === 1));
+        (!wide && charCells([...last.text].at(-1)!) !== 2));
     if (glued) last.text += char;
     else pieces.push({ text: char, spaced });
     spaced = false;

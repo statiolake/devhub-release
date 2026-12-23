@@ -8,24 +8,29 @@
  * are about that: what a closing row will not let you do, and how it leaves.
  */
 
+import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot, WorkspaceCloseWire } from "../../../ipc/appShell";
-import type { RepositoryStatusWire } from "../../../ipc/contract";
+import type { AppSnapshotWire, CloseWire } from "../../../ipc/appShell";
+import type { RepositoryStatusWire } from "../../../ipc/repositoryStatus";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { CLOSING_EXIT_MS, mergeExitingRows, rowsThatLeft } from "./closingExit";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { motionMs } from "../../motion";
+import { shedMotion, wearMotion } from "../../motion.testKit";
+import { mergeExitingRows, rowsThatLeft } from "./closingExit";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -36,10 +41,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const IDLE: WorkspaceCloseWire = { kind: "idle" };
-const CLOSING: WorkspaceCloseWire = { kind: "running" };
+const IDLE: CloseWire = { kind: "idle" };
+const CLOSING: CloseWire = { kind: "running" };
 
-function workspace(close: WorkspaceCloseWire) {
+function workspace(close: CloseWire) {
   return {
     id: "w-1",
     label: "widget",
@@ -47,7 +52,6 @@ function workspace(close: WorkspaceCloseWire) {
     root: "/projects/widget",
     displayRoot: "/projects/widget",
     key: "/projects/widget",
-    selectedPath: "/projects/widget",
     state: { kind: "available" },
     pinned: true,
     close,
@@ -59,38 +63,33 @@ function workspace(close: WorkspaceCloseWire) {
   };
 }
 
-function snapshotWith(state: WorkspaceCloseWire): AppSnapshot {
+function snapshotWith(state: CloseWire): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace(state)],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-const EMPTY: AppSnapshot = {
+const EMPTY: AppSnapshotWire = {
   schemaVersion: 1,
   revision: 2,
   readiness: "ready",
-  editorHost: { status: "ready" },
-  layout: { kind: "unavailable" },
   selection: { context: ON_SCRATCH },
   sidebar: { width: 248 },
   smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
 // A worktree, so the row offers the destructive control that a closing row
 // most needs to withdraw.
 const WORKTREE: RepositoryStatusWire = {
-  sequence: 1,
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [
     scratchWorkspace(),
@@ -102,23 +101,24 @@ const WORKTREE: RepositoryStatusWire = {
   ],
 } as unknown as RepositoryStatusWire;
 
-function mount(snapshot: AppSnapshot) {
-  const value = {
+function mount(snapshot: AppSnapshotWire) {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
     repositoryStatus: WORKTREE,
-  } as unknown as SidebarValue;
+    appearance: undefined,
+    board: undefined,
+  });
   const view = render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot} />
     </SidebarContext.Provider>,
   );
-  const rerender = (next: AppSnapshot) => {
+  const rerender = (next: AppSnapshotWire) => {
     view.rerender(
       <SidebarContext.Provider value={value}>
         <Sidebar snapshot={next} />
@@ -172,10 +172,12 @@ describe("a closing workspace row", () => {
 describe("the row's exit", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    wearMotion("--motion-exit");
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    shedMotion();
   });
 
   it("keeps a closed row on screen while it fades, then drops it", () => {
@@ -195,7 +197,7 @@ describe("the row's exit", () => {
     ).toBeNull();
 
     act(() => {
-      vi.advanceTimersByTime(CLOSING_EXIT_MS);
+      vi.advanceTimersByTime(motionMs("--motion-exit"));
     });
     expect(document.querySelector(".is-exiting")).toBeNull();
     expect(
@@ -222,10 +224,10 @@ describe("the row's exit", () => {
       rerender(EMPTY);
     });
     act(() => {
-      rerender({ ...EMPTY, revision: 3 } as AppSnapshot);
+      rerender({ ...EMPTY, revision: 3 } as AppSnapshotWire);
     });
     act(() => {
-      vi.advanceTimersByTime(CLOSING_EXIT_MS);
+      vi.advanceTimersByTime(motionMs("--motion-exit"));
     });
     expect(document.querySelector(".is-exiting")).toBeNull();
   });
@@ -234,7 +236,7 @@ describe("the row's exit", () => {
 describe("where a ghost stands", () => {
   it("goes back into the place it held", () => {
     const rows = mergeExitingRows([{ id: "a" }, { id: "c" }] as never, [
-      { id: "b", label: "b", index: 1 },
+      { id: aWorkspaceId("b"), label: "b", index: 1 },
     ]);
     expect(
       rows.map((entry) =>
@@ -244,15 +246,18 @@ describe("where a ghost stands", () => {
   });
 
   it("lands at the end when the list it left has shrunk past it", () => {
-    const rows = mergeExitingRows([], [{ id: "b", label: "b", index: 4 }]);
+    const rows = mergeExitingRows(
+      [],
+      [{ id: aWorkspaceId("b"), label: "b", index: 4 }],
+    );
     expect(rows).toHaveLength(1);
   });
 
   it("counts only the rows that were closing", () => {
     const left = rowsThatLeft(
       [
-        { id: "a", label: "a", closing: true },
-        { id: "b", label: "b", closing: false },
+        { id: aWorkspaceId("a"), label: "a", closing: true },
+        { id: aWorkspaceId("b"), label: "b", closing: false },
       ],
       [],
     );

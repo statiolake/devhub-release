@@ -30,15 +30,15 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import type { WorkspaceRepositoryWire } from "../../ipc/contract";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus";
 import {
   sameRepositoryName,
   type GitHubItemKind,
   type RepositoryReference,
+  issueName,
 } from "../../model/github";
 import {
   issueMentions,
-  issueName,
   issueReferenceUrl,
   knownRepositories,
   readIssueMentions,
@@ -52,7 +52,7 @@ import { ItemLink } from "../agents/ItemRow";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
 
 /** What DevHub already knows of a number: its title, and which of the two it is. */
-export interface KnownItem {
+export interface KnownNumber {
   readonly title: string;
   readonly kind: GitHubItemKind;
 }
@@ -60,7 +60,7 @@ export interface KnownItem {
 /** What a reference here is resolved against, and the items already known. */
 export interface IssuePlace extends IssueContext {
   /** By number, in `current`: the Workspace's Issue and pull request, as last read. */
-  readonly items: ReadonlyMap<number, KnownItem>;
+  readonly items: ReadonlyMap<number, KnownNumber>;
 }
 
 /** A place with no repository and no clone known: only `owner/repo#12` is a link. */
@@ -78,7 +78,7 @@ export function issuePlaceOf(
   row: WorkspaceRepositoryWire | undefined,
   rows: readonly WorkspaceRepositoryWire[],
 ): IssuePlace {
-  const items = new Map<number, KnownItem>();
+  const items = new Map<number, KnownNumber>();
   if (row?.issueRepository !== undefined) {
     if (row.issue)
       items.set(row.issue.number, { title: row.issue.title, kind: "issue" });
@@ -243,7 +243,7 @@ export function IssueLink({
       state={undefined}
       number={children}
       title={known?.title}
-      names={issueName(target.repository, target.number)}
+      names={issueName({ ...target.repository, number: target.number })}
       menu={{
         // The view is the Agents page, and a tool call's row stays as it
         // was: the link is followed outside DevHub and nothing else happens.

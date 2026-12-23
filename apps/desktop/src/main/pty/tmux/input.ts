@@ -8,25 +8,18 @@
  * pane it routes by).
  *
  * The server encodes, not the view, because tmux is the terminal the
- * program talks to: it knows whether the program asked for bracketed paste
- * (no format says so; `paste-buffer -p` brackets exactly when it did) and
- * which mouse reports it reads.
+ * program talks to: it knows how the program reads its cursor keys, and
+ * whether it asked for bracketed paste (no format says so; `paste-buffer
+ * -p` brackets exactly when it did).
  */
 
 import { randomBytes } from "node:crypto";
-import type { PtyInput, PtyMouse } from "../ptyServer.js";
-import type { KeyStroke } from "../../pane/ports.js";
+import { Refusal } from "../../../model/refusal.js";
+import type { PtyInput } from "../ptyServer.js";
+import { keyParts, type Key } from "../../../model/vimKeys.js";
 
 /** What a command names its window by until it is filled in. */
 export const PTY_TARGET = "\u0000pty-target";
-
-/** Which mouse reports a PTY's program asked for (tmux's `mouse_*_flag`). */
-export interface PtyMouseModes {
-	readonly any: boolean;
-	readonly button: boolean;
-	readonly standard: boolean;
-	readonly sgr: boolean;
-}
 
 /**
  * How a word reaches tmux: `argv`, as a client's argument, where a
@@ -35,12 +28,18 @@ export interface PtyMouseModes {
  */
 export type WordForm = "argv" | "line";
 
+function nulRefused(): Refusal {
+	return new Refusal(
+		"NUL（値 0 の文字）が含まれているため、ターミナルに何も送っていません。取り除いてから、もう一度送ってください。",
+	);
+}
+
 /**
  * A word for tmux's argv: a trailing `;` ends a command there, so it is
  * written `\;` (tmux takes the backslash back off). A NUL cannot pass.
  */
 export function tmuxWord(text: string): string {
-	if (text.includes("\0")) throw new Error("a NUL cannot be sent");
+	if (text.includes("\0")) throw nulRefused();
 	return text.endsWith(";") ? `${text.slice(0, -1)}\\;` : text;
 }
 
@@ -55,10 +54,11 @@ function hasControl(text: string): boolean {
 
 function wordIn(form: WordForm, text: string): string {
 	if (form === "argv") return tmuxWord(text);
-	if (text.includes("\0")) throw new Error("a NUL cannot be sent");
+	if (text.includes("\0")) throw nulRefused();
 	return text;
 }
 
+/** DevHub's named keys (`model/vimKeys.ts`) by tmux's names. */
 const NAMED: Readonly<Record<string, string>> = {
 	CR: "Enter",
 	Esc: "Escape",
@@ -84,21 +84,27 @@ const NAMED: Readonly<Record<string, string>> = {
 
 /** One key as tmux's `send-keys` takes it: a key name, or literal text (`-l`). */
 export function tmuxKey(
-	key: KeyStroke,
+	key: Key,
 ): { readonly name: string } | { readonly literal: string } {
-	const mods = `${key.ctrl ? "C-" : ""}${key.alt ? "M-" : ""}`;
-	if ("char" in key.key) {
-		const char = key.key.char;
-		if (mods === "" && !key.shift) return { literal: char };
-		const base = char === " " ? "Space" : char;
-		return { name: `${mods}${key.shift ? "S-" : ""}${base}` };
+	const { modifiers, name, char } = keyParts(key);
+	const named = name === undefined ? char : NAMED[name];
+	if (named === undefined || modifiers.has("D"))
+		throw new Refusal(
+			`${key}: ターミナルにこのキーはありません。何も送っていません。`,
+		);
+	const mods = `${modifiers.has("C") ? "C-" : ""}${modifiers.has("M") ? "M-" : ""}`;
+	const shift = modifiers.has("S");
+	if (char !== undefined) {
+		if (modifiers.size === 0) return { literal: char };
+		// Meta with a capital is the capital after an escape: tmux writes
+		// `M-S-x` as `M-x` to a program that did not ask for extended keys.
+		if (shift && mods === "M-") return { name: `M-${char.toUpperCase()}` };
+		return {
+			name: `${mods}${shift ? "S-" : ""}${char === " " ? "Space" : char}`,
+		};
 	}
-	if (key.key.name === "Tab" && key.shift && mods === "")
-		return { name: "BTab" };
-	const name = NAMED[key.key.name];
-	if (name === undefined)
-		throw new Error(`${key.spelled}: a terminal has no such key`);
-	return { name: `${mods}${key.shift ? "S-" : ""}${name}` };
+	if (name === "Tab" && shift && mods === "") return { name: "BTab" };
+	return { name: `${mods}${shift ? "S-" : ""}${named}` };
 }
 
 /** One `set-buffer` at most: an argument is at most 128 KiB. */
@@ -106,7 +112,6 @@ export const PASTE_CHUNK = 64 * 1024;
 
 export function sendsFor(
 	input: PtyInput,
-	mouse: PtyMouseModes,
 	form: WordForm,
 ): readonly (readonly string[])[] {
 	switch (input.kind) {
@@ -143,10 +148,6 @@ export function sendsFor(
 			});
 		case "paste":
 			return pasteSends(input.text, form);
-		case "mouse": {
-			const bytes = mouseBytes(input.event, mouse);
-			return bytes === undefined ? [] : [hexSend(bytes)];
-		}
 		case "bytes":
 			return input.bytes.length === 0 ? [] : [hexSend(input.bytes)];
 	}
@@ -159,7 +160,7 @@ export function sendsFor(
  */
 function pasteSends(text: string, form: WordForm): string[][] {
 	if (text.length === 0) return [];
-	if (text.includes("\0")) throw new Error("a NUL cannot be pasted");
+	if (text.includes("\0")) throw nulRefused();
 	const name = `devhub-paste-${randomBytes(6).toString("hex")}`;
 	const sends: string[][] = [];
 	for (let at = 0; at < text.length; at += PASTE_CHUNK) {
@@ -185,49 +186,4 @@ function hexSend(bytes: Uint8Array): string[] {
 		"-H",
 		...Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")),
 	];
-}
-
-/**
- * A mouse event as the program asked to be told it (xterm's reports), or
- * nothing when it asked for none of this kind: a terminal does not report
- * what its program did not ask for.
- */
-export function mouseBytes(
-	event: PtyMouse,
-	modes: PtyMouseModes,
-): Uint8Array | undefined {
-	if (!modes.standard && !modes.button && !modes.any) return undefined;
-	if (event.action === "move" && !modes.button && !modes.any) return undefined;
-	const mods =
-		(event.shift ? 4 : 0) + (event.alt ? 8 : 0) + (event.ctrl ? 16 : 0);
-	let code: number;
-	switch (event.action) {
-		case "press":
-			code = event.button;
-			break;
-		case "release":
-			code = modes.sgr ? event.button : 3;
-			break;
-		case "move":
-			code = 32 + event.button;
-			break;
-		case "wheel-up":
-			code = 64;
-			break;
-		case "wheel-down":
-			code = 65;
-			break;
-	}
-	code += mods;
-	const x = Math.max(0, Math.floor(event.x)) + 1;
-	const y = Math.max(0, Math.floor(event.y)) + 1;
-	if (modes.sgr) {
-		const end = event.action === "release" ? "m" : "M";
-		return new TextEncoder().encode(
-			`\x1b[<${String(code)};${String(x)};${String(y)}${end}`,
-		);
-	}
-	// The old encoding has a byte a number: past 223 it cannot say where.
-	if (x > 223 || y > 223) return undefined;
-	return new Uint8Array([0x1b, 0x5b, 0x4d, 32 + code, 32 + x, 32 + y]);
 }

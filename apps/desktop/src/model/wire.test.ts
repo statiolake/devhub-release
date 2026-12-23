@@ -1,62 +1,46 @@
 /**
  * What survives the projection seam.
  *
- * The model is disciplined about payload-carrying unions; the wire used to
- * flatten two of them to their tag and bolt the payload back on beside it as
- * an optional field. That made `{ state: "available", stateDiagnostic:
- * "cleanup_failed" }` writable — an invalid state the model had made
- * unrepresentable, representable one function call later — and it dropped
- * `CleanupProgress` entirely, so the page could not say how far a close got.
- *
- * These tests pin the rule that replaced it: the wire type *is* the model
- * type, with branded ids widened to `string` and nothing else. Every variant
- * crosses whole and no two variants land on the same wire value. That the
- * reason which crosses is the reason a person reads is
- * `shell/components/shell/diagnosticLabel.test.ts`.
+ * A wire type is the fields listed of the model's (`ipc/sent.ts`), with
+ * branded ids widened to `string`: what is listed of a variant crosses inside
+ * it, no two variants land on the same wire value, and what nobody listed
+ * stays in main. A payload beside its tag, as an
+ * optional field, would make `{ state: "available", stateDiagnostic:
+ * "cleanup_failed" }` writable: a state the model makes unrepresentable. That
+ * the reason which crosses is the reason a person reads is
+ * `model/closeFailureWords.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
+import { addRunningAgent } from "./agents.testKit.js";
+import { AgentProfile } from "./agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "./ids.js";
 import {
-  AgentProfile,
-  agentId,
-  agentProfileId,
   CLOSE_STEPS,
-  displayPath,
-  Workspace,
-  workspaceId,
-  workspaceLocation,
   DIAGNOSTIC_CODES,
-  DomainError,
-  DomainErrorCode,
-  type AgentControlState,
   type DiagnosticCode,
-  type WorkspaceClose,
-  type WorkspaceState,
-} from "./domain.js";
+  type Close,
+} from "./close.js";
+import { Workspace, type WorkspaceState } from "./workspace.js";
+import { workspaceLocation } from "./location.js";
+import { DomainError, DomainErrorCode } from "./domainError.js";
 import {
   agentProfilesWire,
   agentRefusal,
   domainRefusal,
-  errorWire,
-  errorWireAt,
-  failureText,
-  intentFromWire,
-  InvalidIntent,
-  NamedFailure,
-  namedFailure,
-  namedFailureAt,
+  promptCachesWire,
   snapshotWire,
-  withDetail,
-  withSummary,
 } from "./wire.js";
-import type { AppIntentWire } from "../ipc/appShell.js";
+import { errorWire, NamedFailure, namedFailureAt } from "./failure.js";
+import { pageIntent } from "../ipc/appShell.js";
 import type {
   AgentSnapshot,
   AppSnapshot,
   WorkspaceSnapshot,
 } from "./appModel.js";
+import { bothRead } from "./refusal.js";
 
-function agent(controlState: AgentControlState): AgentSnapshot {
+function agent(close: Close): AgentSnapshot {
   return {
     id: "11111111-1111-4111-8111-111111111111",
     workspaceId: "22222222-2222-4222-8222-222222222222",
@@ -66,22 +50,13 @@ function agent(controlState: AgentControlState): AgentSnapshot {
       displayName: "Claude",
       args: [],
     },
-    profileId: "claude",
-    profileKind: "claude",
-    profileDisplayName: "Claude",
-    displayName: "claude 1",
+    name: "claude 1",
     meta: {},
     ordinal: 1,
     status: "idle",
-    runtimeHealth: "healthy",
-    controlState,
+    close,
     unread: undefined,
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   } as unknown as AgentSnapshot;
 }
 
@@ -95,8 +70,6 @@ function workspace(
     location: { kind: "local", path: "/example" },
     root: "/example",
     key: "/example",
-    selectedPath: "example",
-    repositoryId: undefined,
     state,
     close: { kind: "idle" },
     agents,
@@ -104,23 +77,21 @@ function workspace(
     lastAgentId: undefined,
     terminals: { status: "idle", unread: undefined },
     terminalLabels: {},
-    paneTree: { kind: "content" },
-    paneTerminals: [],
+    pageLooks: {},
     touches: {},
   } as unknown as WorkspaceSnapshot;
 }
 
 function snapshotOf(workspaces: readonly WorkspaceSnapshot[]): AppSnapshot {
   return {
-    schemaVersion: 1,
     revision: 1,
     selection: { context: { kind: "global" } },
-    layout: { kind: "unavailable" },
     workspaces,
     sidebar: { width: 248 },
     smartButtons: {},
-    editorHost: { kind: "ready" },
     history: { canGoBack: false, canGoForward: false },
+    visited: [],
+    orchestratorView: { view: { kind: "graph" }, arrived: "open" },
   } as unknown as AppSnapshot;
 }
 
@@ -134,7 +105,7 @@ function projectWorkspace(state: WorkspaceState) {
   ).workspaces[0]!.state;
 }
 
-function projectClose(close: WorkspaceClose) {
+function projectClose(close: Close) {
   return snapshotWire(
     snapshotOf([{ ...workspace({ kind: "available" }), close }]),
     "ready",
@@ -144,14 +115,14 @@ function projectClose(close: WorkspaceClose) {
   ).workspaces[0]!.close;
 }
 
-function projectControl(state: AgentControlState) {
+function projectAgentClose(close: Close) {
   return snapshotWire(
-    snapshotOf([workspace({ kind: "available" }, [agent(state)])]),
+    snapshotOf([workspace({ kind: "available" }, [agent(close)])]),
     "ready",
     () => undefined,
     () => undefined,
     () => false,
-  ).workspaces[0]!.agents[0]!.controlState;
+  ).workspaces[0]!.agents[0]!.close;
 }
 
 const WORKSPACE_STATES: readonly WorkspaceState[] = [
@@ -159,51 +130,11 @@ const WORKSPACE_STATES: readonly WorkspaceState[] = [
   { kind: "unavailable", reason: "root_missing" },
 ];
 
-const WORKSPACE_CLOSES: readonly WorkspaceClose[] = [
+const CLOSES: readonly Close[] = [
   { kind: "idle" },
   { kind: "running" },
-  { kind: "failed", step: "editor", diagnostic: "close_editor_vetoed" },
+  { kind: "failed", step: "editor", diagnostic: "close_editor_unresponsive" },
 ];
-
-const CONTROL_STATES: readonly AgentControlState[] = [
-  { kind: "running" },
-  { kind: "stopping" },
-  { kind: "stop-failed", diagnostic: "close_agents_unknown" },
-];
-
-describe("a container attached across the wire", () => {
-  const id = "11111111-1111-4111-8111-111111111111";
-  it("is read through containerAttachment, and absent detaches", () => {
-    expect(
-      intentFromWire({
-        type: "set_workspace_container",
-        workspaceId: id,
-        container: { ref: { by: "name", name: "app" }, user: "dev" },
-      }),
-    ).toMatchObject({
-      type: "set_workspace_container",
-      container: { ref: { by: "name", name: "app" }, user: "dev" },
-    });
-    expect(
-      intentFromWire({ type: "set_workspace_container", workspaceId: id }),
-    ).toEqual({ type: "set_workspace_container", workspaceId: id });
-  });
-
-  it("refuses what is not a container, with no name read as the name 'undefined'", () => {
-    const bad = (container: unknown) =>
-      intentFromWire({
-        type: "set_workspace_container",
-        workspaceId: id,
-        container,
-      } as unknown as AppIntentWire);
-    expect(() => bad({ ref: { by: "name" } })).toThrow(InvalidIntent);
-    expect(() => bad({ ref: { by: "name", name: "-x y" } })).toThrow(
-      InvalidIntent,
-    );
-    expect(() => bad({ ref: { by: "pod", name: "x" } })).toThrow(InvalidIntent);
-    expect(() => bad("app")).toThrow(InvalidIntent);
-  });
-});
 
 describe("a Workspace's state across the wire", () => {
   it("carries each variant whole", () => {
@@ -222,7 +153,7 @@ describe("a Workspace's state across the wire", () => {
 
 describe("a Workspace's close across the wire", () => {
   it("carries each variant whole", () => {
-    for (const close of WORKSPACE_CLOSES) {
+    for (const close of CLOSES) {
       expect(projectClose(close)).toEqual(close);
     }
   });
@@ -265,32 +196,93 @@ describe("a Workspace's close across the wire", () => {
   });
 });
 
-describe("an Agent's control state across the wire", () => {
+describe("an Agent's close across the wire", () => {
   it("carries each variant whole", () => {
-    for (const state of CONTROL_STATES) {
-      expect(projectControl(state)).toEqual(state);
+    for (const close of CLOSES) {
+      expect(projectAgentClose(close)).toEqual(close);
     }
-  });
-
-  it("gives every variant a distinct wire value", () => {
-    const seen = CONTROL_STATES.map((state) =>
-      JSON.stringify(projectControl(state)),
-    );
-    expect(new Set(seen).size).toBe(CONTROL_STATES.length);
   });
 
   /**
    * The bug this file exists for: an Agent that would not stop reached the
-   * page as the bare word "stop-failed", so the row could say that it would
+   * page as a bare word, so the row could say that it would
    * not stop and never why — although DevHub knew, and had written it down.
    */
-  it("carries the reason a stop failed, whichever it is", () => {
+  it("carries the reason a close failed, whichever it is", () => {
     const codes: readonly DiagnosticCode[] = DIAGNOSTIC_CODES;
     for (const diagnostic of codes) {
-      const projected = projectControl({ kind: "stop-failed", diagnostic });
-      if (projected.kind !== "stop-failed") throw new Error("unreachable");
+      const projected = projectAgentClose({
+        kind: "failed",
+        step: "agents",
+        diagnostic,
+      });
+      if (projected.kind !== "failed") throw new Error("unreachable");
       expect(projected.diagnostic).toBe(diagnostic);
     }
+  });
+});
+
+describe("a field nobody listed", () => {
+  it("stays in main, however deep it is", () => {
+    const unlisted = { notForPages: "notForPages" };
+    const held = {
+      ...agent({ kind: "idle", ...unlisted } as Close),
+      ...unlisted,
+      failure: {
+        code: "conversation_failed",
+        reason: { message: "gone", shown: "gone", ...unlisted },
+        ...unlisted,
+      },
+    } as unknown as AgentSnapshot;
+    const snapshot = {
+      ...snapshotOf([
+        {
+          ...workspace({ kind: "available", ...unlisted } as WorkspaceState, [
+            held,
+          ]),
+          ...unlisted,
+          location: { kind: "ssh", host: "nas", path: "/srv", ...unlisted },
+          container: { ref: { by: "name", name: "box", ...unlisted } },
+        } as unknown as WorkspaceSnapshot,
+      ]),
+      ...unlisted,
+      sidebar: { width: 248, collapsed: false, ...unlisted },
+      smartButtons: { gui: { right: 1, bottom: 2, ...unlisted } },
+      orchestratorView: {
+        view: { kind: "graph", popover: "t1", ...unlisted },
+        arrived: "open",
+      },
+    } as unknown as AppSnapshot;
+    const crossed = snapshotWire(
+      snapshot,
+      "ready",
+      () => undefined,
+      () => undefined,
+      () => false,
+    );
+    expect(JSON.stringify(crossed)).not.toContain("notForPages");
+    // What is listed beside it did cross.
+    const [row] = crossed.workspaces;
+    expect(row!.location).toEqual({ kind: "ssh", host: "nas" });
+    expect(row!.container).toEqual({ ref: { by: "name", name: "box" } });
+    expect(row!.agents[0]!.failure).toEqual({
+      code: "conversation_failed",
+      reason: { message: "gone", shown: "gone" },
+    });
+    expect(crossed.orchestratorView?.view).toEqual({
+      kind: "graph",
+      popover: "t1",
+    });
+  });
+});
+
+describe("the Agents' prompt caches", () => {
+  it("are by the Agent, those that have one, and nothing nobody listed", () => {
+    const caches = [
+      { id: "a", promptCache: { ttlSeconds: 300, notForPages: true } },
+      { id: "b", promptCache: undefined },
+    ] as unknown as readonly AgentSnapshot[];
+    expect(promptCachesWire(caches)).toEqual({ a: { ttlSeconds: 300 } });
   });
 });
 
@@ -407,45 +399,47 @@ describe("the path a row shows", () => {
 });
 
 describe("where the Smart Buttons were dragged, across the wire", () => {
-  const place = (spot?: unknown, presentation: unknown = "tui") =>
-    intentFromWire({
-      type: "place_smart_buttons",
-      presentation,
-      ...(spot === undefined ? {} : { spot }),
-    } as AppIntentWire);
+  const place = (spot?: unknown) =>
+    pageIntent(
+      {
+        type: "place_smart_buttons",
+        ...(spot === undefined ? {} : { spot }),
+      },
+      "intent",
+    );
 
   it("carries a place, and a put-back as no place", () => {
     expect(place({ right: 20, bottom: 30 })).toEqual({
       type: "place_smart_buttons",
-      presentation: "tui",
       spot: { right: 20, bottom: 30 },
     });
-    expect(place({ anchored: "top", along: 40 }, "gui")).toEqual({
+    expect(place({ anchored: "top", along: 40 })).toEqual({
       type: "place_smart_buttons",
-      presentation: "gui",
       spot: { anchored: "top", along: 40 },
     });
-    expect(place(undefined, "gui")).toEqual({
-      type: "place_smart_buttons",
-      presentation: "gui",
-    });
+    expect(place()).toEqual({ type: "place_smart_buttons" });
   });
 
-  it("refuses a place that is not one, and a presentation that is neither", () => {
-    expect(() => place({ right: -3, bottom: 0 })).toThrow(InvalidIntent);
-    expect(() => place({ anchored: "under", along: 0 })).toThrow(InvalidIntent);
-    expect(() => place({ anchored: "top", along: -1 })).toThrow(InvalidIntent);
-    expect(() => place({ right: "20", bottom: 0 })).toThrow(InvalidIntent);
-    expect(() => place(null)).toThrow(InvalidIntent);
-    expect(() => place({ right: 0, bottom: 0 }, "sideways")).toThrow(
-      InvalidIntent,
+  it("refuses a place that is not one", () => {
+    expect(() => place({ right: -3, bottom: 0 })).toThrow(
+      /fault of DevHub's own/u,
     );
+    expect(() => place({ anchored: "under", along: 0 })).toThrow(
+      /fault of DevHub's own/u,
+    );
+    expect(() => place({ anchored: "top", along: -1 })).toThrow(
+      /fault of DevHub's own/u,
+    );
+    expect(() => place({ right: "20", bottom: 0 })).toThrow(
+      /fault of DevHub's own/u,
+    );
+    expect(() => place(null)).toThrow(/fault of DevHub's own/u);
   });
 });
 
 /**
- * Whether a person gave an Agent its name crosses as `named`, present only
- * when they did — the row needs it to know what leads.
+ * Whether a person gave an Agent its name crosses as `named`: the row
+ * needs it to know what leads.
  */
 describe("a name somebody gave an Agent, across the wire", () => {
   const project = (named: boolean) =>
@@ -465,39 +459,84 @@ describe("a name somebody gave an Agent, across the wire", () => {
     expect(project(true).named).toBe(true);
   });
 
-  it("says nothing at all when the name is DevHub's own label", () => {
-    expect("named" in project(false)).toBe(false);
+  it("says it is not when the name is DevHub's own label", () => {
+    expect(project(false).named).toBe(false);
+  });
+});
+
+describe("an intent that is main's own", () => {
+  const AGENT = "33333333-3333-4333-8333-333333333333";
+  const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+
+  it("is refused of a page, which has none of them to ask for", () => {
+    for (const given of [
+      { type: "reset_agent_name", agentId: AGENT },
+      { type: "set_agent_meta", agentId: AGENT, key: "role" },
+      { type: "reconcile_agent", agentId: AGENT },
+      { type: "retry_workspace", workspaceId: WORKSPACE },
+      { type: "locate_workspace", workspaceId: WORKSPACE, path: "/dev/a" },
+      { type: "open_folder", path: "/dev/a" },
+      { type: "nothing_known" },
+      {},
+      undefined,
+    ])
+      expect(() => pageIntent(given, "intent")).toThrow(
+        /fault of DevHub's own/u,
+      );
+  });
+
+  it("detaches a container, and never attaches the one a page names", () => {
+    const detach = {
+      type: "set_workspace_container",
+      workspaceId: WORKSPACE,
+    } as const;
+    expect(pageIntent(detach, "intent")).toEqual(detach);
+    expect(() =>
+      pageIntent(
+        {
+          ...detach,
+          container: { ref: { by: "name", name: "app" }, user: "dev" },
+        },
+        "intent",
+      ),
+    ).toThrow(/main alone attaches one/u);
   });
 });
 
 describe("why a selection moves, across the wire", () => {
   const WORKSPACE = "22222222-2222-4222-8222-222222222222";
   const select = (reason?: unknown) =>
-    intentFromWire({
-      type: "select_context",
-      context: { kind: "workspace", workspaceId: WORKSPACE },
-      ...(reason === undefined ? {} : { reason }),
-    } as AppIntentWire);
+    pageIntent(
+      {
+        type: "select_context",
+        context: { kind: "workspace", workspaceId: WORKSPACE },
+        ...(reason === undefined ? {} : { reason }),
+      },
+      "intent",
+    );
 
   it("carries an explicit destination (a click on a Sidebar row)", () => {
     expect(select("explicit")).toMatchObject({ reason: "explicit" });
   });
 
-  it("says nothing for passing through, or for a word it does not know", () => {
+  it("says nothing for passing through, and refuses a word it does not know", () => {
     expect("reason" in select()).toBe(false);
-    expect("reason" in select("sideways")).toBe(false);
+    expect(() => select("sideways")).toThrow(/fault of DevHub's own/u);
   });
 });
 
 describe("an automatic action ticked, across the wire", () => {
   const AGENT = "33333333-3333-4333-8333-333333333333";
   const tick = (actionId: unknown, automatic: unknown) =>
-    intentFromWire({
-      type: "set_automatic_action",
-      agentId: AGENT,
-      actionId,
-      automatic,
-    } as AppIntentWire);
+    pageIntent(
+      {
+        type: "set_automatic_action",
+        agentId: AGENT,
+        actionId,
+        automatic,
+      },
+      "intent",
+    );
 
   it("carries which action, for which Agent, on or off", () => {
     expect(tick("fix_ci", true)).toEqual({
@@ -509,26 +548,29 @@ describe("an automatic action ticked, across the wire", () => {
   });
 
   it("refuses an action that is not named, and a tick that is not one", () => {
-    expect(() => tick("", true)).toThrow(InvalidIntent);
-    expect(() => tick(3, true)).toThrow(InvalidIntent);
-    expect(() => tick("fix_ci", "yes")).toThrow(InvalidIntent);
+    expect(() => tick("", true)).toThrow(/fault of DevHub's own/u);
+    expect(() => tick(3, true)).toThrow(/fault of DevHub's own/u);
+    expect(() => tick("fix_ci", "yes")).toThrow(/fault of DevHub's own/u);
   });
 });
 
 describe("how an Agent is shown, across the wire", () => {
   const WORKSPACE = "22222222-2222-4222-8222-222222222222";
   const request = (presentation?: unknown) =>
-    intentFromWire({
-      type: "request_create_agent",
-      workspaceId: WORKSPACE,
-      profileId: "claude",
-      ...(presentation === undefined ? {} : { presentation }),
-    } as AppIntentWire);
+    pageIntent(
+      {
+        type: "create_agent",
+        workspaceId: WORKSPACE,
+        profileId: "claude",
+        ...(presentation === undefined ? {} : { presentation }),
+      },
+      "intent",
+    );
 
-  // statiolake/project-items#337: a New Agent never says; the kind decides.
+  // A New Agent never says; the kind decides.
   it("carries no presentation from a New Agent's request, whatever it says", () => {
-    expect(request()).not.toHaveProperty("agentPresentation");
-    expect(request("tui")).not.toHaveProperty("agentPresentation");
+    expect(request()).not.toHaveProperty("presentation");
+    expect(request("tui")).not.toHaveProperty("presentation");
   });
 
   it("offers each profile's presentation, and no other to choose", () => {
@@ -539,7 +581,6 @@ describe("how an Agent is shown, across the wire", () => {
       "claude",
       [],
       new Map(),
-      "gui",
     );
     const custom = AgentProfile.create(
       agentProfileId("mine"),
@@ -547,7 +588,7 @@ describe("how an Agent is shown, across the wire", () => {
       "custom",
       "my-agent",
     );
-    expect(agentProfilesWire([claude, custom], 1).profiles).toEqual([
+    expect(agentProfilesWire([claude, custom]).profiles).toEqual([
       {
         id: "claude",
         displayName: "Claude",
@@ -610,58 +651,6 @@ describe("how an Agent is shown, across the wire", () => {
 });
 
 /**
- * A failure DevHub knows by name: one class, whose state is the wire it is
- * drawn as, and whose message is that wire serialised — Electron carries
- * only a message across IPC — so it reaches the page as itself however many
- * times main hands it on.
- */
-describe("a named failure", () => {
-  const wire = withDetail(
-    errorWireAt("workspace_unavailable"),
-    "the folder is gone",
-  );
-
-  it("is drawn as its own wire, title and detail", () => {
-    expect(errorWire(new NamedFailure(wire))).toEqual(wire);
-    expect(errorWire(new NamedFailure(wire))).toMatchObject({
-      code: "workspace_unavailable",
-      summary: "ワークスペースを使用できません。",
-      detail: "the folder is gone",
-    });
-  });
-
-  it("is the wire itself as its message, which the page unwraps", () => {
-    expect(JSON.parse(new NamedFailure(wire).message)).toEqual(wire);
-  });
-
-  it("stays itself when a boundary hands it on again", () => {
-    const failure = new NamedFailure(wire);
-    expect(namedFailure(failure)).toBe(failure);
-    expect(errorWire(namedFailure(namedFailure(failure)))).toEqual(wire);
-    expect(
-      errorWire(
-        new NamedFailure(
-          JSON.parse(new NamedFailure(wire).message) as typeof wire,
-        ),
-      ),
-    ).toEqual(wire);
-  });
-
-  it("reads as its title and its detail where it is text", () => {
-    expect(failureText(new NamedFailure(wire))).toBe(
-      "ワークスペースを使用できません。the folder is gone",
-    );
-    expect(
-      failureText(
-        new NamedFailure(
-          withSummary(errorWireAt("workspace_unavailable"), "fatal: no"),
-        ),
-      ),
-    ).toBe("fatal: no");
-  });
-});
-
-/**
  * The coordinator's refusals are named failures like every other: the model
  * names what it refused in its own vocabulary, and these are the one place
  * that vocabulary becomes a title.
@@ -675,7 +664,7 @@ describe("a refusal the model raises", () => {
       [DomainErrorCode.WorkspaceClosing, "workspace_closing"],
       [DomainErrorCode.WorkspaceClosingFailed, "workspace_close_failed"],
       [DomainErrorCode.InvalidProfile, "agent_profile_unavailable"],
-      [DomainErrorCode.ScratchCannotClose, "invalid_intent"],
+      [DomainErrorCode.ScratchCannotClose, "request_refused"],
     ];
     for (const [code, wire] of cases) {
       const refusal = domainRefusal(code);
@@ -707,10 +696,20 @@ describe("a refusal the model raises", () => {
   });
 
   it("names the Agent port's refusal by what the port said", () => {
-    expect(agentRefusal("tmux_session_conflict", "taken").wire).toMatchObject({
+    // The person's words are drawn; the asker's go with it where they say more.
+    expect(
+      agentRefusal("tmux_session_conflict", {
+        message: "taken by %3",
+        shown: "ほかの DevHub が使っています。",
+      }).wire,
+    ).toMatchObject({
       code: "tmux_session_conflict",
-      detail: "taken",
+      detail: "ほかの DevHub が使っています。",
+      technical: "taken by %3",
     });
+    expect(
+      agentRefusal("tmux_session_conflict", bothRead("taken")).wire,
+    ).not.toHaveProperty("technical");
     expect(agentRefusal("agent_runtime_unavailable").wire.code).toBe(
       "agent_runtime_unavailable",
     );
@@ -727,78 +726,30 @@ describe("a refusal the model raises", () => {
       errorWire(new DomainError(DomainErrorCode.WorkspaceClosing)).code,
     ).toBe("unexpected_failure");
   });
-
-  it("includes a wire intent that carries no command", () => {
-    expect(new InvalidIntent()).toBeInstanceOf(NamedFailure);
-    expect(errorWire(namedFailure(new InvalidIntent())).code).toBe(
-      "invalid_intent",
-    );
-  });
-});
-
-describe("a failure DevHub did not expect", () => {
-  it("is drawn as the app shell's catch-all with its message as the detail", () => {
-    expect(errorWire(new Error("boom"))).toMatchObject({
-      code: "unexpected_failure",
-      summary: "DevHub は処理を完了できませんでした。",
-      detail: "boom",
-    });
-  });
-
-  it("becomes a named failure under that catch-all at a boundary", () => {
-    expect(errorWire(namedFailure(new Error("boom")))).toMatchObject({
-      code: "unexpected_failure",
-      detail: "boom",
-    });
-  });
-
-  it("reads as its own message where it is text", () => {
-    expect(failureText(new Error("boom"))).toBe("boom");
-    expect(failureText("boom")).toBe("boom");
-  });
-});
-
-describe("a file that is not there to open", () => {
-  it("is said as itself, not as the app shell's catch-all", async () => {
-    const { fileNotFound, errorWire, namedFailure } = await import("./wire.js");
-    const failure = fileNotFound("/work/gone.ts", "It is no longer there.");
-    expect(failure.wire).toMatchObject({
-      code: "file_not_found",
-      summary: "ファイルが見つかりません: /work/gone.ts",
-      detail: "It is no longer there.",
-      actions: [],
-    });
-    // Converted again on its way across IPC, it is still itself.
-    expect(errorWire(namedFailure(failure)).code).toBe("file_not_found");
-  });
 });
 
 describe("an Agent's terminal, across the wire", () => {
   const WS = workspaceId("22222222-2222-4222-8222-222222222222");
   const AG = agentId("33333333-3333-4333-8333-333333333333");
 
-  async function withAgent(presentation: "tui" | "gui" = "tui") {
-    const { scratchModel } = await import("./testWorkspaces.js");
+  async function withAgent() {
+    const { scratchModel } = await import("./workspaces.testKit.js");
     const model = scratchModel();
     model.addWorkspace(
-      new Workspace(
-        WS,
-        workspaceLocation({ kind: "local", path: "/dev/w" }),
-        displayPath("/dev/w"),
-      ),
+      new Workspace(WS, workspaceLocation({ kind: "local", path: "/dev/w" })),
     );
-    model.addAgent(
+    addRunningAgent(
+      model,
       WS,
       AG,
       AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
-      presentation,
     );
     model.selectContext({ kind: "agent", agentId: AG });
     return model;
   }
 
   it("marks no managed Agent unread unless the person talks with it", async () => {
-    const model = await withAgent("gui");
+    const model = await withAgent();
     model.selectContext({
       kind: "workspace",
       workspaceId: model.snapshot().scratchWorkspaceId,
@@ -812,104 +763,84 @@ describe("an Agent's terminal, across the wire", () => {
         () => undefined,
         () => undefined,
         () => direct,
-      ).workspaces.flatMap((one) => one.agents ?? [])[0]?.unread;
+      ).workspaces.flatMap((one) => one.agents ?? [])[0]?.drawn.unread;
     expect(unread(false)).toBeDefined();
     model.setAgentManaged(AG, true);
     expect(unread(false)).toBeUndefined();
     expect(unread(true)).toBeDefined();
   });
 
-  it("takes an Agent's metadata and its way back to DevHub's label, and refuses a pair it could not keep", () => {
-    const meta = (key: unknown, value?: unknown) =>
-      intentFromWire({
-        type: "set_agent_meta",
-        agentId: AG,
-        key,
-        ...(value === undefined ? {} : { value }),
-      } as AppIntentWire);
-    expect(meta("role", "reviewer")).toEqual({
-      type: "set_agent_meta",
-      agentId: AG,
-      key: "role",
-      value: "reviewer",
-    });
-    expect(meta("role")).toEqual({
-      type: "set_agent_meta",
-      agentId: AG,
-      key: "role",
-    });
-    expect(() => meta("has space", "x")).toThrow(InvalidIntent);
-    expect(() => meta("role", "two\nlines")).toThrow(InvalidIntent);
-    expect(() => meta("role", 7)).toThrow(InvalidIntent);
-    expect(
-      intentFromWire({
-        type: "reset_agent_name",
-        agentId: AG,
-      } as AppIntentWire),
-    ).toEqual({ type: "reset_agent_name", agentId: AG });
-  });
-
   it("takes an Agent row's Manage with Orchestrator, and refuses any other flag: the person never takes one out", () => {
     const manage = (managed: unknown) =>
-      intentFromWire({
-        type: "set_agent_managed",
-        agentId: AG,
-        managed,
-      } as AppIntentWire);
+      pageIntent(
+        {
+          type: "set_agent_managed",
+          agentId: AG,
+          managed,
+        },
+        "intent",
+      );
     expect(manage(true)).toEqual({
       type: "set_agent_managed",
       agentId: AG,
       managed: true,
     });
-    expect(() => manage(false)).toThrow(InvalidIntent);
-    expect(() => manage("yes")).toThrow(InvalidIntent);
+    expect(() => manage(false)).toThrow(/fault of DevHub's own/u);
+    expect(() => manage("yes")).toThrow(/fault of DevHub's own/u);
     const workspace = (managed: unknown) =>
-      intentFromWire({
-        type: "set_workspace_managed",
-        workspaceId: WS,
-        managed,
-      } as AppIntentWire);
+      pageIntent(
+        {
+          type: "set_workspace_managed",
+          workspaceId: WS,
+          managed,
+        },
+        "intent",
+      );
     expect(workspace(true)).toEqual({
       type: "set_workspace_managed",
       workspaceId: WS,
       managed: true,
     });
-    expect(() => workspace(false)).toThrow(InvalidIntent);
+    expect(() => workspace(false)).toThrow(/fault of DevHub's own/u);
   });
 
   it("takes the Keep awake switch, and refuses what it could not be", () => {
     const keep = (value: unknown) =>
-      intentFromWire({ type: "keep_awake", on: value } as AppIntentWire);
+      pageIntent({ type: "keep_awake", on: value }, "intent");
     expect(keep(true)).toEqual({ type: "keep_awake", on: true });
     expect(keep(false)).toEqual({ type: "keep_awake", on: false });
-    expect(() => keep("yes")).toThrow(InvalidIntent);
+    expect(() => keep("yes")).toThrow(/fault of DevHub's own/u);
   });
 });
 
 describe("the Orchestrator pane's intents", () => {
-  it("reads a view, its reason and whether the pane drew it", () => {
+  it("reads a view, and its reason", () => {
     expect(
-      intentFromWire({
-        type: "show_orchestrator_view",
-        view: { kind: "task", id: 3 },
-        reason: "explicit",
-        drawn: true,
-      }),
+      pageIntent(
+        {
+          type: "show_orchestrator_view",
+          view: { kind: "task", id: 3 },
+          reason: "explicit",
+        },
+        "intent",
+      ),
     ).toEqual({
       type: "show_orchestrator_view",
       view: { kind: "task", id: 3 },
       reason: "explicit",
-      drawn: true,
     });
     // The board's Terminal tab is no view any more: its Workspace's
     // terminals are ordinary tabs.
     expect(() =>
-      intentFromWire({
-        type: "show_orchestrator_view",
-        view: { kind: "terminal" },
-      } as never),
+      pageIntent(
+        {
+          type: "show_orchestrator_view",
+          view: { kind: "terminal" },
+        },
+        "intent",
+      ),
     ).toThrow();
-    expect(intentFromWire({ type: "leave_orchestrator_view" })).toEqual({
+    expect(pageIntent({ type: "leave_orchestrator_view" }, "intent")).toEqual({
       type: "leave_orchestrator_view",
     });
   });
@@ -923,10 +854,13 @@ describe("the Orchestrator pane's intents", () => {
       { kind: "tab" },
     ])
       expect(() =>
-        intentFromWire({
-          type: "show_orchestrator_view",
-          view,
-        } as unknown as AppIntentWire),
-      ).toThrow(InvalidIntent);
+        pageIntent(
+          {
+            type: "show_orchestrator_view",
+            view,
+          },
+          "intent",
+        ),
+      ).toThrow(/fault of DevHub's own/u);
   });
 });

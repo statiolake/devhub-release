@@ -1,12 +1,16 @@
 /**
  * `browser run`'s sandbox, against a made-up DevHub side: what a script
- * gets back, that nothing of Node is in reach, that a member DevHub does not
- * offer says so, that the waits are the script's own, and that the timeout
+ * gets back, that its globals are the language's own, that a member DevHub
+ * does not offer says so, that the waits are the script's own, and that the timeout
  * and a stop end a run mid-statement. The run against a real page — a
- * sign-in, the switch, take-over — is `test/browser`.
+ * sign-in, the switch, take-over — and the page as the script's boundary are
+ * `test/browser`.
  */
 
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { LANGUAGE_GLOBALS } from "../../browserScript/language.js";
+import { threadScriptPage } from "./scriptPage.testKit.js";
 import { DocumentLoads, startScript, type ScriptPort } from "./script.js";
 
 function port(
@@ -29,7 +33,8 @@ function port(
 }
 
 const run = (source: string, given = port(), timeoutMs = 10_000) =>
-	startScript(source, "/work/check.js", given, timeoutMs).done;
+	startScript(source, "/work/check.js", given, timeoutMs, threadScriptPage)
+		.done;
 
 describe("browser run", () => {
 	it("gives back what the script returns, and what it logged", async () => {
@@ -45,38 +50,75 @@ describe("browser run", () => {
 		]);
 	});
 
-	it("leaves nothing of Node in the script's reach", async () => {
+	it("gives the script the language's own globals and its API, and nothing else", async () => {
+		const outcome = await run(`return Object.getOwnPropertyNames(globalThis);`);
+		expect(outcome.ok, outcome.message).toBe(true);
+		const names = new Set(JSON.parse(outcome.value!) as string[]);
+		expect(
+			[...names].filter((name) => !LANGUAGE_GLOBALS.includes(name)).sort(),
+		).toEqual(["browser", "console", "context", "page"]);
+		// And all of it: a name the language gains is added to the list.
+		const own = runInNewContext(
+			"Object.getOwnPropertyNames(globalThis)",
+		) as string[];
+		expect(
+			own.filter((name) => name !== "console" && !names.has(name)),
+		).toEqual([]);
+	});
+
+	it("reads what comes out of the page as the script's word", async () => {
+		for (const said of [
+			undefined,
+			"done",
+			{ kind: "call", id: "1", op: "title", args: "{}" },
+			{ kind: "done", ok: false },
+			{ kind: "other" },
+		]) {
+			const given = port();
+			let closed = false;
+			const outcome = await startScript(
+				"return 1;",
+				"x.js",
+				given,
+				5_000,
+				() => ({
+					run: (_start, hear) => hear(said),
+					post: () => undefined,
+					close: () => (closed = true),
+				}),
+			).done;
+			expect(outcome.message).toMatch(/読めないものを送ったので止めた/u);
+			expect(given.calls).toEqual([]);
+			expect(closed).toBe(true);
+		}
+	});
+
+	it("says where the script's text is wrong, before any page is made", async () => {
+		const outcome = await startScript(
+			`const a = 1;\nconst b = ;`,
+			"/work/check.js",
+			port(),
+			5_000,
+			() => {
+				throw new Error("no page is made for it");
+			},
+		).done;
+		expect(outcome.ok).toBe(false);
+		expect(outcome.message).toBe("Unexpected token ';'");
+		expect(outcome.stack).toContain("/work/check.js:2");
+	});
+
+	it("fails when a promise nobody waited for is rejected", async () => {
 		const outcome = await run(
-			`const seen = {
-				require: typeof require, process: typeof process, Buffer: typeof Buffer,
-				setTimeout: typeof setTimeout, fetch: typeof fetch, module: typeof module,
-				viaPage: page.constructor.constructor("return typeof process")(),
-				viaLocator: page.locator("a").constructor.constructor("return typeof require")(),
-				viaGlobal: Object.getPrototypeOf(globalThis).constructor.constructor("return typeof process")(),
-			};
-			try { await page.locator("x").click(); } catch (error) {
-				seen.viaError = error.constructor.constructor("return typeof process")();
-			}
-			try { await import("node:fs"); seen.import = "imported"; } catch (error) { seen.import = "refused"; }
-			return seen;`,
+			`void page.locator("x").click(); await page.waitForTimeout(2000); return "went on";`,
 			port((op) => {
 				if (op === "locator") throw new Error("no element matches");
 				return null;
 			}),
 		);
-		expect(outcome.ok, outcome.message).toBe(true);
-		expect(JSON.parse(outcome.value!)).toEqual({
-			require: "undefined",
-			process: "undefined",
-			Buffer: "undefined",
-			setTimeout: "undefined",
-			fetch: "undefined",
-			module: "undefined",
-			viaPage: "undefined",
-			viaLocator: "undefined",
-			viaGlobal: "undefined",
-			viaError: "undefined",
-			import: "refused",
+		expect(outcome).toMatchObject({
+			ok: false,
+			message: expect.stringContaining("no element matches") as string,
 		});
 	});
 
@@ -105,6 +147,14 @@ describe("browser run", () => {
 		expect(outcome.ok).toBe(false);
 		expect(outcome.message).toBe("boom 3");
 		expect(outcome.stack).toContain("/work/check.js:3");
+		const spaced = await startScript(
+			`throw new Error("boom");`,
+			"/work/確認 1.js",
+			port(),
+			10_000,
+			threadScriptPage,
+		).done;
+		expect(spaced.stack).toContain("/work/確認 1.js:1");
 	});
 
 	it("sends a locator as its steps and waits only where the script waits", async () => {
@@ -158,6 +208,7 @@ describe("browser run", () => {
 			"x.js",
 			port(),
 			30_000,
+			threadScriptPage,
 		);
 		setTimeout(() => handle.stop("stopped: switched off"), 100);
 		const outcome = await handle.done;

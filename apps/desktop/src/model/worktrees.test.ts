@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { baseName } from "./pathNames.js";
 import {
-  baseName,
   branchWorktreeDirectory,
+  canNameBranch,
   closingDeletesWorktree,
   namedWorktreeDirectory,
   worktreeNameProblem,
   worktreeSiblingPrefix,
+  possibleClonesOf,
   worktreeDirectory,
-  worktreeLabel,
+  worktreeFolderLabel,
 } from "./worktrees.js";
 
 const ISSUE_128 = { kind: "issue", number: 128 } as const;
@@ -38,7 +40,7 @@ describe("a worktree's directory", () => {
     // Pull request #130 is the work on Issue #128: reviewing it goes back to
     // the folder the Issue was worked in.
     const pull = { kind: "pull", number: 130 } as const;
-    expect(worktreeLabel(pull, "feature/128-short-name")).toBe("128");
+    expect(worktreeFolderLabel(pull, "feature/128-short-name")).toBe("128");
     expect(
       worktreeDirectory("/projects/widget", pull, "feature/128-short-name"),
     ).toBe("/projects/widget_128");
@@ -46,7 +48,7 @@ describe("a worktree's directory", () => {
 
   it("is the pull request's own for a branch that names no Issue", () => {
     const pull = { kind: "pull", number: 130 } as const;
-    expect(worktreeLabel(pull, "alice/fix-the-crash")).toBe("130");
+    expect(worktreeFolderLabel(pull, "alice/fix-the-crash")).toBe("130");
     expect(
       worktreeDirectory("/projects/widget", pull, "alice/fix-the-crash"),
     ).toBe("/projects/widget_130");
@@ -55,24 +57,24 @@ describe("a worktree's directory", () => {
   it("does not read an Issue's number from its branch", () => {
     // An Issue is its own number; a linked branch GitHub made for it may
     // carry another, or none.
-    expect(worktreeLabel(ISSUE_128, "feature/9-crash")).toBe("128");
+    expect(worktreeFolderLabel(ISSUE_128, "feature/9-crash")).toBe("128");
   });
 
   it("names a tracker's Issue with its repository, apart from the checkout's own number", () => {
-    // statiolake/project-items#111 worked on in a clone of widget: `widget_111`
+    // acme/tracker#111 worked on in a clone of widget: `widget_111`
     // is the folder of widget's own #111.
     const tracker = { kind: "issue", number: 111 } as const;
-    const branch = "feature/statiolake/project-items#111-naming";
-    expect(worktreeLabel(tracker, branch)).toBe("statiolake-project-items-111");
+    const branch = "feature/acme/tracker#111-naming";
+    expect(worktreeFolderLabel(tracker, branch)).toBe("acme-tracker-111");
     expect(worktreeDirectory("/projects/widget", tracker, branch)).toBe(
-      "/projects/widget_statiolake-project-items-111",
+      "/projects/widget_acme-tracker-111",
     );
     expect(branchWorktreeDirectory("/projects/widget", branch)).toBe(
-      "/projects/widget_statiolake-project-items-111",
+      "/projects/widget_acme-tracker-111",
     );
     // Its pull request in the code repository is reviewed in the same folder.
-    expect(worktreeLabel({ kind: "pull", number: 130 }, branch)).toBe(
-      "statiolake-project-items-111",
+    expect(worktreeFolderLabel({ kind: "pull", number: 130 }, branch)).toBe(
+      "acme-tracker-111",
     );
   });
 
@@ -159,6 +161,60 @@ describe("the worktree for a branch picked by name", () => {
       ),
     ).toBe(true);
     expect(worktreeSiblingPrefix("/widget")).toBe("/widget_");
+  });
+});
+
+describe("a name for a branch to make", () => {
+  it.each([
+    "investigate-api-500s",
+    "feature/128-short-name",
+    "feat/日本語",
+    "x#1",
+    "a'b",
+    "@/x",
+    "HEAD/x",
+  ])("git takes %s", (name) => {
+    expect(canNameBranch(name)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "~/work/app",
+    "/srv/app",
+    "two words",
+    "a..b",
+    "a.",
+    "a/",
+    "a//b",
+    ".a",
+    "a/.b",
+    "x.lock",
+    "a.lock/b",
+    "-x",
+    "HEAD",
+    "@",
+    "a@{b",
+    "a:b",
+    "a?b",
+    "a*b",
+    "a[b",
+    "a^b",
+    "a\\b",
+    "a\u0007b",
+  ])("git refuses %j", (name) => {
+    expect(canNameBranch(name)).toBe(false);
+  });
+});
+
+describe("a folder that may be a worktree, by its name alone", () => {
+  it("is of the clone before any `_` on its way, never of one with no name", () => {
+    expect(possibleClonesOf("/src/my_app_12/lib_x")).toEqual([
+      { clone: "/src/my", worktree: "/src/my_app_12" },
+      { clone: "/src/my_app", worktree: "/src/my_app_12" },
+      { clone: "/src/my_app_12/lib", worktree: "/src/my_app_12/lib_x" },
+    ]);
+    expect(possibleClonesOf("/src/_app")).toEqual([]);
+    expect(possibleClonesOf("/src/app_")).toEqual([]);
   });
 });
 

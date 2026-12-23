@@ -1,6 +1,6 @@
 /**
  * An Agent's press on a page, pressed inside the page: never the keyboard
- * taken from the person (#335).
+ * taken from the person.
  *
  * A tab's page was a `<webview>` guest in the window's document when this
  * was measured (it is a view over the window now, `tabViews.ts`; the rule
@@ -19,12 +19,13 @@
  * its node at a zoom of 150 % as at 100 %.
  *
  * So no Agent's press reaches Chromium as one. The press is done in the
- * page, as the page would see it done: at the point the Agent named, the
- * node there (`DOM.getNodeForLocation`, through iframes in another process
- * the client attached to), its `pointerdown` and `mousedown`, the focus going
- * where the press puts it (the nearest element that takes it, else
- * nowhere), and on the release its `pointerup`, `mouseup` and `click`
- * (`auxclick`, `contextmenu` and `dblclick` as the button and count say),
+ * page, as the page would see it done: at the point of the viewport the
+ * Agent named, the node there (`nodeAt`, `pagePoint.ts`, through iframes in
+ * another process the client attached to), its `pointerdown` and
+ * `mousedown`, the focus going where the press puts it (the nearest element
+ * that takes it, else nowhere), and on the release its `pointerup`,
+ * `mouseup` and `click` (`auxclick`, `contextmenu` and `dblclick` as the
+ * button and count say),
  * each with the client point, buttons and modifiers it would have had. It
  * runs as a user gesture, so what a click may only do with one (a popup, a
  * file chooser) it does.
@@ -33,29 +34,23 @@
  * (`isTrusted` is false), and what only the browser's own press starts —
  * a text selection dragged, a native drag and drop — does not start. A
  * move with no button held is the browser's own (a hover changes no focus).
- * Touches and taps are refused, said: a touch is a press of the same kind,
- * and a page that needs one is pressed with the mouse.
+ * Touches and taps are refused, said (`policy.ts`): a touch is a press of the same kind,
+ * and a page that needs one is pressed with the mouse. A press where the
+ * page has nothing (off what is seen of it), or on an iframe of another
+ * process (`UNSEEN_FRAME`) no client attached to, reaches nothing: refused,
+ * said, never answered as one made.
  */
 
-/** Send one command to the page's debugger, at the session named. */
-export type PageCommand = (
-	method: string,
-	params: Record<string, unknown>,
-	sessionId: string | undefined,
-) => Promise<unknown>;
-
-/** The input methods that would press the page as Chromium's own: refused, said. */
-const TOUCHES: ReadonlySet<string> = new Set([
-	"Input.dispatchTouchEvent",
-	"Input.synthesizeTapGesture",
-	"Input.emulateTouchFromMouseEvent",
-]);
-
-/** Why a touch is refused. */
-export function touchRefusal(method: string): string | undefined {
-	if (!TOUCHES.has(method)) return undefined;
-	return `${method} は DevHub のブラウザのページでは使えない。タッチはマスターのキーボードをページに移してしまうので、ページは Input.dispatchMouseEvent で押す (DevHub がページの中で押す)。`;
-}
+import { failureStack } from "../../model/failure.js";
+import {
+	clientPoint,
+	intoFrame,
+	nodeAt,
+	UNSEEN_FRAME,
+	type PageSender,
+	type Point,
+} from "./pagePoint.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** A button pressed and not yet released, on one session. */
 interface Held {
@@ -84,8 +79,7 @@ const BUTTON_BIT: Readonly<Record<string, number>> = {
 
 /**
  * The press, release or move, done in the page by `this`, the node at the
- * point. Its client point is the one in its own frame (the Agent's is the
- * top frame's).
+ * point; `x` and `y` its client point, in its own frame.
  */
 const PRESS_IN_PAGE = `function (kind, x, y, button, buttons, detail, modifiers, pressed) {
   const up = (node) => node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentElement;
@@ -93,18 +87,9 @@ const PRESS_IN_PAGE = `function (kind, x, y, button, buttons, detail, modifiers,
   if (!target) return;
   const doc = target.ownerDocument;
   const view = doc.defaultView;
-  let cx = x, cy = y;
-  const frames = [];
-  for (let w = view; w && w.frameElement; w = w.parent) frames.unshift(w.frameElement);
-  for (const frame of frames) {
-    const box = frame.getBoundingClientRect();
-    const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
-    cx -= box.left + frame.clientLeft + parseFloat(style.paddingLeft);
-    cy -= box.top + frame.clientTop + parseFloat(style.paddingTop);
-  }
   const init = {
     bubbles: true, cancelable: true, composed: true, view,
-    clientX: cx, clientY: cy, screenX: cx, screenY: cy,
+    clientX: x, clientY: y, screenX: x, screenY: y,
     button, buttons, detail,
     altKey: (modifiers & 1) !== 0, ctrlKey: (modifiers & 2) !== 0,
     metaKey: (modifiers & 4) !== 0, shiftKey: (modifiers & 8) !== 0,
@@ -148,9 +133,13 @@ const PRESS_IN_PAGE = `function (kind, x, y, button, buttons, detail, modifiers,
 interface Hit {
 	readonly objectId: string;
 	readonly sessionId: string | undefined;
-	/** The point in that session's frame. */
-	readonly x: number;
-	readonly y: number;
+	/** The point in the node's own frame. */
+	readonly client: Point;
+}
+
+/** Why a press at a point reaches nothing. */
+interface NoHit {
+	readonly nothing: string;
 }
 
 /**
@@ -162,7 +151,7 @@ export class PagePress {
 	/** An iframe's target id (its frame id) to the session attached to it. */
 	private readonly frames = new Map<string, string>();
 
-	constructor(private readonly send: PageCommand) {}
+	constructor(private readonly send: PageSender) {}
 
 	/** Whether this is a command to press in the page rather than send. */
 	handles(method: string, params: Readonly<Record<string, unknown>>): boolean {
@@ -207,7 +196,7 @@ export class PagePress {
 		const x = Number(params["x"]);
 		const y = Number(params["y"]);
 		if (!Number.isFinite(x) || !Number.isFinite(y))
-			throw new Error("Input.dispatchMouseEvent には x と y が要る。");
+			throw new Refusal("Input.dispatchMouseEvent には x と y が要る。");
 		const modifiers = Number(params["modifiers"] ?? 0);
 		const name =
 			typeof params["button"] === "string" ? params["button"] : "left";
@@ -223,10 +212,18 @@ export class PagePress {
 		const detail = Number(
 			params["clickCount"] ?? (type === "mouseMoved" ? 0 : 1),
 		);
-		const hit = await this.hit(x, y, sessionId).catch(() => undefined);
-		if (hit === undefined) {
-			// Nothing there to press (the page going, a point off it): a
-			// release still lets go, or every move after would be held.
+		const hit = await this.hit({ x, y }, sessionId).catch((error: unknown) => {
+			// The page is going, and the press with it.
+			console.warn(
+				`[devhub] browser: an Agent's ${String(type)} did not reach the page:`,
+				failureStack(error),
+			);
+			return undefined;
+		});
+		if (hit === undefined || "nothing" in hit) {
+			if (type === "mousePressed" && hit !== undefined)
+				throw new Refusal(hit.nothing);
+			// A release still lets go, or every move after would be held.
 			if (type === "mouseReleased") {
 				this.held.delete(key);
 				if (holding !== undefined) this.release(holding);
@@ -251,8 +248,8 @@ export class PagePress {
 					functionDeclaration: PRESS_IN_PAGE,
 					arguments: [
 						{ value: kind },
-						{ value: hit.x },
-						{ value: hit.y },
+						{ value: hit.client.x },
+						{ value: hit.client.y },
 						{ value: BUTTON[button] ?? 0 },
 						{ value: buttons },
 						{ value: detail },
@@ -289,69 +286,41 @@ export class PagePress {
 	}
 
 	/**
-	 * The node at the point, in the main world of the frame it is in: through
-	 * an iframe in another process when a client attached to it, else the
-	 * iframe itself.
+	 * The node at a point of the session's viewport, in the main world of the
+	 * frame it is in: through an iframe in another process when a client
+	 * attached to it.
 	 */
 	private async hit(
-		x: number,
-		y: number,
+		at: Point,
 		sessionId: string | undefined,
-	): Promise<Hit | undefined> {
-		let session = sessionId;
-		let at = { x, y };
-		for (let depth = 0; depth < 8; depth += 1) {
-			const found = (await this.send(
-				"DOM.getNodeForLocation",
-				{ x: Math.round(at.x), y: Math.round(at.y) },
-				session,
-			).catch(() => undefined)) as { backendNodeId?: number } | undefined;
-			const node = found?.backendNodeId;
-			if (node === undefined) return undefined;
-			const inner = await this.innerFrame(node, session);
-			if (inner !== undefined) {
-				session = inner.sessionId;
-				at = { x: at.x - inner.left, y: at.y - inner.top };
-				continue;
-			}
-			const resolved = (await this.send(
-				"DOM.resolveNode",
-				{ backendNodeId: node },
-				session,
-			)) as { object?: { objectId?: string } };
-			const objectId = resolved.object?.objectId;
-			if (objectId === undefined) return undefined;
-			return { objectId, sessionId: session, ...at };
+	): Promise<Hit | NoHit> {
+		const found = await nodeAt(this.send, at, sessionId);
+		const where = `(${String(Math.round(at.x))}, ${String(Math.round(at.y))})`;
+		if (found === undefined)
+			return {
+				nothing: `${where} はページの見える範囲の外で、押すものがない。押していない。点は見える範囲の左上からの CSS ピクセルで言う。押す要素をスクロールして見える範囲に入れ、位置を測り直してから押す。`,
+			};
+		if (found.remoteFrameId !== undefined) {
+			const inner = this.frames.get(found.remoteFrameId);
+			if (inner === undefined)
+				return {
+					nothing: `${where} にあるのは${UNSEEN_FRAME}。ここから押しても中には届かない。押していない。中の要素は、Playwright を CDP でつないで押す ('devhub --tell browser cdp-endpoint' がつなぎ先を言う)。`,
+				};
+			return this.hit(
+				await intoFrame(this.send, found.backendNodeId, at, sessionId),
+				inner,
+			);
 		}
-		return undefined;
-	}
-
-	/** An iframe in another process at `node`, attached: its session and where its content starts. */
-	private async innerFrame(
-		node: number,
-		sessionId: string | undefined,
-	): Promise<{ sessionId: string; left: number; top: number } | undefined> {
-		if (this.frames.size === 0) return undefined;
-		const described = (await this.send(
-			"DOM.describeNode",
-			{ backendNodeId: node },
+		const { object } = (await this.send(
+			"DOM.resolveNode",
+			{ backendNodeId: found.backendNodeId },
 			sessionId,
-		).catch(() => undefined)) as
-			| { node?: { frameId?: string; contentDocument?: unknown } }
-			| undefined;
-		const frameId = described?.node?.frameId;
-		if (frameId === undefined || described?.node?.contentDocument !== undefined)
-			return undefined;
-		const inner = this.frames.get(frameId);
-		if (inner === undefined) return undefined;
-		const box = (await this.send(
-			"DOM.getBoxModel",
-			{ backendNodeId: node },
+		)) as { object: { objectId: string } };
+		return {
+			objectId: object.objectId,
 			sessionId,
-		).catch(() => undefined)) as { model?: { content?: number[] } } | undefined;
-		const content = box?.model?.content;
-		if (content === undefined || content.length < 2) return undefined;
-		return { sessionId: inner, left: content[0] ?? 0, top: content[1] ?? 0 };
+			client: await clientPoint(this.send, found, at, sessionId),
+		};
 	}
 
 	private release(held: Held): void {

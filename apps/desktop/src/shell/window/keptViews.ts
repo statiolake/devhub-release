@@ -26,6 +26,11 @@ export function keepView(key: string, view: unknown): void {
   else kept.set(key, view);
 }
 
+/** `key`'s kept view, left there: what the region made again will open on. */
+export function peekView<T>(key: string): T | undefined {
+  return kept.get(key) as T | undefined;
+}
+
 /** `key`'s kept view, taken: a region made again reads it once. */
 export function takeView<T>(key: string): T | undefined {
   const view = kept.get(key) as T | undefined;

@@ -28,6 +28,7 @@ const API = join(REPO, "packages/extension-api");
 const EVERYTHING = [
   "apps/desktop/vite.config.ts",
   "apps/desktop/package.json",
+  "apps/desktop/test/freshModules.ts",
   "apps/desktop/test/sharedProcess.ts",
   "apps/desktop/test/sharedPage.ts",
   "apps/desktop/test/tmuxSockets.ts",

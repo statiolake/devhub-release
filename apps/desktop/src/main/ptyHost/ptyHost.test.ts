@@ -6,12 +6,14 @@
  * arrives on the port main handed it.
  */
 
+import { aPageId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
-	TERMINAL_CHANNELS,
+	TERMINAL_CALLS,
+	TERMINAL_PORT_CHANNEL,
 	TERMINAL_PROTOCOL_VERSION,
 	TerminalFailure,
 	type TerminalResult,
@@ -34,6 +36,7 @@ import {
 import { PtyHost, type HostPort, type HostStream } from "./host.js";
 import type { FromPtyHost, PtyHostToPage, ToPtyHost } from "./protocol.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
 const WASM = fileURLToPath(
 	new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
@@ -71,6 +74,7 @@ class FakeStream implements HostStream {
 				facts: { title: "", command: "sh", cwd: "/ws" },
 				alternate: false,
 				history: 0,
+				historyLimit: 2000,
 			},
 			dispose: () => {
 				this.#watches.set(
@@ -83,8 +87,9 @@ class FakeStream implements HostStream {
 	subscribe(): { dispose(): void } {
 		return { dispose: () => undefined };
 	}
-	input(id: string, input: PtyInput): void {
+	input(id: string, input: PtyInput): Promise<void> {
 		this.typed.push({ id, input });
+		return Promise.resolve();
 	}
 	resize(id: string, size: PtySize): Promise<void> {
 		this.sized.push({ id, size });
@@ -93,10 +98,15 @@ class FakeStream implements HostStream {
 	stop(): void {
 		this.stopped = true;
 	}
+	/** A PTY's program wrote `text`. */
+	wrote(id: string, text: string): void {
+		for (const on of this.#watches.get(id) ?? [])
+			on({ kind: "output", id, bytes: new TextEncoder().encode(text) });
+	}
 	/** A PTY's program ended. */
 	exited(id: string): void {
 		for (const on of this.#watches.get(id) ?? [])
-			on({ kind: "exited", id, exit: { status: 0 } });
+			on({ kind: "exited", id, exit: {} });
 	}
 }
 
@@ -153,7 +163,7 @@ class FakePage implements HostedPage {
 		return this.destroyed;
 	}
 	postMessage(channelName: string, message: unknown, transfer: never[]) {
-		expect(channelName).toBe(TERMINAL_CHANNELS.port);
+		expect(channelName).toBe(TERMINAL_PORT_CHANNEL);
 		const port = transfer[0] as unknown as FakePort;
 		const { generation } = message as { generation: number };
 		this.ports.push({ generation, port });
@@ -182,9 +192,9 @@ class FakePage implements HostedPage {
 
 const SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:r0000000a";
 const TARGET = pageTarget(
-	"local",
+	THIS_MACHINE,
 	"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-	"r0000000a",
+	aPageId("r0000000a"),
 	"/ws",
 );
 
@@ -234,13 +244,11 @@ function world() {
 			},
 		};
 	};
-	let now = 0;
 	const logs: string[] = [];
 	const client = new PtyHostClient({
 		launch,
 		channel: channel as never,
 		log: (line) => logs.push(line),
-		now: () => now,
 	});
 	const endedByItself: string[] = [];
 	const plansEnded: string[] = [];
@@ -299,9 +307,6 @@ function world() {
 		logs,
 		endedByItself,
 		plansEnded,
-		advance: (ms: number) => {
-			now += ms;
-		},
 	};
 }
 
@@ -426,6 +431,20 @@ describe("a view of a PTY in the pty host", () => {
 		expect(w.plansEnded).toEqual(["/tmux"]);
 	});
 
+	it("says when the stream that carried it ended, its program still running", async () => {
+		const w = world();
+		const page = new FakePage(3);
+		await w.attach(page);
+		await settle();
+		w.streams[0]!.end("the connection was lost");
+		await settle();
+		expect(w.manager.count).toBe(0);
+		expect(page.news.get("c1")!.at(-1)).toEqual({
+			kind: "ended",
+			reason: "stream_ended",
+		});
+	});
+
 	it("that could not be started is refused, and gives back what its machine held", async () => {
 		const w = world();
 		const page = new FakePage(3);
@@ -448,7 +467,7 @@ describe("when the pty host ends", () => {
 		expect(w.plansEnded).toEqual(["/tmux"]);
 		expect(w.endedByItself).toEqual([]);
 		expect(page.sent).toEqual([
-			[TERMINAL_CHANNELS.restarted, { generation: 1 }],
+			[TERMINAL_CALLS.onRestarted.channel, { generation: 1 }],
 		]);
 		const again = await w.attach(page);
 		expect(w.hosts).toHaveLength(2);
@@ -466,23 +485,20 @@ describe("when the pty host ends", () => {
 		expect(w.manager.count).toBe(0);
 	});
 
-	it("three times in a minute, it is not started again until the terminals are restarted", async () => {
+	it("and is given up on, an attach is refused until the terminals are restarted", async () => {
 		const w = world();
 		const page = new FakePage(3);
 		for (let i = 0; i < 3; i++) {
 			await w.attach(page);
 			w.hosts.at(-1)!.crash();
-			w.advance(1_000);
 		}
 		expect(w.client.available).toBe(false);
-		expect(w.logs.join("\n")).toMatch(/3 times in a minute/u);
 		// There is nowhere else for a client to run: the attach is refused.
 		await expect(w.attach(page)).rejects.toMatchObject({
 			code: "pty_unavailable",
 		});
 		expect(w.hosts).toHaveLength(3);
-		// "Restart Terminals": the count is forgotten and a new host is
-		// started for the next attach.
+		// "Restart Terminals": a new host is started for the next attach.
 		w.client.restart();
 		expect(w.client.available).toBe(true);
 		const receipt = await w.attach(page);
@@ -499,7 +515,7 @@ describe("when the pty host ends", () => {
 		expect(w.killed).toEqual([0]);
 		expect(w.manager.count).toBe(0);
 		expect(page.sent).toEqual([
-			[TERMINAL_CHANNELS.restarted, { generation: 1 }],
+			[TERMINAL_CALLS.onRestarted.channel, { generation: 1 }],
 		]);
 		await settle();
 		// The killed host's own exit is not counted, and is not news.
@@ -512,17 +528,6 @@ describe("when the pty host ends", () => {
 		expect(w.logs.join("\n")).not.toMatch(/ended with exit code/u);
 		const again = await w.attach(page);
 		expect(w.manager.hostedGeneration(again.attachmentId)).toBe(4);
-	});
-
-	it("now and then is restarted every time", async () => {
-		const w = world();
-		const page = new FakePage(3);
-		for (let i = 0; i < 4; i++) {
-			await w.attach(page);
-			w.hosts.at(-1)!.crash();
-			w.advance(40_000);
-		}
-		expect(w.client.available).toBe(true);
 	});
 });
 
@@ -567,15 +572,16 @@ describe("the pool: one view per PTY, whatever is on screen", () => {
 });
 
 describe("broadcast: what the person types in one terminal goes to its set", () => {
-	const A = { id: "r0000000a", stream: "local" };
-	const B = { id: "r0000000b", stream: "local" };
+	const A = "r0000000a";
+	const B = "r0000000b";
+	const set = (...ids: string[]) => ({ stream: "local", ids });
 	const key = (name: string) => ({ kind: "keys" as const, keys: [name] });
 
 	it("writes keys, text and pastes to every PTY of the set, and a mouse report to its own alone", async () => {
 		const w = world();
 		const page = new FakePage(3);
 		const receipt = await w.attach(page);
-		w.client.setBroadcast([[A, B]]);
+		w.client.setBroadcast([set(A, B)]);
 		await page.control({ ...identity(receipt), message: key("a") });
 		await page.control({
 			...identity(receipt),
@@ -585,10 +591,21 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 			...identity(receipt),
 			message: { kind: "paste", text: "ls\n" },
 		});
-		const mouse = new TextEncoder().encode("\u001b[<0;1;1M");
+		w.streams[0]!.wrote(A, "\u001b[?1000;1006h");
 		await page.control({
 			...identity(receipt),
-			message: { kind: "bytes", bytes: mouse },
+			message: {
+				kind: "mouse",
+				input: {
+					x: 0,
+					y: 0,
+					shift: false,
+					alt: false,
+					ctrl: false,
+					action: "press",
+					button: 0,
+				},
+			},
 		});
 		const typed = w.streams[0]!.typed;
 		expect(typed.map((one) => `${one.id} ${one.input.kind}`)).toEqual([
@@ -602,7 +619,10 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 			"r0000000a bytes",
 		]);
 		expect(typed[2]!.input).toEqual(typed[3]!.input);
-		expect(typed[6]!.input).toEqual({ kind: "bytes", bytes: mouse });
+		expect(typed[6]!.input).toEqual({
+			kind: "bytes",
+			bytes: new TextEncoder().encode("\u001b[<0;1;1M"),
+		});
 	});
 
 	it("stops when the set is taken back, and a PTY in no set types to itself alone", async () => {
@@ -610,9 +630,9 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 		const page = new FakePage(3);
 		const receipt = await w.attach(page);
 		// Another tab's set: this view's PTY is not in it.
-		w.client.setBroadcast([[B, { id: "r0000000c", stream: "local" }]]);
+		w.client.setBroadcast([set(B, "r0000000c")]);
 		await page.control({ ...identity(receipt), message: key("a") });
-		w.client.setBroadcast([[A, B]]);
+		w.client.setBroadcast([set(A, B)]);
 		await page.control({ ...identity(receipt), message: key("b") });
 		w.client.setBroadcast([]);
 		await page.control({ ...identity(receipt), message: key("c") });
@@ -628,7 +648,7 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 		const w = world();
 		const first = new FakePage(3);
 		await w.attach(first);
-		w.client.setBroadcast([[A, B]]);
+		w.client.setBroadcast([set(A, B)]);
 		w.hosts[0]!.crash();
 		await settle();
 		const page = new FakePage(4);
@@ -640,18 +660,12 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 		]);
 	});
 
-	it("says so on the page when a PTY of the set is on a machine with no stream open", async () => {
+	it("is by machine: a set of another machine's PTYs of the same ids is not this view's", async () => {
 		const w = world();
 		const page = new FakePage(3);
 		const receipt = await w.attach(page);
-		w.client.setBroadcast([[A, { id: "r0000000z", stream: "elsewhere" }]]);
+		w.client.setBroadcast([{ stream: "elsewhere", ids: [A, B] }]);
 		await page.control({ ...identity(receipt), message: key("a") });
-		await settle();
-		expect(w.streams[0]!.typed.map((one) => one.id)).toEqual(["r0000000a"]);
-		expect(page.news.get("c1")).toContainEqual({
-			kind: "failure",
-			summary:
-				"Broadcast did not reach r0000000z: its machine's terminals are not connected",
-		});
+		expect(w.streams[0]!.typed.map((one) => one.id)).toEqual([A]);
 	});
 });

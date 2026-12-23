@@ -1,0 +1,73 @@
+import { anAgentId } from "../../../../model/ids.testKit.js";
+import { taskId, type TaskId } from "../../../../model/orchestrationIds.js";
+import { expect, it } from "vitest";
+import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
+import { dateTime } from "../../../../model/clockTime.js";
+import { bothRead } from "../../../../model/refusal.js";
+import { type UnreadWait, workflowStepWords } from "../../../../model/wait.js";
+import { stepWords, taskDetailLines } from "./task.js";
+
+const task = (id: TaskId): TaskWire => ({
+	id,
+	title: "移行",
+	rev: 1,
+	agents: [],
+	createdAt: 0,
+	updatedAt: 0,
+	escalations: [],
+	state: { kind: "waiting", on: { kind: "closing" } },
+	plan: {
+		after: [],
+		before: [],
+	},
+});
+
+it("says the last verdict on how a task's member waits, where there is one", () => {
+	const at = Date.UTC(2026, 0, 5, 10, 12);
+	const judged = {
+		...task(taskId(1)),
+		waitVerdict: { verdict: "progress", agentId: anAgentId("0123456789"), at },
+	} as const;
+	expect(taskDetailLines(judged, 0)).toContain(
+		`待機判定: PROGRESS ${dateTime(at)} (agent=01234567)`,
+	);
+	expect(taskDetailLines(task(taskId(2)), 0).join("\n")).not.toContain(
+		"待機判定",
+	);
+});
+
+it("names a task's step, or says that it is in none or not decided yet, with why", () => {
+	const project = "acme/1";
+	const unread = (on: UnreadWait) =>
+		stepWords({ project, status: "unread", unread: on });
+	expect(stepWords({ project, status: "matched", name: "Review" })).toBe(
+		"Review",
+	);
+	expect(stepWords({ project, status: "unmatched" })).toBe(
+		`ステップ未確定（${workflowStepWords({ kind: "unmatched" }, "message")}）`,
+	);
+	expect(
+		stepWords({ project, status: "ambiguous", candidates: ["A", "B"] }),
+	).toContain("複数の工程に当てはまる (A / B)");
+	expect(stepWords({ project, status: "unread" })).toBe(
+		"ステップ未確定（GitHub から読み込み中。読めれば決まるので待つ）",
+	);
+	const retry: UnreadWait = {
+		kind: "retry",
+		failed: {
+			act: "read",
+			reason: bothRead("Bad credentials"),
+			tries: 1,
+			since: 0,
+			at: 0,
+			next: 60_000,
+		},
+	};
+	expect(unread(retry)).toBe(
+		`ステップ未確定（${workflowStepWords({ kind: "unread", on: retry }, "message")}）`,
+	);
+	expect(unread(retry)).toContain("GitHub から読めない: Bad credentials");
+	expect(unread({ kind: "rate_limit", words: "rate limit" })).toBe(
+		"ステップ未確定（rate limit。読めれば決まるので待つ）",
+	);
+});

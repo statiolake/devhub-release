@@ -1,5 +1,5 @@
-// A file opened with the `devhub` command takes the keyboard, end to end
-// (statiolake/project-items#184): DevHub from this checkout on the harness
+// A file opened with the `devhub` command takes the keyboard, end to end:
+// DevHub from this checkout on the harness
 // profile (`test/harness/app.mjs`), a terminal holding the keys — the
 // Workspace's own, and then one beside an Agent; last an Agent's composer
 // — `devhub FILE`
@@ -12,7 +12,6 @@
 //   scripts/with-xvfb.sh node test/app/cli-open-focus.mjs   (after the build)
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -22,14 +21,20 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  terminalOrigin,
+  freePort,
+  trustUnder,
+} from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-open-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
@@ -37,23 +42,7 @@ const app = await startApp(paths, {
   // Everything under the run's root trusted, as Settings ▸ Trust would
   // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
   seed: (userData) => {
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: [
-          {
-            unit: { kind: "parent", machine: "local", path: root },
-            grantedAt: new Date().toISOString(),
-          },
-        ],
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
+    trustUnder(userData, root);
   },
 });
 
@@ -115,9 +104,7 @@ async function fromDocument(expression) {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
-  const document = targets.find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+  const document = targets.find(isShellDocument);
   if (document === undefined) return undefined;
   const session = await cdp(document.webSocketDebuggerUrl).catch(
     () => undefined,
@@ -235,8 +222,8 @@ try {
   // An Agent in a Workspace, a terminal of the Workspace beside it (a
   // place split off the Agent's, by the person's `pane split`), and the
   // keys in that terminal: the Editor, made for the open, is not there
-  // while the keys are moved to it, and the terminal holds them meanwhile
-  // (statiolake/project-items#184).
+  // while the keys are moved to it, and the terminal holds them meanwhile.
+  //
   app.cli([paths.workspaceB], paths.workspaceB);
   // A Workspace starts with nothing: its terminal, as the person starts one.
   app.cli(
@@ -265,8 +252,8 @@ try {
       ],
       {
         cwd: paths.workspaceB,
-        // The person, from a terminal of DevHub's (its scratch's origin).
-        env: { ...app.cliEnv, DEVHUB_ORIGIN: "local\tscratch\tnone" },
+        // The person, from a terminal of DevHub's (its origin).
+        env: { ...app.cliEnv, ...terminalOrigin() },
       },
     );
     let err = "";

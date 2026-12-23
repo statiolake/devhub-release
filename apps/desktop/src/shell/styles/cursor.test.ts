@@ -15,10 +15,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-const read = (path: string): string => readFileSync(join(SRC, path), "utf8");
+const read = (path: string): string => readSheet(join(SRC, path));
 
 function stylesheets(directory: string): readonly string[] {
   return readdirSync(directory).flatMap((name) => {
@@ -168,7 +169,7 @@ describe("the pointer on the Editor page", () => {
 
   /** The Editor is drawn in the window's document, which wears tokens.css. */
   it("wears tokens.css, and sets no hand or arrow of its own", () => {
-    expect(read("shell/main.tsx")).toContain('import "./styles/tokens.css";');
+    expect(read("shell/start.ts")).toContain('import "./styles/tokens.css";');
     const own = rules(read(EDITOR_CSS)).filter((rule) => {
       const cursor = cursorOf(rule.body);
       return cursor === "pointer" || cursor === "default";

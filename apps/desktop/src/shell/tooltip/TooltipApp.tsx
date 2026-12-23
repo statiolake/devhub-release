@@ -18,9 +18,7 @@ import {
   useCallback,
   useEffect,
   useRef,
-  useState,
   useSyncExternalStore,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { Lingers } from "../motion";
@@ -34,38 +32,15 @@ import {
   tooltipRequest,
   watchTooltip,
 } from "./tooltipState";
-import {
-  tooltipRect,
-  tooltipRoom,
-  type LayoutSize,
-} from "../../model/windowLayout";
-import {
-  Glyph,
-  GLYPH_NAMES,
-  type GlyphName,
-} from "../components/sidebar/icons";
-import type {
-  RegisterKeyWire,
-  TooltipFactLineWire,
-  TooltipMeterLineWire,
-} from "../../ipc/contract";
+import type { Size } from "../../model/geometry";
+import { tooltipRect, tooltipRoom } from "../../model/windowLayout";
+import { Glyph } from "../components/sidebar/icons";
+import { useCopied } from "../components/shell/copying";
+import type { TooltipFactLine, TooltipMeterLine } from "./lines";
+import { RETRY_LABEL } from "../../model/noticeWords";
+import { REGISTER_SECRET } from "../../model/secretRef";
 import { resetsIn, resetTime } from "../resetTime";
 import { usageLevel } from "../usageLevel";
-
-/**
- * Whether this is a mark the box can draw.
- *
- * The wire carries an identifier and never a drawing, so the row and the box share
- * one set of marks (`icons.tsx`) and no SVG crosses the bridge. A name that
- * does not resolve draws no mark rather than throwing: the fact beside it is
- * still the fact, and a tooltip is the last place in DevHub that should be
- * able to take the window's document down.
- */
-function glyphName(icon: string | undefined): GlyphName | undefined {
-  return icon !== undefined && (GLYPH_NAMES as readonly string[]).includes(icon)
-    ? (icon as GlyphName)
-    : undefined;
-}
 
 /**
  * One of the box's links, followed.
@@ -136,7 +111,7 @@ export function TooltipApp({
   column,
 }: {
   /** The window's content size. */
-  readonly windowSize: LayoutSize;
+  readonly windowSize: Size;
   /** The Sidebar's visible trailing edge (`sidebarTrailingEdge`). */
   readonly column: number;
 }) {
@@ -177,9 +152,10 @@ export function TooltipApp({
         data-shape="code"
         data-instant={instant.current ? "" : undefined}
         // Except where it holds something to act on that the row does not: the
-        // API part's "(how…)" and its Copy, which a reader must be able to reach.
+        // API part's button that registers its key, or reads it once more, which
+        // a reader must be able to reach.
         aria-hidden={
-          lines.some((line) => line.kind === "meter" && line.register)
+          lines.some((line) => line.kind === "meter" && meterAct(line))
             ? undefined
             : "true"
         }
@@ -216,10 +192,10 @@ function FactLine({
   line,
   follow,
 }: {
-  readonly line: TooltipFactLineWire;
+  readonly line: TooltipFactLine;
   readonly follow: (href: string, event: { preventDefault(): void }) => void;
 }) {
-  const icon = glyphName(line.icon);
+  const { icon } = line;
   const href =
     line.href !== undefined && isGitHubPage(line.href) ? line.href : undefined;
   return (
@@ -233,7 +209,7 @@ function FactLine({
           keep their column. */}
       {/* The mark names itself on the element that draws it, so the
           colour a mark wears is a rule about that mark rather than a
-          colour composed with the fact and sent over the wire. One
+          colour composed with the fact. One
           place decides what an open Issue's green is: this stylesheet,
           out of the same tokens the row's own marks light up with. */}
       {icon ? (
@@ -291,9 +267,6 @@ function FactLine({
   );
 }
 
-/** How long the check stands on a copy button after the copy landed. */
-export const COPIED_MS = 1000;
-
 /**
  * Words with a path's copy button in them, right after the path.
  *
@@ -338,27 +311,23 @@ function withCopy(
 
 /**
  * A quiet button in the words of a path that puts its absolute form on the
- * clipboard. Inline and sized in `em`, so it is the size of the text it sits
- * in and wraps with it (`withCopy`).
+ * clipboard: the small icon button, set in the line like a character of the
+ * text, so it wraps with it (`withCopy`).
  *
- * Low contrast at rest and stronger under the pointer, and no hover of its
- * own — nothing small in DevHub's tooltips raises one. A click copies through
- * main (`writeClipboard`); once the write lands the mark is a check for
- * `COPIED_MS`, in place. A write that failed is raised, never confirmed. The
+ * It has no tooltip of its own — nothing small in DevHub's tooltips raises
+ * one. A click copies through
+ * main (`writeClipboard`); once the write lands the mark is a check for a
+ * moment (`useCopied`), in place. A write that failed is raised, never confirmed. The
  * box stays up while the pointer is in it (`tooltipState.ts`), so this can
  * be reached.
  */
 function CopyPath({ path }: { readonly path: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
+  const [copied, sayCopied] = useCopied<true>();
   return (
     <button
       type="button"
-      className="tooltip-copy"
+      className="mac-icon-button tooltip-copy"
+      data-size="small"
       // Out of the tab order: the box is out of the accessibility tree and
       // never holds the keyboard.
       tabIndex={-1}
@@ -368,7 +337,7 @@ function CopyPath({ path }: { readonly path: string }) {
         void shellBridge()
           .writeClipboard(path)
           .then(
-            () => setCopied(true),
+            () => sayCopied(true),
             (error: unknown) => shellBridge().raiseFailure(toAppError(error)),
           );
       }}
@@ -383,24 +352,22 @@ function CopyPath({ path }: { readonly path: string }) {
  * used on one line, the bar under it, and when it starts again under that.
  *
  * The words about time are worked out here, as the box is drawn, from this
- * page's clock (see `TooltipMeterLineWire`). A reading whose reset has passed
+ * page's clock (see `TooltipMeterLine`). A reading whose reset has passed
  * is history — what was used then, with nothing newer reported — and the
- * whole meter is drawn faded and says so, rather than showing an old number
- * as the present one. The bar's colour follows `usageLevel`, the rule every
+ * meter says so, its bar and number in the ink of what is unavailable, rather
+ * than showing an old number as the present one. The bar's colour follows `usageLevel`, the rule every
  * usage meter in DevHub keeps.
  */
 function MeterLine({
   line,
   now,
 }: {
-  readonly line: TooltipMeterLineWire;
+  readonly line: TooltipMeterLine;
   readonly now: number;
 }) {
-  const [how, setHow] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
   const stale = line.resetsAt !== undefined && line.resetsAt <= now;
   const used = line.loading === true ? undefined : line.usedPercent;
-  const register = line.register;
+  const act = meterAct(line);
   return (
     <div
       className="tooltip-meter"
@@ -438,132 +405,42 @@ function MeterLine({
       </div>
       <div className="tooltip-meter-reset">
         {line.note ?? resetWords(line.resetsAt, now)}
-        {register === undefined ? null : (
+        {act === undefined ? null : (
           <>
             {" "}
             <button
-              ref={opener}
               type="button"
-              className="tooltip-meter-how"
-              aria-expanded={how}
-              onClick={() => setHow((was) => !was)}
+              className="tooltip-meter-act"
+              onClick={() => {
+                act
+                  .run()
+                  .catch((error: unknown) =>
+                    shellBridge().raiseFailure(toAppError(error)),
+                  );
+              }}
             >
-              （登録方法…）
+              {act.label}
             </button>
           </>
         )}
       </div>
-      {how && register !== undefined ? (
-        <RegisterHow
-          register={register}
-          onClose={() => {
-            setHow(false);
-            opener.current?.focus();
-          }}
-        />
-      ) : null}
     </div>
   );
 }
 
-/** The Console's own pages, the only other place this box leads. */
-function isConsolePage(url: string): boolean {
-  return url.startsWith("https://platform.claude.com/");
-}
-
-/**
- * How to register a missing key: where the Console makes it, and the command
- * that stores it, with a Copy button. Never the key. Escape closes it.
- */
-function RegisterHow({
-  register,
-  onClose,
-}: {
-  readonly register: RegisterKeyWire;
-  readonly onClose: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const first = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    first.current?.focus();
-  }, []);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  const name = "API キー";
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      onClose();
-    }
-  };
-  return (
-    <div
-      className="tooltip-how"
-      role="dialog"
-      aria-label={`${name}を登録`}
-      onKeyDown={onKeyDown}
-    >
-      <div className="tooltip-how-step">
-        1.{" "}
-        <a
-          ref={first}
-          className="tooltip-line-link"
-          href={register.consoleUrl}
-          onClick={(event) => {
-            event.preventDefault();
-            if (!isConsolePage(register.consoleUrl)) return;
-            void shellBridge()
-              .openLink(register.consoleUrl)
-              .catch((error: unknown) =>
-                shellBridge().raiseFailure(toAppError(error)),
-              );
-          }}
-        >
-          Console
-        </a>{" "}
-        で {name} を作成
-      </div>
-      <div className="tooltip-how-step">
-        2. コピーして次を実行{register.stdin === true ? "し、貼り付け" : ""}:
-      </div>
-      <div className="tooltip-how-command">
-        <code>{register.command}</code>
-        <button
-          type="button"
-          className="mac-button"
-          data-size="small"
-          onClick={() => {
-            void shellBridge()
-              .writeClipboard(register.command)
-              .then(
-                () => setCopied(true),
-                (error: unknown) =>
-                  shellBridge().raiseFailure(toAppError(error)),
-              );
-          }}
-        >
-          {copied ? "コピーしました" : "コピー"}
-        </button>
-      </div>
-      {register.stdin === true ? (
-        <div className="tooltip-how-step">続けて Enter と Ctrl-D。</div>
-      ) : null}
-      {register.setting !== undefined ? (
-        <>
-          <div className="tooltip-how-step">
-            3. 設定ファイルの [claude] に次の行を書く
-            (この行がないと、保存したキーは使われません):
-          </div>
-          <div className="tooltip-how-command">
-            <code>{register.setting}</code>
-          </div>
-        </>
-      ) : null}
-    </div>
-  );
+/** The button after a meter's words: what the person does about the API part's key. */
+function meterAct(
+  line: TooltipMeterLine,
+): { readonly label: string; readonly run: () => Promise<void> } | undefined {
+  const { register, readAgain } = line;
+  if (register !== undefined)
+    return {
+      label: REGISTER_SECRET,
+      run: () => shellBridge().registerSecret({ ref: register }),
+    };
+  return readAgain === undefined
+    ? undefined
+    : { label: RETRY_LABEL, run: () => shellBridge().readApiKeyAgain() };
 }
 
 function resetWords(resetsAt: number | undefined, now: number): string {

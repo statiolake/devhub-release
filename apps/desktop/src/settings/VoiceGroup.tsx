@@ -12,33 +12,40 @@
  * What is on and which model is `[voice]` in `settings.toml`; it is written
  * by main (`VoiceSetupApi`), and the snapshot that follows shows it. The model
  * popup is an ordinary value while voice input is off; while it is on,
- * choosing a model that is not here asks before downloading it.
+ * choosing a model that is not here asks before downloading it. A DevHub
+ * without a recogniser says that it cannot be used and offers nothing to set
+ * up: only what was downloaded can be deleted, and what is on turned off.
  */
 
+import { megabytes } from "../model/amounts";
 import { useEffect, useState } from "react";
-import type { SettingsConfig } from "../ipc/settings";
+import { setTo } from "../model/settingsChange";
+import type { ApplyEdits } from "./SettingRow";
+import type {
+  VoiceConsentWire,
+  VoiceModelWire,
+  VoiceSetupApi,
+  VoiceSetupWire,
+} from "../ipc/voice";
 import {
   chosenModel,
-  consentFor,
   downloadPercent,
-  megabytes,
   type VoiceModelId,
-  type VoiceModelWire,
-  type VoiceResult,
-  type VoiceSetupApi,
-  type VoiceSetupWire,
-} from "../ipc/voice";
+} from "../model/voiceInput";
 import {
   VoiceConsentPicker,
   VoiceDeletePicker,
   VoiceDisablePicker,
 } from "../shell/voice/VoiceConsent";
-import { Group, Popup, Row } from "./controls";
+import { RETRY_LABEL } from "../model/noticeWords";
+import { Waiting } from "../shell/components/shell/SurfaceState";
+import { failureWords } from "../shell/failure";
+import { Group, Popup, Row, SwitchRow } from "./controls";
 
 type Sheet =
   | {
       readonly kind: "consent";
-      readonly model: VoiceModelId;
+      readonly consent: VoiceConsentWire;
       readonly turningOn: boolean;
     }
   | { readonly kind: "disable" }
@@ -50,61 +57,42 @@ function described(model: VoiceModelWire): string {
 
 export function VoiceGroup({
   client,
-  config,
-  update,
+  change,
 }: {
   readonly client: VoiceSetupApi;
-  readonly config: SettingsConfig;
-  readonly update: (next: SettingsConfig) => void;
+  readonly change: ApplyEdits;
 }) {
   const [setup, setSetup] = useState<VoiceSetupWire>();
   const [sheet, setSheet] = useState<Sheet>();
   const [error, setError] = useState<string>();
 
-  useEffect(() => {
-    let live = true;
-    const unsubscribe = client.onChanged((next) => {
-      if (live) setSetup(next);
-    });
-    void client.get().then((next) => {
-      if (live) setSetup(next);
-    });
-    return () => {
-      live = false;
-      unsubscribe();
-    };
-  }, [client]);
+  useEffect(() => client.onSetup(setSetup), [client]);
 
-  if (setup === undefined) return null;
-
-  const act = (work: Promise<VoiceResult<VoiceSetupWire>>) => {
-    setError(undefined);
-    void work.then(
-      (result) => {
-        if (result.ok) setSetup(result.value);
-        else setError(result.reason);
-      },
-      (failure: unknown) => {
-        setError(failure instanceof Error ? failure.message : String(failure));
-      },
+  if (setup === undefined)
+    return (
+      <Group heading="音声入力">
+        <Row>
+          <Waiting line label="音声入力の状態を読み込み中…" />
+        </Row>
+      </Group>
     );
+
+  const act = <T,>(work: Promise<T>, came?: (value: T) => void) => {
+    setError(undefined);
+    work.then(came).catch((failure: unknown) => {
+      setError(failureWords(failure));
+    });
   };
 
   const model = chosenModel(setup);
-  /** Turn on (or switch to) `id`: straight away when it is here, else ask. */
-  const choose = (id: VoiceModelId, turningOn: boolean) => {
-    const wanted = setup.models.find((each) => each.id === id);
-    if (
-      wanted !== undefined &&
-      (wanted.state.kind === "ready" ||
-        (setup.override !== undefined && id === setup.model))
-    ) {
-      act(client.enable(id));
-    } else setSheet({ kind: "consent", model: id, turningOn });
+  /** Turn on (or switch to) `id`; main says what is asked before a download. */
+  const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) => {
+    act(client.enable(id, agreed), (came) => {
+      if (came !== true)
+        setSheet({ kind: "consent", consent: came.asks, turningOn });
+    });
   };
   const downloaded = setup.models.filter((each) => each.state.kind === "ready");
-  const consent =
-    sheet?.kind === "consent" ? consentFor(setup, sheet.model) : undefined;
   const deleting =
     sheet?.kind === "delete"
       ? setup.models.find((each) => each.id === sheet.model)
@@ -115,44 +103,49 @@ export function VoiceGroup({
       heading="音声入力"
       note={
         setup.recogniser
-          ? "認識はこのコンピューター上だけで行い、音声はどこにも送らない。"
+          ? "認識はこのマシン上だけで行い、音声はどこにも送らない。"
           : "音声入力は使えません: この DevHub には音声認識プログラムが含まれていません。"
       }
     >
-      <Row label="音声入力">
-        <input
-          type="checkbox"
-          className="mac-switch"
-          aria-label="音声入力"
-          checked={setup.enabled}
-          disabled={!setup.recogniser}
-          onChange={(event) => {
-            if (event.target.checked) choose(setup.model, true);
-            else setSheet({ kind: "disable" });
-          }}
-        />
-      </Row>
-      <Row label="モデル" help="large-v3-turbo はより正確だが重い。">
-        <Popup
-          label="音声認識モデル"
-          value={setup.model}
-          options={setup.models.map(
-            (each) => [each.id, `${each.label}（${each.size}）`] as const,
-          )}
-          onChange={(id) => {
-            if (id === setup.model) return;
-            if (setup.enabled) choose(id, false);
-            else update({ ...config, voice: { ...config.voice, model: id } });
-          }}
-        />
-      </Row>
-      {model !== undefined ? (
+      <SwitchRow
+        label="音声入力"
+        setting="voice.enabled"
+        checked={setup.enabled}
+        // Without a recogniser there is nothing to turn on; what is on can
+        // still be turned off.
+        disabled={!setup.recogniser && !setup.enabled}
+        onChange={(on) => {
+          if (on) choose(setup.model, true);
+          else setSheet({ kind: "disable" });
+        }}
+      />
+      {setup.recogniser ? (
+        <Row
+          label="モデル"
+          setting="voice.model"
+          help="large-v3-turbo はより正確だが重い。"
+        >
+          <Popup
+            label="音声認識モデル"
+            value={setup.model}
+            options={setup.models.map(
+              (each) => [each.id, `${each.label}（${each.size}）`] as const,
+            )}
+            onChange={(id) => {
+              if (id === setup.model) return;
+              if (setup.enabled) choose(id, false);
+              else change([setTo(["voice", "model"], id)]);
+            }}
+          />
+        </Row>
+      ) : null}
+      {setup.recogniser && model !== undefined ? (
         <Row label="状態" help={error}>
           <ModelStatus
             setup={setup}
             model={model}
             onDownload={() => {
-              setSheet({ kind: "consent", model: model.id, turningOn: false });
+              choose(model.id, false);
             }}
             onRetry={() => {
               act(client.retry());
@@ -184,13 +177,13 @@ export function VoiceGroup({
         </Row>
       ) : null}
 
-      {consent !== undefined && sheet?.kind === "consent" ? (
+      {sheet?.kind === "consent" ? (
         <VoiceConsentPicker
-          consent={consent}
+          consent={sheet.consent}
           turningOn={sheet.turningOn && !setup.enabled}
           onDownload={() => {
             setSheet(undefined);
-            act(client.enable(sheet.model));
+            choose(sheet.consent.model, sheet.turningOn, true);
           }}
           onCancel={() => {
             setSheet(undefined);
@@ -290,7 +283,7 @@ function ModelStatus({
         <span className="sf-voice-status" data-failed="">
           ダウンロードに失敗しました: {state.reason}
           <button type="button" className="mac-button" onClick={onRetry}>
-            再試行
+            {RETRY_LABEL}
           </button>
         </span>
       );

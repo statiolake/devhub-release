@@ -41,29 +41,32 @@ const snapshot = {
   readiness: "ready",
   workspaces: [],
 };
+/** A state (`src/ipc/calls.ts`) that stays as it is. */
+const standing =
+  <T,>(value: T) =>
+  (listener: (value: T) => void) => {
+    queueMicrotask(() => listener(value));
+    return () => undefined;
+  };
+
 window.devhub = {
-  getSnapshot: async () => snapshot,
-  getAppearance: async () => ({ sequence: 1, titleBar: chrome }),
-  getAgentProfiles: async () => ({ sequence: 1, profiles: [] }),
-  replay: async () => ({ cursor: 0, events: [], snapshot }),
   dispatch: async () => ({ kind: "updated", snapshot }),
-  onSnapshot: () => () => undefined,
+  onSnapshot: standing(snapshot),
   onTheme: () => () => undefined,
-  onAppearance: () => () => undefined,
-  getWindowTitle: async () =>
+  onAppearance: standing({ titleBar: chrome }),
+  onWindowTitle: standing(
     new URLSearchParams(location.search).get("title") ??
-    "index.ts — devhub — DevHub",
-  onWindowTitle: () => () => undefined,
-  onAgentProfiles: () => () => undefined,
+      "index.ts — devhub — DevHub",
+  ),
+  onChordKeys: () => () => undefined,
+  onAgentProfiles: standing({ profiles: [] }),
   onWorkspacePicker: () => () => undefined,
-  getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-  onRepositoryStatus: () => () => undefined,
+  onRepositoryStatus: standing({ workspaces: [] }),
   raiseFailure: () => undefined,
 } as unknown as ShellPageBridge;
 
 const state: LayoutState = {
   titleBar: chrome,
-  density: "compact",
   sidebar: { width: 248, collapsed: false },
   surface: { kind: "none" },
   keyboard: "editor",

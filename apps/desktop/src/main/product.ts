@@ -1,6 +1,6 @@
 /**
- * What DevHub says about itself: its names, where it keeps its tools on a
- * host, and the versions of the binaries it bundles.
+ * What DevHub says about itself: its names, and the versions of the binaries
+ * it bundles.
  *
  * One file, `product.json` beside `out/` — `apps/desktop/product.json` in a
  * checkout, `Contents/Resources/app/product.json` in the packaged app, where
@@ -23,8 +23,6 @@ export interface DevhubProduct {
 	 * was built from: the development repository is private.
 	 */
 	readonly homepage: string;
-	/** The directory under a host's home DevHub installs its tools in. */
-	readonly serverDataFolderName: string;
 	readonly darwinBundleIdentifier: string;
 	/**
 	 * The binaries the app build bundles (`scripts/fetch-binaries.mjs`,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim as harness, type Vim } from "../testing/vim";
+import { vim as harness, type Vim } from "../vim.testKit";
 import type { OptionRef, StateRef } from "../context";
 import {
   allMatches,
@@ -7,7 +7,7 @@ import {
   followScroll,
   incsearchPreview,
   refreshHighlights,
-  searchCount,
+  typedSearchCount,
   searchHighlights,
   showIncsearch,
   type HighlightHost,
@@ -21,7 +21,7 @@ function host(v: Vim): HighlightHost {
     buffer: v.buffer,
     view: v.view,
     option: <T extends boolean | number | string>(ref: OptionRef<T>) =>
-      services.options.get(ref.name, v.buffer) as T,
+      services.options.get(ref.key, v.buffer) as T,
     get: <T>(ref: StateRef<T>) => services.state.get(ref, v.buffer.id),
   };
 }
@@ -288,18 +288,18 @@ describe("'hlsearch' is drawn after every input", () => {
   });
 });
 
-describe("searchCount: what a search line finds, for its field", () => {
+describe("typedSearchCount: what a search line finds, for its field", () => {
   const at = { lineNumber: 1, column: 1 };
 
   it("is the match the search goes to among all of them", () => {
     const v = harness("|foo\nbar foo\nfoo");
-    expect(searchCount(host(v), "foo", "/", at)).toEqual({
+    expect(typedSearchCount(host(v), "foo", "/", at)).toEqual({
       kind: "count",
       index: 2,
       total: 3,
     });
     // backward from the first line wraps to the last match
-    expect(searchCount(host(v), "foo", "?", at)).toEqual({
+    expect(typedSearchCount(host(v), "foo", "?", at)).toEqual({
       kind: "count",
       index: 3,
       total: 3,
@@ -308,25 +308,25 @@ describe("searchCount: what a search line finds, for its field", () => {
 
   it("is 0/0 when there is none, invalid for a pattern that does not compile, nothing for an empty line", () => {
     const v = harness("|foo");
-    expect(searchCount(host(v), "zzz", "/", at)).toEqual({
+    expect(typedSearchCount(host(v), "zzz", "/", at)).toEqual({
       kind: "count",
       index: 0,
       total: 0,
     });
-    expect(searchCount(host(v), "(", "/", at)?.kind).toBe("invalid");
-    expect(searchCount(host(v), "", "/", at)).toBeUndefined();
+    expect(typedSearchCount(host(v), "(", "/", at)?.kind).toBe("invalid");
+    expect(typedSearchCount(host(v), "", "/", at)).toBeUndefined();
   });
 
   it("counts with 'ignorecase' and 'smartcase', and leaves the offset out", () => {
     const v = harness("|Foo foo", {
       options: { "editor.ignore_case": true, "editor.smart_case": true },
     });
-    expect(searchCount(host(v), "foo/e", "/", at)).toEqual({
+    expect(typedSearchCount(host(v), "foo/e", "/", at)).toEqual({
       kind: "count",
       index: 2,
       total: 2,
     });
-    expect(searchCount(host(v), "Foo", "/", at)).toEqual({
+    expect(typedSearchCount(host(v), "Foo", "/", at)).toEqual({
       kind: "count",
       index: 1,
       total: 1,

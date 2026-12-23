@@ -1,12 +1,10 @@
 /**
- * `i( a( ib ab i{ a{ iB aB i[ a[ i< a<` (`:help i(`). Ported from
- * devhubVim's "text objects" and "text objects take counts", with nested
- * brackets, quoted brackets, `:help i{` on whole lines, visual extension and
- * N cursors added.
+ * `i( a( ib ab i{ a{ iB aB i[ a[ i< a<` (`:help i(`), with counts, nested and
+ * quoted brackets, `:help i{` on whole lines, visual extension and N cursors.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("i( a( and b", () => {
   it("takes the text inside or the pair", () => {
@@ -87,7 +85,7 @@ describe("i{ a{ B", () => {
   });
 
   it("changes the lines", () => {
-    vim("if {\n  a;\n  |b;\n}").keys("ci{Z<Esc>").is("if {\n|Z\n}");
+    vim("if {\n  a;\n  |b;\n}").keys("ci{Z<Esc>").is("if {\n  |Z\n}");
   });
 
   it("around takes the lines of the brackets as text", () => {
@@ -142,12 +140,32 @@ describe("in visual mode", () => {
   });
 });
 
+describe("with no pair around the cursor", () => {
+  it("takes the next one, on a later line too", () => {
+    vim("|foo(bar)").keys("di(").is("foo(|)");
+    vim("|foo(bar)").keys("ci(x<Esc>").is("foo(|x)");
+    vim("|foo(bar)").keys("da)").is("fo|o");
+    vim("|f() {\n  a;\n}").keys("ci{b<Esc>").is("f() {\n  |b\n}");
+    vim("|x = {1, 2}").keys("vi{").is("x = {[1, |2]}");
+    vim("|x <a>").keys("di>").is("x <|>");
+  });
+
+  it("a count goes that many brackets in", () => {
+    vim("|f(a)(b(c))").keys("d2i(").is("f(a)(b(|))");
+  });
+
+  it("fails where none follows, and never for an extended selection", () => {
+    vim("(a) |b").keys("di(").is("(a) |b");
+    vim("|ab (c)").keys("vli(").is("[a|b] (c)");
+  });
+});
+
 describe("at every cursor", () => {
   it("takes each cursor's own pair; a cursor with none gets no target", () => {
     vim("(a|b) (c‖d)").keys("di(").is("(|) (‖)");
     vim("f(a|) g(b‖)").keys("da(").is("f| ‖g");
     vim("(a|b) x (c‖d)").keys("ci(Z<Esc>").is("(|Z) x (‖Z)");
-    vim("(a|b) x‖ (cd)").keys("di(").is("(|) x‖ (cd)");
+    vim("(a|b) ‖x").keys("di(").is("(|) ‖x");
   });
 
   it("merges cursors in the same pair", () => {

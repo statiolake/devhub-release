@@ -7,7 +7,7 @@
  * focus is inside the pane's element: where a key typed now would go, not
  * where main last said it should go (`keyboard.ts`) nor which window is
  * DevHub's current one. A terminal's cursor (`control.css`) and the
- * Editor's caret (`editor/page/controller.ts`, `editor.css`) both read
+ * Editor's caret (`editor/page/editorWindows.ts`, `editor.css`) both read
  * this, so the two never disagree about the same pane: filled with the
  * keys, a hollow block in the cursor's colour without them.
  */

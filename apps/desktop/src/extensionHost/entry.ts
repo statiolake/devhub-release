@@ -19,13 +19,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  type HostLogLevel,
   channelOfPort,
+  describePeer,
   HOST_LINK_PORTS,
   RpcPeer,
   type EventPort,
   type HostPeer,
   type UiHostConnect,
 } from "../ipc/extensionHost.js";
+import { failureText, failureStack } from "../model/failure.js";
 import { parseHostArguments } from "./args.js";
 import { Broker } from "./broker/broker.js";
 import { PartProcesses } from "./parts/processes.js";
@@ -65,12 +68,12 @@ function main(): void {
     process.exit(2);
   }
   process.on("uncaughtException", (error) => {
-    process.stderr.write(`extension host: ${error.stack ?? error.message}\n`);
+    process.stderr.write(`extension host: ${failureStack(error)}\n`);
     process.exit(1);
   });
   process.on("unhandledRejection", (reason) => {
     process.stderr.write(
-      `extension host: a promise failed and nothing heard it: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}\n`,
+      `extension host: a promise failed and nothing heard it: ${failureStack(reason)}\n`,
     );
     process.exit(1);
   });
@@ -82,8 +85,7 @@ function main(): void {
 
   // The UI host's broker, or a link host's parts: each takes its ports'
   // peers as they connect.
-  let log: (level: "info" | "warn" | "error", text: string) => void = () =>
-    undefined;
+  let log: (level: HostLogLevel, text: string) => void = () => undefined;
   const broker =
     parsed.kind === "ui"
       ? new Broker({ now: () => performance.now(), log: (l, t) => log(l, t) })
@@ -114,7 +116,7 @@ function main(): void {
     stderr: (line) => process.stderr.write(`${line}\n`),
     ...(broker === undefined
       ? {}
-      : { redact: (text: string) => broker.redactions.apply(text) }),
+      : { redact: (text: string) => broker.redactions.masked(text) }),
     attach: (peer, rpc, place) => {
       if (parts !== undefined) {
         if (peer.kind === "ui") parts.attachBroker(rpc);
@@ -185,10 +187,13 @@ function main(): void {
       link.channel(number),
     );
   }
-  host.log("info", `the ${roles.join("+")} host of ${workspace} started`);
+  host.log(
+    "info",
+    `${describePeer({ kind: "host", workspace, roles })} started`,
+  );
   process.stdout.on("error", (error) => {
     // EPIPE: the far end of stdout is gone, which is DevHub letting go.
-    process.stderr.write(`extension host: stdout: ${error.message}\n`);
+    process.stderr.write(`extension host: stdout: ${failureText(error)}\n`);
     process.exit(0);
   });
   process.stdin.on("data", (chunk: Uint8Array) => link.received(chunk));

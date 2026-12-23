@@ -9,7 +9,8 @@
  * survive a window close, a Workspace switch, and a restart.
  */
 
-import { describeFailure } from "../../model/describeFailure.js";
+import { failureText } from "../../model/failure.js";
+import type { MachineId } from "../../model/machineId.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import {
 	TerminalFailure,
@@ -30,7 +31,6 @@ import type { TmuxTerminalRuntime } from "./tmux.js";
 import { PTY_SESSION } from "../pty/tmux/names.js";
 import { machineStreamKey } from "./machineWatch.js";
 import type { PtyViewSpec } from "../ptyHost/protocol.js";
-import type { RuntimeId } from "../runtime/runtime.js";
 
 /**
  * A runtime failure as the view sees it.
@@ -44,20 +44,19 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	if (!(failure instanceof PortFailure)) {
 		// The cause's own words are the program's: on the log, and carried
 		// as the cause, never in the sentence.
-		console.error(
-			`[devhub] terminal request failed: ${describeFailure(failure)}`,
-		);
+		console.error(`[devhub] terminal request failed: ${failureText(failure)}`);
 		return new TerminalFailure("internal", {
 			cause: failure,
 			summary: "ターミナルを操作できませんでした。",
 		});
 	}
-	// The port's detail, where it has one, is the sentence: it names the
-	// executable and the search, which is what the code alone cannot say.
-	const options = { cause: failure, summary: failure.detail };
+	// The port's sentence for the person, where it has one, is the sentence:
+	// it names the executable and the search, which is what the code alone
+	// cannot say.
+	const options = { cause: failure, summary: failure.reason?.shown };
 	switch (failure.code) {
 		// A socket tmux cannot use is the runtime not being reachable, and the
-		// detail — which socket, and why — is the summary.
+		// reason — which socket, and why — is the summary.
 		case "unavailable":
 		case "socket_path_too_long":
 		case "socket_unusable":
@@ -71,9 +70,8 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 			return new TerminalFailure("runtime_timed_out", options);
 		case "incompatible":
 			return new TerminalFailure("runtime_incompatible", options);
-		// The workspace's own folder, not the runtime. Closing a workspace
-		// whose worktree has just been removed used to report the runtime as
-		// unavailable, which is the wrong thing to go and check.
+		// The workspace's own folder, not the runtime: a worktree that has been
+		// removed, say, which is what there is to go and check.
 		case "root_missing":
 			return new TerminalFailure("workspace_root_missing", options);
 		case "root_inaccessible":
@@ -107,7 +105,7 @@ export interface TerminalSurfacesOptions {
 	 * server, which is not a slower answer but a session that is not the one
 	 * asked for.
 	 */
-	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
+	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
 	readonly attachments: AttachmentManager;
 	/**
 	 * Settled once the target's PTY has been made, where its pane was laid
@@ -122,7 +120,7 @@ export interface TerminalSurfacesOptions {
 
 export class TerminalSurfaces {
 	private readonly runtimeFor: (
-		machine: RuntimeId,
+		machine: MachineId,
 	) => Promise<TmuxTerminalRuntime>;
 	private readonly attachments: AttachmentManager;
 	private readonly made: (target: TerminalTarget) => Promise<boolean>;
@@ -156,16 +154,17 @@ export class TerminalSurfaces {
 			const runtime = await this.runtimeFor(request.target.machine);
 			const view = await ptyViewOf(runtime, request.target, operation, here);
 			operation.check();
+			const client = runtime.streamClient();
 			const receipt = await this.attachments.attach(permit, {
 				surfaceKey: request.surfaceKey,
 				viewLabel: request.viewLabel,
 				target: request.target,
 				plan: (launch) => runtime.ptyPlan(launch),
 				route: request.route,
-				file: runtime.tmuxPath(),
-				args: runtime.attachArgv(`=${PTY_SESSION}`),
-				cwd: runtime.contextHome,
-				environment: runtime.tmuxEnv(),
+				file: client.file,
+				args: client.args,
+				cwd: client.cwd,
+				environment: client.env,
 				size: request.size,
 				pool: view.pool,
 				pty: view.pty,
@@ -193,8 +192,7 @@ export class TerminalSurfaces {
 		const runtime = await this.runtimeFor(target.machine);
 		const id = ptyIdOf(target);
 		try {
-			const listing = await runtime.ptyList([], cancel);
-			return listing.windows.some(
+			return (await runtime.ptyList(cancel)).some(
 				(window) => window.id === id && window.exited === undefined,
 			);
 		} catch (failure: unknown) {
@@ -238,8 +236,7 @@ async function ptyViewOf(
 	// One the layout made a moment ago for this very pane is running and
 	// this Workspace's: it said so (`made`), and the server is not asked.
 	if (!here) {
-		const listing = await runtime.ptyList([], cancel);
-		const window = listing.windows.find((one) => one.id === id);
+		const window = (await runtime.ptyList(cancel)).find((one) => one.id === id);
 		if (
 			window === undefined ||
 			(window.exited !== undefined && target.kind === "agent") ||

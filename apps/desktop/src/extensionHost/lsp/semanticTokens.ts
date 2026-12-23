@@ -1,6 +1,6 @@
 /**
  * Semantic tokens between a server and the page, compactly
- * (`docs/editor-extensions.md`, "Floats").
+ * (`docs/language-servers.md`, "Semantic tokens").
  *
  * A server's tokens are re-encoded into DevHub's legend (`semanticTokensOf`,
  * dropping types the legend lacks and rewriting the next token's deltas), so
@@ -26,6 +26,11 @@
  */
 
 import { ResponseError } from "vscode-languageserver-protocol/node";
+import { failureText } from "../../model/failure.js";
+import type {
+  SemanticTokensAnswer,
+  SemanticTokensEdit,
+} from "../../model/languageRequests.js";
 import { isObject } from "./connection.js";
 import {
   AnswerError,
@@ -33,8 +38,6 @@ import {
   semanticTokensOf,
   type SemanticLegend,
 } from "./convert.js";
-
-type Json = unknown;
 
 /** What a server's semantic tokens provider offers, from its options. */
 export interface SemanticProvider {
@@ -49,7 +52,7 @@ export interface SemanticProvider {
 
 /** A provider from a capability's or a registration's options; none without a legend. */
 export function semanticProviderOf(
-  options: Json,
+  options: unknown,
 ): SemanticProvider | undefined {
   const legend = legendOf(options);
   if (legend === undefined || !isObject(options)) return undefined;
@@ -63,27 +66,11 @@ export function semanticProviderOf(
   };
 }
 
-/** One edit of a token array: `deleteCount` integers at `start` replaced by `data`. */
-export interface TokenEdit {
-  readonly start: number;
-  readonly deleteCount: number;
-  readonly data: readonly number[];
-}
-
-/**
- * The page's answer: the data whole, or the edits from the id it named —
- * the core's `SemanticTokensAnswer` (`editor/core/languageFeatures.ts`), as
- * it crosses.
- */
-export type SemanticTokensAnswer =
-  | { readonly resultId: string; readonly data: readonly number[] }
-  | { readonly resultId: string; readonly edits: readonly TokenEdit[] };
-
 /** `next` as edits of `previous`: none when equal, else one, between their common prefix and suffix. */
 export function diffTokens(
   previous: readonly number[],
   next: readonly number[],
-): TokenEdit[] {
+): SemanticTokensEdit[] {
   const shorter = Math.min(previous.length, next.length);
   let prefix = 0;
   while (prefix < shorter && previous[prefix] === next[prefix]) prefix += 1;
@@ -106,12 +93,12 @@ export function diffTokens(
 /** A server's `SemanticTokensEdit[]` applied to its last data. */
 export function applyServerEdits(
   data: readonly number[],
-  edits: Json,
+  edits: unknown,
 ): number[] {
   if (!Array.isArray(edits))
     throw new AnswerError("semantic token edits that are not a list");
   const sorted = edits
-    .map((one: Json) => {
+    .map((one: unknown) => {
       if (
         !isObject(one) ||
         typeof one["start"] !== "number" ||
@@ -156,7 +143,7 @@ interface Held {
 }
 
 /** One server's ask: the method, its params, the answer (cancellable by the caller). */
-export type AskServer = (method: string, params: Json) => Promise<Json>;
+export type AskServer = (method: string, params: unknown) => Promise<unknown>;
 
 /** One server's documents' last tokens. */
 export class SemanticTokenStore {
@@ -195,7 +182,7 @@ export class SemanticTokenStore {
     const textDocument = { uri };
     let raw: readonly number[];
     let serverId: string | undefined;
-    let result: Json;
+    let result: unknown;
     if (provider.delta && held?.serverId !== undefined) {
       try {
         result = await ask("textDocument/semanticTokens/full/delta", {
@@ -207,7 +194,7 @@ export class SemanticTokenStore {
         // and not lost with the connection: asked again whole.
         if (!(error instanceof ResponseError) || cancelled()) throw error;
         this.log(
-          `semantic tokens: the delta from ${held.serverId} was refused (${error instanceof Error ? error.message : String(error)}); asked in full`,
+          `semantic tokens: the delta from ${held.serverId} was refused (${failureText(error)}); asked in full`,
         );
         this.#held.delete(uri);
         result = await ask("textDocument/semanticTokens/full", {
@@ -235,9 +222,7 @@ export class SemanticTokenStore {
         throw new AnswerError("semantic tokens with neither data nor edits");
       }
     }
-    const encoded = (
-      semanticTokensOf({ data: raw }, provider.legend) as { data: number[] }
-    ).data;
+    const { data: encoded } = semanticTokensOf({ data: raw }, provider.legend);
     nextId += 1;
     const id = String(nextId);
     this.#held.set(uri, { serverId, raw, id, encoded });

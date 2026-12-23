@@ -1,7 +1,7 @@
 /**
  * A machine's Tailscale sign-in, as the notice a person answers.
  *
- * The fact is the runtime's (`SshRuntime#tailscaleSignIn`,
+ * The fact is the runtime's (`Runtime.tailscaleSignIn`,
  * `runtime/tailscaleCheck.ts`); this is only how it is said, and which
  * buttons go with it. One notice per machine, keyed by the machine, so two
  * Workspaces on one host are one notice — and the runtime already holds one
@@ -12,13 +12,15 @@
  * failed is a fact, said once and kept in the history.
  */
 
-import type { ConditionNotice, Notice } from "./noticeBoard.js";
-import type { RuntimeId } from "../runtime/runtime.js";
+import type { MachineId } from "../../model/machineId.js";
+import type { Runtime } from "../runtime/runtime.js";
+import { failureText } from "../../model/failure.js";
+import type { ConditionNotice, FactNotice } from "./noticeBoard.js";
 import {
 	isTailscaleHost,
 	type TailscaleSignIn,
-	withoutLinks,
 } from "../runtime/tailscaleCheck.js";
+import { withoutLinks } from "../../model/withoutLinks.js";
 
 /**
  * The notice's key: one per machine and state. Per state, because the
@@ -26,7 +28,7 @@ import {
  * toast of its own, with its Sign In Again.
  */
 export function tailscaleSignInKey(
-	machine: RuntimeId,
+	machine: MachineId,
 	kind: TailscaleSignIn["kind"],
 ): string {
 	return `tailscale-sign-in-${kind}:${machine}`;
@@ -42,13 +44,10 @@ export interface SignInButtons {
 /** A sign-in's notice: bound to its waiting, or the fact of its failure. */
 export type SignInNotice =
 	| { readonly bound: true; readonly notice: ConditionNotice }
-	| {
-			readonly bound: false;
-			readonly notice: Notice & { readonly key: string };
-	  };
+	| { readonly bound: false; readonly notice: FactNotice };
 
 export function tailscaleSignInNotice(
-	machine: RuntimeId,
+	machine: MachineId,
 	signIn: TailscaleSignIn,
 	buttons: SignInButtons,
 ): SignInNotice {
@@ -71,7 +70,7 @@ export function tailscaleSignInNotice(
 			// to go on.
 			const said =
 				signIn.url === undefined
-					? `サインインのリンクを読み取れませんでした。Tailscale の表示は次のとおりです。\n${withoutLinks(signIn.said, { bare: false })}`
+					? `サインインのリンクを読み込めませんでした。Tailscale の表示は次のとおりです。\n${withoutLinks(signIn.said, { bare: false })}`
 					: undefined;
 			const within =
 				signIn.withinSeconds === undefined
@@ -115,22 +114,17 @@ export function tailscaleSignInNotice(
 	}
 }
 
-/** What of a machine the notices read and act on: an `SshRuntime`. */
-export interface SignInHolder {
-	readonly id: RuntimeId;
-	/** The sign-in as it stands, link and all. */
-	tailscaleSignIn(): TailscaleSignIn | undefined;
-	cancelTailscaleSignIn(): void;
-	/** Rejects with a failure the network gave, which was not latched. */
-	retryTailscaleSignIn(): Promise<void>;
-}
+/** What of a machine the notices read and act on. */
+export type SignInHolder = Pick<
+	Runtime,
+	"id" | "tailscaleSignIn" | "cancelTailscaleSignIn" | "retryTailscaleSignIn"
+>;
 
 export interface TailscaleSignInNoticesOptions {
 	/** Every machine there is now; one let go of is not among them. */
 	readonly holders: () => readonly SignInHolder[];
-	/** Say a failed sign-in, and take it down when it is over (`noticeBoard.ts`). */
-	readonly report: (notice: Notice) => void;
-	readonly resolve: (key: string) => void;
+	/** The sign-ins that did not finish, standing until each is over (`NoticeBoard.standing`). */
+	readonly failed: (notices: readonly FactNotice[]) => void;
 	/** The sign-ins waiting now, each bound to its waiting (`NoticeBoard.conditions`). */
 	readonly waiting: (notices: readonly ConditionNotice[]) => void;
 	/** Put a failed sign-in's toast back on screen. */
@@ -138,15 +132,15 @@ export interface TailscaleSignInNoticesOptions {
 	readonly openExternal: (url: string) => Promise<void>;
 	/**
 	 * A machine whose sign-in stands: what else says it is not answering
-	 * says the same thing worse, and is to go (`machineConditions`).
+	 * says the same thing worse, and is to go (`MachineReach`).
 	 */
-	readonly standing: (machine: RuntimeId) => void;
+	readonly standing: (machine: MachineId) => void;
 	/**
 	 * Sign In Again could not reach the machine. Its notice is gone and no
 	 * latch takes its place, so the press is answered here — as the
 	 * machine's "not answering" — or it would have been answered by nothing.
 	 */
-	readonly unreachable: (machine: RuntimeId, failure: unknown) => void;
+	readonly unreachable: (machine: MachineId, failure: unknown) => void;
 }
 
 /**
@@ -157,14 +151,13 @@ export interface TailscaleSignInNoticesOptions {
  */
 export class TailscaleSignInNotices {
 	readonly #options: TailscaleSignInNoticesOptions;
-	#keys: ReadonlySet<string> = new Set();
 
 	constructor(options: TailscaleSignInNoticesOptions) {
 		this.#options = options;
 	}
 
 	reconcile(): void {
-		const standing = new Set<string>();
+		const failed: FactNotice[] = [];
 		const waiting: ConditionNotice[] = [];
 		for (const holder of this.#options.holders()) {
 			const signIn = holder.tailscaleSignIn();
@@ -175,16 +168,11 @@ export class TailscaleSignInNotices {
 				this.#buttons(holder),
 			);
 			if (said.bound) waiting.push(said.notice);
-			else {
-				standing.add(said.notice.key);
-				this.#options.report(said.notice);
-			}
+			else failed.push(said.notice);
 			this.#options.standing(holder.id);
 		}
 		this.#options.waiting(waiting);
-		for (const key of this.#keys)
-			if (!standing.has(key)) this.#options.resolve(key);
-		this.#keys = standing;
+		this.#options.failed(failed);
 	}
 
 	/**
@@ -193,7 +181,7 @@ export class TailscaleSignInNotices {
 	 * been put away, because this is the person arriving where it is the
 	 * answer. One waiting is on screen while it waits.
 	 */
-	again(machine: RuntimeId): void {
+	again(machine: MachineId): void {
 		const signIn = this.#options
 			.holders()
 			.find((each) => each.id === machine)
@@ -203,7 +191,7 @@ export class TailscaleSignInNotices {
 	}
 
 	/** Whether `machine` has a sign-in standing: waiting, or not finished. */
-	stands(machine: RuntimeId): boolean {
+	stands(machine: MachineId): boolean {
 		return (
 			this.#options
 				.holders()
@@ -280,7 +268,7 @@ export function openSignInPage(
 	void openExternal(url).catch((error: unknown) => {
 		console.error(
 			`[devhub] could not open the Tailscale sign-in page for ${machine}: ` +
-				withoutLinks(error instanceof Error ? error.message : String(error)),
+				withoutLinks(failureText(error)),
 		);
 	});
 }

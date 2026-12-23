@@ -58,7 +58,12 @@
  * is one machine per id, so one stream of facts about it.
  */
 
-import type { RuntimeId } from "./runtime.js";
+import { programSaid } from "../../model/programSaid.js";
+import type { MachineId } from "../../model/machineId.js";
+import { Listeners } from "../../model/listeners.js";
+import { failureStack } from "../../model/failure.js";
+import type { Reason } from "../../model/refusal.js";
+import { LINK, withoutLinks } from "../../model/withoutLinks.js";
 
 /** What a held connection's banner said. */
 export interface TailscaleCheck {
@@ -95,6 +100,16 @@ export type TailscaleSignIn =
 			readonly host: string;
 			readonly reason: string;
 	  };
+
+/** Why a machine's sign-in did not finish, for a row and a page that say it. */
+export function signInReason(
+	signIn: Extract<TailscaleSignIn, { kind: "failed" }>,
+): Reason {
+	return {
+		message: `The Tailscale sign-in for ${signIn.host} did not finish (${withoutLinks(signIn.reason)}).`,
+		shown: `${signIn.host} の Tailscale へのサインインが完了しませんでした。`,
+	};
+}
 
 /** The longest stretch of a banner kept: what a person reads, not a log. */
 const SAID_LIMIT = 2_000;
@@ -338,8 +353,6 @@ function isCheck(block: readonly string[]): boolean {
 	);
 }
 
-const LINK = /https?:\/\/\S+/giu;
-
 /** Tailscale or headscale, named in words, or Tailscale by a link's host. */
 function namesControlServer(block: readonly string[]): boolean {
 	const text = block.join("\n");
@@ -370,36 +383,18 @@ function tailscaleUrl(text: string): string | undefined {
 	return httpsUrls(text).find(isTailscaleHost);
 }
 
-/**
- * `text` with every link cut to its host: what a log line or a failure may
- * say, because a sign-in link is a one-time credential.
- */
-export function withoutLinks(
-	text: string,
-	options: { readonly bare?: boolean } = {},
-): string {
-	const cut = text.replace(LINK, (match) => {
-		// Not the sentence's own full stop or closing bracket.
-		const link = match.replace(/[.,;:!?)\]]+$/u, "");
-		const rest = match.slice(link.length);
-		try {
-			return `${new URL(link).origin}/…${rest}`;
-		} catch {
-			return `<link>${rest}`;
-		}
-	});
-	return options.bare === false
-		? cut
-		: cut.replace(
-				BARE_TAILSCALE_LINK,
-				(match, host: string) =>
-					`${host}/…${match.slice(match.replace(/[.,;:!?)\]]+$/u, "").length)}`,
-			);
+/** A sign-in as a reading may show it: its link, and links in its words, cut. */
+export function withoutSignInLinks(signIn: TailscaleSignIn): TailscaleSignIn {
+	if (signIn.kind === "failed") {
+		return { ...signIn, reason: withoutLinks(signIn.reason) };
+	}
+	const { url, ...rest } = signIn;
+	return {
+		...rest,
+		said: withoutLinks(signIn.said),
+		...(url === undefined ? {} : { url: withoutLinks(url) }),
+	};
 }
-
-/** A Tailscale link written without its scheme: `login.tailscale.com/a/…`. */
-const BARE_TAILSCALE_LINK =
-	/(?<![\w/.:-])((?:[a-z0-9-]+\.)*tailscale\.com)\/\S+/giu;
 
 /**
  * How a connection that met a check ended, when it was not let through.
@@ -419,7 +414,7 @@ export function heldConnectionEnd(
 	check: TailscaleCheck | undefined,
 ):
 	| { readonly kind: "refused"; readonly reason: string }
-	| { readonly kind: "lost"; readonly said: string } {
+	| { readonly kind: "lost"; readonly reason: string } {
 	const own = tailscaleSaid(stderr);
 	if (own !== undefined) return { kind: "refused", reason: withoutLinks(own) };
 	const last = afterCheck(stderr, check).lines.at(-1);
@@ -443,7 +438,7 @@ export function heldConnectionEnd(
 		};
 	}
 	if (last !== undefined && TRANSPORT_LOST.test(last)) {
-		return { kind: "lost", said: withoutLinks(last) };
+		return { kind: "lost", reason: withoutLinks(programSaid(last)) };
 	}
 	return {
 		kind: "refused",
@@ -455,7 +450,7 @@ export function heldConnectionEnd(
  * How a hold that exited ended, for the opening: let through, or cancelled
  * by the person — whose Cancel stands even when Tailscale let the
  * connection through in the same moment, as the notice told them it would.
- * `letGo`: the machine let the opening go (`dispose`, `resumed`), which is
+ * `letGo`: the machine let the opening go (`SshRuntime#letGo`, `resumed`), which is
  * not the person's, and the hold's exit stands as it is.
  */
 export function holdExit(
@@ -494,7 +489,7 @@ export function tailscaleSaid(stderr: string): string | undefined {
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => /^tailscale:/iu.test(line));
-	return own.length === 0 ? undefined : own.join(" ");
+	return own.length === 0 ? undefined : programSaid(own.join(" "));
 }
 
 function firstHttpsUrl(text: string): string | undefined {
@@ -541,7 +536,10 @@ export function tailscaleRefusal(
 	const after = afterCheck(stderr, check);
 	if (after.found || check === undefined) {
 		if (after.lines.length > 0) {
-			return after.lines.map(unbanner).join(" ").slice(0, SAID_LIMIT);
+			return programSaid(after.lines.map(unbanner).join(" ")).slice(
+				0,
+				SAID_LIMIT,
+			);
 		}
 		return "the connection ended without a word";
 	}
@@ -560,7 +558,7 @@ export function tailscaleRefusal(
 		...(last !== undefined && !lastBanner.includes(last) ? [last] : []),
 	];
 	if (end.length === 0) return "the connection ended without a word";
-	return end.map(unbanner).join(" ").slice(-SAID_LIMIT);
+	return programSaid(end.map(unbanner).join(" ")).slice(-SAID_LIMIT);
 }
 
 /**
@@ -591,28 +589,27 @@ function afterCheck(
 	return { lines: lines.slice(from + 1), found: from >= 0 };
 }
 
-type Listener = (machine: RuntimeId) => void;
+type Listener = (machine: MachineId) => void;
 
-const listeners = new Set<Listener>();
+const listeners = new Listeners<Listener>();
 
 /** Hear every machine whose Tailscale sign-in moved. Returns the way to stop. */
 export function onTailscaleSignInChanged(listener: Listener): () => void {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
+	return listeners.add(listener);
 }
 
 /** Say that a machine's Tailscale sign-in moved; the level is the runtime's. */
-export function tailscaleSignInChanged(machine: RuntimeId): void {
-	for (const listener of [...listeners]) {
+export function tailscaleSignInChanged(machine: MachineId): void {
+	listeners.each((listener) => {
 		try {
 			listener(machine);
 		} catch (error: unknown) {
 			console.error(
 				`[devhub] ${machine}'s Tailscale sign-in moved and a listener threw`,
-				error instanceof Error ? error.stack : error,
+				failureStack(error),
 			);
 		}
-	}
+	});
 }
 
 /** What `untilSignInStands` came to. */
@@ -631,8 +628,8 @@ export type SignInRace<T> =
  * because the caller is told the race was held and may have let it go.
  */
 export function untilSignInStands<T>(
-	machine: RuntimeId,
-	signIn: (machine: RuntimeId) => TailscaleSignIn | undefined,
+	machine: MachineId,
+	signIn: (machine: MachineId) => TailscaleSignIn | undefined,
 	work: Promise<T>,
 ): Promise<SignInRace<T>> {
 	const standing = signIn(machine);

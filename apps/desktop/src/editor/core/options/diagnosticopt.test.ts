@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe(":set editor.diagnostics.*", () => {
   it("are Neovim's defaults: underline and signs, no virtual text", () => {

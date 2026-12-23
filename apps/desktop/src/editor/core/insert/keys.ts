@@ -26,7 +26,7 @@
  * the buffer) it fails, as Vim beeps.
  */
 
-import type { InsertContext, Pos, Range } from "../context";
+import type { InsertContext, Key, Pos, Range } from "../context";
 import { mapPos } from "../cursors";
 import { acceptSelected } from "./completion";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
@@ -37,23 +37,16 @@ import {
   colOfVcol,
   nextGrapheme,
   previousGrapheme,
+  cellsOf,
   vcolOf,
+  indentOf,
 } from "../text";
-import { comparePos } from "../types";
+import { isTyping, comparePos, range } from "../types";
+import { indentOfCells } from "../textFormat";
 
-const empty = (at: Pos): Range => ({
-  startLineNumber: at.lineNumber,
-  startColumn: at.column,
-  endLineNumber: at.lineNumber,
-  endColumn: at.column,
-});
+const empty = (at: Pos): Range => range(at, at);
 
-const between = (start: Pos, end: Pos): Range => ({
-  startLineNumber: start.lineNumber,
-  startColumn: start.column,
-  endLineNumber: end.lineNumber,
-  endColumn: end.column,
-});
+const between = (start: Pos, end: Pos): Range => range(start, end);
 
 // ---- where this insert's typing began ----------------------------------------------
 
@@ -72,7 +65,7 @@ export const enteredFromChange = defineHook({
   id: "insert.enteredFromChange",
   on: "bufferChange",
   run(ctx, event) {
-    if (ctx.mode !== "insert" && ctx.mode !== "replace") return;
+    if (!isTyping(ctx.mode)) return;
     const edits = event.changes.map((c) => ({ range: c.range, text: c.text }));
     const known =
       ctx.get(enteredFrom) ??
@@ -91,7 +84,7 @@ export const enteredFromMode = defineHook({
   id: "insert.enteredFromMode",
   on: "mode",
   run(ctx, event) {
-    if (event.to !== "insert" && event.to !== "replace") {
+    if (!isTyping(event.to)) {
       ctx.set(enteredFrom, undefined);
     }
   },
@@ -114,7 +107,7 @@ function deleteBefore(
     .sort((a, b) => comparePos(a.head, b.head));
   let previous: Pos | undefined;
   let any = false;
-  ctx.breakUndo();
+  ctx.breakUndo("edit");
   for (const { head, i } of order) {
     const range = rangeFor(head, i);
     if (range) {
@@ -183,7 +176,7 @@ export const deleteLineBefore = defineInsertAction({
         .sort((a, b) => b.column - a.column)[0];
       if (typed) return between(typed, head);
       const text = ctx.buffer.getLineContent(head.lineNumber);
-      const indent = /^[ \t]*/u.exec(text)?.[0].length ?? 0;
+      const indent = indentOf(text).length;
       const column = head.column - 1 > indent ? indent + 1 : 1;
       return between({ lineNumber: head.lineNumber, column }, head);
     });
@@ -214,6 +207,8 @@ export const insertRegister = defineInsertAction({
     const value = ctx.registers.get(name);
     if (!value) return;
     const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
+    // `<C-r>` is logged before it: the register's name is the key that types.
+    ctx.logAs([{ key: name, typed: valueText(each[ctx.cursors.primary]) }]);
     ctx.cursors.cursors.forEach((c, i) => {
       const text = valueText(each[i]);
       if (text === "") return;
@@ -243,6 +238,7 @@ export const insertLastInserted = defineInsertAction({
       ctx.fail();
       return;
     }
+    ctx.logAs([{ key: "<C-a>", typed: text }]);
     text.split("\n").forEach((part, i) => {
       if (i > 0) ctx.insert.newline();
       if (part !== "") ctx.insert.type(part);
@@ -253,12 +249,6 @@ export const insertLastInserted = defineInsertAction({
 // ---- CTRL-T CTRL-D ------------------------------------------------------------------------
 
 /** The indent text of screen width `width`. */
-function indentOfWidth(width: number, size: number, spaces: boolean): string {
-  return spaces
-    ? " ".repeat(width)
-    : "\t".repeat(Math.floor(width / size)) + " ".repeat(width % size);
-}
-
 function shiftIndent(ctx: InsertContext, direction: 1 | -1): void {
   const sw = ctx.option(shiftwidth);
   const ts = ctx.option(tabstop);
@@ -268,15 +258,15 @@ function shiftIndent(ctx: InsertContext, direction: 1 | -1): void {
     const lineNumber = c.head.lineNumber;
     if (done.has(lineNumber)) return;
     const text = ctx.buffer.getLineContent(lineNumber);
-    const old = /^[ \t]*/u.exec(text)?.[0] ?? "";
-    const width = vcolOf(old, old.length, ts);
+    const old = indentOf(text);
+    const width = cellsOf(old, ts);
     const next =
       direction > 0
         ? (Math.floor(width / sw) + 1) * sw
         : width % sw === 0
           ? Math.max(0, width - sw)
           : Math.floor(width / sw) * sw;
-    const indent = indentOfWidth(next, ts, spaces);
+    const indent = indentOfCells(next, ts, spaces);
     done.set(lineNumber, { oldLength: old.length, newLength: indent.length });
     if (indent !== old) {
       ctx.edit(
@@ -314,7 +304,7 @@ export const indentLess = defineInsertAction({
 
 // ---- CTRL-E CTRL-Y ---------------------------------------------------------------------------
 
-function copyChar(ctx: InsertContext, step: 1 | -1): void {
+function copyChar(ctx: InsertContext, key: Key, step: 1 | -1): void {
   const ts = ctx.option(tabstop);
   const copies: { head: Pos; text: string }[] = [];
   for (const { head } of ctx.cursors.cursors) {
@@ -336,6 +326,7 @@ function copyChar(ctx: InsertContext, step: 1 | -1): void {
     }
     copies.push({ head, text: there.slice(col, nextGrapheme(there, col)) });
   }
+  ctx.logAs([{ key, typed: copies[ctx.cursors.primary].text }]);
   for (const { head, text } of copies) ctx.edit(empty(head), text);
 }
 
@@ -344,7 +335,7 @@ export const copyFromBelow = defineInsertAction({
   keys: ["<C-e>"],
   run(ctx) {
     if (!ctx.menu.visible()) {
-      copyChar(ctx, 1);
+      copyChar(ctx, "<C-e>", 1);
       return;
     }
     ctx.menu.cancel();
@@ -357,7 +348,7 @@ export const copyFromAbove = defineInsertAction({
   keys: ["<C-y>"],
   run(ctx) {
     if (!ctx.menu.visible()) {
-      copyChar(ctx, -1);
+      copyChar(ctx, "<C-y>", -1);
       return;
     }
     // `.` types what it typed (`insert/completion.ts`).

@@ -15,7 +15,17 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WebSignInApi, WebStatusWire } from "../ipc/web";
-import { PhoneGroup } from "./PhoneGroup";
+import type { Config } from "../model/config";
+import { setTo } from "../model/settingsChange";
+import type { ApplyEdits } from "./SettingRow";
+import { testConfig } from "./settings.testKit";
+import { PhoneGroup as Group } from "./PhoneGroup";
+import { Refusal } from "../model/refusal";
+
+const scrolledTo = vi.fn();
+Element.prototype.scrollIntoView = function (this: Element) {
+  scrolledTo(this.className);
+};
 
 afterEach(() => {
   cleanup();
@@ -24,27 +34,58 @@ afterEach(() => {
 
 const RUNNING: WebStatusWire = {
   enabled: true,
-  listening: "127.0.0.1:8787",
+  listening: ["127.0.0.1:8787"],
   url: "https://box.tail.ts.net",
+  opens: "このマシンの中（127.0.0.1:8787）だけで待ち受ける。",
   sessions: [],
 };
 
+/** The settings with the page on, or off. */
+function served(enabled: boolean): Config {
+  const config = testConfig();
+  return { ...config, web: { ...config.web, enabled } };
+}
+
+/** The group with the page on, and nobody changing the settings. */
+function PhoneGroup({
+  client: api,
+  config = served(true),
+  change = () => undefined,
+}: {
+  readonly client: WebSignInApi;
+  readonly config?: Config;
+  readonly change?: ApplyEdits;
+}) {
+  return <Group client={api} config={config} change={change} />;
+}
+
+/** What main tells of the page's state: "told" says another. */
+function standing(first: WebStatusWire) {
+  let heard: ((now: WebStatusWire) => void) | undefined;
+  return {
+    onStatus: (listener: (now: WebStatusWire) => void) => {
+      heard = listener;
+      listener(first);
+      return () => undefined;
+    },
+    told: (now: WebStatusWire) => {
+      act(() => heard?.(now));
+    },
+  };
+}
+
 function client(overrides: Partial<WebSignInApi> = {}): WebSignInApi {
   return {
-    status: vi.fn(() => Promise.resolve(RUNNING)),
+    onStatus: standing(RUNNING).onStatus,
     showCode: vi.fn(() =>
       Promise.resolve({
-        ok: true as const,
-        value: {
-          url: "https://box.tail.ts.net/#signin=abc",
-          expiresAt: Date.now() + 5 * 60_000,
-          modules: ["111", "101", "111"],
-        },
+        url: "https://box.tail.ts.net/#signin=abc",
+        page: "https://box.tail.ts.net",
+        expiresAt: Date.now() + 5 * 60_000,
+        modules: ["111", "101", "111"],
       }),
     ),
-    signOutAll: vi.fn(() =>
-      Promise.resolve({ ok: true as const, value: RUNNING }),
-    ),
+    signOutAll: vi.fn(() => Promise.resolve()),
     ...overrides,
   };
 }
@@ -62,6 +103,37 @@ describe("Settings → Phone", () => {
     ).toBeVisible();
     expect(screen.getByText(/残り 4:5\d|残り 5:00/)).toBeVisible();
     expect(api.showCode).toHaveBeenCalledTimes(1);
+    // It is many times the button's height: brought into the window whole.
+    expect(scrolledTo).toHaveBeenCalledExactlyOnceWith("sf-qr-box");
+  });
+
+  it("follows the page to a new address, with a new code for it", async () => {
+    vi.useFakeTimers();
+    let url = "http://127.0.0.1:8787";
+    const page = standing({ ...RUNNING, url });
+    const api = client({
+      onStatus: page.onStatus,
+      showCode: vi.fn(() =>
+        Promise.resolve({
+          url: `${url}/#signin=abc`,
+          page: url,
+          expiresAt: Date.now() + 5 * 60_000,
+          modules: ["111", "101", "111"],
+        }),
+      ),
+    });
+    render(<PhoneGroup client={api} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole("button", { name: "QR コードを表示" }));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(api.showCode).toHaveBeenCalledTimes(1);
+    url = "http://100.100.1.2:8787";
+    page.told({ ...RUNNING, url });
+    // The code goes with it at once: the one shown opens an address nothing
+    // answers on.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("http://100.100.1.2:8787")).toBeVisible();
+    expect(api.showCode).toHaveBeenCalledTimes(2);
   });
 
   it("says why no code was shown", async () => {
@@ -69,10 +141,7 @@ describe("Settings → Phone", () => {
       <PhoneGroup
         client={client({
           showCode: () =>
-            Promise.resolve({
-              ok: false as const,
-              reason: "The page for a phone is not running.",
-            }),
+            Promise.reject(new Refusal("The page for a phone is not running.")),
         })}
       />,
     );
@@ -89,7 +158,7 @@ describe("Settings → Phone", () => {
     render(
       <PhoneGroup
         client={client({
-          showCode: () => Promise.reject(new Error("IPC went away")),
+          showCode: () => Promise.reject(new Refusal("IPC went away")),
         })}
       />,
     );
@@ -99,31 +168,55 @@ describe("Settings → Phone", () => {
     expect(await screen.findByText("IPC went away")).toBeVisible();
   });
 
-  it("says it is off, and how to turn it on", async () => {
+  it("is a switch, and says what it opens before it is turned on", async () => {
+    const off: WebStatusWire = {
+      enabled: false,
+      opens: RUNNING.opens,
+      sessions: [],
+    };
+    const change = vi.fn<ApplyEdits>();
+    const stands = standing(off);
+    const api = client({ onStatus: stands.onStatus });
+    const { rerender } = render(
+      <PhoneGroup client={api} config={served(false)} change={change} />,
+    );
+    const page = await screen.findByRole("switch", {
+      name: "スマートフォン用ページ",
+    });
+    expect(page).not.toBeChecked();
+    expect(screen.getByText(RUNNING.opens)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "QR コードを表示" }),
+    ).toBeNull();
+
+    fireEvent.click(page);
+    expect(change).toHaveBeenCalledExactlyOnceWith([
+      setTo(["web", "enabled"], true),
+    ]);
+
+    rerender(<PhoneGroup client={api} config={served(true)} change={change} />);
+    stands.told(RUNNING);
+    expect(page).toBeChecked();
+    expect(await screen.findByText("https://box.tail.ts.net")).toBeVisible();
+  });
+
+  it("says what is wrong while it is off too", async () => {
     render(
       <PhoneGroup
+        config={served(false)}
         client={client({
-          status: () => Promise.resolve({ enabled: false, sessions: [] }),
+          onStatus: standing({
+            enabled: false,
+            opens: RUNNING.opens,
+            problem: "[web] host に 0.0.0.0 は使えません。",
+            sessions: [],
+          }).onStatus,
         })}
       />,
     );
     expect(
-      await screen.findByText(
-        /オフ — settings.toml で \[web\] enabled = true を設定/,
-      ),
+      await screen.findByText("[web] host に 0.0.0.0 は使えません。"),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "QR コードを表示" }),
-    ).toBeNull();
-  });
-
-  it("says why the status could not be read", async () => {
-    render(
-      <PhoneGroup
-        client={client({ status: () => Promise.reject(new Error("no main")) })}
-      />,
-    );
-    expect(await screen.findByText("no main")).toBeVisible();
   });
 
   it("lists the phones signed in and signs them all out", async () => {
@@ -131,7 +224,14 @@ describe("Settings → Phone", () => {
       ...RUNNING,
       sessions: [{ createdAt: 1, expiresAt: 2 }],
     };
-    const api = client({ status: () => Promise.resolve(signedIn) });
+    const page = standing(signedIn);
+    const api = client({
+      onStatus: page.onStatus,
+      signOutAll: vi.fn(() => {
+        page.told(RUNNING);
+        return Promise.resolve();
+      }),
+    });
     render(<PhoneGroup client={api} />);
     fireEvent.click(
       await screen.findByRole("button", {
@@ -146,13 +246,11 @@ describe("Settings → Phone", () => {
     render(
       <PhoneGroup
         client={client({
-          status: () =>
-            Promise.resolve({
-              ...RUNNING,
-              sessions: [{ createdAt: 1, expiresAt: 2 }],
-            }),
-          signOutAll: () =>
-            Promise.resolve({ ok: false as const, reason: "disk full" }),
+          onStatus: standing({
+            ...RUNNING,
+            sessions: [{ createdAt: 1, expiresAt: 2 }],
+          }).onStatus,
+          signOutAll: () => Promise.reject(new Refusal("disk full")),
         })}
       />,
     );
@@ -169,8 +267,10 @@ describe("Settings → Phone", () => {
     const api = client({
       showCode: vi.fn(() =>
         Promise.resolve({
-          ok: true as const,
-          value: { url: "u", expiresAt: Date.now() + 1_000, modules: ["1"] },
+          url: "https://box.tail.ts.net/#signin=abc",
+          page: "https://box.tail.ts.net",
+          expiresAt: Date.now() + 1_000,
+          modules: ["1"],
         }),
       ),
     });

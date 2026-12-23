@@ -1,13 +1,10 @@
 /*
- * An extension's page (`Page.tsx`, XT6), in VS Code's structure and the
- * design language's look (`docs/design-language.md`): a list as
- * Explorer's tree view (rows of the one height, a chevron twisty, the description
- * dimmed, a badge pill), its rows the one list row every picker draws —
- * the hover a wash, the selection the neutral fill, and while the page
- * has the keys the accent's wash (`--selection-focused`), never a side bar or a
- * ring. Drawn on the tokens alone: the Editor's window and the right
- * area both resolve them (the Editor's from its theme), so the page needs
- * no colours of its own.
+ * An extension's page (`Page.tsx`): VS Code's structure (Explorer's tree
+ * view, a view's title actions, `viewsWelcome`) drawn with the design
+ * language's primitives. Its rows, buttons, fields, checkboxes, badges and
+ * keys are theirs, states and all; this sheet places them and sets the
+ * page's text. The Editor's window and the right area both resolve the
+ * tokens, so the page needs no colours of its own.
  */
 
 .devhub-extension-page {
@@ -16,7 +13,7 @@
   z-index: var(--z-raised);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: hidden auto;
   background: var(--surface);
   color: var(--primary);
   font-family: var(--font-ui);
@@ -27,16 +24,35 @@
   min-height: 0;
 }
 
+/* The page's last region takes the room that is left; one before others is as
+   tall as its rows, so what follows it stands right under it. Too tall for the
+   page, its rows scroll, down to eight of them; then the page does. */
 .devhub-extension-page-region[data-type="list"] {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  min-height: calc-size(max-content, min(size, var(--row-height) * 8));
 }
 
-/* A web frame (XT14): the region's whole room, flush, no frame of its own.
+.devhub-extension-page-region[data-type="list"]:not(:last-child) {
+  flex-grow: 0;
+}
+
+/* Words at the page's top or bottom keep off its edge. */
+.devhub-extension-page
+  > :is([data-type="text"], [data-type="markdown"]):first-child {
+  padding-top: var(--space-1);
+}
+
+.devhub-extension-page
+  > :is([data-type="text"], [data-type="markdown"]):last-child {
+  padding-bottom: var(--space-1);
+}
+
+/* A web frame: the region's whole room, flush, no frame of its own.
    A page that is one frame (the Review's) is always the current region, and
    a ring in the accent round all of it said nothing but drew a blue frame
-   round the page (project-items#141); what has the keys inside it is the
+   round the page; what has the keys inside it is the
    frame's to show. Only beside another region, in a split, does the current
    one say so, with a border in the accent. */
 .devhub-extension-page-region[data-type="frame"] {
@@ -76,97 +92,60 @@
 .devhub-extension-page-later {
   padding: var(--space-2) var(--space-4);
   color: var(--secondary);
-  font-style: italic;
 }
 
 .devhub-extension-page-filter {
   padding: var(--space-1) var(--space-2);
 }
 
-/* A field: the design language's (`--control-height`, a hairline, the
-   control's radius), its edge in the accent while it has the keyboard. */
-.devhub-extension-page-filter input {
-  box-sizing: border-box;
+.devhub-extension-page-filter > input {
   width: 100%;
-  min-height: var(--control-height);
-  padding: 2px var(--space-2);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-medium);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  outline: none;
-}
-
-.devhub-extension-page-filter input:focus {
-  border-color: var(--focus-ring);
 }
 
 .devhub-extension-page-rows {
   flex: 1 1 auto;
   overflow: auto;
+  padding: 0 var(--space-1);
   outline: none;
 }
 
-.devhub-extension-page-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--row-height);
-  padding-right: var(--space-2);
+.devhub-extension-page-item {
   white-space: nowrap;
   user-select: none;
 }
 
-.devhub-extension-page-row:hover {
-  background: var(--wash);
+.devhub-extension-page-item .mac-badge {
+  margin-left: auto;
 }
 
-.devhub-extension-page-row[aria-selected="true"] {
-  background: var(--selection);
-}
-
-.devhub-extension-page[data-keys]
-  .devhub-extension-page-region[data-current]
-  .devhub-extension-page-row[aria-selected="true"] {
-  background: var(--selection-focused);
-}
-
+/* A row too narrow for both cuts its description first, then its name. */
 .devhub-extension-page-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.devhub-extension-page-row[data-tone="error"] .devhub-extension-page-label,
-.devhub-extension-page-row[data-tone="removed"] .devhub-extension-page-label {
+.devhub-extension-page-item[data-tone="error"] .devhub-extension-page-label,
+.devhub-extension-page-item[data-tone="removed"] .devhub-extension-page-label {
   color: var(--severity-error);
 }
 
-.devhub-extension-page-row[data-tone="warning"] .devhub-extension-page-label,
-.devhub-extension-page-row[data-tone="changed"] .devhub-extension-page-label {
+.devhub-extension-page-item[data-tone="warning"] .devhub-extension-page-label,
+.devhub-extension-page-item[data-tone="changed"] .devhub-extension-page-label {
   color: var(--severity-warning);
 }
 
-.devhub-extension-page-row[data-tone="added"] .devhub-extension-page-label,
-.devhub-extension-page-row[data-tone="accent"] .devhub-extension-page-label {
+.devhub-extension-page-item[data-tone="added"] .devhub-extension-page-label,
+.devhub-extension-page-item[data-tone="accent"] .devhub-extension-page-label {
   color: var(--accent);
 }
 
 .devhub-extension-page-description {
+  flex-shrink: 9999;
+  min-width: 0;
   overflow: hidden;
   color: var(--secondary);
   text-overflow: ellipsis;
-}
-
-.devhub-extension-page-badge {
-  min-width: 18px;
-  margin-left: auto;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--wash-strong);
-  font-size: var(--text-caption);
-  line-height: 18px;
-  text-align: center;
 }
 
 .devhub-extension-page-detail {
@@ -174,127 +153,49 @@
   color: var(--secondary);
 }
 
-/* A section's heading: sticky over its rows, VS Code's view header. It
-   stands over the rows scrolling under it, so its states are the list's
-   washes laid on the page's ground rather than seen through. */
-.devhub-extension-page-row[data-heading] {
+/* A section's heading: sticky over its rows (VS Code's view header), on
+   the page's ground so that what scrolls under it is not seen through its
+   row's states. */
+.devhub-extension-page-item[data-heading] {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
   background: var(--surface);
-  font-size: var(--text-caption);
+}
+
+.devhub-extension-page-item[data-heading] .devhub-extension-page-label {
+  color: var(--secondary);
+  font-size: var(--text-small);
   font-weight: var(--weight-semibold);
-  text-transform: uppercase;
 }
 
-.devhub-extension-page-row[data-heading]:hover {
-  background: linear-gradient(var(--wash), var(--wash)) var(--surface);
-}
-
-.devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: linear-gradient(var(--selection), var(--selection)) var(--surface);
-}
-
-.devhub-extension-page[data-keys]
-  .devhub-extension-page-region[data-current]
-  .devhub-extension-page-row[data-heading][aria-selected="true"] {
-  background: linear-gradient(
-      var(--selection-focused),
-      var(--selection-focused)
-    )
-    var(--surface);
-}
-
-/* A toolbar and an `empty`'s buttons: a view's title actions. */
-.devhub-extension-page-region[data-type="toolbar"],
-.devhub-extension-page-region[data-type="empty"] {
+/* A toolbar: a view's title actions (`.mac-toolbar`). */
+.devhub-extension-page-region[data-type="toolbar"] {
   flex: none;
 }
 
-.devhub-extension-page-toolbar {
+/* Words that start it stand where a paragraph's do. */
+.devhub-extension-page-region[data-type="toolbar"]
+  .mac-toolbar-text:first-child {
+  padding-left: var(--space-2);
+}
+
+/* What an area is without stands in the middle of the area. */
+.devhub-extension-page-region[data-type="empty"] {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-}
-
-.devhub-extension-page-text {
-  padding: 0 var(--space-1);
-  color: var(--secondary);
-}
-
-.devhub-extension-page-text[data-tone="error"] {
-  color: var(--severity-error);
-}
-
-.devhub-extension-page-text[data-tone="warning"],
-.devhub-extension-page-text[data-tone="changed"] {
-  color: var(--severity-warning);
-}
-
-/* A title action: the design language's borderless button — a wash under
-   the pointer, a stronger one pressed, the keyboard's focus the focus
-   edge drawn inside it. */
-.devhub-extension-page-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--control-height);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-
-.devhub-extension-page-button:hover {
-  background: var(--wash);
-}
-
-.devhub-extension-page-button:active {
-  background: var(--wash-strong);
-}
-
-.devhub-extension-page-button[aria-disabled] {
-  background: transparent;
-  color: var(--tertiary);
-}
-
-.devhub-extension-page[data-keys]
-  .devhub-extension-page-region[data-current]
-  .devhub-extension-page-button[data-focused] {
-  background: var(--selection-focused);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  flex: 1 1 auto;
+  flex-direction: column;
 }
 
 .devhub-extension-page-dim {
   color: var(--secondary);
 }
 
-.devhub-extension-page-kbd {
-  padding: 0 var(--space-1);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-small);
-  color: var(--secondary);
-  font: inherit;
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-
-.devhub-extension-page-empty {
-  padding: var(--space-3) var(--space-4);
-  color: var(--secondary);
-}
-
-.devhub-extension-page-empty p {
-  margin: 0 0 var(--space-2);
-}
-
-.devhub-extension-page-empty .devhub-extension-page-toolbar {
-  padding: 0;
+.devhub-extension-page-value {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--primary);
+  text-overflow: ellipsis;
 }
 
 /* Display components. */
@@ -309,7 +210,7 @@
 
 .devhub-extension-page-markdown {
   padding: var(--space-1) var(--space-4);
-  line-height: 1.5;
+  line-height: var(--leading);
   user-select: text;
 }
 
@@ -335,6 +236,15 @@
   background: var(--sunken);
 }
 
+/* A cell wraps between words and phrases, never inside one: a table too
+   wide for that scrolls in its own box, as a conversation's does. */
+.devhub-extension-page-markdown table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  word-break: auto-phrase;
+}
+
 .devhub-extension-page-markdown th,
 .devhub-extension-page-markdown td {
   padding: 2px var(--space-2);
@@ -349,6 +259,8 @@
 .devhub-extension-page-paragraph {
   margin: 0;
   padding: var(--space-1) var(--space-4);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .devhub-extension-page-paragraph[data-tone="error"] {
@@ -372,66 +284,14 @@
   padding: var(--space-1) var(--space-4);
 }
 
-.devhub-extension-page-pill {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--wash-strong);
-  font-size: var(--text-caption);
-  line-height: 18px;
-}
-
-.devhub-extension-page-pill[data-tone="error"],
-.devhub-extension-page-pill[data-tone="removed"] {
-  color: var(--severity-error);
-}
-
-.devhub-extension-page-pill[data-tone="warning"],
-.devhub-extension-page-pill[data-tone="changed"] {
-  color: var(--severity-warning);
-}
-
-.devhub-extension-page-pill[data-tone="added"],
-.devhub-extension-page-pill[data-tone="accent"] {
+.devhub-extension-page-flow > .mac-flag[data-tone="accent"] {
   color: var(--accent);
 }
 
 .devhub-extension-page-progress {
+  display: grid;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-4);
-}
-
-.devhub-extension-page-track {
-  overflow: hidden;
-  height: var(--space-1);
-  margin-top: var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--wash-strong);
-}
-
-.devhub-extension-page-bar {
-  height: 100%;
-  background: var(--accent);
-}
-
-.devhub-extension-page-bar[data-indeterminate] {
-  width: 30%;
-  animation: devhub-extension-page-slide 1.4s ease-in-out infinite;
-}
-
-@keyframes devhub-extension-page-slide {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(333%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .devhub-extension-page-bar[data-indeterminate] {
-    width: 100%;
-    animation: none;
-    opacity: 0.5;
-  }
 }
 
 /* A split: two panes sized by the part. */
@@ -464,20 +324,20 @@
   padding: var(--space-1) var(--space-2);
 }
 
-/* A field's row: the list's row, its label on the left — the page's
-   keys on it are the list's selection (`--selection-focused`). */
+/* A field's row: its label on the left, or over it where that would leave
+   the field less than its label has. The page's keys on it are drawn as on a
+   list's row. */
 .devhub-extension-page-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2);
-  min-height: 28px;
+  min-height: var(--row-height);
   padding: 2px var(--space-2);
   border-radius: var(--radius-medium);
 }
 
-.devhub-extension-page[data-keys]
-  .devhub-extension-page-region[data-current]
-  .devhub-extension-page-field[data-focused] {
+.devhub-extension-page-field[data-focused] {
   background: var(--selection-focused);
 }
 
@@ -488,60 +348,38 @@
 }
 
 .devhub-extension-page-field-control {
-  flex: 1 1 auto;
+  flex: 1 1 140px;
   min-width: 0;
 }
 
-.devhub-extension-page-box,
-.devhub-extension-page-field-control input,
-.devhub-extension-page-textarea {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: var(--control-height);
-  padding: 2px var(--space-2);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-medium);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  outline: none;
+.devhub-extension-page-field-control:has(> .mac-checkbox) {
+  flex-basis: 0;
 }
 
-.devhub-extension-page-box[data-multiline] {
+.devhub-extension-page-field-control
+  > :is(input:not([type="checkbox"]), textarea),
+.devhub-extension-page-box {
+  width: 100%;
+}
+
+/* A field not being typed in: what it holds, in the field it becomes. */
+.devhub-extension-page-box {
+  display: flex;
+  align-items: center;
+}
+
+.devhub-extension-page-box[data-size="panel"] {
   align-items: flex-start;
-  min-height: 48px;
   white-space: pre-wrap;
 }
 
-.devhub-extension-page-field-control input:focus,
-.devhub-extension-page-textarea:focus {
-  border-color: var(--focus-ring);
-}
-
-.devhub-extension-page-textarea {
+.devhub-extension-page-field-control textarea {
   resize: vertical;
 }
 
-.devhub-extension-page-checkbox {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--icon-size);
-  height: var(--icon-size);
-  margin-top: var(--space-1);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-small);
-  font-size: var(--text-small);
-  line-height: 1;
-}
-
-.devhub-extension-page-error {
-  margin-top: 2px;
-  color: var(--severity-error);
-  font-size: var(--text-small);
+.devhub-extension-page-field-control > .mac-checkbox {
+  display: block;
+  margin-block: var(--space-1);
 }
 
 /* A table. */
@@ -566,7 +404,7 @@
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  height: 22px;
+  height: var(--row-height);
   padding: 0 var(--space-2);
   background: var(--surface);
   color: var(--secondary);
@@ -591,7 +429,7 @@
 }
 
 .devhub-extension-page-table td {
-  height: 22px;
+  height: var(--row-height);
   padding: 0 var(--space-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -599,20 +437,6 @@
 
 .devhub-extension-page-table [data-align="end"] {
   text-align: end;
-}
-
-.devhub-extension-page-table tbody tr:hover {
-  background: var(--wash);
-}
-
-.devhub-extension-page-table tbody tr[aria-selected="true"] {
-  background: var(--selection);
-}
-
-.devhub-extension-page[data-keys]
-  .devhub-extension-page-region[data-current]
-  tr[aria-selected="true"] {
-  background: var(--selection-focused);
 }
 
 .devhub-extension-page-table tr[data-tone="error"],
@@ -631,7 +455,7 @@
 }
 
 /*
- * A `codeView` and a `diffView` (XT9): the Editor's Monaco filling its
+ * A `codeView` and a `diffView`: the Editor's Monaco filling its
  * region; a diff's grounds in the theme's diff roles; the mark column's
  * glyphs (`viewParts.tsx` makes a class per glyph and tone); the threads
  * and the composer in the UI font, in view zones under their line.
@@ -672,13 +496,12 @@
 .devhub-view-zone {
   font-family: var(--font-ui);
   font-size: var(--text-body);
-  line-height: 1.45;
+  line-height: var(--leading);
   color: var(--primary);
 }
 
 .devhub-view-zone-content {
-  box-sizing: border-box;
-  max-width: 720px;
+  max-width: var(--measure);
   padding: var(--space-2) var(--space-3);
 }
 
@@ -719,41 +542,7 @@
   margin-top: var(--space-2);
 }
 
-/* The design language's bordered button (`.mac-button`'s anatomy). */
-.devhub-view-button {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-  min-height: var(--control-height);
-  padding: 0 var(--space-2);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-medium);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-
-.devhub-view-button:hover {
-  background: var(--wash);
-}
-
-.devhub-view-button:active {
-  background: var(--wash-strong);
-}
-
 .devhub-view-composer-input {
-  box-sizing: border-box;
   width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-medium);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
   resize: vertical;
-  outline: none;
-}
-
-.devhub-view-composer-input:focus {
-  border-color: var(--focus-ring);
 }

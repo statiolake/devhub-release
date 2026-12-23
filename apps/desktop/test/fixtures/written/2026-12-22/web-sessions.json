@@ -1,0 +1,11 @@
+{
+	"version": 1,
+	"sessions": [
+		{
+			"id": "4bf947513ec0",
+			"hash": "f332fc60aa03ea4e3cb86850437be47e483c8a9ad638266fe60d86b1299adac1",
+			"createdAt": 300000,
+			"expiresAt": 605100000
+		}
+	]
+}

@@ -12,7 +12,7 @@
  * to say what is wrong before it sends and by the adapter to build the reply.
  */
 
-import type { JsonValue } from "./conversation.js";
+import type { JsonValue } from "./jsonValue.js";
 
 export interface FormField {
   /** The property's name: the key its value is sent under. */

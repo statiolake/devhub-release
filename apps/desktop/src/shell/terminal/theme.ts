@@ -1,48 +1,16 @@
-/**
- * The terminal's appearance projection.
- *
- * Ported 1:1 from the Tauri app's `src/terminal/theme.ts`. The palette types
- * are declared here because the terminal is the only consumer that gives them
- * meaning; the App Shell's appearance snapshot satisfies them structurally.
- */
+/** A terminal's look: its palette by the scheme, its fonts and its margin. */
 
-/** One scheme's colours. `ansi` is the canonical 16-entry order. */
-export interface TerminalPalette {
-  readonly background: string;
-  readonly foreground: string;
-  readonly cursor: string;
-  readonly cursorText: string;
-  readonly selectionBackground: string;
-  /** Absent: a selected cell keeps its own colour, as it does in VS Code. */
-  readonly selectionForeground: string | undefined;
-  readonly ansi: readonly string[];
-}
-
-/**
- * Both schemes travel together. Which one applies is the page's business — a
- * colour theme decides it, and the system decides it until one has — so
- * sending only the resolved one would mean a round trip every time it moved.
- *
- * Main sends the worn theme's colours as both: they are the colours of the
- * one theme DevHub is wearing, whichever scheme it put the page in.
- */
-export interface TerminalTheme {
-  readonly light: TerminalPalette;
-  readonly dark: TerminalPalette;
-}
+import type {
+  AppAppearanceWire,
+  TerminalPaletteWire,
+} from "../../ipc/appShell";
+import { APPEARANCE } from "../../model/configTables/appearance";
 
 /** The part of the App Shell's appearance a terminal surface reads. */
-export interface TerminalAppearance {
-  readonly terminalFontFamily: string;
-  readonly terminalFontSize: number;
-  readonly terminalLineHeight: number;
-  readonly terminalFontThicken: boolean;
-  readonly terminalScrollSensitivity: number;
-  readonly terminalMargin: number;
-  readonly terminalTheme: TerminalTheme;
-  /** `[terminal] mac_option_is_meta`. See `../surfaces/optionKey.ts`. */
-  readonly terminalMacOptionIsMeta: boolean | "left";
-}
+export type TerminalAppearance = Omit<
+  AppAppearanceWire,
+  "titleBar" | "terminalZoom"
+>;
 
 /**
  * The families appended behind whatever the viewer chose.
@@ -131,18 +99,11 @@ export function terminalFontStack(family: string | undefined): string {
 export function activePalette(
   appearance: TerminalAppearance | undefined,
   dark: boolean,
-): TerminalPalette | undefined {
+): TerminalPaletteWire | undefined {
   const theme = appearance?.terminalTheme;
   if (!theme) return undefined;
   return dark ? theme.dark : theme.light;
 }
-
-/**
- * The margin the pane keeps around the grid, in CSS pixels: the inset
- * (`--inset`), so the grid starts on the card's box line and clears its
- * corners.
- */
-export const DEFAULT_TERMINAL_MARGIN = 8;
 
 /**
  * The custom properties the pane needs to paint itself.
@@ -158,12 +119,12 @@ export const DEFAULT_TERMINAL_MARGIN = 8;
  * they fill the viewport instead of sitting on a differently-coloured mat.
  */
 export function terminalSurfaceStyle(
-  palette: TerminalPalette | undefined,
+  palette: TerminalPaletteWire | undefined,
   margin: number | undefined,
 ): Record<string, string> {
   const size = Number.isFinite(margin)
     ? Math.max(0, Number(margin))
-    : DEFAULT_TERMINAL_MARGIN;
+    : APPEARANCE.keys.terminal_margin.default;
   return {
     "--terminal-margin": `${size}px`,
     ...(palette ? { "--terminal-background": palette.background } : {}),

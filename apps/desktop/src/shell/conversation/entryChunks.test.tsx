@@ -8,7 +8,6 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type {
@@ -16,17 +15,23 @@ import type {
   EntryId,
   TranscriptEntry,
 } from "../../model/conversation";
-import { CHUNK_CLASS, CHUNKS_CLASS } from "./chunkElements";
+import { CHUNK_CLASS, CHUNKS_CLASS, UNFILLED } from "./chunkElements";
 import { CHUNK_SIZE, chunkEntries, type EntryChunk } from "./entryChunks";
-import { draw, entry, installResizeObserver, topLevel } from "./surfaceTestKit";
+import {
+  draw,
+  entry,
+  installResizeObserver,
+  topLevel,
+} from "./surface.testKit";
 import {
   assistant,
-  put,
+  entryEvent,
   tool,
-  transcriptOf,
+  foldedTranscript,
   turnEnd,
   user,
-} from "./transcriptFixtures";
+} from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(() => {
   installResizeObserver();
@@ -49,7 +54,9 @@ afterEach(cleanup);
 /** `count` answers, `a0`…, as entries (not events). */
 function answers(count: number, from = 0): TranscriptEntry[] {
   return Array.from({ length: count }, (_, index) => {
-    const event = put(assistant(`a${from + index}`, `answer ${from + index}`));
+    const event = entryEvent(
+      assistant(`a${from + index}`, `answer ${from + index}`),
+    );
     if (event.type !== "entry") throw new Error("not an entry");
     return event.entry;
   });
@@ -95,6 +102,18 @@ describe("cutting the entries into chunks", () => {
     expect(second!.after).toBe("assistant");
   });
 
+  it("cuts what comes before the first chunk at the size, and keeps the chunks there were", () => {
+    const starts = new Set<EntryId>();
+    const entries = answers(190);
+    const end = chunkEntries(entries.slice(120), starts, []);
+    expect(sizes(end)).toEqual([CHUNK_SIZE, 20]);
+    const whole = chunkEntries(entries, starts, end);
+    expect(sizes(whole)).toEqual([CHUNK_SIZE, CHUNK_SIZE, 20, CHUNK_SIZE, 20]);
+    // The last is the same object; the first of the end has a kind before it now.
+    expect(whole[4]).toBe(end[1]);
+    expect(whole[3]!.key).toBe(end[0]!.key);
+  });
+
   it("leaves the chunks before a rewind as they were, and cuts what follows it anew", () => {
     const starts = new Set<EntryId>();
     const entries = answers(120);
@@ -114,20 +133,23 @@ describe("cutting the entries into chunks", () => {
 /** The surface's events for `count` turns of a question and its answer. */
 function turns(count: number): ConversationEvent[] {
   return Array.from({ length: count }, (_, index) => [
-    put(user(`u${index}`, `question ${index}`)),
-    put(
+    entryEvent(user(`u${index}`, `question ${index}`)),
+    entryEvent(
       tool(`t${index}`, `Bash: step ${index}`, {
         input: { command: `step ${index}` },
         output: [{ kind: "text", text: `ran step ${index}` }],
       }),
     ),
-    put(assistant(`a${index}`, `needle in answer ${index}`)),
+    entryEvent(assistant(`a${index}`, `needle in answer ${index}`)),
   ]).flat();
 }
 
 describe("a long transcript, drawn in chunks", () => {
-  it("draws every entry once, in order, inside the chunks", () => {
-    draw(transcriptOf(turns(60)));
+  it("draws every entry once, in order, inside the chunks", async () => {
+    draw(foldedTranscript(turns(60)));
+    await waitFor(() =>
+      expect(document.querySelector(`[${UNFILLED}]`)).toBeNull(),
+    );
     const chunks = document.querySelectorAll(`.${CHUNK_CLASS}`);
     expect(chunks.length).toBe(Math.ceil(180 / CHUNK_SIZE));
     const ids = topLevel().map((each) => each.dataset.entryId);
@@ -136,9 +158,9 @@ describe("a long transcript, drawn in chunks", () => {
   });
 
   it("keeps every entry's element as the transcript grows past a chunk's end", () => {
-    const view = draw(transcriptOf(turns(16)));
+    const view = draw(foldedTranscript(turns(16)));
     const before = topLevel();
-    view.redraw(transcriptOf(turns(20)));
+    view.redraw(foldedTranscript(turns(20)));
     const after = topLevel();
     expect(after.slice(0, before.length)).toEqual(before);
     expect(after.length).toBe(60);
@@ -149,21 +171,21 @@ describe("a long transcript, drawn in chunks", () => {
       type: "state",
       state: { phase: "ready", turn: "running" },
     };
-    const view = draw(transcriptOf([...turns(CHUNK_SIZE / 2), running]));
+    const view = draw(foldedTranscript([...turns(CHUNK_SIZE / 2), running]));
     const container = document.querySelector(`.${CHUNKS_CLASS}`)!;
     const chunks = () => [...container.children];
     expect(chunks()).toHaveLength(2);
-    view.redraw(transcriptOf([...turns(40), running]));
+    view.redraw(foldedTranscript([...turns(40), running]));
     expect(chunks()).toHaveLength(3);
     expect(container.lastElementChild).toHaveClass(CHUNK_CLASS);
     expect(container.nextElementSibling).toHaveClass("conversation-activity");
   });
 
   it("marks an entry that arrives in a new chunk as fresh, and nothing else", () => {
-    const view = draw(transcriptOf(turns(CHUNK_SIZE / 2)));
+    const view = draw(foldedTranscript(turns(CHUNK_SIZE / 2)));
     expect(topLevel()).toHaveLength(75);
     view.redraw(
-      transcriptOf([...turns(CHUNK_SIZE / 2), ...turns(26).slice(75)]),
+      foldedTranscript([...turns(CHUNK_SIZE / 2), ...turns(26).slice(75)]),
     );
     expect(topLevel()).toHaveLength(78);
     expect(entry("a25")).toHaveAttribute("data-fresh");
@@ -171,25 +193,25 @@ describe("a long transcript, drawn in chunks", () => {
   });
 
   it("finds words in every chunk", async () => {
-    draw(transcriptOf(turns(60)));
+    draw(foldedTranscript(turns(60)));
     const composer = screen.getByRole("textbox", { name: /メッセージ/ });
     fireEvent.keyDown(composer, { key: "f", metaKey: true });
     fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
       target: { value: "needle" },
     });
     await waitFor(() =>
-      expect(
-        document.querySelector(".conversation-find-count")!.textContent,
-      ).toBe("60 / 60"),
+      expect(document.querySelector(".find-bar-count")!.textContent).toBe(
+        "60 / 60",
+      ),
     );
   });
 });
 
 describe("the spacing between entries", () => {
-  const CSS_TEXT = readFileSync(
-    "src/shell/conversation/conversation.css",
-    "utf8",
-  ).replace(/\s+/g, " ");
+  const CSS_TEXT = readSheet("src/shell/conversation/conversation.css").replace(
+    /\s+/g,
+    " ",
+  );
 
   it("is given across a chunk's edge by every rule that gives it inside one", () => {
     for (const [inside, across] of [

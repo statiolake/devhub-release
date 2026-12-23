@@ -9,9 +9,10 @@ import { describe, expect, it } from "vitest";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { CodexAdapter } from "../agent/conversation/codex/adapter.js";
 import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
-import type { UsageLimitsWire } from "../../ipc/contract.js";
+import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import type { ConversationEvent } from "../../model/conversation.js";
-import type { AgentId, AgentProfileKind } from "../../model/domain.js";
+import type { AgentId } from "../../model/ids.js";
+import type { AgentProfileKind } from "../../model/agentProfile.js";
 import {
 	UsageLimits,
 	usageLimitsListener,

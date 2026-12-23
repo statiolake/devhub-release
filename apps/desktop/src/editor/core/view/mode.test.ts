@@ -7,13 +7,13 @@
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
 import { MODIFIABLE_OFF } from "../context";
-import { viewVim } from "../testing/viewVim";
+import { viewVim } from "../viewVim.testKit";
 import { checkViewActions, type ViewAction } from "./mode";
 
 const E21 = { text: MODIFIABLE_OFF, error: true };
 const TEXT = "|one two\nthree four\nfive six\nseven\neight";
 
-/** Review's keys in the file (`editor-extensions.md`, "A view's keys: the view mode"). */
+/** Review's keys in the file (`extensions.md`, "A view's keys: the view mode"). */
 const REVIEW: readonly ViewAction[] = [
   { name: "comment", key: "c" },
   { name: "submit", key: "S" },
@@ -70,7 +70,7 @@ describe("the view mode's kept commands", () => {
       "<C-d>",
     );
     expect(v.cursors.cursors[0].head.lineNumber).toBeGreaterThan(1);
-    v.keys("zt<C-u>zz<C-f><C-b>zb");
+    v.keys("zt<C-u>zz<C-f><C-b><C-e><C-y>zb");
     expect(v.engine.message?.error ?? false).toBe(false);
   });
 

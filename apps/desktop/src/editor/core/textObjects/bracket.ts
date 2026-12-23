@@ -10,9 +10,11 @@
  *   text starts on the next line, and where the close bracket has only
  *   blanks before it, the text ends on the line before. When that leaves
  *   whole lines, the object is those lines (a `line` range, as Vim's
- *   `:help i{` gives `d` a linewise text), so `di{` takes no line break
- *   with it) marked `charwise`: `ci{` is left on an empty line, without
- *   the indent ('autoindent' keeps it only for a linewise change).
+ *   `:help i{` gives `d` a linewise text): `di{` takes no line break with
+ *   it, and `ci{` is left on a line with the first one's indent, as `cc`.
+ * - With no pair around the cursor, the next one after it: the `count`th
+ *   bracket opened and not closed again on the way (`di(` before the
+ *   parentheses of a call). An extended selection has no such next one.
  * - In visual mode the next pair out that holds more than the selection.
  */
 
@@ -21,7 +23,7 @@ import type { TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { afterGrapheme } from "../targets";
 import type { Pos } from "../types";
-import { comparePos } from "../types";
+import { comparePos, order } from "../types";
 
 /** A position as a line and a 0-based UTF-16 index. */
 interface At {
@@ -101,6 +103,23 @@ class Scanner {
     }
   }
 
+  /** The `count`th bracket opened after `from` (exclusive) and still open there. */
+  findNextOpen(from: At, count: number): At | undefined {
+    let depth = 0;
+    let index = from.index + 1;
+    for (let { line } = from; line <= this.lines.getLineCount(); line++) {
+      const length = this.lines.getLineContent(line).length;
+      for (; index < length; index++) {
+        const c = this.charAt({ line, index });
+        if (c === this.pair.close) depth = Math.max(0, depth - 1);
+        else if (c === this.pair.open && ++depth === count)
+          return { line, index };
+      }
+      index = 0;
+    }
+    return undefined;
+  }
+
   /** The close bracket that matches `open`. */
   findClose(open: At): At | undefined {
     let depth = 0;
@@ -164,7 +183,7 @@ function rangeOf(
   }
   if (endLine < start.line) return charRange(start, start);
   if (start.index === 0 && start.line > open.line)
-    return { type: "line", startLine: start.line, endLine, charwise: true };
+    return { type: "line", startLine: start.line, endLine };
   return charRange(start, {
     line: endLine,
     index: lines.getLineContent(endLine).length,
@@ -180,9 +199,7 @@ function pairObject(
   const lines = ctx.buffer;
   const inner = ctx.objectKind === "inner";
   const visual = comparePos(cursor.anchor, cursor.head) !== 0;
-  const first =
-    comparePos(cursor.anchor, cursor.head) <= 0 ? cursor.anchor : cursor.head;
-  const last = first === cursor.anchor ? cursor.head : cursor.anchor;
+  const [first, last] = order(cursor.anchor, cursor.head);
   const from: At = { line: first.lineNumber, index: first.column - 1 };
   const scan = new Scanner(lines, pair, {
     line: cursor.head.lineNumber,
@@ -210,7 +227,10 @@ function pairObject(
     }
     if (--remaining === 0) return found;
   }
-  return undefined;
+  if (visual || remaining < count) return undefined;
+  open = scan.findNextOpen(from, count);
+  const close = open && scan.findClose(open);
+  return open && close && rangeOf(lines, open, close, inner);
 }
 
 /** The start and the exclusive end of a range. */

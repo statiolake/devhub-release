@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { defaultConfigPaths, withProfileRuntimes } from "./config.js";
+import { defaultConfigPaths } from "./configPaths.js";
+import { withProfileRuntimes } from "./config.js";
 import {
   currentProfile,
   DEFAULT_PROFILE,
@@ -26,11 +27,9 @@ describe("the default profile", () => {
       dataDirectory: "/home/tester/Library/Application Support/DevHub",
       userDataDirectory:
         "/home/tester/Library/Application Support/DevHub/editor",
-      extensionsDirectory:
-        "/home/tester/Library/Application Support/DevHub/extensions",
       configDirectory: "/home/tester/.config/devhub",
+      stateDirectory: "/home/tester/.local/state/devhub",
       tmuxSocketName: "devhub",
-      sharedDataDirectory: "/home/tester/.devhub-shared",
     });
   });
 
@@ -62,13 +61,11 @@ describe("a second profile", () => {
   it("shares no location with the default one", () => {
     const production = profileLocations(DEFAULT_PROFILE, HOME, {});
     // Every location there is, read off the object rather than listed here.
-    // A hand-written list is how `sharedDataDirectory` came to be the one
-    // directory two profiles shared: it was added to the product and never to
-    // the list, so this test went on passing about the seven it knew.
+    // A hand-written list would go on passing about the ones it knew.
     const keys = Object.keys(dev).filter(
       (key) => key !== "profile" && key !== "isDefault",
     ) as (keyof typeof dev)[];
-    expect(keys.length).toBeGreaterThan(7);
+    expect(keys.length).toBeGreaterThan(5);
     for (const key of keys) {
       expect(dev[key], key).not.toBe(production[key]);
     }
@@ -83,11 +80,9 @@ describe("a second profile", () => {
       dataDirectory: "/home/tester/Library/Application Support/DevHub Dev",
       userDataDirectory:
         "/home/tester/Library/Application Support/DevHub Dev/editor",
-      extensionsDirectory:
-        "/home/tester/Library/Application Support/DevHub Dev/extensions",
       configDirectory: "/home/tester/.config/devhub-dev",
+      stateDirectory: "/home/tester/.local/state/devhub-dev",
       tmuxSocketName: "devhub-dev",
-      sharedDataDirectory: "/home/tester/.devhub-shared-dev",
     });
   });
 
@@ -107,7 +102,6 @@ describe("the tmux socket a profile runs on", () => {
     runtimes: {
       shell: "/bin/zsh",
       git: "git",
-      tmux: "tmux",
       tmux_socket_name: "devhub",
       tmux_args: [],
     },

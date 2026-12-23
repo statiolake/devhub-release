@@ -34,6 +34,8 @@
 
 import { posix } from "node:path";
 import type { ContainerMount } from "./dockerJson.js";
+import { pathBelow } from "../../model/pathWithin.js";
+import { joinPath, stripSlashes } from "../../model/pathNames.js";
 
 /**
  * The table between a Workspace's machine and its toolchain.
@@ -66,22 +68,11 @@ export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 /** An absolute path without `.`, `..`, doubled or trailing slashes; else `undefined`. */
 function normalised(path: string): string | undefined {
 	if (!path.startsWith("/")) return undefined;
-	const clean = posix.normalize(path);
-	return clean.length > 1 && clean.endsWith("/") ? clean.slice(0, -1) : clean;
-}
-
-/** `path` with `prefix` taken off, by whole components; `undefined` when it is not under it. */
-function under(path: string, prefix: string): string | undefined {
-	if (path === prefix) return "";
-	if (prefix === "/") return path.slice(1);
-	return path.startsWith(`${prefix}/`)
-		? path.slice(prefix.length + 1)
-		: undefined;
+	return stripSlashes(posix.normalize(path));
 }
 
 function joined(base: string, rest: string): string {
-	if (rest === "") return base;
-	return base === "/" ? `/${rest}` : `${base}/${rest}`;
+	return rest === "" ? base : joinPath(base, rest);
 }
 
 /** The mount whose `pick`ed side holds `path` most deeply, and the rest of the path. */
@@ -92,7 +83,7 @@ function deepest(
 ): { readonly mount: ContainerMount; readonly rest: string } | undefined {
 	let best: { mount: ContainerMount; rest: string } | undefined;
 	for (const mount of mounts) {
-		const rest = under(path, pick(mount));
+		const rest = pathBelow(path, pick(mount));
 		if (rest === undefined) continue;
 		// Strictly longer: of two mounts with the same side, the first one in
 		// `docker inspect`'s order wins, so the answer does not depend on luck.

@@ -4,25 +4,25 @@
  *
  * The orchestrator is sent **events** — one-off facts: the person's acts,
  * `devhub.init`, a timer, `custom.*` — once each, and **states** — conditions that
- * hold about a subject (`STATE_TYPES`) — once while they hold, as rows of
- * the ledger (`model/standing.ts`), and again only when they come back.
+ * hold about a subject (`STATE_KINDS`) — once while they hold, as rows of
+ * the ledger (`model/row.ts`), and again only when they come back.
  * So the modes differ only in how much runs at once, how much is said
  * again, and in what goes while off:
  *
  * - **full** delivers each line the moment it comes up — **each to a fork
- *   of its own** (`events.ts`, `#send`): one event, one forked turn that
+ *   of its own** (`eventDispatcher.ts`, `#send`): one event, one forked turn that
  *   knows nothing else.
  * - **saving** is full with lower concurrency, and nothing else: fewer
  *   leader turns at once (`SAVING_FORK_CAP`) and fewer tasks running at once
  *   (`SAVING_MAX_RUNNING`). Every interval, every retry and every delivery
  *   is full's. It cuts new work, never what the master waits on: the
  *   person's words and a member's escalation to screen get full's leader turns
- *   (`OrchestratorService.#forkCap`).
+ *   (`LeaderTurns.forkCap`).
  * - **off** sends **what the person did** (their answers, their direct
  *   words to an agent, their requests, an agent handed over: `isPersonInput`)
  *   at once, as in full — the person is right there, and acted — and
  *   nothing else: there is no queue, so what comes up meanwhile is dropped
- *   (`events.ts`, reason `off`), and a rule of DevHub's does not even
+ *   (`eventDispatcher.ts`, reason `off`), and a rule of DevHub's does not even
  *   dispatch it (`EventDispatcher.takes`): its row of the ledger stays due,
  *   and the first pass once the mode turns on says it, once, however long
  *   it stood. The timers are off: a timer (`[[orchestrator.timers]]`) that
@@ -60,32 +60,15 @@
  * Pure: the readout and the time come in, the decision goes out.
  */
 
-import type { UsageLimitsWire } from "../../ipc/contract.js";
-import { accountWindows } from "../agent/claudeBilling.js";
-
-export type OrchestratorMode = "full" | "saving" | "off";
-
-export const ORCHESTRATOR_MODES: readonly OrchestratorMode[] = [
-	"full",
-	"saving",
-	"off",
-];
-
-export function isOrchestratorMode(value: unknown): value is OrchestratorMode {
-	return value === "full" || value === "saving" || value === "off";
-}
+import type { Wording } from "../../model/notice.js";
+import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
+import { accountWindows } from "../../model/usage.js";
+import { clockTime } from "../../model/clockTime.js";
+import type { OrchestratorMode } from "../../model/orchestratorModes.js";
+import { planWindowWords } from "../../model/usageClis.js";
 
 /** The mode every launch starts in: nothing of it is persisted. */
 export const LAUNCH_MODE: OrchestratorMode = "off";
-
-/**
- * Saving is full with lower concurrency: **at most `SAVING_FORK_CAP`
- * leader turns at once** (full: `FORK_CAP`, 3), and at most
- * `SAVING_MAX_RUNNING` tasks running (`orchestratorSettings.ts`). Two: one
- * long leader turn does not make the person's words wait behind it, and a burst
- * costs at most two turns at a time. Nothing else differs.
- */
-export const SAVING_FORK_CAP = 2;
 
 /** A window at or over the threshold: why saving was entered automatically. */
 export interface UsageOver {
@@ -107,10 +90,8 @@ export function usageOver(
 	now: number,
 ): UsageOver | undefined {
 	let best: UsageOver | undefined;
-	// Claude's account windows alone: a per-model week full stops only
-	// that model, not the orchestrator's work.
 	for (const one of limits.clis)
-		for (const window of accountWindows(one.cli, one.windows ?? [])) {
+		for (const window of accountWindows(one.windows ?? [])) {
 			const used = window.usedPercent;
 			if (used === undefined || used < threshold) continue;
 			if (window.resetsAt !== undefined && window.resetsAt <= now) continue;
@@ -155,7 +136,7 @@ export class OrchestratorModeControl {
 	/** The person left saving for full while over: not undone until under. */
 	#heldFull = false;
 
-	constructor(initial: OrchestratorMode = LAUNCH_MODE) {
+	constructor(initial: OrchestratorMode) {
 		this.#mode = initial;
 	}
 
@@ -226,23 +207,19 @@ export class OrchestratorModeControl {
 	}
 }
 
-/** A window's name as a notice says it: `Claude's 5-hour window`. */
-export function windowWords(over: Pick<UsageOver, "cli" | "window">): string {
-	const cli =
-		over.cli === "claude"
-			? "Claude"
-			: over.cli === "codex"
-				? "Codex"
-				: over.cli;
-	return `${cli}'s ${over.window} window`;
-}
-
 /**
  * The notice an automatic switch into saving puts up, saying why and what
  * comes next; undefined for any other change (nothing to explain).
  */
-export function savingNotice(change: ModeChange): string | undefined {
+export function savingNotice(
+	change: ModeChange,
+	now: number,
+): Wording | undefined {
 	if (change.by !== "usage" || change.over === undefined) return undefined;
-	const over = change.over;
-	return `Orchestrator switched to saving: ${windowWords(over)} is at ${String(Math.round(over.usedPercent))}% (saving_threshold ${String(over.threshold)}%). Everything goes as in full, with fewer leader turns and tasks at once; nothing is dropped. It goes back to full when the window resets.`;
+	const { over } = change;
+	return {
+		summary: `${planWindowWords(over)}が ${String(Math.round(over.usedPercent))}% になったため、Orchestrator を Saving に切り替えました。`,
+		detail: `同時に動かすリーダーとタスクを減らします。止める仕事や、伝えずに捨てるものはありません。${over.resetsAt === undefined ? "枠がリセットされると" : `${clockTime(over.resetsAt, now)} に枠がリセットされると`}、Full に戻ります。`,
+		level: "info",
+	};
 }

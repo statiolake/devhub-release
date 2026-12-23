@@ -26,10 +26,14 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { layout, product } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-mkdirSync(`${root}/out/native`, { recursive: true });
+/** The oldest macOS a helper runs on, as every program DevHub builds. */
+const minimumMacOS = `-mmacosx-version-min=${product.darwinMinimumVersion}`;
+
+mkdirSync(`${root}/${layout.native}`, { recursive: true });
 
 // libghostty-vt, the control-mode terminal's engine (`vendor/libghostty-vt/`,
 // `src/main/ptyHost/vt/libghosttyVt.ts`): not native code, but a build input
@@ -55,9 +59,9 @@ if (process.platform === "linux" || process.platform === "darwin") {
         "-Wall",
         "-Wextra",
         "-Werror",
-        ...(process.platform === "darwin" ? ["-mmacosx-version-min=12.0"] : []),
+        ...(process.platform === "darwin" ? [minimumMacOS] : []),
         "-o",
-        "out/native/devhub-exec-clean",
+        `${layout.native}/devhub-exec-clean`,
         "src/main/native/execClean.c",
       ],
       { cwd: root, stdio: "inherit" },
@@ -76,13 +80,7 @@ if (process.platform !== "darwin") {
   process.exit(0);
 }
 
-const flags = [
-  "-O2",
-  "-Wall",
-  "-Wextra",
-  "-Werror",
-  "-mmacosx-version-min=12.0",
-];
+const flags = ["-O2", "-Wall", "-Wextra", "-Werror", minimumMacOS];
 execFileSync(
   "clang",
   [
@@ -90,7 +88,7 @@ execFileSync(
     "-framework",
     "Carbon",
     "-o",
-    "out/native/devhub-input-source",
+    `${layout.native}/devhub-input-source`,
     "src/main/native/inputSource.c",
   ],
   { cwd: root, stdio: "inherit" },
@@ -102,7 +100,7 @@ execFileSync(
   [
     ...flags,
     "-o",
-    "out/native/devhub-footprint",
+    `${layout.native}/devhub-footprint`,
     "src/main/native/footprint.c",
   ],
   { cwd: root, stdio: "inherit" },

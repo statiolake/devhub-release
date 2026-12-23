@@ -1,45 +1,51 @@
 /**
- * What Agents may do, as status items (statiolake/project-items#239): the
- * one builder of each, read from the snapshot and changed through
- * `setAgentAccess`, wherever the items are drawn (the window's bar, the
- * phone's sheet).
+ * What Agents may do, as status items: one builder (`grantsItem`), a card
+ * of checked rows (`CheckMenu`) of the one grant list
+ * (`model/grants.ts`) in its groups, read from the snapshot,
+ * wherever the items are drawn (the window's bar, the phone's sheet). It
+ * is drawn for the two holders of grants:
  *
- * - **A Workspace's terminals** (`model/terminalModes.ts`): one item of
- *   exclusive choices, standing where the terminals have the keys (a
- *   terminal's page). A choice in the window is its command
- *   (`terminal_access_*`), run on the selected Workspace, whose page has
- *   the keys; the phone's sheet is of the Workspace its page shows, which
- *   need not be the desktop's selection, so there it is set on that
- *   Workspace.
- * - **An Agent's grants** (`model/browserAccess.ts`): its own, one item on
- *   its page whose card is a menu of checked rows (`CheckMenu`) in groups:
- *   the browser's (フルセッション, プライベート, ファイルを確かめずに送る,
+ * - **An Agent's grants**: its own, one item on its page, the browser's
+ *   (Full Session, プライベート, ファイルを確かめずに送る,
  *   ファイルを確かめずに受け取る, ログイン情報を入力する), then コマンドと SSH
- *   (コマンドと SSH にシークレットを渡す). In the window a check is its
+ *   (コマンドにシークレットを渡す, SSH を使う) and ほかのエージェント
+ *   (ほかのエージェントに横で聞く). In the window a check is its
  *   command (`browser_access_*`, `agent_access_*`), run on the selected
  *   Agent: the page with the keys is that Agent's, so the bar is. The
  *   phone's sheet is of the Agent its page shows, so there a check is set on
  *   that Agent (`setAgentAccess`), and only its container grants — what the
  *   phone could set before grants were per Agent; the rest are the
  *   desktop's, and a group with none offered is not drawn.
+ * - **A terminal's grants** (`model/terminalAccess.ts`): what that
+ *   terminal lets Agents do with it (画面を読む, 文字を打つ,
+ *   確かめずに実行する), one item on the terminal's page. A check is the
+ *   terminal's `pane access` line, which its page runs for its pane.
  *
- * Each item carries its kind's glyph, so the two read apart where both
- * stand (the phone's sheet of a terminal Agent).
+ * Each row says whose word it is, the settings' or this holder's own
+ * (`grantOrigin`), and in the window the card's last row puts what was set
+ * here back to the settings: an Agent's is its command
+ * (`agent_access_reset`), a terminal's its `pane access --settings` line.
+ *
+ * Each item carries its holder's glyph, so the two read apart.
  */
 
-import type { AgentAccessWire, AgentGrantWire } from "../../ipc/appShell";
 import {
   AGENT_GRANTS,
-  AGENT_GRANT_LIST,
   GRANT_GROUPS,
+  GRANT_LIST,
   PHONE_BROWSER_GRANTS,
+  TERMINAL_GRANTS,
   grantCommand,
+  grantOrigin,
   grantsLine,
-  grantsWord,
-  isAgentGrant,
-} from "../../model/browserAccess";
-import { pageTouchKey } from "../../model/layoutTree";
-import { TERMINAL_ACCESS, terminalAccessOf } from "../../model/terminalModes";
+  grantsOrigin,
+  grantsSummary,
+  type Grant,
+  type AgentGrant,
+  type HeldGrants,
+  type TerminalGrant,
+} from "../../model/grants";
+import { pageTouchKey } from "../../model/pageKinds";
 import { CheckMenu } from "../components/CheckMenu";
 import { useModel } from "../model/documentModel";
 import { PageKindGlyph } from "../pane/PaneHandle";
@@ -49,109 +55,146 @@ import { runCommandLine } from "../window/runCommandLine";
 import type { StatusItem } from "./registry";
 
 /**
- * An Agent's grants, as one item: the browser's glyph (most of them are the
- * browser's) and the grants in a word, its card the checks in their groups.
- * `using` says it acts on a browser page now; `offered`, the grants this
- * surface sets.
+ * A holder's grants, as one item: its glyph and how many are on
+ * (`grantsSummary`: as short with all of them on as with one), its card
+ * the checks of the groups that have a grant among `offered`.
  */
-export function agentGrantsItem(
-  agent: string,
-  grants: readonly AgentGrantWire[],
-  toggle: (grant: AgentGrantWire, on: boolean) => void,
-  order: number,
-  using = false,
-  offered: readonly AgentGrantWire[] = AGENT_GRANTS,
-): StatusItem {
+function grantsItem<G extends Grant>(item: {
+  readonly id: string;
+  readonly order: number;
+  readonly of: "browser" | "terminal";
+  readonly held: HeldGrants<G>;
+  readonly offered: readonly G[];
+  readonly tooltip: string;
+  /** The card's name. */
+  readonly label: string;
+  /** What a group of the card is of: its heading follows. */
+  readonly intro: string;
+  readonly toggle: (grant: G, on: boolean) => void;
+  /** Puts every grant set here back to the settings, where this surface does. */
+  readonly reset: (() => void) | undefined;
+}): StatusItem {
+  const { held, reset } = item;
+  const offered: readonly Grant[] = item.offered;
   return {
-    id: "agent-access.grants",
+    id: item.id,
     side: "right",
-    order,
-    icon: <PageKindGlyph of="browser" />,
-    text: grantsWord(grants),
-    tooltip: `${agent} に許可していること: ${grantsLine(grants)}。${
-      using ? "いまブラウザのページを操作しています。" : ""
-    }押してチェックを付け外しする（このエージェントだけ、DevHub を終えるまで）。`,
+    order: item.order,
+    icon: <PageKindGlyph of={item.of} />,
+    ...grantsSummary(held.on),
+    tooltip: item.tooltip,
     card: (
       <CheckMenu
-        label={`${agent} の許可`}
+        label={item.label}
         groups={GRANT_GROUPS.map((group) => ({
           id: group.group,
-          intro: `${agent} に許可すること: ${group.label}`,
-          options: AGENT_GRANT_LIST.filter(
+          intro: `${item.intro}: ${group.label}`,
+          options: GRANT_LIST.filter(
             (one) => one.group === group.group && offered.includes(one.grant),
           ).map((one) => ({
             id: one.grant,
             label: one.label,
             detail: one.hint,
-            on: grants.includes(one.grant),
+            note: grantOrigin(one.grant, held),
+            on: (held.on as readonly Grant[]).includes(one.grant),
           })),
         })).filter((group) => group.options.length > 0)}
         toggle={(id, on) => {
-          if (isAgentGrant(id)) toggle(id, on);
+          const grant = item.offered.find((one) => one === id);
+          if (grant !== undefined) item.toggle(grant, on);
         }}
+        back={
+          reset === undefined || held.here.length === 0
+            ? undefined
+            : {
+                label: "すべて設定に戻す",
+                detail:
+                  "ここで許可したり外したりしたものを取り消し、どの許可も設定のとおりにする。",
+                press: reset,
+              }
+        }
       />
     ),
   };
 }
 
-/** The terminals' access, as one item of exclusive choices. */
-export function terminalAccessItem(
-  current: AgentAccessWire["terminal"],
-  choose: (access: AgentAccessWire["terminal"]) => void,
+/**
+ * An Agent's grants, as one item: the browser's glyph (most of them are the
+ * browser's) and how many are on, its card the checks in their groups.
+ * `using` says it acts on a browser page now; `offered`, the grants this
+ * surface sets; `reset`, what puts them back to the settings, where it does.
+ */
+export function agentGrantsItem(
+  agent: string,
+  held: HeldGrants<AgentGrant>,
+  toggle: (grant: AgentGrant, on: boolean) => void,
   order: number,
+  using = false,
+  offered: readonly AgentGrant[] = AGENT_GRANTS,
+  reset?: () => void,
 ): StatusItem {
-  const access = terminalAccessOf(current);
-  return {
-    id: "agent-access.terminal",
-    side: "right",
+  return grantsItem({
+    id: "agent-access.grants",
     order,
-    icon: <PageKindGlyph of="terminal" />,
-    tooltip: `このワークスペースのターミナルでエージェントができること: ${access.label}。${access.hint}`,
-    choices: {
-      options: TERMINAL_ACCESS.map((one) => ({
-        id: one.access,
-        label: one.label,
-        tooltip: one.hint,
-      })),
-      chosen: current,
-      choose: (id) => {
-        const chosen = TERMINAL_ACCESS.find((one) => one.access === id);
-        if (chosen !== undefined) choose(chosen.access);
-      },
-    },
-  };
+    of: "browser",
+    held,
+    offered,
+    tooltip: `${agent} に許可していること: ${grantsLine(held.on)}（${grantsOrigin(held)}）。${
+      using ? "いまブラウザのページを操作しています。" : ""
+    }押してチェックを付け外しする（このエージェントだけ、DevHub を終えるまで）。`,
+    label: `${agent} の許可`,
+    intro: `${agent} に許可すること`,
+    toggle,
+    reset,
+  });
 }
 
 /**
- * How a terminal access choice is set: `"command"`, the window's, runs its
- * command on the selected Workspace; `"workspace"`, the phone's, sets it on
- * the page's.
+ * A terminal's grants, as one item: the terminal's glyph and how many are
+ * on, its card the checks. `name` is what its tab calls it.
  */
-export type AccessChoosing = "command" | "workspace";
-
-/** The Workspace's terminal access item, at `order`: none until the snapshot says it. */
-export function useTerminalAccessItems(
-  workspaceId: string | undefined,
+export function terminalGrantsItem(
+  name: string,
+  held: HeldGrants<TerminalGrant>,
+  toggle: (grant: TerminalGrant, on: boolean) => void,
   order: number,
-  choosing: AccessChoosing = "command",
+  reset: () => void,
+): StatusItem {
+  return grantsItem({
+    id: "agent-access.terminal",
+    order,
+    of: "terminal",
+    held,
+    offered: TERMINAL_GRANTS,
+    tooltip: `このターミナル（${name}）でエージェントに許可していること: ${grantsLine(held.on)}（${grantsOrigin(held)}）。押してチェックを付け外しする（このターミナルだけ、DevHub を終えるまで）。`,
+    label: `${name} でエージェントに許可すること`,
+    intro: "このターミナルでエージェントに許可すること",
+    toggle,
+    reset,
+  });
+}
+
+/**
+ * The grants item of the terminal in pane `pane`, at `order`: none until
+ * the snapshot says them. `toggle` and `reset` run the pane's `pane access`
+ * line.
+ */
+export function useTerminalGrantsItems(
+  workspaceId: string,
+  pane: string,
+  name: string,
+  toggle: (grant: TerminalGrant, on: boolean) => void,
+  reset: () => void,
+  order: number,
 ): readonly StatusItem[] {
-  const access = useModel(["snapshot"], ({ snapshot }) =>
-    workspaceId === undefined
-      ? undefined
-      : snapshot?.workspaces.find((one) => one.id === workspaceId)?.agentAccess,
+  const held = useModel(
+    ["snapshot"],
+    ({ snapshot }) =>
+      snapshot?.workspaces.find((one) => one.id === workspaceId)
+        ?.terminalAccess?.[pane],
   );
-  if (workspaceId === undefined || access === undefined) return [];
-  return [
-    terminalAccessItem(
-      access.terminal,
-      (terminal) => {
-        if (choosing === "command")
-          runCommandLine(`terminal_access_${terminal}`);
-        else setAccess(workspaceId, { terminal });
-      },
-      order,
-    ),
-  ];
+  if (held === undefined) return [];
+  return [terminalGrantsItem(name, held, toggle, order, reset)];
 }
 
 /**
@@ -170,7 +213,7 @@ export function useAgentGrantsItems(
       if (agent !== undefined)
         return {
           workspaceId: workspace.id,
-          name: agent.displayName,
+          name: agent.name,
           grants: agent.grants,
           using: Object.entries(workspace.touches ?? {}).some(
             ([key, toucher]) =>
@@ -194,6 +237,12 @@ export function useAgentGrantsItems(
       order,
       found.using,
       choosing === "command" ? AGENT_GRANTS : PHONE_BROWSER_GRANTS,
+      // The phone sets two of them: it puts none of the others back.
+      choosing === "command"
+        ? () => {
+            runCommandLine("agent_access_reset");
+          }
+        : undefined,
     ),
   ];
 }

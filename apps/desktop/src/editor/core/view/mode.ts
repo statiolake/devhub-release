@@ -1,8 +1,8 @@
 /**
- * The engine's read-only view mode (`docs/editor-extensions.md` "Code
+ * The engine's read-only view mode (`docs/extensions.md` "Code
  * in a page"): the registry a page's `codeView` or `diffView` runs.
  *
- * - **Kept**: every motion and text object (counts, `/ ? n N * #`, `gg G`,
+ * - **Kept**: every motion (but git's `]c` `[c`) and text object (counts, `/ ? n N * #`, `gg G`,
  *   marks' `'` and `` ` ``), the scrolling, the visual modes and `y`, `m`,
  *   the jump list, `<Esc>`.
  * - **Changing** commands keep their keys and their shape (an operator still
@@ -12,7 +12,7 @@
  *   action on `c` would take). A key a page action takes is the action's:
  *   every changing binding equal to it, under it or over it goes.
  * - **Dropped** with no word: what is no change but has no place in a view
- *   (folds, windows, buffers, the language servers, macros, `:`, the
+ *   (folds, windows, buffers, the language servers, git's changes, macros, `:`, the
  *   cursors after the first).
  * - **The page's actions** bind the keys this mode leaves free, or the view
  *   keys they name in `overrides` (`checkViewActions`). `g?` (Vim's rot13)
@@ -24,27 +24,28 @@
  * that got past the lists is refused all the same.
  */
 
-import { MODIFIABLE_OFF } from "../context";
-import type { ChangeContext } from "../context";
-import { isVisual } from "../cursors";
+import { sequenceId } from "../../../model/keySequence";
+import { MODIFIABLE_OFF, type ChangeContext } from "../context";
 import { parseKeys, printKeys } from "../keys";
 import { RESERVED } from "../parser";
+import { keyNotation } from "../entryKeys";
 import {
+  type ActionMode,
   defineAction,
   defineAlias,
   defineState,
-  keyNotation,
   Registry,
   type ActionEntry,
   type Entry,
 } from "../registry";
-import type { Key, Pos } from "../types";
+import { isVisual, type Key, type Pos } from "../types";
 
 const KEEP_ACTIONS = new Set([
   "clearHighlights",
   "jumpOlder",
   "jumpNewer",
   "setMark",
+  "scrollDown",
   "scrollUp",
   "scrollHalfDown",
   "scrollHalfUp",
@@ -105,7 +106,11 @@ const CHANGE_ACTIONS = new Set([
   "changeSurroundLines",
 ]);
 
+/** Of a file and git: a view's text is neither, and the page's own changes are its to go between. */
+const DROP_MOTIONS = new Set(["nextChange", "previousChange"]);
+
 const DROP_ACTIONS = new Set([
+  "putBackChange",
   "exCommandLine",
   "codeAction",
   "definitionJump",
@@ -153,7 +158,6 @@ const DROP_ACTIONS = new Set([
   "splitVertically",
   "newWindow",
   "closeThisWindow",
-  "quitThisWindow",
   "equalWindows",
   "exchangeWindows",
   "rotateWindowsDown",
@@ -183,7 +187,7 @@ const DROP_ACTIONS = new Set([
 /** A view has no pickers: live grep's keys search the view (`/`), as a browser's find does. */
 const VIEW_GREP = "pickGrep";
 
-const KEEP_ALIASES = new Set(["guiSearch", "yankLine"]);
+const KEEP_ALIASES = new Set(["guiSearch", "yankToLineEnd"]);
 
 const CHANGE_ALIASES = new Set([
   "guiPaste",
@@ -227,35 +231,35 @@ export interface ViewAction {
 
 /** An action as bound: its key canonical, and the modes it binds in. */
 export interface BoundViewAction extends ViewAction {
-  readonly modes: readonly ("normal" | "visual")[];
+  readonly modes: readonly ActionMode[];
 }
 
 /** The cursor and the visual range an action is given, in the buffer's positions. */
-export interface ViewSelection {
+export interface BufferSelection {
   readonly cursor: Pos;
   /** The visual range, `start` before `end`, both inclusive. */
   readonly range?: { readonly start: Pos; readonly end: Pos };
 }
 
 /** What a view's engine calls back: an action taken, `g?`. */
-export interface ViewPort {
-  action(name: string, selection: ViewSelection): void;
+export interface ViewCallbacks {
+  action(name: string, selection: BufferSelection): void;
   help(): void;
   /** The Editor's copy (`guiCopy`'s keys): the view's selection as drawn, the mouse's or the visual one. */
   copy(): void;
 }
 
-/** The Editor's copy, which in a view copies what the page draws selected (`ViewPort.copy`). */
+/** The Editor's copy, which in a view copies what the page draws selected (`ViewCallbacks.copy`). */
 const COPY_ACTION = "guiCopy";
 
 /** The engine's view port (`createViewEngine` sets it). */
-export const viewPort = defineState<ViewPort | undefined>({
+export const viewPort = defineState<ViewCallbacks | undefined>({
   id: "view.port",
   scope: "engine",
   init: () => undefined,
 });
 
-function portOf(ctx: ChangeContext): ViewPort {
+function portOf(ctx: ChangeContext): ViewCallbacks {
   const port = ctx.get(viewPort);
   if (port === undefined)
     throw new Error("view mode: the engine has no view port");
@@ -270,11 +274,9 @@ export interface ViewActionCheck {
   /** The actions refused, each with why: shown on the page, not bound. */
   readonly refused: readonly {
     readonly action: ViewAction;
-    readonly why: string;
+    readonly reason: string;
   }[];
 }
-
-const keyId = (keys: readonly Key[]) => keys.join("\u0000");
 
 /** `a` is `b`, or one starts the other: the keymap could not tell them apart. */
 function clash(a: readonly Key[], b: readonly Key[]): boolean {
@@ -299,7 +301,6 @@ interface Base {
   readonly keys: Readonly<Record<ActionMode, readonly (readonly Key[])[]>>;
 }
 
-type ActionMode = "normal" | "visual";
 const ACTION_MODES: readonly ActionMode[] = ["normal", "visual"];
 
 const bases = new WeakMap<Registry, Base>();
@@ -337,7 +338,7 @@ export function checkViewActions(
 ): ViewActionCheck {
   const base = baseOf(builtins);
   const bound: BoundViewAction[] = [];
-  const refused: { action: ViewAction; why: string }[] = [];
+  const refused: { action: ViewAction; reason: string }[] = [];
   const taken: Key[][] = [];
   for (const action of actions) {
     const keys = canonical(action.key);
@@ -356,13 +357,15 @@ export function checkViewActions(
         const okeys = canonical(o);
         if (
           okeys === undefined ||
-          !viewKeys.some((k) => keyId(k) === keyId(okeys))
+          !viewKeys.some((k) => sequenceId(k) === sequenceId(okeys))
         )
           return `ビューのキーではない ${o} を上書きしています`;
         overrides.push(okeys);
       }
       const view = viewKeys.find(
-        (k) => clash(k, keys) && !overrides.some((o) => keyId(o) === keyId(k)),
+        (k) =>
+          clash(k, keys) &&
+          !overrides.some((o) => sequenceId(o) === sequenceId(k)),
       );
       if (view !== undefined)
         return `${action.key} はビューの ${printKeys(view)} です。使うには overrides に指定してください`;
@@ -371,7 +374,7 @@ export function checkViewActions(
       return undefined;
     })();
     if (why !== undefined || keys === undefined) {
-      refused.push({ action, why: why ?? "" });
+      refused.push({ action, reason: why ?? "" });
       continue;
     }
     taken.push(keys);
@@ -417,6 +420,7 @@ function classify(entry: Entry): Entry[] {
     );
   switch (entry.kind) {
     case "motion":
+      return DROP_MOTIONS.has(entry.id) ? [] : [entry];
     case "textObject":
       return [entry];
     case "insert":
@@ -510,7 +514,9 @@ export function viewRegistry(
 
   const taken = bound.map((a) => parseKeys(a.key));
   const overridden = new Set(
-    bound.flatMap((a) => (a.overrides ?? []).map((o) => keyId(parseKeys(o)))),
+    bound.flatMap((a) =>
+      (a.overrides ?? []).map((o) => sequenceId(parseKeys(o))),
+    ),
   );
   const entries: Entry[] = [];
   for (const entry of baseOf(builtins).entries) {
@@ -526,7 +532,7 @@ export function viewRegistry(
     const keys = entry.keys.filter((one) => {
       const k = parseKeys(keyNotation(one));
       if (stub) return !taken.some((t) => clash(t, k));
-      return !overridden.has(keyId(k));
+      return !overridden.has(sequenceId(k));
     });
     if (keys.length === 0) continue;
     // A kept alias that would type a key an action now takes goes too.
@@ -575,7 +581,7 @@ export function selectionOf(ctx: {
   readonly mode: ChangeContext["mode"];
   readonly cursors: ChangeContext["cursors"];
   readonly buffer: ChangeContext["buffer"];
-}): ViewSelection {
+}): BufferSelection {
   const c = ctx.cursors.cursors[ctx.cursors.primary];
   if (!isVisual(ctx.mode)) return { cursor: c.head };
   const before =

@@ -1,12 +1,11 @@
 /**
  * Visual `J gJ u U r p P * # <C-a> <C-x> g<C-a> g<C-x>` and the operators
- * that already act on selections (`> < = gq ~`). Ported from devhubVim's
- * `vimEngine.test.ts` ("visual CTRL-A", "r, r<CR>, visual r", "v_p", "v_*",
- * "u in visual mode"), with N cursors added. `@` waits for R2.
+ * that already act on selections (`> < = gq ~`), with N cursors too.
+ * Visual `@` is in `macro.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("J gJ", () => {
   it("joins the selected lines", () => {
@@ -123,5 +122,24 @@ describe("CTRL-A CTRL-X g CTRL-A g CTRL-X", () => {
   });
   it("N cursors", () => {
     vim("|1\n2\n|7\n8").keys("Vj<C-a>").is("|2\n3\n|8\n9");
+  });
+});
+
+describe("p over a block, and of one", () => {
+  it("one line of text goes in every row the block reaches", () => {
+    vim("|X abc\n  def\n\n  ghi")
+      .keys("ylw<C-v>3jp")
+      .is("X |Xbc\n  Xef\n\n  Xhi");
+  });
+
+  it("lines go below the block, or above it with P", () => {
+    vim("|X\nab\ncd").keys("yyj<C-v>jp").is("X\nb\nd\n|X");
+    vim("|X\nab\ncd").keys("yyj<C-v>jP").is("X\n|X\nb\nd");
+  });
+
+  it("a block goes row by row, the rows left over below", () => {
+    vim("|12ab\n34cd\n56ef").keys("<C-v>jlyll<C-v>jlp").is("12|12\n3434\n56ef");
+    vim("|12ab\n34cd\n56ef").keys("<C-v>jlyllvlp").is("12|12\n3434cd\n56ef");
+    vim("|1a\n2b\n3c").keys("<C-v>jylV").keys("p").is("|1\n2\n2b\n3c");
   });
 });

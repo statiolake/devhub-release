@@ -22,8 +22,8 @@ import {
   type RootSubscriber,
   type WatchedChange,
 } from "./rootWatcher.js";
-import { matchesPattern, type WatchPattern } from "./server.js";
-import { globRegex } from "./server.js";
+import { matchesPattern, type WatchPattern } from "./watchedFiles.js";
+import { globOf } from "./glob.js";
 
 const roots: string[] = [];
 const closers: (() => void)[] = [];
@@ -44,6 +44,16 @@ function tree(): string {
   return root;
 }
 
+/**
+ * The kind a change to a file that is there is said as. FSEvents (macOS,
+ * whose per-directory watch the tree mode uses there too) marks a write to a
+ * file made a moment before, even before the watch began, as a create
+ * (`rename`): one that is there is then said as created, which a server
+ * reads again as it would a change. Elsewhere it is a change.
+ */
+const CHANGED: unknown =
+  process.platform === "darwin" ? expect.toBeOneOf([1, 2]) : 2;
+
 /** A server that wants every file whose name ends with `suffix`. */
 function server(suffix: string, named: readonly string[] = []) {
   const seen: WatchedChange[] = [];
@@ -53,6 +63,7 @@ function server(suffix: string, named: readonly string[] = []) {
     included: () => new Set(named),
     changed: (changes) => seen.push(...changes),
     log: (line) => logs.push(line),
+    unfollowed: () => undefined,
   };
   return { seen, logs, subscriber };
 }
@@ -139,22 +150,24 @@ for (const mode of ["tree", "native"] as const) {
       );
       // Then watched: a later change inside it is seen.
       await new Promise((resolve) => setTimeout(resolve, 200));
+      let before = ts.seen.length;
       writeFileSync(join(fresh, "inner", "n.ts"), "y");
       if (mode === "tree")
         await vi.waitFor(() =>
-          expect(ts.seen).toContainEqual({
+          expect(ts.seen.slice(before)).toContainEqual({
             path: join(fresh, "inner", "n.ts"),
-            type: 2,
+            type: CHANGED,
           }),
         );
       // A file from before the watch, changed. (FSEvents may coalesce a
       // fresh file's creation into its change, so the kind of a change to
       // one just made is the platform's to say.)
+      before = ts.seen.length;
       writeFileSync(join(root, "src", "old.ts"), "y");
       await vi.waitFor(() =>
-        expect(ts.seen).toContainEqual({
+        expect(ts.seen.slice(before)).toContainEqual({
           path: join(root, "src", "old.ts"),
-          type: 2,
+          type: CHANGED,
         }),
       );
       rmSync(join(fresh, "inner", "n.ts"));
@@ -172,7 +185,7 @@ describe("a registration's pattern", () => {
   const pattern = (glob: string, prefix = "", base?: string): WatchPattern => ({
     base,
     prefix,
-    regex: globRegex(glob),
+    glob: globOf(glob),
     kind: 7,
     named: new Set(),
   });

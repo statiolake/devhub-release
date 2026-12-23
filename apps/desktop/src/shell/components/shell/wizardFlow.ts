@@ -25,8 +25,8 @@
  */
 
 import type { ReactNode } from "react";
-import { spokenFailure } from "../../failure";
-import type { PickerItem } from "./Picker";
+import { failureHeadline, spokenFailure } from "../../failure";
+import type { PickerChoice, PickerItem } from "./Picker";
 
 /** Escape: this step is done with, and the one before it is asked again. */
 export const WIZARD_BACK = Symbol("wizard:back");
@@ -66,19 +66,11 @@ export interface WizardPrompt {
   readonly initialQuery?: string;
   readonly items: readonly PickerItem[];
   readonly pinned?: readonly PickerItem[];
-  readonly busy?: boolean;
   readonly note?: ReactNode;
+  /** What was wrong with the last answer, which the step itself refused. */
+  readonly problem?: string;
   readonly emptyNoMatch?: string;
   readonly emptyNoItems?: string;
-}
-
-/** A row taken, and the field it was taken from. */
-export interface WizardAnswer {
-  readonly id: string;
-  readonly split: boolean;
-  /** Command was held: the row's other reading, as its accessory showed it. */
-  readonly alternate: boolean;
-  readonly query: string;
 }
 
 /**
@@ -101,7 +93,7 @@ export interface WizardInput {
    * Ask, and answer with the row taken. Rejects with `WIZARD_BACK` when the
    * person escapes, which the runner reads and nothing else has to.
    */
-  ask(prompt: WizardPrompt): Promise<WizardAnswer>;
+  ask(prompt: WizardPrompt): Promise<PickerChoice>;
   /**
    * Ask with a sheet of the step's own — one whose rows arrive while it is up,
    * or that previews the row the person is on — and answer with what it
@@ -151,7 +143,7 @@ export interface WizardAsking {
 
 /** What the runner needs from whoever is drawing. */
 export interface WizardPresenter {
-  prompt(prompt: WizardPrompt, asking: WizardAsking): Promise<WizardAnswer>;
+  prompt(prompt: WizardPrompt, asking: WizardAsking): Promise<PickerChoice>;
   sheet<T>(draw: WizardSheet<T>, asking: WizardAsking): Promise<T>;
   working<T>(
     message: string,
@@ -235,7 +227,7 @@ export async function runWizard(
       // No words means nothing to answer: it is not this person's mistake, and
       // pretending otherwise would leave them retyping a URL that was fine.
       if (!spoken) throw error;
-      failure = spoken.summary;
+      failure = failureHeadline(spoken);
       // A step that failed before asking anything has no question to show the
       // reason under, and re-running it would fail the same way again. The
       // reason goes under the question before it instead.

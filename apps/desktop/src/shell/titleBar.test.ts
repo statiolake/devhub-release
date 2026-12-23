@@ -19,10 +19,11 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../test/sheet";
 
 // Vitest runs from the package root, and the stylesheets are files, not
 // modules a test can import.
-const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+const shell = readSheet("src/shell/styles/shell.css");
 const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
 const appShell = readFileSync("src/shell/AppShell.tsx", "utf8");
 
@@ -56,18 +57,12 @@ describe("the window's two chromes", () => {
     expect(
       declared('.app-shell[data-title-bar="shown"]', "--titlebar-bar"),
     ).toBe("var(--titlebar-height)");
-    expect(
-      declared('.app-shell[data-title-bar="shown"]', "--traffic-light-inset"),
-    ).toBe("0px");
   });
 
   it("draws no bar, and a drag strip of its own instead, with none", () => {
     expect(
       declared('.app-shell[data-title-bar="hidden"]', "--titlebar-bar"),
     ).toBe("0px");
-    expect(
-      declared('.app-shell[data-title-bar="hidden"]', "--traffic-light-inset"),
-    ).toBe("88px");
   });
 
   it("gives the bar the height the lights are placed for, and the room they take", () => {
@@ -79,25 +74,32 @@ describe("the window's two chromes", () => {
     expect(tokens).not.toMatch(/--traffic-light-span:/);
     expect(shell).toContain("height: var(--titlebar-bar);");
     expect(shell).toContain(
-      "padding: 0 var(--inset) 0 var(--traffic-light-span);",
+      "padding-left: calc(var(--traffic-light-span) + var(--space-2));",
     );
   });
 
-  it("draws the name in the room between the two ends, not at insets of its own", () => {
-    // A flex item between the leading and trailing controls: it can only be
-    // drawn in what they leave, whatever they come to.
+  it("centres the name in the window, between two ends as wide as each other", () => {
     expect(tokens).not.toContain("--titlebar-controls-inset");
+    const bar = /\.title-bar \{([^}]*)\}/s.exec(shell)?.[1] ?? "";
+    const columns = /grid-template-columns:([^;]*);/s.exec(bar)?.[1];
+    expect(columns?.replace(/\s+/g, " ").trim()).toBe(
+      "minmax(var(--title-bar-end), 1fr) minmax(0, auto) minmax(var(--title-bar-end), 1fr)",
+    );
+    // The ends are the only thing inside the bar: a padding would be one
+    // side's, and move the centre.
+    expect(bar).not.toMatch(/padding/);
     expect(shell).toMatch(
-      /\.title-bar-name \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*margin: 0 auto;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s,
+      /\.title-bar-name \{[^}]*min-width: 0;[^}]*overflow: hidden;/s,
+    );
+    // What gives way ends in an ellipsis.
+    expect(shell).toMatch(
+      /\.title-bar-name-head,\s*\.title-bar-name-tail \{[^}]*overflow: hidden;[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/s,
     );
     expect(shell).not.toMatch(/\.title-bar-name \{[^}]*position: absolute/s);
-    expect(shell).toMatch(/\.title-bar-leading \{[^}]*flex: none;/s);
-    // The trailing controls are the bar's own items: the bell never gives
-    // way, and Keep awake gives its word up before the name's head is cut.
-    expect(shell).toMatch(/\.title-bar-trailing \{[^}]*display: contents;/s);
+    // The bell never gives way; Keep awake gives its word up.
     expect(shell).toMatch(/\.title-bar-trailing > \* \{[^}]*flex: none;/s);
     expect(shell).toMatch(
-      /\.title-bar-keep-awake \{[^}]*flex: 0 1000000 auto;[^}]*min-width: var\(--control-height\);/s,
+      /\.title-bar-keep-awake \{[^}]*flex: 0 1 auto;[^}]*min-width: var\(--control-height\);/s,
     );
   });
 
@@ -136,7 +138,7 @@ describe("the window's two chromes", () => {
   it("draws no line under the bar: the window is one chrome with cards on it", () => {
     // The bar, the Sidebar and the strip are one surface; what is content is
     // a card on it, drawn by the step between the two grounds
-    // (`docs/design-language.md`, "The title bar": no line under it).
+    // (`docs/design-language.md`, "Title bar": no line under it).
     expect(shell).not.toMatch(
       /\.app-shell-content \.surface \{[^}]*border-top:/s,
     );
@@ -147,27 +149,17 @@ describe("the window's two chromes", () => {
 
   it("collapses the Sidebar to its glyph column with a bar, and to the lights without one", () => {
     // The margin is a token, not a number, so what is asserted is the
-    // arithmetic it stands for: the density's glyph with a step on each side.
+    // arithmetic it stands for: a glyph with a step on each side.
     const step = Number(/--space-3: (\d+)px;/.exec(tokens)?.[1]);
-    const compact = Number(
-      /data-sidebar-density="compact"[^}]*--sidebar-glyph-width: (\d+)px;/s.exec(
-        tokens,
-      )?.[1],
-    );
-    const comfortable = Number(
-      /data-sidebar-density="comfortable"[^}]*--sidebar-glyph-width: (\d+)px;/s.exec(
-        tokens,
-      )?.[1],
-    );
-    expect([step, compact, comfortable]).toEqual([12, 16, 18]);
-    expect(compact + 2 * step).toBe(40);
-    expect(comfortable + 2 * step).toBe(42);
+    const glyph = Number(/--icon-size: (\d+)px;/.exec(tokens)?.[1]);
+    expect([step, glyph]).toEqual([12, 16]);
+    expect(glyph + 2 * step).toBe(40);
     expect(
       declared(
         '.app-shell[data-title-bar="shown"]',
         "--sidebar-rail-collapsed-width",
       ),
-    ).toBe("calc( var(--sidebar-glyph-width) + 2 * var(--space-3) )");
+    ).toBe("calc(var(--icon-size) + 2 * var(--space-3))");
     // The rail with no bar is the lights' span, said once at the root and read
     // here rather than written out a second time.
     expect(
@@ -214,7 +206,6 @@ describe("the window's two chromes", () => {
   it("names neither chrome's geometry at the root, where it could apply to both", () => {
     const root = tokens.slice(tokens.indexOf(":root {"));
     const body = root.slice(0, root.indexOf("\n}"));
-    expect(body).not.toContain("--traffic-light-inset:");
     expect(body).not.toContain("--sidebar-rail-collapsed-width:");
     expect(body).not.toContain("--titlebar-bar:");
   });

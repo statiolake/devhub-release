@@ -17,23 +17,21 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	childEnvironment,
+	childEnvironmentMade,
 	establishChildEnvironment,
 	establishedLoginEnvironment,
 	resetChildEnvironmentForTests,
 	withPathShortfall,
-	withPathShortfallJa,
 } from "./loginEnvironment.js";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 const SRC = fileURLToPath(new URL("../..", import.meta.url));
 const ROOTS = ["main", "extensionHost"].map((directory) =>
 	join(SRC, directory),
 );
-
-/** Test support: it starts what a test needs, as the test needs it. */
-const TEST_SUPPORT = /\.(?:testKit|suite|fixture)\.tsx?$|\.test\.tsx?$/u;
 
 /** Each file that reads `process.env` itself: how many times, and why. */
 const ALLOWED: Readonly<
@@ -43,13 +41,9 @@ const ALLOWED: Readonly<
 		reads: 3,
 		why: "the import itself: it asks the login shell from it, adopts the answer into it and makes `childEnvironment` from it",
 	},
-	"main/agentEngine/client.ts": {
+	"main/process/supervised.ts": {
 		reads: 1,
-		why: "DevHub's own helper process, started with main's environment after the import; what it starts is given `childEnvironment`",
-	},
-	"main/ptyHost/client.ts": {
-		reads: 1,
-		why: "DevHub's own helper process, started with main's environment after the import; every pty is launched with an environment main gives",
+		why: "DevHub's own helper processes (the pty host, the process host, the conversation engine), started with main's environment; what they start is given an environment: main's, made by the import, or `SYSTEM_ENVIRONMENT` for the engine, which may be started before it",
 	},
 	"main/extensionHosts/electron.ts": {
 		reads: 1,
@@ -75,25 +69,26 @@ const ALLOWED: Readonly<
 		reads: 1,
 		why: "reads one of DevHub's own variables, named by a constant",
 	},
-	"main/shell/appController.ts": {
-		reads: 2,
-		why: "reads where the recogniser and the browsers' profiles are (`DEVHUB_WHISPER_DIR`, the browsers' config directories): a lookup, not a child's environment",
-	},
-	"main/runtime/testBash.ts": {
+	"main/shell/inputSourceHelper.ts": {
 		reads: 1,
-		why: "test support",
+		why: "DevHub's own helper, started as the keyboard is installed and beside no login shell: the app's own environment",
 	},
-	"main/cli/testDevhub.ts": {
+	"main/shell/voiceWiring.ts": {
 		reads: 1,
-		why: "test support",
+		why: "reads where the recogniser is (`DEVHUB_WHISPER_DIR`): a lookup, not a child's environment",
+	},
+	"main/shell/browserImport.ts": {
+		reads: 1,
+		why: "reads where the browsers' profiles are (their config directories): a lookup, not a child's environment",
 	},
 };
 
+/** The files that ship: test support starts what a test needs, as the test needs it. */
 function sources(directory: string): string[] {
 	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(directory, entry.name);
 		if (entry.isDirectory()) return sources(path);
-		return /\.tsx?$/u.test(entry.name) && !TEST_SUPPORT.test(entry.name)
+		return /\.tsx?$/u.test(entry.name) && !isTestSupport(entry.name)
 			? [path]
 			: [];
 	});
@@ -187,6 +182,34 @@ describe("childEnvironment", () => {
 		expect(target["PATH"]).toBe("/opt/tools/bin:/usr/bin:/bin");
 	});
 
+	it("is handed to what main starts early once it is there, and at once elsewhere", async () => {
+		// A helper process imports nothing, so it has nothing to wait for.
+		expect(await childEnvironmentMade()).toEqual(childEnvironment());
+		vi.stubGlobal(
+			"process",
+			Object.assign(Object.create(process), { type: "browser" }),
+		);
+		try {
+			const given: unknown[] = [];
+			const waiting = childEnvironmentMade().then((one) => given.push(one));
+			await new Promise((resolve) => setImmediate(resolve));
+			expect(given).toEqual([]);
+			const environment = establishChildEnvironment(
+				{
+					kind: "imported",
+					shell: "/bin/zsh",
+					variables: { PATH: "/opt/bin" },
+				},
+				{ PATH: "/usr/bin" },
+			);
+			await waiting;
+			expect(given).toEqual([environment]);
+			expect(await childEnvironmentMade()).toBe(environment);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("is not kept when it is read before the import", () => {
 		const before = childEnvironment();
 		expect(before).not.toBe(childEnvironment());
@@ -194,17 +217,27 @@ describe("childEnvironment", () => {
 	});
 
 	it("says why the PATH is short when the import failed, and nothing when it worked", () => {
-		expect(withPathShortfall("there is no `gh` on DevHub's PATH")).toBe(
-			"there is no `gh` on DevHub's PATH",
-		);
+		const missing = {
+			message: "there is no `gh` on DevHub's PATH",
+			shown: "DevHub の PATH に `gh` がありません",
+		};
+		expect(withPathShortfall(missing)).toEqual(missing);
 		establishChildEnvironment(
-			{ kind: "failed", shell: "/bin/zsh", reason: "it exited with code 1." },
+			{
+				kind: "failed",
+				shell: "/bin/zsh",
+				reason: {
+					message: "it exited with code 1.",
+					shown: "終了コード 1 で終了した。",
+				},
+			},
 			{ PATH: "/usr/bin:/bin" },
 		);
-		expect(withPathShortfall("there is no `gh` on DevHub's PATH")).toMatch(
+		const { message, shown } = withPathShortfall(missing);
+		expect(message).toMatch(
 			/^there is no `gh` on DevHub's PATH\. DevHub could not read the environment from \/bin\/zsh: it exited with code 1\. .*falls back to the environment DevHub was started with/u,
 		);
-		expect(withPathShortfallJa("DevHub の PATH に `gh` がありません")).toMatch(
+		expect(shown).toMatch(
 			/^DevHub の PATH に `gh` がありません。\/bin\/zsh から環境を読み取れなかった/u,
 		);
 	});

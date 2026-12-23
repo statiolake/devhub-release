@@ -18,16 +18,28 @@
  * reads those first, so a record of it is never wrong, only unused.
  */
 
-export interface RemovedWorktreeRecord {
-  /** `local`, or `ssh:<host>` (`runtimeIdFor`). */
-  machine: string;
+import { isWithin } from "./pathWithin.js";
+import {
+  notesOf,
+  optional,
+  record,
+  storedMachineId,
+  text,
+  type ReadBy,
+} from "./stateReading.js";
+import type { MachineId } from "./machineId.js";
+
+const removedWorktree = record({
+  machine: storedMachineId,
   /** The clone's main worktree. */
-  repository: string;
+  repository: text,
   /** The folder that was removed. */
-  path: string;
+  path: text,
   /** The branch it was on, when it was on one. */
-  branch?: string;
-}
+  branch: optional(text),
+});
+
+export type RemovedWorktreeRecord = ReadBy<typeof removedWorktree>;
 
 /** How many are remembered. The oldest is forgotten first. */
 export const REMOVED_WORKTREES_LIMIT = 300;
@@ -48,7 +60,7 @@ export function rememberRemovedWorktree(
 /** The removed worktrees of the clone at `repository` on `machine`. */
 export function removedWorktreesOf(
   list: readonly RemovedWorktreeRecord[],
-  machine: string,
+  machine: MachineId,
   repository: string,
 ): readonly { readonly path: string; readonly branch?: string }[] {
   return list
@@ -65,41 +77,17 @@ export function removedWorktreesOf(
  */
 export function removedWorktreeAt(
   list: readonly RemovedWorktreeRecord[],
-  machine: string,
+  machine: MachineId,
   folder: string,
 ): RemovedWorktreeRecord | undefined {
   return list.find(
-    (one) =>
-      one.machine === machine &&
-      (folder === one.path || folder.startsWith(`${one.path}/`)),
+    (one) => one.machine === machine && isWithin(folder, one.path),
   );
 }
 
-/** The list as `state.json` holds it; what does not read is left out. */
-export function decodeRemovedWorktrees(
-  value: unknown,
-): RemovedWorktreeRecord[] {
-  if (!Array.isArray(value)) return [];
-  const read: RemovedWorktreeRecord[] = [];
-  for (const one of value as unknown[]) {
-    if (typeof one !== "object" || one === null) continue;
-    const { machine, repository, path, branch } = one as Record<
-      string,
-      unknown
-    >;
-    if (
-      typeof machine !== "string" ||
-      typeof repository !== "string" ||
-      typeof path !== "string" ||
-      (branch !== undefined && typeof branch !== "string")
-    )
-      continue;
-    read.push({
-      machine,
-      repository,
-      path,
-      ...(branch === undefined ? {} : { branch }),
-    });
-  }
-  return read.slice(0, REMOVED_WORKTREES_LIMIT);
-}
+/** The state file's `removed_worktrees`. */
+export const removedWorktrees = notesOf(
+  removedWorktree,
+  REMOVED_WORKTREES_LIMIT,
+  "削除したワークツリー",
+);

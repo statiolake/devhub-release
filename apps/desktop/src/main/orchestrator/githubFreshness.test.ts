@@ -1,27 +1,29 @@
+import type { KnownItem } from "../../model/github.js";
+import { knownItem } from "../../model/github.testKit.js";
+import { sourceWith, freshnessWith } from "./githubSource.testKit.js";
 import { describe, expect, it } from "vitest";
+import { bothRead } from "../../model/refusal.js";
 import { GitHubUnavailable } from "../shell/githubHttp.js";
 import type { RestAnswer } from "../shell/githubRest.js";
 import {
 	FRESH_MS,
-	GitHubFreshness,
 	REQUESTS_PER_MINUTE,
-	subjectKey,
-	type TrackedItem,
+	notificationKey,
 } from "./githubFreshness.js";
-import {
-	GitHubItemSource,
-	MIN_PASS_GAP_MS,
-	PASS_FLOOR_MS,
-} from "./githubItems.js";
+import { MIN_PASS_GAP_MS, PASS_FLOOR_MS } from "./githubItems.js";
 
 const START = Date.parse("2026-11-05T00:00:00Z");
 
 /**
  * GitHub's REST API as the client answers it: each path's body and version;
- * a path not listed is a 404, and `refuse` makes one fail with a status.
+ * a path not listed is a 404, and `refuse` makes one fail with a status. A
+ * list with `after` has those pages behind its body, read as `more` says.
  */
 function fakeRest(world: {
-	bodies: Record<string, { v: number; body: unknown }>;
+	bodies: Record<
+		string,
+		{ v: number; body: unknown; after?: readonly unknown[][] }
+	>;
 	refuse?: Record<string, number>;
 }) {
 	const seen = new Map<string, number>();
@@ -34,25 +36,40 @@ function fakeRest(world: {
 			written.push({ method, path, ...(body === undefined ? {} : { body }) });
 			return Promise.resolve({});
 		},
-		get(path: string): Promise<RestAnswer> {
+		get(
+			path: string,
+			_token: string,
+			options: { readonly more?: (page: unknown) => boolean } = {},
+		): Promise<RestAnswer> {
 			asked.push(path);
 			const status = Object.entries(world.refuse ?? {}).find(([prefix]) =>
 				path.startsWith(prefix),
 			)?.[1];
 			if (status !== undefined)
 				return Promise.reject(
-					new GitHubUnavailable(`GitHub answered ${String(status)}.`, status),
+					new GitHubUnavailable(
+						bothRead(`GitHub answered ${String(status)}.`),
+						{ status },
+					),
 				);
 			const key = Object.keys(world.bodies).find((one) => path.startsWith(one));
 			if (key === undefined)
 				return Promise.reject(
-					new GitHubUnavailable("GitHub answered 404.", 404),
+					new GitHubUnavailable(bothRead("GitHub answered 404."), {
+						status: 404,
+					}),
 				);
 			const one = world.bodies[key]!;
 			const before = seen.get(path);
 			seen.set(path, one.v);
+			const pages = [one.body];
+			for (const page of one.after ?? []) {
+				if (options.more?.(pages.at(-1)) !== true) break;
+				pages.push(page);
+			}
 			return Promise.resolve({
-				body: one.body,
+				body: pages.length === 1 ? one.body : pages.flat(),
+				pages: pages.length,
 				changed: before !== one.v,
 				known: before !== undefined,
 				stamp: `"${key}@${String(one.v)}"`,
@@ -102,27 +119,17 @@ function clock() {
 	};
 }
 
-const ISSUE: TrackedItem = {
-	kind: "issue",
-	url: "https://github.com/acme/app/issues/5",
-	repo: "acme/app",
-	number: 5,
-	open: true,
-};
-const PULL: TrackedItem = {
-	kind: "pr",
-	url: "https://github.com/acme/app/pull/9",
-	repo: "acme/app",
-	number: 9,
-	open: true,
-};
+const ISSUE_URL = "https://github.com/acme/app/issues/5";
+const PULL_URL = "https://github.com/acme/app/pull/9";
+const ISSUE = knownItem(ISSUE_URL);
+const PULL = knownItem(PULL_URL);
 
 function baseWorld() {
 	return {
 		bodies: {
 			"/issues?filter=assigned": {
 				v: 1,
-				body: [{ html_url: ISSUE.url }, { html_url: PULL.url }],
+				body: [{ html_url: ISSUE_URL }, { html_url: PULL_URL }],
 			},
 			"/orgs/acme/projectsV2/7/items": {
 				v: 1,
@@ -136,7 +143,10 @@ function baseWorld() {
 				body: { check_runs: [] },
 			},
 			"/repos/acme/app/commits/abc/status": { v: 1, body: { statuses: [] } },
-		} as Record<string, { v: number; body: unknown }>,
+		} as Record<
+			string,
+			{ v: number; body: unknown; after?: readonly unknown[][] }
+		>,
 		refuse: {} as Record<string, number>,
 	};
 }
@@ -147,7 +157,9 @@ function watch(world = baseWorld()) {
 	const refreshed: string[][] = [];
 	let wakes = 0;
 	const logged: string[] = [];
-	const freshness = new GitHubFreshness({
+	const stood: unknown[][] = [];
+	const freshness = freshnessWith({
+		stands: (...said) => stood.push(said),
 		rest,
 		token: () => Promise.resolve({ token: "t" }),
 		tracked: () => [ISSUE, PULL],
@@ -167,6 +179,7 @@ function watch(world = baseWorld()) {
 		world,
 		rest,
 		time,
+		stood,
 		freshness,
 		refreshed,
 		logged,
@@ -177,6 +190,24 @@ function watch(world = baseWorld()) {
 }
 
 describe("REST's change detection", () => {
+	it("says how each item it watched stands, where the answer tells", async () => {
+		const world = baseWorld();
+		world.bodies["/repos/acme/app/pulls/9"]!.body = {
+			node_id: "PR_9",
+			title: "Tidy",
+			state: "closed",
+			merged_at: "2026-11-05T00:00:00Z",
+			head: { sha: "abc" },
+		};
+		const one = watch(world);
+		one.freshness.start();
+		await one.time.advance(0);
+		// The Issue's answer has neither a title nor a state.
+		expect(one.stood).toEqual([
+			[PULL, { nodeId: "PR_9", title: "Tidy", state: "merged" }, START],
+		]);
+	});
+
 	it("takes its first round as the baseline: nothing is news, and it is quiet", async () => {
 		const one = watch();
 		one.freshness.start();
@@ -199,7 +230,7 @@ describe("REST's change detection", () => {
 	it("keeps what GraphQL's reading does not say: a pull request in conflict, and the newest mention or review request", async () => {
 		const one = watch();
 		// Nothing read before the first round: not read, not false.
-		expect(one.freshness.signals("acme/app", 9)).toEqual({});
+		expect(one.freshness.signals(PULL)).toEqual({});
 		one.world.bodies["/repos/acme/app/pulls/9"]!.body = {
 			head: { sha: "abc" },
 			mergeable_state: "dirty",
@@ -207,13 +238,15 @@ describe("REST's change detection", () => {
 		one.freshness.start();
 		await one.time.advance(0);
 		// Read: in conflict; the notifications read (the baseline), none asks.
-		expect(one.freshness.signals("acme/app", 9)).toEqual({
+		expect(one.freshness.signals(PULL)).toEqual({
 			conflict: true,
 			asked: null,
 		});
-		expect(one.freshness.signals("Acme/App", 5)).toEqual({ asked: null });
+		expect(one.freshness.signals(ISSUE)).toEqual({ asked: null });
 		// An item REST never read: neither, not read is not false.
-		expect(one.freshness.signals("acme/app", 77)).toEqual({ asked: null });
+		expect(one.freshness.signals({ ...ISSUE, number: 77 })).toEqual({
+			asked: null,
+		});
 		// A notification after the baseline that mentions the viewer.
 		const notes = one.world.bodies["/notifications"]!;
 		notes.v = 2;
@@ -230,10 +263,10 @@ describe("REST's change detection", () => {
 			mergeable_state: "clean",
 		};
 		await one.time.advance(FRESH_MS);
-		expect(one.freshness.signals("acme/app", 5)).toEqual({
+		expect(one.freshness.signals(ISSUE)).toEqual({
 			asked: { reason: "mention", at: "2026-11-05T00:01:00Z" },
 		});
-		expect(one.freshness.signals("acme/app", 9)).toEqual({
+		expect(one.freshness.signals(PULL)).toEqual({
 			conflict: false,
 			asked: null,
 		});
@@ -245,7 +278,7 @@ describe("REST's change detection", () => {
 		await one.time.advance(0);
 		one.world.bodies["/repos/acme/app/commits/abc/check-runs"]!.v = 2;
 		await one.time.advance(FRESH_MS);
-		expect(one.refreshed).toEqual([[PULL.url]]);
+		expect(one.refreshed).toEqual([[PULL_URL]]);
 		expect(one.wakes).toBe(0);
 		expect(one.freshness.quiet(START)).toBe(true);
 	});
@@ -256,11 +289,11 @@ describe("REST's change detection", () => {
 		await one.time.advance(0);
 		const assigned = one.world.bodies["/issues?filter=assigned"]!;
 		assigned.v = 2;
-		assigned.body = [{ html_url: ISSUE.url }, { html_url: PULL.url }];
+		assigned.body = [{ html_url: ISSUE_URL }, { html_url: PULL_URL }];
 		await one.time.advance(FRESH_MS);
 		expect(one.wakes).toBe(0);
 		assigned.v = 3;
-		assigned.body = [{ html_url: ISSUE.url }];
+		assigned.body = [{ html_url: ISSUE_URL }];
 		const before = one.time.state.now;
 		await one.time.advance(FRESH_MS);
 		expect(one.wakes).toBe(1);
@@ -295,7 +328,7 @@ describe("REST's change detection", () => {
 			"users",
 			"users",
 		]);
-		expect(one.freshness.problem()).toBeUndefined();
+		expect(one.freshness.lastRound()?.problem).toBeUndefined();
 	});
 
 	it("is not quiet, and says why, when a watch fails", async () => {
@@ -305,9 +338,7 @@ describe("REST's change detection", () => {
 		one.freshness.start();
 		await one.time.advance(0);
 		expect(one.freshness.quiet(START)).toBe(false);
-		expect(one.freshness.problem()).toMatch(
-			/REST change detection: .*GitHub answered 502/u,
-		);
+		expect(one.freshness.lastRound()?.problem).toMatch(/GitHub answered 502/u);
 		expect(one.logged).toHaveLength(1);
 	});
 
@@ -317,7 +348,7 @@ describe("REST's change detection", () => {
 		const one = watch(world);
 		one.freshness.start();
 		await one.time.advance(0);
-		expect(one.freshness.problem()).toMatch(
+		expect(one.freshness.lastRound()?.problem).toMatch(
 			/Project acme\/7: REST answered no such Project/u,
 		);
 		expect(one.freshness.quiet(START)).toBe(false);
@@ -343,7 +374,7 @@ describe("REST's change detection", () => {
 			],
 		};
 		await one.time.advance(FRESH_MS);
-		expect(one.refreshed).toEqual([[ISSUE.url]]);
+		expect(one.refreshed).toEqual([[ISSUE_URL]]);
 		expect(one.wakes).toBe(1);
 	});
 
@@ -357,7 +388,7 @@ describe("REST's change detection", () => {
 		expect(one.freshness.notificationsProblem()).toMatch(
 			/notifications are not read/u,
 		);
-		expect(one.freshness.problem()).toBeUndefined();
+		expect(one.freshness.lastRound()?.problem).toBeUndefined();
 		expect(
 			one.rest.asked.filter((path) => path.startsWith("/notifications")),
 		).toHaveLength(1);
@@ -365,8 +396,9 @@ describe("REST's change detection", () => {
 
 	it("reads a closed item only every few rounds", async () => {
 		const one = watch();
-		const closed = { ...ISSUE, open: false };
-		const freshness = new GitHubFreshness({
+		const closed: KnownItem = { ...ISSUE, state: "closed" };
+		const freshness = freshnessWith({
+			stands: () => undefined,
 			rest: one.rest,
 			token: () => Promise.resolve({ token: "t" }),
 			tracked: () => [closed],
@@ -386,13 +418,16 @@ describe("REST's change detection", () => {
 
 	it("spaces its rounds out to stay within its share of the secondary limit", async () => {
 		const one = watch();
+		one.world.bodies["/issues?filter=assigned"]!.after = [[], []];
+		one.world.bodies["/orgs/acme/projectsV2/7/items"]!.after = [[]];
 		const many = Array.from({ length: 100 }, (_, index) => ({
 			...ISSUE,
 			number: index + 1,
 			url: `https://github.com/acme/app/issues/${String(index + 1)}`,
 		}));
 		const delays: number[] = [];
-		const freshness = new GitHubFreshness({
+		const freshness = freshnessWith({
+			stands: () => undefined,
 			rest: one.rest,
 			token: () => Promise.resolve({ token: "t" }),
 			tracked: () => many,
@@ -407,17 +442,95 @@ describe("REST's change detection", () => {
 		});
 		freshness.start();
 		await one.time.advance(0);
-		// 3 pages of the assigned items, 5 of the Project's cards,
-		// notifications, 100 Issues.
+		// The 3 pages of the assigned items there are, the 2 of the Project's
+		// cards, notifications, 100 Issues.
 		expect(delays.at(-1)).toBe(
-			Math.ceil(((3 + 5 + 1 + 100) * 60_000) / REQUESTS_PER_MINUTE),
+			Math.ceil(((3 + 2 + 1 + 100) * 60_000) / REQUESTS_PER_MINUTE),
 		);
+	});
+
+	it.each(["/issues?filter=assigned", "/orgs/acme/projectsV2/7/items"])(
+		"hears what moves on the last page of %s, however many there are",
+		async (list) => {
+			const one = watch();
+			const behind = (last: string) =>
+				Array.from({ length: 12 }, (_, page) => [
+					{
+						id: page + 2,
+						html_url: `https://github.com/acme/app/issues/${String(page + 100)}${page === 11 ? last : ""}`,
+						updated_at: page === 11 ? last : "a",
+					},
+				]);
+			one.world.bodies[list]!.after = behind("0");
+			let wakes = 0;
+			const freshness = freshnessWith({
+				stands: () => undefined,
+				rest: one.rest,
+				token: () => Promise.resolve({ token: "t" }),
+				tracked: () => [],
+				boards: () => ["acme/7"],
+				refresh: () => Promise.resolve(),
+				wake: () => {
+					wakes += 1;
+				},
+				setTimer: (ms, run) => one.time.setTimer(ms, run),
+				now: () => one.time.state.now,
+			});
+			freshness.start();
+			await one.time.advance(0);
+			await one.time.advance(FRESH_MS);
+			expect(wakes).toBe(0);
+			one.world.bodies[list]!.after = behind("1");
+			await one.time.advance(FRESH_MS);
+			expect(wakes).toBe(1);
+		},
+	);
+
+	it("reads the notifications back to the newest it had seen, and no further", async () => {
+		const one = watch();
+		const thread = (number: number, at: string) => ({
+			updated_at: at,
+			reason: "subscribed",
+			subject: {
+				url: `https://api.github.com/repos/acme/app/issues/${String(number)}`,
+			},
+		});
+		const news = one.world.bodies["/notifications"]!;
+		news.body = [thread(1, "2026-11-05T00:00:01Z")];
+		news.after = [[thread(5, "2026-11-04T00:00:00Z")]];
+		const refreshed: string[] = [];
+		const freshness = freshnessWith({
+			stands: () => undefined,
+			rest: one.rest,
+			token: () => Promise.resolve({ token: "t" }),
+			tracked: () => [ISSUE],
+			boards: () => [],
+			refresh: (urls) => {
+				refreshed.push(...urls);
+				return Promise.resolve();
+			},
+			wake: () => undefined,
+			setTimer: (ms, run) => one.time.setTimer(ms, run),
+			now: () => one.time.state.now,
+		});
+		freshness.start();
+		await one.time.advance(0);
+		// A page of news about other items, and behind it one about this Issue.
+		news.v = 2;
+		news.body = [thread(2, "2026-11-05T00:00:09Z")];
+		news.after = [
+			[thread(5, "2026-11-05T00:00:08Z"), thread(1, "2026-11-05T00:00:01Z")],
+			[thread(5, "2026-11-04T00:00:00Z")],
+		];
+		await one.time.advance(FRESH_MS);
+		expect(refreshed).toEqual([ISSUE_URL]);
 	});
 
 	it("lists no items assigned to me with no Project registered: nothing is searched, so their membership wakes nothing", async () => {
 		const one = watch();
 		let wakes = 0;
-		const freshness = new GitHubFreshness({
+		const freshness = freshnessWith({
+			stands: () => undefined,
 			rest: one.rest,
 			token: () => Promise.resolve({ token: "t" }),
 			tracked: () => [ISSUE],
@@ -433,7 +546,7 @@ describe("REST's change detection", () => {
 		await one.time.advance(0);
 		one.world.bodies["/issues?filter=assigned"] = {
 			v: 2,
-			body: [{ html_url: ISSUE.url }],
+			body: [{ html_url: ISSUE_URL }],
 		};
 		await one.time.advance(FRESH_MS);
 		expect(
@@ -445,11 +558,11 @@ describe("REST's change detection", () => {
 	});
 
 	it("names a notification's subject by repository and number", () => {
-		expect(subjectKey("https://api.github.com/repos/Acme/App/pulls/12")).toBe(
-			"acme/app#12",
-		);
 		expect(
-			subjectKey("https://api.github.com/repos/acme/app/commits/abc"),
+			notificationKey("https://api.github.com/repos/Acme/App/pulls/12"),
+		).toBe("acme/app#12");
+		expect(
+			notificationKey("https://api.github.com/repos/acme/app/commits/abc"),
 		).toBeUndefined();
 	});
 });
@@ -487,7 +600,7 @@ function sourceWorld(world = baseWorld()) {
 	const rest = fakeRest(world);
 	const posted: { query: string; variables: Record<string, unknown> }[] = [];
 	const github = { state: "OPEN" };
-	const source = new GitHubItemSource({
+	const source = sourceWith({
 		settings: () => ({ projects: ["acme/7"], interval: "90s" }),
 		linked: () => linked.urls,
 		token: () => Promise.resolve({ token: "t" }),
@@ -575,7 +688,8 @@ describe("the GitHub source with REST's change detection", () => {
 		await one.time.advance(0);
 		await one.time.advance(90_000);
 		expect(passes(one.posted)).toBe(2);
-		expect(one.source.state().problem).toMatch(/REST change detection/u);
+		expect(one.source.state().problem).toBeUndefined();
+		expect(one.source.state().restPoll?.problem).toMatch(/502/u);
 	});
 
 	it("does not skip a pass while a task links an item no pass has read", async () => {
@@ -620,7 +734,13 @@ describe("the GitHub source with REST's change detection", () => {
 				},
 			]),
 		).resolves.toEqual([
-			{ at: 2, reason: expect.stringMatching(/404/u) as string },
+			{
+				at: 2,
+				reason: {
+					message: expect.stringMatching(/404/u) as string,
+					shown: expect.any(String) as string,
+				},
+			},
 		]);
 		// REST, with the blocker's REST id; no GraphQL mutation.
 		expect(one.rest.written).toEqual([
@@ -653,8 +773,7 @@ describe("the GitHub source with REST's change detection", () => {
 		expect(one.source.state().restPoll).toEqual({
 			at,
 			outcome: "failed",
-			problem:
-				"REST change detection: GitHub から取得できませんでした。 GitHub answered 403.",
+			problem: "GitHub から取得できませんでした。GitHub answered 403.",
 		});
 	});
 

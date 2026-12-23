@@ -1,0 +1,239 @@
+/* Messages: the person's bubble, the Agent's answer and its thinking, and
+   what came from someone else. */
+
+.conversation-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.conversation-user-text {
+  max-width: min(85%, 60ch);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--sunken);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-user-origin {
+  margin-bottom: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+/* A message's actions: unseen at rest, and brought up while the message is
+   pointed at, they have the keys, or one has just copied (an item's actions
+   are shown under the pointer). A finger has no hover: there they are drawn,
+   quiet. Under a person's message they keep their row, so nothing moves when
+   they come; an answer's are placed over its foot instead (below). */
+.conversation-message-actions {
+  display: flex;
+  min-height: var(--control-height-small);
+  align-items: center;
+  margin-top: 2px;
+  gap: var(--row-gap);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+@media (pointer: coarse) {
+  .conversation-message-actions {
+    opacity: var(--dim);
+  }
+}
+
+.conversation-user .conversation-message-actions {
+  justify-content: flex-end;
+}
+
+/* The message's own hover: a subagent's answers inside a tool call come up
+   only when they are pointed at, not the whole call. */
+:is(.conversation-user, .conversation-assistant, .conversation-other):hover
+  > .conversation-message-actions,
+.conversation-message-actions:focus-within,
+.conversation-message-actions:has([data-copied]) {
+  opacity: 1;
+}
+
+.conversation-assistant[data-streaming] .conversation-message-actions {
+  visibility: hidden;
+}
+
+/* An answer's actions take no row. The Agent says one thing in several
+   pieces, and a row under each made the page read as text, gap, glyph,
+   gap. They stand over the piece's trailing foot, on the surface's ground
+   so they read over a last line that runs that far. */
+.conversation-assistant {
+  position: relative;
+}
+
+.conversation-assistant > .conversation-message-actions {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin-top: 0;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+/* Icons only (`mac-icon-button`, small): what each does is its tooltip and
+   its accessible name. */
+.conversation-copy[data-copied] {
+  color: var(--status-idle);
+}
+
+/* The check springs in where the copy icon was. */
+.conversation-copy[data-copied] svg {
+  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
+}
+
+/* While an answer grows, a caret at its end, pulsing: an animated image
+   (`../styles/motion/caret.webp`, `scripts/motion_images.py`) used as the
+   mask over its colour, turned by the compositor alone, as the spinner is
+   (`macos.css`, `.mac-spinner`). Under reduced motion it stands, whole. */
+.conversation-markdown[data-streaming]
+  > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.conversation-markdown[data-streaming]
+  > :is(ul, ol):last-child
+  > li:last-child::after,
+.conversation-markdown[data-streaming]:empty::after {
+  display: inline-block;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  margin-left: var(--space-1);
+  background: var(--primary);
+  content: "";
+  mask: url("../styles/motion/caret.webp") center / 100% 100% no-repeat;
+}
+
+.conversation-markdown[data-streaming]:empty::after {
+  margin-left: 0;
+}
+
+/* ---------------------------------------------------- Thinking, plans */
+
+.conversation-thinking > summary {
+  display: inline-flex;
+  align-items: center;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-1);
+}
+
+.conversation-thinking > summary:hover {
+  color: var(--primary);
+}
+
+.conversation-thinking-text {
+  padding-left: var(--space-3);
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--secondary);
+  white-space: pre-wrap;
+}
+
+.conversation-thinking + * {
+  margin-top: var(--space-2);
+}
+
+/* A plan is a checklist: a card of steps, each with the mark that says how
+   it stands (`StatusMark`: a ring, the spinner, a check). */
+.conversation-checklist {
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0;
+  list-style: none;
+}
+
+.conversation-tool-body > .conversation-checklist {
+  margin: 0;
+  box-shadow: none;
+}
+
+.conversation-checklist > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.conversation-checklist .mac-status {
+  height: var(--leading);
+}
+
+.conversation-checklist > li[data-status="in_progress"] {
+  font-weight: var(--weight-medium);
+}
+
+.conversation-checklist > li[data-status="completed"] {
+  color: var(--secondary);
+}
+
+/* A message the Agent was given that the person did not send: on the left,
+   muted, in a card that says so — never the person's bubble. */
+.conversation-other {
+  max-width: min(85%, 60ch);
+  padding: var(--space-2) var(--space-3);
+  color: var(--secondary);
+}
+
+.conversation-other-label {
+  margin-bottom: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.conversation-other-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-other[data-folded] .conversation-other-text {
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+
+/* The person's answer to the Agent's questions, in their bubble: each
+   question quietly over what was chosen or written. */
+.conversation-answer + .conversation-answer {
+  margin-top: var(--space-2);
+}
+
+.conversation-answer-question {
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  white-space: normal;
+}
+
+.conversation-answer-header {
+  margin-right: var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.conversation-answer-given {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.conversation-answer-empty,
+.conversation-answer-notes {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+/* The person's message on its way to the CLI: the same bubble, quieter,
+   until the CLI's echo puts the message itself in its place. */
+.conversation-entry[data-sending] .conversation-user {
+  opacity: var(--dim);
+}
+
+.conversation-entry[data-sending] .conversation-message-actions {
+  visibility: hidden;
+}
+
+/* The message a rewind would go back to before, while Rewind asks. */
+.conversation-user[data-confirming] .conversation-user-text {
+  opacity: var(--dim);
+}

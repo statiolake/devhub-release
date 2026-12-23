@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ThemePreviewRowWire } from "../../ipc/contract.js";
+import type { ThemePreviewRowWire } from "../../ipc/modals.js";
 import { ShellTheme } from "./shellTheme.js";
 import { ThemePreview, themePreviewRows } from "./themePreview.js";
 

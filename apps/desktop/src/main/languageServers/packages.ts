@@ -1,5 +1,5 @@
 /**
- * Language servers from mason-registry (`docs/editor-extensions.md`,
+ * Language servers from mason-registry (`docs/language-servers.md`,
  * "Language servers from mason-registry"): a server whose settings name a
  * `package` is installed by DevHub, on this machine, for the place its
  * host runs on, and delivered there.
@@ -29,7 +29,10 @@
  * host shows the server `failed` with it.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { deliveredDirectory } from "../runtime/machineHome.js";
+import { createHash } from "node:crypto";
+import { Listeners } from "../../model/listeners.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 import {
 	existsSync,
 	readFileSync,
@@ -37,16 +40,14 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
-import type { LanguageServerConfig } from "../../model/config.js";
+import type { LanguageServerConfig } from "../../model/configTables/editor.js";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
-import {
-	machinePrefix,
-	type NodeProgram,
-	type ToolchainRuntime,
-} from "../runtime/runtime.js";
+import { type NodeProgram, type ToolchainRuntime } from "../runtime/runtime.js";
+import { machinePrefix, machineWhere } from "../../model/machineName.js";
+import { joined } from "../../model/japaneseSpacing.js";
 import {
 	gzip,
 	makeExecutable,
@@ -75,6 +76,8 @@ import { Pythons } from "./python.js";
 import { PackageLock, type LockedArtifact } from "./lock.js";
 import { npmArtifacts, npmBin, npmInstall, type NpmProgram } from "./npm.js";
 import {
+	withinPackage,
+	OWN_SERVER,
 	PackageRefused,
 	planPackage,
 	type MasonRegistry,
@@ -82,15 +85,16 @@ import {
 } from "./registry.js";
 import { RegistryFeed } from "./registryFeed.js";
 import { probeTarget, type PlaceTarget } from "./target.js";
-
-/** Under a place's `$HOME`, beside the other delivered things. */
-export const LANGUAGE_SERVERS_DIRECTORY = ".devhub-server/language-servers";
+import { Refusal } from "../../model/refusal.js";
+import { failureText, reasonOf } from "../../model/failure.js";
+import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
+import { isWithin } from "../../model/pathWithin.js";
 
 /** The file at the top of an installed package: its bins. */
 export const PACKAGE_MANIFEST = "devhub-package.json";
 
 const KIND: ArchiveKind = {
-	directory: LANGUAGE_SERVERS_DIRECTORY,
+	directory: deliveredDirectory("language-servers"),
 	sentinel: PACKAGE_MANIFEST,
 	what: "the language server package",
 };
@@ -137,11 +141,34 @@ export interface LanguageServerPackagesOptions {
 	log(line: string): void;
 }
 
+/** A package had on a place: installed, and the directory it is in there. */
+interface PackageOnPlace {
+	readonly installed: InstalledPackage;
+	readonly directory: string;
+	readonly target: PlaceTarget;
+}
+
+interface Attempt {
+	readonly server: PackageAsked;
+	/** The servers it is for, by name. */
+	readonly wanting: Set<string>;
+	readonly had: Promise<PackageOnPlace>;
+	/** How it failed: in which round (`tryAgain`), when, and the words; none while it is under way. */
+	failed?: {
+		readonly round: number;
+		readonly at: number;
+		readonly said: string;
+	};
+}
+
+/** How long a failure stands before a file of the server's language, opened, has it tried again. */
+const FAILURE_STANDS_MS = 60_000;
+
 /** The place a server runs on, as far as packages are concerned. */
 export type PackagePlace = Pick<
 	ToolchainRuntime,
 	| "id"
-	| "where"
+	| "names"
 	| "home"
 	| "exec"
 	| "nodeProgram"
@@ -161,6 +188,15 @@ export class LanguageServerPackages {
 		PackagePlace,
 		Map<string, Promise<InstalledPackage>>
 	>();
+	/**
+	 * A package for a place: under way, or failed, by its place and
+	 * `<name>@<version asked for>`. Every Workspace's host is given that one
+	 * attempt. A failure stands, given to whoever asks, until somebody who
+	 * wants the package looks again: `tryAgain`, `lookAgain`. Never by a timer.
+	 */
+	readonly #attempts = new WeakMap<PackagePlace, Map<string, Attempt>>();
+	#round = 0;
+	readonly #changed = new Listeners<() => void>();
 	readonly #archives = new Map<
 		string,
 		Promise<{ sha256: string; tgz: Uint8Array }>
@@ -204,45 +240,130 @@ export class LanguageServerPackages {
 	}
 
 	/**
-	 * The wire of a server whose settings name a package, on `place`: its
-	 * command the delivered bin, or `unavailable` saying why not.
+	 * `server` run out of the package `asked` for, on `place`: its command
+	 * the delivered bin, or `unavailable` saying why not.
 	 */
-	async serverWire(
-		name: string,
-		server: LanguageServerConfig & { readonly package: string },
+	async installed(
+		server: LspServerConfigWire,
+		asked: PackageAsked,
 		place: PackagePlace,
-		source: LspServerConfigWire["source"] = { kind: "settings" },
 	): Promise<LspServerConfigWire> {
-		const base: LspServerConfigWire = {
-			name,
-			source,
-			command: [...server.command],
-			languages: [...server.languages],
-			rootMarkers: [...server.rootMarkers],
-			rootRequired: server.rootRequired,
-			disable: [...server.disable],
-			// The settings tree's alone, as `languageServersWire`.
-			settings: {},
-			initOptions: {},
-			...(server.initOptionsSection === undefined
-				? {}
-				: { initOptionsSection: server.initOptionsSection }),
-		};
+		const { said, logged } = failedWords(asked.package, place);
+		let had: PackageOnPlace;
 		try {
-			const resolved = await this.#resolve(server, place);
-			return { ...base, ...resolved };
+			had = await this.#onPlace(server.name, asked, place);
 		} catch (failure: unknown) {
-			const why = failure instanceof Error ? failure.message : String(failure);
-			const line = `${machinePrefix(place.where, "で").trimEnd()}言語サーバーのパッケージ ${server.package} を用意できませんでした: ${why}`;
-			this.#options.log(line);
-			return { ...base, unavailable: line };
+			// Logged by the one attempt.
+			return { ...server, unavailable: said(failure) };
+		}
+		try {
+			return {
+				...server,
+				...(await this.#commandOf(server.command, place, had)),
+			};
+		} catch (failure: unknown) {
+			this.#options.log(logged(failure));
+			return { ...server, unavailable: said(failure) };
 		}
 	}
 
-	async #resolve(
-		server: LanguageServerConfig & { readonly package: string },
+	/** What failed is tried again when it is next asked for; what is under way goes on. */
+	tryAgain(): void {
+		this.#round += 1;
+	}
+
+	/**
+	 * A file of the servers `wanting` was opened on `place`, and they do not
+	 * run: a package of theirs that failed there a minute ago or more is
+	 * tried again now. Nobody is told anything unless it comes out otherwise
+	 * (`onDidChange`).
+	 */
+	lookAgain(place: PackagePlace, wanting: readonly string[]): void {
+		const now = this.#options.now().getTime();
+		for (const one of [...(this.#attempts.get(place)?.values() ?? [])])
+			if (
+				one.failed !== undefined &&
+				now - one.failed.at >= FAILURE_STANDS_MS &&
+				wanting.some((name) => one.wanting.has(name))
+			)
+				// Its failure is logged by the attempt, as every one's is.
+				this.#attempt(one.server, place, one.wanting).had.catch(
+					() => undefined,
+				);
+	}
+
+	/**
+	 * A package that had failed was had, or failed for another reason: every
+	 * host given the failure is to ask again.
+	 */
+	onDidChange(listener: () => void): void {
+		this.#changed.add(listener);
+	}
+
+	/** The package on `place`, by the one attempt every asker shares (`#attempts`). */
+	#onPlace(
+		name: string,
+		server: PackageAsked,
 		place: PackagePlace,
-	): Promise<Pick<LspServerConfigWire, "command" | "env" | "delivered">> {
+	): Promise<PackageOnPlace> {
+		const known = this.#attempts.get(place)?.get(attemptKey(server));
+		const attempt =
+			known !== undefined &&
+			(known.failed === undefined || known.failed.round === this.#round)
+				? known
+				: this.#attempt(server, place, known?.wanting);
+		attempt.wanting.add(name);
+		return attempt.had;
+	}
+
+	/** A new attempt, in the place of one that failed. */
+	#attempt(
+		server: PackageAsked,
+		place: PackagePlace,
+		wanting = new Set<string>(),
+	): Attempt {
+		let byPlace = this.#attempts.get(place);
+		if (byPlace === undefined) {
+			byPlace = new Map();
+			this.#attempts.set(place, byPlace);
+		}
+		const attempts = byPlace;
+		const key = attemptKey(server);
+		const before = attempts.get(key)?.failed;
+		const attempt: Attempt = {
+			server,
+			wanting,
+			had: this.#bring(server, place),
+		};
+		attempts.set(key, attempt);
+		const changed = (): void => {
+			if (before !== undefined) this.#changed.tell();
+		};
+		attempt.had.then(
+			() => {
+				// Had: asked again, it is found installed.
+				attempts.delete(key);
+				changed();
+			},
+			(failure: unknown) => {
+				const words = failedWords(server.package, place);
+				const said = words.said(failure);
+				attempt.failed = {
+					round: this.#round,
+					at: this.#options.now().getTime(),
+					said,
+				};
+				this.#options.log(words.logged(failure));
+				if (said !== before?.said) changed();
+			},
+		);
+		return attempt;
+	}
+
+	async #bring(
+		server: PackageAsked,
+		place: PackagePlace,
+	): Promise<PackageOnPlace> {
 		const registry = await this.registry();
 		const spec = registry.get(server.package);
 		const version = server.version ?? this.#lock.get(server.package)?.version;
@@ -254,8 +375,23 @@ export class LanguageServerPackages {
 			plan.kind === "golang"
 				? await this.build(plan, place, registry.tag)
 				: await this.install(plan, target, registry.tag);
-		const words =
-			server.command.length > 0 ? server.command : onlyBin(installed);
+		return {
+			installed,
+			target,
+			directory:
+				place.id === THIS_MACHINE || plan.kind === "golang"
+					? installed.directory
+					: (await this.deliver(installed, place)).directory,
+		};
+	}
+
+	/** What runs `command`, or the package's one bin: by what the bin needs on the place. */
+	async #commandOf(
+		command: readonly string[],
+		place: PackagePlace,
+		{ installed, directory, target }: PackageOnPlace,
+	): Promise<Pick<LspServerConfigWire, "command" | "env" | "delivered">> {
+		const words = command.length > 0 ? command : onlyBin(installed);
 		const [program = "", ...rest] = words;
 		const bin = installed.bins[program];
 		if (bin === undefined) {
@@ -263,10 +399,6 @@ export class LanguageServerPackages {
 				`${installed.package} ${installed.version} に ${program} という実行ファイルはありません。あるのは ${Object.keys(installed.bins).join(", ") || "なし"} です`,
 			);
 		}
-		const directory =
-			place.id === "local" || plan.kind === "golang"
-				? installed.directory
-				: (await this.deliver(installed, place)).directory;
 		const file = posix.join(directory, bin.path);
 		// The words before `rest` are DevHub's own, installed and delivered
 		// by it (`delivered`); the server's arguments are not.
@@ -278,8 +410,9 @@ export class LanguageServerPackages {
 		if (!bin.node) return { command: [file, ...rest], delivered: 1 };
 		const node: NodeProgram = await place.nodeProgram();
 		if (node.kind === "unavailable") {
-			throw new Error(
-				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason}`,
+			throw new Refusal(
+				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason.message}`,
+				`実行ファイル ${program} は JavaScript ですが、DevHub の Node がありません: ${node.reason.shown}`,
 			);
 		}
 		return {
@@ -335,97 +468,92 @@ export class LanguageServerPackages {
 			};
 		}
 		const said = `${plan.package} ${plan.version} (${plan.target})`;
-		const staging = `${directory}.${randomUUID().slice(0, 8)}.installing`;
-		await rm(staging, { recursive: true, force: true });
-		await mkdir(staging, { recursive: true });
 		try {
-			let artifacts: LockedArtifact[];
-			if (plan.kind === "files") {
-				artifacts = [];
-				for (const one of plan.downloads) {
-					const bytes = await download(this.#options.fetcher, one.url);
-					artifacts.push({
-						url: one.url,
-						digest: createHash("sha256").update(bytes).digest("hex"),
-					});
-					let entries;
-					try {
-						entries = unpackDownload(posix.basename(one.out), bytes);
-					} catch (failure: unknown) {
-						throw new Error(
-							`${one.url} could not be unpacked: ${failure instanceof Error ? failure.message : String(failure)}`,
-						);
+			const record = await replaceDirectory(directory, async (staging) => {
+				let artifacts: LockedArtifact[];
+				if (plan.kind === "files") {
+					artifacts = [];
+					for (const one of plan.downloads) {
+						const bytes = await download(this.#options.fetcher, one.url);
+						artifacts.push({
+							url: one.url,
+							digest: createHash("sha256").update(bytes).digest("hex"),
+						});
+						let entries;
+						try {
+							entries = unpackDownload(posix.basename(one.out), bytes);
+						} catch (failure: unknown) {
+							throw new Refusal(
+								`${one.url} could not be unpacked: ${failureText(failure)}`,
+								`${one.url} を展開できませんでした。ダウンロードが途中で切れたか、DevHub の扱えない中身です。もう一度試してください。それでも同じなら、このパッケージは DevHub では使えません。${OWN_SERVER}`,
+								{ cause: failure },
+							);
+						}
+						writeEntries(join(staging, posix.dirname(one.out)), entries);
 					}
-					writeEntries(join(staging, posix.dirname(one.out)), entries);
-				}
-			} else if (plan.kind === "pypi") {
-				const here = await this.target(this.#local);
-				const python = await this.pythons.here(this.pythons.build(here));
-				// The place must have a Python of DevHub's, said before pip runs.
-				this.pythons.build(place);
-				artifacts = await pipInstall(
-					{
-						python,
-						version: this.pythons.version,
-						index: this.#options.pypiIndex ?? PYPI_INDEX,
-					},
-					staging,
-					plan.specs,
-					place,
-					here,
-					join(this.#options.root, "pip-cache"),
-				);
-			} else if (plan.kind === "npm") {
-				const npm = await this.#options.npm();
-				const skipped = await npmInstall(
-					npm,
-					staging,
-					plan.specs,
-					place,
-					join(this.#options.root, "npm-cache"),
-				);
-				for (const script of skipped)
-					this.#options.log(
-						`${said}: npm did not run ${script}: DevHub runs no package's script`,
+				} else if (plan.kind === "pypi") {
+					const here = await this.target(this.#local);
+					const python = await this.pythons.here(this.pythons.build(here));
+					// The place must have a Python of DevHub's, said before pip runs.
+					this.pythons.build(place);
+					artifacts = await pipInstall(
+						{
+							python,
+							version: this.pythons.version,
+							index: this.#options.pypiIndex ?? PYPI_INDEX,
+						},
+						staging,
+						plan.specs,
+						place,
+						here,
+						join(this.#options.root, "pip-cache"),
 					);
-				artifacts = npmArtifacts(staging);
-			} else {
-				throw new Error(`a ${plan.kind} package is not installed here`);
-			}
-			this.#lock.verifyAndRecord(
-				plan.package,
-				plan.version,
-				plan.source.replace(/@[^@]*$/u, ""),
-				plan.target,
-				artifacts,
-				registry,
-				this.#options.now(),
-			);
-			const bins = resolveBins(staging, plan);
-			const record: Omit<InstalledPackage, "directory"> = {
-				package: plan.package,
-				version: plan.version,
-				target: plan.target,
-				registry,
-				bins,
-			};
-			writeFileSync(
-				join(staging, PACKAGE_MANIFEST),
-				`${JSON.stringify(record, null, 2)}\n`,
-			);
-			await rm(directory, { recursive: true, force: true });
-			await mkdir(join(directory, ".."), { recursive: true });
-			await rename(staging, directory);
+				} else if (plan.kind === "npm") {
+					const npm = await this.#options.npm();
+					const skipped = await npmInstall(
+						npm,
+						staging,
+						plan.specs,
+						place,
+						join(this.#options.root, "npm-cache"),
+					);
+					for (const script of skipped)
+						this.#options.log(
+							`${said}: npm did not run ${script}: DevHub runs no package's script`,
+						);
+					artifacts = npmArtifacts(staging);
+				} else {
+					throw new Error(`a ${plan.kind} package is not installed here`);
+				}
+				this.#lock.verifyAndRecord(
+					plan.package,
+					plan.version,
+					plan.source.replace(/@[^@]*$/u, ""),
+					plan.target,
+					artifacts,
+					registry,
+					this.#options.now(),
+				);
+				const record: Omit<InstalledPackage, "directory"> = {
+					package: plan.package,
+					version: plan.version,
+					target: plan.target,
+					registry,
+					bins: resolveBins(staging, plan),
+				};
+				writeFileSync(
+					join(staging, PACKAGE_MANIFEST),
+					`${JSON.stringify(record, null, 2)}\n`,
+				);
+				return record;
+			});
 			this.#options.log(
 				`installed ${said} from ${plan.source} (mason-registry ${registry})`,
 			);
 			return { ...record, directory };
 		} catch (failure: unknown) {
-			await rm(staging, { recursive: true, force: true });
 			if (failure instanceof PackageRefused) throw failure;
-			throw new Error(
-				`${said}: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
+			throw about(said, failure);
 		}
 	}
 
@@ -463,10 +591,13 @@ export class LanguageServerPackages {
 	): Promise<InstalledPackage> {
 		const said = `${plan.package} ${plan.version} (${plan.target})`;
 		try {
-			const here = place.id === "local";
+			const here = place.id === THIS_MACHINE;
 			const base = here
 				? this.#options.root
-				: posix.join(await place.home(), LANGUAGE_SERVERS_DIRECTORY);
+				: posix.join(
+						await place.home(),
+						deliveredDirectory("language-servers"),
+					);
 			const directory = here
 				? this.#directory(plan)
 				: posix.join(base, "packages", plan.package, plan.version, plan.target);
@@ -513,14 +644,12 @@ export class LanguageServerPackages {
 				throw failure;
 			}
 			this.#options.log(
-				`built ${said}${place.where} from ${plan.source} with ${built.goVersion || "its go"} (mason-registry ${registry})`,
+				`built ${said}${machineWhere(place.names)} from ${plan.source} with ${built.goVersion || "its go"} (mason-registry ${registry})`,
 			);
 			return { ...record, directory };
 		} catch (failure: unknown) {
 			if (failure instanceof PackageRefused) throw failure;
-			throw new Error(
-				`${said}: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
+			throw about(said, failure);
 		}
 	}
 
@@ -544,7 +673,7 @@ export class LanguageServerPackages {
 					};
 				}
 				const tgz = gzip(treeTar(installed.directory));
-				await writeFile(path, tgz);
+				await replaceFile(path, (staged) => writeFile(staged, tgz));
 				return { sha256: createHash("sha256").update(tgz).digest("hex"), tgz };
 			})();
 			this.#archives.set(installed.directory, known);
@@ -561,6 +690,37 @@ export class LanguageServerPackages {
 		const { sha256, tgz } = await this.archive(installed);
 		return deliverArchive(place, KIND, sha256, tgz);
 	}
+}
+
+/** What names a package and the version asked for, in a server's settings. */
+type PackageAsked = Pick<LanguageServerConfig, "version"> & {
+	readonly package: string;
+};
+
+function attemptKey(server: PackageAsked): string {
+	return `${server.package}@${server.version ?? ""}`;
+}
+
+/** What is said, and what is logged, of a package `place` could not have. */
+function failedWords(
+	name: string,
+	place: PackagePlace,
+): {
+	readonly said: (failure: unknown) => string;
+	readonly logged: (failure: unknown) => string;
+} {
+	const line = (why: string): string =>
+		`${joined(machinePrefix(place.names, "で"), "言語サーバーの")}パッケージ ${name} を用意できませんでした: ${why}`;
+	return {
+		said: (failure) => line(reasonOf(failure).shown),
+		logged: (failure) => line(reasonOf(failure).message),
+	};
+}
+
+/** A failure of `said` (a package at a version for a target), naming it. */
+function about(said: string, failure: unknown): Refusal {
+	const { message, shown } = reasonOf(failure);
+	return new Refusal(`${said}: ${message}`, `${said}: ${shown}`);
 }
 
 function onlyBin(installed: InstalledPackage): string[] {
@@ -607,18 +767,14 @@ export function resolveBins(
 				`${plan.package} の実行ファイル ${name} は ${kind ?? ""} のプログラム (${expression}) で、DevHub は実行しません`,
 			);
 		}
-		if (bin.path.startsWith("../") || bin.path.startsWith("/"))
-			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} がパッケージの外にあります (${bin.path})`,
-			);
-		const file = join(directory, bin.path);
+		const file = join(directory, withinPackage(plan.package, name, bin.path));
 		if (!existsSync(file))
 			throw new PackageRefused(
 				`${plan.package} の実行ファイル ${name} は ${bin.path} ですが、パッケージにありません`,
 			);
 		const real = realpathSync(file);
 		const root = realpathSync(directory);
-		if (real !== root && !real.startsWith(`${root}/`))
+		if (!isWithin(real, root))
 			throw new PackageRefused(
 				`${plan.package} の実行ファイル ${name} は ${bin.path} で、パッケージの外につながっています`,
 			);

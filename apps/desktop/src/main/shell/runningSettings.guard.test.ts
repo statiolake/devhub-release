@@ -14,6 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -31,7 +32,7 @@ function sources(): readonly {
 				continue;
 			}
 			if (!/\.(ts|tsx|mts)$/.test(entry.name)) continue;
-			if (/\.test\.tsx?$/.test(entry.name)) continue;
+			if (isTestSupport(entry.name)) continue;
 			found.push({
 				path: relative(SRC, path).split(sep).join("/"),
 				code: withoutComments(readFileSync(path, "utf8")),
@@ -57,20 +58,37 @@ function offenders(pattern: RegExp, allowed: readonly string[]): string[] {
 }
 
 const OWNER = "main/shell/runningSettings.ts";
-const MODEL = "model/config.ts";
+/** The model that defines the file: what it says, what of it is read, what is written, who holds it. */
+const MODEL = [
+	"model/config.ts",
+	"model/configPaths.ts",
+	"model/configPermissions.ts",
+	"model/configReading.ts",
+	"model/configStore.ts",
+	"model/configWriting.ts",
+];
 
 describe("the settings file", () => {
 	it("is found by the sources", () => {
 		// A walk that found nothing would pass every rule below.
 		const paths = sources().map(({ path }) => path);
 		expect(paths).toContain(OWNER);
-		expect(paths).toContain(MODEL);
+		for (const path of MODEL) expect(paths).toContain(path);
 		expect(paths).toContain("main/shell/appController.ts");
 	});
 
 	it("is opened by RunningSettings alone", () => {
-		expect(offenders(/\bConfigStore\b/, [OWNER, MODEL])).toEqual([]);
-		expect(offenders(/\bdefaultConfigPaths\b/, [OWNER, MODEL])).toEqual([]);
+		expect(
+			offenders(/\bConfigStore\b/, [OWNER, "model/configStore.ts"]),
+		).toEqual([]);
+		expect(
+			offenders(/\bdefaultConfigPaths\b/, [
+				OWNER,
+				"model/configPaths.ts",
+				// Tells the shell scripts that start a DevHub where the file is; reads nothing.
+				"main/profilePaths.ts",
+			]),
+		).toEqual([]);
 		// A new profile's file is copied in on the way to being opened.
 		expect(
 			offenders(/\bseedProfileSettings\b/, [OWNER, "main/profileSeed.ts"]),
@@ -79,25 +97,24 @@ describe("the settings file", () => {
 
 	it("is parsed and validated by the model that defines it, for RunningSettings", () => {
 		expect(
-			offenders(/\b(parseConfigText|parseConfig|interpretConfig)\s*\(/, [
-				MODEL,
-			]),
+			offenders(/\b(parseConfigText|parseConfig|interpretConfig)\s*\(/, MODEL),
 		).toEqual([]);
 	});
 
 	it("is named nowhere else", () => {
 		// The file's name, as code: a path built from it is a second reader in
-		// the making. The Settings page says the name, and never reads it.
+		// the making. A message says the name, and never reads the file.
 		expect(
-			offenders(
-				/\b(CONFIG_FILE_NAME|LOCAL_CONFIG_FILE_NAME|LEGACY_CONFIG_FILE_NAME)\b/,
-				[MODEL, "main/profileSeed.ts"],
-			),
+			offenders(/join\([^;]*\bSETTINGS_FILE_NAME\b/, [
+				...MODEL,
+				"main/profileSeed.ts",
+			]),
 		).toEqual([]);
 		expect(
 			offenders(/["'`]settings(\.local)?\.toml["'`]/, [
-				MODEL,
-				"ipc/settings.ts",
+				"model/workspaceSettings.ts",
+				// The names it had, to say of such a file that it is not read.
+				"model/configPaths.ts",
 			]),
 		).toEqual([]);
 	});

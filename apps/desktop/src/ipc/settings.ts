@@ -1,381 +1,47 @@
 /**
  * The Settings window's contract with the main process.
  *
- * A port of the Tauri app's generated settings contract. The config shape is
- * the same one `config.toml` holds, in the camelCase the page reads; a save
- * carries the revision it was drafted from, so an edit made in a text editor
- * while Settings was open is a refusal rather than a silent overwrite.
+ * The settings cross it as they are (`Config`), but for the keys the file
+ * gives as plain text, which are masked (`maskConfig`). What the page sends is
+ * never the settings but the change it means (`SettingsChange`), which main
+ * makes to them as they are by then and answers with how they stand.
  *
  * Changing the tmux socket is the one setting that is not just a value in a
  * file: DevHub's terminal sessions live on that socket, so moving to another
  * one moves them. It therefore has a contract of its own — look at the socket
  * being asked for (`socketPreflight`), then migrate onto it (`socketApply`) —
- * rather than riding along on an ordinary save.
+ * rather than being an ordinary change.
  */
 
-export const SETTINGS_SCHEMA_VERSION = 1 as const;
-
-import type { CliStart } from "../model/cliDefaults.js";
-import type { KeybindingSpec } from "../model/keybindings.js";
-import type { SshKeyEntry } from "../model/sshKeys.js";
+import type { AvailableTheme } from "../model/themes/theme.js";
+import type { ChangedEntry } from "../model/configPermissions.js";
+import type { SocketPreflight } from "../model/socketPreflight.js";
+import type { SettingsChange, SettingsEdit } from "../model/settingsChange.js";
+import type { Config } from "../model/config.js";
+import type { ConfigDiagnostic } from "../model/configError.js";
+import { type MachineNames } from "../model/machineName.js";
+import type { AppErrorWire, Readout } from "./failure.js";
+import { type Bridge, call, family, nothing, push, state } from "./calls.js";
+import {
+	anything,
+	flag,
+	either,
+	kindsOf,
+	listOf,
+	optional,
+	record,
+	type Take,
+	takes,
+	whole,
+	text,
+} from "./takes.js";
 import type { ExtensionsSettingsApi } from "./extensions.js";
+import type { SecretsSettingsApi } from "./secrets.js";
 import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
-import type { AgentActionTriggerWire } from "./contract.js";
-import type { VoiceModelId, VoiceSetupApi } from "./voice.js";
-import type { LspClientFeature } from "./extensionHost.js";
-
-export type SettingsAgentProfileKindWire =
-	| "codex"
-	| "claude"
-	| "cursor"
-	| "opencode"
-	| "acp"
-	| "custom";
-
-export interface SettingsAgentProfileWire {
-	readonly id: string;
-	readonly displayName: string;
-	readonly kind: SettingsAgentProfileKindWire;
-	/** The program to run. `kind` only says whose screen it is. */
-	readonly command: string;
-	readonly args: readonly string[];
-	readonly env: Record<string, string>;
-	/** `secret_env`: variable → its secret reference (`devhub://…`, `op://…`); edited in the TOML. */
-	readonly secretEnv: Record<string, string>;
-	/** `hidden`: kept out of the person's agent-start pickers and menus. */
-	readonly hidden: boolean;
-	/** `description`: what it is good and bad at ("" for none), for the orchestrator. */
-	readonly description: string;
-	/** `advisor` ("" for none): a `claude` profile's `--advisor` model. */
-	readonly advisor: string;
-	/** `bare`: a GUI session with no tools and the least of a system prompt (Claude, Codex). */
-	readonly bare: boolean;
-}
-
-/**
- * The appearance: which colour theme DevHub wears, and in which mode.
- *
- * `theme` is `[appearance] theme` as written — one name, or
- * `light:<name>,dark:<name>` — naming a built-in theme or one of the file's
- * `[themes.<name>]` (`SettingsCustomThemeWire`, carried whole so a save keeps
- * them). DevHub's window, its terminals and its Editor are all derived
- * from it.
- *
- * `mode` decides which half applies — *which appearance is this process in*,
- * which is the OS's question (see `main/shell/appearanceMode.ts`).
- */
-export interface SettingsAppearanceWire {
-	/** `auto`, `light` or `dark` — see `model/config.ts`. */
-	readonly mode: string;
-	/** `appearance.theme`: a theme name, or `light:<name>,dark:<name>`. */
-	readonly theme: string;
-	readonly sidebarDensity: string;
-	/** `system` or `hidden` — see `model/config.ts`. Takes a relaunch. */
-	readonly titleBar: string;
-	readonly terminalFontFamily: string;
-	readonly terminalFontSize: number;
-	readonly terminalLineHeight: number;
-	readonly terminalFontThicken: boolean;
-	readonly terminalScrollSensitivity: number;
-	/**
-	 * Carried verbatim rather than edited everywhere: a save rebuilds the whole
-	 * appearance table, so a field the page does not round-trip is a field every
-	 * save silently resets.
-	 */
-	readonly terminalMargin: number;
-}
-
-/** One `[themes.<name>]` table, as the file says it. */
-export interface SettingsCustomThemeWire {
-	readonly name: string;
-	readonly background: string;
-	readonly foreground: string;
-	readonly cursor?: string;
-	readonly cursorText?: string;
-	readonly selectionBackground?: string;
-	readonly selectionForeground?: string;
-	readonly palette: readonly string[];
-}
-
-export interface SettingsGeneralWire {
-	readonly importLoginEnvironment: boolean;
-	readonly notifyOnIdle: boolean;
-	readonly notifySound: boolean;
-	/** `general.notice_seconds`. */
-	readonly noticeSeconds: number;
-	/** `general.terminal_idle_seconds`. */
-	readonly terminalIdleSeconds: number;
-}
-
-export interface SettingsRuntimeConfigWire {
-	readonly shell: string;
-	readonly git: string;
-	readonly op: string;
-	readonly tmuxSocketName: string;
-	readonly tmuxArgs: readonly string[];
-}
-
-export type SettingsWorkspaceKindWire =
-	| "directory"
-	| "git_repository"
-	| "git_worktree";
-
-export type SettingsWorkspaceSourceWire =
-	| {
-			readonly type: "filesystem";
-			readonly id: string;
-			readonly path: string;
-			readonly minDepth: number;
-			readonly maxDepth: number | null;
-			readonly kinds: readonly SettingsWorkspaceKindWire[];
-			readonly includeHidden: boolean;
-			readonly excludeNames: readonly string[];
-	  }
-	| {
-			readonly type: "command";
-			readonly id: string;
-			readonly command: readonly string[];
-			readonly timeoutMs: number;
-	  }
-	| {
-			readonly type: "date";
-			readonly id: string;
-			/** A path with date tokens in it — see `model/dateTemplate.ts`. */
-			readonly path: string;
-			readonly createIfMissing: boolean;
-	  };
-
-/** One action, and the wording it is sent with. */
-export interface SettingsAgentActionWire {
-	/** What fires it. The tree groups by this, and it is spelled in the file. */
-	readonly trigger: AgentActionTriggerWire;
-	readonly id: string;
-	readonly displayName: string;
-	readonly template: string;
-	/** Whether the wording is shown for review before it is sent. */
-	readonly confirmBeforeSend: boolean;
-	/**
-	 * Whether a Smart Button is drawn for it while its condition holds. Always
-	 * false for an Issue action, which has no button.
-	 */
-	readonly button: boolean;
-	/** False is how one DevHub ships is taken away. */
-	readonly enabled: boolean;
-}
-
-/**
- * The keyboard, as the Settings window reads and writes it: the person's
- * `[[keybindings]]` exactly as `settings.toml` holds them, over DevHub's
- * defaults (`model/keybindings.ts`). Overrides and not the whole table, so a
- * DevHub that adds a binding does not find it deleted by a file this window
- * saved before it existed.
- */
-export type SettingsKeybindingsWire = readonly KeybindingSpec[];
-
-/** `[editor.language_servers.<name>]`, as `LanguageServerConfig`. */
-export interface SettingsLanguageServerWire {
-	readonly command: readonly string[];
-	/** A mason-registry package that provides the program (`LanguageServerConfig.package`). */
-	readonly package?: string;
-	readonly version?: string;
-	readonly languages: readonly string[];
-	readonly rootMarkers: readonly string[];
-	readonly rootRequired: boolean;
-	readonly disable: readonly LspClientFeature[];
-	readonly initOptionsSection?: string;
-	/** `person_only` (`LanguageServerConfig.personOnly`). */
-	readonly personOnly: readonly string[];
-}
-
-/** `[extensions."owner/repo"]`, as `ExtensionConfig`. */
-export interface SettingsExtensionWire {
-	readonly version: string;
-	readonly enabled: boolean;
-	readonly secrets: Readonly<Record<string, string>>;
-	readonly hosts: Readonly<Record<string, readonly string[]>>;
-}
-
-export interface SettingsConfigWire {
-	readonly version: number;
-	readonly general: SettingsGeneralWire;
-	readonly runtimes: SettingsRuntimeConfigWire;
-	readonly appearance: SettingsAppearanceWire;
-	/** `[themes.<name>]`, carried verbatim: the page does not edit them. */
-	readonly themes: readonly SettingsCustomThemeWire[];
-	/**
-	 * `[terminal]`: `macOptionIsMeta` is `false`, `true` or `"left"` — what
-	 * Option is in DevHub's own terminals. See `MacOptionIsMeta` in
-	 * `model/config.ts`.
-	 */
-	readonly terminal: {
-		readonly macOptionIsMeta: boolean | "left";
-		/** `[terminal] remote_clipboard_read`. */
-		readonly remoteClipboardRead: boolean;
-		/** `[terminal] agent_access` (`model/terminalModes.ts`). */
-		readonly agentAccess: "off" | "text" | "full";
-	};
-	/**
-	 * `[editor]`: `settings` are the Editor's settings the file sets, by key
-	 * (`model/editorSettings.ts`), each with a control generated from its
-	 * declaration; `languageServers` is `[editor.language_servers.<name>]`,
-	 * which the page lists and the file edits. `languages` are
-	 * `[language.<id>.editor]`: the values for one language's buffers.
-	 */
-	readonly editor: {
-		readonly settings: Readonly<Record<string, boolean | number | string>>;
-		readonly languages: Readonly<
-			Record<string, Readonly<Record<string, boolean | number | string>>>
-		>;
-		readonly languageServers: Readonly<
-			Record<string, SettingsLanguageServerWire>
-		>;
-	};
-	/** `[extensions."owner/repo"]`: the page lists them and turns one on or off. */
-	readonly extensions: Readonly<Record<string, SettingsExtensionWire>>;
-	/**
-	 * `[voice]`: whether voice input is on, and which model it reads. The
-	 * page does not turn it on by saving this: that asks first and may
-	 * download (`VoiceSetupApi.enable`), so a save carries it as it is.
-	 */
-	readonly voice: {
-		readonly enabled: boolean;
-		readonly model: VoiceModelId;
-	};
-	/** `[browser]`: what every Agent may do with the built-in browser until the person changes its own (`model/browserAccess.ts`). */
-	readonly browser: {
-		readonly agentAccess: readonly (
-			| "full_session"
-			| "private"
-			| "send_files"
-			| "receive_files"
-			| "fill_logins"
-		)[];
-	};
-	/**
-	 * `[web]`: the page for a phone (`docs/web-ui.md`). Carried so that a save
-	 * keeps it; the page has no fields for it yet — it is edited in the file.
-	 */
-	readonly web: {
-		readonly enabled: boolean;
-		readonly host: string;
-		readonly port: number;
-		readonly url?: string;
-	};
-	/**
-	 * `[claude]`: the Claude billing order, the API backend and the API spend (`docs/claude-billing.md`).
-	 * Names keys by their references, never a key.
-	 */
-	readonly claude: {
-		readonly api_switch: boolean;
-		readonly api_before_extra_usage: boolean;
-		readonly api_switch_weekly_percent: number;
-		readonly api_switch_five_hour: "ask" | "auto" | "never";
-		readonly api_monthly_limit_usd: number;
-		readonly accounts: readonly string[];
-		readonly api_keys: readonly string[];
-	};
-	/**
-	 * `[secrets]` (`docs/secrets.md`): references, never a value; edited in
-	 * the TOML. `agentAccess`, the grants beside the browser's every Agent
-	 * starts at, is set on the General screen with the browser's.
-	 */
-	readonly secrets: {
-		readonly forAgents: readonly string[];
-		readonly rememberUntilQuit: readonly string[];
-		readonly agentAccess: readonly "secrets_for_programs"[];
-	};
-	/** `[credentials]` (`docs/secrets.md`): where logins are found; edited in the TOML. */
-	readonly credentials: { readonly sources: readonly string[] };
-	/**
-	 * `[ssh]` (`docs/secrets.md`, "SSH"): references and paths, never a
-	 * value. `keys` (`[[ssh.keys]]`) is edited in the TOML; `agent`, the
-	 * person's ssh-agent DevHub's own ssh passes through to, on the General
-	 * screen.
-	 */
-	readonly ssh: {
-		readonly keys: readonly SshKeyEntry[];
-		readonly agent: string | undefined;
-	};
-	readonly keybindings: SettingsKeybindingsWire;
-	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
-	/** `[scratch]`: where Scratch is, `daily = "~/junk/YYYYMMDD"`. */
-	readonly scratch: { readonly daily: string };
-	/** `[projects]`: where new projects go; absent means derived from the sources. */
-	readonly projects: { readonly directory: string | undefined };
-	/** `[orchestrator]`: see `model/orchestratorSettings.ts`. */
-	readonly orchestrator: {
-		readonly root: string | undefined;
-		/** `model`: the orchestrator's own session's `--model`. */
-		readonly model: string | undefined;
-		/** `effort`: its `--effort`. */
-		readonly effort: string | undefined;
-		/** `env`: every orchestrator session's environment. */
-		readonly env: Readonly<Record<string, string>>;
-		/** `secret_env`: its variables given by secret reference; edited in the TOML. */
-		readonly secretEnv: Readonly<Record<string, string>>;
-		/** `[orchestrator.purposes]`: the profiles of each purpose (`PURPOSES`, `model/orchestratorSettings.ts`), by priority. */
-		readonly purposes: Readonly<
-			Partial<
-				Record<"quick_text" | "screener" | "gate_checker", readonly string[]>
-			>
-		>;
-		/** `usage_limit_percent`: a provider at or over it is skipped (90). */
-		readonly usageLimitPercent: number;
-		readonly eventPrompt: string;
-		readonly initPrompt: string | undefined;
-		/** `worker_guide`: the person's policy for choosing members, in words. */
-		readonly workerGuide: string | undefined;
-		/** `[orchestrator.texts]`: injected texts replaced by name. */
-		readonly texts: Readonly<Record<string, string>>;
-		/** Event type patterns (`github.*`, `!agent.started`). */
-		readonly events: readonly string[];
-		/** `devhub --tell` operations the orchestrator may run unasked (`agent stop`). */
-		readonly permissions: readonly string[];
-		/** At or over this percent of a plan window, full switches to saving (`80`). */
-		readonly savingThreshold: number;
-		/** Saving: one delivery from the event queue per this (`5m`). */
-		/** The most tasks running at once in full (`5`); saving and off: 2. */
-		readonly maxRunning: number;
-		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
-		readonly forkDeliveries: boolean;
-		/** `[orchestrator.auto_off]`: off at every hour on the hour in the window. */
-		readonly autoOff: {
-			readonly enabled: boolean;
-			readonly from: string;
-			readonly until: string;
-		};
-		/** `[orchestrator.github]`. */
-		readonly githubProjects: readonly string[];
-		readonly githubInterval: string;
-		/** `[[orchestrator.timers]]`. */
-		readonly timers: readonly {
-			readonly name: string;
-			readonly interval: string;
-		}[];
-	};
-	/**
-	 * `[agents]`: whether (and with what words) a GUI Agent a usage limit
-	 * stopped is gone on with once it resets, and how GUI Agents are kept.
-	 */
-	readonly agents: {
-		readonly resumeAfterLimit: boolean;
-		readonly resumeAfterLimitMessage: string;
-		/** `auto_compact_before_cache_expiry`, with its config-only tuning carried through. */
-		readonly autoCompactBeforeCacheExpiry: boolean;
-		readonly autoCompactLeadSeconds: number;
-		readonly autoCompactMinTokens: number;
-		/** `sleep_idle_after_seconds`: 0 never. */
-		readonly sleepIdleAfterSeconds: number;
-		/** `group_budget`: a group chat's budget of turns by 指名 a round starts with. */
-		readonly groupBudget: number;
-		/** `[agents.claude]` / `[agents.codex]` (`model/cliDefaults.ts`). */
-		readonly claude: CliStart;
-		readonly codex: CliStart;
-	};
-	readonly agentProfiles: readonly SettingsAgentProfileWire[];
-	readonly agentActions: readonly SettingsAgentActionWire[];
-}
+import type { KeyStateWire } from "./appShell.js";
+import type { VoiceSetupApi } from "./voice.js";
+import type { TomlPath } from "../model/tomlPath.js";
 
 /**
  * How a configured runtime was looked for. It travels with the failure because
@@ -394,82 +60,14 @@ export interface SettingsUnavailableRuntimeWire {
 	/** The configured value, verbatim: a command name or a path. */
 	readonly configured: string;
 	readonly lookup: SettingsRuntimeLookupWire;
-	/**
-	 * The machine the search ran on, as `Runtime.where` says it (` on
-	 * build-box`, ` in the dev container for /src/api`). Absent for this Mac,
-	 * whose `where` is empty.
-	 */
-	readonly where?: string;
+	/** The machine the search ran on (`Runtime.names`). Absent for this Mac. */
+	readonly machine?: MachineNames;
 }
 
 export type SettingsResolvedRuntimeWire =
 	| { readonly kind: "absolute_path"; readonly value: string }
 	| { readonly kind: "command_name"; readonly value: string }
 	| SettingsUnavailableRuntimeWire;
-
-/** How many search directories one message may name before it summarises. */
-export const MAX_SEARCHED_DIRECTORIES = 12;
-
-/**
- * The sentence a missing runtime is always shown as, wherever it is shown.
- *
- * Every caller — the Settings window's Runtimes section, the terminal failure
- * surface, the agent failure surface — renders this exact string, so a person
- * who reads one and then another is not left wondering whether they are two
- * different problems.
- */
-export function runtimeUnavailableMessage(
-	resolved: SettingsUnavailableRuntimeWire,
-): string {
-	const where = resolved.where ?? "";
-	if (resolved.lookup.kind === "explicit") {
-		// The path once: it is usually exactly what was configured, and only a
-		// `~` expanded is worth saying twice.
-		const path = resolved.lookup.path;
-		const named =
-			path === resolved.configured
-				? path
-				: `'${resolved.configured}' (${path})`;
-		return `DevHub could not find ${named}${where}.`;
-	}
-	const name = `'${resolved.configured}'`;
-	const directories = resolved.lookup.directories;
-	if (directories.length === 0) {
-		return `DevHub could not find ${name} on PATH${where} (PATH is empty).`;
-	}
-	const shown = directories.slice(0, MAX_SEARCHED_DIRECTORIES);
-	const more = directories.length - shown.length;
-	const searched =
-		shown.join(", ") + (more > 0 ? `, and ${String(more)} more` : "");
-	return `DevHub could not find ${name} on PATH${where} (looked in: ${searched}).`;
-}
-
-/**
- * The same failure, with the reason the PATH was short when there is one.
- *
- * A lookup searches the environment DevHub ended up with, and that environment
- * is the user's login one *unless the import failed* — a shell profile slower
- * than the timeout leaves DevHub running on the four directories launchd hands
- * a Finder launch. The lookup then fails for a reason that has nothing to do
- * with the tool being missing, and saying only "could not find 'claude' on
- * PATH" sends the person looking for a tool that is installed.
- *
- * So the two are one sentence. `loginFailure` is required rather than optional
- * because a caller that has the fact and forgets to pass it produces exactly
- * the message this exists to prevent; passing `undefined` is a caller saying
- * the import is not why, which is a claim worth making on purpose.
- */
-export function executableMissingMessage(
-	resolved: SettingsUnavailableRuntimeWire,
-	loginFailure: string | undefined,
-): string {
-	const lookup = runtimeUnavailableMessage(resolved);
-	// The import is this Mac's: a search on another machine ran under that
-	// machine's own login environment, which this failure says nothing about.
-	return loginFailure === undefined || resolved.where !== undefined
-		? lookup
-		: `${lookup} ${loginFailure}`;
-}
 
 export interface SettingsResolvedRuntimeConfigWire {
 	readonly shell: SettingsResolvedRuntimeWire;
@@ -494,11 +92,10 @@ export interface SettingsRuntimeHealthWire {
 }
 
 export interface SettingsRuntimeWire {
-	readonly configured: SettingsRuntimeConfigWire;
 	readonly resolved: SettingsResolvedRuntimeConfigWire;
-	readonly effective: SettingsRuntimeConfigWire;
+	/** The command of each `[[agent_profiles]]`, looked up on this machine as `resolved` is; by the profile's id. */
+	readonly agentPrograms: Readonly<Record<string, SettingsResolvedRuntimeWire>>;
 	readonly health: SettingsRuntimeHealthWire;
-	readonly restartRequired: boolean;
 	/**
 	 * What became of the login-shell environment import, in a sentence.
 	 *
@@ -509,249 +106,158 @@ export interface SettingsRuntimeWire {
 	 * concludes DevHub simply cannot find tmux.
 	 */
 	readonly loginEnvironment: string;
-	/**
-	 * `[claude]`'s API key: whether it is registered (can be read now), yes
-	 * or no, never the key; absent: none is named.
-	 */
-	readonly claudeApiKey?: "registered" | "missing";
+	/** `[claude]`'s first API key, never the key; absent: none is named, or it is not known yet. */
+	readonly claudeApiKey?: KeyStateWire;
 }
 
-export type SettingsPreviousExitWire = "clean" | "unclean" | "unknown";
-export type SettingsLogLevelWire = "info" | "debug";
+/** How the run before this one ended. */
+export type PreviousExit = "clean" | "unclean" | "unknown";
 
 export interface SettingsDiagnosticsWire {
 	readonly sessionId: string;
 	readonly logDirectory: string;
-	readonly logLevel: SettingsLogLevelWire;
-	readonly previousExit: SettingsPreviousExitWire;
-	readonly health: SettingsRuntimeHealthValueWire;
-	readonly recentCodes: readonly string[];
+	readonly previousExit: PreviousExit;
 }
 
-export type SettingsDiagnosticCodeWire =
-	| "io"
-	| "state_unavailable"
-	| "invalid_utf8"
-	| "parse"
-	| "missing_required_field"
-	| "unknown_key"
-	| "invalid_type"
-	| "unsupported_version"
-	| "invalid_string"
-	| "invalid_id"
-	| "duplicate_identity"
-	| "reserved_profile_id"
-	| "invalid_runtime"
-	| "invalid_socket_name"
-	| "forbidden_tmux_argument"
-	| "invalid_appearance"
-	| "invalid_theme"
-	| "invalid_mac_option_is_meta"
-	| "invalid_language_server"
-	| "invalid_extension"
-	| "invalid_voice_model"
-	| "invalid_claude"
-	| "invalid_cli_default"
-	| "invalid_keybinding"
-	| "unknown_command"
-	| "invalid_font_family"
-	| "invalid_workspace_path"
-	| "invalid_workspace_depth"
-	| "invalid_workspace_kind"
-	| "invalid_date_template"
-	| "invalid_scratch_daily"
-	| "invalid_project_directory"
-	| "invalid_resume_message"
-	| "invalid_orchestrator"
-	| "retired_key"
-	| "invalid_orchestrator_purpose"
-	| "invalid_orchestrator_text"
-	| "ambiguous_date_token"
-	| "invalid_exclusion"
-	| "invalid_command"
-	| "invalid_timeout"
-	| "invalid_profile"
-	| "invalid_profile_kind"
-	| "unknown_action"
-	| "invalid_environment_key"
-	| "invalid_profile_secret"
-	| "invalid_secret_reference"
-	| "invalid_ssh"
-	| "plaintext_secret"
-	| "plaintext_mark_in_file"
-	| "conflict"
-	| "serialization";
-
-/** The one file DevHub's settings live in, named for the messages about it. */
-export const SETTINGS_FILE_NAME = "settings.toml";
-
-export interface SettingsDiagnosticWire {
-	readonly code: SettingsDiagnosticCodeWire;
-	readonly path?: string;
-	/** Where a moved key went, when it is one. */
-	readonly hint?: string;
-	/** What a read left out for it, when wider than `path` (a profile whole). */
-	readonly entry?: string;
-	readonly line?: number;
-	readonly column?: number;
-}
+/** What is wrong with the file, as the model says it, for the page. */
+export type SettingsDiagnosticWire = ConfigDiagnostic;
 
 export interface SettingsSnapshotWire {
-	readonly schemaVersion: number;
-	readonly sequence: number;
-	readonly revision: string;
-	readonly config: SettingsConfigWire;
+	readonly config: Config;
 	readonly runtime: SettingsRuntimeWire;
 	readonly diagnostics: SettingsDiagnosticsWire;
 	/** The last external read that did not parse, if the file is broken now. */
 	readonly diagnostic?: SettingsDiagnosticWire;
 	/**
 	 * The entries of the file DevHub runs without, each with its key and why;
-	 * every other entry is in `config`. While there are any, a write to the
-	 * file is refused (it would lose them).
+	 * every other entry is in `config`. A change leaves them in the file as they
+	 * are, unless it gives one a value or is a `deleteLeftOut` of it.
 	 */
 	readonly leftOut: readonly SettingsDiagnosticWire[];
+	/** The settings files by names DevHub no longer reads, by path (`RETIRED_CONFIG_FILES`). */
+	readonly unreadFiles: readonly string[];
+	/** The permissions that would allow more at their defaults: what each is and what it becomes. */
+	readonly loosens: readonly ChangedEntry[];
+	/** What the person made that a reset deletes, a profile say: its key and what it is called. */
+	readonly made: readonly ChangedEntry[];
+	/**
+	 * A change to the file made outside DevHub that waits for the person's
+	 * answer (`RunningSettings.pending`): the revision of the file it is the
+	 * diff of, and the diff in lines. `config` is still what DevHub runs on.
+	 */
+	readonly pending?: SettingsPendingWire;
 }
 
-export interface SettingsSaveRequestWire {
-	readonly schemaVersion: number;
+export interface SettingsPendingWire {
 	readonly revision: string;
-	readonly config: SettingsConfigWire;
+	readonly lines: readonly string[];
 }
 
-export type SettingsErrorCodeWire =
-	| "invalid_config"
-	| "external_edit_conflict"
-	| "invalid_file"
-	| "runtime_unavailable"
-	/** Anything else; `detail` is the cause's own words, never empty. */
-	| "unexpected_failure"
-	| "permission_denied"
-	| "native_busy"
-	| "native_timed_out";
+/** A place in the settings file, as the page was sent it. */
+const place: Take<TomlPath> = listOf(
+	either("a key or a place in a list", text, whole),
+);
 
-export interface SettingsErrorWire {
-	readonly code: SettingsErrorCodeWire;
-	readonly currentRevision?: string;
-	readonly diagnostic?: SettingsDiagnosticWire;
-	/** The cause's own words, scrubbed: what `unexpected_failure` says. */
-	readonly detail?: string;
-}
+/** A name in the settings, down to what a change is of (`Place`). */
+const at = listOf(
+	either("a key or an entry of a list", text, record({ entry: text })),
+);
+
+/** What is changed, as main takes it. A `value` is the settings' to check (`ConfigStore.change`). */
+const settingsChange = kindsOf<SettingsChange, "kind">("kind", {
+	edit: {
+		edits: listOf(
+			kindsOf<SettingsEdit, "kind">("kind", {
+				set: { at, value: anything },
+				remove: { at },
+				add: { at, value: anything, before: optional(text) },
+				move: { at, before: optional(text) },
+			}),
+		),
+	},
+	reset: { rows: listOf(text) },
+	deleteLeftOut: { path: place },
+	writeInForce: { path: place },
+});
 
 export type SettingsSnapshot = SettingsSnapshotWire;
-export type SettingsConfig = SettingsConfigWire;
-export type SettingsError = SettingsErrorWire;
-
-/** Which part of the configuration a reset acts on. */
-export type SettingsScopeKeyWire =
-	| "general"
-	| "runtimes"
-	| "appearance"
-	| "terminal"
-	| "keybindings"
-	| "workspaceSources"
-	| "scratch"
-	| "projects"
-	| "orchestrator"
-	| "agents"
-	| "agentProfiles"
-	| "agentActions"
-	| "editor"
-	| "extensions";
-
-export interface SettingsResetRequestWire {
-	readonly schemaVersion: number;
-	/** The revision it was drafted from, exactly as a save carries one. */
-	readonly revision: string;
-	readonly keys: readonly SettingsScopeKeyWire[];
-}
 
 /**
- * The colour themes, for Appearance: every theme `[appearance] theme` can
- * name (`model/themes/theme.ts`).
+ * The settings as they were read. Of two readings, the one with the greater
+ * `revision` is the later: an answer and what is told unasked may pass each
+ * other.
  */
-export interface SettingsColorThemeWire {
-	readonly name: string;
-	readonly kind: "dark" | "light";
-	/** DevHub's own, the built-in collection, or the file's `[themes.*]`. */
-	readonly origin: "devhub" | "builtin" | "custom";
-}
+export type SettingsRead = Readout<SettingsSnapshot> & {
+	readonly revision: number;
+};
+
+/** What became of what the page asked: how the settings stand after it, and why it was not done, if it was not. */
+export type SettingsAnswer = SettingsRead & {
+	readonly refused?: AppErrorWire;
+};
 
 export interface SettingsThemesWire {
-	readonly available: readonly SettingsColorThemeWire[];
+	readonly available: readonly AvailableTheme[];
 	/** Worn for this session only (Theme: Preview…), if anything. */
 	readonly temporary?: string;
 }
 
-/** The surface the preload puts on `window.devhubSettings`. */
-/**
- * What the socket DevHub is being asked to move to looks like right now.
- *
- * `target_absent` — no server there; `target_devhub_empty` — a DevHub server
- * with no sessions; `marked_sessions` — DevHub sessions from another run;
- * `wrong_marker` — somebody else's tmux server. The counts are what the person
- * is deciding about, so they travel with the state rather than being fetched
- * again by whoever draws the question.
- */
-export interface SettingsSocketPreflightWire {
-	readonly requestedSocketName: string;
-	readonly state:
-		| "not_checked"
-		| "target_absent"
-		| "target_devhub_empty"
-		| "wrong_marker"
-		| "marked_sessions";
-	readonly ownedSessionCount: number;
-	readonly unknownSessionCount: number;
-}
+/** What the Settings window asks of its own file, and is told of it. */
+export const SETTINGS_CALLS = family(
+	"settings",
+	{
+		/** What the window shows. */
+		onSnapshot: state<SettingsRead>(),
+		/** Make one change to the settings; the ones asked for after it are made after it. */
+		change: call<(change: SettingsChange) => SettingsAnswer>({
+			heard: takes(["change", settingsChange]),
+		}),
+		reload: call<() => SettingsAnswer>({ heard: nothing }),
+		/**
+		 * Apply the change to the file that waits (`SettingsSnapshotWire.pending`),
+		 * as the diff of `revision` showed it. A file changed since is not
+		 * applied: the answer asks again, with its own diff.
+		 */
+		acceptPending: call<(revision: string) => SettingsAnswer>({
+			heard: takes(["revision", text]),
+		}),
+		/** The settings, read again. */
+		recheck: call<() => SettingsAnswer>({ heard: nothing }),
+		openLogFolder: call<() => void>({ heard: nothing }),
+		copyDiagnostics: call<() => void>({ heard: nothing }),
+		socketPreflight: call<(socketName: string) => SocketPreflight>({
+			heard: takes(["socketName", text]),
+		}),
+		socketApply: call<(socketName: string) => SettingsAnswer>({
+			heard: takes(["socketName", text]),
+		}),
+		/**
+		 * The keyboard screen begins or ends recording keys: while it records,
+		 * every key is the page's, a chord's too (`KeySurface.recordsKeys`).
+		 */
+		recordKeys: call<(recording: boolean) => void>({
+			heard: takes(["recording", flag]),
+		}),
+		close: call<() => void>({ heard: nothing }),
+		/** The window was asked to close and stays: a change made in it is not saved. */
+		stays: call<() => void>({ heard: nothing }),
+		/** Main asks the open window to show a place (`settingsPlace`). */
+		onShowSection: push<string>(),
+		themes: call<() => SettingsThemesWire>({ heard: nothing }),
+	},
+	"settings",
+);
 
-export interface SettingsApi {
-	getSnapshot(): Promise<SettingsSnapshot>;
-	save(request: SettingsSaveRequestWire): Promise<SettingsSnapshot>;
-	/**
-	 * Put some part of the configuration back to DevHub's defaults.
-	 *
-	 * The keys name properties of the configuration, and every screen says which
-	 * of them it owns. The defaults for those keys are written into
-	 * `settings.toml`; everything else the file says is kept.
-	 */
-	resetScope(request: SettingsResetRequestWire): Promise<SettingsSnapshot>;
-	reload(): Promise<SettingsSnapshot>;
-	recheck(): Promise<SettingsSnapshot>;
-	openLogFolder(): Promise<void>;
-	copyDiagnostics(): Promise<void>;
-	socketPreflight(socketName: string): Promise<SettingsSocketPreflightWire>;
-	socketApply(socketName: string): Promise<SettingsSnapshot>;
-	close(): Promise<void>;
-	onChanged(listener: (snapshot: SettingsSnapshot) => void): () => void;
-	/** Main asks the open window to show a section (`openSettingsWindow("Extensions")`). */
-	onShowSection(listener: (section: SettingsSectionWire) => void): () => void;
-	themes(): Promise<SettingsThemesWire>;
+/** The surface the preload puts on `window.devhubSettings`. */
+export interface SettingsApi extends Bridge<typeof SETTINGS_CALLS> {
 	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
 	readonly voice: VoiceSetupApi;
 	/** Phone: the sign-in QR code for the page for a phone (`ipc/web.ts`). */
 	readonly web: WebSignInApi;
 	/** Trust: the decisions remembered, and revoking them (`ipc/trust.ts`). */
 	readonly trust: TrustSettingsApi;
+	/** シークレット: what DevHub remembers, never a value (`ipc/secrets.ts`). */
+	readonly secrets: SecretsSettingsApi;
 	/** Extensions: what is installed, installing, allowing and retrying (`ipc/extensions.ts`). */
 	readonly extensions: ExtensionsSettingsApi;
 }
-
-/** A section main can open the window at: in the URL's hash, or `showSection` to one open. */
-export type SettingsSectionWire = "Extensions";
-
-export const SETTINGS_CHANNELS = {
-	getSnapshot: "devhub-settings:get-snapshot",
-	save: "devhub-settings:save",
-	resetScope: "devhub-settings:reset-scope",
-	reload: "devhub-settings:reload",
-	recheck: "devhub-settings:recheck",
-	openLogFolder: "devhub-settings:open-log-folder",
-	copyDiagnostics: "devhub-settings:copy-diagnostics",
-	socketPreflight: "devhub-settings:socket-preflight",
-	socketApply: "devhub-settings:socket-apply",
-	close: "devhub-settings:close",
-	changed: "devhub-settings:changed",
-	showSection: "devhub-settings:show-section",
-	themes: "devhub-settings:themes",
-} as const;

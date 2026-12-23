@@ -1,23 +1,24 @@
 // @vitest-environment jsdom
 
 /*
- * Where a pull request is to merge (statiolake/project-items#245): its base
+ * Where a pull request is to merge: its base
  * branch after its title wherever it is named — the item link in a line and
  * the row in a list — led by the repository only when it comes from another
  * one's fork. One definition of the words (`pullBase`).
  */
+import { knownItem, pullState } from "../../model/github.testKit";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it } from "vitest";
-import type { TaskPullWire } from "../../ipc/contract";
 import { PullItemLink, PullRowView, pullBase } from "./ItemRow";
 
-const PULL: TaskPullWire = {
-  url: "https://github.com/acme/app/pull/42",
-  repo: "acme/app",
-  number: 42,
+const PULL = knownItem("https://github.com/acme/app/pull/42", {
   title: "決済リトライ",
-  state: "open",
+});
+const DEVELOP = { ...PULL, pull: pullState({ base: "develop" }) };
+const FORKED = {
+  ...PULL,
+  pull: pullState({ base: "master", headRepo: "someone/app" }),
 };
 
 function drawn(markup: string): HTMLElement {
@@ -29,20 +30,13 @@ function drawn(markup: string): HTMLElement {
 describe("a pull request's base", () => {
   it("is its branch, led by the repository only for one from a fork", () => {
     expect(pullBase(PULL)).toBeUndefined();
-    expect(pullBase({ ...PULL, base: { branch: "develop" } })).toBe("develop");
-    expect(
-      pullBase({ ...PULL, base: { branch: "master", repo: "acme/app" } }),
-    ).toBe("acme/app:master");
+    expect(pullBase(DEVELOP)).toBe("develop");
+    expect(pullBase(FORKED)).toBe("acme/app:master");
   });
 
   it("follows the title in its item link, and is said in the tooltip", () => {
     const link = drawn(
-      renderToStaticMarkup(
-        <PullItemLink
-          pull={{ ...PULL, base: { branch: "develop" } }}
-          menu={{}}
-        />,
-      ),
+      renderToStaticMarkup(<PullItemLink pull={DEVELOP} menu={{}} />),
     ).querySelector<HTMLElement>(".mac-item-link")!;
     expect([...link.children].map((one) => one.className).slice(-2)).toEqual([
       "mac-item-link-title mac-item-link-label",
@@ -55,13 +49,7 @@ describe("a pull request's base", () => {
   });
 
   it("is in its row's line of facts, in the same words", () => {
-    const row = drawn(
-      renderToStaticMarkup(
-        <PullRowView
-          pull={{ ...PULL, base: { branch: "master", repo: "acme/app" } }}
-        />,
-      ),
-    );
+    const row = drawn(renderToStaticMarkup(<PullRowView pull={FORKED} />));
     expect(row.querySelector('[title="マージ先"]')).toHaveTextContent(
       /^→ acme\/app:master$/u,
     );

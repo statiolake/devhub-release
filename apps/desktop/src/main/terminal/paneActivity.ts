@@ -5,8 +5,8 @@
  * (`PtyServer.list`), and keeps the terminals — the pages of a
  * Workspace's layout (`model/layoutTree.ts`), one PTY each:
  *
- * - `#{pane_current_command}` — the name of the PTY's *foreground* process
- *   (tmux asks the pty for its foreground process group). At a prompt that is
+ * - what runs in front (`PtyInfo.front`) — the PTY's *foreground* process, by
+ *   name and command line. At a prompt that is
  *   the shell; while a command runs it is the command. What a prompt runs for
  *   itself (a git status in `PS1`) stays in the shell's own process group and
  *   does not show here.
@@ -23,9 +23,7 @@
  * long as it is open. N = 0 turns the quiet rule off: any foreground command is
  * working until it exits.
  *
- * - *Not a shell*: the configured shell's name, or any of the common shells —
- *   a shell started inside the shell (`bash` from `zsh`) is still a prompt.
- *   The same comparison the close confirmation uses.
+ * - *Other than the shell*: `programRunning`, the rule every close asks.
  * - *Live*: a PTY kept after its program exited (`remain-on-exit`) runs
  *   nothing.
  *
@@ -38,7 +36,7 @@
  * 2. When it last wrote (`PtyInfo.activity`), to the second — what sees the
  *    redraw the first misses.
  *
- * A command starting (the foreground process changing) counts as output, so a
+ * A program starting (what runs in front changing) counts as output, so a
  * silent `sleep 60` is working for N seconds and then quiet. A terminal first
  * seen by this run is dated by its window's activity, not by "now": a `less`
  * that has sat there since yesterday is quiet on DevHub's first round rather
@@ -49,10 +47,13 @@
  */
 
 import type { PtyInfo } from "../pty/ptyServer.js";
+import type { TerminalJobs } from "./machineProcesses.js";
+import { baseName } from "../../model/pathNames.js";
 
-/** Shells whose prompt is "nothing running", besides the configured one. */
+/** Shells whose prompt is "nothing running", besides the terminal's own. */
 export const KNOWN_SHELLS: ReadonlySet<string> = new Set([
 	"sh",
+	"ash",
 	"bash",
 	"zsh",
 	"fish",
@@ -70,20 +71,68 @@ export const KNOWN_SHELLS: ReadonlySet<string> = new Set([
 
 /** A process name as tmux reports it, without a login shell's `-` or a path. */
 export function commandName(command: string): string {
-	const trimmed = command.trim().replace(/^-+/u, "");
-	return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+	return baseName(command.trim().replace(/^-+/u, ""));
 }
 
-/** Whether a foreground process name is a shell sitting at its prompt. */
-export function isShellCommand(
-	command: string,
-	configuredShell: string | undefined,
-): boolean {
-	const name = commandName(command);
-	// An empty name is tmux not knowing (a pane being created or torn down);
-	// not knowing is not a command running.
-	if (name.length === 0) return true;
-	return name === configuredShell || KNOWN_SHELLS.has(name);
+/** Shell options that take the next word as their value (`-o vi`). */
+const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-o",
+	"+o",
+	"-O",
+	"+O",
+	"--rcfile",
+	"--init-file",
+]);
+
+/**
+ * What a shell with these arguments runs: the script it was given, by name,
+ * or for a command given it (`-c`) the shell's own name; undefined for one at
+ * its prompt.
+ */
+function shellRuns(shell: string, words: readonly string[]) {
+	for (let at = 0; at < words.length; at += 1) {
+		const word = words[at] ?? "";
+		if (VALUE_OPTIONS.has(word)) at += 1;
+		else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) return shell;
+		else if (!/^[-+]/u.test(word)) return commandName(word);
+	}
+	return undefined;
+}
+
+/**
+ * The program that runs in terminal `pty`, by name: the one rule for what a
+ * close would end, whichever close asks (a pane's by hand, a Workspace's,
+ * DevHub's own closers). However quiet it is, it is there. Undefined: nothing
+ * would be lost, the program has ended or a shell is at its prompt. Which
+ * shell does not matter, nor what started it: the terminal's own, one inside
+ * another, a container's. A shell running a script or a command (`argv`, the
+ * command line in front) is that script, not a prompt. Behind a prompt a job
+ * Ctrl-Z stopped is one too (a suspended `vim` holds what was typed in it),
+ * said as `stopped`; one that runs on in the background is not: a prompt's own
+ * helpers do.
+ */
+export function programRunning(
+	pty: Pick<PtyInfo, "command" | "exited" | "shell">,
+	jobs: TerminalJobs | undefined,
+): { readonly running?: string; readonly stopped?: string } {
+	if (pty.exited !== undefined) return {};
+	const isShell = (name: string) =>
+		KNOWN_SHELLS.has(name) || name === pty.shell;
+	const programOf = (line = "") => {
+		const [file = "", ...words] = line.trim().split(/\s+/u);
+		const name = commandName(file);
+		// An empty name is the system not knowing (a pane being created or
+		// torn down); not knowing is not a program running.
+		if (name === "") return undefined;
+		return isShell(name) ? shellRuns(name, words) : name;
+	};
+	const name = commandName(pty.command);
+	const front = name !== "" && !isShell(name) ? name : programOf(jobs?.argv);
+	if (front !== undefined) return { running: front };
+	const waiting = programOf(jobs?.stopped);
+	return waiting === undefined
+		? {}
+		: { running: waiting, stopped: jobs?.stopped };
 }
 
 /** One terminal's verdict for the model (`model/terminalActivity.ts`). */
@@ -91,10 +140,12 @@ export interface PaneVerdict {
 	readonly workspaceId: string;
 	readonly id: string;
 	readonly running: boolean;
+	/** `PtyFront.running`. */
+	readonly program?: string;
 }
 
 interface Remembered {
-	readonly command: string;
+	readonly program: string | undefined;
 	readonly screen: string;
 	readonly activity: number | undefined;
 	readonly lastOutputMs: number;
@@ -109,18 +160,18 @@ interface Remembered {
 export class PaneActivityTracker {
 	#panes = new Map<string, Remembered>();
 
-	/** `ptys`: the machine's terminals (`kind` `terminal`). */
+	/** `ptys`: the machine's terminals, listed with what runs in front. */
 	observe(
 		ptys: readonly PtyInfo[],
 		nowMs: number,
 		idleSeconds: number,
-		configuredShell: string | undefined,
 	): PaneVerdict[] {
 		const idleMs = Math.max(0, idleSeconds) * 1000;
 		const panes = new Map<string, Remembered>();
 		const verdicts: PaneVerdict[] = [];
 		for (const sample of ptys) {
 			const activity = secondsOf(sample.activity);
+			const program = sample.front?.running;
 			const before = this.#panes.get(sample.id);
 			let lastOutputMs: number;
 			if (before === undefined) {
@@ -131,7 +182,7 @@ export class PaneActivityTracker {
 						: Math.min(nowMs, activity * 1000);
 			} else if (
 				before.screen !== sample.written ||
-				before.command !== sample.command ||
+				before.program !== program ||
 				(activity !== undefined &&
 					before.activity !== undefined &&
 					activity > before.activity)
@@ -141,18 +192,19 @@ export class PaneActivityTracker {
 				lastOutputMs = before.lastOutputMs;
 			}
 			panes.set(sample.id, {
-				command: sample.command,
+				program,
 				screen: sample.written,
 				activity,
 				lastOutputMs,
 			});
-			const busy =
-				sample.exited === undefined &&
-				!isShellCommand(sample.command, configuredShell);
 			verdicts.push({
 				workspaceId: sample.workspaceId,
 				id: sample.id,
-				running: busy && (idleMs === 0 || nowMs - lastOutputMs < idleMs),
+				running:
+					program !== undefined &&
+					sample.front?.stopped === undefined &&
+					(idleMs === 0 || nowMs - lastOutputMs < idleMs),
+				...(program === undefined ? {} : { program }),
 			});
 		}
 		this.#panes = panes;

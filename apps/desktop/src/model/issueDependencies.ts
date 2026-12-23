@@ -34,9 +34,10 @@
  * transaction and one GitHub request.
  */
 
+import type { TaskId } from "./orchestrationIds.js";
 import { taskRef, type PlanEdge } from "./plan.js";
 
-/** `blocked` is blocked by `blocker`: Issue keys (`cardKey`). */
+/** `blocked` is blocked by `blocker`: Issue keys (`gitHubItemKey`). */
 export interface IssuePair {
   readonly blocked: string;
   readonly blocker: string;
@@ -58,7 +59,7 @@ export interface GitHubBlocker {
 
 export interface DependencySyncInput {
   /** The open tasks, each with its Issue's key when it links one. */
-  readonly tasks: readonly { readonly id: number; readonly issue?: string }[];
+  readonly tasks: readonly { readonly id: TaskId; readonly issue?: string }[];
   /** The plan's edges (gates' ones are not read). */
   readonly edges: readonly PlanEdge[];
   /** Each Issue whose blocked-by list GitHub gave in full: its blockers. */
@@ -93,7 +94,7 @@ export function pairKey(pair: IssuePair): string {
 export function planDependencySync(
   input: DependencySyncInput,
 ): DependencySyncPlan {
-  const taskOf = new Map<string, number>();
+  const taskOf = new Map<string, TaskId>();
   const issueOf = new Map<number, string>();
   for (const one of input.tasks)
     if (one.issue !== undefined) {

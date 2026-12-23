@@ -16,7 +16,8 @@
  * engine has no message for it.
  */
 
-import type { Engine, Message } from "../core/engine";
+import type { Engine } from "../core/engine";
+import type { EngineMessage } from "../core/engineCore";
 
 /** Output of more than one line, for its command's buffer. */
 export interface CommandOutput {
@@ -29,13 +30,13 @@ export interface CommandOutput {
 export const MESSAGES_OUTPUT = "メッセージ";
 
 export class MessageCenter {
-  private readonly seen = new WeakMap<Engine, Message | undefined>();
+  private readonly seen = new WeakMap<Engine, EngineMessage | undefined>();
   /** One line said since `takeInfo` last took it. */
   private info: string | undefined;
   /** Output said since `takeOutput` last took it. */
   private output: CommandOutput | undefined;
   /** An error said since `takeError` last took it: where it goes is the controller's (`feedback.ts`). */
-  private error: string | undefined;
+  private error: EngineMessage | undefined;
 
   /** Look at `engine`'s message after a command; true when it said something new. */
   note(engine: Engine): boolean {
@@ -46,7 +47,7 @@ export class MessageCenter {
     // Vim says some failures as plain messages (`E385` with 'nowrapscan'):
     // a coded one is an error all the same.
     if (message.error || /^E\d+:/u.test(message.text)) {
-      this.error = message.text;
+      this.error = message;
     } else if (isOutput(message)) {
       this.output = {
         command: message.output ?? MESSAGES_OUTPUT,
@@ -59,7 +60,7 @@ export class MessageCenter {
   }
 
   /** The error said by the commands noted since the last call, if any. */
-  takeError(): string | undefined {
+  takeError(): EngineMessage | undefined {
     const error = this.error;
     this.error = undefined;
     return error;
@@ -81,6 +82,6 @@ export class MessageCenter {
 }
 
 /** More than one line: an output buffer's, not a notice's. */
-export function isOutput(message: Message): boolean {
+export function isOutput(message: EngineMessage): boolean {
   return message.text.includes("\n");
 }

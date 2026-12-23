@@ -1,12 +1,10 @@
 /**
- * The page's half of the guard in `model/describeFailure.test.ts`: whatever
- * main rejected with, or a page threw, the page's catch-alls — the App Shell's
- * and the Settings window's — never show the bare generic sentence.
+ * The page's half of the guard in `model/failureGuard.test.ts`: whatever
+ * main rejected with, or a page threw, the page's catch-all keeps what it was
+ * for 「詳細をコピー」 and the log.
  */
 import { describe, expect, it } from "vitest";
-import { APP_ERROR_SUMMARY } from "../ipc/appShell";
-import { parseSettingsTransportError } from "../settings/client";
-import { errorMessage } from "../settings/errorMessage";
+import { APP_ERROR_SUMMARY } from "../model/failureCatalogue";
 import { toAppError, toPageCrashError } from "./failure";
 
 const SECRET = "sk-ant-api03-AAAAbbbbCCCCddddEEEE1234";
@@ -39,13 +37,11 @@ function says(text: string | undefined | null): void {
   expect(said).not.toContain("sk-ant-api03");
 }
 
-describe("the page's catch-alls say what happened", () => {
+describe("the page's catch-alls keep what happened", () => {
   for (const [name, thrown] of THROWN) {
     it(`for ${name}`, () => {
       says(toAppError(thrown).detail);
       says(toPageCrashError(thrown).detail);
-      const message = errorMessage(parseSettingsTransportError(thrown));
-      says(message.replace(/^Settings could not do that: /u, ""));
     });
   }
 
@@ -56,6 +52,6 @@ describe("the page's catch-alls say what happened", () => {
           "Error invoking remote method 'devhub:dispatch': Error: nope",
         ),
       ).detail,
-    ).toBe("nope（リクエスト: devhub:dispatch）");
+    ).toBe("Error invoking remote method 'devhub:dispatch': Error: nope");
   });
 });

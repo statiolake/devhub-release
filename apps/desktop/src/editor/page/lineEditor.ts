@@ -38,13 +38,18 @@
  *   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
  */
 
+import { oneCaret } from "../core/types";
 import { hostPlatform } from "../../model/keyNotation";
-import {
-  createEngine,
-  type BoundCommands,
-  type SharedServices,
-} from "../core/execute";
+import { createEngine } from "../core/createEngine";
+import type { BoundCommands, SharedServices } from "../core/services";
 import type { Engine } from "../core/engine";
+import {
+  acceptCompletion,
+  completeNext,
+  completePrevious,
+  omniComplete,
+} from "../core/insert/completion";
+import type { KeyedEntry } from "../core/keymapTables";
 import type { Key } from "../core/types";
 import { listenInput } from "../monaco/input";
 import {
@@ -64,7 +69,7 @@ import { registerCompletion, windowMenu } from "./completion";
 import { lineFeatures, type LineCompleter } from "./lineFeatures";
 import { lineDrawn } from "./lineLayer";
 import { lineRegistry } from "./linePaste";
-import { personKeymap } from "./personKeymap";
+import { personKeymap, placeCommandOfKey } from "./personKeymap";
 import { ServerFailures } from "./serverFailures";
 
 /** The language of a command line's model: only the line's provider answers it. */
@@ -107,16 +112,20 @@ export interface LineEditorOptions {
   readonly optionIsMeta: () => boolean;
   /**
    * The rows under the line (the `:` line's history, `CommandLine.tsx`):
-   * while the completion menu is closed, `<Down>` `<Up>` `<C-n>` `<C-p>`
-   * move in them, `<CR>` runs the selected row and `<Tab>` puts it in the
-   * line. With it the lines run before are these rows, not lines of the
+   * while the completion menu is closed, the one picker's keys (`picker` in
+   * the binding table) move in them (up with none chosen puts the line typed
+   * before in the field), run the selected row (`<CR>`) and put it in the
+   * line (`<Tab>`). With it the lines run before are these rows, not lines of the
    * buffer above the one typed.
    */
   readonly list?: LineList;
 }
 
 export interface LineList {
-  move(by: 1 | -1): void;
+  /** The row chosen `by` rows on (`movedTo`); or, returned, the line to put in the field (one typed before). */
+  move(by: number): string | undefined;
+  /** Rows a page is. */
+  page(): number;
   /** The selected row's line; none selected: undefined. */
   selected(): string | undefined;
   clear(): void;
@@ -155,8 +164,9 @@ export class LineEditor {
     ].join("\n");
     this.#model = monaco.editor.createModel(value, LINE_LANGUAGE);
     this.#text = options.start;
+    const usual = editorOptions(this.#model);
     this.#editor = monaco.editor.create(options.root, {
-      ...editorOptions(this.#model),
+      ...usual,
       model: this.#model,
       ...(theme === undefined ? {} : { theme: THEME_NAME }),
       lineNumbers: "off",
@@ -180,7 +190,7 @@ export class LineEditor {
     this.#menu = windowMenu(
       this.#editor,
       () => {
-        this.key("<C-y>");
+        this.#asked(acceptCompletion);
       },
       () => undefined,
     );
@@ -206,7 +216,7 @@ export class LineEditor {
       keymap: personKeymap(registry),
       commands: options.commands,
       mode: "insert",
-      cursors: { cursors: [{ head: end, anchor: end }], primary: 0 },
+      cursors: oneCaret(end),
       ...(options.shared === undefined ? {} : { shared: options.shared }),
       language: {
         features,
@@ -302,13 +312,28 @@ export class LineEditor {
 
   /** One key: the line's own three, or the engine's. */
   key(key: Key): void {
+    this.#inOne(() => {
+      this.#key(key);
+    });
+  }
+
+  #inOne(does: () => void): void {
     if (this.#closed) return;
     this.#inKey = true;
     try {
-      this.#key(key);
+      does();
     } finally {
       this.#inKey = false;
     }
+  }
+
+  /** `entry` done in the line, asked for by no key of the engine's (a press on a row). */
+  #asked(entry: KeyedEntry): void {
+    this.#inOne(() => {
+      this.#typed = undefined;
+      this.#engine.act(entry);
+      this.#changed();
+    });
   }
 
   #key(key: Key): void {
@@ -319,30 +344,43 @@ export class LineEditor {
       if (this.#menu.visible()) {
         // The menu has the keys that move and choose: a chosen candidate
         // goes into the line and nothing runs.
-        if (key === "<Down>") key = "<C-n>";
-        else if (key === "<Up>") key = "<C-p>";
-        else if (key === "<CR>" && this.#typed !== undefined) {
+        if (key === "<Down>" || key === "<Up>") {
+          engine.act(key === "<Down>" ? completeNext : completePrevious);
+          this.#changed();
+          return;
+        }
+        if (key === "<CR>" && this.#typed !== undefined) {
           this.#typed = undefined;
           this.#menu.cancel();
           this.#changed();
           return;
         }
       } else {
-        if (key === "<Down>" || key === "<C-n>") {
-          list.move(1);
-          return;
-        }
-        if (key === "<Up>" || key === "<C-p>") {
-          list.move(-1);
+        // The one picker's keys: they move in the rows, run one or put it
+        // in the line.
+        const does = placeCommandOfKey("picker", key);
+        const by =
+          does === "down"
+            ? 1
+            : does === "up"
+              ? -1
+              : does === "pageDown"
+                ? list.page()
+                : does === "pageUp"
+                  ? -list.page()
+                  : undefined;
+        if (by !== undefined) {
+          const line = list.move(by);
+          if (line !== undefined) this.#replaceLine(line);
           return;
         }
         const row = list.selected();
-        if (row !== undefined && key === "<CR>") {
+        if (row !== undefined && does === "choose") {
           this.#close();
           this.options.submit(row);
           return;
         }
-        if (row !== undefined && key === "<Tab>") {
+        if (row !== undefined && does === "complete") {
           list.clear();
           this.#replaceLine(row);
           return;
@@ -377,7 +415,7 @@ export class LineEditor {
         // selected yet, and the menu closes: it never goes through the
         // candidates (`<C-n>` `<C-p>` and the cursor keys do).
         if (typed === undefined) {
-          engine.handleKey("<C-n>");
+          engine.act(completeNext);
           if (this.#typed === undefined) this.#putSelected();
         }
         this.#typed = undefined;
@@ -387,8 +425,7 @@ export class LineEditor {
       }
       this.#tabOpens = true;
       try {
-        engine.handleKey("<C-x>");
-        engine.handleKey("<C-o>");
+        engine.act(omniComplete);
       } finally {
         this.#tabOpens = false;
       }
@@ -506,10 +543,7 @@ export class LineEditor {
     const at = this.#editor.getPosition();
     if (!at) return;
     const place = { lineNumber: at.lineNumber, column: at.column };
-    this.#engine.handleViewCursors({
-      cursors: [{ head: place, anchor: place }],
-      primary: 0,
-    });
+    this.#engine.handleViewCursors(oneCaret(place));
   }
 
   #changed(): void {

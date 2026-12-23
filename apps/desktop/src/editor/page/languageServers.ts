@@ -18,30 +18,34 @@
  *   the current window, or goes to the window showing it; `name`'s alone.
  */
 
-import type { QuickPickRequestWire } from "../../ipc/contract";
+import type { QuickPickRequestWire } from "../../ipc/quickPick";
 import type { LspApplied } from "../../ipc/extensionHost";
+import { failureText } from "../../model/failure";
 import type { FileDiagnostics, LspHost, LspInfoView } from "../core/context";
+import { fileKey, machineFile, type FileRef } from "../../model/workspaceFile";
 import {
   sortDiagnostics,
   type Diagnostic,
-  type FileRef,
   type WorkspaceEdit,
-} from "../core/languageFeatures";
+} from "../../model/languageRequests";
 import { showLspTrace } from "../session/lspTrace";
-import { isFailed, type Session, type Step } from "../session/model";
+import { isFailed, type Session, type SessionStep } from "../session/model";
 import { openOutside, type OutsideOpener } from "./openOutside";
 import type { PageHosts, PageServerPorts } from "./hosts";
 import type { LspTraceStore } from "./lspTrace/store";
-import { errorNotice, type EditorNotice } from "./notices";
+import type { Notice } from "../../model/notice";
+import { Refusal } from "../../model/refusal";
 
 /** What this needs of the controller. */
 export interface ServersTarget extends OutsideOpener {
   readonly session: Session;
-  apply(step: Step): void;
+  apply(step: SessionStep): void;
+  /** A step carried out, or its error said. */
+  runStep(step: SessionStep): void;
   /** A message in the status bar: never an error. */
   say(text: string): void;
   /** An error or a warning, to DevHub's notices (`notices.ts`). */
-  report(notice: EditorNotice): void;
+  report(notice: Notice): void;
   ask(request: QuickPickRequestWire): Promise<number | string>;
   focus(): void;
   /** The edit applier on the page's own path: the failure in words, or `undefined`. */
@@ -50,7 +54,7 @@ export interface ServersTarget extends OutsideOpener {
   openLink(url: string): Promise<void>;
   /** The extensions' diagnostics (`editor.diagnostics`), by machine path. */
   extensionDiagnostics(): ReadonlyMap<string, readonly Diagnostic[]>;
-  /** `:lsp info` for the current buffer (`PageHosts.view`). */
+  /** `:lsp info` for the current buffer (`HostStanding.view`). */
   lspInfo(): LspInfoView;
 }
 
@@ -91,8 +95,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
             target.report({
               summary: `言語サーバー ${server} が求めたリンクを開けませんでした。`,
               detail: shown.uri,
-              technical:
-                failure instanceof Error ? failure.message : String(failure),
+              technical: failureText(failure),
             });
             return false;
           },
@@ -103,10 +106,9 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
       // (`openOutside`). The keys move only when the server asks.
       const current = target.session.current;
       const step = openOutside(target, {
-        path: shown.file.path,
+        file: shown.file,
         ...(current === undefined ? {} : { beside: current }),
         focus: takeFocus,
-        ...(shown.file.on === "toolchain" ? { on: "toolchain" as const } : {}),
         ...(selection === undefined
           ? {}
           : {
@@ -116,17 +118,13 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
               },
             }),
       });
-      target.apply(step);
-      if (isFailed(step)) {
-        if (step.error !== undefined) target.report(errorNotice(step.error));
-        return Promise.resolve(false);
-      }
+      target.runStep(step);
+      if (isFailed(step)) return Promise.resolve(false);
       if (takeFocus) target.focus();
       return Promise.resolve(true);
     },
     applyEdit: async ({ server, label, edit }): Promise<LspApplied> => {
-      // The host converted it (`convert.ts` `workspaceEditOf`): the core's shape.
-      const failure = await target.applyEdit(edit as unknown as WorkspaceEdit);
+      const failure = await target.applyEdit(edit);
       if (failure === undefined) return { applied: true };
       target.report({
         summary: `言語サーバー ${server} の編集を適用できませんでした。`,
@@ -149,7 +147,7 @@ export function joinFileDiagnostics(
 ): FileDiagnostics[] {
   const byFile = new Map<string, FileDiagnostics>();
   const add = (file: FileRef, items: readonly Diagnostic[]) => {
-    const key = `${file.on}\u0000${file.path}`;
+    const key = fileKey(file);
     const known = byFile.get(key);
     byFile.set(key, {
       file,
@@ -157,7 +155,7 @@ export function joinFileDiagnostics(
     });
   };
   for (const one of servers) add(one.file, one.diagnostics);
-  for (const [path, items] of extensions) add({ on: "machine", path }, items);
+  for (const [path, items] of extensions) add(machineFile(path), items);
   return [...byFile.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([, one]) => ({
@@ -170,6 +168,8 @@ export function lspHost(
   hosts: PageHosts,
   target: ServersTarget,
   trace: LspTraceStore,
+  /** Settings, at the server to add for a language (`EditorPagePorts`). */
+  add: (language: string) => Promise<void>,
 ): LspHost {
   return {
     diagnostics: async () =>
@@ -178,6 +178,7 @@ export function lspHost(
         target.extensionDiagnostics(),
       ),
     info: () => target.lspInfo(),
+    add,
     restart: (name) => hosts.act("lsp/restart", name ?? null),
     stop: (name) => hosts.act("lsp/stop", name ?? null),
     trace: (name) => {
@@ -186,7 +187,7 @@ export function lspHost(
       const step = showLspTrace(target.session);
       target.apply(step);
       if (isFailed(step))
-        throw new Error(step.error ?? "the LSP trace could not be shown");
+        throw new Refusal(step.error ?? "LSP トレースを表示できませんでした");
       return Promise.resolve();
     },
   };

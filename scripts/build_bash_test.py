@@ -1,38 +1,21 @@
 #!/usr/bin/env python3
-"""The bash build's names, layout and command lines.
+"""The bash build's pins and command lines.
 
-The same checks `build_tmux_test.py` makes for tmux, for the same reason —
-nothing at runtime makes them — plus the command lines of a build that this
-suite cannot run (it downloads from ftp.gnu.org and takes a musl toolchain):
-the flags that make the binary static and keep the build machine's libraries
-out of it are each one line that is easy to lose.
+The flags that make the binary static and keep the build machine's libraries
+out of it are each one line that is easy to lose. What performs them, and the
+tarball they make, is `build_recipe_test.py`'s.
 
     python3 -m unittest discover -s scripts -p "*_test.py"
 """
 
 from __future__ import annotations
 
-import io
-import shutil
-import tarfile
-import tempfile
+import re
 import unittest
-from pathlib import Path
 
-from build_bash import (
-	BASH,
-	PATCHES,
-	SOURCES,
-	VERSION,
-	bash_env,
-	check_layout,
-	configure_command,
-	patch_command,
-	reports_version,
-	tarball_name,
-	top_level_dir,
-)
-from build_tmux import pack
+from build_bash import BASH, PATCHES, SOURCES, VERSION, recipe
+from build_recipe import Answers, Configure, Run
+
 
 class Pins(unittest.TestCase):
 	def test_every_download_states_a_sha256_and_is_https(self) -> None:
@@ -64,107 +47,46 @@ class Pins(unittest.TestCase):
 		self.assertEqual(VERSION, f"{BASH.version}.{len(PATCHES)}")
 
 
-class Names(unittest.TestCase):
-	def test_names_follow_the_tmux_convention(self) -> None:
-		self.assertEqual(
-			tarball_name("linux", "x64", "5.3.20"), "devhub-bash-linux-x64-5.3.20.tar.gz"
-		)
-		self.assertEqual(top_level_dir("linux", "arm64"), "devhub-bash-linux-arm64")
-
-
 class Commands(unittest.TestCase):
-	"""The build this suite cannot run, by the command lines it would run."""
+	def configured(self, target: str) -> tuple[str, ...]:
+		(argv,) = (step.argv for step in recipe(target).steps if isinstance(step, Configure))
+		return argv
 
 	def test_a_linux_build_is_static_without_bash_malloc_or_nls(self) -> None:
-		command = configure_command(Path("/p"), static=True)
-		self.assertEqual(command[0], "./configure")
-		self.assertIn("--prefix=/p", command)
-		self.assertIn("--enable-static-link", command)
+		argv = self.configured("linux-x64")
+		self.assertIn("--enable-static-link", argv)
 		# bash's own allocator is the part that does not build against musl.
-		self.assertIn("--without-bash-malloc", command)
-		self.assertIn("--disable-nls", command)
+		self.assertIn("--without-bash-malloc", argv)
+		self.assertIn("--disable-nls", argv)
 
-	def test_the_darwin_self_test_is_not_static(self) -> None:
-		self.assertNotIn("--enable-static-link", configure_command(Path("/p"), static=False))
+	def test_a_mac_build_is_not_static(self) -> None:
+		self.assertNotIn("--enable-static-link", self.configured("darwin-arm64"))
 
-	def test_the_machine_libraries_are_not_build_inputs(self) -> None:
-		env = bash_env("darwin", Path("/p"))  # `cc`: no musl-gcc needed to ask
-		self.assertEqual(env["bash_cv_termcap_lib"], "gnutermcap")
-		self.assertEqual(env["PKG_CONFIG_LIBDIR"], "/p/lib/pkgconfig")
-		for leaked in ("TERM", "TERMINFO", "TERMINFO_DIRS"):
-			self.assertNotIn(leaked, env)
+	def test_the_machine_termcap_is_not_a_build_input(self) -> None:
+		for target in ("linux-x64", "darwin-arm64"):
+			self.assertEqual(recipe(target).environment["bash_cv_termcap_lib"], "gnutermcap")
 
 	def test_darwin_termcap_defines_what_readline_leaves_to_it(self) -> None:
 		# BC and UP are only declared by bash's termcap on Apple unless
 		# `__private_extern__` is spelled away; the Linux build needs nothing.
-		self.assertIn("-D__private_extern__=", bash_env("darwin", Path("/p"))["CPPFLAGS"].split())
-		self.assertIn("-I/p/include", bash_env("darwin", Path("/p"))["CPPFLAGS"].split())
-
-	def test_patches_apply_from_the_tree_root_once(self) -> None:
 		self.assertEqual(
-			patch_command(Path("/d/bash53-001")),
-			["patch", "-p0", "--forward", "--batch", "-i", "/d/bash53-001"],
+			recipe("darwin-arm64").environment["CPPFLAGS"].split(), ["-I{prefix}/include", "-D__private_extern__="]
+		)
+		self.assertEqual(recipe("linux-x64").environment["CPPFLAGS"], "-I{prefix}/include")
+
+	def test_every_patch_is_applied_once_in_order_from_the_tree_root(self) -> None:
+		self.assertEqual(
+			[step.argv for step in recipe("linux-x64").steps if isinstance(step, Run) and step.phase == "patch"],
+			[("patch", "-p0", "--forward", "--batch", "-i", f"{{pinned}}/{patch.archive}") for patch in PATCHES],
 		)
 
 	def test_reads_the_patch_level_from_bash_version(self) -> None:
-		line = "GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-musl)"
-		self.assertTrue(reports_version(line, "5.3.20"))
-		self.assertFalse(reports_version(line, "5.3.2"))
-		self.assertFalse(reports_version("GNU bash, version 5.2.21(1)-release", "5.3.20"))
-
-
-class TarballLayout(unittest.TestCase):
-	def setUp(self) -> None:
-		self.work = Path(tempfile.mkdtemp(prefix="bash-test-"))
-		self.addCleanup(lambda: shutil.rmtree(self.work, ignore_errors=True))
-		self.staged = self.work / "staged"
-
-	def write(self, relative: str, mode: int = 0o644) -> None:
-		path = self.staged / relative
-		path.parent.mkdir(parents=True, exist_ok=True)
-		path.write_bytes(b"\0" * 16)
-		path.chmod(mode)
-
-	def complete(self) -> None:
-		self.write("bin/bash", 0o755)
-		self.write("licenses/bash.txt")
-
-	def packed(self) -> Path:
-		tarball = self.work / tarball_name("linux", "x64", VERSION)
-		pack(self.staged, tarball, top_level_dir("linux", "x64"))
-		return tarball
-
-	def test_accepts_what_the_build_stages(self) -> None:
-		self.complete()
-		self.assertEqual(check_layout(self.packed()), "devhub-bash-linux-x64")
-
-	def test_refuses_a_bash_that_is_not_executable(self) -> None:
-		self.complete()
-		(self.staged / "bin" / "bash").chmod(0o644)
-		with self.assertRaises(SystemExit):
-			check_layout(self.packed())
-
-	def test_refuses_a_tarball_with_no_bash(self) -> None:
-		self.complete()
-		(self.staged / "bin" / "bash").unlink()
-		with self.assertRaises(SystemExit):
-			check_layout(self.packed())
-
-	def test_refuses_to_redistribute_without_the_licence(self) -> None:
-		# GPL-3.0: the licence travels with the binary.
-		self.complete()
-		(self.staged / "licenses" / "bash.txt").unlink()
-		with self.assertRaises(SystemExit):
-			check_layout(self.packed())
-
-	def test_refuses_two_top_level_directories(self) -> None:
-		self.complete()
-		tarball = self.work / "two-roots.tar.gz"
-		with tarfile.open(tarball, "w:gz") as archive:
-			archive.add(self.staged, arcname="devhub-bash-linux-x64")
-			archive.addfile(tarfile.TarInfo("stray/README"), io.BytesIO(b""))
-		with self.assertRaises(SystemExit):
-			check_layout(tarball)
+		expected, _ = (check.stdout for check in recipe("linux-x64").checks if isinstance(check, Answers))
+		assert expected is not None
+		line = f"GNU bash, version {VERSION}(1)-release (x86_64-pc-linux-musl)\nCopyright"
+		self.assertTrue(re.fullmatch(expected, line, re.DOTALL))
+		self.assertFalse(re.fullmatch(expected, line.replace(VERSION, f"{VERSION}1"), re.DOTALL))
+		self.assertFalse(re.fullmatch(expected, line.replace(VERSION, "5.2.21"), re.DOTALL))
 
 
 if __name__ == "__main__":

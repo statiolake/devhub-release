@@ -24,6 +24,23 @@
  * failure for the page's root.
  */
 
+import {
+	type Bridge,
+	call,
+	family,
+	nothing,
+	push,
+	send,
+	state,
+} from "./calls.js";
+import { bytes, flag, oneOf, such, takes, whole } from "./takes.js";
+import {
+	type VoiceLanguage,
+	VOICE_LANGUAGES,
+	type VoiceModelId,
+	VOICE_MODEL_IDS,
+} from "../model/voiceInput.js";
+
 /** The sample rate Whisper is trained on, and the only one main accepts. */
 export const VOICE_SAMPLE_RATE = 16_000;
 
@@ -33,41 +50,6 @@ export const VOICE_SAMPLE_RATE = 16_000;
  * refuses a longer one rather than tying the GPU up for minutes.
  */
 export const VOICE_MAX_SECONDS = 300;
-
-/**
- * Which language the recogniser listens for. Japanese is the default: the
- * composer is mostly dictated in Japanese, English words inside it come out
- * fine in katakana or Latin either way, and naming the language spares the
- * recogniser a detection pass and the wrong guesses on a short utterance.
- * `auto` lets Whisper decide from the first seconds, for a person who
- * dictates whole messages in either; `en` is for English throughout.
- */
-export type VoiceLanguage = "auto" | "ja" | "en";
-
-/** In the order the composer's label cycles through them, the default first. */
-export const VOICE_LANGUAGES: readonly VoiceLanguage[] = ["ja", "en", "auto"];
-
-export const DEFAULT_VOICE_LANGUAGE: VoiceLanguage = "ja";
-
-/**
- * The speech models DevHub can download, by the id `[voice] model` names.
- * `small` is the default; `large-v3-turbo` is the heavier, more accurate one
- * (see `docs/agent-gui.md`, "Voice input"). What each is — its file, its
- * pinned URL and hash — is in `product.json` (`whisperModels`).
- */
-export type VoiceModelId = "small" | "large-v3-turbo";
-
-export const VOICE_MODEL_IDS: readonly VoiceModelId[] = [
-	"small",
-	"large-v3-turbo",
-];
-
-export const DEFAULT_VOICE_MODEL: VoiceModelId = "small";
-
-/** Whether `value` is one of `VOICE_MODEL_IDS`. */
-export function isVoiceModelId(value: unknown): value is VoiceModelId {
-	return (VOICE_MODEL_IDS as readonly unknown[]).includes(value);
-}
 
 /**
  * Where one model is on this Mac.
@@ -152,84 +134,6 @@ export type VoiceStatus =
 			readonly step?: VoiceSetupStep;
 	  };
 
-/** The one model `setup` is about: the one `[voice] model` names. */
-export function chosenModel(setup: VoiceSetupWire): VoiceModelWire | undefined {
-	return setup.models.find((model) => model.id === setup.model);
-}
-
-/** `received` bytes of `total`, as a percent the person reads. */
-export function downloadPercent(
-	received: number,
-	total: number | undefined,
-): number | undefined {
-	if (total === undefined || total <= 0) return undefined;
-	return Math.min(100, Math.floor((received / total) * 100));
-}
-
-/** Bytes as the person reads them: `210 MB`. */
-export function megabytes(bytes: number): string {
-	return `${String(Math.round(bytes / 1_000_000))} MB`;
-}
-
-export const NO_RECOGNISER =
-	"この DevHub には音声認識プログラム（devhub-whisper）が含まれていません。python3 scripts/build_whisper.py でビルドするか DEVHUB_WHISPER_DIR を設定し、DevHub を再起動してください。";
-
-/**
- * The short form of `setup` the composer draws: available, or why not and
- * what a press does about it. One function, here, so main's answer to
- * `status` and what Settings shows cannot disagree.
- */
-export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
-	if (!setup.recogniser) return { available: false, reason: NO_RECOGNISER };
-	const model = chosenModel(setup);
-	const state: VoiceModelState =
-		setup.override !== undefined
-			? { kind: "ready" }
-			: (model?.state ?? { kind: "absent" });
-	if (!setup.enabled) {
-		return {
-			available: false,
-			reason:
-				"音声入力はオフです。押すとオンになります（初回は音声認識モデルのダウンロードを確認します）。",
-			step: { kind: "enable" },
-		};
-	}
-	switch (state.kind) {
-		case "ready":
-			return { available: true };
-		case "absent":
-			return {
-				available: false,
-				reason: `音声認識モデル（${model?.label ?? setup.model}）はまだダウンロードされていません。押すとダウンロードを確認します。`,
-				step: { kind: "download" },
-			};
-		case "downloading": {
-			const percent = downloadPercent(state.received, state.total);
-			return {
-				available: false,
-				reason: `音声認識モデルをダウンロード中…${percent === undefined ? "" : ` ${String(percent)}%`}`,
-				step: {
-					kind: "downloading",
-					received: state.received,
-					total: state.total,
-				},
-			};
-		}
-		case "verifying":
-			return {
-				available: false,
-				reason: "ダウンロードした音声認識モデルを検証中…",
-				step: { kind: "verifying" },
-			};
-		case "failed":
-			return {
-				available: false,
-				reason: `音声認識モデルをダウンロードできませんでした: ${state.reason} 押すと再試行します。`,
-				step: { kind: "retry" },
-			};
-	}
-}
-
 /**
  * What the confirmation states before anything is downloaded: which model,
  * how big, from where, and where it goes.
@@ -243,27 +147,11 @@ export interface VoiceConsentWire {
 	readonly directory: string;
 }
 
-export function consentFor(
-	setup: VoiceSetupWire,
-	id: VoiceModelId = setup.model,
-): VoiceConsentWire | undefined {
-	const model = setup.models.find((each) => each.id === id);
-	return model === undefined
-		? undefined
-		: {
-				model: model.id,
-				label: model.label,
-				file: model.file,
-				size: model.size,
-				host: model.host,
-				directory: setup.directory,
-			};
-}
-
-/** What a request answers: its value, or the sentence that says why not. */
-export type VoiceResult<T> =
-	| { readonly ok: true; readonly value: T }
-	| { readonly ok: false; readonly reason: string };
+/**
+ * What turning voice input on comes to: it is on, or, where that downloads a
+ * model the person has not agreed to, what they are asked first.
+ */
+export type VoiceTurnedOn = true | { readonly asks: VoiceConsentWire };
 
 /**
  * What main has heard so far in one dictation. `committed` only ever grows —
@@ -276,93 +164,86 @@ export interface VoiceUpdate {
 	readonly tentative: string;
 }
 
-export const VOICE_CHANNELS = {
-	status: "devhub:voice:status",
-	microphone: "devhub:voice:microphone",
-	/** Load the recogniser now, ahead of a dictation that may follow. */
-	warm: "devhub:voice:warm",
-	begin: "devhub:voice:begin",
-	/** One way, page to main: (session, pcm). */
-	audio: "devhub:voice:audio",
-	end: "devhub:voice:end",
-	/** One way, page to main: (session). */
-	cancel: "devhub:voice:cancel",
-	/** One way, main to page: (session, VoiceUpdate). */
-	update: "devhub:voice:update",
-	/** One way, main to page: (VoiceStatus), whenever it changes. */
-	statusChanged: "devhub:voice:status-changed",
-	/**
-	 * A press while dictation cannot run yet: turn it on, asking first where
-	 * that downloads a model, or retry a download that failed.
-	 */
-	setUp: "devhub:voice:set-up",
-} as const;
+/** Dictation, as the window's document has it: `window.devhub.voice`. */
+/** A piece of the recording: 16-bit samples, two bytes each. */
+const pcm16 = such(bytes, (pcm) => pcm.byteLength % 2 === 0, "16-bit audio");
+
+export const VOICE_CALLS = family(
+	"voice",
+	{
+		/** Whether dictation can run now (it changes as it is turned on, and with a download's progress). */
+		onStatus: state<VoiceStatus>(),
+		/**
+		 * What a press does while dictation cannot run yet (`VoiceStatus.step`):
+		 * main asks first where a model would be downloaded, then turns voice
+		 * input on and starts the download. `false` when the person said
+		 * Cancel; refused with why it cannot be turned on.
+		 */
+		setUp: call<() => boolean>({ heard: nothing }),
+		/**
+		 * Ask macOS for the microphone, which shows its prompt the first time and
+		 * answers from the person's earlier choice after that: whether DevHub may
+		 * record.
+		 */
+		requestMicrophone: call<() => boolean>({ heard: nothing }),
+		/**
+		 * Start loading the recogniser, if it is not loaded: the microphone is
+		 * about to be used. Answers once the recogniser can take audio (at once
+		 * when it already can, or when there is only the CLI, which is run at
+		 * `end`); refused with why it cannot.
+		 */
+		warm: call<() => void>({ heard: nothing }),
+		/** Start a dictation in `language`; its session number. */
+		begin: call<(language: VoiceLanguage) => number>({
+			heard: takes(["language", oneOf(...VOICE_LANGUAGES)]),
+		}),
+		/** More of the recording (see the module comment for its format). */
+		audio: send<(session: number, pcm: Uint8Array) => void>({
+			heard: takes(["session", whole], ["pcm", pcm16]),
+		}),
+		/** End the recording: everything it said, committed (the last update's `committed` and more). */
+		end: call<(session: number) => string>({
+			heard: takes(["session", whole]),
+		}),
+		/** Throw the dictation away. */
+		cancel: send<(session: number) => void>({
+			heard: takes(["session", whole]),
+		}),
+		/** What main has heard so far of a dictation, as it hears it. */
+		onUpdate: push<{
+			readonly session: number;
+			readonly update: VoiceUpdate;
+		}>(),
+	},
+	"window",
+);
+export type VoiceApi = Bridge<typeof VOICE_CALLS>;
 
 /**
- * Settings' half: voice input turned on and off, and its models managed.
- * Answered to the Settings window only. The confirmation is the window's own
- * sheet, so `enable` is called once the person has agreed.
+ * Settings' half: voice input turned on and off, and its models managed:
+ * `window.devhubSettings.voice`. What it is to confirm main says (`enable`);
+ * the sheet is the window's own.
  */
-export const VOICE_SETUP_CHANNELS = {
-	get: "devhub:voice-setup:get",
-	/** One way, main to Settings: (VoiceSetupWire). */
-	changed: "devhub:voice-setup:changed",
-	/** (model): turn voice input on with it, downloading it if it is not here. */
-	enable: "devhub:voice-setup:enable",
-	/** (deleteModels): turn it off, and delete every downloaded model when asked. */
-	disable: "devhub:voice-setup:disable",
-	/** (model): delete one downloaded model. */
-	deleteModel: "devhub:voice-setup:delete-model",
-	retry: "devhub:voice-setup:retry",
-	cancelDownload: "devhub:voice-setup:cancel-download",
-} as const;
-
-/** What Settings reaches of voice input: `window.devhubSettings.voice`. */
-export interface VoiceSetupApi {
-	get(): Promise<VoiceSetupWire>;
-	onChanged(listener: (setup: VoiceSetupWire) => void): () => void;
-	enable(model: VoiceModelId): Promise<VoiceResult<VoiceSetupWire>>;
-	disable(deleteModels: boolean): Promise<VoiceResult<VoiceSetupWire>>;
-	deleteModel(model: VoiceModelId): Promise<VoiceResult<VoiceSetupWire>>;
-	retry(): Promise<VoiceResult<VoiceSetupWire>>;
-	cancelDownload(): Promise<VoiceResult<VoiceSetupWire>>;
-}
-
-export interface VoiceApi {
-	/** Whether dictation can run now. Asked when a composer mounts; `onStatus` after that. */
-	status(): Promise<VoiceStatus>;
-	/** The status, each time it changes (turned on, a download's progress). */
-	onStatus(listener: (status: VoiceStatus) => void): () => void;
-	/**
-	 * What a press does while dictation cannot run yet (`VoiceStatus.step`):
-	 * main asks first where a model would be downloaded, then turns voice
-	 * input on and starts the download. `ok` with `false` when the person
-	 * said Cancel.
-	 */
-	setUp(): Promise<VoiceResult<boolean>>;
-	/**
-	 * Ask macOS for the microphone, which shows its prompt the first time and
-	 * answers from the person's earlier choice after that. `true` when DevHub
-	 * may record.
-	 */
-	requestMicrophone(): Promise<VoiceResult<boolean>>;
-	/**
-	 * Start loading the recogniser, if it is not loaded: the microphone is
-	 * about to be used. Answers once the recogniser can take audio (at once
-	 * when it already can, or when there is only the CLI, which is run at
-	 * `end`), or why it cannot.
-	 */
-	warm(): Promise<VoiceResult<true>>;
-	/** Start a dictation in `language`; its session number. */
-	begin(language: VoiceLanguage): Promise<VoiceResult<number>>;
-	/** More of the recording (see the module comment for its format). */
-	audio(session: number, pcm: Uint8Array): void;
-	/** End the recording: everything it said, committed (the last update's `committed` and more). */
-	end(session: number): Promise<VoiceResult<string>>;
-	/** Throw the dictation away. */
-	cancel(session: number): void;
-	/** What main has heard so far, as it hears it. Returns the way to stop listening. */
-	onUpdate(
-		listener: (session: number, update: VoiceUpdate) => void,
-	): () => void;
-}
+export const VOICE_SETUP_CALLS = family(
+	"voiceSetup",
+	{
+		/** Voice input as it is set up: whether it is on, and where each model is. */
+		onSetup: state<VoiceSetupWire>(),
+		/** Turn voice input on with `model`, downloading it if it is not here: once the person has `agreed` to that. */
+		enable: call<(model: VoiceModelId, agreed: boolean) => VoiceTurnedOn>({
+			heard: takes(["model", oneOf(...VOICE_MODEL_IDS)], ["agreed", flag]),
+		}),
+		/** Turn it off, and delete every downloaded model when asked. */
+		disable: call<(deleteModels: boolean) => void>({
+			heard: takes(["deleteModels", flag]),
+		}),
+		/** Delete a downloaded model. */
+		deleteModel: call<(model: VoiceModelId) => void>({
+			heard: takes(["model", oneOf(...VOICE_MODEL_IDS)]),
+		}),
+		retry: call<() => void>({ heard: nothing }),
+		cancelDownload: call<() => void>({ heard: nothing }),
+	},
+	"settings",
+);
+export type VoiceSetupApi = Bridge<typeof VOICE_SETUP_CALLS>;

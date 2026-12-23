@@ -5,27 +5,33 @@
  * at it and not at the notices of the window behind, and the phone, which
  * has no notification history.
  *
- * Each is the notice as a toast draws it (`NoticeParts`, on the float's
- * ground), for as long as its page declares it: no clock, its close where
- * the person may put it away (×, Escape). Nothing in these documents is a
- * live page, so the float stops nothing under it.
+ * Each is the notice as a toast draws it (`NoticeParts`), for as long as
+ * its page declares it: no clock, its close where the person may put it away
+ * (×, Escape). One that stands until what it says is mended cannot float: it
+ * would cover what mends it.
  *
- * `PageNoticesHere` is the window's top-right stack; `PageNoticeItems` is
+ * `PageNoticesHere` is the window's page with its notices in a row of their
+ * own under it, which covers nothing and moves nothing (`keepsPlace.ts`);
+ * `PageNoticeItems` is
  * the same notices for a stack of the document's own (the phone's, under
  * its bar). Whichever is used, `useSayPageNoticesHere` is called once by
  * what the document always draws.
  */
 
-import { useEffect, useSyncExternalStore } from "react";
-import { isImeComposing } from "../accessibility/ime";
-import { isOneLine, NoticeClose, NoticeParts } from "../toasts/NoticeParts";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { isImeComposing } from "../../model/ime";
+import { buttonOf, isOneLine, noticeLevelOf } from "../../model/notice";
+import { NoticeClose, NoticeParts } from "../toasts/NoticeParts";
 import {
   allPageNotices,
-  pageOf,
+  noticePage,
   sayPageNoticesHere,
   watchPageNotices,
   type PageNotice,
 } from "./registry";
+import { copyDetail } from "./copyDetail";
+import { useKeepsPlace } from "./keepsPlace";
+import { usePressGuard } from "../window/byItself";
 import "../styles/toast.css";
 
 /** The document's page notices are drawn in it from now on, while mounted. */
@@ -38,15 +44,28 @@ export function usePageNoticesHere(): readonly PageNotice[] {
   return useSyncExternalStore(watchPageNotices, allPageNotices);
 }
 
-/** The window's stack, at its top right. */
-export function PageNoticesHere() {
+/** The window's page, and under it its notices. */
+export function PageNoticesHere({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
   useSayPageNoticesHere();
   const notices = usePageNoticesHere();
-  if (notices.length === 0) return null;
+  const page = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLElement>(null);
+  useKeepsPlace(page, row);
   return (
-    <section className="page-notices-here" aria-label="通知">
-      <PageNoticeItems notices={notices} />
-    </section>
+    <div className="page-with-notices">
+      <div ref={page} className="page-over-notices">
+        {children}
+      </div>
+      {notices.length === 0 ? null : (
+        <section ref={row} className="page-notices-here" aria-label="通知">
+          <PageNoticeItems notices={notices} />
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -59,7 +78,7 @@ export function PageNoticeItems({
     <>
       {notices.map((notice) => (
         <PageNoticeView
-          key={`${pageOf(notice) ?? ""}\u0000${notice.key}`}
+          key={`${noticePage(notice) ?? ""}\u0000${notice.key}`}
           notice={notice}
         />
       ))}
@@ -68,23 +87,24 @@ export function PageNoticeItems({
 }
 
 function PageNoticeView({ notice }: { readonly notice: PageNotice }) {
-  const actions = notice.actions ?? [];
-  const content = {
-    summary: notice.summary,
-    detail: notice.detail,
-    level: notice.level,
-    actions: actions.map((one) => one.label),
-  };
+  const copy = copyDetail(notice);
+  const actions = [
+    ...(copy === undefined ? [] : [copy]),
+    ...(notice.actions ?? []),
+  ];
+  const level = noticeLevelOf(notice);
   const close = notice.close;
+  const guard = usePressGuard();
   return (
     <div
       className="notice toast"
+      {...guard}
       data-page-notice={notice.key}
-      data-level={notice.level}
-      data-quiet={isOneLine(content) ? "" : undefined}
+      data-level={level}
+      data-quiet={isOneLine(notice) ? "" : undefined}
       // A failure interrupts, since the person may be waiting on what it is
       // about; the rest does not.
-      role={notice.level === "error" ? "alert" : "status"}
+      role={level === "error" ? "alert" : "status"}
       onKeyDown={(event) => {
         if (close === undefined || event.key !== "Escape") return;
         if (isImeComposing(event.nativeEvent)) return;
@@ -94,7 +114,7 @@ function PageNoticeView({ notice }: { readonly notice: PageNotice }) {
       }}
     >
       <NoticeParts
-        notice={content}
+        notice={{ ...notice, actions: actions.map(buttonOf) }}
         onAct={(index) => {
           actions[index]?.run();
         }}

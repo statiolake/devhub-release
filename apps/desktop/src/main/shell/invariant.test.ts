@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InvariantViolation } from "../../model/invariant.js";
 import { StaleCompletion, operationId } from "../../model/intents.js";
-import { namedFailureAt } from "../../model/wire.js";
+import { namedFailureAt } from "../../model/failure.js";
 import { crash, isInvariantViolation } from "./invariant.js";
 
 describe("what counts as DevHub's own bug", () => {

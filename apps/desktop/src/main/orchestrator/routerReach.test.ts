@@ -4,18 +4,25 @@
  * forks' summaries (the master's answers reach it from the service,
  * `orchestratorService.test.ts`).
  */
+import { type AgentId } from "../../model/ids.js";
+import { gateCheck } from "./events.testKit.js";
+import { taskId, type TaskId, gateId } from "../../model/orchestrationIds.js";
+import type { AgentStatus } from "../../model/agentStatus.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { agentAs } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
-import { deliveryPurpose } from "../../model/orchestratorSettings.js";
+import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
 import { type OrchestratorEvent } from "./events.js";
-import { ForkPool, type ForkDelivery, type ForkPorts } from "./forks.js";
+import { ForkPool, type ForkPorts } from "./forks.js";
+import type { ForkDelivery } from "./forkDelivery.js";
 
-const ORCH = "orch-0000";
+const ORCH = anAgentId("orch-0000");
 const tick = async () => {
 	for (let at = 0; at < 5; at++)
 		await new Promise((done) => setTimeout(done, 0));
 };
 
-function stalled(task: number): OrchestratorEvent {
+function stalled(task: TaskId): OrchestratorEvent {
 	return {
 		type: "task.notice",
 		task: { id: task, title: `t${String(task)}` },
@@ -35,12 +42,13 @@ function delivery(...events: OrchestratorEvent[]): ForkDelivery {
 	return { texts: events.map((one) => `[${one.type}]`), events };
 }
 
-function pool(options: { start?: () => Promise<string>; summary?: string }) {
+function pool(options: { start?: () => Promise<AgentId>; summary?: string }) {
 	const routed: string[] = [];
 	const started: Parameters<ForkPorts["start"]>[0][] = [];
-	const agents = new Map<string, string>();
+	const agents = new Map<string, AgentStatus>();
 	let seq = 0;
 	const forks = new ForkPool({
+		network: { away: false, backAt: undefined },
 		enabled: () => true,
 		problem: () => undefined,
 		purposeFor: (events) => deliveryPurpose(events.map((event) => event.type)),
@@ -48,7 +56,7 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 			started.push(request);
 			if (options.start !== undefined) return options.start();
 			seq += 1;
-			const id = `fork-agent-${String(seq)}`;
+			const id = anAgentId(`fork-agent-${String(seq)}`);
 			agents.set(id, "working");
 			return Promise.resolve(id);
 		},
@@ -66,8 +74,10 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 		},
 	});
 	const view = () => [
-		{ id: ORCH, status: "idle" },
-		...[...agents].map(([id, status]) => ({ id, status })),
+		agentAs({ id: ORCH }),
+		...[...agents].map(([id, status]) =>
+			agentAs({ id: anAgentId(id), status }),
+		),
 	];
 	const finishAll = async () => {
 		forks.observe(view());
@@ -82,17 +92,8 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 describe("what reaches the router with every delivery a fork", () => {
 	it("forks every delivery on the router's own model, a gate check on gate_checker", () => {
 		const run = pool({});
-		run.forks.offer(ORCH, delivery(stalled(1)));
-		run.forks.offer(
-			ORCH,
-			delivery({
-				type: "gate.check",
-				subject: { kind: "plan", node: "g5", key: "gate checks" },
-				breach: { clause: "check_due", detail: "満たされていますか？" },
-				lines: ["gate=5 「Bob の承認」 by human: Bob"],
-				conditions: [],
-			} as OrchestratorEvent),
-		);
+		run.forks.offer(ORCH, delivery(stalled(taskId(1))));
+		run.forks.offer(ORCH, delivery(gateCheck([{ id: gateId(5) }])));
 		expect(run.started.map((one) => one.purpose)).toEqual([
 			undefined,
 			"gate_checker",
@@ -102,7 +103,7 @@ describe("what reaches the router with every delivery a fork", () => {
 	it("tells the router nothing of what its forks did, however many end, whatever they say", async () => {
 		const run = pool({ summary: "リーダーへ: 見て" });
 		for (let at = 0; at < 9; at++)
-			run.forks.offer(ORCH, delivery(stalled(at + 1)));
+			run.forks.offer(ORCH, delivery(stalled(taskId(at + 1))));
 		await tick();
 		await run.finishAll();
 		expect(run.routed).toEqual([]);
@@ -119,7 +120,7 @@ describe("what reaches the router with every delivery a fork", () => {
 		const run = pool({
 			start: () => Promise.reject(new Error("launch failed")),
 		});
-		run.forks.offer(ORCH, delivery(stalled(3)));
+		run.forks.offer(ORCH, delivery(stalled(taskId(3))));
 		await tick();
 		expect(run.routed).toEqual(["[task.notice]"]);
 	});

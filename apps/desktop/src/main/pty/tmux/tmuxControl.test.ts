@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	ControlParser,
-	commandLine,
+	tmuxCommandLine,
 	layoutPanes,
 	parseLayout,
 	quoteArg,
@@ -167,7 +167,7 @@ describe("tmux control mode", () => {
 		expect(quoteArg("M-$")).toBe("'M-$'");
 		expect(quoteArg("$HOME")).toBe("'$HOME'");
 		expect(() => quoteArg("a\nb")).toThrow();
-		expect(commandLine(["send-keys", "-t", "%1", "x y"])).toBe(
+		expect(tmuxCommandLine(["send-keys", "-t", "%1", "x y"])).toBe(
 			"send-keys -t %1 'x y'",
 		);
 	});

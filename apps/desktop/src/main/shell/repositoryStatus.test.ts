@@ -14,21 +14,35 @@
  * that has been merged or closed is still something the row can say.
  */
 
+import type { MachineId } from "../../model/machineId.js";
+import { knownItem, pullState } from "../../model/github.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RepositoryStatusWire } from "../../ipc/contract.js";
-import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import { bothRead } from "../../model/refusal.js";
+import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
+import { learnedFrom } from "./branchStatus.testKit.js";
+import type { BranchReference, BranchStatus } from "./github.js";
+import { GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
+import type { RepositoryTrouble } from "./repositoryStatus.js";
+import type { Runtime } from "../runtime/runtime.js";
+import type { Workspace } from "../../model/workspace.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const readRepository = vi.fn();
 const readBranch = vi.fn();
 const readDirty = vi.fn();
 const readAhead = vi.fn();
-const readBranchStatus = vi.fn();
+const lookAtBranch = vi.fn();
 const readGitHubToken = vi.fn();
 
-vi.mock("./git.js", () => ({
+vi.mock("./gitReadings.js", () => ({
 	readRepository: (...args: unknown[]) => readRepository(...args),
 	readBranch: (...args: unknown[]) => readBranch(...args),
-	readDirty: (...args: unknown[]) => readDirty(...args),
+	readGitChanges: async (...args: unknown[]) => ({
+		top: "/w",
+		files: (await readDirty(...args)) ? [{ path: "a", state: "changed" }] : [],
+	}),
+	readIndexed: () => Promise.resolve(undefined),
 	readAhead: (...args: unknown[]) => readAhead(...args),
 }));
 /**
@@ -42,6 +56,8 @@ vi.mock("./git.js", () => ({
  * cases are about.
  */
 let headChanged: () => void = () => undefined;
+/** The checkouts it says it could not watch. */
+let unwatched: readonly { worktree: string; reason: string }[] = [];
 
 vi.mock("./headWatcher.js", () => ({
 	HeadWatcher: class {
@@ -51,19 +67,41 @@ vi.mock("./headWatcher.js", () => ({
 		arm(): Promise<void> {
 			return Promise.resolve();
 		}
-		failures(): readonly never[] {
-			return [];
+		failures(): readonly { worktree: string; reason: string }[] {
+			return unwatched;
 		}
 		stop(): void {}
 	},
 }));
-vi.mock("./github.js", async (importOriginal) => ({
+vi.mock("./ghCli.js", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	readGitHubToken: (...args: unknown[]) => readGitHubToken(...args),
-	readBranchStatus: (...args: unknown[]) => readBranchStatus(...args),
+}));
+vi.mock("./github.js", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	// One look at many branches, as `lookAtBranch` answers each: they are
+	// answered together, and one that is refused says so on its own.
+	readBranchStatuses: async function* (
+		references: readonly BranchReference[],
+		token: string,
+		{ items }: { readonly items: ItemAsker },
+	) {
+		yield await Promise.all(
+			references.map(async (reference) => {
+				try {
+					const status = (await lookAtBranch(reference, token)) as BranchStatus;
+					return { reference, about: learnedFrom(status, items, Date.now()) };
+				} catch (failure: unknown) {
+					if (!(failure instanceof GitHubUnavailable)) throw failure;
+					return { reference, failure };
+				}
+			}),
+		);
+	},
 }));
 
 const { RepositoryStatusWatcher } = await import("./repositoryStatus.js");
+const { GitHubUnavailable, limitReached } = await import("./githubHttp.js");
 const { LOCAL_CADENCE } = await import("../runtime/local.js");
 /**
  * The one number both of the watcher's clocks run on, from the machine the
@@ -71,6 +109,9 @@ const { LOCAL_CADENCE } = await import("../runtime/local.js");
  * happened to agree with a third in `local.ts`.
  */
 const POLL_MS = LOCAL_CADENCE.repositoryPollMs;
+
+/** The last machine made under each id. */
+const MACHINES = new Map<MachineId, Runtime>();
 
 /**
  * A machine, as the watcher reads one: an id and a cadence.
@@ -80,25 +121,42 @@ const POLL_MS = LOCAL_CADENCE.repositoryPollMs;
  * being a constant.
  */
 function machine(
-	id: RuntimeId,
+	id: MachineId,
 	repositoryPollMs = LOCAL_CADENCE.repositoryPollMs,
-	connected = true,
+	answers = true,
 ): Runtime {
-	return {
+	const made = fakeOf<Runtime>("Runtime", {
 		id,
 		cadence: { ...LOCAL_CADENCE, repositoryPollMs },
 		// The focus trigger asks this before it spends a round: a host that is
 		// not answering is a host the round would spend its timeout on.
-		reading: () => ({ id, connected }),
-	} as unknown as Runtime;
+		silence: () => (answers ? undefined : { since: 0, doing: "asking" }),
+		ptyPlan: undefined,
+		deepestExisting: undefined,
+		linkAt: () => Promise.resolve(undefined),
+	});
+	MACHINES.set(id, made);
+	return made;
 }
+
+/** An open Workspace on `runtime`. */
+function open(id: string, root: string, runtime: Runtime): Workspace {
+	return fakeOf<Workspace>("Workspace", { id, root, machine: runtime.id });
+}
+
+/** The machine a Workspace is on, for the watcher. */
+const runtimeOf = ({ machine: id }: Workspace): Runtime => {
+	const runtime = MACHINES.get(id);
+	if (runtime === undefined) throw new Error(`no machine ${id}`);
+	return runtime;
+};
 
 /** The focus rule's own number, from the machine the checkouts are on. */
 const FOCUS_MIN_MS = LOCAL_CADENCE.repositoryFocusRefreshMinIntervalMs;
 
-const HERE = machine("local");
+const HERE = machine(THIS_MACHINE);
 
-const WORKSPACE = { id: "w-1", root: "/projects/widget", runtime: HERE };
+const WORKSPACE = open("w-1", "/projects/widget", HERE);
 
 /** What git says is checked out here. */
 function checkedOut(branch: string | undefined) {
@@ -116,31 +174,43 @@ function checkedOut(branch: string | undefined) {
 	readAhead.mockResolvedValue(0);
 }
 
+/** What no row says, as of the last publish. */
+let said: readonly RepositoryTrouble[] = [];
+
 function watcher(published: RepositoryStatusWire[]) {
 	return new RepositoryStatusWatcher({
+		order: () => [],
+		selected: () => undefined,
+		reordered: () => undefined,
+		items: new GitHubItemKeeper(),
 		gitCommand: () => Promise.resolve({} as never),
 		environment: () => ({}),
+		runtimeOf,
 		workspaces: () => [WORKSPACE],
-		publish: (status) => published.push(status),
+		publish: (status, troubles) => {
+			published.push(status);
+			said = troubles;
+		},
 	});
 }
 
-/** One round, run and waited for. */
-async function round(): Promise<RepositoryStatusWire> {
-	const published: RepositoryStatusWire[] = [];
-	const running = watcher(published);
+/** One round, run and waited for: what it published, and what no row says. */
+async function round(): Promise<
+	RepositoryStatusWire & { readonly troubles: readonly RepositoryTrouble[] }
+> {
+	const running = watcher([]);
 	running.start();
 	await vi.waitFor(() => {
-		expect(published.length).toBeGreaterThan(0);
+		expect(running.rounds()).toHaveLength(1);
 	});
 	running.stop();
-	return published[published.length - 1] as RepositoryStatusWire;
+	return { ...running.last, troubles: said };
 }
 
 beforeEach(() => {
 	readAhead.mockResolvedValue(0);
 	readGitHubToken.mockResolvedValue({ kind: "token", token: "token" });
-	readBranchStatus.mockImplementation(
+	lookAtBranch.mockImplementation(
 		(reference: {
 			owner: string;
 			repository: string;
@@ -162,6 +232,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.clearAllMocks();
+	unwatched = [];
 });
 
 describe("what a workspace is about", () => {
@@ -196,7 +267,7 @@ describe("what a workspace is about", () => {
 		checkedOut("step/feature/#1234-issue-body");
 		const status = await round();
 		expect(status.workspaces[0]?.issue?.number).toBe(1234);
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			{
 				owner: "example",
 				repository: "widget",
@@ -213,10 +284,11 @@ describe("what a workspace is about", () => {
 		// The reason used to be one line at the foot of the whole Sidebar, so a
 		// row whose Issue could not be read looked exactly like a row about no
 		// Issue at all. Both facts are now on the row that has them.
-		const { GitHubUnavailable } = await import("./githubHttp.js");
 		checkedOut("feature/128-tidy");
-		readBranchStatus.mockRejectedValue(
-			new GitHubUnavailable("GitHub has no issue example/widget#128."),
+		lookAtBranch.mockRejectedValue(
+			new GitHubUnavailable(
+				bothRead("GitHub has no issue example/widget#128."),
+			),
 		);
 
 		const status = await round();
@@ -224,14 +296,10 @@ describe("what a workspace is about", () => {
 		expect(row?.issue).toBeUndefined();
 		expect(row?.unavailable).toEqual({
 			number: 128,
-			reason:
-				"GitHub から取得できませんでした。GitHub has no issue example/widget#128.",
+			reason: bothRead("GitHub has no issue example/widget#128."),
 		});
-		// And the Sidebar's note does *not* repeat it. It used to, so the ordinary
-		// failure was written twice — in red on the row it belongs to, and again
-		// in grey at the foot where it named no row at all. The second reads as a
-		// second problem.
-		expect(status.diagnostic).toBeUndefined();
+		// And no notice repeats it: the second would read as a second problem.
+		expect(status.troubles).toEqual([]);
 	});
 
 	it("says so on every row when `gh` is there and holds no token", async () => {
@@ -239,8 +307,10 @@ describe("what a workspace is about", () => {
 		readGitHubToken.mockResolvedValue({ kind: "unauthenticated" });
 
 		const status = await round();
-		expect(status.workspaces[0]?.unavailable?.reason).toMatch(/gh auth login/u);
-		expect(readBranchStatus).not.toHaveBeenCalled();
+		expect(status.workspaces[0]?.unavailable?.reason.shown).toMatch(
+			/gh auth login/u,
+		);
+		expect(lookAtBranch).not.toHaveBeenCalled();
 	});
 
 	it("tells somebody with no `gh` to install it, not to log in", async () => {
@@ -250,16 +320,20 @@ describe("what a workspace is about", () => {
 		checkedOut("feature/128-tidy");
 		readGitHubToken.mockResolvedValue({
 			kind: "unrunnable",
-			reason: "there is no `gh` on DevHub's PATH",
+			reason: {
+				message: "there is no `gh` on DevHub's PATH",
+				shown: "GitHub CLI（gh）が見つかりません。",
+			},
 		});
 
 		const status = await round();
-		const reason = status.workspaces[0]?.unavailable?.reason ?? "";
-		expect(reason).toMatch(/no `gh` on DevHub's PATH/u);
-		expect(reason).toMatch(/Install the GitHub CLI/u);
-		expect(reason).not.toMatch(/gh auth login/u);
-		// Said once. The row is showing it, so the foot stays quiet.
-		expect(status.diagnostic).toBeUndefined();
+		const reason = status.workspaces[0]?.unavailable?.reason;
+		expect(reason?.shown).toBe("GitHub CLI（gh）が見つかりません。");
+		expect(reason?.message).toMatch(/no `gh` on DevHub's PATH/u);
+		expect(reason?.message).toMatch(/Install the GitHub CLI/u);
+		expect(reason?.message).not.toMatch(/gh auth login/u);
+		// Said once, on the row.
+		expect(status.troubles).toEqual([]);
 	});
 
 	it("keeps what it last knew rather than the reason it could not refresh it", async () => {
@@ -269,19 +343,22 @@ describe("what a workspace is about", () => {
 		//
 		// One watcher across both rounds, because what is being tested is the
 		// answer it remembers — a second watcher would start knowing nothing.
-		const { GitHubUnavailable } = await import("./githubHttp.js");
 		checkedOut("feature/128-tidy");
 		const published: RepositoryStatusWire[] = [];
-		let watched: readonly {
-			id: string;
-			root: string;
-			runtime: Runtime;
-		}[] = [WORKSPACE];
+		let watched: readonly Workspace[] = [WORKSPACE];
 		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
 			gitCommand: () => Promise.resolve({} as never),
 			environment: () => ({}),
+			runtimeOf,
 			workspaces: () => watched,
-			publish: (status) => published.push(status),
+			publish: (status, troubles) => {
+				published.push(status);
+				said = troubles;
+			},
 		});
 		running.start();
 		await vi.waitFor(() => {
@@ -290,13 +367,10 @@ describe("what a workspace is about", () => {
 		expect(published.at(-1)?.workspaces[0]?.issue?.number).toBe(128);
 
 		// A second look, asked for the way a projection change asks for one.
-		readBranchStatus.mockRejectedValue(
-			new GitHubUnavailable("GitHub answered 502."),
+		lookAtBranch.mockRejectedValue(
+			new GitHubUnavailable(bothRead("GitHub answered 502.")),
 		);
-		watched = [
-			WORKSPACE,
-			{ id: "w-2", root: "/projects/other", runtime: HERE },
-		];
+		watched = [WORKSPACE, open("w-2", "/projects/other", HERE)];
 		const before = published.length;
 		running.observe();
 		await vi.waitFor(() => {
@@ -307,9 +381,9 @@ describe("what a workspace is about", () => {
 		const after = published.at(-1)?.workspaces[0];
 		expect(after?.issue?.number).toBe(128);
 		expect(after?.unavailable).toBeUndefined();
-		expect(published.at(-1)?.diagnostic).toBe(
-			"GitHub から取得できませんでした。GitHub answered 502.",
-		);
+		expect(said).toMatchObject([
+			{ about: "github", detail: "GitHub answered 502." },
+		]);
 	});
 
 	it("shows a branch it has just switched to without waiting for GitHub", async () => {
@@ -331,7 +405,7 @@ describe("what a workspace is about", () => {
 			// Somebody runs `git switch`, and GitHub stops answering at the same
 			// moment. The branch must still appear: it is a local command, and
 			// nothing about it waits on the round trip.
-			readBranchStatus.mockImplementation(() => new Promise(() => undefined));
+			lookAtBranch.mockImplementation(() => new Promise(() => undefined));
 			readBranch.mockResolvedValue("master");
 			readRepository.mockResolvedValue({
 				mainWorktree: "/projects/widget",
@@ -384,7 +458,7 @@ describe("what a workspace is about", () => {
 		// branch that is about no Issue.
 		checkedOut("feature/128-tidy");
 		let answer: (value: unknown) => void = () => undefined;
-		readBranchStatus.mockImplementation(
+		lookAtBranch.mockImplementation(
 			() =>
 				new Promise((resolve) => {
 					answer = resolve;
@@ -398,7 +472,11 @@ describe("what a workspace is about", () => {
 			expect(published.length).toBeGreaterThan(0);
 		});
 		running.stop();
-		answer({ issue: { number: 128, title: "Tidy", state: "open", url: "u" } });
+		answer({
+			issue: knownItem("https://github.com/example/widget/issues/128", {
+				title: "Tidy",
+			}),
+		});
 
 		const row = published.at(-1)?.workspaces[0];
 		expect(row?.pending).toEqual({ number: 128 });
@@ -422,10 +500,15 @@ describe("what a workspace is about", () => {
 		expect(row?.branch).toBe("feature/128-tidy");
 		expect(row?.issue).toBeUndefined();
 		expect(row?.unavailable?.number).toBe(128);
-		expect(row?.unavailable?.reason).toMatch(/github-alt\/example\/widget/u);
+		expect(row?.unavailable?.reason.message).toMatch(
+			/github-alt\/example\/widget/u,
+		);
+		expect(row?.unavailable?.reason.shown).toMatch(
+			/github-alt\/example\/widget.*github\.com のリポジトリではない/u,
+		);
 		// No repository to number anything in, so a bare `#128` links nowhere.
 		expect(row?.issueRepository).toBeUndefined();
-		expect(readBranchStatus).not.toHaveBeenCalled();
+		expect(lookAtBranch).not.toHaveBeenCalled();
 	});
 
 	it("says so when the branch names an Issue and there is no remote at all", async () => {
@@ -436,7 +519,9 @@ describe("what a workspace is about", () => {
 		});
 		const status = await round();
 		expect(status.workspaces[0]?.unavailable?.number).toBe(128);
-		expect(status.workspaces[0]?.unavailable?.reason).toMatch(/`origin`/u);
+		expect(status.workspaces[0]?.unavailable?.reason.shown).toMatch(
+			/`origin` がない/u,
+		);
 	});
 
 	it("says nothing at all when a branch that names no Issue has nothing out from it", async () => {
@@ -448,7 +533,7 @@ describe("what a workspace is about", () => {
 		expect(status.workspaces[0]?.pullRequest).toBeUndefined();
 		expect(status.workspaces[0]?.pending).toBeUndefined();
 		expect(status.workspaces[0]?.unavailable).toBeUndefined();
-		expect(status.diagnostic).toBeUndefined();
+		expect(status.troubles).toEqual([]);
 	});
 
 	it("says nothing at all when the workspace is not a repository", async () => {
@@ -458,8 +543,8 @@ describe("what a workspace is about", () => {
 		const status = await round();
 		expect(status.workspaces[0]?.branch).toBeUndefined();
 		expect(status.workspaces[0]?.unavailable).toBeUndefined();
-		expect(status.diagnostic).toBeUndefined();
-		expect(readBranchStatus).not.toHaveBeenCalled();
+		expect(status.troubles).toEqual([]);
+		expect(lookAtBranch).not.toHaveBeenCalled();
 	});
 
 	it("says on the row when git refused to read the repository", async () => {
@@ -468,8 +553,8 @@ describe("what a workspace is about", () => {
 		// left the row with no branch, no Issue and no reason — identical to a
 		// workspace nobody had started work in. It is the failure DevHub can
 		// guess at least and the one most worth reading.
-		const { NamedFailure } = await import("../../model/wire.js");
-		const { errorWireAt, withSummary } = await import("../../model/wire.js");
+		const { NamedFailure } = await import("../../model/failure.js");
+		const { errorWireAt, withSummary } = await import("../../model/failure.js");
 		readRepository.mockRejectedValue(
 			new NamedFailure(
 				withSummary(
@@ -481,11 +566,16 @@ describe("what a workspace is about", () => {
 
 		const status = await round();
 		const row = status.workspaces[0];
-		expect(row?.unavailable?.reason).toMatch(/dubious ownership/u);
+		expect(row?.unavailable?.reason.shown).toMatch(
+			/^Git がこのフォルダのリポジトリを読み込めませんでした。.*dubious ownership/u,
+		);
+		expect(row?.unavailable?.reason.message).toMatch(
+			/^DevHub could not read this repository: .*dubious ownership/u,
+		);
 		expect(row?.unavailable?.number).toBeUndefined();
-		// The row is saying it, so the foot does not say it again.
-		expect(status.diagnostic).toBeUndefined();
-		expect(readBranchStatus).not.toHaveBeenCalled();
+		// The row says it, and no notice says it again.
+		expect(status.troubles).toEqual([]);
+		expect(lookAtBranch).not.toHaveBeenCalled();
 	});
 });
 
@@ -505,18 +595,15 @@ describe("the pull request out from a branch", () => {
 		// question by, so a workspace on `spike/rework` with a pull request open
 		// had nothing to show.
 		checkedOut("spike/rework");
-		readBranchStatus.mockResolvedValue({
-			pullRequest: {
-				number: 7,
-				url: "https://github.com/example/widget/pull/7",
+		lookAtBranch.mockResolvedValue({
+			pullRequest: knownItem("https://github.com/example/widget/pull/7", {
 				title: "Rework the picker",
-				state: "open",
-				conversations: { unresolved: 0, uncounted: 0 },
-			},
+				pull: pullState(),
+			}),
 		});
 
 		const status = await round();
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			{
 				owner: "example",
 				repository: "widget",
@@ -528,13 +615,12 @@ describe("the pull request out from a branch", () => {
 		);
 		const row = status.workspaces[0];
 		expect(row?.issue).toBeUndefined();
-		expect(row?.pullRequest).toEqual({
-			number: 7,
-			url: "https://github.com/example/widget/pull/7",
-			title: "Rework the picker",
-			state: "open",
-			conversations: { unresolved: 0, uncounted: 0 },
-		});
+		expect(row?.pullRequest).toEqual(
+			knownItem("https://github.com/example/widget/pull/7", {
+				title: "Rework the picker",
+				pull: pullState(),
+			}),
+		);
 	});
 
 	it("is still there after it is merged", async () => {
@@ -543,15 +629,16 @@ describe("the pull request out from a branch", () => {
 		// exactly the moment "this has landed" is the most useful thing it could
 		// say about a branch nobody has deleted yet.
 		checkedOut("feature/128-tidy");
-		readBranchStatus.mockResolvedValue({
-			issue: { number: 128, title: "Tidy", state: "closed", url: "u" },
-			pullRequest: {
-				number: 9,
-				url: "p",
+		lookAtBranch.mockResolvedValue({
+			issue: knownItem("https://github.com/example/widget/issues/128", {
+				title: "Tidy",
+				state: "closed",
+			}),
+			pullRequest: knownItem("https://github.com/example/widget/pull/9", {
 				title: "Tidy the picker",
 				state: "merged",
-				conversations: { unresolved: 0, uncounted: 0 },
-			},
+				pull: pullState(),
+			}),
 		});
 
 		const row = (await round()).workspaces[0];
@@ -565,20 +652,22 @@ describe("the pull request out from a branch", () => {
 		// all of them would put a red line on every row in the window whenever the
 		// network drops, to say once per row what the Sidebar's foot says once.
 		// A branch that *names* an Issue is making a claim the row cannot back up,
-		// and that one still says so — the test above pins it.
-		const { GitHubUnavailable } = await import("./githubHttp.js");
+		// and that one says so — the test above pins it.
 		checkedOut("master");
-		readBranchStatus.mockRejectedValue(
-			new GitHubUnavailable("GitHub answered 502."),
+		lookAtBranch.mockRejectedValue(
+			new GitHubUnavailable(bothRead("GitHub answered 502.")),
 		);
 
 		const status = await round();
 		expect(status.workspaces[0]?.unavailable).toBeUndefined();
-		// Not swallowed: it is at the foot of the Sidebar, where one network
-		// failure is said once.
-		expect(status.diagnostic).toBe(
-			"GitHub から取得できませんでした。GitHub answered 502.",
-		);
+		// Not swallowed: one network failure is said once, as a notice.
+		expect(status.troubles).toMatchObject([
+			{
+				about: "github",
+				summary: "Issue とプルリクエストの状態を GitHub から取得できません。",
+				detail: "GitHub answered 502.",
+			},
+		]);
 	});
 
 	it("asks upstream about a fork's branch, and keeps the branch as the fork's", async () => {
@@ -605,7 +694,7 @@ describe("the pull request out from a branch", () => {
 			owner: "example",
 			repository: "widget",
 		});
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			{
 				owner: "example",
 				repository: "widget",
@@ -633,7 +722,7 @@ describe("the pull request out from a branch", () => {
 		readAhead.mockResolvedValue(0);
 
 		await round();
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			{
 				owner: "example",
 				repository: "widget",
@@ -662,7 +751,7 @@ describe("the pull request out from a branch", () => {
 		readDirty.mockResolvedValue(false);
 
 		await round();
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			expect.objectContaining({
 				branch: "feature/128-tidy",
 				remoteBranch: "release-2",
@@ -675,7 +764,7 @@ describe("the pull request out from a branch", () => {
 		// Two workspaces whose branches name different Issues but resolve to the
 		// same remote name shared one cache entry, so whichever was answered
 		// last put its Issue on both rows.
-		const second = { id: "w-2", root: "/projects/widget-2", runtime: HERE };
+		const second = open("w-2", "/projects/widget-2", HERE);
 		const branches: Record<string, string> = {
 			[WORKSPACE.root]: "feature/128-tidy",
 			[second.root]: "feature/130-other",
@@ -695,8 +784,13 @@ describe("the pull request out from a branch", () => {
 		readDirty.mockResolvedValue(false);
 		const published: RepositoryStatusWire[] = [];
 		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
 			gitCommand: () => Promise.resolve({} as never),
 			environment: () => ({}),
+			runtimeOf,
 			workspaces: () => [WORKSPACE, second],
 			publish: (status) => published.push(status),
 		});
@@ -731,7 +825,7 @@ describe("the pull request out from a branch", () => {
 		readDirty.mockResolvedValue(false);
 
 		await round();
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			expect.objectContaining({ remoteBranch: "spike/rework" }),
 			"token",
 		);
@@ -744,26 +838,42 @@ describe("the pull request out from a branch", () => {
 			owner: "example",
 			repository: "widget",
 		});
-		expect(readBranchStatus).toHaveBeenCalledWith(
+		expect(lookAtBranch).toHaveBeenCalledWith(
 			expect.objectContaining({ owner: "example", headOwner: "example" }),
 			"token",
 		);
 	});
 
-	it("puts a failure no row can show at the foot of the list", async () => {
-		// The reason the note is not simply deleted. Every workspace here is on a
-		// branch that names no Issue, so no row is making a claim it cannot back
-		// up and no row draws a reason — and without the note, `gh` being missing
-		// would produce a window that silently never shows a pull request.
+	it("says a failure no row can show as a notice", async () => {
+		// Every workspace here is on a branch that names no Issue, so no row is
+		// making a claim it cannot back up and no row draws a reason — and without
+		// the notice, `gh` being missing would produce a window that silently
+		// never shows a pull request.
 		checkedOut("master");
 		readGitHubToken.mockResolvedValue({
 			kind: "unrunnable",
-			reason: "there is no `gh` on DevHub's PATH",
+			reason: {
+				message: "there is no `gh` on DevHub's PATH",
+				shown: "GitHub CLI（gh）が見つかりません。",
+			},
 		});
 
 		const status = await round();
 		expect(status.workspaces[0]?.unavailable).toBeUndefined();
-		expect(status.diagnostic).toMatch(/Install the GitHub CLI/u);
+		expect(status.troubles).toMatchObject([
+			{ about: "github", detail: "GitHub CLI（gh）が見つかりません。" },
+		]);
+	});
+
+	it("says it does not know yet whether one is out, until GitHub has answered", async () => {
+		// No `pullRequest` otherwise means that there is none, which is what a
+		// Smart Button offers to open one on.
+		checkedOut("spike/rework");
+		expect((await round()).workspaces[0]?.pullRequestUnknown).toBeUndefined();
+		lookAtBranch.mockRejectedValue(
+			new GitHubUnavailable(bothRead("GitHub answered 502.")),
+		);
+		expect((await round()).workspaces[0]?.pullRequestUnknown).toBe(true);
 	});
 
 	it("does not say it is asking on a branch that names no Issue", async () => {
@@ -772,7 +882,7 @@ describe("the pull request out from a branch", () => {
 		// that as a pending row on every workspace every minute would be noise on
 		// most of the list.
 		checkedOut("master");
-		readBranchStatus.mockImplementation(() => new Promise(() => undefined));
+		lookAtBranch.mockImplementation(() => new Promise(() => undefined));
 		const published: RepositoryStatusWire[] = [];
 		const running = watcher(published);
 		running.start();
@@ -796,19 +906,24 @@ describe("the pull request out from a branch", () => {
  * Mac's checkouts are read.
  */
 describe("checkouts on more than one machine", () => {
-	const THERE = machine("ssh:build.example.com");
-	const REMOTE = { id: "w-2", root: "/srv/api", runtime: THERE };
+	const THERE = machine(machineOfHost("build.example.com"));
+	const REMOTE = open("w-2", "/srv/api", THERE);
 
 	it("reads each row with the git its own machine resolved", async () => {
 		checkedOut("main");
 		const asked: string[] = [];
 		const published: RepositoryStatusWire[] = [];
 		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
 			gitCommand: (runtime) => {
 				asked.push(runtime.id);
 				return Promise.resolve({ runtime, git: "git" } as never);
 			},
 			environment: () => ({}),
+			runtimeOf,
 			workspaces: () => [WORKSPACE, REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -839,8 +954,13 @@ describe("checkouts on more than one machine", () => {
 		checkedOut("feature/128-tidy");
 		const published: RepositoryStatusWire[] = [];
 		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
 			gitCommand: (runtime) => Promise.resolve({ runtime } as never),
 			environment: () => ({}),
+			runtimeOf,
 			workspaces: () => [REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -860,20 +980,22 @@ describe("checkouts on more than one machine", () => {
 		try {
 			checkedOut("main");
 			const slow = machine(
-				"ssh:slow.example.com",
+				machineOfHost("slow.example.com"),
 				LOCAL_CADENCE.repositoryPollMs * 10,
 			);
 			const rounds: string[] = [];
 			const running = new RepositoryStatusWatcher({
+				order: () => [],
+				selected: () => undefined,
+				reordered: () => undefined,
+				items: new GitHubItemKeeper(),
 				gitCommand: (runtime) => {
 					rounds.push(runtime.id);
 					return Promise.resolve({ runtime } as never);
 				},
 				environment: () => ({}),
-				workspaces: () => [
-					WORKSPACE,
-					{ id: "w-3", root: "/srv/slow", runtime: slow },
-				],
+				runtimeOf,
+				workspaces: () => [WORKSPACE, open("w-3", "/srv/slow", slow)],
 				publish: () => undefined,
 			});
 			running.start();
@@ -891,6 +1013,70 @@ describe("checkouts on more than one machine", () => {
 		}
 	});
 
+	it("reads a Workspace opened while the others are being read in the same round", async () => {
+		checkedOut("main");
+		const OPENED = open("w-2", "/projects/other", HERE);
+		let watched = [WORKSPACE];
+		let read: (() => void) | undefined;
+		const git = new Promise<never>((resolve) => {
+			read = () => {
+				resolve({} as never);
+			};
+		});
+		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
+			gitCommand: () => git,
+			environment: () => ({}),
+			runtimeOf,
+			workspaces: () => watched,
+			publish: () => undefined,
+		});
+		running.start();
+		watched = [WORKSPACE, OPENED];
+		running.observe();
+		read?.();
+		await vi.waitFor(() => {
+			expect(running.rounds()).toHaveLength(2);
+		});
+		running.stop();
+		expect(running.last.workspaces.map((one) => one.branch)).toEqual([
+			"main",
+			"main",
+		]);
+	});
+
+	it("asks for no git before it is started, however the Workspaces move", async () => {
+		// The first projection is made before the login shell's environment is
+		// there: a git looked for then is looked for on the launcher's PATH.
+		checkedOut("main");
+		const asked: string[] = [];
+		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
+			gitCommand: (runtime) => {
+				asked.push(runtime.id);
+				return Promise.resolve({ runtime } as never);
+			},
+			environment: () => ({}),
+			runtimeOf,
+			workspaces: () => [WORKSPACE],
+			publish: () => undefined,
+		});
+		running.observe();
+		expect(asked).toEqual([]);
+		running.start();
+		expect(asked).toEqual([HERE.id]);
+		await vi.waitFor(() => {
+			expect(running.rounds()).toHaveLength(1);
+		});
+		running.stop();
+	});
+
 	it("stops polling a machine once nothing is open on it", async () => {
 		// A loop is a cost. An ssh runtime with no Workspace left on it must not
 		// go on paying a round trip a minute to be told there is nothing there.
@@ -900,11 +1086,16 @@ describe("checkouts on more than one machine", () => {
 			let watched = [WORKSPACE, REMOTE];
 			const rounds: string[] = [];
 			const running = new RepositoryStatusWatcher({
+				order: () => [],
+				selected: () => undefined,
+				reordered: () => undefined,
+				items: new GitHubItemKeeper(),
 				gitCommand: (runtime) => {
 					rounds.push(runtime.id);
 					return Promise.resolve({ runtime } as never);
 				},
 				environment: () => ({}),
+				runtimeOf,
 				workspaces: () => watched,
 				publish: () => undefined,
 			});
@@ -935,14 +1126,19 @@ describe("checkouts on more than one machine", () => {
  */
 describe("coming back to the window", () => {
 	/** A watcher over one machine, with every round it starts recorded. */
-	function counting(runtime: Runtime, workspaces = [WORKSPACE]) {
+	function counting(workspaces = [WORKSPACE]) {
 		const rounds: string[] = [];
 		const running = new RepositoryStatusWatcher({
+			order: () => [],
+			selected: () => undefined,
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
 			gitCommand: (which) => {
 				rounds.push(which.id);
 				return Promise.resolve({ runtime: which } as never);
 			},
 			environment: () => ({}),
+			runtimeOf,
 			workspaces: () => workspaces,
 			publish: () => undefined,
 		});
@@ -953,10 +1149,10 @@ describe("coming back to the window", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
-			const there = machine("ssh:build.example.com");
-			const { rounds, running } = counting(HERE, [
+			const there = machine(machineOfHost("build.example.com"));
+			const { rounds, running } = counting([
 				WORKSPACE,
-				{ id: "w-2", root: "/srv/api", runtime: there },
+				open("w-2", "/srv/api", there),
 			]);
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
@@ -981,7 +1177,7 @@ describe("coming back to the window", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
-			const { rounds, running } = counting(HERE);
+			const { rounds, running } = counting();
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
 
@@ -1008,15 +1204,14 @@ describe("coming back to the window", () => {
 		}
 	});
 
-	it("does not double a round that is already in flight", async () => {
-		// The same guard the clock has, not a second one. A round waiting on
-		// GitHub is a round that will publish; a focus must not stack another on
-		// top of it.
+	it("does not ask GitHub again about a branch it is still waiting on", async () => {
+		// The checkouts are read again, since they are old by then; a branch
+		// GitHub has not answered about is asked about once.
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
 			let release: (() => void) | undefined;
-			readBranchStatus.mockImplementation(
+			lookAtBranch.mockImplementation(
 				() =>
 					new Promise<Record<string, never>>((resolve) => {
 						release = () => {
@@ -1024,7 +1219,7 @@ describe("coming back to the window", () => {
 						};
 					}),
 			);
-			const { rounds, running } = counting(HERE);
+			const { rounds, running } = counting();
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
 			expect(rounds).toEqual(["local"]);
@@ -1034,7 +1229,8 @@ describe("coming back to the window", () => {
 			running.focused();
 			running.focused();
 			await vi.advanceTimersByTimeAsync(0);
-			expect(rounds).toEqual(["local"]);
+			expect(rounds).toEqual(["local", "local"]);
+			expect(lookAtBranch).toHaveBeenCalledTimes(1);
 
 			release?.();
 			await vi.advanceTimersByTimeAsync(0);
@@ -1048,10 +1244,8 @@ describe("coming back to the window", () => {
 		vi.useFakeTimers();
 		try {
 			checkedOut("main");
-			const gone = machine("ssh:gone.example.com", POLL_MS, false);
-			const { rounds, running } = counting(HERE, [
-				{ id: "w-4", root: "/srv/gone", runtime: gone },
-			]);
+			const gone = machine(machineOfHost("gone.example.com"), POLL_MS, false);
+			const { rounds, running } = counting([open("w-4", "/srv/gone", gone)]);
 			running.start();
 			await vi.advanceTimersByTimeAsync(0);
 			const from = rounds.length;
@@ -1087,13 +1281,13 @@ describe("a checkout somebody has just made", () => {
 			headChanged();
 			await vi.advanceTimersByTimeAsync(0);
 			checkedOut("main");
-			readBranchStatus.mockClear();
+			lookAtBranch.mockClear();
 
 			headChanged();
 			await vi.advanceTimersByTimeAsync(0);
 			running.stop();
 			expect(
-				readBranchStatus.mock.calls.map(
+				lookAtBranch.mock.calls.map(
 					(call) => (call[0] as { branch: string }).branch,
 				),
 			).toContain("main");
@@ -1133,6 +1327,292 @@ describe("what `devhub --metrics` says fired", () => {
 			await vi.advanceTimersByTimeAsync(POLL_MS);
 			running.stop();
 			expect(round()?.trigger).toBe("poll");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("the last reading", () => {
+	it("is what a Workspace is asked about between two rounds, and moves the rows only when it moves their order", async () => {
+		checkedOut("main");
+		const reordered = vi.fn();
+		const told: (string | undefined)[] = [];
+		const running: InstanceType<typeof RepositoryStatusWatcher> =
+			new RepositoryStatusWatcher({
+				items: new GitHubItemKeeper(),
+				gitCommand: () => Promise.resolve({} as never),
+				environment: () => ({}),
+				runtimeOf,
+				workspaces: () => [WORKSPACE],
+				publish: () => {
+					// Whoever is told reads the new reading, not the one before it.
+					told.push(running.of("w-1")?.branch);
+				},
+				selected: () => undefined,
+				// The rows follow the repository a Workspace is a checkout of.
+				order: () => [String(running.repositoryOf("w-1"))],
+				reordered,
+			});
+		expect(running.last).toEqual({ workspaces: [] });
+		expect(running.of("w-1")).toBeUndefined();
+		running.start();
+		await vi.waitFor(() => {
+			expect(told.length).toBeGreaterThanOrEqual(2);
+		});
+		running.stop();
+		expect(new Set(told)).toEqual(new Set(["main"]));
+		expect(running.repositoryOf("w-1")).toBe("/projects/widget");
+		expect(running.of(undefined)).toBeUndefined();
+		// The first reading put it under its repository; the rest said the same.
+		expect(reordered).toHaveBeenCalledTimes(1);
+	});
+});
+
+/**
+ * More Workspaces than anybody would call a few: how many are read at once is
+ * DevHub's own business, and no row waits for a next round.
+ */
+describe("every branch, however many are open", () => {
+	const MANY = Array.from({ length: 40 }, (_, at) =>
+		open(`w-${String(at + 1)}`, `/projects/w${String(at + 1)}`, HERE),
+	);
+
+	/** Each Workspace on a branch naming the Issue of its own number. */
+	function eachOnItsOwn() {
+		const branchAt = (root: string) => `feature/${root.slice(11)}-x`;
+		readRepository.mockImplementation((_command: unknown, root: string) =>
+			Promise.resolve({
+				mainWorktree: root,
+				worktree: root,
+				branch: branchAt(root),
+				pushBranch: branchAt(root),
+				remote: "github.com/example/widget",
+			}),
+		);
+		readBranch.mockImplementation((_command: unknown, root: string) =>
+			Promise.resolve(branchAt(root)),
+		);
+		readDirty.mockResolvedValue(false);
+	}
+
+	function many(selected?: string) {
+		return new RepositoryStatusWatcher({
+			order: () => [],
+			reordered: () => undefined,
+			items: new GitHubItemKeeper(),
+			gitCommand: () => Promise.resolve({} as never),
+			environment: () => ({}),
+			runtimeOf,
+			workspaces: () => MANY,
+			selected: () => selected,
+			publish: (_, troubles) => {
+				said = troubles;
+			},
+		});
+	}
+
+	it("is answered in the round it is asked in", async () => {
+		eachOnItsOwn();
+		const running = many();
+		running.start();
+		await vi.waitFor(() => {
+			expect(running.rounds()).toHaveLength(MANY.length);
+		});
+		running.stop();
+		expect(
+			running.last.workspaces.map((row) => [
+				row.issue?.number,
+				row.pending,
+				row.unavailable,
+			]),
+		).toEqual(MANY.map((_, at) => [at + 1, undefined, undefined]));
+		expect(said).toEqual([]);
+	});
+
+	it("is answered first where the selection is", async () => {
+		eachOnItsOwn();
+		const others = new Promise(() => undefined);
+		lookAtBranch.mockImplementation(({ issueNumber }: BranchReference) =>
+			issueNumber === 33
+				? {
+						issue: knownItem("https://github.com/example/widget/issues/33", {
+							title: "t",
+						}),
+					}
+				: others,
+		);
+		const running = many("w-33");
+		running.start();
+		await vi.waitFor(() => {
+			expect(running.of("w-33")?.issue?.number).toBe(33);
+		});
+		// The rest say that they are being read: nothing is wrong with them.
+		expect(running.of("w-34")?.pending).toEqual({ number: 34 });
+		expect(running.of("w-34")?.unavailable).toBeUndefined();
+		running.stop();
+	});
+});
+
+describe("where GitHub's own limit holds the reading back", () => {
+	const UNTIL = Date.parse("2026-12-01T10:30:00Z");
+
+	it("says from when it goes on, on the row and in a notice that is no error", async () => {
+		checkedOut("feature/128-tidy");
+		lookAtBranch.mockRejectedValue(limitReached("over", UNTIL));
+		const onRow = await round();
+		expect(onRow.workspaces[0]?.pending).toEqual({ number: 128, until: UNTIL });
+		expect(onRow.workspaces[0]?.unavailable).toBeUndefined();
+		expect(onRow.troubles).toEqual([]);
+
+		checkedOut("master");
+		const inNotice = await round();
+		expect(inNotice.troubles).toMatchObject([
+			{
+				about: "github",
+				level: "info",
+				summary: expect.stringContaining("利用上限") as string,
+				detail: expect.stringContaining("以降に自動で再開") as string,
+				technical: "over",
+			},
+		]);
+	});
+});
+
+describe("a checkout that could not be watched", () => {
+	it("is a notice of its own: the branch, not GitHub, is what is behind", async () => {
+		checkedOut("master");
+		unwatched = [
+			{ worktree: "/projects/widget", reason: "ENOSPC: no space left" },
+			{ worktree: "/projects/other", reason: "EMFILE" },
+		];
+		const { troubles } = await round();
+		expect(troubles).toHaveLength(1);
+		expect(troubles[0]).toMatchObject({ about: "watch", level: "info" });
+		expect(troubles[0]?.detail).toMatch(
+			/^\/projects\/widget ほか 1 件のフォルダ/u,
+		);
+		expect(troubles[0]?.detail).not.toMatch(/gh|ENOSPC/u);
+		expect(troubles[0]?.technical).toMatch(/ENOSPC.*\n.*EMFILE/u);
+	});
+});
+
+/** Opened, pointed at or acted on: what is old is read then, and no more. */
+describe("somebody looking at a Workspace", () => {
+	it("has its checkout and its branch read again once they are old", async () => {
+		vi.useFakeTimers();
+		try {
+			checkedOut("feature/128-tidy");
+			const running = watcher([]);
+			running.start();
+			await vi.advanceTimersByTimeAsync(FOCUS_MIN_MS - 1);
+			readRepository.mockClear();
+			lookAtBranch.mockClear();
+
+			await running.looked(WORKSPACE.id);
+			expect(readRepository).not.toHaveBeenCalled();
+			expect(lookAtBranch).not.toHaveBeenCalled();
+
+			readDirty.mockResolvedValue(true);
+			lookAtBranch.mockResolvedValue({
+				issue: knownItem("https://github.com/example/widget/issues/128", {
+					title: "Tidy",
+					state: "closed",
+				}),
+			});
+			await vi.advanceTimersByTimeAsync(1);
+			await running.looked(WORKSPACE.id);
+			running.stop();
+			expect(running.of(WORKSPACE.id)).toMatchObject({
+				dirty: true,
+				issue: { state: "closed" },
+			});
+			expect(readRepository).toHaveBeenCalledTimes(1);
+			expect(lookAtBranch).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps nobody waiting for a GitHub that does not answer: the last known stands, and what comes later is said", async () => {
+		vi.useFakeTimers();
+		try {
+			checkedOut("feature/128-tidy");
+			const running = watcher([]);
+			running.start();
+			await vi.advanceTimersByTimeAsync(FOCUS_MIN_MS);
+			let answer: (status: unknown) => void = () => undefined;
+			lookAtBranch.mockImplementation(
+				() => new Promise((resolve) => (answer = resolve)),
+			);
+			const before = running.of(WORKSPACE.id);
+			let over = false;
+			void running.looked(WORKSPACE.id).then(() => (over = true));
+			await vi.advanceTimersByTimeAsync(1_999);
+			expect(over).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(over).toBe(true);
+			expect(running.of(WORKSPACE.id)).toEqual(before);
+			answer({
+				issue: knownItem("https://github.com/example/widget/issues/128", {
+					title: "Tidy",
+					state: "closed",
+				}),
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			expect(running.of(WORKSPACE.id)?.issue?.state).toBe("closed");
+			running.stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("asks GitHub nothing where only the folder matters", async () => {
+		vi.useFakeTimers();
+		try {
+			checkedOut("feature/128-tidy");
+			const running = watcher([]);
+			running.start();
+			await vi.advanceTimersByTimeAsync(FOCUS_MIN_MS);
+			lookAtBranch.mockClear();
+			readDirty.mockResolvedValue(true);
+			await running.checkoutLooked(WORKSPACE.id);
+			running.stop();
+			expect(running.of(WORKSPACE.id)?.dirty).toBe(true);
+			expect(lookAtBranch).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does nothing about one no round has read yet", async () => {
+		const running = watcher([]);
+		await running.looked("w-gone");
+		expect(readRepository).not.toHaveBeenCalled();
+		expect(running.ageOf("w-gone")).toEqual({});
+	});
+});
+
+describe("how old a row is", () => {
+	it("is the older of git's and GitHub's answers, a failed look making nothing newer, and says why that was incomplete", async () => {
+		vi.useFakeTimers();
+		try {
+			checkedOut("feature/128-tidy");
+			const running = watcher([]);
+			running.start();
+			await vi.advanceTimersByTimeAsync(0);
+			const first = Date.now();
+			expect(running.ageOf(WORKSPACE.id)).toEqual({ readAt: first });
+
+			lookAtBranch.mockRejectedValue(
+				new GitHubUnavailable(bothRead("GitHub answered 502.")),
+			);
+			await vi.advanceTimersByTimeAsync(POLL_MS);
+			running.stop();
+			expect(running.ageOf(WORKSPACE.id)).toEqual({
+				readAt: first,
+				incomplete: bothRead("GitHub answered 502."),
+			});
 		} finally {
 			vi.useRealTimers();
 		}

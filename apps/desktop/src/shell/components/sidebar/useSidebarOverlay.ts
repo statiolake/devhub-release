@@ -25,10 +25,12 @@
  * # The rules
  *
  * - **Opens at once** on the pointer moving on the rail, and grows out of it
- *   (`OPEN_MS`). No rest delay: a rail that waits is a rail that feels stuck.
+ *   (`openMs`). No rest delay: a rail that waits is a rail that feels stuck.
  * - **Closes after a grace** (`CLOSE_GRACE_MS`) once the cursor is off the
- *   card *and* off its tooltip, and retracts the way it grew (`CLOSE_MS`).
- *   Coming back inside the grace, or while it retracts, keeps it.
+ *   card *and* off its tooltip, and retracts the way it grew (`closeMs`).
+ *   Coming back inside the grace, or while it retracts, keeps it: turned
+ *   round, either way, it goes on from where it is drawn (`sidebarRail.css`,
+ *   `--sidebar-fold`).
  * - **A window in the back keeps it.** Nothing is decided while DevHub is not
  *   in front: the card waits, and the first check after it comes back decides.
  * - **The keyboard keeps it.** Focus in it that came from the keyboard holds
@@ -44,14 +46,16 @@
  *   follows `dragover` instead and decides when the drop lands.
  * - **It lands.** Compact mode turned off while the card is up: the card is
  *   already where the docked column goes, so it stays; the content moves
- *   over once, the shadow fades (`LAND_MS`), and the region becomes a column.
+ *   over once, the shadow fades (`landMs`), and the region becomes a column.
  * - **Compact mode turned on does not open it** under a pointer that was
  *   already there: not until the pointer moves.
  */
 
 import { previewLayout, sidebarPointer } from "../../window/arrangement";
 import { hideTooltip } from "../../tooltip/tooltipState";
+import { motionMs } from "../../motion";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SETTLED_MS } from "../../../model/hand";
 
 /**
  * How long the cursor may be off the card before it goes.
@@ -61,19 +65,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * also how often it is asked again while the answer is "not yet" — the
  * cursor is on the tooltip, or the window is in the back.
  */
-export const CLOSE_GRACE_MS = 200;
+export const CLOSE_GRACE_MS = SETTLED_MS;
 
-/** `--motion-base`: the card growing out of the rail. */
-export const OPEN_MS = 180;
+/** The card growing out of the rail (`sidebarRail.css`, `--sidebar-fold`). */
+const openMs = () => motionMs("--motion-base");
 
-/** `--motion-exit`: the card retracting into the rail. Leaving is quicker. */
-export const CLOSE_MS = 140;
+/** The card retracting into the rail: leaving is quicker. */
+const closeMs = () => motionMs("--motion-exit");
 
-/**
- * How long the shadow takes to go when compact mode is turned off under the
- * card — `--motion-base`. Instant under Reduce Motion.
- */
-export const LAND_MS = 180;
+/** The shadow going when compact mode is turned off under the card (`sidebarPage.css`). */
+const landMs = () => motionMs("--motion-base");
 
 export type OverlayPhase =
   /** The rail, or the docked column: nothing floats. */
@@ -102,7 +103,7 @@ type Suppression =
 
 /**
  * The Agents' tree as the Sidebar grows out of the rail and back
- * (`shell.css`, "The tree growing in"): the rail is one column with no
+ * (`sidebarRail.css`, "The tree growing in"): the rail is one column with no
  * guides, the expanded Sidebar is indented with them, and in between the
  * indent and the guides grow in on the width's own duration and easing —
  * `growing` for as long as that lasts, `shrinking` while the overlay retracts.
@@ -131,13 +132,6 @@ export interface SidebarOverlay {
   };
 }
 
-function reducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 /**
  * @param collapsed compact mode, as the model has it.
  * @param pane the Sidebar's own element: the card, when it floats.
@@ -160,7 +154,7 @@ export function useSidebarOverlay(
     treeTimer.current = setTimeout(() => {
       treeTimer.current = undefined;
       setTree(undefined);
-    }, OPEN_MS);
+    }, openMs());
   }, []);
   const settleTree = useCallback((next: TreeMotion | undefined) => {
     if (treeTimer.current !== undefined) clearTimeout(treeTimer.current);
@@ -201,9 +195,11 @@ export function useSidebarOverlay(
       }
       setPhaseState(next);
       // Out of the rail, the tree grows in with the width; back into it, it
-      // folds away with the retract. Landing is already the docked column.
+      // folds away with the retract. Landing is already the docked column: a
+      // tree still growing in as it lands goes on, and one at rest stays.
       if (next === "open") growTree();
-      else settleTree(next === "closing" ? "shrinking" : undefined);
+      else if (next !== "landing")
+        settleTree(next === "closing" ? "shrinking" : undefined);
       if (next === "open" && was === "closing") return;
       // Whatever tooltip was up is about a row that just changed shape under
       // it; the next one is asked for by the row the pointer goes to next.
@@ -244,13 +240,10 @@ export function useSidebarOverlay(
     if (phaseRef.current !== "open") return;
     setPhase("closing");
     clearTimer(settleTimer);
-    settleTimer.current = setTimeout(
-      () => {
-        settleTimer.current = undefined;
-        if (phaseRef.current === "closing") setPhase("closed");
-      },
-      reducedMotion() ? 0 : CLOSE_MS,
-    );
+    settleTimer.current = setTimeout(() => {
+      settleTimer.current = undefined;
+      if (phaseRef.current === "closing") setPhase("closed");
+    }, closeMs());
   }, [cancelClose, setPhase]);
 
   /** Gone this instant: a press outside the card, which must reach under it. */
@@ -323,13 +316,10 @@ export function useSidebarOverlay(
     }
     if (phaseRef.current !== "open") return;
     setPhase("landing");
-    settleTimer.current = setTimeout(
-      () => {
-        settleTimer.current = undefined;
-        if (phaseRef.current === "landing") setPhase("closed");
-      },
-      reducedMotion() ? 0 : LAND_MS,
-    );
+    settleTimer.current = setTimeout(() => {
+      settleTimer.current = undefined;
+      if (phaseRef.current === "landing") setPhase("closed");
+    }, landMs());
   }, [cancelClose, collapsed, growTree, setPhase]);
 
   // A drag that ended decides for itself whether the card stays.

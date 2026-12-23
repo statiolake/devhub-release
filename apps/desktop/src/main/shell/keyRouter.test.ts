@@ -3,6 +3,7 @@ import { KeyRouter, type RoutedKey } from "./keyRouter.js";
 import type { ArmingListener } from "./chordInputSource.js";
 import {
 	checkKeybindings,
+	describeKeys,
 	MainKeymap,
 	type KeybindingSpec,
 	type Region,
@@ -87,6 +88,44 @@ describe("the Command-Q sequences", () => {
 	it("forwards the second Command-Q", () => {
 		router.route(commandQ);
 		expect(router.route(commandQ)).toEqual({ kind: "forward" });
+	});
+
+	it("says with each key which digits the next one selects a row by", () => {
+		const told: (readonly number[])[] = [];
+		const all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+		const arm = (
+			specs: readonly KeybindingSpec[],
+			keys: readonly RoutedKey[],
+		) => {
+			told.length = 0;
+			const one = new KeyRouter(new MainKeymap(specs, "mac"), {
+				armed: (_keys, digits) => told.push(digits),
+				disarmed: () => undefined,
+			});
+			for (const key of keys) one.route(key);
+			return told;
+		};
+		expect(arm([], [commandQ])).toEqual([all]);
+		// A second key of a longer sequence, and a digit bound to something else.
+		expect(
+			arm(
+				[
+					{
+						in: ["global"],
+						keys: "<D-q><D-y>x",
+						command: "focus_sidebar",
+						args: [],
+					},
+					{
+						in: ["global"],
+						keys: "<D-q>3",
+						command: "focus_sidebar",
+						args: [],
+					},
+				],
+				[commandQ, stroke("KeyY", { command: true })],
+			),
+		).toEqual([all.filter((digit) => digit !== 3), []]);
 	});
 
 	it("stays armed however long it waits for the next key", () => {
@@ -338,8 +377,9 @@ describe("a sequence on a US and a JIS keyboard", () => {
 });
 
 /**
- * What the router says about its arming, which the input source follows:
- * every way a sequence ends is a `disarmed`.
+ * What the router says about its arming, which the input source and the
+ * window's own words follow: every key of a sequence is said with those before
+ * it, and every way it ends is a `disarmed`.
  */
 describe("the arming, as the router reports it", () => {
 	let heard: string[];
@@ -356,6 +396,29 @@ describe("the arming, as the router reports it", () => {
 	it("reports the prefix", () => {
 		router.route(commandQ);
 		expect(heard).toEqual(["armed"]);
+	});
+
+	it("reports each key of a longer sequence with those before it", () => {
+		const said: string[] = [];
+		const table = new MainKeymap(
+			[
+				{
+					keys: "<D-q><D-y>x",
+					in: ["global"],
+					command: "open_settings",
+					args: [],
+				},
+			],
+			"mac",
+		);
+		const longer = new KeyRouter(table, {
+			armed: (keys) => said.push(describeKeys(keys)),
+			disarmed: () => said.push(""),
+		});
+		longer.route(commandQ);
+		longer.route(stroke("KeyY", { command: true }));
+		longer.route(stroke("KeyX"));
+		expect(said).toEqual(["⌘Q", "⌘Q ⌘Y", ""]);
 	});
 
 	it.each([

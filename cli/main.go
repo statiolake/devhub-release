@@ -17,5 +17,8 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == HubCommand {
 		os.Exit(hubMain(os.Stdin, os.Stdout))
 	}
+	if len(os.Args) == 2 && os.Args[1] == PeerCommand {
+		os.Exit(peerMain(os.Stdout, os.Stderr))
+	}
 	os.Exit(devhubMain(os.Args[1:], osEnvironment(), start))
 }

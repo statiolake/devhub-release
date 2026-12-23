@@ -1,9 +1,10 @@
 /**
- * The person's messages a GUI Agent's conversation holds (`Transcript.pending`),
- * kept across a restart of DevHub.
+ * The messages a GUI Agent's conversation holds (`Transcript.pending`), the
+ * person's and DevHub's, kept across a restart of DevHub.
  *
- * The composer lets go of the words once they are held, so a held message
- * only in memory would be gone, with nothing to say so, when DevHub quits.
+ * Every message is held from the moment it is sent, one that goes at once
+ * too, and the composer has let go of the words by then: a held message only
+ * in memory would be gone, with nothing to say so, when DevHub quits.
  * Each Agent's held messages are a record in `held-messages.json` beside
  * `state.json` (`agentRecords.ts`): written on every change to them — one
  * held, changed, taken back, written — and read back when the Agent's
@@ -11,50 +12,96 @@
  * once the Agent is idle.
  *
  * **Never written twice.** Before a held message is written to the CLI, its
- * record is marked `writing`, and only once the write is done does it go.
- * A record still marked when it is read back is one a DevHub that quit (or
- * crashed) may or may not have written. It is not written again by itself:
+ * record says its write has begun (`writing`), and only once the write is done
+ * does it go. A record that still says so when it is read back
+ * (`writesLeft`) is one a DevHub that quit (or crashed) may or may not have
+ * written. It is not written again by itself:
  * it is held with that said as its failure (`MAYBE_SENT`), so the person
  * reads the conversation and sends it again (Send now) or takes it back.
  * A message lost in silence and one sent twice are both worse than a
- * question the person can answer at a glance.
+ * question the person can answer at a glance. It is so of DevHub's messages
+ * too: nobody but a reader of the conversation knows whether it arrived.
  *
- * Whether the person has a held message open to change (`editing`) is the
- * page's, and is not kept: after a restart none is.
+ * **Not everything held is on disk** (`survives`): a message whose owner says
+ * it again after a restart (`DevhubWords.owned`) would be said twice, and one
+ * whose wording is under review is the sheet's, which a restart closes. Main
+ * holds them all the same, in memory: the engine that ran the conversation can
+ * end without DevHub ending.
+ *
+ * Whether the person has a held message open to change is the page's, and is
+ * not kept, nor that one is on its way before its write begins (`toKeep`):
+ * after a restart it is what it was before.
+ *
+ * How the file has a message (`StoredMessage`) is known here alone.
  */
 
 import {
 	attachedImages,
+	INJECTED_ORIGINS,
 	pendingId,
-	type ImageRef,
+	heldFailure,
+	standsHeld,
+	waitsFor,
+	WAITING,
+	type SentImage,
+	type InjectedOrigin,
 	type PendingId,
 	type PendingMessage,
 } from "../../../model/conversation.js";
+import { failureText } from "../../../model/failure.js";
 import { RecordRefused, type AgentRecordsKind } from "./agentRecords.js";
 
-/** One held message as the file keeps it. */
-export interface HeldRecord {
+/** One held message as the file has it. */
+interface StoredMessage {
 	readonly id: string;
 	readonly text: string;
-	readonly images: readonly ImageRef[];
-	/** `PendingMessage.failure`. */
+	readonly images: readonly SentImage[];
+	/** Why it did not go: it stands. */
 	readonly failure?: string;
 	/** Its write to the CLI had begun and not been seen to end. */
 	readonly writing?: true;
+	/** Whose of DevHub's it is; absent: it is the person's. */
+	readonly devhub?: { readonly origin: InjectedOrigin };
 }
 
-/** What a held message read back with its write unfinished is held saying. */
-export const MAYBE_SENT =
-	"このメッセージをエージェントに書き込んでいる途中で DevHub が止まったため、エージェントはもう受け取っているかもしれません。会話を確かめてから、送り直すか取り除いてください。";
+/** Whether a restart of DevHub is to find `message` held: what is on disk of the messages. */
+export function survives({ devhub, state }: PendingMessage): boolean {
+	return devhub?.owned !== true && state.kind !== "review";
+}
 
-export const HELD_RECORDS: AgentRecordsKind<readonly HeldRecord[]> = {
+/**
+ * What a held message is held saying when nothing tells whether the CLI has
+ * it, `because` being why: only the person can decide, from the conversation.
+ */
+function maybeSent(because: string): string {
+	return `${because}、エージェントはもう受け取っているかもしれません。会話を確かめてから、送り直すか取り除いてください。`;
+}
+
+/** Read back with its write unfinished. */
+export const MAYBE_SENT = maybeSent(
+	"このメッセージをエージェントに書き込んでいる途中で DevHub が止まったため",
+);
+
+/** Its write was not answered (`write_unanswered`). */
+export const UNANSWERED_WRITE = maybeSent(
+	"このメッセージの書き込みに返事がなかったため",
+);
+
+/** Its write was done, and the Agent's program ended before saying it took it. */
+export const ENDED_WRITE = maybeSent(
+	"このメッセージを送った直後にエージェントのプログラムが終了したため",
+);
+
+export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 	key: "held",
-	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは消えました (本文は移したファイルにあります)",
+	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは消えました（本文は移したファイルにあります）",
 	decode: (value, agentId) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the held messages of ${agentId} are not a list`);
-		return value.map((each: unknown, index): HeldRecord => {
-			const record = each as Partial<Record<keyof HeldRecord, unknown>> | null;
+		return value.map((each: unknown, index): PendingMessage => {
+			const record = each as Partial<
+				Record<keyof StoredMessage, unknown>
+			> | null;
 			if (
 				typeof record !== "object" ||
 				record === null ||
@@ -67,68 +114,131 @@ export const HELD_RECORDS: AgentRecordsKind<readonly HeldRecord[]> = {
 					`held message ${String(index)} of ${agentId} is not an id, words, images and a state`,
 				);
 			}
-			let images: readonly ImageRef[];
+			let images: readonly SentImage[];
 			try {
 				images = attachedImages(record.images);
 			} catch (error: unknown) {
 				throw new RecordRefused(
-					`held message ${String(index)} of ${agentId}: ${error instanceof Error ? error.message : String(error)}`,
+					`held message ${String(index)} of ${agentId}: ${failureText(error)}`,
 				);
 			}
 			return {
-				id: record.id,
+				id: pendingId(record.id),
 				text: record.text,
 				images,
-				...(record.failure === undefined ? {} : { failure: record.failure }),
-				...(record.writing === undefined ? {} : { writing: true }),
+				state:
+					record.writing === true
+						? { kind: "stands", failure: MAYBE_SENT }
+						: record.failure === undefined
+							? WAITING
+							: { kind: "stands", failure: record.failure },
+				...(record.devhub === undefined
+					? {}
+					: { devhub: { origin: devhubOrigin(record.devhub, agentId) } }),
 			};
 		});
 	},
+	// One tried again by itself is read back as one never tried.
+	encode: (messages) =>
+		messages.map((message): StoredMessage => {
+			const { id, text, images, devhub } = message;
+			return {
+				id,
+				text,
+				images,
+				...(standsHeld(message) ? { failure: heldFailure(message)! } : {}),
+				...(beingWritten(message) ? { writing: true } : {}),
+				...(devhub === undefined ? {} : { devhub: { origin: devhub.origin } }),
+			};
+		}),
 };
 
-/** The held messages as the file is to keep them, `writing` the one being written. */
-export function heldRecords(
-	pending: readonly PendingMessage[],
-	writing: PendingId | undefined,
-): readonly HeldRecord[] {
-	return pending.map((each) => ({
-		id: each.id,
-		text: each.text,
-		images: each.images,
-		...(each.failure === undefined ? {} : { failure: each.failure }),
-		...(each.id === writing ? { writing: true as const } : {}),
-	}));
+/** Whose of DevHub's a message on disk is: all there is to say of one that survives. */
+function devhubOrigin(value: unknown, agentId: string): InjectedOrigin {
+	const { origin } = (value ?? {}) as { readonly origin?: unknown };
+	const found = INJECTED_ORIGINS.find((each) => each === origin);
+	if (found === undefined)
+		throw new RecordRefused(
+			`a message of DevHub's held for ${agentId} does not say whose it is`,
+		);
+	return found;
+}
+
+/** Its write has begun and is not seen to have ended: it may have arrived. */
+export function beingWritten({ state }: PendingMessage): boolean {
+	return state.kind === "going" && state.writing;
+}
+
+/** `messages` as they are to be kept: nobody at one of them, but the write that has begun. */
+export function toKeep(
+	messages: readonly PendingMessage[],
+): readonly PendingMessage[] {
+	return messages.map((each) =>
+		beingWritten(each) ? each : { ...each, state: waitsFor(each) },
+	);
 }
 
 /**
- * Held messages read back: as they were, but none open to change, and one
- * whose write was not seen to end held saying so (`MAYBE_SENT`).
+ * `messages` whose conversation is gone, for the next one to hold: one whose
+ * write was not seen to end stands, saying so (`MAYBE_SENT`).
  */
-export function restoredHeld(
-	records: readonly HeldRecord[],
+export function writesLeft(
+	messages: readonly PendingMessage[],
 ): readonly PendingMessage[] {
-	return records.map((each) => ({
-		id: pendingId(each.id),
-		text: each.text,
-		images: each.images,
-		failure: each.writing === true ? MAYBE_SENT : each.failure,
-		editing: false,
-	}));
+	if (!messages.some(beingWritten)) return messages;
+	return messages.map((each) =>
+		beingWritten(each)
+			? { ...each, state: { kind: "stands", failure: MAYBE_SENT } }
+			: each,
+	);
+}
+
+/** `held` with `message` in its place: the person's before DevHub's, each behind those that came before it. */
+export function withGiven(
+	held: readonly PendingMessage[],
+	message: PendingMessage,
+): readonly PendingMessage[] {
+	const at =
+		message.devhub === undefined
+			? held.findIndex((each) => each.devhub !== undefined)
+			: -1;
+	return at === -1
+		? [...held, message]
+		: [...held.slice(0, at), message, ...held.slice(at)];
+}
+
+/** `held` with DevHub's words `id`, which were under review, agreed to as `text`. */
+export function withAgreed(
+	held: readonly PendingMessage[],
+	id: string,
+	text: string,
+): readonly PendingMessage[] {
+	return held.map((each) =>
+		each.id === id && each.state.kind === "review"
+			? { ...each, text, state: WAITING }
+			: each,
+	);
+}
+
+/** A message let go of the list. */
+export interface LetGo {
+	readonly id: PendingId;
+	/** It was written to the CLI, this being the conversation's count after it (`WriteReceipt`); absent: it was taken back. */
+	readonly written?: number;
 }
 
 /** Where a conversation keeps its held messages: what was kept, and how to keep them now. */
 export interface HeldKeeping {
-	/** The records kept when the conversation was opened. */
-	readonly kept: readonly HeldRecord[];
+	/** What was kept when the conversation was opened: none of it being written (`writesLeft`). */
+	readonly kept: readonly PendingMessage[];
 	/**
-	 * Keep these as the Agent's held messages, replacing what was kept;
-	 * settles once they are on disk. Rejects when they could not be kept.
+	 * Keep these as the Agent's held messages, `gone` having been let go since
+	 * what was kept; settles once they are on disk. Rejects when they could
+	 * not be kept. What is written went first: the conversation reads as
+	 * having written it before it is asked to be let go.
 	 */
-	keep(records: readonly HeldRecord[]): Promise<void>;
+	keep(
+		messages: readonly PendingMessage[],
+		gone: readonly LetGo[],
+	): Promise<void>;
 }
-
-/** A conversation that keeps its held messages nowhere but in memory: a test's. */
-export const HELD_IN_MEMORY: HeldKeeping = {
-	kept: [],
-	keep: () => Promise.resolve(),
-};

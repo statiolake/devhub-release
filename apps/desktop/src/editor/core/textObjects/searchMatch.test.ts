@@ -1,10 +1,7 @@
-/**
- * `gn` `gN` (`:help gn`). Ported from devhubVim's "gn: cgn then . changes
- * the next match", with N cursors added.
- */
+/** `gn` `gN` (`:help gn`), `cgn` with `.`, with N cursors too. */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("gn after an operator", () => {
   it("cgn then . changes the next match", () => {

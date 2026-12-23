@@ -6,7 +6,9 @@
 import { describe, expect, it } from "vitest";
 import {
   cookieSiteRows,
+  importOffer,
   initiallyChecked,
+  cookieRowKey,
   sensitiveKindOf,
   siteOf,
 } from "./cookieSites.js";
@@ -82,8 +84,37 @@ describe("the sheet's rows", () => {
       { site: "github.com", cookies: 2, passwords: 1 },
       { site: "google.com", cookies: 2, passwords: 1, sensitive: "identity" },
     ]);
-    const checked = initiallyChecked(rows);
-    expect([...checked.cookies]).toEqual(["example.co.jp", "github.com"]);
-    expect([...checked.passwords]).toEqual(["example.test", "github.com"]);
+    expect(initiallyChecked(rows)).toEqual({
+      cookies: ["example.co.jp", "github.com"],
+      passwords: ["example.test", "github.com"],
+      replace: [],
+    });
+  });
+
+  it("have a password that would replace DevHub's apart, after its site, and never checked", () => {
+    const alice = {
+      ref: "devhub://web/example.test-1",
+      host: "console.example.test",
+      user: "alice",
+    };
+    // One on a site with nothing else to bring in is there alone.
+    const bob = { ref: "devhub://web/b", host: "example.org", user: "bob" };
+    const rows = cookieSiteRows(
+      ["example.test"],
+      ["app.example.test"],
+      [alice, bob],
+    );
+    expect(rows).toEqual([
+      { site: "example.org", cookies: 0, passwords: 1, replaces: bob },
+      { site: "example.test", cookies: 1, passwords: 1 },
+      { site: "example.test", cookies: 0, passwords: 1, replaces: alice },
+    ]);
+    expect(new Set(rows.map(cookieRowKey)).size).toBe(3);
+    expect(importOffer(rows)).toEqual({
+      cookies: ["example.test"],
+      passwords: ["example.test"],
+      replace: [bob.ref, alice.ref],
+    });
+    expect(initiallyChecked(rows).replace).toEqual([]);
   });
 });

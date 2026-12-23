@@ -3,35 +3,38 @@
  * fake port.
  */
 
-import { VIM_WINDOW_ENTRIES } from "../testing/windowKeys";
-import { FakeTree, oneWindow } from "../testing/tree";
+import { machineFile } from "../../../model/workspaceFile";
+import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
+import { FakeTree, oneWindow } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
-import type { Feature, Location } from "../languageFeatures";
+import type { Feature, Location } from "../../../model/languageRequests";
 import { SessionStore } from "../../session/host";
 import { editBuffer } from "../../session/buffers";
 import {
   currentBuffer,
   currentWindow,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import {
   FakeLanguageFeatures,
   fakeLanguages,
-} from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+} from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 import { localDeclaration } from "../motions/searchWord";
 import { declarationJump } from "./definition";
 import { diagnosticFloat } from "./diagnostic";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 function start(): Session {
-  const s = must(openPath(oneWindow(undefined, "/w"), { path: "a.rs" }));
+  const s = must(
+    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
+  );
   return must(editBuffer(s, { buffer: 1 }));
 }
 
@@ -173,7 +176,7 @@ describe("CTRL-W ]", () => {
     const s = session.state;
     expect(s.windows.size).toBe(2);
     const win = currentWindow(s);
-    expect(currentBuffer(s).path).toBe("/w/other.rs");
+    expect(currentBuffer(s).file?.path).toBe("/w/other.rs");
     expect(win.cursorsByBuffer.get(win.buffer)?.cursors[0].head).toEqual({
       lineNumber: 4,
       column: 2,

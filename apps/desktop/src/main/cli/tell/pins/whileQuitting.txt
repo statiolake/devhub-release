@@ -1,0 +1,46 @@
+skill
+settings check
+workspace list
+workspace show w1
+profile list
+agent list
+agent show aaaa1111-0000
+agent meta aaaa1111-0000
+agent read aaaa1111-0000
+agent ask aaaa1111-0000 --text which
+agent requests aaaa1111-0000
+agent wait aaaa1111-0000 --timeout 1
+agent wait --any aaaa1111-0000 --timeout 1
+session list
+group show w1
+issue actions
+pane list
+term capture self
+usage
+usage --by task
+secrets list
+secrets refs
+secrets logins list
+secrets approve
+secrets log
+agent-access aaaa1111-0000
+extensions list
+command list
+debug keys
+perf
+link task 1
+board
+status %1
+task plan
+task show 1
+task list
+trouble list
+trouble show 1
+escalation show 1
+escalation list
+memory show
+orchestrator status
+orchestrator mode
+orchestrator forks
+orchestrator events
+orchestrator timer list

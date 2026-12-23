@@ -1,13 +1,12 @@
 /**
- * `y` (`:help y`). Ported from devhubVim's "operators with motions and
- * counts" and the yank parts of "dd yy p P". `p` is A2's, so the registers
- * are read directly.
+ * `y` (`:help y`), with motions and counts. The registers are read directly,
+ * with no put.
  */
 
 import { describe, expect, it } from "vitest";
 import type { MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 import type { Pos, RegisterValue } from "../types";
 
 const char = (...values: string[][]): RegisterValue => ({
@@ -19,7 +18,7 @@ const line = (...values: string[][]): RegisterValue => ({
   values,
 });
 
-// Stand-ins for other wave-1 motions, under their exact ids.
+// Stand-ins for the motions, under their exact ids.
 const wordForward = defineMotion({
   id: "wordForward",
   keys: ["w"],
@@ -44,7 +43,7 @@ const down = defineMotion({
   run(ctx, cursor, count): Pos | undefined {
     const lineNumber = cursor.head.lineNumber + count;
     if (lineNumber > ctx.buffer.getLineCount()) return undefined;
-    return { lineNumber, column: 1 };
+    return { lineNumber, column: cursor.head.column };
   },
 });
 const up = defineMotion({
@@ -55,7 +54,7 @@ const up = defineMotion({
   run(_ctx, cursor, count): Pos | undefined {
     const lineNumber = cursor.head.lineNumber - count;
     if (lineNumber < 1) return undefined;
-    return { lineNumber, column: 1 };
+    return { lineNumber, column: cursor.head.column };
   },
 });
 const lineEnd = defineMotion({
@@ -140,6 +139,11 @@ describe("y with motions and counts", () => {
     expect(vim("|a").keys('"+yy').clipboard).toBe("a\n");
   });
 
+  it("of lines goes where the motion landed, or to the start of the object", () => {
+    harness("a\nbc\nd|e").keys("yip").is("|a\nbc\nde");
+    harness("  ab\nc|d").keys("y-").is("  |ab\ncd");
+  });
+
   it("text objects and visual y", () => {
     expect(vim("aa |bb").keys("yiw").register("0")).toEqual(char(["bb"]));
     const v = vim("a[b|c]d").keys("y");
@@ -175,5 +179,16 @@ describe("'[ and '] after a yank", () => {
   it("N cursors: from the first target's start to the last one's end", () => {
     vim("|ab cd\n|ef gh").keys("yw`]").is("ab cd\nef| gh");
     vim("|ab cd\n|ef gh").keys("yw`[").is("|ab cd\nef gh");
+  });
+});
+
+describe("'[ and '] after a linewise put", () => {
+  it("are the lines put, first character to last", () => {
+    harness("a|b\nc").keys("yyp`[").is("ab\n|ab\nc");
+    harness("a|b\nc").keys("2yyp`]").is("ab\nab\n|c\nc");
+    harness("a\nb|c").keys("yyP`]").is("a\nb|c\nbc");
+    expect(harness("a|b\nc").keys("yyP`[v`]y").register("0")).toEqual(
+      char(["ab"]),
+    );
   });
 });

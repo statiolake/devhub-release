@@ -1,5 +1,5 @@
 // A right area's requests keep working while the window's document loads
-// frames and pages of its own (statiolake/project-items#197): DevHub from
+// frames and pages of its own: DevHub from
 // this checkout on the harness profile (`test/harness/app.mjs`).
 //
 // The built-in browser opened from a link, a second Workspace's, and a frame
@@ -16,13 +16,13 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "dh-side-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 
 const web = createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
@@ -101,9 +101,7 @@ async function check(name, run) {
 
 try {
   const page = await until("the window's document", async () =>
-    (await targets()).find(
-      (t) => t.type === "page" && t.url.includes("index.html"),
-    ),
+    (await targets()).find(isShellDocument),
   );
   const doc = await cdp(page.webSocketDebuggerUrl);
   await until("the document drawn", () =>
@@ -131,7 +129,12 @@ try {
     doc.evaluate(`(async () => {
       const ask = async (id) => {
         const side = await Promise.race([
-          window.devhub.pageHost(id).getPageHost(),
+          (async () => {
+            const host = window.devhub.pageHost(id);
+            // Refused of an id main never made, never answered of one it ended.
+            await host.getKnownAddresses(0);
+            return new Promise((heard) => host.onPageHost(heard));
+          })(),
           new Promise((done) => setTimeout(() => done(undefined), 1500)),
         ]).catch(() => undefined);
         return side === undefined ? undefined : [id, side.workspaceId ?? "?"];
@@ -207,7 +210,7 @@ try {
       // Still works: a request of the right area on screen is answered.
       const shown = await doc.evaluate(`(async () => {
         const ids = ${JSON.stringify(after.map(([id]) => id))};
-        for (const id of ids) await window.devhub.pageHost(id).getGroup().catch((e) => { throw new Error(id + ": " + e.message); });
+        for (const id of ids) await window.devhub.pageHost(id).getKnownAddresses(0).catch((e) => { throw new Error(id + ": " + e.message); });
         return true;
       })()`);
       assert.equal(shown, true);

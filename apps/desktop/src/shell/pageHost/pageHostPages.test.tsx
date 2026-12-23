@@ -6,6 +6,7 @@
  * place is on screen.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act as react,
@@ -16,17 +17,31 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ReactNode } from "react";
-import type { QuickPickRequestWire, PageHostBridge } from "../../ipc/contract";
+import type { PageHostBridge } from "../../ipc/contract";
+import type { QuickPickRequestWire } from "../../ipc/quickPick";
+import type { ExtensionHostStateWire } from "../../ipc/extensionHost";
 import { ExtensionPageFrame, pageHostSurface } from "./PageHostPages";
 import { PageHostProvider, type PageHostRegion } from "./pageHostBridge";
+import {
+  place,
+  registerRegion,
+  resetKeyboardForTests,
+} from "../window/keyboard";
+import { fakeOf } from "../../model/fake.testKit";
 
 let started = 0;
+/** Main's word of the UI host, as the area hears it. */
+let hostState: (state: ExtensionHostStateWire) => void = () => undefined;
 
 /** The area's half of the window's bridge. */
-const BRIDGE = {
+const BRIDGE = fakeOf<PageHostBridge>("PageHostBridge", {
   onFocusAddress: () => () => undefined,
   startPageHostPages: () => {
     started += 1;
+  },
+  onExtensionHostState: (listener: typeof hostState) => {
+    hostState = listener;
+    return () => undefined;
   },
   askPage: () => Promise.resolve(-1),
   tellPage: () => Promise.resolve(),
@@ -37,7 +52,7 @@ const BRIDGE = {
     onRead: () => () => undefined,
     answer: () => undefined,
   },
-} as unknown as PageHostBridge;
+});
 
 /** The Workspace's port these tests draw on. */
 const AREA: PageHostRegion = { instance: 1, bridge: BRIDGE };
@@ -81,10 +96,20 @@ describe("an extension's page in a pane", () => {
       <ExtensionPageFrame repository="me/lazy" title="Lazy" visible />,
     );
     expect(page?.shown).toBe(true);
+    const host = document.querySelector(".page-host-page");
+    expect(host).not.toBeNull();
+    // Off screen and back: the same element, so a frame in it is not loaded
+    // again.
     drawn.rerender(
       <ExtensionPageFrame repository="me/lazy" title="Lazy" visible={false} />,
     );
     expect(page?.shown).toBe(false);
+    expect(document.querySelector(".page-host-page")).toBe(host);
+    drawn.rerender(
+      <ExtensionPageFrame repository="me/lazy" title="Lazy" visible />,
+    );
+    expect(page?.shown).toBe(true);
+    expect(document.querySelector(".page-host-page")).toBe(host);
     drawn.unmount();
     expect(pageHostSurface(AREA).pages.has("me/lazy")).toBe(false);
   });
@@ -110,6 +135,20 @@ describe("an extension's page in a pane", () => {
     expect(pages.has("status:me/two")).toBe(false);
     expect(pages.has("me/two")).toBe(true);
     pane.unmount();
+  });
+
+  it("whose UI host is down says why instead of waiting, and 再試行 asks for the host and waits again", () => {
+    draw(<ExtensionPageFrame repository="me/down" title="Down" visible />);
+    expect(screen.getByRole("status")).toHaveTextContent("Down を起動中…");
+    react(() => {
+      hostState({ roles: ["ui"], state: "down", message: "終了しました" });
+    });
+    expect(screen.getByText("終了しました")).toBeInTheDocument();
+    const before = started;
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    expect(started).toBe(before + 1);
+    expect(screen.getByRole("status")).toHaveTextContent("Down を起動中…");
+    expect(document.querySelector(".page-host-page")).toHaveFocus();
   });
 
   it("on screen: drawn, shown, and its keys the page's", () => {
@@ -138,6 +177,89 @@ describe("an extension's page in a pane", () => {
     );
     cleanup();
     expect(page.shown).toBe(false);
+  });
+
+  it("marks what its keys act on only while it has them, and a press of its button brings them", () => {
+    const other = document.createElement("textarea");
+    document.body.append(other);
+    draw(<ExtensionPageFrame repository="me/bar" title="Bar" visible />);
+    react(() => {
+      pageHostSurface(AREA)
+        .pages.get("me/bar")!
+        .rendered([
+          {
+            type: "toolbar",
+            items: [{ kind: "button", action: "go", label: "Go" }],
+          },
+        ]);
+    });
+    const button = screen.getByRole("button", { name: "Go" });
+    expect(button).toHaveAttribute("data-focused");
+    react(() => {
+      other.focus();
+    });
+    expect(button).not.toHaveAttribute("data-focused");
+    fireEvent.pointerDown(button);
+    expect(document.querySelector(".page-host-page")).toHaveFocus();
+    expect(button).toHaveAttribute("data-focused");
+    other.remove();
+  });
+
+  it("coming to the front in a pane the keyboard is not in, takes nothing, and has the keys once they come", () => {
+    Element.prototype.checkVisibility ??= () => true;
+    const field = document.createElement("textarea");
+    field.dataset["focusHome"] = "";
+    const other = document.createElement("div");
+    other.append(field);
+    document.body.append(other);
+    const pane = (page: string) =>
+      ({
+        kind: "page",
+        workspaceId: aWorkspaceId("w"),
+        of: "page",
+        page,
+        pane: page,
+      }) as const;
+    const drawn = draw(
+      <ExtensionPageFrame
+        repository="me/pager"
+        title="Pager"
+        visible={false}
+      />,
+    );
+    registerRegion(pane("1"), other);
+    registerRegion(pane("2"), drawn.container);
+    place({ identity: pane("1"), sequence: 1 });
+    drawn.rerender(
+      <ExtensionPageFrame repository="me/pager" title="Pager" visible />,
+    );
+    expect(field).toHaveFocus();
+    place({ identity: pane("2"), sequence: 2 });
+    expect(document.querySelector(".page-host-page")).toHaveFocus();
+    resetKeyboardForTests();
+    other.remove();
+  });
+
+  it("takes the keys back from its own web frame, whichever page was drawn last", () => {
+    draw(
+      <>
+        <div id="one">
+          <ExtensionPageFrame repository="me/one" title="One" visible />
+        </div>
+        <div id="two">
+          <ExtensionPageFrame repository="me/two" title="Two" visible />
+        </div>
+      </>,
+    );
+    const pages = pageHostSurface(AREA).pages;
+    react(() => {
+      pages.get("me/one")!.leaveFrame("r");
+    });
+    expect(document.querySelector("#one .page-host-page")).toHaveFocus();
+    react(() => {
+      pages.get("me/two")!.leaveFrame("r");
+    });
+    expect(document.querySelector("#two .page-host-page")).toHaveFocus();
   });
 
   it("draws sections, a toolbar and a row's menu in the quick pick", async () => {

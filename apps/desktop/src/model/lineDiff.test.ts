@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   diffHunks,
+  lineChanges,
   mergeDiff,
   splitLines,
   type MergedLine,
@@ -11,6 +12,49 @@ const shape = (lines: readonly MergedLine[]) =>
     (l) =>
       `${l.kind === "same" ? " " : l.kind === "removed" ? "-" : "+"}${String(l.old ?? ".")}:${String(l.new ?? ".")} ${l.text}`,
   );
+
+describe("where lines differ", () => {
+  const at = (a: string, b: string) =>
+    lineChanges(splitLines(a), splitLines(b)).map(
+      ({ start, count, was }) =>
+        `${String(start)}+${String(count)} ${was.join("|")}`,
+    );
+
+  it("is each stretch by itself: changed, added, removed", () => {
+    expect(at("a\nb\nc\nd\ne\n", "a\nB\nc\nd\nx\ny\ne\n")).toEqual([
+      "2+1 b",
+      "5+2 ",
+    ]);
+    // Removed: under the line before it, above the first one.
+    expect(at("a\nb\nc\n", "a\nc\n")).toEqual(["1+0 b"]);
+    expect(at("a\nb\n", "b\n")).toEqual(["0+0 a"]);
+    expect(at("a\n", "a\n")).toEqual([]);
+    expect(at("", "a\n")).toEqual(["1+1 "]);
+  });
+
+  it("makes the new side the old one again, for any two texts", () => {
+    let seed = 11;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+    const lines = () =>
+      Array.from({ length: next() % 12 }, () => "abcd"[(next() >> 8) % 4]!);
+    for (let i = 0; i < 300; i += 1) {
+      const a = lines();
+      const b = lines();
+      const back = [...b];
+      for (const { start, count, was } of [...lineChanges(a, b)].reverse())
+        back.splice(count === 0 ? start : start - 1, count, ...was);
+      expect(back).toEqual(a);
+    }
+  });
+
+  it("is one change where the texts have next to nothing in common, and is soon found", () => {
+    const a = Array.from({ length: 20_000 }, (_, i) => `a${String(i)}`);
+    const b = Array.from({ length: 20_000 }, (_, i) => `b${String(i)}`);
+    const began = performance.now();
+    expect(lineChanges(a, b)).toMatchObject([{ start: 1, count: 20_000 }]);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
+});
 
 describe("the merged lines of a diff", () => {
   it("keeps the order, removed before added, with both numbers", () => {

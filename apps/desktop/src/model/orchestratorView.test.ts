@@ -1,3 +1,4 @@
+import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   GRAPH_VIEW,
@@ -8,17 +9,23 @@ import {
 
 describe("the Orchestrator pane's places", () => {
   it("puts a task's page and a popover over the diagram", () => {
-    expect(parentView({ kind: "task", id: 3 })).toEqual(GRAPH_VIEW);
+    expect(parentView({ kind: "task", id: taskId(3) })).toEqual(GRAPH_VIEW);
     expect(parentView({ kind: "graph", popover: "g3" })).toEqual(GRAPH_VIEW);
     expect(parentView(GRAPH_VIEW)).toEqual(GRAPH_VIEW);
   });
 
   it("tells one task's page from another's, and a popover from the bare diagram", () => {
     expect(
-      sameOrchestratorView({ kind: "task", id: 3 }, { kind: "task", id: 3 }),
+      sameOrchestratorView(
+        { kind: "task", id: taskId(3) },
+        { kind: "task", id: taskId(3) },
+      ),
     ).toBe(true);
     expect(
-      sameOrchestratorView({ kind: "task", id: 3 }, { kind: "task", id: 4 }),
+      sameOrchestratorView(
+        { kind: "task", id: taskId(3) },
+        { kind: "task", id: taskId(4) },
+      ),
     ).toBe(false);
     expect(sameOrchestratorView(GRAPH_VIEW, { kind: "graph" })).toBe(true);
     expect(

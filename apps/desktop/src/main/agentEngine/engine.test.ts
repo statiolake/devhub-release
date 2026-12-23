@@ -7,221 +7,48 @@
  * engine on a port of their own.
  */
 
-import { Buffer } from "node:buffer";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { memoryRecords } from "../agent/conversation/limitResume.testKit.js";
+import { NO_FORK } from "../agent/conversation/ports.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConversationEvent } from "../../model/conversation.js";
-import type { AgentId } from "../../model/domain.js";
-import type { ConversationHost } from "../agent/conversation/conversation.js";
-import type { HeldRecord } from "../agent/conversation/heldMessages.js";
-import { CACHE_KEEP_OFF } from "../agent/conversation/cacheKeeper.js";
+import {
+	pendingId,
+	type ConversationEvent,
+	type PendingMessage,
+	requestId,
+} from "../../model/conversation.js";
+import type { AgentId } from "../../model/ids.js";
+import { scriptedCli } from "../agent/conversation/conversation.testKit.js";
+import {
+	FakeHost,
+	FakeMachine,
+} from "../agent/conversation/fakeHost.testKit.js";
+import type { RestartedCli } from "../agent/conversation/hostLink.js";
+import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
+
+import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { ConversationRefused } from "../agent/conversation/failures.js";
-import {
-	HostLinkFailure,
-	type HostRuntime,
-	type JournalLine,
-	type LastActivity,
-	type SentRecord,
-} from "../agent/conversation/hostLink.js";
-import type { StreamEnd, StreamRequest } from "../runtime/runtime.js";
+import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { portFailure } from "../terminal/ports.js";
-import type { StreamSink } from "../terminal/streamRun.js";
-import {
-	EngineClient,
-	type EngineProcess,
-	type StreamChannel,
-} from "./client.js";
-import { ConversationEngine, engineCliOn, type EnginePort } from "./engine.js";
+import { EngineClient } from "./client.js";
+import type { ConversationServices } from "./engineAnswers.js";
+import { fakeChannel, launcher } from "./engine.testKit.js";
+import { HostStreams } from "./streamedHost.testKit.js";
+import type { EnginePort } from "./enginePages.js";
 import {
 	errorFromWire,
 	errorToWire,
 	type EngineToPage,
-	type FromEngine,
 	type PageToEngine,
-	type ToEngine,
 } from "./protocol.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 
-const FIXTURE = readFileSync(
-	join(
-		dirname(fileURLToPath(import.meta.url)),
-		"..",
-		"agent",
-		"conversation",
-		"fixtures",
-		"claude-permission-turn.ndjson",
-	),
-	"utf8",
-)
-	.split("\n")
-	.filter((line) => line.startsWith("> ") || line.startsWith("< "))
-	.map((line) => ({
-		side: line.startsWith(">") ? "sent" : "received",
-		line: line.slice(2),
-	}));
-
-interface Following {
-	readonly fromOffset: number;
-	readonly sink: StreamSink;
-	readonly end: (outcome: StreamEnd | Error) => void;
-	sent: number;
-}
-
-/**
- * The fixture's CLI behind main's host: prints its lines up to the next one
- * DevHub is to write. Its journal is read as a stream on its machine
- * (`runtime`), whose bytes go where the stream is told to send them.
- */
-class ScriptedHost implements ConversationHost {
-	readonly journal: JournalLine[] = [];
-	readonly written: SentRecord[] = [];
-	/** Every stream main started on this machine, from the offset it asked. */
-	readonly streams: Following[] = [];
-	#bytes = Buffer.alloc(0);
-	#next = 0;
-	#size = 0;
-	/** The uuid DevHub gave the user message it wrote last: the CLI echoes it. */
-	#uuid: string | undefined;
-
-	readonly runtime: HostRuntime = {
-		where: " on the fake",
-		exec: () => Promise.reject(new Error("no command in this test")),
-		spawnStream: (request: StreamRequest) => {
-			const sink = request.to;
-			if (sink === undefined)
-				throw new Error("main reads no journal itself in this test");
-			let settle: (end: StreamEnd) => void = () => undefined;
-			let fail: (error: Error) => void = () => undefined;
-			const ended = new Promise<StreamEnd>((resolve, reject) => {
-				settle = resolve;
-				fail = reject;
-			});
-			const following: Following = {
-				fromOffset: Number(request.argv[5]),
-				sink,
-				// As `STREAM_SCRIPT`'s `tail` does: from the newline before the offset.
-				sent: Math.max(0, Number(request.argv[5]) - 1),
-				end: (outcome) => {
-					sink.postMessage(null);
-					sink.close();
-					if (outcome instanceof Error) fail(outcome);
-					else settle(outcome);
-				},
-			};
-			this.streams.push(following);
-			request.cancel.onCancelled(() =>
-				following.end({
-					code: null,
-					signal: "SIGTERM",
-					stderr: Buffer.alloc(0),
-				}),
-			);
-			this.#send(following);
-			return {
-				stdout: (async function* () {})(),
-				ended,
-				kill: () => undefined,
-			};
-		},
-	};
-
-	constructor() {
-		this.#printUntilDevHub();
-	}
-
-	#printUntilDevHub(): void {
-		while (
-			this.#next < FIXTURE.length &&
-			FIXTURE[this.#next]!.side === "received"
-		) {
-			const recorded = FIXTURE[this.#next]!.line;
-			const message = JSON.parse(recorded);
-			const line =
-				message.isReplay === true
-					? JSON.stringify({ ...message, uuid: this.#uuid })
-					: recorded;
-			const bytes = Buffer.from(`${line}\n`);
-			this.#bytes = Buffer.concat([this.#bytes, bytes]);
-			this.#size += bytes.byteLength;
-			this.journal.push({ line, offset: this.#size });
-			this.#next += 1;
-		}
-		for (const following of this.streams) this.#send(following);
-	}
-
-	/** What the journal has that this stream has not sent yet, in two chunks, so a line can straddle them. */
-	#send(following: Following): void {
-		const rest = this.#bytes.subarray(following.sent);
-		if (rest.byteLength === 0) return;
-		const half = Math.floor(rest.byteLength / 2);
-		following.sink.postMessage(rest.subarray(0, half));
-		following.sink.postMessage(rest.subarray(half));
-		following.sent = this.#bytes.byteLength;
-	}
-
-	/** The stream's process ended under it (a process host that died). */
-	lose(): void {
-		this.streams
-			.at(-1)
-			?.end(portFailure("failed", { detail: "the process host ended" }));
-	}
-
-	// eslint-disable-next-line require-yield -- never followed: the engine follows the journal itself.
-	async *lines(): AsyncGenerator<JournalLine> {
-		throw new Error("main does not follow the journal in this test");
-	}
-
-	async write(line: string, afterOffset: number): Promise<void> {
-		const expected = FIXTURE[this.#next];
-		if (expected?.side !== "sent")
-			throw new Error(`the CLI did not expect a line, got ${line}`);
-		const message = JSON.parse(line);
-		const recorded = JSON.parse(expected.line);
-		if (message.type === "user") {
-			expect(message.uuid).toEqual(expect.any(String));
-			this.#uuid = message.uuid;
-			recorded.uuid = message.uuid;
-		}
-		expect(message).toEqual(recorded);
-		this.written.push({ afterOffset, line });
-		this.#next += 1;
-		this.#printUntilDevHub();
-	}
-
-	restart(): Promise<void> {
-		return Promise.reject(new Error("not in this test"));
-	}
-
-	sleep(): Promise<void> {
-		return Promise.reject(new Error("not in this test"));
-	}
-
-	async sentLog(): Promise<readonly SentRecord[]> {
-		return [...this.written];
-	}
-
-	async journalSize(): Promise<number> {
-		return this.#size;
-	}
-
-	/** Each `markIdle` main was asked for: the journal offset, and how long ago. */
-	readonly marks: { offset: number; ago: number }[] = [];
-
-	async lastActivity(): Promise<LastActivity | undefined> {
-		const mark = this.marks.at(-1);
-		return {
-			journalAge: 0,
-			idle:
-				mark === undefined ? undefined : { offset: mark.offset, age: mark.ago },
-		};
-	}
-
-	async markIdle(offset: number, ago: number): Promise<void> {
-		this.marks.push({ offset, ago });
-	}
+/** The permission fixture's CLI behind main's host, whose journal is a stream on its machine. */
+function scriptedHost() {
+	const host = new FakeHost();
+	const streams = new HostStreams(host);
+	scriptedCli(host);
+	return Object.assign(host, { streams });
 }
 
 /** A page's port: what the engine sent it, and a way to say something to the engine. */
@@ -246,146 +73,78 @@ function fakePort() {
 	return port;
 }
 
-/** A port pair whose messages and close arrive a turn later, in order, cloned. */
-function fakeChannel(): StreamChannel {
-	let listener: ((event: { data: unknown }) => void) | undefined;
-	let closed: (() => void) | undefined;
-	const port2 = {
-		on: (event: string, given: unknown) => {
-			if (event === "message")
-				listener = given as (event: { data: unknown }) => void;
-			if (event === "close") closed = given as () => void;
-			return port2;
-		},
-		start: () => undefined,
-		close: () => undefined,
-	};
-	const port1 = {
-		postMessage: (message: Uint8Array | null) => {
-			const copy = structuredClone(message);
-			setImmediate(() => listener?.({ data: copy }));
-		},
-		close: () => {
-			setImmediate(() => closed?.());
-		},
-	};
-	return { port1, port2 };
-}
-
-/** Engines started by the client, each its own `ConversationEngine` behind a cloning wire. */
-function launcher() {
-	const engines: { die: (code: number) => void; seen: ToEngine[] }[] = [];
-	const launch = (): EngineProcess => {
-		let toMain: ((message: FromEngine) => void) | undefined;
-		let exit: ((code: number) => void) | undefined;
-		let alive = true;
-		const seen: ToEngine[] = [];
-		const engine = new ConversationEngine({
-			post: (message) => {
-				const copy = structuredClone(message);
-				setImmediate(() => {
-					if (alive) toMain?.(copy);
-				});
-			},
-			localRuntime: () => {
-				throw new Error("no Agent on this machine in this test");
-			},
-		});
-		engines.push({
-			seen,
-			die: (code) => {
-				alive = false;
-				exit?.(code);
-			},
-		});
-		return {
-			postMessage: (message, transfer) => {
-				const copy = structuredClone(message);
-				seen.push(copy);
-				setImmediate(() => {
-					if (alive) engine.receive(copy, (transfer ?? []) as EnginePort[]);
-				});
-			},
-			onMessage: (listener) => {
-				toMain = listener;
-			},
-			onExit: (listener) => {
-				exit = listener;
-			},
-			kill: () => {
-				alive = false;
-			},
-		};
-	};
-	return { engines, launch };
-}
-
 async function settle(): Promise<void> {
 	for (let turn = 0; turn < 100; turn += 1)
 		await new Promise((resolve) => setImmediate(resolve));
 }
 
-function wired(now: () => number = Date.now) {
-	const { engines, launch } = launcher();
-	const logged: string[] = [];
+/** `machine`: this one, where an Agent opened with `hostHere` is. */
+function wired(machine?: FakeMachine) {
+	const { engines, launch } = launcher(
+		undefined,
+		machine === undefined ? undefined : () => machine,
+	);
+	const here = launcher();
 	const client = new EngineClient({
 		launch,
+		here: here.launch,
 		settings: () => ({
 			limitResume: { enabled: false, message: "" },
-			cacheKeep: CACHE_KEEP_OFF,
+			sleep: SLEEP_OFF,
+			goal: { maxChecks: 30 },
+			loop: { maxRuns: 100, maxDays: 7 },
 		}),
-		log: (line) => logged.push(line),
-		now,
+		log: () => undefined,
 		channel: fakeChannel,
 	});
-	const hosts: ScriptedHost[] = [];
+	const hosts: ReturnType<typeof scriptedHost>[] = [];
 	// One CLI per open, as one host per Agent is: what main reaches of it.
 	const hostNow = () => {
 		const opened = hosts.at(-1);
 		if (opened !== undefined) return opened;
-		const host = new ScriptedHost();
+		const host = scriptedHost();
 		hosts.push(host);
 		return host;
 	};
-	const records: unknown[] = [];
-	/** The held messages main keeps (`keep-held`), handed to each open. */
-	let held: readonly HeldRecord[] = [];
-	const open = () => {
-		const conversation = client.open(
-			AGENT,
+	/** The held messages, as they are on disk. */
+	const disk = memoryRecords<readonly PendingMessage[]>();
+	const open = (here?: Partial<ConversationServices>) => {
+		const conversation = client.conversation(AGENT, disk, () => undefined);
+		conversation.open(
 			{
 				kind: "claude",
 				bootId: "boot-a",
-				cwd: "/home/testuser/project",
-				clientVersion: "0.0.0-test",
 				started: {},
-				resumeThreadId: undefined,
-				hostHere: false,
+				hostHere: here !== undefined,
 			},
 			{
 				prepareHost: () => Promise.reject(new Error("not on this machine")),
 				cli: () => Promise.reject(new Error("not on this machine")),
+				cliStarted: () => undefined,
+				mayWrite: async () => undefined,
 				replaceHost: () => Promise.reject(new Error("not on this machine")),
-				processEnv: () => Promise.reject(new Error("not on this machine")),
-				freshHost: () => false,
 				host: () => hostNow(),
 				journal: async () => ({
-					runtime: hostNow().runtime,
+					runtime: hostNow().streams,
 					directory: "/home/testuser/.devhub/agents/a",
 				}),
-				record: () => undefined,
-				setRecord: (record) => records.push(record),
-				held: () => held,
-				keepHeld: (kept) => {
-					held = kept;
-				},
-				instructions: () => undefined,
+				goalJudge: NO_GOAL_JUDGE,
+				codex: () => undefined,
+				asides: NO_FORK,
+				...here,
 			},
 		);
-		conversation.start();
 		return conversation;
 	};
-	return { client, engines, hosts, logged, open, held: () => held };
+	return {
+		client,
+		engines,
+		/** The engine that runs in main. */
+		here: here.engines,
+		hosts,
+		open,
+		held: () => disk.get(AGENT) ?? [],
+	};
 }
 
 describe("a conversation in the engine", () => {
@@ -395,7 +154,9 @@ describe("a conversation in the engine", () => {
 		client.onSession((agentId, session) => named.push([agentId, session]));
 		const conversation = open();
 		expect(conversation.facts().observation.status).not.toBe("idle");
+		expect(conversation.facts().journalRead).toBe(false);
 		await settle();
+		expect(conversation.facts().journalRead).toBe(true);
 		expect(conversation.facts().sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
 		);
@@ -413,6 +174,55 @@ describe("a conversation in the engine", () => {
 		expect(engines).toHaveLength(1);
 	});
 
+	it("starts an Agent of this machine again as main composes its CLI, and hands that whole to a host in its place", async () => {
+		const machine = new FakeMachine();
+		scriptedCli(machine.host);
+		const sessions: (readonly string[])[] = [];
+		const replaced: unknown[] = [];
+		const cli: RestartedCli = {
+			file: "/bin/own-claude",
+			args: ["--model", "m"],
+			env: { CLAUDE_CONFIG_DIR: "/accounts/b" },
+			secrets: { OWN_KEY: "/home/user/.devhub/secrets/a.OWN_KEY" },
+			freshHost: true,
+		};
+		const conversation = wired(machine).open({
+			prepareHost: async () => ({
+				directory: "/home/user/.devhub/agents/a",
+				codex: undefined,
+			}),
+			cli: async (session) => {
+				sessions.push(session);
+				return cli;
+			},
+			replaceHost: async (given) => {
+				replaced.push(given);
+			},
+		});
+		await settle();
+		// No CLI answers in the host in its place: what it is asked for is all.
+		conversation.restart().catch(() => undefined);
+		await vi.waitFor(() => expect(replaced).toEqual([cli]));
+		expect(sessions).toEqual([
+			["--resume", "00000000-0000-4000-8000-000000000001"],
+		]);
+	});
+
+	it("has told main what a command made of the conversation when it answers it", async () => {
+		const { open } = wired();
+		const conversation = open();
+		await settle();
+		await conversation.submit("Run pwd with Bash", []);
+		await settle();
+		expect(conversation.facts().observation.status).toBe("waiting");
+		await conversation.command({
+			kind: "answer",
+			request: requestId("perm-1"),
+			answer: { kind: "choice", choiceId: "allow", text: undefined },
+		});
+		expect(conversation.facts().observation.status).not.toBe("waiting");
+	});
+
 	it("records on main's host of another machine when it became idle, and reads it back there", async () => {
 		const { open, hosts } = wired();
 		open();
@@ -428,13 +238,15 @@ describe("a conversation in the engine", () => {
 		const conversation = open();
 		await settle();
 		expect(conversation.facts().observation.status).toBe("idle");
-		expect(hosts[0]!.streams.map((each) => each.fromOffset)).toEqual([0]);
+		expect(hosts[0]!.streams.all.map((each) => each.fromOffset)).toEqual([0]);
 		const told = engines[0]!.seen.map((message) => message.type);
 		expect(told).toContain("stream-port");
 		expect(told).not.toContain("stream-end");
 		// The bytes went on the port: nothing main sent the engine carried them.
-		const sentBytes = JSON.stringify(engines[0]!.seen).length;
-		expect(sentBytes).toBeLessThan(hosts[0]!.journal.at(-1)!.offset);
+		const sent = JSON.stringify(engines[0]!.seen);
+		expect(hosts[0]!.journal.length).toBeGreaterThan(0);
+		for (const { line } of hosts[0]!.journal)
+			expect(sent).not.toContain(JSON.stringify(line).slice(1, -1));
 	});
 
 	it("is lost when its stream's process ends under it, and the round's reattach follows on from where it was", async () => {
@@ -442,7 +254,7 @@ describe("a conversation in the engine", () => {
 		const conversation = open();
 		await settle();
 		const reached = hosts[0]!.journal.at(-1)!.offset;
-		hosts[0]!.lose();
+		hosts[0]!.streams.lose();
 		await settle();
 		expect(
 			engines[0]!.seen.filter((message) => message.type === "stream-end"),
@@ -454,7 +266,7 @@ describe("a conversation in the engine", () => {
 		});
 		conversation.reattach();
 		await settle();
-		expect(hosts[0]!.streams.map((each) => each.fromOffset)).toEqual([
+		expect(hosts[0]!.streams.all.map((each) => each.fromOffset)).toEqual([
 			0,
 			reached,
 		]);
@@ -469,7 +281,7 @@ describe("a conversation in the engine", () => {
 	it("is stopped by main's machine not answering, and followed again by Retry and the round's reattach", async () => {
 		const { open, hosts } = wired();
 		// The host main opens for it, whose input log times out once.
-		const host = new ScriptedHost();
+		const host = scriptedHost();
 		const read = host.sentLog.bind(host);
 		let refused = false;
 		host.sentLog = () => {
@@ -485,7 +297,11 @@ describe("a conversation in the engine", () => {
 		await settle();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_failed",
-			detail: "マシンが時間内に応答しませんでした。terminal runtime timed out",
+			reason: {
+				message:
+					"マシンが時間内に応答しませんでした。 (terminal runtime timed out)",
+				shown: "マシンが時間内に応答しませんでした。",
+			},
 			retryable: true,
 		});
 		await conversation.followAgain();
@@ -502,19 +318,40 @@ describe("a conversation in the engine", () => {
 		);
 	});
 
+	it("has stopped, and nothing went wrong, when the Agent is closed while it is opening", async () => {
+		const { open, engines } = wired();
+		const conversation = open();
+		await conversation.stop();
+		await settle();
+		const refusals = engines[0]!.seen.flatMap((message) =>
+			(message.type === "answer" && !message.ok) ||
+			(message.type === "stream-end" && message.error !== undefined)
+				? [message.error]
+				: [],
+		);
+		expect(refusals.length).toBeGreaterThan(0);
+		for (const refusal of refusals)
+			expect(refusal).toMatchObject({
+				kind: "named",
+				name: "ConversationStopped",
+			});
+	});
+
 	it("carries a call out and gives its failure back as the same kind of failure", async () => {
 		const { open, hosts } = wired();
 		const conversation = open();
 		await settle();
 		await conversation.submit("Run pwd with Bash", []);
 		await settle();
-		expect(hosts[0]!.written.map((each) => JSON.parse(each.line).type)).toEqual(
-			["control_request", "control_request", "user"],
-		);
+		expect(hosts[0]!.inLog.map((each) => JSON.parse(each.line).type)).toEqual([
+			"control_request",
+			"control_request",
+			"user",
+		]);
 		const { transcript } = await conversation.snapshot();
 		expect(transcript.requests).toHaveLength(1);
 		const refused = await conversation
-			.startEditingPending("nope" as never)
+			.startEditingPending("nope" as never, "window")
 			.catch((error: unknown) => error);
 		expect(refused).toBeInstanceOf(ConversationRefused);
 	});
@@ -558,6 +395,47 @@ describe("a conversation in the engine", () => {
 		await settle();
 		expect(port.received[0]).toMatchObject({ type: "attached", rid: 7 });
 	});
+
+	it("says whether a page still follows a conversation, after every event up to then", async () => {
+		const { client, open } = wired();
+		const conversation = open();
+		const port = fakePort();
+		client.attachPage(port);
+		await settle();
+		const follows = (rid: number) =>
+			port.say({ type: "still-followed", agentId: AGENT, rid });
+		follows(1);
+		await settle();
+		expect(port.received).toEqual([
+			{ type: "still-followed", rid: 1, followed: false },
+		]);
+		port.say({ type: "attach", agentId: AGENT, rid: 2 });
+		await settle();
+		await conversation.submit("Run pwd with Bash", []);
+		// The revision it is at as it answers is the one the attach gives.
+		follows(3);
+		port.say({ type: "attach", agentId: AGENT, rid: 4 });
+		await settle();
+		const answered = port.received.findIndex(
+			(message) => message.type === "still-followed" && message.rid === 3,
+		);
+		expect(port.received[answered]).toMatchObject({ followed: true });
+		const at = port.received[answered + 1];
+		expect(at).toMatchObject({ type: "attached", rid: 4 });
+		const before = port.received
+			.slice(0, answered)
+			.flatMap((message) => (message.type === "events" ? message.batch : []));
+		expect(before.length).toBeGreaterThan(0);
+		expect(before.at(-1)?.[1]).toBe((at as { revision: number }).revision);
+		port.say({ type: "detach", agentId: AGENT });
+		follows(5);
+		await settle();
+		expect(port.received.at(-1)).toEqual({
+			type: "still-followed",
+			rid: 5,
+			followed: false,
+		});
+	});
 });
 
 describe("an engine that ends", () => {
@@ -573,7 +451,7 @@ describe("an engine that ends", () => {
 		await settle();
 		const held = conversation.snapshot();
 		engines[0]!.die(9);
-		await expect(held).rejects.toThrow(/exit code 9/);
+		await expect(held).rejects.toThrow(/起動し直しています/u);
 		expect(conversation.facts().observation).toMatchObject({
 			status: "unknown",
 			failure: { code: "conversation_host_lost" },
@@ -590,6 +468,7 @@ describe("an engine that ends", () => {
 			status: "idle",
 			failure: undefined,
 		});
+		expect(conversation.facts().journalRead).toBe(true);
 		const { transcript } = await conversation.snapshot();
 		expect(transcript.session.sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
@@ -617,36 +496,113 @@ describe("an engine that ends", () => {
 		]);
 	});
 
-	it("is given up on after ending three times in a minute", async () => {
-		let at = 0;
-		const { client, engines, logged, open } = wired(() => at);
+	it("ended by a quit leaves a message it had not answered held, once, for the next start", async () => {
+		const { client, open, held } = wired();
+		const conversation = open();
+		await settle();
+		const id = pendingId("held:late");
+		const sent = conversation.send({ id, text: "one", images: [] });
+		client.dispose();
+		expect(await sent).toEqual({ revision: undefined });
+		expect(held().map((each) => [each.id, each.text])).toEqual([[id, "one"]]);
+	});
+
+	it("loses no message it was sent and had not answered: main holds it, and the next one sends it once", async () => {
+		const { engines, open, held, hosts } = wired();
+		const conversation = open();
+		await settle();
+		const id = pendingId("held:late");
+		const sent = conversation.send({
+			id,
+			text: "Run pwd with Bash",
+			images: [],
+		});
+		// It ends before it has read the message.
+		engines[0]!.die(9);
+		// It is in what the next one shows, at no revision of the one asked.
+		expect(await sent).toEqual({ revision: undefined });
+		expect(held().map((each) => [each.id, each.text])).toEqual([
+			[id, "Run pwd with Bash"],
+		]);
+		await settle();
+		expect(engines).toHaveLength(2);
+		expect(held()).toEqual([]);
+		expect(
+			hosts[0]!.inLog.filter((each) => each.line.includes("Run pwd with Bash")),
+		).toHaveLength(1);
+	});
+
+	it("loses none of DevHub's words either: main holds them behind the person's, and lets go of what is taken back", async () => {
+		const { engines, open, held, hosts } = wired();
+		const conversation = open();
+		await settle();
+		const one = conversation.say({ text: "one", origin: "orchestrator" });
+		const two = conversation.say({ text: "two", origin: "orchestrator" });
+		const all = [
+			conversation.send({
+				id: pendingId("held:person"),
+				text: "Run pwd with Bash",
+				images: [],
+			}),
+			conversation.withdraw(one),
+		];
+		engines[0]!.die(9);
+		expect(await Promise.all(all)).toEqual([{ revision: undefined }, true]);
+		expect(held().map((each) => each.id)).toEqual(["held:person", two]);
+		await settle();
+		expect(engines).toHaveLength(2);
+		expect(
+			hosts[0]!.inLog.some((each) => each.line.includes("Run pwd with Bash")),
+		).toBe(true);
+		expect(held().map((each) => each.id)).toEqual([two]);
+	});
+
+	it("and is given up on hands its conversations to main, and says of none that it is started again", async () => {
+		const { client, engines, here, hosts, held, open } = wired();
 		let gaveUp = 0;
 		client.onGaveUp(() => {
 			gaveUp += 1;
 		});
-		open();
+		let replaced = 0;
+		client.onRestarted(() => {
+			replaced += 1;
+		});
+		const conversation = open();
 		await settle();
 		engines[0]!.die(1);
-		at += 1000;
 		engines[1]!.die(1);
-		at += 1000;
+		await settle();
+		const asked = conversation.snapshot();
+		const id = pendingId("held:last");
+		const sent = conversation.send({
+			id,
+			text: "Run pwd with Bash",
+			images: [],
+		});
+		expect(gaveUp).toBe(0);
 		engines[2]!.die(1);
 		expect(gaveUp).toBe(1);
-		expect(client.available).toBe(false);
+		// Pages attach again, to the engine in main.
+		expect(replaced).toBe(3);
+		expect(here).toHaveLength(1);
 		expect(engines).toHaveLength(3);
-		expect(logged.at(-1)).toMatch(/run in main from now on/);
-	});
-
-	it("is started again without limit when its ends are a minute apart", () => {
-		let at = 0;
-		const { client, engines, open } = wired(() => at);
-		open();
-		for (let n = 0; n < 5; n += 1) {
-			engines.at(-1)!.die(1);
-			at += 61_000;
-		}
-		expect(client.available).toBe(true);
-		expect(engines).toHaveLength(6);
+		const refused: unknown = await asked.catch((error: unknown) => error);
+		expect(String(refused)).toMatch(/DevHub 本体で続きます/u);
+		const { failure } = conversation.facts().observation;
+		expect(failure?.reason?.shown).toMatch(/DevHub 本体で続きます/u);
+		for (const said of [String(refused), failure?.reason?.shown])
+			expect(said).not.toMatch(/起動し直して/u);
+		// The message it had not answered is main's to send.
+		expect(await sent).toEqual({ revision: undefined });
+		expect(held().map((each) => each.id)).toEqual([id]);
+		// The same conversation goes on there, and sends it.
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		expect((await conversation.snapshot()).transcript.entries).not.toEqual([]);
+		expect(
+			hosts[0]!.inLog.some((each) => each.line.includes("Run pwd with Bash")),
+		).toBe(true);
+		expect(held()).toEqual([]);
 	});
 });
 
@@ -668,100 +624,14 @@ describe("a failure crossing the wire", () => {
 		);
 		expect(link).toBeInstanceOf(HostLinkFailure);
 		expect(link).toMatchObject({ code: "stream_lost", offset: 120 });
-		const sent = new ConversationRefused("Not now.");
+		const sent = new ConversationRefused("Not now.", { reported: true });
 		const refused = errorFromWire(structuredClone(errorToWire(sent)));
 		expect(refused).toBeInstanceOf(ConversationRefused);
 		expect(refused).toEqual(sent);
+		expect(refused).toMatchObject({ wire: { reported: true } });
 		const plain = errorFromWire(
 			structuredClone(errorToWire(new TypeError("odd"))),
 		);
 		expect(plain).toMatchObject({ name: "TypeError", message: "odd" });
-	});
-});
-
-describe("the CLI an engine's host starts", () => {
-	const codex = { kind: "codex", command: "codex", args: [] } as const;
-
-	it("is made from main's answer about its environment at each start", async () => {
-		const asked: string[] = [];
-		let env = { A: "1" };
-		const cliOn = engineCliOn((question) => {
-			asked.push(question.kind);
-			return Promise.resolve(
-				question.kind === "cli"
-					? codex
-					: question.kind === "process-env"
-						? env
-						: null,
-			);
-		});
-		expect((await cliOn([])).env).toEqual({ A: "1" });
-		env = { A: "2" };
-		expect((await cliOn([])).env).toEqual({ A: "2" });
-		// Last, whether that environment is the running host's.
-		expect(asked).toEqual([
-			"cli",
-			"process-env",
-			"fresh-host",
-			"cli",
-			"process-env",
-			"fresh-host",
-		]);
-	});
-
-	it("is made from the profile main says the Agent has at each start: a switch of profile is a restart", async () => {
-		let cli: { kind: "codex"; command: string; args: string[] } = {
-			...codex,
-			args: [],
-		};
-		const cliOn = engineCliOn((question) =>
-			Promise.resolve(
-				question.kind === "cli"
-					? cli
-					: question.kind === "process-env"
-						? {}
-						: null,
-			),
-		);
-		expect((await cliOn([])).file).toBe("codex");
-		cli = { kind: "codex", command: "codex-work", args: [] };
-		expect((await cliOn([])).file).toBe("codex-work");
-	});
-
-	it("starts in a host of its own when main says the running host's environment is another (another profile's, statiolake/project-items#331, or account's)", async () => {
-		let fresh = false;
-		const cliOn = engineCliOn((question) =>
-			Promise.resolve(
-				question.kind === "cli"
-					? codex
-					: question.kind === "process-env"
-						? {}
-						: question.kind === "fresh-host"
-							? fresh
-							: null,
-			),
-		);
-		expect((await cliOn([])).freshHost).toBeUndefined();
-		fresh = true;
-		expect((await cliOn([])).freshHost).toBe(true);
-	});
-
-	it("is not made when main refuses its environment, and the refusal is what the start fails with", async () => {
-		const asked: string[] = [];
-		const cliOn = engineCliOn((question) => {
-			asked.push(question.kind);
-			return question.kind === "cli"
-				? Promise.resolve({ kind: "claude", command: "claude", args: [] })
-				: question.kind === "process-env"
-					? Promise.reject(
-							new Error("The profile Claude gives a key as plain text"),
-						)
-					: Promise.resolve(null);
-		});
-		await expect(cliOn([])).rejects.toThrow(
-			"The profile Claude gives a key as plain text",
-		);
-		// Nothing after it is asked: no account, no backend, no CLI.
-		expect(asked).toEqual(["cli", "process-env"]);
 	});
 });

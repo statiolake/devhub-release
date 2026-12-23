@@ -34,7 +34,8 @@ export interface SendAccount {
   readonly dropped: readonly DroppedSend[];
 }
 
-function sendIn(entry: TranscriptEntry): string | undefined {
+/** The message DevHub wrote that `entry` is, if it is one. */
+export function sendOf(entry: TranscriptEntry): string | undefined {
   return entry.kind === "user" || entry.kind === "command"
     ? entry.send
     : undefined;
@@ -58,7 +59,7 @@ export function sendAccountOf(transcript: Transcript): SendAccount {
   }
   const dropped = new Set(transcript.dropped.map((each) => each.send));
   const taken = transcript.entries.flatMap((entry) => {
-    const send = sendIn(entry);
+    const send = sendOf(entry);
     return send === undefined || answered.has(send) || dropped.has(send)
       ? []
       : [send];
@@ -86,7 +87,7 @@ export function wholeReadOf(transcript: Transcript): WholeRead {
   const account = sendAccountOf(transcript);
   const entered = new Set(
     transcript.entries.flatMap((entry) => {
-      const send = sendIn(entry);
+      const send = sendOf(entry);
       return send === undefined ? [] : [send];
     }),
   );
@@ -150,6 +151,11 @@ export class SendLedger {
     return this.#entered.has(send);
   }
 
+  /** The messages open, in the order they were written. */
+  get open(): readonly string[] {
+    return [...this.#open];
+  }
+
   /** The last turn's end of the entries, answering or not. */
   get lastTurnEnd(): EntryId | undefined {
     return this.#lastTurnEnd;
@@ -167,8 +173,8 @@ export class SendLedger {
       return;
     }
     // An entry may become the message DevHub wrote (never another one).
-    const send = sendIn(entry);
-    if (send !== undefined && sendIn(replaced) === undefined) {
+    const send = sendOf(entry);
+    if (send !== undefined && sendOf(replaced) === undefined) {
       this.#entered.add(send);
       this.#appear(send);
     }
@@ -197,7 +203,7 @@ export class SendLedger {
     this.#lastTurnEnd = undefined;
     for (const entry of entries) {
       kept.add(entry.id);
-      const send = sendIn(entry);
+      const send = sendOf(entry);
       if (send !== undefined) this.#entered.add(send);
       if (entry.kind === "turn-end") this.#lastTurnEnd = entry.id;
     }
@@ -238,7 +244,7 @@ export class SendLedger {
   }
 
   #enter(entry: TranscriptEntry): void {
-    const send = sendIn(entry);
+    const send = sendOf(entry);
     if (send !== undefined) {
       this.#entered.add(send);
       this.#appear(send);

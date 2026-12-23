@@ -1,0 +1,16 @@
+{
+	"version": 1,
+	"extensions": [
+		{
+			"repository": "me/sample.devhub",
+			"tag": "v1.0.0",
+			"sha256": "47572ad7c23be3ef0bf9cf3f7e92863a11bdd9a908d293aff87973c567e0a188",
+			"installedAt": "2026-12-23T18:03:29.704Z",
+			"approved": {
+				"machine": [
+					"ui.read"
+				]
+			}
+		}
+	]
+}

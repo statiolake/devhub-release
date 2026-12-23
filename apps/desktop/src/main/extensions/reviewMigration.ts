@@ -1,7 +1,8 @@
 /**
  * The in-tree Review tab's `<userData>/review.json`, converted once into
- * the Review extension's Workspace storage (`docs/review.md`, "From the
- * Review tab"). A loader's work: nothing after it reads the old shape.
+ * the Review extension's Workspace storage (`docs/review.md`, "A review
+ * kept by an earlier DevHub"). A loader's work: nothing after it reads the
+ * old shape.
  *
  * - Each entry (`<machine>\n<folder>`, its machine `local` or `ssh:<host>`)
  *   becomes the extension's `ReviewState` v1 under `review` at the same
@@ -20,17 +21,28 @@
  *   keeps it, to be converted again at the next start.
  */
 
+import { isRecord } from "../../model/record.js";
+import { machineIdOf, machineId, machinePlace } from "../../model/machineId.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import type { FileSaid } from "../storage/fileSaid.js";
+import { drawnLine } from "../../model/notice.js";
+import { type MachineId } from "../../model/machineId.js";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
-import type { JsonValue } from "../../ipc/extensionHost.js";
-import { failureText } from "../../model/wire.js";
+import { failureText } from "../../model/failure.js";
+import {
+	JsonShapeRefused,
+	readJsonFileAsync,
+	recordForm,
+} from "../storage/jsonFile.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
 import { parseWorkspaceKey, workspaceKey } from "./storage.js";
 
 /**
  * The Review extension's repository: where DevHub's own レビュー tab went
- * (RV4, `docs/review.md`). Named only to carry what the person had there
+ * (`docs/review.md`). Named only to carry what the person had there
  * over to it (the `show_review` chord's diagnostic, `review.json`); nothing
  * is bundled.
  */
@@ -95,27 +107,21 @@ export interface ReviewMigrationStorage {
 export interface ReviewMigrationPorts {
 	readonly userData: string;
 	readonly storage: ReviewMigrationStorage;
-	/** git in `folder` on `machine` (`local`, `ssh:<host>`): its stdout. */
+	/** git in `folder` on `machine`: its stdout. */
 	git(
-		machine: string,
+		machine: MachineId,
 		folder: string,
 		args: readonly string[],
 	): Promise<string>;
 	/** One line for the log, loudly. */
 	log(line: string): void;
 	/** Once, for the person: what was dropped or could not be done. */
-	said(text: string): void;
+	said(what: FileSaid): void;
 }
 
 /** How many revisions the extension keeps (its `RECENT_KEPT`). */
 const RECENT_KEPT = 10;
 const BLOB = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
-
-type Loose = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Loose {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The ref the Review tab kept a folder's snapshots under. */
 export function reviewSnapshotRef(entryKey: string): string {
@@ -130,10 +136,7 @@ function storageKeyOf(entryKey: string): string {
 	const folder = entryKey.slice(cut + 1);
 	if (cut < 0 || !folder.startsWith("/"))
 		throw new Error("its key is not <machine>\\n<folder>");
-	if (machine === "local") return workspaceKey({ kind: "local" }, folder);
-	if (machine.startsWith("ssh:") && machine.length > 4)
-		return workspaceKey({ kind: "ssh", host: machine.slice(4) }, folder);
-	throw new Error(`${JSON.stringify(machine)} is not local or ssh:<host>`);
+	return workspaceKey(machinePlace(machineId(machine)), folder);
 }
 
 function scopeOfDiff(diff: string): ReviewImportScope | undefined {
@@ -143,7 +146,7 @@ function scopeOfDiff(diff: string): ReviewImportScope | undefined {
 	return undefined;
 }
 
-function comment(value: unknown): Loose | undefined {
+function comment(value: unknown): Record<string, unknown> | undefined {
 	if (!isRecord(value)) return undefined;
 	const int = (v: unknown, least: number) =>
 		typeof v === "number" && Number.isInteger(v) && v >= least;
@@ -241,7 +244,7 @@ export function convertReviewEntry(
 	const sinceViewed = flag("sinceViewed", kept.sinceViewed, true);
 	const onlyUnviewed = flag("onlyUnviewed", kept.onlyUnviewed, false);
 
-	const comments: Loose[] = [];
+	const comments: Record<string, unknown>[] = [];
 	const used = new Set<number>();
 	if (Array.isArray(kept.comments)) {
 		for (const one of kept.comments) {
@@ -355,6 +358,15 @@ async function convertEntry(
 	await set(REVIEW_STATE_KEY, state);
 }
 
+const REVIEWS = recordForm(1, "reviews");
+
+function decodeReviews(value: unknown): Record<string, unknown> {
+	const reviews = REVIEWS.body(value);
+	if (!isRecord(reviews))
+		throw new JsonShapeRefused("its reviews are not by folder");
+	return reviews;
+}
+
 /**
  * Converts `<userData>/review.json`, when there is one, and deletes it.
  * Run before the extension's parts start, so none reads the state while
@@ -364,57 +376,41 @@ export async function convertReviewFile(
 	ports: ReviewMigrationPorts,
 ): Promise<void> {
 	const path = join(ports.userData, "review.json");
-	let text: string;
-	try {
-		text = await fs.readFile(path, "utf8");
-	} catch (failure: unknown) {
-		if ((failure as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw failure;
-	}
+	const { value: reviews, refused } = await readJsonFileAsync(
+		path,
+		decodeReviews,
+		"Review 拡張はそこからのコメントや印なしで始めます",
+	);
 	const said: string[] = [];
 	const say = (line: string) => {
 		ports.log(`review.json: ${line}`);
 		said.push(line);
 	};
-	let reviews: Loose;
-	try {
-		const value = JSON.parse(text) as unknown;
-		if (!isRecord(value) || value.version !== 1 || !isRecord(value.reviews))
-			throw new Error("it is not version 1 of the review file");
-		reviews = value.reviews;
-	} catch (failure: unknown) {
-		const aside = `${path}.unreadable-${String(Date.now())}`;
-		await fs.rename(path, aside);
-		say(
-			`${path} を読めませんでした (${failureText(failure)})。${aside} に移し、Review 拡張はそこからのコメントや印なしで始めます`,
-		);
-		ports.said(said.join("\n"));
-		return;
+	if (refused !== undefined) {
+		ports.log(`review.json: ${drawnLine(refused)}`);
+		ports.said(refused);
 	}
+	if (reviews === undefined) return;
 	// What is left to convert: each entry leaves the file once it is written
 	// or dropped, so a start after a failed write offers only what failed.
-	const left: Loose = { ...reviews };
-	const keepLeft = async () => {
-		const part = `${path}.part`;
-		await fs.writeFile(
-			part,
-			`${JSON.stringify({ version: 1, reviews: left }, null, "\t")}\n`,
-			{ mode: 0o600 },
-		);
-		await fs.rename(part, path);
+	const left: Record<string, unknown> = { ...reviews };
+	let failed = 0;
+	const keepLeft = () => {
+		writeFileAtomic(path, REVIEWS.text(left));
 	};
 	for (const [entryKey, entry] of Object.entries(reviews)) {
 		const where = JSON.stringify(entryKey.replace("\n", ":"));
 		try {
 			await convertEntry(ports, entryKey, entry, where, say);
 		} catch (failure: unknown) {
+			failed += 1;
 			say(
 				`${where} could not be written to the Review extension's storage (${failureText(failure)}); it is kept in ${path} and converted again at the next start`,
 			);
 			continue;
 		}
 		delete left[entryKey];
-		if (Object.keys(left).length > 0) await keepLeft();
+		if (Object.keys(left).length > 0) keepLeft();
 	}
 	if (Object.keys(left).length === 0) {
 		await fs.rm(path);
@@ -422,7 +418,23 @@ export async function convertReviewFile(
 			`review.json: converted into the Review extension's storage and deleted`,
 		);
 	}
-	if (said.length > 0) ports.said(said.join("\n"));
+	if (said.length > 0)
+		ports.said({
+			summary: "以前のレビューの一部を Review 拡張に移せませんでした。",
+			detail: [
+				...(failed === 0
+					? []
+					: [
+							`書き込めなかったものは ${path} に残し、次の起動でもう一度移します。`,
+						]),
+				...(said.length === failed
+					? []
+					: [
+							"読めないものと、Review 拡張ですでに新しいレビューを始めたフォルダのものは、移さずに外しました。外した内容は「詳細をコピー」で取り出せます。",
+						]),
+			].join("\n"),
+			technical: said.join("\n"),
+		});
 }
 
 function parseImport(value: JsonValue): ReviewImport {
@@ -457,7 +469,7 @@ export async function settleReviewImports(
 			const taken = parseImport(value);
 			if (taken.diffs.length > 0) continue;
 			const { machine, folder } = parseWorkspaceKey(key);
-			const id = machine.kind === "local" ? "local" : `ssh:${machine.host}`;
+			const id = machineIdOf(machine);
 			const there = await ports.git(id, folder, [
 				"for-each-ref",
 				"--format=%(refname)",

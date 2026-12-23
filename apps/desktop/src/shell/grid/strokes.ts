@@ -9,13 +9,31 @@
  * Pure geometry, tested without a canvas; `painter.ts` strokes it.
  */
 
-export type StrokeKind =
-  | "underline"
-  | "underdouble"
-  | "underdotted"
-  | "underdashed"
-  | "undercurl"
-  | "strikethrough";
+/**
+ * The underlines. A cell has one; where two are asked for (a link's own under
+ * an undercurl), the first here is drawn.
+ */
+export const UNDERLINE_KINDS = [
+  "undercurl",
+  "underdouble",
+  "underdotted",
+  "underdashed",
+  "underline",
+] as const;
+export type UnderlineKind = (typeof UNDERLINE_KINDS)[number];
+
+export type StrokeKind = UnderlineKind | "strikethrough";
+
+/** What is stroked for a style that asks for `asked`: its underline, then its strikethrough. */
+export function strokeKinds(
+  asked: Readonly<Partial<Record<StrokeKind, boolean>>>,
+): readonly StrokeKind[] {
+  const under = UNDERLINE_KINDS.find((kind) => asked[kind] === true);
+  return [
+    ...(under === undefined ? [] : [under]),
+    ...(asked.strikethrough === true ? (["strikethrough"] as const) : []),
+  ];
+}
 
 /** A line to stroke: a straight one (dashed or not) or a wave's points. */
 export interface Stroke {

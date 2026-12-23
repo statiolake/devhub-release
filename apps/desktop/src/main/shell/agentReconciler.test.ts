@@ -1,10 +1,12 @@
+import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import { AgentReconciler, AgentReconcilers } from "./agentReconciler.js";
 import type { ReconcileHost } from "./agentReconciler.js";
-import type { RuntimeCadence, RuntimeId } from "../runtime/runtime.js";
+import type { RuntimeCadence } from "../runtime/runtime.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 /** A machine whose loop sleeps for no time at all. */
-function host(id: RuntimeId, reconcileIntervalMs = 0): ReconcileHost {
+function host(id: MachineId, reconcileIntervalMs = 0): ReconcileHost {
 	const cadence: RuntimeCadence = {
 		reconcileIntervalMs,
 		repositoryPollMs: 60_000,
@@ -14,7 +16,7 @@ function host(id: RuntimeId, reconcileIntervalMs = 0): ReconcileHost {
 	return { id, cadence };
 }
 
-const instant = host("local");
+const instant = host(THIS_MACHINE);
 
 /** A round that resolves when the test says so. */
 function deferred(): {
@@ -122,12 +124,36 @@ describe("the agent reconciler", () => {
 		expect((failures[0] as Error).message).toBe("the provider is unreachable");
 	});
 
+	it("follows a round it was woken in with another at once", async () => {
+		let started = 0;
+		const first = deferred();
+		const reconciler = new AgentReconciler({
+			host: host(THIS_MACHINE, 60_000),
+			hasAgents: () => true,
+			reconcile: () => {
+				started += 1;
+				return started === 1 ? first.promise : Promise.resolve();
+			},
+			onFailure: () => undefined,
+		});
+		reconciler.start();
+		await until(() => started === 1);
+		// What the first round read already may have changed since.
+		reconciler.wake();
+		first.resolve();
+		await until(() => started === 2);
+		// Once: the second round answered it.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(started).toBe(2);
+		reconciler.stop();
+	});
+
 	it("runs the next round early when the adapter says it saw something", async () => {
 		let rounds = 0;
 		const reconciler = new AgentReconciler({
 			// Long enough that a round inside the test's own patience can only be
 			// the wake-up, never the interval.
-			host: host("local", 60_000),
+			host: host(THIS_MACHINE, 60_000),
 			hasAgents: () => true,
 			reconcile: () => {
 				rounds += 1;
@@ -158,7 +184,7 @@ describe("one reconciler loop per machine", () => {
 		// A loop that sleeps for a minute between rounds, beside one that does
 		// not. A single loop would have had to pick one of the two numbers, and
 		// whichever it picked would have been wrong for the other machine.
-		loops.follow([host("local"), host("ssh:far", 60_000)]);
+		loops.follow([host(THIS_MACHINE), host(machineOfHost("far"), 60_000)]);
 		await until(() => (rounds.get("local") ?? 0) >= 5);
 		expect(rounds.get("ssh:far")).toBe(1);
 		loops.stop();
@@ -175,11 +201,11 @@ describe("one reconciler loop per machine", () => {
 				throw error;
 			},
 		});
-		loops.follow([host("local"), host("ssh:far")]);
+		loops.follow([host(THIS_MACHINE), host(machineOfHost("far"))]);
 		await until(() => (rounds.get("ssh:far") ?? 0) >= 2);
 		// The far machine's last Agent has gone. Its loop stops; the local one
 		// carries on, which is the whole point of there being two.
-		loops.follow([host("local")]);
+		loops.follow([host(THIS_MACHINE)]);
 		const stoppedAt = rounds.get("ssh:far") ?? 0;
 		const localAt = rounds.get("local") ?? 0;
 		await until(() => (rounds.get("local") ?? 0) > localAt + 3);
@@ -198,9 +224,10 @@ describe("one reconciler loop per machine", () => {
 				throw error;
 			},
 		});
-		loops.follow([host("local")]);
+		loops.follow([host(THIS_MACHINE)]);
 		await until(() => rounds >= 2);
-		for (let again = 0; again < 5; again += 1) loops.follow([host("local")]);
+		for (let again = 0; again < 5; again += 1)
+			loops.follow([host(THIS_MACHINE)]);
 		const seen = rounds;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		loops.stop();
@@ -228,7 +255,7 @@ describe("one reconciler loop per machine", () => {
 				failures.push(error);
 			},
 		});
-		loops.follow([host("ssh:far")]);
+		loops.follow([host(machineOfHost("far"))]);
 		await until(() => failures.length >= 2);
 		loops.follow([]);
 		const stoppedAt = rounds;

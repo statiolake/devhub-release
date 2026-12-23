@@ -27,11 +27,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-const read = (relative: string): string =>
-  readFileSync(join(SRC, relative), "utf8");
+const read = (relative: string): string => readSheet(join(SRC, relative));
 
 function stylesheets(directory: string): readonly string[] {
   return readdirSync(directory).flatMap((name) => {

@@ -11,7 +11,7 @@
  * transcript follows its end is `followScroll.test.tsx`.
  */
 
-import { readFileSync } from "node:fs";
+import type { NotStarted } from "./ConversationSurface";
 import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -26,30 +26,34 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
   entryId,
+  pendingId,
   type ConversationEvent,
   type UserEntry,
 } from "../../model/conversation";
-import { COPIED_MS } from "./CopyButton";
 import {
   draw,
   entry,
   fakeActions,
   installResizeObserver,
   topLevel,
-} from "./surfaceTestKit";
+} from "./surface.testKit";
+import { GO_ON_LABEL } from "./TranscriptLines";
+import { shedMotion } from "../motion.testKit";
 import {
   assistant,
   delta,
-  notice,
+  noticeEvent,
   opened,
-  put,
+  entryEvent,
   tool,
   toolRequest,
-  transcriptOf,
+  foldedTranscript,
   turnEnd,
   user,
-} from "./transcriptFixtures";
-import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
+} from "./transcripts.fixture";
+import type { Stopped } from "../components/shell/AgentStopped";
+import { COPIED_SHOWN_MS, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(installResizeObserver);
 
@@ -67,15 +71,16 @@ function status(id: string): HTMLElement | null {
 
 afterEach(() => {
   cleanup();
+  shedMotion();
   vi.useRealTimers();
 });
 
 describe("every entry kind", () => {
   it("draws a person's message and a template's, and says which is which", () => {
     draw(
-      transcriptOf([
-        put(user("u1", "fix the\nbuild")),
-        put(user("u2", "review the diff", "injection")),
+      foldedTranscript([
+        entryEvent(user("u1", "fix the\nbuild")),
+        entryEvent(user("u2", "review the diff", "injection")),
       ]),
     );
     expect(entry("u1")).toHaveTextContent("fix the build");
@@ -85,9 +90,9 @@ describe("every entry kind", () => {
 
   it("labels a message by who had it sent, a devhub command's not as a template's", () => {
     draw(
-      transcriptOf([
-        put(user("c1", "pick up %3", "command")),
-        put(user("r1", "fix these comments", "review")),
+      foldedTranscript([
+        entryEvent(user("c1", "pick up %3", "command")),
+        entryEvent(user("r1", "fix these comments", "review")),
       ]),
     );
     expect(entry("c1")).toHaveTextContent("devhub コマンドで送信");
@@ -97,9 +102,9 @@ describe("every entry kind", () => {
 
   it("draws the message DevHub sent after a usage limit as the person's, saying so", () => {
     draw(
-      transcriptOf([
-        put(user("u1", "go")),
-        put(user("u2", "続けて", "after-limit")),
+      foldedTranscript([
+        entryEvent(user("u1", "go")),
+        entryEvent(user("u2", "続けて", "after-limit")),
       ]),
     );
     expect(entry("u2").querySelector(".conversation-user")).toHaveTextContent(
@@ -113,10 +118,10 @@ describe("every entry kind", () => {
       "\n",
     );
     draw(
-      transcriptOf([
-        put(user("u1", "fix the build")),
-        put(user("o1", "A note from another session.", "other")),
-        put(user("o2", long, "other")),
+      foldedTranscript([
+        entryEvent(user("u1", "fix the build")),
+        entryEvent(user("o1", "A note from another session.", "other")),
+        entryEvent(user("o2", long, "other")),
       ]),
     );
     expect(entry("u1").querySelector(".conversation-user")).not.toBeNull();
@@ -149,8 +154,8 @@ describe("every entry kind", () => {
 
   it("draws an answer's Markdown: headings, lists, tables, links, inline code, no raw HTML", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant(
             "a1",
             [
@@ -189,7 +194,9 @@ describe("every entry kind", () => {
 
   it("opens a link through the page, not in the view", () => {
     const { actions } = draw(
-      transcriptOf([put(assistant("a1", "[docs](https://example.com/x)"))]),
+      foldedTranscript([
+        entryEvent(assistant("a1", "[docs](https://example.com/x)")),
+      ]),
     );
     const link = screen.getByRole("link", { name: "docs" });
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
@@ -200,7 +207,9 @@ describe("every entry kind", () => {
 
   it("Alt added to the click glances: the page over the conversation's own pane, not the ordinary open", () => {
     const { actions } = draw(
-      transcriptOf([put(assistant("a1", "[docs](https://example.com/x)"))]),
+      foldedTranscript([
+        entryEvent(assistant("a1", "[docs](https://example.com/x)")),
+      ]),
     );
     const link = screen.getByRole("link", { name: "docs" });
     link.dispatchEvent(
@@ -222,9 +231,9 @@ describe("every entry kind", () => {
       ),
     });
     draw(
-      transcriptOf([
+      foldedTranscript([
         { type: "session", session: { ...EMPTY_SESSION, cwd: "/work" } },
-        put(assistant("a1", "See [a.ts](src/a.ts#L12).")),
+        entryEvent(assistant("a1", "See [a.ts](src/a.ts#L12).")),
       ]),
       actions,
     );
@@ -242,8 +251,8 @@ describe("every entry kind", () => {
 
   it("draws no fold for thinking that came with no text", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant("a1", [
             { kind: "thinking", text: "" },
             { kind: "text", markdown: "The answer." },
@@ -257,8 +266,8 @@ describe("every entry kind", () => {
 
   it("folds thinking and draws a plan with each step's state", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant("a1", [
             { kind: "thinking", text: "weighing it up" },
             {
@@ -286,8 +295,8 @@ describe("every entry kind", () => {
 
   it("says a thought is still being had while its answer streams, and was had once it has not", () => {
     const thinking = (streaming: boolean) =>
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant("a1", [{ kind: "thinking", text: "weighing it up" }], {
             streaming,
           }),
@@ -302,39 +311,35 @@ describe("every entry kind", () => {
   });
 
   it("says what the pane is for until the first entry, and nothing of it after", () => {
-    const { redraw } = draw(transcriptOf([]));
+    const { redraw } = draw(foldedTranscript([]));
     expect(
       screen.getByText("エージェントに何をさせますか？"),
     ).toBeInTheDocument();
-    redraw(transcriptOf([put(user("u1", "fix the build"))]));
+    redraw(foldedTranscript([entryEvent(user("u1", "fix the build"))]));
     expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
   });
 
   it("says the past is being read, never what the pane is for, until the reader says it is all there", () => {
     const reading = (restoring: boolean, ...events: ConversationEvent[]) =>
-      transcriptOf([{ type: "restoring", restoring }, ...events]);
+      foldedTranscript([{ type: "restoring", restoring }, ...events]);
     const { redraw } = draw(reading(true));
     expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
-    expect(screen.getByText("会話を読み込み中…")).toBeInTheDocument();
-    // Part of the past is drawn: still said, at the transcript's end.
-    redraw(reading(true, put(user("u1", "fix the build"))));
-    expect(screen.getByText("会話を読み込み中…")).toBeInTheDocument();
-    expect(
-      document.querySelector(
-        '.conversation-transcript > .conversation-activity[data-phase="restoring"]',
-      ),
-    ).not.toBeNull();
-    // All of it: the line leaves the way a turn's does.
-    redraw(reading(false, put(user("u1", "fix the build"))));
-    expect(
-      document.querySelector('.conversation-activity[data-phase="restoring"]'),
-    ).toHaveAttribute("data-leaving");
+    // In the middle of the transcript's place, while nothing else is there.
+    const wait = () =>
+      screen.getByText("会話を読み込み中…").closest(".mac-wait");
+    expect(wait()!.parentElement).toHaveClass("conversation-scroll");
+    // Part of the past is drawn: still said, once, at the transcript's end.
+    redraw(reading(true, entryEvent(user("u1", "fix the build"))));
+    expect(wait()!.parentElement).toHaveClass("conversation-activity-slot");
+    // All of it: the wait is over.
+    redraw(reading(false, entryEvent(user("u1", "fix the build"))));
+    expect(screen.queryByText("会話を読み込み中…")).toBeNull();
   });
 
   it("draws a tool call folded, with its input and each kind of output inside", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: npm test", {
             input: { command: "npm test" },
             output: [
@@ -349,12 +354,12 @@ describe("every entry kind", () => {
             status: "failed",
           }),
         ),
-        put(
+        entryEvent(
           tool("t2", "Read: README.md", {
             output: [{ kind: "text", text: "# Title" }],
           }),
         ),
-        put(
+        entryEvent(
           tool("t3", "Edit: src/x.ts", {
             change: [
               {
@@ -364,7 +369,7 @@ describe("every entry kind", () => {
             ],
           }),
         ),
-        put(tool("t4", "Bash: sleep 100", { status: "running" })),
+        entryEvent(tool("t4", "Bash: sleep 100", { status: "running" })),
       ]),
     );
     const bash = entry("t1").querySelector("details.conversation-tool")!;
@@ -398,8 +403,8 @@ describe("every entry kind", () => {
 
   it("draws what a call gave back part by part: stderr apart, an interruption, output saved to a file, a tool it loaded", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: make", {
             output: [
               {
@@ -412,7 +417,7 @@ describe("every entry kind", () => {
             ],
           }),
         ),
-        put(
+        entryEvent(
           tool("t2", "Bash: cat big.log", {
             output: [
               {
@@ -424,7 +429,7 @@ describe("every entry kind", () => {
             ],
           }),
         ),
-        put(
+        entryEvent(
           tool("t3", "ToolSearch: browser", {
             output: [{ kind: "reference", name: "mcp__browser__click" }],
           }),
@@ -447,8 +452,8 @@ describe("every entry kind", () => {
 
   it("draws the images a call gave back on the call, unfolded, and one it cannot open by name", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "mcp__browser__screenshot", {
             output: [
               { kind: "text", text: "Captured." },
@@ -491,8 +496,8 @@ describe("every entry kind", () => {
 
   it("marks a call that ran outside the sandbox quietly, with a word on hover, and no other call", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: brew install jq", {
             input: {
               command: "brew install jq",
@@ -501,7 +506,7 @@ describe("every entry kind", () => {
             outsideSandbox: true,
           }),
         ),
-        put(tool("t2", "Bash: ls")),
+        entryEvent(tool("t2", "Bash: ls")),
       ]),
     );
     const off = entry("t1").querySelector(".conversation-tool-entry")!;
@@ -516,8 +521,8 @@ describe("every entry kind", () => {
 
   it("draws a slash command as one compact line with what it printed, not as a message", () => {
     draw(
-      transcriptOf([
-        put({
+      foldedTranscript([
+        entryEvent({
           kind: "command",
           id: entryId("c1"),
           parent: null,
@@ -525,7 +530,7 @@ describe("every entry kind", () => {
           output: "Set model to sonnet",
           failed: false,
         }),
-        put({
+        entryEvent({
           kind: "command",
           id: entryId("c2"),
           parent: null,
@@ -557,10 +562,10 @@ describe("every entry kind", () => {
               : ("pending" as const),
       }));
     draw(
-      transcriptOf([
-        put(assistant("a1", [{ kind: "plan", steps: steps(2) }])),
-        put(tool("t1", "TodoWrite: 0 of 3 done", { plan: steps(0) })),
-        put(tool("t2", "TodoWrite: 1 of 3 done", { plan: steps(1) })),
+      foldedTranscript([
+        entryEvent(assistant("a1", [{ kind: "plan", steps: steps(2) }])),
+        entryEvent(tool("t1", "TodoWrite: 0 of 3 done", { plan: steps(0) })),
+        entryEvent(tool("t2", "TodoWrite: 1 of 3 done", { plan: steps(1) })),
       ]),
     );
     const outside = (id: string) =>
@@ -588,8 +593,8 @@ describe("every entry kind", () => {
 
   it("draws a compaction as a divider saying how it came about", () => {
     draw(
-      transcriptOf([
-        put({
+      foldedTranscript([
+        entryEvent({
           kind: "compaction",
           id: entryId("c1"),
           parent: null,
@@ -602,7 +607,7 @@ describe("every entry kind", () => {
     const divider = entry("c1").querySelector(".conversation-compaction");
     expect(divider).toHaveAttribute("role", "separator");
     expect(divider).toHaveTextContent(
-      "会話を Compact しました · auto · 150,000 トークンから",
+      "会話を Compact しました · 自動 · 150k トークンから",
     );
   });
 
@@ -611,7 +616,7 @@ describe("every entry kind", () => {
       type: "state",
       state: { phase: "ready", turn: "running" },
     };
-    const compacting = transcriptOf([
+    const compacting = foldedTranscript([
       running,
       { type: "compacting", compacting: true },
     ]);
@@ -620,11 +625,11 @@ describe("every entry kind", () => {
     expect(line).toHaveAttribute("role", "status");
     expect(line).toHaveTextContent("会話を Compact 中…");
     redraw(
-      transcriptOf([
+      foldedTranscript([
         running,
         { type: "compacting", compacting: true },
         { type: "compacting", compacting: false },
-        put({
+        entryEvent({
           kind: "compaction",
           id: entryId("c1"),
           parent: null,
@@ -636,14 +641,14 @@ describe("every entry kind", () => {
     );
     expect(document.querySelector('[data-entry-id="compacting"]')).toBeNull();
     expect(entry("c1")).toHaveTextContent(
-      "会話を Compact しました · manual · 90,000 トークンから 12,000 トークンへ",
+      "会話を Compact しました · 手動 · 90k トークンから 12k トークンへ",
     );
   });
 
   it("says a teammate waiting between tasks is idle", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Agent: research", {
             spawns: {
               label: "researcher",
@@ -662,8 +667,8 @@ describe("every entry kind", () => {
 
   it("draws the images a person's message carried under its words", () => {
     draw(
-      transcriptOf([
-        put({
+      foldedTranscript([
+        entryEvent({
           ...(user("u1", "what is this?") as UserEntry),
           images: [
             {
@@ -683,9 +688,9 @@ describe("every entry kind", () => {
   });
 
   it("draws a message being sent at once, at the end, quietly, and its echo in the same place without a second bubble", () => {
-    const said = put(user("u1", "fix the build"));
+    const said = entryEvent(user("u1", "fix the build"));
     const { redraw } = draw({
-      ...transcriptOf([said]),
+      ...foldedTranscript([said]),
       sending: [
         { id: "sent:2", text: "and the tests", images: [], origin: "person" },
       ],
@@ -698,25 +703,62 @@ describe("every entry kind", () => {
     ]);
     expect(bubbles()[1]).toHaveAttribute("data-sending");
     expect(bubbles()[0]).not.toHaveAttribute("data-sending");
-    redraw(transcriptOf([said, put(user("u2", "and the tests"))]));
+    redraw(foldedTranscript([said, entryEvent(user("u2", "and the tests"))]));
     expect(bubbles()).toHaveLength(2);
     expect(bubbles()[1]).toHaveTextContent("and the tests");
     expect(bubbles()[1]).not.toHaveAttribute("data-sending");
   });
 
+  it("draws a message on its way to the CLI where it will land, and one that waits at the very end", () => {
+    const held = (id: string, text: string, sending: boolean) => ({
+      id: pendingId(id),
+      text,
+      images: [],
+      state: sending
+        ? {
+            kind: "going" as const,
+            writing: false,
+            from: { kind: "waiting" as const },
+          }
+        : { kind: "waiting" as const },
+    });
+    draw(
+      foldedTranscript([
+        {
+          type: "pending",
+          pending: [
+            held("held:1", "going", true),
+            held("held:2", "waiting", false),
+          ],
+        },
+      ]),
+    );
+    const going = entry("sending:held:1");
+    expect(going).toHaveAttribute("data-sending");
+    expect(going).toHaveTextContent("going");
+    const waiting = screen.getByRole("list", { name: "送信待ち" });
+    expect(waiting).toHaveTextContent("waiting");
+    expect(waiting).not.toHaveTextContent("going");
+    expect(
+      going.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // A conversation with a message on its way is not an empty one.
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+  });
+
   it("draws a background task's end as one quiet line on the call that started it", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: npm test", {
-            background: { state: "completed", summary: "npm test finished" },
+            background: { state: "succeeded", summary: "npm test finished" },
           }),
         ),
-        put(tool("t2", "Bash: ls")),
+        entryEvent(tool("t2", "Bash: ls")),
       ]),
     );
     const line = entry("t1").querySelector(".conversation-tool-background")!;
-    expect(line).toHaveAttribute("data-state", "completed");
+    expect(line).toHaveAttribute("data-state", "succeeded");
     expect(line).toHaveTextContent(/^npm test finished$/);
     // How it ended is the call's own glyph: the call stands for its task.
     expect(mark("t1")).toHaveAccessibleName("完了");
@@ -731,8 +773,8 @@ describe("every entry kind", () => {
 
   it("says on a call that the CLI's own permission check refused it, with its words folded", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: git push", {
             status: "denied",
             denial: {
@@ -742,7 +784,7 @@ describe("every entry kind", () => {
             },
           }),
         ),
-        put(tool("t2", "Bash: ls")),
+        entryEvent(tool("t2", "Bash: ls")),
       ]),
     );
     const line = entry("t1").querySelector(".conversation-tool-denial")!;
@@ -760,13 +802,13 @@ describe("every entry kind", () => {
 
   it("draws a call whose task still runs in the background as running, and says it is in the background", () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("t1", "Bash: npm run watch", {
             background: { state: "running", summary: undefined },
           }),
         ),
-        put(
+        entryEvent(
           tool("t2", "Agent: survey", {
             spawns: {
               label: "survey",
@@ -789,8 +831,8 @@ describe("every entry kind", () => {
   });
 
   it("nests a subagent's entries under its call: open while it runs, closed once it is done", () => {
-    const running = transcriptOf([
-      put(
+    const running = foldedTranscript([
+      entryEvent(
         tool("task", "Task: explore", {
           name: "タスク",
           status: "running",
@@ -803,9 +845,11 @@ describe("every entry kind", () => {
           },
         }),
       ),
-      put(tool("inner", "Bash: ls", { parent: "task" })),
-      put(assistant("inner-answer", "three modules", { parent: "task" })),
-      put(
+      entryEvent(tool("inner", "Bash: ls", { parent: "task" })),
+      entryEvent(
+        assistant("inner-answer", "three modules", { parent: "task" }),
+      ),
+      entryEvent(
         tool("deep", "Task: deeper", {
           parent: "task",
           spawns: {
@@ -817,7 +861,7 @@ describe("every entry kind", () => {
           },
         }),
       ),
-      put(assistant("deepest", "found it", { parent: "deep" })),
+      entryEvent(assistant("deepest", "found it", { parent: "deep" })),
     ]);
     const { redraw } = draw(running);
     const subagent = entry("task").querySelector<HTMLDetailsElement>(
@@ -836,20 +880,20 @@ describe("every entry kind", () => {
     ).toEqual(["task"]);
 
     redraw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("task", "Task: explore", {
             name: "タスク",
             spawns: {
               label: "Explore",
               prompt: "list src/",
               model: "example-model",
-              state: "completed",
+              state: "succeeded",
               takesMessages: false,
             },
           }),
         ),
-        put(tool("inner", "Bash: ls", { parent: "task" })),
+        entryEvent(tool("inner", "Bash: ls", { parent: "task" })),
       ]),
     );
     expect(
@@ -868,8 +912,8 @@ describe("every entry kind", () => {
       takesMessages: false,
     };
     const { redraw } = draw(
-      transcriptOf([
-        put(tool("task", "タスク", { status: "running", spawns })),
+      foldedTranscript([
+        entryEvent(tool("task", "タスク", { status: "running", spawns })),
       ]),
     );
     const subagent = () =>
@@ -880,9 +924,9 @@ describe("every entry kind", () => {
     subagent().open = false;
     fireEvent(subagent(), new Event("toggle"));
     redraw(
-      transcriptOf([
-        put(
-          tool("task", "タスク", { spawns: { ...spawns, state: "completed" } }),
+      foldedTranscript([
+        entryEvent(
+          tool("task", "タスク", { spawns: { ...spawns, state: "succeeded" } }),
         ),
       ]),
     );
@@ -890,11 +934,11 @@ describe("every entry kind", () => {
     subagent().open = true;
     fireEvent(subagent(), new Event("toggle"));
     redraw(
-      transcriptOf([
-        put(
-          tool("task", "タスク", { spawns: { ...spawns, state: "completed" } }),
+      foldedTranscript([
+        entryEvent(
+          tool("task", "タスク", { spawns: { ...spawns, state: "succeeded" } }),
         ),
-        put(assistant("late", "more", { parent: "task" })),
+        entryEvent(assistant("late", "more", { parent: "task" })),
       ]),
     );
     expect(subagent().open).toBe(true);
@@ -904,9 +948,9 @@ describe("every entry kind", () => {
     const said =
       "You've hit your usage limit.\n  Try again at 3:00 PM (https://example.test/usage).";
     draw(
-      transcriptOf([
-        put(
-          notice(
+      foldedTranscript([
+        entryEvent(
+          noticeEvent(
             "n1",
             "Codex でエラーが起きました。",
             "error",
@@ -914,7 +958,7 @@ describe("every entry kind", () => {
             said,
           ),
         ),
-        put(notice("n2", "API へのリクエストを再試行しています。")),
+        entryEvent(noticeEvent("n2", "API へのリクエストを再試行しています。")),
       ]),
     );
     const quoted = entry("n1").querySelector(".conversation-notice-quoted");
@@ -927,12 +971,19 @@ describe("every entry kind", () => {
   it("draws a notice at its level; what the program said of it is never drawn, only copied by 「詳細をコピー」", async () => {
     const detail = 'claude printed a "foo" event\n\n{\n  "type": "foo"\n}';
     const { actions } = draw(
-      transcriptOf([
-        put(notice("n1", "API へのリクエストを再試行しています。")),
-        put(
-          notice("n2", "読み取れない知らせが届きました。", "warning", detail),
+      foldedTranscript([
+        entryEvent(noticeEvent("n1", "API へのリクエストを再試行しています。")),
+        entryEvent(
+          noticeEvent(
+            "n2",
+            "読み取れない知らせが届きました。",
+            "warning",
+            detail,
+          ),
         ),
-        put(notice("n3", "API がリクエストを拒否しました。", "error")),
+        entryEvent(
+          noticeEvent("n3", "API がリクエストを拒否しました。", "error"),
+        ),
       ]),
     );
     expect(entry("n1").firstElementChild).toHaveAttribute("data-level", "info");
@@ -958,9 +1009,9 @@ describe("every entry kind", () => {
 
   it("draws nothing for a completed turn, and how and why a turn that did not complete ended", () => {
     draw(
-      transcriptOf([
-        put(turnEnd("e1")),
-        put(
+      foldedTranscript([
+        entryEvent(turnEnd("e1")),
+        entryEvent(
           turnEnd("e2", "failed", {
             detail: "The API refused the request.",
             durationMs: 65_000,
@@ -974,7 +1025,72 @@ describe("every entry kind", () => {
       "failed",
     );
     expect(entry("e2")).toHaveTextContent(
-      /^ターンが失敗The API refused the request\.$/u,
+      /^ターンが失敗The API refused the request\.続ける$/u,
+    );
+  });
+
+  it("offers to go on from the turn it stands at, cut or failed, past what is typed", async () => {
+    const cut = turnEnd("x", "interrupted", { stopped: { kind: "cut" } });
+    const failed = turnEnd("e1", "failed");
+    const { actions, unmount } = draw(foldedTranscript([entryEvent(failed)]));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "half a line" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: GO_ON_LABEL }));
+    await waitFor(() =>
+      expect(actions.send).toHaveBeenCalledWith(
+        "続けてください。",
+        [],
+        expect.objectContaining({ words: "half a line" }),
+      ),
+    );
+    expect(screen.getByRole("textbox")).toHaveValue("half a line");
+    unmount();
+    const offered = (...entries: Parameters<typeof entryEvent>[0][]) => {
+      const { unmount: gone } = draw(
+        foldedTranscript(entries.map((one) => entryEvent(one))),
+      );
+      const there = screen.queryByRole("button", { name: GO_ON_LABEL });
+      gone();
+      return there !== null;
+    };
+    expect(offered(cut)).toBe(true);
+    expect(offered(turnEnd("e1", "interrupted"))).toBe(false);
+    expect(offered(failed, turnEnd("e2"))).toBe(false);
+  });
+
+  it("says when DevHub goes on by itself from the limit the turn stopped at", () => {
+    const at = new Date(2026, 6, 20, 16, 50).getTime();
+    vi.useFakeTimers({ toFake: ["Date"], now: at - 60_000 });
+    try {
+      draw(
+        foldedTranscript([
+          entryEvent(turnEnd("e1", "failed", { detail: "Limit reached." })),
+          { type: "limit-resume", resume: { kind: "scheduled", at } },
+        ]),
+      );
+      expect(entry("e1")).toHaveTextContent(
+        `ターンが失敗Limit reached.使用上限に到達 — 16:50 に再開${GO_ON_LABEL}`,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a failed turn's message in words, the provider's reply kept for copying", async () => {
+    const detail =
+      'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';
+    const { actions } = draw(
+      foldedTranscript([entryEvent(turnEnd("e1", "failed", { detail }))]),
+    );
+    expect(entry("e1")).toHaveTextContent(
+      `ターンが失敗API Error: 529 Overloaded${GO_ON_LABEL}${COPY_DETAIL_LABEL}`,
+    );
+    fireEvent.click(
+      within(entry("e1")).getByRole("button", { name: COPY_DETAIL_LABEL }),
+    );
+    await waitFor(() =>
+      expect(actions.writeClipboard).toHaveBeenCalledWith(detail),
     );
   });
 });
@@ -982,9 +1098,9 @@ describe("every entry kind", () => {
 describe("pending requests", () => {
   it("draws the card under its tool call, one button per choice, and answers with the one pressed", async () => {
     const { actions } = draw(
-      transcriptOf([
-        put(tool("t1", "Bash: npm test", { status: "running" })),
-        put(tool("t2", "Bash: ls")),
+      foldedTranscript([
+        entryEvent(tool("t1", "Bash: npm test", { status: "running" })),
+        entryEvent(tool("t2", "Bash: ls")),
         opened(toolRequest("r1", "t1")),
       ]),
     );
@@ -997,9 +1113,9 @@ describe("pending requests", () => {
         .getAllByRole("button")
         .map((button) => [button.textContent, button.title]),
     ).toEqual([
-      ["Allow once", "Allow once (1)"],
-      ["Always allow Bash(npm test:*)", "Always allow Bash(npm test:*) (2)"],
-      ["Deny…", "Deny (3)"],
+      ["Always allow Bash(npm test:*)", "Always allow Bash(npm test:*)（2）"],
+      ["Deny…", "Deny（3）"],
+      ["Allow once", "Allow once（1）"],
     ]);
     fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
     await waitFor(() =>
@@ -1013,8 +1129,8 @@ describe("pending requests", () => {
 
   it("opens a field for a choice that takes text, and sends what was typed", async () => {
     const { actions } = draw(
-      transcriptOf([
-        put(tool("t1", "Bash: rm -rf build", { status: "running" })),
+      foldedTranscript([
+        entryEvent(tool("t1", "Bash: rm -rf build", { status: "running" })),
         opened(toolRequest("r1", "t1")),
       ]),
     );
@@ -1034,8 +1150,8 @@ describe("pending requests", () => {
 
   it("draws a request about no tool call after the last entry", () => {
     draw(
-      transcriptOf([
-        put(user("u1", "hi")),
+      foldedTranscript([
+        entryEvent(user("u1", "hi")),
         opened(toolRequest("r1", undefined)),
       ]),
     );
@@ -1046,7 +1162,7 @@ describe("pending requests", () => {
 
   it("answers a question with the options picked and the text typed", async () => {
     const { actions } = draw(
-      transcriptOf([
+      foldedTranscript([
         opened({
           id: "q1" as never,
           entry: undefined,
@@ -1102,8 +1218,8 @@ describe("pending requests", () => {
       answer: vi.fn(() => Promise.reject(refused)),
     });
     draw(
-      transcriptOf([
-        put(tool("t1", "Bash: npm test", { status: "running" })),
+      foldedTranscript([
+        entryEvent(tool("t1", "Bash: npm test", { status: "running" })),
         opened(toolRequest("r1", "t1")),
       ]),
       actions,
@@ -1125,7 +1241,9 @@ describe("copy", () => {
     // so "Copied" and the timer that takes it back are both in place before
     // the clock moves — whatever the scheduler of a busy machine does.
     vi.useFakeTimers();
-    const { actions } = draw(transcriptOf([put(assistant("a1", ANSWER))]));
+    const { actions } = draw(
+      foldedTranscript([entryEvent(assistant("a1", ANSWER))]),
+    );
     const button = screen.getByRole("button", { name: "回答をコピー" });
     await act(async () => {
       fireEvent.click(button);
@@ -1138,7 +1256,7 @@ describe("copy", () => {
     expect(button).toHaveAttribute("title", "コピーしました");
     expect(button).toHaveAttribute("data-copied");
     act(() => {
-      vi.advanceTimersByTime(COPIED_MS - 1);
+      vi.advanceTimersByTime(COPIED_SHOWN_MS - 1);
     });
     expect(button).toHaveTextContent("コピーしました");
     act(() => {
@@ -1152,8 +1270,8 @@ describe("copy", () => {
 
   it("copies an answer of several text blocks as one document", () => {
     const { actions } = draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant("a1", [
             { kind: "text", markdown: "first" },
             { kind: "thinking", text: "not this" },
@@ -1166,8 +1284,30 @@ describe("copy", () => {
     expect(actions.writeClipboard).toHaveBeenCalledWith("first\n\nsecond");
   });
 
+  it("has one copy for a turn, of every piece of its answer, on the last", () => {
+    const { actions } = draw(
+      foldedTranscript([
+        entryEvent(assistant("a1", "looking")),
+        entryEvent(turnEnd("e1")),
+        entryEvent(assistant("a2", "first")),
+        entryEvent(assistant("a3", "second")),
+      ]),
+    );
+    const buttons = screen.getAllByRole("button", { name: "回答をコピー" });
+    expect(
+      buttons.map(
+        (one) =>
+          one.closest<HTMLElement>("[data-entry-id]")?.dataset["entryId"],
+      ),
+    ).toEqual(["a1", "a3"]);
+    fireEvent.click(buttons[1]!);
+    expect(actions.writeClipboard).toHaveBeenCalledWith("first\n\nsecond");
+  });
+
   it("copies a code block's contents and nothing else", () => {
-    const { actions } = draw(transcriptOf([put(assistant("a1", ANSWER))]));
+    const { actions } = draw(
+      foldedTranscript([entryEvent(assistant("a1", ANSWER))]),
+    );
     fireEvent.click(screen.getByRole("button", { name: "コードをコピー" }));
     expect(actions.writeClipboard).toHaveBeenCalledWith("const answer = 42;");
   });
@@ -1177,7 +1317,7 @@ describe("copy", () => {
     const actions = fakeActions({
       writeClipboard: vi.fn(() => Promise.reject(denied)),
     });
-    draw(transcriptOf([put(assistant("a1", ANSWER))]), actions);
+    draw(foldedTranscript([entryEvent(assistant("a1", ANSWER))]), actions);
     const button = screen.getByRole("button", { name: "コードをコピー" });
     fireEvent.click(button);
     await waitFor(() =>
@@ -1193,8 +1333,8 @@ describe("streaming", () => {
     entry(id).querySelectorAll<HTMLPreElement>(".conversation-code pre");
 
   it("colours a code block once its fence has closed, and not before", async () => {
-    let transcript = transcriptOf([
-      put(
+    let transcript = foldedTranscript([
+      entryEvent(
         assistant("a1", "Intro.\n\n```ts\nconst a = 1;\n", { streaming: true }),
       ),
     ]);
@@ -1204,8 +1344,8 @@ describe("streaming", () => {
     expect(code("a1")[0]).toHaveTextContent("const a = 1;");
     expect(code("a1")[0]).not.toHaveAttribute("data-highlighted");
 
-    transcript = transcriptOf([
-      put(
+    transcript = foldedTranscript([
+      entryEvent(
         assistant("a1", "Intro.\n\n```ts\nconst a = 1;\n", { streaming: true }),
       ),
       delta("a1", "```\n\nNext:\n\n```python\nx = 1\n"),
@@ -1221,8 +1361,8 @@ describe("streaming", () => {
 
     // Finished: every block is final, and every block is coloured.
     redraw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           assistant(
             "a1",
             "Intro.\n\n```ts\nconst a = 1;\n```\n\nNext:\n\n```python\nx = 1\n```",
@@ -1238,7 +1378,11 @@ describe("streaming", () => {
   });
 
   it("leaves a block in a language this build does not colour as plain text", async () => {
-    draw(transcriptOf([put(assistant("a1", "```cobol\nDISPLAY 'HI'.\n```"))]));
+    draw(
+      foldedTranscript([
+        entryEvent(assistant("a1", "```cobol\nDISPLAY 'HI'.\n```")),
+      ]),
+    );
     expect(code("a1")[0]).toHaveTextContent("DISPLAY 'HI'.");
     // Nothing is loading for it; give a coloured block the same time to land.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1250,10 +1394,10 @@ describe("size", () => {
   // The conversation is set in the design language's type scale
   // (`docs/design-language.md`, "Type and icons"): no size of its own, in
   // `em` or in pixels, and no weight written as a number.
-  const sheet = readFileSync(
-    join(__dirname, "conversation.css"),
-    "utf8",
-  ).replace(/\/\*[\s\S]*?\*\//gu, "");
+  const sheet = readSheet(join(__dirname, "conversation.css")).replace(
+    /\/\*[\s\S]*?\*\//gu,
+    "",
+  );
 
   it("takes every type size and weight from a token", () => {
     const off = [...sheet.matchAll(/font-(size|weight):\s*([^;]+);/gu)]
@@ -1270,5 +1414,176 @@ describe("size", () => {
     const surface = /\.conversation-surface \{([^}]*)\}/u.exec(sheet)?.[1];
     expect(surface).toContain("font-size: var(--text-body);");
     expect(surface).toContain("line-height: var(--leading);");
+  });
+});
+
+/** The composer's own wait, for its profiles, is over. */
+const profilesRead = () => act(async () => {});
+
+describe("a conversation that could not be read", () => {
+  const unread = (events: Parameters<typeof foldedTranscript>[0]) => {
+    const again = vi.fn();
+    draw(
+      foldedTranscript(events),
+      fakeActions(),
+      false,
+      "",
+      undefined,
+      undefined,
+      {
+        reason: "the machine did not answer",
+        again,
+      },
+    );
+    return again;
+  };
+
+  it("says why where it was waited for, and reads it again when asked", async () => {
+    const again = unread([{ type: "restoring", restoring: true }]);
+    await profilesRead();
+    const said = screen.getByRole("alert");
+    expect(said).toHaveTextContent("会話を読み込めませんでした");
+    expect(said).toHaveTextContent("the machine did not answer");
+    expect(said.closest(".conversation-transcript")).toBeNull();
+    expect(document.querySelector(".mac-wait")).toBeNull();
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    expect(again).toHaveBeenCalledOnce();
+  });
+
+  it("says it at the end of what is drawn, which no longer follows the Agent", () => {
+    unread([entryEvent(user("u1", "hello"))]);
+    expect(
+      screen.getByRole("alert").closest(".conversation-transcript"),
+    ).not.toBeNull();
+    expect(entry("u1")).toHaveTextContent("hello");
+  });
+});
+
+describe("an Agent whose CLI takes no more input", () => {
+  const broken = (
+    events: Parameters<typeof foldedTranscript>[0],
+    around: { readonly stopped?: Stopped },
+  ) =>
+    draw(
+      foldedTranscript([
+        ...events,
+        {
+          type: "state",
+          state: {
+            phase: "broken",
+            failure: { code: "not_signed_in", detail: "Please run /login" },
+          },
+        },
+      ]),
+      fakeActions(),
+      false,
+      "",
+      undefined,
+      undefined,
+      undefined,
+      around,
+    );
+  const stopped: Stopped = {
+    summary: "認証に失敗しました",
+    detail: "Please run /login",
+    remedies: [{ remedy: "restart", label: "再試行" }],
+    answer: () => undefined,
+  };
+
+  it("says why where it asked what to do, the way on under the keys", () => {
+    broken([], { stopped });
+    expect(screen.getByRole("alert")).toHaveTextContent("Please run /login");
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+    expect(screen.getByRole("button", { name: "再試行" })).toHaveAttribute(
+      "data-focus-home",
+      "answer",
+    );
+  });
+
+  it("says it at the end of what was said", () => {
+    broken([entryEvent(user("u1", "hello"))], { stopped });
+    expect(
+      screen.getByRole("alert").closest(".conversation-transcript"),
+    ).not.toBeNull();
+  });
+
+  it("asks for nothing while why is still to come", () => {
+    broken([], {});
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+  });
+});
+
+describe("an Agent that has not started", () => {
+  const unstarted = (
+    notStarted: NotStarted,
+    around: { readonly stopped?: Stopped } = {},
+  ) =>
+    draw(
+      foldedTranscript([{ type: "state", state: { phase: "connecting" } }]),
+      fakeActions(),
+      false,
+      "",
+      undefined,
+      notStarted,
+      undefined,
+      around,
+    );
+
+  it("says what its launch waits for where its conversation will be, and takes words", () => {
+    unstarted({ wait: "Codex を起動中…" });
+    expect(screen.getByText("Codex を起動中…")).toBeInTheDocument();
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+  });
+
+  it("draws a conversation known to be empty with its page, the wait in its room", () => {
+    unstarted({ wait: "Codex を起動中…", blank: true });
+    expect(document.querySelector(".conversation-empty")).toHaveTextContent(
+      "エージェントに何をさせますか？",
+    );
+    expect(
+      document.querySelector(".conversation-empty-wait"),
+    ).toHaveTextContent("Codex を起動中…");
+  });
+
+  it("says why its launch failed for as long as it has, with the notice's answers, and leaves the keys to the composer", async () => {
+    const answer = vi.fn();
+    unstarted(
+      {},
+      {
+        stopped: {
+          summary: "起動できませんでした",
+          detail: "the command was not found",
+          remedies: [
+            { remedy: "start_again", label: "再試行" },
+            { remedy: "close", label: "エージェントを閉じる" },
+          ],
+          answer,
+        },
+      },
+    );
+    await profilesRead();
+    const said = screen.getByRole("alert");
+    expect(said).toHaveTextContent("起動できませんでした");
+    expect(said).toHaveTextContent("the command was not found");
+    expect(said.querySelector("[data-focus-home]")).toBeNull();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "エージェントを閉じる" }),
+    );
+    expect(answer.mock.calls).toEqual([["start_again"], ["close"]]);
+  });
+
+  it("draws neither a wait nor an empty conversation once its launch failed", async () => {
+    unstarted({});
+    await profilesRead();
+    expect(document.querySelector(".mac-wait")).toBeNull();
+    expect(document.querySelector(".conversation-empty")).toBeNull();
+    expect(screen.getByRole("textbox")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("再試行"),
+    );
   });
 });

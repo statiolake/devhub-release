@@ -1,15 +1,15 @@
 /**
- * `gO`'s rows (`docs/editor-extensions.md` "Features, keys and how each is
+ * `gO`'s rows (`docs/language-servers.md` "Features, keys and how each is
  * drawn"): a buffer's symbols as VS Code's Go to Symbol lists them, in
  * document order, a nested symbol after its container with the container's
  * name beside it. The picker (`pickers.ts` `showSymbols`) ranks them by
  * name with the fuzzy matcher; `<CR>` opens the file at the symbol's name.
  */
 
-import type { DocumentSymbol } from "../../core/languageFeatures";
-import type { PickerItem } from "./model";
+import type { DocumentSymbol } from "../../../model/languageRequests";
+import type { FoundItem } from "./model";
 
-type SymbolItem = Extract<PickerItem, { kind: "symbol" }>;
+type SymbolItem = Extract<FoundItem, { kind: "symbol" }>;
 
 /** The symbols and their children as rows, a container first, in the order they came. */
 export function symbolItems(

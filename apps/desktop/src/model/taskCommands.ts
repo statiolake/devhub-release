@@ -1,17 +1,18 @@
 /**
- * The extensions' task entries (`command.task`, `docs/editor-extensions.md`,
+ * The extensions' task entries (`command.task`, `docs/extensions.md`,
  * "Task entries"): which are offered on a task, and the context their
  * subcommand runs with. One function decides both, for the popover's action
  * area (the shell) and the command line and the run (main), so the entry shown is
  * the entry that runs, on the same task.
  */
 
-import type { TaskAgentWire, TaskWire } from "../ipc/contract.js";
-import type {
-  TaskCommandContextWire,
-  TaskCommandsWire,
-  TaskEntryManifest,
-} from "../ipc/extensionManifest.js";
+import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
+import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
+import type { TaskWire } from "../ipc/orchestratorBoard.js";
+import type { WorkspaceId } from "./ids.js";
+import { type OpenWorkspace, workspaceOfTaskAgent } from "./taskPlaces.js";
+import type { TaskCommandsWire } from "../ipc/extensionCommands.js";
+import type { TaskEntryManifest } from "./extensions/manifest.js";
 
 /** An entry offered on a task: its extension's, run with `context`. */
 export interface TaskCommandOffer {
@@ -22,22 +23,24 @@ export interface TaskCommandOffer {
 /**
  * The context a task entry runs with: the task's ids, its Workspace the one
  * of its first Agent (oldest bound first) whose Workspace is open — what
- * the popover's `t` goes to.
+ * the popover's `t` goes to. The task is read as the board has it: its
+ * Issue and pull requests with GitHub's reading, its Agents where they are
+ * now, neither of which its record (`Task`) says.
  */
 export function taskCommandContext(
   task: Pick<TaskWire, "id" | "agents" | "issue" | "pulls">,
-  workspaceOf: (agent: TaskAgentWire) => string | undefined,
-): TaskCommandContextWire {
-  let workspace: string | undefined;
+  workspaces: readonly OpenWorkspace[],
+): TaskCommandContext {
+  let workspace: WorkspaceId | undefined;
   for (const agent of task.agents) {
-    workspace = workspaceOf(agent);
+    workspace = workspaceOfTaskAgent(agent, workspaces);
     if (workspace !== undefined) break;
   }
-  const item = (one: {
-    readonly repo: string;
-    readonly number: number;
-    readonly url: string;
-  }) => ({ repo: one.repo, number: one.number, url: one.url });
+  const item = (one: GitHubItem) => ({
+    repo: repositoryName(one),
+    number: one.number,
+    url: gitHubItemUrl(one),
+  });
   return {
     task: {
       id: task.id,
@@ -51,7 +54,7 @@ export function taskCommandContext(
 /** Whether an entry's `when` holds for the task: absent, always. */
 export function taskEntryHolds(
   entry: TaskEntryManifest,
-  context: TaskCommandContextWire,
+  context: TaskCommandContext,
 ): boolean {
   switch (entry.when?.taskHas) {
     case undefined:
@@ -70,28 +73,11 @@ export function taskEntryHolds(
  */
 export function taskCommandOffers(
   extensions: readonly TaskCommandsWire[],
-  context: TaskCommandContextWire,
+  context: TaskCommandContext,
 ): readonly TaskCommandOffer[] {
   return extensions.flatMap((extension) =>
     extension.entries
       .filter((entry) => taskEntryHolds(entry, context))
       .map((entry) => ({ repository: extension.repository, entry })),
-  );
-}
-
-/**
- * The open Workspace a task's Agent is in: the one listing it, else the
- * one it was bound in (`TaskAgentWire.workspaceId`) while that is open.
- */
-export function workspaceOfTaskAgent(
-  agent: Pick<TaskAgentWire, "agentId" | "workspaceId">,
-  workspaces: readonly {
-    readonly id: string;
-    readonly agents: readonly { readonly id: string }[];
-  }[],
-): string | undefined {
-  return (
-    workspaces.find((one) => one.agents.some((it) => it.id === agent.agentId))
-      ?.id ?? workspaces.find((one) => one.id === agent.workspaceId)?.id
   );
 }

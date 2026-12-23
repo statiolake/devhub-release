@@ -20,7 +20,7 @@ import type {
   VoiceSetupWire,
 } from "../ipc/voice";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -57,35 +57,74 @@ function setupWire(
 }
 
 function fakeVoice(initial: VoiceSetupWire): VoiceSetupApi {
-  const answer = (setup: VoiceSetupWire) =>
-    Promise.resolve({ ok: true as const, value: setup });
+  let listener: ((setup: VoiceSetupWire) => void) | undefined;
+  const becomes = (setup: VoiceSetupWire) => {
+    listener?.(setup);
+    return Promise.resolve();
+  };
   return {
-    get: vi.fn(() => Promise.resolve(initial)),
-    onChanged: vi.fn(() => () => undefined),
-    enable: vi.fn(() =>
-      answer({
-        ...setupWire(true, { kind: "downloading", received: 0, total: 100 }),
-      }),
-    ),
-    disable: vi.fn(() => answer(setupWire(false))),
-    deleteModel: vi.fn(() => answer(setupWire(false))),
-    retry: vi.fn(() => answer(initial)),
-    cancelDownload: vi.fn(() => answer(setupWire(false))),
+    onSetup: vi.fn((next: (setup: VoiceSetupWire) => void) => {
+      listener = next;
+      queueMicrotask(() => listener?.(initial));
+      return () => {
+        listener = undefined;
+      };
+    }),
+    // As main answers: what is asked first, unless agreed to or here.
+    enable: vi.fn((model, agreed) => {
+      const { state, ...asked } = initial.models.find(
+        (one) => one.id === model,
+      )!;
+      if (agreed || state.kind === "ready")
+        return becomes(
+          setupWire(true, { kind: "downloading", received: 0, total: 100 }),
+        ).then(() => true as const);
+      return Promise.resolve({
+        asks: {
+          model: asked.id,
+          label: asked.label,
+          file: asked.file,
+          size: asked.size,
+          host: asked.host,
+          directory: initial.directory,
+        },
+      });
+    }),
+    disable: vi.fn(() => becomes(setupWire(false))),
+    deleteModel: vi.fn(() => becomes(setupWire(false))),
+    retry: vi.fn(() => becomes(initial)),
+    cancelDownload: vi.fn(() => becomes(setupWire(false))),
   };
 }
 
 async function open(setup: VoiceSetupWire) {
   const voice = fakeVoice(setup);
   const { client } = testClient(testConfig());
-  render(
-    <SettingsApp
-      client={{ ...client, voice }}
-      saveDelayMs={TEST_SAVE_DELAY_MS}
-    />,
-  );
-  const toggle = await screen.findByRole("checkbox", { name: "音声入力" });
+  render(<SettingsApp client={{ ...client, voice }} />);
+  const toggle = await screen.findByRole("switch", { name: "音声入力" });
   return { voice, toggle };
 }
+
+describe("a DevHub with no recogniser", () => {
+  const without = (enabled: boolean) => ({
+    ...setupWire(enabled),
+    recogniser: false,
+  });
+
+  it("offers nothing to turn on or to download", async () => {
+    const { toggle } = await open(without(false));
+    expect(toggle).toBeDisabled();
+    expect(
+      screen.queryByRole("combobox", { name: "音声認識モデル" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /ダウンロード/u })).toBeNull();
+  });
+
+  it("lets what is on be turned off", async () => {
+    const { toggle } = await open(without(true));
+    expect(toggle).toBeEnabled();
+  });
+});
 
 describe("turning voice input on", () => {
   it("is off by default", async () => {
@@ -107,7 +146,7 @@ describe("turning voice input on", () => {
       "~/Library/Application Support/DevHub/editor/devhub/whisper",
     );
     expect(sheet).toHaveTextContent("音声が外部に送られることはありません");
-    expect(voice.enable).not.toHaveBeenCalled();
+    expect(voice.enable).not.toHaveBeenCalledWith("small", true);
   });
 
   it("leaves it off on キャンセル", async () => {
@@ -116,7 +155,7 @@ describe("turning voice input on", () => {
     const sheet = await screen.findByRole("alertdialog");
     fireEvent.click(within(sheet).getByRole("button", { name: "キャンセル" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(voice.enable).not.toHaveBeenCalled();
+    expect(voice.enable).not.toHaveBeenCalledWith("small", true);
     expect(toggle).not.toBeChecked();
   });
 
@@ -128,7 +167,7 @@ describe("turning voice input on", () => {
       within(sheet).getByRole("button", { name: "ダウンロード" }),
     );
     await vi.waitFor(() => {
-      expect(voice.enable).toHaveBeenCalledWith("small");
+      expect(voice.enable).toHaveBeenCalledWith("small", true);
     });
     expect(await screen.findByText(/0%/)).toBeInTheDocument();
     expect(
@@ -140,7 +179,7 @@ describe("turning voice input on", () => {
     const { toggle, voice } = await open(setupWire(false, { kind: "ready" }));
     fireEvent.click(toggle);
     await vi.waitFor(() => {
-      expect(voice.enable).toHaveBeenCalledWith("small");
+      expect(voice.enable).toHaveBeenCalledWith("small", false);
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

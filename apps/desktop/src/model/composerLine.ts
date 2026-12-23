@@ -1,0 +1,89 @@
+/**
+ * The one reading of a line DevHub answers itself with words after its
+ * command (`/goal <目標>`), typed in a GUI Agent's composer. The composer does
+ * what it says and reads nothing of its own.
+ */
+
+import {
+  LOOP_SLASH,
+  loopArgsOf,
+  loopRequestOf,
+  type PersonsLoopRequest,
+} from "./agentLoop.js";
+import type { SessionFacts, SlashCommand } from "./conversation.js";
+import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
+
+/**
+ * The commands that are DevHub's own whatever the Agent is: offered in every
+ * GUI Agent's composer, before one of the same name its CLI lists.
+ */
+export const OWN_COMMANDS: readonly SlashCommand[] = [
+  {
+    trigger: "/",
+    name: "btw",
+    description: "横の質問: 作業を止めず、会話に残さずに、この会話について聞く",
+    argumentHint: "[質問]",
+    route: "aside",
+  },
+  LOOP_SLASH,
+];
+
+/** What the composer offers in a session: the Agent's commands and DevHub's own. */
+export function composerCommands(
+  commands: readonly SlashCommand[],
+): readonly SlashCommand[] {
+  return [
+    ...OWN_COMMANDS,
+    ...commands.filter(
+      (one) =>
+        !OWN_COMMANDS.some(
+          (own) => own.name === one.name && own.trigger === one.trigger,
+        ),
+    ),
+  ];
+}
+
+export type ComposerLine =
+  /** Asked on the side (`model/aside.ts`); no question: only its pane is opened. */
+  | { readonly kind: "aside"; readonly question: string | undefined }
+  /** Asked of the Agent's goal at once, never sent as words. */
+  | { readonly kind: "goal"; readonly request: GoalRequest }
+  /** Asked of the Agent's loop at once: DevHub's own, whatever the Agent. */
+  | { readonly kind: "loop"; readonly request: PersonsLoopRequest }
+  /** DevHub's line, asking for nothing that can be done: why. The line stays, to be put right. */
+  | { readonly kind: "refused"; readonly reason: string };
+
+/** What `text` asks of DevHub in this session; undefined for words to the Agent. */
+export function composerLineOf(
+  text: string,
+  session: Pick<SessionFacts, "goals">,
+  /** Images are attached to it. */
+  withImages: boolean,
+): ComposerLine | undefined {
+  const aside = /^\s*\/btw(?:\s+([\s\S]*))?$/u.exec(text);
+  if (aside !== null) {
+    if (withImages)
+      return { kind: "refused", reason: "横の質問には画像を付けられません。" };
+    const question = aside[1]?.trim() ?? "";
+    return { kind: "aside", question: question === "" ? undefined : question };
+  }
+  const goal = session.goals === undefined ? undefined : goalArgsOf(text);
+  if (goal !== undefined) {
+    if (withImages)
+      return { kind: "refused", reason: "目標には画像を付けられません。" };
+    const read = goalRequestOf(goal, session.goals!);
+    return read.refused === undefined
+      ? { kind: "goal", request: read.request }
+      : { kind: "refused", reason: read.refused };
+  }
+  const loop = loopArgsOf(text);
+  if (loop !== undefined) {
+    if (withImages)
+      return { kind: "refused", reason: "繰り返しには画像を付けられません。" };
+    const read = loopRequestOf(loop);
+    return read.refused === undefined
+      ? { kind: "loop", request: read.request }
+      : { kind: "refused", reason: read.refused };
+  }
+  return undefined;
+}

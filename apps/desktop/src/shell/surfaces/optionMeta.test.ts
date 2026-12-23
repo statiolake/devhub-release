@@ -19,7 +19,7 @@ import { BaseKeys } from "./baseKeys";
 import { MetaComposition, OptionKeys } from "./optionKey";
 import {
   TerminalKeys,
-  tmuxKey,
+  terminalKey,
   type KeyLike,
 } from "../terminal/control/controlKeys";
 
@@ -124,7 +124,7 @@ describe("the left Option as Meta, US layout", () => {
         US.ctrlOptX,
         US.leftOptionUp,
       ),
-    ).toEqual(["M-x", "M-a", "M-b", "M-X", "M-!", "C-M-x"]);
+    ).toEqual(["<M-x>", "<M-a>", "<M-b>", "<M-S-x>", "<M-!>", "<C-M-x>"]);
   });
 
   it("leaves the right Option typing symbols", () => {
@@ -147,12 +147,12 @@ describe("the left Option as Meta, US layout", () => {
         US.leftOptionUp,
         US.cmdLeft,
       ),
-    ).toEqual(["M-Up", "M-Enter", "M-BSpace", "M-Space", "M-b", "C-a"]);
+    ).toEqual(["<M-Up>", "<M-CR>", "<M-BS>", "<M-Space>", "<M-b>", "<C-a>"]);
   });
 
   it("sends a dead key as Meta and drops the composition it starts", () => {
     const t = terminal("left");
-    expect(t.press(US.leftOptionDown, US.optE)).toEqual(["M-e"]);
+    expect(t.press(US.leftOptionDown, US.optE)).toEqual(["<M-e>"]);
     // macOS starts the mark anyway: nothing of it reaches the pane.
     expect(t.keys.drops("compositionstart")).toBe(true);
     expect(t.keys.drops("compositionupdate")).toBe(true);
@@ -160,7 +160,7 @@ describe("the left Option as Meta, US layout", () => {
     // Option+N then Option+P while the mark is up: both are Meta.
     t.press(US.optN, US.optP);
     expect(t.keys.drops("compositionend")).toBe(true);
-    expect(t.press()).toEqual(["M-e", "M-n", "M-p"]);
+    expect(t.press()).toEqual(["<M-e>", "<M-n>", "<M-p>"]);
   });
 
   it("sends the plain key that would have committed the mark by its key", () => {
@@ -169,7 +169,7 @@ describe("the left Option as Meta, US layout", () => {
     expect(t.keys.drops("compositionstart")).toBe(true);
     t.press(US.nDuringMark);
     expect(t.keys.drops("compositionend")).toBe(true);
-    expect(t.press()).toEqual(["M-n", "n"]);
+    expect(t.press()).toEqual(["<M-n>", "n"]);
   });
 
   it("leaves a dead key on the right Option composing (Option+E, e is é)", () => {
@@ -193,7 +193,9 @@ describe("the left Option as Meta, US layout", () => {
 
   it("is never Meta under false, and both Options are under true", () => {
     expect(terminal(false).press(US.leftOptionDown, US.optX)).toEqual(["≈"]);
-    expect(terminal(true).press(US.rightOptionDown, US.optX)).toEqual(["M-x"]);
+    expect(terminal(true).press(US.rightOptionDown, US.optX)).toEqual([
+      "<M-x>",
+    ]);
   });
 });
 
@@ -210,15 +212,15 @@ describe("the left Option as Meta on a JIS keyboard", () => {
         JIS.optColon,
         JIS.optShift2,
       ),
-    ).toEqual(["@", '"', "M-@", "M-:", 'M-"']);
+    ).toEqual(["@", '"', "<M-@>", "<M-:>", '<M-">']);
   });
 
   it("is Meta+\\ for the left Option+¥, and \\ for the right one", () => {
     const left = terminal("left");
     left.keys.layout.adopt(JIS.layout);
     expect(left.press(US.leftOptionDown, JIS.optYen, JIS.optShiftYen)).toEqual([
-      "M-\\",
-      "M-|",
+      "<M-Bslash>",
+      "<M-Bar>",
     ]);
     const right = terminal("left");
     right.keys.layout.adopt(JIS.layout);
@@ -228,7 +230,7 @@ describe("the left Option as Meta on a JIS keyboard", () => {
   it("says Shift apart for a key whose Shift the layout has not shown", () => {
     const t = terminal("left");
     t.keys.layout.adopt(JIS.layout);
-    expect(t.press(US.leftOptionDown, JIS.optShift2)).toEqual(["M-S-2"]);
+    expect(t.press(US.leftOptionDown, JIS.optShift2)).toEqual(["<M-2>"]);
   });
 });
 
@@ -294,7 +296,7 @@ describe("the left Option, told by a forwarded key", () => {
   });
 });
 
-// `tmuxKey` alone, as before: no layout is US.
+// `terminalKey` alone, as before: no layout is US.
 it("names a Meta chord by its US key when no layout is known", () => {
-  expect(tmuxKey(US.optX, true)).toBe("M-x");
+  expect(terminalKey(US.optX, true)).toBe("<M-x>");
 });

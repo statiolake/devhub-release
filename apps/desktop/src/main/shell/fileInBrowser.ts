@@ -13,24 +13,26 @@
  * Only a file the person trusts: a page is code, and a local one can read
  * what is beside it. The file's real path (symlinks and `..` resolved) must
  * be inside the real path of the folder of the Workspace it is opened from,
- * and that folder trusted as an Agent's is (`agent/folderTrust.ts`, Settings
+ * and that folder trusted as an Agent's is (`trust/folderTrust.ts`, Settings
  * ▸ Trust). Anything else is refused with why, which the person reads where
  * they asked; nothing is trusted here. This is the one grant of a `file:`
  * load (`browser/localFiles.ts`): the page opens in that folder's own
  * profile, which serves files inside the folder only.
  */
 
+import type { FileKind } from "../runtime/runtime.js";
 import { realpath, stat } from "node:fs/promises";
 import { privacyRefusals } from "./privacyRefusals.js";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+	folderNotFile,
 	errorWireAt,
 	fileNotFound,
 	NamedFailure,
 	withDetail,
-} from "../../model/wire.js";
-import { isUnder } from "../agent/mcpServers.js";
+} from "../../model/failure.js";
+import { isWithin } from "../../model/pathWithin.js";
 import { settingsPath } from "../../model/menuPath.js";
 import {
 	BROWSER_OPENER_LABELS,
@@ -40,7 +42,7 @@ import {
 
 export interface FileInBrowserPorts {
 	/** Whether `path` on this Mac is a file, a folder, or nothing. */
-	readonly kindOf: (path: string) => Promise<"file" | "directory" | "none">;
+	readonly kindOf: (path: string) => Promise<FileKind>;
 	/**
 	 * The folder of the Workspace it is opened from, on this Mac; `undefined`
 	 * when there is none.
@@ -71,7 +73,7 @@ export function outsideFolder(path: string, folder: string): string {
 
 /** Why a file in a folder not trusted is not opened in a browser. */
 export function folderNotTrusted(folder: string): string {
-	return `${folder} は信頼されていないため、その中のファイルはブラウザで開きません。${settingsPath("信頼")} でフォルダを信頼してから開いてください。`;
+	return `${folder} は信頼されていないため、その中のファイルはブラウザで開きません。${settingsPath("Trust")} でフォルダを信頼してから開いてください。`;
 }
 
 /** Why a file of no Workspace's folder is not opened in a browser. */
@@ -101,12 +103,9 @@ export async function openFileInBrowser(
 		);
 	const kind = await ports.kindOf(path);
 	if (kind !== "file")
-		throw fileNotFound(
-			path,
-			kind === "directory"
-				? `${path} はフォルダです。開けるファイルではありません。`
-				: "このマシンにそのファイルはありません。",
-		);
+		throw kind === "directory"
+			? folderNotFile(path)
+			: fileNotFound(path, "このマシンにそのファイルはありません。");
 	const resolve = ports.realpath ?? realpath;
 	if (ports.folder === undefined) throw notOpened(NO_FOLDER);
 	const real = await resolve(path);
@@ -117,7 +116,7 @@ export async function openFileInBrowser(
 			`${path} は HTML ファイルではないもの（${real}）を指しています。${BROWSER_OPENER_LABELS[where]}のは .html / .htm のファイルだけです。`,
 		);
 	const root = await resolve(ports.folder);
-	if (!isUnder(real, root)) throw notOpened(outsideFolder(path, ports.folder));
+	if (!isWithin(real, root)) throw notOpened(outsideFolder(path, ports.folder));
 	if (!(await ports.trusted(ports.folder)))
 		throw notOpened(folderNotTrusted(ports.folder));
 	const url = pathToFileURL(real).href;
@@ -126,15 +125,13 @@ export async function openFileInBrowser(
 }
 
 /** `kindOf` on this Mac's file system. */
-export async function localKindOf(
-	path: string,
-): Promise<"file" | "directory" | "none"> {
+export async function localKindOf(path: string): Promise<FileKind> {
 	try {
 		const found = await stat(path);
 		return found.isDirectory() ? "directory" : "file";
 	} catch (error: unknown) {
 		// One macOS refuses is said besides (`privacyRefusals.ts`).
 		privacyRefusals.saw("browser_file", error, path);
-		return "none";
+		return "absent";
 	}
 }

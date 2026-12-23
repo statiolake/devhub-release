@@ -2,7 +2,7 @@
 """What DevHub says about itself, and which build this is.
 
 `apps/desktop/product.json` holds what DevHub is called, its bundle
-identifier, where it keeps its tools on a host, and the version, URL and
+identifier, the oldest macOS it runs on, and the version, URL and
 sha256 of every binary the app build bundles (`fetch-binaries.mjs`). The app
 reads it from `APP_ROOT/product.json` (`src/main/product.ts`): in a checkout that is this file as it is; the
 packaged app gets it with two fields only a build can state, written by
@@ -28,6 +28,17 @@ DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 
 PRODUCT_FILE = DESKTOP_DIR / "product.json"
 PRODUCT = json.loads(PRODUCT_FILE.read_text())
+
+# The oldest macOS every program DevHub builds runs on: Electron's own minimum
+# (`apps/desktop/scripts/build-native.mjs` reads the same).
+DARWIN_MINIMUM_VERSION = PRODUCT["darwinMinimumVersion"]
+
+# Every `<os>-<arch>` DevHub is built for, and those of them it reaches over
+# SSH: rg is bundled for each, so its pins are the list
+# (`apps/desktop/scripts/targets.mjs` reads the same).
+TARGETS = tuple(PRODUCT["rgDownloadUrls"])
+HOST_TARGETS = tuple(target for target in TARGETS if target.startswith("linux-"))
+
 
 def head_of(tree: Path) -> str:
 	return subprocess.run(

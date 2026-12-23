@@ -4,28 +4,34 @@
  * attachments the body does not place. They are the Agent's to read (the
  * `devhub` CLI's answer to `escalation new`, `task done`, `escalation edit
  * --body`), so they name its CLI: how to take a screenshot, `--attach`,
- * `NO_VISUAL_FLAG`. Nothing here is drawn for the person.
+ * `NO_VISUAL_FLAG`. What a figure is for is said in `model/figureGuide.ts`.
+ * Nothing here is drawn for the person.
  */
 
-import { FIGURE_FENCE_WORDS } from "../../model/figures.js";
-import { NO_VISUAL_FLAG } from "../../model/escalationVisuals.js";
-
-/** The figure blocks a body may carry, as they are written. */
-function figureFences(): string {
-	return FIGURE_FENCE_WORDS.map((word) => `\`\`\`${word}`).join("、");
-}
+import {
+	FIGURE_EXAMPLE,
+	FIGURE_PURPOSE,
+	figureForms,
+	NO_FIGURE_CHOICE,
+	PICTURE_PLACED,
+	VISUALS_COUNTED,
+} from "../../model/figureGuide.js";
 
 /**
- * The refusal of `command`'s body with no visual, complete on its own:
- * what is missing and why, how to take and place a screenshot or write a
- * figure, and when the opt-out is right.
+ * The refusal of `command`'s body with no visual, complete on its own: what
+ * is missing, what counts (a body whose only figure is one that does not
+ * count reads why), what a figure is for, which form this question asks for,
+ * how a picture is placed, and when the choice of none is right.
  */
 export function noVisualRefusal(command: string): string {
 	return [
-		`${command} の本文にスクリーンショットも図もありません。エスカレーションは言葉だけでなく見せるものにします: マスターが状況をひと目で分かるように、本文に視覚資料を 1 つ以上置き、それが何を示すかを言葉でも説明してください。`,
-		`- 画面や出力なら: /devhub-browser でスクリーンショットを撮り (devhub --tell browser take-screenshot、示されたファイルを Read して確かめる)、手元の画像ファイルでもよいので、--attach shot.png=説明 で添付し、本文の見せたい箇所に ![説明](shot.png) と書きます (添付はファイル名だけで指します)。`,
-		`- 構造・流れ・比較なら: 本文に図のブロックを書きます (${figureFences()}。DevHub が図として描きます)。`,
-		`どんなスクリーンショットや図を作っても説明の助けにならない問いのときだけ ${NO_VISUAL_FLAG} を付けて ${command} をやり直してください。まだ作っていないだけなら付けません (付けたことはマスターに表示されます)。`,
+		`${command} の本文に視覚資料がありません (まだ上がっていません)。${VISUALS_COUNTED}。`,
+		`${FIGURE_PURPOSE}。`,
+		`この問いに合うものを 1 つ選んで作り、本文に置いて ${command} をやり直してください:`,
+		figureForms(),
+		`${FIGURE_EXAMPLE}。`,
+		`${PICTURE_PLACED}。画面は devhub --tell browser take-screenshot で撮れます (使い方は /devhub-browser)。`,
+		`${NO_FIGURE_CHOICE}。`,
 	].join("\n");
 }
 

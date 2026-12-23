@@ -42,7 +42,7 @@ describe("the notice when the person's download ends", () => {
 			{ open: vi.fn(), reveal: vi.fn() },
 		);
 		expect(notice.summary).toBe(
-			"alice のページが、あなたに聞かずに (「ファイルを確かめずに受け取る」) data.csv をダウンロードしました。",
+			"alice のページが、あなたに聞かずに（「ファイルを確かめずに受け取る」）data.csv をダウンロードしました。",
 		);
 		expect(notice.detail).toBe(
 			"保存先: /home/user/project/.devhub/downloads/data.csv",

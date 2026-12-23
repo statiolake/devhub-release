@@ -4,38 +4,22 @@
  * Two globals, as Settings has: `window.devhubTaskManager` is everything the
  * window is for (`ipc/taskManager.ts`) — a snapshot, and the things a row
  * can do — and `window.devhub` only the failure contract every DevHub page
- * has. It reaches no projection, no workspaces and no modal layer.
+ * has, and the copy of a failure's words. It reaches no projection, no workspaces and no modal layer.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
-import type { PageBridge } from "../ipc/contract.js";
-import {
-	TASK_MANAGER_CHANNELS,
-	type TaskManagerApi,
-	type TaskRevealWire,
-	type TaskSnapshotWire,
-} from "../ipc/taskManager.js";
-import { pageBridge } from "./bridge.js";
+import { contextBridge } from "electron";
+import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
+import { PAGE_CALLS, WINDOW_KEY_CALLS } from "../ipc/page.js";
+import { TASK_MANAGER_CALLS } from "../ipc/taskManager.js";
+import { familyBridge } from "./bridge.js";
 
-const devhub: PageBridge = pageBridge();
-
-const devhubTaskManager: TaskManagerApi = {
-	snapshot: () =>
-		ipcRenderer.invoke(
-			TASK_MANAGER_CHANNELS.snapshot,
-		) as Promise<TaskSnapshotWire>,
-	stopAgent: (agentId: string) =>
-		ipcRenderer.invoke(
-			TASK_MANAGER_CHANNELS.stopAgent,
-			agentId,
-		) as Promise<void>,
-	reveal: (target: TaskRevealWire) =>
-		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.reveal, target) as Promise<void>,
-	kill: (pid: number) =>
-		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.kill, pid) as Promise<void>,
-	copy: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.copy) as Promise<void>,
-	close: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.close) as Promise<void>,
-};
-
-contextBridge.exposeInMainWorld("devhub", devhub);
-contextBridge.exposeInMainWorld("devhubTaskManager", devhubTaskManager);
+contextBridge.exposeInMainWorld("devhub", {
+	...familyBridge(PAGE_CALLS),
+	...familyBridge(WINDOW_KEY_CALLS),
+	// A failure's 「詳細をコピー」.
+	writeClipboard: familyBridge(CLIPBOARD_CALLS).writeClipboard,
+});
+contextBridge.exposeInMainWorld(
+	"devhubTaskManager",
+	familyBridge(TASK_MANAGER_CALLS),
+);

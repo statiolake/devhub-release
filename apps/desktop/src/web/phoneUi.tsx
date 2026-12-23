@@ -8,32 +8,29 @@
  * for as long as their page declares them (`PageNoticeItems`).
  */
 
-import {
-  useEffect,
-  useRef,
-  useSyncExternalStore,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
-import type {
-  ContextMenuItemWire,
-  ContextMenuRequestWire,
-} from "../ipc/contract";
+import { READ_MS } from "../model/hand";
+import { Listeners } from "../model/listeners";
+import { stepTo } from "../shell/accessibility/roleKeys";
+import { Fragment, useSyncExternalStore } from "react";
+import type { ContextMenuItem, ContextMenu } from "../ipc/contextMenu";
+import type { PageNotice } from "../shell/pageNotices/registry";
 import type { PhoneUi } from "./bridge";
+import { Sheet } from "./Sheet";
 import {
   PageNoticeItems,
   usePageNoticesHere,
   useSayPageNoticesHere,
 } from "../shell/pageNotices/PageNoticesHere";
+import type { Wording } from "../model/notice";
 
-interface Notice {
+/** A word about the desktop, on screen. */
+interface Said extends Wording {
   readonly id: number;
-  readonly message: string;
 }
 
 interface PhoneUiState {
   readonly menu?: {
-    readonly request: ContextMenuRequestWire;
+    readonly request: ContextMenu;
     readonly choose: (id: string | undefined) => void;
   };
   readonly confirm?: {
@@ -41,21 +38,16 @@ interface PhoneUiState {
     readonly detail: string;
     readonly answer: (go: boolean) => void;
   };
-  readonly notices: readonly Notice[];
+  readonly notices: readonly Said[];
 }
-
-/** How long a word about the desktop stays, unless put away first. */
-export const NOTICE_MS = 6000;
 
 /** The page's menus, questions and notices, for `bridge.ts` to ask and the page to draw. */
 export class PhoneUiStore implements PhoneUi {
   #state: PhoneUiState = { notices: [] };
   #next = 1;
-  readonly #listeners = new Set<() => void>();
+  readonly #listeners = new Listeners<() => void>();
 
-  readonly menu = (
-    request: ContextMenuRequestWire,
-  ): Promise<string | undefined> =>
+  readonly menu = (request: ContextMenu): Promise<string | undefined> =>
     new Promise((resolve) => {
       // One menu at a time: a new one is the old one put away.
       this.#state.menu?.choose(undefined);
@@ -81,16 +73,19 @@ export class PhoneUiStore implements PhoneUi {
       this.#set({ ...this.#state, confirm: { ...what, answer } });
     });
 
-  readonly onDesktop = (message: string): void => {
+  readonly say = (summary: string, during?: Promise<unknown>): void => {
     const id = this.#next++;
     this.#set({
       ...this.#state,
       notices: [
-        ...this.#state.notices.filter((each) => each.message !== message),
-        { id, message },
+        ...this.#state.notices.filter((each) => each.summary !== summary),
+        { id, summary },
       ],
     });
-    setTimeout(() => this.dismiss(id), NOTICE_MS);
+    const away = () => this.dismiss(id);
+    // One about a question stays until that is answered.
+    if (during === undefined) setTimeout(away, READ_MS);
+    else void during.then(away, away);
   };
 
   readonly dismiss = (id: number): void => {
@@ -104,23 +99,29 @@ export class PhoneUiStore implements PhoneUi {
   readonly current = (): PhoneUiState => this.#state;
 
   readonly subscribe = (listener: () => void): (() => void) => {
-    this.#listeners.add(listener);
-    return () => {
-      this.#listeners.delete(listener);
-    };
+    return this.#listeners.add(listener);
   };
 
   #set(state: PhoneUiState): void {
     this.#state = state;
-    for (const listener of [...this.#listeners]) listener();
+    this.#listeners.tell();
   }
 }
 
-/** The menus, questions and notices the store holds, drawn over the page. */
-export function PhoneUiLayer({ store }: { readonly store: PhoneUiStore }) {
+/**
+ * The menus, questions and notices the store holds, drawn over the page,
+ * with the notices of the pages it shows and the document's own (`notices`).
+ */
+export function PhoneUiLayer({
+  store,
+  notices = [],
+}: {
+  readonly store: PhoneUiStore;
+  readonly notices?: readonly PageNotice[];
+}) {
   const state = useSyncExternalStore(store.subscribe, store.current);
   useSayPageNoticesHere();
-  const pageNotices = usePageNoticesHere();
+  const pageNotices = [...notices, ...usePageNoticesHere()];
   return (
     <>
       {state.menu === undefined ? null : (
@@ -135,10 +136,10 @@ export function PhoneUiLayer({ store }: { readonly store: PhoneUiStore }) {
           <PageNoticeItems notices={pageNotices} />
           {state.notices.map((notice) => (
             <div key={notice.id} className="web-desktop-notice" role="status">
-              <span>{notice.message}</span>
+              <span>{notice.summary}</span>
               <button
                 type="button"
-                className="web-button"
+                className="mac-button"
                 onClick={() => store.dismiss(notice.id)}
               >
                 OK
@@ -151,110 +152,68 @@ export function PhoneUiLayer({ store }: { readonly store: PhoneUiStore }) {
   );
 }
 
-/** Up and Down through a sheet's buttons, Escape out of it. */
-function sheetKeys(
-  event: KeyboardEvent<HTMLElement>,
-  cancel: () => void,
-): void {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    cancel();
-    return;
-  }
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const buttons = [
-    ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-      "button:not(:disabled)",
-    ),
-  ];
-  if (buttons.length === 0) return;
-  event.preventDefault();
-  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-  const step = event.key === "ArrowDown" ? 1 : -1;
-  buttons[(at + step + buttons.length) % buttons.length]?.focus();
-}
-
-/** Focus the sheet's first button as it opens, and give the focus back as it closes. */
-function useSheetFocus(): RefObject<HTMLDivElement | null> {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    ref.current
-      ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
-      ?.focus();
-    return () => before?.focus?.();
-  }, []);
-  return ref;
-}
-
 function MenuSheet({
   items,
   choose,
 }: {
-  readonly items: readonly ContextMenuItemWire[];
+  readonly items: readonly ContextMenuItem[];
   readonly choose: (id: string | undefined) => void;
 }) {
-  const ref = useSheetFocus();
   return (
-    <div
-      className="web-sheet-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) choose(undefined);
+    <Sheet
+      role="menu"
+      className="mac-menu"
+      onClose={() => {
+        choose(undefined);
       }}
     >
-      <div
-        ref={ref}
-        className="web-sheet web-menu"
-        role="menu"
-        onKeyDown={(event) => sheetKeys(event, () => choose(undefined))}
+      <MenuItems items={items} choose={choose} />
+      <button
+        type="button"
+        role="menuitem"
+        className="mac-button web-sheet-close"
+        onClick={() => choose(undefined)}
       >
-        <MenuItems items={items} choose={choose} />
-        <button
-          type="button"
-          className="web-menu-cancel"
-          onClick={() => choose(undefined)}
-        >
-          キャンセル
-        </button>
-      </div>
-    </div>
+        キャンセル
+      </button>
+    </Sheet>
   );
 }
 
-/** A menu's items; a submenu's are listed under its name, indented. */
+/** A menu's items; a submenu's are listed under its name. */
 function MenuItems({
   items,
   choose,
 }: {
-  readonly items: readonly ContextMenuItemWire[];
+  readonly items: readonly ContextMenuItem[];
   readonly choose: (id: string | undefined) => void;
 }) {
   return (
     <>
       {items.map((item) => (
-        <div key={item.id} className="web-menu-entry">
-          {item.separatorBefore === true ? (
-            <hr className="web-menu-separator" />
-          ) : null}
+        <Fragment key={item.id}>
+          {item.separatorBefore === true ? <hr /> : null}
           {item.submenu === undefined ? (
             <button
               type="button"
               role="menuitem"
-              className="web-menu-item"
+              className="mac-list-row"
               disabled={item.enabled === false}
               onClick={() => choose(item.id)}
             >
               {item.label}
             </button>
           ) : (
-            <div role="group" aria-label={item.label}>
-              <p className="web-menu-heading">{item.label}</p>
-              <div className="web-menu-sub">
-                <MenuItems items={item.submenu} choose={choose} />
-              </div>
+            <div
+              role="group"
+              aria-label={item.label}
+              className="web-menu-group mac-menu"
+            >
+              <div className="mac-menu-intro">{item.label}</div>
+              <MenuItems items={item.submenu} choose={choose} />
             </div>
           )}
-        </div>
+        </Fragment>
       ))}
     </>
   );
@@ -269,45 +228,47 @@ function ConfirmSheet({
   readonly detail: string;
   readonly answer: (go: boolean) => void;
 }) {
-  const ref = useSheetFocus();
   return (
-    <div
-      className="web-sheet-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) answer(false);
+    <Sheet
+      label={title}
+      className="web-confirm"
+      onKeyDown={(event) => {
+        // Its answers are walked as a menu's rows are.
+        const buttons = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>("button"),
+        ];
+        const at = buttons.indexOf(document.activeElement as HTMLElement);
+        const to = stepTo(event.key, at, buttons.length);
+        if (to === undefined) return;
+        event.preventDefault();
+        buttons[to]?.focus();
+      }}
+      onClose={() => {
+        answer(false);
       }}
     >
-      <div
-        ref={ref}
-        className="web-sheet web-confirm"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onKeyDown={(event) => sheetKeys(event, () => answer(false))}
-      >
-        <h2>{title}</h2>
-        <p className="web-confirm-detail">{detail}</p>
-        <p className="web-confirm-note">
-          ファイルはデスクトップにある DevHub のエディタで開きます。
-        </p>
-        <div className="web-confirm-actions">
-          <button
-            type="button"
-            className="web-button"
-            onClick={() => answer(false)}
-          >
-            キャンセル
-          </button>
-          <button
-            type="button"
-            className="web-button"
-            data-tone="accent"
-            onClick={() => answer(true)}
-          >
-            デスクトップで開く
-          </button>
-        </div>
+      <h2>{title}</h2>
+      <p className="web-confirm-detail">{detail}</p>
+      <p className="web-confirm-note">
+        ファイルはデスクトップにある DevHub のエディタで開きます。
+      </p>
+      <div className="web-confirm-actions">
+        <button
+          type="button"
+          className="mac-button"
+          onClick={() => answer(false)}
+        >
+          キャンセル
+        </button>
+        <button
+          type="button"
+          className="mac-button"
+          data-kind="primary"
+          onClick={() => answer(true)}
+        >
+          デスクトップで開く
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }

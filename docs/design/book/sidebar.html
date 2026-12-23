@@ -18,10 +18,10 @@
       <table class="spec">
         <tr><th>Part</th><th>Spec</th></tr>
         <tr><td>Row</td><td><code>--row-height</code> (28), or <code>--row-height-double</code> (44) with a second line. <code>--radius-medium</code>. Starts at the inset; padded 8 inside, so its ink starts at the gutter.</td></tr>
-        <tr><td>Glyph</td><td>16, in a 16 column, <code>--secondary</code>. What the thing is: Scratch’s terminal, a Workspace’s folder or host, an Agent.</td></tr>
+        <tr><td>Glyph</td><td>16, in a 16 column, <code>--secondary</code>. What the thing is: Scratch’s terminal, a Workspace’s folder or host. An Agent’s row in the Sidebar leads with its status mark instead.</td></tr>
         <tr><td>Label</td><td><code>--text-body</code>, <code>--primary</code>, the same weight selected or unread. Ellipsis at its end.</td></tr>
-        <tr><td>Second line</td><td><code>--text-small</code> on a 16 leading, <code>--secondary</code>. The branch, the host.</td></tr>
-        <tr><td>Mark</td><td>One, at the row’s end: a status (8px dot), the spinner, or a count (badge).</td></tr>
+        <tr><td>Second line</td><td><code>--text-small</code> on a 16 leading, <code>--secondary</code>. In a picker, the menus and the lists that have one; never in the Sidebar.</td></tr>
+        <tr><td>Mark</td><td>At the row’s end: a status (12 in a 16 box), the spinner, or a count (badge).</td></tr>
         <tr><td>Actions</td><td>Small icon buttons (20) at the row’s end, shown under the pointer or with the keys, in place of nothing: the mark stays.</td></tr>
         <tr><td>Child</td><td>Indented by one glyph and one gap (24): its glyph stands under its parent’s label. No connector lines.</td></tr>
       </table>
@@ -30,11 +30,13 @@
       <div class="stage"><script>DH.put(`<div class="dh" style="height:600px;display:flex;border-radius:10px;overflow:hidden">${DH.sidebar({lanes:true})}</div><div class="dh" style="height:600px;display:flex;border-radius:10px;overflow:hidden">${DH.sidebar({keys:true,selected:"dotfiles"})}</div>`)</script></div>
       <p class="caption">Left: the selection while the keys are in a pane (<code>--selection</code>). Right: the keys are in the Sidebar, so the selected row is the accent’s wash (<code>--selection-focused</code>), as in every list.</p>
       <ul>
+        <li><b>Every row is one line</b>, <code>--row-height</code> tall; there is one density. A Workspace’s branch stands beside its name, <code>--text-caption</code> in <code>--tertiary</code>, and is the first thing cut.</li>
+        <li><b>An Agent’s row leads with its status mark</b>, in the glyph column: folded, the Sidebar is that column alone (the rail, 40 wide), and an Agent that waits is still seen there.</li>
         <li><b>The Orchestrator’s work is under its row</b> (left): the Workspaces it manages, each the one row with its Agents one level in, in one column with no headings, as the app has it.</li>
-        <li><b>Usage is pinned at the foot</b>, one line per provider in use: its name, a 3px track and the share used, at <code>--text-caption</code> in <code>--tertiary</code>. Everything above it is one list that fills the rest of the height and scrolls; when the list is longer than the Sidebar it scrolls under the foot, which then has a soft divider above it. The foot never scrolls and never shrinks.</li>
+        <li><b>Usage is pinned at the foot</b>, one line per provider in use: its name, a 4px track (<code>--space-1</code>) and the share used, at <code>--text-caption</code> in <code>--tertiary</code>. Everything above it is one list that fills the rest of the height and scrolls; when the list is longer than the Sidebar it scrolls under the foot, which then has a soft divider above it. The foot never scrolls and never shrinks.</li>
         <li><b>A section has a heading</b> (<code>--text-caption</code>, semibold, <code>--secondary</code>, a row tall, 12 above), and <b>the section’s actions are on the heading’s row</b>, at its end.</li>
-        <li><b>Rows are 2px apart</b>, so two selected or hovered neighbours stay two shapes.</li>
-        <li><b>No line on any edge.</b> The Sidebar is the chrome itself; the panes are cards beside it, 8px from its rows.</li>
+        <li><b>The rows touch</b>: one every <code>--row-height</code> (28), with no gap, unlike a picker’s. The Sidebar is read for how much of it is in sight. Only the Orchestrator and its work are set off, by 2px under them.</li>
+        <li><b>No line on any edge.</b> The Sidebar is the chrome itself; the panes are cards beside it, 8px away.</li>
         <li><b>With nothing open</b>, the one empty state on the label line: one sentence in <code>--secondary</code> at <code>--text-small</code>.</li>
       </ul>
 

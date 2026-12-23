@@ -12,12 +12,28 @@
  * `gi` (`actions/insertEntry.ts`).
  */
 
+import { isTyping, isVisual } from "../types";
 import type { CommandContext, HookContext, TypedRange } from "../context";
-import { clampPos, mapPos, rangesAfter, type Gravity } from "../cursors";
+import {
+  clampPos,
+  mapPos,
+  rangesAfter,
+  sortEdits,
+  type Gravity,
+} from "../cursors";
+import { changeList } from "../jumps";
 import { defineAction, defineHook, defineState } from "../registry";
+import { lastCovered, startOf } from "../targets";
+import type { Lines } from "../buffer";
 import { lastGraphemeStart } from "../text";
-import type { BufferId, Pos, TextEdit } from "../types";
-import { comparePos, rangeEnd, rangeStart } from "../types";
+import type { BufferId, Pos, Range, TextEdit } from "../types";
+import {
+  comparePos,
+  isEmptyRange,
+  order,
+  rangeEnd,
+  rangeStart,
+} from "../types";
 
 /** Marks of one buffer by name: `a`-`z`, and the special marks `' [ ] . ^ < >`. */
 export const marks = defineState<ReadonlyMap<string, Pos>>({
@@ -27,13 +43,13 @@ export const marks = defineState<ReadonlyMap<string, Pos>>({
 });
 
 /** An uppercase mark: a position in a buffer, which need not be the current one. */
-export interface FileMark {
+export interface UppercaseMark {
   readonly buffer: BufferId;
   readonly pos: Pos;
 }
 
 /** The uppercase marks, by letter. */
-export const fileMarks = defineState<ReadonlyMap<string, FileMark>>({
+export const fileMarks = defineState<ReadonlyMap<string, UppercaseMark>>({
   id: "marks.file",
   scope: "engine",
   init: () => new Map(),
@@ -41,19 +57,56 @@ export const fileMarks = defineState<ReadonlyMap<string, FileMark>>({
 
 const LOWER = /^[a-z]$/u;
 const UPPER = /^[A-Z]$/u;
-/** The special marks `m` may set (the rest are set by edits and mode changes). */
-const SETTABLE = new Set(["'", "`", "[", "]", "<", ">"]);
+/** The special marks a command may set, by name. */
+const SETTABLE = new Set(["'", "[", "]", "<", ">"]);
+/** Those only edits and mode changes set; `.` is the change list's newest (`jumps.ts`). */
+const KEPT = new Set([".", "^"]);
 
 /** The name a mark char is stored under (`` ` `` is `'`), or `undefined` for a char that is no mark. */
 export function markName(char: string): string | undefined {
   if (char === "`") return "'";
-  if (LOWER.test(char) || UPPER.test(char) || "'[].^<>".includes(char))
-    return char;
-  return undefined;
+  return LOWER.test(char) ||
+    UPPER.test(char) ||
+    SETTABLE.has(char) ||
+    KEPT.has(char)
+    ? char
+    : undefined;
 }
 
 export function isFileMark(name: string): boolean {
   return UPPER.test(name);
+}
+
+/** The mark `char` set at `pos` of the buffer (`m`, `:mark`): false for a char no command may set. */
+export function putMark(
+  ctx: Pick<CommandContext, "buffer" | "get" | "set">,
+  char: string,
+  pos: Pos,
+): boolean {
+  const name = markName(char);
+  if (name === undefined) return false;
+  if (isFileMark(name)) {
+    const mark = { buffer: ctx.buffer.id, pos };
+    ctx.set(fileMarks, new Map(ctx.get(fileMarks)).set(name, mark));
+    return true;
+  }
+  if (!LOWER.test(name) && !SETTABLE.has(name)) return false;
+  ctx.set(marks, withMark(ctx.get(marks), name, pos));
+  return true;
+}
+
+/** Where the mark `name` (`markName`) is, and in which buffer; `'` not set yet is the first line. */
+export function markAt(
+  ctx: Pick<CommandContext, "buffer" | "get">,
+  name: string,
+): UppercaseMark | undefined {
+  if (isFileMark(name)) return ctx.get(fileMarks).get(name);
+  const pos =
+    (name === "."
+      ? ctx.get(changeList).entries.at(-1)
+      : ctx.get(marks).get(name)) ??
+    (name === "'" ? { lineNumber: 1, column: 1 } : undefined);
+  return pos && { buffer: ctx.buffer.id, pos };
 }
 
 function withMark(
@@ -71,22 +124,8 @@ export const setMark = defineAction({
   keys: ["m"],
   chars: 1,
   run(ctx) {
-    const char = ctx.chars[0];
-    const name = char === "`" ? "'" : char;
-    const head = ctx.cursors.cursors[ctx.cursors.primary].head;
-    if (UPPER.test(name)) {
-      ctx.set(
-        fileMarks,
-        new Map(ctx.get(fileMarks)).set(name, {
-          buffer: ctx.buffer.id,
-          pos: head,
-        }),
-      );
-    } else if (LOWER.test(name) || SETTABLE.has(name)) {
-      ctx.set(marks, withMark(ctx.get(marks), name, head));
-    } else {
-      ctx.fail();
-    }
+    const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+    if (!putMark(ctx, ctx.chars[0], head)) ctx.fail();
   },
 });
 
@@ -122,7 +161,45 @@ function mapMark(
   return mapped.deleted && deletable ? undefined : mapped.pos;
 }
 
-/** Marks follow edits; the change sets `[` `]` and `.`. */
+/** Whether an edit puts whole lines in below the line it is at the end of. */
+const opensBelow = ({ range, text }: TextEdit): boolean =>
+  text.startsWith("\n") && isEmptyRange(range) && range.startColumn > 1;
+
+/**
+ * The lines a command says its edits changed, where they are only a part of
+ * each (`:help '[`: `>` changes a line, not its indent). Taken by the edits'
+ * hook.
+ */
+const changedLines = defineState<
+  { readonly first: number; readonly last: number } | undefined
+>({
+  id: "marks.changedLines",
+  scope: "buffer",
+  init: () => undefined,
+});
+
+/** This command's edits, which change no line's number, are of the lines `first`..`last` whole. */
+export function changesLines(
+  ctx: Pick<CommandContext, "set">,
+  first: number,
+  last: number,
+): void {
+  ctx.set(changedLines, { first, last });
+}
+
+/** Where the text an edit put in starts: lines put below a line are not its line end. */
+export function ownStart(edit: TextEdit, after: Range): Pos {
+  return opensBelow(edit)
+    ? { lineNumber: after.startLineNumber + 1, column: 1 }
+    : rangeStart(after);
+}
+
+const first = (places: readonly Pos[]): Pos =>
+  places.reduce((a, b) => order(a, b)[0]);
+const last = (places: readonly Pos[]): Pos =>
+  places.reduce((a, b) => order(a, b)[1]);
+
+/** Marks follow edits; the change sets `[` and `]`. */
 export const followEdits = defineHook({
   id: "marks.followEdits",
   on: "bufferChange",
@@ -143,34 +220,27 @@ export const followEdits = defineHook({
       if (mapped) next.set(name, mapped);
     }
     // where the changes' new text is now, in order
-    const sorted = [...edits].sort(
-      (a, b) =>
-        comparePos(rangeEnd(a.range), rangeEnd(b.range)) ||
-        comparePos(rangeStart(a.range), rangeStart(b.range)),
-    );
+    const sorted = sortEdits(edits).map(({ edit }) => edit);
     const after = rangesAfter(sorted);
     if (after.length > 0) {
-      const starts = after.map(rangeStart);
-      const ends = after.map(rangeEnd);
-      const first = starts.reduce((a, b) => (comparePos(a, b) <= 0 ? a : b));
-      const last = ends.reduce((a, b) => (comparePos(a, b) >= 0 ? a : b));
-      const lastIndex = sorted.length - 1;
-      const lastEnd = ends[lastIndex];
-      const lastStart = starts[lastIndex];
-      // typing in insert mode is many changes: `[` stays where the insert began
-      const typing = ctx.mode === "insert" || ctx.mode === "replace";
-      if (!typing || !next.has("[")) next.set("[", first);
-      next.set("]", lastBefore(ctx, last, first));
-      next.set(
-        ".",
-        sorted[lastIndex].text === ""
-          ? lastStart
-          : lastBefore(ctx, lastEnd, lastStart),
+      const starts = after.map((r, i) => ownStart(sorted[i], r));
+      const ends = after.map((r, i) =>
+        lastCharacter(ctx.buffer, starts[i], rangeEnd(r)),
       );
+      // typing in insert mode is many changes: `[` stays where the insert began
+      const typing = isTyping(ctx.mode);
+      if (!typing || !next.has("[")) next.set("[", first(starts));
+      next.set("]", last(ends));
+      const lines = ctx.get(changedLines);
+      if (lines !== undefined) {
+        ctx.set(changedLines, undefined);
+        next.set("[", { lineNumber: lines.first, column: 1 });
+        next.set("]", endOfLine(ctx.buffer, lines.last));
+      }
     }
     ctx.set(marks, next);
 
-    const files = new Map<string, FileMark>();
+    const files = new Map<string, UppercaseMark>();
     for (const [name, mark] of ctx.get(fileMarks)) {
       if (mark.buffer !== ctx.buffer.id) {
         files.set(name, mark);
@@ -192,56 +262,31 @@ export function setChangeMarks(
   targets: readonly TypedRange[],
 ): void {
   if (targets.length === 0) return;
-  const startOf = (t: TypedRange): Pos =>
-    t.type === "line"
-      ? { lineNumber: t.startLine, column: 1 }
-      : rangeStart(t.type === "char" ? t.range : t.ranges[0]);
   const endOf = (t: TypedRange): Pos => {
-    if (t.type === "line") {
-      const text = ctx.buffer.getLineContent(t.endLine);
-      return { lineNumber: t.endLine, column: lastGraphemeStart(text) + 1 };
-    }
+    if (t.type === "line") return endOfLine(ctx.buffer, t.endLine);
     const range = t.type === "char" ? t.range : t.ranges[t.ranges.length - 1];
-    const end = rangeEnd(range);
-    if (end.column === 1 && end.lineNumber > range.startLineNumber) {
-      const line = end.lineNumber - 1;
-      const text = ctx.buffer.getLineContent(line);
-      return { lineNumber: line, column: lastGraphemeStart(text) + 1 };
-    }
-    return lastBefore(ctx, end, rangeStart(range));
+    return lastCharacter(ctx.buffer, rangeStart(range), rangeEnd(range));
   };
   const starts = targets.map(startOf);
   const ends = targets.map(endOf);
   const next = new Map(ctx.get(marks));
-  next.set(
-    "[",
-    starts.reduce((a, b) => (comparePos(a, b) <= 0 ? a : b)),
-  );
-  next.set(
-    "]",
-    ends.reduce((a, b) => (comparePos(a, b) >= 0 ? a : b)),
-  );
+  next.set("[", first(starts));
+  next.set("]", last(ends));
   ctx.set(marks, next);
 }
 
-/** The last character of the text ending at `end`, but not before `start`. */
-function lastBefore(
-  ctx: Pick<HookContext, "buffer">,
-  end: Pos,
-  start: Pos,
-): Pos {
+/** The last character of line `lineNumber`. */
+const endOfLine = (lines: Lines, lineNumber: number): Pos =>
+  clampPos(
+    lines,
+    { lineNumber, column: lines.getLineContent(lineNumber).length + 1 },
+    "normal",
+  );
+
+/** The last character of the text `start`..`end`: on its line's text, where `lastCovered` may be a line end. */
+export function lastCharacter(lines: Lines, start: Pos, end: Pos): Pos {
   if (comparePos(end, start) <= 0) return start;
-  if (end.column > 1) {
-    const text = ctx.buffer.getLineContent(end.lineNumber);
-    return {
-      lineNumber: end.lineNumber,
-      column: Math.max(
-        1,
-        Math.min(end.column - 1, lastGraphemeStart(text) + 1),
-      ),
-    };
-  }
-  return start;
+  return clampPos(lines, lastCovered(lines, start, end), "normal");
 }
 
 /** A jump records where it came from as `'`. */
@@ -253,47 +298,30 @@ export const recordJump = defineHook({
   },
 });
 
+/** `[` is where the text an insert types starts. */
+export const recordInsert = defineHook({
+  id: "marks.recordInsert",
+  on: "insertStart",
+  run(ctx) {
+    const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+    ctx.set(marks, withMark(ctx.get(marks), "[", head));
+  },
+});
+
 /** `^` is where insert mode stopped; `<` `>` are the visual selection that ended. */
 export const recordMode = defineHook({
   id: "marks.recordMode",
   on: "mode",
   run(ctx, event) {
     const primary = ctx.cursors.cursors[ctx.cursors.primary];
-    if (
-      (event.to === "insert" || event.to === "replace") &&
-      event.from !== "insert" &&
-      event.from !== "replace"
-    ) {
-      ctx.set(marks, withMark(ctx.get(marks), "[", primary.head));
-    }
-    if (
-      (event.from === "insert" || event.from === "replace") &&
-      event.to === "normal"
-    ) {
+    if (isTyping(event.from) && event.to === "normal") {
       ctx.set(marks, withMark(ctx.get(marks), "^", primary.head));
     }
-    if (
-      (event.from === "visual" ||
-        event.from === "visualLine" ||
-        event.from === "visualBlock") &&
-      !(
-        event.to === "visual" ||
-        event.to === "visualLine" ||
-        event.to === "visualBlock"
-      )
-    ) {
-      const forward = comparePos(primary.anchor, primary.head) <= 0;
+    if (isVisual(event.from) && !isVisual(event.to)) {
+      const [from, to] = order(primary.anchor, primary.head);
       // the cursors are not clamped yet when the mode changes
-      let start = clampPos(
-        ctx.buffer,
-        forward ? primary.anchor : primary.head,
-        "visual",
-      );
-      let end = clampPos(
-        ctx.buffer,
-        forward ? primary.head : primary.anchor,
-        "visual",
-      );
+      let start = clampPos(ctx.buffer, from, "visual");
+      let end = clampPos(ctx.buffer, to, "visual");
       if (event.from === "visualLine") {
         start = { lineNumber: start.lineNumber, column: 1 };
         const text = ctx.buffer.getLineContent(end.lineNumber);

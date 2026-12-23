@@ -36,7 +36,6 @@ body {
   height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
-  box-sizing: border-box;
 }
 
 .web-pane {
@@ -99,52 +98,81 @@ body {
   text-overflow: ellipsis;
 }
 
-.web-icon {
+/* What the pane is of, and the wait over it while the page is out of touch:
+   in one place, the one going as the other comes (`styles/wait.css`). */
+.web-bar-line {
   display: grid;
-  flex: none;
-  place-items: center;
+}
+
+.web-bar-line > * {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-bar-line > [data-waited] {
+  animation: web-waited var(--motion-fast) var(--ease-standard)
+    var(--wait-after) both;
+}
+
+.web-bar-line .mac-wait-line > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes web-waited {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* The primitives at a finger's sizes, in what is the phone's own: its bar,
+   its sheets, its notices, the pages before it is signed in and what it says
+   in a pane's place. Their look is `macos.css`'s; what is inside a pane is
+   the window's. */
+:is(
+    .web-bar,
+    .web-sheet,
+    .web-signin,
+    .web-desktop-notice,
+    .toast-actions,
+    .toast-more,
+    .web-confirm-actions,
+    .web-status-choices,
+    :where(.web-main > .mac-empty) .mac-empty-actions
+  )
+  > .mac-button {
+  min-height: var(--touch-target);
+  font-size: var(--text-touch);
+}
+
+.web-bar > .mac-icon-button {
   width: var(--touch-target);
   height: var(--touch-target);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--accent);
 }
 
-.web-icon svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+/* A notice's close keeps its place on the summary's line, and is a finger
+   wide around it. */
+.web-notices .toast-close {
+  position: relative;
 }
 
-/* A touch has no hover: pressed is the one wash, the desktop's pressed. */
-.web-icon:active,
-.web-button:active {
-  background: var(--wash-strong);
+.web-notices .toast-close::after {
+  position: absolute;
+  inset: calc((var(--control-height) - var(--touch-target)) / 2);
+  content: "";
 }
 
-.web-icon:focus-visible,
-.web-button:focus-visible,
-.web-menu-item:focus-visible,
-.web-menu-cancel:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+.web-bar > .mac-icon-button svg {
+  width: var(--space-6);
+  height: var(--space-6);
 }
 
-.web-button {
-  flex: none;
-  min-height: calc(var(--space-8) + var(--space-1));
-  padding: 0 var(--space-3);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-medium);
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--text-body);
+.web-sheet .mac-list-row {
+  min-height: var(--touch-target);
+  padding-inline: var(--space-3);
+  font-size: var(--text-touch);
 }
 
 .web-body {
@@ -166,35 +194,6 @@ body {
   text-align: center;
 }
 
-/* The failures and the notices are the desktop's notice, at the phone's
-   edge: a float, a hairline (the failure's in the error's ink), the body
-   size. */
-.web-failures {
-  position: fixed;
-  right: var(--space-2);
-  bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
-  left: var(--space-2);
-  z-index: var(--z-toast);
-  display: grid;
-  gap: var(--space-2);
-}
-
-.web-failure {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-large);
-  background: var(--raised);
-  font-size: var(--text-body);
-  box-shadow: var(--elevation-float);
-}
-
-.web-failure span {
-  flex: 1 1 auto;
-  overflow-wrap: anywhere;
-}
-
 /* The page's last catch (`PageBoundary`): the window lays `.surface` at a
    rectangle main measured; the phone has none, so it fills the screen, and
    what it says is centred in it rather than squeezed into a corner. */
@@ -212,37 +211,10 @@ body {
   padding: var(--space-8) var(--space-6);
 }
 
-/*
- * The Orchestrator board fills the pane on the phone: there is no
- * conversation laid beside it (it opens at its own address), so it takes the
- * whole width, and its header wraps rather than drawing its tabs under its
- * tools.
- */
+/* The Orchestrator board fills the pane on the phone: there is no
+   conversation laid beside it (it opens at its own address). */
 .web-body .orchestrator-board {
   width: 100%;
-}
-
-.web-body .orchestrator-board-header {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 38px;
-  padding-block: var(--space-1);
-  row-gap: var(--space-1);
-}
-
-.web-body .orchestrator-board-tools {
-  flex-wrap: wrap;
-}
-
-.web-button[data-tone="accent"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.web-button:disabled {
-  border-color: var(--line);
-  color: var(--tertiary);
 }
 
 /* Menus and questions (`phoneUi.tsx`): a sheet from the bottom edge. */
@@ -261,7 +233,7 @@ body {
    finger presses at `--text-touch`. */
 .web-sheet {
   display: grid;
-  gap: 2px;
+  gap: var(--row-gap);
   width: 100%;
   max-width: 480px;
   max-height: 80dvh;
@@ -271,55 +243,25 @@ body {
   border-radius: var(--radius-large) var(--radius-large) 0 0;
   background: var(--raised);
   box-shadow: var(--elevation-modal);
-  box-sizing: border-box;
 }
 
-.web-menu-item,
-.web-menu-cancel {
+/* What puts the sheet away, its last row. */
+.web-sheet-close {
   width: 100%;
-  min-height: var(--touch-target);
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: none;
-  color: var(--primary);
-  font: inherit;
-  font-size: var(--text-touch);
-  text-align: left;
-}
-
-.web-menu-item:active:not(:disabled),
-.web-menu-cancel:active {
-  background: var(--wash-strong);
-}
-
-.web-menu-item:disabled {
-  color: var(--tertiary);
-}
-
-.web-menu-cancel {
   margin-top: var(--space-2);
-  color: var(--accent);
-  font-weight: var(--weight-semibold);
-  text-align: center;
 }
 
-.web-menu-separator {
-  margin: var(--space-1) var(--space-2);
-  border: 0;
-  border-top: var(--hairline) solid var(--line);
+/* A submenu's items, listed under its name a step in from it. */
+.web-menu-group {
+  width: 100%;
+  max-width: none;
+  padding: 0 0 0 var(--space-3);
+  overflow: visible;
 }
 
-/* A section's header: the desktop's, in the row's text column. */
-.web-menu-heading {
-  margin: var(--space-2) var(--space-3) 2px;
-  color: var(--secondary);
-  font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
-}
-
-.web-menu-sub {
-  padding-left: var(--space-3);
+.web-menu-group > .mac-menu-intro {
+  margin-left: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
 }
 
 .web-confirm {
@@ -387,6 +329,94 @@ body {
   display: inline-flex;
 }
 
+/* What is inside a pane, under a finger: every row is a finger tall (the one
+   row's height, which every list derives from), and so is a button of words. */
+@media (pointer: coarse) {
+  /* Over the tokens' own `:root`, whichever sheet the page loads last. */
+  html:root {
+    --row-height: var(--touch-target);
+    --row-height-double: calc(var(--touch-target) + var(--space-4));
+  }
+
+  .web-shell .web-body .mac-button {
+    min-height: var(--touch-target);
+  }
+
+  /* An icon keeps its drawn size, and so do the composer's controls and the
+     Smart Buttons floating over the transcript: what takes the finger is a
+     target tall around it. */
+  .web-shell .conversation-composer-toolbar .mac-button {
+    min-height: var(--control-height);
+  }
+
+  .web-shell .smart-buttons .mac-button {
+    min-height: var(--control-height-small);
+  }
+
+  :where(.web-shell)
+    :where(
+      .mac-icon-button,
+      :is(.conversation-composer-toolbar, .smart-buttons) .mac-button,
+      .web-status-handle
+    ) {
+    position: relative;
+  }
+
+  .web-shell
+    :is(
+      .mac-icon-button,
+      :is(.conversation-composer-toolbar, .smart-buttons) .mac-button
+    )::after {
+    --to-target: min(0px, (100% - var(--touch-target)) / 2);
+
+    position: absolute;
+    inset: var(--to-target) 0;
+    content: "";
+  }
+
+  /* Icons in a row stand a target apart, so each is a target wide too. */
+  .web-shell
+    :is(
+      .conversation-composer-actions,
+      .conversation-pending-actions,
+      .conversation-message-actions,
+      .sidebar-section-actions
+    ) {
+    --icon-apart: calc(var(--touch-target) - var(--control-height));
+
+    gap: var(--icon-apart);
+  }
+
+  .web-shell :is(.conversation-pending-actions, .conversation-message-actions) {
+    --icon-apart: calc(var(--touch-target) - var(--control-height-small));
+  }
+
+  /* 「削除」 is the last of a waiting message's icons: its target ends where
+     the message begins. */
+  .web-shell .conversation-pending-actions {
+    margin-inline-end: calc(var(--icon-apart) / 2 - var(--space-1));
+  }
+
+  .web-shell
+    :is(
+      .conversation-composer-actions,
+      .conversation-pending-actions,
+      .conversation-message-actions,
+      .sidebar-section-actions
+    )
+    > :is(.mac-icon-button, .conversation-send)::after {
+    inset-inline: var(--to-target);
+  }
+
+  /* The strip's target reaches up into the air under the composer. */
+  .web-status-handle::after {
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--touch-target);
+    content: "";
+  }
+}
+
 /* A field under 16px makes a phone's browser zoom in as it is focused. */
 @media (pointer: coarse) {
   textarea,
@@ -396,9 +426,12 @@ body {
   }
 }
 
-/* A touch device has no keys to hint at: the key labels beside actions go. */
+/* A touch device has no keys to hint at: the key labels beside actions, and
+   the keys drawn on a card's answers (`requests.css`), go. */
 @media (pointer: coarse) {
-  .web-body kbd {
+  .web-body kbd,
+  .web-body .conversation-request [data-key]::before,
+  .web-body .conversation-request [data-key]::after {
     display: none;
   }
 }
@@ -429,15 +462,18 @@ body {
 
 .web-status-sheet {
   gap: var(--space-2);
-  animation: mac-arrive var(--motion-fast) var(--ease-standard);
+  animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
 .web-sheet-backdrop:has(> .web-status-sheet) {
-  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
 }
 
+/* An item is as wide as the sheet, whatever it holds: its words, what it
+   is (the tooltip's sentence) and its card wrap or scroll inside that. */
 .web-status-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-1) 0;
 }
@@ -478,8 +514,6 @@ body {
 
 .web-status-choices > .mac-button {
   flex: 1 1 0;
-  min-height: var(--touch-target);
-  font-size: var(--text-touch);
 }
 
 .web-status-icon {

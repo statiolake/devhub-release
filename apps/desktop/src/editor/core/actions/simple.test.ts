@@ -1,11 +1,10 @@
 /**
- * Small changes. Ported from devhubVim's "o O A I x r J" (`x`, `r`, `.`),
- * with the aliases' cases. The operators are O1's and the motions M1–M6's,
- * all real.
+ * Small changes: `x`, `r`, `.` and the aliases, with the real operators and
+ * motions.
  */
 
 import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("x X <Del>", () => {
   it("x deletes under the cursor, a count that many", () => {
@@ -67,8 +66,20 @@ describe("C D Y", () => {
     vim("a|bc\nd").keys("Cx<Esc>").is("a|x\nd");
   });
 
-  it("Y yanks the line", () => {
-    vim("a|bc\nd").keys("Yjp").is("abc\nd\n|abc");
+  it("Y yanks to the line end", () => {
+    vim("a|bc\nd").keys("Yjp").is("abc\ndb|c");
+  });
+
+  it("r<Tab> puts the tab insert mode would, once per count", () => {
+    const options = {
+      "editor.insert_spaces": true,
+      "editor.indent_width": 4,
+    };
+    vim("a|bcd", { options }).keys("r<Tab>").is("a  | cd");
+    vim("a|bcd", { options }).keys("2r<Tab>").is("a      | d");
+    vim("a|bc", { options: { "editor.insert_spaces": false } })
+      .keys("r<Tab>")
+      .is("a|\tc");
   });
 
   it("N cursors: every cursor takes its own line end", () => {

@@ -2,6 +2,7 @@
 // its teardown (`ownedProcess.testKit.ts watch`): the process group, and the
 // tmux server of its scratch root. That a group whose id has gone to another
 // process is left alone is `scripts/owned_process_test.py`'s.
+import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import {
   type OwnedGroup,
   type OwnedProcess,
 } from "../../src/main/ownedProcess.testKit";
-import { TMUX } from "../tmuxSockets";
+import { lacksTmux, TMUX } from "../tmuxSockets";
 
 const KIT = fileURLToPath(
   new URL("../../src/main/ownedProcess.testKit.ts", import.meta.url),
@@ -117,8 +118,9 @@ describe("the watcher of what a test started", () => {
     expect(await stopsRunning(below, 5_000)).toBe(true);
   }, 15_000);
 
-  it.runIf(TMUX !== undefined)(
+  it(
     "ends the tmux server of the owner's scratch root, and the panes in it",
+    { timeout: 15_000, ...needs(lacksTmux) },
     async () => {
       const root = mkdtempSync(join(tmpdir(), "wg-"));
       scratch.push(root);
@@ -154,6 +156,5 @@ describe("the watcher of what a test started", () => {
       expect(await stopsRunning(appLeader, 5_000)).toBe(true);
       expect(await stopsRunning(pane, 5_000)).toBe(true);
     },
-    15_000,
   );
 });

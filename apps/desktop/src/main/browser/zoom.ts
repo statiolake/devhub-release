@@ -13,11 +13,15 @@
  * another at 100 %), and a tab is drawn at its Workspace's factor for the
  * site. It is set as the tab is made, as each navigation starts (a factor
  * set before the first navigation was measured lost), and when the person
- * zooms (`workspaceBrowser.ts`, `applyZoom`). A popup's
+ * zooms (`workspaceBrowser.ts`, `applyZoom`). A tab's first page is on
+ * screen only once it has committed, so its first frame is at that factor
+ * (`PagesLaid.relay`). A popup's
  * own window has no document of DevHub's around it and is drawn at 100 %.
  *
  * Pure: the host is the only user.
  */
+
+import { isWebAddress } from "../../model/outsideLinks.js";
 
 /** Chrome's ladder: a step in or out is the next one; 1 is the site's own size. */
 export const BROWSER_ZOOM_STEPS: readonly number[] = [
@@ -53,8 +57,7 @@ export function nextBrowserZoom(
 export function zoomSite(url: string): string | undefined {
 	try {
 		const parsed = new URL(url);
-		if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-			return undefined;
+		if (!isWebAddress(parsed)) return undefined;
 		return parsed.hostname.length === 0 ? undefined : parsed.hostname;
 	} catch {
 		return undefined;

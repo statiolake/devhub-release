@@ -28,8 +28,7 @@ describe("ApiKeyPool", () => {
 	it("with one key, is that key, and never moves", () => {
 		const { pool } = setup([WORK]);
 		expect(pool.source()?.uri).toBe(WORK);
-		pool.launch("x");
-		expect(pool.refused("x")).toBe("none");
+		expect(pool.refused("x", WORK)).toBe("none");
 		expect(pool.source()?.uri).toBe(WORK);
 	});
 
@@ -52,31 +51,31 @@ describe("ApiKeyPool", () => {
 		expect(pool.currentLabel()).toBe(PERSONAL);
 	});
 
-	it("moves to the next key when the one an Agent runs with has no credit, and ends at none", () => {
+	it("is, with none that can be read, the first that has credit, for its state to say why", () => {
+		const { pool } = setup([WORK, PERSONAL], [WORK, PERSONAL]);
+		expect(pool.currentLabel()).toBeUndefined();
+		expect(pool.source()?.uri).toBe(WORK);
+	});
+
+	it("moves to the next key when the one an Agent ran with has no credit, and ends at none", () => {
 		const { pool } = setup([WORK, PERSONAL]);
-		pool.launch("a1");
-		expect(pool.labelOf("a1")).toBe(WORK);
-		expect(pool.refused("a1")).toBe("next");
+		expect(pool.refused("a1", WORK)).toBe("next");
 		expect(pool.currentLabel()).toBe(PERSONAL);
-		pool.launch("a1");
-		expect(pool.refused("a1")).toBe("none");
+		expect(pool.refused("a1", PERSONAL)).toBe("none");
 		expect(pool.source()).toBeUndefined();
 	});
 
 	it("does not refuse the new key for an Agent still on the old one", () => {
 		const { pool } = setup([WORK, PERSONAL]);
-		pool.launch("a1");
-		pool.launch("a2");
-		expect(pool.refused("a1")).toBe("next");
+		expect(pool.refused("a1", WORK)).toBe("next");
 		// a2's turn on WORK is refused too: PERSONAL stays in.
-		expect(pool.refused("a2")).toBe("next");
+		expect(pool.refused("a2", WORK)).toBe("next");
 		expect(pool.currentLabel()).toBe(PERSONAL);
 	});
 
 	it("tries a refused key again after a while", () => {
 		const { pool, advance } = setup([WORK, PERSONAL]);
-		pool.launch("a1");
-		pool.refused("a1");
+		pool.refused("a1", WORK);
 		advance(REFUSED_FOR_MS);
 		expect(pool.currentLabel()).toBe(WORK);
 	});

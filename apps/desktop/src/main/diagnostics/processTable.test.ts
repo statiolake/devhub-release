@@ -8,6 +8,10 @@ import {
 	parseFootprints,
 	parseProcessTable,
 	parseProcessTables,
+	parseRunning,
+	processRead,
+	psEnvironment,
+	runBy,
 	parseProcStatus,
 	processName,
 	splitCommand,
@@ -47,6 +51,95 @@ describe("reading ps", () => {
 		expect(splitCommand("/bin/zsh -zsh")).toEqual({
 			comm: "/bin/zsh",
 			args: "-zsh",
+		});
+	});
+});
+
+describe("the commands of a reading", () => {
+	it("are those DevHub's processes ran, by what each was asked, and no other", () => {
+		const row = (pid: number, ppid: number, comm: string, args: string) => ({
+			pid,
+			ppid,
+			rssKb: 1,
+			cpuPercent: 0,
+			comm,
+			args,
+		});
+		const own = runBy(
+			[
+				row(20, 10, "/bin/ps", "/bin/ps -A -o pid=,args="),
+				row(21, 11, "tmux", "tmux -L devhub display-message server-look"),
+				// Gone before the second run of `ps`.
+				row(22, 10, "/bin/ps", "/bin/ps"),
+				// The person's own, and a helper of DevHub's.
+				row(23, 99, "/bin/ps", "/bin/ps -A -o pid=,args="),
+				row(24, 11, "/app/devhub-input-source", "/app/devhub-input-source"),
+			],
+			new Set([10, 11]),
+			["server-look", "/bin/ps -A -o pid=,args="],
+		);
+		expect([...own]).toEqual([20, 21, 22]);
+	});
+});
+
+describe("which process a pid is", () => {
+	it("is its start and its whole command line", () => {
+		const running = parseRunning(
+			"  122 Tue Nov  3 09:12:02 2026     /x/a b --c d  \n    7 Tue Nov 13 19:12:02 2026     -zsh\n",
+		);
+		expect(running.get(122)).toEqual({
+			pid: 122,
+			started: "Tue Nov  3 09:12:02 2026",
+			args: "/x/a b --c d",
+		});
+		expect(running.get(7)?.started).toBe("Tue Nov 13 19:12:02 2026");
+	});
+
+	it("has no start where ps said none", () => {
+		expect(parseRunning("  9 /bin/zsh -l\n").get(9)).toEqual({
+			pid: 9,
+			args: "/bin/zsh -l",
+		});
+	});
+
+	it("is read of one pid whole, or refused with the reason", () => {
+		const ps = (stdout: string, code: number | null = 0, stderr = "") =>
+			processRead(9, {
+				code,
+				signal: code === null ? "SIGTERM" : null,
+				stdout,
+				stderr,
+			});
+		expect(ps("  9 Tue Nov  3 09:12:02 2026     /bin/zsh -l\n")).toEqual({
+			pid: 9,
+			started: "Tue Nov  3 09:12:02 2026",
+			args: "/bin/zsh -l",
+		});
+		expect(ps("", 1)).toBeUndefined();
+		// Another locale's time, another process's row, nothing at all, no command line.
+		for (const unread of [
+			"  9 火 11/ 3 09:12:02 2026 /bin/zsh -l\n",
+			"  8 Tue Nov  3 09:12:02 2026 /bin/zsh -l\n",
+			"",
+			"  9 Tue Nov  3 09:12:02 2026    \n",
+		])
+			expect(() => ps(unread)).toThrow(/left alone.*start time/u);
+		expect(() => ps("", 1, "ps: illegal option")).toThrow(/illegal option/u);
+		expect(() => ps("", null)).toThrow(/left alone.*stopped by SIGTERM/u);
+	});
+
+	it("is asked for with the times in English and the characters as they were", () => {
+		expect(
+			psEnvironment({ PATH: "/bin", LC_ALL: "ja_JP.UTF-8", LC_TIME: "fr_FR" }),
+		).toEqual({
+			PATH: "/bin",
+			LANG: "ja_JP.UTF-8",
+			LC_CTYPE: "ja_JP.UTF-8",
+			LC_TIME: "C",
+		});
+		expect(psEnvironment({ LANG: "ja_JP.UTF-8" })).toEqual({
+			LANG: "ja_JP.UTF-8",
+			LC_TIME: "C",
 		});
 	});
 });
@@ -93,6 +186,7 @@ describe("reading the two ps runs", () => {
 	it("keeps the executable whole, however many spaces its path has", () => {
 		expect(byPid(121)).toMatchObject({
 			ppid: 100,
+			started: "Tue Nov  3 09:12:01 2026",
 			rssKb: 177000,
 			comm: "/Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin)",
 			args: "/Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin) --type=utility --utility-sub-type=node.mojom.NodeService",
@@ -117,6 +211,7 @@ describe("reading the two ps runs", () => {
 	it("gives a process the second run missed its executable as its command line", () => {
 		const [row] = parseProcessTables("  9 1 10 0.0 S /bin/zsh\n", "");
 		expect(row!.args).toBe("/bin/zsh");
+		expect(row!.started).toBeUndefined();
 	});
 
 	it("reads Linux's one-letter state and short comm", () => {

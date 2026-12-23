@@ -4,7 +4,7 @@
  * each one's range resolved against the buffer as it is when that command
  * runs (the commands before it may have changed it), and the spans.
  *
- * The executor (`execute.ts`, `ChangeContext.runEx`) runs a line's
+ * A command's context (`run.ts`, `ChangeContext.runEx`) runs a line's
  * commands one after another in one undo step, and stops at the first that
  * fails.
  *
@@ -12,7 +12,8 @@
  *   `?pat?` (the next or previous line matching, from the line after or
  *   before the cursor's, around the buffer with `editor.wrap_scan`; E486, and E384
  *   / E385 without it), `\/` `\?` `\&` (the last substitute pattern), each with
- *   `+N` / `-N`; `,` and `;` between them (with `;` the next counts from
+ *   `+N` / `-N` (a bare number adds: `.5`, `3 5`); a pattern right after a
+ *   pattern is searched from its line (`/a//b/`); `,` and `;` between them (with `;` the next counts from
  *   the one before), `%` and `*`. A pattern address is the last search
  *   pattern after, as Vim's.
  * - **Spans**: a range that names lines is one span. A range with an
@@ -26,27 +27,32 @@
  *   turned around (Vim asks first).
  */
 
+import { fromEnds, type LineSpan, mergeSharing } from "../lineSpans";
+import { vimError } from "../../../model/vimErrors";
 import { lastVisual } from "../actions/visual";
-import { fileMarks, isFileMark, markName, marks } from "../actions/marks";
+import { markAt, markName } from "../actions/marks";
 import type { CommandContext, ExCommand } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/s1";
-import { findMatch, lastSearch, patternMatchCase, regexError } from "../search";
-import { lastSubstitute } from "./commands/substitute";
-import type { Address, ParsedCommand, ParsedRange } from "./parse";
+import { ignorecase, smartcase, wrapscan } from "../options/search";
+import {
+  checkedPattern,
+  findMatch,
+  missedText,
+  patternOf,
+  searchMatchCase,
+  takePattern,
+} from "../search";
+import { lastSubstitute } from "./lastSubstitute";
+import type { Address, ParsedRange } from "../../../model/lineHead";
+import type { ParsedCommand } from "./parse";
 
-export { actionLine, lineStart, parseExCommand, parseExLine } from "./parse";
-export type { ParsedCommand } from "./parse";
-
-export interface Span {
-  readonly start: number;
-  readonly end: number;
-}
+export { lineStart, parseExCommand, parseExLine, readExLine } from "./parse";
+export type { ActionLine, ParsedCommand } from "./parse";
 
 /** Where the addresses relative to the cursor and the visual marks count from. */
 interface Slot {
   readonly line: number;
   /** The selection `'<` `'>` mean here, as lines; the marks' when `undefined`. */
-  readonly visual?: Span;
+  readonly visual?: LineSpan;
 }
 
 type Resolved = { readonly line: number } | { readonly error: string };
@@ -59,71 +65,47 @@ function patternLine(
   line: number,
   substitute = false,
 ): Resolved {
-  const previous = ctx.get(lastSearch);
-  if (substitute) {
-    // `\&`: the last substitute pattern
-    if (ctx.get(lastSubstitute) === undefined) {
-      return { error: "E33: 以前の置換がありません" };
-    }
+  // `\&`: the last substitute pattern
+  const substituted = substitute ? ctx.get(lastSubstitute) : undefined;
+  if (substitute && substituted === undefined) {
+    return { error: vimError.noPreviousSubstitute };
   }
-  const pattern = substitute
-    ? ctx.get(lastSubstitute)?.pattern
+  const wanted = substitute
+    ? checkedPattern(substituted)
     : typed === undefined || typed === ""
-      ? previous?.pattern
-      : typed;
-  if (pattern === undefined) {
-    return { error: "E35: 以前の検索パターンがありません" };
-  }
-  const invalid = regexError(pattern);
-  if (invalid !== undefined) {
-    return {
-      error: `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
-    };
-  }
-  if (typed !== undefined && typed !== "") {
-    ctx.set(lastSearch, { pattern, backwards, offset: undefined });
-  }
-  const wrap = ctx.option(wrapscan);
+      ? patternOf(ctx)
+      : takePattern(ctx, typed, { backwards, offset: undefined });
+  if ("error" in wanted) return wanted;
+  const { pattern } = wanted;
   const from = backwards
     ? { lineNumber: line, column: 1 }
     : { lineNumber: line, column: ctx.buffer.getLineMaxColumn(line) };
   const found = findMatch(
     ctx.buffer,
     pattern,
-    patternMatchCase(pattern, ctx.option(ignorecase), ctx.option(smartcase)),
+    searchMatchCase(wanted, ctx.option(ignorecase), ctx.option(smartcase)),
     from,
     backwards,
-    wrap,
+    ctx.option(wrapscan),
   );
   if (found === undefined) {
-    if (wrap) return { error: `E486: 見つかりません: ${pattern}` };
-    return {
-      error: backwards
-        ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
-        : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
-    };
+    return { error: missedText(ctx, pattern, backwards) };
   }
   return { line: found.match.start.lineNumber };
 }
+
+export const MACHINE_SHELL_ONLY =
+  "E: :machine はシェルコマンドだけを受け付けます";
 
 function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
   if ((char === "<" || char === ">") && slot.visual) {
     return { line: char === "<" ? slot.visual.start : slot.visual.end };
   }
   const name = markName(char);
-  if (name === undefined) return { error: "E78: そのマークはありません" };
-  if (isFileMark(name)) {
-    const mark = ctx.get(fileMarks).get(name);
-    if (!mark || mark.buffer !== ctx.buffer.id)
-      return { error: "E20: マークが設定されていません" };
-    return { line: mark.pos.lineNumber };
-  }
-  const pos = ctx.get(marks).get(name);
-  if (pos === undefined) {
-    if (name === "'") return { line: 1 };
-    return { error: "E20: マークが設定されていません" };
-  }
-  return { line: Math.min(pos.lineNumber, ctx.buffer.getLineCount()) };
+  if (name === undefined) return { error: vimError.notAMark };
+  const mark = markAt(ctx, name);
+  if (mark?.buffer !== ctx.buffer.id) return { error: vimError.markNotSet };
+  return { line: Math.min(mark.pos.lineNumber, ctx.buffer.getLineCount()) };
 }
 
 function addressLine(
@@ -132,7 +114,12 @@ function addressLine(
   current: number,
   slot: Slot,
 ): Resolved {
-  const base = address.base;
+  const { base, from } = address;
+  if (from !== undefined) {
+    const first = addressLine(ctx, from, current, slot);
+    if ("error" in first) return first;
+    current = first.line;
+  }
   let at: Resolved;
   switch (base.kind) {
     case "current":
@@ -194,30 +181,12 @@ function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
   return [{ line: primaryLine }];
 }
 
-/** Sorted, the overlapping ones merged. */
-export function mergeSpans(spans: readonly Span[]): Span[] {
-  const sorted = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
-  const out: Span[] = [];
-  for (const span of sorted) {
-    const last = out[out.length - 1];
-    if (last && span.start <= last.end) {
-      out[out.length - 1] = {
-        start: last.start,
-        end: Math.max(last.end, span.end),
-      };
-    } else {
-      out.push(span);
-    }
-  }
-  return out;
-}
-
 /** One slot's range: the last two addresses. */
 function slotSpan(
   ctx: CommandContext,
   range: ParsedRange,
   slot: Slot,
-): Span | { error: string } {
+): LineSpan | { error: string } {
   let current = slot.line;
   const got: number[] = [];
   for (const address of range.addresses) {
@@ -238,12 +207,14 @@ function slotSpan(
  * and `$` (`Infinity`) with their offsets, the last two of them, in order.
  * Any other address is E14.
  */
-function numberRange(range: ParsedRange): Span | { readonly error: string } {
+function numberRange(
+  range: ParsedRange,
+): LineSpan | { readonly error: string } {
   const got: number[] = [];
   for (const address of range.addresses) {
     const base = address.base;
     if (base.kind !== "line" && base.kind !== "last") {
-      return { error: "E14: 行の指定が正しくありません" };
+      return { error: vimError.lineRange };
     }
     const at = base.kind === "line" ? base.line : Infinity;
     got.push(at + address.offsets.reduce((a, b) => a + b, 0));
@@ -265,7 +236,7 @@ export function resolveCommand(
   if (!entry) throw new Error("ex: resolving a command with no entry");
   const last = ctx.buffer.getLineCount();
   const onlyRange = entry.name === "";
-  let spans: Span[] | undefined;
+  let spans: LineSpan[] | undefined;
   if (parsed.range && entry.range === "number") {
     const numbers = numberRange(parsed.range);
     if ("error" in numbers) return numbers;
@@ -295,23 +266,17 @@ export function resolveCommand(
     const from =
       spans ??
       slotsOf(ctx, undefined).map((s) => ({ start: s.line, end: s.line }));
-    spans = from.map((s) => {
-      const start = Math.max(s.end, 1);
-      return {
-        start,
-        end: Math.min(start + (parsed.count as number) - 1, last),
-      };
-    });
+    spans = fromEnds(from, parsed.count, last);
   }
   if (parsed.machine && entry.machine !== true) {
-    return { error: "E: :machine はシェルコマンドだけを受け付けます" };
+    return { error: MACHINE_SHELL_ONLY };
   }
   return {
     name: entry.name,
     bang: parsed.bang,
     ...(parsed.machine ? { machine: true } : {}),
     args: parsed.args,
-    spans: spans && mergeSpans(spans),
+    spans: spans && mergeSharing(spans),
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),
     ...(parsed.count !== undefined ? { count: parsed.count } : {}),
   };
@@ -325,13 +290,23 @@ export function exSpans(
   ctx: CommandContext,
   command: ExCommand,
   fallback: "." | "%",
-): readonly Span[] {
+): readonly LineSpan[] {
   if (command.spans) return command.spans;
   if (fallback === "%") return [{ start: 1, end: ctx.buffer.getLineCount() }];
-  return mergeSpans(
+  return mergeSharing(
     ctx.cursors.cursors.map((c) => ({
       start: c.head.lineNumber,
       end: c.head.lineNumber,
     })),
   );
+}
+
+/** The index of the span the primary cursor is in, else the first. */
+export function primarySpan(
+  ctx: CommandContext,
+  spans: readonly LineSpan[],
+): number {
+  const line = ctx.cursors.cursors[ctx.cursors.primary].head.lineNumber;
+  const found = spans.findIndex((s) => line >= s.start && line <= s.end);
+  return Math.max(found, 0);
 }

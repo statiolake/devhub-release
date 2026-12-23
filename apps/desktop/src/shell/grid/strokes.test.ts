@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { strokesFor } from "./strokes";
+import { strokeKinds, strokesFor } from "./strokes";
 
 describe("underlines and strikethrough", () => {
   const args = [0, 70, 18, 18, 13, 13, 2] as const;
@@ -32,5 +32,16 @@ describe("underlines and strikethrough", () => {
     expect(strike?.y).toBeLessThan(31);
     expect(strike?.y).toBeGreaterThan(18);
     expect(strokesFor("underdotted", ...args)[0]?.round).toBe(true);
+  });
+
+  it("are one underline to a cell, its undercurl before a link's own, and its strikethrough", () => {
+    expect(strokeKinds({ underline: true, undercurl: true })).toEqual([
+      "undercurl",
+    ]);
+    expect(strokeKinds({ strikethrough: true, underdashed: true })).toEqual([
+      "underdashed",
+      "strikethrough",
+    ]);
+    expect(strokeKinds({})).toEqual([]);
   });
 });

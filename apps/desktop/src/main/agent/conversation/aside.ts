@@ -1,0 +1,126 @@
+/**
+ * How a side question (`model/aside.ts`) is answered: what the one that
+ * answers is told, how long it may take, and what the conversation is handed
+ * to have a session of DevHub's own answer (`AsidePorts`).
+ *
+ * `AsideQueue` has them answered, one at a time, and is the only place that
+ * knows there are two ways (`AsideWay`).
+ */
+
+import type { SessionId } from "../../../model/ids.js";
+import type {
+	Aside,
+	AsideOutcome,
+	AsidePair,
+	AsideTools,
+} from "../../../model/aside.js";
+import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
+import { timeLength } from "../../../model/amounts.js";
+import type { Reason } from "../../../model/refusal.js";
+
+export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答えが返らなかったため、待つのをやめました。もう一度聞くか、メインの会話で聞いてください。`;
+
+/** An Agent whose CLI has no way to answer one. */
+export const ASIDE_UNSUPPORTED: Reason = {
+	message:
+		"このエージェントは横の質問に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。メインの会話で聞いてください。",
+	shown:
+		"このエージェントは横の質問に対応していません。メインの会話で聞いてください。",
+};
+
+/** Nothing said yet, so there is no conversation to answer from. */
+export const ASIDE_NOTHING_YET =
+	"まだ会話がないため、横の質問に答えられません。最初のメッセージを送ってから聞いてください。";
+
+/** For who waits for an answer the person took away (`AgentConversation.clearAsides`). */
+export const ASIDE_TAKEN_AWAY =
+	"答えが届く前に、横の質問の履歴が消されました。必要ならもう一度聞いてください。";
+
+/** An answer that would have needed a tool. */
+export const ASIDE_NEEDS_TOOLS =
+	"この質問に答えるにはツールが要りますが、横の質問ではツールを使えません。メインの会話で聞いてください。";
+
+/** An answer of no words. */
+export const ASIDE_EMPTY =
+	"空の答えが返りました。もう一度聞くか、メインの会話で聞いてください。";
+
+/** Why `cli` gave no answer, by what it said. */
+export const asideFailed = (cli: string, said: string): string =>
+	`${cli} が横の質問に答えられませんでした（${cli}: ${said}）。もう一度聞くか、メインの会話で聞いてください。`;
+
+/** What a session of DevHub's own, forked off the Agent's, is asked. */
+export interface AsideFork {
+	/** The Agent's session, as its CLI names it. */
+	readonly session: SessionId;
+	/** What the Agent's session runs on now; undefined: what its profile says. */
+	readonly model: string | undefined;
+	readonly effort: string | undefined;
+	/** Its one message (`asideMessage`). */
+	readonly message: string;
+}
+
+export interface AsidePorts {
+	/**
+	 * Fork the session, ask, and end the fork: what came of it. The Agent's
+	 * own CLI and session are not touched. Rejects when it could not be asked.
+	 */
+	fork(request: AsideFork): Promise<AsideOutcome>;
+}
+
+/** The answered questions before `id`, as the next answer is given them. */
+export function pairsBefore(
+	asides: readonly Aside[],
+	id: string,
+): readonly AsidePair[] {
+	const at = asides.findIndex((each) => each.id === id);
+	return asides
+		.slice(0, at < 0 ? undefined : at)
+		.flatMap(({ question, outcome }) =>
+			outcome?.kind === "answered"
+				? [{ question, answer: outcome.answer }]
+				: [],
+		);
+}
+
+const TOOLS: Readonly<Record<AsideTools, string>> = {
+	none: "ツールは使えない (呼んでも断られ、答えずに終わったことになる)。ツールで調べないと答えられないなら、そう答える。",
+	read: "ファイルを読んで調べることはできるが、何も変更しない。変更しないと答えられないなら、そう答える。",
+};
+
+/**
+ * What sets a side question apart from the conversation above it: that is
+ * there to be read, not to be gone on with. The Agent at work never sees it.
+ */
+export function asideBoundary(tools: AsideTools): string {
+	return [
+		"ここから先は、上の会話とは別の「横の質問」です。",
+		"上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。",
+		"下の質問に一度だけ、短く直接答える。",
+		TOOLS[tools],
+	].join("\n");
+}
+
+/** The questions and answers before this one, as text; undefined for none. */
+export function asideHistory(
+	history: readonly AsidePair[],
+): string | undefined {
+	return history.length === 0
+		? undefined
+		: [
+				"これまでの横の質問と答え:",
+				...history.map(
+					({ question, answer }) => `質問: ${question}\n答え: ${answer}`,
+				),
+			].join("\n\n");
+}
+
+/** A question as one message: the boundary, the questions before it, and it. */
+export function asideMessage(
+	question: string,
+	history: readonly AsidePair[],
+	tools: AsideTools,
+): string {
+	return [asideBoundary(tools), asideHistory(history), `質問: ${question}`]
+		.filter((part) => part !== undefined)
+		.join("\n\n");
+}

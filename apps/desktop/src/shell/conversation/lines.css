@@ -1,0 +1,169 @@
+/* The transcript's quiet lines (`TranscriptLines.tsx`): a command, a
+   compaction, a notice, a turn's end. */
+
+/* ------------------------------------------------------------- Commands */
+
+/* A command the CLI ran itself: the line as typed, in the mono face and the
+   quiet colour, with what it printed under it. */
+.conversation-command {
+  color: var(--secondary);
+}
+
+.conversation-command-line {
+  font-size: var(--text-small);
+}
+
+.conversation-command-output {
+  padding-left: var(--space-3);
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-small);
+  line-height: var(--leading-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Failed: the output's words say so in the danger colour; its rule stays
+   the neutral one, not a coloured stripe. */
+.conversation-command[data-failed] .conversation-command-output {
+  color: var(--severity-error);
+}
+
+/* A compaction, and a turn that did not complete (below): a hairline across
+   the transcript with the words in it. */
+.conversation-compaction {
+  display: flex;
+  align-items: center;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-2);
+}
+
+.conversation-compaction::before,
+.conversation-compaction::after,
+.conversation-turn-end-facts::before,
+.conversation-turn-end-facts::after {
+  height: var(--hairline);
+  flex: 1;
+  background: var(--line-soft);
+  content: "";
+}
+
+/* A notice is a line in the flow, never a band: a warning's or an error's
+   mark in its severity's colour and the words beside it, on the page's own
+   ground. */
+.conversation-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.conversation-notice-mark {
+  display: inline-flex;
+  height: var(--leading);
+  flex: none;
+  align-items: center;
+}
+
+.conversation-notice-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.conversation-notice-text {
+  white-space: pre-wrap;
+}
+
+/* What the provider told the person, under DevHub's sentence, as it came:
+   quieter than the sentence, set in by the gap, with no rule beside it. */
+.conversation-notice-quoted {
+  padding: 0;
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 「詳細をコピー」 (`mac-button`, small, quiet): hung on the sentence's leading
+   edge, under it. */
+.conversation-notice-copy {
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
+}
+
+/* The refused partial answer a model switch took back: out of the flow,
+   drawn as it stood behind its fold, quieter than the answer that replaced
+   it. */
+.conversation-notice-folded > summary {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-notice-folded > summary:hover {
+  color: var(--primary);
+}
+
+.conversation-notice-folded-entries {
+  padding-left: var(--space-3);
+  margin-top: var(--space-1);
+  opacity: 0.8;
+}
+
+/* What the CLI reports beside the conversation — a push it made, an event
+   DevHub has no words for, a retry — is one quiet line, whatever it reports:
+   the quiet ink, a size under the prose, close to what comes before it.
+   What it was is behind its fold. */
+.conversation-notice[data-level="info"] {
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.conversation-entry
+  + .conversation-entry:has(> .conversation-notice[data-level="info"]),
+.conversation-chunk
+  + .conversation-chunk
+  > .conversation-entry:first-child:has(
+    > .conversation-notice[data-level="info"]
+  ) {
+  margin-top: var(--space-1);
+}
+
+/* A turn that did not complete: its outcome on a rule, and why under it. A
+   completed turn draws nothing (`TranscriptLines.tsx`). */
+.conversation-turn-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.conversation-turn-end-facts {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.conversation-turn-end[data-outcome="failed"] {
+  color: var(--severity-error);
+}
+
+.conversation-turn-end[data-outcome="interrupted"] {
+  color: var(--status-working);
+}
+
+/* Its controls, under the words, on their centre. */
+.conversation-go-on {
+  display: flex;
+  margin: var(--space-2) auto 0;
+}
+
+.conversation-turn-end ~ .conversation-notice-copy {
+  display: flex;
+  margin: var(--space-1) auto 0;
+}
+
+.conversation-turn-end-detail {
+  color: var(--secondary);
+  white-space: pre-wrap;
+}

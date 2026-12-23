@@ -22,17 +22,16 @@
  */
 
 /**
- * A destination the picker can offer.
+ * A machine `~/.ssh/config` names, as the picker is told it.
  *
- * The alias, and the `HostName` behind it when the file names one — shown as
- * the row's second line, so a person with six aliases can tell which is which
- * without opening the file. It is never sent anywhere: the alias is what
- * `ssh` is given.
+ * The alias is what travels back when the row is chosen: `ssh` resolves it,
+ * and DevHub resolving it too would be a second answer that can disagree the
+ * first time somebody edits a `HostName`. The rest is shown, never sent, so a
+ * person with six aliases can tell which is which without opening the file.
  */
 export interface SshConfigHost {
   readonly alias: string;
   readonly hostName?: string;
-  /** The `User` the file names, if it names one. Shown, never sent. */
   readonly user?: string;
 }
 

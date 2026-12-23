@@ -5,14 +5,15 @@
  * Pure, so the order and the folding are tested without a page.
  */
 
-import {
-  formatCost,
-  formatRate,
-  formatTokens,
-  type TokenRowWire,
-  type TokenTotalsWire,
-  type TokenView,
+import { tokenCount } from "../model/amounts";
+import { reportText } from "../model/tokenReportWords";
+import { CACHE_WRITE_1H, CACHE_WRITE_5M } from "../model/tokenPrices";
+import type {
+  TokenRowWire,
+  TokenTotalsWire,
+  TokenView,
 } from "../ipc/tokenUsage";
+import { formatCost, formatRate, pricedFigure } from "../model/tokenFigures";
 
 export type TokenColumnKey =
   | "input"
@@ -35,6 +36,17 @@ export interface TokenColumn {
 
 const cacheWrite = (t: TokenTotalsWire) => t.cacheWrite5m + t.cacheWrite1h;
 
+/** A priced figure as the page writes it: no price, or a part marked `+`. */
+export const priced = (t: TokenTotalsWire, figure: string) =>
+  pricedFigure(t, figure, "価格なし");
+
+/** What the priced figures of `t` leave out, and why; undefined: nothing. */
+export function unpricedWords(t: TokenTotalsWire): string | undefined {
+  return t.unpricedTokens === 0
+    ? undefined
+    : `DevHub の価格表に価格がない ${t.unpricedModels.join("、")} の ${tokenCount(t.unpricedTokens)} トークンは、費用と重み付き入力に含まない`;
+}
+
 export const TOKEN_COLUMNS: Readonly<
   Record<TokenView, readonly TokenColumn[]>
 > = {
@@ -44,55 +56,51 @@ export const TOKEN_COLUMNS: Readonly<
       label: "入力",
       title: "キャッシュから読み取りも書き込みもしなかった入力",
       value: (t) => t.input,
-      text: (t) => formatTokens(t.input),
+      text: (t) => tokenCount(t.input),
     },
     {
       key: "cacheRead",
       label: "キャッシュ読み取り",
       title: "Prompt cache から読み取った入力",
       value: (t) => t.cacheRead,
-      text: (t) => formatTokens(t.cacheRead),
+      text: (t) => tokenCount(t.cacheRead),
     },
     {
       key: "cacheWrite",
       label: "キャッシュ書き込み",
       title: "Prompt cache に書き込んだ入力（5 分と 1 時間）",
       value: cacheWrite,
-      text: (t) => formatTokens(cacheWrite(t)),
+      text: (t) => tokenCount(cacheWrite(t)),
     },
     {
       key: "output",
       label: "出力",
       title: "生成したトークン",
       value: (t) => t.output,
-      text: (t) => formatTokens(t.output),
+      text: (t) => tokenCount(t.output),
     },
     {
       key: "total",
       label: "合計",
       title: "キャッシュを含む処理済みのすべての入力と出力",
       value: (t) => t.total,
-      text: (t) => formatTokens(t.total),
+      text: (t) => tokenCount(t.total),
     },
   ],
   weighted: [
     {
       key: "weightedInput",
       label: "重み付き入力",
-      title:
-        "基本入力価格に換算した入力トークン: キャッシュ読み取りはモデルの読み取り価格、書き込みは 1.25 倍（5 分）と 2 倍（1 時間）",
+      title: `基本入力価格に換算した入力トークン: キャッシュ読み取りはモデルの読み取り価格、書き込みは ${String(CACHE_WRITE_5M)} 倍（5 分）と ${String(CACHE_WRITE_1H)} 倍（1 時間）`,
       value: (t) => t.weightedInput,
-      text: (t) =>
-        t.weightedInput === 0 && t.unpricedTokens > 0
-          ? "—"
-          : formatTokens(t.weightedInput),
+      text: (t) => priced(t, tokenCount(t.weightedInput)),
     },
     {
       key: "output",
       label: "出力",
       title: "生成したトークン",
       value: (t) => t.output,
-      text: (t) => formatTokens(t.output),
+      text: (t) => tokenCount(t.output),
     },
     {
       key: "hitRate",
@@ -107,8 +115,7 @@ export const TOKEN_COLUMNS: Readonly<
       title:
         "Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない。",
       value: (t) => t.cost,
-      text: (t) =>
-        t.cost === 0 && t.unpricedTokens > 0 ? "—" : formatCost(t.cost),
+      text: (t) => priced(t, formatCost(t.cost)),
     },
   ],
 };
@@ -141,33 +148,8 @@ export function sortTokenRows(
     (a, b) =>
       (sort.ascending ? 1 : -1) * (value(a.totals) - value(b.totals)) ||
       b.totals.total - a.totals.total ||
-      a.label.localeCompare(b.label),
+      reportText(a.label, "ja").localeCompare(reportText(b.label, "ja")),
   );
-}
-
-export interface VisibleTokenRow {
-  readonly row: TokenRowWire;
-  readonly depth: number;
-  readonly open: boolean;
-  readonly parentId: string | undefined;
-}
-
-/** The rows as drawn: every row folded unless opened (`opened`). */
-export function visibleTokenRows(
-  rows: readonly TokenRowWire[],
-  view: TokenView,
-  sort: TokenSort,
-  opened: ReadonlySet<string>,
-): VisibleTokenRow[] {
-  const out: VisibleTokenRow[] = [];
-  for (const row of sortTokenRows(rows, view, sort)) {
-    const open = row.children.length > 0 && opened.has(row.id);
-    out.push({ row, depth: 0, open, parentId: undefined });
-    if (open)
-      for (const child of sortTokenRows(row.children, view, sort))
-        out.push({ row: child, depth: 1, open: false, parentId: row.id });
-  }
-  return out;
 }
 
 /** The parts of the input, in the order the summary's bar lays them. */

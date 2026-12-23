@@ -14,22 +14,34 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 import { TokenManagerApp } from "./TokenManagerApp";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
 import { reportUnhandled } from "../shell/failure";
 import { TOKENS_REFRESH_MS } from "./TokensView";
-import { inputParts, visibleTokenRows } from "./tokenRows";
-import { fixtureReport } from "../main/cli/tell/tokensTestKit";
+import { shownRows } from "../shell/components/TreeTable";
+import { inputParts, sortTokenRows } from "./tokenRows";
+import { fixtureReport } from "../main/cli/tell/tokens.testKit";
+import { Refusal } from "../model/refusal";
+import { fakeOf } from "../model/fake.testKit";
 
 function client(): TokenManagerApi & {
   [K in keyof TokenManagerApi]: ReturnType<typeof vi.fn>;
 } {
-  return {
+  return fakeOf("Bridge", {
     tokens: vi.fn(() => Promise.resolve(fixtureReport())),
     copyTokens: vi.fn(() => Promise.resolve()),
     close: vi.fn(() => Promise.resolve()),
-  } as never;
+  });
 }
 
 beforeEach(() => {
@@ -100,9 +112,9 @@ describe("the Token Manager", () => {
   it("says what this page let go of, in this window", async () => {
     await tokens();
     act(() => {
-      reportUnhandled(new Error("a listener threw"));
+      reportUnhandled(new Refusal("a listener threw"));
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("status")).toHaveTextContent(
       "a listener threw",
     );
   });
@@ -114,12 +126,12 @@ describe("the Token Manager", () => {
       by: "agent",
     });
     const totals = screen.getByRole("region", { name: "トークンの合計" });
-    expect(within(totals).getByText("39.6K")).toBeInTheDocument();
+    expect(within(totals).getByText("39.6k")).toBeInTheDocument();
     const rows = within(grid).getAllByRole("row").slice(1);
     expect(
       rows.map((one) => one.querySelector(".tm-label")?.textContent),
     ).toEqual(["Builder", "api"]);
-    expect(within(rows[0]!).getByText("27.1K")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("27.1k")).toBeInTheDocument();
   });
 
   it("switches to the cache-aware view without asking again, and says the cost is an estimate", async () => {
@@ -133,6 +145,15 @@ describe("the Token Manager", () => {
       screen.getByText(/Claude プランではこの額は請求されず/u),
     ).toBeInTheDocument();
     expect(screen.getAllByText("$0.07").length).toBeGreaterThan(0);
+    // Codex's model has no price: said so, and the total marked as without it.
+    const summary = screen.getByRole("region", { name: "トークンの合計" });
+    expect(within(summary).getByText("$0.07+")).toBeInTheDocument();
+    expect(
+      within(summary).getByText(
+        /価格がない gpt-5\.1-codex の 12\.5k トークン/u,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("価格なし")).toHaveLength(2);
     expect(api.tokens.mock.calls.length).toBe(asked);
   });
 
@@ -158,7 +179,7 @@ describe("the Token Manager", () => {
     const { grid } = await tokens();
     grid.focus();
     fireEvent.keyDown(grid, { key: "ArrowDown" });
-    expect(grid).toHaveAttribute("aria-activedescendant", "tk-row-agent:a1");
+    expect(grid).toHaveAttribute("aria-activedescendant", "tm-row-agent:a1");
     fireEvent.keyDown(grid, { key: "ArrowRight" });
     expect(within(grid).getByText("Survey the parser")).toBeInTheDocument();
     fireEvent.keyDown(grid, { key: "ArrowLeft" });
@@ -167,8 +188,12 @@ describe("the Token Manager", () => {
 
   it("moves the range and the grouping with the arrow keys", async () => {
     const { api } = await tokens();
+    // The page's one listener for the keys of a role (`main.tsx`).
+    onTestFinished(installRoleKeys(document));
     const range = screen.getByRole("radiogroup", { name: "期間" });
-    fireEvent.keyDown(range, { key: "ArrowRight" });
+    fireEvent.keyDown(within(range).getByRole("radio", { checked: true }), {
+      key: "ArrowRight",
+    });
     expect(screen.getByRole("radio", { name: "今日" })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -209,12 +234,27 @@ describe("the Token Manager", () => {
     expect(api.close).toHaveBeenCalled();
   });
 
-  it("says a failed report, and keeps saying it until dismissed", async () => {
+  it("says in the report's place that the first did not come, and reads it again from there", async () => {
     const api = client();
-    api.tokens.mockRejectedValue(new Error("no transcripts"));
+    api.tokens.mockRejectedValueOnce(new Refusal("no transcripts"));
     render(<TokenManagerApp client={api} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "トランスクリプトを読み取れませんでした: no transcripts",
+      "トランスクリプトを読み込めませんでしたno transcripts",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    expect(await screen.findByRole("treegrid")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says a later report that failed over the one shown, until dismissed", async () => {
+    const { api } = await tokens();
+    api.tokens.mockRejectedValue(new Refusal("no transcripts"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TOKENS_REFRESH_MS + 10);
+    });
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "トランスクリプトを読み込めませんでしたno transcripts",
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TOKENS_REFRESH_MS + 10);
@@ -222,6 +262,18 @@ describe("the Token Manager", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says a copy that failed as such, with the program's words to copy", async () => {
+    const { api } = await tokens();
+    api.copyTokens.mockRejectedValueOnce(new TypeError("x is undefined"));
+    fireEvent.click(screen.getByRole("button", { name: "表をコピー" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("コピーできませんでした");
+    expect(alert).not.toHaveTextContent("x is undefined");
+    expect(
+      within(alert).getByRole("button", { name: "詳細をコピー" }),
+    ).toBeInTheDocument();
   });
 
   it("copies the table as the CLI prints it, in the view shown", async () => {
@@ -237,20 +289,23 @@ describe("the Token Manager", () => {
   it("folds every row until opened, children sorted as their parents", () => {
     const report = fixtureReport();
     const sort = { key: "total" as const, ascending: false };
+    const shown = (opened: ReadonlySet<string>) =>
+      shownRows(
+        report.rows,
+        (level) => sortTokenRows(level, "raw", sort),
+        (row) => opened.has(row.id),
+      );
+    expect(shown(new Set()).map((one) => one.row.label)).toEqual([
+      "Builder",
+      "api",
+    ]);
     expect(
-      visibleTokenRows(report.rows, "raw", sort, new Set()).map(
-        (one) => one.row.label,
-      ),
-    ).toEqual(["Builder", "api"]);
-    expect(
-      visibleTokenRows(report.rows, "raw", sort, new Set(["agent:a1"])).map(
-        (one) => [one.row.label, one.depth],
-      ),
+      shown(new Set(["agent:a1"])).map((one) => [one.row.label, one.depth]),
     ).toEqual([
       ["Builder", 0],
       ["Survey the parser", 1],
-      ["Main conversation", 1],
-      ["Subagent inline1", 1],
+      [{ word: "mainConversation" }, 1],
+      [{ word: "subagentNamed", of: ["inline1"] }, 1],
       ["api", 0],
     ]);
   });

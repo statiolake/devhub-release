@@ -1,13 +1,15 @@
 /**
  * What the Editor's chrome says of a window (`docs/editor.md` "The
  * chrome"): its status line — one per window, under its editor in the
- * window's frame at its place (`controller.ts`) — the current one's the
+ * window's frame at its place (`editorWindows.ts`) — the current one's the
  * whole status bar, with the file's language, indent and line ends.
  */
 
+import { GIT_STATE_WORDS, type GitFileState } from "../../model/gitChanges";
+import type { FileStatusMark } from "./bufferFiles";
+import { MODE_NAMES } from "../core/modeNames";
 import type { Mode } from "../core/types";
-import type { HostsStatus } from "./hosts";
-import type { LayoutRect as Rect } from "../../model/windowLayout";
+import type { HostsStatus } from "./hostStanding";
 import {
   bufferName,
   bufferOf,
@@ -15,22 +17,8 @@ import {
   type BufferEntry,
   type Session,
   type WindowId,
+  isModified,
 } from "../session/model";
-
-/** A rectangle of the page as an element's place (`position: absolute`). */
-export const box = (
-  r: Rect,
-): {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-} => ({
-  left: r.x,
-  top: r.y,
-  width: r.width,
-  height: r.height,
-});
 
 /** What a window's engine says about itself, for its status line. */
 export interface WindowState {
@@ -39,7 +27,38 @@ export interface WindowState {
   /** The primary cursor, 1-based. */
   readonly line: number;
   readonly column: number;
+  /** How many rows it has, where a row is a thing of its own (a list's, the file tree's). */
+  readonly rows?: number;
+  /** Compared with the disk (`diskDiff.ts`), the side the cursor is on. */
+  readonly compared?: "disk" | "editor";
 }
+
+const COMPARED_WORDS = {
+  disk: "差分: ディスク側",
+  editor: "差分: エディタ側",
+} as const;
+
+/**
+ * What a buffer's window can truly say of itself: a `text` a person writes
+ * has an encoding, an indent and a language; a list or a trace is lines to
+ * go through, in the Editor's modes; what is drawn over its editor has none
+ * of it: `rows` to go through (the file tree), or a `page` to read (a
+ * Markdown preview), of whose hidden editor nothing is said.
+ */
+const SAYS: Readonly<
+  Record<BufferEntry["kind"], "text" | "lines" | "rows" | "page">
+> = {
+  file: "text",
+  untitled: "text",
+  list: "lines",
+  lspTrace: "lines",
+  files: "rows",
+  preview: "page",
+};
+
+/** Whether `entry` is a text a person writes: what the status bar says of a text is said of it. */
+export const isText = (entry: BufferEntry): boolean =>
+  SAYS[entry.kind] === "text";
 
 export interface StatusLine {
   /**
@@ -48,36 +67,16 @@ export interface StatusLine {
    */
   readonly name: string;
   readonly modified: boolean;
-  /** What else is true of it, in words: `読み取り専用`, `競合` (`CONFLICT_FLAG`), `コンテナ`. */
+  /** What else is true of it, in words: `読み取り専用`, `コンテナ`. */
   readonly flags: readonly string[];
-  /** The mode's name (`Normal`, `Insert`, `Visual Line`). */
-  readonly mode: string;
+  /** What stands about its file (`競合`): an item of its own, which brings its answers up. */
+  readonly file?: FileStatusMark;
+  /** The mode's name (`Normal`, `Insert`, `Visual Line`); none: what it draws has no modes, and its name stands there. */
+  readonly mode?: string;
   /** `3 cursors`, with more than one. */
   readonly cursors?: string;
-  /** `Ln 4, Col 2`. */
-  readonly position: string;
-}
-
-/** The flag of a buffer in conflict with its file, drawn in the warning role. */
-export const CONFLICT_FLAG = "競合";
-
-const MODE_NAMES: Readonly<Record<Mode, string>> = {
-  normal: "ノーマル",
-  insert: "挿入",
-  replace: "置換",
-  visual: "ビジュアル",
-  visualLine: "ビジュアル 行",
-  visualBlock: "ビジュアル 矩形",
-};
-
-/**
- * What the tree calls a window's place, in its tab and its title: the
- * buffer's name; a container file's, its path after `[コンテナ]` (CW6).
- */
-export function paneLabel(session: Session, window: WindowId): string {
-  const entry = bufferOf(session, windowOf(session, window).buffer);
-  const inContainer = entry.on === "toolchain" && entry.path !== undefined;
-  return inContainer ? `[コンテナ] ${entry.path}` : bufferName(session, entry);
+  /** Where the caret is: `4 行、2 列` of a text, `3/42` of the rows of a list or of the file tree. */
+  readonly position?: string;
 }
 
 /**
@@ -90,8 +89,8 @@ export function shownName(
   entry: BufferEntry,
   container?: string,
 ): string {
-  return entry.on === "toolchain" && entry.path !== undefined
-    ? `${container ?? "container"}:${entry.path}`
+  return entry.file?.on === "toolchain"
+    ? `${container ?? "container"}:${entry.file.path}`
     : bufferName(session, entry);
 }
 
@@ -102,27 +101,40 @@ export function statusLine(
   state: WindowState,
   /** The attached container's name (`api`), for a container file's marks; `container` until it is known. */
   container?: string,
+  /** What stands about its buffer's file (`BufferFiles.mark`). */
+  file?: FileStatusMark,
+  /** How git has its file (`GitMarks.stateOf`): a merge's conflict is said. */
+  git?: GitFileState,
 ): StatusLine {
   const entry = bufferOf(session, windowOf(session, window).buffer);
-  const inContainer = entry.on === "toolchain" && entry.path !== undefined;
+  const kind = SAYS[entry.kind];
+  const inContainer = entry.file?.on === "toolchain";
   const flags = [
-    ...(entry.readOnly === true ? ["読み取り専用"] : []),
-    ...(entry.conflict ? [CONFLICT_FLAG] : []),
+    // Said where one could have expected to write.
+    ...(entry.readOnly === true && kind === "text" ? ["読み取り専用"] : []),
     ...(inContainer ? ["コンテナ"] : []),
+    ...(git === "conflict" ? [GIT_STATE_WORDS.conflict] : []),
+    ...(state.compared === undefined ? [] : [COMPARED_WORDS[state.compared]]),
   ];
   return {
     name: shownName(session, entry, container),
-    modified: entry.modified,
+    modified: isModified(entry),
     flags,
-    mode: MODE_NAMES[state.mode],
+    ...(file === undefined ? {} : { file }),
+    ...(kind === "rows" || kind === "page"
+      ? {}
+      : { mode: MODE_NAMES[state.mode] }),
     ...(state.cursors > 1
       ? { cursors: `カーソル ${String(state.cursors)} 個` }
       : {}),
-    position: `${String(state.line)} 行、${String(state.column)} 列`,
+    ...(kind === "text"
+      ? { position: `${String(state.line)} 行、${String(state.column)} 列` }
+      : kind === "page" || state.rows === undefined || state.rows === 0
+        ? {}
+        : { position: `${String(state.line)}/${String(state.rows)}` }),
   };
 }
 
-/** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
 /** A search's matches, as the status bar counts them: which one the cursor is at, of how many (`12/24`). */
 export interface SearchCount {
   readonly pattern: string;
@@ -130,7 +142,8 @@ export interface SearchCount {
   readonly total: number;
 }
 
-export interface StatusBar extends StatusLine {
+/** What is true of a text alone (`isText`). */
+export interface TextFacts {
   /** The language's name (`TypeScript`, `Plain Text`). */
   readonly language: string;
   /** `Spaces: 2` or `Tab Size: 4`. */
@@ -139,16 +152,30 @@ export interface StatusBar extends StatusLine {
   readonly encoding: string;
   /** `LF` or `CRLF`. */
   readonly eol: string;
+}
+
+/** What the status bar's 未信頼 says, and the folder its press asks about (`EditorBridge.askFolderTrust`). */
+export interface UntrustedStatus {
+  readonly reason: string;
+  readonly folder: string | null;
+}
+
+/** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
+export interface StatusBar extends StatusLine, Partial<TextFacts> {
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
   /** While a search is on: the cursor's match among all of them (`activeSearchCount`, the file tree's `searchCount`). */
   readonly search?: SearchCount;
-  /** `rust-analyzer: textDocument/definition` while a command has waited for it 300 ms. */
+  /** `rust-analyzer: 定義` while a command has waited for it `--wait-after`. */
   readonly waiting?: string;
+  /** Something waits for a folder's trust, and why: the Workspace's own (`null`), or the one the buffer's file is in. */
+  readonly untrusted?: UntrustedStatus;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
   readonly largeFile?: { readonly label: string; readonly detail: string };
   /** The language servers that take the buffer's language, and their states (`HostsStatus`). */
   readonly servers?: HostsStatus["servers"];
+  /** The server DevHub can add for the language, which has none (`HostsStatus`). */
+  readonly addable?: string;
   /** The buffer's errors and warnings from its servers and extensions, as VS Code counts them. */
   readonly diagnostics?: {
     readonly errors: number;

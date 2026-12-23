@@ -23,6 +23,7 @@ import {
   LinkFrameReader,
 } from "../ipc/frames.js";
 import type { RpcChannel, RpcMessage } from "../ipc/extensionHost.js";
+import { failureText } from "../model/failure.js";
 
 interface LinkEnd {
   onMessage: ((message: unknown) => void) | undefined;
@@ -96,7 +97,7 @@ export class StdioLink {
       frames = this.#reader.push(chunk);
     } catch (error: unknown) {
       this.#broken(
-        error instanceof LinkFrameError ? error.message : String(error),
+        error instanceof LinkFrameError ? error.message : failureText(error),
       );
       return;
     }

@@ -15,6 +15,12 @@
  * - `odd`: a notification and a request of methods no client knows.
  * - `wait`: a turn that runs until `session/cancel`, then `cancelled`.
  * - `crash`: it says so on stderr and exits with code 3.
+ * - `work`: a tool call run and completed, a line of text, and what the turn
+ *   spent, as OpenCode reports it.
+ * - `talk`: a line of text and nothing else.
+ *
+ * Given a goal by DevHub (`goalKeeper.ts`), it does what the objective's
+ * words name, in that turn and in each it is sent back to work for.
  *
  * `FAKE_ACP_AUTH=required` makes `session/new` refuse for want of sign-in
  * (`auth_required`), as an agent not signed in does.
@@ -22,6 +28,7 @@
 
 import process from "node:process";
 import { Readable, Writable } from "node:stream";
+import { setTimeout } from "node:timers";
 import {
   agent,
   methods,
@@ -30,6 +37,9 @@ import {
 } from "@agentclientprotocol/sdk";
 
 let sessions = 0;
+let worked = 0;
+/** The words of the goal DevHub gave each session. */
+const goals = new Map();
 /** The cancel of the turn running, by session. */
 const running = new Map();
 
@@ -92,7 +102,13 @@ const app = agent({ name: "fake-acp-agent" })
       .map((block) => block.text)
       .join(" ")
       .trim();
-    const [command, argument] = words.split(/\s+/u);
+    const objective = /^次の目標に[\s\S]*\n目標: ([\s\S]+)$/u.exec(words)?.[1];
+    if (objective !== undefined) goals.set(sessionId, objective);
+    const [command, argument] = (
+      words.startsWith("目標はまだ")
+        ? (goals.get(sessionId) ?? words)
+        : (objective ?? words)
+    ).split(/\s+/u);
     switch (command) {
       case "hello":
         await say(client, sessionId, "Hel");
@@ -182,6 +198,30 @@ const app = agent({ name: "fake-acp-agent" })
         await new Promise((resolve) => running.set(sessionId, resolve));
         running.delete(sessionId);
         return { stopReason: "cancelled" };
+      case "work": {
+        const toolCallId = `work-${String((worked += 1))}`;
+        await update(client, sessionId, {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "Run the tests",
+          kind: "execute",
+          status: "in_progress",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await update(client, sessionId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "completed",
+        });
+        await say(client, sessionId, `worked (${String(worked)})`);
+        return {
+          stopReason: "end_turn",
+          usage: { inputTokens: 900, outputTokens: 100, totalTokens: 1000 },
+        };
+      }
+      case "talk":
+        await say(client, sessionId, "I would run the tests next.");
+        return { stopReason: "end_turn" };
       case "crash":
         process.stderr.write("fake agent crashed on purpose\n");
         process.exit(3);

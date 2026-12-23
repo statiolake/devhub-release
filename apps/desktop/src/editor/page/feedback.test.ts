@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedbackOf, NOTHING, plainText, unsavedAnswers } from "./feedback";
+import { discarding, feedbackOf, NOTHING, plainText } from "./feedback";
 
 describe("where an error a command said goes", () => {
   it("a key that cannot do anything does nothing: no match, no mark, the change list's end", () => {
@@ -20,9 +20,9 @@ describe("where an error a command said goes", () => {
   });
 
   it("a command line that failed says why at the line, without Vim's code", () => {
-    expect(feedbackOf("E492: そのコマンドはありません: frob", ":")).toEqual({
+    expect(feedbackOf("E492: frob というコマンドはありません", ":")).toEqual({
       kind: "line",
-      text: "そのコマンドはありません: frob",
+      text: "frob というコマンドはありません",
     });
     // a `:` line says even what a key would not: it was typed to do it
     expect(feedbackOf("E486: 見つかりません: x", ":")).toEqual({
@@ -49,19 +49,6 @@ describe("where an error a command said goes", () => {
     });
   });
 
-  it("a close that would lose changes asks, from a line or a key", () => {
-    for (const origin of [":", "keys"] as const)
-      expect(
-        feedbackOf(
-          'E37: 保存していない変更があります  E162: バッファ "a.txt" に保存していない変更があります',
-          origin,
-        ),
-      ).toEqual({
-        kind: "unsaved",
-        text: '保存していない変更があります バッファ "a.txt" に保存していない変更があります',
-      });
-  });
-
   it("every class-1 entry is a Vim code with what it is", () => {
     for (const [code, what] of NOTHING) {
       expect(code).toMatch(/^E\d+$/u);
@@ -83,14 +70,11 @@ describe("plainText", () => {
   });
 });
 
-describe("unsavedAnswers", () => {
-  it("writes first, or does it with !", () => {
-    expect(unsavedAnswers("q")).toEqual({ save: "w | q", discard: "q!" });
-    expect(unsavedAnswers("qa")).toEqual({ save: "wa | qa", discard: "qa!" });
-    expect(unsavedAnswers("bd 3")).toEqual({
-      save: "w | bd 3",
-      discard: "bd! 3",
-    });
-    expect(unsavedAnswers("e")).toEqual({ save: "w | e", discard: "e!" });
+describe("discarding", () => {
+  it("does it with !", () => {
+    expect(discarding("q")).toBe("q!");
+    expect(discarding("qa")).toBe("qa!");
+    expect(discarding("bd 3")).toBe("bd! 3");
+    expect(discarding("e")).toBe("e!");
   });
 });

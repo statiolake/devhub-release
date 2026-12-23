@@ -3,8 +3,8 @@
  * the pane has to be told, while a drag is in progress.
  *
  * One hook for the whole tree rather than one per row: only one row can be
- * being dragged, and saying so in one place is what makes that true instead of hoping every row lets go
- * when another starts.
+ * being dragged, and saying so in one place is what makes that true instead of
+ * hoping every row lets go when another starts.
  *
  * The rule about where a row may go is not here and not in `reorder.ts` either
  * — it is in `model/workspaceOrder.ts`, the same rule the keyboard steps
@@ -24,7 +24,8 @@
  */
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import { carryPage, DRAGGED_PAGE_TYPE } from "../../pageDrops/registry";
 import { useSidebarDispatch } from "../../sidebar/SidebarContext";
 import {
   dropIntent,
@@ -74,6 +75,7 @@ export interface Reorder {
   readonly regionProps: RegionDragProps;
 }
 
+/** A drag in progress: what is moving, and the gap it is over. */
 interface DragState {
   readonly source: DragSource;
   /** The row the line is in front of; `undefined` is the end of the range. */
@@ -85,7 +87,7 @@ interface DragState {
 /** No drag: no lane, the same empty one each time. */
 const NO_LANE: readonly string[] = [];
 
-export function useReorder(snapshot: AppSnapshot): Reorder {
+export function useReorder(snapshot: AppSnapshotWire): Reorder {
   // The column's one dispatch, taken here rather than passed in: a drag ends
   // in an intent like every other control, and an intent's answer is the
   // page's to read. See `useSidebarDispatch`.
@@ -102,6 +104,33 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
   const lane = useMemo(
     () => (drag ? dropLane(snapshot, drag.source) : NO_LANE),
     [drag, snapshot],
+  );
+
+  /** The pointer is over a gap this row may use: the line goes there. */
+  const hover = useCallback(
+    (event: React.DragEvent, gap: string | undefined) => {
+      if (!drag) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      if (drag.over && drag.before === gap) return;
+      setDrag({ ...drag, before: gap, over: true });
+    },
+    [drag],
+  );
+
+  /** Let go: the row goes into the gap the line was in, if there was one. */
+  const drop = useCallback(
+    (event: React.DragEvent) => {
+      if (!drag) return;
+      event.preventDefault();
+      setDrag(undefined);
+      if (!drag.over) return;
+      const intent = dropIntent(latest.current, drag.source, drag.before);
+      // Nothing is the ordinary answer: a row let go in the gap it was
+      // already in has not moved, and there is nothing to say about it.
+      if (intent) dispatch(intent);
+    },
+    [dispatch, drag],
   );
 
   const rowProps = useCallback(
@@ -138,6 +167,17 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
           // question already answered.
           event.dataTransfer?.setData("text/plain", source.id);
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+          // An Agent's row is its page too, for a page that takes one
+          // (`pageDrops/router.ts`).
+          if (source.kind === "agent") {
+            event.dataTransfer?.setData(DRAGGED_PAGE_TYPE, "");
+            carryPage({
+              by: "row",
+              workspaceId: source.workspaceId,
+              of: "agent",
+              page: source.id,
+            });
+          }
           setDrag({ source, before: undefined, over: false });
         },
         onDragOver: (event) => {
@@ -166,33 +206,20 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
             if (current.over) setDrag({ ...current, over: false });
             return;
           }
-          event.preventDefault();
-          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-          if (current.over && current.before === gap) return;
-          setDrag({ ...current, before: gap, over: true });
+          hover(event, gap);
         },
         onDrop: (event) => {
-          const current = drag;
-          if (!current) return;
-          event.preventDefault();
+          if (!drag) return;
           event.stopPropagation();
-          setDrag(undefined);
-          if (!current.over) return;
-          const intent = dropIntent(
-            latest.current,
-            current.source,
-            current.before,
-          );
-          // Nothing is the ordinary answer: a row let go in the gap it was
-          // already in has not moved, and there is nothing to say about it.
-          if (intent) dispatch(intent);
+          drop(event);
         },
         onDragEnd: () => {
+          carryPage(undefined);
           setDrag(undefined);
         },
       };
     },
-    [dispatch, drag, lane],
+    [drag, drop, hover, lane],
   );
 
   const regionProps = useMemo((): RegionDragProps => {
@@ -216,30 +243,13 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
         if (by !== 0) region.scrollTop += by;
       },
       onDragOver: (event) => {
-        const current = drag;
-        if (!current) return;
+        if (!drag) return;
         const gap = gapIn(event.currentTarget, event.clientY);
-        if (gap === "none") return;
-        event.preventDefault();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-        if (current.over && current.before === gap) return;
-        setDrag({ ...current, before: gap, over: true });
+        if (gap !== "none") hover(event, gap);
       },
-      onDrop: (event) => {
-        const current = drag;
-        if (!current) return;
-        event.preventDefault();
-        setDrag(undefined);
-        if (!current.over) return;
-        const intent = dropIntent(
-          latest.current,
-          current.source,
-          current.before,
-        );
-        if (intent) dispatch(intent);
-      },
+      onDrop: drop,
     };
-  }, [dispatch, drag, lane]);
+  }, [drag, drop, hover, lane]);
 
   return useMemo(
     () => ({ active: drag !== undefined, rowProps, regionProps }),

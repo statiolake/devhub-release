@@ -1,6 +1,6 @@
 /**
  * `@devhub/api/std/log`: levelled logging into the extension's log buffer
- * (`:ext log {name}`), over `ctx.log` (`docs/editor-extensions.md`, "The
+ * (the command line's `extension_log:<owner/repo>`), over `ctx.log` (`docs/extensions.md`, "The
  * standard library"). Every role's: it needs no capability and no Node.
  *
  * - **Levels** `debug`, `info`, `warn`, `error`. A line below the logger's

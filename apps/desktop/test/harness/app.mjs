@@ -5,9 +5,15 @@
 // DevHub owns moves: HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and TMUX_TMPDIR into
 // the run's directory, and the profile names the tmux socket
 // (`devhub-harness`) and the data directories. The environment is an
-// allowlist (see `PASSED`): host secrets never reach the app.
+// allowlist (`isolated.mjs`): host secrets never reach the app.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,13 +25,14 @@ import {
   processToken,
   signalGroup,
 } from "../../src/main/ownedProcess.testKit.ts";
-import { appDir, PROFILE } from "./profile.mjs";
+import { appDir, built, locations, PROFILE } from "./profile.mjs";
+import { isolatedEnvironment } from "./isolated.mjs";
 
 const electron = () =>
   execFileSync(join(appDir, "scripts", "electron-path.sh"))
     .toString()
     .trim();
-const tmux = join(appDir, "out", "tmux", "bin", "tmux");
+const tmux = () => built("main/terminal/bundledTmux").bundledTmuxPath();
 // Kills a process group if the process that started it ends first
 // (`ownedProcess.testKit.ts watch`).
 const ownedKit = join(
@@ -36,64 +43,118 @@ const ownedKit = join(
   "main",
   "ownedProcess.testKit.ts",
 );
-export const cliBinary = () => {
-  const arch = process.arch === "arm64" ? "arm64" : "x64";
-  const os = process.platform === "darwin" ? "darwin" : "linux";
-  return join(appDir, "out", "cli", `${os}-${arch}`, "devhub");
-};
+const cliBinary = () => built("main/shell/appRoot").cliBinaryPath();
+const variables = () => built("main/cli/devhubLine").DEVHUB_VARIABLES;
+/** What `devhub` starts when nothing answers: no DevHub of the person's. */
+const NO_LAUNCH = ["/bin/false"];
 
-// The app's environment is an allowlist, not a copy of the host's: a token or
-// cloud credential in the session that runs the harness (GH_TOKEN,
-// GITHUB_TOKEN, AWS_*, ...) must not reach the app, its terminals or an Agent
-// CLI it starts. Only what the app needs to run passes: the search path, the
-// locale, a display, and the proxy and CA settings of the network it is on.
-// A caller that wants anything else names it, in `startApp`'s `env`.
-const PASSED = [
-  /^(PATH|TERM|USER|LOGNAME|TMPDIR)$/,
-  /^(LANG|LC_[A-Z]+)$/,
-  /^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)$/,
-  /^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/i,
-  /^(NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/,
-];
+/**
+ * What a terminal of DevHub's has of where it is, to add to `cliEnv`: no
+ * Agent's, and of a Workspace that is not open now.
+ */
+export const terminalOrigin = () => ({
+  [variables().origin]: built("model/paneOrigin").originValue({
+    machine: "local",
+    workspaceId: "00000000-0000-4000-8000-000000000000",
+  }),
+});
 
+/**
+ * `devhub` in the folder `bin`, reaching the DevHub whose user data is at
+ * `userData`: what "Install 'devhub' command in PATH" gives a person.
+ */
+export function installDevhub(bin, userData) {
+  mkdirSync(bin, { recursive: true });
+  const line = built("main/cli/devhubLine").devhubLine(
+    {
+      controlSocket: built("main/cli/protocol").controlSocketPath(userData),
+      launchCommand: NO_LAUNCH,
+    },
+    cliBinary(),
+    '"$@"',
+  );
+  writeFileSync(join(bin, "devhub"), `#!/bin/sh\n${line}\n`, { mode: 0o755 });
+}
+
+/**
+ * Everything under each of `folders` trusted, as Settings ▸ Trust would have
+ * it, before the DevHub of `userData` first starts: an Agent there starts
+ * without asking. What a DevHub has remembered since is left as it is.
+ */
+export function trustUnder(userData, ...folders) {
+  const { readFolderTrust, unitKey, writeFolderTrust } = built(
+    "main/storage/folderTrustFile",
+  );
+  const path = folderTrustPath(userData);
+  if (existsSync(path)) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFolderTrust(path, {
+    ...readFolderTrust(path).remembered,
+    grants: folders.map((folder) => {
+      const unit = {
+        kind: "parent",
+        machine: "local",
+        path: realpathSync(folder),
+      };
+      return {
+        kind: "unit",
+        id: unitKey(unit),
+        unit,
+        grantedAt: new Date().toISOString(),
+      };
+    }),
+  });
+}
+
+/** Where the DevHub of `userData` remembers what is trusted. */
+export const folderTrustPath = (userData) =>
+  join(
+    built("model/profile").ownDirectory(userData),
+    built("main/storage/recordFiles").STATE_FILES.folderTrust,
+  );
+
+/** Whether something on this machine answers on `port`. */
+export const portInUse = (port) =>
+  new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+
+/** A port nobody listens on, for `startApp`'s `port`. */
+export async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+/**
+ * Whether a debugging target is the window's own document. The runner of the
+ * extensions' `ui` parts is a page with an `index.html` too.
+ */
+export const isShellDocument = (target) =>
+  target.type === "page" &&
+  target.url.startsWith(`${built("ipc/origins").SHELL_ORIGIN}/index.html`);
+
+/** An isolated run's environment (`isolated.mjs`), the same on every machine. */
 export function environment(paths, source = process.env) {
-  const env = {};
-  for (const [name, value] of Object.entries(source)) {
-    if (value !== undefined && PASSED.some((pattern) => pattern.test(name)))
-      env[name] = value;
-  }
-  Object.assign(env, {
-    HOME: paths.home,
-    XDG_CONFIG_HOME: paths.config,
-    XDG_STATE_HOME: paths.state,
-    XDG_DATA_HOME: join(paths.home, ".local", "share"),
-    XDG_CACHE_HOME: join(paths.home, ".cache"),
-    TMUX_TMPDIR: paths.tmux,
-    DEVHUB_PROFILE: PROFILE,
+  return {
+    ...isolatedEnvironment(paths, PROFILE, source),
     SHELL: "/bin/bash",
     LANG: "C.UTF-8",
     LC_ALL: "C.UTF-8",
     TZ: "UTC",
     NODE_ENV: "development",
     ELECTRON_ENABLE_LOGGING: "1",
-  });
-  return env;
-}
-
-function userDataDir(env) {
-  const out = execFileSync(
-    electron(),
-    [join(appDir, "out", "main", "profilePaths.js")],
-    {
-      env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
-    },
-  ).toString();
-  const line = out
-    .split("\n")
-    .find((l) => l.startsWith("DEVHUB_USER_DATA_DIR="));
-  if (!line)
-    throw new Error(`profilePaths.js named no user data directory:\n${out}`);
-  return line.slice("DEVHUB_USER_DATA_DIR=".length).replace(/^'|'$/g, "");
+  };
 }
 
 function ask(socket, request, timeoutMs = 20_000) {
@@ -107,11 +168,17 @@ function ask(socket, request, timeoutMs = 20_000) {
     client.on("connect", () => client.write(`${JSON.stringify(request)}\n`));
     client.on("data", (chunk) => {
       buffered += chunk;
-      const end = buffered.indexOf("\n");
-      if (end >= 0) {
+      for (;;) {
+        const end = buffered.indexOf("\n");
+        if (end < 0) return;
+        const answer = JSON.parse(buffered.slice(0, end));
+        buffered = buffered.slice(end + 1);
+        // Still starting: the answer comes once it has.
+        if (answer.held) continue;
         clearTimeout(timer);
         client.end();
-        resolve(JSON.parse(buffered.slice(0, end)));
+        resolve(answer);
+        return;
       }
     });
     client.on("error", (error) => {
@@ -125,7 +192,8 @@ function ask(socket, request, timeoutMs = 20_000) {
  * Options beyond the port and the log: `scale`, the device scale factor; `env`,
  * variables added to the app's environment; `wrap`, ([file, args]) =>
  * [file, args], what actually runs; `seed`, (userData) => void, writes into
- * the user-data directory before the app starts.
+ * the user-data directory before the app starts; `starting`, to be handed the
+ * app as soon as its process is there, not once it has started.
  */
 export async function startApp(
   paths,
@@ -137,10 +205,11 @@ export async function startApp(
     env: extraEnv = {},
     wrap,
     seed,
+    starting = false,
   },
 ) {
   const env = { ...environment(paths), ...extraEnv };
-  const userData = userDataDir(env);
+  const { userDataDirectory: userData, tmuxSocketName } = locations(paths);
   mkdirSync(userData, { recursive: true });
   seed?.(userData);
   const args = [
@@ -165,7 +234,7 @@ export async function startApp(
   });
   const group = ownGroup(child);
   const main = identify(child.pid);
-  const socket = join(userData, "devhub", "control.sock");
+  const socket = built("main/cli/protocol").controlSocketPath(userData);
   const stop = () => {
     signalGroup(group, "SIGKILL");
     // DevHub leaves its tmux server running when it quits (its sessions
@@ -175,7 +244,7 @@ export async function startApp(
     // directory the caller is removing.
     const ask = (...args) => {
       try {
-        return execFileSync(tmux, ["-L", `devhub-${PROFILE}`, ...args], {
+        return execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
           env,
           stdio: ["ignore", "pipe", "ignore"],
         })
@@ -212,7 +281,7 @@ export async function startApp(
   const tmuxSocket = join(
     paths.tmux,
     `tmux-${String(process.getuid?.() ?? 0)}`,
-    `devhub-${PROFILE}`,
+    tmuxSocketName,
   );
   spawn(
     process.execPath,
@@ -221,7 +290,7 @@ export async function startApp(
       "watch",
       processToken(identify(process.pid), process.pid),
       groupToken(group),
-      tmux,
+      tmux(),
       tmuxSocket,
     ],
     {
@@ -232,7 +301,7 @@ export async function startApp(
   ).unref();
   // An app that never came up is ended here: the caller has no handle to.
   try {
-    await waitForControlSocket();
+    if (!starting) await waitForControlSocket();
   } catch (error) {
     stop();
     throw error;
@@ -255,6 +324,11 @@ export async function startApp(
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
+  const cliEnv = {
+    ...env,
+    [variables().controlSocket]: socket,
+    [variables().launchCommand]: JSON.stringify(NO_LAUNCH),
+  };
   return {
     child,
     /** The app's process group, named so that a pid given out since is not it. */
@@ -267,26 +341,18 @@ export async function startApp(
     userData,
     port,
     cliPath: cliBinary(),
-    cliEnv: {
-      ...env,
-      DEVHUB_CONTROL_SOCKET: socket,
-      DEVHUB_LAUNCH_COMMAND: '["/bin/false"]',
-    },
+    cliEnv,
     /** `devhub <args>` from `cwd`, as a person types it. */
     cli(args, cwd) {
       return execFileSync(cliBinary(), args, {
         cwd,
-        env: {
-          ...env,
-          DEVHUB_CONTROL_SOCKET: socket,
-          DEVHUB_LAUNCH_COMMAND: '["/bin/false"]',
-        },
+        env: cliEnv,
         timeout: 30_000,
       }).toString();
     },
     /** The app's own tmux, on the profile's server. */
     tmux(...args) {
-      return execFileSync(tmux, ["-L", `devhub-${PROFILE}`, ...args], {
+      return execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
         env,
         stdio: ["ignore", "pipe", "ignore"],
       }).toString();

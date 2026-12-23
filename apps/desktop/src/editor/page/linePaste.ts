@@ -15,12 +15,12 @@
  *   paste fails (a beep).
  */
 
+import { isVisual, range } from "../core/types";
 import { guiPaste, guiPasteInsert } from "../core/actions/gui";
 import { builtinRegistry } from "../core/builtins";
 import { ACT_KEYS } from "../core/keys";
 import type { ChangeContext, InsertContext } from "../core/context";
 import { registerAsLine } from "../core/cmdline";
-import { isVisual } from "../core/cursors";
 import { tabstop } from "../core/options/indent";
 import { valueText } from "../core/registers";
 import {
@@ -59,23 +59,15 @@ export function lineRegistry(
       run(ctx) {
         const line = text(ctx);
         if (line === "") return;
-        ctx.breakUndo();
+        ctx.breakUndo("edit");
         ctx.cursors.cursors.forEach((c, i) => {
-          const edit = ctx.edit(
-            {
-              startLineNumber: c.head.lineNumber,
-              startColumn: c.head.column,
-              endLineNumber: c.head.lineNumber,
-              endColumn: c.head.column,
-            },
-            line,
-          );
+          const edit = ctx.edit(range(c.head, c.head), line);
           ctx.placeCursor(i, (after) => {
             const end = after.rangeOf(edit);
             return { lineNumber: end.endLineNumber, column: end.endColumn };
           });
         });
-        ctx.breakUndo();
+        ctx.breakUndo("edit");
       },
     }),
     // The Editor's is an alias of `"+P`, which puts the clipboard's lines:
@@ -113,16 +105,9 @@ export function lineRegistry(
                   c.wantX === "eol",
                 )
               : undefined;
-          const range =
-            target?.type === "char"
-              ? target.range
-              : {
-                  startLineNumber: c.head.lineNumber,
-                  startColumn: c.head.column,
-                  endLineNumber: c.head.lineNumber,
-                  endColumn: c.head.column,
-                };
-          const edit = ctx.edit(range, line);
+          const over =
+            target?.type === "char" ? target.range : range(c.head, c.head);
+          const edit = ctx.edit(over, line);
           ctx.placeCursor(i, (after) => {
             const end = after.rangeOf(edit);
             return {

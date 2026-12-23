@@ -10,7 +10,9 @@
  * so a long press on a message's words still selects them.
  */
 
-export const LONG_PRESS_MS = 500;
+import { HELD_MS } from "../model/hand";
+
+export const LONG_PRESS_MS = HELD_MS;
 /** How far a finger may wander and still be holding still, in CSS pixels. */
 export const LONG_PRESS_SLOP = 10;
 

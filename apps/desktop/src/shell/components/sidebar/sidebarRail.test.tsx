@@ -11,7 +11,7 @@
  * what a rail cannot honour is gone, and that the state survives a restart.
  */
 
-import { readFileSync } from "node:fs";
+import { knownItem, pullState } from "../../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -19,24 +19,28 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
-import { scratchModel } from "../../../model/testWorkspaces";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import { scratchModel } from "../../../model/workspaces.testKit";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
 import {
   resetTooltipForTests,
   tooltipRequest,
 } from "../../tooltip/tooltipState";
+import { fakeOf } from "../../../model/fake.testKit";
+import { readSheet } from "../../../../test/sheet";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
-  onMenuCommand: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -48,13 +52,11 @@ afterEach(() => {
 function snapshot(
   collapsed: boolean,
   agent: Record<string, unknown> = {},
-): AppSnapshot {
+): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
@@ -70,7 +72,6 @@ function snapshot(
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: { kind: "available" },
         pinned: true,
         close: { kind: "idle" },
@@ -80,24 +81,17 @@ function snapshot(
             id: "a-1",
             workspaceId: "w-1",
             ordinal: 0,
-            displayName: "Codex",
-            profileId: "p",
-            status: "idle",
-            runtimeHealth: "healthy",
-            controlState: { kind: "running" },
-            unread: "idle",
+            name: "Codex",
+            profile: { id: "p", kind: "claude", chosenModel: undefined },
+            drawn: { status: "idle", unread: "idle" },
+            close: { kind: "idle" },
             activity: undefined,
-            injection: {
-              queued: 0,
-              waitingFor: "nothing_queued",
-              lastResult: undefined,
-            },
             ...agent,
           },
         ],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 /** A repository row with every line the expanded Sidebar can draw. */
@@ -107,19 +101,14 @@ const REPOSITORY = {
   worktree: "/projects/widget",
   mainWorktree: "/projects/widget",
   repositoryUrl: "https://github.com/example/widget",
-  issue: {
-    number: 128,
-    state: "open",
+  issue: knownItem("https://github.com/example/widget/issues/128", {
     title: "Tidy the rail",
-    url: "https://github.com/example/widget/issues/128",
-  },
-  pullRequest: {
-    number: 131,
+  }),
+  pullRequest: knownItem("https://github.com/example/widget/pull/131", {
     state: "draft",
-    conversations: { unresolved: 0, uncounted: 0 },
     title: "Tidy the rail",
-    url: "https://github.com/example/widget/pull/131",
-  },
+    pull: pullState(),
+  }),
 } as const;
 
 function mount(
@@ -129,20 +118,19 @@ function mount(
   agent: Record<string, unknown> = {},
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch,
     openLink,
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    dismissIntentError: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
     repositoryStatus: {
-      sequence: 1,
       workspaces: repository ? [repository] : [],
     },
-  } as unknown as SidebarValue;
+    appearance: undefined,
+    board: undefined,
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot(collapsed, agent)} />
@@ -223,6 +211,48 @@ describe("the collapsed rail", () => {
     expect(
       screen.getByRole("separator", { name: "サイドバーのサイズを変更" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("the Sidebar's edge", () => {
+  it("is dragged by how far the pointer goes, within its bounds, and tells main once, where it is let go", async () => {
+    // jsdom has no pointer capture, nor pointer events.
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.hasPointerCapture = vi.fn(() => false);
+    globalThis.PointerEvent ??= class extends MouseEvent {
+      readonly pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 0;
+      }
+    } as unknown as typeof PointerEvent;
+    const { dispatch } = mount(false);
+    const edge = screen.getByRole("separator", {
+      name: "サイドバーのサイズを変更",
+    });
+    const width = () => edge.getAttribute("aria-valuenow");
+    const move = (clientX: number) =>
+      fireEvent.pointerMove(edge, { clientX, buttons: 1, pointerId: 1 });
+    fireEvent.pointerDown(edge, { button: 0, clientX: 252, pointerId: 1 });
+    move(300);
+    expect(width()).toBe("296");
+    // The page beside it takes the keys back with the button held.
+    fireEvent.blur(window);
+    move(272);
+    expect(width()).toBe("268");
+    move(900);
+    expect(width()).toBe("400");
+    move(312);
+    expect(dispatch).not.toHaveBeenCalled();
+    fireEvent.pointerUp(edge, { clientX: 312, pointerId: 1 });
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: "resize_sidebar", width: 308 }],
+    ]);
+    expect(width()).toBe("308");
+    // Main answered: the width is its own again (here it never moved).
+    await waitFor(() => {
+      expect(width()).toBe("248");
+    });
   });
 });
 
@@ -405,7 +435,7 @@ describe("what a rail entry does under the pointer", () => {
     // box: its words come off and it is told to take no width. The markup is
     // the same in both states — the collapse is drawn — so this is a fact
     // about the stylesheet and there is nowhere else for it to be said.
-    const shell = readFileSync("src/shell/styles/shell.css", "utf8");
+    const shell = readSheet("src/shell/styles/shell.css");
     expect(shell).toContain(
       '.sidebar[data-collapsed="true"] .row-text,\n.sidebar[data-collapsed="true"] .sidebar-empty {\n  display: none;\n}',
     );
@@ -421,10 +451,9 @@ describe("what a rail entry does under the pointer", () => {
    */
   it("names a named Agent first in its rail tooltip, then what it is doing", () => {
     mount(true, undefined, vi.fn(), {
-      displayName: "Investigator",
+      name: "Investigator",
       named: true,
-      status: "working",
-      unread: undefined,
+      drawn: { status: "working", unread: undefined },
       activity: "Reading the reconciler",
     });
     const row = document.querySelector(".agent-row");

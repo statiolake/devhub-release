@@ -2,15 +2,15 @@
  * `=` `gq` `:lsp format` through the fake port, and `gw` left alone.
  */
 
+import { mergeTouching, spansOfLines } from "./lineSpans";
 import { describe, expect, it } from "vitest";
-import type { Feature } from "./languageFeatures";
+import type { Feature } from "../../model/languageRequests";
 import type { TextEdit } from "./types";
-import { mergeSpans, spansOfLines } from "./formatting";
 import {
   FakeLanguageFeatures,
   fakeLanguages,
-} from "./testing/languageFeatures";
-import { vimWithVimKeys as vim } from "./testing/vimKeys";
+} from "./languageFeatures.testKit";
+import { vimWithVimKeys as vim } from "./vimKeys.testKit";
 import { lsp } from "./ex/commands/lsp";
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
@@ -47,7 +47,7 @@ const edit = (
 describe("spans", () => {
   it("merges overlapping and adjacent lines, and groups lines in runs", () => {
     expect(
-      mergeSpans([
+      mergeTouching([
         { start: 5, end: 6 },
         { start: 1, end: 2 },
         { start: 3, end: 3 },

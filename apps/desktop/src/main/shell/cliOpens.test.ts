@@ -1,0 +1,566 @@
+/**
+ * What `devhub` opens (`cliOpens.ts`): a folder, a file where the rule says or
+ * over the terminal it was asked for in, what is told of it, who waits and
+ * where the person is afterwards, and the links of a terminal's output. Over
+ * real folders. The rule itself is `cli/route.test.ts`'s, the way back's
+ * `cli/waitReturn.test.ts`'s, the panes' `pane/*.test.ts`'s.
+ */
+
+import { aPageId } from "../../model/ids.testKit.js";
+import type { PageId } from "../../model/pageId.js";
+import { Refusal } from "../../model/refusal.js";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EditorOpenWire } from "../../ipc/editor.js";
+import type { LinkTarget } from "../../ipc/links.js";
+import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal.js";
+import { TERMINAL_SURFACE_CALLS } from "../../ipc/terminalSurface.js";
+import type { NavigationSelection } from "../../model/appModel.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, agentProfileId, type WorkspaceId } from "../../model/ids.js";
+import type { NavigationContext } from "../../model/navigationContext.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
+import {
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
+import type { PageKind } from "../../model/pageKinds.js";
+import type { PageEntry, PaneProgram, PaneWhat } from "../pane/ports.js";
+import { runtimeById } from "../runtime/registry.js";
+import {
+	answerTerminalLinks,
+	CliOpens,
+	type CliOpensPorts,
+} from "./cliOpens.js";
+import type { PaneWait } from "../pane/paneWaits.js";
+import { checkLinkedFile } from "./fileGone.js";
+import { quietNotices } from "./notices.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
+
+const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
+const TTY = "/dev/ttys001";
+const PAGE = "raaaaaaaa";
+
+let root: string;
+let app: string;
+let scratch: string;
+let file: string;
+beforeEach(() => {
+	root = realpathSync(makeScratchDir("cli-opens"));
+	app = join(root, "app");
+	scratch = join(root, "scratch");
+	mkdirSync(join(app, "src"), { recursive: true });
+	mkdirSync(scratch);
+	file = join(app, "src", "main.ts");
+	writeFileSync(file, "one\n");
+});
+afterEach(() => {
+	removeScratchDir(root);
+});
+
+const program = (
+	cwd: string,
+	more: Partial<PaneProgram> = {},
+): PaneProgram => ({
+	command: "zsh",
+	argv: undefined,
+	title: "",
+	cwd,
+	tty: TTY,
+	dead: false,
+	exitStatus: undefined,
+	exitSignal: undefined,
+	running: undefined,
+	...more,
+});
+
+function world(ports: Partial<CliOpensPorts> = {}) {
+	const model = scratchModel(scratch);
+	const workspace = localWorkspace(app);
+	model.addWorkspace(workspace);
+	const pages: {
+		workspaceId: string;
+		of: PageKind;
+		pane: PageId;
+		page: PageEntry;
+	}[] = [];
+	const pushed: { onto: string; what: PaneWhat }[] = [];
+	const shown: { workspaceId: WorkspaceId; focus: boolean; asker?: string }[] =
+		[];
+	const edited: {
+		workspaceId: string;
+		open: EditorOpenWire;
+		marker?: PaneWait;
+	}[] = [];
+	const folders: string[] = [];
+	const links: { url: string; target: LinkTarget | undefined }[] = [];
+	const told: { agentId: string; path: string; over: boolean }[] = [];
+	const bringToFront = vi.fn();
+	const opens = new CliOpens({
+		model: () => model,
+		notices: quietNotices(),
+		layout: () => ({
+			holder: async (workspaceId, of, is) =>
+				pages.find(
+					(one) =>
+						one.workspaceId === workspaceId && one.of === of && is(one.page),
+				)?.pane,
+			push: async (_workspaceId, onto, what) => {
+				pushed.push({ onto, what });
+				return aPageId("window");
+			},
+		}),
+		editors: () => ({
+			open: (workspaceId, open, marker) => {
+				edited.push({
+					workspaceId,
+					open,
+					...(marker === undefined ? {} : { marker }),
+				});
+			},
+		}),
+		dispatch: async (intent) => {
+			if (intent.type === "select_context") model.selectContext(intent.context);
+		},
+		bringToFront,
+		openFolder: async (location) => {
+			folders.push(location.path);
+		},
+		openLink: async (url, target) => {
+			links.push({ url, target });
+		},
+		openFromConversation: async (agent, path, _selection, over) => {
+			told.push({ agentId: agent, path, over });
+		},
+		checkLinked: (machine, path) =>
+			checkLinkedFile(runtimeById(machine), path, "this Mac"),
+		conversationFolders: () => [app],
+		agentMachine: () => THIS_MACHINE,
+		isOrchestratorAgent: () => false,
+		showWorkspacePage: async (workspaceId, _page, { focus, asker }) => {
+			shown.push({
+				workspaceId,
+				focus,
+				...(asker === undefined ? {} : { asker }),
+			});
+			if (focus) model.selectContext({ kind: "workspace", workspaceId });
+		},
+		...ports,
+	});
+	const select = (context: NavigationContext) => {
+		model.selectContext(context);
+	};
+	const selection = (): NavigationSelection => model.selection;
+	const agent = () => {
+		model.addAgent(
+			workspace.id,
+			AGENT,
+			AgentProfile.create(
+				agentProfileId("codex"),
+				"Codex",
+				"codex",
+				"codex",
+				[],
+				new Map(),
+			),
+		);
+	};
+	/** A terminal of the Workspace's, in its pane. */
+	const terminal = (ran: PaneProgram, id = PAGE, pane = "pane-1") => {
+		pages.push({
+			workspaceId: workspace.id,
+			of: "terminal",
+			pane: aPageId(pane),
+			page: { id, label: "zsh", program: ran },
+		});
+	};
+	return {
+		model,
+		workspace,
+		opens,
+		pages,
+		pushed,
+		shown,
+		edited,
+		folders,
+		links,
+		told,
+		bringToFront,
+		select,
+		selection,
+		agent,
+		terminal,
+	};
+}
+
+const open = (path: string, more: object = {}) =>
+	({ kind: "open", path, cwd: "/", ...more }) as const;
+
+describe("`devhub <path>`", () => {
+	it("opens a folder as a Workspace, and refuses a position or a wait on one", async () => {
+		const { opens, folders, bringToFront } = world();
+		expect(await opens.open(open(app), THIS_MACHINE)).toEqual({
+			message: `${app} を DevHub で開きました。`,
+		});
+		expect(folders).toEqual([app]);
+		expect(bringToFront).toHaveBeenCalledTimes(1);
+		await expect(
+			opens.open(open(app, { position: { line: 1, column: 1 } }), THIS_MACHINE),
+		).rejects.toThrow("行と列はファイルに付けてください");
+		await expect(
+			opens.open(
+				open(app, { waitMarkerPath: join(root, "marker") }),
+				THIS_MACHINE,
+			),
+		).rejects.toThrow("ファイルを渡してください");
+		expect(folders).toEqual([app]);
+	});
+
+	it("puts a file in the Editor of the Workspace that contains it, in front, and says where and why", async () => {
+		const { opens, workspace, shown, edited, bringToFront } = world();
+		const { message } = await opens.open(
+			open(file, { position: { line: 3, column: 5 } }),
+			THIS_MACHINE,
+		);
+		expect(shown).toEqual([{ workspaceId: workspace.id, focus: true }]);
+		expect(edited).toEqual([
+			{
+				workspaceId: workspace.id,
+				open: { path: file, line: 3, column: 5, wait: false },
+			},
+		]);
+		expect(bringToFront).toHaveBeenCalledTimes(1);
+		expect(message).toContain(`${app} のワークスペースのエディタ`);
+		expect(message).toContain("それを含む開いたワークスペースです。");
+	});
+
+	it("puts one no open Workspace contains in Scratch's", async () => {
+		const { opens, model, edited } = world();
+		const outside = join(root, "note.md");
+		writeFileSync(outside, "");
+		const { message } = await opens.open(open(outside), THIS_MACHINE);
+		expect(edited).toEqual([
+			{
+				workspaceId: model.scratchWorkspaceId,
+				open: { path: outside, wait: false },
+			},
+		]);
+		expect(message).toContain(`Scratch (${scratch})`);
+	});
+
+	it("run by an Agent goes beside it and takes neither the keys nor the front, unless someone waits on the edit", async () => {
+		const { opens, workspace, agent, select, shown, edited, bringToFront } =
+			world();
+		agent();
+		select({ kind: "agent", agentId: AGENT });
+		const origin = `local\t${workspace.id}\t${AGENT}`;
+		await opens.open(open(file, { origin }), THIS_MACHINE);
+		expect(shown).toEqual([
+			{ workspaceId: workspace.id, focus: false, asker: AGENT },
+		]);
+		expect(edited[0]!.open).toEqual({ path: file, wait: false, focus: false });
+		expect(bringToFront).not.toHaveBeenCalled();
+
+		// Another machine cannot name it, nor open as if from its pane.
+		await expect(
+			opens.open(open(file, { origin }), machineOfHost("box")),
+		).rejects.toThrow(/届いた経路/u);
+		expect(edited).toHaveLength(1);
+
+		const waitMarkerPath = join(root, "marker");
+		await opens.open(open(file, { origin, waitMarkerPath }), THIS_MACHINE);
+		expect(shown[1]).toMatchObject({ focus: true });
+		expect(edited[1]).toMatchObject({
+			open: { wait: true },
+			marker: { marker: waitMarkerPath, machine: THIS_MACHINE },
+		});
+		expect(bringToFront).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("asked for in one of DevHub's terminals", () => {
+	it("a file opens over that terminal, and the command waits until its pane is gone", async () => {
+		const { opens, workspace, terminal, pushed, edited } = world();
+		terminal(program(app));
+		const marker = join(root, "marker");
+		writeFileSync(marker, "");
+
+		expect(
+			await opens.open(
+				open(file, {
+					tty: TTY,
+					position: { line: 2, column: 1 },
+					terminalMarkerPath: marker,
+				}),
+				THIS_MACHINE,
+			),
+		).toMatchObject({ waiting: true });
+
+		expect(pushed).toEqual([
+			{
+				onto: "pane-1",
+				what: {
+					kind: "new",
+					of: "editor",
+					editor: { file: { path: file, line: 2, column: 1 } },
+				},
+			},
+		]);
+		expect(edited).toEqual([]);
+		expect(existsSync(marker)).toBe(true);
+		opens.endPaneWaits(workspace.id, undefined);
+		await vi.waitFor(() => {
+			expect(existsSync(marker)).toBe(false);
+		});
+	});
+
+	it("`devhub` alone opens an empty Editor over it; anywhere else it only comes to the front", async () => {
+		const { opens, terminal, pushed, selection, bringToFront } = world();
+		terminal(program(app));
+		const before = selection();
+
+		expect(
+			await opens.activate({ kind: "activate", tty: TTY }, THIS_MACHINE),
+		).toEqual({ message: expect.stringContaining("空のエディタ") as unknown });
+		expect(pushed).toEqual([
+			{
+				onto: "pane-1",
+				what: { kind: "new", of: "editor", editor: { buffer: "new" } },
+			},
+		]);
+		expect(bringToFront).not.toHaveBeenCalled();
+
+		await opens.activate(
+			{ kind: "activate", tty: "/dev/ttys009" },
+			THIS_MACHINE,
+		);
+		expect(pushed).toHaveLength(1);
+		expect(bringToFront).toHaveBeenCalledTimes(1);
+		expect(selection()).toEqual(before);
+	});
+});
+
+describe("a `--wait` that ended", () => {
+	const waited = async () => {
+		const made = world();
+		const { opens, model, agent, select, workspace } = made;
+		agent();
+		select({ kind: "agent", agentId: AGENT });
+		const marker = join(root, "marker");
+		await opens.open(open(file, { waitMarkerPath: marker }), THIS_MACHINE);
+		expect(model.selection.context).toEqual({
+			kind: "workspace",
+			workspaceId: workspace.id,
+		});
+		return { ...made, marker };
+	};
+
+	it("is waited for on the machine it was asked from", async () => {
+		const { edited, marker } = await waited();
+		expect(edited[0]?.marker).toEqual({ marker, machine: THIS_MACHINE });
+	});
+
+	it("goes back to where its open came from, once", async () => {
+		const { opens, marker, selection } = await waited();
+		expect(await opens.waitEnded({ marker, machine: THIS_MACHINE })).toContain(
+			"元の場所に戻りました",
+		);
+		expect(selection().context).toEqual({ kind: "agent", agentId: AGENT });
+		expect(await opens.waitEnded({ marker, machine: THIS_MACHINE })).toContain(
+			"そのままです",
+		);
+	});
+
+	it("leaves the person where they went meanwhile", async () => {
+		const { opens, marker, model, select, selection } = await waited();
+		const elsewhere = {
+			kind: "workspace",
+			workspaceId: model.scratchWorkspaceId,
+		} as const;
+		select(elsewhere);
+		expect(await opens.waitEnded({ marker, machine: THIS_MACHINE })).toContain(
+			"そのままです",
+		);
+		expect(selection().context).toEqual(elsewhere);
+	});
+
+	it("says so when what was selected before is gone", async () => {
+		const { opens, marker, model, selection } = await waited();
+		const here = selection();
+		model.agentExited(AGENT);
+		expect(await opens.waitEnded({ marker, machine: THIS_MACHINE })).toContain(
+			"もうありません",
+		);
+		expect(selection()).toEqual(here);
+	});
+});
+
+describe("a link in a terminal's output", () => {
+	it("to a file is read from the terminal's folder, and opens by the rule or, for a glance, over the terminal", async () => {
+		const { opens, workspace, terminal, edited, pushed } = world();
+		terminal(program(join(app, "src")));
+		const surface = pageSurfaceKey(workspace.id, PAGE);
+		const link = {
+			kind: "file",
+			path: "main.ts",
+			range: { kind: "line", line: 4, column: 2 },
+		} as const;
+
+		await opens.openTerminalLink(surface, link, false);
+		expect(edited).toEqual([
+			{
+				workspaceId: workspace.id,
+				open: { path: file, line: 4, column: 2, wait: false },
+			},
+		]);
+		expect(pushed).toEqual([]);
+
+		await opens.openTerminalLink(surface, link, true);
+		expect(edited).toHaveLength(1);
+		expect(pushed).toEqual([
+			{
+				onto: "pane-1",
+				what: {
+					kind: "new",
+					of: "editor",
+					editor: { file: { path: file, line: 4, column: 2 } },
+				},
+			},
+		]);
+	});
+
+	it("is the terminal's it was clicked in, not another's of the Workspace", async () => {
+		const { opens, workspace, terminal, pushed } = world();
+		const other = join(app, "src", "other");
+		mkdirSync(other);
+		writeFileSync(join(other, "main.ts"), "two\n");
+		terminal(program(join(app, "src")));
+		terminal(program(other), "rbbbbbbbb", "pane-2");
+		const second = pageSurfaceKey(workspace.id, "rbbbbbbbb");
+
+		expect(await opens.terminalFile(second, "main.ts")).toMatchObject({
+			file: join(other, "main.ts"),
+			surface: { pane: "pane-2", cwd: other },
+		});
+		expect(
+			await opens.terminalFile(pageSurfaceKey(workspace.id, PAGE), "main.ts"),
+		).toMatchObject({ file, surface: { pane: "pane-1" } });
+
+		await opens.openTerminalLink(
+			second,
+			{ kind: "file", path: "main.ts" },
+			true,
+		);
+		expect(pushed.map((one) => one.onto)).toEqual(["pane-2"]);
+	});
+
+	it("is no file when nothing is there, or its shell runs in a container", async () => {
+		const { opens, workspace, terminal, pages } = world();
+		const surface = pageSurfaceKey(workspace.id, PAGE);
+		terminal(program(app));
+		expect(await opens.terminalFile(surface, "gone.ts")).toBeUndefined();
+		await expect(
+			opens.openTerminalLink(surface, { kind: "file", path: "gone.ts" }, false),
+		).rejects.toThrow("gone.ts");
+		expect(await opens.terminalFile(surface, "src/main.ts")).toMatchObject({
+			file,
+		});
+		pages.length = 0;
+		terminal(program(app, { container: true }));
+		expect(await opens.terminalFile(surface, "src/main.ts")).toBeUndefined();
+	});
+
+	it("in an Agent's terminal opens as one of its conversation", async () => {
+		const { opens, agent, told, edited } = world();
+		agent();
+		await opens.openTerminalLink(
+			agentSurfaceKey(AGENT),
+			{ kind: "file", path: "src/main.ts" },
+			true,
+		);
+		expect(told).toEqual([{ agentId: AGENT, path: file, over: true }]);
+		expect(edited).toEqual([]);
+	});
+
+	it("to a web page opens as any link, or over the terminal in a browser view", async () => {
+		const { opens, workspace, terminal, links, pushed } = world();
+		terminal(program(app));
+		const surface = pageSurfaceKey(workspace.id, PAGE);
+		const url = "https://example.com/";
+		await opens.openTerminalLink(surface, { kind: "url", url }, false);
+		expect(links).toEqual([{ url, target: { workspaceId: workspace.id } }]);
+		expect(pushed).toEqual([]);
+		await opens.openTerminalLink(surface, { kind: "url", url }, true);
+		expect(links).toHaveLength(1);
+		expect(pushed).toEqual([
+			{
+				onto: "pane-1",
+				what: { kind: "new", of: "browser", browser: { url } },
+			},
+		]);
+		// Mail has no page to show over anything.
+		await opens.openTerminalLink(
+			surface,
+			{ kind: "url", url: "mailto:alice@example.com" },
+			true,
+		);
+		expect(links).toHaveLength(2);
+	});
+
+	it("to another app's scheme is refused by main, over the terminal or not", async () => {
+		const { opens, workspace, terminal, links, pushed } = world();
+		terminal(program(app));
+		const surface = pageSurfaceKey(workspace.id, PAGE);
+		for (const url of ["x-custom:run", "ftp://host/a", "file:///etc/passwd"])
+			for (const over of [false, true])
+				await expect(
+					opens.openTerminalLink(surface, { kind: "url", url }, over),
+				).rejects.toThrow(Refusal);
+		expect(links).toEqual([]);
+		expect(pushed).toEqual([]);
+	});
+});
+
+describe("an Issue reference in a terminal's output", () => {
+	it("is its Workspace's repository's, among the ones DevHub knows", async () => {
+		const { opens, workspace, terminal } = world();
+		terminal(program(app));
+		const own = { owner: "alice", repository: "app" };
+		const other = { owner: "alice", repository: "tools" };
+		const heard = new Map<string, (...given: unknown[]) => unknown>();
+		const hear = (
+			channel: string,
+			answer: (...given: never[]) => unknown,
+		): void => {
+			heard.set(channel, answer as (...given: unknown[]) => unknown);
+		};
+		answerTerminalLinks(
+			fakeOf<Parameters<typeof answerTerminalLinks>[0]>("PageIpc", {
+				handle: hear,
+				on: hear,
+			}),
+			opens,
+			() =>
+				({
+					workspaces: [
+						{ workspaceId: workspace.id, issueRepository: own },
+						{ workspaceId: "another", issueRepository: other },
+					],
+				}) as unknown as ReturnType<Parameters<typeof answerTerminalLinks>[2]>,
+		);
+		const asked = (surface: string) =>
+			heard.get(TERMINAL_SURFACE_CALLS.terminalIssueContext.channel)!(
+				{},
+				surface,
+			);
+		expect(await asked(pageSurfaceKey(workspace.id, PAGE))).toEqual({
+			current: own,
+			known: [own, other],
+		});
+	});
+});

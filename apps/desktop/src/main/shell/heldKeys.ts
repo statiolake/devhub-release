@@ -15,6 +15,8 @@
  * the focus is, as it did.
  */
 
+import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
+
 const NAMED: Readonly<Record<string, string>> = {
 	Enter: "Enter",
 	Tab: "Tab",
@@ -74,9 +76,11 @@ export function inputEventsOf(
 		keyCode,
 		modifiers,
 	};
-	// The text a key types comes as an event of its own, after the key.
-	if ([...input.key].length !== 1 || input.control || input.meta) return [down];
-	return [down, { type: "char", keyCode: input.key, modifiers }];
+	// The text a key types comes as an event of its own, after the key;
+	// Return's is the carriage return, by which a field breaks its line.
+	const text = input.key === "Enter" ? "\r" : input.key;
+	if ([...text].length !== 1 || input.control || input.meta) return [down];
+	return [down, { type: "char", keyCode: text, modifiers }];
 }
 
 /**
@@ -89,20 +93,13 @@ export function inputEventsOf(
 export const LANDING_BOUND_MS = 320;
 
 /** The timers this waits on; a test's own. */
-export interface HeldKeysClock {
-	/** Run `run` after `ms`; the cancelling. */
-	after(ms: number, run: () => void): () => void;
+export interface HeldKeysClock extends Pick<Clock, "after"> {
 	/** Run `run` as a task of its own, after what this task started. */
 	soon(run: () => void): void;
 }
 
 const CLOCK: HeldKeysClock = {
-	after: (ms, run) => {
-		const timer = setTimeout(run, ms);
-		return () => {
-			clearTimeout(timer);
-		};
-	},
+	after: SYSTEM_CLOCK.after,
 	soon: (run) => {
 		setImmediate(run);
 	},
@@ -134,7 +131,10 @@ interface Held {
  * was sent) and `landed` ends the waits up to that placement. A key's
  * command that may place the keyboard after a wait of its own (a pane
  * command) says so as it starts (`began`): the keys after it wait until
- * it has placed the keyboard, or ended having placed nothing. The keys
+ * it has placed the keyboard, or ended having placed nothing. A question it
+ * asks on its way (what to open in the new tab) is not where it leads: the
+ * keys are the question's while it stands, and once it is answered the keys
+ * after the answer wait for the command as those after its key did. The keys
  * held are typed again one at a time: each passes `before-input-event`
  * (`hold` knows it again) and may itself be such a command (a second
  * split), so the next is typed only after it was run, in a task of its
@@ -153,9 +153,11 @@ export class HeldKeys {
 	private there = 0;
 	private placement = "";
 	/** The commands begun since the last placement, not ended (`began`). */
-	private running = 0;
-	/** Counted up by each placement: a command begun before it is not waited for. */
-	private generation = 0;
+	private running = new Set<object>();
+	/** Those that go on past the bound: no longer waited for, not ended. */
+	private slow = new Set<object>();
+	/** Those that ran as the question that has the keyboard came. */
+	private asking = new Set<object>();
 	private waiting: Held[] = [];
 	/** The key typed again, until it comes through `hold`. */
 	private expecting: Held | undefined;
@@ -172,14 +174,24 @@ export class HeldKeys {
 		return this.sent;
 	}
 
-	/** A placement on another region (`placement`) is being sent: its number. */
-	placed(placement: string): number {
+	/**
+	 * A placement on another region (`placement`) is being sent: its number.
+	 * `question`: on one that is asked of the person.
+	 */
+	placed(placement: string, question = false): number {
 		this.sent += 1;
 		this.placement = placement;
 		// What was running has shown where the keyboard goes: from here
-		// the keys wait for that, not for the command's end.
-		this.generation += 1;
-		this.running = 0;
+		// the keys wait for that, not for the command's end. A question shows
+		// nothing yet: what ran goes on once it is answered.
+		if (question) {
+			for (const one of [...this.running, ...this.slow]) this.asking.add(one);
+			this.running = new Set();
+		} else {
+			this.running = this.asking;
+			this.asking = new Set();
+		}
+		this.slow = new Set();
 		this.bound();
 		return this.sent;
 	}
@@ -189,14 +201,19 @@ export class HeldKeys {
 	 * returned is called when it ended.
 	 */
 	began(): () => void {
-		const generation = this.generation;
-		this.running += 1;
+		const one = {};
+		this.running.add(one);
 		this.bound();
 		return () => {
-			if (generation !== this.generation) return;
-			this.running -= 1;
-			this.flush();
+			this.asking.delete(one);
+			this.slow.delete(one);
+			if (this.running.delete(one)) this.flush();
 		};
+	}
+
+	/** Whether a key typed now would wait: where it goes is not settled. */
+	unsettled(): boolean {
+		return !this.idle();
 	}
 
 	/** Take `input` if a placement before it has not landed. */
@@ -239,9 +256,10 @@ export class HeldKeys {
 	/** The keys go where the focus is now, or (`drop`) nowhere. */
 	release(drop = false): void {
 		this.there = this.sent;
-		this.generation += 1;
-		this.running = 0;
+		this.running.clear();
+		this.slow.clear();
 		if (drop) {
+			this.asking.clear();
 			this.waiting = [];
 			this.expecting = undefined;
 		}
@@ -251,7 +269,7 @@ export class HeldKeys {
 	private idle(): boolean {
 		return (
 			this.there >= this.sent &&
-			this.running === 0 &&
+			this.running.size === 0 &&
 			this.waiting.length === 0 &&
 			this.expecting === undefined
 		);
@@ -280,8 +298,8 @@ export class HeldKeys {
 				keys: waiting.length + (this.expecting === undefined ? 0 : 1),
 			});
 		this.there = this.sent;
-		this.generation += 1;
-		this.running = 0;
+		for (const one of this.running) this.slow.add(one);
+		this.running = new Set();
 		this.waiting = [];
 		this.expecting = undefined;
 		for (const key of waiting) for (const event of key.events) this.type(event);
@@ -291,7 +309,7 @@ export class HeldKeys {
 	private flush(): void {
 		if (
 			this.expecting === undefined &&
-			this.running === 0 &&
+			this.running.size === 0 &&
 			this.there >= this.sent
 		) {
 			const next = this.waiting.shift();

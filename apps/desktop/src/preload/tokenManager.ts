@@ -4,36 +4,22 @@
  * Two globals, as the Task Manager has: `window.devhubTokenManager` is
  * everything the window is for (`ipc/tokenManager.ts`) — a token report, its
  * copy, closing — and `window.devhub` only the failure contract every DevHub
- * page has.
+ * page has, and the copy of a failure's words.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
-import type { PageBridge } from "../ipc/contract.js";
-import {
-	TOKEN_MANAGER_CHANNELS,
-	type TokenManagerApi,
-} from "../ipc/tokenManager.js";
-import {
-	TOKEN_USAGE_CHANNELS,
-	type TokenQueryWire,
-	type TokenReportWire,
-	type TokenView,
-} from "../ipc/tokenUsage.js";
-import { pageBridge } from "./bridge.js";
+import { contextBridge } from "electron";
+import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
+import { PAGE_CALLS, WINDOW_KEY_CALLS } from "../ipc/page.js";
+import { TOKEN_MANAGER_CALLS } from "../ipc/tokenManager.js";
+import { familyBridge } from "./bridge.js";
 
-const devhub: PageBridge = pageBridge();
-
-const devhubTokenManager: TokenManagerApi = {
-	tokens: (query: TokenQueryWire) =>
-		ipcRenderer.invoke(
-			TOKEN_USAGE_CHANNELS.report,
-			query,
-		) as Promise<TokenReportWire>,
-	copyTokens: (query: TokenQueryWire, view: TokenView) =>
-		ipcRenderer.invoke(TOKEN_USAGE_CHANNELS.copy, query, view) as Promise<void>,
-	close: () =>
-		ipcRenderer.invoke(TOKEN_MANAGER_CHANNELS.close) as Promise<void>,
-};
-
-contextBridge.exposeInMainWorld("devhub", devhub);
-contextBridge.exposeInMainWorld("devhubTokenManager", devhubTokenManager);
+contextBridge.exposeInMainWorld("devhub", {
+	...familyBridge(PAGE_CALLS),
+	...familyBridge(WINDOW_KEY_CALLS),
+	// A failure's 「詳細をコピー」.
+	writeClipboard: familyBridge(CLIPBOARD_CALLS).writeClipboard,
+});
+contextBridge.exposeInMainWorld(
+	"devhubTokenManager",
+	familyBridge(TOKEN_MANAGER_CALLS),
+);

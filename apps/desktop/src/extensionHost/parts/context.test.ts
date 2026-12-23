@@ -1,5 +1,5 @@
+import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
-import type { JsonValue } from "../../ipc/extensionHost.js";
 import { PartContext } from "./context.js";
 
 /** A `ui` part's context over a transport that records what it is asked. */

@@ -24,22 +24,21 @@
  * is better than both waiting for a GPU they share badly.
  */
 
-import { spawn } from "node:child_process";
+import { endedAs, type ProgramEnded } from "../../model/endedWords.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import {
-	VOICE_MAX_SECONDS,
-	VOICE_SAMPLE_RATE,
-	type VoiceLanguage,
-} from "../../ipc/voice.js";
+import { programSaid } from "../../model/programSaid.js";
+import { VOICE_MAX_SECONDS, VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
+import type { VoiceLanguage } from "../../model/voiceInput.js";
 import { needsSpace } from "../../model/spokenText.js";
 import type { Transcriber } from "./dictationStream.js";
-
-export const WHISPER_BINARY = "devhub-whisper";
-export const WHISPER_SERVER_BINARY = "devhub-whisper-server";
+import { Refusal } from "../../model/refusal.js";
+import { failureText, plainReason } from "../../model/failure.js";
+import { SPEECH_PROGRAMS } from "../shell/appRoot.js";
+import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
 
 /**
  * Where the recogniser's programs may be, most specific first: what the
@@ -83,9 +82,9 @@ export function locateWhisper(
 	exists: (path: string) => boolean = existsSync,
 ): WhisperPrograms | undefined {
 	for (const directory of candidates) {
-		const binary = join(directory, WHISPER_BINARY);
+		const binary = join(directory, SPEECH_PROGRAMS.program);
 		if (!exists(binary)) continue;
-		const server = join(directory, WHISPER_SERVER_BINARY);
+		const server = join(directory, SPEECH_PROGRAMS.server);
 		return exists(server)
 			? { directory, binary, server }
 			: { directory, binary };
@@ -201,8 +200,7 @@ const NON_SPEECH =
 /**
  * What Whisper says over silence, noise or a breath because so much of what
  * it learnt from was subtitled video, which ends that way — as a segment of
- * its own. podcast-maker's sanitizer (`TranscriptSanitizer.swift`) drops
- * 「ご視聴ありがとうございました」; these are it and its kin. Only a whole
+ * its own: 「ご視聴ありがとうございました」 and its kin. Only a whole
  * segment is dropped: the same words inside a sentence are words.
  */
 const HALLUCINATIONS: readonly RegExp[] = [
@@ -245,8 +243,68 @@ export function cleanTranscript(raw: string): string {
 
 /** The program's last words, for a failure: its stderr's tail, shortened. */
 function tail(text: string): string {
-	const trimmed = text.trim();
+	const trimmed = programSaid(text);
 	return trimmed.length > 400 ? `…${trimmed.slice(-400)}` : trimmed;
+}
+
+const SMALLER_MODEL =
+	"設定の「音声入力」のモデルが large-v3-turbo なら、small に変えてください。";
+
+/** The recogniser, a program of the app's own, did not start. */
+export function recogniserNotStarted(
+	binary: string,
+	error: NodeJS.ErrnoException,
+): Refusal {
+	return new Refusal(
+		`${binary} could not be started: ${failureText(error)}`,
+		`音声認識のプログラムを起動できませんでした（${plainReason(error.code ?? failureText(error))}）。もう一度試しても同じなら、DevHub を入れ直してください。`,
+		{ cause: error },
+	);
+}
+
+/** The recogniser did not answer in the time a recording is given. */
+export function recogniserTooSlow(
+	deadlineMs: number,
+	cause?: unknown,
+): Refusal {
+	const seconds = String(Math.round(deadlineMs / 1000));
+	return new Refusal(
+		`The recogniser took longer than ${seconds} seconds and was stopped.`,
+		`音声の認識が ${seconds} 秒以内に終わらなかったため、止めました。短く区切って話してください。${SMALLER_MODEL}`,
+		{ cause },
+	);
+}
+
+/** The recogniser was not ready to take audio in the time it is given. */
+export function recogniserNotReady(startupMs: number, said: string): Refusal {
+	const seconds = String(startupMs / 1000);
+	return new Refusal(
+		`The recogniser did not start within ${seconds} seconds${after(said)}`,
+		`音声認識の準備が ${seconds} 秒以内に終わりませんでした。もう一度試してください。${SMALLER_MODEL}`,
+	);
+}
+
+/**
+ * The recogniser ended by itself, having `said` its last lines. Where those
+ * are that the model was not read (whisper.cpp's own words for a file that is
+ * cut short or damaged, and for memory it could not have), the model is the
+ * person's to download again; any other end is the recogniser's fault.
+ */
+export function recogniserStopped(ended: ProgramEnded, said: string): Error {
+	const message = `The recogniser stopped (${endedAs(ended)})${after(said)}`;
+	return /failed to load model|failed to initialize whisper context|invalid model/iu.test(
+		said,
+	)
+		? new Refusal(
+				message,
+				`音声認識モデルを読み込めませんでした。設定の「音声入力」でモデルを削除してからダウンロードし直してください。${SMALLER_MODEL}`,
+			)
+		: new Error(message);
+}
+
+/** The recogniser's own words at the end of a sentence, when it said any. */
+function after(said: string): string {
+	return said.trim() === "" ? "." : `: ${tail(said)}`;
 }
 
 /**
@@ -280,7 +338,7 @@ export class Whisper implements Transcriber {
 			const wav = join(directory, "recording.wav");
 			const outputBase = join(directory, "transcript");
 			await writeFile(wav, wavFile(pcm));
-			await this.spawn(
+			await this.recognise(
 				whisperArgs({
 					model: this.install.model,
 					wav,
@@ -296,40 +354,24 @@ export class Whisper implements Transcriber {
 		}
 	}
 
-	private spawn(args: readonly string[], deadlineMs: number): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const child = spawn(this.install.binary, args, {
-				stdio: ["ignore", "ignore", "pipe"],
-			});
-			let stderr = "";
-			child.stderr.setEncoding("utf8");
-			child.stderr.on("data", (chunk: string) => {
-				stderr = (stderr + chunk).slice(-4000);
-			});
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-				reject(
-					new Error(
-						`The recogniser took longer than ${Math.round(deadlineMs / 1000)} seconds and was stopped.`,
-					),
-				);
-			}, deadlineMs);
-			child.on("error", (error) => {
-				clearTimeout(timer);
-				reject(
-					new Error(`The recogniser could not be started: ${error.message}`),
-				);
-			});
-			child.on("exit", (code, signal) => {
-				clearTimeout(timer);
-				if (code === 0) resolve();
-				else
-					reject(
-						new Error(
-							`The recogniser stopped (${signal ?? `exit code ${String(code)}`})${stderr.trim() ? `: ${tail(stderr)}` : "."}`,
-						),
+	private async recognise(
+		args: readonly string[],
+		deadlineMs: number,
+	): Promise<void> {
+		const ended = await runToEnd({
+			file: this.install.binary,
+			args,
+			timeoutMs: deadlineMs,
+		}).catch((failure: unknown) => {
+			if (!(failure instanceof ProgramFailure)) throw failure;
+			throw failure.end === "timed-out"
+				? recogniserTooSlow(deadlineMs)
+				: recogniserNotStarted(
+						this.install.binary,
+						failure.cause instanceof Error ? failure.cause : failure,
 					);
-			});
 		});
+		if (ended.code !== 0)
+			throw recogniserStopped(ended, ended.stderr.toString("utf8"));
 	}
 }

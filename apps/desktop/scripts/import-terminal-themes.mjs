@@ -209,7 +209,7 @@ Each theme
 
 The copyright of each theme is its author's. Each is used under the licence
 named here, from the source named here. The Apache License 2.0 text is in
-herdr-Apache-2.0.txt beside this file; the MIT text is the collection's above,
+Apache-2.0.txt beside this file; the MIT text is the collection's above,
 with each theme's author as the copyright holder.
 
 ${notice.join("\n\n")}

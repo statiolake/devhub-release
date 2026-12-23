@@ -20,11 +20,12 @@ import { githubAssetUrl, MASON_REGISTRY } from "./fetch.js";
 import {
 	coalesceByTarget,
 	targetHolds,
-	targetName,
-	targetsOf,
+	placeTargetName,
+	candidateTargets,
 	type PlaceTarget,
 	type Targeted,
 } from "./target.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
 
 /** One package of `registry.json`, the fields DevHub reads. */
 export interface RegistryPackage {
@@ -48,10 +49,41 @@ export interface RegistrySource {
 	readonly [key: string]: unknown;
 }
 
+/**
+ * How long installing one package may take, by pip, npm or the place's `go`.
+ * The host waits 10 minutes for its servers (`host/configuration`), so one
+ * that takes longer is said before that.
+ */
+export const SERVER_INSTALL_TIMEOUT_MS = 9 * 60_000;
+
 /** A refusal: what DevHub will not install, said whole. */
-export class PackageRefused extends Error {
+export class PackageRefused extends Refusal {
 	override readonly name = "PackageRefused";
 }
+
+/** `path`, where the program `name` of a package is, from the package's folder: refused outside it. */
+export function withinPackage(
+	packageName: string,
+	name: string,
+	path: string,
+): string {
+	if (path === ".." || path.startsWith("../") || path.startsWith("/"))
+		throw new PackageRefused(
+			`${packageName} の実行ファイル ${name} がパッケージの外にあります (${path})`,
+		);
+	return path;
+}
+
+/**
+ * `why` DevHub cannot install a package, for the person, and what is left to
+ * them: a server they installed themselves.
+ */
+export function cannotInstall(message: string, why: string): PackageRefused {
+	return new PackageRefused(message, `${why}${OWN_SERVER}`);
+}
+
+export const OWN_SERVER =
+	"自分でインストールした言語サーバーなら、設定の [editor.language_servers] で、package を付けずに command に指定して使えます。";
 
 /** A purl (`pkg:github/rust-lang/rust-analyzer@2026-11-30`), read. */
 export interface Purl {
@@ -70,8 +102,9 @@ export function parsePurl(id: string): Purl {
 		id,
 	);
 	if (match === null)
-		throw new PackageRefused(
+		throw cannotInstall(
 			`the registry's source id ${id} is not a purl DevHub reads`,
+			`このパッケージの入手先（${id}）を、DevHub は読めません。`,
 		);
 	const path = (match[2] ?? "")
 		.split("/")
@@ -107,6 +140,7 @@ export class MasonRegistry {
 		if (found === undefined) {
 			throw new PackageRefused(
 				`mason-registry ${this.tag} has no package named ${name}`,
+				`パッケージの一覧（mason-registry ${this.tag}）に ${name} はありません。設定の package の名前を確かめてください。`,
 			);
 		}
 		return found;
@@ -265,8 +299,9 @@ export function planPackage(
 		for (const one of plan.downloads) {
 			const unreadable = unreadableArchive(one.out);
 			if (unreadable !== undefined)
-				throw new PackageRefused(
-					`${plan.package} ${plan.version} (${plan.source.replace(/@[^@]*$/u, "")}) for ${plan.target}: ${unreadable}`,
+				throw cannotInstall(
+					`${plan.package} ${plan.version} (${plan.source.replace(/@[^@]*$/u, "")}) for ${plan.target}: ${unreadable.message}`,
+					unreadable.shown,
 				);
 		}
 	}
@@ -278,19 +313,26 @@ function recipe(
 	version: string | undefined,
 	place: PlaceTarget,
 ): PackagePlan {
-	const target = targetName(place);
+	const target = placeTargetName(place);
 	const source = sourceFor(spec.source, version);
 	const purl = parsePurl(source.id);
 	const resolved = version ?? purl.version;
 	const said = `${spec.name} ${resolved} (${source.id.replace(/@.*$/u, "")}) for ${target}`;
+	const named = `${spec.name} ${resolved} `;
 	if (
 		source.supported_platforms !== undefined &&
 		!source.supported_platforms.some((one) => targetHolds(one, place))
 	) {
-		throw new PackageRefused(
+		throw cannotInstall(
 			`${said}: the package supports ${source.supported_platforms.join(", ")} only`,
+			`${named}は ${target} に対応していません（対応しているのは ${source.supported_platforms.join("、")}）。`,
 		);
 	}
+	const builtFromSource = (): PackageRefused =>
+		cannotInstall(
+			`${said}: it is built from source on the machine it runs on (a "build" recipe), which DevHub does not do`,
+			`${named}は、使うマシンでソースからビルドするパッケージで、DevHub はビルドしません。`,
+		);
 	const context = { version: resolved };
 	const bins = (
 		sourceContext: Record<string, unknown>,
@@ -310,22 +352,26 @@ function recipe(
 	switch (purl.type) {
 		case "github": {
 			if (source.asset === undefined) {
-				throw new PackageRefused(
-					`${said}: it is built from source on the machine it runs on (a "build" recipe), which DevHub does not do`,
-				);
+				throw builtFromSource();
 			}
 			const chosen = coalesceByTarget<Candidate>(
 				interpolateAll(source.asset as Candidate | Candidate[], context, place),
 				place,
 			);
 			if (chosen === undefined) {
-				throw new PackageRefused(
-					`${said}: the release has no asset for this target (it has ${targetsOf(source.asset as never).join(", ")})${libcNote(place)}`,
+				const { message, shown } = libcNote(place);
+				const has = candidateTargets(source.asset as never);
+				throw cannotInstall(
+					`${said}: the release has no asset for this target (it has ${has.join(", ")})${message}`,
+					`${named}のリリースに、${target} 向けのファイルがありません（あるのは ${has.join("、")}）。${shown}`,
 				);
 			}
 			const files = filesOf(chosen["file"]);
 			if (files.length === 0)
-				throw new PackageRefused(`${said}: the asset names no file`);
+				throw cannotInstall(
+					`${said}: the asset names no file`,
+					`${named}のファイルの名前が、パッケージの一覧に書かれていません。`,
+				);
 			const repository = `${purl.namespace ?? ""}/${purl.name}`;
 			const placed = files.map(placement);
 			const normalized = {
@@ -350,23 +396,27 @@ function recipe(
 		}
 		case "generic": {
 			if (source.download === undefined) {
-				throw new PackageRefused(
-					`${said}: it is built from source on the machine it runs on (a "build" recipe), which DevHub does not do`,
-				);
+				throw builtFromSource();
 			}
 			const chosen = coalesceByTarget<Candidate>(
 				source.download as Candidate | Candidate[],
 				place,
 			);
 			if (chosen === undefined) {
-				throw new PackageRefused(
-					`${said}: it has no download for this target (it has ${targetsOf(source.download as never).join(", ")})${libcNote(place)}`,
+				const { message, shown } = libcNote(place);
+				const has = candidateTargets(source.download as never);
+				throw cannotInstall(
+					`${said}: it has no download for this target (it has ${has.join(", ")})${message}`,
+					`${named}に、${target} 向けのダウンロードがありません（あるのは ${has.join("、")}）。${shown}`,
 				);
 			}
 			const interpolated = interpolateAll(chosen, context, place);
 			const files = interpolated["files"];
 			if (files === null || typeof files !== "object")
-				throw new PackageRefused(`${said}: the download names no files`);
+				throw cannotInstall(
+					`${said}: the download names no files`,
+					`${named}のファイルの名前が、パッケージの一覧に書かれていません。`,
+				);
 			return {
 				kind: "files",
 				package: spec.name,
@@ -428,18 +478,24 @@ function recipe(
 			};
 		}
 		case "cargo":
-			throw new PackageRefused(
+			throw cannotInstall(
 				`${said}: a ${purl.type} package is built from source with its toolchain, which DevHub does not do; set \`command\` to a ${purl.name} you built`,
+				`${named}は ${purl.type} でソースからビルドするパッケージで、DevHub はビルドしません。`,
 			);
 		default:
-			throw new PackageRefused(
+			throw cannotInstall(
 				`${said}: DevHub installs github, generic, npm, pypi and golang packages, not ${purl.type}`,
+				`${named}は ${purl.type} のパッケージです。DevHub がインストールできるのは github、generic、npm、pypi、golang のパッケージです。`,
 			);
 	}
 }
 
-function libcNote(place: PlaceTarget): string {
+function libcNote(place: PlaceTarget): Reason {
 	return place.os === "linux" && place.libc === undefined
-		? `; DevHub could not tell this place's C library (${place.libcSaid ?? "nothing said"}), so no _gnu or _musl asset matched`
-		: "";
+		? {
+				message: `; DevHub could not tell this place's C library (${place.libcSaid ?? "nothing said"}), so no _gnu or _musl asset matched`,
+				shown:
+					"C ライブラリの種類が分からなかったため、_gnu と _musl のファイルは選べませんでした。",
+			}
+		: { message: "", shown: "" };
 }

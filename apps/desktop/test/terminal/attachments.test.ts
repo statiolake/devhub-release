@@ -1,13 +1,13 @@
 /**
  * The attachment ledger, on a fake pty host.
  *
- * Ported from the Rust `terminal/pty.rs` tests. What is checked is who owns
- * which view: the receipt, the generation, a surface replacing its own
- * view, an older attach losing to a newer one, and the releases of a page,
- * a target and the app. The view's data path is the pty host's
- * (`src/main/ptyHost/ptyHost.test.ts`).
+ * What is checked is who owns which view: the receipt, the generation, a
+ * surface replacing its own view, an older attach losing to a newer one, and
+ * the releases of a page, a target and the app. The view's data path is the
+ * pty host's (`src/main/ptyHost/ptyHost.test.ts`).
  */
 
+import { aPageId } from "../../src/model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
   AttachmentManager,
@@ -21,6 +21,7 @@ import {
   type TerminalTarget,
 } from "../../src/main/terminal/ports";
 import type { ExitReason } from "../../src/ipc/terminal";
+import { THIS_MACHINE } from "../../src/model/machineId";
 
 const SCRATCH_SURFACE = "page:00000000-0000-4000-8000-00000000005c:rpane0001";
 const WORKSPACE_SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:rpane0001";
@@ -28,9 +29,9 @@ const OTHER_WORKSPACE_SURFACE =
   "page:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:rpane0001";
 
 const SCRATCH_TARGET = pageTarget(
-  "local",
+  THIS_MACHINE,
   "00000000-0000-4000-8000-00000000005c",
-  "r0000000s",
+  aPageId("r0000000s"),
   "/scratch",
 );
 
@@ -38,16 +39,16 @@ function targetFor(surfaceKey: string): TerminalTarget {
   if (surfaceKey === SCRATCH_SURFACE) return SCRATCH_TARGET;
   if (surfaceKey === OTHER_WORKSPACE_SURFACE) {
     return pageTarget(
-      "local",
+      THIS_MACHINE,
       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      "r0000000b",
+      aPageId("r0000000b"),
       "/other",
     );
   }
   return pageTarget(
-    "local",
+    THIS_MACHINE,
     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    "r0000000a",
+    aPageId("r0000000a"),
     "/ws",
   );
 }

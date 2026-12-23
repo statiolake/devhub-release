@@ -4,12 +4,29 @@
  * run that changes nothing.
  */
 
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../../model/config.js";
-import type { DevhubRef } from "../../model/secretRef.js";
+import { parseConfig, parseConfigText } from "../../model/config.js";
+import { readConfig } from "../../model/configReading.js";
+import {
+	devhubRef,
+	parseDevhubRef,
+	type DevhubRef,
+} from "../../model/secretRef.js";
 import { migrateSecrets, migrationWords } from "./migrate.js";
+import { FileSecretStore } from "./secretStore.js";
+import { Refusal } from "../../model/refusal.js";
+import { VERSION, MINIMAL } from "../../model/config.testKit.js";
 
 const KEY = "sk-ant-api03-not-a-real-key";
+
+function secretRefOf(uri: string): DevhubRef {
+	const parsed = parseDevhubRef(uri);
+	if ("problem" in parsed) throw new Error(parsed.problem);
+	return parsed;
+}
 
 /** A store of references beside its items of before, as a fake Keychain. */
 function store(label: "Keychain" | "file", old: Record<string, string>) {
@@ -24,6 +41,8 @@ function store(label: "Keychain" | "file", old: Record<string, string>) {
 			return Promise.resolve();
 		},
 		get: (ref: DevhubRef) => Promise.resolve(current.get(ref.uri)),
+		delete: (ref: DevhubRef) => Promise.resolve(current.delete(ref.uri)),
+		list: () => Promise.resolve([...current.keys()].map(secretRefOf)),
 		legacy: {
 			list: () => Promise.resolve([...legacy.keys()].sort()),
 			has: (name: string) => Promise.resolve(legacy.has(name)),
@@ -45,8 +64,11 @@ function file(text: string | undefined) {
 	};
 }
 
+/** The item the extension's slot of `BEFORE` names. */
+const SLOT = { "docker-hub-token": "a-token" };
+
 const BEFORE = [
-	"version = 1",
+	VERSION,
 	"",
 	"# The key for the API backend.",
 	"[claude]",
@@ -90,6 +112,43 @@ describe("secrets migrate", () => {
 		expect(migrationWords(report)).not.toContain(KEY);
 	});
 
+	it("moves the file store's item named as its new folder with its value in a place at every moment, and goes on where a run was cut off", async () => {
+		const where = mkdtempSync(join(tmpdir(), "devhub-migrate-"));
+		try {
+			writeFileSync(join(where, "local"), KEY, { mode: 0o600 });
+			writeFileSync(join(where, "github-token"), "one-value", { mode: 0o600 });
+			chmodSync(where, 0o700);
+			const keys = new FileSecretStore(where);
+			const ref = devhubRef("local", "local");
+			const set = keys.set.bind(keys);
+			// Cut off after the old file went: the value is where a run finds it.
+			keys.set = (at, value) =>
+				at.uri === ref.uri
+					? Promise.reject(new Refusal("no space left"))
+					: set(at, value);
+			const cut = await migrateSecrets(keys, file(undefined));
+			expect(cut.moved).not.toContain("devhub.local → devhub://local/local");
+			expect(cut.left[0]).toContain("devhub://local.moving/local");
+			expect(await keys.get(devhubRef("local.moving", "local"))).toBe(KEY);
+			expect(JSON.stringify(cut)).not.toContain(KEY);
+
+			keys.set = set;
+			const report = await migrateSecrets(keys, file(undefined));
+			expect(report.left).toEqual([]);
+			expect(report.moved).toContain("devhub.local → devhub://local/local");
+			expect(await keys.get(ref)).toBe(KEY);
+			expect(await keys.get(devhubRef("local", "github-token"))).toBe(
+				"one-value",
+			);
+			expect(await keys.has(devhubRef("local.moving", "local"))).toBe(false);
+			// And again: nothing to move, nothing said.
+			const again = await migrateSecrets(keys, file(undefined));
+			expect([again.moved, again.left]).toEqual([[], []]);
+		} finally {
+			rmSync(where, { recursive: true, force: true });
+		}
+	});
+
 	it("leaves an item whose new place holds another value, saying so", async () => {
 		const keys = store("Keychain", { "github-token": "one-value" });
 		keys.current.set("devhub://local/github-token", "another-value");
@@ -101,9 +160,24 @@ describe("secrets migrate", () => {
 		expect(JSON.stringify(report)).not.toContain("another-value");
 	});
 
+	it("leaves an item whose new place is there and cannot be read, saying why, and writes nothing there", async () => {
+		const keys = store("file", { "github-token": "one-value" });
+		const report = await migrateSecrets(
+			{
+				...keys,
+				get: () => Promise.reject(new Refusal("ほかの人も読み書きできます")),
+			},
+			file(undefined),
+		);
+		expect(report.moved).toEqual([]);
+		expect(report.left[0]).toContain("ほかの人も読み書きできます");
+		expect(keys.legacyItems.get("github-token")).toBe("one-value");
+		expect(keys.current.size).toBe(0);
+	});
+
 	it("rewrites the settings to references, keeping the comments, into a file DevHub accepts", async () => {
 		const settings = file(BEFORE);
-		const report = await migrateSecrets(store("file", {}), settings);
+		const report = await migrateSecrets(store("file", SLOT), settings);
 		const after = settings.held.text!;
 		expect(after).toContain("# The key for the API backend.");
 		expect(after).not.toContain("api_key_secret");
@@ -114,7 +188,7 @@ describe("secrets migrate", () => {
 			"devhub://local/anthropic-api-key.work",
 		]);
 		expect(config.claude.api_switch).toBe(true);
-		expect(config.agentProfiles[0]?.secret_env).toEqual({
+		expect(config.agent_profiles[0]?.secret_env).toEqual({
 			CURSOR_API_KEY: "devhub://local/cursor-api-key",
 		});
 		expect(config.extensions["o/r"]?.secrets).toEqual({
@@ -122,12 +196,40 @@ describe("secrets migrate", () => {
 		});
 		expect(report.rewritten).toHaveLength(5);
 		// The key the environment held is the person's to store: said.
-		expect(report.left.join("\n")).toContain("api_key_env (DEVHUB_KEY)");
+		expect(report.left.join("\n")).toContain("api_key_env（DEVHUB_KEY）");
+	});
+
+	it("leaves every entry DevHub does not use as it is written, and is stopped by none", async () => {
+		const mine = [
+			"nonsense = 1 # ?",
+			"",
+			"[appearance]",
+			'sidebar_density = "compact" # was nicer',
+			'mode = "dusk"',
+			"",
+		].join("\n");
+		const alone = file(BEFORE);
+		await migrateSecrets(store("Keychain", SLOT), alone);
+		const settings = file(BEFORE.replace(MINIMAL, `${MINIMAL}${mine}`));
+		const report = await migrateSecrets(store("Keychain", SLOT), settings);
+		expect(report.rewritten.length).toBeGreaterThan(0);
+		expect(settings.held.text).toBe(
+			alone.held.text!.replace(MINIMAL, `${MINIMAL}${mine}`),
+		);
+		expect(
+			readConfig(parseConfigText(settings.held.text!)).problems.map(
+				(one) => one.path,
+			),
+		).toEqual([
+			["appearance", "sidebar_density"],
+			["nonsense"],
+			["appearance", "mode"],
+		]);
 	});
 
 	it("changes nothing on a second run, and says so", async () => {
 		const settings = file(BEFORE);
-		const keys = store("file", { "cursor-api-key": KEY });
+		const keys = store("file", { ...SLOT, "cursor-api-key": KEY });
 		await migrateSecrets(keys, settings);
 		const once = settings.held.text;
 		const again = await migrateSecrets(keys, settings);
@@ -139,7 +241,7 @@ describe("secrets migrate", () => {
 	it("keeps a profile's secret_env it already has, adding the moved variables", async () => {
 		const settings = file(
 			[
-				"version = 1",
+				VERSION,
 				"[[agent_profiles]]",
 				'id = "codex"',
 				'display_name = "Codex"',
@@ -151,17 +253,73 @@ describe("secrets migrate", () => {
 		);
 		await migrateSecrets(store("file", {}), settings);
 		expect(
-			parseConfig(settings.held.text!).agentProfiles[0]?.secret_env,
+			parseConfig(settings.held.text!).agent_profiles[0]?.secret_env,
 		).toEqual({
 			GITHUB_TOKEN: "devhub://work/github-token",
 			OPENAI_API_KEY: "devhub://local/openai-key",
 		});
 	});
 
-	it("does not touch a file it cannot read as TOML, and says what to do", async () => {
-		const settings = file("version = 1\n[claude\n");
+	it("writes over no secret_env, and leaves what is no name, each said", async () => {
+		const settings = file(
+			[
+				VERSION,
+				"[[agent_profiles]]",
+				'id = "codex"',
+				'display_name = "Codex"',
+				'kind = "codex"',
+				'secret_env = { OPENAI_API_KEY = "devhub://work/openai-key" }',
+				'secrets = { OPENAI_API_KEY = "old-key", GITHUB_TOKEN = "gh", PORT = 5 }',
+				"",
+			].join("\n"),
+		);
 		const report = await migrateSecrets(store("file", {}), settings);
-		expect(settings.held.text).toBe("version = 1\n[claude\n");
+		const text = settings.held.text!;
+		expect(text).toContain('OPENAI_API_KEY = "devhub://work/openai-key"');
+		expect(text).toContain('GITHUB_TOKEN = "devhub://local/gh"');
+		expect(text).toContain(
+			'secrets = { OPENAI_API_KEY = "old-key", PORT = 5 }',
+		);
+		expect(report.rewritten).toHaveLength(1);
+		expect(report.left).toHaveLength(2);
+		expect(report.left.join("\n")).toContain(
+			'secret_env.OPENAI_API_KEY にはすでに "devhub://work/openai-key" があります',
+		);
+		expect(report.left.join("\n")).toContain("secrets.PORT は移しませんでした");
+	});
+
+	it("moves a name of the store wherever a reference is taken, and leaves anything else, not saying what it is", async () => {
+		const settings = file(
+			[
+				VERSION,
+				"[secrets]",
+				'for_agents = ["github-token", "sk-canary"]',
+				"[orchestrator]",
+				'secret_env = { GH_TOKEN = "github-token" }',
+				"",
+			].join("\n"),
+		);
+		const report = await migrateSecrets(
+			store("file", { "github-token": "a-token" }),
+			settings,
+		);
+		expect(settings.held.text).toContain(
+			'for_agents = ["devhub://local/github-token", "sk-canary"]',
+		);
+		expect(settings.held.text).toContain(
+			'secret_env = { GH_TOKEN = "devhub://local/github-token" }',
+		);
+		expect(report.left).toHaveLength(1);
+		expect(report.left[0]).toContain(
+			"secrets.for_agents[1] は移しませんでした",
+		);
+		expect(migrationWords(report)).not.toContain("canary");
+	});
+
+	it("does not touch a file it cannot read as TOML, and says what to do", async () => {
+		const settings = file(`${MINIMAL}[claude\n`);
+		const report = await migrateSecrets(store("file", {}), settings);
+		expect(settings.held.text).toBe(`${MINIMAL}[claude\n`);
 		expect(report.left[0]).toContain("TOML として読めない");
 	});
 });

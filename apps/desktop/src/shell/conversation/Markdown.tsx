@@ -30,9 +30,7 @@
  */
 
 import {
-  createContext,
   memo,
-  useContext,
   useMemo,
   useRef,
   type ReactElement,
@@ -47,6 +45,7 @@ import { CodeBlock } from "./CodeBlock";
 import { FencePreview } from "./Preview";
 import { FileEmbed, InlineImage, isLocalSource } from "./FileEmbed";
 import { Picture } from "./Picture";
+import { holdsItsBytes, RemotePicture, RemotePictures } from "./RemotePicture";
 import { previewKindOfFence } from "./previewKinds";
 import { useConversationActions } from "./ConversationContext";
 import { settledBounds } from "./markdownBlocks";
@@ -60,6 +59,8 @@ import { pathOfHref } from "./textLinks";
 import { FileHrefLink } from "./pathLinks";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
 import { LINKS, SIGILS, SOURCE_LINE } from "./render/markdownHast";
+import { Waiting } from "../components/shell/SurfaceState";
+import { useWaitSaid } from "../motion";
 import { useMarkdownTree } from "./render/useRendered";
 
 /** The syntax tree's element, as react-markdown hands it to a component. */
@@ -139,14 +140,6 @@ export function ExternalLink({
   );
 }
 
-/**
- * Pictures from the web are drawn (the conversation's default). A document
- * that is the person's own file (`gui.document`) draws a placeholder for one
- * instead, unless they asked for them: opening a file is not a request to
- * fetch what it names.
- */
-export const RemoteImagesContext = createContext(true);
-
 /** The source line a block was tagged with, as a prop to pass on. */
 function sourceLineOf(node: Element | undefined): {
   "data-source-line"?: number;
@@ -172,23 +165,6 @@ function SourceBlock({
     <div className="conversation-source-block" {...line}>
       {children}
     </div>
-  );
-}
-
-/** A picture from the web where they are not drawn: its words, and where it is. */
-function RemotePicture({
-  src,
-  alt,
-}: {
-  readonly src: string;
-  readonly alt: string;
-}) {
-  const allowed = useContext(RemoteImagesContext);
-  if (allowed) return <Picture src={src} alt={alt} boxed />;
-  return (
-    <span className="conversation-remote-image" title={src}>
-      {alt || "画像"}（未読み込み: {new URL(src, "https://x").host || src}）
-    </span>
   );
 }
 
@@ -288,11 +264,14 @@ function componentsFor(settled: boolean, depth: number): Components {
         if (!settled || path === undefined) return link;
         return <InlineImage path={path} alt={alt ?? ""} fallback={link} />;
       }
-      // A picture from the web: its size is not known until it has loaded,
-      // so it is drawn in a box of a fixed shape (`Picture.tsx`).
-      return typeof src === "string" ? (
+      if (typeof src !== "string") return null;
+      // Its size is not known until it is decoded, so it is drawn in a box of
+      // a fixed shape (`Picture.tsx`); one from the web, once asked for.
+      return holdsItsBytes(src) ? (
+        <Picture src={src} alt={alt ?? ""} boxed />
+      ) : (
         <RemotePicture src={src} alt={alt ?? ""} />
-      ) : null;
+      );
     },
     a({ href, children }) {
       // A place inside DevHub (`model/devhubLink.ts`): a chip that goes
@@ -339,20 +318,51 @@ function drawn(tree: Root, settled: boolean, depth: number): ReactNode {
   });
 }
 
+/** A document whose tree is being made: its source, as text. */
+function MarkdownSource({ source }: { readonly source: string }) {
+  return <div className="conversation-markdown-source">{source}</div>;
+}
+
+/**
+ * What stands where a document will be while its first tree is made:
+ *
+ * - `source`: its text, on screen and findable from the first frame (an
+ *   answer kept in a conversation);
+ * - `joins`: nothing, as it joins blocks already drawn (a streaming
+ *   answer's), rather than a frame of its marks (`###`), and its source once
+ *   the wait is long (`useWaitSaid`);
+ * - `wait`: the one wait, for a drawing beside its source or of a moment
+ *   (the Editor's preview and its float): never its source, which would be
+ *   the wrong picture first.
+ */
+type Until = "source" | "joins" | "wait";
+
+function Undrawn({
+  source,
+  until,
+}: {
+  readonly source: string;
+  readonly until: Until;
+}) {
+  const late = useWaitSaid(until === "joins");
+  if (until === "wait") return <Waiting line label="Markdown を描画中…" />;
+  return until === "joins" && !late ? null : <MarkdownSource source={source} />;
+}
+
 /**
  * One Markdown document, drawn. `depth` is how many Markdown previews it is
  * inside: 0 for an answer, 1 for a ```markdown block's preview.
  *
- * Its tree is made in a render worker (`render/renderService.ts`); until the
- * first one arrives its source is drawn as text, on screen and findable from
- * the first frame, and a document whose source changed stays drawn as it
- * was until its new tree is there.
+ * Its tree is made in a render worker (`render/renderService.ts`); `until`
+ * is what stands before the first one arrives, and a document whose source
+ * changed stays drawn as it was until its new tree is there.
  */
 export const MarkdownDocument = memo(function MarkdownDocument({
   source,
   settled,
   depth = 0,
   sourceLines = false,
+  until = "source",
 }: {
   readonly source: string;
   readonly settled: boolean;
@@ -365,14 +375,14 @@ export const MarkdownDocument = memo(function MarkdownDocument({
    * `$$…$$` becomes a block of three).
    */
   readonly sourceLines?: boolean;
+  readonly until?: Until;
 }) {
   const tree = useMarkdownTree(
     source,
     !settled ? "unsettled" : sourceLines ? "lines" : "settled",
     true,
   );
-  if (tree === undefined)
-    return <div className="conversation-markdown-source">{source}</div>;
+  if (tree === undefined) return <Undrawn source={source} until={until} />;
   return <>{drawn(tree, settled, depth)}</>;
 });
 
@@ -409,7 +419,12 @@ function useSettled(source: string): Settled {
     for (const end of bounds) {
       const block = source.slice(start, end);
       blocks.push(
-        <MarkdownDocument key={blocks.length} source={block} settled />,
+        <MarkdownDocument
+          key={blocks.length}
+          source={block}
+          settled
+          until="joins"
+        />,
       );
       // A mention is a word, and no word crosses a block's edge (a block
       // ends at a line's end): the blocks' mentions are the prefix's.
@@ -454,6 +469,7 @@ function StreamingMarkdown({
             key={settled.blocks.length}
             source={tail}
             settled={!streaming}
+            until="joins"
           />,
         ];
   return (
@@ -469,24 +485,41 @@ function StreamingMarkdown({
 export function Markdown({
   source,
   streaming,
+  until = "source",
 }: {
   readonly source: string;
   readonly streaming: boolean;
+  /** What stands before one that never streamed is drawn. */
+  readonly until?: Until;
 }) {
   // Once finished it is drawn as the one document it is — a split can only
   // ever be a streaming approximation, because a reference link or a loose
-  // list can reach across it. Its blocks stay drawn until that tree is there.
+  // list can reach across it. The blocks it streamed as stay drawn until that
+  // tree is there; one that never streamed here has no blocks, and asks for
+  // the one tree only.
   const whole = useMarkdownTree(streaming ? undefined : source, "settled");
+  const streamed = useRef(streaming);
+  if (streaming) streamed.current = true;
   const mentions = useMemo(
     () => (streaming ? [] : issueMentions(source)),
     [source, streaming],
   );
-  if (streaming || whole === undefined)
-    return <StreamingMarkdown source={source} streaming={streaming} />;
+  if (streaming || (whole === undefined && streamed.current))
+    return (
+      <RemotePictures>
+        <StreamingMarkdown source={source} streaming={streaming} />
+      </RemotePictures>
+    );
   // One document: a bare `#12` anywhere in it is read by the whole of it.
   return (
     <div className="conversation-markdown">
-      <IssueDocument mentions={mentions}>{drawn(whole, true, 0)}</IssueDocument>
+      {whole === undefined ? (
+        <Undrawn source={source} until={until} />
+      ) : (
+        <IssueDocument mentions={mentions}>
+          {drawn(whole, true, 0)}
+        </IssueDocument>
+      )}
     </div>
   );
 }

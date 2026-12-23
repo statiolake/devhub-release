@@ -2,20 +2,22 @@
  * DevHub's Node on this machine (`Runtime.nodeProgram`), and what Node's
  * permission model does under each Node DevHub runs parts on: Electron's as
  * Node here, the delivered one on a host (`scripts/node-permission-probe.mjs`,
- * `docs/editor-extensions.md`, "Permissions").
+ * `docs/extensions.md`, "Permissions").
  *
  * The probe's answers are stated, not just printed: a new Electron or Node
  * that changes what a flag does fails here, and the design's "Permissions"
  * is read again.
  */
 
+import { needs } from "../../model/needs.testKit.js";
+import { lacksHostTools, lacksPlatform } from "./hostTools.testKit.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { devhubProduct } from "../product.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { APP_ROOT, HOST_TOOLS } from "../shell/appRoot.js";
 import { LocalRuntime } from "./local.js";
 import type { HostToolsManifest } from "./toolDelivery.js";
 
@@ -112,12 +114,13 @@ describe("Node's permission model", () => {
 	// The delivered Node runs where its build does: a Linux machine of an
 	// architecture DevHub delivers for (and on CI's `baseline-cpu`).
 	const platform = `${process.platform}-${process.arch}`;
-	const hostTools = join(APP_ROOT, "out", "host-tools");
-	it.skipIf(
-		!["linux-x64", "linux-arm64"].includes(platform) ||
-			!existsSync(join(hostTools, "manifest.json")),
-	)(
+	const hostTools = HOST_TOOLS;
+	it(
 		"under the delivered Node",
+		{
+			timeout: 180_000,
+			...needs(lacksPlatform("linux-x64", "linux-arm64"), lacksHostTools()),
+		},
 		() => {
 			const manifest = JSON.parse(
 				readFileSync(join(hostTools, "manifest.json"), "utf8"),
@@ -147,6 +150,5 @@ describe("Node's permission model", () => {
 				rmSync(root, { recursive: true, force: true });
 			}
 		},
-		180_000,
 	);
 });

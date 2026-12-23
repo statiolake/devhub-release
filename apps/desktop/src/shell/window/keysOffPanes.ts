@@ -8,6 +8,7 @@
  */
 
 import { useLayoutEffect } from "react";
+import { useWaits } from "./byItself";
 
 let standing = 0;
 
@@ -17,15 +18,16 @@ function say(): void {
   else delete root.dataset["keysOffPanes"];
 }
 
-/** While mounted and `on`, the keys are off the panes. */
+/** While mounted and `on`, the keys are off the panes; not of what waits for them. */
 export function useKeysOffPanes(on = true): void {
+  const waits = useWaits();
   useLayoutEffect(() => {
-    if (!on) return;
+    if (!on || waits) return;
     standing += 1;
     if (standing === 1) say();
     return () => {
       standing -= 1;
       if (standing === 0) say();
     };
-  }, [on]);
+  }, [on, waits]);
 }

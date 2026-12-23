@@ -2,14 +2,17 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
-import { canonicalise, type PathMachine } from "./canonical.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
+import { canonicalise, type CanonicalMachine } from "./canonical.js";
 import { localRuntime } from "../runtime/registry.js";
 
 describe("canonicalising a path the CLI was given", () => {
 	let scratch: string;
 	let real: string;
-	const here: PathMachine = localRuntime();
+	const here: CanonicalMachine = localRuntime();
 
 	beforeAll(() => {
 		scratch = makeScratchDir("cli-canonical");
@@ -19,6 +22,33 @@ describe("canonicalising a path the CLI was given", () => {
 		mkdirSync(join(real, "project", "src"), { recursive: true });
 		writeFileSync(join(real, "project", "src", "main.ts"), "");
 		symlinkSync(join(real, "project"), join(real, "link"));
+	});
+
+	it("takes a link to nothing for where it points, relative and through another link too", async () => {
+		mkdirSync(join(real, "outside", "deep"), { recursive: true });
+		const inside = (name: string) => join(real, "project", name);
+		symlinkSync(join(real, "outside", "new.txt"), inside("dangling"));
+		symlinkSync("../outside/new.txt", inside("relative"));
+		symlinkSync("dangling", inside("twice"));
+		symlinkSync(join(real, "outside", "none"), inside("folder"));
+		// A `..` after a link goes up from where the link leads.
+		symlinkSync(join(real, "outside", "deep"), inside("deep"));
+		symlinkSync("deep/../new.txt", inside("up"));
+		for (const [name, there] of [
+			["dangling", "new.txt"],
+			["relative", "new.txt"],
+			["twice", "new.txt"],
+			["up", "new.txt"],
+			["folder/a.txt", "none/a.txt"],
+		] as const)
+			expect(await canonicalise(here, inside(name)), name).toEqual({
+				path: join(real, "outside", there),
+				exists: false,
+				isDirectory: false,
+			});
+		symlinkSync("round", inside("about"));
+		symlinkSync("about", inside("round"));
+		await expect(canonicalise(here, inside("round"))).rejects.toThrow();
 	});
 
 	afterAll(() => {
@@ -81,7 +111,7 @@ describe("canonicalising a path on another machine", () => {
 	function elsewhere(
 		tree: Readonly<Record<string, "file" | "directory">>,
 		links: Readonly<Record<string, string>> = {},
-	): PathMachine & { readonly asked: string[] } {
+	): CanonicalMachine & { readonly asked: string[] } {
 		const asked: string[] = [];
 		// `/` is a directory on every machine there is, and the walk up ends
 		// there; a fake without one would be testing a filesystem nobody has.
@@ -96,6 +126,7 @@ describe("canonicalising a path on another machine", () => {
 				asked.push(`realpath ${path}`);
 				return Promise.resolve(links[path] ?? path);
 			},
+			linkAt: () => Promise.resolve(undefined),
 		};
 	}
 

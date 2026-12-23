@@ -1,7 +1,7 @@
 /**
- * What a browser tab's container is, and its name — one definition, read by
- * the strip, the address bar, the Agent's words and the comments
- * (`docs/browser.md`, "Containers").
+ * What a browser tab's container is, what may be done in it, and its name —
+ * one definition, which every tab holds and every road asks
+ * (`docs/browser.md`, "The decisions, in one table").
  *
  * - **The full session** (container 0): DevHub's kept profile, the one the
  *   person signs in with.
@@ -16,16 +16,8 @@
  *   Agent), but not one: it is that folder's.
  */
 
-/** The fields of a tab that say its container. */
-export interface ContainerFacts {
-  readonly container: number;
-  /** The trusted folder whose files its container serves, by real path. */
-  readonly folder?: string;
-  /** The Agent whose container it is, as the Sidebar names it; absent: the person's. */
-  readonly owner?: string;
-  /** An Agent's container's name in its namespace. */
-  readonly containerName?: string;
-}
+import { usesBrowser, type AgentGrant } from "./grants.js";
+import { baseName } from "./pathNames.js";
 
 /** The name an Agent gives the full session where it names a container. */
 export const FULL_SESSION_NAME = "full";
@@ -33,80 +25,122 @@ export const FULL_SESSION_NAME = "full";
 /** What an Agent may call a container of its own. */
 export const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/u;
 
+/** A tab's container, held by every tab in it. `number` names it among its browser's. */
 export type BrowserContainer =
-  | { readonly kind: "full" }
+  | { readonly kind: "full"; readonly number: 0 }
   | {
       readonly kind: "secret";
       readonly number: number;
-      /** An Agent's: whose, and its name there. */
-      readonly owner?: string;
-      readonly name?: string;
+      /** An Agent's: whose, by id, and its name in that Agent's namespace; absent: the person's. */
+      readonly of?: { readonly agent: string; readonly name: string };
     }
   | {
       readonly kind: "local";
       readonly number: number;
+      /** The trusted folder whose files it serves, by real path. */
       readonly folder: string;
     };
 
-export function containerOf(tab: ContainerFacts): BrowserContainer {
-  if (tab.folder !== undefined)
-    return { kind: "local", number: tab.container, folder: tab.folder };
-  if (tab.container === 0) return { kind: "full" };
-  return {
-    kind: "secret",
-    number: tab.container,
-    ...(tab.owner === undefined || tab.containerName === undefined
-      ? {}
-      : { owner: tab.owner, name: tab.containerName }),
-  };
+export const FULL_SESSION: BrowserContainer = { kind: "full", number: 0 };
+
+/**
+ * Whether what is done in it is kept: its sign-ins, a site's zoom and
+ * permissions for good, its closed pages, its tabs across a restart, a
+ * comment on a page of it; and handed to an extension. One that is not kept
+ * goes, wiped, with its last tab.
+ */
+export function keeps(container: BrowserContainer): boolean {
+  return container.kind === "full";
 }
 
-/** The last name of a path, as the strip says a folder. */
-function folderName(path: string): string {
-  const parts = path.split(/[/\\]/u).filter((part) => part.length > 0);
-  return parts.at(-1) ?? path;
+/**
+ * Whether an Agent may have a page's certificates go unchecked: never where
+ * the person's sign-ins are, which a page passing for another would be sent.
+ */
+export function mayIgnoreCertificates(container: BrowserContainer): boolean {
+  return container.kind !== "full";
 }
 
-/** How the strip and the address bar name a container: short, and in full. */
-export function containerLabel(tab: ContainerFacts): {
+/** Whether a page in it may go to a file: what its profile serves is held to the folder there (`localFiles.ts`). */
+export function servesFiles(container: BrowserContainer): boolean {
+  return container.kind === "local";
+}
+
+/**
+ * Whether a tab opened beside one of its tabs goes in it: a folder's local
+ * files' is for that folder's pages, and a new tab is not one of them.
+ */
+export function takesNewTabs(container: BrowserContainer): boolean {
+  return container.kind !== "local";
+}
+
+/** The Agent whose it is, by id; undefined: the person's. */
+export function ownerOf(container: BrowserContainer): string | undefined {
+  return container.kind === "secret" ? container.of?.agent : undefined;
+}
+
+/** Whether it is in Agent `agentId`'s reach, with `grants`. */
+export function inReach(
+  container: BrowserContainer,
+  agentId: string,
+  grants: readonly AgentGrant[],
+): boolean {
+  switch (container.kind) {
+    case "full":
+      return grants.includes("full_session");
+    case "secret":
+      return grants.includes("private") && ownerOf(container) === agentId;
+    case "local":
+      return usesBrowser(grants);
+  }
+}
+
+/**
+ * How the strip and the address bar name a container: short, and in full.
+ * `owner`: what the Agent whose it is is called now.
+ */
+export function containerLabel(
+  container: BrowserContainer,
+  owner?: string,
+): {
   readonly short: string;
   readonly full: string;
 } {
-  const container = containerOf(tab);
   switch (container.kind) {
     case "full":
       return {
         short: "Full Session",
         full: "Full Session: 保持しているサインインのあるプロファイル",
       };
-    case "secret":
-      return container.owner === undefined
-        ? {
-            short: `シークレット ${String(container.number)}`,
-            full: `シークレットコンテナ ${String(container.number)}: このタブの内容は何も残らない`,
-          }
-        : {
-            short: `${container.owner}:${container.name ?? ""}`,
-            full: `${container.owner} のシークレットコンテナ ${container.name ?? ""}: このタブの内容は何も残らず、このエージェントが終わると閉じる`,
-          };
+    case "secret": {
+      if (container.of === undefined)
+        return {
+          short: `プライベート ${String(container.number)}`,
+          full: `プライベートコンテナ ${String(container.number)}: このタブの内容は何も残らない`,
+        };
+      const { agent, name } = container.of;
+      return {
+        short: `${owner ?? agent}:${name}`,
+        full: `${owner ?? agent} のプライベートコンテナ ${name}: このタブの内容は何も残らず、このエージェントが終わると閉じる`,
+      };
+    }
     case "local":
       return {
-        short: `ローカル ${folderName(container.folder)}`,
+        short: `ローカル ${baseName(container.folder)}`,
         full: `${container.folder} のローカルファイル: サインインとは別の領域で、このフォルダのファイルだけを開く。何も残らない`,
       };
   }
 }
 
 /** How an Agent is told a tab's container, before 「のタブ」. */
-export function containerWords(tab: ContainerFacts): string {
-  const container = containerOf(tab);
+export function containerWords(container: BrowserContainer): string {
   switch (container.kind) {
     case "full":
       return "Full Session";
     case "secret":
-      return container.name === undefined
-        ? `シークレットコンテナ ${String(container.number)}`
-        : `あなたのシークレットコンテナ ${container.name}`;
+      return container.of === undefined
+        ? `プライベートコンテナ ${String(container.number)}`
+        : `あなたのプライベートコンテナ ${container.of.name}`;
     case "local":
       return `コンテナ ${String(container.number)} (${container.folder} のローカルファイル。そのフォルダのファイルだけで、サインインなし)`;
   }

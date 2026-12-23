@@ -2,7 +2,7 @@
  * One language server's JSON-RPC: Microsoft's `vscode-jsonrpc` over the
  * server's stdin and stdout (`StreamMessageReader`/`StreamMessageWriter`,
  * `createMessageConnection`), with what DevHub needs of it on top
- * (`docs/editor-extensions.md`, "Microsoft's wire, DevHub's client"):
+ * (`docs/language-servers.md`, "Microsoft's wire, DevHub's client"):
  *
  * - **A server's death** fails every call waiting with `LSP_GONE` and
  *   `"<why> before it answered <method>"`, and a call or notification after
@@ -10,7 +10,8 @@
  * - **Anomalies are said**: a request nothing here answers (refused with
  *   MethodNotFound), a notification nothing hears (but `$/`, which LSP lets a
  *   client ignore), a write that failed, and whatever the library's logger
- *   says. Stdout that is not LSP ends the server (`notLsp`).
+ *   says. Stdout that is not LSP ends the server (`notLsp`), and so does a
+ *   message larger than DevHub holds (`MESSAGE_BYTES`), as soon as it says so.
  * - **Handlers get the params as sent** (one star handler each way, so a
  *   request without params is not handed a cancellation token instead).
  * - **Cancellation** is the library's: a request's `CancellationToken`
@@ -37,17 +38,16 @@ import {
   type MessageConnection,
 } from "vscode-jsonrpc/node";
 
+import { failureText } from "../../model/failure.js";
 import type { TraceSink } from "./trace.js";
 
 export { CancellationTokenSource, ResponseError };
 export type { CancellationToken };
 
-type Json = unknown;
-
 /** DevHub's error code: the server went away before it answered. */
 export const LSP_GONE = -32099;
 
-type RequestHandler = (params: Json) => Json | Promise<Json>;
+type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
 export interface LspConnectionOptions {
   /** The server's stdout. */
@@ -62,6 +62,69 @@ export interface LspConnectionOptions {
   readonly notLsp: (why: string) => void;
   /** Where each message is recorded as it is read or written (`trace.ts`). */
   readonly trace?: TraceSink;
+}
+
+/**
+ * The largest message taken. A large project's symbols are tens of megabytes;
+ * past this the host's memory, every server's of the Workspace, is at stake.
+ */
+export const MESSAGE_BYTES = 256 * 1024 * 1024;
+/** The longest header of a message. */
+export const HEADER_BYTES = 16 * 1024;
+
+/**
+ * Follow the messages in `input` by their headers alone, and say once when one
+ * is too large, before its body has come. The library keeps what it is sent
+ * until a message is whole, however large that is said to be.
+ */
+function watchSizes(input: Readable, tooLarge: (why: string) => void): void {
+  let header = "";
+  let body = 0;
+  const over = (why: string): void => {
+    input.off("data", follow);
+    tooLarge(why);
+  };
+  const follow = (chunk: Buffer): void => {
+    let at = 0;
+    while (at < chunk.length) {
+      if (body > 0) {
+        const taken = Math.min(body, chunk.length - at);
+        body -= taken;
+        at += taken;
+        continue;
+      }
+      // Never more of it than a header may be.
+      const before = header.length;
+      header += chunk.toString("latin1", at, at + HEADER_BYTES);
+      const end = header.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (header.length >= HEADER_BYTES) {
+          over(`a header longer than ${String(HEADER_BYTES)} bytes`);
+          return;
+        }
+        at = chunk.length;
+        continue;
+      }
+      at += end + 4 - before;
+      const length = Number(
+        /^content-length:\s*(\d+)/imu.exec(header.slice(0, end))?.[1],
+      );
+      header = "";
+      // No length: the library says so, and the server is ended for it.
+      if (Number.isNaN(length)) {
+        input.off("data", follow);
+        return;
+      }
+      if (length > MESSAGE_BYTES) {
+        over(
+          `a message of ${String(length)} bytes, more than the ${String(MESSAGE_BYTES)} DevHub takes`,
+        );
+        return;
+      }
+      body = length;
+    }
+  };
+  input.on("data", follow);
 }
 
 /** The server's stdout, each message recorded as it is read. */
@@ -97,7 +160,7 @@ class TracedWriter extends StreamMessageWriter {
 }
 
 /** The arguments `vscode-jsonrpc` sends `params` with, exactly as given. */
-function paramsArgs(params: Json): unknown[] {
+function paramsArgs(params: unknown): unknown[] {
   if (params === null || params === undefined) return [];
   if (Array.isArray(params)) return [ParameterStructures.byPosition, ...params];
   if (typeof params === "object") return [ParameterStructures.byName, params];
@@ -109,10 +172,13 @@ export class LspConnection {
   readonly #options: LspConnectionOptions;
   readonly #connection: MessageConnection;
   readonly #requests = new Map<string, RequestHandler>();
-  readonly #notifications = new Map<string, (params: Json) => void>();
-  #otherNotification: (method: string, params: Json) => boolean = () => false;
-  #otherRequest: (method: string, params: Json) => Promise<Json> | undefined =
-    () => undefined;
+  readonly #notifications = new Map<string, (params: unknown) => void>();
+  #otherNotification: (method: string, params: unknown) => boolean = () =>
+    false;
+  #otherRequest: (
+    method: string,
+    params: unknown,
+  ) => Promise<unknown> | undefined = () => undefined;
   readonly #pending = new Set<{
     readonly method: string;
     readonly reject: (error: Error) => void;
@@ -131,14 +197,17 @@ export class LspConnection {
         ? new StreamMessageWriter(options.output)
         : new TracedWriter(options.output, trace);
     reader.onError((error) => {
-      if (!this.#over) options.notLsp(error.message);
+      if (!this.#over) options.notLsp(failureText(error));
     });
     writer.onError(([error]) => {
-      if (!this.#over) options.anomaly(`a write failed: ${error.message}`);
+      if (!this.#over) options.anomaly(`a write failed: ${failureText(error)}`);
     });
     const said = (message: string): void => {
       if (!this.#over) options.anomaly(message);
     };
+    watchSizes(options.input, (why) => {
+      if (!this.#over) options.notLsp(why);
+    });
     this.#connection = createMessageConnection(reader, writer, {
       error: said,
       warn: said,
@@ -174,7 +243,7 @@ export class LspConnection {
     this.#requests.set(method, handler);
   }
 
-  onNotification(method: string, listener: (params: Json) => void): void {
+  onNotification(method: string, listener: (params: unknown) => void): void {
     this.#notifications.set(method, listener);
   }
 
@@ -183,8 +252,8 @@ export class LspConnection {
    * (a part's): `false` and `undefined` when it does not.
    */
   onOther(
-    notification: (method: string, params: Json) => boolean,
-    request: (method: string, params: Json) => Promise<Json> | undefined,
+    notification: (method: string, params: unknown) => boolean,
+    request: (method: string, params: unknown) => Promise<unknown> | undefined,
   ): void {
     this.#otherNotification = notification;
     this.#otherRequest = request;
@@ -193,14 +262,14 @@ export class LspConnection {
   /** Ask the server; cancelling `token` sends `$/cancelRequest`. */
   request(
     method: string,
-    params: Json,
+    params: unknown,
     token?: CancellationToken,
-  ): Promise<Json> {
+  ): Promise<unknown> {
     if (this.#over)
       return Promise.reject(
         new ResponseError(LSP_GONE, `the server had ended before ${method}`),
       );
-    return new Promise<Json>((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       const call = { method, reject };
       this.#pending.add(call);
       const failed = (failure: unknown): void => {
@@ -212,9 +281,9 @@ export class LspConnection {
             failure instanceof Error ? failure : new Error(String(failure)),
           );
       };
-      let sent: Promise<Json>;
+      let sent: Promise<unknown>;
       try {
-        sent = this.#connection.sendRequest<Json>(
+        sent = this.#connection.sendRequest<unknown>(
           method,
           ...paramsArgs(params),
           ...(token ? [token] : []),
@@ -230,12 +299,12 @@ export class LspConnection {
   }
 
   /** Resolves once it is written (or could not be: said), never rejecting. */
-  notify(method: string, params: Json): Promise<void> {
+  notify(method: string, params: unknown): Promise<void> {
     if (this.#over) return Promise.resolve();
     const said = (failure: unknown): void => {
       if (!this.#over)
         this.#options.anomaly(
-          `${method} could not be sent: ${failure instanceof Error ? failure.message : String(failure)}`,
+          `${method} could not be sent: ${failureText(failure)}`,
         );
     };
     try {
@@ -262,7 +331,7 @@ export class LspConnection {
     this.#connection.dispose();
   }
 
-  async #answer(method: string, params: Json): Promise<Json> {
+  async #answer(method: string, params: unknown): Promise<unknown> {
     const handler = this.#requests.get(method);
     const answer =
       handler === undefined
@@ -279,10 +348,7 @@ export class LspConnection {
       return (await (answer ?? handler!(params ?? null))) ?? null;
     } catch (failure: unknown) {
       if (failure instanceof ResponseError) throw failure;
-      throw new ResponseError(
-        ErrorCodes.InternalError,
-        failure instanceof Error ? failure.message : String(failure),
-      );
+      throw new ResponseError(ErrorCodes.InternalError, failureText(failure));
     }
   }
 }

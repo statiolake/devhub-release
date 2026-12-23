@@ -10,6 +10,7 @@ import type { VoiceConsentWire } from "../../ipc/voice.js";
 import { ModelDownloadError, type DownloadOptions } from "./modelDownload.js";
 import type { VoiceModelPin } from "./voiceModels.js";
 import { VoiceSetup, type VoiceSettings } from "./voiceSetup.js";
+import { NO_RECOGNISER } from "../../model/voiceInput.js";
 
 const pin = (id: "small" | "large-v3-turbo", file: string): VoiceModelPin => ({
 	id,
@@ -60,8 +61,8 @@ function harness(
 		settings: {
 			read: () => voice,
 			write: (next) => {
-				voice = next;
-				writes.push(next);
+				voice = { ...voice, ...next };
+				writes.push(voice);
 				return Promise.resolve();
 			},
 		},
@@ -118,7 +119,7 @@ describe("voice input, off by default", () => {
 
 	it("asks before downloading, stating the model, size, host and where it goes", async () => {
 		const { setup, asked, writes, downloads } = harness();
-		await expect(setup.setUp()).resolves.toEqual({ ok: true, value: true });
+		await expect(setup.setUp()).resolves.toBe(true);
 		expect(asked).toEqual([
 			{
 				model: "small",
@@ -140,7 +141,7 @@ describe("voice input, off by default", () => {
 
 	it("stays off and downloads nothing on キャンセル", async () => {
 		const { setup, writes, downloads } = harness({ answer: false });
-		await expect(setup.setUp()).resolves.toEqual({ ok: true, value: false });
+		await expect(setup.setUp()).resolves.toBe(false);
 		expect(writes).toEqual([]);
 		expect(downloads).toEqual([]);
 		expect(setup.status()).toMatchObject({ step: { kind: "enable" } });
@@ -167,16 +168,27 @@ describe("voice input, off by default", () => {
 
 	it("refuses with the reason in a build with no recogniser", async () => {
 		const { setup, asked } = harness({ recogniser: false });
-		await expect(setup.setUp()).resolves.toMatchObject({ ok: false });
+		await expect(setup.setUp()).rejects.toThrow(NO_RECOGNISER);
 		expect(asked).toEqual([]);
 		expect(setup.status()).not.toHaveProperty("step");
+	});
+});
+
+describe("enable", () => {
+	it("answers what the person is asked, and does nothing, until they have agreed to a download", async () => {
+		const { setup, writes, downloads } = harness();
+		await expect(setup.enable("small", false)).resolves.toMatchObject({
+			asks: { model: "small", host: "huggingface.co" },
+		});
+		expect(writes).toEqual([]);
+		expect(downloads).toEqual([]);
 	});
 });
 
 describe("the download", () => {
 	it("reports progress, verifying, then ready — and dictation can read it", async () => {
 		const { setup, downloads, changes } = harness();
-		await setup.enable("small");
+		await setup.enable("small", true);
 		const download = downloads[0]!;
 		download.options.onProgress?.({ received: 50, total: 100 });
 		expect(state(setup)).toEqual({
@@ -203,7 +215,7 @@ describe("the download", () => {
 
 	it("fails with the reason, and the retry downloads again without asking", async () => {
 		const { setup, downloads, asked } = harness();
-		await setup.enable("small");
+		await setup.enable("small", true);
 		downloads[0]!.reject(new ModelDownloadError("接続が切れました。"));
 		await setup.settled();
 		expect(state(setup)).toEqual({
@@ -216,7 +228,7 @@ describe("the download", () => {
 			reason: expect.stringContaining("接続が切れました。") as unknown,
 		});
 		// A press of the microphone is the retry.
-		await expect(setup.setUp()).resolves.toEqual({ ok: true, value: true });
+		await expect(setup.setUp()).resolves.toBe(true);
 		expect(asked).toEqual([]);
 		expect(downloads).toHaveLength(2);
 		downloads[1]!.resolve();
@@ -233,7 +245,7 @@ describe("the download", () => {
 
 	it("stops, deletes what arrived and turns voice off when cancelled", async () => {
 		const { setup, downloads, removed, writes } = harness();
-		await setup.enable("small");
+		await setup.enable("small", true);
 		await setup.cancelDownload();
 		expect(downloads[0]!.options.signal.aborted).toBe(true);
 		expect(removed).toContain("ggml-small.bin");
@@ -243,7 +255,7 @@ describe("the download", () => {
 
 	it("stops when the file is edited to turn voice input off", async () => {
 		const { setup, downloads, edit } = harness();
-		await setup.enable("small");
+		await setup.enable("small", true);
 		edit({ enabled: false, model: "small" });
 		await setup.settled();
 		expect(downloads[0]!.options.signal.aborted).toBe(true);
@@ -277,8 +289,8 @@ describe("turning it off, and the models", () => {
 
 	it("switches model: the new one downloads, the old one's download stops", async () => {
 		const { setup, downloads, writes } = harness();
-		await setup.enable("small");
-		await setup.enable("large-v3-turbo");
+		await setup.enable("small", true);
+		await setup.enable("large-v3-turbo", true);
 		expect(downloads[0]!.options.signal.aborted).toBe(true);
 		expect(downloads[1]!.options.pin.id).toBe("large-v3-turbo");
 		expect(writes.at(-1)).toEqual({ enabled: true, model: "large-v3-turbo" });

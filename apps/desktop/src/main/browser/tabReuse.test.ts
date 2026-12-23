@@ -5,6 +5,7 @@
  * with it. Chromium's views are stood in for.
  */
 
+import { questionsFor } from "../questions/questions.testKit.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
@@ -30,6 +31,14 @@ class FakeContents extends EventEmitter {
 		this.openHandler = handler;
 	};
 	getURL = () => this.url;
+	/** The histories it was given, its page loaded from each (Chromium's own loads it). */
+	readonly restored: unknown[] = [];
+	navigationHistory = {
+		restore: (given: unknown) => {
+			this.restored.push(given);
+			return Promise.resolve();
+		},
+	};
 	loadURL = (url: string) => {
 		this.loads.push(url);
 		return Promise.resolve();
@@ -46,14 +55,18 @@ class FakeContents extends EventEmitter {
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
+import { AgentBrowser } from "./agentBrowser.js";
+import {
+	FULL_SESSION,
+	type BrowserContainer,
+} from "../../model/browserContainer.js";
 import { linkTabAction, samePageKey } from "./tabReuse.js";
 import { pageOf } from "./types.js";
 import {
-	AgentBrowser,
-	FULL_SESSION,
 	WorkspaceBrowserImpl,
 	type BrowserFilePorts,
 } from "./workspaceBrowser.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 /** No file reaches a page in these tests. */
 const NO_FILES: BrowserFilePorts = {
@@ -112,24 +125,42 @@ describe("the same page", () => {
 });
 
 describe("which tab answers a link", () => {
-	const tab = (id: number, url: string, container = FULL_SESSION) => ({
+	const SECRET: BrowserContainer = { kind: "secret", number: 1 };
+	const tab = (
+		id: number,
+		url: string,
+		container: BrowserContainer = FULL_SESSION,
+	) => ({
 		id,
 		url,
 		container,
 	});
 
 	it("opens a tab when none shows the page", () => {
-		expect(linkTabAction([tab(1, `${PR}/files`)], 1, PR, 0)).toEqual({
+		expect(linkTabAction([tab(1, `${PR}/files`)], 1, PR, FULL_SESSION)).toEqual(
+			{
+				kind: "open",
+			},
+		);
+		expect(linkTabAction([], undefined, PR, FULL_SESSION)).toEqual({
 			kind: "open",
 		});
-		expect(linkTabAction([], undefined, PR, 0)).toEqual({ kind: "open" });
 	});
 
 	it("never matches across containers", () => {
-		expect(linkTabAction([tab(1, PR, 2)], 1, PR, FULL_SESSION)).toEqual({
+		expect(
+			linkTabAction(
+				[tab(1, PR, { kind: "secret", number: 2 })],
+				1,
+				PR,
+				FULL_SESSION,
+			),
+		).toEqual({
 			kind: "open",
 		});
-		expect(linkTabAction([tab(1, PR), tab(2, PR, 1)], 1, PR, 1)).toEqual({
+		expect(
+			linkTabAction([tab(1, PR), tab(2, PR, SECRET)], 1, PR, SECRET),
+		).toEqual({
 			kind: "activate",
 			id: 2,
 		});
@@ -137,22 +168,28 @@ describe("which tab answers a link", () => {
 
 	it("prefers the tab in front, else the first in the strip", () => {
 		const tabs = [tab(1, PR), tab(2, "https://example.com/"), tab(3, PR)];
-		expect(linkTabAction(tabs, 3, PR, 0)).toEqual({ kind: "activate", id: 3 });
-		expect(linkTabAction(tabs, 2, PR, 0)).toEqual({ kind: "activate", id: 1 });
+		expect(linkTabAction(tabs, 3, PR, FULL_SESSION)).toEqual({
+			kind: "activate",
+			id: 3,
+		});
+		expect(linkTabAction(tabs, 2, PR, FULL_SESSION)).toEqual({
+			kind: "activate",
+			id: 1,
+		});
 	});
 
 	it("goes to the link's fragment when it names another, and leaves the tab's place otherwise", () => {
 		const there = `${PR}#issuecomment-1`;
-		expect(linkTabAction([tab(1, PR)], 1, there, 0)).toEqual({
+		expect(linkTabAction([tab(1, PR)], 1, there, FULL_SESSION)).toEqual({
 			kind: "activate",
 			id: 1,
 			navigate: there,
 		});
-		expect(linkTabAction([tab(1, there)], 1, there, 0)).toEqual({
+		expect(linkTabAction([tab(1, there)], 1, there, FULL_SESSION)).toEqual({
 			kind: "activate",
 			id: 1,
 		});
-		expect(linkTabAction([tab(1, there)], 1, PR, 0)).toEqual({
+		expect(linkTabAction([tab(1, there)], 1, PR, FULL_SESSION)).toEqual({
 			kind: "activate",
 			id: 1,
 		});
@@ -170,6 +207,7 @@ function browser(attach: Attach = {}) {
 	attach.sessions = sessions;
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 		new WorkspaceBrowserImpl({
+			clearSite: () => Promise.reject(new Error("not in this test")),
 			workspaceId: "w1",
 			profile: {
 				session: sessions.get("persist:w1") as Electron.Session,
@@ -187,7 +225,7 @@ function browser(attach: Attach = {}) {
 				sessions.set(partition, session);
 				return { session: session as unknown as Electron.Session, partition };
 			},
-			audit: {} as never,
+			audit: fakeOf("AuditLog", {}),
 			// Where the tabs' pages are made (`tabViews.ts`), stood in for.
 			pages: {
 				make: (partition) => new FakeContents(sessions.get(partition)) as never,
@@ -196,6 +234,7 @@ function browser(attach: Attach = {}) {
 				},
 				preferences: () => ({}),
 			},
+			targetUrl: () => undefined,
 			changed: () => undefined,
 			onScreen: () => false,
 			pageOnScreen: () => false,
@@ -205,6 +244,7 @@ function browser(attach: Attach = {}) {
 			keys: () => undefined,
 			history: () => undefined,
 			personInput: () => undefined,
+			pressing: () => undefined,
 			cameForward: (tab) => {
 				attach.forward?.push(tab.id);
 			},
@@ -214,6 +254,10 @@ function browser(attach: Attach = {}) {
 			zoomStep: () => undefined,
 			files: NO_FILES,
 			dialogs: { ask: () => () => undefined },
+			handover: {
+				questions: questionsFor().questions,
+				agentName: (id) => id,
+			},
 		});
 	return impl;
 }
@@ -298,7 +342,7 @@ describe("a link to a tab not in the strip yet", () => {
 	});
 });
 
-describe("the tabs kept from the last run (#389)", () => {
+describe("the tabs kept from the last run", () => {
 	const A = "https://example.com/a";
 	const B = "https://example.com/b";
 
@@ -370,7 +414,17 @@ describe("the tabs kept from the last run (#389)", () => {
 		impl.reload(pr!);
 		expect(contentsOf(a!).loads).toEqual([A]);
 		// Its first page is the address entered, not the kept one too.
-		expect(contentsOf(b!).loads).toEqual(["https://example.com/elsewhere"]);
+		// The kept one is behind it.
+		expect(contentsOf(b!).loads).toEqual([]);
+		expect(contentsOf(b!).restored).toEqual([
+			{
+				entries: [
+					{ url: B, title: "" },
+					{ url: "https://example.com/elsewhere", title: "" },
+				],
+				index: 1,
+			},
+		]);
 		expect(contentsOf(pr!).loads).toEqual([PR]);
 		expect(contentsOf(pr!).reloads).toBe(0);
 		// Shown again once loaded: nothing more.

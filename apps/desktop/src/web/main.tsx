@@ -8,15 +8,40 @@ import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installMonoFont, installPalette } from "../shell/appearance";
 import { PageBoundary } from "../shell/PageBoundary";
+import type { AppErrorWire } from "../ipc/failure";
+import {
+  failureWords,
+  installRootFailureHandler,
+  operationFailed,
+  reportUnhandled,
+  subscribeToUnhandled,
+} from "../shell/failure";
 import { reloadPage } from "../shell/pageReload";
-import { createWebBridge, eventStream, httpTransport } from "./bridge";
+import { STREAM_FAILED, STREAM_SIGNED_OUT } from "../ipc/webWire";
+import { createWebBridge } from "./bridge";
+import { loadedAgain } from "./build";
+import { Calls } from "./calls";
+import { openEventStream } from "./eventStream";
+import { Link } from "./link";
 import { installLongPress } from "./longPress";
 import { PhoneUiStore } from "./phoneUi";
+import { documentModel } from "../shell/model/documentModel";
+import { followAddress } from "./here";
 import { createRouter } from "./router";
-import { checkSession, redeemSignInCode, type Standing } from "./pageStart";
+import {
+  askStream,
+  beginSignedIn,
+  checkSession,
+  signOut,
+  type StartStanding,
+} from "./pageStart";
+import { reach } from "./reach";
+import { holdsUnsentWords } from "./unsent";
 import { FailureStore, WebApp } from "./WebApp";
 import { CannotStart, Connecting, SignIn } from "./SignIn";
 import { takeSignInCode } from "./signInCode";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
+import { installFindKeys } from "../shell/find/finds";
 import { listenPageDrops } from "../shell/pageDrops/router";
 import "../shell/styles/tokens.css";
 import "../shell/styles/shell.css";
@@ -24,6 +49,7 @@ import "../shell/styles/macos.css";
 import "../shell/sidebar/sidebarPage.css";
 import "../shell/agents/agentsPage.css";
 import "./web.css";
+import { settingsPath } from "../model/menuPath";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("the phone's page has no #root element");
@@ -32,8 +58,20 @@ const root: Root = createRoot(container);
 // (`docs/page-drops.md`), never the browser's own navigation to the file. A
 // browser's `File` carries no path, so a drop is said to have none.
 listenPageDrops({ pathForFile: () => "" });
+// A browser's find key searches the conversation, all of it: the browser's
+// own finds only what is laid out.
+installFindKeys(document);
+installRoleKeys(document);
+
+/**
+ * Signed out, the page has nothing that tells it DevHub's theme, only the one
+ * it was served in: it is served again when light or dark changes, which in
+ * DevHub's own browser is DevHub changing it.
+ */
+const appearance = window.matchMedia("(prefers-color-scheme: dark)");
 
 function showSignIn(message: string): void {
+  appearance.addEventListener("change", reloadPage);
   root.render(
     <StrictMode>
       <SignIn message={message} />
@@ -55,23 +93,38 @@ function showCannotStart(message: string): void {
  * failure area's — with what was raised before it, which a page that went on
  * to start would otherwise drop.
  */
-const early: string[] = [];
-let raise = (message: string): void => {
-  early.push(message);
-  showCannotStart(message);
+const early: AppErrorWire[] = [];
+let raise = (failure: AppErrorWire): void => {
+  early.push(failure);
+  showCannotStart(failureWords(failure));
 };
-window.addEventListener("error", (event) => raise(event.message));
-window.addEventListener("unhandledrejection", (event) =>
-  raise(
-    event.reason instanceof Error ? event.reason.message : String(event.reason),
-  ),
-);
+subscribeToUnhandled((failure) => {
+  raise(failure);
+});
+installRootFailureHandler();
+
+/**
+ * A page the browser kept whole while it was elsewhere, and shows again (its
+ * back/forward cache), may be of a sign-in that has ended since: it begins
+ * again, by asking.
+ */
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) reloadPage();
+});
 
 /** Where the page stands, drawn: true when it may go on to draw DevHub. */
-function standing(answer: Standing): boolean {
+function standing(answer: StartStanding): boolean {
   if (answer.kind === "signed-in") return true;
   if (answer.kind === "signed-out") showSignIn(answer.message);
-  else showCannotStart(answer.message);
+  else if (answer.kind === "unreachable") showCannotStart(answer.message);
+  // A page the browser kept from before may be another build's than DevHub's:
+  // loaded again, once, it is not. One that still is stays so for as long as
+  // this DevHub runs, whose page on disk is another than it started with.
+  else if (!loadedAgain()) reloadPage();
+  else
+    showCannotStart(
+      "このページは、今動いている DevHub と版が違います。「再試行」で読み込み直しても変わらないときは、DevHub の新しい版が置かれたあと、まだ再起動していません。デスクトップで DevHub を終了して開き直してから、もう一度「再試行」を押してください。",
+    );
   return false;
 }
 
@@ -83,56 +136,92 @@ async function start(): Promise<void> {
   );
   const code = takeSignInCode(window);
   const router = createRouter(window);
-  if (code !== undefined && !standing(await redeemSignInCode(code))) return;
-  if (!standing(await checkSession())) return;
+  if (!standing(await beginSignedIn(code))) return;
   const failures = new FailureStore();
   const phoneUi = new PhoneUiStore();
-  const source = new EventSource("/api/events");
   let ended = false;
   const signedOut = (message: string) => {
     if (ended) return;
     ended = true;
-    source.close();
+    link.end();
     showSignIn(message);
   };
-  // The browser opens a dropped stream again by itself, unless the server
-  // refused it (a sign-in ended while the phone slept): then the page says
-  // why, rather than going on showing what it last had.
-  source.addEventListener("error", () => {
-    if (source.readyState !== EventSource.CLOSED || ended) return;
-    void checkSession().then((answer) => {
-      if (answer.kind === "signed-out") signedOut(answer.message);
-      else
-        failures.raise(
-          answer.kind === "unreachable"
-            ? `${answer.message} 接続できるようになったらページを再読み込みしてください。`
-            : "ページが DevHub から更新を受け取らなくなりました。最新の状態を見るには再読み込みしてください。",
-        );
-    });
+  const link = new Link({
+    open: (has) => openEventStream(has),
+    check: async (signal) => (await reach(checkSession, signal)).answer,
+    // Not one of the page's calls: they wait for the link, which this asks.
+    ask: (id, question, signal) =>
+      reach((options) => askStream(id, question, options), signal),
+    onSignedOut: signedOut,
+    visible: () => document.visibilityState === "visible",
   });
-  const stream = eventStream(source);
-  stream.on("signed-out", () =>
+  link.on(STREAM_SIGNED_OUT, () =>
     signedOut(
       "このスマートフォンはサインアウトされました。DevHub で新しい QR コードを読み取ってください。",
     ),
   );
+  link.on(STREAM_FAILED, (said) =>
+    failures.raise((said as { readonly error: AppErrorWire }).error),
+  );
+  const calls = new Calls({ link, onSignedOut: signedOut });
   window.devhub = createWebBridge({
-    transport: httpTransport(signedOut),
-    stream,
+    transport: calls,
+    stream: link,
     router,
-    raiseFailure: (error) => failures.raise(error.summary),
+    raiseFailure: failures.raise,
     ui: phoneUi,
   });
+  followAddress(router, documentModel());
+  // A phone unlocked or back on a network finds out at once whether what it
+  // shows still stands, not when a silence has lasted long enough.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    link.shown();
+    renew();
+  });
+  window.addEventListener("online", link.shown);
+  window.addEventListener("offline", link.doubt);
+  // DevHub was started again, of the same build or another: the page is begun
+  // again with it, unless that would lose something of the person's; then a
+  // notice asks (`OutOfTouch`).
+  const renew = () => {
+    if (
+      link.state().kind === "replaced" &&
+      !calls.pending &&
+      failures.current().length === 0 &&
+      !holdsUnsentWords(document)
+    )
+      reloadPage();
+  };
+  link.subscribe(renew);
+  // Once whoever asked has the answer: a draft DevHub took is held up no more.
+  calls.subscribe(() => setTimeout(renew));
+  link.begin();
+  // The marks of the notices. The page has most to say when it cannot reach
+  // DevHub, and then the font could not be fetched any more.
+  void document.fonts.load("1em codicon");
   // A long press is a right click: every row's menu, as on the desktop.
   installLongPress(document);
   installPalette(document);
   installMonoFont(document);
-  const signOut = () => {
-    void fetch("/api/signout", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    }).then(() => signedOut("サインアウトしました。"));
+  const leave = () => {
+    void signOut().then((answer) => {
+      if (answer.kind === "signed-out") signedOut(answer.message);
+      else if (answer.kind === "unreachable") {
+        link.doubt();
+        failures.raise(
+          operationFailed(
+            "サインアウトできたかどうかを確認できませんでした。",
+            `${answer.message}接続が戻ってからもう一度サインアウトするか、デスクトップの DevHub の ${settingsPath("General", "スマートフォン")} で、このスマートフォンをサインアウトさせてください。`,
+          ),
+        );
+      } else if (answer.kind === "another-build") {
+        failures.raise(
+          operationFailed("サインアウトできませんでした。", answer.message),
+        );
+        link.anotherBuild();
+      }
+    });
   };
   root.render(
     <StrictMode>
@@ -141,15 +230,14 @@ async function start(): Promise<void> {
           router={router}
           failures={failures}
           phoneUi={phoneUi}
-          signOut={signOut}
+          touch={{ link, calls, reload: reloadPage }}
+          signOut={leave}
         />
       </PageBoundary>
     </StrictMode>,
   );
   raise = failures.raise;
-  for (const message of early.splice(0)) failures.raise(message);
+  for (const failure of early.splice(0)) failures.raise(failure);
 }
 
-start().catch((error: unknown) =>
-  raise(error instanceof Error ? error.message : String(error)),
-);
+start().catch(reportUnhandled);

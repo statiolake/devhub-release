@@ -14,10 +14,18 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applyEvent, type ConversationEvent } from "../../model/conversation";
+import { applyEvent } from "../../model/transcriptFold";
+import type { ConversationEvent } from "../../model/conversation";
 import { CURRENT_HIGHLIGHT, MATCH_HIGHLIGHT } from "./findHighlights";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { assistant, put, tool, transcriptOf, user } from "./transcriptFixtures";
+import { shedMotion, wearMotion } from "../motion.testKit";
+import { draw, entry, installResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
 
 /**
  * jsdom has no CSS Custom Highlight API: a registry that keeps what the page
@@ -48,7 +56,10 @@ beforeAll(() => {
 beforeEach(() => {
   highlights.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  shedMotion();
+});
 
 function marked(name: string): string[] {
   return [...(highlights.get(name) ?? [])].map((range) => range.toString());
@@ -88,7 +99,7 @@ function search(query: string) {
 }
 
 function count(): string {
-  return document.querySelector(".conversation-find-count")!.textContent!;
+  return document.querySelector(".find-bar-count")!.textContent!;
 }
 
 /** The count, once the search has run its slices. */
@@ -97,17 +108,17 @@ async function counted(text: string) {
 }
 
 const EVENTS: ConversationEvent[] = [
-  put(user("u1", "Where is the parser configured?")),
-  put(assistant("a1", "The **parser** reads `parser.toml` first.")),
-  put(
+  entryEvent(user("u1", "Where is the parser configured?")),
+  entryEvent(assistant("a1", "The **parser** reads `parser.toml` first.")),
+  entryEvent(
     tool("t1", "Bash: cat config", {
       input: { command: "cat config" },
       output: [{ kind: "text", text: "[parser]\nstrict = true" }],
     }),
   ),
-  put(assistant("a2", "Done.")),
+  entryEvent(assistant("a2", "Done.")),
 ];
-const CONVERSATION = transcriptOf(EVENTS);
+const CONVERSATION = foldedTranscript(EVENTS);
 
 describe("the find bar", () => {
   it("opens on Cmd+F in the composer, with the keyboard in its field, saying what it searches", async () => {
@@ -115,7 +126,7 @@ describe("the find bar", () => {
     composer().focus();
     openFind();
     expect(
-      screen.getByRole("search", { name: "会話内を検索" }),
+      screen.getByRole("search", { name: "ページ内を検索" }),
     ).toBeInTheDocument();
     expect(field()).toHaveFocus();
     expect(screen.getByRole("search")).toHaveTextContent("会話を検索中");
@@ -131,6 +142,25 @@ describe("the find bar", () => {
     expect(field()).toHaveFocus();
   });
 
+  it("is the same bar when opened again before it has left, the keyboard in its field and its words selected", async () => {
+    wearMotion("--motion-exit");
+    draw(CONVERSATION);
+    openFind();
+    search("parser");
+    await counted("4 / 4");
+    const bar = field();
+    press(bar, "Escape");
+    expect(composer()).toHaveFocus();
+    expect(bar.closest("[inert]")).not.toBeNull();
+    openFind();
+    expect(field()).toBe(bar);
+    expect(bar.closest("[inert]")).toBeNull();
+    expect(bar).toHaveFocus();
+    expect(bar.value.slice(bar.selectionStart!, bar.selectionEnd!)).toBe(
+      "parser",
+    );
+  });
+
   it("steps with F3 with the keyboard nowhere", async () => {
     draw(CONVERSATION);
     openFind(document.body);
@@ -141,15 +171,10 @@ describe("the find bar", () => {
     await counted("3 / 4");
   });
 
-  it("leaves Cmd+F alone while the pane is not the one shown, or when typed outside it", () => {
+  it("leaves Cmd+F alone while the pane is not the one shown", () => {
     const view = draw(CONVERSATION);
-    const elsewhere = document.createElement("input");
-    document.body.append(elsewhere);
-    openFind(elsewhere);
-    expect(screen.queryByRole("search")).toBeNull();
     view.redraw(CONVERSATION, true);
     openFind(document.body);
-    elsewhere.remove();
     expect(screen.queryByRole("search", { hidden: true })).toBeNull();
   });
 
@@ -202,6 +227,19 @@ describe("the find bar", () => {
     await counted("4 / 4");
   });
 
+  it("keeps the keyboard in its field as its switches and arrows are pressed", async () => {
+    draw(CONVERSATION);
+    openFind();
+    search("parser");
+    await waitFor(() => expect(count()).not.toBe("検索中…"));
+    for (const name of ["大文字と小文字を区別", "前の一致"])
+      expect(fireEvent.mouseDown(screen.getByRole("button", { name }))).toBe(
+        false,
+      );
+    // The field's own press puts the caret.
+    expect(fireEvent.mouseDown(field())).toBe(true);
+  });
+
   it("leaves F3 alone while closed", () => {
     draw(CONVERSATION);
     const event = new KeyboardEvent("keydown", {
@@ -228,8 +266,8 @@ describe("the find bar", () => {
 
   it("opens a readable view cut by its Clip when a match in it becomes current", async () => {
     draw(
-      transcriptOf([
-        put(
+      foldedTranscript([
+        entryEvent(
           tool("e1", "Edit: src/app.ts", {
             name: "編集",
             change: [
@@ -255,7 +293,7 @@ describe("the find bar", () => {
     const long = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`).join(
       "\n",
     );
-    draw(transcriptOf([put(user("o1", long, "other"))]));
+    draw(foldedTranscript([entryEvent(user("o1", long, "other"))]));
     const rest = entry("o1").querySelector(".conversation-other-rest")!;
     expect(rest).not.toBeVisible();
     openFind(document.body.querySelector(".conversation-surface")!);
@@ -279,6 +317,20 @@ describe("the find bar", () => {
     await waitFor(() => expect(marked(MATCH_HIGHLIGHT)).toEqual([]));
   });
 
+  it("matches whole words only when asked to", async () => {
+    draw(
+      foldedTranscript([
+        entryEvent(user("u1", "parse the parser, then re-parse")),
+      ]),
+    );
+    openFind();
+    search("parse");
+    await counted("3 / 3");
+    fireEvent.click(screen.getByRole("button", { name: "単語単位で検索" }));
+    await counted("2 / 2");
+    await waitFor(() => expect(marked(MATCH_HIGHLIGHT)).toHaveLength(2));
+  });
+
   it("counts again as the conversation grows, and the current match stays put", async () => {
     const view = draw(CONVERSATION);
     openFind();
@@ -288,7 +340,10 @@ describe("the find bar", () => {
     await waitFor(() => expect(currentEntry()).toBe("a1"));
     act(() => {
       view.redraw(
-        applyEvent(CONVERSATION, put(assistant("a3", "One more parser note."))),
+        applyEvent(
+          CONVERSATION,
+          entryEvent(assistant("a3", "One more parser note.")),
+        ),
       );
     });
     await counted("3 / 5");
@@ -336,9 +391,9 @@ describe("the find bar", () => {
 
   it("searches only the subagent that fills the pane, and says so", async () => {
     draw(
-      transcriptOf([
-        put(user("u1", "survey the parser")),
-        put(
+      foldedTranscript([
+        entryEvent(user("u1", "survey the parser")),
+        entryEvent(
           tool("s1", "Task: Alpha", {
             name: "タスク",
             status: "running",
@@ -351,7 +406,9 @@ describe("the find bar", () => {
             },
           }),
         ),
-        put(assistant("s1-a", "The parser is in src.", { parent: "s1" })),
+        entryEvent(
+          assistant("s1-a", "The parser is in src.", { parent: "s1" }),
+        ),
       ]),
     );
     fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));

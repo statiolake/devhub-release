@@ -4,7 +4,7 @@
  * `docs/devhub-cli.md`).
  *
  * The same `ToolDelivery` tmux and bash are carried by, so a host
- * installs it the same way — `~/<serverDataFolderName>/<tool>/<version>/bin/
+ * installs it the same way — `~/.devhub-server/<tool>/<version>/bin/
  * <tool>`, asked before and after — and only where the bytes come from
  * differs. The app build leaves one static binary per platform in
  * `out/cli/<os>-<arch>/<tool>` and their digests in `out/cli/SHA256SUMS`
@@ -26,6 +26,8 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostTool, ToolDelivery, ToolTarball } from "./toolDelivery.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
+import { appCopyDamaged, appLacks, appLacksFor } from "./appPrograms.js";
 
 export class BundledToolDelivery implements ToolDelivery {
 	readonly tool: HostTool;
@@ -33,7 +35,7 @@ export class BundledToolDelivery implements ToolDelivery {
 	readonly directory: string;
 	readonly #root: string;
 	readonly #sums: ReadonlyMap<string, string>;
-	readonly #missing: string | undefined;
+	readonly #missing: Reason | undefined;
 
 	/**
 	 * `root` is the build's `out/cli`. A build without it (`SHA256SUMS` not
@@ -53,9 +55,12 @@ export class BundledToolDelivery implements ToolDelivery {
 		}
 		this.#missing =
 			text === undefined
-				? `${sumsPath} is not there, so no machine can be given a '${tool}' ` +
-					"command. It is produced by `pnpm --filter @devhub/desktop build` " +
-					"(the build:devhub-cli step)."
+				? appLacks(
+						tool,
+						`${sumsPath} is not there, so no machine can be given a '${tool}' ` +
+							"command. It is produced by `pnpm --filter @devhub/desktop build` " +
+							"(the build:devhub-cli step).",
+					)
 				: undefined;
 		this.version =
 			text === undefined ? "" : sha256Of(Buffer.from(text)).slice(0, 12);
@@ -63,11 +68,14 @@ export class BundledToolDelivery implements ToolDelivery {
 	}
 
 	async tarball(platform: string): Promise<ToolTarball> {
-		if (this.#missing !== undefined) throw new Error(this.#missing);
+		if (this.#missing !== undefined)
+			throw new Refusal(this.#missing.message, this.#missing.shown);
 		const name = `${platform}/${this.tool}`;
 		const pinned = this.#sums.get(name);
 		if (pinned === undefined) {
-			throw new Error(
+			throw appLacksFor(
+				this.tool,
+				platform,
 				`this build of DevHub has no ${this.tool} for ${platform} ` +
 					`(${join(this.#root, "SHA256SUMS")} lists ${[...this.#sums.keys()].join(", ")})`,
 			);
@@ -76,10 +84,7 @@ export class BundledToolDelivery implements ToolDelivery {
 		const bytes = new Uint8Array(await readFile(path));
 		const digest = sha256Of(bytes);
 		if (digest !== pinned) {
-			throw new Error(
-				`${path} hashes to ${digest}, and the build said ${pinned}: ` +
-					"the app's own copy is damaged",
-			);
+			throw appCopyDamaged(this.tool, path, digest, pinned);
 		}
 		return {
 			bytes,

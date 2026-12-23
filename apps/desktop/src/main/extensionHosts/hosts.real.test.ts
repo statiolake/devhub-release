@@ -11,7 +11,10 @@
  * `host/status`, in which each asks every other peer it holds.
  */
 
+import { THIS_MACHINE } from "../../model/machineId.js";
 import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { identify, isRunning, signalProcess } from "../ownedProcess.testKit.js";
 import { ExtensionHost } from "../../extensionHost/host.js";
@@ -37,6 +40,7 @@ import {
 	type WorkspacePlaces,
 } from "./hosts.js";
 import { realHosts, type RealHosts } from "./realHosts.fixture.js";
+import { bothRead } from "../../model/refusal.js";
 
 let fixture: RealHosts;
 let script: HostScript;
@@ -63,6 +67,7 @@ function inProcessUiHost(): UiHostProcess {
 		connect: (message, port) => host.connect(message.peer, channelOfPort(port)),
 		onExit: () => undefined,
 		kill: () => host.closeAll(),
+		lastStderr: () => "",
 	};
 }
 
@@ -116,8 +121,10 @@ function supervise(
 		programsCovered: (_workspace, targets) =>
 			Promise.resolve(targets.map(() => undefined)),
 	},
+	deadline: Pick<ExtensionHostsPorts, "helloMs"> &
+		Partial<Pick<ExtensionHostsPorts, "hostProgram">> = {},
 ): ExtensionHosts {
-	const local = places.machine.id === "local" ? places.machine : undefined;
+	const local = places.machine.id === THIS_MACHINE ? places.machine : undefined;
 	hosts = new ExtensionHosts({
 		channel,
 		launchUiHost: inProcessUiHost,
@@ -127,9 +134,10 @@ function supervise(
 			deliver: () => Promise.reject(new Error("no extension here")),
 			runUi: () => Promise.reject(new Error("no extension here")),
 			service: () => Promise.resolve(null),
-			paths: () => Promise.resolve([]),
+			files: () => Promise.resolve([]),
 			uiHostGone: () => undefined,
 		},
+		agents: () => "",
 		places: () =>
 			Promise.resolve({
 				info: {
@@ -145,15 +153,22 @@ function supervise(
 				? Promise.resolve(script.path)
 				: deliverHostScript(place, script, ".devhub-server/extension-host"),
 		uiNode: () =>
-			Promise.resolve({ kind: "unavailable", reason: "not in this test" }),
+			Promise.resolve({
+				kind: "unavailable",
+				reason: bothRead("not in this test"),
+			}),
 		devhubVersion: "1.0.0",
 		...servers,
+		...deadline,
 		now: () => Date.now(),
 		log: () => undefined,
 		failed: () => undefined,
 		settingsUnread: () => undefined,
+		whyUntrusted: () => Promise.resolve(undefined),
+		waitsForTrust: () => undefined,
 		serverProblems: () => undefined,
 	});
+	hosts.start();
 	return hosts;
 }
 
@@ -220,6 +235,28 @@ describe.each([
 			["page=answered", ...roles.map((role) => `host:${role}=answered`)].sort(),
 		);
 		expect(page.anomalies).toEqual([]);
+	}, 60_000);
+
+	it("end a program that never says hello, with what it said on stderr", async () => {
+		const { machine } = make();
+		const silent = `console.error("waiting for a lock"); setInterval(() => {}, 1000);\n`;
+		const path = join(fixture.remoteHome, "silent.js");
+		await writeFile(path, silent);
+		const supervisor = supervise(
+			{ machine, toolchain: machine },
+			undefined,
+			// Enough for the program to have started and said its line.
+			{ helloMs: 4_000, hostProgram: () => Promise.resolve(path) },
+		);
+		const page = new TestPage();
+		supervisor.attachPage("w1", page);
+		await expect
+			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
+			.toBe("disconnected");
+		expect(page.states.at(-1)?.message).toContain(
+			"ホストが起動から 4 秒たっても応答しないため、停止しました: ",
+		);
+		expect(page.states.at(-1)?.message).toContain("waiting for a lock");
 	}, 60_000);
 
 	it("restart a host that dies, handing the page a new end, and end it with the Workspace", async () => {

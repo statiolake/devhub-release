@@ -3,11 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-	namesOfHostKey,
-	patternsName,
-	plainNamesOfHostKey,
-} from "./knownHosts.js";
+import { namesOfHostKey, patternsName } from "./knownHosts.js";
 import { opensshKeyText, parsePrivateKey } from "./sshKeys.js";
 
 /** A host key's blob, made when the test runs. */
@@ -62,19 +58,20 @@ describe("known_hosts", () => {
 		expect(
 			namesOfHostKey(
 				key,
-				["build.example.com", "hashed.example.com", "other.example.com"],
 				[file],
+				["build.example.com", "hashed.example.com", "other.example.com"],
 			),
 		).toEqual(["build.example.com", "hashed.example.com"]);
-		expect(plainNamesOfHostKey(key, [file])).toEqual(["build.example.com"]);
+		expect(namesOfHostKey(key, [file])).toEqual(["build.example.com"]);
 		writeFileSync(
 			file,
 			[line("build.example.com", key), line("*", key, "@revoked ")].join("\n"),
 		);
-		expect(namesOfHostKey(key, ["build.example.com"], [file])).toEqual([]);
+		expect(namesOfHostKey(key, [file], ["build.example.com"])).toEqual([]);
+		expect(namesOfHostKey(key, [file])).toEqual([]);
 		// A file that is not there is no names, not a failure.
 		expect(
-			namesOfHostKey(key, ["build.example.com"], [join(directory, "none")]),
+			namesOfHostKey(key, [join(directory, "none")], ["build.example.com"]),
 		).toEqual([]);
 	});
 });

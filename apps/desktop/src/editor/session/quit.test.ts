@@ -5,27 +5,29 @@
  * (`model/editorSession.ts`), as for `:q`.
  */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { oneWindow } from "../core/testing/tree";
-import { setModified, updateBuffer } from "./buffers";
-import { type Session, type Step } from "./model";
+import { oneWindow } from "../core/tree.testKit";
+import { updateBuffer } from "./buffers";
+import { setModified } from "./session.testKit";
+import { type Session, type SessionStep } from "./model";
 import { openPath } from "./open";
 import { quitAll } from "./quit";
 import { goToWindow, openWindow } from "./windows";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 /** Windows 1 (a.ts) and 3 (c.ts, current), 2 (b.ts); d.ts hidden. */
 function workspace(): Session {
-  let s = must(openPath(oneWindow(), { path: "d.ts" }));
-  s = must(openPath(s, { path: "a.ts" }));
+  let s = must(openPath(oneWindow(), { file: machineFile("d.ts") }));
+  s = must(openPath(s, { file: machineFile("a.ts") }));
   for (const path of ["b.ts", "c.ts"]) {
     const made = openWindow(s, { from: 1 });
     s = must(goToWindow(must(made.step), made.window, { place: false }));
-    s = must(openPath(s, { path }));
+    s = must(openPath(s, { file: machineFile(path) }));
   }
   return s;
 }
@@ -44,11 +46,11 @@ describe("session :qa", () => {
     ]);
   });
 
-  it("a modified buffer the windows show, and no other: E37 and E162, nothing sent", () => {
+  it("a modified buffer the windows show, and no other: E37 naming it, nothing sent", () => {
     const s = workspace();
     const shown = s.windows.get(3)!.buffer;
     const step = quitAll(setModified(s, shown, true));
-    expect(step.error).toMatch(/^E37: .*E162: バッファ "c\.ts"/u);
+    expect(step.error).toMatch(/^E37: "c\.ts" /u);
     expect(step.effects).toEqual([]);
   });
 

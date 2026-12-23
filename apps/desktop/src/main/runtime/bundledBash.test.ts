@@ -42,7 +42,7 @@ describe("the bundled bash", () => {
 		const empty = await mkdtemp(join(tmpdir(), "devhub-no-bash-"));
 		try {
 			expect(bundledBash(empty)).toBeUndefined();
-			expect(bundledBashMissing(empty)).toContain("build:binaries");
+			expect(bundledBashMissing(empty).message).toContain("build:binaries");
 		} finally {
 			await rm(empty, { recursive: true, force: true });
 		}

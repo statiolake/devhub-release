@@ -3,41 +3,39 @@
  * snaps back.
  */
 
+import type { Clock } from "../../model/clock.js";
 import { describe, expect, it } from "vitest";
 import {
 	paceEvery,
 	PollCadence,
 	PRESENT,
 	stretchFactor,
-	type CadenceClock,
 } from "./pollCadence.js";
 import { IDLE_CHECK_MS, nextIdleCheckMs } from "./presence.js";
 
 /** A clock that runs only when told. */
-function fakeClock(): CadenceClock & { advance(ms: number): void } {
+function fakeClock(): Clock & { advance(ms: number): void } {
 	let now = 0;
-	let next = 0;
-	const timers = new Map<number, { at: number; run: () => void }>();
+	const timers = new Set<{ at: number; run: () => void }>();
 	return {
 		now: () => now,
-		setTimeout: (run, ms) => {
-			next += 1;
-			timers.set(next, { at: now + ms, run });
-			return next;
-		},
-		clearTimeout: (timer) => {
-			timers.delete(timer as number);
+		after: (ms, run) => {
+			const timer = { at: now + ms, run };
+			timers.add(timer);
+			return () => {
+				timers.delete(timer);
+			};
 		},
 		advance(ms) {
 			const end = now + ms;
 			for (;;) {
 				const due = [...timers]
-					.filter(([, one]) => one.at <= end)
-					.sort((a, b) => a[1].at - b[1].at)[0];
+					.filter((one) => one.at <= end)
+					.sort((a, b) => a.at - b.at)[0];
 				if (due === undefined) break;
-				timers.delete(due[0]);
-				now = due[1].at;
-				due[1].run();
+				timers.delete(due);
+				now = due.at;
+				due.run();
 			}
 			now = end;
 		},

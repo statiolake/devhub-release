@@ -11,10 +11,13 @@
  * that is not this machine and could not be mistaken for it.
  */
 
+import { readsTexts, savesTexts } from "./textFile.testKit.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
+import { TRUSTING } from "../shell/gitRepository.testKit.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import { NamedFailure } from "../../model/wire.js";
+import { NamedFailure } from "../../model/failure.js";
 import { runGit } from "../shell/git.js";
 import { HeadWatcher } from "../shell/headWatcher.js";
 import {
@@ -46,9 +49,27 @@ class RecordingRuntime implements Runtime {
 	resumed(): void {
 		// Nothing to re-establish in a double.
 	}
+	silence(): undefined {
+		return undefined;
+	}
+	reach(): Promise<void> {
+		return Promise.resolve();
+	}
+	openQuietly(): Promise<boolean> {
+		return Promise.resolve(true);
+	}
+	tailscaleSignIn(): undefined {
+		return undefined;
+	}
+	cancelTailscaleSignIn(): void {
+		return undefined;
+	}
+	retryTailscaleSignIn(): Promise<void> {
+		return Promise.resolve();
+	}
 
-	readonly id = "local" as const;
-	readonly where = " on the fake";
+	readonly id = THIS_MACHINE;
+	readonly names = { host: "the fake" };
 	readonly cadence = LOCAL_CADENCE;
 	readonly paths = IDENTITY_PATH_MAP;
 	readonly execs: ExecRequest[] = [];
@@ -76,13 +97,6 @@ class RecordingRuntime implements Runtime {
 			unreachable: undefined,
 			binDirectory: undefined,
 		});
-	}
-	commandFromHere(command: {
-		file: string;
-		args: readonly string[];
-		env: Readonly<Record<string, string>>;
-	}) {
-		return Promise.resolve(command);
 	}
 	forwardLoopbackPort() {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
@@ -136,20 +150,11 @@ class RecordingRuntime implements Runtime {
 		this.stats.push(path);
 		return Promise.resolve(this.kinds[path] ?? "absent");
 	}
-	readTextFile(path: string): Promise<string> {
+	readFile = readsTexts((path) => {
 		this.reads.push(path);
-		const text = this.contents[path];
-		if (text === undefined) {
-			return Promise.reject(new RuntimeFileError(path, "ENOENT"));
-		}
-		return Promise.resolve(text);
-	}
-	writeTextFile(): Promise<void> {
-		return Promise.resolve();
-	}
-	writeNewTextFile(): Promise<boolean> {
-		return Promise.resolve(true);
-	}
+		return this.contents[path];
+	});
+	saveFile = savesTexts(() => undefined);
 	scratchDirectory(): Promise<string> {
 		return Promise.resolve("/home/fake/.devhub/tmp");
 	}
@@ -165,6 +170,9 @@ class RecordingRuntime implements Runtime {
 	}
 	realpath(path: string): Promise<string> {
 		return Promise.resolve(path);
+	}
+	linkAt(): Promise<undefined> {
+		return Promise.resolve(undefined);
 	}
 	watchGitDirectory(worktree: string): Promise<Watcher> {
 		this.watched.push(worktree);
@@ -192,7 +200,7 @@ describe("git", () => {
 		const runtime = new RecordingRuntime();
 		runtime.answer = { ...runtime.answer, stdout: Buffer.from("main\n") };
 		const branch = await runGit(
-			{ runtime, git: "/opt/git" },
+			{ runtime, git: "/opt/git", trust: TRUSTING },
 			["rev-parse", "--abbrev-ref", "it's HEAD"],
 			{ cwd: "/srv/app" },
 		);
@@ -256,7 +264,11 @@ describe("the folder probes", () => {
 			NamedFailure,
 		);
 		await expect(folderIsDirectory(refusing, "/srv/x")).rejects.toMatchObject({
-			wire: { summary: "/srv/x を読み取れませんでした（EIO）。" },
+			wire: {
+				summary:
+					"/srv/x を読み込めませんでした（ディスクの読み書きに失敗しました）。",
+				technical: "EIO",
+			},
 		});
 	});
 });
@@ -265,7 +277,10 @@ describe("the head watcher", () => {
 	it("arms through the runtime each checkout names", async () => {
 		const first = new RecordingRuntime();
 		const second = new RecordingRuntime();
-		const watcher = new HeadWatcher(() => {});
+		const watcher = new HeadWatcher(
+			() => {},
+			() => {},
+		);
 		await watcher.arm([
 			{ key: "w-1", worktree: "/srv/one", runtime: first },
 			{ key: "w-2", worktree: "/srv/two", runtime: second },
@@ -280,7 +295,10 @@ describe("the head watcher", () => {
 		const runtime = new RecordingRuntime();
 		runtime.watchGitDirectory = () =>
 			Promise.reject(new Error("/srv/one/.git does not exist"));
-		const watcher = new HeadWatcher(() => {});
+		const watcher = new HeadWatcher(
+			() => {},
+			() => {},
+		);
 		await watcher.arm([{ key: "w-1", worktree: "/srv/one", runtime }]);
 		expect(watcher.armedCount).toBe(0);
 		expect(watcher.failures()).toEqual([
@@ -290,6 +308,36 @@ describe("the head watcher", () => {
 				reason: "/srv/one/.git does not exist",
 			},
 		]);
+		watcher.stop();
+	});
+
+	it("says a watch that ended and cannot begin again, until it is back", async () => {
+		const runtime = new RecordingRuntime();
+		let trouble: (failure: unknown) => void = () => {};
+		runtime.watchGitDirectory = (
+			_worktree: string,
+			_onChange?: () => void,
+			told?: (failure: unknown) => void,
+		) => {
+			if (told !== undefined) trouble = told;
+			return Promise.resolve({ close: () => {} });
+		};
+		let told = 0;
+		const watcher = new HeadWatcher(
+			() => {},
+			() => {
+				told += 1;
+			},
+		);
+		await watcher.arm([{ key: "w-1", worktree: "/srv/one", runtime }]);
+		expect(watcher.failures()).toEqual([]);
+		trouble(new Error("EIO"));
+		expect(watcher.failures()).toEqual([
+			{ key: "w-1", worktree: "/srv/one", reason: "EIO" },
+		]);
+		trouble(undefined);
+		expect(watcher.failures()).toEqual([]);
+		expect(told).toBe(2);
 		watcher.stop();
 	});
 });

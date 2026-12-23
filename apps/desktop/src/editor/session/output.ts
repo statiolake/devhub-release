@@ -25,9 +25,9 @@ import {
   ok,
   withBuffer,
   type BufferNumber,
-  type Effect,
+  type SessionEffect,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 
 /** Neovim's 'previewheight': the most lines an output window opens with. */
@@ -58,11 +58,11 @@ export function showOutput(
     /** The buffer it is about (`:lsp info`'s), whose state it follows. */
     readonly about?: BufferNumber;
   },
-): Step {
+): SessionStep {
   const known = outputBuffer(session, output.command);
   let s = session;
   let buffer: BufferNumber;
-  const effects: Effect[] = [];
+  const effects: SessionEffect[] = [];
   if (known === undefined) {
     const added = addEntry(s, {
       kind: "list",
@@ -100,7 +100,7 @@ export function refreshOutput(
   session: Session,
   command: string,
   text: string,
-): Step {
+): SessionStep {
   const buffer = outputBuffer(session, command);
   if (buffer === undefined) return ok(session);
   const entry = session.buffers.get(buffer)!;

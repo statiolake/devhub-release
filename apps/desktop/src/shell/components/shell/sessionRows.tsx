@@ -9,35 +9,86 @@
  * read one way in one sheet and another way in the other.
  */
 
+import { RETRY_LABEL } from "../../../model/noticeWords";
 import { useEffect, useRef, useState } from "react";
 import type {
   PastSessionWire,
+  SessionElsewhere,
   SessionPreviewLineWire,
   SessionWorktreeWire,
-} from "../../../ipc/contract";
-import { toAppError } from "../../failure";
+} from "../../../ipc/sessions";
+import { failureWords } from "../../failure";
+import { Failure, Waiting } from "./SurfaceState";
+import { searchText } from "../../../model/fuzzy";
+import type { PickerItem } from "./Picker";
+import { SETTLED_MS } from "../../../model/hand";
+import { baseName } from "../../../model/pathNames";
 
 /** How long the pointer or the arrows rest on a row before its preview is read. */
-const PREVIEW_DELAY_MS = 150;
+const PREVIEW_DELAY_MS = SETTLED_MS;
 
-/** A failure's words, as a sheet says them under its list or in a preview. */
-export function said(error: unknown): string {
-  const failure = toAppError(error);
-  return failure.detail === undefined
-    ? failure.summary
-    : `${failure.summary} ${failure.detail}`;
+/**
+ * A session as a row of a list, under the id that list knows it by. It is
+ * found by what it says, by the CLI's own title where the row leads with the
+ * Agent's name, and by its folder where that is not the list's own.
+ */
+export function sessionItem(
+  session: PastSessionWire,
+  {
+    id,
+    now,
+    where = false,
+    cli,
+  }: {
+    readonly id: string;
+    readonly now: number;
+    /** The list spans directories: each row says its own. */
+    readonly where?: boolean;
+    /** Said before the title, in a list of more than one CLI's sessions. */
+    readonly cli?: string;
+  },
+): PickerItem {
+  const detail = sessionDetail(session, now, where);
+  const title = session.agentName ?? session.title;
+  return {
+    id,
+    label: cli === undefined ? title : `${cli} セッション: ${title}`,
+    ...(detail === undefined ? {} : { detail }),
+    searchText: searchText([
+      cli ?? "",
+      session.agentName ?? "",
+      session.title,
+      session.worktree?.branch ?? session.branch ?? "",
+      where || session.worktree !== undefined ? (session.cwd ?? "") : "",
+    ]),
+  };
+}
+
+/** The session as one to go on with in another worktree, where it ran in one. */
+export function elsewhereOf({
+  id,
+  worktree,
+  cwd,
+}: PastSessionWire): SessionElsewhere | undefined {
+  return worktree === undefined
+    ? undefined
+    : { id, worktree, ...(cwd === undefined ? {} : { cwd }) };
 }
 
 /**
- * A session row's second line: when it last changed, relative to `now`, and
+ * A session row's second line: that an open Agent is on it, when it last changed, relative to `now`, and
  * the branch it was on — and where it ran, for a list that spans directories.
  */
-export function sessionDetail(
+function sessionDetail(
   session: PastSessionWire,
   now: number,
   where: boolean,
 ): string | undefined {
   const parts = [
+    // Two Agents are never on one session: choosing it goes to that one.
+    session.liveAgentId === undefined
+      ? undefined
+      : "開いているエージェントに移動",
     // A row titled by the name its Agent was given says what the CLI calls
     // it here, so the conversation can still be recognised by its words.
     session.agentName === undefined ? undefined : session.title,
@@ -46,15 +97,10 @@ export function sessionDetail(
       : relativeTime(session.updatedAt, now),
     session.worktree === undefined
       ? session.branch
-      : worktreeLabel(session.worktree),
+      : sessionWorktreeLabel(session.worktree),
     where ? session.cwd : undefined,
   ].filter((part): part is string => part !== undefined && part !== "");
   return parts.length === 0 ? undefined : parts.join(" · ");
-}
-
-/** What a session row leads with: the name its Agent was given, else the CLI's title. */
-export function sessionTitle(session: PastSessionWire): string {
-  return session.agentName ?? session.title;
 }
 
 /**
@@ -62,8 +108,8 @@ export function sessionTitle(session: PastSessionWire): string {
  * the folder — and, when the folder is gone, that choosing the row makes the
  * worktree again.
  */
-export function worktreeLabel(worktree: SessionWorktreeWire): string {
-  const folder = worktree.root.slice(worktree.root.lastIndexOf("/") + 1);
+export function sessionWorktreeLabel(worktree: SessionWorktreeWire): string {
+  const folder = baseName(worktree.root);
   const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
     ? `${branch}（ワークツリー ${folder}）`
@@ -92,9 +138,15 @@ export function relativeTime(at: number, now: number): string {
 }
 
 export type Preview =
-  | { readonly kind: "reading" }
+  /** `of`: the session being read (`PreviewTarget.key`). */
+  | { readonly kind: "reading"; readonly of: string }
   | { readonly kind: "read"; readonly lines: readonly SessionPreviewLineWire[] }
-  | { readonly kind: "failed"; readonly reason: string };
+  /** `again` reads it again; none where that would fail alike. */
+  | {
+      readonly kind: "failed";
+      readonly reason: string;
+      readonly again?: () => void;
+    };
 
 /** The session a sheet's selection is on, and how to read how it ended. */
 export interface PreviewTarget {
@@ -110,7 +162,8 @@ export interface PreviewTarget {
 /**
  * The preview of the session the person is on: read after they rest on it,
  * once per session for as long as the sheet stands. A preview that failed is
- * not kept, so it is tried again when the row is.
+ * not kept: it is read again when the row is chosen again, or from where it
+ * says so.
  */
 export function useSessionPreview(
   target: PreviewTarget | undefined,
@@ -120,6 +173,7 @@ export function useSessionPreview(
     readonly key: string;
     readonly preview: Preview;
   }>();
+  const [attempt, setAttempt] = useState(0);
   const latest = useRef(target);
   latest.current = target;
   const key = target?.key;
@@ -134,7 +188,10 @@ export function useSessionPreview(
       setShown({ key: session.key, preview: known });
       return;
     }
-    setShown({ key: session.key, preview: { kind: "reading" } });
+    setShown({
+      key: session.key,
+      preview: { kind: "reading", of: session.key },
+    });
     const cwd = session.cwd;
     if (cwd === undefined) {
       const failed: Preview = {
@@ -157,7 +214,13 @@ export function useSessionPreview(
           if (live)
             setShown({
               key: session.key,
-              preview: { kind: "failed", reason: said(error) },
+              preview: {
+                kind: "failed",
+                reason: failureWords(error),
+                again: () => {
+                  setAttempt((n) => n + 1);
+                },
+              },
             });
         },
       );
@@ -166,7 +229,7 @@ export function useSessionPreview(
       live = false;
       window.clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, attempt]);
   return shown !== undefined && shown.key === key ? shown.preview : undefined;
 }
 
@@ -189,13 +252,19 @@ export function SessionPreview({
   switch (preview.kind) {
     case "reading":
       return (
-        <span className="mac-spinner" role="status" aria-label="読み込み中" />
+        <Waiting key={preview.of} label="セッションの終わりを読み込み中…" />
       );
     case "failed":
       return (
-        <p className="picker-note-failure" role="alert">
-          {preview.reason}
-        </p>
+        <Failure
+          summary="セッションの終わりを読み込めません"
+          detail={preview.reason}
+          actions={
+            preview.again && {
+              quiet: { label: RETRY_LABEL, run: preview.again },
+            }
+          }
+        />
       );
     case "read":
       return preview.lines.length === 0 ? (

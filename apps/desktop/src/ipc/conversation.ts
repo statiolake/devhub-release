@@ -8,360 +8,403 @@
  * and nobody learns what the page drew.
  *
  * The snapshot and the events come over a `MessagePort` to the engine that
- * main hands the page (`port`), so they never pass main; the rest of an
- * attachment (the draft, the words held for the composer) and every request
- * are main's. A conversation run in main itself — the engine given up on —
+ * main hands the page (`CONVERSATION_PORT_CHANNEL`), so they never pass main;
+ * the rest of an attachment (the draft, the words held for the composer) and
+ * every request are main's. A conversation run in main itself — the engine given up on —
  * sends its snapshot with the attachment and its events on `events`.
  *
  * Every request resolves when it has been done and rejects when it has not,
  * with the failure in the app's own error shape (`shell/failure.ts` reads it
  * back), so the page hands a rejection to its root and has nothing to decide.
+ *
+ * What is asked about a conversation (`CONVERSATION_CALLS`) is asked by the
+ * window's document and by a phone's page, which are answered alike and are
+ * two families: which of it is the phone's is said by name
+ * (`PHONE_CONVERSATION_CALLS`). How a conversation is followed is each one's
+ * own: `CONVERSATION_STREAM_CALLS` and the port here, and the phone's stream
+ * (`main/web/webConversations.ts`).
  */
 
-import type { CliDefaults, CliSetting } from "../model/cliDefaults.js";
+import { session } from "./takes.js";
+import type { SessionId, AgentId } from "../model/ids.js";
+import {
+	CLI_SETTINGS,
+	type CliDefaults,
+	type CliSetting,
+} from "../model/cliDefaults.js";
+import type { PersonsLoopRequest } from "../model/agentLoop.js";
 import type { GoalRequest } from "../model/goal.js";
 import type { AgentProfileChoice } from "../model/profileChoices.js";
+import {
+	attachedImages,
+	entryId,
+	pendingId,
+	requestId,
+} from "../model/conversation.js";
 import type {
 	ConversationEvent,
 	EntryId,
-	ImageRef,
+	HeldReceipt,
 	PendingId,
 	RequestAnswer,
 	RequestId,
 	RewindOutcome,
+	SentMessage,
+	SettingName,
 	Transcript,
 } from "../model/conversation.js";
-import type {
-	PastSessionWire,
-	SessionPreviewLineWire,
-	SessionScopeWire,
-} from "./contract.js";
+import type { DraftLeft, Unsent } from "../model/draft.js";
+import {
+	acts,
+	type Bridge,
+	type Call,
+	call,
+	family,
+	push,
+	reads,
+} from "./calls.js";
+import { embedCalls } from "./embeds.js";
+import {
+	absolutePath,
+	agent,
+	count,
+	flag,
+	kinds,
+	kindsOf,
+	listOf,
+	made,
+	mapOf,
+	type NamedTakes,
+	named,
+	oneOf,
+	optional,
+	readBy,
+	recordOf,
+	such,
+	type Take,
+	type Taken,
+	takes,
+	text,
+	whole,
+} from "./takes.js";
+import {
+	type PastSessionWire,
+	type SessionElsewhere,
+	sessionElsewhere,
+	sessionScope,
+	type SessionPreviewLineWire,
+	type SessionScopeWire,
+} from "./sessions.js";
 
-export const CONVERSATION_CHANNELS = {
-	attach: "devhub:conversation:attach",
-	detach: "devhub:conversation:detach",
-	command: "devhub:conversation:command",
-	continueInTerminal: "devhub:conversation:continue-in-terminal",
-	answerApiAsk: "devhub:conversation:answer-api-ask",
-	continueInGui: "devhub:conversation:continue-in-gui",
-	listSessions: "devhub:conversation:list-sessions",
-	previewSession: "devhub:conversation:preview-session",
-	resumeSession: "devhub:conversation:resume-session",
-	resumeSessionElsewhere: "devhub:conversation:resume-session-elsewhere",
-	restartSession: "devhub:conversation:restart-session",
-	rewind: "devhub:conversation:rewind",
-	saveDraft: "devhub:conversation:save-draft",
-	mcpSignIn: "devhub:conversation:mcp-sign-in",
-	mcpSignInInput: "devhub:conversation:mcp-sign-in-input",
-	mcpSignInCancel: "devhub:conversation:mcp-sign-in-cancel",
-	mcpSignInDismiss: "devhub:conversation:mcp-sign-in-dismiss",
-	resolvePaths: "devhub:conversation:resolve-paths",
-	openFile: "devhub:conversation:open-file",
-	readEmbedFile: "devhub:conversation:read-embed-file",
-	embedSignature: "devhub:conversation:embed-signature",
-	cliDefaults: "devhub:conversation:cli-defaults",
-	profileChoices: "devhub:conversation:profile-choices",
-	switchProfile: "devhub:conversation:switch-profile",
-	setCliDefault: "devhub:conversation:set-cli-default",
-	/**
-	 * main → page: `(batch)`, a `ConversationEventBatch` — every event of the
-	 * attached conversations since the last batch, in the order main folded
-	 * them. One message per turn of main's loop rather than one per event: a
-	 * journal replayed after a restart is thousands of events, and their
-	 * sends alone were 7% of main's time.
-	 */
-	events: "devhub:conversation:events",
-	/**
-	 * main → page: `({ generation })` with one transferred `MessagePort` — the
-	 * page's port to the conversation engine of that generation
-	 * (`main/agentEngine/protocol.ts`, `PageToEngine` and `EngineToPage`).
-	 */
-	port: "devhub:conversation:port",
-	/**
-	 * main → page: the conversation engine was replaced (it ended and was
-	 * started again, or given up on): every attachment is attached again.
-	 */
-	restarted: "devhub:conversation:restarted",
-} as const;
-
-/** What one `events` message carries: `[agentId, revision, event]`, oldest first. */
+/**
+ * What one `events` carries: `[agentId, revision, event]` of every event of
+ * the attached conversations since the last, in the order they were folded.
+ * One message per turn of the engine's loop rather than one per event: a journal
+ * replayed after a restart is thousands of events, and their sends alone were
+ * 7% of main's time.
+ */
 export type ConversationEventBatch = readonly (readonly [
 	agentId: string,
 	revision: number,
 	event: ConversationEvent,
 ])[];
 
-/** A file an answer embeds, as read from the Agent's machine. */
-export interface EmbedFileWire {
-	readonly mediaType: string;
-	readonly bytes: Uint8Array;
-	readonly signature: string;
+/**
+ * Where event `revision` stands to `last`, the last one a reader has: it has
+ * it, it is the next, or events between them are missing. What each reader
+ * keeps as its last is its own: the phone's page what it was sent, a pane what
+ * it folded, main what a page that went away can go on from.
+ */
+export function eventPlace(
+	last: number,
+	revision: number,
+): "held" | "next" | "gap" {
+	if (revision <= last) return "held";
+	return revision === last + 1 ? "next" : "gap";
 }
-
-/** What the page may ask of a conversation. A person's words are always the person's. */
-export type ConversationCommandWire =
-	/** The person's words: written at once when the Agent is idle, else held (`Transcript.pending`). */
-	| {
-			readonly kind: "send";
-			readonly text: string;
-			/** Attached images, each its own bytes (`source.kind` "data"). */
-			readonly images: readonly ImageRef[];
-	  }
-	/** The person opened a held message to change it: it is not written until they save or cancel. */
-	| { readonly kind: "start-editing-pending"; readonly pending: PendingId }
-	/** Save the change: new words, and the message is written again in its turn. */
-	| {
-			readonly kind: "edit-pending";
-			readonly pending: PendingId;
-			readonly text: string;
-	  }
-	/** The person gave the change up: the message is written as it was. */
-	| { readonly kind: "stop-editing-pending"; readonly pending: PendingId }
-	| { readonly kind: "remove-pending"; readonly pending: PendingId }
-	/** Write a held message now: a running turn takes it in as it goes. */
-	| { readonly kind: "send-pending-now"; readonly pending: PendingId }
-	/** The person's words to a subagent whose `spawns.takesMessages` is true. */
-	| {
-			readonly kind: "instruct";
-			readonly subagent: EntryId;
-			readonly text: string;
-	  }
-	| { readonly kind: "interrupt" }
-	/** Stop one of the background tasks, by its `RunningTask.id`, whose `stoppable` is true. */
-	| { readonly kind: "stop-task"; readonly task: string }
-	/**
-	 * Move what the turn waits on to the background (`Transcript.foregroundTasks`):
-	 * one call's work, or with no call, all of it (Ctrl+B).
-	 */
-	| { readonly kind: "background"; readonly call: EntryId | undefined }
-	| {
-			readonly kind: "answer";
-			readonly request: RequestId;
-			readonly answer: RequestAnswer;
-	  }
-	| {
-			readonly kind: "set-setting";
-			readonly which: "model" | "effort" | "mode";
-			readonly id: string;
-	  }
-	/** Ask about the MCP servers, or do one of a server's `McpServer.actions` but `sign-in`. */
-	| { readonly kind: "mcp"; readonly request: McpRequestWire }
-	/** Set, pause, resume or clear the Agent's goal, as `SessionFacts.goals` allows (`model/goal.ts`). */
-	| { readonly kind: "goal"; readonly request: GoalRequest }
-	/**
-	 * Nothing is to be written after the usage limit the Agent stopped at
-	 * (`Transcript.limitResume`'s Cancel), or its failure has been read (Dismiss).
-	 */
-	| { readonly kind: "cancel-limit-resume" }
-	/**
-	 * Follow the conversation again after a failure stopped it
-	 * (`AgentFailureStateWire.retryable`, the pane's Retry). Resolves once the
-	 * failure is cleared; the next round follows the journal again.
-	 */
-	| { readonly kind: "follow-again" };
 
 /**
  * Where in a file a link in the conversation points, beyond the file itself:
  * a line (and column), or a range of lines. One-based, as every editor counts.
  */
-export type FileRange =
-	| { readonly kind: "line"; readonly line: number; readonly column: number }
-	| { readonly kind: "lines"; readonly from: number; readonly to: number };
+const place = such(whole, (at) => at >= 1, "counted from 1");
+export const fileRange = such(
+	kinds("kind", {
+		line: { line: place, column: place },
+		lines: { from: place, to: place },
+	}),
+	(range) => range.kind === "line" || range.to >= range.from,
+	"a range from a line to a later one",
+);
+export type FileRange = Taken<typeof fileRange>;
 
-export type McpRequestWire =
-	| { readonly action: "refresh" }
-	| {
-			readonly action: "reconnect" | "enable" | "disable";
-			readonly server: string;
-	  };
+const mcpRequest = kinds("action", {
+	refresh: {},
+	reconnect: { server: text },
+	enable: { server: text },
+	disable: { server: text },
+});
+export type McpRequestWire = Taken<typeof mcpRequest>;
 
 export interface ConversationAttachment {
 	readonly transcript: Transcript;
+	/**
+	 * `transcript` is only the conversation's end: all of it comes with the
+	 * next attachment, which `onRestarted` asks for once it is here. Said by a
+	 * page that reads it over a network (`web/conversations.ts`).
+	 */
+	readonly partial?: true;
 	/** The number of the last event folded into `transcript`; the next event is one more. */
 	readonly revision: number;
 	/**
 	 * What the person was typing to this Agent and had not sent, as last
-	 * reported by `saveDraft` — before a restart of DevHub too. Empty when
+	 * reported by `saveDraft` (`drafts.ts`) — before a restart of DevHub too. Empty when
 	 * there is none.
 	 */
 	readonly draft: string;
 }
 
 /**
- * What main answers an attach with: the whole attachment for a conversation
- * run in main, or all but its transcript for one the engine runs, whose
- * snapshot the page asks the engine of `port`'s generation for.
+ * What main answers an attach with: all but the conversation, which the page
+ * asks the engine of `port`'s generation for (`CONVERSATION_PORT_CHANNEL`).
  */
-export type ConversationAttachReply =
-	| ConversationAttachment
-	| (Omit<ConversationAttachment, "transcript" | "revision"> & {
-			readonly port: number;
-	  });
+export interface ConversationAttachReply
+	extends Omit<ConversationAttachment, "transcript" | "partial" | "revision"> {
+	readonly port: number;
+}
 
 export type ConversationEventListener = (
 	revision: number,
 	event: ConversationEvent,
 ) => void;
 
-/** `window.devhub.conversation`, on the Agents page only. */
-export interface ConversationApi {
+/** What is asked about the one Agent whose conversation it is, whom every request names first. */
+const about = <S extends (agentId: string, ...rest: never[]) => unknown>(
+	...rest: NamedTakes<Rest<S>>
+): Call<S, [AgentId, ...Rest<S>]> =>
+	call({
+		heard: takes(
+			["agentId", agent],
+			...(rest as unknown as readonly (readonly [string, Take<unknown>])[]),
+		) as (given: readonly unknown[]) => [AgentId, ...Rest<S>],
+	});
+type Rest<S> = S extends (
+	agentId: string,
+	...rest: infer R extends readonly unknown[]
+) => unknown
+	? R
+	: [];
+
+const pending = made(pendingId, "a held message's id");
+const entry = made(entryId, "an entry's id");
+const setting = oneOf<SettingName>("model", "effort", "mode");
+
+/** Pictures the person attached, of a kind an Agent can be sent. */
+export const images = readBy(
+	attachedImages,
+	"a list of PNG, JPEG, GIF or WebP images' own bytes",
+);
+
+/** A person's message; what else it holds is dropped, for a page cannot claim to be an injection. */
+const sentMessage = recordOf<SentMessage>({
+	id: made((raw) => pendingId(named(raw, "")), "an id of the page's"),
+	text,
+	images,
+});
+
+const draftLeft = recordOf<DraftLeft>({
+	words: text,
+	field: optional(text),
+	from: optional(text),
+});
+
+const requestAnswer = kindsOf<RequestAnswer, "kind">("kind", {
+	choice: { choiceId: text, text: optional(text) },
+	answers: {
+		values: mapOf<string | readonly string[]>((given, what) =>
+			typeof given === "string" ? given : listOf(text)(given, what),
+		),
+		notes: optional(mapOf(text)),
+	},
+});
+
+/** What is wanted, in words: one at least. */
+const words = such(text, (said) => said.trim() !== "", "words");
+
+const goalRequest = kindsOf<GoalRequest, "action">("action", {
+	set: { objective: words, tokenBudget: optional(count) },
+	pause: {},
+	resume: {},
+	clear: {},
+});
+
+/** The person's: an Agent's own `next` comes by `devhub --tell` alone. */
+const loopRequest = kindsOf<PersonsLoopRequest, "action">("action", {
+	set: { instruction: text, every: optional(count), times: optional(count) },
+	pause: {},
+	resume: {},
+	stop: {},
+});
+
+/** What is asked about a conversation, whoever asks. */
+const ASKED = {
 	/**
-	 * The conversation so far, and every event after it to `onEvent`, until
-	 * `detach`. One attachment per Agent per page.
+	 * Hand DevHub the person's message, its images each its own bytes
+	 * (`source.kind` "data"). It is held in the conversation, on disk, once
+	 * this resolves (`Transcript.pending`), whatever the Agent and its machine
+	 * are doing; one that rejects is not held anywhere. The same id asked for
+	 * again is the same message. `left` is what its field's draft is from then
+	 * on (`Drafts.sending`).
 	 */
-	attach(
-		agentId: string,
-		onEvent: ConversationEventListener,
-		/**
-		 * The engine holding the conversation was replaced: this attachment is
-		 * over, and the page attaches afresh (the new engine replayed the
-		 * journal, so the conversation is the same).
-		 */
-		onRestarted?: () => void,
-	): Promise<ConversationAttachment>;
-	detach(agentId: string): Promise<void>;
-	send(
-		agentId: string,
-		text: string,
-		images: readonly ImageRef[],
-	): Promise<void>;
+	send: about<
+		(agentId: string, message: SentMessage, left: DraftLeft) => HeldReceipt
+	>(["message", sentMessage], ["left", draftLeft]),
 	/**
 	 * Hold a waiting message while the person changes it: it is not written
-	 * until `editPending` or `stopEditingPending`, or until this page detaches
-	 * or goes away, which gives every such edit up.
+	 * until `editPending` or `stopEditingPending`, or until who asked detaches
+	 * or goes away, which gives every such edit of its own up.
 	 */
-	startEditingPending(agentId: string, pending: PendingId): Promise<void>;
-	editPending(agentId: string, pending: PendingId, text: string): Promise<void>;
-	stopEditingPending(agentId: string, pending: PendingId): Promise<void>;
-	removePending(agentId: string, pending: PendingId): Promise<void>;
-	sendPendingNow(agentId: string, pending: PendingId): Promise<void>;
-	instruct(agentId: string, subagent: EntryId, text: string): Promise<void>;
-	interrupt(agentId: string): Promise<void>;
-	stopTask(agentId: string, task: string): Promise<void>;
-	runInBackground(agentId: string, call: EntryId | undefined): Promise<void>;
-	answer(
-		agentId: string,
-		request: RequestId,
-		answer: RequestAnswer,
-	): Promise<void>;
+	startEditingPending: about<(agentId: string, pending: PendingId) => void>([
+		"pending",
+		pending,
+	]),
+	/** Save the change: new words, and the message is written again in its turn. */
+	editPending: about<
+		(agentId: string, pending: PendingId, text: string) => void
+	>(["pending", pending], ["text", text]),
+	/** The person gave the change up: the message is written as it was. */
+	stopEditingPending: about<(agentId: string, pending: PendingId) => void>([
+		"pending",
+		pending,
+	]),
+	removePending: about<(agentId: string, pending: PendingId) => void>([
+		"pending",
+		pending,
+	]),
+	/** Write a held message now: a running turn takes it in as it goes. */
+	sendPendingNow: about<(agentId: string, pending: PendingId) => void>([
+		"pending",
+		pending,
+	]),
+	/** The person's words to a subagent whose `spawns.takesMessages` is true. */
+	instruct: about<(agentId: string, subagent: EntryId, text: string) => void>(
+		["subagent", entry],
+		["text", text],
+	),
+	interrupt: about<(agentId: string) => void>(),
+	/** Stop one of the background tasks, by its `RunningTask.id`, whose `stoppable` is true. */
+	stopTask: about<(agentId: string, task: string) => void>(["task", text]),
+	/**
+	 * Move what the turn waits on to the background
+	 * (`Transcript.foregroundTasks`): one call's work, or with no call, all of
+	 * it (Ctrl+B).
+	 */
+	runInBackground: about<(agentId: string, call: EntryId | undefined) => void>([
+		"call",
+		optional(entry),
+	]),
+	answer: about<
+		(agentId: string, request: RequestId, answer: RequestAnswer) => void
+	>(["request", made(requestId, "a question's id")], ["answer", requestAnswer]),
+	/**
+	 * Ask a question on the side (`/btw`, `model/aside.ts`): resolves once it
+	 * is among `Transcript.asides`, where what comes of it is said. Refused,
+	 * with the reason, when nothing could answer it.
+	 */
+	askAside: about<(agentId: string, question: string) => void>([
+		"question",
+		words,
+	]),
+	/** Take every side question away, with its answer. */
+	clearAsides: about<(agentId: string) => void>(),
 	/** Cancel what `Transcript.limitResume` says DevHub will do, or dismiss why it failed. */
-	cancelLimitResume(agentId: string): Promise<void>;
-	/** Follow the conversation again after a failure stopped it (the pane's Retry). */
-	followAgain(agentId: string): Promise<void>;
+	cancelLimitResume: about<(agentId: string) => void>(),
+	/**
+	 * Follow the conversation again after a failure stopped it
+	 * (`AgentFailureStateWire.retryable`, the pane's Retry). Resolves once the
+	 * failure is cleared; the next round follows the journal again.
+	 */
+	followAgain: about<(agentId: string) => void>(),
 	/**
 	 * Take the conversation back to before `message`, one of `rewindTargets`.
 	 * Refused, with the reason, when it cannot be rewound to now.
 	 */
-	rewind(agentId: string, message: EntryId): Promise<RewindOutcome>;
-	/**
-	 * Carry the conversation on in a terminal Agent from the same profile,
-	 * resuming the session, and stop this one once that one runs. Refused,
-	 * with the reason, while there is no session to resume.
-	 */
-	continueInTerminal(agentId: string): Promise<void>;
+	rewind: about<(agentId: string, message: EntryId) => RewindOutcome>([
+		"message",
+		entry,
+	]),
 	/**
 	 * Answer Claude's 5-hour-limit question for every Agent stopped at that
 	 * limit: `api` (「API で続ける」) switches them to the API key and goes
 	 * on, `wait` (「待つ」) leaves them for the reset.
 	 */
-	answerApiAsk(agentId: string, choice: "api" | "wait"): Promise<void>;
-	/**
-	 * The mirror, for a terminal Claude or Codex Agent: carry its session on in
-	 * a GUI Agent from the same profile, and stop this one once that one runs.
-	 * Refused, with the reason, when DevHub cannot tell which session it is in.
-	 */
-	continueInGui(agentId: string): Promise<void>;
+	answerApiAsk: about<(agentId: string, choice: "api" | "wait") => void>([
+		"choice",
+		oneOf("api", "wait"),
+	]),
 	/**
 	 * Stop the GUI Agent's CLI and start it again on its session (`/restart`),
 	 * asking first on the confirmation sheet when the Agent is not idle, as
 	 * the Sidebar's Restart Session does.
 	 */
-	restartSession(agentId: string): Promise<void>;
+	restartSession: about<(agentId: string) => void>(),
 	/** The earlier sessions a GUI Agent's `/resume` offers: its Workspace's, or every directory's. */
-	listSessions(
-		agentId: string,
-		scope: SessionScopeWire,
-	): Promise<readonly PastSessionWire[]>;
+	listSessions: about<
+		(agentId: string, scope: SessionScopeWire) => readonly PastSessionWire[]
+	>(["scope", sessionScope]),
 	/** The last exchanges of one of them, read on demand. */
-	previewSession(
-		agentId: string,
-		session: string,
-		cwd: string,
-	): Promise<readonly SessionPreviewLineWire[]>;
+	previewSession: about<
+		(
+			agentId: string,
+			session: SessionId,
+			cwd: string,
+		) => readonly SessionPreviewLineWire[]
+	>(["session", session], ["cwd", text]),
 	/**
 	 * Have the GUI Agent go on with `session` in place of the one it is in:
 	 * resolves once its CLI has it. Refused, with the reason, while a turn
-	 * runs or when the session cannot be read back.
+	 * runs or when the session cannot be read back. Answers what was left unsent
+	 * in it when its Agent was closed, which is this Agent's draft now, ahead of
+	 * what is in its composer.
 	 */
-	resumeSession(agentId: string, session: string): Promise<void>;
+	resumeSession: about<(agentId: string, session: SessionId) => Unsent>([
+		"session",
+		session,
+	]),
 	/**
 	 * `/resume` on a session that ran in another worktree of the Agent's
 	 * repository (`PastSessionWire.worktree`): it is gone on with there, in a
 	 * new Agent of the same profile in that worktree's Workspace — opened, or
 	 * the worktree made again on its branch — and this Agent is left as it is.
 	 */
-	resumeSessionElsewhere(
-		agentId: string,
-		session: PastSessionWire,
-	): Promise<void>;
-	setSetting(
-		agentId: string,
-		which: "model" | "effort" | "mode",
-		id: string,
-	): Promise<void>;
+	resumeSessionElsewhere: about<
+		(agentId: string, session: SessionElsewhere) => void
+	>(["session", sessionElsewhere]),
+	setSetting: about<(agentId: string, which: SettingName, id: string) => void>(
+		["which", setting],
+		["id", text],
+	),
 	/**
 	 * Ask the Agent's CLI about its MCP servers, or reconnect, enable or
 	 * disable one. Resolves once the request is written; what the CLI
 	 * answers is in `Transcript.mcp`.
 	 */
-	mcp(agentId: string, request: McpRequestWire): Promise<void>;
-	/**
-	 * Ask the Agent's CLI to set, pause, resume or clear its goal. Resolves
-	 * once the request is written, whatever the turn is doing; the goal as the
-	 * CLI then holds it is `Transcript.goal`.
-	 */
-	goal(agentId: string, request: GoalRequest): Promise<void>;
+	mcp: about<(agentId: string, request: McpRequestWire) => void>([
+		"request",
+		mcpRequest,
+	]),
 	/**
 	 * Sign in to one of the Agent's MCP servers: its CLI's own `mcp login`,
 	 * run on the Agent's machine and shown in `Transcript.mcpSignIn`.
 	 * Resolves once it has started.
 	 */
-	signIn(agentId: string, server: string): Promise<void>;
+	signIn: about<(agentId: string, server: string) => void>(["server", text]),
 	/** A line for the running sign-in's prompt (the redirect URL pasted back). */
-	signInInput(agentId: string, text: string): Promise<void>;
-	cancelSignIn(agentId: string): Promise<void>;
+	signInInput: about<(agentId: string, text: string) => void>(["text", text]),
+	cancelSignIn: about<(agentId: string) => void>(),
 	/** Put away a sign-in that has ended. */
-	dismissSignIn(agentId: string): Promise<void>;
-	/**
-	 * The Agent's unsent draft is now `text` (empty: none). Main keeps the last
-	 * one it is told, across restarts, for as long as the Agent exists
-	 * (`main/agent/conversation/drafts.ts`).
-	 */
-	saveDraft(agentId: string, text: string): Promise<void>;
-	/**
-	 * Which of `paths`, as the conversation's text spells them (absolute,
-	 * `~/…`, or relative to `cwd`), name a file on the Agent's machine: each
-	 * answered, in order, with the file's absolute path or `null`. `cwd` is
-	 * `undefined` only when every path is absolute or `~/…`.
-	 */
-	resolvePaths(
-		agentId: string,
-		cwd: string | undefined,
-		paths: readonly string[],
-	): Promise<readonly (string | null)[]>;
-	/**
-	 * The bytes of a file an answer embeds (`![alt](path)`), on the Agent's
-	 * machine: an absolute path `resolvePaths` answered, of a type an embed
-	 * draws, at most 20 MB (`main/agent/conversation/embedFiles.ts`). `null`
-	 * when there is no such file; rejects with the reason it may not be read.
-	 */
-	readEmbedFile(agentId: string, path: string): Promise<EmbedFileWire | null>;
-	/**
-	 * What changes when that file does (its size, time and checksum), or
-	 * `null` when it is gone: asked while an embed is on screen, so a file the
-	 * Agent writes again is drawn again.
-	 */
-	embedSignature(agentId: string, path: string): Promise<string | null>;
+	dismissSignIn: about<(agentId: string) => void>(),
+	...embedCalls<[agentId: string], [AgentId]>(["agentId", agent]),
 	/**
 	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
 	 * answered) in the editor of the open Workspace that contains it, else
@@ -370,24 +413,31 @@ export interface ConversationApi {
 	 * an Editor window over the Agent's own pane (a glance, Alt+click), which
 	 * shows the conversation again when the window closes.
 	 */
-	openFile(
-		agentId: string,
-		path: string,
-		range: FileRange | undefined,
-		over?: boolean,
-	): Promise<void>;
+	openFile: about<
+		(
+			agentId: string,
+			path: string,
+			range: FileRange | undefined,
+			over?: boolean,
+		) => void
+	>(
+		["path", absolutePath],
+		["range", optional(fileRange)],
+		["over", optional(flag)],
+	),
 	/**
 	 * The model and effort a new session of the Agent's profile starts on,
 	 * and who says each (`model/cliDefaults.ts`). `undefined` for a CLI
-	 * DevHub starts on no model of its own.
+	 * DevHub starts on no model of its own, and for a profile no longer in the
+	 * settings, which starts no session.
 	 */
-	cliDefaults(agentId: string): Promise<CliDefaults | undefined>;
+	cliDefaults: about<(agentId: string) => CliDefaults | undefined>(),
 	/**
 	 * The profiles the Agent can be switched to: its CLI's, each with what it
 	 * is for and what its plan has left as last read (`profileChoices.ts`).
 	 * Read when the picker opens; nothing is asked of a CLI for it.
 	 */
-	profileChoices(agentId: string): Promise<readonly AgentProfileChoice[]>;
+	profileChoices: about<(agentId: string) => readonly AgentProfileChoice[]>(),
 	/**
 	 * Switch the Agent to another profile of its CLI: its CLI started again on
 	 * the same session from it, the Agent, its pane and its conversation kept
@@ -395,15 +445,148 @@ export interface ConversationApi {
 	 * sheet when the Agent is not idle. Refused, in the person's words, before
 	 * anything is touched.
 	 */
-	switchProfile(agentId: string, profileId: string): Promise<void>;
+	switchProfile: about<(agentId: string, profileId: string) => void>([
+		"profileId",
+		text,
+	]),
 	/**
 	 * Make `value` the default `which` of the Agent's CLI's new sessions, in
 	 * DevHub's `settings.toml` (`[agents.<cli>]`). The session that asked is
 	 * not changed.
 	 */
-	setCliDefault(
+	setCliDefault: about<
+		(agentId: string, which: CliSetting, value: string) => void
+	>(["which", oneOf(...CLI_SETTINGS)], ["value", text]),
+};
+
+/**
+ * What the window's document asks about a conversation: its alone, for a
+ * second page able to `send` would be a second place a person's words come
+ * from.
+ */
+export const CONVERSATION_CALLS = family(
+	"conversation",
+	{
+		...ASKED,
+		/**
+		 * Ask the Agent's CLI to set, pause, resume or clear its goal, as
+		 * `SessionFacts.goals` allows. Resolves once the request is written,
+		 * whatever the turn is doing; the goal as the CLI then holds it is
+		 * `Transcript.goal`.
+		 */
+		goal: about<(agentId: string, request: GoalRequest) => void>([
+			"request",
+			goalRequest,
+		]),
+		/**
+		 * Set, pause, resume or stop the Agent's loop (`Transcript.loop`), as
+		 * the person: kept once it resolves.
+		 */
+		loop: about<(agentId: string, request: PersonsLoopRequest) => void>([
+			"request",
+			loopRequest,
+		]),
+	},
+	"window",
+);
+
+/**
+ * What a phone's page asks about a conversation (`docs/web-ui.md`, "What a
+ * phone may do"): what is named here and in `PHONE_EDIT_CALLS`, and nothing else. An Agent's goal and
+ * its loop are the desktop's alone.
+ */
+export const PHONE_CONVERSATION_CALLS = family("phoneConversation", {
+	send: acts(ASKED.send),
+	editPending: acts(ASKED.editPending),
+	removePending: acts(ASKED.removePending),
+	sendPendingNow: acts(ASKED.sendPendingNow),
+	instruct: acts(ASKED.instruct),
+	interrupt: acts(ASKED.interrupt),
+	stopTask: acts(ASKED.stopTask),
+	runInBackground: acts(ASKED.runInBackground),
+	answer: acts(ASKED.answer),
+	askAside: acts(ASKED.askAside),
+	clearAsides: acts(ASKED.clearAsides),
+	cancelLimitResume: acts(ASKED.cancelLimitResume),
+	followAgain: acts(ASKED.followAgain),
+	rewind: acts(ASKED.rewind),
+	answerApiAsk: acts(ASKED.answerApiAsk),
+	restartSession: acts(ASKED.restartSession),
+	listSessions: reads(ASKED.listSessions),
+	previewSession: reads(ASKED.previewSession),
+	resumeSession: acts(ASKED.resumeSession),
+	resumeSessionElsewhere: acts(ASKED.resumeSessionElsewhere),
+	setSetting: acts(ASKED.setSetting),
+	mcp: acts(ASKED.mcp),
+	signIn: acts(ASKED.signIn),
+	signInInput: acts(ASKED.signInInput),
+	cancelSignIn: acts(ASKED.cancelSignIn),
+	dismissSignIn: acts(ASKED.dismissSignIn),
+	resolvePaths: reads(ASKED.resolvePaths),
+	readEmbedFile: reads(ASKED.readEmbedFile),
+	embedSignature: reads(ASKED.embedSignature),
+	openFile: acts(ASKED.openFile),
+	cliDefaults: reads(ASKED.cliDefaults),
+	profileChoices: reads(ASKED.profileChoices),
+	switchProfile: acts(ASKED.switchProfile),
+	setCliDefault: acts(ASKED.setCliDefault),
+});
+
+/**
+ * What a phone's page asks that is held for its phone until it is given up
+ * (`HeldEditor`): the answer is told whose it is.
+ */
+export const PHONE_EDIT_CALLS = family(
+	"phoneEdit",
+	{
+		startEditingPending: acts(ASKED.startEditingPending),
+		stopEditingPending: acts(ASKED.stopEditingPending),
+	},
+	"phone",
+);
+
+/** How the window's document follows a conversation: its preload's own (`preload/conversation.ts`). */
+export const CONVERSATION_STREAM_CALLS = family(
+	"conversationStream",
+	{
+		attach: about<(agentId: string) => ConversationAttachReply>(),
+		detach: about<(agentId: string) => void>(),
+		/**
+		 * The conversation engine was replaced (it ended and was started again,
+		 * or given up on): every attachment is attached again.
+		 */
+		restarted: push<undefined>(),
+	},
+	"window",
+);
+
+/**
+ * main → page: `({ generation })` with one transferred `MessagePort` — the
+ * page's port to the conversation engine of that generation
+ * (`main/agentEngine/protocol.ts`, `PageToEngine` and `EngineToPage`). In no
+ * family: a push does not hand on the port that crosses with it.
+ */
+export const CONVERSATION_PORT_CHANNEL = "devhub:conversation:port";
+
+/** `window.devhub.conversation`: what it is asked, and how it is followed. */
+export interface ConversationApi extends Bridge<typeof CONVERSATION_CALLS> {
+	/**
+	 * The conversation so far, and every event after it to `onEvent`, until
+	 * `detach`. One attachment per Agent per page.
+	 */
+	attach(
 		agentId: string,
-		which: CliSetting,
-		value: string,
-	): Promise<void>;
+		onEvent: ConversationEventListener,
+		/**
+		 * This attachment is over, and the page attaches afresh: the engine
+		 * holding the conversation was replaced (the new one replayed the
+		 * journal, so the conversation is the same); or, on a phone, the
+		 * attachment was the end of a long conversation, and all of it is there
+		 * now (`src/web/conversations.ts`).
+		 */
+		onRestarted: () => void,
+		/** The entry the pane opens on when that is not the end: a phone reads up to it first. */
+		opensAt?: string,
+	): Promise<ConversationAttachment>;
+	detach(agentId: string): Promise<void>;
 }

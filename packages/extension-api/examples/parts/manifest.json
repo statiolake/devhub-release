@@ -1,0 +1,14 @@
+{
+  "name": "parts",
+  "title": "UI parts",
+  "version": "1.0.0",
+  "apiVersion": 5,
+  "command": {
+    "part": "ui",
+    "palette": [{ "id": "show", "title": "UI Parts: Show" }]
+  },
+  "page": { "title": "UI parts", "icon": "symbol-color" },
+  "parts": {
+    "ui": { "main": "dist/ui.js", "capabilities": ["page"] }
+  }
+}

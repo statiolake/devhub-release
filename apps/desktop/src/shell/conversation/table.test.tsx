@@ -13,7 +13,7 @@ import type { ConversationActions } from "./ConversationContext";
 import { Markdown } from "./Markdown";
 import { TABLE_MENU } from "./Table";
 import { toCsv, toTsv } from "./tableCopy";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 
 afterEach(cleanup);
 

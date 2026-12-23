@@ -1,9 +1,7 @@
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
+import { useCopied } from "../components/shell/copying";
 import { useConversationActions } from "./ConversationContext";
 import { CheckIcon, CopyIcon } from "./icons";
-
-/** How long the check stands on the button after a copy lands. */
-export const COPIED_MS = 1500;
 
 /**
  * Put one piece of the transcript on the clipboard: an answer's Markdown
@@ -33,13 +31,7 @@ export const CopyButton = memo(function CopyButton({
   readonly label: string;
 }) {
   const { writeClipboard, reportFailure } = useConversationActions();
-  const [copiedAt, setCopiedAt] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (copiedAt === undefined) return;
-    const timer = window.setTimeout(() => setCopiedAt(undefined), COPIED_MS);
-    return () => window.clearTimeout(timer);
-  }, [copiedAt]);
+  const [copiedAt, setCopiedAt] = useCopied<number>();
 
   const copied = copiedAt !== undefined;
   return (

@@ -1,20 +1,21 @@
 /**
  * What an installed extension's manifest says about the person's
  * `[extensions."owner/repo"]` and about the other extensions
- * (`docs/editor-extensions.md`, "Settings" and "Packaging"). `model/config.ts`
- * checked the shape and `ipc/extensionManifest.ts`'s `checkHostGrants` the
+ * (`docs/extensions.md`, "Settings" and "Packaging"). `model/configTables/extensions.ts`
+ * checked the shape and `model/extensions/capabilities.ts`'s `checkHostGrants` the
  * `hosts`; these are the rest, which need the installed manifest (its
- * settings are the settings tree's, checked there: `extensionTreeRules`). Each is a
+ * settings are the settings tree's, checked there: `extensionSettingDeclarations`). Each is a
  * pure function from facts to diagnostics, shown in the settings window.
  */
 
-import type { ExtensionConfig } from "../../model/config.js";
+import type { ExtensionConfig } from "../../model/configTables/extensions.js";
 import {
 	checkHostGrants,
 	parseHostGrants,
-	type ExtensionManifest,
-	type ManifestProblem,
-} from "../../ipc/extensionManifest.js";
+} from "../../model/extensions/capabilities.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
+import type { ManifestProblem } from "../../model/extensions/shape.js";
+import type { LockEntry } from "./lock.js";
 
 /** `secrets` against the manifest's slots: each slot named is one it declares. */
 export function checkSecretSlots(
@@ -34,68 +35,56 @@ export function checkSecretSlots(
  * Whether an extension takes file links (`links.handleFile`): a part
  * declaring the `links` capability.
  */
-export function holdsLinks(manifest: ExtensionManifest): boolean {
+function holdsLinks(manifest: ExtensionManifest): boolean {
 	return Object.values(manifest.parts).some(
 		(part) => part?.capabilities.includes("links") === true,
 	);
 }
 
-/** One installed, enabled extension, for the one-holder check. */
-export interface LinkCandidate {
-	/** `owner/repo`. */
-	readonly repository: string;
+/** An installed extension another is held against (`extensionConflict`). */
+export interface InstalledBeside {
+	readonly entry: Pick<LockEntry, "repository">;
 	readonly manifest: ExtensionManifest;
 }
 
 /**
- * One `links` holder per DevHub. `candidate` is being installed; `others`
- * are every other enabled extension. Returns the sentence naming the holder it clashes with, or
- * nothing.
+ * Why `repository` with `manifest` may not run beside `others`, naming the
+ * one it clashes with, or nothing. What one extension alone may hold is here,
+ * asked at an install (against every other enabled one) and at each load
+ * (against those that run before it in the settings' order):
+ *
+ * - file links (`links.handleFile`);
+ * - a task entry's `key`, pressed in the task's action area.
  */
-export function linksConflict(
-	candidate: LinkCandidate,
-	others: readonly LinkCandidate[],
-): ManifestProblem | undefined {
-	if (!holdsLinks(candidate.manifest)) return undefined;
-	const holder = others.find(
-		(other) =>
-			other.repository !== candidate.repository && holdsLinks(other.manifest),
-	);
-	if (holder === undefined) return undefined;
-	return {
-		path: "parts",
-		message:
-			`"${candidate.manifest.name}" は \`links\` 権限を宣言していますが、` +
-			`インストール済みの "${holder.manifest.name}"（${holder.repository}）がすでに持っています。` +
-			"ファイルリンクを扱える拡張機能は 1 つだけです",
-	};
-}
-
-/**
- * One extension per task key: a `command.task` entry's `key` is pressed in
- * the task's action area, so two enabled extensions may not both take it.
- * `candidate` is being installed (or loaded after `others`, in the
- * configuration's order); the sentence names the clash, or nothing.
- */
-export function taskKeyConflict(
-	candidate: LinkCandidate,
-	others: readonly LinkCandidate[],
-): ManifestProblem | undefined {
-	for (const entry of candidate.manifest.command?.task ?? []) {
+export function extensionConflict(
+	repository: string,
+	manifest: ExtensionManifest,
+	others: readonly InstalledBeside[],
+): string | undefined {
+	const rest = others.filter((other) => other.entry.repository !== repository);
+	const already = (other: InstalledBeside): string =>
+		`インストール済みの "${other.manifest.name}"（${other.entry.repository}）がすでに`;
+	const holder = holdsLinks(manifest)
+		? rest.find((other) => holdsLinks(other.manifest))
+		: undefined;
+	if (holder !== undefined)
+		return (
+			`"${manifest.name}" は \`links\` 権限を宣言していますが、` +
+			`${already(holder)}持っています。` +
+			"ファイルリンクを扱える拡張機能は 1 つだけです"
+		);
+	for (const entry of manifest.command?.task ?? []) {
 		if (entry.key === undefined) continue;
-		for (const other of others) {
-			if (other.repository === candidate.repository) continue;
+		for (const other of rest) {
 			const taken = other.manifest.command?.task.find(
 				(one) => one.key === entry.key,
 			);
 			if (taken === undefined) continue;
-			return {
-				path: "command.task",
-				message:
-					`"${candidate.manifest.name}" のタスク項目 ${entry.id} はキー ${entry.key} を使いますが、` +
-					`インストール済みの "${other.manifest.name}"（${other.repository}）がすでに ${taken.id} に使っています。` +
-					"1 つのキーで実行できるタスク項目は 1 つだけです",
-			};
+			return (
+				`"${manifest.name}" のタスク項目 ${entry.id} はキー ${entry.key} を使いますが、` +
+				`${already(other)} ${taken.id} に使っています。` +
+				"1 つのキーで実行できるタスク項目は 1 つだけです"
+			);
 		}
 	}
 	return undefined;

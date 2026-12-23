@@ -1,6 +1,6 @@
 /**
  * `@devhub/api/std/watch`: following files in the part's place
- * (`docs/editor-extensions.md`, "The standard library"). A `machine` or
+ * (`docs/extensions.md`, "The standard library"). A `machine` or
  * `toolchain` part's: it runs where the files are, so a folder on an SSH
  * host is watched there, natively.
  *

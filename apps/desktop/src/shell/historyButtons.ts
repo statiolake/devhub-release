@@ -4,29 +4,26 @@
  * On macOS a mouse's fourth and fifth buttons reach Chromium as ordinary
  * mouse events with `button` 3 and 4 — Electron's `app-command` is a Windows
  * and Linux event and never fires here — so the page the pointer is over is
- * the only thing that hears them. Over a workbench that is VS Code, which
- * walks its own editor history with them
- * (`workbench.editor.mouseBackForwardToNavigate`); over the Agents and the
- * Sidebar it is this, and it walks the app's history
- * (`model/navigationHistory.ts`). Which history a button means is therefore
- * decided by where the pointer is, which is what a person pressing it means.
+ * the only thing that hears them. Over a browser tab they are the tab's
+ * (`main/browser/workspaceBrowser.ts`); over DevHub's own pages it is this,
+ * and main is told what the pointer was over and says whose history that is
+ * (`KeyboardPlace.history`).
  *
  * Answered on `mouseup`, which is where Chromium itself would act on them,
  * and the default is cancelled on `mousedown` and `mouseup` both: left alone,
  * Chromium takes the buttons as the *page's* Back and Forward and would
  * navigate this single-page view away from its own document.
  */
+import type { NavigationDirection } from "../model/navigationHistory";
 
 /** `MouseEvent.button` for the side buttons. */
 const BACK_BUTTON = 3;
 const FORWARD_BUTTON = 4;
 
-export type HistoryDirection = "back" | "forward";
-
 /** What this mouse button means, or nothing. */
 export function historyDirectionOfButton(
   button: number,
-): HistoryDirection | undefined {
+): NavigationDirection | undefined {
   if (button === BACK_BUTTON) return "back";
   if (button === FORWARD_BUTTON) return "forward";
   return undefined;
@@ -38,7 +35,7 @@ export function historyDirectionOfButton(
  */
 export function installHistoryButtons(
   target: Document,
-  navigate: (direction: HistoryDirection) => void,
+  navigate: (direction: NavigationDirection, over: Element) => void,
 ): () => void {
   const onDown = (event: MouseEvent) => {
     if (historyDirectionOfButton(event.button) === undefined) return;
@@ -48,7 +45,10 @@ export function installHistoryButtons(
     const direction = historyDirectionOfButton(event.button);
     if (direction === undefined) return;
     event.preventDefault();
-    navigate(direction);
+    navigate(
+      direction,
+      event.target instanceof Element ? event.target : target.documentElement,
+    );
   };
   target.addEventListener("mousedown", onDown);
   target.addEventListener("mouseup", onUp);

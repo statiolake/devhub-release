@@ -29,6 +29,7 @@ interface FakeView {
 	readonly webContents: FakeContents;
 	readonly preferences: unknown;
 	bounds?: { x: number; y: number; width: number; height: number };
+	radius?: number;
 	visible: boolean;
 	background?: string;
 }
@@ -96,6 +97,7 @@ vi.mock("../electron.js", () => ({
 			readonly webContents = contents();
 			bounds?: FakeView["bounds"];
 			visible = true;
+			radius?: number;
 			background?: string;
 			constructor(readonly options: { webPreferences: unknown }) {
 				made.push(this as unknown as FakeView);
@@ -106,11 +108,16 @@ vi.mock("../electron.js", () => ({
 			setBounds(bounds: FakeView["bounds"]): void {
 				this.bounds = bounds;
 			}
+			setBorderRadius(radius: number): void {
+				this.radius = radius;
+			}
 			setVisible(visible: boolean): void {
 				events.push(
 					`${visible ? "show" : "hide"} ${String(this.webContents.id)}`,
 				);
 				this.visible = visible;
+				// The keys leave a view as it is hidden, before this returns.
+				if (!visible) this.webContents.heard.get("blur")?.();
 			}
 			setBackgroundColor(colour: string): void {
 				this.background = colour;
@@ -124,7 +131,7 @@ import {
 	STILL_TRIES,
 	stillRetryDelay,
 	TabViews,
-	type PagePlace,
+	type LaidPage,
 } from "./tabViews.js";
 
 function fakeWindow() {
@@ -178,18 +185,30 @@ const KEPT = { state: "kept", boxes: "whole" } as const;
 
 function place(
 	page: Electron.WebContents,
-	overlay: PagePlace["overlay"],
+	overlay: LaidPage["overlay"],
 	visible = true,
-): PagePlace {
+): LaidPage {
 	return {
 		contents: page,
 		rect: RECT,
+		radius: 10,
 		visible,
 		...(overlay ? { overlay } : {}),
 	};
 }
 
 describe("a tab's page", () => {
+	it("hands the keys back to the document as it is hidden with them", () => {
+		const { views, focusHost } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([place(page, undefined)], () => false);
+		(page as unknown as FakeContents).heard.get("focus")?.();
+		expect(views.focused()).toBe(page);
+		views.lay([place(page, undefined, false)], () => false);
+		expect(views.focused()).toBeUndefined();
+		expect(focusHost).toHaveBeenCalledTimes(1);
+	});
+
 	it("is made with a tab's preferences, DevHub's tab preload among them, in its partition", () => {
 		const { views } = setUp();
 		const page = views.make("persist:devhub-browser");
@@ -205,6 +224,30 @@ describe("a tab's page", () => {
 		expect(views.preferences()).toMatchObject({
 			preload: "/out/preload/tabPage.js",
 		});
+	});
+});
+
+describe("a view's corners (rule g)", () => {
+	const viewOf = (contents: unknown) =>
+		made.find((one) => one.webContents === contents);
+
+	it("are its card's, a page's and its guard's alike, and follow it", () => {
+		const { views } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([place(page, WHOLE)], () => true);
+		expect(viewOf(page)?.radius).toBe(10);
+		expect(viewOf(views.overlayOf(page)[0])?.radius).toBe(10);
+		views.lay([{ ...place(page, WHOLE), radius: 13 }], () => true);
+		expect(viewOf(page)?.radius).toBe(13);
+		expect(viewOf(views.overlayOf(page)[0])?.radius).toBe(13);
+	});
+
+	it("are not a pin's mark's, which is no card", () => {
+		const { views } = setUp();
+		const page = views.make("persist:devhub-browser");
+		const mark = { x: 310, y: 90, width: 20, height: 20 };
+		views.lay([place(page, { state: "shown", boxes: [mark] })], () => false);
+		expect(viewOf(views.overlayOf(page)[0])?.radius).toBe(0);
 	});
 });
 
@@ -369,14 +412,16 @@ describe("a page's overlay over a page no Agent operates", () => {
 
 describe("a covered page (rule f)", () => {
 	const OTHER = { x: 920, y: 80, width: 600, height: 500 };
-	const live = (page: Electron.WebContents, rect = RECT): PagePlace => ({
+	const live = (page: Electron.WebContents, rect = RECT): LaidPage => ({
 		contents: page,
 		rect,
+		radius: 10,
 		visible: true,
 	});
-	const covered = (page: Electron.WebContents, rect = RECT): PagePlace => ({
+	const covered = (page: Electron.WebContents, rect = RECT): LaidPage => ({
 		contents: page,
 		rect,
+		radius: 10,
 		visible: false,
 		covered: true,
 	});
@@ -447,6 +492,24 @@ describe("a covered page (rule f)", () => {
 		);
 		views.lay([covered(page)], () => false);
 		expect(fake(page).captures).toHaveLength(1);
+	});
+
+	it("takes its still again once the page under it has loaded another", async () => {
+		vi.useFakeTimers();
+		const { views, stillTaken } = setUp();
+		const page = views.make("persist:devhub-browser");
+		const loaded = () => fake(page).heard.get("did-stop-loading")?.();
+		views.lay([live(page)], () => false);
+		loaded();
+		expect(fake(page).captures).toHaveLength(0);
+		views.lay([covered(page)], () => false);
+		loaded();
+		expect(fake(page).captures).toHaveLength(2);
+		fake(page).captures[0]!({ url: "data:before" });
+		fake(page).captures[1]!({ url: "data:after" });
+		await settle();
+		expect(stillTaken).toHaveBeenCalledTimes(1);
+		expect(stillTaken).toHaveBeenCalledWith(page, "data:after", RECT);
 	});
 
 	it("takes each page's own still, side by side", async () => {

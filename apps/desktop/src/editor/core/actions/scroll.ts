@@ -1,31 +1,35 @@
 /**
- * Scrolling (`:help scroll.txt`), all through the view: `CTRL-Y`, `CTRL-D`,
- * `CTRL-U`, `<PageDown>`, `<PageUp>` and `zt zz zb z<CR> z. z-`. Rows are
- * view lines (wrapping and folding count), as `View` has them. `CTRL-E`
- * `CTRL-F` `CTRL-B` are Wave P's keys.
+ * Scrolling (`:help scroll.txt`), all through the view: `CTRL-E`, `CTRL-Y`,
+ * `CTRL-D`, `CTRL-U`, `CTRL-F` (`<PageDown>`), `CTRL-B` (`<PageUp>`) and
+ * `zt zz zb z<CR> z. z-`. Rows are view lines (wrapping and folding count),
+ * as `View` has them.
  *
  * The window scrolls with the primary cursor; the primary is kept inside the
- * window. `CTRL-D` and `CTRL-U` move every cursor by the amount (curswant
+ * window, `editor.scroll_off` rows from its edges (`cursorRows`). `CTRL-D` and `CTRL-U` move every cursor by the amount (curswant
  * kept, or the first non-blank with `editor.start_of_line`); the other keys move only
  * the primary, when the scroll would leave it outside. A count before `zt`
  * `zz` `zb` `z<CR>` `z.` `z-` is a line number: the cursors collapse to that
  * line of the primary, as `G` does.
  *
  * `CTRL-D` and `CTRL-U` scroll half a window, or the last count given
- * (Vim's 'scroll'); they fail on the last or first line. `<PageDown>` and
- * `<PageUp>` scroll a window less two rows, `count` times, and fail when the
- * last line is already at the top (the first row already at the top). Half
- * a window is half `View.windowRows`, the window's height also with the end
- * of the file on screen (Vim's 'scroll'); a page is `View.windowRows` too. `editor.scroll_off` is the view's (Monaco's
- * `cursorSurroundingLines`, kept on every reveal of the cursor).
+ * (Vim's 'scroll'); they fail on the last or first line. `CTRL-E` and
+ * `CTRL-Y` scroll `count` rows, as far as there are, and never fail.
+ * `CTRL-F` and `CTRL-B` scroll a window less two rows, `count` times, and
+ * fail when the last row is already at the top (the first row already at the
+ * top). Half a window is half `View.windowRows`, the window's height also
+ * with the end of the file on screen (Vim's 'scroll'); a page is
+ * `View.windowRows` too.
  */
 
-import type { ChangeContext, Placement } from "../context";
-import { isVisual } from "../cursors";
+import type { ChangeContext, CommandContext, Placement } from "../context";
+import { positionAtWantX, wantedX } from "../change";
 import { defineAction, defineState } from "../registry";
-import { startofline } from "../options/m3";
-import { graphemeStart, lastGraphemeStart } from "../text";
-import type { Cursor, Pos } from "../types";
+import { startofline } from "../options/startofline";
+import { scrolloff } from "../options/window";
+import { lastGraphemeStart } from "../text";
+import { isVisual, type Cursor, type Pos } from "../types";
+import { cursorRows, rowOf } from "../view";
+import { firstNonBlankOf } from "../targets";
 
 /** `CTRL-D` / `CTRL-U`'s amount: the last count given, 0 for half a window. */
 export const scrollAmount = defineState<number>({
@@ -34,23 +38,12 @@ export const scrollAmount = defineState<number>({
   init: () => 0,
 });
 
-function window(ctx: ChangeContext): {
+function window(ctx: CommandContext): {
   first: number;
   last: number;
-  rows: number;
   total: number;
 } {
-  const { first, last } = ctx.view.visibleViewLines();
-  return {
-    first,
-    last,
-    rows: last - first + 1,
-    total: ctx.view.viewLineCount(),
-  };
-}
-
-function rowOf(ctx: ChangeContext, cursor: Cursor): number {
-  return ctx.view.modelToView(cursor.head).viewLine;
+  return { ...ctx.view.visibleViewLines(), total: ctx.view.viewLineCount() };
 }
 
 /** Where `cursor` goes on view line `viewLine`: curswant kept, or the first non-blank; the anchor stays in visual mode. */
@@ -62,17 +55,9 @@ function onRow(
   let pos: Pos;
   if (ctx.option(startofline)) {
     const { lineNumber } = ctx.view.viewToModel({ viewLine, column: 1 });
-    const text = ctx.buffer.getLineContent(lineNumber);
-    const at = text.search(/[^ \t]/u);
-    pos = {
-      lineNumber,
-      column: graphemeStart(text, at < 0 ? text.length : at) + 1,
-    };
+    pos = firstNonBlankOf(ctx.buffer, lineNumber);
   } else {
-    pos = ctx.view.positionAtX(
-      viewLine,
-      cursor.wantX === "eol" ? Number.POSITIVE_INFINITY : cursor.wantX,
-    );
+    pos = ctx.view.positionAtX(viewLine, wantedX(cursor.wantX));
   }
   const visual = isVisual(ctx.mode);
   if (!visual) {
@@ -89,14 +74,59 @@ function onRow(
   };
 }
 
-/** Move the primary to `viewLine` when it is not already in `from..to`. */
-function keepPrimaryIn(ctx: ChangeContext, from: number, to: number): void {
-  const index = ctx.cursors.primary;
-  const cursor = ctx.cursors.cursors[index];
-  const row = rowOf(ctx, cursor);
-  const clamped = Math.min(Math.max(row, from), to);
-  if (clamped !== row) ctx.placeCursor(index, onRow(ctx, cursor, clamped));
+/**
+ * Scroll `top` to the window's first row (within the file). The row the
+ * primary cursor goes to so that it stays in the window, or `undefined` when
+ * it stays where it is.
+ */
+export function scrollTo(ctx: CommandContext, top: number): number | undefined {
+  const { first, total } = window(ctx);
+  const to = Math.min(Math.max(top, 1), total);
+  ctx.view.scrollByViewLines(to - first);
+  const last = Math.min(to + ctx.view.windowRows() - 1, total);
+  const keep = cursorRows({ first: to, last }, total, ctx.option(scrolloff));
+  const row = rowOf(ctx.view, ctx.cursors.cursors[ctx.cursors.primary]);
+  const kept = Math.min(Math.max(row, keep.from), keep.to);
+  return kept === row ? undefined : kept;
 }
+
+/**
+ * Scroll `pages` pages (negative: up), as `scrollTo` does; `false` where the
+ * window is at the file's end or start already.
+ */
+export function scrollPages(
+  ctx: CommandContext,
+  pages: number,
+): number | undefined | false {
+  const { first, total } = window(ctx);
+  if (pages > 0 ? first >= total : first <= 1) return false;
+  const step = Math.max(ctx.view.windowRows() - 2, 1);
+  return scrollTo(ctx, first + pages * step);
+}
+
+/** The primary cursor to `row`, where a scroll says it goes. */
+function movePrimary(ctx: ChangeContext, row: number | undefined): void {
+  if (row === undefined) return;
+  const index = ctx.cursors.primary;
+  ctx.placeCursor(index, onRow(ctx, ctx.cursors.cursors[index], row));
+}
+
+function page(ctx: ChangeContext, pages: number): void {
+  const row = scrollPages(ctx, pages);
+  if (row === false) ctx.fail();
+  else movePrimary(ctx, row);
+}
+
+export const scrollDown = defineAction({
+  id: "scrollDown",
+  title: "1 行下へスクロール",
+  english: "Scroll Line Down",
+  keys: ["<C-e>"],
+  modes: ["normal", "visual"],
+  run(ctx, count) {
+    movePrimary(ctx, scrollTo(ctx, window(ctx).first + count));
+  },
+});
 
 export const scrollUp = defineAction({
   id: "scrollUp",
@@ -105,11 +135,7 @@ export const scrollUp = defineAction({
   keys: ["<C-y>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
-    const { first, last } = window(ctx);
-    const by = Math.min(count, first - 1);
-    if (by === 0) return;
-    ctx.view.scrollByViewLines(-by);
-    keepPrimaryIn(ctx, first - by, last - by);
+    movePrimary(ctx, scrollTo(ctx, window(ctx).first - count));
   },
 });
 
@@ -124,7 +150,7 @@ function halfPage(ctx: ChangeContext): number {
 /** Every cursor `rows` view lines down (negative: up), within the file. */
 function moveAll(ctx: ChangeContext, rows: number, total: number): void {
   ctx.cursors.cursors.forEach((cursor, index) => {
-    const to = Math.min(Math.max(rowOf(ctx, cursor) + rows, 1), total);
+    const to = Math.min(Math.max(rowOf(ctx.view, cursor) + rows, 1), total);
     ctx.placeCursor(index, onRow(ctx, cursor, to));
   });
 }
@@ -138,7 +164,7 @@ export const scrollHalfDown = defineAction({
   run(ctx) {
     const { last, total } = window(ctx);
     const primary = ctx.cursors.cursors[ctx.cursors.primary];
-    if (rowOf(ctx, primary) >= total) {
+    if (rowOf(ctx.view, primary) >= total) {
       ctx.fail();
       return;
     }
@@ -158,7 +184,7 @@ export const scrollHalfUp = defineAction({
   run(ctx) {
     const { first, total } = window(ctx);
     const primary = ctx.cursors.cursors[ctx.cursors.primary];
-    if (rowOf(ctx, primary) <= 1) {
+    if (rowOf(ctx.view, primary) <= 1) {
       ctx.fail();
       return;
     }
@@ -173,39 +199,18 @@ export const scrollPageDown = defineAction({
   id: "scrollPageDown",
   title: "1 画面下へスクロール",
   english: "Scroll Page Down",
-  keys: ["<PageDown>", "<S-Down>"],
+  keys: ["<C-f>", "<PageDown>", "<S-Down>"],
   modes: ["normal", "visual"],
-  run(ctx, count) {
-    const { first, total } = window(ctx);
-    // A page is the window's height, also with the end of the file on screen.
-    const rows = ctx.view.windowRows();
-    if (first >= total) {
-      ctx.fail();
-      return;
-    }
-    const top = Math.min(first + count * Math.max(rows - 2, 1), total);
-    ctx.view.scrollByViewLines(top - first);
-    keepPrimaryIn(ctx, top, top + rows - 1);
-  },
+  run: (ctx, count) => page(ctx, count),
 });
 
 export const scrollPageUp = defineAction({
   id: "scrollPageUp",
   title: "1 画面上へスクロール",
   english: "Scroll Page Up",
-  keys: ["<PageUp>", "<S-Up>"],
+  keys: ["<C-b>", "<PageUp>", "<S-Up>"],
   modes: ["normal", "visual"],
-  run(ctx, count) {
-    const { first } = window(ctx);
-    const rows = ctx.view.windowRows();
-    if (first <= 1) {
-      ctx.fail();
-      return;
-    }
-    const top = Math.max(first - count * Math.max(rows - 2, 1), 1);
-    ctx.view.scrollByViewLines(top - first);
-    keepPrimaryIn(ctx, top, top + rows - 1);
-  },
+  run: (ctx, count) => page(ctx, -count),
 });
 
 // ---- zt zz zb ------------------------------------------------------------------
@@ -244,7 +249,7 @@ function scrollLine(ctx: ChangeContext, at: At, firstNonBlank: boolean): void {
       : at === "bottom"
         ? rowAtEnd.viewLine
         : ctx.count === undefined
-          ? rowOf(ctx, primary)
+          ? rowOf(ctx.view, primary)
           : rowAtStart.viewLine;
   ctx.view.scrollToViewLine(viewLine, at);
 }
@@ -258,19 +263,10 @@ function placeOnLine(
   const visual = isVisual(ctx.mode);
   if (x !== "nonBlank") {
     if (!visual) return { lineNumber, x };
-    const viewLine = ctx.view.modelToView({ lineNumber, column: 1 }).viewLine;
-    const head = ctx.view.positionAtX(
-      viewLine,
-      x === "eol" ? Number.POSITIVE_INFINITY : x,
-    );
+    const head = positionAtWantX(ctx.view, lineNumber, x);
     return { head, anchor: cursor.anchor, wantX: x };
   }
-  const text = ctx.buffer.getLineContent(lineNumber);
-  const at = text.search(/[^ \t]/u);
-  const head = {
-    lineNumber,
-    column: graphemeStart(text, at < 0 ? text.length : at) + 1,
-  };
+  const head = firstNonBlankOf(ctx.buffer, lineNumber);
   return { head, anchor: visual ? cursor.anchor : head };
 }
 

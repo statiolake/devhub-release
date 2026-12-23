@@ -10,7 +10,10 @@
  *
  * - an answer's into its escalation's folder, `escalations/<id>/`, beside
  *   the question's own attachments (`answer-…`, never a member's `a1-…`);
- * - an instruction's into its task's folder, `tasks/<id>/` (`instruction-…`).
+ * - an instruction's into its task's folder, `tasks/<id>/` (`instruction-…`);
+ * - those of one still unsent when its task ended into `unsent/`
+ *   (`task-<id>-…`): the person is told where, and for how long
+ *   (`UNSENT_KEPT_DAYS`, `releaseUnsent`).
  *
  * The record that carries the words (`Task.instruction`, the answer's
  * `person.answered` event) holds the copies' paths, and nothing else holds
@@ -19,35 +22,54 @@
  * image blocks of the message — so the pictures wait wherever the words wait
  * (off, the members' cap, a restart).
  *
- * Only what a model reads as an image (PNG, JPEG, GIF, WebP), told by the
- * bytes, at most `MAX_FILE` each and `MAX_TOTAL` for one message.
+ * Only what a CLI reads as an image (`MESSAGE_PICTURES`; the page has made
+ * anything else a PNG), told by the bytes, at most `MAX_FILE` each and `MAX_TOTAL` for one message.
  */
 
+import { megabytes } from "../../model/amounts.js";
+import { DAY_MS } from "../../model/clock.js";
+import { failureText } from "../../model/failure.js";
 import {
+	escalationId,
+	taskId,
+	type TaskId,
+	type EscalationId,
+} from "../../model/orchestrationIds.js";
+import {
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import type { PictureUpload } from "../../ipc/contract.js";
-import type { ImageRef } from "../../model/conversation.js";
+import type { PictureUpload } from "../../ipc/orchestrator.js";
+import type { SentImage } from "../../model/conversation.js";
 import {
-	MAX_FILE,
-	MAX_TOTAL,
-	megabytes,
-	modelPictureKind,
-} from "./attachments.js";
+	MESSAGE_PICTURES,
+	pictureKindOf,
+	pictureNames,
+	type PictureKind,
+} from "../../model/pictures.js";
+import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
+import { Refusal } from "../../model/refusal.js";
 
-export class PictureError extends Error {
+/**
+ * How long the pictures of words never sent (`drafts/leftUnsent.ts`) are kept:
+ * the first start after that removes them (`releaseUnsent`).
+ */
+export const UNSENT_KEPT_DAYS = 30;
+
+export class PictureError extends Refusal {
 	override readonly name = "PictureError";
 }
 
 /** What the person's pictures are about: the folder they are kept in. */
 export type PictureSubject =
-	| { readonly kind: "escalation"; readonly id: number }
-	| { readonly kind: "task"; readonly id: number };
+	| { readonly kind: "escalation"; readonly id: EscalationId }
+	| { readonly kind: "task"; readonly id: TaskId };
 
 /** `<userData>/devhub/…`: the subject's own folder. */
 export function pictureFolder(
@@ -59,6 +81,33 @@ export function pictureFolder(
 		subject.kind === "escalation" ? "escalations" : "tasks",
 		String(subject.id),
 	);
+}
+
+/** Where the pictures of words that were never sent are. */
+export function unsentFolder(devhubRoot: string): string {
+	return join(devhubRoot, "unsent");
+}
+
+/**
+ * The pictures of words never sent that were kept longer than
+ * `UNSENT_KEPT_DAYS`, removed; what else is in their folder is not DevHub's
+ * and is left. The files removed.
+ */
+export function releaseUnsent(
+	devhubRoot: string,
+	now: number,
+): readonly string[] {
+	const folder = unsentFolder(devhubRoot);
+	if (!existsSync(folder)) return [];
+	const removed: string[] = [];
+	for (const name of readdirSync(folder)) {
+		if (!/^task-[1-9][0-9]*-/u.test(name)) continue;
+		const path = join(folder, name);
+		if (now - statSync(path).mtimeMs <= UNSENT_KEPT_DAYS * DAY_MS) continue;
+		rmSync(path);
+		removed.push(path);
+	}
+	return removed;
 }
 
 /**
@@ -87,7 +136,11 @@ export function releaseFolders(
 		}
 		for (const name of names) {
 			if (!/^[1-9][0-9]*$/u.test(name)) continue;
-			const subject = { kind, id: Number(name) };
+			const number = Number(name);
+			const subject: PictureSubject =
+				kind === "task"
+					? { kind, id: taskId(number) }
+					: { kind, id: escalationId(number) };
 			if (held(subject)) continue;
 			const folder = pictureFolder(devhubRoot, subject);
 			rmSync(folder, { recursive: true, force: true });
@@ -97,24 +150,12 @@ export function releaseFolders(
 	return removed;
 }
 
-/**
- * Pictures a page sent, checked: each a name and its own bytes. Anything
- * else is refused, saying what was wrong.
- */
-export function pictureUploads(value: unknown): readonly PictureUpload[] {
-	if (value === undefined) return [];
-	if (!Array.isArray(value)) throw new PictureError("pictures are not a list");
-	return value.map((one: unknown, index) => {
-		const picture = one as Partial<PictureUpload> | null;
-		if (
-			typeof picture?.name !== "string" ||
-			!(picture.bytes instanceof Uint8Array)
-		)
-			throw new PictureError(
-				`picture ${String(index + 1)} is not a name and its bytes`,
-			);
-		return { name: picture.name, bytes: picture.bytes };
-	});
+/** What `bytes` are, when a message to an Agent may hold them. */
+function messagePicture(bytes: Uint8Array): PictureKind | undefined {
+	const kind = pictureKindOf(bytes);
+	return kind !== undefined && MESSAGE_PICTURES.includes(kind)
+		? kind
+		: undefined;
 }
 
 /** Refuse what a model does not read as an image, or what is too large. */
@@ -122,9 +163,9 @@ export function checkPictures(pictures: readonly PictureUpload[]): void {
 	let total = 0;
 	for (const picture of pictures) {
 		const name = picture.name || "画像";
-		if (modelPictureKind(picture.bytes) === undefined)
+		if (messagePicture(picture.bytes) === undefined)
 			throw new PictureError(
-				`${name} は PNG、JPEG、GIF、WebP の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
+				`${name} は ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
 			);
 		if (picture.bytes.length > MAX_FILE)
 			throw new PictureError(
@@ -154,7 +195,7 @@ export function keepPictures(
 	mkdirSync(folder, { recursive: true });
 	const taken = new Set(readdirSync(folder));
 	return pictures.map((picture, index) => {
-		const { extension } = modelPictureKind(picture.bytes)!;
+		const extension = messagePicture(picture.bytes)!.endings[0];
 		let name = `${prefix}-${String(index + 1)}${extension}`;
 		for (let n = 2; taken.has(name); n += 1)
 			name = `${prefix}-${String(index + 1)}-${String(n)}${extension}`;
@@ -170,35 +211,23 @@ export function keepPictures(
  * block. A copy that is gone, or is no longer a picture, throws, naming it:
  * the words are not sent without it.
  */
-export function readPersonPicture(path: string): ImageRef {
+export function readPersonPicture(path: string): SentImage {
 	let bytes: Uint8Array;
 	try {
 		bytes = readFileSync(path);
 	} catch (error: unknown) {
 		throw new PictureError(
-			`マスターの画像 ${path} を読めませんでした (${(error as NodeJS.ErrnoException).code ?? String(error)})。言葉も一緒に待ちます`,
+			`マスターの画像 ${path} を読めませんでした（${(error as NodeJS.ErrnoException).code ?? failureText(error)}）。言葉も一緒に待ちます`,
 		);
 	}
-	const kind = modelPictureKind(bytes);
+	const kind = messagePicture(bytes);
 	if (kind === undefined)
 		throw new PictureError(
-			`${path} はもう PNG、JPEG、GIF、WebP の画像ではありません。言葉も一緒に待ちます`,
+			`${path} はもう ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。言葉も一緒に待ちます`,
 		);
 	return {
 		mediaType: kind.mediaType,
 		source: { kind: "data", base64: Buffer.from(bytes).toString("base64") },
 		label: basename(path),
 	};
-}
-
-/**
- * The pictures as a terminal agent is told them: their paths on this Mac,
- * for it to open with its own tools (a terminal has no image blocks).
- */
-export function picturesByPath(
-	text: string,
-	pictures: readonly string[],
-): string {
-	if (pictures.length === 0) return text;
-	return `${text}\n\nマスターの添付画像 (このマシンのファイル。開いて見ること):\n${pictures.map((one) => `- ${one}`).join("\n")}`;
 }

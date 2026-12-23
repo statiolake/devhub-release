@@ -25,8 +25,9 @@
  * screen cells (`text.ts` `cellWidth`: CJK is two).
  */
 
+import { GRAPHEMES } from "../../model/graphemes";
 import type { Language } from "./languageFeatures";
-import { cellWidth } from "./text";
+import { cellsOf, cellWidth, indentOf, isBlank } from "./text";
 
 // ---- the settings -------------------------------------------------------------------
 
@@ -67,10 +68,6 @@ export interface FormatSettings {
 }
 
 // ---- characters ----------------------------------------------------------------------
-
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-const isBlank = (c: string | undefined) => c === " " || c === "\t";
 
 /** The code point a grapheme is (its base); 0 for none. */
 const cp = (g: string | undefined) => (g ? (g.codePointAt(0) ?? 0) : 0);
@@ -119,7 +116,7 @@ function lastGrapheme(text: string): string | undefined {
   // A grapheme is never longer than this in practice; segment only the tail.
   const tail = text.slice(Math.max(0, text.length - 32));
   let last: string | undefined;
-  for (const s of SEGMENTER.segment(tail)) last = s.segment;
+  for (const s of GRAPHEMES.segment(tail)) last = s.segment;
   return last;
 }
 
@@ -294,7 +291,7 @@ class Cells {
     const end = Math.min(this.tail.length, this.from + this.limit);
     this.chunk = this.head + this.tail.slice(this.from, end);
     this.final = end === this.tail.length;
-    this.iterator = SEGMENTER.segment(this.chunk)[Symbol.iterator]();
+    this.iterator = GRAPHEMES.segment(this.chunk)[Symbol.iterator]();
     this.starts = [];
     this.texts = [];
     this.before = [0];
@@ -511,21 +508,19 @@ function scanBack(
   return found ?? "none";
 }
 
-/** The indent of `cells` screen cells, as `editor.insert_spaces` and the tab width make it. */
+/** The blanks of `cells` screen cells from column `from`, as `editor.insert_spaces` and the tab width make them: an indent, from column 0. */
 export function indentOfCells(
   cells: number,
   tabSize: number,
   spaces: boolean,
+  from = 0,
 ): string {
-  return spaces
+  if (spaces) return " ".repeat(cells);
+  const end = from + cells;
+  const tabs = Math.floor(end / tabSize) - Math.floor(from / tabSize);
+  return tabs === 0
     ? " ".repeat(cells)
-    : "\t".repeat(Math.floor(cells / tabSize)) + " ".repeat(cells % tabSize);
-}
-
-/** The cells of `text` from column 0. */
-export function cellsOf(text: string, tabSize: number): number {
-  const c = new Cells("", text, 0, tabSize);
-  return c.cellsBefore(c.indexOf(text.length));
+    : "\t".repeat(tabs) + " ".repeat(end % tabSize);
 }
 
 /** How a line is wrapped (`wrapLine`). */
@@ -588,14 +583,26 @@ export function wrapLine(
 /** Vim's default 'formatlistpat': a number, then `]` `:` `.` `)` `}` or a blank, then blanks. */
 const LIST_ITEM = /^\s*\d+[\]:.)}\t ]\s*/u;
 
+/** A list's dash or bullet (`fb:-` `fb:•` of Neovim's default 'comments'). */
+const BULLET = /^\s*[-•][ \t]+/u;
+
+/** What starts a list item in `body` (a line without its comment leader), with the blanks after it. */
+function itemOf(body: string, settings: FormatSettings): string | undefined {
+  const item =
+    (settings.formatComments ? BULLET.exec(body) : null) ??
+    (settings.numberedLists ? LIST_ITEM.exec(body) : null);
+  return item?.[0];
+}
+
 /**
  * Vim's internal formatter (`gq` `gw` without a language server, Neovim's
  * `format_lines`): each paragraph is joined (`joinStep`) and broken again
  * (`wrapLine`) at `width`. A paragraph is the lines between blank ones;
  * with `formatComments` a line comment's leader is known: a line with only
  * a leader is blank, a change of leader ends a paragraph, and its lines
- * keep the first line's leader. `numberedLists`: a list item starts a
- * paragraph and its lines line up with the text after the number;
+ * keep the first line's leader. A list item (a dash or a
+ * bullet, with `formatComments`; a number, with `numberedLists`) starts a
+ * paragraph, and its lines line up with its text;
  * `secondLineIndent`: the lines take the second line's indent;
  * `trailingBlank`: a line not ending in a blank ends the paragraph, and
  * broken lines keep their blank.
@@ -627,7 +634,7 @@ export function formatLines(
       previous !== undefined &&
       (leaderOf(previous)?.token !== leader?.token ||
         (settings.trailingBlank && !/[ \t]$/u.test(previous)) ||
-        (settings.numberedLists && LIST_ITEM.test(body)))
+        itemOf(body, settings) !== undefined)
     )
       flush();
     paragraph.push(line);
@@ -641,8 +648,8 @@ export function formatLines(
  * formatting calls it): its comment leader as written (`leader`, when it
  * is one), else its indent; with `editor.format_second_line_indent` the
  * indent (or the blanks after the leader) of `second`, the paragraph's
- * second line; else with `editor.format_numbered_lists` and `first` a list
- * item, blanks up to the text after its number.
+ * second line; else with `first` a list item (`itemOf`), blanks up to its
+ * text.
  */
 export function continuationPrefix(
   first: string,
@@ -652,11 +659,9 @@ export function continuationPrefix(
 ): string {
   const { tabSize } = settings;
   const leaderEnd = leader?.end ?? 0;
-  const own = leader
-    ? first.slice(0, leader.end)
-    : (/^[ \t]*/u.exec(first)?.[0] ?? "");
+  const own = leader ? first.slice(0, leader.end) : indentOf(first);
   if (settings.secondLineIndent && second !== undefined) {
-    if (!leader) return /^[ \t]*/u.exec(second)?.[0] ?? "";
+    if (!leader) return indentOf(second);
     const theirs = leaderAt(second, [leader.token]);
     return (
       first.slice(0, leader.start) +
@@ -666,11 +671,9 @@ export function continuationPrefix(
         : "")
     );
   }
-  const item = settings.numberedLists
-    ? LIST_ITEM.exec(first.slice(leaderEnd))
-    : null;
-  if (!item) return own;
-  const cells = cellsOf(first.slice(0, leaderEnd + item[0].length), tabSize);
+  const item = itemOf(first.slice(leaderEnd), settings);
+  if (item === undefined) return own;
+  const cells = cellsOf(first.slice(0, leaderEnd + item.length), tabSize);
   return leader
     ? own + " ".repeat(Math.max(0, cells - cellsOf(own, tabSize)))
     : indentOfCells(cells, tabSize, settings.insertSpaces);

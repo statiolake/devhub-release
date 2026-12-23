@@ -1,12 +1,13 @@
+import { taskId, escalationId } from "../../model/orchestrationIds.js";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { devhubSkillText, memberSkillText } from "../agent/devhubSkill.js";
 import { CHARTER_ROLES, charterFor } from "./orchestratorCharter.js";
 import { orchestratorSkillText } from "./orchestratorSkill.js";
 import {
-	answererOf,
 	LEADER,
+	leaderTo,
 	directEnterMessage,
 	directLeaveMessage,
 	decidedMessage,
@@ -14,8 +15,8 @@ import {
 	noProgressFact,
 	limitResumeMessage,
 	returnedWords,
-	notice,
-	spoken,
+	systemNotice,
+	spokenBy,
 	MASTER,
 	VAGUE_FRAMINGS,
 	HEARSAY_FORMS,
@@ -23,35 +24,38 @@ import {
 } from "./memberMessages.js";
 import { injected } from "../../model/injectedTexts.js";
 import { memberSkillKinds } from "../../model/ruleCards.js";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 /** Words someone said to a worker, and who it says speaks. */
 const SPOKEN: Record<string, readonly [string, string]> = {
-	decidedByRouter: [
+	decided: [
 		LEADER,
-		decidedMessage(answererOf("router"), 3, "順番", "先に API", "前と同じ"),
+		decidedMessage(LEADER, escalationId(3), "順番", "先に API", "前と同じ"),
 	],
-	decidedByLeaderTurn: [
-		LEADER,
-		decidedMessage(answererOf("handler"), 3, "順番", "先に API", "前と同じ"),
-	],
-	agentSendByLeaderTurn: [LEADER, spoken(LEADER, "続けて")],
+	agentSendByLeaderTurn: [LEADER, spokenBy(LEADER, "続けて")],
 };
 
 /** DevHub's own notices to a worker: 「システム: 」 first, the 困りごと line last. */
 const NOTICES: Record<string, string> = {
-	returned: notice(returnedWords(5, "確認", "根拠がない")),
+	returned: systemNotice(returnedWords(escalationId(5), "確認", "根拠がない")),
 	directEnter: directEnterMessage(),
 	directLeave: directLeaveMessage(),
 	noProgress: eventMessage(
-		{ id: 4, title: "完了確認" },
+		{ id: taskId(4), title: "完了確認" },
 		noProgressFact(
-			{ id: 4, title: "完了確認" },
+			{ id: taskId(4), title: "完了確認" },
 			{ name: "Review", instruction: "PR を出す" },
 		),
 	),
-	events: eventMessage({ id: 4, title: "完了確認" }, "CI が失敗しています"),
-	limitResume: limitResumeMessage({ id: 4, title: "完了確認" }, "codex"),
-	limitReopen: notice(
+	events: eventMessage(
+		{ id: taskId(4), title: "完了確認" },
+		"CI が失敗しています",
+	),
+	limitResume: limitResumeMessage(
+		{ id: taskId(4), title: "完了確認" },
+		"codex",
+	),
+	limitReopen: systemNotice(
 		injected("limit_reopen", { TASK: "4", TITLE: "完了確認", FROM: "worker" }),
 	),
 };
@@ -65,7 +69,7 @@ describe("worker-bound texts", () => {
 	for (const [name, [speaker, text]] of Object.entries(SPOKEN)) {
 		it(`${name} starts with its role speaker`, () => {
 			expect(text).toMatch(PREFIX);
-			expect(text.startsWith(spoken(speaker as never, ""))).toBe(true);
+			expect(text.startsWith(spokenBy(speaker as never, ""))).toBe(true);
 		});
 	}
 	for (const [name, text] of Object.entries(NOTICES))
@@ -86,11 +90,12 @@ describe("worker-bound texts", () => {
 
 	it("only the master's own words are said as the master's", () => {
 		// DevHub, the leader and a leader never speak in the person's name.
-		for (const kind of ["router", "handler"] as const)
-			expect(answererOf(kind)).not.toBe(MASTER);
-		expect(notice(returnedWords(1, "t", "w")).startsWith(`${MASTER}より`)).toBe(
-			false,
-		);
+		expect(LEADER).not.toBe(MASTER);
+		expect(
+			systemNotice(returnedWords(escalationId(1), "t", "w")).startsWith(
+				`${MASTER}より`,
+			),
+		).toBe(false);
 	});
 
 	it("the guard catches the old framings", () => {
@@ -109,13 +114,36 @@ describe("worker-bound texts", () => {
 
 	it("an event that can be muted says how to ask, once", () => {
 		const text = eventMessage(
-			{ id: 4, title: "完了確認" },
+			{ id: taskId(4), title: "完了確認" },
 			"CI が失敗しています",
 			undefined,
 			"ci_failing",
 		);
 		expect(text).toContain("--task 4 --event ci_failing");
 		expect(text.match(/--event/gu)).toHaveLength(1);
+	});
+});
+
+describe("the leader's words to a member of an ephemeral task", () => {
+	const note = injected("ephemeral_no_background");
+	const words = spokenBy(LEADER, "ログを調べて");
+
+	it("forbid background work on a CLI that does not say when it ends, and say why", () => {
+		for (const kind of ["codex", "opencode", "cursor", undefined])
+			expect(leaderTo({ ephemeral: true, kind }, "ログを調べて")).toBe(
+				`${words}\n\n${note}`,
+			);
+		expect(note).toContain("使わないでください");
+		expect(note).toContain("DevHub が知ることができず");
+	});
+
+	it("say nothing of it on Claude Code, whose task waits for its background work, nor on any other task", () => {
+		expect(leaderTo({ ephemeral: true, kind: "claude" }, "ログを調べて")).toBe(
+			words,
+		);
+		expect(leaderTo({ ephemeral: false, kind: "codex" }, "ログを調べて")).toBe(
+			words,
+		);
 	});
 });
 
@@ -141,7 +169,6 @@ describe("model-facing prose calls everyone by role", () => {
 		});
 	it("says every orchestrator-side speaker is リーダー", () => {
 		expect(MEMBER_SPEAKERS).not.toContain("タスクリーダー");
-		expect(answererOf("handler")).toBe(LEADER);
 	});
 	for (const [name, text] of Object.entries(texts))
 		it(`${name} has no old names outside its glossary line`, () => {
@@ -153,7 +180,7 @@ describe("model-facing prose calls everyone by role", () => {
 });
 
 describe('a member\'s notification is the fact and the one next step (docs/orchestrator.md, "Who is told first")', () => {
-	const task = { id: 12, title: "ログイン画面の修正" };
+	const task = { id: taskId(12), title: "ログイン画面の修正" };
 	const ci = injected("event_ci_failing", {
 		PR: "https://github.com/o/app/pull/9 (head abc1234)",
 		URL: "https://github.com/o/app/pull/9",
@@ -165,7 +192,7 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 			task,
 			noProgressFact(task, { name: "Review", instruction: "PR を出す" }),
 		),
-		illegalWait: notice(
+		illegalWait: systemNotice(
 			injected("illegal_wait", {
 				TASK: "12",
 				WHY: "バックグラウンドの作業を待つだけの番になっていたので、番を中断しました",
@@ -216,9 +243,8 @@ describe("DevHub states what it knows as a fact, never as hearsay", () => {
 	/** DevHub's own sources: not tests, not what it vendors. */
 	const authored = (path: string) =>
 		/\.(ts|tsx|go)$/u.test(path) &&
-		!/(\.test\.|_test\.go$|\.testKit\.|[\\/]protocol[\\/]|[\\/]fixtures[\\/])/u.test(
-			path,
-		) &&
+		!isTestSupport(relative(SRC, path)) &&
+		!/(_test\.go$|[\\/]protocol[\\/]|[\\/]fixtures[\\/])/u.test(path) &&
 		// The list itself.
 		!path.endsWith("memberMessages.ts");
 	const files = [SRC, CLI].flatMap((root) =>

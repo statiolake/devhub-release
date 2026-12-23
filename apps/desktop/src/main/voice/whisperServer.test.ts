@@ -5,6 +5,7 @@
  * stopped when idle, and a failure that says why.
  */
 
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
 	WhisperServer,
 	type WhisperServerDeps,
 } from "./whisperServer.js";
+import { reasonOf } from "../../model/failure.js";
 
 class FakeChild extends EventEmitter {
 	readonly stderr = Object.assign(new EventEmitter(), {
@@ -28,6 +30,8 @@ class FakeChild extends EventEmitter {
 		return true;
 	}
 }
+
+const IDLE_MS = 1000;
 
 function harness(
 	options: {
@@ -65,25 +69,22 @@ function harness(
 		fetch: fetch as unknown as typeof globalThis.fetch,
 		freePort: () => Promise.resolve(40123),
 		secret: () => "s3cret",
-		sleep: () => new Promise((r) => setTimeout(r, 0)),
-		setTimer: (fn, ms) => {
-			const timer = {
-				fn,
-				ms,
-				cleared: false,
-				unref: () => undefined,
-				cancel: () => {
+		clock: {
+			after: (ms, fn) => {
+				// The look at a server that starts goes on; the idle stop is the test's.
+				if (ms !== IDLE_MS) return SYSTEM_CLOCK.after(0, fn);
+				const timer = { fn, ms, cleared: false };
+				timers.push(timer);
+				return () => {
 					timer.cleared = true;
-				},
-			};
-			timers.push(timer);
-			return timer;
+				};
+			},
 		},
 	};
 	const server = new WhisperServer(
 		{ server: "/w/devhub-whisper-server", model: "/w/model.bin" },
 		deps,
-		{ idleMs: 1000, startupMs: 5000 },
+		{ idleMs: IDLE_MS, startupMs: 5000 },
 	);
 	return { server, children, spawned, fetch, timers };
 }
@@ -200,9 +201,27 @@ describe("the kept-loaded recogniser", () => {
 		await new Promise((r) => setTimeout(r, 0));
 		children[0]!.stderr.emit("data", "failed to load model");
 		children[0]!.emit("exit", 1, null);
-		await expect(result).rejects.toThrow(
-			/stopped \(exit code 1\): failed to load model/,
+		const failed = await result.then(
+			() => undefined,
+			(failure: unknown) => reasonOf(failure),
 		);
+		expect(failed?.message).toMatch(
+			/stopped \(exit code 1\): failed to load model/u,
+		);
+		expect(failed?.shown).toMatch(/モデルを削除してからダウンロードし直して/u);
+	});
+
+	it("says what to do when a recording is not answered for in time", async () => {
+		const { server } = harness({
+			inference: () => {
+				throw new DOMException("timed out", "TimeoutError");
+			},
+		});
+		const failed = await server.transcribe(pcm, { language: "en" }).then(
+			() => undefined,
+			(failure: unknown) => reasonOf(failure),
+		);
+		expect(failed?.shown).toMatch(/短く区切って話してください/u);
 	});
 
 	it("turns the server's error answer into a failure", async () => {

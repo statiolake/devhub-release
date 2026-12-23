@@ -19,7 +19,7 @@
  *   lane, its assignees, its labels. What those mean is its Project
  *   workflow's to say, in a state's conditions (`work = "waiting"` reads
  *   blocked, `"paused"` held, under the state's own name;
- *   `OrchestratorService.#workflowCardsState`).
+ *   `TaskCards.#workflowCardsState`).
  * - **The task's standing from its cards** (`cardsStateOf`; blocked and
  *   held come only from a workflow state): workable when one
  *   is workable; unknown when none is workable and one is not read from
@@ -33,18 +33,13 @@
  * Pure.
  */
 
-import { gitHubItemUrl, parseGitHubItemUrl } from "./github.js";
-
-/** The canonical key of a GitHub Issue or pull request. */
-export function cardKey(link: string): string | undefined {
-  const item = parseGitHubItemUrl(link.toLowerCase());
-  return item === undefined ? undefined : gitHubItemUrl(item).toLowerCase();
-}
-
-/** Whether a card key is a pull request's. */
-export function isPullKey(key: string): boolean {
-  return /\/pull\/\d+$/u.test(key);
-}
+import {
+  gitHubUrlKey,
+  isPullKey,
+  isItemOpen,
+  type ItemState,
+  type NamedItem,
+} from "./github.js";
 
 /** A task's cards: its controlling Issue and its pull requests, by key. */
 export interface CardTree {
@@ -67,32 +62,25 @@ export function cardTreeOf(
   issue: string | undefined,
   pulls: readonly string[],
 ): CardTree {
-  const key = issue === undefined ? undefined : cardKey(issue);
+  const key = issue === undefined ? undefined : gitHubUrlKey(issue);
   if (key === undefined || isPullKey(key))
     return { prs: [], cards: [], roots: [] };
   const prs = [
-    ...new Set(pulls.flatMap((one) => cardKey(one) ?? []).filter(isPullKey)),
+    ...new Set(
+      pulls.flatMap((one) => gitHubUrlKey(one) ?? []).filter(isPullKey),
+    ),
   ];
   return { issue: key, prs, cards: [key, ...prs], roots: [key] };
-}
-
-/** A card's facts as read, for its class. */
-export interface CardFacts {
-  readonly state: "open" | "closed" | "merged";
-  readonly projects: readonly {
-    readonly project: string;
-    readonly lane: string | null;
-  }[];
 }
 
 export type CardClass = "closed" | "workable";
 
 /** A card's class, exactly one; undefined: not read. */
 export function cardClassOf(
-  facts: CardFacts | undefined,
+  item: NamedItem | undefined,
 ): CardClass | undefined {
-  if (facts === undefined) return undefined;
-  return facts.state === "open" ? "workable" : "closed";
+  if (item?.state === undefined) return undefined;
+  return isItemOpen(item.state) ? "workable" : "closed";
 }
 
 /** A task's standing from its cards (`cardsStateOf`). */
@@ -150,20 +138,14 @@ export interface PrUnderClosedIssue {
  */
 export function openPrsUnderClosedIssues(
   tree: Pick<CardTree, "issue" | "prs">,
-  stateOf: (key: string) => CardFacts["state"] | undefined,
+  stateOf: (key: string) => ItemState | undefined,
 ): PrUnderClosedIssue[] {
   const issue = tree.issue;
   if (issue === undefined) return [];
   const state = stateOf(issue);
-  return state === "open" || state === undefined
+  const open = (one: ItemState | undefined) =>
+    one !== undefined && isItemOpen(one);
+  return state === undefined || isItemOpen(state)
     ? []
-    : tree.prs
-        .filter((pr) => stateOf(pr) === "open")
-        .map((pr) => ({ pr, issue }));
-}
-
-/** `owner/repo#N`: a card key the short way. */
-export function cardRef(key: string): string {
-  const parts = /\/([^/]+)\/([^/]+)\/(?:pull|issues)\/(\d+)$/u.exec(key);
-  return parts === null ? key : `${parts[1]!}/${parts[2]!}#${parts[3]!}`;
+    : tree.prs.filter((pr) => open(stateOf(pr))).map((pr) => ({ pr, issue }));
 }

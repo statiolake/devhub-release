@@ -4,7 +4,7 @@
  * terminal kind's one creation rule (the pane's folder and host; in a
  * container Workspace, the container's shell). The same line anywhere else
  * runs the same words on the focused pane (`PANE_EX`). There is no terminal
- * inside the Editor (`docs/editor.md`, "The master's decisions").
+ * inside the Editor.
  *
  * Vim's `:terminal {cmd}` is not supported: it takes no argument (E488).
  */
@@ -16,7 +16,8 @@ export const terminal = defineEx({
   name: "terminal",
   title: "下に新しいターミナルを開く",
   english: "Open a new terminal below",
-  abbrev: "ter",
+  abbreviation: "ter",
+  apart: true,
   bar: true,
   args: "none",
   run(ctx) {

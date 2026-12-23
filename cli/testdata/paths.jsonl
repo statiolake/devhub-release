@@ -1,0 +1,12 @@
+{"raw":"~","cwd":"/w","home":"/home/u","path":"/home/u"}
+{"raw":"~","cwd":"/w","home":"/home/u/","path":"/home/u"}
+{"raw":"~","cwd":"/w","home":"/","path":"/"}
+{"raw":"~/x","cwd":"/w","home":"/home/u","path":"/home/u/x"}
+{"raw":"~/x","cwd":"/w","home":"/home/u/","path":"/home/u/x"}
+{"raw":"~/x","cwd":"/w","home":"/","path":"/x"}
+{"raw":"~/","cwd":"/w","home":"/home/u","path":"/home/u/"}
+{"raw":"~x","cwd":"/w","home":"/home/u","path":"/w/~x"}
+{"raw":"/abs","cwd":"/w","home":"/home/u","path":"/abs"}
+{"raw":"rel/x","cwd":"/w","home":"/home/u","path":"/w/rel/x"}
+{"raw":"rel/x","cwd":"/","home":"/home/u","path":"/rel/x"}
+{"raw":"../x","cwd":"/w","home":"/home/u","path":"/w/../x"}

@@ -1,3 +1,5 @@
+import { aPageId, aWorkspaceId } from "./ids.testKit.js";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   keyboardChild,
@@ -16,32 +18,29 @@ import {
   type LayoutInput,
   type TooltipPlacement,
   type LayoutState,
-  type TreeEntry,
+  type WorkspaceTree,
   onScreenTree,
   TAB_STRIP_HEIGHT,
   PANE_SEAM,
   PANE_INSET,
+  SIDEBAR_RAIL_MARGIN,
+  ICON_SIZE,
+  dividedSizes,
   treePanes,
   statusBarRect,
   statusPage,
   STATUS_BAR_HEIGHT,
 } from "./windowLayout.js";
-import {
-  focus,
-  newTab,
-  single,
-  split,
-  takeRendering,
-  zoom,
-  type WorkspaceLayout,
-} from "./layoutTree.js";
+import { focus, newTab, single, split, zoom } from "./layoutTree.js";
+import { PANE_LEAST_WIDTH } from "./layoutPlaces.js";
+import { takeRendering } from "./layoutRenderings.js";
+import type { WorkspaceLayout } from "./layoutShape.js";
 
 const WINDOW = { width: 1440, height: 900 };
 
 function state(overrides: Partial<LayoutState> = {}): LayoutState {
   return {
     titleBar: "shown",
-    density: "compact",
     sidebar: { width: 248, collapsed: false },
     surface: { kind: "editor", editorKey: "/a" },
     keyboard: "editor",
@@ -50,8 +49,8 @@ function state(overrides: Partial<LayoutState> = {}): LayoutState {
 }
 
 /** A Workspace's tree in the window, nothing laid out in it. */
-function tree(editorKey: string): TreeEntry {
-  return { editorKey, workspaceId: `ws${editorKey}` };
+function tree(editorKey: string): WorkspaceTree {
+  return { editorKey, workspaceId: aWorkspaceId(`ws${editorKey}`) };
 }
 
 function input(overrides: Partial<LayoutInput> = {}): LayoutInput {
@@ -95,21 +94,11 @@ describe("the rectangle the editor is laid into", () => {
   });
 
   it("is a rail's width when the sidebar is collapsed, per chrome", () => {
-    // The page's own `--sidebar-rail-collapsed-width`: the density's glyph
-    // column with one `--space-3` each side of it. It was 44 and 46 here
-    // against the page's 40 and 42, so the rail's marks were centred in a
-    // column four pixels narrower than the view they were drawn in.
+    // The page's own `--sidebar-rail-collapsed-width`: a glyph
+    // (`--icon-size`) with one `--space-3` each side of it.
     expect(
       sidebarColumnWidth(state({ sidebar: { width: 248, collapsed: true } })),
     ).toBe(40);
-    expect(
-      sidebarColumnWidth(
-        state({
-          sidebar: { width: 248, collapsed: true },
-          density: "comfortable",
-        }),
-      ),
-    ).toBe(42);
     // With no bar above it the Sidebar carries the traffic lights, and the
     // rail may not be narrower than their span.
     expect(
@@ -139,7 +128,6 @@ describe("the child list", () => {
         "shell",
         "sidebar",
         "agents",
-        "conversations",
         "tree",
         "tree",
       ]);
@@ -198,7 +186,7 @@ describe("the child list", () => {
   });
 
   it("keeps the order shell < Sidebar < Agents < trees and pages < Editors in every arrangement", () => {
-    const W = "w";
+    const W = aWorkspaceId("w");
     const arrangements: readonly LayoutInput[] = [
       input(),
       input({ picker: true }),
@@ -210,7 +198,7 @@ describe("the child list", () => {
           {
             editorKey: "/a",
             workspaceId: W,
-            layout: single({ id: "e1", of: "editor", page: "1" }),
+            layout: single({ id: aPageId("e1"), of: "editor", page: "1" }),
           },
         ],
         editors: [W],
@@ -220,11 +208,10 @@ describe("the child list", () => {
       shell: 0,
       sidebar: 1,
       agents: 2,
-      conversations: 3,
-      tree: 4,
-      page: 4,
-      editor: 5,
-      picker: 6,
+      tree: 3,
+      page: 3,
+      editor: 4,
+      picker: 5,
     } as const;
     for (const arrangement of arrangements) {
       const order = kinds(windowRegions(arrangement));
@@ -274,18 +261,8 @@ describe("where the keyboard goes", () => {
   });
 });
 
-describe("the conversations region", () => {
-  it("is never drawn: every Agent is at its pane, the leader in the Orchestrator row's locked tab", () => {
-    for (const surface of [
-      { kind: "agent" },
-      { kind: "editor", editorKey: "/a" },
-      { kind: "none" },
-    ] as const) {
-      const regions = windowRegions(input({ state: state({ surface }) }));
-      expect(
-        regions.find((one) => one.identity.kind === "conversations")?.visible,
-      ).toBe(false);
-    }
+describe("the Agents region", () => {
+  it("has the keys while the Orchestrator's row is what is on screen", () => {
     expect(
       keyboardChild(
         input({
@@ -539,15 +516,15 @@ describe("a Workspace whose pages are discarded", () => {
   // A terminal, an extension's page right of it, and a browser below.
   const layout = split(
     split(
-      single({ id: "t1", of: "terminal" }),
-      "t1",
+      single({ id: aPageId("t1"), of: "terminal" }),
+      aPageId("t1"),
       "right",
-      { id: "p1", of: "page", page: "owner/review" },
+      { id: aPageId("p1"), of: "page", page: "owner/review" },
       { focus: false },
     ),
-    "t1",
+    aPageId("t1"),
     "down",
-    { id: "b1", of: "browser", page: "1" },
+    { id: aPageId("b1"), of: "browser", page: "1" },
     { focus: false },
   );
   const of = (
@@ -565,11 +542,11 @@ describe("a Workspace whose pages are discarded", () => {
       .map((one) =>
         one.identity.kind === "page" ? one.identity.of : one.identity.kind,
       );
-  const trees = (discarded: boolean): TreeEntry[] => [
-    { editorKey: "/a", workspaceId: "a", layout },
+  const trees = (discarded: boolean): WorkspaceTree[] => [
+    { editorKey: "/a", workspaceId: aWorkspaceId("a"), layout },
     {
       editorKey: "/b",
-      workspaceId: "b",
+      workspaceId: aWorkspaceId("b"),
       layout,
       ...(discarded ? { discarded: true as const } : {}),
     },
@@ -619,16 +596,24 @@ describe("a Workspace whose pages are discarded", () => {
       key(windowRegions(input({ trees: trees(false) }))),
     );
   });
+
+  it("draws the pages in the same order when the Workspaces change theirs: a frame moved would be loaded again", () => {
+    const pages = (all: readonly WorkspaceTree[]) =>
+      windowRegions(input({ trees: all }))
+        .filter((one) => one.identity.kind === "page")
+        .map((one) => regionKey(one.identity));
+    expect(pages(trees(false).reverse())).toEqual(pages(trees(false)));
+  });
 });
 
 describe("a Workspace's Editor at its tree's place", () => {
-  const W = "11111111-1111-4111-8111-111111111111";
+  const W = aWorkspaceId("11111111-1111-4111-8111-111111111111");
   // An Editor window right of a terminal, the keys in it.
   const layout = split(
-    single({ id: "t1", of: "terminal" }),
-    "t1",
+    single({ id: aPageId("t1"), of: "terminal" }),
+    aPageId("t1"),
     "right",
-    { id: "e1", of: "editor", page: "1" },
+    { id: aPageId("e1"), of: "editor", page: "1" },
     { focus: true },
   );
   const withEditor = (more: Partial<LayoutInput> = {}): LayoutInput =>
@@ -800,7 +785,7 @@ describe("the floating Sidebar", () => {
       windowRegions(
         input({
           state: floating({ surface: { kind: "agent" } }),
-          editors: ["w"],
+          editors: [aWorkspaceId("w")],
         }),
       ),
     );
@@ -966,18 +951,22 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
   // Two terminals side by side on tab 1, a browser on tab 2 also shown,
   // dimmed, at a place on tab 1 under them.
   const base = split(
-    single({ id: "t1", of: "terminal" }),
-    "t1",
+    single({ id: aPageId("t1"), of: "terminal" }),
+    aPageId("t1"),
     "right",
-    { id: "t2", of: "terminal" },
+    { id: aPageId("t2"), of: "terminal" },
     { focus: false },
   );
-  const tabbed = newTab(base, { id: "p1", of: "browser", page: "b" }, false);
+  const tabbed = newTab(
+    base,
+    { id: aPageId("p1"), of: "browser", page: "b" },
+    false,
+  );
   const layout = split(
     tabbed,
-    "t1",
+    aPageId("t1"),
     "down",
-    { id: "p2", of: "browser", page: "b" },
+    { id: aPageId("p2"), of: "browser", page: "b" },
     { focus: false },
   );
   const withTree = (
@@ -985,7 +974,9 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     more: Partial<LayoutInput> = {},
   ): LayoutInput =>
     input({
-      trees: [{ editorKey: "/a", workspaceId: "wa", layout: tree }],
+      trees: [
+        { editorKey: "/a", workspaceId: aWorkspaceId("wa"), layout: tree },
+      ],
       ...more,
     });
   const pages = (children: ReturnType<typeof windowRegions>) =>
@@ -1056,7 +1047,7 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
   });
 
   it("shows only the zoomed place's page", () => {
-    const children = windowRegions(withTree(zoom(layout, "t2")));
+    const children = windowRegions(withTree(zoom(layout, aPageId("t2"))));
     const visible = pages(children)
       .filter((one) => one.visible)
       .map((one) => one.identity.kind === "page" && one.identity.page);
@@ -1064,15 +1055,61 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
   });
 
   it("follows a seam being dragged", () => {
+    const treeRect = windowRegions(withTree(base)).find(
+      (one) => one.identity.kind === "tree",
+    )!.rect;
+    const room = treeRect.width - 2 * PANE_INSET - PANE_SEAM;
     const children = windowRegions(
       withTree(base, {
-        dividing: { workspaceId: "wa", tab: 0, path: "", shares: [0.25, 0.75] },
+        dividing: {
+          workspaceId: aWorkspaceId("wa"),
+          tab: 0,
+          path: "",
+          sizes: [300, room - 300],
+        },
       }),
     );
-    const treeRect = children.find((one) => one.identity.kind === "tree")!.rect;
-    const t1 = pages(children)[0]!;
-    expect(t1.rect.width).toBe(
-      Math.round((treeRect.width - 2 * PANE_INSET - PANE_SEAM) * 0.25),
+    expect(pages(children)[0]!.rect.width).toBe(300);
+  });
+
+  it("tells main the sizes a dragged seam was drawn with, a fixed pane leaving the others their least", () => {
+    const rect = { x: 0, y: 0, width: 1000 + 2 * PANE_INSET, height: 600 };
+    const room = 1000 - PANE_SEAM;
+    const asked = {
+      workspaceId: aWorkspaceId("wa"),
+      tab: 0,
+      path: "",
+      sizes: [880, room - 880],
+    };
+    // Nothing is fixed: what was asked for.
+    expect(dividedSizes(base, rect, asked)).toEqual(asked.sizes);
+    const [tab] = base.tabs;
+    const root = tab!.root;
+    if (root.kind !== "split") throw new Error("the tree is one split");
+    const [first, ...others] = root.children;
+    if (first!.node.kind !== "pane") throw new Error("its first is a pane");
+    const fixed: WorkspaceLayout = {
+      ...base,
+      tabs: [
+        {
+          ...tab!,
+          root: {
+            ...root,
+            children: [
+              { ...first!, node: { ...first!.node, fixed: { width: 500 } } },
+              ...others,
+            ],
+          },
+        },
+      ],
+    };
+    const left = [room - PANE_LEAST_WIDTH, PANE_LEAST_WIDTH];
+    expect(dividedSizes(fixed, rect, asked)).toEqual(left);
+    // Laid by them, it stays where it was let go.
+    expect(dividedSizes(fixed, rect, { ...asked, sizes: left })).toEqual(left);
+    // Gone from under the drag: as asked, for main to refuse.
+    expect(dividedSizes(fixed, rect, { ...asked, path: "7" })).toEqual(
+      asked.sizes,
     );
   });
 
@@ -1088,12 +1125,12 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     // last draws it, the other is its placeholder.
     const twice = split(
       layout,
-      "t2",
+      aPageId("t2"),
       "down",
-      { id: "p3", of: "browser", page: "b" },
+      { id: aPageId("p3"), of: "browser", page: "b" },
       { focus: false },
     );
-    const atPlaceholder = focus(twice, "p2");
+    const atPlaceholder = focus(twice, aPageId("p2"));
     expect(keyboardChild(withTree(atPlaceholder))).toEqual({
       kind: "tree",
       editorKey: "/a",
@@ -1104,24 +1141,23 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
 describe("the status bar", () => {
   const state = (surface: LayoutState["surface"]): LayoutState => ({
     titleBar: "shown",
-    density: "comfortable",
     sidebar: { width: 240, collapsed: false },
     surface,
     keyboard: "editor",
   });
   const size = { width: 1200, height: 800 };
   const layout = split(
-    single({ id: "a", of: "editor", page: "1" }),
-    "a",
+    single({ id: aPageId("a"), of: "editor", page: "1" }),
+    aPageId("a"),
     "right",
-    { id: "t", of: "terminal" },
+    { id: aPageId("t"), of: "terminal" },
     { focus: true },
   );
   const input = (keyboard: LayoutState["keyboard"], picker = false) => ({
     windowSize: size,
     state: { ...state({ kind: "editor", editorKey: "k" }), keyboard },
     picker,
-    trees: [{ editorKey: "k", workspaceId: "w", layout }],
+    trees: [{ editorKey: "k", workspaceId: aWorkspaceId("w"), layout }],
   });
 
   it("is 24 across the content area, centred between the cards' bottom and the window's, whatever is shown", () => {
@@ -1165,5 +1201,32 @@ describe("the status bar", () => {
       expect(size.height - (one.y + one.height)).toBe(
         STATUS_BAR_HEIGHT + PANE_INSET,
       );
+  });
+});
+
+it("counts in the sizes the pages draw: its numbers are tokens.css's", () => {
+  const tokens = readFileSync(
+    new URL("../shell/styles/tokens.css", import.meta.url),
+    "utf8",
+  );
+  const size = (name: string): number => {
+    const value = new RegExp(`^\\s*${name}:\\s*([^;]+);`, "mu").exec(
+      tokens,
+    )?.[1];
+    const other = /^var\((--[\w-]+)\)$/u.exec(value ?? "")?.[1];
+    return other === undefined ? Number.parseFloat(value ?? "") : size(other);
+  };
+  expect({
+    inset: PANE_INSET,
+    strip: TAB_STRIP_HEIGHT,
+    status: STATUS_BAR_HEIGHT,
+    railMargin: SIDEBAR_RAIL_MARGIN,
+    icon: ICON_SIZE,
+  }).toEqual({
+    inset: size("--inset"),
+    strip: size("--strip-height"),
+    status: size("--statusline-height"),
+    railMargin: size("--space-3"),
+    icon: size("--icon-size"),
   });
 });

@@ -1,6 +1,6 @@
 /**
- * The completion menu (`docs/editor-extensions.md` "Completion:
- * Monaco's widget, spiked"): the core's `CompletionMenu` port over Monaco's
+ * The completion menu (`docs/language-servers.md` "Completion:
+ * Monaco's widget"): the core's `CompletionMenu` port over Monaco's
  * suggest widget, driven by its controller alone, and the one completion
  * provider the widget asks, which asks the buffer's language servers.
  *
@@ -36,10 +36,11 @@
  *   nothing and accepting it types nothing.
  */
 
-import type { ServerFailures } from "./serverFailures";
+import type { Notice } from "../../model/notice";
+import { askServers, type ServerFailures } from "./serverFailures";
+import type { CompletionItem } from "../../model/languageRequests";
 import type {
   AcceptedItem,
-  CompletionItem,
   CompletionMenu,
   LanguageFeatures,
 } from "../core/languageFeatures";
@@ -189,41 +190,34 @@ export function registerCompletion(options: {
       },
       provideCompletionItems: async (model, position, context, token) => {
         const features = options.features(model);
-        if (!features?.provides("completion")) return { suggestions: [] };
         const trigger = context.triggerCharacter;
-        const pending = features.request("completion", {
-          pos: { lineNumber: position.lineNumber, column: position.column },
-          ...(trigger === undefined ? {} : { trigger }),
-        });
-        const cancelled = token.onCancellationRequested(() => {
-          pending.cancel();
-        });
-        try {
-          const answer = await pending.settled;
-          options.failures.answered(pending.server, "completion");
-          const word = model.getWordUntilPosition(position);
-          const range = {
-            startLineNumber: position.lineNumber,
-            startColumn: word.startColumn,
-            endLineNumber: position.lineNumber,
-            endColumn: position.column,
-          };
-          return {
-            suggestions: answer.items.map((item) => {
-              const one = suggestion(item, range);
-              given.set(one, { item, features, failures: options.failures });
-              return one;
-            }),
-            incomplete: answer.incomplete,
-          };
-        } catch (error) {
-          if (!token.isCancellationRequested) {
-            options.failures.failed(pending.server, "completion", error);
-          }
+        const answer = await askServers(
+          options,
+          model,
+          "completion",
+          {
+            pos: { lineNumber: position.lineNumber, column: position.column },
+            ...(trigger === undefined ? {} : { trigger }),
+          },
+          token,
+        );
+        if (answer === null || features === undefined)
           return { suggestions: [] };
-        } finally {
-          cancelled.dispose();
-        }
+        const word = model.getWordUntilPosition(position);
+        const range = {
+          startLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endLineNumber: position.lineNumber,
+          endColumn: position.column,
+        };
+        return {
+          suggestions: answer.items.map((item) => {
+            const one = suggestion(item, range);
+            given.set(one, { item, features, failures: options.failures });
+            return one;
+          }),
+          incomplete: answer.incomplete,
+        };
       },
     },
   );
@@ -324,22 +318,12 @@ export function windowMenu(
         before: line.slice(at.column - 1 - before, at.column - 1),
         after: line.slice(at.column - 1, at.column - 1 + after),
       };
-      let inserted: Pos | undefined;
-      const listening = model.onDidChangeContent((event) => {
-        for (const { range } of event.changes) {
-          const end = {
-            lineNumber: range.endLineNumber,
-            column: range.endColumn,
-          };
-          if (inserted === undefined || comparePos(end, inserted) < 0)
-            inserted = end;
-        }
-      });
+      const changed = firstChange(model);
       let how: "whole" | "late";
       try {
         how = suggest.insert(focused);
       } finally {
-        listening.dispose();
+        changed.dispose();
       }
       if (how === "late") {
         const one = given.get(focused.item.completion);
@@ -350,7 +334,7 @@ export function windowMenu(
             edits: resolvedOf(one).then(
               (resolved) => resolved.additionalTextEdits ?? [],
             ),
-            inserted,
+            inserted: changed.at,
           });
       }
       return accepted;
@@ -362,4 +346,87 @@ export function windowMenu(
       for (const kind of kinds) host.removeEventListener(kind, press, true);
     },
   };
+}
+
+/**
+ * The earliest place a change to `model` ended at, of `from` and every change
+ * until it is disposed.
+ */
+function firstChange(
+  model: monaco.editor.ITextModel,
+  from?: Pos,
+): { readonly at: Pos | undefined; dispose(): void } {
+  let at = from;
+  const listening = model.onDidChangeContent((event) => {
+    for (const { range } of event.changes) {
+      const end = { lineNumber: range.endLineNumber, column: range.endColumn };
+      if (at === undefined || comparePos(end, at) < 0) at = end;
+    }
+  });
+  return {
+    get at() {
+      return at;
+    },
+    dispose: () => {
+      listening.dispose();
+    },
+  };
+}
+
+/** What late edits are applied by. */
+export interface LateEditsTarget {
+  /** The edits to the item's buffer, as a server's edit: the failure in words, or `undefined`. */
+  apply(edits: Awaited<LateEdits["edits"]>): Promise<string | undefined>;
+  report(notice: Notice): void;
+}
+
+/**
+ * The additional edits (an import) of a completion item accepted
+ * before its resolve answered (`LateEdits`), applied
+ * when they come as a server's edit is (`applyWorkspaceEdit`: its own
+ * undo step, cursors and marks carried), under VS Code's rule for late
+ * edits: refused, and said, when the item's insertion or a change
+ * since ended before one of them starts (its range would no longer be
+ * where the server meant). A failed resolve is said where it is asked
+ * (`resolvedOf`).
+ */
+export function applyLateEdits(
+  model: monaco.editor.ITextModel,
+  late: LateEdits,
+  editor: LateEditsTarget,
+): void {
+  const changed = firstChange(model, late.inserted);
+  late.edits.then(
+    async (edits) => {
+      changed.dispose();
+      if (edits.length === 0) return;
+      const moved = changed.at;
+      if (
+        model.isDisposed() ||
+        (moved !== undefined &&
+          edits.some(
+            (edit) =>
+              comparePos(moved, {
+                lineNumber: edit.range.startLineNumber,
+                column: edit.range.startColumn,
+              }) < 0,
+          ))
+      ) {
+        editor.report({
+          summary: "補完に伴う編集（import など）を適用しませんでした。",
+          detail: "補完のあとにバッファが変わったためです。",
+        });
+        return;
+      }
+      const failure = await editor.apply(edits);
+      if (failure !== undefined)
+        editor.report({
+          summary: "補完に伴う編集（import など）を適用できませんでした。",
+          technical: `${late.server}: ${failure}`,
+        });
+    },
+    () => {
+      changed.dispose();
+    },
+  );
 }

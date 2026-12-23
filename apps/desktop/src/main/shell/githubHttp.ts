@@ -1,20 +1,37 @@
 /**
  * What every GitHub request DevHub makes shares, whichever API it is on:
  * the failure it is reported as, and what the answers' headers say of the
- * rate limits, and how each request ended (the board's GitHub card reads
- * them, `readGitHubApis`).
+ * rate limits and how each request ended: GitHub's budget
+ * (`model/githubBudget.ts`), made and kept here alone.
  *
- * Its own module so that the GraphQL reads (`github.ts`) and the REST
+ * Its own module so that the GraphQL client (`githubGraphQl.ts`) and the REST
  * client (`githubRest.ts`) both stand on it without one importing the
  * other.
  */
 
-import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
+import { programSaid } from "../../model/programSaid.js";
+import {
+	type GitHubApi,
+	type GitHubBudget,
+	type GitHubBudgets,
+	type GitHubHold,
+	type GitHubRate,
+	holdOn,
+} from "../../model/githubBudget.js";
+import { clockTime } from "../../model/clockTime.js";
+import {
+	failureText,
+	errorWireAt,
+	NamedFailure,
+	withReason,
+} from "../../model/failure.js";
+import type { Reason } from "../../model/refusal.js";
 
 /**
  * A failure with words, never carrying the token: GitHub's own, or DevHub's
- * about what GitHub answered. Drawn under its own title with those words as
- * the detail, and read as that title and those words wherever it is text.
+ * about what GitHub answered. Drawn under its own title with the person's
+ * words as the detail; what GitHub or the program said goes with it, to
+ * whoever asked and to the log.
  */
 export class GitHubUnavailable extends NamedFailure {
 	/**
@@ -22,66 +39,117 @@ export class GitHubUnavailable extends NamedFailure {
 	 * tells "no such Issue" (404) from a refusal by it, never by the words.
 	 */
 	readonly status: number | undefined;
-	constructor(reason: string, status?: number) {
-		super(withDetail(errorWireAt("github_unavailable"), reason));
+	/**
+	 * Until when one of GitHub's rate limits holds requests back (ms since the
+	 * epoch), when that is what refused this one. Nothing is wrong then: it is
+	 * asked again once the time is up, and whoever shows it says so.
+	 */
+	readonly until: number | undefined;
+	/** One of GitHub's rate limits refused it (`limitReached`), `until` known or not. */
+	readonly limited: boolean;
+	constructor(
+		readonly reason: Reason,
+		about: {
+			readonly status?: number;
+			readonly until?: number;
+			readonly limited?: true;
+		} = {},
+	) {
+		super(withReason(errorWireAt("github_unavailable"), reason));
 		this.name = "GitHubUnavailable";
-		this.status = status;
+		this.status = about.status;
+		this.until = about.until;
+		this.limited = about.limited === true;
 	}
 }
 
-/** Which of GitHub's APIs a request went to: each has its own budget. */
-export type GitHubApi = "rest" | "graphql";
+/** Whether `failure` is a rate limit's: a wait, and nothing wrong. */
+export function isRateLimited(failure: unknown): boolean {
+	return failure instanceof GitHubUnavailable && failure.limited;
+}
+
+/** GitHub does not take the token `gh` holds. */
+export function credentialsRefused(status?: number): GitHubUnavailable {
+	return new GitHubUnavailable(
+		{
+			message:
+				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
+			shown:
+				"GitHub がサインイン情報を受け付けませんでした。ターミナルで `gh auth login` を実行して、サインインし直してください。",
+		},
+		{ status },
+	);
+}
+
+/** The request never got an answer: the network's words, never the request (which carries the token). */
+export function notReached(failure: unknown): GitHubUnavailable {
+	return new GitHubUnavailable({
+		message: failureText(failure),
+		shown:
+			"GitHub に接続できませんでした。ネットワークの接続を確認してください。",
+	});
+}
+
+/** An answer came, and could not be read. */
+export function answerUnreadable(failure: unknown): GitHubUnavailable {
+	return new GitHubUnavailable({
+		message: `GitHub's answer could not be read: ${failureText(failure)}`,
+		shown: "GitHub の応答を読み込めませんでした。",
+	});
+}
 
 /**
- * What GitHub's response headers say of a rate limit: one resource's
- * (`x-ratelimit-resource`: core, graphql, search …) own budget, as of the
- * last answer that carried it (`readAt`).
+ * GitHub answered `status` in place of what was asked (`where`: the REST
+ * path), and said why (`answer`), when it did.
  */
-export interface HeaderRateLimit {
-	readonly resource: string;
-	readonly limit: number;
-	readonly remaining: number;
-	readonly used: number;
-	/** ms since the epoch (the header is in epoch seconds). */
-	readonly resetAt: number;
-	/** When the answer carrying it came (ms since the epoch). */
-	readonly readAt: number;
-}
-
-/** A request that got DevHub nothing to read: when, why, and whether a limit said so. */
-export interface GitHubCallFailure {
-	readonly at: number;
-	readonly reason: string;
-	/** A rate limit (primary or secondary) refused it, or DevHub waited one out. */
-	readonly rateLimited: boolean;
+export function answeredWith(
+	status: number,
+	answer: string | undefined,
+	where?: string,
+): GitHubUnavailable {
+	const said = answer === undefined ? undefined : programSaid(answer);
+	return new GitHubUnavailable(
+		{
+			message: `GitHub answered ${String(status)}${where === undefined ? "" : ` to ${where}`}${said === undefined ? "" : `: ${said}`}.`,
+			shown:
+				status >= 500
+					? "GitHub 側でエラーが起きています。"
+					: `GitHub が要求を断りました${said === undefined ? "" : `: ${said}`}。`,
+		},
+		{ status },
+	);
 }
 
 /**
- * How one API's requests stand, as the last of them left it: the board's
- * GitHub card reads it (`readGitHubApis`), and judges what is stale.
+ * One of GitHub's rate limits refused the request, or holds it back unsent:
+ * `why` in the program's words, and until when, where GitHub said.
  */
-export interface GitHubApiReading {
-	/** When a request last ended, either way. */
-	readonly lastAt?: number;
-	/** When one last got an answer DevHub could read. */
-	readonly lastOkAt?: number;
-	/** The last request that did not. */
-	readonly lastFailure?: GitHubCallFailure;
-	/** The resources this API's answers carried (`core`, `search` …; `graphql`). */
-	readonly rates: readonly HeaderRateLimit[];
-	/** ms since the epoch until which GitHub said to wait (`retry-after`). */
-	readonly retryAfterUntil?: number;
+export function limitReached(
+	why: string,
+	until: number | undefined,
+	status?: number,
+	now = Date.now(),
+): GitHubUnavailable {
+	return new GitHubUnavailable(
+		{
+			message: why,
+			shown:
+				until === undefined
+					? "GitHub の利用上限に達しています。しばらくすると、また読み込めるようになります。"
+					: `GitHub の利用上限に達したため、${clockTime(until, now)} まで読み込みを止めています。`,
+		},
+		{ status, until, limited: true },
+	);
 }
 
-interface ApiLog {
-	lastAt?: number;
-	lastOkAt?: number;
-	lastFailure?: GitHubCallFailure;
-	retryAfterUntil?: number;
-}
+/** Where GitHub's API is, and how long one request of it may take. */
+export const GITHUB_API = "https://api.github.com";
+export const GITHUB_TIMEOUT_MS = 20_000;
 
-const headerRates = new Map<string, HeaderRateLimit>();
-const logs: Record<GitHubApi, ApiLog> = { rest: {}, graphql: {} };
+const budgets: Record<GitHubApi, GitHubBudget> = {
+	rest: { rates: [] },
+	graphql: { rates: [] },
+};
 let listener: (() => void) | undefined;
 
 /** The API a resource's budget is spent by: `graphql` is GraphQL's, every other REST's. */
@@ -98,7 +166,7 @@ export function apiOfResource(resource: string): GitHubApi {
 export function parseRateHeaders(
 	headers: Pick<Headers, "get">,
 	now: number,
-): { rate?: HeaderRateLimit; retryAfterUntil?: number } {
+): { readonly rate?: GitHubRate; readonly hold?: GitHubHold } {
 	const number = (name: string): number | undefined => {
 		const text = headers.get(name);
 		if (text === null || text.trim() === "") return undefined;
@@ -127,7 +195,17 @@ export function parseRateHeaders(
 						readAt: now,
 					},
 				}),
-		...(retry === undefined ? {} : { retryAfterUntil: now + retry * 1000 }),
+		...(retry === undefined || retry <= 0
+			? {}
+			: {
+					hold: {
+						until: now + retry * 1000,
+						reason: {
+							message: `GitHub said to retry after ${String(retry)} s`,
+							shown: `GitHub が ${String(retry)} 秒待つよう求めました`,
+						},
+					},
+				}),
 	};
 }
 
@@ -150,57 +228,75 @@ export function isRateRefusal(
 	);
 }
 
-/** How each API's requests stand now: no request of its own. */
-export function readGitHubApis(
-	now = Date.now(),
-): Readonly<Record<GitHubApi, GitHubApiReading>> {
-	const reading = (api: GitHubApi): GitHubApiReading => {
-		const log = logs[api];
-		if (log.retryAfterUntil !== undefined && log.retryAfterUntil <= now)
-			log.retryAfterUntil = undefined;
-		return {
-			...(log.lastAt === undefined ? {} : { lastAt: log.lastAt }),
-			...(log.lastOkAt === undefined ? {} : { lastOkAt: log.lastOkAt }),
-			...(log.lastFailure === undefined
-				? {}
-				: { lastFailure: log.lastFailure }),
-			rates: [...headerRates.values()]
-				.filter((one) => apiOfResource(one.resource) === api)
-				.sort((a, b) => a.resource.localeCompare(b.resource)),
-			...(log.retryAfterUntil === undefined
-				? {}
-				: { retryAfterUntil: log.retryAfterUntil }),
-		};
-	};
-	return { rest: reading("rest"), graphql: reading("graphql") };
+/** Each API's budget now: no request of its own. */
+export function gitHubBudgets(): GitHubBudgets {
+	return { ...budgets };
 }
 
 /**
- * Called when how the APIs stand turns: a request failed, or one succeeded
- * after a failure. The board republishes on it, so a failure is on the card
- * without waiting for something else to publish. One listener.
+ * Throws while `api`'s limit is waited out: a request sent before it is over
+ * is refused, and counts against DevHub. Said to its budget as a rate
+ * limit's failure, as one GitHub refused is.
  */
-export function onGitHubCallsTurned(run: (() => void) | undefined): void {
+export function refuseWhileHeld(api: GitHubApi, now = Date.now()): void {
+	const hold = holdOn(budgets[api], now);
+	if (hold === undefined) return;
+	const refusal = limitReached(
+		`${hold.reason.message}: not asking again before ${new Date(hold.until).toISOString()}.`,
+		hold.until,
+		undefined,
+		now,
+	);
+	noteGitHubCall(api, { reason: refusal.reason, rateLimited: true }, now);
+	throw refusal;
+}
+
+/**
+ * Called when a request ended, read or not: how its API stands moved with it
+ * (`GitHubStatus` is told again). One listener.
+ */
+export function onGitHubCallEnded(run: (() => void) | undefined): void {
 	listener = run;
 }
 
-/** For tests: forget the headers read and every request's outcome. */
-export function resetGitHubCalls(): void {
-	headerRates.clear();
-	logs.rest = {};
-	logs.graphql = {};
+/** For tests: forget every budget. */
+export function resetGitHubBudgets(): void {
+	budgets.rest = { rates: [] };
+	budgets.graphql = { rates: [] };
 }
 
-/** One answer's rate headers, for `api`'s budget. */
+/** `api` is held until `hold.until`: the longest said stands. */
+export function noteHold(api: GitHubApi, hold: GitHubHold): void {
+	const kept = budgets[api].hold;
+	if (kept === undefined || hold.until > kept.until)
+		budgets[api] = { ...budgets[api], hold };
+}
+
+/** A resource's budget as an answer said it; the cost, which few say, stays. */
+export function noteRate(rate: GitHubRate): void {
+	const api = apiOfResource(rate.resource);
+	const { rates } = budgets[api];
+	const cost =
+		rate.cost ?? rates.find((one) => one.resource === rate.resource)?.cost;
+	budgets[api] = {
+		...budgets[api],
+		rates: [
+			...rates.filter((one) => one.resource !== rate.resource),
+			{ ...rate, ...(cost === undefined ? {} : { cost }) },
+		].sort((a, b) => a.resource.localeCompare(b.resource)),
+	};
+}
+
+/** One answer's rate headers, to `api`'s budget; and what they said. */
 export function noteRateHeaders(
 	api: GitHubApi,
 	headers: Pick<Headers, "get">,
 	now = Date.now(),
-): void {
+): ReturnType<typeof parseRateHeaders> {
 	const seen = parseRateHeaders(headers, now);
-	if (seen.rate !== undefined) headerRates.set(seen.rate.resource, seen.rate);
-	if (seen.retryAfterUntil !== undefined)
-		logs[api].retryAfterUntil = seen.retryAfterUntil;
+	if (seen.rate !== undefined) noteRate(seen.rate);
+	if (seen.hold !== undefined) noteHold(api, seen.hold);
+	return seen;
 }
 
 /**
@@ -210,19 +306,29 @@ export function noteRateHeaders(
  */
 export function noteGitHubCall(
 	api: GitHubApi,
-	failure?: { readonly reason: string; readonly rateLimited: boolean },
+	failure?: { readonly reason: Reason; readonly rateLimited: boolean },
 	now = Date.now(),
 ): void {
-	const log = logs[api];
-	const failing =
-		log.lastFailure !== undefined &&
-		(log.lastOkAt === undefined || log.lastFailure.at >= log.lastOkAt);
-	log.lastAt = now;
-	if (failure === undefined) {
-		log.lastOkAt = now;
-		if (failing) listener?.();
-		return;
-	}
-	log.lastFailure = { at: now, ...failure };
+	budgets[api] = {
+		...budgets[api],
+		lastAt: now,
+		...(failure === undefined
+			? { lastOkAt: now }
+			: { lastFailure: { at: now, ...failure } }),
+	};
 	listener?.();
+}
+
+/** GitHub's own sentence in a refused answer's body, its full stop off; none when it has none to read. */
+export async function refusalSentence(
+	response: Response,
+): Promise<string | undefined> {
+	try {
+		const body = (await response.json()) as { message?: unknown } | null;
+		return typeof body?.message === "string"
+			? body.message.replace(/\.$/u, "")
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }

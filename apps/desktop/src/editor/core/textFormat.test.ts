@@ -226,6 +226,24 @@ describe("formatLines", () => {
     ]);
   });
 
+  it("a dash or a bullet starts an item, whose lines line up with its text", () => {
+    expect(fmt(["- aaa bbb ccc", "- ddd", "  eee"], 10)).toEqual([
+      "- aaa bbb",
+      "  ccc",
+      "- ddd eee",
+    ]);
+    expect(fmt(["// - aaa bbb", "// • ccc"], 10)).toEqual([
+      "// - aaa",
+      "//   bbb",
+      "// • ccc",
+    ]);
+    // Not one: no blank after it, or the leaders are text.
+    expect(fmt(["-a", "-b"], 10)).toEqual(["-a -b"]);
+    expect(fmt(["- a", "- b"], 10, { formatComments: false })).toEqual([
+      "- a - b",
+    ]);
+  });
+
   it("the second line's indent (fo-2)", () => {
     expect(
       fmt(["    aaa bbb", "  ccc ddd"], 11, { secondLineIndent: true }),

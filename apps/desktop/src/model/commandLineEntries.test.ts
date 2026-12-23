@@ -1,25 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { complete, readLine, whoRuns } from "./commandLine.js";
 import {
   commandLineEntries,
   commandLineTable,
+  exCommand,
   lineWords,
 } from "./commandLineEntries.js";
 import {
   agentProfileOf,
   COMMANDS,
   isBoundCommandId,
-  pageCommandId,
+  showPageCommand,
   pageCommandRepository,
   parseExtensionRowId,
   type CommandId,
 } from "./commands.js";
 
 import { defaultBindings, type Binding } from "./keybindings.js";
+import { displayKeys } from "./keyNotation.js";
 import { settingsPath } from "./menuPath.js";
 import { parseKeys, printKeys } from "./vimKeys.js";
 
 const bindings = defaultBindings("mac");
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /** One of the person's bindings in `global`. */
 const bound = (keys: string, command: string): Binding => ({
@@ -27,7 +33,7 @@ const bound = (keys: string, command: string): Binding => ({
   place: "global",
   command,
   args: [],
-  source: "keybindings[0]",
+  source: ["keybindings", 0],
 });
 
 function entries(available: (id: CommandId) => boolean = () => true) {
@@ -42,7 +48,7 @@ function enabledEntries(input: Parameters<typeof commandLineEntries>[0]) {
 describe("the command registry", () => {
   it("gives every command a category and a label", () => {
     for (const command of COMMANDS) {
-      expect(command.label.length).toBeGreaterThan(0);
+      expect(command.title.length).toBeGreaterThan(0);
       expect(command.category.length).toBeGreaterThan(0);
     }
   });
@@ -93,7 +99,7 @@ describe("the command line's entries", () => {
     expect(back?.keys).toEqual(["⌘Q ,"]);
   });
 
-  it("names each profile the selected Agent can be switched to (statiolake/project-items#318)", () => {
+  it("names each profile the selected Agent can be switched to", () => {
     const listed = enabledEntries({
       bindings,
       available: () => true,
@@ -113,7 +119,7 @@ describe("the command line's entries", () => {
   });
 
   it("names an extension's page show_page", () => {
-    const show = pageCommandId("me/pager");
+    const show = showPageCommand("me/pager");
     expect(isBoundCommandId(show)).toBe(true);
     expect(pageCommandRepository(show)).toBe("me/pager");
     // `close_page:` is no command: a page is closed as its pane is.
@@ -138,50 +144,49 @@ describe("the command line's entries", () => {
       available: () => false,
       notRunning: [
         {
-          repository: "statiolake/review-relay",
-          why: "Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
+          repository: "alice/review-relay",
+          reason:
+            "Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
         },
       ],
     });
     expect(listed.map((e) => [e.name, e.category, e.title])).toEqual([
       [
-        "extension_info:statiolake/review-relay",
+        "extension_info:alice/review-relay",
         "拡張機能",
-        `Review Relay v0.11.0 はインストール済みですが、まだ許可されていません（${settingsPath("拡張機能")} で使えるようにする）`,
+        `Review Relay v0.11.0 はインストール済みですが、まだ許可されていません（${settingsPath("Extensions")} で使えるようにする）`,
       ],
       [
-        "extension_forget:statiolake/review-relay",
+        "extension_forget:alice/review-relay",
         "拡張機能",
-        "statiolake/review-relay の承認を取り消す",
+        "alice/review-relay の承認を取り消す",
       ],
     ]);
     const found = complete(commandLineTable(listed), "review", 6, () => []);
-    expect(found.items[0]?.insert).toBe(
-      "extension_info:statiolake/review-relay",
-    );
+    expect(found.items[0]?.insert).toBe("extension_info:alice/review-relay");
   });
 
   it("finds an extension's page by its title and by its name", () => {
     const listed = enabledEntries({
       bindings: [],
       available: () => false,
-      pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
+      pages: [{ repository: "alice/review-relay", title: "レビュー" }],
     });
     for (const typed of ["レビュー", "review", "show_page"])
       expect(
         complete(commandLineTable(listed), typed, typed.length, () => [])
           .items[0]?.insert,
-      ).toBe("show_page:statiolake/review-relay");
+      ).toBe("show_page:alice/review-relay");
   });
 
   it("reads a row as its title, then the name typed for it", () => {
     const listed = enabledEntries({
       bindings: [],
       available: () => false,
-      pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
+      pages: [{ repository: "alice/review-relay", title: "レビュー" }],
       extensions: [
         {
-          repository: "statiolake/review-relay",
+          repository: "alice/review-relay",
           title: "Review",
           palette: [{ id: "file", title: "Review: Open Current File" }],
         },
@@ -192,12 +197,12 @@ describe("the command line's entries", () => {
     const row = (insert: string) => rows.find((one) => one.insert === insert);
     // An Editor completion's row: the name as inserted, the title dim at
     // the right.
-    expect(row("show_page:statiolake/review-relay")).toMatchObject({
-      label: "show_page:statiolake/review-relay",
+    expect(row("show_page:alice/review-relay")).toMatchObject({
+      label: "show_page:alice/review-relay",
       detail: "レビュー",
     });
-    expect(row("ext:statiolake/review-relay:file")).toMatchObject({
-      label: "ext:statiolake/review-relay:file",
+    expect(row("ext:alice/review-relay:file")).toMatchObject({
+      label: "ext:alice/review-relay:file",
       detail: "Review: Open Current File",
     });
     // Untitled: the name alone.
@@ -219,7 +224,13 @@ describe("the command line's entries", () => {
       user: [{ id: "greet" }, { id: "wave", title: "手を振る" }],
     });
     expect(
-      listed.map((e) => [e.name, e.category, e.title, e.keys, e.words]),
+      listed.map((e) => [
+        e.name,
+        e.category,
+        e.title,
+        e.keys,
+        e.ownLine === true,
+      ]),
     ).toEqual([
       [
         "ext:me/rev:file",
@@ -269,7 +280,7 @@ describe("the command line's entries", () => {
       bindings: [],
       available: () => false,
       notRunning: [
-        { repository: "me/rev", why: "me/rev のタグが移動しました" },
+        { repository: "me/rev", reason: "me/rev のタグが移動しました" },
       ],
     });
     expect(listed.map((e) => e.name)).toEqual([
@@ -332,6 +343,16 @@ describe("a line read against the entries", () => {
     expect(lineWords("")).toEqual([]);
   });
 
+  it.each([
+    ["Macintosh", "⌘Q f"],
+    ["X11; Linux x86_64", "Super+Q f"],
+  ])("names a command's keys as the keyboard of %s does", (agent, keys) => {
+    vi.stubGlobal("navigator", { userAgent: agent });
+    expect(
+      complete(table, "add_workspace", 13, () => []).items[0]?.description,
+    ).toContain(`キー: \`${keys}\``);
+  });
+
   it("completes a name from what is typed: its title at the right, its help (and keys) beside", () => {
     const found = complete(table, "tglsdbr", 7, () => []);
     expect(found.from).toBe(0);
@@ -344,7 +365,7 @@ describe("a line read against the entries", () => {
     // declaration: what `--help` says.
     expect(add?.signature).toBe(":add_workspace");
     expect(add?.description).toBe(
-      "ワークスペースを追加…\n\nAdd Workspace…\n\nワークスペース · キー: `⌘Q f`",
+      `ワークスペースを追加…\n\nAdd Workspace…\n\nワークスペース · キー: \`${displayKeys("⌘Q f")}\``,
     );
     // Matched by what it does as well as by name.
     expect(
@@ -357,6 +378,27 @@ describe("a line read against the entries", () => {
     const greet = complete(table, "user:greet", 10, () => []).items[0];
     expect(greet?.detail).toBeUndefined();
     expect(greet?.description).toBe("commands.ts");
+  });
+});
+
+describe("the import from Chrome or Edge", () => {
+  it.each([
+    "import",
+    "cookie",
+    "password",
+    "chrome",
+    "取り込",
+    "パスワード",
+    "ブラウザ",
+    "import_from_browser",
+  ])("is listed for %s", (typed) => {
+    const { items } = complete(
+      commandLineTable(entries()),
+      typed,
+      typed.length,
+      () => [],
+    );
+    expect(items.map((one) => one.insert)).toContain("import_from_browser");
   });
 });
 
@@ -384,8 +426,14 @@ describe("one table: DevHub's commands and the Editor's", () => {
       range: false,
     },
   ];
-  const inEditor = commandLineTable(entries, { commands: editor, here: true });
-  const inSheet = commandLineTable(entries, { commands: editor, here: false });
+  const inEditor = commandLineTable(
+    entries,
+    editor.map((one) => exCommand(one, true)),
+  );
+  const inSheet = commandLineTable(
+    entries,
+    editor.map((one) => exCommand(one, false)),
+  );
 
   it("names both, wherever it is typed; where there is no Editor, its item is disabled", () => {
     for (const table of [inEditor, inSheet]) {
@@ -452,14 +500,14 @@ describe("one table: DevHub's commands and the Editor's", () => {
       abbreviation: abbreviation!,
       range: true,
     }));
-    const inEditor = commandLineTable(entries, {
-      commands: [...editor, ...windows],
-      here: true,
-    });
-    const inSheet = commandLineTable(entries, {
-      commands: [...editor, ...windows],
-      here: false,
-    });
+    const inEditor = commandLineTable(
+      entries,
+      [...editor, ...windows].map((one) => exCommand(one, true)),
+    );
+    const inSheet = commandLineTable(
+      entries,
+      [...editor, ...windows].map((one) => exCommand(one, false)),
+    );
     // In an Editor they are the Editor's, counts and files and all.
     expect(whoRuns(inEditor, "vsplit", true)).toEqual({ kind: "editor" });
     expect(whoRuns(inEditor, "vs notes.md", true)).toEqual({ kind: "editor" });

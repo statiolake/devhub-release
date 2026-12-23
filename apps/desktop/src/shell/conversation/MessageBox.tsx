@@ -1,6 +1,6 @@
 /**
  * The box a message is written in: the one composer's field
- * (`docs/design-language.md`, "The conversation"). The thumbnails of what is
+ * (`docs/design-language.md`, "Agent conversation"). The thumbnails of what is
  * attached over the field, the field, and under it a toolbar: what its owner
  * leads it with (a conversation's setting pickers), the microphone, the
  * picture button, what its owner puts before Send (Stop), and Send. A paste
@@ -16,6 +16,7 @@
  * answer when the task asks, an instruction otherwise).
  */
 
+import { withKeys } from "../../model/keyNotation";
 import { BusyGlyph } from "../components/BusyGlyph";
 import {
   useRef,
@@ -24,9 +25,10 @@ import {
   type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
-import { SENDABLE_IMAGE_TYPES, type ImageRef } from "../../model/conversation";
+import type { SentImage } from "../../model/conversation";
+import { PICTURE_KINDS } from "../../model/pictures";
 import type { VoiceApi } from "../../ipc/voice";
-import { Attachments } from "./Composer";
+import { Attachments } from "./attachedImages";
 import { DictationWaveform } from "./DictationWaveform";
 import {
   DictationControls,
@@ -37,16 +39,15 @@ import { pressFocusesField } from "./fieldClick";
 import { PictureIcon, SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
-import { DropRefusal, useDropInput } from "../pageDrops/registry";
+import { useDropInput } from "../pageDrops/registry";
+import { Refusal } from "../../model/refusal";
 
 export function MessageBox({
   field,
   text,
   setText,
   onWords,
-  images,
-  attach,
-  remove,
+  pictures,
   label,
   placeholder,
   refused = false,
@@ -58,7 +59,7 @@ export function MessageBox({
   voice,
   reportFailure,
   lead,
-  beforeSend,
+  firstAction,
   backdrop,
   fieldProps,
   onComposing,
@@ -69,9 +70,20 @@ export function MessageBox({
   readonly setText: (value: string | ((current: string) => string)) => void;
   /** Dictated words went into the field. */
   readonly onWords?: () => void;
-  readonly images: readonly ImageRef[];
-  readonly attach: (files: readonly File[]) => void;
-  readonly remove: (image: ImageRef) => void;
+  /**
+   * The pictures attached and how one is attached or taken off; absent
+   * where a message carries words only (a group's): no picture button, and
+   * a paste or a drop attaches nothing.
+   */
+  readonly pictures?:
+    | {
+        readonly images: readonly SentImage[];
+        readonly attach: (files: readonly File[]) => void;
+        readonly remove: (image: SentImage) => void;
+        /** What is said of those that are not kept with the draft. */
+        readonly notKept: readonly string[];
+      }
+    | undefined;
   readonly label: string;
   readonly placeholder: string;
   /** Nothing can be written now: the field and its controls are off. */
@@ -87,8 +99,12 @@ export function MessageBox({
   readonly reportFailure: (error: unknown) => void;
   /** The toolbar's leading part. */
   readonly lead?: ReactNode;
-  /** Before Send, after the picture button. */
-  readonly beforeSend?: ReactNode;
+  /**
+   * The first of the buttons at the end. One that comes and goes is drawn
+   * there all along, unseen while it has nothing to do (`data-idle`), so that
+   * the others stay where the hand knows them.
+   */
+  readonly firstAction?: ReactNode;
   /** Behind the field, in its metrics. */
   readonly backdrop?: ReactNode;
   readonly fieldProps?: Omit<
@@ -135,7 +151,7 @@ export function MessageBox({
     insert: (words) => {
       const element = field.current;
       if (element === null || refused)
-        throw new DropRefusal("いまはここに書き込めません");
+        throw new Refusal("いまはここに書き込めません");
       const start = element.selectionStart;
       const end = element.selectionEnd;
       const caret = start + words.length;
@@ -147,7 +163,7 @@ export function MessageBox({
         element.setSelectionRange(caret, caret);
       });
     },
-    attach,
+    ...(pictures === undefined ? {} : { attach: pictures.attach }),
     ...(workspaceId === undefined ? {} : { workspaceId }),
   });
   const { onChange: changed, ...rest } = fieldProps ?? {};
@@ -166,11 +182,12 @@ export function MessageBox({
       {dictation.analyser !== undefined ? (
         <DictationWaveform analyser={dictation.analyser} />
       ) : null}
-      <Attachments images={images} remove={remove} />
+      {pictures === undefined ? null : <Attachments {...pictures} />}
       <div className="conversation-composer-field">
         {backdrop}
         <textarea
           ref={field}
+          data-draft=""
           className="conversation-composer-input"
           aria-label={label}
           rows={1}
@@ -195,9 +212,9 @@ export function MessageBox({
           onPaste={(event) => {
             // Files pasted (a screenshot) are attached; text pastes as text.
             const files = [...event.clipboardData.files];
-            if (files.length === 0) return;
+            if (files.length === 0 || pictures === undefined) return;
             event.preventDefault();
-            attach(files);
+            pictures.attach(files);
           }}
         />
       </div>
@@ -205,6 +222,7 @@ export function MessageBox({
       <div className="conversation-composer-toolbar">
         {lead}
         <div className="conversation-composer-actions">
+          {firstAction}
           {voice !== undefined ? (
             <DictationControls
               dictation={dictation}
@@ -216,35 +234,40 @@ export function MessageBox({
           {/* Pictures from the device's own library or camera: a phone
               pastes and drops none (`docs/web-ui.md`), so the phone's page
               shows this; the window attaches by paste and drop. */}
-          <button
-            type="button"
-            className="mac-icon-button conversation-attach-picture"
-            aria-label="画像を添付"
-            title="画像を添付"
-            disabled={refused}
-            onClick={() => picker.current?.click()}
-          >
-            <PictureIcon />
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            hidden
-            multiple
-            accept={SENDABLE_IMAGE_TYPES.join(",")}
-            onChange={(event) => {
-              const files = [...(event.target.files ?? [])];
-              event.target.value = "";
-              attach(files);
-            }}
-          />
-          {beforeSend}
+          {pictures === undefined ? null : (
+            <>
+              <button
+                type="button"
+                className="mac-icon-button conversation-attach-picture"
+                aria-label="画像を添付"
+                title="画像を添付"
+                disabled={refused}
+                onClick={() => picker.current?.click()}
+              >
+                <PictureIcon />
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                multiple
+                accept={PICTURE_KINDS.map(({ mediaType }) => mediaType).join(
+                  ",",
+                )}
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = "";
+                  pictures.attach(files);
+                }}
+              />
+            </>
+          )}
           <button
             type="button"
             className="mac-button conversation-send"
             data-kind={refused || !canSend ? undefined : "primary"}
             aria-label={sendLabel}
-            title={`${sendLabel} (${submitKeys()})`}
+            title={withKeys(sendLabel, submitKeys())}
             aria-busy={busy || undefined}
             data-busy={busy ? "" : undefined}
             disabled={refused || !canSend}

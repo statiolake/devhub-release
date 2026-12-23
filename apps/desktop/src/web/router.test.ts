@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { anAgentId } from "../model/ids.testKit";
+import { taskId } from "../model/orchestrationIds";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRouter, parseRoute, routePath, type Route } from "./router";
 
@@ -17,9 +19,9 @@ describe("the phone's addresses", () => {
   it("name every pane, and read back what they name", () => {
     const routes: Route[] = [
       { kind: "agents" },
-      { kind: "agent", agentId: "a 1/x" },
+      { kind: "agent", agentId: anAgentId("a 1/x") },
       { kind: "orchestrator" },
-      { kind: "task", id: 12 },
+      { kind: "task", id: taskId(12) },
     ];
     for (const route of routes)
       expect(parseRoute(routePath(route))).toEqual(route);
@@ -48,7 +50,7 @@ describe("the phone's addresses", () => {
     const seen: string[] = [];
     router.subscribe((route) => seen.push(routePath(route)));
     const start = window.history.length;
-    router.navigate({ kind: "agent", agentId: "A1" });
+    router.navigate({ kind: "agent", agentId: anAgentId("A1") });
     router.navigate({ kind: "orchestrator" });
     expect(window.history.length).toBe(start + 2);
     expect(window.location.pathname).toBe("/orchestrator");
@@ -77,7 +79,7 @@ describe("the phone's addresses", () => {
   it("goes up by Back to the pane it came from, so Forward returns", async () => {
     window.history.replaceState(null, "", "/agents");
     const router = createRouter(window);
-    router.navigate({ kind: "agent", agentId: "A1" });
+    router.navigate({ kind: "agent", agentId: anAgentId("A1") });
     const length = window.history.length;
     const back = settle();
     router.up();
@@ -93,5 +95,22 @@ describe("the phone's addresses", () => {
     expect(router.current()).toEqual({ kind: "orchestrator" });
     router.up();
     expect(router.current()).toEqual({ kind: "agents" });
+  });
+
+  it("keeps the diagram's popover with its entry, and no step of the history for it", () => {
+    window.history.replaceState(null, "", "/orchestrator");
+    const router = createRouter(window);
+    const entries = window.history.length;
+    router.keepPopover("t3");
+    expect(router.current()).toEqual({ kind: "orchestrator", popover: "t3" });
+    expect(window.location.pathname).toBe("/orchestrator");
+    // A reload shows it again.
+    expect(createRouter(window).current()).toEqual(router.current());
+    router.navigate({ kind: "task", id: taskId(3) });
+    expect(router.current()).toEqual({ kind: "task", id: 3 });
+    router.navigate({ kind: "orchestrator" });
+    router.keepPopover(undefined);
+    expect(router.current()).toEqual({ kind: "orchestrator" });
+    expect(window.history.length).toBe(entries + 2);
   });
 });

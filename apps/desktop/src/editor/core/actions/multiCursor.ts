@@ -23,11 +23,13 @@
  *   the primary. A count adds that many lines; it fails with none to add.
  */
 
-import type { ChangeContext, Place } from "../context";
-import { defineAction, offMac, onMac } from "../registry";
-import { charClassAt, graphemes, isBlank, isKeywordClass } from "../text";
+import { vimError } from "../../../model/vimErrors";
+import type { ChangeContext, AfterChange } from "../context";
+import { offMac, onMac } from "../entryKeys";
+import { defineAction } from "../registry";
+import { graphemes, keywordAt, wordPattern } from "../text";
 import type { Cursor, Pos } from "../types";
-import { comparePos } from "../types";
+import { comparePos, order } from "../types";
 
 /** What the cursors are looking for, and where it was found. */
 interface Target {
@@ -38,44 +40,12 @@ interface Target {
   readonly at: Pos;
 }
 
-/** The keyword under or after `offset` (else the run of non-blanks): its start and end offsets. */
-function wordAt(
-  text: string,
-  offset: number,
-): { start: number; end: number } | undefined {
-  let k = offset;
-  while (k < text.length && !isKeywordClass(charClassAt(text, k, false))) k++;
-  if (k < text.length) {
-    const cls = charClassAt(text, k, false);
-    let s = k;
-    let e = k;
-    while (s > 0 && charClassAt(text, s - 1, false) === cls) s--;
-    while (e < text.length && charClassAt(text, e, false) === cls) e++;
-    return { start: s, end: e };
-  }
-  let c = offset;
-  while (c < text.length && isBlank(text[c])) c++;
-  if (c >= text.length) return undefined;
-  let s = c;
-  let e = c;
-  while (s > 0 && !isBlank(text[s - 1])) s--;
-  while (e < text.length && !isBlank(text[e])) e++;
-  return { start: s, end: e };
-}
-
-const startOf = (c: Cursor): Pos =>
-  comparePos(c.anchor, c.head) <= 0 ? c.anchor : c.head;
-
 /** What `gb` looks for: the word under the primary, or its selected text. */
 function targetOf(ctx: ChangeContext): Target | undefined {
   const primary = ctx.cursors.cursors[ctx.cursors.primary];
   if (ctx.mode === "visualBlock") return undefined;
   if (ctx.mode === "visual" || ctx.mode === "visualLine") {
-    const start = startOf(primary);
-    const end =
-      comparePos(primary.anchor, primary.head) <= 0
-        ? primary.head
-        : primary.anchor;
+    const [start, end] = order(primary.anchor, primary.head);
     if (start.lineNumber !== end.lineNumber) return undefined;
     const line = ctx.buffer.getLineContent(start.lineNumber);
     if (ctx.mode === "visualLine") {
@@ -94,11 +64,11 @@ function targetOf(ctx: ChangeContext): Target | undefined {
     return text.length === 0 ? undefined : { text, whole: false, at: start };
   }
   const line = ctx.buffer.getLineContent(primary.head.lineNumber);
-  const word = wordAt(line, primary.head.column - 1);
+  const word = keywordAt(line, primary.head.column - 1);
   if (word === undefined) return undefined;
   return {
-    text: line.slice(word.start, word.end),
-    whole: isKeywordClass(charClassAt(line, word.start, false)),
+    text: word.text,
+    whole: word.keyword,
     at: { lineNumber: primary.head.lineNumber, column: word.start + 1 },
   };
 }
@@ -106,36 +76,21 @@ function targetOf(ctx: ChangeContext): Target | undefined {
 /** Every match of the target, in buffer order (the start of each). */
 function matchesOf(ctx: ChangeContext, target: Target): Pos[] {
   const found: Pos[] = [];
-  const n = target.text.length;
-  const first = charClassAt(target.text, 0, false);
-  const lastIndex = graphemes(target.text).at(-1)?.index ?? 0;
-  const last = charClassAt(target.text, lastIndex, false);
-  for (let l = 1; l <= ctx.buffer.getLineCount(); l++) {
-    const line = ctx.buffer.getLineContent(l);
-    for (let i = line.indexOf(target.text); i >= 0; ) {
-      const ok =
-        !target.whole ||
-        ((i === 0 || charClassAt(line, i - 1, false) !== first) &&
-          (i + n >= line.length || charClassAt(line, i + n, false) !== last));
-      if (ok) {
-        found.push({ lineNumber: l, column: i + 1 });
-        i = line.indexOf(target.text, i + n);
-      } else {
-        i = line.indexOf(target.text, i + 1);
-      }
-    }
-  }
+  const pattern = new RegExp(wordPattern(target.text, target.whole), "gu");
+  for (let l = 1; l <= ctx.buffer.getLineCount(); l++)
+    for (const { index } of ctx.buffer.getLineContent(l).matchAll(pattern))
+      found.push({ lineNumber: l, column: index + 1 });
   return found;
 }
 
-const place = (c: Cursor): Place => ({
+const place = (c: Cursor): AfterChange => ({
   head: c.head,
   anchor: c.anchor,
   wantX: c.wantX,
 });
 
 /** The cursor of the primary, moved from the target's match to `match`. */
-function cursorAt(primary: Cursor, target: Target, match: Pos): Place {
+function cursorAt(primary: Cursor, target: Target, match: Pos): AfterChange {
   const dLine = match.lineNumber - target.at.lineNumber;
   const dCol = match.column - target.at.column;
   const shift = (p: Pos): Pos => ({
@@ -151,7 +106,7 @@ function cursorAt(primary: Cursor, target: Target, match: Pos): Place {
 /** Whether a cursor of the set is already on the match at `at`. */
 function holds(ctx: ChangeContext, target: Target, at: Pos): boolean {
   return ctx.cursors.cursors.some((c) => {
-    const p = startOf(c);
+    const [p] = order(c.anchor, c.head);
     return (
       p.lineNumber === at.lineNumber &&
       p.column >= at.column &&
@@ -163,12 +118,12 @@ function holds(ctx: ChangeContext, target: Target, at: Pos): boolean {
 function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   const target = targetOf(ctx);
   if (target === undefined) {
-    ctx.error("E348: カーソルの位置に文字列がありません");
+    ctx.error(vimError.noStringUnderCursor);
     return;
   }
   const primary = ctx.cursors.cursors[ctx.cursors.primary];
   const matches = matchesOf(ctx, target);
-  const places: Place[] = ctx.cursors.cursors.map(place);
+  const places: AfterChange[] = ctx.cursors.cursors.map(place);
   const taken = new Set<string>();
   const key = (p: Pos) => `${String(p.lineNumber)}:${String(p.column)}`;
   const free = (m: Pos) => !holds(ctx, target, m) && !taken.has(key(m));
@@ -239,7 +194,7 @@ function addLines(ctx: ChangeContext, count: number, down: boolean): void {
     return;
   }
   const x = ctx.cursors.cursors[ctx.cursors.primary].wantX;
-  const places: Place[] = [
+  const places: AfterChange[] = [
     ...ctx.cursors.cursors.map(place),
     ...lines.map((lineNumber) => ({ lineNumber, x })),
   ];

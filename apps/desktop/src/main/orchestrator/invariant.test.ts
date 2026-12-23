@@ -1,68 +1,86 @@
+import { type Task } from "../../model/tasks.js";
+import { Plan, taskRef } from "../../model/plan.js";
+import { aTask } from "../../model/taskMoment.testKit.js";
+import { cardsRead, inWorkflow, NOTHING } from "./invariant.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { knownItem, pullState } from "../../model/github.testKit.js";
+import { gitHubUrlKey, type KnownItem } from "../../model/github.js";
+import { subjectOf } from "./events.js";
+import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
 	findItem,
 	type InvariantInput,
-	type PullFacts,
-	InvariantWatch,
-	itemLinkKey,
 	startRefusal,
 	readInvariant,
-	type InvariantAgent,
-	type InvariantTask,
-	type ItemFacts,
 } from "./invariant.js";
+import type { Agent } from "../../model/agent.js";
+import { agentAs, type AgentSaid } from "../../model/agents.testKit.js";
+import { InvariantWatch } from "./invariantWatch.js";
 
 const URL = "https://github.com/acme/app/issues/123";
 const PR = "https://github.com/acme/app/pull/9";
-const AGENT = "a1b2c3d4-0000";
+const AGENT = anAgentId("a1b2c3d4-0000");
 
 function issue(
-	overrides: Partial<ItemFacts> & { lane?: string } = {},
-): ItemFacts {
+	overrides: Partial<KnownItem> & { lane?: string } = {},
+): KnownItem {
 	const { lane = "In Progress", ...rest } = overrides;
-	return {
-		item: { repo: "acme/app", number: 123, title: "API整理", url: URL },
-		kind: "issue",
-		state: "open",
+	return knownItem(URL, {
+		title: "API整理",
 		assignedToMe: true,
-		projects: [{ project: "acme/7", lane }],
+		boards: [{ ref: "acme/7", lane }],
 		...rest,
-	};
+	});
 }
 
-function agent(overrides: Partial<InvariantAgent> = {}): InvariantAgent {
-	return {
+function agent(overrides: Partial<AgentSaid> = {}): Agent {
+	return agentAs({
 		id: AGENT,
 		name: "API fix",
-		ws: "api",
 		workspaceId: "w1",
-		managed: true,
 		status: "working",
-		stopping: false,
 		...overrides,
-	};
+	});
 }
 
-function task(overrides: Partial<InvariantTask> = {}): InvariantTask {
-	return {
-		id: 7,
+function task(overrides: Partial<Task> = {}): Task {
+	return aTask({
+		id: taskId(7),
 		title: "API整理",
-		cardUrls: [URL],
-		agents: [AGENT],
-		escalations: [],
+		issue: URL,
+		agents: [{ ...aTask().agents[0]!, agentId: AGENT }],
+		primary: AGENT,
 		...overrides,
-	};
+	});
 }
+
+/** Its cards blocked: by a workflow state of `work`, when one is given. */
+const blocked =
+	(work?: "waiting" | "deferred"): InvariantInput["cardsOf"] =>
+	(one) =>
+		cardsRead(one, {
+			state: { kind: "blocked" },
+			...(work === undefined
+				? {}
+				: {
+						workflow: inWorkflow({
+							kind: "matched",
+							state: { name: "レビュー待ち", work, when: [] },
+						}),
+					}),
+		});
 
 const clauses = (reading: ReturnType<typeof readInvariant>) =>
-	reading.needsAction.map((one) => [one.key, one.breach.clause]);
+	reading.needsAction.map((one) => [subjectOf(one), one.type]);
 
 describe("the invariant, about tasks", () => {
 	it("says nothing of a task only its own loop drives: no state, no 放置 line", () => {
-		for (const status of ["working", "idle"])
+		for (const status of ["working", "idle"] as const)
 			expect(
 				clauses(
 					readInvariant({
+						...NOTHING,
 						items: [issue()],
 						agents: [agent({ status })],
 						tasks: [task()],
@@ -70,17 +88,27 @@ describe("the invariant, about tasks", () => {
 				),
 			).toEqual([]);
 		expect(
-			clauses(readInvariant({ items: [issue()], agents: [], tasks: [task()] })),
+			clauses(
+				readInvariant({
+					...NOTHING,
+					items: [issue()],
+					agents: [],
+					tasks: [task()],
+				}),
+			),
 		).toEqual([]);
 	});
 
 	it("asks for a task for a managed agent on none, whatever it does, and leaves the person's agents alone", () => {
 		expect(
-			clauses(readInvariant({ items: [], agents: [agent()], tasks: [] })),
-		).toEqual([[`agent ${AGENT}`, "untasked"]]);
+			clauses(
+				readInvariant({ ...NOTHING, items: [], agents: [agent()], tasks: [] }),
+			),
+		).toEqual([[`agent ${AGENT}`, "agent.untasked"]]);
 		expect(
 			clauses(
 				readInvariant({
+					...NOTHING,
 					items: [],
 					agents: [agent({ managed: false })],
 					tasks: [],
@@ -91,16 +119,20 @@ describe("the invariant, about tasks", () => {
 
 	it("reads each agent's task and its standing, and each item's tasks", () => {
 		const reading = readInvariant({
+			...NOTHING,
 			items: [issue()],
-			agents: [agent({ status: "idle" }), agent({ id: "zz-9", managed: true })],
-			tasks: [task({ blockedNoGate: true })],
+			agents: [
+				agent({ status: "idle" }),
+				agent({ id: anAgentId("zz-9"), managed: true }),
+			],
+			tasks: [task()],
+			cardsOf: blocked(),
 		});
-		expect(reading.agents.get(AGENT)).toEqual({ settled: true, task: 7 });
+		expect(reading.agents.get(AGENT)).toEqual({ task: 7 });
 		expect(reading.agents.get("zz-9")).toMatchObject({
-			settled: false,
-			breach: { clause: "untasked" },
+			needs: { type: "agent.untasked" },
 		});
-		expect(reading.leader.get(7)).toMatchObject({
+		expect(reading.leader.get(taskId(7))).toMatchObject({
 			reasons: ["wait_unrecorded"],
 		});
 		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([7]);
@@ -109,14 +141,16 @@ describe("the invariant, about tasks", () => {
 
 	it("reads what a task needs the leader for as its rule kinds, never as a line", () => {
 		const reading = readInvariant({
+			...NOTHING,
 			items: [issue()],
 			agents: [agent({ status: "idle" })],
-			tasks: [task({ blockedNoGate: true })],
+			tasks: [task()],
+			cardsOf: blocked(),
 		});
 		const watch = new InvariantWatch({ now: () => 0 });
 		watch.observe(reading);
-		expect(watch.needsAction()).toEqual([]);
-		const leader = reading.leader.get(7)!;
+		expect(watch.reading.needsAction).toEqual([]);
+		const leader = reading.leader.get(taskId(7))!;
 		expect(leader.reasons).toEqual(["wait_unrecorded"]);
 		expect(leader.onset).toContain("待つものが記録されていません");
 		// The fact alone: what to do is the leader's charter's.
@@ -124,14 +158,72 @@ describe("the invariant, about tasks", () => {
 		expect(leader.marks).toMatchObject({ wait_unrecorded: 1 });
 	});
 
+	it("a blocked task with nothing waited on is one, unless its state is put off, something is before it, or somebody works on it; nothing before GitHub is read", () => {
+		const reasons = (over: Partial<InvariantInput>) =>
+			readInvariant({
+				...NOTHING,
+				items: [issue()],
+				agents: [],
+				tasks: [task()],
+				cardsOf: blocked("waiting"),
+				...over,
+			}).leader.get(taskId(7))?.reasons ?? [];
+		expect(reasons({})).toEqual(["wait_unrecorded"]);
+		expect(reasons({ cardsOf: blocked("deferred") })).toEqual([]);
+		expect(reasons({ working: () => true })).toEqual([]);
+		expect(reasons({ cardsReady: false })).toEqual([]);
+		const before = { ...task(), id: taskId(6) };
+		const plan = new Plan({
+			tasks: [before, task()],
+			gates: [],
+			edges: [{ from: taskRef(before.id), to: taskRef(taskId(7)) }],
+		});
+		expect(reasons({ plan })).toEqual([]);
+	});
+
+	it("an Issue in no workflow state is one, with where it was read, but not while it is being put into a state", () => {
+		const reading = (over: Partial<InvariantInput>) =>
+			readInvariant({
+				...NOTHING,
+				items: [issue()],
+				agents: [],
+				tasks: [task()],
+				cardsOf: (one) =>
+					cardsRead(one, {
+						workflow: inWorkflow({ kind: "unmatched" }),
+					}),
+				...over,
+			}).leader.get(taskId(7));
+		expect(reading({})).toMatchObject({
+			reasons: ["workflow_unmatched"],
+			detail: "(レーン Todo、担当者 なし)",
+		});
+		expect(reading({ entering: () => true })).toBeUndefined();
+		expect(reading({ cardsReady: false })).toBeUndefined();
+	});
+
+	it("an agent a start holds is its task's already", () => {
+		const reading = readInvariant({
+			...NOTHING,
+			items: [],
+			agents: [agent({ id: anAgentId("zz-9") })],
+			tasks: [task()],
+			starting: new Map([["zz-9", 7]]),
+		});
+		expect(reading.agents.get("zz-9")).toEqual({ task: 7 });
+	});
+
 	it("exempts agent.untasked while the agent is an open escalation's contact", () => {
 		expect(
-			readInvariant({ items: [], agents: [agent()], tasks: [] }).needsAction,
+			readInvariant({ ...NOTHING, items: [], agents: [agent()], tasks: [] })
+				.needsAction,
 		).toHaveLength(1);
 		expect(
 			readInvariant({
+				...NOTHING,
 				items: [],
-				agents: [agent({ escalated: true })],
+				agents: [agent()],
+				escalated: new Set([AGENT]),
 				tasks: [],
 			}).needsAction,
 		).toEqual([]);
@@ -140,32 +232,25 @@ describe("the invariant, about tasks", () => {
 
 /** A task with its agent's pull request, as the reading reads it. */
 function withPull(
-	pull: Partial<PullFacts>,
-	overrides: Partial<InvariantTask> = {},
+	pull: Parameters<typeof pullState>[0],
+	overrides: Partial<Task> = {},
+	state: KnownItem["state"] = "open",
 ): InvariantInput {
 	return {
+		...NOTHING,
 		items: [],
-		agents: [
-			agent({
-				status: "idle",
-				pull: {
-					number: 9,
-					url: PR,
-					state: "open",
-					review: "none",
-					unresolved: 0,
-					awaiting: 0,
-					checks: "passing",
-					...pull,
-				},
+		agents: [agent({ status: "idle" })],
+		pullOf: () =>
+			knownItem(PR, {
+				state,
+				pull: pullState({ awaiting: 0, checks: "passing", ...pull }),
 			}),
-		],
-		tasks: [task({ cardUrls: [URL, PR], ...overrides })],
+		tasks: [task({ pulls: [PR], ...overrides })],
 	};
 }
 
 const observed = (reading: ReturnType<typeof readInvariant>) =>
-	(reading.observations.get(7)?.seen ?? []).map((one) => [
+	(reading.observations.get(taskId(7))?.seen ?? []).map((one) => [
 		`${one.subject}: ${one.kind} ${one.marks}`,
 		one.count,
 	]);
@@ -174,38 +259,29 @@ describe("what a task's rules could not read now: unread is not false", () => {
 	const ISSUE_KEY = "https://github.com/acme/app/issues/123";
 	const PR_KEY = "https://github.com/acme/app/pull/9";
 	const unreadOf = (input: InvariantInput) =>
-		readInvariant(input).observations.get(7)!.notRead;
+		readInvariant(input).observations.get(taskId(7))!.notRead;
 	const row = (kind: string, marks: string) =>
 		({ subject: "task 7", kind, marks }) as Parameters<
 			ReturnType<typeof unreadOf>
 		>[0];
-	const pullItem = (over: Partial<ItemFacts> = {}): ItemFacts => ({
-		item: { repo: "acme/app", number: 9, title: "fix", url: PR },
-		kind: "pr",
-		state: "open",
-		assignedToMe: true,
-		projects: [],
-		pull: {
-			number: 9,
-			url: PR,
-			state: "open",
-			review: "none",
-			unresolved: 0,
-			awaiting: 0,
-			checks: "passing",
-		},
-		comments: { count: 0 },
-		asked: null,
-		conflict: false,
-		...over,
-	});
+	const pullItem = (over: Partial<KnownItem> = {}): KnownItem =>
+		knownItem(PR, {
+			title: "fix",
+			assignedToMe: true,
+			pull: pullState({ awaiting: 0, checks: "passing" }),
+			comments: { count: 0 },
+			asked: null,
+			conflict: false,
+			...over,
+		});
 	const readIssue = issue({ comments: { count: 0 }, asked: null });
 
 	it("reads everything of cards read in full: nothing stands unread", () => {
 		const unread = unreadOf({
+			...NOTHING,
 			items: [readIssue, pullItem()],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
+			tasks: [task({ pulls: [PR] })],
 		});
 		for (const one of [
 			row("ci_failing", `${PR_KEY}@abc1234`),
@@ -221,9 +297,10 @@ describe("what a task's rules could not read now: unread is not false", () => {
 
 	it("a card not read: every row about it stands, and which pull requests stand under a closed Issue", () => {
 		const unread = unreadOf({
+			...NOTHING,
 			items: [readIssue],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
+			tasks: [task({ pulls: [PR] })],
 		});
 		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(true);
 		expect(unread(row("conflict", PR_KEY))).toBe(true);
@@ -233,18 +310,31 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		expect(unread(row("comment", ISSUE_KEY))).toBe(false);
 	});
 
-	it("a pull request's details not read: its checks and threads stand, not passing nor none", () => {
-		const {
-			review: _r,
-			unresolved: _u,
-			awaiting: _a,
-			checks: _c,
-			...known
-		} = pullItem().pull!;
+	it("an Issue whose state is ahead of the reading: which pull requests stand under it waits for theirs", () => {
 		const unread = unreadOf({
-			items: [readIssue, pullItem({ pull: known })],
+			...NOTHING,
+			items: [
+				issue({
+					state: "closed",
+					stateAhead: true,
+					comments: { count: 0 },
+					asked: null,
+				}),
+				pullItem(),
+			],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
+			tasks: [task({ pulls: [PR] })],
+		});
+		expect(unread(row("pr_under_closed_issue", "acme/app#9 x"))).toBe(true);
+		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(false);
+	});
+
+	it("a pull request's details not read: its checks and threads stand, not passing nor none", () => {
+		const unread = unreadOf({
+			...NOTHING,
+			items: [readIssue, pullItem({ pull: undefined })],
+			agents: [],
+			tasks: [task({ pulls: [PR] })],
 		});
 		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(true);
 		expect(unread(row("review_comments", PR_KEY))).toBe(true);
@@ -253,22 +343,20 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		expect(unread(row("pr_closed", `${PR_KEY} closed`))).toBe(false);
 	});
 
-	it("says once that every card of an open task is closed, as the fact; one still open or not read says nothing of it (statiolake/project-items#249)", () => {
+	it("says once that every card of an open task is closed, as the fact; one still open or not read says nothing of it", () => {
 		const closedIssue = issue({
 			state: "closed",
 			comments: { count: 0 },
 			asked: null,
 		});
-		const merged = pullItem({
-			state: "merged",
-			pull: { ...pullItem().pull!, state: "merged" },
-		});
-		const closedOf = (items: ItemFacts[]) => {
+		const merged = pullItem({ state: "merged" });
+		const closedOf = (items: KnownItem[]) => {
 			const reading = readInvariant({
+				...NOTHING,
 				items,
 				agents: [],
-				tasks: [task({ cardUrls: [URL, PR] })],
-			}).observations.get(7)!;
+				tasks: [task({ pulls: [PR] })],
+			}).observations.get(taskId(7))!;
 			return {
 				seen: reading.seen.filter((one) => one.kind === "cards_closed"),
 				notRead: reading.notRead,
@@ -293,23 +381,18 @@ describe("what a task's rules could not read now: unread is not false", () => {
 
 	it("a merged or closed pull request: its checks, threads and conflict are read as none, so their rows go — never kept unread", () => {
 		for (const state of ["merged", "closed"] as const) {
-			const {
-				review: _r,
-				unresolved: _u,
-				checks: _c,
-				...known
-			} = pullItem().pull!;
 			const unread = unreadOf({
+				...NOTHING,
 				items: [
 					readIssue,
 					pullItem({
-						state: state === "merged" ? "merged" : "closed",
-						pull: { ...known, state },
+						state,
+						pull: undefined,
 						conflict: undefined,
 					}),
 				],
 				agents: [],
-				tasks: [task({ cardUrls: [URL, PR] })],
+				tasks: [task({ pulls: [PR] })],
 			});
 			expect(unread(row("ci_failing", `${PR_KEY}@abc1234`)), state).toBe(false);
 			expect(unread(row("review_comments", PR_KEY)), state).toBe(false);
@@ -319,18 +402,20 @@ describe("what a task's rules could not read now: unread is not false", () => {
 
 	it("a pull request the item says is merged, its details not read: its conflict is no gap", () => {
 		const unread = unreadOf({
+			...NOTHING,
 			items: [
 				readIssue,
 				pullItem({ state: "merged", pull: undefined, conflict: undefined }),
 			],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
+			tasks: [task({ pulls: [PR] })],
 		});
 		expect(unread(row("conflict", PR_KEY))).toBe(false);
 	});
 
 	it("REST's signals not read: a card's comments, mention and conflict stand", () => {
 		const unread = unreadOf({
+			...NOTHING,
 			items: [
 				issue(),
 				pullItem({
@@ -340,7 +425,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 				}),
 			],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
+			tasks: [task({ pulls: [PR] })],
 		});
 		expect(unread(row("comment", ISSUE_KEY))).toBe(true);
 		expect(unread(row("mention", `${ISSUE_KEY}@2026-12-01T00:00:00Z`))).toBe(
@@ -389,28 +474,28 @@ describe("a task's observations: what its member must hear (its rows to the memb
 
 	it("says an open pull request under a closed Issue", () => {
 		const reading = readInvariant({
+			...NOTHING,
 			items: [issue()],
 			agents: [agent({ status: "idle" })],
-			tasks: [
-				task({
-					cards: {
-						cardKeys: [URL],
-						classes: new Map([[URL, "closed" as const]]),
-						state: { kind: "closed" },
-						orphans: [{ pr: "acme/app#5", issue: "acme/app#123" }],
-					},
+			tasks: [task()],
+			cardsOf: (one) =>
+				cardsRead(one, {
+					state: { kind: "closed" },
+					orphans: [{ pr: "https://github.com/acme/app/pull/5", issue: URL }],
 				}),
-			],
 		});
 		expect(observed(reading)).toEqual([
 			["task 7: pr_under_closed_issue acme/app#5 acme/app#123", undefined],
 		]);
-		expect(reading.observations.get(7)?.seen[0]?.text).toContain("acme/app#5");
+		expect(reading.observations.get(taskId(7))?.seen[0]?.text).toContain(
+			"acme/app#5",
+		);
 	});
 
 	it("says a card's comments by their count, quiet when DevHub's side or the person wrote the last", () => {
 		const commented = (devhub: boolean, mine = false) =>
 			readInvariant({
+				...NOTHING,
 				items: [
 					issue({
 						comments: {
@@ -421,7 +506,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 				],
 				agents: [],
 				tasks: [task()],
-			}).observations.get(7)!.seen;
+			}).observations.get(taskId(7))!.seen;
 		expect(commented(false)).toEqual([
 			expect.objectContaining({
 				subject: "task 7",
@@ -437,9 +522,9 @@ describe("a task's observations: what its member must hear (its rows to the memb
 	});
 });
 
-describe("GitHub on a task's cards goes to its member, with what to do next (statiolake/project-items#294)", () => {
+describe("GitHub on a task's cards goes to its member, with what to do next", () => {
 	const texts = (input: InvariantInput, kind: string) =>
-		(readInvariant(input).observations.get(7)?.seen ?? [])
+		(readInvariant(input).observations.get(taskId(7))?.seen ?? [])
 			.filter((one) => one.kind === kind)
 			.map((one) => [one.marks, one.text]);
 
@@ -458,9 +543,11 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 				`${PR} にレビューで変更を求められました。各指摘が妥当かどうかを確認した上で対応し、各スレッドに返信してください。設計上いまのままのほうがよいときは、理由を説明してください。`,
 			],
 		]);
-		for (const review of ["review_required", "none"] as const)
+		for (const review of ["review_required", undefined] as const)
 			expect(
-				observed(readInvariant(withPull({ review }))).filter(
+				observed(
+					readInvariant(withPull(review === undefined ? {} : { review })),
+				).filter(
 					([key]) =>
 						String(key).includes("review_approved") ||
 						String(key).includes("changes_requested"),
@@ -469,18 +556,15 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 	});
 
 	it("says a pull request merged, whether or not its Issue is open, and one closed unmerged", () => {
-		expect(
-			texts(
-				withPull({ state: "merged" }, { cardUrls: [URL, PR] }),
-				"pr_closed",
-			),
-		).toEqual([
+		expect(texts(withPull({}, { pulls: [PR] }, "merged"), "pr_closed")).toEqual(
 			[
-				`${PR} merged`,
-				`${PR} がマージされました。残作業は自分で判断して進め、なければ task done で完了を報告してください。`,
+				[
+					`${PR} merged`,
+					`${PR} がマージされました。残作業は自分で判断して進め、なければ task done で完了を報告してください。`,
+				],
 			],
-		]);
-		expect(texts(withPull({ state: "closed" }), "pr_closed")).toEqual([
+		);
+		expect(texts(withPull({}, {}, "closed"), "pr_closed")).toEqual([
 			[
 				`${PR} closed`,
 				`${PR} がマージされずに閉じられました。理由を確かめ、続けるかをエスカレーションで質問してください。`,
@@ -489,7 +573,8 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 	});
 
 	it("says each Issue of the task closed, by why it was closed", () => {
-		const closed = (over: Partial<ItemFacts>): InvariantInput => ({
+		const closed = (over: Partial<KnownItem>): InvariantInput => ({
+			...NOTHING,
 			items: [issue({ state: "closed", comments: { count: 0 }, ...over })],
 			agents: [agent({ status: "idle" })],
 			tasks: [task()],
@@ -517,6 +602,7 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 		expect(
 			texts(
 				{
+					...NOTHING,
 					items: [issue({ comments: { count: 0 } })],
 					agents: [agent({ status: "idle" })],
 					tasks: [task()],
@@ -528,6 +614,7 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 
 	it("marks the viewer's own comment quiet, never as the master's words", () => {
 		const seen = readInvariant({
+			...NOTHING,
 			items: [
 				issue({
 					comments: {
@@ -543,7 +630,7 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 			],
 			agents: [agent({ status: "idle" })],
 			tasks: [task()],
-		}).observations.get(7)!.seen;
+		}).observations.get(taskId(7))!.seen;
 		expect(seen.filter((one) => one.kind === "comment")).toEqual([
 			expect.objectContaining({
 				quiet: true,
@@ -556,49 +643,31 @@ describe("GitHub on a task's cards goes to its member, with what to do next (sta
 	});
 
 	it("keeps a review's verdict unread while the pull request's details are not read", () => {
-		const { review: _r, ...known } = {
-			number: 9,
-			url: PR,
-			state: "open" as const,
-			review: "approved" as const,
-		};
 		const notRead = readInvariant({
+			...NOTHING,
 			items: [
 				issue({ comments: { count: 0 }, asked: null }),
-				{
-					item: { repo: "acme/app", number: 9, title: "fix", url: PR },
-					kind: "pr",
-					state: "open",
+				knownItem(PR, {
+					title: "fix",
 					assignedToMe: true,
-					projects: [],
-					pull: known,
 					comments: { count: 0 },
 					asked: null,
 					conflict: false,
-				},
+				}),
 			],
 			agents: [],
-			tasks: [task({ cardUrls: [URL, PR] })],
-		}).observations.get(7)!.notRead;
+			tasks: [task({ pulls: [PR] })],
+		}).observations.get(taskId(7))!.notRead;
 		for (const kind of ["review_approved", "changes_requested"] as const)
 			expect(notRead({ subject: "task 7", kind, marks: PR }), kind).toBe(true);
 	});
 });
 
-describe("the watch", () => {
-	it("has no ladder: nothing re-sends a line on its own", () => {
-		const watch = new InvariantWatch({ now: () => 5 });
-		expect(
-			(watch as unknown as Record<string, unknown>)["ladder"],
-		).toBeUndefined();
-	});
-});
-
 describe("an item link's key", () => {
 	it("is the item's URL without what follows its number; other links have none", () => {
-		expect(itemLinkKey(`${PR}/files#diff`)).toBe(PR);
-		expect(itemLinkKey("https://notion.so/page")).toBeUndefined();
-		expect(itemLinkKey("devhub:agent/abcd")).toBeUndefined();
+		expect(gitHubUrlKey(`${PR}/files#diff`)).toBe(PR);
+		expect(gitHubUrlKey("https://notion.so/page")).toBeUndefined();
+		expect(gitHubUrlKey("devhub:agent/abcd")).toBeUndefined();
 	});
 });
 

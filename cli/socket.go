@@ -11,14 +11,31 @@ import (
 	"time"
 )
 
-// Request is one control request: the fields of protocol.ts's ControlRequest
-// that this client sends. The app validates every one.
+// What the command and the app say to each other is declared by the app
+// (main/cli/protocol.ts). The types here are the command's half, held to it by
+// the lines each side writes (testdata, fixture_test.go).
+
+// The kinds of a request.
+const (
+	RequestPing           = "ping"
+	RequestActivate       = "activate"
+	RequestOpen           = "open"
+	RequestWaitEnded      = "wait-ended"
+	RequestVersion        = "version"
+	RequestMetrics        = "metrics"
+	RequestTell           = "tell"
+	RequestClipboardCopy  = "clipboard-copy"
+	RequestClipboardPaste = "clipboard-paste"
+	RequestToolchain      = "toolchain"
+	RequestAddAgent       = "add-agent"
+)
+
+// Request is one control request, of any kind. The app validates every field.
 type Request struct {
 	Kind           string    `json:"kind"`
 	Path           string    `json:"path,omitempty"`
 	Cwd            string    `json:"cwd,omitempty"`
 	Home           string    `json:"home,omitempty"`
-	Machine        string    `json:"machine,omitempty"`
 	Origin         string    `json:"origin,omitempty"`
 	Context        string    `json:"context,omitempty"`
 	Tty            string    `json:"tty,omitempty"` // tell, open, activate: the controlling terminal (Caller.Tty)
@@ -36,8 +53,7 @@ type Request struct {
 	// tell only: the files the app asked for (an answer's `files`), read
 	// on this machine, each by the absolute path it named, base64.
 	Files map[string]string `json:"files,omitempty"`
-	// clipboard only: "copy" or "paste", and a copy's text.
-	Op   string  `json:"op,omitempty"`
+	// clipboard-copy only.
 	Text *string `json:"text,omitempty"`
 }
 
@@ -57,6 +73,11 @@ type Response struct {
 	// open only: the file opened over this command's own terminal, so the
 	// command waits for it to be closed (its marker to go) as --wait does.
 	Waiting bool `json:"waiting,omitempty"`
+	// The one field of the line that comes before the answer while DevHub is
+	// still starting (protocol.ts's ControlHeld): the request is held.
+	Held bool `json:"held,omitempty"`
+	// ping only: DevHub is there, but still starting.
+	Starting bool `json:"starting,omitempty"`
 }
 
 // ErrNotRunning is a socket with nobody behind it.
@@ -94,6 +115,10 @@ type Session struct {
 	socketPath string
 	connection net.Conn
 	reader     *bufio.Reader
+	// Held is called when DevHub, still starting, holds the request until it
+	// has started. Nil waits without a word: a program reads what a
+	// clipboard tool says, on either stream, and nobody the end of a --wait.
+	Held func()
 }
 
 // Dial connects to the control socket.
@@ -119,7 +144,7 @@ func (s *Session) Close() {
 }
 
 // Ask sends one request on this connection and reads the line that answers
-// it.
+// it: the first that does not say the request is held (Session.Held).
 func (s *Session) Ask(request Request) (Response, error) {
 	line, err := encodeLine(request)
 	if err != nil {
@@ -132,19 +157,26 @@ func (s *Session) Ask(request Request) (Response, error) {
 	if s.reader == nil {
 		s.reader = bufio.NewReaderSize(s.connection, 1<<16)
 	}
-	answer, err := s.reader.ReadBytes('\n')
-	traceStage("answered")
-	if len(bytes.TrimRight(answer, "\n")) == 0 {
-		if err != nil && !errors.Is(err, net.ErrClosed) && err.Error() != "EOF" {
-			return Response{}, err
+	for {
+		answer, err := s.reader.ReadBytes('\n')
+		traceStage("answered")
+		if len(bytes.TrimRight(answer, "\n")) == 0 {
+			if err != nil && !errors.Is(err, net.ErrClosed) && err.Error() != "EOF" {
+				return Response{}, err
+			}
+			return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
 		}
-		return Response{}, errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
+		var response Response
+		if err := json.Unmarshal(answer, &response); err != nil {
+			return Response{}, fmt.Errorf("DevHub answered something that is not a response: %w", err)
+		}
+		if !response.Held {
+			return response, nil
+		}
+		if s.Held != nil {
+			s.Held()
+		}
 	}
-	var response Response
-	if err := json.Unmarshal(answer, &response); err != nil {
-		return Response{}, fmt.Errorf("DevHub answered something that is not a response: %w", err)
-	}
-	return response, nil
 }
 
 // AskAgain sends a request once more after an answer that asked for
@@ -163,19 +195,41 @@ func (s *Session) AskAgain(request Request) (Response, error) {
 // is treated as not there.
 const LivenessTimeout = 2 * time.Second
 
-// SocketAnswers is whether a DevHub answers a ping on the socket. A
-// connection alone proves nothing: a socket reverse-forwarded with ssh -R
-// belongs to the host's sshd, which accepts long after DevHub has quit.
-func SocketAnswers(socketPath string, timeout time.Duration) bool {
+// Presence is what a ping finds behind the socket.
+type Presence int
+
+const (
+	Nobody Presence = iota
+	// Starting is a DevHub that takes requests and holds them until it has
+	// started. No file is open in it for a --wait begun before.
+	Starting
+	Running
+)
+
+// Ping asks whether a DevHub answers on the socket. A connection alone proves
+// nothing: a socket reverse-forwarded with ssh -R belongs to the host's sshd,
+// which accepts long after DevHub has quit.
+func Ping(socketPath string, timeout time.Duration) Presence {
 	connection, err := net.DialTimeout("unix", socketPath, timeout)
 	if err != nil {
-		return false
+		return Nobody
 	}
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(timeout))
-	if _, err := connection.Write([]byte("{\"kind\":\"ping\"}\n")); err != nil {
-		return false
+	ping, err := encodeLine(Request{Kind: RequestPing})
+	if err != nil {
+		return Nobody
 	}
-	_, err = bufio.NewReader(connection).ReadString('\n')
-	return err == nil
+	if _, err := connection.Write(ping); err != nil {
+		return Nobody
+	}
+	line, err := bufio.NewReader(connection).ReadBytes('\n')
+	if err != nil {
+		return Nobody
+	}
+	var answer Response
+	if json.Unmarshal(line, &answer) == nil && answer.Starting {
+		return Starting
+	}
+	return Running
 }

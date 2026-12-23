@@ -12,7 +12,7 @@ import type { VoiceUpdate } from "../../ipc/voice.js";
 import {
 	DEFAULT_TUNING,
 	DictationStream,
-	FRAME,
+	FRAME_SAMPLES,
 	joinSpoken,
 	Segmenter,
 	thresholds,
@@ -366,5 +366,5 @@ describe("a dictation as it is spoken", () => {
 });
 
 it("frames are 20 ms", () => {
-	expect(FRAME).toBe(320);
+	expect(FRAME_SAMPLES).toBe(320);
 });

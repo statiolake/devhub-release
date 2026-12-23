@@ -19,13 +19,14 @@
    ground, its view hidden. The pins' amber marks a comment as over the
    page, and is not the Agent's accent. */
 .browser-pane {
-  --comment-pin: #d97706;
+  /* The chrome's ground, and the line where it ends and the page begins. */
+  --browser-ground: var(--surface);
+  --browser-line: var(--line);
   display: flex;
   width: 100%;
   height: 100%;
   min-height: 0;
   flex-direction: column;
-  box-sizing: border-box;
   color: var(--primary);
   font-size: var(--text-body);
 }
@@ -43,6 +44,30 @@
   flex-direction: column;
 }
 
+/* The page is rounded at all four corners (a native view is, or at none:
+   `main/browser/tabViews.ts`, rule g), so the line the chrome ends in goes
+   round its upper two with it, and the chrome's ground fills what is left
+   between that line and the pane's edge. The slot stays clear: a covered
+   page's still is under it. The lower two are the card's, which cuts the
+   line off. */
+.browser-page-slot,
+.browser-page-slot::before {
+  border-radius: var(--radius-large);
+}
+
+.browser-page-slot {
+  outline: 1px solid var(--browser-line);
+}
+
+.browser-page-slot::before {
+  position: absolute;
+  inset: 0;
+  outline: var(--space-1) solid var(--browser-ground);
+  outline-offset: 1px;
+  content: "";
+  pointer-events: none;
+}
+
 .browser-page-slot > .mac-empty {
   background: var(--surface);
 }
@@ -58,16 +83,17 @@
 /* The pane's chrome: its toolbar, the browser's notes and the comments,
    above the page. */
 .browser-chrome {
-  --browser-ground: var(--surface);
-
   flex: none;
   background: var(--browser-ground);
 }
 
 /* ---------------------------------------------------------- the buttons */
 
-/* The toolbar's buttons are the one icon button (`.mac-icon-button`). */
-.browser-action svg,
+/* The toolbar's icon buttons are the one icon button (`.mac-icon-button`),
+   and every button with a word the one button (`.mac-button`), its glyph a
+   mark inside a control. */
+.browser-pane .mac-button > svg,
+.browser-note .mac-button > svg,
 .browser-incognito svg {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
@@ -101,38 +127,29 @@
 
 /* ---------------------------------------------------------- the toolbar */
 
-/* The strip's height on the card's ground, padded by the inset. */
+/* The strip's height on the card's ground, inset by a margin: the row's own
+   box is its room, which what is in it is measured by (`useDropped`). */
 .browser-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   height: var(--strip-height);
-  box-sizing: border-box;
-  padding: 0 var(--inset);
+  margin: 0 var(--inset);
 }
 
-/* The chrome's foot: one hairline where the page begins (what is under it
-   is foreign content). Its width is what the toolbar fits itself to
-   (below). */
+/* The chrome's foot: room for the one hairline where the page begins (what
+   is under it is foreign content), which the slot draws. */
 .browser-chrome {
-  border-bottom: 1px solid var(--line);
-  container-type: inline-size;
-}
-
-/* A narrow pane (under 640px): the address keeps room to read, and what
-   says the same thing twice goes — the tinted chrome and the button already
-   say who has the browser, and the chord is in the button's title. */
-@container (max-width: 640px) {
-  .browser-toolbar .browser-who {
-    display: none;
-  }
+  border-bottom: 1px solid transparent;
 }
 
 /* The address is the one field (`.mac-field`), filling the room, 8 from
-   its neighbours. */
+   its neighbours. It gives way first, to its text's least (80, with its
+   padding a tab's 96); then the rest leaves, one at a time (`LEAVES`,
+   `BrowserToolbar.tsx`). */
 .browser-address {
   display: flex;
-  min-width: 140px;
+  min-width: min-content;
   flex: 1;
   align-items: center;
   gap: var(--space-2);
@@ -140,13 +157,9 @@
 }
 
 .browser-address input {
-  min-width: 0;
+  width: 0;
+  min-width: 80px;
   flex: 1;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--primary);
-  font: inherit;
 }
 
 /* An operated page's address waits for the take-over: the field's
@@ -160,6 +173,27 @@
   color: var(--tertiary);
 }
 
+/* What the address says under itself (`BrowserAddress.tsx`): a float at the
+   field's width, over the page, which does not move under it. */
+.browser-address-float {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  left: 0;
+  display: flex;
+  max-height: 40vh;
+  flex-direction: column;
+}
+
+.browser-address-float > .mac-field-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+:where(#floats) .browser-address-float {
+  z-index: var(--z-pane-menu);
+}
+
 .browser-incognito {
   display: inline-flex;
   flex: none;
@@ -167,10 +201,11 @@
   gap: var(--space-1);
   padding: 1px var(--space-2);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  background: var(--line);
   color: var(--primary);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
+  white-space: nowrap;
 }
 
 .browser-who {
@@ -190,38 +225,6 @@
   background: currentColor;
 }
 
-.browser-action {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--control-height);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: var(--wash-strong);
-  color: var(--primary);
-  font: inherit;
-  font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
-  white-space: nowrap;
-}
-
-.browser-action[data-tone="accent"] {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.browser-action[data-tone="waiting"] {
-  background: var(--status-working);
-  color: var(--ink-on-strong);
-}
-
-.browser-action:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus-ring);
-}
-
 /* The new tab button at the toolbar's end. */
 .browser-toolbar-end {
   display: inline-flex;
@@ -232,9 +235,17 @@
 
 /* An Agent operating the page: the whole header takes the accent — tabs and toolbar,
    one ground still — and the toolbar names it. */
-.browser-pane[data-state="operated"] .browser-chrome {
-  --browser-ground: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent);
+.browser-pane[data-state="operated"] {
+  --browser-ground: color-mix(
+    in srgb,
+    var(--accent) var(--ink-tint),
+    var(--surface)
+  );
+  --browser-line: color-mix(
+    in srgb,
+    var(--accent) var(--ink-colour-line),
+    transparent
+  );
 }
 
 .browser-pane[data-state="operated"] .browser-who {
@@ -242,16 +253,16 @@
 }
 
 /* Waiting for the person, or the person holding it: the waiting colour. */
-.browser-pane[data-state="asked"] .browser-chrome,
-.browser-pane[data-state="person"] .browser-chrome {
+.browser-pane[data-state="asked"],
+.browser-pane[data-state="person"] {
   --browser-ground: color-mix(
     in srgb,
-    var(--status-working) 14%,
+    var(--status-working) var(--ink-tint),
     var(--chrome)
   );
-  border-bottom-color: color-mix(
+  --browser-line: color-mix(
     in srgb,
-    var(--status-working) 45%,
+    var(--status-working) var(--ink-colour-line),
     transparent
   );
 }
@@ -273,8 +284,10 @@
 }
 
 /* A question (`Question`): a float over the top of the page, which stays
-   where it is under it. */
+   where it is under it. Its answers stand after its words, or under them
+   where that would leave the words a narrow column. */
 .browser-question {
+  flex-wrap: wrap;
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
@@ -283,6 +296,32 @@
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-float);
   pointer-events: auto;
+}
+
+.browser-question > .browser-note-text {
+  flex-basis: 12em;
+  word-break: auto-phrase;
+}
+
+.browser-question > .mac-answers {
+  margin-inline-start: auto;
+}
+
+/* The way to it is seen while its pane has the keys and it does not, its
+   digits while they answer: on it, and not in its field. The room of both is
+   there all along: a press that brings the keys to the pane moves nothing
+   under the pointer. */
+.browser-question-way {
+  align-self: center;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.browser-question:is(:focus-within, :not([data-pane-keys]))
+  .browser-question-way,
+.browser-question:not(:focus-within) [data-key]::after,
+.browser-question:has(input:focus) [data-key]::after {
+  visibility: hidden;
 }
 
 /* A float of the window's: its tier is in the float layer
@@ -342,30 +381,25 @@
   gap: var(--space-1);
 }
 
-.browser-note-form input,
-.browser-question-dialog input {
+.browser-note-form .mac-field {
   flex: 1;
   min-width: 0;
-  height: var(--control-height);
-  box-sizing: border-box;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: var(--sunken);
-  color: var(--primary);
-  font: inherit;
 }
 
 /* ------------------------------------------------- comments on the page */
 
 /* The element picker's button, while picking: on. */
 .browser-icon[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--comment-pin) 22%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--over-page-pin) var(--ink-tint),
+    transparent
+  );
   color: var(--primary);
 }
 
 /* Under the toolbar, in DevHub's chrome (the page is seen below it): what
-   picking says, the comments, Send (`--comment-pin`, `.browser-pane`). */
+   picking says, the comments, Send (`--over-page-pin`). */
 .browser-comments {
   border-bottom: 1px solid var(--line);
   background: var(--surface);
@@ -382,14 +416,14 @@
 }
 
 .browser-comments-picking {
-  background: color-mix(in srgb, var(--comment-pin) 10%, var(--surface));
+  background: color-mix(in srgb, var(--over-page-pin) 10%, var(--surface));
 }
 
 .browser-comments-picking > svg {
   flex: none;
   width: var(--icon-size);
   height: var(--icon-size);
-  color: var(--comment-pin);
+  color: var(--over-page-pin);
 }
 
 .browser-comments-picking > span,
@@ -431,9 +465,8 @@
   height: var(--control-height-small);
   margin-top: 1px;
   padding: 0 var(--space-1);
-  box-sizing: border-box;
   border-radius: var(--radius-pill);
-  background: var(--comment-pin);
+  background: var(--over-page-pin);
   color: var(--ink-on-strong);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
@@ -486,28 +519,22 @@
   white-space: nowrap;
 }
 
-.browser-comment-where[data-where="detached"] {
-  background: color-mix(in srgb, var(--severity-error) 14%, transparent);
+.browser-comment-where:is([data-where="gone"], [data-where="unreachable"]) {
+  background: color-mix(
+    in srgb,
+    var(--severity-error) var(--ink-tint),
+    transparent
+  );
   color: var(--severity-error);
 }
 
-.browser-comment textarea {
-  box-sizing: border-box;
+/* A comment's words: a field of two lines and more, in a list. */
+.browser-comment-field {
   width: 100%;
   min-height: var(--row-height-double);
   padding: var(--space-1) var(--space-2);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: var(--sunken);
-  color: var(--primary);
-  font: inherit;
   line-height: var(--leading);
   resize: vertical;
-}
-
-.browser-comment textarea:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 .browser-comments-to {
@@ -519,32 +546,7 @@
   height: var(--icon-size-small);
 }
 
-.browser-action:disabled {
-  opacity: 0.5;
-}
-
-/* ---------------------------------------------------------- empty states */
-
-.side-empty {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  color: var(--secondary);
-}
-
-.side-empty p {
-  margin: 0;
-}
-
-.side-empty-actions {
-  display: flex;
-  gap: var(--space-2);
-}
-
-/* An extension's page in its pane (XT6, `editor/page/extensionPage/page.css`):
+/* An extension's page in its pane (`editor/page/extensionPage/page.css`):
    drawn from the tokens. */
 .page-host-page {
   position: relative;
@@ -554,15 +556,12 @@
 
 /* ------------------------------------------------------------ the group */
 
-/* The group chat's pane (`GroupPage.tsx`): drawn here whole. */
+/* The group chat's pane (`GroupPage.tsx`): the conversation's surface
+   (`conversation.css`), and here only what a group has of its own: its
+   members' bar, who said a 発言, held 指名, and what leads its message box. */
 .group {
-  display: flex;
   min-height: 0;
   flex: 1;
-  flex-direction: column;
-  background: var(--surface);
-  color: var(--primary);
-  font-size: var(--text-body);
 }
 
 .group-members {
@@ -571,110 +570,42 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--wash-strong);
+  padding: var(--space-2) var(--gutter);
+  border-bottom: var(--hairline) solid var(--line-soft);
 }
 
 .group-member {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 1px 2px 1px var(--space-2);
+  padding: 0 0 0 var(--space-2);
   border-radius: var(--radius-medium);
   background: var(--wash);
-}
-
-.group-dot {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--secondary);
-}
-
-.group-dot[data-status="working"],
-.group-dot[data-status="background"] {
-  background: var(--accent);
-}
-
-.group-dot[data-status="waiting"] {
-  background: var(--status-working);
-}
-
-.group-dot[data-status="error"] {
-  background: var(--severity-error);
-}
-
-.group-member-remove {
-  padding: 0 var(--space-1);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: transparent;
-  color: var(--secondary);
-  font: inherit;
-}
-
-.group-member-remove:hover {
-  background: var(--wash-strong);
-  color: var(--primary);
+  font-size: var(--text-small);
 }
 
 .group-rename,
 .group-join {
   max-width: 100%;
-  font: inherit;
 }
 
-.group-log {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-2);
+/* The transcript starts under the members' bar, not under a pane's handle. */
+.group-transcript {
+  padding-top: var(--space-4);
 }
 
-.group-empty {
-  margin: 0;
+/* Who said it, over what was said: a quiet line, the handle a link. */
+.group-said {
+  margin-bottom: var(--space-1);
   color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }
 
-.group-entry {
-  margin-bottom: var(--space-3);
-  overflow-wrap: anywhere;
-}
-
-.group-entry[data-kind="note"] {
-  color: var(--secondary);
-  font-size: var(--text-small);
-}
-
-.group-entry-head {
-  color: var(--secondary);
-  font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
-}
-
-.group-entry-text {
-  white-space: pre-wrap;
-}
-
-.group-entry-markdown p {
-  margin: var(--space-1) 0;
-}
-
-.group-entry-markdown pre {
-  overflow-x: auto;
-  font-family: var(--font-mono);
-}
-
-.group-speaker {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-}
-
-.group-speaker:hover {
-  text-decoration: underline;
+/* The speaker's name is a link with a hover ground of its own: its words
+   begin where the answer's do. */
+.group-said > .mac-item-link {
+  margin-inline-start: calc(-1 * var(--space-1));
 }
 
 .group-none {
@@ -685,76 +616,77 @@
   text-decoration: underline;
 }
 
-.group-floor,
-.group-held {
-  display: flex;
-  flex: none;
+/* The floor is the activity line with what can be done about it: it wraps
+   where the pane is narrow. */
+.group-floor {
+  height: auto;
+  min-height: var(--leading);
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-top: 1px solid var(--wash-strong);
-  color: var(--secondary);
-  font-size: var(--text-small);
+  white-space: normal;
 }
 
 .group-held {
-  color: var(--status-working);
-}
-
-.group-input {
-  position: relative;
   display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border-top: 1px solid var(--wash-strong);
-}
-
-.group-text {
-  box-sizing: border-box;
-  width: 100%;
-  resize: vertical;
-  font: inherit;
-}
-
-.group-input-foot {
-  display: flex;
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--measure);
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  margin: 0 auto var(--space-2);
   font-size: var(--text-small);
 }
 
-.group-to {
+.group-held-words {
   min-width: 0;
   flex: 1;
+}
+
+/* What leads the message box's toolbar: who the words go to, and the budget.
+   It gives way before the box's own controls do. */
+.group-lead {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   color: var(--secondary);
+  font-size: var(--text-small);
 }
 
-.group-budget input {
-  width: 3.5em;
-  margin: 0 var(--space-1);
-  font: inherit;
+/* Its own width first: where it and the turns do not fit one line, the
+   turns go to the next, and it wraps only when it alone is too long. */
+.group-to {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 
-.group-offers {
-  position: absolute;
-  bottom: 100%;
-  left: var(--space-2);
-  margin: 0;
-  padding: var(--space-1) 0;
-  border-radius: var(--radius-medium);
-  background: var(--raised);
-  box-shadow: var(--elevation-float);
-  list-style: none;
+.group-budget {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
 }
 
-.group-offers li {
-  padding: 2px var(--space-2);
+/* The number stands in the composer's box, which takes the edge off every
+   input in it: its own mark is the field's ground alone, as wide as its
+   figures and the stepper. No stronger than the box's rule it undoes, so
+   the field's own hover holds. */
+:where(.group-budget) > input.mac-field {
+  width: 6ch;
+  min-height: var(--control-height-small);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background-color: var(--field);
+  font-size: inherit;
+  text-align: center;
 }
 
-.group-offers li[aria-selected="true"] {
-  background: var(--wash-strong);
+/* The find bar over a page is a row of the chrome: a float over the page
+   would make it a still. */
+.browser-chrome > .find-bar {
+  position: static;
+  width: max-content;
+  margin: 0 var(--space-2) var(--space-2) auto;
 }

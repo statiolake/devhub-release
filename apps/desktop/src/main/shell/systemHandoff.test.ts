@@ -1,11 +1,41 @@
 import { describe, expect, it, vi } from "vitest";
-import { navigationLine } from "./systemHandoff.js";
+import { Refusal } from "../../model/refusal.js";
+import { navigationLine, openWithSystem } from "./systemHandoff.js";
 
-vi.mock("../electron.js", () => ({ electron: {} }));
+/** A path that is there. */
+const HERE = import.meta.dirname;
+
+const openPath = vi.hoisted(() => vi.fn<(path: string) => Promise<string>>());
+vi.mock("../electron.js", () => ({ electron: { shell: { openPath } } }));
 
 const PAGE = "contents 7, https://example.slack.com/ssb/redirect (window)";
 
-describe("a navigation to another app, said as it starts (#370)", () => {
+describe("a file or folder opened with the system", () => {
+	it("is opened, and one the system would not open is refused with its path and why", async () => {
+		openPath.mockResolvedValueOnce("");
+		await expect(openWithSystem(HERE)).resolves.toBeUndefined();
+		openPath.mockResolvedValueOnce("no application");
+		const refused = await openWithSystem(HERE).catch((error: unknown) => error);
+		expect(refused).toBeInstanceOf(Refusal);
+		expect((refused as Refusal).shown).toContain(
+			`${HERE} を開けませんでした（no application）。`,
+		);
+	});
+
+	it("is refused where it is not there, which the system says nothing of on Linux", async () => {
+		openPath.mockClear();
+		openPath.mockResolvedValue("");
+		const gone = `${HERE}/not-there`;
+		await expect(openWithSystem(gone)).rejects.toMatchObject({
+			shown: expect.stringContaining(
+				`${gone} を開けませんでした（ファイルかフォルダがありません）。`,
+			) as string,
+		});
+		expect(openPath).not.toHaveBeenCalled();
+	});
+});
+
+describe("a navigation to another app, said as it starts", () => {
 	it("says a frame's navigation to an app's scheme, with its page and initiator", () => {
 		const line = navigationLine(
 			{

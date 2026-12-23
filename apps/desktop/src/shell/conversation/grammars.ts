@@ -4,10 +4,10 @@
  *
  * The set is closed — a language outside it is drawn as plain monospace,
  * which is what a fence with no language is drawn as too. Every grammar here
- * is MIT-licensed and named in `distribution/THIRD-PARTY-NOTICES.txt`, with
- * its source and licence in
- * `distribution/licenses/Shiki-grammars-and-themes-NOTICE.txt`; a grammar is
- * added by adding it here and there. A grammar that embeds another brings
+ * is MIT-licensed and named, with its source and licence, in
+ * `distribution/licenses/Shiki-grammars-and-themes-NOTICE.txt` (which
+ * `scripts/third_party.py` names in the notice); a grammar is added by
+ * adding it here and there. A grammar that embeds another brings
  * that one into the bundle too, which is why neither Markdown (it embeds
  * sixty) nor C++ (it embeds a GLSL grammar with no stated licence) is here.
  * Each is its own chunk, fetched by the render worker on first use and kept.

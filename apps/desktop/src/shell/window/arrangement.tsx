@@ -14,14 +14,15 @@
  * reader takes only its own part of it (`useWindowLayout`).
  */
 
-import type { OpenModal, WindowArrangementWire } from "../../ipc/contract";
+import type { OpenModal } from "../../ipc/modals";
+import type { WindowArrangementWire } from "../../ipc/window";
+import type { Size } from "../../model/geometry";
 import {
   regionKey,
   sidebarOverlayHolds,
   windowRegions,
-  type LayoutChild,
+  type PlacedChild,
   type LayoutInput,
-  type LayoutSize,
   type LayoutState,
 } from "../../model/windowLayout";
 import {
@@ -29,26 +30,26 @@ import {
   useModel,
   type LayoutPreview,
   type Model,
-  type Part,
+  type DocumentPart,
 } from "../model/documentModel";
 import { shareStructure } from "../model/sharedStructure";
 import { tooltipPlacement } from "../tooltip/tooltipState";
 
 export interface WindowLayout {
   readonly arrangement: WindowArrangementWire | undefined;
-  readonly size: LayoutSize;
+  readonly size: Size;
   /** The model's state with the preview over it: what is drawn now. */
   readonly state: LayoutState | undefined;
   /** Everything the rectangles are a function of. */
   readonly input: LayoutInput | undefined;
   /** Every region, in draw order (`windowRegions`). */
-  readonly regions: readonly LayoutChild[];
+  readonly regions: readonly PlacedChild[];
   readonly modals: readonly OpenModal[];
   readonly preview: LayoutPreview;
 }
 
 /** The parts of the Model the layout is a function of. */
-export const LAYOUT_PARTS: readonly Part[] = [
+export const LAYOUT_PARTS: readonly DocumentPart[] = [
   "arrangement",
   "modals",
   "size",
@@ -61,9 +62,9 @@ export const LAYOUT_PARTS: readonly Part[] = [
  * other.
  */
 function shareRegions(
-  previous: readonly LayoutChild[],
-  next: readonly LayoutChild[],
-): readonly LayoutChild[] {
+  previous: readonly PlacedChild[],
+  next: readonly PlacedChild[],
+): readonly PlacedChild[] {
   const byKey = new Map(
     previous.map((child) => [regionKey(child.identity), child]),
   );
@@ -154,6 +155,17 @@ export function previewLayout(change: LayoutPreviewChange): void {
   documentModel().preview(change);
 }
 
+/**
+ * What the pointer said of `part` is main's from here: drawn until main's
+ * answer is (`DocumentModel.previewUntil`).
+ */
+export function previewUntil(
+  part: keyof LayoutPreview,
+  answered: Promise<unknown>,
+): void {
+  documentModel().previewUntil(part, answered);
+}
+
 /** Where the pointer last was in the window; undefined once it left it. */
 let pointer: { x: number; y: number } | undefined;
 
@@ -196,13 +208,17 @@ export function sidebarPointer(): { inside: boolean; active: boolean } {
   };
 }
 
-/** The state as drawn: the model's, with what the pointer is saying over it. */
+/** The state as drawn: the model's, with what the document says over it. */
 export function previewed(
   state: LayoutState,
   preview: LayoutPreview,
 ): LayoutState {
+  const editorKey = preview.here?.editorKey;
   return {
     ...state,
+    ...(editorKey === undefined
+      ? {}
+      : { surface: { kind: "editor", editorKey } }),
     sidebar: {
       ...state.sidebar,
       ...(preview.sidebarWidth === undefined

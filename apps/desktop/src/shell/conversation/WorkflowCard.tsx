@@ -10,35 +10,34 @@
  */
 
 import { useState } from "react";
+import { timeLength, tokenCount } from "../../model/amounts";
 import { useSourceNow } from "./sourceClock";
-import type {
-  WorkState,
-  WorkflowAgent,
-  WorkflowRun,
+import {
+  WORKFLOW_AGENT_WORDS,
+  WORK_STATE_WORDS,
+  type WorkflowAgent,
+  type WorkflowRun,
 } from "../../model/conversation";
-import { StatusMark, workStatus } from "../components/StatusMark";
+import {
+  StatusMark,
+  workMark,
+  type SaidStatus,
+  type Status,
+} from "../components/StatusMark";
 
-const AGENT_MARK: Readonly<Record<WorkflowAgent["state"], WorkState>> = {
+const AGENT_SHAPES: Readonly<Record<WorkflowAgent["state"], Status>> = {
   queued: "idle",
-  running: "running",
-  done: "succeeded",
+  running: "working",
+  done: "done",
   failed: "failed",
   skipped: "interrupted",
+  unknown: "unknown",
 };
 
-const RUN_MARK: Readonly<Record<WorkflowRun["state"], WorkState>> = {
-  running: "running",
-  completed: "succeeded",
-  failed: "failed",
-  stopped: "interrupted",
-};
-
-const RUN_WORD: Readonly<Record<WorkflowRun["state"], string>> = {
-  running: "実行中",
-  completed: "完了",
-  failed: "失敗",
-  stopped: "停止",
-};
+/** An agent's mark, and a phase's: a phase stands as its agents do together. */
+function agentMark(state: WorkflowAgent["state"]): SaidStatus {
+  return { status: AGENT_SHAPES[state], word: WORKFLOW_AGENT_WORDS[state] };
+}
 
 export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
   const now = useSourceNow(run.state === "running");
@@ -48,21 +47,23 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
   const groups = phaseGroups(run);
   return (
     <section
-      className="conversation-workflow"
+      className="mac-card conversation-workflow"
       data-state={run.state}
       aria-label={`ワークフロー ${run.name ?? ""}`.trim()}
     >
       <header className="conversation-workflow-head">
-        <StatusMark status={workStatus(RUN_MARK[run.state])} />
+        <StatusMark {...workMark(run.state)} />
         <span className="conversation-workflow-name">
           {run.name ?? "ワークフロー"}
         </span>
         <span className="conversation-workflow-facts">
           {[
-            run.state === "running" ? undefined : RUN_WORD[run.state],
+            run.state === "running" ? undefined : WORK_STATE_WORDS[run.state],
             total === 0 ? undefined : `エージェント ${finished}/${total}`,
             elapsed(run.durationMs, run.startedAt, run.state, now),
-            run.tokens === undefined ? undefined : tokens(run.tokens),
+            run.tokens === undefined
+              ? undefined
+              : `${tokenCount(run.tokens)} トークン`,
           ]
             .filter((each) => each !== undefined)
             .join(" · ")}
@@ -118,14 +119,16 @@ function PhaseFold({
   readonly now: number;
 }) {
   const counts = tally(group.agents);
-  const state: WorkState =
+  const state: WorkflowAgent["state"] =
     counts.failed > 0
       ? "failed"
       : counts.running > 0
         ? "running"
-        : group.agents.length > 0 && counts.queued === 0
-          ? "succeeded"
-          : "idle";
+        : counts.unknown > 0
+          ? "unknown"
+          : group.agents.length > 0 && counts.queued === 0
+            ? "done"
+            : "queued";
   const [open, setOpen] = useState<boolean | undefined>(undefined);
   const shown = open ?? (counts.running > 0 || counts.failed > 0);
   return (
@@ -135,7 +138,7 @@ function PhaseFold({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="mac-list-row conversation-workflow-phase-summary">
-        <StatusMark status={workStatus(state)} />
+        <StatusMark {...agentMark(state)} />
         <span className="conversation-workflow-phase-title">{group.title}</span>
         <span className="conversation-workflow-facts">
           {countWords(counts)}
@@ -161,26 +164,18 @@ function AgentRow({
 }) {
   const time =
     agent.durationMs !== undefined
-      ? duration(agent.durationMs)
+      ? timeLength(agent.durationMs, { running: true })
       : agent.state === "running" && agent.startedAt !== undefined
-        ? duration(now - agent.startedAt)
+        ? timeLength(now - agent.startedAt, { running: true })
         : undefined;
   const detail = agent.error ?? agent.result;
   return (
     <details className="conversation-workflow-agent" data-state={agent.state}>
       <summary className="mac-list-row conversation-workflow-agent-summary">
-        <StatusMark status={workStatus(AGENT_MARK[agent.state])} />
+        <StatusMark {...agentMark(agent.state)} />
         <span className="conversation-workflow-agent-label">{agent.label}</span>
         <span className="conversation-workflow-agent-activity">
-          {agent.state === "queued"
-            ? "待機中"
-            : agent.state === "skipped"
-              ? "スキップ"
-              : agent.state === "failed"
-                ? (agent.error?.split("\n")[0] ?? "失敗")
-                : agent.state === "running"
-                  ? agent.activity
-                  : undefined}
+          {agentSays(agent)}
         </span>
         {time ? (
           <span className="conversation-workflow-agent-time">{time}</span>
@@ -201,7 +196,9 @@ function AgentRow({
         <p className="conversation-workflow-facts">
           {[
             agent.model,
-            agent.tokens === undefined ? undefined : tokens(agent.tokens),
+            agent.tokens === undefined
+              ? undefined
+              : `${tokenCount(agent.tokens)} トークン`,
             agent.toolCalls === undefined || agent.toolCalls === 0
               ? undefined
               : `${agent.toolCalls} ツール ${agent.toolCalls === 1 ? "call" : "calls"}`,
@@ -212,6 +209,22 @@ function AgentRow({
       </div>
     </details>
   );
+}
+
+/** What an agent's row says after its label: what the mark alone does not. */
+function agentSays(agent: WorkflowAgent): string | undefined {
+  switch (agent.state) {
+    case "queued":
+    case "skipped":
+      return WORKFLOW_AGENT_WORDS[agent.state];
+    case "failed":
+      return agent.error?.split("\n")[0] ?? WORKFLOW_AGENT_WORDS.failed;
+    case "running":
+      return agent.activity;
+    case "done":
+    case "unknown":
+      return undefined;
+  }
 }
 
 /** The run's agents by phase, in the script's order; agents of no phase last. */
@@ -230,28 +243,35 @@ function phaseGroups(run: WorkflowRun): readonly PhaseGroup[] {
   return groups;
 }
 
-interface Counts {
-  readonly queued: number;
-  readonly running: number;
-  readonly done: number;
-  readonly failed: number;
-  readonly skipped: number;
-}
+type Counts = Readonly<Record<WorkflowAgent["state"], number>>;
 
 function tally(agents: readonly WorkflowAgent[]): Counts {
-  const counts = { queued: 0, running: 0, done: 0, failed: 0, skipped: 0 };
+  const counts = {
+    queued: 0,
+    running: 0,
+    done: 0,
+    failed: 0,
+    skipped: 0,
+    unknown: 0,
+  };
   for (const agent of agents) counts[agent.state] += 1;
   return counts;
 }
 
+/** The order a phase's counts are said in: what goes first. */
+const COUNTED: readonly WorkflowAgent["state"][] = [
+  "running",
+  "queued",
+  "done",
+  "failed",
+  "skipped",
+  "unknown",
+];
+
 function countWords(counts: Counts): string {
-  const words = [
-    counts.running > 0 ? `実行中 ${counts.running}` : undefined,
-    counts.queued > 0 ? `待機中 ${counts.queued}` : undefined,
-    counts.done > 0 ? `完了 ${counts.done}` : undefined,
-    counts.failed > 0 ? `失敗 ${counts.failed}` : undefined,
-    counts.skipped > 0 ? `スキップ ${counts.skipped}` : undefined,
-  ].filter((each) => each !== undefined);
+  const words = COUNTED.filter((state) => counts[state] > 0).map(
+    (state) => `${WORKFLOW_AGENT_WORDS[state]} ${String(counts[state])}`,
+  );
   return words.length === 0 ? "未開始" : words.join(" · ");
 }
 
@@ -262,20 +282,10 @@ function elapsed(
   now: number,
 ): string | undefined {
   if (state === "running" && startedAt !== undefined)
-    return duration(Math.max(now - startedAt, durationMs ?? 0));
-  return durationMs === undefined ? undefined : duration(durationMs);
-}
-
-export function duration(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function tokens(count: number): string {
-  return count < 1000
-    ? `${count} トークン`
-    : `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k トークン`;
+    return timeLength(Math.max(now - startedAt, durationMs ?? 0), {
+      running: true,
+    });
+  return durationMs === undefined
+    ? undefined
+    : timeLength(durationMs, { running: true });
 }

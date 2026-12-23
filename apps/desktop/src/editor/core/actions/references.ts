@@ -1,10 +1,10 @@
 /**
- * `gr`, the references to the symbol at the primary cursor as a result
- * list below the window, and `gO`, the buffer's symbols in the page's
- * picker (`docs/editor-extensions.md` "Features, keys and how each is
+ * `references`: the references to the symbol at the primary cursor as a result
+ * list below the window, and `documentSymbols`, the buffer's symbols in the page's
+ * picker (`docs/language-servers.md` "Features, keys and how each is
  * drawn").
  *
- * `gr` always opens the list, even for one reference (`<CR>` on a line
+ * The list always opens, even for one reference (`<CR>` on a line
  * opens it); the declaration is included. No answer is `E: <server>: 参照が見つかりません`; a server's error is the
  * command's. Without a server for the feature each says so
  * (`E: rust の言語サーバーはどれも参照を提供していません`).
@@ -22,7 +22,7 @@ export const references = defineAction({
   keys: ["gr"],
   run(ctx) {
     if (!ctx.features.provides("references")) {
-      ctx.error(noLanguageServer(ctx.language.id, "references"));
+      ctx.error(noLanguageServer(ctx, "references"));
       return;
     }
     const head = ctx.cursors.cursors[ctx.cursors.primary].head;
@@ -55,7 +55,7 @@ export const documentSymbols = defineAction({
   keys: ["gO"],
   run(ctx) {
     if (!ctx.features.provides("documentSymbol")) {
-      ctx.error(noLanguageServer(ctx.language.id, "documentSymbol"));
+      ctx.error(noLanguageServer(ctx, "documentSymbol"));
       return;
     }
     const pending = ctx.features.request("documentSymbol", {});

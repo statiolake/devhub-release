@@ -7,7 +7,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
 
 describe("today's Scratch folder", () => {

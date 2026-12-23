@@ -1,19 +1,20 @@
 /** The files main opens in the Editor page, and the `--wait`s on them. */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import type { EditorOpenWire } from "../../ipc/contract";
+import type { EditorOpenWire } from "../../ipc/editor";
 import { deleteBuffers } from "../session/buffers";
-import { bufferForPath } from "../session/buffers";
+import { bufferOfFile } from "../session/buffers";
 import {
   bufferOf,
   currentWindow,
   cursorsFor,
   emptySession,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../session/model";
 import { closeWindows, goToWindow, openWindow } from "../session/windows";
-import { oneWindow } from "../core/testing/tree";
+import { oneWindow } from "../core/tree.testKit";
 import { followOpens, stillOpen, type OpenTarget } from "./opens";
 
 class FakeTarget implements OpenTarget {
@@ -36,7 +37,7 @@ class FakeTarget implements OpenTarget {
   markJump(window: number): void {
     this.jumps.push(window);
   }
-  apply(step: Step): void {
+  apply(step: SessionStep): void {
     expect(step.error).toBeUndefined();
     for (const effect of step.effects)
       if (effect.type === "pane") this.sent.push([...effect.words]);
@@ -88,7 +89,9 @@ describe("the Editor page's opens", () => {
     ]);
     const s = target.store.state;
     const win = currentWindow(s);
-    expect(bufferOf(s, win.buffer)).toMatchObject({ path: "/work/a.ts" });
+    expect(bufferOf(s, win.buffer)).toMatchObject({
+      file: machineFile("/work/a.ts"),
+    });
     expect(cursorsFor(s, win.id)?.cursors[0]?.head).toEqual({
       lineNumber: 12,
       column: 3,
@@ -96,7 +99,30 @@ describe("the Editor page's opens", () => {
     expect(target.focused).toBe(1);
   });
 
-  it("opens an extension's file in a split as `:sp`/`:vs` make it, or a new tab (XT15)", async () => {
+  it("selects to the end it is given, in a window there or a new one", async () => {
+    const effects: SessionStep["effects"][number][] = [];
+    const { target, send } = await started([]);
+    const apply = target.apply.bind(target);
+    target.apply = (step) => {
+      effects.push(...step.effects);
+      apply(step);
+    };
+    const range = { line: 3, column: 1, end: { line: 5, column: 9 } };
+    send({ path: "/work/a.ts", ...range, wait: false });
+    send({ path: "/work/b.ts", ...range, wait: false, split: "vertical" });
+    expect(effects.filter((one) => one.type === "placeCursor")).toEqual([
+      expect.objectContaining({
+        at: { lineNumber: 3, column: 1 },
+        to: { lineNumber: 5, column: 9 },
+      }),
+      expect.objectContaining({
+        at: { lineNumber: 3, column: 1 },
+        to: { lineNumber: 5, column: 9 },
+      }),
+    ]);
+  });
+
+  it("opens an extension's file in a split as `:sp`/`:vs` make it, or a new tab", async () => {
     const { target, send } = await started([
       { path: "/work/a.ts", wait: false },
     ]);
@@ -110,7 +136,7 @@ describe("the Editor page's opens", () => {
     const s = target.store.state;
     expect(target.sent[from + 2]).toEqual([
       ...TAB_NEW,
-      String(bufferForPath(s, "/work/d.ts")),
+      String(bufferOfFile(s, machineFile("/work/d.ts"))),
       "--focus",
     ]);
   });
@@ -125,17 +151,17 @@ describe("the Editor page's opens", () => {
     send({ path: "/work/b.ts", wait: false });
     const s = target.store.state;
     expect(currentWindow(s).id).toBe(window);
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
+    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
     expect(target.sent.slice(from).some((w) => w[0] === "split")).toBe(false);
     expect(target.jumps).toContain(window);
   });
 
-  it("an Agent's open (focus false) leaves the keys where they are (#335)", async () => {
+  it("an Agent's open (focus false) leaves the keys where they are", async () => {
     const { target, send } = await started([]);
     const before = target.focused;
     send({ path: "/work/b.ts", wait: false, focus: false });
     const s = target.store.state;
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
+    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
     expect(target.focused).toBe(before);
     expect(target.sent.some((w) => w[0] === "focus")).toBe(false);
   });
@@ -144,7 +170,7 @@ describe("the Editor page's opens", () => {
     const { target, send } = await started([]);
     send({ path: "/work/b.ts", wait: false });
     const s = target.store.state;
-    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/b.ts");
+    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
   });
 
   it("with no window current (no Editor place in the tree), opens in a new tab, at its line", async () => {
@@ -153,7 +179,7 @@ describe("the Editor page's opens", () => {
       [],
       emptySession("/work").session,
     );
-    const buffer = bufferForPath(target.store.state, "/work/a.ts");
+    const buffer = bufferOfFile(target.store.state, machineFile("/work/a.ts"));
     expect(target.sent).toEqual([[...TAB_NEW, String(buffer), "--focus"]]);
     target.tabMade();
     const s = target.store.state;

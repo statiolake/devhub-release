@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   complete,
   helpText,
-  lex,
-  rangeLength,
   readArgs,
   readLine,
   type CommandDeclaration,
@@ -117,9 +115,9 @@ const GO: CommandDeclaration = {
   ],
 };
 const PAGE: CommandDeclaration = {
-  name: "show_page:statiolake/review-relay",
+  name: "show_page:alice/review-relay",
   title: "Page: Review",
-  needs: "workspace",
+  needs: "nothing",
 };
 const TABLE: CommandTable = {
   all: () => [SET, SUBSTITUTE, DELETE, WRITE, OPEN, PAGE, GO],
@@ -136,36 +134,85 @@ const refused = (line: string) => {
   return r;
 };
 
-describe("lexing", () => {
-  it("knows shapes only: words, quoted strings, JSON, flags", () => {
-    const l = lex(
-      `a 'b c' "d \\"e\\"" f\\ g {"x": [1, "}"]} [2] -f --n=4 -- -z`,
-    );
-    if ("error" in l) throw new Error(l.error);
-    expect(
-      l.tokens.map((t) =>
-        t.kind === "flag" ? `flag ${t.name}` : `${t.kind} ${t.text}`,
-      ),
-    ).toEqual([
-      "word a",
-      "quoted b c",
-      'quoted d "e"',
-      "quoted f g",
-      'json {"x": [1, "}"]}',
-      "json [2]",
-      "flag f",
-      "flag n",
-      "word -z",
-    ]);
+/** What each argument is follows from its declared type alone. */
+const NOTE: CommandDeclaration = {
+  name: "note",
+  title: "Note",
+  needs: "nothing",
+  signatures: [
+    {
+      positionals: [
+        { name: "where", schema: { type: "string" } },
+        {
+          name: "text",
+          schema: { type: "string" },
+          optional: true,
+          many: true,
+        },
+      ],
+      flags: [
+        { name: "title", short: "t", schema: { type: "string" } },
+        {
+          name: "lines",
+          schema: { type: "list", of: { type: "number", integer: true } },
+        },
+        { name: "loud" },
+      ],
+    },
+  ],
+};
+
+describe("the parts of a line", () => {
+  const noted = (line: string) => {
+    const r = readLine({ all: () => [NOTE] }, line);
+    if (r.kind !== "run") throw new Error(`${line}: ${JSON.stringify(r)}`);
+    return r.invocation;
+  };
+  const refusedNote = (line: string) => {
+    const r = readLine({ all: () => [NOTE] }, line);
+    if (r.kind !== "refused") throw new Error(`${line}: not refused`);
+    return r;
+  };
+
+  it("are words, quoted strings and options, -- ending the options", () => {
+    const a = noted(`note a 'b c' "d \\"e\\"" f\\ g --loud -t=x -- -z`);
+    expect(a.arguments).toEqual({
+      where: "a",
+      text: ["b c", 'd "e"', "f g", "-z"],
+    });
+    expect(a.flags).toEqual({ loud: true, title: "x" });
   });
 
-  it("refuses an unclosed quote or bracket where it starts", () => {
-    expect(lex("a 'b")).toMatchObject({ at: 2 });
-    expect(lex('a {"b": 1')).toMatchObject({
-      error: "{ が閉じていません",
-      at: 2,
+  it("are JSON where a list or an object is declared, and nowhere else", () => {
+    const a = noted("note {x} [ -- -f ] [80, --lines");
+    expect(a.arguments).toEqual({
+      where: "{x}",
+      text: ["[", "-f", "]", "[80,", "--lines"],
     });
-    expect(lex("a {b}")).toMatchObject({ at: 2 });
+    expect(noted("note [a] --lines [80, 100] {").flags.lines).toEqual([
+      80, 100,
+    ]);
+    expect(noted("note --lines=[80, 100] x").flags.lines).toEqual([80, 100]);
+    expect(noted("note --title [80, x").flags.title).toBe("[80,");
+  });
+
+  it("give a flag the value after it, whatever it looks like", () => {
+    expect(noted("note --title --loud x").flags).toEqual({ title: "--loud" });
+    expect(noted("note --title= x")).toMatchObject({
+      flags: { title: "" },
+      arguments: { where: "x" },
+    });
+  });
+
+  it("are refused where a quote or a bracket is not closed", () => {
+    expect(refusedNote("note a 'b")).toMatchObject({
+      message: "text: ' が閉じていません",
+      at: 7,
+    });
+    expect(refusedNote("note --lines [1, 2")).toMatchObject({
+      message: "--lines: [ が閉じていません",
+      at: 13,
+    });
   });
 });
 
@@ -201,6 +248,9 @@ describe("resolution against the signatures", () => {
     expect(refused(`set editor.tabWidth "4"`).message).toBe(
       'value: 文字列 "4" は 1 以上の整数ではありません',
     );
+    expect(refused(`set editor.rulers '[80]'`).message).toBe(
+      'value: 文字列 "[80]" は整数のリストではありません。引用符で囲まずに JSON で書いてください',
+    );
   });
 
   it("refuses with the nearest signature's error, naming the argument, what it wanted, and where", () => {
@@ -223,7 +273,7 @@ describe("resolution against the signatures", () => {
     // Every signature failed at the same place: what each wanted, together.
     expect(refused("set nothing.here 1")).toMatchObject({
       message:
-        'key: nothing.here は "editor.wrap"、"editor.tabWidth"、"editor.lineEnding"、"editor.rulers" ほか 1 個のいずれでもありません',
+        'key: nothing.here は "editor.wrap"、"editor.tabWidth"、"editor.lineEnding"、"editor.rulers"、"editor.font" のいずれでもありません',
       at: 4,
     });
   });
@@ -248,6 +298,37 @@ describe("resolution against the signatures", () => {
     expect(ran("workspace.open -- --odd").arguments).toEqual({ name: "--odd" });
   });
 
+  it("refuses a flag given twice, saying why, but one declared many", () => {
+    // Neither value is dropped for the other: nothing says which is meant.
+    expect(
+      readLine(TABLE, "workspace.open x --depth 1 --depth=2"),
+    ).toMatchObject({
+      kind: "refused",
+      message:
+        "--depth が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください",
+      at: "workspace.open x --depth 1 ".length,
+    });
+    expect(readLine(TABLE, "workspace.open -f x --force")).toMatchObject({
+      kind: "refused",
+      message: "--force が 2 回以上あります。1 回にしてください",
+    });
+    expect(readArgs(OPEN, ["x", "--depth", "1", "--depth", "1"])).toMatchObject(
+      { kind: "refused", at: 3 },
+    );
+    const tag: CommandDeclaration = {
+      name: "tag",
+      needs: "nothing",
+      signatures: [
+        { flags: [{ name: "add", schema: { type: "string" }, many: true }] },
+      ],
+    };
+    expect(readArgs(tag, ["--add", "a", "--add", "b"])).toMatchObject({
+      kind: "run",
+      invocation: { flags: { add: ["a", "b"] } },
+    });
+    expect(helpText(tag)).toContain("[--add=<文字列>]…");
+  });
+
   it("asks for help with --help or -h", () => {
     expect(readLine(TABLE, "workspace.open --help").kind).toBe("help");
     expect(readLine(TABLE, "set -h").kind).toBe("help");
@@ -259,7 +340,7 @@ describe("resolution against the signatures", () => {
     );
     expect(refused("workspace.open --fast a")).toMatchObject({
       message:
-        "workspace.open に --fast というフラグはありません (あるのは --force, --mode, --depth)",
+        "workspace.open に --fast というフラグはありません (あるのは --force, --mode, --depth)。文字として渡すなら -- の後に書いてください",
       at: 15,
     });
     expect(refused("workspace.open --force=yes a").message).toBe(
@@ -268,10 +349,10 @@ describe("resolution against the signatures", () => {
     expect(refused("workspace.open").message).toBe(
       "workspace.open の name（ワークスペース名）を指定してください",
     );
-    expect(refused("show_page:statiolake/review-relay x").message).toMatch(
+    expect(refused("show_page:alice/review-relay x").message).toMatch(
       /x は多すぎます/u,
     );
-    expect(ran("show_page:statiolake/review-relay").command).toBe(PAGE);
+    expect(ran("show_page:alice/review-relay").command).toBe(PAGE);
   });
 });
 
@@ -294,16 +375,63 @@ describe("a command that interprets its own line", () => {
   it("refuses a range on a command that takes none", () => {
     expect(refused("%w").message).toBe("write は範囲を取りません");
   });
-
-  it("reads a range by Vim's addresses", () => {
-    expect(rangeLength("'<,'>s")).toBe(5);
-    expect(rangeLength(".,$-1d")).toBe(5);
-    expect(rangeLength("s/a/b/")).toBe(0);
-  });
 });
 
-describe("a binding's arguments", () => {
-  it("are one token each, resolved as a line is", () => {
+describe("arguments given apart", () => {
+  const args = (command: CommandDeclaration, ...given: string[]) => {
+    const r = readArgs(command, given);
+    return r.kind === "run"
+      ? { ...r.invocation.flags, ...r.invocation.arguments }
+      : r.kind === "refused"
+        ? r.message
+        : r.kind;
+  };
+
+  it("are what was written where text is declared, with none of the line's quoting", () => {
+    for (const text of ["[80, 100]", '{"a": 1}', '"a b"', "a\\b", "it's", ""]) {
+      expect(args(NOTE, text)).toEqual({ where: text });
+      expect(args(NOTE, "--title", text, "x")).toMatchObject({ title: text });
+      expect(args(NOTE, `--title=${text}`, "x")).toMatchObject({ title: text });
+    }
+    expect(args(NOTE, "x", "--loud=no")).toBe("--loud は値を取りません");
+    expect(args(NOTE, "x", "--title")).toBe(
+      "--title に文字列を指定してください",
+    );
+  });
+
+  it("are JSON where a list or an object is declared, refused whole when they are not", () => {
+    expect(args(NOTE, "x", "--lines", "[80, 100]")).toMatchObject({
+      lines: [80, 100],
+    });
+    expect(args(NOTE, "x", "--lines=[80, 100]")).toMatchObject({
+      lines: [80, 100],
+    });
+    expect(args(NOTE, "x", "--lines", "80, 100")).toMatch(
+      /^--lines: 80, 100 は整数のリストではありません。JSON で書いてください（JSON として読めません: .+）$/u,
+    );
+    expect(args(NOTE, "x", "--lines", "80")).toBe(
+      "--lines: 80 は整数のリストではありません。JSON で書いてください",
+    );
+    expect(args(NOTE, "x", "--lines", '["a"]')).toBe(
+      '--lines: [0]: "a" は整数ではありません',
+    );
+    expect(args(NOTE, "x", "--lines", "")).toMatch(
+      /^--lines: "" は整数のリストではありません。JSON で書いてください/u,
+    );
+  });
+
+  it("ask for help with --help before --, and say which argument every signature refused", () => {
+    expect(args(NOTE, "x", "--help")).toBe("help");
+    expect(args(NOTE, "x", "--", "--help")).toEqual({
+      where: "x",
+      text: ["--help"],
+    });
+    expect(args(SET, "--persist", "nothing.here", "1")).toMatch(
+      /^key: nothing\.here は/u,
+    );
+  });
+
+  it("are resolved as a line is", () => {
     const r = readArgs(OPEN, ["--mode", "saving", "alpha beta"]);
     expect(r.kind === "run" && r.invocation.arguments).toEqual({
       name: "alpha beta",
@@ -349,7 +477,7 @@ describe("completion", () => {
     complete(TABLE, line, caret, candidates).items.map((i) => i.insert);
 
   it("finds a command by its name or its title, fuzzily", () => {
-    expect(inserts("revi")[0]).toBe("show_page:statiolake/review-relay");
+    expect(inserts("revi")[0]).toBe("show_page:alice/review-relay");
     const byName = complete(TABLE, ":wo", 3, candidates);
     expect(byName).toMatchObject({ from: 1, to: 3 });
     expect(byName.items[0].insert).toBe("workspace.open");
@@ -368,6 +496,14 @@ describe("completion", () => {
     expect(inserts("workspace.open --mode=")).toEqual(["full", "saving"]);
     expect(inserts("workspace.open --mode s")).toEqual(["saving"]);
     expect(inserts("workspace.open --force b")).toEqual(["beta"]);
+  });
+
+  it("completes what is being typed, however far it is quoted or looks like an option", () => {
+    expect(inserts('workspace.open "al')).toEqual(["alpha"]);
+    expect(inserts("workspace.open {")).toEqual([]);
+    expect(inserts("workspace.open --mode=full al")).toEqual(["alpha"]);
+    expect(inserts("workspace.open --mode ")).toEqual(["full", "saving"]);
+    expect(inserts("workspace.open --fast=")).toEqual([]);
   });
 
   it("completes the keys an object literal's schema declares", () => {

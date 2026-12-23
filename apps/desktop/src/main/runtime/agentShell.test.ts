@@ -11,6 +11,8 @@ import {
 
 const DELIVERED = "/home/me/.devhub-server/bash/5.3.20/bin/bash";
 
+const NAS = { name: "nas", shown: "nas" };
+
 describe("the shell a Claude Agent runs with", () => {
 	// The variable Claude Code reads first — for that process only, which is
 	// the caller's business.
@@ -19,20 +21,27 @@ describe("the shell a Claude Agent runs with", () => {
 			CLAUDE_CODE_SHELL: DELIVERED,
 		});
 		expect(
-			deliveredClaudeShell("nas", { kind: "installed", path: DELIVERED }),
+			deliveredClaudeShell(NAS, { kind: "installed", path: DELIVERED }),
 		).toEqual({ CLAUDE_CODE_SHELL: DELIVERED });
 	});
 
 	it("refuses, naming the machine and the reason, when the delivery failed", () => {
-		const reason =
-			"DevHub could not get the bash 5.3.20 it installs on nas (linux-armv7l): 404";
-		expect(() =>
-			deliveredClaudeShell("nas", { kind: "failed", reason }),
-		).toThrow(noShellRefusal("nas", reason));
-		const message = noShellRefusal("nas", reason);
+		const reason = {
+			message:
+				"DevHub could not get the bash 5.3.20 it installs on nas (linux-armv7l): 404",
+			shown: "DevHub には linux-armv7l のマシンで動く bash がありません。",
+		};
+		expect(() => deliveredClaudeShell(NAS, { kind: "failed", reason })).toThrow(
+			noShellRefusal(NAS, reason),
+		);
+		const { message, shown } = noShellRefusal(NAS, reason);
 		expect(message).toContain("Claude Code on nas runs in DevHub's own bash");
 		expect(message).toContain("linux-armv7l");
 		expect(message).toContain("404");
 		expect(message).toContain("does not fall back");
+		// The person reads the same in Japanese, with the inner reason in theirs.
+		expect(shown).toBe(
+			"Claude Code を動かす DevHub の bash を nas に用意できないため、エージェントを起動できません。DevHub には linux-armv7l のマシンで動く bash がありません。",
+		);
 	});
 });

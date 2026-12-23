@@ -17,24 +17,23 @@
  * costs.
  */
 
-import type { RuntimeId } from "../runtime/runtime.js";
+import type { MachineId } from "../../model/machineId.js";
+import { MINUTE_MS } from "../../model/clock.js";
 import { RollingTally } from "./rollingTally.js";
-
-const A_MINUTE = 60_000;
 
 export class ReconcileRounds {
 	readonly #rounds: RollingTally;
 
 	constructor(clock: () => number = Date.now) {
-		this.#rounds = new RollingTally(A_MINUTE, 60, clock);
+		this.#rounds = new RollingTally(MINUTE_MS, 60, clock);
 	}
 
-	record(id: RuntimeId): void {
+	record(id: MachineId): void {
 		this.#rounds.record(id);
 	}
 
 	/** Rounds this machine completed in the last minute. */
-	lastMinute(id: RuntimeId): number {
+	lastMinute(id: MachineId): number {
 		return this.#rounds.count(id);
 	}
 }

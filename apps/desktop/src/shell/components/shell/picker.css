@@ -1,0 +1,575 @@
+/* The picker (`Picker.tsx`), and the sheets built on its bands. */
+
+/*
+ * A picker is a stack of bands: what is being asked, the search field, the list
+ * (or what stands in for it), a note when there is one, the footer.
+ *
+ * **A rule stands between two bands, and this is the only place that says so.**
+ * No band draws an edge of its own or knows its neighbours: the seam belongs to
+ * the stack, whichever bands there are.
+ */
+.picker {
+  display: flex;
+  flex-direction: column;
+  max-height: min(520px, 76vh);
+}
+
+/* The one picker (`Picker.tsx`): a float under the title bar, over the
+   window's body, `--picker-width` wide whether or not it has a preview.
+   Whether it has one is its source's declaration, carried as
+   `.has-preview` from the first frame (`PickerPreviewColumn`), never read
+   from what the sheet holds, so nothing that arrives later splits or
+   widens it. No scrim: its layer is clear, and a press on it closes the
+   list. */
+.picker-layer {
+  position: fixed;
+  inset: 0;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .picker-layer {
+  z-index: var(--z-sheet);
+}
+
+.picker-layer > .picker {
+  position: fixed;
+  top: calc(var(--titlebar-height) + var(--space-2));
+  right: 0;
+  left: 0;
+  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
+  margin-inline: auto;
+  max-height: min(
+    520px,
+    calc(100vh - var(--titlebar-height) - 2 * var(--space-2))
+  );
+  overflow: hidden;
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  --ground: var(--raised);
+
+  box-shadow: var(--elevation-modal);
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* With a preview column (`.has-preview`, declared by the source): the one
+   `--picker-width`, the same as without one, the list 400 and the preview
+   the rest, the body 400 tall whatever the list holds, so the preview does
+   not jump as the list narrows. The split is this rule's and the two under
+   `.picker-count` below. */
+.picker.has-preview {
+  max-height: calc(100vh - var(--titlebar-height) - 2 * var(--space-2));
+}
+
+.picker.has-preview > .picker-body {
+  flex: 0 1 var(--list-width);
+  flex-direction: row;
+}
+
+/* The list alone is as tall as its rows, at most 10 (two-line rows: 8),
+   then it scrolls. */
+.picker-layer .picker:not(.has-preview) .picker-results {
+  max-height: calc(
+    10 * var(--row-height) + 9 * var(--row-gap) + 2 * var(--space-2)
+  );
+}
+
+.picker-layer
+  .picker:not(.has-preview)
+  .picker-results:has(.mac-list-row[data-lines="2"]) {
+  max-height: calc(
+    8 * var(--row-height-double) + 7 * var(--row-gap) + 2 * var(--space-2)
+  );
+}
+
+/* A picker dropped from a control (`PickerProps.anchor`): the title bar's
+   bell, for the notification history. A popover, drawn as the Orchestrator's
+   are — the panel's radius, the popover's elevation, arriving as a popover
+   does — under the control, its trailing end just past the control's middle
+   so the arrow points up at it, and never past the window's edges. Nothing
+   dims around it: its layer is clear, as every picker's, and takes the
+   click outside that closes it. */
+.picker-layer.is-popover {
+  --popover-gap: 10px;
+  --popover-tail: 28px;
+}
+
+.picker-layer > .picker.is-popover {
+  top: calc(var(--anchor-bottom) + var(--popover-gap));
+  left: auto;
+  margin-inline: 0;
+  right: max(
+    var(--space-2),
+    calc(100vw - var(--anchor-x) - var(--popover-tail))
+  );
+  width: min(
+    400px,
+    calc(var(--anchor-x) + var(--popover-tail) - var(--space-2))
+  );
+  max-height: min(
+    520px,
+    calc(100vh - var(--anchor-bottom) - var(--popover-gap) - var(--space-3))
+  );
+  box-shadow: var(--elevation-float);
+  transform-origin: calc(100% - var(--popover-tail)) 0;
+}
+
+/* The arrival of every popover, a picker's included: half a rise, grown from
+   the edge it opens from (its own `transform-origin`). */
+@keyframes picker-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) / 2))
+      scale(var(--motion-scale-popover));
+  }
+}
+
+/* Not `* + *`: a sibling rule whose right-hand side is `*` makes Blink
+   restyle every child of any parent a child is inserted into or removed
+   from, on every page that loads this sheet — a GUI Agent's transcript of
+   3 000 entries took 25–45 ms of style and layout for each entry added
+   (docs/decisions/processes.md, record 3). `:first-child` invalidates only the
+   old and the new first child. */
+.picker > :not(:first-child) {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* The top band: the question, in the sheet's own voice. It is the first thing
+   read, so it is the first thing drawn — a person who did not open this sheet
+   themselves has nowhere else to learn what it wants. */
+.picker-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--gutter);
+}
+
+/* The title and, for one question out of several, where in the flow it is. */
+.picker-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.picker-title {
+  margin: 0;
+  min-width: 0;
+  color: var(--primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-step {
+  flex: none;
+  color: var(--tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-question {
+  margin: 0;
+  /* A question of several lines keeps them (a pane question's place, then
+     its `devhub` command line). */
+  white-space: pre-line;
+}
+
+.picker-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-height-double);
+  /* On the gutter; the glyph in the 16 column, so the query starts on the
+     rows' label line (40). */
+  padding: 0 var(--gutter);
+}
+
+.picker-search-glyph {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: var(--tertiary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* The band is the field's box, and the field has no edge of its own: the
+   sheet is the field, the way Spotlight and Open Quickly do it, and holds
+   the caret for as long as it stands. */
+.picker-search:focus-within {
+  outline: none;
+}
+
+.picker-input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-title);
+}
+
+/* A picker or a dialog and the containers inside it are focused to receive
+   keys (or by a click on a scroller), never to be stood on: no ring around
+   the whole panel. Controls inside keep theirs. */
+:is(.picker, .mac-dialog):focus-visible,
+:is(.picker, .mac-dialog) :is(div, section, aside, ul, ol):focus-visible {
+  outline: none;
+}
+
+/* The middle band: what there is to pick, and a line about it when there is
+   nothing. Both at once is a real state — nothing you typed exists yet, and
+   "New Project…" is still there to be taken — so this holds either or both. */
+.picker-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.picker-results {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
+  flex: 1;
+  /* The inset: a row's box starts at 8 and, with its own padding, its
+     glyph on the gutter. At the trailing edge the bar's kept room is the
+     inset (`tokens.css`, the scrollbar). */
+  padding: var(--inset) 0 var(--inset) var(--inset);
+  gap: var(--row-gap);
+}
+
+/* A group's heading over its first row, its text on the gutter. */
+.picker-group {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+/* Carries no margin of its own: the space around it is padding, the same way
+   every other part of the sheet's is. Roomy when it is alone in the band, and
+   no more than a line when rows follow it. */
+.picker-empty {
+  margin: 0;
+  padding: var(--space-6) var(--gutter);
+  text-align: center;
+}
+
+.picker-body:has(.picker-results:not([hidden])) .picker-empty {
+  padding: var(--space-3) var(--gutter);
+  text-align: start;
+}
+
+/* The footer: what the sheet has to say about itself. A picker draws it only
+   for a note — the way out is Escape or the scrim, not a button here
+   (`Picker.tsx`); the sheets built on the picker's bands keep their buttons
+   in it (`.picker-actions`). */
+.picker-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--gutter);
+}
+
+/* A line of guidance — what the modifier does, or why the list is not what it
+   should be. Not an error: it stands whether or not anything is wrong with the
+   choice being made. */
+.picker-note {
+  margin: 0;
+  /* A command's help is lines (`helpText`). */
+  white-space: pre-wrap;
+}
+
+/* Answered: the list is what was chosen and a spinner, not a menu. The rows
+   stop responding to the pointer for the same reason the keyboard stops being
+   read — the question has been answered, and the only thing left to do with it
+   is wait. They stay legible rather than dimming, because what is on screen is
+   still true. */
+.picker-results.is-answered .mac-list-row {
+  pointer-events: none;
+}
+
+/* A row's keys at its end: the strokes before the last (the prefix, the
+   same on nearly every row) are quieter than the one that tells it. */
+.picker-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.picker-keys-before {
+  color: var(--tertiary);
+  white-space: pre;
+}
+
+/* A failure said in a line, wherever a surface says one: the error's mark,
+   then the sentence in the ink of the words round it. Severity is the mark
+   only (`docs/design-language.md`), never the sentence's colour. */
+.picker-note-failure {
+  display: flex;
+  gap: var(--space-1);
+  color: var(--primary);
+}
+
+/* In a line of other words it stays in the line. */
+span.picker-note-failure {
+  display: inline-flex;
+}
+
+.picker-note-failure::before {
+  flex: none;
+  color: var(--severity-error);
+  content: "\ea87"; /* codicon error */
+  font: normal normal normal var(--icon-size-small) / 1lh codicon;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Something that is not there but stops nothing yet: the warning's mark. */
+.picker-note-failure[data-level="warning"]::before {
+  color: var(--severity-warning);
+  content: "\ea6c"; /* codicon warning */
+}
+
+/* A step that is doing rather than asking: its wait, on the gutter of the
+   sheet the questions were asked in, so nothing jumps between them. */
+.wizard-working {
+  padding: var(--gutter);
+}
+
+.picker-actions {
+  display: flex;
+  /* At the trailing end, which is where a Mac puts the one that dismisses. */
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* A picker's controls over its list (a filter), and what it says beside the
+   list about the row the person is on (a preview). The list keeps the width
+   it would have alone; the aside takes the rest. */
+.picker-toolbar {
+  display: flex;
+  gap: var(--space-1);
+  /* Its controls' boxes from the inset; their ink is on the gutter. */
+  padding: var(--space-2) var(--inset);
+}
+
+.picker-list {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.picker-aside {
+  /* A list over other things stops at its ends: the rest of a wheel
+     gesture does not scroll what is behind it. */
+  overscroll-behavior: contain;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  /* The bar's kept room is part of the trailing gutter. */
+  padding: var(--gutter) calc(var(--gutter) - var(--inset)) var(--gutter)
+    var(--gutter);
+  border-left: 1px solid var(--line-soft);
+  font-size: var(--text-small);
+}
+
+/* The general preview (`PickerItem.preview`): words about the current row,
+   or a component mounted still. A new row's fades in over `--motion-fast`,
+   and is simply there while the rows change faster than that. */
+.picker-preview {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.picker-preview[data-hurried] {
+  animation: none;
+}
+
+.picker-preview-title {
+  margin: 0 0 var(--space-2);
+  color: var(--primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+}
+
+/* A Workspace's tabs, and a page named by its glyph and title. */
+.picker-preview-tab {
+  margin: 0 0 var(--space-3);
+}
+
+.picker-preview-tab-name {
+  margin: 0 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.picker-preview-tab-name[data-current] {
+  color: var(--primary);
+}
+
+.picker-preview-pages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker-preview-page {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-height);
+}
+
+.picker-preview-glyph {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--secondary);
+}
+
+.picker-preview-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-preview-text {
+  margin: 0;
+  color: var(--secondary);
+  line-height: var(--leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The characters the query matched, in a row's name and its description:
+   semibold in the accent, on every row — the completion menu's marks
+   (Atom's autocomplete, VS Code's Quick Open). */
+.picker-mark {
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+}
+
+/* What a row says after its name on the same line: a file's folder, a
+   symbol's kind. Dimmed, and the first to give way. */
+.picker-description {
+  margin-left: var(--space-2);
+}
+
+/* Rows are there and more may come: what is waited for, beside the count. */
+.picker-search > .mac-wait {
+  flex: none;
+  font-size: var(--text-caption);
+}
+
+/* How many rows are in the list, at the field's end: 「12 件」, 「12 件以上」
+   when the source stopped at its cap. */
+.picker-count {
+  flex: none;
+  color: var(--tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The list is 400 and gives way before the preview does: the preview is
+   never under 320 (what 720 of room leaves it). */
+.picker.has-preview > .picker-body > .picker-list {
+  flex: 0 1 var(--list-width);
+  width: auto;
+}
+
+.picker.has-preview > .picker-body > .picker-aside {
+  flex: 1 0 320px;
+}
+
+/* A row that cannot be chosen: both its lines tertiary, and why is read
+   whole, as what a menu's row does is (`.mac-menu .mac-list-subtitle`). */
+.picker-unavailable,
+.mac-list-row[aria-disabled="true"] .mac-list-title {
+  color: var(--tertiary);
+}
+
+.picker-unavailable {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mac-list-row[aria-disabled="true"][data-lines="2"] {
+  padding-block: var(--space-1);
+}
+
+/* The session picker's scope and preview (`SessionPicker`). */
+.session-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-preview li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-preview-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.session-preview-person .session-preview-text {
+  color: var(--primary);
+  font-weight: var(--weight-medium);
+}
+
+.session-preview-agent .session-preview-text {
+  color: var(--secondary);
+}
+
+.session-preview-empty {
+  margin: 0;
+}
+
+/* Under 720 of room for the picker (the window less a gutter each side) a
+   preview is left out and it is the list alone. A panel whose second
+   column is acted on, not read (the MCP servers' detail), keeps it: under
+   the list, each taking the width. */
+@media (width < 752px) {
+  .picker.has-preview:not(.mcp-panel) > .picker-body > .picker-aside {
+    display: none;
+  }
+
+  .picker.has-preview > .picker-body > .picker-list {
+    flex: 1;
+  }
+
+  .picker.mcp-panel > .picker-body {
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+
+  .picker.mcp-panel > .picker-body > .picker-list {
+    flex: 0 1 auto;
+    max-height: 40%;
+  }
+
+  .picker.mcp-panel > .picker-body > .picker-aside {
+    flex: 1 1 auto;
+    border-top: 1px solid var(--line-soft);
+    border-left: 0;
+  }
+}

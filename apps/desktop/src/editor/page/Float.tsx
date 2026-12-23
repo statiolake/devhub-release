@@ -1,6 +1,6 @@
 /**
- * A float (`docs/editor-extensions.md` "Floats"), drawn as VS Code draws a
- * hover (`docs/editor.md`, "The master's decisions"): the UI font, a widget with a border
+ * A float (`docs/language-servers.md` "Floats"), drawn as VS Code draws a
+ * hover (`docs/decisions/editor.md`): the UI font, a widget with a border
  * and a shadow, prose as the conversation view's Markdown, code coloured by
  * Monaco's tokenizers in the editor's font. It is anchored at a text cell
  * of a window and sits above it, or below where there is no room.
@@ -8,8 +8,9 @@
  * It opens unfocused: the editor keeps the keys. Focused (`K` again) it has
  * them (it carries `FLOAT_INPUT`, which the page's listeners let through):
  * `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll, `y` copies, `<Esc>` `q` close
- * (`floatParts.ts` `floatKey`). Closing on an edit or a move is the controller's
- * (`openFloat`).
+ * (`floatParts.ts` `floatKey`), and any other key is the text's: the float
+ * goes and the key is typed there. Closing on an edit or a move, and
+ * following its text, are `pageFloat.ts`'s.
  *
  * `Markdown` is the conversation view's, so it asks for what a conversation
  * can do (`ConversationActions`); the Editor can do two of them, copy and
@@ -20,6 +21,7 @@
  * text.
  */
 
+import { isImeComposing } from "../../model/ime";
 import {
   useEffect,
   useLayoutEffect,
@@ -30,21 +32,19 @@ import {
   type ReactNode,
 } from "react";
 import { Markdown } from "../../shell/conversation/Markdown";
+import { useKeptClear } from "../../shell/toasts/clearPlaces";
 import "../../shell/conversation/conversation.css";
-import {
-  ConversationActionsProvider,
-  type ConversationActions,
-} from "../../shell/conversation/ConversationContext";
+import { ConversationActionsProvider } from "../../shell/conversation/ConversationContext";
 import {
   PathLinks,
   PathLinksProvider,
 } from "../../shell/conversation/pathLinks";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
+import type { Key } from "../core/types";
 import { monaco } from "../monaco/load";
 import { readKey } from "../monaco/keys";
 import { resolveLanguage } from "../monaco/languageConfig";
-import type { LayoutRect as Rect } from "../../model/windowLayout";
-import { box } from "./frames";
+import { placedAt, type LayoutRect } from "../../model/geometry";
 import {
   FLOAT_KEYS_START,
   FLOAT_MAX_HEIGHT,
@@ -57,11 +57,12 @@ import {
   type FloatKeyState,
   type FloatPart,
 } from "./floatParts";
+import { markdownActions } from "./markdownActions";
 
-/** The class the focused float carries: the page's listeners let its events through. */
 /** The float's border, both sides of one axis (`.devhub-editor-float`). */
 const FLOAT_BORDER = 2;
 
+/** The class the focused float carries: the page's listeners let its events through. */
 export const FLOAT_INPUT = "devhub-editor-float-input";
 
 /** What a float asks of the page. */
@@ -69,52 +70,6 @@ export interface FloatPorts {
   readonly writeClipboard: (text: string) => Promise<void>;
   /** A failure the person should see (the page's root handler). */
   readonly reportFailure: (error: unknown) => void;
-}
-
-function floatActions(ports: FloatPorts): ConversationActions {
-  const refuse = (what: string) => () =>
-    Promise.reject(new Error(`${what} is not available in a float`));
-  const none = refuse("this");
-  return {
-    writeClipboard: ports.writeClipboard,
-    copyText: ports.writeClipboard,
-    writeClipboardImage: refuse("画像のコピー"),
-    writeClipboardRich: refuse("リッチテキストのコピー"),
-    saveSlidesPdf: refuse("スライドの保存"),
-    saveSlideImages: refuse("スライドの保存"),
-    // A menu nobody chose from: dismissed.
-    showContextMenu: () => Promise.resolve(undefined),
-    openLink: refuse("リンクを開く操作"),
-    send: none,
-    startEditingPending: none,
-    editPending: none,
-    stopEditingPending: none,
-    removePending: none,
-    sendPendingNow: none,
-    instruct: none,
-    rewind: none,
-    cancelLimitResume: none,
-    interrupt: none,
-    stopTask: none,
-    goal: none,
-    runInBackground: none,
-    answer: none,
-    setSetting: none,
-    cliDefaults: () => Promise.resolve(undefined),
-    setCliDefault: none,
-    profileChoices: () => Promise.resolve([]),
-    switchProfile: none,
-    openResume: () => undefined,
-    openMcp: () => undefined,
-    restart: none,
-    saveDraft: () => Promise.resolve(),
-    // A float names no files: every path is plain text.
-    resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
-    readEmbedFile: () => Promise.resolve(null),
-    embedSignature: () => Promise.resolve(null),
-    openFile: refuse("ファイルを開く操作"),
-    reportFailure: ports.reportFailure,
-  } satisfies ConversationActions;
 }
 
 /** Code, coloured by Monaco's tokenizers for `language` (a name or alias). */
@@ -167,26 +122,35 @@ export function Float({
   ports,
   onFocus,
   onClose,
+  onPass,
 }: {
   readonly parts: readonly FloatPart[];
   /** The text cell it is about, in the page's pixels. */
-  readonly anchor: Rect;
+  readonly anchor: LayoutRect;
   /** The windows' area: it stays inside. */
-  readonly area: Rect;
+  readonly area: LayoutRect;
   readonly prefer: "above" | "below";
   readonly focused: boolean;
   readonly ports: FloatPorts;
   readonly onFocus: () => void;
   readonly onClose: () => void;
+  /** Keys that are the text's (`PageFloat.pass`). */
+  readonly onPass: (keys: readonly Key[]) => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<
-    { readonly width: number; readonly height: number } | undefined
+    | {
+        readonly width: number;
+        readonly height: number;
+        /** What a scrollbar takes of the width. */
+        readonly bar: number;
+      }
+    | undefined
   >(undefined);
   const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
   const layout = useMemo(() => new BaseKeys(), []);
-  const actions = useMemo(() => floatActions(ports), [ports]);
+  const actions = useMemo(() => markdownActions(ports, "a float"), [ports]);
   // A path in a float links nothing (see the top).
   const links = useMemo(
     () =>
@@ -198,8 +162,9 @@ export function Float({
   );
 
   // Its natural size: as wide as its content up to the limit, as tall as
-  // its content up to the limit. It grows as code is coloured and images
-  // load, so it is measured again whenever the content changes size.
+  // its content up to the limit. It grows as its Markdown is drawn, code is
+  // coloured and images load, so it is measured again whenever the content
+  // changes size.
   useLayoutEffect(() => {
     const inner = content.current;
     if (inner === null) return;
@@ -237,12 +202,16 @@ export function Float({
         Math.ceil(Math.max(drawn.height, inner.scrollHeight)) + FLOAT_BORDER,
       );
       setSize((was) =>
-        was?.width === width && was.height === height ? was : { width, height },
+        was?.width === width && was.height === height && was.bar === bar
+          ? was
+          : { width, height, bar },
       );
     };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(inner);
+    // And whenever a scrollbar comes into the box or leaves it.
+    if (el.current !== null) watch.observe(el.current);
     return () => {
       watch.disconnect();
     };
@@ -254,7 +223,7 @@ export function Float({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const native = event.nativeEvent;
-    if (native.isComposing || native.keyCode === 229) return;
+    if (isImeComposing(native)) return;
     event.preventDefault();
     const read = readKey(native, false, layout);
     if (read.kind !== "key") return;
@@ -264,6 +233,7 @@ export function Float({
     const { action } = result;
     const body = el.current;
     if (action.kind === "close") onClose();
+    else if (action.kind === "pass") onPass(action.keys);
     else if (action.kind === "copy") {
       ports.writeClipboard(floatText(parts)).catch(ports.reportFailure);
     } else if (action.kind === "scroll" && body !== null) {
@@ -277,7 +247,8 @@ export function Float({
 
   const placed =
     size === undefined ? undefined : placeFloat(anchor, size, area, prefer);
-  const rect: Rect | undefined = placed;
+  const rect: LayoutRect | undefined = placed;
+  useKeptClear(el, rect === undefined ? undefined : JSON.stringify(rect));
   return (
     <div
       ref={el}
@@ -290,20 +261,36 @@ export function Float({
       style={
         rect === undefined
           ? { left: 0, top: 0, width: FLOAT_MAX_WIDTH, visibility: "hidden" }
-          : box(rect)
+          : placedAt(rect)
       }
       onKeyDown={onKeyDown}
       // The pointer takes the keys to it, as a click in a hover does in VS Code.
       onMouseDown={onFocus}
     >
-      <div ref={content} className="devhub-editor-float-content">
+      <div
+        ref={content}
+        className="devhub-editor-float-content"
+        // The room it may take, never the box it was last given: a content
+        // held to its box could wrap narrower, and never grow again.
+        style={{
+          maxWidth:
+            Math.min(FLOAT_MAX_WIDTH, area.width) -
+            FLOAT_BORDER -
+            (size?.bar ?? 0),
+        }}
+      >
         <ConversationActionsProvider value={actions}>
           <PathLinksProvider value={links}>
             {sections(parts).map((section, i) => (
               <div key={i} className="mac-float-section">
                 {section.map((part, j) =>
                   part.kind === "markdown" ? (
-                    <Markdown key={j} source={part.text} streaming={false} />
+                    <Markdown
+                      key={j}
+                      source={part.text}
+                      streaming={false}
+                      until="wait"
+                    />
                   ) : (
                     <Code
                       key={j}

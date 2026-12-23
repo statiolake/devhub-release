@@ -2,10 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	parseManifest,
-	type ExtensionManifest,
-} from "../../ipc/extensionManifest.js";
+import { parseManifest } from "../../model/extensions/manifestCheck.js";
+import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 import { approvedFor, asked, asks } from "./approval.js";
 import { ExtensionLock } from "./lock.js";
 
@@ -15,7 +13,7 @@ function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
 			name: "sample",
 			title: "Sample",
 			version: "1.0.0",
-			apiVersion: 4,
+			apiVersion: 5,
 			activation: ["startup"],
 			parts: {
 				ui: {
@@ -48,11 +46,11 @@ describe("the approval", () => {
 				role: "ui",
 				items: [
 					{
-						text: "アクティブなエディタとワークスペースの情報を読む",
+						text: "アクティブなエディタ（ワークスペースのフォルダにあるファイルだけ）とワークスペースの情報、テーマ、エージェントの一覧を読む",
 						capability: "ui.read",
 					},
 					{
-						text: "この Mac で宣言したプログラムを実行",
+						text: "このマシンで宣言したプログラムを実行",
 						capability: "host.exec",
 					},
 					{ text: "サーバー s を起動（srv）" },
@@ -62,10 +60,10 @@ describe("the approval", () => {
 				role: "machine",
 				items: [
 					{
-						text: "この Mac のクリップボードを読む（リモートホストでは個別の許可が必要）",
+						text: "このマシンのクリップボードを読む（リモートホストでは個別の許可が必要）",
 						capability: "clipboard.read",
 					},
-					{ text: "ワークスペースのフォルダーを読む" },
+					{ text: "ワークスペースのフォルダを読む" },
 					{ text: "git を実行" },
 				],
 			},
@@ -78,7 +76,7 @@ describe("the approval", () => {
 				name: "relay",
 				title: "Relay",
 				version: "1.0.0",
-				apiVersion: 4,
+				apiVersion: 5,
 				parts: {
 					ui: {
 						main: "dist/ui.js",
@@ -113,11 +111,11 @@ describe("the approval", () => {
 		).toEqual([
 			[
 				"通知を表示",
-				"この Mac で宣言したプログラムを実行",
-				"サーバー ls を起動（同梱の server/main.js）",
+				"このマシンで宣言したプログラムを実行",
+				"サーバー ls を起動（Node 同梱の server/main.js --stdio）",
 			],
 			[
-				"ワークスペースの Git ディレクトリを読む",
+				"ワークスペースの Git のフォルダを読む",
 				"ワークスペースの .cache に書き込む",
 				"同梱バイナリ relay を実行（3 プラットフォーム）",
 				"/bin/sh を実行",

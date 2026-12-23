@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PROGRAM_SETTINGS } from "../../model/workspaceSettings.js";
-import { honouredSettings, programSettingsOf } from "./interpreters.js";
+import { honouredSettings } from "./interpreters.js";
+import { programSettingsOf } from "../../model/workspaceSettings.js";
 
 describe("the settings DevHub runs a program by", () => {
   it("are all person-only", () => {

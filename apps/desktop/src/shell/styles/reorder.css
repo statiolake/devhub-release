@@ -28,7 +28,7 @@
    range: the row in the air is the only one that is not where it says it is. */
 .sidebar-tree-item[data-dragging="true"] .sidebar-row,
 .agent-tree li[data-dragging="true"] .sidebar-row {
-  opacity: 0.3;
+  opacity: var(--dim-dragged);
 }
 
 /* Not a target, while something is being dragged. Receded rather than removed —
@@ -36,7 +36,7 @@
    that lost its background as well would read as having gone from the list
    rather than as being out of range. */
 .sidebar[data-reordering="true"] [data-reorder-target="false"] > .sidebar-row {
-  opacity: 0.5;
+  opacity: var(--dim);
 }
 
 .sidebar[data-reordering="true"] [data-reorder-target] > .sidebar-row {
@@ -75,7 +75,6 @@
      and not off the row inside it. The one thing the line has to line up with
      is where the names start. */
   left: var(--sidebar-text-inset);
-  height: 2px;
   border-radius: var(--radius-pill);
   background: var(--accent);
   content: "";
@@ -84,9 +83,11 @@
 
 [data-drop-before="true"]::after {
   top: -1px;
+  bottom: calc(100% - 1px);
 }
 
 [data-drop-after="true"]::after {
+  top: calc(100% - 1px);
   bottom: -1px;
 }
 
@@ -121,10 +122,4 @@
 
 .sidebar[data-reordering="true"] .row-glyph {
   cursor: grabbing;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sidebar[data-reordering="true"] [data-reorder-target] > .sidebar-row {
-    transition: none;
-  }
 }

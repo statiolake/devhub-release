@@ -1,25 +1,26 @@
 /** A command's output buffer (`output.ts`, `docs/editor.md` "Command output"). */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { oneWindow } from "../core/testing/tree";
+import { oneWindow } from "../core/tree.testKit";
 import {
   bufferName,
   bufferOf,
   currentWindow,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 import { openPath } from "./open";
 import { outputBuffer, refreshOutput, showOutput } from "./output";
 import { closeWindows, openWindow } from "./windows";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 function withFile(): Session {
-  return must(openPath(oneWindow(), { path: "main.go" }));
+  return must(openPath(oneWindow(), { file: machineFile("main.go") }));
 }
 
 /** The pane command that shows output buffer `buffer` of `lines` lines below window 1. */

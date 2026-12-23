@@ -3,11 +3,9 @@
  * up to `CLIP_HEIGHT`, its last lines fading out, with Show all under it.
  * Opened, it is shown whole, with Show less under it.
  *
- * Closing a long view must not leave the person somewhere else in the
- * conversation: the content below it would move up under them. So the button
- * they pressed is kept where it was on screen — the scroller moves by as
- * much as the button did (`anchoredScrollTop`) — and the next line they read
- * is the view's own end, not an entry further down.
+ * Closed, the button they pressed stays where it was on screen, as whatever
+ * opens or closes in the conversation does (`followScroll.ts`), and the next
+ * line they read is the view's own end, not an entry further down.
  *
  * Whether a view is long is read from its box: what it holds is text,
  * diffs, checklists and images alike, and only the laid-out height says
@@ -22,27 +20,11 @@ import {
   type ReactNode,
 } from "react";
 import { REVEAL_EVENT } from "./findInTranscript";
-import { markScrollIntent } from "./followScroll";
-
-/**
- * Where the scroller must be for an element that moved from `before` to
- * `after` (its top on screen) to be back where it was.
- */
-export function anchoredScrollTop(
-  scrollTop: number,
-  before: number,
-  after: number,
-): number {
-  return scrollTop + (after - before);
-}
 
 export function Clip({ children }: { readonly children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
-  // The toggle's top on screen as the person closed the view.
-  const closing = useRef<number | undefined>(undefined);
 
   // Long or not, re-read whenever the content's size changes.
   useLayoutEffect(() => {
@@ -69,22 +51,6 @@ export function Clip({ children }: { readonly children: ReactNode }) {
     return () => element.removeEventListener(REVEAL_EVENT, reveal);
   }, []);
 
-  useLayoutEffect(() => {
-    const before = closing.current;
-    closing.current = undefined;
-    if (open || before === undefined) return;
-    const button = toggle.current;
-    const scroller = button?.closest<HTMLElement>(".conversation-scroll");
-    if (!button || !scroller) return;
-    // The person closed it: where that leaves the view is theirs.
-    markScrollIntent(scroller);
-    scroller.scrollTop = anchoredScrollTop(
-      scroller.scrollTop,
-      before,
-      button.getBoundingClientRect().top,
-    );
-  }, [open]);
-
   return (
     <div
       className="conversation-clip"
@@ -101,17 +67,12 @@ export function Clip({ children }: { readonly children: ReactNode }) {
       </div>
       {long ? (
         <button
-          ref={toggle}
           type="button"
           className="mac-button conversation-clip-toggle"
           data-kind="quiet"
           data-size="small"
           aria-expanded={open}
-          onClick={() => {
-            if (open)
-              closing.current = toggle.current?.getBoundingClientRect().top;
-            setOpen(!open);
-          }}
+          onClick={() => setOpen(!open)}
         >
           {open ? "折りたたむ" : "すべて表示"}
         </button>

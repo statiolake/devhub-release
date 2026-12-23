@@ -3,10 +3,11 @@
  *
  * The appearance its terminals are drawn at, and what the Smart Buttons
  * read: the repository status their conditions are decided from and the
- * configured actions they say; the Orchestrator's board. All of it is the
- * document's Model's (`model/documentModel.ts`); what of the snapshot a
- * pane draws it selects from the Model itself (`AgentPane.tsx`). Nothing else — no agent profiles, no workspace picker, no
- * window title, no notices. Its bridge
+ * configured actions they say; the Orchestrator's board, with what its status
+ * items say of GitHub and of the plan's limits. All of it is the document's
+ * Model's (`model/documentModel.ts`); what of the snapshot a pane draws it
+ * selects from the Model itself (`AgentPane.tsx`). Nothing else — no agent
+ * profiles, no workspace picker, no window title, no notices. Its bridge
  * cannot spell those either; see `AgentsBridge` in `ipc/contract.ts` and
  * `preload/agents.ts`.
  *
@@ -21,33 +22,41 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { AppAppearance, AppIntent, AppOutcome } from "../../ipc/appShell";
-import type {
-  AgentActionWire,
-  OrchestratorBoardWire,
-  RepositoryStatusWire,
-} from "../../ipc/contract";
+import type { AppIntentWire, AppOutcomeWire } from "../../ipc/appShell";
 import type { AgentFailureRemedy } from "../../model/agentFailureNotice";
 import { usePublishedStore } from "../model/publishedValue";
 import { shellBridge } from "../window/bridge";
-import { documentModel, type Model, type Part } from "../model/documentModel";
+import {
+  documentModel,
+  partsOf,
+  type Model,
+  type DocumentPart,
+} from "../model/documentModel";
 import { ItemKinds, ItemKindsProvider } from "../conversation/itemKinds";
 
-export interface AgentsValue {
-  readonly appearance: AppAppearance | undefined;
-  readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
-  /** What the Smart Buttons' conditions are read from. */
-  readonly repositoryStatus: RepositoryStatusWire;
-  /**
-   * The configured actions, kept current: a row of buttons stands for as long
-   * as its pane does, so an action renamed in Settings must reach it.
-   */
-  readonly agentActions: readonly AgentActionWire[];
-  /** Say one of them to a running Agent. Queued, not sent. */
+/**
+ * The parts of the Model it holds: the Smart Buttons' conditions are read
+ * from the repositories, and a row of buttons stands for as long as its pane
+ * does, so the configured actions are read as they are now.
+ */
+const PARTS = [
+  "appearance",
+  "repositoryStatus",
+  "agentActions",
+  "board",
+  "githubStatus",
+  "usageLimits",
+] as const satisfies readonly DocumentPart[];
+
+export interface AgentsValue extends Pick<Model, (typeof PARTS)[number]> {
+  readonly dispatch: (
+    intent: AppIntentWire,
+  ) => Promise<AppOutcomeWire | undefined>;
+  /** Say one of the configured actions to a running Agent. Queued, not sent. */
   readonly runAgentAction: (
     agentId: string,
     actionId: string,
-  ) => Promise<AppOutcome>;
+  ) => Promise<AppOutcomeWire>;
   /** A remedy pressed on an Agent's failure notice (`model/agentFailureNotice.ts`), carried out in main. */
   readonly answerAgentFailure: (
     agentId: string,
@@ -55,8 +64,6 @@ export interface AgentsValue {
   ) => Promise<void>;
   /** Hand a failure to main. What arrived is never raised again. */
   readonly reportFailure: (error: unknown) => void;
-  /** The Orchestrator board, for the Orchestrator screen. */
-  readonly board: OrchestratorBoardWire;
 }
 
 /**
@@ -71,14 +78,6 @@ interface AgentsSource {
 
 const AgentsContext = createContext<AgentsSource | undefined>(undefined);
 
-/** The parts of the Model the value holds. */
-const PARTS: readonly Part[] = [
-  "appearance",
-  "repositoryStatus",
-  "agentActions",
-  "board",
-];
-
 const sources = new WeakMap<object, AgentsSource>();
 
 /** The value, from the document's Model: a new object only when a part moved. */
@@ -88,11 +87,10 @@ function modelSource(): AgentsSource {
   if (known !== undefined) return known;
   const model = documentModel(bridge);
   const calls = {
-    dispatch: (intent: AppIntent) => model.dispatch(intent),
+    dispatch: (intent: AppIntentWire) => model.dispatch(intent),
     /**
-     * The snapshot comes back because queueing changes the Agent's
-     * `injection`, which is what the pane's corner reads to say a message
-     * is waiting.
+     * The snapshot comes back with the outcome, so what the action changed
+     * is drawn by the time it is answered.
      */
     runAgentAction: async (agentId: string, actionId: string) => {
       const outcome = await bridge.runAgentAction(agentId, actionId);
@@ -107,23 +105,15 @@ function modelSource(): AgentsSource {
   const source: AgentsSource = {
     get: () => {
       const now = model.get();
+      const from = held?.from;
       if (
         held !== undefined &&
-        held.from.appearance === now.appearance &&
-        held.from.repositoryStatus === now.repositoryStatus &&
-        held.from.agentActions === now.agentActions &&
-        held.from.board === now.board
+        PARTS.every((part) => from?.[part] === now[part])
       )
         return held.value;
       held = {
         from: now,
-        value: {
-          ...calls,
-          appearance: now.appearance,
-          repositoryStatus: now.repositoryStatus,
-          agentActions: now.agentActions,
-          board: now.board,
-        },
+        value: { ...calls, ...partsOf(now, PARTS) },
       };
       return held.value;
     },
@@ -200,7 +190,7 @@ export function useAgentsPart<K extends keyof AgentsValue>(
 
 /**
  * `useAgentsPart`, or undefined outside the provider: for a part drawn
- * both on the screen and alone (a fork's row in a test).
+ * both on the screen and alone (words that name a task, in a test).
  */
 export function useAgentsPartIfAny<K extends keyof AgentsValue>(
   key: K,

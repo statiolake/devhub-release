@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PromptCacheWire } from "../../../ipc/appShell";
-import { promptCacheFacts, timeLeft, tokenCount } from "./promptCacheFacts";
+import { promptCacheFacts, timeLeft } from "./promptCacheFacts";
 
 const cache: PromptCacheWire = {
   ttlSeconds: 3600,
@@ -20,7 +20,7 @@ describe("promptCacheFacts", () => {
   it("counts a warm cache down against its TTL", () => {
     const [fact] = promptCacheFacts(cache, 10_000_000 - 38 * 60_000);
     expect(fact?.text).toBe(
-      "キャッシュ: 有効 · 残り 38m（TTL 1h） · ヒット 91% · ミス 0",
+      "キャッシュ: 有効 · 残り 38 分（TTL 1 時間） · ヒット 91% · ミス 0",
     );
     expect(fact?.tone).toBe("unknown");
   });
@@ -32,7 +32,7 @@ describe("promptCacheFacts", () => {
       now,
     );
     expect(armed?.text).toBe(
-      "キャッシュ: 有効 · 残り 38m（TTL 1h） · 37m 後に Auto-compact · ヒット 91% · ミス 0",
+      "キャッシュ: 有効 · 残り 38 分（TTL 1 時間） · 37 分後に Auto-compact · ヒット 91% · ミス 0",
     );
     const [off] = promptCacheFacts(cache, now);
     expect(off?.text).not.toContain("auto-compact");
@@ -49,7 +49,7 @@ describe("promptCacheFacts", () => {
       10_000_000 - 45_000,
     );
     expect(fact?.text).toContain(
-      "キャッシュ: 有効 · 残り 45s（TTL 5m（推定）） · ヒット 91% · ミス 0",
+      "キャッシュ: 有効 · 残り 45 秒（TTL 5 分（推定）） · ヒット 91% · ミス 0",
     );
   });
 
@@ -66,10 +66,8 @@ describe("promptCacheFacts", () => {
 
 describe("formatting", () => {
   it("rounds time up and tokens to the nearest unit", () => {
-    expect(timeLeft(58_001)).toBe("59s");
-    expect(timeLeft(60_001)).toBe("2m");
-    expect(timeLeft(3_600_000)).toBe("1h 0m");
-    expect(tokenCount(950)).toBe("950");
-    expect(tokenCount(1_250_000)).toBe("1.3M");
+    expect(timeLeft(58_001)).toBe("59 秒");
+    expect(timeLeft(60_001)).toBe("2 分");
+    expect(timeLeft(3_600_000)).toBe("1 時間");
   });
 });

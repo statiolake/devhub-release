@@ -5,9 +5,9 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import type { ItemKindWire } from "../../ipc/contract";
+import type { ItemKindWire } from "../../ipc/links";
 import type { IssueReference } from "../../model/github";
-import { ASK_AGAIN_MS, ItemKinds } from "./itemKinds";
+import { KIND_ASK_AGAIN_MS, ItemKinds } from "./itemKinds";
 
 const NINE = { owner: "acme", repository: "app", number: 9 };
 const TEN = { owner: "acme", repository: "app", number: 10 };
@@ -62,7 +62,7 @@ describe("ItemKinds", () => {
     kinds.want(NINE);
     await settle();
     expect(resolve).toHaveBeenCalledTimes(1);
-    now = ASK_AGAIN_MS;
+    now = KIND_ASK_AGAIN_MS;
     kinds.want(NINE);
     await settle();
     expect(resolve).toHaveBeenCalledTimes(2);

@@ -7,7 +7,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
+import { useLayoutEffect } from "react";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import {
   afterEach,
@@ -18,23 +18,27 @@ import {
   it,
   vi,
 } from "vitest";
-import { applyEvents, entryId, type ToolEntry } from "../../model/conversation";
-import { WIDE_PANE_PX } from "./SubagentPanes";
+import { applyEvents } from "../../model/transcriptFold";
+import { entryId, type ToolEntry } from "../../model/conversation";
+import { WIDE_PANE_PX, type ChildAgent } from "./subagentLayout";
 import {
   draw,
   entry,
   fakeActions,
   installResizeObserver,
-} from "./surfaceTestKit";
+  keysOn,
+} from "./surface.testKit";
 import {
   assistant,
   opened,
-  put,
+  entryEvent,
   tool,
   toolRequest,
-  transcriptOf,
-} from "./transcriptFixtures";
+  foldedTranscript,
+} from "./transcripts.fixture";
 import { hostPlatform } from "../../model/keyNotation";
+import { STOPPED_WORD } from "../../model/stoppedAgent";
+import { readSheet } from "../../../test/sheet";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
@@ -47,7 +51,7 @@ function subagent(
   state: Spawns["state"],
   takesMessages = false,
 ) {
-  return put(
+  return entryEvent(
     tool(id, `Task: ${label}`, {
       name: "タスク",
       status: state === "running" ? "running" : "succeeded",
@@ -62,12 +66,12 @@ function subagent(
   );
 }
 
-const TWO = transcriptOf([
-  put(assistant("hello", "Starting two subagents")),
+const TWO = foldedTranscript([
+  entryEvent(assistant("hello", "Starting two subagents")),
   subagent("a", "Alpha", "running"),
-  put(assistant("a-answer", "alpha is working", { parent: "a" })),
-  subagent("b", "Beta", "completed"),
-  put(assistant("b-answer", "beta finished", { parent: "b" })),
+  entryEvent(assistant("a-answer", "alpha is working", { parent: "a" })),
+  subagent("b", "Beta", "succeeded"),
+  entryEvent(assistant("b-answer", "beta finished", { parent: "b" })),
 ]);
 
 /** Every place an entry is drawn: there must be exactly one. */
@@ -158,9 +162,9 @@ describe("a narrow pane", () => {
 
   it("goes back to the conversation to show a request waiting there", () => {
     draw(
-      transcriptOf([
+      foldedTranscript([
         subagent("a", "Alpha", "running"),
-        put(tool("bash", "Bash: npm test", { status: "running" })),
+        entryEvent(tool("bash", "Bash: npm test", { status: "running" })),
         opened(toolRequest("r1", "bash")),
       ]),
     );
@@ -169,9 +173,9 @@ describe("a narrow pane", () => {
       screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
     );
     expect(document.querySelector('[data-view="conversation"]')).toBeVisible();
-    expect(
+    expect(keysOn()).toBe(
       screen.getByRole("group", { name: "エージェントが回答を待っている" }),
-    ).toHaveFocus();
+    );
   });
 });
 
@@ -235,9 +239,9 @@ describe("a wide pane", () => {
 
   it("finds a request card waiting in the column", () => {
     draw(
-      transcriptOf([
+      foldedTranscript([
         subagent("a", "Alpha", "running"),
-        put(
+        entryEvent(
           tool("inner", "Bash: rm -rf build", {
             parent: "a",
             status: "running",
@@ -258,14 +262,212 @@ describe("a wide pane", () => {
         screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
       );
     });
-    expect(card).toHaveFocus();
+    expect(keysOn()).toBe(card);
+  });
+});
+
+describe("an Agent shown in the conversation", () => {
+  const childOf = (over: Partial<ChildAgent> = {}): ChildAgent => ({
+    kind: "agent",
+    id: entryId("agent-2"),
+    spawns: { label: "!12 の対応", state: "running" },
+    mark: { status: "working", word: "処理中" },
+    note: undefined,
+    asking: false,
+    ended: false,
+    conversation: (hidden, ended) => (
+      <div
+        data-testid="its-conversation"
+        data-ended={ended || undefined}
+        hidden={hidden}
+      />
+    ),
+    showRequest: { current: undefined },
+    ...over,
+  });
+  const drawWith = (...agents: ChildAgent[]) =>
+    draw(TWO, fakeActions(), false, "", undefined, undefined, undefined, {
+      shownHere: {
+        agents,
+        rows: agents.map((one) => ({
+          id: one.id,
+          title: one.spawns.label,
+          kind: "subagent",
+          phase: "running",
+          mark: one.mark,
+          since: undefined,
+          call: one.id,
+        })),
+      },
+    });
+  const ITS_PANE = { name: "サブエージェント: !12 の対応" };
+  const openFromList = () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "バックグラウンドタスク 1 件" }),
+    );
+    fireEvent.click(screen.getByTitle("起動元を開く"));
+  };
+
+  it("is in the column of a wide pane after the subagents its calls started, under the same header", () => {
+    paneWidth(WIDE_PANE_PX + 200);
+    drawWith(childOf());
+    const column = screen.getByRole("complementary", {
+      name: "サブエージェント",
+    });
+    const panes = [
+      ...column.querySelectorAll<HTMLElement>(".conversation-subagent-pane"),
+    ];
+    expect(panes.map((one) => one.getAttribute("aria-label"))).toEqual([
+      "サブエージェント: Alpha",
+      ITS_PANE.name,
+    ]);
+    const pane = panes[1]!;
+    expect(pane).toContainElement(screen.getByTestId("its-conversation"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "!12 の対応 を折りたたむ" }),
+    );
+    expect(screen.getByTestId("its-conversation")).not.toBeVisible();
+  });
+
+  it("is not drawn in a narrow pane until its background task is opened; ← goes back", () => {
+    paneWidth(600);
+    drawWith(childOf());
+    expect(screen.queryByTestId("its-conversation")).toBeNull();
+    openFromList();
+    expect(screen.getByRole("region", ITS_PANE)).toContainElement(
+      screen.getByTestId("its-conversation"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
+    expect(screen.queryByTestId("its-conversation")).toBeNull();
+    expect(document.querySelector('[data-view="conversation"]')).toBeVisible();
+  });
+
+  it("that ends while it fills the pane stays, the same conversation said to have ended, until ← is pressed", () => {
+    paneWidth(600);
+    const view = drawWith(childOf());
+    openFromList();
+    const its = screen.getByTestId("its-conversation");
+    view.redrawAround({});
+    const pane = screen.getByRole("region", ITS_PANE);
+    // The one that was being read, not another drawn in its place.
+    expect(screen.getByTestId("its-conversation")).toBe(its);
+    expect(its).toHaveAttribute("data-ended");
+    expect(pane.querySelector("header")).toHaveTextContent(STOPPED_WORD);
+    // It is over: nothing of it is among what runs.
+    expect(
+      screen.queryByRole("button", { name: /バックグラウンドタスク/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
+    expect(screen.queryByRole("region", ITS_PANE)).toBeNull();
+    expect(document.querySelector('[data-view="conversation"]')).toBeVisible();
+  });
+
+  it("that ends in the column leaves it, as every subagent does", () => {
+    paneWidth(WIDE_PANE_PX + 200);
+    const view = drawWith(childOf());
+    expect(screen.getByRole("region", ITS_PANE)).toBeInTheDocument();
+    view.redrawAround({});
+    expect(screen.queryByRole("region", ITS_PANE)).toBeNull();
+  });
+
+  it("that asks is counted among what waits; the press opens it and finds the question in it, on view already or not", () => {
+    paneWidth(600);
+    const show = vi.fn();
+    // As its conversation does while it is drawn.
+    const showRequest: { current: (() => void) | undefined } = {
+      current: undefined,
+    };
+    function Its() {
+      useLayoutEffect(() => {
+        showRequest.current = show;
+        return () => {
+          showRequest.current = undefined;
+        };
+      }, []);
+      return null;
+    }
+    drawWith(
+      childOf({
+        asking: true,
+        mark: { status: "asking", word: "回答待ち" },
+        showRequest,
+        conversation: () => <Its />,
+      }),
+    );
+    const waiting = () =>
+      screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ });
+    fireEvent.click(waiting());
+    expect(screen.getByRole("region", ITS_PANE)).toBeInTheDocument();
+    expect(show).toHaveBeenCalledTimes(1);
+    fireEvent.click(waiting());
+    expect(show).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives way to a question of the conversation's own", () => {
+    paneWidth(600);
+    draw(
+      foldedTranscript([
+        entryEvent(tool("bash", "Bash: npm test", { status: "running" })),
+        opened(toolRequest("r1", "bash")),
+      ]),
+      fakeActions(),
+      false,
+      "",
+      undefined,
+      undefined,
+      undefined,
+      { shownHere: { agents: [childOf({ asking: true })], rows: [] } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /回答待ちのリクエスト 2 件/ }),
+    );
+    expect(keysOn()).toBe(
+      screen.getByRole("group", { name: "エージェントが回答を待っている" }),
+    );
+    expect(screen.queryByRole("region", ITS_PANE)).toBeNull();
+  });
+});
+
+describe("a conversation drawn in a subagent's place", () => {
+  it("leaves the keys to the conversation around it, has no composer, and hands over the way to its question", () => {
+    paneWidth(600);
+    const inside: { current: (() => void) | undefined } = {
+      current: undefined,
+    };
+    const { actions, unmount } = draw(
+      foldedTranscript([
+        entryEvent(tool("bash", "Bash: npm test", { status: "running" })),
+        opened(toolRequest("r1", "bash")),
+        { type: "state", state: { phase: "ready", turn: "running" } },
+      ]),
+      fakeActions(),
+      false,
+      "",
+      undefined,
+      undefined,
+      undefined,
+      { inside, instead: <div data-testid="its-box" /> },
+    );
+    expect(screen.getByTestId("its-box")).toBeInTheDocument();
+    expect(document.querySelector(".conversation-composer")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /回答待ちのリクエスト/ }),
+    ).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(actions.interrupt).not.toHaveBeenCalled();
+    act(() => inside.current?.());
+    expect(keysOn()).toBe(
+      screen.getByRole("group", { name: "エージェントが回答を待っている" }),
+    );
+    unmount();
+    expect(inside.current).toBeUndefined();
   });
 });
 
 describe("the column, laid out as VS Code lays out its views", () => {
-  const THREE = transcriptOf([
+  const THREE = foldedTranscript([
     subagent("a", "Alpha", "running", true),
-    put(assistant("a-answer", "alpha is working", { parent: "a" })),
+    entryEvent(assistant("a-answer", "alpha is working", { parent: "a" })),
     subagent("b", "Beta", "running"),
     subagent("c", "Gamma", "running"),
   ]);
@@ -349,10 +551,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
     // jsdom lays nothing out, so the lines are read from the rules that match
     // each header in the stylesheet as written.
     const sheet = document.createElement("style");
-    sheet.textContent = readFileSync(
-      "src/shell/conversation/conversation.css",
-      "utf8",
-    );
+    sheet.textContent = readSheet("src/shell/conversation/conversation.css");
     document.head.append(sheet);
     const rules = [...sheet.sheet!.cssRules].filter(
       (rule): rule is CSSStyleRule =>
@@ -411,12 +610,12 @@ describe("the column, laid out as VS Code lays out its views", () => {
       name: "サブエージェント列の幅を変更",
     });
     fireEvent.pointerDown(edge, { clientX: 800, pointerId: 1 });
-    fireEvent.pointerMove(edge, { clientX: 700, pointerId: 1 });
+    fireEvent.pointerMove(edge, { clientX: 700, buttons: 1, pointerId: 1 });
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
       "500px",
     );
     // No further than leaves the conversation its least.
-    fireEvent.pointerMove(edge, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(edge, { clientX: 100, buttons: 1, pointerId: 1 });
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
       "800px",
     );
@@ -446,7 +645,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
     ]);
     const sash = sashes[0]!;
     fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
-    fireEvent.pointerMove(sash, { clientY: 350, pointerId: 1 });
+    fireEvent.pointerMove(sash, { clientY: 350, buttons: 1, pointerId: 1 });
     fireEvent.pointerUp(sash, { pointerId: 1 });
     expect(pane("Alpha").style.flexGrow).toBe("350");
     expect(pane("Gamma").style.flexGrow).toBe("250");
@@ -470,13 +669,13 @@ describe("the column, laid out as VS Code lays out its views", () => {
       name: "Alpha と Beta の大きさを変更",
     });
     fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
-    fireEvent.pointerMove(sash, { clientY: 250, pointerId: 1 });
+    fireEvent.pointerMove(sash, { clientY: 250, buttons: 1, pointerId: 1 });
     fireEvent.pointerUp(sash, { pointerId: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Gamma を折りたたむ" }));
     expect(pane("Beta").style.flexGrow).toBe("350");
 
     // Beta ends: it leaves, and Alpha and Gamma keep what they had.
-    view.redraw(applyEvents(THREE, [subagent("b", "Beta", "completed")]));
+    view.redraw(applyEvents(THREE, [subagent("b", "Beta", "succeeded")]));
     expect(
       screen.queryByRole("region", { name: "サブエージェント: Beta" }),
     ).toBeNull();
@@ -497,16 +696,16 @@ describe("the column, laid out as VS Code lays out its views", () => {
 describe("the subagents the column lists", () => {
   // Many that ended, in every way a subagent ends or stops being known, one
   // idle (waiting, and able to run again), and two still running.
-  const MANY = transcriptOf([
-    put(assistant("hello", "Starting many subagents")),
-    subagent("d1", "Done1", "completed"),
+  const MANY = foldedTranscript([
+    entryEvent(assistant("hello", "Starting many subagents")),
+    subagent("d1", "Done1", "succeeded"),
     subagent("r1", "Run1", "running"),
-    subagent("d2", "Done2", "completed"),
+    subagent("d2", "Done2", "succeeded"),
     subagent("f1", "Failed1", "failed"),
     subagent("u1", "Unknown1", "unknown"),
     subagent("i1", "Idle1", "idle"),
     subagent("r2", "Run2", "running"),
-    subagent("d3", "Done3", "completed"),
+    subagent("d3", "Done3", "succeeded"),
   ]);
 
   beforeEach(() => paneWidth(WIDE_PANE_PX + 200));
@@ -541,7 +740,7 @@ describe("the subagents the column lists", () => {
     fireEvent.click(beside);
     view.redraw(
       applyEvents(MANY, [
-        subagent("r1", "Run1", "completed"),
+        subagent("r1", "Run1", "succeeded"),
         subagent("i1", "Idle1", "running"),
       ]),
     );
@@ -553,7 +752,7 @@ describe("the subagents the column lists", () => {
   it("keep one that ends while it fills the pane there until the person leaves it", () => {
     const view = draw(MANY);
     fireEvent.click(screen.getByRole("button", { name: "Run1 を最大化" }));
-    view.redraw(applyEvents(MANY, [subagent("r1", "Run1", "completed")]));
+    view.redraw(applyEvents(MANY, [subagent("r1", "Run1", "succeeded")]));
     expect(
       screen.getByRole("region", { name: "サブエージェント: Run1" }),
     ).toBeTruthy();
@@ -581,9 +780,9 @@ describe("the subagents the column lists", () => {
 });
 
 describe("a message to a subagent that takes the person's messages", () => {
-  const TALKING = transcriptOf([
+  const TALKING = foldedTranscript([
     subagent("a", "Alpha", "running", true),
-    put(assistant("a-answer", "alpha is working", { parent: "a" })),
+    entryEvent(assistant("a-answer", "alpha is working", { parent: "a" })),
   ]);
 
   /** Sends through the one message box drawn, which must be in `where`. */

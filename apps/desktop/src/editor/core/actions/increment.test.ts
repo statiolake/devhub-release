@@ -1,11 +1,10 @@
 /**
- * `CTRL-A` / `CTRL-X`. Ported from devhubVim's "CTRL-A / CTRL-X: decimal,
- * negative, hex, binary, leading zeros, counts" (visual `CTRL-A` and `g
- * CTRL-A` belong to the visual tasks).
+ * `CTRL-A` / `CTRL-X`: decimal, negative, hex, binary, leading zeros and
+ * counts. Visual `CTRL-A` and `g CTRL-A` are in `visualMisc.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("CTRL-A and CTRL-X", () => {
   it("decimal, negative, counts", () => {

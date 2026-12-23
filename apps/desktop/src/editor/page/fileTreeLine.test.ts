@@ -6,16 +6,14 @@
 
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../core/builtins";
+import { whoRuns } from "../../model/commandLine";
+import { commandLineTable } from "../../model/commandLineEntries";
 import { FILE_TREE_COMMANDS } from "../../model/fileTreeCommands";
-import {
-  editorCommandNames,
-  fileTreeLine,
-  NOT_OVER_THE_TREE,
-} from "./lineCompletion";
+import { editorCommands, NOT_OVER_THE_TREE } from "./lineCompletion";
 
 describe("the file tree's commands on the line", () => {
   const names = (overTree: boolean) =>
-    editorCommandNames(builtinRegistry("mac"), "normal", overTree).filter(
+    editorCommands(builtinRegistry("mac"), { mode: "normal", overTree }).filter(
       (one) => one.name.startsWith("files:"),
     );
 
@@ -26,22 +24,29 @@ describe("the file tree's commands on the line", () => {
     expect(names(true).find((one) => one.name === "files:copy")?.keys).toEqual(
       expect.arrayContaining(["c"]),
     );
-    expect(names(true).every((one) => one.refused === undefined)).toBe(true);
+    expect(names(true).every((one) => one.reason === undefined)).toBe(true);
   });
 
   it("refuses each on a line not opened over the tree", () => {
-    expect(names(false).map((one) => one.refused)).toEqual(
+    expect(names(false).map((one) => one.reason)).toEqual(
       FILE_TREE_COMMANDS.map(() => NOT_OVER_THE_TREE),
     );
   });
 
   it("reads a line naming one, and no other", () => {
-    expect(fileTreeLine("files:copy")).toEqual({ id: "copy", rest: "" });
-    expect(fileTreeLine(" files:trash now")).toEqual({
-      id: "trash",
-      rest: "now",
-    });
-    expect(fileTreeLine("files:nothing")).toBeUndefined();
-    expect(fileTreeLine("substitute")).toBeUndefined();
+    const who = (line: string) => {
+      const runner = whoRuns(commandLineTable([], names(true)), line, true);
+      return runner.kind === "tree"
+        ? [runner.command.name, runner.read.kind]
+        : runner.kind;
+    };
+    expect(who("files:copy")).toEqual(["files:copy", "run"]);
+    expect(who(" :files:copy")).toEqual(["files:copy", "run"]);
+    expect(who("files:copy --help")).toEqual(["files:copy", "help"]);
+    // It takes no argument and no range.
+    expect(who("files:trash now")).toEqual(["files:trash", "refused"]);
+    expect(who("3files:copy")).toEqual(["files:copy", "refused"]);
+    expect(who("files:nothing")).toBe("editor");
+    expect(who("substitute")).toBe("editor");
   });
 });

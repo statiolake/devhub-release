@@ -1,0 +1,19 @@
+{
+  "packages": [
+    {
+      "package": "typescript-language-server",
+      "version": "6.1.0",
+      "source": "pkg:npm/typescript-language-server",
+      "targets": {
+        "linux_x64_gnu": [
+          {
+            "url": "https://registry.npmjs.org/tsls.tgz",
+            "digest": "sha512-abc"
+          }
+        ]
+      },
+      "registry": "test-tag",
+      "installedAt": "2026-12-03T00:00:00.000Z"
+    }
+  ]
+}

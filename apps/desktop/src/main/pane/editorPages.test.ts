@@ -1,8 +1,8 @@
 import { variantWord } from "./ports.js";
 import { describe, expect, it } from "vitest";
-import { OWNED } from "../../model/layoutTree.js";
-import type { EditorWindowWire } from "../../ipc/contract.js";
-import { quitRefusal } from "../../model/editorSession.js";
+import { OWNED } from "../../model/pageKinds.js";
+import type { EditorWindowWire } from "../../ipc/editor.js";
+import { unsavedWords } from "../../model/editorSession.js";
 import { editorPages } from "./editorPages.js";
 
 function port(windows: EditorWindowWire[]) {
@@ -12,6 +12,10 @@ function port(windows: EditorWindowWire[]) {
 		open: (workspaceId, request) => {
 			asked.push({ open: workspaceId, ...request });
 			return Promise.resolve("9");
+		},
+		save: (workspaceId, ids) => {
+			asked.push({ save: workspaceId, ids });
+			return Promise.resolve();
 		},
 		close: (workspaceId, ids, force) => {
 			asked.push({ close: workspaceId, ids, force });
@@ -38,14 +42,18 @@ describe("an Editor window as a page", () => {
 	it("asks the page for a window for a new pane, with the buffer and the window split from", async () => {
 		const { made, asked } = port([]);
 		const size = { cols: 80, rows: 24 };
+		const place = { kind: "tab", focus: true } as const;
 		expect(
 			await made.make!("w1", {
 				pane: "rabcdefgh",
 				size,
+				place,
 				editor: { buffer: 3, from: "1" },
 			}),
 		).toBe("9");
-		expect(await made.make!("w1", { pane: "rabcdefgi", size })).toBe("9");
+		expect(await made.make!("w1", { pane: "rabcdefgi", size, place })).toBe(
+			"9",
+		);
 		expect(asked).toEqual([
 			{ open: "w1", buffer: 3, from: "1" },
 			{ open: "w1" },
@@ -63,13 +71,32 @@ describe("an Editor window as a page", () => {
 		expect(made.refusal("w1", page("1"), ["1"])).toBeUndefined();
 		// Both close together: its changes would be out of reach.
 		expect(made.refusal("w1", page("1"), ["1", "2"])).toEqual({
-			said: quitRefusal("a.ts"),
+			said: unsavedWords("a.ts"),
 			shown: "保存していない変更",
+			unsaved: {},
 		});
 		expect(made.refusal("w1", page("3"), ["1", "2", "3"])).toBeUndefined();
 	});
 
-	it("offers a window on a new buffer, the file tree, and one on each buffer a window shows, each a row", () => {
+	it("can keep what a close would lose where the buffer has a file", async () => {
+		const { made, asked } = port([
+			{
+				id: "1",
+				label: "a.ts",
+				buffer: 1,
+				modified: true,
+				file: { on: "machine", path: "/w/a.ts" },
+			},
+			{ id: "2", label: "[無名]", buffer: 2, modified: true },
+		]);
+		const save = (id: string) =>
+			made.refusal("w1", { id, label: "" }, [id])!.unsaved?.save;
+		expect(save("2")).toBeUndefined();
+		await save("1")!();
+		expect(asked).toEqual([{ save: "w1", ids: ["1"] }]);
+	});
+
+	it("offers a window on a new buffer, the file tree, and one on each buffer a window shows, each a row", async () => {
 		const { made } = port([
 			{ id: "1", label: "a.ts", buffer: 1 },
 			{ id: "2", label: "a.ts", buffer: 1 },
@@ -77,7 +104,11 @@ describe("an Editor window as a page", () => {
 			// The tree shown already: its row is the tree's own, not its buffer's.
 			{ id: "4", label: "ファイル", buffer: 3, files: true },
 		]);
-		const variants = made.variants?.("w1") ?? [];
+		expect(["1", "4"].map((id) => made.lookOf!("w1", id))).toEqual([
+			undefined,
+			"fileTree",
+		]);
+		const variants = await made.variants!("w1");
 		expect(variants.map(variantWord)).toEqual([
 			"new:editor",
 			"new:editor:files",
@@ -87,8 +118,15 @@ describe("an Editor window as a page", () => {
 		expect(variants.map((one) => one.label)).toEqual([
 			undefined,
 			"ファイルツリー",
-			"新しいエディタウィンドウ: a.ts",
-			"新しいエディタウィンドウ: b.ts",
+			"新しいエディタ: a.ts",
+			"新しいエディタ: b.ts",
+		]);
+		// An Editor window that shows no file is drawn as what it is.
+		expect(variants.map((one) => one.look)).toEqual([
+			undefined,
+			"fileTree",
+			undefined,
+			undefined,
 		]);
 		expect(variants[1]?.what).toEqual({
 			kind: "new",
@@ -104,12 +142,17 @@ describe("an Editor window as a page", () => {
 
 	it("says where a window's file lives: a terminal opened from it starts there", () => {
 		const { made } = port([
-			{ id: "1", label: "a.ts", buffer: 1, context: { cwd: "/work/src" } },
+			{
+				id: "1",
+				label: "a.ts",
+				buffer: 1,
+				file: { on: "machine", path: "/work/src/a.ts" },
+			},
 			{
 				id: "2",
 				label: "b.ts",
 				buffer: 2,
-				context: { container: true, cwd: "/workspace/src" },
+				file: { on: "toolchain", path: "/workspace/src/b.ts" },
 			},
 			{ id: "3", label: "[No Name]", buffer: 3 },
 		]);

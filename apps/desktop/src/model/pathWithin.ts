@@ -1,0 +1,46 @@
+/**
+ * Whether a path is in a folder: the one rule, for every process. Pure text,
+ * by whole segments (`/a/bc` is not in `/a/b`), case and all.
+ *
+ * Both are as `realpath` or a listing gives them: no `.` or `..`, no slash at
+ * the end. Nothing is settled here, because a `..` that crosses a symlink is
+ * the file system's to say, and a boundary that guesses lets something in. A
+ * folder that may have been written with a slash at its end is given through
+ * `stripSlashes` (`pathNames.ts`); one that was not is found to hold nothing,
+ * and so is `""`. `/` holds every absolute path.
+ */
+
+/** What of `path` is below `folder`: `""` for the folder itself, `undefined` when it is not in it. */
+export function pathBelow(path: string, folder: string): string | undefined {
+  if (folder === "") return undefined;
+  if (path === folder) return "";
+  const start = folder === "/" ? "/" : `${folder}/`;
+  return path.startsWith(start) ? path.slice(start.length) : undefined;
+}
+
+/** Whether `path` is `folder` or in it. */
+export function isWithin(path: string, folder: string): boolean {
+  return pathBelow(path, folder) !== undefined;
+}
+
+/**
+ * Of `folders`, the one that holds `path` nearest: the deepest, the first of
+ * two as deep. `rootOf` is a folder's path, as `isWithin` takes one; which
+ * folders may answer at all is the caller's.
+ */
+export function nearestHolding<F>(
+  path: string,
+  folders: readonly F[],
+  rootOf: (folder: F) => string,
+): F | undefined {
+  let best: { readonly folder: F; readonly depth: number } | undefined;
+  for (const folder of folders) {
+    const root = rootOf(folder);
+    if (
+      isWithin(path, root) &&
+      (best === undefined || root.length > best.depth)
+    )
+      best = { folder, depth: root.length };
+  }
+  return best?.folder;
+}

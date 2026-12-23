@@ -1,8 +1,8 @@
-/** Ported from the Tauri app's `src/terminal/theme.test.ts`, unchanged in substance. */
+/** A terminal's look: its palette by the ground it is on, its fonts and its margin. */
 
 import { describe, expect, it } from "vitest";
+import { APPEARANCE } from "../../src/model/configTables/appearance";
 import {
-  DEFAULT_TERMINAL_MARGIN,
   activePalette,
   terminalFontStack,
   terminalSurfaceStyle,
@@ -10,7 +10,7 @@ import {
 } from "../../src/shell/terminal/theme";
 
 const palette = (background: string) => ({
-  ansi: [
+  palette: [
     "#000000",
     "#010101",
     "#020202",
@@ -120,7 +120,7 @@ describe("terminal surface custom properties", () => {
     for (const missing of [undefined, Number.NaN]) {
       expect(
         terminalSurfaceStyle(undefined, missing)["--terminal-margin"],
-      ).toBe(`${DEFAULT_TERMINAL_MARGIN}px`);
+      ).toBe(`${String(APPEARANCE.keys.terminal_margin.default)}px`);
     }
   });
 

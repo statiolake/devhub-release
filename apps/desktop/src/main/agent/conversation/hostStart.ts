@@ -20,7 +20,7 @@
  * DevHub's. From then on it is known, and starts are made in place again.
  */
 
-import type { AgentProfile } from "../../../model/domain.js";
+import type { AgentProfile } from "../../../model/agentProfile.js";
 
 export interface HostStart {
 	/** The Agent's profile (the very object the model held then). */

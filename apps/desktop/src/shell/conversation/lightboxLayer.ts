@@ -4,16 +4,14 @@
  * 分かりづらい」).
  */
 
+import { Listeners } from "../../model/listeners";
+
 type Listener = (open: boolean) => void;
 
 /** Every lightbox open on this page, each with its close, newest last. */
 const closers: (() => void)[] = [];
 /** Told whenever one opens or the last closes: main, by the page's start. */
-const watchers = new Set<Listener>();
-
-function told(now: boolean): void {
-  for (const one of watchers) one(now);
-}
+const watchers = new Listeners<Listener>();
 
 /**
  * Watch whether a lightbox is open on this page: how the page tells main
@@ -21,11 +19,9 @@ function told(now: boolean): void {
  * history under it.
  */
 export function watchLightboxes(next: Listener): () => void {
-  watchers.add(next);
+  const off = watchers.add(next);
   if (closers.length > 0) next(true);
-  return () => {
-    watchers.delete(next);
-  };
+  return off;
 }
 
 /** A lightbox opened, closed by `close`; returns the way to say it closed. */
@@ -33,14 +29,14 @@ export function lightboxOpened(
   close: () => void = () => undefined,
 ): () => void {
   closers.push(close);
-  if (closers.length === 1) told(true);
+  if (closers.length === 1) watchers.tell(true);
   let closed = false;
   return () => {
     if (closed) return;
     closed = true;
     const at = closers.indexOf(close);
     if (at >= 0) closers.splice(at, 1);
-    if (closers.length === 0) told(false);
+    if (closers.length === 0) watchers.tell(false);
   };
 }
 

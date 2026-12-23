@@ -7,10 +7,10 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { safePath, tarRecords } from "../tar.js";
 
-const BLOCK = 512;
 /** An extension is bundled files; this is far past any real one. */
 const MAX_UNPACKED = 256 * 1024 * 1024;
 
@@ -21,93 +21,31 @@ export interface TarFile {
 	readonly executable: boolean;
 }
 
-function field(header: Uint8Array, start: number, length: number): string {
-	const end = header.indexOf(0, start);
-	const stop = end === -1 || end > start + length ? start + length : end;
-	return new TextDecoder().decode(header.subarray(start, stop));
-}
-
-function octal(header: Uint8Array, start: number, length: number): number {
-	const text = field(header, start, length).trim();
-	if (text === "") return 0;
-	if (!/^[0-7]+$/u.test(text))
-		throw new Error(`bad number "${text}" in a tar header`);
-	return parseInt(text, 8);
-}
-
-/** The safe, normalised relative path of an entry, or the reason it is refused. */
-export function safeEntryPath(name: string): string {
-	if (name.includes("\0") || name.includes("\\")) {
-		throw new Error(`"${name}" is not a path an extension may ship`);
-	}
-	if (name.startsWith("/")) throw new Error(`"${name}" is an absolute path`);
-	const normal = posix
-		.normalize(name)
-		.replace(/^\.\//u, "")
-		.replace(/\/$/u, "");
-	if (
-		normal === ".." ||
-		normal.startsWith("../") ||
-		normal.split("/").includes("..")
-	) {
-		throw new Error(`"${name}" leaves the extension's directory`);
-	}
-	return normal;
-}
-
 /** Every regular file of a gzipped tar, validated. */
 export function readTgz(tgz: Uint8Array): readonly TarFile[] {
 	const tar = gunzipSync(tgz, { maxOutputLength: MAX_UNPACKED });
 	const files: TarFile[] = [];
 	const seen = new Set<string>();
-	let offset = 0;
-	let longName: string | undefined;
-	while (offset + BLOCK <= tar.length) {
-		const header = tar.subarray(offset, offset + BLOCK);
-		if (header.every((byte) => byte === 0)) break;
-		const size = octal(header, 124, 12);
-		const type = String.fromCharCode(header[156] ?? 0);
-		const mode = octal(header, 100, 8);
-		const prefix = field(header, 345, 155);
-		let name = field(header, 0, 100);
-		if (prefix !== "" && field(header, 257, 5) === "ustar") {
-			name = `${prefix}/${name}`;
-		}
-		const body = tar.subarray(offset + BLOCK, offset + BLOCK + size);
-		if (body.length !== size) throw new Error("the archive is cut off");
-		offset += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
-		if (type === "L") {
-			// GNU long name: applies to the next entry.
-			longName = new TextDecoder().decode(body).replace(/\0.*$/su, "");
-			continue;
-		}
-		if (type === "x" || type === "g") {
-			throw new Error(
-				"pax headers are not accepted; pack with plain ustar or GNU names",
-			);
-		}
-		const entryName = longName ?? name;
-		longName = undefined;
-		if (type === "5") {
-			// Checked, then nothing to do: files make their directories.
-			safeEntryPath(entryName);
-			continue;
-		}
+	for (const { name, type, executable, body } of tarRecords(
+		tar,
+		"pax headers are not accepted; pack with plain ustar or GNU names",
+	)) {
+		const path = safePath(name);
+		// Files make their directories.
+		if (type === "5") continue;
 		if (type !== "0" && type !== "\0") {
 			throw new Error(
-				`"${entryName}" is a ${type === "1" || type === "2" ? "link" : `type ${type} entry`}; ` +
+				`"${name}" is a ${type === "1" || type === "2" ? "link" : `type ${type} entry`}; ` +
 					"an extension ships files and directories only",
 			);
 		}
-		const path = safeEntryPath(entryName);
-		if (path === "" || path === ".")
-			throw new Error(`"${entryName}" names no file`);
+		if (path === "" || path === ".") throw new Error(`"${name}" names no file`);
 		if (seen.has(path)) throw new Error(`"${path}" is in the archive twice`);
 		seen.add(path);
 		files.push({
 			path,
 			bytes: new Uint8Array(body),
-			executable: (mode & 0o111) !== 0,
+			executable,
 		});
 	}
 	return files;

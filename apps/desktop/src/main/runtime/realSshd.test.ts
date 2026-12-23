@@ -16,6 +16,7 @@
  * before a person's Mac does.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import {
@@ -28,21 +29,23 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { createServer, connect, type AddressInfo } from "node:net";
-import { userInfo } from "node:os";
+import { networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NamedFailure } from "../../model/wire.js";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { NamedFailure } from "../../model/failure.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { devhubProduct } from "../product.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { bundledSshPath } from "./bundledSsh.js";
-import { SshRuntime, sshOptionArgv } from "./ssh.js";
+import { SshRuntime } from "./ssh.js";
+import { sshOptionArgv } from "./sshOptions.js";
 import {
 	controlDirectorySwept,
 	controlStamp,
 	forgetSshClients,
 	onSshNotice,
+	type SshNotice,
 	reportsOpenssh,
 } from "./sshClient.js";
 import { readTailscaleCheck } from "./tailscaleCheck.js";
@@ -51,7 +54,7 @@ import { socketName } from "../terminal/ports.js";
 import { controlArgv } from "../terminal/attachments.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
-import { PTY_SESSION } from "../pty/tmux/names.js";
+
 import { bundledTmux } from "../terminal/bundledTmux.js";
 
 const SSHD = "/usr/sbin/sshd";
@@ -285,7 +288,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 	});
 
 	it("runs a command, names its control socket, and checks, forwards and exits it", async () => {
-		const wrapper = await client("plain", hosts());
+		const wrapper = await client("plain", hosts("GatewayPorts yes\n\n"));
 		const { runtime, controlDirectory } = runtimeOver(wrapper, "real");
 		const result = await exec(runtime, ["/bin/echo", "over real ssh"]);
 		expect(result.stdout.toString("utf8")).toBe("over real ssh\n");
@@ -303,11 +306,12 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		expect(check.stderr).toMatch(/^Master running \(pid=\d+\)/mu);
 
 		// `-O forward -L` on the master, a byte through it, and `-O cancel`.
+		// Named so, it listens on loopback alone, whatever `GatewayPorts` says.
 		const far = createServer((socket) => socket.end("through the forward"));
 		await new Promise<void>((resolve) => far.listen(0, "127.0.0.1", resolve));
 		const farPort = (far.address() as AddressInfo).port;
 		const near = await freePort();
-		const pair = `${String(near)}:127.0.0.1:${String(farPort)}`;
+		const pair = `localhost:${String(near)}:127.0.0.1:${String(farPort)}`;
 		const forwarded = await run(wrapper, [
 			...options,
 			"-O",
@@ -325,6 +329,27 @@ describe("DevHub's own ssh, against a real sshd", () => {
 			socket.on("error", reject);
 		});
 		expect(heard).toBe("through the forward");
+		const outward = Object.values(networkInterfaces())
+			.flatMap((addresses) => addresses ?? [])
+			.find(({ internal, family }) => !internal && family === "IPv4");
+		if (outward !== undefined)
+			expect(
+				await new Promise((resolve) => {
+					// Refused, or by some machines never answered.
+					const socket = connect({
+						port: near,
+						host: outward.address,
+						timeout: 2_000,
+					});
+					const said = (what: string) => () => {
+						socket.destroy();
+						resolve(what);
+					};
+					socket.on("connect", said("answered"));
+					socket.on("error", said("nothing"));
+					socket.on("timeout", said("nothing"));
+				}),
+			).toBe("nothing");
 		const cancelled = await run(wrapper, [
 			...options,
 			"-O",
@@ -356,13 +381,14 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		const socket = `dhsshpty${String(process.pid)}`;
 		const runtime = new TmuxTerminalRuntime({
 			owner: "0123456789abcdef0123456789abcdef",
+			historyLines: () => 2000,
 			named: () => ({ workspaces: new Set(), agents: new Set() }),
 			context: { home: await host.home(), environment },
 			tmux: { kind: "resolved", value: { path: tmux, basename: "tmux" } },
 			// This run's socket directory, on the host as here
 			// (`test/tmuxSockets.ts`): the server's socket goes with the run.
 			tmuxEnvironment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
-			shell: { path: "/bin/sh", basename: "sh" },
+			shell: () => "",
 			tmuxArgs: [],
 			effectiveSocketName: socketName(socket),
 			timeoutMs: 20_000,
@@ -372,7 +398,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		const server = new TmuxPtyServer(runtime);
 		try {
 			await server.spawn({
-				id: "rssh00001",
+				id: anAgentId("rssh00001"),
 				owner: { kind: "terminal" },
 				workspaceId: "550e8400-e29b-41d4-a716-446655440000",
 				root,
@@ -384,20 +410,19 @@ describe("DevHub's own ssh, against a real sshd", () => {
 				keepAfterExit: false,
 			});
 			const listed = await server.list();
-			expect(listed.ptys.map((one) => [one.id, one.kind, one.cwd])).toEqual([
+			expect(listed.map((one) => [one.id, one.kind, one.cwd])).toEqual([
 				["rssh00001", "terminal", root],
 			]);
 
+			const client = runtime.streamClient();
 			const plan = runtime.ptyPlan({
-				file: runtime.tmuxPath(),
-				args: controlArgv(runtime.attachArgv(`=${PTY_SESSION}`)),
+				...client,
+				args: controlArgv(client.args),
 				pipes: true,
-				cwd: runtime.contextHome,
 				cols: 80,
 				rows: 24,
 				pixelWidth: 0,
 				pixelHeight: 0,
-				env: { ...runtime.tmuxEnv() },
 			});
 			if (plan === undefined) throw new Error("no plan for the host's stream");
 			const child = spawn(plan.launch.file, [...plan.launch.args], {
@@ -426,7 +451,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 					if (event.kind === "output")
 						seen += new TextDecoder().decode(event.bytes);
 				});
-				stream.input("rssh00001", { kind: "text", text: "over ssh\r" });
+				void stream.input("rssh00001", { kind: "text", text: "over ssh\r" });
 				const started = Date.now();
 				while (!seen.includes("heard: over ssh")) {
 					if (Date.now() - started > 10_000)
@@ -438,7 +463,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 				);
 				watched.dispose();
 				await server.kill("rssh00001");
-				expect((await server.list()).ptys).toEqual([]);
+				expect(await server.list()).toEqual([]);
 				expect(anomalies).toEqual([]);
 			} finally {
 				child.kill();
@@ -447,10 +472,9 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		} finally {
 			// tmux leaves its socket file however its server ends; the run's
 			// directory must be empty after it (`test/tmuxSockets.ts`).
-			await runtime.runTmux(
+			await runtime.client.run(
 				socketName(socket),
 				["kill-server"],
-				root,
 				new CancellationToken(),
 				OperationDeadline.in(20_000),
 			);
@@ -527,16 +551,14 @@ describe("DevHub's own ssh, against a real sshd", () => {
 				"Host *\n  GSSAPIAuthentication yes\n  GSSAPIDelegateCredentials no\n\n",
 			),
 		);
-		const said: Array<[string, string | undefined]> = [];
-		const stop = onSshNotice((source, text) => said.push([source, text]));
+		const said: SshNotice[] = [];
+		const stop = onSshNotice((notice) => said.push(notice));
 		const { runtime } = runtimeOver(wrapper, "real");
 		const result = await exec(runtime, ["/bin/echo", "still"]);
 		stop();
 		expect(result.stdout.toString("utf8")).toBe("still\n");
 		expect(result.stderr.toString("utf8")).toBe("");
-		expect(
-			said.filter(([source]) => source.startsWith("ssh-unsupported-option:")),
-		).toEqual([]);
+		expect(said.filter(({ kind }) => kind === "unsupportedOption")).toEqual([]);
 		await runtime.dispose();
 	}, 30_000);
 

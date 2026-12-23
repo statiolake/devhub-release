@@ -20,59 +20,14 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHANNELS } from "../ipc/contract.js";
+import { exposed, fakeElectron, names, partOf } from "./exposed.testKit.js";
 
-/** What a preload hands `contextBridge.exposeInMainWorld`, by world key. */
-const exposed = new Map<string, unknown>();
-
-/** Enough of Electron's renderer side for a preload to run to its end. */
-function fakeElectron(sendSync: () => unknown) {
-	return {
-		contextBridge: {
-			exposeInMainWorld: (key: string, api: unknown) => {
-				exposed.set(key, api);
-			},
-		},
-		ipcRenderer: {
-			on: () => undefined,
-			removeListener: () => undefined,
-			send: () => undefined,
-			invoke: () => new Promise(() => undefined),
-			sendSync,
-		},
-		webFrame: { getZoomFactor: () => 1, setZoomFactor: () => undefined },
-		webUtils: { getPathForFile: () => "" },
-	};
-}
-
-vi.mock("electron", () => fakeElectron(() => undefined));
+vi.mock("electron", () => fakeElectron());
 
 afterEach(() => {
 	exposed.clear();
 	vi.resetModules();
 });
-
-/**
- * Every name a bridge spells: its own keys, and a nested plain object's
- * (`frames`) as `frames.register`. Functions are leaves.
- */
-function names(api: unknown, prefix = ""): string[] {
-	if (typeof api !== "object" || api === null) return [];
-	return Object.entries(api)
-		.flatMap(([key, value]) =>
-			typeof value === "object" && value !== null && !Array.isArray(value)
-				? names(value, `${prefix}${key}.`)
-				: [`${prefix}${key}`],
-		)
-		.sort();
-}
-
-/** What a bridge's `part` member (`editor`, `pageHost`) answers for an instance. */
-function partOf(api: unknown, part: string): unknown {
-	const made = (api as Record<string, unknown>)[part];
-	expect(typeof made, `the bridge has no ${part}(instance)`).toBe("function");
-	return (made as (instance: number) => unknown)(1);
-}
 
 /** The window's preload, run: its bridge. */
 async function real(): Promise<unknown> {
@@ -107,20 +62,20 @@ function standIn(relative: string, sendSync: () => unknown): unknown {
 	return exposed.get("devhub");
 }
 
-/** Each Electron suite's stand-in, the part it draws, and its main's channel answer. */
+/** Each Electron suite's stand-in, the part it draws, and what its main answers it as it starts. */
 const STAND_INS = [
 	{
 		suite: "the Editor under Electron",
 		// Literal paths, so `scripts/related-tests.mjs` sees both ends.
 		standIn: "../../test/editor/preload.cjs",
 		part: "editor",
-		sendSync: () => CHANNELS,
+		sendSync: () => ({}),
 	},
 	{
 		suite: "the extension host's right area under Electron",
 		standIn: "../../test/extensionHost/page-host-preload.cjs",
 		part: "pageHost",
-		sendSync: () => ({ channels: CHANNELS, portMessage: "test" }),
+		sendSync: () => ({ channels: {} }),
 	},
 ] as const;
 
@@ -154,13 +109,13 @@ const PARTIAL_STAND_INS = [
 		suite: "the browser under Electron",
 		standIn: "../../test/browser/preload.cjs",
 		part: undefined,
-		sendSync: () => CHANNELS,
+		sendSync: () => ({}),
 	},
 	{
 		suite: "the window's focus under Electron",
 		standIn: "../../test/shellFocus/preload.cjs",
 		part: undefined,
-		sendSync: () => undefined,
+		sendSync: () => ({}),
 	},
 ] as const;
 

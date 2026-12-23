@@ -10,13 +10,14 @@
  * to be the same size at every step.
  */
 
-import type { AppearanceBridge } from "../ipc/contract";
-import type { AppAppearance } from "../ipc/appShell";
+import type { Bridge } from "../ipc/calls";
+import type { APPEARANCE_CALLS, AppAppearanceWire } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
 import { floatLayer } from "./window/floats";
+import { SAID_MS } from "../model/hand";
 
 /** How long the badge stays up after the last change. */
-export const SHOWN_MS = 900;
+export const SHOWN_MS = SAID_MS;
 
 /** What the badge says for a zoom factor. */
 export function zoomLabel(factor: number): string {
@@ -24,8 +25,7 @@ export function zoomLabel(factor: number): string {
 }
 
 export function installZoomIndicator(document: Document): () => void {
-  const bridge = pageBridge<AppearanceBridge>("current");
-  let lastSequence = -1;
+  const bridge = pageBridge<Bridge<typeof APPEARANCE_CALLS>>("current");
   let zoom: number | undefined;
   let badge: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,15 +72,12 @@ export function installZoomIndicator(document: Document): () => void {
       if (badge !== undefined) badge.style.opacity = "0";
     }, SHOWN_MS);
   };
-  const apply = (appearance: AppAppearance) => {
-    if (appearance.sequence < lastSequence) return;
-    lastSequence = appearance.sequence;
+  const apply = (appearance: AppAppearanceWire) => {
     const factor = appearance.terminalZoom;
     if (zoom !== undefined && factor !== zoom) show(factor);
     zoom = factor;
   };
   const dispose = bridge.onAppearance(apply);
-  void bridge.getAppearance().then(apply);
   return () => {
     dispose();
     if (timer !== undefined) clearTimeout(timer);

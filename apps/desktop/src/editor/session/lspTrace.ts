@@ -1,45 +1,20 @@
 /**
- * The LSP trace's window (`docs/editor-extensions.md` "The LSP trace"): the
- * session has one `lspTrace` buffer, made the first time it is asked for;
- * `showLspTrace` goes to the window that shows it, or opens one in a place
- * below the current window's, as `:lsp info`'s table and
- * a list do. What it draws is the page's (`page/lspTrace/`): the hosts'
- * records are not the session's to keep.
+ * The LSP trace's window (`docs/language-servers.md` "The LSP trace"):
+ * `showLspTrace` goes to the window that shows the session's `lspTrace`
+ * buffer (`ownBuffers.ts`), or opens one in a place below the current
+ * window's, as `:lsp info`'s table and a list do. What it draws is the
+ * page's (`page/lspTrace/`): the hosts' records are not the session's to
+ * keep.
  */
 
-import {
-  addEntry,
-  windowsShowing,
-  type BufferNumber,
-  type Session,
-  type Step,
-  type WindowId,
-} from "./model";
+import type { Session, SessionStep } from "./model";
+import { ownWindow, withOwnBuffer } from "./ownBuffers";
 import { goToWindow, splitWindow } from "./windows";
 
-/** The session's `lspTrace` buffer, if it has made one. */
-export function lspTraceBuffer(session: Session): BufferNumber | undefined {
-  for (const entry of session.buffers.values())
-    if (entry.kind === "lspTrace") return entry.number;
-  return undefined;
-}
-
-/** The window that shows the trace, if one does. */
-export function lspTraceWindow(session: Session): WindowId | undefined {
-  const buffer = lspTraceBuffer(session);
-  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
-}
-
 /** Go to the trace's window, or open one below the current window. */
-export function showLspTrace(session: Session): Step {
-  const shown = lspTraceWindow(session);
+export function showLspTrace(session: Session): SessionStep {
+  const shown = ownWindow(session, "lspTrace");
   if (shown !== undefined) return goToWindow(session, shown);
-  let s = session;
-  let buffer = lspTraceBuffer(s);
-  if (buffer === undefined) {
-    const added = addEntry(s, { kind: "lspTrace", readOnly: true });
-    s = added.session;
-    buffer = added.buffer;
-  }
-  return splitWindow(s, { side: "below", buffer });
+  const made = withOwnBuffer(session, "lspTrace");
+  return splitWindow(made.session, { side: "below", buffer: made.buffer });
 }

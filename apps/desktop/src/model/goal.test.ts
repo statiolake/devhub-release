@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   goalActions,
   goalArgsOf,
-  goalDuration,
+  goalFacts,
   goalLine,
   goalRefused,
   goalRequestOf,
@@ -10,8 +10,10 @@ import {
   type GoalControls,
 } from "./goal.js";
 
-const CODEX: GoalControls = { pause: true, budget: true };
-const CLAUDE: GoalControls = { pause: false, budget: false };
+const CODEX: GoalControls = { by: "cli", pause: true, budget: true };
+const CLAUDE: GoalControls = { by: "cli", pause: false, budget: false };
+
+const DEVHUB: GoalControls = { by: "devhub", pause: true, budget: false };
 
 const GOAL: AgentGoal = {
   objective: "ship it",
@@ -95,13 +97,36 @@ describe("a goal's buttons", () => {
     ]);
     expect(goalActions(GOAL, CLAUDE)).toEqual(["clear"]);
   });
+
+  it("follow a check of DevHub's: paused under it, gone on with where it failed, over at the last", () => {
+    expect(goalActions({ ...GOAL, status: "checking" }, DEVHUB)).toEqual([
+      "pause",
+      "clear",
+    ]);
+    for (const status of ["check-waiting", "check-failed"] as const)
+      expect(goalActions({ ...GOAL, status }, DEVHUB)).toEqual([
+        "resume",
+        "clear",
+      ]);
+    expect(goalActions({ ...GOAL, status: "check-limited" }, DEVHUB)).toEqual([
+      "clear",
+    ]);
+  });
 });
 
-describe("a goal's time", () => {
-  it("reads in seconds, minutes and hours", () => {
-    expect(goalDuration(45)).toBe("45 秒");
-    expect(goalDuration(75)).toBe("1 分");
-    expect(goalDuration(3600)).toBe("1 時間");
-    expect(goalDuration(3900)).toBe("1 時間 5 分");
+describe("a goal's facts", () => {
+  it("say what it spent, and how often a check found it unmet until it is met", () => {
+    const facts = (over: Partial<AgentGoal>, controls = CODEX) =>
+      goalFacts(
+        { ...GOAL, tokensUsed: undefined, timeUsedSeconds: undefined, ...over },
+        controls,
+        0,
+      );
+    expect(facts({})).toBeUndefined();
+    expect(facts({ checks: 3 })).toBe("3 回の確認で未達");
+    expect(facts({ checks: 3 }, DEVHUB)).toBe("DevHub が 3 回確認して未達");
+    expect(facts({ checks: 3, status: "complete" }, DEVHUB)).toBe(
+      "DevHub が確認",
+    );
   });
 });

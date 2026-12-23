@@ -1,15 +1,31 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { drawnLine } from "../../model/notice.js";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LoginBook, matchLogins, matchOrigin, parseOrigin } from "./logins.js";
+import { Refusal } from "../../model/refusal.js";
+import { devhubRef, SECRETS_PAGE } from "../../model/secretRef.js";
+import {
+	LoginBook,
+	matchLogins,
+	matchOrigin,
+	parseLoginOrigin,
+	removeLogin,
+} from "./logins.js";
 
 describe("an origin", () => {
 	it("is a scheme, a host and a port, nothing else", () => {
-		expect(parseOrigin("https://console.example.test/login?x=1")).toEqual({
+		expect(parseLoginOrigin("https://console.example.test/login?x=1")).toEqual({
 			origin: "https://console.example.test",
 		});
-		expect(parseOrigin("http://localhost:3000")).toEqual({
+		expect(parseLoginOrigin("http://localhost:3000")).toEqual({
 			origin: "http://localhost:3000",
 		});
 		for (const bad of [
@@ -17,13 +33,13 @@ describe("an origin", () => {
 			"ftp://example.test",
 			"https://alice:pw@example.test",
 		])
-			expect(parseOrigin(bad), bad).toHaveProperty("problem");
+			expect(parseLoginOrigin(bad), bad).toHaveProperty("problem");
 	});
 });
 
 describe("an SSH login's origin", () => {
 	it("is ssh:// and a host, lower-cased, with nothing else", () => {
-		expect(parseOrigin("ssh://Build.Example.com")).toEqual({
+		expect(parseLoginOrigin("ssh://Build.Example.com")).toEqual({
 			origin: "ssh://build.example.com",
 		});
 		for (const bad of [
@@ -32,7 +48,7 @@ describe("an SSH login's origin", () => {
 			"ssh://build.example.com/path",
 			"ssh://",
 		])
-			expect(parseOrigin(bad), bad).toHaveProperty("problem");
+			expect(parseLoginOrigin(bad), bad).toHaveProperty("problem");
 	});
 
 	it("matches the exact host only, never the domain", () => {
@@ -163,6 +179,73 @@ describe("DevHub's own login entries", () => {
 		expect(logins.remove("devhub://web/example-admin")).toBe(true);
 		expect(logins.remove("devhub://web/example-admin")).toBe(false);
 		expect(logins.list()).toEqual([]);
+	});
+
+	it("leaves a file it cannot read as it is, and refuses every use and change of it until it reads", () => {
+		const directory = mkdtempSync(join(tmpdir(), "devhub-logins-"));
+		directories.push(directory);
+		const path = join(directory, "logins.json");
+		const told: string[] = [];
+		let first: string | undefined;
+		const logins = new LoginBook(path, (said) => told.push(drawnLine(said)));
+		const record = {
+			ref: "devhub://web/example-admin",
+			origins: ["https://console.example.com"],
+			user: "alice@example.com",
+			hints: [],
+		};
+		logins.add(record);
+		const whole = readFileSync(path, "utf8");
+		for (const damaged of [
+			whole.slice(0, -10),
+			JSON.stringify({ version: 2, logins: [] }),
+			JSON.stringify({ version: 1, logins: [{ ref: record.ref }] }),
+		]) {
+			writeFileSync(path, damaged);
+			for (const asked of [
+				() => logins.list(),
+				() => logins.find(record.ref),
+				() => logins.add({ ...record, ref: "devhub://web/another" }),
+				() => logins.edit(record.ref, { user: "bob" }),
+				() => logins.remove(record.ref),
+			])
+				expect(asked).toThrow(Refusal);
+			const { records, unread } = logins.look();
+			expect(records).toEqual([]);
+			expect(unread).toContain(path);
+			expect(unread).toContain(SECRETS_PAGE);
+			// Told once for as long as it does not read, however often it was
+			// asked and whatever is wrong with it.
+			first ??= unread;
+			expect(told).toEqual([first]);
+			expect(readFileSync(path, "utf8")).toBe(damaged);
+			expect(readdirSync(directory)).toEqual(["logins.json"]);
+		}
+		// Repaired by hand, it is used from then on; damaged again, told again.
+		writeFileSync(path, whole);
+		expect(logins.list()).toEqual([record]);
+		writeFileSync(path, "{");
+		logins.look();
+		expect(told).toHaveLength(2);
+	});
+
+	it("keeps the record of one whose password the store does not take away", async () => {
+		const logins = book();
+		const record = {
+			ref: "devhub://web/a",
+			origins: ["https://example.com"],
+			user: "alice",
+			hints: [],
+		};
+		logins.add(record);
+		await expect(
+			removeLogin(
+				logins,
+				{ delete: () => Promise.reject(new Refusal("locked")) },
+				devhubRef("web", "a"),
+			),
+		).rejects.toThrow("locked");
+		expect(logins.list()).toEqual([record]);
 	});
 
 	it("refuses a record with no origin, no user id or a reference that is not DevHub's", () => {

@@ -1,33 +1,51 @@
 /**
  * `]d` `[d` `]D` `[D`: the next, previous, last and first diagnostic, per
- * cursor (`docs/editor-extensions.md` "Features, keys and how each is
+ * cursor (`docs/language-servers.md` "Features, keys and how each is
  * drawn"). A diagnostic is where it starts (several starting together are
  * one stop). `]d` and `[d` take a count and wrap at the ends of the buffer,
  * as Neovim's `vim.diagnostic.jump` does; `]D` and `[D` go to the last and
- * first and ignore it. Each cursor goes to its own, from where it is.
+ * first and ignore it. Each cursor goes to its own, from where it is. What
+ * the primary's says is shown there, in the float `gd` opens (Neovim's
+ * `jump.float`): who jumps to an error wants to read it.
  *
  * With no server for the buffer they say so; with one that has published
  * nothing: `No more valid diagnostics to move to`.
  */
 
+import { diagnosticsMarkdown } from "../actions/diagnostic";
 import type { MotionContext, MotionResult } from "../context";
+import { clampPos } from "../cursors";
+import type { Diagnostic } from "../../../model/languageRequests";
 import { noLanguageServer } from "../languageFeatures";
 import { defineMotion } from "../registry";
 import { comparePos } from "../types";
+import { stopFrom } from "../stops";
 import type { Pos } from "../types";
+
+/**
+ * Where the cursor stands on `d`: its start. One past the line's last
+ * character (a missing `;`) is on that character, where a cursor can be: a
+ * jump from there goes on to the next, not to the same again.
+ */
+function placeOf(ctx: MotionContext, d: Diagnostic): Pos {
+  const start = {
+    lineNumber: d.range.startLineNumber,
+    column: d.range.startColumn,
+  };
+  return ctx.operator === undefined
+    ? clampPos(ctx.buffer, start, ctx.mode)
+    : start;
+}
 
 /** The distinct places the buffer's diagnostics start at, in order. */
 function stops(ctx: MotionContext): Pos[] | undefined {
   if (!ctx.features.provides("diagnostics")) {
-    ctx.error(noLanguageServer(ctx.language.id, "diagnostics"));
+    ctx.error(noLanguageServer(ctx, "diagnostics"));
     return undefined;
   }
   const out: Pos[] = [];
   for (const d of ctx.features.diagnostics()) {
-    const at = {
-      lineNumber: d.range.startLineNumber,
-      column: d.range.startColumn,
-    };
+    const at = placeOf(ctx, d);
     const last = out.at(-1);
     if (last === undefined || comparePos(last, at) !== 0) out.push(at);
   }
@@ -42,22 +60,17 @@ function jumpTo(pos: Pos): MotionResult {
   return { pos, type: "exclusive" };
 }
 
-/** `count` stops on from `from`, wrapping, in `direction`. */
-function step(
-  list: readonly Pos[],
-  from: Pos,
-  direction: 1 | -1,
-  count: number,
-): Pos {
-  let at = from;
-  for (let i = 0; i < count; i++) {
-    const ahead =
-      direction === 1
-        ? list.find((p) => comparePos(p, at) > 0)
-        : [...list].reverse().find((p) => comparePos(p, at) < 0);
-    at = ahead ?? (direction === 1 ? list[0] : list[list.length - 1]);
-  }
-  return at;
+/** The jump landed: the diagnostics that start where the primary now stands. */
+function showLanded(ctx: MotionContext, at: Pos): void {
+  const here = ctx.features
+    .diagnostics()
+    .filter((d) => comparePos(placeOf(ctx, d), at) === 0);
+  ctx.floats.open({
+    at,
+    markdown: diagnosticsMarkdown(here),
+    about: "diagnostic",
+    prefer: "below",
+  });
 }
 
 function relative(id: string, keys: readonly string[], direction: 1 | -1) {
@@ -66,10 +79,11 @@ function relative(id: string, keys: readonly string[], direction: 1 | -1) {
     keys,
     type: "exclusive",
     jump: true,
+    landed: showLanded,
     run(ctx, cursor, count) {
       const list = stops(ctx);
       if (list === undefined) return undefined;
-      return jumpTo(step(list, cursor.head, direction, count));
+      return jumpTo(stopFrom(list, cursor.head, direction, count, comparePos));
     },
   });
 }
@@ -80,6 +94,7 @@ function end(id: string, key: string, last: boolean) {
     keys: [key],
     type: "exclusive",
     jump: true,
+    landed: showLanded,
     run(ctx) {
       const list = stops(ctx);
       if (list === undefined) return undefined;

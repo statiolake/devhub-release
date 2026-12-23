@@ -10,31 +10,26 @@
  * same bash is delivered (`toolDelivery.ts`).
  */
 
-import { accessSync, constants } from "node:fs";
-import { join } from "node:path";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { APP_ROOT, builtProgram, builtProgramPath } from "../shell/appRoot.js";
+import type { Reason } from "../../model/refusal.js";
+import { appLacks } from "./appPrograms.js";
 
-/** `out/bash/bin/bash`, whether or not this build has one. */
+/** Where it is, whether or not this build has one. */
 export function bundledBashPath(appRoot = APP_ROOT): string {
-	return join(appRoot, "out", "bash", "bin", "bash");
+	return builtProgramPath("bash", appRoot);
 }
 
 /** The bundled `bash` when it is there and executable; `undefined` when not. */
 export function bundledBash(appRoot = APP_ROOT): string | undefined {
-	const path = bundledBashPath(appRoot);
-	try {
-		accessSync(path, constants.X_OK);
-		return path;
-	} catch {
-		return undefined;
-	}
+	return builtProgram("bash", appRoot);
 }
 
 /** What a build without one is told. */
-export function bundledBashMissing(appRoot = APP_ROOT): string {
-	return (
+export function bundledBashMissing(appRoot = APP_ROOT): Reason {
+	return appLacks(
+		"bash",
 		`This build of DevHub has no bash (${bundledBashPath(appRoot)} is missing), ` +
-		"and Claude Code is given DevHub's own bash, never one from the PATH. " +
-		"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it."
+			"and Claude Code is given DevHub's own bash, never one from the PATH. " +
+			"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it.",
 	);
 }

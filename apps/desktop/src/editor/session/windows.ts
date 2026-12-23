@@ -1,6 +1,5 @@
 /**
- * Windows (`docs/editor.md` "Buffers and windows"; devhubVim's "Windows",
- * "Closing a window and quitting"). A window is the subject of a place of
+ * Windows (`docs/editor.md` "Buffers, windows, tab pages"). A window is the subject of a place of
  * the Workspace's layout tree, owned by it (`docs/decisions/layout.md`,
  * step 4): where it is and which one has the keyboard are the tree's, so
  * what Vim's window commands do to the layout is a pane command here
@@ -13,19 +12,22 @@
  * Closing a window leaves its buffer: hidden, as Neovim's default 'hidden'
  * leaves it, so nothing is lost. The one close the Editor refuses is the
  * last window on a modified buffer (`model/editorSession.ts`
- * `closeRefusal`, the tree's port asks it): then the changes would be out
+ * `closeLoses`, the tree's port asks it): then the changes would be out
  * of reach, and `!` (`--force`) drops them.
  */
 
-import { closeRefusal, type KeptWindow } from "../../model/editorSession";
+import { normalisePath } from "../../model/pathNames";
+import type { LayoutDirection } from "../../model/layoutPlaces";
+import { closeLoses, windowTold } from "../../model/editorSession";
+import { addList } from "./buffers";
 import {
   addEntry,
   addWindow,
-  bufferName,
   bufferOf,
   currentWindowId,
+  currentWindowIfAny,
   ensureLoaded,
-  failed,
+  failedUnsaved,
   ok,
   pane,
   paneOf,
@@ -33,19 +35,18 @@ import {
   windowsShowing,
   withBuffer,
   type BufferNumber,
-  type Effect,
+  type SessionEffect,
   type Session,
-  type Step,
+  type SessionStep,
   type WindowId,
+  isModified,
 } from "./model";
 
 /** Where a window goes beside the one it is split from: `:sp` is below, `:vs` right. */
-export type Side = "above" | "below" | "left" | "right";
-
-export type Direction = "left" | "down" | "up" | "right";
+export type SplitSide = "above" | "below" | "left" | "right";
 
 /** A side as the tree's direction (`pane split <direction>`). */
-export function directionOf(side: Side): Direction {
+export function directionOf(side: SplitSide): LayoutDirection {
   return side === "above" ? "up" : side === "below" ? "down" : side;
 }
 
@@ -56,7 +57,7 @@ export function directionOf(side: Side): Direction {
 function readied(
   session: Session,
   buffer: BufferNumber | "new",
-  effects: Effect[],
+  effects: SessionEffect[],
 ): { readonly session: Session; readonly buffer: BufferNumber } {
   let s = session;
   let number: BufferNumber;
@@ -80,10 +81,10 @@ function readied(
 export function openWindow(
   session: Session,
   args: { readonly from?: WindowId; readonly buffer?: BufferNumber | "new" },
-): { readonly step: Step; readonly window: WindowId } {
+): { readonly step: SessionStep; readonly window: WindowId } {
   const from =
     args.from === undefined ? undefined : session.windows.get(args.from);
-  const effects: Effect[] = [];
+  const effects: SessionEffect[] = [];
   const ready = readied(session, args.buffer ?? from?.buffer ?? "new", effects);
   const made = addWindow(ready.session, {
     buffer: ready.buffer,
@@ -114,7 +115,7 @@ export function openWindow(
 export function splitWindow(
   session: Session,
   args: {
-    readonly side: Side;
+    readonly side: SplitSide;
     readonly window?: WindowId;
     readonly buffer?: BufferNumber | "new";
     readonly size?: number;
@@ -123,10 +124,10 @@ export function splitWindow(
     /** The new window's pane is bound to `window`'s: the two are one unit. */
     readonly bound?: boolean;
   },
-): Step {
+): SessionStep {
   const window = args.window ?? currentWindowId(session);
   const from = windowOf(session, window);
-  const effects: Effect[] = [];
+  const effects: SessionEffect[] = [];
   const ready =
     args.buffer === undefined
       ? { session, buffer: from.buffer }
@@ -150,6 +151,31 @@ export function splitWindow(
 }
 
 /**
+ * A new list buffer (`addList`) shown below `window` (default: the one with
+ * the keyboard), as Vim's `:copen` is; in a tab of its own with no window.
+ */
+export function listBelow(
+  session: Session,
+  list: Parameters<typeof addList>[1],
+  args: { readonly window?: WindowId; readonly focus?: boolean } = {},
+): { readonly step: SessionStep; readonly buffer: BufferNumber } {
+  const { session: added, buffer } = addList(session, list);
+  const window = args.window ?? currentWindowIfAny(session)?.id;
+  return {
+    buffer,
+    step:
+      window === undefined
+        ? tabWindow(added, { buffer })
+        : splitWindow(added, {
+            side: "below",
+            window,
+            buffer,
+            ...(args.focus === undefined ? {} : { focus: args.focus }),
+          }),
+  };
+}
+
+/**
  * `:tabnew` `:tabe {file}` `:tab split`: a new tab of the tree with a
  * window on `buffer` (`"new"`: a new empty untitled one), with the keyboard.
  */
@@ -157,11 +183,11 @@ export function tabWindow(
   session: Session,
   args: {
     readonly buffer: BufferNumber | "new";
-    /** False: the new tab's window does not take the keys (an Agent's open, #335). */
+    /** False: the new tab's window does not take the keys (an Agent's open). */
     readonly focus?: boolean;
   },
-): Step {
-  const effects: Effect[] = [];
+): SessionStep {
+  const effects: SessionEffect[] = [];
   const ready = readied(session, args.buffer, effects);
   effects.push(
     pane(
@@ -186,12 +212,12 @@ export function tabWindow(
 export function closeWindow(
   session: Session,
   args: { readonly window?: WindowId; readonly force?: boolean } = {},
-): Step {
+): SessionStep {
   const window = args.window ?? currentWindowId(session);
   const win = windowOf(session, window);
   const writing = bufferOf(session, win.buffer).writing === true;
   const refused = args.force === true ? undefined : closing(session, [window]);
-  if (refused !== undefined && !writing) return failed(session, refused);
+  if (refused !== undefined && !writing) return failedUnsaved(session, refused);
   if (writing) {
     return ok(session, [
       {
@@ -214,9 +240,24 @@ export function closeWindow(
   ]);
 }
 
+/** The session's windows as the layout tree is told them. */
+export function windowsTold(
+  session: Session,
+): readonly ReturnType<typeof windowTold>[] {
+  const root = normalisePath("/", session.root);
+  return [...session.windows.values()].map((win) => {
+    const buffer = bufferOf(session, win.buffer);
+    return windowTold(
+      win.id,
+      { ...buffer, modified: isModified(buffer) },
+      root,
+    );
+  });
+}
+
 /**
- * Why closing `windows` would lose changes, by the tree's one rule
- * (`closeRefusal`), asked before the Editor's own closes are sent: so a
+ * The buffer whose changes closing `windows` would lose, by the tree's one
+ * rule (`closeLoses`), asked before the Editor's own closes are sent: so a
  * refused `:q` or `CTRL-W q` is the Editor's unsaved question (E37,
  * 保存して閉じる / 破棄して閉じる), as Vim checks `:q` itself. The tree
  * asks the same rule of every other close (its pointer, the CLI).
@@ -224,20 +265,12 @@ export function closeWindow(
 export function closing(
   session: Session,
   windows: readonly WindowId[],
-): string | undefined {
-  const kept: KeptWindow[] = [...session.windows.values()].map((win) => {
-    const entry = bufferOf(session, win.buffer);
-    return {
-      id: String(win.id),
-      label: bufferName(session, entry),
-      buffer: entry.number,
-      ...(entry.modified ? { modified: true as const } : {}),
-    };
-  });
+): BufferNumber | undefined {
+  const told = windowsTold(session);
   const ids = windows.map(String);
   for (const id of ids) {
-    const refused = closeRefusal(kept, id, ids);
-    if (refused !== undefined) return refused;
+    const lost = closeLoses(told, id, ids);
+    if (lost !== undefined) return lost.buffer;
   }
   return undefined;
 }
@@ -252,8 +285,8 @@ export function closeWindows(
   session: Session,
   windows: readonly WindowId[],
   force: boolean,
-): Step {
-  const effects: Effect[] = [];
+): SessionStep {
+  const effects: SessionEffect[] = [];
   const left = new Map(session.windows);
   for (const window of windows) {
     if (!left.delete(window)) continue;
@@ -272,13 +305,13 @@ export function closeWindows(
       if (win === undefined || windowsShowing(s, win.buffer).length > 0)
         continue;
       const entry = bufferOf(s, win.buffer);
-      if (!entry.loaded || !entry.modified) continue;
+      if (!entry.loaded || !isModified(entry)) continue;
       effects.push({
         type: "unloadBuffer",
         buffer: entry.number,
         discard: true,
       });
-      s = withBuffer(s, { ...entry, loaded: false, modified: false });
+      s = withBuffer(s, { ...entry, loaded: false, text: undefined });
     }
   }
   return ok(s, effects);
@@ -293,7 +326,7 @@ export function goToWindow(
   session: Session,
   window: WindowId,
   args: { readonly place?: boolean } = {},
-): Step {
+): SessionStep {
   windowOf(session, window);
   return ok(
     session.current === window ? session : { ...session, current: window },
@@ -307,8 +340,8 @@ export type FocusTarget = "next" | "prev" | "first" | "last" | "back";
 /** `CTRL-W w W t b p`, `CTRL-W h j k l`: the keyboard to that place. */
 export function focusPane(
   session: Session,
-  target: FocusTarget | Direction,
-): Step {
+  target: FocusTarget | LayoutDirection,
+): SessionStep {
   return ok(session, [
     target === "left" ||
     target === "right" ||
@@ -320,6 +353,6 @@ export function focusPane(
 }
 
 /** A pane command about the current window's place, as it is. */
-export function paneCommand(session: Session, ...words: string[]): Step {
+export function paneCommand(session: Session, ...words: string[]): SessionStep {
   return ok(session, [pane(...words)]);
 }

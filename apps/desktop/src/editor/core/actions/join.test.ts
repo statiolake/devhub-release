@@ -1,12 +1,9 @@
-/**
- * `J` and `gJ`. Ported from devhubVim's "o O A I x r J" (J) and "J and gJ
- * spacing rules".
- */
+/** `J` and `gJ`, and their spacing rules. */
 
 import { describe, expect, it } from "vitest";
 import type { OptionValue } from "../context";
-import { fakeLanguages } from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+import { fakeLanguages } from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 
 describe("J", () => {
   it("joins with one space and strips the leading blanks", () => {

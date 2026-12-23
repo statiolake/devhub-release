@@ -1,5 +1,5 @@
 /**
- * Visual mode's other commands (`docs/editor-tasks.md` V3). Most are
+ * Visual mode's other commands. Most are
  * operators bound in visual mode only, so the engine resolves the selection
  * of every cursor (charwise, linewise or block) to a target, merges the
  * overlapping ones, leaves visual mode, and `.` repeats them on the same
@@ -7,15 +7,18 @@
  *
  * - `J` `gJ` join the selected lines (at least two: one line joins with the
  *   next).
- * - `u` `U` are `gu` `gU` on the selection. (`~` is O3's, and `>` `<` `=`
- *   `gq` `gw` are the operators themselves: they act on selections.)
- * - Visual `r` is V2's (`visualBlock.ts`), for every visual mode.
+ * - `u` `U` are `gu` `gU` on the selection. (`~` `>` `<` `=` `gq` `gw`
+ *   are the operators themselves: they act on selections.)
+ * - Visual `r` is in `visualBlock.ts`, for every visual mode.
  * - `p` `P` replace the selection with the register. `p` puts what it
  *   replaced in the unnamed register (and the numbered or small-delete
  *   one), `P` leaves the registers alone. A characterwise selection takes a
  *   linewise register on a line of its own between its two halves; a
- *   linewise one takes a characterwise register as a line. A count puts the
- *   text that many times. A block selection is V2's.
+ *   linewise one takes a characterwise or block register as lines. In a
+ *   block selection one line of text goes in every row, more of them in the
+ *   first alone, and a linewise register below the block (`P`: above it). A
+ *   block register goes row by row in a block's rows, in one column from a
+ *   characterwise selection's start. A count puts the text that many times.
  * - `*` `#` search for the selected text, as it is (no regular expression,
  *   no word boundary), from the start of each selection: the last search
  *   becomes it, and every cursor goes to its own next (previous) match.
@@ -26,22 +29,25 @@
  *   next by 2, and so on, over the lines that have a number). The cursor
  *   goes to the start of the selection.
  *
- * `@{reg}` in visual mode is R2's (macros).
+ * `@{reg}` in visual mode is `macro.ts`'s.
  */
 
+import { wholeLines } from "../lineSpans";
+import { vimError } from "../../../model/vimErrors";
 import type {
   ChangeContext,
   OperatorTarget,
   Pos,
   RegisterValue,
 } from "../context";
-import { nrformats } from "../options/a4";
+import { placeAtPut, putBlock, putLines } from "./put";
+import { nrformats } from "../options/nrformats";
 import { defineAlias, defineOperator } from "../registry";
-import { escapeRegExp, searchCount } from "../motions/searchWord";
-import { lastSearch, searchHistory } from "../search";
-import { pushHistory } from "../../../model/lineHistory";
-import { targetText } from "../targets";
-import { addToNumber, previousGrapheme } from "../text";
+import { nthMatch } from "../motions/searchWord";
+import { searchForText } from "../search";
+import { targetText, firstNonBlankOf, linesOf, startOf } from "../targets";
+import { escapeRegExp, addToNumber } from "../text";
+import { isEmptyRange } from "../types";
 import { joinLines, type JoinRequest } from "./join";
 
 // ---- the lines of a target -------------------------------------------------------
@@ -53,25 +59,6 @@ interface Segment {
   readonly endColumn: number;
 }
 
-/** The first and last line a target covers (a charwise one ending at a line start stops above it). */
-function lineSpan(target: OperatorTarget): { first: number; last: number } {
-  if (target.type === "line")
-    return { first: target.startLine, last: target.endLine };
-  if (target.type === "block") {
-    return {
-      first: target.ranges[0].startLineNumber,
-      last: target.ranges[target.ranges.length - 1].startLineNumber,
-    };
-  }
-  const { range } = target;
-  const stops =
-    range.endLineNumber > range.startLineNumber && range.endColumn === 1;
-  return {
-    first: range.startLineNumber,
-    last: stops ? range.endLineNumber - 1 : range.endLineNumber,
-  };
-}
-
 /** What a target selects on each of its lines. */
 function segments(ctx: ChangeContext, target: OperatorTarget): Segment[] {
   if (target.type === "block") {
@@ -81,7 +68,7 @@ function segments(ctx: ChangeContext, target: OperatorTarget): Segment[] {
       endColumn: r.endColumn,
     }));
   }
-  const { first, last } = lineSpan(target);
+  const [first, last] = linesOf(target);
   const out: Segment[] = [];
   for (let line = first; line <= last; line++) {
     const max = ctx.buffer.getLineMaxColumn(line);
@@ -102,14 +89,6 @@ function segments(ctx: ChangeContext, target: OperatorTarget): Segment[] {
   return out;
 }
 
-/** Where a target starts. */
-function startOf(target: OperatorTarget): Pos {
-  if (target.type === "line")
-    return { lineNumber: target.startLine, column: 1 };
-  const range = target.type === "block" ? target.ranges[0] : target.range;
-  return { lineNumber: range.startLineNumber, column: range.startColumn };
-}
-
 // ---- J gJ --------------------------------------------------------------------------
 
 function joinOperator(id: string, key: string, spaces: boolean) {
@@ -119,7 +98,7 @@ function joinOperator(id: string, key: string, spaces: boolean) {
     modes: ["visual"],
     run(ctx, targets) {
       const requests: JoinRequest[] = targets.map((target) => {
-        const { first, last } = lineSpan(target);
+        const [first, last] = linesOf(target);
         return {
           cursor: target.cursor,
           line: first,
@@ -164,64 +143,57 @@ function replaceTarget(
   put: RegisterValue["type"],
   lines: readonly string[],
   count: number,
+  before: boolean,
 ): void {
-  if (target.type === "block") {
-    ctx.error("E353: 矩形選択の置き換えは矩形ビジュアルモードで行います");
+  if (put === "block" && target.type !== "line") {
+    const ranges = target.type === "block" ? target.ranges : [target.range];
+    const at = startOf(target);
+    putBlock(ctx, target.cursor, at, lines, count, { before: true }, ranges);
     return;
   }
+  if (target.type === "block") {
+    if (put === "line") {
+      for (const range of target.ranges) ctx.edit(range, "");
+      const at = {
+        lineNumber: before ? target.startLine : target.endLine,
+        column: 1,
+      };
+      putLines(ctx, target.cursor, at, lines, count, { before });
+      return;
+    }
+    // One line of text goes in every row the block reaches, more of them in
+    // the first alone.
+    const text = lines.join("\n").repeat(count);
+    const [first, ...rest] = target.ranges;
+    for (const range of rest)
+      if (!isEmptyRange(range)) ctx.edit(range, lines.length === 1 ? text : "");
+    placeAtPut(ctx, target.cursor, ctx.edit(first, text), lines, text);
+    return;
+  }
+  const body = Array.from({ length: count }, () => lines)
+    .flat()
+    .join("\n");
   if (target.type === "line") {
-    const body = Array.from({ length: count }, () => lines)
-      .flat()
-      .join("\n");
     const edit = ctx.edit(
-      {
-        startLineNumber: target.startLine,
-        startColumn: 1,
-        endLineNumber: target.endLine,
-        endColumn: ctx.buffer.getLineMaxColumn(target.endLine),
-      },
+      wholeLines(ctx.buffer, target.startLine, target.endLine),
       body,
     );
     ctx.placeCursor(target.cursor, (after) => {
       const line = after.rangeOf(edit).startLineNumber;
-      return {
-        lineNumber: line,
-        column:
-          /^[ \t]*/u.exec(after.buffer.getLineContent(line))![0].length + 1,
-      };
+      return firstNonBlankOf(after.buffer, line);
     });
     return;
   }
   if (put === "line") {
-    const body = Array.from({ length: count }, () => lines)
-      .flat()
-      .join("\n");
     const edit = ctx.edit(target.range, `\n${body}\n`);
     ctx.placeCursor(target.cursor, (after) => {
       const line = after.rangeOf(edit).startLineNumber + 1;
-      return {
-        lineNumber: line,
-        column:
-          /^[ \t]*/u.exec(after.buffer.getLineContent(line))![0].length + 1,
-      };
+      return firstNonBlankOf(after.buffer, line);
     });
     return;
   }
   const text = lines.join("\n").repeat(count);
-  const edit = ctx.edit(target.range, text);
-  ctx.placeCursor(target.cursor, (after) => {
-    const range = after.rangeOf(edit);
-    const start = {
-      lineNumber: range.startLineNumber,
-      column: range.startColumn,
-    };
-    if (text === "" || lines.length > 1) return start;
-    const last = after.buffer.getLineContent(range.endLineNumber);
-    return {
-      lineNumber: range.endLineNumber,
-      column: previousGrapheme(last, range.endColumn - 1) + 1,
-    };
-  });
+  placeAtPut(ctx, target.cursor, ctx.edit(target.range, text), lines, text);
 }
 
 function visualPut(id: string, key: string, keepRegister: boolean) {
@@ -232,17 +204,7 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
     run(ctx, targets) {
       const value = ctx.registers.get(ctx.register);
       if (!value) {
-        ctx.error(`E353: レジスタ ${ctx.register ?? '"'} には何もありません`);
-        return;
-      }
-      if (value.type === "block") {
-        ctx.error(
-          "E353: 矩形レジスタの貼り付けは矩形ビジュアルモードで行います",
-        );
-        return;
-      }
-      if (targets.some((t) => t.type === "block")) {
-        ctx.error("E353: 矩形選択の置き換えは矩形ビジュアルモードで行います");
+        ctx.error(vimError.nothingInRegister(ctx.register ?? '"'));
         return;
       }
       const each = ctx.registers.forPut(value, targets.length);
@@ -254,7 +216,14 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
         });
       }
       targets.forEach((target, i) => {
-        replaceTarget(ctx, target, value.type, each[i].values[0], count);
+        replaceTarget(
+          ctx,
+          target,
+          value.type,
+          each[i].values[0],
+          count,
+          keepRegister,
+        );
       });
     },
   });
@@ -276,19 +245,13 @@ function visualSearch(id: string, key: string, backwards: boolean) {
         targets.find((t) => t.cursor === ctx.cursors.primary) ?? targets[0];
       const pattern = escapeRegExp(targetText(ctx.buffer, primary).join("\n"));
       if (pattern === "") {
-        ctx.error("E348: カーソルの位置に文字列がありません");
+        ctx.error(vimError.noStringUnderCursor);
         return;
       }
-      ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));
-      ctx.set(lastSearch, {
-        pattern,
-        backwards,
-        offset: undefined,
-        noSmartcase: true,
-      });
+      searchForText(ctx, pattern, backwards);
       const places: [number, Pos][] = [];
       for (const target of targets) {
-        const at = searchCount(
+        const at = nthMatch(
           ctx,
           pattern,
           backwards,
@@ -352,7 +315,7 @@ function visualAdd(
             edit.text,
           );
         }
-        ctx.placeCursor(target.cursor, startOf(target));
+        ctx.placeCursor(target.cursor, target.start);
       }
       if (!changed) ctx.fail();
     },

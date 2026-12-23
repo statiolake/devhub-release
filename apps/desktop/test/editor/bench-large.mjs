@@ -10,7 +10,7 @@
  * here, as `files.test.ts` has it), and its hot exit main's own
  * `EditorHotExit`, so a read, a write and a backup are the real ones.
  *
- * Files: 1 MB of TypeScript, 50 MB of it, a million short lines, and a few
+ * Files: 1, 10 and 50 MB of TypeScript, a million short lines, and a few
  * lines of several MB each. Each step is timed from the call to the frame
  * after it (`requestAnimationFrame`, then a task), so a step's paint is in it.
  */
@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow, ipcMain, protocol } = require("electron");
@@ -33,13 +34,36 @@ const mod = (path) => import(new URL(`main-out/${path}`, OUT).href);
 const { registerShellPageProtocol, SHELL_ORIGIN } = await mod(
   "main/shell/shellPageProtocol.js",
 );
-const { CHANNELS } = await mod("ipc/contract.js");
+const { PROJECTION_CALLS } = await mod("ipc/appShell.js");
+const { CONTEXT_MENU_CALLS } = await mod("ipc/contextMenu.js");
+const { CLIPBOARD_CALLS } = await mod("ipc/clipboard.js");
+const { PANE_CALLS } = await mod("ipc/panes.js");
+const { WINDOW_CALLS } = await mod("ipc/window.js");
+const { EDITOR_CALLS, EDITORS_CALLS } = await mod("ipc/editor.js");
+const { EDITOR_FILE_CALLS } = await mod("ipc/editorFiles.js");
+const { EDITOR_GIT_CALLS } = await mod("ipc/editorGit.js");
+const { EDITOR_HOST_CALLS, EXTENSION_HOST_PORT_CHANNEL } = await mod(
+  "ipc/extensionHostPages.js",
+);
+const { COMMAND_LINE_CALLS, COMMAND_RUN_CALLS } =
+  await mod("ipc/commandLine.js");
 const { editorTheme } = await mod("model/themes/monacoTheme.js");
 const { DEVHUB_THEMES } = await mod("model/themes/devhubThemes.js");
+const { editorKeybindingsWire, MainKeymap } = await mod("model/keybindings.js");
+const { hostPlatform } = await mod("model/keyNotation.js");
 const { EditorFiles } = await mod("main/editorHost/files.js");
 const hotExitModule = await mod("main/editorHost/hotExit.js");
 const { LocalRuntime } = await mod("main/runtime/local.js");
+const { establishChildEnvironment } = await mod(
+  "main/shell/loginEnvironment.js",
+);
+// As the app's start does, before anything starts a program: this process's own.
+establishChildEnvironment({ kind: "disabled" });
 const { SshRuntime } = await mod("main/runtime/ssh.js");
+const { deliveredDirectory } = await mod("main/runtime/machineHome.js");
+const { FAKE_SSH, FAKE_SSH_VERSION } = await mod(
+  "main/runtime/fakeSsh.fixture.js",
+);
 const { answerTheTree } = await import(
   new URL("tree.mjs", import.meta.url).href
 );
@@ -89,6 +113,12 @@ async function until(what, check, ms = 120_000) {
     await sleep(5);
   }
 }
+
+/** The page places' tables, DevHub's defaults on this platform. */
+const PLACES = editorKeybindingsWire(
+  [],
+  new MainKeymap([], hostPlatform()),
+).places;
 
 // ---- the files --------------------------------------------------------------
 
@@ -141,6 +171,7 @@ function longLines(lines, each) {
 
 const FILES = [
   { name: "1mb.ts", label: "1 MB (TS)", make: () => typescript(1 << 20) },
+  { name: "10mb.ts", label: "10 MB (TS)", make: () => typescript(10 << 20) },
   { name: "50mb.ts", label: "50 MB (TS)", make: () => typescript(50 << 20) },
   {
     name: "1m-lines.ts",
@@ -156,32 +187,6 @@ const FILES = [
 
 // ---- main ---------------------------------------------------------------------
 
-// The version the runtime is told to expect, and `-V`'s answer (`sshClient.ts`).
-const FAKE_SSH_VERSION = "0.0p0-fake";
-const FAKE_SSH = `#!/bin/sh
-[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }
-control=''
-operation=''
-host=''
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
-    -O) operation="$2"; shift 2;;
-    -tt|-T|-q) shift;;
-    --) shift; break;;
-    *) host="$1"; shift;;
-  esac
-done
-marker="\${control%/*}/fake-master"
-case "$operation" in
-  check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
-         echo "Master running (pid=4242)"; exit 0;;
-  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
-esac
-[ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && : > "$marker"
-exec /bin/sh -c "$1"
-`;
 const bin = join(scratch, "bin");
 mkdirSync(bin, { recursive: true });
 writeFileSync(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
@@ -196,7 +201,7 @@ const ssh = new SshRuntime({
   tmux: {
     tool: "tmux",
     version: "3.7c",
-    directory: ".devhub-server/tmux",
+    directory: deliveredDirectory("tmux"),
     tarball: () => Promise.reject(new Error("no tmux in the bench")),
   },
 });
@@ -207,7 +212,7 @@ const runtimes = {
     pollMs: 60_000,
     onChange: (change) => {
       if (fileEvents !== undefined && !fileEvents.isDestroyed())
-        fileEvents.send(CHANNELS.editorFileChanged, {
+        fileEvents.send(EDITOR_FILE_CALLS.onEditorFileChanged.channel, {
           file: { on: "machine", path: change.path },
           read: change.read,
         });
@@ -227,68 +232,118 @@ const hotExit = new hotExitModule.EditorHotExit(join(scratch, "profile"), 0);
 
 function answerTheEditorPage() {
   ipcMain.on("editor-test:channels", (event) => {
-    event.returnValue = CHANNELS;
+    event.returnValue = {
+      ...channelsOf(
+        CLIPBOARD_CALLS,
+        CONTEXT_MENU_CALLS,
+        PROJECTION_CALLS,
+        PANE_CALLS,
+        WINDOW_CALLS,
+        EDITORS_CALLS,
+        COMMAND_LINE_CALLS,
+        COMMAND_RUN_CALLS,
+        EDITOR_FILE_CALLS,
+        EDITOR_GIT_CALLS,
+        EDITOR_HOST_CALLS,
+        // Last: an Editor's own `runBoundCommand`, not the document's.
+        EDITOR_CALLS,
+      ),
+      extensionHostPort: EXTENSION_HOST_PORT_CHANNEL,
+    };
   });
   ipcMain.on("editor-test:failure", (_event, error) => {
     log(`# page failure: ${String(error?.message ?? error)}`);
   });
-  ipcMain.handle(CHANNELS.getEditorStart, () => ({
+  ipcMain.handle(EDITOR_CALLS.getEditorStart.channel, () => ({
     root: WORK,
     home: scratch,
     options: {},
     commands: [],
   }));
-  ipcMain.handle(CHANNELS.getEditorTheme, () => ({
-    theme: editorTheme(DEVHUB_THEMES.find((t) => t.name === "DevHub Light")),
-    fontFamily: "monospace",
-    fontSize: 13,
+  ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
+    event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
+      theme: editorTheme(DEVHUB_THEMES.find((t) => t.name === "DevHub Light")),
+      fontFamily: "monospace",
+      fontSize: 13,
+    });
+  });
+  ipcMain.on(EDITOR_CALLS.saveEditorSession.channel, () => undefined);
+  // What the page waits for before its first step: the settings' layers, the
+  // person's bindings (none) and DevHub's own commands (none).
+  const settings = {
+    declarations: [],
+    file: { global: {}, languages: {} },
+    workspaces: {},
+    run: { global: {}, languages: {} },
+    untrusted: {},
+  };
+  const publishSettings = (sender) =>
+    sender.send(EDITORS_CALLS.onEditorSettings.channel, settings);
+  ipcMain.on(EDITORS_CALLS.onEditorSettings.channel, (event) => {
+    publishSettings(event.sender);
+  });
+  ipcMain.on(EDITOR_CALLS.setEditorSetting.channel, (event, key, value) => {
+    settings.run.global[key] = value;
+    publishSettings(event.sender);
+  });
+  ipcMain.on(EDITORS_CALLS.onEditorKeybindings.channel, (event) => {
+    event.sender.send(EDITORS_CALLS.onEditorKeybindings.channel, {
+      bindings: [],
+      taken: [],
+      places: PLACES,
+    });
+  });
+  ipcMain.handle(COMMAND_LINE_CALLS.commandLineNow.channel, () => ({
+    entries: [],
+    extensionEditorCommands: [],
   }));
-  ipcMain.on(CHANNELS.saveEditorSession, () => undefined);
-  ipcMain.handle(CHANNELS.readClipboard, () => "");
-  ipcMain.handle(CHANNELS.writeClipboard, () => undefined);
-  ipcMain.handle(CHANNELS.readEditorFile, async (_event, file, ...rest) => {
-    const t0 = performance.now();
-    const read = await runtimes[on].read(file.path, rest[0], rest[1] === true);
-    mainTime.read = performance.now() - t0;
-    return read;
-  });
-  ipcMain.handle(CHANNELS.writeEditorFile, async (_event, request) => {
-    const t0 = performance.now();
-    const { file, ...write } = request;
-    const written = await runtimes[on].write({ ...write, path: file.path });
-    mainTime.write = performance.now() - t0;
-    return written;
-  });
-  ipcMain.on(CHANNELS.watchEditorFiles, (event, files) => {
+  // The files are in no checkout: git says nothing of them.
+  ipcMain.on(EDITOR_GIT_CALLS.followEditorGit.channel, () => undefined);
+  ipcMain.handle(CLIPBOARD_CALLS.readClipboard.channel, () => "");
+  ipcMain.handle(CLIPBOARD_CALLS.writeClipboard.channel, () => undefined);
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.readEditorFile.channel,
+    async (_event, file, ...rest) => {
+      const t0 = performance.now();
+      const read = await runtimes[on].read(
+        file.path,
+        rest[0],
+        rest[1] === true,
+      );
+      mainTime.read = performance.now() - t0;
+      return read;
+    },
+  );
+  ipcMain.handle(
+    EDITOR_FILE_CALLS.writeEditorFile.channel,
+    async (_event, request) => {
+      const t0 = performance.now();
+      const { file, ...write } = request;
+      const written = await runtimes[on].write({ ...write, path: file.path });
+      mainTime.write = performance.now() - t0;
+      return written;
+    },
+  );
+  ipcMain.on(EDITOR_FILE_CALLS.watchEditorFiles.channel, (event, files) => {
     fileEvents = event.sender;
     runtimes[on].watch(files.map((file) => file.path));
   });
-  ipcMain.on(CHANNELS.editorModified, () => undefined);
-  // Hot exit, whichever way the page sends it (the whole list before
-  // per-buffer backups, or a buffer at a time).
-  if (CHANNELS.saveEditorHotExit !== undefined) {
-    ipcMain.on(CHANNELS.saveEditorHotExit, (_event, buffers) => {
-      const t0 = performance.now();
-      hotExit.set(WORK, hotExitModule.hotExitBuffers(buffers));
-      hotExit.flush();
-      mainTime.backup = performance.now() - t0;
-    });
-  } else {
-    ipcMain.on(CHANNELS.backupEditorBuffer, (_event, backup) => {
-      const t0 = performance.now();
-      hotExit.backup(WORK, hotExitModule.hotExitBackup(backup));
-      mainTime.backup = performance.now() - t0;
-    });
-    ipcMain.on(CHANNELS.discardEditorBackup, (_event, number) => {
-      hotExit.discard(WORK, number);
-    });
-  }
-  ipcMain.handle(CHANNELS.listEditorDirectory, () => ({
+  ipcMain.on(EDITOR_CALLS.tellEditorModified.channel, () => undefined);
+  // Hot exit, a buffer at a time.
+  ipcMain.on(EDITOR_CALLS.backupEditorBuffer.channel, (_event, ...given) => {
+    const t0 = performance.now();
+    hotExit.backup(WORK, ...EDITOR_CALLS.backupEditorBuffer.heard(given));
+    mainTime.backup = performance.now() - t0;
+  });
+  ipcMain.on(EDITOR_CALLS.discardEditorBackup.channel, (_event, number) => {
+    hotExit.discard(WORK, number);
+  });
+  ipcMain.handle(EDITOR_FILE_CALLS.listEditorDirectory.channel, () => ({
     kind: "entries",
     entries: [],
   }));
-  ipcMain.on(CHANNELS.watchEditorDirectories, () => undefined);
-  ipcMain.handle(CHANNELS.askEditor, () => 0);
+  ipcMain.on(EDITOR_FILE_CALLS.watchEditorDirectories.channel, () => undefined);
+  ipcMain.handle(EDITOR_CALLS.askEditor.channel, () => 0);
 }
 
 // ---- the page's side ------------------------------------------------------------
@@ -321,11 +376,14 @@ function benchPreload() {
       read,
       `readEditorFile: async (...args) => {
     times.asked = performance.now();
-    const answer = await ipcRenderer.invoke(channels.readEditorFile, args[0], args[1], args[2] === true);
+    const answer = await ipcRenderer.invoke(channels.readEditorFile, ...args);
     times.arrived = performance.now();
     return answer;
-  },
-  benchTimes: () => ({ ...times }),`,
+  },`,
+    )
+    .replace(
+      'exposeInMainWorld("devhub", {',
+      'exposeInMainWorld("devhub", {\n  benchTimes: () => ({ ...times }),',
     )
     .replace(
       'const channels = ipcRenderer.sendSync("editor-test:channels");',
@@ -339,7 +397,7 @@ function benchPreload() {
 async function main() {
   registerShellPageProtocol(PAGE.pathname, () => undefined);
   answerTheEditorPage();
-  await answerTheTree(ipcMain, new URL("main-out/", OUT));
+  const tree = await answerTheTree(ipcMain, new URL("main-out/", OUT));
   const preload = benchPreload();
   let win;
   const newWindow = () =>
@@ -371,8 +429,14 @@ async function main() {
   let gone = false;
   const fresh = async () => {
     win?.destroy();
+    // Its Editor was the page before's.
+    tree.layout = undefined;
     win = newWindow();
     await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
+    await until("the page", () =>
+      win.webContents.executeJavaScript(`!!window.devhubEditorProbe`),
+    );
+    await tree.showEditor();
     await until("the editor", () =>
       win.webContents.executeJavaScript(
         `!!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
@@ -390,6 +454,10 @@ async function main() {
     return total;
   };
   const message = () => inPage(`return probe.message() ?? "";`);
+  const written = async () => {
+    if (await inPage(`return probe.buffer().modified;`))
+      throw new Error(`not written: ${await message()}`);
+  };
 
   const results = [];
   const record = (file, runtime, step, ms, note = "") => {
@@ -473,7 +541,8 @@ async function main() {
     const text = spec.make();
     const path = join(WORK, spec.name);
     writeFileSync(path, text);
-    const lines = text.split("\n").length;
+    // Each ends its last line, which is no line of its own (`bufferText`).
+    const lines = text.split("\n").length - 1;
     const mb = (Buffer.byteLength(text) / (1 << 20)).toFixed(1);
     const file = `${spec.label} (${mb} MiB, ${String(lines)} lines)`;
     log(`# --- ${file}`);
@@ -494,10 +563,9 @@ async function main() {
         await key("x");
         await step(file, runtime, ":w", async () => {
           const ms = await inPage(`
-            return timed(() => probe.ex("w"), () => /written/u.test(probe.message() ?? "") || /^E/u.test(probe.message() ?? ""));
+            return timed(() => probe.ex("w"), () => !probe.buffer().modified || /^E/u.test(probe.message() ?? ""));
           `);
-          if (!/written/u.test(await message()))
-            throw new Error(await message());
+          await written();
           return { ms, note: `main ${mainTime.write.toFixed(0)} ms` };
         });
         continue;
@@ -531,7 +599,9 @@ async function main() {
       );
       await step(file, runtime, "n", () => key("n"));
       await step(file, runtime, "x (hlsearch off)", () => key("x"));
-      await inPage(`probe.ex("set hls"); await frame();`);
+      await inPage(
+        `probe.ex("set editor.highlight_search true"); await frame();`,
+      );
       await step(file, runtime, "x (hlsearch on: redraw)", () => key("x"));
       await step(file, runtime, "insert: type a key (mean of 20)", async () => {
         await key("i");
@@ -540,7 +610,9 @@ async function main() {
         await key("<Esc>");
         return total / 20;
       });
-      await inPage(`probe.ex("set nohls"); await frame();`);
+      await inPage(
+        `probe.ex("set editor.highlight_search false"); await frame();`,
+      );
       await step(file, runtime, "zM (close all folds)", () => keys(["z", "M"]));
       await step(file, runtime, "zR (open all folds)", () => keys(["z", "R"]));
       await step(file, runtime, "zc", async () => {
@@ -573,9 +645,9 @@ async function main() {
 
       await step(file, runtime, ":w", async () => {
         const ms = await inPage(`
-          return timed(() => probe.ex("w"), () => /written/u.test(probe.message() ?? "") || /^E/u.test(probe.message() ?? ""));
+          return timed(() => probe.ex("w"), () => !probe.buffer().modified || /^E/u.test(probe.message() ?? ""));
         `);
-        if (!/written/u.test(await message())) throw new Error(await message());
+        await written();
         return { ms, note: `main ${mainTime.write.toFixed(0)} ms` };
       });
     }

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROFILE, profileLocations } from "../model/profile.js";
-import { makeScratchDir, removeScratchDir } from "../model/testScratch.js";
+import { makeScratchDir, removeScratchDir } from "../model/scratch.testKit.js";
 import { seedProfileSettings } from "./profileSeed.js";
 
 describe("a new profile's first settings", () => {

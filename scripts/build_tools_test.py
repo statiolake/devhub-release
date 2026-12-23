@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""DevHub's tools: their key, their tarball's layout, and the workflow that
-builds them on CI.
+"""DevHub's tools: their keys, their cache, and the workflow that builds them
+on CI.
 
-`scripts/build_tools.py` builds the tarballs (or takes them from its cache,
+`scripts/build_tools.py` builds each tool (or takes it from its cache,
 by key), `apps/desktop/scripts/fetch-binaries.mjs` runs it for every target
 the app carries, and `.github/workflows/tools.yml` builds each target on a
 runner of its own and hands it to the jobs that build the app in the same
@@ -15,26 +15,33 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import build_recipe
 import build_tools
+from build_recipe import BuildFailed
 from build_tools import (
-	INPUTS,
+	MANIFEST,
 	MODULES,
+	TARGETS,
 	TOOLS,
 	assessment_hint,
-	check_layout,
-	input_files,
-	pack,
-	tarball_name,
+	start_cost_said,
+	step_times,
+	cached_part,
+	check_part,
+	container,
+	ensure,
+	manifest_of,
+	part_path,
 	tool_key,
 	tools_key,
-	top_level_dir,
 )
-from build_tmux import TARGETS
 from product_metadata import PRODUCT
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -119,7 +126,6 @@ class Pins(unittest.TestCase):
 
 	def test_rg_is_pinned_for_every_target_by_url_and_sha256(self) -> None:
 		self.assertTrue(PRODUCT["rgVersion"])
-		self.assertEqual(set(PRODUCT["rgDownloadUrls"]), set(TARGETS))
 		self.assertEqual(set(PRODUCT["rgDownloadSha256"]), set(TARGETS))
 		for target, url in PRODUCT["rgDownloadUrls"].items():
 			with self.subTest(target=target):
@@ -142,48 +148,67 @@ class Pins(unittest.TestCase):
 			self.assertFalse(key.endswith("DownloadUrlTemplate"), key)
 
 
-class Names(unittest.TestCase):
-	def test_names(self) -> None:
-		self.assertEqual(tarball_name("linux-x64", "0123abcd"), "devhub-tools-linux-x64-0123abcd.tar.gz")
-		self.assertEqual(top_level_dir("linux-arm64"), "devhub-tools-linux-arm64")
-
-
 class Key(unittest.TestCase):
-	def test_is_the_digest_of_every_build_input(self) -> None:
-		names = {path.relative_to(REPO_ROOT).as_posix() for path in input_files()}
-		for script in ("build_tools.py", "build_tmux.py", "build_bash.py", "build_openssh.py", "check_baseline_cpu.py"):
-			with self.subTest(script=script):
-				self.assertIn(f"scripts/{script}", names)
-		self.assertIn("scripts/tools-build.Dockerfile", names)
-		patches = {path.name for path in (REPO_ROOT / "scripts" / "tmux-patches").glob("*.patch")}
-		self.assertTrue(patches)
-		for patch in patches:
-			self.assertIn(f"scripts/tmux-patches/{patch}", names)
-		self.assertIn("scripts/tmux-patches/*.patch", INPUTS["tmux"])
+	"""What moves a key is `build_recipe_test.py`'s; this is who is given which."""
 
-	def test_each_tool_is_keyed_by_what_its_build_reads(self) -> None:
-		# A change to one tool's own script builds that tool again, and takes
-		# the others from the cache; a change to what every tool reads builds all.
-		self.assertEqual(set(MODULES), set(TOOLS))
-		self.assertEqual(set(INPUTS), {"tools", "tarball", *TOOLS})
-		shared = {path.relative_to(REPO_ROOT).as_posix() for path in input_files(("tools",))}
-		self.assertIn("scripts/build_tmux.py", shared)
-		self.assertIn("scripts/tools-build.Dockerfile", shared)
-		for tool in TOOLS:
-			with self.subTest(tool=tool):
-				self.assertRegex(tool_key(tool), r"^[0-9a-f]{20}$")
-				own = {path.relative_to(REPO_ROOT).as_posix() for path in input_files((tool,))}
-				self.assertTrue(own)
-				self.assertNotIn("scripts/build_tools.py", own | shared)
-		self.assertEqual(len({tool_key(tool) for tool in TOOLS}), len(TOOLS))
+	def setUp(self) -> None:
+		tool_key.cache_clear()
+		self.addCleanup(tool_key.cache_clear)
 
-	def test_is_stable_and_short(self) -> None:
-		self.assertRegex(tools_key(), r"^[0-9a-f]{20}$")
-		self.assertEqual(tools_key(), tools_key())
+	def keys(self) -> dict[tuple[str, str], str]:
+		tool_key.cache_clear()
+		return {(target, tool): tool_key(target, tool) for target in TARGETS for tool in TOOLS}
 
-	def test_ci_keys_its_cache_on_it(self) -> None:
+	def test_every_tool_of_every_target_has_its_own(self) -> None:
+		keys = self.keys()
+		self.assertEqual(len(set(keys.values())), len(TARGETS) * len(TOOLS))
+		for key in keys.values():
+			self.assertRegex(key, r"^[0-9a-f]{20}$")
+
+	def test_is_the_same_wherever_it_is_asked(self) -> None:
+		# A Mac asks for the linux-x64 build a container or a CI runner of that
+		# architecture made.
+		keys = self.keys()
+		for system, machine in (("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64")):
+			with self.subTest(system=system, machine=machine), mock.patch("platform.system", return_value=system), (
+				mock.patch("platform.machine", return_value=machine)
+			), mock.patch("shutil.which", return_value=None), mock.patch.dict("os.environ", {"PATH": "/x"}, clear=True):
+				self.assertEqual(self.keys(), keys)
+
+	def test_the_container_is_in_every_linux_key_and_in_no_other(self) -> None:
+		before = self.keys()
+		with mock.patch.object(build_tools, "container", return_value="FROM another\n"):
+			after = self.keys()
+		moved = {target for (target, tool), key in after.items() if key != before[target, tool]}
+		still = {target for (target, tool), key in after.items() if key == before[target, tool]}
+		self.assertEqual((moved, still), ({"linux-x64", "linux-arm64"}, {"darwin-arm64"}))
+
+	def test_the_container_is_the_dockerfile_without_its_comments(self) -> None:
+		text = container()
+		self.assertTrue(text.startswith("FROM ubuntu:24.04@sha256:"), text)
+		self.assertIn("musl-tools", text)
+		self.assertNotIn("#", text)
+		with tempfile.TemporaryDirectory() as directory:
+			copy = Path(directory) / "Dockerfile"
+			copy.write_text("# syntax=x\n\nFROM a  \n# Why.\nRUN b \\\n\t# and c\n\tc\n")
+			with mock.patch.object(build_tools, "DOCKERFILE", copy):
+				self.assertEqual(container(), "FROM a\nRUN b \\\n\tc\n")
+
+	def test_a_change_to_one_tool_builds_that_one_again(self) -> None:
+		before = self.keys()
+		with mock.patch.object(MODULES["bash"], "VERSION", "5.3.21"):
+			after = self.keys()
+		self.assertEqual({tool for (target, tool), key in after.items() if key != before[target, tool]}, {"bash"})
+
+	def test_ci_keeps_a_targets_tools_under_their_keys_and_the_check_they_passed(self) -> None:
+		one = tools_key(["linux-x64"])
+		self.assertRegex(one, r"^[0-9a-f]{20}$")
+		self.assertEqual(len({one, tools_key(["linux-arm64"]), tools_key(["darwin-arm64"]), tools_key(TARGETS)}), 4)
+		# A check made stricter is asked of a build that passed the one before.
+		with mock.patch.object(build_recipe, "code_of", return_value="another"):
+			self.assertNotEqual(tools_key(["linux-x64"]), one)
 		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
-		self.assertIn("scripts/build_tools.py --print-key", workflow)
+		self.assertIn("scripts/build_tools.py --print-key ${{ matrix.target }}", workflow)
 		self.assertIn("actions/cache@", workflow)
 		self.assertIn("~/.cache/devhub/tools", workflow)
 		self.assertNotIn("hashFiles(", workflow)
@@ -193,106 +218,262 @@ class Assessment(unittest.TestCase):
 	def test_a_slow_first_start_names_the_setting_that_stops_it(self) -> None:
 		hint = assessment_hint((0.25, 0.004))
 		assert hint is not None
+		self.assertIn("each configure waits for that once per program it links", hint.lower())
 		self.assertIn("Developer Tools", hint)
 		self.assertIn("Privacy & Security", hint)
 		self.assertIn("spctl developer-mode enable-terminal", hint)
 
 	def test_says_nothing_when_a_new_program_starts_as_fast_as_an_old_one(self) -> None:
 		self.assertIsNone(assessment_hint((0.006, 0.004)))
-		self.assertIsNone(assessment_hint(None))
+
+	def test_what_starting_a_program_costs_is_said_either_way(self) -> None:
+		said = start_cost_said("linux-x64", (0.25, 0.004))
+		self.assertIn("linux-x64: a program starts in 4.0 ms here", said)
+		self.assertIn("250.0 ms the first time", said)
 
 
-class Configure(unittest.TestCase):
-	def test_answers_are_kept_only_for_autoconf_and_reused_when_they_hold(self) -> None:
-		import os
-		import subprocess
-		from unittest import mock
+class StepTimes(unittest.TestCase):
+	"""Where a slow build spends its time is read off its output."""
 
-		import build_tmux
-
-		with tempfile.TemporaryDirectory() as directory:
-			tree = Path(directory) / "pkg-1.0"
-			tree.mkdir()
-			store = Path(directory) / "store"
-			script = tree / "configure"
-			script.write_text(
-				"#!/bin/sh\n# Generated by GNU Autoconf 2.72.\n"
-				'for a; do case $a in --cache-file=*) f=${a#--cache-file=};; esac; done\n'
-				'if [ -s "$f" ]; then echo reused >> "$0.runs"; else echo asked >> "$0.runs"; fi\n'
-				'echo ac_cv_x=yes > "$f"\n'
-			)
-			script.chmod(0o755)
-			env = dict(os.environ, CC="cc")
-			with mock.patch.dict(os.environ, {build_tmux.CONFIGURE_CACHE_VARIABLE: str(store)}):
-				build_tmux.configure(["./configure"], tree, env, ["a"])
-				build_tmux.configure(["./configure"], tree, env, ["a"])
-				build_tmux.configure(["./configure"], tree, dict(env, CFLAGS="-O0"), ["a"])
-				# A library built before it into the prefix changed (LibreSSL, for OpenSSH).
-				build_tmux.configure(["./configure"], tree, env, ["b"])
-			self.assertEqual((tree / "configure.runs").read_text().split(), ["asked", "reused", "asked", "asked"])
-			self.assertEqual(len(list(store.glob("pkg-1.0-*.cache"))), 3)
-
-			# zlib's configure is not autoconf's, and refuses an option it does not know.
-			script.write_text('#!/bin/sh\n[ $# -eq 0 ] || exit 1\n')
-			with mock.patch.dict(os.environ, {build_tmux.CONFIGURE_CACHE_VARIABLE: str(store)}):
-				build_tmux.configure(["./configure"], tree, env, ["a"])
-			script.write_text("#!/bin/sh\nexit 3\n")
-			with self.assertRaises(subprocess.CalledProcessError):
-				build_tmux.configure(["./configure"], tree, env, ["a"])
-
-	def test_make_jobs_is_the_share_build_tools_gives(self) -> None:
-		import os
-		from unittest import mock
-
-		import build_tmux
-
-		with mock.patch.dict(os.environ, {build_tmux.MAKE_JOBS_VARIABLE: "3"}):
-			self.assertEqual(build_tmux.make_jobs(), 3)
-		with mock.patch.dict(os.environ, {build_tmux.MAKE_JOBS_VARIABLE: ""}):
-			self.assertEqual(build_tmux.make_jobs(), build_tmux.available_cpus())
-
-
-class Layout(unittest.TestCase):
-	def setUp(self) -> None:
-		self.work = Path(tempfile.mkdtemp())
-
-	def tool_tarball(self, tool: str) -> Path:
-		path = self.work / f"devhub-{tool}-linux-x64-{TOOLS[tool]}.tar.gz"
-		with tarfile.open(path, "w:gz") as archive:
-			info = tarfile.TarInfo(f"devhub-{tool}-linux-x64/bin/{tool}")
-			info.mode = 0o755
-			archive.addfile(info, io.BytesIO(b""))
-		return path
-
-	def test_pack_writes_what_check_layout_and_the_app_read(self) -> None:
-		built = {tool: self.tool_tarball(tool) for tool in TOOLS}
-		tarball = pack("0123abcd", "linux-x64", built, self.work / "out")
-		self.assertEqual(tarball.name, "devhub-tools-linux-x64-0123abcd.tar.gz")
-		manifest = check_layout(tarball, "linux-x64", "0123abcd")
-		self.assertEqual(manifest["key"], "0123abcd")
-		self.assertEqual(manifest["platform"], "linux-x64")
+	def test_a_line_per_package_with_each_step_in_the_order_it_ran(self) -> None:
 		self.assertEqual(
-			{tool: entry["file"] for tool, entry in manifest["tools"].items()},
-			{tool: path.name for tool, path in built.items()},
+			step_times({
+				("openssh", "download"): 1.25,
+				("zlib 1.4", "configure"): 0.6,
+				("libressl 4.4.1", "configure"): 12.6,
+				("zlib 1.4", "compile"): 2.0,
+				("libressl 4.4.1", "compile"): 185.0,
+			}),
+			"    openssh         download 1.2s\n"
+			"    zlib 1.4        configure 0.6s, compile 2.0s\n"
+			"    libressl 4.4.1  configure 13s, compile 3m05s",
 		)
 
-	def test_refuses_a_tool_tarball_that_is_not_what_tools_json_states(self) -> None:
-		built = {tool: self.tool_tarball(tool) for tool in TOOLS}
-		tarball = pack("0123abcd", "linux-x64", built, self.work / "out")
-		with self.assertRaises(SystemExit):
-			check_layout(tarball, "linux-x64", "another")
-		with tarfile.open(tarball) as archive:
-			members = [(m, archive.extractfile(m)) for m in archive.getmembers()]
-			contents = {m.name: (m, f.read() if f else b"") for m, f in members}
-		broken = self.work / "broken.tar.gz"
-		with tarfile.open(broken, "w:gz") as archive:
-			for name, (member, data) in contents.items():
-				if name.endswith(".tar.gz") and "bash" in name:
-					data = b"something else"
-					member.size = len(data)
-				archive.addfile(member, io.BytesIO(data))
-		with self.assertRaises(SystemExit):
-			check_layout(broken, "linux-x64", "0123abcd")
+
+class Cache(unittest.TestCase):
+	"""A tool is taken from the cache when what would be run is what was run, and never otherwise."""
+
+	def setUp(self) -> None:
+		self.work = Path(tempfile.mkdtemp(prefix="tools-test-"))
+		self.addCleanup(lambda: shutil.rmtree(self.work, ignore_errors=True))
+		self.cache = self.work / "cache"
+		self.cache.mkdir()
+
+	def make(self, target: str, tool: str) -> Path:
+		"""What a build of `tool` leaves in the cache, with nothing in its files."""
+		recipe = MODULES[tool].recipe(target)
+		part = part_path(self.cache, target, tool)
+		part.mkdir()
+		tarball = part / recipe.tarball
+		with tarfile.open(tarball, "w:gz") as tar:
+			for name, entry in recipe.contents.items():
+				info = tarfile.TarInfo(f"{recipe.top}/{name}" + ("/x" if entry.mode is None else ""))
+				info.mode = entry.mode or 0o644
+				tar.addfile(info, io.BytesIO(b""))
+		(part / MANIFEST).write_text(json.dumps(manifest_of(target, tool, tarball)))
+		return tarball
+
+	def test_a_build_of_the_same_key_is_taken(self) -> None:
+		tarball = self.make("linux-x64", "bash")
+		self.assertEqual(cached_part(self.cache, "linux-x64", "bash"), tarball)
+		self.assertIsNone(cached_part(self.cache, "linux-arm64", "bash"))
+		self.assertIsNone(cached_part(self.cache, "linux-x64", "tmux"))
+
+	def test_one_that_does_not_read_back_is_built_again(self) -> None:
+		def wrong_bytes(tarball: Path) -> None:
+			tarball.write_bytes(tarball.read_bytes() + b"x")
+
+		def another_key(tarball: Path) -> None:
+			stated = json.loads((tarball.parent / MANIFEST).read_text())
+			(tarball.parent / MANIFEST).write_text(json.dumps({**stated, "key": "another"}))
+
+		def no_manifest(tarball: Path) -> None:
+			(tarball.parent / MANIFEST).unlink()
+
+		def no_tarball(tarball: Path) -> None:
+			tarball.unlink()
+
+		for broken in (wrong_bytes, another_key, no_manifest, no_tarball):
+			with self.subTest(broken=broken.__name__):
+				tarball = self.make("linux-x64", "bash")
+				broken(tarball)
+				with self.assertRaises(BuildFailed):
+					check_part(tarball.parent, "linux-x64", "bash")
+				with mock.patch.object(build_tools, "say") as said:
+					self.assertIsNone(cached_part(self.cache, "linux-x64", "bash"))
+				self.assertIn("no use and was deleted", said.call_args.args[0])
+				self.assertFalse(tarball.parent.exists())
+
+	def test_only_what_is_missing_is_built(self) -> None:
+		taken = self.make("linux-x64", "tmux")
+		asked = []
+
+		def build(target: str, missing: list[str], *_: object) -> None:
+			asked.append((target, missing))
+			for tool in missing:
+				self.make(target, tool)
+
+		with mock.patch.object(build_tools, "build", build), mock.patch.object(build_tools, "say"):
+			tarballs = ensure("linux-x64", ["tmux", "bash"], self.cache, self.work, False, 1)
+			ensure("linux-x64", ["tmux", "bash"], self.cache, self.work, False, 1)
+		self.assertEqual(asked, [("linux-x64", ["bash"])])
+		self.assertEqual(tarballs["tmux"], taken)
+		self.assertEqual(tarballs["bash"].parent, part_path(self.cache, "linux-x64", "bash"))
+
+	def test_cached_takes_what_is_there_and_never_builds(self) -> None:
+		# CI's road on a cache hit: what it hands on without the CPU check is
+		# what passed it before, so nothing may be built on that road.
+		def ensured() -> dict[str, Path]:
+			return ensure("linux-x64", ["tmux", "bash"], self.cache, self.work, False, 1, cached=True)
+
+		with mock.patch.object(build_tools, "build", side_effect=AssertionError), mock.patch.object(build_tools, "say"):
+			tarballs = {tool: self.make("linux-x64", tool) for tool in ("tmux", "bash")}
+			self.assertEqual(ensured(), tarballs)
+			tarballs["bash"].write_bytes(b"damaged")
+			for _ in range(2):
+				with self.assertRaisesRegex(SystemExit, "has no bash of linux-x64 .*--cached builds nothing"):
+					ensured()
+
+	def test_a_tool_is_built_from_its_recipe_with_the_machines_named_variables(self) -> None:
+		# The one road from here to a build: `perform`, given the recipe the key
+		# is the digest of.
+		performed = []
+
+		def perform(recipe: build_recipe.Recipe, machine: build_recipe.Machine) -> Path:
+			performed.append((recipe, machine))
+			for phase in ("patch", "patch", "configure"):
+				with machine.step("bash 5.3", phase):
+					pass
+			made = self.make("linux-x64", "bash")
+			shutil.move(str(made), machine.out / made.name)
+			shutil.rmtree(made.parent)
+			return machine.out / made.name
+
+		with mock.patch.object(build_recipe, "perform", perform), mock.patch.object(build_tools, "say") as said, (
+			mock.patch.object(build_tools, "fetch_all")
+		), mock.patch("shutil.which", return_value="/usr/bin/musl-gcc"), mock.patch.dict(
+			"os.environ", {"PATH": "/usr/bin", "HOME": "/home/user", "CFLAGS": "-O0"}, clear=True
+		):
+			build_tools.build_tool("linux-x64", "bash", self.cache, self.work, 3)
+		((recipe, machine),) = performed
+		self.assertEqual(recipe, MODULES["bash"].recipe("linux-x64"))
+		self.assertEqual(machine.variables, {"PATH": "/usr/bin", "HOME": "/home/user"})
+		self.assertIsNotNone(cached_part(self.cache, "linux-x64", "bash"))
+		# What each step took: on the console, and in the log.
+		console = said.call_args.args[0]
+		self.assertRegex(
+			console,
+			r"^linux-x64: bash built in 0\.\ds\n    bash {6}download 0\.0s\n    bash 5\.3  patch 0\.0s, configure 0\.0s$",
+		)
+		log = (self.work / "logs" / "linux-x64-bash.log").read_text()
+		self.assertIn("== bash 5.3: configure\n== bash 5.3: configure took 0.0s\n", log)
+		self.assertTrue(log.endswith("Each step took:\n" + console.split("\n", 1)[1] + "\n"), log)
+		self.assertEqual([path for path in self.cache.iterdir() if path.name.startswith(".")], [])
+
+	def test_the_checkouts_own_directories_are_not_on_the_path_a_build_is_given(self) -> None:
+		# What pnpm puts first: a build started from another worktree asks
+		# configure's questions with the same PATH, and takes the kept answers.
+		def path(checkout: Path, *more: str) -> str:
+			entries = ["./node_modules/.bin", f"{checkout}/node_modules/.bin", *more, "", "/usr/bin", "/bin"]
+			with mock.patch.object(build_tools, "REPO_ROOT", checkout.resolve()), mock.patch.dict(
+				"os.environ", {"PATH": ":".join(entries)}, clear=True
+			):
+				return build_tools.machine_variables()["PATH"]
+
+		main, worktree, link = (self.work / name for name in ("main", "worktree", "link"))
+		(main / "node_modules" / ".bin").mkdir(parents=True)
+		worktree.mkdir()
+		# A worktree whose node_modules is another's, and a checkout reached by a link.
+		(worktree / "node_modules").symlink_to(main / "node_modules")
+		link.symlink_to(main)
+		self.assertEqual(path(main), "/usr/bin:/bin")
+		self.assertEqual(path(worktree), "/usr/bin:/bin")
+		self.assertEqual(path(main, f"{link}/node_modules/.bin"), "/usr/bin:/bin")
+		# One beside it whose name starts the same is not in it.
+		self.assertEqual(path(main, f"{main}-tools/bin"), f"{main}-tools/bin:/usr/bin:/bin")
+
+	def test_a_missing_compiler_is_said_with_how_to_get_it(self) -> None:
+		with mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(
+			build_tools.ToolFailed, "musl-gcc is not on the PATH: install it with"
+		):
+			build_tools.build_tool("linux-x64", "bash", self.cache, self.work, 3)
+
+
+class ToolsOfATarget(unittest.TestCase):
+	"""OpenSSH is the client of the machine the app runs on: it is built there, and for no host."""
+
+	def asked(self, host: str, *argv: str) -> dict[str, list[str]]:
+		"""What `build_tools.py ARGV` asks the cache or a build for, on a machine of `host`."""
+		found: dict[str, list[str]] = {}
+
+		def ensure(target: str, tools: list[str], *_: object) -> dict[str, Path]:
+			found[target] = tools
+			return {}
+
+		with tempfile.TemporaryDirectory() as cache, mock.patch.object(build_tools, "host_target", return_value=host), (
+			mock.patch.object(build_tools, "ensure", ensure)
+		), mock.patch.object(build_tools, "say"), mock.patch(
+			"sys.argv", ["build_tools.py", *argv, "--cache-dir", cache, "--work-dir", cache]
+		):
+			self.assertEqual(build_tools.main(), 0)
+		return found
+
+	def test_a_mac_builds_no_openssh_for_linux(self) -> None:
+		self.assertEqual(
+			self.asked("darwin-arm64", "darwin-arm64", "linux-x64", "linux-arm64"),
+			{
+				"darwin-arm64": ["tmux", "bash", "openssh"],
+				"linux-x64": ["tmux", "bash"],
+				"linux-arm64": ["tmux", "bash"],
+			},
+		)
+
+	def test_a_linux_machine_builds_it_for_itself_alone(self) -> None:
+		self.assertEqual(
+			self.asked("linux-x64", "linux-x64", "linux-arm64"),
+			{"linux-x64": ["tmux", "bash", "openssh"], "linux-arm64": ["tmux", "bash"]},
+		)
+
+	def test_ci_builds_every_tool_of_the_target_its_runner_is(self) -> None:
+		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
+		steps = [line for line in workflow.splitlines() if "build_tools.py" in line and "--out-dir" in line]
+		# One builds, one takes a cache hit.
+		self.assertEqual(["--cached" in step for step in steps], [False, True])
+		for step in steps:
+			self.assertNotIn("--tools", step)
+		for target in TARGETS:
+			with self.subTest(target=target):
+				self.assertEqual(self.asked(target, target), {target: ["tmux", "bash", "openssh"]})
+
+	def test_one_that_is_named_is_built_wherever_it_is_asked(self) -> None:
+		self.assertEqual(self.asked("darwin-arm64", "linux-x64", "--tools", "openssh"), {"linux-x64": ["openssh"]})
+
+
+class InAContainer(unittest.TestCase):
+	def test_docker_builds_what_the_key_has_and_runs_the_missing_tools_only(self) -> None:
+		ran = []
+
+		def run(argv: list[str], **given: object) -> mock.Mock:
+			ran.append((argv, given))
+			if "run" in argv:
+				# What the build inside says it took.
+				(times.parent).mkdir(parents=True)
+				times.write_text("linux-arm64: bash built in 3m05s\n    bash 5.3  configure 2m01s")
+			return mock.Mock(returncode=0, stdout="", stderr="")
+
+		with tempfile.TemporaryDirectory() as directory, mock.patch.object(build_tools, "say") as said, mock.patch(
+			"shutil.which", return_value="/docker"
+		), mock.patch.object(build_tools.subprocess, "run", run):
+			times = Path(directory) / "container-linux-arm64" / "build" / "logs" / "linux-arm64-bash.times"
+			build_tools.build_in_container("linux-arm64", ["bash"], Path(directory) / "cache", Path(directory), 2)
+		self.assertEqual(said.call_args.args[0], "linux-arm64: bash built in 3m05s\n    bash 5.3  configure 2m01s")
+		_, (building, given), (running, _) = ran
+		self.assertEqual(building[1:4], ["build", "--platform", "linux/arm64"])
+		self.assertEqual(given["input"], container().encode())
+		self.assertIn(building[building.index("--tag") + 1], running)
+		inside = running[running.index("/src/scripts/build_tools.py") + 1 :]
+		self.assertEqual(inside[:3], ["linux-arm64", "--tools", "bash"])
+		self.assertIn("--locked", inside)
 
 
 class Workflow(unittest.TestCase):
@@ -358,8 +539,8 @@ class BaselineTest(unittest.TestCase):
 	def test_flags_pin_the_baseline(self):
 		import build_tmux as t
 
-		self.assertIn("-march=x86-64 ", t.BASELINE_CFLAGS["x86_64"])
-		self.assertIn("-march=armv8-a ", t.BASELINE_CFLAGS["aarch64"])
+		self.assertIn("-march=x86-64 ", t.BASELINE_CFLAGS["x64"])
+		self.assertIn("-march=armv8-a ", t.BASELINE_CFLAGS["arm64"])
 
 	def test_a_musl_binary_is_started_in_the_musl_root_with_its_lib(self):
 		# Node's musl builds: their loader is not on a glibc runner, and their
@@ -398,11 +579,39 @@ class BaselineTest(unittest.TestCase):
 				(["-L", "/alpine", "-E", f"LD_LIBRARY_PATH={top / 'lib'}"], None),
 			)
 
+	def test_only_a_build_that_was_checked_goes_on_unchecked(self):
+		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
+		steps = {
+			step.split("\n", 1)[0].strip(): step
+			for step in workflow.split("      - name: ")[1:]
+		}
+		missed = "steps.cache.outputs.cache-hit != 'true'"
+		for name in ("Install the musl toolchain", "Build the tools", "Check every binary runs on a baseline CPU"):
+			self.assertIn(missed, steps[name], name)
+		self.assertIn("steps.cache.outputs.cache-hit == 'true'", steps["Take the tools from the cache"])
+		self.assertIn("--cached", steps["Take the tools from the cache"])
+		# The cache's own key alone: an older build is not a hit, and is not
+		# taken for one. It is saved when every step of the job succeeded.
+		self.assertIn("uses: actions/cache@v4", steps["Restore the tools build"])
+		self.assertNotIn("restore-keys", steps["Restore the tools build"])
+		self.assertNotIn("continue-on-error", workflow)
+
 	def test_tools_workflow_checks_on_the_baseline(self):
 		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
 		self.assertIn("scripts/check_baseline_cpu.py", workflow)
 		self.assertIn("--disasm", workflow)
 		# Ubuntu 26.04's GCC and musl libc.a default to x86-64-v3 (AVX2).
+		self.assertNotIn("runner: ubuntu-latest", workflow)
+
+	def test_ci_starts_host_tools_with_baseline_libraries(self):
+		workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+		job = workflow[workflow.index("\n  baseline-cpu:"):workflow.index("\n  test-desktop:")]
+		# It fetches binaries and starts them; it compiles nothing.
+		self.assertIn('go: "false"', job)
+		self.assertNotIn("pnpm run build", job)
+		self.assertIn("scripts/check_baseline_cpu.py", workflow)
+		# A glibc-linked binary is started with the runner's own glibc, and
+		# Ubuntu 26.04's runner installs its amd64v3 (AVX2) build.
 		self.assertNotIn("runner: ubuntu-latest", workflow)
 
 

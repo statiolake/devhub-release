@@ -93,6 +93,10 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   not needed.
 - One fact lives in one place; everything else derives from it (signatures
   from declarations, settings from the schema).
+- Hand a part over once it is made. Never pass around a part that may be "not
+  running yet" and leave each caller to check.
+- A comment says how things are now and why. What they used to be belongs in
+  the commit message.
 - Never swallow an anomaly. Something declared that is not working says so,
   with the reason, where the person looks.
 - A refusal or error is complete on its own. An Agent (or the person) reading

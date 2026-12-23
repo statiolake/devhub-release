@@ -6,10 +6,12 @@
  * and leaves every other region's (`PageHostPages.tsx`, `editor/page/hosts.ts`).
  */
 
+import { aWorkspaceId } from "../model/ids.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHANNELS } from "../ipc/contract.js";
 import { EXTENSION_HOST_PORT_MESSAGE } from "../ipc/extensionHost.js";
+import { EXTENSION_HOST_PORT_CHANNEL } from "../ipc/extensionHostPages.js";
 import { RegionInstance } from "../main/shell/regionInstances.js";
+import type { DocumentOutbox } from "../main/shell/documentOutbox.js";
 
 const listeners = vi.hoisted(
 	() => new Map<string, (event: unknown, ...args: unknown[]) => void>(),
@@ -50,15 +52,17 @@ describe("an instance's port to the extension hosts", () => {
 			isDestroyed: () => false,
 			postMessage: (channel: string, message: unknown, ports: unknown[]) =>
 				sent.push({ channel, message, ports }),
-		} as unknown as Electron.WebContents;
+		} as unknown as DocumentOutbox;
 		const end = { generation: 2, peer: { kind: "ui" } };
 		const port = { close: () => undefined };
-		new RegionInstance(7, "pageHost", "w1", () => contents).postPort(
-			end,
-			port as unknown as Electron.MessagePortMain,
-		);
+		new RegionInstance(
+			7,
+			"pageHost",
+			aWorkspaceId("w1"),
+			() => contents,
+		).postPort(end, port as unknown as Electron.MessagePortMain);
 		expect(sent).toHaveLength(1);
-		const listener = listeners.get(CHANNELS.extensionHostPort);
+		const listener = listeners.get(EXTENSION_HOST_PORT_CHANNEL);
 		if (listener === undefined) throw new Error("the preload never listened");
 		listener({ ports: sent[0]!.ports }, sent[0]!.message);
 		expect(posted).toEqual([

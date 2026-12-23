@@ -1,6 +1,6 @@
 /*
- * The cell grids (`painter.ts`): a terminal's. The grids are the programs'
- * colours; everything DevHub draws around them wears DevHub's own tokens.
+ * The terminal's cells (`painter.ts`): the programs' colours. Everything
+ * DevHub draws around them wears DevHub's own tokens.
  */
 
 /*
@@ -17,46 +17,29 @@
   unicode-range: U+23FB-23FE, U+2B58, U+E000-F8FF, U+F0000-FFFFD;
 }
 
-/* The I-beam over the cells, and only over them: what DevHub draws over the
-   text keeps the page's arrow (`tokens.css`). A link under the pointer
-   (`ControlTerminalSurface.tsx`) sets its own through `--grid-pointer`. */
-.grid-canvas {
-  cursor: var(--grid-pointer, text);
-}
-
 .grid-surface {
   position: absolute;
   inset: 0;
   font-variant-ligatures: none;
 }
 
-/* One stacking context per stacking order of the grids (`GridPainter.level`):
-   its grids stack inside it by `PART_Z`, never by their order in the page. */
-.grid-level {
-  position: absolute;
-  inset: 0;
-}
-
-/* A level is the whole surface's size and its own parts are where they are
-   drawn: the level itself lets the pointer through to what is under it,
-   its parts take it. */
-.grid-level {
-  pointer-events: none;
-}
-
-:where(.grid-level) > * {
-  pointer-events: auto;
-}
-
+/* The I-beam over the cells, and only over them: what DevHub draws over the
+   text keeps the page's arrow (`tokens.css`). A link under the pointer
+   (`terminal/control/pointedLinks.ts`) sets its own through `--grid-pointer`. */
 .grid-canvas {
+  cursor: var(--grid-pointer, text);
   position: absolute;
+  top: 0;
+  left: 0;
   image-rendering: auto;
 }
 
-/* A grid scrolling in pixels (`scrollGlide.ts`): its area, in which its
-   canvas and the ghost of its last view move by transforms only. */
+/* The screen's area while it scrolls (`scrollGlide.ts`): in it the canvas
+   and the ghost of the last view move by transforms only. */
 .grid-scroll-port {
   position: absolute;
+  top: 0;
+  left: 0;
   overflow: hidden;
 }
 

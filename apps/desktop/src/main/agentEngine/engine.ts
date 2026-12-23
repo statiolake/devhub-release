@@ -12,91 +12,64 @@
  *
  * - **The host.** For an Agent on this machine the engine follows the
  *   journal and writes to the host itself (`HostLink` on a `LocalRuntime` of
- *   its own); it asks main only where the host is and what its CLI is
- *   (`prepare-host`). For an Agent on another machine it follows the journal
- *   too, with a `HostLink` on main's runtime of that machine at one remove
+ *   its own); it asks main only where the host is (`prepare-host`) and, at
+ *   each start of its CLI, what that is (`cli`). So a conversation is read
+ *   whether or not anything can be started: what starts a program is main's
+ *   answer, which waits for the person's environment, and what runs here is
+ *   the host's scripts, on the system's programs alone. For an Agent on
+ *   another machine it follows the journal too, with a `HostLink` on main's runtime of that machine at one remove
  *   (`brokeredRuntime.ts`): main starts the stream, in the process host, and
  *   its bytes come here on a port without passing main. Every other host
  *   call of that Agent's is main's.
- * - **The pages.** The Agents page attaches over a `MessagePort` main handed
+ * - **The pages** (`enginePages.ts`). The Agents page attaches over a `MessagePort` main handed
  *   it (`page`): it is sent the snapshot and then the events of what it
  *   attached, batched per turn of this loop, without main.
  * - **What it keeps.** Nothing that a restart could lose: the journals are
- *   on disk, and a new engine replays each conversation from them. The
- *   usage-limit records are main's (`record`), handed over at `open`, and so
- *   are the held messages (`held`), each change of which the engine waits
- *   for main to have on disk (`keep-held`).
+ *   on disk, and a new engine replays each conversation from them. The held
+ *   messages are main's (`held`), handed over at `open`, and the engine waits
+ *   for main to have each change of them on disk (`keep-held`).
  */
 
+import type { CodexNow } from "../agent/conversation/agentAdapter.js";
+import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
+import { EnginePages, type EnginePort } from "./enginePages.js";
+import { mainsHost } from "./mainsHost.js";
+import type { AsideOutcome } from "../../model/aside.js";
 import { Buffer } from "node:buffer";
 
 import type { ConversationEvent } from "../../model/conversation.js";
-import type { AgentId } from "../../model/domain.js";
-import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
-import { CodexAdapter } from "../agent/conversation/codex/adapter.js";
-import { AcpAdapter } from "../agent/conversation/acp/adapter.js";
+import type { AgentId } from "../../model/ids.js";
 import {
 	AgentConversation,
-	hostOn,
-	openedLater,
-	type ConversationHost,
+	type ConversationSettings,
 } from "../agent/conversation/conversation.js";
-import { guiAgentCli, resumedId } from "../agent/conversation/hostCommand.js";
-import {
-	sdkBackendCommand,
-	type SdkLaunch,
-} from "../agent/conversation/claude/sdkBackend.js";
+import { hostOn, openedLater } from "../agent/conversation/conversationHost.js";
+import { adapterOf } from "../agent/conversation/agentAdapter.js";
 import {
 	HostLink,
-	openingFailure,
+	type HostRuntime,
 	type RestartedCli,
 } from "../agent/conversation/hostLink.js";
-import {
-	REAL_CLOCK,
-	type LimitResumeClock,
-	type LimitResumeRecord,
-} from "../agent/conversation/limitResume.js";
-import { CACHE_KEEP_OFF } from "../agent/conversation/cacheKeeper.js";
-import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
-import type { Runtime } from "../runtime/runtime.js";
-import type { AgentSessionCommand } from "../terminal/ports.js";
-import {
-	brokeredRuntime,
-	StreamBroker,
-	type StreamPort,
-} from "./brokeredRuntime.js";
+import { FactsTold } from "./factsTold.js";
+import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
+import { StreamBroker, type StreamPort } from "./brokeredRuntime.js";
 import {
 	errorFromWire,
 	errorToWire,
 	type CallMethod,
-	type CliProfile,
 	type EngineQuestion,
-	type EngineSettings,
-	type EngineToPage,
 	type FromEngine,
-	type HostMethod,
-	type JournalPlace,
-	type OpenSpec,
-	type PageToEngine,
+	type ConversationOpenSpec,
 	type PreparedHost,
 	type ToEngine,
 } from "./protocol.js";
 
-/** A page's end of its port, as both Electron's `MessagePortMain` and a test's fake are. */
-export interface EnginePort {
-	postMessage(message: EngineToPage): void;
-	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-	on(event: "close", listener: () => void): unknown;
-	start(): void;
-	close(): void;
-}
-
-export interface EngineOptions {
+export interface ConversationEngineOptions {
 	/** How a message reaches main. */
 	readonly post: (message: FromEngine) => void;
-	/** This machine, for the hosts of the Agents on it. */
-	readonly localRuntime: () => Runtime;
-	readonly clock?: LimitResumeClock;
+	/** This machine, for the hosts of the Agents on it: their scripts, which run in `SYSTEM_ENVIRONMENT`. */
+	readonly localRuntime: () => HostRuntime;
+	readonly clock?: Clock;
 	/** When a page's queued events are sent: after this turn of the loop; tests pass their own. */
 	readonly defer?: (send: () => void) => void;
 	/** How long a page's attach waits for main to open the conversation it names. */
@@ -105,79 +78,43 @@ export interface EngineOptions {
 
 interface Opened {
 	readonly conversation: AgentConversation;
-	record: LimitResumeRecord | undefined;
-	instructions: string | undefined;
-	/** The facts last told to main, as JSON: told again only when they change. */
-	told: string | undefined;
+	codex: CodexNow | undefined;
 }
 
-interface Page {
-	readonly port: EnginePort;
-	readonly agents: Set<AgentId>;
-	queued: [AgentId, number, ConversationEvent][];
-}
-
-const NO_SETTINGS: EngineSettings = {
+const NO_SETTINGS: ConversationSettings = {
 	limitResume: { enabled: false, message: "" },
-	cacheKeep: CACHE_KEEP_OFF,
+	sleep: SLEEP_OFF,
+	goal: { maxChecks: 1 },
+	loop: { maxRuns: 1, maxDays: 1 },
 };
 
-/**
- * The CLI an engine's host starts, at each start (`hostOn`), from main's
- * answers then: the CLI of the profile the Agent has now (`cli`), its environment (`process-env`, refused while the profile
- * gives a key as plain text, so no CLI is started), and for Claude the
- * account's (`launch-env`) and the backend (`backend`).
- */
-export function engineCliOn(
-	ask: (question: EngineQuestion) => Promise<unknown>,
-): (
-	session: readonly string[],
-) => Promise<AgentSessionCommand & Pick<RestartedCli, "freshHost">> {
-	return async (session) => {
-		// Asked at each start: a switch of profile is a restart.
-		const profile = (await ask({ kind: "cli" })) as CliProfile;
-		const made = (await ask({ kind: "process-env" })) as Readonly<
-			Record<string, string>
-		>;
-		const plain = guiAgentCli(profile, { env: made }, session);
-		// Asked last: whether this environment is the running host's.
-		const fresh = async <T extends AgentSessionCommand>(cli: T) =>
-			(await ask({ kind: "fresh-host" })) === true
-				? { ...cli, freshHost: true as const }
-				: cli;
-		if (profile.kind !== "claude") return fresh(plain);
-		// Asked at each start: a move to another account is a restart.
-		const env = (await ask({
-			kind: "launch-env",
-			session: resumedId(plain.args) ?? null,
-		})) as Readonly<Record<string, string>> | null;
-		const cli =
-			env === null ? plain : { ...plain, env: { ...plain.env, ...env } };
-		// Asked at each start: a switch of backend is a restart.
-		const sdk = (await ask({ kind: "backend" })) as SdkLaunch | null;
-		return fresh(sdk === null ? cli : sdkBackendCommand(cli, sdk));
-	};
-}
-
 export class ConversationEngine {
-	readonly #options: EngineOptions;
+	readonly #options: ConversationEngineOptions;
 	readonly #opened = new Map<AgentId, Opened>();
-	readonly #pages = new Map<number, Page>();
-	/** Attaches that came before main opened their conversation. */
-	readonly #waiting = new Map<AgentId, (() => void)[]>();
+	readonly #pages: EnginePages;
 	readonly #asked = new Map<
 		number,
 		{ resolve: (value: unknown) => void; reject: (error: Error) => void }
 	>();
 	readonly #streams: StreamBroker;
-	readonly #dirty = new Set<AgentId>();
-	#settings: EngineSettings = NO_SETTINGS;
+	/** Main is told each conversation's facts as they change. */
+	readonly #facts: FactsTold;
+	#settings: ConversationSettings = NO_SETTINGS;
 	#nextAsk = 1;
-	#factsDue = false;
 
-	constructor(options: EngineOptions) {
+	constructor(options: ConversationEngineOptions) {
 		this.#options = options;
 		this.#streams = new StreamBroker(options.post);
+		this.#facts = new FactsTold({
+			facts: (agentId) => this.#opened.get(agentId)?.conversation.facts(),
+			tell: (agentId, facts) => options.post({ type: "facts", agentId, facts }),
+			defer: options.defer,
+		});
+		this.#pages = new EnginePages({
+			conversation: (agentId) => this.#opened.get(agentId)?.conversation,
+			defer: options.defer ?? setImmediate,
+			attachWaitMs: options.attachWaitMs,
+		});
 	}
 
 	receive(message: ToEngine, ports: readonly EnginePort[] = []): void {
@@ -185,7 +122,7 @@ export class ConversationEngine {
 			case "settings":
 				this.#settings = message.settings;
 				for (const { conversation } of this.#opened.values())
-					conversation.reconsiderCacheKeeping();
+					conversation.reconsiderSleep();
 				return;
 			case "open":
 				this.#open(message.agentId, message.spec);
@@ -195,9 +132,14 @@ export class ConversationEngine {
 					...message.args,
 				]);
 				return;
-			case "instructions": {
+			case "say":
+				void this.#opened
+					.get(message.agentId)
+					?.conversation.given(message.message);
+				return;
+			case "codex": {
 				const opened = this.#opened.get(message.agentId);
-				if (opened !== undefined) opened.instructions = message.text;
+				if (opened !== undefined) opened.codex = message.now;
 				return;
 			}
 			case "answer": {
@@ -243,101 +185,90 @@ export class ConversationEngine {
 				const port = ports[0];
 				if (port === undefined)
 					throw new Error(`page ${message.page} came without its port`);
-				this.#page(message.page, port);
+				this.#pages.add(message.page, port);
 				return;
 			}
 			case "page-gone":
-				this.#pageGone(message.page);
+				this.#pages.gone(message.page);
 				return;
 		}
 	}
 
-	#open(agentId: AgentId, spec: OpenSpec): void {
+	#open(agentId: AgentId, spec: ConversationOpenSpec): void {
 		if (this.#opened.has(agentId)) return;
-		const opened: {
-			record: LimitResumeRecord | undefined;
-			instructions: string | undefined;
-		} = { record: spec.record, instructions: spec.instructions };
+		const opened: { codex: CodexNow | undefined } = {
+			codex: spec.codex,
+		};
 		const host = spec.hostHere
 			? openedLater(async () => {
 					const prepared = (await this.#ask(agentId, {
 						kind: "prepare-host",
 					})) as PreparedHost;
-					opened.instructions = prepared.instructions;
+					opened.codex = prepared.codex;
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
-						engineCliOn((question) => this.#ask(agentId, question)),
+						async (session) =>
+							(await this.#ask(agentId, {
+								kind: "cli",
+								session: [...session],
+							})) as RestartedCli,
 						async (cli, mark, why) => {
 							await this.#ask(agentId, {
 								kind: "replace-host",
-								file: cli.file,
-								args: [...cli.args],
-								env: cli.env ?? null,
+								cli,
 								mark: [...mark],
 								why,
 							});
 						},
+						async () => {
+							await this.#ask(agentId, { kind: "cli-started" });
+						},
 					);
 				})
-			: this.#mainsHost(agentId);
-		const adapter: ProtocolAdapter =
-			spec.kind === "claude"
-				? new ClaudeAdapter(spec.bootId, spec.started)
-				: spec.kind === "opencode" ||
-					  spec.kind === "cursor" ||
-					  spec.kind === "acp"
-					? new AcpAdapter({
-							clientVersion: spec.clientVersion,
-							cwd: spec.cwd,
-							resumeSessionId:
-								spec.kind === "opencode" ? spec.resumeThreadId : undefined,
-							kind: spec.kind,
-						})
-					: new CodexAdapter({
-							clientVersion: spec.clientVersion,
-							cwd: spec.cwd,
-							resumeThreadId: spec.resumeThreadId,
-							forkThreadId: spec.forkThreadId,
-							developerInstructions: () => opened.instructions,
-							...(spec.bare === true ? { bare: true } : {}),
-						});
-		const conversation = new AgentConversation(
+			: mainsHost(agentId, this.#streams, (question) =>
+					this.#ask(agentId, question),
+				);
+		const conversation = new AgentConversation({
 			host,
-			adapter,
-			(revision, event) => this.#published(agentId, revision, event),
-			{
-				settings: () => this.#settings.limitResume,
-				record: {
-					get: () => opened.record,
-					set: (record) => {
-						opened.record = record;
-						this.#options.post({ type: "record", agentId, record });
-					},
-				},
-				clock: this.#options.clock ?? REAL_CLOCK,
-			},
-			{
-				settings: () => this.#settings.cacheKeep,
-				...(this.#options.clock === undefined
-					? {}
-					: { clock: this.#options.clock }),
-			},
-			{
+			adapter: adapterOf(spec, () => opened.codex),
+			publish: (revision, event) => this.#published(agentId, revision, event),
+			changed: () => this.#facts.look(agentId),
+			settings: () => this.#settings,
+			clock: this.#options.clock ?? SYSTEM_CLOCK,
+			held: {
 				kept: spec.held,
-				keep: async (records) => {
-					await this.#ask(agentId, { kind: "keep-held", records });
+				keep: async (records, gone) => {
+					// What was written is no longer held: the facts, told first, say
+					// it is on its way.
+					await this.#ask(agentId, { kind: "keep-held", records, gone });
 				},
 			},
-		);
+			mayWrite: async (atRest) =>
+				((await this.#ask(agentId, { kind: "may-write", atRest })) as
+					| string
+					| null) ?? undefined,
+			asides: {
+				fork: async (request) =>
+					(await this.#ask(agentId, {
+						kind: "aside-fork",
+						request,
+					})) as AsideOutcome,
+			},
+			judge: {
+				ready: async () => {
+					await this.#ask(agentId, { kind: "goal-ready" });
+				},
+				ask: async (prompt) =>
+					(await this.#ask(agentId, { kind: "goal-check", prompt })) as string,
+			},
+		});
 		const entry: Opened = Object.assign(opened, {
 			conversation,
-			told: undefined,
 		});
 		this.#opened.set(agentId, entry);
 		conversation.start();
-		this.#factsChanged(agentId);
-		for (const waiter of this.#waiting.get(agentId) ?? []) waiter();
-		this.#waiting.delete(agentId);
+		this.#facts.look(agentId);
+		this.#pages.opened(agentId);
 	}
 
 	async #call(
@@ -364,7 +295,8 @@ export class ConversationEngine {
 			let value: unknown;
 			if (method === "stop") {
 				this.#opened.delete(agentId);
-				for (const page of this.#pages.values()) page.agents.delete(agentId);
+				this.#facts.forget(agentId);
+				this.#pages.closed(agentId);
 				await conversation.stop();
 			} else if (method === "snapshot") {
 				value = conversation.snapshot();
@@ -372,8 +304,10 @@ export class ConversationEngine {
 				const call = conversation[method] as (...given: unknown[]) => unknown;
 				value = await call.apply(conversation, args);
 			}
+			this.#facts.tell(agentId);
 			this.#options.post({ type: "result", id, ok: true, value });
 		} catch (error: unknown) {
+			this.#facts.tell(agentId);
 			this.#options.post({
 				type: "result",
 				id,
@@ -381,69 +315,22 @@ export class ConversationEngine {
 				error: errorToWire(error),
 			});
 		} finally {
-			this.#factsChanged(agentId);
+			this.#facts.look(agentId);
 		}
 	}
 
-	/** Ask main something about `agentId`'s conversation. */
+	/**
+	 * Ask main something about `agentId`'s conversation. An answer or a
+	 * question never overtakes the facts it was made from (`#facts.tell`):
+	 * what main does on it reads them.
+	 */
 	#ask(agentId: AgentId, question: EngineQuestion): Promise<unknown> {
 		const id = this.#nextAsk++;
+		this.#facts.tell(agentId);
 		return new Promise((resolve, reject) => {
 			this.#asked.set(id, { resolve, reject });
 			this.#options.post({ type: "ask", id, agentId, question });
 		});
-	}
-
-	/**
-	 * The host of an Agent on another machine: its journal followed here, over
-	 * main's runtime of that machine, and every other call main's.
-	 */
-	#mainsHost(agentId: AgentId): ConversationHost {
-		const host = (method: HostMethod, ...args: unknown[]) =>
-			this.#ask(agentId, { kind: "host", method, args });
-		let link: Promise<HostLink> | undefined;
-		const linked = () =>
-			(link ??= (async () => {
-				const place = (await this.#ask(agentId, {
-					kind: "journal",
-				})) as JournalPlace;
-				return new HostLink(
-					brokeredRuntime(agentId, place.where, this.#streams, (question) =>
-						this.#ask(agentId, question),
-					),
-					place.directory,
-				);
-			})().catch((failure: unknown) => {
-				// Asked again by the next attach rather than kept as the answer.
-				link = undefined;
-				throw openingFailure(failure);
-			}));
-		return {
-			async *lines(fromOffset, cancel, following) {
-				yield* (await linked()).lines(fromOffset, cancel, following);
-			},
-			write: async (line, afterOffset) => {
-				await host("write", line, afterOffset);
-			},
-			restart: async (session, mark) => {
-				await host("restart", session, mark);
-			},
-			sleep: async (mark) => {
-				await host("sleep", mark);
-			},
-			sentLog: async () =>
-				(await host("sentLog")) as Awaited<
-					ReturnType<ConversationHost["sentLog"]>
-				>,
-			journalSize: async () => (await host("journalSize")) as number,
-			lastActivity: async () =>
-				(await host("lastActivity")) as Awaited<
-					ReturnType<ConversationHost["lastActivity"]>
-				>,
-			markIdle: async (offset, agoSeconds) => {
-				await host("markIdle", offset, agoSeconds);
-			},
-		};
 	}
 
 	#published(
@@ -453,110 +340,7 @@ export class ConversationEngine {
 	): void {
 		if (event.type === "usage")
 			this.#options.post({ type: "usage", agentId, usage: event.usage });
-		for (const [pageId, page] of this.#pages) {
-			if (!page.agents.has(agentId)) continue;
-			if (page.queued.length === 0)
-				(this.#options.defer ?? setImmediate)(() => this.#flush(pageId));
-			page.queued.push([agentId, revision, event]);
-		}
-		this.#factsChanged(agentId);
-	}
-
-	#flush(pageId: number): void {
-		const page = this.#pages.get(pageId);
-		if (page === undefined || page.queued.length === 0) return;
-		const batch = page.queued;
-		page.queued = [];
-		page.port.postMessage({ type: "events", batch });
-	}
-
-	/** Main is told the facts once this turn of the loop is over, if they changed. */
-	#factsChanged(agentId: AgentId): void {
-		this.#dirty.add(agentId);
-		if (this.#factsDue) return;
-		this.#factsDue = true;
-		(this.#options.defer ?? setImmediate)(() => {
-			this.#factsDue = false;
-			const dirty = [...this.#dirty];
-			this.#dirty.clear();
-			for (const id of dirty) {
-				const opened = this.#opened.get(id);
-				if (opened === undefined) continue;
-				const facts = opened.conversation.facts();
-				const json = JSON.stringify(facts);
-				if (json === opened.told) continue;
-				opened.told = json;
-				this.#options.post({ type: "facts", agentId: id, facts });
-			}
-		});
-	}
-
-	#page(pageId: number, port: EnginePort): void {
-		const page: Page = { port, agents: new Set(), queued: [] };
-		this.#pages.set(pageId, page);
-		port.on("message", ({ data }) => {
-			this.#fromPage(pageId, page, data as PageToEngine);
-		});
-		port.on("close", () => this.#pageGone(pageId));
-		port.start();
-	}
-
-	#pageGone(pageId: number): void {
-		const page = this.#pages.get(pageId);
-		if (page === undefined) return;
-		this.#pages.delete(pageId);
-		for (const agentId of page.agents)
-			this.#opened.get(agentId)?.conversation.stopEditingAll();
-		page.port.close();
-	}
-
-	#fromPage(pageId: number, page: Page, message: PageToEngine): void {
-		const agentId = message.agentId as AgentId;
-		switch (message.type) {
-			case "attach": {
-				const answer = () => {
-					if (this.#pages.get(pageId) !== page) return;
-					const opened = this.#opened.get(agentId);
-					if (opened === undefined) {
-						page.port.postMessage({
-							type: "attach-failed",
-							rid: message.rid,
-							message: `the conversation of Agent ${agentId} is not open`,
-						});
-						return;
-					}
-					// Subscribed as the snapshot is taken: no event falls between.
-					page.agents.add(agentId);
-					const { transcript, revision } = opened.conversation.snapshot();
-					page.port.postMessage({
-						type: "attached",
-						rid: message.rid,
-						transcript,
-						revision,
-					});
-				};
-				if (this.#opened.has(agentId)) {
-					answer();
-					return;
-				}
-				// Main opens a conversation before it answers the page, but on
-				// another channel: the page's attach can overtake it.
-				const waiters = this.#waiting.get(agentId) ?? [];
-				let done = false;
-				const once = () => {
-					if (done) return;
-					done = true;
-					answer();
-				};
-				waiters.push(once);
-				this.#waiting.set(agentId, waiters);
-				const timer = setTimeout(once, this.#options.attachWaitMs ?? 15_000);
-				(timer as { unref?: () => void }).unref?.();
-				return;
-			}
-			case "detach":
-				page.agents.delete(agentId);
-				return;
-		}
+		this.#pages.publish(agentId, revision, event);
+		this.#facts.look(agentId);
 	}
 }

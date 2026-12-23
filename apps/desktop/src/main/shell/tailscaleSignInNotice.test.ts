@@ -1,5 +1,5 @@
+import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
-import type { RuntimeId } from "../runtime/runtime.js";
 import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
 import { readTailscaleCheck } from "../runtime/tailscaleCheck.js";
 import { NoticeJournal } from "../diagnostics/notices.js";
@@ -9,6 +9,7 @@ import {
 	TailscaleSignInNotices,
 	tailscaleSignInNotice,
 } from "./tailscaleSignInNotice.js";
+import { machineOfHost } from "../../model/machineId.js";
 
 const NO_BUTTONS = {
 	open: () => undefined,
@@ -17,7 +18,7 @@ const NO_BUTTONS = {
 };
 
 /** The notice, with its buttons as their labels. */
-function tailscaleSignInCondition(machine: RuntimeId, signIn: TailscaleSignIn) {
+function tailscaleSignInCondition(machine: MachineId, signIn: TailscaleSignIn) {
 	const said = tailscaleSignInNotice(machine, signIn, NO_BUTTONS);
 	return {
 		...said.notice,
@@ -33,7 +34,7 @@ const SAID = [
 
 describe("a Tailscale sign-in's notice", () => {
 	it("names the host, shows Tailscale's words, and offers the page and a way out", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			url: "https://login.tailscale.com/a/1a2b3c",
@@ -58,7 +59,7 @@ describe("a Tailscale sign-in's notice", () => {
 	});
 
 	it("says how long a second check on DevHub's own connection waits", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			url: "https://login.tailscale.com/a/again",
@@ -74,7 +75,7 @@ describe("a Tailscale sign-in's notice", () => {
 	});
 
 	it("says so when the page it opens is not Tailscale's", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			url: "https://headscale.example.org/register/abc",
@@ -88,7 +89,7 @@ describe("a Tailscale sign-in's notice", () => {
 
 	it("keeps a long host's end on the button, and names it whole in the warning", () => {
 		const host = `login.tailscale.com.${"a".repeat(40)}.evil.example`;
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			url: `https://${host}/a/x`,
@@ -103,7 +104,7 @@ describe("a Tailscale sign-in's notice", () => {
 	});
 
 	it("names a port on the button", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			url: "https://hs.example.org:8443/register/1",
@@ -117,7 +118,7 @@ describe("a Tailscale sign-in's notice", () => {
 			"# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com.evil.example/a/x";
 		const check = readTailscaleCheck(said);
 		expect(check?.url).toBe("https://login.tailscale.com.evil.example/a/x");
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			said,
@@ -129,7 +130,7 @@ describe("a Tailscale sign-in's notice", () => {
 	});
 
 	it("shows a link-less check's words with links cut, but a bare Tailscale link whole", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			said: "# Tailscale: sign in again at login.tailscale.com/a/abc (see http://intranet.example/help).",
@@ -166,20 +167,20 @@ describe("a Tailscale sign-in's notice", () => {
 	});
 
 	it("says what Tailscale said when there is no link in it", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "waiting",
 			host: "devbox",
 			said: "Tailscale: check required",
 		});
 		expect(condition.detail).toContain("Tailscale: check required");
 		expect(condition.detail).toContain(
-			"サインインのリンクを読み取れませんでした",
+			"サインインのリンクを読み込めませんでした",
 		);
 		expect(condition.labels).toEqual(["キャンセル"]);
 	});
 
 	it("says a sign-in that did not finish, with its reason, and offers it again", () => {
-		const condition = tailscaleSignInCondition("ssh:devbox", {
+		const condition = tailscaleSignInCondition(machineOfHost("devbox"), {
 			kind: "failed",
 			host: "devbox",
 			reason: "tailscale: failed to fetch next SSH action",
@@ -197,7 +198,7 @@ describe("a Tailscale sign-in's notice", () => {
 });
 
 describe("the Tailscale sign-in notices, from the machines", () => {
-	function holder(id: RuntimeId, signIn: TailscaleSignIn | undefined) {
+	function holder(id: MachineId, signIn: TailscaleSignIn | undefined) {
 		return {
 			id,
 			signIn,
@@ -219,8 +220,8 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	function notices(holders: ReturnType<typeof holder>[]) {
 		const opened: string[] = [];
 		const machines = [...holders];
-		const stood: RuntimeId[] = [];
-		const unreachable: [RuntimeId, unknown][] = [];
+		const stood: MachineId[] = [];
+		const unreachable: [MachineId, unknown][] = [];
 		const board = new NoticeBoard({
 			changed: () => undefined,
 			journal: new NoticeJournal({ write: () => undefined }),
@@ -228,9 +229,8 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		});
 		const notices = new TailscaleSignInNotices({
 			holders: () => machines,
-			report: (notice) => board.report(notice),
-			resolve: (key) => {
-				board.resolve(key);
+			failed: (list) => {
+				board.standing("tailscale-failed", list);
 			},
 			waiting: (list) => {
 				board.conditions("tailscale", list);
@@ -251,7 +251,10 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		const press = (about: string, label: string) => {
 			const toast = board.toasts().find((each) => each.summary.includes(about));
 			if (toast === undefined) throw new Error(`no toast about ${about}`);
-			board.act(toast.id, toast.actions.indexOf(label));
+			board.act(
+				toast.id,
+				toast.actions!.findIndex((one) => one.label === label),
+			);
 		};
 		return {
 			notices,
@@ -265,7 +268,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		};
 	}
 	it("moves a notice from waiting to failed, and takes one down with its machine", () => {
-		const devbox = holder("ssh:devbox", WAITING);
+		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const { notices, board, shown, machines } = notices_(devbox);
 		notices.reconcile();
 		expect(shown()).toEqual([
@@ -286,14 +289,14 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	});
 
 	it("is one toast while it stands, however often the machines move", () => {
-		const devbox = holder("ssh:devbox", WAITING);
+		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const { notices, shown } = notices_(devbox);
 		for (let round = 0; round < 5; round += 1) notices.reconcile();
 		expect(shown()).toHaveLength(1);
 	});
 
 	it("opens the link it holds, and only an https one", () => {
-		const devbox = holder("ssh:devbox", WAITING);
+		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const { notices, press, opened } = notices_(devbox);
 		notices.reconcile();
 		press("再サインインが必要です", "login.tailscale.com を開く");
@@ -316,7 +319,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			host: "devbox",
 			reason: "cancelled",
 		};
-		const devbox = holder("ssh:devbox", failed);
+		const devbox = holder(machineOfHost("devbox"), failed);
 		const refused = new Error("d に到達できませんevbox: Connection refused。");
 		devbox.retryTailscaleSignIn.mockImplementation(() => {
 			devbox.signIn = undefined;
@@ -335,8 +338,8 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	});
 
 	it("takes down only the notice whose sign-in ended, with two waiting at once", () => {
-		const devbox = holder("ssh:devbox", WAITING);
-		const other = holder("ssh:other", { ...WAITING, host: "other" });
+		const devbox = holder(machineOfHost("devbox"), WAITING);
+		const other = holder(machineOfHost("other"), { ...WAITING, host: "other" });
 		const { notices, shown } = notices_(devbox, other);
 		notices.reconcile();
 		expect(shown()).toEqual([
@@ -349,7 +352,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	});
 
 	it("keeps a waiting sign-in there while it waits: the person puts it away for as long as it waits, and the history never takes it", () => {
-		const devbox = holder("ssh:devbox", WAITING);
+		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const { notices, board, shown } = notices_(devbox);
 		notices.reconcile();
 		const [toast] = board.toasts();
@@ -372,16 +375,16 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	});
 
 	it("puts a failed sign-in the person put away up again when they go to its machine", () => {
-		const devbox = holder("ssh:devbox", {
+		const devbox = holder(machineOfHost("devbox"), {
 			kind: "failed",
 			host: "devbox",
 			reason: "cancelled",
 		});
-		const quiet = holder("ssh:quiet", undefined);
+		const quiet = holder(machineOfHost("quiet"), undefined);
 		const { notices, board, shown } = notices_(devbox, quiet);
 		notices.reconcile();
 		// On screen: going there leaves it as it is — one toast.
-		notices.again("ssh:devbox");
+		notices.again(machineOfHost("devbox"));
 		expect(shown()).toHaveLength(1);
 		// Put away by the person, it stays away while the machines move…
 		const [toast] = board.toasts();
@@ -389,26 +392,33 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		notices.reconcile();
 		expect(shown()).toEqual([]);
 		// …and comes back, once, when the person goes there.
-		notices.again("ssh:devbox");
-		notices.again("ssh:devbox");
+		notices.again(machineOfHost("devbox"));
+		notices.again(machineOfHost("devbox"));
 		expect(shown()).toHaveLength(1);
 		expect(board.toasts()[0]?.id).toBe(toast?.id);
+		// Cleared from the history too, it still did not finish.
+		board.hide(toast?.id ?? -1, "person");
+		board.clear();
+		notices.reconcile();
+		expect(shown()).toEqual([]);
+		notices.again(machineOfHost("devbox"));
+		expect(shown()).toHaveLength(1);
 		// A machine with nothing standing has nothing to put back.
-		notices.again("ssh:quiet");
-		notices.again("ssh:nowhere");
+		notices.again(machineOfHost("quiet"));
+		notices.again(machineOfHost("nowhere"));
 		expect(shown()).toHaveLength(1);
 	});
 
 	it("stands in for the machine's not-answering notice while it stands", () => {
-		const devbox = holder("ssh:devbox", WAITING);
-		const quiet = holder("ssh:quiet", undefined);
+		const devbox = holder(machineOfHost("devbox"), WAITING);
+		const quiet = holder(machineOfHost("quiet"), undefined);
 		const { notices, stood } = notices_(devbox, quiet);
 		notices.reconcile();
 		expect(stood).toEqual(["ssh:devbox"]);
-		expect(notices.stands("ssh:devbox")).toBe(true);
-		expect(notices.stands("ssh:quiet")).toBe(false);
+		expect(notices.stands(machineOfHost("devbox"))).toBe(true);
+		expect(notices.stands(machineOfHost("quiet"))).toBe(false);
 		devbox.signIn = undefined;
-		expect(notices.stands("ssh:devbox")).toBe(false);
+		expect(notices.stands(machineOfHost("devbox"))).toBe(false);
 	});
 
 	const notices_ = (...holders: ReturnType<typeof holder>[]) =>

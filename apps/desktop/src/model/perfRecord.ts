@@ -159,14 +159,14 @@ export function formatPerfReport(
     const frames = within(pageOf.frames, one.at, end, (f) => f.duration);
     for (const frame of frames)
       lines.push(
-        `    長いフレーム ${ms(frame.duration)}: スクリプト ${ms(frame.script)}, スタイル/レイアウト ${ms(frame.styleLayout)}, 描画 ${ms(frame.render)}${frame.topScript === undefined ? "" : ` (最長: ${frame.topScript})`}`,
+        `    長いフレーム ${ms(frame.duration)}: スクリプト ${ms(frame.script)}, スタイル/レイアウト ${ms(frame.styleLayout)}, 描画 ${ms(frame.render)}${frame.topScript === undefined ? "" : `（最長: ${frame.topScript}）`}`,
       );
     const requests = within(main.requests, one.at, end, (r) => r.ms);
     if (requests.length > 0) {
       const sum = requests.reduce((total, r) => total + r.ms, 0);
       const top = [...requests].sort((a, b) => b.ms - a.ms).slice(0, 3);
       lines.push(
-        `    IPC ${String(requests.length)} 件 (main で計 ${ms(sum)}): ${top.map((r) => `${r.channel} ${ms(r.ms)}`).join(", ")}`,
+        `    IPC ${String(requests.length)} 件（main で計 ${ms(sum)}）: ${top.map((r) => `${r.channel} ${ms(r.ms)}`).join(", ")}`,
       );
     }
     const lags = within(main.lags, one.at, end, () => 0);
@@ -179,7 +179,7 @@ export function formatPerfReport(
   if (frames.length > 0) {
     const worst = [...frames].sort((a, b) => b.duration - a.duration)[0]!;
     lines.push(
-      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.duration)} (${clock(worst.at)})`,
+      `長いフレーム（50ms 以上）: ${String(frames.length)} 件、最長 ${ms(worst.duration)}（${clock(worst.at)}）`,
     );
   }
   if (main.loop !== undefined)
@@ -191,7 +191,7 @@ export function formatPerfReport(
     .slice(0, 5);
   if (slowRequests.length > 0)
     lines.push(
-      `main で遅かった IPC: ${slowRequests.map((r) => `${r.channel} ${ms(r.ms)} (${clock(r.at)})`).join(", ")}`,
+      `main で遅かった IPC: ${slowRequests.map((r) => `${r.channel} ${ms(r.ms)}（${clock(r.at)}）`).join(", ")}`,
     );
   return lines.join("\n");
 }

@@ -1,10 +1,9 @@
 /**
  * The page's terminal client.
  *
- * Ported from the Tauri app's `src/terminal/client.test.ts`. The Tauri Channel
- * is the preload's channel id here, so what the transport test asserts is that
- * every request carries the same one and that a refusal becomes a throw with
- * the wire code intact.
+ * What the transport test asserts is that every request carries the same
+ * channel id, the preload's, and that a refusal becomes a throw with the wire
+ * code intact.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +16,7 @@ import {
   terminalErrorSummary,
   type TerminalTransport,
 } from "../../src/shell/terminal/client";
+import { fakeOf } from "../../src/model/fake.testKit";
 
 function transportHarness(refuse?: TerminalFailure) {
   const calls: Array<{ method: string; channelId: string; request: unknown }> =
@@ -44,11 +44,11 @@ function transportHarness(refuse?: TerminalFailure) {
           : undefined,
       );
     };
-  const transport = {
+  const transport = fakeOf<TerminalTransport>("DevhubTerminalApi", {
     attach: vi.fn(record("attach")),
     control: vi.fn(record("control")),
     detach: vi.fn(record("detach")),
-  } as unknown as TerminalTransport;
+  });
   return {
     client: createTerminalClient("channel-1", transport),
     calls,

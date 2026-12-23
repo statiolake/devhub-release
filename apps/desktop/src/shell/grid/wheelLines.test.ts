@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TICK_GAP_MS, WheelLines } from "./wheelLines";
 import { glideOn, landingAt, reglide, type Landing } from "../landing";
 import { GLIDE_MS } from "./scrollGlide";
-import { macFlick, oldSwipe, type WheelEvent } from "../wheelMomentum.fixtures";
+import { macFlick, oldSwipe, type WheelEvent } from "../wheelMomentum.fixture";
 
 const LINE = 17;
 

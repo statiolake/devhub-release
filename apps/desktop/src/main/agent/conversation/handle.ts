@@ -1,41 +1,61 @@
 /**
- * A GUI Agent's conversation as the rest of main holds it, wherever it runs.
+ * A GUI Agent's conversation as the rest of main holds it.
  *
  * The conversation itself — the adapter, the fold, the journal followed, the
  * held messages, the usage-limit and cache keepers — runs in DevHub's
- * conversation engine, a utility process (`main/agentEngine/`), and main holds
- * a proxy with this surface. When the engine cannot be had (it kept dying, or
- * a test wires the Agents without one) it runs in main, behind the same
- * surface (`localHandle`).
+ * conversation engine (`main/agentEngine/`), and main holds a proxy with this
+ * surface.
  *
  * What main reads synchronously is `facts()`, which the engine pushes when it
  * changes; everything that reads entries (`snapshot`) is a request. Pages do
- * not read the conversation through this at all when `pagePort` is set: they
- * attach to the engine directly, so a transcript never passes main.
+ * not read the conversation through this: they attach to the engine directly,
+ * so a transcript never passes main.
  */
 
+import type { SessionId } from "../../../model/ids.js";
 import type {
 	EntryId,
-	ImageRef,
+	PendingMessage,
+	HeldEditor,
+	HeldReceipt,
+	SentImage,
 	McpSignIn,
 	PendingId,
+	RemovedPending,
 	RewindOutcome,
+	SentMessage,
+	SettingName,
 	Transcript,
 } from "../../../model/conversation.js";
-import type {
-	AgentConversation,
-	ConversationFacts,
-	WriteReceipt,
-} from "./conversation.js";
-import type { ConversationCommand, SettingName } from "./protocolAdapter.js";
+import type { LoopRequest, LoopSetter } from "../../../model/agentLoop.js";
+import type { WordsToSay } from "./heldRecord.js";
+import type { ConversationFacts, WriteReceipt } from "./reading.js";
+import type { AsideOutcome } from "../../../model/aside.js";
+import type { AskedCommand } from "./protocolAdapter.js";
 
 export interface ConversationSnapshot {
 	readonly transcript: Transcript;
 	readonly revision: number;
 }
 
+/** What whoever starts an Agent's CLI again knows of it. */
+export interface RestartOptions {
+	/**
+	 * The CLI comes back on another account, or on an API: a usage limit it
+	 * stands stopped at was the old one's. The turn the limit stopped is gone
+	 * on with then, at once, as it is when the limit resets; nothing is said
+	 * to a CLI that stands at none.
+	 */
+	readonly limitLifted?: boolean;
+}
+
 export interface ConversationHandle {
-	start(): void;
+	/** An engine has it, or is to: it is followed. Until then it is what is held for its Agent. */
+	readonly opened: boolean;
+	/** All that is held for the Agent (`HeldRecord`). */
+	readonly held: readonly PendingMessage[];
+	/** Have DevHub's words said: held once this returns, also before it is opened (`HeldRecord.say`). */
+	say(words: WordsToSay): PendingId;
 	/** Follow the journal again if the link was lost or Retry asked (`AgentConversation.reattach`). Once a round. */
 	reattach(): void;
 	/** The person's Retry: the next `reattach` follows again (`AgentConversation.followAgain`). */
@@ -44,58 +64,40 @@ export interface ConversationHandle {
 	facts(): ConversationFacts;
 	/** Everything up to `revision`. A request: the transcript is the engine's. */
 	snapshot(): Promise<ConversationSnapshot>;
-	/**
-	 * Whether pages attach to this conversation through the engine's port
-	 * (`ipc/conversation.ts`) rather than through main.
-	 */
-	readonly pagePort: boolean;
 	/** Write `command`: its receipt (`WriteReceipt`), the facts' `written` once they fold it. */
-	command(command: ConversationCommand): Promise<WriteReceipt>;
+	command(command: AskedCommand): Promise<WriteReceipt>;
 	rewind(message: EntryId): Promise<RewindOutcome>;
-	submit(text: string, images: readonly ImageRef[]): Promise<void>;
-	startEditingPending(id: PendingId): Promise<void>;
+	/** The person's message: DevHub has it once this resolves (`AgentConversation.send`). */
+	send(message: SentMessage): Promise<HeldReceipt>;
+	/** Whoever had DevHub's words said takes them back: whether they were still held. */
+	withdraw(id: PendingId): Promise<boolean>;
+	/** The person agreed to their wording, as `text`: whether they were still held. */
+	agree(id: PendingId, text: string): Promise<boolean>;
+	/** Words whose sender waits to hear what became of them (`AgentConversation.submit`). */
+	submit(text: string, images: readonly SentImage[]): Promise<void>;
+	startEditingPending(id: PendingId, by: HeldEditor): Promise<void>;
 	editPending(id: PendingId, text: string): Promise<void>;
-	stopEditingPending(id: PendingId): Promise<void>;
-	stopEditingAll(): void;
-	removePending(id: PendingId): Promise<void>;
+	stopEditingPending(id: PendingId, by: HeldEditor): Promise<void>;
+	stopEditingAll(by: HeldEditor): void;
+	removePending(id: PendingId): Promise<RemovedPending>;
+	putBackPending(removed: RemovedPending): Promise<void>;
 	sendPendingNow(id: PendingId): Promise<void>;
 	showSignIn(signIn: McpSignIn | undefined): Promise<void>;
 	cancelLimitResume(): Promise<void>;
-	reconsiderCacheKeeping(): void;
-	resumeSession(session: string, history: readonly string[]): Promise<void>;
-	restart(): Promise<void>;
+	/** A task's member goes on after its usage limit when the Orchestrator has a place for it. */
+	limitResumeWhenTold(): Promise<void>;
+	/** Set, pause, resume, move or stop the Agent's loop (`AgentConversation.loop`). */
+	loop(request: LoopRequest, by: LoopSetter): Promise<void>;
+	reconsiderSleep(): void;
+	resumeSession(session: SessionId, history: readonly string[]): Promise<void>;
+	restart(options?: RestartOptions): Promise<void>;
 	configure(which: SettingName, id: string): Promise<void>;
-	/** Stop following the host; the host is untouched. */
+	/** Ask a question on the side: its id, once it is asked (`AgentConversation.aside`). */
+	aside(question: string, by?: string): Promise<string>;
+	/** What became of it, once something has. */
+	asideOutcome(id: string): Promise<AsideOutcome>;
+	/** Take every side question away, with its answer. */
+	clearAsides(): Promise<void>;
+	/** The Agent leaves: what is held for it goes (`HeldRecord.end`), and its host is not followed any more; the host is untouched. */
 	stop(): Promise<void>;
-}
-
-/** A conversation run here, in this process, behind the handle's surface. */
-export function localHandle(
-	conversation: AgentConversation,
-): ConversationHandle {
-	return {
-		pagePort: false,
-		start: () => conversation.start(),
-		reattach: () => conversation.reattach(),
-		followAgain: () => conversation.followAgain(),
-		facts: () => conversation.facts(),
-		snapshot: () => Promise.resolve(conversation.snapshot()),
-		command: (command) => conversation.command(command),
-		rewind: (message) => conversation.rewind(message),
-		submit: (text, images) => conversation.submit(text, images),
-		startEditingPending: (id) => conversation.startEditingPending(id),
-		editPending: (id, text) => conversation.editPending(id, text),
-		stopEditingPending: (id) => conversation.stopEditingPending(id),
-		stopEditingAll: () => conversation.stopEditingAll(),
-		removePending: (id) => conversation.removePending(id),
-		sendPendingNow: (id) => conversation.sendPendingNow(id),
-		showSignIn: (signIn) => conversation.showSignIn(signIn),
-		cancelLimitResume: () => conversation.cancelLimitResume(),
-		reconsiderCacheKeeping: () => conversation.reconsiderCacheKeeping(),
-		resumeSession: (session, history) =>
-			conversation.resumeSession(session, history),
-		restart: () => conversation.restart(),
-		configure: (which, id) => conversation.configure(which, id),
-		stop: () => conversation.stop(),
-	};
 }

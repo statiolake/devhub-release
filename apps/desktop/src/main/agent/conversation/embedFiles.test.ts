@@ -23,7 +23,7 @@ import type { PathMachine } from "./pathLinks.js";
 /** A machine whose programs run here, for real, keeping to the output limit. */
 function machine(): PathMachine & { readonly exec: ReturnType<typeof vi.fn> } {
 	return {
-		where: " on test-host",
+		names: { host: "test-host" },
 		home: () => Promise.resolve(tmpdir()),
 		exec: vi.fn((request: ExecRequest): Promise<ExecResult> => {
 			const [file, ...args] = request.argv;

@@ -1,0 +1,592 @@
+/**
+ * What DevHub says of a failure: the named failure, and the wire every
+ * failure is shown from (`AppErrorWire`), whoever met it. Main and every page
+ * use this one module, so a failure reads the same wherever it began.
+ *
+ * Whose words a failure is, and what a reader is given of it:
+ * `docs/window-and-pages.md`, "Whose words a failure is".
+ */
+
+import { scrubCredentials, scrubSecrets } from "./secretShapes.js";
+import type {
+  AppErrorActionWire,
+  AppErrorCodeWire,
+  AppErrorModuleWire,
+  AppErrorWire,
+} from "../ipc/failure.js";
+import { APP_ERROR_NOTICE, APP_ERROR_SUMMARY } from "./failureCatalogue.js";
+import { drawnLine, because, type Wording } from "./notice.js";
+import { type Reason, Refusal } from "./refusal.js";
+
+function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
+  switch (code) {
+    case "persistence_degraded":
+    case "state_migrated":
+      return "state";
+    case "settings_refused":
+      return "config";
+    case "file_not_found":
+      return "editor";
+    case "agent_not_connected":
+    case "agent_exited":
+    case "api_billing_switched":
+    case "agent_runtime_unavailable":
+    case "agent_attach_timed_out":
+    case "conversation_not_resumable":
+    case "conversation_refused":
+    case "conversation_stopped":
+    case "sessions_unreadable":
+    case "usage_unreadable":
+      return "agent";
+    case "workspace_sessions_left_running":
+    case "tmux_command_failed":
+    case "tmux_command_timed_out":
+    case "tmux_session_conflict":
+    case "terminal_socket_path_too_long":
+    case "terminal_socket_unusable":
+    case "terminal_launcher_unavailable":
+      return "terminal";
+    default:
+      return "app";
+  }
+}
+
+const RUNTIME_VERSION_FALLBACK = "0.1.0";
+let runtimeVersion = RUNTIME_VERSION_FALLBACK;
+
+/** Stamped once at startup so every error carries the same build identity. */
+export function setRuntimeVersion(version: string): void {
+  runtimeVersion =
+    version.length > 0 ? version.slice(0, 64) : RUNTIME_VERSION_FALLBACK;
+}
+
+export function errorWireAt(
+  code: AppErrorCodeWire,
+  timestampMs = 0,
+): AppErrorWire {
+  // What is wrong is in DevHub's settings, which the person can open and
+  // fix: only for the failures a setting is the cause of. Trying again is
+  // not here: it is the caller's to offer, with what it asks again
+  // (`main/shell/noticeBoard.ts`).
+  const actions: AppErrorActionWire[] =
+    code === "settings_refused" ? ["open_settings"] : [];
+  return {
+    code,
+    summary: APP_ERROR_SUMMARY[code],
+    module: defaultErrorModule(code),
+    timestampMs: timestampMs === 0 ? Date.now() : timestampMs,
+    runtimeVersion,
+    actions,
+  };
+}
+
+/**
+ * What a failure says, short enough for a notice and its wire: a search list
+ * is as long as the PATH, a program's complaint as long as it likes. Its
+ * start is kept, and there is room for a sentence with the command that
+ * mends it at its end.
+ */
+export function truncateDetail(detail: string): string {
+  return detail.length <= 4096 ? detail : `${detail.slice(0, 4096)}…`;
+}
+
+/**
+ * `error` with why it happened. Whether that is the raiser's sentence for the
+ * person or a program's own words is the code's to say (`APP_ERROR_NOTICE`,
+ * `raw`), and what is drawn of either is `drawnFailure`'s. It is kept as it was
+ * written: another's words come here read (`failureText`, `programSaid`).
+ */
+export function withDetail(error: AppErrorWire, detail: string): AppErrorWire {
+  return detail.length === 0
+    ? error
+    : { ...error, detail: truncateDetail(detail) };
+}
+
+/**
+ * `error` with why it happened for each of its two readers: the person's
+ * words are its detail, and what whoever asked was told is its `technical`
+ * where that says more.
+ */
+export function withReason(
+  error: AppErrorWire,
+  reason: Reason | undefined,
+): AppErrorWire {
+  if (reason === undefined) return error;
+  const { detail = "", technical } = because(error.summary, reason);
+  const told = withDetail(error, detail);
+  return technical === undefined
+    ? told
+    : { ...told, technical: truncateDetail(technical) };
+}
+
+export function withSummary(
+  error: AppErrorWire,
+  summary: string,
+): AppErrorWire {
+  return {
+    ...error,
+    summary: summary.length === 0 ? APP_ERROR_SUMMARY[error.code] : summary,
+  };
+}
+
+/** `wire` with what can be nothing but a credential cut from its words; itself where there is none. */
+function withoutCredentials(wire: AppErrorWire): AppErrorWire {
+  const cut = { ...wire };
+  let any = false;
+  for (const words of ["summary", "detail", "technical", "atRow"] as const) {
+    const said = wire[words];
+    if (typeof said !== "string") continue;
+    const kept = scrubCredentials(said);
+    if (kept === said) continue;
+    cut[words] = kept;
+    any = true;
+  }
+  return any ? cut : wire;
+}
+
+/**
+ * A failure DevHub knows by name, in the words it is shown in.
+ *
+ * Its whole state is the wire it is drawn as: a code, whose sentence is its
+ * title unless the raiser gave it a sharper one (`withSummary` — git's own
+ * reason, an ssh refusal), and the raiser's own sentence as the detail
+ * (`withDetail`). Each domain names its kinds as subclasses fixing the code —
+ * a conversation's refusals, a machine's failures, GitHub's — and the model's
+ * coordinator refuses a request with one too (`domainRefusal`,
+ * `agentRefusal`), so a refusal written for a person reaches the page under
+ * its own title, and the app shell's catch-all is kept for what DevHub did
+ * not expect (`errorWire`).
+ *
+ * It is the only failure DevHub shows by name. What is thrown and never shown
+ * is not one: a completion something newer settled (`StaleCompletion`), and
+ * DevHub's own broken assumption (`InvariantViolation`), which crashes.
+ *
+ * Its message is that wire, serialised. Electron carries only a message
+ * across the IPC boundary, so a named failure thrown anywhere in main reaches
+ * the page as itself, which the page unwraps (`shell/failure.ts`), and one
+ * converted again on its way out is still itself. Where a failure has to be
+ * read as text — the `devhub` command, a log, a row's diagnostic, a sentence
+ * that quotes it — it is read with `failureText`, never by its message.
+ */
+export class NamedFailure extends Error {
+  readonly wire: AppErrorWire;
+  constructor(wire: AppErrorWire, options?: ErrorOptions) {
+    const shown = withoutCredentials(wire);
+    super(JSON.stringify(shown), options);
+    this.wire = shown;
+    this.name = "NamedFailure";
+  }
+}
+
+/**
+ * What the person is given of a failure, wherever it is drawn: the one place
+ * that decides which of its words are theirs, and how grave it is. A notice draws these, a page
+ * that shows a failure in place draws them on one line (`failureLine`), on
+ * the desktop and on the phone alike; nothing that draws reads a wire's
+ * `detail` itself.
+ */
+export function drawnFailure(wire: AppErrorWire): Wording {
+  const error = withoutCredentials(wire);
+  const how = APP_ERROR_NOTICE[error.code] ?? {};
+  const own = error.detail ?? "";
+  const raw = how.raw === true;
+  const detail = [raw ? "" : own, how.advice ?? ""].filter((one) => one !== "");
+  const technical = [raw ? own : "", error.technical ?? ""].filter(
+    (one) => one !== "",
+  );
+  return {
+    summary: error.summary,
+    ...(detail.length === 0 ? {} : { detail: detail.join("\n") }),
+    ...(technical.length === 0 ? {} : { technical: technical.join("\n") }),
+    ...(how.level === undefined ? {} : { level: how.level }),
+  };
+}
+
+/** `error` as the row of the setting it is about says it: the row is which setting. */
+export function atItsRow(error: AppErrorWire): AppErrorWire {
+  return error.atRow === undefined ? error : withDetail(error, error.atRow);
+}
+
+/**
+ * The person's words of a failure on one line, where a page shows it in
+ * place.
+ */
+export function failureLine(error: AppErrorWire): string {
+  return titled(error.code, drawnFailure(error));
+}
+
+/**
+ * The same in few words, where one line is all there is and the next step is
+ * the person's anyway (a wizard's question): the title, or a refusal's own
+ * sentence.
+ */
+export function failureTitle(error: AppErrorWire): string {
+  return isRefused(error.code) ? failureLine(error) : error.summary;
+}
+
+/** Whether it is a refusal, whose sentence says all there is: its code's title only heads a notice. */
+function isRefused(code: AppErrorCodeWire): boolean {
+  return code === "request_refused";
+}
+
+/** What is said of a failure of `code`, on one line: a refusal without its code's title. */
+function titled(code: AppErrorCodeWire, said: Wording): string {
+  return said.detail !== undefined &&
+    isRefused(code) &&
+    said.summary === APP_ERROR_SUMMARY.request_refused
+    ? said.detail
+    : drawnLine(said);
+}
+
+/**
+ * Any thrown value as text for a log, a kept record, a notice's `technical`
+ * or a sentence that quotes it, with everything it holds: a named failure as
+ * its title and its detail, with the program's words where it carries some,
+ * and anything else as its message and what caused it. Never empty (a thrown
+ * non-`Error` is said as what it was). The one function that reads a failure
+ * as text; the person is given `failureLine`.
+ *
+ * What DevHub wrote (a named failure, a `Refusal`) is said as it was written:
+ * another's words were scrubbed as they were put into it (`programSaid`), and
+ * what follows a key's name in its own is no value. Only what can be nothing
+ * but a credential is cut from it. Everything else, a cause of one of those
+ * too, is without what is shaped as a secret.
+ */
+export function failureText(failure: unknown): string {
+  return scrubCredentials(textOf(failure, 0));
+}
+
+/** `failureText` of `value`, which `depth` causes led to. */
+function textOf(value: unknown, depth: number): string {
+  const wire = wireIn(value);
+  if (wire !== undefined) {
+    const said = titled(wire.code, {
+      summary: wire.summary,
+      detail: wire.detail ?? undefined,
+    });
+    return wire.technical === undefined ? said : `${said} (${wire.technical})`;
+  }
+  if (value instanceof Error) {
+    const message =
+      value.message.trim().length > 0
+        ? value.message.trim()
+        : `${value.name || "Error"} with no message`;
+    const own = value instanceof Refusal ? message : scrubSecrets(message);
+    const parts = [own];
+    if (value instanceof AggregateError && depth < 3) {
+      for (const inner of value.errors.slice(0, 5))
+        parts.push(textOf(inner, depth + 1));
+    }
+    const cause: unknown = (value as { cause?: unknown }).cause;
+    if (cause !== undefined && depth < 3) {
+      const said = textOf(cause, depth + 1);
+      if (!own.includes(said)) parts.push(`caused by: ${said}`);
+    }
+    return parts.join("; ");
+  }
+  if (typeof value === "string")
+    return value.trim().length > 0
+      ? scrubSecrets(value.trim())
+      : "an empty message";
+  if (value === undefined || value === null)
+    return `no reason was given (${String(value)} was thrown)`;
+  if (typeof value === "object") {
+    const message = (value as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim().length > 0)
+      return scrubSecrets(message.trim());
+    try {
+      const json = JSON.stringify(value);
+      if (json !== undefined && json !== "{}") return scrubSecrets(json);
+    } catch {
+      // A cycle: fall through to its tag.
+    }
+    return `a value with no message (${Object.prototype.toString.call(value)})`;
+  }
+  return scrubSecrets(String(value));
+}
+
+/**
+ * A failure DevHub did not expect as the log has it: where it was thrown,
+ * with what it was caused by, scrubbed as `failureText` is, and its text
+ * where it has no stack.
+ */
+export function failureStack(failure: unknown): string {
+  return scrubCredentials(stackOf(failure, 0));
+}
+
+function stackOf(failure: unknown, depth: number): string {
+  if (!(failure instanceof Error) || failure.stack === undefined)
+    return textOf(failure, depth);
+  const stack =
+    failure instanceof Refusal || wireIn(failure) !== undefined
+      ? failure.stack
+      : scrubSecrets(failure.stack);
+  return failure.cause === undefined || depth >= 3
+    ? stack
+    : `${stack}\ncaused by: ${stackOf(failure.cause, depth + 1)}`;
+}
+
+/** Whether `value` is a failure's wire: what an answer that failed carries. */
+export function isAppError(value: unknown): value is AppErrorWire {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<AppErrorWire>;
+  return (
+    typeof candidate.code === "string" &&
+    typeof candidate.summary === "string" &&
+    typeof candidate.module === "string" &&
+    Array.isArray(candidate.actions)
+  );
+}
+
+/**
+ * The wire a failure is or carries, or nothing. One that crossed to another
+ * process is an `Error` whose message is the wire serialised
+ * (`NamedFailure`), with Electron's own words before it: unwrapped here, once.
+ */
+export function wireIn(error: unknown): AppErrorWire | undefined {
+  if (error instanceof NamedFailure) return error.wire;
+  if (isAppError(error)) return error;
+  if (!(error instanceof Error)) return undefined;
+  const start = error.message.indexOf("{");
+  if (start < 0) return undefined;
+  try {
+    const decoded: unknown = JSON.parse(error.message.slice(start));
+    return isAppError(decoded) ? decoded : undefined;
+  } catch {
+    // Not a wire: the message is what it says it is.
+    return undefined;
+  }
+}
+
+/**
+ * Any failure as whoever ran a command reads it: `devhub` and
+ * `devhub --tell`, whose reader (a person in a terminal, an Agent) has the
+ * answer and nothing else, no 「詳細をコピー」 and no log. A refusal is its
+ * words to the asker (`Refusal.message`); what DevHub did not expect is the
+ * same sentence a page draws, with the program's words after it, which the
+ * reader can report.
+ */
+export function failureAnswer(failure: unknown): string {
+  return failure instanceof Refusal || failure instanceof NamedFailure
+    ? failureText(failure)
+    : drawnLine({
+        summary: APP_ERROR_SUMMARY.unexpected_failure,
+        detail: failureText(failure),
+      });
+}
+
+/**
+ * Any failure as it is written down where it is kept: all of it for whoever
+ * asked, and for the person their words of it on one line (`failureLine`),
+ * what a file system said in plain ones. It logs nothing: what is kept has
+ * the rest in `message`.
+ */
+export function reasonOf(failure: unknown): Reason {
+  const wire = wireOf(failure);
+  const message = failureText(failure);
+  const plain = plainReason(message);
+  return {
+    message,
+    shown:
+      wire.code === "unexpected_failure" && plain !== message
+        ? plain
+        : failureLine(wire),
+  };
+}
+
+/**
+ * What a file system answers most (a shell's `Permission denied`, Node's
+ * `EACCES: …`) in plain Japanese, and what was `said` otherwise.
+ */
+export function plainReason(said: string): string {
+  return FILE_SYSTEM_WORDS.find(([pattern]) => pattern.test(said))?.[1] ?? said;
+}
+
+const FILE_SYSTEM_WORDS: readonly (readonly [RegExp, string])[] = [
+  [
+    /EACCES|EPERM|Permission denied|Operation not permitted/u,
+    "権限がありません",
+  ],
+  [/ENOSPC|No space left on device/u, "ディスクに空きがありません"],
+  [/EROFS|Read-only file system/u, "読み取り専用のファイルシステムです"],
+  [/EISDIR|Is a directory/u, "フォルダです"],
+  [/ENOTDIR|Not a directory/u, "途中のパスがフォルダではありません"],
+  [/ENOENT|No such file or directory/u, "ファイルかフォルダがありません"],
+  [/EEXIST|File exists/u, "すでにあります"],
+  [/EDQUOT|Disk quota exceeded/u, "使えるディスクの量（quota）を超えます"],
+  [/EFBIG|File too large/u, "この場所に置けるファイルの大きさを超えます"],
+  [/ETXTBSY|Text file busy/u, "実行中のプログラムのファイルです"],
+  [/ENOTEMPTY|Directory not empty/u, "フォルダが空ではありません"],
+  [/ENAMETOOLONG|File name too long/u, "パスか名前が長すぎます"],
+  [
+    /ELOOP|Too many levels of symbolic links/u,
+    "シンボリックリンクが循環しています",
+  ],
+  [
+    /EMFILE|ENFILE|Too many open files/u,
+    "開けるファイルの数の上限に達しています",
+  ],
+  [/\bEIO\b|Input\/output error/u, "ディスクの読み書きに失敗しました"],
+  [
+    /ETIMEDOUT/u,
+    "ディスクが時間内に応答しませんでした。ネットワークドライブならその接続を、アクセスの許可を求めるダイアログが出ていればその返事を済ませてから、もう一度試してください",
+  ],
+];
+
+/**
+ * What to do about a file that could not be written, by why it was not:
+ * nothing where the reason leaves the person nothing to do. `where`: the
+ * file and its folder, as the sentence names them.
+ */
+export function writeAdvice(said: string, where: string): string {
+  if (/ENOSPC|No space left|EDQUOT|quota exceeded/u.test(said))
+    return "ディスクの空きを増やしてください。";
+  if (/EACCES|EPERM|EROFS|[Pp]ermission|not permitted|Read-only/u.test(said))
+    return `${where}に書き込めるようにしてください。`;
+  return "";
+}
+
+/** `state.json` was not saved, for `reason` (which names the file). */
+export function stateNotSaved(reason: string): AppErrorWire {
+  const plain = plainReason(reason);
+  return {
+    ...withDetail(
+      plain === reason
+        ? errorWireAt("persistence_degraded")
+        : withSummary(
+            errorWireAt("persistence_degraded"),
+            `ワークスペースとエージェントの状態を保存できませんでした（${plain}）。`,
+          ),
+      `${writeAdvice(reason, "DevHub のデータの state.json とそのフォルダ")}保存できないまま終了すると、最後に保存したあとの変更は失われます。`,
+    ),
+    technical: truncateDetail(reason),
+  };
+}
+
+/**
+ * Any failure as a named one, for a boundary that has to hand it on whole:
+ * itself when it is one, and the app shell's catch-all around it when it is
+ * not.
+ */
+export function namedFailure(failure: unknown, what?: string): NamedFailure {
+  const wire = errorWire(failure, what);
+  return failure instanceof NamedFailure && failure.wire === wire
+    ? failure
+    : new NamedFailure(wire, { cause: failure });
+}
+
+/**
+ * Turn any failure into the stable algebra the App Shell renders.
+ *
+ * `what` is what was being done, when the caller says: a noun that names an
+ * operation in the person's terms ("GitHub の項目の更新", never a thing alone
+ * or an internal name). It titles the failure, in place of its code's title.
+ *
+ * - A `NamedFailure` is already in these words.
+ * - A `Refusal` is its sentence for the person. With no `what` it answers
+ *   what the person just asked for (`request_refused`); with one, an
+ *   operation of DevHub's did not come about (`operation_failed`). What it
+ *   says to whoever asked (a CLI form, an id) and what caused it are its
+ *   `technical`, when they say more.
+ * - Anything else is a failure DevHub did not expect
+ *   (`unexpected_failure`): one sentence, and the cause's own words as the
+ *   detail the person is not drawn (`drawnFailure`).
+ */
+export function errorWire(error: unknown, what?: string): AppErrorWire {
+  // The stack is for whoever is reading the log, and only there. On screen
+  // it is noise that displaces the sentence a reader could act on.
+  if (
+    error instanceof Error &&
+    !(error instanceof Refusal || error instanceof NamedFailure) &&
+    error.stack !== undefined
+  )
+    console.error(failureStack(error));
+  return wireOf(error, what);
+}
+
+/** `errorWire`, with nothing written to the log. */
+function wireOf(error: unknown, what?: string): AppErrorWire {
+  if (error instanceof Refusal) {
+    const wire = withReason(
+      what === undefined
+        ? errorWireAt("request_refused")
+        : withSummary(
+            errorWireAt("operation_failed"),
+            `${what}はできませんでした。`,
+          ),
+      { message: failureText(error), shown: error.shown },
+    );
+    return error.atRow === undefined
+      ? wire
+      : { ...wire, atRow: truncateDetail(error.atRow) };
+  }
+  if (error instanceof NamedFailure) {
+    if (what === undefined || error.wire.code !== "unexpected_failure")
+      return error.wire;
+    return withSummary(error.wire, `${what}に失敗しました。`);
+  }
+  const wire = withDetail(
+    errorWireAt("unexpected_failure"),
+    failureText(error),
+  );
+  return what === undefined
+    ? wire
+    : withSummary(wire, `${what}に失敗しました。`);
+}
+
+/**
+ * A failure named by its code, with the raiser's sentence as its detail — the
+ * shape of every `NamedFailure` that does not need a sharper title.
+ */
+export function namedFailureAt(
+  code: AppErrorCodeWire,
+  detail?: string,
+): NamedFailure {
+  const wire = errorWireAt(code);
+  return new NamedFailure(
+    detail === undefined ? wire : withDetail(wire, detail),
+  );
+}
+
+/**
+ * A file a link named that is not there to open, said as itself: "File not
+ * found: <path>", with why as the detail.
+ */
+export function fileNotFound(path: string, detail: string): NamedFailure {
+  return new NamedFailure(
+    withDetail(
+      withSummary(
+        errorWireAt("file_not_found"),
+        `ファイルが見つかりません: ${path}`,
+      ),
+      detail,
+    ),
+  );
+}
+
+/** A folder, where a file was to be opened. */
+export function folderNotFile(path: string): NamedFailure {
+  return fileNotFound(
+    path,
+    `${path} はフォルダです。開けるファイルではありません。`,
+  );
+}
+
+/**
+ * A refusal in the words it should be read in.
+ *
+ * "That folder already exists", "Repository not found", "fatal: 'x' is already
+ * checked out" — the whole value of these failing is that a person can act on
+ * each one. Thrown as a plain `Error` they arrive at the page as the catch-all,
+ * with the real sentence only in its detail.
+ */
+export function workspaceFailure(
+  summary: string,
+  /** What the system said of it, where `summary` says it in plain words. */
+  technical?: string,
+): NamedFailure {
+  const wire = withSummary(errorWireAt("workspace_unavailable"), summary);
+  return new NamedFailure(
+    technical === undefined ? wire : { ...wire, technical },
+  );
+}

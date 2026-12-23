@@ -1,0 +1,173 @@
+/* The window's frame: the content area, the surface, the panes, and what the
+   window is dragged by where it has no bar. */
+
+.app-shell {
+  display: flex;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background: transparent;
+}
+
+/* Whatever is left under the bar — which is the whole window when there is no
+   bar, `--titlebar-bar` being zero then. */
+.app-shell-content {
+  /* The notice stack is laid over this box rather than inside the Surface, so
+     a notice coming and going moves nothing. See `styles/toast.css`. */
+  position: relative;
+  /* A box for laying out, over the browsers' pages (positioned, and after
+     them in the document): it takes no pointer, and only what it draws for
+     the person takes it back (the ground's states, the dividers), so a press
+     on a page reaches the page (`window/document.css`). */
+  pointer-events: none;
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+
+/* --------------------------------------------------------------- surface */
+
+/*
+ * The rectangle a workbench would be in, when there is no workbench to put
+ * there: what this element draws is the three states in which none of the
+ * regions over it has anything to show.
+ *
+ * Laid at the owner's rectangle, and `fixed` rather than `absolute`: the
+ * owner's numbers are the window's own, and the bar above this is in the flow
+ * and would be counted twice.
+ */
+.surface {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  /* The content area is the frame (`docs/design-language.md`, "Grounds"):
+     one chrome with the title bar, the Sidebar and the strip, and every
+     pane's page a card on it. */
+  --ground: var(--chrome);
+
+  background: var(--chrome);
+}
+
+/* Saying nothing, it is the ground: under the browsers' pages, though
+   positioned and after them in the document (`window/document.css`). Down
+   there it is under the window's own boxes too and no press reaches it, so
+   it is there only while it has nothing to press: what it says is said
+   where no page is shown. */
+.surface:empty {
+  z-index: var(--z-behind);
+}
+
+/* ----------------------------------------------------------------- panes */
+
+/* The Agent's pane. It carries the terminal's own ground, set from the same
+   palette the emulator inside it is drawn with, so the pane and its cells are
+   one colour by construction. */
+.agent-pane[hidden] {
+  display: none;
+}
+
+.agent-pane {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--terminal-background, var(--surface));
+}
+
+/* The machine a page is drawn from does not answer
+   (`components/shell/MachineSilent.tsx`): a float over the page's first
+   line, as wide as its words up to a float's most. At its other end it
+   leaves the pane's handle the widest mark one of two panes has at rest
+   (two states); the handle opened is over it, as it is over the page. A
+   sentence breaks where its words do. It comes as a wait does
+   (`wait.css`). */
+.machine-silent {
+  --ground: var(--raised);
+
+  position: absolute;
+  z-index: var(--z-sticky);
+  top: var(--inset);
+  left: var(--inset);
+  display: flex;
+  max-width: min(
+    var(--float-width),
+    calc(100% - 3 * var(--inset) - var(--control-height-small) - var(--space-4))
+  );
+  flex-wrap: wrap;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  text-wrap: pretty;
+  word-break: auto-phrase;
+  gap: var(--space-1) var(--space-2);
+}
+
+/* Every Surface is mounted, and the selection decides which is on screen.
+   Only the active entry is in flow; the rest are `display: none`, which also
+   takes them out of the accessibility tree. Coming back to one costs no
+   handshake and loses no scrollback, because it never went anywhere. */
+.surface-pool-entry {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.surface-pool-entry[hidden] {
+  display: none;
+}
+
+/* A pooled Surface fills its entry.
+   This is the viewport's rule, not each Surface's: the entry is the rectangle
+   the selection hands over, and a renderer that has to remember to fill it is
+   one that will eventually forget. */
+.surface-pool-entry > * {
+  min-height: 0;
+  flex: 1;
+}
+
+/* --------------------------------------------------------- window dragging */
+
+/*
+ * The band the window is dragged by, in the chrome that has no bar.
+ *
+ * It is on the window's own page and nowhere else, in both chromes: with
+ * `shown` it is `.title-bar`, and with `hidden` it is this strip. A drag
+ * region is not a CSS hit test — Electron collects its rectangles from layout
+ * and hands them to macOS, which takes the mouse before any page sees it — and
+ * it collects them from the window's web contents, this one document.
+ *
+ * It spans the window, under every region: it is reachable exactly where no
+ * region is drawn over it, over the Sidebar's column, which starts below this
+ * band (`model/windowLayout.ts`, `sidebarRect`). Everywhere else a region
+ * lies over it.
+ *
+ * It carries no control and can carry none: a control inside a drag rectangle
+ * is a control nobody can press, because the region takes the mouse first. The
+ * keys of a sequence under way (`ChordKeys.tsx`) are words, read there. The
+ * traffic lights are the window's own and are drawn by macOS into this band.
+ */
+.app-shell[data-title-bar="hidden"] .window-drag-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  height: var(--titlebar-height);
+  align-items: center;
+  padding-left: calc(var(--traffic-light-span) + var(--space-2));
+  -webkit-app-region: drag;
+}

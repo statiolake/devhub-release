@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 // Regions (indentation): 1-7 (a), 2-4 (b), 6-7 (c); line 8 closes, 9 is plain.
 const TEXT = [
@@ -150,5 +150,33 @@ describe("zj zk [z ]z", () => {
     expect(v.view.viewLineCount()).toBe(5);
     vim("a\n  |b\nc\n  |d\ne").keys("[z").is("|a\n  b\n|c\n  d\ne");
     expect(text).toBeTruthy();
+  });
+});
+
+describe("a closed fold is one line", () => {
+  const F = "top\na1\n  a2\n  a3\nmid\nend";
+  const on = (line: number, keys: string) => vim(at(line, F)).keys("zM" + keys);
+
+  it("to a doubled operator, its count and a linewise selection", () => {
+    on(2, "dd").is("top\n|mid\nend");
+    on(1, "2dd").is("|mid\nend");
+    on(2, "2dd").is("top\n|end");
+    on(2, "Vd").is("top\n|mid\nend");
+    on(2, "gUU").is("top\n|A1\n  A2\n  A3\nmid\nend");
+    expect(on(2, "yy").register('"')?.values).toEqual([["a1", "  a2", "  a3"]]);
+  });
+
+  it("characters are taken as they are", () => {
+    on(2, "x").is("top\n|1\n  a2\n  a3\nmid\nend");
+  });
+
+  it("an open fold is lines", () => {
+    on(2, "zodd").is("top\n|  a2\n  a3\nmid\nend");
+  });
+
+  it("to + - _, and lines put after it go below it", () => {
+    on(2, "+").is(at(5, F));
+    on(5, "-").is(at(2, F));
+    on(1, "yyjp").is("top\na1\n  a2\n  a3\n|top\nmid\nend");
   });
 });

@@ -2,7 +2,7 @@
  * The find bar's matches, painted: the CSS Custom Highlight API, which marks
  * ranges of text without touching the document React draws.
  *
- * A highlight is named in the stylesheet (`::highlight(conversation-find)`),
+ * A highlight is named in the stylesheet (`::highlight(find-match)`),
  * and a page holds one registry of them — while the Agents page may hold
  * several GUI conversations, each with its own find bar. So every bar owns
  * its own ranges here, and the two named highlights are the union of what
@@ -10,9 +10,9 @@
  */
 
 /** The matches on view of every open find bar. */
-export const MATCH_HIGHLIGHT = "conversation-find";
+export const MATCH_HIGHLIGHT = "find-match";
 /** Each open find bar's current match. */
-export const CURRENT_HIGHLIGHT = "conversation-find-current";
+export const CURRENT_HIGHLIGHT = "find-match-current";
 
 interface Painted {
   readonly matches: readonly Range[];

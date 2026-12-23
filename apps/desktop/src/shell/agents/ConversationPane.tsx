@@ -6,9 +6,14 @@
  * folded them with (`TranscriptFold`), and hands the result to
  * `ConversationSurface`, which draws and does nothing else. The calls the
  * surface makes go to the bridge, already bound to this one Agent, and a call
- * that fails goes to the page's root like every other failure on the page.
+ * that fails goes to the page's root like every other failure on the page. A
+ * conversation that cannot be attached is said in its own place, with what
+ * attaches it again.
  */
 
+import type { AgentId } from "../../model/ids";
+import type { CredentialAnswer } from "../../ipc/secretQuestions";
+import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { useStatusItems } from "../statusBar/registry";
 import { usePageNotices } from "../pageNotices/registry";
 import {
@@ -16,44 +21,31 @@ import {
   apiBillingNotice,
   limitResumeNotice,
 } from "./conversationNotices";
-import { startupMark } from "../startupMarks";
 import {
+  type RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import type { AgentWire } from "../../ipc/appShell";
-import type {
-  ContextMenuRequestWire,
-  RichClipboardWire,
-  SlideImagesRequestWire,
-  SlidesPdfRequestWire,
-} from "../../ipc/contract";
-import type { FileRange } from "../../ipc/conversation";
-import type { CliSetting } from "../../model/cliDefaults";
-import type { GoalRequest } from "../../model/goal";
-import {
-  UNREAD_TRANSCRIPT,
-  TranscriptFold,
-  type ConversationEvent,
-  type RequestAnswer,
-  type EntryId,
-  type ImageRef,
-  type PendingId,
-  type RequestId,
-  type Transcript,
-} from "../../model/conversation";
+import type { AgentFailureNotice } from "../../model/agentFailureNotice";
+import type { Stopped } from "../components/shell/AgentStopped";
 import { DIRECT_TALK_MODE, DIRECT_TALK_STATE } from "../../model/directTalk";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
+import { CredentialQuestions } from "../conversation/CredentialQuestionCard";
 import { StatusMark } from "../components/StatusMark";
-import type { BrowserOpener } from "../../model/fileOpeners";
-import { ConversationSurface } from "../conversation/ConversationSurface";
-import type { ComposerSend } from "../conversation/Composer";
-import { SourceClock, sourceClockLead } from "../conversation/sourceClock";
+import {
+  ConversationSurface,
+  type NotStarted,
+  type Unread,
+} from "../conversation/ConversationSurface";
+import type { CameBack, ComposerSend } from "../conversation/Composer";
+import { SourceClock } from "../conversation/sourceClock";
+import { isRestoring } from "../conversation/activity";
+import { EndedBar, endedActions } from "../conversation/ended";
+import { endedTranscript } from "../../model/transcriptFold";
 import { issuePlaceOf } from "../conversation/issueLinks";
 import { McpPanel, type McpPanelActions } from "../conversation/McpPanel";
 import {
@@ -62,8 +54,11 @@ import {
 } from "../components/shell/SessionPicker";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
-import { agentSurfaceKey } from "../../ipc/terminal";
-import { perfProbe } from "../perfProbe";
+import { useSettingsRevision } from "../model/settingsRevision";
+import { agentCalls } from "./agentCalls";
+import { useShownHere, type ShownAgent, type ShownWork } from "./childAgents";
+import { SubagentMessageBox } from "../conversation/SubagentMessage";
+import { useConversation } from "./useConversation";
 
 /**
  * The conversation's switch for direct talk (`setAgentDirect`), in the
@@ -75,7 +70,7 @@ const DIRECT_TALK_OFF_TITLE = `${DIRECT_TALK_MODE}: 直接入力すると自動�
 
 /**
  * Direct talk said where the person types: under the composer, the one
- * status mark in the accent (statiolake/project-items#323). The switch
+ * status mark in the accent. The switch
  * itself stays the status bar's.
  */
 const DIRECT_TALK_LINE = (
@@ -97,9 +92,15 @@ export function ConversationPane({
   ownsNotices,
   apiBilling,
   apiAsk,
+  credentialQuestions,
   filesHere = false,
+  notStarted,
+  failure,
+  shown,
+  inside,
+  ended = false,
 }: {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
   readonly workspaceId: string;
   readonly label: string;
@@ -119,11 +120,34 @@ export function ConversationPane({
   readonly apiBilling?: AgentWire["billingVia"];
   /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
   readonly apiAsk?: AgentWire["apiAsk"];
+  /** DevHub's questions about a secret this Agent asked to use: cards in its conversation. */
+  readonly credentialQuestions?: AgentWire["credentialQuestions"];
   /**
    * Its Workspace is on this Mac, so a link to an HTML file it writes also
    * opens in a browser (`model/fileOpeners.ts`); on another machine, not.
    */
   readonly filesHere?: boolean;
+  /** It has not started (`NotStarted`); absent: it has. The same object while it says the same. */
+  readonly notStarted?: NotStarted | undefined;
+  /** Its failure, as its page's notice says it; absent: none. The same object while it says the same. */
+  readonly failure?: AgentFailureNotice | undefined;
+  /**
+   * The Agents shown in this conversation as its subagents, and what waits
+   * to be one (`childAgents.tsx`). The same object while it says the same.
+   */
+  readonly shown?: ShownWork | undefined;
+  /**
+   * It is one of those itself, drawn in a subagent's place: a message box
+   * stands where the composer would, and this is what `ConversationSurface`
+   * fills for the conversation around it.
+   */
+  readonly inside?: RefObject<(() => void) | undefined>;
+  /**
+   * Its Agent has ended while the person reads it there: what this page
+   * holds of it stays, read-only (`conversation/ended.tsx`), and main is
+   * asked nothing more of it.
+   */
+  readonly ended?: boolean;
 }) {
   // Parts, not the whole: a change of one draws only its readers.
   const reportAppFailure = useAgentsPart("reportFailure");
@@ -139,94 +163,82 @@ export function ConversationPane({
     () => issuePlaceOf(row, repositoryStatus.workspaces),
     [row, repositoryStatus.workspaces],
   );
-  const { transcript, draft, clockLead } = useConversation(
+  const kept = `conversation:${agentId}`;
+  const gone = useRef(ended);
+  gone.current = ended;
+  const held = useConversation(
     agentId,
+    workspaceId,
     reportFailure,
     hidden,
+    kept,
+    ended,
+    gone,
   );
-  // Not declared as `ConversationActions`: that interface grows with the
-  // surface (the composer, the header), and what this pane binds is every
-  // call the bridge can make for one Agent — the surface takes what it uses.
-  const actions = useMemo(() => {
-    const bridge = shellBridge();
-    return {
-      writeClipboard: (text: string) => bridge.writeClipboard(text),
-      copyText: (text: string) => bridge.copyText(text),
-      writeClipboardImage: (png: Uint8Array) => bridge.writeClipboardImage(png),
-      writeClipboardRich: (content: RichClipboardWire) =>
-        bridge.writeClipboardRich(content),
-      saveSlidesPdf: (request: SlidesPdfRequestWire) =>
-        bridge.saveSlidesPdf(request),
-      saveSlideImages: (request: SlideImagesRequestWire) =>
-        bridge.saveSlideImages(request),
-      showContextMenu: (request: ContextMenuRequestWire) =>
-        bridge.showContextMenu(request),
-      openLink: (url: string, where?: BrowserOpener) =>
-        bridge.openLink(url, { agentId }, where),
-      send: (text: string, images: readonly ImageRef[]) =>
-        bridge.conversation.send(agentId, text, images),
-      startEditingPending: (pending: PendingId) =>
-        bridge.conversation.startEditingPending(agentId, pending),
-      stopEditingPending: (pending: PendingId) =>
-        bridge.conversation.stopEditingPending(agentId, pending),
-      editPending: (pending: PendingId, text: string) =>
-        bridge.conversation.editPending(agentId, pending, text),
-      removePending: (pending: PendingId) =>
-        bridge.conversation.removePending(agentId, pending),
-      sendPendingNow: (pending: PendingId) =>
-        bridge.conversation.sendPendingNow(agentId, pending),
-      instruct: (subagent: EntryId, text: string) =>
-        bridge.conversation.instruct(agentId, subagent, text),
-      rewind: (message: EntryId) =>
-        bridge.conversation.rewind(agentId, message),
-      interrupt: () => bridge.conversation.interrupt(agentId),
-      cancelLimitResume: () => bridge.conversation.cancelLimitResume(agentId),
-      stopTask: (task: string) => bridge.conversation.stopTask(agentId, task),
-      goal: (request: GoalRequest) =>
-        bridge.conversation.goal(agentId, request),
-      runInBackground: (call: EntryId | undefined) =>
-        bridge.conversation.runInBackground(agentId, call),
-      answer: (request: RequestId, answer: RequestAnswer) =>
-        bridge.conversation.answer(agentId, request, answer),
-      setSetting: (setting: "model" | "effort" | "mode", id: string) =>
-        bridge.conversation.setSetting(agentId, setting, id),
-      cliDefaults: () => bridge.conversation.cliDefaults(agentId),
-      setCliDefault: (setting: CliSetting, value: string) =>
-        bridge.conversation.setCliDefault(agentId, setting, value),
-      profileChoices: () => bridge.conversation.profileChoices(agentId),
-      switchProfile: (profileId: string) =>
-        bridge.conversation.switchProfile(agentId, profileId),
-      openResume: () => setResuming(true),
-      openMcp: () => setManagingMcp(true),
-      restart: () => bridge.conversation.restartSession(agentId),
-      saveDraft: (text: string) => bridge.conversation.saveDraft(agentId, text),
-      resolvePaths: (cwd: string | undefined, paths: readonly string[]) =>
-        bridge.conversation.resolvePaths(agentId, cwd, paths),
-      readEmbedFile: (path: string) =>
-        bridge.conversation.readEmbedFile(agentId, path),
-      embedSignature: (path: string) =>
-        bridge.conversation.embedSignature(agentId, path),
-      openFile: (path: string, range: FileRange | undefined) =>
-        bridge.conversation.openFile(agentId, path, range),
-      glanceFile: (path: string, range: FileRange | undefined) =>
-        bridge.conversation.openFile(agentId, path, range, true),
-      glanceLink: (url: string) =>
-        bridge.openTerminalLink(
-          agentSurfaceKey(agentId),
-          { kind: "url", url },
-          true,
-        ),
-      ...(filesHere
+  const { outbox, draft, clockLead } = held;
+  const transcript = useMemo(
+    () => (ended ? endedTranscript(held.transcript) : held.transcript),
+    [ended, held.transcript],
+  );
+  // What was still to be read when it ended is not waited for: it does not
+  // come.
+  const cutShort =
+    ended &&
+    (held.unread !== undefined || isRestoring(held.transcript, held.partial));
+  const unread = useMemo(
+    (): Unread | undefined =>
+      cutShort
         ? {
-            openFileIn: (path: string, where: BrowserOpener) =>
-              bridge.openFileInBrowser(path, where, { agentId }),
+            reason: `${label} は、会話を読み込み終える前に停止しました。ここにない部分はもう読めません。`,
           }
-        : {}),
-      reportFailure,
-      voice: bridge.voice,
-    };
-  }, [agentId, reportFailure, filesHere]);
+        : held.unread,
+    [cutShort, label, held.unread],
+  );
+  const answerFailure = useAgentsPart("answerAgentFailure");
+  const failedRun = useMemo(
+    (): Stopped | undefined =>
+      failure === undefined
+        ? undefined
+        : {
+            ...failure,
+            answer: (remedy) => {
+              answerFailure(agentId, remedy).catch(reportFailure);
+            },
+          },
+    [failure, answerFailure, agentId, reportFailure],
+  );
+  const live = useMemo(
+    () =>
+      agentCalls({
+        agentId,
+        outbox,
+        filesHere,
+        gone,
+        reportFailure,
+        openResume: () => setResuming(true),
+        openMcp: () => setManagingMcp(true),
+      }),
+    [agentId, reportFailure, filesHere, outbox],
+  );
+  const settingsRevision = useSettingsRevision();
+  const actions = useMemo(
+    () =>
+      ended
+        ? {
+            ...endedActions(label, reportFailure),
+            // The same ones: what is drawn from their answers (a link, a
+            // picture) is asked about again when they are others.
+            resolvePaths: live.resolvePaths,
+            readEmbedFile: live.readEmbedFile,
+          }
+        : // Over the same calls: only what follows from the settings is
+          // asked again when they move.
+          { ...live, settingsRevision },
+    [ended, label, reportFailure, live, settingsRevision],
+  );
   const [resuming, setResuming] = useState(false);
+  /** The words left unsent in the session gone on with. */
+  const [cameBack, setCameBack] = useState<CameBack | undefined>(undefined);
   const [managingMcp, setManagingMcp] = useState(false);
   const mcpActions: McpPanelActions = useMemo(() => {
     const bridge = shellBridge();
@@ -259,45 +271,102 @@ export function ConversationPane({
     () => ({ lead: clockLead, shown: !hidden }),
     [clockLead, hidden],
   );
-  // What the composer holds goes first when direct talk ends (#289).
+  // What the composer holds goes first when direct talk ends.
   const composerSend = useRef<ComposerSend>(() => undefined);
+  const drawShown = useCallback(
+    (
+      child: ShownAgent,
+      unseen: boolean,
+      over: boolean,
+      showRequest: RefObject<(() => void) | undefined>,
+    ) => (
+      <ConversationPane
+        key={child.id}
+        agentId={child.id}
+        workspaceId={child.workspaceId}
+        label={child.title}
+        cli={child.cli}
+        // Asked on this conversation's page, whether it is drawn or not.
+        apiAsk={undefined}
+        hidden={unseen}
+        ownsNotices={ownsNotices}
+        filesHere={child.filesHere}
+        inside={showRequest}
+        ended={over}
+        // What was so of it, and is of nothing once it has ended.
+        {...(over
+          ? {}
+          : {
+              apiBilling: child.billingVia,
+              credentialQuestions: child.credentialQuestions,
+              notStarted: child.notStarted,
+              failure: child.notice,
+            })}
+      />
+    ),
+    [ownsNotices],
+  );
+  const shownHere = useShownHere(agentId, shown, drawShown);
   const surface = useMemo(
     () => (
       <SourceClock.Provider value={clock}>
         <ConversationSurface
           transcript={transcript}
+          partial={held.partial && !ended}
           actions={actions}
           hidden={hidden}
           label={label}
           savedDraft={draft}
           issues={issues}
+          notStarted={notStarted}
+          unread={unread}
+          stopped={failedRun}
           composerSend={composerSend}
-          kept={`conversation:${agentId}`}
+          kept={kept}
+          cameBack={cameBack}
+          shownHere={shownHere}
+          {...(inside === undefined
+            ? {}
+            : {
+                inside,
+                instead: ended ? (
+                  <EndedBar words={`${label} は${STOPPED_WORD}です。`} />
+                ) : (
+                  <SubagentMessageBox
+                    name={label}
+                    part={{ kind: "agent" }}
+                    send={(line, left) => actions.send(line, [], left)}
+                  />
+                ),
+              })}
         />
       </SourceClock.Provider>
     ),
-    [transcript, actions, hidden, label, draft, issues, clock, agentId],
+    [
+      transcript,
+      actions,
+      hidden,
+      label,
+      draft,
+      issues,
+      clock,
+      kept,
+      cameBack,
+      notStarted,
+      unread,
+      failedRun,
+      shownHere,
+      inside,
+      ended,
+      held.partial,
+    ],
   );
   // What the conversation's switches are, in the window's status bar: on
   // the right, quiet at rest, lit while on. The Workspace's terminal and
   // browser access stand where those surfaces have the keys, not here
-  // (#312, `statusBar/agentAccess.tsx`).
+  // (`statusBar/agentAccess.tsx`).
   const orchestrated = orchestration?.orchestrated === true;
   const direct = orchestration?.direct === true;
-  // What the pane's owner puts under the composer, and direct talk first.
-  const ownerFooter = useContext(ComposerFooterExtra);
-  const footer = useMemo(
-    () =>
-      orchestrated && direct ? (
-        <>
-          {DIRECT_TALK_LINE}
-          {ownerFooter}
-        </>
-      ) : (
-        ownerFooter
-      ),
-    [orchestrated, direct, ownerFooter],
-  );
   useStatusItems(`conversation:${agentId}`, [
     ...(orchestrated && !hidden
       ? [
@@ -326,18 +395,47 @@ export function ConversationPane({
   // in view or not. One of a pool whose page is another Agent's withdraws
   // them; its page again, they return as they were, not as new.
   const limitResume = transcript.limitResume;
+  const credentialCards = useMemo(
+    () =>
+      credentialQuestions === undefined
+        ? undefined
+        : {
+            questions: credentialQuestions,
+            answer: (id: string, answer: CredentialAnswer) =>
+              shellBridge().answerCredentialQuestion(id, answer),
+            reportFailure,
+          },
+    [credentialQuestions, reportFailure],
+  );
+  // Of an Agent shown here too: it has no page of its own to ask on, and one
+  // answer covers every Agent stopped at the limit.
+  const stopped = [
+    { id: agentId, apiAsk },
+    ...(shown?.agents ?? []).map((one) => one.agent),
+  ].find((one) => one.apiAsk !== undefined);
   usePageNotices(
     `conversation:${agentId}`,
     [
       ...(apiBilling === undefined ? [] : [apiBillingNotice(apiBilling)]),
-      ...(apiAsk === undefined
+      ...(stopped?.apiAsk === undefined
         ? []
         : [
-            apiAskNotice(apiAsk, (choice) => {
-              shellBridge()
-                .conversation.answerApiAsk(agentId, choice)
-                .catch(reportFailure);
-            }),
+            apiAskNotice(
+              stopped.apiAsk,
+              (choice) => {
+                shellBridge()
+                  .conversation.answerApiAsk(stopped.id, choice)
+                  .catch(reportFailure);
+              },
+              (ref) => {
+                shellBridge()
+                  .registerSecret({ ref, apiAsk: stopped.id })
+                  .catch(reportFailure);
+              },
+              () => {
+                shellBridge().readApiKeyAgain().catch(reportFailure);
+              },
+            ),
           ]),
       ...(limitResume === undefined
         ? []
@@ -346,14 +444,27 @@ export function ConversationPane({
               actions.cancelLimitResume().catch(reportFailure);
             }),
           ]),
-    ],
+      // On another conversation's page: named, and apart from its own.
+    ].map((notice) =>
+      inside === undefined
+        ? notice
+        : {
+            ...notice,
+            key: `${notice.key}:${agentId}`,
+            summary: `${label}: ${notice.summary}`,
+          },
+    ),
     ownsNotices,
   );
   return (
     <>
-      <ComposerFooterExtra.Provider value={footer}>
-        {surface}
-      </ComposerFooterExtra.Provider>
+      <CredentialQuestions.Provider value={credentialCards}>
+        <ComposerFooterExtra.Provider
+          value={orchestrated && direct ? DIRECT_TALK_LINE : null}
+        >
+          {surface}
+        </ComposerFooterExtra.Provider>
+      </CredentialQuestions.Provider>
       {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
       {managingMcp && !hidden ? (
         <McpPanel
@@ -372,11 +483,21 @@ export function ConversationPane({
           question={`${label} はどの以前のセッションを続けますか？ 現在のセッションはそのまま残ります。`}
           cli={cli}
           source={sessions}
+          current={transcript.session.sessionId}
           onChoose={(session) => {
             void shellBridge()
               .conversation.resumeSession(agentId, session)
               .then(
-                () => setResuming(false),
+                ({ words, pictures }) => {
+                  setResuming(false);
+                  if (words !== "" || pictures.length > 0)
+                    setCameBack({
+                      id: `resumed ${session}`,
+                      text: words,
+                      images: [],
+                      pictures,
+                    });
+                },
                 (error: unknown) => {
                   setResuming(false);
                   reportFailure(error);
@@ -429,145 +550,4 @@ export function useLiveFailure(
     },
     [report],
   );
-}
-
-/**
- * The Agent's transcript as main holds it, kept current.
- *
- * With it, the unsent draft main kept for this Agent, `undefined` until the
- * attachment answers.
- *
- * Until the attachment answers it is the unread transcript, `connecting`
- * with its past still to be read — exactly what the Agent is to this page
- * until then; from the answer on, whether the past is all there is main's
- * (`Transcript.restoring`). Events
- * that arrive before the answer are held and folded after it; an event the
- * snapshot already holds is dropped by its revision, and a gap in the
- * revisions is a broken promise of main's, reported rather than folded over.
- *
- * Every event is folded the moment it arrives, so an event the fold refuses
- * is refused at that event and not a frame later. What is drawn is published
- * at most once per animation frame: a streaming answer sends a delta per
- * token, and drawing each of them would redraw the transcript many times
- * inside one frame for a picture only the last of them is on.
- *
- * **A hidden pane draws nothing.** Every Agent's pane is mounted in this one
- * page, and the terminals of the other Agents are drawn by the same renderer:
- * two GUI Agents streaming behind a terminal Agent kept it redrawing their
- * transcripts every frame, and the keys typed in the terminal waited a second
- * and more for it (docs/process-model.md). So while the pane is hidden the
- * fold goes on and nothing is published; coming on screen publishes what the
- * fold holds then, in the same render.
- */
-function useConversation(
-  agentId: string,
-  reportFailure: (error: unknown) => void,
-  hidden: boolean,
-): {
-  readonly transcript: Transcript;
-  readonly draft: string | undefined;
-  /** How far the conversation's clock is ahead of this page's (`sourceClock`). */
-  readonly clockLead: number;
-} {
-  const [transcript, setTranscript] = useState<Transcript>(UNREAD_TRANSCRIPT);
-  const [clockLead, setClockLead] = useState(0);
-  const [draft, setDraft] = useState<string | undefined>(undefined);
-  /** Bumped when the engine holding the conversation is replaced: attached afresh. */
-  const [attachments, setAttachments] = useState(0);
-  const hiddenRef = useRef(hidden);
-  const publishRef = useRef<() => void>(() => undefined);
-  useEffect(() => {
-    hiddenRef.current = hidden;
-    if (!hidden) publishRef.current();
-  }, [hidden]);
-  useEffect(() => {
-    const bridge = shellBridge();
-    /**
-     * The fold of the attachment and every event since: changed in place
-     * between frames, its snapshot what React is handed (`TranscriptFold`).
-     */
-    let current: { fold: TranscriptFold; revision: number } | undefined;
-    let broken = false;
-    let frame: number | undefined;
-    /** The transcript last handed to React, so coming on screen redraws only what changed. */
-    let drawn: Transcript | undefined;
-    const draw = () => {
-      if (current === undefined || current.fold.current === drawn) return;
-      const next = current.fold.snapshot();
-      drawn = next;
-      // Drawn as it comes, once a frame: what costs is laid off the
-      // document's thread (the render workers), so a key in between still
-      // reaches the screen in time (`docs/decisions/window.md`, the latency
-      // guard).
-      setTranscript(next);
-    };
-    const publish = () => {
-      if (frame !== undefined || hiddenRef.current) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        // Committed in this frame, before its style and layout: set and
-        // left to React's scheduler, the render ran in a task after the
-        // frame, and every delta cost a frame that drew nothing and a
-        // second that drew it, a frame late.
-        flushSync(draw);
-      });
-    };
-    publishRef.current = draw;
-    const early: [number, ConversationEvent][] = [];
-    const fold = (revision: number, event: ConversationEvent) => {
-      if (broken) return;
-      if (current === undefined) {
-        early.push([revision, event]);
-        return;
-      }
-      if (revision <= current.revision) return;
-      try {
-        if (revision !== current.revision + 1) {
-          throw new Error(
-            `the conversation of Agent ${agentId} skipped from event ${current.revision} to ${revision}`,
-          );
-        }
-        current.fold.apply(event);
-        current.revision = revision;
-        perfProbe("conversation-event", agentId);
-        startupMark("conversation:first-event");
-      } catch (error: unknown) {
-        // What is drawn stops where it was still true.
-        broken = true;
-        reportFailure(error);
-        return;
-      }
-      publish();
-    };
-    let attached = true;
-    bridge.conversation
-      .attach(agentId, fold, () => {
-        if (attached) setAttachments((count) => count + 1);
-      })
-      .then((attachment) => {
-        if (!attached) return;
-        current = {
-          fold: new TranscriptFold(attachment.transcript),
-          revision: attachment.revision,
-        };
-        drawn = attachment.transcript;
-        setTranscript(attachment.transcript);
-        setClockLead(sourceClockLead(attachment.transcript.asOf));
-        setDraft(attachment.draft);
-        for (const [revision, event] of early.splice(0)) fold(revision, event);
-      })
-      .catch((error: unknown) => {
-        if (attached) reportFailure(error);
-      });
-    return () => {
-      attached = false;
-      broken = true;
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      publishRef.current = () => undefined;
-      // A detach that fails has nothing left to tell: the Agent may already
-      // be gone, and main lets go of the page's attachments by itself.
-      bridge.conversation.detach(agentId).catch(() => undefined);
-    };
-  }, [agentId, reportFailure, attachments]);
-  return { transcript, draft, clockLead };
 }

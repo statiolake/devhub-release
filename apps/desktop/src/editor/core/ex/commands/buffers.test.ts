@@ -1,28 +1,29 @@
 /** `:b :bn :bp :bN :bf :br :bl :ls :files :buffers :bd :bw` through the command line. */
 
-import { oneWindow } from "../../testing/tree";
+import { machineFile } from "../../../../model/workspaceFile";
+import { oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
-import { setModified } from "../../../session/buffers";
+import { setModified } from "../../../session/session.testKit";
 import {
   currentWindow,
   ok,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
-import { vim as harness } from "../../testing/vim";
+import { vim as harness } from "../../vim.testKit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 /** Buffers 1 "a", 2 "b", 3 "c" listed, the window on 1 (alternate: none). */
 function three() {
-  let s = must(openPath(oneWindow(), { path: "a" }));
-  s = must(openPath(s, { path: "b", tab: true }));
-  s = must(openPath(s, { path: "c", tab: true }));
+  let s = must(openPath(oneWindow(), { file: machineFile("a") }));
+  s = must(openPath(s, { file: machineFile("b"), tab: true }));
+  s = must(openPath(s, { file: machineFile("c"), tab: true }));
   const store = new SessionStore({ session: s, effects: [] });
   const v = harness("a‖bc", { session: store });
   v.keys(":tabc<CR>:tabc<CR>");

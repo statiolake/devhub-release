@@ -16,7 +16,7 @@
  * own answers. No other extension has an ex command.
  */
 
-import { DEADLINE_MS, type Pending } from "../../core/pending";
+import { askLater, DEADLINE_MS } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
 import {
   extensionCommandEnglish,
@@ -28,20 +28,6 @@ import type {
   ExtensionInfoWire,
 } from "../../../ipc/extensionBroker";
 import type { PageSurface } from "./surface";
-
-/** The broker's word, as something the engine waits for. */
-function asking<T>(what: string, ask: () => Promise<T>): Pending<T> {
-  let asked: Promise<T> | undefined;
-  return {
-    server: "DevHub",
-    what,
-    get settled() {
-      asked ??= ask();
-      return asked;
-    },
-    cancel: () => undefined,
-  };
-}
 
 /** An extension's parts, where each runs and what it may do: the text of its info output. */
 export function extensionInfoText(info: ExtensionInfoWire): string {
@@ -90,7 +76,9 @@ export function extensionLogText(
   name: string,
   lines: readonly string[],
 ): string {
-  return lines.length === 0 ? `(${name} のログはありません)` : lines.join("\n");
+  return lines.length === 0
+    ? `（${name} のログはありません）`
+    : lines.join("\n");
 }
 
 /**
@@ -117,7 +105,7 @@ export function extensionCommandEntries(
         if (words.length === 0) {
           // No subcommand: its page, if it has one; else the part says what it has.
           ctx.awaitResult(
-            asking(one.name, async () => {
+            askLater(one.name, async () => {
               const info = await surface.info(one.repository);
               if (info.page === null) await surface.run(one.repository, []);
               else await showPage(one.repository);
@@ -132,7 +120,7 @@ export function extensionCommandEntries(
           return;
         }
         ctx.awaitResult(
-          asking(`${one.ex} ${words[0] ?? ""}`, () =>
+          askLater(`${one.ex} ${words[0] ?? ""}`, () =>
             surface.run(one.repository, words),
           ),
           () => undefined,

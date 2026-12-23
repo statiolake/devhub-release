@@ -35,8 +35,10 @@ import {
 	type KeyObject,
 } from "node:crypto";
 
+import { failureText } from "../../../model/failure.js";
 import { bcryptPbkdf } from "./bcryptPbkdf.js";
 import { WireReader, WireWriter } from "./sshWire.js";
+import { Refusal } from "../../../model/refusal.js";
 
 /** A key's type as its blob names it. */
 export type SshKeyType =
@@ -62,7 +64,7 @@ export interface HeldKey {
 }
 
 /** A key that could not be read: what is wrong, in a sentence. */
-export class SshKeyRefused extends Error {
+export class SshKeyRefused extends Refusal {
 	/** The key is encrypted and no passphrase was given. */
 	readonly needsPassphrase: boolean;
 
@@ -72,6 +74,13 @@ export class SshKeyRefused extends Error {
 		this.needsPassphrase = needsPassphrase;
 	}
 }
+
+/** An encrypted key, and no passphrase said for it. */
+const passphraseNeeded = (): SshKeyRefused =>
+	new SshKeyRefused(
+		'この鍵はパスフレーズで暗号化されています。[[ssh.keys]] のこの鍵に passphrase = "<参照>" を書いて、パスフレーズを保存した参照を指してください。',
+		true,
+	);
 
 /** `-----BEGIN <label>-----` and its end, put together here. */
 export function armour(label: string, end = false): string {
@@ -226,11 +235,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 				throw new SshKeyRefused(
 					`この鍵の鍵導出 ${kdfName} を DevHub は読めません (読めるのは bcrypt、ssh-keygen の既定)。`,
 				);
-			if (passphrase === undefined)
-				throw new SshKeyRefused(
-					'この鍵はパスフレーズで暗号化されています。[[ssh.keys]] のこの鍵に passphrase = "<参照>" を書いて、パスフレーズを保存した参照を指してください。',
-					true,
-				);
+			if (passphrase === undefined) throw passphraseNeeded();
 			const options = new WireReader(kdfOptions);
 			const salt = options.string();
 			const rounds = options.uint32();
@@ -261,7 +266,9 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 			}
 		}
 		const inner = new WireReader(section);
-		if (inner.uint32() !== inner.uint32())
+		// The same number twice, when the passphrase was the right one.
+		const check = inner.uint32();
+		if (inner.uint32() !== check)
 			throw new SshKeyRefused(
 				"鍵のパスフレーズが違います (復号した中身の照合が合いません)。[[ssh.keys]] の passphrase が指す値を確かめてください。",
 			);
@@ -381,13 +388,9 @@ function parsePem(text: string, passphrase: string | undefined): HeldKey {
 			...(passphrase === undefined ? {} : { passphrase }),
 		});
 	} catch (failure: unknown) {
-		const said = failure instanceof Error ? failure.message : String(failure);
+		const said = failureText(failure);
 		const encrypted = /ENCRYPTED|Proc-Type: 4,ENCRYPTED/u.test(text);
-		if (encrypted && passphrase === undefined)
-			throw new SshKeyRefused(
-				'この鍵はパスフレーズで暗号化されています。[[ssh.keys]] のこの鍵に passphrase = "<参照>" を書いて、パスフレーズを保存した参照を指してください。',
-				true,
-			);
+		if (encrypted && passphrase === undefined) throw passphraseNeeded();
 		if (encrypted)
 			throw new SshKeyRefused(
 				`鍵のパスフレーズが違うか、鍵が読めません (${said})。[[ssh.keys]] の passphrase が指す値を確かめてください。`,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("G gg {N}G", () => {
   it("go to the last, first and Nth line", () => {

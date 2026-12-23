@@ -8,13 +8,18 @@
  * --scope tab`) — and never changes them itself.
  */
 
+import { vimError } from "../../model/vimErrors";
+import { allPanes, type WorkspaceLayout } from "../../model/layoutShape";
+import { pageHeld, type PageKind } from "../../model/pageKinds";
 import {
-  leaves,
-  pageOf,
-  type PageKind,
-  type WorkspaceLayout,
-} from "../../model/layoutTree";
-import { failed, ok, pane, type Session, type Step } from "./model";
+  failed,
+  ok,
+  pane,
+  type Session,
+  type SessionStep,
+  isModified,
+  bufferOf,
+} from "./model";
 
 /** One pane of a tab, as the tree reads it. */
 export interface TreePane {
@@ -48,19 +53,17 @@ export function treeTabsOf(
   if (layout === undefined) return NO_TABS;
   return {
     tabs: layout.tabs.map((tab) => ({
-      panes: leaves({ tabs: [tab], active: 0 }).map((node) => ({
+      panes: allPanes({ tabs: [tab], active: 0 }).map((node) => ({
         id: node.id,
         of: node.of,
-        page: pageOf(node),
-        label: labels?.[node.id] ?? pageOf(node),
+        page: pageHeld(node),
+        label: labels?.[node.id] ?? pageHeld(node),
       })),
       focused: tab.focused,
     })),
     active: layout.active,
   };
 }
-
-const E474 = "E474: 引数が正しくありません";
 
 /**
  * The tab an argument names (`:tabclose 2`, `:tabmove $`, `+1`, `-`), 0
@@ -83,9 +86,9 @@ export function tabIndex(
   } else if (/^\d+$/u.test(a)) {
     n = Math.max(1, Number(a)) - 1;
   } else {
-    return { error: E474 };
+    return { error: vimError.argument() };
   }
-  if (n < 0 || n >= length) return { error: E474 };
+  if (n < 0 || n >= length) return { error: vimError.argument() };
   return n;
 }
 
@@ -97,24 +100,19 @@ export function tabMoveTarget(
   arg: string,
   tree: TreeTabs,
 ): number | { readonly error: string } {
-  const length = tree.tabs.length;
-  const current = tree.active;
+  const last = tree.tabs.length - 1;
   const a = arg.trim();
-  if (a === "" || a === "$") return length - 1;
-  const m = /^([+-])(\d*)$/u.exec(a);
-  if (m) {
-    const by = m[2] ? Number(m[2]) : 1;
-    const to = m[1] === "+" ? current + by : current - by;
-    if (to < 0 || to >= length) return { error: E474 };
-    return to;
-  }
-  if (!/^\d+$/u.test(a)) return { error: E474 };
+  if (!/^\d+$/u.test(a)) return tabIndex(a, tree) ?? last;
   const n = Number(a);
-  return Math.max(0, Math.min(length - 1, n <= current ? n : n - 1));
+  return Math.max(0, Math.min(last, n <= tree.active ? n : n - 1));
 }
 
 /** Show tab `index` (0 first): `pane tab N`. */
-export function showTab(session: Session, tree: TreeTabs, index: number): Step {
+export function showTab(
+  session: Session,
+  tree: TreeTabs,
+  index: number,
+): SessionStep {
   if (index < 0 || index >= tree.tabs.length)
     return { ...ok(session), beep: true };
   return ok(session, [pane("tab", String(index + 1))]);
@@ -128,7 +126,7 @@ export function nextTab(
   session: Session,
   tree: TreeTabs,
   count: number | undefined,
-): Step {
+): SessionStep {
   if (count === undefined) return ok(session, [pane("tab", "next")]);
   return showTab(session, tree, count - 1);
 }
@@ -137,7 +135,7 @@ export function previousTab(
   session: Session,
   tree: TreeTabs,
   count: number | undefined,
-): Step {
+): SessionStep {
   if (count === undefined) return ok(session, [pane("tab", "prev")]);
   const length = tree.tabs.length;
   if (length === 0) return { ...ok(session), beep: true };
@@ -158,18 +156,22 @@ export function closeTabs(
   tree: TreeTabs,
   arg: string,
   force: boolean,
-): Step {
+): SessionStep {
   const index = tabIndex(arg, tree);
   if (typeof index === "object") return failed(session, index.error);
   const tab = tree.tabs[index ?? tree.active];
-  if (tab === undefined) return failed(session, E474);
+  if (tab === undefined) return failed(session, vimError.argument());
   return ok(session, [
     pane("close", tab.focused, "--scope", "tab", ...(force ? ["--force"] : [])),
   ]);
 }
 
 /** `:tabm [N]`: the tab on screen moved (`pane tab move N`). */
-export function moveTab(session: Session, tree: TreeTabs, arg: string): Step {
+export function moveTab(
+  session: Session,
+  tree: TreeTabs,
+  arg: string,
+): SessionStep {
   const to = tabMoveTarget(arg, tree);
   if (typeof to === "object") return failed(session, to.error);
   return ok(session, [pane("tab", "move", String(to + 1))]);
@@ -189,8 +191,7 @@ export function listTabs(session: Session, tree: TreeTabs): string[] {
           ? session.windows.get(Number(pane.page))
           : undefined;
       const modified =
-        window !== undefined &&
-        session.buffers.get(window.buffer)?.modified === true;
+        window !== undefined && isModified(bufferOf(session, window.buffer));
       return `${here ? ">" : " "}${modified ? "+" : " "}  ${pane.label}`;
     }),
   ]);

@@ -1,5 +1,5 @@
 /**
- * The float's pure half (`docs/editor-extensions.md` "Floats"): what its
+ * The float's pure half (`docs/language-servers.md` "Floats"): what its
  * keys do, where it goes, and what its parts are. `Float.tsx` draws it.
  *
  * The float's content is Markdown, which has no fixed number of lines, so
@@ -8,7 +8,7 @@
  */
 
 import type { Key } from "../core/types";
-import type { LayoutRect as Rect } from "../../model/windowLayout";
+import type { LayoutRect } from "../../model/geometry";
 
 /** One part of a float: prose as Markdown, or code in a language. */
 export type FloatPart =
@@ -127,6 +127,8 @@ export type FloatAction =
   | { readonly kind: "scroll"; readonly to: "top" | "bottom" }
   | { readonly kind: "copy" }
   | { readonly kind: "close" }
+  /** The float has no use for them: they are the text's (`PageFloat.pass`). */
+  | { readonly kind: "pass"; readonly keys: readonly Key[] }
   | { readonly kind: "none" };
 
 const NONE: FloatAction = { kind: "none" };
@@ -150,7 +152,7 @@ const page = (direction: 1 | -1): FloatAction => ({
 /**
  * One key of the focused float. `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll
  * (and the arrows, `<PageDown>`, `<PageUp>`), `y` copies, `<Esc>` `q` and
- * `<C-c>` close; any other key does nothing, and cancels a pending `g`.
+ * `<C-c>` close; any other key is the text's, a `g` typed before it too.
  */
 export function floatKey(
   state: FloatKeyState,
@@ -158,7 +160,11 @@ export function floatKey(
 ): { readonly state: FloatKeyState; readonly action: FloatAction } {
   const to = (action: FloatAction) => ({ state: FLOAT_KEYS_START, action });
   if (state.pendingG) {
-    return key === "g" ? to({ kind: "scroll", to: "top" }) : to(NONE);
+    return key === "g"
+      ? to({ kind: "scroll", to: "top" })
+      : key === "<Esc>" || key === "<C-c>"
+        ? to({ kind: "close" })
+        : to({ kind: "pass", keys: ["g", key] });
   }
   switch (key) {
     case "g":
@@ -188,7 +194,7 @@ export function floatKey(
     case "q":
       return to({ kind: "close" });
   }
-  return to(NONE);
+  return to({ kind: "pass", keys: [key] });
 }
 
 /** How far one `j` or `k` scrolls, in pixels (a line of the float's prose). */
@@ -226,7 +232,7 @@ export const FLOAT_MAX_HEIGHT = 250;
 /** The gap between the position and the float. */
 export const FLOAT_GAP = 2;
 
-export interface FloatPlacement extends Rect {
+export interface FloatPlacement extends LayoutRect {
   /** Which side of the position it is on. */
   readonly side: "above" | "below";
 }
@@ -239,9 +245,9 @@ export interface FloatPlacement extends Rect {
  * cell's, moved left as far as it must to stay inside `area`.
  */
 export function placeFloat(
-  anchor: Rect,
+  anchor: LayoutRect,
   size: { readonly width: number; readonly height: number },
-  area: Rect,
+  area: LayoutRect,
   prefer: "above" | "below",
 ): FloatPlacement {
   const width = Math.min(size.width, FLOAT_MAX_WIDTH, area.width);

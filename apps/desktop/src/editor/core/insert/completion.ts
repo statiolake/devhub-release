@@ -1,12 +1,12 @@
 /**
- * Insert mode's completion (`docs/editor-extensions.md` "Completion:
- * Monaco's widget, spiked"): the language server's items in the menu
+ * Insert mode's completion (`docs/language-servers.md` "Completion:
+ * Monaco's widget"): the language server's items in the menu
  * (`InsertContext.menu`, Monaco's suggest widget in the page).
  *
  * - `<C-x><C-o>` (omni completion) opens it; `<C-n>` `<C-p>` open it, or
  *   move its selection while it is open. Without a server for the buffer
  *   they say so. `<C-y>` accepts and `<C-e>` cancels (`insert/keys.ts`).
- * - `editor.completion.auto` (`options/ls10.ts`): a character typed opens it, as
+ * - `editor.completion.auto` (`options/autocomplete.ts`): a character typed opens it, as
  *   VS Code's quick suggestions do: a word character when it is closed, a
  *   server's trigger character (`.`) always, which the server is told.
  *   Only what a person typed: a macro, `:normal` and `.` open nothing.
@@ -27,7 +27,7 @@ import {
   autocomplete,
   completionDocumentation,
   preselect,
-} from "../options/ls10";
+} from "../options/autocomplete";
 import { defineHook, defineInsertAction } from "../registry";
 import type { InsertLogItem } from "../repeat";
 import { charClassAt, graphemes, ScriptClass } from "../text";
@@ -46,7 +46,7 @@ function shown(ctx: HookContext | InsertContext): {
 /** Open the menu, or say there is no server for it. */
 function open(ctx: InsertContext): void {
   if (!ctx.features.provides("completion")) {
-    ctx.error(noLanguageServer(ctx.language.id, "completion"));
+    ctx.error(noLanguageServer(ctx, "completion"));
     return;
   }
   ctx.menu.open(shown(ctx));

@@ -140,7 +140,7 @@ describe("the /devhub skill", () => {
 		expect(devhubSkillText(skill.cli)).not.toContain("browser snapshot");
 		const text = browserSkillText(skill.cli);
 		expect(text).toContain("name: devhub-browser");
-		// DevHub's own browser for every look at a page (#326): never a
+		// DevHub's own browser for every look at a page: never a
 		// Playwright or puppeteer of the agent's own, with the shortest road
 		// to a screenshot first, and a finished deliverable's screenshots the
 		// first use named.
@@ -202,6 +202,29 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("パスワードを自分で入力しない");
 	});
 
+	it("says to move inside a site as a person does: click through from the page it is on, navigate only for the way in, a CAPTCHA the person's", () => {
+		const text = browserSkillText(skill.cli);
+		const walk = text.indexOf("**サイトの中は、人と同じようにたどる。**");
+		// Beside the first examples: before what is said of the grants.
+		expect(walk).toBeGreaterThan(text.indexOf("browser take-screenshot"));
+		expect(walk).toBeLessThan(text.indexOf("**使えるのは、"));
+		expect(text).toContain("**`navigate` は入口だけ**");
+		expect(text).toContain(
+			"サイトのトップページに戻り、そこからクリックでたどる",
+		);
+		expect(text).toContain("`evaluate` は読むためのもの");
+		expect(text).toContain(
+			"自分で解いたり避けたりしようとせず、出たらすぐ頼む",
+		);
+		// The examples do as it says: no inner URL is opened, no form is sent
+		// but by the page's own button.
+		for (const [, url] of text.matchAll(
+			/(?:browser navigate |page\.goto\(")(https?:[^\s")]+)/gu,
+		))
+			expect(new URL(url!).pathname).toBe("/");
+		expect(text).not.toContain("--submit");
+	});
+
 	it("sends a member and a /devhub reader to DevHub's browser for a page, never a Playwright of their own", () => {
 		const member = memberSkillText(skill.cli);
 		expect(member).toContain(
@@ -215,7 +238,7 @@ describe("the /devhub skill", () => {
 		);
 	});
 
-	it("asks a member to give options to a question whose answer is a choice (statiolake/project-items#306)", () => {
+	it("asks a member to give options to a question whose answer is a choice", () => {
 		expect(memberSkillText(skill.cli)).toContain(
 			"答えが選べる質問には `--option` で選択肢を付けてください。マスターはボタンで答えられます。",
 		);
@@ -290,10 +313,12 @@ describe("the /devhub skill's secrets for programs", () => {
 		expect(text).toContain("ssh://<ホスト>");
 		expect(text).toContain("[[ssh.keys]]");
 		expect(text).toContain("これらの変数を変えたり消したりしない");
-		expect(text).toContain("Host key verification failed.");
-		expect(text).toContain("鍵のパスフレーズには答えない");
+		expect(text).toContain("REMOTE HOST IDENTIFICATION HAS CHANGED");
+		expect(text).toContain("鍵のパスフレーズは ssh には決して渡らない");
 		expect(text).toContain("パスワードの承認は覚えられず");
-		expect(text).toContain("DevHub のエージェントは DevHub の鍵を見せない");
+		expect(text).toContain("「SSH を使う」の許可が要る");
+		expect(text).toContain('DevHub: no "SSH" grant');
+		expect(text).toContain("IdentityAgent");
 	});
 
 	it("hands a token to a program through secrets exec, never through an argv", () => {
@@ -308,9 +333,7 @@ describe("the /devhub skill's secrets for programs", () => {
 	});
 
 	it("says what a refusal means and how the grant is asked for", () => {
-		expect(text).toContain(
-			"「コマンドと SSH にシークレットを渡す」の許可が要る",
-		);
+		expect(text).toContain("「コマンドにシークレットを渡す」の許可が要る");
 		expect(text).toContain("値を別の方法で手に入れようとしない");
 		expect(text).not.toContain("\\`");
 	});
@@ -343,18 +366,6 @@ describe("the /devhub skill's examples", () => {
 		});
 		for (const verb of ["agent-send", "trouble-new"])
 			expect(verbs).toContain(verb);
-	});
-
-	it("are every one a command --tell takes", () => {
-		for (const example of examples) {
-			const parsed = parseTellArguments(
-				shellWords(example).slice("devhub --tell".split(" ").length),
-			);
-			expect({ example, kind: parsed.kind }).toEqual({
-				example,
-				kind: "tell",
-			});
-		}
 	});
 
 	it("name every choice of the commands that start something", () => {

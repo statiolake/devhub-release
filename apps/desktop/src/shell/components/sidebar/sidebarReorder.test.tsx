@@ -15,21 +15,27 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppIntent, AppSnapshot } from "../../../ipc/appShell";
+import type { AppIntentWire, AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
 import { edgeScroll } from "./reorder";
+import { fakeOf } from "../../../model/fake.testKit";
+import { installRoleKeys } from "../../accessibility/roleKeys";
+
+// As the page's document has them.
+installRoleKeys(document);
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -62,18 +68,11 @@ function agent(id: string, workspaceId: string, ordinal: number) {
     id,
     workspaceId,
     ordinal,
-    displayName: id,
-    profileId: "p",
-    status: "idle",
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    name: id,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: "idle", unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   };
 }
 
@@ -90,7 +89,6 @@ function workspace(
     root: `/projects/${label}`,
     key: `/projects/${label}`,
     groupKey,
-    selectedPath: `/projects/${label}`,
     state: { kind: "available" },
     pinned: true,
     close: { kind: "idle" },
@@ -107,13 +105,11 @@ function workspace(
  * other inside it, two plain folders for the group to move past, and two Agents
  * for the level below.
  */
-function snapshot(): AppSnapshot {
+function snapshot(): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -129,21 +125,21 @@ function snapshot(): AppSnapshot {
       workspace("w-wt-b", "widget_b", "/projects/widget"),
       workspace("w-zebra", "zebra", "/projects/zebra"),
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-function mount(dispatch: (intent: AppIntent) => void) {
-  const value = {
+function mount(dispatch: (intent: AppIntentWire) => void) {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch,
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    dismissNewestNotice: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={snapshot()} />

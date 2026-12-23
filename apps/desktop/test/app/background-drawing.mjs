@@ -11,7 +11,6 @@
 //   scripts/with-xvfb.sh node test/app/background-drawing.mjs   (after the build)
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   mkdirSync,
@@ -19,18 +18,22 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  freePort,
+  trustUnder,
+} from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const here = new URL(".", import.meta.url).pathname;
 const root = mkdtempSync(join(tmpdir(), "dh-bg-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 // An Agent that streams at Claude's real rate for as long as it runs.
 appendFileSync(
   paths.settings,
@@ -53,23 +56,7 @@ const app = await startApp(paths, {
   env: { PATH: `${bin}:${process.env.PATH}` },
   // The profile's folders trusted, so the Agent starts without asking.
   seed: (userData) => {
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: [
-          {
-            unit: { kind: "parent", machine: "local", path: root },
-            grantedAt: new Date().toISOString(),
-          },
-        ],
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
+    trustUnder(userData, root);
   },
 });
 
@@ -162,9 +149,7 @@ async function check(name, run) {
 }
 try {
   const page = await until("the window's document", async () =>
-    (await targets()).find(
-      (t) => t.type === "page" && t.url.includes("index.html"),
-    ),
+    (await targets()).find(isShellDocument),
   );
   const doc = await cdp(page.webSocketDebuggerUrl);
   await until("the document drawn", () =>

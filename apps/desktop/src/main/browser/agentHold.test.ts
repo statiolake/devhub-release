@@ -1,19 +1,13 @@
 import { describe, expect, it } from "vitest";
-import {
-	applyHolds,
-	heldPageCount,
-	keepAppAwakeWith,
-	operatedTabs,
-} from "./agentHold.js";
+import { applyHolds, heldPageCount, keepAppAwakeWith } from "./agentHold.js";
 import type { BrowserTab } from "./types.js";
 
 /** A tab `clients` Agents operate (one or none), and what was done to it. */
-function tab(id: number, clients: number, openerId?: number) {
+function tab(id: number, clients: number) {
 	const done = { throttled: true };
 	const one = {
 		id,
 		clients,
-		...(openerId === undefined ? {} : { openerId }),
 		done,
 		contents: {
 			isDestroyed: () => false,
@@ -28,25 +22,16 @@ const asTabs = (tabs: ReturnType<typeof tab>[]) =>
 	tabs as unknown as BrowserTab[];
 /** The operated ones of `tabs`, as the model says them: each with `clients`, by "agent". */
 const operated = (tabs: readonly BrowserTab[]) =>
-	operatedTabs(tabs, (one) =>
-		(one as unknown as { clients: number }).clients > 0 ? "agent" : undefined,
+	new Map(
+		tabs
+			.filter((one) => (one as unknown as { clients: number }).clients > 0)
+			.map((one) => [one, "agent"]),
 	);
 /** `applyHolds` as the browser calls it: the operated tabs held. */
 const hold = (tabs: readonly BrowserTab[], gone: readonly BrowserTab[] = []) =>
 	applyHolds(tabs, operated(tabs), gone);
 
 describe("a page an Agent works on", () => {
-	it("is the tab an Agent operates, and a popup it opened, by that Agent", () => {
-		const driven = tab(1, 1);
-		const popup = tab(2, 0, 1);
-		const popupOfPopup = tab(3, 0, 2);
-		const own = tab(4, 0);
-		const ownPopup = tab(5, 0, 4);
-		const held = operated(asTabs([driven, popup, popupOfPopup, own, ownPopup]));
-		expect([...held.keys()].map((one) => one.id).sort()).toEqual([1, 2, 3]);
-		expect(new Set(held.values())).toEqual(new Set(["agent"]));
-	});
-
 	it("is unthrottled while held, and throttled again when the hold ends", () => {
 		const driven = tab(1, 1);
 		const own = tab(2, 0);

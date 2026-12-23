@@ -6,7 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiMonthWire, TokenReportWire } from "../ipc/tokenUsage";
-import { fixtureReport } from "../main/cli/tell/tokensTestKit";
+import { fixtureReport } from "../main/cli/tell/tokens.testKit";
 import { ApiMonth, ExtraUsageMonth } from "./TokensView";
 
 afterEach(cleanup);
@@ -26,6 +26,7 @@ describe("the API month", () => {
           credit: {
             from: report.takenAt - 1_000,
             spendUsd: 12.5,
+            countedUsd: 12.5,
             limitUsd: 50,
             remainingUsd: 37.5,
           },
@@ -52,6 +53,7 @@ describe("the API month", () => {
           credit: {
             from: report.takenAt - 1_000,
             spendUsd: 4,
+            countedUsd: 4,
             limitUsd: 0,
             remainingUsd: -4,
             exhausted: { at: report.takenAt - 500 },
@@ -64,6 +66,31 @@ describe("the API month", () => {
       screen.getByText(/クレジット残高が不足している/u),
     ).toBeInTheDocument();
     expect(screen.queryByText("上限までの残り")).toBeNull();
+  });
+
+  it("marks the spend as without a model with no price, and says what is left counts it at the dearest", () => {
+    const report = fixtureReport();
+    render(
+      <ApiMonth
+        report={withApi({
+          from: report.takenAt - 1_000,
+          credit: {
+            from: report.takenAt - 1_000,
+            spendUsd: 12.5,
+            countedUsd: 20,
+            limitUsd: 50,
+            remainingUsd: 30,
+            unpricedModels: ["claude-opus-5-99"],
+          },
+          devhub: report.totals,
+        })}
+      />,
+    );
+    expect(screen.getByText("~$12.50+")).toBeInTheDocument();
+    expect(screen.getByText("$30.00")).toBeInTheDocument();
+    expect(
+      screen.getByText(/価格のない claude-opus-5-99 は最も高い価格で計算/u),
+    ).toBeInTheDocument();
   });
 });
 

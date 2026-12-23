@@ -1,12 +1,12 @@
 /**
  * A buffer's diagnostics drawn in the theme's roles, as `editor.diagnostics.*`
- * asks (`docs/editor-extensions.md` "Diagnostics on screen"): the
+ * asks (`docs/language-servers.md` "What the client does"): the
  * underline as Monaco markers (one set per model), the signs and the
  * virtual text as each window's decorations.
  */
 
-import type { EditorDecorationWire } from "../../ipc/extensionBroker";
-import { SEVERITY_RANK, type Diagnostic } from "../core/languageFeatures";
+import type { Decoration } from "../../../../../packages/extension-api/devhub";
+import { SEVERITY_RANK, type Diagnostic } from "../../model/languageRequests";
 import type { DiagnosticDrawing } from "../core/options/diagnosticopt";
 import { monaco } from "../monaco/load";
 
@@ -102,7 +102,7 @@ export class WindowDiagnostics {
   set(editor: monaco.editor.ICodeEditor, what: WindowDiagnosticsDrawing): void {
     const { drawing, list, cursorLine } = what;
     const decorations: monaco.editor.IModelDeltaDecoration[] = [];
-    const inline: InlineItem[] = [];
+    const inline: InlineDiagnostic[] = [];
     const byLine = new Map<number, Diagnostic[]>();
     for (const d of list) {
       const line = d.range.startLineNumber;
@@ -152,7 +152,7 @@ export class WindowDiagnostics {
 }
 
 /** One line's inline diagnostic: the worst one's first line, `+N`. */
-interface InlineItem {
+interface InlineDiagnostic {
   readonly line: number;
   readonly text: string;
   readonly severity: Diagnostic["severity"];
@@ -160,7 +160,7 @@ interface InlineItem {
 
 /**
  * A window's inline diagnostics, drawn over its text rather than in it
- * (`docs/design-language.md`, "Inline diagnostics"): each a chip after its
+ * (`docs/design-language.md`, "Editor window"): each a chip after its
  * line's end, on one row, cut with an ellipsis at the window's right edge.
  * Text injected into the line would be wrapped with it and push its layout;
  * a chip over the view never moves the text, and the whole message is the
@@ -170,7 +170,7 @@ interface InlineItem {
 class InlineDiagnostics {
   readonly #editor: monaco.editor.ICodeEditor;
   readonly #root = document.createElement("div");
-  #items: readonly InlineItem[] = [];
+  #items: readonly InlineDiagnostic[] = [];
 
   constructor(editor: monaco.editor.ICodeEditor) {
     this.#editor = editor;
@@ -190,7 +190,7 @@ class InlineDiagnostics {
     editor.onDidChangeModel(place);
   }
 
-  set(items: readonly InlineItem[]): void {
+  set(items: readonly InlineDiagnostic[]): void {
     this.#items = items;
     this.#place();
   }
@@ -247,10 +247,7 @@ export class DecorationSync {
     { key: string; ids: string[] }
   >();
 
-  set(
-    model: monaco.editor.ITextModel,
-    list: readonly EditorDecorationWire[],
-  ): void {
+  set(model: monaco.editor.ITextModel, list: readonly Decoration[]): void {
     if (model.isDisposed()) return;
     const key = list.length === 0 ? "" : JSON.stringify(list);
     const drawn = this.#drawn.get(model) ?? { key: "", ids: [] };

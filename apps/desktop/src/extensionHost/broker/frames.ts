@@ -1,5 +1,5 @@
 /**
- * The broker's served directories (`docs/editor-extensions.md`, "Web
+ * The broker's served directories (`docs/extensions.md`, "Web
  * frames"). `frames.serve(dir)` from a `machine` or `toolchain` part
  * is a call that holds a subscription: the broker answers the source a
  * `frame` node names (`{ served, path: "index.html" }`) and asks that
@@ -19,28 +19,15 @@
  *   the extension's `page/`, `{ page }`).
  */
 
-import {
-  RPC_ERRORS,
-  RpcError,
-  type JsonValue,
-} from "../../ipc/extensionHost.js";
-import type { ApiMemberName } from "../../ipc/extensionManifest.js";
-import type { Caller, Service, SubscriptionView } from "./broker.js";
-
-function refused(message: string): RpcError {
-  return new RpcError({ code: RPC_ERRORS.refused, message });
-}
+import { failureText } from "../../model/failure.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
+import { refused, type Caller, type Service } from "./access.js";
+import type { Subscriptions } from "./subscriptions.js";
 
 /** What the served directories need of the broker. */
-export interface FramesBroker {
+export interface FramesBroker extends Pick<Subscriptions, "ask"> {
   serve(member: ApiMemberName, service: Service): void;
-  ask(
-    member: ApiMemberName,
-    message: string,
-    args: readonly JsonValue[],
-    filter: (subscription: SubscriptionView) => boolean,
-    what: string,
-  ): Promise<JsonValue>;
   /** Whether `workspace` is inactive and its parts stopped. */
   suspended(workspace: string): boolean;
 }
@@ -142,7 +129,7 @@ export class BrokerFrames {
       )
       .catch((failure: unknown) => {
         throw refused(
-          `${served.directory}/${path} could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
+          `${served.directory}/${path} could not be read: ${failureText(failure)}`,
         );
       });
     if (typeof answer !== "string") {

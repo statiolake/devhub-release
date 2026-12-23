@@ -6,14 +6,18 @@
  */
 
 import type { MotionContext, MotionResult } from "../context";
-import { isVisual } from "../cursors";
 import { defineMotion } from "../registry";
 import { tabstop } from "../options/indent";
-import { colOfVcol, graphemeStart, lastGraphemeStart, vcolOf } from "../text";
-import type { Cursor, Pos } from "../types";
+import {
+  cellsOf,
+  colOfVcol,
+  graphemeStart,
+  isBlank,
+  lastGraphemeStart,
+} from "../text";
+import { isVisual, type Cursor, type Pos } from "../types";
 import { lineDelta } from "./char";
-
-const isWhite = (ch: string) => ch === " " || ch === "\t";
+import { firstNonBlankOf } from "../targets";
 
 /** The line's last character, or its end in visual mode (`v$` takes the line break). */
 function endOfLine(ctx: MotionContext, lineNumber: number): Pos {
@@ -56,14 +60,7 @@ export const firstNonBlank = defineMotion({
   keys: ["^"],
   type: "exclusive",
   run(ctx, cursor) {
-    const { lineNumber } = cursor.head;
-    const text = ctx.buffer.getLineContent(lineNumber);
-    const at = text.search(/[^ \t]/u);
-    // A line of blanks: its last character, never past it.
-    return {
-      lineNumber,
-      column: (at < 0 ? lastGraphemeStart(text) : at) + 1,
-    };
+    return firstNonBlankOf(ctx.buffer, cursor.head.lineNumber);
   },
 });
 
@@ -105,7 +102,7 @@ export const lastNonBlank = defineMotion({
     if (lineNumber === undefined) return undefined;
     const text = ctx.buffer.getLineContent(lineNumber);
     let at = text.length;
-    while (at > 0 && isWhite(text[at - 1])) at--;
+    while (at > 0 && isBlank(text[at - 1])) at--;
     // A line of blanks: its first character.
     return inclusiveEnd(ctx, cursor, {
       lineNumber,
@@ -132,7 +129,7 @@ export const lineMiddle = defineMotion({
   run(ctx, cursor) {
     const { lineNumber } = cursor.head;
     const text = ctx.buffer.getLineContent(lineNumber);
-    const width = vcolOf(text, text.length, ctx.option(tabstop));
+    const width = cellsOf(text, ctx.option(tabstop));
     const percent = ctx.count;
     const vcol =
       percent !== undefined && percent >= 1 && percent <= 100

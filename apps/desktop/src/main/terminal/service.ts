@@ -7,26 +7,20 @@
  * and the page say to each other passes over the page's own port to it, not
  * through here.
  *
- * Ported from the Tauri app's `terminal/mod.rs` command surface. What it does
- * *not* do is decide what a surface means: the surface key names a place in
- * DevHub's model, and the model owns the answer. This service asks for the
- * terminal target and refuses the request when there is none.
+ * What it does *not* do is decide what a surface means: the surface key names
+ * a place in DevHub's model, and the model owns the answer. This service asks
+ * for the terminal target and refuses the request when there is none.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { randomBytes } from "node:crypto";
-import { pageIpc } from "../pageIpc.js";
+import { failureStack } from "../../model/failure.js";
+import { answerCalls, pageIpc } from "../pageIpc.js";
 import { runtimesLetGo } from "../shell/lifecycle.js";
+import { webContents, type WebContents } from "electron";
 import {
-	webContents,
-	type IpcMainInvokeEvent,
-	type WebContents,
-} from "electron";
-import {
-	TERMINAL_CHANNELS,
+	TERMINAL_CALLS,
 	TerminalFailure,
-	validateAttachRequest,
-	validateDetachRequest,
-	type TerminalAttachReply,
 	type TerminalResult,
 } from "../../ipc/terminal.js";
 import {
@@ -37,7 +31,6 @@ import type { PtyHostClient } from "../ptyHost/client.js";
 import type { TerminalTarget } from "./ports.js";
 import { TerminalSurfaces, terminalFailureFromPort } from "./surfaces.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
-import type { RuntimeId } from "../runtime/runtime.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
 import { onRuntimeConnected } from "../runtime/connectivity.js";
 import { onTailscaleSignInChanged } from "../runtime/tailscaleCheck.js";
@@ -59,7 +52,7 @@ export type SurfaceResolver = (
 
 export interface TerminalServiceOptions {
 	/** One tmux adapter per machine; a target says which. */
-	readonly runtimeFor: (machine: RuntimeId) => Promise<TmuxTerminalRuntime>;
+	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
 	readonly resolveSurface: SurfaceResolver;
 	/** A client ended on its own (`AttachmentManagerOptions.onEndedByItself`). */
 	readonly onEndedByItself?: AttachmentManagerOptions["onEndedByItself"];
@@ -92,18 +85,14 @@ function ok<T>(value: T): TerminalResult<T> {
  * defect in this process and is left to the root handler. Exported for its
  * test (`shell/appControllerQuit.test.ts`).
  */
-export function refuse<T>(failure: unknown): TerminalResult<T> {
+export function terminalRefused<T>(failure: unknown): TerminalResult<T> {
 	if (failure instanceof TerminalFailure) {
 		// The wire carries the code and summary only; why is said here.
 		if (failure.cause !== undefined) {
-			const why =
-				failure.cause instanceof Error
-					? (failure.cause.stack ?? failure.cause.message)
-					: String(failure.cause);
+			const why = failureStack(failure.cause);
 			// A request in flight once the shutdown lets go of the runtimes ends
 			// on that (`shell/lifecycle.ts`), and there is no page left to
-			// answer. Before that, while it stops, or after a shutdown that ran
-			// past its deadline and let go of nothing, a failure is a failure.
+			// answer. Before that, while it stops, a failure is a failure.
 			if (runtimesLetGo())
 				console.log(
 					`[devhub] quit: a terminal request ended on: ${failure.code}: ${why}`,
@@ -143,7 +132,7 @@ export function registerTerminalService(
 	 * mounted surface, and a surface that remounts gets a new one while
 	 * remaining the same surface of the same page.
 	 */
-	const viewLabel = (event: IpcMainInvokeEvent) => String(event.sender.id);
+	const viewLabel = (page: WebContents) => String(page.id);
 
 	/** See `failedAttaches.ts`. */
 	const failed = new FailedAttaches<WebContents>();
@@ -151,7 +140,7 @@ export function registerTerminalService(
 		gone: (page: WebContents) => page.isDestroyed(),
 		revive: (page: WebContents, surfaceKey: string) => {
 			noteMainActivity(`terminal reattach ${surfaceKey}`);
-			page.send(TERMINAL_CHANNELS.revived, surfaceKey);
+			page.send(TERMINAL_CALLS.onRevived.channel, surfaceKey);
 		},
 	};
 	const revive = reviveOnConnect(failed, pages);
@@ -194,34 +183,27 @@ export function registerTerminalService(
 		});
 	};
 
-	const channel = (value: unknown): string => {
-		if (typeof value !== "string" || value.length === 0) {
-			throw new TerminalFailure("invalid_request");
+	const restart = () => {
+		noteMainActivity("terminal restart");
+		ptyHost.restart();
+		for (const page of webContents.getAllWebContents()) {
+			if (!page.isDestroyed()) page.send(TERMINAL_CALLS.onRevived.channel);
 		}
-		return value;
 	};
 
-	pageIpc().handle(
-		TERMINAL_CHANNELS.attach,
-		async (
-			event,
-			channelId: unknown,
-			payload: unknown,
-		): Promise<TerminalAttachReply> => {
-			let failedOn: RuntimeId | undefined;
-			let surfaceKey: string | undefined;
+	answerCalls(pageIpc(), TERMINAL_CALLS, {
+		attach: async (page, channelId, request) => {
+			let failedOn: MachineId | undefined;
+			const { surfaceKey } = request;
 			try {
-				const id = channel(channelId);
-				const request = validateAttachRequest(payload);
-				surfaceKey = request.surfaceKey;
-				const target = targetFor(request.surfaceKey);
+				const target = targetFor(surfaceKey);
 				failedOn = target.machine;
-				noteMainActivity(`terminal attach ${request.surfaceKey}`);
-				const label = viewLabel(event);
-				watch(event.sender);
+				noteMainActivity(`terminal attach ${surfaceKey}`);
+				const label = viewLabel(page);
+				watch(page);
 				const receipt = await surfaces.attach({
 					target,
-					surfaceKey: request.surfaceKey,
+					surfaceKey,
 					viewLabel: label,
 					size: {
 						cols: request.cols,
@@ -229,53 +211,32 @@ export function registerTerminalService(
 						pixelWidth: request.pixelWidth,
 						pixelHeight: request.pixelHeight,
 					},
-					route: { page: event.sender, channelId: id },
+					route: { page, channelId },
 				});
-				failed.attached(request.surfaceKey);
+				failed.attached(surfaceKey);
 				const hosted = attachments.hostedGeneration(receipt.attachmentId);
 				return {
 					result: ok(receipt),
 					...(hosted === undefined ? {} : { hosted }),
 				};
 			} catch (failure: unknown) {
-				if (surfaceKey !== undefined && failedOn !== undefined) {
-					attachFailed(
-						failed,
-						surfaceKey,
-						failedOn,
-						event.sender,
-						failure,
-						pages,
-					);
+				if (failedOn !== undefined) {
+					attachFailed(failed, surfaceKey, failedOn, page, failure, pages);
 				}
-				return { result: refuse(terminalFailureFromPort(failure)) };
+				return { result: terminalRefused(terminalFailureFromPort(failure)) };
 			}
 		},
-	);
-
-	pageIpc().handle(
-		TERMINAL_CHANNELS.detach,
-		(event, channelId: unknown, payload: unknown): TerminalResult<void> => {
+		detach: (page, _channelId, request) => {
 			try {
-				channel(channelId);
-				const request = validateDetachRequest(payload);
-				surfaces.detach({ ...request, viewLabel: viewLabel(event) });
+				surfaces.detach({ ...request, viewLabel: viewLabel(page) });
 				return ok(undefined);
 			} catch (failure: unknown) {
-				return refuse(failure);
+				return terminalRefused(failure);
 			}
 		},
-	);
-
-	const restart = () => {
-		noteMainActivity("terminal restart");
-		ptyHost.restart();
-		for (const page of webContents.getAllWebContents()) {
-			if (!page.isDestroyed()) page.send(TERMINAL_CHANNELS.revived);
-		}
-	};
-	pageIpc().handle(TERMINAL_CHANNELS.restart, () => {
-		restart();
+		restart: () => {
+			restart();
+		},
 	});
 
 	// Quit detaches every client (`dispose`, a step of the shutdown,
@@ -294,13 +255,8 @@ export function registerTerminalService(
 			failed.clear();
 			surfaces.detachAll();
 			stopHearing();
-			for (const name of [
-				TERMINAL_CHANNELS.attach,
-				TERMINAL_CHANNELS.detach,
-				TERMINAL_CHANNELS.restart,
-			]) {
-				pageIpc().removeHandler(name);
-			}
+			for (const { kind, channel } of Object.values(TERMINAL_CALLS))
+				if (kind === "call") pageIpc().removeHandler(channel);
 		},
 	};
 }

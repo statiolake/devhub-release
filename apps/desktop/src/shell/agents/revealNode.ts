@@ -14,7 +14,7 @@
  *    scroll (the off-screen marks) follows it. A wheel, a press or a key in
  *    the pane lets go of it where it is: the person's own scroll wins.
  * 3. **On arrival it beats once**: `data-beat` on the node, which
- *    `orchestrator.css` draws as one pulse, well past the answer's ripple,
+ *    `planGraph.css` draws as one pulse, well past the answer's ripple,
  *    and a brief accent edge and glow; the attribute goes when that ends,
  *    so the next arrival beats again.
  *
@@ -25,8 +25,9 @@
  * first has the scroll.
  */
 
-import { cubicBezier } from "../grid/paneMotion";
-import { reducedMotion } from "./navStack";
+import { cubicBezier } from "../window/paneMotion";
+import { STILL_PX } from "../motion";
+import { reducedMotion } from "../reducedMotion";
 
 /** `--ease-standard`, as `tokens.css` writes it. */
 export const REVEAL_EASING = cubicBezier(0.2, 0, 0, 1);
@@ -43,11 +44,8 @@ export function revealMs(distance: number): number {
   return Math.min(REVEAL_MAX_MS, REVEAL_MIN_MS + distance / 8);
 }
 
-/** The animation whose end ends the beat, in both motions (orchestrator.css). */
+/** The animation whose end ends the beat, in both motions (planGraph.css). */
 export const ARRIVE_ANIMATION = "orchestrator-node-arrive-light";
-
-/** Closer than this is already there: sub-pixel rounding, not a move. */
-const STILL_PX = 0.5;
 
 /**
  * Where what the pane shows begins: its top. The counts are the page's

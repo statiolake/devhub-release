@@ -8,19 +8,21 @@
  * `git worktree list` rather than from whatever the search happened to see.
  */
 
+import { fakeOf } from "../../model/fake.testKit.js";
+import type { Workspace } from "../../model/workspace.js";
+import type { RequestedLocation } from "../../model/location.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
 import { localRuntime } from "../runtime/registry.js";
 import { runGit, type GitCommand } from "./git.js";
-import {
-	cloneForAssignment,
-	findClones,
-	type RepositoryCandidate,
-} from "./issues.js";
-import type { WorkspacePlaceWire } from "../../ipc/contract.js";
+import { cloneForAssignment, findClones } from "./issues.js";
+import type { IssueRepository } from "../../ipc/workspaceOpening.js";
 import { CancellationToken } from "../terminal/ports.js";
 
 /**
@@ -67,7 +69,7 @@ async function repository(name: string): Promise<string> {
 function configWith(): Config {
 	return {
 		...defaultConfig(),
-		workspaceSources: [
+		workspace_sources: [
 			{
 				type: "filesystem",
 				id: "scratch",
@@ -103,7 +105,7 @@ describe("finding the clones of an Issue's repository", () => {
 			join(root, "widget_feature_9-old"),
 		);
 
-		const found = await findClones(
+		const { repositories: found } = await findClones(
 			configWith(),
 			() => Promise.resolve(GIT),
 			ISSUE,
@@ -138,7 +140,7 @@ describe("finding the clones of an Issue's repository", () => {
 				join(hidden, "somewhere"),
 			);
 
-			const found = await findClones(
+			const { repositories: found } = await findClones(
 				configWith(),
 				() => Promise.resolve(GIT),
 				ISSUE,
@@ -158,7 +160,7 @@ describe("finding the clones of an Issue's repository", () => {
 		const second = await repository("widget_two");
 		// Named so the search reaches it; what makes them separate is that git
 		// gives each its own main worktree.
-		const found = await findClones(
+		const { repositories: found } = await findClones(
 			configWith(),
 			() => Promise.resolve(GIT),
 			ISSUE,
@@ -167,6 +169,98 @@ describe("finding the clones of an Issue's repository", () => {
 		expect(found.map((entry) => entry.place.path).toSorted()).toEqual(
 			[first, second].toSorted(),
 		);
+	});
+
+	it("says which source did not answer, beside what the others found", async () => {
+		const main = await repository("widget");
+		const config = configWith();
+		const { repositories, unanswered } = await findClones(
+			{
+				...config,
+				workspace_sources: [
+					...config.workspace_sources,
+					{
+						type: "command",
+						id: "repos",
+						command: ["false"],
+						timeout_ms: 30_000,
+					},
+				],
+			},
+			() => Promise.resolve(GIT),
+			ISSUE,
+			[],
+		);
+		expect(repositories.map((one) => one.place.path)).toEqual([main]);
+		expect(unanswered?.shown).toContain(
+			"「repos」: false が終了コード 1 で終わりました。",
+		);
+	});
+
+	it("finds the clone behind any number of folders of the name", async () => {
+		const clone = await repository("widget_last");
+		const { repositories: found } = await findClones(
+			{
+				...defaultConfig(),
+				workspace_sources: [
+					{
+						type: "command",
+						id: "many",
+						// Two hundred that are gone since they were listed, then the clone.
+						command: [
+							"sh",
+							"-c",
+							`seq -f '${root}/gone/widget_%g' 200; echo '${clone}'`,
+						],
+						timeout_ms: 30_000,
+					},
+				],
+			},
+			() => Promise.resolve(GIT),
+			ISSUE,
+			[],
+		);
+		expect(found.map((entry) => entry.place.path)).toEqual([clone]);
+	});
+
+	it("asks whose clone it is once, however many worktrees it has", async () => {
+		const main = await repository("widget");
+		for (const name of ["one", "two", "three"])
+			await git(
+				main,
+				"worktree",
+				"add",
+				"-q",
+				"-b",
+				name,
+				join(root, `widget_${name}`),
+			);
+		const ran: string[] = [];
+		const runtime = new Proxy(GIT.runtime, {
+			get(target, property) {
+				if (property === "exec")
+					return (request: Parameters<typeof target.exec>[0]) => {
+						ran.push(request.argv.slice(1).join(" "));
+						return target.exec(request);
+					};
+				const value: unknown = Reflect.get(target, property, target);
+				return typeof value === "function"
+					? (value.bind(target) as unknown)
+					: value;
+			},
+		});
+		const { repositories: found } = await findClones(
+			configWith(),
+			() => Promise.resolve({ ...GIT, runtime }),
+			ISSUE,
+			[],
+		);
+		expect(found[0]?.worktrees).toHaveLength(4);
+		expect(ran.toSorted()).toEqual([
+			"remote",
+			"remote get-url origin",
+			...Array.from({ length: 4 }, () => "worktree list --porcelain"),
+		]);
 	});
 });
 
@@ -188,7 +282,7 @@ describe("a clone on another machine", () => {
 	it("is inspected with the git of the machine it names", async () => {
 		const here = await repository("widget");
 		const asked: string[] = [];
-		const found = await findClones(
+		const { repositories: found } = await findClones(
 			configWith(),
 			(place) => {
 				asked.push(
@@ -216,7 +310,7 @@ describe("a clone on another machine", () => {
 		// would be one repository, and choosing it would open a folder on
 		// whichever of the two machines happened to be inspected first.
 		const here = await repository("widget");
-		const found = await findClones(
+		const { repositories: found } = await findClones(
 			configWith(),
 			() => Promise.resolve(GIT),
 			ISSUE,
@@ -253,7 +347,7 @@ describe("a lookup that is abandoned", () => {
 		// The other half, so the test above is known to be about cancellation
 		// and not about the fixture.
 		const main = await repository("widget");
-		const found = await findClones(
+		const { repositories: found } = await findClones(
 			configWith(),
 			() => Promise.resolve(GIT),
 			ISSUE,
@@ -267,9 +361,9 @@ describe("a lookup that is abandoned", () => {
 describe("the clone issue assign works in", () => {
 	const WIDGET = { owner: "example", repository: "widget" };
 	const clone = (
-		place: WorkspacePlaceWire,
-		worktrees: readonly WorkspacePlaceWire[] = [],
-	): RepositoryCandidate => ({
+		place: RequestedLocation,
+		worktrees: readonly RequestedLocation[] = [],
+	): IssueRepository => ({
 		place,
 		worktrees: worktrees.map((tree) => ({
 			place: tree,
@@ -277,13 +371,25 @@ describe("the clone issue assign works in", () => {
 			isMainWorktree: false,
 		})),
 	});
+	const open = (id: string, location: RequestedLocation) =>
+		fakeOf<Workspace>("Workspace", { id, location });
+	/** The one rule, over what a search of every source found. */
+	const cloneAmong = (
+		repositories: readonly IssueRepository[],
+		open: readonly Workspace[],
+		named: string | undefined,
+	) =>
+		cloneForAssignment(
+			WIDGET,
+			{ repositories, unanswered: undefined },
+			open,
+			named,
+		);
 	const here = (path: string) => clone({ kind: "local", path });
 	const on = (host: string, path: string) => clone({ kind: "ssh", host, path });
 
 	it("is the one clone on this machine", () => {
-		expect(
-			cloneForAssignment(WIDGET, [here("/src/widget")], [], undefined),
-		).toEqual({
+		expect(cloneAmong([here("/src/widget")], [], undefined)).toEqual({
 			kind: "local",
 			path: "/src/widget",
 		});
@@ -291,8 +397,7 @@ describe("the clone issue assign works in", () => {
 
 	it("is this machine's over a host's, when both have one", () => {
 		expect(
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[on("devbox", "/home/u/widget"), here("/src/widget")],
 				[],
 				undefined,
@@ -301,14 +406,9 @@ describe("the clone issue assign works in", () => {
 	});
 
 	it("is the host's, its machine with it, when this machine has none", () => {
-		expect(
-			cloneForAssignment(
-				WIDGET,
-				[on("devbox", "/home/u/widget")],
-				[],
-				undefined,
-			),
-		).toEqual({ kind: "ssh", host: "devbox", path: "/home/u/widget" });
+		expect(cloneAmong([on("devbox", "/home/u/widget")], [], undefined)).toEqual(
+			{ kind: "ssh", host: "devbox", path: "/home/u/widget" },
+		);
 	});
 
 	it("is the named Workspace's, on a host, over this machine's", () => {
@@ -317,18 +417,14 @@ describe("the clone issue assign works in", () => {
 			[{ kind: "ssh", host: "devbox", path: "/home/u/widget_feature_1" }],
 		);
 		expect(
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[here("/src/widget"), remote],
 				[
-					{
-						id: "w-remote",
-						place: {
-							kind: "ssh",
-							host: "devbox",
-							path: "/home/u/widget_feature_1",
-						},
-					},
+					open("w-remote", {
+						kind: "ssh",
+						host: "devbox",
+						path: "/home/u/widget_feature_1",
+					}),
 				],
 				"w-remote",
 			),
@@ -337,10 +433,9 @@ describe("the clone issue assign works in", () => {
 
 	it("is refused when the named Workspace is in none of the clones", () => {
 		expect(() =>
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[here("/src/widget")],
-				[{ id: "w-x", place: { kind: "local", path: "/src/other" } }],
+				[open("w-x", { kind: "local", path: "/src/other" })],
 				"w-x",
 			),
 		).toThrow(
@@ -354,18 +449,14 @@ describe("the clone issue assign works in", () => {
 			[{ kind: "ssh", host: "devbox", path: "/home/u/widget_feature_1" }],
 		);
 		expect(
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[here("/src/widget"), remote],
 				[
-					{
-						id: "w-remote",
-						place: {
-							kind: "ssh",
-							host: "devbox",
-							path: "/home/u/widget_feature_1",
-						},
-					},
+					open("w-remote", {
+						kind: "ssh",
+						host: "devbox",
+						path: "/home/u/widget_feature_1",
+					}),
 				],
 				undefined,
 			),
@@ -377,15 +468,11 @@ describe("the clone issue assign works in", () => {
 			{ kind: "local", path: "/src/widget_feature_1" },
 		]);
 		expect(
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[local, here("/other/widget")],
 				[
-					{ id: "w-1", place: { kind: "local", path: "/src/widget" } },
-					{
-						id: "w-2",
-						place: { kind: "local", path: "/src/widget_feature_1" },
-					},
+					open("w-1", { kind: "local", path: "/src/widget" }),
+					open("w-2", { kind: "local", path: "/src/widget_feature_1" }),
 				],
 				undefined,
 			),
@@ -394,27 +481,22 @@ describe("the clone issue assign works in", () => {
 
 	it("is refused, naming them and their Workspaces, when it is open in several clones", () => {
 		expect(() =>
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[here("/src/widget"), on("devbox", "/home/u/widget")],
 				[
-					{ id: "w-1", place: { kind: "local", path: "/src/widget" } },
-					{
-						id: "w-2",
-						place: { kind: "ssh", host: "devbox", path: "/home/u/widget" },
-					},
+					open("w-1", { kind: "local", path: "/src/widget" }),
+					open("w-2", { kind: "ssh", host: "devbox", path: "/home/u/widget" }),
 				],
 				undefined,
 			),
 		).toThrow(
-			"example/widget is open as a Workspace in 2 clones, and issue assign does not pick one: /src/widget (Workspace w-1), devbox:/home/u/widget (Workspace w-2). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
+			"example/widget is open as a Workspace in 2 clones, and issue assign does not pick one: /src/widget (Workspace w-1), devbox:/home/u/widget (Workspace w-2). Name one with --workspace <id>; for a clone with no open Workspace, 'devhub --tell workspace open <path>' opens one first and --workspace then picks it.",
 		);
 	});
 
 	it("is refused, naming them, when none is open and this machine has several — a host's is not taken instead", () => {
 		expect(() =>
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[
 					here("/src/widget"),
 					here("/other/widget"),
@@ -424,14 +506,13 @@ describe("the clone issue assign works in", () => {
 				undefined,
 			),
 		).toThrow(
-			"example/widget has 2 clones on this machine, and issue assign does not pick one: /src/widget (no open Workspace), /other/widget (no open Workspace). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
+			"example/widget has 2 clones on this machine, and issue assign does not pick one: /src/widget (no open Workspace), /other/widget (no open Workspace). Name one with --workspace <id>; for a clone with no open Workspace, 'devhub --tell workspace open <path>' opens one first and --workspace then picks it.",
 		);
 	});
 
 	it("is refused, naming them with their hosts, when none is open, only hosts have it and several do", () => {
 		expect(() =>
-			cloneForAssignment(
-				WIDGET,
+			cloneAmong(
 				[on("devbox", "/home/u/widget"), on("buildbox", "/srv/widget")],
 				[],
 				undefined,
@@ -442,8 +523,30 @@ describe("the clone issue assign works in", () => {
 	});
 
 	it("is refused when there is none", () => {
-		expect(() => cloneForAssignment(WIDGET, [], [], undefined)).toThrow(
-			/^no clone of example\/widget was found/u,
+		expect(() => cloneAmong([], [], undefined)).toThrow(
+			/^no clone of example\/widget was found.*\(an SSH one is only seen while it is open\)\.$/u,
+		);
+	});
+
+	it("is refused with the sources that did not answer, where one may be", () => {
+		const unanswered = {
+			message: "Not every workspace source answered.",
+			shown: "答えなかったソースがあります。",
+		};
+		const refused = () =>
+			cloneForAssignment(
+				WIDGET,
+				{ repositories: [], unanswered },
+				[],
+				undefined,
+			);
+		expect(refused).toThrow(
+			/^no clone of example\/widget was found.* Not every workspace source answered\.$/u,
+		);
+		expect(refused).toThrow(
+			expect.objectContaining({
+				shown: expect.stringMatching(/答えなかったソースがあります。$/u),
+			}),
 		);
 	});
 });

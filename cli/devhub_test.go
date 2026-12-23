@@ -183,8 +183,8 @@ func TestTellSendsTheWordsAndPrintsJSON(t *testing.T) {
 	}
 	words := []any{"--json", "agent", "send", "a1", "--text", "-"}
 	sent := requests()
-	first := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u", "machine": "ssh:box"}
-	second := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u", "machine": "ssh:box", "stdin": "long text\n"}
+	first := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u"}
+	second := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u", "stdin": "long text\n"}
 	if len(sent) != 2 || !jsonEqual(sent[0], first) || !jsonEqual(sent[1], second) {
 		t.Errorf("sent %v", sent)
 	}
@@ -238,6 +238,8 @@ func TestLaunchesDevhubWhenNothingAnswers(t *testing.T) {
 	started := false
 	launcher := systemLauncher(socket)
 	launcher.Description = "test"
+	said := 0
+	launcher.Waiting = func() { said++ }
 	launcher.CannotStart = func(reason string) string { return reason }
 	launcher.Open = func() error {
 		started = true
@@ -246,8 +248,77 @@ func TestLaunchesDevhubWhenNothingAnswers(t *testing.T) {
 	}
 	launcher.Pause = func(time.Duration, <-chan error) error { time.Sleep(10 * time.Millisecond); return nil }
 	response, err := SendOrLaunch(func() (Response, error) { return Ask(socket, Request{Kind: "activate"}) }, launcher)
-	if err != nil || !started || response.Message != "up" {
-		t.Errorf("started %v response %+v err %v", started, response, err)
+	if err != nil || !started || said != 1 || response.Message != "up" {
+		t.Errorf("started %v said %d response %+v err %v", started, said, response, err)
+	}
+}
+
+// startingDevhub is a DevHub still starting: it says it holds a request, then
+// answers it once started is closed. A ping says that it is starting.
+func startingDevhub(t *testing.T, socketPath string, started <-chan struct{}) {
+	t.Helper()
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer connection.Close()
+				line, err := bufio.NewReader(connection).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				if bytes.Contains(line, []byte(`"ping"`)) {
+					connection.Write([]byte("{\"ok\":true,\"message\":\"DevHub is starting.\",\"starting\":true}\n"))
+					return
+				}
+				connection.Write([]byte("{\"held\":true}\n"))
+				<-started
+				connection.Write([]byte("{\"ok\":true,\"message\":\"up\",\"data\":{\"text\":\"copied\"}}\n"))
+			}()
+		}
+	}()
+}
+
+func TestARequestHeldWhileDevhubStartsIsSaidOnceAndAnswered(t *testing.T) {
+	socket := shortSocket(t)
+	started := make(chan struct{})
+	startingDevhub(t, socket, started)
+	time.AfterFunc(100*time.Millisecond, func() { close(started) })
+	code, stdout, stderr := run(t, []string{"--tell", "agent", "list"}, localEnv(socket), "", true)
+	if code != 0 || stdout != "up\n" || strings.Count(stderr, "起動を待っています") != 1 {
+		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestAHeldClipboardRequestSaysNothing(t *testing.T) {
+	socket := shortSocket(t)
+	started := make(chan struct{})
+	startingDevhub(t, socket, started)
+	close(started)
+	code, stdout, stderr := run(t, []string{"clipboard", "paste"}, localEnv(socket), "", true)
+	if code != 0 || stdout != "copied" || stderr != "" {
+		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestAStartingDevhubIsThereButHoldsNoFileOpen(t *testing.T) {
+	socket := shortSocket(t)
+	startingDevhub(t, socket, nil)
+	if found := Ping(socket, time.Second); found != Starting {
+		t.Errorf("found %v", found)
+	}
+	if !systemLauncher(socket).Answers() {
+		t.Error("a request is not sent to a DevHub that is starting")
+	}
+	if MarkerWorld("/nowhere", socket).DevhubAnswers() {
+		t.Error("a --wait goes on waiting for a file of a DevHub that is gone")
 	}
 }
 
@@ -264,6 +335,19 @@ func TestALauncherWithoutALaunchCommand(t *testing.T) {
 	code, _, stderr := run(t, []string{"."}, map[string]string{"DEVHUB_CONTROL_SOCKET": "/nowhere"}, "", true)
 	if code != 1 || !strings.Contains(stderr, LaunchCommandVariable+" が設定されていない") {
 		t.Errorf("code %d stderr %q", code, stderr)
+	}
+}
+
+// The programs DevHub writes for an ssh to run (its askpass) name the socket
+// alone: they are asked while DevHub runs, and start none.
+func TestARunningDevhubNeedsNoLaunchCommand(t *testing.T) {
+	socket := shortSocket(t)
+	fakeDevhub(t, socket, func(map[string]any) map[string]any {
+		return map[string]any{"ok": true, "message": "the answer"}
+	})
+	code, stdout, stderr := run(t, []string{"--tell", "secrets", "askpass", "--", "password: "}, map[string]string{"DEVHUB_CONTROL_SOCKET": socket}, "", true)
+	if code != 0 || stdout != "the answer\n" {
+		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
 

@@ -1,9 +1,22 @@
 /**
  * What the settings window shows about extensions, and asks main to do
- * (`docs/editor-extensions.md`, "Packaging, versions, updates"). Main
- * decides (`main/extensions/service.ts`); these are only what it shows.
+ * (`docs/extensions.md`, "Packaging, versions, updates"). Main
+ * decides (`main/extensions/service.ts`) and runs what is pressed
+ * (`main/extensions/presses.ts`); these are only what it shows.
  * Nothing is installed, allowed or updated but by a press here.
  */
+
+import { type Bridge, call, family, nothing, state } from "./calls.js";
+import type { Readout } from "./failure.js";
+import {
+	flag,
+	kindsOf,
+	listOf,
+	optional,
+	record,
+	takes,
+	text,
+} from "./takes.js";
 
 export type ExtensionStateWire =
 	/**
@@ -28,79 +41,15 @@ export type ExtensionStateWire =
 	/** Installed, and written for a newer extension API: DevHub's update does. */
 	| "newer-api"
 	/**
+	 * Installed and allowed, and it takes what an enabled extension before it
+	 * in the settings has (`extensionConflict`): it does not run.
+	 */
+	| "conflicting"
+	/**
 	 * Installed (in the lock) and not named in the settings: listed, never
 	 * run, and no reason by itself to open the window at start.
 	 */
 	| "not-in-settings";
-
-/**
- * Why a declared, enabled extension does not match what is installed, in a
- * few words (the UI's language), or `undefined` when it matches: not
- * installed, installed at another tag (`v0.7.0 → v0.9.0`), damaged, or
- * installed and not allowed. What DevHub's start checks
- * (`ExtensionService.mismatched`), what Settings ▸ Extensions lists first,
- * and what its Install / update all mends, one press for them all.
- */
-export function extensionMismatch(
-	row: Pick<
-		ExtensionStatusWire,
-		"state" | "enabled" | "version" | "installedTag"
-	>,
-): string | undefined {
-	if (!row.enabled) return undefined;
-	switch (row.state) {
-		case "not-installed":
-			return row.installedTag === undefined
-				? "未インストール"
-				: `${row.installedTag} → ${row.version}`;
-		case "damaged":
-			return "破損: 再インストールが必要";
-		case "not-allowed":
-			return "未許可";
-		case "installed":
-		case "older-api":
-		case "newer-api":
-		case "not-in-settings":
-			return undefined;
-	}
-}
-
-/**
- * Why a configured, enabled extension does not run, as one sentence (no
- * full stop), or `undefined` when it runs (`installed`) or is not enabled:
- * what `show_page` of it says and what the command line's entry of it
- * reads (`commandLineEntries`), so it is never silently missing there.
- */
-export function extensionNotRunning(
-	row: Pick<
-		ExtensionStatusWire,
-		| "repository"
-		| "title"
-		| "state"
-		| "enabled"
-		| "version"
-		| "installedTag"
-		| "problems"
-	>,
-): string | undefined {
-	if (!row.enabled) return undefined;
-	const name = row.title ?? row.repository;
-	switch (row.state) {
-		case "installed":
-		case "not-in-settings":
-			return undefined;
-		case "not-installed":
-			return row.installedTag === undefined
-				? `${name} ${row.version} はインストールされていません`
-				: `${name} ${row.version} はインストールされていません（インストール済みは ${row.installedTag}）`;
-		case "not-allowed":
-			return `${name} ${row.version} はインストール済みですが、まだ許可されていません`;
-		case "damaged":
-		case "older-api":
-		case "newer-api":
-			return `${name} ${row.version} を実行できません: ${row.problems.join("; ")}`;
-	}
-}
 
 /**
  * One thing a part asks for, in words a person reads: a capability's
@@ -164,6 +113,57 @@ export interface ExtensionInstalledWire {
 	readonly asks: readonly ExtensionAskWire[];
 }
 
+/** What the person presses on one extension; `tag` is the version they were shown. */
+export type ExtensionPress =
+	/** As the settings name it: installed where it is not, and allowed. */
+	| { readonly kind: "match"; readonly tag: string }
+	/** Fetched, verified, locked and unpacked; it runs only once allowed. */
+	| {
+			readonly kind: "install";
+			readonly tag: string;
+			/** Newer than the settings name: they name it once it is allowed. */
+			readonly newer?: boolean;
+	  }
+	/** Allowed what it asks for. */
+	| {
+			readonly kind: "allow";
+			readonly tag: string;
+			readonly newer?: boolean;
+	  }
+	/** A part that failed past the restart rule is started afresh. */
+	| { readonly kind: "restart" };
+
+/** A press, and the extension it is on. */
+export interface PressOf {
+	readonly repository: string;
+	readonly press: ExtensionPress;
+}
+
+/** How far a press is. */
+export type ExtensionPressedWire = { readonly press: ExtensionPress } & (
+	| {
+			/** `waiting`: for the presses before it. `done`: said while others of the same press go on. */
+			readonly stands: "waiting" | "done";
+	  }
+	| {
+			readonly stands: "working";
+			readonly step: "install" | "allow" | "restart";
+	  }
+	| { readonly stands: "failed"; readonly reason: string }
+	/** Installed by it, and waits to be allowed what it asks for. */
+	| {
+			readonly stands: "asks";
+			readonly title: string;
+			readonly asks: readonly ExtensionAskWire[];
+	  }
+);
+
+/** The extensions, and what was pressed on them that is not over, by repository. */
+export interface ExtensionsWire {
+	readonly rows: readonly ExtensionStatusWire[];
+	readonly pressed: Readonly<Record<string, ExtensionPressedWire>>;
+}
+
 /**
  * How a status read learns of newer releases: `known` asks nobody (only an
  * answer already had, so the rows come at once), `daily` asks GitHub when
@@ -171,30 +171,34 @@ export interface ExtensionInstalledWire {
  */
 export type UpdateAsk = "known" | "daily" | "now";
 
-export interface ExtensionsSettingsApi {
-	/** Every configured extension, its newer release asked as `updates` says. */
-	status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]>;
-	/**
-	 * Fetch `tag` of `repository` with the person's `gh`, verify, lock and
-	 * unpack it; it does not run until allowed. Rejects with the refusal's
-	 * own sentence.
-	 */
-	install(repository: string, tag: string): Promise<ExtensionInstalledWire>;
-	/**
-	 * The person allows the installed `tag` what it asks for: written to the
-	 * lock, and the extension may run once the settings name `tag`.
-	 */
-	allow(
-		repository: string,
-		tag: string,
-	): Promise<readonly ExtensionStatusWire[]>;
-	/** A part that failed past the restart rule is started afresh. */
-	retry(repository: string): Promise<readonly ExtensionStatusWire[]>;
-}
+const press = kindsOf<ExtensionPress, "kind">("kind", {
+	match: { tag: text },
+	install: { tag: text, newer: optional(flag) },
+	allow: { tag: text, newer: optional(flag) },
+	restart: {},
+});
 
-export const EXTENSION_CHANNELS = {
-	status: "devhub-settings:extensions-status",
-	install: "devhub-settings:extensions-install",
-	allow: "devhub-settings:extensions-allow",
-	retry: "devhub-settings:extensions-retry",
-} as const;
+export const EXTENSION_CALLS = family(
+	"extensions",
+	{
+		/** How the extensions stand, or why they cannot be read. */
+		onExtensions: state<Readout<ExtensionsWire>>(),
+		/** Read them again, and ask GitHub for newer releases now. */
+		look: call<() => void>({ heard: nothing }),
+		/**
+		 * Do these, in order: taken at once, and told as they go
+		 * (`ExtensionsWire.pressed`). Refused while one is still at the last.
+		 */
+		press: call<(presses: readonly PressOf[]) => void>({
+			heard: takes(["presses", listOf(record({ repository: text, press }))]),
+		}),
+		/** What was pressed on it and is over, or waits to be allowed, is put away. */
+		putAway: call<(repository: string) => void>({
+			heard: takes(["repository", text]),
+		}),
+	},
+	"settings",
+);
+
+/** The extensions as the Settings page reaches them: `window.devhubSettings.extensions`. */
+export type ExtensionsSettingsApi = Bridge<typeof EXTENSION_CALLS>;

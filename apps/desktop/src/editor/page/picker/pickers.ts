@@ -1,5 +1,5 @@
 /**
- * The pickers (`docs/editor-tasks.md` Wave P, P1): files, the buffers, live
+ * The pickers: files, the buffers, live
  * grep, and the last picker again, opened by the Editor's entries in normal
  * mode (`core/actions/pickers.ts`: their keys by platform, the Mac's
  * `<D-e>` `<D-t>` `<D-f>` `<D-s>`) through the engine's pickers port
@@ -11,70 +11,81 @@
  * `<C-CR>` on Windows and Linux) in a split to the right (`:vs`),
  * `picker:split` in one below (`:sp`), `<Esc>` closes.
  *
- * The files come from main's search on the Workspace's machine (P0,
- * `main/editorHost/search.ts`): one search per page, so events of another
+ * The files come from main's search on the Workspace's machine
+ * (`main/editorHost/search.ts`): one search per page, so events of another
  * search id are not this picker's. A closed picker is kept as it was
  * (query, items, the row it was on) for the resume.
  *
- * **Live grep** (P2): each change of the query runs P0's grep
- * again, 120 ms after the last keystroke (the one picker's pause before
+ * **Live grep**: each change of the query runs the grep
+ * again, `GREP_DEBOUNCE` after the last keystroke (the one picker's pause before
  * `onQueryChange`; the run before it cancelled);
- * the old rows stay until the new search answers. `<CR>` opens at the
- * match. `picker:send` (`<D-l>`, `<C-l>`) sends the query as a whole grep to a result list: a
- * read-only buffer of `rg --vimgrep` lines in a split below, in which
+ * the old rows stay until the new search answers. Its rows come as they are
+ * found and stand in the order of their paths. What `.gitignore` and its like
+ * leave out is not searched unless the picker's scope says so
+ * (`setIgnored`, `picker:scope`), which starts off at each opening. `<CR>`
+ * opens at the match. `picker:send` (`<D-l>`, `<C-l>`) sends the query as a whole grep to a result list: a
+ * read-only buffer of its lines (`core/listLine.ts`) in a split below, in which
  * `<CR>` opens the line's match in the Editor window last used, as Vim's
  * quickfix (`resultKey`). The quickfix list itself is later.
  */
 
+import { normalisePath } from "../../../model/pathNames";
+import { vimError } from "../../../model/vimErrors";
+import { machineFile } from "../../../model/workspaceFile";
+import { Listeners } from "../../../model/listeners";
+import type { DistributiveOmit } from "../../../model/distributiveOmit";
 import { pickerClosed } from "../../../shell/picker/resume";
 import type {
   EditorFileReadWire,
   EditorGrepMatchWire,
   EditorSearchEventWire,
   EditorSearchRequestWire,
-} from "../../../ipc/contract";
-import type { DocumentSymbol } from "../../core/languageFeatures";
+} from "../../../ipc/editorFiles";
+import type { DocumentSymbol } from "../../../model/languageRequests";
+import { listedPlace, listLine } from "../../core/listLine";
 import type { Key } from "../../core/types";
 import { symbolItems } from "./symbols";
-import { addList, editBuffer } from "../../session/buffers";
+import { editBuffer } from "../../session/buffers";
 import {
   bufferName,
   currentBuffer,
   currentWindow,
   currentWindowId,
+  failed,
   isFailed,
-  normalisePath,
   type Session,
-  type Step,
+  type SessionStep,
   type WindowId,
+  isModified,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import { openOutside } from "../openOutside";
-import { splitWindow, type Side } from "../../session/windows";
+import { splitWindow, type SplitSide, listBelow } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
   itemKey,
-  type PickerItem,
+  type FoundItem,
   type PickerSource,
   type PickerStatus,
 } from "./model";
 import {
+  inOrder,
   matcher,
   matchItem,
   parseGrepQuery,
-  resultLine,
-  resultListText,
+  grepQueryText,
+  matchPlace,
   type GrepQuery,
 } from "./grep";
-import type { PreviewTarget } from "./preview";
+import type { ItemPreviewTarget } from "./preview";
 
 /** How long the live grep waits after a keystroke before it searches. */
 export const GREP_DEBOUNCE = 120;
 
-/** `picker:send`'s whole grep: its search, the query, where it was sent from, the matches so far. */
-interface Collecting {
-  readonly id: number;
+/** A `picker:send`'s whole grep: the query, where it was sent from, the matches so far. */
+interface SentGrep {
   readonly query: GrepQuery;
+  readonly ignored: boolean;
   readonly from: WindowId;
   readonly matches: EditorGrepMatchWire[];
 }
@@ -86,8 +97,8 @@ export interface PickerPorts {
   readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
 }
 
-/** Where `<CR>`, `<C-v>` and `<C-x>` open. */
-export type OpenIn = "window" | Side;
+/** Where a choice opens: this window, or a split on a side of it. */
+export type OpenIn = "window" | SplitSide;
 
 /** What a choice's modifiers open in: Command a split to the right (`:vs`), Command with Shift one below (`:sp`). */
 export function openIn(choice: {
@@ -104,9 +115,11 @@ export function openIn(choice: {
  */
 export interface OpenPicker {
   readonly source: PickerSource;
-  readonly items: readonly PickerItem[];
+  readonly items: readonly FoundItem[];
   readonly status: PickerStatus;
   readonly query: string;
+  /** grep: in what `.gitignore` and its like leave out too. */
+  readonly ignored: boolean;
   /** The row the person was on (`itemKey`). */
   readonly active?: string;
   /** Each opening's own: the one picker starts again from what is here. */
@@ -125,17 +138,18 @@ export class Pickers {
   private activeId: string | undefined;
   /** The items by `itemKey`, for the list they were made from. */
   private byKey: {
-    items: readonly PickerItem[];
-    map: Map<string, PickerItem>;
+    items: readonly FoundItem[];
+    map: Map<string, FoundItem>;
   } = { items: [], map: new Map() };
+  /** The open picker's own search. */
   private search: number | undefined;
   private nextId = 1;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners<() => void>();
   /** grep: the query's regex (a match's length), the debounce, and whether the rows await a new search. */
   private grepRegex: RegExp | undefined;
   private replacing = false;
-  /** `picker:send`'s whole grep, while it runs. */
-  private collecting: Collecting | undefined;
+  /** The greps sent (`picker:send`), by their search, while they run: whatever picker opens meanwhile, each comes to its list. */
+  private readonly sent = new Map<number, SentGrep>();
 
   constructor(
     private readonly controller: EditorController,
@@ -153,8 +167,7 @@ export class Pickers {
   }
 
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   /** The Workspace's folder: what the files' paths are relative to. */
@@ -163,29 +176,10 @@ export class Pickers {
   }
 
   /** What the preview shows for the selected item. */
-  previewTarget(): PreviewTarget | undefined {
+  previewTarget(): ItemPreviewTarget | undefined {
     const item =
       this.activeId === undefined ? undefined : this.item(this.activeId);
-    if (!item) return undefined;
-    const s = this.controller.session;
-    switch (item.kind) {
-      case "file":
-        return { path: normalisePath(s.root, item.path) };
-      case "buffer": {
-        if (item.path === undefined) return undefined;
-        const entry = s.buffers.get(item.number);
-        return { path: item.path, line: entry?.lastCursor?.lineNumber };
-      }
-      case "match":
-        return {
-          path: normalisePath(s.root, item.path),
-          line: item.line,
-          column: item.column,
-          length: item.length,
-        };
-      case "symbol":
-        return { path: item.path, line: item.line, column: item.column };
-    }
+    return item && targetOf(this.controller.session, item);
   }
 
   // ---- opening -------------------------------------------------------------------
@@ -208,14 +202,14 @@ export class Pickers {
   showSymbols(symbols: readonly DocumentSymbol[]): void {
     this.cancelSearch();
     const here = currentBuffer(this.controller.session);
-    if (here.on === "toolchain") {
+    if (here.file?.on === "toolchain") {
       // The picker's rows open machine paths.
       this.controller.sayCannot(
         "コンテナ内のファイルのシンボルはまだ一覧できません",
       );
       return;
     }
-    const path = here.path;
+    const path = here.file?.path;
     if (path === undefined) {
       this.controller.sayCannot(
         "このバッファにはシンボルを一覧するファイルがありません",
@@ -235,11 +229,18 @@ export class Pickers {
 
   private opened(
     source: PickerSource,
-    items: readonly PickerItem[],
+    items: readonly FoundItem[],
     status: PickerStatus = DONE,
   ): void {
     this.activeId = undefined;
-    this.set({ source, items, status, query: "", serial: ++this.serial });
+    this.set({
+      source,
+      items,
+      status,
+      query: "",
+      ignored: false,
+      serial: ++this.serial,
+    });
   }
 
   // ---- in the picker ----------------------------------------------------------------
@@ -249,6 +250,13 @@ export class Pickers {
     if (!this.now) return;
     this.now = { ...this.now, query };
     if (this.now.source === "grep") this.runGrep();
+  }
+
+  /** grep: whether it looks in the ignored files too; the query is searched again. */
+  setIgnored(ignored: boolean): void {
+    if (this.now === undefined || this.now.ignored === ignored) return;
+    this.set({ ...this.now, ignored });
+    this.runGrep();
   }
 
   /** The row the one picker is on: the preview follows it. */
@@ -283,9 +291,7 @@ export class Pickers {
     const s = this.controller.session;
     const step = openItem(s, item, openIn(choice));
     if (!isFailed(step)) this.controller.markJump(currentWindowId(s));
-    this.controller.apply(step);
-    if (step.error !== undefined) this.controller.stepFailed(step.error);
-    else if (step.message !== undefined) this.controller.say(step.message);
+    this.controller.runStep(step);
     if (!isFailed(step)) this.controller.focus();
   }
 
@@ -312,7 +318,7 @@ export class Pickers {
     this.controller.focus();
   }
 
-  private item(key: string): PickerItem | undefined {
+  private item(key: string): FoundItem | undefined {
     const items = this.now?.items ?? [];
     if (this.byKey.items !== items) {
       this.byKey = {
@@ -325,13 +331,14 @@ export class Pickers {
 
   // ---- the search ---------------------------------------------------------------------
 
-  /** An event of main's search: this picker's, when its id is the one going. */
+  /** An event of a search of main's: one sent, or this picker's when its id is the one going. */
   searchEvent(event: EditorSearchEventWire): void {
-    if (event.id !== this.search) return;
-    if (this.collecting?.id === event.id) {
-      this.collected(event);
+    const sent = this.sent.get(event.id);
+    if (sent !== undefined) {
+      this.collected(sent, event);
       return;
     }
+    if (event.id !== this.search) return;
     if (!this.now) return;
     if (this.replacing && (event.kind === "matches" || event.kind === "done")) {
       this.replacing = false;
@@ -344,7 +351,7 @@ export class Pickers {
           ...now,
           items: [
             ...now.items,
-            ...event.paths.map((path): PickerItem => ({ kind: "file", path })),
+            ...event.paths.map((path): FoundItem => ({ kind: "file", path })),
           ],
         });
         break;
@@ -352,10 +359,10 @@ export class Pickers {
         const regex = this.grepRegex;
         this.set({
           ...now,
-          items: [
-            ...now.items,
+          items: inOrder([
+            ...now.items.filter((item) => item.kind === "match"),
             ...event.matches.map((m) => matchItem(m, regex)),
-          ],
+          ]),
         });
         break;
       }
@@ -394,7 +401,7 @@ export class Pickers {
     this.grepRegex = matcher(query.pattern);
     this.replacing = true;
     this.set({ ...now, status: LOADING });
-    this.startSearch({ kind: "grep", ...query });
+    this.startSearch({ kind: "grep", ...query, ignored: now.ignored });
   }
 
   /**
@@ -408,63 +415,65 @@ export class Pickers {
     if (query.pattern.trim() === "") return;
     const from = currentWindowId(this.controller.session);
     this.close(typed);
-    const id = this.startSearch({ kind: "grep", ...query });
-    this.collecting = { id, query, from, matches: [] };
+    const { ignored } = now;
+    this.sent.set(this.request({ kind: "grep", ...query, ignored }), {
+      query,
+      ignored,
+      from,
+      matches: [],
+    });
   }
 
-  private collected(event: EditorSearchEventWire): void {
-    const collecting = this.collecting;
-    if (!collecting) return;
+  private collected(sent: SentGrep, event: EditorSearchEventWire): void {
     switch (event.kind) {
       case "files":
         return;
       case "matches":
-        collecting.matches.push(...event.matches);
+        sent.matches.push(...event.matches);
         return;
       case "error":
-        this.collecting = undefined;
-        this.search = undefined;
+        this.sent.delete(event.id);
         this.controller.report({
           summary: "検索できませんでした",
           detail: event.message,
         });
         return;
       case "done":
-        this.collecting = undefined;
-        this.search = undefined;
-        this.showList(collecting, event.capped);
+        this.sent.delete(event.id);
+        this.showList(sent, event.capped);
         return;
     }
   }
 
-  /** The result list: a read-only buffer in a split below the window it was sent from. */
-  private showList(sent: Collecting, capped: boolean): void {
-    const { matches, query } = sent;
+  /**
+   * The result list: a read-only buffer in a split below the window it was
+   * sent from. A picker open by then keeps the window it opens in.
+   */
+  private showList(sent: SentGrep, capped: boolean): void {
+    const { query, ignored } = sent;
+    const matches = inOrder(sent.matches);
     if (matches.length === 0) {
       this.controller.say("一致する結果はありませんでした。");
       return;
     }
     const s = this.controller.session;
     const from = s.windows.has(sent.from) ? sent.from : currentWindowId(s);
-    const glob = query.glob === undefined ? "" : ` -g ${query.glob}`;
-    const added = addList(s, {
-      title: `Grep: ${query.pattern}${glob}`,
-      text: resultListText(matches),
-    });
-    const step = splitWindow(added.session, {
-      side: "below",
-      window: from,
-      buffer: added.buffer,
-    });
-    this.controller.apply(step);
-    if (isFailed(step)) {
-      if (step.error !== undefined) this.controller.stepFailed(step.error);
-      return;
-    }
+    const { step } = listBelow(
+      s,
+      {
+        title: `Grep: ${grepQueryText(query)}${ignored ? " --no-ignore" : ""}`,
+        text: matches
+          .map((match) => listLine(matchPlace(match), match.text))
+          .join("\n"),
+      },
+      { window: from, focus: !this.open },
+    );
+    this.controller.runStep(step);
+    if (isFailed(step)) return;
     // The list is on screen; that it was cut short is not.
     if (capped)
       this.controller.say(
-        `一致が多いため、最初の ${String(matches.length)} 件だけを表示しています。`,
+        `一致が多いため、見つかった順に ${matches.length.toLocaleString()} 件で止めました。`,
       );
   }
 
@@ -486,37 +495,35 @@ export class Pickers {
     const m = this.controller.current();
     const cursors = m.engine.cursors;
     const head = cursors.cursors[cursors.primary].head;
-    const target = resultLine(m.model.getLineContent(head.lineNumber));
+    const target = listedPlace(m.model.getLineContent(head.lineNumber));
     if (target === undefined) return false;
-    const step = openOutside(this.controller, {
-      path: target.path,
-      at: { lineNumber: target.line, column: target.column },
-      beside: win.id,
-      side: "above",
-    });
-    this.controller.apply(step);
-    if (step.error !== undefined) this.controller.stepFailed(step.error);
+    this.controller.runStep(
+      openOutside(this.controller, {
+        file: target.file,
+        at: { lineNumber: target.line, column: target.column },
+        beside: win.id,
+        side: "above",
+      }),
+    );
     return true;
   }
 
   private startSearch(
-    request:
-      | { readonly kind: "files" }
-      | {
-          readonly kind: "grep";
-          readonly pattern: string;
-          readonly glob?: string;
-        },
+    request: DistributiveOmit<EditorSearchRequestWire, "id">,
+  ): void {
+    this.search = this.request(request);
+  }
+
+  private request(
+    request: DistributiveOmit<EditorSearchRequestWire, "id">,
   ): number {
     const id = this.nextId++;
-    this.search = id;
     this.ports.search({ id, ...request });
     return id;
   }
 
   private cancelSearch(): void {
     if (this.search === undefined) return;
-    this.collecting = undefined;
     this.ports.cancelSearch(this.search);
     this.search = undefined;
   }
@@ -524,14 +531,7 @@ export class Pickers {
   // ---- helpers ------------------------------------------------------------------------
 
   private editorIdle(): boolean {
-    if (this.now) return false;
-    const engine = this.controller.current().engine;
-    return (
-      engine.mode === "normal" &&
-      !engine.pending &&
-      engine.question === undefined &&
-      engine.awaitedLine === undefined
-    );
+    return !this.now && this.controller.current().engine.idle;
   }
 
   private set(state: OpenPicker): void {
@@ -540,7 +540,7 @@ export class Pickers {
   }
 
   private changed(): void {
-    for (const listener of this.listeners) listener();
+    this.listeners.tell();
   }
 }
 
@@ -549,7 +549,7 @@ export class Pickers {
  * alternate first (so opening it and `<CR>` is `CTRL-^`), then the others by number,
  * the current buffer last.
  */
-export function bufferItems(session: Session): PickerItem[] {
+export function bufferItems(session: Session): FoundItem[] {
   const win = currentWindow(session);
   const listed = [...session.buffers.values()]
     .filter((b) => b.listed)
@@ -563,37 +563,67 @@ export function bufferItems(session: Session): PickerItem[] {
       number: b.number,
       name: bufferName(session, b),
       // A container file has no machine path to preview.
-      ...(b.path === undefined || b.on !== undefined ? {} : { path: b.path }),
-      modified: b.modified,
+      ...(b.file?.on === "machine" ? { path: b.file.path } : {}),
+      modified: isModified(b),
     }));
 }
 
 /** The step that opens `item`: in the current window, or a split on `where`. */
 export function openItem(
   session: Session,
-  item: PickerItem,
+  item: FoundItem,
   where: OpenIn,
-): Step {
+): SessionStep {
   const split = where === "window" ? undefined : where;
   if (item.kind === "buffer") {
     if (!session.buffers.has(item.number)) {
-      return {
-        session,
-        effects: [],
-        error: `E86: バッファ ${String(item.number)} はありません`,
-      };
+      return failed(session, vimError.noBufferNumbered(item.number));
     }
     return split === undefined
       ? editBuffer(session, { buffer: item.number })
       : splitWindow(session, { side: split, buffer: item.number });
   }
-  const at =
-    item.kind === "match" || item.kind === "symbol"
-      ? { lineNumber: item.line, column: item.column }
-      : undefined;
+  const { line, column } = targetOf(session, item);
   return openPath(session, {
-    path: item.path,
+    file: machineFile(item.path),
     ...(split === undefined ? {} : { split }),
-    ...(at === undefined ? {} : { at }),
+    ...(line === undefined || column === undefined
+      ? {}
+      : { at: { lineNumber: line, column } }),
   });
+}
+
+/** Where `item` is, to preview and to open; none: a buffer with no file on the machine. */
+function targetOf(
+  session: Session,
+  item: Exclude<FoundItem, { kind: "buffer" }>,
+): ItemPreviewTarget;
+function targetOf(
+  session: Session,
+  item: FoundItem,
+): ItemPreviewTarget | undefined;
+function targetOf(
+  session: Session,
+  item: FoundItem,
+): ItemPreviewTarget | undefined {
+  switch (item.kind) {
+    case "file":
+      return { path: normalisePath(session.root, item.path) };
+    case "buffer":
+      return item.path === undefined
+        ? undefined
+        : {
+            path: item.path,
+            line: session.buffers.get(item.number)?.lastCursor?.lineNumber,
+          };
+    case "match":
+      return {
+        path: normalisePath(session.root, item.path),
+        line: item.line,
+        column: item.column,
+        length: item.length,
+      };
+    case "symbol":
+      return { path: item.path, line: item.line, column: item.column };
+  }
 }

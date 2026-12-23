@@ -42,17 +42,17 @@
  * `op` said.
  */
 
-import { spawn } from "node:child_process";
-
-import {
-	runtimeUnavailableMessage,
-	type SettingsResolvedRuntimeWire,
-} from "../../../ipc/settings.js";
+import { programSaid } from "../../../model/programSaid.js";
+import type { SettingsResolvedRuntimeWire } from "../../../ipc/settings.js";
+import { runtimeUnavailableInJapanese } from "../../../model/runtimeMissing.js";
+import { failureText } from "../../../model/failure.js";
 import type { OpRef } from "../../../model/secretRef.js";
 import { activityCounters, COUNTER } from "../../diagnostics/counters.js";
-import { parseOrigin } from "../logins.js";
+import { parseLoginOrigin } from "../logins.js";
 import { SecretValue } from "../secretValue.js";
 import { childEnvironment } from "../../shell/loginEnvironment.js";
+import { spawnWithOwner } from "../../terminal/endsWithOwner.js";
+import { reasonIn, Refusal } from "../../../model/refusal.js";
 
 /** How long one call of `op` may take: a 1Password prompt waits for the person. */
 export const OP_TIMEOUT_MS = 2 * 60_000;
@@ -89,9 +89,9 @@ export interface OpLogin {
 }
 
 /** A refusal of 1Password: the message says what happened, why, and what to do. */
-export class OpRefused extends Error {
-	constructor(message: string) {
-		super(message);
+export class OpRefused extends Refusal {
+	constructor(message: string, shown?: string) {
+		super(message, shown);
 		this.name = "OpRefused";
 	}
 }
@@ -109,7 +109,7 @@ export interface OpSourceOptions {
 
 /** What `op` printed, as one line: its `[ERROR] <date> <time>` prefixes taken off. */
 export function opSaid(stderr: string): string {
-	const said = stderr
+	const said = programSaid(stderr)
 		.split("\n")
 		.map((line) =>
 			line
@@ -164,7 +164,7 @@ export function classifyOp(stderr: string, otp = false): OpFailure {
 }
 
 const INSTALL =
-	"マスターに、1Password CLI を入れて (macOS なら `brew install 1password-cli`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (設定ウィンドウの 詳細設定 > プログラム) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。";
+	"マスターに、1Password CLI を入れて (macOS なら `brew install 1password-cli`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの 設定 > 開発者 で「1Password CLI と連携」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (設定ウインドウの 詳細設定 > プログラム) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。";
 
 /** The refusal of `op` missing. */
 export function opMissing(what: string, why: string): string {
@@ -207,10 +207,10 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 	try {
 		parsed = JSON.parse(stdout === "" ? "[]" : stdout);
 	} catch {
-		throw new Error("op item list の出力が JSON ではありません");
+		throw new Refusal("op item list の出力が JSON ではありません");
 	}
 	if (!Array.isArray(parsed))
-		throw new Error("op item list の出力が配列ではありません");
+		throw new Refusal("op item list の出力が配列ではありません");
 	return parsed.flatMap((raw: unknown): OpLogin[] => {
 		const item = raw as Record<string, unknown> | null;
 		const id = item?.["id"];
@@ -222,7 +222,7 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 			const text = /^[a-z][a-z0-9+.-]*:\/\//iu.test(href.trim())
 				? href.trim()
 				: `https://${href.trim()}`;
-			const origin = parseOrigin(text);
+			const origin = parseLoginOrigin(text);
 			return "problem" in origin ? [] : [origin.origin];
 		});
 		if (origins.length === 0) return [];
@@ -245,14 +245,21 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 	});
 }
 
-/** Run `op` by its path: stdout kept, stderr kept for the refusal, stdin closed. */
+/**
+ * Run `op` by its path: stdout kept, stderr kept for the refusal, stdin
+ * closed. Started here, in main and in main's own session, not by the process
+ * host, which gives each program a session of its own: 1Password's approval is
+ * for the session `op` is run in, and whether a new one each time would ask
+ * the person at every value is not known (`docs/secrets.md`, "What to verify
+ * on a Mac").
+ */
 export const spawnOp: OpRun = (program, args, timeoutMs) =>
 	new Promise<OpRunResult>((resolve) => {
 		activityCounters.record(COUNTER.process("op"));
-		const child = spawn(program, [...args], {
-			env: childEnvironment(),
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const child = spawnWithOwner(
+			{ file: program, args, env: childEnvironment(), what: "alone" },
+			"ignore",
+		);
 		const out: Buffer[] = [];
 		let err = "";
 		let timedOut = false;
@@ -270,7 +277,7 @@ export const spawnOp: OpRun = (program, args, timeoutMs) =>
 			clearTimeout(timer);
 			resolve({
 				kind: "unstartable",
-				reason: error.code ?? error.message,
+				reason: error.code ?? failureText(error),
 			});
 		});
 		child.once("close", (code) => {
@@ -336,7 +343,8 @@ export class OpSource {
 			return parseItemList(stdout);
 		} catch (failure: unknown) {
 			throw new OpRefused(
-				`${what} を読めませんでした (${failure instanceof Error ? failure.message : String(failure)})。この版の DevHub が知らない形を op が返したのかもしれません。マスターに伝えてください。`,
+				`${what} を読めませんでした (${failureText(failure)})。この版の DevHub が知らない形を op が返したのかもしれません。マスターに伝えてください。`,
+				`${what} を読めませんでした。この版の DevHub が知らない形を 1Password の op が返したのかもしれません。`,
 			);
 		}
 	}
@@ -367,8 +375,13 @@ export class OpSource {
 		otp: boolean,
 	): Promise<string> {
 		const program = await this.#program();
-		if (program.kind === "unavailable")
-			throw new OpRefused(opMissing(what, runtimeUnavailableMessage(program)));
+		if (program.kind === "unavailable") {
+			const { message, shown } = reasonIn(
+				runtimeUnavailableInJapanese(program),
+				(why) => opMissing(what, why.replace(/。$/u, "")),
+			);
+			throw new OpRefused(message, shown);
+		}
 		const result = await this.#run(program.value, args, this.#timeoutMs);
 		switch (result.kind) {
 			case "output":

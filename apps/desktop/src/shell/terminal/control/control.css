@@ -1,6 +1,6 @@
 /* The terminal surface (`ControlTerminalSurface.tsx`). The cells are the
-   grid painter's canvases (`.grid-surface`); what is drawn here is only
-   what sits over them. */
+   grid painter's canvas (`.grid-surface`); what is drawn here is only
+   what sits over it. */
 
 .control-terminal {
   position: relative;
@@ -18,6 +18,10 @@
   z-index: var(--control-z-state);
 }
 
+.control-grids {
+  z-index: var(--control-z-grid);
+}
+
 /* The cursor, in the program's colour (OSC 12) or the
    theme's `cursor`. Its shape is the program's (`DECSCUSR`): 0 bar, 1 block,
    2 underline, 3 hollow block. A block shows the text under it painted as the
@@ -28,10 +32,8 @@
    the Editor's caret reads too) any shape is a hollow block, as in Ghostty. */
 .control-cursor {
   position: absolute;
-  /* Over the grid's canvas, which the painter stacks at its z. */
   z-index: var(--control-z-cursor);
   pointer-events: none;
-  box-sizing: border-box;
   overflow: hidden;
 }
 
@@ -68,7 +70,7 @@
 .control-cursor[data-shape="3"],
 .control-terminal:not([data-keys]) .control-cursor {
   /* The hollow block every page's cursor is without the keys: a hairline
-     inside the cell (the Editor's is `editor.css`'s). */
+     inside the cell (the Editor's is `editor/monaco/view.css`'s). */
   background: none;
   border: none;
   box-shadow: inset 0 0 0 var(--hairline) var(--control-cursor);
@@ -107,17 +109,31 @@
   caret-color: transparent;
 }
 
-/* The scrollback mode (`scrollMode.ts`): said at the top right, over the
-   cells, while the keys are DevHub's and not the program's. */
-.control-terminal[data-scroll-mode]::after {
-  content: "さかのぼり中: q で戻る";
+/* Scrolled back in its history: where the screen is in all of it, at its
+   right edge, as a scroll bar's thumb. */
+.control-terminal[data-scrolled-back]::after {
   position: absolute;
-  top: 0;
+  top: calc(var(--history-top) * 100%);
   right: 0;
   z-index: var(--control-z-notice);
-  padding: 0 0.5em;
-  color: var(--terminal-background, Canvas);
-  background: var(--terminal-foreground, CanvasText);
-  font: inherit;
+  width: var(--space-1);
+  height: calc(var(--history-shown) * 100%);
+  min-height: var(--space-3);
+  background: color-mix(
+    in srgb,
+    var(--terminal-foreground, CanvasText) var(--ink-scrollbar-hover),
+    transparent
+  );
+  border-radius: var(--radius-small);
+  content: "";
   pointer-events: none;
+  transform: translateY(calc(var(--history-top) * -1 * var(--space-3)));
+}
+
+/* That it is, and the way back to where the program writes. */
+.control-latest {
+  position: absolute;
+  right: var(--gutter);
+  bottom: var(--gutter);
+  z-index: var(--control-z-notice);
 }

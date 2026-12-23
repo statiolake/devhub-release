@@ -1,0 +1,143 @@
+/**
+ * What the names in `settings.toml` are held to, wherever one is: an entry's
+ * `id`, a model, an environment variable's name, and the variables of a program.
+ */
+
+import { DEFAULT_NAMESPACE, MIGRATE_SECRETS } from "../secretRef.js";
+import { isModelName } from "../agentModel.js";
+import type { ValidationCode } from "../configError.js";
+import { AGENT_NAME_PROBLEMS, agentNameProblem } from "../agentName.js";
+import { isEnvironmentName } from "../agentProfile.js";
+import { isSlug } from "../ids.js";
+import { setting, type SettingFields, type ValueRefusal } from "./declare.js";
+import { spelled, type TomlPath } from "../tomlPath.js";
+
+/** What the id of an entry is (`idRefusal`), beside its type. */
+export const ID_NOTE = "（英小文字で始まる英小文字・数字・-・_。重複なし）";
+
+/** Why `id` is not the id of an entry. */
+export function idRefusal(id: string): ValueRefusal | undefined {
+  return isSlug(id) ? undefined : { code: "invalid_id" };
+}
+
+/** Why `name` is not what an entry is called. */
+export function profileNameRefusal(name: string): ValueRefusal | undefined {
+  const problem = agentNameProblem(name);
+  return problem === undefined
+    ? undefined
+    : { code: "invalid_profile", hint: AGENT_NAME_PROBLEMS[problem] };
+}
+
+/** What a model a CLI is started on is held to, a value that is none refused by `code`. */
+export function modelNameRule(code: ValidationCode) {
+  return {
+    refused: code,
+    takes: "1 つのモデル名（別名か完全な ID）",
+    rule: (name: string): ValueRefusal | undefined =>
+      isModelName(name) ? undefined : { code },
+  };
+}
+
+/** What is said of the entries at `one` and `other`, which have one `id`. */
+export function sameId(one: TomlPath, other: TomlPath): string {
+  return `${spelled(one)} と ${spelled(other)} の id が同じです。どちらかの id を変えてください。`;
+}
+
+/** The rule of a list of things known by their `id`: each its own. */
+export function idsDiffer(
+  entries: readonly { readonly id: string }[],
+  path: TomlPath,
+): ValueRefusal | undefined {
+  const seen = new Map<string, number>();
+  for (const [index, { id }] of entries.entries()) {
+    const previous = seen.get(id);
+    if (previous !== undefined)
+      return {
+        code: "duplicate_identity",
+        at: [index, "id"],
+        hint: sameId([...path, index], [...path, previous]),
+      };
+    seen.set(id, index);
+  }
+  return undefined;
+}
+
+function variableRefusal(name: string): ValueRefusal | undefined {
+  return isEnvironmentName(name)
+    ? undefined
+    : { code: "invalid_environment_key" };
+}
+
+/** `env`: the variables of a program, by name. One may be a key in plain text. */
+export function variables<
+  const F extends { readonly means: string; readonly example: unknown },
+>(says: F) {
+  return {
+    each: setting(
+      { type: "string" },
+      {
+        means: "",
+        example: "",
+        mayHoldKey: true,
+        rule: (value) =>
+          value.includes("\0") ? { code: "invalid_string" } : undefined,
+      },
+    ),
+    named: variableRefusal,
+    type: "table NAME = string",
+    ...says,
+  };
+}
+
+/** `secret_env`: the variables whose values are secrets, each by its reference. */
+export function secretVariables<
+  const F extends { readonly means: string; readonly example: unknown },
+>(use: SecretFor, says: F) {
+  return {
+    each: secretReference(use),
+    named: variableRefusal,
+    type: "table NAME = secret reference",
+    ...says,
+  };
+}
+
+/** `secrets`, where `secret_env` is: names of DevHub's store, not references. */
+export const SECRETS_MOVED = {
+  moved: `変数とシークレットの参照の組 \`secret_env = { VAR = "devhub://${DEFAULT_NAMESPACE}/<名前>" }\` で書きます。コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${DEFAULT_NAMESPACE}/<名前>\` に移し、\`secrets\` を \`secret_env\` に書き換えます。`,
+};
+
+/** What the secret a key names is for. */
+type SecretFor = NonNullable<SettingFields<unknown>["secret"]>;
+
+/** One secret, by its reference, under a name. */
+export function secretReference(use: SecretFor) {
+  return setting(
+    { type: "string" },
+    { means: "", example: "devhub://local/github-token", secret: use },
+  );
+}
+
+/**
+ * No variable of `secret_env` is in `env` too: one variable, one source, or
+ * which value the program sees would be left to the order the two are applied
+ * in. `path`: the table that has both.
+ */
+export function oneSourceEach(
+  {
+    env,
+    secret_env = {},
+  }: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly secret_env?: Readonly<Record<string, string>>;
+  },
+  path: TomlPath,
+): ValueRefusal | undefined {
+  const twice = Object.keys(secret_env).find((key) => Object.hasOwn(env, key));
+  return twice === undefined
+    ? undefined
+    : {
+        code: "invalid_profile_secret",
+        at: ["secret_env", twice],
+        hint: `${twice} が ${spelled([...path, "env"])} と ${spelled([...path, "secret_env"])} の両方にあります。変数は片方にだけ書いてください: シークレットなら secret_env に参照で、そうでなければ env に。`,
+      };
+}

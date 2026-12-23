@@ -1,6 +1,9 @@
 /** DevHub's menu bar: what is on it, and when it is built again. */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import { commandById } from "../../model/commands.js";
+import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
 
 interface FakeItemOptions {
 	readonly id?: string;
@@ -8,6 +11,7 @@ interface FakeItemOptions {
 	readonly type?: string;
 	readonly role?: string;
 	readonly registerAccelerator?: boolean;
+	readonly enabled?: boolean;
 	readonly submenu?: FakeMenu;
 	readonly click?: () => void;
 }
@@ -18,6 +22,7 @@ class FakeMenuItem {
 	readonly type: string | undefined;
 	readonly role: string | undefined;
 	readonly registerAccelerator: boolean | undefined;
+	enabled: boolean;
 	readonly submenu: FakeMenu | undefined;
 	readonly click: (() => void) | undefined;
 	constructor(options: FakeItemOptions) {
@@ -26,6 +31,7 @@ class FakeMenuItem {
 		this.type = options.type;
 		this.role = options.role;
 		this.registerAccelerator = options.registerAccelerator;
+		this.enabled = options.enabled ?? true;
 		this.submenu = options.submenu;
 		this.click = options.click;
 	}
@@ -33,9 +39,6 @@ class FakeMenuItem {
 
 class FakeMenu {
 	readonly items: FakeMenuItem[] = [];
-	insert(position: number, item: FakeMenuItem): void {
-		this.items.splice(position, 0, item);
-	}
 	append(item: FakeMenuItem): void {
 		this.items.push(item);
 	}
@@ -72,9 +75,6 @@ let applied: FakeMenu | null = null;
 vi.mock("../electron.js", () => ({
 	electron: {
 		Menu: FakeMenu,
-		MenuItem: FakeMenuItem,
-		app: { quit: () => undefined },
-		shell: { openExternal: () => Promise.resolve() },
 		BrowserWindow: { getFocusedWindow: () => undefined },
 	},
 }));
@@ -84,10 +84,12 @@ const { EDITING_COMMAND_GROUPS } = await import("./editingCommands.js");
 
 let commandsRun: string[] = [];
 let awaiting = 0;
+let recentlyClosed = 0;
+let snapshot: AppSnapshotWire;
 
 function host() {
 	return {
-		snapshot: () => undefined,
+		snapshot: () => ({ ...snapshot, recentlyClosed }),
 		focusedWindow: () => "shell" as const,
 		runCommand: (id: string) => {
 			commandsRun.push(id);
@@ -110,6 +112,9 @@ function itemLabelled(menu: FakeMenu | null, label: string) {
 beforeEach(() => {
 	applied = null;
 	awaiting = 0;
+	recentlyClosed = 0;
+	// Scratch alone, selected: a Workspace that does not close.
+	snapshot = wireOf(scratchModel());
 	commandsRun = [];
 	installMenu(host());
 });
@@ -133,19 +138,62 @@ describe("the application menu's Settings and Developer Tools", () => {
 });
 
 describe("an item that is one of DevHub's commands", () => {
-	it("runs the command, as its key and the command line do", () => {
-		const file = applied?.items.find((item) => item.label === "ファイル");
-		const help = applied?.items.find((item) => item.label === "ヘルプ");
-		for (const item of [
-			...(file?.submenu?.items ?? []),
-			...(help?.submenu?.items ?? []),
-		])
-			if (item.label !== "ウインドウを閉じる") item.click?.();
-		expect(commandsRun).toEqual([
-			"add_workspace",
-			"close_workspace",
-			"open_help",
+	/** The commands of one menu, in its order. */
+	const rows = (menu: string) =>
+		(
+			applied?.items.find((item) => item.label === menu)?.submenu?.items ?? []
+		).filter((item) => commandById(item.id ?? "") !== undefined);
+
+	it("is where a person looks for it by sight", () => {
+		expect(
+			["DevHub", "ファイル", "ウインドウ", "ヘルプ"].map((menu) =>
+				rows(menu).map((item) => item.id),
+			),
+		).toEqual([
+			["open_settings", "install_cli", "open_developer_tools", "quit"],
+			[
+				"add_workspace",
+				"open_recently_closed",
+				"import_from_browser",
+				"close_workspace",
+			],
+			["open_task_manager", "open_token_manager"],
+			["open_help"],
 		]);
+	});
+
+	it("runs the command, as its key and the command line do", () => {
+		const items = (applied?.items ?? []).flatMap((menu) =>
+			rows(menu.label ?? ""),
+		);
+		for (const item of items) item.click?.();
+		expect(commandsRun).toEqual(items.map((item) => item.id));
+	});
+
+	it("has the command's own words, but where the menu says them another way", () => {
+		const others = (applied?.items ?? [])
+			.flatMap((menu) => rows(menu.label ?? ""))
+			.filter((item) => item.label !== commandById(item.id ?? "")?.title);
+		expect(others.map((item) => item.id)).toEqual([
+			"open_settings",
+			"close_workspace",
+		]);
+	});
+
+	it("is disabled while it has nothing to act on, on the bar as it stands", () => {
+		const count = installs;
+		const able = () =>
+			["open_recently_closed", "close_workspace", "add_workspace"].map(
+				(id) => applied?.getMenuItemById(id)?.enabled,
+			);
+		expect(able()).toEqual([false, false, true]);
+		recentlyClosed = 1;
+		refreshMenu();
+		expect(able()).toEqual([true, false, true]);
+		recentlyClosed = 0;
+		refreshMenu();
+		expect(able()).toEqual([false, false, true]);
+		expect(installs).toBe(count);
 	});
 });
 
@@ -205,6 +253,17 @@ describe("the Edit menu", () => {
 			if (item.type === "separator") continue;
 			expect(item.registerAccelerator).toBe(false);
 		}
+	});
+});
+
+describe("the View menu", () => {
+	it("registers full screen's key, which nothing else answers", () => {
+		const items =
+			applied?.items.find((item) => item.label === "表示")?.submenu?.items ??
+			[];
+		expect(
+			items.map((item) => [item.role, item.registerAccelerator ?? true]),
+		).toEqual([["togglefullscreen", true]]);
 	});
 });
 

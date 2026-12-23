@@ -5,13 +5,14 @@
  * once — is the ad-hoc bump the scale replaced, and fails here. The
  * control-mode terminal's own table (`--control-z-*`, `stacking.ts`) is a
  * declaration too, inside an element that isolates it; script sets a z from
- * a table (`PART_Z`, `PORT_Z`, `CONTROL_Z`) or a token, never a literal.
+ * a table (`PORT_Z`, `CONTROL_Z`) or a token, never a literal.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 const TOKENS = join(SRC, "shell/styles/tokens.css");
@@ -31,8 +32,8 @@ const TIERS = [
   "status-bar",
   "status-bar-popover",
   "sidebar",
-  "sheet",
   "toast",
+  "sheet",
   "tooltip",
 ] as const;
 
@@ -40,7 +41,7 @@ function files(directory: string, ends: RegExp): readonly string[] {
   return readdirSync(directory).flatMap((name) => {
     const path = join(directory, name);
     if (statSync(path).isDirectory()) return files(path, ends);
-    return ends.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+    return ends.test(name) && !isTestSupport(name) ? [path] : [];
   });
 }
 
@@ -113,7 +114,7 @@ describe("the stacking order", () => {
     const literal = /zIndex\s*[:=]\s*(?:-?\d|["'`]-?\d)/;
     expect(literal.test('el.style.zIndex = "9999";')).toBe(true);
     expect(literal.test('zIndex: "2147483647",')).toBe(true);
-    expect(literal.test("el.style.zIndex = String(PART_Z.grid);")).toBe(false);
+    expect(literal.test("el.style.zIndex = String(PORT_Z.ghost);")).toBe(false);
     expect(literal.test('zIndex: "var(--z-tooltip)",')).toBe(false);
   });
 });

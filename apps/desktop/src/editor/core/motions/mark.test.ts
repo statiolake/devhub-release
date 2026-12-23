@@ -1,4 +1,5 @@
-import { oneWindow } from "../testing/tree";
+import { oneWindow } from "../tree.testKit";
+import { machineFile } from "../../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { editBuffer } from "../../session/buffers";
 import { SessionStore } from "../../session/host";
@@ -7,14 +8,14 @@ import {
   currentWindow,
   withWindow,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import { fileMarks } from "../actions/marks";
 import { jumpList } from "../jumps";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -66,12 +67,35 @@ describe("m ` '", () => {
 });
 
 describe("special marks", () => {
+  it("`] is on the last line a change covers, blank or only cut into", () => {
+    vim("|a\n\nb").keys("yjPgg`]").is("a\n|\na\n\nb");
+    vim("|\tone\n\ttwo\n\tthree").keys("<2jgg`]").is("one\ntwo\nthre|e");
+  });
+
   it("`[ `] and `. follow the last change", () => {
     vim("|abc\ndef").keys("ixyz<Esc>j0`.").is("xy|zabc\ndef");
     vim("|abc\ndef").keys("ixyz<Esc>j0`[").is("|xyzabc\ndef");
     vim("|abc\ndef").keys("ixyz<Esc>j0`]").is("xy|zabc\ndef");
     vim("a|bc\ndef").keys("xj0`.").is("a|c\ndef");
     vim("a|bcd\nef").keys("dwj`[").is("a|\nef".replace("a|", "|a"));
+  });
+
+  it("`. is where the first line a command changed starts", () => {
+    vim("one\n|two\nthree\nfour")
+      .keys(">jG`.")
+      .is("one\n|    two\n    three\nfour");
+    vim("|one\ntwo").keys("yyjpgg`.").is("one\ntwo\n|one");
+    vim("|a.\nb.\nc").keys(":1,2s/\\./!/<CR>G`.").is("a|!\nb!\nc");
+  });
+
+  it("`[ and `] are the shifted lines whole, whichever of them moved", () => {
+    vim("|one\n\n\ttwo\nx").keys("<3jG`]").is("one\n\ntwo\n|x");
+    vim("one\n|  two\n\tthree")
+      .keys(":2,3><CR>gg`]")
+      .is("one\n      two\n        thre|e");
+    vim("one\n|  two\nthree").keys(">>G`[").is("one\n|      two\nthree");
+    // A later change is its own.
+    vim("|one\ntwo").keys(">>jxgg`]").is("    one\n|wo");
   });
 
   it("`^ and gi: where insert mode stopped", () => {
@@ -92,8 +116,8 @@ describe("special marks", () => {
 
 describe("a file mark in another buffer", () => {
   function store(): SessionStore {
-    let s = must(openPath(oneWindow(), { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    let s = must(openPath(oneWindow(), { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = must(editBuffer(s, { buffer: 1 }));
     s = withWindow(s, { ...currentWindow(s), alternate: undefined });
     return new SessionStore({ session: s, effects: [] });

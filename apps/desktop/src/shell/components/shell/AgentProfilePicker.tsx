@@ -12,7 +12,7 @@
  *
  * # The rows
  *
- * "New Claude Session", "New Codex Session", … — one per profile, first, drawn
+ * "New Agent: Claude", "New Agent: Codex", … — one per profile, first, drawn
  * the moment the sheet opens. Under them the earlier sessions of each profile
  * whose CLI keeps sessions DevHub can list (Claude and Codex), newest first
  * across profiles: those that ran in `sessionsIn` itself and — where the
@@ -36,41 +36,38 @@
  * opened yet) has the list alone.
  *
  * A row does not choose between a terminal and a GUI: DevHub launches every
- * Agent as a GUI wherever its profile's kind has one
- * (statiolake/project-items#337).
+ * Agent as a GUI wherever its profile's kind has one.
+ *
  */
 
+import { useCallback, useMemo, useState } from "react";
+import type { AgentProfileWire } from "../../../ipc/appShell";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import type {
-  AgentProfileKindWire,
-  AgentProfileWire,
-} from "../../../ipc/appShell";
-import type {
-  PastSessionWire,
-  WorkspacePlaceWire,
-} from "../../../ipc/contract";
+  AGENT_KIND_NAMES,
+  type AgentProfileKind,
+  isFollowedKind,
+} from "../../../model/agentProfile";
+import type { RequestedLocation } from "../../../model/location";
+import type { SessionId } from "../../../model/ids";
+import type { PastSessionWire } from "../../../ipc/sessions";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
+import { PickerProblem } from "./PickerParts";
 import {
-  said,
-  sessionDetail,
+  elsewhereOf,
+  sessionItem,
   SessionPreview,
-  sessionTitle,
   useSessionPreview,
 } from "./sessionRows";
 import { searchText } from "../../../model/fuzzy";
+import { type ReadingOf, useReading, useReadings } from "../../useReading";
+import { PageKindGlyph } from "../../pane/PaneHandle";
 
 /** What was chosen: the profile and the session it goes on with. */
 export interface AgentChoice {
   readonly profileId: string;
   /** The earlier session the Agent resumes; absent starts afresh. */
-  readonly resume?: string;
+  readonly resume?: SessionId;
 }
 
 export interface AgentProfilePickerProps {
@@ -84,13 +81,21 @@ export interface AgentProfilePickerProps {
    * What the footer says while nothing needs saying instead — which is where a
    * caller says what its Command gesture does, because only the caller knows.
    */
-  readonly hint: ReactNode;
+  readonly hint: string;
+  /** Why the last attempt to start the one chosen did not work: in the hint's place. */
+  readonly failure?: string;
   /**
    * The folder the Agent will run in, whose earlier sessions are offered.
    * Undefined where there is no folder yet — a Workspace that opening will
    * start the Agent in — and then there are only the New rows.
    */
-  readonly sessionsIn: WorkspacePlaceWire | undefined;
+  readonly sessionsIn: RequestedLocation | undefined;
+  /**
+   * The Agent will run on this machine: a profile whose command is not on it
+   * cannot be chosen, and its row says how to get it. On another machine that
+   * is looked up as it starts.
+   */
+  readonly onThisMachine: boolean;
   /**
    * Whether the sheet has the session preview column: declared by the
    * caller, which knows whether a session can be there, never derived from
@@ -113,23 +118,8 @@ export interface AgentProfilePickerProps {
   readonly onCancel: () => void;
 }
 
-/** The kinds whose CLI keeps sessions DevHub can list and resume. */
-const RESUMABLE: readonly AgentProfileKindWire[] = [
-  "claude",
-  "codex",
-  "opencode",
-];
-
 /** The row that opens the folder without an agent. */
 const OPEN_EDITOR_ROW = "devhub:open-editor";
-
-/** The quiet last row while a listing is still being read. */
-const READING_ROW = "devhub:sessions-reading";
-
-type Listing =
-  | { readonly kind: "reading" }
-  | { readonly kind: "listed"; readonly sessions: readonly PastSessionWire[] }
-  | { readonly kind: "failed"; readonly reason: string };
 
 /** What a row stands for. */
 interface RowTarget {
@@ -142,7 +132,9 @@ export function AgentProfilePicker({
   question,
   step,
   hint,
+  failure,
   sessionsIn,
+  onThisMachine,
   preview: column,
   onOpenEditor,
   onResumedElsewhere,
@@ -152,6 +144,7 @@ export function AgentProfilePicker({
   const {
     agentProfiles,
     listAgentSessions,
+    missingAgentClis,
     previewAgentSession,
     resumeSessionElsewhere,
     reportFailure,
@@ -160,7 +153,18 @@ export function AgentProfilePicker({
   const profiles = agentProfiles.profiles;
   const listings = useListings(sessionsIn, profiles, listAgentSessions);
 
-  const { items, targets, sessionCount } = useMemo(() => {
+  const [missing, setMissing] = useState<Readonly<Record<string, string>>>({});
+  const { failure: unlooked } = useReading(
+    useCallback(
+      () => (onThisMachine ? missingAgentClis() : Promise.resolve({})),
+      // Other profiles are looked for anew.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [onThisMachine, profiles, missingAgentClis],
+    ),
+    setMissing,
+  );
+
+  const { items, targets, sessionCount, reading } = useMemo(() => {
     const targets = new Map<string, RowTarget>();
     const items: PickerItem[] = profiles.map((profile) => {
       const id = `new:${profile.id}`;
@@ -168,13 +172,17 @@ export function AgentProfilePicker({
       const kind = kindLabel(profile.kind);
       return {
         id,
-        label: `新規 ${profile.displayName} セッション`,
-        english: `New ${profile.displayName} Session`,
+        label: `新しいエージェント: ${profile.displayName}`,
+        english: `New Agent: ${profile.displayName}`,
+        glyph: <PageKindGlyph of="agent" />,
         // A profile usually *is* its kind, and "Codex" under "New Codex
         // Session" says nothing twice. The line is for the profiles that
         // differ — a second Claude with its own arguments, or a custom one
         // whose status will never be known.
         detail: kind === profile.displayName ? undefined : kind,
+        ...(missing[profile.id] === undefined
+          ? {}
+          : { unavailable: missing[profile.id] }),
         searchText: searchText([profile.displayName, profile.kind]),
       };
     });
@@ -183,6 +191,7 @@ export function AgentProfilePicker({
         id: OPEN_EDITOR_ROW,
         label: "エディタだけを開く",
         english: "Open Editor Only, Without an Agent",
+        glyph: <PageKindGlyph of="editor" />,
         detail: "エージェントは起動しない",
       });
     }
@@ -193,28 +202,20 @@ export function AgentProfilePicker({
     for (const profile of profiles) {
       const listing = listings.get(profile.id);
       if (listing?.kind === "reading") reading = true;
-      if (listing?.kind !== "listed") continue;
-      for (const session of listing.sessions) {
+      if (listing?.kind !== "read") continue;
+      for (const session of listing.answer) {
         if (session.worktree !== undefined && !elsewhere) continue;
         const same = `${profile.kind}\u0000${session.id}`;
         if (offered.has(same)) continue;
         offered.add(same);
         const id = `session:${profile.id}:${session.id}`;
         targets.set(id, { profile, session });
-        const detail = sessionDetail(session, now, false);
         past.push({
           at: session.updatedAt ?? Number.NEGATIVE_INFINITY,
           item: {
-            id,
-            label: `${profile.displayName} セッション: ${sessionTitle(session)}`,
+            ...sessionItem(session, { id, now, cli: profile.displayName }),
             english: `${profile.displayName} Session`,
-            ...(detail === undefined ? {} : { detail }),
-            searchText: searchText([
-              profile.displayName,
-              session.worktree?.branch ?? session.branch ?? "",
-              session.agentName ?? "",
-              session.title,
-            ]),
+            glyph: <PageKindGlyph of="agent" />,
           },
         });
       }
@@ -223,18 +224,8 @@ export function AgentProfilePicker({
     // own order among sessions that say no time.
     past.sort((a, b) => (a.at === b.at ? 0 : b.at - a.at));
     items.push(...past.map((entry) => entry.item));
-    if (reading) {
-      items.push({
-        id: READING_ROW,
-        label: "以前のセッション",
-        english: "Earlier Sessions",
-        // Matched by nothing typed: it is not an answer to any search.
-        searchText: "",
-        unavailable: "読み込み中…",
-      });
-    }
-    return { items, targets, sessionCount: past.length };
-  }, [profiles, listings, onOpenEditor, elsewhere]);
+    return { items, targets, sessionCount: past.length, reading };
+  }, [profiles, listings, missing, onOpenEditor, elsewhere]);
 
   const [activeId, setActiveId] = useState<string>();
   const onActiveChange = useCallback((item: PickerItem | undefined) => {
@@ -263,11 +254,12 @@ export function AgentProfilePicker({
 
   const refusals = profiles.flatMap((profile) => {
     const listing = listings.get(profile.id);
-    return listing?.kind === "failed"
+    // One whose command is not there says so on its own row.
+    return listing?.kind === "failed" && missing[profile.id] === undefined
       ? [
-          <div key={profile.id} className="picker-note-failure">
-            {listing.reason}
-          </div>,
+          <PickerProblem key={profile.id}>
+            {`${profile.displayName}: ${listing.reason}`}
+          </PickerProblem>,
         ]
       : [];
   });
@@ -278,6 +270,7 @@ export function AgentProfilePicker({
       question={question}
       step={step}
       items={items}
+      waiting={reading ? "以前のセッションを読み込み中…" : undefined}
       emptyNoMatch="一致するエージェントプロファイルや以前のセッションはありません。"
       emptyNoItems={
         agentProfiles.availability === "unavailable"
@@ -287,16 +280,25 @@ export function AgentProfilePicker({
       note={
         <>
           {refusals}
-          {agentProfiles.availability === "degraded"
-            ? "設定に要対応の問題があります。以下は DevHub が最後に確認できたプロファイルです。"
-            : hint}
+          {unlooked === undefined ? null : (
+            <PickerProblem>
+              {`このマシンにあるエージェントの CLI を確かめられませんでした: ${unlooked}`}
+            </PickerProblem>
+          )}
+          {failure !== undefined ? (
+            <PickerProblem>{failure}</PickerProblem>
+          ) : agentProfiles.availability === "degraded" ? (
+            "設定に要対応の問題があります。以下は DevHub が最後に確認できたプロファイルです。"
+          ) : (
+            hint
+          )}
         </>
       }
       onActiveChange={onActiveChange}
       // The column is the caller's declaration: with sessions, the one the
       // person is on, there from the first frame, before any listing has
       // answered, so the sheet does not split when the sessions come; where
-      // no session can be, the list alone (#320).
+      // no session can be, the list alone.
       preview={
         column === "none"
           ? "none"
@@ -320,10 +322,9 @@ export function AgentProfilePicker({
             `the picker offered a row it does not have: ${choice.id}`,
           );
         }
-        const worktree = target.session?.worktree;
+        const there = target.session && elsewhereOf(target.session);
         if (
-          worktree !== undefined &&
-          target.session !== undefined &&
+          there !== undefined &&
           sessionsIn !== undefined &&
           onResumedElsewhere !== undefined
         ) {
@@ -334,11 +335,9 @@ export function AgentProfilePicker({
           resumeSessionElsewhere({
             place: sessionsIn,
             profileId: target.profile.id,
-            session: target.session.id,
-            worktree,
-            ...(target.session.cwd === undefined
-              ? {}
-              : { cwd: target.session.cwd }),
+            session: there.id,
+            worktree: there.worktree,
+            ...(there.cwd === undefined ? {} : { cwd: there.cwd }),
           }).catch(reportFailure);
           onResumedElsewhere();
           return;
@@ -360,96 +359,48 @@ export function AgentProfilePicker({
  * reading until its listing answers, then what it listed or why it could not.
  */
 function useListings(
-  place: WorkspacePlaceWire | undefined,
+  place: RequestedLocation | undefined,
   profiles: readonly AgentProfileWire[],
   list: (
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     profileId: string,
   ) => Promise<readonly PastSessionWire[]>,
-): ReadonlyMap<string, Listing> {
+): ReadonlyMap<string, ReadingOf<readonly PastSessionWire[]>> {
   // What is being listed, as a value: a new place or a new set of profiles is
   // a new listing, and one answered for the last is not this one's.
-  const asked =
-    place === undefined
-      ? undefined
-      : JSON.stringify({
-          place,
-          ids: profiles
-            .filter((profile) => RESUMABLE.includes(profile.kind))
+  const asked = JSON.stringify({
+    place,
+    ids:
+      place === undefined
+        ? []
+        : profiles
+            .filter((profile) => isFollowedKind(profile.kind))
             .map((profile) => profile.id),
-        });
+  });
   const request = useMemo(
     () =>
-      asked === undefined
-        ? undefined
-        : (JSON.parse(asked) as {
-            readonly place: WorkspacePlaceWire;
-            readonly ids: readonly string[];
-          }),
+      JSON.parse(asked) as {
+        readonly place?: RequestedLocation;
+        readonly ids: readonly string[];
+      },
     [asked],
   );
-  const [answered, setAnswered] = useState<{
-    readonly request: object;
-    readonly listings: ReadonlyMap<string, Listing>;
-  }>();
-  useEffect(() => {
-    if (request === undefined) return;
-    let live = true;
-    const settle = (id: string, listing: Listing) => {
-      if (!live) return;
-      setAnswered((current) => {
-        const listings = new Map(
-          current?.request === request ? current.listings : [],
-        );
-        listings.set(id, listing);
-        return { request, listings };
-      });
-    };
-    for (const id of request.ids) {
-      list(request.place, id).then(
-        (sessions) => settle(id, { kind: "listed", sessions }),
-        (error: unknown) => settle(id, { kind: "failed", reason: said(error) }),
-      );
-    }
-    return () => {
-      live = false;
-    };
-  }, [request, list]);
-  return useMemo(() => {
-    if (request === undefined) return new Map<string, Listing>();
-    const settled =
-      answered?.request === request ? answered.listings : undefined;
-    return new Map<string, Listing>(
-      request.ids.map((id) => [id, settled?.get(id) ?? { kind: "reading" }]),
-    );
-  }, [request, answered]);
+  return useReadings(
+    request.ids,
+    // No place has no profile to list.
+    useCallback((id: string) => list(request.place!, id), [request, list]),
+  );
 }
 
 /**
- * The one line under a profile's row: whose screen it draws.
+ * The one line under a profile's row: whose CLI it runs.
  *
- * A `custom` profile has no manifest, so its status will stay `?` for the life
- * of the Agent. Saying so here is where a person can still change their mind
- * about which profile to start.
+ * DevHub reads nothing of what a `custom` profile's command draws, so its
+ * status will stay `?` for the life of the Agent. Saying so here is where a
+ * person can still change their mind about which profile to start.
  */
-function kindLabel(kind: AgentProfileKindWire): string {
-  switch (kind) {
-    case "codex":
-      return "Codex";
-    case "claude":
-      return "Claude";
-    // Deliberately narrower than "Cursor". DevHub reads Cursor's busy and
-    // waiting screens but never claims its prompt is free, so a person picking
-    // this profile should know the row will not go quiet-and-ready the way the
-    // other two do — it goes to `?` instead.
-    case "cursor":
-      return "Cursor — 処理中と応答待ちのみ";
-    case "opencode":
-      return "OpenCode";
-    // Any agent declared by its ACP command (`agy acp`, …): GUI only.
-    case "acp":
-      return "ACP エージェント — GUI のみ";
-    case "custom":
-      return "その他 — 状態検出なし";
-  }
+function kindLabel(kind: AgentProfileKind): string {
+  return kind === "custom"
+    ? "自分のコマンド — ターミナルで動き、状態は分かりません"
+    : AGENT_KIND_NAMES[kind];
 }

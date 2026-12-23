@@ -1,5 +1,5 @@
 /**
- * An extension's `language:<id>` activation (`docs/editor-extensions.md`,
+ * An extension's `language:<id>` activation (`docs/extensions.md`,
  * "Activation and processes"): the Editor page tells the broker each
  * language it has a file buffer of, once per port to the UI host
  * (`ext/activate`), and the broker starts the parts that event activates.
@@ -8,9 +8,8 @@
  */
 
 import type { RpcPeer } from "../../ipc/extensionHost";
-
-/** What a manifest's `language:<id>` may name (`parseManifest`). */
-const LANGUAGE_ID = /^[A-Za-z0-9._+-]+$/u;
+import { failureText } from "../../model/failure";
+import { LANGUAGE_ID } from "../../model/settingLayers";
 
 export class LanguageActivation {
   readonly #failed: (text: string) => void;
@@ -49,7 +48,7 @@ export class LanguageActivation {
         .catch((failure: unknown) => {
           if (rpc.closed) return;
           this.#failed(
-            `${id} 用の拡張機能が起動しませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
+            `${id} 用の拡張機能が起動しませんでした: ${failureText(failure)}`,
           );
         });
     }

@@ -1,0 +1,161 @@
+/* An Issue or a pull request on a row (`ItemRow.tsx`), and a plain link. */
+
+/* A task's pull requests, a row each under its pills: what the person
+   reviews most, so the number, the title, the state, CI and the size are
+   read at a glance, not opened. */
+.orchestrator-pulls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row on two lines, so a popover's width holds it: the kind's mark, the
+   ref and the title (one line, an ellipsis, the whole title its tooltip);
+   then, under them from where the ref starts, the facts on one
+   dot-separated line that wraps between facts, never inside one. */
+.orchestrator-pull {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: var(--row-gap);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-medium);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  overflow-wrap: normal;
+  text-align: left;
+}
+
+/* GitHub's mark for the kind and its state, in GitHub's colour for it: an
+   inline mark before the ref, not a bar. Unread, it is the secondary ink. */
+.orchestrator-pull-icon {
+  align-self: center;
+  color: var(--secondary);
+}
+
+.orchestrator-pull:is([data-tone="issueOpen"], [data-tone="pullRequest"])
+  .orchestrator-pull-icon {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull:is(
+    [data-tone="issueClosed"],
+    [data-tone="pullRequestMerged"]
+  )
+  .orchestrator-pull-icon {
+  color: var(--status-done);
+}
+
+.orchestrator-pull[data-tone="pullRequestClosed"] .orchestrator-pull-icon {
+  color: var(--severity-error);
+}
+
+.orchestrator-pull:is(
+    [data-tone="issueNotPlanned"],
+    [data-tone="pullRequestDraft"]
+  )
+  .orchestrator-pull-icon {
+  color: var(--tertiary);
+}
+
+.orchestrator-pull-ref {
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.orchestrator-pull-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-pull-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  grid-column: 2 / -1;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A fact is whole: it moves to the next line, it does not break. One wider
+   than the row (a long lane) ends in an ellipsis instead. */
+.orchestrator-pull-meta > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orchestrator-pull-meta > :not(:first-child)::before {
+  padding: 0 var(--space-1);
+  color: var(--tertiary);
+  content: "·";
+}
+
+.orchestrator-pull-state[data-state="open"] {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull-state[data-state="merged"] {
+  color: var(--status-done);
+}
+
+.orchestrator-pull-checks[data-lane] {
+  color: var(--secondary);
+}
+
+.orchestrator-pull-state[data-state="closed"],
+.orchestrator-pull-state[data-state="draft"] {
+  color: var(--tertiary);
+}
+
+.orchestrator-pull-checks[data-checks="failing"] {
+  color: var(--severity-error);
+}
+
+.orchestrator-pull-checks[data-checks="pending"] {
+  color: var(--status-working);
+}
+
+/* CI news held or muted for the member (suppress_event): seen, not silent. */
+.orchestrator-pull-ci-muted {
+  color: var(--secondary);
+}
+
+.orchestrator-pull-size [data-sign="+"] {
+  color: var(--status-idle);
+}
+
+.orchestrator-pull-size [data-sign="-"] {
+  color: var(--severity-error);
+}
+
+.orchestrator-pulls-nested {
+  margin-left: var(--space-4);
+}
+
+/* A plain URL that is not an Issue or a pull request: a link in the accent. */
+.orchestrator-link {
+  font-size: var(--text-small);
+  text-decoration: underline;
+  text-decoration-color: color-mix(
+    in srgb,
+    var(--accent) var(--ink-colour-line),
+    transparent
+  );
+}
+
+.orchestrator-link:hover {
+  text-decoration-color: var(--accent);
+}

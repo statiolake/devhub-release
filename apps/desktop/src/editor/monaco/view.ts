@@ -35,28 +35,38 @@
  *   frame.
  * - **The IME switch** is `options.ts`' `inputEditable`.
  *
- * Whether a caret is the filled block or a hollow one is the window host's
- * `devhub-window-active` class (the current window while the page has the
- * keys; `EditorController.syncActive`), not a decoration: the decorations
- * stay the same, so the switch needs no new `showCursors`.
+ * Whether a caret is the filled block or a hollow one is whether the view
+ * has the keys (`showKeys`, a class: the current window while its pane has
+ * them, `EditorWindows.syncActive`; of a comparison's two sides the one the
+ * keys act on, `ViewKeys`), not a decoration: the decorations stay the same,
+ * so the switch needs no new `showCursors`.
  *
- * The look is the page's stylesheet's (`page/editor.css`): the classes here
+ * The look is the stylesheet's (`view.css`): the classes here
  * (`OWN_CARETS`, `devhub-caret`, `devhub-caret-eol`, `devhub-highlight-*`),
  * coloured by the theme's custom properties (`--devhub-editor-caret`,
  * `--devhub-editor-highlight`, …).
  */
 
-import type { CursorSet, Mode, Pos, Range } from "../core/types";
-import { comparePos } from "../core/types";
-import { isVisual } from "../core/cursors";
+import {
+  isTyping,
+  comparePos,
+  isVisual,
+  type CursorSet,
+  type Mode,
+  type Pos,
+  type Range,
+} from "../core/types";
 import { nextGrapheme } from "../core/text";
 import { selectionTarget } from "../core/targets";
-import type {
-  Folding,
-  HighlightKind,
-  InsertPrimitives,
-  ViewPos,
-  WindowView,
+import {
+  cursorRows,
+  type Folding,
+  type HighlightKind,
+  type InsertPrimitives,
+  PLACE_LINES,
+  type Reveal,
+  type RowPos,
+  type WindowView,
 } from "../core/view";
 import { placesToSelections, selectionsToPlaces } from "./buffer";
 import { monaco } from "./load";
@@ -73,6 +83,8 @@ import { ViewGeometry } from "./viewGeometry";
  * dropped the class and let its line caret show beside the block.
  */
 export const OWN_CARETS = "devhub-own-carets";
+/** The class beside it on the one view that has the keys: its carets are filled. */
+export const HAS_KEYS = "devhub-has-keys";
 
 /** An engine scroll: animated while the editor's `smoothScrolling` is on. */
 const SMOOTH = monaco.editor.ScrollType.Smooth;
@@ -126,10 +138,10 @@ export class MonacoView implements WindowView {
 
   // ---- geometry ----------------------------------------------------------------
 
-  modelToView(p: Pos): ViewPos {
+  modelToView(p: Pos): RowPos {
     return this.geometry.modelToView(p);
   }
-  viewToModel(p: ViewPos): Pos {
+  viewToModel(p: RowPos): Pos {
     return this.geometry.viewToModel(p);
   }
   viewLineCount(): number {
@@ -159,9 +171,14 @@ export class MonacoView implements WindowView {
 
   // ---- cursors -------------------------------------------------------------------
 
+  /** Whether this view has the keys: its carets are filled, else hollow. */
+  showKeys(has: boolean): void {
+    this.editor.getContainerDomNode().classList.toggle(HAS_KEYS, has);
+  }
+
   showCursors(set: CursorSet, mode: Mode): void {
     const node = this.editor.getContainerDomNode();
-    if (mode === "insert" || mode === "replace") {
+    if (isTyping(mode)) {
       node.classList.remove(OWN_CARETS);
       this.carets.clear();
       this.editor.updateOptions({
@@ -286,30 +303,33 @@ export class MonacoView implements WindowView {
    * scrollbar this window has not got), so `L`, `j` onto the last row or a
    * `CTRL-D` that ends there scrolled a row. Here the window scrolls only
    * when the position's row is not on it with `editor.scroll_off` rows
-   * (`cursorSurroundingLines`) on each side, by as little as that takes,
-   * from where it is going (`visibleViewLines`); and sideways only when
-   * lines do not wrap.
+   * (`cursorSurroundingLines`) on each side (`cursorRows`), by as little as
+   * that takes, from where it is going (`visibleViewLines`); and sideways only when
+   * lines do not wrap. `"place"` is that rule with at least `PLACE_LINES` on
+   * each side, and the middle of the window where it does scroll.
    */
-  reveal(pos: Pos, how: "minimal" | "centerIfOutside"): void {
+  reveal(pos: Pos, how: Reveal): void {
     if (how === "centerIfOutside") {
       this.editor.revealPositionInCenterIfOutsideViewport(pos, SMOOTH);
       return;
     }
     const row = this.geometry.modelToView(pos).viewLine;
-    const { first, last } = this.geometry.visibleViewLines();
-    const so = this.editor.getOption(
+    const total = this.geometry.viewLineCount();
+    const scrollOff = this.editor.getOption(
       monaco.editor.EditorOption.cursorSurroundingLines,
     );
-    const context = Math.max(0, Math.min(so, Math.floor((last - first) / 2)));
+    const { from, to, margin } = cursorRows(
+      this.geometry.visibleViewLines(),
+      total,
+      how === "place" ? Math.max(scrollOff, PLACE_LINES) : scrollOff,
+    );
     let top: number | undefined;
-    if (row - context < first) {
-      top = this.geometry.scrollTopFor(Math.max(1, row - context), "top");
-    } else if (row + context > last) {
-      const count = this.geometry.viewLineCount();
-      top = this.geometry.scrollTopFor(
-        Math.min(count, row + context),
-        "bottom",
-      );
+    if (how === "place") {
+      if (row < from || row > to) this.scrollToViewLine(row, "center");
+    } else if (row < from) {
+      top = this.geometry.scrollTopFor(Math.max(1, row - margin), "top");
+    } else if (row > to) {
+      top = this.geometry.scrollTopFor(Math.min(total, row + margin), "bottom");
     }
     if (top !== undefined) {
       // A row's scroll is immediate (Monaco's rule for its reveals): `j`
@@ -356,27 +376,56 @@ export class MonacoView implements WindowView {
     }
   }
 
-  readonly insert: InsertPrimitives = {
-    type: (text) => {
-      this.command("type", { text });
-    },
-    newline: () => {
-      this.command("type", { text: "\n" });
-    },
-    deleteLeft: () => {
-      this.command("deleteLeft");
-    },
-    deleteRight: () => {
-      this.command("deleteRight");
-    },
-    tab: () => {
-      this.command("tab");
-    },
-    outdent: () => {
-      this.command("outdent");
-    },
-    cursors: () => selectionsToPlaces(this.editor.getSelections() ?? []),
-  };
+  /**
+   * `command` with none of Monaco's undo stops: its cursor controller asks
+   * the model for one between words and kinds of edit, with no option not to.
+   */
+  private commandWithoutStops(handlerId: string, payload?: unknown): void {
+    const model: Partial<monaco.editor.ITextModel> | null =
+      this.editor.getModel();
+    if (model === null) return;
+    // The model's own method again once this one is gone.
+    model.pushStackElement = () => undefined;
+    try {
+      this.command(handlerId, payload);
+    } finally {
+      delete model.pushStackElement;
+    }
+  }
+
+  private primitives(
+    run: (handlerId: string, payload?: unknown) => void,
+  ): InsertPrimitives {
+    return {
+      type: (text) => {
+        run("type", { text });
+      },
+      newline: () => {
+        run("type", { text: "\n" });
+      },
+      deleteLeft: () => {
+        run("deleteLeft");
+      },
+      deleteRight: () => {
+        run("deleteRight");
+      },
+      tab: () => {
+        run("tab");
+      },
+      outdent: () => {
+        run("outdent");
+      },
+      cursors: () => selectionsToPlaces(this.editor.getSelections() ?? []),
+    };
+  }
+
+  readonly insert = this.primitives((id, payload) => {
+    this.command(id, payload);
+  });
+
+  readonly insertFed = this.primitives((id, payload) => {
+    this.commandWithoutStops(id, payload);
+  });
 }
 
 /** One caret per cursor at its head, the primary first. */

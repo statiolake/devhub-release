@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { StringBuffer } from "./stringBuffer";
+import { FakeView } from "./fakeView.testKit";
+import { describeView } from "./view.suite";
+
+describeView("the fake view", (text, { offSide, ...options }) => {
+  const buffer = new StringBuffer(text, { options });
+  return {
+    view: new FakeView(buffer, { offSide }),
+    text: () => buffer.getValue(),
+  };
+});
+
+const caret = (lineNumber: number, column: number) => ({
+  cursors: [
+    { head: { lineNumber, column }, anchor: { lineNumber, column }, wantX: 0 },
+  ],
+  primary: 0,
+});
+
+describe("the fake view's geometry", () => {
+  const buffer = new StringBuffer("abcdefgh\n\nx\tyz\n漢字かな");
+  const view = new FakeView(buffer, { wrap: 3, height: 4 });
+
+  it("wraps lines at a fixed width, in cells", () => {
+    // "abcdefgh" in rows of three: abc, def, gh; then the empty line
+    expect(view.viewLineRange(1)).toMatchObject({
+      startLineNumber: 1,
+      startColumn: 1,
+      endColumn: 4,
+    });
+    expect(view.viewLineRange(3)).toMatchObject({
+      startLineNumber: 1,
+      startColumn: 7,
+      endColumn: 9,
+    });
+    expect(view.viewLineRange(4)).toMatchObject({
+      startLineNumber: 2,
+      startColumn: 1,
+      endColumn: 1,
+    });
+    // wide characters take two cells: one per row of three
+    const last = view.viewLineCount();
+    expect(view.viewLineRange(last)).toMatchObject({
+      startLineNumber: 4,
+      startColumn: 4,
+      endColumn: 5,
+    });
+  });
+
+  it("converts model and view positions", () => {
+    expect(view.modelToView({ lineNumber: 1, column: 5 })).toEqual({
+      viewLine: 2,
+      column: 2,
+    });
+    expect(view.viewToModel({ viewLine: 2, column: 2 })).toEqual({
+      lineNumber: 1,
+      column: 5,
+    });
+    // the line end is on the last row
+    expect(view.modelToView({ lineNumber: 1, column: 9 })).toEqual({
+      viewLine: 3,
+      column: 3,
+    });
+  });
+
+  it("measures x in cells from the row's start, and finds the position at an x", () => {
+    expect(view.xOf({ lineNumber: 1, column: 5 })).toBe(1);
+    expect(view.xOf({ lineNumber: 4, column: 2 })).toBe(0);
+    expect(view.positionAtX(1, 1.5)).toEqual({ lineNumber: 1, column: 2 });
+    // beyond an earlier row's end: its last grapheme; beyond the last row's: the line end
+    expect(view.positionAtX(1, 9)).toEqual({ lineNumber: 1, column: 3 });
+    expect(view.positionAtX(3, 9)).toEqual({ lineNumber: 1, column: 9 });
+  });
+
+  it("scrolls and reveals", () => {
+    const v = new FakeView(buffer, { wrap: 3, height: 4 });
+    expect(v.visibleViewLines()).toEqual({ first: 1, last: 4 });
+    v.scrollByViewLines(2);
+    expect(v.top).toBe(3);
+    v.reveal({ lineNumber: 1, column: 1 }, "minimal");
+    expect(v.top).toBe(1);
+    v.reveal({ lineNumber: 4, column: 1 }, "centerIfOutside");
+    expect(v.visibleViewLines().first).toBeGreaterThan(1);
+    v.scrollToViewLine(2, "top");
+    expect(v.top).toBe(2);
+  });
+});
+
+describe("the fake view's insert primitives", () => {
+  it("refuses a line break through type", () => {
+    const view = new FakeView(new StringBuffer("a"));
+    view.showCursors(caret(1, 1), "insert");
+    expect(() => view.insert.type("\n")).toThrow(/newline/u);
+  });
+});

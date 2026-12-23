@@ -2,7 +2,7 @@
  * File names of ex commands, and the text of the file commands (`docs/editor.md`
  * "Files on the Workspace's machine"): pure, no I/O. The commands
  * (`ex/commands/files.ts`) turn a typed name into an absolute path here, and
- * the page (`page/controller.ts`) builds what `:w {file}`, `:w >>` and `:r`
+ * the page (`page/bufferFiles.ts`) builds what `:w {file}`, `:w >>` and `:r`
  * write and insert from the buffer's lines here.
  *
  * - **Names** are relative to the Workspace's folder (Vim's cwd), `/…` is
@@ -21,10 +21,12 @@
  *   and orders the entries (the listing is main's; E7 asks for it).
  */
 
-import { normalisePath } from "../session/model";
-import { applyFileModifiers } from "./ex/commands/shell";
+import { baseName, normalisePath, parentPath } from "../../model/pathNames";
+import { vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
 import { linesOf } from "./reload";
+import { pathBelow } from "../../model/pathWithin";
+import { abbreviateHome } from "../../model/location";
 
 /** The Workspace machine's home directory, told by the page (`~`). */
 export const machineHome = defineState<string | undefined>({
@@ -46,13 +48,45 @@ export interface NameEnv {
   readonly ofBuffer?: (buffer: number) => string | undefined;
 }
 
-export type Named = { readonly text: string } | { readonly error: string };
+export type NamedFile = { readonly text: string } | { readonly error: string };
 
 /** A path as `%` shows it: relative to the root when under it. */
 export function relativeTo(root: string, path: string): string {
-  const base = normalisePath("/", root);
-  const prefix = base === "/" ? "/" : `${base}/`;
-  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+  return pathBelow(path, normalisePath("/", root)) || path;
+}
+
+/**
+ * Vim's file name modifiers (`:help filename-modifiers`) `:h :t :r :e` on a
+ * path, in the order given (`":h:t"`); `:p` only says the path is absolute
+ * already, which it is here.
+ */
+export function applyFileModifiers(path: string, mods: string): string {
+  let p = path;
+  for (const m of mods.split(":").slice(1)) {
+    switch (m) {
+      case "h":
+        p = parentPath(p) || ".";
+        break;
+      case "t":
+        p = baseName(p);
+        break;
+      case "r": {
+        const tail = baseName(p);
+        const dot = tail.lastIndexOf(".");
+        p = dot > 0 ? p.slice(0, p.length - (tail.length - dot)) : p;
+        break;
+      }
+      case "e": {
+        const tail = baseName(p);
+        const dot = tail.lastIndexOf(".");
+        p = dot > 0 ? tail.slice(dot + 1) : "";
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return p;
 }
 
 /** One modifier (`:h`) applied to a name; `undefined` for a letter that is none. */
@@ -70,9 +104,7 @@ function modify(
       const full = normalisePath(env.root, value);
       const home =
         env.home === undefined ? undefined : normalisePath("/", env.home);
-      if (home === undefined) return value;
-      if (full === home) return "~";
-      return full.startsWith(`${home}/`) ? `~${full.slice(home.length)}` : full;
+      return home === undefined ? value : abbreviateHome(full, home);
     }
     case "h":
     case "t":
@@ -89,7 +121,7 @@ function modify(
  * escapes expanded. The result is still relative when it was typed so
  * (`resolveFileName` makes it a path).
  */
-export function expandFileName(arg: string, env: NameEnv): Named {
+export function expandFileName(arg: string, env: NameEnv): NamedFile {
   let out = "";
   let i = 0;
   while (i < arg.length) {
@@ -100,8 +132,7 @@ export function expandFileName(arg: string, env: NameEnv): Named {
     } else if (c === "~" && i === 0 && (arg[1] === "/" || arg.length === 1)) {
       if (env.home === undefined)
         return {
-          error:
-            "E474: 引数が正しくありません: ~ (ホームディレクトリが不明です)",
+          error: vimError.argument("~ (ホームフォルダが不明です)"),
         };
       out += env.home;
       i += 1;
@@ -112,8 +143,7 @@ export function expandFileName(arg: string, env: NameEnv): Named {
         which = env.current;
         if (which === undefined)
           return {
-            error:
-              "E499: 名前のないファイルでは '%' や '#' を :p:h なしで使えません",
+            error: vimError.namelessFile,
           };
       } else {
         const digits = /^\d+/u.exec(arg.slice(i))?.[0];
@@ -149,10 +179,10 @@ export function expandFileName(arg: string, env: NameEnv): Named {
 }
 
 /** `arg` as an absolute path on the Workspace's machine, or Vim's error. */
-export function resolveFileName(arg: string, env: NameEnv): Named {
+export function resolveFileName(arg: string, env: NameEnv): NamedFile {
   const expanded = expandFileName(arg.trim(), env);
   if ("error" in expanded) return expanded;
-  if (expanded.text === "") return { error: "E32: ファイル名がありません" };
+  if (expanded.text === "") return { error: vimError.noFileName };
   return { text: normalisePath(env.root, expanded.text) };
 }
 

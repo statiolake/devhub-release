@@ -21,43 +21,49 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  AgentProfiles,
-  AppAppearance,
-  AppIntent,
-  AppOutcome,
+  AppIntentWire,
+  AppOutcomeWire,
+  PromptCacheWire,
 } from "../../ipc/appShell";
-import type {
-  OrchestratorBoardWire,
-  RepositoryStatusWire,
-  UsageLimitsWire,
-} from "../../ipc/contract";
 import { shellBridge } from "../window/bridge";
-import { documentModel, useModel } from "../model/documentModel";
+import {
+  documentModel,
+  partsOf,
+  useModel,
+  type Model,
+  type DocumentPart,
+} from "../model/documentModel";
 
-export interface SidebarValue {
-  readonly appearance: AppAppearance | undefined;
-  readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
-  readonly agentProfiles: AgentProfiles;
-  readonly repositoryStatus: RepositoryStatusWire;
-  /** Claude's and Codex's rate limits, for the readout at the foot. */
-  readonly usageLimits: UsageLimitsWire;
-  /** The Orchestrator board: what its row counts. */
-  readonly board: OrchestratorBoardWire;
+/** The parts of the Model it holds besides the snapshot, which its page hands it (`SidebarApp.tsx`). */
+const PARTS = [
+  "appearance",
+  "agentProfiles",
+  "repositoryStatus",
+  "usageLimits",
+  "board",
+] as const satisfies readonly DocumentPart[];
+
+const columnParts = (model: Model) => partsOf(model, PARTS);
+
+export interface SidebarValue extends Pick<Model, (typeof PARTS)[number]> {
+  readonly dispatch: (
+    intent: AppIntentWire,
+  ) => Promise<AppOutcomeWire | undefined>;
   /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: string) => void;
   /** A destination a row named, in that row's Workspace's browser. */
   readonly openLink: (url: string, workspaceId: string) => void;
-  /** Carry an Agent on in its other presentation (the row menu's Continue in …). */
-  readonly continueAgent: (agentId: string) => void;
+  /** The Agent's own CLI on its conversation, typed into a terminal. */
+  readonly openCliInTerminal: (agentId: string) => void;
   /** Row menu's Attach Container…: main asks which, on the machine. */
   readonly attachContainer: (workspaceId: string) => void;
   /** Hand a failure to main. What arrived is never raised again. */
   readonly reportFailure: (error: unknown) => void;
 }
 
-/** Whether the chord prefix is armed, as main last said. False until it does. */
-export function useChordArmed(): boolean {
-  return useModel(["chordArmed"], (model) => model.chordArmed);
+/** The Agent's prompt cache, if it has one: its row is drawn again as it moves. */
+export function usePromptCache(agentId: string): PromptCacheWire | undefined {
+  return useModel(["promptCaches"], (model) => model.promptCaches[agentId]);
 }
 
 export const SidebarContext = createContext<SidebarValue | null>(null);
@@ -87,10 +93,10 @@ export function useSidebar(): SidebarValue {
  * one-shot confirmation was stranded in main and the button did nothing at all
  * (`ffe77f3`). One path cannot drift from itself.
  */
-export function useSidebarDispatch(): (intent: AppIntent) => void {
+export function useSidebarDispatch(): (intent: AppIntentWire) => void {
   const { dispatch } = useSidebar();
   return useCallback(
-    (intent: AppIntent) => {
+    (intent: AppIntentWire) => {
       void dispatch(intent);
     },
     [dispatch],
@@ -98,19 +104,7 @@ export function useSidebarDispatch(): (intent: AppIntent) => void {
 }
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  // Each part of the Model the column reads besides the snapshot (which it
-  // is handed by its page, `SidebarApp.tsx`).
-  const appearance = useModel(["appearance"], (model) => model.appearance);
-  const repositoryStatus = useModel(
-    ["repositoryStatus"],
-    (model) => model.repositoryStatus,
-  );
-  const agentProfiles = useModel(
-    ["agentProfiles"],
-    (model) => model.agentProfiles,
-  );
-  const usageLimits = useModel(["usageLimits"], (model) => model.usageLimits);
-  const board = useModel(["board"], (model) => model.board);
+  const parts = useModel(PARTS, columnParts);
 
   // The calls, the same for the column's life. This page draws no modals:
   // a confirmation goes to main, which puts it on the modal layer (the
@@ -119,15 +113,15 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     const bridge = shellBridge();
     const model = documentModel(bridge);
     return {
-      dispatch: (intent: AppIntent) => model.dispatch(intent),
+      dispatch: (intent: AppIntentWire) => model.dispatch(intent),
       closeWorkspace: (workspaceId: string) => {
         void bridge.closeWorkspace(workspaceId).catch(model.raise);
       },
       openLink: (url: string, workspaceId: string) => {
         void bridge.openLink(url, { workspaceId }).catch(model.raise);
       },
-      continueAgent: (agentId: string) => {
-        void bridge.continueAgent(agentId).catch(model.raise);
+      openCliInTerminal: (agentId: string) => {
+        void bridge.openCliInTerminal(agentId).catch(model.raise);
       },
       attachContainer: (workspaceId: string) => {
         void bridge.attachContainer(workspaceId).catch(model.raise);
@@ -137,15 +131,8 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<SidebarValue>(
-    () => ({
-      ...calls,
-      appearance,
-      agentProfiles,
-      repositoryStatus,
-      usageLimits,
-      board,
-    }),
-    [calls, agentProfiles, appearance, board, repositoryStatus, usageLimits],
+    () => ({ ...calls, ...parts }),
+    [calls, parts],
   );
 
   return (

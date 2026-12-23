@@ -1,14 +1,18 @@
 name: Set up Node.js and pnpm
 description: >-
   The workspace's Node (.nvmrc) and pnpm (package.json `packageManager`), with
-  the pnpm store cached, Go (cli/go.mod) for the `devhub` command the app
-  build compiles, and optionally `pnpm install --frozen-lockfile`. No version
+  the pnpm store cached, optionally Go (cli/go.mod) for the `devhub` command the
+  app build compiles, and optionally `pnpm install --frozen-lockfile`. No version
   is written here: each is stated once in the repository and
   read from there.
 
 inputs:
   install:
     description: Run `pnpm install --frozen-lockfile` after setting up.
+    required: false
+    default: "true"
+  go:
+    description: Set up Go, for a job that builds the app or tests the `devhub` command.
     required: false
     default: "true"
 
@@ -23,17 +27,21 @@ runs:
       shell: bash
       run: corepack enable && corepack install
 
+    # The pnpm store is cached only where `pnpm install` fills it: a job that
+    # installs nothing has no store, and setup-node's post step fails the job
+    # when the path it is to save does not exist.
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
         node-version-file: .nvmrc
-        cache: pnpm
+        cache: ${{ inputs.install == 'true' && 'pnpm' || '' }}
         cache-dependency-path: pnpm-lock.yaml
 
     # The `devhub` command is Go (cli/, docs/devhub-cli.md), built from source
     # by `pnpm --filter @devhub/desktop build`, so every job that builds the
     # app needs it.
     - name: Set up Go
+      if: inputs.go == 'true'
       uses: actions/setup-go@v5
       with:
         go-version-file: cli/go.mod

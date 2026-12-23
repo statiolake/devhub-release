@@ -12,6 +12,8 @@ import {
   limitResumeLine,
   limitResumeNotice,
 } from "./conversationNotices";
+import { RETRY_LABEL } from "../../model/noticeWords";
+import { DEFAULT_API_KEY, REGISTER_SECRET } from "../../model/secretRef";
 
 describe("the API billing notice", () => {
   it("says why: DevHub's switch until the reset, or the profile's key", () => {
@@ -34,6 +36,8 @@ describe("the 5-hour limit's question", () => {
         agents: ["a", "b", "c"],
       },
       answer,
+      vi.fn(),
+      vi.fn(),
     );
     expect(notice.actions?.map((one) => one.label)).toEqual([
       "API で続ける",
@@ -44,21 +48,38 @@ describe("the 5-hour limit's question", () => {
     expect(answer.mock.calls).toEqual([["api"], ["wait"]]);
   });
 
-  it("offers no 「API で続ける」 without a key, and says how to add one", () => {
+  it("offers to register the key where there is none, in place of 「API で続ける」", () => {
+    const register = vi.fn();
     const notice = apiAskNotice(
-      {
-        agents: ["a"],
-        noKey: {
-          hint: "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
-        },
-      },
+      { agents: ["a"], noKey: { register: DEFAULT_API_KEY } },
+      vi.fn(),
+      register,
       vi.fn(),
     );
-    expect(notice.actions?.map((one) => one.label)).toEqual(["待つ"]);
-    expect(notice.detail).toContain("API キーが登録されていない");
-    expect(notice.detail).toContain(
-      "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
+    expect(notice.actions?.map((one) => one.label)).toEqual([
+      REGISTER_SECRET,
+      "待つ",
+    ]);
+    notice.actions?.[0]?.run();
+    expect(register).toHaveBeenCalledWith(DEFAULT_API_KEY);
+    expect(notice.detail).not.toContain("devhub --tell");
+  });
+
+  it("says why a key could not be read, and offers to read it once more", () => {
+    const readAgain = vi.fn();
+    const notice = apiAskNotice(
+      { agents: ["a"], noKey: { hint: "1Password を確かめてください" } },
+      vi.fn(),
+      vi.fn(),
+      readAgain,
     );
+    expect(notice.actions?.map((one) => one.label)).toEqual([
+      RETRY_LABEL,
+      "待つ",
+    ]);
+    notice.actions?.[0]?.run();
+    expect(readAgain).toHaveBeenCalledOnce();
+    expect(notice.detail).toContain("1Password を確かめてください");
   });
 });
 
@@ -74,7 +95,7 @@ describe("the usage limit's resume", () => {
       now,
       cancel,
     );
-    expect(notice.summary).toBe("レート制限中 — 16:50 に再開");
+    expect(notice.summary).toBe("使用上限に到達 — 16:50 に再開");
     expect(notice.actions?.map((one) => one.label)).toEqual(["キャンセル"]);
     notice.actions?.[0]?.run();
     expect(cancel).toHaveBeenCalledTimes(1);
@@ -87,7 +108,15 @@ describe("the usage limit's resume", () => {
         { kind: "scheduled", at: new Date(2026, 9, 3, 16, 50).getTime() },
         now,
       )[0],
-    ).toMatch(/^レート制限中 — \S+ 16:50 に再開$/);
+    ).toMatch(/^使用上限に到達 — \S+ 16:50 に再開$/);
+  });
+
+  it("says that a task's member goes on when the Orchestrator says so", () => {
+    expect(limitResumeLine({ kind: "told" }, 0)).toEqual([
+      "使用上限に到達 — リセット後、タスクの担当としてオーケストレーターが再開",
+      "info",
+      "閉じる",
+    ]);
   });
 
   it("says why nothing will be written, and a failure as an error, each dismissed", () => {
@@ -97,14 +126,14 @@ describe("the usage limit's resume", () => {
         0,
       ),
     ).toEqual([
-      "レート制限中 — 自動では再開しない: the CLI did not say",
+      "使用上限に到達 — 自動では再開しない: the CLI did not say",
       "info",
       "閉じる",
     ]);
     expect(
       limitResumeLine({ kind: "failed", failure: "the host has ended" }, 0),
     ).toEqual([
-      "レート制限中 — 再開できませんでした: the host has ended",
+      "使用上限に到達 — 再開できませんでした: the host has ended",
       "error",
       "閉じる",
     ]);

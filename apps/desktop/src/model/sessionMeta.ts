@@ -12,8 +12,8 @@
  *
  * Kept in a file of its own beside `state.json` (`session-meta.json`,
  * `main/agent/conversation/sessionMetaFile.ts`): versioned, replaced whole
- * by a rename, and an entry that does not read is left out rather than
- * refusing the file. A session is named by its CLI's kind and its id
+ * by a rename, and an entry that does not read is left out, and said, rather
+ * than refusing the file (`stateReading.ts`). A session is named by its CLI's kind and its id
  * together, as `sessionNames.ts` names one.
  *
  * Bounded: at most `SESSION_META_LIMIT` sessions, the most recently written
@@ -21,21 +21,43 @@
  * forgotten. A session with no pairs left has no entry.
  */
 
-import { checkedMeta, type AgentMeta } from "./agentMeta.js";
-import { modelProblem } from "./agentModel.js";
-import { isFollowedKind, type SessionNameKind } from "./sessionNames.js";
+import { isRecord } from "./record.js";
+import type { SessionId } from "./ids.js";
+import type { SessionNameKind } from "./agentProfile.js";
+import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
+import { isModelName } from "./agentModel.js";
+import { failureText } from "./failure.js";
+import { cliSession, sessionNameKind } from "./sessionNames.js";
+import {
+  storedAgentName,
+  checked,
+  defaulted,
+  entriesOf,
+  mending,
+  number,
+  object,
+  optional,
+  record,
+  refuseState,
+  text,
+  yesOrNo,
+  type Mend,
+  type Read,
+} from "./stateReading.js";
 
 /** How many sessions' metadata is remembered. The least recently written goes first. */
 export const SESSION_META_LIMIT = 500;
-/** A session's entry nothing has written for this long is forgotten: 180 days. */
-export const SESSION_META_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+/** A session's entry nothing has written for this long is forgotten. */
+export const SESSION_META_MAX_AGE_DAYS = 180;
+export const SESSION_META_MAX_AGE_MS =
+  SESSION_META_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
 /** The file's version. */
 export const SESSION_META_VERSION = 1;
 
 export interface SessionMetaRecord {
   readonly kind: SessionNameKind;
   /** Claude's session id, Codex's thread id. */
-  readonly session: string;
+  readonly session: SessionId;
   /** The pairs the Agent had; empty only when it was `managed` or chose a `model`. */
   readonly meta: AgentMeta;
   /** The Agent was under the orchestrator's management (`Agent.managed`). */
@@ -53,14 +75,6 @@ export interface SessionMetaRecord {
   readonly at: number;
 }
 
-/** The same shape a session id is checked against elsewhere in the state file. */
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-
-/** Whether `session` can be a session id of the index. */
-export function isSessionId(session: string): boolean {
-  return SESSION_ID.test(session);
-}
-
 /** The records kept: none older than the age limit, at most the limit, newest first. */
 export function boundedSessionMeta(
   records: readonly SessionMetaRecord[],
@@ -68,7 +82,7 @@ export function boundedSessionMeta(
 ): SessionMetaRecord[] {
   return records
     .filter((record) => now - record.at <= SESSION_META_MAX_AGE_MS)
-    .toSorted((a, b) => b.at - a.at)
+    .sort((a, b) => b.at - a.at)
     .slice(0, SESSION_META_LIMIT);
 }
 
@@ -107,7 +121,7 @@ export function rememberSessionMeta(
 export function sessionMetaOf(
   records: readonly SessionMetaRecord[],
   kind: SessionNameKind,
-  session: string,
+  session: SessionId,
 ): SessionMetaRecord | undefined {
   return records.find((each) => each.kind === kind && each.session === session);
 }
@@ -143,75 +157,107 @@ export function encodeSessionMeta(
 /** What is wrong with the file as a whole (not with one entry of it). */
 export class SessionMetaRefused extends Error {}
 
+const PAIRS = "エージェントのメタデータ";
+
+/**
+ * An Agent's pairs as a file has them, in `state.json` and here: each that
+ * reads, up to the limit; undefined for none. A pair that does not read is left
+ * out in a state of this process too: it is somebody's note about an Agent, and
+ * not something the Agent needs to run.
+ */
+export const readMeta: Read<Record<string, string> | undefined> = (
+  where,
+  value,
+  mends = [],
+) =>
+  mending(
+    mends,
+    { what: PAIRS, how: "out" },
+    () => {
+      let meta: AgentMeta = NO_META;
+      for (const [key, entry] of Object.entries(object(where, value)))
+        meta = mending(
+          mends,
+          { what: `${PAIRS}「${key}」`, how: "out" },
+          () => {
+            const at = `${where}.${key}`;
+            const said = text(at, entry);
+            try {
+              return withMeta(meta, key, said);
+            } catch (error) {
+              return refuseState(`${at}: ${failureText(error)}`);
+            }
+          },
+          () => meta,
+        );
+      return Object.keys(meta).length === 0 ? undefined : { ...meta };
+    },
+    () => undefined,
+  );
+
+const ENTRY = "止めたセッションの記録の 1 件";
+
+const sessionEntry = record({
+  kind: sessionNameKind,
+  session: cliSession,
+  meta: readMeta,
+  managed: optional(
+    defaulted(yesOrNo, undefined, "止めたセッションの管理の印"),
+  ),
+  model: optional(
+    defaulted(
+      checked(text, isModelName, "a model's name"),
+      undefined,
+      "止めたセッションのモデル",
+    ),
+  ),
+  name: optional(storedAgentName),
+  named: optional(defaulted(yesOrNo, undefined, "止めたセッションの名前の印")),
+  at: number,
+});
+
+const sessionEntries = entriesOf(sessionEntry, () => ENTRY);
+
 /**
  * The file's records, bounded at `now`. Throws `SessionMetaRefused` for a
- * file that is not this kind of file (or another version of it); an entry
- * that does not read is left out.
+ * file that is not this kind of file (or another version of it); what of an
+ * entry does not read is left out, and is in `mends`.
  */
 export function decodeSessionMeta(
   value: unknown,
   now: number,
+  mends: Mend[],
 ): SessionMetaRecord[] {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new SessionMetaRefused("it is not an object");
+  if (!isRecord(value)) throw new SessionMetaRefused("it is not an object");
   const { version, sessions } = value as Record<string, unknown>;
   if (version !== SESSION_META_VERSION)
     throw new SessionMetaRefused(`its version is ${JSON.stringify(version)}`);
   if (!Array.isArray(sessions))
     throw new SessionMetaRefused("its sessions are not a list");
-  const records: SessionMetaRecord[] = [];
-  const seen = new Set<string>();
-  for (const entry of sessions as unknown[]) {
-    const record = decodeRecord(entry);
-    if (record === undefined) continue;
-    const key = `${record.kind}\u0000${record.session}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    records.push(record);
+  const records = new Map<string, SessionMetaRecord>();
+  for (const entry of sessionEntries("sessions", sessions, mends)) {
+    const { kind, session, meta, managed, model, name, named, at } = entry;
+    // Nothing is kept of a session of which nothing is said.
+    if (meta === undefined && managed !== true && model === undefined) continue;
+    const key = `${kind}\u0000${session}`;
+    if (records.has(key)) {
+      mends.push({
+        what: ENTRY,
+        reason: `two entries are of the ${kind} session ${session}`,
+        how: "out",
+      });
+      continue;
+    }
+    records.set(key, {
+      kind,
+      session,
+      meta: meta ?? NO_META,
+      ...(managed === true ? { managed: true } : {}),
+      ...(model === undefined ? {} : { model }),
+      ...(name === undefined ? {} : { name }),
+      ...(named === true ? { named: true } : {}),
+      at,
+    });
   }
-  return boundedSessionMeta(records, now);
-}
-
-function decodeRecord(entry: unknown): SessionMetaRecord | undefined {
-  if (typeof entry !== "object" || entry === null) return undefined;
-  const { kind, session, meta, managed, model, name, named, at } =
-    entry as Record<string, unknown>;
-  if (typeof kind !== "string" || !isFollowedKind(kind)) return undefined;
-  if (typeof session !== "string" || !SESSION_ID.test(session))
-    return undefined;
-  if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
-  if (name !== undefined && (typeof name !== "string" || name.trim() === ""))
-    return undefined;
-  if (typeof meta !== "object" || meta === null || Array.isArray(meta))
-    return undefined;
-  const pairs = meta as Record<string, unknown>;
-  if (Object.values(pairs).some((value) => typeof value !== "string"))
-    return undefined;
-  let checked: AgentMeta;
-  try {
-    checked = checkedMeta(pairs as Record<string, string>);
-  } catch {
-    // Not a swallow: an entry that does not read is left out, as the doc says.
-    return undefined;
-  }
-  const chosen =
-    typeof model === "string" && modelProblem(model) === undefined
-      ? model
-      : undefined;
-  if (
-    Object.keys(checked).length === 0 &&
-    managed !== true &&
-    chosen === undefined
-  )
-    return undefined;
-  return {
-    kind,
-    session,
-    meta: checked,
-    ...(managed === true ? { managed: true } : {}),
-    ...(chosen === undefined ? {} : { model: chosen }),
-    ...(name === undefined ? {} : { name }),
-    ...(named === true ? { named: true } : {}),
-    at,
-  };
+  return boundedSessionMeta([...records.values()], now);
 }

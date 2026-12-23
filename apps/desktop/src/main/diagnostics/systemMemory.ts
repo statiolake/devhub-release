@@ -200,7 +200,7 @@ export function psiLevel(text: string | undefined): {
 	return { pressure: "normal", source };
 }
 
-/** How the reader reaches the OS; the controller's are `execFile` and `readFile`. */
+/** How the reader reaches the OS; the Task Manager's are `programOutput` and `readFile`. */
 export interface SystemMemorySources {
 	readonly platform: NodeJS.Platform;
 	run(file: string, args: readonly string[]): Promise<string>;

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { machineFile } from "../../../model/workspaceFile";
 import { SessionStore } from "../../session/host";
 import { openPath } from "../../session/open";
-import { FakePickers } from "../testing/languageFeatures";
-import { oneWindow } from "../testing/tree";
-import { vim } from "../testing/vim";
+import { FakePickers } from "../languageFeatures.testKit";
+import { oneWindow } from "../tree.testKit";
+import { vim } from "../vim.testKit";
 import type { Platform } from "../../../model/keyNotation";
 
 function opened(keys: string, platform: Platform, session?: SessionStore) {
@@ -15,7 +16,7 @@ function opened(keys: string, platform: Platform, session?: SessionStore) {
 /** Buffer 1 as a file, so a write has a buffer to hand the page. */
 const fileSession = () =>
   new SessionStore({
-    session: openPath(oneWindow(), { path: "a.txt" }).session,
+    session: openPath(oneWindow(), { file: machineFile("a.txt") }).session,
     effects: [],
   });
 

@@ -7,7 +7,7 @@
 
 import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
-import type { AppIntent, AppOutcome } from "../ipc/appShell";
+import type { AppIntentWire, AppOutcomeWire } from "../ipc/appShell";
 import { shellBridge } from "./window/bridge";
 import { documentModel } from "./model/documentModel";
 
@@ -16,7 +16,9 @@ import { documentModel } from "./model/documentModel";
  * document's Model (`model/documentModel.ts`), each part where it is drawn.
  */
 export interface ShellPageValue {
-  readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
+  readonly dispatch: (
+    intent: AppIntentWire,
+  ) => Promise<AppOutcomeWire | undefined>;
   /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: string) => void;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;

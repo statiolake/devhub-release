@@ -1,15 +1,17 @@
 /**
  * Where an embedded file's drawing is from (`FileEmbed.tsx`), for the frame
- * it is drawn in: the header names the file, a click on the name opens it in
- * the editor, and a path inside it (a Markdown file's own `![](…)`) is
- * relative to its folder.
+ * it is drawn in: the header says what the answer calls the file, a click on
+ * that name opens it in the editor, and a path inside it (a Markdown file's
+ * own `![](…)`) is relative to its folder.
  */
 
 import { createContext, useContext } from "react";
 
 export interface EmbedSource {
-  /** The path as the answer wrote it, which is what the header says. */
-  readonly shown: string;
+  /** What the header says: the answer's words for it, else its path. */
+  readonly name: string;
+  /** The path as the answer wrote it. */
+  readonly path: string;
   /** The file on the Agent's machine. */
   readonly absolute: string;
   readonly open: () => void;

@@ -12,8 +12,13 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../../model/conversation";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
+import { draw, entry, installResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 afterEach(cleanup);
@@ -41,16 +46,21 @@ function rows(element: Element): string[] {
 
 describe("a sent message", () => {
   it("is drawn while it is sent with the parts its echo has", () => {
-    const view = draw(transcriptOf([put(user("u1", "hi")), sending("again")]));
+    const view = draw(
+      foldedTranscript([entryEvent(user("u1", "hi")), sending("again")]),
+    );
     const bubble = entry("sending:s1");
     view.redraw(
-      transcriptOf([put(user("u1", "hi")), put(user("u2", "again"))]),
+      foldedTranscript([
+        entryEvent(user("u1", "hi")),
+        entryEvent(user("u2", "again")),
+      ]),
     );
     expect(rows(bubble)).toEqual(rows(entry("u2")));
   });
 
   it("is spaced as its echo is, after the chunks", () => {
-    draw(transcriptOf([put(user("u1", "hi")), sending("again")]));
+    draw(foldedTranscript([entryEvent(user("u1", "hi")), sending("again")]));
     const bubble = entry("sending:s1");
     // Its spacing is by the chunks' container before it (conversation.css).
     expect(bubble.previousElementSibling).toHaveClass("conversation-chunks");
@@ -58,18 +68,18 @@ describe("a sent message", () => {
   });
 
   it("keeps Copy where it is when Rewind comes and goes with the turn", () => {
-    const idle = transcriptOf([
-      put(user("u1", "hi")),
-      put(assistant("a1", "ok")),
+    const idle = foldedTranscript([
+      entryEvent(user("u1", "hi")),
+      entryEvent(assistant("a1", "ok")),
     ]);
     const view = draw(idle);
     const actions = () =>
       entry("u1").querySelector(".conversation-message-actions")!;
     expect(actions().lastElementChild).toHaveClass("conversation-copy");
     view.redraw(
-      transcriptOf([
-        put(user("u1", "hi")),
-        put(assistant("a1", "ok")),
+      foldedTranscript([
+        entryEvent(user("u1", "hi")),
+        entryEvent(assistant("a1", "ok")),
         RUNNING,
       ]),
     );
@@ -80,9 +90,9 @@ describe("a sent message", () => {
 describe("an answer", () => {
   it("has its Copy row from its first block of text, before any word", () => {
     draw(
-      transcriptOf([
-        put(user("u1", "hi")),
-        put(assistant("a1", "", { streaming: true })),
+      foldedTranscript([
+        entryEvent(user("u1", "hi")),
+        entryEvent(assistant("a1", "", { streaming: true })),
         RUNNING,
       ]),
     );
@@ -94,13 +104,16 @@ describe("an answer", () => {
 
 describe("the activity line's room", () => {
   it("is kept while no turn runs, where the line stands while one does", () => {
-    const history = [put(user("u1", "hi")), put(assistant("a1", "ok"))];
-    const view = draw(transcriptOf(history));
+    const history = [
+      entryEvent(user("u1", "hi")),
+      entryEvent(assistant("a1", "ok")),
+    ];
+    const view = draw(foldedTranscript(history));
     const transcript = document.querySelector(".conversation-transcript")!;
     const last = () =>
       shape(transcript.querySelector(":scope > :nth-last-child(1)")!);
     expect(last()).toBe("conversation-activity-slot()");
-    view.redraw(transcriptOf([...history, RUNNING]));
+    view.redraw(foldedTranscript([...history, RUNNING]));
     expect(transcript.lastElementChild).toHaveClass("conversation-activity");
     expect(transcript.querySelector(".conversation-activity-slot")).toBeNull();
   });

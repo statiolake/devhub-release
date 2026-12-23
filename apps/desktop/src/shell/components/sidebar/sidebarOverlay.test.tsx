@@ -20,19 +20,17 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { LayoutPreviewChange } from "../../window/arrangement";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
-import {
-  CLOSE_GRACE_MS,
-  CLOSE_MS,
-  LAND_MS,
-  OPEN_MS,
-} from "./useSidebarOverlay";
+import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { shedMotion, wearMotion } from "../../motion.testKit";
+import { motionMs } from "../../motion";
+import { CLOSE_GRACE_MS } from "./useSidebarOverlay";
 import { chromeVariables } from "../../../model/windowLayout";
+import { fakeOf } from "../../../model/fake.testKit";
 
 /**
  * What the Sidebar told the window's layout, what it asked about the
@@ -64,8 +62,16 @@ vi.mock("../../tooltip/tooltipState", async (importOriginal) => ({
   releaseTooltip: () => seen.tooltips.push("release"),
 }));
 
+/** How long the card takes to grow, to retract and to land. */
+let OPEN_MS = 0;
+let CLOSE_MS = 0;
+let LAND_MS = 0;
+
 beforeEach(() => {
   vi.useFakeTimers();
+  wearMotion("--motion-base", "--motion-exit");
+  OPEN_MS = LAND_MS = motionMs("--motion-base");
+  CLOSE_MS = motionMs("--motion-exit");
   seen.previews = [];
   seen.tooltips = [];
   seen.cursor = { inside: false, active: true };
@@ -73,24 +79,25 @@ beforeEach(() => {
   window.devhub = {
     openModal: vi.fn(() => Promise.resolve("")),
     focusSurface: vi.fn(() => Promise.resolve()),
-    onMenuCommand: () => () => undefined,
-    onChordArmed: () => () => undefined,
+    onFocusSidebar: () => () => undefined,
+    onPromptCaches: () => () => undefined,
+    onChordKeys: () => () => undefined,
+    lookedAtWorkspace: () => Promise.resolve(),
   } as unknown as typeof window.devhub;
 });
 
 afterEach(() => {
   cleanup();
+  shedMotion();
   vi.useRealTimers();
   delete window.devhub;
 });
 
-function snapshot(collapsed: boolean): AppSnapshot {
+function snapshot(collapsed: boolean): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
@@ -106,7 +113,6 @@ function snapshot(collapsed: boolean): AppSnapshot {
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: { kind: "available" },
         pinned: true,
         close: { kind: "idle" },
@@ -114,20 +120,20 @@ function snapshot(collapsed: boolean): AppSnapshot {
         agents: [],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-const value = {
+const value = fakeOf<SidebarValue>("SidebarValue", {
   dispatch: vi.fn().mockResolvedValue(undefined),
   openLink: vi.fn(),
-  answerWorktreeClose: vi.fn(() => Promise.resolve({})),
   closeWorkspace: vi.fn(),
   reportFailure: vi.fn(),
-  dismissIntentError: vi.fn(),
-  agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+  agentProfiles: { availability: "available", profiles: [] },
   usageLimits: { clis: [] },
-  repositoryStatus: { sequence: 1, workspaces: [] },
-} as unknown as SidebarValue;
+  repositoryStatus: { workspaces: [] },
+  appearance: undefined,
+  board: undefined,
+});
 
 function mount(collapsed: boolean) {
   const view = render(
@@ -409,6 +415,29 @@ describe("the floating Sidebar", () => {
     expect(pane()).not.toHaveAttribute("data-tree");
   });
 
+  /**
+   * The number that moves is the card's and the tree's at once, and it is a
+   * transition: turned round, it goes on from where it is drawn. What says
+   * which way it goes is the two attributes, changed in one commit.
+   */
+  it("turns the card and the tree round together, half way", async () => {
+    const { pane } = mount(true);
+    point(pane());
+    await wait(OPEN_MS / 2);
+    fireEvent.keyDown(pane(), { key: "Escape" });
+    expect(pane()).toHaveAttribute("data-overlay", "closing");
+    expect(pane()).toHaveAttribute("data-tree", "shrinking");
+    await wait(CLOSE_MS / 2);
+    leave(pane());
+    point(pane(), 25, 140);
+    expect(pane()).toHaveAttribute("data-overlay", "open");
+    expect(pane()).toHaveAttribute("data-tree", "growing");
+    await wait(OPEN_MS);
+    expect(pane()).toHaveAttribute("data-overlay", "open");
+    expect(pane()).not.toHaveAttribute("data-tree");
+    expect(overlays()).toEqual([true]);
+  });
+
   /** Landing is already the docked column: nothing grows, nothing moves. */
   it("moves nothing in the tree as it lands", async () => {
     const { pane, setCollapsed } = mount(true);
@@ -442,7 +471,7 @@ describe("the floating Sidebar's shadow", () => {
   it("shows only its trailing side for as long as it floats, not only while it grows", () => {
     // The growth's clip alone let the ring and the shadow over the card's
     // top in when the growth ended: a line across the title band after
-    // everything else had arrived (statiolake/project-items#224).
+    // everything else had arrived.
     const css = readFileSync(
       "src/shell/sidebar/sidebarPage.css",
       "utf8",
@@ -451,13 +480,12 @@ describe("the floating Sidebar's shadow", () => {
       ([, selector]) =>
         selector?.trim() === ".sidebar-page > .sidebar[data-overlay]",
     )?.[2];
-    expect(rule).toMatch(
-      /clip-path:\s*inset\(0 calc\(-1 \* var\(--sidebar-overlay-shadow\)\) 0 0\)/u,
+    // One clip in every phase, at every step of the growth: at the shadow's
+    // edge once it is out, at the rail's while it is folded.
+    expect(rule?.replace(/\s+/gu, " ")).toContain(
+      "clip-path: inset( 0 calc( var(--sidebar-fold) * (100% - var(--sidebar-rail-collapsed-width)) - (1 - var(--sidebar-fold)) * var(--sidebar-overlay-shadow) ) 0 0 );",
     );
-    // And the growth ends at that same clip: nothing changes when it does.
-    expect(css).toMatch(
-      /@keyframes sidebar-overlay-grow\s*\{[^}]*\}\s*to\s*\{\s*clip-path:\s*inset\(0 calc\(-1 \* var\(--sidebar-overlay-shadow\)\) 0 0\)/u,
-    );
+    expect(css.match(/clip-path:/gu)).toHaveLength(1);
   });
 
   it("fits the room the layout leaves for it", () => {

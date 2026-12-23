@@ -1,6 +1,6 @@
 /**
  * `/pattern<CR>`, `?pattern<CR>`, `n`, `N` (`:help search-commands`). The
- * pattern is the motion's command line (`ctx.line`, typed by F11's command
+ * pattern is the motion's command line (`ctx.line`, typed by the command
  * line, or `d/foo` after an operator); the match is found by `core/search.ts`
  * over the buffer, and the last pattern is its state for `n`, `N`, `//`.
  *
@@ -19,32 +19,29 @@
  *   a JavaScript regular expression is `E383`.
  */
 
+import { vimError } from "../../../model/vimErrors";
 import type { MotionContext, MotionResult } from "../context";
 import { switchedOff } from "../actions/highlight";
-import { ignorecase, smartcase, wrapscan } from "../options/s1";
+import { ignorecase, smartcase, wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
 import {
+  checkedPattern,
   findMatch,
   lastSearch,
+  sayMissed,
   moveChars,
   type LastSearch,
   type Match,
   parseOffset,
   searchMatchCase,
-  regexError,
   searchHistory,
   splitSearchOffset,
+  takePattern,
 } from "../search";
 import { pushHistory } from "../../../model/lineHistory";
 import { comparePos } from "../types";
 import type { Cursor, Pos } from "../types";
-
-/** The first non-blank of the line (past its end when it is all blank), as a position. */
-function firstNonBlank(ctx: MotionContext, lineNumber: number): Pos {
-  const text = ctx.buffer.getLineContent(lineNumber);
-  const at = text.search(/[^ \t]/u);
-  return { lineNumber, column: (at < 0 ? text.length : at) + 1 };
-}
+import { firstNonBlankOf } from "../targets";
 
 /** Where a match takes the cursor, with its offset. */
 function landing(
@@ -56,11 +53,11 @@ function landing(
     return { pos: match.start, type: "exclusive" };
   }
   const parsed = parseOffset(offset);
-  if (parsed === undefined) return `E474: 引数が正しくありません: ${offset}`;
+  if (parsed === undefined) return vimError.argument(offset);
   if (parsed.kind === "line") {
     const last = ctx.buffer.getLineCount();
     const line = Math.min(Math.max(match.start.lineNumber + parsed.n, 1), last);
-    return { pos: firstNonBlank(ctx, line), type: "linewise" };
+    return { pos: firstNonBlankOf(ctx.buffer, line), type: "linewise" };
   }
   if (parsed.kind === "start") {
     return {
@@ -92,19 +89,30 @@ function searchFrom(
   );
   const wrap = ctx.option(wrapscan);
   const from = cursor.head;
+  /** The match starting at the cursor or before it, when the offset lands past the cursor (`/foo/e` on `foo`). */
+  const matchHere = (): Match | undefined => {
+    if (offset === undefined) return undefined;
+    const next = { lineNumber: from.lineNumber, column: from.column + 1 };
+    const found = findMatch(ctx.buffer, pattern, matchCase, next, true, false);
+    if (found === undefined) return undefined;
+    const to = landing(ctx, found.match, offset);
+    return typeof to !== "string" &&
+      to.type !== "linewise" &&
+      comparePos(to.pos, from) > 0
+      ? found.match
+      : undefined;
+  };
   let at = from;
   let result: MotionResult | undefined;
   let first: Match | undefined;
+  const here = backwards ? undefined : matchHere();
   for (let i = 0; i < count; i++) {
-    let found = findMatch(ctx.buffer, pattern, matchCase, at, backwards, wrap);
+    let found =
+      i === 0 && here !== undefined
+        ? { match: here, wrapped: false }
+        : findMatch(ctx.buffer, pattern, matchCase, at, backwards, wrap);
     if (found === undefined) {
-      if (wrap) ctx.error(`E486: 見つかりません: ${pattern}`);
-      else
-        ctx.message(
-          backwards
-            ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
-            : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
-        );
+      sayMissed(ctx, pattern, backwards);
       return undefined;
     }
     let target = landing(ctx, found.match, offset);
@@ -164,24 +172,21 @@ function defineSearch(id: string, key: "/" | "?") {
       }
       const previous = ctx.get(lastSearch);
       const typed = splitSearchOffset(text, key);
-      const pattern = typed.pattern === "" ? previous?.pattern : typed.pattern;
       ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), text));
-      if (pattern === undefined) {
-        ctx.error("E35: 以前の検索パターンがありません");
-        return undefined;
-      }
-      const invalid = regexError(pattern);
-      if (invalid !== undefined) {
-        ctx.error(
-          `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
-        );
-        return undefined;
-      }
       // a line with nothing on it repeats the last offset too, `//` does not
       const offset = text === "" ? previous?.offset : typed.offset;
-      const search = { pattern, backwards, offset };
-      ctx.set(lastSearch, search);
-      return searchFrom(ctx, cursor, count, search, backwards);
+      const wanted = takePattern(ctx, typed.pattern, { backwards, offset });
+      if ("error" in wanted) {
+        ctx.error(wanted.error);
+        return undefined;
+      }
+      return searchFrom(
+        ctx,
+        cursor,
+        count,
+        { ...wanted, backwards, offset },
+        backwards,
+      );
     },
   });
 }
@@ -197,20 +202,13 @@ function defineRepeat(id: string, key: "n" | "N", reverse: boolean) {
     jump: true,
     numbered: true,
     run(ctx, cursor, count): MotionResult | undefined {
-      const last = ctx.get(lastSearch);
-      if (last === undefined) {
-        ctx.error("E35: 以前の検索パターンがありません");
+      const last = checkedPattern(ctx.get(lastSearch));
+      if ("error" in last) {
+        ctx.error(last.error);
         return undefined;
       }
       // `n` after `:noh` draws the matches again (Vim's no_hlsearch).
       ctx.set(switchedOff, undefined);
-      const invalid = regexError(last.pattern);
-      if (invalid !== undefined) {
-        ctx.error(
-          `E383: 検索パターンが正しくありません: ${last.pattern} (${invalid})`,
-        );
-        return undefined;
-      }
       return searchFrom(
         ctx,
         cursor,

@@ -36,9 +36,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { type Reason, Refusal } from "../../model/refusal.js";
+import { type HostBuiltTool, programInTool } from "../shell/appRoot.js";
+import { appCopyDamaged, appLacks, appLacksFor } from "./appPrograms.js";
 
-/** What DevHub delivers. The name is the binary's. */
-export type HostTool = "tmux" | "bash" | "devhub" | "rg" | "node";
+/** What DevHub delivers: the bundled tools for hosts, and its own command. */
+export type HostTool = HostBuiltTool | "devhub";
 
 /** Where one tool comes from, as far as a `Runtime` is concerned. */
 export interface ToolDelivery {
@@ -48,7 +51,7 @@ export interface ToolDelivery {
 	/**
 	 * Where the version directories go, relative to the host's `$HOME`.
 	 *
-	 * `.devhub-server/<tool>` — under the `serverDataFolderName`, and
+	 * `.devhub-server/<tool>` (`machineHome.ts`), and
 	 * versioned so that two DevHubs of different ages on one host each find
 	 * their own and neither disturbs the other.
 	 */
@@ -75,24 +78,13 @@ export interface ToolTarball {
 }
 
 /**
- * Where a tool's version directories go on a machine, relative to its
- * `$HOME`. One statement of it: the runtime reads it off the delivery.
- */
-export function toolInstallDirectory(
-	serverDataFolderName: string,
-	tool: HostTool,
-): string {
-	return `${serverDataFolderName}/${tool}`;
-}
-
-/**
- * Where a tool's binary is in its unpacked archive: `bin/<tool>`, except
- * ripgrep's archive, which puts it at the top. The app build checks every
- * bundled tarball has it there (`fetch-binaries.mjs`, the manifest's
- * `binary`).
+ * Where a tool's binary is in its unpacked archive, on a host as on this
+ * machine (`layout.json`). The app build checks every bundled tarball has it
+ * there (`fetch-binaries.mjs`, the manifest's `binary`). The `devhub`
+ * command is sent as the binary it is, and put in `bin/` (`bundledTool.ts`).
  */
 export function toolBinaryPath(tool: HostTool): string {
-	return tool === "rg" ? tool : `bin/${tool}`;
+	return tool === "devhub" ? "bin/devhub" : programInTool(tool);
 }
 
 /**
@@ -152,7 +144,7 @@ export class BundledArchiveDelivery implements ToolDelivery {
 	readonly directory: string;
 	readonly #root: string;
 	readonly #entry: HostToolsManifest["tools"][HostTool];
-	readonly #missing: string | undefined;
+	readonly #missing: Reason | undefined;
 
 	constructor(tool: HostTool, directory: string, root: string) {
 		this.tool = tool;
@@ -169,18 +161,27 @@ export class BundledArchiveDelivery implements ToolDelivery {
 		this.version = this.#entry?.version ?? "";
 		this.#missing =
 			manifest === undefined
-				? `${path} is not there, so no machine can be given DevHub's ${tool}. ` +
-					"It is produced by `pnpm --filter @devhub/desktop build:binaries`."
+				? appLacks(
+						tool,
+						`${path} is not there, so no machine can be given DevHub's ${tool}. ` +
+							"It is produced by `pnpm --filter @devhub/desktop build:binaries`.",
+					)
 				: this.#entry === undefined
-					? `this build of DevHub bundles no ${tool} for SSH hosts (${path})`
+					? appLacks(
+							tool,
+							`this build of DevHub bundles no ${tool} for SSH hosts (${path})`,
+						)
 					: undefined;
 	}
 
 	async tarball(platform: string): Promise<ToolTarball> {
-		if (this.#missing !== undefined) throw new Error(this.#missing);
+		if (this.#missing !== undefined)
+			throw new Refusal(this.#missing.message, this.#missing.shown);
 		const bundled = this.#entry?.platforms[platform];
 		if (bundled === undefined) {
-			throw new Error(
+			throw appLacksFor(
+				this.tool,
+				platform,
 				`this build of DevHub bundles ${this.tool} for ` +
 					`${Object.keys(this.#entry?.platforms ?? {}).join(", ")}, not ${platform}`,
 			);
@@ -189,10 +190,7 @@ export class BundledArchiveDelivery implements ToolDelivery {
 		const bytes = new Uint8Array(await readFile(path));
 		const digest = createHash("sha256").update(bytes).digest("hex");
 		if (digest !== bundled.sha256) {
-			throw new Error(
-				`${path} hashes to ${digest}, and the build pinned ${bundled.sha256}: ` +
-					"the app's own copy is damaged",
-			);
+			throw appCopyDamaged(this.tool, path, digest, bundled.sha256);
 		}
 		return {
 			bytes,

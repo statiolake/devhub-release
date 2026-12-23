@@ -93,6 +93,12 @@ case "$1" in
   stop)
     echo "Error response from daemon: No such container: $2" >&2
     exit 1 ;;
+  start)
+    if [ "$2" = gone ]; then
+      echo "Error response from daemon: No such container: $2" >&2
+      echo "failed to start containers: $2" >&2
+      exit 1
+    fi ;;
 esac
 exit 0
 `;
@@ -383,6 +389,18 @@ describe("std/docker's failures", () => {
       (error: unknown) => error,
     );
     expect((gone as DockerError).refusal.kind).toBe("gone");
+    await called();
+  });
+
+  it("reads the daemon's sentence, not what docker start ends with", async () => {
+    const gone = await act(ctx, "start", ["gone"], options()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((gone as DockerError).refusal).toEqual({
+      kind: "gone",
+      said: "Error response from daemon: No such container: gone",
+    });
     await called();
   });
 

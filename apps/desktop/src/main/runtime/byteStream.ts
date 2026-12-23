@@ -16,6 +16,8 @@
 
 import { Buffer } from "node:buffer";
 
+import { programSaid } from "../../model/programSaid.js";
+import type { CommandSpec } from "../terminal/childRun.js";
 import {
 	dropStreamEnds,
 	RUN_STREAM_HERE,
@@ -23,13 +25,16 @@ import {
 	type StreamExit,
 	type StreamRun,
 	type StreamRunner,
-	type StreamSpawn,
 } from "../terminal/streamRun.js";
-import { portFailure, type CancellationToken } from "../terminal/ports.js";
-import type { ByteStream, StreamEnd, StreamRequest } from "./runtime.js";
+import {
+	portFailure,
+	spawnFailure,
+	type CancellationToken,
+} from "../terminal/ports.js";
+import type { ByteStream, StreamEnd } from "./runtime.js";
 
 /** What one runtime says a stream is, once it knows. */
-export interface StreamLaunch extends StreamSpawn {
+export interface StreamLaunch extends CommandSpec {
 	/** Run once, when the process is gone (or never started). */
 	readonly release?: () => void;
 	/**
@@ -37,6 +42,11 @@ export interface StreamLaunch extends StreamSpawn {
 	 * answering. `undefined` for an answer.
 	 */
 	readonly refusal?: (end: StreamEnd) => Error | undefined;
+	/**
+	 * Cancelled when DevHub lets go of the machine it runs on: the process is
+	 * ended with it, or not started.
+	 */
+	readonly letGo?: CancellationToken;
 }
 
 /**
@@ -59,8 +69,8 @@ export function setStreamRunner(runner: StreamRunner | undefined): void {
  *
  * `prepare` is where a far machine's login environment or container is waited
  * for; its failure is the stream's failure and arrives through `ended`.
- * `ends` is where the bytes go past `stdout` (`streamEnds(request)`): with a
- * sink or a link, `stdout` yields none.
+ * `ends` is where the bytes go past `stdout` (the request is one): with
+ * a sink or a link, `stdout` yields none.
  */
 export function openByteStream(
 	prepare: () => Promise<StreamLaunch>,
@@ -69,6 +79,7 @@ export function openByteStream(
 ): ByteStream {
 	let run: StreamRun | undefined;
 	let stopped = false;
+	let unheld: (() => void) | undefined;
 	/**
 	 * Ends nobody was handed are let go of here, so that the process at their
 	 * other end is not left waiting.
@@ -88,11 +99,13 @@ export function openByteStream(
 				dropEnds();
 				throw failure;
 			}
+			unheld = launch.letGo?.onCancelled(kill);
 			if (stopped) {
+				unheld?.();
 				launch.release?.();
 				dropEnds();
 				throw portFailure("cancelled", {
-					detail: `${launch.file} was stopped before it started`,
+					technical: `${launch.file} was stopped before it started`,
 				});
 			}
 			try {
@@ -103,10 +116,12 @@ export function openByteStream(
 						cwd: launch.cwd,
 						env: launch.env,
 						...(launch.hub === undefined ? {} : { hub: launch.hub }),
+						...(launch.ownSsh === undefined ? {} : { ownSsh: launch.ownSsh }),
 					},
 					ends,
 				);
 			} catch (failure: unknown) {
+				unheld?.();
 				launch.release?.();
 				dropEnds();
 				throw failure;
@@ -119,17 +134,11 @@ export function openByteStream(
 		try {
 			exit = await running.exit;
 		} finally {
+			unheld?.();
 			launch.release?.();
 		}
 		if (exit.kind === "spawn-error") {
-			const { code, message } = exit.error;
-			throw portFailure(
-				code === "ENOENT" || code === "EACCES" ? "unavailable" : "failed",
-				{
-					detail: `${launch.file} could not be started: ${message}`,
-					cause: exit.error,
-				},
-			);
+			throw spawnFailure(launch.file, exit.error, exit.error, launch.cwd);
 		}
 		const end: StreamEnd = {
 			code: exit.code,
@@ -143,7 +152,7 @@ export function openByteStream(
 		const fault = exit.fault;
 		const faultFailure = () =>
 			portFailure("failed", {
-				detail: `${launch.file} was ended: ${fault?.reason ?? ""}`,
+				technical: `${launch.file} was ended: ${programSaid(fault?.reason ?? "")}`,
 			});
 		// Ended for a rule broken: that is why, whatever the signal says.
 		if (fault?.kind === "broken") throw faultFailure();
@@ -182,14 +191,4 @@ export function openByteStream(
 	}
 
 	return { stdout: read(), ended, kill };
-}
-
-/** A request's `to`, `from` and `link`, as the runner takes them. */
-export function streamEnds(request: StreamRequest): StreamEnds {
-	if (request.link !== undefined) return { link: request.link };
-	return {
-		...(request.to === undefined ? {} : { sink: request.to }),
-		...(request.from === undefined ? {} : { source: request.from }),
-		...(request.errTo === undefined ? {} : { errSink: request.errTo }),
-	};
 }

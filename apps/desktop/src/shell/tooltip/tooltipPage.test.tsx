@@ -10,10 +10,11 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { COPIED_MS, TooltipApp } from "./TooltipApp";
+import { COPIED_SHOWN_MS } from "../../model/noticeWords";
+import { TooltipApp } from "./TooltipApp";
 import {
   hideTooltip,
   RELEASE_GRACE_MS,
@@ -24,12 +25,12 @@ import {
   tooltipRequest,
   watchTooltip,
 } from "./tooltipState";
-import type { TooltipLineWire } from "../../ipc/contract";
-import type { LayoutSize } from "../../model/windowLayout";
+import type { TooltipLine } from "./lines";
+import type { Size } from "../../model/geometry";
 
 /** What a row asks this box to draw. */
 interface Facts {
-  readonly lines: readonly TooltipLineWire[];
+  readonly lines: readonly TooltipLine[];
 }
 
 /** A row's facts, as `rowDescription.ts` composes them. */
@@ -45,7 +46,7 @@ const FACTS: Facts = {
 const ANCHOR = { x: 8, y: 120, width: 232, height: 28 };
 
 /** The window the box is drawn in. */
-const WINDOW: LayoutSize = { width: 1440, height: 900 };
+const WINDOW: Size = { width: 1440, height: 900 };
 
 /** Every link this page asked main to open, in order. */
 let opened: string[] = [];
@@ -81,7 +82,7 @@ function sizeBoxes(width: number, height: number) {
 }
 
 /** The size the box measured itself at, as `tooltipRect` is given it. */
-function measured(): LayoutSize | undefined {
+function measured(): Size | undefined {
   return tooltipPlacement()?.size;
 }
 
@@ -136,7 +137,7 @@ function send(tooltip: Facts | undefined) {
   });
 }
 
-function Tooltip({ windowSize = WINDOW }: { windowSize?: LayoutSize }) {
+function Tooltip({ windowSize = WINDOW }: { windowSize?: Size }) {
   return <TooltipApp windowSize={windowSize} column={248} />;
 }
 
@@ -222,14 +223,6 @@ describe("the tooltip page", () => {
     expect(unknown).toHaveTextContent("weekly報告なし");
     expect(unknown).toHaveTextContent("リセット時刻の報告なし");
     expect(unknown).toHaveAttribute("data-level", "calm");
-  });
-
-  /** A mark this page has no drawing for is no mark, and never a failure. */
-  it("draws the fact without a mark when the mark is not one it has", () => {
-    render(<Tooltip />);
-    send({ lines: [{ icon: "not-a-glyph", text: "still a fact" }] });
-    expect(screen.getByText("still a fact")).toBeInTheDocument();
-    expect(document.querySelector(".tooltip-line svg")).toBeNull();
   });
 
   /** The status colour rides on the line, because the row's mark is coloured. */
@@ -524,14 +517,13 @@ describe("the tooltip page", () => {
       return css.slice(at, css.indexOf("}", at));
     };
     const copy = rule(".tooltip-copy");
-    expect(copy).toMatch(/display: inline(-flex)?;/u);
-    expect(copy).toMatch(/width: var\(--icon-size-small\);/u);
-    expect(copy).toMatch(/height: var\(--icon-size-small\);/u);
+    // The small icon button's box is 20 round a glyph of 12: what is over
+    // and under the glyph is given back, so the line is the text's height.
+    expect(copy).toMatch(/margin: calc\(-1 \* var\(--space-1\)\) 0;/u);
     expect(copy).toMatch(/vertical-align: /u);
-    expect(copy).not.toMatch(/align-self|flex:/u);
+    expect(copy).not.toMatch(/align-self|flex:|display:/u);
     expect(rule(".tooltip-copy-join")).toMatch(/white-space: nowrap;/u);
     expect(rule(".tooltip-line-qualifier")).not.toMatch(/nowrap/u);
-    expect(rule(".tooltip-copy .sidebar-glyph")).toMatch(/width: 100%;/u);
   });
 
   /**
@@ -672,7 +664,7 @@ describe("the tooltip page", () => {
       expect(glyph(own)).toBe("statusIdle");
       expect(glyph(main)).toBe("copy");
       act(() => {
-        vi.advanceTimersByTime(COPIED_MS);
+        vi.advanceTimersByTime(COPIED_SHOWN_MS);
       });
       expect(own).not.toHaveAttribute("data-copied");
       expect(glyph(own)).toBe("copy");

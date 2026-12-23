@@ -12,7 +12,7 @@ import { ConversationActionsProvider } from "./ConversationContext";
 import { Markdown } from "./Markdown";
 import { isPatch, parsePatch, patchSides, splitRows } from "./patch";
 import { previewKindOfFence, previewKindOfFile } from "./previewKinds";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 
 afterEach(cleanup);
 
@@ -110,8 +110,8 @@ describe("a diff block in an answer", () => {
     );
     const figure = container.querySelector('figure[data-kind="diff"]')!;
     expect(figure).not.toBeNull();
-    expect(screen.getByText("renamed")).toBeInTheDocument();
-    expect(screen.getByText("added")).toBeInTheDocument();
+    expect(screen.getByText("名前を変更")).toBeInTheDocument();
+    expect(screen.getByText("追加")).toBeInTheDocument();
     expect(
       figure.querySelectorAll('.conversation-diff-line[data-line="add"]'),
     ).toHaveLength(3);

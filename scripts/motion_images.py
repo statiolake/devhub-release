@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the loops DevHub shows as animated images (docs/motion.md, "Repeating motion").
+"""Draw the loops DevHub shows as animated images (docs/motion.md, "What may animate").
 
     python3 scripts/motion_images.py        # needs Pillow (pip install pillow)
 

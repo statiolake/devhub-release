@@ -20,7 +20,9 @@
     "../../src/main/shell/regionInstances.ts",
     "../../src/main/shell/framesProtocol.ts",
     "../../src/main/shell/externalLinks.ts",
-    "../../src/ipc/contract.ts",
+    "../../src/ipc/editor.ts",
+    "../../src/ipc/extensionHostPages.ts",
+    "../../src/ipc/webFrames.ts",
     "../../src/model/themes/monacoTheme.ts",
     "../../src/model/themes/devhubThemes.ts"
   ]

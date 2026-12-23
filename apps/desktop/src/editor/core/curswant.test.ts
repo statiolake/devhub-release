@@ -6,8 +6,8 @@
  */
 
 import { afterEach, describe, it, vi } from "vitest";
-import { FakeView } from "./testing/fakeView";
-import { vim } from "./testing/vim";
+import { FakeView } from "./fakeView.testKit";
+import { vim } from "./vim.testKit";
 
 afterEach(() => {
   vi.restoreAllMocks();

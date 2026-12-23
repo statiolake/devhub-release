@@ -1,6 +1,6 @@
 /**
- * `gra`, in normal and visual mode: the code actions at the cursor or the
- * selection (`docs/editor-extensions.md` "Features, keys and how each is
+ * `codeAction`, in normal and visual mode: the code actions at the cursor or the
+ * selection (`docs/language-servers.md` "Features, keys and how each is
  * drawn").
  *
  * Normal mode asks at the cursor; visual mode at the selection (every
@@ -16,12 +16,10 @@
  * changing during that wait does not fail the command (`ignoreChanges`).
  */
 
+import { range } from "../types";
 import type { ChangeContext, ExContext } from "../context";
-import {
-  noLanguageServer,
-  type CodeAction,
-  type PromptRow,
-} from "../languageFeatures";
+import type { CodeAction } from "../../../model/languageRequests";
+import { noLanguageServer, type PromptRow } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 import type { Range } from "../types";
@@ -53,12 +51,7 @@ function rangeOf(ctx: ChangeContext): Range {
       endColumn: Math.min(max, end.column + 1),
     };
   }
-  return {
-    startLineNumber: start.lineNumber,
-    startColumn: start.column,
-    endLineNumber: start.lineNumber,
-    endColumn: start.column,
-  };
+  return range(start, start);
 }
 
 function rowOf(action: CodeAction): PromptRow {
@@ -106,7 +99,7 @@ export const codeAction = defineAction({
   modes: ["normal", "visual"],
   run(ctx) {
     if (!ctx.features.provides("codeAction")) {
-      ctx.error(noLanguageServer(ctx.language.id, "codeAction"));
+      ctx.error(noLanguageServer(ctx, "codeAction"));
       return;
     }
     const range = rangeOf(ctx);
@@ -116,7 +109,7 @@ export const codeAction = defineAction({
       asking,
       (after, answered) => {
         if (answered.length === 0) {
-          after.message("コードアクションはありません");
+          after.error("コードアクションはありません");
           return;
         }
         // Stable: the preferred ones first.

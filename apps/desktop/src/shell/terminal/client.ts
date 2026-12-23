@@ -6,9 +6,6 @@
  * no other. This is where a refusal from the main process — a value on the
  * wire, so the contract's error code survives the bridge — becomes a thrown
  * `TerminalFailure`, and it is the only place that conversion happens.
- *
- * Ported from the Tauri app's `src/terminal/client.ts`; the Tauri `Channel` and
- * `invoke` are the Electron preload's channel id and `ipcRenderer.invoke`.
  */
 
 import { surfaceBridge } from "./surfaceBridge";
@@ -20,7 +17,7 @@ import {
   type TerminalDetachRequest,
   type TerminalResult,
 } from "../../ipc/terminal";
-import type { ControlRequest } from "../../ipc/terminalControl";
+import type { ViewRequest } from "../../ipc/terminalControl";
 
 export type {
   TerminalAttachReceipt,
@@ -42,7 +39,7 @@ export interface TerminalClient {
   ): Promise<TerminalAttachReceipt>;
   detach(request: TerminalDetachRequest): Promise<void>;
   /** A request to the control client (`control/`). */
-  control(request: ControlRequest): Promise<void>;
+  control(request: ViewRequest): Promise<void>;
   /** "Restart Terminals": the pty host started afresh, every terminal attached again. */
   restart(): Promise<void>;
   /**

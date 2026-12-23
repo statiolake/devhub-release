@@ -1,4 +1,9 @@
-import { dispatcherIn } from "./eventsFixture.js";
+import { gateCheck } from "./events.testKit.js";
+import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
+import type { AgentId } from "../../model/ids.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { FakeClock, serviceWith } from "./servicePorts.testKit.js";
+import { dispatcherIn } from "./events.fixture.js";
 /**
  * The Orchestrator's three modes (`mode.ts`): the transitions, the automatic
  * switch on the usage readout, saving's coalescing in the dispatcher, the
@@ -6,14 +11,10 @@ import { dispatcherIn } from "./eventsFixture.js";
  */
 
 import { describe, expect, it } from "vitest";
-import type { UsageLimitsWire } from "../../ipc/contract.js";
-import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
+import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
+import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import { TaskStore } from "./taskStore.js";
-import {
-	EVENT_TYPES,
-	type StateType,
-	type OrchestratorEvent,
-} from "./events.js";
+import { EVENT_TYPES, type OrchestratorEvent } from "./events.js";
 import {
 	LAUNCH_MODE,
 	OrchestratorModeControl,
@@ -21,7 +22,6 @@ import {
 	usageOver,
 	type UsageOver,
 } from "./mode.js";
-import { OrchestratorService } from "./orchestratorService.js";
 
 const NOW = Date.UTC(2026, 10, 10, 12, 0);
 const HOUR = 3_600_000;
@@ -30,6 +30,7 @@ function limits(
 	windows: readonly {
 		cli?: "claude" | "codex";
 		window: string;
+		of?: string;
 		used: number;
 		resetsAt?: number;
 	}[],
@@ -40,6 +41,7 @@ function limits(
 			.filter((one) => (one.cli ?? "claude") === cli)
 			.map((one) => ({
 				window: one.window,
+				...(one.of === undefined ? {} : { of: one.of }),
 				usedPercent: one.used,
 				...(one.resetsAt === undefined ? {} : { resetsAt: one.resetsAt }),
 			})),
@@ -84,12 +86,16 @@ describe("the window over the threshold", () => {
 
 	it("reads Claude's account windows alone: a per-model week full does not save", () => {
 		expect(
-			usageOver(limits([{ window: "7-day Opus", used: 100 }]), 80, NOW),
+			usageOver(
+				limits([{ window: "7-day Opus", of: "Opus", used: 100 }]),
+				80,
+				NOW,
+			),
 		).toBeUndefined();
 		expect(
 			usageOver(
 				limits([
-					{ window: "7-day Opus", used: 100 },
+					{ window: "7-day Opus", of: "Opus", used: 100 },
 					{ window: "5-hour", used: 85 },
 				]),
 				80,
@@ -116,11 +122,11 @@ describe("the window over the threshold", () => {
 describe("the mode's transitions", () => {
 	it("starts off at launch", () => {
 		expect(LAUNCH_MODE).toBe("off");
-		expect(new OrchestratorModeControl().mode).toBe("off");
+		expect(new OrchestratorModeControl(LAUNCH_MODE).mode).toBe("off");
 	});
 
 	it("goes where the person chooses, between all three", () => {
-		const control = new OrchestratorModeControl();
+		const control = new OrchestratorModeControl(LAUNCH_MODE);
 		expect(control.choose("full", undefined)).toEqual([
 			{ by: "person", from: "off", to: "full" },
 		]);
@@ -145,8 +151,9 @@ describe("the mode's transitions", () => {
 		});
 		expect(control.mode).toBe("saving");
 		expect(control.auto).toEqual(OVER);
-		expect(savingNotice(change!)).toBe(
-			"Orchestrator switched to saving: Claude's 5-hour window is at 82% (saving_threshold 80%). Everything goes as in full, with fewer leader turns and tasks at once; nothing is dropped. It goes back to full when the window resets.",
+		// The person's own words: no key of the settings, no name of a CLI's.
+		expect(savingNotice(change!, Date.now())?.summary).toBe(
+			"Claude の 5 時間枠が 82% になったため、Orchestrator を Saving に切り替えました。",
 		);
 	});
 
@@ -211,11 +218,8 @@ describe("the mode's transitions", () => {
 function needsAction(n: number): OrchestratorEvent {
 	return {
 		type: "agent.untasked",
-		subject: {
-			kind: "agent",
-			agent: { id: `${String(n).padStart(8, "0")}-0000`, name: "a" },
-		},
-		breach: { clause: "untasked" },
+		agent: { id: `${String(n).padStart(8, "0")}-0000`, name: "a" },
+		text: "どのタスクにも紐づいていない",
 		conditions: [],
 	};
 }
@@ -229,7 +233,7 @@ function dispatcher(
 	const state = { now: NOW };
 	const events = dispatcherIn({
 		mode,
-		orchestrator: () => "orch",
+		orchestrator: () => anAgentId("orch"),
 		settings: () => ({
 			event_prompt: "{EVENT}",
 			init_prompt: undefined,
@@ -302,10 +306,11 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 		const saving = dispatcher("saving", []);
 		saving.events.dispatch({
 			type: "person.answered",
-			task: { id: 9, title: "仕事" },
-			escalationId: 1,
+			task: { id: taskId(9), title: "仕事" },
+			escalationId: escalationId(1),
 			title: "t",
 			agents: [],
+			answers: [{ text: "はい" }],
 		});
 		expect(saving.sent).toHaveLength(1);
 		expect(saving.sent[0]).toContain("!1");
@@ -375,23 +380,9 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 function agentLine(id: string): OrchestratorEvent {
 	return {
 		type: "agent.untasked",
-		subject: { kind: "agent", agent: { id, name: id } },
+		agent: { id, name: id },
 		ws: "web",
-		breach: { clause: "untasked" },
-		conditions: [],
-	};
-}
-
-/** A plan node's change, as the service reads it. */
-function planLine(
-	type: StateType,
-	node: string,
-	clause: "check_due",
-): OrchestratorEvent {
-	return {
-		type,
-		subject: { kind: "plan", node, key: `${node} ${clause}` },
-		breach: { clause, detail: "…" },
+		text: "どのタスクにも紐づいていない",
 		conditions: [],
 	};
 }
@@ -406,25 +397,26 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	},
 	"person.answered": {
 		type: "person.answered",
-		task: { id: 1, title: "t" },
-		escalationId: 1,
+		task: { id: taskId(1), title: "t" },
+		escalationId: escalationId(1),
 		title: "q",
 		agents: [],
 		answers: [{ text: "はい" }],
 	},
 	"person.new_request": {
 		type: "person.new_request",
-		task: { id: 2, title: "依頼" },
+		task: { id: taskId(2), title: "依頼" },
 		text: "調べて",
 	},
 	"person.instructed": {
 		type: "person.instructed",
-		task: { id: 4, title: "誰もいない" },
+		at: 1,
+		task: { id: taskId(4), title: "誰もいない" },
 		text: "先にテストを",
 	},
 	"task.notice": {
 		type: "task.notice",
-		task: { id: 4, title: "誰もいない" },
+		task: { id: taskId(4), title: "誰もいない" },
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
@@ -446,7 +438,7 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 		status: "idle",
 	},
 	"agent.untasked": agentLine("a"),
-	"gate.check": planLine("gate.check", "g9", "check_due"),
+	"gate.check": gateCheck([{ id: gateId(9) }]),
 	"timer.elapsed": {
 		type: "timer.elapsed",
 		name: "sweep",
@@ -463,7 +455,7 @@ function fateIn(
 ): "at_once" | "dropped" {
 	const events = dispatcherIn({
 		mode,
-		orchestrator: () => "orch",
+		orchestrator: () => anAgentId("orch"),
 		settings: () => ({
 			event_prompt: "{EVENT}",
 			init_prompt: undefined,
@@ -510,14 +502,20 @@ describe("every kind in every mode", () => {
 		const kinds = Object.keys(EVERY_KIND);
 		for (const type of EVENT_TYPES)
 			expect(
-				kinds.some((kind) => kind === type || kind.startsWith(`${type} `)),
+				kinds.some(
+					(kind) =>
+						kind === type ||
+						kind.startsWith(`${type} `) ||
+						// DevHub's own lines go alike.
+						(kind === "devhub.*" && type.startsWith("devhub.")),
+				),
 			).toBe(true);
 	});
 
 	it("takes what would go, read only: the person's acts in every mode, the rest only while on", () => {
 		const events = dispatcherIn({
 			mode: "off",
-			orchestrator: () => "orch",
+			orchestrator: () => anAgentId("orch"),
 			settings: () => ({
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
@@ -557,7 +555,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	});
 
 	it("drops a state line dispatched while off: turning on sends nothing of it", () => {
-		const run = dispatcher("off", [planLine("gate.check", "g1", "check_due")]);
+		const run = dispatcher("off", [gateCheck([{ id: gateId(1) }])]);
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
 		expect(run.sent).toEqual([]);
@@ -567,15 +565,15 @@ describe("off: the timers are off, the person's answers go", () => {
 		const run = dispatcher("off", []);
 		run.events.dispatch({
 			type: "person.answered",
-			task: { id: 9, title: "仕事" },
-			escalationId: 1,
+			task: { id: taskId(9), title: "仕事" },
+			escalationId: escalationId(1),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
 		run.events.dispatch({
 			type: "person.new_request",
-			task: { id: 3, title: "依頼" },
+			task: { id: taskId(3), title: "依頼" },
 			text: "調べて",
 		});
 		run.events.dispatch({ type: "custom.x", text: "y" });
@@ -592,7 +590,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	});
 
 	it("keeps nothing with no orchestrator running, an answer neither: off or on, one starting later is sent none of it", () => {
-		const who: { id: string | undefined } = { id: undefined };
+		const who: { id: AgentId | undefined } = { id: undefined };
 		const sent: string[] = [];
 		const events = dispatcherIn({
 			mode: "off",
@@ -611,15 +609,15 @@ describe("off: the timers are off, the person's answers go", () => {
 		// `turn` once one runs (`orchestratorService.test.ts`).
 		const entry = events.dispatch({
 			type: "person.answered",
-			task: { id: 9, title: "仕事" },
-			escalationId: 1,
+			task: { id: taskId(9), title: "仕事" },
+			escalationId: escalationId(1),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
 		expect(entry.fate).toBe("dropped");
 		expect(events.dispatch(settingsTimer).fate).toBe("dropped");
-		who.id = "orch";
+		who.id = anAgentId("orch");
 		events.setMode("full");
 		expect(sent).toEqual([]);
 		expect(entry.fate).toBe("dropped");
@@ -630,23 +628,21 @@ describe("the service's mode", () => {
 	function service(mode?: "full" | "saving" | "off") {
 		const sent: string[] = [];
 		const changes: string[] = [];
-		const clock = { now: NOW };
+		const clock = new FakeClock(NOW);
 		const settings = { ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" };
-		const run = new OrchestratorService({
+		const run = serviceWith(clock, {
 			store: TaskStore.inMemory(),
 			agents: () => [
 				{
-					id: "orch",
+					id: anAgentId("orch"),
 					name: "orchestrator",
 					workspaceId: "w",
-					workspaceLabel: "w",
 					status: "idle",
-					stopping: false,
+					close: "idle",
 					presentation: "gui",
 				},
 			],
 			settings: () => settings,
-			startProblem: () => undefined,
 			deliver: (_agent, text) => {
 				sent.push(text);
 				return {};
@@ -657,31 +653,30 @@ describe("the service's mode", () => {
 					`${change.by}:${change.from}->${change.to}${auto === undefined ? "" : " auto"}`,
 				);
 			},
-			now: () => clock.now,
-			...(mode === undefined ? {} : { mode }),
+			mode: mode ?? LAUNCH_MODE,
 		});
 		return { run, sent, changes, settings, clock };
 	}
 
 	it("is off at launch: nothing is delivered, init included, until turned on", () => {
 		const { run, sent } = service();
-		expect(run.mode).toBe("off");
-		expect(run.wire()).toMatchObject({ mode: "off", paused: true });
-		run.assign("orch");
+		expect(run.modes.mode).toBe("off");
+		expect(run.board.wire()).toMatchObject({ mode: "off", paused: true });
+		run.leaderTurns.assign(anAgentId("orch"));
 		run.observe();
 		expect(sent).toHaveLength(0);
-		run.setMode("full");
+		run.modes.setMode("full");
 		expect(sent.join("\n")).toContain("[devhub.init]");
 	});
 
 	it("on the turn-on, says the owed init first, then a review that came due while off", () => {
 		const { run, sent, clock } = service();
-		run.assign("orch");
-		run.newTask({ title: "仕事" });
-		clock.now += 2 * HOUR;
+		run.leaderTurns.assign(anAgentId("orch"));
+		run.tasks.newTask({ title: "仕事" });
+		clock.pass(2 * HOUR);
 		run.observe();
 		expect(sent).toHaveLength(0);
-		run.setMode("full");
+		run.modes.setMode("full");
 		const init = sent.findIndex((one) => one.includes("[devhub.init]"));
 		const review = sent.findIndex((one) => one.includes("[timer.review_plan]"));
 		expect(init).toBeGreaterThanOrEqual(0);
@@ -690,37 +685,58 @@ describe("the service's mode", () => {
 
 	it("switches on the readout, and back on its reset, saying so", () => {
 		const { run, changes } = service("full");
-		run.observeUsage(
+		run.modes.observeUsage(
 			limits([{ window: "5-hour", used: 85, resetsAt: NOW + HOUR }]),
 		);
-		expect(run.mode).toBe("saving");
-		expect(run.wire().autoSaving).toMatchObject({
+		expect(run.modes.mode).toBe("saving");
+		expect(run.modes.autoSaving?.usedPercent).toBe(85);
+		// Not how full it is: that moves with every reading, and the board does not.
+		const board = run.board.wire();
+		expect(board.autoSaving).toEqual({
+			cli: "claude",
 			window: "5-hour",
-			usedPercent: 85,
 			threshold: 80,
+			resetsAt: NOW + HOUR,
 		});
-		run.observeUsage(
+		run.modes.observeUsage(
+			limits([{ window: "5-hour", used: 86, resetsAt: NOW + HOUR }]),
+		);
+		expect(run.modes.autoSaving?.usedPercent).toBe(86);
+		expect(run.board.wire()).toEqual(board);
+		run.modes.observeUsage(
 			limits([{ window: "5-hour", used: 3, resetsAt: NOW + 6 * HOUR }]),
 		);
-		expect(run.mode).toBe("full");
-		expect(run.wire().autoSaving).toBeUndefined();
+		expect(run.modes.mode).toBe("full");
+		expect(run.board.wire().autoSaving).toBeUndefined();
 		expect(changes).toEqual(["usage:full->saving auto", "usage:saving->full"]);
 	});
 
 	it("reads saving_threshold as it is now", () => {
 		const { run, settings } = service("full");
-		run.observeUsage(limits([{ window: "7-day", used: 85 }]));
-		expect(run.mode).toBe("saving");
+		run.modes.observeUsage(limits([{ window: "7-day", used: 85 }]));
+		expect(run.modes.mode).toBe("saving");
 		(settings as { saving_threshold: number }).saving_threshold = 90;
-		run.settingsChanged();
-		expect(run.mode).toBe("full");
+		run.modes.settingsChanged();
+		expect(run.modes.mode).toBe("full");
+	});
+
+	it("is turned on, as full, by starting a leader, and one that is on is kept", () => {
+		const off = service();
+		off.run.startLeading(anAgentId("orch"), "はじめて");
+		expect(off.run.modes.mode).toBe("full");
+		expect(off.run.orchestratorAgentId).toBe("orch");
+		expect(off.sent.join("\n")).toContain("はじめて");
+		const saving = service();
+		saving.run.modes.setMode("saving");
+		saving.run.startLeading(anAgentId("orch"), undefined);
+		expect(saving.run.modes.mode).toBe("saving");
 	});
 
 	it("never turns an off one on, whatever the readout", () => {
 		const { run } = service();
-		run.observeUsage(limits([{ window: "5-hour", used: 99 }]));
-		run.observeUsage(limits([{ window: "5-hour", used: 1 }]));
-		expect(run.mode).toBe("off");
+		run.modes.observeUsage(limits([{ window: "5-hour", used: 99 }]));
+		run.modes.observeUsage(limits([{ window: "5-hour", used: 1 }]));
+		expect(run.modes.mode).toBe("off");
 	});
 });
 

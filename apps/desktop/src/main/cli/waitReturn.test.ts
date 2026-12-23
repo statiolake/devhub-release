@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { agentId, workspaceId } from "../../model/domain.js";
+import { agentId, workspaceId } from "../../model/ids.js";
 import type { NavigationSelection } from "../../model/appModel.js";
 import { WaitSelectionReturns } from "./waitReturn.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const A: NavigationSelection = {
 	context: {
@@ -22,7 +23,7 @@ const AGENT: NavigationSelection = {
 	},
 };
 
-const MARKER = "/tmp/devhub-wait-abc/marker";
+const MARKER = { marker: "/tmp/devhub-wait-abc/marker", machine: THIS_MACHINE };
 
 describe("what a --wait open goes back to", () => {
 	it("goes back to what was selected before the open", () => {
@@ -67,10 +68,19 @@ describe("what a --wait open goes back to", () => {
 
 	it("keeps nested waits apart", () => {
 		const returns = new WaitSelectionReturns();
-		const inner = "/tmp/devhub-wait-def/marker";
+		const inner = { ...MARKER, marker: "/tmp/devhub-wait-def/marker" };
 		returns.push(MARKER, A, B);
 		returns.push(inner, B, AGENT);
 		expect(returns.take(inner, AGENT)).toEqual(B);
+		expect(returns.take(MARKER, B)).toEqual(A);
+	});
+
+	it("is not ended by another machine that names the same marker", () => {
+		const returns = new WaitSelectionReturns();
+		returns.push(MARKER, A, B);
+		expect(
+			returns.take({ ...MARKER, machine: machineOfHost("box") }, B),
+		).toBeUndefined();
 		expect(returns.take(MARKER, B)).toEqual(A);
 	});
 });

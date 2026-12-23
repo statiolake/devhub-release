@@ -11,7 +11,7 @@ import {
 import { exec } from "@devhub/api/std/exec";
 import { logger } from "@devhub/api/std/log";
 
-const version: 4 = apiVersion;
+const version: 5 = apiVersion;
 
 function tree(files: readonly string[], interval: number): PageNode[] {
   return [
@@ -60,7 +60,7 @@ function tree(files: readonly string[], interval: number): PageNode[] {
       id: "diff",
       layout: "inline",
       old: { text: "a\n" },
-      new: { file: "/src/a.rs" },
+      new: { text: "b\n" },
       marks: [{ line: 1, side: "new", glyph: "•", tone: "accent" }],
       actions: [
         { name: "comment", label: "Comment", key: "c" },

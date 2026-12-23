@@ -46,6 +46,8 @@
  * so this is left as it is rather than papered over.
  */
 
+import type { Key } from "../../model/vimKeys.js";
+
 /** The macOS input source, as DevHub is allowed to touch it. */
 export interface InputSourcePort {
 	/**
@@ -57,8 +59,8 @@ export interface InputSourcePort {
 
 /** What the router says about the prefix. See `KeyRouter`. */
 export interface ArmingListener {
-	/** The prefix is armed, and stays so until it is completed or cancelled. */
-	armed(): void;
+	/** A sequence is armed, and stays so until it is completed or cancelled: said with each of its keys, `keys` all so far, and the `digits` that typed next select the row of the Sidebar they number. */
+	armed(keys: readonly Key[], digits: readonly number[]): void;
 	/** It is not armed any more, for whatever reason. */
 	disarmed(): void;
 }

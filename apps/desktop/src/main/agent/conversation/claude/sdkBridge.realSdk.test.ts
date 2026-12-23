@@ -173,7 +173,7 @@ describe("the SDK backend with the real Agent SDK", () => {
 				},
 			}) as never;
 		const errors: string[] = [];
-		const bridge = await runSdkBridge({
+		const bridge = runSdkBridge({
 			argv: [
 				"-p",
 				"--input-format",

@@ -1,10 +1,8 @@
-/**
- * `:s`, `:&`, `:&&`, `:~`, `&`, `g&`. Ported from devhubVim's
- * `parseSubstitute` cases (`vimText.test.ts`) and `vimSubstitute.test.ts`.
- */
+/** `:s`, `:&`, `:&&`, `:~`, `&`, `g&`. */
 
+import { noGitLines } from "../../gitLines";
 import { describe, expect, it } from "vitest";
-import { vim } from "../../testing/vim";
+import { vim } from "../../vim.testKit";
 import {
   endSubstitutePreview,
   expandReplacement,
@@ -139,7 +137,17 @@ describe(":s", () => {
     v.is("|a");
     const w = vim("|a");
     w.keys(":s<CR>");
+    expect(w.engine.message?.text).toBe("E33: 以前の置換がありません");
+    w.keys(":s//b/<CR>");
     expect(w.engine.message?.text).toBe("E35: 以前の検索パターンがありません");
+  });
+
+  it("a pattern that does not compile is the last search and the last substitute, as Vim's", () => {
+    for (const again of ["n", ":&&<CR>", ":s//z/<CR>"]) {
+      const v = vim("|a b").keys("/b<CR>0:s/a/x/<CR>:s/(/y/<CR>").keys(again);
+      expect(v.engine.message?.text).toMatch(/^E383: [^:]*: \(/u);
+      v.is("|x b");
+    }
   });
 
   it("n counts, p # l print, the report", () => {
@@ -194,10 +202,10 @@ describe(":& :&& :~ & g&", () => {
 
   it("& and g&", () => {
     const v = vim("|aa\naa\naa");
-    v.keys(":s/a/b/g<CR>j&").is("bb\n|ba\naa");
-    // g& keeps the flags of the last substitute (the `&` had none)
-    v.keys("g&").is("bb\nbb\n|ba");
-    v.keys(":s/a/c/g<CR>g&").is("bb\nbb\n|bc");
+    // Both keep the flags of the last substitute.
+    v.keys(":s/a/b/g<CR>j&").is("bb\n|bb\naa");
+    v.keys("g&").is("bb\nbb\n|bb");
+    v.keys(":2s/b/c/<CR>jg&").is("cb\ncc\n|cb");
   });
 
   it("\\& is the last substitute pattern in a range", () => {
@@ -213,7 +221,7 @@ describe("editor.incremental_command preview", () => {
     const host = {
       buffer: v.buffer,
       view: v.view,
-      option: (ref: { name: string }) => v.option(ref.name) as never,
+      option: (ref: { key: string }) => v.option(ref.key) as never,
     };
     const spans = [{ start: 1, end: 2 }];
     expect(previewSubstitute(host, spans, "/b/x/g")).toHaveLength(3);
@@ -236,7 +244,7 @@ describe("editor.incremental_command preview", () => {
       register: undefined,
       chars: [],
       line: undefined,
-      option: (ref) => v.option(ref.name) as never,
+      option: (ref) => v.option(ref.key) as never,
       get: (ref) => services.state.get(ref, v.buffer.id),
       set: () => undefined,
       message: () => undefined,
@@ -245,6 +253,7 @@ describe("editor.incremental_command preview", () => {
       fail: () => undefined,
       language: { id: "plaintext" },
       features: noLanguageFeatures,
+      gitLines: noGitLines,
       floats: noFloats,
       pickers: noPickers,
       prompts: noPrompts,
@@ -277,7 +286,7 @@ describe("editor.incremental_command preview", () => {
 });
 
 describe(":s///c asks for each match", () => {
-  it("y n a q l <Esc>, as devhubVim's", () => {
+  it("y n a q l <Esc>", () => {
     vim("|aaa\naa").keys(":%s/a/b/gc<CR>yny").is("bab\n|aa");
     vim("|aaa\naa").keys(":%s/a/b/gc<CR>ya").is("bbb\n|bb");
     vim("|aaa\naa").keys(":%s/a/b/gc<CR>nq").is("|aaa\naa");

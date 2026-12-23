@@ -1,0 +1,183 @@
+/*
+ * What is a frame's own (`docs/extensions.md`, "The UI parts"): the
+ * document's ground, and DevHub's floats on the platform's own elements,
+ * since a frame has no float layer of DevHub's: a menu or a popover is an
+ * element with `popover`, a dialog a `<dialog>`. Their looks are the
+ * primitives' (`macos.css`); here is only where they stand, and that they
+ * arrive and leave by the float's motion.
+ *
+ * It is written in DevHub's names; the build gives the frame the public ones
+ * (`scripts/build-frame-parts.mjs`).
+ */
+
+/* A frame has no title bar over it for a float to stand clear of. */
+:root {
+  --titlebar-height: 0px;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+:root {
+  --ground: var(--surface);
+}
+
+body {
+  background: var(--surface);
+  color: var(--primary);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* A row one level in is indented by one glyph and one gap. */
+.mac-list-row {
+  padding-inline-start: calc(
+    var(--space-2) + var(--level, 0) * (var(--icon-size) + var(--space-2))
+  );
+}
+
+/* The words after the glyph give way; what follows them stands at the end. */
+.mac-list-row > .mac-list-text {
+  flex: 1 1 auto;
+}
+
+/* A glyph beside words, and one in an icon button. */
+.mac-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.mac-icon::before {
+  font-size: var(--icon-size);
+}
+
+[data-size="small"] > .mac-icon {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+[data-size="small"] > .mac-icon::before {
+  font-size: var(--icon-size-small);
+}
+
+/* Tabs stand where the page puts them: only a strip along the page's top
+   edge has the pane's handle over its end, and leaves `--handle-span`. */
+.mac-inner-tabs {
+  padding-inline-end: var(--inset);
+}
+
+/* A splitter in a row (or a column) of the page's areas: the page's own box
+   gives it no room, and its grip is over the line between. */
+.mac-sash {
+  position: relative;
+  z-index: var(--z-raised);
+  flex: none;
+}
+
+.mac-sash[data-axis="row"] {
+  width: var(--inset);
+  align-self: stretch;
+}
+
+.mac-sash[data-axis="column"] {
+  height: var(--inset);
+  align-self: stretch;
+}
+
+/* ---------------------------------------------------- menu and popover */
+
+/* It hangs from what opened it (`popovertarget`, which is its anchor), on
+   the side that has the room for all its width, over or under it where
+   neither has, and stands clear of the frame's edge. */
+.mac-float[popover] {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(var(--float-width), calc(100vw - 2 * var(--space-2)));
+  max-height: min(60vh, var(--float-page-height));
+  margin: var(--space-1) var(--space-2) var(--space-1) 0;
+  border: 0;
+  overflow-y: auto;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --below,
+    --above;
+}
+
+@position-try --below {
+  margin-inline: var(--space-2);
+  position-area: block-end;
+}
+
+@position-try --above {
+  margin-inline: var(--space-2);
+  position-area: block-start;
+}
+
+.mac-float[popover]:not(:popover-open) {
+  display: none;
+}
+
+.mac-float[popover]:popover-open,
+dialog.mac-dialog[open] {
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* Leaving: half a rise down as it fades, still over the page. */
+.mac-float[popover],
+dialog.mac-dialog {
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    translate var(--motion-exit) var(--ease-exit),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+
+.mac-float[popover]:not(:popover-open),
+dialog.mac-dialog:not([open]) {
+  opacity: 0;
+  translate: 0 calc(var(--motion-rise) / 2);
+}
+
+/* --------------------------------------------------------------- dialog */
+
+dialog.mac-dialog {
+  position: fixed;
+  inset: 0 0 auto;
+  max-height: calc(100vh - 2 * var(--space-6));
+  margin: var(--space-6) auto 0;
+  border: 0;
+  color: var(--primary);
+}
+
+dialog.mac-dialog:not([open]) {
+  display: none;
+}
+
+dialog.mac-dialog::backdrop {
+  background: var(--scrim);
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+
+dialog.mac-dialog[open]::backdrop {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+dialog.mac-dialog:not([open])::backdrop {
+  opacity: 0;
+}

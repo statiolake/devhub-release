@@ -9,12 +9,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EmbedFileWire } from "../../ipc/conversation";
+import type { EmbedFileWire } from "../../ipc/embeds";
 import { ConversationActionsProvider } from "./ConversationContext";
 import type { ConversationActions } from "./ConversationContext";
 import { EMBED_POLL_MS, isLocalSource } from "./FileEmbed";
 import { Markdown } from "./Markdown";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 
 const SVG = (word: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><text>${word}</text></svg>`;
@@ -90,6 +90,11 @@ describe("a file an answer embeds", () => {
     const image = await screen.findByRole("img", { name: "the plot" });
     expect(image.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
     expect(actions.readEmbedFile).toHaveBeenCalledWith("/w/out/plot.png");
+    // It is headed by what the answer calls it, its path in the tooltip.
+    expect(screen.getByRole("button", { name: "the plot" })).toHaveAttribute(
+      "title",
+      "out/plot.png をエディタで開く",
+    );
     // A picture has no source to toggle to.
     expect(screen.queryByRole("button", { name: "ソースを表示" })).toBeNull();
   });
@@ -151,6 +156,42 @@ describe("a file an answer embeds", () => {
         ),
       ).toContain("after"),
     );
+  });
+
+  it("stays as drawn once its files can no longer be read, and one not drawn yet says why", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const drawn = filesAt({ "/w/arch.svg": file(SVG("drawn"), "1") });
+    // The second file's bytes never arrive.
+    const read = drawn.readEmbedFile;
+    const live: ConversationActions = {
+      ...drawn,
+      resolvePaths: (_cwd, paths) =>
+        Promise.resolve(paths.map((path) => `/w/${path}`)),
+      readEmbedFile: (path) =>
+        path === "/w/late.svg" ? new Promise(() => undefined) : read(path),
+    };
+    const page = (actions: ConversationActions) => (
+      <ConversationActionsProvider value={actions}>
+        <Markdown
+          source={"![](arch.svg)\n\n![](late.svg)\n"}
+          streaming={false}
+        />
+      </ConversationActionsProvider>
+    );
+    const { rerender } = render(page(live));
+    await screen.findByRole("img", { name: "SVG 画像" });
+
+    rerender(page({ ...live, filesGone: "このファイルは読めません。" }));
+    expect(screen.getByRole("img", { name: "SVG 画像" })).toBeInTheDocument();
+    expect(screen.getByText(/このファイルは読めません/)).toHaveTextContent(
+      "埋め込みなし: late.svg — このファイルは読めません。",
+    );
+    // Nobody is left to say whether it changed.
+    vi.mocked(drawn.embedSignature).mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(EMBED_POLL_MS * 2);
+    });
+    expect(drawn.embedSignature).not.toHaveBeenCalled();
   });
 
   it("is a link to the file inside a line of text when there is no picture to draw", async () => {

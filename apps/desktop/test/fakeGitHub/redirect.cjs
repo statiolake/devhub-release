@@ -1,6 +1,6 @@
 // `node --require` hook: sends a process's fetch() calls to
 // https://api.github.com to $FAKE_GITHUB_URL instead. DevHub's main process
-// has no knob for GitHub's API base (`shell/githubRest.ts`, `shell/github.ts`
+// has no knob for GitHub's API base (`shell/githubRest.ts`, `shell/githubGraphQl.ts`
 // name it), so an isolated DevHub is pointed at the fake with
 // NODE_OPTIONS="--require <this file>".
 const target = process.env.FAKE_GITHUB_URL;

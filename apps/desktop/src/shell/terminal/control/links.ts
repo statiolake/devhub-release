@@ -3,25 +3,26 @@
  * 8 hyperlink, which the engine reads per cell and the frames carry
  * (`VtRow.links`), and a URL written as plain text, found on its row the
  * way Ghostty and iTerm find one. Which schemes DevHub hands to the system
- * is `openableLink`.
+ * is `printedLink` (`model/outsideLinks.ts`).
  *
  * Pure.
  */
 
+import { printedLink } from "../../../model/outsideLinks";
 import { findUrls } from "../../../model/urlText";
 import type { FileRange } from "../../../ipc/conversation";
 import {
   issueMentions,
-  issueName,
   issueReferenceUrl,
   readIssueMentions,
   type IssueContext,
 } from "../../../model/issueReferences";
+import { issueName } from "../../../model/github";
 import { linkSpans } from "../../conversation/textLinks";
 import type { Cell, Rows } from "./selection";
 
 /** A link's cells, both ends inclusive, in reading order, and its URI. */
-export interface LinkSpan {
+export interface CellLink {
   readonly uri: string;
   readonly start: Cell;
   readonly end: Cell;
@@ -39,7 +40,7 @@ export function linkSpan(
   ids: (x: number, y: number) => number,
   uri: (id: number) => string | undefined,
   at: Cell,
-): LinkSpan | undefined {
+): CellLink | undefined {
   const id = ids(at.x, at.y);
   const target = id === 0 ? undefined : uri(id);
   if (target === undefined) return undefined;
@@ -73,13 +74,13 @@ export function linkSpan(
  * the terminal wrapped is found whole. Where it ends is DevHub's one rule
  * (`model/urlText.ts`): Japanese or a full-width bracket after it is not
  * its, and a `)` closes only a `(` it holds, as Ghostty takes
- * `https://en.wikipedia.org/wiki/Foo_(bar)`. Only what `openableLink`
- * opens is found: a `devhub:` link printed by a program is text here.
+ * `https://en.wikipedia.org/wiki/Foo_(bar)`. Only what `printedLink` lets
+ * open is found: a `devhub:` link printed by a program is text here.
  */
-export function plainUrlAt(rows: Rows, at: Cell): LinkSpan | undefined {
+export function plainUrlAt(rows: Rows, at: Cell): CellLink | undefined {
   const line = lineAround(rows, at);
   for (const url of findUrls(line.text)) {
-    if (!openableLink(url.href)) continue;
+    if (printedLink(url.href).kind === "refused") continue;
     const cells = cellsOf(rows, line, url.start, url.end, at);
     if (cells !== undefined) return { uri: url.href, ...cells };
   }
@@ -125,7 +126,7 @@ export function plainIssueAt(
   rows: Rows,
   at: Cell,
   context: IssueContext,
-): LinkSpan | undefined {
+): CellLink | undefined {
   const here = lineAround(rows, at);
   const index = issueMentions(here.text).findIndex(
     (one) =>
@@ -153,7 +154,11 @@ export function plainIssueAt(
   const uri = issueReferenceUrl(repository, mention.number, undefined);
   const cells = cellsOf(rows, here, mention.start, mention.end, at);
   if (uri === undefined || cells === undefined) return undefined;
-  return { uri, names: issueName(repository, mention.number), ...cells };
+  return {
+    uri,
+    names: issueName({ ...repository, number: mention.number }),
+    ...cells,
+  };
 }
 
 /** The last row of the line row `y` is in: the soft-wrapped rows it goes on in. */
@@ -206,16 +211,6 @@ function cellsOf(
       ? { x: lastAt.x + 1, y: lastAt.y }
       : lastAt;
   return { start: first, end };
-}
-
-/**
- * Whether DevHub hands a terminal's link to the system: the web, mail and
- * FTP. Anything else (`file:`, a custom scheme an app registered) could
- * open or run something on this machine from text a program printed; it is
- * refused, and said.
- */
-export function openableLink(uri: string): boolean {
-  return /^(https?:\/\/|mailto:|ftp:\/\/)/i.test(uri);
 }
 
 /** The cells of a span, per row, to underline. */

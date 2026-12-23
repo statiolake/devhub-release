@@ -1,0 +1,479 @@
+/* What is asked of the person in the transcript: a permission, a question,
+   a form, a credential. */
+
+/* What stands in the flow as a thing of its own (a question or a permission,
+   a workflow, a subagent, a message the person did not send) is a card
+   (`.mac-card`). What a card is waiting on is said by its mark and words,
+   never by its edge. */
+
+.conversation-request {
+  margin-top: var(--space-2);
+}
+
+.conversation-request-eyebrow {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-1);
+  color: var(--status-waiting);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  gap: var(--space-2);
+}
+
+/* A dot that breathes while the card waits. */
+.conversation-request-eyebrow::before,
+.conversation-waiting-mark,
+.conversation-activity-waiting {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--status-waiting);
+  content: "";
+}
+
+.conversation-request-eyebrow::before,
+.conversation-waiting-mark {
+  animation: conversation-breathe calc(1.6s * var(--motion-travel))
+    var(--ease-standard) infinite;
+}
+
+@keyframes conversation-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+
+.conversation-request-title {
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}
+
+/* A known tool's request: what the call is for, as the sentence it is, over
+   the exact thing it acts on (`toolRequest.ts`). */
+.conversation-request-heading {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.conversation-request-reason,
+.conversation-request-cwd {
+  margin: var(--space-1) 0;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+
+/* What makes the call riskier than its target says (outside the sandbox). */
+.conversation-request-cwd[data-warning] {
+  color: var(--severity-error);
+}
+
+/* What the call acts on — the command, the input, the diff — in a band of
+   its own that scrolls inside, both ways, past a height the whole card fits
+   in, so a 300-line script never takes the answers below the window. The
+   band is at most 40% of the view, as the composer's field is; in a short
+   window, at most what the view has left once the composer (about 170px)
+   and the rest of the card (about 150px: its caption, heading, answers and
+   padding) are drawn — the words give way, never the answers — and never
+   under three lines. What it holds wraps, as tool input does everywhere in
+   the transcript (a long URL or base64 token breaks anywhere): a command is read, not scrolled along.
+   It takes the keyboard, so the arrow and page keys scroll it. */
+.conversation-request-scroll {
+  max-height: max(3lh, min(40vh, 100vh - 320px));
+  overflow: auto;
+  /* Scrolled to its end, a wheel stops there: the transcript behind it does
+     not take the rest of the gesture. */
+  overscroll-behavior: contain;
+  border-radius: var(--radius-medium);
+  margin-top: var(--space-2);
+  background: var(--sunken);
+}
+
+.conversation-request-scroll > :is(pre, .conversation-diff) {
+  overflow: visible;
+  margin: 0;
+  background: none;
+}
+
+/* A plan is read, so its words stand off the band's edge as a page's do. */
+.conversation-request-scroll > .conversation-markdown {
+  padding: var(--space-2) var(--space-3);
+}
+
+/* The answers: under what the request asks, and never out of the card. A
+   row of them wraps, and one too long for the row — an "Always allow" rule
+   that carries a long command — takes a line of its own as wide as the card
+   and wraps its words. */
+.conversation-request-choices {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+/* An answer is the one button (`mac-button`), the answer Return gives the
+   primary one. All it adds is that a long one (an "Always allow" rule that
+   carries a command) gives way to the card's width and wraps its words. */
+.conversation-request-choice {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  white-space: normal;
+}
+
+/* The key that goes to the card, while the composer has the keys: on the
+   first card, which is the one it goes to. */
+.conversation-request-way {
+  margin-left: auto;
+  color: var(--secondary);
+  font-weight: var(--weight-regular);
+  visibility: hidden;
+}
+
+.conversation-surface:has(.conversation-composer-input:focus:not([data-lent]))
+  .conversation-request-way:not(
+    .conversation-request ~ .conversation-request *,
+    .conversation-entry:has(.conversation-request) ~ .conversation-entry *
+  ) {
+  visibility: visible;
+}
+
+/* The key that does it, on what it does (`data-key`, `requestKeys.ts`): on an
+   answer (`.mac-button`, `buttons.css`) and at the end of an option's row, only while the card has the
+   keyboard and the key does it. In a field a digit is
+   a word's, so none is drawn; an option's is drawn in the question the digits
+   pick in, the first until the keyboard is in another. Its room is there all
+   along: nothing moves as the keyboard comes and goes. */
+.conversation-question .mac-list-row::after {
+  flex: none;
+  margin-left: var(--space-1);
+  content: attr(data-key) / "";
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-request:not(:has([data-held])):not(:focus-within, [data-held])
+  [data-key]::after,
+.conversation-request:has(
+    :is(textarea, input:not(.conversation-question-control)):focus
+  )
+  [data-key]:not([type="submit"])::after,
+.conversation-request:has(.conversation-question :is(:focus, [data-held]))
+  .conversation-question:not(:has(:focus, [data-held]))
+  .mac-list-row::after,
+.conversation-request:not(:has(.conversation-question :is(:focus, [data-held])))
+  .conversation-question
+  + .conversation-question
+  .mac-list-row::after {
+  visibility: hidden;
+}
+
+/* What has the keys while the composer has the focus for it (`cardHold.ts`)
+   has the focus mark, and the composer neither it nor a caret. */
+.conversation-question-control[data-held],
+.conversation-request[data-held] {
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
+}
+
+.conversation-composer-box:has(> * > [data-lent]) {
+  outline: none;
+}
+
+.conversation-composer-input[data-lent] {
+  caret-color: transparent;
+}
+
+/* Stacked, every one starts at the same edge, however many lines it has: its
+   label has no middle to keep, and its key is at the other edge. */
+.conversation-request-choices[data-column] > .conversation-request-choice {
+  justify-content: flex-start;
+}
+
+.conversation-request-choices[data-column]
+  > .conversation-request-choice::before {
+  content: none;
+}
+
+/* Between phrases, and inside a word only where it is wider than the card. */
+.conversation-request-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  text-align: start;
+}
+
+/* The send key is as long as a word: where both do not fit on a line it goes
+   under the answer's words before one of them is broken for it. */
+.conversation-request-choices[data-column]
+  > .conversation-request-choice:not([data-digit]) {
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+
+.conversation-request-choices[data-column]
+  > .conversation-request-choice:not([data-digit])
+  > .conversation-request-label {
+  max-width: 100%;
+  flex: 1 1 min-content;
+  overflow-wrap: break-word;
+}
+
+/* DevHub's own question about a secret (`CredentialQuestionCard.tsx`): its
+   words keep their lines, and what the person types is the one field under
+   a small caption, with the checkbox that keeps it. */
+.conversation-credential-words {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.conversation-credential-input {
+  display: grid;
+  margin-top: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-1);
+}
+
+.conversation-credential-remember {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.conversation-request-text textarea {
+  width: 100%;
+  margin-top: var(--space-2);
+  resize: vertical;
+}
+
+/* An elicitation's page to visit, and its form: each field a small caption
+   over its control, as a question's header over its options, and what is
+   wrong with it under it in the danger colour. */
+.conversation-request-url {
+  margin: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.conversation-request-form {
+  max-width: 36em;
+}
+
+.conversation-form-field {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-2);
+}
+
+.conversation-form-input {
+  margin-top: var(--space-1);
+}
+
+.conversation-form-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.conversation-question {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: var(--space-2) 0 0;
+  container-type: inline-size;
+}
+
+.conversation-request-questions
+  > .conversation-question
+  + .conversation-question {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line-soft);
+  margin-top: var(--space-3);
+}
+
+.conversation-question-top {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-1);
+  gap: var(--space-2);
+}
+
+/* An elicitation field's caption. */
+.conversation-form-label {
+  padding: 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-question-step {
+  margin-left: auto;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-question-words {
+  margin: 0 0 var(--space-2);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.conversation-question-options {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--row-gap);
+}
+
+.conversation-question-options:has(.conversation-question-description)
+  > :is(.conversation-question-option, .conversation-question-other-row) {
+  min-height: var(--row-height-double);
+}
+
+/* The option whose preview is shown beside the list is the one pointed at; it
+   is not chosen by that. */
+.conversation-question-option[data-shown]:not([data-current]) {
+  background: var(--wash);
+}
+
+/* The radio or checkbox is there for the keyboard, and the row shows its
+   state: the control lies over the whole row with nothing drawn of its own,
+   so the focus mark it takes (the one `:focus-visible` rule) is the row's
+   edge. The row is what it lies over: with none of its own it would stand at
+   the top of the conversation, and taking the focus would scroll there. */
+.mac-list-row:has(> .conversation-question-control) {
+  position: relative;
+}
+
+.conversation-question-control {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* What a row takes, said before anything is picked: a ring where one is, a
+   box where several are, as the checkbox is drawn (`.mac-checkbox`). */
+.conversation-question-mark {
+  display: inline-flex;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--accent-ink);
+}
+
+[data-kind="checkbox"] > .conversation-question-mark {
+  border-radius: var(--radius-small);
+}
+
+.conversation-question-mark:has(> svg) {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+.conversation-question-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-question-label {
+  overflow-wrap: anywhere;
+}
+
+.conversation-question-description {
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+/* Other: a row like the options, its field borderless inside it; the row
+   is the field's box (`.mac-field-box`), so the caret's mark is the row's
+   edge, as a focused option's is. */
+.conversation-question-other {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  resize: none;
+}
+
+.conversation-question-note {
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+/* A single-select question whose options carry previews: the options on the
+   left, the preview of the one pointed at, focused or picked on the right —
+   or under them, when the card is narrow. */
+.conversation-question-body[data-previewed] {
+  display: grid;
+  align-items: start;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+@container (max-width: 34em) {
+  .conversation-question-body[data-previewed] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A preview is Markdown in a monospace box: an ASCII mockup keeps its columns
+   (no line is wrapped or its spaces folded), and a long one scrolls inside
+   the box rather than growing the card. */
+.conversation-question-preview {
+  min-width: 0;
+  max-height: 22lh;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  line-height: var(--leading-code);
+  overflow: auto;
+}
+
+.conversation-question-preview .conversation-markdown * {
+  font-family: inherit;
+}
+
+.conversation-question-preview .conversation-markdown :is(p, li, td, th) {
+  white-space: pre;
+}
+
+.conversation-question-no-preview {
+  margin: 0;
+  color: var(--secondary);
+}
+
+/* An answered call's questions, in its fold for reference. */
+.conversation-question-record {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.conversation-question-record > .conversation-question:first-child {
+  margin-top: var(--space-1);
+}

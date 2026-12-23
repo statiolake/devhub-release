@@ -1,8 +1,9 @@
 /**
- * An Agent's goal: an objective its CLI keeps working toward across turns,
- * by itself, until it is met, paused, cleared or out of budget.
+ * An Agent's goal: an objective it keeps working toward across turns, by
+ * itself, until it is met, paused, cleared or out of budget.
  *
- * Both CLIs have one, each its own (`docs/agent-gui.md`, "A goal"):
+ * Every GUI Agent has one, set, drawn and asked about the same way
+ * (`docs/agent-gui.md`, "A goal"); whose it is differs (`GoalControls.by`):
  *
  * - Codex's thread goal (`thread/goal/set`, `thread/goal/clear`, and the
  *   `thread/goal/updated` and `thread/goal/cleared` notifications of
@@ -13,21 +14,37 @@
  *   Claude would stop, sending it back to work while it is not met. The CLI
  *   reports it as `active_goal` (the condition, how many checks found it
  *   unmet, and the last one's reason), and `null` once it is cleared or met.
+ * - DevHub's own, for a CLI that has none (ACP): its keeper
+ *   (`main/agent/conversation/goalKeeper.ts`) has `quick_text` judge the
+ *   conversation after each turn and sends the Agent back to work.
  *
- * The goal is the CLI's: DevHub keeps no copy of it beyond the last report
- * (`Transcript.goal`), and sets, pauses or clears it only by asking the CLI
- * (`GoalRequest`). This module is the one reading of a `/goal` line, for the
- * composer and `devhub --tell agent goal` alike, and the one wording of a
- * goal's status.
+ * A CLI's goal is the CLI's: DevHub keeps no copy of it beyond the last
+ * report (`Transcript.goal`), and sets, pauses or clears it only by asking
+ * the CLI (`GoalRequest`). This module is the one reading of a `/goal` line,
+ * for the composer and `devhub --tell agent goal` alike, and the one wording
+ * of a goal's status.
  */
 
-/** A goal's status, one vocabulary for both CLIs (Codex's `ThreadGoalStatus`). */
+import { timeLength, tokenCount } from "./amounts.js";
+import { clockTime } from "./clockTime.js";
+
+/**
+ * A goal's status, one vocabulary for all: Codex's `ThreadGoalStatus`, and
+ * the keeper's own four. `checking`: active, its last turn being judged.
+ * `check-waiting`: that judgement could not be had, and is asked for again by
+ * itself (`AgentGoal.retryAt`). `check-failed`: nor could it then.
+ * `check-limited`: as many checks as it may take found it unmet.
+ */
 export type GoalStatus =
   | "active"
+  | "checking"
   | "paused"
   | "blocked"
   | "usage-limited"
   | "budget-limited"
+  | "check-waiting"
+  | "check-failed"
+  | "check-limited"
   | "complete";
 
 export interface AgentGoal {
@@ -35,27 +52,34 @@ export interface AgentGoal {
   readonly objective: string;
   /** Claude's goal is `active` while it is set: it reports no other status. */
   readonly status: GoalStatus;
-  /** Tokens spent on it so far (Codex). */
+  /** Tokens spent on it so far (Codex, DevHub's where the CLI reports them). */
   readonly tokensUsed: number | undefined;
-  /** The most it may spend (Codex), when one was given. */
+  /** The most it may spend, when one was given. */
   readonly tokenBudget: number | undefined;
   /** Seconds of work spent on it so far (Codex). */
   readonly timeUsedSeconds: number | undefined;
-  /** How many checks found the condition unmet (Claude's `iterations`). */
+  /** How many checks found it unmet (Claude's `iterations`, DevHub's). */
   readonly checks: number | undefined;
-  /** Why the last check found it unmet, in the check's words (Claude). */
+  /**
+   * Why it stands as it does: the last check's words (Claude, DevHub), or
+   * what stopped DevHub's.
+   */
   readonly lastReason: string | undefined;
+  /** When a check that failed is asked for again (epoch ms): `check-waiting` alone. */
+  readonly retryAt?: number;
 }
 
 /**
- * What the person can ask of the Agent's goal beyond setting and clearing
- * it, as its CLI allows. Absent (`SessionFacts.goals`) for a CLI that has no
- * goal.
+ * Whose the Agent's goal is, and what the person can ask of it beyond
+ * setting and clearing it. Absent (`SessionFacts.goals`) for a Claude Code
+ * that lists no `/goal`.
  */
 export interface GoalControls {
-  /** Pause and resume (Codex). Claude pauses by itself and goes on with the next message. */
+  /** `cli`: asked of the CLI. `devhub`: DevHub's keeper's; the CLI has none. */
+  readonly by: "cli" | "devhub";
+  /** Pause and resume (Codex, DevHub). Claude pauses by itself and goes on with the next message. */
   readonly pause: boolean;
-  /** A token budget (Codex). */
+  /** A token budget: Codex, and DevHub's where the CLI reports what a turn spent. */
   readonly budget: boolean;
 }
 
@@ -77,6 +101,15 @@ export const GOAL_COMMAND = "goal";
 export const GOAL_USAGE = "/goal <目標> で目標を決め、/goal clear で外します。";
 
 const BUDGET_FLAG = "--budget";
+
+/** What may follow `/goal`, by what the goal takes. */
+export function goalHint(controls: GoalControls): string {
+  return [
+    `${controls.budget ? `[${BUDGET_FLAG} <トークン数>] ` : ""}<目標>`,
+    ...(controls.pause ? ["pause", "resume"] : []),
+    "clear",
+  ].join(" | ");
+}
 
 /**
  * The words after `/goal`, as a request: `clear`, `pause` and `resume`
@@ -149,7 +182,9 @@ export function goalRefused(
     request.tokenBudget !== undefined &&
     !controls.budget
   )
-    return "このエージェントの目標にはトークンの上限を付けられません。--budget を外して送り直してください。";
+    return controls.by === "devhub"
+      ? "このエージェントは使ったトークン数を報告していないため、トークンの上限を守れません。--budget を外して送り直してください。"
+      : "このエージェントの目標にはトークンの上限を付けられません。--budget を外して送り直してください。";
   return undefined;
 }
 
@@ -172,16 +207,49 @@ export function goalLine(request: GoalRequest): string {
 
 const STATUS_WORDS: Readonly<Record<GoalStatus, string>> = {
   active: "取り組み中",
+  checking: "確認中…",
   paused: "一時停止中",
   blocked: "行き詰まり",
-  "usage-limited": "利用上限で停止中",
+  "usage-limited": "使用上限で停止中",
   "budget-limited": "トークンの上限に到達",
+  "check-waiting": "確認に失敗、再試行待ち",
+  "check-failed": "確認に失敗",
+  "check-limited": "確認回数の上限に到達",
   complete: "達成",
 };
 
 /** A status as the person reads it. */
 export function goalStatusWords(status: GoalStatus): string {
   return STATUS_WORDS[status];
+}
+
+/** Whether a goal in this status is over: nothing resumes it, only another goal. */
+export function goalOver(status: GoalStatus): boolean {
+  return (
+    status === "complete" ||
+    status === "budget-limited" ||
+    status === "check-limited"
+  );
+}
+
+/** Whether the Agent goes on toward a goal in this status by itself, now or once what holds it is over. */
+export function goalGoesOn(status: GoalStatus): boolean {
+  return (
+    status === "active" ||
+    status === "checking" ||
+    status === "check-waiting" ||
+    status === "usage-limited"
+  );
+}
+
+/** Whether a goal in this status is being worked on now: the Agent at it, or its end being checked. */
+export function goalAtWork(status: GoalStatus): boolean {
+  return status === "active" || status === "checking";
+}
+
+/** Whether resuming a goal in this status is asking again for the check that could not be had. */
+export function resumeChecksAgain(status: GoalStatus): boolean {
+  return status === "check-failed" || status === "check-waiting";
 }
 
 /** The requests a goal in this status offers as buttons, in the order they are drawn. */
@@ -191,22 +259,40 @@ export function goalActions(
 ): readonly Exclude<GoalRequest["action"], "set">[] {
   const pause = !controls.pause
     ? []
-    : goal.status === "active"
+    : goalAtWork(goal.status)
       ? (["pause"] as const)
-      : goal.status === "complete" || goal.status === "budget-limited"
+      : goalOver(goal.status)
         ? []
         : (["resume"] as const);
   return [...pause, "clear"];
 }
 
-/** Seconds as the person reads a duration: `45 秒`, `12 分`, `3 時間 5 分`. */
-export function goalDuration(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  if (whole < 60) return `${whole} 秒`;
-  const minutes = Math.floor(whole / 60);
-  if (minutes < 60) return `${minutes} 分`;
-  const hours = Math.floor(minutes / 60);
-  return minutes % 60 === 0
-    ? `${hours} 時間`
-    : `${hours} 時間 ${minutes % 60} 分`;
+/** When its failed check is tried again, and what the goal has spent, as one line: `12k / 200k トークン · 8 分`, `3 回の確認で未達`, `DevHub が確認`. */
+export function goalFacts(
+  goal: AgentGoal,
+  controls: GoalControls | undefined,
+  now: number,
+): string | undefined {
+  const parts: string[] = [];
+  if (goal.retryAt !== undefined)
+    parts.push(`次回 ${clockTime(goal.retryAt, now)}`);
+  if (goal.tokensUsed !== undefined)
+    parts.push(
+      goal.tokenBudget === undefined
+        ? `${tokenCount(goal.tokensUsed)} トークン`
+        : `${tokenCount(goal.tokensUsed)} / ${tokenCount(goal.tokenBudget)} トークン`,
+    );
+  if (goal.timeUsedSeconds !== undefined)
+    parts.push(timeLength(goal.timeUsedSeconds * 1000));
+  // Met, what was unmet before it is no longer how it stands.
+  const unmet =
+    goal.status !== "complete" && goal.checks !== undefined && goal.checks > 0;
+  if (controls?.by === "devhub")
+    parts.push(
+      unmet
+        ? `DevHub が ${String(goal.checks)} 回確認して未達`
+        : "DevHub が確認",
+    );
+  else if (unmet) parts.push(`${String(goal.checks)} 回の確認で未達`);
+  return parts.length === 0 ? undefined : parts.join(" · ");
 }

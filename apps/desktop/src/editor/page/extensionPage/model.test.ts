@@ -21,7 +21,7 @@ import {
   revealRow,
   setFilter,
   visibleRows,
-  type PageState,
+  type ExtensionPageState,
   type PageStep,
 } from "./model";
 
@@ -34,7 +34,7 @@ const row = (id: string, more: Partial<ListRow> = {}): ListRow => ({
 const files = (rows: readonly ListRow[], more: Partial<ListNode> = {}) =>
   ({ type: "list", id: "files", rows, ...more }) as const;
 
-function keys(state: PageState, typed: readonly string[]): PageStep {
+function keys(state: ExtensionPageState, typed: readonly string[]): PageStep {
   let last: PageStep = { state, effects: [] };
   const effects = [];
   for (const key of typed) {
@@ -44,7 +44,7 @@ function keys(state: PageState, typed: readonly string[]): PageStep {
   return { ...last, effects };
 }
 
-const focus = (state: PageState, list = "files") =>
+const focus = (state: ExtensionPageState, list = "files") =>
   state.lists.get(list)?.focus;
 
 const tree = [
@@ -137,7 +137,7 @@ describe("the page's keys", () => {
     expect(keys(s, [" "]).effects).toEqual([
       { type: "action", name: "viewed", item: { node: "files", row: "a" } },
     ]);
-    expect(refusedActions(s)).toEqual(["typo (<Ecs>)"]);
+    expect(refusedActions(s)).toEqual(["typo（<Ecs>）"]);
     // A toolbar's button is pressed by the space typed too.
     const bar = page([
       {
@@ -169,7 +169,7 @@ describe("the page's keys", () => {
       ]);
     // `<Esc>` alone is refused: it leaves a field and a filter.
     expect(keys(s, ["<Esc>"]).effects).toEqual([]);
-    expect(refusedActions(s)).toEqual(["leave (<Esc>)"]);
+    expect(refusedActions(s)).toEqual(["leave（<Esc>）"]);
     const plain = page();
     expect(keys(plain, ["q"]).beep).toBe(true);
     expect(keys(plain, [":"]).effects).toEqual([]);
@@ -200,6 +200,17 @@ describe("the page's keys", () => {
     expect(keys(s, ["<Tab>"]).state.region).toBe("other");
     expect(keys(s, ["<Tab>", "<Tab>"]).state.region).toBe("files");
     expect(keys(s, ["<S-Tab>"]).state.region).toBe("other");
+    // A region that is gone leaves the keys to the one in its place.
+    const later = keys(s, ["<Tab>"]).state;
+    const bar = (id: string): PageNode => ({
+      type: "toolbar",
+      id,
+      items: [{ kind: "button", action: "again", label: "Again" }],
+    });
+    expect(renderPage(later, [files([row("a")]), bar("failed")]).region).toBe(
+      "failed",
+    );
+    expect(renderPage(later, [files([row("a")])]).region).toBe("files");
   });
 });
 
@@ -264,7 +275,7 @@ describe("sections, menus, toolbars and g?", () => {
     ],
     ...more,
   });
-  const ids = (s: PageState) =>
+  const ids = (s: ExtensionPageState) =>
     visibleRows(sections(), s.lists.get("files")!).map(
       (one) => `${one.heading ? "#" : ""}${one.row.id}@${String(one.depth)}`,
     );
@@ -364,7 +375,7 @@ describe("sections, menus, toolbars and g?", () => {
       question: {
         question: "Scope",
         choices: [
-          { label: "All", detail: "current" },
+          { label: "All", detail: "現在の値" },
           {
             label: "Mine",
             effect: {
@@ -417,7 +428,7 @@ describe("sections, menus, toolbars and g?", () => {
         ],
       },
     ]);
-    expect(refusedActions(s)).toEqual(["b (<Esc>)"]);
+    expect(refusedActions(s)).toEqual(["b（<Esc>）"]);
     expect(keys(s, [":"]).effects).toEqual([
       { type: "action", name: "a", item: { node: undefined } },
     ]);
@@ -434,6 +445,18 @@ describe("sections, menus, toolbars and g?", () => {
     expect(keys(s, ["I"]).effects).toEqual([
       { type: "action", name: "init", item: {} },
     ]);
+  });
+
+  it("a wait's buttons are none, whatever it was given", () => {
+    const s = page([
+      {
+        type: "empty",
+        state: "waiting",
+        message: "Reading",
+        buttons: [{ action: "init", label: "Init", key: "I" }],
+      },
+    ]);
+    expect(keys(s, ["I"]).effects).toEqual([]);
   });
 });
 
@@ -503,7 +526,7 @@ describe("forms, tables and splits", () => {
     const asked = keys(s, ["G", "k", "<CR>"]).effects[0];
     expect(asked).toMatchObject({
       type: "ask",
-      question: { question: "Mode", choices: [{ detail: "current" }, {}] },
+      question: { question: "Mode", choices: [{ detail: "現在の値" }, {}] },
     });
     expect(keys(s, ["G", "<CR>"]).effects).toEqual([
       { type: "action", name: "run", item: { node: "opts" } },
@@ -534,7 +557,7 @@ describe("forms, tables and splits", () => {
     ],
     ...more,
   });
-  const order = (s: PageState) =>
+  const order = (s: ExtensionPageState) =>
     sortedRows(s.regions[0] as never, s.tables.get("runs")!).map((r) => r.id);
 
   it("moves a table's rows and sorts by the column with s", () => {
@@ -596,7 +619,7 @@ describe("forms, tables and splits", () => {
   });
 });
 
-describe("a code or diff view's keys (XT9, XV1)", () => {
+describe("a code or diff view's keys", () => {
   const diff: PageNode = {
     type: "diffView",
     id: "file",
@@ -669,14 +692,14 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
   });
 });
 
-describe("a web frame's region (XT14)", () => {
+describe("a web frame's region", () => {
   const frame: PageNode = {
     type: "frame",
     id: "vis",
     source: { served: "f1", path: "index.html" },
   };
 
-  it("is entered by <CR>, not by being the region", () => {
+  it("is entered from inside the page by <CR>, not by <Tab> reaching it", () => {
     const s = keys(page([files(tree), frame]), ["<Tab>"]).state;
     expect(s.region).toBe("vis");
     expect(pageKey(s, "<CR>").effects).toEqual([

@@ -2,7 +2,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { APP_ROOT, nativeHelperPath } from "./appRoot.js";
+import { APP_ROOT, cliBinaryPath, nativeHelperPath } from "./appRoot.js";
 
 describe("APP_ROOT", () => {
 	it("is apps/desktop in a checkout", () => {
@@ -14,6 +14,15 @@ describe("APP_ROOT", () => {
 	it("is where every native helper is looked for", () => {
 		expect(nativeHelperPath("devhub-footprint")).toBe(
 			join(APP_ROOT, "out", "native", "devhub-footprint"),
+		);
+	});
+
+	it("is where the build leaves the devhub binary, by platform", () => {
+		expect(cliBinaryPath("darwin-arm64")).toBe(
+			join(APP_ROOT, "out", "cli", "darwin-arm64", "devhub"),
+		);
+		expect(cliBinaryPath()).toBe(
+			cliBinaryPath(`${process.platform}-${process.arch}`),
 		);
 	});
 });

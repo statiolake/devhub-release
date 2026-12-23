@@ -10,7 +10,8 @@
  * pile up or blink, one that is resolved goes, one the person put away stays
  * away while it stands, and a button does what main said it does.
  *
- * The stack has no model, so this mounts no provider and no client.
+ * Of the window's Model the stack reads one thing: whether a dialog or a picker
+ * stands (`held`).
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -21,21 +22,27 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  DEFAULT_NOTICE_SECONDS,
-  type NoticeSettingsWire,
-  type ToastWire,
-} from "../../ipc/contract";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NoticeSettingsWire, ToastWire } from "../../ipc/notices";
 import { NoticeJournal } from "../../main/diagnostics/notices";
 import {
   NoticeBoard,
   type ConditionNotice,
-  type Notice,
+  type BoardNotice,
 } from "../../main/shell/noticeBoard";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import type { OpenModal } from "../../ipc/modals";
+import { seedModel } from "../model/model.fixture";
+import { keptClear } from "./clearPlaces";
 import { ToastsApp } from "./ToastsApp";
+import { GENERAL } from "../../model/configTables/general";
+
+/** How long a toast stays up without the setting. */
+const HIDE_AFTER_SECONDS = GENERAL.keys.notice_seconds.default;
 
 const GH_MISSING = "`gh` is not on the PATH DevHub was given.";
+
+const SIZE = { width: 1200, height: 800 };
 
 /** Main's board and the stack, joined by the wire `ShellBridge.notices` is. */
 function mount(
@@ -57,20 +64,22 @@ function mount(
   window.devhub = {
     notices: {
       onNotices: (listener: (toasts: readonly ToastWire[]) => void) => {
+        listening += 1;
         drawn = listener;
+        // It is told what is on screen as it begins to listen.
+        drawn(board.toasts());
         return () => undefined;
       },
       onNoticeSettings: (listener: (next: NoticeSettingsWire) => void) => {
         settings = listener;
         return () => undefined;
       },
-      reportListening: () => {
-        listening += 1;
-        // Main answers with what is on screen.
-        drawn(board.toasts());
-      },
-      act: (id: number, index: number) => {
-        board.act(id, index);
+      act: (
+        id: number,
+        index: number,
+        typed?: { text: string; remember: boolean },
+      ) => {
+        board.act(id, index, typed);
       },
       hide: (id: number, reason: "person" | "timeout") => {
         board.hide(id, reason);
@@ -81,14 +90,20 @@ function mount(
     },
     writeClipboard,
   } as unknown as typeof window.devhub;
+  seedModel({ arrangement: undefined, modals: [], size: SIZE });
 
   render(<ToastsApp />);
 
   return {
     board,
+    /** A dialog or a picker stands, or none does any more. */
+    asked: (stands: boolean) =>
+      act(() => {
+        seedModel({ modals: stands ? [{ id: "ask" } as OpenModal] : [] });
+      }),
     writeClipboard,
     listening: () => listening,
-    report: (notice: Notice) => act(() => board.report(notice)),
+    report: (notice: BoardNotice) => act(() => board.report(notice)),
     conditions: (source: string, notices: readonly ConditionNotice[]) =>
       act(() => {
         board.conditions(source, notices);
@@ -153,7 +168,7 @@ afterEach(() => {
 });
 
 describe("the page coming up", () => {
-  it("says it is listening once, and draws what was said before it was there", () => {
+  it("listens once, and draws what was said before it was there", () => {
     const page = mount({
       before: (board) => {
         board.report({
@@ -310,7 +325,7 @@ describe("a toast's time on screen", () => {
     vi.useFakeTimers();
     const page = mount();
     page.report({ key: "state_not_saved", summary: "DevHub could not save." });
-    wait(DEFAULT_NOTICE_SECONDS * 1000 - 100);
+    wait(HIDE_AFTER_SECONDS * 1000 - 100);
     expect(toasts()).toHaveLength(1);
     wait(200);
     expect(toasts()).toHaveLength(0);
@@ -320,6 +335,20 @@ describe("a toast's time on screen", () => {
         unread: true,
       }),
     ]);
+  });
+
+  it("starts anew when it is said again, on the one toast", () => {
+    vi.useFakeTimers();
+    const page = mount();
+    page.report({ summary: "Locked." });
+    wait(HIDE_AFTER_SECONDS * 1000 - 100);
+    page.report({ summary: "Locked." });
+    expect(toasts()).toHaveLength(1);
+    wait(HIDE_AFTER_SECONDS * 1000 - 100);
+    expect(toasts()).toHaveLength(1);
+    wait(200);
+    expect(toasts()).toHaveLength(0);
+    vi.useRealTimers();
   });
 
   it("waits while the pointer is on it, and gives at least two seconds after", () => {
@@ -339,6 +368,27 @@ describe("a toast's time on screen", () => {
     expect(toasts()).toHaveLength(0);
     // The pointer on it was the person seeing it.
     expect(page.board.history()[0]?.unread).toBe(false);
+  });
+
+  it("waits while a dialog stands over it, and gives at least two seconds after", () => {
+    vi.useFakeTimers();
+    const page = mount();
+    page.report({ summary: "DevHub could not save." });
+    wait(7_900);
+    page.asked(true);
+    wait(60_000);
+    expect(toasts()).toHaveLength(1);
+    // One said while it stands waits as well, its whole time.
+    page.report({ summary: "DevHub could not read." });
+    wait(60_000);
+    expect(toasts()).toHaveLength(2);
+    page.asked(false);
+    wait(1_900);
+    expect(toasts()).toHaveLength(2);
+    wait(200);
+    expect(toasts()).toHaveLength(1);
+    wait(HIDE_AFTER_SECONDS * 1000);
+    expect(toasts()).toHaveLength(0);
   });
 
   it("waits while the keyboard is in it, or its words are selected", () => {
@@ -392,7 +442,7 @@ describe("a toast's time on screen", () => {
     ]);
     page.report({ summary: "全 120 行", level: "info" });
     page.report({ key: "repository_status", summary: GH_MISSING });
-    wait((DEFAULT_NOTICE_SECONDS + 1) * 1000);
+    wait((HIDE_AFTER_SECONDS + 1) * 1000);
     expect(said()).toEqual([
       expect.stringContaining("Dev Container をビルド中…"),
     ]);
@@ -497,7 +547,7 @@ describe("a notice is drawn by its level", () => {
   it("the notice's own answer is the last button", () => {
     const page = mount();
     page.report({
-      summary: "設定を読み取れませんでした。",
+      summary: "設定を読み込めませんでした。",
       actions: [
         { label: "設定を開く", run: () => undefined },
         { label: "再試行", run: () => undefined },
@@ -511,9 +561,43 @@ describe("a notice is drawn by its level", () => {
     ).toEqual(["設定を開く", "再試行"]);
   });
 
+  it("every answer is a button of one kind, in the notice's order; only 「詳細をコピー」 is quiet, under the detail", () => {
+    const page = mount();
+    const terminal = vi.fn();
+    page.report({
+      summary: "エージェントを起動できませんでした。",
+      technical: "spawn claude ENOENT",
+      actions: [
+        { label: "エージェントを閉じる", run: () => undefined },
+        { label: "CLI をターミナルで開く", run: terminal },
+        { label: "再試行", run: () => undefined },
+      ],
+    });
+    const toast = toasts()[0] as HTMLElement;
+    const words = (row: string) =>
+      [...toast.querySelectorAll(`${row} button`)].map(
+        (one) => one.textContent,
+      );
+    expect(words(".toast-more")).toEqual([COPY_DETAIL_LABEL]);
+    expect(
+      toast.querySelectorAll('.toast-actions [data-kind="quiet"]'),
+    ).toHaveLength(0);
+    expect(words(".toast-actions")).toEqual([
+      "エージェントを閉じる",
+      "CLI をターミナルで開く",
+      "再試行",
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "CLI をターミナルで開く" }),
+    );
+    expect(terminal).toHaveBeenCalledOnce();
+  });
+
   it("one bound to a condition has its level's mark, as every notice: severity is the mark only", () => {
     const page = mount();
-    page.conditions("build", [{ key: "build", summary: "ビルド中…" }]);
+    page.conditions("build", [
+      { key: "build", level: "info", summary: "ビルド中…" },
+    ]);
     const toast = toasts()[0] as HTMLElement;
     expect(toast.querySelector(".toast-mark.mac-severity-info")).not.toBeNull();
   });
@@ -528,6 +612,103 @@ describe("the stack", () => {
       expect.stringContaining("failure 3"),
       expect.stringContaining("failure 4"),
     ]);
+  });
+});
+
+describe("a window with no room for every notice", () => {
+  const box = (y: number, height: number) => ({
+    x: 0,
+    y,
+    top: y,
+    left: 0,
+    width: 360,
+    height,
+  });
+  const seen = () =>
+    toasts()
+      .filter((toast) => !toast.hasAttribute("data-waiting"))
+      .map((toast) => toast.querySelector(".toast-summary")?.textContent);
+  const counted = () => document.querySelector(".toast-counted")!;
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      box(0, 100) as DOMRect,
+    );
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+      650,
+    );
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      650,
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows the newest over the composer's top, counts the rest, and brings one up as another goes, its time kept", () => {
+    vi.useFakeTimers();
+    const page = mount();
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => box(250, 400) as DOMRect;
+    document.body.append(dock);
+    let clear: (() => void) | undefined;
+    act(() => {
+      clear = keptClear(dock);
+    });
+    for (const n of [1, 2]) page.report({ summary: `failure ${n}` });
+    expect(seen()).toEqual(["failure 1", "failure 2"]);
+    expect(counted()).toHaveAttribute("data-waiting");
+    page.report({ summary: "failure 3" });
+    expect(seen()).toEqual(["failure 3"]);
+    expect(counted()).not.toHaveAttribute("data-waiting");
+    expect(counted()).toHaveTextContent("ほか 2 件の通知");
+    // The time of the one seen runs out; the ones that waited are there.
+    wait(HIDE_AFTER_SECONDS * 1000 + 500);
+    expect(seen()).toEqual(["failure 1", "failure 2"]);
+    act(() => clear?.());
+    dock.remove();
+  });
+
+  it("makes way for the field the keys go to, and not for a press on a notice", () => {
+    const page = mount();
+    page.report({ summary: "failure 1" });
+    const field = document.createElement("textarea");
+    field.getBoundingClientRect = () => box(20, 20) as DOMRect;
+    document.body.append(field);
+    const down = () =>
+      document.querySelector<HTMLElement>(".toast-stack")!.style.marginTop;
+    expect(down()).toBe("");
+    act(() => {
+      field.focus();
+    });
+    expect(down()).toBe("40px");
+    act(() => {
+      (toasts()[0] as HTMLElement).focus();
+    });
+    expect(down()).toBe("40px");
+    field.remove();
+  });
+
+  it("keeps the one the person is in, and shows all where there is room", () => {
+    const page = mount();
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => box(250, 400) as DOMRect;
+    document.body.append(dock);
+    let clear: (() => void) | undefined;
+    act(() => {
+      clear = keptClear(dock);
+    });
+    page.report({ summary: "failure 1" });
+    act(() => {
+      (toasts()[0] as HTMLElement).focus();
+    });
+    page.report({ summary: "failure 2" });
+    page.report({ summary: "failure 3" });
+    expect(seen()).toEqual(["failure 1"]);
+    act(() => clear?.());
+    expect(seen()).toEqual(["failure 1", "failure 2", "failure 3"]);
+    dock.remove();
   });
 });
 
@@ -550,5 +731,43 @@ describe("copying a notice", () => {
     fireEvent.keyDown(toast, { key: "c", metaKey: true });
     expect(page.writeClipboard).toHaveBeenLastCalledWith("disk full");
     document.getSelection()?.removeAllRanges();
+  });
+});
+
+describe("a notice that asks for something typed", () => {
+  it("draws a masked field, and its own answer takes what was typed", () => {
+    const page = mount();
+    const taken: unknown[] = [];
+    page.conditions("ask", [
+      {
+        key: "ask:1",
+        summary: "build.example.com のパスワード",
+        input: {
+          action: 1,
+          label: "パスワード",
+          remember: "DevHub に覚えさせる",
+        },
+        actions: [
+          { label: "やめる", run: (typed) => taken.push(["no", typed]) },
+          { label: "送る", run: (typed) => taken.push(["yes", typed]) },
+        ],
+      },
+    ]);
+    const field = screen.getByLabelText("パスワード");
+    expect(field).toHaveAttribute("type", "password");
+    const send = screen.getByRole("button", { name: "送る" });
+    // Nothing typed: nothing to answer with.
+    expect(send).toBeDisabled();
+    expect(screen.getByRole("button", { name: "やめる" })).toBeEnabled();
+    fireEvent.change(field, { target: { value: "typed-for-tests" } });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "DevHub に覚えさせる" }),
+    );
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(taken).toEqual([
+      ["yes", { text: "typed-for-tests", remember: true }],
+    ]);
+    // What was typed is in the field and nowhere else in the page.
+    expect(document.body.textContent).not.toContain("typed-for-tests");
   });
 });

@@ -1,0 +1,18 @@
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"ses_1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_3","content":{"type":"text","text":"Answer to: Left behind"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_rewind","from":"prompt/1","fresh":true}
+{"jsonrpc":"2.0","id":3,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":4,"result":{"sessionId":"ses_4"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_4","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_6","content":{"type":"text","text":"Answer to: From the start"}}}}
+{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_resume","session":"ses_1"}
+{"jsonrpc":"2.0","id":6,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"user_message_chunk","messageId":"msg_2","content":{"type":"text","text":"Left behind"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_3","content":{"type":"text","text":"Answer to: Left behind"}}}}
+{"jsonrpc":"2.0","id":7,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_8","content":{"type":"text","text":"Answer to: After the resume"}}}}
+{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"tool_call","toolCallId":"call-11","title":"npm test","kind":"execute","status":"pending","rawInput":{"command":"npm test"}}}}
+{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"ses_1","toolCall":{"toolCallId":"call-11","title":"npm test","kind":"execute","status":"pending","rawInput":{"command":"npm test"}},"options":[{"optionId":"once","kind":"allow_once","name":"Allow once"},{"optionId":"reject","kind":"reject_once","name":"Reject"}]}}

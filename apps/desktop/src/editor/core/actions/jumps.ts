@@ -15,6 +15,7 @@
  * and where the move goes: one cursor is left.
  */
 
+import { isTyping } from "../types";
 import { jumpToBuffer } from "../../session/buffers";
 import type { ChangeContext, HookContext, MotionContext } from "../context";
 import {
@@ -26,12 +27,12 @@ import {
   pushJump,
   type JumpEntry,
 } from "../jumps";
-import { clampPos, mapPos, rangesAfter } from "../cursors";
-import { textwidth } from "../options/o4";
+import { clampPos, mapPos, rangesAfter, sortEdits } from "../cursors";
+import { textwidth } from "../options/textwidth";
+import { lastCharacter, ownStart } from "./marks";
 import { defineAction, defineHook, defineMotion } from "../registry";
-import { lastGraphemeStart } from "../text";
 import type { Pos, TextEdit } from "../types";
-import { comparePos, rangeEnd, rangeStart } from "../types";
+import { rangeEnd } from "../types";
 
 // ---- the hooks ----------------------------------------------------------------
 
@@ -47,23 +48,20 @@ export const recordJumpList = defineHook({
   },
 });
 
-/** The last character of the text ending at `end`, but not before `start`. */
-function lastBefore(ctx: HookContext, end: Pos, start: Pos): Pos {
-  if (comparePos(end, start) <= 0 || end.column <= 1) return start;
-  const text = ctx.buffer.getLineContent(end.lineNumber);
-  return {
-    lineNumber: end.lineNumber,
-    column: Math.max(1, Math.min(end.column - 1, lastGraphemeStart(text) + 1)),
-  };
-}
-
-/** Where the primary's change is now: the one nearest the primary cursor. */
+/**
+ * Where the change is now, as Vim has it: where the first of a command's
+ * edits starts, and at the last character typed. Of the edits of several
+ * cursors, or of what is typed, it is the one nearest the primary cursor.
+ */
 function changedAt(
   ctx: HookContext,
   sorted: readonly TextEdit[],
+  typing: boolean,
 ): Pos | undefined {
   const after = rangesAfter(sorted);
   if (after.length === 0) return undefined;
+  if (!typing && ctx.cursors.cursors.length === 1)
+    return ownStart(sorted[0], after[0]);
   const head = ctx.cursors.cursors[ctx.cursors.primary].head;
   let best = 0;
   let bestDistance = Infinity;
@@ -80,10 +78,10 @@ function changedAt(
       bestDistance = distance;
     }
   });
-  const range = after[best];
-  return sorted[best].text === ""
-    ? rangeStart(range)
-    : lastBefore(ctx, rangeEnd(range), rangeStart(range));
+  const start = ownStart(sorted[best], after[best]);
+  return typing
+    ? lastCharacter(ctx.buffer, start, rangeEnd(after[best]))
+    : start;
 }
 
 /** Both lists follow the edits, and the change is noted. */
@@ -104,18 +102,14 @@ export const followChanges = defineHook({
       ),
     });
     const changes = ctx.get(changeList);
-    const sorted = [...edits].sort(
-      (a, b) =>
-        comparePos(rangeEnd(a.range), rangeEnd(b.range)) ||
-        comparePos(rangeStart(a.range), rangeStart(b.range)),
-    );
-    const typing = ctx.mode === "insert" || ctx.mode === "replace";
+    const sorted = sortEdits(edits).map(({ edit }) => edit);
+    const typing = isTyping(ctx.mode);
     const mapped = {
       ...changes,
       entries: changes.entries.map(follow),
       newStep: changes.newStep || !typing,
     };
-    const at = changedAt(ctx, sorted);
+    const at = changedAt(ctx, sorted, typing);
     ctx.set(
       changeList,
       at === undefined
@@ -130,8 +124,8 @@ export const startInsertStep = defineHook({
   id: "jumps.insertStep",
   on: "mode",
   run(ctx, event) {
-    const into = event.to === "insert" || event.to === "replace";
-    const from = event.from === "insert" || event.from === "replace";
+    const into = isTyping(event.to);
+    const from = isTyping(event.from);
     if (into && !from)
       ctx.set(changeList, { ...ctx.get(changeList), newStep: true });
   },

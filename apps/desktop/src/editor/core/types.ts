@@ -1,6 +1,5 @@
 /**
- * The core's vocabulary (`docs/editor.md` "The core model"). Frozen by F1:
- * every later task builds on these shapes.
+ * The core's vocabulary (`docs/editor.md` "The core model").
  *
  * Positions are Monaco's: 1-based `lineNumber` and `column`, the column
  * counting UTF-16 code units, and a range's end exclusive. A position is
@@ -8,28 +7,21 @@
  * `getLineMaxColumn(line)` (the length plus one) after the last.
  */
 
+import type { Key } from "../../model/vimKeys";
+import type {
+  Pos,
+  Range,
+  TextEdit,
+} from "../../../../../packages/extension-api/devhub";
+
 /** The buffer's number in the session: given once, never reused. */
 export type BufferId = number;
 
-/** Monaco's `IPosition`. */
-export interface Pos {
-  readonly lineNumber: number;
-  readonly column: number;
-}
-
-/** Monaco's `IRange`: from the start position up to the end position. */
-export interface Range {
-  readonly startLineNumber: number;
-  readonly startColumn: number;
-  readonly endLineNumber: number;
-  readonly endColumn: number;
-}
-
-/** Monaco's `IIdentifiedSingleEditOperation`, the fields the engine uses. */
-export interface TextEdit {
-  readonly range: Range;
-  readonly text: string;
-}
+/**
+ * A position, a range and an edit are the ones an extension names too
+ * (`@devhub/api`), declared there.
+ */
+export type { Pos, Range, TextEdit };
 
 /**
  * Where one cursor is, as a buffer keeps it: Monaco's `Selection`, read as
@@ -68,16 +60,21 @@ export interface CursorSet extends CursorPlaces {
   readonly cursors: readonly Cursor[];
 }
 
-export type Mode =
-  | "normal"
-  | "insert"
-  | "replace"
-  | "visual"
-  | "visualLine"
-  | "visualBlock";
+export const VISUAL_MODES = ["visual", "visualLine", "visualBlock"] as const;
+export type VisualMode = (typeof VISUAL_MODES)[number];
 
-/** One key in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`, `<lt>`); `keys.ts` parses it. */
-export type Key = string;
+export function isVisual(mode: Mode): mode is VisualMode {
+  return VISUAL_MODES.some((one) => one === mode);
+}
+
+/** The modes text is typed in. */
+export function isTyping(mode: Mode): mode is "insert" | "replace" {
+  return mode === "insert" || mode === "replace";
+}
+
+export type Mode = "normal" | "insert" | "replace" | VisualMode;
+
+export type { Key };
 
 /** What a register holds (`docs/editor.md` "Registers"). */
 export interface RegisterValue {
@@ -97,6 +94,11 @@ export function comparePos(a: Pos, b: Pos): number {
   return a.lineNumber === b.lineNumber
     ? a.column - b.column
     : a.lineNumber - b.lineNumber;
+}
+
+/** The two places, the earlier first. */
+export function order(a: Pos, b: Pos): [Pos, Pos] {
+  return comparePos(a, b) <= 0 ? [a, b] : [b, a];
 }
 
 export function posEquals(a: Pos, b: Pos): boolean {
@@ -127,4 +129,17 @@ export function isEmptyRange(r: Range): boolean {
 /** A place with no selection: anchor and head at `p`. */
 export function caret(p: Pos): CursorPlace {
   return { head: p, anchor: p };
+}
+
+/** One cursor alone, at `p`, nothing selected. */
+export function oneCaret(p: Pos): CursorPlaces {
+  return { cursors: [caret(p)], primary: 0 };
+}
+
+/** Where a set's cursors are, and nothing else of them. */
+export function placesOf(set: CursorPlaces): CursorPlaces {
+  return {
+    cursors: set.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
+    primary: set.primary,
+  };
 }

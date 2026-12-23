@@ -1,0 +1,57 @@
+{
+ "version": 11,
+ "nextTask": 4,
+ "nextEscalation": 8,
+ "tasks": [
+  {
+   "id": 1,
+   "title": "T1",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1798049012620,
+   "priority": 2
+  },
+  {
+   "id": 3,
+   "title": "T3",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1798049012620,
+   "priority": 1
+  }
+ ],
+ "escalations": [],
+ "gates": [],
+ "nextGate": 1,
+ "edges": [],
+ "standings": [
+  {
+   "subject": "task 1",
+   "kind": "question",
+   "marks": "member_question agent=a request=r",
+   "text": "質問",
+   "at": 3
+  },
+  {
+   "subject": "task 1",
+   "kind": "review_comments",
+   "marks": "acme/app#9",
+   "text": "未解決 3",
+   "at": 4,
+   "count": 3,
+   "rungs": [
+    {
+     "to": "member",
+     "at": 4,
+     "text": "未解決 3"
+    }
+   ]
+  }
+ ]
+}

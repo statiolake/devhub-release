@@ -4,14 +4,11 @@
  * vocabulary, in one place.
  */
 
-import type {
-  AgentFailureStateWire,
-  AgentFailureWire,
-} from "../ipc/appShell.js";
+import type { AgentFailure, AgentFailureCode } from "./agentFailure.js";
 
 /**
  * No host could be started in the place of an Agent's, which cannot start
- * its CLI again itself (`main/shell/agentWiring.ts`, `replaceHost`): what
+ * its CLI again itself (`main/shell/agentConversations.ts`, `#replaceHost`): what
  * happened to the Agent, whoever needed the CLI started (Restart Session, a
  * rewind, `/resume`, a message that wakes it, the idle sleep, a move to
  * another account). Said once, here, for all of them.
@@ -29,7 +26,7 @@ export const HOST_NOT_REPLACED_ADVICE =
  * for what failed, before the sentence (`agentFailureSummary`) and the
  * detail say what happened and what to do.
  */
-export function agentFailureTitle(code: AgentFailureWire): string {
+export function agentFailureTitle(code: AgentFailureCode): string {
   switch (code) {
     case "agent_runtime_unavailable":
       return "エージェントのランタイムに接続できない";
@@ -43,6 +40,8 @@ export function agentFailureTitle(code: AgentFailureWire): string {
       return "プロファイルを使用できない";
     case "workspace_unavailable":
       return "ワークスペースを使用できない";
+    case "request_refused":
+      return "操作を取りやめた";
     case "conversation_host_lost":
       return "会話に接続できない";
     case "conversation_protocol_mismatch":
@@ -55,13 +54,17 @@ export function agentFailureTitle(code: AgentFailureWire): string {
       return "会話が停止";
     case "conversation_release_failed":
       return "待機中の CLI が動作中";
+    case "conversation_not_moved":
+      return "会話の表示に移せない";
     case "machine_sign_in":
       return "サインインが必要";
+    case "not_started":
+      return "起動していない";
   }
 }
 
 /** Why an operation on one Agent was refused, in the words a person would use. */
-export function agentFailureSummary(code: AgentFailureWire): string {
+export function agentFailureSummary(code: AgentFailureCode): string {
   switch (code) {
     case "agent_runtime_unavailable":
       return "このエージェントのターミナルに接続できませんでした。";
@@ -75,6 +78,8 @@ export function agentFailureSummary(code: AgentFailureWire): string {
       return "このエージェントのプロファイルは使用できません。";
     case "workspace_unavailable":
       return "このエージェントが属するワークスペースは使用できません。";
+    case "request_refused":
+      return "このエージェントの操作を取りやめました。";
     case "conversation_host_lost":
       return "いまはこのエージェントの会話を読み取れません。";
     case "conversation_protocol_mismatch":
@@ -87,9 +92,23 @@ export function agentFailureSummary(code: AgentFailureWire): string {
       return "このエージェントの会話の追跡を停止しました。";
     case "conversation_release_failed":
       return "メモリを解放するために、このエージェントの待機中の CLI（またはそれが起動したもの）を停止しようとしましたが、できませんでした。";
+    case "conversation_not_moved":
+      return "このエージェントは DevHub の前のバージョンがターミナルで始めたもので、会話の表示に移せませんでした。CLI はそのまま動いていますが、DevHub からは見えません。";
     case "machine_sign_in":
       return "このエージェントのマシンには Tailscale SSH 経由で接続するため、接続前にサインインが必要です。";
+    case "not_started":
+      return "このエージェントは、前回 DevHub を終了するまでに起動していませんでした。再試行すると起動し、待っているメッセージはそのあと送信します。";
   }
+}
+
+/** What the person is told of why, where it is more than `agentFailureSummary`. */
+export function agentFailureSaid(failure: AgentFailure): string | undefined {
+  const said = failure.reason?.shown.trim();
+  return said === undefined ||
+    said === "" ||
+    said === agentFailureSummary(failure.code)
+    ? undefined
+    : said;
 }
 
 /**
@@ -98,22 +117,20 @@ export function agentFailureSummary(code: AgentFailureWire): string {
  * One sentence, built in one place, for the same reason `closeFailureLabel`
  * is: the row and the page's notice must not describe one failure two ways.
  *
- * The two tmux codes are the one case where the detail *replaces* the summary
+ * The two tmux codes are the one case where the reason *replaces* the summary
  * rather than following it. Their summaries say the runtime refused or fell
- * silent, and their details say which command it refused and what it said
+ * silent, and their reasons say which command it refused and what it said
  * about it — so the summary is the same sentence with the facts taken out, and
  * putting both on screen reads as a sentence that has been said twice. Every
- * other code's detail adds something the summary does not have, so every other
+ * other code's reason adds something the summary does not have, so every other
  * code keeps both. See `PortFailure` in `main/terminal/ports.ts` for what a
- * detail may hold.
+ * reason may hold.
  */
-export function agentFailureLabel(failure: AgentFailureStateWire): string {
-  const said = failure.detail?.trim();
-  if (said === undefined || said.length === 0) {
-    return agentFailureSummary(failure.code);
-  }
+export function agentFailureLabel(failure: AgentFailure): string {
+  const said = agentFailureSaid(failure);
+  if (said === undefined) return agentFailureSummary(failure.code);
   return failure.code === "tmux_command_failed" ||
     failure.code === "tmux_command_timed_out"
     ? said
-    : `${agentFailureSummary(failure.code)} ${said}`;
+    : `${agentFailureSummary(failure.code)}${said}`;
 }

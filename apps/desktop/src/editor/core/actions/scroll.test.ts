@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 
 /** `n` numbered lines, the cursor at `col` (0-based) of line `at`, in a window `height` rows high. */
 function numbered(
@@ -133,6 +133,40 @@ describe("CTRL-D CTRL-U", () => {
   });
 });
 
+describe("CTRL-E", () => {
+  it("scrolls the text up and keeps the cursor in the window", () => {
+    const v = numbered(30, 2);
+    v.keys("<C-e>");
+    expect(where(v)).toEqual({ line: 2, top: 2 });
+    v.keys("3<C-e>");
+    expect(where(v)).toEqual({ line: 5, top: 5 });
+  });
+
+  it("scrolls until the last line is at the top, and does not fail there", () => {
+    const v = numbered(12, 1);
+    v.keys("99<C-e>");
+    expect(where(v)).toEqual({ line: 12, top: 12 });
+    v.keys("<C-e>");
+    expect(where(v)).toEqual({ line: 12, top: 12 });
+    expect(v.engine.lastFailed).toBe(false);
+  });
+
+  it("takes the end of the selection with it in visual mode", () => {
+    const v = numbered(30, 1, 10, 0, "visual");
+    v.keys("4<C-e>");
+    expect(v.mode).toBe("visual");
+    const c = v.cursors.cursors[0];
+    expect(c.anchor.lineNumber).toBe(1);
+    expect(c.head.lineNumber).toBe(5);
+  });
+
+  it("is undone by CTRL-Y, the cursor left where it was", () => {
+    const v = numbered(30, 6);
+    v.keys("2<C-e>2<C-y>");
+    expect(where(v)).toEqual({ line: 6, top: 1 });
+  });
+});
+
 describe("CTRL-Y", () => {
   it("scrolls the text down and keeps the cursor in the window", () => {
     const v = numbered(30, 14);
@@ -157,6 +191,14 @@ describe("CTRL-Y", () => {
     expect(v.engine.lastFailed).toBe(false);
   });
 
+  it("leaves the last line alone while the end of the file is on screen", () => {
+    const v = numbered(30, 30);
+    v.view.top = 25;
+    // 25..30 on screen in a window of ten rows: one row up, 30 is still on it
+    v.keys("<C-y>");
+    expect(where(v)).toEqual({ line: 30, top: 24 });
+  });
+
   it("moves only the primary cursor", () => {
     const v = harness(
       Array.from({ length: 20 }, (_, i) =>
@@ -172,7 +214,52 @@ describe("CTRL-Y", () => {
   });
 });
 
-describe("<PageDown> <PageUp>", () => {
+describe("editor.scroll_off", () => {
+  const off = (at: number, top: number) => {
+    const text = Array.from({ length: 30 }, (_, i) =>
+      i + 1 === at ? "|x" : "x",
+    ).join("\n");
+    const v = harness(text, {
+      view: { height: 10 },
+      options: { "editor.scroll_off": 3 },
+    });
+    v.view.top = top;
+    return v;
+  };
+
+  it("keeps the cursor that many rows from the window's edges", () => {
+    // 5..14 on screen: rows 8 to 11 are the cursor's
+    const down = off(8, 5).keys("<C-e>");
+    expect(where(down)).toEqual({ line: 9, top: 6 });
+    const up = off(11, 5).keys("<C-y>");
+    expect(where(up)).toEqual({ line: 10, top: 4 });
+    const page = off(8, 5).keys("<C-f>");
+    expect(where(page)).toEqual({ line: 16, top: 13 });
+  });
+
+  it("not at the file's first and last row", () => {
+    const top = off(8, 5).keys("9<C-y>");
+    expect(where(top)).toEqual({ line: 7, top: 1 });
+    top.keys("gg<C-y>");
+    expect(where(top)).toEqual({ line: 1, top: 1 });
+    const end = off(30, 21).keys("2<C-e>");
+    expect(where(end)).toEqual({ line: 30, top: 23 });
+  });
+});
+
+describe("<C-f> <C-b>, <PageDown> <PageUp>", () => {
+  it.each([
+    ["<C-f>", "<C-b>"],
+    ["<PageDown>", "<PageUp>"],
+    ["<S-Down>", "<S-Up>"],
+  ])("%s and %s are one pair", (down, up) => {
+    const v = numbered(60, 1);
+    v.keys(`2${down}`);
+    expect(where(v)).toEqual({ line: 17, top: 17 });
+    v.keys(up);
+    expect(where(v)).toEqual({ line: 17, top: 9 });
+  });
+
   it("scroll a window less two rows, the cursor to the new top", () => {
     const v = numbered(40, 1);
     v.keys("<PageDown>");

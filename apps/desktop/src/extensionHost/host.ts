@@ -1,9 +1,9 @@
 /**
- * The extension host (`docs/editor-extensions.md`, "Hosts and the one RPC"):
+ * The extension host (`docs/extensions.md`, "Hosts and the one RPC"):
  * one program, started with its roles, holding one `RpcPeer` per port of
  * the mesh it is given.
  *
- * What it does now is the `host/*` surface every later row builds on:
+ * What every host answers, whatever its roles (`host/*`):
  *
  * - `host/hello` to main on its control port, first: its roles, pid, Node
  *   and protocol;
@@ -17,13 +17,14 @@
  * - the LSP client (`lsp/client.ts`) on every page's port: `doc/*` and
  *   `lsp/*`;
  * - `host/suspend` and `host/resume` from main: its servers stop and come
- *   back with its Workspace's activity;
+ *   back with its Workspace's activity.
  *
  * The transport is not here: `entry.ts` gives it channels, from the UI
  * host's parent port or from the framed stdin and stdout of a link
  * (`stdioLink.ts`), so the tests give it channels of their own.
  */
 
+import type { PartRole } from "../../../../packages/extension-api/devhub.js";
 import {
   describePeer,
   HOST_CONFIGURATION_TIMEOUT_MS,
@@ -32,11 +33,11 @@ import {
   type HostLogLevel,
   type HostPeer,
   type HostPeerStatus,
-  type HostRole,
   type HostConfiguration,
   type RpcChannel,
 } from "../ipc/extensionHost.js";
 import type { HostPlaceWire } from "../ipc/extensionBroker.js";
+import { failureText } from "../model/failure.js";
 import { LspClient } from "./lsp/client.js";
 import { NEVER_CONGESTED, type Outbound } from "./lsp/server.js";
 
@@ -53,7 +54,7 @@ const PROGRAM_CHECK_TIMEOUT_MS = 2 * 60_000;
 const EARLY_LOG_LINES = 200;
 
 export interface ExtensionHostOptions {
-  readonly roles: readonly HostRole[];
+  readonly roles: readonly PartRole[];
   readonly pid: number;
   readonly node: string;
   /** The sha256 (hex) of the `host.js` it runs (`HostIdentity.digest`). */
@@ -94,7 +95,7 @@ export class ExtensionHost {
   readonly #early: { level: HostLogLevel; text: string }[] = [];
   #main: RpcPeer | undefined;
   readonly #lsp: LspClient;
-  /** A machine host's file kinds, once its folder is known. */
+  /** Gives the servers main's answer, once it is asked; nothing after the first. */
   #configure!: (configuration: Promise<HostConfiguration>) => void;
 
   constructor(options: ExtensionHostOptions) {
@@ -109,16 +110,29 @@ export class ExtensionHost {
       log: (level, text) => this.log(level, text),
       ...(options.redact === undefined ? {} : { redact: options.redact }),
       // Asked just before each server's spawn; no main, no answer, no start.
-      checkProgram: async (server, argv, programs) => {
+      checkProgram: async (server, root, argv, programs) => {
         const main = this.#main;
         if (main === undefined || main.closed)
           throw new Error("main's port is not there");
         const { refused } = await main.request(
           "host/program",
-          { server, argv, programs },
+          { server, root, argv, programs },
           PROGRAM_CHECK_TIMEOUT_MS,
         );
         return refused ?? undefined;
+      },
+      // The UI host's servers are its parts': main asks nothing of them.
+      failing: (failures) => {
+        const main = this.#main;
+        if (options.roles.includes("ui") || main === undefined || main.closed)
+          return;
+        main.notify("host/serverFailures", { failures });
+      },
+      wanted: (servers) => {
+        const main = this.#main;
+        if (options.roles.includes("ui") || main === undefined || main.closed)
+          return;
+        main.notify("host/serversWanted", { servers });
       },
       // The UI host's servers are DevHub's, fed by every page: each
       // is told the folders of the Workspaces it serves, asked of main.
@@ -265,7 +279,7 @@ export class ExtensionHost {
       return {
         peer: connection.peer,
         answered: false,
-        error: failure instanceof Error ? failure.message : String(failure),
+        error: failureText(failure),
       };
     }
   }

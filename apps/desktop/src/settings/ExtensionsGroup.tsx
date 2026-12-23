@@ -1,19 +1,21 @@
 /**
  * Settings ▸ Extensions: each extension `settings.toml` declares, its state
- * as main has it (`ExtensionsSettingsApi.status`), and the presses that are
- * the only way one is installed, allowed, updated or started again
- * (`docs/editor-extensions.md`, "Packaging, versions, updates"):
+ * as main has it, and the presses that are the only way one is installed,
+ * allowed, updated or started again (`docs/extensions.md`, "Packaging,
+ * versions, updates"):
  *
  * - **Install** (or Update to the declared tag) fetches, verifies and locks
  *   it, then shows what it asks for, part by part, with **Allow**: nothing
  *   runs until that is pressed.
- * - **Update** of a newer release does the same, and Allow writes the new
- *   `version` into the draft, which the window saves like any setting.
+ * - **Update** of a newer release does the same, and once it is allowed
+ *   `settings.toml` names the new `version`.
  * - **Retry** repeats a press that failed, or starts afresh a part that
  *   failed past the restart rule.
  *
- * A press always shows that it is working, then the new state or the
- * refusal's own sentence beside the row it was pressed on.
+ * A press asks main for one thing. Main runs its steps and tells how far it
+ * is (`ExtensionsWire.pressed`), which is drawn on the row it was pressed on:
+ * that it is working, then the new state or why not. The window holds none of
+ * it, so it may be closed meanwhile and shows how it stands when it is opened.
  *
  * What does not match the settings (`extensionMismatch`: not installed,
  * another tag installed, not allowed) is listed first, with why, under one
@@ -25,96 +27,50 @@
  * state, what it asks for). Installed extensions the
  * settings do not name are listed last.
  *
- * The first rows are what is on this Mac (`status("known")`), so they come
- * at once; asking GitHub for newer releases follows and only adds
- * "available". Until the first rows come the screen is already this one:
+ * The first rows are what is on this Mac, so they come at once; GitHub is
+ * asked for newer releases as the screen opens (`look`) and its answer only
+ * adds "available". Until the first rows come the screen is already this one:
  * the same cards, each saying in its state line that its state and what it
  * asks for are being read, filled in place.
  */
 
 import { BusyGlyph } from "../shell/components/BusyGlyph";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { SettingsConfig } from "../ipc/settings";
+import { Fold } from "../shell/components/Fold";
+import { Waiting } from "../shell/components/shell/SurfaceState";
+import { useCallback, useEffect, useState } from "react";
+import type { Config } from "../model/config";
+import { setTo } from "../model/settingsChange";
+import type {
+  ExtensionAskWire,
+  ExtensionPress,
+  ExtensionPressedWire,
+  ExtensionsSettingsApi,
+  ExtensionsWire,
+  PressOf,
+} from "../ipc/extensions";
 import {
   extensionMismatch,
-  type ExtensionAskWire,
-  type ExtensionStatusWire,
-  type ExtensionsSettingsApi,
-  type UpdateAsk,
-} from "../ipc/extensions";
-import { Group, Row } from "./controls";
+  extensionNeeds,
+  extensionStateWords,
+} from "../model/extensionStanding";
+import {
+  EmptyLine,
+  Form,
+  Group,
+  ReadAgain,
+  ResetLink,
+  useSettingShown,
+  Row,
+} from "./controls";
+import type { ApplyEdits } from "./SettingRow";
+import { RETRY_LABEL } from "../model/noticeWords";
+import { failureLine } from "../model/failure";
+import type { Readout } from "../ipc/failure";
 import { failureWords } from "../shell/failure";
 
-/** When an installed, allowed extension starts: its manifest's `activation`. */
-function startWords(activation: readonly string[] | undefined): string {
-  if (activation?.includes("startup") === true) return "DevHub の起動時に起動";
-  const languages = (activation ?? []).flatMap((event) =>
-    event.startsWith("language:") ? [event.slice("language:".length)] : [],
-  );
-  return languages.length === 0
-    ? "使ったときに起動"
-    : `${languages.join("、")} のファイルを開いたときに起動`;
-}
-
-/** What a row's state says, in a few words. */
-export function stateWords(row: ExtensionStatusWire): string {
-  switch (row.state) {
-    case "not-installed":
-      return row.installedTag === undefined
-        ? "未インストール"
-        : `${row.installedTag} がインストール済み（設定では ${row.version}）`;
-    case "not-allowed":
-      return "インストール済み・未許可のため実行されない";
-    case "installed":
-      if (!row.enabled) return "インストール済み・許可済み・オフ";
-      switch (row.runtime?.state) {
-        case "running":
-          return "実行中";
-        case "failed":
-          return "失敗";
-        default:
-          return `インストール済み・許可済み・${startWords(row.activation)}`;
-      }
-    case "damaged":
-      return "破損";
-    case "older-api":
-      return "API が古い";
-    case "newer-api":
-      return "API が新しい";
-    case "not-in-settings":
-      return "インストール済み、設定になし";
-  }
-}
-
-/**
- * A row that does not match the settings, as the block above the list
- * says it: a chip for what is wrong, and what its press will do.
- */
-export function mismatchWords(
-  row: Pick<ExtensionStatusWire, "state" | "version" | "installedTag">,
-): { readonly chip: string; readonly action: string } | undefined {
-  switch (row.state) {
-    case "not-installed":
-      return row.installedTag === undefined
-        ? {
-            chip: "未インストール",
-            action: `${row.version} をインストールして許可`,
-          }
-        : {
-            chip: `版が異なる: ${row.installedTag} → ${row.version}`,
-            action: `${row.version} に更新して許可`,
-          };
-    case "damaged":
-      return {
-        chip: "破損",
-        action: `${row.version} を再インストールして許可`,
-      };
-    case "not-allowed":
-      return { chip: "許可が必要", action: `${row.version} を許可` };
-    default:
-      return undefined;
-  }
-}
+/** How an extension comes to be here. */
+const DECLARED =
+  'settings.toml の [extensions."owner/repo"] version = "…" で宣言する。';
 
 /** `owner/` muted, `repo` stressed: the name never cut at its start. */
 function RepositoryName({ repository }: { readonly repository: string }) {
@@ -129,64 +85,32 @@ function RepositoryName({ repository }: { readonly repository: string }) {
   );
 }
 
-/** One extension's line under Install / update all, as the press goes. */
-type SyncStep =
-  | { readonly kind: "waiting" }
-  | { readonly kind: "working"; readonly words: string }
-  | {
-      readonly kind: "done";
-      readonly tag: string;
-      readonly asks: readonly ExtensionAskWire[];
-    }
-  | { readonly kind: "failed"; readonly message: string };
-
-/** What Install / update all was pressed on: each one, with why, as it was then. */
-interface SyncItem {
-  readonly repository: string;
-  readonly tag: string;
-  /** What was wrong and what the press does, as `mismatchWords` said it. */
-  readonly chip: string;
-  readonly action: string;
-  /** Installed at that tag already: Allow alone. */
-  readonly allowOnly: boolean;
-}
-
-/** A press under way: its words while it works. */
-interface Work {
-  readonly words: string;
-}
-
-/** A press that failed: its sentence, and the same press again. */
-interface Failed {
-  readonly message: string;
-  readonly again: () => void;
-}
-
-/** A tag installed by a press here, waiting on its Allow. */
+/** A tag installed, waiting on its Allow. */
 interface Confirm {
   readonly tag: string;
   readonly title: string;
   readonly asks: readonly ExtensionAskWire[];
-  /** Allow writes this tag into the draft (an Update to a newer release). */
-  readonly writesVersion: boolean;
+  /** Newer than the settings name: once allowed, they name it. */
+  readonly newer: boolean;
   /** Installed by a press now, so "Not now" can put it away. */
   readonly fresh: boolean;
 }
 
-/** One key of a per-row record set, or taken away with `undefined`. */
-function set<T>(
-  setter: (
-    change: (previous: Readonly<Record<string, T>>) => Record<string, T>,
-  ) => void,
-  name: string,
-  value: T | undefined,
-): void {
-  setter((previous) => {
-    const next = { ...previous };
-    if (value === undefined) delete next[name];
-    else next[name] = value;
-    return next;
-  });
+const isUnderWay = (pressed: ExtensionPressedWire | undefined): boolean =>
+  pressed?.stands === "waiting" || pressed?.stands === "working";
+
+/** What a press under way is doing. */
+function underWayWords(pressed: ExtensionPressedWire): string {
+  const tag = "tag" in pressed.press ? pressed.press.tag : "";
+  if (pressed.stands !== "working") return "前の操作が終わるのを待っています…";
+  switch (pressed.step) {
+    case "install":
+      return `${tag} をインストール中…`;
+    case "allow":
+      return `${tag} を許可中…`;
+    case "restart":
+      return "再起動中…";
+  }
 }
 
 /**
@@ -206,10 +130,7 @@ export function Asks({
     .join("・");
   return (
     <details className="sf-extension-asks" open={open}>
-      <summary>
-        <span className="mac-twisty" aria-hidden="true" />
-        {`権限（${counts}）`}
-      </summary>
+      <Fold>{`権限（${counts}）`}</Fold>
       {asks.map((ask) => (
         <div key={ask.role} className="sf-extension-part">
           <p className="sf-extension-role">{ask.role}</p>
@@ -233,154 +154,54 @@ export function Asks({
 
 export function ExtensionsGroup({
   config,
-  saved,
-  update,
+  change,
   api,
 }: {
-  readonly config: SettingsConfig;
-  /** What is saved: the rows are asked again when it changes. */
-  readonly saved?: SettingsConfig["extensions"];
-  readonly update: (next: SettingsConfig) => void;
+  readonly config: Config;
+  readonly change: ApplyEdits;
   readonly api: ExtensionsSettingsApi | undefined;
 }) {
-  const [rows, setRows] = useState<readonly ExtensionStatusWire[]>();
+  const [heard, setHeard] = useState<ExtensionsWire>();
   const [listFailure, setListFailure] = useState<string>();
-  const [work, setWork] = useState<Readonly<Record<string, Work>>>({});
-  const [failed, setFailed] = useState<Readonly<Record<string, Failed>>>({});
-  const [confirm, setConfirm] = useState<Readonly<Record<string, Confirm>>>({});
-  const [sync, setSync] = useState<{
-    readonly items: readonly SyncItem[];
-    readonly steps: Readonly<Record<string, SyncStep>>;
-    readonly running: boolean;
-  }>();
-  // The draft is the latest config, for a press that settles after an edit.
-  const latest = useRef(config);
-  latest.current = config;
-
-  const savedKey = JSON.stringify(saved ?? null);
-  const asked = useRef(false);
-  useEffect(() => {
-    if (api === undefined) return;
-    let live = true;
-    const read = (updates: UpdateAsk) =>
-      api.status(updates).then(
-        (next) => {
-          if (!live) return;
-          setRows(next);
-          setListFailure(undefined);
-        },
-        (error: unknown) => {
-          if (live) setListFailure(failureWords(error));
-        },
-      );
-    // Opening the window asks GitHub again, as the design has it, but the
-    // rows do not wait on it: what is on this Mac comes first, and the
-    // answer only adds "available". A save reads this Mac again.
-    if (asked.current) void read("daily");
-    else void read("known").then(() => read("now"));
-    asked.current = true;
-    return () => {
-      live = false;
-    };
-  }, [api, savedKey]);
-
-  /** Runs a press: working words now, then its result, or its failure with Retry. */
-  const press = useCallback(
-    <T,>(
-      name: string,
-      words: string,
-      run: () => Promise<T>,
-      done: (result: T) => void,
-    ) => {
-      const attempt = () => {
-        set(setWork, name, { words });
-        set<Failed>(setFailed, name, undefined);
-        run().then(
-          (result) => {
-            set<Work>(setWork, name, undefined);
-            done(result);
-          },
-          (error: unknown) => {
-            set<Work>(setWork, name, undefined);
-            set(setFailed, name, {
-              message: failureWords(error),
-              again: attempt,
-            });
-          },
-        );
-      };
-      attempt();
-    },
-    [],
-  );
-
-  const install = (name: string, tag: string, writesVersion: boolean) => {
-    if (api === undefined) return;
-    press(
-      name,
-      `${tag} をインストール中…`,
-      () => api.install(name, tag),
-      (installed) => {
-        set(setConfirm, name, {
-          tag: installed.tag,
-          title: installed.title,
-          asks: installed.asks,
-          writesVersion,
-          fresh: true,
-        });
-      },
-    );
-  };
-
-  const allow = (name: string, ask: Confirm) => {
-    if (api === undefined) return;
-    press(
-      name,
-      `${ask.tag} を許可中…`,
-      () => api.allow(name, ask.tag),
-      (next) => {
-        set<Confirm>(setConfirm, name, undefined);
-        setRows(next);
-        const current = latest.current;
-        const extension = current.extensions[name];
-        if (
-          ask.writesVersion &&
-          extension !== undefined &&
-          extension.version !== ask.tag
-        ) {
-          update({
-            ...current,
-            extensions: {
-              ...current.extensions,
-              [name]: { ...extension, version: ask.tag },
-            },
-          });
-        }
-      },
-    );
-  };
-
-  const retry = (name: string) => {
-    if (api === undefined) return;
-    press(name, "再起動中…", () => api.retry(name), setRows);
-  };
-
-  const notNow = (name: string) => {
-    set<Confirm>(setConfirm, name, undefined);
-    if (api === undefined) return;
-    api.status("daily").then(setRows, (error: unknown) => {
+  const hear = useCallback((read: Readout<ExtensionsWire>) => {
+    if ("unread" in read) {
+      setListFailure(failureLine(read.unread));
+      return;
+    }
+    setHeard(read.value);
+    setListFailure(undefined);
+  }, []);
+  const said = (asked: Promise<void>) => {
+    asked.catch((error: unknown) => {
       setListFailure(failureWords(error));
     });
+  };
+  const look = useCallback(() => {
+    api?.look().catch((error: unknown) => {
+      setListFailure(failureWords(error));
+    });
+  }, [api]);
+  useEffect(() => {
+    const stop = api?.onExtensions(hear);
+    look();
+    return stop;
+  }, [api, hear, look]);
+
+  const rows = heard?.rows;
+  const pressedOn = (name: string) => heard?.pressed[name];
+  const press = (...presses: readonly PressOf[]) => {
+    if (api !== undefined) said(api.press(presses));
+  };
+  const pressOne = (repository: string, one: ExtensionPress) => {
+    press({ repository, press: one });
   };
 
   const status = (name: string) => rows?.find((row) => row.repository === name);
   const mismatchOf = (name: string) => {
     const row = status(name);
-    return row === undefined ||
-      config.extensions[name] === undefined ||
-      extensionMismatch(row) === undefined
+    return row === undefined || config.extensions[name] === undefined
       ? undefined
-      : mismatchWords(row);
+      : extensionMismatch(row);
   };
   // What does not match the settings first, then the rest, each in the
   // settings' order.
@@ -390,89 +211,55 @@ export function ExtensionsGroup({
   );
   // What does not match now: the block is level-triggered on this, so once
   // everything matches (a press here, or the settings changed) it is gone.
-  const pending: readonly SyncItem[] = configured.flatMap(([name]) => {
+  const pending = configured.flatMap(([name]) => {
     const row = status(name);
-    const words = mismatchOf(name);
-    return row === undefined || words === undefined
+    return row === undefined || mismatchOf(name) === undefined
       ? []
-      : [
-          {
-            repository: name,
-            tag: row.version,
-            ...words,
-            allowOnly: row.state === "not-allowed",
-          },
-        ];
+      : [{ repository: name, tag: row.version }];
   });
   const notInSettings = (rows ?? []).filter(
     (row) => row.state === "not-in-settings",
   );
 
-  /** Install / update all: each in turn, install then allow, the steps in place. */
-  const syncAll = () => {
-    if (api === undefined) return;
-    const items = pending;
-    const steps: Record<string, SyncStep> = {};
-    for (const item of items) steps[item.repository] = { kind: "waiting" };
-    setSync({ items, steps, running: true });
-    const step = (name: string, next: SyncStep) => {
-      setSync((now) =>
-        now === undefined
-          ? now
-          : { ...now, steps: { ...now.steps, [name]: next } },
-      );
-    };
-    void (async () => {
-      for (const item of items) {
-        const name = item.repository;
-        try {
-          let asks: readonly ExtensionAskWire[] | undefined;
-          if (!item.allowOnly) {
-            step(name, {
-              kind: "working",
-              words: `${item.tag} をインストール中…`,
-            });
-            asks = (await api.install(name, item.tag)).asks;
-          }
-          step(name, { kind: "working", words: `${item.tag} を許可中…` });
-          const next = await api.allow(name, item.tag);
-          setRows(next);
-          asks ??=
-            next.find((row) => row.repository === name)?.asks ?? undefined;
-          step(name, { kind: "done", tag: item.tag, asks: asks ?? [] });
-        } catch (error: unknown) {
-          step(name, { kind: "failed", message: failureWords(error) });
-        }
-      }
-      setSync((now) => (now === undefined ? now : { ...now, running: false }));
-      api.status("daily").then(setRows, (error: unknown) => {
-        setListFailure(failureWords(error));
-      });
-    })();
+  /** Install / update all, of what is listed under it. */
+  const matchAll = () => {
+    press(
+      ...pending.map(({ repository, tag }) => ({
+        repository,
+        press: { kind: "match" as const, tag },
+      })),
+    );
   };
-  // While the press runs, what it was pressed on (each with its step, a
+  // While it runs, what it was pressed on (each with how far it is, a
   // finished one too); after it, only what still does not match, a failed
-  // one with its sentence.
-  const running = sync?.running === true;
-  const syncItems = running ? (sync?.items ?? []) : pending;
-  const doneCount = Object.values(sync?.steps ?? {}).filter(
-    (step) => step.kind === "done" || step.kind === "failed",
+  // one with why.
+  const matching = (name: string) => {
+    const pressed = pressedOn(name);
+    return pressed?.press.kind === "match" ? pressed : undefined;
+  };
+  const underMatch = configured.flatMap(([name]) =>
+    matching(name) === undefined ? [] : [name],
+  );
+  const running = underMatch.some((name) => isUnderWay(matching(name)));
+  const matchItems = running
+    ? underMatch
+    : pending.map(({ repository }) => repository);
+  const doneCount = underMatch.filter(
+    (name) => !isUnderWay(matching(name)),
   ).length;
 
   return (
     <Group
       heading="拡張機能"
-      note={
-        'settings.toml の [extensions."owner/repo"] version = "…" で宣言する。'
-      }
+      note={configured.length === 0 ? undefined : DECLARED}
     >
-      {syncItems.length === 0 ? null : (
+      {matchItems.length === 0 ? null : (
         <div className="sf-extension-sync" data-extension-sync="">
           <div className="sf-extension-sync-head">
             <p className="sf-extension-sync-title">
               {running
-                ? `settings.toml の指定に合わせています（${String(Math.min(doneCount + 1, syncItems.length))} / ${String(syncItems.length)} 件目）`
-                : `settings.toml の指定と異なる拡張機能が ${String(syncItems.length)} 件あります`}
+                ? `settings.toml の指定に合わせています（${String(Math.min(doneCount + 1, matchItems.length))} / ${String(matchItems.length)} 件目）`
+                : `settings.toml の指定と異なる拡張機能が ${String(matchItems.length)} 件あります`}
             </p>
             <button
               type="button"
@@ -482,7 +269,7 @@ export function ExtensionsGroup({
               aria-busy={running || undefined}
               disabled={running}
               aria-describedby="sf-extension-sync-why"
-              onClick={syncAll}
+              onClick={matchAll}
             >
               <BusyGlyph>すべてインストール／更新</BusyGlyph>
             </button>
@@ -495,21 +282,18 @@ export function ExtensionsGroup({
             ) : null}
           </p>
           <ul className="sf-extension-sync-list">
-            {syncItems.map((item) => {
-              const step = sync?.steps[item.repository];
-              const now = mismatchOf(item.repository);
-              const known =
-                step?.kind === "done"
-                  ? step.asks
-                  : status(item.repository)?.asks;
+            {matchItems.map((name) => {
+              const pressed = matching(name);
+              const now = mismatchOf(name);
+              const known = status(name)?.asks;
               return (
                 <li
-                  key={item.repository}
+                  key={name}
                   className="sf-extension-sync-row"
-                  data-sync-item={item.repository}
+                  data-sync-item={name}
                 >
                   <div className="sf-extension-sync-line">
-                    <RepositoryName repository={item.repository} />
+                    <RepositoryName repository={name} />
                     {now === undefined ? null : (
                       <span className="mac-badge" data-tone="attention">
                         {now.chip}
@@ -517,23 +301,24 @@ export function ExtensionsGroup({
                     )}
                   </div>
                   <p className="sf-extension-sync-what mac-caption">
-                    {step === undefined ? (
-                      (now?.action ?? item.action)
-                    ) : step.kind === "waiting" ? (
-                      `待機中: ${item.action}`
-                    ) : step.kind === "working" ? (
+                    {pressed?.stands === "waiting" ? (
+                      `待機中: ${now?.action ?? ""}`
+                    ) : pressed?.stands === "working" ? (
                       <span role="status">
                         <span className="mac-spinner" aria-hidden="true" />{" "}
-                        {step.words}
+                        {underWayWords(pressed)}
                       </span>
-                    ) : step.kind === "done" ? (
+                    ) : pressed?.stands === "done" &&
+                      pressed.press.kind === "match" ? (
                       <span className="sf-extension-done">
-                        {`${step.tag} をインストールして許可しました`}
+                        {`${pressed.press.tag} をインストールして許可しました`}
+                      </span>
+                    ) : pressed?.stands === "failed" ? (
+                      <span className="picker-note-failure" role="alert">
+                        {pressed.reason}
                       </span>
                     ) : (
-                      <span className="picker-note-failure" role="alert">
-                        {step.message}
-                      </span>
+                      now?.action
                     )}
                   </p>
                   {known === undefined || known.length === 0 ? null : (
@@ -546,36 +331,43 @@ export function ExtensionsGroup({
         </div>
       )}
       {configured.length === 0 ? (
-        <Row label="なし">
-          <span className="mac-caption">拡張機能は宣言されていません。</span>
-        </Row>
+        <EmptyLine>{`拡張機能はまだない。${DECLARED}`}</EmptyLine>
       ) : null}
       {configured.map(([name, extension]) => {
         const row = status(name);
-        const doing = work[name];
-        const failure = failed[name];
-        const busy = doing !== undefined;
+        const pressed = pressedOn(name);
+        const busy = isUnderWay(pressed);
+        // One pressed with the others is said in the block above.
+        const own = pressed?.press.kind === "match" ? undefined : pressed;
         const title = row?.title ?? name;
         // What waits on Allow: a tag just installed here, else the declared
         // version installed and not allowed.
         const waiting: Confirm | undefined =
-          confirm[name] ??
-          (row?.state === "not-allowed" &&
-          row.version === extension.version &&
-          row.asks !== undefined
+          pressed?.stands === "asks" && pressed.press.kind === "install"
             ? {
-                tag: row.version,
-                title,
-                asks: row.asks,
-                writesVersion: false,
-                fresh: false,
+                tag: pressed.press.tag,
+                title: pressed.title,
+                asks: pressed.asks,
+                newer: pressed.press.newer === true,
+                fresh: true,
               }
-            : undefined);
+            : row !== undefined &&
+                extensionNeeds(row.state) === "allow" &&
+                row.version === extension.version &&
+                row.asks !== undefined
+              ? {
+                  tag: row.version,
+                  title,
+                  asks: row.asks,
+                  newer: false,
+                  fresh: false,
+                }
+              : undefined;
         const installable =
           waiting === undefined &&
           row !== undefined &&
           row.version === extension.version &&
-          (row.state === "not-installed" || row.state === "damaged");
+          extensionNeeds(row.state) === "install";
         return (
           <section
             key={name}
@@ -603,26 +395,24 @@ export function ExtensionsGroup({
                 aria-label={`${title} を使う`}
                 checked={extension.enabled}
                 onChange={(event) => {
-                  update({
-                    ...config,
-                    extensions: {
-                      ...config.extensions,
-                      [name]: { ...extension, enabled: event.target.checked },
-                    },
-                  });
+                  change([
+                    setTo(
+                      ["extensions", name, "enabled"],
+                      event.target.checked,
+                    ),
+                  ]);
                 }}
               />
             </div>
             {rows === undefined ? (
               listFailure === undefined ? (
-                <p className="sf-extension-state mac-caption" role="status">
-                  <span className="mac-spinner" aria-hidden="true" />{" "}
-                  状態と権限を読み込み中…
+                <p className="sf-extension-state mac-caption">
+                  <Waiting line label="状態と権限を読み込み中…" />
                 </p>
               ) : null
             ) : row === undefined ? null : (
               <p className="sf-extension-state mac-caption">
-                {stateWords(row)}
+                {extensionStateWords(row)}
               </p>
             )}
             {installable ? (
@@ -632,7 +422,10 @@ export function ExtensionsGroup({
                   className="mac-button"
                   disabled={busy}
                   onClick={() => {
-                    install(name, extension.version, false);
+                    pressOne(name, {
+                      kind: "install",
+                      tag: extension.version,
+                    });
                   }}
                 >
                   {row?.state === "damaged"
@@ -658,7 +451,11 @@ export function ExtensionsGroup({
                     data-kind="primary"
                     disabled={busy}
                     onClick={() => {
-                      allow(name, waiting);
+                      pressOne(name, {
+                        kind: "allow",
+                        tag: waiting.tag,
+                        newer: waiting.newer,
+                      });
                     }}
                   >
                     {`${waiting.tag} を許可`}
@@ -669,14 +466,14 @@ export function ExtensionsGroup({
                       className="mac-button"
                       disabled={busy}
                       onClick={() => {
-                        notNow(name);
+                        if (api !== undefined) said(api.putAway(name));
                       }}
                     >
                       今はしない
                     </button>
                   ) : null}
                   <span className="mac-caption">
-                    {waiting.writesVersion
+                    {waiting.newer
                       ? `許可するとロックに記録し、settings.toml に version = "${waiting.tag}" を設定します。`
                       : "許可するとこのバージョンをロックに記録します。"}
                   </span>
@@ -694,7 +491,8 @@ export function ExtensionsGroup({
                   disabled={busy}
                   onClick={() => {
                     const tag = row.available;
-                    if (tag !== undefined) install(name, tag, true);
+                    if (tag !== undefined)
+                      pressOne(name, { kind: "install", tag, newer: true });
                   }}
                 >
                   更新
@@ -709,10 +507,10 @@ export function ExtensionsGroup({
                   className="mac-button"
                   disabled={busy}
                   onClick={() => {
-                    retry(name);
+                    pressOne(name, { kind: "restart" });
                   }}
                 >
-                  再試行
+                  {RETRY_LABEL}
                 </button>
                 {row.runtime.message === undefined ? null : (
                   <p className="sf-extension-field-help mac-caption">
@@ -721,24 +519,25 @@ export function ExtensionsGroup({
                 )}
               </div>
             ) : null}
-            {doing !== undefined ? (
+            {own !== undefined && isUnderWay(own) ? (
               <p className="mac-caption" role="status">
                 <span className="mac-spinner" aria-hidden="true" />{" "}
-                {doing.words}
+                {underWayWords(own)}
               </p>
             ) : null}
-            {failure !== undefined ? (
+            {own?.stands === "failed" ? (
               <div className="sf-extension-actions">
                 <p className="picker-note-failure" role="alert">
-                  {failure.message}
+                  {own.reason}
                 </p>
                 <button
                   type="button"
                   className="mac-button"
-                  disabled={busy}
-                  onClick={failure.again}
+                  onClick={() => {
+                    pressOne(name, own.press);
+                  }}
                 >
-                  再試行
+                  {RETRY_LABEL}
                 </button>
               </div>
             ) : null}
@@ -781,8 +580,36 @@ export function ExtensionsGroup({
           <p className="picker-note-failure" role="alert">
             {listFailure}
           </p>
+          <ReadAgain
+            again={() => {
+              setListFailure(undefined);
+              look();
+            }}
+          />
         </Row>
       )}
     </Group>
+  );
+}
+
+/**
+ * Settings ▸ Extensions: each extension `settings.toml` declares, its state,
+ * and the presses that install, allow, update and retry it. The file stays
+ * the declaration; nothing is installed or allowed but here.
+ */
+export function ExtensionsSection({
+  config,
+  change,
+  extensions,
+}: {
+  readonly config: Config;
+  readonly change: ApplyEdits;
+  readonly extensions?: ExtensionsSettingsApi;
+}) {
+  useSettingShown("extensions");
+  return (
+    <Form reset={<ResetLink />}>
+      <ExtensionsGroup config={config} change={change} api={extensions} />
+    </Form>
   );
 }

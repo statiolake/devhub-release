@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../core/testing/vim";
+import { vim } from "../core/vim.testKit";
 import type { Platform } from "../../model/keyNotation";
 import { lineRegistry } from "./linePaste";
 

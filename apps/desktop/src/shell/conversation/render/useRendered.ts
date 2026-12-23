@@ -68,6 +68,22 @@ export function useMarkdownTree(
   );
 }
 
+/**
+ * The trees of finished answers, asked for ahead of their drawing, which
+ * then has them at once: nothing when all are known, else a promise that
+ * settles when each is made. One that fails says so when it is drawn, where
+ * it is asked for again.
+ */
+export function askTrees(
+  service: RenderService,
+  sources: readonly string[],
+): Promise<unknown> | undefined {
+  const asked = sources
+    .map((source) => service.markdown(source, "settled"))
+    .filter((answer) => answer instanceof Promise);
+  return asked.length === 0 ? undefined : Promise.allSettled(asked);
+}
+
 /** A code block's colouring, or `undefined` while it is made (drawn plain). */
 export function useColouring(
   code: string,

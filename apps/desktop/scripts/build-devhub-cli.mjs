@@ -20,22 +20,20 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { layout, TARGETS } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = fileURLToPath(new URL("../../../cli", import.meta.url));
-const out = `${root}/out/cli`;
-
-/** `<os>-<arch>` as DevHub names a platform, and Go's names for it. */
-const TARGETS = [
-  ["darwin-arm64", "darwin", "arm64"],
-  ["linux-x64", "linux", "amd64"],
-  ["linux-arm64", "linux", "arm64"],
-];
+const out = `${root}/${layout.cli}`;
 
 rmSync(out, { recursive: true, force: true });
 const sums = [];
-for (const [platform, goos, goarch] of TARGETS) {
-  const binary = `${out}/${platform}/devhub`;
+for (const platform of TARGETS) {
+  const [goos, arch] = platform.split("-");
+  // Go's name for it.
+  const goarch = arch === "x64" ? "amd64" : arch;
+  const name = `${platform}/${layout.cliProgram}`;
+  const binary = `${out}/${name}`;
   mkdirSync(`${out}/${platform}`, { recursive: true });
   try {
     execFileSync(
@@ -57,6 +55,6 @@ for (const [platform, goos, goarch] of TARGETS) {
   const digest = createHash("sha256")
     .update(readFileSync(binary))
     .digest("hex");
-  sums.push(`${digest}  ${platform}/devhub`);
+  sums.push(`${digest}  ${name}`);
 }
 writeFileSync(`${out}/SHA256SUMS`, `${sums.join("\n")}\n`);

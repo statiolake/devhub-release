@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   activeRow,
   addItems,
+  headingAt,
+  movedTo,
   moveSelection,
   openPicker,
   setItems,
@@ -117,6 +119,47 @@ describe("the one picker's candidates", () => {
     ]);
   });
 
+  it("draws a source the list only adds beneath the rest, once something is typed", () => {
+    const s = openPicker([
+      row("new terminal"),
+      row("term.ts", { below: true, needsQuery: true }),
+      row("term-x", { creates: true }),
+    ]);
+    expect(rows(s)).toEqual(["new terminal", "term-x"]);
+    const typed = setQuery(s, "term");
+    expect(rows(typed)).toEqual(["new terminal", "term.ts", "term-x"]);
+    expect(rows(setQuery(typed, ""))).toEqual(["new terminal", "term-x"]);
+  });
+
+  it("gathers what a query finds by where it is, the best row's gathering first", () => {
+    const s = openPicker([
+      row("alpha", { within: "alpha" }),
+      row("beta", { within: "beta" }),
+      row("build it", { within: "alpha", needsQuery: true }),
+      row("build", { within: "beta", needsQuery: true }),
+    ]);
+    expect(rows(s)).toEqual(["alpha", "beta"]);
+    expect(headingAt(s, 0)).toBeUndefined();
+    const typed = setQuery(s, "b");
+    expect(rows(typed)).toEqual(["beta", "build", "build it"]);
+    expect([0, 1, 2].map((at) => headingAt(typed, at))).toEqual([
+      "beta",
+      undefined,
+      "alpha",
+    ]);
+  });
+
+  it("puts a place found by its own name above what is in it", () => {
+    const s = openPicker([
+      row("beta-service", { within: "beta-service", place: true }),
+      row("beta", { within: "beta-service" }),
+      row("x beta", { within: "beta-service" }),
+    ]);
+    expect(rows(setQuery(s, "be"))[0]).toBe("beta-service");
+    // Found otherwise than by how its name begins, it is ranked as any row.
+    expect(rows(setQuery(s, "eta"))[0]).toBe("beta");
+  });
+
   it("orders rows the query scores the same: a worktree after, then the shorter, then as given", () => {
     const s = setQuery(
       openPicker([
@@ -133,5 +176,23 @@ describe("the one picker's candidates", () => {
       "y",
       "x",
     ]);
+  });
+});
+
+describe("where the highlight goes", () => {
+  it.each([
+    // at, count, by, in a list alone, in one under a field of its own
+    [0, 3, 1, 1, 1],
+    [2, 3, 1, 0, 0],
+    [0, 3, -1, 2, -1],
+    [-1, 3, 1, 0, 0],
+    [-1, 3, -1, 2, -1],
+    [1, 20, 8, 9, 9],
+    [15, 20, 8, 19, 19],
+    [3, 20, -8, 0, 0],
+    [-1, 0, 1, -1, -1],
+  ])("from %i of %i by %i: %i, or %i", (at, count, by, alone, under) => {
+    expect(movedTo(at, count, by)).toBe(alone);
+    expect(movedTo(at, count, by, { field: true })).toBe(under);
   });
 });

@@ -3,7 +3,7 @@
  *
  * A program DevHub starts with `spawnStream` on another machine (an
  * extension host over `ssh` or `docker exec`) has one stdin and one stdout,
- * and DevHub talks to it on several ports at once (`editor-extensions.md`,
+ * and DevHub talks to it on several ports at once (`extensions.md`,
  * "The port mesh"). Each message of each port is one frame:
  *
  *     0-3  the body's length in bytes, big endian
@@ -24,6 +24,9 @@
  * Pure, and free of `node:` imports: the extension host imports it under its
  * purity rule.
  */
+
+import { isRecord } from "../model/record.js";
+import { failureText } from "../model/failure.js";
 
 /** The largest body either side accepts: a frame over it is a fault. */
 export const LINK_FRAME_MAX_BYTES = 64 * 1024 * 1024;
@@ -90,10 +93,10 @@ function decodeBody(body: Uint8Array): LinkFrame {
 		value = JSON.parse(text);
 	} catch (error: unknown) {
 		throw new LinkFrameError(
-			`a link frame's body is not UTF-8 JSON: ${error instanceof Error ? error.message : String(error)}`,
+			`a link frame's body is not UTF-8 JSON: ${failureText(error)}`,
 		);
 	}
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (!isRecord(value)) {
 		throw new LinkFrameError("a link frame's body is not a JSON object");
 	}
 	const record = value as Record<string, unknown>;

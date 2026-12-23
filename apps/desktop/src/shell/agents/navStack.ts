@@ -6,9 +6,10 @@
  * (`push`, which is also where it rests), or the page over going back off to
  * the right (`pop`) before it unmounts. The pane's width is the layout's
  * (`.orchestrator-board`) and none of this touches it: only the two layers
- * move, by transform and opacity (`orchestrator.css`, "the stack").
+ * move, by transform and opacity (`orchestratorScreen.css`, "the stack").
  */
 
+import type { NavigationDirection } from "../../model/navigationHistory";
 import {
   useCallback,
   useEffect,
@@ -17,20 +18,9 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { motionMs } from "../motion";
 
 export type Nav = "idle" | "push" | "pop";
-
-/** How long a push or a pop takes; `orchestrator.css` says the same. */
-export const NAV_MS = 220;
-
-/** The person asked for less motion; without `matchMedia`, assume so. */
-export function reducedMotion(): boolean {
-  return (
-    typeof window === "undefined" ||
-    typeof window.matchMedia !== "function" ||
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 /** Whether focus is where the pane may move it: inside it, or nowhere. */
 export function focusIsOurs(pane: HTMLElement | null): boolean {
@@ -56,10 +46,10 @@ export interface NavStack<T> {
    * The way the last move went when Back or Forward made it against the
    * stack's grain — an item pushed by Back, the page under shown by
    * Forward — so the motion runs by direction, as a browser's does: what
-   * Back brings comes in from the leading edge (`orchestrator.css`).
+   * Back brings comes in from the leading edge (`orchestratorScreen.css`).
    * Undefined for the ordinary push and pop.
    */
-  readonly arrived: "back" | "forward" | undefined;
+  readonly arrived: NavigationDirection | undefined;
   readonly open: (item: T, arrived?: "back") => void;
   /**
    * Back to the page under. Focus goes back to what opened the page over,
@@ -84,7 +74,7 @@ export function useNavStack<T>(
   const [nav, setNav] = useState<Nav>(initial === undefined ? "idle" : "push");
   const [restored, setRestored] = useState(initial !== undefined);
   const [forward, setForward] = useState<T | undefined>(undefined);
-  const [arrived, setArrived] = useState<"back" | "forward" | undefined>(
+  const [arrived, setArrived] = useState<NavigationDirection | undefined>(
     undefined,
   );
   const popTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -110,7 +100,9 @@ export function useNavStack<T>(
       setForward(shown);
       setRestored(false);
       clearTimeout(popTimer.current);
-      if (reducedMotion()) {
+      // As long as its animation runs (`orchestratorScreen.css`, "the stack").
+      const over = motionMs("--motion-slow");
+      if (over === 0) {
         setShown(undefined);
         setNav("idle");
         return;
@@ -119,7 +111,7 @@ export function useNavStack<T>(
       popTimer.current = setTimeout(() => {
         setShown(undefined);
         setNav("idle");
-      }, NAV_MS);
+      }, over);
     },
     [shown, pane],
   );

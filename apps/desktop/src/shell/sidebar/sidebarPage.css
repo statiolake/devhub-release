@@ -1,7 +1,7 @@
 /*
  * The Sidebar's own frame: its region of the window's document.
  *
- * `styles/shell.css` describes the column as one pane in a row of them — a
+ * `sidebar.css` describes the column as one pane in a row of them — a
  * fixed share of the window's width, beside a content area. In its region
  * there is no row: the region *is* the column, laid out at exactly the width
  * the same number decided (`model/windowLayout.ts`, `sidebarColumnWidth`),
@@ -10,8 +10,7 @@
  * cannot read, is the disagreement this whole redesign exists to end.
  *
  * What is left in `--sidebar-width` is still read — the resize handle reports
- * against it, and the rail's own width comes from the density tokens — but
- * nothing lays anything out from it any more.
+ * against it — but nothing lays anything out from it any more.
  */
 
 .sidebar-page {
@@ -19,7 +18,7 @@
   height: 100%;
 }
 
-/* The resize handle is the gap past the column's trailing edge (`shell.css`,
+/* The resize handle is the gap past the column's trailing edge (`sidebar.css`,
    `.sidebar-resize-handle`), outside this page's box. A page clips what it
    holds (`.app-shell`), which would cut it off, so a press on it would reach
    nothing. This page does not clip; the Sidebar scrolls inside its own
@@ -73,10 +72,22 @@
      stands against the title band, the window's leading edge and its foot.
      Its region does not clip (the resize handle straddles its edge), so the
      card does, for as long as it floats and not only while it grows: left to
-     the growth's own clip alone, the ring and the shadow over its top came
-     when the growth ended, a line across the band after everything else
-     had arrived (statiolake/project-items#224). */
-  clip-path: inset(0 calc(-1 * var(--sidebar-overlay-shadow)) 0 0);
+     the growth alone, the ring and the shadow over its top came when the
+     growth ended, a line across the band after everything else had arrived.
+
+     The trailing edge is where `--sidebar-fold` has it (`sidebarRail.css`, "The tree
+     growing in"): the rail's edge folded, past the card's to its shadow's
+     out. A clip and not a width, so nothing in the card is laid out
+     twice: the rows are already at their full width, and the edge uncovers
+     them. */
+  clip-path: inset(
+    0
+      calc(
+        var(--sidebar-fold) * (100% - var(--sidebar-rail-collapsed-width)) -
+          (1 - var(--sidebar-fold)) * var(--sidebar-overlay-shadow)
+      )
+      0 0
+  );
 }
 
 .sidebar-page > .sidebar[data-overlay="open"],
@@ -89,46 +100,11 @@
   box-shadow: var(--elevation-float);
 }
 
-/* Growing: the trailing edge runs out from the rail's to the card's, and on
-   past it to the shadow's, decelerating. A clip and not a width, so nothing
-   in the card is laid out twice: the rows are already at their full width,
-   and the edge uncovers them. */
-.sidebar-page > .sidebar[data-overlay="open"] {
-  animation: sidebar-overlay-grow var(--motion-base) var(--ease-enter);
-}
-
-/* Retracting: the same edge, back in, quicker. It holds the rail's clip until
-   its region is narrowed again, so the frame after is the rail it already is. */
-.sidebar-page > .sidebar[data-overlay="closing"] {
-  animation: sidebar-overlay-retract var(--motion-exit) var(--ease-exit)
-    forwards;
-}
-
-@keyframes sidebar-overlay-grow {
-  from {
-    clip-path: inset(0 calc(100% - var(--sidebar-rail-collapsed-width)) 0 0);
-  }
-
-  to {
-    clip-path: inset(0 calc(-1 * var(--sidebar-overlay-shadow)) 0 0);
-  }
-}
-
-@keyframes sidebar-overlay-retract {
-  from {
-    clip-path: inset(0 calc(-1 * var(--sidebar-overlay-shadow)) 0 0);
-  }
-
-  to {
-    clip-path: inset(0 calc(100% - var(--sidebar-rail-collapsed-width)) 0 0);
-  }
-}
-
 /*
  * Landing: compact mode was turned off under the card. The card is already
  * where the docked column goes, at its width, so it stays; main has moved the
  * content over once, and the shadow and the corner fade into the column's
- * edge before the region becomes a column (`LAND_MS`).
+ * edge before the region becomes a column.
  */
 .sidebar-page > .sidebar[data-overlay="landing"] {
   animation: sidebar-overlay-land var(--motion-base) var(--ease-standard);
@@ -142,28 +118,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-page > .sidebar[data-overlay] {
-    animation: none;
-  }
-}
-
-/*
- * While it floats, the page under the card is not the window's ground: it is
- * the room the card's shadow is drawn in, over a live workbench. So a page
- * that would paint the ground (`windowBackground.css` — no material to
- * reveal) paints nothing here; the card paints itself.
- */
-:root[data-window-material="none"] body:has(.sidebar[data-overlay]) {
-  background: transparent;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  body:has(.sidebar[data-overlay]) {
-    background: transparent;
-  }
-}
-
 /*
  * ------------------------------------------------------- the Orchestrator row
  *
@@ -172,8 +126,9 @@
  * one count here that is a request to you).
  */
 .orchestrator-row {
-  /* A hairline under it, so the row reads as above the tree, not in it. */
-  margin-bottom: var(--sidebar-row-gap);
+  /* The gap between two rows, so the row reads as above the tree, not in
+     it. */
+  margin-bottom: 2px;
 }
 
 .row-marks.orchestrator-marks {
@@ -181,48 +136,13 @@
   padding-right: var(--space-1);
 }
 
-.orchestrator-status {
-  display: flex;
-  width: 14px;
-  height: 14px;
-  align-items: center;
-  justify-content: center;
-}
-
-.orchestrator-status .sidebar-glyph {
-  width: 12px;
-  height: 12px;
-}
-
-.orchestrator-badge {
-  display: inline-flex;
-  min-width: 17px;
-  height: 16px;
-  box-sizing: border-box;
-  align-items: center;
-  justify-content: center;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-pill);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-semibold);
-  line-height: 1;
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
 /* On the rail the badge rides the glyph's corner, as a Dock badge does:
    inside the entry's square, whose row clips what it holds (`.sidebar-row`
-   is `overflow: hidden`), so a badge set past the square's edge was cut in
-   half. */
-.orchestrator-badge.is-rail {
+   is `overflow: hidden`). */
+.orchestrator-row .mac-badge.is-rail {
   position: absolute;
-  top: 1px;
+  top: 0;
   right: 0;
-  min-width: 14px;
-  height: 13px;
-  padding: 0 2px;
-  font-size: var(--text-caption);
   pointer-events: none;
 }
 
@@ -236,8 +156,7 @@
  * Under the Orchestrator row: its helpers and Workspaces in one column, no
  * headings (`orchestratorLanes.ts`), one indent step in — the step every
  * Agent is indented by (`--sidebar-agent-indent`). Nothing here has a size of
- * its own: the row height, the glyph column and the gaps are the density's
- * tokens, so compact and comfortable draw it alike.
+ * its own: the row height and the glyph column are every row's.
  */
 
 /* The hairline air under the row goes under its group instead. */
@@ -252,7 +171,7 @@
 }
 
 .orchestrator-lanes {
-  margin-bottom: var(--sidebar-row-gap);
+  margin-bottom: 2px;
 }
 
 /* The items: a column in from the Orchestrator row, their marks where an
@@ -280,13 +199,13 @@
 /*
  * The group in the rail: the same rows at the same heights, so nothing moves
  * vertically as the rail grows into the Sidebar or folds back (the rail is
- * the Sidebar with its words taken off — `shell.css`, "the collapsed rail").
+ * the Sidebar with its words taken off — `sidebarRail.css`, "the collapsed rail").
  * An item is its mark, in the rail's one column: an Agent's status mark, a
  * Workspace's icon, as a top-level row's are.
  */
 /* Every item's mark back in the rail's one column: the indents are the
    expanded tree's, and the rail has one column (as `.agent-row .row-glyph`
-   in `shell.css`). */
+   in `sidebarRail.css`). */
 .sidebar[data-collapsed="true"] .orchestrator-lanes .row-glyph {
   margin-left: 0;
 }

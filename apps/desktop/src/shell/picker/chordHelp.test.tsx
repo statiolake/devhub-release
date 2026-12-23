@@ -1,96 +1,104 @@
 // @vitest-environment jsdom
 
 /**
- * The help overlay.
- *
- * What is asserted is that it is a *rendering*, not a table: it draws exactly
- * the rows it is handed, in the order it is handed them, and it says the
- * condition where there is one. Main builds those rows from the command
- * registry and the table actually in effect, which is what makes a hand-written
- * help sheet — always the thing that goes stale first — unnecessary.
+ * The key help: a source of the one picker. What is asserted is that it is
+ * a *rendering* of the keys in effect, not a table; that it is grouped by
+ * what one does, found by name or by key, worked by the picker's keys; and
+ * that a row says what it waits for only where that is missing.
  */
 
 import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { COMMANDS, isCommandId } from "../../model/commands";
+import { chordHelpRows } from "../../model/chordHelp";
 import {
   describeKeys,
-  boundLines,
-  keysForCommand,
   MainKeymap,
   type KeybindingSpec,
 } from "../../model/keybindings";
 import { parseKeys } from "../../model/vimKeys";
-import type { ChordHelpRowWire } from "../../ipc/contract";
 import { ChordHelp } from "./ChordHelp";
 
 afterEach(cleanup);
 
-/**
- * The rows main would build, built the same way.
- *
- * A copy of `AppController.chordHelpRows` for the test's sake, and the reason
- * the test is worth having: if the two ever disagree, they disagree about the
- * registry, and the registry is the thing both are reading.
- */
-function rowsFor(
-  specs: readonly KeybindingSpec[],
-): readonly ChordHelpRowWire[] {
-  const bindings = new MainKeymap(specs, "mac").bindings;
-  const commands = COMMANDS.map((command) => ({
-    commandId: command.id,
-    label: command.label,
-    chords: keysForCommand(bindings, command.id),
-    ...(command.needs === "nothing"
-      ? {}
-      : {
-          needs:
-            command.needs === "agent"
-              ? "エージェントを選択しているとき"
-              : "ワークスペースを選択しているとき",
-        }),
-  })).filter((row) => row.chords.length > 0);
-  const lines = boundLines(bindings, isCommandId).map((row) => ({
-    commandId: row.line,
-    label: `:${row.line}`,
-    chords: row.keys,
-  }));
-  return [...commands, ...lines];
-}
+const ALL = { workspace: true, agent: true };
 
-describe("the chord help", () => {
-  it("draws a row for every command that has a key", () => {
+/** The rows main hands it, for the keys `specs` bind. */
+const rowsFor = (specs: readonly KeybindingSpec[], selected = ALL) =>
+  chordHelpRows(new MainKeymap(specs, "mac").bindings, selected);
+
+const drawn = (
+  rows = rowsFor([]),
+  onDismiss: (chosen?: number) => void = vi.fn(),
+) => {
+  render(<ChordHelp rows={rows} onDismiss={onDismiss} />);
+  return screen.getByRole("textbox");
+};
+const optionsNow = () => screen.getAllByRole("option");
+const type = (query: string) =>
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
+
+describe("the key help", () => {
+  it("has a row for every command and line that has a key", () => {
     const rows = rowsFor([]);
-    render(<ChordHelp rows={rows} onDismiss={vi.fn()} />);
-    for (const row of rows) {
-      // `getAllByText`, because one command is called what the sheet is
-      // called: the help has a chord of its own.
+    drawn(rows);
+    expect(optionsNow().length).toBe(rows.length);
+    expect(rows.map((row) => row.label)).toEqual(
+      expect.arrayContaining([
+        "次の未読エージェント",
+        "Scratch と直前の場所を切り替える",
+        "右に分ける…",
+      ]),
+    );
+  });
+
+  it("stands in groups, the panes and the tabs first, each group once", () => {
+    const rows = rowsFor([]);
+    const groups = rows
+      .map((row) => row.group)
+      .filter((group, at, all) => group !== all[at - 1]);
+    expect(groups.slice(0, 3)).toEqual(["ペーン", "タブ", "ワークスペース"]);
+    expect(new Set(groups).size).toBe(groups.length);
+    drawn(rows);
+    for (const group of groups)
       expect(
-        screen.getAllByText(row.label).length,
-        row.commandId,
-      ).toBeGreaterThan(0);
-    }
-    expect(screen.getAllByText(displayKeys("⌘Q f"))).toHaveLength(1);
-    // The narrowed cycle is a command like any other, so it is a row like any
-    // other — the sheet has nothing of its own to keep in step.
-    expect(screen.getByText("次の未読エージェント")).toBeInTheDocument();
-    expect(screen.getByText("前の未読エージェント")).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q }"))).toBeInTheDocument();
-    // The two chords that used to share `Shift+J`, now one key each.
-    expect(
-      screen.getByText("Scratch と直前の場所を切り替える"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q ⇧⌘J"))).toBeInTheDocument();
-    expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q O"))).toBeInTheDocument();
+        screen.getByText(group, { selector: ".picker-group" }),
+      ).toBeInTheDocument();
+    // What one types across groups is ranked across them.
+    type("分ける");
+    expect(document.querySelector(".picker-group")).toBeNull();
+  });
+
+  it.each([
+    ["split right --choose", "右に分ける…"],
+    ["右に分ける", "右に分ける…"],
+    ["next workspace", "次のワークスペース"],
+  ])("finds by a name: %s", (query, label) => {
+    drawn();
+    type(query);
+    expect(optionsNow()[0]).toHaveTextContent(label);
+  });
+
+  it("finds by the key", () => {
+    drawn();
+    type(displayKeys("⌘Q ⇧⌘J"));
+    expect(optionsNow()[0]).toHaveTextContent(
+      "Scratch と直前の場所を切り替える",
+    );
+  });
+
+  it("is moved through by keys at once, and Return runs the row", () => {
+    const onDismiss = vi.fn();
+    const field = drawn(rowsFor([]), onDismiss);
+    expect(field).toHaveFocus();
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(optionsNow()[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onDismiss).toHaveBeenCalledWith(1);
   });
 
   it("shows the keyboard the person has, not the one DevHub ships", () => {
-    // `f` moved, `g` taken away. Every one of those has to be
-    // visible here, because a help sheet that showed the defaults would be
-    // wrong for exactly the person who went and changed something.
     const bind = (keys: string, command: string): KeybindingSpec => ({
       keys,
       in: ["global"],
@@ -98,56 +106,52 @@ describe("the chord help", () => {
       args: [],
     });
     const rows = rowsFor([bind("<D-q>f", "next_tab"), bind("<D-q>g", "")]);
-    render(
-      <ChordHelp
-        rows={rows.map((row) =>
-          row.commandId === "next_tab"
-            ? { ...row, chords: row.chords.map((chord) => chord) }
-            : row,
-        )}
-        onDismiss={vi.fn()}
-      />,
+    expect(rows.find((row) => row.command === "next_tab")?.chords).toContain(
+      "⌘Q f",
     );
-    expect(screen.getByText(displayKeys("⌘Q f"))).toBeInTheDocument();
-    expect(
-      screen.queryByText("ワークスペースまたはエージェントに移動…"),
-    ).toBeNull();
-    expect(screen.queryByText("ワークスペースを追加…")).toBeNull();
+    expect(rows.some((row) => row.command === "open_tab_picker")).toBe(false);
   });
 
-  it("says what a command needs, so a dead key has a reason on the page", () => {
-    render(<ChordHelp rows={rowsFor([])} onDismiss={vi.fn()} />);
-    expect(
-      screen.getAllByText("エージェントを選択しているとき").length,
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText("ワークスペースを選択しているとき").length,
-    ).toBeGreaterThan(0);
+  it("says what a row waits for, only where that is missing", () => {
+    const missing = rowsFor([], { workspace: true, agent: false });
+    expect(new Set(missing.map((row) => row.needs))).toEqual(
+      new Set([undefined, "エージェントを選択しているとき"]),
+    );
+    expect(rowsFor([]).every((row) => row.needs === undefined)).toBe(true);
   });
 
-  it("shows the character the key produces", () => {
-    render(<ChordHelp rows={rowsFor([])} onDismiss={vi.fn()} />);
-    // The stroke *is* `<`, and `{`. Naming a US keyboard's way of making them
-    // would be wrong for the person reading this on a JIS one.
-    expect(screen.getByText(displayKeys("⌘Q <"))).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q {"))).toBeInTheDocument();
-    // Two keys onto one command, both spelled out on the row.
-    expect(screen.getByText(displayKeys("⌘Q n"))).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q ⌘N"))).toBeInTheDocument();
-    // The pane keys are rows too, each named by the line it runs.
-    expect(
-      screen.getByText(":pane split right --choose --focus"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(displayKeys("⌘Q v"))).toBeInTheDocument();
+  it("shows the character the key produces, and every key of a row", () => {
+    drawn();
+    const caps = [...document.querySelectorAll("kbd")].map(
+      (one) => one.textContent,
+    );
+    expect(caps).toEqual(
+      expect.arrayContaining(
+        ["⌘Q <", "⌘Q {", "⌘Q n", "⌘Q ⌘N", "⌘Q v"].map((one) =>
+          displayKeys(one),
+        ),
+      ),
+    );
     expect(describeKeys(parseKeys("<D-q>{"))).toBe(displayKeys("⌘Q {", "mac"));
   });
 
-  it("closes on Escape and on Done", () => {
+  it("names a line of the person's own by the line alone", () => {
+    const rows = rowsFor([
+      {
+        keys: "<D-q>9",
+        in: ["global"],
+        command: "pane",
+        args: ["split", "left", "--focus"],
+      },
+    ]);
+    expect(
+      rows.find((row) => row.label === ":pane split left --focus"),
+    ).toMatchObject({ group: "ペーン", chords: [expect.any(String)] });
+  });
+
+  it("closes on Escape and runs nothing", () => {
     const onDismiss = vi.fn();
-    render(<ChordHelp rows={rowsFor([])} onDismiss={onDismiss} />);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "完了" }));
-    expect(onDismiss).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(drawn(rowsFor([]), onDismiss), { key: "Escape" });
+    expect(onDismiss).toHaveBeenCalledExactlyOnceWith();
   });
 });

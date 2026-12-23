@@ -15,10 +15,9 @@ import { hostPlatform } from "../../model/keyNotation";
 import { OptionStore } from "../../editor/core/optionStore";
 import { RegisterStore, type ClipboardPort } from "../../editor/core/registers";
 import {
-  EditorHub,
-  StateStore,
+  lineServicesOf,
   type SharedServices,
-} from "../../editor/core/execute";
+} from "../../editor/core/services";
 import { shellBridge } from "./bridge";
 
 let made: { services: SharedServices; refresh: () => void } | undefined;
@@ -65,20 +64,19 @@ export function documentLineServices(
       declarations: layers.declarations,
       file: layers.file,
       run: layers.run,
+      runRevision: layers.runRevision,
     });
     if (refused.length > 0)
       say(`エディタの設定の一部を適用できませんでした: ${refused.join(", ")}`);
   });
-  const services: SharedServices = {
+  const services = lineServicesOf({
     options,
     registers: new RegisterStore(clipboard.port, {
       lastInserted: () => undefined,
       fileName: () => undefined,
       lastSearch: () => undefined,
     }),
-    state: new StateStore(),
-    hub: new EditorHub(),
-  };
+  });
   made = { services, refresh: clipboard.refresh };
   return services;
 }

@@ -1,6 +1,6 @@
 /**
  * A browser tab's page's preload: it gives the page back Chromium's own
- * `prompt`, and nothing else (`docs/browser.md`, "A page's dialogs").
+ * `prompt`, and nothing else, and drops the environment (`docs/browser.md`, "A page's dialogs").
  *
  * Electron replaces `window.prompt` in a page's main frame with a function
  * that throws "prompt() is not supported." (its sandbox bundle's
@@ -25,6 +25,10 @@
 
 import { contextBridge, webFrame } from "electron";
 import { PROMPT_WORLD_ID, PROMPT_WORLD_NAME } from "../ipc/tabPage.js";
+
+// Electron gives a preload DevHub's own environment. Nothing in a tab needs
+// it, so nothing in a tab has it.
+for (const name of Object.keys(process.env)) delete process.env[name];
 
 type Prompt = (message: string, defaultText: string) => string | null;
 

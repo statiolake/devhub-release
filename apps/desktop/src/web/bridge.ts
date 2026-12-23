@@ -6,10 +6,10 @@
  * on the phone it is this object, one for every pane: the Sidebar's and the
  * Agents page's bridges together. Each member is one of four things:
  *
- * - a call to DevHub (`POST /api/call`), which the server answers only when
- *   the call is on its list (`main/web/webCalls.ts`);
- * - a subscription to the page's stream (`GET /api/events`), which carries
- *   the pushes the window's pages get;
+ * - a call to DevHub (`POST /api/call`, `calls.ts`), which the server answers
+ *   only when the call is declared a phone's (`ipc/phone.ts`);
+ * - a state (`ipc/calls.ts`) heard on the page's stream (`GET /api/events`,
+ *   `link.ts`), as the window's document hears it;
  * - something the phone answers itself: the selection (the router is it),
  *   links, the clipboard, its menus (drawn on the page: `PhoneUi.menu`),
  *   and the window's tooltips and layout, which a phone has none of;
@@ -17,38 +17,63 @@
  *   no way to the phone yet (a terminal, dictation). Nothing is quietly
  *   answered with a default.
  *
- * What the phone asks does what the desktop does (`webCalls.ts`). A call
+ * What the phone asks does what the desktop does (`ipc/phone.ts`). A call
  * whose effect is drawn on the desktop — a sheet, a native dialog, a file in
- * the Editor — runs there, and the page says so (`PhoneUi.onDesktop`); a
+ * the Editor — runs there, and the page says so (`PhoneUi.say`); a
  * file a link names is shown first, with the choice to open it there.
  */
 
+import type { AgentId } from "../model/ids";
+import { taskId } from "../model/orchestrationIds";
+import type { AppErrorWire } from "../ipc/failure";
 import type {
-  AppError,
-  AppIntent,
-  AppOutcome,
-  AppSnapshot,
-  ContextWire,
-  ReplayWire,
+  AppIntentWire,
+  AppOutcomeWire,
+  AppSnapshotWire,
 } from "../ipc/appShell";
+import { agentById } from "../model/snapshotReading";
 import {
-  CHANNELS,
-  type AgentsBridge,
-  type ContextMenuRequestWire,
-  type SidebarBridge,
-} from "../ipc/contract";
-import type {
-  ConversationApi,
-  ConversationAttachment,
-  ConversationEventBatch,
-  ConversationEventListener,
-  FileRange,
+  AGENT_PROFILE_CALLS,
+  APPEARANCE_CALLS,
+  PHONE_INTENT_CALLS,
+  PROJECTION_CALLS,
+} from "../ipc/appShell";
+import { AGENT_ACTION_CALLS } from "../ipc/agentActions";
+import type { Bridge, Family, PhonePart } from "../ipc/calls";
+import { type AgentsBridge, type SidebarBridge } from "../ipc/contract";
+import {
+  PHONE_CONVERSATION_CALLS,
+  PHONE_EDIT_CALLS,
+  type ConversationApi,
+  type FileRange,
 } from "../ipc/conversation";
+import { DRAFT_CALLS } from "../ipc/drafts";
+import { ESCALATION_EMBED_CALLS } from "../ipc/escalationEmbeds";
+import { LINK_CALLS } from "../ipc/links";
+import type { ContextMenu } from "../ipc/contextMenu";
+import { MODAL_CALLS } from "../ipc/modals";
+import { ORCHESTRATOR_CALLS } from "../ipc/orchestrator";
+import { ORCHESTRATOR_BOARD_CALLS } from "../ipc/orchestratorBoard";
+import { PAGE_CALLS } from "../ipc/page";
+import type { PHONE_FAMILIES, PhoneCall } from "../ipc/phone";
+import { REPOSITORY_STATUS_CALLS } from "../ipc/repositoryStatus";
+import { ROW_CALLS } from "../ipc/rows";
+import type { CopyMaking } from "../ipc/clipboard";
+import { SLIDE_CALLS } from "../ipc/slides";
+import { USAGE_LIMIT_CALLS } from "../ipc/usageLimits";
 import type { VoiceApi } from "../ipc/voice";
-import type { LineAnswer } from "../model/commandLine";
+import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../ipc/webWire";
+import { draftKey, draftOf, type DraftFor } from "../model/draft";
 import { phoneCommandOf } from "../model/phoneCommands";
-import { wireParse, wireStringify } from "../ipc/webWire";
-import { parentOf, routePath, type Route, type Router } from "./router";
+import { waitAfterMs } from "../shell/motion";
+import type { Transport } from "./calls";
+import { followConversations } from "./conversations";
+import { inTurn } from "../model/inTurn";
+import type { PushStream } from "./link";
+import { routePath, type Route, type Router } from "./router";
+import { draftHere } from "../shell/draftBook";
+import { keptDrafts } from "./unsent";
+import { Refusal } from "../model/refusal";
 
 /** Everything the panes on the phone read. */
 export type WebBridge = SidebarBridge & AgentsBridge;
@@ -56,7 +81,7 @@ export type WebBridge = SidebarBridge & AgentsBridge;
 /** What the page draws for the bridge: its menus, and what it says about the desktop. */
 export interface PhoneUi {
   /** A row's menu (the window's native one), drawn on the page; the item chosen, if one was. */
-  menu(request: ContextMenuRequestWire): Promise<string | undefined>;
+  menu(request: ContextMenu): Promise<string | undefined>;
   /**
    * Before opening a file on the desktop: what it would open, and whether
    * to. `true` opens it there.
@@ -65,8 +90,12 @@ export interface PhoneUi {
     readonly title: string;
     readonly detail: string;
   }): Promise<boolean>;
-  /** Something the phone asked was shown on the desktop: said on the page. */
-  onDesktop(message: string): void;
+  /**
+   * A word on the page: that something the phone asked was shown on the
+   * desktop, or, for as long as it is so (`during`), that it is being asked
+   * there or how something stands here.
+   */
+  say(message: string, during?: Promise<unknown>): void;
 }
 
 /** A file and the lines of it a link names, as the phone shows it. */
@@ -79,132 +108,22 @@ export function fileLabel(path: string, range: FileRange | undefined): string {
     : `${path}:${String(range.from)}-${String(range.to)}`;
 }
 
-/** A refusal or failure the server said, with its status. */
-export class WebCallError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+/**
+ * An Agent's goal is set, paused, resumed and cleared on the desktop only
+ * (`PHONE_CONVERSATION_CALLS`). Its ordinary messages are sent as before.
+ */
+const GOAL_ON_THE_DESKTOP =
+  "エージェントの目標（/goal）の設定・一時停止・再開・取り消しはスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の /goal か、入力欄の上の目標のボタンから行ってください。ふつうのメッセージはスマートフォンからもこれまでどおり送れます。";
 
-/** How long a call that may ask on the desktop takes before the phone says it is asking. */
-export const ASKS_AFTER_MS = 600;
+/** An Agent's loop is, too. */
+const LOOP_ON_THE_DESKTOP =
+  "エージェントの繰り返し（/loop）の設定・一時停止・再開・停止はスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の /loop か、入力欄の上の繰り返しのボタンから行ってください。いまの番を止めることとふつうのメッセージは、スマートフォンからもこれまでどおりできます。";
 
 /** What is not on the phone: said, never answered with a default. */
-export function notOnThePhone(what: string): Error {
-  return new Error(
+export function notOnThePhone(what: string): Refusal {
+  return new Refusal(
     `${what}はスマートフォンでは使えません。デスクトップの DevHub を使ってください。`,
   );
-}
-
-export interface Transport {
-  call(
-    name: string,
-    args: readonly unknown[],
-    extra?: Record<string, unknown>,
-  ): Promise<unknown>;
-}
-
-/** Calls over `fetch`; a sign-in that ended is said to `onSignedOut`. */
-export function httpTransport(
-  onSignedOut: (message: string) => void,
-): Transport {
-  return {
-    call: async (name, args, extra) => {
-      const response = await fetch("/api/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: wireStringify({ call: name, args, ...extra }),
-      });
-      const body = (await response
-        .text()
-        .then(wireParse)
-        .catch(() => ({}))) as {
-        value?: unknown;
-        error?: string;
-      };
-      if (!response.ok) {
-        const message =
-          body.error ??
-          `${name} が失敗しました（${String(response.status)}）。`;
-        if (response.status === 401) onSignedOut(message);
-        throw new WebCallError(response.status, message);
-      }
-      return body.value;
-    },
-  };
-}
-
-/** The page's one stream of pushes. */
-export interface PushStream {
-  /** The stream's id, once the server said it: attaching names it. */
-  id(): Promise<string>;
-  on(channel: string, listener: (payload: unknown) => void): () => void;
-  /** The stream was opened again (a drop, a phone waking up): what it followed is gone. */
-  onReopened(listener: () => void): () => void;
-}
-
-/** The stream over `EventSource`, opened again by the browser when it drops. */
-export function eventStream(source: EventSource): PushStream {
-  const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const reopened = new Set<() => void>();
-  let current: string | undefined;
-  let waiting: ((id: string) => void)[] = [];
-  source.addEventListener("message", (event: MessageEvent<string>) => {
-    const { channel, payload } = wireParse(event.data) as {
-      channel: string;
-      payload: unknown;
-    };
-    if (channel === "stream") {
-      const again = current !== undefined;
-      current = payload as string;
-      for (const resolve of waiting) resolve(current);
-      waiting = [];
-      if (again) for (const listener of [...reopened]) listener();
-      return;
-    }
-    for (const listener of [...(listeners.get(channel) ?? [])])
-      listener(payload);
-  });
-  return {
-    id: () =>
-      current !== undefined
-        ? Promise.resolve(current)
-        : new Promise((resolve) => waiting.push(resolve)),
-    on: (channel, listener) => {
-      let set = listeners.get(channel);
-      if (set === undefined) {
-        set = new Set();
-        listeners.set(channel, set);
-      }
-      set.add(listener);
-      return () => {
-        set.delete(listener);
-      };
-    },
-    onReopened: (listener) => {
-      reopened.add(listener);
-      return () => {
-        reopened.delete(listener);
-      };
-    },
-  };
-}
-
-/** The context a route shows, for the snapshot's `selection`. */
-function contextOf(route: Route): ContextWire | undefined {
-  switch (route.kind) {
-    case "agent":
-      return { kind: "agent", agentId: route.agentId };
-    case "orchestrator":
-    case "task":
-      return { kind: "orchestrator" };
-    case "agents":
-    case "unknown":
-      return undefined;
-  }
 }
 
 export function createWebBridge(options: {
@@ -212,31 +131,29 @@ export function createWebBridge(options: {
   readonly stream: PushStream;
   readonly router: Router;
   /** A failure the page raised: drawn by the page's own failure area. */
-  readonly raiseFailure: (error: AppError) => void;
+  readonly raiseFailure: (error: AppErrorWire) => void;
   readonly ui: PhoneUi;
 }): WebBridge {
   const { transport, stream, router, ui } = options;
-  const channels = CHANNELS;
-  const call = <T>(name: string, ...args: unknown[]): Promise<T> =>
-    transport.call(name, args) as Promise<T>;
   /** A call whose effect is drawn on the desktop: run there, and said on the phone. */
   const onDesktop = async <T>(
     message: string,
     asked: Promise<T>,
   ): Promise<T> => {
     const value = await asked;
-    ui.onDesktop(message);
+    ui.say(message);
     return value;
   };
   /**
    * A call that may stop to ask the person on the desktop (a native
-   * dialog): said on the phone when it has not answered at once.
+   * dialog): said on the phone once it has lasted as long as any wait, until
+   * it is answered.
    */
   const mayAskOnDesktop = async <T>(
     message: string,
     asked: Promise<T>,
   ): Promise<T> => {
-    const slow = setTimeout(() => ui.onDesktop(message), ASKS_AFTER_MS);
+    const slow = setTimeout(() => ui.say(message, asked), waitAfterMs());
     try {
       return await asked;
     } finally {
@@ -257,69 +174,82 @@ export function createWebBridge(options: {
     if (!go) return;
     await onDesktop(`${label} をデスクトップのエディタで開きました。`, open());
   };
-  const listen =
-    <T>(channel: string) =>
-    (listener: (payload: T) => void) =>
-      stream.on(channel, (payload) => listener(payload as T));
+  /**
+   * What of a family is the phone's (`ipc/phone.ts`): its calls asked of
+   * DevHub, its states heard on the page's stream. What is not is absent,
+   * and the page says what stands for it. What is asked of the stream itself
+   * (`PHONE_STREAM_CALLS`) names it, and is asked where the stream is known.
+   */
+  const ofDevHub = <
+    F extends Exclude<
+      (typeof PHONE_FAMILIES)[number],
+      typeof PHONE_STREAM_CALLS
+    >,
+  >(
+    family: F,
+  ): PhonePart<F> =>
+    Object.fromEntries(
+      Object.entries(family as Family)
+        .filter(([, { phone }]) => phone !== undefined)
+        .map(([name, member]) => [
+          name,
+          member.kind === "state"
+            ? (listener: (value: unknown) => void) =>
+                stream.onState(member.channel, listener)
+            : (...given: unknown[]) =>
+                transport.call(member as PhoneCall, given as never),
+        ]),
+    ) as unknown as PhonePart<F>;
+  const agentActions = ofDevHub(AGENT_ACTION_CALLS);
+  const projection = ofDevHub(PROJECTION_CALLS);
+  const intents = ofDevHub(PHONE_INTENT_CALLS);
+  const links = ofDevHub(LINK_CALLS);
+  const modals = ofDevHub(MODAL_CALLS);
+  const orchestrator = ofDevHub(ORCHESTRATOR_CALLS);
+  const own = ofDevHub(PHONE_PAGE_CALLS);
+  const repositories = ofDevHub(REPOSITORY_STATUS_CALLS);
+  const rows = ofDevHub(ROW_CALLS);
+  const slides = ofDevHub(SLIDE_CALLS);
 
-  // The snapshot, with the phone's own selection in it.
-  let last: AppSnapshot | undefined;
-  let lastAgent: ContextWire | undefined;
-  let viewSeq = 0;
-  const snapshotListeners = new Set<(snapshot: AppSnapshot) => void>();
-  const mine = (snapshot: AppSnapshot): AppSnapshot => {
-    last = snapshot;
+  /** The newest snapshot, as DevHub said it: where the phone is stands beside it (`here.ts`). */
+  let last: AppSnapshotWire | undefined;
+  /** The Agent open here whose branch was read again for it: once an opening. */
+  let lookedAt: string | undefined;
+  const lookAtOpened = (): void => {
     const route = router.current();
-    const context = contextOf(route) ?? lastAgent ?? snapshot.selection.context;
-    if (context.kind === "agent") lastAgent = context;
-    // The Orchestrator's view is a layout (its board and its agent); an
-    // Agent on the phone is its own page, drawn from the route.
-    const layout: AppSnapshot["layout"] =
-      context.kind === "orchestrator"
-        ? snapshot.orchestratorAgentId === undefined
-          ? { kind: "orchestrator" }
-          : {
-              kind: "orchestrator",
-              agentKey: `agent:${snapshot.orchestratorAgentId}`,
-            }
-        : snapshot.layout;
-    return {
-      ...snapshot,
-      selection: { context },
-      layout,
-      orchestratorView: {
-        view:
-          route.kind === "task"
-            ? { kind: "task", id: route.id }
-            : { kind: "graph" },
-        seq: viewSeq,
-        arrived: "open",
-      },
-    };
+    const agentId = route.kind === "agent" ? route.agentId : undefined;
+    if (agentId === lookedAt) return;
+    const workspace = last?.workspaces.find((one) =>
+      one.agents.some((agent) => agent.id === agentId),
+    );
+    // One the snapshot does not have yet is looked at once it does.
+    lookedAt = workspace === undefined ? undefined : agentId;
+    if (workspace === undefined) return;
+    repositories.lookedAtWorkspace(workspace.id).catch(() => {
+      // Out of touch: the page says so itself, and opening it again asks again.
+      lookedAt = undefined;
+    });
   };
-  stream.on(channels.snapshotChanged, (payload) => {
-    const snapshot = mine(payload as AppSnapshot);
-    for (const listener of [...snapshotListeners]) listener(snapshot);
+  projection.onSnapshot((arrived) => {
+    last = arrived;
+    lookAtOpened();
   });
-  router.subscribe(() => {
-    // The route moved the Orchestrator pane: it follows `seq`.
-    viewSeq += 1;
-    if (last === undefined) return;
-    const snapshot = mine(last);
-    for (const listener of [...snapshotListeners]) listener(snapshot);
-  });
-  const current = (): AppSnapshot => {
+  router.subscribe(lookAtOpened);
+  const current = (): AppSnapshotWire => {
     if (last === undefined) throw new Error("DevHub has not answered yet.");
-    return mine(last);
+    return last;
   };
 
   /** The selection intents: the phone's router, never the window's. */
-  const select = (intent: AppIntent): AppOutcome | undefined => {
+  const select = (intent: AppIntentWire): AppOutcomeWire | undefined => {
     switch (intent.type) {
       case "select_context": {
         const context = intent.context;
         if (context.kind === "agent")
-          router.navigate({ kind: "agent", agentId: context.agentId });
+          router.navigate({
+            kind: "agent",
+            agentId: context.agentId as AgentId,
+          });
         else if (context.kind === "orchestrator")
           router.navigate({ kind: "orchestrator" });
         else router.navigate({ kind: "agents" });
@@ -329,145 +259,231 @@ export function createWebBridge(options: {
         const view = intent.view;
         const next: Route =
           view.kind === "task"
-            ? { kind: "task", id: view.id }
+            ? { kind: "task", id: taskId(view.id) }
             : { kind: "orchestrator" };
         if (routePath(next) !== routePath(router.current()))
           router.navigate(next, {
-            replace: intent.reason !== "explicit" && intent.drawn === true,
+            replace: intent.reason !== "explicit",
           });
+        if (view.kind === "graph") router.keepPopover(view.popover);
         return { kind: "noop", snapshot: current() };
       }
       case "leave_orchestrator_view": {
-        const parent = parentOf(router.current());
-        if (parent !== undefined) router.up();
+        // As the model leaves a view (`parentView`): a popover, then a
+        // task's page; the diagram alone is left by the pane's own arrow.
+        const at = router.current();
+        if (at.kind === "task") router.up();
+        else if (at.kind === "orchestrator") router.keepPopover(undefined);
         return { kind: "noop", snapshot: current() };
       }
-      case "navigate_history":
-        if (intent.direction === "back") router.back();
-        else router.forward();
-        return { kind: "noop", snapshot: current() };
       default:
         return undefined;
     }
   };
 
-  // The conversations the panes attached, by Agent.
-  const conversationListeners = new Map<string, ConversationEventListener>();
-  const restarts = new Map<string, () => void>();
-  stream.on("conversation.events", (payload) => {
-    for (const [agentId, revision, event] of payload as ConversationEventBatch)
-      conversationListeners.get(agentId)?.(revision, event);
-  });
-  const restarted = () => {
-    for (const restart of [...restarts.values()]) restart();
+  const asked = ofDevHub(PHONE_CONVERSATION_CALLS);
+  const askedDrafts = ofDevHub(DRAFT_CALLS);
+  /** The Agents whose field was given a draft: one, on a phone. */
+  const fieldsOnPage = new Set<string>();
+  /** The last message to each Agent. */
+  const delivering = new Map<string, Promise<unknown>>();
+  /** The last word on each draft, and the newest that waits for it to be told: by `draftKey`. */
+  const saving = new Map<string, Promise<unknown>>();
+  const drafted = new Map<string, string>();
+  /** The last word on each draft's pictures: a message goes after it, or one it takes along would be attached again. */
+  const picturing = new Map<string, Promise<unknown>>();
+  /**
+   * The drafts DevHub did not take, since another was written on the desktop
+   * meanwhile (`Drafts.set`): the words are the page's alone. By `draftKey`,
+   * what to say once they are not any more.
+   */
+  const refused = new Map<string, () => void>();
+  const draftsSaid = (): Promise<unknown> =>
+    Promise.allSettled([...saving.values(), ...picturing.values()]);
+  /**
+   * The draft `attachment` brings the Agent's field, if it is only now given
+   * one: attaching again does not change what a field holds. What it holds
+   * from then on began from that, then from each that DevHub took from it.
+   */
+  const givenDraft = (agentId: string, draft: string): string => {
+    if (fieldsOnPage.has(agentId)) return draft;
+    fieldsOnPage.add(agentId);
+    // The phone's own words are still from the draft they began from.
+    return draftGiven({ kind: "agent", agentId }, draft);
   };
-  stream.on("conversation.restarted", restarted);
-  // A stream opened again follows nothing: every pane attaches afresh.
-  stream.onReopened(restarted);
-
-  const command = (agentId: string, wire: unknown): Promise<void> =>
-    call("conversation.command", agentId, wire);
+  /** The draft DevHub has, given a field: the phone's own words, if it has any, stand. */
+  const draftGiven = (of: DraftFor, draft: string): string => {
+    const key = draftKey(of);
+    if (refused.has(key)) return draftHere(of).words;
+    keptDrafts.set(key, draft);
+    return draft;
+  };
+  /** The draft is `text` here, and DevHub has `taken` it or kept another. */
+  const draftSaid = (of: DraftFor, text: string, taken: boolean): void => {
+    const key = draftKey(of);
+    if (taken) keptDrafts.set(key, text);
+    if (taken || text === "") {
+      refused.get(key)?.();
+      refused.delete(key);
+    } else if (!refused.has(key)) {
+      const only = new Promise<void>((over) => {
+        refused.set(key, over);
+      });
+      const agent =
+        "agentId" in of && last !== undefined
+          ? agentById(last, of.agentId)
+          : undefined;
+      ui.say(
+        `${agent?.name ?? ("agentId" in of ? "エージェント" : "オーケストレーター")}への下書きはデスクトップで書き換えられていたので、そちらを残しました。ここで書いた文はこのスマートフォンの入力欄だけにあり、そのまま送れます。`,
+        only,
+      );
+    }
+  };
 
   const conversation: ConversationApi = {
-    attach: async (agentId, onEvent, onRestarted) => {
-      conversationListeners.set(agentId, onEvent);
-      if (onRestarted !== undefined) restarts.set(agentId, onRestarted);
-      try {
-        return (await transport.call("conversation.attach", [agentId], {
-          stream: await stream.id(),
-        })) as ConversationAttachment;
-      } catch (failure: unknown) {
-        conversationListeners.delete(agentId);
-        restarts.delete(agentId);
-        throw failure;
-      }
+    ...asked,
+    ...ofDevHub(PHONE_EDIT_CALLS),
+    ...followConversations({
+      transport,
+      stream,
+      draft: {
+        // What was typed here before is the draft before one is given.
+        told: (agentId) =>
+          fieldsOnPage.has(agentId)
+            ? undefined
+            : saving
+                .get(draftKey({ kind: "agent", agentId }))
+                ?.catch(() => undefined),
+        given: givenDraft,
+        left: (agentId) => fieldsOnPage.delete(agentId),
+      },
+      say: (message, during) => ui.say(message, during),
+    }),
+    // DevHub knows a message by its id, so it may be asked for as often as it
+    // takes: its words are never given back to be sent again.
+    send: (agentId, message, left) =>
+      inTurn(delivering, agentId, async () => {
+        const key = draftKey({ kind: "agent", agentId });
+        await picturing.get(key)?.catch(() => undefined);
+        // Another may have been written on the desktop since, which stands.
+        const from =
+          left.field === undefined ? (keptDrafts.get(key) ?? "") : undefined;
+        try {
+          return await transport.call(
+            PHONE_CONVERSATION_CALLS.send,
+            [
+              agentId,
+              message,
+              { ...left, ...(from === undefined ? {} : { from }) },
+            ],
+            { repeatable: true },
+          );
+        } catch (failure: unknown) {
+          // DevHub has its words in the draft again, as the field has
+          // (`Drafts.notKept`).
+          const draft = keptDrafts.get(key);
+          if (draft !== undefined)
+            keptDrafts.set(
+              key,
+              // Not told since what the message left.
+              draftOf([message.text, draft === from ? left.words : draft]),
+            );
+          throw failure;
+        }
+      }),
+    // Set on the desktop alone (`docs/web-ui.md`, "What a phone may do").
+    goal: () => Promise.reject(new Refusal(GOAL_ON_THE_DESKTOP)),
+    loop: () => Promise.reject(new Refusal(LOOP_ON_THE_DESKTOP)),
+    openFile: (agentId, path, range) =>
+      openOnDesktop(path, range, () => asked.openFile(agentId, path, range)),
+  };
+
+  const drafting: Bridge<typeof DRAFT_CALLS> = {
+    getDraft: async (of) => {
+      // What was typed here before is the draft before one is given.
+      await saving.get(draftKey(of))?.catch(() => undefined);
+      return draftGiven(of, await askedDrafts.getDraft(of));
     },
-    detach: async (agentId) => {
-      conversationListeners.delete(agentId);
-      restarts.delete(agentId);
-      await transport.call("conversation.detach", [agentId], {
-        stream: await stream.id(),
+    getBoardDrafts: async () => {
+      await Promise.allSettled([...saving.values(), ...picturing.values()]);
+      return (await askedDrafts.getBoardDrafts()).map((draft) => ({
+        ...draft,
+        words: draftGiven(draft.of, draft.words),
+      }));
+    },
+    getDraftPictures: async (of) => {
+      await picturing.get(draftKey(of))?.catch(() => undefined);
+      return askedDrafts.getDraftPictures(of);
+    },
+    // DevHub knows a picture by its id: said again, it is the same one.
+    addDraftPicture: (of, picture) =>
+      inTurn(picturing, draftKey(of), () =>
+        transport.call(DRAFT_CALLS.addDraftPicture, [of, picture, true], {
+          repeatable: true,
+        }),
+      ),
+    dropDraftPicture: (of, id) =>
+      inTurn(picturing, draftKey(of), () =>
+        transport.call(DRAFT_CALLS.dropDraftPicture, [of, id, true], {
+          repeatable: true,
+        }),
+      ),
+    onDraftPictures: () => () => undefined,
+    saveDraft: (of, words) => {
+      const key = draftKey(of);
+      drafted.set(key, words);
+      return inTurn(saving, key, async () => {
+        const newest = drafted.get(key);
+        // Told with one before it.
+        if (newest === undefined) return true;
+        drafted.delete(key);
+        // Nobody pressed anything, and the whole draft is said each time: it
+        // is told whenever DevHub can be, and never asked about. By then
+        // another may have been written on the desktop, so it is said with
+        // the one it began from (`Drafts.set`).
+        const taken = await transport.call(
+          DRAFT_CALLS.saveDraft,
+          [of, newest, keptDrafts.get(key) ?? ""],
+          { repeatable: true },
+        );
+        draftSaid(of, newest, taken);
+        return taken;
       });
     },
-    send: (agentId, text, images) =>
-      command(agentId, { kind: "send", text, images }),
-    startEditingPending: (agentId, pending) =>
-      command(agentId, { kind: "start-editing-pending", pending }),
-    stopEditingPending: (agentId, pending) =>
-      command(agentId, { kind: "stop-editing-pending", pending }),
-    editPending: (agentId, pending, text) =>
-      command(agentId, { kind: "edit-pending", pending, text }),
-    removePending: (agentId, pending) =>
-      command(agentId, { kind: "remove-pending", pending }),
-    sendPendingNow: (agentId, pending) =>
-      command(agentId, { kind: "send-pending-now", pending }),
-    instruct: (agentId, subagent, text) =>
-      command(agentId, { kind: "instruct", subagent, text }),
-    cancelLimitResume: (agentId) =>
-      command(agentId, { kind: "cancel-limit-resume" }),
-    followAgain: (agentId) => command(agentId, { kind: "follow-again" }),
-    interrupt: (agentId) => command(agentId, { kind: "interrupt" }),
-    stopTask: (agentId, task) => command(agentId, { kind: "stop-task", task }),
-    runInBackground: (agentId, call) =>
-      command(agentId, { kind: "background", call }),
-    answer: (agentId, request, answer) =>
-      command(agentId, { kind: "answer", request, answer }),
-    setSetting: (agentId, which, id) =>
-      command(agentId, { kind: "set-setting", which, id }),
-    rewind: (agentId, message) => call("conversation.rewind", agentId, message),
-    saveDraft: (agentId, text) => call("conversation.saveDraft", agentId, text),
-    cliDefaults: (agentId) => call("conversation.cliDefaults", agentId),
-    profileChoices: (agentId) => call("conversation.profileChoices", agentId),
-    switchProfile: (agentId, profileId) =>
-      call("conversation.switchProfile", agentId, profileId),
-    setCliDefault: (agentId, which, value) =>
-      call("conversation.setCliDefault", agentId, which, value),
-    mcp: (agentId, request) => command(agentId, { kind: "mcp", request }),
-    goal: (agentId, request) => command(agentId, { kind: "goal", request }),
-    answerApiAsk: (agentId, choice) =>
-      call("conversation.answerApiAsk", agentId, choice),
-    // The Agent goes on in a terminal, which is the desktop's.
-    continueInTerminal: (agentId) =>
-      onDesktop(
-        "エージェントはデスクトップの DevHub のターミナルで続行します。",
-        call("conversation.continueInTerminal", agentId),
-      ),
-    continueInGui: (agentId) => call("conversation.continueInGui", agentId),
-    restartSession: (agentId) => call("conversation.restartSession", agentId),
-    listSessions: (agentId, scope) =>
-      call("conversation.listSessions", agentId, scope),
-    previewSession: (agentId, session, cwd) =>
-      call("conversation.previewSession", agentId, session, cwd),
-    resumeSession: (agentId, session) =>
-      call("conversation.resumeSession", agentId, session),
-    resumeSessionElsewhere: (agentId, session) =>
-      call("conversation.resumeSessionElsewhere", agentId, session),
-    signIn: (agentId, server) =>
-      call("conversation.mcpSignIn", agentId, server),
-    signInInput: (agentId, text) =>
-      call("conversation.mcpSignInInput", agentId, text),
-    cancelSignIn: (agentId) => call("conversation.mcpSignInCancel", agentId),
-    dismissSignIn: (agentId) => call("conversation.mcpSignInDismiss", agentId),
-    // An answer's files and pictures, read where the window reads them.
-    resolvePaths: (agentId, cwd, paths) =>
-      call("conversation.resolvePaths", agentId, cwd, paths),
-    readEmbedFile: (agentId, path) =>
-      call("conversation.readEmbedFile", agentId, path),
-    embedSignature: (agentId, path) =>
-      call("conversation.embedSignature", agentId, path),
-    openFile: (agentId, path, range) =>
-      openOnDesktop(path, range, () =>
-        call("conversation.openFile", agentId, path, range),
-      ),
+    beginDraft: (of, field, words) => {
+      const key = draftKey(of);
+      // The phone's own words stand, and are here alone (`draftSaid`).
+      if (refused.has(key)) return Promise.resolve(draftHere(of).words);
+      // Given its draft by this answer, whatever the attachment says.
+      if (of.kind === "agent") fieldsOnPage.add(of.agentId);
+      return inTurn(saving, key, async () => {
+        const had = await transport.call(
+          DRAFT_CALLS.beginDraft,
+          [of, field, words, true],
+          { repeatable: true },
+        );
+        keptDrafts.set(key, draftOf([had, words]));
+        return had;
+      });
+    },
+    // Heard as this page's next words are refused (`draftSaid`).
+    onDraftElsewhere: () => () => undefined,
   };
 
   const voice: VoiceApi = {
-    status: () =>
-      Promise.resolve({
-        available: false,
-        reason: "スマートフォンでは音声入力は使えません。",
-      }),
-    onStatus: () => () => undefined,
+    onStatus: (listener) => {
+      let listening = true;
+      queueMicrotask(() => {
+        if (listening)
+          listener({
+            available: false,
+            reason: "スマートフォンでは音声入力は使えません。",
+          });
+      });
+      return () => {
+        listening = false;
+      };
+    },
     setUp: () => Promise.reject(notOnThePhone("音声入力")),
     requestMicrophone: () => Promise.reject(notOnThePhone("音声入力")),
     warm: () => Promise.reject(notOnThePhone("音声入力")),
@@ -478,88 +494,72 @@ export function createWebBridge(options: {
     onUpdate: () => () => undefined,
   };
 
-  const copy = async (text: string): Promise<void> => {
-    await navigator.clipboard.writeText(text);
+  /**
+   * Puts `content` on the phone's clipboard. A browser writes it only for a
+   * write that begins in the press that asked for it, and takes what is still
+   * being made (`ClipboardItem`): so the write begins now, whatever it waits
+   * for. What could not be made is said, not that the browser had nothing to
+   * write.
+   */
+  const write = async (
+    content: Readonly<Record<string, Promise<Blob>>>,
+  ): Promise<void> => {
+    await Promise.all([
+      ...Object.values(content),
+      navigator.clipboard.write([new ClipboardItem(content)]),
+    ]);
   };
+  const blobOf = async (
+    type: string,
+    made: CopyMaking<BlobPart>,
+  ): Promise<Blob> => new Blob([await made], { type });
+  const copy = (text: CopyMaking<string>): Promise<void> =>
+    write({ "text/plain": blobOf("text/plain", text) });
   const never = () => () => undefined;
 
   return {
     raiseFailure: (error) => options.raiseFailure(error),
-    // A phone that could not read DevHub's model is not DevHub failing to
-    // start: it is said in the phone's own failure area, like any other.
-    failedToStart: (error) => options.raiseFailure(error),
-    onTheme: listen(channels.themeChanged),
+    ...ofDevHub(PAGE_CALLS),
 
-    getSnapshot: async () => mine(await call<AppSnapshot>("getSnapshot")),
-    replay: async (cursor) => {
-      const replay = await call<ReplayWire>("replay", cursor);
-      return { ...replay, snapshot: mine(replay.snapshot) };
-    },
-    onSnapshot: (listener) => {
-      snapshotListeners.add(listener);
-      return () => {
-        snapshotListeners.delete(listener);
-      };
-    },
+    onSnapshot: projection.onSnapshot,
+    onPromptCaches: never,
     dispatch: async (intent) => {
-      const selected = select(intent);
-      if (selected !== undefined) return selected;
-      const outcome = await call<AppOutcome>("dispatch", intent);
-      if (intent.type === "open_workspace_picker")
-        ui.onDesktop(
-          "デスクトップの DevHub でワークスペースピッカーを開きました。",
-        );
-      return { ...outcome, snapshot: mine(outcome.snapshot) };
+      return select(intent) ?? (await intents.dispatch(intent));
     },
 
-    getAppearance: () => call("getAppearance"),
-    onAppearance: listen(channels.appearanceChanged),
-    getRepositoryStatus: () => call("getRepositoryStatus"),
-    onRepositoryStatus: listen(channels.repositoryStatusChanged),
-    getUsageLimits: () => call("getUsageLimits"),
-    onUsageLimits: listen(channels.usageLimitsChanged),
-    getAgentProfiles: () => call("getAgentProfiles"),
-    onAgentProfiles: listen(channels.agentProfilesChanged),
-    getOrchestratorBoard: () => call("getOrchestratorBoard"),
-    onOrchestratorBoard: listen(channels.orchestratorBoardChanged),
-    agentActions: () => call("agentActions"),
-    onAgentActions: listen(channels.agentActionsChanged),
-    runAgentAction: async (agentId, actionId) => {
-      const outcome = await call<AppOutcome>(
-        "runAgentAction",
-        agentId,
-        actionId,
-      );
-      return { ...outcome, snapshot: mine(outcome.snapshot) };
-    },
-    answerAgentFailure: (agentId, remedy) =>
-      call("answerAgentFailure", agentId, remedy),
+    ...ofDevHub(APPEARANCE_CALLS),
+    ...repositories,
+    ...ofDevHub(USAGE_LIMIT_CALLS),
+    ...ofDevHub(AGENT_PROFILE_CALLS),
+    ...ofDevHub(ORCHESTRATOR_BOARD_CALLS),
+    ...agentActions,
 
     // Pictures go as their bytes: `{ "$bytes": … }` on the wire (`webWire.ts`).
-    answerEscalation: (id, markdown, choice, pictures) =>
-      call("answerEscalation", id, markdown, choice, pictures),
-    handleTrouble: (id, how) => call("handleTrouble", id, how),
-    sendOrchestratorRequest: (text) => call("sendOrchestratorRequest", text),
-    saveOrchestratorMemory: (text, digest) =>
-      call("saveOrchestratorMemory", text, digest),
-    sendOrchestratorInstruction: (task, text, pictures) =>
-      call("sendOrchestratorInstruction", task, text, pictures),
-    setAgentDirect: (agentId, on) => call("setAgentDirect", agentId, on),
-    endDirectTalk: (agentId) => call("endDirectTalk", agentId),
-    setAgentAccess: (workspaceId, change) =>
-      call("setAgentAccess", workspaceId, change),
-    // The questions being answered on the phone: held for the person, with
-    // the window's own, while this page's stream is open.
-    setEscalationDrafts: async (ids) => {
-      await transport.call("setEscalationDrafts", [ids], {
-        stream: await stream.id(),
-      });
+    ...orchestrator,
+    // Words go after what was last said of their draft, or that would be a
+    // new one for what they end.
+    answerEscalation: async (...given) => {
+      await draftsSaid();
+      return orchestrator.answerEscalation(...given);
     },
+    sendOrchestratorInstruction: async (...given) => {
+      await draftsSaid();
+      return orchestrator.sendOrchestratorInstruction(...given);
+    },
+    // The person's answer about a secret is given at the desktop: the phone
+    // has no call for it (`ipc/secretQuestions.ts`).
+    answerCredentialQuestion: () =>
+      Promise.reject(notOnThePhone("シークレットについての質問への回答")),
+    // Nor is one registered there: the value is typed at the desktop only.
+    registerSecret: () => Promise.reject(notOnThePhone("シークレットの登録")),
+    // Nor read again: 1Password asks at the desktop's screen.
+    readApiKeyAgain: () => Promise.reject(notOnThePhone("API キーの読み直し")),
     onOpenOrchestratorRequest: never,
     onOpenOrchestratorMemory: never,
     onFocusStatusBar: never,
     onResumePicker: never,
 
+    ...drafting,
     conversation,
     voice,
     // An Agent's terminal is not drawn on the phone (`docs/web-ui.md`).
@@ -580,30 +580,33 @@ export function createWebBridge(options: {
     writeClipboard: copy,
     // What the window would copy (a Markdown link names its place), on the
     // phone's clipboard.
-    copyDevhubLink: async (link, markdown) =>
-      copy(await call<string>("devhubLinkText", link, markdown)),
-    writeClipboardImage: async (png) => {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "image/png": new Blob([png as Uint8Array<ArrayBuffer>], {
-            type: "image/png",
-          }),
-        }),
-      ]);
-    },
-    writeClipboardRich: async (content) => {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": new Blob([content.text], { type: "text/plain" }),
-          "text/html": new Blob([content.html], { type: "text/html" }),
-        }),
-      ]);
+    copyDevhubLink: (link, markdown) =>
+      copy(own.devhubLinkText(link, markdown)),
+    writeClipboardImage: (png) =>
+      write({
+        "image/png": blobOf(
+          "image/png",
+          png as CopyMaking<Uint8Array<ArrayBuffer>>,
+        ),
+      }),
+    writeClipboardRich: (content) => {
+      const made = Promise.resolve(content);
+      return write({
+        "text/plain": blobOf(
+          "text/plain",
+          made.then(({ text }) => text),
+        ),
+        "text/html": blobOf(
+          "text/html",
+          made.then(({ html }) => html),
+        ),
+      });
     },
 
     // A phone has no window menus: what the window's document tells main
     // about itself the phone keeps.
-    onMenuCommand: never,
-    onChordArmed: never,
+    onFocusSidebar: never,
+    onChordKeys: never,
     onCloseLightbox: never,
     lightboxOpen: () => Promise.resolve(),
     focusSurface: () => Promise.resolve(),
@@ -614,86 +617,68 @@ export function createWebBridge(options: {
     openModal: (request) =>
       onDesktop(
         "デスクトップの DevHub で開きました。",
-        call<string>("openModal", request),
+        modals.openModal(request),
       ),
     // A worktree with work in it is asked about on the desktop.
     closeWorkspace: (workspaceId) =>
       onDesktop(
         "デスクトップの DevHub でワークスペースを閉じます: 失われる作業があれば、そちらで確認します。",
-        call("closeWorkspace", workspaceId),
+        rows.closeWorkspace(workspaceId),
       ),
-    continueAgent: (agentId) => call("continueAgent", agentId),
-    attachContainer: (workspaceId) =>
+    openCliInTerminal: (agentId) =>
       onDesktop(
+        "エージェントの CLI のターミナルはデスクトップの DevHub に開きます。",
+        rows.openCliInTerminal(agentId),
+      ),
+    attachContainer: (workspaceId) =>
+      mayAskOnDesktop(
         "コンテナはデスクトップの DevHub で選びます。",
-        call("attachContainer", workspaceId),
+        rows.attachContainer(workspaceId),
       ),
     // A press's command: only the phone's run (`model/phoneCommands.ts`);
     // one drawn on the desktop says so.
     runCommandLine: async (line) => {
-      const answer = await call<LineAnswer | null>("runCommandLine", line);
+      const answer = await own.runCommandLine(line);
       if (answer === null && phoneCommandOf(line)?.onDesktop === true)
-        ui.onDesktop("デスクトップの DevHub で開きました。");
+        ui.say("デスクトップの DevHub で開きました。");
       return answer;
     },
-    restartOrchestrator: (clean) => call("restartOrchestrator", clean),
-    resumeAgent: (agentId) => call("resumeAgent", agentId),
-    startOrchestrator: () => call("startOrchestrator"),
-    setOrchestratorMode: (mode) => call("setOrchestratorMode", mode),
-    recheckOrchestrator: () => call("recheckOrchestrator"),
-    readEndedConversation: (agentId) => call("readEndedConversation", agentId),
-    routeOrchestratorFork: (key) => call("routeOrchestratorFork", key),
     // The person's own words are asked about, in a dialog on the desktop.
     dropOrchestratorFork: (key) =>
       mayAskOnDesktop(
         "入力内容を破棄する前に、デスクトップで確認します。",
-        call("dropOrchestratorFork", key),
+        orchestrator.dropOrchestratorFork(key),
       ),
-    moveOrchestratorTask: (task, anchor, before) =>
-      call("moveOrchestratorTask", task, anchor, before),
-    setOrchestratorTaskPinned: (task, pinned) =>
-      call("setOrchestratorTaskPinned", task, pinned),
-    orchestratorTaskWorktrees: (task) =>
-      call("orchestratorTaskWorktrees", task),
     deleteOrchestratorTask: (task, worktree) =>
       mayAskOnDesktop(
         "タスクを削除する前に、デスクトップで確認します。",
-        call("deleteOrchestratorTask", task, worktree),
+        orchestrator.deleteOrchestratorTask(task, worktree),
       ),
-    runTaskCommand: (task, repository, id) =>
-      call("runTaskCommand", task, repository, id),
+    ...links,
     openOrchestratorFile: (path, range) =>
-      openOnDesktop(path, range, () =>
-        call("openOrchestratorFile", path, range),
-      ),
+      openOnDesktop(path, range, () => links.openOrchestratorFile(path, range)),
     openLinkedFile: (workspaceId, path, range) =>
       openOnDesktop(path, range, () =>
-        call("openLinkedFile", workspaceId, path, range),
+        links.openLinkedFile(workspaceId, path, range),
       ),
-    devhubSessionAgent: (session) => call("devhubSessionAgent", session),
-    devhubClosed: (kind, id) => call("devhubClosed", kind, id),
     // The desktop's browser, or the desktop's system browser: run there.
     openFileInBrowser: (path, where, target) =>
       onDesktop(
         where === "builtin"
           ? "デスクトップの内蔵ブラウザで開きました。"
           : "デスクトップのシステムブラウザで開きました。",
-        call<void>("openFileInBrowser", path, where, target),
+        links.openFileInBrowser(path, where, target),
       ),
     saveSlidesPdf: (request) =>
-      onDesktop(
+      mayAskOnDesktop(
         "スライドはデスクトップの DevHub から保存します。",
-        call<string | undefined>("saveSlidesPdf", request),
+        slides.saveSlidesPdf(request),
       ),
     saveSlideImages: (request) =>
-      onDesktop(
+      mayAskOnDesktop(
         "スライドはデスクトップの DevHub から保存します。",
-        call<readonly string[]>("saveSlideImages", request),
+        slides.saveSlideImages(request),
       ),
-    resolveEscalationPaths: (cwd, paths) =>
-      call("resolveEscalationPaths", cwd, paths),
-    readEscalationEmbed: (path) => call("readEscalationEmbed", path),
-    resolveItemKinds: (items) => call("resolveItemKinds", items),
-    escalationEmbedSignature: (path) => call("escalationEmbedSignature", path),
+    ...ofDevHub(ESCALATION_EMBED_CALLS),
   };
 }

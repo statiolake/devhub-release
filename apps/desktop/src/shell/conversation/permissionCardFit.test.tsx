@@ -21,13 +21,13 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { requestId, type RequestChoice } from "../../model/conversation";
 import { shownLabel } from "./RequestCard";
-import { draw, installResizeObserver } from "./surfaceTestKit";
-import { opened, transcriptOf } from "./transcriptFixtures";
+import { aMomentLater, draw, installResizeObserver } from "./surface.testKit";
+import { opened, foldedTranscript } from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(installResizeObserver);
 
@@ -65,15 +65,15 @@ function choices(command: string): readonly RequestChoice[] {
 }
 
 function asking(command: string) {
-  return transcriptOf([
+  return foldedTranscript([
     opened({
       id: requestId("p1"),
       entry: undefined,
       subject: {
-        kind: "tool",
-        tool: "Bash",
-        title: "Bash",
-        input: { command, description: "Run the generated script" },
+        kind: "command",
+        command,
+        cwd: undefined,
+        heading: "Run the generated script",
         reason: undefined,
       },
       choices: choices(command),
@@ -99,12 +99,14 @@ function buttons(): HTMLButtonElement[] {
   ];
 }
 
-/** Every rule's body for exactly `selector` in conversation.css, in order, comments dropped. */
-function rule(selector: string): string {
-  const css = readFileSync(
+/** Every rule's body for exactly `selector` in the sheet, in order, comments dropped. */
+function rule(
+  selector: string,
+  sheet = "src/shell/conversation/conversation.css",
+): string {
+  const css = readSheet(
     // jsdom gives `import.meta.url` no file scheme; vitest runs from apps/desktop.
-    resolve(process.cwd(), "src/shell/conversation/conversation.css"),
-    "utf8",
+    resolve(process.cwd(), sheet),
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   const bodies = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .filter(([, selectors]) =>
@@ -128,7 +130,9 @@ describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
     ).toBe(command);
     // The band takes the keyboard, so the arrow and page keys scroll it.
     expect(scroll.tabIndex).toBe(0);
-    const row = card().querySelector(".conversation-request-choices");
+    const row = card().querySelector(
+      ".mac-answers.conversation-request-choices",
+    );
     expect(row).not.toBeNull();
     expect(scroll.contains(row)).toBe(false);
     expect(row!.parentElement).toBe(card());
@@ -139,7 +143,7 @@ describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
 
   it("shows the always-allow rule's start and end, and the whole rule as its tooltip", () => {
     draw(asking(command));
-    const always = buttons()[1]!;
+    const always = buttons()[0]!;
     const label = always.querySelector(".conversation-request-label")!;
     const full = `Always allow Bash(${command})`;
     expect(label).toHaveAttribute("title", full);
@@ -153,6 +157,7 @@ describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
 
   it("answers from the band by number and by Return", async () => {
     const { actions } = draw(asking(command));
+    aMomentLater();
     band().focus();
     fireEvent.keyDown(band(), { key: "2" });
     await waitFor(() =>
@@ -185,7 +190,7 @@ describe("a short command", () => {
         (button) =>
           button.querySelector(".conversation-request-label")!.textContent,
       ),
-    ).toEqual(["Allow once", "Always allow Bash(npm test)", "Deny…"]);
+    ).toEqual(["Always allow Bash(npm test)", "Deny…", "Allow once"]);
     for (const button of buttons())
       expect(
         button.querySelector(".conversation-request-label"),
@@ -235,7 +240,28 @@ describe("the stylesheet", () => {
     expect(rule(".conversation-request-label")).toContain(
       "overflow-wrap: anywhere",
     );
+    // The send key goes under it before a word of it is broken.
+    const sent =
+      ".conversation-request-choices[data-column] > .conversation-request-choice:not([data-digit])";
+    expect(rule(sent)).toContain("flex-wrap: wrap");
+    expect(rule(`${sent} > .conversation-request-label`)).toContain(
+      "overflow-wrap: break-word",
+    );
     expect(rule(".conversation-request-choices")).toContain("flex-wrap: wrap");
+  });
+
+  it("keeps a label in the middle of its button, its key drawn or not", () => {
+    const css = "src/shell/styles/buttons.css";
+    const before = rule(".mac-button[data-key]::before", css);
+    for (const side of [before, rule(".mac-button[data-key]::after", css)])
+      expect(side).toContain('content: attr(data-key) / ""');
+    expect(before).toContain("visibility: hidden");
+    // Stacked, a label starts at the edge: no room before it.
+    expect(
+      rule(
+        ".conversation-request-choices[data-column] > .conversation-request-choice::before",
+      ),
+    ).toContain("content: none");
   });
 
   it("leaves the answers' look to the one button, and sets them a button's gap apart", () => {
@@ -244,8 +270,12 @@ describe("the stylesheet", () => {
       expect(button, property).not.toMatch(
         new RegExp(`(?:^|\\s)${property}:`, "u"),
       );
-    const row = rule(".conversation-request-choices");
+    // The row is the one row of answers (`Answers.tsx`), which sets both.
+    const row = rule(".mac-answers", "src/shell/styles/macos.css");
     expect(row).toContain("gap: var(--space-2)");
     expect(row).toContain("justify-content: flex-end");
+    expect(rule(".conversation-request-choices")).not.toMatch(
+      /(?:^|\s)(?:gap|justify-content):/u,
+    );
   });
 });

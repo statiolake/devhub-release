@@ -1,14 +1,23 @@
-/** The session as `editor-sessions.json` keeps it (devhubVim's "the stored list" ported). */
+/** The session as `editor-sessions.json` keeps it. */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { addList, deleteBuffers, noteCursors, setModified } from "./buffers";
-import { oneWindow } from "../core/testing/tree";
-import { bufferName, bufferOf, type Session, type Step } from "./model";
+import { addList, deleteBuffers, noteCursors } from "./buffers";
+import { setModified } from "./session.testKit";
+import { oneWindow } from "../core/tree.testKit";
+import {
+  bufferName,
+  bufferOf,
+  type Session,
+  type SessionStep,
+  isModified,
+} from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
-import { goToWindow, openWindow } from "./windows";
+import { goToWindow, openWindow, windowsTold } from "./windows";
+import { keptWindows } from "../../model/editorSession";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
@@ -24,15 +33,15 @@ function made(
 
 function sample(): Session {
   let s = oneWindow();
-  s = must(openPath(s, { path: "a" }));
+  s = must(openPath(s, { file: machineFile("a") }));
   s = made(s, { from: 1 });
-  s = must(openPath(s, { path: "b" }));
+  s = must(openPath(s, { file: machineFile("b") }));
   const at = { lineNumber: 7, column: 2 };
   s = noteCursors(s, 2, { cursors: [{ head: at, anchor: at }], primary: 0 });
   s = made(s, { from: 2 });
-  s = must(openPath(s, { path: "c" }));
-  s = must(openPath(s, { path: "d" }));
-  s = must(openPath(s, { path: "c" })); // window 3 back on c
+  s = must(openPath(s, { file: machineFile("c") }));
+  s = must(openPath(s, { file: machineFile("d") }));
+  s = must(openPath(s, { file: machineFile("c") })); // window 3 back on c
   s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept
   s = setModified(s, 3, true);
   return s;
@@ -49,10 +58,10 @@ describe("session persistence", () => {
     expect(
       [...r.buffers.values()].map((b) => [
         b.number,
-        b.path,
+        b.file?.path,
         b.listed,
         b.loaded,
-        b.modified,
+        isModified(b),
       ]),
     ).toEqual([
       [1, "/work/a", true, true, false],
@@ -122,19 +131,86 @@ describe("session persistence", () => {
   });
 });
 
-describe("a container file's buffer (CW6)", () => {
+describe("the windows main reads of a kept session", () => {
+  it("are what its page tells the tree once it has started: names, the file tree, where each file lives", () => {
+    let s = oneWindow();
+    s = must(openPath(s, { file: machineFile("src/a.ts") }));
+    s = made(s, { from: 1 });
+    s = must(openPath(s, { file: { on: "toolchain", path: "/usr/lib/b.rs" } }));
+    s = made(s, { from: 1 });
+    s = {
+      ...s,
+      buffers: new Map(s.buffers).set(8, {
+        number: 8,
+        kind: "files",
+        listed: false,
+        loaded: true,
+        readOnly: true,
+      }),
+      windows: new Map(s.windows).set(9, {
+        id: 9,
+        buffer: 8,
+        cursorsByBuffer: new Map(),
+      }),
+    };
+    const raw = serializeSession(s);
+    const kept = keptWindows(raw, "/work", new Set());
+    expect(kept).toEqual(windowsTold(must(parseSession(raw, "/work"))));
+    expect(kept).toEqual([
+      {
+        id: "1",
+        label: "src/a.ts",
+        buffer: 1,
+        file: machineFile("/work/src/a.ts"),
+      },
+      {
+        id: "2",
+        label: "[コンテナ] /usr/lib/b.rs",
+        buffer: 2,
+        file: { on: "toolchain", path: "/usr/lib/b.rs" },
+      },
+      {
+        id: "3",
+        label: "src/a.ts",
+        buffer: 1,
+        file: machineFile("/work/src/a.ts"),
+      },
+      { id: "9", label: "ファイルツリー", buffer: 8, files: true },
+    ]);
+    // What hot exit keeps is modified when the page starts again.
+    expect(
+      keptWindows(raw, "/work", new Set([2])).filter((one) => one.modified),
+    ).toEqual([expect.objectContaining({ id: "2" })]);
+  });
+
+  it("are those the page restores and no other", () => {
+    const stored = JSON.parse(serializeSession(sample())) as {
+      buffers: { number: number; path?: string }[];
+    };
+    delete stored.buffers[0]!.path;
+    const raw = JSON.stringify(stored);
+    const restored = [...must(parseSession(raw, "/work")).windows.keys()];
+    expect(keptWindows(raw, "/work", new Set()).map((one) => one.id)).toEqual(
+      restored.map(String),
+    );
+    expect(restored).not.toContain(1);
+    expect(keptWindows("nonsense", "/work", new Set())).toEqual([]);
+  });
+});
+
+describe("a container file's buffer", () => {
   it("keeps its side across a round trip, apart from the machine's file of its path; version 1 still reads", () => {
     let s = oneWindow();
-    s = must(openPath(s, { path: "/usr/lib/x.rs", on: "toolchain" }));
+    s = must(openPath(s, { file: { on: "toolchain", path: "/usr/lib/x.rs" } }));
     s = made(s, { from: 1 });
-    s = must(openPath(s, { path: "/usr/lib/x.rs" }));
+    s = must(openPath(s, { file: machineFile("/usr/lib/x.rs") }));
     const raw = serializeSession(s);
     const r = parseSession(raw, "/work").session;
     expect(
-      [...r.buffers.values()].map((b) => [b.number, b.path, b.on]),
+      [...r.buffers.values()].map((b) => [b.number, b.file?.path, b.file?.on]),
     ).toEqual([
       [1, "/usr/lib/x.rs", "toolchain"],
-      [2, "/usr/lib/x.rs", undefined],
+      [2, "/usr/lib/x.rs", "machine"],
     ]);
     const stored = JSON.parse(raw) as {
       version: number;
@@ -151,8 +227,8 @@ describe("a container file's buffer (CW6)", () => {
       }),
       "/work",
     ).session;
-    expect(one.buffers.get(1)?.path).toBe("/usr/lib/x.rs");
-    expect(one.buffers.get(1)?.on).toBeUndefined();
+    expect(one.buffers.get(1)?.file?.path).toBe("/usr/lib/x.rs");
+    expect(one.buffers.get(1)?.file?.on).toBe("machine");
     // A side that is not one drops the buffer.
     stored.buffers[0].on = "elsewhere";
     expect(
@@ -164,7 +240,7 @@ describe("a container file's buffer (CW6)", () => {
 describe("a list buffer (P2's result list)", () => {
   function withList(): { s: Session; buffer: number } {
     const s = oneWindow();
-    const added = addList(must(openPath(s, { path: "a" })), {
+    const added = addList(must(openPath(s, { file: machineFile("a") })), {
       title: "Grep: foo",
       text: "a.ts:1:2: foo\nb.ts:3:1: foo",
     });
@@ -191,7 +267,6 @@ describe("a list buffer (P2's result list)", () => {
       kind: "list",
       readOnly: true,
       loaded: true,
-      modified: false,
       list: {
         title: "Grep: foo",
         text: "a.ts:1:2: foo\nb.ts:3:1: foo",
@@ -214,7 +289,7 @@ describe("a list buffer (P2's result list)", () => {
 
 describe("a stored page buffer", () => {
   it("is dropped, with its windows: a page is a pane of its own now", () => {
-    const s = must(openPath(oneWindow(), { path: "a" }));
+    const s = must(openPath(oneWindow(), { file: machineFile("a") }));
     const stored = JSON.parse(serializeSession(s)) as {
       buffers: Record<string, unknown>[];
     };

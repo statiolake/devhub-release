@@ -1,3 +1,5 @@
+import { aWorkspaceId } from "./ids.testKit.js";
+import type { WorkspaceId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
   moveAgent,
@@ -11,7 +13,7 @@ import {
 } from "./workspaceOrder.js";
 
 interface Row {
-  readonly id: string;
+  readonly id: WorkspaceId;
   readonly label: string;
   readonly key: string;
   readonly main?: string;
@@ -25,17 +27,17 @@ describe("the order workspaces appear in", () => {
     // Opened in an order nobody would choose to read them in.
     expect(
       order([
-        { id: "1", label: "zebra", key: "/z", main: "/z" },
+        { id: aWorkspaceId("1"), label: "zebra", key: "/z", main: "/z" },
         {
-          id: "2",
+          id: aWorkspaceId("2"),
           label: "widget_b",
           key: "/w_b",
           main: "/w",
         },
-        { id: "3", label: "widget", key: "/w", main: "/w" },
-        { id: "4", label: "alpha", key: "/a", main: "/a" },
+        { id: aWorkspaceId("3"), label: "widget", key: "/w", main: "/w" },
+        { id: aWorkspaceId("4"), label: "alpha", key: "/a", main: "/a" },
         {
-          id: "5",
+          id: aWorkspaceId("5"),
           label: "widget_a",
           key: "/w_a",
           main: "/w",
@@ -47,9 +49,9 @@ describe("the order workspaces appear in", () => {
   it("groups worktrees whose repository is not open, under the first of them", () => {
     expect(
       order([
-        { id: "1", label: "zebra", key: "/z", main: "/z" },
-        { id: "2", label: "widget_b", key: "/w_b", main: "/w" },
-        { id: "3", label: "widget_a", key: "/w_a", main: "/w" },
+        { id: aWorkspaceId("1"), label: "zebra", key: "/z", main: "/z" },
+        { id: aWorkspaceId("2"), label: "widget_b", key: "/w_b", main: "/w" },
+        { id: aWorkspaceId("3"), label: "widget_a", key: "/w_a", main: "/w" },
       ]),
     ).toEqual(["widget_a", "widget_b", "zebra"]);
   });
@@ -58,8 +60,8 @@ describe("the order workspaces appear in", () => {
     // Two rows with nothing known about them must not merge into one group.
     expect(
       order([
-        { id: "1", label: "beta", key: "/b" },
-        { id: "2", label: "alpha", key: "/a" },
+        { id: aWorkspaceId("1"), label: "beta", key: "/b" },
+        { id: aWorkspaceId("2"), label: "alpha", key: "/a" },
       ]),
     ).toEqual(["alpha", "beta"]);
   });
@@ -67,8 +69,8 @@ describe("the order workspaces appear in", () => {
   it("sorts names the way a reader reads them, digits and all", () => {
     expect(
       order([
-        { id: "1", label: "app-10", key: "/10" },
-        { id: "2", label: "app-2", key: "/2" },
+        { id: aWorkspaceId("1"), label: "app-10", key: "/10" },
+        { id: aWorkspaceId("2"), label: "app-2", key: "/2" },
       ]),
     ).toEqual(["app-2", "app-10"]);
   });
@@ -77,8 +79,18 @@ describe("the order workspaces appear in", () => {
     // Same name, different main worktree: two repositories, not one group.
     expect(
       order([
-        { id: "1", label: "widget — b", key: "/b/widget", main: "/b/widget" },
-        { id: "2", label: "widget — a", key: "/a/widget", main: "/a/widget" },
+        {
+          id: aWorkspaceId("1"),
+          label: "widget — b",
+          key: "/b/widget",
+          main: "/b/widget",
+        },
+        {
+          id: aWorkspaceId("2"),
+          label: "widget — a",
+          key: "/a/widget",
+          main: "/a/widget",
+        },
       ]),
     ).toEqual(["widget — a", "widget — b"]);
   });
@@ -91,8 +103,16 @@ describe("workspaces on other machines", () => {
     // arbitrarily made the head of the other.
     expect(
       order([
-        { id: "1", label: "api — staging", key: "ssh://staging/srv/api" },
-        { id: "2", label: "api — build", key: "ssh://build/srv/api" },
+        {
+          id: aWorkspaceId("1"),
+          label: "api — staging",
+          key: "ssh://staging/srv/api",
+        },
+        {
+          id: aWorkspaceId("2"),
+          label: "api — build",
+          key: "ssh://build/srv/api",
+        },
       ]),
     ).toEqual(["api — build", "api — staging"]);
   });
@@ -102,9 +122,9 @@ describe("workspaces on other machines", () => {
     // the main worktree git named.
     expect(
       order([
-        { id: "1", label: "widget_a", key: "/w_a", main: "/w" },
-        { id: "2", label: "widget", key: "/w", main: "/w" },
-        { id: "3", label: "api", key: "ssh://build/srv/api" },
+        { id: aWorkspaceId("1"), label: "widget_a", key: "/w_a", main: "/w" },
+        { id: aWorkspaceId("2"), label: "widget", key: "/w", main: "/w" },
+        { id: aWorkspaceId("3"), label: "api", key: "ssh://build/srv/api" },
       ]),
     ).toEqual(["api", "widget", "widget_a"]);
   });
@@ -118,11 +138,11 @@ describe("workspaces on other machines", () => {
  * shape to say every one of the rules about with a single fixture.
  */
 const TREE: readonly Row[] = [
-  { id: "z", label: "zebra", key: "/z", main: "/z" },
-  { id: "wb", label: "widget_b", key: "/w_b", main: "/w" },
-  { id: "w", label: "widget", key: "/w", main: "/w" },
-  { id: "a", label: "alpha", key: "/a", main: "/a" },
-  { id: "wa", label: "widget_a", key: "/w_a", main: "/w" },
+  { id: aWorkspaceId("z"), label: "zebra", key: "/z", main: "/z" },
+  { id: aWorkspaceId("wb"), label: "widget_b", key: "/w_b", main: "/w" },
+  { id: aWorkspaceId("w"), label: "widget", key: "/w", main: "/w" },
+  { id: aWorkspaceId("a"), label: "alpha", key: "/a", main: "/a" },
+  { id: aWorkspaceId("wa"), label: "widget_a", key: "/w_a", main: "/w" },
 ];
 
 const arranged = (explicit: readonly string[], rows: readonly Row[] = TREE) =>
@@ -215,7 +235,10 @@ describe("the order a person put the rows in", () => {
   it("lands a newly opened folder where its name would have put it", () => {
     // `beta` is new and sorts between `alpha` and `widget` automatically, so
     // that is where it goes — after `alpha`, which is what precedes it there.
-    const rows = [...TREE, { id: "b", label: "beta", key: "/b", main: "/b" }];
+    const rows = [
+      ...TREE,
+      { id: aWorkspaceId("b"), label: "beta", key: "/b", main: "/b" },
+    ];
     expect(arranged(["z", "a", "w", "wa", "wb"], rows)).toEqual([
       "zebra",
       "alpha",
@@ -299,9 +322,9 @@ describe("moving one row a step", () => {
     // first, so the second may take its place — and then it is what moves the
     // group. The move is reversible, which is the whole test.
     const rows: readonly Row[] = [
-      { id: "wa", label: "widget_a", key: "/w_a", main: "/w" },
-      { id: "wb", label: "widget_b", key: "/w_b", main: "/w" },
-      { id: "z", label: "zebra", key: "/z", main: "/z" },
+      { id: aWorkspaceId("wa"), label: "widget_a", key: "/w_a", main: "/w" },
+      { id: aWorkspaceId("wb"), label: "widget_b", key: "/w_b", main: "/w" },
+      { id: aWorkspaceId("z"), label: "zebra", key: "/z", main: "/z" },
     ];
     const once = moved("wb", -1, [], rows);
     expect(labelsOf(once, rows)).toEqual(["widget_b", "widget_a", "zebra"]);
@@ -383,9 +406,14 @@ describe("dropping a row somewhere", () => {
 });
 
 describe("a row just opened, below the row the person was in", () => {
-  const BETA: Row = { id: "b", label: "beta", key: "/b", main: "/b" };
+  const BETA: Row = {
+    id: aWorkspaceId("b"),
+    label: "beta",
+    key: "/b",
+    main: "/b",
+  };
   const WIDGET_C: Row = {
-    id: "wc",
+    id: aWorkspaceId("wc"),
     label: "widget_c",
     key: "/w_c",
     main: "/w",

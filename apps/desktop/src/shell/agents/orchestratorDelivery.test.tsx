@@ -16,18 +16,30 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
+import type { AppSnapshotWire } from "../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../ipc/orchestratorBoard";
+import type { UsageLimitsWire } from "../../ipc/usageLimits";
 import { AgentsValueProvider } from "./AgentsContext";
-import { clockTime } from "./OrchestratorGitHub";
+import { clockTime } from "../../model/clockTime";
 import { StatusBar } from "../statusBar/StatusBar";
 import { resetStatus, StatusPage } from "../statusBar/registry";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
-import { agentsValue } from "./agentsFixture";
+import { agentsValue } from "./agents.fixture";
 
 const runCommandLine = vi.fn(() => Promise.resolve(null));
 window.devhub = {
+  // No projection comes: what reads it (a key's name) has none.
+  onSnapshot: () => () => undefined,
+  saveDraft: () => Promise.resolve(true),
+  onDraftElsewhere: () => () => undefined,
+  onDraftPictures: () => () => undefined,
+  getDraftPictures: () => Promise.resolve([]),
+  addDraftPicture: () => Promise.resolve(null),
+  dropDraftPicture: () => Promise.resolve(),
   openLink: vi.fn(() => Promise.resolve()),
   runCommandLine,
   conversation: { resolvePaths: () => Promise.resolve([]) },
@@ -44,6 +56,7 @@ vi.stubGlobal(
   },
 );
 
+forgetOrchestratorMemory();
 afterEach(() => {
   cleanup();
   forgetOrchestratorMemory();
@@ -52,7 +65,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(board: Partial<OrchestratorBoardWire>) {
+function mount(
+  board: Partial<OrchestratorBoardWire>,
+  usageLimits: UsageLimitsWire = { clis: [] },
+) {
   render(
     <StatusPage.Provider value="agents">
       <StatusBar
@@ -63,6 +79,7 @@ function mount(board: Partial<OrchestratorBoardWire>) {
       <AgentsValueProvider
         value={agentsValue({
           board: { ...EMPTY_BOARD, orchestratorAgentId: "orch", ...board },
+          usageLimits,
           dispatch: vi.fn().mockResolvedValue(undefined),
           reportFailure: vi.fn(),
         })}
@@ -78,7 +95,7 @@ function mount(board: Partial<OrchestratorBoardWire>) {
                   agents: [{ id: "orch" }],
                 },
               ],
-            } as unknown as AppSnapshot
+            } as unknown as AppSnapshotWire
           }
         />
       </AgentsValueProvider>
@@ -126,31 +143,46 @@ describe("the run mode's status item", () => {
     );
   });
 
-  it("says when saving came by itself, and why in its tooltip", () => {
+  it("says when saving came by itself, and why in its tooltip: how full the window is as the plan's limits say it now", () => {
     const resetsAt = Date.UTC(2026, 10, 5, 8, 0, 0);
-    mount({
+    const board = {
       mode: "saving",
-      autoSaving: {
-        cli: "claude",
-        window: "5-hour",
-        usedPercent: 82.4,
-        threshold: 80,
-        resetsAt,
-      },
+      autoSaving: { cli: "claude", window: "5-hour", threshold: 80, resetsAt },
+    } as const;
+    mount(board, {
+      clis: [
+        { cli: "codex", windows: [{ window: "5-hour", usedPercent: 7 }] },
+        {
+          cli: "claude",
+          windows: [
+            { window: "7-day", usedPercent: 12 },
+            { window: "5-hour", usedPercent: 82.4 },
+          ],
+        },
+      ],
     });
     expect(chosen()).toHaveTextContent(/^Saving（自動）$/u);
     expect(item().title).toContain(
-      `自動で Saving: Claude の 5 時間枠 が 82%（80% 以上）。${clockTime(resetsAt)} のリセット時に Full に戻る。`,
+      `自動で Saving: Claude の 5 時間枠が 82%（80% 以上）。${clockTime(resetsAt, Date.now())} のリセット時に Full に戻る。`,
+    );
+    cleanup();
+    resetStatus();
+    // The limits have not arrived yet.
+    mount(board);
+    expect(item().title).toContain(
+      `自動で Saving: Claude の 5 時間枠が 80% 以上。${clockTime(resetsAt, Date.now())} のリセット時に Full に戻る。`,
     );
   });
 
   it("says in its tooltip when the nightly switch turned it off, and when it next will", () => {
     const at = new Date(2026, 10, 17, 21, 0).getTime();
     mount({ mode: "off", autoOff: { at } });
-    expect(item().title).toContain(`${clockTime(at)} に自動で Off`);
+    expect(item().title).toContain(`${clockTime(at, Date.now())} に自動で Off`);
     cleanup();
     resetStatus();
     mount({ mode: "full", autoOff: { nextAt: at } });
-    expect(item().title).toContain(`${clockTime(at)} に自動で Off（auto_off）`);
+    expect(item().title).toContain(
+      `${clockTime(at, Date.now())} に自動で Off。`,
+    );
   });
 });

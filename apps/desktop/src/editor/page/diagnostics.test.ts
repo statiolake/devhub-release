@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Diagnostic } from "../core/languageFeatures";
+import type { Diagnostic } from "../../model/languageRequests";
 import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
 
 const diag = (

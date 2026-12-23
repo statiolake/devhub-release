@@ -1,118 +1,116 @@
 /**
- * The terminal wire contract: attach, detach and their refusals.
+ * The terminal wire contract: attach, detach, control and their refusals.
  *
- * Ported from the Rust `terminal/contract.rs` tests. The fixture beside this
- * file is the one the Tauri app and its Rust counterpart were both checked
- * against, kept for the requests that are still DevHub's.
+ * The requests and the receipt are the fixture's beside this file.
  */
 
 import { describe, expect, it } from "vitest";
-import fixture from "./terminal-v1.fixture.json" with { type: "json" };
 import {
-  MAX_SURFACE_KEY_BYTES,
-  MAX_TARGET_GENERATION,
+  TERMINAL_CALLS,
   TERMINAL_PROTOCOL_VERSION,
-  validateAttachRequest,
-  validateDetachRequest,
-  validateSize,
-  validateSurfaceKey,
 } from "../../src/ipc/terminal";
+import { validateControlRequest } from "../../src/ipc/terminalControl";
+import fixture from "./terminal-v1.fixture.json" with { type: "json" };
 
-const ATTACHMENT_ID = fixture.receipt.attachmentId;
+const ID = "0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b";
+const { attach, detach } = fixture.requests;
+const { schemaVersion: _version, ...identity } = detach;
 
-describe("terminal request validation", () => {
-  it("accepts exactly the surfaces DevHub has", () => {
-    expect(
-      validateSurfaceKey("page:00000000-0000-4000-8000-00000000005c:rpane0001"),
-    ).toBe("page:00000000-0000-4000-8000-00000000005c:rpane0001");
-    expect(
-      validateSurfaceKey("page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:rpane0001"),
-    ).toBeTruthy();
-    // An Agent is a tmux session like the other two, so its key is one this
-    // channel answers about rather than a channel of its own.
-    expect(
-      validateSurfaceKey("agent:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-    ).toBeTruthy();
-    for (const invalid of [
-      "",
-      "/var/folders/session",
-      "workspace terminal",
-      "workspace-terminal:not-a-uuid",
-      // The Workspace's one terminal before its layout of PTYs: gone.
-      "workspace-terminal:00000000-0000-4000-8000-00000000005c",
-      "page:00000000-0000-4000-8000-00000000005c:notapane",
-      "page:not-a-uuid:rpane0001",
-      "agent:not-a-uuid",
-      "agent:",
-      "page:00000000-0000-4000-8000-00000000005c:rpane0001\0",
-      "x".repeat(MAX_SURFACE_KEY_BYTES + 1),
-      42,
-    ]) {
-      expect(() => validateSurfaceKey(invalid)).toThrowError(
-        expect.objectContaining({
-          code: "invalid_surface",
-        }) as unknown as Error,
-      );
-    }
-  });
+/** What is no surface's key, no size, and so on: refused wherever it is given. */
+const NO_SURFACE = [
+  "",
+  7,
+  undefined,
+  "shell",
+  "agent:",
+  "agent:1",
+  `agent:${ID} `,
+  `page:${ID}`,
+  `page:${ID}:rabcd1234:x`,
+  `page:${ID}:x`,
+  `page:${ID}:rabcd1234\n`,
+  `page:${"x".repeat(300)}`,
+  "/var/folders/session",
+  "workspace terminal",
+  // The Workspace's one terminal before its layout of PTYs: gone.
+  `workspace-terminal:${ID}`,
+  "agent:not-a-uuid",
+  `page:${ID}:rabcd1234\0`,
+];
+const NO_COUNT = [0, -1, 1.5, "3", Number.NaN, 2 ** 53, undefined, null];
+const but = <T extends object>(
+  base: T,
+  field: keyof T,
+  values: readonly unknown[],
+): readonly unknown[] => values.map((value) => ({ ...base, [field]: value }));
 
-  it("bounds the grid", () => {
-    expect(
-      validateSize({ cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 }),
-    ).toEqual({ cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 });
-    for (const size of [
-      { cols: 0, rows: 24, pixelWidth: 0, pixelHeight: 0 },
-      { cols: 80, rows: 0, pixelWidth: 0, pixelHeight: 0 },
-      { cols: 501, rows: 24, pixelWidth: 0, pixelHeight: 0 },
-      { cols: 80, rows: 24, pixelWidth: 10_001, pixelHeight: 0 },
-      { cols: 80.5, rows: 24, pixelWidth: 0, pixelHeight: 0 },
-    ]) {
-      expect(() => validateSize(size)).toThrowError(
-        expect.objectContaining({ code: "invalid_resize" }) as unknown as Error,
-      );
-    }
-  });
-
-  it("takes the fixture's requests and refuses anything extra", () => {
-    expect(validateAttachRequest(fixture.requests.attach).surfaceKey).toBe(
-      "page:00000000-0000-4000-8000-00000000005c:rpane0001",
-    );
-    expect(validateDetachRequest(fixture.requests.detach).attachmentId).toBe(
-      ATTACHMENT_ID,
-    );
-    expect(() =>
-      validateAttachRequest({ ...fixture.requests.attach, extra: 1 }),
-    ).toThrow();
-    // Attach never names a generation: the capability is main's to allocate.
-    expect(() =>
-      validateAttachRequest({
-        ...fixture.requests.attach,
-        targetGeneration: 1,
-      }),
-    ).toThrowError(
-      expect.objectContaining({ code: "invalid_request" }) as unknown as Error,
-    );
-  });
-
-  it("refuses a detach that does not name exactly one attachment", () => {
-    const base = fixture.requests.detach;
+describe("what a page may ask of a terminal", () => {
+  it("is what it sends, whole", () => {
     expect(fixture.protocolVersion).toBe(TERMINAL_PROTOCOL_VERSION);
-    expect(() =>
-      validateDetachRequest({ ...base, attachmentId: "short" }),
-    ).toThrowError(
-      expect.objectContaining({
-        code: "wrong_attachment",
-      }) as unknown as Error,
-    );
-    for (const targetGeneration of [0, MAX_TARGET_GENERATION + 1]) {
-      expect(() =>
-        validateDetachRequest({ ...base, targetGeneration }),
-      ).toThrowError(
-        expect.objectContaining({
-          code: "wrong_attachment",
-        }) as unknown as Error,
-      );
+    expect(TERMINAL_CALLS.attach.heard(["c", attach])).toEqual(["c", attach]);
+    expect(TERMINAL_CALLS.detach.heard(["c", detach])).toEqual(["c", detach]);
+    const agent = { ...attach, surfaceKey: `agent:${ID}` };
+    expect(TERMINAL_CALLS.attach.heard(["c", agent])).toEqual(["c", agent]);
+  });
+
+  it("attaches nothing else", () => {
+    for (const given of [
+      undefined,
+      null,
+      [],
+      "x",
+      { ...attach, more: 1 },
+      ...but(attach, "schemaVersion", [0, 2, "1", undefined]),
+      ...but(attach, "surfaceKey", NO_SURFACE),
+      ...but(attach, "targetGeneration", [1, "0", undefined]),
+      ...but(attach, "cols", [...NO_COUNT, 501]),
+      ...but(attach, "rows", [...NO_COUNT, 501]),
+      ...but(attach, "pixelWidth", [-1, 1.5, 10_001, "1", undefined]),
+      ...but(attach, "pixelHeight", [-1, 1.5, 10_001, "1", undefined]),
+    ])
+      expect(
+        () => TERMINAL_CALLS.attach.heard(["c", given]),
+        JSON.stringify(given),
+      ).toThrow();
+  });
+
+  it("detaches and controls by a whole identity alone", () => {
+    const message = { kind: "ack", seq: 1 };
+    for (const wrong of [
+      { more: 1 },
+      ...NO_SURFACE.map((surfaceKey) => ({ surfaceKey })),
+      ...NO_COUNT.map((targetGeneration) => ({ targetGeneration })),
+      ...["", "0123", `${identity.attachmentId}0`, 3, undefined].map(
+        (attachmentId) => ({ attachmentId }),
+      ),
+    ]) {
+      const said = JSON.stringify(wrong);
+      expect(
+        () => TERMINAL_CALLS.detach.heard(["c", { ...detach, ...wrong }]),
+        said,
+      ).toThrow();
+      expect(
+        () => validateControlRequest({ ...identity, message, ...wrong }),
+        said,
+      ).toThrow();
     }
-    expect(() => validateDetachRequest({ ...base, extra: 1 })).toThrow();
+  });
+
+  it("is as large at its attach as it may be made after", () => {
+    const resized = (cols: number, rows: number) => () =>
+      validateControlRequest({
+        ...identity,
+        message: { kind: "resize", cols, rows },
+      }).message;
+    const attached = (cols: number, rows: number) => () =>
+      TERMINAL_CALLS.attach.heard(["c", { ...attach, cols, rows }]);
+    for (const ask of [resized, attached]) {
+      expect(ask(500, 500)).not.toThrow();
+      expect(ask(1, 1)).not.toThrow();
+      expect(ask(501, 24)).toThrow();
+      expect(ask(80, 501)).toThrow();
+      expect(ask(0, 24)).toThrow();
+      expect(ask(80, 0)).toThrow();
+    }
   });
 });

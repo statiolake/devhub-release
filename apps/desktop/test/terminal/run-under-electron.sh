@@ -18,7 +18,7 @@ if [ ! -x "$ELECTRON" ]; then
 	exit 1
 fi
 
-"$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+"$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/tsconfig.json"
 
 # Scratch directories the tests create live under .spike/, never in $TMPDIR.
 mkdir -p "$REPO_ROOT/.spike"
@@ -46,12 +46,15 @@ ELECTRON_RUN_AS_NODE=1 "$ELECTRON" \
 
 # Deleting the directory would hide a leak as well as clean one up, so read it
 # first. Anything still here is a server a test did not end.
+TMUX_PROGRAM="$(ELECTRON_RUN_AS_NODE=1 "$ELECTRON" --input-type=module -e '
+const { bundledTmuxPath } = await import(process.argv[1] + "/out/test-terminal/main/terminal/bundledTmux.js");
+console.log(bundledTmuxPath(process.argv[1]));' "$APP_DIR")"
 SOCKET_DIR="$TMUX_TMPDIR/tmux-$(id -u)"
 if [ -d "$SOCKET_DIR" ]; then
 	for socket in "$SOCKET_DIR"/*; do
 		[ -e "$socket" ] || continue
 		echo "the PTY tests left a tmux socket behind: $(basename "$socket") — every test that starts a tmux server has to kill it" >&2
-		"$TEST_DIR/../../out/tmux/bin/tmux" -L "$(basename "$socket")" kill-server >/dev/null 2>&1 || true
+		"$TMUX_PROGRAM" -L "$(basename "$socket")" kill-server >/dev/null 2>&1 || true
 		status=1
 	done
 fi

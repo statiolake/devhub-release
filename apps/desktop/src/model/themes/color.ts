@@ -20,6 +20,11 @@ export interface Rgb {
   readonly b: number;
 }
 
+/** A colour with how much of it covers what is under it: `a` 0–1, 1 opaque. */
+export interface Rgba extends Rgb {
+  readonly a: number;
+}
+
 export interface Oklch {
   /** Lightness, 0–1. */
   readonly l: number;
@@ -54,6 +59,35 @@ export function parseHex(value: string): Rgb {
   const byte = (index: number): number =>
     Number.parseInt(full.slice(index * 2, index * 2 + 2), 16) / 255;
   return { r: byte(0), g: byte(1), b: byte(2) };
+}
+
+/**
+ * A colour as CSS says one where DevHub reads it: hex (`#rgb`, `#rgba`,
+ * `#rrggbb`, `#rrggbbaa`), `rgb()` / `rgba()`, or `color(srgb …)`, which is
+ * how Chromium writes a computed `color-mix()` back. Undefined for anything
+ * else (`light-dark()`, a name): those are the page's to resolve.
+ */
+export function parseCssColor(value: string): Rgba | undefined {
+  const text = value.trim().toLowerCase();
+  const digits = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/u.exec(text)?.[1];
+  if (digits !== undefined) {
+    const short = digits.length <= 4;
+    const rgb = short ? digits.slice(0, 3) : digits.slice(0, 6);
+    const alpha = short ? digits.slice(3).repeat(2) : digits.slice(6);
+    return {
+      ...parseHex(rgb),
+      a: alpha === "" ? 1 : Number.parseInt(alpha, 16) / 255,
+    };
+  }
+  const called = /^(?:rgba?\(|(color)\(srgb\s)([^)]*)\)$/u.exec(text);
+  if (called === null) return undefined;
+  const [r, g, b, a = 1] = called[2]!
+    .split(/[\s,/]+/u)
+    .filter(Boolean)
+    .map(Number);
+  if (![r, g, b, a].every(Number.isFinite)) return undefined;
+  const whole = called[1] === undefined ? 255 : 1;
+  return { r: r! / whole, g: g! / whole, b: b! / whole, a };
 }
 
 /** Lower-case `#rrggbb`, each channel clamped to the gamut. */
@@ -151,6 +185,26 @@ export function hexOfOklch({ l, c, h }: Oklch): string {
     rgb = at(low);
   }
   return hexOf(rgb);
+}
+
+/**
+ * `top` painted on `under`, as a browser paints a translucent colour: each
+ * gamma-encoded channel in proportion to `top.a`. For what stands for a paint
+ * with an opacity (a terminal's faint ink, a wash, a colour that has to be
+ * made opaque). A colour of its own between two others is `mix`'s.
+ */
+export function over(top: Rgba, under: Rgb): Rgb {
+  const channel = (a: number, b: number) => a * top.a + b * (1 - top.a);
+  return {
+    r: channel(top.r, under.r),
+    g: channel(top.g, under.g),
+    b: channel(top.b, under.b),
+  };
+}
+
+/** `top` painted on `under` at `opacity` (0–1), as `#rrggbb`. */
+export function paintedOn(top: string, under: string, opacity: number): string {
+  return hexOf(over({ ...parseHex(top), a: opacity }, parseHex(under)));
 }
 
 /** `from` moved `amount` (0–1) of the way to `to`, in OKLab. */

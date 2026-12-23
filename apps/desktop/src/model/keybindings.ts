@@ -19,11 +19,12 @@
  * **Keys** are Vim notation (`model/vimKeys.ts`), a sequence: `<D-q>N`,
  * `<D-b>`, `gd`, `<C-w>n`, `<Space>ff`.
  *
- * **Places** (`in`): `global`; the window's regions (`REGIONS`, where the
+ * **Places** (`in`): `global`; the window's regions (`KEY_REGIONS`, where the
  * keyboard is: `main/shell/keySurface.ts`); the Editor's modes
  * (`EDITOR_MODES`); the page places (`model/pagePlaces.ts`), which a page
  * looks up itself: `files` (the file tree with the keys), `picker` (the
- * one picker), `field` (a text field DevHub draws).
+ * one picker), `field` (a text field DevHub draws), `screen` (a terminal's
+ * screen), `move` (what can be moved), `popover`.
  *
  * **Commands** are names in one registry, by their shape:
  *
@@ -50,12 +51,21 @@
  * is said by it when it finds it.
  */
 
+import { sequenceId } from "./keySequence.js";
+import type { EditorKeybindingsWire } from "../ipc/editor.js";
+import { failureText } from "./failure.js";
+import { joined } from "./japaneseSpacing.js";
 import {
   isPaneCommandName,
   PANE_DEFAULT_KEYS,
-  paneArgsProblem,
+  readPaneArgs,
 } from "./paneCommands.js";
-import { isBoundCommandId, COMMANDS } from "./commands.js";
+import {
+  COMMANDS,
+  ID_IN_COMMAND,
+  REPOSITORY_IN_COMMAND,
+  isBoundCommandId,
+} from "./commands.js";
 import {
   PAGE_PLACE_NAMES,
   PAGE_PLACES,
@@ -73,19 +83,23 @@ import {
   PLATFORMS,
   type KeyPlatform,
   type Platform,
+  withKeys,
 } from "./keyNotation.js";
+import { Refusal } from "./refusal.js";
+import { noSuchCommand } from "./noSuchCommand.js";
+import { spelled, type TomlPath } from "./tomlPath.js";
 
 /**
  * Where the keyboard can be, beside `global`: the window's regions
  * (`main/shell/keySurface.ts`), and a browser tab's page.
  */
-export const REGIONS = [
+export const KEY_REGIONS = [
   /** The title bar, or nothing in particular: the document's own ground. */
   "shell",
   "sidebar",
+  /** Where Agents are worked with: a conversation, a group's chat, the Orchestrator's board (`KEY_PLACE`). */
   "agents",
-  "conversations",
-  /** A terminal of DevHub's own: a Workspace's, the board's, a pane's. */
+  /** A terminal of DevHub's own: a Workspace's, an Agent's. */
   "terminal",
   /** A page host's own chrome: its strip, its browser's toolbar. */
   "pageHost",
@@ -93,10 +107,29 @@ export const REGIONS = [
   "browser",
   /** A Workspace's Editor: main's layer, before its engine's modes. */
   "editor",
+  /**
+   * An Editor whose current window is a Markdown preview: its rows first,
+   * then `editor`'s (`bindingPlaces`).
+   */
+  "preview",
   /** A modal standing over everything. */
   "modal",
 ] as const;
-export type Region = (typeof REGIONS)[number];
+export type Region = (typeof KEY_REGIONS)[number];
+
+/**
+ * The places a key typed in `region` is looked up in at main's layer, in
+ * order (none: a page that is not the window's document).
+ */
+export function bindingPlaces(
+  region: Region | undefined,
+): readonly BindingPlace[] {
+  if (region === undefined) return ["global"];
+  // A preview is a window of the Editor's: the Editor's keys are its too.
+  return region === "preview"
+    ? ["global", "preview", "editor"]
+    : ["global", region];
+}
 
 /**
  * The Editor's modes, as places (`operator`: an operator waits for its
@@ -114,16 +147,50 @@ export const EDITOR_MODES = [
 ] as const;
 export type EditorMode = (typeof EDITOR_MODES)[number];
 
-export type Place = "global" | Region | EditorMode | PagePlaceName;
+export type BindingPlace = "global" | Region | EditorMode | PagePlaceName;
 
-const PLACES: ReadonlySet<string> = new Set<string>([
+/** Every place there is, the one that is everywhere first. */
+const ALL_PLACES: readonly BindingPlace[] = [
   "global",
-  ...REGIONS,
-  ...EDITOR_MODES,
+  ...KEY_REGIONS,
   ...PAGE_PLACE_NAMES,
-]);
+  ...EDITOR_MODES,
+];
+const PLACES: ReadonlySet<string> = new Set<string>(ALL_PLACES);
 
-export function isEditorMode(place: Place): place is EditorMode {
+/** Each place of the table, as the person knows it. */
+export const PLACE_NAMES: Readonly<Record<BindingPlace, string>> = {
+  global: "どこでも",
+  shell: "タイトルバー",
+  sidebar: "サイドバー",
+  agents: "エージェント、グループ、ボード",
+  terminal: "ターミナル",
+  pageHost: "ペーンの見出しとツールバー",
+  browser: "ブラウザ",
+  editor: "エディタ",
+  preview: "Markdown プレビュー",
+  modal: "ダイアログ",
+  files: "ファイルツリー",
+  picker: "ピッカー、ダイアログ",
+  field: "入力欄",
+  screen: "ターミナルの画面",
+  move: "動かせるもの",
+  popover: "ポップオーバー",
+  normal: "エディタのノーマルモード",
+  visual: "エディタのビジュアルモード",
+  operator: "エディタのオペレータの対象待ち",
+  insert: "エディタの挿入モード",
+  completion: "エディタの補完メニュー",
+  replace: "エディタの置換モード",
+};
+
+/** A place as a problem says it: as the file writes it, and its name. */
+const placeSaid = (place: BindingPlace) => `${place}（${PLACE_NAMES[place]}）`;
+
+const placesSaid = (places: readonly BindingPlace[]) =>
+  places.map(placeSaid).join("、");
+
+export function isEditorMode(place: BindingPlace): place is EditorMode {
   return (EDITOR_MODES as readonly string[]).includes(place);
 }
 
@@ -144,15 +211,20 @@ export interface KeybindingSpec {
 /** One binding, read: in one place. */
 export interface Binding {
   readonly keys: readonly Key[];
-  readonly place: Place;
+  readonly place: BindingPlace;
   /** `""`: removes the default on these keys here. */
   readonly command: string;
   readonly args: readonly string[];
   /** Its row's platforms (`KeybindingSpec.on`); none: every one. */
   readonly on?: readonly Platform[];
-  /** Where it was written: `keybindings[3]`, or `default`. */
-  readonly source: string;
+  readonly source: BindingSource;
 }
+
+/** Where a binding was written: DevHub's own table, or the person's row there. */
+export type BindingSource = "default" | readonly ["keybindings", number];
+
+/** One of the person's bindings in the Editor's modes. */
+export type EditorBinding = Binding & { readonly place: EditorMode };
 
 /** Whose a command is, by its id's shape. */
 export type CommandOwner =
@@ -165,9 +237,10 @@ export type CommandOwner =
   /** A page place's (`<place>:<id>`), bound in that place (`pagePlaces.ts`). */
   | "page";
 
-const EXTENSION_COMMAND =
-  /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+)$/;
-const USER_COMMAND = /^user:([A-Za-z0-9_.-]+)$/;
+const EXTENSION_COMMAND = new RegExp(
+  `^ext:(${REPOSITORY_IN_COMMAND}):(${ID_IN_COMMAND})$`,
+);
+const USER_COMMAND = new RegExp(`^user:(${ID_IN_COMMAND})$`);
 /** The Editor registry's kinds a binding may name. */
 export const EDITOR_COMMAND_KINDS = [
   "motion",
@@ -196,6 +269,9 @@ export interface ExtensionCommand {
  * broker: no GitHub repository can be named so (an owner has no `_`).
  */
 export const USER_COMMANDS_REPOSITORY = "_user/commands";
+
+/** The file of the person's own commands, in the config directory. */
+export const USER_COMMANDS_FILE = "commands.ts";
 
 export function extensionCommandOf(
   command: string,
@@ -255,20 +331,22 @@ export function parseFedKeys(text: string): readonly FedPart[] {
       parts.push({ kind: "keys", keys: parseKeys(text.slice(at, m.index)) });
     const [command, ...args] = m[1].trim().split(/\s+/u);
     if (command === undefined || command === "")
-      throw new Error(`<Cmd><CR> names no command in ${JSON.stringify(text)}`);
+      throw new Refusal(
+        `${JSON.stringify(text)} の <Cmd><CR> にコマンドがありません`,
+      );
     if (
       commandOwner(command) !== "devhub" &&
       commandOwner(command) !== "extension"
     )
-      throw new Error(
-        `<Cmd>${command}<CR>: only DevHub's, an extension's or your own command runs from <Cmd> (the Editor's are typed as keys)`,
+      throw new Refusal(
+        `<Cmd>${command}<CR>: <Cmd> で動かせるのは DevHub のコマンド、拡張機能のコマンド（ext:）、自分のコマンド（user:）だけです（エディタのコマンドは、そのキーを書きます）`,
       );
     parts.push({ kind: "command", command, args });
     at = m.index + m[0].length;
   }
   if (at < text.length)
     parts.push({ kind: "keys", keys: parseKeys(text.slice(at)) });
-  if (parts.length === 0) throw new Error("keys needs keys to type");
+  if (parts.length === 0) throw new Refusal("keys には打つキーが要ります");
   return parts;
 }
 
@@ -299,7 +377,7 @@ export type DefaultKeys =
   | string
   | {
       readonly keys: string;
-      readonly in: readonly Place[];
+      readonly in: readonly BindingPlace[];
       readonly on?: readonly Platform[];
     };
 
@@ -307,7 +385,7 @@ export type DefaultKeys =
 function rowsOf(
   command: string,
   defaults: readonly DefaultKeys[],
-  place: Place,
+  place: BindingPlace,
 ): KeybindingSpec[] {
   return defaults.map((one) =>
     typeof one === "string"
@@ -352,7 +430,7 @@ export function defaultBindings(platform: Platform): readonly Binding[] {
   const problem = read.problems[0];
   if (problem !== undefined)
     throw new Error(
-      `DevHub's default ${JSON.stringify(rows[Number(/\[(\d+)\]/u.exec(problem.path)?.[1])])}: ${problem.detail}`,
+      `DevHub's default ${JSON.stringify(rows[problem.path[1] as number])}: ${problem.detail}`,
     );
   for (const row of rows) {
     const canonical = printKeys(parseKeys(row.keys));
@@ -377,11 +455,17 @@ export interface KeybindingProblem {
     | "invalid_args"
     | "duplicate_key"
     | "conflicting_keys";
-  /** The config path: `keybindings[3].keys`. */
-  readonly path: string;
+  /** Where in the settings: `keybindings`, the row, its key. */
+  readonly path: TomlPath;
   /** What is wrong, in words. */
   readonly detail: string;
 }
+
+/** Places DevHub no longer has: a row in one is refused naming where to write instead (no alias). */
+const RETIRED_PLACES: Readonly<Record<string, string>> = {
+  conversations:
+    "conversations という場所はなくなりました。エージェントの会話で打つキーは、代わりに in に agents を書いてください",
+};
 
 /**
  * Commands DevHub no longer has, and what took their place: a binding of
@@ -389,7 +473,11 @@ export interface KeybindingProblem {
  */
 const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
   show_review:
-    "show_review went with DevHub's own レビュー tab: bind show_page:statiolake/review-relay instead",
+    "show_review は DevHub のレビュータブとともになくなりました。代わりに show_page:statiolake/review-relay を割り当ててください",
+  continue_in_terminal:
+    "continue_in_terminal は、会話画面のあるエージェントをターミナルで動かす形とともになくなりました。代わりに open_cli_in_terminal を割り当ててください（CLI の再開コマンドをふつうのターミナルに入力します）",
+  continue_in_gui:
+    "continue_in_gui は、会話画面のあるエージェントをターミナルで動かす形とともになくなりました。いつも会話画面で表示するので、この割り当ては消してください",
 };
 
 /**
@@ -404,7 +492,7 @@ export function readKeybindings(
   readonly bindings: readonly Binding[];
   readonly problems: readonly KeybindingProblem[];
 } {
-  return readRows(specs, platform, (at) => at);
+  return readRows(specs, platform, (index) => ["keybindings", index]);
 }
 
 /**
@@ -415,7 +503,7 @@ export function readKeybindings(
 function readRows(
   specs: readonly KeybindingSpec[],
   platform: Platform,
-  sourceOf: (at: string) => string,
+  sourceOf: (index: number) => BindingSource,
 ): {
   readonly bindings: readonly Binding[];
   readonly problems: readonly KeybindingProblem[];
@@ -423,25 +511,24 @@ function readRows(
   const bindings: Binding[] = [];
   const problems: KeybindingProblem[] = [];
   specs.forEach((spec, index) => {
-    const at = `keybindings[${String(index)}]`;
     const bad = (
       code: KeybindingProblem["code"],
       field: string,
       detail: string,
-    ) => problems.push({ code, path: `${at}.${field}`, detail });
+    ) => problems.push({ code, path: ["keybindings", index, field], detail });
     let keys: Key[];
     try {
       keys = parseKeys(spec.keys);
     } catch (error) {
-      bad("invalid_key", "keys", (error as Error).message);
+      bad("invalid_key", "keys", failureText(error));
       return;
     }
     if (keys.length === 0) {
-      bad("invalid_key", "keys", "no keys");
+      bad("invalid_key", "keys", "キーがありません");
       return;
     }
     if (spec.in.length === 0) {
-      bad("unknown_place", "in", "names no place");
+      bad("unknown_place", "in", "割り当てる場所がありません");
       return;
     }
     const unknown = spec.in.filter((p) => !PLACES.has(p));
@@ -449,12 +536,15 @@ function readRows(
       bad(
         "unknown_place",
         "in",
-        `${unknown.join(", ")} is no place (${[...PLACES].join(", ")})`,
+        unknown
+          .map((p) => RETIRED_PLACES[p])
+          .find((words) => words !== undefined) ??
+          `${unknown.join(", ")} という場所はありません（${[...PLACES].join(", ")}）`,
       );
       return;
     }
-    const places = spec.in as readonly Place[];
-    // The picker and a field take one key at a time (`pagePlaces.ts`).
+    const places = spec.in as readonly BindingPlace[];
+    // Every page place but the tree takes one key at a time (`pagePlaces.ts`).
     const single = places.filter(
       (p) => isPagePlace(p) && !pagePlace(p).sequences,
     );
@@ -462,13 +552,13 @@ function readRows(
       bad(
         "invalid_key",
         "keys",
-        `${single.join(", ")} takes one key, not a sequence`,
+        `${placesSaid(single)}に割り当てられるのはキー 1 つで、続けて打つキーは割り当てられません`,
       );
       return;
     }
     if (spec.on !== undefined) {
       if (spec.on.length === 0) {
-        bad("unknown_platform", "on", "names no platform");
+        bad("unknown_platform", "on", "OS がありません");
         return;
       }
       const strange = spec.on.filter(
@@ -478,7 +568,7 @@ function readRows(
         bad(
           "unknown_platform",
           "on",
-          `${strange.join(", ")} is no platform (${PLATFORMS.join(", ")})`,
+          `${strange.join(", ")} という OS はありません（${PLATFORMS.join(", ")}）`,
         );
         return;
       }
@@ -490,7 +580,7 @@ function readRows(
           "unknown_command",
           "command",
           RETIRED_COMMANDS[spec.command] ??
-            `${spec.command} is no command (DevHub's, ext:<owner/repo>:<id>, user:<id>, keys, or the Editor's <kind>:<id>)`,
+            `${noSuchCommand(spec.command)}（書けるのは DevHub のコマンド、ext:<owner/repo>:<id>、user:<id>、keys、エディタの <kind>:<id> です）`,
         );
         return;
       }
@@ -504,8 +594,8 @@ function readRows(
           "misplaced_command",
           "in",
           home === undefined
-            ? `${elsewhere.join(", ")} holds its own commands (${elsewhere[0]}:<id>) only, not ${spec.command}`
-            : `${spec.command} is ${home}'s: it is bound in ${home}, not in ${elsewhere.join(", ")}`,
+            ? `${placesSaid(elsewhere)}に割り当てられるのは、そこのコマンド（${elsewhere[0]}:<id>）だけです。${spec.command} は割り当てられません`
+            : `${spec.command} は ${placeSaid(home)}のコマンドなので、${placesSaid(elsewhere)}には割り当てられません。in には ${home} を書いてください`,
         );
         return;
       }
@@ -515,43 +605,35 @@ function readRows(
           bad(
             "misplaced_command",
             "in",
-            `${spec.command} is the Editor's: it is bound in the Editor's modes (${EDITOR_MODES.join(", ")}), not in ${outside.join(", ")}`,
+            `${spec.command} はエディタのコマンドなので、${placesSaid(outside)}には割り当てられません。in にはエディタのモード（${EDITOR_MODES.join(", ")}）を書いてください`,
           );
           return;
         }
       }
       if (spec.command === KEYS_COMMAND) {
         if (spec.args.length !== 1) {
-          bad(
-            "invalid_args",
-            "args",
-            "keys takes one argument: the keys to type",
-          );
+          bad("invalid_args", "args", "keys の引数は 1 つ、打つキーです");
           return;
         }
         try {
           parseFedKeys(spec.args[0]);
         } catch (error) {
-          bad("invalid_args", "args", (error as Error).message);
+          bad("invalid_args", "args", failureText(error));
           return;
         }
       } else if (isPaneCommandName(spec.command)) {
         // Read as the `:` line and `devhub --tell` read the same words.
-        const problem = paneArgsProblem(spec.command, spec.args);
-        if (problem !== undefined) {
-          bad("invalid_args", "args", problem);
+        const asked = readPaneArgs(spec.command, spec.args);
+        if ("error" in asked) {
+          bad("invalid_args", "args", asked.error);
           return;
         }
       } else if (owner !== "extension" && spec.args.length > 0) {
-        bad("invalid_args", "args", `${spec.command} takes no arguments`);
+        bad("invalid_args", "args", `${spec.command} に引数はありません`);
         return;
       }
     } else if (spec.args.length > 0) {
-      bad(
-        "invalid_args",
-        "args",
-        `an entry that removes a binding has no arguments`,
-      );
+      bad("invalid_args", "args", "割り当てを消す項目には引数を書けません");
       return;
     }
     if (!appliesOn(spec.on, platform)) return;
@@ -564,13 +646,11 @@ function readRows(
         ...(spec.on === undefined
           ? {}
           : { on: spec.on as readonly Platform[] }),
-        source: sourceOf(at),
+        source: sourceOf(index),
       });
   });
   return { bindings, problems };
 }
-
-const id = (keys: readonly Key[]) => keys.join("\u0000");
 
 /** Whether one key sequence is a prefix of the other, or the same. */
 function overlaps(a: readonly Key[], b: readonly Key[]): boolean {
@@ -579,10 +659,15 @@ function overlaps(a: readonly Key[], b: readonly Key[]): boolean {
   return true;
 }
 
+/** Where a binding was written, as a problem says it. */
+export function bindingSourceSaid(source: BindingSource): string {
+  return source === "default" ? "DevHub の既定" : spelled(source);
+}
+
 /** Keys and where they came from, as a problem says them. */
 function said(binding: Binding): string {
-  const what = binding.command === "" ? "nothing" : binding.command;
-  return `${printKeys(binding.keys)} (${what}, ${binding.source === "default" ? "DevHub's default" : binding.source}) in ${binding.place}`;
+  const what = binding.command === "" ? "なし" : binding.command;
+  return `${placeSaid(binding.place)}の ${printKeys(binding.keys)}（${what}、${bindingSourceSaid(binding.source)}）`;
 }
 
 /**
@@ -593,12 +678,14 @@ function said(binding: Binding): string {
 export function placeTable(
   defaults: readonly Binding[],
   person: readonly Binding[],
-  place: Place,
+  place: BindingPlace,
 ): Binding[] {
   const mine = person.filter((b) => b.place === place);
-  const replaced = new Set(mine.map((b) => id(b.keys)));
+  const replaced = new Set(mine.map((b) => sequenceId(b.keys)));
   return [
-    ...defaults.filter((b) => b.place === place && !replaced.has(id(b.keys))),
+    ...defaults.filter(
+      (b) => b.place === place && !replaced.has(sequenceId(b.keys)),
+    ),
     ...mine.filter((b) => b.command !== ""),
   ];
 }
@@ -616,18 +703,18 @@ export function conflicts(seen: readonly Binding[]): KeybindingProblem[] {
       const a = seen[i];
       const b = seen[j];
       if (!overlaps(a.keys, b.keys)) continue;
-      const theirs = [a, b].find((x) => x.source !== "default");
+      const theirs = [a.source, b.source].find((one) => one !== "default");
       if (theirs === undefined) continue;
       const same = a.keys.length === b.keys.length;
       problems.push({
         code:
           same && a.place === b.place ? "duplicate_key" : "conflicting_keys",
-        path: `${theirs.source}.keys`,
+        path: [...theirs, "keys"],
         detail: same
-          ? `${said(a)} and ${said(b)} are the same keys`
-          : `${said(a)} and ${said(b)}: one is a prefix of the other, so one could never run${
+          ? `${joined(said(a), "と", said(b), "は")}同じキーです`
+          : `${joined(said(a), "と", said(b), "は")}、一方のキーがもう一方の始まりなので、どちらかは動きません${
               a.source === "default" || b.source === "default"
-                ? ` (remove DevHub's with command = "" on its keys first)`
+                ? `。先に、DevHub の割り当てをそのキーの command = "" で消してください`
                 : ""
             }`,
       });
@@ -659,9 +746,23 @@ export function checkKeybindings(
     const person = readKeybindings(specs, platform).bindings;
     const defaults = defaultBindings(platform);
     const global = placeTable(defaults, person, "global");
+    // What a region's keys are looked up in after `global`'s, in order: a
+    // row on the very keys of an earlier place's is that one's there.
+    const seenIn = (region: Region): Binding[] =>
+      bindingPlaces(region)
+        .filter((place) => place !== "global")
+        .reduce<Binding[]>((rows, place) => {
+          const first = new Set(rows.map((b) => sequenceId(b.keys)));
+          return [
+            ...rows,
+            ...placeTable(defaults, person, place).filter(
+              (b) => !first.has(sequenceId(b.keys)),
+            ),
+          ];
+        }, []);
     const sets = [
       global,
-      ...REGIONS.map((r) => [...global, ...placeTable(defaults, person, r)]),
+      ...KEY_REGIONS.map((r) => [...global, ...seenIn(r)]),
       // A page place sees what main's layer leaves it: `global`'s and its
       // region's are taken first.
       ...PAGE_PLACES.flatMap(({ place, regions }) =>
@@ -674,7 +775,7 @@ export function checkKeybindings(
     ];
     for (const set of sets)
       for (const problem of conflicts(set)) {
-        const key = `${problem.path}\u0000${problem.detail}`;
+        const key = `${spelled(problem.path)}\u0000${problem.detail}`;
         const seen = found.get(key);
         if (seen === undefined) found.set(key, { problem, on: [platform] });
         else if (!seen.on.includes(platform)) seen.on.push(platform);
@@ -684,7 +785,7 @@ export function checkKeybindings(
     problems.push(
       on.length === PLATFORMS.length
         ? problem
-        : { ...problem, detail: `${problem.detail} (on ${on.join(", ")})` },
+        : { ...problem, detail: `${problem.detail}（${on.join(", ")} で）` },
     );
   return problems;
 }
@@ -713,18 +814,96 @@ function narrowed(
   ];
 }
 
+/** A command with its arguments: what a key runs. */
+interface Line {
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
+const sameLine = (a: Line, b: Line) =>
+  a.command === b.command &&
+  a.args.length === b.args.length &&
+  a.args.every((word, index) => word === b.args[index]);
+
+/** A line of the table, and every key that runs it. */
+export interface KeyLine extends Line {
+  /**
+   * Where its keys are written: the places DevHub's defaults of it are in;
+   * without any, its page place, everywhere for a command of DevHub's, and
+   * for a line only the person binds the places they bound it in.
+   */
+  readonly places: readonly BindingPlace[];
+  /** The keys in effect, in whatever place. */
+  readonly bindings: readonly Binding[];
+  /** The keys DevHub ships it with. */
+  readonly defaults: readonly Binding[];
+}
+
 /**
- * What an edit of `command` on `platform` is for: that platform alone when
- * the command's keys differ by platform (a row of it names platforms:
+ * The whole table on `platform` by its lines, each once: every command of
+ * DevHub's and of its page places, bound or not, the `pane` lines, and
+ * whatever else the person bound. The Editor's own keys in its modes are its
+ * registry's and are not here.
+ */
+export function keyLines(
+  specs: readonly KeybindingSpec[],
+  platform: Platform,
+): readonly KeyLine[] {
+  const shipped = defaultRows();
+  const defaults = defaultBindings(platform);
+  const person = readKeybindings(specs, platform).bindings;
+  const bound = ALL_PLACES.flatMap((place) =>
+    placeTable(defaults, person, place),
+  );
+  const alone = (command: string): Line => ({ command, args: [] });
+  const lines: Line[] = [];
+  for (const line of [
+    ...COMMANDS.map((one) => alone(one.id)),
+    ...PANE_DEFAULT_KEYS,
+    ...PAGE_PLACES.flatMap(({ place, commands }) =>
+      commands.map((one) => alone(pageCommandName(place, one.id))),
+    ),
+    ...bound,
+  ])
+    if (!lines.some((one) => sameLine(one, line))) lines.push(line);
+  return lines.map(({ command, args }) => {
+    const line = { command, args };
+    const bindings = bound.filter((one) => sameLine(one, line));
+    const home = shipped
+      .filter((one) => sameLine(one, line))
+      .flatMap((one) => one.in as readonly BindingPlace[]);
+    const page = pagePlaceOf(command);
+    return {
+      ...line,
+      places: [
+        ...new Set(
+          home.length > 0
+            ? home
+            : page !== undefined
+              ? [page]
+              : isBoundCommandId(command)
+                ? (["global"] as const)
+                : bindings.map((one) => one.place),
+        ),
+      ],
+      bindings,
+      defaults: defaults.filter((one) => sameLine(one, line)),
+    };
+  });
+}
+
+/**
+ * What an edit of `line` on `platform` is for: that platform alone when
+ * the line's keys differ by platform (a row of it names platforms:
  * DevHub's, the person's, or the person's that removes one of its
  * defaults), every platform otherwise, as its rows are.
  */
 function editedOn(
   specs: readonly KeybindingSpec[],
-  command: string,
+  line: Line,
   platform: Platform,
 ): readonly Platform[] {
-  const shipped = defaultRows().filter((row) => row.command === command);
+  const shipped = defaultRows().filter((row) => sameLine(row, line));
   const onShipped = new Set(
     shipped.flatMap((row) =>
       row.in.map((place) => `${place}\u0000${row.keys}`),
@@ -742,7 +921,7 @@ function editedOn(
   const varies = [...shipped, ...specs].some(
     (row) =>
       row.on !== undefined &&
-      (row.command === command || (row.command === "" && removesOne(row))),
+      (sameLine(row, line) || (row.command === "" && removesOne(row))),
   );
   return varies ? [platform] : PLATFORMS;
 }
@@ -754,43 +933,37 @@ function onFor(platforms: readonly Platform[]): {
   return platforms.length === PLATFORMS.length ? {} : { on: platforms };
 }
 
-/** The index of the person's row a binding was read from (`keybindings[3]`). */
-function rowIndex(binding: Binding): number {
-  return Number(/\[(\d+)\]/u.exec(binding.source)?.[1]);
-}
-
 /**
- * The person's rows with one command's keys on `platform` (`bindings`:
- * what reaches it there, `MainKeymap.bindings`) replaced by `next` in
- * `global`, or by none.
+ * The person's rows with one line's keys on `platform` replaced by `next`
+ * in its places (`KeyLine.places`), or by none.
  *
- * One intention, one edit: every binding that reached the command stops —
+ * One intention, one edit: every binding that reached the line stops —
  * a default by a row that removes it (`command = ""`), the person's own by
  * taking it out of its row — and then the new keys are written. When the
- * command's keys differ by platform (`editedOn`) all of it is on
- * `platform` alone, so what the command has on the others stays: a row of
+ * line's keys differ by platform (`editedOn`) all of it is on
+ * `platform` alone, so what the line has on the others stays: a row of
  * the person's keeps its other platforms, and the rows written name
  * `platform`. Otherwise it is on every platform, as the rows are.
  */
-export function rebindCommand(
+export function rebindLine(
   specs: readonly KeybindingSpec[],
-  bindings: readonly Binding[],
-  command: string,
+  { bindings, places, ...line }: Omit<KeyLine, "defaults">,
   next: readonly Key[] | undefined,
   platform: Platform,
 ): KeybindingSpec[] {
-  const on = editedOn(specs, command, platform);
+  const on = editedOn(specs, line, platform);
   let rows = [...specs];
   // Back to front, so an index still names its row (a split row's rest
   // goes right after it).
   const own = bindings
-    .filter((b) => b.source !== "default")
-    .sort((x, y) => rowIndex(y) - rowIndex(x));
-  for (const b of own) {
-    const at = rowIndex(b);
+    .flatMap(({ source, place }) =>
+      source === "default" ? [] : [{ at: source[1], place }],
+    )
+    .sort((x, y) => y.at - x.at);
+  for (const { at, place } of own) {
     rows = [
       ...rows.slice(0, at),
-      ...narrowed(rows[at], b.place, on),
+      ...narrowed(rows[at], place, on),
       ...rows.slice(at + 1),
     ];
   }
@@ -805,45 +978,42 @@ export function rebindCommand(
   if (next !== undefined)
     rows.push({
       keys: printKeys(next),
-      in: ["global"],
+      in: places,
       ...onFor(on),
-      command,
-      args: [],
+      command: line.command,
+      args: line.args,
     });
   return rows;
 }
 
 /**
- * The person's rows with everything about one command taken out: the keys
- * they gave it, and the rows that removed its defaults (`defaults`: the
- * command's on `platform`). What is left is silence, and silence is the
- * default. When the command's keys differ by platform (`editedOn`) that is
+ * The person's rows with everything about one line taken out: the keys
+ * they gave it, and the rows that removed its defaults. What is left is
+ * silence, and silence is the default. When the line's keys differ by platform (`editedOn`) that is
  * on `platform` alone, each row keeping what it does on the others.
  */
-export function resetCommand(
+export function resetLine(
   specs: readonly KeybindingSpec[],
-  command: string,
-  defaults: readonly Binding[],
+  line: Pick<KeyLine, "command" | "args" | "defaults">,
   platform: Platform,
 ): KeybindingSpec[] {
-  const on = editedOn(specs, command, platform);
+  const on = editedOn(specs, line, platform);
   return specs.flatMap((spec): KeybindingSpec[] => {
     if (!appliesOn(spec.on, platform)) return [spec];
-    const places =
-      spec.command === command
-        ? spec.in
-        : spec.command === ""
-          ? spec.in.filter((place) => {
-              try {
-                const keys = printKeys(parseKeys(spec.keys));
-                return defaults.some(
-                  (d) => d.place === place && printKeys(d.keys) === keys,
-                );
-              } catch {
-                return false;
-              }
-            })
-          : [];
+    const places = sameLine(spec, line)
+      ? spec.in
+      : spec.command === ""
+        ? spec.in.filter((place) => {
+            try {
+              const keys = printKeys(parseKeys(spec.keys));
+              return line.defaults.some(
+                (d) => d.place === place && printKeys(d.keys) === keys,
+              );
+            } catch {
+              return false;
+            }
+          })
+        : [];
     let rows = [spec];
     for (const place of places)
       rows = rows.flatMap((row) =>
@@ -868,8 +1038,8 @@ export type MainLookup =
  * cannot read is skipped rather than thrown on.
  */
 export class MainKeymap {
-  private readonly byPlace = new Map<Place, readonly Binding[]>();
-  /** Every binding main's layer takes, for lists (the help, Settings). */
+  private readonly byPlace = new Map<BindingPlace, readonly Binding[]>();
+  /** Every binding main's layer takes, for lists (the help). */
   readonly bindings: readonly Binding[];
 
   constructor(
@@ -880,7 +1050,7 @@ export class MainKeymap {
     const read = readKeybindings(specs, platform);
     const defaults = defaultBindings(platform);
     const all: Binding[] = [];
-    for (const place of ["global", ...REGIONS] as const) {
+    for (const place of ["global", ...KEY_REGIONS] as const) {
       const table = placeTable(defaults, read.bindings, place);
       this.byPlace.set(place, table);
       all.push(...table);
@@ -890,10 +1060,9 @@ export class MainKeymap {
 
   /** `keys` typed with the keyboard in `region` (none: a page that is not the window's document). */
   lookup(keys: readonly Key[], region: Region | undefined): MainLookup {
-    const tables = [
-      this.byPlace.get("global") ?? [],
-      region === undefined ? [] : (this.byPlace.get(region) ?? []),
-    ];
+    const tables = bindingPlaces(region).map(
+      (place) => this.byPlace.get(place) ?? [],
+    );
     let prefix = false;
     for (const table of tables)
       for (const binding of table) {
@@ -906,7 +1075,44 @@ export class MainKeymap {
   }
 }
 
-/** Every key sequence that reaches one DevHub command in `bindings`, written on screen. */
+/**
+ * `bindings` in the order keys are read out in: each line's rows with the
+ * one to press first (the lines themselves stay where they are). First the
+ * keys that work in `place`, then those that work everywhere, then those of
+ * other places; among those, the person's own, then those DevHub binds for
+ * this platform by name (`on`). So a list that has room for one key names
+ * one that does the thing where the person is. No `place`: a hint read
+ * anywhere, by the person's and the platform's alone.
+ */
+export function toPressFirst(
+  bindings: readonly Binding[],
+  place?: Region,
+): readonly Binding[] {
+  const here: readonly BindingPlace[] =
+    place === undefined ? [] : bindingPlaces(place);
+  const rank = (b: Binding): number =>
+    (place === undefined
+      ? 0
+      : b.place === "global"
+        ? 1
+        : here.includes(b.place)
+          ? 0
+          : 2) *
+      3 +
+    (b.source !== "default" ? 0 : b.on !== undefined ? 1 : 2);
+  const lines = new Map<string, Binding[]>();
+  for (const b of bindings) {
+    const line = [b.command, ...b.args].join(" ");
+    const rows = lines.get(line);
+    if (rows === undefined) lines.set(line, [b]);
+    else rows.push(b);
+  }
+  return [...lines.values()].flatMap((rows) =>
+    rows.sort((a, b) => rank(a) - rank(b)),
+  );
+}
+
+/** Every key sequence that reaches one DevHub command in `bindings`, in their order (`toPressFirst`), written on screen. */
 export function keysForCommand(
   bindings: readonly Binding[],
   command: string,
@@ -958,28 +1164,35 @@ export function nameWithKeys(
   platform: KeyPlatform = hostKeyPlatform(),
 ): string {
   const bound = keys?.[line.join(" ")] ?? [];
-  if (bound.length === 0) return name;
-  return `${name} (${bound.map((k) => displayKeys(k, platform)).join(" · ")})`;
+  return withKeys(name, bound.map((k) => displayKeys(k, platform)).join(" · "));
 }
 
 /**
  * The lines bound to keys that are no command of the registry (`pane …`,
  * `term …`, a `user:` command), each once with every key that runs it: the
- * help's rows for them, named by the line the `:` line takes.
+ * help's rows for them.
  */
 export function boundLines(
   bindings: readonly Binding[],
   isCommand: (id: string) => boolean,
-): readonly { readonly line: string; readonly keys: readonly string[] }[] {
-  const rows = new Map<string, Set<string>>();
-  for (const binding of bindings) {
-    if (isCommand(binding.command)) continue;
-    const line = [binding.command, ...binding.args].join(" ");
-    const keys = rows.get(line) ?? new Set<string>();
-    keys.add(describeKeys(binding.keys));
-    rows.set(line, keys);
+): readonly {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly keys: readonly string[];
+}[] {
+  const rows: { command: string; args: readonly string[]; keys: string[] }[] =
+    [];
+  for (const { command, args, keys } of bindings) {
+    if (isCommand(command)) continue;
+    let row = rows.find((one) => sameLine(one, { command, args }));
+    if (row === undefined) {
+      row = { command, args, keys: [] };
+      rows.push(row);
+    }
+    const said = describeKeys(keys);
+    if (!row.keys.includes(said)) row.keys.push(said);
   }
-  return [...rows].map(([line, keys]) => ({ line, keys: [...keys] }));
+  return rows;
 }
 
 /** Keys as a person reads them on screen (`⌘Q ⇧N`). */
@@ -996,67 +1209,23 @@ export function describeKeys(keys: readonly Key[]): string {
 export function editorKeybindingsWire(
   specs: readonly KeybindingSpec[],
   keymap: MainKeymap,
-): {
-  readonly bindings: readonly {
-    readonly keys: string;
-    readonly place: EditorMode;
-    readonly command: string;
-    readonly args: readonly string[];
-    readonly source: string;
-  }[];
-  readonly taken: readonly {
-    readonly keys: string;
-    readonly command: string;
-    readonly source: string;
-  }[];
-  readonly places: Readonly<
-    Record<
-      PagePlaceName,
-      readonly {
-        readonly keys: string;
-        readonly command: string;
-        readonly source: string;
-      }[]
-    >
-  >;
-} {
-  const read = readKeybindings(specs, keymap.platform);
+): EditorKeybindingsWire {
+  const { bindings } = readKeybindings(specs, keymap.platform);
+  const table = (place: PagePlaceName) =>
+    placeTable(defaultBindings(keymap.platform), bindings, place);
   return {
-    bindings: read.bindings.flatMap((b) =>
-      isEditorMode(b.place)
-        ? [
-            {
-              keys: printKeys(b.keys),
-              place: b.place,
-              command: b.command,
-              args: b.args,
-              source: b.source,
-            },
-          ]
-        : [],
-    ),
+    bindings: bindings.filter((b): b is EditorBinding => isEditorMode(b.place)),
     // Main's layer takes `global`'s and the `editor` region's first.
-    taken: keymap.bindings
-      .filter((b) => b.place === "global" || b.place === "editor")
-      .map((b) => ({
-        keys: printKeys(b.keys),
-        command: b.command,
-        source: b.source,
-      })),
-    places: Object.fromEntries(
-      PAGE_PLACE_NAMES.map((place) => [
-        place,
-        placeTable(defaultBindings(keymap.platform), read.bindings, place).map(
-          (b) => ({
-            keys: printKeys(b.keys),
-            command: b.command,
-            source: b.source,
-          }),
-        ),
-      ]),
-    ) as Record<
-      PagePlaceName,
-      { keys: string; command: string; source: string }[]
-    >,
+    taken: keymap.bindings.filter(
+      (b) => b.place === "global" || b.place === "editor",
+    ),
+    places: {
+      files: table("files"),
+      picker: table("picker"),
+      field: table("field"),
+      screen: table("screen"),
+      move: table("move"),
+      popover: table("popover"),
+    },
   };
 }

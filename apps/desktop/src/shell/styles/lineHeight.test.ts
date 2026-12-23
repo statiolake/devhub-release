@@ -21,10 +21,11 @@
  * not clipped. The layout half needs a display: on Linux without one it runs
  * under `scripts/with-xvfb.sh` when Xvfb is there, and is skipped otherwise.
  */
+import { needs } from "../../model/needs.testKit";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { layOut, layoutCommand, SRC } from "./layoutPage";
+import { layOut, lacksLayout, SRC } from "./layoutPage.testKit";
 
 function stylesheets(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -92,7 +93,7 @@ const MIXED = "日本語「確認」gjpqy ÀÉ 🚀";
 /** Each kind of line, as its component draws it (`text` is one line). */
 const SAMPLES: Record<string, (text: string) => string> = {
   "sidebar row": (text) =>
-    `<div class="app-shell" data-sidebar-density="compact"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text" data-measure><span class="row-label">${text}</span><span class="row-branch">main</span></span></button></div></div></nav></div>`,
+    `<div class="app-shell"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text" data-measure><span class="row-label">${text}</span><span class="row-branch">main</span></span></button></div></div></nav></div>`,
   "plain text, three lines": (text) =>
     `<div data-measure>${text}<br>${text}<br>${text}</div>`,
   "transcript paragraph, three lines": (text) =>
@@ -120,35 +121,32 @@ const SHEETS = [
   "shell/components/tabStrip/tabStrip.css",
 ];
 
-describe.skipIf(layoutCommand === undefined)(
-  "a line of UI text, laid out",
-  () => {
-    it.each(["1", "2"])(
-      "is as tall with Japanese and an emoji on it as in Latin, at scale %s",
-      async (scale) => {
-        const { samples, log } = await layOut(
-          "line-height",
-          SHEETS,
-          Object.entries(SAMPLES).map(([name, draw]) => ({
-            name,
-            variants: { latin: draw(LATIN), mixed: draw(MIXED) },
-          })),
-          scale,
+describe("a line of UI text, laid out", needs(lacksLayout), () => {
+  it.each(["1", "2"])(
+    "is as tall with Japanese and an emoji on it as in Latin, at scale %s",
+    async (scale) => {
+      const { samples, log } = await layOut(
+        "line-height",
+        SHEETS,
+        Object.entries(SAMPLES).map(([name, draw]) => ({
+          name,
+          variants: { latin: draw(LATIN), mixed: draw(MIXED) },
+        })),
+        scale,
+      );
+      expect(samples, log).toBeDefined();
+      expect(samples!.map((one) => one.name)).toEqual(Object.keys(SAMPLES));
+      for (const { name, variants } of samples!) {
+        expect(variants["latin"]!.height, name).toBeGreaterThan(0);
+        expect(variants["mixed"]!.height, name).toBeCloseTo(
+          variants["latin"]!.height,
+          2,
         );
-        expect(samples, log).toBeDefined();
-        expect(samples!.map((one) => one.name)).toEqual(Object.keys(SAMPLES));
-        for (const { name, variants } of samples!) {
-          expect(variants["latin"]!.height, name).toBeGreaterThan(0);
-          expect(variants["mixed"]!.height, name).toBeCloseTo(
-            variants["latin"]!.height,
-            2,
-          );
-        }
-        const row = samples!.find((one) => one.name === "sidebar row")!;
-        expect(row.variants["latin"]!.clipped).toBe(false);
-        expect(row.variants["mixed"]!.clipped).toBe(false);
-      },
-      90_000,
-    );
-  },
-);
+      }
+      const row = samples!.find((one) => one.name === "sidebar row")!;
+      expect(row.variants["latin"]!.clipped).toBe(false);
+      expect(row.variants["mixed"]!.clipped).toBe(false);
+    },
+    90_000,
+  );
+});

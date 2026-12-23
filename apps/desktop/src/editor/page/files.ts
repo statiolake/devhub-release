@@ -2,8 +2,8 @@
  * The page's half of the files (`docs/editor.md` "Files on the Workspace's
  * machine"): what the page keeps of each file buffer's disk version, the
  * external-change policy as a pure function of it, and the messages.
- * Main reads, writes and watches (`main/editorHost/files.ts`); the
- * controller (`controller.ts`) carries the answers out on the text models.
+ * Main reads, writes and watches (`main/editorHost/files.ts`);
+ * `bufferFiles.ts` carries the answers out on the text models.
  *
  * | Buffer     | Disk          | What happens                                              |
  * | ---------- | ------------- | --------------------------------------------------------- |
@@ -22,22 +22,13 @@
  * command. What went right (written, reloaded) is the status bar's.
  */
 
-import type { EditorFileReadWire, FileRef } from "../../ipc/contract";
+import type {
+  EditorFileReadWire,
+  EditorFileWrittenWire,
+} from "../../ipc/editorFiles";
+import type { NoticeAction, Wording } from "../../model/notice";
 import { encodingLabel, type TextEncoding } from "../../model/textEncoding";
-
-/** A `FileRef` as one string (`machine:/a`, `toolchain:/usr/lib/x.rs`), for a list told only when it changes. */
-export function fileKey(file: FileRef): string {
-  return `${file.on}:${file.path}`;
-}
-
-/** The `FileRef` a `fileKey` is of. */
-export function fileOfKey(key: string): FileRef {
-  const at = key.indexOf(":");
-  const on = key.slice(0, at);
-  if (on !== "machine" && on !== "toolchain")
-    throw new Error(`editor page: ${key} is not a file's key`);
-  return { on, path: key.slice(at + 1) };
-}
+import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
 
 /** What the page knows of a file buffer's disk version. */
 export interface FileState {
@@ -61,8 +52,14 @@ export interface FileState {
   eol: boolean;
   /** It was read as no lines at all (an empty file, or none): an empty buffer writes nothing. */
   empty: boolean;
+  /** While `loading`: the person is asked first whether to read it, so nothing is being read. */
+  asking?: true;
   /** Why it was refused. */
   reason?: string;
+  /** What reads a refused one again, as its button says it: absent where the next read would refuse it alike. */
+  again?: string;
+  /** The read itself failed (the machine, the connection), rather than what the file is. */
+  failed?: true;
   /** The file was deleted on disk (E211) and the buffer kept: until it is there again. */
   gone?: boolean;
   /**
@@ -102,6 +99,17 @@ export function bufferText(text: string): {
 }
 
 /**
+ * A file's text as the buffer holds it (`bufferText`): its lines, the
+ * final line end off, and how it ended noted in `file` (`editor.end_of_line`).
+ */
+export function takeLines(file: FileState, text: string): string {
+  const read = bufferText(text);
+  file.eol = read.eol;
+  file.empty = read.empty;
+  return read.text;
+}
+
+/**
  * The text `:w` writes of a buffer holding `value` (Vim's 'eol' and
  * `editor.fix_end_of_line`): every line ended by `lineEnd`, the last one too unless the
  * file had no final line end ('noeol') and 'nofixeol' keeps it so. A buffer
@@ -117,19 +125,27 @@ export function writtenText(
   return file.eol || fixeol ? value + lineEnd : value;
 }
 
+/** The text that was read of a file, and what it was read as. */
+type ReadText = Extract<EditorFileReadWire, { kind: "text" }>;
+
+/** `file` as `read` found it, and its text as the buffer holds it (`takeLines`). */
+export function takeText(file: FileState, read: ReadText): string {
+  file.status = "ready";
+  file.base = read.hash;
+  file.encoding = read.encoding;
+  file.bom = read.bom;
+  file.ambiguous = read.ambiguous;
+  file.gone = undefined;
+  return takeLines(file, read.text);
+}
+
 /** What a change on disk does to a buffer (the table above). */
 export type ExternalAction =
   /** Nothing to do: the disk is what the buffer was read at, or it is not ready. */
   | { readonly kind: "none" }
   /** The disk is back to what the buffer was read at: the conflict is gone. */
   | { readonly kind: "settled" }
-  | {
-      readonly kind: "reload";
-      readonly text: string;
-      readonly encoding: TextEncoding;
-      readonly bom: boolean;
-      readonly hash: string;
-    }
+  | { readonly kind: "reload"; readonly read: ReadText }
   | { readonly kind: "conflict"; readonly diskHash: string }
   | { readonly kind: "deleted" };
 
@@ -154,13 +170,7 @@ export function externalChange(
       if (read.hash === file.base)
         return buffer.conflict ? { kind: "settled" } : { kind: "none" };
       if (buffer.modified) return { kind: "conflict", diskHash: read.hash };
-      return {
-        kind: "reload",
-        text: read.text,
-        encoding: read.encoding,
-        bom: read.bom,
-        hash: read.hash,
-      };
+      return { kind: "reload", read };
   }
 }
 
@@ -177,6 +187,8 @@ export const conflictKey = (buffer: number): string =>
 export const goneKey = (buffer: number): string => `gone:${String(buffer)}`;
 export const readKey = (buffer: number): string => `read:${String(buffer)}`;
 export const writeKey = (buffer: number): string => `write:${String(buffer)}`;
+export const unsavedKey = (buffer: number): string =>
+  `unsaved:${String(buffer)}`;
 export const encodingKey = (buffer: number): string =>
   `encoding:${String(buffer)}`;
 
@@ -189,8 +201,7 @@ export function ambiguousSummary(
   return `${name} を ${encodingLabel(chosen)} で開きました。${encodingLabel(other)} としても読めます`;
 }
 
-export const AMBIGUOUS_DETAIL =
-  "文字化けしていれば、もう一方で開き直してください。どちらで開くかは設定 editor.fallback_encoding で決まります。";
+export const AMBIGUOUS_DETAIL = `文字化けしていれば、もう一方で開き直してください。どちらで開くかは、設定の「${SETTINGS_SECTION_NAMES.Editor}」で選べます。`;
 
 /** W12: the file changed on disk while its buffer was changed too. */
 export function conflictSummary(name: string): string {
@@ -198,7 +209,7 @@ export function conflictSummary(name: string): string {
 }
 
 export const CONFLICT_DETAIL =
-  "再読み込みするとディスクの内容になります（エディタの変更は u で戻せます）。上書き保存するとエディタの内容で書き込みます。";
+  "再読み込み（:e!）するとディスクの内容になります（エディタの変更は u で戻せます）。上書き保存（:w!）するとエディタの内容で書き込みます。";
 
 /** E211: the file was deleted on disk; the buffer keeps the text. */
 export function goneSummary(name: string): string {
@@ -213,29 +224,58 @@ export function writeFailedSummary(name: string): string {
   return `${name} を保存できませんでした`;
 }
 
+/** Why the buffer's text was not written, and what writes it all the same. */
+export function unwrittenDetail(
+  failed: Extract<EditorFileWrittenWire, { kind: "failed" }>,
+): string {
+  return failed.unversioned === true
+    ? `${failed.reason}。変更を調べずに上書きするには :w! を使ってください`
+    : failed.reason;
+}
+
 /** E949: the file is not what the buffer was read at; the write was refused. */
 export function changedSummary(name: string): string {
   return `${name} を保存しませんでした: ディスク上で変更されています`;
 }
 
 export const CHANGED_DETAIL =
-  "エディタの内容で上書きするには、変更のお知らせの「上書き保存」を押してください。";
+  "エディタの内容で上書きするには :w!、ディスクの内容を読み込むには :e! を使ってください。";
 
-/** A file not opened for what it is (a directory, binary, too large, the person said no). */
-export function refusedSummary(name: string): string {
-  return `${name} を開いていません`;
+/** The same, of a file appended to (`:w >>`): only the reading before it is out of date. */
+export const APPEND_DETAIL =
+  "もう一度実行すると、いまの内容の終わりに追加します。";
+
+/** A file that was not opened, as it is said where its text would be. */
+export interface UnopenedFile extends Wording {
+  /** Reads it again, where that may go otherwise. */
+  readonly again?: NoticeAction;
 }
 
-/** A read that itself failed (the machine, the connection). */
-export function readFailedSummary(name: string): string {
-  return `${name} を読み込めませんでした`;
+/**
+ * What is said of the file `name` that was not opened: one refused for what
+ * it is (a directory, binary, too large, the person said no) is told apart
+ * from a read that itself failed (the machine, the connection).
+ */
+export function unopenedOf(
+  name: string,
+  read: { readonly failed?: boolean; readonly reason?: string },
+  again?: NoticeAction,
+): UnopenedFile {
+  return {
+    summary:
+      read.failed === true
+        ? `${name} を読み込めませんでした`
+        : `${name} を開いていません`,
+    detail: read.reason ?? "",
+    ...(again === undefined ? {} : { again }),
+  };
 }
 
 /** Why a buffer cannot be written now, or `undefined` when it can. */
 export function unwritable(file: FileState): string | undefined {
   if (file.status === "loading") return "まだ読み込み中です";
   if (file.status === "refused")
-    return `開かれていません (${file.reason ?? "refused"})`;
+    return `開かれていません（${file.reason ?? "読み込めませんでした"}）`;
   return undefined;
 }
 

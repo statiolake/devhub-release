@@ -27,17 +27,11 @@
   /* It fades in (after the delay its row waits) and, leaving, out
      (`motion.tsx`, `Lingers`); one that follows another within 300ms is
      simply there (`data-instant`). */
-  animation: tooltip-in var(--motion-fast) var(--ease-standard);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
 .tooltip-box[data-instant] {
   animation: none;
-}
-
-@keyframes tooltip-in {
-  from {
-    opacity: 0;
-  }
 }
 
 .tooltip-box {
@@ -46,7 +40,6 @@
   position: fixed;
   visibility: hidden;
   display: block;
-  box-sizing: border-box;
   width: max-content;
   max-width: var(--tooltip-max-width);
   /* A box taller than the window is capped: `TooltipApp` sets `max-height`
@@ -175,19 +168,8 @@
 }
 
 .tooltip-line-mark .sidebar-glyph {
-  display: block;
   width: var(--icon-size-small);
   height: var(--icon-size-small);
-  fill: none;
-  stroke: currentcolor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
-}
-
-.tooltip-line-mark .glyph-fill {
-  fill: currentcolor;
-  stroke: none;
 }
 
 .tooltip-line-body {
@@ -214,7 +196,6 @@
   color: inherit;
   text-decoration: underline;
   text-decoration-color: var(--tertiary);
-  text-underline-offset: 2px;
 }
 
 .tooltip-line-link:hover {
@@ -240,48 +221,23 @@
   font-weight: var(--weight-regular);
 }
 
-/* A copy button in a path's words: as quiet as the box's dimmest ink at
-   rest, the box's own ink under the pointer, and a check for a moment once
-   the copy landed. No chrome — it is a mark the pointer can press.
-
-   Inline, like a character of the text: the small icon's size, a small gap
-   after the path, and centred on the x-height rather than sat on the
-   baseline. Its box is no taller than the line's, so it never makes a line
-   taller than the text alone would. */
+/* The copy button in a path's words (`mac-icon-button`), set like a
+   character of the text: its glyph a small gap after the path, centred on
+   the x-height rather than sat on the baseline. The button is larger than
+   its glyph by `--space-1` a side, and gives that back above and below, so
+   it never makes a line taller than the text alone would. Its ink is the
+   dimmest, and a check for a moment once the copy landed. */
 .tooltip-copy {
-  display: inline-flex;
-  width: var(--icon-size-small);
-  height: var(--icon-size-small);
-  align-items: center;
-  justify-content: center;
-  margin: 0 0 0 var(--space-1);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--secondary);
-  line-height: 0;
-  opacity: 0.45;
+  margin: calc(-1 * var(--space-1)) 0;
+  color: var(--tertiary);
   vertical-align: -2px;
-}
-
-.tooltip-copy:hover {
-  color: var(--primary);
-  opacity: 1;
 }
 
 .tooltip-copy[data-copied] {
   color: var(--status-idle);
-  opacity: 1;
 }
 
 .tooltip-copy .sidebar-glyph {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentcolor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
   stroke-width: 1.4;
 }
 
@@ -295,7 +251,7 @@
 
    `--primary`, where all three of these rules said `--label`. There is no
    `--label`: it is declared in no stylesheet and set by no palette
-   (`ipc/palette.ts` names the four it writes), so every `var(--label)` here
+   (`model/palette.ts` names the four it writes), so every `var(--label)` here
    resolved to nothing and the text fell back to whatever it inherited. The
    ink that was meant is the one the whole window's words are set in. */
 .tooltip-line.is-note .tooltip-line-text {
@@ -341,7 +297,7 @@
   color: var(--status-error);
 }
 
-/* No detector read this Agent's screen: the secondary ink the `unknown` mark
+/* Nothing says how this Agent is: the secondary ink the `unknown` mark
    takes on the row, for the same reason — it is visibly not a verdict. */
 .tooltip-line[data-tone="unknown"] .tooltip-line-mark {
   color: var(--secondary);
@@ -353,9 +309,9 @@
  *
  * A fixed width, so the bars of one box line up and share one scale by eye
  * whatever their labels say. The bar and the number are the box's own ink until the
- * measure is near its end, then the usage ink (`shell.css`, `--usage-ink`,
+ * measure is near its end, then the usage ink (`usageLimits.css`, `--usage-ink`,
  * from the rule every usage meter keeps in `usageLevel.ts`) — and a
- * reading that is history is faded whole, number and bar together.
+ * reading that is history has both in the ink of what is unavailable.
  */
 .tooltip-meter {
   width: calc(var(--space-8) * 6);
@@ -409,7 +365,7 @@
 }
 
 .tooltip-meter[data-stale] {
-  opacity: 0.5;
+  --usage-ink: var(--tertiary);
 }
 
 /* A second CLI's heading after the first CLI's bars starts a new group. */
@@ -423,52 +379,23 @@
   font-weight: var(--weight-regular);
 }
 
-/* The API part's "(how…)": a link in the words under the bar, set as the
-   box's other links are. */
-.tooltip-meter-how {
+/* The API part's button about its key: in the words under the bar,
+   set as the box's links are. */
+.tooltip-meter-act {
   padding: 0;
   border: 0;
   background: none;
   color: var(--secondary);
-  font: inherit;
   text-decoration: underline;
   text-decoration-color: var(--tertiary);
   text-underline-offset: 2px;
 }
 
-.tooltip-meter-how:hover {
+.tooltip-meter-act:hover {
   color: var(--primary);
   text-decoration-color: currentColor;
 }
 
 .tooltip-meter[data-loading] .tooltip-meter-value {
   color: var(--tertiary);
-}
-
-/* How to register a missing key, under the API bar: two short steps and the
-   command with its Copy button, in the box's own type and inks. */
-.tooltip-how {
-  display: grid;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-}
-
-.tooltip-how-command {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.tooltip-how-command code {
-  flex: 1;
-  min-width: 0;
-  padding: 2px var(--space-1);
-  border-radius: var(--radius-small);
-  background: var(--wash-strong);
-  color: var(--primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  overflow-wrap: break-word;
 }

@@ -21,6 +21,7 @@
  * page's own (`FIND_FOLD`) is told to open by `REVEAL_EVENT`.
  */
 
+import { foldCase } from "../../model/find";
 import { markScrollIntent } from "./followScroll";
 
 /** Marks an element that folds away part of what it holds, and opens on `REVEAL_EVENT`. */
@@ -70,22 +71,6 @@ function blockOf(node: Node, top: Node): Node {
   while (element !== null && element !== top && INLINE.has(element.tagName))
     element = element.parentElement;
   return element ?? top;
-}
-
-/**
- * The text in lower case, character for character: one whose lower case is
- * longer (`İ`) is kept as it is, so an offset in the folded text is the same
- * offset in the text.
- */
-export function foldCase(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower;
-  let folded = "";
-  for (const character of text) {
-    const each = character.toLowerCase();
-    folded += each.length === character.length ? each : character;
-  }
-  return folded;
 }
 
 /**

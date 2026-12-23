@@ -10,8 +10,64 @@
 /** The class of the container the chunks are in. */
 export const CHUNKS_CLASS = "conversation-chunks";
 
+/** A conversation, as it is drawn (`ConversationSurface.tsx`). */
+const CONVERSATION = ".conversation-surface";
+
 /** The class that marks a chunk. */
 export const CHUNK_CLASS = "conversation-chunk";
+
+/**
+ * The attribute of a chunk whose entries are not in the document yet
+ * (`entryChunks.tsx`): the id of the first entry that will be drawn in it.
+ */
+export const UNFILLED = "data-unfilled";
+
+/**
+ * The browser's own word that something it skips far from the view
+ * (`content-visibility: auto`) has come near it, or has gone from it.
+ */
+export const SKIPPED_EVENT = "contentvisibilityautostatechange";
+
+/** Asks a chunks' container for an entry (`drawEntry`). */
+export const DRAW_EVENT = "conversation-draw-entry";
+
+/** The `detail` of a `DRAW_EVENT`. */
+export interface DrawRequest {
+  /** The entry, and every call it is under. */
+  readonly entries: readonly string[];
+  /** The container's answer, when one of them is to be drawn in it and is not yet. */
+  drawn: Promise<void> | undefined;
+}
+
+/** Whether some of the transcript under `content` is not in the document yet. */
+export function isFilling(content: Element): boolean {
+  const chunks = content.querySelector(`:scope > .${CHUNKS_CLASS}`)?.children;
+  return [...(chunks ?? [])].some((chunk) => chunk.hasAttribute(UNFILLED));
+}
+
+/**
+ * Have an entry put in the document next, wherever under `root` it is drawn:
+ * what a jump to it does first. `entries` is it and every call it is under
+ * (`lineage`): the conversation has the topmost of them, a subagent's own
+ * pane the one after its call. Nothing when it is there already; otherwise
+ * settled once it is, with its answers formatted, so what is jumped to does
+ * not move after the jump. An Agent's conversation shown inside this one is
+ * not asked: an id is one conversation's, and may be another entry's there.
+ */
+export function drawEntry(
+  root: Element,
+  entries: readonly string[],
+): Promise<unknown> | undefined {
+  const conversation = root.closest(CONVERSATION);
+  const drawing = [...root.querySelectorAll(`.${CHUNKS_CLASS}`)]
+    .filter((chunks) => chunks.closest(CONVERSATION) === conversation)
+    .flatMap((chunks) => {
+      const detail: DrawRequest = { entries, drawn: undefined };
+      chunks.dispatchEvent(new CustomEvent(DRAW_EVENT, { detail }));
+      return detail.drawn ?? [];
+    });
+  return drawing.length === 0 ? undefined : Promise.all(drawing);
+}
 
 /** Whether `node` is the chunks' container or a chunk: looked through, not at. */
 export function isChunk(node: Node): boolean {

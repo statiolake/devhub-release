@@ -1,11 +1,9 @@
 # GUI Agents
 
 A GUI Agent is an Agent whose conversation DevHub draws itself, instead of
-showing the CLI's own terminal screen. It is the same Agent in every other
-respect: it is a tmux session, it lives through a DevHub restart, the sidebar
-shows its status and unread mark, injections reach it through the same queue,
-and Stop and close work as they do for a terminal Agent. What changes is what
-runs inside the session and what the Agents page draws for it.
+showing the CLI's own terminal screen. Its CLI runs under a host in a PTY of
+its own, so it lives through a DevHub restart; the sidebar shows its
+status and unread mark, and what DevHub says to it goes through one queue.
 
 Only Claude Code, Codex, OpenCode, Cursor and any agent that speaks the
 Agent Client Protocol (a profile of `kind = "acp"`, [Any ACP
@@ -17,28 +15,48 @@ agent advertises `session/resume`, and otherwise begins a new one, saying so.
 
 ## A GUI wherever the kind has one
 
-Nothing chooses between a terminal and a GUI (statiolake/project-items#337).
+Nothing chooses between a terminal and a GUI.
 A new Agent is a GUI wherever its profile's kind has one — Claude, Codex,
 OpenCode, Cursor and `acp` — and a `custom` profile, whose command DevHub
-has no protocol to read, is a terminal (`launchPresentation`,
-`model/domain.ts`). It is the same in New Agent, Assign Issue, the
+has no protocol to read, is a terminal (`presentationOf`,
+`model/agentProfile.ts`). It is the same in New Agent, Assign Issue, the
 workspace picker, `devhub --tell agent new` / `issue assign` / `pane split
 --kind agent`, and the orchestrator's starts.
 
 - **No setting.** `[agents] default_presentation` and a profile's
   `presentation` are retired keys: a file with either is refused, saying to
-  delete them (`REFUSED_KEYS`, `model/config.ts`).
+  delete them (`REFUSED_KEYS`, `model/retiredKeys.ts`).
 - **No flag.** `--gui` and `--tui` are refused, saying DevHub decides it from
-  the profile's kind (`RETIRED_FLAGS`, `main/cli/tell/command.ts`).
-- **No gesture.** The agent picker's rows launch the one way; ⌘Return no
-  longer flips a row. ⌥Return (⌥-click), as in VS Code, still opens it
-  beside the editor.
+  the profile's kind (`RETIRED_FLAGS`, `main/cli/tell/line.ts`).
+- **No gesture.** The agent picker's rows launch the one way; ⌥Return
+  (⌥-click), as in VS Code, opens it beside the editor.
 
-An Agent is launched as one or the other and stays that way. There is no
-switching it in place: "Continue in terminal" (below) starts a new terminal
-Agent on the same session instead, and a CLI that is not signed in is
-opened in a terminal to sign in there. Those are the only terminals a kind
-with a GUI gets.
+A CLI with a GUI is never an Agent in a terminal. What needs its own screen
+is done by hand in a plain terminal, which is no Agent: signing in, and
+going on with a conversation DevHub cannot follow ([The CLI itself, in a
+terminal](#the-cli-itself-in-a-terminal)).
+
+### Agents an earlier DevHub ran in a terminal
+
+DevHub once ran these kinds in a terminal too, and such an Agent's CLI
+outlives the DevHub that started it. `state.json` and Recently Closed do not
+say how an Agent is shown (`state.json` version 16; the kind says it), so
+reading them never fails over it, and a notice names the Agents that come
+back as conversations.
+
+DevHub marks each Agent's PTY with what it runs, a host or a CLI's own
+screen. The first time it lists a machine's PTYs after it starts, a GUI
+Agent whose PTY runs a CLI's own screen is started again as a conversation
+in that PTY (`takeOver`, `main/shell/terminalMoves.ts`), on the session the CLI
+is in: the one its process says (`terminalSession`,
+`main/agent/conversation/terminalSession.ts`, which says how for each CLI), or, once the
+CLI has exited, the one DevHub has on record. A turn the CLI was in is cut off there, as a restart cuts it.
+
+One that cannot be moved — its CLI has begun no session yet, its session
+cannot be told, or its kind has none to hand over (Cursor) — is left as it
+is: the CLI runs on, and the Agent's page says 「会話の表示に移せない」 with the
+reason and 再試行. Closing the Agent ends the CLI. DevHub never starts a new
+conversation in the old one's place.
 
 ## What runs
 
@@ -54,8 +72,10 @@ profile's own arguments first and its own flags after them, so a
         --forward-subagent-text --replay-user-messages
         --permission-prompt-tool stdio
 
-  `--bare` is never added: it makes the CLI read an API key only, and a GUI
-  Agent runs on the same sign-in as a terminal Agent. DevHub then sends an
+  with `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` in its environment, so that
+  it says when it has nothing left to do ("Background tasks").
+  `--bare` is never added: it makes the CLI read an API key only, and an
+  Agent runs on the sign-in the CLI has in a terminal. DevHub then sends an
   `initialize` control request, and every message, answer, interrupt and
   setting change goes over stdin as stream-json.
 
@@ -107,7 +127,7 @@ profile's own arguments first and its own flags after them, so a
   The model comes from Cursor's `model` config
   option (`session/set_config_option`); Agent, Plan and Ask are the modes.
   Checked against `cursor-agent` for initialize, permission, cancel and
-  prompt (issue #7).
+  prompt.
 
   **Auto-approval** is Cursor's own, and DevHub adds none on top. Out of the
   box every shell command off the allowlist asks. To have fewer cards:
@@ -132,6 +152,35 @@ profile's own arguments first and its own flags after them, so a
 (OpenCode's, Cursor's and an ACP agent's are in `hostCommand.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
+### While it starts
+
+An Agent is on screen from the moment it is asked for: its row in the Sidebar
+with the spinner and its step, its pane selected, its composer open.
+
+- The row's note and the pane's wait say the step (`model/agentLaunchWords.ts`):
+  「接続中」 while its machine has not answered, then 「起動中」. In a Workspace
+  that is still being opened it waits for that first, and says so. The question
+  whether its folder is trusted is its own sheet. The machine's Tailscale
+  sign-in is the machine's notice, and the pane says it too.
+- What is typed waits as any message does ("Messages that wait") and is sent
+  once the Agent has started.
+- A launch that fails stays: the row is marked failed, and the page and its
+  notice say why, with 再試行 and エージェントを閉じる ("How a failure is shown"). An Agent asked
+  for from the command line without going to it is not kept: the refusal is the
+  command's answer.
+- Closing the Agent meanwhile asks nothing and cancels the launch: the row goes
+  at once, and what the launch had made (its session, its state directory, its
+  rows on the trust sheet) is removed behind it.
+- One that had not started when DevHub ended, whether its launch was under way
+  or had failed, is there at the next start, in its place, with its draft and
+  the messages that wait. It is marked failed and says 「起動していない」; 再試行
+  launches it with what it was asked for with, on its profile as the settings
+  have it then. Nothing of it is started before that (`docs/decisions/agents.md`,
+  "An Agent that has not started is kept over a restart").
+
+`devhub --tell agent new` answers once the Agent has started, or with why it
+did not; `agent list` has it meanwhile, with `launching` as its control.
+
 ## Bare profiles
 
 A profile with `bare = true` (`[[agent_profiles]]`, Claude or Codex) starts
@@ -142,8 +191,8 @@ model answers. DevHub's `quick_text` steps run on such a profile
 any other: any GUI Agent can be started from one. "Bare" only takes away:
 the model and effort are the profile's own (its `args`, else
 `[agents.<cli>]`), so put the lowest effort the question needs there
-(`--effort low`, `-c model_reasoning_effort=low`). A bare profile is GUI
-only: a launch of it as a terminal is refused. (`main/agent/conversation/bare.ts` holds what follows.)
+(`--effort low`, `-c model_reasoning_effort=low`).
+(`main/agent/conversation/bare.ts` holds what follows.)
 
 **A bare profile never runs an agent that works.** With no tools it has no
 `devhub` CLI, so a member could never report, a gate checker never read a
@@ -152,7 +201,7 @@ gate. A member's profile is the one the leader names at every start
 a bare profile for a task or from the orchestrator's side is refused, and
 `devhub --tell profile list` marks it `bare` and `member: no`. The gate
 checker picks from `[orchestrator.purposes] gate_checker` with every bare
-profile left out (`workingPurposes`, `model/orchestratorSettings.ts`; a
+profile left out (`workingPurposes`, `model/orchestratorPurposes.ts`; a
 list of bare ones is as unset). Only DevHub's own quick questions and the
 screener read their lists as written (the first usable profile, bare or
 not). The person's own GUI Agent may start on a bare profile. So to have
@@ -232,8 +281,8 @@ form it asks for, and nothing else; there are no tools.
 
 **DevHub's own short steps on a bare profile run no session.** A
 `quick_text` step or the screener on a bare profile is its CLI's one-shot
-mode, one process per question (`docs/orchestrator.md`, "quick_text steps";
-statiolake/project-items#361), with the same taking-away as above
+mode, one process per question (`docs/orchestrator.md`, "quick_text steps"),
+with the same taking-away as above
 (`oneShotArgs`, `bare.ts`): Claude's `-p --output-format json` after the
 profile's arguments and the bare flags; Codex's `exec --json -` after the
 profile's arguments, with `--ignore-user-config` (the person's
@@ -247,7 +296,8 @@ The question is on stdin, never in argv. Only Claude and Codex have such a
 mode DevHub runs, which is why only they can be bare. The `exec` flags are
 codex-cli 0.175.0's (`codex exec --help`), and the whole argv was run with
 it offline (accepted, its events as expected); `model_instructions_file` is
-a key of that build. The Claude argv was run with Claude Code 2.1.353.
+a key of that build. The Claude argv was run with Claude Code 2.1.354,
+with its verbose output off and on.
 
 **What bare cannot take away**, and why:
 
@@ -264,27 +314,66 @@ a key of that build. The Claude argv was run with Claude Code 2.1.353.
   DevHub has not run them against a real Codex, and what an older Codex
   does with a feature name it does not know has not been seen.
 
-## Why this is fine to use with your own subscription
+## What DevHub runs, and on whose sign-in
 
-DevHub drives the CLI you installed and signed in to. It adds nothing between
-you and the vendor:
+What DevHub starts, what it ships and which turns it starts itself, as
+facts; what the vendors say follows.
 
-- **Nothing is bundled.** DevHub ships neither CLI. It starts whatever the
-  profile's `command` names on your machine, unmodified.
-- **No credential is touched.** DevHub has no sign-in screen and never reads,
-  stores or forwards a token. Claude signs in through `/login` in its own
-  terminal UI. Codex signs in through `codex login`, and DevHub never uses the
-  app-server's token-passing sign-in (`chatgptAuthTokens`). When a CLI is not
-  signed in, DevHub sends you to a terminal Agent to sign in there (see
-  below).
-- **No proprietary SDK.** DevHub does not depend on the Claude Agent SDK.
-  That SDK is under Anthropic's Commercial Terms and ships its own copy of the
-  Claude Code binary. DevHub speaks the CLI's stream-json directly, with its
-  own types, written from the published shapes rather than copied from the
-  SDK. Codex's protocol types are vendored from openai/codex, which is
-  Apache-2.0, with its licence and notice.
-- **Personal, interactive use.** Every turn is one a person typed, or a
-  template injection they set up, in a UI they are sitting at.
+- **The CLIs are yours.** On the CLI backend DevHub starts whatever the
+  profile's `command` names on your machine, unmodified. It does not ship
+  Codex, and the only Claude Code it ships is the Agent SDK's (next), which
+  the CLI backend never runs.
+- **The Agent SDK is bundled.** The packaged app carries the Claude Agent SDK
+  (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`)
+  and the Claude Code executable the SDK ships for the platform
+  (`@anthropic-ai/claude-agent-sdk-<os>-<arch>`), copied as npm installs them
+  (`scripts/package-nightly.py`, `docs/bundled-binaries.md`). Its licence is
+  Anthropic's own, not an open-source one, and its `LICENSE.md` ships beside
+  it (`THIRD-PARTY-NOTICES.txt`). DevHub runs it only on the Agent SDK
+  backend, only with an API key the person gave it
+  (`docs/claude-billing.md`); with no key readable, that backend runs the
+  person's own `claude` instead (`sdkBridgeMain.ts`). The CLI backend does
+  not use the SDK: it speaks the CLI's stream-json with DevHub's own types,
+  written from the published shapes. Codex's protocol types are vendored
+  from openai/codex, which is Apache-2.0, with its licence and notice.
+- **No sign-in token is touched.** DevHub has no sign-in screen and never
+  reads, stores or forwards a subscription's token. Claude signs in through
+  `/login` in its own terminal UI. Codex signs in through `codex login`, and
+  DevHub never uses the app-server's token-passing sign-in
+  (`chatgptAuthTokens`). When a CLI is not signed in, DevHub opens a plain
+  terminal to sign in there, which is no Agent (see below). An API key is different: one
+  the person stores in DevHub's secrets is handed to the SDK backend, or to a
+  profile's CLI by `secret_env` (`docs/claude-billing.md`).
+- **Most turns are typed by a person; some are started by DevHub.** A turn
+  is what the person typed, or a template injection they set up, except
+  these, which DevHub starts without anyone typing them, each from a
+  setting or a request the person or an Agent made:
+  - the Orchestrator: the leader is an Agent that starts members and sends
+    them messages through `devhub --tell` on its own (`docs/orchestrator.md`),
+    and DevHub's loop sends the leader its notices;
+  - `[agents] resume_after_limit` (on by default): after a usage limit
+    resets, DevHub sends `resume_after_limit_message` as the person's
+    message ("Going on after a usage limit");
+  - a goal (`/goal`, `devhub --tell agent goal`): the CLI keeps working
+    toward it across turns by itself ("A goal"), and the orchestrator may set
+    one unasked;
+  - a loop (`/loop`, `devhub --tell agent loop`): DevHub sends the Agent the
+    same instruction again at an interval, until it is stopped or a cap is
+    reached ("A loop"); an Agent may set its own;
+  - `[agents] auto_compact_before_cache_expiry` (on by default): DevHub
+    sends `/compact` to an idle Agent with a large context before its prompt
+    cache expires ("Asleep when idle");
+  - `[claude] accounts` and `api_switch`: DevHub moves an Agent to another
+    subscription or to the API key when one runs out and the conversation
+    goes on (`docs/multi-account.md`, `docs/claude-billing.md`).
+
+  Besides turns, DevHub's usage readers start each CLI in the background
+  (`main/shell/usageReaders.ts`): `claude -p` sent `get_usage`, `codex
+app-server` sent `account/rateLimits/read`, `agy usage --json`
+  (when: "Usage limits in the Sidebar"). To find which ACP profile is Antigravity,
+  DevHub also starts each ACP profile once per start of DevHub, sends it
+  `initialize` alone and stops it. None of these calls a model or opens a
+  conversation.
 
 What the vendors say about this:
 
@@ -300,8 +389,8 @@ What the vendors say about this:
   unmodified binary, your own sign-in, and nothing of the first three.
 - Anthropic's Consumer Terms forbid access "through automated or non-human
   means, whether through a bot, script, or otherwise" unless explicitly
-  permitted. DevHub's reading is that a person typing each turn in a UI is
-  not automated access. That is an interpretation: no clause names this case.
+  permitted. The turns DevHub starts itself are listed above; no clause
+  names them, and this document does not say whether they are permitted.
 - Codex is Apache-2.0. `app-server` is the interface OpenAI describes as what
   "Codex uses to power rich clients (for example, the Codex VS Code
   extension)". Its sign-in docs cover ChatGPT sign-in for the CLI. No
@@ -309,9 +398,10 @@ What the vendors say about this:
   `app-server` on a ChatGPT plan; the help-centre article on it could not be
   read. The risk is judged low, but that is a judgement, not a quote.
 
-Keep it that way: don't bundle or patch either CLI, don't add a sign-in or a
-token path to DevHub, and don't call DevHub's features by the vendors'
-product names.
+Keep it that way: don't bundle or patch the CLIs the CLI backend runs,
+don't modify the SDK's Claude Code, don't add a sign-in or a token path to DevHub, and don't call
+DevHub's features by the vendors' product names. When what DevHub ships or
+starts changes, change the list above with it.
 
 ## The host, the journal, and restarts
 
@@ -322,7 +412,7 @@ _host_ (`main/agent/conversation/hostScript.ts`), which runs the CLI with:
   CLI never sees end-of-file while DevHub is away;
 - its **stdout** appended to a file, `out`, the _journal_. A write never
   blocks, whether or not DevHub is reading;
-- its **stderr** appended to `err`, and its exit status written to `exit` when
+- its **stderr** in `err`, emptied before each start of it, and its exit status written to `exit` when
   it ends.
 
 The CLI runs beside the host rather than in its place, and its pid is in
@@ -349,6 +439,18 @@ nothing is signalled and only the stale records are dropped. What was found
 and done is in the log. You see a notice only when no host could be started
 in its place: close the Agent and resume its session in a new one.
 
+Every start of an Agent's CLI is put together by one composition
+(`AgentHosts`): its launch, a start again in its host (a restart, a rewind, a
+`/resume`, a wake, a switch of profile, account or backend), a host in that
+one's place, and the fork that answers a side question. A start is first
+refused for a key given as plain text or a machine with no shell for Claude
+Code, then the folder's trust is asked about, then DevHub's skills are added,
+the secrets placed and the account and the backend decided. Its variables are
+DevHub's shell under the profile's own (with what trust adds) under the
+account's. What one start differs by is its argument: the session it is on,
+whose secret files it reads, and, for the fork, that it moves nothing of the
+Agent's and runs outside its session.
+
 A CLI started again in place has the host's environment, which is the one
 the host was started in, so a start whose environment is another one is
 made in a host started in its place the same way (`hostStart.ts`): after a
@@ -367,15 +469,16 @@ taken off again as it is made. A terminal already open keeps the environment
 it started with.
 
 Every argv that picks a session is composed by one function, `withSession`
-(`resume.ts`): Continue in GUI or in terminal, `/resume` and a rewind take
+(`sessionArgs.ts`): a launch that resumes, `/resume` and a rewind take
 out every argument already picking one (`--resume`, `-r`,
 `--continue`, `-c`, `--resume-session-at`, `--resume-drops-turn`, Codex's
-`resume <id>` or `resume --last`) and put their own at the end. After a
-continue the CLI is never started on two sessions at once, and a rewind
+`resume <id>` or `resume --last`) and put their own at the end. The CLI is
+never started on two sessions at once, and a rewind
 to the first message really starts a new session.
 
 Everything DevHub writes goes through the FIFO and is also appended to
-`in.log`, prefixed with the journal offset it followed. The files live in
+`in.log`, prefixed with the journal offset it followed and the time it was
+written (`<offset>@<ms> `). The files live in
 `~/.devhub/agents-<profile tag>/<Agent id>/` on the machine the Agent runs on,
 one directory per DevHub profile, so two DevHubs on one account never touch
 each other's.
@@ -386,22 +489,29 @@ runtime's streaming channel (a pipe locally, `ssh -T` on the mux, `docker exec
 possibly mid-turn. DevHub reads the journal from the start and replays each
 `in.log` line where it was written, which rebuilds the same transcript: the
 opening lines are not sent again, an open request stays open, and an answered
-one is not answered twice. Then it follows the journal live.
+one is not answered twice, and a turn under way goes on counting from when
+its message was sent. Then it follows the journal live.
 
-- **Stop** kills the tmux session. The host leaves no `exit`, which is how a
-  Stop is told apart from an ending.
-- **The CLI ending on its own** writes `exit`. If DevHub did not cause the
-  ending, a notice names the Agent, the exit code and the end of `err`.
-- After either, DevHub removes the directory. A directory whose Agent this
-  profile no longer has is removed by the startup sweep.
+- **Closing the Agent** ends its PTY, and DevHub removes the directory. Its
+  loop and DevHub's goal, which only its journal has, are kept with it among
+  what was closed lately (`ClosedAgentRecord.carries`), and an Agent that goes
+  on with its session, however it is opened, has them in its own journal from
+  the start (`seedJournal`), paused. A close waits up to 3 seconds for a
+  journal still being read back, as just after DevHub starts
+  (`GuiConversations.readBack`); one not read by then is closed all the same,
+  and a notice says that its loop or goal may not come back. A
+  directory whose Agent this profile no longer has is removed by the startup
+  sweep.
+- **The program gone without a close** leaves the Agent where it is, asleep
+  ("Its program gone", below), and the directory with it: the journal is the
+  conversation, and the next CLI goes on in it.
 
 The page gets one normalized conversation, not the CLI's lines. The adapters
 in `main/agent/conversation/{claude,codex}/` turn each line into events, the
-one fold in `model/conversation.ts` builds the transcript, main keeps the true
-copy, and the Agents page folds the same events with the same function.
+one fold in `model/transcriptFold.ts` builds the transcript, main keeps the true
+copy, and the page folds the same events with the same function.
 
-The sidebar reads a GUI Agent's status from its conversation instead of its
-screen:
+The sidebar reads an Agent's status from its conversation:
 
 | Conversation                                                                             | Status     |
 | ---------------------------------------------------------------------------------------- | ---------- |
@@ -420,9 +530,11 @@ still going. It is neither idle nor working, and it has its own quiet mark in
 the Sidebar (the working ring broken into four still arcs, in a quieter
 yellow). Each thing that reads a status treats it on purpose:
 
-- **Stop, Continue and closing the workspace ask first**, as for a working
-  Agent (`agentIsIdle` counts only idle): stopping the CLI stops what it left
-  running.
+- **Stop and closing the workspace ask first**, as for a working
+  Agent (`agentTurnDone` counts only idle): stopping the CLI stops what it left
+  running. They ask as well of an idle Agent that goes on by itself with a loop
+  or a goal, name it, and say how it comes back (`ongoingWork.ts`); a restart
+  leaves both as they are, and does not ask for them.
 - **An injection is sent into it**, as into an idle Agent (`agentAtPrompt`):
   the CLI reads a message then and starts a turn with it, as it would the
   person's own, and the tasks go on untouched. Holding it until they end would
@@ -433,39 +545,37 @@ yellow). Each thing that reads a status treats it on purpose:
   turn that was not work — a `/compact`, the CLI started again on its
   session (`rewinding`), the journal replayed after a restart of DevHub
   (`restoring`) — raises nothing: the mark stays as `state.json` kept it.
+  What the Agent is doing is not in `state.json`: from the start of DevHub to
+  its first reading it is 「不明」, and the unread mark is drawn over that too.
 - **The Sidebar's activity line** names the one task, or says how many there
   are.
 
-A terminal Agent is never _Background_: its screen does show Claude's
-background shells and agents (a `· 1 shell ·` in the footer, one line per
-agent under it), but DevHub has no capture of a prompt at rest with them
-showing to write a rule from, so its status reads the screen as before.
+An Agent of a `custom` profile has no conversation, and DevHub never reads
+what its command draws: its status is always 「不明」, nothing DevHub queues
+is sent to it (its page says so, with a cancel), and stopping it asks first.
+Its row says the title the command gives its terminal, if it gives one.
 
-Unread, injections and the close question otherwise work exactly as for a
-terminal Agent.
-
-**Find (Cmd+F).** Cmd+F anywhere in a GUI Agent's pane — the composer
-included, and with the keyboard nowhere in particular, as after a click on the
-transcript's words, which leaves it on the page's body — opens a small find bar at the top right of the conversation, under
-the Continue button: a field, _3 of 12_, _Aa_ (match case), ↑ ↓ and ×. Return
-and Shift+Return in the field, and F3 and Shift+F3 anywhere in the pane while
-the bar is open, go to the next and the previous match, around the ends; Cmd+F
-again puts the keyboard back in the field with its words selected; Esc closes
-it and gives the keyboard back to where it was (a running turn is not stopped
-by that Esc). A query starts at its last match, the one nearest the end of
-the conversation, since a search usually goes back up from the latest words:
-Shift+F3 goes up from there, F3 goes down and round to the first. The matches
-on view are marked, the current one more strongly
-(the CSS Custom Highlight API, so the document React draws is not touched),
-and the current one is brought into view.
+**Find.** The one find bar (`docs/keybindings.md`, "Find in a page") over the
+conversation: `find_in_page` (Cmd+F) anywhere in a GUI Agent's pane, the
+composer included, opens it at the top right. A query starts at its last
+match, the one nearest the end of the conversation, since a search usually
+goes back up from the latest words: Shift+F3 goes up from there, F3 goes down
+and round to the first. Esc closes it, and a running turn is not stopped by
+that Esc. The matches on view are marked, the current one more strongly (the
+CSS Custom Highlight API, so the document React draws is not touched), and the
+current one is brought into view (`conversation/documentFind.ts`).
 
 The count is exact however large — a one-letter query over a long session
 finds millions — and never holds up the page: the search runs in slices of a
 few milliseconds, one task each, so typing, scrolling and streaming go on
 between them. It searches from the bottom up, so the last match is current as
-soon as it is found and the count grows above it (_120,000 of 120,000…_,
-_Searching…_ before the first found), a new keystroke drops the running search, and ↑ ↓ step
-through the matches found so far. A match is kept as its offset in its
+soon as it is found and the count grows above it (`3 / 120,000…`, the total
+still growing at the `…`), a new keystroke drops the running search, and ↑ ↓
+step
+through the matches found so far. A long conversation just opened is searched as
+it is put in the document, from its end up
+(`docs/decisions/long-conversations.md`), and the count keeps its _…_ until all
+of it is there. A match is kept as its offset in its
 entry's text, not as a live `Range` (the page keeps every live range up to
 date on each change to its text); ranges are made only for the matches
 within a screen of the view, again as it scrolls or changes size.
@@ -486,24 +596,22 @@ becomes current inside a fold opens it — each `<details>` around it, and the
 count follows the conversation as it streams — only the entries added or
 drawn again are searched again — and the current match stays where it was.
 
-The keys reach the page untouched: main's chord layer claims only its prefix
-(Cmd+Q) and the chords after it, the editing keys on DevHub's own chrome and
-the Agent panes' zoom, none of which is Cmd+F or F3. In a terminal Agent's
-pane the keys stay as they were: Cmd+F does nothing (the terminal sends nothing for a
-Command key and DevHub adds no search there), and F3 goes to the program in
-the terminal as its escape sequence.
-
 **Background tasks.** Under the composer, beside the context readout, a quiet
-line says what the Agent has working in the background — _2 background
-tasks · Start the dev server, Research the parser_ — while anything is.
+line says how many tasks the Agent has working in the background and names them,
+while anything is.
 Opened, the list takes the composer's whole width under that row, and gives
 each task the glyph a running tool call has, its title and its kind
-(_shell_, _subagent_, _teammate_, or the CLI's own name for another kind). A
+(シェル, サブエージェント, チームメイト, ワークフロー, or タスク for a kind only
+the CLI has a name for: `taskKind`, `BackgroundTasks.tsx`). A
 task whose call is known opens it, by one rule in a narrow pane and a wide
 one: a subagent (or teammate) fills the pane, with ← back to the
 conversation in its header; any other task's call is brought into view in
 the conversation, opened, switching back from a maximized subagent first. A
-task leaves the list when it ends. The list is
+task leaves the list when it ends. After the CLI's tasks come the Agents shown
+in this conversation (below, "An Agent shown as a subagent") and, in the main
+leader's, the deliveries that wait or failed; the count then says how many of
+each, and why one failed, or what
+one waits for, is under its line. The CLI's part of the list is
 `Transcript.backgroundTasks`, the adapter's one account of it:
 
 - Claude: the CLI's own list, `system/background_tasks_changed`, which it
@@ -514,18 +622,29 @@ task leaves the list when it ends. The list is
   teammate the list does not name is added, and a subagent that sits idle is
   left out. The list ends with the CLI: a rewind or `/resume` empties it
   before anything is taken back.
+  With no turn running, a task that completed or failed stays until the
+  Agent has been told of its end: the CLI starts a turn for that, and
+  between the task's end and that turn's first word its stream says nothing
+  for half a second or more (measured with claude 2.1.354). An Agent idle in
+  that gap would be put to sleep, or have its disposable task closed, with
+  the result in hand. That everything has been told is the CLI's word,
+  `system/session_state_changed` with `idle`, which DevHub asks for by
+  starting it with `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`
+  (`claude/argv.ts`); a CLI that never says it is taken to have told them
+  once a turn runs. A task that was stopped is told to nobody and leaves at
+  once, as does one its own subagent is told of, or one the CLI marks
+  `ambient`.
 - Codex: each subagent whose thread is running. app-server reports no end for
   a command it keeps running after its call has returned (a background
   terminal), so those are not listed.
 
 **Stopping a background task.** Each task in the opened list has a stop
 button at its right end. Pressed, it asks once more under the task, as Rewind
-does — _Stop this background shell? The command it's running will be
-terminated._ for a shell, _Stop this subagent? Its work so far stays, and it
-won't resume on its own._ for a subagent — and only then asks the CLI (the `stop-task` command). Nothing is
+does — that the running command ends, for a shell; that its work so far stays
+and it does not resume on its own, for a subagent — and only then asks the CLI
+(the `stop-task` command). Nothing is
 taken off the list on DevHub's say-so: the task leaves when the CLI's own
-account says it ended, and a CLI that refuses says so in an error notice
-(_stop_task was refused: …_, _codex did not stop the subagent: …_). Whether
+account says it ended, and a CLI that refuses says so in an error notice. Whether
 a task can be stopped is the adapter's to say (`RunningTask.stoppable`); one
 that cannot has its button greyed, the tooltip saying why:
 
@@ -534,7 +653,8 @@ that cannot has its button greyed, the tooltip saying why:
   the CLI answers with a `task_notification` of status `stopped` and a new
   `background_tasks_changed`. A teammate DevHub adds to the list is not one
   of the CLI's tasks, and `stop_task` is not documented for it: its button is
-  greyed, _A teammate can't be stopped from here._
+  greyed, and says that a teammate is not stopped from here. So is that of a task that
+  has ended and is still to be told to the Agent.
 - Codex: a subagent is stopped with the stable `turn/interrupt` on each of
   its threads that runs a turn; it leaves the list when that turn ends. Until
   app-server has said which turn a subagent runs, there is nothing to
@@ -544,15 +664,15 @@ that cannot has its button greyed, the tooltip saying why:
 
 **Run in Background.** While the turn waits on a call's work that the CLI
 can move — a Bash command running in the foreground, a subagent run in the
-foreground — the call's row offers _Run in Background_ at its right: a
+foreground — the call's row offers 「バックグラウンドで実行」 at its right: a
 button, so Tab reaches it and Return or Space presses it. There is no key for
 it: Ctrl+B is the composer's own (back a character, on a Mac), as it was.
 Moved, the call returns at once and the turn goes
 on; the work is then what any work set going in the background is: the call
-runs while it runs and says _In the background_, the task is in the list
+runs while it runs and says that it is in the background, the task is in the list
 under the composer (opened from there, stopped from there), and its end is a
 quiet line under the call. Nothing is moved on DevHub's say-so, and a CLI that refuses says so
-in an error notice (_background_tasks was refused: …_). Which work can move is
+in an error notice. Which work can move is
 the adapter's to say (`Transcript.foregroundTasks`):
 
 - Claude: the work the CLI has made a foreground task of its own —
@@ -576,9 +696,9 @@ the adapter's to say (`Transcript.foregroundTasks`):
   after its `yield_time_ms` (30 s at most) and the command goes on as a
   background terminal by itself.
 
-Each task in the opened list says how long it has run, ticking, as the CLI
-says it (_45s_, _3m 12s_, _1h 5m_). The start is the time the CLI itself
-wrote on the call that started the task, so a replay after a DevHub restart
+Each task in the opened list says how long it has run, ticking, in the words
+every length of time is said in (`timeLength`: _45 秒_, _3 分 12 秒_,
+_1 時間 5 分_). The start is the time the CLI itself wrote on the call that started the task, so a replay after a DevHub restart
 reads the same start from the journal: Claude's `timestamp` on the
 assistant line that carried the call, Codex's `startedAtMs` on the call's
 `item/started`. A task not yet tied to its call, or whose call carries no
@@ -600,15 +720,17 @@ The GUI draws the transcript and lets you:
 - change the model, effort and permission mode;
 - set the Agent's goal, which it then works toward across turns by itself
   (below);
+- have DevHub send it the same instruction again at an interval, or once later
+  (_A loop_, below);
 - use slash commands.
 
 It covers what a turn does, not everything a CLI's own terminal UI has.
 
 **Everything that is drawn**: Markdown with tables and code (coloured once
 each block is complete), thinking folded, plans, a compaction as a divider
-across the transcript (_Conversation compacted · auto · from 150,000
-to 12,000 tokens_; Codex's too) and, while the CLI is compacting, a dashed
-line at the end, _Compacting the conversation…_, that the divider takes the
+across the transcript (「会話を Compact しました · 自動 · 150k トークンから 12k トークンへ」; Codex's
+too) and, while the CLI is compacting, a dashed
+line at the end, 「会話を Compact 中…」, that the divider takes the
 place of once it is done (Claude's `system/status` `compacting` until its
 `compact_boundary`, a `status` that says otherwise, or the turn's end; a
 `compact_result` of `failed` is an error notice with `compact_error`; Codex's
@@ -616,14 +738,14 @@ place of once it is done (Claude's `system/status` `compacting` until its
 tool calls with their input and output, subagents nested under the
 call that started them, images, notices, a turn that was interrupted or failed (with
 the CLI's reason), how full the context is under the composer, and pending
-requests as cards with the CLI's own choices, and the Agent's goal over the
-composer while it has one (_A goal_, below). A turn that completed draws no
+requests as cards with the CLI's own choices, and the Agent's goal and its loop
+over the composer while it has one (「目標」, 「繰り返し」, below). A turn that completed draws no
 divider, and no durations, token counts or cost are drawn for a turn: the
 rate limits are the Sidebar's (below). The one exception is a goal's own
 spending, since it says how far the Agent has gone on by itself.
 
 **Type follows the terminal.** The transcript's text is a step larger than
-`[appearance] terminal_font_size` (15 px at the default 13) and zooms with the
+`[appearance] terminal_font_size` (15 px beside 13) and zooms with the
 terminal: the zoom (`Cmd+Shift+-`, `Cmd+-`, `Cmd+Shift+0` or `Cmd+0`;
 67–200 %, `model/terminalZoom.ts`) is the conversations page's own page zoom,
 so the transcript, its gaps and measure, the composer and the cards are all
@@ -632,7 +754,7 @@ of the page says the new percentage for a moment (`zoomIndicator.ts`).
 Everything fixed-width — code blocks and inline code, diffs, a
 command and its output, a tool's input and output — is set in
 `[appearance] terminal_font_family`, the same family an Agent's terminal draws
-with (Settings > General > Agent panes > Font), followed by the system's
+with (設定 → 一般 → エージェントペーン → フォント), followed by the system's
 monospace faces for anything it lacks. There is no separate setting: it is
 DevHub's one monospace face, so the ids in a failure and the fixed-width fields
 in Settings follow it too, and a change to it reaches an open conversation
@@ -641,13 +763,14 @@ without a reload.
 **A tool call's state** is the glyph at the left of its row: a spinner while
 it runs, ✓ done, ✕ failed or denied, – interrupted, ◦ idle, ? unknown. The
 glyph carries the word as its accessible name and tooltip, and the right of
-the row says only what the glyph cannot: _In the background_, a command's
-_Exit code N_, _Denied_, _Interrupted_, _Idle_, _Unknown_. A plain running or
+the row says only what the glyph cannot: that it is in the background, a
+command's exit code, or a state other than running and done (`WORK_STATE_WORDS`,
+`model/conversation.ts`). A plain running or
 done call has nothing there. A call that set work going apart from the turn
 — a command in the background, a subagent in the background, a teammate —
 stands for that work: it is running while the work runs and ends as the work
-ends, not _Done_ the moment the launch returned (`workState` in
-`model/conversation.ts`; every place a call's state is drawn reads it). A
+ends, not done the moment the launch returned (`workState`, there too; every
+place a call's state is drawn reads it). A
 call that itself failed, was denied or was interrupted is that, whatever it
 started. A subagent's pane header in the column carries the same glyph.
 
@@ -658,7 +781,7 @@ diff, each line its own row with its old and new line numbers, a long line
 wrapping under itself, the file named relative to the Agent's directory when
 inside it), the plan the latest TodoWrite set, and the images a call gave
 back. A readable view taller than a snippet is cut, its end fading, with
-_Show all_ to open it whole and _Show less_ to cut it again; closing keeps
+「すべて表示」 to open it whole and 「折りたたむ」 to cut it again; closing keeps
 the button where it was on screen, so the conversation does not jump to
 what came after. Command output, text results, a question's answer and a
 subagent's work have views of their own (the output in the fold, the
@@ -672,10 +795,17 @@ any other tool by its most telling argument (a description, command, path,
 URL, query, action or name; else its first argument in words), so calls to
 tools DevHub has never heard of still read as what they did.
 
+**A path in a title** is said from the Agent's directory, as the diff's
+header and the permission card say it (`toolCallWords`), and in a narrow
+pane it is cut at its head, so the file's name stays, and a name longer than
+the row in its middle; the whole path is in its tooltip. In a line of plain
+text (the Sidebar's activity, the window's title) the file's name comes
+first and its folder after it. A command is never shortened so.
+
 **A plan** is a checklist, each step with a box that is empty, half filled
 while the step is under way, or ticked once done: Codex's plan updates, and
 the list a Claude TodoWrite call sets (whose title says how far it has come,
-_TodoWrite: 2 of 5 done_). The latest plan is drawn unfolded under its call;
+_TodoWrite: 5 件中 2 件完了_). The latest plan is drawn unfolded under its call;
 an earlier TodoWrite keeps its checklist folded in its call. The step under
 way is also what the Agent's row says it is doing when no call runs.
 
@@ -688,9 +818,9 @@ gave it:
   with its line numbers, once its result gives one. A failed edit shows the
   change it meant to make, and the CLI's words in its output.
 - A command shows its output, and apart from it what it printed on stderr
-  (Claude keeps the two apart), _Interrupted_ when it was stopped, and its
-  exit code when the CLI says it (a failed Claude command's _Exit code N_;
-  a command that succeeded shows none, since Claude does not report 0).
+  (Claude keeps the two apart), that it was stopped when it was, and its exit
+  code when the CLI says it (a failed Claude command's; a command that succeeded
+  shows none, since Claude does not report 0).
 - Output too large for the conversation, which Claude saved to a file and
   gave the model only the start of, says so with the file's path and shows
   the start it kept.
@@ -702,8 +832,8 @@ gave it:
   named where it would be.
 - A Claude command run outside the sandbox (its Bash call's
   `dangerouslyDisableSandbox`) has a faint warm line at the left of its row
-  and a small _unsandboxed_ beside its title, which says _Ran outside the
-  sandbox_ on hover. It is an everyday thing, so it is only a hint, in the
+  and a small 「サンドボックス外」 beside its title. It is an everyday thing, so it is
+  only a hint, in the
   waiting colour of either theme. Codex sandboxes a turn by its permission
   mode, not a call, so its calls carry no mark.
 - A block of a tool result DevHub does not know is a warning notice, like any
@@ -718,7 +848,7 @@ bubble. Claude records them as tagged text (`<command-name>`,
 `<command-args>`, `<local-command-stdout>` and `-stderr`, `<bash-input>`,
 `<bash-stdout>` and `-stderr`); the caveat it writes before them
 (`<local-command-caveat>`) is for the model and is not drawn. Output that no
-recorded command names is drawn as _Command output_.
+recorded command names is drawn as 「コマンドの出力」.
 
 A slash command sent from the composer (or by a template) is taken as sent
 when the CLI says it ran a command, in whichever of its two forms: a
@@ -733,8 +863,8 @@ is matched to the oldest message sending that invokes a command (`/name`, or
 own way and names the command it ran, not the alias sent (`/cost` runs
 `usage`). This shape was observed on 2.1.273, 2.1.281, 2.1.283 and 2.1.284
 alike; the two fields are not in the Agent SDK's types. Some local commands
-print neither: `/clear` prints `conversation_reset` (drawn as _Context
-cleared_) and then only its `result`, and a `/compact` that compacts prints
+print neither: `/clear` prints `conversation_reset` (drawn as a line of its own)
+and then only its `result`, and a `/compact` that compacts prints
 its `status` and `compact_boundary` and then its `result`.
 
 None of that is what ends the turn, though. **A turn ends on the CLI's own
@@ -764,7 +894,9 @@ written during a turn join it or take the next. Words and commands still
 untaken after a `result` wait for the CLI to read them, so the Agent stays
 working; the one next in line that a turn's end leaves untaken (the oldest
 untaken at the turn's end before, or one written with nothing ahead and no
-turn open) is overdue, logged and said in the conversation once.
+turn open) is overdue, logged and said in the conversation once. The CLI may
+have begun a turn by itself in the moment the message was written, and take it
+after that turn's end: what was said is taken back then.
 For Codex the turn a message went to is in the answer to its
 `turn/start` (`turn.id`) or `turn/steer` (`turnId`), and that turn's
 `turn/completed` answers it the same way. What is drawn as sending plays no
@@ -775,7 +907,7 @@ notification) answers nothing written: it took nothing in, and asked the
 model.
 
 **Questions the Agent asks** (Claude's AskUserQuestion, Codex's
-requestUserInput) are a card of choices, with an _Other_ field where the CLI
+requestUserInput) are a card of choices, with a field where the CLI
 takes words of your own. When a single-select question's options carry a
 `preview` (a mockup, a snippet), the card lays the question out side by side,
 as the CLI does: the options on the left, and on the right the preview of the
@@ -784,6 +916,12 @@ picked, else the first. A preview is Markdown in a monospace box; its lines
 keep their spaces and are never wrapped, so an ASCII mockup's columns stay in
 line, and a long one scrolls inside the box. A multi-select question shows no
 previews, as in the CLI.
+A question may be sent unanswered. What answers is made by one rule, the
+card's and `agent answer`'s alike (`model/questionAnswer.ts`): an unanswered
+question has no entry, and each adapter says so to its CLI, never an empty
+text as if it were the answer. Claude's protocol has a text for every question,
+so its text says that there is none (`UNANSWERED`, read back as 「回答なし」);
+Codex is given an empty list; an ACP agent's question is left out.
 `claude -p` does write previews: a model asking in a GUI Agent may give each
 option a multi-line mockup (box-drawing characters, Japanese text), and the
 card shows it as written. Box-drawing characters take one column of the
@@ -793,26 +931,77 @@ exactly two columns — a box with Japanese in it lines up only as well as the
 fonts allow.
 
 The card is a panel of the transcript's own, not a tinted box: its border,
-and _Needs your answer_ in the waiting colour. Its controls are the ones the
+and 「回答が必要」 in the waiting colour. Its controls are the ones the
 rest of DevHub uses. A question's header is a small caption over its words;
 its options are rows of a list as DevHub's pickers draw them — the label, and
 its description on one quiet line under it — the pointer washing a row and a
-chosen one drawn as the picker's selection, with a check (the radio or
-checkbox behind each row is there for the keyboard). The rows run the card's
+chosen one drawn as the picker's selection. A mark at each row's start says
+what the question takes before anything is picked: a ring where it is one
+answer, a box where it is several, with a check once picked (the radio or
+checkbox itself lies over the row, for the keyboard). The rows run the card's
 width, so their right edge is the one the answers under them end at, and each
-row's ring is centred on its label's first line (from that line's own
-height, not the ring's). _Submit_, and a permission's _Allow once_ /
-_Always allow …_ / _Deny…_, are buttons at the trailing end, and exactly one
+row's mark is centred on the row. The submit, and a permission's 「今回だけ許可」 / 「…
+をいつも許可」 / the denial, are buttons at the trailing end, and exactly one
 of them is filled: the first, the answer that goes ahead as asked, which 1
-and Return on the focused card press. Once a card is answered the keyboard
+and Return on the focused card press.
+
+**Arriving at an Agent that waits, the keyboard is on its card**
+(`ConversationSurface.tsx`, `arrive`): its conversation shown, or the keyboard
+placed on its pane from another one. Not while anything is written in the
+composer (words, pictures, a waiting message open to be changed), nor on a
+card whose answers are not on view: the place you were reading at stays, and
+the line over the composer leads to the card. A card that comes up later takes
+nothing, and nor does a picker closing over the pane: `focus_question`
+(`<D-q><CR>`) goes to it, whatever is in the composer, and the card says so at
+the end of its first line while the composer has the keys. `Esc` on the card
+goes back to the composer. A key pressed in the
+first 500 ms after arriving was typed before what is asked could be read, so it
+answers nothing: a digit goes to the composer, Return does nothing.
+
+**The composer has the focus for it** (`cardHold.ts`). A page is given what an
+input method composes only in a field, from the key that starts it, so the
+card and its options never keep the focus: whatever puts it on one leaves it
+in the composer, which gives the card its keys first. The focus mark is drawn
+where the keys are, and the composer has neither it nor a caret. So the first
+letter of a message typed on a card is composed like any other, and with it
+the keyboard is the composer's. A key an input method takes is never the
+card's: where it composes digits too (kana), 1–9 are the start of a message
+and answer nothing, and the arrows and Return answer. A card's buttons and
+fields, and the band that scrolls what it acts on, have the focus themselves.
+
+The keys are drawn on what they press (`requestKeys.ts`, `requests.css`), and
+only while they do: on the card with the keyboard, and on no other; their room
+is there all along, so nothing moves. A digit past the last answer moves the
+card once: it was heard, and is none. One digit is one thing in the whole card: a question's
+digits are its options', and its answers go on after the last of them (words of
+your own are one), the submit having the send key. They pick in the question the
+keyboard is in, the first until it is
+in another. A question's card has the keyboard on its first option: 1–9 pick,
+the arrows go over the rows (one answer is picked as they go), Space ticks,
+Return picks the one it is on, and on one already picked goes on to the next
+question still open, then answers. On a card without options the arrows and
+Space scroll the transcript. ⌘Return is the filled answer from anywhere
+in the card. DevHub's own question about a secret has the same keys, and the
+keyboard in its field when it has one.
+
+Once a card is answered the keyboard
 goes on to the next card waiting — at once when one is drawn, else to the
-next one drawn, unless it was put somewhere else meanwhile — so 1 and Return
-answer one request after another. A reason written for _Deny…_ is sent
+composer, and from there to the next one drawn, once no key has been
+pressed for 500 ms, unless the composer was used meanwhile
+(`window-and-pages.md`, "The keyboard") — so 1 and Return answer one request after another, and what is
+typed after the last answer is a message. A card answered with the pointer
+hands the keyboard to no card: the composer has it at once, and what is typed
+next is a message. So is a character typed on a card that is no answer of
+its own (not 1–9, Return, Space or Esc): it goes into the composer, the
+keyboard with it. (On a touch screen it is left
+alone: the composer's focus brings up the on-screen keyboard.) A reason written
+for a denial is sent
 with ⌘Return, as everywhere an Agent is written to (Keys, below); its button
-shows ⌘↩ where an answer shows its digit. Their room is in their padding, not
+shows ⌘↩ where an answer shows its digit, its field says who reads the reason,
+and 「戻る」 gives the keyboard back to the card. Their room is in their padding, not
 between them: 5px × 14px of padding (`calc` of the spacing tokens), 4px
-between two buttons and 4px above the row. They were 3px × 12px with 8px
-between and above, the same footprint with a smaller target; the rest of
+between two buttons and 4px above the row, so that the target is as large as
+the row allows; the rest of
 the transcript's inline confirmations (Rewind's, a background task's Stop)
 keep their quieter, smaller buttons, since they sit in a line of text rather
 than in a card. A row wraps, and an answer too long for it takes a line of
@@ -822,13 +1011,14 @@ the answers in order.
 
 **A permission** for a tool whose input DevHub knows the shape of (Bash,
 Read, Edit, MultiEdit, Write, NotebookEdit, WebFetch, WebSearch, Glob, Grep,
-Skill: `shell/conversation/toolRequest.ts`) is two things: what the call is
+Skill: `claude/toolRequests.ts`, the one place that reads its tools' names and
+input; what it hands on is a `RequestSubject`, as every adapter's is) is two things: what the call is
 for, as the heading — a Bash call's own `description`, else what the tool
 does ("Read a file") — and exactly what it acts on, once, in a monospace
 block: the command, the path, the URL, the pattern — and for a file tool
 (Edit, MultiEdit, Write) the change it makes, as a diff under its path:
 `old_string` against `new_string` (each of a MultiEdit's edits a hunk), a
-Write's `content` added (`model/toolInputDiff.ts`, the same function the
+Write's `content` added (`claude/toolInputDiff.ts`, the same function the
 call's readable view is drawn from until the CLI's own patch replaces it;
 while the card asks, the row above it leaves the diff to the card, so it is
 drawn once). Anything else that
@@ -837,10 +1027,16 @@ src", and "Outside the sandbox" in the danger colour). The raw input as JSON
 is drawn only for a tool DevHub does not know, or an input with a key it
 does not know, so nothing a call carries is ever left off the card. The call's
 row above the card stays as it is; an AskUserQuestion's row is called
-_Question_, not by the tool's internal name.
+_質問_, not by the tool's internal name.
+
+**A plan to approve** (Claude's ExitPlanMode, a `document` in `toolRequests.ts`) is
+a document, and the card shows it as one: 「この計画で進めますか？」 over its
+Markdown, with 「この計画で進める」 and 「計画を直してもらう…」, whose words
+reach the Agent as a reason does. Once answered, the plan stays readable under
+its call (_計画_), cut to a height as every readable view is.
 
 **A long command never pushes the answers away.** What a request acts on —
-the monospace block, an unknown tool's JSON (a plan to approve included),
+the monospace block, an unknown tool's JSON, a plan's words,
 Codex's command or file diff — is in a band of its own that scrolls inside,
 both ways, past a cap: 40% of the view, as the composer's field is, and in a
 short window no more than what is left once the composer and the rest of the
@@ -851,13 +1047,11 @@ answers. What the band holds wraps, as tool input does everywhere in the
 transcript, and a token with nowhere to break breaks anywhere
 (`overflow-wrap: anywhere`): a command is read, not scrolled along. The band
 takes the keyboard (Tab), so the arrow and page keys scroll it, and 1–9 and
-Return still answer from it. Claude's _Always allow Bash(…)_ can carry the
+Return still answer from it. Claude's 「Bash(…) をいつも許可」 can carry the
 whole command when no prefix of it would do; its button shows the rule's
 first 48 and last 24 characters on one line with the middle left out — the
 end says how far the rule reaches (`:*)` or not) — and the whole rule as its
-tooltip. Before, that button was as wide as its text and ran out past the
-card's leading edge, and the block was as tall as the command, with the
-answers below the window. Measured in Electron at deviceScaleFactor 2 (900 ×
+tooltip. Measured in Electron at deviceScaleFactor 2 (900 ×
 720, 900 × 340 and 380 × 720): every button inside the card and the pane's
 view, the band at 288px (72px in the short window) scrolling 300 lines.
 
@@ -884,33 +1078,34 @@ record of the answer that is there in every way a conversation is drawn:
   question draws no answer. An answered call whose record has no answers
   breaks the conversation rather than drawing nothing.
 - **Codex**: the reply DevHub wrote to the request, live and from `in.log`
-  on a replay. A question Codex marked secret is drawn as _Hidden_.
+  on a replay. A question Codex marked secret is drawn as 「非表示」.
   `thread/resume` hands back no record of the request, so a resumed Codex
   thread draws no answer bubble for questions asked before it.
 
 **What an adapter says in the transcript** (a notice) is a sentence for the
 person: what happened and what they can do, in Japanese, with no code, id,
 method name or event in it. Every such sentence is in one table
-(`model/noticeWords.ts`, `NOTICE_WORDS`), and an adapter's `notice` takes
-nothing else. What the provider wrote for the person — a usage limit and when
-it resets, the reason an API or a tool call was refused, an error or warning
-addressed to them — is content: the notice carries it as `quoted` and it is
-drawn under the sentence as a quotation, unaltered. Whether a kind carries
-such words is decided in the table (an entry made with `quote` does, one made
-with `say` does not), never where the notice is raised. Program matter —
-DevHub's own technical account, exception text, codes, ids, the event as it
-came, a deprecation note — is the notice's `detail`: logged, never drawn, and
-offered on the notice's row only as 「詳細をコピー」, the same words as on a
-notice of the board (`main/shell/noticeBoard.ts`). Words an agent addresses
-to the person with no sentence of DevHub's needed (its own announcements, a
-teammate's message, an away summary) are content and are shown as they came.
+(`model/noticeWords.ts`, `NOTICE_WORDS`), and the `notice` every adapter says
+it with (`main/agent/conversation/transcriptWriter.ts`) takes nothing else.
+What the provider wrote for the person — a usage limit and when it resets, the
+reason an API or a tool call was refused, an error or warning addressed to
+them — is content: the notice carries it as `quoted` and it is drawn under the
+sentence as a quotation, unaltered. Whether a kind carries such words is
+decided in the table (an entry made with `quote` does, one made with `say`
+does not), never where the notice is raised. Program matter — DevHub's own
+technical account, exception text, codes, ids, the event as it came, a
+deprecation note — is the notice's `detail`: logged, never drawn, and offered
+on the notice's row only as 「詳細をコピー」, the same words as on a notice of the
+board (`main/shell/noticeBoard.ts`). Words an agent addresses to the person
+with no sentence of DevHub's needed (its own announcements, a teammate's
+message, an away summary) are content and are shown as they came.
 
 **A message the Agent was given that you did not send** — another session's
 message passed on, a subagent's or teammate's report, a plugin's prompt,
 anything that reaches the CLI as a user message without DevHub writing it —
-is not your bubble. It is a muted card on the left, _Message to the Agent
-(not from you)_, with its words as they came, folded after 8 lines behind
-_Show all_. The rule is only who sent it, never what the words look like:
+is not your bubble. It is a muted card on the left, 「エージェントへのメッセージ（あなたからではない）」,
+with its words as they came, folded after 8 lines behind 「すべて表示」. The rule is
+only who sent it, never what the words look like:
 Claude's live messages are matched to what DevHub wrote (`in.log` on a
 replay), so anything else is not from you (the CLI also marks as echoes
 messages of its own, under its own ids: a model switch's output, a task's
@@ -932,12 +1127,47 @@ sends, saves or answers, whatever the field's button does. While the `/`
 command list is open, Return (or Tab) takes the highlighted command, as in any
 list, and ⌘Return still sends what is typed. A key an input method is still
 composing is the input method's, so Return confirms a conversion and sends
-nothing. Esc and Ctrl+C stop a running turn from anywhere in the pane.
+nothing. Esc and Ctrl+C stop a running turn from anywhere in the pane; held
+down, they are the one press they began as, so the Esc that closes something
+(an edit given up, a list) never goes on to the turn.
+
+Page Up and Page Down in any of those fields turn the page of what is read
+over it, and Ctrl+Home and Ctrl+End (⌘ on the Mac) go to its two ends
+(`conversation/pageKeys.ts`). A caret that has somewhere to go keeps them: a
+draft taller than its field scrolls under its caret until the caret is at
+that end, and Ctrl+Home and Ctrl+End take the caret to the draft's end first.
+
+**Stop with nothing running does nothing** (`canStop`): no error is shown, and
+an Agent asleep is not woken by it.
+
+**What is asked of the session is Busy until it is so.** Stop (the button and
+its keys), a model, an effort, a mode and a profile show the spinner on their
+own control in the frame of the press, whatever DevHub or the CLI is doing.
+The value shown stays the session's until the session changes it. Two
+accounts make up the look, one after the other: the page's own of what it
+asked (`shell/conversation/outbox.ts`), until DevHub has written it to the
+CLI, and then `Transcript.asked`, which the adapter says for as long as the
+CLI has not done it — a stop until the turn has ended, a setting until its
+request is answered, Claude's effort until its `/effort` has run, which waits
+for the turn that is running. A setting that waits for that says so where it
+is Busy, in its tooltip and its accessible name, with what it will be
+(`SessionAsk.afterTurn`: 今のターンが終わると High に変わる), so that a wait of
+minutes is not read as a hang. A Codex setting asks nothing of its CLI (the
+next turn carries it), so it is chosen as it is asked for. A refusal of the
+CLI's is a notice in the conversation. What DevHub could not ask at all is
+said under the composer, until something is asked again or the session's
+state is another (`ConversationSurface`, `askSession`).
 
 **Reading and copying.** The transcript is text: you can drag-select any of
 it — answers, code, tool output, a subagent's work — and copy it with Cmd+C.
-Every message also has a quiet Copy action under it, always shown, and every
-code block has one in its header (a preview's copies what it draws; see
+A copy that runs across a part of a long conversation still being read, or an
+answer not formatted yet, waits a moment for it (`--wait-after`); what is still
+missing then is not copied, and a notice says so, and to copy again in a few
+seconds (`docs/decisions/long-conversations.md`, record 3).
+A right-click on a selection offers 「コピー」, the same copy.
+Your message has a quiet Copy action under it, always shown, and so has a
+turn's answer, under its last piece: it copies the whole answer
+(`turnAnswers`). Every code block has one in its header (a preview's copies what it draws; see
 "Previews").
 
 **Settings in the composer.** Model, Effort and Permissions sit under the
@@ -947,8 +1177,7 @@ none is left to the CLI's own default: Claude gets `--model` / `--effort` /
 `--permission-mode`, Codex `-c model=…` / `-c model_reasoning_effort=…` and
 its mode's `-c approval_policy=…` / `-c sandbox_mode=…`. They come from
 `[agents.claude]` and `[agents.codex]` in `settings.toml` (`model`, `effort`,
-`mode`; built in: `opus` / `medium` / `auto` for Claude, `gpt-6.2-sol` /
-`medium` / `auto` for Codex), and one rule decides between them and a
+`mode`; built in: `BUILT_IN_CLI_DEFAULTS`, `model/cliDefaults.ts`), and one rule decides between them and a
 profile: **what the Agent's command line already names wins, and
 `[agents.<cli>]` fills in what it leaves out.** The command line is the
 profile's `args` with a model given to the Agent (`agent new --model`) over
@@ -962,24 +1191,38 @@ given the effort and the mode only (neither CLI keeps a permission mode with
 the session). The orchestrator's `[orchestrator] model` / `effort` are its
 command line in the same way; its mode is `[agents.claude] mode`.
 
-**Auto by default.** Both CLIs start in their Auto mode unless told
-otherwise: Claude's `auto` (its classifier approves what it judges safe) and
-Codex's Auto (a workspace-write sandbox, its approval requests routed to its
-automatic reviewer). What either still asks stops on a permission prompt in
+**Auto by default.** Every CLI whose modes DevHub knows starts in its Auto
+mode unless told otherwise: Claude's `auto` (its classifier approves what it
+judges safe), Codex's Auto (a workspace-write sandbox, its approval requests
+routed to its automatic reviewer) and Antigravity's `auto` (its terminal
+sandbox, commands that would leave it reviewed by a separate agent).
+Antigravity's is `[agents.antigravity] mode`, asked for over ACP as each
+session opens ([Google Antigravity](#google-antigravity)). A `mode` that is
+in the file and is not one of its CLI's modes starts sessions in the
+strictest one until it is rewritten, never in Auto: Claude's `default`,
+Codex's `read-only`, Antigravity's `default`; the notice names the key, the
+mode in force and the modes it takes (`docs/decisions/layout.md`, record 2,
+"A permission that cannot be read is at its strictest"). What any of them
+still asks stops on a permission prompt in
 the conversation; an Agent the orchestrator manages raises that prompt as an
 escalation on the board, which only the person answers
 ([the orchestrator](orchestrator.md), "The kinds").
 
 So the pickers show those values from the moment the CLI has answered its
-handshake; only before that does a value read _Not known yet_. Claude's
+handshake; only before that does a picker have no value, and says what it waits
+for. Claude's
 effort is the `--effort` it was started on until the session itself says
-another (`system/init`'s `effort`, on CLIs that publish it) or one is chosen
-here, and a CLI started again (a rewind, Restart Session) is on its
+another (`system/init`'s `effort`, on CLIs that publish it) or an `/effort`
+has run, and a CLI started again (a rewind, Restart Session) is on its
 `--effort` again. Codex names its model and effort when the thread opens.
 
+What follows from `settings.toml` here (the profiles, the defaults) is read
+again when DevHub accepts another file (the snapshot's `settingsRevision`): a
+conversation that is open follows a mended file at once.
+
 **Defaults for new sessions.** Choosing a row changes this session only.
-The row new sessions of this Agent's profile start on carries a _Default_
-mark, and every other row a _Make default_ button (or Option-Return on the
+The row new sessions of this Agent's profile start on carries a 「既定」 mark, and
+every other row a 「既定にする」 button (or Option-Return on the
 highlighted row), which writes it to `[agents.claude]` / `[agents.codex]` in
 DevHub's `settings.toml` and leaves this session where it is. DevHub does not
 read or write Claude Code's `settings.json` or Codex's `config.toml` for this.
@@ -1003,24 +1246,24 @@ not offer (`claude-opus-5-5[1m]` beside a plain `opus`): that name is a
 choice of its own, and its efforts are those of the choice the name
 resolves to without `[1m]`, which picks the context window, not the model.
 A model the list names in no form is still shown and offered by its own
-name, and the effort says plainly that its levels are not known here.
+name, and there is no effort to choose, its levels not being known here.
+A setting whose value is not known is drawn by its own name (_モデル_) while
+there is something to choose for it, and otherwise not until it is known.
 
 **When the CLI switches models mid-turn**, the model shown follows at once,
 not at the next prompt. Claude Code says so in a system event, which DevHub
-draws as a warning naming both models, why and for how long:
+draws as a warning naming both models and for how long:
 
 - `model_refusal_fallback`: the model refused and the answer was retried on
-  the fallback (_Switched from claude-opus-5-5 to claude-opus-4-8:
-  claude-opus-5-5 refused the answer (safety classifier, category cyber).
-  The session continues on claude-opus-4-8._). With `scope: "session"` (or
+  the fallback. With `scope: "session"` (or
   none, from older CLIs) the session stays on the fallback, and the next
   `system/init` names it; with `scope: "local"` only a subagent's or side
   question's answer came from it, and the model shown does not move.
   What the refused model had already written (`retracted_message_uuids`:
   its messages' uuids, matched as the CLI does on their first 24
   characters) leaves the conversation, calls and anything under them
-  included, and is folded into the notice behind _The refused partial
-  answer (hidden)_, drawn as it stood. Nothing reads it any more: not the
+  included, and is folded into the notice behind 「拒否された途中の回答（非表示）」, drawn as it
+  stood. Nothing reads it: not the
   context readout (the size goes back to what it was before the refused
   message), not `agent read`, not a fork's summary or activity. A replayed
   journal reads the same, and so does a resumed session: its file keeps the
@@ -1043,7 +1286,7 @@ already per message (each transcript message's own `model`), so a switched
 turn's tokens count against the model that wrote them.
 
 **Context.** Under the message box, a quiet line says how full the context
-window is, _Context 45% · 90k of 200k_, with a thin meter that turns orange
+window is, 「Context 45% · 90k / 200k」, with a thin meter that turns orange
 from 75% and red from 90% (the rule every usage meter keeps). Claude's figure is the
 latest top-level message's tokens (input, cache and output), known as soon as
 that message arrives, against the context window the turn's `result` reports
@@ -1060,10 +1303,10 @@ subagent's thread, or, under multi-agent v2 (which codex 0.158 runs), a
 card is linked to the thread by whichever comes first. What the thread says
 before its call is named waits, and is drawn under the card once it is; a
 thread no call is named for by the end of the conversation's turn is one
-warning, not one per item. A Codex subagent drawn as running is _Unknown_
+warning, not one per item. A Codex subagent drawn as running is 「不明」
 once the app-server that ran it is started again (Restart session, live or
-read back from the journal), and one read from a thread's history is _Done_
-if the history says so and _Unknown_ otherwise, until its thread's own turn
+read back from the journal), and one read from a thread's history is 「完了」
+if the history says so and 「不明」 otherwise, until its thread's own turn
 says more. A Claude subagent is running from its call
 until its end is told: its call's result, for one run in the foreground; a
 task notification, for one started in the background (whose call's result
@@ -1071,15 +1314,15 @@ only says it launched) — a `task_notification` event in stream-json, or a
 `<task-notification>` message in the session file, matched by the call's id
 or else the task's. A subagent runs only inside the CLI process that started
 it: one read back from a session file, or left running when the CLI is
-started again (rewind, `/resume`), is _Unknown_ unless its end was recorded.
+started again (rewind, `/resume`), is 「不明」 unless its end was recorded.
 A Claude teammate (an agent team's member, whose Agent call's result says
 `teammate_spawned`) runs beside the conversation rather than inside the call:
-it is _Running_ from its spawn, _Idle_ when it says it is waiting between
-tasks, _Failed_ when its idle notice names a failure, and _Done_ once its
+it is 「処理中」 from its spawn, 「待機」 when it says it is waiting between
+tasks, 「失敗」 when its idle notice names a failure, and 「完了」 once its
 shutdown is approved. Its protocol messages set that and are not drawn; what
-it says in words is a quiet line, _From researcher: …_. Read back from a
+it says in words is a quiet line, 「researcher から: …」. Read back from a
 session file, or once the CLI is started again, a teammate nothing more was
-recorded about is _Unknown_.
+recorded about is 「不明」.
 A task belongs to the call it was first tied to, for good: a subagent
 woken again by SendMessage keeps its task id, and though the CLI then
 names the SendMessage call on its task events, the news is the subagent's —
@@ -1091,8 +1334,9 @@ apart from the conversation, through a compaction and across a restart, and
 SendMessage can wake one whose Agent call this transcript never drew (it came
 before the history read back from the session file, or a rewind cut it). Its
 messages still name that call as their `parent_tool_use_id`, so the call is
-drawn where the subagent is first heard of, as _A subagent started earlier in
-this session_, _Unknown_ (nothing ties its task to it), with the subagent's
+drawn where the subagent is first heard of, as one started earlier in this
+session (`EARLIER_SUBAGENT`), 「不明」 (nothing ties its task to it), with the
+subagent's
 messages under it. Its task, tied first to the SendMessage call, stands on
 that call.
 A notification that names only its task is matched through the call that
@@ -1107,16 +1351,16 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 
 - One rule lists subagents in the column, in transcript order: a subagent
   until it ends (running, or idle and able to run again), unless you took it
-  out with the _Beside_ toggle on its card. A subagent that ends (done,
+  out with the beside toggle on its card. A subagent that ends (done,
   failed or unknown) leaves, even one you put back; one filling the pane
   stays there until you leave it. Every subagent is reachable from its card
-  whether it is listed or not, and _Maximize_ on the card of one that ended
+  whether it is listed or not, and 「最大化」 on the card of one that ended
   opens it again. One at work is also in the background tasks under the
   composer (above), which opens it filling the pane; an idle teammate is not
   a background task, and is reached from its card.
 - When the pane is wide (1040 px or more), the listed subagents are in a
   column on the right, stacked one above another; one goes back to its card
-  when it ends. The _Beside_ toggle on the card of one that has not ended
+  when it ends. The beside toggle on the card of one that has not ended
   takes it out of the column, or puts it back; one that ended has no toggle.
 - The column is laid out the way VS Code lays out its views. Its left edge
   is a sash: drag it (or focus it and use the arrow keys) to widen or narrow
@@ -1132,16 +1376,53 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   the others sharing its room in the proportions they had, and comes back
   open at an ordinary size.
 - A pane's header actions are icons (each named for the screen reader and
-  with a tooltip): the fold on the left and _Maximize_ on the right in the
+  with a tooltip): the fold on the left and 「最大化」 on the right in the
   column, and ← back to the conversation on the left when the subagent fills
   the pane.
-- _Maximize_ fills the pane with one subagent's transcript, and ← in its
+- 「最大化」 fills the pane with one subagent's transcript, and ← in its
   header goes back to the conversation; the composer still talks to the
-  conversation.
+  conversation. (The side questions have a field of their own, and set the
+  composer aside: "A question on the side".)
 - When the pane is narrow there is no column: a subagent is in its card or
   maximized.
 - The waiting line over the composer finds a request card wherever it is,
-  switching back to the conversation if the card is there.
+  switching back to the conversation if the card is there. It stands only
+  while no card of what waits is in view: half of one, or a good part of a
+  tall one, takes the line away, and scrolling the card out brings it back.
+
+**An Agent shown as a subagent.** A session DevHub starts for itself on an
+Agent's behalf (a fork of the main leader for a delivery, a gate check, a text
+step: `docs/orchestrator.md`, "DevHub's own sessions are the leader's
+subagents") has a parent (`AgentWire.parent`) and is a subagent of its
+conversation. It is placed by the rules above and drawn by the same parts:
+listed in the column while it is there, filling the pane, folded, with the
+same header, mark and ←. What is its own follows from what it is:
+
+- No call of the conversation started it, so it has no card, and no beside
+  toggle, which is the card's. In a narrow pane it is reached from the
+  background tasks, idle or not.
+- Under its header is its own conversation, its own subagents and background
+  tasks included, with a subagent's message box in the composer's place: what
+  you send goes to it, as to any Agent. The pane's keys (Stop, Find) stay the
+  conversation's around it.
+- DevHub closes the Agent when its turn is over. One you are reading then, in
+  the whole pane, stays until you leave it with ←: its header says 終了, a line
+  that says so is where the message box was, and nothing in it
+  acts any more. It is what the page already held, read from nowhere again, so
+  it is the same for every CLI; what was still being loaded says in its place
+  that it can no longer be read. One in the column leaves it. Its session
+  stays to resume.
+- What it is doing moment by moment is on its line in the background tasks,
+  not in its pane's header.
+- Its line's stop button stops its turn, as Stop in a composer does; while it
+  has no turn to stop the button is greyed, its tooltip saying why. Whether it
+  has one is its conversation's own word (`mayStop`), not its status: one that
+  waits for you over a message that did not go runs nothing.
+- What it asks counts in the waiting line. Pressed, the line goes to a
+  question of the conversation's own first; with none, it opens the Agent that
+  asks, or finds the question in it when it is on view.
+- What a page's notice would say of it (billed to an API key, stopped at a
+  usage limit) is said on this conversation's page, with its name.
 
 **Claude Code: what does not come across**
 
@@ -1157,27 +1438,27 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - `tool_progress` and `prompt_suggestion`.
 - Of the CLI's other system events, each is drawn as what it says or left
   out by a rule, never as an event DevHub does not know: `away_summary` is an
-  information notice (_While you were away: …_); `informational` a notice at
+  information notice (「離れていた間のまとめ: …」); `informational` a notice at
   its own level; `model_refusal_no_fallback` an error notice with the API's
   reason (`api_refusal_explanation`); `model_refusal_fallback`,
   `model_fallback` and `model_consent_fallback` a warning, and the model
   shown changes (see "When the CLI switches models mid-turn"); `local_command` the command it ran and what it printed, as a
   command line (above); `stop_hook_summary` a warning only when a hook
   failed; `vcs_state_changed` (a command of the CLI's committed, pushed,
-  merged or rebased) an information notice saying what was done on which
-  branch (_Pushed main_, _Committed on feature_), and a kind DevHub has no
-  phrase for is named (_Changed the repository (stash) on main_).
+  merged or rebased) an information notice saying what was done on which branch
+  (「main をプッシュしました。」), and a kind DevHub has no phrase for says only that the
+  repository was changed.
   `permission_denied` (the CLI's own permission check refused a call: a
   rule, or auto mode's classifier) is said on that call, wherever it is
-  drawn, as one quiet line — _Denied by auto mode: Modify Shared Resources_ —
-  with the CLI's whole message folded under it, and the call reads
-  _Denied_; a call not drawn is told as a line in the subagent it was made in
+  drawn, as one quiet line — 「自動モードが拒否: Modify Shared Resources」 — with the
+  CLI's whole message folded under it, and the call reads 「拒否」; a call not drawn
+  is told as a line in the subagent it was made in
   (its `agent_id`, matched as a task notification's task id is), and only
   one that names neither is a line in the conversation.
   `turn_duration` (the transcript draws no durations),
   `bridge_status` (a remote control of the session, not the conversation),
   `thinking_tokens` are not drawn; `background_tasks_changed` is the list of
-  background tasks under the composer (_Background tasks_, above). A system
+  background tasks under the composer (above). A system
   event DevHub has never heard of is an information notice (below).
   Every information notice, whatever it reports, is drawn the one way: a
   quiet line in the faintest ink, smaller than a tool row, with no box, close
@@ -1188,8 +1469,9 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 
 **Codex: what does not come across**
 
-- Only `/model`, `/effort` and `/approvals` are offered as commands. They open
-  the composer's pickers. Codex has no protocol-level slash commands, and review,
+- Of Codex's own commands only `/model`, `/effort` and `/approvals` are offered.
+  They open the composer's pickers. Codex has no protocol-level slash commands,
+  and review,
   compact and diff are not wired yet.
 - Skills are offered after `$`, as in Codex's own terminal UI, anywhere in a
   message: the enabled ones `skills/list` names for the thread's directory,
@@ -1203,7 +1485,7 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   access disables the sandbox and approval requests.
 - Not drawn:
   - the whole-turn diff (each file change shows its own);
-  - the thread list, archive, rename, goals, queue, projects and environments;
+  - the thread list, archive, rename, queue, projects and environments;
   - hooks;
   - automatic approval review progress;
   - raw response events;
@@ -1216,16 +1498,19 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 
 - **Images** go with a message: paste one (a screenshot) into the message
   box or drop image files on it. Each is a thumbnail over the field with its
-  own remove button, and a message can be images alone. PNG, JPEG, GIF and
-  WebP are taken; any other file is refused with a message naming it, not
-  dropped. Claude is sent them as image blocks before the words of its
+  own remove button, and a message can be images alone. The pictures
+  DevHub knows are one table (`model/pictures.ts`: PNG, JPEG, GIF, WebP,
+  AVIF, BMP, SVG, told by their bytes, and which CLI reads each); one that
+  some CLI does not read (a GIF, of which a CLI reads the first frame at
+  most, AVIF, BMP, SVG) is sent as a PNG the page makes of it. Any other file
+  is refused with a message naming it, not dropped. Claude is sent them as image blocks before the words of its
   stream-json user message; Codex as `image` inputs holding data URLs (the
   file is on this Mac, which need not be the Agent's machine). A message that
   waits keeps its images through an edit of its words, and a rewind puts a
   message's images back with its words.
-- An event DevHub has never heard of is not dropped. It appears in the
-  transcript as a warning notice with the event folded under it, and the
-  conversation goes on.
+- An event DevHub has never heard of is not dropped: it is a notice in the
+  transcript, and the conversation goes on (its level: "Troubleshooting", "A
+  notice about an event DevHub does not know").
 - A known event whose shape DevHub does not accept stops a Claude
   conversation as _protocol mismatch_, naming where in the line it went wrong
   and the CLI's version. The transcript up to that point stays readable. This
@@ -1233,8 +1518,8 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - A Codex conversation reads past it instead, because the journal is read
   again on every restart and a line refused once would refuse the
   conversation for good: it could never be resumed. A status or kind a newer
-  Codex adds reads as a stated fallback, said once as information (_codex …
-  sent something DevHub does not know at `…`_); an item, a notification or a
+  Codex adds reads as a stated fallback, said once as information; an item, a
+  notification or a
   line DevHub cannot read is a warning with what came; a request it cannot
   read is answered that DevHub cannot handle it, so the turn is not left
   waiting. Only a `thread/start` or `thread/resume` answer without a thread
@@ -1273,11 +1558,11 @@ directory (`~/notes/todo.md`), or relative to the Agent's directory: a
 relative word counts when it has a `/` in it or ends in an extension
 (`README.md`). A path has no `:` in it; after the path come:
 
-| Written                                | Opens at                 |
-| -------------------------------------- | ------------------------ |
-| `src/a.ts:12` or `src/a.ts#L12`        | line 12                  |
-| `src/a.ts:12:5`                        | line 12, column 5        |
-| `src/a.ts:12-20` or `src/a.ts#L12-L20` | lines 12 to 20, selected |
+| Written                                | Opens at                   |
+| -------------------------------------- | -------------------------- |
+| `src/a.ts:12` or `src/a.ts#L12`        | line 12                    |
+| `src/a.ts:12:5`                        | line 12, column 5          |
+| `src/a.ts:12-20` or `src/a.ts#L12-L20` | line 12, the first of them |
 
 A URL is never a path, and a trailing full stop is the sentence's.
 
@@ -1288,12 +1573,11 @@ positions, and opens in the editor rather than being handed to the browser
 (which could only refuse it as an invalid URL). It goes through the same
 check as a path in the prose before it is drawn (`FileHrefLink`): a link only
 once the file is found; a target that names nothing is drawn as its text with
-a dotted underline, its title saying what was looked for and where (`No such
-file: notes/gone.md (looked for under /work/app)`) — never a link that fails
-when followed (before, it was drawn as a link at once and checked only when
-clicked, which is how a path relative to another folder, or a file since
-deleted, said "File not found"). A link with a scheme
-(`https:`, `mailto:`) still opens in the browser, and an anchor (`#usage`)
+a dotted underline, its title saying what was looked for and where — never a
+link that fails
+when followed. A link with a scheme
+(`https:`, `mailto:`) opens in DevHub's browser (`docs/browser.md`), and an
+anchor (`#usage`)
 opens nothing.
 
 **Agents are asked to link files.** A bare `a.ts` is ambiguous when the
@@ -1318,7 +1602,7 @@ keeps only the last `--append-system-prompt`, so one in the profile's
 arguments is folded into DevHub's, its text first
 (`--append-system-prompt-file` adds to either and is left alone). Codex gets
 it in the thread's `developerInstructions`, after the `/devhub` skill's
-pointer. Terminal Agents are not told: a terminal draws no Markdown. The
+pointer. The
 position is asked for as `#L` because the transcript's Markdown reads a target
 whose first `:` comes before any `/` (`a.ts:12`) as a URL scheme and drops it.
 
@@ -1329,8 +1613,8 @@ text. The check is one `/bin/sh` per batch of paths through that machine's
 runtime (`main/agent/conversation/pathLinks.ts`), and its answer is kept for
 as long as the conversation is on screen. A relative path is looked for under
 the conversation's directory, then its Workspace's folder, and — in the
-orchestrator's conversation and its forks', whose words are about the
-the agents' files — each managed agent's folder on the same machine; the first
+orchestrator's conversation and its forks', whose words are about the agents'
+files — each managed agent's folder on the same machine; the first
 that has it is the one linked (`resolveInFolders`). On the Orchestrator
 screen, a task's question is looked up in its agents' folders, the
 latest first, then the orchestrator's (`taskPlaces`). A link followed to a
@@ -1350,20 +1634,19 @@ folder is not a link.
 the file; if no open Workspace does, the Agent's own Workspace. It opens
 in that Workspace's Editor at its pane, with the keys in the editor
 (`routeAgentOpen` in `main/cli/route.ts`; `docs/editor.md`, "Opening a file
-from outside"). Nothing is split to the Agent's left any more. It is the same open `devhub <file>` makes — the one
-`vscode:openFiles` message, remote files as `vscode-remote:` — weighed the
+from outside"). It is the same open `devhub <file>` makes, weighed the
 other way round: a terminal's `devhub` opens in the window it was typed in,
 a link opens where the file's folder already is.
 
 **When it cannot.** A file that has gone since the link was drawn, a
 Workspace whose editor cannot be reached, or a machine that could not be
-asked is said once, the way every other failure on the Agents page is — never
+asked is said once, the way every other failure in the window is — never
 an empty editor for a file that is not there.
 
 ## Issue and pull request references open on GitHub
 
-`#128`, `repo#128` and `owner/repo#128` are links to that Issue or pull
-request on GitHub, opened in the default browser: DevHub has no Issue or
+`#128`, `repo#128` and `owner/repo#128` are links to that Issue or pull request
+on GitHub, opened as any link is (`docs/browser.md`): DevHub has no Issue or
 pull request view of its own for them to open in. A pull request's link has
 the pull request's mark and opens `https://github.com/owner/repo/pull/128`;
 an Issue's has the Issue's mark and opens `…/issues/128`. GitHub numbers
@@ -1464,7 +1747,7 @@ terminal's reference is not drawn before it is pointed at, and opens
 Nothing else is asked of GitHub to draw a link. Hovering one says its title
 only when DevHub already has it — the Workspace's own Issue and pull request,
 from the Sidebar's status — and the URL otherwise. A browser that could not
-be opened is said the way every other failure on the Agents page is.
+be opened is said the way every other failure in the window is.
 
 ## The Orchestrator screen
 
@@ -1480,7 +1763,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    line, no ring); a node awaiting an answer glows and ripples outward
    (static under Reduce Motion); each node's state
    (処理中, 確認中, 回答待ち, 待機, 放置 —
-   `docs/orchestrator.md`, "Task states" —, a gate with its satisfier — or, for one
+   `docs/orchestrator.md`, "What the board shows" —, a gate with its satisfier — or, for one
    DevHub cannot check, its last check and next) and flags (予定超過, 遅れ気味,
    間に合わない, 期限超過) at a glance, with no coloured edges: the
    state word says it. Every node opens a popover beside it — a gate in
@@ -1504,7 +1787,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    has is said once, as an anomaly. There is no button for the full view:
    the popover says all the page does, and a pane too small for it fills
    with it. **A popover is the state of its history entry, not a
-   place of its own** (statiolake/project-items#166, #188): Back and
+   place of its own**: Back and
    Forward bring the diagram back with the popover it was left with —
    following a link out of one and coming Back finds it open, and
    Forward still goes where the link led; Back with one open closes it
@@ -1514,22 +1797,21 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    mouse's side buttons are Back and Forward there too, not a click
    outside. Everything in a popover wraps and scrolls, never cut. Done work
    is not drawn. Its chips work
-   as everywhere — the contact agent's pill, link chips (Issue, PR,
+   as everywhere — its agents' pills, their Workspaces, link chips (Issue, PR,
    `devhub:`), the Issue rows and the pull request rows, the links in the body; click or
    Enter, and the right-click menu. Jumping to an agent is a
    navigation of its own; Back from the agent comes back to the diagram
    with the popover open.
 
    **A task's agent pill**, in a task's view and in the popover, is the
-   way to it: open, a click (or Enter) jumps to it; stopped with a
-   conversation to go on with (`停止 · 再開できる`), a click resumes it —
-   the path `agent resume <id>` takes, in its own Workspace and folder —
-   and jumps to it once it is back (`再開中…` meanwhile; a second click
-   does nothing). It is the person's own act: never refused for the run
+   way to it: open, a click (or Enter) jumps to it; stopped, with a
+   conversation or without, a click opens it as it ended, whose 「再開」
+   resumes it — the path `agent resume <id>` takes, in its own Workspace and
+   folder — and jumps to it once it is back (the button shows the spinner
+   meanwhile; a second click does nothing). It is the person's own act: never refused for the run
    queue (it counts, and may take it over the limit). A failure stays put
-   and is reported as any other. Stopped with no conversation, the pill is
-   disabled. (Before, a stopped agent's pill did nothing, and the
-   popover's was not a button.)
+   and is reported as any other. With no conversation to go on with, a new Agent is offered
+   in place of 「再開」.
 
 2. **ターミナル** — the orchestrator's folder's terminal.
 
@@ -1547,7 +1829,7 @@ person was last in.
 **The seam.** The board and the leader's pane are the two panes of the
 row's locked tab (`docs/orchestrator.md`), and the seam between them is
 the tree's: drag it, as any pane seam, and the share is kept with the
-tab's layout. a double click for the default. There is no divider of the board's own any more.
+tab's layout; a double click makes the two equal.
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
@@ -1561,9 +1843,11 @@ person's own is drawn in both places, each row with its own agents, both
 shown selected while the Workspace is (`docs/orchestrator.md`, "The
 orchestrator's work in the Sidebar"). The lanes are 回答待ち, 処理中 and
 待機: there is no 完了 lane. A managed Workspace whose work is done is
-closed by DevHub a minute later, its worktree and the agents' leftovers in
-it removed and its branch kept, logged in `orchestrator events`; one it
-keeps (an agent at work, the person's own agents in it) stays in 待機 with
+closed by DevHub a minute later, a worktree it made for that work removed with
+the agents' leftovers in it and its branch kept, any other folder kept and
+said, logged in `orchestrator events`; one it
+keeps (an agent at work, text not saved in its Editor, a program running in a
+terminal the person opened, the person's own agents in it) stays in 待機 with
 **要整理** and the reason in its tooltip.
 
 ## URLs in the text
@@ -1578,7 +1862,7 @@ wherever it is drawn. remark-gfm's own literal autolinks are replaced by it
   `www.` (opened as `http://www.…`), not run on from a letter, digit or
   `+ - . _ / @`. Japanese may stand right before it: `詳細はhttps://…`. A
   bare `devhub:` link in Markdown is drawn as its chip; the terminal opens
-  only the web, mail and FTP.
+  only the web and mail.
 - **What it holds.** Printable ASCII but `<`, `>`, `"` and a backtick, and
   the letters and digits of other scripts (`…/wiki/Zürich`). Whitespace,
   CJK punctuation and full-width forms (`、。「」（）・：！？`), ideographs,
@@ -1601,17 +1885,17 @@ Every link the conversation's renderer draws has a native right-click menu
 (`shell/conversation/linkMenu.ts`, put up by main the way the Sidebar's row
 menus are), here and in the Orchestrator's task view alike:
 
-| Link                            | Menu                                                   | ⌘C on it focused |
-| ------------------------------- | ------------------------------------------------------ | ---------------- |
-| a `devhub:` chip                | Open, Copy Link, Copy Markdown Link                    | Copy Link        |
-| a file path, a link to a file   | Open, Copy Path, Copy Link (`devhub:file/…:L`)         | Copy Path        |
-| a URL, an Issue or PR reference | 内蔵ブラウザで開く, システムブラウザで開く, Copy Link  | Copy Link        |
-| an image's thumbnail            | Open (large, in the lightbox), Copy Image, Save Image… | Copy Image       |
+| Link                            | Menu                                                       | ⌘C on it focused |
+| ------------------------------- | ---------------------------------------------------------- | ---------------- |
+| a `devhub:` chip                | 開く, リンクをコピー, Markdown のリンクをコピー            | リンクをコピー   |
+| a file path, a link to a file   | 開く, パスをコピー, リンクをコピー (`devhub:file/…:L`)     | パスをコピー     |
+| a URL, an Issue or PR reference | 内蔵ブラウザで開く, システムブラウザで開く, リンクをコピー | リンクをコピー   |
+| an image's thumbnail            | 開く (large, in the lightbox), 画像をコピー, 画像を保存…   | 画像をコピー     |
 
 A copy goes through main, which writes the clipboard and says so in the same
-quiet コピーしました notice the row menu's Copy Link shows; a `devhub:` chip's
-Copy Markdown Link names the place, as the row menu's does. A file's Copy Path
-is the absolute path main found for it. There is no Reveal in Finder: DevHub
+quiet コピーしました notice the row menu's copy of a link shows; a `devhub:` chip's
+Markdown link names the place, as the row menu's does. A file's path is the
+absolute path main found for it. There is no Reveal in Finder: DevHub
 has no such action yet.
 
 **From the keyboard.** A link is focusable (Tab); Shift+F10 or the menu key on
@@ -1622,12 +1906,16 @@ so a selection is copied the ordinary way.
 
 ## Tables copy as CSV
 
+Raw HTML in an answer is the text it was written as (`<id>` in a command, a
+component's name), never markup and never left out; a `<br>` is a line break
+and a comment is nothing (`render/markdownHast.ts`).
+
 A Markdown table in an answer scrolls sideways in its own box rather than
 widening the transcript (`shell/conversation/Table.tsx`). While the pointer
 or the keyboard is in it, a quiet copy button sits in its top corner, in
 room the last column keeps for it, and puts the table on the clipboard as
 CSV (RFC 4180: a field with a comma, a quote or a line break is quoted). A
-right-click offers _Copy as CSV_ and _Copy as TSV_ — TSV is what a
+right-click offers 「CSV としてコピー」 and 「TSV としてコピー」 — TSV is what a
 spreadsheet takes as cells when pasted. Both are read off the drawn table
 (`tableCopy.ts`), so a cell is what it shows: a link's text, inline code
 without its backticks. A right-click on text selected in the table is left
@@ -1642,8 +1930,7 @@ of the contents (` ```xml ` is an SVG only when it is one `<svg>`; a Markdown
 block is a Marp deck only when its front matter says `marp: true`). The kinds
 are tried in order, the particular before the general. Every kind is drawn
 through one mechanism (`Preview.tsx`): the drawing, in the code block's
-quiet icon-only header, with a toggle to its source (_Show source_) and back
-(_Show diagram_, _Show preview_, _Show slides_). A kind's drawing is shown
+quiet icon-only header, with a toggle to its source and back. A kind's drawing is shown
 first once its fence has closed; a block still being written is its source,
 like any other fence. A drawing that is still loading, or a source that does
 not draw, is its code — with one quiet line under it saying why, when it
@@ -1665,37 +1952,33 @@ Every kind can also be a file the answer embeds (below).
 ### Opening a drawing large
 
 A click on a picture — a diagram, a chart, an SVG, an embedded image — or on
-a slide opens it large (`Lightbox.tsx`): an overlay over the Agents page,
-the page dimmed behind it. The header's _Enlarge_ button does the same, and
+a slide opens it large (`Lightbox.tsx`): an overlay over the page,
+the page dimmed behind it. The header's 「拡大」 button does the same, and
 is the way for a page, whose frame takes its own clicks. A picture is fitted
 to the window, however small it is; a click on it shows it at its own size,
 scrolling inside the overlay to pan, and a click again fits it. A page is
 the same sandboxed frame, large and scrollable; a deck is the slide viewer,
 large, ←/→ still flipping, and the deck in the answer is left on the slide
-the viewer was. Esc, _Close_ or a click outside the content closes it, and
+the viewer was. Esc, 「閉じる」 or a click outside the content closes it, and
 the focus goes back where it was. It arrives the way a popover does (a fade
 and a small scale on the motion tokens), and without motion under reduced
 motion.
 
 **A picture's thumbnail** — what a message was sent with, what a tool gave
 back, an escalation's attachments, in the conversation, an escalation's full
-page or a question's popover — stays its size, always (the person: 「拡大した
-画像を縮小できない、というかインラインで拡大せずポップアップで拡大表示でよい」):
+page or a question's popover — stays its size, always:
 a click on it, or Return, opens it in the same lightbox, **filling the
-window** — enlarged past its own size when the window is the larger (「拡大
-画像、100%以上になってもいいので画面全体に」); a click shows its own pixels,
+window** — enlarged past its own size when the window is the larger; a click shows its own pixels,
 scrolled to pan, and back. Pictures in one row — a message's, an
 escalation's — are stepped through with ←/→, `2 / 3` under them. Nothing
-behind it scrolls while it is open (`overscroll-behavior: contain`). Esc,
-_Close_ or the backdrop closes it, the focus back on the thumbnail — and so
+behind it scrolls while it is open (`overscroll-behavior: contain`). Esc, 「閉じる」
+or the backdrop closes it, the focus back on the thumbnail — and so
 do **Back and Forward** (the key, the mouse's side buttons, the title bar's
 arrows): with a lightbox open they close it and nothing else moves — the
-popover or the page under it stays (「戻るとポップアップも消えて分かりづ
-らい」). It is not a place in the history, so Forward never brings one back.
+popover or the page under it stays. It is not a place in the history, so Forward never brings one back.
 Any page that draws a lightbox tells main while one is open
-(`reportLightboxes`, `CHANNELS.lightboxOpen`), and main sends the close in
-place of the move (`closeLightboxInstead`). Its right-click is Open, Copy
-Image, Save Image….
+(`reportLightboxes`, `LIGHTBOX_CALLS`), and main sends the close in
+place of the move (`closeLightboxInstead`). Its right-click is the table's above.
 
 ### Embedding a file: `![alt](path)`
 
@@ -1708,18 +1991,19 @@ the Agent's directory (inside an embedded Markdown file, to that file's
 folder), absolute, or `~/…` (`resolvePaths`) — and drawn as the kind its
 name and contents say, through the same mechanism as a fence of that kind:
 
-| File                                         | Drawn as                                          |
-| -------------------------------------------- | ------------------------------------------------- |
-| `.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` | the picture (copies as a PNG)                     |
-| `.svg`                                       | the image                                         |
-| `.md` `.markdown`                            | the Markdown, or slides when it says `marp: true` |
-| `.mmd` `.mermaid`                            | a Mermaid diagram                                 |
-| `.diff` `.patch`                             | the change                                        |
-| `.html` `.htm`                               | the page, in the sandboxed frame                  |
-| `.vl.json` `.vega-lite.json`                 | a Vega-Lite chart                                 |
+| File                                                | Drawn as                                          |
+| --------------------------------------------------- | ------------------------------------------------- |
+| `.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` `.bmp` | the picture (copies as a PNG)                     |
+| `.svg`                                              | the image                                         |
+| `.md` `.markdown`                                   | the Markdown, or slides when it says `marp: true` |
+| `.mmd` `.mermaid`                                   | a Mermaid diagram                                 |
+| `.diff` `.patch`                                    | the change                                        |
+| `.html` `.htm`                                      | the page, in the sandboxed frame                  |
+| `.vl.json` `.vega-lite.json`                        | a Vega-Lite chart                                 |
 
-The header names the file instead of the language, as a button that opens it
-in the editor; the toggle, the copy and the menu are the kind's. An image of
+The header says what the answer calls the file (its `![name]`, else its path)
+instead of the language, as a button that opens it in the editor, its path in
+the tooltip; the toggle, the copy and the menu are the kind's. An image of
 a file inside a line of text is a link to it.
 
 **Live.** While an embed is on screen, every two seconds it asks main for the
@@ -1736,8 +2020,24 @@ is read). Nothing else of the machine is readable through it, and what is
 read is drawn the way the same format in a fence is — as an image, or in a
 frame that loads nothing — so a file shown reaches nothing either. A file
 that is not there, may not be embedded or will not draw is one quiet line
-naming it (_Not embedded: there is no file out/plot.png._). A PDF is not
+naming it and saying why. A PDF is not
 embedded.
+
+### A picture from the web: `![alt](https://…)`
+
+To fetch a picture is to send its address to whoever is there, and an address
+is words the Agent wrote. So drawing one is not a request to fetch it: its
+place says what the picture is called and its address, in the box the picture
+is then drawn in (4:3 at the column's width, `docs/motion.md`), and a press
+fetches it, with every other one of the same message (`RemotePicture.tsx`). An
+address asked for once is drawn wherever it is written again, until the window
+is loaded anew; a picture that comes later in the message, or in the next one,
+is asked for on its own. One that does not load says so, and a press tries
+again. A file on the Agent's machine, a drawing and an attachment are DevHub's
+own to draw, and are drawn as they arrive.
+
+It is one rule for all Markdown DevHub draws: an answer, an escalation's
+thread, a hover, the Editor's Markdown preview, and the same on the phone.
 
 ### Markdown
 
@@ -1745,7 +2045,7 @@ A ` ```markdown ` block is drawn by the conversation's own renderer, one
 level deeper, in a frame of its own a step smaller than the answer
 (`MarkdownPreview.tsx`) — links, tables, code and math as an answer draws
 them. A Markdown block inside one is drawn too, and one inside that is its
-source: previews stop at `MAX_PREVIEW_DEPTH` (2), so a document that quotes
+source: previews stop at `MAX_PREVIEW_DEPTH`, so a document that quotes
 itself is not drawn forever. (Write the outer fence with more backticks than
 any fence inside it, as CommonMark asks.)
 
@@ -1753,7 +2053,7 @@ The copy puts the Markdown on the clipboard as text, with the drawn document
 beside it as HTML (`writeClipboardRich`, main's `clipboard.write`): an
 editor pastes the source, a mail or a document pastes it formatted. The
 conversation's own controls (headers, buttons) are not in the HTML. A
-right-click offers _Copy Source_; a right-click on text selected in the
+right-click offers 「ソースをコピー」; a right-click on text selected in the
 preview is left to the page.
 
 ### Slides (Marp)
@@ -1762,9 +2062,9 @@ A ` ```marp ` block, or a ` ```markdown ` block whose front matter says
 `marp: true`, is drawn as a deck by Marp Core (`marp.ts`, `MarpPreview.tsx`):
 one slide at a time at the column's width, with a quiet line under it —
 previous, _3 / 12_, next — and ←/→ while the deck has the focus. The header
-holds the toggle, a save button (a native menu: _Save as PDF…_, _Save Slides
-as Images…_, _Save This Slide as Image…_) and a copy of the slide shown as a
-PNG. A right-click offers _Copy Slide Image_, _Copy Source_ and the saves. A
+holds the toggle, a save button (a native menu: as a PDF, every slide as an
+image, this slide as one) and a copy of the slide shown as a
+PNG. A right-click offers the same copy, the source's and the saves. A
 slide keeps its theme's colours whatever DevHub's theme is: a deck is a
 document with a look of its own, copied and printed as shown.
 
@@ -1795,16 +2095,16 @@ checked to be PNGs by main, and written as the name chosen for one slide or
 
 A ` ```diff ` or ` ```patch ` block with a change in it (a hunk, a
 `---`/`+++` pair or a `diff --git` line) is drawn as the change
-(`patch.ts`, `DiffPreview.tsx`), from the same rows as a tool call's diff
-(`diffRows`): each file under a header naming it — _added_, _deleted_, or
+(`patch.ts`, `DiffPreview.tsx`), its lines as a tool call's or a request's
+diff has them (`DiffFile.tsx`): each file under a header naming it — _added_, _deleted_, or
 _old → new_ for a rename — its lines numbered as the hunks say, removed on
 red and added on green, in the colours of the file's language where DevHub
 colours it (each side of a file is coloured as one text, the file before and
 after, so a line is coloured in its context). `git diff`, `diff -u` and bare
 hunks are read; words before the first file are left out of the drawing. A
 toggle in the header shows the lines inline or side by side (old left, new
-right, each run of removed lines beside the added run that follows it); the
-copy and the right-click (_Copy Patch_) copy the patch.
+right, each run of removed lines beside the added run that follows it); the copy
+and the right-click copy the patch.
 
 ### Charts (Vega-Lite)
 
@@ -1820,21 +2120,24 @@ from the tokens) and in the light copy palette when copied; the spec's own
 `config` wins over both. Nothing of Vega is in the page, so there are no
 tooltips or actions menu. Its expressions are interpreted
 (`vega-interpreter`), never compiled to functions, and its loader loads
-nothing: a spec with `data.url` is its source with _Chart not drawn: … put
-the data in `values`_.
+nothing: a spec with `data.url` is its source, with a line that says to put the
+data in `values`.
 
 ### HTML pages
 
 A ` ```html ` block is the page it is, in an `<iframe>` of its source
 (`srcdoc`, `HtmlPreview.tsx`) with `sandbox` and no permission at all — no
-script, form, popup or same origin, so it cannot reach the Agents page —
+script, form, popup or same origin, so it cannot reach the page —
 under a Content Security Policy that loads only what the page carries
 (`data:` images, fonts and styles), placed first in its document and asked
 of the frame (`csp`). A navigation of the frame away from its own document
 — a link, a `<meta refresh>` — is refused by main (`will-frame-navigate`,
 `main/shell/externalLinks.ts`), not sent to the browser. Without script the
 frame cannot say how tall its page is: it is 360px high, drags taller, and
-scrolls inside. Its ground is white, as a page's is. The copy and the
+scrolls inside. A press in it makes its pane the focused one and gives it the
+keys (it scrolls by them); they go back to the composer as the person comes
+back to the conversation (`docs/window-and-pages.md`, "A press in a frame").
+Its ground is white, as a page's is. The copy and the
 right-click copy the HTML.
 
 ### Diagrams
@@ -1854,7 +2157,7 @@ labels.
 
 **Large or invalid.** A Mermaid source over 20,000 characters, an SVG over
 512 KB, or anything that does not parse is drawn as its code with one quiet
-line under it — _Diagram not drawn: Parse error on line 3: …_ — the way an
+line under it that says why, the way an
 unparsable formula is drawn as its source. It never breaks the transcript.
 
 **Colours.** Mermaid draws with its `base` theme in DevHub's tokens
@@ -1864,15 +2167,14 @@ diagram is drawn again when the theme or the system appearance changes. An
 SVG's `currentColor` is the theme's ink.
 
 **Source, copy, menu.** The header is a code block's, icon-only with
-tooltips: a toggle between the picture and its source (_Show source_ /
-_Show diagram_), and a copy. On the picture the copy puts it on the
+tooltips: a toggle between the picture and its source (「ソースを表示」 / 「図を表示」), and a
+copy. On the picture the copy puts it on the
 clipboard as a PNG with a transparent ground — rasterised at twice its size
 (or the screen's pixel ratio, if higher) with a margin, and written by main
 (`writeClipboardImage`, `clipboard.write` with an `image/png` item), since the page's own
 clipboard needs the focus; on the source it copies the code. A right-click
 on the picture opens a native menu (the Sidebar's mechanism,
-`main/shell/contextMenu.ts`): _Copy Image (Transparent)_, _Copy Image (White
-Background)_ and _Copy Source_.
+`main/shell/contextMenu.ts`): 「画像をコピー（透過）」, 「画像をコピー（白背景）」 and 「ソースをコピー」.
 
 A copied picture is not the one on screen. It is pasted into a document or a
 slide, which is almost always light, so it is drawn again in a fixed light
@@ -1881,14 +2183,15 @@ palette (`COPY_THEME` in `diagramTheme.ts`: dark ink, soft fills; an SVG's
 theme, the screen's picture would be light-grey lines that vanish on white.
 
 **Loading.** Mermaid is not in the page until the first diagram asks for
-it: it and each diagram type are chunks of their own, so the Agents page
-starts as before.
+it: it and each diagram type are chunks of their own, so the page
+starts without them.
 
 **Agents are told.** With the file-link instruction, every GUI Agent is told
 about rich output (`RICH_OUTPUT_INSTRUCTIONS` in
 `main/agent/conversation/linkInstructions.ts`), on the same one line, and
 then about the browser (`BROWSER_INSTRUCTIONS`, `docs/browser.md`: DevHub's
-browser through `/devhub-browser`, screenshots of a finished deliverable in
+browser through `/devhub-browser`, only a site's entrance opened by its URL
+and the rest walked by its links, screenshots of a finished deliverable in
 its report, never a Playwright of its own):
 
 > Rich output: DevHub draws closed ` ```svg `, ` ```mermaid `,
@@ -1899,7 +2202,10 @@ its report, never a Playwright of its own):
 > .html, .vl.json — redrawn when the file changes. Keep them self-contained:
 > no scripts or external resources (chart data inline in values). A diagram
 > or figure: an inline ` ```svg ` first; once it is being revised, write the
-> SVG to a file and embed it. A chart or graph: inline ` ```vega-lite `, or
+> SVG to a file and embed it. The ground is the person's theme, dark or
+> light: draw text and lines in `currentColor` (the theme's ink), or give the
+> picture a ground of its own (black by default is unseen on a dark one). A
+> chart or graph: inline ` ```vega-lite `, or
 > embed a script's output (a PNG, a spec file). Slides: Marp, best as a .md
 > file embedded. A write-up or document: HTML, best as a file embedded. A
 > proposed change: ` ```diff `. Never ASCII art: anything picture-like is
@@ -1912,39 +2218,91 @@ redraws as the Agent changes it.
 
 ## Messages that wait, and sending one into a turn
 
-A message you send while the Agent is idle is written to the CLI at once, and
-its bubble is at the end of the conversation at once too, quieter (_sending_)
-until the CLI takes it: Claude's echo of the message (`--replay-user-messages`),
-its word that it ran a slash command (above), or Codex's `userMessage` item
-puts the message itself in the same place, and so does the end of the turn
-that answers a local command the CLI never echoed (above). A
-message the CLI refused (Codex's `turn/start` or `turn/steer` failing) stops
-sending, and the refusal is a notice. Which messages are sending is read from
-what was written (`in.log`), so after a restart a message written and not yet
-taken is sending again. One you send while it is busy (a turn running, a request waiting, the CLI still
-connecting or being started again by a rewind) waits instead. Waiting messages
-are the transcript's last lines, oldest first, after the activity line: they
+Every message you send is DevHub's first: held, on disk and shown, before
+anything is written to the CLI (`AgentConversation.send`, `Transcript.pending`).
+So sending waits for no host, however slow or far away, and there is one path
+from your words to the CLI. What the Agent is doing decides only what comes
+next (`#onItsWay`):
+
+- **The Agent is idle**: the message is on its way. Its bubble is at the end of
+  the conversation at once, quieter (_sending_), while DevHub writes it to the
+  host, and stays so until the CLI takes it: Claude's echo of the message
+  (`--replay-user-messages`), its word that it ran a slash command (above), or
+  Codex's `userMessage` item puts the message itself in the same place, and so
+  does the end of the turn that answers a local command the CLI never echoed
+  (above). A sleeping Agent's CLI is woken first, and the message is on its way
+  meanwhile. A message the CLI refused (Codex's `turn/start` or `turn/steer`
+  failing) did not arrive: the refusal is a notice, and the message waits again
+  in its place and goes by itself (`HeldQueue.refused`). Codex refuses what
+  comes in a compaction or a review, which it may have begun a moment before,
+  so the message goes once a turn has ended, or five seconds have passed, with
+  the Agent idle. Refused again with no turn ended in between, it is held with
+  the reason, as one that could not be written is. Which messages were
+  written and not yet taken is read from what was written (`in.log`), so after
+  a restart such a message is sending again.
+- **The Agent is busy** (a turn running, a request waiting, the CLI still
+  connecting or being started again by a rewind), or its host is out of reach:
+  the message waits.
+- **It could not be written**: it is held with the reason, and goes when you
+  press Send now, or you change it or take it back. A host that refused it has
+  nothing of it. One that did not answer in time may have taken it all the
+  same, and the message says so: read the conversation before sending it again.
+
+**The page waits for none of this.** In the frame of the key the message is at
+the end of the conversation, drawn as the held message it is about to be, and
+the field is empty for the next one
+(`shell/conversation/outbox.ts`): sending or waiting by what the Agent is doing,
+and behind any sent before it. DevHub's own word of it then takes its place,
+the same bubble. Nothing you type or attach afterwards is touched by it, and
+messages sent one after another go in that order. The words are never in one
+process only: until the conversation holds the message on disk, they are part
+of the draft on disk (_The unsent draft_, below), and a page that reloads or a
+conversation engine that ends meanwhile loses nothing. Only when DevHub could
+not hold the message (its disk refused it, say) is there no message: the words
+and images go back into the field, ahead of what you have typed since, with the
+caret where it was in that, and the reason is a notice. Nothing else puts words
+back into the field.
+
+A message has a name from the moment you send it (`PendingId`, made by whoever
+sends it), so asking for the same one twice sends it once. That is what the
+phone does when its network gives no answer: it asks again under the same name
+until DevHub answers, one message to an Agent after another
+(`web/calls.ts`). What is asked for while the phone cannot reach DevHub is in
+that page alone until it can.
+
+Waiting messages are the transcript's last lines, oldest first, after the activity line: they
 scroll with the rest of the conversation, follow it to its end as new ones
-arrive, and a long one is cut to six lines with _Show all_ under it (a find
-match in the cut opens it). Find searches their words, not their
-_Queued · 1 of 2_ line. The Agent has not seen them yet, so each one can be:
+arrive, and a long one is cut to six lines with 「すべて表示」 under it (a find
+match in the cut opens it). Find searches their words, not the line that says
+where each stands. DevHub's own words for the Agent are in the same list,
+each saying whose they are. One behind a message that was not sent waits for you
+to send or remove that one, since the order is kept, and its line says so; it
+can be sent now itself. What can be done to one is at the end of its line,
+always drawn: it does not move with the bubble's width. The Agent has not seen
+them yet, so each one can be:
 
 - **edited** in place (⌘Return saves, Esc gives up), the caret at the end of
   its words, in a field that grows with its text from three lines up to the
   composer's own limit. While the editor is open the message is not sent, and neither is
   anything behind it: when a turn ends meanwhile, the next turn waits. Saving
-  sends the new words in their turn; giving up sends the old ones. Closing
-  the pane or the page with the editor open gives the edit up;
-- **removed**, so it is never sent;
+  sends the new words in their turn; giving up sends the old ones. Either way
+  the keyboard goes on in the composer. Closing
+  the pane or the page with the editor open gives the edit up, and no edit open
+  on another (the window's, a phone's);
+- **removed**, so it is never sent. A notice quotes it with 「取り消す」, the
+  undo a group's changes have, which puts it back where it stood (behind your
+  others when the one it stood before has gone). DevHub's own words get no
+  such notice: whoever had them said keeps them;
 - **sent now**, into the running turn, instead of waiting for it to end.
 
 ⌘Return in an empty composer (no words, no images) while messages wait is Send now
-for the oldest of them that is not open for change; press it again for the
+for the oldest of yours that is not open for change; press it again for the
 next. With words typed it sends them, as always.
 
 When a turn ends, the oldest waiting message is sent and starts the next
-turn, and the rest keep waiting for their turn. If writing one fails, it stays
-in the list with the reason, and is sent when you press Send now.
+turn, and the rest keep waiting for their turn. A message being written can be
+neither changed nor removed any more; one you send, change or remove while
+another is being written waits for none of that write.
 
 "Send now" is the same action for both CLIs:
 
@@ -1957,58 +2315,72 @@ in the list with the reason, and is sent when you press Send now.
   for it to end. When `priority` is left out, the CLI assumes `next`. The
   field is in the CLI's input schema, but Claude's docs don't describe it.
 
-Waiting messages live in DevHub, not in the CLI or the journal, so DevHub
+Held messages live in DevHub, not in the CLI or the journal, so DevHub
 keeps them itself: each GUI Agent's are in `held-messages.json` beside
 `state.json`, written whenever one is added, changed, removed or sent
 (`main/agent/conversation/heldMessages.ts`). After a restart of DevHub (or of
 its conversation engine) they are in the list as they were — none open for
-change — and go as waiting messages do: none is sent before the journal has
+change — and go as waiting messages do, or wait for your next word to an
+Agent whose program is gone ("Its program gone"): none is sent before the journal has
 been read up to now, so a turn the replay passes through is never taken for
 the Agent being idle. A message is marked as being written before it is
 written and taken off the list only after, so it is never sent twice: one
 DevHub was writing when it quit may or may not have reached the CLI, and
 comes back in the list saying so, as a failure — read the conversation, then
-Send now or remove it. A file that does not read is moved aside to
+Send now or remove it. One on its way to the conversation engine when that
+process ends is main's to hold, and is in what the next engine opens with. A
+file that does not read is moved aside to
 `held-messages.json.corrupt` and said at start. They live exactly as long as
-their Agent, as the draft does (below).
+their Agent: one opened again on its session has the draft back, not them, so
+closing an Agent that holds any asks first and says how many are lost
+(`closingInterruptsNothing`).
 
-**What DevHub queued to say to an Agent** (a template or Smart Button, an
-Issue's first message, `devhub tell`, an extension, the browser's comments,
-a fork's first words) waits in another queue, main's, for the Agent's prompt
-to settle (`main/agent/injection.ts`). The confirmed ones nobody waits on are
-kept the same way, in `injections.json`, and are sent after a restart as
-before. Two kinds are not: one still under its review sheet (quitting closes
-the sheet, as Cancel does), and one whose sender waits to hear what became
-of it — the orchestrator's deliveries, which it keeps on its tasks and says
-again after a restart (`docs/orchestrator.md`), a group chat's turn, which the
-group reads back and sends once if it never arrived (`docs/group-chat.md`),
-and the browser's comments,
-which are lost with a restart while they wait (their drawer has already let
-go of them). A queued text DevHub was sending when it quit is not sent again:
-it is said at start, with its words, for you to send again if it did not
-arrive.
+**What DevHub says to an Agent** (a template or Smart Button, an Issue's
+first message, `devhub tell`, an extension, the browser's comments, a fork's
+first words, the orchestrator's deliveries, a group chat's turn) is held in
+the same list, behind every message of yours, and written by the same rule:
+at once to an Agent at its prompt, at the end of a turn that runs, and never
+while the Agent asks you something. Three things differ. One that a host
+refused is tried again by itself, since nobody is there to press Send now; one
+that may have arrived all the same waits for you, as yours does. After a turn
+that failed, DevHub's words wait for a turn that ends well. And its wording is
+not yours to change: you can only remove it, or send it now. Its line in the
+list says which of these it waits for. One under its review sheet waits for the
+sheet, holds nothing behind it, and cannot be sent before.
+
+The list is the conversation's from the Agent's making on, before its CLI
+starts and whatever becomes of the process that runs it
+(`main/agent/conversation/heldRecord.ts`), and main tells whoever had words said
+what became of them, once: written, taken back, or never delivered since the
+Agent ended first. All of the list is on disk but two kinds: one still
+under its review sheet (quitting closes the sheet, as Cancel does), and one
+whose sender waits to hear what became of it — the orchestrator's
+deliveries, which it keeps on its tasks and says again after a restart
+(`docs/orchestrator.md`), a group chat's turn, which the group reads back and
+sends once if it never arrived (`docs/group-chat.md`), and the browser's
+comments, which are lost with a restart while they wait (their drawer has
+already let go of them). Words you take out of the conversation are not said
+again by the orchestrator: you are done with them. Nothing is held for an
+Agent that runs your own command (`custom`): it is refused, with why.
 
 ### The unsent draft
 
-What you have typed and not sent is kept, though: each GUI Agent has one
-_draft_, the words in its composer with the words of any waiting message
-you are changing ahead of them. The Agents page tells main a moment
-(400 ms) after typing pauses, and at once when the composer loses the
-keyboard, a send clears it, the pane goes away or the page unloads. Main
-keeps it in `drafts.json` beside `state.json` and hands it back when the
-pane attaches again, after a restart of DevHub or of the page, and it comes
-back into the composer ahead of anything typed since. The waiting message
-you were changing goes as any waiting message does (kept as it was before
-the change, and sent so after a restart of DevHub or when only the page
-went away); the words you were
-typing into it come back, in the composer. Sending, or emptying the field, clears the
-draft. Only words are kept: attached images are not, so they do not come
-back. The draft lives exactly as long as its Agent: closing the Agent, or
-the Agent ending, drops it, and a report that arrives after that is
-dropped too. It is kept on this Mac rather than in the Agent's host
-directory, which is on the Agent's machine and would be a round trip per
-pause in typing. There is one draft per Agent, so if two places ever type to
-the same Agent, the last report wins.
+What you have typed and not sent is kept, though (`docs/drafts.md` has the
+whole rule, every field's): each GUI Agent has one _draft_, the words in its
+composer with the words of any waiting message you are changing ahead of them.
+It is handed back when the pane attaches again, after a restart of DevHub or of
+the page, and comes back into the composer ahead of anything typed since. The
+waiting message you were changing goes as any waiting message does (kept as it
+was before the change, and sent so after a restart of DevHub or when only the
+page went away); the words you were typing into it come back, in the composer.
+Emptying the field clears the draft. So does sending, once the message is held:
+until then its words stay in the draft on disk, ahead of the field's (`Drafts`),
+and a page that attaches meanwhile is given its draft when that is settled. The
+images attached are kept with the words.
+
+The draft lives as long as its conversation. Closing the Agent keeps it, without
+asking; it is in the composer again when the Agent is reopened, or when any
+Agent goes on with that session, and goes when the conversation does.
 
 ## Rewinding to an earlier message
 
@@ -2073,31 +2445,33 @@ A Workflow call (Claude's multi-agent orchestration) draws a card under its
 row (`shell/conversation/WorkflowCard.tsx`): the script's name and errand,
 a facts line (its state once it has ended, agents finished of all, time
 taken, tokens), a meter of its agents (done, failed, running), then a fold
-per phase with its mark and counts (_2 running · 1 done · 1 failed_), open
+per phase with its mark and counts, open
 while the phase has agents at work or failed. Each agent is a row: its mark,
 label, what it last did (its last tool's summary) or its error's first line,
 and how long it has run; unfolded, what it was asked and the start of what
 it returned. The CLI's line about how the run ended closes the card. No
 coloured edge carries the state: the marks and words do.
 
-The adapter folds it from the task events (`claude/workflow.ts`): claude
+The adapter folds it from the task events (`claude/taskEvents.ts`, `claude/workflow.ts`): claude
 2.1.328 sends the run's whole list of phase and agent rows in each
 `task_progress` and the final list in `task_notification`
 (`workflow_progress`), and DevHub replaces its rows with each list as the
 CLI's own hosts do. A resumed session's file keeps only the call's launch;
-`resume.ts` reads the run's end from `<session>/workflows/<runId>.json` and
+`claude/history.ts` reads the run's end from `<session>/workflows/<runId>.json` and
 replays it as that `task_notification`. An agent's own transcript
 (`<session>/subagents/workflows/<runId>/agent-<id>.jsonl`) is not opened
 from its row yet.
 
 ## A goal
 
-A goal is an objective the CLI keeps working toward by itself, across turns,
-until it is met, paused, cleared or out of budget. Both CLIs have one, each
-its own, and DevHub draws and sets both the same way: `/goal <目標>` in the
-composer sets it, `/goal clear` clears it, and for Codex `/goal pause` and
-`/goal resume` pause and resume it and `/goal --budget <tokens> <目標>` gives
-it a token budget. `devhub --tell agent goal <a> --text <t>|- [--budget <n>]`
+A goal is an objective an Agent keeps working toward by itself, across turns,
+until it is met, paused, cleared or out of budget. Claude Code and Codex have
+one each, their own; for an Agent whose CLI has none (every ACP one) DevHub
+keeps it. `SessionFacts.goals` says whose it is (`by`: `cli` or `devhub`) and
+what it takes, and all three are drawn and set the same way: `/goal <目標>` in
+the composer sets it, `/goal clear` clears it, and for Codex and DevHub's own
+`/goal pause` and `/goal resume` pause and resume it and `/goal --budget
+<tokens> <目標>` gives it a token budget. `devhub --tell agent goal <a> --text <t>|- [--budget <n>]`
 and `agent goal <a> pause|resume|clear` ask the same of a GUI Agent (never
 the asking Agent's own goal: an Agent's goal is set for it, and Codex records
 it as the person's instruction); the orchestrator may run it unasked, as it
@@ -2105,16 +2479,21 @@ may `agent send`. A
 `/goal` line is never sent as words: it is read by one function
 (`model/goal.ts`, `goalRequestOf`) into a goal request, which is written to
 the CLI at once, whatever the turn is doing (a goal is changed most when the
-Agent is busy with it), and never held like a message. What the CLI's goal
-does not take is refused before anything is written, with the reason (pause
-for Claude, a budget for Claude).
+Agent is busy with it), and never held like a message. The line leaves the
+field in the frame of the key and is in the conversation as being sent until
+the CLI has been asked, as a message is; it stays in the draft meanwhile, and
+comes back into the field, with the reason, if the CLI could not be asked. What
+the CLI's goal does not take is refused before anything is written, the line
+left in the field, with the reason (pause for Claude, a budget for Claude).
 
-The goal is the CLI's. DevHub keeps nothing of it beyond the CLI's last
-report (`Transcript.goal`), drawn over the composer: the objective, its status
+Where the CLI has a goal, the goal is the CLI's, and DevHub keeps nothing of it
+beyond the CLI's last report. Whoever's it is, it is `Transcript.goal`, drawn
+over the composer: the objective, its status
 (取り組み中, 一時停止中, 行き詰まり, 利用上限で停止中, トークンの上限に到達,
-達成), what it has spent (tokens against the budget, and time, for Codex; how
-many checks found Claude's condition unmet, and the last check's reason), and
-buttons for what it takes now (一時停止 or 再開, and 外す), each the same
+達成, and for DevHub's own 確認中…, 確認に失敗、再試行待ち with when, 確認に失敗, 確認回数の上限に到達), what it has spent (tokens against the budget, and time, for Codex; how
+many checks found Claude's or DevHub's condition unmet, saying which are DevHub's (DevHub が確認), and the last check's reason), and
+buttons for what it takes now (一時停止 or 再開, 再試行 where a check failed, and
+外す), each the same
 request `/goal pause` and the others make. The bar is the conversation's only
 readout of tokens and time, because it says how far the Agent has gone on by
 itself, which decides whether the person steps in.
@@ -2143,7 +2522,7 @@ any turn Codex starts. Not checked against a real run: what app-server shows
 of that prompt as items, and how a goal's own turns meet DevHub's waiting
 messages (one written at a turn's end may meet the turn Codex starts next and
 be refused, which says so), asleep when idle, the prompt-cache keeper and
-`agent wait --until idle`, which all see the Agent idle between two of them.
+`agent wait … --until idle`, which all see the Agent idle between two of them.
 A refusal
 (the feature turned off in `config.toml`, an ephemeral thread, a status with
 no goal) is a notice with Codex's words.
@@ -2165,12 +2544,230 @@ reports `active_goal` as soon as the goal is set, or only after the first
 check (the SDK's type says it is "emitted when the user's /goal Stop hook
 reports met … or not-yet-met"); until it reports, nothing is drawn.
 
-An ACP Agent has no goal: it lists no `/goal` and is offered none.
+**DevHub's own** (`goalKeeper.ts`), for an ACP Agent, whose protocol has no
+goal. After each turn that completed, with nothing held, on its way or running
+in the background, one `quick_text` question (`goalPrompt`, `quickAsk.ts`;
+`docs/orchestrator.md`, "quick_text steps") reads the objective, the
+conversation's last entries (`activityExcerpt`) and the Agent's last words, and
+answers `MET`, `NOT_YET` or `IMPOSSIBLE` with a reason. Not met, the reason is
+sent to the Agent as DevHub's message (the origin `goal`, which
+`session/prompt` carries in `_meta`, the protocol's place for a client's own,
+so that a replay says whose words they are). The Agent's own `/goal`, should it
+list one, is not offered: a notice says once that DevHub's is used.
+
+**An Agent closed and opened again** has its goal, and nothing goes on toward
+it unasked. DevHub's own is paused, and _再開_ gives it to the Agent again.
+Codex's is paused before the close (`#pauseGoal`), since Codex goes on with an
+active one as soon as its thread is opened; Codex is given three seconds for
+it. Claude Code restores its own with the session and checks it after the next
+turn (its documentation; its count of checks begins again). Not checked against
+a real run.
+
+DevHub's always ends, and says why it did. While the goal reads 取り組み中, 確認中… or
+確認に失敗、再試行待ち, a turn is running, a check is out or due again at a time,
+or a message is on its way or ahead of it; anything else leaves it in another status with the reason:
+
+| What happened                                                                                                                                                                                                            | Status               | 再開                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------ |
+| The check finds it met                                                                                                                                                                                                   | 達成                 | no                                                                             |
+| The check finds it impossible, or three checks in a row found it unmet over turns that called no tool                                                                                                                    | 行き詰まり           | gives the goal again                                                           |
+| `[agents] goal_max_checks` checks (30) found it unmet                                                                                                                                                                    | 確認回数の上限に到達 | no: set it again                                                               |
+| The turns since it was set spent its budget, and it is unmet                                                                                                                                                             | トークンの上限に到達 | no: set it again                                                               |
+| The check failed, could not be read or did not come in time, four times in a row                                                                                                                                         | 確認に失敗           | judges the same turn again                                                     |
+| The usage limit                                                                                                                                                                                                          | 利用上限で停止中     | goes on by itself with the next turn (the limit's own resume, or the person's) |
+| The turn was stopped, failed or was cut; the conversation was rewound or moved to another session; a message could not be sent; the Agent's program is gone; no tokens are reported under a budget; the person paused it | 一時停止中           | gives the goal again, or judges a turn that ended unjudged                     |
+
+A check that fails, cannot be read or does not come in time is asked for again
+after each of `RETRIES_MS` (on DevHub's one timer for what is due
+later, `dueSend.ts`), and only then ends the goal. The Agent is sent nothing
+meanwhile, and may sleep. 再試行 asks at once, with all the tries before it
+again; a message of the person's ends the wait. The time is in the goal's
+record, so a DevHub that restarts keeps it.
+
+A budget counts the input and output tokens each turn's end reports (`usage` on
+`session/prompt`'s answer, which the protocol leaves open), without what the
+cache gave. OpenCode reports it; for another Agent `--budget` is offered once a
+turn has. (`usage_update` is how full the context is, not what was spent.)
+
+Nothing starts unless it could be judged: with no usable `quick_text` profile,
+setting or resuming a goal is refused with the setting to fill
+(`QuickText.ready`). A message of the person's drops a check that is out and
+goes first; the turn it starts is judged instead. The Agent is not put to sleep
+under a check, and is woken for the message that follows one.
+
+The goal is kept in the journal, one whole record per change (`devhub_goal`,
+`ownLines.ts`), numbered, the newest standing. A verdict is kept before
+anything is sent on it: a DevHub that restarts asks again for a check that was
+out, sends what it had not sent, and sends nothing twice. `agent wait … --until
+idle` sees the Agent idle while a check is out, as it does between two turns of
+a goal of Codex's.
+
+## A question on the side
+
+`/btw <質問>` in the composer asks about the conversation without joining it:
+the turn at work goes on, nothing is added to the conversation, and the Agent
+is never told. The question and its answer (Markdown) are in a pane named 横の質問 among
+the subagents': in the column beside a wide conversation, filling a narrow
+one, with a field for the next question. Filling the pane, that field is the
+only one: the composer, the goal's and the loop's panels and the Smart Buttons
+come back with ←, and only what waits for the person is still said, in the
+line that leads back to it. `/btw` alone opens the pane with what was
+asked before. While it is closed, a line under the composer leads back to it. 「メインに引用」
+puts a question and its answer in the composer's field, unsent; 「履歴を消す」
+takes them all away. Pictures cannot be asked about.
+
+DevHub offers `/btw` in every GUI Agent's composer (`OWN_COMMANDS`,
+`model/composerLine.ts`), before a command of that name the CLI lists. An
+Agent whose session has no way to answer (`SessionFacts.aside`) refuses it
+with the reason, and the line stays in the field: that is an ACP agent that
+does not advertise `session/fork`. The person is told that this Agent does not
+take side questions; the protocol's name for it is in the failure's detail to
+copy and in what `devhub --tell` answers.
+
+`devhub --tell agent ask <a> --text <q>` asks the same from the command line
+and waits for the answer. The question is in the pane too, with who asked. The
+leader may ask its own members, which it reads and writes to as it is. Any
+other Agent, and the leader of one that is not its member, needs the grant
+ほかのエージェントに横で聞く (`ask_agents`): in the asking Agent's status bar item
+with its other grants ([browser.md](browser.md), "Where they are changed"),
+`agent_access_ask_agents`, or `devhub --tell agent-access <agent>
+ask_agents=on`. It is off by default, and every Agent starts at `[agents]
+agent_access`. Without it the refusal says so and how it is got. A leader's turn
+that screens a report may not ask, as it may not read the conversation.
+
+The questions are DevHub's own (`Transcript.asides`, `model/aside.ts`), kept
+as lines of its own in the host's `in.log` (`ownLines.ts`), so they are there
+after a restart of DevHub; one whose answer had not come says so. They go
+when the session does (`/clear`, `/resume`). They are answered one after
+another, each on its own from the conversation as it is then, with the
+questions and answers before it: nothing runs between two of them. Each comes to an end within
+five minutes, by an answer or a reason.
+
+**Claude Code** answers by its public fork (`claude/asideFork.ts`): one
+process on the Agent's machine, composed as the Agent's own would be started
+again now (backend, account, profile, system prompt) on the model and effort
+its session is on, with `--resume <session> --fork-session
+--no-session-persistence --max-turns 1`, the question on its stdin, which
+then ends. It is no Agent of DevHub's and leaves no session. All tools stay
+listed, since taking them off the list changes the start of the request and
+the whole conversation would be paid for again without the prompt cache; a
+`PreToolUse` hook in `--settings` refuses each one. A profile that gives
+`--settings` as a file is refused, since Claude reads one `--settings`. The
+pane says ツールなし, and, once the prompt cache has gone cold, about how many
+tokens the next question reads again. The control request `side_question`,
+which Claude Code has but the Agent SDK does not declare, is not used.
+
+The other two fork it on the Agent's own process, by the same steps
+(`asideForks.ts`).
+
+**Codex** answers on the Agent's own app-server (`codex/asideThreads.ts`):
+`thread/fork` of the conversation's thread, `ephemeral` so that it is kept
+nowhere, with a read-only sandbox and no approvals; one `turn/start` with the
+question; `thread/unsubscribe`. It can read files and search, and the pane says
+読み取りのみ. A conversation with no turn yet has nothing to fork, and the
+refusal says to send a message first.
+
+**An ACP agent** that advertises `sessionCapabilities.fork` (OpenCode and
+Antigravity do) answers on its own process (`acp/asideSessions.ts`):
+`session/fork`, one `session/prompt`, then `session/delete` or
+`session/close`, whichever it advertises. An agent with only `session/close`,
+as OpenCode is, keeps the fork among its own past sessions. ACP cannot open a
+session without tools: the question says to use none, the first tool call
+stops the answer, and every permission it asks for is turned down. In a mode
+where the agent asks for nothing before it acts, that first tool may already
+have run.
+
+What is said on such a fork is taken before the conversation's adapter reads
+it, so none of it is drawn or counted there.
+
+Not checked against a real account, for Codex: a fork in the middle of a turn;
+that its request reads the prompt cache; what `thread/unsubscribe` answers for
+an ephemeral thread. For ACP: a fork in the middle of a turn, which an agent
+may refuse (the reason says to ask again after the turn); that permissions are
+asked on the fork's session.
+
+For Claude: that a fork made in the middle of a turn
+is taken, and what it sees of that turn; that its request reads the session's
+cache (`cache_read_input_tokens`); that the hook refuses every tool on the
+Agent SDK's backend too; that a refused call ends the run at `--max-turns`;
+what the person's own hooks (`SessionStart`, `Stop`) do in it; that the CLI
+answers and exits with its stdin at an end. Each of these, going wrong, ends
+in a reason under the question.
+
+## A loop
+
+A loop (繰り返し) is the same instruction sent to an Agent again and again, by
+DevHub, for every kind of Agent alike:
+
+- `/loop 10m <指示>` in the composer sends it now and then every ten minutes
+  (`5m`, `2h`, `1d`; a minute at least);
+- `/loop <指示>` leaves the interval to the Agent: ten minutes at first, then
+  what it last said with `devhub --tell agent loop next <1m〜1h>`;
+- `--times <n>` ends it after that many. One time is a reminder: `/loop 45m
+--times 1 <指示>` sends once, in 45 minutes, and leaves nothing behind;
+- `/loop pause`, `/loop resume` and `/loop stop`, and the same as buttons on
+  the bar over the composer.
+
+`devhub --tell agent loop [<a>] …` asks the same. With no Agent named it is
+the asking Agent's own, which is how an Agent told "check in 45 minutes" does
+it: what DevHub appends to every GUI Agent's instructions says so
+(`linkInstructions.ts`, `LOOP_INSTRUCTIONS`), and so does the `/devhub` skill.
+Its own first run comes after the interval, since it is at work already. An
+Agent has one loop; setting another takes its place, except that an Agent
+cannot put its own in the place of one somebody else set. It may end that one.
+
+While it goes on, the Agent's row in the Sidebar has a mark, and its tooltip
+says so (`ongoingWork`).
+
+**When it is sent.** At its time, once nothing is in the way: a turn, a
+card, a usage limit, a message that waits. One that came due during a turn goes
+at that turn's end, also while a goal goes on: the goal is judged by the turn
+the loop leads to, and its next words follow that. Meanwhile it is
+_実行待ち_, and it goes once, however many of its times passed. What the person
+is typing is never touched: a loop's message is one of its own, and the draft
+stays. Background work does not hold it. A sleeping Agent is started again
+for it, and one it is about to be sent to is not put to sleep first
+("Asleep when idle"). The message is the instruction with a line about how to
+end or pace the loop, drawn as DevHub's (`InjectedOrigin` `loop`); a command
+of the CLI's (`/loop 10m /review`) goes alone. A message that could not be
+sent is said on the bar, that run is left out, and the next comes at its time.
+
+**What it stands on.** One rule in `main/agent/conversation/loopKeeper.ts`,
+looked at after every event and at the loop's time (`dueSend.ts`, as for a
+usage limit). The loop is a line of DevHub's own in the Agent's journal
+(`devhub_loop`, `ownLines.ts`), each change one whole record, so it is where
+the Agent is.
+
+- **DevHub restarted**: it goes on. A time that passed meanwhile is not made
+  up for; it comes at the next one, so starting DevHub sends nothing.
+- **The Agent's program gone** ("Its program gone"): it stands paused and says
+  why. Nothing starts a CLI unasked; _再開_ does, and one whose time had passed
+  comes at once.
+- **The Agent closed and opened again**, on the same session: the same, saying
+  that the close paused it.
+
+**What ends it**: stopping it; `--times`; the Agent's own `agent loop stop`;
+another session (`/clear`, `/resume`); and two caps,
+`[agents] loop_max_runs` (100) and `loop_max_days` (7), both on the bar
+and fixed when the loop is set. All but the person's own stop leave the bar
+saying which it was, until it is put away.
+
+`devhub --tell agent wait <a> --until idle` says when a loop comes again, and a
+task's member that is idle between two runs is not reminded that its task
+does not move ([orchestrator.md](orchestrator.md)).
+
+**Claude's own schedules are turned off** in the Claude Code DevHub runs:
+`CLAUDE_CODE_DISABLE_CRON=1` in its environment, and `--disallowedTools
+CronCreate ScheduleWakeup` (`claude/argv.ts`). They fire only while the
+process runs, and DevHub stops an idle one, so what they promised would not
+come. The variable alone leaves `ScheduleWakeup` offered (read in 2.1.326).
+DevHub's `/loop` stands in the place of the CLI's. A Claude Code that still
+lists either tool is said in the conversation. Not checked against a real run.
 
 ## Messaging a subagent
 
 A subagent has a message box of its own when its CLI lets you talk to it
-directly. The box goes with its work: under it in the card, or under its pane
+directly, and an Agent shown as a subagent always has one. The box goes with its work: under it in the card, or under its pane
 when it is in the column beside the conversation or filling the pane. What you
 send there goes to that subagent, not to the Agent that
 started it. It joins the subagent's running turn, or starts a new turn if it
@@ -2189,7 +2786,7 @@ true`. Codex's own terminal UI uses the same field to decide whether a
   user message's `parent_tool_use_id` names where output came from, not where
   input goes, and no control request addresses a subagent.
 
-## Not signed in, and Continue in terminal
+## Not signed in, and the CLI in a terminal
 
 A usage limit does not stop the conversation: the CLI says so in the turn
 (its message, and a notice), and the next message is written as the CLI's own
@@ -2197,7 +2794,7 @@ prompt would take it. A `rate_limit_event` that names no limiting window
 (its `rateLimitType` is optional) changes no window's readout.
 
 When the CLI is not signed in, or its sign-in is refused, the conversation
-stops (_Authentication failed_):
+stops (「認証に失敗」):
 
 - Claude reports it on an answer: an assistant message whose `error` is
   `authentication_failed` (`SDKAssistantMessageError`), or another API
@@ -2224,7 +2821,8 @@ The fix is the CLI's own sign-in, in a terminal on the Agent's machine:
 documentation says (Antigravity: `agy`, or `agy acp --login`). DevHub never
 signs in on your behalf, and never sends an `acp` agent `authenticate`. An
 `acp` Agent's failure offers no "open a terminal to sign in": its profile's
-command is the protocol server, which has no screen to sign in on. Then **再試行** restarts the Agent's CLI on the same session
+command is the protocol server, which has no screen to sign in on, and
+DevHub knows no other command of its. Then **再試行** restarts the Agent's CLI on the same session
 ([Restart Session](#restarting-the-session)) — a fresh process, so it reads
 the new sign-in — and nothing is lost: once it is ready DevHub writes, for
 you, 「サインインが切れて止まっていました。…止まったところから作業を続けてください。」
@@ -2238,9 +2836,9 @@ same way once the CLI is started again on its session: DevHub writes
 ### How a failure is shown
 
 A failure of a GUI Agent's conversation — authentication failed, the CLI
-refused to start, a protocol mismatch, the host lost — and a terminal Agent's
-runtime failures are all said the same way, as the trouble of that Agent's
-page (`model/agentFailureNotice.ts`, `docs/page-notices.md`):
+refused to start, a protocol mismatch, the host lost — and the runtime
+failures of an Agent in a terminal are all said the same way, as the trouble of
+that Agent's page (`model/agentFailureNotice.ts`, `docs/page-notices.md`):
 
 - **A page notice**, said as DevHub's notice naming the Agent (with
   「そのページを表示」 first), for as long as the Agent's readings say it (keyed `agent-failure:<agent>`, its words moving
@@ -2249,89 +2847,100 @@ page (`model/agentFailureNotice.ts`, `docs/page-notices.md`):
   (`answerAgentFailure`, which runs one only while the failure still offers
   it; a button's own failure is said as the page's failure):
   - **再試行**, the first: following the conversation again where its
-    machine stopped it, starting the Agent again where its start failed or
-    its machine's Tailscale sign-in did, and otherwise Restart Session where
-    it can be taken — the same `restart_agent` as the Sidebar's menu. A CLI
+    machine stopped it, launching the Agent again where its launch failed
+    (with its profile as the settings have it now), following it again where
+    its machine's Tailscale sign-in did not finish, and otherwise Restart
+    Session where it can be taken — the same `restart_agent` as the Sidebar's menu. A CLI
     that stopped itself (signed out, refusing to start) runs nothing, so
     nothing is asked first.
-  - The way out the failure has: **ターミナルを開いてサインイン** (a terminal
-    Agent from the same profile, on the same machine) for authentication,
-    **ターミナルで続ける** for a conversation DevHub cannot follow (not
-    while the Agent is on the API key: the notice says why instead).
+  - The way out the failure has: **ターミナルを開いてサインイン** (a plain
+    terminal in the Agent's folder on its machine, with its profile's and
+    its account's environment, that runs the CLI's own sign-in; no Agent:
+    `main/shell/agentCliTerminal.ts`) for authentication,
+    **CLI をターミナルで開く** (below) for a conversation DevHub cannot
+    follow, of a CLI whose sessions it can name; **エージェントを閉じる** for an Agent
+    whose launch failed.
   - A machine waiting on its Tailscale sign-in is its machine's notice, not
     each Agent's: the Agent's notice then offers no button.
+- **The page keeps it.** The notice says it as it happens, and goes. For as
+  long as the Agent does not go on (its launch failed, or its CLI takes no
+  more input), the page says the same where its conversation would be, or at
+  the end of what is drawn of it, with the first remedy and the way out
+  (`components/shell/AgentStopped.tsx`): the same words and the same
+  operations, `agentFailureNotice`'s. The composer of a failed launch still
+  takes words, and has the keys; a stopped CLI's stays closed, and the first
+  remedy has them.
 - **Said once.** It is the page's notice and no other notice of main's;
   its Sidebar row marks the failure too (`agentNote`, its note after the
-  name). The composer stays closed.
+  name).
 
-**Continue in terminal** is the way out of a GUI Agent:
+### The CLI itself, in a terminal
 
-- It is a small floating button in the top right corner of the
-  conversation's column (left of the subagent column when one is open),
-  translucent until it is pointed at or focused. It is also on the failure's
-  page notice when the conversation broke (the host was lost, a protocol mismatch,
-  or the CLI refused to start).
-- It starts a terminal Agent from the same profile, resuming the same
-  session: `claude --resume <session id>`, `codex resume <thread id>`, or
-  `opencode --session <session id>`.
-- It selects that Agent, and stops the GUI one once the new one is running.
-- If the conversation has no session yet, it is refused with the reason. If
-  the new Agent fails to launch, the GUI Agent keeps running.
-- When the Agent is not idle, it asks first (below).
+「CLI をターミナルで開く」 is for the day a new version of a CLI breaks its
+conversation view: the session is in the CLI's own storage, and the CLI can
+go on with it. It is in the Agent row's menu, in the command line
+(`open_cli_in_terminal`), and on the failure's page notice when the
+conversation cannot be followed.
 
-**Continue in GUI** is the mirror, for a terminal Claude, Codex or OpenCode
-Agent: the
-same floating button in the same place, the top right corner of its pane (the
-bottom right is where the pane says what became of a message DevHub queued
-for the Agent, from an Issue assignment or the Agent actions sheet: what it
-waits for, or a cancel — one that could not be sent is a toast
-(`inject:<agent>`), with the reason; in a GUI pane a message that went is not
-said there, because the transcript shows it where it went, marked by who
-had it sent: _Sent by a template_, _Sent with the devhub command_, _Sent
-from the Review tab_, _Sent by an extension_, _Sent by the orchestrator_
-(a fork's request), _Sent by DevHub: orchestrator events_, _Sent by
-DevHub: the delivery leaders' summaries_ or _Sent from the browser: comments
-on the page_ (the browser's comments drawer, `docs/browser.md`, "Comments on
-a page") (`INJECTED_ORIGINS`, `model/conversation.ts`)). The two
-are one control: the top right corner of the Agent's own column (a terminal
-is its own column), the same distance in, and the same size whichever it
-says. It starts a GUI Agent from the same profile resuming the
-terminal's session, selects it, and stops the terminal Agent once the GUI one
-is running and written down; a launch that fails leaves the terminal running.
+- It opens a plain terminal, no Agent, in the Agent's folder on its machine,
+  with its profile's and its account's environment
+  (`main/shell/agentCliTerminal.ts`, as a sign-in's), and types the CLI's own
+  command for the session there, with the profile's command and arguments:
+  `claude --resume <session id>`, `codex resume <thread id>`, or
+  `opencode --session <session id>`. It is **typed and not run**: Return is the
+  person's.
+- The Agent is left as it is, so its CLI may be on the same session: a notice
+  says to stop the Agent first, or the two write to one conversation.
+- The session is the one the conversation says its CLI is in, or, when that
+  cannot be read, the one DevHub has on record. With neither, the CLI alone
+  is typed, and the notice says so.
+- A profile's secrets are not in the terminal's environment, where every
+  program run in it would have them; the notice names those the profile has.
+  For an Agent on the API key it also says that the terminal runs on the
+  subscription.
+- It is offered for Claude, Codex and OpenCode. Cursor and an `acp` agent
+  have no command DevHub knows for going on with the session.
+
+**A message DevHub queued for a `custom` Agent.** The bottom right of its
+pane says what became of it (from an Issue assignment or the Agent actions
+sheet): what it waits for, or a cancel. One that could not be sent is a toast
+(`inject:<agent>`), with the reason. In a GUI pane a message that went is not
+said there, because the transcript shows it where it went, marked by who had it
+sent, in one label per origin (`ORIGIN_NOTES`,
+`shell/conversation/UserView.tsx`).
+
 **Smart Buttons.** While a GUI Agent is idle (or done but for something it left
 running in the background), one row — the automatic actions' bolt, then a
 pill per button — stands on its composer's top right edge: what
 the Workspace's repository says could be done next — commit, push, open a
 pull request, get a draft ready, address review comments, fix CI
 (`smartButtonTriggers` in `model/agentActions.ts`, read from the repository status the Sidebar already
-has; nothing is polled for them). A terminal Agent's stand in its bottom right
-corner, above the queued-message status. Each is an Agent action whose trigger
+has; nothing is polled for them). A terminal has none: the state of the
+person's own command is not known, so there is no moment to offer it
+anything. Each is an Agent action whose trigger
 holds and whose `button` is on; pressing one queues its wording exactly as the
-Agent actions sheet does, so the corner's rules for what became of it are
-unchanged. They go when the Agent starts working or the condition stops
+Agent actions sheet does: until it goes it is among the waiting messages. They go when the Agent starts working or the condition stops
 holding. There is no box round them: what to say next belongs to the
 composer, not to the transcript, so the row stands on the composer's edge
+(on the goal's and the loop's panels, when they stand on the composer)
 as its accessory, and it is at full strength whenever it is there — a
 suggestion seen is seen plainly. Each pill is a hairline on the
-conversation's own opaque ground with its words in the secondary ink (the
-transcript scrolled under the row is covered where a pill is, not read
-through it); a row too long for the pane wraps, still flush right. It used to
-rest as a ghost at 40% that solidified when reached for, which over a
-scrolled transcript read as UI half gone. Any part of it drags it anywhere in the pane, a button included: a press
-that moves more than 4px (`SMART_BUTTONS_DRAG_THRESHOLD`) is a drag and
+conversation's own opaque ground with its words in the secondary ink (dragged
+over the transcript, the row covers it where a pill is); a row too long for the
+pane wraps, still flush right. On the composer it has a strip of its own under
+the transcript, as tall as it is and kept while no button is offered. Any part of it drags it anywhere in the pane, a button included: a press
+that moves more than `DRAG_THRESHOLD` is a drag and
 presses nothing; one that does not, a trackpad tap included, is a click of
 the button under it. With anything in it focused, ⌥ and the arrow keys move
-it 8px at a time. Within 16px (`SMART_BUTTONS_SNAP`) of the composer's top edge
+it 8px at a time. Within `SMART_BUTTONS_SNAP` of the composer's top edge
 — or its right edge, when there is room beside it — the box snaps to that edge
 (gliding onto it in 180ms, and springing back after the pointer, with a little
 overshoot, when it is pulled off; carried freely it is exactly under the
 pointer, and under Reduce Motion it never glides) and is dropped _anchored_: remembered as an edge and a distance along it, and
 measured from the composer every time it is drawn, so it rides up as the
-composer grows with a long prompt. A terminal's anchor is the queued-message
-status, or with none its bottom right corner. Dropped anywhere else it is free:
-an offset from the pane's right and bottom edges, as every stored place was
-before anchoring, so older `state.json` entries read as the free places they
-were. Main remembers the spot per presentation (`state.json` `smart_buttons`:
+composer grows with a long prompt. Dropped anywhere else it is free:
+an offset from the pane's right and bottom edges. Main remembers the spot for every GUI Agent (`state.json`
+`smart_buttons.gui`:
 `{"anchored": "top" | "side", "along": px}` or `{"right": px, "bottom": px}`;
 absent is the default, anchored on the top edge), and a double-click between
 the pills (not on one) — or ⌥Home — puts it back; a drop on the default spot is the default and
@@ -2359,77 +2968,20 @@ episode. Nothing goes to an Agent that is not idle or has something queued,
 and one trigger at a time, in trigger order, so pushing is decided on the
 repository committing left. With no button offered and nothing switched on
 there is no box: only the bare bolt stands where the box would, shown while
-the pane is pointed at — an empty box with a bolt in its corner read as
-buttons that had failed to appear.
-
-**Continuing an Agent that is not idle.** A continue is a stop followed by a
-resume elsewhere, in this order: the new Agent is launched on the session
-first, and the one it replaces is stopped once the new one is running and
-written down. Stopping it stops its CLI where it stands, so the turn it is
-in (the tool call running and the answer not yet written to the session),
-a permission question it is waiting on, and any subagents and background
-tasks it started stop with it; a GUI Agent's messages DevHub still holds
-(queued behind a turn, open to change, or written and not yet taken) never
-reach the CLI. So the button is always there, and pressing it while the
-Agent is not idle asks first, on the same sheet and by the same rule as
-stopping it (`agentIsIdle`: working, background, waiting, error or not yet
-read all ask). The question is main's, not the page's: the continue request is
-answered with the question, and only its Confirm goes on. An idle Agent is
-continued without one. A GUI Agent's status counts DevHub's hold on the
-person's words for this: a message written and not yet answered is
-`working`, one held at the prompt is `waiting`.
-
-Which session the terminal is in is found from the Agent's own processes:
-the one tmux runs in its pane (`#{pane_pid}`, read with the Agent id the
-session carries) and every one under it, read on the Workspace's machine with
-`ps` (or `/proc` where there is no `ps`). Another terminal of the same CLI in
-the same Workspace is never taken for it.
-
-- **Claude** keeps a record of each process it runs as,
-  `<config>/sessions/<pid>.json` (`~/.claude`, or `$CLAUDE_CONFIG_DIR`),
-  whose `sessionId` is the session on screen: Claude 2.1.282 writes it at
-  start, rewrites it whenever the session changes inside the terminal
-  (`/clear`, `/resume`, a session it goes on in after a compaction), and
-  removes it on exit. The outermost Claude under the pane is the Agent's (a
-  Claude it runs is under it). It is the only source: DevHub adds nothing to
-  your Claude — no hook, no `--settings` — to find it out. A pane none of
-  whose processes has the record (Claude no longer running there, or a
-  Claude too old to keep one) is refused, saying where DevHub looked.
-- **Codex** has neither, so it is the rollout the Agent's Codex holds open
-  (`/proc/<pid>/fd`, or `lsof`): the file of the thread it is writing,
-  `rollout-<time>-<thread id>.jsonl`, whose first line says what started the
-  thread. Only its terminal mode's (`source` `cli`) counts, not a subagent's.
-  Codex keeps a thread it has left open too, so when it holds several, the
-  one written last is taken: a thread switched to with `/new` or `/resume`
-  counts from its first turn. A Codex that holds none (no turn yet) is
-  refused.
-
-Not adopted, and why: `claude --session-id <uuid>` names the session at
-start only and not after `/clear` or `/resume`, which the process's record
-follows anyway; no variable in the TUI's own environment names it (Codex
-sets `CODEX_THREAD_ID` for the commands it runs, and the environment another
-process can read, as `ps -E` shows it, is the one the TUI started with, which
-cannot follow `/clear`); the newest session file of the directory, or
-Codex's newest `cli` thread in it, belongs to whichever terminal wrote last,
-not to this Agent. A `SessionStart` hook given through `--settings`, which
-DevHub once added as a second source, is not one either: it writes only when
-a session starts, so it went stale when Claude went on in a new session
-without one (after a compaction) and then contradicted the process's record,
-and it put DevHub's hook into your Claude for something Claude already
-records.
+the pane is pointed at — an empty box with a bolt in its corner would read
+as buttons that had failed to appear.
 
 ## Resuming an earlier session
 
-An earlier session is taken up in three ways: **New Agent** (and Assign
+An earlier session is taken up in two ways: **New Agent** (and Assign
 Issue's agent step) offers the folder's earlier sessions under its new ones
-(below), **Continue in terminal** and **Continue in GUI** (above) start a new
-Agent on the session the first one is in, and **`/resume`** inside a GUI
-Agent (below) has that Agent go on with another session.
+(below), and **`/resume`** inside a GUI Agent (below) has that Agent go on
+with another session.
 
-**The agent picker.** New Agent's rows are "New Claude Session", "New Codex
-Session", … — one per profile, in the settings' order — and under them the
+**The agent picker.** New Agent's rows are 「新しいエージェント: …」, one per profile, in
+the settings' order, and under them the
 earlier sessions of each Claude, Codex or OpenCode profile that ran in the folder the
-Agent is for: "Claude Session: …", "Codex Session: …", newest first across
+Agent is for, newest first across
 profiles, each with its title (the precedence below), how long ago it last
 changed, and the git branch it was on when the CLI recorded one (Claude's
 `gitBranch`, Codex's `gitInfo.branch`). A session two profiles of one kind
@@ -2442,11 +2994,7 @@ folder's machine, with the profile's program and environment:
 project it belongs to, each with the directory it ran in, of which those of
 the Workspace's checkouts are offered) and, for the preview,
 `opencode export <session>` (its messages' text parts). OpenCode records no
-git branch for a session, so its rows have none. A terminal OpenCode's
-session — for Continue in GUI and a terminal restart — is the session of the
-Workspace's folder written last, taken only while an OpenCode runs in the
-Agent's pane: OpenCode keeps no record of which session a running TUI shows.
-With two OpenCode terminals in one folder, the one written to last is taken.
+git branch for a session, so its rows have none.
 
 - **Which folder.** The Workspace's own, on its machine, and every other
   worktree of its repository (`git worktree list`), including the ones
@@ -2469,9 +3017,9 @@ With two OpenCode terminals in one folder, the one written to last is taken.
   refuses the listing with git's reason, in the sheet's note, in `devhub
 --tell session list` and on the log (`[sessions]`), rather than listing this
   folder's sessions alone as if there were no other worktrees.
-- **Another worktree's session** says which, after its time: `topic
-(worktree widget_topic)`, or `old (worktree widget_old, removed — made
-again)`. A session is its checkout's work, on that checkout's branch, so
+- **Another worktree's session** says which, after its time, and that a removed
+  one is made again. A session is its checkout's work, on that checkout's
+  branch, so
   taking one goes on with it _there_, never in the Workspace the list was
   asked for (`sessionWorktree.ts`): that worktree's Workspace is opened (or
   focused) and a new Agent of the profile starts on the session in it. A
@@ -2499,8 +3047,7 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   nothing, so nothing is taken back; it is one notice
   (「このセッションを続けられません。」) with the obstacle's sentence and the
   program's detail in the journal. Any other failure of the resume (a
-  machine that does not answer) is reported by whoever asked; the New
-  Agent sheet no longer drops it.
+  machine that does not answer) is reported by whoever asked.
 - **A task's agent whose folder is gone** (`agent resume %T`, the task's
   pill) is listed by the one clone it was a worktree of, never by the
   folder itself: a folder that is not there has no real path and lists
@@ -2512,7 +3059,7 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   one table (`obstacleSaid`), never from the message. The pill reads the
   same check from the task's record: what the folder is (a file, or gone
   with no one clone to make it again) is asked of the filesystem once when
-  the agent stops (`TellService.folderObstacle`) and again when it is
+  the agent stops (`ResumeFolders.folderObstacle`) and again when it is
   resumed, which writes what it finds (`TaskAgent.folderGone`, dropped
   when the folder serves). Main reads `taskAgentObstacle` from the records
   and what it holds in memory — the profiles, the open workspaces, the
@@ -2521,16 +3068,18 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   each save of the state and whenever a record changes, and puts the
   answer on the board (`TaskAgentWire.obstacle`); drawing a pill never
   probes a folder. Such an agent reads 「停止中 ·
-  再開できない」, not 「再開可能」, with the obstacle's sentence in its
-  tooltip (and in the Sidebar row's facts). The pill can still be pressed,
-  since a tooltip is out of reach without a pointer: the press asks main,
-  which checks again and either resumes it (the obstacle has cleared) or
-  refuses with one notice carrying the sentence, and the pill stays where
-  it is. `agent resume %T` makes the same check first, so it refuses what
+  再開できない」, not 「再開できる」 (`model/stoppedAgent.ts` says every
+  stopped Agent), with the obstacle's sentence in its
+  tooltip (and in the Sidebar row's facts). The pill can still be pressed:
+  it opens the ended conversation, which carries the sentence. Where the
+  person can take the obstacle away (`obstacleYields`), its 「再開」 asks
+  main, which checks again and either resumes it (the obstacle has
+  cleared) or refuses with one notice carrying the sentence; where they
+  cannot, a new Agent in its Workspace is offered instead. `agent resume %T` makes the same check first, so it refuses what
   the pill says is in the way, and makes a removed worktree again on the
   branch the task's record names; it never goes by the branch the CLI last
   wrote in the session, which may be one checked out in another folder.
-- **Resumable is one fact** (statiolake/project-items#317): DevHub has the
+- **Resumable is one fact**: DevHub has the
   CLI's session id, the CLI resumes sessions, a profile of that CLI is
   configured and the folder is there or can be made again. Whether the
   CLI still keeps the session is asked of its own store by the id
@@ -2538,9 +3087,8 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   Codex rollout named for the thread — in the day's folder its UUIDv7 id
   names, and the days beside it, or in `archived_sessions`, never a walk
   of the tree; OpenCode's listing of the folder) — never by looking for it
-  in a listing, which offers only the newest few (`LISTED`): a member's
-  session older than those used to be refused as gone while the CLI still
-  had it. It is asked only when it matters: once when the agent stops (a
+  in a listing, which offers only the newest few (`LISTED`), and a member's
+  session can be older than those. It is asked only when it matters: once when the agent stops (a
   CLI that stopped before it wrote the session down keeps none), and again
   when the person or the leader resumes it. The answer is the task's
   record (`TaskAgent.sessionGone`), which the pill reads: drawing the
@@ -2564,20 +3112,20 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   `/resume` previews it.
 - **Not waiting.** The New rows are drawn at once; the sessions are read on
   the folder's machine after the sheet is up, and fill in as each profile's
-  listing answers, with a quiet "Earlier sessions — Reading…" row at the end
-  until they all have. A listing that fails says why in the sheet's note
+  listing answers, with 「以前のセッションを読み込み中…」 until they all have. A listing that
+  fails says why in the sheet's note
   (`sessions_unreadable`, or the profile's own refusal), and the New rows stay.
 - **Taking one.** Return starts a new Agent from that profile resuming the
   session (a launch that resumes, below), ⌥Return beside the editor,
   exactly as a New row does.
-- **Assign Issue** makes the folder before it asks which agent, and opens it
-  only once the agent is chosen. Its agent list also has a **Just open the
-  editor** row, after the New rows (so Return still starts the first
+- **Assign Issue** makes the folder before it asks which agent. Its agent list
+  also has an **エディタだけを開く** row, after the New rows (so Return still starts the
+  first
   profile): it opens the folder as the selected Workspace with its editor, and
   starts no agent and sends no Issue prompt. In "Where to work on
   owner/repo#128" the rows that create `feature/128-wip` (in a new worktree,
   or in the root checkout) come last, after the existing branch's rows and
-  "Open the root checkout as it is", so Return on the sheet as it opens never
+  「ルートのチェックアウトをそのまま開く」, so Return on the sheet as it opens never
   cuts a branch; `↑` from the top reaches them. This is the rule of every
   DevHub picker: a row that makes a branch is listed last and is never the
   default while any other row is there. Once the person picks a row of "Where to work
@@ -2591,12 +3139,12 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   `feature/acme/tracker#128-…` → `../<repo>_acme-tracker-128`), or the pull
   request's own number when the branch names none. A branch already checked
   out is found by git's record of which worktree holds it, whatever that
-  folder is called — the `../<repo>_feature_128-wip` folders earlier versions
-  made included. When `../<repo>_128` exists holding a different branch, or
-  is not a worktree at all, nothing is made and the reason is said. No Workspace is opened or selected and no editor
-  starts, so the keyboard stays in the picker. It then asks which agent with
-  New Agent's picker, word for word under the title "Agent for
-  owner/repo#128", about that folder by its path on its machine: New rows,
+  folder is called. When `../<repo>_128` exists holding a different branch, or
+  is not a worktree at all, nothing is made and the reason is said. A
+  worktree's Workspace has its row in the Sidebar from there on, which says how
+  far it is ([decisions/window.md](decisions/window.md), 8). It is not selected
+  and no editor starts, so the keyboard stays in the picker. It then asks which agent with
+  New Agent's picker, about that folder by its path on its machine: New rows,
   the folder's earlier sessions with their preview (read by cwd, as New
   Agent's are), ⌥Return. An existing worktree or the root checkout
   offers its sessions — the session that wrote a pull request is there when
@@ -2611,9 +3159,24 @@ again)`. A session is its checkout's work, on that checkout's branch, so
   nowhere to be fetched) is said under the branch question and no agent is
   asked about; a fetch that failed asks whether to start from the copy on disk
   first. An agent that cannot start is said under the agent question.
-  Escaping the agent question goes back to the branch question and opens no
-  Workspace; a worktree it created stays on disk, and the branch question
-  offers it as "Existing worktree" next time.
+  Escaping the agent question goes back to the branch question. A worktree it
+  created stays, with its Workspace among the rows (closing that asks whether
+  to delete the worktree, as any close does), and the branch question offers it
+  next time.
+- **Several at once in one clone** (`agent new --branch`, `workspace open
+--worktree`, Assign Issue, the picker's branch rows, a resume that makes its
+  worktree again) take turns (`main/shell/repositoryTurns.ts`): fetching, and
+  looking for a branch and making its worktree, are one at a time per clone,
+  which is its common git directory on its machine, whichever of its
+  checkouts was named. Those that came before a `git fetch` began share its
+  result, a failure included, so launches together fetch once; one that comes
+  while it runs gets the next. Two that want one branch get the one worktree.
+  A branch that has its worktree already is answered without a turn. A git
+  outside DevHub that holds a lock of the clone (a `git fetch` in a terminal)
+  is waited for, 15 s at most, and what it refused is run again
+  (`main/shell/gitContention.ts`); after that the launch is refused with the
+  lock's path, the git that may hold it, and what to do. DevHub deletes no
+  lock file.
 
 A launch that resumes is an ordinary launch whose arguments end with the
 terminal mode's resume: `--resume <session id>` or `resume <thread id>`. They
@@ -2669,14 +3232,15 @@ the Workspace's machine:
 - **Claude** has no listing command. It keeps each session as JSONL under
   `~/.claude/projects/<the directory, every non-alphanumeric character as
 ->/` (or under `$CLAUDE_CONFIG_DIR`, from the profile's environment or the
-  machine's). DevHub reads the newest 50 files there and never writes to
+  machine's; with `[claude] accounts`, under every listed account's,
+  `docs/multi-account.md`). DevHub reads the newest 50 files there and never writes to
   them. A title follows the Agent SDK's precedence for a session's display
   name: the latest name a person gave it (`custom-title`, from `/rename` or
   `--name`), else Claude's latest `ai-title`, else its first prompt. Codex's
   is likewise the thread's `name` when a person set one, else its `preview`.
 
 A listing that fails says why in the sheet instead of showing an empty list.
-The sheet lists **This project** first; **All projects** lists every
+The sheet lists 「このプロジェクト」 first; 「すべてのプロジェクト」 lists every
 directory's sessions, as the CLIs' own pickers do: every
 `<config>/projects/*` directory for Claude (newest 50 files across them, by
 modification time), and `thread/list` without `cwd` for Codex. Claude resumes
@@ -2709,7 +3273,7 @@ open.
   two servers. Its answer replaces the conversation with that thread's turns,
   and the next turn starts on it. A refusal is a notice, and the new server
   goes on with the thread the conversation was on. It is not `thread/resume`
-  on the server already running, as it once was: app-server keeps a thread
+  on the server already running: app-server keeps a thread
   it has open loaded after its client goes on with another one, and with it
   the thread's writer lock, so the thread left could not be reopened by any
   other Codex process — another Agent, `codex resume` in a terminal — while
@@ -2717,7 +3281,7 @@ open.
 
 Either way it is in the journal, so a restart of DevHub replays to the same
 conversation. The Agent's recorded profile still names what it was launched
-with; the conversation's session is the one Continue in terminal resumes.
+with; the conversation's session is the one it goes on with.
 
 **One Codex process writes a thread.** Codex (0.166) keeps one writer per
 thread across processes: the process that opens a thread holds an OS lock on
@@ -2728,7 +3292,7 @@ goes with its process — a lock file left behind holds nothing — so nothing o
 disk is ever removed for it. A Codex terminal falls back to showing such a
 thread read-only, so its `exit` frees nothing. A GUI Agent's app-server holds
 only the thread it is on (and that thread's subagents), and Stop ends it
-(the hang-up tmux sends, which a stdio app-server does not catch). A GUI
+(the hang-up its PTY's end sends, which a stdio app-server does not catch). A GUI
 Agent refused a thread another process holds says so, and what to do: close
 it there, then **再試行** on its toast.
 
@@ -2750,144 +3314,221 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   with `--resume <session id>` (a CLI that has named no session yet starts a
   new one); Codex's app-server is started again and resumes the same thread in
   its handshake (`thread/resume`), which draws nothing a second time.
-- A GUI Agent's transcript says 「セッションを再起動しました。」 where it happened, as one quiet
-  information line. Nothing the stopped CLI had going goes on: a call still
+- A GUI Agent's transcript says 「セッションを再起動しました。」 once the new CLI is
+  ready, as one quiet information line; a CLI that does not start says why
+  instead. Nothing the stopped CLI had going goes on: a call still
   running is marked interrupted, a question it asked closes, and its subagents
-  and background tasks end with it (_Unknown_). A message written to it and
+  and background tasks end with it (「不明」). A message written to it and
   not yet taken never reached it; messages DevHub still holds are written to
   the new CLI once it is ready.
 - It is what a conversation its CLI stopped is for — signed out, or refusing
   to start: after signing in, **再試行** on the failure's toast (or
   Restart Session) starts the CLI again, and the new CLI's start lifts the
   stop. The same session goes on.
-- A **terminal Agent** (Claude, Codex or OpenCode in its tmux pane) is restarted too,
-  by the same command, the same row menu item and the same chord. Its pane's
-  process is replaced in place (`tmux respawn-pane -k` on its `ag-<id>`
-  session), so the Agent's row, its session, its pane and the view attached to
-  it stay, and the round never sees the Agent end. The new CLI is the
-  profile's command, arguments and variables as a launch runs them, resuming
-  the session the CLI is in now — read from the pane's own processes, as
-  Continue in GUI reads it: Claude with `--resume <session id>`, Codex with
-  `resume <thread id>`, OpenCode with `--session <session id>`, in place of any session the profile's arguments or its
-  first launch picked. Once the CLI has exited the pane has no session to
-  read, and the session DevHub has on record for the Agent is the one it goes
-  on with — the one the session-meta keeper knows it runs, else the last its
-  task's record names, as `agent resume` goes on with. A CLI DevHub cannot
-  tell the session of and has none on record for (Codex before its first
-  turn, a Claude too old to keep its record) is not restarted: the restart is
-  refused with that reason, and nothing is killed — it never starts a new
-  conversation in its place. The
-  Workspace's terminals in the panes beside it are the Workspace's, and are
-  untouched.
 - When the Agent is not idle it asks first, on the same sheet and by the same
-  rule as Stop and Continue (`interruptsNothing`); an idle Agent, and one
+  rule as Stop (`interruptsNothing`); an idle Agent, and one
   whose CLI stopped itself, is restarted at once.
 - An answered question is over, whether or not what it asked for worked: a
   restart that failed says so, and the question is not left up to be
   answered a second time (main takes a confirmation once).
+- An Agent of a `custom` profile has no session: its command is started again
+  from the beginning, in the same terminal. Its state is never known, so it is
+  always asked about first, in words that say so.
 - Where it cannot be taken it is not offered, and asked for anyway (the
   chord, `/restart`) it is refused with why — one rule, `agentRestart`:
-  - A terminal Agent whose CLI has no sessions DevHub can resume (a Cursor
-    or custom profile): there is no session to start it again on.
   - The host lost: the host is what starts the CLI again. DevHub attaches
     again every round.
   - A protocol mismatch, or DevHub failing on what it read: DevHub stopped
-    reading the journal there, and would stop at the same line again. Continue
-    it in a terminal.
+    reading the journal there, and would stop at the same line again. Go on
+    with it by 「CLI をターミナルで開く」.
 
 ### Asleep when idle
 
 A GUI Agent's CLI that has nothing at all going on — no turn, question or
 permission prompt, held or unsent message, background task or shell,
-subagent or teammate, MCP sign-in, or usage-limit resume due — is stopped to
+subagent or teammate, MCP sign-in, usage-limit resume due or goal's check
+out, and no loop that comes before it would be worth stopping — is stopped to
 free its memory, and so is everything it started: the host reads the CLI's
 process tree (by parent pid, `processTree.ts`) before it sends the SIGTERM,
 and once the CLI has ended, stops what is still running of the tree
 (SIGTERM, 3 s, SIGKILL) — MCP servers, a tool's background shell, a dev
 server it set going detached. A CLI that ignores SIGTERM is killed the same
 way. The host then runs `sleep` in the CLI's place, with
-`{"type":"devhub_sleep"}` in the journal. The row, transcript and session
-stay, the row wearing an _Asleep_ badge beside its name and activity (the
-Agent's words are not replaced) until the CLI is started again, and nothing the stopped CLI ran is drawn as running.
+`{"type":"devhub_sleep"}` in the journal. The row, transcript and session stay
+(how the row says it: "Its program gone"), and nothing the stopped CLI ran is
+drawn as running.
 Whatever needs the CLI next (a message, a command, Restart Session) starts it
 again on the session as Restart Session does, and a message waits until it is
-ready. It happens at the first of:
+ready.
 
-- **The cache going cold.** A Claude GUI Agent falls asleep when its prompt
-  cache expires (the last response's time plus the TTL of its last cache
-  write), whatever the size of its context: from then on the next message
-  writes the whole prefix again whether the CLI was kept up or not, so
-  keeping it up buys nothing. One whose cache was already cold when it
-  became idle (it was waiting on the person, or at work in the background,
-  when it expired; a DevHub that was not running) falls asleep as soon as it
-  is idle. Not twice for the same cache: one started again for something
-  that took no turn waits out the limit below. A response that read or wrote
-  no cache (an error) leaves no expiry, and the limit decides.
-- **DevHub's compaction before the cache expires**, the step before that for
-  a large context. A Claude GUI Agent left idle is compacted by DevHub just
-  before its prompt cache goes cold (`[agents] auto_compact_before_cache_expiry`,
-  on by default: `auto_compact_lead_seconds` before the expiry, for a context
-  of at least `auto_compact_min_tokens`, default 100,000). When that
-  `/compact` turn ends and nothing is going on, it falls asleep at once. The
-  compacted conversation was never cached, and is small to cache again. One
-  that was busy when the compaction was due, or whose cache was already cold,
-  is not compacted, and falls asleep by the rule above.
-- **The limit.** `[agents] sleep_idle_after_seconds` (default 3600, an hour;
-  0 never: no sleep at all, by the cache or the compaction either) after the Agent last became idle,
-  whatever the CLI (Claude, Codex, OpenCode), however small the context,
-  whether its last turn succeeded or failed, managed or not, focused or
-  never, on this Mac or another machine. It is the only rule for a CLI that
-  reports no cache expiry (Codex, OpenCode). Every GUI Agent DevHub finds
-  running is followed by the round whether or not it was ever shown, so its
-  hour runs from the start.
-  When it becomes idle, DevHub records on the host, by the host's own clock,
-  the journal offset it became idle at and when (`idle` in the state
-  directory, `HostLink.markIdle`). A DevHub attaching again (after a restart
-  of DevHub) reads the journal to that offset and counts from the record
-  (`HostLink.lastActivity`), so neither the restart nor anything that changed
-  the journal since — the CLI's own lines, what DevHub writes on attaching —
-  starts the hour again; one past the limit falls asleep at once. With no
-  record of that idle period (a DevHub that ended before writing it) it
-  counts from the journal's last change, which is never earlier, and records
-  that. The timer is set for a minute at a time and the clock decides, so a
-  Mac that slept through the hour (whose timers do not count it) puts it to
-  sleep within a minute of waking. An Agent started again for something that
-  took no turn falls asleep again an hour later.
+One watcher decides when, and it watches one fact: the prompt cache's end
+(the last response's time plus the TTL of its last cache write, which a
+Claude GUI Agent reports). From then on the next message writes the whole
+prefix again whether the CLI was kept up or not, so keeping it up buys
+nothing. Just before the end — `[agents] auto_compact_lead_seconds` (60)
+before it, while the cache is still warm — it fires:
+
+1. **Compact, for a large context.** A context of at least
+   `auto_compact_min_tokens` (100,000) is compacted by DevHub first
+   (`[agents] auto_compact_before_cache_expiry`, on by default), reading
+   the prefix from the warm cache; the compacted conversation is small to
+   cache again. A conversation not moved on since its last compaction is not
+   compacted again.
+2. **Then sleep.** The CLI falls asleep when that `/compact` turn ends and
+   nothing is going on — or at once, below the threshold or with the
+   compaction off.
+
+One whose cache was already cold when it became idle (it was waiting on the
+person, or at work in the background, or in a long turn, when it expired; a
+DevHub that was not running) is due at once: too late to compact, it just
+falls asleep. A watcher that comes late (the Mac slept) does the same. The
+cache's end the watcher acted on is spent: one started again for something
+that took no turn has no cache end to watch, and falls back on the limit
+below. A response that read or wrote no cache (an error) leaves no expiry
+either.
+
+**The limit**, for a CLI with no cache end to watch — one that reports none
+(Codex, OpenCode), a Claude Agent never sent a message, or one started again
+on a spent end: `[agents] sleep_idle_after_seconds` (default 3600, an hour)
+after the Agent last became idle, however small the context, whether its
+last turn succeeded or failed, managed or not, focused or never, on this Mac
+or another machine. A Claude Agent with a cache end ahead of it does not
+use it. `sleep_idle_after_seconds = 0` turns sleeping off altogether, the
+cache's end included; the compaction is its own setting and still runs. Every
+GUI Agent DevHub finds running is followed by the round whether or not it was
+ever shown, so its hour runs from the start.
+
+When it becomes idle, DevHub records on the host, by the host's own clock,
+the journal offset it became idle at and when (`idle` in the state
+directory, `HostLink.markIdle`). A DevHub attaching again (after a restart
+of DevHub) reads the journal to that offset and counts from the record
+(`HostLink.lastActivity`), so neither the restart nor anything that changed
+the journal since — the CLI's own lines, what DevHub writes on attaching —
+starts the hour again; one past the limit falls asleep at once. With no
+record of that idle period (a DevHub that ended before writing it) it
+counts from the journal's last change, which is never earlier, and records
+that. The timer is set for a minute at a time and the clock decides, so a
+Mac that slept through the hour or the cache's end (whose timers do not
+count it) puts it to sleep within a minute of waking. An Agent started
+again for something that took no turn falls asleep again an hour later.
 
 An Agent waiting on the person (a question, a permission prompt) or running
 something in the background is not idle: stopping it would lose the prompt or
 the work. It stays up, and reads as waiting or in the background, never as
-idle; its hour starts once that is over. What runs in the background is the
+idle; its hour starts once that is over. The compaction asks less: a
+background task or an MCP sign-in does not stop it, only the sleep after it.
+What runs in the background is the
 one list the row and the composer show (`Transcript.backgroundTasks`: Claude's
 own `background_tasks_changed` and its teammates at work, Codex's subagents
-running), never what a call still says of a task: a call drawn _In the
-background_ whose task the CLI dropped from its list without a notification,
+running), never what a call still says of a task: a call drawn as in the
+background whose task the CLI dropped from its list without a notification,
 or a subagent that sits idle, keeps nothing up.
 
-A sleep that could not be done is never let go: the Agent shows _Idle CLI
-still running_ (`conversation_release_failed`) with why — the host could not
+What never ends by itself, a dev server above all, would so keep an Agent up,
+and its "Finished" notification back, for good. So it is said: an Agent of
+yours that has read as in the background for 10 minutes since its turn is
+notified once for that turn (`main/shell/agentNotifications.ts`, under
+`[general] notify_on_idle` like the others), naming what is left and where
+what runs is stopped; DevHub never stops it. "Finished" still comes when it
+ends. The same bound tells you of a CLI that says a task ended and then never
+takes the turn it owes on it: that one is said, here, on the row and in the
+list, to have ended with its result not received yet, never to run. A message
+of yours settles it: nothing is owed once the CLI rests after that turn. A
+task's member is the orchestrator's to watch, by the same 10 minutes
+([orchestrator.md](orchestrator.md), "Members: illegal waiting").
+
+A sleep that could not be done is never let go: the Agent shows 「待機中の CLI が動作中」
+(`conversation_release_failed`) with why — the host could not
 stop the CLI (tried again the next time it sits idle), or a stop left
 processes it started running even after SIGKILL, by pid. Stop (closing an
-Agent, or its Workspace) takes the same tree with the session, terminal
-Agents' too: what survives it fails the Stop with the pids.
+Agent, or its Workspace) takes the same tree with the session, a `custom`
+Agent's too: what survives it fails the Stop with the pids.
 
-Terminal Agents are not put to sleep: their CLI is the pane the person
+A `custom` Agent is not put to sleep: its command is the pane the person
 works in. A process that left the CLI's tree before it was read (double-
 forked, re-parented to init while the CLI ran) is out of reach.
 
+### Its program gone
+
+An Agent leaves DevHub only when it is closed: by the person, by an Agent
+allowed to, or by the Orchestrator's own clean-up. That its program is gone —
+the machine restarted, the tmux server was killed, somebody killed its window,
+the CLI exited or crashed — is not a close. The Agent stays in its pane and
+the Sidebar with its draft, its waiting messages and its settings, **asleep**,
+as one put to sleep for sitting idle is; what wakes that one wakes this one,
+and the CLI resumes the session. There is one difference: a sleeping CLI's
+host is still there to start it again, and here a new host is started on the
+same files (`REPLACE_SCRIPT`, as for a host that cannot start its CLI again).
+
+DevHub writes it down in the journal, once: `{"type":"devhub_over", …}` with
+how the host ended (`OVER_SCRIPT`, `hostOver.ts`), as it attaches or as the
+journal's stream ends. A replay then reads it where it happened, and one that
+slept as the machine went down needs no line: the journal ends on its sleep.
+
+**No CLI is started because of it**, at the launch or later, however many
+Agents there are. What starts one is a word to it:
+
+- **A message to an idle one** wakes it and goes, whoever it is from. Nothing
+  is said of a program that was taken away while nothing was going on, nor of
+  one that exited with 0. One that crashed is said once, in the conversation.
+- **A turn it was in the middle of is cut**, and the conversation says so. It
+  is not gone on with until somebody says to: 「続ける」 on its end, and on a
+  failed turn's, says it for the person (`goesOnFrom`); a permission or question it
+  waited on is closed, and what it ran in the background, subagents included,
+  is drawn as ended. The notification says that it was cut, not that it
+  finished, and the Agent's row in the Sidebar wears 「途中で停止」 until
+  its next turn starts (`stoppedAt`). One merely asleep wears no word: its
+  mark is in the quieter ink, and its tooltip says 「スリープ中」.
+- **What waited for that turn to end** — your messages in the list, and what
+  DevHub queued — does not go by itself now, and says so
+  (「次のメッセージと一緒に送信」): it was written for an Agent at work, perhaps
+  days ago. The next word to the Agent, Send now, or Restart Session sends it,
+  first and in order.
+- **A message written to the CLI that it never said it took** is not sent
+  again: it is back in the list as a failure that says so, for you to send or
+  remove.
+- **What DevHub was to do there later** does not go by itself either: going on
+  after a usage limit (the line at the end says so, and that a message goes on
+  with it), a loop or a goal (paused), a move to another account or to the API.
+  It is one rule, `Transcript.unasked`, after every kind of end, for a CLI at
+  work or idle, with DevHub there or away.
+- **One that never took a turn** has no session to resume, and starts a new
+  one.
+
+**A CLI that ends before it is ready** did not start: it is not installed, or
+refuses the session (its file is gone). Starting it again by itself would end
+the same way, so the Agent reads as stopped with the CLI's last words, keeps
+what waits, and starts again when you restart it (再試行).
+
+**Not known is not gone.** While the Agent's machine does not answer (an ssh
+host still starting, a sign-in that stands), the pane says that, as for any
+lost link, and whether its program is there is read once it does. Host files
+that are gone leave nothing to go on in: the pane says so, and that its
+session can be resumed in a new Agent.
+
+The Orchestrator treats one of its own the same: a member or the leader is
+asleep and is woken by what it is told next (`docs/orchestrator.md`, "Stopped members").
+DevHub's own sessions, a fork for a delivery above all, live only as long as
+the call that started them: one whose program is gone has failed, and is
+closed. A `custom` Agent is its program and goes with it.
+
 The cache is on the Agent's Sidebar row, on hover: under the row's leading
-text, a line that counts down as the box is up — _Cache: warm · 4m left (5m
-TTL) · auto-compact in 3m · hit 92% · misses 1_, drawn in the waiting colour
-in the last fifth of the TTL, or _Cache: cold · next message re-caches 48k
-tokens_. It comes from the conversation's own reading (`promptCache` on the
-Agent's wire, `ConversationReading.autoCompactAt` for the compaction due when
-`auto_compact_before_cache_expiry` is on) and is said nowhere else.
+text, a line that counts down as the box is up — whether it is warm, the time
+left of its TTL, the auto-compact due, the hit rate and the misses, drawn in the
+waiting colour
+in the last fifth of the TTL, or, once cold, how many tokens the next message
+caches again (`promptCacheFacts.ts`). It comes from the conversation's own
+reading
+(`ConversationReading.promptCache`, with `autoCompactAt` for the compaction due
+when `auto_compact_before_cache_expiry` is on), is told to the window beside
+the snapshot (`onPromptCaches`: it moves with every request to the model, and
+the snapshot is not another one for it), and is said nowhere else.
 
 ### Switching the profile
 
 Switching profiles is common, so it is one act on the Agent: **Restart
 Session from another profile of the same CLI** (Claude to Claude, Codex to
-Codex; statiolake/project-items#318). The same session goes on, in the same
+Codex). The same session goes on, in the same
 Agent: its pane, transcript, name, metadata and task stay; its label follows
 the new profile (`Claude Work 1`) unless it has a name of its own.
 
@@ -2908,8 +3549,7 @@ the new profile (`Claude Work 1`) unless it has a name of its own.
   command line's form takes the question as answered, so a running turn stops
   with it — it does not wait for the turn to end. A GUI Agent's host starts the
   new CLI under the same journal (the CLI is composed from the Agent's profile
-  at each start); a terminal Agent's pane is respawned with the new profile's
-  command.
+  at each start).
 - Refused before anything is asked or touched, in words that say what to
   do: a profile that is not configured; a profile of another CLI (a session
   goes on only under the CLI that keeps it, so that is a new Agent); a bare
@@ -2931,10 +3571,11 @@ the new profile (`Claude Work 1`) unless it has a name of its own.
 ## MCP servers (`/mcp`)
 
 `/mcp` in a GUI Agent opens DevHub's MCP panel, a sheet drawn like the other
-pickers: every MCP server the Agent's CLI reports, how it stands (Connected,
-Needs sign-in, Failed with its reason, Connecting, Disabled) and where it is
-configured (Claude's `scope`: `user`, `project`, `local`, `claudeai`,
-`managed`…; for Codex, the plugin it came with). Nothing about MCP is written
+pickers: every MCP server the Agent's CLI reports, how it stands
+(`STATUS_WORDS`, `McpPanel.tsx`; a failed one with its reason) and where it is
+configured, in the person's words (自分の設定, このプロジェクト,
+claude.ai のコネクタ, 組織の設定, from Claude's `scope`; a scope DevHub does
+not know, as Claude says it; for Codex, the plugin it came with). Nothing about MCP is written
 into the conversation itself. It is DevHub's own command, offered for Claude
 and Codex alike.
 
@@ -2944,16 +3585,20 @@ and Codex alike.
   Claude Agent also asks once it is up and after each turn, beside the
   statuses each turn's `system/init` reports), Codex's `mcpServerStatus/list`
   for the thread (every page). Plugins Claude says did not load are listed
-  under it.
+  under it. While the CLI is connecting to a server, which neither CLI says
+  the end of, the panel asks again by itself after 2, 4, 8, 16, 30, 30 and
+  30 seconds; after that the server's detail says how it stood last and offers
+  to ask again. One list is on its way at a time: asked for meanwhile, it is
+  asked for once more when that one is in.
 - **Actions** are only the ones the CLI has a documented request for, offered
   per server as it stands:
-  - _Reconnect_ — Claude: `mcp_reconnect` (`reconnectMcpServer(name)`).
+  - 「再接続」 — Claude: `mcp_reconnect` (`reconnectMcpServer(name)`).
     Codex has no per-server request; its `config/mcpServer/reload` reconnects
     every server, and the panel shows them all working until it answers.
-  - _Enable_ / _Disable_ — Claude: `mcp_toggle` (`toggleMcpServer(name,
+  - 「有効にする」 / 「無効にする」 — Claude: `mcp_toggle` (`toggleMcpServer(name,
 enabled)`). Codex keeps this in its config file, which DevHub does not
     write, so it is not offered.
-  - _Sign In…_ — for a server that needs it (Claude `needs-auth`; Codex
+  - 「サインイン…」 — for a server that needs it (Claude `needs-auth`; Codex
     `authenticationRequired`, or no sign-in yet), see below.
     A request the CLI refused is said in the panel's footer with the CLI's
     words, until the next action replaces it.
@@ -2964,7 +3609,7 @@ enabled)`). Codex keeps this in its config file, which DevHub does not
   on a pseudo-terminal, because Claude's command needs an interactive terminal
   when it cannot open a browser (over SSH it prints the authorization URL and
   asks for the redirect URL to be pasted back). The panel shows what it prints
-  as it prints it, its URLs as links that open in the default browser, and a
+  as it prints it, its URLs as links, and a
   line typed under it goes to its prompt — paste the address the browser ended
   on there if the command asks. On this Mac the command may open the browser
   itself. When it succeeds DevHub has the Agent reconnect that server, and the
@@ -2975,7 +3620,7 @@ enabled)`). Codex keeps this in its config file, which DevHub does not
 - **The browser's way back.** The authorization URL's `redirect_uri` is
   `http://localhost:<port>/…` on the machine the command runs on. For an Agent
   on an SSH host DevHub forwards that port from this Mac to the host for as
-  long as the command runs (`ssh -O forward -L <port>:localhost:<port>` over
+  long as the command runs (`ssh -O forward -L localhost:<port>:localhost:<port>` over
   the host's existing master), and cancels the forward when the command ends,
   whether it succeeded or not; the panel says it is forwarded. A local Agent
   needs no forward. A forward that cannot be made (the port is taken on this
@@ -3023,18 +3668,21 @@ restart of its CLI), the same for every kind of Agent, about two things:
     than being guessed around. Trusting it is what covers the project's hooks
     and the rest of its CLI configuration (`.claude/settings.json`, the
     non-MCP parts of `.codex/config.toml` and `opencode.json`).
+- **Each folder above it whose files that CLI loads too and that name code**,
+  as its own repository or folder, with what it would run
+  ([Folders above](#folders-above)).
 - **Each MCP server** the Agent's CLI would connect from the project's own
-  files, one row per server (`main/agent/mcpServers.ts`). Each CLI looks in
+  files, one row per server (`main/trust/mcpServers.ts`). Each CLI looks in
   its own places, checked on the CLI where it could be run:
 
-  | CLI      | Where its project servers come from                                                                                                                                               |
-  | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Claude   | `.mcp.json` in the folder and in every folder above it, up to `/`, past the repository's top (Claude Code 2.1.332: a `.mcp.json` above a repository is connected from inside it). |
-  | Codex    | `.codex/config.toml` in each folder from the repository's top down to the folder (Codex 0.172.0, `codex mcp list`); outside a repository, the folder's own.                       |
-  | opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` from the folder up to the repository's top (its documented lookup).                                                           |
-  | Cursor   | The folder's `.cursor/mcp.json`.                                                                                                                                                  |
+  | CLI      | Where its project servers come from                                                                                                                                                                                                                                                                                                                                       |
+  | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Claude   | `.mcp.json` in the folder and in every folder above it, up to `/`, past the repository's top (Claude Code 2.1.332: a `.mcp.json` above a repository is connected from inside it).                                                                                                                                                                                         |
+  | Codex    | `.codex/config.toml` in each folder from the repository's top down to the folder (Codex 0.172.0, `codex mcp list`); outside a repository, the folder's own.                                                                                                                                                                                                               |
+  | opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` in the folder and in every folder above it, up to the top of the work tree the `git` it runs finds, or up to `/` where that finds none (opencode 1.19.6: outside a repository, with no `git` on its PATH, or at a `.git` that is none). DevHub asks the same `git` the same thing, in the environment the Agent gets. |
+  | Cursor   | `.cursor/mcp.json` in the folder and, by its documentation, in parent directories; how far up it does not say, so every folder up to `/` is looked at but the home folder, whose file is the person's own for every project.                                                                                                                                              |
 
-  A server is trusted by its **identity** (`main/agent/mcpIdentity.ts`),
+  A server is trusted by its **identity** (`main/trust/mcpIdentity.ts`),
   never by its name or the file it is in, so one trusted once is trusted
   wherever it appears on that machine, and anything that changes what runs
   asks again:
@@ -3057,6 +3705,16 @@ restart of its CLI), the same for every kind of Agent, about two things:
     found as on that machine's PATH (real path and sha256), and the sha256 of
     script files its arguments name (`node ./server.js`).
   - **An HTTP server**: its URL and its headers' names.
+  - **Anything else the file says of a server**: each field DevHub does not
+    know, by its name and as it stands, with the script files it names. The
+    CLI reads the file itself and may do more with a field than DevHub knows
+    (Claude's `headersHelper` is a command), so it is on the question and part
+    of what is trusted. Only fields that say how long or how little (a
+    timeout, a list of the tools to use) are left out.
+
+  An entry with both a command and an address fails the start, saying which
+  to take out: which of them is used differs from CLI to CLI. So does one of
+  opencode's whose command or address is read from another file (`{file:…}`).
 
   Resolving never runs the server or installs anything: a registry is read,
   a file is hashed, an image is inspected; registry answers are kept for ten
@@ -3075,58 +3733,160 @@ restart of its CLI), the same for every kind of Agent, about two things:
   written. A server is remembered only together with the trust of its
   repository or folder.
 
-**One question, with checkboxes.** Everything every starting Agent needs is
-asked at once, on one sheet over the window (the `trust-review` modal,
-`main/shell/trustBroker.ts`): a checkbox per repository, folder and MCP server,
-each saying what it is, its exact path, its machine and which Agents wait for
-it — by the name each will have, since the question comes before the Agent is
-added (its start's `--name`, else the label DevHub gives it: the `launch_agent`
-effect's `name`); a server row shows what it runs, its package and what it resolved to (or
-its program and hash), its file, whether it changed since a server of that
-name there was trusted, and whether a waiting Agent can start without it.
-What arrives while the sheet stands (another Agent being restored, say) joins
-it, and what was checked stays checked; two Agents asking about the same
-repository or the same server share one row. **Nothing starts checked**: a
-person who presses Return without reading has trusted nothing, as the
-default _Don't Trust_ button of the native dialog this replaces had it, and a
-row that joins under a hand already on Return cannot be trusted by that
-keypress. _Trust selected_ is disabled until something is checked. Keys: the
-rows are one tab stop, Up and Down move between them, Space checks, Return is
-_Trust selected_, Escape (or a click outside) is _Cancel_, Tab reaches the
-active row's popup and then the buttons.
+### Folders above
+
+A CLI loads files of folders above the one it starts in, and what they name
+runs as the person. So trusting the folder is not enough where a folder above
+is not part of the same trust: that folder is on the question by its own name
+(`main/trust/codeAbove.ts`), with each file and what it would run. One already
+trusted, itself or by a parent grant, asks nothing; nor does one whose files
+name no code (a prompt, a rule, a model, a permission), or the home folder's
+own `.claude`, `.opencode` and `.agents`, which are the person's.
+
+What a start loads, its servers' files among it, is looked at in one command on
+the Agent's machine (`main/trust/projectFiles.ts`), however many folders are
+above.
+
+| CLI      | What of a folder above is looked at                                                                                                                                                                                                                                                                                                                                                                                                                                  | Seen on the CLI                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude   | `.claude/commands`, `skills` and `agents` (a shell command in the text, `hooks` or `mcpServers` in the frontmatter) and `.claude/workflows`, up to the repository's top; outside one, up to the home folder, or `/`.                                                                                                                                                                                                                                                 | Claude Code 2.1.357 lists all four from above, up to the folder with a `.git` (a linked worktree's too); a skill's shell command and the hooks of a command and a skill above ran when it was used. The hooks of `.claude/settings.json` above did not run: the folder's own alone are read. An agent's `hooks` and `mcpServers` are by its documentation.                                                                                                                                                                                            |
+| opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` (`plugin`, `formatter`, `lsp`, `shell`, a `command` with a shell command, a `provider` from a package that is not opencode's or the AI SDK's, `skills` from elsewhere, and a key DevHub does not know, said as 「DevHub が知らない項目」); `.opencode/plugin(s)`, `tool(s)`, and `command(s)` and `skill(s)` with a shell command; `.claude/skills` and `.agents/skills` likewise. As far up as for its servers. | opencode 1.19.6: a plugin above, named in `opencode.json` or in `.opencode/plugin`, runs as soon as `opencode acp` makes a session; a language server named above is started. All of it stops where its servers do, seen for the configuration, the commands and the skills in a repository (its top, a linked worktree's too), outside one, and without `git`. The rest is by its code.                                                                                                                                                              |
+| Codex    | Nothing: a layer above is loaded only when the repository's top is told as trusted, which DevHub does only when that is. The skills of `.agents/skills`, up to the repository's top, are loaded without any trust, and are text alone.                                                                                                                                                                                                                               | Codex 0.180.0 (`codex mcp list`): with the folder alone marked trusted, only its own layer loads. The skills are by its public code (`ext/skills/src/host_roots.rs`): nothing in one runs by itself, and the MCP servers one says it needs are installed only for OpenAI's own clients, which DevHub does not say it is.                                                                                                                                                                                                                              |
+| Cursor   | Nothing but its MCP servers.                                                                                                                                                                                                                                                                                                                                                                                                                                         | Not checked on the CLI. By its documentation, hooks are those of the project root's `.cursor/hooks.json`, and skills those of `.cursor`, `.agents`, `.claude` and `.codex` in the repository, whose scripts the agent runs. What it does not say, and DevHub so cannot know: which folder the project root is for an Agent started below a repository's top, and whether hooks or skills of a folder above are loaded. A folder the repository's trust does not cover (one it does not have) can so run hooks of the top that nobody was asked about. |
+
+Left unchecked, a folder above keeps the Agent from starting, and the refusal
+names the files: neither CLI can be told to pass over one folder's plugins,
+tools, commands or skills. Only when all it names are opencode's formatters and
+language servers does the Agent start, with each of them turned off by its name
+(so one of that name the folder itself has is off too), and DevHub says which.
+A file above that cannot be read, or a folder there that cannot be listed
+whole, fails the start, as a server's file does.
+
+### A folder that holds DevHub's own
+
+A CLI lets its Agent write in the folder it starts in. Where that holds one of
+DevHub's own folders (the home folder, `~/.config`), the Agent can change
+DevHub's settings, what it was allowed and its records
+(`main/trust/ownFolders.ts`: this DevHub's settings, data and state folders on
+this machine; `~/.devhub` and `~/.devhub-server` on every machine).
+
+- **Codex** is told to keep them read-only, and nothing is asked. A sandbox
+  policy cannot leave out a folder within a writable one, but a permission
+  profile can: a Codex started in such a folder, and no other, is given one of
+  DevHub's, `permissions.devhub`, Codex's own `:workspace` with those folders
+  `"read"`. Its thread starts on it (`default_permissions` in place of
+  `sandbox_mode`), since a goal's turn is Codex's own, and a turn on Auto names
+  it (`permissions`, an experimental field of `turn/start`, so DevHub greets
+  that one with `experimentalApi`). What `[sandbox_workspace_write]` gives
+  (network, more folders, no `/tmp`) is in the profile too: DevHub asks that
+  Codex what its configuration comes to (`config/read`,
+  `codex/workspaceWrite.ts`), once before the question, without the project's
+  own, and once the folder is trusted with it. So a turn put on Auto there has
+  them as well, where elsewhere choosing Auto leaves them out. Tried on codex
+  0.180.0 on Linux, with a server in the model's place: the folder is written in
+  and those are not, through a link too, and after a turn on another mode. On
+  macOS it is by its public code. Full Access has no sandbox, there or anywhere.
+- **Every other CLI**, a Codex without such profiles (before 0.134; 0.128.0
+  tried) or that does not say what it has, and one whose own arguments name an
+  approval policy and no `sandbox_mode`: the folder's question says it in one
+  line, with those folders. Claude's deny rules do not bind a command run
+  outside its sandbox, and the others have none. A folder trusted before without
+  that line is asked about once more, and the answer remembers which folders it
+  named (`told` in `folder-trust.json`).
+- A Workspace that is itself one of them is opened to be written in: Codex may,
+  and the question says it.
+
+### The question
+
+**One question, for everything that waits.** Everything every starting Agent
+needs is asked at once, on one sheet over the window (the `trust-review` modal,
+`main/shell/trustSheet.ts`): each repository, folder and MCP server with what it
+is and its exact path; then, on the warning's ground, what it runs or uses of
+the machine (a server's command, its package and what it resolved to, or its
+program and hash; when a server of that name there was trusted as something
+else, which of these changed, each as it was trusted and as it is, a hidden
+value only said to have changed; what a dev container's first build runs and reaches,
+[container-workspaces.md](container-workspaces.md)); then its machine, which
+Agents wait for it by name (or the Editor, asked to read a folder's settings
+files, [language-servers.md](language-servers.md)), its file, and whether a
+waiting Agent can start without it. Nothing of it is folded or cut: a sheet
+taller than the window scrolls whole, its buttons after all they are about. The
+line above the buttons says what goes on once it is trusted: only what waits
+now.
+
+**One thing is trusted by the button that names it** (「このフォルダを信頼」; with
+a folder above chosen in its popup, the button says that it is everything under
+that), and Cancel is the filled button. **Several are checkboxes, and nothing
+starts checked**: 「選択したものを信頼」 is disabled until something is. What arrives
+while the sheet stands (another Agent being restored, say) joins it: what was
+checked stays checked, one thing alone becomes a row that is not, and a sheet
+that has had several keeps its boxes. Two Agents asking about the same
+repository or the same server share one row. The keyboard starts on neither a
+row nor a button, where Space and Return do nothing: a person who types without
+reading has trusted nothing and refused nothing, and what joins under a hand
+already on Return cannot be trusted by that keypress. Keys: the rows are one tab
+stop, Up and Down move between them, Space checks, Return is 「選択したものを信頼」,
+Escape (or a click outside) is _Cancel_, Tab reaches the active row's popup and
+then the buttons.
+
+Behind the sheet each waiting Agent has a question of its own in the register
+of questions (`docs/native-picker.md`, "A question is words"), so `pane asks` lists who
+waits and for what. `pane answer` does not answer it: only the sheet does, row
+by row, in DevHub's window.
+
+**What each way the sheet goes means.**
+
+| The sheet                                                                                         | Each Agent waiting                                                                                                             |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 「選択したものを信頼」                                                                            | is told yes for the rows checked, and no for the other rows that were on it                                                    |
+| _Cancel_, Escape, `C-c`, a click outside                                                          | is told no to the rows that were on it                                                                                         |
+| the Agent is closed                                                                               | is gone, and the rows only it asked go with it; with the last of them, so does the sheet. The others wait on                   |
+| DevHub takes it down (another sheet of the kind takes its place), or there is no window to ask in | is told that nobody answered: it does not start, nothing is remembered, and opening it again asks again                        |
+| the window is closed                                                                              | waits on: closing hides the window, and the sheet is there when it comes back. So is it when the window's page is loaded again |
+| DevHub quits                                                                                      | has no answer, and nothing is remembered: started again, it asks again                                                         |
+
+An answer is about what was on the sheet as the person pressed. A row that
+joined in that moment was never seen: it is asked on a sheet of its own, and
+is nobody's no. Agents that start in different folders of one repository
+share its row, so the parent picked on it may not be above every one of them.
+One it does not cover is granted nothing by it, and is asked for its own folder
+with a row of its own.
 
 **A start waits for the answer.** The launch that asks is not timed out
-while the question stands (`operationDeadline.ts`: the bound on a deferred
+while its own question stands (`operationDeadline.ts`: the bound on a deferred
 operation is for one nothing completes, and this one ends when the person
 answers), so `devhub --tell agent new` waits for it and answers with the
-running Agent, or with the refusal when nothing was trusted. A start that
-repeats one still waiting — the same `--name`, or with none the same
-profile, in the same Workspace — is refused, naming the Agent id the first
-will have, rather than made a second Agent once the person answers. While
-the question stands, every other Agent start waits behind it (starts are
-made one at a time, `creatingAgent`).
+running Agent, or with the refusal when nothing was trusted. The Agent is in
+the Sidebar and in `agent list` meanwhile (`launching`), so a caller that
+asked can see it is still waiting. Other Agents start past it.
 
 **Trusting everything under a folder.** A repository or folder row has a
-popup: _This repository_ (or _This folder_), or _Everything under …_ for each
+popup: 「このリポジトリ」 (or 「このフォルダ」), or 「… 以下をすべて」 for each
 folder above it (its real path's ancestors, never `/`). Checked with a parent
 chosen, it is remembered as a **parent grant**: every repository and folder
 whose real path (symlinks resolved, on the machine, before matching) is that
 folder or beneath it, matched by whole path segments (`~/work` does not cover
 `~/workshop`), on that machine only (the same path on an SSH host is not
 covered). A row on the sheet that such a choice covers is checked by it and
-says _Covered by “Everything under …”, chosen for …_. A parent grant covers
+says which choice covers it. A parent grant covers
 repositories and folders, and so their hooks; it never covers an MCP server,
 which is still asked about one by one. Parent grants can also be added in
-Settings ▸ Trust.
+設定 ▸ 信頼.
 
 **What an unchecked row does.** A repository or folder left unchecked, or
 _Cancel_, is a refusal: that Agent does not start, its pane says what was not
-trusted, and opening it again asks again. A server left unchecked is **left
+trusted, and opening it again asks again (a folder above may be left out
+instead: [Folders above](#folders-above)). A server left unchecked is **left
 out** of that start when the Agent's CLI can be started on only some of its
 servers, and the Agent starts without it, saying app-wide which servers were
 left out; it is a refusal where the CLI cannot (Cursor). Nothing is
 remembered for a no; the answer holds for that open of the Agent (its CLI's
 restarts keep the same servers out), and the next open asks again.
+
+**Reading is not starting.** A conversation DevHub kept is read from its
+host's files whether or not its folder is trusted; the question comes when its
+CLI is started again. Refused then, what was said to it stays held and says
+why, and is sent when the person asks for it again.
 
 How each CLI is started (`withProjectTrust`, `canStartWithout`), each checked
 on the CLI:
@@ -3155,9 +3915,15 @@ on the CLI:
   server `disabled` while the others stay enabled.
 - **opencode**: `OPENCODE_CONFIG_CONTENT={"mcp":{"<name>":{"enabled":false}}}`
   in its environment, merged into one the profile already sets. Checked on
-  opencode 1.19.6 (`opencode mcp list`): the server shows disabled, the
-  others connect. A profile whose `OPENCODE_CONFIG_CONTENT` is not a JSON
-  object requires every server.
+  opencode 1.19.6 with a marker per server, for a server named in each of the
+  four project files (`opencode.json(c)`, `.opencode/opencode.json(c)`): in a
+  session of `opencode acp`, and in `opencode mcp list`, which shows it
+  disabled, the server is never started, and the one beside it is. A formatter or
+  language server of a folder above is turned off beside them, by
+  `{"disabled":true}` (checked with `opencode debug lsp diagnostics`: the
+  language server named above runs without it and not with it). A profile whose `OPENCODE_CONFIG_CONTENT` is not a JSON
+  object, or is a secret (which takes the place of what DevHub sets),
+  requires every server.
 - **Cursor**: `--trust --approve-mcps`, only ever with every server trusted:
   it approves a project's servers all at once or not at all, and its own
   per-server approvals (`agent mcp enable`) are kept in its config for every
@@ -3171,11 +3937,10 @@ fails the start instead of being trusted unseen.
 DevHub does not mark a folder trusted for Codex or approve a server for Cursor
 on the person's behalf in their own config: those remain each CLI's own, after
 DevHub's. What is remembered is in `folder-trust.json` beside `state.json`
-(mode 0600), with when each was granted. A terminal Agent (a `custom`
-profile, or one carried on in a terminal) is not asked by DevHub: the CLI
-asks itself there.
+(mode 0600), with when each was granted. For an Agent of a `custom` profile
+DevHub asks nothing: a command that has such a question asks it itself.
 
-**Settings ▸ Trust** lists every remembered decision as a tree, one group per
+**設定 ▸ 信頼** lists every remembered decision as a tree, one group per
 machine: its parent grants, each with the repositories and folders it also
 covers stepped in under it, then the repositories and folders no parent
 covers; then that machine's MCP servers, each with its identity (the package
@@ -3185,14 +3950,15 @@ The inspector shows the selected one exactly, with what
 covers it. A filter narrows the list by anything shown. `+` adds a parent
 grant without an Agent asking: a machine (this Mac, or an SSH host with an
 open Workspace), and a folder on it, chosen by typing its path or browsing its
-folders; DevHub resolves it to its real path there and refuses `/`. _Revoke_
-(or `−`) forgets one at once and writes the file; an Agent already running
+folders; DevHub resolves it to its real path there and refuses `/`. 「取り消す」 (or
+`−`) forgets one at once and writes the file; an Agent already running
 keeps running, and the next open of an Agent's host it covered asks again.
 Everything is reachable from the keyboard: the list is one tab stop moved
 with the arrows, the folders are buttons.
 
-**From the grants of before.** What the earlier versions of
-`folder-trust.json` remembered is not honored any more. A version-1 grant of
+**Grants in an older form of the file.** What versions 1 and 2 of
+`folder-trust.json` remembered of a folder or a whole configuration is not
+honored. A version-1 grant of
 a folder (kept, settled or not, as a folder "granted before"), and an
 approval of a folder's whole MCP and hook configuration from version 1 or 2
 (kept unexpanded in version 3 as `legacyConfigs`), are dropped when DevHub
@@ -3202,6 +3968,40 @@ folder, and its servers, are asked about again at the next open of an Agent
 there: dropping a grant only ever asks more. The repository, folder, parent
 and server grants of versions 2 and 3 are kept as they are; one showing no
 time is from before DevHub recorded when.
+
+### DevHub's own git in a folder not trusted
+
+A repository's configuration and its hooks can name programs for git to
+start. In a trusted folder they are used, as in a terminal. In one that is
+not trusted (or not known to be), DevHub's git runs as if the repository
+named none: your own `~/.gitconfig` and the machine's hold as ever, and where
+they say nothing, git's default does. It is one rule for every git DevHub
+runs in a folder (`main/shell/gitGuard.ts`); git that you, an Agent or an
+extension's own program runs is not DevHub's, and is as it was.
+
+What does not work there until the folder is trusted:
+
+- a file that needs the repository's filter (Git LFS set up in the repository
+  alone, say) may show as changed;
+- a new worktree is made without the repository's hook;
+- the repository's own credential helper, ssh command and proxy are not used,
+  and a remote that names its own program is reached by HTTP(S) and `git:`
+  only;
+- a submodule is left alone: uncommitted changes inside it are not counted,
+  and it is not moved along when DevHub switches the branch.
+
+Each such folder is listed in 設定 ▸ 信頼 with what is not used there and
+「信頼を確認…」, from the first git that ran without it until the folder is
+trusted (`main/shell/gitTrust.ts`). A standing note says it once for a folder,
+across restarts, with the same question and 「今はしない」
+(`docs/window-and-pages.md`); the message of a git that failed says it too.
+Trusting takes effect at once. It needs git 2.31 or newer on the machine: an
+older one is run only for what starts no program (the branch, the worktrees,
+the remotes), and otherwise refused, saying so.
+
+What the rule does not cover: whoever can write the folder at the very moment
+git runs, and a trusted folder that something else (a container it is mounted
+in) can write.
 
 ## Permissions follow the mode DevHub starts Claude on
 
@@ -3214,6 +4014,45 @@ and deny rules still apply. DevHub only answers the requests the CLI sends. In
 appears for them. The composer's Permissions picker shows the mode the
 session reports and changes it for this session; a CLI started again (Restart
 Session, a rewind) is on its starting mode again.
+
+## Commands that always ask
+
+Some commands are put to you before they run, even in Auto: those of
+`[agents] ask_before_commands` in `settings.toml` (設定 → 一般 →
+エージェント), built in as `ssh`, `scp`, `sftp`, `rsync` and `mosh`. It is a
+question, never a block, and the ordinary one: the permission card in the
+conversation, which an Agent the orchestrator manages raises as an escalation
+on the board. An entry is how a command starts, so `git push` can be one; an
+empty list asks for none. An Agent has the list as it was when it was
+started. A list that cannot be read (not a list, or an entry that is not
+the plain first words of a command) asks before more, never fewer: the
+whole built-in list and every entry of yours that reads, until the list is
+rewritten; the notice says so.
+
+DevHub keeps no rule of its own: it hands the list to the CLI in the CLI's
+own published terms, or not at all.
+
+| CLI         | Asked | How, or why not                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | yes   | `--settings` with a `permissions.ask` rule for each, `Bash(ssh *)`. Such a rule asks in `auto` and `bypassPermissions` too; in `dontAsk`, which asks nothing, Claude refuses the command instead.                                                                                                                                                                                                                                  |
+| Codex       | no    | A `prompt` rule goes to the automatic reviewer in Auto, not to you, and rules are read from files only, never from the command line. The rule that does reach a person (`prompt-user`) is taken only from the machine's managed `requirements.toml`, and by app-server only for a client on its experimental interface, which DevHub does not use.                                                                                 |
+| Antigravity | no    | `agy acp` reads its permission rules from `~/.gemini/antigravity-cli/settings.json` only: `agy --settings … acp` checks them and then does not use them (run with 1.5.32), and ACP has no request for rules. DevHub does not write that file. A rule you put there yourself is kept, `"permissions": { "ask": ["command(ssh)"] }`, and its question reaches you as any other, unless an `allow` rule there names the same command. |
+| The others  | no    | DevHub hands them none.                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+Settings lists, under the field, the profiles the list does not reach.
+
+- A profile whose arguments give Claude `--settings` as inline JSON keeps it:
+  DevHub's rules are added to it, since Claude reads only the last
+  `--settings`. One that names a **file** is left as it is and not covered;
+  put the rules in that file.
+- A rule reads the command as the Agent writes it. Claude sees through `&&`,
+  pipes, `$(…)`, variable assignments, `timeout`, `nohup` and the like, and a
+  full path (`/usr/bin/ssh`); it does not see an `ssh` inside `bash -c '…'`, a
+  script, or another program that connects by itself (`git push` over SSH,
+  Ansible). The list is a checkpoint for the usual case, not a security
+  boundary.
+- `rsync` between two local folders asks as well: a rule reads how a command
+  starts, not where it goes.
 
 ## What has been checked against the real CLIs
 
@@ -3255,8 +4094,6 @@ Session, a rewind) is on its starting mode again.
     - `session/load` replaying a session, and `session/resume` going on with
       it from a second CLI (Restart session);
     - `session/resume` of a session that is gone.
-  - The terminal screens the OpenCode profile's status is read from are
-    captures of the same version (`agent/detect/opencodeScreens.fixture.ts`).
   - **Read from the ACP specification only, not checked**: what needs an
     account. That is how a refusal for want of sign-in reads (taken to be
     ACP's `auth_required`, or an error whose words say so, and shown with
@@ -3274,8 +4111,8 @@ Session, a rewind) is on its starting mode again.
     takes no message to cut at.
   - Offered for OpenCode as for Claude and Codex: the earlier sessions in
     New Agent and Assign Issue (with their preview), `/resume`, `/restart`,
-    Rewind, Continue in terminal and Continue in GUI, a terminal Agent's
-    Restart Session, the session's name and metadata kept for the picker, and
+    Rewind, the CLI in a terminal on the session, the session's name and
+    metadata kept for the picker, and
     reopening a closed Agent on its session. `/compact` is OpenCode's own
     (ACP's prompt runs it), sent as written.
   - **Not offered for OpenCode, because neither ACP nor OpenCode's CLI has a
@@ -3295,7 +4132,7 @@ Session, a rewind) is on its starting mode again.
       DevHub only as a refused turn.
     - A message sent into a running turn: ACP takes one prompt at a time, so
       it is held until the turn ends.
-    - Token usage reports (the Tasks screen's Tokens view): DevHub reads them
+    - Token usage (the Token Manager): DevHub reads it
       from Claude's and Codex's own session files; OpenCode's sessions are in
       its database, which DevHub does not read.
 - **Any ACP agent** (`kind = "acp"`): driven end to end — the real host,
@@ -3309,9 +4146,16 @@ Session, a rewind) is on its starting mode again.
   One real agent's handshake is a capture: Google's Gemini CLI 0.71.1
   (`gemini --acp`, from npm, signed out), whose `session/new` is refused with
   `auth_required` and read as not signed in, naming its four sign-in methods
-  (`acp/realAgent.test.ts`, `acp/fixtures/`). **Antigravity
-  itself (`agy acp`) has not been run against DevHub**; see [Any ACP
-  agent](#any-acp-agent-antigravity).
+  (`acp/realAgent.test.ts`, `acp/fixtures/`). Another is Antigravity's
+  (`agy acp` 1.5.32), up to an open session and its modes; no signed-in turn
+  of it has been run; see [Any ACP agent](#any-acp-agent-antigravity).
+- **Commands that always ask** were run through the real Claude Code 2.1.354
+  with a stand-in for the model that asks for the command: `auto`,
+  `bypassPermissions` and `dontAsk`, a compound command, a full path and
+  `bash -c`, as "Commands that always ask" says of each. Antigravity's rules
+  were run the same way through `agy acp` 1.5.32, in its `default` mode.
+  Codex's were read in its source (`main`, 2026-12-21, and `rust-v0.175.0`),
+  not run.
 - **SSH Agents** have not been checked on a real remote host.
 
 ## Any ACP agent (Antigravity)
@@ -3322,8 +4166,7 @@ Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.co
 There is no code for any one such agent: the one ACP adapter
 (`main/agent/conversation/acp/adapter.ts`) that reads OpenCode and Cursor
 reads it, and it is known by what it says of itself in `initialize`
-(`agentInfo`). An `acp` profile is GUI only (its command draws no screen),
-and both `command` and `args` are required as written: DevHub adds nothing.
+(`agentInfo`). Both `command` and `args` are required as written: DevHub adds nothing.
 
 ### Google Antigravity
 
@@ -3352,16 +4195,89 @@ store and name it in `secret_env` (`secret_env = { NAME = "devhub://local/<name>
 `docs/secrets.md`). What
 variable Antigravity reads a key from is not something DevHub has checked.
 
-**Not checked against the real Antigravity.** What DevHub knows of it is
-Google's documentation (read through search results: `antigravity.google`
-could not be fetched from where this was written) and the ACP registry's
-entry and protocol probe of 2026-12-12 (`antigravity-acp` 1.5.29:
-`initialize` answers with protocol version 1, `loadSession`, `session/list`,
-`session/fork` and `session/resume`, and the sign-in method type `agent`;
-`session/new` signed out answers `auth_required`). The binary was not run
-here. So a signed-in session, its turns, tool calls, permissions, modes and
-config options are read only as the ACP specification describes them; expect
-a notice where it differs.
+**The mode its sessions start in** is `[agents.antigravity] mode`
+(`default`, `accept-edits`, `plan` or `auto`; built in: `auto`, as for Claude
+and Codex). `agy acp` opens every session in its `default` mode, whatever
+`--mode` or its own `agentMode` says, and keeps no mode with a session, so
+DevHub asks for the mode (`session/set_mode`) as each session opens, before
+any message, a restarted one included. It knows Antigravity by the name it
+gives itself in `initialize`, as the quota does (below); another `acp` agent
+keeps the mode it opens in, since its modes are its own. Antigravity offers
+`auto` only where it can sandbox commands and to accounts that have it.
+Where it does not, DevHub asks for nothing: the session stays in the mode it
+opened in, and a warning in the conversation says so.
+
+**Not checked against a signed-in Antigravity.** What DevHub knows of it is
+its real `agy acp` 1.5.32 (the ACP registry's binary), run without an
+account up to an open session, its modes and its config options, and a turn
+of one command with a stand-in for the model; its changelog; Google's
+documentation (read through search results: `antigravity.google` could not be
+fetched from where this was written); and the ACP registry's entry and
+protocol probe of 2026-12-12. It offered no `auto` there, so that id is the
+changelog's (1.5.25 and before: "`auto` and `accept-edits` modes" of `agy
+acp`) and the CLI's own refusal of it by name, not one seen offered. The rest
+is read as the ACP specification describes it; expect a notice where it
+differs.
+
+### Antigravity's quota
+
+DevHub reads Antigravity's plan quota as it reads Claude's and Codex's
+([Usage limits in the Sidebar](#usage-limits-in-the-sidebar)): the same
+reader, the same readout, the same Sidebar row and tooltip, named
+_Antigravity_.
+
+**Which profile is Antigravity.** An ACP profile's command is free-form, so
+DevHub never reads it for a name. The agent says what it is itself: the
+`agentInfo.name` of its answer to ACP's `initialize` (the protocol's field
+for programmatic use). Antigravity's ACP server says
+`Antigravity ACP Server` (`agy acp` 1.5.32). At start, DevHub starts each
+`acp` profile in Settings' order — its command _with_ its arguments, since
+they are what start the ACP server — sends `initialize` alone, which opens no
+session (and answers signed out too), and stops it; the first that says it
+is Antigravity is the one read, as the first profile of a kind is for Claude
+and Codex. A profile is asked once per start of DevHub; one whose command is
+not on this Mac, or that does not answer within 30 s, is passed over, and the
+log says so (`[devhub] usage reader antigravity: …`). With no ACP profile that
+is Antigravity, nothing is read and the readout does not list Antigravity at
+all (Claude and Codex are always listed).
+
+**What is read.** `<the profile's program> usage --json`: the Antigravity
+CLI's documented command for account quota without starting a conversation
+("Model quotas (/usage)", CLI reference; 1.5.22 and later). No model is
+called. One process per reading, read whole once it has ended; only exit
+code 0 is a reading. Each bucket of each group (`command.data.groups[]`, a
+pool of models such as _Gemini Models_ or _Claude and GPT models_) is one
+window, named by its length and its pool — `5-hour Gemini Models`,
+`7-day Claude and GPT models` — so the tooltip labels it as it labels
+Claude's per-model weeks. Used is `1 − remaining_fraction`; a bucket without
+`remaining_fraction` (count-based, or no figure) has no percentage, never 0
+or 100; a `reset_time` of the epoch is no reset; a group with no buckets is
+informational and has no window. Any other shape is a failure, said with
+where it did not match. An Antigravity whose `agentInfo.version` is older
+than 1.6.1 is never started with `usage`: before 1.6.1 a headless
+`agy usage` opened `/dev/tty` and started `tmux` for terminal probes, and on
+macOS concurrent token refreshes across `agy` and `agy acp` could sign the
+other sessions out — what a reading every minute beside live Agents is — and
+a CLI older than 1.5.22 may take `usage` for a prompt. The readout says so,
+with `agy update`. Its stdin is closed at once: it is sent nothing. Signed out, the CLI says
+`Please sign in to view account usage` (exit code 1), and that is the
+failure the tooltip quotes.
+
+It is read every 60 s whatever the reading says: each reading is a start of
+the CLI beside the live `agy acp` Agents that share its sign-in. No Agent's
+report moves Antigravity's readout: only the reader reads it. None of its
+windows counts toward the orchestrator's saving threshold or a profile's
+usability: each is one pool of models, which, full, stops only those models,
+as Claude's per-model weeks do.
+
+**Not checked against a signed-in Antigravity.** The `initialize` answer, the
+help and the signed-out failure were read from the real `antigravity` 1.5.32 binary
+(the ACP registry's, run with an empty home); a signed-in
+`agy usage --json` was not. Its shape is the CLI changelog's
+(`remaining_fraction`, `remaining_amount`, `reset_time`, left out when
+absent) and a published sample's. What it answers for a Gemini API key
+sign-in (Google's docs: the command is not available then) is not known,
+and is read as whatever failure it says, not as 「プランの上限なし」.
 
 ### What is mapped to what
 
@@ -3375,7 +4291,7 @@ a notice where it differs.
 | `plan`, `available_commands_update`, `current_mode_update`, `config_option_update`, `usage_update` | The plan, slash commands, Mode, Model and Effort pickers, and context and cost under the composer.                                                                                                 |
 | `session/request_permission`                                                                       | DevHub's permission card with the agent's own options; answered there or with `devhub --tell agent answer`, as any other.                                                                          |
 | `session/cancel`                                                                                   | Stop (interrupt).                                                                                                                                                                                  |
-| `session/set_mode`, `session/set_config_option`                                                    | The Mode, Model and Effort pickers.                                                                                                                                                                |
+| `session/set_mode`, `session/set_config_option`                                                    | The Mode, Model and Effort pickers; the mode Antigravity's sessions start in.                                                                                                                      |
 | `session/resume`, where advertised                                                                 | Restart session going on with the session; without it, a new session, with a warning saying so.                                                                                                    |
 | The agent exiting                                                                                  | As for every GUI Agent: a notice naming the Agent, the exit code and the end of its stderr.                                                                                                        |
 
@@ -3400,8 +4316,7 @@ answered with JSON-RPC's `-32601`, so the agent is never left waiting.
   no past sessions of an agent it knows nothing of, and ACP has no request
   that takes turns back. `session/list`, `session/load` and `session/fork`
   are not used.
-- **Continue in terminal**, a terminal profile, and status from a screen:
-  the command is a protocol server.
+- **The CLI in a terminal**: the command is a protocol server.
 - **DevHub's own additions**: the `/devhub` skill, the link instructions and
   the orchestrator's charter are not given to an `acp` agent (ACP v1 has no
   request for instructions that every agent takes), so it does not know the
@@ -3416,9 +4331,10 @@ answered with JSON-RPC's `-32601`, so the agent is never left waiting.
 
 ## Usage limits in the Sidebar
 
-The foot of the Sidebar says how much of Claude's and Codex's rate limits is
-used: one slim row per CLI — its name, a bar, the percentage and when that
-window resets, _12% (until 16:50)_ — for its shortest window, by the length
+The foot of the Sidebar says how much of Claude's, Codex's and — with an ACP
+profile that is Antigravity ([Antigravity's quota](#antigravitys-quota)) —
+Antigravity's rate limits is used: one slim row per CLI — its name, a bar, the percentage and when that
+window resets — for its shortest window, by the length
 the CLI gives it (Codex's `windowDurationMins`, Claude's by its key): the
 five-hour one over the seven-day one, and a window of no known length last.
 No window is required: a plan without a five-hour limit (Claude's Ultra)
@@ -3428,22 +4344,23 @@ date alone in the reader's locale (_10/3_) when further off; an unknown reset
 has no parenthesis, and a narrow column cuts the parenthesis before the
 percentage. When the shown window's last reading has passed its reset, the
 window has started again — the account reports an unstarted window as nothing,
-so that old reading is what stays — and the row says so, faded, _0% (reset)_,
-rather than turning to a longer window. The row's bar and numbers are quiet grey until 75%, orange to
+so that old reading is what stays — and the row says so, faded, 「リセット済み」, rather
+than turning to a longer window. The row's bar and numbers are quiet grey until
+75%, orange to
 90%, red beyond — by the strictest of the CLI's windows (a reset one counting as
 empty), not only the shown one; when the colour comes from another window, a small caption under
-the bar names it by the CLI's label (_Approaching 7-day limit_, _7-day limit
-nearly reached_). The rows share one grid, so every CLI's bar has the same
+the bar names it with its own figure (_週間枠 81%（上限に接近）_, _週間枠
+96%（上限にほぼ到達）_), since the row's figure is of the shown window. A
+window has one name wherever the person meets it (`usageWindowWords`). The rows share one grid, so every CLI's bar has the same
 width and edges whatever the words beside it. On the collapsed rail the words
 go and the bars stay. The tooltip draws every window each CLI reports — Claude's
 five-hour, seven-day and per-model weeks, whichever the plan has
 (`unifiedWindows` of its `rate_limit_event`, `get_usage`'s `rate_limits`),
-Codex's `primary` and `secondary`, named by their length (`5-hour`, `7-day`)
-and, for a per-model week, its model (`7-day Opus`) — as a
-labelled bar with the percentage and its reset (_Resets in 2h 10m · 16:40_,
-or the date alone, _10/3_, when over twelve hours away), worked out by the tooltip as it opens. A reading
-whose reset has passed is history: faded, and said to be (_nothing reported
-since_).
+Codex's `primary` and `secondary`, named by their length and, for a per-model
+week, its model (`usageWindowWords`) — as a labelled bar with the percentage and
+its reset (how long until it and the time of day, or the date alone when over
+twelve hours away), worked out by the tooltip as it opens. A reading
+whose reset has passed is history: faded, and said to be (「以降の報告なし」).
 
 The numbers come from two places, merged per window in main. **DevHub asks
 the accounts itself**, in the background (`main/shell/usageReaders.ts`): one
@@ -3462,15 +4379,16 @@ and `model_scoped`'s per-model weeks, by their `display_name` — already
 0–100 with the reset as an ISO time; one that is null or has a null
 `utilization` is a window the plan does not have, and is left out, as
 the CLI's own `/usage` leaves it out. The keys and their lengths are one
-table (`CLAUDE_WINDOWS`, `claude/decode.ts`) both of Claude's sources read. Codex's is `codex app-server`, sent
+table (`CLAUDE_WINDOWS`, `claude/usageWindows.ts`) both of Claude's sources read. Codex's is `codex app-server`, sent
 `initialize`/`initialized` and per reading `account/read` and, for a ChatGPT
 sign-in, `account/rateLimits/read` (the request Codex's own TUI polls) — the
-same `RateLimitSnapshot` as the notification. Neither is ever sent a message
-or a thread, so no turn and no model call happens. They are read at start and
+same `RateLimitSnapshot` as the notification. Antigravity's is
+`agy usage --json` (see [Antigravity's quota](#antigravitys-quota)). None is
+ever sent a message or a thread, so no turn and no model call happens. They are read at start and
 then on Codex's TUI rule, by the most used window of the last reading: every
 60 s, 30 s from 75%, 15 s from 90%, 5 s from 99%; Claude's experimental
 endpoint stays at 60 s until a window reaches 90% (then 15 s, and 5 s from
-99%). While no DevHub window is shown, or the machine is idle or locked, the
+99%); Antigravity's stays at 60 s whatever it reads. While no DevHub window is shown, or the machine is idle or locked, the
 wait is at least ten minutes; a window shown or
 focused, or the machine back, ends that wait. **And the running GUI Agents
 report** the same limits — Claude's `rate_limit_event`, Codex's
@@ -3479,8 +4397,8 @@ while an Agent of that CLI moved the readout within the cadence is skipped,
 for at most ten minutes since the reader's own last attempt (an Agent's
 report can name one window only, and only the reader reads the extra usage).
 The readout says one freshness per CLI, whichever source it came from: when
-its limits were last read, and whether by the reader or by an Agent (_Updated
-14:02 by an Agent · 3 min ago_). An Agent's report counts only when it moves
+its limits were last read, and whether by the reader or by an Agent (「14:02
+にエージェントが更新 · …」). An Agent's report counts only when it moves
 the readout to a newer reading, since a usage event repeats the
 conversation's last limits with each token count and a replayed journal says
 old ones again. Both go through one
@@ -3491,19 +4409,23 @@ sparse updates) keeps that window as last seen.
 
 A sign-in with no plan limits — Claude's `rate_limits_available: false`, a
 Codex API key or Bedrock — is a state, not a failure: with no window read, the
-row says _No plan limits_ in place of a bar (nothing on the rail), and the
+row says 「プランの上限なし」 in place of a bar (nothing on the rail), and the
 tooltip says why. A profile whose command is not on this Mac starts no reader,
 and the tooltip says that instead. A reading that fails — its process will not
 start or stops, the CLI refuses the request, answers in a shape DevHub does
 not read (checked strictly, because `get_usage` is experimental), or does not
-finish within 30 s (the process is killed) — says so once as a notice (_DevHub
-could not read a CLI's usage limits_, with the reason) and is tried again at
+finish within 30 s (the process is killed) — says so once as a notice
+(`usage_unreadable`, with the reason) and is tried again at
 the usual cadence, then after 2, 5 and 10 minutes, staying at 10, until a
-reading succeeds; the next failure after that is said again. Retries are silent. Claude answering that it could not fetch the limits just
+reading succeeds; the next failure after that is said again. Retries are silent.
+The reason, in the notice and in the tooltip, is DevHub's sentence in Japanese,
+with what the CLI itself said quoted in it and named as the CLI's
+(`（Claude: …）`); the log has it as DevHub and the CLI wrote it. Claude answering that it could not fetch the limits just
 now (`rate_limits: null`) is no reading and no failure. Claude's request is
 sent with `skip_behaviors`, so the CLI does not scan session history for
-recommendations the readout never shows. The readout goes on with what GUI Agents report meanwhile. A CLI nothing has read says so in the tooltip (_Not read
-yet_) rather than showing zero, and while neither has anything to say nothing
+recommendations the readout never shows. The readout goes on with what GUI
+Agents report meanwhile. A CLI nothing has read says so in the tooltip (「未取得」)
+rather than showing zero, and while neither has anything to say nothing
 is drawn. The conversation itself shows no rate limits, except when one has
 stopped it (below).
 
@@ -3512,56 +4434,74 @@ stopped it (below).
 When a usage limit stops a GUI Agent's turn, DevHub goes on with it by
 itself once the limit has reset. Which turns count is each CLI's own
 documented word, read by its adapter onto the turn's end
-(`TurnEndEntry.limit`):
+(`TurnEndEntry.stopped`):
 
 - **Claude**: the turn's answer is the API's `rate_limit` error (the
   `error` of the `assistant` message, the SDK's `SDKAssistantMessageError`),
   or the turn failed (`result.is_error`) after a `rate_limit_event` whose
   `status` was `rejected`. The reset is that event's own `resetsAt`, the
-  window `rateLimitType` names; without one, the reset of a window the
-  events report as used up (100%).
-- **Codex**: the turn failed with `codexErrorInfo` `usageLimitExceeded`. The
-  reset is that of the window `account/rateLimits/updated` reports as used
-  up; a report that comes after the turn ended still fills it in.
+  window `rateLimitType` names; it is on the turn's end.
+- **Codex**: the turn failed with `codexErrorInfo` `usageLimitExceeded`,
+  which names no reset.
+
+Where the CLI said none of the stop itself, the reset is that of a window it
+reports as used up (100%) and not reset by then (`limitReset`), one reported
+after the turn ended included. That is read once for a stop, as the window
+says another once it has reset, and is what the Agent's reading gives the
+accounts and the billing. Else the reset is that of a window the CLI's usage
+readout has used up, or the time its words name (_try again at 5:18 AM_, _in 2
+hours_): the reading a task's member is gone on with by too (`limitResetAt`).
+Words count from when DevHub saw the turn end, so they say nothing of a turn it
+only read back after a restart; the CLI's own time, come later, replaces them.
 
 A turn the person stopped is never a limit. While such a turn's end is the
 last thing in the conversation — nothing running, written, held or asked
 since — the conversation stands stopped at the limit, and a quiet line at
-its end says what DevHub will do: _Rate limited — resuming at 16:50_ (the
+its end says what DevHub will do, or why nothing (its program ended, "Its
+program gone"): 「レート制限中 — 16:50 に再開」 (the
 time as the Sidebar gives it, within twelve hours; the short date and time
-further off) with **Cancel**. Thirty seconds after the reset (the CLI's clock
+further off), beside 「続ける」, which goes on at once. The page's notice says the
+same with **キャンセル**, and is in the notification history once put away. Thirty seconds after the reset (the CLI's clock
 and this Mac's differ), DevHub writes `[agents] resume_after_limit_message`
 (default _続けて_) through the conversation's one send, as the person's: it
-is drawn as their bubble, marked _Sent automatically after the limit
-reset_, and can be rewound to like their own. Nothing is written sooner
+is drawn as their bubble, marked 「上限のリセット後に自動送信」, and can be rewound to like
+their own. Nothing is written sooner
 than thirty seconds after the line appeared.
 
 One rule ends it: anything that moves the conversation on — the person's
 words, a turn the Agent starts on its own, Restart session, a rewind,
-`/resume`, the Agent stopped, closed or continued in a terminal — leaves the
-stop no longer standing, and the resume goes with it; so does Cancel. A
-limit whose reset the CLI did not say is not resumed, and the line says so
-(_not resuming by itself: the CLI did not say when the limit resets_), as it
-does for one whose reset had already passed when DevHub read it; **Dismiss**
-puts either away. A write that fails is said on the line (_could not
-resume: …_, with a warning's weight) and is not tried again.
+`/resume`, the Agent stopped or closed — leaves the
+stop no longer standing, and the resume goes with it; so does キャンセル. A
+limit whose reset nothing says is not resumed, and the line says so, as it
+does for one whose reset had already passed when DevHub read it; 「閉じる」 puts
+either away. A write that fails is said on the line, as an error, and is not
+tried again.
 
-It survives a restart of DevHub. What was decided about each Agent's last
-stop — its turn end, the journal offset it first stood at, and when the
-message is due or that it is over — is kept in `limit-resumes.json` beside
-`state.json` (`main/agent/conversation/limitResume.ts`), and goes when the
-Agent does. The next DevHub replays the journal and picks the recorded stop
-up again: at the same time, or thirty seconds after start when the time
-passed while it was down; an earlier stop the replay passes on the way is
-history, and a stop after it (one that happened while DevHub was down) is
-new. Settings → General → Agents turns it off (`[agents]
+A task's member goes on when the Orchestrator has a place for it, not by the
+clock (`LimitResumer.whenTold`), and its line says so
+([orchestrator.md](orchestrator.md), "Usage limits").
+
+An Agent moved to another account or to the API stands at a limit that is not
+the new one's (`RestartOptions.limitLifted`): the same message goes at once
+when its CLI is back, whether or not DevHub was to go on after the reset. It
+goes through the conversation's one send like all others, so what the person
+wrote meanwhile goes in its place.
+
+It survives a restart of DevHub. What was decided about a stop — its turn
+end, and when the message is due or that it is over — is a line of DevHub's
+own in the Agent's journal, beside its goal's and its loop's
+(`main/agent/conversation/ownLines.ts`). The next DevHub reads the journal
+back, and only then looks at the stop that stands at its end: it is gone on
+with at the same time, or thirty seconds after start when the time passed
+while DevHub was down; one nothing was decided about (it happened while
+DevHub was down) is new. 設定 → 一般 → エージェント turns it off (`[agents]
 resume_after_limit = false`) and sets the message, which may not be empty;
 turned off, a resume already shown is not written when it comes due.
 
 ## Voice input
 
 **Off by default.** Voice input needs a speech model of about half a
-gigabyte, which is not in the app. Turn it on in Settings → General →
+gigabyte, which is not in the app. Turn it on in 設定 → 一般 →
 音声入力, or just press the microphone (or ⌘⇧M): either way DevHub first asks,
 in a sheet that states the model (`Whisper small`, `ggml-small.bin`), its size
 (about 466 MiB), where it is downloaded from (`huggingface.co`), where it is
@@ -3581,7 +4521,7 @@ the URL and the model's hash are pinned in `product.json`, the file is
 hashed before it is used and deleted if it does not match
 (`docs/bundled-binaries.md`, "The one exception").
 
-Settings → 音声入力 → モデル chooses between `small` (the default) and
+設定 → 一般 → 音声入力 → モデル chooses between `small` (the default) and
 `large-v3-turbo` (q5_0, 547 MiB: more accurate, much heavier); choosing one
 that is not on the Mac asks and downloads it the same way. Turning voice
 input off asks whether to keep the model or delete it to free the space;
@@ -3590,7 +4530,7 @@ While voice input is off or its model is missing, main refuses to start the
 recogniser or a dictation (`main/voice/voiceSetup.ts`, `voiceIpc.ts`).
 
 The microphone beside Send dictates into the composer. Click it, or press
-**⌘⇧M** in the field, and speak; click or press it again to stop. What you
+**⌘⇧M** (`field:dictate`; Ctrl+Shift+M on Windows and Linux) in the field, and speak; click or press it again to stop. What you
 say is transcribed **on this Mac while you speak**: the words of the phrase
 you are saying show, lighter and in italics, under the field and are
 corrected as more is heard; when you pause, the phrase goes into the field at
@@ -3608,7 +4548,9 @@ in the accent colour flowing right to left (under Reduce Motion, a still
 level meter along the box's bottom edge); while it finishes the last phrase
 it pulses. A microphone that does not open within ten seconds is given up on
 and said so, and in a build with no recogniser pressing the button says
-why.
+why. A recogniser that cannot read its model says to delete the model in
+Settings and download it again; one that does not answer in time says to
+speak in shorter pieces and, on `large-v3-turbo`, to choose `small`.
 
 The small label beside it is the language Whisper listens for: **日本語**
 (the default), **English** or **Auto**, cycled by clicking and remembered on
@@ -3636,11 +4578,11 @@ no, the button says so when pressed; allow it in System Settings → Privacy &
 Security → Microphone.
 
 **What it costs.** The model is 466 MiB on disk once downloaded, and nothing
-in the app: it used to be bundled, which made the app about 0.49 GB bigger
-for everyone, dictating or not. The programs are about 9 MB. It was `large-v3-turbo` (q5_0, 547 MiB) for its Japanese, which was
-too heavy to run as often as streaming does; `small` is several times
-cheaper per pass, and its Japanese is decent for dictation — the same model
-the author's podcast-maker transcribes with. f16 rather than a quantised
+in the app, which would be that much bigger for everyone, dictating or not.
+The programs are about 9 MB. It is `small` and not `large-v3-turbo` (q5_0, 547
+MiB), whose Japanese is better: that one is too heavy to run as often as
+streaming does, and `small` is several times cheaper per pass, with Japanese
+decent for dictation. f16 rather than a quantised
 `small` because it is the one whisper.cpp publishes a hash for, and a
 quantised model this size is not clearly faster on Metal.
 Settings offers turbo for a person who wants its accuracy.
@@ -3658,25 +4600,22 @@ the programs in `dist/whisper` (or `DEVHUB_WHISPER_DIR`), so run
 `scripts/build_whisper.py` once to dictate there; voice input then downloads
 its model like the app does, or, for local work, `scripts/build_whisper.py
 --model ggml-small.bin` (or `DEVHUB_WHISPER_MODEL`) puts a verified model
-beside the programs, which is used instead and downloads nothing. A `dist/whisper` built
-before streaming dictation has no `devhub-whisper-server`; dictation still
-works with it, but transcribes only when you stop — run
-`scripts/build_whisper.py` again to get the live words.
+beside the programs, which is used instead and downloads nothing. A `dist/whisper`
+without `devhub-whisper-server` still dictates, but transcribes only when you
+stop; `scripts/build_whisper.py` builds both programs.
 
-**How it runs.** The Agents page records (`getUserMedia`, echo cancellation
+**How it runs.** The page records (`getUserMedia`, echo cancellation
 and noise suppression on), brings the samples down to 16 kHz 16-bit mono as
 they come, and streams them to main four times a second (at most five
 minutes). Main keeps `devhub-whisper-server` running with the model loaded,
 listening on 127.0.0.1 only, on a port and under a random path it chooses —
 the path is the key to every route — and built without network code, so it
 can fetch nothing; it runs with half the cores (2 to 4) and flash attention.
-Each dictation is cut into utterances as it arrives, the way podcast-maker
-does: an energy test per 20 ms frame with hysteresis — 200 ms above a start
+Each dictation is cut into utterances as it arrives: an energy test per 20 ms frame with hysteresis — 200 ms above a start
 threshold begins one, 400 ms below a lower end threshold ends it — with
 300 ms of audio kept either side, anything shorter than 0.8 s dropped, and
 one that runs 10 s without a pause cut at its quietest point. The thresholds
-follow the noise floor of the last three seconds, capped at podcast-maker's
-fixed ones. While an utterance is spoken it is transcribed from its start
+follow the noise floor of the last three seconds, under a fixed cap. While an utterance is spoken it is transcribed from its start
 when the recogniser is idle and at least a second more has come in — greedy,
 no temperature fallback — and that is the tentative text; when it ends it is
 transcribed once more, on its own, with the fallback, and committed — it
@@ -3725,27 +4664,29 @@ One transcription runs at a time. See `shell/conversation/dictation.ts`,
 
 ## Troubleshooting
 
-- **The pane says "Connecting to the Agent…" and stays there.** The sidebar
-  shows the Agent as unknown. Check whether its host is alive: its tmux
-  session is on the profile's socket (`tmux -L devhub ls` for the installed
-  app, `devhub-<profile>` for another profile), and
-  `~/.devhub/agents-<tag>/<id>/` has `pid` and no `exit`. A host that is gone
-  is reported as the Agent ending. A live host that DevHub cannot follow
+- **The pane says it is connecting (接続中) and stays there.** The sidebar
+  shows the Agent as unknown. Check whether its host is alive: its PTY is a
+  window of the tmux session `devhub-pty` on the profile's socket
+  (`tmux -L devhub list-windows -t devhub-pty` for the installed app,
+  `-L devhub-<profile>` for another profile), and
+  `~/.devhub/agents-<tag>/<id>/` has `pid` and no `exit`. An Agent whose host
+  is gone reads as asleep. A live host that DevHub cannot follow
   should be reported over the pane as the host being lost. If it is not,
-  that is a bug: report it with the host directory's file listing. Continue
-  in terminal still works, because the session is in the CLI's own storage.
+  that is a bug: report it with the host directory's file listing. 「CLI を
+  ターミナルで開く」 still works, because the session is in the CLI's own
+  storage.
 - **"Protocol mismatch".** Note the path and CLI version in the detail, and
-  use Continue in terminal to keep working. Updating DevHub, or pinning the
+  use 「CLI をターミナルで開く」 to keep working. Updating DevHub, or pinning the
   CLI to the version DevHub knows, fixes it.
 - **A notice about an event DevHub does not know.** Nothing is wrong with
-  the conversation. The notice carries the event as the CLI printed it
-  (_Event as received_), which is what a bug report needs, and each kind of
+  the conversation. The notice carries the event as the CLI printed it, which is
+  what a bug report needs, and each kind of
   event is said once, however often it arrives. Its level follows one rule:
   - An event _beside_ the conversation, which the CLIs add with new versions
     — a Claude `system` event of a subtype DevHub has never heard of, a
     Codex notification of a method DevHub has never heard of — is a quiet
-    information line, _claude 2.1.0 reported "…"_ or _codex … reported `…`_.
-    The CLI is telling DevHub something about itself; the conversation's
+    information line. The CLI is telling DevHub something about itself; the
+    conversation's
     content does not arrive this way, so nothing of it is missing.
     Every system subtype and line type claude 2.1.328's schema names is
     known (`decodeOtherSystem` in `claude/decode.ts`): a few are said in a
@@ -3758,17 +4699,17 @@ One transcription runs at a time. See `shell/conversation/dictation.ts`,
     over by its prefix. Only a subtype newer than that falls to this line.
   - An event that may _be_ the conversation — a Claude line of a type,
     stream event, delta or content block DevHub has never heard of, a Codex
-    item of a type the protocol does not name — is a warning, _… DevHub
-    does not know_: something the Agent said or did may not be drawn.
+    item of a type the protocol does not name — is a warning: something the
+    Agent said or did may not be drawn.
   - An event DevHub knows that arrives broken — a line that is not JSON, a
     known event without a field DevHub reads, a system event with no
     subtype — is not a notice at all for Claude: it is a "Protocol mismatch"
     (above). For Codex it is a warning, said once per kind, and the
     conversation goes on; a word Codex added to a status or kind DevHub reads
     is information, said once per place.
-- **The Agent ended by itself.** The notice has the exit code and the end of
-  `err`. A CLI that is not on the host's `PATH` shows up here as `command not
-found`, exactly as it would for a terminal Agent.
+- **「… は起動の途中で終了しました」.** The CLI ended before it was ready; under
+  it is the end of `err`. A CLI that is not on the host's `PATH` shows up here
+  as `command not found`. Put it right and press 再試行.
 - **For a bug report,** the host directory has everything: `out` is what the
   CLI printed, and `in.log` is what DevHub wrote. **Both contain the
   conversation**: your messages, file contents and command output. Read them
@@ -3786,10 +4727,36 @@ The Agent Client Protocol and Antigravity, read on 2026-12-13:
   started as `antigravity acp --process-per-session`), `AUTHENTICATION.md`,
   and `.protocol-matrix/latest.json` of 2026-12-12 —
   <https://github.com/agentclientprotocol/registry>
+- Antigravity CLI, "Model quotas (/usage)" —
+  <https://antigravity.google/docs/cli/commands/usage/> (`agy usage`,
+  `--json`, 1.5.22 and later; not with a Gemini API key), read through
+  search results on 2026-12-21; the CLI's `CHANGELOG.md`
+  (<https://github.com/google-antigravity/antigravity-cli>: `agy usage` in
+  1.5.22, `remaining_fraction` and `remaining_amount` left out when absent
+  in 1.5.28, informational groups in 1.5.30; headless `agy usage` no
+  longer opening `/dev/tty` or starting `tmux`, and concurrent macOS token
+  refreshes no longer signing other sessions out, in 1.6.1); `antigravity usage --help`
+  and `initialize` of the registry's `antigravity` 1.5.32 binary (its
+  sha256 as the registry gives it), run signed out on 2026-12-21
+- Antigravity CLI, "Agent permissions" (`permissions.allow` / `ask` / `deny`,
+  `command(…)`) — <https://antigravity.google/docs/cli/permissions/>, read
+  through search results on 2026-12-21; its `CHANGELOG.md` for Auto mode in
+  `agy acp`, and saved rules honoured there from 1.5.30
 - Antigravity CLI, "ACP server (agy acp)" —
   <https://antigravity.google/docs/cli/acp/>, and its command reference —
   <https://antigravity.google/docs/cli/reference/> (read through search
   results only: the site could not be fetched from where this was written)
+
+_Commands that always ask_ rests on these, read on 2026-12-21:
+
+- Claude Code, "Configure permissions" and "Choose a permission mode" —
+  <https://code.claude.com/docs/en/permissions>,
+  <https://code.claude.com/docs/en/permission-modes> (an ask rule prompts in
+  auto mode; what a Bash rule matches)
+- openai/codex: `codex-rs/app-server/README.md` ("Managed human command
+  checkpoints"), `codex-rs/core/src/exec_policy.rs` (which files rules are
+  read from), `codex-rs/config/src/state.rs` (`config_folder`: none for the
+  command line's settings), `codex-rs/ext/guardian-reviewer/src/routing.rs`
 
 A goal (_A goal_) rests on these, read on 2026-12-21:
 

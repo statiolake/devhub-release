@@ -7,13 +7,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NOTICE_WORDS, noticeDetail, type NoticeWords } from "./noticeWords.js";
+import { NOTICE_WORDS, noticeDetail, type NoticeLine } from "./noticeWords.js";
 
 /** Stands for an argument: content, which is not the sentence's own text. */
 const ARGUMENT = "【内容】";
 
-/** The names a sentence may say in Latin letters: products and DevHub's own features. */
-const NAMES = ["DevHub", "API", "Compact"];
+/**
+ * What a sentence may say in Latin letters: products and DevHub's own
+ * features, and what the person types in the composer.
+ */
+const NAMES = ["DevHub", "API", "CLI", "Compact", "/goal", "/loop"];
 
 /** What the provider said, as a kind that carries it is given it. */
 const PROVIDER =
@@ -23,7 +26,7 @@ describe("the sentences of a transcript notice", () => {
   it.each(Object.entries(NOTICE_WORDS))(
     "%s is a Japanese sentence with no program text; the provider's words, where it carries them, are quoted unaltered and apart",
     (_, make) => {
-      const said = (make as (...content: string[]) => NoticeWords)(
+      const said = (make as (...content: string[]) => NoticeLine)(
         ...Array.from({ length: make.length }, () => ARGUMENT),
       );
       let own = said.text.replaceAll(ARGUMENT, "");
@@ -33,7 +36,7 @@ describe("the sentences of a transcript notice", () => {
       // A kind either carries the provider's words or it does not: one that
       // does takes them last, and quotes exactly them, outside its sentence.
       if (said.quoted === undefined) return;
-      const carried = (make as (...content: string[]) => NoticeWords)(
+      const carried = (make as (...content: string[]) => NoticeLine)(
         ...Array.from({ length: make.length - 1 }, () => ARGUMENT),
         PROVIDER,
       );
@@ -46,7 +49,7 @@ describe("the sentences of a transcript notice", () => {
     const carrying = Object.entries(NOTICE_WORDS)
       .filter(
         ([, make]) =>
-          (make as (...content: string[]) => NoticeWords)(
+          (make as (...content: string[]) => NoticeLine)(
             ...Array.from({ length: make.length }, () => ARGUMENT),
           ).quoted !== undefined,
       )
@@ -79,7 +82,6 @@ describe("the sentences of a transcript notice", () => {
         "subagentStopRefused",
         "threadNotContinued",
         "toolDenied",
-        "turnNotStarted",
         "undoRefused",
       ].sort(),
     );
@@ -88,22 +90,25 @@ describe("the sentences of a transcript notice", () => {
   });
 
   it("an adapter says only the table's sentences (its notice takes no other text)", () => {
-    for (const adapter of ["claude", "codex", "acp"]) {
-      const source = readFileSync(
-        join(
-          import.meta.dirname,
-          "../main/agent/conversation",
-          adapter,
-          "adapter.ts",
-        ),
+    const sourceOf = (file: string) =>
+      readFileSync(
+        join(import.meta.dirname, "../main/agent/conversation", file),
         "utf8",
       );
-      // The one place an entry is made takes the table's type.
-      expect(source, adapter).toMatch(/words: NoticeWords/u);
+    // The one place an entry is made takes the table's type.
+    const writer = "transcriptWriter.ts";
+    expect(sourceOf(writer)).toMatch(/words: NoticeLine/u);
+    const adapters = ["claude", "codex", "acp"].map(
+      (kind) => `${kind}/adapter.ts`,
+    );
+    for (const adapter of adapters)
+      expect(sourceOf(adapter), adapter).not.toMatch(/kind: "notice"/u);
+    for (const adapter of [writer, ...adapters]) {
+      const source = sourceOf(adapter);
       expect(source, adapter).not.toMatch(
         /kind: "notice",[^}]*\btext: (?!words\b)/u,
       );
-      expect(source, adapter).not.toMatch(/as NoticeWords/u);
+      expect(source, adapter).not.toMatch(/as NoticeLine/u);
     }
   });
 });

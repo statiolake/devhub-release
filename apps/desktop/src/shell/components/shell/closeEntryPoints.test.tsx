@@ -22,8 +22,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  AppSnapshot,
-  WorkspaceCloseWire,
+  AppSnapshotWire,
+  CloseWire,
   WorkspaceStateWire,
 } from "../../../ipc/appShell";
 import { ShellPageContext, type ShellPageValue } from "../../ShellPageContext";
@@ -33,15 +33,17 @@ import {
 } from "../../sidebar/SidebarContext";
 import { Sidebar } from "../sidebar/Sidebar";
 import { Unavailable } from "./SurfaceViewport";
-import { SCRATCH_ID, scratchWorkspace } from "../sidebar/scratchFixture";
+import { SCRATCH_ID, scratchWorkspace } from "../sidebar/scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: () => Promise.resolve(""),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -56,7 +58,7 @@ const CLOSE_FAILED: Row = {
   close: {
     kind: "failed",
     step: "editor",
-    diagnostic: "close_editor_vetoed",
+    diagnostic: "close_editor_unresponsive",
   },
 };
 
@@ -68,16 +70,14 @@ const UNAVAILABLE: Row = {
 /** The two facts a workspace row is drawn from. See `WorkspaceWire`. */
 interface Row {
   readonly state: WorkspaceStateWire;
-  readonly close: WorkspaceCloseWire;
+  readonly close: CloseWire;
 }
 
-function snapshotWith(row: Row): AppSnapshot {
+function snapshotWith(row: Row): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: WORKSPACE_ID },
     },
@@ -93,7 +93,6 @@ function snapshotWith(row: Row): AppSnapshot {
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: row.state,
         close: row.close,
         pinned: true,
@@ -102,7 +101,7 @@ function snapshotWith(row: Row): AppSnapshot {
         agents: [],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 /**
@@ -124,9 +123,10 @@ function mount(where: "sidebar" | "surface", row: Row) {
     reportFailure: vi.fn(),
     dismissIntentError: vi.fn(),
     chooseWorkspaceFolder: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
+    repositoryStatus: { workspaces: [] },
+    board: undefined,
     state: { status: "ready", snapshot: snapshotWith(row) },
   };
   // Two pages, one close. The row is drawn on the `sidebar` view and the
@@ -134,8 +134,12 @@ function mount(where: "sidebar" | "surface", row: Row) {
   // `closeWorkspace` here for the same reason main gives them the same
   // channel: "close this" has to mean one thing wherever it is asked.
   render(
-    <ShellPageContext.Provider value={value as unknown as ShellPageValue}>
-      <SidebarContext.Provider value={value as unknown as SidebarValue}>
+    <ShellPageContext.Provider
+      value={fakeOf<ShellPageValue>("ShellPageValue", value)}
+    >
+      <SidebarContext.Provider
+        value={fakeOf<SidebarValue>("SidebarValue", value)}
+      >
         {where === "sidebar" ? (
           <Sidebar snapshot={snapshotWith(row)} />
         ) : (

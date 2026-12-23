@@ -14,17 +14,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import {
+  isShellDocument,
+  startApp,
+  freePort,
+  trustUnder,
+} from "../harness/app.mjs";
 import { isRunning } from "../../src/main/ownedProcess.testKit.ts";
 import { makeProfile } from "../harness/profile.mjs";
 
@@ -40,7 +38,7 @@ const PAGE_URL = `http://127.0.0.1:${String(web.address().port)}/kept`;
 // Short: the control socket's path has to fit a socket address.
 const root = mkdtempSync(join(tmpdir(), "dh-crash-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const app = await startApp(paths, {
   port,
   logPath: join(root, "app.log"),
@@ -48,23 +46,7 @@ const app = await startApp(paths, {
   // Everything under the run's root trusted, as Settings ▸ Trust would
   // have it: the Agent starts without asking (as `cli-open-focus.mjs` does).
   seed: (userData) => {
-    const dir = join(userData, "devhub");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "folder-trust.json"),
-      JSON.stringify({
-        version: 3,
-        salt: randomBytes(32).toString("hex"),
-        units: [
-          {
-            unit: { kind: "parent", machine: "local", path: root },
-            grantedAt: new Date().toISOString(),
-          },
-        ],
-        servers: [],
-        legacyConfigs: [],
-      }),
-    );
+    trustUnder(userData, root);
   },
 });
 
@@ -118,7 +100,7 @@ async function documentTarget() {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
-  return targets.find((t) => t.type === "page" && t.url.includes("index.html"));
+  return targets.find(isShellDocument);
 }
 
 /** What `expression` is in the window's document, or `undefined` while it cannot say. */
@@ -186,6 +168,19 @@ const paneIn = (folder) =>
   until(`the terminal in ${folder}`, () => {
     const found = panes().find(([, cwd]) => cwd === folder);
     return found?.[0];
+  });
+
+/** Waits for a terminal's grid; one that does not come is said with why main could not open it. */
+const terminalDrawn = (what) =>
+  until(what, () =>
+    inDocument("!!document.querySelector('.control-grids .grid-canvas')"),
+  ).catch((error) => {
+    const why = readFileSync(join(root, "app.log"), "utf8")
+      .split("\n")
+      .findLast((line) => line.includes("could not open a terminal client"));
+    throw why === undefined
+      ? error
+      : new Error(`${what}: ${why}`, { cause: error });
   });
 
 /** The renderer process that draws the document, by Chromium's own account. */
@@ -277,6 +272,9 @@ try {
   // A Workspace starts with nothing: its terminal, as the person starts one.
   app.cli(["--tell", "pane", "tab", "new", "--workspace", gamma], gamma);
   const paneC = await paneIn(gamma);
+  // Drawn before the crash, or "attached again" below would blame the crash
+  // for a terminal that never drew.
+  await terminalDrawn("the terminal drawn, before anything crashed");
 
   // Workspace B: a GUI Agent that has answered, on screen.
   app.cli([paths.workspaceB], paths.workspaceB);
@@ -377,9 +375,7 @@ try {
     "a Workspace's terminal is attached again: keys typed reach its shell",
     async () => {
       app.cli([gamma], gamma);
-      await until("the terminal drawn", () =>
-        inDocument("!!document.querySelector('.control-grids .grid-canvas')"),
-      );
+      await terminalDrawn("the terminal drawn");
       await sleep(1500);
       type("echo ZZAFTER");
       key("Return");

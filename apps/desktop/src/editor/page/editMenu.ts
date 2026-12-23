@@ -1,57 +1,68 @@
 /**
- * The menu a right-click in a window opens (`docs/editor.md` "Mouse").
+ * The menu a right-click in a window opens (`docs/editor.md`, "The mouse").
  *
  * A native menu, put up by main (`showContextMenu`), as the Sidebar's rows
  * and the conversations' links have: drawn by DevHub, above every view.
- * Each item is keys the engine already has — the menu is another way to
- * type them, never a second implementation — so what it does is what the
- * key does, and an item that could not work is shown greyed:
+ * Each item is an act the Editor has (its entry's title, and the keys bound
+ * to it now, `menuKeys.ts`), run by its name, never by the keys a person may
+ * have given to something else; one that could not work is shown greyed:
  *
- * - 切り取り, コピー, 貼り付け, すべて選択: the GUI acts' own keys
- *   (`<Cut>` `<Copy>` `<Paste>` `<SelectAll>`, `ACT_KEYS`), which every mode
- *   binds on every platform beside the platform's chords (`core/actions/gui.ts`),
- *   so the menu types no platform's key. Cutting and pasting are greyed in
- *   a read-only buffer.
- * - 定義へ移動 `<C-]>`, 参照を検索 `gr`, 名前の変更 `gR`, コードアクション
- *   `g.`: the language server's keys, greyed when no server of the
- *   buffer provides the feature. They are normal-mode keys, so visual mode
- *   is left first (`<Esc>`) and insert mode runs them as `CTRL-O` does.
- * - 診断を表示 `:diagnostic` (greyed without a server) and すべての診断を表示
- *   `:diagnostics`, as Neovim's right-click menu has them.
+ * - The clipboard's and すべて選択: by the acts' own keys (`ACT_KEYS`), which
+ *   every mode has an entry of its own for (`core/actions/gui.ts`). Cutting
+ *   and pasting are greyed in a read-only buffer.
+ * - The language server's, the diagnostics': as the command line names them
+ *   (`:action:<id>`), greyed when no server of the buffer provides the
+ *   feature. Insert mode runs them as `CTRL-O` does; visual mode is left
+ *   first (`<Esc>`) unless the act is of visual mode too (a code action, on
+ *   the selection).
+ * - The Workspace's diagnostics are every server's, so never greyed.
  *
- * The seam for an extension's entries (decision 26: a context menu is a
+ * The seam for an extension's entries (a context menu is a
  * contribution point DevHub hosts) is `extra`: they would come after a
  * separator, each acting through a command. The manifest has no such
  * contribution yet, so the page passes none.
  */
 
-import type { Feature } from "../core/languageFeatures";
-import { ACT_KEYS } from "../core/keys";
-import type { Key, Mode } from "../core/types";
+import type { Feature } from "../../model/languageRequests";
+import { codeAction } from "../core/actions/codeAction";
+import { definitionJump } from "../core/actions/definition";
+import { diagnosticFloat, diagnosticsList } from "../core/actions/diagnostic";
+import { guiCopy, guiCut, guiPaste, guiSelectAll } from "../core/actions/gui";
+import { references } from "../core/actions/references";
+import { rename } from "../core/actions/rename";
+import { ACT_KEYS, parseKeys, typedLine } from "../core/keys";
+import { actionRefusal, type ActionEntry } from "../core/registry";
+import { isTyping, isVisual, type Key, type Mode } from "../core/types";
+import { menuLabel } from "./menuKeys";
 
-/** What decides which items can be chosen. */
+/** What decides which items can be chosen, and the keys shown on them. */
 export interface EditMenuFacts {
   readonly mode: Mode;
   /** The buffer may be changed (not a read-only one). */
   readonly modifiable: boolean;
   /** A language server of the buffer provides `feature`. */
   readonly provides: (feature: Feature) => boolean;
+  /** The keys that run an entry now (`EditorController.keysOf`). */
+  readonly keysOf: (kind: "action" | "alias", id: string) => readonly string[];
 }
 
 export interface EditMenuItem {
   readonly id: string;
   readonly label: string;
-  /** What choosing it types. */
+  readonly accelerator?: string;
+  /** What choosing it types, by DevHub's own bindings (`Engine.feed`). */
   readonly keys: readonly Key[];
   readonly enabled: boolean;
   readonly separatorBefore?: true;
 }
 
-/** The keys that run a normal-mode command from `mode`. */
-function fromNormal(mode: Mode, keys: readonly Key[]): readonly Key[] {
-  if (mode === "insert" || mode === "replace") return ["<C-o>", ...keys];
-  if (mode === "normal") return keys;
-  return ["<Esc>", ...keys];
+/** The keys that run `entry` by its name from `mode`. */
+function byName(mode: Mode, entry: ActionEntry): readonly Key[] {
+  const line = typedLine(`action:${entry.id}`);
+  if (isTyping(mode)) return ["<C-o>", ...line];
+  if (isVisual(mode) && actionRefusal(entry, "visual") !== undefined)
+    return ["<Esc>", ...line];
+  return line;
 }
 
 /** The items, in order. `extra`: an extension's, after a separator. */
@@ -59,62 +70,39 @@ export function editMenu(
   facts: EditMenuFacts,
   extra: readonly EditMenuItem[] = [],
 ): readonly EditMenuItem[] {
-  const server = (
-    id: string,
-    label: string,
-    feature: Feature,
+  const item = (
+    entry: typeof guiPaste | ActionEntry,
     keys: readonly Key[],
+    enabled: boolean,
   ): EditMenuItem => ({
-    id,
-    label,
-    keys: fromNormal(facts.mode, keys),
-    enabled: facts.provides(feature),
+    id: entry.id,
+    ...menuLabel(
+      entry.title,
+      facts.keysOf(entry.kind, entry.id).map((one) => parseKeys(one)),
+    ),
+    keys,
+    enabled,
   });
+  const named = (entry: ActionEntry, enabled: boolean) =>
+    item(entry, byName(facts.mode, entry), enabled);
+  const { modifiable, provides } = facts;
   const items: EditMenuItem[] = [
+    item(guiCut, [ACT_KEYS.cut], modifiable),
+    item(guiCopy, [ACT_KEYS.copy], true),
+    item(guiPaste, [ACT_KEYS.paste], modifiable),
+    item(guiSelectAll, [ACT_KEYS.selectAll], true),
     {
-      id: "cut",
-      label: "切り取り",
-      keys: [ACT_KEYS.cut],
-      enabled: facts.modifiable,
-    },
-    { id: "copy", label: "コピー", keys: [ACT_KEYS.copy], enabled: true },
-    {
-      id: "paste",
-      label: "貼り付け",
-      keys: [ACT_KEYS.paste],
-      enabled: facts.modifiable,
-    },
-    {
-      id: "selectAll",
-      label: "すべて選択",
-      keys: [ACT_KEYS.selectAll],
-      enabled: true,
-    },
-    {
-      ...server("definition", "定義へ移動", "definition", ["<C-]>"]),
+      ...named(definitionJump, provides("definition")),
       separatorBefore: true,
     },
-    server("references", "参照を検索", "references", ["g", "r"]),
+    named(references, provides("references")),
+    named(rename, provides("rename") && modifiable),
+    named(codeAction, provides("codeAction")),
     {
-      ...server("rename", "名前の変更", "rename", ["g", "R"]),
-      enabled: facts.provides("rename") && facts.modifiable,
-    },
-    server("codeAction", "コードアクション", "codeAction", ["g", "."]),
-    // Neovim's right-click menu's "Show Diagnostics" and "Show All Diagnostics".
-    {
-      ...server("diagnostics", "診断を表示", "diagnostics", [
-        ":",
-        ..."diagnostic",
-        "<CR>",
-      ]),
+      ...named(diagnosticFloat, provides("diagnostics")),
       separatorBefore: true,
     },
-    {
-      id: "allDiagnostics",
-      label: "すべての診断を表示",
-      keys: fromNormal(facts.mode, [":", ..."diagnostics", "<CR>"]),
-      enabled: true,
-    },
+    named(diagnosticsList, true),
   ];
   return extra.length === 0
     ? items

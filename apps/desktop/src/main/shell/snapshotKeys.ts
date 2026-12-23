@@ -5,10 +5,9 @@
  * places and reasons.
  */
 
-import type { RuntimeId } from "../runtime/runtime.js";
 import type { SecretStore } from "../secrets/secretStore.js";
 import {
-	MIGRATED_NAMESPACE,
+	DEFAULT_NAMESPACE,
 	secretRef,
 	type DevhubRef,
 } from "../../model/secretRef.js";
@@ -17,9 +16,9 @@ import {
 	movedKeysNotice,
 	snapshotSecretsToSweep,
 	unreadKeyNotice,
-	type PersistedAppState,
 	type SnapshotKeyReport,
-} from "../../model/persistence.js";
+} from "../../model/snapshotKeys.js";
+import type { PersistedAppState } from "../../model/stateRecord.js";
 
 /** Where a start's words go: the notices, the standing ones, the log. */
 export interface SnapshotKeySink {
@@ -52,7 +51,6 @@ export function announceSnapshotKeys(
 	how: {
 		readonly label: string;
 		readonly session: (agentId: string) => string;
-		readonly where: (machine: RuntimeId) => string;
 	},
 ): void {
 	const moved = movedKeysNotice(report.moved, how.label);
@@ -60,10 +58,7 @@ export function announceSnapshotKeys(
 	const migrated = [...migrationNotes, ...(moved === undefined ? [] : [moved])];
 	if (migrated.length > 0) sink.migrated(migrated.join(" "));
 	for (const agent of report.held) {
-		const text = heldKeyNotice(agent, {
-			session: how.session(agent.agentId),
-			where: how.where(agent.machine),
-		});
+		const text = heldKeyNotice(agent, how.session(agent.agentId));
 		sink.log("error", text);
 		sink.condition(heldSource(agent.agentId), text);
 	}
@@ -76,13 +71,13 @@ export function announceSnapshotKeys(
  */
 export async function sweepSnapshotSecrets(
 	store: Pick<SecretStore, "list" | "delete">,
-	state: PersistedAppState,
+	state: Readonly<PersistedAppState>,
 	referenced: Iterable<string>,
 	sink: SnapshotKeySink,
 	shown: ReadonlySet<string>,
 ): Promise<ReadonlySet<string>> {
 	const { remove, unread } = snapshotSecretsToSweep(
-		(await store.list(MIGRATED_NAMESPACE)).map((ref) => ref.uri),
+		(await store.list(DEFAULT_NAMESPACE)).map((ref) => ref.uri),
 		state,
 		referenced,
 	);

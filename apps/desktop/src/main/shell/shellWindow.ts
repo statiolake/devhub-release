@@ -14,35 +14,42 @@
  * (`placeKeyboardIn`).
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+import { Listeners } from "../../model/listeners.js";
 import { HeldKeys, type NeverLanded } from "./heldKeys.js";
 import { electron } from "../electron.js";
 import { sendLinksToTheBrowser } from "./externalLinks.js";
 import {
 	keyboardChild,
+	regionKey,
+	browserTabNumber,
 	windowRegions,
 	trafficLightPosition,
-	type ChildIdentity,
 	type LayoutInput,
 	type LayoutState,
-	type TreeEntry,
+	type WorkspaceTree,
 } from "../../model/windowLayout.js";
-import type { TitleBarMode } from "../../model/config.js";
+import type { TitleBarMode } from "../../model/configTables/appearance.js";
 import {
-	CHANNELS,
 	type ContentFocusWire,
-	type FocusedRegionWire,
-	type KeyboardPlacementWire,
+	type KeyboardPlacedWire,
+	WINDOW_CALLS,
 	type WindowArrangementWire,
-} from "../../ipc/contract.js";
-import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
+} from "../../ipc/window.js";
+import { WINDOW_TITLES } from "../../model/windowTitles.js";
 import { menuBarOptions } from "./menuBar.js";
 import { supervisePage } from "./pageRecovery.js";
+import { appearWithFirstPaint } from "./firstPaint.js";
 import { isQuitting } from "./lifecycle.js";
+import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
 import { Modals } from "./modals.js";
+import type { AwayWords } from "./systemNotifications.js";
 import { RegionInstances } from "./regionInstances.js";
 import { DocumentOutbox } from "./documentOutbox.js";
-import type { DocumentRegion } from "./keySurface.js";
-import type { ShellPalette } from "../../ipc/palette.js";
+import { documentRegionOf, type DocumentRegion } from "./keySurface.js";
+import type { ShellPalette } from "../../model/palette.js";
+import type { WindowPlace } from "./windowPlace.js";
+import { changed, sayThrough } from "../pageStates.js";
 
 /**
  * The one window's construction options.
@@ -72,8 +79,6 @@ export function shellWindowOptions(
 	palette: ShellPalette | undefined,
 ): Electron.BrowserWindowConstructorOptions {
 	return {
-		width: 1440,
-		height: 900,
 		minWidth: 720,
 		minHeight: 480,
 		title: WINDOW_TITLES.shell,
@@ -102,10 +107,19 @@ export function shellWindowOptions(
 	};
 }
 
-/** Which of the content area's regions took the keyboard by itself. */
-export type ContentFocus =
-	/** A Workspace's tree, a page at its place, an Editor. */
-	{ readonly kind: "editor" } | { readonly kind: "agents" };
+/**
+ * Whether DevHub is the app the person is in, whichever of its windows has
+ * the keys. macOS says it of the app, which is in front with no window in
+ * front too: this one minimised or put away, and the menu bar used.
+ */
+function devhubIsInFront(): boolean {
+	return process.platform === "darwin"
+		? electron.app.isActive()
+		: electron.BrowserWindow.getFocusedWindow() !== null;
+}
+
+/** How long the start waits for the document to be read (`ShellWindow.pageRead`). */
+const PAGE_READ_LIMIT_MS = 2_000;
 
 export class ShellWindow {
 	readonly window: Electron.BrowserWindow;
@@ -137,12 +151,11 @@ export class ShellWindow {
 	 *
 	 * The only input to where the keyboard goes that is not the window's own
 	 * size and which regions exist. It is pushed in whole by whoever holds the
-	 * projection (`AppController.publishLayoutState`), so there is no half of
+	 * projection (`PagePublication.publishLayoutState`), so there is no half of
 	 * it that can be updated without the other.
 	 */
 	private state: LayoutState = {
 		titleBar: "shown",
-		density: "compact",
 		sidebar: { width: 248, collapsed: false },
 		surface: { kind: "none" },
 		// Nothing is on screen yet, so this is the answer that resolves to the
@@ -154,9 +167,7 @@ export class ShellWindow {
 	 * (`syncTrees`): each with the tree as the model holds it, which the
 	 * document lays each page's region by.
 	 */
-	private trees: readonly TreeEntry[] = [];
-	/** How many arrangements were said (`WindowArrangementWire.revision`). */
-	private arrangementRevision = 0;
+	private trees: readonly WorkspaceTree[] = [];
 	/** `keyboardChild`'s answer as the keyboard was last placed. */
 	private keyboardAnswer: string | undefined;
 	/** The keys typed while a placement has not landed (`heldKeys.ts`). */
@@ -172,16 +183,27 @@ export class ShellWindow {
 		},
 	);
 	private neverLanded: (said: NeverLanded) => void = () => undefined;
+	/** Told what waits here, where the window may not come forward (`comeForward`). */
+	private waitsHere: (words: AwayWords) => void = () => undefined;
 	/**
 	 * Whether the document follows the placements (it asked where the
 	 * keyboard is, `keyboardAsked`): one sent before is not one it could
 	 * say landed, and no key waits for it.
 	 */
 	private keyboardFollowed = false;
-	/** Ends the wait for the document to take the keys from a page (`documentToTakeKeys`). */
+	/**
+	 * Where the keyboard was placed last (`focusSurface`), or stood as the
+	 * document began to follow it: a question that came up by itself since has
+	 * not moved it.
+	 */
+	private keyboardPlaced: KeyboardPlacedWire | undefined;
+	/**
+	 * Whether the window appeared by itself, without the keyboard
+	 * (`firstPaint.ts`), and has not taken it since (`takeKeysOwed`).
+	 */
+	private keysOwed = false;
+	/** Ends the wait for the document to take the keys from a page or a frame (`documentToTakeKeys`). */
 	private keysAsked: (() => void) | undefined;
-	/** The arrangement as the document was last told it. */
-	private publishedArrangement: string | undefined;
 	/**
 	 * Told when the window came forward or went away.
 	 *
@@ -192,55 +214,73 @@ export class ShellWindow {
 	 */
 	private windowFocusChanged: (focused: boolean) => void = () => undefined;
 	/**
-	 * Told when a region took the keyboard by itself — a click into a
-	 * terminal, into an Editor, into the Agent — so the model can know which
-	 * pane `Cmd+Q X` and `Cmd+Q O` start from. See `AppController.paneFocused`.
+	 * Told when the person put the keyboard in the content area — a click
+	 * into a terminal, into an Editor, into the Agent: it is not in the
+	 * Sidebar any more (`KeyboardPlace.leftForContent`).
 	 */
-	private contentFocused: (pane: ContentFocus) => void = () => undefined;
+	private contentFocused: () => void = () => undefined;
+	private regionMoved: () => void = () => undefined;
 	/** The region of the document that holds its focus, as it last said. */
 	private focused: DocumentRegion = "shell";
+	/** That region, or the one under the picker, the line or the question that has the focus. */
+	private under: DocumentRegion = "shell";
 	/**
 	 * The browsers' pages, views over the document (`main/browser/tabViews.ts`):
 	 * the one that holds the keys, if one does.
 	 */
 	private pages: { focused(): Electron.WebContents | undefined } | undefined;
 	/** Told when the document starts over (`onDocumentRestarted`). */
-	private readonly restarted = new Set<() => void>();
+	private readonly restarted = new Listeners<() => void>();
 
 	/**
 	 * The page's URL, held until `openPage` runs it.
 	 *
-	 * Creating the window and running its page are two facts, not one. The
-	 * window has to exist early — the controller is built around it, and it
-	 * paints in the restored palette while the rest of startup happens — but
-	 * the page starts asking the moment it mounts (every running Agent's
-	 * terminal), and a request that arrives before the handler that answers
-	 * it is a pane reporting a failure that never happened. So the page is
-	 * run by whoever finished the things it will ask for; see
-	 * `bootstrapShell`.
+	 * Creating the window and running its page are two facts, not one: the
+	 * controller is built around the window, and a page that is gone or hung
+	 * is the controller's to say. See `bootstrapShell`.
 	 */
 	private readonly pageUrl: string;
 	private pageOpened = false;
+
+	/**
+	 * Once everything the document asks for is there (`answers`). The
+	 * document is read and draws its ground before that, and asks for nothing
+	 * until this has answered it (`WINDOW_CALLS.started`): a request that
+	 * came before the handler that answers it would be a pane reporting a
+	 * failure that never happened.
+	 */
+	private readonly started = Promise.withResolvers<void>();
+	/** The document is read, and waits for `started`. */
+	private readonly read = Promise.withResolvers<void>();
 
 	constructor(
 		preloadPath: string,
 		pageUrl: string,
 		palette: ShellPalette | undefined,
 		titleBar: TitleBarMode,
+		opening: Electron.Size | Electron.Rectangle,
 	) {
 		this.titleBar = titleBar;
 		this.state = { ...this.state, titleBar };
-		this.window = new electron.BrowserWindow(
-			shellWindowOptions(preloadPath, palette),
-		);
+		this.window = new electron.BrowserWindow({
+			...shellWindowOptions(preloadPath, palette),
+			...opening,
+		});
 		const contents = this.window.webContents;
 		this.document = new DocumentOutbox(() =>
 			this.window.isDestroyed() ? undefined : this.window.webContents,
 		);
+		sayThrough(contents, this.document);
 		this.regions = new RegionInstances(() => this.document);
 		this.modals = new Modals({
-			contents: () => this.document,
 			modalsChanged: () => this.placeKeyboardIfMoved(),
+			// Keys on their way are for where the person's act leads, which is
+			// not there yet, and the question stands before it: what has the
+			// focus meanwhile is only what they left.
+			keysStay: () =>
+				this.pages?.focused() === undefined && !this.heldKeys.unsettled(),
+			inFront: () => !this.window.isDestroyed() && this.window.isFocused(),
+			comeForward: (away) => this.comeForward(away),
 		});
 
 		sendLinksToTheBrowser(contents);
@@ -266,19 +306,19 @@ export class ShellWindow {
 		// pages loading (the diagrams frame, an
 		// extension's frame) make the web contents "load" too
 		// (`did-start-loading`) while the document goes on, and taking that
-		// for a restart left the document asking for regions main had ended
-		// (statiolake/project-items#197).
+		// for a restart left the document asking for regions main had ended.
+		//
 		supervisePage(contents, "shell", isQuitting);
 		contents.on("did-navigate", () => {
 			if (!this.pageOpened) return;
 			this.regions.restart();
-			this.publishedArrangement = undefined;
 			this.keyboardAnswer = undefined;
 			// The keys held were the document's that is gone.
 			this.heldKeys.release(true);
 			this.keyboardFollowed = false;
 			this.focused = "shell";
-			for (const listener of [...this.restarted]) listener();
+			this.under = "shell";
+			this.restarted.tell();
 		});
 		contents.on("did-finish-load", () => {
 			this.modals.documentLoaded();
@@ -286,15 +326,10 @@ export class ShellWindow {
 		});
 
 		this.pageUrl = pageUrl;
-		// The window appears with its document's first paint, unless it has
-		// appeared already: a request (`devhub <folder>`) raises it sooner,
-		// and a person's close after that is not undone by the paint.
-		let appeared = false;
-		this.window.once("show", () => {
-			appeared = true;
-		});
-		this.window.once("ready-to-show", () => {
-			if (!appeared) this.window.show();
+		appearWithFirstPaint(this.window, () => {
+			this.keysOwed = true;
+			// The document may have been quicker than its first frame.
+			if (this.keyboardFollowed) this.takeKeysOwed();
 		});
 		// Where the keyboard goes depends on the window's size (a page host
 		// too narrow to be drawn has no keys), so it is asked again as the
@@ -310,6 +345,7 @@ export class ShellWindow {
 		// already the one answer to that question, so it is asked again here
 		// rather than a second rule being written for this case.
 		this.window.on("focus", () => {
+			this.modals.cameInFront();
 			this.focusSurface();
 			this.windowFocusChanged(true);
 		});
@@ -334,19 +370,6 @@ export class ShellWindow {
 			event.preventDefault();
 			this.window.hide();
 		});
-		this.window.on("closed", () => {
-			current = undefined;
-		});
-	}
-
-	/**
-	 * `fn` once the window has shown — after its page's first paint, which
-	 * is what `ready-to-show` waits for — or now if it already has.
-	 */
-	onceShown(fn: () => void): void {
-		if (this.window.isDestroyed()) return;
-		if (this.window.isVisible()) fn();
-		else this.window.once("show", fn);
 	}
 
 	/** Runs the window's document. Calling it twice is a bug, not a reload. */
@@ -356,6 +379,39 @@ export class ShellWindow {
 		}
 		this.pageOpened = true;
 		void this.window.loadURL(this.pageUrl);
+	}
+
+	/** The document is read, and asks to be answered once it may ask (`started`). */
+	documentRead(): Promise<void> {
+		this.read.resolve();
+		return this.started.promise;
+	}
+
+	/** The document is answered from now on: said once, by the start. */
+	answers(): void {
+		this.started.resolve();
+	}
+
+	/**
+	 * Once the document is read, or at the latest after `PAGE_READ_LIMIT_MS`,
+	 * or as `quit` comes.
+	 *
+	 * Main serves the document its files, so a start that goes straight on to
+	 * its own work holds the page back by all of it. Nothing depends on this:
+	 * a page slower than the limit is read while main works, and waits for
+	 * `started` as ever.
+	 */
+	async pageRead(quit: AbortSignal): Promise<void> {
+		const { promise: over, resolve } = Promise.withResolvers<void>();
+		const timer = setTimeout(resolve, PAGE_READ_LIMIT_MS);
+		const quits = () => {
+			resolve();
+		};
+		quit.addEventListener("abort", quits, { once: true });
+		if (quit.aborted) resolve();
+		await Promise.race([this.read.promise, over]);
+		clearTimeout(timer);
+		quit.removeEventListener("abort", quits);
 	}
 
 	/**
@@ -381,7 +437,7 @@ export class ShellWindow {
 	 * Workspace whose extension's page is kept through a discard
 	 * (`main/shell/livePages.ts`).
 	 */
-	syncPageHosts(workspaceIds: readonly string[]): void {
+	syncPageHosts(workspaceIds: readonly WorkspaceId[]): void {
 		if (this.regions.sync("pageHost", workspaceIds)) this.arrangementChanged();
 	}
 
@@ -392,7 +448,7 @@ export class ShellWindow {
 	 * there when the tab comes back, and made again from hot exit once it was
 	 * discarded.
 	 */
-	syncEditorViews(workspaceIds: readonly string[]): void {
+	syncEditorViews(workspaceIds: readonly WorkspaceId[]): void {
 		if (this.regions.sync("editor", workspaceIds)) this.arrangementChanged();
 	}
 
@@ -401,15 +457,10 @@ export class ShellWindow {
 	 * holds it now, each not shown recently marked `discarded`: its pages are
 	 * not in the window (`main/shell/livePages.ts`).
 	 */
-	syncTrees(entries: readonly TreeEntry[]): void {
+	syncTrees(entries: readonly WorkspaceTree[]): void {
 		if (JSON.stringify(entries) === JSON.stringify(this.trees)) return;
 		this.trees = entries;
 		this.arrangementChanged();
-	}
-
-	/** The Workspaces whose page host is in the window. */
-	pageHostWorkspaces(): readonly string[] {
-		return this.regions.list("pageHost").map((one) => one.workspaceId);
 	}
 
 	/** The browsers' pages: where the keys are when a page has them. */
@@ -437,43 +488,56 @@ export class ShellWindow {
 				child.visible &&
 				child.identity.kind === "page" &&
 				child.identity.workspaceId === workspaceId &&
-				child.identity.of === "browser" &&
-				child.identity.page === String(tab),
+				browserTabNumber(child.identity) === tab,
 		);
 	}
 
-	/** Register the one reader of "a region took the keyboard by itself". */
-	onContentFocused(changed: (pane: ContentFocus) => void): void {
+	/** Whether the region of this key (`regionKey`) is one of the arrangement's on screen, as `browserInView` reads it. */
+	regionInView(key: string): boolean {
+		return (
+			!this.window.isDestroyed() &&
+			windowRegions(this.layoutInput()).some(
+				(child) => child.visible && regionKey(child.identity) === key,
+			)
+		);
+	}
+
+	/** Register the one reader of "the person put the keyboard in the content area". */
+	onContentFocused(changed: () => void): void {
 		this.contentFocused = changed;
 	}
 
+	/** Register the one reader of "the keyboard came to another region", whoever put it there. */
+	onRegionMoved(moved: () => void): void {
+		this.regionMoved = moved;
+	}
+
 	/**
-	 * The document's focus moved to another region (`CHANNELS.contentFocused`):
-	 * the keys' surface from now on, and the pane the model starts `Cmd+Q X`
-	 * from.
+	 * The document's focus moved to another region (`WINDOW_CALLS.contentFocused`):
+	 * the keys' surface from now on. Which pane of a tree is the focused one
+	 * is not said here: its page asks for it (`pane focus`, `PageApp.tsx`).
 	 */
 	regionFocused(focus: ContentFocusWire): void {
 		const region = focus.region;
 		this.focused = documentRegionOf(region);
+		if (this.focused !== "modal") this.under = this.focused;
+		this.regionMoved();
 		// Main's own placing, not the person's choice (`ContentFocusWire`).
 		if (focus.placed) return;
 		// The person put the focus somewhere: the keys are that place's.
 		this.heldKeys.release();
 		switch (region.kind) {
 			case "agents":
-			case "conversations":
-				this.contentFocused({ kind: "agents" });
-				return;
 			case "tree":
 			case "page":
-				this.contentFocused({ kind: "editor" });
-				return;
 			case "editor":
-				this.contentFocused({ kind: "editor" });
+				this.contentFocused();
+				return;
+			case "picker":
+				this.modals.pressed();
 				return;
 			case "shell":
 			case "sidebar":
-			case "modal":
 				return;
 		}
 	}
@@ -481,6 +545,14 @@ export class ShellWindow {
 	/** The region of the document that holds its focus: the keys' surface. */
 	focusedRegion(): DocumentRegion {
 		return this.focused;
+	}
+
+	/**
+	 * Where a line or a key chosen in what is open now acts: the region with
+	 * the focus, or the one under what was opened over it.
+	 */
+	regionUnder(): DocumentRegion {
+		return this.under;
 	}
 
 	//#endregion
@@ -495,7 +567,7 @@ export class ShellWindow {
 	 * from, and every caller asking that question separately is how the two
 	 * got to disagree. So focus is a function of the same state, moved by the
 	 * calls that change it and by nothing else: the document is told the
-	 * region (`placeKeyboard`) and puts its focus there — where in the
+	 * region (`onPlaceKeyboard`) and puts its focus there — where in the
 	 * region, the element the person last had there, else the region's own
 	 * home (`shell/window/keyboard.ts`).
 	 *
@@ -511,24 +583,52 @@ export class ShellWindow {
 		// On another region: the keys typed from now are that region's, and
 		// wait until the document's focus is there (`heldKeys.ts`).
 		if (answer !== this.keyboardAnswer && this.keyboardFollowed)
-			this.heldKeys.placed(answer);
+			this.heldKeys.placed(answer, identity.kind === "picker");
 		this.keyboardAnswer = answer;
-		this.document.state(CHANNELS.placeKeyboard, () => [this.placement()]);
+		this.keyboardPlaced = this.placement();
+		changed(WINDOW_CALLS.onPlaceKeyboard);
 		this.placeKeyboardIn();
 	}
 
-	/** Where the keyboard goes now, as the document is told it. */
-	placement(): KeyboardPlacementWire {
+	/** The keyboard placed where it goes now, as the document is told it. */
+	private placement(): KeyboardPlacedWire {
 		return {
+			times: (this.keyboardPlaced?.times ?? 0) + 1,
 			identity: keyboardChild(this.layoutInput()),
 			sequence: this.heldKeys.sequence(),
 		};
 	}
 
-	/** The document asks where the keyboard is, and follows it from now. */
-	keyboardAsked(): KeyboardPlacementWire {
-		this.keyboardFollowed = true;
-		return this.placement();
+	/**
+	 * Where the keyboard was placed, for the document that listens to it. A
+	 * document asking for the first time follows it from then on, and is told
+	 * where it goes by now.
+	 */
+	keyboardAsked(): KeyboardPlacedWire {
+		if (!this.keyboardFollowed) {
+			this.keyboardFollowed = true;
+			this.takeKeysOwed();
+			this.keyboardPlaced = this.placement();
+		}
+		return (this.keyboardPlaced ??= this.placement());
+	}
+
+	/**
+	 * The window came up without the keyboard, and its document has somewhere
+	 * to put it now: it takes it, unless the person has gone elsewhere since
+	 * DevHub was started. macOS says so of the app. Elsewhere no one tells an
+	 * app that, and the window manager is asked, as for any window that comes
+	 * up; not while another of DevHub's windows has the keys, or while this
+	 * one was put away.
+	 */
+	private takeKeysOwed(): void {
+		if (!this.keysOwed) return;
+		this.keysOwed = false;
+		if (isQuitting() || this.window.isDestroyed()) return;
+		if (!this.window.isVisible() || this.window.isMinimized()) return;
+		if (process.platform === "darwin" && !devhubIsInFront()) return;
+		if (electron.BrowserWindow.getFocusedWindow() !== null) return;
+		this.window.focus();
 	}
 
 	/**
@@ -541,7 +641,8 @@ export class ShellWindow {
 
 	/**
 	 * A key to what has the keys, the document or the browser page that
-	 * holds them: taken if the keyboard has not landed yet.
+	 * holds them: taken if the keyboard has not landed yet, or if it goes
+	 * nowhere (`Modals.dropsKeys`).
 	 */
 	holdKey(contents: Electron.WebContents, input: Electron.Input): boolean {
 		if (
@@ -549,17 +650,24 @@ export class ShellWindow {
 			contents !== this.pages?.focused()
 		)
 			return false;
-		return this.heldKeys.hold(input);
+		return (
+			this.heldKeys.hold(input) ||
+			(input.type === "keyDown" && this.modals.dropsKeys())
+		);
 	}
 
 	/**
-	 * The document is to take the keys from the browser page that holds
-	 * them (the command line opened by a key typed in the page): the keys
-	 * typed after wait until it asks for them (`giveDocumentKeys`), or
-	 * for the bound, rather than reach the page in between.
+	 * The document is to take the keys from what holds them in a process of
+	 * its own, a browser page or a frame the document draws (the command line
+	 * opened by a key typed there): the keys typed after wait until the
+	 * document has them (`documentHasKeys`), or for the bound, rather than
+	 * reach the page or the frame in between.
 	 */
 	documentToTakeKeys(): void {
-		if (this.pages?.focused() === undefined) return;
+		// Chromium's focused frame: the window's own document has no parent.
+		const inFrame =
+			(this.window.webContents.focusedFrame?.parent ?? null) !== null;
+		if (this.pages?.focused() === undefined && !inFrame) return;
 		this.keysAsked?.();
 		this.keysAsked = this.keyCommandBegan();
 	}
@@ -648,7 +756,11 @@ export class ShellWindow {
 			// Asked unconditionally: while a page's view has the window's
 			// keys, the document's web contents may still say it is focused.
 			this.window.webContents.focus();
-		// The keys that waited for this go where they are now.
+		this.documentHasKeys();
+	}
+
+	/** The document has the keys it was to take: those that waited go to it. */
+	documentHasKeys(): void {
 		const asked = this.keysAsked;
 		this.keysAsked = undefined;
 		asked?.();
@@ -666,22 +778,71 @@ export class ShellWindow {
 	 * The one place DevHub brings its own window to the front.
 	 *
 	 * Raising is a person's decision, never the app's, so this is called from
-	 * the paths that carry one and from nowhere else: a `devhub` command line
-	 * (`AppController.activateFromCli`, `openFromCli`, `addAgentFromCli`), the
-	 * command line opened by a key pressed in another of DevHub's windows
-	 * (`AppController.openCommandLine`), and the Dock or Cmd-Tab activating
-	 * DevHub itself while its window is put away (`raiseFromAppActivation`). Everything else places the keyboard
-	 * through `placeKeyboardIn` and leaves the front alone.
+	 * the paths that carry one and from nowhere else: a `devhub` command line,
+	 * a link or a notification that shows something here
+	 * (`AppController.bringToFront`), what the person's own act asks or
+	 * answers here (`comeForward`), and the Dock or Cmd-Tab activating DevHub
+	 * itself while its window is put away (`raiseFromAppActivation`).
+	 * Everything else places the keyboard through `placeKeyboardIn` and leaves
+	 * the front alone.
 	 *
 	 * The keyboard is not placed here. The window's own `focus` event does
 	 * that, once macOS has actually made it key — asking in the same tick as
 	 * `focus()` asks before the activation has landed.
+	 *
+	 * Not once DevHub quits: a start that was quit has shown nothing yet, and
+	 * a window coming up then would be one nobody waits for.
 	 */
 	raise(): void {
-		if (this.window.isDestroyed()) return;
+		if (this.window.isDestroyed() || isQuitting()) return;
+		// A window in the Dock is not visible, and `focus` does nothing to one
+		// that is not.
+		if (this.window.isMinimized()) this.window.restore();
 		this.window.show();
 		this.window.focus();
 		electron.app.focus({ steal: true });
+	}
+
+	/**
+	 * What the person's own act asks or answers is here, and they may have
+	 * done it in another of DevHub's windows, or in the menu bar with this one
+	 * behind another, minimised or put away: this one comes forward.
+	 *
+	 * Called where such a thing is put up and by no command: a sheet or a
+	 * question (`Modals`), a notice that is the answer (`Notices.answer`), the
+	 * command line (`CommandLine.open`). What DevHub or an Agent puts up by
+	 * itself does not call it.
+	 *
+	 * Only while DevHub is the app in front. An answer may take its time (a
+	 * folder on another machine looked at before the question), and the person
+	 * may be in another app by then: it waits here for them, and `away` is what
+	 * the system tells them of it, as it does of an Agent's question. None for
+	 * what can wait untold: a list their key opened, an answer with nothing to
+	 * be done about it.
+	 *
+	 * Looked at once more before it is told, after the wait an Agent's question
+	 * has: a dialog of the system's own (the keychain's) is another app in front
+	 * for as long as it stands, and what was asked behind it comes up as it
+	 * closes.
+	 */
+	comeForward(away?: AwayWords): void {
+		if (this.cameForward() || away === undefined) return;
+		setTimeout(() => {
+			if (!this.cameForward()) this.waitsHere(away);
+		}, NOTIFICATION_DEBOUNCE_MS);
+	}
+
+	/** Whether the window is before the person, brought there if it may be; so too once it is gone. */
+	private cameForward(): boolean {
+		if (this.window.isDestroyed() || this.window.isFocused()) return true;
+		if (!devhubIsInFront()) return false;
+		this.raise();
+		return true;
+	}
+
+	/** Register the one reader of "this waits here, and the person is in another app". */
+	onWaitsHere(tell: (words: AwayWords) => void): void {
+		this.waitsHere = tell;
 	}
 
 	/**
@@ -698,20 +859,6 @@ export class ShellWindow {
 	raiseFromAppActivation(): void {
 		if (this.window.isDestroyed() || this.window.isVisible()) return;
 		this.raise();
-	}
-
-	/**
-	 * Which region the keyboard belongs to.
-	 *
-	 * This is *not* "the editor that is drawn". In a split both are drawn —
-	 * that is what a split is — and the one the person selected is the Agent,
-	 * because a split is only ever entered by asking for an Agent beside its
-	 * editor. `LayoutState.keyboard` is the other half of the arrangement for
-	 * exactly that reason, and `keyboardChild` is where the two are read
-	 * together.
-	 */
-	keyboardRegion(): ChildIdentity {
-		return keyboardChild(this.layoutInput());
 	}
 
 	//#endregion
@@ -740,7 +887,6 @@ export class ShellWindow {
 	/** What the document is told the window holds (`WindowArrangementWire`). */
 	arrangement(): WindowArrangementWire {
 		return {
-			revision: this.arrangementRevision,
 			state: this.state,
 			trees: this.trees,
 			sides: this.regions
@@ -763,19 +909,10 @@ export class ShellWindow {
 		changed(!this.window.isDestroyed() && this.window.isFocused());
 	}
 
-	/**
-	 * Tell the document what the window holds, when that moved: once a turn,
-	 * as the turn left it (`DocumentOutbox.state`).
-	 */
+	/** What the window holds may have moved. */
 	private arrangementChanged(): void {
 		if (this.window.isDestroyed()) return;
-		this.document.state(CHANNELS.windowArrangementChanged, () => {
-			const wire = JSON.stringify({ ...this.arrangement(), revision: 0 });
-			if (wire === this.publishedArrangement) return undefined;
-			this.publishedArrangement = wire;
-			this.arrangementRevision += 1;
-			return [this.arrangement()];
-		});
+		changed(WINDOW_CALLS.onWindowArrangement);
 		this.placeKeyboardIfMoved();
 	}
 
@@ -799,32 +936,6 @@ export class ShellWindow {
 	//#endregion
 }
 
-/** The keys' surface a region of the document is (`keySurface.ts`). */
-function documentRegionOf(region: FocusedRegionWire): DocumentRegion {
-	switch (region.kind) {
-		case "agents":
-			return region.terminal ? "terminal" : "agents";
-		case "page":
-			return region.terminal
-				? "terminal"
-				: region.of === "agent"
-					? "agents"
-					: // A browser tab's pane, its page or its chrome: Back
-						// there is the page's (`historyKeys.ts`).
-						region.of === "browser"
-						? "pageHost"
-						: // An Editor's window, its file tree's included: the
-							// Editor's keys (`<D-b>`, its own Cmd+C; `docs/editor.md`).
-							region.of === "editor"
-							? "editor"
-							: "shell";
-		case "tree":
-			return "shell";
-		default:
-			return region.kind;
-	}
-}
-
 let current: ShellWindow | undefined;
 
 export function createShellWindow(
@@ -832,11 +943,19 @@ export function createShellWindow(
 	pageUrl: string,
 	palette: ShellPalette | undefined,
 	titleBar: TitleBarMode,
+	place: WindowPlace,
 ): ShellWindow {
 	if (current) {
 		throw new Error("the App Shell window already exists");
 	}
-	current = new ShellWindow(preloadPath, pageUrl, palette, titleBar);
+	current = new ShellWindow(
+		preloadPath,
+		pageUrl,
+		palette,
+		titleBar,
+		place.opening(),
+	);
+	place.follow(current.window);
 	return current;
 }
 
@@ -848,12 +967,7 @@ export function toDocument(channel: string, ...args: unknown[]): void {
 	shellWindow().document.send(channel, ...args);
 }
 
-/** Runs the App Shell window's document, once everything it asks for exists. */
-export function openShellPage(): void {
-	shellWindow().openPage();
-}
-
-/** The shell must exist before anything asks for it; not having one is a bug. */
+/** The window, made before anything that asks for it, and there until the exit; asked for before that is a bug. */
 export function shellWindow(): ShellWindow {
 	if (!current) {
 		throw new Error("the App Shell window has not been created yet");
@@ -861,6 +975,7 @@ export function shellWindow(): ShellWindow {
 	return current;
 }
 
+/** For what another process asks at any moment of the start (`second-instance`), which may come before the window. */
 export function shellWindowIfCreated(): ShellWindow | undefined {
 	return current;
 }

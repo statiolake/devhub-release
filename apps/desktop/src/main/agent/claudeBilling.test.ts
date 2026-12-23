@@ -1,10 +1,15 @@
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { anAgentId } from "../../model/ids.testKit.js";
+import { agentAs } from "../../model/agents.testKit.js";
+import { RESET_MARGIN_MS } from "../../model/conversationReadings.js";
 import { describe, expect, it } from "vitest";
-import { KeyProbe } from "./apiKeySource.js";
-import type { AgentStatus } from "../../model/domain.js";
+import { DEFAULT_API_KEY } from "../../model/secretRef.js";
+import { KeyProbe, unreadKey } from "./apiKeySource.js";
+import type { AgentStatus } from "../../model/agentStatus.js";
+import { Refusal } from "../../model/refusal.js";
 import {
 	API_BILLING_RECORDS,
 	ClaudeBilling,
-	RECOVERY_MARGIN_MS,
 	apiBillingOf,
 	apiKeySource,
 	profileKeyVariable,
@@ -15,13 +20,15 @@ import {
 	type BillingFacts,
 	windowsAtSwitch,
 	windowsBelowSwitch,
+	SWITCH_AGAIN_MS,
 } from "./claudeBilling.js";
 
-const SOURCE: ApiKeySource = apiKeySource([
-	"devhub://local/anthropic-api-key",
-])!;
+const SOURCE: ApiKeySource = apiKeySource([DEFAULT_API_KEY])!;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The profile of the Agents here, on the one subscription there is. */
+const PROFILE = "claude";
 
 function harness(
 	options: {
@@ -32,6 +39,7 @@ function harness(
 		before?: boolean;
 		fiveHour?: "ask" | "auto" | "never";
 		key?: boolean;
+		source?: string;
 		periods?: readonly ApiPeriod[];
 	} = {},
 ) {
@@ -41,35 +49,65 @@ function harness(
 	const events: string[] = [];
 	const lines: string[] = [];
 	const notices: string[] = [];
+	const unregistered: string[] = [];
+	const unread: string[] = [];
+	const source =
+		options.source === undefined ? SOURCE : apiKeySource([options.source])!;
 	let now = 1_000_000;
 	const settings = {
 		enabled: options.enabled ?? true,
 		back: options.back ?? false,
 		extra: options.extra ?? false,
 		credit: options.credit ?? true,
-		limitWhy: "reached" as "limit-zero" | "unknown" | "reached" | "credit",
+		limitWhy: "reached" as
+			| "limit-zero"
+			| "unknown"
+			| "reached"
+			| "credit"
+			| "unread"
+			| "unreadable",
 		creditReports: 0,
+		refusedKeys: [] as (string | undefined)[],
+		/** Another key is left once one is refused. */
+		nextKey: false,
 		before: options.before ?? true,
 		fiveHour: options.fiveHour ?? ("auto" as "ask" | "auto" | "never"),
 		key: options.key ?? true,
+		/** Why it cannot be told whether there is a key; none known: `null`. */
+		unread: undefined as string | null | undefined,
+		/** A restart fails before its start is put together, or after. */
+		restartFails: undefined as "before" | "after" | undefined,
 	};
-	let refusedProbes = 0;
-	const billing = new ClaudeBilling({
+	/** A start of an Agent's CLI, as main puts one together: whether it has the key. */
+	const started = (id: string, runs = true) => {
+		const key = billing.givesKey(id);
+		if (key) billing.keyGiven(id, "devhub://k1");
+		if (runs) billing.cliStarted(id);
+		return key;
+	};
+	const billing: ClaudeBilling = new ClaudeBilling({
 		...(options.periods === undefined
 			? {}
-			: { periods: { load: () => options.periods!, save: () => undefined } }),
+			: {
+					periods: {
+						value: options.periods,
+						changedAtOnce: () => undefined,
+					},
+				}),
 		settings: () => ({
 			enabled: settings.enabled,
-			source: SOURCE,
+			source,
 			apiBeforeExtraUsage: settings.before,
 			fiveHour: settings.fiveHour,
-			keyHint:
-				"pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		}),
-		keyReadable: () => settings.key,
-		keyRefused: () => {
-			refusedProbes += 1;
-		},
+		keyState: () =>
+			settings.unread === null
+				? undefined
+				: settings.unread !== undefined
+					? { unread: settings.unread }
+					: settings.key
+						? "registered"
+						: "missing",
 		records: {
 			get: (id) => records.get(id),
 			set: (id, record) => {
@@ -78,11 +116,13 @@ function harness(
 			},
 		},
 		// The restart starts the backend `onApi` says at that moment.
-		restart: async (id) => {
-			events.push(`restart ${id} on ${records.has(id) ? "sdk" : "cli"}`);
-		},
-		goOn: async (id) => {
-			events.push(`go on ${id}`);
+		restart: async (id, { limitLifted } = {}) => {
+			if (settings.restartFails === "before") throw new Error("no host");
+			const key = started(id, settings.restartFails !== "after");
+			if (settings.restartFails === "after") throw new Error("no host");
+			events.push(
+				`restart ${id} on ${key ? "sdk" : "cli"}${limitLifted === true ? ", its limit lifted" : ""}`,
+			);
 		},
 		subscriptionBack: () => settings.back,
 		extraUsageRemains: () => settings.extra,
@@ -92,48 +132,60 @@ function harness(
 				: {
 						allowed: false as const,
 						why: settings.limitWhy,
-						blocked: `blocked (${settings.limitWhy})`,
+						blocked: new Refusal(
+							`blocked (${settings.limitWhy}) as logged`,
+							`blocked (${settings.limitWhy})`,
+						),
 					},
 		// What main does (`ApiSpend.creditExhausted`): the allowance says no.
-		creditExhausted: () => {
+		creditRefused: (_agentId, key) => {
 			settings.creditReports += 1;
+			settings.refusedKeys.push(key);
+			if (settings.nextKey) return "next";
 			settings.credit = false;
 			settings.limitWhy = "credit";
+			return "none";
 		},
 		now: () => now,
 		log: (line) => lines.push(line),
 		notice: (text) => notices.push(text),
+		unregistered: (ref) => unregistered.push(ref),
+		unread: (text) => unread.push(text),
 		changed: () => undefined,
 	});
 	const agent = (
 		status: AgentStatus,
 		limitStop?: { resetsAt: number | undefined },
-		machine = "local",
+		machine = THIS_MACHINE,
 		agentId = "a1",
-		creditStop = false,
+		/** The turn end that says its key has no credit. */
+		creditStop: string | false = false,
 	) => ({
-		agentId,
-		name: agentId,
+		agent: agentAs({ id: anAgentId(agentId), name: agentId }),
 		status,
 		machine,
 		session: sessions.get(agentId),
-		limitStop,
-		creditStop,
+		unasked: false,
+		stopped: creditStop
+			? ({ kind: "credit", entry: creditStop } as const)
+			: limitStop && ({ kind: "limit", entry: "t1", ...limitStop } as const),
 	});
 	return {
 		billing,
+		started,
 		records,
 		sessions,
 		events,
 		lines,
 		notices,
+		unregistered,
+		unread,
 		settings,
 		agent,
 		advance: (ms: number) => {
 			now += ms;
 		},
 		now: () => now,
-		refusedProbes: () => refusedProbes,
 	};
 }
 
@@ -175,13 +227,13 @@ describe("the order: subscription, API below the limit, extra usage, API below t
 });
 
 describe("Claude's two backends", () => {
-	it("moves an Agent stopped at the limit onto the SDK backend, on its session, and tells it to go on", async () => {
+	it("moves an Agent stopped at the limit onto the SDK backend, on its session, and says the limit is not its any more", async () => {
 		const h = harness();
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk", "go on a1"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		expect(h.billing.onApi("a1")).toBe(true);
-		expect(h.billing.billedAt("local", "s1", h.now() + 1)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now() + 1)).toBe(true);
 		expect(h.notices).toHaveLength(1);
 		expect(h.lines.join("\n")).toMatch(/switched to the API backend/u);
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
@@ -189,15 +241,95 @@ describe("Claude's two backends", () => {
 		expect(h.events.filter((one) => one.startsWith("restart"))).toHaveLength(1);
 	});
 
-	it("moves an idle Agent when the window reads full, before its next turn, without a message", async () => {
+	describe("whose CLI could not be started again", () => {
+		const LATER = SWITCH_AGAIN_MS + 1;
+		const stop = (h: ReturnType<typeof harness>) =>
+			h.agent("idle", { resetsAt: 9_000_000 });
+
+		it("is where it was when the start got nowhere, and is switched a while later", async () => {
+			const h = harness();
+			h.settings.restartFails = "before";
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.billing.onApi("a1")).toBe(false);
+			expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(false);
+			expect(h.notices).toEqual([]);
+			expect(h.lines.join("\n")).toMatch(/stays on the subscription/u);
+			h.settings.restartFails = undefined;
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.events).toEqual([]);
+			h.advance(LATER);
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
+		});
+
+		it("is on the API once its start was given the key, whatever came after, and is switched again while it stands at the limit", async () => {
+			const h = harness();
+			h.settings.restartFails = "after";
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.billing.onApi("a1")).toBe(true);
+			expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(true);
+			h.settings.restartFails = undefined;
+			h.advance(LATER);
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
+			h.billing.observe(stop(h));
+			await settle();
+			expect(h.events).toHaveLength(1);
+		});
+
+		it("is on the API still, counted, while it could not be taken back, which is said and tried again", async () => {
+			for (const when of ["before", "after"] as const) {
+				const h = harness();
+				h.billing.observe(stop(h));
+				await settle();
+				h.notices.length = 0;
+				h.settings.credit = false;
+				h.settings.restartFails = when;
+				h.billing.observe(h.agent("idle"));
+				await settle();
+				expect(h.billing.onApi("a1")).toBe(true);
+				expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(true);
+				expect(h.notices.at(-1)).toContain("まだ API キーで動いている");
+				h.settings.restartFails = undefined;
+				h.advance(LATER);
+				h.billing.observe(h.agent("idle"));
+				await settle();
+				expect(h.events.at(-1)).toBe("restart a1 on cli");
+				expect(h.billing.onApi("a1")).toBe(false);
+				h.advance(1);
+				expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(false);
+			}
+		});
+
+		it("is off the API only once a start without the key has run", () => {
+			const h = harness();
+			h.records.set("a1", { since: h.now(), until: undefined });
+			h.settings.credit = false;
+			expect(h.started("a1", false)).toBe(false);
+			expect(h.billing.onApi("a1")).toBe(true);
+			h.settings.credit = true;
+			expect(h.started("a1")).toBe(true);
+			expect(h.billing.onApi("a1")).toBe(true);
+			h.settings.credit = false;
+			expect(h.started("a1")).toBe(false);
+			expect(h.billing.onApi("a1")).toBe(false);
+		});
+	});
+
+	it("moves an idle Agent when the window reads full, before its next turn", async () => {
 		const h = harness({ extra: true });
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("working"));
 		await settle();
 		expect(h.events).toEqual([]);
 		h.billing.observe(h.agent("idle"));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 	});
 
 	it("counts the API usable only with a key and the monthly limit allowing it", () => {
@@ -210,11 +342,11 @@ describe("Claude's two backends", () => {
 
 	it("leaves an idle Agent on extra usage once the monthly limit is reached, and a stop does not move it", async () => {
 		const h = harness({ extra: true, credit: false });
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
 		await settle();
 		expect(h.events).toEqual([]);
-		expect(h.billing.choice()).toBe("extra-usage");
+		expect(h.billing.choice(PROFILE)).toBe("extra-usage");
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
 		expect(h.events).toEqual([]);
@@ -224,7 +356,7 @@ describe("Claude's two backends", () => {
 	it("does not move an Agent for a stop whose reset has passed", async () => {
 		const h = harness();
 		h.billing.observe(
-			h.agent("idle", { resetsAt: h.now() - RECOVERY_MARGIN_MS - 1 }),
+			h.agent("idle", { resetsAt: h.now() - RESET_MARGIN_MS - 1 }),
 		);
 		await settle();
 		expect(h.events).toEqual([]);
@@ -233,7 +365,7 @@ describe("Claude's two backends", () => {
 	it("never moves an Agent on an SSH host", async () => {
 		const h = harness();
 		h.billing.observe(
-			h.agent("idle", { resetsAt: h.now() + 60_000 }, "ssh:box"),
+			h.agent("idle", { resetsAt: h.now() + 60_000 }, machineOfHost("box")),
 		);
 		await settle();
 		expect(h.events).toEqual([]);
@@ -244,7 +376,7 @@ describe("Claude's two backends", () => {
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
 		expect(h.events).toEqual([]);
-		expect(h.billing.exhausted()).toBe(false);
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
 	});
 
 	it("goes back to the CLI after the reset, only while idle, on the same session", async () => {
@@ -256,7 +388,7 @@ describe("Claude's two backends", () => {
 		h.billing.observe(h.agent("idle"));
 		await settle();
 		expect(h.events).toEqual([]);
-		h.advance(60_000 + RECOVERY_MARGIN_MS);
+		h.advance(60_000 + RESET_MARGIN_MS);
 		h.billing.observe(h.agent("working"));
 		await settle();
 		expect(h.events).toEqual([]);
@@ -265,8 +397,8 @@ describe("Claude's two backends", () => {
 		// A restart: the conversation's own `restart()`, `--resume <its session>`.
 		expect(h.events).toEqual(["restart a1 on cli"]);
 		expect(h.billing.onApi("a1")).toBe(false);
-		expect(h.billing.billedAt("local", "s1", h.now() - 1)).toBe(true);
-		expect(h.billing.billedAt("local", "s1", h.now() + 1)).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now() - 1)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now() + 1)).toBe(false);
 	});
 
 	it("goes back when the usage reader reads the subscription below its limit", async () => {
@@ -289,7 +421,7 @@ describe("Claude's two backends", () => {
 		const resetsAt = h.now() + 3_600_000;
 		h.billing.observe(h.agent("idle", { resetsAt }));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk", "go on a1"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		h.events.length = 0;
 		h.settings.back = true;
 		for (const status of ["working", "idle", "working", "idle"] as const) {
@@ -299,7 +431,7 @@ describe("Claude's two backends", () => {
 			expect(h.billing.onApi("a1")).toBe(true);
 		}
 		expect(h.events).toEqual([]);
-		h.advance(resetsAt - h.now() + RECOVERY_MARGIN_MS);
+		h.advance(resetsAt - h.now() + RESET_MARGIN_MS);
 		h.billing.observe(h.agent("idle"));
 		await settle();
 		expect(h.events).toEqual(["restart a1 on cli"]);
@@ -315,6 +447,7 @@ describe("Claude's two backends", () => {
 		expect(API_BILLING_RECORDS.decode(kept, "a1")).toEqual({
 			since: h.now(),
 			until: resetsAt,
+			key: "devhub://k1",
 			stop: true,
 		});
 		// One written before the field: a window's, as before.
@@ -328,7 +461,7 @@ describe("Claude's two backends", () => {
 
 	it("still goes back by the reader after a window's switch", async () => {
 		const h = harness({ extra: true });
-		h.billing.noteExhausted(h.now() + 3_600_000);
+		h.billing.noteExhausted(h.now() + 3_600_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(true);
@@ -352,29 +485,33 @@ describe("Claude's two backends", () => {
 
 	it("starts new sessions on the SDK while the window is full", () => {
 		const h = harness();
-		expect(h.billing.exhausted()).toBe(false);
-		h.billing.noteExhausted(h.now() + 60_000);
-		expect(h.billing.exhausted()).toBe(true);
-		h.billing.startedOnApi("a2");
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
+		expect(h.billing.choice(PROFILE)).toBe("api");
+		h.billing.startOnApi("a2", PROFILE);
+		h.started("a2");
 		expect(h.billing.onApi("a2")).toBe(true);
-		h.advance(60_000 + RECOVERY_MARGIN_MS);
-		expect(h.billing.exhausted()).toBe(false);
+		h.advance(60_000 + RESET_MARGIN_MS);
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
 	});
 
 	it("bills the session a new Agent on API is first seen running, from the period's start", () => {
 		const h = harness();
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		const started = h.now();
-		h.billing.startedOnApi("a2");
+		h.billing.startOnApi("a2", PROFILE);
+		h.started("a2");
 		h.advance(5_000);
-		expect(h.billing.billedAt("local", "s2", started + 1)).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s2", started + 1)).toBe(false);
 		h.sessions.set("a2", "s2");
-		h.billing.observe(h.agent("working", undefined, "local", "a2"));
-		expect(h.billing.billedAt("local", "s2", started + 1)).toBe(true);
-		expect(h.billing.billedAt("local", "s2", started - 1)).toBe(false);
+		h.billing.observe(h.agent("working", undefined, THIS_MACHINE, "a2"));
+		expect(h.billing.billedAt(THIS_MACHINE, "s2", started + 1)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s2", started - 1)).toBe(false);
 		// Another session, or the same id on another machine, in the window: not billed.
-		expect(h.billing.billedAt("local", "s1", started + 1)).toBe(false);
-		expect(h.billing.billedAt("ssh:box", "s2", started + 1)).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", started + 1)).toBe(false);
+		expect(h.billing.billedAt(machineOfHost("box"), "s2", started + 1)).toBe(
+			false,
+		);
 	});
 
 	it("keeps billing a closed Agent's session for the time it was on API", async () => {
@@ -385,32 +522,36 @@ describe("Claude's two backends", () => {
 		const during = h.now();
 		h.billing.follow(new Set());
 		h.advance(10_000);
-		expect(h.billing.billedAt("local", "s1", during)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", during)).toBe(true);
 		// Gone, its session bills nothing after: resumed elsewhere, say.
-		expect(h.billing.billedAt("local", "s1", h.now())).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(false);
 	});
 
-	it("bills a new session from when it is seen, the old one up to then", async () => {
+	it("bills a new session from the start it began after, the old one up to when it is seen", async () => {
 		const h = harness();
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
+		const switched = h.now();
 		h.advance(1_000);
 		const before = h.now();
 		h.advance(1_000);
 		h.sessions.set("a1", "s1-cleared");
 		h.billing.observe(h.agent("working"));
 		h.advance(1_000);
-		expect(h.billing.billedAt("local", "s1", before)).toBe(true);
-		expect(h.billing.billedAt("local", "s1", h.now())).toBe(false);
-		expect(h.billing.billedAt("local", "s1-cleared", h.now())).toBe(true);
-		expect(h.billing.billedAt("local", "s1-cleared", before)).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", before)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", h.now())).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1-cleared", h.now())).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1-cleared", before)).toBe(true);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1-cleared", switched - 1)).toBe(
+			false,
+		);
 	});
 
 	it("bills nothing for a period kept without a session", () => {
 		const h = harness({
 			periods: [{ agentId: "a9", from: 0, to: 2_000_000 }],
 		});
-		expect(h.billing.billedAt("local", "s1", 1_000)).toBe(false);
+		expect(h.billing.billedAt(THIS_MACHINE, "s1", 1_000)).toBe(false);
 	});
 
 	it("takes the first of [claude] api_keys as the key, by its reference", () => {
@@ -464,6 +605,7 @@ describe("the weekly switch point (api_switch_weekly_percent)", () => {
 		const opus = (usedPercent: number) => ({
 			...week(usedPercent),
 			window: "7-day Opus",
+			of: "Opus",
 			resetsAt: 8_000,
 		});
 		expect(windowsAtSwitch([week(85)], 80, now)).toEqual([
@@ -485,26 +627,29 @@ describe("the weekly switch point (api_switch_weekly_percent)", () => {
 	it("moves an idle Agent once the week is read at the switch point, and back only while idle", async () => {
 		const h = harness();
 		for (const { resetsAt, which } of windowsAtSwitch([week(85)], 80, 0))
-			h.billing.noteExhausted(resetsAt + h.now(), which);
+			h.billing.noteExhausted(resetsAt + h.now(), which, "");
 		h.billing.observe(h.agent("idle"));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		h.settings.back = true; // the week read below 80 again
 		h.billing.observe(h.agent("working"));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		h.billing.observe(h.agent("idle"));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk", "restart a1 on cli"]);
+		expect(h.events).toEqual([
+			"restart a1 on sdk, its limit lifted",
+			"restart a1 on cli",
+		]);
 	});
 	it("does nothing with the API switch off: the subscription stops or spends extra usage as before", async () => {
 		const h = harness({ enabled: false });
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
 		expect(h.events).toEqual([]);
-		expect(h.billing.exhausted()).toBe(false);
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
 	});
 });
 
@@ -512,29 +657,32 @@ describe("the 5-hour limit asks (api_switch_five_hour)", () => {
 	it("asks on a 5-hour stop, once for every Agent stopped at it, and switches nothing yet", async () => {
 		const h = harness({ fiveHour: "ask" });
 		const resetsAt = h.now() + 60_000;
-		h.billing.observe(h.agent("idle", { resetsAt }, "local", "a1"));
-		h.billing.observe(h.agent("idle", { resetsAt }, "local", "a2"));
+		h.billing.observe(h.agent("idle", { resetsAt }, THIS_MACHINE, "a1"));
+		h.billing.observe(h.agent("idle", { resetsAt }, THIS_MACHINE, "a2"));
 		await settle();
 		expect(h.events).toEqual([]);
 		expect(h.notices).toHaveLength(1);
 		expect(h.billing.askOf("a1")).toEqual({ resetsAt, agents: ["a1", "a2"] });
 		expect(h.billing.askOf("a2")).toEqual(h.billing.askOf("a1"));
 		// An idle Agent that did not stop is not moved by the full 5-hour window.
-		h.billing.observe(h.agent("idle", undefined, "local", "a3"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a3"));
 		await settle();
 		expect(h.events).toEqual([]);
-		expect(h.billing.exhausted()).toBe(false);
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
 	});
 
-	it("「API で続ける」 switches every Agent stopped at that limit and tells each to go on", async () => {
+	it("「API で続ける」 switches every Agent stopped at that limit", async () => {
 		const h = harness({ fiveHour: "ask" });
 		const resetsAt = h.now() + 60_000;
-		h.billing.observe(h.agent("idle", { resetsAt }, "local", "a1"));
-		h.billing.observe(h.agent("idle", { resetsAt }, "local", "a2"));
+		h.billing.observe(h.agent("idle", { resetsAt }, THIS_MACHINE, "a1"));
+		h.billing.observe(h.agent("idle", { resetsAt }, THIS_MACHINE, "a2"));
 		h.billing.answer("a2", "api");
 		await settle();
 		expect(h.events.sort()).toEqual(
-			["go on a1", "go on a2", "restart a1 on sdk", "restart a2 on sdk"].sort(),
+			[
+				"restart a1 on sdk, its limit lifted",
+				"restart a2 on sdk, its limit lifted",
+			].sort(),
 		);
 		expect(h.billing.askOf("a1")).toBeUndefined();
 	});
@@ -573,7 +721,7 @@ describe("the 5-hour limit asks (api_switch_five_hour)", () => {
 		const auto = harness({ fiveHour: "auto" });
 		auto.billing.observe(auto.agent("idle", { resetsAt: auto.now() + 60_000 }));
 		await settle();
-		expect(auto.events).toEqual(["restart a1 on sdk", "go on a1"]);
+		expect(auto.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		expect(auto.billing.askOf("a1")).toBeUndefined();
 		const never = harness({ fiveHour: "never" });
 		never.billing.observe(
@@ -587,10 +735,10 @@ describe("the 5-hour limit asks (api_switch_five_hour)", () => {
 
 	it("does not ask when the weekly window is what is out: that switches by itself", async () => {
 		const h = harness({ fiveHour: "ask" });
-		h.billing.noteExhausted(h.now() + 600_000, "weekly");
+		h.billing.noteExhausted(h.now() + 600_000, "weekly", "");
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 600_000 }));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk", "go on a1"]);
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 		expect(h.billing.askOf("a1")).toBeUndefined();
 	});
 });
@@ -600,13 +748,13 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 		it(`never uses the API (${why}): no switch, no ask, new sessions on the CLI`, async () => {
 			const h = harness({ credit: false });
 			h.settings.limitWhy = why;
-			h.billing.noteExhausted(h.now() + 60_000);
-			expect(h.billing.choice()).toBe("subscription");
-			expect(h.billing.exhausted()).toBe(false);
+			h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
+			expect(h.billing.choice(PROFILE)).toBe("subscription");
+			expect(h.billing.choice(PROFILE)).not.toBe("api");
 			h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 			h.settings.fiveHour = "ask";
 			h.billing.observe(
-				h.agent("idle", { resetsAt: h.now() + 60_000 }, "local", "a2"),
+				h.agent("idle", { resetsAt: h.now() + 60_000 }, THIS_MACHINE, "a2"),
 			);
 			await settle();
 			expect(h.events).toEqual([]);
@@ -615,47 +763,213 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 			expect(h.notices[0]).toContain(`blocked (${why})`);
 		});
 
-	it("switches below the limit", async () => {
+	it("gives nothing the key while the spend is not read, and takes nothing off it for that", async () => {
 		const h = harness();
-		h.billing.noteExhausted(h.now() + 60_000);
-		expect(h.billing.choice()).toBe("api");
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk"]);
+		h.notices.length = 0;
+		h.settings.credit = false;
+		h.settings.limitWhy = "unread";
+		h.billing.observe(h.agent("idle"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
+		await settle();
+		expect(h.billing.onApi("a1")).toBe(true);
+		expect(h.billing.onApi("a2")).toBe(false);
+		expect(h.started("a2")).toBe(false);
+		expect(h.notices).toEqual([]);
+		// Read: it goes on by itself.
+		h.settings.credit = true;
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
+		await settle();
+		expect(h.billing.onApi("a2")).toBe(true);
+	});
+
+	it("switches below the limit", async () => {
+		const h = harness();
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
+		expect(h.billing.choice(PROFILE)).toBe("api");
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
 	});
 
 	it("on a credit refusal, blocks the API, moves Agents on it back when idle, with one notice", async () => {
 		const h = harness();
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
-		h.billing.observe(h.agent("idle", undefined, "local", "a2"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(true);
 		expect(h.billing.apiUsable()).toBe(true);
 		h.notices.length = 0;
 		// a1's turn on the API was refused: credit balance too low.
-		h.billing.observe(h.agent("working", undefined, "local", "a1", true));
+		h.billing.observe(h.agent("working", undefined, THIS_MACHINE, "a1", "c1"));
 		await settle();
 		expect(h.settings.creditReports).toBe(1);
 		expect(h.billing.apiUsable()).toBe(false);
 		expect(h.billing.onApi("a1")).toBe(true);
-		h.billing.observe(h.agent("idle", undefined, "local", "a1", true));
-		h.billing.observe(h.agent("idle", undefined, "local", "a2"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a1", "c1"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(false);
 		expect(h.billing.onApi("a2")).toBe(false);
 		expect(h.notices).toHaveLength(1);
-		expect(h.billing.launchesOnApi("a3")).toBe(false);
+		expect(h.started("a3")).toBe(false);
 		// The re-check clears it: the API is usable again.
 		h.settings.credit = true;
 		expect(h.billing.apiUsable()).toBe(true);
 	});
 
+	it("acts on a credit refusal once, on the key its turn ran on, however long it stands", async () => {
+		const h = harness();
+		h.billing.noteExhausted(h.now() + 3_600_000, "weekly", "");
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		const stands = () => h.agent("error", undefined, THIS_MACHINE, "a1", "c1");
+		h.settings.nextKey = true;
+		h.settings.restartFails = "after";
+		h.billing.observe(stands());
+		await settle();
+		expect(h.settings.refusedKeys).toEqual(["devhub://k1"]);
+		// Its CLI may be on the next key now, which has refused nothing.
+		h.settings.restartFails = undefined;
+		h.advance(SWITCH_AGAIN_MS + 1);
+		h.billing.observe(stands());
+		await settle();
+		expect(h.settings.refusedKeys).toHaveLength(1);
+		expect(h.billing.onApi("a1")).toBe(true);
+		// Another turn, refused again, is another.
+		h.settings.nextKey = false;
+		h.billing.observe(h.agent("error", undefined, THIS_MACHINE, "a1", "c2"));
+		await settle();
+		expect(h.settings.refusedKeys).toHaveLength(2);
+		expect(h.billing.onApi("a1")).toBe(false);
+		// The API looked at again: the old stop, standing still, takes nothing back.
+		h.settings.credit = true;
+		h.billing.observe(h.agent("error", undefined, THIS_MACHINE, "a1", "c2"));
+		await settle();
+		expect(h.billing.apiUsable()).toBe(true);
+	});
+
+	describe("every end of a turn, and every reason to leave the API", () => {
+		const reasons = {
+			"the limit reached": (h: ReturnType<typeof harness>) => {
+				h.settings.credit = false;
+			},
+			"the switch turned off": (h: ReturnType<typeof harness>) => {
+				h.settings.enabled = false;
+			},
+			"the subscription back": (h: ReturnType<typeof harness>) => {
+				h.settings.back = true;
+			},
+		};
+		const ends = {
+			"ended well": ["idle", false],
+			failed: ["error", false],
+			"failed for want of credit": ["error", "c1"],
+			"left work running": ["background", false],
+			"asks the person": ["waiting", false],
+			"runs still": ["working", false],
+			"not read": ["unknown", false],
+		} as const;
+		const leaves = new Set<string>([
+			"ended well",
+			"failed",
+			"failed for want of credit",
+		]);
+		for (const [reason, happen] of Object.entries(reasons))
+			for (const [end, [status, credit]] of Object.entries(ends))
+				it(`${reason}, its turn: ${end}`, async () => {
+					const h = harness();
+					h.billing.observe(h.agent("idle", { resetsAt: undefined }));
+					await settle();
+					expect(h.billing.onApi("a1")).toBe(true);
+					happen(h);
+					h.billing.observe(
+						h.agent(status, undefined, THIS_MACHINE, "a1", credit),
+					);
+					await settle();
+					h.advance(1);
+					// What is asked from now on is counted exactly while it is on the key.
+					expect({
+						onApi: h.billing.onApi("a1"),
+						counted: h.billing.billedAt(THIS_MACHINE, "s1", h.now()),
+					}).toEqual({
+						onApi: !leaves.has(end),
+						counted: !leaves.has(end),
+					});
+				});
+	});
+
+	describe("asked before a message goes to its CLI", () => {
+		const onTheKey = async () => {
+			const h = harness();
+			h.billing.observe(h.agent("idle", { resetsAt: undefined }));
+			await settle();
+			h.events.length = 0;
+			return h;
+		};
+
+		it("lets it go below the limit, and to one not on the API", async () => {
+			const h = await onTheKey();
+			expect(h.billing.mayWrite("a1", true)).toBeUndefined();
+			expect(h.billing.mayWrite("a2", true)).toBeUndefined();
+			expect(h.events).toEqual([]);
+		});
+
+		it("past the limit, has the Agent started on the subscription first", async () => {
+			const h = await onTheKey();
+			h.settings.credit = false;
+			expect(h.billing.mayWrite("a1", true)).toContain("サブスクリプション");
+			await settle();
+			expect(h.events).toEqual(["restart a1 on cli"]);
+			expect(h.billing.mayWrite("a1", true)).toBeUndefined();
+		});
+
+		it("past the limit, waits for what the Agent set going, and for a restart that failed", async () => {
+			const h = await onTheKey();
+			h.settings.credit = false;
+			expect(h.billing.mayWrite("a1", false)).toContain("blocked (reached)");
+			h.settings.restartFails = "before";
+			h.billing.mayWrite("a1", true);
+			await settle();
+			expect(h.billing.mayWrite("a1", true)).toContain("blocked (reached)");
+			expect(h.events).toEqual([]);
+			h.settings.restartFails = undefined;
+			h.advance(SWITCH_AGAIN_MS + 1);
+			h.billing.mayWrite("a1", true);
+			await settle();
+			expect(h.events).toEqual(["restart a1 on cli"]);
+		});
+
+		it("on a spend that cannot be read, has the Agent started on the subscription", async () => {
+			const h = await onTheKey();
+			h.settings.credit = false;
+			h.settings.limitWhy = "unreadable";
+			expect(h.billing.mayWrite("a1", true)).toContain("サブスクリプション");
+			await settle();
+			expect(h.events).toEqual(["restart a1 on cli"]);
+			expect(h.billing.mayWrite("a1", true)).toBeUndefined();
+		});
+
+		it("on a spend not read yet, waits where it is", async () => {
+			const h = await onTheKey();
+			h.settings.credit = false;
+			h.settings.limitWhy = "unread";
+			expect(h.billing.mayWrite("a1", true)).toContain("blocked (unread)");
+			await settle();
+			expect(h.events).toEqual([]);
+			h.settings.credit = true;
+			expect(h.billing.mayWrite("a1", true)).toBeUndefined();
+		});
+	});
+
 	it("at the limit, moves Agents on API back when idle, with one notice", async () => {
 		const h = harness();
-		h.billing.noteExhausted(h.now() + 60_000);
+		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
-		h.billing.observe(h.agent("idle", undefined, "local", "a2"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(true);
 		h.notices.length = 0;
@@ -664,7 +978,7 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(true);
 		h.billing.observe(h.agent("idle"));
-		h.billing.observe(h.agent("idle", undefined, "local", "a2"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
 		await settle();
 		expect(h.billing.onApi("a1")).toBe(false);
 		expect(h.billing.onApi("a2")).toBe(false);
@@ -673,7 +987,7 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 			"restart a2 on cli",
 		]);
 		expect(h.notices).toHaveLength(1);
-		expect(h.billing.launchesOnApi("a1")).toBe(false);
+		expect(h.started("a1")).toBe(false);
 	});
 });
 
@@ -681,58 +995,51 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 	const WEEK = { resetsAt: 0 };
 	it("stays on the subscription at the weekly switch point, with one notice", async () => {
 		const h = harness({ key: false });
-		h.billing.noteExhausted(h.now() + 3_600_000, "weekly");
+		h.billing.noteExhausted(h.now() + 3_600_000, "weekly", "");
 		WEEK.resetsAt = h.now() + 3_600_000;
 		h.billing.observe(h.agent("idle"));
-		h.billing.observe(h.agent("idle", undefined, "local", "a2"));
+		h.billing.observe(h.agent("idle", undefined, THIS_MACHINE, "a2"));
 		h.billing.observe(
-			h.agent("idle", { resetsAt: WEEK.resetsAt }, "local", "a3"),
+			h.agent("idle", { resetsAt: WEEK.resetsAt }, THIS_MACHINE, "a3"),
 		);
 		await settle();
 		expect(h.events).toEqual([]);
 		expect(h.records.size).toBe(0);
-		expect(h.billing.choice()).toBe("subscription");
-		expect(h.billing.exhausted()).toBe(false);
-		expect(h.notices).toHaveLength(1);
-		expect(h.notices[0]).toContain(
-			"Claude の API キーが登録されていない（devhub://local/anthropic-api-key）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
-		);
-		expect(h.notices[0]).toContain(
-			"pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
-		);
+		expect(h.billing.choice(PROFILE)).toBe("subscription");
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
+		// Said once, by the notice that registers it.
+		expect(h.notices).toEqual([]);
 	});
 	it("does not switch at a 5-hour stop with auto, and says so once", async () => {
 		const h = harness({ key: false, fiveHour: "auto" });
 		for (let round = 0; round < 3; round += 1) {
 			h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 			h.billing.observe(
-				h.agent("idle", { resetsAt: h.now() + 60_000 }, "local", "a2"),
+				h.agent("idle", { resetsAt: h.now() + 60_000 }, THIS_MACHINE, "a2"),
 			);
 		}
 		await settle();
 		expect(h.events).toEqual([]);
 		expect(h.billing.onApi("a1")).toBe(false);
-		expect(h.notices).toHaveLength(1);
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 	});
 	it("starts new sessions on the CLI", () => {
 		const h = harness({ key: false });
-		h.billing.noteExhausted(h.now() + 3_600_000);
-		expect(h.billing.exhausted()).toBe(false);
+		h.billing.noteExhausted(h.now() + 3_600_000, "weekly", "");
+		expect(h.billing.choice(PROFILE)).not.toBe("api");
 	});
-	it("asks without 「API で続ける」 in ask mode, with how to add a key", async () => {
+	it("asks without 「API で続ける」 in ask mode, with the key to register", async () => {
 		const h = harness({ key: false, fiveHour: "ask" });
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
 		const ask = h.billing.askOf("a1");
-		expect(ask?.noKey).toEqual({
-			hint: "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
-		});
-		expect(() => h.billing.answer("a1", "api")).toThrow(/no Claude API key/);
-		expect(h.events).toEqual([]);
-		expect(h.notices).toHaveLength(1);
-		expect(h.notices[0]).toContain(
-			"Claude の API キーが登録されていない（devhub://local/anthropic-api-key）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
+		expect(ask?.noKey).toEqual({ register: DEFAULT_API_KEY });
+		expect(() => h.billing.answer("a1", "api")).toThrow(
+			/API キーが登録されていない/u,
 		);
+		expect(h.events).toEqual([]);
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 	});
 	it("offers 「API で続ける」 again once a key is registered", () => {
 		const h = harness({ key: false, fiveHour: "ask" });
@@ -744,10 +1051,10 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		const h = harness({ key: false });
 		h.records.set("a1", { since: h.now(), until: undefined });
 		h.records.set("a2", { since: h.now(), until: undefined });
-		expect(h.billing.launchesOnApi("a1")).toBe(false);
-		expect(h.billing.launchesOnApi("a2")).toBe(false);
+		expect(h.started("a1")).toBe(false);
+		expect(h.started("a2")).toBe(false);
 		expect(h.records.size).toBe(0);
-		expect(h.notices).toHaveLength(1);
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 	});
 	it("takes the bridge's fallback to the CLI as off the API, with the same one notice", () => {
 		const h = harness();
@@ -755,67 +1062,222 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		h.settings.key = false;
 		h.billing.keyRefused("a1");
 		expect(h.billing.onApi("a1")).toBe(false);
-		expect(h.refusedProbes()).toBe(1);
-		expect(h.notices).toHaveLength(1);
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
-		expect(h.notices).toHaveLength(1);
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 	});
 	it("works as before with a key", async () => {
 		const h = harness({ key: true });
-		expect(h.billing.launchesOnApi("a1")).toBe(false);
+		expect(h.started("a1")).toBe(false);
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await settle();
-		expect(h.events).toEqual(["restart a1 on sdk", "go on a1"]);
-		expect(h.billing.launchesOnApi("a1")).toBe(true);
-		expect(h.notices.join(" ")).not.toContain("No Claude API key");
+		expect(h.events).toEqual(["restart a1 on sdk, its limit lifted"]);
+		expect(h.started("a1")).toBe(true);
+		expect(h.unregistered).toEqual([]);
+	});
+	it("says what to check, by a notice, for a key in 1Password", async () => {
+		const h = harness({ source: "op://Work/Anthropic/key" });
+		h.settings.unread = "op://Work/Anthropic/key: 1Password is locked";
+		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		await settle();
+		expect(h.unregistered).toEqual([]);
+		expect(h.notices).toEqual([]);
+		expect(h.unread).toHaveLength(1);
+		expect(h.unread[0]).toContain("op://Work/Anthropic/key");
+	});
+	it("says why a key that may be there cannot be read, once, and never to register it", async () => {
+		const h = harness({ fiveHour: "auto" });
+		h.settings.unread = "the Keychain is locked";
+		for (let round = 0; round < 2; round += 1)
+			h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		await settle();
+		expect(h.unregistered).toEqual([]);
+		expect(h.unread).toHaveLength(1);
+		expect(h.unread[0]).toContain("the Keychain is locked");
+		// Unlocked, and there is none: that is another thing to do.
+		h.settings.unread = undefined;
+		h.settings.key = false;
+		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
+	});
+	it("asks with why, and not to register it, while the key cannot be read", () => {
+		const h = harness({ fiveHour: "ask" });
+		h.settings.unread = "the Keychain is locked";
+		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		expect(h.billing.askOf("a1")?.noKey).toEqual({
+			hint: "the Keychain is locked",
+		});
+		expect(() => h.billing.answer("a1", "api")).toThrow(
+			/API キーを読めないため.*the Keychain is locked/u,
+		);
+		expect(h.unregistered).toEqual([]);
+	});
+	it("leaves an Agent on the API with its key unless there is none any more", async () => {
+		const h = harness();
+		h.records.set("a1", { since: h.now(), until: undefined });
+		for (const unread of ["the Keychain is locked", null]) {
+			h.settings.unread = unread;
+			h.billing.observe(h.agent("idle"));
+			await settle();
+			expect(h.billing.onApi("a1")).toBe(true);
+		}
+		h.settings.unread = undefined;
+		h.settings.key = false;
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		expect(h.billing.onApi("a1")).toBe(false);
+	});
+	it("says nothing before it is known whether there is a key", async () => {
+		const h = harness({ fiveHour: "auto" });
+		h.settings.unread = null;
+		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		await settle();
+		expect(h.unregistered).toEqual([]);
+		expect(h.unread).toEqual([]);
+		expect(h.notices).toEqual([]);
+		h.settings.unread = undefined;
+		h.settings.key = false;
+		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
+		expect(h.unregistered).toEqual([DEFAULT_API_KEY]);
 	});
 	it("never puts the key in a notice or a log line", async () => {
 		const h = harness({ key: false });
-		h.billing.noteExhausted(h.now() + 3_600_000);
+		h.billing.noteExhausted(h.now() + 3_600_000, "weekly", "");
 		h.billing.observe(h.agent("idle"));
 		h.billing.keyRefused("a1");
 		await settle();
-		for (const text of [...h.notices, ...h.lines])
+		for (const text of [...h.notices, ...h.unread, ...h.lines])
 			expect(text).not.toMatch(/sk-ant/);
 	});
 });
 
-describe("whether the key can be read (KeyProbe)", () => {
+describe("what is known of a key (KeyProbe)", () => {
 	const source = apiKeySource(["devhub://local/k"])!;
-	it("takes a probe that fails as no", () => {
-		const probe = new KeyProbe(() => {
-			throw new Error("User canceled the operation.");
-		});
+	const other = apiKeySource(["devhub://local/other"])!;
+	it("keeps a probe that could not tell as that, with why, and never as missing", async () => {
+		const probe = new KeyProbe(() =>
+			Promise.reject(new Error("User canceled the operation.")),
+		);
+		expect(await probe.settled(source)).toEqual(
+			unreadKey("User canceled the operation."),
+		);
+		expect(probe.state(source)).toEqual(
+			unreadKey("User canceled the operation."),
+		);
 		expect(probe.readable(source)).toBe(false);
 	});
-	it("asks at most once in its time, until told to forget", () => {
-		let asked = 0;
-		let now = 0;
-		const probe = new KeyProbe(
-			() => (asked += 1) > 0,
-			() => now,
-		);
-		probe.readable(source);
-		probe.readable(source);
-		expect(asked).toBe(1);
-		probe.invalidate();
-		probe.readable(source);
-		expect(asked).toBe(2);
-		now += 60_000;
-		probe.readable(source);
-		expect(asked).toBe(3);
-	});
-	it("says the previous answer until a later one comes, and that it changed", async () => {
+	it("knows nothing before the first answer, and says when it came", async () => {
 		let changed = 0;
 		const probe = new KeyProbe(
-			() => Promise.resolve(true),
+			() => Promise.resolve(false),
 			() => 0,
 			() => (changed += 1),
 		);
-		expect(probe.readable(source)).toBe(false);
+		expect(probe.state(source)).toBeUndefined();
 		await settle();
-		expect(probe.readable(source)).toBe(true);
+		expect(probe.state(source)).toBe("missing");
 		expect(changed).toBe(1);
+	});
+	it("asks at most once in its time of each source, until told to forget", async () => {
+		const asked: string[] = [];
+		let now = 0;
+		const probe = new KeyProbe(
+			(each) => {
+				asked.push(each.uri);
+				return Promise.resolve(each === source);
+			},
+			() => now,
+		);
+		const round = async () => {
+			for (const each of [source, other, source, other]) probe.state(each);
+			await settle();
+		};
+		await round();
+		await round();
+		expect(asked).toEqual([source.uri, other.uri]);
+		expect(probe.state(source)).toBe("registered");
+		expect(probe.state(other)).toBe("missing");
+		probe.invalidate();
+		await round();
+		expect(asked).toHaveLength(4);
+		now += 60_000;
+		await round();
+		expect(asked).toHaveLength(6);
+	});
+	it("takes what reading the key came to over its own answer, for its time", async () => {
+		let now = 0;
+		const probe = new KeyProbe(
+			() => Promise.resolve(true),
+			() => now,
+		);
+		// The answer to a question asked before is not newer.
+		probe.state(source);
+		probe.learned(source, { unread: "locked" });
+		await settle();
+		expect(probe.state(source)).toEqual({ unread: "locked" });
+		now += 60_000;
+		probe.state(source);
+		await settle();
+		expect(probe.state(source)).toBe("registered");
+	});
+	it("gives everyone who waits the newest answer, whichever question comes back first", async () => {
+		const answers: ((there: boolean) => void)[] = [];
+		const probe = new KeyProbe(
+			() => new Promise<boolean>((resolve) => answers.push(resolve)),
+		);
+		// Two that find nothing known share one question.
+		const first = probe.known(source);
+		const second = probe.known(source);
+		expect(answers).toHaveLength(1);
+		// A key is stored meanwhile: asked anew, and the old answer comes first.
+		const stored = probe.settled(source);
+		answers[0]!(false);
+		await settle();
+		expect(probe.state(source)).toBeUndefined();
+		answers[1]!(true);
+		expect(await Promise.all([first, second, stored])).toEqual([
+			"registered",
+			"registered",
+			"registered",
+		]);
+		expect(probe.state(source)).toBe("registered");
+	});
+	it("asks again for one that waited while the store changed", async () => {
+		const answers: ((there: boolean) => void)[] = [];
+		const probe = new KeyProbe(
+			() => new Promise<boolean>((resolve) => answers.push(resolve)),
+		);
+		const waiting = probe.known(source);
+		probe.invalidate();
+		answers[0]!(false);
+		await settle();
+		answers[1]!(true);
+		expect(await waiting).toBe("registered");
+	});
+	it("is not asked again at a start while what a read came to stands", async () => {
+		let asked = 0;
+		const probe = new KeyProbe(() => {
+			asked += 1;
+			return Promise.resolve(true);
+		});
+		probe.learned(source, { unread: "locked" });
+		expect(await probe.known(source)).toEqual({ unread: "locked" });
+		expect(asked).toBe(0);
+	});
+	it("is asked anew and waited for once a key was stored, and that stands for the next reader", async () => {
+		let stored = false;
+		let changed = 0;
+		const probe = new KeyProbe(
+			() => Promise.resolve(stored),
+			() => 0,
+			() => (changed += 1),
+		);
+		probe.state(source);
+		await settle();
+		stored = true;
+		expect(await probe.settled(source)).toBe("registered");
+		expect(probe.readable(source)).toBe(true);
+		expect(changed).toBe(2);
 	});
 });
 

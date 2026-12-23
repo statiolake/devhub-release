@@ -11,10 +11,12 @@
  *
  * It listens on 127.0.0.1 only, on a port chosen free just before it starts,
  * and every route it has sits under a random path (`--request-path`), so the
- * path is the key: another program on the Mac that finds the port does not
- * find the routes, `/load` (which would make it read a file named in the
- * request) included. It is built without libcurl, so it can still fetch
- * nothing.
+ * path is the key: a web page or a program that tries ports does not find the
+ * routes, `/load` (which would make it read a file named in the request)
+ * included. It is not a boundary between the users of one Mac: whisper.cpp's
+ * server takes its port and path on its command line and nowhere else (no
+ * socket file, no open descriptor). It is built without libcurl, so it can
+ * still fetch nothing.
  *
  * It is started lazily — when the microphone is about to be used (`warm`) or
  * a transcription is asked for — and stopped after `idleMs` with nothing
@@ -23,12 +25,14 @@
  * Requests are one at a time: one GPU.
  */
 
+import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import type { ChildProcess } from "node:child_process";
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 
+import { failureText } from "../../model/failure.js";
 import { cleanSpawnArgs } from "../terminal/cleanSpawn.js";
 import { childEnvironment } from "../shell/loginEnvironment.js";
 
@@ -36,6 +40,10 @@ import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
 import {
 	cleanTranscript,
+	recogniserNotReady,
+	recogniserNotStarted,
+	recogniserStopped,
+	recogniserTooSlow,
 	transcriptionDeadlineMs,
 	wavFile,
 } from "./whisper.js";
@@ -45,15 +53,7 @@ export interface WhisperServerDeps {
 	readonly fetch: typeof fetch;
 	readonly freePort: () => Promise<number>;
 	readonly secret: () => string;
-	readonly sleep: (ms: number) => Promise<void>;
-	readonly setTimer: (fn: () => void, ms: number) => TimerHandle;
-}
-
-/** Platform-neutral timer handle (the DOM and Node `setTimeout` types differ). */
-export interface TimerHandle {
-	/** Stop the timer from keeping the process alive, where supported. */
-	unref(): void;
-	cancel(): void;
+	readonly clock: Pick<Clock, "after">;
 }
 
 export function freePort(): Promise<number> {
@@ -82,27 +82,11 @@ export const NODE_DEPS: WhisperServerDeps = {
 	fetch: (...args) => fetch(...args),
 	freePort,
 	secret: () => randomBytes(16).toString("hex"),
-	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-	setTimer: (fn, ms) => {
-		const handle = setTimeout(fn, ms);
-		return {
-			unref: () => {
-				if (
-					typeof handle === "object" &&
-					"unref" in handle &&
-					typeof handle.unref === "function"
-				) {
-					handle.unref();
-				}
-			},
-			cancel: () => clearTimeout(handle),
-		};
-	},
+	clock: SYSTEM_CLOCK,
 };
 
 /**
- * CPU threads for the server: half the cores, as podcast-maker runs Whisper,
- * between 2 and 4. Metal does the encoder and most of the decoder; the CPU
+ * CPU threads for the server: half the cores, between 2 and 4. Metal does the encoder and most of the decoder; the CPU
  * part is small, and past the performance cores more threads are slower and
  * take the CPU from everything else on the Mac.
  */
@@ -175,7 +159,8 @@ export class WhisperServer implements Transcriber {
 	readonly live = true;
 	private running: Running | undefined;
 	private queue: Promise<unknown> = Promise.resolve();
-	private idle: TimerHandle | undefined;
+	/** Calls the idle stop off. */
+	private idle: (() => void) | undefined;
 	private readonly onExit = () => this.stop();
 
 	constructor(
@@ -210,7 +195,7 @@ export class WhisperServer implements Transcriber {
 	stop(): void {
 		const running = this.running;
 		this.running = undefined;
-		if (this.idle !== undefined) this.idle.cancel();
+		this.idle?.();
 		this.idle = undefined;
 		process.off("exit", this.onExit);
 		if (running !== undefined && !running.exited)
@@ -218,13 +203,11 @@ export class WhisperServer implements Transcriber {
 	}
 
 	private touch(): void {
-		if (this.idle !== undefined) this.idle.cancel();
-		const timer = this.deps.setTimer(() => {
+		this.idle?.();
+		this.idle = this.deps.clock.after(this.options.idleMs, () => {
 			this.idle = undefined;
 			this.stop();
-		}, this.options.idleMs);
-		timer.unref();
-		this.idle = timer;
+		});
 	}
 
 	private ensure(): Running {
@@ -266,15 +249,15 @@ export class WhisperServer implements Transcriber {
 		child.stderr?.on("data", (chunk: string) => {
 			stderr = (stderr + chunk).slice(-4000);
 		});
-		let gone: string | undefined;
+		let gone = undefined as (() => Error) | undefined;
 		child.on("error", (error) => {
 			running.exited = true;
-			gone = `could not be started: ${error.message}`;
+			gone = () => recogniserNotStarted(this.install.server, error);
 		});
 		child.on("exit", (code, signal) => {
 			running.exited = true;
 			if (this.running === running) this.running = undefined;
-			gone = `stopped (${signal ?? `exit code ${String(code)}`})`;
+			gone = () => recogniserStopped({ code, signal }, stderr);
 		});
 		const deadline = Date.now() + this.options.startupMs;
 		while (Date.now() < deadline && gone === undefined) {
@@ -284,13 +267,10 @@ export class WhisperServer implements Transcriber {
 			} catch {
 				// Not listening yet.
 			}
-			await this.deps.sleep(100);
+			await sleep(this.deps.clock, 100);
 		}
 		if (this.running === running) this.stop();
-		const tail = stderr.trim().slice(-400);
-		throw new Error(
-			`The recogniser ${gone ?? `did not start within ${this.options.startupMs / 1000} seconds`}${tail ? `: ${tail}` : "."}`,
-		);
+		throw gone?.() ?? recogniserNotReady(this.options.startupMs, stderr);
 	}
 
 	private async request(
@@ -321,9 +301,9 @@ export class WhisperServer implements Transcriber {
 		} catch (error: unknown) {
 			// A server that does not answer is a server that is wedged.
 			if (this.running === running) this.stop();
-			throw new Error(
-				`The recogniser did not answer: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			if (error instanceof Error && error.name === "TimeoutError")
+				throw recogniserTooSlow(deadline, error);
+			throw new Error(`The recogniser did not answer: ${failureText(error)}`);
 		}
 		const body = await response.text();
 		if (!response.ok || body.trimStart().startsWith('{"error"'))

@@ -60,8 +60,8 @@
 
 .dh-hit:focus-visible,
 .dh-hit[data-state~="focus"] {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
 }
 
 /* On a fill of the accent (or the error colour) the same edge would not show, so a 1px gap of
@@ -89,10 +89,6 @@
   position: relative;
   overflow: hidden;
   background: var(--chrome);
-}
-
-.dh-window[data-sidebar="hidden"] > .dh-sidebar {
-  display: none;
 }
 
 /* ============================================================= title bar */
@@ -226,6 +222,26 @@
   color: var(--secondary);
 }
 
+/* Beside the label instead of under it, in a list of one-line rows (the
+   Sidebar's branch): quieter, and the first thing to be cut. */
+.dh-row-text:has(> .dh-row-beside) {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.dh-row-text:has(> .dh-row-beside) > .dh-row-label {
+  flex: none;
+}
+
+.dh-row-beside {
+  overflow: hidden;
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dh-row-accessory {
   display: flex;
   flex: none;
@@ -262,21 +278,56 @@
   gap: 2px;
   width: var(--sidebar-width);
   min-height: 0;
-  padding: var(--space-1) 0 var(--inset) var(--inset);
+  padding: var(--space-1) 0 var(--inset) var(--space-1);
   background: var(--chrome);
 }
 
-/* The rows scroll; what is at the foot (usage) stays. */
+/* Folded: the rail, its glyph column alone, `--space-3` either side of it. A
+   row is a square about its glyph, and everything with words goes; the
+   section's heading leaves its room. */
+.dh-window[data-sidebar="rail"] > .dh-sidebar {
+  width: calc(var(--icon-size) + 2 * var(--space-3));
+  padding-inline: calc(
+    (var(--icon-size) + 2 * var(--space-3) - var(--row-height)) / 2
+  );
+}
+
+.dh-window[data-sidebar="rail"] > .dh-sidebar .dh-row {
+  padding-inline: calc((var(--row-height) - var(--icon-size)) / 2);
+}
+
+.dh-window[data-sidebar="rail"]
+  > .dh-sidebar
+  :is(.dh-row-text, .dh-row-accessory, .dh-usage > :not(.dh-usage-track)) {
+  display: none;
+}
+
+.dh-window[data-sidebar="rail"] > .dh-sidebar .dh-section {
+  visibility: hidden;
+}
+
+.dh-window[data-sidebar="rail"] > .dh-sidebar > .dh-usage {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+}
+
+/* The rows scroll; what is at the foot (usage) stays. They touch: one
+   every `--row-height`. */
 .dh-sidebar-scroll {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: 2px;
   min-height: 0;
   overflow: hidden auto;
 }
 
-/* Usage against each CLI's limit: name, a 3px track, the share used. */
+/* The Orchestrator and its work, set off from the rows after them. */
+.dh-sidebar-orchestrator {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+/* Usage against each CLI's limit: name, a track, the share used. */
 .dh-usage {
   display: grid;
   flex: none;
@@ -292,7 +343,7 @@
 }
 
 .dh-usage-track {
-  height: 3px;
+  height: var(--space-1);
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--wash);
@@ -2059,8 +2110,8 @@
 .dh-btn:focus-visible,
 .dh-field[data-state~="focus"],
 .dh-composer[data-state~="focus"] {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
 }
 
 .dh-btn[data-state~="disabled"],

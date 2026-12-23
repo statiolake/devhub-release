@@ -20,10 +20,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WorkspacePickerCandidate } from "../../../ipc/contract";
+import type { WorkspacePickerCandidate } from "../../../ipc/workspaceOpening";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -63,6 +64,7 @@ function candidate(path: string, sequence: number): WorkspacePickerCandidate {
     sequence,
     label: path.slice(path.lastIndexOf("/") + 1),
     searchText: path,
+    written: path,
     path,
     score: 1,
     sourceId: "projects",
@@ -76,7 +78,7 @@ function mount() {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
   const openSshWorkspace = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     state: { status: "ready", snapshot: SNAPSHOT },
     dispatch,
     // What the sources found on this Mac: a folder of the same name as the
@@ -96,7 +98,11 @@ function mount() {
     openSshWorkspace,
     listSelectionBranches: vi.fn().mockResolvedValue(undefined),
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    agentProfiles: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <WorkspacePicker onDismiss={vi.fn()} />
@@ -131,16 +137,16 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     mount();
     await screen.findByText("other");
     expect(rows()).toEqual([
-      // The Sidebar, each by its folder's name and where it is.
-      `20261213 | ${TODAY}`,
+      // The Sidebar, each by its name there and where it is.
+      `Scratch | ${TODAY}`,
       "devhub | SSH: nas · /srv/devhub",
       "app | /work/app",
       // What can be done, then what the sources found — less /work/app,
       // which is the Sidebar entry above and is not listed twice.
-      "新規プロジェクト… | New Project… · フォルダを作成して開く",
-      "プロジェクトをクローン… | Clone Project… · Git リポジトリをクローンして開く",
-      "SSH: 接続… | SSH: Connect… · 別のマシンのフォルダを開く",
-      "その他… | Other… · DevHub が把握していないフォルダを選択",
+      "新しいプロジェクト… | フォルダを作成して開く",
+      "プロジェクトをクローン… | Git リポジトリをクローンして開く",
+      "SSH: 接続… | 別のマシンのフォルダを開く",
+      "その他… | DevHub が把握していないフォルダを選択",
       "devhub | /work/src/devhub",
       "other | /work/src/other",
     ]);
@@ -155,7 +161,7 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
       expect(rows()).toEqual([
         "devhub | SSH: nas · /srv/devhub",
         "devhub | /work/src/devhub",
-        expect.stringContaining("新規プロジェクト"),
+        expect.stringContaining("新しいプロジェクト"),
         expect.stringContaining("プロジェクトをクローン"),
         expect.stringContaining("SSH: 接続"),
         expect.stringContaining("その他"),
@@ -186,14 +192,15 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
   });
 
-  it('finds today\'s Scratch by "scratch", shown by its folder, and selects it', async () => {
+  it("finds today's Scratch by its name and its folder's, under the Sidebar's name, and selects it", async () => {
     const { dispatch, selectWorkspacePicker } = mount();
     await screen.findByText("other");
-    type("scratch");
-    await waitFor(() => {
-      expect(rows()[0]).toBe(`20261213 | ${TODAY}`);
-    });
-    expect(rows().some((row) => row.startsWith("Scratch"))).toBe(false);
+    for (const query of ["20261213", "scratch"]) {
+      type(query);
+      await waitFor(() => {
+        expect(rows()[0]).toBe(`Scratch | ${TODAY}`);
+      });
+    }
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith(selected("ws-scratch"));
@@ -211,7 +218,7 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
           (row) =>
             row.querySelector(".mac-list-subtitle")?.textContent === title,
         )
-        .map((row) => row.querySelector(".picker-accessory")?.textContent);
+        .map((row) => row.querySelector(".mac-list-accessory")?.textContent);
     expect(accessory("SSH: nas · /srv/devhub")).toEqual(["開いている"]);
     expect(accessory("/work/src/devhub")).toEqual([undefined]);
   });

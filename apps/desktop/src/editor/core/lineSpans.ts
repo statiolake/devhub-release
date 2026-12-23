@@ -1,0 +1,66 @@
+/** Runs of a buffer's lines. */
+
+import type { Lines } from "./buffer";
+import type { Range } from "./types";
+
+/** From `start` to `end`, 1-based, both in it. */
+export interface LineSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Sorted, those that share a line made one; two that only touch stay two. */
+export function mergeSharing(spans: readonly LineSpan[]): LineSpan[] {
+  return merged(spans, 0);
+}
+
+/** Sorted, those that share a line or touch made one. */
+export function mergeTouching(spans: readonly LineSpan[]): LineSpan[] {
+  return merged(spans, 1);
+}
+
+function merged(spans: readonly LineSpan[], gap: 0 | 1): LineSpan[] {
+  const sorted = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
+  const out: LineSpan[] = [];
+  for (const span of sorted) {
+    const last = out.at(-1);
+    if (last !== undefined && span.start <= last.end + gap)
+      out[out.length - 1] = {
+        start: last.start,
+        end: Math.max(last.end, span.end),
+      };
+    else out.push(span);
+  }
+  return out;
+}
+
+/** `count` lines from each span's last, as an ex command's count takes them; none past line `last`. */
+export function fromEnds(
+  spans: readonly LineSpan[],
+  count: number,
+  last: number,
+): LineSpan[] {
+  return spans.map(({ end }) => {
+    const start = Math.max(end, 1);
+    return { start, end: Math.min(start + count - 1, last) };
+  });
+}
+
+/** The runs of consecutive lines in `lines` (sorted, distinct). */
+export function spansOfLines(lines: readonly number[]): LineSpan[] {
+  return mergeTouching(lines.map((line) => ({ start: line, end: line })));
+}
+
+/** Lines `first`..`last` whole, without the last one's line end, as a range. */
+export function wholeLines(
+  lines: Pick<Lines, "getLineContent">,
+  first: number,
+  last: number,
+): Range {
+  return {
+    startLineNumber: first,
+    startColumn: 1,
+    endLineNumber: last,
+    endColumn: lines.getLineContent(last).length + 1,
+  };
+}

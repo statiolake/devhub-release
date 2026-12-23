@@ -13,8 +13,13 @@
  * - **Only an explicit act builds.** A container found is started if it is
  *   stopped; `devcontainer up` runs only when there is none, and only after
  *   the person said yes (`confirmBuild`), since it may pull and build for
- *   minutes. One `up` per dev container at a time: two would each create a
- *   container with the same labels, which `locateContainer` then refuses.
+ *   minutes. What the definition runs and reaches on the machine
+ *   is told in that question (`reachOf`), and what is built is what the
+ *   answer was to: everything it draws in is fixed by its content
+ *   (`devcontainerFiles.ts`), looked at again right before `up`, and asked
+ *   about again when it changed. One `up` per dev container at a time: two
+ *   would each create a container with the same labels, which
+ *   `locateContainer` then refuses.
  * - **A build has a log file** (`buildLog.ts`), named when a bring-up fails.
  * - **A linked worktree** gets its repository's `.git` mounted
  *   (`worktreeMount.ts`), so git works for a toolchain that runs it.
@@ -23,17 +28,22 @@
  *   runs: one found running, or rebuilt since by somebody else, is left alone.
  */
 
+import { asRecord } from "../../model/record.js";
+import { isRecord } from "../../model/record.js";
+import { WORK_TREE_ARGUMENTS } from "../shell/folderInGit.js";
+import { drawnIn } from "./devcontainerFiles.js";
+import { readText } from "./wholeText.js";
 import { Buffer } from "node:buffer";
 import { posix } from "node:path";
-import {
-	runtimeUnavailableMessage,
-	type SettingsResolvedRuntimeWire,
-} from "../../ipc/settings.js";
-import type { ContainerAttachment, ContainerRef } from "../../model/domain.js";
+import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
+import { runtimeUnavailable } from "../../model/runtimeMissing.js";
+import type { ContainerAttachment } from "../../model/container.js";
+import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
 import { BuildLogFile } from "./buildLog.js";
 import {
+	COMPOSE_PROJECT_LABEL,
 	devContainerMetadata,
 	findContainer,
 	locateContainer,
@@ -41,14 +51,13 @@ import {
 	type DockerOnMachine,
 } from "./container.js";
 import type { InspectedContainer } from "./dockerJson.js";
-import { describeFailure, lastLine } from "./remoteShellRuntime.js";
 import type { ExecLimits, ExecResult, Runtime } from "./runtime.js";
 import {
 	configArguments,
 	containerLayout,
 	mainCheckout,
-	parseJsonc,
-	parseRevParse,
+	parseDevcontainerJson,
+	worktreeFacts,
 	planWorkspace,
 	planWorktreeMount,
 	upArguments,
@@ -56,6 +65,11 @@ import {
 	type ContainerLayout,
 	type WorktreeMount,
 } from "./worktreeMount.js";
+import { reasonIn } from "../../model/refusal.js";
+import { programSaid, programWhy } from "../../model/programSaid.js";
+import { shellQuote } from "../../model/shellQuote.js";
+import { machineWhere } from "../../model/machineName.js";
+import { failureText } from "../../model/failure.js";
 
 /**
  * The machine a dev container is built on, as much of its runtime as that
@@ -64,14 +78,14 @@ import {
 export type DevContainerMachine = Pick<
 	Runtime,
 	| "id"
-	| "where"
+	| "names"
 	| "environment"
 	| "exec"
 	| "resolveProgram"
 	| "stat"
 	| "readdir"
-	| "readTextFile"
-	| "writeTextFile"
+	| "readFile"
+	| "saveFile"
 >;
 
 /**
@@ -82,6 +96,12 @@ export const DEV_CONTAINER_CONFIGS = [
 	".devcontainer/devcontainer.json",
 	".devcontainer.json",
 ] as const;
+
+/** Every place a definition may be (`devContainerConfigsIn`), as a sentence lists them. */
+export const DEV_CONTAINER_PLACES = [
+	...DEV_CONTAINER_CONFIGS,
+	".devcontainer/<name>/devcontainer.json",
+].join("、");
 
 /**
  * Every definition a folder has, in the order the spec lists them: the two
@@ -114,9 +134,6 @@ export async function devContainerConfigsIn(
 /** The spec's `shutdownAction`. */
 export type ShutdownAction = "none" | "stopContainer" | "stopCompose";
 
-/** The Compose project label, which `stopCompose` stops. */
-const COMPOSE_PROJECT = "com.docker.compose.project";
-
 /**
  * What the container's definition says to do with it when the Workspace
  * closes, from the `devcontainer.metadata` label the CLI wrote (the
@@ -133,7 +150,7 @@ export function shutdownActionOf(
 	if (metadata === undefined) return "none";
 	const stated = metadata.shutdownAction;
 	if (stated === undefined) {
-		return container.labels[COMPOSE_PROJECT] === undefined
+		return container.labels[COMPOSE_PROJECT_LABEL] === undefined
 			? "stopContainer"
 			: "stopCompose";
 	}
@@ -144,9 +161,12 @@ export function shutdownActionOf(
 	) {
 		return stated;
 	}
-	throw new Error(
-		`The definition of the container ${container.name} says shutdownAction ${JSON.stringify(stated)}, which is not none, stopContainer or stopCompose.`,
-	);
+	throw portFailure("failed", {
+		reason: {
+			message: `The definition of the container ${container.name} says shutdownAction ${JSON.stringify(stated)}, which is not none, stopContainer or stopCompose.`,
+			shown: `コンテナ ${container.name} の定義の shutdownAction が ${JSON.stringify(stated)} になっているため、停止しませんでした。none、stopContainer、stopCompose のどれかに直してください。`,
+		},
+	});
 }
 
 /** What `Reopen in Container` is asked. */
@@ -163,17 +183,156 @@ export interface ReopenRequest {
 	readonly current: ContainerAttachment | undefined;
 	/**
 	 * Asked when there is no container, before anything is built: `true`
-	 * builds it.
+	 * builds it. Asked again, `changed`, when what is built from is not what
+	 * the answer was to.
 	 */
 	readonly confirmBuild: (build: {
 		readonly command: string;
 		readonly logPath: string;
+		readonly onMachine: DefinitionReach;
+		readonly changed: boolean;
+		/** Files the build uses whose change DevHub would not see (`DrawnIn.unread`). */
+		readonly unread: readonly string[];
 	}) => Promise<boolean>;
 	/** Told when a build begins, and when it ends however it ends. */
 	readonly onBuild?: (building: boolean) => void;
 	/** The CLI's name or path, resolved on the machine; `devcontainer`. */
 	readonly cli?: string;
 }
+
+/**
+ * One thing a definition runs or reaches on the machine, outside its
+ * container, as it is written there:
+ *
+ * - `command`: run on the machine before there is a container
+ *   (`initializeCommand`);
+ * - `mount`: put into the container (`mounts`, `workspaceMount`);
+ * - `context`: the folder and the Dockerfile the image is built from, when they
+ *   are said;
+ * - `privilege`: `privileged`, `capAdd`, `securityOpt`, the GPUs
+ *   (`hostRequirements.gpu`);
+ * - `argument`: handed to `docker` as it is (`runArgs`, `build.options`), which
+ *   may be any of the others;
+ * - `port`: published (`appPort`);
+ * - `variable`: read of the machine's environment (`${localEnv:…}`);
+ * - `compose`: a Compose file, whose own mounts and privileges are not read;
+ * - `feature`: a feature, which brings its own, not read either.
+ */
+export interface HostReach {
+	readonly what:
+		| "command"
+		| "mount"
+		| "context"
+		| "privilege"
+		| "argument"
+		| "port"
+		| "variable"
+		| "compose"
+		| "feature";
+	readonly value: string;
+}
+
+/**
+ * What a definition says of the machine. `unread`: the file is not one
+ * DevHub reads, though the CLI, which reads past mistakes, may.
+ */
+export type DefinitionReach =
+	| { readonly kind: "read"; readonly reaches: readonly HostReach[] }
+	| { readonly kind: "unread" };
+
+/** `text` on one line, with nothing in it that is not seen. */
+const onOneLine = (text: string): string =>
+	text.replace(
+		/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+		(one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`,
+	);
+
+/** `value` as it is written: words as they are, anything else as JSON. */
+const written = (value: unknown): string =>
+	onOneLine(typeof value === "string" ? value : JSON.stringify(value));
+
+/** `value`'s entries, one that is no list being its only one; nothing said is none. */
+const entries = (value: unknown): readonly unknown[] =>
+	value === undefined || value === null || value === false || value === ""
+		? []
+		: Array.isArray(value)
+			? value
+			: [value];
+
+/**
+ * What `definition` runs and reaches on the machine. A value of a shape
+ * the format does not have is told as it is written: nothing said there is
+ * left out.
+ */
+export function reachOf(definition: string): DefinitionReach {
+	const parsed = parseDevcontainerJson(definition);
+	if (parsed === undefined) return { kind: "unread" };
+	const reaches: HostReach[] = [];
+	const add = (
+		what: HostReach["what"],
+		values: readonly unknown[],
+		as: (value: unknown) => string = written,
+	): void => {
+		for (const value of values) {
+			const told = as(value);
+			if (told.trim() !== "") reaches.push({ what, value: told });
+		}
+	};
+	// A line for the shell, an argv, or an object of either by name.
+	const initialize = parsed["initializeCommand"];
+	add(
+		"command",
+		isRecord(initialize)
+			? Object.values(initialize)
+			: initialize === undefined || initialize === null
+				? []
+				: [initialize],
+		(one) =>
+			Array.isArray(one) && one.every((word) => typeof word === "string")
+				? one.map((word) => onOneLine(readableWord(word))).join(" ")
+				: written(one),
+	);
+	add("mount", entries(parsed["workspaceMount"]));
+	add("mount", entries(parsed["mounts"]));
+	const build = isRecord(parsed["build"]) ? parsed["build"] : {};
+	add("context", entries(build["context"] ?? parsed["context"]));
+	add("context", entries(build["dockerfile"] ?? parsed["dockerFile"]));
+	for (const name of ["privileged", "capAdd", "securityOpt"])
+		add("privilege", entries(parsed[name]), (value) =>
+			value === true ? name : `${name} ${written(value)}`,
+		);
+	const wanted = parsed["hostRequirements"];
+	add(
+		"privilege",
+		entries(isRecord(wanted) ? wanted["gpu"] : undefined),
+		(value) => (value === true ? "GPU" : `GPU ${written(value)}`),
+	);
+	add("argument", entries(parsed["runArgs"]));
+	add("argument", entries(build["options"]));
+	add("port", entries(parsed["appPort"]));
+	add("variable", [
+		...new Set(
+			Array.from(
+				JSON.stringify(parsed).matchAll(/\$\{(?:localEnv|env):([^:}"]+)/gu),
+				([, name]) => name,
+			),
+		),
+	]);
+	add("compose", entries(parsed["dockerComposeFile"]));
+	const features = parsed["features"];
+	add(
+		"feature",
+		isRecord(features) ? Object.keys(features) : entries(features),
+	);
+	return { kind: "read", reaches };
+}
+
+/** `word` of an argv as it reads in a line: quoted where a shell needs it. */
+const readableWord = (word: string): string =>
+	/^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : shellQuote(word);
+
+/** The longest definition read. */
+const DEFINITION_BYTES = 1024 * 1024;
 
 /** What `Reopen in Container` came to. */
 export type ReopenOutcome =
@@ -217,36 +376,66 @@ export async function reopenInContainer(
 	}
 	const cli = await resolveCli(request.machine, request.cli ?? "devcontainer");
 	const command = upCommandLine(request);
-	if (!(await request.confirmBuild({ command, logPath: request.logPath }))) {
-		return { kind: "declined" };
+	const { machine, folder, configFile } = request;
+	const key = [machine.id, folder, configFile].join("\0");
+	let containerId: string | undefined;
+	for (let changed = false; containerId === undefined; changed = true) {
+		const asked = await drawnIn(machine, folder, configFile);
+		if (
+			!(await request.confirmBuild({
+				command,
+				logPath: request.logPath,
+				onMachine:
+					asked.definition === undefined
+						? { kind: "unread" }
+						: reachOf(asked.definition),
+				changed,
+				unread: asked.unread,
+			}))
+		) {
+			return { kind: "declined" };
+		}
+		let bringing = BRINGING_UP.get(key);
+		if (bringing === undefined) {
+			const made = bringUp(request, cli, asked.digest);
+			bringing = { digest: asked.digest, made };
+			BRINGING_UP.set(key, bringing);
+			const done = (): void => {
+				BRINGING_UP.delete(key);
+			};
+			made.then(done, done);
+		} else if (bringing.digest !== asked.digest)
+			throw portFailure("conflict", {
+				reason: {
+					message: `${configFile} is being built on ${request.docker.machineLabel} from what it was before it changed, so it was not built again. Wait for that build to end, then Reopen in Container again.`,
+					shown: `${configFile} は変わる前の内容でビルド中のため、いまの内容ではビルドしませんでした。そのビルドが終わってから「コンテナで開き直す」をもう一度実行してください。`,
+				},
+			});
+		containerId = await bringing.made;
 	}
-	const key = [request.machine.id, request.folder, request.configFile].join(
-		"\0",
-	);
-	let bringing = BRINGING_UP.get(key);
-	if (bringing === undefined) {
-		const pending = bringUp(request, cli);
-		bringing = pending;
-		BRINGING_UP.set(key, pending);
-		const done = (): void => {
-			if (BRINGING_UP.get(key) === pending) BRINGING_UP.delete(key);
-		};
-		pending.then(done, done);
-	}
-	const containerId = await bringing;
 	// The labels must name what `up` made: the CLI can also adopt an older
 	// container by its folder label alone, which DevHub would not find again.
 	const located = await locateContainer(request.docker, ref, request.folder);
 	if (located.id !== containerId) {
 		throw portFailure("failed", {
-			detail: `devcontainer up answered the container ${containerId.slice(0, 12)}, but the dev container labels of ${request.configFile} name ${located.name} (${located.id.slice(0, 12)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
+			reason: {
+				message: `devcontainer up answered the container ${containerId.slice(0, 12)}, but the dev container labels of ${request.configFile} name ${located.name} (${located.id.slice(0, 12)}) on ${request.docker.machineLabel}. Its build log: ${request.logPath}`,
+				shown: `${request.configFile} からビルドしたコンテナではなく、前からある ${located.name} が見つかりました。使わないコンテナなら docker rm で削除してから、「コンテナで開き直す」をもう一度実行してください。ビルドのログ: ${request.logPath}`,
+			},
 		});
 	}
 	return { kind: "attach", ref, startedId: containerId, how: "built" };
 }
 
 /** One `devcontainer up` per dev container at a time; later callers join it. */
-const BRINGING_UP = new Map<string, Promise<string>>();
+const BRINGING_UP = new Map<
+	string,
+	{
+		/** What it is built from (`DrawnIn.digest`). */
+		readonly digest: string;
+		readonly made: ReturnType<typeof bringUp>;
+	}
+>();
 
 /** How long `devcontainer up` is given: an image pull plus post-create. */
 const UP_TIMEOUT_MS = 10 * 60 * 1000;
@@ -264,7 +453,7 @@ const CLI_LIMITS: ExecLimits = {
 
 /** The command a person would run, spelled for the question and the log. */
 function upCommandLine(request: ReopenRequest): string {
-	return `devcontainer up --workspace-folder ${request.folder} --config ${request.configFile}${request.machine.where}`;
+	return `devcontainer up --workspace-folder ${request.folder} --config ${request.configFile}${machineWhere(request.machine.names)}`;
 }
 
 /** The person's `devcontainer` on the machine, resolved as `git` is. */
@@ -279,14 +468,27 @@ async function resolveCli(
 	);
 	if (resolved.kind === "unavailable") {
 		throw portFailure("unavailable", {
-			detail: `${runtimeUnavailableMessage(resolved)} DevHub builds a dev container with the Dev Containers CLI: install it on the machine (npm install -g @devcontainers/cli).`,
+			reason: reasonIn(
+				runtimeUnavailable(resolved),
+				(why) =>
+					`${why} DevHub builds a dev container with the Dev Containers CLI: install it on the machine (npm install -g @devcontainers/cli).`,
+				(why) =>
+					`${why}Dev Container のビルドには Dev Containers の CLI が必要です。そのマシンに npm install -g @devcontainers/cli でインストールしてください。`,
+			),
 		});
 	}
 	return resolved.value;
 }
 
-/** `devcontainer up`, its log written as it goes; the container id it made. */
-async function bringUp(request: ReopenRequest, cli: string): Promise<string> {
+/**
+ * `devcontainer up`, its log written as it goes: the container id it made, or
+ * nothing done when what it is built from is no longer `digest`.
+ */
+async function bringUp(
+	request: ReopenRequest,
+	cli: string,
+	digest: string,
+): Promise<string | undefined> {
 	request.onBuild?.(true);
 	try {
 		const env = await request.machine.environment();
@@ -325,9 +527,16 @@ async function bringUp(request: ReopenRequest, cli: string): Promise<string> {
 			...(writing.unwritten === undefined ? [] : [writing.unwritten]),
 		];
 		const extra = [...configArguments(mount), ...upArguments(mount)];
+		// The last thing before `up`, which reads them itself.
+		const now = await drawnIn(
+			request.machine,
+			request.folder,
+			request.configFile,
+		);
+		if (now.digest !== digest) return undefined;
 		const log = BuildLogFile.begin(
 			request.logPath,
-			`${[cli, "up", ...common, ...extra].join(" ")}${request.machine.where}`,
+			`${[cli, "up", ...common, ...extra].join(" ")}${machineWhere(request.machine.names)}`,
 		);
 		for (const note of notes) log.write(`DevHub: ${note}\n`);
 		let result: ExecResult;
@@ -339,7 +548,7 @@ async function bringUp(request: ReopenRequest, cli: string): Promise<string> {
 				},
 			});
 		} catch (failure: unknown) {
-			log.end(`DevHub could not run it: ${describeFailure(failure)}`);
+			log.end(`DevHub could not run it: ${failureText(failure)}`);
 			throw failure;
 		}
 		log.end(
@@ -350,13 +559,20 @@ async function bringUp(request: ReopenRequest, cli: string): Promise<string> {
 		const stdout = result.stdout.toString("utf8");
 		const outcome = parseUpOutcome(stdout);
 		if (outcome === undefined) {
+			const said = describeCliFailure(result, stdout);
 			throw portFailure("failed", {
-				detail: `devcontainer up on ${request.docker.machineLabel} did not answer with an outcome DevHub understands: ${describeCliFailure(result, stdout)}. Its build log: ${request.logPath}`,
+				reason: {
+					message: `devcontainer up on ${request.docker.machineLabel} did not answer with an outcome DevHub understands: ${said}. Its build log: ${request.logPath}`,
+					shown: `${request.docker.machineShown("の")} devcontainer up が結果を返しませんでした（devcontainer: ${said}）。ビルドのログ: ${request.logPath}`,
+				},
 			});
 		}
 		if (outcome.outcome !== "success") {
 			throw portFailure("failed", {
-				detail: `The dev container of ${request.configFile} could not be built: ${outcome.message} Its build log: ${request.logPath}`,
+				reason: {
+					message: `The dev container of ${request.configFile} could not be built: ${programSaid(outcome.message)} Its build log: ${request.logPath}`,
+					shown: `${request.configFile} の Dev Container をビルドできませんでした（devcontainer: ${programSaid(outcome.message)}）。ビルドのログ: ${request.logPath}`,
+				},
 			});
 		}
 		return outcome.containerId;
@@ -391,16 +607,7 @@ async function worktreePlan(
 		);
 	}
 	const revParse = await machine.exec({
-		argv: [
-			git.value,
-			"-C",
-			folder,
-			"rev-parse",
-			"--path-format=absolute",
-			"--show-toplevel",
-			"--git-dir",
-			"--git-common-dir",
-		],
+		argv: [git.value, "-C", folder, ...WORK_TREE_ARGUMENTS],
 		env,
 		deadline: OperationDeadline.in(READ_CONFIGURATION_TIMEOUT_MS),
 		cancel: new CancellationToken(),
@@ -408,12 +615,12 @@ async function worktreePlan(
 	});
 	// Not a repository: nothing to mount, and nothing to say.
 	if (revParse.code !== 0) return none();
-	const facts = parseRevParse(revParse.stdout.toString("utf8"));
+	const facts = worktreeFacts(revParse.stdout.toString("utf8"));
 	// The main checkout: no `read-configuration`, which is a Node start.
 	if (facts === undefined || facts.gitDir === facts.commonDir) return none();
 	const read = async (path: string): Promise<string | undefined> => {
 		try {
-			return await machine.readTextFile(path, 1024 * 1024);
+			return await readText(machine, path, DEFINITION_BYTES);
 		} catch {
 			return undefined;
 		}
@@ -421,7 +628,8 @@ async function worktreePlan(
 	const dotGit = await read(posix.join(facts.toplevel, ".git"));
 	const withDotGit = { ...facts, dotGit };
 	const definition = await read(configFile);
-	const raw = definition === undefined ? undefined : parseJsonc(definition);
+	const raw =
+		definition === undefined ? undefined : parseDevcontainerJson(definition);
 	const notes: string[] = [];
 	let note: { readonly unsupported: string } | undefined;
 	if (raw === undefined) {
@@ -518,13 +726,17 @@ export async function applyShutdownAction(
 		const theirs = await findContainer(docker, other.ref, other.folder);
 		if (theirs?.id === container.id) return undefined;
 	}
-	const stop = async (args: readonly string[], what: string) => {
+	const stop = async (args: readonly string[], what: string, shown: string) => {
 		const stopped = await docker.run(args, {
 			deadline: OperationDeadline.in(STOP_TIMEOUT_MS),
 		});
 		if (stopped.code !== 0) {
+			const said = programWhy(stopped.stderr.toString("utf8"));
 			throw portFailure("failed", {
-				detail: `DevHub could not stop ${what} on ${docker.machineLabel}: ${lastLine(stopped.stderr.toString("utf8"))}`,
+				reason: {
+					message: `DevHub could not stop ${what} on ${docker.machineLabel}: ${said}`,
+					shown: `${docker.machineShown("の")}${shown}を停止できませんでした（docker: ${said}）。`,
+				},
 			});
 		}
 	};
@@ -532,18 +744,26 @@ export async function applyShutdownAction(
 		case "none":
 			return undefined;
 		case "stopContainer":
-			await stop(["stop", container.id], `the container ${container.name}`);
+			await stop(
+				["stop", container.id],
+				`the container ${container.name}`,
+				`コンテナ ${container.name} `,
+			);
 			return `Stopped the container ${container.name} on ${docker.machineLabel}.`;
 		case "stopCompose": {
-			const project = container.labels[COMPOSE_PROJECT];
+			const project = container.labels[COMPOSE_PROJECT_LABEL];
 			if (project === undefined) {
 				throw portFailure("failed", {
-					detail: `The definition of the container ${container.name} says stopCompose, but it has no Compose project label, so DevHub did not stop it.`,
+					reason: {
+						message: `The definition of the container ${container.name} says stopCompose, but it has no Compose project label, so DevHub did not stop it.`,
+						shown: `コンテナ ${container.name} の定義は stopCompose を指定していますが、Compose プロジェクトのラベルがないため、停止しませんでした。`,
+					},
 				});
 			}
 			await stop(
 				["compose", "--project-name", project, "stop"],
 				`the Compose project ${project}`,
+				` Compose プロジェクト ${project} `,
 			);
 			return `Stopped the Compose project ${project} on ${docker.machineLabel}.`;
 		}
@@ -571,11 +791,7 @@ export function parseReadConfiguration(
 	if (parsed === undefined) return undefined;
 	const configuration = parsed["configuration"];
 	const workspace = parsed["workspace"];
-	if (
-		typeof configuration !== "object" ||
-		configuration === null ||
-		Array.isArray(configuration)
-	) {
+	if (!isRecord(configuration)) {
 		return undefined;
 	}
 	const folder =
@@ -638,15 +854,13 @@ function lastJsonLine(stdout: string): Record<string, unknown> | undefined {
 	} catch {
 		return undefined;
 	}
-	return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-		? (parsed as Record<string, unknown>)
-		: undefined;
+	return asRecord(parsed);
 }
 
 /** What to say about a CLI that answered with something unreadable. */
 function describeCliFailure(result: ExecResult, stdout: string): string {
-	const stderr = lastLine(result.stderr.toString("utf8"));
+	const stderr = programWhy(result.stderr.toString("utf8"));
 	if (stderr.length > 0) return stderr;
-	const said = lastLine(stdout);
+	const said = programWhy(stdout);
 	return said.length > 0 ? said : `it exited ${String(result.code)}`;
 }

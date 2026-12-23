@@ -9,16 +9,12 @@
  */
 
 import type { MotionContext, MotionResult } from "../context";
+import { positionAtWantX } from "../change";
 import { defineMotion } from "../registry";
 import type { Cursor, Pos } from "../types";
-import { startofline } from "../options/m3";
-
-/** The column of the first non-blank of the line, or past its end when it is all blank. */
-function firstNonBlank(ctx: MotionContext, lineNumber: number): Pos {
-  const text = ctx.buffer.getLineContent(lineNumber);
-  const at = text.search(/[^ \t]/u);
-  return { lineNumber, column: (at < 0 ? text.length : at) + 1 };
-}
+import { startofline } from "../options/startofline";
+import { firstNonBlankOf } from "../targets";
+import { lineStep } from "./char";
 
 /** `G` and `gg`: the line, then the first non-blank or the cursor's curswant. */
 function toLine(
@@ -26,14 +22,9 @@ function toLine(
   cursor: Cursor,
   lineNumber: number,
 ): Pos | MotionResult {
-  if (ctx.option(startofline)) return firstNonBlank(ctx, lineNumber);
+  if (ctx.option(startofline)) return firstNonBlankOf(ctx.buffer, lineNumber);
   const { wantX } = cursor;
-  const viewLine = ctx.view.modelToView({ lineNumber, column: 1 }).viewLine;
-  const pos = ctx.view.positionAtX(
-    viewLine,
-    wantX === "eol" ? Number.POSITIVE_INFINITY : wantX,
-  );
-  return { pos, wantX };
+  return { pos: positionAtWantX(ctx.view, lineNumber, wantX), wantX };
 }
 
 export const fileEnd = defineMotion({
@@ -65,7 +56,7 @@ export const fileStart = defineMotion({
 /**
  * `count` lines from the cursor's, at the first non-blank; a count past
  * either end of the file goes as far as there is, and only a cursor
- * already on the edge line fails (Vim's `cursor_down`, as `j`).
+ * already on the edge line fails (`lineStep`, as `j`).
  */
 function relative(
   ctx: MotionContext,
@@ -73,12 +64,8 @@ function relative(
   delta: number,
 ): Pos | undefined {
   const from = cursor.head.lineNumber;
-  const lineNumber = Math.min(
-    Math.max(from + delta, 1),
-    ctx.buffer.getLineCount(),
-  );
-  if (delta !== 0 && lineNumber === from) return undefined;
-  return firstNonBlank(ctx, lineNumber);
+  const to = delta === 0 ? from : lineStep(ctx, from, delta);
+  return to === undefined ? undefined : firstNonBlankOf(ctx.buffer, to);
 }
 
 export const lineDownFirst = defineMotion({

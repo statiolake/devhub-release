@@ -1,0 +1,36 @@
+0@1790000000000 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+324@1790000000000 {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/user/project","mcpServers":[]}}
+381@1790000001000 {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"hello"}]}}
+768@1790000002000 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"talk"},{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}]}}
+1016@1790000003000 {"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"edit"}]}}
+1584@1790000004000 {"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}
+1814@1790000005000 {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"edit"}]}}
+2382@1790000006000 {"jsonrpc":"2.0","id":1,"result":{"outcome":{"outcome":"selected","optionId":"reject"}}}
+2609@1790000007000 {"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"work"}]}}
+3272@1790000008000 {"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"read a.txt"}]}}
+3373@1790000008000 {"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"DevHub does not offer fs/read_text_file"}}
+3649@1790000009000 {"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"odd"}]}}
+3813@1790000009000 {"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"DevHub does not offer _fake/odd_request"}}
+4089@1790000010000 {"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"no such thing"}]}}
+4197@1790000011000 {"jsonrpc":"2.0","id":10,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"wait"}]}}
+4365@1790000012000 {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}
+4427@1790000012000 {"jsonrpc":"2.0","id":11,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"talk of it"},{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}]}}
+4676@1790000013000 {"type":"devhub_goal","record":{"n":1,"goal":{"objective":"work","status":"active","told":false,"seen":"turn-end/11","since":"turn-end/11","checks":0,"silent":0}}}
+4676@1790000013000 {"type":"devhub_goal","record":{"n":2,"goal":{"objective":"work","status":"active","told":true,"seen":"turn-end/11","since":"turn-end/11","checks":0,"silent":0}}}
+4676@1790000013000 {"jsonrpc":"2.0","id":12,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。\n\n目標: work"}],"_meta":{"devhub/origin":"goal"}}}
+5340@1790000013000 {"type":"devhub_goal","record":{"n":3,"goal":{"objective":"work","status":"active","told":true,"seen":"turn-end/12","since":"turn-end/11","checks":1,"silent":0,"tokensUsed":1000,"reason":"the tests were not run"}}}
+5340@1790000013000 {"type":"devhub_goal","record":{"n":4,"goal":{"objective":"work","status":"active","told":true,"seen":"turn-end/12","since":"turn-end/11","checks":1,"silent":0,"tokensUsed":1000,"reason":"the tests were not run"}}}
+5340@1790000013000 {"jsonrpc":"2.0","id":13,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"目標はまだ達成されていません: the tests were not run。続けてください。"}],"_meta":{"devhub/origin":"goal"}}}
+6004@1790000013000 {"type":"devhub_goal","record":{"n":5,"goal":{"objective":"work","status":"complete","told":true,"seen":"turn-end/13","since":"turn-end/11","checks":1,"silent":0,"tokensUsed":2000,"reason":"they pass"}}}
+6004@1790000014000 {"type":"devhub_loop","record":{"n":1,"loop":{"instruction":"talk","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000014000,"runs":0,"maxRuns":2,"until":1790604814000,"session":"sess-1"}}}
+6004@1790000014000 {"type":"devhub_loop","record":{"n":2,"loop":{"instruction":"talk","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000614000,"runs":1,"maxRuns":2,"until":1790604814000,"session":"sess-1"}}}
+6004@1790000014000 {"jsonrpc":"2.0","id":14,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"talk\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)"}],"_meta":{"devhub/origin":"loop"}}}
+6253@1790000615000 {"type":"devhub_loop","record":{"n":3,"loop":{"instruction":"talk","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790001214000,"runs":2,"maxRuns":2,"until":1790604814000,"session":"sess-1","ended":"runs"}}}
+6253@1790000615000 {"jsonrpc":"2.0","id":15,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"talk\n\n(DevHub の繰り返し、最後の 2 回目。)"}],"_meta":{"devhub/origin":"loop"}}}
+6528@1790000616000 {"jsonrpc":"2.0","id":16,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+6853@1790000616000 {"jsonrpc":"2.0","id":17,"method":"session/resume","params":{"sessionId":"sess-1","cwd":"/home/user/project","mcpServers":[]}}
+6891@1790000617000 {"jsonrpc":"2.0","id":18,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"hello"}]}}
+7375@1790000618000 {"jsonrpc":"2.0","id":19,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"}}}
+7700@1790000618000 {"jsonrpc":"2.0","id":20,"method":"session/resume","params":{"sessionId":"sess-1","cwd":"/home/user/project","mcpServers":[]}}
+7738@1790000618000 {"jsonrpc":"2.0","id":21,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"talk"}]}}
+7987@1790000619000 {"jsonrpc":"2.0","id":22,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"edit"}]}}

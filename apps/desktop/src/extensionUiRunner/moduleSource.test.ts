@@ -14,7 +14,7 @@ import {
   wrapCommonJs,
 } from "./moduleSource.js";
 
-const api = { apiVersion: 4, PermissionError: class extends Error {} };
+const api = { apiVersion: 5, PermissionError: class extends Error {} };
 const log = { logger: () => "a logger" };
 const PROVIDED = { "@devhub/api": api, "@devhub/api/std/log": log };
 
@@ -62,7 +62,7 @@ describe("an ES module part", () => {
     const part = (await import(dataUrl(rewritten))) as {
       activate: () => string;
     };
-    expect(part.activate()).toBe("4 a logger");
+    expect(part.activate()).toBe("5 a logger");
   });
 
   it("refuses a module this place does not provide, by name", () => {
@@ -90,7 +90,7 @@ describe("a CommonJS part", () => {
     const namespace = (await import(
       dataUrl(wrapCommonJs(source, "/ext/dist/ui.js"))
     )) as { default: { activate: () => string; self: boolean } };
-    expect(namespace.default.activate()).toBe("4 /ext/dist/ui.js /ext/dist");
+    expect(namespace.default.activate()).toBe("5 /ext/dist/ui.js /ext/dist");
     expect(namespace.default.self).toBe(true);
   });
 

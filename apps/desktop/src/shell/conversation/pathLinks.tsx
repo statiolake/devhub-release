@@ -28,40 +28,50 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { AskedInBatches } from "./askedInBatches";
 import { useAgentCwd, useConversationActions } from "./ConversationContext";
 import { rangeSuffix, type PathCandidate } from "./textLinks";
 import { fileMenu, linkMenuHandlers } from "./linkMenu";
 import { fileNotFoundError } from "../failure";
+import { isAbsoluteOrBelowHome } from "../../model/homePath";
 
 /** At most this many paths in one request: a long grep is several. */
 const BATCH = 500;
 
-type Resolve = (
-  cwd: string | undefined,
-  paths: readonly string[],
-) => Promise<readonly (string | null)[]>;
+/** A path, and the directory it is relative to. */
+interface Asked {
+  readonly base: string | undefined;
+  readonly path: string;
+}
 
 export class PathLinks {
   /** A candidate's key → the file's absolute path, or `null` for none. */
-  readonly #known = new Map<string, string | null>();
-  /** Every key ever asked about → the directory it is relative to, and the path. */
-  readonly #asked = new Map<string, readonly [string | undefined, string]>();
-  /** Keys asked about or about to be, by the directory they are relative to. */
-  readonly #queued = new Map<string | undefined, Map<string, string>>();
-  readonly #asking = new Set<string>();
-  /**
-   * The readers of each key. A word is read by its own links only, so an
-   * answer wakes those and no other: a long transcript has thousands of
-   * candidates, and waking all of them for every answer (or every turn's
-   * end) drew each of them again to find the few that changed.
-   */
-  readonly #listeners = new Map<string, Set<() => void>>();
-  #scheduled = false;
+  readonly #files: AskedInBatches<Asked, string | null>;
+  /** Every key ever asked about. */
+  readonly #asked = new Map<string, Asked>();
 
   constructor(
-    private readonly resolve: Resolve,
-    private readonly reportFailure: (error: unknown) => void,
-  ) {}
+    resolve: (
+      cwd: string | undefined,
+      paths: readonly string[],
+    ) => Promise<readonly (string | null)[]>,
+    reportFailure: (error: unknown) => void,
+  ) {
+    this.#files = new AskedInBatches<Asked, string | null>({
+      resolve: (asked) =>
+        resolve(
+          asked[0]?.base,
+          asked.map(({ path }) => path),
+        ),
+      groupOf: ({ base }) => base,
+      batch: BATCH,
+      // The words stay plain text until the next turn ends: asking again at
+      // once would say the failure again.
+      unanswered: null,
+      what: "paths the conversation",
+      reportFailure,
+    });
+  }
 
   /**
    * Start from what `previous` knew, and ask about all of it again — where
@@ -71,33 +81,30 @@ export class PathLinks {
    * as plain text for the time a check takes.
    */
   adopt(previous: PathLinks): this {
-    for (const [key, file] of previous.#known) this.#known.set(key, file);
-    for (const [key, asked] of previous.#asked) this.#ask(key, ...asked);
+    for (const [key, { answer }] of previous.#files.all())
+      this.#files.tell(key, answer);
+    for (const [key, asked] of previous.#asked) this.#ask(key, asked);
     return this;
   }
 
   /** The file `path` names, `null` for none, `undefined` until main has said. */
   file(cwd: string | undefined, path: string): string | null | undefined {
-    return this.#known.get(keyOf(cwd, path));
+    return this.#files.known(keyOf(cwd, path))?.answer;
   }
 
   /** Ask about `path` in the next batch, unless it is known or being asked. */
   want(cwd: string | undefined, path: string): void {
     const key = keyOf(cwd, path);
-    if (this.#known.has(key) || this.#asking.has(key)) return;
-    if (isRelative(path) && cwd === undefined) {
-      // Relative to a directory the session has not named yet: nothing to
-      // ask about. The key changes when it names one.
-      this.#known.set(key, null);
-      return;
-    }
-    this.#ask(key, isRelative(path) ? cwd : undefined, path);
+    if (this.#files.known(key) !== undefined) return;
+    // Relative to a directory the session has not named yet: nothing to
+    // ask about. The key changes when it names one.
+    if (isRelative(path) && cwd === undefined) this.#files.tell(key, null);
+    else this.#ask(key, { base: isRelative(path) ? cwd : undefined, path });
   }
 
   /** Forget what `path` named, so it is asked about again when next drawn. */
   forget(cwd: string | undefined, path: string): void {
-    const key = keyOf(cwd, path);
-    if (this.#known.delete(key)) this.#emit(key);
+    this.#files.forget(keyOf(cwd, path));
   }
 
   /**
@@ -106,12 +113,10 @@ export class PathLinks {
    * word that now names a file is drawn again.
    */
   askAgainAbsent(): void {
-    for (const [key, file] of this.#known) {
-      if (file !== null || this.#asking.has(key)) continue;
+    for (const [key, { answer }] of this.#files.all()) {
       const asked = this.#asked.get(key);
       // Known without asking: relative to no directory, which is still so.
-      if (asked === undefined) continue;
-      this.#ask(key, ...asked);
+      if (answer === null && asked !== undefined) this.#ask(key, asked);
     }
   }
 
@@ -121,81 +126,17 @@ export class PathLinks {
     path: string,
     listener: () => void,
   ): () => void {
-    const key = keyOf(cwd, path);
-    let readers = this.#listeners.get(key);
-    if (readers === undefined) {
-      readers = new Set();
-      this.#listeners.set(key, readers);
-    }
-    readers.add(listener);
-    return () => {
-      readers.delete(listener);
-      if (readers.size === 0) this.#listeners.delete(key);
-    };
+    return this.#files.subscribe(keyOf(cwd, path), listener);
   }
 
-  #ask(key: string, base: string | undefined, path: string): void {
-    this.#asking.add(key);
-    this.#asked.set(key, [base, path]);
-    const queue = this.#queued.get(base) ?? new Map<string, string>();
-    queue.set(key, path);
-    this.#queued.set(base, queue);
-    if (this.#scheduled) return;
-    this.#scheduled = true;
-    queueMicrotask(() => this.#flush());
-  }
-
-  #flush(): void {
-    this.#scheduled = false;
-    const queued = [...this.#queued];
-    this.#queued.clear();
-    for (const [cwd, paths] of queued) {
-      const entries = [...paths];
-      for (let at = 0; at < entries.length; at += BATCH) {
-        void this.#answer(cwd, entries.slice(at, at + BATCH));
-      }
-    }
-  }
-
-  async #answer(
-    cwd: string | undefined,
-    entries: readonly (readonly [string, string])[],
-  ): Promise<void> {
-    let files: readonly (string | null)[];
-    try {
-      files = await this.resolve(
-        cwd,
-        entries.map(([, path]) => path),
-      );
-      if (files.length !== entries.length) {
-        throw new Error(
-          `main answered ${files.length} of ${entries.length} paths the conversation asked about`,
-        );
-      }
-    } catch (error: unknown) {
-      // Said once, for the batch, and the words stay plain text until the
-      // next turn ends: asking again at once would say it again.
-      files = entries.map(() => null);
-      this.reportFailure(error);
-    }
-    entries.forEach(([key], index) => {
-      this.#asking.delete(key);
-      const file = files[index] ?? null;
-      const before = this.#known.get(key);
-      this.#known.set(key, file);
-      if (before !== file) this.#emit(key);
-    });
-  }
-
-  #emit(key: string): void {
-    const readers = this.#listeners.get(key);
-    if (readers === undefined) return;
-    for (const listener of [...readers]) listener();
+  #ask(key: string, asked: Asked): void {
+    this.#asked.set(key, asked);
+    this.#files.ask(key, asked);
   }
 }
 
 function isRelative(path: string): boolean {
-  return !path.startsWith("/") && !path.startsWith("~/");
+  return !isAbsoluteOrBelowHome(path);
 }
 
 function keyOf(cwd: string | undefined, path: string): string {
@@ -377,19 +318,15 @@ function UngatedFileLink({
   const found = async () => {
     const [path] = await resolvePaths(cwd, [candidate.path]);
     if (typeof path === "string") return path;
-    reportFailure(
-      fileNotFoundError(
-        candidate.path,
-        candidate.path.startsWith("/") || cwd === undefined
-          ? "エージェントのマシンにそのファイルはありません。"
-          : `エージェントのマシンにそのファイルはありません: ${cwd} 以下を検索。`,
-      ),
+    throw fileNotFoundError(
+      candidate.path,
+      candidate.path.startsWith("/") || cwd === undefined
+        ? "エージェントのマシンにそのファイルはありません。"
+        : `エージェントのマシンにそのファイルはありません: ${cwd} 以下を検索。`,
     );
-    return undefined;
   };
   const open = async (over = false) => {
     const path = await found();
-    if (path === undefined) return;
     if (over && glanceFile !== undefined)
       await glanceFile(path, candidate.range);
     else await openFile(path, candidate.range);

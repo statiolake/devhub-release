@@ -25,8 +25,10 @@ describe("Vim key notation", () => {
   });
 
   it("throws on what looks like a named key and is none", () => {
-    expect(() => parseKeys("<Ecs>")).toThrow(/<Ecs> is not a key/u);
-    expect(() => parseKeys("<C-Foo>")).toThrow(/not a key/u);
+    expect(() => parseKeys("<Ecs>")).toThrow(/<Ecs> というキーはありません/u);
+    expect(() => parseKeys("<C-Foo>")).toThrow(
+      /<C-Foo> というキーはありません/u,
+    );
   });
 
   it("spells every key one way", () => {
@@ -57,6 +59,7 @@ describe("Vim key notation", () => {
       ["<C-Space>", "<C-Space>"],
       ["<C-lt>", "<C-lt>"],
       ["<C-<>", "<C-lt>"],
+      ["<M->>", "<M->>"],
       ["<D-s>", "<D-s>"],
       ["<C-[>", "<C-[>"],
       ["<F12>", "<F12>"],

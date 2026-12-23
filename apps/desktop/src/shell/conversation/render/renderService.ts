@@ -23,6 +23,7 @@
 import type { Root } from "hast";
 import { createContext } from "react";
 import type { Colouring, GrammarId } from "../highlight";
+import { KeptByKey } from "../kept";
 import { markdownToHast, type MarkdownMode } from "./markdownHast";
 
 /** What a worker is asked. */
@@ -53,23 +54,6 @@ export interface RenderService {
 /** How many answers are kept, of each kind. */
 const KEPT = 2000;
 
-class Kept<T> {
-  private readonly map = new Map<string, T>();
-  get(key: string): T | undefined {
-    const value = this.map.get(key);
-    if (value !== undefined) {
-      // Used again: newest.
-      this.map.delete(key);
-      this.map.set(key, value);
-    }
-    return value;
-  }
-  set(key: string, value: T): void {
-    this.map.set(key, value);
-    if (this.map.size > KEPT) this.map.delete(this.map.keys().next().value!);
-  }
-}
-
 function markdownKey(source: string, mode: MarkdownMode): string {
   return `${mode}\0${source}`;
 }
@@ -89,10 +73,13 @@ interface Lane {
 
 /** The two workers, and the answers kept. */
 export class WorkerRenderService implements RenderService {
-  private readonly lanes: Lane[];
+  /** The workers asked: one that failed is not. */
+  private lanes: readonly Lane[];
+  /** How the last of them failed, once none is left. */
+  private failed: Error | undefined;
   private next = 0;
-  private readonly trees = new Kept<Root>();
-  private readonly colourings = new Kept<Colouring>();
+  private readonly trees = new KeptByKey<Root>(KEPT);
+  private readonly colourings = new KeptByKey<Colouring>(KEPT);
   private readonly inFlight = new Map<string, Promise<unknown>>();
 
   constructor(makeWorker: () => Worker, size = 2) {
@@ -110,11 +97,14 @@ export class WorkerRenderService implements RenderService {
         },
       );
       // A worker that failed to start or threw outside a request: every
-      // request it holds fails, said, and none is left waiting for ever.
+      // request it holds fails, said, it is asked nothing more, and none is
+      // left waiting for ever.
       lane.worker.addEventListener("error", (event) => {
         const error = new Error(
           `A conversation render worker failed: ${event.message || "it could not start"}`,
         );
+        this.lanes = this.lanes.filter((one) => one !== lane);
+        this.failed = error;
         for (const waiter of lane.waiting.values()) waiter.reject(error);
         lane.waiting.clear();
       });
@@ -130,9 +120,14 @@ export class WorkerRenderService implements RenderService {
   ): Promise<T> {
     const known = this.inFlight.get(key);
     if (known !== undefined) return known as Promise<T>;
-    const lane = this.lanes.reduce((least, one) =>
-      one.waiting.size < least.waiting.size ? one : least,
+    const lane = this.lanes.reduce<Lane | undefined>(
+      (least, one) =>
+        least === undefined || one.waiting.size < least.waiting.size
+          ? one
+          : least,
+      undefined,
     );
+    if (lane === undefined) return Promise.reject(this.failed!);
     const id = (this.next += 1);
     const answer = new Promise<unknown>((resolve, reject) => {
       lane.waiting.set(id, { resolve, reject });
@@ -177,8 +172,8 @@ export class WorkerRenderService implements RenderService {
  * colouring once its grammar has loaded (`colourCode.ts`).
  */
 export class InPlaceRenderService implements RenderService {
-  private readonly trees = new Kept<Root>();
-  private readonly colourings = new Kept<Colouring>();
+  private readonly trees = new KeptByKey<Root>(KEPT);
+  private readonly colourings = new KeptByKey<Colouring>(KEPT);
 
   markdown(source: string, mode: MarkdownMode): Root {
     const key = markdownKey(source, mode);

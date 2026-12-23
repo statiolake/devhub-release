@@ -1,0 +1,340 @@
+/* A tool call: its row, what it was given and printed, and its diff. */
+
+/* A tool row is the one row (`mac-list-row`; `docs/design-language.md`,
+   "Tool row"): a 12 twisty, the tool's name, its argument in the code role
+   in the quiet ink, and its state at the end. Rows of a turn stack with
+   nothing between and hang `--space-2` into the gutter, so their ink stays
+   on the column's line. It opens to what the tool was given and what it
+   printed. */
+
+.conversation-tool-summary,
+.conversation-subagent-summary,
+.conversation-workflow-phase-summary,
+.conversation-workflow-agent-summary {
+  width: auto;
+}
+
+.conversation-tool-summary,
+.conversation-workflow-phase-summary,
+.conversation-workflow-agent-summary {
+  margin: 0 calc(-1 * var(--space-2));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-markdown[data-streaming] *::after,
+  .conversation-markdown[data-streaming]::after {
+    mask: none;
+  }
+}
+
+.conversation-tool-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A path: its head gives way and the file's name stays (`.mac-path`). */
+.conversation-tool-title[data-path] {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.conversation-tool-title[data-path] .conversation-tool-verb {
+  flex: none;
+}
+
+.conversation-tool-title[data-path] .conversation-tool-target {
+  min-width: 0;
+}
+
+.conversation-tool-verb {
+  color: var(--primary);
+}
+
+.conversation-tool-target {
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+}
+
+/* The row's end: what the mark does not say, the one button a waiting call
+   has, and the mark. */
+.conversation-tool-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  gap: var(--space-2);
+}
+
+.conversation-tool-status {
+  color: var(--secondary);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-tool-entry:is([data-status="failed"], [data-status="denied"])
+  .conversation-tool-status {
+  color: var(--status-error);
+}
+
+/* A call that ran outside the sandbox: a fact beside the row's state, so a
+   flag (`mac-flag`, the warning's) after its title. */
+.conversation-tool-sandbox {
+  animation: none;
+}
+
+/* A tool's output opens under its row in a well. */
+.conversation-tool-body {
+  overflow: hidden;
+  border-radius: var(--radius-medium);
+  margin: var(--space-1) 0 var(--space-2);
+  background: var(--sunken);
+}
+
+.conversation-tool-section {
+  padding: var(--space-2) var(--space-3) 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.conversation-tool-section + .conversation-json,
+.conversation-tool-section + .conversation-output {
+  padding-top: var(--space-1);
+}
+
+.conversation-tool-body > .conversation-tool-section:not(:first-child) {
+  border-top: 1px solid var(--line-soft);
+}
+
+.conversation-output-note {
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.conversation-output-note[data-failed] {
+  color: var(--severity-error);
+}
+
+.conversation-output[data-stream="stderr"] {
+  color: var(--severity-error);
+}
+
+.conversation-output-note[data-persisted] {
+  padding-top: var(--space-2);
+}
+
+.conversation-output-reference {
+  padding: var(--space-1) var(--space-3);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+/* The file's name stays: the path's head gives way (`.mac-path`). */
+.conversation-diff-path {
+  display: flex;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+}
+
+.conversation-diff-path > * {
+  min-width: 0;
+}
+
+.conversation-diff-lines {
+  padding: var(--space-1) 0;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: var(--text-small);
+  line-height: var(--leading-code);
+  tab-size: 4;
+}
+
+/* One row per line: two line numbers, then the line, which wraps under
+   itself past its +/- mark instead of running off to the side. */
+.conversation-diff-line {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+
+.conversation-diff-number {
+  min-width: 3ch;
+  padding: 0 var(--space-1);
+  color: var(--tertiary);
+  text-align: right;
+  user-select: none;
+}
+
+.conversation-diff-text {
+  padding: 0 var(--space-3) 0 calc(var(--space-1) + 1ch);
+  overflow-wrap: anywhere;
+  text-indent: -1ch;
+  white-space: pre-wrap;
+}
+
+.conversation-diff-line[data-line="add"] {
+  background: color-mix(
+    in srgb,
+    var(--status-idle) var(--ink-tint),
+    transparent
+  );
+}
+
+.conversation-diff-line[data-line="remove"] {
+  background: color-mix(
+    in srgb,
+    var(--severity-error) var(--ink-tint),
+    transparent
+  );
+}
+
+.conversation-diff-line[data-line="hunk"] {
+  color: var(--secondary);
+}
+
+/* A diff with no line numbers (one made from a call's input): no number
+   columns, the lines starting where the path above them does, and a later
+   hunk's `@@` drawn as the rule it is between two hunks. */
+.conversation-diff-lines[data-unnumbered] .conversation-diff-line {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.conversation-diff-lines[data-unnumbered] .conversation-diff-text {
+  padding-left: var(--space-3);
+  text-indent: 0;
+}
+
+.conversation-diff-lines[data-unnumbered] > [data-line="hunk"] {
+  height: 0;
+  margin: var(--space-1) 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* A ```diff block: its files in one frame, a rule between them. */
+.conversation-diff-preview .conversation-diff-file + .conversation-diff-file {
+  border-top: 1px solid var(--line-soft);
+}
+
+.conversation-diff-from {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: var(--secondary);
+}
+
+.conversation-diff-status {
+  flex: none;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.conversation-diff-status[data-status="added"] {
+  color: var(--status-idle);
+}
+
+.conversation-diff-status[data-status="deleted"] {
+  color: var(--severity-error);
+}
+
+.conversation-diff-binary {
+  padding: var(--space-2) var(--space-3);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-diff-text span[style] {
+  color: light-dark(var(--code-light), var(--code-dark));
+}
+
+.conversation-diff-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.conversation-diff-pair > .conversation-diff-line {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.conversation-diff-pair > .conversation-diff-line + .conversation-diff-line {
+  border-left: 1px solid var(--line-soft);
+}
+
+.conversation-diff-lines[data-split] > [data-line="hunk"] {
+  padding-left: var(--space-3);
+}
+
+.conversation-diff-line[data-line="empty"] {
+  background: color-mix(in srgb, var(--sunken) 60%, transparent);
+}
+
+/* What stands under a call's row (a diff, a list, a subagent's card) is as
+   far from the row over it as from the one under it. */
+.conversation-readable {
+  margin: var(--space-2) 0;
+}
+
+.conversation-readable .conversation-diff {
+  overflow: hidden;
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+}
+
+/* A long readable view, cut like a chat app's snippet: its last lines fade,
+   and Show all opens it whole. */
+.conversation-clip-box {
+  max-height: 18em;
+  overflow: hidden;
+}
+
+.conversation-clip-box[data-open] {
+  max-height: none;
+}
+
+.conversation-clip[data-long]:not([data-open]) .conversation-clip-box {
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+
+/* Why a call was refused, by the CLI's own check or in the person's words:
+   one quiet line in the danger ink, the whole account folded under it. */
+.conversation-tool-denial {
+  padding-left: var(--space-5);
+  color: var(--severity-error);
+  font-size: var(--text-small);
+}
+
+.conversation-tool-denial-detail {
+  margin-top: var(--space-1);
+  color: var(--secondary);
+  white-space: pre-wrap;
+}
+
+/* How a background task the call started ended, in the CLI's one line, cut
+   to fit. */
+.conversation-tool-background {
+  overflow: hidden;
+  min-width: 0;
+  padding-left: var(--space-5);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

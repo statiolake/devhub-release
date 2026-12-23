@@ -1,0 +1,45 @@
+/** The open Agent or Workspace of a name (`openNamed.ts`), and what is said when there is none. */
+
+import { describe, expect, it } from "vitest";
+import { workspaceLocation } from "../../model/location.js";
+import { scratchModel } from "../../model/workspaces.testKit.js";
+import {
+	openAgent,
+	openWorkspace,
+	openWorkspaceAt,
+	rootsOn,
+} from "./openNamed.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+
+const model = scratchModel();
+const scratch = model.workspace(model.scratchWorkspaceId)!;
+
+describe("what is named", () => {
+	it("is the model's own, by its id or by its folder on its machine", () => {
+		expect(openWorkspace(model, String(scratch.id))).toBe(scratch);
+		expect(openWorkspaceAt(model, scratch.root, THIS_MACHINE)).toBe(scratch);
+		expect(rootsOn(model, THIS_MACHINE)).toEqual([scratch.root]);
+	});
+
+	it("is another folder on another machine, though the path is the same", () => {
+		const { host } = workspaceLocation({
+			kind: "ssh",
+			host: "example.com",
+			path: scratch.root,
+		}) as { readonly host: string };
+		expect(rootsOn(model, machineOfHost(host))).toEqual([]);
+		expect(() =>
+			openWorkspaceAt(model, scratch.root, machineOfHost(host)),
+		).toThrow("をルートとするワークスペースはありません");
+	});
+
+	it("is refused when none is open", () => {
+		const gone = "550e8400-e29b-41d4-a716-4466554400ff";
+		expect(() => openAgent(model, gone)).toThrow(
+			`エージェント ${gone} はもう開いていません`,
+		);
+		expect(() => openWorkspace(model, gone)).toThrow(
+			`ワークスペース ${gone} はもう開いていません`,
+		);
+	});
+});

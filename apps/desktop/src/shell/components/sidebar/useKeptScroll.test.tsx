@@ -29,7 +29,7 @@ function laid(element: HTMLElement, reach: number) {
   }
 }
 
-describe("the Sidebar's scroll, kept across the rail and the card (statiolake/project-items#230)", () => {
+describe("the Sidebar's scroll, kept across the rail and the card", () => {
   it("is where the person left it in the card after the card retracts and comes back", () => {
     const view = render(<List presentation="column" />);
     const region = view.getByTestId("region");

@@ -16,8 +16,17 @@ import {
   useState,
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
+import { Sheet } from "./Sheet";
 import { ordered } from "../shell/statusBar/StatusBar";
+import {
+  controlOf,
+  isPressable,
+  StatusChoices,
+  StatusGlyph,
+  StatusWords,
+} from "../shell/statusBar/StatusItemParts";
 import {
   statusItems,
   watchStatus,
@@ -32,11 +41,16 @@ const EDGE_PX = 24;
 export function StatusSheet({ page }: { readonly page: string }) {
   const items = useSyncExternalStore(watchStatus, () => statusItems(page));
   const [open, setOpen] = useState(false);
-  // A swipe up from the bottom edge, anywhere along it.
+  const handle = useRef<HTMLButtonElement>(null);
+  // A swipe up from the pane's bottom edge, anywhere along it.
   useEffect(() => {
     let from: { readonly id: number; readonly y: number } | undefined;
     const down = (event: PointerEvent) => {
-      if (window.innerHeight - event.clientY <= EDGE_PX)
+      const pane = handle.current?.closest(".web-pane");
+      if (
+        window.innerHeight - event.clientY <= EDGE_PX &&
+        (pane == null || pane.contains(event.target as Node))
+      )
         from = { id: event.pointerId, y: event.clientY };
     };
     const move = (event: PointerEvent) => {
@@ -64,36 +78,26 @@ export function StatusSheet({ page }: { readonly page: string }) {
   const rows = [...left, ...right];
   return (
     <>
-      <Handle open={() => setOpen(true)} count={rows.length} />
+      <Handle ref={handle} open={() => setOpen(true)} count={rows.length} />
       {open ? (
-        <div
-          className="web-sheet-backdrop"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setOpen(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
+        <Sheet
+          label="ステータス"
+          className="web-status-sheet"
+          onClose={() => setOpen(false)}
         >
-          <div
-            className="web-sheet web-status-sheet"
-            role="dialog"
-            aria-label="ステータス"
+          {rows.length === 0 ? (
+            <p className="web-status-empty">このペーンの項目はありません。</p>
+          ) : (
+            rows.map((item) => <SheetItem key={item.id} item={item} />)
+          )}
+          <button
+            type="button"
+            className="mac-button web-sheet-close"
+            onClick={() => setOpen(false)}
           >
-            {rows.length === 0 ? (
-              <p className="web-status-empty">このペーンの項目はありません。</p>
-            ) : (
-              rows.map((item) => <SheetItem key={item.id} item={item} />)
-            )}
-            <button
-              type="button"
-              className="web-menu-cancel"
-              onClick={() => setOpen(false)}
-            >
-              閉じる
-            </button>
-          </div>
-        </div>
+            閉じる
+          </button>
+        </Sheet>
       ) : null}
     </>
   );
@@ -101,15 +105,18 @@ export function StatusSheet({ page }: { readonly page: string }) {
 
 /** The sheet's handle at the pane's foot: a press or a swipe up opens it. */
 function Handle({
+  ref,
   open,
   count,
 }: {
+  readonly ref: RefObject<HTMLButtonElement | null>;
   readonly open: () => void;
   readonly count: number;
 }) {
   const start = useRef<number | undefined>(undefined);
   return (
     <button
+      ref={ref}
       type="button"
       className="web-status-handle"
       aria-label={`ステータス（${String(count)} 項目）`}
@@ -136,87 +143,35 @@ function Handle({
 /** One item as a row: its control, then what it is. */
 function SheetItem({ item }: { readonly item: StatusItem }) {
   const [carded, setCarded] = useState(false);
-  const icon =
-    item.icon === undefined ? null : (
-      <span className="web-status-icon" aria-hidden="true">
-        {item.icon}
-      </span>
-    );
-  const words = (
-    <>
-      {icon}
-      {item.text === undefined ? null : <span>{item.text}</span>}
-      {item.count === undefined ? null : (
-        <span className="web-status-count">{String(item.count)}</span>
-      )}
-    </>
-  );
-  const control = (() => {
-    if (item.choices !== undefined) {
-      const { options, chosen, choose } = item.choices;
-      return (
-        <div className="web-status-set">
-          {icon}
-          <span
-            className="mac-segmented web-status-choices"
-            role="radiogroup"
-            aria-label={item.tooltip}
-          >
-            {options.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className="mac-button"
-                role="radio"
-                aria-checked={option.id === chosen}
-                data-choice={option.id}
-                onClick={() => {
-                  if (option.id !== chosen) choose(option.id);
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-          </span>
-        </div>
-      );
-    }
-    if (item.on !== undefined)
-      return (
-        <button
-          type="button"
-          className="web-menu-item web-status-row"
-          role="switch"
-          aria-checked={item.on}
-          onClick={() => item.press?.()}
-        >
-          {words}
+  const words = <StatusWords item={item} place="web-status" />;
+  const control =
+    item.choices !== undefined ? (
+      <div className="web-status-set">
+        <StatusGlyph item={item} place="web-status" />
+        <StatusChoices
+          choices={item.choices}
+          tooltip={item.tooltip}
+          className="web-status-choices"
+        />
+      </div>
+    ) : isPressable(item) ? (
+      <button
+        type="button"
+        className="mac-list-row web-status-row"
+        {...controlOf(item, carded)}
+        onClick={() => {
+          if (item.card === undefined) item.press?.();
+          else setCarded((now) => !now);
+        }}
+      >
+        {words}
+        {item.on === undefined ? null : (
           <span className="web-status-state">{item.on ? "オン" : "オフ"}</span>
-        </button>
-      );
-    if (item.card !== undefined)
-      return (
-        <button
-          type="button"
-          className="web-menu-item web-status-row"
-          aria-expanded={carded}
-          onClick={() => setCarded((now) => !now)}
-        >
-          {words}
-        </button>
-      );
-    if (item.press !== undefined)
-      return (
-        <button
-          type="button"
-          className="web-menu-item web-status-row"
-          onClick={() => item.press?.()}
-        >
-          {words}
-        </button>
-      );
-    return <div className="web-status-row">{words}</div>;
-  })();
+        )}
+      </button>
+    ) : (
+      <div className="web-status-row">{words}</div>
+    );
   return (
     <div className="web-status-item" data-item={item.id} data-tone={item.tone}>
       {control}

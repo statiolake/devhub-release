@@ -1,5 +1,8 @@
+import { drawnLine } from "../../model/notice.js";
+import { storedFile } from "../../model/editorSessionFile.js";
+import { machineFile } from "../../model/workspaceFile.js";
 import { createHash } from "node:crypto";
-import {
+import fs, {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,20 +12,44 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type {
-	EditorBackupWire,
-	EditorHotExitBufferWire,
-} from "../../ipc/contract.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	EditorHotExit,
-	HOT_EXIT_DIRECTORY,
+	type EditorBackupWire,
+	type EditorHotExitBufferWire,
 	hotExitBackup,
 	hotExitBuffers,
-} from "./hotExit.js";
+} from "../../ipc/editorHotExit.js";
+import { EditorHotExit, HOT_EXIT_DIRECTORY } from "./hotExit.js";
 import { sessionKey } from "./session.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+
+/**
+ * `run` with room for `room` bytes on the disk: a write past it is cut short
+ * and says how much it wrote, as the system's is, and the next one fails.
+ */
+function withRoom(room: number, run: () => void): void {
+	const { writeSync, writeFileSync } = fs;
+	const write = (fd: number, text: string): number => {
+		if (room === 0) throw new Error("ENOSPC: no space left on device, write");
+		const bytes = Buffer.from(text).subarray(0, room);
+		room -= bytes.length;
+		return writeSync(fd, bytes);
+	};
+	fs.writeSync = write as typeof fs.writeSync;
+	fs.writeFileSync = ((file: number, text: string) => {
+		for (let rest = text; rest !== ""; ) rest = rest.slice(write(file, rest));
+	}) as typeof fs.writeFileSync;
+	syncBuiltinESMExports();
+	try {
+		run();
+	} finally {
+		Object.assign(fs, { writeSync, writeFileSync });
+		syncBuiltinESMExports();
+	}
+}
 
 describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	let dir: string;
@@ -30,11 +57,18 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		dir = mkdtempSync(join(tmpdir(), "devhub-editor-hot-exit-"));
 	});
 	afterEach(() => {
+		vi.restoreAllMocks();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	const A = sessionKey("local", "/work/a");
-	const B = sessionKey("ssh:host", "/work/a");
+	/** What the log says of the files that do not read: what is wrong in each. */
+	const logged = () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		return () => warn.mock.calls.map(([line]) => String(line)).join("\n");
+	};
+
+	const A = sessionKey(THIS_MACHINE, "/work/a");
+	const B = sessionKey(machineOfHost("host"), "/work/a");
 	const root = () => join(dir, HOT_EXIT_DIRECTORY);
 	const folderOf = (key: string) =>
 		join(
@@ -54,7 +88,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	const notes: EditorHotExitBufferWire = {
 		number: 1,
 		kind: "file",
-		path: "/work/a/notes.txt",
+		file: machineFile("/work/a/notes.txt"),
 		text: "ne\ntwo\n",
 		base: "abc",
 		bom: false,
@@ -73,8 +107,9 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	/** A record as the first format kept it: no encoding. */
 	const firstFormat = ({
 		encoding: _encoding,
+		file,
 		...rest
-	}: EditorHotExitBufferWire) => rest;
+	}: EditorHotExitBufferWire) => ({ ...rest, ...storedFile(file) });
 	/** A record as the page sends it: its text in chunks. */
 	const sent = (
 		record: EditorHotExitBufferWire,
@@ -92,10 +127,10 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(kept.get(A)).toEqual([notes, untitled]);
 		expect(files()).toHaveLength(3);
 		const again = new EditorHotExit(dir);
-		expect(again.refused).toBeUndefined();
+		expect(again.refused).toEqual([]);
 		expect(again.get(A)).toEqual([notes, untitled]);
 		expect(again.get(B)).toEqual([untitled]);
-		expect(again.get(sessionKey("local", "/work/b"))).toEqual([]);
+		expect(again.get(sessionKey(THIS_MACHINE, "/work/b"))).toEqual([]);
 	});
 
 	it("writes a header of what the buffer is, then its text, for its owner only", () => {
@@ -116,7 +151,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			key: A,
 			number: 1,
 			kind: "file",
-			path: notes.path,
+			path: notes.file?.path,
 			base: "abc",
 			bom: false,
 			encoding: "shift_jis",
@@ -128,12 +163,11 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
 	});
 
-	it("keeps a container file's side (CW6), reads version 2 as UTF-8, and refuses a version-2 header that names one", () => {
+	it("keeps a container file's side, reads version 2 as UTF-8, and refuses a version-2 header that names one", () => {
 		const container: EditorHotExitBufferWire = {
 			...notes,
 			number: 3,
-			path: "/usr/lib/rustlib/src/lib.rs",
-			on: "toolchain",
+			file: { on: "toolchain", path: "/usr/lib/rustlib/src/lib.rs" },
 		};
 		const kept = new EditorHotExit(dir);
 		kept.backup(A, sent(notes));
@@ -158,12 +192,26 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			three,
 			`${JSON.stringify({ ...header3, version: 2, encoding: undefined })}${raw3.slice(end3)}`,
 		);
+		const log = logged();
 		const again = new EditorHotExit(dir);
 		expect(again.get(A)).toEqual([{ ...notes, encoding: "utf-8" }]);
-		expect(again.refused).toMatch(/not version 2, 3 or 4/u);
-		expect(() => hotExitBackup({ ...sent(untitled), on: "toolchain" })).toThrow(
-			/is not one/u,
-		);
+		expect(again.refused).toEqual([
+			{
+				summary:
+					"DevHub の記録 3.backup を読めませんでした（中身が DevHub の書いた形ではありません）。",
+				detail: `元のファイルは ${three}.corrupt に移し、そのファイルにあった、エディタで保存していない変更は復元していません。DevHub はこのまま使えます。`,
+			},
+		]);
+		expect(log()).toMatch(/3\.backup does not read: .*not version 2, 3 or 4/u);
+		expect(() =>
+			hotExitBackup(
+				{
+					...sent(untitled),
+					file: { on: "toolchain", path: "/etc/hosts" },
+				},
+				"backup",
+			),
+		).toThrow(/backup\.file is not left out/u);
 	});
 
 	it("rewrites only the buffer that changed, and removes one discarded", () => {
@@ -195,14 +243,31 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(again.get(B)).toEqual([untitled]);
 	});
 
+	it("leaves the backup before as it was when one cannot be written whole, and keeps the text for a reloaded page", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		const longer = { ...notes, text: "x".repeat(400) };
+		withRoom(500, () => {
+			expect(() => {
+				kept.backup(A, sent(longer));
+			}).toThrow("ENOSPC");
+		});
+		expect(kept.get(A)).toEqual([longer]);
+		const again = new EditorHotExit(dir);
+		expect(again.refused).toEqual([]);
+		expect(again.get(A)).toEqual([notes]);
+		expect(files()).toHaveLength(1);
+	});
+
 	it("leaves a backup that was being written when DevHub went as it was before", () => {
 		const kept = new EditorHotExit(dir);
 		kept.backup(A, sent(notes));
 		writeFileSync(join(folderOf(A), "1.backup.part"), "half a wri");
+		writeFileSync(join(folderOf(A), "1.backup.7.0a1b2c3d.tmp"), "half a wri");
 		const again = new EditorHotExit(dir);
-		expect(again.refused).toBeUndefined();
+		expect(again.refused).toEqual([]);
 		expect(again.get(A)).toEqual([notes]);
-		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
+		expect(files()).toHaveLength(1);
 	});
 
 	it("moves aside a backup cut short, or named for another buffer or Workspace, saying so without its text", () => {
@@ -222,17 +287,28 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			b,
 			`${JSON.stringify({ ...header, key: A })}${raw.slice(end)}`,
 		);
+		const log = logged();
 		const again = new EditorHotExit(dir);
 		expect(again.get(A)).toEqual([untitled]);
 		expect(again.get(B)).toEqual([]);
-		expect(again.refused).toMatch(/not as long as its header says/u);
-		expect(again.refused).toMatch(/not the file of the buffer it names/u);
-		expect(again.refused).not.toMatch(/ne\\ntwo|scratch/u);
-		expect(files().filter((f) => f.includes(".unreadable-"))).toHaveLength(3);
+		for (const moved of [one, join(folderOf(A), "3.backup"), b])
+			expect(again.refused.map(drawnLine).join("\n")).toContain(
+				`を読めませんでした（中身が DevHub の書いた形ではありません）。元のファイルは ${moved}.corrupt に移し、`,
+			);
+		expect(log()).toMatch(
+			/1\.backup does not read: .*not as long as its header says/u,
+		);
+		expect(log()).toMatch(
+			/3\.backup does not read: .*not the file of the buffer it names/u,
+		);
+		expect(`${JSON.stringify(again.refused)}${log()}`).not.toMatch(
+			/ne\\ntwo|scratch/u,
+		);
+		expect(files().filter((f) => f.endsWith(".corrupt"))).toHaveLength(3);
 		// What was moved aside stays, whatever is discarded or dropped.
 		again.discard(A, 2);
 		again.drop(B);
-		expect(files().filter((f) => f.includes(".unreadable-"))).toHaveLength(3);
+		expect(files().filter((f) => f.endsWith(".corrupt"))).toHaveLength(3);
 		expect(files().filter((f) => f.endsWith(".backup"))).toEqual([]);
 	});
 
@@ -247,7 +323,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		// The first format was written when the Editor read UTF-8 alone.
 		const read = [{ ...notes, encoding: "utf-8" }, untitled];
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toBeUndefined();
+		expect(kept.refused).toEqual([]);
 		expect(kept.get(A)).toEqual(read);
 		expect(existsSync(old)).toBe(false);
 		expect(files()).toHaveLength(2);
@@ -265,7 +341,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		// Where its backups go is taken by a file.
 		writeFileSync(join(root(), name.slice(0, 32)), "");
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toMatch(/バックアップとして書き出せませんでした/u);
+		expect(kept.refused.map(drawnLine).join("\n")).toContain(old);
 		expect(existsSync(old)).toBe(true);
 	});
 
@@ -273,26 +349,37 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		mkdirSync(root());
 		writeFileSync(join(root(), "0123.json"), "{ not json");
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toMatch(/を読めませんでした \(it is not JSON\)/u);
-		expect(files().some((f) => f.includes(".unreadable-"))).toBe(true);
+		expect(kept.refused.map((one) => one.summary).join("\n")).toContain(
+			"を読めませんでした（中身が DevHub の書いた形ではありません）",
+		);
+		expect(files().some((f) => f.endsWith(".corrupt"))).toBe(true);
 	});
 
 	it("checks what the page sends, naming a bad record by its place, never its text", () => {
-		expect(hotExitBackup(sent(notes))).toEqual(sent(notes));
-		expect(() => hotExitBackup({ ...sent(notes), chunks: [1] })).toThrow(
-			/^the Editor's unsaved buffer is not one$/u,
-		);
+		expect(hotExitBackup(sent(notes), "backup")).toEqual(sent(notes));
 		expect(() =>
-			hotExitBackup({ ...sent(notes), path: "relative", secret: "s3cret" }),
-		).toThrow(/^the Editor's unsaved buffer 1 is not one$/u);
+			hotExitBackup({ ...sent(notes), chunks: [1] }, "backup"),
+		).toThrow(/^backup\.chunks\[0\] is not text; nothing was done\./u);
+		expect(() =>
+			hotExitBackup(
+				{
+					...sent(notes),
+					file: machineFile("relative"),
+					secret: "s3cret",
+				},
+				"backup",
+			),
+		).toThrow(
+			/^backup\.file is not a file of the Workspace; nothing was done\.(?!.*s3cret)/u,
+		);
 		expect(hotExitBuffers([notes, untitled])).toEqual([notes, untitled]);
 		expect(() => hotExitBuffers("no")).toThrow(/not a list/u);
 		expect(() =>
 			hotExitBuffers([notes, { ...untitled, text: 3, secret: "s3cret" }]),
 		).toThrow(/^the Editor's unsaved buffer 2 is not one$/u);
-		expect(() => hotExitBuffers([{ ...untitled, path: "/work/a/x" }])).toThrow(
-			/buffer 1/u,
-		);
+		expect(() =>
+			hotExitBuffers([{ ...untitled, file: machineFile("/work/a/x") }]),
+		).toThrow(/buffer 1/u);
 		expect(() =>
 			hotExitBuffers([{ ...notes, cursor: { lineNumber: 0, column: 1 } }]),
 		).toThrow(/buffer 1/u);

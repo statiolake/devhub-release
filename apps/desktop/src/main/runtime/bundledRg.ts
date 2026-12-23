@@ -11,31 +11,26 @@
  * release is delivered (`toolDelivery.ts`).
  */
 
-import { accessSync, constants } from "node:fs";
-import { join } from "node:path";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { APP_ROOT, builtProgram, builtProgramPath } from "../shell/appRoot.js";
+import type { Reason } from "../../model/refusal.js";
+import { appLacks } from "./appPrograms.js";
 
-/** `out/rg/rg`, whether or not this build has one. */
+/** Where it is, whether or not this build has one. */
 export function bundledRgPath(appRoot = APP_ROOT): string {
-	return join(appRoot, "out", "rg", "rg");
+	return builtProgramPath("rg", appRoot);
 }
 
 /** The bundled `rg` when it is there and executable; `undefined` when not. */
 export function bundledRg(appRoot = APP_ROOT): string | undefined {
-	const path = bundledRgPath(appRoot);
-	try {
-		accessSync(path, constants.X_OK);
-		return path;
-	} catch {
-		return undefined;
-	}
+	return builtProgram("rg", appRoot);
 }
 
 /** What a build without one is told. */
-export function bundledRgMissing(appRoot = APP_ROOT): string {
-	return (
+export function bundledRgMissing(appRoot = APP_ROOT): Reason {
+	return appLacks(
+		"rg",
 		`This build of DevHub has no rg (${bundledRgPath(appRoot)} is missing), ` +
-		"and the Editor's search runs DevHub's own ripgrep, never one from the PATH. " +
-		"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it."
+			"and the Editor's search runs DevHub's own ripgrep, never one from the PATH. " +
+			"A packaged DevHub carries one; in a checkout, `pnpm --filter @devhub/desktop build:binaries` fetches it.",
 	);
 }

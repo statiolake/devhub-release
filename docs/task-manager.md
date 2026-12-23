@@ -1,13 +1,13 @@
 # The Task Manager
 
-`DevHub: Task Manager` in the command line (`Cmd+Q :`, `open_task_manager`)
-opens a window that says what each Workspace and Agent costs this
-Mac, now: memory, CPU and how many processes, in the shape the Sidebar has
-rather than as a flat process list. The same command closes it while it is the
-window in front, as `Cmd+Q Shift+,` does Settings. It is command line only
-(`LINE_ONLY_COMMANDS`): it is for the moment the Mac is slow, not for every
-day, and no key is spent on it; a person who wants one binds it in
-`[[keybindings]]` (`keybindings.md`).
+Task Manager in the menu bar's ウインドウ menu, or in the command line
+(`Cmd+Q :`, `open_task_manager`), opens a window that says what each Workspace
+and Agent costs this Mac, now: memory, CPU and how many processes, in the
+shape the Sidebar has rather than as a flat process list. The same command
+closes it while it is the window in front, as `Cmd+Q Shift+,` does Settings.
+It has no key (`LINE_ONLY_COMMANDS`): it is for the moment the Mac is slow,
+not for every day; a person who wants one binds it in `[[keybindings]]`
+(`keybindings.md`).
 
 It exists to answer "why is my Mac slow" with facts, and to act on the answer:
 stop an Agent, end a runaway process. The other question a person running many
@@ -16,13 +16,14 @@ a window of its own.
 
 ## The window
 
-A window of its own, made the way Settings is (`main/shell/taskManagerWindow.ts`,
-see [window-and-pages.md](window-and-pages.md)): its own entry
+A window of its own, made the way Settings is (`main/shell/pageWindow.ts`; its
+own part is `taskManagerWindow.ts`; see [window-and-pages.md](window-and-pages.md)): its own entry
 `task-manager.html`, its own preload (`preload/taskManager.ts`) exposing
-`window.devhubTaskManager` (`ipc/taskManager.ts`) and the failure contract
-every page has, a singleton, `hiddenInset`, the theme's ground as its
-background. It wears the palette DevHub wears and follows a change to it
-(`applyTaskManagerPalette`), dark and light.
+`window.devhubTaskManager` (its calls, declared once as `TASK_MANAGER_CALLS`
+in `ipc/taskManager.ts`) and the failure contract every page has, a
+singleton, `hiddenInset`, the theme's ground as its background. It wears the
+palette DevHub wears and follows a change to it (the state `onTheme`),
+dark and light.
 
 **The header** is the machine: memory used of total, broken down the way
 Activity Monitor does — one bar of App, Wired, Compressed and Cached files,
@@ -33,14 +34,15 @@ total, and DevHub's own total: footprint, in RAM, CPU, processes.
 **The table** is a tree, heaviest first at every level by Footprint, In RAM
 or CPU (the segmented control, or a column heading). A Workspace is open down to its
 terminals' and Agents' processes, and DevHub, the PTY server and Other are
-folded; ↑ ↓ ← → walk and fold it as the Sidebar's tree is walked,
+folded; ↑ ↓ ← →, Home and End walk and fold it as any tree is walked
+(`shell/components/TreeTable.tsx`), Return and Space fold and unfold the row,
 and Escape closes the window. Numbers are right-aligned tabular figures with
 their unit. Each row has two memory figures, each summed over its subtree:
 
-- **Footprint**: what it costs wherever its pages are — in RAM, compressed
+- **Footprint** (フットプリント): what it costs wherever its pages are — in RAM, compressed
   (whether the compressor keeps them in RAM or has swapped them out), or
   swapped. The number to compare rows by.
-- **In RAM**: what of it is resident now.
+- **In RAM** (RAM 上): what of it is resident now.
 
 A short track ahead of the footprint is the row's share of DevHub's total
 footprint; the part in RAM is solid and the rest faint, so a row whose pages
@@ -49,11 +51,11 @@ under the pointer or with the row selected:
 
 | Row       | Actions                                                                 |
 | --------- | ----------------------------------------------------------------------- |
-| Workspace | Show                                                                    |
-| Agent     | Stop (the Agent's own stop, with its question in the main window), Show |
-| a process | End… (not on DevHub's own processes)                                    |
+| Workspace | 表示                                                                    |
+| Agent     | 停止 (the Agent's own stop, with its question in the main window), 表示 |
+| a process | 終了… (not on DevHub's own processes)                                   |
 
-**Copy Snapshot** puts the table on the clipboard as text, with the real
+**スナップショットをコピー** puts the table on the clipboard as text, with the real
 names: the header with the breakdown and what the two memory columns are
 read from, then every row indented by depth, heaviest first, footprint and in
 RAM, each process with its pid (`taskSnapshotText`). It is what to paste when asking why DevHub is heavy.
@@ -94,9 +96,9 @@ Other ─ whatever an Electron process started that none of the above accounts
 - **A GUI Agent's journal** is followed by a shell main starts (`sh -c …
 devhub-agent-stream <dir> <offset>`, `hostLink.ts`) with a `tail -f`, its
   watchdog's `cat` and a `sleep 1` under it. It is the Agent's whose host
-  (`devhub-agent-host <dir> …`) runs in its pane, as `Journal stream`.
+  (`devhub-agent-host <dir> …`) runs in its PTY, as ジャーナルストリーム.
 - **Two `ps` runs** per refresh, joined by pid (`diagnostics/processTable.ts`):
-  `ps -A -o pid=,ppid=,rss=,pcpu=,state=,comm=` and `ps -A -o pid=,args=`.
+  `ps -A -o pid=,ppid=,rss=,pcpu=,state=,comm=` and `ps -ww -A -o pid=,lstart=,args=`.
   Each text column is the last of its run, the one place `ps` prints it whole:
   macOS cuts a `comm` that is not last to a few characters, and no split of
   the two side by side can tell where the executable ends when a process's
@@ -180,11 +182,16 @@ process's `/proc/<pid>/status`, and `getAppMetrics`. A window nobody can see cos
 
 ## Ending a process
 
-End… is offered only on a process that is not one of DevHub's own — never
+終了… is offered only on a process that is not one of DevHub's own — never
 main, the GPU, a utility, a renderer, the PTY
 server or one of its clients. The window asks first, in its own dialog
 (`Dialog`, never a native box), saying what it is, its pid, its memory and
-its command line; 終了 is never what Return takes. Main then checks the pid is a row the last
-snapshot offered End on and still runs the command line that row showed — a
-pid reused in between is somebody else's process and is left alone — and
-sends that one process SIGTERM.
+its command line; 終了 is never what Return takes. What is confirmed is a
+process, not a pid: the pid, when it started (`ps`'s `lstart`) and the whole
+command line. Main reads those three of the pid again at that moment, and ends
+it only when they are all the same, and when its own last reading of the
+processes offered an end of that same process. A pid that is somebody else's
+process by then is left alone, whatever the table shows by then, and the
+window says so. A pid whose three cannot be read (`ps` failed, or printed
+something else; `processRead`) is left alone too, with the reason. Main sends
+that one process SIGTERM.

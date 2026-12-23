@@ -1,34 +1,31 @@
 /**
  * Running one bounded provider command.
  *
- * Ported from `run_bounded` and its readers in the Rust `terminal/mod.rs`.
  * Every tmux invocation goes through here, and every one of them is bounded in
  * three ways at once: an operation deadline that started at the caller's first
  * probe, a byte cap per stream, and cancellation. A provider that hangs, floods
  * or forks must not be able to hold an operation open.
  *
- * Node gives the concurrency the Rust needed threads for: the child's streams
- * are events, so there is no reader thread to join and no grace window to leak.
- * What is preserved exactly is the budget — the deadline covers the drain, not
- * only the exit — and which failure wins when several apply.
+ * The deadline covers the drain of the child's streams, not only its exit, and
+ * when several failures apply the first of them is the operation's.
  */
 
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
-import type { ExecLimits } from "../runtime/runtime.js";
+import { programSaid } from "../../model/programSaid.js";
+import { failureText } from "../../model/failure.js";
+import type { ExecLimits, ExecResult } from "../runtime/runtime.js";
 import {
 	CancellationToken,
 	portFailure,
 	type PortFailure,
-	type RuntimeLaunchContext,
+	spawnFailure,
 } from "./ports.js";
 import {
 	RUN_HERE,
 	type ChildError,
 	type ChildRunner,
+	type CommandSpec,
 	type OutputStream,
 } from "./childRun.js";
-import type { HubRoute } from "./hubChild.js";
 
 export const MAX_OUTPUT_BYTES = 128 * 1024;
 export const MAX_STDERR_BYTES = 16 * 1024;
@@ -90,40 +87,36 @@ export class OperationDeadline {
 		this.expiresAt = Date.now() + this.budget;
 	}
 
+	/**
+	 * What is under way is now known to need `milliseconds` from here, the
+	 * command already running included: how much is to come is said by the
+	 * command itself, once it has begun.
+	 */
+	allow(milliseconds: number): void {
+		this.expiresAt = Date.now() + milliseconds;
+	}
+
+	/**
+	 * Run this once it has passed. Asked again when the time comes, because
+	 * the deadline may have moved meanwhile (`answered`, `allow`). What it
+	 * returns takes the listener off again.
+	 */
+	onPassed(listener: () => void): () => void {
+		const ring = () => {
+			if (this.remaining <= 0) listener();
+			else timer = setTimeout(ring, this.remaining);
+		};
+		let timer = setTimeout(ring, Math.max(0, this.remaining));
+		return () => {
+			clearTimeout(timer);
+		};
+	}
+
 	/** Cancellation wins over expiry: an abandoned operation is not a timeout. */
 	check(cancel: CancellationToken): void {
 		cancel.check();
 		if (this.remaining <= 0) throw portFailure("timed_out");
 	}
-}
-
-export interface CommandOutput {
-	readonly success: boolean;
-	readonly code: number | null;
-	readonly signal: string | null;
-	readonly stdout: Buffer;
-	/**
-	 * Bounded, private, and used only to classify the exact no-server
-	 * condition. It never reaches an error value or a log line.
-	 */
-	readonly stderr: Buffer;
-}
-
-export interface CommandSpec {
-	readonly file: string;
-	readonly args: readonly string[];
-	/**
-	 * Where to run it, or `undefined` for "wherever this process is".
-	 *
-	 * tmux always names one — its client's working directory must stay usable
-	 * when a workspace's folder has been deleted — and git mostly does. The
-	 * `undefined` is `spawn`'s own default rather than a second meaning: a
-	 * caller that has no opinion had none before this seam existed either.
-	 */
-	readonly cwd: string | undefined;
-	readonly env: Readonly<Record<string, string | undefined>>;
-	/** Through a host's hub instead of as `file` (`hubChild.ts`). */
-	readonly hub?: HubRoute;
 }
 
 /**
@@ -135,46 +128,6 @@ export interface CommandSpec {
 export interface ResolvedExecutable {
 	readonly path: string;
 	readonly basename: string;
-}
-
-function inspectExecutable(path: string): ResolvedExecutable | undefined {
-	try {
-		if (!statSync(path).isFile()) return undefined;
-		accessSync(path, constants.X_OK);
-		const real = realpathSync(path);
-		return { path: real, basename: real.slice(real.lastIndexOf("/") + 1) };
-	} catch {
-		// Not a swallow: "this candidate is not a usable executable" is the
-		// answer this function exists to produce, and the caller acts on it.
-		return undefined;
-	}
-}
-
-/**
- * Resolve a configured executable: an absolute path, a leading-`~` path, or a
- * bare command name looked up in absolute PATH entries only.
- *
- * A relative path with a separator is refused rather than interpreted against
- * whatever directory this process happens to be in.
- */
-export function resolveExecutable(
-	context: RuntimeLaunchContext,
-	configured: string,
-): ResolvedExecutable | undefined {
-	if (configured.length === 0 || configured.includes("\0")) return undefined;
-	if (configured === "~" || configured.startsWith("~/")) {
-		return inspectExecutable(join(context.home, configured.slice(1)));
-	}
-	if (configured.startsWith("/")) return inspectExecutable(configured);
-	if (configured.includes("/")) return undefined;
-	const path = context.environment.PATH;
-	if (!path) return undefined;
-	for (const entry of path.split(delimiter)) {
-		if (entry.length === 0 || !isAbsolute(entry)) continue;
-		const resolved = inspectExecutable(join(entry, configured));
-		if (resolved) return resolved;
-	}
-	return undefined;
 }
 
 /**
@@ -208,11 +161,11 @@ export function runBounded(
 	stdin?: Uint8Array,
 	/** Each chunk as it arrives, and which stream it came on. */
 	onOutput?: (chunk: Buffer, stream: OutputStream) => void,
-): Promise<CommandOutput> {
+): Promise<ExecResult> {
 	// The deadline started at the caller's first probe, not when this child
 	// happens to be spawned. Refuse a late spawn outright.
 	deadline.check(cancel);
-	return new Promise<CommandOutput>((resolve, reject) => {
+	return new Promise<ExecResult>((resolve, reject) => {
 		let settled = false;
 		const run = childRunner.run(
 			{
@@ -226,6 +179,7 @@ export function runBounded(
 				overflow: limits.overflow.kind,
 				streamOutput: onOutput !== undefined,
 				...(spec.hub === undefined ? {} : { hub: spec.hub }),
+				...(spec.ownSsh === undefined ? {} : { ownSsh: spec.ownSsh }),
 			},
 			onOutput === undefined
 				? undefined
@@ -239,16 +193,16 @@ export function runBounded(
 						);
 					},
 		);
-		const finish = (failure?: unknown, output?: CommandOutput) => {
+		const finish = (failure?: unknown, output?: ExecResult) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
-			clearInterval(poll);
+			unwatch();
+			unhook();
 			if (failure) {
 				run.kill();
 				reject(failure);
 			} else {
-				resolve(output as CommandOutput);
+				resolve(output as ExecResult);
 			}
 		};
 		run.outcome.then(
@@ -260,7 +214,6 @@ export function runBounded(
 						// proven it is alive, not extending a budget it already spent.
 						deadline.answered();
 						finish(undefined, {
-							success: outcome.code === 0 && outcome.signal === null,
 							code: outcome.code,
 							signal: outcome.signal,
 							stdout: asBuffer(outcome.stdout),
@@ -268,25 +221,21 @@ export function runBounded(
 						});
 						return;
 					case "spawn-error":
+						// Its own words, whatever started it: a process host that
+						// threw, a hub that went away.
 						finish(
-							portFailure(
-								outcome.error.code === "ENOENT" ||
-									outcome.error.code === "EACCES"
-									? "unavailable"
-									: "failed",
-								{
-									// Its own words, whatever started it: a process host
-									// that threw, a hub that went away.
-									detail: `${spec.file} could not be started: ${outcome.error.message}`,
-									cause: errnoError(outcome.error),
-								},
+							spawnFailure(
+								spec.file,
+								outcome.error,
+								errnoError(outcome.error),
+								spec.cwd,
 							),
 						);
 						return;
 					case "stdin-error":
 						finish(
 							portFailure("failed", {
-								detail: `${spec.file} stopped reading its input before all of it was written (${outcome.error.code ?? outcome.error.message})`,
+								technical: `${spec.file} stopped reading its input before all of it was written (${outcome.error.code ?? failureText(outcome.error)})`,
 								cause: errnoError(outcome.error),
 							}),
 						);
@@ -303,15 +252,12 @@ export function runBounded(
 			(failure: unknown) => finish(failure),
 		);
 
-		const timer = setTimeout(
-			() => finish(portFailure("timed_out")),
-			Math.max(0, deadline.remaining),
-		);
-		// The token is a plain flag, so an abandoned operation is noticed on the
-		// same interval the Rust's condition-variable waits used.
-		const poll = setInterval(() => {
-			if (cancel.isCancelled) finish(portFailure("cancelled"));
-		}, 5);
+		const unwatch = deadline.onPassed(() => {
+			finish(portFailure("timed_out"));
+		});
+		const unhook = cancel.onCancelled(() => {
+			finish(portFailure("cancelled"));
+		});
 	});
 }
 
@@ -331,7 +277,7 @@ function errnoError(error: ChildError): NodeJS.ErrnoException {
 /**
  * An answer DevHub could not read, and which rule it broke.
  *
- * The other half of `PortFailure`'s detail rule: a refusal is described by the
+ * The other half of `PortFailure`'s rule: a refusal is described by the
  * runner in tmux's own words, and a malformed *answer* is described here,
  * because tmux said nothing about it — it answered, and the answer was not one
  * of the shapes DevHub asked for. Without the clause, every one of these
@@ -340,7 +286,7 @@ function errnoError(error: ChildError): NodeJS.ErrnoException {
  */
 export function shapeFailure(broke: string): PortFailure {
 	return portFailure("failed", {
-		detail: `DevHub could not read what tmux answered: it had ${broke}.`,
+		technical: `DevHub could not read what tmux answered: it had ${broke}.`,
 	});
 }
 
@@ -436,24 +382,6 @@ export function parseRecords(output: Buffer, fieldCount: number): string[][] {
 }
 
 /**
- * Parse one tmux option value without treating an embedded newline as a record
- * separator. tmux appends exactly one newline to `show-options`; a path may
- * itself contain newlines and those bytes remain part of identity.
- */
-export function parseOptionValue(output: Buffer): string {
-	if (output.byteLength > MAX_OUTPUT_BYTES)
-		throw shapeFailure("too much of it");
-	const text = decodeUtf8(output);
-	if (text.includes("\0")) throw shapeFailure("a NUL byte");
-	if (!text.endsWith("\n")) throw shapeFailure("an unterminated option value");
-	const value = text.slice(0, -1);
-	if (value.length > MAX_ROOT_METADATA_BYTES) {
-		throw shapeFailure("an option value longer than it can hold");
-	}
-	return value;
-}
-
-/**
  * A pane capture, as text.
  *
  * This is the one place provider output is read as *content* rather than as
@@ -506,7 +434,7 @@ const MAX_SOCKET_LINE = 512;
 
 /**
  * The one stderr classification the runtime makes, at the one place every tmux
- * DevHub runs goes through (`runTmuxSpec`, in `tmux.ts`).
+ * DevHub runs goes through (`TmuxClient`).
  *
  * Everything it reads as `reached` is, to a marker probe, a *foreign* server,
  * which is the fail-closed answer — DevHub refuses a socket it cannot prove is
@@ -530,7 +458,7 @@ const MAX_SOCKET_LINE = 512;
  * not the same event: a command overlapping the end DevHub itself gave the
  * server (killing its last session ends it), and a server that died — one
  * that crashed takes every terminal and Agent on it, and DevHub says so
- * (`TmuxTerminalRuntime.runTmux`).
+ * (`TmuxServer.serverDied`).
  *
  * Calling any of them "absent" costs no safety: the caller bootstraps a server
  * and verifies the marker on it before using it.
@@ -581,14 +509,17 @@ export function serverReach(stderr: Buffer): ServerReach {
 			return {
 				kind: "socket_unusable",
 				failure: portFailure("socket_path_too_long", {
-					detail: `${path} is ${String(Buffer.byteLength(path, "utf8"))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
+					reason: {
+						message: `${path} is ${String(Buffer.byteLength(path, "utf8"))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
+						shown: `tmux のソケットのパス ${path} は ${String(Buffer.byteLength(path, "utf8"))} バイトで、長すぎます（macOS は 103、Linux は 107 バイトまで）。環境変数 TMUX_TMPDIR に短いパスのフォルダを指定してから、DevHub を起動し直してください。`,
+					},
 				}),
 			};
 		}
-		return unusableSocket(said);
+		return unusableSocket(programSaid(said));
 	}
 	if (UNSAFE_DIRECTORY.test(said) || said === "no suitable socket path") {
-		return unusableSocket(said);
+		return unusableSocket(programSaid(said));
 	}
 	return { kind: "reached" };
 }
@@ -598,13 +529,16 @@ export function serverReach(stderr: Buffer): ServerReach {
  *
  * tmux's line is quoted rather than paraphrased because it already names the
  * path and the operating system's reason, which is everything to go and look
- * at; see `PortFailure` for why a detail may.
+ * at; see `PortFailure` for why a sentence may.
  */
 function unusableSocket(said: string): ServerReach {
 	return {
 		kind: "socket_unusable",
 		failure: portFailure("socket_unusable", {
-			detail: `tmux could not use its socket: ${said.slice(0, MAX_SOCKET_LINE)}`,
+			reason: {
+				message: `tmux could not use its socket: ${said.slice(0, MAX_SOCKET_LINE)}`,
+				shown: `tmux がソケットを使えませんでした（tmux: ${said.slice(0, MAX_SOCKET_LINE)}）。`,
+			},
 		}),
 	};
 }

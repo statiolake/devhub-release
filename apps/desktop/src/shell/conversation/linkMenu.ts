@@ -16,8 +16,10 @@
  * item marked `copyKey`, the one a reader most often wants: the link itself.
  */
 
+import { commandTitle } from "../../model/commands";
 import type { KeyboardEvent, MouseEvent } from "react";
-import type { ContextMenuRequestWire } from "../../ipc/contract";
+import type { CopyMaking } from "../../ipc/clipboard";
+import type { ContextMenu } from "../../ipc/contextMenu";
 import type { FileRange } from "../../ipc/conversation";
 import { formatDevhubLink } from "../../model/devhubLink";
 import {
@@ -33,13 +35,13 @@ export interface LinkMenuItem {
   readonly label: string;
   readonly run: () => unknown;
   readonly separatorBefore?: true;
+  /** Shown disabled, and cannot be chosen. */
+  readonly enabled?: false;
   /** What ⌘C on the focused link does (one item per menu). */
   readonly copyKey?: true;
 }
 
-export type ShowMenu = (
-  request: ContextMenuRequestWire,
-) => Promise<string | undefined>;
+export type ShowMenu = (request: ContextMenu) => Promise<string | undefined>;
 
 /** Put `items` up at `at` and run the one chosen. */
 export function openLinkMenu(
@@ -49,9 +51,12 @@ export function openLinkMenu(
   reportFailure: (error: unknown) => void,
 ): void {
   void show({
-    items: items.map(({ id, label, separatorBefore }) =>
-      separatorBefore === true ? { id, label, separatorBefore } : { id, label },
-    ),
+    items: items.map(({ id, label, separatorBefore, enabled }) => ({
+      id,
+      label,
+      ...(separatorBefore === true ? { separatorBefore } : {}),
+      ...(enabled === false ? { enabled } : {}),
+    })),
     at: { x: Math.round(at.x), y: Math.round(at.y) },
   })
     .then((chosen) => items.find((item) => item.id === chosen)?.run())
@@ -218,7 +223,7 @@ export type OpenFileIn = (file: string, where: BrowserOpener) => Promise<void>;
  */
 export function fileOpenItems(
   named: string,
-  find: () => Promise<string | undefined>,
+  find: () => Promise<string>,
   ports: {
     readonly open: () => Promise<unknown>;
     readonly openIn?: OpenFileIn;
@@ -230,36 +235,31 @@ export function fileOpenItems(
     return [{ id: "open", label: "開く", run: ports.open }];
   return [
     { id: "open", label: OPEN_IN_EDITOR_LABEL, run: ports.open },
-    ...browserItems(browsers, async (where) => {
-      const file = await find();
-      if (file !== undefined) await openIn(file, where);
-    }),
+    ...browserItems(browsers, async (where) => openIn(await find(), where)),
   ];
 }
 
 /**
  * A file: its openers (`fileOpenItems`), Copy Path, Copy Link
  * (`devhub:file/…`). `path` is the file's absolute path, or how to find it
- * (a Markdown link's target, asked of main when chosen; `undefined` when
- * there is none, which the finder has said) with `named` the target as
- * written.
+ * (a Markdown link's target, asked of main when chosen; what it is refused
+ * with is what is said) with `named` the target as written. A copy begins
+ * when it is chosen and is given the file once it is found.
  */
 export function fileMenu(
-  path: string | (() => Promise<string | undefined>),
+  path: string | (() => Promise<string>),
   range: FileRange | undefined,
   ports: {
     readonly open: () => Promise<void>;
-    readonly copyText: (text: string) => Promise<void>;
+    readonly copyText: (text: CopyMaking<string>) => Promise<void>;
     readonly openIn?: OpenFileIn;
     readonly named?: string;
   },
 ): readonly LinkMenuItem[] {
   const find = () =>
     typeof path === "string" ? Promise.resolve(path) : path();
-  const copy = async (text: (file: string) => string) => {
-    const file = await find();
-    if (file !== undefined) await ports.copyText(text(file));
-  };
+  const copy = (text: (file: string) => string) =>
+    ports.copyText(typeof path === "string" ? text(path) : path().then(text));
   return [
     ...fileOpenItems(
       ports.named ?? (typeof path === "string" ? path : ""),
@@ -299,14 +299,14 @@ export function devhubMenu(
       ? [{ id: "open", label: "開く", run: ports.open }]
       : fileOpenItems(file, () => Promise.resolve(file), ports)),
     {
-      id: "copy-link",
-      label: "リンクをコピー",
+      id: "copy_link",
+      label: commandTitle("copy_link"),
       run: () => ports.copyLink(link, false),
       copyKey: true,
     },
     {
-      id: "copy-markdown-link",
-      label: "Markdown リンクをコピー",
+      id: "copy_markdown_link",
+      label: commandTitle("copy_markdown_link"),
       run: () => ports.copyLink(link, true),
     },
   ];

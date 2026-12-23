@@ -16,6 +16,10 @@
  * used to be pushed to nobody at all.
  */
 
+import type { GitHubLogin } from "../../model/github";
+import type { SshConfigHost } from "../../model/sshConfig";
+import type { RequestedLocation } from "../../model/location";
+import type { SessionId } from "../../model/ids";
 import {
   createContext,
   useCallback,
@@ -27,29 +31,29 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  AgentLaunchWire,
-  AgentProfiles,
-  AppIntent,
+  AgentProfilesWire,
+  AppIntentWire,
   AppLoadState,
-  AppOutcome,
+  AppOutcomeWire,
 } from "../../ipc/appShell";
 import type {
-  AgentActionWire,
+  PastSessionWire,
+  SessionPreviewLineWire,
+} from "../../ipc/sessions";
+import type { ResumeElsewhere } from "../../ipc/picker";
+import type {
   AssignmentBranchWire,
-  OriginFetchWire,
   BranchListWire,
-  GitHubLoginWire,
   IssueAssignment,
   IssueFolderRequest,
-  IssueRepository,
-  PastSessionWire,
-  ResumeElsewhereWire,
-  SessionPreviewLineWire,
-  SshHostWire,
+  FoundClones,
+  FoundFolders,
+  OriginFetchWire,
   WorkspacePickerCandidate,
   WorkspacePickerEvent,
-  WorkspacePlaceWire,
-} from "../../ipc/contract";
+  AgentLaunch,
+} from "../../ipc/workspaceOpening";
+import type { AgentActionWire } from "../../ipc/agentActions";
 import { shellBridge } from "../window/bridge";
 import {
   documentModel,
@@ -59,14 +63,20 @@ import {
 
 export interface PickerValue {
   readonly state: AppLoadState;
-  readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
+  readonly dispatch: (
+    intent: AppIntentWire,
+  ) => Promise<AppOutcomeWire | undefined>;
   readonly reportFailure: (error: unknown) => void;
-  readonly agentProfiles: AgentProfiles;
+  readonly agentProfiles: AgentProfilesWire;
 
   readonly pickerCandidates: readonly WorkspacePickerCandidate[];
   readonly pickerBusy: boolean;
   /** How many sources the last picker run asked; undefined before the first. */
   readonly pickerSourceCount: number | undefined;
+  /** How many folders the last run found and had no room for. */
+  readonly pickerLeftOut: number;
+  /** Which sources did not answer the last run, why, and what to do. */
+  readonly pickerUnanswered: string | undefined;
   readonly startWorkspacePicker: (query?: string) => Promise<void>;
   readonly cancelWorkspacePicker: () => Promise<void>;
   /**
@@ -76,51 +86,53 @@ export interface PickerValue {
   readonly selectWorkspacePicker: (
     path: string,
     create: boolean,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome | undefined>;
+    withAgent?: AgentLaunch,
+  ) => Promise<AppOutcomeWire | undefined>;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
   /** The selection's repository's branches, for the workspace picker's branch rows. */
   readonly listSelectionBranches: () => Promise<BranchListWire | undefined>;
   /**
    * A branch row taken: its worktree opened, or made for it and opened.
-   * `create`: the New Branch row, a branch started when it is nowhere yet.
+   * `create`: the New Branch row, a branch started when it is nowhere yet;
+   * `listed`: the folder the row had it checked out in.
    */
   readonly openBranchWorkspace: (
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     branch: string,
     create: boolean,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome>;
+    withAgent?: AgentLaunch,
+    listed?: string,
+  ) => Promise<AppOutcomeWire>;
   /** The machines `~/.ssh/config` names, read fresh when the picker opens. */
-  readonly listSshHosts: () => Promise<readonly SshHostWire[]>;
+  readonly listSshHosts: () => Promise<readonly SshConfigHost[]>;
   /** Open a folder on another machine as a Workspace. */
   readonly openSshWorkspace: (
     host: string,
     path: string,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome | undefined>;
+    withAgent?: AgentLaunch,
+  ) => Promise<AppOutcomeWire | undefined>;
   /** Make a folder and open it. Throws what to do about it when it cannot. */
   readonly createProject: (
     path: string,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome>;
+    withAgent?: AgentLaunch,
+  ) => Promise<AppOutcomeWire>;
   /** Clone into `parentDirectory` and open what git made. Throws git's reason. */
   readonly cloneProject: (
     url: string,
     parentDirectory: string,
-    withAgent?: AgentLaunchWire,
-  ) => Promise<AppOutcome>;
+    withAgent?: AgentLaunch,
+  ) => Promise<AppOutcomeWire>;
   readonly projectDefaultDirectory: () => Promise<string>;
   /** Where a clone could go: the parents of everything the sources find. */
   readonly cloneParentDirectories: (
     signal?: AbortSignal,
-  ) => Promise<readonly string[]>;
+  ) => Promise<FoundFolders>;
   /**
    * Which GitHub account this machine is signed in as, so a bare repository
    * name means what `gh repo clone` would mean by it. Answers with the reason
    * rather than throwing when it cannot say.
    */
-  readonly githubLogin: () => Promise<GitHubLoginWire>;
+  readonly githubLogin: () => Promise<GitHubLogin>;
   /**
    * The four steps of assigning an Issue. Each throws what to do about it when
    * it fails, because each is answered by re-asking the question that led to
@@ -136,14 +148,16 @@ export interface PickerValue {
      * there is no way to start a lookup and forget how to stop it.
      */
     signal?: AbortSignal,
-  ) => Promise<readonly IssueRepository[]>;
+  ) => Promise<FoundClones>;
   readonly cloneRepository: (
     url: string,
     parentDirectory: string,
+    /** The step was left. The clone goes on, and main says how it ended. */
+    signal?: AbortSignal,
   ) => Promise<string>;
   readonly assignmentBranch: (
     url: string,
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     signal?: AbortSignal,
   ) => Promise<AssignmentBranchWire>;
   /**
@@ -151,36 +165,37 @@ export interface PickerValue {
    * `fetchForAssignment`. Escape stops it.
    */
   readonly fetchForAssignment: (
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     signal?: AbortSignal,
   ) => Promise<OriginFetchWire>;
-  readonly listBranches: (
-    place: WorkspacePlaceWire,
-  ) => Promise<readonly string[]>;
   /** The folder first, made or found and not opened; see `IssueFolderRequest`. */
   readonly prepareIssueFolder: (
     request: IssueFolderRequest,
-  ) => Promise<WorkspacePlaceWire>;
-  readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcome>;
+    /** The step was left. It goes on, and main says how it ended. */
+    signal?: AbortSignal,
+  ) => Promise<RequestedLocation>;
+  readonly assignIssue: (request: IssueAssignment) => Promise<AppOutcomeWire>;
+  /** The profiles whose command is not on this machine, by id: why, and how to get it. */
+  readonly missingAgentClis: () => Promise<Readonly<Record<string, string>>>;
   /**
    * The earlier sessions of a profile's CLI that ran in `place`, newest
    * first. Throws the reason they cannot be listed.
    */
   readonly listAgentSessions: (
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     profileId: string,
   ) => Promise<readonly PastSessionWire[]>;
   /** The last exchanges of one of them. Throws the reason it cannot read them. */
   readonly previewAgentSession: (
-    place: WorkspacePlaceWire,
+    place: RequestedLocation,
     profileId: string,
-    session: string,
+    session: SessionId,
     cwd: string,
   ) => Promise<readonly SessionPreviewLineWire[]>;
   /** An earlier session of another worktree, gone on with in that worktree. */
   readonly resumeSessionElsewhere: (
-    request: ResumeElsewhereWire,
-  ) => Promise<AppOutcome>;
+    request: ResumeElsewhere,
+  ) => Promise<AppOutcomeWire>;
 
   /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
@@ -188,7 +203,7 @@ export interface PickerValue {
   readonly runAgentAction: (
     agentId: string,
     actionId: string,
-  ) => Promise<AppOutcome>;
+  ) => Promise<AppOutcomeWire>;
   /**
    * The wording, as the person settled on it. Confirming does not send it.
    *
@@ -199,12 +214,12 @@ export interface PickerValue {
     agentId: string,
     injectionId: string,
     text: string,
-  ) => Promise<AppOutcome>;
+  ) => Promise<AppOutcomeWire>;
   /** Drop a queued message without sending it. The agent keeps running. */
   readonly cancelInjection: (
     agentId: string,
     injectionId: string,
-  ) => Promise<AppOutcome>;
+  ) => Promise<AppOutcomeWire>;
   /**
    * Answer the three-way question about a worktree main is closing.
    *
@@ -214,7 +229,7 @@ export interface PickerValue {
   readonly answerWorktreeClose: (
     workspaceId: string,
     answer: "close" | "delete",
-  ) => Promise<AppOutcome>;
+  ) => Promise<AppOutcomeWire>;
 
   readonly pendingConfirmation: PendingConfirmation | null;
   /**
@@ -228,7 +243,8 @@ export interface PickerValue {
    * went wrong goes to the page's root like every other failure; asking
    * again is doing the thing again, which asks afresh.
    */
-  readonly confirmPending: () => Promise<void>;
+  /** The answer that goes on; `save`: with the unsaved files written first. */
+  readonly confirmPending: (save?: boolean) => Promise<void>;
   readonly dismissCloseConfirmation: () => void;
   /** Take on a confirmation main raised, as if it had been raised here. */
   readonly adoptConfirmation: (confirmation: PendingConfirmation) => void;
@@ -242,6 +258,18 @@ export function usePicker(): PickerValue {
     throw new Error("usePicker must be used inside PickerProvider");
   }
   return value;
+}
+
+/** A state (`ipc/calls.ts`) as it stands, for a question that asks for it once. */
+function asItStands<T>(
+  listen: (listener: (value: T) => void) => () => void,
+): Promise<T> {
+  return new Promise((resolve) => {
+    const stop = listen((value) => {
+      stop();
+      resolve(value);
+    });
+  });
 }
 
 export function PickerProvider({ children }: { children: ReactNode }) {
@@ -271,7 +299,7 @@ export function PickerProvider({ children }: { children: ReactNode }) {
     [snapshot],
   );
   const dispatch = useCallback(
-    (intent: AppIntent) => model.dispatch(intent, setPendingConfirmation),
+    (intent: AppIntentWire) => model.dispatch(intent, setPendingConfirmation),
     [model],
   );
   const applySnapshot = model.applySnapshot;
@@ -288,7 +316,7 @@ export function PickerProvider({ children }: { children: ReactNode }) {
    * going to correct the URL or the path.
    */
   const applyOpening = useCallback(
-    (outcome: AppOutcome) => {
+    (outcome: AppOutcomeWire) => {
       applySnapshot(outcome.snapshot);
       picker.settle();
       return outcome;
@@ -296,27 +324,30 @@ export function PickerProvider({ children }: { children: ReactNode }) {
     [applySnapshot, picker],
   );
 
-  const confirmPending = useCallback(async (): Promise<void> => {
-    if (!pendingConfirmation || confirmationBusyRef.current) return;
-    confirmationBusyRef.current = true;
-    const confirmationId = pendingConfirmation.confirmationId;
-    try {
-      // One answer per purpose, and every purpose has one. There used to be a
-      // guard above this that cleared the confirmation and reported *success*
-      // when an `agent_stop` had no Agent id — so main's one-shot confirmation
-      // was stranded, the Agent was not stopped, and the sheet closed as
-      // though it had been. The purpose carries its subject now, and there is
-      // no such state left to guard.
-      await dispatch(
-        confirmIntent(pendingConfirmation.purpose.kind, confirmationId),
-      );
-    } finally {
-      confirmationBusyRef.current = false;
-      setPendingConfirmation((current) =>
-        current?.confirmationId === confirmationId ? null : current,
-      );
-    }
-  }, [dispatch, pendingConfirmation]);
+  const confirmPending = useCallback(
+    async (save = false): Promise<void> => {
+      if (!pendingConfirmation || confirmationBusyRef.current) return;
+      confirmationBusyRef.current = true;
+      const confirmationId = pendingConfirmation.confirmationId;
+      try {
+        // One answer per purpose, and every purpose has one. There used to be a
+        // guard above this that cleared the confirmation and reported *success*
+        // when an `agent_close` had no Agent id — so main's one-shot confirmation
+        // was stranded, the Agent was not closed, and the sheet closed as
+        // though it had been. The purpose carries its subject now, and there is
+        // no such state left to guard.
+        await dispatch(
+          confirmIntent(pendingConfirmation.purpose.kind, confirmationId, save),
+        );
+      } finally {
+        confirmationBusyRef.current = false;
+        setPendingConfirmation((current) =>
+          current?.confirmationId === confirmationId ? null : current,
+        );
+      }
+    },
+    [dispatch, pendingConfirmation],
+  );
 
   const adoptConfirmation = useCallback((confirmation: PendingConfirmation) => {
     setPendingConfirmation((current) =>
@@ -336,6 +367,8 @@ export function PickerProvider({ children }: { children: ReactNode }) {
       pickerCandidates: picker.candidates,
       pickerBusy: picker.busy,
       pickerSourceCount: picker.sourceCount,
+      pickerLeftOut: picker.leftOut,
+      pickerUnanswered: picker.unanswered,
       startWorkspacePicker: picker.start,
       cancelWorkspacePicker: picker.cancel,
       selectWorkspacePicker: async (path, create, withAgent) =>
@@ -344,9 +377,15 @@ export function PickerProvider({ children }: { children: ReactNode }) {
         ),
       chooseWorkspaceFolder: () => bridge.chooseWorkspaceFolder(),
       listSelectionBranches: () => bridge.listSelectionBranches(),
-      openBranchWorkspace: async (place, branch, create, withAgent) =>
+      openBranchWorkspace: async (place, branch, create, withAgent, listed) =>
         applyOpening(
-          await bridge.openBranchWorkspace(place, branch, create, withAgent),
+          await bridge.openBranchWorkspace(
+            place,
+            branch,
+            create,
+            withAgent,
+            listed,
+          ),
         ),
       listSshHosts: () => bridge.listSshHosts(),
       openSshWorkspace: async (host, path, withAgent) =>
@@ -373,8 +412,12 @@ export function PickerProvider({ children }: { children: ReactNode }) {
         });
         return bridge.findIssueRepositories(issueUrl);
       },
-      cloneRepository: (url, parentDirectory) =>
-        bridge.cloneRepository(url, parentDirectory),
+      cloneRepository: (url, parentDirectory, signal) => {
+        signal?.addEventListener("abort", () => {
+          void bridge.leaveSheetAct();
+        });
+        return bridge.cloneRepository(url, parentDirectory);
+      },
       assignmentBranch: (url, place, signal) => {
         signal?.addEventListener("abort", () => {
           void bridge.cancelPickerLookup();
@@ -387,10 +430,15 @@ export function PickerProvider({ children }: { children: ReactNode }) {
         });
         return bridge.fetchForAssignment(place);
       },
-      listBranches: (place) => bridge.listBranches(place),
-      prepareIssueFolder: (request) => bridge.prepareIssueFolder(request),
+      prepareIssueFolder: (request, signal) => {
+        signal?.addEventListener("abort", () => {
+          void bridge.leaveSheetAct();
+        });
+        return bridge.prepareIssueFolder(request);
+      },
       assignIssue: async (request) =>
         applyOpening(await bridge.assignIssue(request)),
+      missingAgentClis: () => bridge.missingAgentClis(),
       listAgentSessions: (place, profileId) =>
         bridge.listAgentSessions(place, profileId),
       previewAgentSession: (place, profileId, session, cwd) =>
@@ -398,7 +446,7 @@ export function PickerProvider({ children }: { children: ReactNode }) {
       resumeSessionElsewhere: async (request) =>
         applyOpening(await bridge.resumeSessionElsewhere(request)),
 
-      agentActions: () => bridge.agentActions(),
+      agentActions: () => asItStands(bridge.onAgentActions),
       runAgentAction: async (agentId, actionId) => {
         const outcome = await bridge.runAgentAction(agentId, actionId);
         applySnapshot(outcome.snapshot);
@@ -458,6 +506,8 @@ interface WorkspacePickerRun {
   readonly candidates: readonly WorkspacePickerCandidate[];
   readonly busy: boolean;
   readonly sourceCount: number | undefined;
+  readonly leftOut: number;
+  readonly unanswered: string | undefined;
   readonly start: (query?: string) => Promise<void>;
   readonly cancel: () => Promise<void>;
   /** A Workspace was opened, so whatever was being searched for is found. */
@@ -469,10 +519,10 @@ interface WorkspacePickerRun {
  *
  * Main streams candidates as it finds them, on a channel that is open before
  * anything has asked for a search — so an event can arrive for an operation
- * this page has not been told the id of yet. Those are buffered rather than
- * dropped: a buffer of the last 64 is the difference between a picker that
- * lists what the first source found and one that lists nothing until the
- * second source answers.
+ * this page has not been told the id of yet. Those are buffered, all of them,
+ * rather than dropped: that is the difference between a picker that lists what
+ * the first source found and one that lists nothing until the second source
+ * answers.
  *
  * Everything else here is ordering. A run has an id and a sequence; an event
  * belonging to an earlier run, or arriving out of order within this one, is
@@ -493,6 +543,10 @@ function useWorkspacePickerRun(
    * apart from an empty list. `undefined` until a run has started and said.
    */
   const [sourceCount, setSourceCount] = useState<number>();
+  /** Main gives a list its first thousand rows and counts the rest. */
+  const [leftOut, setLeftOut] = useState(0);
+  /** The sources whose folders the list does not have, in the person's words. */
+  const [unanswered, setUnanswered] = useState<string>();
 
   const operation = useRef<string | null>(null);
   const sequence = useRef(-1);
@@ -505,6 +559,8 @@ function useWorkspacePickerRun(
       sequence.current = event.sequence;
       setCandidates([]);
       setSourceCount(event.sourceCount);
+      setLeftOut(0);
+      setUnanswered(undefined);
       setBusy(true);
       return;
     }
@@ -514,9 +570,13 @@ function useWorkspacePickerRun(
       setCandidates((current) =>
         current.some((item) => item.path === event.path)
           ? current
-          : [...current, event].slice(-1000),
+          : [...current, event],
       );
     } else if (event.kind === "completed" || event.kind === "cancelled") {
+      if (event.kind === "completed") {
+        setLeftOut(event.leftOut);
+        setUnanswered(event.unanswered?.shown);
+      }
       setBusy(false);
     }
   }, []);
@@ -531,7 +591,7 @@ function useWorkspacePickerRun(
     () =>
       bridge.onWorkspacePicker((event) => {
         if (!operation.current) {
-          buffered.current = [...buffered.current, event].slice(-64);
+          buffered.current.push(event);
           return;
         }
         processRef.current(event);
@@ -586,24 +646,40 @@ function useWorkspacePickerRun(
   }, []);
 
   return useMemo(
-    () => ({ candidates, busy, sourceCount, start, cancel, settle }),
-    [busy, cancel, candidates, settle, sourceCount, start],
+    () => ({
+      candidates,
+      busy,
+      sourceCount,
+      leftOut,
+      unanswered,
+      start,
+      cancel,
+      settle,
+    }),
+    [busy, cancel, candidates, leftOut, settle, sourceCount, start, unanswered],
   );
 }
 
-/** The one answer each kind of question has: Confirm, as main takes it. */
+/**
+ * The answer each kind of question has: Confirm, as main takes it. A
+ * Workspace's close has two: with its unsaved files written first (`save`),
+ * or as they are.
+ */
 function confirmIntent(
   purpose: PendingConfirmation["purpose"]["kind"],
   confirmationId: string,
-): AppIntent {
+  save: boolean,
+): AppIntentWire {
   switch (purpose) {
-    case "agent_stop":
-      return { type: "confirm_stop_agent", confirmationId };
-    case "agent_continue":
-      return { type: "confirm_continue_agent", confirmationId };
+    case "agent_close":
+      return { type: "confirm_close_agent", confirmationId };
     case "agent_restart":
       return { type: "confirm_restart_agent", confirmationId };
     case "workspace_close":
-      return { type: "confirm_close_workspace", confirmationId };
+      return {
+        type: "confirm_close_workspace",
+        confirmationId,
+        ...(save ? { save: true } : {}),
+      };
   }
 }

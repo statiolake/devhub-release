@@ -6,11 +6,11 @@
  */
 
 import {
+  WORK_STATE_WORDS,
   workState,
   type ToolEntry,
   type WorkState,
 } from "../../model/conversation";
-import { STATUSES, workStatus } from "../components/StatusMark";
 
 /** The states whose word the row says beside the mark. */
 const NAMED_STATES: ReadonlySet<WorkState> = new Set([
@@ -27,7 +27,7 @@ const NAMED_STATES: ReadonlySet<WorkState> = new Set([
 export function workNote(entry: ToolEntry): string | undefined {
   const state = workState(entry);
   const notes: string[] = [];
-  if (NAMED_STATES.has(state)) notes.push(STATUSES[workStatus(state)].word);
+  if (NAMED_STATES.has(state)) notes.push(WORK_STATE_WORDS[state]);
   if (state === "running" && entry.status === "succeeded")
     notes.push("バックグラウンド");
   for (const part of entry.output ?? []) {

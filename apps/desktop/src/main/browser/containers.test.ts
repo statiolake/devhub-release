@@ -4,157 +4,79 @@
  * are stood in for; the real profiles are `test/browser`'s.
  */
 
-import type { BrowserGrant } from "../../model/browserAccess.js";
-import { EventEmitter } from "node:events";
+import { questionsFor } from "../questions/questions.testKit.js";
+import type { BrowserGrant } from "../../model/grants.js";
+import type { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-
-class FakeContents extends EventEmitter {
-	destroyed = false;
-	constructor(readonly session: unknown) {
-		super();
-	}
-	isDestroyed = () => this.destroyed;
-	isLoadingMainFrame = () => false;
-	getURL = () => "";
-	zoom = 1;
-	getZoomFactor = () => this.zoom;
-	setZoomFactor = (factor: number) => {
-		this.zoom = factor;
-	};
-	setWindowOpenHandler = () => undefined;
-	loadURL = (_url: string) => Promise.resolve();
-	stop = () => undefined;
-	navigationHistory = {
-		clear: () => undefined,
-		getActiveIndex: () => 0,
-		getEntryAtIndex: () => undefined,
-		removeEntryAtIndex: () => undefined,
-	};
-	getTitle = () => "";
-	close = () => {
-		this.destroyed = true;
-	};
-	debugger = { on: () => undefined, isAttached: () => false };
-	ipc = new EventEmitter();
-}
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-/**
- * Where the tabs' pages are made (`tabViews.ts`), stood in for: a page in
- * the session of the partition main decided, `prepare`d first when a test
- * says how its loads go.
- */
-function fakePages(
-	sessions: (partition: string) => unknown,
-	made: FakeContents[] = [],
-	prepare: (page: FakeContents) => void = () => undefined,
-) {
-	return {
-		make: (partition: string) => {
-			const page = new FakeContents(sessions(partition));
-			prepare(page);
-			made.push(page);
-			return page as never;
-		},
-		end: (contents: Electron.WebContents) => {
-			(contents as unknown as FakeContents).close();
-		},
-		preferences: () => ({}),
-	};
-}
-
+import { FULL_SESSION, ownerOf } from "../../model/browserContainer.js";
+import { AgentBrowser } from "./agentBrowser.js";
 import {
-	AgentBrowser,
-	linkMenuTemplate,
-	WorkspaceBrowserImpl,
-	type BrowserFilePorts,
-} from "./workspaceBrowser.js";
+	browser,
+	type FakeContents,
+	fakePages,
+	NO_FILES,
+} from "./containers.testKit.js";
+import { linkMenuTemplate, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const PRIVATE: readonly BrowserGrant[] = ["private"];
 const BOTH: readonly BrowserGrant[] = ["full_session", "private"];
 
-/** No file reaches a page in these tests. */
-const NO_FILES: BrowserFilePorts = {
-	approve: () => Promise.reject(new Error("not in this test")),
-	personChooses: () => undefined,
-};
-
-function browser() {
-	const state: { grants: readonly BrowserGrant[] } = { grants: PRIVATE };
-	const cleared: unknown[] = [];
-	const full = { name: "full" };
-	const made: number[] = [];
-	const sessions = new Map<string, unknown>([["persist:w1", full]]);
-	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
-		new WorkspaceBrowserImpl({
-			workspaceId: "w1",
-			profile: {
-				session: full as unknown as Electron.Session,
-				partition: "persist:w1",
-			},
-			localProfile: () => {
-				throw new Error("no local folder here");
-			},
-			incognitoProfile: (container) => {
-				made.push(container);
-				const session = {
-					name: `secret-${String(container)}`,
-					clearStorageData: () => {
-						cleared.push(container);
-						return Promise.resolve();
-					},
-					clearCache: () => Promise.resolve(),
-				};
-				const partition = `w1-secret-${String(container)}`;
-				sessions.set(partition, session);
-				return { session: session as unknown as Electron.Session, partition };
-			},
-			audit: {} as never,
-			pages: fakePages((partition) => sessions.get(partition)),
-			changed: () => undefined,
-			onScreen: () => false,
-			pageOnScreen: () => false,
-			overlay: () => undefined,
-			popupParent: () => undefined,
-			external: () => undefined,
-			keys: () => undefined,
-			history: () => undefined,
-			personInput: () => undefined,
-			cameForward: () => undefined,
-			touched: () => undefined,
-			operator: () => undefined,
-			zoomFor: () => 1,
-			zoomStep: () => undefined,
-			files: NO_FILES,
-			dialogs: { ask: () => () => undefined },
-		});
-	return { impl, state, cleared, made };
-}
-
 describe("containers", () => {
+	it("opens a tab for an Agent at the web or a blank page only, in every container", async () => {
+		const { impl } = browser();
+		const opened = vi.spyOn(impl, "openTab");
+		const view = new AgentBrowser(impl, () => BOTH, { id: "a", label: "A" });
+		for (const url of [
+			"file:///etc/hosts",
+			"devhub:workspace",
+			"devhub-app://shell/index.html",
+			"chrome://settings",
+			"javascript:alert(1)",
+			"data:text/html,x",
+			"",
+		])
+			for (const where of [
+				{},
+				{ named: "full" },
+				{ named: "x" },
+				{ incognito: true },
+			])
+				await expect(view.openTab(url, where), url).rejects.toThrow(
+					/http\(s\)/u,
+				);
+		expect(opened).not.toHaveBeenCalled();
+		await view.openTab("about:blank");
+		expect(opened).toHaveBeenCalledOnce();
+	});
+
 	it("opens a tab in the full session when nothing else is asked", async () => {
 		const { impl } = browser();
-		expect((await impl.openTab("about:blank")).container).toBe(0);
+		expect((await impl.openTab("about:blank")).container).toEqual(FULL_SESSION);
 	});
 
 	it("gives each new secret container the smallest free number", async () => {
 		const { impl } = browser();
 		const one = await impl.openTab("about:blank", { incognito: true });
 		const two = await impl.openTab("about:blank", { incognito: true });
-		expect([one.container, two.container]).toEqual([1, 2]);
+		expect([one.container.number, two.container.number]).toEqual([1, 2]);
 		impl.closeTab(one.id);
 		const again = await impl.openTab("about:blank", { incognito: true });
-		expect(again.container).toBe(1);
+		expect(again.container.number).toBe(1);
 	});
 
 	it("opens a new tab in the front tab's container, sharing its profile", async () => {
 		const { impl, made } = browser();
 		await impl.openTab("about:blank", { incognito: true });
-		await impl.openTab("about:blank", { incognito: true });
-		const front = await impl.openTab("about:blank", { container: 2 });
+		const two = await impl.openTab("about:blank", { incognito: true });
+		const front = await impl.openTab("about:blank", {
+			container: two.container,
+		});
 		const beside = await impl.openTab("about:blank");
-		expect(beside.container).toBe(2);
+		expect(beside.container).toBe(two.container);
 		expect(beside.contents.session).toBe(front.contents.session);
 		expect(made).toEqual([1, 2]);
 	});
@@ -162,7 +84,7 @@ describe("containers", () => {
 	it("destroys a secret container with its last tab only", async () => {
 		const { impl, cleared } = browser();
 		const a = await impl.openTab("about:blank", { incognito: true });
-		const b = await impl.openTab("about:blank", { container: 1 });
+		const b = await impl.openTab("about:blank", { container: a.container });
 		impl.closeTab(a.id);
 		expect(cleared).toEqual([]);
 		impl.closeTab(b.id);
@@ -173,11 +95,12 @@ describe("containers", () => {
 		const { impl, state } = browser();
 		state.grants = PRIVATE;
 		expect(
-			(await impl.openTab("about:blank", { container: 0 })).container,
-		).toBe(0);
+			(await impl.openTab("about:blank", { container: FULL_SESSION }))
+				.container,
+		).toBe(FULL_SESSION);
 		expect(
 			(await impl.openTab("about:blank", { incognito: true })).container,
-		).toBe(1);
+		).toEqual({ kind: "secret", number: 1 });
 	});
 
 	describe("as an Agent sees it", () => {
@@ -194,19 +117,49 @@ describe("containers", () => {
 				view.openTab("about:blank", { named: "full" }),
 			).rejects.toThrow(/full_session/);
 			const opened = await view.openTab("about:blank");
-			expect(opened).toMatchObject({
-				container: 1,
-				owner: "Claude",
-				containerName: "1",
+			expect(opened.container).toEqual({
+				kind: "secret",
+				number: 1,
+				of: { agent: ONE.id, name: "1" },
 			});
 			expect(view.tabs().map((tab) => tab.id)).toEqual([opened.id]);
 			// It cannot select or close what it cannot see.
 			view.closeTab(mine.id);
 			expect(impl.tabs().some((tab) => tab.id === mine.id)).toBe(true);
-			expect(await view.cookies()).toEqual([]);
+			// Nor its cookies: refused by the grant's name, never an empty answer.
+			await expect(view.cookies()).rejects.toThrow(/full_session/);
+			await expect(view.setCookies([])).rejects.toThrow(/full_session/);
+			await expect(view.clearCookies()).rejects.toThrow(/full_session/);
 		});
 
-		it("with フルセッション too: the full session is in reach, by its name", async () => {
+		it("lists the downloads of its own acts, never another's nor the person's", () => {
+			const { impl } = browser();
+			for (const [name, of] of [
+				["mine", ONE.id],
+				["another's", "someone"],
+				["the person's", undefined],
+			] as const)
+				impl.downloads.track(
+					fakeOf<Electron.DownloadItem>("DownloadItem", {
+						getState: () => "completed",
+						getURL: () => "https://example.com/a",
+						getReceivedBytes: () => 1,
+						getTotalBytes: () => 1,
+						on: () => undefined,
+						once: () => undefined,
+					}),
+					name,
+					of,
+				);
+			const paths = (id: string) =>
+				new AgentBrowser(impl, () => BOTH, { id, label: id })
+					.downloads()
+					.map((one) => one.path);
+			expect(paths(ONE.id)).toEqual(["mine"]);
+			expect(paths("nobody")).toEqual([]);
+		});
+
+		it("with Full Session too: the full session is in reach, by its name", async () => {
 			const { impl, state } = browser();
 			state.grants = BOTH;
 			const view = new AgentBrowser(impl, () => state.grants, ONE);
@@ -214,15 +167,15 @@ describe("containers", () => {
 			expect(view.tabs().map((tab) => tab.id)).toEqual([mine.id]);
 			expect(
 				(await view.openTab("about:blank", { named: "full" })).container,
-			).toBe(0);
+			).toBe(FULL_SESSION);
 		});
 
-		it("with フルセッション alone: the full session only — no container of its own, and a new tab goes in the full session", async () => {
+		it("with Full Session alone: the full session only — no container of its own, and a new tab goes in the full session", async () => {
 			const { impl, state } = browser();
 			state.grants = ["full_session"];
 			const view = new AgentBrowser(impl, () => state.grants, ONE);
 			const opened = await view.openTab("about:blank");
-			expect(opened.container).toBe(0);
+			expect(opened.container).toBe(FULL_SESSION);
 			await expect(
 				view.openTab("about:blank", { named: "admin" }),
 			).rejects.toThrow(/private/);
@@ -263,7 +216,7 @@ describe("containers", () => {
 			expect(again.container).toBe(admin.container);
 			expect(guest.container).not.toBe(admin.container);
 			const fresh = await view.openTab("about:blank", { incognito: true });
-			expect(fresh.containerName).toBe("1");
+			expect(fresh.container).toMatchObject({ of: { name: "1" } });
 			expect(
 				new Set([admin, guest, fresh].map((tab) => tab.container)).size,
 			).toBe(3);
@@ -275,7 +228,7 @@ describe("containers", () => {
 			).rejects.toThrow(/コンテナの名前に使えるのは/);
 		});
 
-		it("never sees another Agent's containers nor the person's secret ones, even with フルセッション; the person sees every tab, each saying whose it is", async () => {
+		it("never sees another Agent's containers nor the person's secret ones, even with Full Session; the person sees every tab, each saying whose it is", async () => {
 			const { impl, state } = browser();
 			state.grants = BOTH;
 			const one = new AgentBrowser(impl, () => state.grants, ONE);
@@ -288,9 +241,11 @@ describe("containers", () => {
 			expect(two.tabs().map((tab) => tab.id)).toEqual([b.id]);
 			two.closeTab(a.id);
 			two.activate(a.id);
-			expect(impl.tabs().map((tab) => [tab.id, tab.owner])).toEqual([
-				[a.id, "Claude"],
-				[b.id, "Codex"],
+			expect(
+				impl.tabs().map((tab) => [tab.id, ownerOf(tab.container)]),
+			).toEqual([
+				[a.id, ONE.id],
+				[b.id, TWO.id],
 				[secret.id, undefined],
 			]);
 			// The person's next secret container is none of theirs.
@@ -306,9 +261,9 @@ describe("containers", () => {
 			const b = await two.openTab("about:blank");
 			impl.closeOwned("agent-1");
 			expect(impl.tabs().map((tab) => tab.id)).toEqual([b.id]);
-			expect(cleared).toContain(a.container);
+			expect(cleared).toContain(a.container.number);
 			// The name is free again, and a new container.
-			expect(impl.ownerOf(a.container)).toBeUndefined();
+			expect(impl.containers.ofAgent("agent-1")).toEqual([]);
 		});
 	});
 });
@@ -349,8 +304,11 @@ describe("a tab's first page", () => {
 		const full = { name: "full" };
 		const made: FakeContents[] = [];
 		const handed: string[] = [];
+		/** The model's: the Agent operating each tab. */
+		const operating = new Map<number, string>();
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
+				clearSite: () => Promise.reject(new Error("not in this test")),
 				workspaceId: "w1",
 				profile: {
 					session: full as unknown as Electron.Session,
@@ -362,7 +320,7 @@ describe("a tab's first page", () => {
 				incognitoProfile: () => {
 					throw new Error("no secret container here");
 				},
-				audit: {} as never,
+				audit: fakeOf("AuditLog", {}),
 				pages: fakePages(
 					() => full,
 					made,
@@ -370,6 +328,7 @@ describe("a tab's first page", () => {
 						prepare(page);
 					},
 				),
+				targetUrl: () => undefined,
 				changed: () => undefined,
 				onScreen: () => false,
 				pageOnScreen: () => false,
@@ -381,15 +340,22 @@ describe("a tab's first page", () => {
 				keys: () => undefined,
 				history: () => undefined,
 				personInput: () => undefined,
+				pressing: () => undefined,
 				cameForward: () => undefined,
-				touched: () => undefined,
-				operator: () => undefined,
+				touched: (tab, agentId) => {
+					operating.set(tab.id, agentId);
+				},
+				operator: (tab) => operating.get(tab.id),
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
 				files: NO_FILES,
 				dialogs: { ask: () => () => undefined },
+				handover: {
+					questions: questionsFor().questions,
+					agentName: (id) => id,
+				},
 			});
-		return { impl, made, handed };
+		return { impl, made, handed, operating };
 	}
 
 	it("is loaded at once in the page made for it: a tab from the start", async () => {
@@ -407,6 +373,43 @@ describe("a tab's first page", () => {
 		await expect(tab).resolves.toBe(impl.tabs()[0]);
 	});
 
+	it("is operated by the Agent of the page it was opened from, then or later", async () => {
+		type Open = (details: unknown) => unknown;
+		const opens: Open[] = [];
+		const { impl, operating } = pages((page) => {
+			Object.assign(page, {
+				setWindowOpenHandler: (handler: Open) => opens.push(handler),
+				setBackgroundThrottling: () => undefined,
+			});
+		});
+		const open = (from: number, url: string) => {
+			opens[from]!({
+				url,
+				disposition: "background-tab",
+				features: "",
+				frameName: "",
+				referrer: { url: "", policy: "default" },
+			});
+			return impl.tabs().find((one) => one.id === opens.length)!;
+		};
+		const first = await impl.openTab("https://example.com/");
+		const before = open(0, "https://example.com/before");
+		expect([...impl.operated()]).toEqual([]);
+		// It acts on the first: what that opened before is its too.
+		impl.touch(first, "a1");
+		const after = open(0, "https://example.com/after");
+		const further = open(opens.length - 1, "https://example.com/further");
+		const own = await impl.openTab("https://example.com/own");
+		expect(new Map(operating)).toEqual(
+			new Map([first, before, after, further].map((one) => [one.id, "a1"])),
+		);
+		expect(impl.operatorOf(own)).toBeUndefined();
+		// Another Agent at work on one of them keeps it.
+		impl.touch(after, "a2");
+		impl.touch(first, "a1");
+		expect(impl.operatorOf(after)).toBe("a2");
+	});
+
 	it("ends its page when it closes", async () => {
 		const { impl, made } = pages();
 		const tab = await impl.openTab("https://example.com/");
@@ -414,7 +417,7 @@ describe("a tab's first page", () => {
 		expect([impl.tabs(), made[0]!.destroyed]).toEqual([[], true]);
 	});
 
-	it("is the person's tab, in front with the address it loads at once: handed to Agents once its first page has committed (#330)", async () => {
+	it("is the person's tab, in front with the address it loads at once: handed to Agents once its first page has committed", async () => {
 		let finish = () => undefined as void;
 		const loads: string[] = [];
 		const { impl, made } = pages((page) => {
@@ -499,6 +502,49 @@ describe("a tab's first page", () => {
 			[1],
 			undefined,
 		]);
+	});
+
+	it("says a page that hangs, until it answers again, and reloads it by ending its renderer first", async () => {
+		const did: string[] = [];
+		let page: EventEmitter | undefined;
+		const { impl } = pages((made) => {
+			page = made;
+			Object.assign(made, {
+				reload: () => did.push("reload"),
+				isLoadingMainFrame: () => true,
+				forcefullyCrashRenderer: () => did.push("end"),
+			});
+		});
+		const one = await impl.openTab("https://example.com/");
+		page!.emit("unresponsive");
+		expect(one.problem).toEqual({ kind: "hung" });
+		page!.emit("responsive");
+		expect(one.problem).toBeUndefined();
+		page!.emit("unresponsive");
+		impl.reload(one);
+		expect(did).toEqual(["end"]);
+		page!.emit("render-process-gone", {}, { reason: "killed", exitCode: 5 });
+		expect(did).toEqual(["end", "reload"]);
+	});
+
+	it("asks the person before a form is sent again: a reload that began nothing", async () => {
+		const sent: string[] = [];
+		const { impl } = pages((made) => {
+			Object.assign(made, { reload: () => undefined });
+		});
+		const one = await impl.openTab("https://example.com/");
+		vi.spyOn(one.mux, "devhub").mockImplementation(async (method) =>
+			sent.push(method),
+		);
+		const by = { kind: "person" } as const;
+		impl.reload(one);
+		expect(impl.dialogs.of(one)).toMatchObject({ type: "resend" });
+		impl.reload(one);
+		impl.dialogs.answer(one, false, undefined, by);
+		expect(sent).toEqual([]);
+		impl.reload(one);
+		impl.dialogs.answer(one, true, undefined, by);
+		expect(sent).toEqual(["Page.reload"]);
 	});
 
 	it("is a tab with its first page's failure as its problem when that page fails before it commits", async () => {
@@ -607,7 +653,7 @@ describe("a tab's first page", () => {
 		expect(impl.tabs().map((one) => one.id)).toEqual([opener.id]);
 	});
 
-	it("keeps a tab opened again from the last run whose first page redirects to another app: stopped at once, asked, still the person's tab (#370)", async () => {
+	it("keeps a tab opened again from the last run whose first page redirects to another app: stopped at once, asked, still the person's tab", async () => {
 		const { impl, made, handed } = pages((page) => {
 			page.loadURL = () => new Promise<void>(() => undefined);
 		});
@@ -617,7 +663,7 @@ describe("a tab's first page", () => {
 			titles: ["Slack"],
 			front: 0,
 		});
-		// Not loaded until it is shown (#389): shown, its first page loads.
+		// Not loaded until it is shown: shown, its first page loads.
 		impl.shown(impl.tabs()[0]!);
 		await new Promise((done) => setTimeout(done, 10));
 		let prevented = false;

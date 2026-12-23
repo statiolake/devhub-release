@@ -23,11 +23,14 @@ const source = (path: string) => readFileSync(join(SRC, path), "utf8");
 const ASKING: readonly (readonly [file: string, row?: string])[] = [
   ["shell/components/shell/Dialog.tsx", "mac-dialog-actions"],
   ["shell/conversation/RequestCard.tsx"],
+  ["shell/conversation/Confirm.tsx"],
+  ["shell/conversation/QueuedMessages.tsx", "conversation-pending-footer"],
   ["shell/agents/OrchestratorComposer.tsx", "orchestrator-options"],
-  ["shell/agents/OrchestratorRequest.tsx"],
+  ["shell/agents/QuickReplies.tsx", "orchestrator-options"],
+  ["shell/agents/OrchestratorSheet.tsx"],
   ["shell/toasts/NoticeParts.tsx", "toast-actions"],
   ["shell/components/shell/SurfaceState.tsx", "mac-empty-actions"],
-  ["shell/pageHost/BrowserPage.tsx"],
+  ["shell/pageHost/BrowserQuestion.tsx"],
   ["settings/Collection.tsx", "mac-empty-actions"],
   ["settings/TrustSection.tsx"],
 ];
@@ -77,7 +80,10 @@ describe("the order of answers, everywhere DevHub asks", () => {
         notice={{
           level: "error",
           summary: "保存できませんでした。",
-          actions: ["詳細をコピー", "再試行"],
+          actions: [
+            { label: "詳細をコピー", copies: true },
+            { label: "再試行" },
+          ],
         }}
         end={null}
         onAct={() => undefined}

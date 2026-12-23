@@ -25,8 +25,15 @@
  * so re-asking is remounting it.
  */
 
+import { agentById } from "../../model/snapshotReading";
 import { useEffect, useState } from "react";
+import {
+  AGENT_NAME_PROBLEMS,
+  agentNameProblem,
+} from "../../model/agentName.js";
+import { beingClosed } from "../../model/close.js";
 import { Dialog } from "../components/shell/Dialog";
+import { PickerProblem } from "../components/shell/PickerParts";
 import { usePicker } from "./PickerContext";
 
 export interface AgentRenameProps {
@@ -47,11 +54,8 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
    * is gone" — reading them as the same thing closes the sheet on the frame it
    * opens and leaves the layer up with nothing on it.
    */
-  const agents =
-    state.status === "ready"
-      ? state.snapshot.workspaces.flatMap((workspace) => workspace.agents)
-      : undefined;
-  const agent = agents?.find((candidate) => candidate.id === agentId);
+  const snapshot = state.status === "ready" ? state.snapshot : undefined;
+  const agent = snapshot && agentById(snapshot, agentId);
 
   const [failure, setFailure] = useState<string>();
   /** What was typed into the attempt that failed, so it comes back with it. */
@@ -61,17 +65,17 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
   // An Agent that is no longer running cannot be renamed, so the question
   // stops being asked rather than standing with a row that can only fail.
   useEffect(() => {
-    if (!agents) return;
-    if (!agent || agent.controlState.kind !== "running") onDismiss();
-  }, [agent, agents, onDismiss]);
+    if (!snapshot) return;
+    if (!agent || beingClosed(agent)) onDismiss();
+  }, [agent, snapshot, onDismiss]);
 
   if (!agent) return null;
 
   const rename = (text: string) => {
     const trimmed = text.trim();
-    if (trimmed.length === 0) {
-      // A name made of spaces, or of nothing, is not a name.
-      setFailure("空白だけの名前は使えません。");
+    const problem = agentNameProblem(trimmed);
+    if (problem !== undefined) {
+      setFailure(AGENT_NAME_PROBLEMS[problem]);
       setTyped(text);
       setAttempt((count) => count + 1);
       return;
@@ -79,7 +83,7 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
     void dispatch({
       type: "rename_agent",
       agentId: agent.id,
-      displayName: trimmed,
+      name: trimmed,
     }).then((outcome) => {
       if (outcome) {
         onDismiss();
@@ -98,13 +102,9 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
       // listening the moment it is answered.
       key={attempt}
       title="エージェント名を変更"
-      field={{ label: "エージェント名", initial: typed ?? agent.displayName }}
+      field={{ label: "エージェント名", initial: typed ?? agent.name }}
       answers={{ default: { id: RENAME_TO_TYPED, label: "名前を変更" } }}
-      note={
-        failure ? (
-          <span className="picker-note-failure">{failure}</span>
-        ) : undefined
-      }
+      note={failure ? <PickerProblem>{failure}</PickerProblem> : undefined}
       onChoose={(_id, text) => {
         rename(text);
       }}

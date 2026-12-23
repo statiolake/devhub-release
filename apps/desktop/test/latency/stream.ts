@@ -11,11 +11,11 @@ import type { ConversationEvent } from "../../src/model/conversation";
 import {
   assistant,
   delta,
-  put,
+  entryEvent,
   tool,
   turnEnd,
   user,
-} from "../../src/shell/conversation/transcriptFixtures";
+} from "../../src/shell/conversation/transcripts.fixture";
 
 const TS = `\`\`\`ts
 export async function loadAll(paths: readonly string[]): Promise<Map<string, Buffer>> {
@@ -127,8 +127,8 @@ export class Stream {
       this.text = answer(this.turn, this.load);
       this.at = 0;
       return [
-        put(user(`${this.prefix}u${turn}`, `Please do step ${turn}.`)),
-        put(assistant(this.id, "", { streaming: true })),
+        entryEvent(user(`${this.prefix}u${turn}`, `Please do step ${turn}.`)),
+        entryEvent(assistant(this.id, "", { streaming: true })),
       ];
     }
     if (this.at < this.text.length) {
@@ -140,8 +140,8 @@ export class Stream {
     const turn = String(this.turn);
     this.id = "";
     return [
-      put(assistant(done, this.text)),
-      put(
+      entryEvent(assistant(done, this.text)),
+      entryEvent(
         tool(`${this.prefix}t${turn}`, `Bash: npm test -- step${turn}`, {
           input: { command: `npm test -- step${turn}` },
           output: [
@@ -155,7 +155,7 @@ export class Stream {
           ],
         }),
       ),
-      put(turnEnd(`${this.prefix}e${turn}`)),
+      entryEvent(turnEnd(`${this.prefix}e${turn}`)),
     ];
   }
 }

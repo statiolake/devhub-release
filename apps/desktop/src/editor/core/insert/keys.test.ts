@@ -1,5 +1,5 @@
-import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { describe, expect, it } from "vitest";
+import { vim } from "../vim.testKit";
 
 describe("i_CTRL-W", () => {
   it("deletes the word before the cursor, blanks first", () => {
@@ -97,6 +97,10 @@ describe("i_CTRL-H", () => {
 describe("i_CTRL-R", () => {
   it("inserts a register", () => {
     vim("|foo").keys('yiwA <C-r>"<Esc>').is("foo fo|o");
+    // `".` is what it typed; `.` reads the register again.
+    const v = vim("|foo bar").keys('yiwA <C-r>"!<Esc>');
+    expect(v.register(".")?.values).toEqual([[" foo!"]]);
+    v.keys("0wyiw.").is("foo bar foo! bar|!");
     vim("|foo bar").keys('"ayiwA<C-r>a<Esc>').is("foo barfo|o");
   });
 
@@ -129,6 +133,20 @@ describe("i_CTRL-O", () => {
     vim("|abc").keys("A<C-o>zzY<Esc>").is("abc|Y");
     vim("|abc def").keys("A<C-o>bY<Esc>").is("abc |Ydef");
     vim("a|bc").keys("i<C-o>lY<Esc>").is("ab|Yc");
+  });
+
+  it("types at the line's end after a command that deleted up to it", () => {
+    vim("ab| cd").keys("i<C-o>DY<Esc>").is("ab|Y");
+    vim("a|b").keys("i<C-o>xY<Esc>").is("a|Y");
+  });
+
+  it("a command that inserts goes on as that insert, which one <Esc> ends", () => {
+    const o = vim("a|b\nc").keys("i<C-o>ox<Esc>");
+    o.is("ab\n|x\nc");
+    o.isMode("normal");
+    vim("|a b").keys("i<C-o>A!<Esc>").is("a b|!");
+    vim("|ab cd").keys("i<C-o>cwX<Esc>w.").is("X |X");
+    vim("|ab cd").keys("i<C-o>vecX<Esc>").is("|X cd");
   });
 
   it("N cursors: each goes past its own line's end", () => {

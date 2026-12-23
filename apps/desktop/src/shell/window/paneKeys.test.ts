@@ -89,18 +89,22 @@ describe("a pane's keys", () => {
       "src/shell/terminal/control/control.css",
       "utf8",
     );
-    const editor = readFileSync("src/editor/page/editor.css", "utf8");
+    const editor = readFileSync("src/editor/monaco/view.css", "utf8");
     // The terminal reads the mark, not the DOM's own focus.
     expect(terminal).toContain(
       ".control-terminal:not([data-keys]) .control-cursor",
     );
     expect(terminal).not.toContain(":focus-within");
-    // One hollow block: a hairline inside the cell, in the cursor's colour.
-    expect(terminal).toContain(
-      "box-shadow: inset 0 0 0 var(--hairline) var(--control-cursor);",
-    );
+    // The Editor's, of whatever view of it has none of the keys.
     expect(editor).toContain(
-      "box-shadow: inset 0 0 0 var(--hairline) var(--devhub-editor-caret-line);",
+      ".devhub-own-carets:not(.devhub-has-keys) .devhub-caret",
     );
+    // One hollow block: a hairline inside the cell, in the cursor's colour.
+    const hollow = (sheet: string) =>
+      [...sheet.matchAll(/box-shadow: (.*) var\(--[a-z-]+\);/gu)]
+        .map((one) => one[1])
+        .filter((one) => one.startsWith("inset 0 0 0 "));
+    expect(hollow(terminal)).toContain("inset 0 0 0 var(--hairline)");
+    expect(hollow(editor)).toContain("inset 0 0 0 var(--hairline)");
   });
 });

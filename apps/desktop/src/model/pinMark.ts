@@ -12,7 +12,8 @@
  * element's, and kept `INSET` inside the page.
  */
 
-import type { DrawnPin, PaneRect } from "../ipc/contract.js";
+import type { DrawnPin } from "../ipc/pageOverlay.js";
+import type { LayoutRect } from "./geometry.js";
 
 /** `--control-height-small`: the mark's height, and its least width. */
 export const MARK_HEIGHT = 20;
@@ -29,7 +30,7 @@ export const RING = 2;
 export const SHADOW_BELOW = 3;
 
 /** The mark of `pin`, in the overlay's pixels (the page's CSS pixels, at DevHub's zoom). */
-export function pinMark(pin: DrawnPin): PaneRect {
+export function pinMark(pin: DrawnPin): LayoutRect {
   const digits = String(pin.n).length;
   return {
     x: Math.max(INSET, pin.rect.x) - MARK_OUT,
@@ -48,7 +49,7 @@ export function markBox(
   pin: DrawnPin,
   width: number,
   height: number,
-): PaneRect | undefined {
+): LayoutRect | undefined {
   const mark = pinMark(pin);
   const left = Math.max(0, Math.floor(mark.x - RING));
   const top = Math.max(0, Math.floor(mark.y - RING));

@@ -8,8 +8,12 @@
  * it.
  */
 
+import { isCanonicalUuid, type SessionId } from "../../../model/ids.js";
+import type { AgentProfile } from "../../../model/agentProfile.js";
+import { LIVE_DIRECTORY } from "../../runtime/machineHome.js";
+import { writeText } from "../../runtime/wholeText.js";
+import { writtenRecord } from "./hostLink.js";
 import { posix } from "node:path";
-import { isCanonicalUuid, type AgentProfile } from "../../../model/domain.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { AgentSessionCommand } from "../../terminal/ports.js";
 import {
@@ -18,13 +22,14 @@ import {
 	type SecretLocations,
 } from "../../secrets/secretLaunch.js";
 import { claudeStructuredCommand } from "./claude/argv.js";
+import { FORK_AT, isForkAt, markLine } from "./journalMarks.js";
 import { HOST_NAME, HOST_SCRIPT, SECRET_READER } from "./hostScript.js";
 import { PROCESS_START } from "../../terminal/processTree.js";
 import {
 	codexStructuredArgs,
 	OPENCODE_FORK_ARG,
 	withSession,
-} from "./resume.js";
+} from "./sessionArgs.js";
 
 /**
  * What an Agent id may look like to become a directory name.
@@ -53,7 +58,7 @@ function agentsDirectory(home: string, profileTag: string): string {
 			`${JSON.stringify(profileTag)} is not a profile tag DevHub makes, so it cannot name a directory`,
 		);
 	}
-	return posix.join(home, ".devhub", `agents-${profileTag}`);
+	return posix.join(home, LIVE_DIRECTORY.agents(profileTag));
 }
 
 /**
@@ -110,6 +115,32 @@ export async function agentHostFiles(
 }
 
 /**
+ * Put `lines` at the head of a new Agent's journal, before its host starts:
+ * the one thing DevHub ever writes to `out`, and only while nothing else can.
+ * `own`: the lines of DevHub's own it begins with (`ConversationFacts.carries`).
+ */
+export async function seedJournal(
+	runtime: Runtime,
+	stateDirectory: string,
+	lines: readonly string[],
+	own: readonly string[],
+): Promise<void> {
+	const now = Date.now();
+	const heads = {
+		out: lines.map((line) => `${line}\n`),
+		"in.log": own.map((line) => writtenRecord(line, 0, now)),
+	};
+	for (const [name, head] of Object.entries(heads))
+		if (head.length > 0)
+			await writeText(
+				runtime,
+				posix.join(stateDirectory, name),
+				head.join(""),
+				0o600,
+			);
+}
+
+/**
  * The session command that runs `cli` under the host.
  *
  * `/bin/sh -c <script> devhub-agent-host <state dir> <cli argv…>`: the script
@@ -118,23 +149,6 @@ export async function agentHostFiles(
  * re-parsed by a shell. The profile's environment is the session's, as it is
  * for a TUI Agent.
  */
-/**
- * Put `lines` at the head of a new Agent's journal, before its host starts:
- * the one thing DevHub ever writes to `out`, and only while nothing else can.
- */
-export async function seedJournal(
-	runtime: Runtime,
-	stateDirectory: string,
-	lines: readonly string[],
-): Promise<void> {
-	if (lines.length === 0) return;
-	await runtime.writeTextFile(
-		posix.join(stateDirectory, "out"),
-		lines.map((line) => `${line}\n`).join(""),
-		0o600,
-	);
-}
-
 export function hostSessionCommand(
 	stateDirectory: string,
 	cli: AgentSessionCommand,
@@ -217,19 +231,13 @@ export function guiAgentCli(
 	}
 }
 
-/** The session a Claude argv resumes (`--resume <id>`), if any. */
-export function resumedId(args: readonly string[]): string | undefined {
-	const at = args.lastIndexOf("--resume");
-	return at === -1 ? undefined : args[at + 1];
-}
-
 /**
  * `opencode acp` for a GUI Agent: the Agent Client Protocol on stdio, the
  * profile's own arguments after it, for `acp`'s options (`--pure`,
  * `--log-level`). `acp` takes no session: a launch's `--session` is taken
  * out here and named in the handshake by the adapter (`resumedSession`).
  *
- * A rewind's cut (`OPENCODE_FORK_ARG <session> <user:|reply:message>`) is
+ * A rewind's cut (`OPENCODE_FORK_ARG <session> <cut>`, `FORK_AT`) is
  * carried out first, by `OPENCODE_FORK_SCRIPT`, which then runs `acp`.
  */
 function opencodeAcpCommand(cli: AgentSessionCommand): AgentSessionCommand {
@@ -242,7 +250,7 @@ function opencodeAcpCommand(cli: AgentSessionCommand): AgentSessionCommand {
 		session === undefined ||
 		message === undefined ||
 		!/^ses_[A-Za-z0-9]+$/u.test(session) ||
-		!/^(?:user|reply):msg_[A-Za-z0-9]+$/u.test(message)
+		!isForkAt(message)
 	) {
 		throw new Error(
 			`${JSON.stringify(fork)} is not an OpenCode session and message to cut it at`,
@@ -266,9 +274,8 @@ function opencodeAcpCommand(cli: AgentSessionCommand): AgentSessionCommand {
 /**
  * The cut of an OpenCode rewind, before `opencode acp` starts: `$1` is the
  * CLI, `$2` the session, `$3` the message the conversation is cut before —
- * `user:<id>`, the person's message itself, or `reply:<id>`, a reply to it,
- * whose `parentID` names it (ACP names the replies of a live turn, not the
- * person's message). The rest are `acp`'s own arguments.
+ * named itself or by a reply to it (`FORK_AT`), whose `parentID` is it. The
+ * rest are `acp`'s own arguments.
  *
  * ACP has no request that takes turns back, so this asks OpenCode's own
  * server (`opencode serve`, documented, on loopback, with a password of its
@@ -305,9 +312,9 @@ fi
 ask() { printf 'user = "opencode:%s"\n' "$pw" | curl -fsS -K - "$@" 2>/dev/null; }
 if [ -z "$reason" ]; then
 	case $at in
-	user:*) message=\${at#user:} ;;
+	${FORK_AT.user}*) message=\${at#${FORK_AT.user}} ;;
 	*)
-		message=$(ask "$url/session/$session/message/\${at#reply:}" | grep -o '"parentID":"msg_[A-Za-z0-9]*"' | head -n 1 | cut -d'"' -f4)
+		message=$(ask "$url/session/$session/message/\${at#${FORK_AT.reply}}" | grep -o '"parentID":"msg_[A-Za-z0-9]*"' | head -n 1 | cut -d'"' -f4)
 		[ -n "$message" ] || reason="OpenCode did not say which message of the session the reply answered"
 		;;
 	esac
@@ -322,9 +329,9 @@ if [ -n "$server" ]; then
 fi
 [ -n "$log" ] && rm -f "$log"
 if [ -n "$reason" ]; then
-	printf '{"type":"devhub_fork_failed","reason":"%s"}\n' "$reason"
+	printf '${markLine({ type: "devhub_fork_failed", reason: "%s" })}\n' "$reason"
 else
-	printf '{"type":"devhub_forked","session":"%s"}\n' "$forked"
+	printf '${markLine({ type: "devhub_forked", session: "%s" as SessionId })}\n' "$forked"
 fi
 exec "$oc" acp "$@"
 `;

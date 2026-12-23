@@ -12,6 +12,8 @@
  * `codex` only ever showed that thread read-only, so its exit freed nothing.
  */
 
+import { sessionId } from "../../../model/ids.js";
+import { conversationWith } from "./ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import {
 	hangUpHostGroup,
@@ -19,24 +21,23 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { CodexAdapter } from "./codex/adapter.js";
-import { AgentConversation, hostOn } from "./conversation.js";
+import type { AgentConversation } from "./conversation.js";
+import { hostOn } from "./conversationHost.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
-import { resumeOff } from "./limitResumeTestKit.js";
-import { withProjectTrust } from "../folderTrust.js";
-import { codexStructuredArgs, resumeArgs, withSession } from "./resume.js";
-import { readFileSync } from "node:fs";
+import { withProjectTrust } from "../projectTrust.js";
+import { codexStructuredArgs, resumeArgs, withSession } from "./sessionArgs.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -51,8 +52,8 @@ const FAKE_APP_SERVER = fileURLToPath(
 const HANDSHAKE = fileURLToPath(
 	new URL("./codex/fixtures/handshake.handwritten.ndjson", import.meta.url),
 );
-const FIRST = "00000000-0000-7000-8000-0000000000c1";
-const SECOND = "00000000-0000-7000-8000-0000000000c2";
+const FIRST = sessionId("00000000-0000-7000-8000-0000000000c1");
+const SECOND = sessionId("00000000-0000-7000-8000-0000000000c2");
 const CWD = "/home/testuser/project";
 
 const scratch: string[] = [];
@@ -110,20 +111,18 @@ function agent(
 			FAKE_CODEX_HANDSHAKE: HANDSHAKE,
 		},
 	});
-	const conversation = new AgentConversation(
-		hostOn(
+	const conversation = conversationWith({
+		host: hostOn(
 			new HostLink(new LocalRuntime(), directory),
 			(session) => guiAgentCli(profile, { env: {} }, session),
 			noHostInPlace,
 		),
-		new CodexAdapter({
+		adapter: new CodexAdapter({
 			clientVersion: "0.1.0",
 			cwd: CWD,
 			resumeThreadId: thread,
 		}),
-		() => undefined,
-		resumeOff(),
-	);
+	});
 	conversations.push(conversation);
 	conversation.start();
 	return { conversation, host };
@@ -210,10 +209,12 @@ describe("a resumed Codex GUI Agent's launch", () => {
 			...profile,
 			args: withSession("codex", profile.args, resumeArgs("codex", FIRST)),
 		};
-		// As the launch composes it (`agentWiring`'s GUI launch).
+		// As the launch composes it (`agentStarts.ts`, a GUI Agent's).
 		const trusted = withProjectTrust(resumed, {
 			servers: [],
 			leftOut: [],
+			programsOff: [],
+			keepOut: [],
 			projectRoot: CWD,
 		});
 		const directory = agentStateDirectory(
@@ -233,20 +234,18 @@ describe("a resumed Codex GUI Agent's launch", () => {
 				FAKE_CODEX_HANDSHAKE: HANDSHAKE,
 			},
 		});
-		const conversation = new AgentConversation(
-			hostOn(
+		const conversation = conversationWith({
+			host: hostOn(
 				new HostLink(new LocalRuntime(), directory),
 				(session) => guiAgentCli(trusted, { env: {} }, session),
 				noHostInPlace,
 			),
-			new CodexAdapter({
+			adapter: new CodexAdapter({
 				clientVersion: "0.1.0",
 				cwd: CWD,
 				resumeThreadId: codexStructuredArgs(resumed.args).resumeThreadId,
 			}),
-			() => undefined,
-			resumeOff(),
-		);
+		});
 		conversations.push(conversation);
 		conversation.start();
 		// The TUI's exit is the host's end: wait for that too, to say why.

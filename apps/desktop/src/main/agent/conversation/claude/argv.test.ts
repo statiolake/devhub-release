@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { claudeStructuredCommand } from "./argv.js";
+import {
+	claudeStructuredCommand,
+	NO_SCHEDULES_VARIABLE,
+	SESSION_STATE_VARIABLE,
+} from "./argv.js";
 import { BARE_INSTRUCTIONS } from "../bare.js";
 import { guiAgentInstructions } from "../linkInstructions.js";
 
@@ -27,11 +31,37 @@ describe("the structured command line", () => {
 				"--replay-user-messages",
 				"--permission-prompt-tool",
 				"stdio",
+				"--disallowedTools",
+				"CronCreate",
+				"ScheduleWakeup",
 				"--append-system-prompt",
 				guiAgentInstructions(undefined),
 			],
-			env: { EXAMPLE: "1" },
+			env: {
+				EXAMPLE: "1",
+				[SESSION_STATE_VARIABLE]: "1",
+				[NO_SCHEDULES_VARIABLE]: "1",
+			},
 		});
+	});
+
+	it("has the CLI say when it has nothing left to do, and schedule nothing of its own, whatever the profile sets", () => {
+		for (const bare of [false, true])
+			expect(
+				claudeStructuredCommand(
+					{
+						...profile,
+						env: {
+							[SESSION_STATE_VARIABLE]: "0",
+							[NO_SCHEDULES_VARIABLE]: "0",
+						},
+					},
+					bare,
+				).env,
+			).toEqual({
+				[SESSION_STATE_VARIABLE]: "1",
+				[NO_SCHEDULES_VARIABLE]: "1",
+			});
 	});
 
 	it("never signs in with an API key alone", () => {

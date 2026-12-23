@@ -12,6 +12,7 @@
  * `conversation/dictation.test.tsx`.
  */
 
+import { taskId, escalationId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -22,14 +23,18 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
-import type { VoiceApi, VoiceUpdate } from "../../ipc/voice";
+import type { AppSnapshotWire } from "../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../ipc/orchestratorBoard";
+import type { VoiceApi } from "../../ipc/voice";
 import { AgentsValueProvider } from "./AgentsContext";
-import { forgetOrchestratorMemory, memory } from "./orchestratorMemory";
-import { askingTask, questionWire } from "./taskFixture";
+import { draftHere } from "../draftBook";
+import { forgetOrchestratorMemory } from "./orchestratorMemory";
+import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
-import { agentsValue } from "./agentsFixture";
+import { agentsValue } from "./agents.fixture";
 import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
@@ -101,28 +106,27 @@ function hear(samples: number) {
   );
 }
 
-type UpdateListener = (session: number, update: VoiceUpdate) => void;
+type UpdateListener = Parameters<VoiceApi["onUpdate"]>[0];
+type StatusListener = Parameters<VoiceApi["onStatus"]>[0];
 let updateListener: UpdateListener | undefined;
 
 function update(committed: string, tentative = "") {
-  act(() => updateListener?.(7, { committed, tentative }));
+  act(() => updateListener?.({ session: 7, update: { committed, tentative } }));
 }
 
 function fakeVoice(): VoiceApi {
   updateListener = undefined;
   return {
-    status: vi.fn(() => Promise.resolve({ available: true as const })),
-    onStatus: vi.fn(() => () => undefined),
-    setUp: vi.fn(() => Promise.resolve({ ok: true as const, value: true })),
-    requestMicrophone: vi.fn(() =>
-      Promise.resolve({ ok: true as const, value: true }),
-    ),
-    warm: vi.fn(() =>
-      Promise.resolve({ ok: true as const, value: true as const }),
-    ),
-    begin: vi.fn(() => Promise.resolve({ ok: true as const, value: 7 })),
+    onStatus: vi.fn((listener: StatusListener) => {
+      listener({ available: true });
+      return () => undefined;
+    }),
+    setUp: vi.fn(() => Promise.resolve(true)),
+    requestMicrophone: vi.fn(() => Promise.resolve(true)),
+    warm: vi.fn(() => Promise.resolve()),
+    begin: vi.fn(() => Promise.resolve(7)),
     audio: vi.fn(),
-    end: vi.fn(() => Promise.resolve({ ok: true as const, value: "直して" })),
+    end: vi.fn(() => Promise.resolve("直して")),
     cancel: vi.fn(),
     onUpdate: vi.fn((listener: UpdateListener) => {
       updateListener = listener;
@@ -137,8 +141,13 @@ const answerEscalation = vi.fn(() => Promise.resolve());
 
 function bridge(voice: VoiceApi | undefined) {
   window.devhub = {
+    saveDraft: () => Promise.resolve(true),
+    onDraftElsewhere: () => () => undefined,
+    onDraftPictures: () => () => undefined,
+    getDraftPictures: () => Promise.resolve([]),
+    addDraftPicture: () => Promise.resolve(null),
+    dropDraftPicture: () => Promise.resolve(),
     answerEscalation,
-    setEscalationDrafts: vi.fn(() => Promise.resolve()),
     setOrchestratorPaused: vi.fn(() => Promise.resolve()),
     openLink: vi.fn(() => Promise.resolve()),
     conversation: { resolvePaths: () => Promise.resolve([]) },
@@ -155,8 +164,8 @@ const BOARD: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   revision: 1,
   orchestratorAgentId: "orch",
-  answer: [
-    askingTask(1, {
+  tasks: [
+    askingTask(taskId(1), {
       title: "本番マイグレーションの実行承認",
       escalations: [
         questionWire({
@@ -191,14 +200,14 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
     >
       <OrchestratorBoard
         snapshot={
-          { workspaces: [], orchestratorView } as unknown as AppSnapshot
+          { workspaces: [], orchestratorView } as unknown as AppSnapshotWire
         }
       />
     </AgentsValueProvider>
   );
   const { rerender } = render(view());
   // Its full page, as a link to the question opens it.
-  rerender(view({ view: { kind: "task", id: 1 }, seq: 1, arrived: "open" }));
+  rerender(view({ view: { kind: "task", id: 1 }, arrived: "open" }));
   return answer();
 }
 
@@ -207,7 +216,10 @@ function answer(): HTMLTextAreaElement {
 }
 
 describe("dictating an answer to an escalation", () => {
-  beforeEach(installAudio);
+  beforeEach(() => {
+    forgetOrchestratorMemory();
+    installAudio();
+  });
   afterEach(() => {
     cleanup();
     forgetOrchestratorMemory();
@@ -248,7 +260,13 @@ describe("dictating an answer to an escalation", () => {
     hear(4800);
     fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() => expect(answer().value).toBe("これを直して今"));
-    expect(memory.drafts.get(1)?.text).toBe("これを直して今");
+    expect(
+      draftHere({
+        kind: "escalation",
+        escalation: escalationId(1),
+        task: taskId(1),
+      }).words,
+    ).toBe("これを直して今");
     expect(answerEscalation).not.toHaveBeenCalled();
     expect(tracksStopped).toBe(1);
     // Sent as anything typed: ⌘Return, and back to the board.
@@ -296,7 +314,7 @@ describe("dictating an answer to an escalation", () => {
 
   it("starts and stops on ⌘⇧M in the field", async () => {
     open(fakeVoice());
-    const shortcut = { code: "KeyM", key: "M", metaKey: true, shiftKey: true };
+    const shortcut = { code: "KeyM", key: "M", ...SUBMIT, shiftKey: true };
     fireEvent.keyDown(answer(), shortcut);
     await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);

@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from "vitest";
 import { installRootFailureHandler, subscribeToUnhandled } from "./failure";
-import type { AppError } from "../ipc/appShell";
+import type { AppErrorWire } from "../ipc/failure";
 
 describe("the root failure handler and Chromium's ResizeObserver notice", () => {
-  const seen: AppError[] = [];
+  const seen: AppErrorWire[] = [];
   let stop = () => {};
   afterEach(() => {
     stop();

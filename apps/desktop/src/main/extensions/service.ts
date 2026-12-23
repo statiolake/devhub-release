@@ -7,33 +7,30 @@
  * here runs but on a press: DevHub's start installs and asks nothing.
  */
 
-import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
-import {
-	EXTENSION_API_VERSION,
-	manifestRefusal,
-	otherApi,
-} from "../../ipc/extensionManifest.js";
 import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
+import type {
+	ExtensionAskWire,
+	ExtensionRuntimeWire,
+	ExtensionStatusWire,
+	UpdateAsk,
+} from "../../ipc/extensions.js";
 import {
 	extensionMismatch,
 	extensionNotRunning,
-	type ExtensionInstalledWire,
-	type ExtensionRuntimeWire,
-	type ExtensionStatusWire,
-	type UpdateAsk,
-} from "../../ipc/extensions.js";
-import { approvedFor, asked, asks } from "./approval.js";
-import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
+} from "../../model/extensionStanding.js";
+import { failureText } from "../../model/failure.js";
+import { asked, asks } from "./approval.js";
+import { checkExtensionConfig } from "./checks.js";
+import { InstallRefused, installExtension, type RunGh } from "./install.js";
 import {
-	InstallRefused,
-	installExtension,
-	readInstalledManifest,
-	versionDirectory,
-	type RunGh,
-} from "./install.js";
+	installedExtensions,
+	readVersion,
+	type Installed,
+} from "./installed.js";
 import type { ExtensionLock } from "./lock.js";
 import { UpdateChecker } from "./updates.js";
+import { Refusal } from "../../model/refusal.js";
 
 export interface ExtensionServiceOptions {
 	/** `<userData>/extensions`. */
@@ -64,28 +61,21 @@ export class ExtensionService {
 		this.#updates = new UpdateChecker(options.gh);
 	}
 
-	/** Every other enabled extension. */
-	#others(): readonly LinkCandidate[] {
-		const found: LinkCandidate[] = [];
-		for (const [repository, configured] of Object.entries(
+	/** How each configured extension stands on this Mac, now. */
+	#installed(): ReadonlyMap<string, Installed> {
+		return installedExtensions(
+			this.#options.root,
+			this.#options.lock(),
 			this.#options.config(),
-		)) {
-			if (!configured.enabled) continue;
-			const entry = this.#options.lock().get(repository);
-			if (entry?.tag !== configured.version) continue;
-			const manifest = readInstalledManifest(
-				versionDirectory(
-					this.#options.root,
-					repository,
-					entry.tag,
-					entry.sha256,
-				),
-			);
-			if (manifest.ok) {
-				found.push({ repository, manifest: manifest.manifest });
-			}
-		}
-		return found;
+		);
+	}
+
+	/** Each configured extension as its row says it, in the settings' order. */
+	#rows(): readonly Local[] {
+		const config = this.#options.config();
+		return [...this.#installed()].map(([repository, stands]) =>
+			local(repository, config[repository]!, stands),
+		);
 	}
 
 	/** `devhub --tell extensions forget`: the lock lets go of `repository`. */
@@ -98,8 +88,7 @@ export class ExtensionService {
 	 * settings do not name it: what `show_page` of one that does not run says.
 	 */
 	local(repository: string): Local | undefined {
-		const config = this.#options.config()[repository];
-		return config === undefined ? undefined : this.#local(repository, config);
+		return this.#rows().find((row) => row.repository === repository);
 	}
 
 	/**
@@ -122,14 +111,14 @@ export class ExtensionService {
 	 */
 	notRunning(): readonly {
 		readonly repository: string;
-		readonly why: string;
+		readonly reason: string;
 	}[] {
-		return Object.entries(this.#options.config()).flatMap(
-			([repository, config]) => {
-				const why = extensionNotRunning(this.#local(repository, config));
-				return why === undefined ? [] : [{ repository, why }];
-			},
-		);
+		return this.#rows().flatMap((row) => {
+			const why = extensionNotRunning(row);
+			return why === undefined
+				? []
+				: [{ repository: row.repository, reason: why }];
+		});
 	}
 
 	/**
@@ -139,11 +128,8 @@ export class ExtensionService {
 	 * cannot be read.
 	 */
 	mismatched(): readonly string[] {
-		return Object.entries(this.#options.config()).flatMap(
-			([repository, config]) =>
-				extensionMismatch(this.#local(repository, config)) === undefined
-					? []
-					: [repository],
+		return this.#rows().flatMap((row) =>
+			extensionMismatch(row) === undefined ? [] : [row.repository],
 		);
 	}
 
@@ -154,9 +140,7 @@ export class ExtensionService {
 	async status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]> {
 		const config = this.#options.config();
 		const configured = await Promise.all(
-			Object.entries(config).map(([repository, one]) =>
-				this.#row(repository, one, updates),
-			),
+			this.#rows().map((row) => this.#row(row, updates)),
 		);
 		const unnamed = this.#options
 			.lock()
@@ -174,74 +158,11 @@ export class ExtensionService {
 		return [...configured, ...unnamed];
 	}
 
-	#local(repository: string, config: Config["extensions"][string]): Local {
-		const base = {
-			repository,
-			version: config.version,
-			enabled: config.enabled,
-		};
-		const locked = this.#options.lock().get(repository);
-		if (locked?.tag !== config.version) {
-			return {
-				...base,
-				state: "not-installed",
-				...(locked === undefined ? {} : { installedTag: locked.tag }),
-				problems: [],
-			};
-		}
-		const directory = versionDirectory(
-			this.#options.root,
-			repository,
-			locked.tag,
-			locked.sha256,
-		);
-		if (!existsSync(directory)) {
-			return {
-				...base,
-				state: "damaged",
-				problems: [
-					`${directory} がありません: ${config.version} をインストールし直してください`,
-				],
-			};
-		}
-		const manifest = readInstalledManifest(directory);
-		if (!manifest.ok) {
-			return {
-				...base,
-				// Installing the same version again would not mend another API.
-				state: apiState(otherApi(manifest.problems)?.api),
-				problems: [
-					manifestRefusal(manifest.problems, `${repository} ${config.version}`),
-				],
-			};
-		}
-		const checked = manifest.manifest;
-		return {
-			...base,
-			state:
-				approvedFor(locked, checked) === null ? "not-allowed" : "installed",
-			title: checked.title,
-			asks: asks(checked),
-			activation: checked.activation,
-			problems: checkExtensionConfig(checked, config).map(
-				(problem) => `${problem.path}: ${problem.message}`,
-			),
-		};
-	}
-
-	async #row(
-		repository: string,
-		config: Config["extensions"][string],
-		updates: UpdateAsk,
-	): Promise<ExtensionStatusWire> {
-		const update = await this.#updates.check(
-			repository,
-			config.version,
-			updates,
-		);
-		const local = this.#local(repository, config);
+	async #row(local: Local, updates: UpdateAsk): Promise<ExtensionStatusWire> {
+		const { repository, version, state, enabled } = local;
+		const update = await this.#updates.check(repository, version, updates);
 		const runtime =
-			local.state === "installed" && config.enabled
+			state === "installed" && enabled
 				? await this.#runtime(repository)
 				: undefined;
 		return {
@@ -283,19 +204,28 @@ export class ExtensionService {
 
 	/**
 	 * Install: `tag` fetched, verified against its release's attestation,
-	 * locked and unpacked. It does not run until allowed: the answer is what
-	 * it asks for, for the window's Allow.
+	 * locked and unpacked. It does not run until allowed: the answer is its
+	 * title and what it asks for, for the window's Allow.
 	 */
 	async install(
 		repository: string,
 		tag: string,
-	): Promise<ExtensionInstalledWire> {
+	): Promise<{
+		readonly title: string;
+		readonly asks: readonly ExtensionAskWire[];
+	}> {
+		const config = this.#options.config();
 		const installed = await installExtension(
 			{
 				root: this.#options.root,
 				lock: this.#options.lock(),
 				gh: this.#options.gh,
-				others: () => this.#others(),
+				others: () =>
+					[...this.#installed().values()].flatMap((stands) =>
+						"manifest" in stands && config[stands.entry.repository]?.enabled
+							? [stands]
+							: [],
+					),
 			},
 			repository,
 			tag,
@@ -303,43 +233,30 @@ export class ExtensionService {
 		// A reinstall of an allowed version runs again at once.
 		this.#options.changed?.();
 		return {
-			repository,
-			tag,
 			title: installed.manifest.title,
 			asks: asks(installed.manifest),
 		};
 	}
 
 	/** Allow: the installed `tag` is approved what it asks for, in the lock. */
-	async allow(
-		repository: string,
-		tag: string,
-	): Promise<readonly ExtensionStatusWire[]> {
+	async allow(repository: string, tag: string): Promise<void> {
 		const lock = this.#options.lock();
 		const locked = lock.get(repository);
 		if (locked?.tag !== tag) {
-			throw new Error(
+			throw new Refusal(
 				`${repository} ${tag} is not installed${locked === undefined ? "" : ` (${locked.tag} is)`}: install it first`,
+				`${repository} ${tag} はインストールされていません。先にインストールしてください。`,
 			);
 		}
-		const manifest = readInstalledManifest(
-			versionDirectory(this.#options.root, repository, tag, locked.sha256),
-		);
-		if (!manifest.ok) {
-			throw new InstallRefused(
-				manifestRefusal(manifest.problems, `${repository} ${tag}`),
-				"invalid",
-			);
-		}
-		lock.recordApproval(repository, asked(manifest.manifest));
+		const read = readVersion(this.#options.root, locked);
+		if ("problem" in read) throw new InstallRefused(read.problem, "invalid");
+		lock.recordApproval(repository, asked(read.manifest));
 		this.#options.changed?.();
-		return this.status("daily");
 	}
 
 	/** Retry: a part down past the restart rule is started afresh. */
-	async retry(repository: string): Promise<readonly ExtensionStatusWire[]> {
+	async retry(repository: string): Promise<void> {
 		await this.#options.retry?.(repository);
-		return this.status("daily");
 	}
 }
 
@@ -362,7 +279,7 @@ export function checkExtensionsAtStart(
 		mismatched = service.mismatched();
 	} catch (failure: unknown) {
 		log(
-			`the extensions' lock cannot be read, so Settings ▸ Extensions is opened to say it: ${failure instanceof Error ? failure.message : String(failure)}`,
+			`the extensions' lock cannot be read, so Settings ▸ Extensions is opened to say it: ${failureText(failure)}`,
 		);
 		open();
 		return;
@@ -374,13 +291,35 @@ export function checkExtensionsAtStart(
 	open();
 }
 
-/**
- * A version whose manifest does not read: written for an older extension
- * API, for a newer one, or broken.
- */
-function apiState(
-	api: number | undefined,
-): "older-api" | "newer-api" | "damaged" {
-	if (api === undefined) return "damaged";
-	return api < EXTENSION_API_VERSION ? "older-api" : "newer-api";
+/** `stands` as the row of `repository` says it. */
+function local(
+	repository: string,
+	config: Config["extensions"][string],
+	stands: Installed,
+): Local {
+	const { version, enabled } = config;
+	const base = { repository, version, enabled, state: stands.state };
+	if (stands.state === "not-installed")
+		return {
+			...base,
+			...(stands.installedTag === undefined
+				? {}
+				: { installedTag: stands.installedTag }),
+			problems: [],
+		};
+	const why = "problem" in stands ? [stands.problem] : [];
+	if (!("manifest" in stands)) return { ...base, problems: why };
+	const { manifest } = stands;
+	return {
+		...base,
+		title: manifest.title,
+		asks: asks(manifest),
+		activation: manifest.activation,
+		problems: [
+			...why,
+			...[...checkExtensionConfig(manifest, config), ...stands.unread].map(
+				(problem) => `${problem.path}: ${problem.message}`,
+			),
+		],
+	};
 }

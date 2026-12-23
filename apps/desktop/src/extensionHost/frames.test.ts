@@ -20,7 +20,7 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-describe("a frame's files (XT14)", () => {
+describe("a frame's files", () => {
   it("reads a file under its directory", async () => {
     expect(frameBase64(await readConfined(root, "js/a.js"))).toBe(
       Buffer.from("ok").toString("base64"),

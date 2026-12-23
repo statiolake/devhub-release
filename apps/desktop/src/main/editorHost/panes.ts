@@ -22,25 +22,8 @@ import type {
 	EditorPaneAnswerWire,
 	EditorPaneAskWire,
 	EditorWindowWire,
-} from "../../ipc/contract.js";
-
-/** An ask, without the id it is sent with. */
-export type PlaceAsk =
-	| {
-			readonly kind: "open";
-			readonly buffer?: number | "new" | "files";
-			readonly from?: string;
-			readonly file?: {
-				readonly path: string;
-				readonly line?: number;
-				readonly column?: number;
-			};
-	  }
-	| {
-			readonly kind: "close";
-			readonly windows: readonly string[];
-			readonly force: boolean;
-	  };
+	PlaceAsk,
+} from "../../ipc/editor.js";
 
 interface Waiting {
 	readonly workspaceId: string;

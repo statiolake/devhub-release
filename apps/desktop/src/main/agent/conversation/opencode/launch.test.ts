@@ -6,6 +6,7 @@
  * as opencode 1.19.6's server did (`fixtures/README.md`).
  */
 
+import { sessionId } from "../../../../model/ids.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import {
 	resumeArgs,
 	resumedSession,
 	withSession,
-} from "../resume.js";
+} from "../sessionArgs.js";
 
 const run = promisify(execFile);
 
@@ -34,7 +35,7 @@ describe("an OpenCode Agent's session on its command line", () => {
 		const args = withSession(
 			"opencode",
 			PROFILE.args,
-			resumeArgs("opencode", "ses_A1"),
+			resumeArgs("opencode", sessionId("ses_A1")),
 		);
 		expect(args).toEqual(["--pure", "--session", "ses_A1"]);
 		expect(resumedSession("opencode", args)).toBe("ses_A1");
@@ -43,14 +44,18 @@ describe("an OpenCode Agent's session on its command line", () => {
 			withSession(
 				"opencode",
 				["--session", "ses_A1", "--continue", "--pure"],
-				resumeArgs("opencode", "ses_B2"),
+				resumeArgs("opencode", sessionId("ses_B2")),
 			),
 		).toEqual(["--pure", "--session", "ses_B2"]);
 	});
 
 	it("starts acp without it, the adapter naming the session in the handshake", () => {
 		expect(
-			guiAgentCli(PROFILE, { env: {} }, resumeArgs("opencode", "ses_A1")),
+			guiAgentCli(
+				PROFILE,
+				{ env: {} },
+				resumeArgs("opencode", sessionId("ses_A1")),
+			),
 		).toMatchObject({ file: "opencode", args: ["acp", "--pure"] });
 	});
 

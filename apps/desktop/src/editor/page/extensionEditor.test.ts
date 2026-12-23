@@ -5,16 +5,17 @@
  * and diagnostics joined, and a list buffer appended to and closed.
  */
 
-import { oneWindow } from "../core/testing/tree";
+import { machineFile } from "../../model/workspaceFile";
+import { oneWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceEdit } from "../core/languageFeatures";
+import type { WorkspaceEdit } from "../../model/languageRequests";
 import { appendList, updateBuffer } from "../session/buffers";
 import {
   currentWindow,
   ok,
   type BufferNumber,
   type Session,
-  type Step,
+  type SessionStep,
 } from "../session/model";
 import { openPath } from "../session/open";
 import { ExtensionDiagnostics } from "./diagnostics";
@@ -24,13 +25,13 @@ function world() {
   let session: Session = oneWindow();
   /** The pane commands sent, as their words. */
   const sent: string[][] = [];
-  const apply = (step: Step) => {
+  const apply = (step: SessionStep) => {
     expect(step.error).toBeUndefined();
     for (const effect of step.effects)
       if (effect.type === "pane") sent.push([...effect.words]);
     session = step.session;
   };
-  apply(openPath(session, { path: "src/a.rs" }));
+  apply(openPath(session, { file: machineFile("src/a.rs") }));
   const a = currentWindow(session).buffer;
   const texts = new Map<BufferNumber, string>([[a, "fn a() {}\n"]]);
   const versions = new Map<BufferNumber, number>([[a, 4]]);
@@ -97,7 +98,7 @@ const range = {
   endColumn: 3,
 };
 
-describe("an extension's editor on the page (XT15)", () => {
+describe("an extension's editor on the page", () => {
   it("lists the buffers the hosts have, with their versions, and reads one", () => {
     const { editor } = world();
     expect(editor.documents()).toEqual([

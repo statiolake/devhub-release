@@ -1,0 +1,2614 @@
+$ help
+(help)
+
+$ --help
+(help)
+
+$ -h
+(help)
+
+$ agent send a1 --help
+(help)
+
+$ agent send a1 --text --help
+(help)
+
+$ agent send a1 -- --help
+refused: "--help" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell agent send <a> --text <t>|-
+
+$ --json agent list
+{"command":{"verb":"agent-list"},"json":true}
+
+$ --as claude-desktop --json agent list
+{"as":"claude-desktop","command":{"verb":"agent-list"},"json":true}
+
+$ --as=claude-desktop agent list
+{"as":"claude-desktop","command":{"verb":"agent-list"},"json":false}
+
+$ --as
+refused: --as に値を渡してください。
+
+$ --as 'has space' agent list
+refused: --as には名前を渡してください: 英数字 1 つに、英数字・'_'・'.'・'@'・'-' が 63 個まで。"has space" は使えません。
+
+$ agent --json list
+refused: agent のあとには list、show、new、manage、rename、meta、read、send、interrupt、ask、goal、loop、requests、answer、forward、wait、stop、restart、resume のどれかを付けてください ("--json" ではなく)。形は次のとおりです:
+  agent list [--workspace <w>] [--meta KEY=VALUE]...
+  agent show <a>
+  agent new --workspace <w> --profile <p> --managed|--unmanaged
+            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+            [--task <t> --primary|--secondary]
+            [--model haiku|sonnet|opus|fable|<id>]
+            [--branch <b> --worktree-name <folder>]
+  agent manage <a>
+  agent rename <a> <name>
+  agent rename <a> --clear
+  agent meta <a>
+  agent meta <a> set <key> <value>
+  agent meta <a> unset <key>
+  agent read <a> [--last <n>] [--since <cursor>] [--full]
+  agent read <a> --entry <id>
+  agent send <a> --text <t>|-
+  agent interrupt <a>
+  agent ask <a> --text <q>|-
+  agent goal <a> --text <t>|- [--budget <n>]
+  agent goal <a> pause|resume|clear
+  agent loop [<a>] [--every <d>] [--times <n>] --text <t>|-
+  agent loop [<a>] pause|resume|stop|next <d>
+  agent requests <a>
+  agent answer <a> <request> [--option <n>]... [--text <t>]
+  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
+                           [--q <question> ...]...
+  agent forward <a> <request> [--note <why>]
+  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
+  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent stop <a>
+  agent restart <a> [--profile <p>]
+  agent resume <session> [--workspace <w>] [--profile <p>]
+               [--name <n>] [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--workspace <clone>]
+
+$ nonsense
+refused: "nonsense" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ nonsense --help
+(help)
+
+$ '' x
+refused: "" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ -- agent list
+refused: "--" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ -x
+refused: "-x" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ --bogus agent list
+refused: "--bogus" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ skill
+{"command":{"verb":"skill"},"json":false}
+
+$ skill --orchestrator
+{"command":{"orchestrator":true,"verb":"skill"},"json":false}
+
+$ skill --config
+{"command":{"config":true,"verb":"skill"},"json":false}
+
+$ skill --member
+{"command":{"name":"devhub-member","verb":"skill"},"json":false}
+
+$ skill --terminal
+{"command":{"name":"devhub-terminal","verb":"skill"},"json":false}
+
+$ skill --browser
+{"command":{"name":"devhub-browser","verb":"skill"},"json":false}
+
+$ skill --config --member
+refused: --orchestrator, --config, --member, --terminal, --browser のどれか 1 つを付けてください。
+
+$ skill --other
+refused: --other はここでは使えないオプションです。
+
+$ skill x
+refused: "x" は余分です。外してください。
+
+$ skill --config=1
+refused: --config=1 はここでは使えないオプションです。
+
+$ settings
+refused: settings のあとには check を付けてください。形は次のとおりです:
+  settings check [--file PATH [--as NAME] | --workspace W]
+
+$ settings lint
+refused: settings のあとには check を付けてください ("lint" ではなく)。形は次のとおりです:
+  settings check [--file PATH [--as NAME] | --workspace W]
+
+$ settings check
+{"command":{"verb":"settings-check"},"json":false}
+
+$ settings check --file a.toml
+{"command":{"file":"/work/a.toml","verb":"settings-check"},"json":false}
+
+$ settings check --file ~/a.toml --as settings.toml
+{"command":{"as":"settings.toml","file":"/home/user/a.toml","verb":"settings-check"},"json":false}
+
+$ settings check --as settings.toml
+refused: settings check --as は --file がどのファイルかを言うものです。--file も付けてください。
+
+$ settings check --workspace w1
+{"command":{"verb":"settings-check","workspace":"w1"},"json":false}
+
+$ settings check --file a.toml --workspace w1
+refused: settings check には --file か --workspace のどちらか一方を付けてください (--file はそのファイルだけを読みます)。
+
+$ settings check --file a --file b
+refused: --file が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください。
+
+$ settings check x
+refused: "x" は余分です。外してください。
+
+$ workspace
+refused: workspace のあとには list、show、open、manage、close のどれかを付けてください。形は次のとおりです:
+  workspace list
+  workspace show <w>
+  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]
+  workspace manage <w>
+  workspace close <w> [--worktree keep|remove] [--agents stop]
+                      [--terminals close] [--discard-unsaved]
+
+$ workspace x
+refused: workspace のあとには list、show、open、manage、close のどれかを付けてください ("x" ではなく)。形は次のとおりです:
+  workspace list
+  workspace show <w>
+  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]
+  workspace manage <w>
+  workspace close <w> [--worktree keep|remove] [--agents stop]
+                      [--terminals close] [--discard-unsaved]
+
+$ workspace list
+{"command":{"verb":"workspace-list"},"json":false}
+
+$ workspace list x
+refused: "x" は余分です。外してください。
+
+$ workspace list --json
+refused: --json はここでは使えないオプションです。
+
+$ workspace show w1
+{"command":{"verb":"workspace-show","workspace":"w1"},"json":false}
+
+$ workspace show
+refused: <w> を付けてください。
+
+$ workspace show w1 w2
+refused: "w2" は余分です。外してください。
+
+$ workspace show -- -w
+{"command":{"verb":"workspace-show","workspace":"-w"},"json":false}
+
+$ workspace show -w
+refused: -w はここでは使えないオプションです。
+
+$ workspace show -3
+{"command":{"verb":"workspace-show","workspace":"-3"},"json":false}
+
+$ workspace manage w1
+{"command":{"verb":"workspace-manage","workspace":"w1"},"json":false}
+
+$ workspace manage
+refused: <w> を付けてください。
+
+$ workspace open .
+{"command":{"path":"/work/.","verb":"workspace-open"},"json":false}
+
+$ workspace open ~/src/app
+{"command":{"path":"/home/user/src/app","verb":"workspace-open"},"json":false}
+
+$ workspace open /src/app --worktree feature/123-x
+{"command":{"path":"/src/app","verb":"workspace-open","worktree":"feature/123-x"},"json":false}
+
+$ workspace open w1 --worktree b --worktree-name app_b
+{"command":{"path":"/work/w1","typed":"w1","verb":"workspace-open","worktree":"b","worktreeName":"app_b"},"json":false}
+
+$ workspace open w1 --worktree-name app_b
+refused: --worktree-name は --worktree <branch> のフォルダ名です。ブランチも付けてください。
+
+$ workspace open
+refused: <path> を付けてください。
+
+$ workspace open a b
+refused: "b" は余分です。外してください。
+
+$ workspace open a --worktree
+refused: --worktree に値を渡してください。
+
+$ workspace open a --worktree b --worktree c
+refused: --worktree が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください。
+
+$ workspace open a --managed
+refused: --managed はここでは使えないオプションです。
+
+$ workspace close w1
+{"command":{"discardUnsaved":false,"verb":"workspace-close","workspace":"w1"},"json":false}
+
+$ workspace close w1 --worktree keep --agents stop --terminals close --discard-unsaved
+{"command":{"agents":"stop","discardUnsaved":true,"terminals":"close","verb":"workspace-close","workspace":"w1","worktree":"keep"},"json":false}
+
+$ workspace close w1 --worktree=remove
+{"command":{"discardUnsaved":false,"verb":"workspace-close","workspace":"w1","worktree":"remove"},"json":false}
+
+$ workspace close w1 --worktree delete
+refused: --worktree には keep、remove のどれかを渡してください。
+
+$ workspace close w1 --agents kill
+refused: --agents には stop のどれかを渡してください。
+
+$ workspace close w1 --terminals keep
+refused: --terminals には close のどれかを渡してください。
+
+$ workspace close w1 --discard-unsaved=yes
+refused: --discard-unsaved=yes はここでは使えないオプションです。
+
+$ workspace close
+refused: <w> を付けてください。
+
+$ profile
+refused: profile のあとには list を付けてください。形は次のとおりです:
+  profile list
+
+$ profile list
+{"command":{"verb":"profile-list"},"json":false}
+
+$ profile list x
+refused: "x" は余分です。外してください。
+
+$ profile show
+refused: profile のあとには list を付けてください ("show" ではなく)。形は次のとおりです:
+  profile list
+
+$ agent
+refused: agent のあとには list、show、new、manage、rename、meta、read、send、interrupt、ask、goal、loop、requests、answer、forward、wait、stop、restart、resume のどれかを付けてください。形は次のとおりです:
+  agent list [--workspace <w>] [--meta KEY=VALUE]...
+  agent show <a>
+  agent new --workspace <w> --profile <p> --managed|--unmanaged
+            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+            [--task <t> --primary|--secondary]
+            [--model haiku|sonnet|opus|fable|<id>]
+            [--branch <b> --worktree-name <folder>]
+  agent manage <a>
+  agent rename <a> <name>
+  agent rename <a> --clear
+  agent meta <a>
+  agent meta <a> set <key> <value>
+  agent meta <a> unset <key>
+  agent read <a> [--last <n>] [--since <cursor>] [--full]
+  agent read <a> --entry <id>
+  agent send <a> --text <t>|-
+  agent interrupt <a>
+  agent ask <a> --text <q>|-
+  agent goal <a> --text <t>|- [--budget <n>]
+  agent goal <a> pause|resume|clear
+  agent loop [<a>] [--every <d>] [--times <n>] --text <t>|-
+  agent loop [<a>] pause|resume|stop|next <d>
+  agent requests <a>
+  agent answer <a> <request> [--option <n>]... [--text <t>]
+  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
+                           [--q <question> ...]...
+  agent forward <a> <request> [--note <why>]
+  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
+  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent stop <a>
+  agent restart <a> [--profile <p>]
+  agent resume <session> [--workspace <w>] [--profile <p>]
+               [--name <n>] [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--workspace <clone>]
+
+$ agent x
+refused: agent のあとには list、show、new、manage、rename、meta、read、send、interrupt、ask、goal、loop、requests、answer、forward、wait、stop、restart、resume のどれかを付けてください ("x" ではなく)。形は次のとおりです:
+  agent list [--workspace <w>] [--meta KEY=VALUE]...
+  agent show <a>
+  agent new --workspace <w> --profile <p> --managed|--unmanaged
+            [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+            [--task <t> --primary|--secondary]
+            [--model haiku|sonnet|opus|fable|<id>]
+            [--branch <b> --worktree-name <folder>]
+  agent manage <a>
+  agent rename <a> <name>
+  agent rename <a> --clear
+  agent meta <a>
+  agent meta <a> set <key> <value>
+  agent meta <a> unset <key>
+  agent read <a> [--last <n>] [--since <cursor>] [--full]
+  agent read <a> --entry <id>
+  agent send <a> --text <t>|-
+  agent interrupt <a>
+  agent ask <a> --text <q>|-
+  agent goal <a> --text <t>|- [--budget <n>]
+  agent goal <a> pause|resume|clear
+  agent loop [<a>] [--every <d>] [--times <n>] --text <t>|-
+  agent loop [<a>] pause|resume|stop|next <d>
+  agent requests <a>
+  agent answer <a> <request> [--option <n>]... [--text <t>]
+  agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
+                           [--q <question> ...]...
+  agent forward <a> <request> [--note <why>]
+  agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
+  agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]
+  agent stop <a>
+  agent restart <a> [--profile <p>]
+  agent resume <session> [--workspace <w>] [--profile <p>]
+               [--name <n>] [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--workspace <clone>]
+
+$ agent keep a1
+refused: agent keep はなくなりました。エージェントをタスクに付け (task bind T A --primary)、待つものを計画に書いてタスクを待たせてください: ほかのタスクなら task after T <task>、ほかのことなら task gate new --before T --until <条件> --expect <いつごろ>。
+
+$ agent list
+{"command":{"verb":"agent-list"},"json":false}
+
+$ agent list --workspace ./app
+{"command":{"verb":"agent-list","workspace":"/work/app"},"json":false}
+
+$ agent list --meta role=reviewer --meta parent=a1
+{"command":{"meta":[{"key":"role","value":"reviewer"},{"key":"parent","value":"a1"}],"verb":"agent-list"},"json":false}
+
+$ agent list --meta role=a --meta role=b
+refused: --meta role が 2 回以上あります。1 回にしてください。
+
+$ agent list --meta role
+refused: --meta には KEY=VALUE を渡してください ("role" ではなく)。
+
+$ agent list --meta 1bad=x
+refused: "1bad" はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で 32 文字までです。
+
+$ agent list a1
+refused: "a1" は余分です。外してください。
+
+$ agent show a1
+{"command":{"agent":"a1","verb":"agent-show"},"json":false}
+
+$ agent show
+refused: <agent> を付けてください。
+
+$ agent show a1 a2
+refused: "a2" は余分です。外してください。
+
+$ agent new
+{"command":{"verb":"agent-new"},"json":false}
+
+$ agent new --workspace w1 --profile claude --managed --prompt -
+(stdin)
+{"command":{"managed":true,"profile":"claude","prompt":"piped","verb":"agent-new","workspace":"w1"},"json":false}
+
+$ agent new --workspace ~/src/app --profile claude --unmanaged --name 'Fix it' --prompt '[x] do it' --meta role=worker --model opus
+{"command":{"managed":false,"meta":[{"key":"role","value":"worker"}],"model":"opus","name":"Fix it","profile":"claude","prompt":"[x] do it","verb":"agent-new","workspace":"/home/user/src/app"},"json":false}
+
+$ agent new --profile claude --managed --task %12 --primary --branch b --worktree-name app_b
+{"command":{"branch":"b","managed":true,"profile":"claude","role":"primary","task":12,"verb":"agent-new","worktreeName":"app_b"},"json":false}
+
+$ agent new --managed --unmanaged
+refused: --managed と --unmanaged は一緒に使えません。どちらかにしてください。
+
+$ agent new --unmanaged --task 12 --primary
+refused: --unmanaged と --task は一緒に使えません。タスクに付けるなら --managed、マスターのものにするなら --task を外してください。
+
+$ agent new --managed --task 12
+refused: agent new --task には --primary か --secondary を付けてください: --primary は主担当にし (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は主担当の横に付けます (並行の検証役など)。
+
+$ agent new --managed --primary
+refused: --primary / --secondary はタスクでのエージェントの役割です。--task <t> を一緒に付けるか、外してください。
+
+$ agent new --managed --task 12 --primary --secondary
+refused: --primary と --secondary は一緒に使えません (タスクの主担当は 1 体で、ほかは副担当)。どちらかにしてください。
+
+$ agent new --task twelve --managed --primary
+refused: "twelve" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ agent new --model 'two words'
+refused: --model にはモデル名を渡してください: haiku、sonnet、opus、fable、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。"two words" は使えません.
+
+$ agent new --model ''
+refused: --model にはモデル名を渡してください: haiku、sonnet、opus、fable、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。"" は使えません.
+
+$ agent new --tier high
+refused: --tier はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。
+
+$ agent new --purpose review
+refused: --purpose はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。
+
+$ agent new --gui
+refused: --gui はなくなりました。GUI か TUI かは DevHub がプロファイルの種類で決めます (GUI のある種類は GUI、custom だけが TUI)。--gui を外して、同じコマンドをもう一度実行してください。
+
+$ agent new --tui
+refused: --tui はなくなりました。GUI か TUI かは DevHub がプロファイルの種類で決めます (GUI のある種類は GUI、custom だけが TUI)。--tui を外して、同じコマンドをもう一度実行してください。
+
+$ agent new --memo x
+refused: --memo はなくなりました (タスクにメモはありません)。メンバーにはプロンプトで伝えてください。
+
+$ agent new --clear-memo
+refused: --clear-memo はなくなりました (タスクにメモはありません)。
+
+$ agent new --add x
+refused: --add はなくなりました。エスカレーションの文面には書き足しません: 文面を変えるなら escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (--step か --event (どちらか 1 つ)、--option、--link、--attach、--agent。--step・--event の問いはボタンが規則で決まるので --option は付けません (--option はただの問いのボタン)。タスクにエージェントがいれば、エージェントが上げるときは --agent <そのタスクのエージェント> で問いの元 (答えの届くエージェント) を名指します。リーダーが上げるときも要ります (メンバーが上げるときは、名指さなければ自分です))。前の本文の画像は、escalation show <id> --body に出るパスのまま本文に置けます。
+
+$ agent new x
+refused: "x" は余分です。外してください。
+
+$ agent new --prompt '- one item'
+{"command":{"prompt":"- one item","verb":"agent-new"},"json":false}
+
+$ agent new --prompt=two\ words
+{"command":{"prompt":"two words","verb":"agent-new"},"json":false}
+
+$ agent manage a1
+{"command":{"agent":"a1","verb":"agent-manage"},"json":false}
+
+$ agent manage
+refused: <agent> を付けてください。
+
+$ agent rename a1 New name
+{"command":{"agent":"a1","name":"New name","verb":"agent-rename"},"json":false}
+
+$ agent rename a1 --clear
+{"command":{"agent":"a1","verb":"agent-rename"},"json":false}
+
+$ agent rename a1 x --clear
+refused: "x" は余分です。外してください。
+
+$ agent rename a1
+refused: <name> を付けてください (DevHub の表示名に戻すなら --clear)。
+
+$ agent rename a1 ' '
+refused: <name> を付けてください (DevHub の表示名に戻すなら --clear)。
+
+$ agent rename
+refused: <agent> を付けてください。
+
+$ agent rename a1 -- --clear
+{"command":{"agent":"a1","name":"--clear","verb":"agent-rename"},"json":false}
+
+$ agent meta a1
+{"command":{"agent":"a1","verb":"agent-meta-show"},"json":false}
+
+$ agent meta a1 set role reviewer
+{"command":{"agent":"a1","key":"role","op":"set","value":"reviewer","verb":"agent-meta"},"json":false}
+
+$ agent meta a1 set note two words
+{"command":{"agent":"a1","key":"note","op":"set","value":"two words","verb":"agent-meta"},"json":false}
+
+$ agent meta a1 set note ''
+{"command":{"agent":"a1","key":"note","op":"set","value":"","verb":"agent-meta"},"json":false}
+
+$ agent meta a1 set 1bad x
+refused: "1bad" はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で 32 文字までです。
+
+$ agent meta a1 set
+refused: KEY を付けてください。
+
+$ agent meta a1 set role
+refused: VALUE を付けてください。
+
+$ agent meta a1 unset role
+{"command":{"agent":"a1","key":"role","op":"unset","verb":"agent-meta"},"json":false}
+
+$ agent meta a1 unset role x
+refused: "x" は余分です。外してください。
+
+$ agent meta a1 unset
+refused: KEY を付けてください。
+
+$ agent meta a1 get role
+refused: agent meta のあとには <agent>、<agent> set KEY VALUE、<agent> unset KEY のどれかを付けてください。
+
+$ agent meta
+refused: <agent> を付けてください。
+
+$ agent read a1
+{"command":{"agent":"a1","verb":"agent-read"},"json":false}
+
+$ agent read a1 --last 5
+{"command":{"agent":"a1","last":5,"verb":"agent-read"},"json":false}
+
+$ agent read a1 --last 0
+refused: --last には 1 から 1000 の数を渡してください。
+
+$ agent read a1 --last 1001
+refused: --last には 1 から 1000 の数を渡してください。
+
+$ agent read a1 --last five
+refused: --last には整数を渡してください。
+
+$ agent read a1 --last -3
+refused: --last には整数を渡してください。
+
+$ agent read a1 --since c12 --full
+{"command":{"agent":"a1","full":true,"since":"c12","verb":"agent-read"},"json":false}
+
+$ agent read a1 --entry e1
+{"command":{"agent":"a1","entry":"e1","verb":"agent-read"},"json":false}
+
+$ agent read a1 --entry e1 --full
+refused: --entry は 1 つの項目の全体を読むので、--last、--since、--full は付けられません。
+
+$ agent read a1 --entry e1 --last 3
+refused: --entry は 1 つの項目の全体を読むので、--last、--since、--full は付けられません。
+
+$ agent read a1 --last 1 --last 2
+refused: --last が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください。
+
+$ agent read a1 --last
+refused: --last に値を渡してください。
+
+$ agent read
+refused: <agent> を付けてください。
+
+$ agent send a1 --text hello
+{"command":{"agent":"a1","text":"hello","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text -
+(stdin)
+{"command":{"agent":"a1","text":"piped","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text='two words'
+{"command":{"agent":"a1","text":"two words","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text '-v is a flag'
+{"command":{"agent":"a1","text":"-v is a flag","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text '{"a":1}'
+{"command":{"agent":"a1","text":"{\"a\":1}","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text --force=yes
+{"command":{"agent":"a1","text":"--force=yes","verb":"agent-send"},"json":false}
+
+$ agent send a1 --text ''
+{"command":{"agent":"a1","text":"","verb":"agent-send"},"json":false}
+
+$ agent send a1 hello
+refused: "hello" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell agent send <a> --text <t>|-
+
+$ agent send a1
+refused: --text を付けてください: devhub --tell agent send <a> --text <t>|-
+
+$ agent send --text hello
+refused: <agent> を付けてください。
+
+$ agent send a1 --text a --text b
+refused: --text が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください。
+
+$ agent send a1 --meta a=b
+refused: --meta はこのコマンドには付けられません。--meta KEY=VALUE を付けるのは、始めるエージェントに印を付ける agent new、issue assign と、印で絞る agent list、session list です (動いているエージェントの印は agent meta で変えます)。task new などタスクのコマンドには要りません。リーダーの側から始めたエージェントの parent は DevHub が付けます。
+
+$ agent interrupt a1
+{"command":{"agent":"a1","verb":"agent-interrupt"},"json":false}
+
+$ agent interrupt
+refused: <agent> を付けてください。
+
+$ agent ask a1 --text 'which file?'
+{"command":{"agent":"a1","text":"which file?","verb":"agent-ask"},"json":false}
+
+$ agent ask a1 --text -
+(stdin)
+{"command":{"agent":"a1","text":"piped","verb":"agent-ask"},"json":false}
+
+$ agent ask a1
+refused: --text に質問を付けてください: devhub --tell agent ask <a> --text <q>|-
+
+$ agent goal a1 --text 'pass the tests'
+{"command":{"action":"set","agent":"a1","text":"pass the tests","verb":"agent-goal"},"json":false}
+
+$ agent goal a1 --text - --budget 5000
+(stdin)
+{"command":{"action":"set","agent":"a1","budget":5000,"text":"piped","verb":"agent-goal"},"json":false}
+
+$ agent goal a1 pause
+{"command":{"action":"pause","agent":"a1","verb":"agent-goal"},"json":false}
+
+$ agent goal a1 resume
+{"command":{"action":"resume","agent":"a1","verb":"agent-goal"},"json":false}
+
+$ agent goal a1 clear
+{"command":{"action":"clear","agent":"a1","verb":"agent-goal"},"json":false}
+
+$ agent goal a1 stop
+refused: "stop" は分かりません。目標は --text で渡してください: devhub --tell agent goal <a> --text <t>|- [--budget <n>] か devhub --tell agent goal <a> pause|resume|clear
+
+$ agent goal a1 pause --text x
+refused: pause には --text も --budget も付けられません。
+
+$ agent goal a1 pause --budget 1
+refused: pause には --text も --budget も付けられません。
+
+$ agent goal a1 --budget 1
+refused: --text に目標を付けてください: devhub --tell agent goal <a> --text <t>|- [--budget <n>] か devhub --tell agent goal <a> pause|resume|clear
+
+$ agent goal a1 --text x --budget 0
+refused: --budget には 1 から 9007199254740991 の数を渡してください。
+
+$ agent goal a1 pause now
+refused: "now" は余分です。目標は --text で渡してください: devhub --tell agent goal <a> --text <t>|- [--budget <n>] か devhub --tell agent goal <a> pause|resume|clear
+
+$ agent goal
+refused: <agent> を付けてください: devhub --tell agent goal <a> --text <t>|- [--budget <n>] か devhub --tell agent goal <a> pause|resume|clear
+
+$ agent loop a1 --every 10m --text 'look at the build'
+{"command":{"action":"set","agent":"a1","every":600000,"text":"look at the build","verb":"agent-loop"},"json":false}
+
+$ agent loop a1 --every 1d --times 3 --text -
+(stdin)
+{"command":{"action":"set","agent":"a1","every":86400000,"text":"piped","times":3,"verb":"agent-loop"},"json":false}
+
+$ agent loop --every 45m --times 1 --text x
+{"command":{"action":"set","every":2700000,"text":"x","times":1,"verb":"agent-loop"},"json":false}
+
+$ agent loop a1 --text x
+{"command":{"action":"set","agent":"a1","text":"x","verb":"agent-loop"},"json":false}
+
+$ agent loop a1 pause
+{"command":{"action":"pause","agent":"a1","verb":"agent-loop"},"json":false}
+
+$ agent loop resume
+{"command":{"action":"resume","verb":"agent-loop"},"json":false}
+
+$ agent loop a1 stop
+{"command":{"action":"stop","agent":"a1","verb":"agent-loop"},"json":false}
+
+$ agent loop next 20m
+{"command":{"action":"next","every":1200000,"verb":"agent-loop"},"json":false}
+
+$ agent loop a1 next 20m
+{"command":{"action":"next","agent":"a1","every":1200000,"verb":"agent-loop"},"json":false}
+
+$ agent loop a1 next
+refused: next には次に来るまでの間隔を 1 つ続けてください (例: devhub --tell agent loop next 20m): devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent loop next soon
+refused: "soon" は間隔として読めません。5m、2h、1d のように書いてください。
+
+$ agent loop a1 --every soon --text x
+refused: "soon" は間隔として読めません。5m、2h、1d のように書いてください。
+
+$ agent loop a1 --every 10m
+refused: --text に繰り返す指示を付けてください: devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent loop a1 stop --text x
+refused: stop には --text、--every、--times を付けられません: devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent loop a1 clear
+refused: "clear" は分かりません。指示は --text で渡してください: devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent loop stop now
+refused: "now" は余分です: devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent loop
+refused: --text に繰り返す指示を付けてください: devhub --tell agent loop [<a>] [--every <d>] [--times <n>] --text <t>|- か devhub --tell agent loop [<a>] pause|resume|stop|next <d>
+
+$ agent requests a1
+{"command":{"agent":"a1","verb":"agent-requests"},"json":false}
+
+$ agent answer a1 r1 --option 2
+{"command":{"agent":"a1","options":[2],"request":"r1","verb":"agent-answer"},"json":false}
+
+$ agent answer a1 r1 --option 1 --option 3 --text 'my words'
+{"command":{"agent":"a1","options":[1,3],"request":"r1","text":"my words","verb":"agent-answer"},"json":false}
+
+$ agent answer a1 r1 --text -
+(stdin)
+{"command":{"agent":"a1","options":[],"request":"r1","text":"piped","verb":"agent-answer"},"json":false}
+
+$ agent answer a1 r1 --text=-
+(stdin)
+{"command":{"agent":"a1","options":[],"request":"r1","text":"piped","verb":"agent-answer"},"json":false}
+
+$ agent answer a1 r1 --option 0
+refused: --option には 1 から 100 の数を渡してください。
+
+$ agent answer a1 r1 --option two
+refused: --option には整数を渡してください。
+
+$ agent answer a1 r1
+refused: agent answer には --option <n> か --text <t> を付けてください (または各質問の前に --q <question>)。
+
+$ agent answer a1
+refused: <request> を付けてください。
+
+$ agent answer
+refused: <agent> <request> を付けてください。
+
+$ agent answer a1 r1 --allow
+refused: --allow と --deny はオプションではありません。許可の確認には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。
+
+$ agent answer a1 r1 --deny
+refused: --allow と --deny はオプションではありません。許可の確認には選択肢の番号 (--option <n>、agent requests の番号) で答え、答えるのはマスターの答えを渡すリーダーだけです。
+
+$ agent answer a1 r1 --text a --text b
+refused: --text が 2 回以上あります。1 回にしてください。
+
+$ agent answer a1 r1 --q 1 --option 1 --q Header --option 2 --option 3 --text other
+{"command":{"agent":"a1","options":[],"questions":[{"options":[1],"question":"1"},{"options":[2,3],"question":"Header","text":"other"}],"request":"r1","verb":"agent-answer"},"json":false}
+
+$ agent answer a1 r1 --q 1
+refused: --q 1 の後に --option <n> か --text <t> を付けてください。
+
+$ agent answer a1 r1 --option 1 --q 1 --option 2
+refused: --q を使うときは、--option と --text をそれぞれの質問の --q の後に置いてください。
+
+$ agent answer a1 r1 --q 1 --text a --text b
+refused: --q 1 に --text が 2 回以上あります。1 回にしてください。
+
+$ agent answer a1 r1 --q
+refused: --q に値を渡してください。
+
+$ agent answer a1 r1 yes
+refused: yes はここでは使えないオプションです。
+
+$ agent answer a1 r1 -- --option 1
+refused: -- はここでは使えないオプションです。
+
+$ agent forward a1 r1
+{"command":{"agent":"a1","request":"r1","verb":"agent-forward"},"json":false}
+
+$ agent forward a1 r1 --note 'only the master knows'
+{"command":{"agent":"a1","note":"only the master knows","request":"r1","verb":"agent-forward"},"json":false}
+
+$ agent forward a1 r1 --note -
+(stdin)
+{"command":{"agent":"a1","note":"piped","request":"r1","verb":"agent-forward"},"json":false}
+
+$ agent forward a1
+refused: <request> を付けてください。
+
+$ agent wait a1
+{"command":{"agent":"a1","timeoutSeconds":300,"until":"any","verb":"agent-wait"},"json":false}
+
+$ agent wait a1 --until idle --timeout 30
+{"command":{"agent":"a1","timeoutSeconds":30,"until":"idle","verb":"agent-wait"},"json":false}
+
+$ agent wait a1 --until done
+refused: --until には idle、waiting、any のどれかを渡してください。
+
+$ agent wait a1 --timeout 601
+refused: --timeout には 1 から 600 の数を渡してください。
+
+$ agent wait a1 --workspace w1
+refused: --workspace は --any か --all と一緒に使ってください。
+
+$ agent wait a1 a2
+refused: "a2" は余分です。外してください。
+
+$ agent wait
+refused: <agent> を付けてください。
+
+$ agent wait --any
+{"command":{"agents":[],"mode":"any","timeoutSeconds":300,"until":"any","verb":"agent-wait-many"},"json":false}
+
+$ agent wait --any a1 a2 --workspace ./app --until waiting
+{"command":{"agents":["a1","a2"],"mode":"any","timeoutSeconds":300,"until":"waiting","verb":"agent-wait-many","workspace":"/work/app"},"json":false}
+
+$ agent wait --all --timeout 60
+{"command":{"agents":[],"mode":"all","timeoutSeconds":60,"until":"any","verb":"agent-wait-many"},"json":false}
+
+$ agent wait --any --all
+refused: --any と --all は一緒に使えません。どちらかにしてください。
+
+$ agent wait-background
+{"command":{"name":"wait_background","verb":"decoy"},"json":false}
+
+$ agent wait-background a1 --bogus
+{"command":{"name":"wait_background","verb":"decoy"},"json":false}
+
+$ agent stop a1
+{"command":{"agent":"a1","verb":"agent-stop"},"json":false}
+
+$ agent stop
+refused: <agent> を付けてください。
+
+$ agent restart a1
+{"command":{"agent":"a1","verb":"agent-restart"},"json":false}
+
+$ agent restart a1 --profile codex
+{"command":{"agent":"a1","profile":"codex","verb":"agent-restart"},"json":false}
+
+$ agent restart a1 --profile
+refused: --profile に値を渡してください。
+
+$ agent resume s1
+{"command":{"session":"s1","verb":"agent-resume"},"json":false}
+
+$ agent resume %12 --prompt -
+(stdin)
+{"command":{"prompt":"piped","session":"%12","verb":"agent-resume"},"json":false}
+
+$ agent resume %12 --profile codex --model gpt --workspace ~/src/app --name Back
+{"command":{"model":"gpt","name":"Back","profile":"codex","session":"%12","verb":"agent-resume","workspace":"/home/user/src/app"},"json":false}
+
+$ agent resume
+refused: <session|agent|subject> を付けてください。
+
+$ agent resume s1 --folder /src
+refused: --folder はここでは使えないオプションです。
+
+$ session
+refused: session のあとには list か meta を付けてください。形は次のとおりです:
+  session list [--workspace <w> | --all] [--profile <p>]
+           [--limit <n>] [--meta KEY=VALUE]...
+  session meta <session> [--workspace <w>] [--profile <p>]
+               [set <key> <value> | unset <key>]
+
+$ session show
+refused: session のあとには list か meta を付けてください ("show" ではなく)。形は次のとおりです:
+  session list [--workspace <w> | --all] [--profile <p>]
+           [--limit <n>] [--meta KEY=VALUE]...
+  session meta <session> [--workspace <w>] [--profile <p>]
+               [set <key> <value> | unset <key>]
+
+$ session list
+{"command":{"limit":20,"verb":"session-list"},"json":false}
+
+$ session list --all --limit 5
+{"command":{"all":true,"limit":5,"verb":"session-list"},"json":false}
+
+$ session list --workspace ./app --profile claude --meta role=reviewer
+{"command":{"limit":20,"meta":[{"key":"role","value":"reviewer"}],"profile":"claude","verb":"session-list","workspace":"/work/app"},"json":false}
+
+$ session list --all --workspace w1
+refused: --workspace と --all は別の場所を指します。どちらかにしてください。
+
+$ session list --limit 0
+refused: --limit には 1 から 200 の数を渡してください。
+
+$ session list --limit 201
+refused: --limit には 1 から 200 の数を渡してください。
+
+$ session list x
+refused: "x" は余分です。外してください。
+
+$ session meta s1
+{"command":{"op":"list","session":"s1","verb":"session-meta"},"json":false}
+
+$ session meta s1 --workspace ./app --profile claude
+{"command":{"op":"list","profile":"claude","session":"s1","verb":"session-meta","workspace":"/work/app"},"json":false}
+
+$ session meta s1 --workspace w1 set role reviewer
+{"command":{"key":"role","op":"set","session":"s1","value":"reviewer","verb":"session-meta","workspace":"w1"},"json":false}
+
+$ session meta s1 set note two words
+{"command":{"key":"note","op":"set","session":"s1","value":"two words","verb":"session-meta"},"json":false}
+
+$ session meta s1 set 1bad x
+refused: "1bad" はメタデータのキーにできません。キーは英字で始め、英数字・'_'・'.'・'-' で 32 文字までです。
+
+$ session meta s1 set role
+refused: VALUE を付けてください。
+
+$ session meta s1 set
+refused: KEY を付けてください。
+
+$ session meta s1 unset role
+{"command":{"key":"role","op":"unset","session":"s1","verb":"session-meta"},"json":false}
+
+$ session meta s1 unset role x
+refused: "x" は余分です。外してください。
+
+$ session meta s1 set role x --workspace w1
+refused: --workspace はここでは使えないオプションです。
+
+$ session meta
+refused: <session> を付けてください。
+
+$ session meta s1 s2
+refused: "s2" は余分です。外してください。
+
+$ group
+refused: group のあとには ask か show を付けてください。形は次のとおりです:
+  group ask <handle> [<handle>...]
+  group show [<w>]
+
+$ group ask codex-b claude-a
+{"command":{"handles":["codex-b","claude-a"],"verb":"group-ask"},"json":false}
+
+$ group ask
+refused: <handle> を付けてください: group ask <handle> [<handle>...]
+
+$ group show
+{"command":{"verb":"group-show"},"json":false}
+
+$ group show ./app
+{"command":{"verb":"group-show","workspace":"/work/app"},"json":false}
+
+$ group show w1 w2
+refused: "w2" は余分です。外してください。
+
+$ group list
+refused: group のあとには ask か show を付けてください ("list" ではなく)。形は次のとおりです:
+  group ask <handle> [<handle>...]
+  group show [<w>]
+
+$ issue
+refused: issue のあとには actions か assign を付けてください。形は次のとおりです:
+  issue actions
+  issue assign <url> --branch <name>|--root [--worktree] [--worktree-name <folder>]
+               --profile <p> --action <id>|none
+               --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
+               [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+               [--task <t> --primary|--secondary] [--offline] [--model <m>]
+               ([] 以外は必須)
+  issue assign <url> --branch <name>|--root --editor-only
+               [--repo <github-url>] [--workspace <w>] [--offline]
+
+$ issue show
+refused: issue のあとには actions か assign を付けてください ("show" ではなく)。形は次のとおりです:
+  issue actions
+  issue assign <url> --branch <name>|--root [--worktree] [--worktree-name <folder>]
+               --profile <p> --action <id>|none
+               --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
+               [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
+               [--task <t> --primary|--secondary] [--offline] [--model <m>]
+               ([] 以外は必須)
+  issue assign <url> --branch <name>|--root --editor-only
+               [--repo <github-url>] [--workspace <w>] [--offline]
+
+$ issue actions
+{"command":{"verb":"issue-actions"},"json":false}
+
+$ issue actions x
+refused: "x" は余分です。外してください。
+
+$ issue assign https://github.com/o/app/issues/1 --branch b --profile claude --action fix --managed
+{"command":{"action":"fix","branch":"b","editorOnly":false,"managed":true,"place":"worktree","profile":"claude","url":"https://github.com/o/app/issues/1","verb":"issue-assign"},"json":false}
+
+$ issue assign https://github.com/o/app/issues/1 --root --editor-only --offline
+{"command":{"editorOnly":true,"offline":true,"place":"root","url":"https://github.com/o/app/issues/1","verb":"issue-assign"},"json":false}
+
+$ issue assign https://github.com/o/app/issues/1 --branch b --worktree-name app_b --profile p --action none --unmanaged --repo https://github.com/o/app --workspace ./app --name N --prompt - --meta role=x --model opus
+(stdin)
+{"command":{"action":"none","branch":"b","editorOnly":false,"managed":false,"meta":[{"key":"role","value":"x"}],"model":"opus","name":"N","place":"worktree","profile":"p","prompt":"piped","repo":"https://github.com/o/app","url":"https://github.com/o/app/issues/1","verb":"issue-assign","workspace":"/work/app","worktreeName":"app_b"},"json":false}
+
+$ issue assign https://github.com/o/app/issues/1 --branch b --profile p --action fix --managed --task 12 --secondary
+{"command":{"action":"fix","branch":"b","editorOnly":false,"managed":true,"place":"worktree","profile":"p","role":"secondary","task":12,"url":"https://github.com/o/app/issues/1","verb":"issue-assign"},"json":false}
+
+$ issue assign https://github.com/o/app/issues/1 --branch b --managed --task 12
+refused: issue assign --task には --primary か --secondary を付けてください: --primary は主担当にし (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は主担当の横に付けます (並行の検証役など)。
+
+$ issue assign https://github.com/o/app/issues/1 --root --worktree
+refused: --root と --worktree は一緒に使えません。どちらかにしてください。
+
+$ issue assign https://github.com/o/app/issues/1 --prompt-extra -
+refused: --prompt-extra はなくなりました。始めたエージェントに伝える言葉は --prompt <text>|- に 1 つにまとめて渡してください。
+
+$ issue assign https://github.com/o/app/issues/1 --prompt a --prompt-extra b
+refused: --prompt-extra はなくなりました。始めたエージェントに伝える言葉は --prompt <text>|- に 1 つにまとめて渡してください。
+
+$ issue assign
+refused: <url> を付けてください。
+
+$ issue assign u1 u2
+refused: "u2" は余分です。外してください。
+
+$ issue assign u1 --tier high
+refused: --tier はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。
+
+$ browser
+refused: browser のあとには navigate、navigate-back、navigate-forward、reload、snapshot、click、type、press-key、hover、drag、select-option、fill-form、wait-for、tabs、take-screenshot、evaluate、console-messages、network-requests、handle-dialog、file-upload、downloads、close、ask、logins、fill-login、fill-secret、status、log、cdp-endpoint、run のどれかを付けてください。形は次のとおりです:
+  browser navigate <url> [--tab N]
+  browser navigate-back [--tab N]
+  browser navigate-forward [--tab N]
+  browser reload [--tab N]
+  browser snapshot [--tab N]
+  browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
+                [--modifiers Shift,Alt] [--tab N]
+  browser type --ref e5 --text <text>|- [--element …] [--submit] [--slowly] [--tab N]
+  browser press-key <key> [--tab N]
+  browser hover --ref e6 [--element …] [--tab N]
+  browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …] [--tab N]
+  browser select-option --ref e7 --value a [--value b] [--element …] [--tab N]
+  browser fill-form --fields <json>|- [--tab N]
+  browser wait-for [--time S] [--text <t>|-] [--text-gone T] [--load] [--handed-back] [--tab N]
+  browser tabs list
+  browser tabs new [<url>] [--incognito | --container <name>] [--background]
+  browser tabs select <index>
+  browser tabs close [<index>]
+  browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page] [--tab N]
+  browser evaluate --function <js>|- [--ref e6 --element …] [--tab N]
+  browser console-messages [--tab N]
+  browser network-requests [--tab N]
+  browser handle-dialog --accept|--dismiss [--prompt-text T] [--tab N]
+  browser file-upload --path F [--path G] [--ref e9] [--tab N]
+  browser downloads
+  browser close [--tab N]
+  browser ask --text <text>|-
+  browser logins [--tab N]
+  browser fill-login [--user <id>] [--username-ref e3] [--password-ref e5] [--otp] [--tab N]
+  browser fill-secret --ref e7 [--element …] <reference> [--tab N]
+  browser status
+  browser log
+  browser cdp-endpoint
+  browser run <script.js>|- [--timeout <ms>]
+
+$ browser navigate http://localhost:5173/
+{"command":{"cwd":"/work","url":"http://localhost:5173/","verb":"browser-navigate"},"json":false}
+
+$ browser navigate-back
+{"command":{"cwd":"/work","verb":"browser-navigate-back"},"json":false}
+
+$ browser navigate-forward
+{"command":{"cwd":"/work","verb":"browser-navigate-forward"},"json":false}
+
+$ browser reload
+{"command":{"cwd":"/work","verb":"browser-reload"},"json":false}
+
+$ browser snapshot
+{"command":{"cwd":"/work","verb":"browser-snapshot"},"json":false}
+
+$ browser click --ref e1
+{"command":{"button":"left","cwd":"/work","double":false,"modifiers":[],"ref":"e1","verb":"browser-click"},"json":false}
+
+$ browser type --ref e1 --text go
+{"command":{"cwd":"/work","ref":"e1","slowly":false,"submit":false,"text":"go","verb":"browser-type"},"json":false}
+
+$ browser press-key Enter
+{"command":{"cwd":"/work","key":"Enter","verb":"browser-press-key"},"json":false}
+
+$ browser hover --ref e1
+{"command":{"cwd":"/work","ref":"e1","verb":"browser-hover"},"json":false}
+
+$ browser drag --start-ref e1 --end-ref e2
+{"command":{"cwd":"/work","endRef":"e2","startRef":"e1","verb":"browser-drag"},"json":false}
+
+$ browser select-option --ref e1 --value a
+{"command":{"cwd":"/work","ref":"e1","values":["a"],"verb":"browser-select-option"},"json":false}
+
+$ browser fill-form --fields '[{"name":"n","type":"textbox","ref":"e1","value":"v"}]'
+{"command":{"cwd":"/work","fields":[{"name":"n","ref":"e1","type":"textbox","value":"v"}],"verb":"browser-fill-form"},"json":false}
+
+$ browser wait-for --load
+{"command":{"cwd":"/work","handedBack":false,"load":true,"verb":"browser-wait-for"},"json":false}
+
+$ browser tabs
+{"command":{"cwd":"/work","verb":"browser-tabs-list"},"json":false}
+
+$ browser tabs new
+{"command":{"background":false,"cwd":"/work","incognito":false,"url":"about:blank","verb":"browser-tabs-new"},"json":false}
+
+$ browser tabs select 0
+{"command":{"cwd":"/work","index":0,"verb":"browser-tabs-select"},"json":false}
+
+$ browser tabs close
+{"command":{"cwd":"/work","verb":"browser-tabs-close"},"json":false}
+
+$ browser take-screenshot
+{"command":{"cwd":"/work","fullPage":false,"type":"png","verb":"browser-take-screenshot"},"json":false}
+
+$ browser evaluate --function '() => 1'
+{"command":{"cwd":"/work","function":"() => 1","verb":"browser-evaluate"},"json":false}
+
+$ browser console-messages
+{"command":{"cwd":"/work","verb":"browser-console-messages"},"json":false}
+
+$ browser network-requests
+{"command":{"cwd":"/work","verb":"browser-network-requests"},"json":false}
+
+$ browser handle-dialog --accept
+{"command":{"accept":true,"cwd":"/work","verb":"browser-handle-dialog"},"json":false}
+
+$ browser file-upload --path a.txt
+{"command":{"cwd":"/work","paths":["a.txt"],"verb":"browser-file-upload"},"json":false}
+
+$ browser downloads
+{"command":{"cwd":"/work","verb":"browser-downloads"},"json":false}
+
+$ browser close
+{"command":{"cwd":"/work","verb":"browser-close"},"json":false}
+
+$ browser ask --text go
+{"command":{"cwd":"/work","text":"go","verb":"browser-ask"},"json":false}
+
+$ browser logins
+{"command":{"cwd":"/work","verb":"browser-logins"},"json":false}
+
+$ browser fill-login
+{"command":{"cwd":"/work","otp":false,"verb":"browser-fill-login"},"json":false}
+
+$ browser fill-secret --ref e1 devhub://local/pin
+{"command":{"cwd":"/work","ref":"e1","reference":"devhub://local/pin","verb":"browser-fill-secret"},"json":false}
+
+$ browser status
+{"command":{"cwd":"/work","verb":"browser-status"},"json":false}
+
+$ browser log
+{"command":{"cwd":"/work","verb":"browser-log"},"json":false}
+
+$ browser cdp-endpoint
+{"command":{"cwd":"/work","verb":"browser-cdp-endpoint"},"json":false}
+
+$ browser run -
+(stdin)
+{"command":{"cwd":"/work","filename":"stdin","source":"piped\n","timeoutMs":60000,"verb":"browser-run"},"json":false}
+
+$ browser navigate
+refused: <url> を付けてください。
+
+$ browser type --ref e5 --text -
+(stdin)
+{"command":{"cwd":"/work","ref":"e5","slowly":false,"submit":false,"text":"piped","verb":"browser-type"},"json":false}
+
+$ browser fill-form --fields -
+(stdin)
+refused: --fields にはフィールドのリストを JSON で渡してください: [{"name", "type", "ref", "value"}, …]。
+
+$ browser fill-form --fields - --tab x
+refused: --tab にはタブの番号 (0 からの整数。browser tabs list で見られます) を渡してください。
+
+$ browser run script.js --timeout 1000
+(files) /work/script.js
+{"command":{"cwd":"/work","filename":"/work/script.js","source":"\u0000","timeoutMs":1000,"verb":"browser-run"},"json":false}
+
+$ browser ask --text 'Enter the code'
+{"command":{"cwd":"/work","text":"Enter the code","verb":"browser-ask"},"json":false}
+
+$ browser ask --text -
+(stdin)
+{"command":{"cwd":"/work","text":"piped","verb":"browser-ask"},"json":false}
+
+$ browser ask Enter the code
+refused: "Enter" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell browser ask --text <text>|-
+
+$ browser snapshot --bogus
+refused: --bogus はここでは使えないオプションです。
+
+$ browser fly
+refused: browser のあとには navigate、navigate-back、navigate-forward、reload、snapshot、click、type、press-key、hover、drag、select-option、fill-form、wait-for、tabs、take-screenshot、evaluate、console-messages、network-requests、handle-dialog、file-upload、downloads、close、ask、logins、fill-login、fill-secret、status、log、cdp-endpoint、run のどれかを付けてください ("fly" ではなく)。形は次のとおりです:
+  browser navigate <url> [--tab N]
+  browser navigate-back [--tab N]
+  browser navigate-forward [--tab N]
+  browser reload [--tab N]
+  browser snapshot [--tab N]
+  browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
+                [--modifiers Shift,Alt] [--tab N]
+  browser type --ref e5 --text <text>|- [--element …] [--submit] [--slowly] [--tab N]
+  browser press-key <key> [--tab N]
+  browser hover --ref e6 [--element …] [--tab N]
+  browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …] [--tab N]
+  browser select-option --ref e7 --value a [--value b] [--element …] [--tab N]
+  browser fill-form --fields <json>|- [--tab N]
+  browser wait-for [--time S] [--text <t>|-] [--text-gone T] [--load] [--handed-back] [--tab N]
+  browser tabs list
+  browser tabs new [<url>] [--incognito | --container <name>] [--background]
+  browser tabs select <index>
+  browser tabs close [<index>]
+  browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page] [--tab N]
+  browser evaluate --function <js>|- [--ref e6 --element …] [--tab N]
+  browser console-messages [--tab N]
+  browser network-requests [--tab N]
+  browser handle-dialog --accept|--dismiss [--prompt-text T] [--tab N]
+  browser file-upload --path F [--path G] [--ref e9] [--tab N]
+  browser downloads
+  browser close [--tab N]
+  browser ask --text <text>|-
+  browser logins [--tab N]
+  browser fill-login [--user <id>] [--username-ref e3] [--password-ref e5] [--otp] [--tab N]
+  browser fill-secret --ref e7 [--element …] <reference> [--tab N]
+  browser status
+  browser log
+  browser cdp-endpoint
+  browser run <script.js>|- [--timeout <ms>]
+
+$ browser tabs new --tab 1
+refused: --tab を取るのは、1 つのタブに働く browser の動詞だけです。タブを選ぶ・閉じるなら tabs select <index>、tabs close <index> と番号で、run なら先に tabs select <index> で選び、ask なら頼む文に書いてください。ブラウザ全体について答えるもの (status、log、downloads、tabs list、cdp-endpoint) には要りません。
+
+$ browser resize 800 600
+refused: browser resize はなくなりました。ブラウザの大きさはマスターのペーンの大きさで、DevHub はエージェントのためには変えません。別の幅で見るには、その幅を前提に browser evaluate するか、マスターに頼んでください。
+
+$ browser handle-dialog --dismiss --prompt-text x
+refused: --prompt-text はダイアログに入れて受け入れる言葉です。--accept と一緒に付けてください (--dismiss は何も渡しません)。
+
+$ pane list
+{"command":{"cwd":"/work","verb":"pane-read","words":["list"]},"json":false}
+
+$ pane split right
+{"command":{"cwd":"/work","verb":"pane","words":["split","right"]},"json":false}
+
+$ pane split sideways
+refused: pane: direction: "sideways" は "left"、"right"、"up"、"down" のいずれかではありません
+
+$ pane asks
+{"command":{"cwd":"/work","verb":"pane-read","words":["asks"]},"json":false}
+
+$ pane
+refused: pane: pane の action（"list"、"split"、"tab"、"focus"、"go"、"move"、"swap"、"rotate"、"resize"、"equalize"、"fix"、"switch"、"detach"、"broadcast"、"zoom"、"close"、"show"、"share"、"access"、"asks"、"answer"）を指定してください
+
+$ pane --help
+(help)
+
+$ term type self '[ -f x ] && make'
+{"command":{"cwd":"/work","verb":"term","words":["type","self","[ -f x ] && make"]},"json":false}
+
+$ term type self -
+(stdin)
+{"command":{"cwd":"/work","stdin":"piped\n","verb":"term","words":["type","self","-"]},"json":false}
+
+$ term type self -- -
+{"command":{"cwd":"/work","verb":"term","words":["type","self","--","-"]},"json":false}
+
+$ term --workspace w capture self
+{"command":{"cwd":"/work","verb":"term-read","words":["--workspace","w","capture","self"]},"json":false}
+
+$ term capture self --lines x
+refused: term: --lines: x は 1 以上の整数ではありません
+
+$ term keys self [
+{"command":{"cwd":"/work","verb":"term","words":["keys","self","["]},"json":false}
+
+$ term wait self --text='\d+ passed'
+{"command":{"cwd":"/work","verb":"term-read","words":["wait","self","--text=\\d+ passed"]},"json":false}
+
+$ term run -- make -j4
+{"command":{"cwd":"/work","verb":"term","words":["run","--","make","-j4"]},"json":false}
+
+$ term
+refused: term: term の action（"type"、"keys"、"paste"、"capture"、"wait"、"run"、"signal"）を指定してください
+
+$ term fly self
+refused: term: action: fly は "type"、"keys"、"paste"、"capture"、"wait"、"run"、"signal" のいずれでもありません
+
+$ command
+refused: command のあとには list を付けてください。形は次のとおりです:
+  command list
+
+$ command list
+{"command":{"verb":"command-list"},"json":false}
+
+$ command list x
+refused: "x" は余分です。外してください。
+
+$ command run
+refused: command のあとには list を付けてください ("run" ではなく)。形は次のとおりです:
+  command list
+
+$ secrets
+refused: secrets のあとには set、list、refs、logins、exec、askpass、approve、log、migrate、delete のどれかを付けてください。形は次のとおりです:
+  secrets set <reference>
+  secrets list [<namespace>]
+  secrets refs
+  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...
+  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]
+  secrets logins remove <reference>
+  secrets logins list [--origin <origin>]
+  secrets exec [--env <VAR>=<reference>]... [--stdin <reference>]
+        -- <program> [<arg>...]
+  secrets askpass [--] <prompt>
+  secrets approve [<request> [--user <id>]]
+  secrets log
+  secrets migrate
+  secrets delete <reference>
+
+$ secrets show
+refused: secrets のあとには set、list、refs、logins、exec、askpass、approve、log、migrate、delete のどれかを付けてください ("show" ではなく)。形は次のとおりです:
+  secrets set <reference>
+  secrets list [<namespace>]
+  secrets refs
+  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...
+  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]
+  secrets logins remove <reference>
+  secrets logins list [--origin <origin>]
+  secrets exec [--env <VAR>=<reference>]... [--stdin <reference>]
+        -- <program> [<arg>...]
+  secrets askpass [--] <prompt>
+  secrets approve [<request> [--user <id>]]
+  secrets log
+  secrets migrate
+  secrets delete <reference>
+
+$ secrets set devhub://local/api-key
+(stdin)
+{"command":{"ref":"devhub://local/api-key","value":"piped","verb":"secrets-set"},"json":false}
+
+$ secrets set local/api-key
+refused: "local/api-key" はシークレットの参照ではありません。参照は devhub://<名前空間>/<名前> (DevHub の保存先。名前空間と名前はどちらも英小文字・数字・. _ - で 64 文字まで) か、op://<保管庫>/<項目>/<フィールド> (1Password) のどちらかで書きます。
+
+$ secrets set
+refused: <reference> を付けてください。
+
+$ secrets set devhub://local/api-key abc
+refused: "abc" は余分です。外してください。
+
+$ secrets list
+{"command":{"verb":"secrets-list"},"json":false}
+
+$ secrets list local
+{"command":{"namespace":"local","verb":"secrets-list"},"json":false}
+
+$ secrets list 'Not A Name'
+refused: "Not A Name" は名前空間に使えません: 英小文字・数字・. _ - で、先頭は英小文字か数字、64 文字までです。
+
+$ secrets list a b
+refused: "b" は余分です。外してください。
+
+$ secrets delete devhub://local/api-key
+{"command":{"ref":"devhub://local/api-key","verb":"secrets-delete"},"json":false}
+
+$ secrets delete
+refused: <reference> を付けてください。
+
+$ secrets refs
+{"command":{"verb":"secrets-refs"},"json":false}
+
+$ secrets refs x
+refused: "x" は余分です。外してください。
+
+$ secrets migrate
+{"command":{"verb":"secrets-migrate"},"json":false}
+
+$ secrets log
+{"command":{"verb":"secrets-log"},"json":false}
+
+$ secrets log --last 3
+refused: --last はここでは使えないオプションです。
+
+$ secrets logins
+refused: secrets logins のあとには add、edit、remove、list のどれかを付けてください。形は次のとおりです:
+  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...
+  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]
+  secrets logins remove <reference>
+  secrets logins list [--origin <origin>]
+
+$ secrets logins show
+refused: secrets logins のあとには add、edit、remove、list のどれかを付けてください ("show" ではなく)。形は次のとおりです:
+  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...
+  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]
+  secrets logins remove <reference>
+  secrets logins list [--origin <origin>]
+
+$ secrets logins add devhub://web/example --origin https://a.example.test --origin https://b.example.test --user alice --hint 'for tests'
+(stdin)
+{"command":{"hints":["for tests"],"origins":["https://a.example.test","https://b.example.test"],"ref":"devhub://web/example","user":"alice","value":"piped","verb":"secrets-logins-add"},"json":false}
+
+$ secrets logins add devhub://web/example --user alice
+refused: logins add には --origin <オリジン> (1 つ以上) と --user <ID> を付け、パスワードを標準入力から渡してください: devhub --tell secrets logins add devhub://web/example-admin --origin https://console.example.test --user alice@example.test --hint "管理者のテスト用 ID" < password.txt
+
+$ secrets logins add devhub://web/example --origin https://a.example.test
+refused: logins add には --origin <オリジン> (1 つ以上) と --user <ID> を付け、パスワードを標準入力から渡してください: devhub --tell secrets logins add devhub://web/example-admin --origin https://console.example.test --user alice@example.test --hint "管理者のテスト用 ID" < password.txt
+
+$ secrets logins add web --origin https://a.example.test --user alice
+refused: "web" はシークレットの参照ではありません。参照は devhub://<名前空間>/<名前> (DevHub の保存先。名前空間と名前はどちらも英小文字・数字・. _ - で 64 文字まで) か、op://<保管庫>/<項目>/<フィールド> (1Password) のどちらかで書きます。
+
+$ secrets logins add
+refused: <reference> を付けてください。
+
+$ secrets logins edit devhub://web/example --user bob
+{"command":{"password":false,"ref":"devhub://web/example","user":"bob","verb":"secrets-logins-edit"},"json":false}
+
+$ secrets logins edit devhub://web/example --origin https://a.example.test --hint h --password
+(stdin)
+{"command":{"hints":["h"],"origins":["https://a.example.test"],"password":true,"ref":"devhub://web/example","value":"piped","verb":"secrets-logins-edit"},"json":false}
+
+$ secrets logins edit devhub://web/example --no-hints
+{"command":{"hints":[],"password":false,"ref":"devhub://web/example","verb":"secrets-logins-edit"},"json":false}
+
+$ secrets logins edit devhub://web/example --no-hints --hint h
+refused: --no-hints (ヒントを消す) と --hint は一緒に付けられません。
+
+$ secrets logins edit devhub://web/example
+refused: logins edit には変えるものを付けてください: --origin (並べたものに置き換える)、--user、--hint (並べたものに置き換える)、--no-hints、--password (新しいパスワードを標準入力から)。
+
+$ secrets logins remove devhub://web/example
+{"command":{"ref":"devhub://web/example","verb":"secrets-logins-remove"},"json":false}
+
+$ secrets logins remove
+refused: <reference> を付けてください。
+
+$ secrets logins list
+{"command":{"verb":"secrets-logins-list"},"json":false}
+
+$ secrets logins list --origin https://a.example.test
+{"command":{"origin":"https://a.example.test","verb":"secrets-logins-list"},"json":false}
+
+$ secrets logins list x
+refused: "x" は余分です。外してください。
+
+$ secrets approve
+{"command":{"verb":"secrets-approve-waiting"},"json":false}
+
+$ secrets approve q1
+{"command":{"request":"q1","verb":"secrets-approve"},"json":false}
+
+$ secrets approve q1 --user alice@example.test
+{"command":{"request":"q1","user":"alice@example.test","verb":"secrets-approve"},"json":false}
+
+$ secrets approve --user alice@example.test
+refused: --user は承認する頼み (<request>) と一緒に付けてください: secrets approve q1 --user alice@example.test。
+
+$ secrets approve q1 q2
+refused: "q2" は余分です。外してください。
+
+$ secrets exec --env GITHUB_TOKEN=devhub://local/github -- gh api user
+{"command":{"argv":["gh","api","user"],"cwd":"/work","env":[{"name":"GITHUB_TOKEN","ref":"devhub://local/github"}],"verb":"secrets-exec"},"json":false}
+
+$ secrets exec --stdin devhub://local/header -- curl -H @- https://api.example.com/
+{"command":{"argv":["curl","-H","@-","https://api.example.com/"],"cwd":"/work","env":[],"stdin":"devhub://local/header","verb":"secrets-exec"},"json":false}
+
+$ secrets exec -- ls
+refused: secrets exec には、渡すシークレットを --env <VAR>=<参照> か --stdin <参照> で 1 つ以上付けてください: devhub --tell secrets exec [--env <VAR>=<reference>]... [--stdin <reference>] -- <program> [<arg>...]。シークレットの要らないプログラムは、secrets exec を使わずにそのまま実行してください。
+
+$ secrets exec --env GITHUB_TOKEN=devhub://local/github ls
+refused: secrets exec では、実行するプログラムを -- のあとに書いてください: devhub --tell secrets exec [--env <VAR>=<reference>]... [--stdin <reference>] -- <program> [<arg>...]。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/
+
+$ secrets exec --env 1X=devhub://local/github -- ls
+refused: --env "1X=devhub://local/github" は --env <VAR>=<参照> にしてください (VAR は英字か _ で始まる英数字と _、参照は [secrets] for_agents にあるもの。例: --env GITHUB_TOKEN=devhub://local/github-token)。
+
+$ secrets exec --env X -- ls
+refused: --env "X" は --env <VAR>=<参照> にしてください (VAR は英字か _ で始まる英数字と _、参照は [secrets] for_agents にあるもの。例: --env GITHUB_TOKEN=devhub://local/github-token)。
+
+$ secrets exec --env X=a --env X=b -- ls
+refused: --env の X が 2 回あります。1 つの変数には 1 つの参照にしてください。
+
+$ secrets exec --env X=a --
+refused: -- のあとに実行するプログラムを書いてください: devhub --tell secrets exec [--env <VAR>=<reference>]... [--stdin <reference>] -- <program> [<arg>...]。
+
+$ secrets exec ls -- ls
+refused: "ls" は -- の前には書けません。プログラムとその引数は -- のあとに書いてください: devhub --tell secrets exec [--env <VAR>=<reference>]... [--stdin <reference>] -- <program> [<arg>...]。
+
+$ secrets askpass 'alice@host.example.com'\''s password: '
+{"command":{"prompt":"alice@host.example.com's password: ","verb":"secrets-askpass"},"json":false}
+
+$ secrets askpass -- '-weird prompt: '
+{"command":{"prompt":"-weird prompt: ","verb":"secrets-askpass"},"json":false}
+
+$ secrets askpass
+refused: secrets askpass は ssh が SSH_ASKPASS として実行するもので、ssh の問いを 1 つ取ります: devhub --tell secrets askpass -- '<問い>'。エージェントの ssh には DevHub が設定済みなので、自分で実行する必要はありません。
+
+$ secrets askpass a b
+refused: secrets askpass は ssh が SSH_ASKPASS として実行するもので、ssh の問いを 1 つ取ります: devhub --tell secrets askpass -- '<問い>'。エージェントの ssh には DevHub が設定済みなので、自分で実行する必要はありません。
+
+$ agent-access a1
+{"command":{"agent":"a1","verb":"agent-access-show"},"json":false}
+
+$ agent-access a1 private=on ssh=off
+{"command":{"agent":"a1","set":[{"grant":"private","on":true},{"grant":"ssh","on":false}],"verb":"agent-access"},"json":false}
+
+$ agent-access a1 --settings
+{"command":{"agent":"a1","set":[],"settings":true,"verb":"agent-access"},"json":false}
+
+$ agent-access a1 private=off
+{"command":{"agent":"a1","set":[{"grant":"private","on":false}],"verb":"agent-access-take"},"json":false}
+
+$ agent-access a1 private
+refused: agent-access の "private" は <grant>=on か <grant>=off にしてください (<grant> は full_session、private、send_files、receive_files、fill_logins、secrets_for_programs、ssh、ask_agents)。
+
+$ agent-access a1 flying=on
+refused: agent-access の "flying=on" は <grant>=on か <grant>=off にしてください (<grant> は full_session、private、send_files、receive_files、fill_logins、secrets_for_programs、ssh、ask_agents)。
+
+$ agent-access a1 private=yes
+refused: agent-access の "private=yes" は <grant>=on か <grant>=off にしてください (<grant> は full_session、private、send_files、receive_files、fill_logins、secrets_for_programs、ssh、ask_agents)。
+
+$ agent-access
+refused: agent-access には <agent> を付けてください: 許可を見る・変えるエージェント (id、id の先頭、名前)。
+
+$ extensions
+refused: extensions のあとには list、update、forget のどれかを付けてください。形は次のとおりです:
+  extensions list
+  extensions update
+  extensions forget <owner/repo>
+
+$ extensions list
+{"command":{"verb":"extensions-list"},"json":false}
+
+$ extensions update
+{"command":{"verb":"extensions-update"},"json":false}
+
+$ extensions list x
+refused: "x" は余分です。外してください。
+
+$ extensions forget o/r
+{"command":{"repository":"o/r","verb":"extensions-forget"},"json":false}
+
+$ extensions forget o
+refused: o は owner/repo の形ではありません。
+
+$ extensions forget
+refused: <owner/repo> を付けてください。
+
+$ extensions add o/r
+refused: extensions のあとには list、update、forget のどれかを付けてください ("add" ではなく)。形は次のとおりです:
+  extensions list
+  extensions update
+  extensions forget <owner/repo>
+
+$ run refresh_repositories
+{"command":{"command":"refresh_repositories","verb":"run"},"json":false}
+
+$ run
+refused: <command-id> を付けてください。
+
+$ run a b
+refused: "b" は余分です。外してください。
+
+$ focus a1
+{"command":{"target":"a1","verb":"focus"},"json":false}
+
+$ focus orchestrator
+{"command":{"target":"orchestrator","verb":"focus"},"json":false}
+
+$ focus
+refused: <agent|workspace> を付けてください。
+
+$ link
+refused: link にはリンク先を付けてください: agent, workspace, file, task, escalation, orchestrator, session (例: link agent a1b2c3d4、link file src/app.ts:12)。
+
+$ link robot x
+refused: link にはリンク先を付けてください: agent, workspace, file, task, escalation, orchestrator, session (例: link agent a1b2c3d4、link file src/app.ts:12)。
+
+$ link agent a1
+{"command":{"kind":"agent","target":"a1","verb":"link"},"json":false}
+
+$ link agent
+refused: <agent> を付けてください。
+
+$ link workspace w1
+{"command":{"kind":"workspace","target":"w1","verb":"link"},"json":false}
+
+$ link file src/app.ts
+{"command":{"kind":"file","target":"/work/src/app.ts","verb":"link"},"json":false}
+
+$ link file src/app.ts:12
+{"command":{"kind":"file","line":12,"target":"/work/src/app.ts","verb":"link"},"json":false}
+
+$ link file src/app.ts:12:3
+{"command":{"column":3,"kind":"file","line":12,"target":"/work/src/app.ts","verb":"link"},"json":false}
+
+$ link file src/app.ts:0
+refused: 行と列は 1 から数えます。
+
+$ link task %12
+{"command":{"kind":"task","target":"12","verb":"link"},"json":false}
+
+$ link task twelve
+refused: "twelve" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ link escalation '!4'
+{"command":{"kind":"escalation","target":"4","verb":"link"},"json":false}
+
+$ link escalation four
+refused: "four" はエスカレーションの id ではありません (12 や #12 のように)。
+
+$ link orchestrator
+{"command":{"kind":"orchestrator","verb":"link"},"json":false}
+
+$ link orchestrator x
+refused: "x" は余分です。外してください。
+
+$ link session s1
+{"command":{"kind":"session","target":"s1","verb":"link"},"json":false}
+
+$ link agent a1 a2
+refused: "a2" は余分です。外してください。
+
+$ board
+{"command":{"verb":"board"},"json":false}
+
+$ board x
+refused: "x" は余分です。外してください。
+
+$ perf
+{"command":{"verb":"perf"},"json":false}
+
+$ perf x
+refused: "x" は余分です。外してください。
+
+$ debug keys
+{"command":{"verb":"debug-keys"},"json":false}
+
+$ debug
+refused: debug のあとには keys か cpu-profile を付けてください。形は次のとおりです:
+  debug keys
+  debug cpu-profile [seconds]
+
+$ debug mouse
+refused: debug のあとには keys か cpu-profile を付けてください ("mouse" ではなく)。形は次のとおりです:
+  debug keys
+  debug cpu-profile [seconds]
+
+$ debug -- keys
+refused: debug のあとには keys か cpu-profile を付けてください ("--" ではなく)。形は次のとおりです:
+  debug keys
+  debug cpu-profile [seconds]
+
+$ debug keys x
+refused: "x" は余分です。外してください。
+
+$ debug cpu-profile
+{"command":{"seconds":10,"verb":"debug-cpu-profile"},"json":false}
+
+$ debug cpu-profile 30
+{"command":{"seconds":30,"verb":"debug-cpu-profile"},"json":false}
+
+$ debug cpu-profile 121
+refused: cpu-profile には 1 から 120 の数を渡してください。
+
+$ debug cpu-profile ten
+refused: cpu-profile には整数を渡してください。
+
+$ debug cpu-profile 10 20
+refused: "20" は余分です。外してください。
+
+$ status %12
+{"command":{"ref":"%12","verb":"status"},"json":false}
+
+$ status o/app#1
+{"command":{"ref":"o/app#1","verb":"status"},"json":false}
+
+$ status
+refused: <task|item|agent> を付けてください。
+
+$ usage
+{"command":{"verb":"usage"},"json":false}
+
+$ usage --json
+{"command":{"json":true,"verb":"usage"},"json":true}
+
+$ usage claude
+refused: "claude" は余分です。外してください。
+
+$ usage --tokens
+{"command":{"by":"agent","cache":"raw","since":{"range":"window5h"},"verb":"usage-tokens"},"json":false}
+
+$ usage --by task
+{"command":{"by":"task","cache":"raw","since":{"range":"window5h"},"verb":"usage-tokens"},"json":false}
+
+$ usage --by agent --since 7d --cache weighted --json
+{"command":{"by":"agent","cache":"weighted","json":true,"since":{"range":"days7"},"verb":"usage-tokens"},"json":true}
+
+$ usage --by model --since 2026-11-12T00:00Z --until 2026-11-12T18:00Z
+{"command":{"by":"model","cache":"raw","since":{"at":1794441600000},"until":1794506400000,"verb":"usage-tokens"},"json":false}
+
+$ usage --by colour
+refused: --by には agent, task, workspace, role, model のどれかを渡してください (colour ではなく)。
+
+$ usage --cache none
+refused: --cache には raw か weighted を渡してください (none ではなく)。
+
+$ usage --since soon
+refused: --since には window、today、week、7d、期間 (90m、12h、3d)、日付 (2026-11-12、2026-11-12T09:00) のどれかを渡してください (soon ではなく)。
+
+$ usage --until 2026-11-12T18:00Z
+refused: --until は、期間か日付の --since と一緒に使ってください。
+
+$ usage --since 3d --until tonight
+refused: --until には日時 (2026-11-12T18:00) を渡してください (tonight ではなく)。
+
+$ usage --by task --by role
+refused: --by が 2 回以上あります。どの値を使うのか決められないので、1 回にしてください。
+
+$ notify --text done
+{"command":{"text":"done","verb":"notify"},"json":false}
+
+$ notify --text -
+(stdin)
+{"command":{"text":"piped","verb":"notify"},"json":false}
+
+$ notify done
+refused: "done" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell notify --text <t>|-
+
+$ notify
+refused: --text を付けてください: devhub --tell notify --text <t>|-
+
+$ sure
+refused: sure はなくなりました。ゲートはすぐ作られます (確認待ちはありません)。要らないゲートなら devhub --tell task gate remove <g> で外してください。
+
+$ bug new
+refused: bug はなくなり、trouble (困りごと) になりました。devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking] で上げ、開いているものは trouble list で見てください。
+
+$ attachment add shot.png
+refused: attachment はなくなりました。画像は見せるエスカレーションに添付してください: escalation new … --attach FILE[=CAPTION]。
+
+$ memo add x
+refused: memo はなくなりました (タスクにメモはありません)。
+
+$ review done 1
+refused: "review" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ card move o/app#1
+refused: "card" は --tell のサブコマンドではありません。devhub --tell help で確かめてください。
+
+$ escalation
+refused: escalation のあとには new、reraise、show、list、edit、screen、withdraw のどれかを付けてください。形は次のとおりです:
+  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
+                 [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]... [--no-visual-appropriate]
+  escalation new --task <t> --title <t> --body - [--step <s>]
+                 [--agent <a>]
+  escalation reraise <id>
+  escalation show <id> [--body]
+  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
+                [--cause <kind>]
+  escalation edit <id> [--title <t>] [--body <text>|- [--attach <file>[=<caption>]]... [--no-visual-appropriate]] [--agent <a>]
+  escalation screen <id> answer --text <words> --reason "<why>"
+  escalation screen <id> release --reason "<why>"
+  escalation withdraw <id> [--note <why>]
+
+$ escalation new --task 12 --title T --body B
+{"command":{"body":"B","kind":"question","links":[],"task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new --task %12 --title T --body - --option はい --option いいえ --link https://github.com/o/app/pull/2=PR --attach shot.png=画面 --agent a1
+(stdin)
+(files) /work/shot.png
+{"command":{"agent":"a1","attachments":[{"base64":"AA==","caption":"画面","kind":"file","path":"/work/shot.png"}],"body":"piped","kind":"question","linkLabels":{"https://github.com/o/app/pull/2":"PR"},"links":["https://github.com/o/app/pull/2"],"options":["はい","いいえ"],"task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new --task 12 --title T --body B --step review
+{"command":{"body":"B","kind":"approval","links":[],"step":"review","task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new --task 12 --title T --body B --event ci_failing --pr https://github.com/o/app/pull/2
+{"command":{"body":"B","kind":"suppress_event","links":[],"suppress":{"event":"ci_failing","pr":"https://github.com/o/app/pull/2"},"task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new --task 12 --title T --body B --event no_such_event
+refused: --event "no_such_event" は DevHub が知らせるイベントではありません。通知に出た名前 (ci_failing、review_comments、no_progress …) で指定してください。
+
+$ escalation new --task 12 --title T --body B --pr https://github.com/o/app/pull/2
+refused: --pr は --event で止める通知の pull request です。--event <その種類> も付けてください。
+
+$ escalation new --task 12 --title T --body B --step s --event ci_failing
+refused: --step と --event は一緒に使えません。エスカレーションで聞くのは 1 つ (工程の許しか、イベントの消音) です。どちらかにしてください。
+
+$ escalation new
+refused: 直すことが 3 つあります。すべて直してから上げ直してください:
+1. --title を付けてください。
+2. --task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking] で困りごとにしてください。
+3. --body を付けてください (Markdown、標準入力なら -)。
+
+$ escalation new --title T
+refused: 直すことが 2 つあります。すべて直してから上げ直してください:
+1. --task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking] で困りごとにしてください。
+2. --body を付けてください (Markdown、標準入力なら -)。
+
+$ escalation new --task 12 --title T --body B --no-visual-appropriate
+{"command":{"body":"B","kind":"question","links":[],"noVisualAppropriate":true,"task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new --task 12 --title T --body B --to-master
+{"command":{"name":"to_master","verb":"decoy"},"json":false}
+
+$ escalation new --task 12 --title T --body B --kind approval --review
+refused: --kind, --review は escalation new からなくなりました。エスカレーションは題、本文、ボタン (--option)、添付、リンクで、種類を名前で選びません: マスターに聞くことは escalation new --task N --title T --body - で上げる (N は自分のタスク) (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる)。要ることは本文にマスターがそのまま読めるように書き、--kind, --review を外して上げ直してください。
+
+$ escalation new --task 12 --title T --body B --branch b
+refused: --branch は escalation new からなくなりました。エスカレーションは題、本文、ボタン (--option)、添付、リンクで、種類を名前で選びません: マスターに聞くことは escalation new --task N --title T --body - で上げる (N は自分のタスク) (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる) (pull request の head は DevHub が自分で読みます)。要ることは本文にマスターがそのまま読めるように書き、--branch を外して上げ直してください。
+
+$ escalation new --task 12 --title T --body B --replaces 3
+refused: --replaces はなくなりました。上げたものは番が終わるまでタスクの下書きなので、置き換えるものはありません。下書きは escalation edit <id> --title <t> --body - で直し、取り下げたものは同じ文面のまま escalation reraise <id> で上げ直すか、文面を変えて escalation new で新しく上げてください。
+
+$ escalation new --task 12 --title T --body B --attach att-0a1b2c3d
+refused: att-0a1b2c3d: 添付の id はなくなりました。ファイルそのものを添付してください: --attach FILE[=CAPTION]
+
+$ escalation new --task 12 --title T --body B --attach =cap
+refused: --attach にはファイルを渡してください: --attach shot.png[=caption]
+
+$ escalation new --task 12 --title T --body B --link 'https://x.test/?a=b 検索結果'
+{"command":{"body":"B","kind":"question","linkLabels":{"https://x.test/?a=b":"検索結果"},"links":["https://x.test/?a=b"],"task":12,"title":"T","verb":"escalation-new"},"json":false}
+
+$ escalation new x --task 12
+refused: "x" は余分です。外してください。
+
+$ escalation edit 4 --title T
+{"command":{"id":4,"title":"T","verb":"escalation-edit"},"json":false}
+
+$ escalation edit 4 --body - --attach ./shot.png --no-visual-appropriate
+(stdin)
+(files) /work/shot.png
+{"command":{"attachments":[{"base64":"AA==","kind":"file","path":"/work/shot.png"}],"body":"piped","id":4,"noVisualAppropriate":true,"verb":"escalation-edit"},"json":false}
+
+$ escalation edit 4 --agent a1
+{"command":{"agent":"a1","id":4,"verb":"escalation-edit"},"json":false}
+
+$ escalation edit 4
+refused: escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、文面を変えるなら閉じてから escalation new で新しく上げてください。
+
+$ escalation edit 4 --attach shot.png --title T
+refused: --attach と --no-visual-appropriate は新しい本文 (--body <text>|-) と一緒に付けます: 添付は本文に ![説明](shot.png) で置くので、本文をまるごと書き直してください。
+
+$ escalation edit four --title T
+refused: "four" はエスカレーションの id ではありません (12 や #12 のように)。
+
+$ escalation show 4
+{"command":{"id":4,"verb":"escalation-show"},"json":false}
+
+$ escalation show '!4' --body
+{"command":{"body":true,"id":4,"verb":"escalation-show"},"json":false}
+
+$ escalation show
+refused: <id> を付けてください。
+
+$ escalation revise 4
+refused: escalation revise はなくなりました。取り下げたエスカレーションを同じ文面のまま上げ直すなら escalation reraise ID、文面を変えるなら (差し戻されたものも) escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (--step か --event (どちらか 1 つ)、--option、--link、--attach、--agent。--step・--event の問いはボタンが規則で決まるので --option は付けません (--option はただの問いのボタン)。タスクにエージェントがいれば、エージェントが上げるときは --agent <そのタスクのエージェント> で問いの元 (答えの届くエージェント) を名指します。リーダーが上げるときも要ります (メンバーが上げるときは、名指さなければ自分です))。前の本文の画像は、escalation show <id> --body に出るパスのまま本文に置けます。
+
+$ escalation reraise 4
+{"command":{"id":4,"verb":"escalation-reraise"},"json":false}
+
+$ escalation reraise 4 --title T
+refused: escalation reraise は文面を変えません: !4 を同じ文面のまま上げ直すだけです (--title、--body は付けない)。文面を変えるなら、上げ直さず escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (--step か --event (どちらか 1 つ)、--option、--link、--attach、--agent。--step・--event の問いはボタンが規則で決まるので --option は付けません (--option はただの問いのボタン)。タスクにエージェントがいれば、エージェントが上げるときは --agent <そのタスクのエージェント> で問いの元 (答えの届くエージェント) を名指します。リーダーが上げるときも要ります (メンバーが上げるときは、名指さなければ自分です))。前の本文の画像は、escalation show <id> --body に出るパスのまま本文に置けます (前の文面は escalation show 4 で読めます)。
+
+$ escalation list
+{"command":{"verb":"escalation-list"},"json":false}
+
+$ escalation list --state open --task 12 --kind approval --cause gate.check
+{"command":{"cause":"gate.check","kind":"approval","state":"open","task":12,"verb":"escalation-list"},"json":false}
+
+$ escalation list --state answered
+refused: --state answered はなくなりました。DevHub が持つのは未処理のエスカレーション (と、上げ直すためのタスクの最後の取り下げたもの) だけです。マスターの答えは、送られた先の会話にあります。
+
+$ escalation list --state waiting
+refused: --state waiting はなくなりました。エスカレーションは未処理 (screening、open) か閉じたかで、差し戻したものは取り下げになり、escalation reraise で上げ直します。
+
+$ escalation list --state new
+refused: --state には draft、screening、open のどれかを渡してください。
+
+$ escalation list --kind permission
+refused: --kind permission はなくなりました。DevHub がマスターに上げる CLI の許可の確認は --kind question です。
+
+$ escalation list --kind member_question
+refused: --kind member_question はなくなりました。DevHub がマスターに上げる CLI の質問は --kind question です。
+
+$ escalation list --kind other
+refused: --kind には question、approval、suppress_event、done、usage_limit、browser_handover、credential_question のどれかを渡してください。
+
+$ escalation list --class a
+refused: --class はなくなりました。エスカレーションは種類 (--kind question|approval|suppress_event|done|usage_limit|browser_handover|credential_question) で分かれます。
+
+$ escalation recheck
+refused: escalation recheck はなくなりました。DevHub は、メンバーが動き出したとき、タスクが閉じたとき、マスターが一括再確認したとき (orchestrator recheck) にエスカレーションを取り下げ、上げた者に見直すよう伝えます。取り下げられてもまだ困っているなら、変わったことを添えて上げ直してください (escalation reraise ID)。
+
+$ escalation withdraw 4
+{"command":{"id":4,"verb":"escalation-withdraw"},"json":false}
+
+$ escalation withdraw 4 --note -
+(stdin)
+{"command":{"id":4,"note":"piped","verb":"escalation-withdraw"},"json":false}
+
+$ escalation return 4
+refused: escalation return はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。
+
+$ escalation release 4
+refused: escalation release はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で代理回答し、回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げてください。
+
+$ escalation screen 4 answer --text 'do it' --reason 'as before'
+{"command":{"id":4,"reason":"as before","text":"do it","verb":"escalation-screen","verdict":"answer"},"json":false}
+
+$ escalation screen 4 release --reason 'money'
+{"command":{"id":4,"reason":"money","verb":"escalation-screen","verdict":"release"},"json":false}
+
+$ escalation screen 4 answer --text - --reason -
+refused: --reason - と --text -: 標準入力から渡せる文は 1 つだけです。ほかはコマンドラインに書いてください。
+
+$ escalation screen 4 answer --reason r
+refused: answer には --text "<メンバーへの言葉>" を付けてください: メンバーがすることで、あなたの指示として送ります。
+
+$ escalation screen 4 answer --text t
+refused: --reason "<理由>" を付けてください: エスカレーションの内容から、なぜこの判定かを書きます。
+
+$ escalation screen 4 answer --text t --reason r --incomplete
+refused: answer に --incomplete は付けられません。情報が足りないと感じても、手元のもので代理回答します: 確かめてほしいことは --text の言葉でメンバーに頼み、--incomplete を外してください。
+
+$ escalation screen 4 release --reason r --text t
+refused: --text は answer にだけ付けます。release には --reason を付けてください。
+
+$ escalation screen 4 release --incomplete
+{"command":{"name":"screen_incomplete","values":{"ID":"4"},"verb":"decoy"},"json":false}
+
+$ escalation screen 4 leader
+refused: escalation screen … leader はなくなりました。あなたがリーダーです — escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" で自分で決めてください。
+
+$ escalation screen 4 send-back
+refused: escalation screen … send-back はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID release --reason "<理由>" で上げます。
+
+$ escalation screen 4 withdraw
+refused: escalation screen … withdraw はなくなりました: escalation withdraw ID --note "<理由>" を使ってください。
+
+$ escalation screen 4 maybe
+refused: エスカレーションには判定を付けてください: escalation screen 4 answer --text "<メンバーへの言葉>" --reason "<理由>" か escalation screen 4 release --reason "<理由>"。
+
+$ escalation screen 4 release --reason r --as approval
+refused: --as はなくなりました。種類はメンバーが選び、リーダーは変えません。escalation screen ID release --reason WHY を使ってください。
+
+$ escalation screen 4
+refused: <verdict> を付けてください。
+
+$ escalation answer 4
+refused: escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID answer --text "<メンバーへの言葉>" --reason "<理由>" でメンバーのエスカレーションに代理回答します。ボードに出たものに答えるのはマスターだけです。通知には答えず、対応してください。
+
+$ escalation resolve 4
+refused: escalation resolve はなくなりました。開いている問いは答えか escalation withdraw で終わります。まだマスターが要る問いは新しいエスカレーションにしてください (escalation new --task T …)。
+
+$ escalation hold 4
+refused: escalation hold はなくなりました。エスカレーションは 1 つの問いとその答えです。続きは同じタスクの新しいもの (escalation new --task T …)、もう成り立たないものは取り下げ (escalation withdraw ID)、待ちは計画 (task after / task gate new)、リンクはタスク (task link) でしてください。
+
+$ escalation fly
+refused: escalation のあとには new、reraise、show、list、edit、screen、withdraw のどれかを付けてください ("fly" ではなく)。形は次のとおりです:
+  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
+                 [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]... [--no-visual-appropriate]
+  escalation new --task <t> --title <t> --body - [--step <s>]
+                 [--agent <a>]
+  escalation reraise <id>
+  escalation show <id> [--body]
+  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
+                [--cause <kind>]
+  escalation edit <id> [--title <t>] [--body <text>|- [--attach <file>[=<caption>]]... [--no-visual-appropriate]] [--agent <a>]
+  escalation screen <id> answer --text <words> --reason "<why>"
+  escalation screen <id> release --reason "<why>"
+  escalation withdraw <id> [--note <why>]
+
+$ trouble
+refused: trouble のあとには new、list、show、edit、separate、screen のどれかを付けてください。形は次のとおりです:
+  trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+  trouble list [--task <t>]
+  trouble show <n>
+  trouble edit <n> [--title <t>] [--body <text>|-]
+  trouble separate <n> [--reason <r>]
+  trouble screen <n> answer --text <words> --reason <why>
+  trouble screen <n> release --reason <why>
+
+$ trouble 'CI is slow'
+refused: trouble のあとには new、list、show、edit、separate、screen のどれかを付けてください ("CI is slow" ではなく)。形は次のとおりです:
+  trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+  trouble list [--task <t>]
+  trouble show <n>
+  trouble edit <n> [--title <t>] [--body <text>|-]
+  trouble separate <n> [--reason <r>]
+  trouble screen <n> answer --text <words> --reason <why>
+  trouble screen <n> release --reason <why>
+
+$ trouble new --title T --body B --task 12
+{"command":{"blocking":false,"body":"B","task":12,"title":"T","verb":"trouble-new"},"json":false}
+
+$ trouble new --title T --body - --no-task
+(stdin)
+{"command":{"blocking":false,"body":"piped","title":"T","verb":"trouble-new"},"json":false}
+
+$ trouble new --title T --body B --task 12 --blocking
+{"command":{"blocking":true,"body":"B","task":12,"title":"T","verb":"trouble-new"},"json":false}
+
+$ trouble new --title T --body B --no-task --blocking
+refused: --blocking は止まっているタスクを保留にするので、--no-task ではなく --task <t> で名指してください: devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble new --title T --body B
+refused: trouble new にはどのタスクで起きたかが要ります。--task <t> (メンバーなら自分のタスク) か、タスクに関係しないなら --no-task を付けてください: devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble new --title T --body B --task 12 --no-task
+refused: --task と --no-task はどちらか一方だけにしてください: devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble new --title T --task 12
+refused: trouble new には --body が要ります (Markdown、標準入力なら -)。何が起きたか、どうなるはずだったか、その証拠を書いてください: devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble new --title ' ' --body B --task 12
+refused: trouble new には --title が要ります: devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble new 'CI is slow' --body B --task 12
+refused: "CI is slow" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
+
+$ trouble list
+{"command":{"verb":"trouble-list"},"json":false}
+
+$ trouble list --task 12
+{"command":{"task":12,"verb":"trouble-list"},"json":false}
+
+$ trouble show 3
+{"command":{"id":3,"verb":"trouble-show"},"json":false}
+
+$ trouble show three
+refused: trouble show には困りごとの番号を渡してください ("three" ではなく。番号は trouble list で見られます)。
+
+$ trouble edit 3 --title T --body -
+(stdin)
+{"command":{"body":"piped","id":3,"title":"T","verb":"trouble-edit"},"json":false}
+
+$ trouble edit 3
+refused: trouble edit には --title <t> か --body <text>|- (両方でもよい) を付けてください: 困りごとの文面を書き直します (番号と場所はそのままで、前の文面は誰がいつ直したかとともに残ります)。
+
+$ trouble edit 0 --title T
+refused: trouble edit には困りごとの番号を渡してください ("0" ではなく。番号は trouble list で見られます)。
+
+$ trouble separate 3
+{"command":{"id":3,"verb":"trouble-separate"},"json":false}
+
+$ trouble separate 3 --reason -
+(stdin)
+{"command":{"id":3,"reason":"piped","verb":"trouble-separate"},"json":false}
+
+$ trouble screen 3
+refused: <verdict> を付けてください。
+
+$ trouble screen 3 resolve --reason found
+refused: 困りごとには判定を付けてください: trouble screen 3 answer --text "<メンバーへの言葉>" --reason "<理由>" か trouble screen 3 release --reason "<理由>"。
+
+$ trouble screen 3 answer --text T --reason ' found '
+{"command":{"id":3,"reason":"found","text":"T","verb":"trouble-screen","verdict":"answer"},"json":false}
+
+$ trouble screen 3 answer --reason found
+refused: answer には --text "<メンバーへの言葉>" を付けてください: メンバーがすることで、あなたの指示として送ります。
+
+$ trouble screen 3 answer --text T
+refused: --reason "<理由>" を付けてください: 困りごとの内容から、なぜこの判定かを書きます。
+
+$ trouble screen 3 release --reason -
+(stdin)
+{"command":{"id":3,"reason":"piped","verb":"trouble-screen","verdict":"release"},"json":false}
+
+$ trouble screen 3 release --reason ''
+refused: --reason "<理由>" を付けてください: 困りごとの内容から、なぜこの判定かを書きます。
+
+$ trouble screen 3 release --text T --reason other
+refused: --text は answer にだけ付けます。release には --reason を付けてください。
+
+$ trouble resolve 3 --reason found
+refused: trouble resolve はなくなりました。確かめて閉じるなら trouble screen N answer --text "<メンバーへの言葉>" --reason "<何がどうだったか>" を使ってください (メンバーへの言葉も一緒に届くので、agent send は要りません)。
+
+$ trouble pass 3 --reason other
+refused: trouble pass はなくなりました。マスターに上げるなら trouble screen N release --reason "<確かめたこと>" を使ってください。
+
+$ memory
+refused: memory のあとには show、edit、forget のどれかを付けてください。形は次のとおりです:
+  memory show
+  memory edit <n> --text <line>|-
+  memory forget <n>
+
+$ memory show
+{"command":{"verb":"memory-show"},"json":false}
+
+$ memory add x
+refused: memory のあとには show、edit、forget のどれかを付けてください ("add" ではなく)。形は次のとおりです:
+  memory show
+  memory edit <n> --text <line>|-
+  memory forget <n>
+
+$ memory edit 2 --text 'one line'
+{"command":{"line":2,"text":"one line","verb":"memory-edit"},"json":false}
+
+$ memory edit 2 --text -
+(stdin)
+{"command":{"line":2,"text":"piped","verb":"memory-edit"},"json":false}
+
+$ memory edit 2
+refused: memory edit には --text "<書き直した 1 行>" が要ります: memory edit 2 --text "…" (消すなら memory forget 2)。
+
+$ memory edit two --text x
+refused: memory edit には記憶の行の番号を渡してください ("two" ではなく。番号は memory show で見られます)。
+
+$ memory forget 2
+{"command":{"line":2,"verb":"memory-forget"},"json":false}
+
+$ memory forget
+refused: <n> を付けてください。
+
+$ memory forget 0
+refused: memory forget には記憶の行の番号を渡してください ("0" ではなく。番号は memory show で見られます)。
+
+$ task
+{"command":{"verb":"task-list"},"json":false}
+
+$ task fly
+refused: task のあとには new、edit、deadline、after、before、deps、priority、plan、gate、link、unlink、bind、unbind、primary、done、drop、cleanup、show、list、workflow のどれかを付けてください ("fly" ではなく)。形は次のとおりです:
+  task new --title <t> [--issue <url>]
+           [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
+           [--estimate S|M|L] [--scope <path>]...
+           [--priority <v> | --priority-before <t> | --priority-after <t>]
+           [--ephemeral]
+  task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
+                [--no-scope]
+  task deadline <t> <datetime> | --clear
+  task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]
+  task deps set <t>=[<t2>,...]...
+  task priority set <t> <t2> ...
+  task plan
+  task gate new --before <t>,... [--after <node>,...] --until <cond>...
+                [--by <who>] --expect <duration|datetime> [--note <text>]
+  task gate pass <g> [--note <text>]
+  task gate wait <g> --note <what was checked>
+  task gate edit <g> [--until <cond>...] [--by …] [--expect …] [--note …]
+  task gate remove <g>
+  task link <t> <pr>
+  task unlink <t> <pr>
+  task bind <t> <a> --primary | task bind <t> <a>... --secondary
+  task unbind <t> <a>
+  task primary <t> <a>
+  task done <t> --body <text>|- [--title <t>] [--agent <a>]
+                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]... [--no-visual-appropriate]
+  task drop <t>
+  task cleanup <t> [--discard]
+  task show <t>
+  task list
+  task workflow enter <t> [<state>] [--project <owner/n>]
+
+$ task new --title T
+{"command":{"title":"T","verb":"task-new"},"json":false}
+
+$ task new --title T --issue https://github.com/o/app/issues/1 --after 3,g2 --before 4 --deadline 2026-11-10T09:00Z --estimate M --scope a --scope b --priority 5 --ephemeral
+{"command":{"after":["t3","g2"],"before":["t4"],"deadline":1794301200000,"ephemeral":true,"estimate":"M","issue":"https://github.com/o/app/issues/1","priority":{"value":5},"scope":["a","b"],"title":"T","verb":"task-new"},"json":false}
+
+$ task new --title T --priority-before 3
+{"command":{"priority":{"before":3},"title":"T","verb":"task-new"},"json":false}
+
+$ task new --title T --priority-after %3
+{"command":{"priority":{"after":3},"title":"T","verb":"task-new"},"json":false}
+
+$ task new --title T --priority 1 --priority-after 3
+refused: --priority, --priority-before, --priority-after: どれか 1 つにしてください。
+
+$ task new --title T --priority high
+refused: 優先度は数です (大きいほど先)。"high" は使えません。
+
+$ task new --title T --deadline tomorrow
+refused: --deadline には 2026-11-10T09:00 や 2026-11-10 のような ISO の日時を渡してください ("tomorrow" ではなく)。
+
+$ task new --title T --after x3
+refused: --after には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) ("x3" ではなく)。
+
+$ task new --title T --after ''
+refused: --after には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) ("" ではなく)。
+
+$ task new --title T --link https://x.test
+refused: task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。
+
+$ task new
+refused: --title を付けてください。
+
+$ task new --title T --meta parent=a1
+refused: --meta はこのコマンドには付けられません。--meta KEY=VALUE を付けるのは、始めるエージェントに印を付ける agent new、issue assign と、印で絞る agent list、session list です (動いているエージェントの印は agent meta で変えます)。task new などタスクのコマンドには要りません。リーダーの側から始めたエージェントの parent は DevHub が付けます。
+
+$ task new --title T --deadline 2026-11-10 18:00
+refused: --deadline の日時が空白で 2 つに分かれています ("2026-11-10" と "18:00")。日付と時刻は T でつないで 1 語にしてください: --deadline 2026-11-10T18:00
+
+$ task edit 12 --title T --estimate S --scope a
+{"command":{"estimate":"S","id":12,"scope":["a"],"title":"T","verb":"task-edit"},"json":false}
+
+$ task edit 12 --no-scope
+{"command":{"id":12,"scope":[],"verb":"task-edit"},"json":false}
+
+$ task edit 12 --scope a --no-scope
+refused: --scope と --no-scope はどちらか一方にしてください。
+
+$ task edit 12
+refused: task edit には --title、--estimate S|M|L、--scope <path>... (か --no-scope) のどれかを付けてください。
+
+$ task edit twelve --title T
+refused: "twelve" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ task deadline 12 2026-11-10
+{"command":{"at":1794268800000,"id":12,"verb":"task-deadline"},"json":false}
+
+$ task deadline 12 --clear
+{"command":{"id":12,"verb":"task-deadline"},"json":false}
+
+$ task deadline 12
+refused: task deadline には <task> <datetime> か <task> --clear を付けてください。
+
+$ task deadline 12 2026-11-10 --clear
+refused: task deadline には <task> <datetime> か <task> --clear を付けてください。
+
+$ task deadline 12 soon
+refused: <datetime> には 2026-11-10T09:00 や 2026-11-10 のような ISO の日時を渡してください ("soon" ではなく)。
+
+$ task deadline 12 2026-11-10 x
+refused: task deadline には <task> <datetime> か <task> --clear を付けてください。
+
+$ task deadline 12 2026-11-10 18:00
+refused: 日時が空白で 2 つに分かれています ("2026-11-10" と "18:00")。日付と時刻は T でつないで 1 語にしてください: 2026-11-10T18:00
+
+$ task deadline 12 '2026-11-10 (Tue)'
+refused: <datetime> には 2026-11-10T09:00 や 2026-11-10 のような ISO の日時を渡してください ("2026-11-10 (Tue)" ではなく)。
+
+$ task after 12 3,g2 4
+{"command":{"id":12,"refs":["t3","g2","t4"],"verb":"task-after"},"json":false}
+
+$ task after 12 3 --remove
+{"command":{"id":12,"refs":["t3"],"remove":true,"verb":"task-after"},"json":false}
+
+$ task after 12
+refused: task after には <task> <node>[,<node>]... [--remove] を付けてください: タスクが各ノード (タスク 12、ゲート g3) の後に来ます。
+
+$ task after 12 ,
+refused: task after には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) ("," ではなく)。
+
+$ task before 12 3
+{"command":{"id":12,"refs":["t3"],"verb":"task-before"},"json":false}
+
+$ task before 12 x
+refused: task before には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) ("x" ではなく)。
+
+$ task before
+refused: task before には <task> <node>[,<node>]... [--remove] を付けてください: 各ノードがタスクの後に来ます。
+
+$ task deps
+refused: task deps のあとには set を付けてください。形は次のとおりです:
+  task deps set <t>=[<t2>,...]...
+
+$ task deps set 12=7,9 %13=
+{"command":{"sets":[{"after":[7,9],"id":12},{"after":[],"id":13}],"verb":"task-deps-set"},"json":false}
+
+$ task deps set 12=7,7
+{"command":{"sets":[{"after":[7],"id":12}],"verb":"task-deps-set"},"json":false}
+
+$ task deps set 12
+refused: task deps set には <task>=[<task>,...] を付けてください ("12" ではなく)。
+
+$ task deps set 12=1 12=2
+refused: task deps set に %12 が 2 回あります。その全体を 1 回で書いてください。
+
+$ task deps set
+refused: task deps set には <task>=[<task>,...] を 1 つ以上付けてください (12=7,9 や %12=7。12= は 12 の前のタスクをすべて外します)。
+
+$ task plan
+{"command":{"verb":"task-plan"},"json":false}
+
+$ task plan --all
+refused: task plan の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task plan を使ってください。
+
+$ task plan x
+refused: "x" は余分です。外してください。
+
+$ task gate
+refused: task gate のあとには new、pass、wait、edit、remove のどれかを付けてください。形は次のとおりです:
+  task gate new --before <t>,... [--after <node>,...] --until <cond>...
+                [--by <who>] --expect <duration|datetime> [--note <text>]
+  task gate pass <g> [--note <text>]
+  task gate wait <g> --note <what was checked>
+  task gate edit <g> [--until <cond>...] [--by …] [--expect …] [--note …]
+  task gate remove <g>
+
+$ task gate new --before 12 --until time:2026-11-10T09:00Z --expect 3d --by agent=a1 --note -
+(stdin)
+{"command":{"before":["t12"],"by":"agent=a1","expectMs":259200000,"note":"piped","until":[{"at":1794301200000,"kind":"time"}],"verb":"task-gate-new"},"json":false}
+
+$ task gate new --before 12,g3 --after 4 --until 'cmd:'\''make ok'\'' every=10m' --until 'external:'\''CI is back'\''' --expect 2026-11-20T09:00Z
+{"command":{"after":["t4"],"before":["t12","g3"],"expectAt":1795165200000,"until":[{"command":"make ok","everyMs":600000,"kind":"cmd"},{"kind":"external","what":"CI is back"}],"verb":"task-gate-new"},"json":false}
+
+$ task gate new --before 12 --until changed:o/app#1 --expect soon
+refused: --expect には期間 (整数と単位 s・m・h・d: 90m、2h、3d) か日時 (2026-12-20T18:00、2026-12-20) を渡してください。"soon" はどちらの形でもありません。期間はゲートが有効になったときから数え、日時はそのまま予定の時刻です。
+
+$ task gate new --before 12 --until 'checks-green:x' --expect 3d
+refused: --until "checks-green:x" はゲートの条件ではありません。cmd:、time:、external:、changed: のどれかを使ってください (例: cmd:'curl -fsS https://…' every=10m、time:2026-11-20T09:00、external:'Bob の返事')。
+
+$ task gate new --until time:2026-11-10 --expect 3d
+refused: task gate new には --before <task> を付けてください: ゲートを待つ作業です。
+
+$ task gate new --before 12 --expect 3d
+refused: task gate new には --until <condition> (cmd:、time:、external:、changed:) を付けてください。
+
+$ task gate new --before 12 --until time:2026-11-10
+refused: task gate new には --expect <duration|datetime> (2h、3d、2026-11-30T10:00) を付けてください: 満たされる見込みの時期です。過ぎるとゲートは段階に乗り (gate_overdue)、見られないまま待ち続けることはありません。
+
+$ task gate new --before 12 --until time:2026-11-10 --expect 2026-12-20 18:00
+refused: --expect の日時が空白で 2 つに分かれています ("2026-12-20" と "18:00")。日付と時刻は T でつないで 1 語にしてください: --expect 2026-12-20T18:00
+
+$ task gate pass g3
+{"command":{"id":3,"verb":"task-gate-pass"},"json":false}
+
+$ task gate pass gate=3 --note ok
+{"command":{"id":3,"note":"ok","verb":"task-gate-pass"},"json":false}
+
+$ task gate pass 12x
+refused: "12x" はゲートではありません (g3、gate=3 のように)。
+
+$ task gate wait g3 --note 'still down'
+{"command":{"id":3,"note":"still down","verb":"task-gate-wait"},"json":false}
+
+$ task gate wait g3
+refused: task gate wait には --note "<確かめたこと>" を付けてください: 何を確かめ、まだ満たされていなかったか。
+
+$ task gate edit g3 --until time:2026-11-10 --expect 2h
+{"command":{"expectMs":7200000,"id":3,"until":[{"at":1794268800000,"kind":"time"}],"verb":"task-gate-edit"},"json":false}
+
+$ task gate edit g3 --by agent=a1 --note -
+(stdin)
+{"command":{"by":"agent=a1","id":3,"note":"piped","verb":"task-gate-edit"},"json":false}
+
+$ task gate edit g3
+refused: task gate edit には --until、--by、--expect、--note のどれかを付けてください。
+
+$ task gate remove g3
+{"command":{"id":3,"verb":"task-gate-remove"},"json":false}
+
+$ task gate remove
+refused: <gate> を付けてください。
+
+$ task priority set 3 %4 5
+{"command":{"order":[3,4,5],"verb":"task-priority"},"json":false}
+
+$ task priority set
+refused: task priority のあとには set <task> <task>... を付けてください: 開いているすべてのタスクを 1 回ずつ、優先度の高い順に。
+
+$ task priority
+refused: task priority のあとには set <task> <task>... を付けてください: 開いているすべてのタスクを 1 回ずつ、優先度の高い順に。
+
+$ task priority set x
+refused: "x" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ task unqueue 12
+refused: task unqueue はなくなりました。開始はすぐ受け付け、上限が許すときに DevHub が実行します (run_background) — 捨てる待ち行列はありません。要らなくなった開始は、エージェントが起動してから止めるか (agent stop)、タスクを task drop してください。
+
+$ task status 12 waiting
+refused: task status はなくなりました。タスクの状態は計画から導かれます。前のものが終わっていない (task after T <task>) か、前のゲートが満たされていない (task gate new --before T …) と待ち、そうでなければ動かせます。
+
+$ task link 12 https://github.com/o/app/pull/2
+{"command":{"id":12,"url":"https://github.com/o/app/pull/2","verb":"task-link"},"json":false}
+
+$ task link 12 https://github.com/o/app/pull/2=PR
+refused: タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。何もリンクしていません。
+
+$ task link 12 https://github.com/o/app/pull/2 --under x
+refused: task link --under / --not-under はなくなりました。タスクの pull request はその 1 つの Issue のもので、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。何もリンクしていません。
+
+$ task link 12
+refused: task link には <task> <pull request> を付けてください: タスクの作業の pull request 1 つです。
+
+$ task unlink 12 https://github.com/o/app/pull/2
+{"command":{"id":12,"url":"https://github.com/o/app/pull/2","verb":"task-unlink"},"json":false}
+
+$ task unlink 12
+refused: task unlink には <task> <pull request> を付けてください: タスクから外す pull request 1 つです。
+
+$ task bind 12 a1 --primary
+{"command":{"agents":["a1"],"id":12,"role":"primary","verb":"task-bind"},"json":false}
+
+$ task bind 12 a1 a2 --secondary
+{"command":{"agents":["a1","a2"],"id":12,"role":"secondary","verb":"task-bind"},"json":false}
+
+$ task bind 12 a1 a2 --primary
+refused: task bind --primary に付けるエージェントは 1 体です (タスクの主担当は 1 体)。ほかは --secondary で付けてください。
+
+$ task bind 12 a1
+refused: task bind には <task> <agent> --primary (タスクの主担当: 1 体) か <task> <agent>... --secondary (主担当の横: 並行の検証役など) を付けてください。
+
+$ task bind 12 --primary
+refused: task bind には <task> <agent> --primary (タスクの主担当: 1 体) か <task> <agent>... --secondary (主担当の横: 並行の検証役など) を付けてください。
+
+$ task bind 12 a1 --primary --secondary
+refused: --primary と --secondary は一緒に使えません (タスクの主担当は 1 体で、ほかは副担当)。どちらかにしてください。
+
+$ task primary 12 a1
+{"command":{"agent":"a1","id":12,"verb":"task-primary"},"json":false}
+
+$ task primary 12
+refused: task primary には <task> <agent> を付けてください: 主担当にするタスクのエージェント (id、id の先頭、名前。動いていても止まっていても)。エージェントは task show <task> で見られます。
+
+$ task unbind 12 a1
+{"command":{"agent":"a1","id":12,"verb":"task-unbind"},"json":false}
+
+$ task unbind 12
+refused: <agent> を付けてください。
+
+$ task done 12 --body B
+{"command":{"body":"B","id":12,"links":[],"verb":"task-done"},"json":false}
+
+$ task done 12 --body - --title T --agent a1 --link https://github.com/o/app/pull/2=PR --attach /tmp/shot.png=画面
+(stdin)
+(files) /tmp/shot.png
+{"command":{"agent":"a1","attachments":[{"base64":"AA==","caption":"画面","kind":"file","path":"/tmp/shot.png"}],"body":"piped","id":12,"linkLabels":{"https://github.com/o/app/pull/2":"PR"},"links":["https://github.com/o/app/pull/2"],"title":"T","verb":"task-done"},"json":false}
+
+$ task done 12 --body B --no-visual-appropriate
+{"command":{"body":"B","id":12,"links":[],"noVisualAppropriate":true,"verb":"task-done"},"json":false}
+
+$ task done 12
+refused: task done には --body <Markdown>|- を付けてください: マスターがそのまま読む報告 — したこと、その証拠 (--attach、pull request の URL)、残りがないこと。
+
+$ task done 12 --follow-up x
+{"command":{"name":"done_follow_up","values":{"TASK":"12"},"verb":"decoy"},"json":false}
+
+$ task done 12 --then x
+{"command":{"name":"done_follow_up","values":{"TASK":"12"},"verb":"decoy"},"json":false}
+
+$ task done 12 --note x
+refused: task done --note はなくなりました。task done T --body - がマスターの読む報告 (したこと、その証拠、残りがないこと) で、タスクの完了のエスカレーションとして上がります。
+
+$ task done twelve --body B
+refused: "twelve" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ task drop 12
+{"command":{"id":12,"verb":"task-drop"},"json":false}
+
+$ task drop
+refused: <task> を付けてください。
+
+$ task cleanup 12
+{"command":{"discard":false,"id":12,"verb":"task-cleanup"},"json":false}
+
+$ task cleanup 12 --discard
+{"command":{"discard":true,"id":12,"verb":"task-cleanup"},"json":false}
+
+$ task show 12
+{"command":{"id":12,"verb":"task-show"},"json":false}
+
+$ task show T12
+{"command":{"id":12,"verb":"task-show"},"json":false}
+
+$ task show 0
+refused: "0" はタスクの id ではありません (12、#12、%12 のように)。
+
+$ task workflow
+refused: task workflow のあとには enter を付けてください。形は次のとおりです:
+  task workflow enter <t> [<state>] [--project <owner/n>]
+
+$ task workflow enter 12
+{"command":{"id":12,"verb":"task-workflow-enter"},"json":false}
+
+$ task workflow enter 12 review --project o/3
+{"command":{"id":12,"project":"o/3","state":"review","verb":"task-workflow-enter"},"json":false}
+
+$ task workflow enter 12 a b
+refused: task workflow enter には <task> [state] を付けてください。
+
+$ task workflow leave 12
+refused: task workflow のあとには enter を付けてください ("leave" ではなく)。形は次のとおりです:
+  task workflow enter <t> [<state>] [--project <owner/n>]
+
+$ task list
+{"command":{"verb":"task-list"},"json":false}
+
+$ task list --all
+refused: task list の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。task list を使ってください。
+
+$ task list x
+refused: "x" は余分です。外してください。
+
+$ orchestrator
+refused: orchestrator のあとには start、status、stop、restart、mode、pause、resume、recheck、forks、events、emit、timer のどれかを付けてください。形は次のとおりです:
+  orchestrator start --root <path> [--prompt <text>|-]
+  orchestrator status
+  orchestrator stop | restart
+  orchestrator mode [full|saving|off]
+  orchestrator pause | resume
+  orchestrator recheck
+  orchestrator forks [--json]
+  orchestrator forks stop <fork-N>
+  orchestrator forks drop <fork-N> [--words] | --all-waiting
+  orchestrator events [--last <n>] [--json]
+  orchestrator emit --type custom.<name> --text <text>|-
+  orchestrator timer list
+
+$ orchestrator fly
+refused: orchestrator のあとには start、status、stop、restart、mode、pause、resume、recheck、forks、events、emit、timer のどれかを付けてください ("fly" ではなく)。形は次のとおりです:
+  orchestrator start --root <path> [--prompt <text>|-]
+  orchestrator status
+  orchestrator stop | restart
+  orchestrator mode [full|saving|off]
+  orchestrator pause | resume
+  orchestrator recheck
+  orchestrator forks [--json]
+  orchestrator forks stop <fork-N>
+  orchestrator forks drop <fork-N> [--words] | --all-waiting
+  orchestrator events [--last <n>] [--json]
+  orchestrator emit --type custom.<name> --text <text>|-
+  orchestrator timer list
+
+$ orchestrator start --root ~/work --prompt -
+(stdin)
+{"command":{"prompt":"piped","root":"/home/user/work","verb":"orchestrator-start"},"json":false}
+
+$ orchestrator start
+{"command":{"verb":"orchestrator-start"},"json":false}
+
+$ orchestrator start --root /w --profile p
+refused: orchestrator start --profile はなくなりました。リーダーはいつも Claude Code で動きます。モデル、effort、環境は設定の [orchestrator] model、effort、env です。
+
+$ orchestrator start x
+refused: "x" は余分です。外してください。
+
+$ orchestrator status
+{"command":{"verb":"orchestrator-status"},"json":false}
+
+$ orchestrator status x
+refused: "x" は余分です。外してください。
+
+$ orchestrator stop
+{"command":{"verb":"orchestrator-stop"},"json":false}
+
+$ orchestrator restart
+{"command":{"verb":"orchestrator-restart"},"json":false}
+
+$ orchestrator pause
+{"command":{"verb":"orchestrator-pause"},"json":false}
+
+$ orchestrator resume
+{"command":{"verb":"orchestrator-resume"},"json":false}
+
+$ orchestrator recheck
+{"command":{"verb":"orchestrator-recheck"},"json":false}
+
+$ orchestrator request x
+refused: orchestrator request はなくなりました。タスクはボードの + で作ります (task list)。
+
+$ orchestrator mode
+{"command":{"verb":"orchestrator-mode-show"},"json":false}
+
+$ orchestrator mode full
+{"command":{"mode":"full","verb":"orchestrator-mode"},"json":false}
+
+$ orchestrator mode slow
+refused: orchestrator mode には full、saving、off のどれかを付けてください ("slow" ではなく)。
+
+$ orchestrator mode off x
+refused: "x" は余分です。外してください。
+
+$ orchestrator forks
+{"command":{"verb":"orchestrator-forks"},"json":false}
+
+$ orchestrator forks --json
+{"command":{"json":true,"verb":"orchestrator-forks"},"json":true}
+
+$ orchestrator forks x
+refused: "x" は余分です。外してください。
+
+$ orchestrator forks stop fork-3
+{"command":{"key":"fork-3","verb":"orchestrator-forks-stop"},"json":false}
+
+$ orchestrator forks stop
+refused: <fork-N> を付けてください。
+
+$ orchestrator forks drop fork-3 --words
+{"command":{"key":"fork-3","verb":"orchestrator-forks-drop","words":true},"json":false}
+
+$ orchestrator forks drop --all-waiting
+{"command":{"allWaiting":true,"verb":"orchestrator-forks-drop"},"json":false}
+
+$ orchestrator forks drop --all-waiting --words
+refused: --all-waiting はマスターの言葉を捨てません。それぞれキーと --words で捨ててください。
+
+$ orchestrator forks drop fork-3 --all-waiting
+refused: orchestrator forks drop には <fork-N> [--words] か --all-waiting (マスターの言葉は捨てない) を付けてください。
+
+$ orchestrator forks drop
+refused: orchestrator forks drop には <fork-N> [--words] か --all-waiting (マスターの言葉は捨てない) を付けてください。
+
+$ orchestrator events
+{"command":{"last":20,"verb":"orchestrator-events"},"json":false}
+
+$ orchestrator events --last 5 --json
+{"command":{"json":true,"last":5,"verb":"orchestrator-events"},"json":true}
+
+$ orchestrator events --last 201
+refused: --last には 1 から 200 の数を渡してください。
+
+$ orchestrator emit --type custom.deploy --text 'it is out'
+{"command":{"text":"it is out","type":"custom.deploy","verb":"orchestrator-emit"},"json":false}
+
+$ orchestrator emit --type custom.deploy --text -
+(stdin)
+{"command":{"text":"piped","type":"custom.deploy","verb":"orchestrator-emit"},"json":false}
+
+$ orchestrator emit --type custom.deploy --text ' '
+refused: --text が空です。送る文を渡してください。
+
+$ orchestrator emit --type deploy --text x
+refused: --type には custom.NAME (英小文字・数字・- と _) を渡してください ("deploy" ではなく)。
+
+$ orchestrator emit --type custom.deploy
+refused: --type custom.NAME と --text <text>|- を付けてください。
+
+$ orchestrator emit x
+refused: "x" は余分です。外してください。
+
+$ orchestrator timer
+refused: orchestrator timer のあとには list を付けてください。形は次のとおりです:
+  orchestrator timer list
+
+$ orchestrator timer list
+{"command":{"verb":"orchestrator-timer-list"},"json":false}
+
+$ orchestrator timer set x
+refused: orchestrator timer set はなくなりました。リーダーは自分のタイマーを作りません。待ちはゲート (task gate new --until …)、繰り返しの仕事はマスターの [[orchestrator.timers]] です。
+
+$ orchestrator timer list x
+refused: "x" は余分です。外してください。

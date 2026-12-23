@@ -1,7 +1,7 @@
 /**
  * The model, effort and permission mode every new session of a CLI is
  * started on, kept by DevHub: `[agents.claude]` and `[agents.codex]` in
- * `settings.toml` (`AgentsConfig`). A session is never left to the CLI's
+ * `settings.toml` (`configTables/agents.ts`). A session is never left to the CLI's
  * own default: DevHub names all three on the command line of every session
  * it starts (`withCliDefaults`), so what a session runs on is known before
  * it runs.
@@ -23,7 +23,7 @@
  * (`SettingPickers.tsx`); a change is a change of `settings.toml`.
  */
 
-import { parseTomlValue } from "./tomlDocument.js";
+import { parseTomlValue } from "./tomlSource.js";
 
 /** The CLIs DevHub starts with a model and an effort of its own. */
 export const CLI_NAMES = ["claude", "codex"] as const;
@@ -72,14 +72,17 @@ export interface CliMode {
 }
 
 /** Claude's permission modes: the values its `--permission-mode` takes. */
-export const CLAUDE_MODES: readonly CliMode[] = [
+export const CLAUDE_MODES = [
   { id: "default", label: "既定" },
   { id: "acceptEdits", label: "編集を承認" },
   { id: "plan", label: "プラン" },
   { id: "auto", label: "自動" },
   { id: "dontAsk", label: "確認しない" },
   { id: "bypassPermissions", label: "権限確認を省略" },
-];
+] as const satisfies readonly CliMode[];
+
+/** The flag that is `--permission-mode bypassPermissions` by another name. */
+export const CLAUDE_SKIP_PERMISSIONS = "--dangerously-skip-permissions";
 
 /**
  * Codex's permission modes: its approval policy and sandbox presets, as
@@ -111,11 +114,71 @@ export const CODEX_MODES: readonly (CliMode & {
   },
 ];
 
+/**
+ * What Antigravity's ACP server says it is (`agentInfo.name`). Antigravity
+ * is no profile kind: it is an `acp` profile whose agent says this in ACP's
+ * `initialize`, and this is how every part of DevHub knows it.
+ */
+export const ANTIGRAVITY_AGENT_NAME = "Antigravity ACP Server";
+
+/**
+ * Antigravity's permission modes: the ids of the ACP session modes its
+ * `agy acp` advertises. It offers `auto` only where it can sandbox commands
+ * and the account has it.
+ */
+export const ANTIGRAVITY_MODES: readonly CliMode[] = [
+  { id: "default", label: "既定" },
+  { id: "accept-edits", label: "編集を承認" },
+  { id: "plan", label: "プラン" },
+  { id: "auto", label: "自動" },
+];
+
+/**
+ * `[agents.antigravity]`: the mode its sessions start in. The mode is all
+ * DevHub names: its command line takes no mode for ACP (`--mode` is not read
+ * by `agy acp`), so the adapter asks for it over ACP as each session opens
+ * (`AcpAdapterOptions.startModes`).
+ */
+export interface AntigravityStart {
+  readonly mode: string;
+}
+
+/** What `[agents.antigravity]` is when the file does not say: Auto, as the others. */
+export const BUILT_IN_ANTIGRAVITY_START: AntigravityStart = { mode: "auto" };
+
+/** The mode each ACP agent's sessions start in, by its `agentInfo.name`. */
+export type AcpStartModes = Readonly<Record<string, CliMode>>;
+
+export function acpStartModes(start: AntigravityStart): AcpStartModes {
+  const mode = ANTIGRAVITY_MODES.find((one) => one.id === start.mode);
+  if (mode === undefined)
+    throw new Error(
+      `${JSON.stringify(start.mode)} is not one of Antigravity's modes`,
+    );
+  return { [ANTIGRAVITY_AGENT_NAME]: mode };
+}
+
 /** Each CLI's permission modes, in the order its picker lists them. */
 export const CLI_MODES: Readonly<Record<CliName, readonly CliMode[]>> = {
   claude: CLAUDE_MODES,
   codex: CODEX_MODES,
 };
+
+/**
+ * The strictest mode a session of each can start on: the one where what
+ * the Agent would change waits for the person, nothing being left to the
+ * CLI's own judgement of it (Claude's plain mode; Codex's read-only
+ * sandbox, whose requests go to the person). What the `mode` key is read
+ * as while it cannot be read (`PERMISSIONS`, `model/configPermissions.ts`): never the
+ * built-in start, which is Auto.
+ */
+export const STRICTEST_CLI_MODE: Readonly<Record<CliName, string>> = {
+  claude: "default",
+  codex: "read-only",
+};
+
+/** The same for Antigravity: its plain mode, which asks. */
+export const STRICTEST_ANTIGRAVITY_MODE = "default";
 
 /** The efforts Claude's `--effort` takes. */
 export const CLAUDE_EFFORTS = [
@@ -131,25 +194,6 @@ export const CLI_WORDS: Readonly<Record<CliName, string>> = {
   claude: "Claude Code",
   codex: "Codex",
 };
-
-/** One word that cannot be read as a flag. */
-const WORD = /^[A-Za-z0-9][A-Za-z0-9._:@/[\]-]{0,127}$/u;
-
-/** The `[agents.<cli>]` key whose value cannot be, or undefined when all can. */
-export function cliStartProblem(
-  cli: CliName,
-  start: CliStart,
-): CliSetting | undefined {
-  if (!WORD.test(start.model)) return "model";
-  if (
-    cli === "claude"
-      ? !(CLAUDE_EFFORTS as readonly string[]).includes(start.effort)
-      : !/^[a-z]+$/u.test(start.effort)
-  )
-    return "effort";
-  if (!CLI_MODES[cli].some((mode) => mode.id === start.mode)) return "mode";
-  return undefined;
-}
 
 /**
  * The value of the last `--flag value` or `--flag=value` in `args`, as the
@@ -191,6 +235,22 @@ export function overrideValue(
     found = tomlString(raw) ?? raw;
   });
   return found === undefined || found.trim() === "" ? undefined : found.trim();
+}
+
+/** `args` without the `-c key=value` (or `--config`) overrides of `key`. */
+export function withoutOverride(
+  args: readonly string[],
+  key: string,
+): readonly string[] {
+  const names = (pair: string | undefined) =>
+    pair?.split("=", 1)[0]?.trim() === key && pair.includes("=");
+  const flag = (arg: string | undefined) => arg === "-c" || arg === "--config";
+  return args.filter(
+    (arg, index) =>
+      !(flag(arg) && names(args[index + 1])) &&
+      !(flag(args[index - 1]) && names(arg)) &&
+      !(arg.startsWith("--config=") && names(arg.slice("--config=".length))),
+  );
 }
 
 /** `raw` as the TOML string it is, or undefined when it is not one. */
@@ -252,12 +312,9 @@ function codexMode(args: readonly string[]): string | undefined {
 
 /** What `args` start Claude on of its permission mode, if they say. */
 function claudeMode(args: readonly string[]): string | undefined {
-  // The CLI reads the flag as `--permission-mode bypassPermissions`.
   return (
     argumentValue(args, "--permission-mode") ??
-    (args.includes("--dangerously-skip-permissions")
-      ? "bypassPermissions"
-      : undefined)
+    (args.includes(CLAUDE_SKIP_PERMISSIONS) ? "bypassPermissions" : undefined)
   );
 }
 

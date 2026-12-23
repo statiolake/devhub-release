@@ -13,11 +13,10 @@
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { charClassAt, graphemes, nextGrapheme } from "../text";
-import type { Cursor } from "../types";
-import { comparePos } from "../types";
+import { comparePos, isVisual, type Cursor } from "../types";
 
 /** A run of one class on a line: a word, the punctuation, blanks, or an empty line (`cls` -1). */
-interface Unit {
+interface WordUnit {
   readonly line: number;
   /** 0-based UTF-16 offsets. */
   readonly start: number;
@@ -26,7 +25,7 @@ interface Unit {
   readonly cls: number;
 }
 
-function unitsOfLine(text: string, line: number, big: boolean): Unit[] {
+function unitsOfLine(text: string, line: number, big: boolean): WordUnit[] {
   if (text.length === 0) return [{ line, start: 0, end: 0, cls: -1 }];
   const out: { line: number; start: number; end: number; cls: number }[] = [];
   for (const g of graphemes(text)) {
@@ -44,10 +43,6 @@ function unitsOfLine(text: string, line: number, big: boolean): Unit[] {
   return out;
 }
 
-export function isVisualMode(mode: string): boolean {
-  return mode === "visual" || mode === "visualLine" || mode === "visualBlock";
-}
-
 function wordObject(
   ctx: TextObjectContext,
   cursor: Cursor,
@@ -58,7 +53,7 @@ function wordObject(
   const buffer = ctx.buffer;
   const lastLine = buffer.getLineCount();
   const extending =
-    isVisualMode(ctx.mode) && comparePos(cursor.anchor, cursor.head) !== 0;
+    isVisual(ctx.mode) && comparePos(cursor.anchor, cursor.head) !== 0;
   if (extending && comparePos(cursor.head, cursor.anchor) < 0)
     return wordBackward(ctx, cursor, count, kind, big);
 
@@ -89,7 +84,7 @@ function wordObject(
 
   const firstUnit = units[first];
   let startOffset = firstUnit.start;
-  let end: Unit;
+  let end: WordUnit;
 
   if (kind === "inner") {
     if (first + count > units.length) return undefined;
@@ -101,9 +96,9 @@ function wordObject(
     for (let n = 0; n < count; n++) {
       const u = units[i];
       if (!u) return undefined;
-      if (u.cls === 0) {
-        // Blanks (over line ends) and the word after them.
-        while (units[i + 1]?.cls === 0) i++;
+      if (u.cls <= 0) {
+        // Blanks (over line ends and empty lines) and the word after them.
+        while ((units[i + 1]?.cls ?? 1) <= 0) i++;
         const word = units[i + 1];
         if (!word) return undefined;
         last = word;
@@ -124,7 +119,7 @@ function wordObject(
     }
     end = last;
     // No blanks after: take those before the word, but not an indent.
-    if (!extending && firstUnit.cls !== 0 && !endsInBlank && first > 0) {
+    if (!extending && firstUnit.cls > 0 && !endsInBlank && first > 0) {
       const before = units[first - 1];
       if (
         before.cls === 0 &&
@@ -170,7 +165,7 @@ function wordBackward(
   if (at < 0) return undefined;
   // The units from the head's backward: `back[0]` is the head's.
   const back = own.slice(0, at + 1).reverse();
-  const get = (i: number): Unit | undefined => {
+  const get = (i: number): WordUnit | undefined => {
     while (back.length <= i && line > 1) {
       line--;
       back.push(

@@ -2,17 +2,15 @@
   // The main process: nodenext ESM. Electron runs the bundles
   // scripts/build-main-bundles.mjs makes from these sources (`out/bundle/`);
   // the tree emitted here ships beside them, for the scripts started by path
-  // and the files the code finds beside itself (scripts/package-nightly.py). Parameter decorators and
-  // `useDefineForClassFields: false` are what the code was written against
-  // while it lived inside VS Code's DI container; nothing of VS Code is in the
-  // program any more (docs/without-vscode.md).
+  // and the files the code finds beside itself (scripts/package-nightly.py).
+  // `useDefineForClassFields: false`: a field's initialiser runs after the
+  // constructor's parameter properties are assigned; classes here read them.
   "compilerOptions": {
     "target": "ES2024",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "moduleDetection": "legacy",
-    "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "esModuleInterop": true,
     "resolveJsonModule": true,
@@ -20,6 +18,8 @@
     "useUnknownInCatchVariables": false,
     "noImplicitOverride": true,
     "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "outDir": "out",

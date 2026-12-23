@@ -49,7 +49,7 @@ describe("the bundled rg", () => {
 		const empty = await mkdtemp(join(tmpdir(), "devhub-no-rg-"));
 		try {
 			expect(bundledRg(empty)).toBeUndefined();
-			expect(bundledRgMissing(empty)).toContain("build:binaries");
+			expect(bundledRgMissing(empty).message).toContain("build:binaries");
 		} finally {
 			await rm(empty, { recursive: true, force: true });
 		}

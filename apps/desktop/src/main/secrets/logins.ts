@@ -8,7 +8,8 @@
  * **user id**, and free **hints** (`"admin test user"`). The record holds
  * nothing secret: an Agent reads the user id and the hints to choose among
  * the test ids of one site (`browser logins`), and never the password.
- * `devhub --tell secrets logins add|edit|remove|list` is the person's.
+ * The Settings page (`secretDesk.ts`) and `devhub --tell secrets logins
+ * add|edit|remove|list` are the person's.
  *
  * **Matching** is by the page's top frame's origin. Exact origin first, then
  * the registrable domain (eTLD+1, by the Public Suffix List with its private
@@ -16,19 +17,28 @@
  * `example.com` match, `alice.github.io` and `bob.github.io` do not). A login
  * is never filled on an origin no item names that way. An `http:` page never
  * gets an `https:` item: it is said (`insecure`), never filled. An SSH
- * login's origin is `ssh://<host>` (`sshOrigin`), matched by the exact host
+ * login's origin is `ssh://<host>` (`model/sshLogin.ts`), matched by the exact host
  * only.
  */
 
+import { isWebAddress } from "../../model/outsideLinks.js";
+import { meantForSsh, sshLoginHost, sshOrigin } from "../../model/sshLogin.js";
+import type { FileSaid } from "../storage/fileSaid.js";
+import { createHash } from "node:crypto";
+
 import { getDomain } from "tldts";
 
-import { parseDevhubRef, type DevhubRef } from "../../model/secretRef.js";
-import type { SecretStore } from "./secretStore.js";
 import {
-	JsonShapeRefused,
-	readJsonFile,
-	writeFileAtomic,
-} from "../storage/jsonFile.js";
+	devhubRef,
+	parseDevhubRef,
+	reservedRefProblem,
+	SECRETS_PAGE,
+	type DevhubRef,
+	namespaceOf,
+} from "../../model/secretRef.js";
+import type { SecretStore } from "./secretStore.js";
+import { SecretRecords } from "./secretRecords.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** One entry of DevHub's own: nothing in it is secret. */
 export interface LoginRecord {
@@ -42,27 +52,17 @@ export interface LoginRecord {
 	readonly hints: readonly string[];
 }
 
-/**
- * An SSH login's origin, `ssh://<host>` (`docs/secrets.md`, "SSH"): the
- * host as ssh's password prompt names it, lower-cased; no user, port or
- * path. Undefined: not one.
- */
-export function sshOrigin(text: string): string | undefined {
-	const found = /^ssh:\/\/([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])\/?$/u.exec(text);
-	return found === null ? undefined : `ssh://${found[1]!.toLowerCase()}`;
-}
-
 /** An origin as written, or why it is not one. */
-export function parseOrigin(
+export function parseLoginOrigin(
 	text: string,
 ): { readonly origin: string } | { readonly problem: string } {
-	if (text.startsWith("ssh:")) {
-		const origin = sshOrigin(text);
-		return origin === undefined
+	if (meantForSsh(text)) {
+		const host = sshLoginHost(text);
+		return host === undefined
 			? {
 					problem: `${JSON.stringify(text)} は SSH のオリジンではありません。ssh://build.example.com のように、ssh:// とホスト名 (ssh がパスワードを聞くときに見せる名前) だけで書いてください (ユーザーは --user、ポートは書かない)。`,
 				}
-			: { origin };
+			: { origin: sshOrigin(host) };
 	}
 	let url: URL;
 	try {
@@ -72,7 +72,7 @@ export function parseOrigin(
 			problem: `${JSON.stringify(text)} はオリジンではありません。https://console.example.test のように、スキームとホスト (と要るならポート) で書いてください。`,
 		};
 	}
-	if (url.protocol !== "https:" && url.protocol !== "http:")
+	if (!isWebAddress(url))
 		return {
 			problem: `${JSON.stringify(text)} は http(s) のオリジンでも ssh://<ホスト> でもありません。ログイン情報を使うのは http と https のページと、SSH のパスワードだけです。`,
 		};
@@ -110,9 +110,9 @@ export function matchOrigin(
 	// An SSH host is matched by its exact name only: a sibling of the same
 	// domain is another machine, and DevHub's own connections use a match
 	// without asking.
-	if (pageUrl.startsWith("ssh:") || itemOrigin.startsWith("ssh:")) {
-		const page = sshOrigin(pageUrl);
-		return page !== undefined && page === sshOrigin(itemOrigin)
+	if (meantForSsh(pageUrl) || meantForSsh(itemOrigin)) {
+		const page = sshLoginHost(pageUrl);
+		return page !== undefined && page === sshLoginHost(itemOrigin)
 			? "exact"
 			: undefined;
 	}
@@ -124,7 +124,7 @@ export function matchOrigin(
 	} catch {
 		return undefined;
 	}
-	if (page.protocol !== "https:" && page.protocol !== "http:") return undefined;
+	if (!isWebAddress(page)) return undefined;
 	if (page.origin === item.origin) return "exact";
 	const pageDomain = registrable(page.hostname);
 	const sameSite =
@@ -175,38 +175,6 @@ export function matchLogins<T extends { readonly origins: readonly string[] }>(
 	return { matches: [...exact, ...domain], insecure };
 }
 
-const FILE_VERSION = 1;
-
-function decodeBook(value: unknown): LoginRecord[] {
-	const book = value as { version?: unknown; logins?: unknown } | null;
-	if (book?.version !== FILE_VERSION || !Array.isArray(book.logins))
-		throw new JsonShapeRefused(
-			`version ${String(FILE_VERSION)} の { logins: [...] } ではありません`,
-		);
-	return book.logins.map((raw: unknown) => {
-		const one = raw as Record<string, unknown> | null;
-		const strings = (key: string): string[] => {
-			const list = one?.[key];
-			if (
-				!Array.isArray(list) ||
-				!list.every((item): item is string => typeof item === "string")
-			)
-				throw new JsonShapeRefused(
-					`項目の ${key} が文字列の配列ではありません`,
-				);
-			return list;
-		};
-		if (typeof one?.["ref"] !== "string" || typeof one["user"] !== "string")
-			throw new JsonShapeRefused("項目に ref か user がありません");
-		return {
-			ref: one["ref"],
-			origins: strings("origins"),
-			user: one["user"],
-			hints: strings("hints"),
-		};
-	});
-}
-
 /** A change of one entry (`secrets logins edit`): what is given replaces what was. */
 export interface LoginChange {
 	readonly origins?: readonly string[];
@@ -214,24 +182,24 @@ export interface LoginChange {
 	readonly hints?: readonly string[];
 }
 
-/**
- * `<state>/logins.json`: DevHub's login records, read at each use (a file the
- * person may restore by hand is never held stale), written whole, 0600.
- */
-export class LoginBook {
-	/** Why the file was set aside when it was last read, for the person. */
-	refused: string | undefined;
-
-	constructor(readonly path: string) {}
-
-	list(): readonly LoginRecord[] {
-		const read = readJsonFile(
-			this.path,
-			decodeBook,
-			"ログイン情報の記録は空から始めます (パスワードは保存先に残っています)",
+/** `<state>/logins.json`: DevHub's login records (`secretRecords.ts`). */
+export class LoginBook extends SecretRecords<LoginRecord> {
+	constructor(path: string, onUnread?: (said: FileSaid) => void) {
+		super(
+			path,
+			{
+				under: "logins",
+				decode: (fields) => ({
+					ref: fields.text("ref"),
+					origins: fields.texts("origins"),
+					user: fields.text("user"),
+					hints: fields.texts("hints"),
+				}),
+				unread: `これは、DevHub に登録したログイン情報がどのサイトのどのユーザーのものかの記録です。ファイルには手を付けていません。読めるようになるまで、登録したログイン情報は使えず、追加も変更も削除もできません。パスワードは保存先に残っています。`,
+				anew: `${SECRETS_PAGE}でログインを登録し直してください。`,
+			},
+			onUnread,
 		);
-		this.refused = read.refused ?? this.refused;
-		return read.value ?? [];
 	}
 
 	/** The record whose password is at `ref`. */
@@ -242,61 +210,53 @@ export class LoginBook {
 	/** Add a record; refused when its reference already has one. The record as written. */
 	add(record: LoginRecord): LoginRecord {
 		const checked = checkRecord(record);
-		const all = this.list();
-		if (all.some((one) => one.ref === checked.ref))
-			throw new Error(
-				`${record.ref} のログイン情報はもうあります。変えるなら \`devhub --tell secrets logins edit ${record.ref}\` を使ってください。`,
-			);
-		this.write([...all, checked]);
+		this.change((all) => {
+			if (all.some((one) => one.ref === checked.ref))
+				throw new Refusal(
+					`${record.ref} のログイン情報はもうあります。変えるなら \`devhub --tell secrets logins edit ${record.ref} …\` を使ってください。`,
+				);
+			return [...all, checked];
+		});
 		return checked;
 	}
 
 	/** Change a record; refused when there is none. The record as it is now. */
 	edit(ref: string, change: LoginChange): LoginRecord {
-		const all = this.list();
-		const index = all.findIndex((one) => one.ref === ref);
-		if (index < 0)
-			throw new Error(
+		const there = this.find(ref);
+		if (there === undefined)
+			throw new Refusal(
 				`${ref} のログイン情報はありません。\`devhub --tell secrets logins list\` で一覧を見てください。`,
 			);
-		const changed = checkRecord({ ...all[index]!, ...change });
-		this.write(all.map((one, at) => (at === index ? changed : one)));
+		const changed = checkRecord({ ...there, ...change });
+		this.change((all) => all.map((one) => (one.ref === ref ? changed : one)));
 		return changed;
 	}
 
 	/** Remove a record: whether there was one. */
 	remove(ref: string): boolean {
-		const all = this.list();
-		const kept = all.filter((one) => one.ref !== ref);
-		if (kept.length === all.length) return false;
-		this.write(kept);
+		if (this.find(ref) === undefined) return false;
+		this.change((all) => all.filter((one) => one.ref !== ref));
 		return true;
-	}
-
-	private write(logins: readonly LoginRecord[]): void {
-		writeFileAtomic(
-			this.path,
-			`${JSON.stringify({ version: FILE_VERSION, logins }, null, 2)}\n`,
-			0o600,
-		);
 	}
 }
 
 /** A record's reference, origins and user id checked; its origins normalized. */
 export function checkRecord(record: LoginRecord): LoginRecord {
 	const ref = parseDevhubRef(record.ref);
-	if ("problem" in ref) throw new Error(ref.problem);
+	if ("problem" in ref) throw new Refusal(ref.problem);
+	const reserved = reservedRefProblem(ref);
+	if (reserved !== undefined) throw new Refusal(reserved);
 	if (record.origins.length === 0)
-		throw new Error(
+		throw new Refusal(
 			`${record.ref} にオリジンがありません。--origin https://console.example.test のように 1 つ以上付けてください。`,
 		);
 	const origins = record.origins.map((text) => {
-		const parsed = parseOrigin(text);
-		if ("problem" in parsed) throw new Error(parsed.problem);
+		const parsed = parseLoginOrigin(text);
+		if ("problem" in parsed) throw new Refusal(parsed.problem);
 		return parsed.origin;
 	});
 	if (record.user.trim() === "")
-		throw new Error(
+		throw new Refusal(
 			`${record.ref} のユーザー ID が空です。--user alice@example.test のように付けてください。`,
 		);
 	return {
@@ -335,6 +295,88 @@ export async function addLogin(
 		throw failure;
 	}
 	return added;
+}
+
+/**
+ * Take an entry away: its password, then its record, which stays when the
+ * password could not be taken away. Whether there was either.
+ */
+export async function removeLogin(
+	book: LoginBook,
+	store: Pick<SecretStore, "delete">,
+	ref: DevhubRef,
+): Promise<{ readonly removed: boolean; readonly deleted: boolean }> {
+	// Read first: nothing is taken away while the record cannot be written.
+	book.list();
+	const deleted = await store.delete(ref);
+	return { removed: book.remove(ref.uri), deleted };
+}
+
+/**
+ * Keep a password the person typed for `user` at `origin` (an ssh
+ * password prompt's, `ssh/sshSecrets.ts`) as an entry of `namespace`. One
+ * entry per origin and user, named by them: typing again replaces its
+ * password, so a mistyped one is not left beside the right one. The
+ * entry's reference.
+ */
+export async function keepTypedLogin(
+	book: LoginBook,
+	store: Pick<SecretStore, "set">,
+	namespace: string,
+	origin: string,
+	user: string,
+	password: string,
+): Promise<string> {
+	const ref = devhubRef(namespace, typedLoginName(origin, user));
+	if (book.find(ref.uri) !== undefined) {
+		await store.set(ref, password);
+		return ref.uri;
+	}
+	await addLogin(
+		book,
+		store,
+		{ ref: ref.uri, origins: [origin], user, hints: [] },
+		password,
+	);
+	return ref.uri;
+}
+
+/**
+ * The namespace of DevHub's store a login typed in DevHub is kept in: the
+ * first `devhub://` source of `[credentials] sources`, where it is looked
+ * for next. Undefined: DevHub's own logins are looked for nowhere.
+ */
+export function keptLoginNamespace(
+	sources: readonly string[],
+): string | undefined {
+	return sources.map(namespaceOf).find((one) => one !== undefined);
+}
+
+/**
+ * `text` as the words of a `SECRET_NAME` (lower case, digits, `. _ -`,
+ * starting with a letter or digit), at most `most` of them; empty when none
+ * of it can be in one.
+ */
+export function nameWords(text: string, most: number): string {
+	return text
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/gu, "-")
+		.replace(/^[^a-z0-9]+/u, "")
+		.slice(0, most);
+}
+
+/**
+ * The name of the entry a typed password is kept under: the origin and
+ * the user as far as a name can say them, and a digest of both, so two
+ * that read alike are two entries.
+ */
+export function typedLoginName(origin: string, user: string): string {
+	const said = nameWords(`${origin.replace(/^[a-z]+:\/\//u, "")}-${user}`, 40);
+	const digest = createHash("sha256")
+		.update(`${origin}\n${user}`)
+		.digest("hex")
+		.slice(0, 8);
+	return `typed-${said}-${digest}`;
 }
 
 /**

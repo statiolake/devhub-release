@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { handedOut } from "../secrets/handedOut.js";
 import {
 	MAIN_LOG_FILE,
 	RotatingLog,
@@ -62,9 +63,10 @@ describe("main's log file", () => {
 		log.uninstall();
 		target.log("after");
 
-		expect(printed).toEqual([
-			"log [devhub] workbench '%s' awake /a",
-			"info info [object Object]",
+		// As the lines they are printed as; the error's with its stack.
+		expect(printed.map((line) => line.split("\n")[0])).toEqual([
+			"log [devhub] workbench '/a' awake",
+			"info info { n: 1 }",
 			"warn careful",
 			"error Error: broke",
 			"debug detail",
@@ -81,6 +83,35 @@ describe("main's log file", () => {
 		expect(lines[4]).toMatch(/^ {4}at /);
 		expect(readFileSync(file, "utf8")).toContain("DEBUG detail");
 		expect(readFileSync(file, "utf8")).not.toContain("after");
+	});
+
+	it("masks a secret value in a line, on the console and in the file, and leaves what was logged alone", () => {
+		const value = "value-of-the-log-test";
+		handedOut.add(value);
+		const { printed, target } = fakeConsole();
+		const file = join(directory, MAIN_LOG_FILE);
+		const log = installMainLog(file, { target });
+		const error = new Error(`refused ${value}`);
+		target.error("[devhub] op:", error, { said: value });
+		log.uninstall();
+		expect(`${printed.join()}${readFileSync(file, "utf8")}`).not.toContain(
+			value,
+		);
+		expect(error.message).toBe(`refused ${value}`);
+	});
+
+	it("is the person's alone, one an earlier run left open to others too", () => {
+		const file = join(directory, MAIN_LOG_FILE);
+		writeFileSync(file, "before\n", { mode: 0o644 });
+		writeFileSync(`${file}.1`, "long before\n", { mode: 0o644 });
+		const log = new RotatingLog(file, 16);
+		log.write("one\n");
+		expect(statSync(file).mode & 0o777).toBe(0o600);
+		expect(statSync(`${file}.1`).mode & 0o777).toBe(0o600);
+		log.write("past the limit\n");
+		expect(statSync(`${file}.1`).mode & 0o777).toBe(0o600);
+		expect(statSync(file).mode & 0o777).toBe(0o600);
+		log.close();
 	});
 
 	it("appends to what an earlier run wrote", () => {
@@ -142,8 +173,8 @@ describe("rotation", () => {
 });
 
 describe("a line", () => {
-	it("formats like the console, one line per call", () => {
-		expect(logLine("warn", new Date(0), ["%d workbenches", 3, "awake"])).toBe(
+	it("is its time, its level and what was said", () => {
+		expect(logLine("warn", new Date(0), "3 workbenches awake")).toBe(
 			"1970-01-01T00:00:00.000Z WARN  3 workbenches awake\n",
 		);
 	});

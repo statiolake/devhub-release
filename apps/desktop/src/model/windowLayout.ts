@@ -25,17 +25,13 @@
  * only read them.
  */
 
-import type { TitleBarMode } from "./config.js";
-import {
-  leaves,
-  layOutPixels,
-  renderings,
-  pageOf,
-  PAGE_KINDS,
-  type DividingShares,
-  type PageKind,
-  type WorkspaceLayout,
-} from "./layoutTree.js";
+import type { WorkspaceId } from "./ids.js";
+import type { LayoutRect, Size } from "./geometry.js";
+import type { TitleBarMode } from "./configTables/appearance.js";
+import { allPanes, type WorkspaceLayout } from "./layoutShape.js";
+import { layOutPixels, type DividedSplit } from "./layoutPlaces.js";
+import { renderings } from "./layoutRenderings.js";
+import { pageHeld, PAGE_KINDS, type PageKind } from "./pageKinds.js";
 
 /**
  * `--titlebar-height`: the band the traffic lights sit in, either chrome.
@@ -66,25 +62,9 @@ const TRAFFIC_LIGHT_SPAN = 76;
  * the whole design. The page's number is `--sidebar-rail-collapsed-width`, and
  * this is the term it is written in.
  */
-const SIDEBAR_RAIL_MARGIN = 12;
-/** `--sidebar-glyph-width`, per density. */
-const SIDEBAR_GLYPH_WIDTH = { compact: 16, comfortable: 18 } as const;
-/**
- * A seam's width in the layout: its line, and nothing else.
- *
- * Every divider between two areas — panes of a tree, the content and its
- * page host, the Orchestrator's board and its conversation —
- * takes exactly the one pixel it paints, so the line is flush against both
- * neighbours whatever they draw (project-items#190): a five-pixel strip of
- * ground beside the line read as a gap next to a white web page.
- *
- * The hand still finds more than a pixel: the divider's element reaches
- * `SEAM_REACH` past its line on either side, over its neighbours, in the same
- * document (`--seam-reach`, `chromeVariables`). It takes no room in the
- * layout, and a drag keeps the pointer with `setPointerCapture` wherever it
- * goes, over a web page included.
- */
-export const SEAM_LINE = 1;
+export const SIDEBAR_RAIL_MARGIN = 12;
+/** `--icon-size`: the rail's one column, a row's glyph. */
+export const ICON_SIZE = 16;
 /**
  * How far a divider's hit area reaches past its line on either side: the
  * width of the old strip, split evenly over the two neighbours, so the
@@ -110,27 +90,11 @@ const TOOLTIP_GAP = 6;
 /** How close a tooltip may come to the window's own edges. */
 const TOOLTIP_MARGIN = 4;
 
-export type SidebarDensity = keyof typeof SIDEBAR_GLYPH_WIDTH;
-
-export interface LayoutSize {
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface LayoutRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 /**
  * What the content area holds, as main reads it off the model.
  *
  * Deliberately not "is an editor visible": `agent` and `none` are both "no
- * editor on screen" and they are different states of the page. The page used to
- * answer this with one word over IPC (`ContentSurfaceWire`); it is the same
- * question, asked of the model where the answer already lives.
+ * editor on screen" and they are different states of the page.
  *
  * The editor area is the Workspace's terminal page (`docs/terminal-mode.md`).
  */
@@ -166,7 +130,6 @@ export type KeyboardHalf = "editor" | "agents" | "sidebar";
 /** Everything about the arrangement that is not the window's own size. */
 export interface LayoutState {
   readonly titleBar: TitleBarMode;
-  readonly density: SidebarDensity;
   readonly sidebar: {
     readonly width: number;
     readonly collapsed: boolean;
@@ -183,7 +146,7 @@ export interface LayoutState {
 }
 
 export interface LayoutInput {
-  readonly windowSize: LayoutSize;
+  readonly windowSize: Size;
   readonly state: LayoutState;
   /** Whether a question is standing: it covers the window. */
   readonly picker: boolean;
@@ -193,7 +156,7 @@ export interface LayoutInput {
    * whole content area, or a split's left half (`docs/terminal-mode.md`).
    * Absent is none.
    */
-  readonly trees?: readonly TreeEntry[];
+  readonly trees?: readonly WorkspaceTree[];
   /** A seam of a tree being dragged: its shares, until main has them. */
   readonly dividing?: TreeDividing;
   /**
@@ -202,7 +165,7 @@ export interface LayoutInput {
    * draws over them (its floats, its pickers) is laid over the tree's
    * rectangle. Absent is none.
    */
-  readonly editors?: readonly string[];
+  readonly editors?: readonly WorkspaceId[];
 }
 
 /**
@@ -212,15 +175,13 @@ export interface LayoutInput {
  */
 export interface TooltipPlacement {
   readonly anchor: LayoutRect;
-  readonly size: LayoutSize;
+  readonly size: Size;
 }
 
 export type ChildIdentity =
   | { readonly kind: "shell" }
   | { readonly kind: "sidebar" }
   | { readonly kind: "agents" }
-  /** The GUI Agents' conversations, laid where the Agents region is. */
-  | { readonly kind: "conversations" }
   /**
    * A Workspace's layout tree's own UI (`docs/decisions/layout.md`): its
    * tab strip, the seams between its panes, the placeholders of pages
@@ -234,7 +195,7 @@ export type ChildIdentity =
    */
   | {
       readonly kind: "page";
-      readonly workspaceId: string;
+      readonly workspaceId: WorkspaceId;
       readonly of: PageKind;
       readonly page: string;
       readonly pane: string;
@@ -245,14 +206,14 @@ export type ChildIdentity =
    * rectangle and letting the pointer through where it draws nothing. Its
    * windows are pages (`of: "editor"`) like every other page.
    */
-  | { readonly kind: "editor"; readonly workspaceId: string }
+  | { readonly kind: "editor"; readonly workspaceId: WorkspaceId }
   /** A standing question, over everything. */
   | { readonly kind: "picker" };
 
 /** A Workspace's layout tree in the window. */
-export interface TreeEntry {
+export interface WorkspaceTree {
   readonly editorKey: string;
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   /** Absent while nothing is laid out (`terminalEnded` says why). */
   readonly layout?: WorkspaceLayout;
   /**
@@ -266,14 +227,14 @@ export interface TreeEntry {
 
 /**
  * The kinds of page laid for a tree whose pages are discarded
- * (`TreeEntry.discarded`): an extension's page, whose frames' state the
+ * (`WorkspaceTree.discarded`): an extension's page, whose frames' state the
  * extension API has no way to save and restore.
  */
 export const DISCARD_KEEPS: ReadonlySet<PageKind> = new Set(["page"]);
 
-/** A tree's seam being dragged: the split's shares while it moves. */
-export interface TreeDividing extends DividingShares {
-  readonly workspaceId: string;
+/** A tree's seam being dragged: the split's sizes while it moves. */
+export interface TreeDividing extends DividedSplit {
+  readonly workspaceId: WorkspaceId;
   readonly tab: number;
 }
 
@@ -296,7 +257,7 @@ export const TAB_STRIP_HEIGHT = 36;
 /** The seam between two panes of a tree, in pixels: the gap. */
 export const PANE_SEAM = PANE_INSET;
 
-export interface LayoutChild {
+export interface PlacedChild {
   readonly identity: ChildIdentity;
   readonly rect: LayoutRect;
   readonly visible: boolean;
@@ -325,7 +286,10 @@ export function trafficLightPosition(): { x: number; y: number } {
  * Every page is served with these in its `<head>` (`shellPageProtocol.ts`),
  * which is how a page knows how tall the bar is without keeping a copy of the
  * number: `tokens.css` reads `--titlebar-height`, `--traffic-light-span` and
- * `--seam-reach` and declares none of them.
+ * `--seam-reach` and declares none of them. The sizes that are the design
+ * language's (`--inset`, `--strip-height`, `--statusline-height`, `--space-3`,
+ * `--icon-size`) are declared in `tokens.css`, which pages with no window's
+ * chrome read too; the numbers here are held to it by a test.
  */
 export function chromeVariables(): ReadonlyArray<readonly [string, string]> {
   return [
@@ -349,7 +313,7 @@ export function sidebarColumnWidth(state: LayoutState): number {
   if (!state.sidebar.collapsed) return Math.round(state.sidebar.width);
   return state.titleBar === "hidden"
     ? TRAFFIC_LIGHT_SPAN
-    : SIDEBAR_GLYPH_WIDTH[state.density] + 2 * SIDEBAR_RAIL_MARGIN;
+    : ICON_SIZE + 2 * SIDEBAR_RAIL_MARGIN;
 }
 
 /**
@@ -360,10 +324,7 @@ export function sidebarColumnWidth(state: LayoutState): number {
  * edge; without it the Sidebar keeps that band clear at its own top instead
  * and the area is the whole window's height.
  */
-export function surfaceRect(
-  windowSize: LayoutSize,
-  state: LayoutState,
-): LayoutRect {
+export function surfaceRect(windowSize: Size, state: LayoutState): LayoutRect {
   const bar = state.titleBar === "shown" ? TITLE_BAR_HEIGHT : 0;
   const x = sidebarColumnWidth(state);
   return {
@@ -383,7 +344,7 @@ export function surfaceRect(
  * changes size with what has the keys.
  */
 export function statusBarRect(
-  windowSize: LayoutSize,
+  windowSize: Size,
   state: LayoutState,
 ): LayoutRect {
   const above = surfaceRect(windowSize, state);
@@ -412,13 +373,13 @@ export function statusPage(input: LayoutInput): string | undefined {
   const tab = layout?.tabs[layout.active];
   if (tree === undefined || layout === undefined || tab === undefined)
     return undefined;
-  const pane = leaves(layout).find((one) => one.id === tab.focused);
+  const pane = allPanes(layout).find((one) => one.id === tab.focused);
   if (pane === undefined) return undefined;
   return regionKey({
     kind: "page",
     workspaceId: tree.workspaceId,
     of: pane.of,
-    page: pageOf(pane),
+    page: pageHeld(pane),
     pane: pane.id,
   });
 }
@@ -449,10 +410,7 @@ export function statusPage(input: LayoutInput): string | undefined {
  * does not change, so the editor and the Agent keep their rectangles to the
  * pixel.
  */
-export function sidebarRect(
-  windowSize: LayoutSize,
-  state: LayoutState,
-): LayoutRect {
+export function sidebarRect(windowSize: Size, state: LayoutState): LayoutRect {
   const band = TITLE_BAR_HEIGHT;
   const column = sidebarColumnWidth(state);
   const width =
@@ -484,7 +442,7 @@ export function sidebarRect(
  * no tooltip may be placed across (`tooltipRect`).
  */
 export function sidebarTrailingEdge(
-  windowSize: LayoutSize,
+  windowSize: Size,
   state: LayoutState,
 ): number {
   const column = sidebarColumnWidth(state);
@@ -507,7 +465,7 @@ export function sidebarTrailingEdge(
  */
 export function sidebarOverlayHolds(
   point: { readonly x: number; readonly y: number },
-  windowSize: LayoutSize,
+  windowSize: Size,
   state: LayoutState,
   tooltip: TooltipPlacement | undefined,
 ): boolean {
@@ -542,26 +500,20 @@ function within(
  * The selection's own pane: the content area. Everything the selection
  * draws is laid inside this.
  */
-export function contentRect(
-  windowSize: LayoutSize,
-  state: LayoutState,
-): LayoutRect {
+export function contentRect(windowSize: Size, state: LayoutState): LayoutRect {
   return surfaceRect(windowSize, state);
 }
 
 /**
  * The rectangle the Agents region — the Orchestrator row's board and its
- * agent — is laid into: the content area.
+ * Start — is laid into: the content area.
  *
  * Computed whether or not it is on screen, for the same reason an editor
  * is: a region shown at the size it had when it was last hidden lays
  * itself out against that size first, and a terminal reflows visibly when it
  * catches up.
  */
-export function agentsRect(
-  windowSize: LayoutSize,
-  state: LayoutState,
-): LayoutRect {
+export function agentsRect(windowSize: Size, state: LayoutState): LayoutRect {
   return contentRect(windowSize, state);
 }
 
@@ -582,28 +534,16 @@ function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
   const tab = layout?.tabs[layout.active];
   if (tree === undefined || layout === undefined || tab === undefined)
     return own;
-  const pane = leaves(layout).find((one) => one.id === tab.focused);
+  const pane = allPanes(layout).find((one) => one.id === tab.focused);
   if (pane === undefined || renderings(layout).get(pane.id)?.kind !== "live")
     return own;
   return {
     kind: "page",
     workspaceId: tree.workspaceId,
     of: pane.of,
-    page: pageOf(pane),
+    page: pageHeld(pane),
     pane: pane.id,
   };
-}
-
-/**
- * The rectangle the conversations region is laid into: the Agents' own.
- * No Agent is drawn in it any more (each is at its pane, `PageApp`), so it
- * is never shown.
- */
-export function conversationsRect(
-  windowSize: LayoutSize,
-  state: LayoutState,
-): LayoutRect {
-  return agentsRect(windowSize, state);
 }
 
 /**
@@ -612,7 +552,7 @@ export function conversationsRect(
  * page's own states (starting, unavailable) are drawn in the same rectangle.
  */
 export function workbenchRect(
-  windowSize: LayoutSize,
+  windowSize: Size,
   state: LayoutState,
 ): LayoutRect {
   return contentRect(windowSize, state);
@@ -639,7 +579,7 @@ function clamp(value: number, low: number, high: number): number {
  * not fit wraps to this width and stops at this height as it is laid out,
  * rather than being clamped after it was measured.
  */
-export function tooltipRoom(windowSize: LayoutSize): LayoutSize {
+export function tooltipRoom(windowSize: Size): Size {
   return {
     width: Math.max(0, windowSize.width - 2 * TOOLTIP_MARGIN),
     height: Math.max(0, windowSize.height - 2 * TOOLTIP_MARGIN),
@@ -687,7 +627,7 @@ export function tooltipRoom(windowSize: LayoutSize): LayoutSize {
  * edge can bring it back over them, in a window too narrow for both.
  */
 export function tooltipRect(
-  windowSize: LayoutSize,
+  windowSize: Size,
   placement: TooltipPlacement,
   column?: number,
 ): LayoutRect {
@@ -760,18 +700,9 @@ export function keyboardChild(input: LayoutInput): ChildIdentity {
     // the keys to a region that is not on screen is the invisible focus
     // — so anything else falls to the window's own ground, which is
     // always there.
-    return agentsVisible(input.state)
-      ? agentChild(input.state)
-      : { kind: "shell" };
+    return agentsVisible(input.state) ? { kind: "agents" } : { kind: "shell" };
   }
   return editorChild(input) ?? { kind: "shell" };
-}
-
-/** Which of the two regions the Agent on screen is drawn in. */
-function agentChild(state: LayoutState): ChildIdentity {
-  return state.surface.kind === "agent"
-    ? { kind: "agents" }
-    : { kind: "shell" };
 }
 
 /** Whether the Agents region is drawn at all: the Orchestrator row. */
@@ -783,9 +714,9 @@ function agentsVisible(state: LayoutState): boolean {
  * The window's regions, in the order the document draws them, lowest first.
  *
  * The order is the same whatever is on screen: the window's own ground and
- * title bar, the Sidebar, the Agents, the conversations, each Workspace's
- * tree and its pages, every Editor. A Workspace whose pages are discarded
- * (`TreeEntry.discarded`) has none of its tree's regions but its
+ * title bar, the Sidebar, the Agents, each Workspace's tree and its pages,
+ * every Editor. A Workspace whose pages are discarded
+ * (`WorkspaceTree.discarded`) has none of its tree's regions but its
  * extensions' pages (`DISCARD_KEEPS`). The document keeps each
  * region's element where it is (moving one would reset what it holds, and
  * reload a frame in it), so the order is by kind, and it is right wherever
@@ -804,10 +735,10 @@ function agentsVisible(state: LayoutState): boolean {
  * by the document's stacking order (`--z-*`, `tokens.css`), in the layer of
  * what opened it, not by this list.
  */
-export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
+export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   const { windowSize, state } = input;
   const editorRect = workbenchRect(windowSize, state);
-  const children: LayoutChild[] = [
+  const children: PlacedChild[] = [
     {
       identity: { kind: "shell" },
       rect: { x: 0, y: 0, width: windowSize.width, height: windowSize.height },
@@ -818,19 +749,12 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
       rect: sidebarRect(windowSize, state),
       visible: true,
     },
-    // The Agents draw the terminal Agents and the Orchestrator's board,
-    // the conversations the GUI Agents. Both are always sized; the one
-    // with the Agent on screen is drawn — and both for the Orchestrator
-    // with a GUI Agent, the conversation right of the board.
+    // The Orchestrator's row before a Workspace is open at its folder: its
+    // board and Start. Every Agent is at its pane, a page of a tree.
     {
       identity: { kind: "agents" },
       rect: agentsRect(windowSize, state),
       visible: agentsVisible(state),
-    },
-    {
-      identity: { kind: "conversations" },
-      rect: conversationsRect(windowSize, state),
-      visible: false,
     },
   ];
   // Every live Workspace's tree: the one on screen in the editor's
@@ -838,8 +762,8 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
   // hidden in the editor's. Its own UI first, then each page's renderer
   // over it at its live pane.
   const onScreen = onScreenTree(input);
-  const pageChildren: LayoutChild[] = [];
-  const treeRegions = new Map<string, LayoutChild>();
+  const pageChildren: PlacedChild[] = [];
+  const treeRegions = new Map<string, PlacedChild>();
   for (const tree of input.trees ?? []) {
     const { editorKey } = tree;
     const rect = editorRect;
@@ -856,7 +780,7 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
       );
       continue;
     }
-    const own: LayoutChild = {
+    const own: PlacedChild = {
       identity: { kind: "tree", editorKey },
       rect,
       visible,
@@ -865,7 +789,16 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
     treeRegions.set(tree.workspaceId, own);
     pageChildren.push(...pageRegions(tree, rect, visible, input));
   }
-  children.push(...pageChildren);
+  // By identity, over every tree at once, so the order is the same whatever
+  // moves: a page whose pane moves to another tab, or whose Workspace moves
+  // in the list, is the same element in the same place.
+  children.push(
+    ...pageChildren.sort((a, b) => {
+      const x = regionOrder(a.identity);
+      const y = regionOrder(b.identity);
+      return x < y ? -1 : x > y ? 1 : 0;
+    }),
+  );
   // Every Editor page, over its tree (after every page, so what it
   // draws is over its windows), shown with it; one whose tree is not
   // mounted hidden at the content area's size.
@@ -910,17 +843,35 @@ export function treePanes(
 }
 
 /**
+ * The sizes a dragged split is drawn with (`treePanes`), which are the ones
+ * main is told when it is let go: the tree may give less than the pointer
+ * asks for (a pane fixed in size gives way to the others' least,
+ * `splitShares`). A split that is not on screen any more has none, and is
+ * told as it was asked for: main refuses it, with the reason (`divide`).
+ */
+export function dividedSizes(
+  layout: WorkspaceLayout,
+  rect: LayoutRect,
+  dividing: TreeDividing,
+): readonly number[] {
+  const drawn = treePanes(layout, rect, dividing)[dividing.tab]?.seams.find(
+    ({ path }) => path.join(".") === dividing.path,
+  );
+  return drawn?.sizes ?? dividing.sizes;
+}
+
+/**
  * Each page's renderer in a tree: at the pane holding its live
  * rendering, shown while the tree is, that pane's tab is the one on
  * screen and no other pane of it is zoomed; else kept, hidden, at that
  * pane's rectangle in its own tab.
  */
 function pageRegions(
-  tree: TreeEntry,
+  tree: WorkspaceTree,
   rect: LayoutRect,
   treeVisible: boolean,
   input: LayoutInput,
-): LayoutChild[] {
+): PlacedChild[] {
   const layout = tree.layout;
   if (layout === undefined) return [];
   const dividing =
@@ -929,9 +880,9 @@ function pageRegions(
       : undefined;
   const panes = treePanes(layout, rect, dividing);
   const rendered = renderings(layout);
-  const out: LayoutChild[] = [];
+  const out: PlacedChild[] = [];
   layout.tabs.forEach((tab, index) => {
-    for (const pane of leaves({ tabs: [tab], active: 0 })) {
+    for (const pane of allPanes({ tabs: [tab], active: 0 })) {
       if (rendered.get(pane.id)?.kind !== "live") continue;
       const at = panes[index]!.panes.get(pane.id);
       out.push({
@@ -939,7 +890,7 @@ function pageRegions(
           kind: "page",
           workspaceId: tree.workspaceId,
           of: pane.of,
-          page: pageOf(pane),
+          page: pageHeld(pane),
           pane: pane.id,
         },
         rect: at ?? panes[index]!.panes.get(tab.zoomed ?? "") ?? rect,
@@ -951,13 +902,7 @@ function pageRegions(
       });
     }
   });
-  // By identity, so the order is the same whatever moves: a page whose
-  // pane moves to another tab is the same element.
-  return out.sort((a, b) => {
-    const x = regionOrder(a.identity);
-    const y = regionOrder(b.identity);
-    return x < y ? -1 : x > y ? 1 : 0;
-  });
+  return out;
 }
 
 function regionOrder(identity: ChildIdentity): string {
@@ -981,18 +926,21 @@ export function regionPage(
   return identity.of === "browser" ? identity.pane : identity.page;
 }
 
-/**
- * The key a region is mounted, registered and marked by
- * (`data-region-key`), and its status items are kept by (`statusPage`).
- */
+/** The browser tab a region shows, by its number; none for any other region. */
+export function browserTabNumber(identity: ChildIdentity): number | undefined {
+  return identity.kind === "page" && identity.of === "browser"
+    ? Number(identity.page)
+    : undefined;
+}
+
 /**
  * A page region's key read back (`regionKey`): its Workspace, its kind and
  * what names it (a browser view's pane, any other page's id). Anything else
- * (`agents`, a side page's `status:` card, a window's own page) is none.
+ * (`agents`, a status item's card, `status:`, a window's own page) is none.
  */
 export function pageRegionOfKey(key: string):
   | {
-      readonly workspaceId: string;
+      readonly workspaceId: WorkspaceId;
       readonly of: PageKind;
       readonly page: string;
     }
@@ -1003,18 +951,31 @@ export function pageRegionOfKey(key: string):
   if (!(PAGE_KINDS as readonly string[]).includes(of))
     throw new Error(`${key} is a page of no kind DevHub has`);
   return {
-    workspaceId: match[1] ?? "",
+    workspaceId: (match[1] ?? "") as WorkspaceId,
     of: of as PageKind,
     page: match[3] ?? "",
   };
 }
 
+/** The key what a page says of itself (its status items, its marks) is kept by. */
+export function pageKey(
+  workspaceId: WorkspaceId,
+  of: PageKind,
+  page: string,
+): string {
+  return `page:${workspaceId}:${of}:${page}`;
+}
+
+/**
+ * The key a region is mounted, registered and marked by
+ * (`data-region-key`), and its status items are kept by (`statusPage`).
+ */
 export function regionKey(identity: ChildIdentity): string {
   switch (identity.kind) {
     case "tree":
       return `tree:${identity.editorKey}`;
     case "page":
-      return `page:${identity.workspaceId}:${identity.of}:${regionPage(identity)}`;
+      return pageKey(identity.workspaceId, identity.of, regionPage(identity));
     case "editor":
       return `${identity.kind}:${identity.workspaceId}`;
     default:

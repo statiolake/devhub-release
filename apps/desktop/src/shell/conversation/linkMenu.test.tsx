@@ -10,6 +10,9 @@
  * (`model/fileOpeners.ts`).
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
+import { sshHost, workspaceRoot } from "../../model/location";
+import { taskId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -21,12 +24,12 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LinkPlaces } from "../../model/devhubLink";
 import { ConversationActionsProvider } from "./ConversationContext";
-import { DevhubLinksProvider, type DevhubLinks } from "./DevhubLink";
+import { DevhubLinksProvider, type DevhubLinkActs } from "./DevhubLink";
 import { ImageStrip } from "./EntryParts";
 import { fileDevhubLink, isMenuKey } from "./linkMenu";
 import { Markdown } from "./Markdown";
 import { PathLinks, PathLinksProvider } from "./pathLinks";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 import { AgentCwdProvider } from "./ConversationContext";
 
 afterEach(() => {
@@ -35,7 +38,7 @@ afterEach(() => {
 
 const PLACES: LinkPlaces = {
   workspaces: [],
-  tasks: [{ id: 3, title: "列追加の作業", state: "answer" }],
+  tasks: [{ id: taskId(3), title: "列追加の作業" }],
   escalations: [],
   orchestrator: true,
 };
@@ -53,7 +56,7 @@ function drawn(source: string, choose?: string) {
       ),
     ),
   });
-  const links: DevhubLinks = {
+  const links: DevhubLinkActs = {
     places: PLACES,
     navigate: vi.fn(() => Promise.resolve()),
     sessionAgent: vi.fn(() => Promise.resolve(null)),
@@ -87,7 +90,7 @@ function labels(show: unknown): readonly string[] {
 
 describe("a link's menu", () => {
   it("on a devhub: chip: Open, Copy Link, Copy Markdown Link — copied by main", async () => {
-    const { links } = drawn("[t](devhub:task/3)", "copy-markdown-link");
+    const { links } = drawn("[t](devhub:task/3)", "copy_markdown_link");
     const chip = document.querySelector<HTMLElement>("button.mac-place-chip")!;
     fireEvent.contextMenu(chip, { clientX: 5, clientY: 6 });
     await waitFor(() => {
@@ -123,10 +126,35 @@ describe("a link's menu", () => {
       clientY: 1,
     });
     await waitFor(() => {
-      expect(actions.copyText).toHaveBeenCalledWith(
-        "devhub:file/w/app/src/a.ts:12",
+      expect(actions.copyText).toHaveBeenCalled();
+    });
+    expect(await vi.mocked(actions.copyText).mock.calls[0]![0]).toBe(
+      "devhub:file/w/app/src/a.ts:12",
+    );
+  });
+
+  it("on a link looked for when it is followed: a copy of no file says there is none", async () => {
+    const actions = fakeActions({
+      showContextMenu: vi.fn(() => Promise.resolve("copy-path")),
+    });
+    // Outside any conversation's `PathLinks`: nothing looked for it before.
+    render(
+      <ConversationActionsProvider value={actions}>
+        <AgentCwdProvider value="/w/app">
+          <Markdown source="[a](src/a.ts)" streaming={false} />
+        </AgentCwdProvider>
+      </ConversationActionsProvider>,
+    );
+    fireEvent.contextMenu(screen.getByRole("link", { name: "a" }), {
+      clientX: 1,
+      clientY: 1,
+    });
+    await waitFor(() => {
+      expect(actions.reportFailure).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ code: "file_not_found" }),
       );
     });
+    expect(actions.copyText).toHaveBeenCalledOnce();
   });
 
   it("on a URL: the two browsers, Copy Link", async () => {
@@ -272,15 +300,18 @@ describe("a link to an HTML file", () => {
       ),
       ...(options.here ? { openFileIn } : {}),
     });
-    const links: DevhubLinks = {
+    const links: DevhubLinkActs = {
       places: {
         ...PLACES,
         workspaces: [
           {
-            id: "W",
+            id: aWorkspaceId("W"),
             label: "app",
-            root: "/w/app",
-            local: options.local ?? true,
+            root: workspaceRoot("/w/app"),
+            location:
+              options.local === false
+                ? { kind: "ssh", host: sshHost("box") }
+                : { kind: "local" },
             agents: [],
           },
         ],

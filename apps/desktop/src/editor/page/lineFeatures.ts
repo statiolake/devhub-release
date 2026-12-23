@@ -7,11 +7,9 @@
  */
 
 import type { Completions } from "../../model/commandLine";
-import type {
-  CompletionItem,
-  LanguageFeatures,
-} from "../core/languageFeatures";
-import type { Pending } from "../core/pending";
+import type { CompletionItem } from "../../model/languageRequests";
+import type { LanguageFeatures } from "../core/languageFeatures";
+import type { PendingAnswer } from "../core/pending";
 
 /** What the line offers at a caret on its text (`complete`, or an ex command's own). */
 export type LineCompleter = (
@@ -28,6 +26,7 @@ export function lineFeatures(
 ): LanguageFeatures {
   return {
     provides: (feature) => feature === "completion",
+    servers: () => ({ coming: [], down: [], untrusted: [] }),
     diagnostics: () => [],
     triggerCharacters: (feature) => (feature === "completion" ? TRIGGERS : []),
     request(feature, at) {
@@ -46,12 +45,17 @@ export function lineFeatures(
             endLineNumber: pos.lineNumber,
             endColumn: completions.to + 1,
           };
+          // What matches and in what order is the line's answer, asked again
+          // at each key: Monaco is told every item matches all that is
+          // typed, so it neither drops one (`src/` for the row `lib/`) nor
+          // ranks them its own way.
+          const typed = text.slice(completions.from, completions.to);
           const items: CompletionItem[] = completions.items.map((item, i) => ({
             // A row is an Editor completion's: what it inserts, then the
             // short detail small and dim at the right.
             label: item.label,
             insertText: item.insert,
-            filterText: item.match ?? item.label,
+            filterText: typed,
             sortText: String(i).padStart(4, "0"),
             range,
             source: undefined,
@@ -70,7 +74,7 @@ export function lineFeatures(
           return { items, incomplete: true };
         },
       );
-      const pending: Pending<unknown> = {
+      const pending: PendingAnswer<unknown> = {
         server: "DevHub",
         what: "the command line's completion",
         settled,

@@ -6,7 +6,7 @@
  * table does not have is a bug in the caller and throws.
  */
 
-import type { Mode } from "./types";
+import { isTyping, isVisual, type Mode, type VisualMode } from "./types";
 
 export type ModeEvent =
   /** `<Esc>` (also `<C-[>`, `<C-c>`): back to normal mode from anywhere. */
@@ -15,11 +15,7 @@ export type ModeEvent =
   | "done"
   | "insert"
   | "replace"
-  | "visual"
-  | "visualLine"
-  | "visualBlock";
-
-const VISUAL: readonly Mode[] = ["visual", "visualLine", "visualBlock"];
+  | VisualMode;
 
 /**
  * The mode after `event` in `mode`.
@@ -38,16 +34,16 @@ export function transition(mode: Mode, event: ModeEvent): Mode {
       return "normal";
     case "insert":
     case "replace":
-      if (mode === "insert" || mode === "replace" || mode === "normal") {
+      if (isTyping(mode) || mode === "normal") {
         return event;
       }
-      if (VISUAL.includes(mode)) return event;
+      if (isVisual(mode)) return event;
       break;
     case "visual":
     case "visualLine":
     case "visualBlock":
       if (mode === event) return "normal";
-      if (mode === "normal" || VISUAL.includes(mode)) return event;
+      if (mode === "normal" || isVisual(mode)) return event;
       break;
   }
   throw new Error(`modes: no transition from ${mode} on ${event}`);
@@ -57,7 +53,5 @@ export function transition(mode: Mode, event: ModeEvent): Mode {
 export function keymapMode(
   mode: Mode,
 ): "normal" | "visual" | "insert" | "replace" {
-  return VISUAL.includes(mode)
-    ? "visual"
-    : (mode as "normal" | "insert" | "replace");
+  return isVisual(mode) ? "visual" : mode;
 }

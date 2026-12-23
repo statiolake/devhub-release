@@ -23,8 +23,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { SlidesPdfRequestWire } from "../../ipc/contract.js";
+import type { SlideImages, SlidesPdf } from "../../ipc/slides.js";
 import { clipboardPng } from "./clipboardImage.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** What the printed document is allowed: its own styles and data: images, nothing else. */
 export const PRINT_CSP =
@@ -33,8 +34,6 @@ export const PRINT_CSP =
 /** A deck past this is not a deck the page meant to send. */
 export const MAX_PRINT_HTML_BYTES = 64 * 1024 * 1024;
 export const MAX_SLIDE_IMAGES = 500;
-/** The longest side of a page, in CSS pixels, that a request may ask for. */
-const MAX_PAGE_SIDE = 10_000;
 
 let prints = 0;
 
@@ -74,9 +73,8 @@ export interface SlideExportHost {
 }
 
 /** A name a dialog can suggest: no directory, nothing a file system minds. */
-export function safeFileName(name: unknown, fallback: string): string {
-	const text = typeof name === "string" ? name : "";
-	const cleaned = text
+export function safeFileName(name: string, fallback: string): string {
+	const cleaned = name
 		.replace(/[/\\:*?"<>|]+/gu, " ")
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\.{2,}/gu, " ")
@@ -85,35 +83,6 @@ export function safeFileName(name: unknown, fallback: string): string {
 		.slice(0, 80)
 		.replace(/^\.+/u, "");
 	return cleaned === "" ? fallback : cleaned;
-}
-
-function pageSide(value: unknown): number {
-	if (
-		typeof value !== "number" ||
-		!Number.isFinite(value) ||
-		value < 1 ||
-		value > MAX_PAGE_SIDE
-	) {
-		throw new Error(`${JSON.stringify(value)} is not a slide's size.`);
-	}
-	return value;
-}
-
-/** The request as it should be, or a thrown reason it is not. */
-export function slidesPdfRequest(value: unknown): SlidesPdfRequestWire {
-	const request = value as Partial<Record<string, unknown>> | null;
-	if (typeof request?.["html"] !== "string") {
-		throw new Error("The slides to print are not a document.");
-	}
-	if (Buffer.byteLength(request["html"]) > MAX_PRINT_HTML_BYTES) {
-		throw new Error("The slides to print are too large.");
-	}
-	return {
-		html: request["html"],
-		width: pageSide(request["width"]),
-		height: pageSide(request["height"]),
-		name: safeFileName(request["name"], "slides"),
-	};
 }
 
 /**
@@ -151,7 +120,7 @@ export function confine(window: Electron.BrowserWindow, allowed: string): void {
 /** Print `request` to PDF bytes in a window of its own. */
 export async function printSlides(
 	host: Pick<SlideExportHost, "createWindow">,
-	request: SlidesPdfRequestWire,
+	request: SlidesPdf,
 ): Promise<Uint8Array> {
 	const directory = await mkdtemp(join(tmpdir(), "devhub-slides-"));
 	const file = join(directory, "slides.html");
@@ -180,12 +149,16 @@ export async function printSlides(
 /** Ask where, and save the deck there as a PDF; `undefined` when cancelled. */
 export async function saveSlidesPdf(
 	host: SlideExportHost,
-	value: unknown,
+	slides: SlidesPdf,
 ): Promise<string | undefined> {
-	const request = slidesPdfRequest(value);
+	if (Buffer.byteLength(slides.html) > MAX_PRINT_HTML_BYTES)
+		throw new Refusal(
+			"The slides to print are too large.",
+			"スライドが大きすぎるため、PDF にできません。",
+		);
 	const chosen = await host.showSaveDialog({
 		title: "スライドを PDF として保存",
-		defaultPath: `${request.name}.pdf`,
+		defaultPath: `${safeFileName(slides.name, "slides")}.pdf`,
 		filters: [{ name: "PDF", extensions: ["pdf"] }],
 		properties: ["createDirectory", "showOverwriteConfirmation"],
 	});
@@ -198,27 +171,25 @@ export async function saveSlidesPdf(
 	const path = chosen.filePath.toLowerCase().endsWith(".pdf")
 		? chosen.filePath
 		: `${chosen.filePath}.pdf`;
-	await host.writeFile(path, await printSlides(host, request));
+	await host.writeFile(path, await printSlides(host, slides));
 	return path;
 }
 
-/** The request as it should be: PNGs, a bounded number of them. */
-export function slideImagesRequest(value: unknown): {
-	readonly images: readonly Buffer[];
-	readonly name: string;
-} {
-	const request = value as Partial<Record<string, unknown>> | null;
-	const images = request?.["images"];
-	if (!Array.isArray(images) || images.length === 0) {
-		throw new Error("There are no slides to save.");
+/** The PNGs of `images`: some, and not too many. */
+function pngs({ images }: SlideImages): readonly Buffer[] {
+	if (images.length === 0) {
+		throw new Refusal(
+			"There are no slides to save.",
+			"保存するスライドがありません。",
+		);
 	}
 	if (images.length > MAX_SLIDE_IMAGES) {
-		throw new Error("There are too many slides to save.");
+		throw new Refusal(
+			"There are too many slides to save.",
+			`スライドが多すぎるため、保存できません。一度に保存できるのは ${String(MAX_SLIDE_IMAGES)} 枚までです。`,
+		);
 	}
-	return {
-		images: images.map((image) => clipboardPng(image)),
-		name: safeFileName(request?.["name"], "slides"),
-	};
+	return images.map((image) => clipboardPng(image));
 }
 
 /**
@@ -238,15 +209,15 @@ export function slideImagePaths(chosen: string, count: number): string[] {
 /** Ask where, and write the slides there; `[]` when cancelled. */
 export async function saveSlideImages(
 	host: Pick<SlideExportHost, "showSaveDialog" | "writeFile">,
-	value: unknown,
+	slides: SlideImages,
 ): Promise<readonly string[]> {
-	const request = slideImagesRequest(value);
-	const several = request.images.length > 1;
+	const images = pngs(slides);
+	const several = images.length > 1;
 	const chosen = await host.showSaveDialog({
-		title: several ? "スライドを画像として保存" : "スライドを画像として保存",
-		defaultPath: `${request.name}.png`,
+		title: "スライドを画像として保存",
+		defaultPath: `${safeFileName(slides.name, "slides")}.png`,
 		message: several
-			? `${request.images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
+			? `${images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
 			: undefined,
 		filters: [{ name: "PNG 画像", extensions: ["png"] }],
 		properties: ["createDirectory", "showOverwriteConfirmation"],
@@ -257,9 +228,9 @@ export async function saveSlideImages(
 		chosen.filePath === ""
 	)
 		return [];
-	const paths = slideImagePaths(chosen.filePath, request.images.length);
+	const paths = slideImagePaths(chosen.filePath, images.length);
 	for (const [at, path] of paths.entries()) {
-		await host.writeFile(path, request.images[at]!);
+		await host.writeFile(path, images[at]!);
 	}
 	return paths;
 }

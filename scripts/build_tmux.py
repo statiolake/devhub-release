@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build the tmux DevHub runs: the one it installs on a host, and the one in the app.
+"""The build of the tmux DevHub runs: the one it installs on a host, and the one in the app.
+
+This script builds nothing itself: `recipe` states the whole build as data,
+and `scripts/build_tools.py` performs it (`build_recipe.py`).
 
 DevHub runs every terminal and every Agent inside tmux on the machine the
 Workspace lives on — see docs/remote-ssh.md, "Agents and terminals on the
@@ -49,14 +52,13 @@ and makes the build the same three `./configure && make` runs whether it runs
 in CI or on a developer's own Ubuntu.
 
 There is no cross-building: each target is built on a machine of its own
-architecture (a runner on CI; elsewhere `build_tools.py` runs it in a
-container of that architecture), and this script refuses a target that is
-not the machine it is running on rather than emit something it cannot
-execute.
+architecture (a runner on CI; elsewhere `build_tools.py` performs the recipe
+in a container of that architecture), because the last thing a build does is
+run what it made.
 
 `darwin-arm64` is the tmux inside DevHub.app; hosts are Linux. macOS has no static libc and Apple does not ship crt0.o, so it links
 dynamically against libSystem — and against nothing else: libevent and ncurses
-are linked in as on Linux, and `verify` refuses a binary that loads any library
+are linked in as on Linux, and `SystemOnly` refuses a binary that loads any library
 from outside the OS. It is built beside the Linux ones (`build_tools.py`), and
 `apps/desktop/scripts/fetch-binaries.mjs` unpacks this machine's into
 `out/tmux`: one build, one set of pins, for every tmux DevHub runs (`apps/desktop/src/main/terminal/bundledTmux.ts`).
@@ -70,88 +72,31 @@ terminal actually names, compiled by the `tic` this build just made — and the
 app points `TERMINFO` at it when it runs the binary. Nothing here reads the
 host's database, and nothing here writes to it.
 
-    scripts/build_tmux.py linux-x64 [--out-dir dist]
+    scripts/build_tools.py --tools tmux --out-dir dist      builds this machine's
 """
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import os
-import platform
 import re
-import shutil
-import subprocess
 import sys
-import tarfile
-import time
-import urllib.error
-import urllib.request
-from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# The baseline CPU flags and the instruction check (issue #52).
-from check_baseline_cpu import BASELINE_CFLAGS, disasm_violations  # noqa: E402
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-
-# Every target DevHub builds its tools for (`build_tools.py`). The two
-# Linux pairs are what people SSH into; darwin-arm64 is the tmux inside
-# DevHub.app.
-TARGETS = ("linux-x64", "linux-arm64", "darwin-arm64")
-
-
-class Pinned(Protocol):
-	"""Anything fetched by `fetch`: a file name, where it comes from, and its digest.
-
-	A `Source` is one; so is one of bash's upstream patches (`build_bash.py`),
-	which is a file to apply rather than a tree to build.
-	"""
-
-	@property
-	def archive(self) -> str: ...
-
-	@property
-	def url(self) -> str: ...
-
-	@property
-	def sha256(self) -> str: ...
-
-
-@dataclass(frozen=True)
-class Source:
-	"""One pinned upstream tarball.
-
-	`sha256` is not a convenience. This build downloads three archives over the
-	network and links their contents into a binary that DevHub then installs on
-	other people's machines; a pin without a checksum is a promise that whoever
-	serves the file today serves the same bytes as yesterday, and there is no
-	reason to make that promise for anyone.
-	"""
-
-	name: str
-	version: str
-	url: str
-	sha256: str
-	# The upstream file that states the licence, relative to the unpacked
-	# directory. It is shipped in the tarball because the binary contains their
-	# code — tmux and libevent are ISC/BSD, ncurses is MIT-like, and all three
-	# ask for the notice to travel with a redistribution.
-	license_file: str
-
-	@property
-	def archive(self) -> str:
-		return self.url.rsplit("/", 1)[-1]
-
-	@property
-	def unpacked(self) -> str:
-		"""The single directory inside the archive, which every one of these names after itself."""
-		return self.archive.removesuffix(".tar.gz")
-
+from build_recipe import (  # noqa: E402
+	Answers,
+	Baseline,
+	Configure,
+	Entry,
+	Recipe,
+	Replace,
+	Run,
+	Static,
+	SystemOnly,
+	Unpack,
+)
+from build_sources import Source, pins  # noqa: E402
+from product_metadata import DARWIN_MINIMUM_VERSION  # noqa: E402
 
 # tmux 3.7c is the newest release that is not a candidate: 3.8-rc exists and is
 # marked prerelease. The checksums are the ones GitHub publishes for the
@@ -159,7 +104,7 @@ class Source:
 # invisible-mirror.net both serve.
 #
 # Moving any of these three is a deliberate act: new pins here and in
-# product.json, and a new tools key (`build_tools.py`), so every build builds it.
+# product.json. The recipe is then another one, so every build builds it.
 TMUX = Source(
 	name="tmux",
 	version="3.7c",
@@ -187,9 +132,10 @@ NCURSES = Source(
 	license_file="COPYING",
 )
 
+# In the order they are built: tmux links the other two.
 SOURCES = (NCURSES, LIBEVENT, TMUX)
-# What decides every configure's answers besides its own script (`configure`).
-PINS = tuple(source.sha256 for source in SOURCES)
+# Every file the build downloads.
+DOWNLOADS = SOURCES
 
 # Fixes DevHub applies to the tmux release, in order, from `scripts/tmux-patches/`
 # with `patch -p1` from the tree's root. Each is a commit from tmux's own
@@ -201,14 +147,14 @@ PINS = tuple(source.sha256 for source in SOURCES)
 #   the server exit with "fatal: not enough data", ending every session on it
 #   — every terminal and every Agent DevHub runs on that machine.
 TMUX_PATCHES = ("608f3078-discard-blocks-of-an-ignored-pane.patch",)
-TMUX_PATCH_DIR = REPO_ROOT / "scripts" / "tmux-patches"
+TMUX_PATCH_DIR = Path(__file__).resolve().parent / "tmux-patches"
 
 # What DevHub publishes and installs, and what the binary says it is: the
 # release plus how many fixes are applied to it. A patched build is a different
 # binary, so it is a different version — a new `~/.devhub-server/tmux/<version>/`
 # on a host, so a host that has the release's build is given this one — while
 # the release before the `+` is what decides whether a running server speaks
-# DevHub's tmux (`terminal/tmux.ts`, `ensureVersion`).
+# DevHub's tmux (`terminal/tmuxServer.ts`, `ensureVersion`).
 VERSION = f"{TMUX.version}+devhub.{len(TMUX_PATCHES)}" if TMUX_PATCHES else TMUX.version
 
 # The terminfo entries the tarball carries. Two questions are being answered:
@@ -217,7 +163,8 @@ VERSION = f"{TMUX.version}+devhub.{len(TMUX_PATCHES)}" if TMUX_PATCHES else TMUX
 # The rest are there because a person will eventually run something in a pane
 # that asks for one, and each costs about two kilobytes.
 #
-# A name missing from the database fails the build. Silently shipping a
+# A name missing from the pinned ncurses' database fails the build (`infocmp`
+# finds no entry of it): mistyped here, or dropped upstream. Silently shipping a
 # terminfo directory without `tmux-256color` in it would produce panes that
 # render, mostly, and lose colour and cursor keys in ways nobody traces back
 # here.
@@ -236,448 +183,148 @@ TERMINFO_ENTRIES = (
 )
 
 
-# The macOS the darwin-arm64 tmux is built for: Electron's own minimum.
-MACOSX_DEPLOYMENT_TARGET = "12.0"
+# The flags a Linux binary is compiled with, by architecture: the original ISA
+# of each, never the build machine's or the toolchain's default (Ubuntu
+# 26.04's GCC defaults to x86-64-v3). The binary runs on whatever host the
+# person has, a NAS with no AVX included. An explicit -march also beats a
+# default the runner or a toolchain would otherwise supply.
+BASELINE_CFLAGS = {
+	"x64": "-O2 -g -march=x86-64 -mtune=generic",
+	"arm64": "-O2 -g -march=armv8-a -mtune=generic",
+}
+
+# Debug information names every source file and where it was compiled. These
+# leave only the part of that path below the build's own directories, which is
+# the same on every machine.
+SOURCE_PATHS = "-ffile-prefix-map={src}=src -ffile-prefix-map={prefix}=prefix"
+
+# What `platform.machine()` calls each of them.
+MACHINES = {"x64": "x86_64", "arm64": "aarch64"}
 
 
-def tarball_name(os_name: str, arch: str, version: str) -> str:
-	"""This tool's tarball, as DevHub's tools tarball carries it (`build_tools.py`)."""
-	return f"devhub-tmux-{os_name}-{arch}-{version}.tar.gz"
+def environment(target: str, linux_compiler: str = "musl-gcc") -> dict[str, str]:
+	"""The environment every command of a tool's build runs in.
 
+	`PKG_CONFIG_PATH` and `PKG_CONFIG_LIBDIR` together are what stop a
+	configure from finding the *machine's* libraries: the first adds the
+	prefix, the second removes everywhere else. Without the second, a runner
+	with `libevent-dev` installed produces a tmux linked against a libevent
+	this build never checksummed.
 
-def top_level_dir(os_name: str, arch: str) -> str:
-	"""The single directory inside the tarball.
-
-	One, so that the install can unpack with `tar --strip-components 1` into
-	`~/.devhub-server/tmux/<version>/` and know what it got.
+	On Linux the C compiler is `musl-gcc` and only `musl-gcc` (but for
+	OpenSSH, `build_openssh.py`): the system gcc would produce a glibc binary
+	that works on the runner, works on the developer's laptop, and fails on
+	the old host this whole script exists for. See the module docstring.
 	"""
-	return f"devhub-tmux-{os_name}-{arch}"
-
-
-def check_baseline(binary: Path, os_name: str) -> None:
-	"""Refuse a Linux binary holding an instruction a baseline CPU lacks (SIGILL)."""
-	machine = platform.machine()
-	if os_name != "linux" or machine not in BASELINE_CFLAGS:
-		return
-	bad = disasm_violations(binary, machine)
-	if bad:
-		raise SystemExit(
-			f"{binary} contains instructions beyond the baseline CPU "
-			f"({len(bad)}, first: {bad[0]!r}). It would die with SIGILL on an old "
-			"host (e.g. a Celeron without AVX)."
-		)
-	print("  baseline CPU instructions only")
-
-
-def host_target() -> str:
-	"""The one target this machine can build, as `<os>-<arch>`."""
-	os_name = {"darwin": "darwin", "linux": "linux"}.get(platform.system().lower())
-	arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
-	if os_name is None or arch is None:
-		raise SystemExit(f"unsupported build machine: {platform.system()} {platform.machine()}")
-	return f"{os_name}-{arch}"
-
-
-def compiler(os_name: str) -> str:
-	"""The C compiler that produces a binary the host does not have to match.
-
-	On Linux that is `musl-gcc` and only `musl-gcc`; falling back to the
-	system gcc would produce a glibc binary that works on the runner, works on
-	the developer's laptop, and fails on the old host this whole script exists
-	for. See the module docstring.
-	"""
-	if os_name != "linux":
-		return "cc"
-	musl = shutil.which("musl-gcc")
-	if musl is None:
-		raise SystemExit(
-			"musl-gcc not found: install it with `sudo apt-get install -y musl-tools`. "
-			"A glibc build is not a substitute — see the module docstring in "
-			"scripts/build_tmux.py."
-		)
-	return musl
-
-
-DOWNLOAD_ATTEMPTS = 6
-
-
-def download(url: str, wait=time.sleep, opener=urllib.request.urlopen) -> bytes:
-	"""The body of `url`, asked again when the server could not answer now.
-
-	ftp.gnu.org and GitHub's release downloads answer 502, 503 or 504 now and
-	then; one such answer failed a CI job that builds these from source. A
-	5xx or a network error is asked again, five times more, twice as late
-	each time: about a minute in all, as one spell of 504s outlasted 14 s.
-	Any other answer is final. `fetch` checks what comes back against its
-	pin, so asking again can never hand on different bytes.
-	"""
-	for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
-		try:
-			with opener(url) as response:
-				return response.read()
-		except urllib.error.HTTPError as error:
-			if error.code < 500 or attempt == DOWNLOAD_ATTEMPTS:
-				raise
-			said = f"answered {error.code}"
-		except urllib.error.URLError as error:
-			if attempt == DOWNLOAD_ATTEMPTS:
-				raise
-			said = f"could not be reached ({error.reason})"
-		print(f"  {url} {said}; asking again")
-		wait(2 * 2 ** (attempt - 1))
-	raise AssertionError("unreachable")
-
-
-def fetch(source: Pinned, cache: Path) -> Path:
-	"""Download one pinned archive, or reuse the one already verified.
-
-	A cached file is checksummed again rather than trusted for being present:
-	the cache is a directory on a build machine, and the pin is the only thing
-	that says what these bytes are.
-	"""
-	cache.mkdir(parents=True, exist_ok=True)
-	archive = cache / source.archive
-	if not archive.exists():
-		print(f"  downloading {source.archive}")
-		archive.write_bytes(download(source.url))
-
-	digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-	if digest != source.sha256:
-		archive.unlink()
-		raise SystemExit(
-			f"{source.archive} is not what it is pinned to be:\n"
-			f"  expected {source.sha256}\n"
-			f"  got      {digest}\n"
-			"The file has been deleted. Either upstream replaced a published "
-			"release, or the download was tampered with; find out which before "
-			"changing the pin."
-		)
-	return archive
-
-
-def unpack(archive: Path, into: Path) -> Path:
-	"""Unpack one upstream archive and return its single directory."""
-	into.mkdir(parents=True, exist_ok=True)
-	with tarfile.open(archive) as tar:
-		safe_extractall(tar, into)
-	return into / archive.name.removesuffix(".tar.gz")
-
-
-def safe_extractall(tar: tarfile.TarFile, into: Path) -> None:
-	"""Extract `tar` into `into`, refusing anything that would land outside it.
-
-	Python's `filter="data"` does this, but only from 3.12 (and some 3.8-3.11
-	patch releases); macOS's own `/usr/bin/python3` (3.9) lacks it, and that
-	is the python a Mac build finds. Where it exists it is used; elsewhere the
-	same checks are made here: no absolute or `..` paths, no device files, and
-	no link pointing outside the tree.
-	"""
-	if hasattr(tarfile, "data_filter"):
-		tar.extractall(into, filter="data")
-		return
-	root = into.resolve()
-
-	def inside(path: Path) -> bool:
-		return path == root or root in path.parents
-
-	for member in tar.getmembers():
-		target = (root / member.name).resolve()
-		if Path(member.name).is_absolute() or not inside(target):
-			raise RuntimeError(f"archive member escapes the tree: {member.name}")
-		if member.isdev() or member.isfifo():
-			raise RuntimeError(f"archive member is a device or fifo: {member.name}")
-		if member.issym() or member.islnk():
-			base = target.parent if member.issym() else root
-			if Path(member.linkname).is_absolute() or not inside((base / member.linkname).resolve()):
-				raise RuntimeError(f"archive link escapes the tree: {member.name} -> {member.linkname}")
-	tar.extractall(into)
-
-
-def run(command: list[str], cwd: Path, env: dict[str, str]) -> None:
-	print(f"  $ {' '.join(command)}")
-	subprocess.run(command, cwd=cwd, env=env, check=True)
-
-
-# What `build_tools.py` hands each tool's build, which runs as a process of
-# its own beside the others: how many jobs its `make` may run (the machine's
-# CPUs shared among the builds running at once), and where autoconf's
-# answers are kept between builds. Run by hand, a build takes every CPU and
-# keeps no answers.
-MAKE_JOBS_VARIABLE = "DEVHUB_MAKE_JOBS"
-CONFIGURE_CACHE_VARIABLE = "DEVHUB_CONFIGURE_CACHE"
-
-# What a configure's answers depend on besides its script and its arguments:
-# the variables autoconf reads as input (its "precious" ones, and any answer
-# given ahead as `*_cv_*`).
-CONFIGURE_VARIABLES = (
-	"CC",
-	"CPP",
-	"CFLAGS",
-	"CPPFLAGS",
-	"LDFLAGS",
-	"LIBS",
-	"PATH",
-	"PKG_CONFIG_PATH",
-	"PKG_CONFIG_LIBDIR",
-	"MACOSX_DEPLOYMENT_TARGET",
-)
-
-
-def make_jobs() -> int:
-	"""The `-j` of every `make` here: as `build_tools.py` shares the CPUs out, or all of them."""
-	given = os.environ.get(MAKE_JOBS_VARIABLE, "")
-	if given.isdigit() and int(given) > 0:
-		return int(given)
-	return available_cpus()
-
-
-def available_cpus() -> int:
-	"""The CPUs this process may run on (a container's, under Docker), at least one."""
-	if hasattr(os, "sched_getaffinity"):
-		return max(1, len(os.sched_getaffinity(0)))
-	return os.cpu_count() or 1
-
-
-def toolchain_identity(compiler_name: str) -> str:
-	"""What else decides a configure's answers: the compiler, the OS and its packages.
-
-	Its digest is part of a cached answer's name, so a new compiler, a macOS
-	update or a changed package set asks every question again.
-	"""
-	parts = [platform.platform(), platform.machine()]
-	for command in (
-		[compiler_name, "--version"],
-		["xcrun", "--show-sdk-path"],
-		["xcrun", "--show-sdk-version"],
-		["sw_vers", "-buildVersion"],
-		["dpkg-query", "-W", "-f", "${Package} ${Version}\\n"],
-	):
-		if shutil.which(command[0]) is None:
-			continue
-		answered = subprocess.run(command, capture_output=True, text=True)
-		parts.append(f"{command} {answered.returncode} {answered.stdout} {answered.stderr}")
-	return "\n".join(parts)
-
-
-def configure(command: list[str], cwd: Path, env: dict[str, str], pins: Iterable[str]) -> None:
-	"""Run a `./configure`, given the answers it found last time when they still hold.
-
-	Most of a tool's build is its configures: each compiles, links and runs
-	hundreds of small programs, one after another, and under emulation or
-	macOS's assessment of every new program that is minutes. An autoconf
-	configure keeps its answers in a cache file (`--cache-file`) and takes them
-	from there the next time. Each package's answers are kept under the
-	digest of everything that decides them: the configure script itself, its
-	arguments, the variables it reads (`CONFIGURE_VARIABLES`), the toolchain
-	(`toolchain_identity`), and `pins`, the sha256 of every source the tool
-	is built from, because a configure asks about the libraries built before
-	it into the prefix (OpenSSH's about LibreSSL's): a new LibreSSL leaves
-	OpenSSH's configure as it was and changes its answers. So they are
-	reused only where asking again would give the same answers. A configure that fails on its cached
-	answers is run again without them, and they are dropped.
-
-	A configure that is not autoconf's (zlib's, which refuses an option it
-	does not know) is run as it is.
-	"""
-	store = os.environ.get(CONFIGURE_CACHE_VARIABLE)
-	script = (cwd / "configure").read_bytes()
-	# GNU's autoconf says "GNU Autoconf"; ncurses' own (Thomas Dickey's) says "Autoconf".
-	if not store or re.search(rb"Generated by (GNU )?Autoconf", script) is None:
-		run(command, cwd, env)
-		return
-	digest = hashlib.sha256()
-	digest.update(script)
-	digest.update(repr(command).encode())
-	digest.update(repr(sorted(pins)).encode())
-	inputs = sorted(
-		(name, value) for name, value in env.items() if name in CONFIGURE_VARIABLES or "_cv_" in name
-	)
-	digest.update(repr(inputs).encode())
-	digest.update(toolchain_identity(env.get("CC", "cc")).encode())
-	kept = Path(store) / f"{cwd.name}-{digest.hexdigest()[:20]}.cache"
-	local = cwd / "config.cache"
-	local.unlink(missing_ok=True)
-	if kept.is_file():
-		print(f"  (configure's answers from {kept})")
-		shutil.copyfile(kept, local)
-	try:
-		run([*command, f"--cache-file={local}"], cwd, env)
-	except subprocess.CalledProcessError:
-		if not kept.is_file():
-			raise
-		print(f"  configure failed on the answers in {kept}; asking again without them")
-		kept.unlink(missing_ok=True)
-		local.unlink(missing_ok=True)
-		run([*command, f"--cache-file={local}"], cwd, env)
-	if local.is_file():
-		kept.parent.mkdir(parents=True, exist_ok=True)
-		partial = kept.with_name(f"{kept.name}.{os.getpid()}.part")
-		shutil.copyfile(local, partial)
-		partial.replace(kept)
-
-
-def build_env(os_name: str, prefix: Path) -> dict[str, str]:
-	"""The environment every one of the three configures runs in.
-
-	`PKG_CONFIG_PATH` and `PKG_CONFIG_LIBDIR` together are what stop tmux's
-	configure from finding the *machine's* libevent and ncurses: the first adds
-	the prefix, the second removes everywhere else. Without the second, a
-	runner with `libevent-dev` installed produces a tmux linked against a
-	libevent this script never checksummed.
-	"""
-	env = dict(os.environ)
-	# The build machine's terminal is not a build input. ncurses' configure
-	# reads `$TERMINFO` and compiles whatever it finds in as the binary's
-	# default database — on this author's Mac that was a path inside
-	# Ghostty.app — and, because the path was outside the prefix, it then
-	# skipped installing a database at all. Both halves of that are silent.
-	for leaked in ("TERMINFO", "TERMINFO_DIRS", "TERM"):
-		env.pop(leaked, None)
-	env["CC"] = compiler(os_name)
-	env["PKG_CONFIG_PATH"] = str(prefix / "lib" / "pkgconfig")
-	env["PKG_CONFIG_LIBDIR"] = str(prefix / "lib" / "pkgconfig")
-	env["CPPFLAGS"] = f"-I{prefix / 'include'}"
-	env["LDFLAGS"] = f"-L{prefix / 'lib'}"
+	os_name, _, arch = target.partition("-")
+	stated = {
+		"CC": linux_compiler if os_name == "linux" else "cc",
+		"PKG_CONFIG_PATH": "{prefix}/lib/pkgconfig",
+		"PKG_CONFIG_LIBDIR": "{prefix}/lib/pkgconfig",
+		"CPPFLAGS": "-I{prefix}/include",
+		"LDFLAGS": "-L{prefix}/lib",
+	}
 	if os_name == "linux":
-		# Say the CPU, never inherit it: the binary runs on whatever host the
-		# person has, a NAS with no AVX included. An explicit -march also beats
-		# a CFLAGS the runner or a toolchain default would otherwise supply.
-		env["CFLAGS"] = BASELINE_CFLAGS.get(platform.machine(), "-O2")
-	if os_name == "darwin":
+		stated["CFLAGS"] = f"{BASELINE_CFLAGS[arch]} {SOURCE_PATHS}"
+	else:
+		# Without `-g`, which a configure adds when it is given no flags: a macOS
+		# program does not hold its debug information, only the path of each
+		# object that does, in a directory of the machine it was built on.
+		stated["CFLAGS"] = "-O2"
 		# The oldest macOS the app runs on (Electron's floor), not the build
 		# machine's: a binary built on this year's macOS otherwise refuses an
 		# older one.
-		env["MACOSX_DEPLOYMENT_TARGET"] = MACOSX_DEPLOYMENT_TARGET
-	return env
+		stated["MACOSX_DEPLOYMENT_TARGET"] = DARWIN_MINIMUM_VERSION
+	return stated
 
 
-def build_ncurses(tree: Path, prefix: Path, env: dict[str, str]) -> None:
-	"""Build the wide-character ncurses tmux links against, and its database.
-
-	`--enable-widec` because tmux wants `ncursesw`; `--without-shared` and
-	`--with-normal` because only the archive is ever linked; `--enable-pc-files`
-	because tmux's configure asks pkg-config for it and takes the answer.
-
-	The full terminfo database is installed into the build prefix on purpose,
-	even though the tarball ships eleven entries: `infocmp` needs a database to
-	read the eleven *out* of, and this is the one whose contents are pinned.
-	"""
-	configure(
-		[
-			"./configure",
-			f"--prefix={prefix}",
-			"--without-shared",
-			"--with-normal",
-			"--enable-widec",
-			"--enable-pc-files",
-			f"--with-pkg-config-libdir={prefix / 'lib' / 'pkgconfig'}",
-			# Where `make install` compiles the database to, and therefore
-			# where `infocmp` reads the shipped entries out of. Stated rather
-			# than defaulted: the default is whatever `$TERMINFO` said, which
-			# is a property of the machine running the build.
-			f"--with-default-terminfo-dir={prefix / 'share' / 'terminfo'}",
-			# ...and that path is inside a build directory that will not exist
-			# on the host, so the *fallback* search list baked into the binary
-			# is the three conventional ones. DevHub sets `TERMINFO` to the
-			# unpacked `terminfo/` and that wins over both; this is only what a
-			# person running the binary by hand gets.
-			"--with-terminfo-dirs=/usr/share/terminfo:/lib/terminfo:/etc/terminfo",
-			"--without-debug",
-			"--without-ada",
-			"--without-cxx-binding",
-			"--without-manpages",
-			"--without-tests",
-		],
-		tree,
-		env,
-		PINS,
+def library(source: Source, *flags: str, install: tuple[str, ...] = ("install",)) -> tuple:
+	"""One library, configured with `flags`, made, and installed into the prefix the tool links."""
+	tree = f"{{src}}/{source.unpacked}"
+	return (
+		Configure(source.label, ("./configure", "--prefix={prefix}", *flags), tree),
+		Run(source.label, "compile", ("make", "-j{jobs}"), tree),
+		Run(source.label, "install", ("make", *install), tree),
 	)
-	run(["make", f"-j{make_jobs()}"], tree, env)
-	run(["make", "install"], tree, env)
 
 
-def build_libevent(tree: Path, prefix: Path, env: dict[str, str]) -> None:
-	"""Build libevent's core, without OpenSSL and without the shared library.
+# The wide-character ncurses tmux links against, and its database.
+#
+# `--enable-widec` because tmux wants `ncursesw`; `--without-shared` and
+# `--with-normal` because only the archive is ever linked; `--enable-pc-files`
+# because tmux's configure asks pkg-config for it and takes the answer.
+NCURSES_FLAGS = (
+	"--without-shared",
+	"--with-normal",
+	"--enable-widec",
+	"--enable-pc-files",
+	"--with-pkg-config-libdir={prefix}/lib/pkgconfig",
+	# Where the binary looks for an entry: the conventional directories. DevHub
+	# sets `TERMINFO` to the unpacked `terminfo/`, which wins over them; this is
+	# only what a person running the binary by hand gets. The first is stated
+	# and not left to configure's own choice, which is a directory of the build.
+	"--with-default-terminfo-dir=/usr/share/terminfo",
+	"--with-terminfo-dirs=/usr/share/terminfo:/lib/terminfo:/etc/terminfo",
+	"--without-debug",
+	"--without-ada",
+	"--without-cxx-binding",
+	"--without-manpages",
+	"--without-tests",
+)
 
-	tmux uses the event loop and nothing else. `--disable-openssl` keeps a
-	second pinned dependency out of the picture entirely rather than linking
-	one in that no code path reaches.
-	"""
-	configure(
-		[
-			"./configure",
-			f"--prefix={prefix}",
-			"--disable-shared",
-			"--enable-static",
-			"--disable-openssl",
-			"--disable-samples",
-			"--disable-libevent-regress",
-		],
-		tree,
-		env,
-		PINS,
-	)
-	run(["make", f"-j{make_jobs()}"], tree, env)
-	run(["make", "install"], tree, env)
+# What is installed of ncurses: never its database (`install`, `install.data`).
+# That one empties the default terminfo directory before it fills it, which is
+# the directory of the machine that builds.
+NCURSES_INSTALL = ("install.libs", "install.includes", "install.progs")
+
+# The pinned ncurses' whole database, compiled in the build's own directory.
+# The tarball ships eleven entries of it: `infocmp` reads them out of here.
+TERMINFO_DATABASE = "{prefix}/terminfo"
+
+# libevent's core, without OpenSSL and without the shared library. tmux uses
+# the event loop and nothing else; `--disable-openssl` keeps a further pinned
+# dependency out of the picture entirely rather than linking one in that no
+# code path reaches.
+LIBEVENT_FLAGS = (
+	"--disable-shared",
+	"--enable-static",
+	"--disable-openssl",
+	"--disable-samples",
+	"--disable-libevent-regress",
+)
 
 
-def patch_tmux(tree: Path, env: dict[str, str]) -> None:
-	"""Apply `TMUX_PATCHES` to a fresh tree and make it say it is `VERSION`.
+def patch_tmux(tree: str) -> tuple:
+	"""Apply `TMUX_PATCHES` and make the tree say it is `VERSION`.
+
+	`--fuzz=0`: the lines around a change are the release's, exactly, or the
+	build stops there. A patch that found its place by fuzz in a source that
+	has moved is a change nobody read.
 
 	The version tmux prints (`-V`, `#{version}`) is configure's `VERSION`,
 	compiled in as `TMUX_VERSION`; it is set there, once, so the binary states
 	the fact the rest of DevHub checks rather than the release it started from.
 	"""
-	for name in TMUX_PATCHES:
-		# `--fuzz=0`: the lines around the change are the release's, exactly, or
-		# the build stops here (`run` raises). A patch that found its place by
-		# fuzz in a source that has moved is a change nobody read.
-		run(
-			["patch", "-p1", "--forward", "--batch", "--fuzz=0", "-i", str(TMUX_PATCH_DIR / name)],
-			tree,
-			env,
-		)
-	script = tree / "configure"
-	text = script.read_text()
-	line = f"\n VERSION='{TMUX.version}'\n"
-	if text.count(line) != 1:
-		raise SystemExit(
-			f"tmux {TMUX.version}'s configure does not set VERSION once as {line.strip()!r}; "
-			"the version this build reports would not be the one it publishes"
-		)
-	script.write_text(text.replace(line, f"\n VERSION='{VERSION}'\n"))
+	return (
+		*(
+			Run(
+				TMUX.label,
+				"patch",
+				("patch", "-p1", "--forward", "--batch", "--fuzz=0", "-i", f"{{files}}/{name}"),
+				tree,
+			)
+			for name in TMUX_PATCHES
+		),
+		Replace(
+			TMUX.label,
+			f"{tree}/configure",
+			f"\n VERSION='{TMUX.version}'\n",
+			f"\n VERSION='{VERSION}'\n",
+		),
+	)
 
 
-def build_tmux(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> Path:
-	"""Build tmux itself and return the binary, unstripped of nothing but symbols.
-
-	`--enable-static` is tmux's own flag for `-static`, and it is passed only
-	where a static libc exists. On macOS it is absent and the result is a
-	dynamic binary — the app's, never a host's; see `verify`.
-	"""
-	# `--disable-jemalloc` is not optional in the sense of being a preference:
-	# tmux's configure refuses to continue without one of the two, and a
-	# jemalloc would be a fourth thing to pin, check and link in for an
-	# allocator this build has no reason to want. `--disable-utf8proc` for the
-	# same reason — tmux's built-in width tables are what a terminal
-	# multiplexer on a server needs, and the alternative is another library.
-	command = [
-		"./configure",
-		f"--prefix={prefix}",
-		"--disable-utf8proc",
-		"--disable-jemalloc",
-	]
-	if static:
-		command.append("--enable-static")
-	configure(command, tree, env, PINS)
-	run(["make", f"-j{make_jobs()}"], tree, env)
-	binary = tree / "tmux"
-	if not binary.is_file():
-		raise SystemExit(f"tmux's make produced no {binary}")
-	return binary
-
-
-def compile_terminfo(ncurses_prefix: Path, into: Path, env: dict[str, str]) -> None:
+def compile_terminfo(into: str) -> tuple:
 	"""Write the entries the tarball ships, flattened, into a fresh database.
 
 	`infocmp` prints an entry with every `use=` already resolved, so each file
@@ -685,289 +332,107 @@ def compile_terminfo(ncurses_prefix: Path, into: Path, env: dict[str, str]) -> N
 	get wrong. `tic` then compiles them with the same ncurses that is linked
 	into the binary that will read them.
 
-	`TERMINFO_DIRS` is cleared for both: the point is a database built from the
-	pinned source, and a build machine's own `/usr/share/terminfo` shadowing
-	one entry of it would be invisible here and wrong on the host.
+	Both read the database compiled first, from the source ncurses' own `make`
+	prepared and with the options its install gives `tic` (`TERMINFO`,
+	`TERMINFO_DIRS`): the point is a database built from the pinned source, and
+	a build machine's own `/usr/share/terminfo` shadowing one entry of it would
+	be invisible here and wrong on the host.
 	"""
-	source_db = ncurses_prefix / "share" / "terminfo"
-	if not source_db.is_dir():
-		raise SystemExit(
-			f"ncurses installed no database at {source_db}. It skips that step when "
-			"its default terminfo directory is somewhere it was not asked to write "
-			"— see the configure flags in build_ncurses."
-		)
-	infocmp = ncurses_prefix / "bin" / "infocmp"
-	tic = ncurses_prefix / "bin" / "tic"
-	into.mkdir(parents=True, exist_ok=True)
-
-	tool_env = dict(env)
-	tool_env["TERMINFO_DIRS"] = str(source_db)
-	tool_env["TERMINFO"] = str(source_db)
-
-	for term in TERMINFO_ENTRIES:
-		described = subprocess.run(
-			[str(infocmp), "-A", str(source_db), "-x", term],
-			capture_output=True,
-			text=True,
-			env=tool_env,
-		)
-		if described.returncode != 0:
-			raise SystemExit(
-				f"ncurses {NCURSES.version} has no terminfo entry for {term!r}:\n"
-				f"{described.stderr}"
-				"Either the name was mistyped in TERMINFO_ENTRIES or upstream "
-				"dropped it. Shipping without it loses colour and keys in a pane "
-				"that asks for it, and says nothing."
-			)
-		compiled = subprocess.run(
-			[str(tic), "-x", "-o", str(into), "-"],
-			input=described.stdout,
-			capture_output=True,
-			text=True,
-			env=tool_env,
-		)
-		if compiled.returncode != 0:
-			raise SystemExit(f"tic refused the entry for {term!r}:\n{compiled.stderr}")
-
-	written = sorted(p.name for p in into.rglob("*") if p.is_file())
-	print(f"  terminfo: {len(written)} entries ({', '.join(written)})")
-
-
-def stage(binary: Path, terminfo: Path, licenses: dict[str, Path], into: Path) -> None:
-	"""Lay out what the host will see, and set the one mode that matters.
-
-	0755 on `bin/tmux`: Python's tarfile carries the mode of the file it read,
-	and a tmux that arrives without its executable bit is an install that fails
-	on the machine rather than here.
-	"""
-	if into.exists():
-		shutil.rmtree(into)
-	(into / "bin").mkdir(parents=True)
-	shutil.copy2(binary, into / "bin" / "tmux")
-	(into / "bin" / "tmux").chmod(0o755)
-
-	shutil.copytree(terminfo, into / "terminfo")
-
-	(into / "licenses").mkdir()
-	for name, path in licenses.items():
-		shutil.copy2(path, into / "licenses" / f"{name}.txt")
-
-
-def check_static(binary: Path, os_name: str) -> None:
-	"""Refuse a Linux binary `file` does not call statically linked.
-
-	Shared with `build_bash.py`: the failure it catches — a build that linked
-	against the machine it was built on — is the same for every tool DevHub
-	puts on a host, and shows up the same way, weeks later, on someone else's.
-	"""
-	described = subprocess.run(
-		["file", str(binary)], capture_output=True, text=True, check=True
-	).stdout
-	print(f"  {described.strip()}")
-
-	if os_name == "linux":
-		if "statically linked" not in described:
-			raise SystemExit(
-				f"{binary} is not statically linked:\n  {described.strip()}\n"
-				"It would need this machine's libc on every host it is installed "
-				"on, which is the one thing this build exists to avoid."
-			)
-	else:
-		# macOS has no static libc: the binary links libSystem, and nothing
-		# else. It is the app's own, never a host's.
-		check_system_only(binary)
-
-
-def check_system_only(binary: Path) -> None:
-	"""Refuse a macOS binary that loads a library from outside the OS.
-
-	libevent and ncurses are linked in; a Homebrew `libevent` found by a
-	configure would make a tmux that works on the Mac that built it and on no
-	other.
-	"""
-	listed = subprocess.run(
-		["otool", "-L", str(binary)], capture_output=True, text=True, check=True
-	).stdout.splitlines()[1:]
-	foreign = [
-		line.strip()
-		for line in listed
-		if line.strip() and not line.strip().startswith(("/usr/lib/", "/System/"))
+	database = TERMINFO_DATABASE
+	ours = {"TERMINFO": database, "TERMINFO_DIRS": database}
+	source = f"{{src}}/{NCURSES.unpacked}/misc/terminfo.tmp"
+	steps = [
+		Run("terminfo", "compile", ("{prefix}/bin/tic", "-x", "-s", "-o", database, source), environment=ours),
 	]
-	if foreign:
-		raise SystemExit(
-			f"{binary} loads libraries from outside macOS:\n  "
-			+ "\n  ".join(foreign)
-			+ "\nIt would run only on the Mac that built it."
-		)
+	for term in TERMINFO_ENTRIES:
+		text = f"{{src}}/{term}.terminfo"
+		steps += [
+			Run(
+				"terminfo",
+				"compile",
+				("{prefix}/bin/infocmp", "-A", database, "-x", term),
+				environment=ours,
+				stdout=text,
+			),
+			Run("terminfo", "compile", ("{prefix}/bin/tic", "-x", "-o", into, text), environment=ours),
+		]
+	return tuple(steps)
 
 
-def verify(staged: Path, os_name: str, version: str) -> None:
-	"""Ask the binary two questions before it goes anywhere.
-
-	What is being caught is a build that linked against the machine it was
-	built on — the failure that only appears on someone else's host, weeks
-	later, as "not found" from a shell that will not say what was not found.
-	`file` names the linkage and `tmux -V` proves the thing runs and is the
-	version that was pinned.
-
-	On macOS the linkage assertion is that the binary loads nothing from
-	outside the OS: it *is* dynamic (there is no static libc), against
-	libSystem alone.
-	"""
-	binary = staged / "bin" / "tmux"
-	check_static(binary, os_name)
-	check_baseline(binary, os_name)
-
-	reported = subprocess.run(
-		[str(binary), "-V"], capture_output=True, text=True, check=True
-	).stdout.strip()
-	if reported != f"tmux {version}":
-		raise SystemExit(f"expected `tmux {version}` from -V, got {reported!r}")
-	print(f"  {reported}")
-
-
-def pack(staged: Path, tarball: Path, top_level: str) -> None:
-	"""Gzip the staged tree under a single top-level directory."""
-	tarball.parent.mkdir(parents=True, exist_ok=True)
-	if tarball.exists():
-		tarball.unlink()
-	with tarfile.open(tarball, "w:gz") as archive:
-		archive.add(staged, arcname=top_level)
-
-
-def check_layout(tarball: Path) -> str:
-	"""Read the finished tarball back and check what the install will find.
-
-	The install unpacks with `tar --strip-components 1`, runs
-	`<dir>/bin/tmux` and sets `TERMINFO` to `<dir>/terminfo`. Every one of
-	those is a name, and a name is exactly the kind of thing that is easy to
-	change here and impossible to notice until a host reports that a file it
-	will not identify is missing. So the tarball is opened after it is written,
-	and this is the same function `build_tmux_test.py` runs against a synthetic
-	one.
-
-	Returns the top-level directory's name.
-	"""
-	root = check_tool_layout(tarball, "tmux", (source.name for source in SOURCES))
-	with tarfile.open(tarball) as archive:
-		names = archive.getnames()
-	if not any(name.startswith(f"{root}/terminfo/") for name in names):
-		raise SystemExit(
-			f"{tarball.name} carries no terminfo database; a static ncurses on a "
-			"bare host has nothing to read."
-		)
-	return root
-
-
-def check_tool_layout(tarball: Path, tool: str, licenses: Iterable[str]) -> str:
-	"""What every tool's tarball must be, whatever else it carries.
-
-	One top-level directory, `bin/<tool>` in it and executable, and a
-	`licenses/<name>.txt` for each upstream whose code is in the binary. Shared
-	with `build_bash.py`; returns the top-level directory's name.
-	"""
-	with tarfile.open(tarball) as archive:
-		members = archive.getmembers()
-
-	roots = {member.name.split("/", 1)[0] for member in members}
-	if len(roots) != 1:
-		raise SystemExit(
-			f"{tarball.name} has {len(roots)} top-level entries ({sorted(roots)}); "
-			"the install moves exactly one directory into place."
-		)
-	root = roots.pop()
-
-	by_name = {member.name: member for member in members}
-	binary = by_name.get(f"{root}/bin/{tool}")
-	if binary is None or not binary.isfile():
-		raise SystemExit(f"{tarball.name} has no {root}/bin/{tool}")
-	if binary.mode & 0o111 != 0o111:
-		raise SystemExit(f"{root}/bin/{tool} is mode {binary.mode:o}, not executable")
-
-	for name in licenses:
-		expected = f"{root}/licenses/{name}.txt"
-		if expected not in by_name:
-			raise SystemExit(f"{tarball.name} is missing {expected}")
-
-	return root
-
-
-def build(target: str, out_dir: Path, work: Path) -> Path:
-	"""Build one target end to end and return the tarball."""
+def recipe(target: str) -> Recipe:
+	"""The whole build of `target`'s tmux."""
 	os_name, _, arch = target.partition("-")
-	if target != host_target():
-		raise SystemExit(
-			f"cannot build {target} on {host_target()}: there is no cross-build here, "
-			"and a tmux for another architecture is not something this machine can "
-			"run `-V` against. scripts/build_tools.py builds it in a container of that architecture."
-		)
-
-	prefix = work / "prefix"
-	trees = work / "src"
-	staged = work / top_level_dir(os_name, arch)
-	env = build_env(os_name, prefix)
-
-	unpacked = {}
-	for source in SOURCES:
-		archive = fetch(source, work / "downloads")
-		# A fresh tree every time: a patch applied twice does not apply, and a
-		# tree a failed run left half-patched is not the release.
-		shutil.rmtree(trees / source.unpacked, ignore_errors=True)
-		unpacked[source.name] = unpack(archive, trees)
-
-	print(f"ncurses {NCURSES.version}")
-	build_ncurses(unpacked["ncurses"], prefix, env)
-	print(f"libevent {LIBEVENT.version}")
-	build_libevent(unpacked["libevent"], prefix, env)
-	print(f"tmux {VERSION}")
-	patch_tmux(unpacked["tmux"], env)
-	binary = build_tmux(unpacked["tmux"], prefix, env, static=os_name == "linux")
-
-	compile_terminfo(prefix, work / "terminfo", env)
-	stage(
-		binary,
-		work / "terminfo",
-		{source.name: unpacked[source.name] / source.license_file for source in SOURCES},
-		staged,
+	linux = os_name == "linux"
+	tree = f"{{src}}/{TMUX.unpacked}"
+	binary = "{stage}/bin/tmux"
+	return Recipe(
+		tool="tmux",
+		target=target,
+		version=VERSION,
+		pins=pins(DOWNLOADS),
+		files={name: (TMUX_PATCH_DIR / name).read_text(encoding="utf-8") for name in TMUX_PATCHES},
+		environment=environment(target),
+		steps=(
+			*(Unpack(source.label, source.archive) for source in SOURCES),
+			*patch_tmux(tree),
+			*library(NCURSES, *NCURSES_FLAGS, install=NCURSES_INSTALL),
+			*library(LIBEVENT, *LIBEVENT_FLAGS),
+			Configure(
+				TMUX.label,
+				(
+					"./configure",
+					"--prefix={prefix}",
+					# `--disable-jemalloc` is not optional in the sense of being
+					# a preference: tmux's configure refuses to continue without
+					# one of the two, and a jemalloc would be a fourth thing to
+					# pin, check and link in for an allocator this build has no
+					# reason to want. `--disable-utf8proc` for the same reason:
+					# tmux's built-in width tables are what a terminal
+					# multiplexer on a server needs, and the alternative is
+					# another library.
+					"--disable-utf8proc",
+					"--disable-jemalloc",
+					# tmux's own flag for `-static`, passed only where a static
+					# libc exists. On macOS the result is a dynamic binary: the
+					# app's, never a host's.
+					*(("--enable-static",) if linux else ()),
+				),
+				tree,
+			),
+			Run(TMUX.label, "compile", ("make", "-j{jobs}"), tree),
+			*compile_terminfo("{src}/terminfo"),
+		),
+		contents={
+			"bin/tmux": Entry(f"{tree}/tmux", 0o755),
+			# A static ncurses on a bare host has nothing else to read.
+			"terminfo": Entry("{src}/terminfo"),
+			**licenses(SOURCES),
+		},
+		# What is being caught is a build that linked against the machine it was
+		# built on, the failure that only appears on someone else's host, weeks
+		# later, as "not found" from a shell that will not say what was not found;
+		# `tmux -V` proves the thing runs and is the version that was pinned.
+		checks=(
+			*linkage(binary, target),
+			Answers((binary, "-V"), stdout=re.escape(f"tmux {VERSION}")),
+		),
 	)
-	verify(staged, os_name, VERSION)
-
-	tarball = out_dir / tarball_name(os_name, arch, VERSION)
-	pack(staged, tarball, top_level_dir(os_name, arch))
-	check_layout(tarball)
-	print(f"{tarball.name}: {tarball.stat().st_size / 1e6:.1f} MB")
-	return tarball
 
 
-def main() -> int:
-	parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-	parser.add_argument("targets", nargs="*", choices=TARGETS)
-	parser.add_argument(
-		"--print-version",
-		action="store_true",
-		help="print the pinned tmux version and exit",
-	)
-	parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist")
-	parser.add_argument(
-		"--work-dir",
-		type=Path,
-		default=REPO_ROOT / "tmux-build",
-		help="where the sources are unpacked and built (gitignored; kept, so a "
-		"second run reuses the downloads)",
-	)
-	args = parser.parse_args()
-
-	if args.print_version:
-		print(VERSION)
-		return 0
-	if not args.targets:
-		parser.error("name at least one target, or pass --print-version")
-
-	print(f"tmux {VERSION}")
-	for target in args.targets:
-		build(target, args.out_dir, args.work_dir / target)
-	return 0
+def licenses(sources: tuple[Source, ...]) -> dict[str, Entry]:
+	"""`licenses/<name>.txt` for each upstream whose code is in the binary."""
+	return {
+		f"licenses/{source.name}.txt": Entry(f"{{src}}/{source.unpacked}/{source.license_file}", 0o644)
+		for source in sources
+	}
 
 
-if __name__ == "__main__":
-	sys.exit(main())
+def linkage(binary: str, target: str) -> tuple:
+	"""What every tool DevHub puts on a host must be: static on Linux, and for its oldest CPU.
+
+	On macOS it *is* dynamic (there is no static libc), against the OS alone.
+	"""
+	os_name, _, arch = target.partition("-")
+	if os_name == "darwin":
+		return (SystemOnly(binary),)
+	return (Static(binary), Baseline(binary, MACHINES[arch]))

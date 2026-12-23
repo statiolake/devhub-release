@@ -11,10 +11,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Box,
   type Layout,
-  type Schedule,
   SLICE_MS,
   TranscriptSearch,
 } from "./transcriptSearch";
+import { CHUNK_CLASS, CHUNKS_CLASS, UNFILLED } from "./chunkElements";
+import type { Schedule } from "./nextTask";
 
 /** Slices run by hand; `after` is told when each one has run. */
 function slices(after: () => void = () => {}) {
@@ -86,6 +87,20 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+describe("where a query starts", () => {
+  const options = { caseSensitive: false, word: false };
+
+  it("is the first match from the section it is given on, else the first of all", () => {
+    const root = transcript(4, (index) => (index === 1 ? "none" : "word word"));
+    const search = searchIn(root);
+    search.setQuery("word", options, root.children[1]);
+    expect(entryOf(search.currentRange()!)).toBe("e2");
+    expect(search.status()).toMatchObject({ total: 6, current: 2 });
+    search.setQuery("none", options, root.children[2]);
+    expect(entryOf(search.currentRange()!)).toBe("e1");
+  });
+});
+
 describe("a search over a long transcript", () => {
   // Two million matches are a lot of work for jsdom, and a loaded machine
   // (the whole suite at once) takes several times as long over them.
@@ -109,7 +124,7 @@ describe("a search over a long transcript", () => {
         counted = total;
       });
       const search = searchIn(root, run.schedule, () => (clock += 1));
-      search.setQuery("a", false);
+      search.setQuery("a", { caseSensitive: false, word: false });
       expect(search.status().complete).toBe(false);
       // The last match is current from the first slice on, the count growing
       // above it.
@@ -131,13 +146,43 @@ describe("a search over a long transcript", () => {
     },
   );
 
+  it("is not complete before every chunk of the transcript is filled, and finds what comes in the last", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="${CHUNKS_CLASS}"><div class="${CHUNK_CLASS}" ${UNFILLED}="e0"></div><div class="${CHUNK_CLASS}"><p>word</p></div></div>`;
+    document.body.append(root);
+    const search = searchIn(root);
+    search.setQuery("word", { caseSensitive: false, word: false });
+    expect(search.status()).toMatchObject({
+      total: 1,
+      current: 0,
+      complete: false,
+    });
+    const first = root.querySelector(`[${UNFILLED}]`)!;
+    first.innerHTML = "<p>word and word</p>";
+    first.removeAttribute(UNFILLED);
+    search.refresh();
+    // The match that was current stays it, as the third now.
+    expect(search.status()).toMatchObject({
+      total: 3,
+      current: 2,
+      complete: true,
+    });
+    // A chunk filled with nothing drawn in it ends the count as well.
+    first.setAttribute(UNFILLED, "e0");
+    search.refresh();
+    expect(search.status().complete).toBe(false);
+    first.removeAttribute(UNFILLED);
+    search.refresh();
+    expect(search.status().complete).toBe(true);
+  });
+
   it("drops the old query's search when a new one starts", () => {
     const root = transcript(500, (index) => `${"a".repeat(1_000)} b${index}`);
     const run = slices();
     const search = searchIn(root, run.schedule);
-    search.setQuery("a", false);
+    search.setQuery("a", { caseSensitive: false, word: false });
     expect(search.status().complete).toBe(false);
-    search.setQuery("b1", false);
+    search.setQuery("b1", { caseSensitive: false, word: false });
     run.drain();
     // b1, b10–b19, b100–b199: 111.
     expect(search.status()).toMatchObject({
@@ -152,7 +197,7 @@ describe("a search over a long transcript", () => {
     const root = transcript(2_000, () => "a".repeat(1_000));
     const run = slices();
     const search = searchIn(root, run.schedule);
-    search.setQuery("a", false);
+    search.setQuery("a", { caseSensitive: false, word: false });
     const { total } = search.status();
     expect(total).toBeGreaterThan(1);
     expect(search.status().current).toBe(total - 1);
@@ -173,11 +218,11 @@ describe("a search over a long transcript", () => {
   it("makes a new query's last match current, and a changed query's last again", () => {
     const root = transcript(3, (index) => `parse parser ${index}`);
     const search = searchIn(root);
-    search.setQuery("parser", false);
+    search.setQuery("parser", { caseSensitive: false, word: false });
     expect(search.status()).toMatchObject({ total: 3, current: 2 });
     search.step(1);
     expect(search.status().current).toBe(0);
-    search.setQuery("parse", false);
+    search.setQuery("parse", { caseSensitive: false, word: false });
     expect(search.status()).toMatchObject({ total: 6, current: 5 });
     expect(entryOf(search.currentRange()!)).toBe("e2");
   });
@@ -185,11 +230,11 @@ describe("a search over a long transcript", () => {
   it("ignores case unless asked, and finds nothing for an empty query", () => {
     const root = transcript(1, () => "Parser parser PARSER");
     const search = searchIn(root);
-    search.setQuery("parser", false);
+    search.setQuery("parser", { caseSensitive: false, word: false });
     expect(search.status().total).toBe(3);
-    search.setQuery("Parser", true);
+    search.setQuery("Parser", { caseSensitive: true, word: false });
     expect(search.status().total).toBe(1);
-    search.setQuery("", false);
+    search.setQuery("", { caseSensitive: false, word: false });
     expect(search.status()).toMatchObject({ total: 0, complete: true });
   });
 });
@@ -201,12 +246,12 @@ describe("what a search reaches", () => {
       "<div><p>alpha <strong>be</strong>ta</p><p>gamma</p><button>alpha</button><span aria-hidden='true'>alpha</span></div>";
     document.body.append(root);
     const search = searchIn(root);
-    search.setQuery("alpha beta", false);
+    search.setQuery("alpha beta", { caseSensitive: false, word: false });
     expect(search.status().total).toBe(1);
     expect(String(search.currentRange())).toBe("alpha beta");
-    search.setQuery("alpha", false);
+    search.setQuery("alpha", { caseSensitive: false, word: false });
     expect(search.status().total).toBe(1);
-    search.setQuery("betagamma", false);
+    search.setQuery("betagamma", { caseSensitive: false, word: false });
     expect(search.status().total).toBe(0);
   });
 });
@@ -234,7 +279,7 @@ describe("the matches on view", () => {
       const root = transcript(20_000, () => "a".repeat(100));
       const run = slices();
       const search = searchIn(root, run.schedule);
-      search.setQuery("a", false);
+      search.setQuery("a", { caseSensitive: false, word: false });
       run.drain();
       expect(search.status().total).toBe(2_000_000);
       // Rows 50 to 60 (their tops 1000–1200).
@@ -258,7 +303,7 @@ describe("the matches on view", () => {
       index === 1 ? "a <span hidden>a a a</span> a" : "a",
     );
     const search = searchIn(root);
-    search.setQuery("a", false);
+    search.setQuery("a", { caseSensitive: false, word: false });
     expect(search.status().total).toBe(7);
     expect(search.rangesWithin(0, 100, rows)).toHaveLength(4);
   });
@@ -268,7 +313,7 @@ describe("a conversation that grows while the bar is open", () => {
   it("searches only the new entry, and the current match stays put", () => {
     const root = transcript(1_000, (index) => `step ${index} parser`);
     const search = searchIn(root);
-    search.setQuery("parser", false);
+    search.setQuery("parser", { caseSensitive: false, word: false });
     expect(search.status()).toMatchObject({ total: 1_000, current: 999 });
     search.step(1);
     search.step(1);
@@ -292,7 +337,7 @@ describe("a conversation that grows while the bar is open", () => {
   it("keeps the current match at its place when its own entry is drawn again", () => {
     const root = transcript(3, (index) => `parser ${index} parser`);
     const search = searchIn(root);
-    search.setQuery("parser", false);
+    search.setQuery("parser", { caseSensitive: false, word: false });
     search.step(-1);
     search.step(-1);
     expect(search.status().current).toBe(3);
@@ -307,7 +352,7 @@ describe("a conversation that grows while the bar is open", () => {
   it("moves to the match at the current one's place when its entry goes", () => {
     const root = transcript(3, () => "parser");
     const search = searchIn(root);
-    search.setQuery("parser", false);
+    search.setQuery("parser", { caseSensitive: false, word: false });
     search.step(-1);
     root.children[1]!.remove();
     search.refresh();

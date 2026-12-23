@@ -1,13 +1,15 @@
 /**
  * What a browser pane's commands (`BrowserCommandId`, `model/commands.ts`)
- * can do now, said once: main's chord resolver asks it of the page in
- * front of the Workspace's browser (`AppSnapshotWire.browserPage`), so the
- * keys and the command line agree, and the pane's toolbar asks it of the
- * same page as its chrome says it (`shell/pageHost/BrowserPage.tsx`), so a
- * button is disabled exactly when its command would do nothing.
+ * can do now, said once: main's chord resolver asks it of the tab in front
+ * of the Workspace's browser (`AppSnapshotWire.browser`), so the keys and
+ * the command line agree, and a pane's toolbar asks it of its own tab
+ * (`shell/pageHost/BrowserPage.tsx`), so a button is disabled exactly when
+ * its command would do nothing.
  */
 
-import type { BrowserChromeWire } from "../ipc/contract.js";
+import type { BrowserChromeWire, BrowserTabWire } from "../ipc/pageHost.js";
+import { isBlankTab } from "./browserAddress.js";
+import { pageOutside } from "./outsideLinks.js";
 
 /**
  * The acts of a browser pane, each a command of the registry
@@ -29,6 +31,7 @@ export const BROWSER_COMMANDS = [
   "browser_next_tab",
   "browser_previous_tab",
   "browser_open_in_system_browser",
+  "browser_clear_site_data",
   "browser_zoom_in",
   "browser_zoom_out",
   "browser_zoom_reset",
@@ -41,39 +44,40 @@ export function isBrowserCommand(id: string): id is BrowserCommandId {
   return (BROWSER_COMMANDS as readonly string[]).includes(id);
 }
 
-/** The page in front of a Workspace's browser, as far as its commands ask. */
-export interface BrowserPageFacts {
-  /** What it shows: `""` or `about:…` for a blank tab. */
-  readonly url: string;
-  readonly loading: boolean;
-  readonly canGoBack: boolean;
-  readonly canGoForward: boolean;
-  /** An Agent operates it: what acts on the page waits for the take-over. */
-  readonly operated: boolean;
-  /** An element of it is being picked to comment on. */
-  readonly picking: boolean;
-  /** How many tabs the browser has. */
-  readonly tabs: number;
+/** The tab in front of a Workspace's browser: what its keys and the command line act on. */
+export function tabInFront(
+  browser: BrowserChromeWire,
+): BrowserTabWire | undefined {
+  return browser.tabs.find((tab) => tab.id === browser.activeTab);
 }
 
-/** Whether the page is a web page (an element of it can be commented on). */
-function webPage(page: BrowserPageFacts): boolean {
-  return /^https?:\/\//iu.test(page.url);
+/** Whether the tab shows a web page (an element of it can be commented on). */
+function webPage(tab: BrowserTabWire): boolean {
+  return /^https?:\/\//iu.test(tab.url);
 }
 
-/** Whether it shows a page at all (not a blank tab). */
-function showsPage(page: BrowserPageFacts): boolean {
-  return page.url !== "" && !page.url.startsWith("about:");
+/** Whether the find bar can search the tab: its page is on screen, and the person's. */
+export function findable(tab: BrowserTabWire): boolean {
+  return (
+    tab.problem === undefined &&
+    tab.unloaded !== true &&
+    tab.awaited !== true &&
+    tab.actor === undefined &&
+    !isBlankTab(tab.url)
+  );
 }
 
 /**
- * Whether `command` would do something now. `page` is the page in front of
- * the Workspace's browser, none when it has no tab: a new tab is made
- * without one, every other act is on it.
+ * Whether `command` would do something now on `tab` of `browser`: the tab in
+ * front for a key and the command line (`tabInFront`), a pane's own for its
+ * toolbar. None when it has no tab: a new tab is made without one, every
+ * other act is on it. What acts on the page waits for the take-over while an
+ * Agent operates it (`actor`).
  */
 export function browserCommandAvailable(
   command: BrowserCommandId,
-  page: BrowserPageFacts | undefined,
+  browser: BrowserChromeWire | undefined,
+  tab: BrowserTabWire | undefined,
 ): boolean {
   switch (command) {
     case "browser_new_tab":
@@ -81,41 +85,32 @@ export function browserCommandAvailable(
     case "browser_new_full_session_tab":
       return true;
   }
-  if (page === undefined) return false;
+  if (browser === undefined || tab === undefined) return false;
+  const operated = tab.actor !== undefined;
+  const picking = browser.comments?.picking === true;
   switch (command) {
     case "browser_back":
-      return !page.operated && page.canGoBack;
+      return !operated && tab.canGoBack;
     case "browser_forward":
-      return !page.operated && page.canGoForward;
+      return !operated && tab.canGoForward;
     case "browser_reload":
     case "browser_focus_address":
-      return !page.operated;
+      return !operated;
     case "browser_stop":
-      return page.picking || (!page.operated && page.loading);
+      return picking || (!operated && tab.loading);
     case "browser_pick_element":
-      return page.picking || (!page.operated && webPage(page));
+      return picking || (!operated && webPage(tab));
+    case "browser_clear_site_data":
+      return !operated && tab.unloaded !== true && webPage(tab);
     case "browser_open_in_system_browser":
-      return showsPage(page);
+      return pageOutside(tab.url, tab.container).kind !== "refused";
     case "browser_next_tab":
     case "browser_previous_tab":
-      return page.tabs > 1;
+      return browser.tabs.length > 1;
     case "browser_close_tab":
     case "browser_zoom_in":
     case "browser_zoom_out":
     case "browser_zoom_reset":
       return true;
   }
-}
-
-/** The facts of the page a browser's chrome draws in front (`BrowserChromeWire`). */
-export function browserPageFacts(chrome: BrowserChromeWire): BrowserPageFacts {
-  return {
-    url: chrome.url,
-    loading: chrome.loading,
-    canGoBack: chrome.canGoBack,
-    canGoForward: chrome.canGoForward,
-    operated: chrome.operated,
-    picking: chrome.comments?.picking === true,
-    tabs: chrome.tabs.length,
-  };
 }

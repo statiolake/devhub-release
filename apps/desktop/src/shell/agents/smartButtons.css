@@ -1,8 +1,7 @@
 /* `SmartButtons`: what an idle Agent's pane offers to say next.
 
-   Placed by the component, which writes `right` and `bottom`: on a GUI
-   Agent's composer, in a terminal's bottom right corner, anchored to either,
-   or wherever the person dragged it.
+   Placed by the component, which writes `right` and `bottom`: on the
+   composer, anchored to it, or wherever the person dragged it.
 
    Not a box. What to say next belongs to the composer, not to the
    transcript, so it is one row standing on the composer's top edge — the
@@ -13,7 +12,7 @@
 
    Each chip and the bolt are the button a size down (`.mac-button`,
    `data-size="small"`), and each stands on an opaque ground of its own, the
-   conversation's, so a line of the transcript scrolled under the row is
+   conversation's, so a line of the transcript the row was dragged over is
    covered where a chip is, not read through its tonal fill.
 
    Motion is the shared tokens' (`tokens.css`), with the playful end of them:
@@ -56,8 +55,8 @@
    component for a moment), never on mount, page switch or resize. */
 .smart-buttons[data-settling]:not([data-dragging]) {
   transition:
-    right var(--motion-slow) var(--ease-spring),
-    bottom var(--motion-slow) var(--ease-spring);
+    right calc(var(--motion-slow) * var(--motion-travel)) var(--ease-spring),
+    bottom calc(var(--motion-slow) * var(--motion-travel)) var(--ease-spring);
 }
 
 /* Mid-drag, going onto the composer's edge (`data-snapping="in"`) and
@@ -86,13 +85,7 @@
 @keyframes smart-button-exit {
   to {
     opacity: 0;
-    transform: scale(0.8);
-  }
-}
-
-@keyframes smart-button-fade {
-  from {
-    opacity: 0;
+    transform: scale(calc(1 - 0.2 * var(--motion-travel)));
   }
 }
 
@@ -108,35 +101,6 @@
 .smart-button-line[data-exiting] {
   animation: smart-button-exit var(--motion-exit) var(--ease-exit) both;
   pointer-events: none;
-}
-
-/* Reduce Motion: the pills fade, and nothing moves or grows. */
-@media (prefers-reduced-motion: reduce) {
-  .smart-buttons[data-settling]:not([data-dragging]) {
-    transition: none;
-  }
-
-  .smart-button-line[data-entering] {
-    animation: smart-button-fade var(--motion-base) linear both;
-  }
-
-  .smart-button-line[data-exiting] {
-    animation: none;
-  }
-
-  .smart-button,
-  .smart-buttons-auto {
-    transition: none;
-  }
-
-  .smart-button:is(:hover, :active),
-  .smart-buttons-auto:is(:hover, :active) {
-    transform: none;
-  }
-
-  .smart-buttons-menu {
-    animation: smart-button-fade var(--motion-base) linear;
-  }
 }
 
 /* The automatic actions' bolt, leading the row. */
@@ -160,8 +124,9 @@
 }
 
 /* A button is a chip, a suggestion beside the composer. Under the pointer
-   it lifts a pixel towards the hand; pressed it gives, quickly, and springs
-   back on release (the fill's change is the button's own). The pointer over
+   it lifts a pixel towards the hand; pressed, its fill answers as every
+   button's does and nothing scales (`docs/design-language.md`, "States,
+   once"). The pointer over
    it stays the arrow — it is a button first — and becomes the closed hand
    once a press has turned into a drag. */
 .smart-button {
@@ -185,13 +150,7 @@
 }
 
 .smart-button:hover:not([data-waiting]) {
-  transform: translateY(-1px);
-}
-
-.smart-button:active:not([data-waiting]),
-.smart-buttons-auto:active {
-  transform: scale(0.94);
-  transition-duration: var(--motion-instant);
+  transform: translateY(calc(-1px * var(--motion-travel)));
 }
 
 /* Carried, nothing in the row answers the pointer: it is all one thing. */
@@ -233,23 +192,9 @@
 .smart-buttons-menu {
   position: absolute;
   z-index: var(--z-pane-menu);
-  right: 0;
   bottom: calc(100% + var(--space-1));
-  width: 260px;
-  transform-origin: 100% 100%;
-  animation: smart-buttons-menu-in var(--motion-base) var(--ease-enter);
-}
-
-@keyframes smart-buttons-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(calc(var(--motion-rise) / 2))
-      scale(var(--motion-scale-popover));
-  }
-}
-
-.smart-buttons[data-presentation="gui"] .smart-buttons-menu {
-  right: auto;
   left: 0;
+  width: 260px;
   transform-origin: 0 100%;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }

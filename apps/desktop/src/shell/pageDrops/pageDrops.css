@@ -1,19 +1,65 @@
-/* The drop mark of a page a drag of paths would land on (`router.ts`,
-   `docs/page-drops.md`): the one drop mark's look (`.pane-drop`,
-   `docs/design-language.md` "Dragging a pane"), over the place that takes
-   it — the input a path is typed into, the Editor window a file opens in.
-   Drawn in the viewport's coordinates, over the page, taking no input. */
+/* What a drag looks like while it is in the air (`dragPicture.ts`,
+   `docs/design-language.md` "Dragging a pane"). */
 
-.page-drop-mark {
+/* The one drop mark, over the place that takes what is dragged: a pane's
+   half or all of it, the input a path is typed into, the Editor window a
+   file opens in. In the window's coordinates, over the pages (what a pane
+   lays over its page is at this tier), taking no input. */
+.drop-mark {
   position: fixed;
   z-index: var(--z-chrome);
-  box-sizing: border-box;
   border-radius: var(--radius-large);
   background: var(--selection-focused);
   box-shadow: inset 0 0 0 1px var(--accent);
   pointer-events: none;
+  animation: mac-fade-in var(--motion-fast) var(--ease-enter);
+  transition: opacity var(--motion-fast) var(--ease-exit);
 }
 
-.page-drop-mark[hidden] {
-  display: none;
+/* Moved to another place: the old mark fades as the new one comes. */
+.drop-mark[data-leaving] {
+  opacity: 0;
+}
+
+/* Beside the pointer: what is dragged, what letting go does, and why not or
+   how else. It comes by a fade and then follows the pointer with no motion
+   (`dragPicture.ts` places it). */
+.drag-words {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: var(--words-width);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  font-size: var(--text-small);
+  color: var(--primary);
+  pointer-events: none;
+  animation: mac-fade-in var(--motion-fast) var(--ease-enter);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .drag-words {
+  z-index: var(--z-pane-popover);
+}
+
+.drag-words-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* With what it does under it, the name is what it is about. */
+.drag-words-name:not(:only-child) {
+  color: var(--secondary);
+}
+
+.drag-words-more,
+.drag-words-hint {
+  color: var(--secondary);
 }

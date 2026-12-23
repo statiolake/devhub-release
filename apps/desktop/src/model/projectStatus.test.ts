@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   laneColorToken,
-  parseProjectLanes,
   primaryLane,
   projectsTooltip,
   statusLetter,
@@ -29,49 +28,25 @@ describe("statusLetter", () => {
   });
 
   it("has no letter for nothing", () => {
-    expect(statusLetter(undefined)).toBeUndefined();
+    expect(statusLetter(null)).toBeUndefined();
     expect(statusLetter("  ")).toBeUndefined();
-  });
-});
-
-describe("parseProjectLanes", () => {
-  it("reads boards, statuses and colours", () => {
-    expect(
-      parseProjectLanes({
-        nodes: [
-          {
-            project: { title: "DevHub Roadmap" },
-            fieldValueByName: { name: "In Review", color: "yellow" },
-          },
-          { project: { title: "Triage" }, fieldValueByName: {} },
-          { project: null },
-          null,
-        ],
-      }),
-    ).toEqual([
-      { project: "DevHub Roadmap", status: "In Review", color: "YELLOW" },
-      { project: "Triage" },
-    ]);
-  });
-
-  it("is empty for nothing", () => {
-    expect(parseProjectLanes(undefined)).toEqual([]);
-    expect(parseProjectLanes({ nodes: null })).toEqual([]);
   });
 });
 
 describe("primaryLane", () => {
   const lanes = [
-    { project: "Triage" },
-    { project: "Other", status: "Todo" },
-    { project: "widget", status: "Done" },
+    { ref: "acme/1", title: "Triage", lane: null },
+    { ref: "acme/2", title: "Other", lane: "Todo" },
+    { ref: "acme/3", title: "widget", lane: "Done" },
   ];
   it("prefers the board named like the repository", () => {
-    expect(primaryLane(lanes, "Widget")?.status).toBe("Done");
+    expect(primaryLane(lanes, "Widget")?.lane).toBe("Done");
   });
   it("else the first with a status", () => {
-    expect(primaryLane(lanes)?.project).toBe("Other");
-    expect(primaryLane([{ project: "Triage" }])).toBeUndefined();
+    expect(primaryLane(lanes)?.ref).toBe("acme/2");
+    expect(
+      primaryLane([{ ref: "acme/1", title: "Triage", lane: null }]),
+    ).toBeUndefined();
   });
 });
 
@@ -79,8 +54,8 @@ describe("projectsTooltip", () => {
   it("lists every board with its lane", () => {
     expect(
       projectsTooltip([
-        { project: "DevHub Roadmap", status: "In Review" },
-        { project: "Triage" },
+        { ref: "acme/4", title: "DevHub Roadmap", lane: "In Review" },
+        { ref: "acme/1", title: "Triage", lane: null },
       ]),
     ).toBe("Projects: DevHub Roadmap — In Review; Triage");
   });

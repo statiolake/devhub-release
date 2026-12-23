@@ -12,47 +12,53 @@
  *   (`restart_agent`, as `orchestrator restart` and the agent menu): its CLI
  *   started again with `--resume <its session>`, the same conversation.
  * - **Clean restart** asks first, since the conversation is not kept; then
- *   Stop Agent on it and a new one started as the window's Start does
- *   (`startOrchestrator`: `devhub.init` delivered, as on a first start). What
+ *   its close, and a new one started as the window's Start does
+ *   (`OrchestratorHome.start`: `devhub.init` delivered, as on a first start). What
  *   waited for a leader turn is kept across the gap (`carryAcrossRestart`). The
  *   plan, tasks, escalations and gates are DevHub's, not the
  *   session's, and are not touched.
  */
 
+import { type AgentId } from "../../model/ids.js";
+import { Refusal } from "../../model/refusal.js";
+
 export interface OrchestratorRestartPorts {
 	/** The orchestrator agent running now. */
-	readonly agentId: () => string | undefined;
-	/** `OrchestratorService.requeueLeaderTurns`. */
+	readonly agentId: () => AgentId | undefined;
+	/** `LeaderTurns.requeueLeaderTurns`. */
 	readonly requeueLeaderTurns: () => number;
-	/** `OrchestratorService.carryAcrossRestart`. */
+	/** `LeaderTurns.carryAcrossRestart`. */
 	readonly carryAcrossRestart: () => void;
 	/** The person's yes to discarding the conversation. */
 	readonly confirmClean: () => Promise<boolean>;
 	/** Restart Session on the agent: its CLI again, on its session. */
-	readonly restartSession: (agentId: string) => Promise<void>;
-	/** Stop Agent on it. */
-	readonly stop: (agentId: string) => Promise<void>;
+	readonly restartSession: (agentId: AgentId) => Promise<void>;
+	/** Close it. */
+	readonly stop: (agentId: AgentId) => Promise<void>;
 	/** Start an orchestrator afresh (init delivered). Its agent id. */
-	readonly start: () => Promise<string>;
+	readonly start: () => Promise<AgentId>;
 }
 
 export type OrchestratorRestartOutcome =
 	| {
 			readonly kind: "restarted";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			readonly requeued: number;
 	  }
 	| {
 			readonly kind: "clean-restarted";
-			readonly agentId: string;
+			readonly agentId: AgentId;
 			readonly was: string;
 			readonly requeued: number;
 	  }
 	| { readonly kind: "declined" };
 
-export class NoOrchestratorToRestart extends Error {
+export class NoOrchestratorToRestart extends Refusal {
 	constructor() {
-		super("No orchestrator is running, so there is nothing to restart.");
+		super(
+			"No orchestrator is running, so there is nothing to restart.",
+			"動いているリーダーがいないため、起動し直すものがありません。",
+		);
 		this.name = "NoOrchestratorToRestart";
 	}
 }

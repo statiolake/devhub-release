@@ -27,8 +27,11 @@ func parseToolchain(rest []string) Command {
 
 // toolchainFrame is one line the app sends back on a toolchain connection:
 // output bytes (base64), then one answer, `ok` with the exit status or not
-// with the sentence to print.
+// with the sentence to print. Before them all, `held` while DevHub is still
+// starting. `stdin` asks for this command's stdin.
 type toolchainFrame struct {
+	Held    bool    `json:"held"`
+	Stdin   bool    `json:"stdin"`
 	Stdout  *string `json:"stdout"`
 	Stderr  *string `json:"stderr"`
 	OK      *bool   `json:"ok"`
@@ -36,12 +39,19 @@ type toolchainFrame struct {
 	Message string  `json:"message"`
 }
 
+// toolchainInput is one line this command sends once it was asked for its
+// stdin: bytes (base64), or that they have ended.
+type toolchainInput struct {
+	Stdin    string `json:"stdin,omitempty"`
+	StdinEnd bool   `json:"stdinEnd,omitempty"`
+}
+
 // runToolchain is `devhub toolchain -- <cmd>`: the request goes out, then
-// this command is the program's terminal — its stdin forwarded until EOF, its
-// stdout and stderr written to this one's, its exit status this one's. When
-// this process is interrupted the connection closes, which ends the program
-// in DevHub.
-func runToolchain(command Command, socketPath string, launcher Launcher, caller Caller, io_ IO) int {
+// this command is the program's terminal — its stdin forwarded until EOF once
+// the app asks for it, its stdout and stderr written to this one's, its exit
+// status this one's. When this process is interrupted the connection closes,
+// which ends the program in DevHub.
+func runToolchain(command Command, socketPath string, launcher Launcher, caller Caller, waiting func(), io_ IO) int {
 	request, _ := RequestFor(command, io_.Cwd, io_.Home, "", caller)
 	var session *Session
 	_, err := SendOrLaunch(func() (Response, error) {
@@ -70,13 +80,11 @@ func runToolchain(command Command, socketPath string, launcher Launcher, caller 
 	signal.Notify(interrupted, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(interrupted)
 
-	go forwardStdin(io_.Stdin, session)
-
 	type outcome struct {
 		code int
 	}
 	done := make(chan outcome, 1)
-	go func() { done <- outcome{readFrames(session, io_)} }()
+	go func() { done <- outcome{readFrames(session, waiting, io_)} }()
 	select {
 	case result := <-done:
 		return result.code
@@ -98,7 +106,7 @@ func forwardStdin(stdin io.Reader, session *Session) {
 	for {
 		count, err := stdin.Read(buffer)
 		if count > 0 {
-			line, _ := encodeLine(map[string]string{"stdin": base64.StdEncoding.EncodeToString(buffer[:count])})
+			line, _ := encodeLine(toolchainInput{Stdin: base64.StdEncoding.EncodeToString(buffer[:count])})
 			if _, werr := session.connection.Write(line); werr != nil {
 				return
 			}
@@ -106,14 +114,14 @@ func forwardStdin(stdin io.Reader, session *Session) {
 		if err != nil {
 			// EOF, or a stdin that cannot be read (a closed one): the program
 			// gets the end of its input either way.
-			line, _ := encodeLine(map[string]bool{"stdinEnd": true})
+			line, _ := encodeLine(toolchainInput{StdinEnd: true})
 			_, _ = session.connection.Write(line)
 			return
 		}
 	}
 }
 
-func readFrames(session *Session, io_ IO) int {
+func readFrames(session *Session, waiting func(), io_ IO) int {
 	reader := bufio.NewReaderSize(session.connection, 1<<16)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -131,6 +139,10 @@ func readFrames(session *Session, io_ IO) int {
 			return 1
 		}
 		switch {
+		case frame.Held:
+			waiting()
+		case frame.Stdin:
+			go forwardStdin(io_.Stdin, session)
 		case frame.Stdout != nil:
 			if code := writeBytes(*frame.Stdout, io_.Stdout, io_); code != 0 {
 				return code

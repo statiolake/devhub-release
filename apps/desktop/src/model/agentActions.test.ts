@@ -6,8 +6,10 @@
  * notation for whichever agent is being spoken to.
  */
 
+import type { KnownItem, PullState } from "./github.js";
+import { knownItem } from "./github.testKit.js";
 import { describe, expect, it } from "vitest";
-import { errorWire } from "./wire.js";
+import { errorWire } from "./failure.js";
 import {
   ACTION_TRIGGERS,
   ACTION_VARIABLES,
@@ -18,20 +20,14 @@ import {
   renderAgentAction,
   smartButtonTriggers,
   smartButtonValues,
+  unfilledIn,
   type SmartButtonRepository,
 } from "./agentActions.js";
 
 describe("the actions DevHub ships", () => {
-  it("uses every variable its own trigger is offered", () => {
-    // A variable the Settings note advertises and the shipped wording never
-    // uses is one it invites somebody to type where it means nothing. Read per
-    // trigger now that there is more than one: a commit button is not offered
-    // an Issue URL, and would have no way to fill one in.
-    for (const action of BUILT_IN_ACTIONS) {
-      for (const name of ACTION_VARIABLES[action.trigger]) {
-        expect(action.template).toContain(`{{${name}}}`);
-      }
-    }
+  it("names in each wording only what its own trigger fills", () => {
+    for (const action of BUILT_IN_ACTIONS)
+      expect(unfilledIn(action.template, action.trigger)).toEqual([]);
   });
 
   /**
@@ -82,23 +78,25 @@ function repository(
     defaultBranch: "main",
     dirty: false,
     ahead: 0,
-    pullRequest: {
-      number: 42,
-      url: "https://github.com/example/widget/pull/42",
+    pullRequest: knownItem("https://github.com/example/widget/pull/42", {
       title: "Tidy",
-      state: "open",
-      conversations: { unresolved: 0, uncounted: 0 },
-      checks: { state: "passing", total: 3, failing: 0, pending: 0 },
-    },
+      pull: {
+        conversations: { unresolved: 0, uncounted: 0 },
+        checks: { state: "passing", total: 3, failing: 0, pending: 0 },
+      },
+    }),
     ...over,
   };
 }
 
-type PullRequest = NonNullable<SmartButtonRepository["pullRequest"]>;
-
-function withPullRequest(over: Partial<PullRequest>): SmartButtonRepository {
-  const base = repository().pullRequest as PullRequest;
-  return repository({ pullRequest: { ...base, ...over } });
+function withPullRequest(
+  over: Partial<KnownItem>,
+  pull: Partial<PullState> = {},
+): SmartButtonRepository {
+  const base = repository().pullRequest!;
+  return repository({
+    pullRequest: { ...base, ...over, pull: { ...base.pull!, ...pull } },
+  });
 }
 
 /** The triggers that depend on the repository: everything but `always`. */
@@ -135,6 +133,15 @@ describe("when a Smart Button is offered", () => {
     ).toEqual(["pull_request"]);
   });
 
+  it("does not offer one while GitHub has not said whether one is out", () => {
+    expect(
+      conditional(
+        "idle",
+        repository({ pullRequest: undefined, pullRequestUnknown: true }),
+      ),
+    ).toEqual([]);
+  });
+
   it("does not offer a pull request from the trunk, or when the trunk is not known", () => {
     expect(
       conditional(
@@ -166,23 +173,26 @@ describe("when a Smart Button is offered", () => {
     expect(
       conditional(
         "idle",
-        withPullRequest({ conversations: { unresolved: 2, uncounted: 0 } }),
+        withPullRequest({}, { conversations: { unresolved: 2, uncounted: 0 } }),
       ),
     ).toEqual(["unresolved_review_comments"]);
     expect(
       conditional(
         "idle",
-        withPullRequest({ conversations: { unresolved: 0, uncounted: 30 } }),
+        withPullRequest(
+          {},
+          { conversations: { unresolved: 0, uncounted: 30 } },
+        ),
       ),
     ).toEqual(["unresolved_review_comments"]);
     // On a draft too, beside getting it ready.
     expect(
       conditional(
         "idle",
-        withPullRequest({
-          state: "draft",
-          conversations: { unresolved: 1, uncounted: 0 },
-        }),
+        withPullRequest(
+          { state: "draft" },
+          { conversations: { unresolved: 1, uncounted: 0 } },
+        ),
       ),
     ).toEqual(["draft_pull_request", "unresolved_review_comments"]);
   });
@@ -194,13 +204,13 @@ describe("when a Smart Button is offered", () => {
       failing: 1,
       pending: 0,
     };
-    expect(conditional("idle", withPullRequest({ checks: failing }))).toEqual([
-      "ci_failing",
-    ]);
+    expect(
+      conditional("idle", withPullRequest({}, { checks: failing })),
+    ).toEqual(["ci_failing"]);
     expect(
       conditional(
         "idle",
-        withPullRequest({ checks: { ...failing, state: "pending" } }),
+        withPullRequest({}, { checks: { ...failing, state: "pending" } }),
       ),
     ).toEqual([]);
   });
@@ -210,11 +220,13 @@ describe("when a Smart Button is offered", () => {
       expect(
         conditional(
           "idle",
-          withPullRequest({
-            state,
-            conversations: { unresolved: 3, uncounted: 0 },
-            checks: { state: "failing", total: 1, failing: 1, pending: 0 },
-          }),
+          withPullRequest(
+            { state },
+            {
+              conversations: { unresolved: 3, uncounted: 0 },
+              checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+            },
+          ),
         ),
       ).toEqual([]);
     }
@@ -227,12 +239,13 @@ describe("when a Smart Button is offered", () => {
         repository({
           dirty: true,
           ahead: 1,
-          pullRequest: {
-            ...(repository().pullRequest as PullRequest),
-            state: "draft",
-            conversations: { unresolved: 1, uncounted: 0 },
-            checks: { state: "failing", total: 2, failing: 2, pending: 0 },
-          },
+          pullRequest: withPullRequest(
+            { state: "draft" },
+            {
+              conversations: { unresolved: 1, uncounted: 0 },
+              checks: { state: "failing", total: 2, failing: 2, pending: 0 },
+            },
+          ).pullRequest,
         }),
       ),
     ).toEqual([
@@ -279,7 +292,6 @@ describe("when a Smart Button is offered", () => {
       confirmBeforeSend: false,
     });
     expect(isSmartButtonTrigger("always")).toBe(true);
-    expect(ACTION_VARIABLES.always).toEqual([]);
   });
 });
 
@@ -287,10 +299,13 @@ describe("what a Smart Button's wording is filled from", () => {
   it("names the branch and the pull request", () => {
     expect(
       smartButtonValues(
-        withPullRequest({
-          conversations: { unresolved: 4, uncounted: 0 },
-          checks: { state: "failing", total: 5, failing: 2, pending: 0 },
-        }),
+        withPullRequest(
+          {},
+          {
+            conversations: { unresolved: 4, uncounted: 0 },
+            checks: { state: "failing", total: 5, failing: 2, pending: 0 },
+          },
+        ),
       ),
     ).toEqual({
       BRANCH: "feature/128-tidy",
@@ -304,7 +319,10 @@ describe("what a Smart Button's wording is filled from", () => {
   it("says a count read from the first page only is a lower bound", () => {
     expect(
       smartButtonValues(
-        withPullRequest({ conversations: { unresolved: 100, uncounted: 12 } }),
+        withPullRequest(
+          {},
+          { conversations: { unresolved: 100, uncounted: 12 } },
+        ),
       )["UNRESOLVED"],
     ).toBe("100+");
   });
@@ -321,10 +339,13 @@ describe("what a Smart Button's wording is filled from", () => {
 
   it("fills every shipped Smart Button's wording completely for a pull request that has it all", () => {
     const values = smartButtonValues(
-      withPullRequest({
-        conversations: { unresolved: 1, uncounted: 0 },
-        checks: { state: "failing", total: 1, failing: 1, pending: 0 },
-      }),
+      withPullRequest(
+        {},
+        {
+          conversations: { unresolved: 1, uncounted: 0 },
+          checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+        },
+      ),
     );
     for (const action of BUILT_IN_ACTIONS) {
       if (!isSmartButtonTrigger(action.trigger)) continue;
@@ -360,16 +381,16 @@ describe("the skill notation", () => {
     );
   });
 
-  it("is left as written for an agent DevHub has no manifest for", () => {
+  it("is left as written for a command DevHub knows nothing of", () => {
     // Guessing a syntax for a program nobody has described is how a prompt
     // turns into a command that means something else.
     expect(applySkillNotation("$solve-task", "custom")).toBe("$solve-task");
   });
 
   /**
-   * Having a manifest is not knowing the dialect. DevHub can read Cursor's
-   * screen; nothing here has ever seen how Cursor spells a skill, so the line
-   * goes as written rather than as guessed.
+   * Speaking a CLI's protocol is not knowing its dialect: nothing here has
+   * seen how Cursor spells a skill, so the line goes as written rather than
+   * as guessed.
    */
   it("is left as written for Cursor, whose notation nobody here has seen", () => {
     expect(applySkillNotation("$solve-task", "cursor")).toBe("$solve-task");
@@ -383,6 +404,50 @@ describe("the skill notation", () => {
   });
 });
 
+describe("a variable with no value", () => {
+  it("is one DevHub fills for another trigger, named once; any other braces are the person's own text", () => {
+    const text = "{{ISSUE_URL}} {{BRANCH}} {{ISSUE_URL}} {{MINE}} {{ lower }}";
+    expect(unfilledIn(text, "commit")).toEqual(["ISSUE_URL"]);
+    expect(unfilledIn(text, "issue")).toEqual(["BRANCH"]);
+    expect(unfilledIn(text)).toEqual(["ISSUE_URL", "BRANCH"]);
+  });
+
+  it("is left in what is sent, and only what the trigger fills is filled", () => {
+    const values = { BRANCH: "fix", PR_URL: "https://example.com/pull/1" };
+    const said = (trigger: "commit" | "pull_request") =>
+      renderAgentAction(
+        {
+          id: "tidy",
+          display_name: "Tidy",
+          trigger,
+          template: "{{BRANCH}} {{PR_URL}} {{ISSUE_NO}}",
+        },
+        values,
+        "codex",
+      );
+    expect(said("commit")).toBe("fix https://example.com/pull/1 {{ISSUE_NO}}");
+    expect(said("pull_request")).toBe("fix {{PR_URL}} {{ISSUE_NO}}");
+  });
+
+  it("is offered by the table for every value a Smart Button has", () => {
+    const values = Object.keys(
+      smartButtonValues(
+        withPullRequest(
+          {},
+          {
+            conversations: { unresolved: 1, uncounted: 0 },
+            checks: { state: "failing", total: 1, failing: 1, pending: 0 },
+          },
+        ),
+      ),
+    );
+    const listed = Object.entries(ACTION_VARIABLES)
+      .filter(([trigger]) => trigger !== "issue")
+      .flatMap(([, names]) => names);
+    expect(new Set(listed)).toEqual(new Set(values));
+  });
+});
+
 describe("what is actually sent", () => {
   // A template somebody wrote empty in settings.toml: there is nothing to
   // send, and saying so names the action, under its own title — it used to
@@ -391,7 +456,12 @@ describe("what is actually sent", () => {
     let thrown: unknown;
     try {
       renderAgentAction(
-        { id: "nudge", display_name: "Nudge", template: "  \n" },
+        {
+          id: "nudge",
+          display_name: "Nudge",
+          template: "  \n",
+          trigger: "issue",
+        },
         {},
         "claude",
       );
@@ -410,6 +480,7 @@ describe("what is actually sent", () => {
         {
           id: "solve",
           display_name: "Solve",
+          trigger: "issue",
           template:
             "$solve-task {{ISSUE_URL}}\nbranch feature/{{ISSUE_NO}}-wip",
         },

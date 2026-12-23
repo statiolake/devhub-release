@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { vimWithVimKeys as vim } from "../testing/vimKeys";
+import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("i a I A gI", () => {
   it("I goes to the first non-blank, gI to column 1, A to the end", () => {
@@ -99,5 +99,29 @@ describe("o O", () => {
     vim("|a\n|b").keys("ox<Esc>").is("a\n|x\nb\n|x");
     vim("|a\n|b").keys("Ox<Esc>").is("|x\na\n|x\nb");
     vim("|a\n|b").keys("ox<Esc>u").is("|a\n|b");
+  });
+});
+
+describe("u after an insert", () => {
+  it("goes back to where o and O were typed", () => {
+    vim("a|bc\nd").keys("ox<Esc>u").is("a|bc\nd");
+    vim("abc\nd|e").keys("Ox<Esc>u").is("abc\nd|e");
+    vim("a|bc\nd").keys("ox<Esc>jux").is("a|c\nd");
+    vim("|ab\nc|d").keys("ox<Esc>u").is("|ab\nc|d");
+  });
+
+  it("goes there again after a redo, and a later change has its own place", () => {
+    vim("a|bc\nd").keys("ox<Esc>u<C-r>u").is("a|bc\nd");
+    vim("a|bc\nd").keys("ox<Esc>u$xu").is("ab|c\nd");
+  });
+});
+
+describe("`[ after an insert", () => {
+  it("is where the typing began", () => {
+    vim("a|bc\nd").keys("oxy<Esc>`[").is("abc\n|xy\nd");
+    vim("a|bc\nd").keys("Oxy<Esc>`[").is("|xy\nabc\nd");
+    vim("a|bc\nd").keys("ccxy<Esc>`[").is("|xy\nd");
+    vim("  a|bc").keys("Ixy<Esc>`[").is("  |xyabc");
+    vim("a|bc").keys("Axy<Esc>`[").is("abc|xy");
   });
 });

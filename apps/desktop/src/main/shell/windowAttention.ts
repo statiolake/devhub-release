@@ -29,30 +29,27 @@
  * Agents and `escalationNotifications.ts` for what the orchestrator asks.
  *
  * The retract rule is unchanged and is still one rule computed in one place:
- * the signal holds while some Agent is unread and the selection is not that
- * Agent. Opening it reads it, which clears the flag, which takes the signal
- * away — so there is nothing to keep in step and no way for it to outlive its
+ * the signal holds while some Agent is unread. Coming to it reads it, which
+ * clears the flag, which takes the signal away — so there is nothing to keep in step and no way for it to outlive its
  * reason.
  */
 
 import { electron } from "../electron.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { AppModel } from "../../model/appModel.js";
+import { unreadByPerson } from "../../model/sidebarOrder.js";
+import type { DirectOf } from "../../model/wire.js";
 
 /**
- * Whether anything is waiting for the person, and is not what they are looking
- * at.
- *
- * The rule the App Shell page used to compute for its glow, moved whole. It is
- * a pure function of the projection, so main and a test can both ask it.
+ * Whether anything is waiting for the person: an Agent of theirs is unread.
+ * One they are looking at is not (`AppModel.isAgentVisible`), so nothing here
+ * asks where they are.
  */
-export function wantsAttention(snapshot: AppSnapshotWire): boolean {
-	const selection = snapshot.selection.context;
-	const selectedAgentId =
-		selection.kind === "agent" ? selection.agentId : undefined;
-	return snapshot.workspaces.some((workspace) =>
-		workspace.agents.some(
-			(agent) => agent.unread && agent.id !== selectedAgentId,
-		),
+export function owedLook(
+	model: Pick<AppModel, "agents">,
+	directOf: DirectOf,
+): boolean {
+	return model.agents.some(
+		(agent) => unreadByPerson(agent, directOf(agent.id)) !== undefined,
 	);
 }
 
@@ -87,9 +84,9 @@ export class WindowAttention {
 
 	constructor(private readonly dock: AttentionDock) {}
 
-	/** The projection moved: something may now be waiting, or may not be. */
-	observe(snapshot: AppSnapshotWire): void {
-		this.wanted = wantsAttention(snapshot);
+	/** The model moved: something may now be waiting (`owedLook`), or may not be. */
+	observe(owed: boolean): void {
+		this.wanted = owed;
 		this.apply();
 	}
 

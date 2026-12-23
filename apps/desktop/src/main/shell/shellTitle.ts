@@ -8,8 +8,8 @@
  *
  * So the title always carries two things — the word "DevHub" and the name of
  * the Workspace — and puts in front of them whatever is more specific than the
- * Workspace right now: the file the Editor is showing, or what the selected
- * Agent says it is doing — or its name, if somebody gave it one. `shellWindowTitle` in `ipc/windowTitles.ts` is that
+ * Workspace right now: the file the Editor is showing, or the selected Agent
+ * and what it says it is doing. `shellWindowTitle` in `model/windowTitles.ts` is that
  * rule; this file is where the facts it needs are collected.
  *
  * **The Editor's part comes from the editor.** It is the name of the file
@@ -18,15 +18,14 @@
  * terminal, and the Editor tab (`docs/editor.md`) does not say its file yet.
  *
  * **The Agent's part comes from the reconciler.** It is the same word the
- * sidebar row shows, read once in `main/agent/activity.ts` and read from the
+ * sidebar row shows, read once in its round (`agentRounds.ts`) and read from the
  * model here, so a row and a title can never disagree about what an Agent is
- * doing. Which of that and its name leads is `agentLeadingText`, for the same
- * reason.
+ * doing. Its name comes first in both.
  *
  * **The Orchestrator's part is the task at work first in the plan.** While
  * the Orchestrator screen is selected, the title names the highest-priority
- * task that is 処理中 — the first `processing` one of the board's own list
- * (`OrchestratorBoardWire.inProgress`, in the plan order) — whatever the
+ * task that is 処理中 — the first `processing` one of the board's
+ * (`OrchestratorBoardWire.tasks`, in the plan order) — whatever the
  * left pane shows: what is being worked on is what the time is spent on.
  * Its Workspace is its newest bound agent's, so the time lands on the
  * project the task is about. It moves with the board — a task starting or
@@ -56,6 +55,7 @@
  * Only titles and names: never what anyone wrote in a thread.
  */
 
+import { type KnownItem, repositoryElsewhere } from "../../model/github.js";
 import type {
 	AgentSnapshot,
 	NavigationSelection,
@@ -65,13 +65,9 @@ import {
 	ORCHESTRATOR_NAME,
 	shellWindowTitle,
 	type ShellTitleParts,
-} from "../../ipc/windowTitles.js";
-import { agentLeadingText } from "../../model/domain.js";
-import type {
-	TaskAgentWire,
-	TaskWire,
-	WorkspaceRepositoryWire,
-} from "../../ipc/contract.js";
+} from "../../model/windowTitles.js";
+import type { TaskAgentWire, TaskWire } from "../../ipc/orchestratorBoard.js";
+import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 
 /** Everything the title is a function of. */
 export interface ShellTitleFacts {
@@ -82,8 +78,8 @@ export interface ShellTitleFacts {
 	/** The Orchestrator row's Workspace (`AppSnapshot.orchestratorWorkspaceId`). */
 	readonly orchestratorWorkspaceId?: string | undefined;
 	/**
-	 * The board's 処理中-side tasks (`OrchestratorBoardWire.inProgress`), in
-	 * the plan order: the first `processing` one is the Orchestrator's title.
+	 * The board's tasks (`OrchestratorBoardWire.tasks`), in the plan order:
+	 * the first `processing` one is the Orchestrator's title.
 	 */
 	readonly orchestratorTasks?: readonly OrchestratorTitleTask[] | undefined;
 	/**
@@ -103,7 +99,7 @@ export type OrchestratorTitleTask = Pick<TaskWire, "title" | "state"> & {
 /** How long a subject may run in the title, in characters. */
 export const TITLE_TEXT_LIMIT = 80;
 
-/** Between the Workspace a task is about and its subject. */
+/** Between who or where a subject is and the subject. */
 export const SUBJECT_SEPARATOR = " · ";
 
 /**
@@ -128,38 +124,15 @@ export function workReference(
 	row: WorkspaceRepositoryWire | undefined,
 ): string | undefined {
 	if (row === undefined) return undefined;
+	const elsewhere = (item: KnownItem) =>
+		repositoryElsewhere(item, row.repositoryUrl) ?? "";
 	if (row.issue !== undefined) {
-		return `${repositoryElsewhere(row, row.issue.url)}#${String(row.issue.number)}`;
+		return `${elsewhere(row.issue)}#${String(row.issue.number)}`;
 	}
 	if (row.pullRequest !== undefined) {
-		return `${PULL_REQUEST_PREFIX}${repositoryElsewhere(row, row.pullRequest.url)}#${String(row.pullRequest.number)}`;
+		return `${PULL_REQUEST_PREFIX}${elsewhere(row.pullRequest)}#${String(row.pullRequest.number)}`;
 	}
 	return undefined;
-}
-
-/**
- * `owner/repo` for a number not numbered in the checkout's own repository,
- * and the empty string for one that is. Where it lives is what its own URL
- * says — an upstream's in a fork, the new repository of one that was
- * transferred — and `issueRepository` when the URL is not a github.com one;
- * what is "own" is `origin`'s page. With either unknown there is nothing to
- * tell it apart from, and the number is left bare.
- */
-function repositoryElsewhere(
-	row: WorkspaceRepositoryWire,
-	url: string,
-): string {
-	const named = row.issueRepository;
-	const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//u.exec(url);
-	const where =
-		match === null
-			? named === undefined
-				? undefined
-				: `${named.owner}/${named.repository}`
-			: `${match[1] ?? ""}/${match[2] ?? ""}`;
-	const own = row.repositoryUrl?.replace(/^https:\/\//u, "");
-	if (where === undefined || own === undefined) return "";
-	return own.toLowerCase() === `github.com/${where}`.toLowerCase() ? "" : where;
 }
 
 /**
@@ -205,11 +178,10 @@ function titleParts(facts: ShellTitleFacts): ShellTitleParts {
 		case "agent": {
 			const found = findAgent(facts, context.agentId);
 			return {
-				// What the row leads with (`agentLeadingText`): what it is
-				// doing, or the name a person gave it. An Agent that has said
-				// nothing is still an Agent you are looking at, and its name is
-				// the most specific true thing there is to say about the window.
-				element: agentLeadingText(found.agent),
+				// As its row says it: its name, then what it is doing.
+				element: [found.agent.name, found.agent.activity]
+					.filter((part) => part !== undefined && part !== "")
+					.join(SUBJECT_SEPARATOR),
 				workspace: workspaceName(facts, found.workspace),
 			};
 		}
@@ -249,7 +221,7 @@ function workspaceName(
  */
 function orchestratorElement(facts: ShellTitleFacts): string | undefined {
 	const task = facts.orchestratorTasks?.find(
-		(one) => one.state === "processing",
+		(one) => one.state.kind === "processing",
 	);
 	if (task === undefined) return undefined;
 	const subject = titleText(task.title);

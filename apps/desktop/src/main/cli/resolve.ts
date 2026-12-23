@@ -15,30 +15,32 @@
  * canonical paths is how two spellings of one folder become two workspaces.
  */
 
+import { nearestHolding } from "../../model/pathWithin.js";
+import { expandHome } from "../../model/homePath.js";
+import { joinPath } from "../../model/pathNames.js";
+
 /** A path that has already been expanded, made absolute and realpath'd. */
 export type CanonicalPath = string;
-
-/** Whether `root` contains `path`, or is `path`. Both must be canonical. */
-export function contains(root: CanonicalPath, path: CanonicalPath): boolean {
-	return path === root || path.startsWith(`${root}/`);
-}
 
 /**
  * The open workspace a path belongs to, or `undefined` for the Scratch editor.
  *
  * When workspaces are nested the deepest one wins: it is the one whose root is
  * the *nearest* ancestor, which is what walking up from the path finds first.
+ *
+ * A Workspace on `/` is no answer for anything but `/`: it would be one for
+ * every path of its machine, and this answer lets a `devhub` command run in
+ * the Workspace's toolchain and a link open the file.
  */
 export function workspaceRootFor(
 	path: CanonicalPath,
 	roots: readonly CanonicalPath[],
 ): CanonicalPath | undefined {
-	let best: CanonicalPath | undefined;
-	for (const root of roots) {
-		if (!contains(root, path)) continue;
-		if (best === undefined || root.length > best.length) best = root;
-	}
-	return best;
+	return nearestHolding(
+		path,
+		roots.filter((root) => root !== "/" || path === root),
+		(root) => root,
+	);
 }
 
 /**
@@ -49,9 +51,11 @@ export function workspaceRootFor(
  *
  * This is lexical only. `..` is left for `realpath` to settle, because a `..`
  * that crosses a symlink means something different before and after resolution.
+ *
+ * The `devhub` command expands an open's path by the same rule
+ * (`ExpandPath`, `cli/devhub.go`); `cli/testdata/paths.jsonl` holds it to this.
  */
 export function expandPath(raw: string, cwd: string, home: string): string {
-	const expanded =
-		raw === "~" ? home : raw.startsWith("~/") ? `${home}/${raw.slice(2)}` : raw;
-	return expanded.startsWith("/") ? expanded : `${cwd}/${expanded}`;
+	const expanded = expandHome(raw, home);
+	return expanded.startsWith("/") ? expanded : joinPath(cwd, expanded);
 }

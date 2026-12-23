@@ -9,15 +9,13 @@
  * sends it at once, in full and saving (`mode.ts`):
  * what it has the orchestrator do (read Slack, look at a thread) touches
  * other people. Off turns the timers off: they stay armed on their
- * schedule here, and the dispatcher drops each firing while off (`events.ts`,
- * reason `off`), so turning on sends nothing about the ones missed and the
+ * schedule here, and the dispatcher drops each firing while off
+ * (`eventDispatcher.ts`, reason `off`), so turning on sends nothing about the ones missed and the
  * next goes on its time.
  */
 
-import {
-	parseInterval,
-	type OrchestratorTimerConfig,
-} from "../../model/orchestratorSettings.js";
+import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
+import { parseInterval } from "../../model/interval.js";
 import type { OrchestratorEvent } from "./events.js";
 
 export interface TimerView {
@@ -30,7 +28,7 @@ export interface TimerView {
 }
 
 export interface TimerPorts {
-	readonly defaults: () => readonly OrchestratorTimerConfig[];
+	readonly defaults: () => OrchestratorConfig["timers"];
 	readonly dispatch: (event: OrchestratorEvent) => void;
 	readonly now?: () => number;
 	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
@@ -46,7 +44,6 @@ interface Running {
 
 export class OrchestratorTimers {
 	readonly #running = new Map<string, Running>();
-	#stopped = false;
 
 	constructor(private readonly ports: TimerPorts) {}
 
@@ -67,7 +64,6 @@ export class OrchestratorTimers {
 
 	/** Start, stop and re-arm timers to match. Idempotent; call on settings changes. */
 	sync(): void {
-		if (this.#stopped) return;
 		const wanted = this.#wanted();
 		for (const [name, running] of [...this.#running]) {
 			const want = wanted.get(name);
@@ -119,11 +115,5 @@ export class OrchestratorTimers {
 				nextAt: running.nextAt,
 			}))
 			.sort((a, b) => a.name.localeCompare(b.name));
-	}
-
-	stop(): void {
-		this.#stopped = true;
-		for (const running of this.#running.values()) running.handle.cancel();
-		this.#running.clear();
 	}
 }

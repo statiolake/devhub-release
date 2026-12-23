@@ -17,13 +17,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "dh-pickers-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 const shots = process.env.PICKER_SHOTS;
 const app = await startApp(paths, {
   port,
@@ -69,10 +69,7 @@ async function cdp(url, method, params) {
 
 const targets = async () =>
   (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-const documentTarget = async () =>
-  (await targets()).find(
-    (t) => t.type === "page" && t.url.includes("index.html"),
-  );
+const documentTarget = async () => (await targets()).find(isShellDocument);
 
 async function inDocument(expression) {
   const target = await documentTarget();
@@ -204,8 +201,8 @@ async function answers(name, inEditor) {
       now.selected === 0 &&
       now.look.mark !== null &&
       now.look.selectedMark !== null &&
-      // the source has answered: no spinner in the field's band
-      !now.search.some((part) => part.includes("mac-spinner")),
+      // the source has answered: no wait in the field's band
+      !now.search.some((part) => part.includes("mac-wait")),
   );
   key("ctrl+n");
   await on("<C-n>: the next row", (now) => now.selected === 1);
@@ -284,7 +281,7 @@ try {
       assert.deepEqual(a.look[part], b.look[part], `the ${part}'s look`);
     }
     // The selected row is a quiet wash of the accent under the ink
-    // (`docs/design-language.md`, "Selection"): its label keeps the ink,
+    // (`docs/design-language.md`, "States, once"): its label keeps the ink,
     // and its marks the accent every row's marks are in.
     assert.equal(a.look.selectedMark.color, a.look.mark.color);
     assert.equal(a.look.selectedLabel.color, a.look.row.color);

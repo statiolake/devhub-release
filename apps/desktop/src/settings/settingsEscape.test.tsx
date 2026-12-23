@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsClient } from "./client";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -25,7 +25,7 @@ async function settings() {
   const harness = testClient(testConfig());
   const close = vi.fn(() => Promise.resolve());
   const client: SettingsClient = { ...harness.client, close };
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   await screen.findByRole("tablist", { name: "設定のセクション" });
   return { close };
 }
@@ -44,6 +44,13 @@ describe("Escape in Settings", () => {
   it("closes it from a control that is not a field", async () => {
     const { close } = await settings();
     screen.getByRole("tab", { name: "ターミナル" }).focus();
+    escape();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes it from a switch just pressed: nothing is typed into one", async () => {
+    const { close } = await settings();
+    screen.getByRole("switch", { name: "サウンドを鳴らす" }).focus();
     escape();
     expect(close).toHaveBeenCalledTimes(1);
   });

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "keys": [
+    {
+      "ref": "devhub://ssh-passphrases/36f58c3744068823c54fe2352520c7249d933e0773bca037d053a24ecd84d830",
+      "file": "/home/user/.ssh/id_ed25519",
+      "fingerprint": "SHA256:NvWMN0QGiCPFT+I1JSDHJJ2TPgdzvKA30FOiTs2E2DA"
+    }
+  ]
+}

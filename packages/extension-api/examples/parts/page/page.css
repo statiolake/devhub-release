@@ -1,0 +1,135 @@
+/* The page's own layout; every look is a part's, every size a token's. */
+.page {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+
+.areas {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.side {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 240px;
+  flex-direction: column;
+}
+
+.tree {
+  flex: 1;
+  padding: 0 var(--dh-space-1);
+}
+
+.main {
+  min-width: 0;
+  flex: 1;
+  padding: var(--dh-space-3) var(--dh-gutter);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+section + section {
+  margin-top: var(--dh-space-6);
+}
+
+.heading {
+  margin: 0 0 var(--dh-space-2);
+  color: var(--dh-secondary);
+  font-size: var(--dh-text-small);
+  font-weight: var(--dh-weight-semibold);
+}
+
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dh-space-2);
+  margin-bottom: var(--dh-space-2);
+}
+
+.chips {
+  margin: var(--dh-space-2) 0 0;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dh-space-1);
+}
+
+.finder-field {
+  display: flex;
+  align-items: center;
+}
+
+.composer {
+  width: 100%;
+  margin-bottom: var(--dh-space-2);
+}
+
+.dh-progress {
+  margin-bottom: var(--dh-space-2);
+}
+
+/* Code the page draws itself: the Editor's face, size and colours. */
+.code {
+  margin-bottom: var(--dh-space-2);
+  font: var(--dh-code-size) / var(--dh-leading-code) var(--dh-font-mono);
+}
+
+.line {
+  display: flex;
+  gap: var(--dh-space-3);
+  padding: 0 var(--dh-space-2);
+  color: var(--dh-code-variable);
+}
+
+.line[data-change="added"] {
+  background: var(--dh-code-added-line);
+}
+
+.line[data-change="removed"] {
+  background: var(--dh-code-removed-line);
+}
+
+/* Pressed to comment on its line. */
+.number {
+  padding: 0 var(--dh-space-1);
+  font: inherit;
+  color: var(--dh-code-line-number);
+}
+
+.keyword {
+  color: var(--dh-code-keyword);
+}
+
+.literal {
+  color: var(--dh-code-number);
+}
+
+.comment {
+  color: var(--dh-code-comment);
+}
+
+.line mark {
+  background: var(--dh-code-added-text);
+  color: var(--dh-code-number);
+}
+
+/* Under 560 the list is over what it lists. */
+@media (width < 560px) {
+  .areas {
+    flex-direction: column;
+  }
+
+  .side {
+    flex: 0 0 160px;
+  }
+
+  dh-splitter {
+    display: none;
+  }
+}

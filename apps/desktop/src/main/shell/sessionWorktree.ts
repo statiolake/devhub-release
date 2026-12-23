@@ -10,8 +10,8 @@
  * - **The worktree is there.** Its folder is the place: its Workspace is
  *   opened, or focused when it is open already, and the Agent starts there.
  * - **The worktree was removed.** It is made again on the branch the session
- *   was on, at the folder it was in when that path is free (`ensureWorktree`'s
- *   `preferredDirectory`) — which is where the CLIs look for it — and at
+ *   was on, at the folder it was in when that path is free
+ *   (`WorktreeTerms.folder`) — which is where the CLIs look for it — and at
  *   DevHub's usual name for a branch's worktree otherwise. A branch that is
  *   checked out somewhere already is gone on with in that worktree instead,
  *   because git gives a branch one folder. A branch that is gone (here and on
@@ -27,17 +27,16 @@
  * asks itself when that is not the one the thread ran in.
  */
 
-import { failureText } from "../../model/wire.js";
-import { worktreeSiblingPrefix } from "../../model/worktrees.js";
-import type { RepositoryWorktrees } from "../agent/conversation/resume.js";
 import {
-	ensureWorktree,
-	parseWorktrees,
-	runGit,
-	saysNoRepository,
-	workspaceFailure,
-	type GitCommand,
-} from "./git.js";
+	worktreeSiblingPrefix,
+	type WorktreeWanted,
+} from "../../model/worktrees.js";
+import type { RepositoryWorktrees } from "../agent/conversation/sessionReading.js";
+import { listWorktrees, type ListedWorktree } from "./gitReadings.js";
+import { saysNoRepository, type GitCommand } from "./git.js";
+import { workspaceFailure } from "../../model/failure.js";
+import { failureReason } from "../failureReason.js";
+import { baseName } from "../../model/pathNames.js";
 
 /**
  * The checkouts of the repository `root` is in, by their real paths, or
@@ -58,18 +57,15 @@ export async function repositoryWorktrees(
 		readonly branch?: string;
 	}[] = () => [],
 ): Promise<RepositoryWorktrees | undefined> {
-	let output: string;
+	let records: readonly ListedWorktree[];
 	try {
-		output = await runGit(command, ["worktree", "list", "--porcelain"], {
-			cwd: root,
-		});
+		records = await listWorktrees(command, root);
 	} catch (error: unknown) {
 		if (saysNoRepository(error)) return undefined;
 		throw workspaceFailure(
-			`${root} があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: ${failureText(error)}`,
+			`${root} があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: ${failureReason(error, `the worktrees of ${root} were not read`)}`,
 		);
 	}
-	const records = parseWorktrees(output);
 	const main = records[0];
 	if (main === undefined) return undefined;
 	const real = async (path: string) =>
@@ -97,29 +93,25 @@ export interface SessionWorktreeTarget {
 }
 
 /**
- * The folder a session of another worktree is gone on with in: its own when
+ * What a session of another worktree is gone on with in: its own folder when
  * it is still there, or its worktree made again (see the top of this file).
  * `repository` is a folder of the repository git is run in — the Workspace
  * the list was asked for. The branch is looked for in the repository as it
- * is now, never as the list that offered the row saw it.
+ * is when the Workspace is opened, never as the list that offered the row saw
+ * it.
  */
-export async function resumeFolder(
-	command: GitCommand,
+export function sessionWorktree(
 	repository: string,
 	worktree: SessionWorktreeTarget,
-): Promise<string> {
-	if ((await command.runtime.stat(worktree.root)) === "directory") {
-		return worktree.root;
-	}
-	return ensureWorktree(
-		command,
-		repository,
+): WorktreeWanted {
+	return {
+		clone: repository,
 		// Its own branch where it is, here or on a remote; else a new one
 		// from the default branch.
-		{ kind: "branch", create: true },
-		worktree.branch ?? folderBranch(worktree.root),
-		{ preferredDirectory: worktree.root },
-	);
+		work: { kind: "branch", create: true },
+		branch: worktree.branch ?? folderBranch(worktree.root),
+		folder: worktree.root,
+	};
 }
 
 /**
@@ -129,9 +121,7 @@ export async function resumeFolder(
  * into `-`.
  */
 export function folderBranch(root: string): string {
-	const trimmed = root.replace(/\/+$/u, "");
-	const name = trimmed
-		.slice(trimmed.lastIndexOf("/") + 1)
+	const name = baseName(root)
 		.replace(/[^A-Za-z0-9._-]+/gu, "-")
 		.replace(/^[-.]+|[-.]+$/gu, "");
 	return name.length > 0 ? name : "resumed";

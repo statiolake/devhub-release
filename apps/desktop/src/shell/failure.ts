@@ -3,124 +3,81 @@
  *
  * Everything that can fail — a rejected request to main, a push that arrived
  * malformed, a surface that would not start — arrives here and leaves as an
- * `AppError`, so no caller has to decide what a failure looks like. A caller
- * that formats its own is how a shell ends up with two ways of saying the same
- * thing and no way to say the useful one.
- */
-
-import type { AppError, AppErrorActionWire } from "../ipc/appShell";
-import { describeFailure } from "../model/describeFailure";
-
-/**
- * A failure whose message is meant for the person using the app.
+ * `AppErrorWire`, so no caller has to decide what a failure looks like. What
+ * it says is decided where main's failures are (`model/failure.ts`): a page
+ * and main word one failure alike, on the desktop and on the phone.
  *
- * Most failures are transport failures, and the shell answers those with a
- * stable sentence and the actions that go with it — an internal message tells
- * the reader nothing they can act on. A few are conditions this app raises
- * deliberately and has words for. This is how those say so, without every
- * raising site inventing its own presentation.
+ * What a page declines or could not do for a reason of its own it throws as a
+ * `Refusal` (`model/refusal.ts`), as main does; one that needs a title or
+ * buttons of its own is `operationFailed`. Any other error is the program's,
+ * and the person is not drawn its words.
  */
-export class UserFacingFailure extends Error {
-  constructor(
-    message: string,
-    readonly detail?: string,
-    /** The buttons it offers; the generic one when it does not say. */
-    readonly actions?: readonly AppErrorActionWire[],
-  ) {
-    super(message);
-    this.name = "UserFacingFailure";
-  }
-}
 
-export const FALLBACK_ERROR: AppError = {
-  code: "unexpected_failure",
-  summary: "DevHub は処理を完了できませんでした。",
-  module: "app",
-  timestampMs: 0,
-  runtimeVersion: "unknown",
-  // No button: Settings fixes none of what the catch-all stands for
-  // (`errorWireAt`, `model/wire.ts`, says the same for main's).
-  actions: [],
-};
+import { Listeners } from "../model/listeners";
+import type { AppErrorActionWire, AppErrorWire } from "../ipc/failure";
+import {
+  drawnFailure,
+  errorWire,
+  errorWireAt,
+  failureLine,
+  failureText,
+  fileNotFound,
+  wireIn,
+  withDetail,
+  withSummary,
+  failureTitle,
+} from "../model/failure";
+import type { Wording } from "../model/notice";
+import { Refusal } from "../model/refusal";
 
 /**
- * A file the page was asked to open that is not there, in the words main says
- * the same thing with (`fileNotFound` in `model/wire.ts`): its own code, so it
- * is never the catch-all, and nothing to try again.
+ * Something this page did not manage, under a title of its own: a value to
+ * report or to throw, with why in the person's terms and the buttons it
+ * offers. `cause`: what it came of, whose own words are `technical` where
+ * they say more.
  */
-export function fileNotFoundError(path: string, detail?: string): AppError {
+export function operationFailed(
+  summary: string,
+  detail = "",
+  more: {
+    readonly actions?: readonly AppErrorActionWire[];
+    readonly cause?: unknown;
+  } = {},
+): AppErrorWire {
+  const technical = more.cause === undefined ? detail : failureText(more.cause);
   return {
-    ...FALLBACK_ERROR,
-    code: "file_not_found",
-    module: "editor",
-    summary: `ファイルが見つかりません: ${path}`,
-    ...(detail === undefined ? {} : { detail }),
-    timestampMs: Date.now(),
-    actions: [],
+    ...withDetail(
+      withSummary(errorWireAt("operation_failed"), summary),
+      detail,
+    ),
+    ...(technical === detail ? {} : { technical }),
+    actions: more.actions ?? [],
   };
 }
 
-function isAppError(value: unknown): value is AppError {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const candidate = value as Partial<AppError>;
-  return (
-    typeof candidate.code === "string" &&
-    typeof candidate.summary === "string" &&
-    typeof candidate.module === "string" &&
-    Array.isArray(candidate.actions)
-  );
+/** A file the page was asked to open that is not there, as main says it. */
+export function fileNotFoundError(path: string, detail = ""): AppErrorWire {
+  return fileNotFound(path, detail).wire;
 }
 
-/**
- * Electron carries a rejection across the IPC boundary as an `Error` whose
- * message is the serialised original, so the structured error can arrive
- * either as itself or wrapped in a message. Both are unwrapped here, once.
- */
-export function toAppError(error: unknown): AppError {
-  return spokenFailure(error) ?? unspokenFailure(error);
+/** Any failure as the shell shows it. */
+export function toAppError(error: unknown): AppErrorWire {
+  return wireIn(error) ?? errorWire(error);
 }
 
 /**
  * A page that stopped because one of its own components threw.
  *
- * Not `toAppError`'s fallback: that one answers a request to main that went
- * unanswered. A component that threw is a bug in this page, and its title says
- * so. A failure that carries its own words (an `AppError`, a
- * `UserFacingFailure`) still says them.
+ * Not `toAppError`'s catch-all: that one answers something that was asked.
+ * A component that threw is a bug in this page, and its title says so. A
+ * failure that carries its own words still says them.
  */
 export const PAGE_CRASH_SUMMARY = "このページでエラーが発生しました。";
 
-export function toPageCrashError(error: unknown): AppError {
-  const spoken = spokenFailure(error);
-  if (spoken !== undefined) return spoken;
-  return { ...unspokenFailure(error), summary: PAGE_CRASH_SUMMARY };
-}
-
-/**
- * Electron's wrapper around a rejection main did not word: "Error invoking
- * remote method 'devhub:x': Error: why". The channel says what failed, the
- * rest is the cause.
- */
-const REMOTE_METHOD =
-  /^Error invoking remote method '([^']+)':\s*(?:Error:\s*)?/u;
-
-/** A rejection's own words, without Electron's wrapper around one main did not word. */
-export function remoteWords(error: unknown): string {
-  const said = error instanceof Error ? error.message : String(error);
-  const remote = REMOTE_METHOD.exec(said);
-  return remote === null ? said : said.slice(remote[0].length);
-}
-
-function unspokenFailure(error: unknown): AppError {
-  const said = describeFailure(error);
-  const remote = REMOTE_METHOD.exec(said);
-  const detail =
-    remote === null
-      ? said
-      : `${said.slice(remote[0].length) || "理由は示されていません"}（リクエスト: ${remote[1] ?? "unknown"}）`;
-  return { ...FALLBACK_ERROR, detail };
+export function toPageCrashError(error: unknown): AppErrorWire {
+  return (
+    spokenFailure(error) ?? withSummary(toAppError(error), PAGE_CRASH_SUMMARY)
+  );
 }
 
 /**
@@ -129,50 +86,60 @@ function unspokenFailure(error: unknown): AppError {
  * The difference matters wherever a failure can be answered on the spot. "That
  * folder already exists" and git's own complaint about a URL were written for
  * the person who is about to correct the field they are looking at; a
- * `TypeError` from a bug here was not, and putting it under the field would
- * teach the person to retype a URL that was never the problem. So a caller
- * that shows a failure in place shows only these, and hands everything else to
- * the root — where an unexplained failure is exactly what a person needs to
- * see to know the app, and not their typing, is what went wrong.
+ * `TypeError` from a bug, here or in main, was not, and putting it under the
+ * field would teach the person to retype a URL that was never the problem. So
+ * a caller that shows a failure in place shows only these, and hands
+ * everything else to the root — where an unexplained failure is exactly what
+ * a person needs to see to know the app, and not their typing, is what went
+ * wrong, and can copy what it was.
  */
-export function spokenFailure(error: unknown): AppError | undefined {
-  if (error instanceof UserFacingFailure) {
-    return {
-      ...FALLBACK_ERROR,
-      summary: error.message,
-      detail: error.detail,
-      actions: error.actions ?? FALLBACK_ERROR.actions,
-    };
-  }
-  if (isAppError(error)) return error;
-  if (error instanceof Error && error.message.length > 0) {
-    const start = error.message.indexOf("{");
-    if (start < 0) return undefined;
-    try {
-      const decoded: unknown = JSON.parse(error.message.slice(start));
-      if (isAppError(decoded)) return decoded;
-    } catch {
-      // Not a structured payload, so the message is internal: it is not this
-      // function's to speak, and `toAppError` puts it in a detail instead.
-    }
-  }
-  return undefined;
+export function spokenFailure(error: unknown): AppErrorWire | undefined {
+  const wire =
+    wireIn(error) ?? (error instanceof Refusal ? errorWire(error) : undefined);
+  return wire?.code === "unexpected_failure" ? undefined : wire;
 }
 
 /**
- * A failure as one line of text for a page that shows it in place: a failure
- * main worded (`spokenFailure`) as its title and detail, never as the wire it
- * crossed IPC in, and anything else as its own message.
+ * A failure as one line of text for a page that shows it in place: the
+ * person's words of it, whoever worded it, and for one nobody did the one
+ * sentence that says so.
  */
 export function failureWords(error: unknown): string {
-  const spoken = spokenFailure(error);
-  if (spoken !== undefined)
-    return spoken.detail === undefined ||
-      spoken.detail === null ||
-      spoken.detail === ""
-      ? spoken.summary
-      : `${spoken.summary} ${spoken.detail}`;
-  return error instanceof Error ? error.message : String(error);
+  return failureLine(toAppError(error));
+}
+
+/**
+ * A failure as a page's notice or its `Failure` says it, under `summary`
+ * where the page knows what it was that failed: the person's words of it are
+ * why then, and what the program said goes with them to be copied. So named
+ * it is a failure, a refusal too; one said alone has its code's level.
+ */
+export function failureNotice(error: unknown, summary?: string): Wording {
+  const wire = toAppError(error);
+  const drawn = drawnFailure(wire);
+  return summary === undefined
+    ? drawn
+    : {
+        summary,
+        detail: failureLine(wire),
+        technical: drawn.technical,
+      };
+}
+
+/** The same in few words (`failureTitle`), of any thrown value. */
+export function failureHeadline(error: unknown): string {
+  return failureTitle(toAppError(error));
+}
+
+/**
+ * What was asked of main for something that is handed only a message to say
+ * (the Editor's message row, which draws an error's own): its failure is a
+ * `Refusal` in the person's words.
+ */
+export function worded<T>(asked: Promise<T>): Promise<T> {
+  return asked.catch((error: unknown) => {
+    throw new Refusal(failureWords(error), undefined, { cause: error });
+  });
 }
 
 /**
@@ -183,22 +150,17 @@ export function failureWords(error: unknown): string {
  * — all of it arrives here, and the shell draws it in the one place it draws
  * every other failure. Installed once, from the page's entry point.
  */
-type UnhandledListener = (error: AppError) => void;
+type UnhandledListener = (error: AppErrorWire) => void;
 
-const unhandledListeners = new Set<UnhandledListener>();
+const unhandledListeners = new Listeners<UnhandledListener>();
 
 export function reportUnhandled(reason: unknown): void {
   const error = toAppError(reason);
-  for (const listener of unhandledListeners) {
-    listener(error);
-  }
+  unhandledListeners.tell(error);
 }
 
 export function subscribeToUnhandled(listener: UnhandledListener): () => void {
-  unhandledListeners.add(listener);
-  return () => {
-    unhandledListeners.delete(listener);
-  };
+  return unhandledListeners.add(listener);
 }
 
 const RESIZE_OBSERVER_DEFERRED =

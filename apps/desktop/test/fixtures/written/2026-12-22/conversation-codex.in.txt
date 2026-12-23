@@ -1,0 +1,53 @@
+0@1790000000000 {"id":0,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+168@1790000000000 {"method":"initialized"}
+168@1790000000000 {"id":1,"method":"account/read","params":{}}
+289@1790000000000 {"id":2,"method":"thread/start","params":{"cwd":"/home/user/project"}}
+1306@1790000000000 {"id":3,"method":"model/list","params":{"includeHidden":true}}
+1306@1790000001000 {"id":4,"method":"skills/list","params":{"cwds":["/home/user/project"]}}
+1306@1790000001000 {"id":5,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Run the tests","text_elements":[]}],"clientUserMessageId":"devhub-person-0","approvalsReviewer":"auto_review"}}
+5663@1790000002000 {"id":0,"result":{"decision":"accept"}}
+7632@1790000003000 {"id":6,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Ask me","text_elements":[]}],"clientUserMessageId":"devhub-person-1","approvalsReviewer":"auto_review"}}
+8971@1790000004000 {"id":1,"result":{"answers":{"colour":{"answers":["Blue"]}}}}
+10324@1790000005000 {"id":7,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Slowly think","text_elements":[]}],"clientUserMessageId":"devhub-person-2","approvalsReviewer":"auto_review"}}
+12754@1790000007000 {"id":8,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Held words, changed","text_elements":[]}],"clientUserMessageId":"devhub-person-3","approvalsReviewer":"auto_review"}}
+15373@1790000008000 {"id":9,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Keep going","text_elements":[]}],"clientUserMessageId":"devhub-person-4","approvalsReviewer":"auto_review"}}
+16829@1790000009000 {"id":10,"method":"turn/interrupt","params":{"threadId":"00000000-0000-7000-8000-000000000001","turnId":"turn-15"}}
+17560@1790000010000 {"type":"devhub_aside","aside":{"id":"5795ab78-696e-460f-ae01-f7ac1f621049","question":"Why blue?","at":1790000010000}}
+17560@1790000010000 {"id":"aside/5795ab78-696e-460f-ae01-f7ac1f621049/fork","method":"thread/fork","params":{"threadId":"00000000-0000-7000-8000-000000000001","cwd":"/home/user/project","ephemeral":true,"sandbox":"read-only","approvalPolicy":"never","excludeTurns":true,"model":"gpt-5.5-codex"}}
+18625@1790000010000 {"id":"aside/5795ab78-696e-460f-ae01-f7ac1f621049/turn","method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000018","input":[{"type":"text","text":"ここから先は、上の会話とは別の「横の質問」です。\n上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。\n下の質問に一度だけ、短く直接答える。\nファイルを読んで調べることはできるが、何も変更しない。変更しないと答えられないなら、そう答える。\n\n質問: Why blue?","text_elements":[]}],"model":"gpt-5.5-codex","effort":"medium"}}
+21928@1790000010000 {"id":"aside/5795ab78-696e-460f-ae01-f7ac1f621049/leave","method":"thread/unsubscribe","params":{"threadId":"00000000-0000-7000-8000-000000000018"}}
+21928@1790000011000 {"type":"devhub_aside","aside":{"id":"0f1910ce-586d-47e7-bbf3-06052461a032","question":"Why not red?","by":"Reviewer","at":1790000011000}}
+22036@1790000011000 {"id":"aside/0f1910ce-586d-47e7-bbf3-06052461a032/fork","method":"thread/fork","params":{"threadId":"00000000-0000-7000-8000-000000000001","cwd":"/home/user/project","ephemeral":true,"sandbox":"read-only","approvalPolicy":"never","excludeTurns":true,"model":"gpt-5.5-codex"}}
+23101@1790000011000 {"id":"aside/0f1910ce-586d-47e7-bbf3-06052461a032/turn","method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000022","input":[{"type":"text","text":"ここから先は、上の会話とは別の「横の質問」です。\n上の会話は参考にするだけで、続きをしない。途中の作業や頼まれていることは、別のところで進んでいる。\n下の質問に一度だけ、短く直接答える。\nファイルを読んで調べることはできるが、何も変更しない。変更しないと答えられないなら、そう答える。\n\nこれまでの横の質問と答え:\n\n質問: Why blue?\n答え: Answer to: ここから先は、上の会話とは別の「横の質問」です。\n\n質問: Why not red?","text_elements":[]}],"model":"gpt-5.5-codex","effort":"medium"}}
+25670@1790000011000 {"id":"aside/0f1910ce-586d-47e7-bbf3-06052461a032/leave","method":"thread/unsubscribe","params":{"threadId":"00000000-0000-7000-8000-000000000022"}}
+25670@1790000012000 {"id":11,"method":"thread/goal/set","params":{"threadId":"00000000-0000-7000-8000-000000000001","origin":"user","objective":"The tests pass","status":"active","tokenBudget":null}}
+26638@1790000013000 {"type":"devhub_loop","record":{"n":1,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000013000,"runs":0,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-7000-8000-000000000001"}}}
+26638@1790000013000 {"type":"devhub_loop","record":{"n":2,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000613000,"runs":1,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-7000-8000-000000000001"}}}
+26638@1790000013000 {"id":12,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Look at the build\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)","text_elements":[]}],"clientUserMessageId":"devhub-loop-5","approvalsReviewer":"auto_review"}}
+29653@1790000614000 {"type":"devhub_loop","record":{"n":3,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790001213000,"runs":2,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-7000-8000-000000000001","ended":"runs"}}}
+29653@1790000614000 {"id":13,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Look at the build\n\n(DevHub の繰り返し、最後の 2 回目。)","text_elements":[]}],"clientUserMessageId":"devhub-loop-6","approvalsReviewer":"auto_review"}}
+32512@1790000615000 {"id":14,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Take this back","text_elements":[]}],"clientUserMessageId":"devhub-person-7","approvalsReviewer":"auto_review"}}
+35112@1790000616000 {"id":15,"method":"thread/revert","params":{"threadId":"00000000-0000-7000-8000-000000000001","beforeTurnId":"turn-31"}}
+35845@1790000617000 {"id":16,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Said instead","text_elements":[]}],"clientUserMessageId":"devhub-person-8","approvalsReviewer":"auto_review"}}
+38316@1790000618000 {"id":17,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+38485@1790000618000 {"method":"initialized"}
+38485@1790000618000 {"id":18,"method":"account/read","params":{}}
+38607@1790000618000 {"id":19,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-000000000001","cwd":"/home/user/project"}}
+43811@1790000619000 {"id":20,"method":"model/list","params":{"includeHidden":true}}
+43811@1790000619000 {"id":21,"method":"skills/list","params":{"cwds":["/home/user/project"]}}
+43811@1790000619000 {"id":22,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"After the restart","text_elements":[]}],"clientUserMessageId":"devhub-person-9","approvalsReviewer":"auto_review"}}
+48865@1790000620000 {"id":23,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Compact yourself","text_elements":[]}],"clientUserMessageId":"devhub-person-10","approvalsReviewer":"auto_review"}}
+51277@1790001821000 {"id":24,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+51446@1790001821000 {"method":"initialized"}
+51446@1790001821000 {"id":25,"method":"account/read","params":{}}
+51568@1790001821000 {"id":26,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-000000000001","cwd":"/home/user/project"}}
+57708@1790001821000 {"id":29,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"After the sleep","text_elements":[]}],"clientUserMessageId":"devhub-person-11","approvalsReviewer":"auto_review"}}
+57708@1790001821000 {"id":27,"method":"model/list","params":{"includeHidden":true}}
+57708@1790001821000 {"id":28,"method":"skills/list","params":{"cwds":["/home/user/project"]}}
+62852@1790001822000 {"id":30,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+63021@1790001822000 {"method":"initialized"}
+63021@1790001822000 {"id":31,"method":"account/read","params":{}}
+63143@1790001822000 {"id":32,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-000000000001","cwd":"/home/user/project"}}
+69735@1790001822000 {"id":35,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"After the end","text_elements":[]}],"clientUserMessageId":"devhub-person-12","approvalsReviewer":"auto_review"}}
+69735@1790001822000 {"id":33,"method":"model/list","params":{"includeHidden":true}}
+69735@1790001822000 {"id":34,"method":"skills/list","params":{"cwds":["/home/user/project"]}}

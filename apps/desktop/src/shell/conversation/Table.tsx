@@ -13,7 +13,7 @@ import { useRef, type ReactNode } from "react";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import { usePreviewMenu } from "./PreviewFigure";
-import { tableRows, toCsv, toTsv } from "./tableCopy";
+import { tableTexts, toCsv, toTsv } from "./tableCopy";
 
 export const TABLE_MENU = [
   { id: "copy-csv", label: "CSV としてコピー" },
@@ -25,7 +25,7 @@ export function Table({ children }: { readonly children?: ReactNode }) {
   const table = useRef<HTMLTableElement>(null);
   const copy = (format: (rows: string[][]) => string) => () =>
     writeClipboard(
-      table.current === null ? "" : format(tableRows(table.current)),
+      table.current === null ? "" : format(tableTexts(table.current)),
     );
   const onContextMenu = usePreviewMenu([
     { ...TABLE_MENU[0], run: copy(toCsv) },

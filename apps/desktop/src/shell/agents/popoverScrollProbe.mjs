@@ -93,7 +93,7 @@ app.whenReady().then(async () => {
     await sleep(600);
     result.keys = await state();
     // A code snippet in a question's text: a wheel over it scrolls the
-    // popover, as one beside it does (#67).
+    // popover, as one beside it does.
     await run(`(() => {
       document.querySelector(".orchestrator-graph-popover").remove();
       const lines = Array.from({ length: 40 }, (_, i) => "<p>line " + i + "</p>").join("");

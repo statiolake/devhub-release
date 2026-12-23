@@ -2,7 +2,7 @@
 """Check that every Linux binary DevHub carries starts on a baseline CPU.
 
 DevHub sends its Linux binaries to whatever SSH host the person has: a NAS
-with a Celeron that has no AVX (issue #52), a Raspberry Pi whose Cortex-A53
+with a Celeron that has no AVX, a Raspberry Pi whose Cortex-A53
 has no LSE atomics. A binary that uses one instruction such a CPU lacks dies
 with SIGILL (`Illegal instruction`) before it prints anything. So:
 
@@ -12,13 +12,14 @@ with SIGILL (`Illegal instruction`) before it prints anything. So:
   CPU model of its architecture: `qemu64` for x86-64 (no SSSE3, no SSE4, no
   AVX) and `cortex-a53` for aarch64 (ARMv8.0-A, no LSE). It must exit 0.
 - **With `--disasm`, read every instruction.** For the binaries DevHub
-  builds itself (`build_tmux.py`, `build_bash.py`), a `--version` run only
+  builds itself (`build_tools.py`), a `--version` run only
   reaches the code on its own path, so the whole `.text` is disassembled too
   and any AVX/AVX-512/BMI instruction (x86-64) or LSE/RCpc instruction
   (aarch64) fails the check.
 
-The paths are tarballs or directories; tarballs inside tarballs (the tools
-release holds one per tool) are unpacked too. Only binaries for this
+The paths are tarballs or directories; the tarballs in a directory (the
+tools' cache and `build_tools.py --out-dir` hold one per tool), and in a
+tarball, are unpacked too. Only binaries for this
 machine's architecture are checked; qemu runs them with this machine's
 libraries, so a glibc-linked binary is checked on its native runner
 (`.github/workflows/ci.yml`, `tools.yml`).
@@ -31,7 +32,7 @@ beside its `bin/` as its `LD_LIBRARY_PATH`, as a host runs it
 check says so and fails: a binary that was never started is not one that
 starts.
 
-    scripts/check_baseline_cpu.py dist/devhub-tools-linux-x64-<key>.tar.gz --disasm
+    scripts/check_baseline_cpu.py dist --disasm
     scripts/check_baseline_cpu.py apps/desktop/out/host-tools/linux-x64 --musl-root alpine-root
 
 It needs `qemu-x86_64` or `qemu-aarch64` (`apt-get install qemu-user`) and,
@@ -43,7 +44,6 @@ from __future__ import annotations
 import argparse
 import os
 import platform
-import re
 import shutil
 import struct
 import subprocess
@@ -52,13 +52,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-# The flags the tools are compiled with, per `platform.machine()`: the
-# original ISA of each architecture, never the build machine's or the
-# toolchain's default (Ubuntu 26.04's GCC defaults to x86-64-v3).
-BASELINE_CFLAGS = {
-	"x86_64": "-O2 -g -march=x86-64 -mtune=generic",
-	"aarch64": "-O2 -g -march=armv8-a -mtune=generic",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from build_recipe import baseline_violations  # noqa: E402
 
 # qemu-user's CPU model for each architecture's baseline.
 QEMU = {
@@ -68,47 +64,9 @@ QEMU = {
 
 ELF_MACHINE = {62: "x86_64", 183: "aarch64"}
 
-# x86-64: any instruction on a ymm/zmm register or an AVX-512 mask register;
-# a v-prefixed (VEX/EVEX) instruction on an xmm register, which is AVX even
-# at 128 bits (VMX's vmcall, vmread... take no xmm operand); and BMI1/BMI2.
-_X86_WIDE = re.compile(r"%[yz]mm\d+|%k[0-7]\b")
-_X86_XMM = re.compile(r"%xmm\d+")
-_X86_BMI = {
-	"andn", "bextr", "blsi", "blsmsk", "blsr", "bzhi",
-	"mulx", "pdep", "pext", "rorx", "sarx", "shlx", "shrx",
-}
-# aarch64: ARMv8.1 LSE atomics and ARMv8.3 RCpc loads.
-_A64 = re.compile(
-	r"^(ldadd|ldclr|ldeor|ldset|ldsmax|ldsmin|ldumax|ldumin|swp|casp?|ldapr)[a-z]*$"
-)
-
-
-def baseline_violations(disassembly: str, machine: str) -> list[str]:
-	"""Instruction lines a baseline CPU cannot run.
-
-	`disassembly` is `objdump -d --no-show-raw-insn` output (`addr:<TAB>insn`).
-	"""
-	found = []
-	for line in disassembly.splitlines():
-		_, sep, text = line.partition(":\t")
-		text = text.strip()
-		if not sep or not text:
-			continue
-		mnemonic = text.split()[0]
-		if machine == "x86_64":
-			bad = (
-				_X86_WIDE.search(text)
-				or (mnemonic.startswith("v") and _X86_XMM.search(text))
-				or mnemonic in _X86_BMI
-			)
-		else:
-			bad = _A64.match(mnemonic)
-		if bad:
-			found.append(line.strip())
-	return found
-
 
 def disasm_violations(binary: Path, machine: str) -> list[str]:
+	"""Every instruction of `binary` beyond the baseline, by the rule the build itself holds it to."""
 	listing = subprocess.run(
 		["objdump", "-d", "--no-show-raw-insn", str(binary)],
 		capture_output=True,

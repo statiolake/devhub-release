@@ -43,7 +43,7 @@ export const WHY = {
   setting:
     "It edits the Settings form in front of it: a value, an entry of a setting's list added, removed or moved, a key recorded or unbound, a default restored. What it saves is the settings file's, which holds the same values.",
   settings:
-    "An act of a Settings section on what the section shows, answered there: an extension's install, allow, retry and the sync of all, a trusted place revoked, the phone's sign-ins ended, a voice model fetched, cancelled or retried, the terminals' socket moved, the runtimes checked again.",
+    "An act of a Settings section on what the section shows, answered there: an extension's install, allow, retry and the sync of all, a trusted place revoked, one not trusted asked about, the phone's sign-ins ended, a voice model fetched, cancelled or retried, a secret registered or removed, the terminals' socket moved, the runtimes checked again, what could not be read, read again.",
   extension:
     "An extension page's own control, drawn by DevHub for it (a field, a row, a column's sort, a toolbar's button): the act is the extension's, whose commands are its `palette` entries.",
   phone:
@@ -66,72 +66,86 @@ export interface PressesOutsideCommands {
 }
 
 export const PRESSES: readonly PressesOutsideCommands[] = [
+  { source: "shell/agents/AutomaticMenu.tsx", presses: { view: 1 } },
   { source: "shell/agents/EndedConversation.tsx", presses: { row: 2 } },
+  { source: "shell/agents/BackButton.tsx", presses: { view: 1 } },
+  { source: "shell/agents/GateDetails.tsx", presses: { view: 1 } },
+  { source: "shell/agents/GraphPopover.tsx", presses: { view: 1 } },
   { source: "shell/agents/ItemRow.tsx", presses: { view: 2 } },
-  { source: "shell/agents/OrchestratorComposer.tsx", presses: { answer: 4 } },
-  {
-    source: "shell/agents/OrchestratorForks.tsx",
-    presses: { view: 2, row: 4 },
-  },
+  { source: "shell/agents/OrchestratorComposer.tsx", presses: { answer: 2 } },
+  { source: "shell/agents/QuickReplies.tsx", presses: { answer: 2 } },
   { source: "shell/agents/OrchestratorGitHub.tsx", presses: { content: 1 } },
+  { source: "shell/agents/OrchestratorLinks.tsx", presses: { content: 1 } },
+  // What was written is put back to the memory as it is now.
   {
     source: "shell/agents/OrchestratorMemoryEditor.tsx",
-    presses: { answer: 2 },
+    presses: { answer: 1 },
   },
   { source: "shell/agents/OrchestratorOffscreen.tsx", presses: { view: 1 } },
-  { source: "shell/agents/OrchestratorRequest.tsx", presses: { answer: 2 } },
-  {
-    source: "shell/agents/OrchestratorScreen.tsx",
-    presses: { row: 5, view: 3, content: 1 },
-  },
-  { source: "shell/agents/SmartButtons.tsx", presses: { view: 1 } },
+  { source: "shell/agents/OrchestratorSheet.tsx", presses: { answer: 2 } },
+  { source: "shell/agents/PlanNode.tsx", presses: { view: 1 } },
+  { source: "shell/agents/TaskAgents.tsx", presses: { row: 1 } },
+  { source: "shell/agents/TaskEntries.tsx", presses: { row: 1 } },
+  { source: "shell/agents/TaskHead.tsx", presses: { row: 2 } },
   // A checked row runs its caller's `toggle`: the auto actions' (the
   // pressed Agent's, a row), an Agent's browser grants (each its command
-  // in the window, `browser_access_*`).
-  { source: "shell/components/CheckMenu.tsx", presses: { primitive: 1 } },
+  // in the window, `browser_access_*`). The last row is its caller's `back`:
+  // an Agent's grants put back to the settings (`agent_access_reset`).
+  { source: "shell/components/CheckMenu.tsx", presses: { primitive: 2 } },
+  // A row of a list walked from a field takes what its list hands it.
+  { source: "shell/components/ListRow.tsx", presses: { primitive: 1 } },
   { source: "shell/components/PlaceChip.tsx", presses: { primitive: 1 } },
+  // A row marked, a row's fold.
+  { source: "shell/components/TreeTable.tsx", presses: { view: 2 } },
   { source: "shell/components/shell/Dialog.tsx", presses: { answer: 1 } },
-  { source: "shell/components/shell/Picker.tsx", presses: { answer: 1 } },
-  { source: "shell/components/shell/SessionPicker.tsx", presses: { view: 1 } },
+  // Where it looks (its scope); its rows are the list's row.
+  { source: "shell/components/shell/Picker.tsx", presses: { view: 1 } },
   {
     source: "shell/components/shell/SurfaceState.tsx",
     presses: { primitive: 1 },
   },
+  { source: "shell/components/sidebar/AgentRow.tsx", presses: { row: 1 } },
   {
-    source: "shell/components/sidebar/Sidebar.tsx",
-    presses: { row: 7, content: 2 },
+    source: "shell/components/sidebar/WorkspaceRow.tsx",
+    presses: { row: 1, content: 2 },
   },
+  { source: "shell/components/sidebar/rowParts.tsx", presses: { row: 2 } },
   {
     source: "shell/components/tabStrip/TabStrip.tsx",
     presses: { primitive: 4 },
   },
   {
     source: "shell/conversation/BackgroundTasks.tsx",
-    presses: { view: 1, answer: 3, row: 1 },
+    presses: { view: 1, answer: 1, row: 2 },
   },
   { source: "shell/conversation/Clip.tsx", presses: { view: 1 } },
-  { source: "shell/conversation/Composer.tsx", presses: { answer: 2 } },
+  { source: "shell/conversation/Composer.tsx", presses: { answer: 1 } },
+  { source: "shell/conversation/attachedImages.tsx", presses: { answer: 1 } },
+  { source: "shell/conversation/Confirm.tsx", presses: { answer: 2 } },
   {
     source: "shell/conversation/ConversationSurface.tsx",
     presses: { view: 2 },
   },
   { source: "shell/conversation/CopyButton.tsx", presses: { content: 1 } },
+  { source: "shell/conversation/CopyDetail.tsx", presses: { content: 1 } },
+  {
+    source: "shell/conversation/CredentialQuestionCard.tsx",
+    presses: { answer: 1 },
+  },
   { source: "shell/conversation/Diagram.tsx", presses: { content: 1 } },
   { source: "shell/conversation/DiffPreview.tsx", presses: { view: 1 } },
   { source: "shell/conversation/EntryParts.tsx", presses: { view: 1 } },
-  {
-    source: "shell/conversation/EntryView.tsx",
-    presses: { view: 1, answer: 3, row: 1, content: 1 },
-  },
   { source: "shell/conversation/FieldDictation.tsx", presses: { answer: 3 } },
   { source: "shell/conversation/FileEmbed.tsx", presses: { content: 1 } },
-  { source: "shell/conversation/FindBar.tsx", presses: { answer: 4 } },
-  // The goal's card: pause, resume or clear the goal it shows, the request
-  // the composer's `/goal` line makes (`model/goal.ts`).
-  { source: "shell/conversation/GoalBar.tsx", presses: { row: 1 } },
+  { source: "shell/find/FindBar.tsx", presses: { answer: 5 } },
   { source: "shell/conversation/Lightbox.tsx", presses: { view: 3 } },
   { source: "shell/conversation/Markdown.tsx", presses: { content: 1 } },
   { source: "shell/conversation/MarpPreview.tsx", presses: { view: 4 } },
+  // This conversation's side questions cleared; an answer put in the composer.
+  {
+    source: "shell/conversation/SideQuestions.tsx",
+    presses: { row: 1, content: 1 },
+  },
   {
     source: "shell/conversation/McpPanel.tsx",
     presses: { view: 1, answer: 3, row: 2 },
@@ -146,42 +160,72 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   },
   { source: "shell/conversation/RasterPreview.tsx", presses: { content: 1 } },
   { source: "shell/conversation/RefLink.tsx", presses: { content: 1 } },
+  // A picture of another site's, asked for: nothing is fetched before.
+  { source: "shell/conversation/RemotePicture.tsx", presses: { content: 1 } },
   { source: "shell/conversation/RequestCard.tsx", presses: { answer: 2 } },
   {
-    source: "shell/conversation/SettingPickers.tsx",
-    presses: { view: 1, answer: 2 },
+    source: "shell/conversation/SettingPicker.tsx",
+    presses: { view: 1, answer: 1 },
   },
+  { source: "shell/conversation/SubagentCard.tsx", presses: { view: 1 } },
+  // A row's requests about the goal or the loop it shows, each the one its
+  // line in the composer makes (`model/goal.ts`, `model/agentLoop.ts`).
+  { source: "shell/conversation/StandingBar.tsx", presses: { row: 1 } },
   { source: "shell/conversation/SubagentMessage.tsx", presses: { answer: 1 } },
+  { source: "shell/conversation/SubagentPanes.tsx", presses: { row: 1 } },
+  { source: "shell/conversation/ToolCall.tsx", presses: { row: 1 } },
+  // 続ける under what stopped a turn: the message it sends to this conversation.
+  { source: "shell/conversation/TranscriptLines.tsx", presses: { answer: 1 } },
   {
-    source: "shell/conversation/SubagentPanes.tsx",
-    presses: { row: 1, view: 1 },
+    source: "shell/conversation/UserView.tsx",
+    presses: { view: 1, answer: 1 },
   },
   { source: "shell/conversation/pathLinks.tsx", presses: { content: 2 } },
+  // A comment's send and its removal.
+  {
+    source: "shell/pageHost/BrowserComments.tsx",
+    runs: ["run"],
+    presses: { answer: 2 },
+  },
+  // Why the person cannot do what an Agent asked, given up.
+  { source: "shell/pageHost/BrowserPage.tsx", presses: { answer: 1 } },
+  // A site's question, a page's dialog.
+  { source: "shell/pageHost/BrowserQuestion.tsx", presses: { answer: 1 } },
+  // A tab shown, closed, the overflow's next; a group's fold.
+  { source: "shell/pageHost/BrowserTabs.tsx", presses: { row: 3, view: 1 } },
   {
     // Its acts on its page are its commands (`browser_*`, and 引き継ぐ /
-    // 返す `browser_take_over`); what is left is its strip's tabs (shown,
-    // closed, the overflow's next), the + menu and a group's fold, a
-    // site's question, a page's dialog, a comment's words, its send and its
-    // removal, and its icon button.
-    source: "shell/pageHost/BrowserPage.tsx",
-    runs: ["run", "then"],
-    presses: { row: 3, view: 2, answer: 7, primitive: 1 },
+    // 返す `browser_take_over`); what is left is the + menu, and its icon
+    // button.
+    source: "shell/pageHost/BrowserToolbar.tsx",
+    runs: ["run", "then", "press"],
+    presses: { view: 1, primitive: 1 },
   },
-  { source: "shell/pageHost/GroupPage.tsx", presses: { row: 3, answer: 5 } },
+  { source: "shell/pageHost/GroupPage.tsx", presses: { row: 3, answer: 3 } },
   // A pane's presses are `pane` lines (`act`, `paneCommands.ts`).
   { source: "shell/pane/PaneApp.tsx", runs: ["act"], presses: {} },
   { source: "shell/pane/PaneHandle.tsx", runs: ["act"], presses: {} },
-  { source: "shell/picker/ChordHelp.tsx", presses: { answer: 1 } },
   { source: "shell/picker/TrustReview.tsx", presses: { answer: 2 } },
   // An item's exclusive choices run its `choose`, which is each choice's
-  // command (`terminal_access_*`, `orchestrator_<mode>`), its checks their
-  // `toggle` (`browser_access_*`), and its press.
-  { source: "shell/statusBar/StatusBar.tsx", presses: { primitive: 2 } },
+  // command (`orchestrator_<mode>`), its checks their `toggle`
+  // (`browser_access_*`; a terminal's, its `pane access` line), and its
+  // press.
+  { source: "shell/statusBar/StatusBar.tsx", presses: { primitive: 1 } },
+  {
+    source: "shell/statusBar/StatusItemParts.tsx",
+    presses: { primitive: 1 },
+  },
+  {
+    source: "shell/terminal/control/ControlTerminalSurface.tsx",
+    presses: { view: 1 },
+  },
   { source: "shell/toasts/NoticeParts.tsx", presses: { row: 2 } },
-  { source: "shell/tooltip/TooltipApp.tsx", presses: { content: 4, view: 1 } },
+  // Its links and its path's copy; and, beside a meter, the key that line is
+  // about registered or read again (`register_secret` opens the page with no
+  // key named).
+  { source: "shell/tooltip/TooltipApp.tsx", presses: { content: 2, row: 1 } },
   // The Editor's page.
-  { source: "editor/page/CommandLine.tsx", presses: { answer: 1 } },
-  { source: "editor/page/extensionPage/Form.tsx", presses: { extension: 3 } },
+  { source: "editor/page/extensionPage/Form.tsx", presses: { extension: 2 } },
   { source: "editor/page/extensionPage/List.tsx", presses: { extension: 1 } },
   { source: "editor/page/extensionPage/Table.tsx", presses: { extension: 2 } },
   {
@@ -192,7 +236,8 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     source: "editor/page/extensionPage/viewParts.tsx",
     presses: { extension: 1 },
   },
-  { source: "editor/page/fileTree/FileTree.tsx", presses: { row: 1 } },
+  // A row's press, and a folder that was not read listed again.
+  { source: "editor/page/fileTree/FileTree.tsx", presses: { row: 2 } },
   // A row picked, a payload unfolded, the list emptied or followed again;
   // the rows copied.
   {
@@ -203,33 +248,51 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "settings/Collection.tsx", presses: { view: 1, setting: 5 } },
   { source: "settings/ExtensionsGroup.tsx", presses: { settings: 7 } },
   { source: "settings/PhoneGroup.tsx", presses: { view: 2, settings: 1 } },
+  // The value typed saved, cleared or given up, or not registered now; the
+  // site that makes a key opened; a secret removed.
+  {
+    source: "settings/SecretsSection.tsx",
+    presses: { view: 1, answer: 5, content: 1, settings: 1 },
+  },
   { source: "settings/SettingsApp.tsx", presses: { view: 2 } },
   {
     source: "settings/TrustSection.tsx",
-    presses: { view: 3, answer: 2, settings: 1 },
+    presses: { view: 3, answer: 3, settings: 2 },
   },
   { source: "settings/VoiceGroup.tsx", presses: { view: 1, settings: 3 } },
-  { source: "settings/controls.tsx", presses: { setting: 2, view: 2 } },
+  // The search's ways to a found row and to a found screen are views.
   {
-    source: "settings/sections.tsx",
-    presses: { view: 4, setting: 5, settings: 2, content: 2 },
+    source: "settings/controls.tsx",
+    presses: { setting: 2, view: 4, settings: 1 },
   },
+  { source: "settings/ActionsSection.tsx", presses: { view: 1 } },
+  {
+    source: "settings/AdvancedSection.tsx",
+    presses: { setting: 2, settings: 1, content: 2 },
+  },
+  { source: "settings/AgentsSection.tsx", presses: { view: 1 } },
+  { source: "settings/EditorSection.tsx", presses: { view: 1, setting: 1 } },
+  { source: "settings/GeneralSection.tsx", presses: { settings: 2 } },
+  { source: "settings/KeyboardSection.tsx", presses: { setting: 3 } },
+  { source: "settings/TerminalSection.tsx", presses: { settings: 1 } },
+  { source: "settings/WorkspacesSection.tsx", presses: { view: 1 } },
   // The Task Manager's and the Token Manager's rows, sorts and copies; a
   // process's own act on its row.
   {
     source: "taskManager/TaskManagerApp.tsx",
-    presses: { view: 7, row: 1, content: 1 },
+    presses: { view: 4, row: 1, content: 1 },
   },
-  { source: "tokenManager/TokensView.tsx", presses: { view: 5, content: 1 } },
+  { source: "tokenManager/TokensView.tsx", presses: { view: 2, content: 1 } },
   // 引き継ぐ over the one page an Agent operates: it takes that page's
   // browser over, as the pane's toolbar does; `browser_take_over` toggles
   // the selected Workspace's, and would hand it back on a second press.
   { source: "pageOverlay/PageOverlayApp.tsx", presses: { row: 1 } },
   // The phone's own page (its shared pages' presses are counted above).
   { source: "web/SignIn.tsx", presses: { phone: 1 } },
-  { source: "web/StatusSheet.tsx", presses: { view: 4, primitive: 3 } },
-  { source: "web/WebApp.tsx", presses: { phone: 4 } },
-  { source: "web/phoneUi.tsx", presses: { phone: 1, answer: 6 } },
+  { source: "web/Sheet.tsx", presses: { primitive: 1 } },
+  { source: "web/StatusSheet.tsx", presses: { view: 2, primitive: 1 } },
+  { source: "web/WebApp.tsx", presses: { phone: 2 } },
+  { source: "web/phoneUi.tsx", presses: { phone: 1, answer: 4 } },
   // A link's own menu: the link right-clicked.
   { source: "main/browser/workspaceBrowser.ts", presses: { content: 1 } },
   // A page's context menu: its items are the page's row menus (`row`).
@@ -265,12 +328,12 @@ export const OTHER_ACTS: readonly {
     why: "Keys of the picker or field in front, bound in its place: while a command line is open it has the keys, and there is no picker or field for them to act on.",
   },
   {
-    what: "The status bar items' presses that run no command: the Orchestrator summary's state count (a jump to its next node), the terminal's ブロードキャスト item, a managed Agent's 直接対話 item",
-    why: "Status items are not presses the count reads (`press:` of `useStatusItems`); the rest run their commands (`orchestrator_recheck`, `lsp info`). The jump is a view's. ブロードキャスト stops the broadcast of the tab it is drawn for, and `toggle_broadcast` toggles the selected Workspace's; 直接対話 first sends what is in that conversation's composer, then turns its own Agent's direct talk, and `toggle_direct_talk` turns the selected Agent's: each is an act on the one place the item is drawn for (`row`).",
+    what: "The status bar items' presses that run no command: the Orchestrator summary's state count (a jump to its next node), the Editor's 未信頼 item, the terminal's ブロードキャスト item, a managed Agent's 直接対話 item",
+    why: "Status items are not presses the count reads (`press:` of `useStatusItems`); the rest run their commands (`orchestrator_recheck`, `lsp info`). The jump is a view's. 未信頼 puts the question of trust for the folder of the Workspace it is drawn in, which the person alone answers, on its sheet. ブロードキャスト stops the broadcast of the tab it is drawn for, and `toggle_broadcast` toggles the selected Workspace's; 直接対話 first sends what is in that conversation's composer, then turns its own Agent's direct talk, and `toggle_direct_talk` turns the selected Agent's: each is an act on the one place the item is drawn for (`row`).",
   },
   {
-    what: "`devhub --tell secrets set|list|delete`",
-    why: "A secret is read from stdin only, never from a line that is kept or shown.",
+    what: "`devhub --tell secrets set|list|delete …`, and what the Settings window's page of secrets does with one row",
+    why: "A secret's value is typed in the page's masked field or read from stdin, never from a line that is kept or shown; `register_secret` opens the page.",
   },
   {
     what: "`devhub --tell debug keys`, `perf`, `debug cpu-profile`",

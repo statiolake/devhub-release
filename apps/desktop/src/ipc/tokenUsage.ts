@@ -4,35 +4,41 @@
  * `devhub --tell usage --by …`. See `docs/token-manager.md`.
  *
  * A report carries both views at once — the raw counts and the cache-aware,
- * price-weighted ones — so switching between them asks main for nothing.
+ * price-weighted ones — so switching between them asks main for nothing. Its
+ * own words are keys (`model/tokenReportWords.ts`), said by who draws it.
  */
 
-import type { ExtraUsageWire } from "./contract.js";
+import type { TokenCli } from "../model/tokenTranscripts.js";
+import type { SpendUnread } from "../model/tokenReport.js";
+import type { TokenCounts } from "../model/tokenPrices.js";
+import type { ReportText } from "../model/tokenReportWords.js";
+import type { TaskId } from "../model/orchestrationIds.js";
+import type { ReadExtraUsage } from "../model/usageClis.js";
+import type { MachineId } from "../model/machineId.js";
 
 /** The time a report covers. */
-export type TokenRangeKind = "window5h" | "today" | "week" | "days7" | "custom";
-
-export const TOKEN_RANGE_KINDS: readonly TokenRangeKind[] = [
+export const TOKEN_RANGE_KINDS = [
 	"window5h",
 	"today",
 	"week",
 	"days7",
 	"custom",
-];
+] as const;
+export type TokenRangeKind = (typeof TOKEN_RANGE_KINDS)[number];
 
 /** What a report's rows are. */
-export type TokenGrouping = "agent" | "task" | "workspace" | "role" | "model";
-
-export const TOKEN_GROUPINGS: readonly TokenGrouping[] = [
+export const TOKEN_GROUPINGS = [
 	"agent",
 	"task",
 	"workspace",
 	"role",
 	"model",
-];
+] as const;
+export type TokenGrouping = (typeof TOKEN_GROUPINGS)[number];
 
 /** Raw counts, or weighted by list price with the cache taken into account. */
-export type TokenView = "raw" | "weighted";
+export const TOKEN_VIEWS = ["raw", "weighted"] as const;
+export type TokenView = (typeof TOKEN_VIEWS)[number];
 
 /**
  * Who ran a session: the Orchestrator, an Agent it manages (a managed agent), an
@@ -81,8 +87,10 @@ export interface TokenTotalsWire {
 	readonly weightedOutput: number;
 	/** Estimated list-price cost of the priced requests, in US dollars. */
 	readonly cost: number;
-	/** Tokens (`total`) of requests on a model with no pinned price. */
+	/** Tokens (`total`) of requests with no pinned price: not in the priced figures. */
 	readonly unpricedTokens: number;
+	/** What those requests ran on, by name (`unpricedName`, `model/tokenPrices.ts`). */
+	readonly unpricedModels: readonly string[];
 	/** cacheRead / processedInput; null with no input. */
 	readonly hitRate: number | null;
 }
@@ -101,16 +109,16 @@ export interface TokenRowWire {
 	/** Stable across refreshes, so an open row stays open. */
 	readonly id: string;
 	readonly kind: TokenRowKind;
-	readonly label: string;
+	readonly label: ReportText;
 	/** The profile, machine, folder: what the row is, said more exactly. */
-	readonly detail?: string;
+	readonly detail?: readonly ReportText[];
 	/** Models used, most used first, as the price table names them. */
 	readonly models: readonly string[];
 	readonly machines: readonly string[];
 	readonly role?: TokenRole;
 	readonly agentId?: string;
 	readonly workspaceId?: string;
-	readonly taskId?: number;
+	readonly taskId?: TaskId;
 	readonly totals: TokenTotalsWire;
 	/** `total` tokens per bucket of the range, oldest first. */
 	readonly series: readonly number[];
@@ -120,20 +128,16 @@ export interface TokenRowWire {
 	readonly children: readonly TokenRowWire[];
 }
 
-export interface TokenPriceWire {
+/** What a model's tokens cost, by what each was used for. */
+export type TokenPriceWire = {
 	readonly model: string;
 	readonly label: string;
-	readonly input: number;
-	readonly output: number;
-	readonly cacheRead: number;
-	readonly cacheWrite5m: number;
-	readonly cacheWrite1h: number;
-}
+} & Readonly<Record<keyof TokenCounts, number>>;
 
 /** One place transcripts are read from, and how that went. */
 export interface TokenSourceWire {
-	readonly machine: string;
-	readonly cli: "claude" | "codex";
+	readonly machine: MachineId;
+	readonly cli: TokenCli;
 	/** The CLI's config folder there. */
 	readonly root: string;
 	readonly files: number;
@@ -154,11 +158,25 @@ export interface TokenSourceWire {
 export interface ApiCreditWire {
 	/** The start of the month (UTC), ms. */
 	readonly from: number;
+	/** The priced requests' cost. */
 	readonly spendUsd: number;
+	/**
+	 * What counts against the limit: `spendUsd`, and the requests with no
+	 * pinned price at the table's dearest rates (`limitRatesFor`,
+	 * `model/tokenPrices.ts`).
+	 */
+	readonly countedUsd: number;
 	/** `[claude] api_monthly_limit_usd`. */
 	readonly limitUsd: number;
-	/** limit − spend. */
+	/** limit − counted. */
 	readonly remainingUsd: number;
+	/**
+	 * API-billed requests of the month ran on these, which have no pinned
+	 * price: `spendUsd` is without them. Absent: every request has a price.
+	 */
+	readonly unpricedModels?: readonly string[];
+	/** The figures are so far: not all of the month's requests are read. */
+	readonly unread?: SpendUnread;
 	/** The API refused a request for want of credit, at `at`: unusable until it clears. */
 	readonly exhausted?: { readonly at: number };
 }
@@ -178,10 +196,8 @@ export interface TokenReportWire {
 		readonly kind: TokenRangeKind;
 		readonly from: number;
 		readonly to: number;
-		/** "5-hour window", "Today", … */
-		readonly label: string;
 		/** Where its start came from: the plan window's reset, or a fallback. */
-		readonly source: string;
+		readonly source: ReportText;
 		/** A plan window's: when it resets. */
 		readonly resetsAt?: number;
 	};
@@ -202,36 +218,5 @@ export interface TokenReportWire {
 	/** This month's API credit and DevHub's API-billed requests; absent: not asked. */
 	readonly api?: ApiMonthWire;
 	/** Claude's extra usage this month, from its usage endpoint (`UsageLimitsWire`). */
-	readonly extraUsage?: ExtraUsageWire;
-}
-
-export const TOKEN_USAGE_CHANNELS = {
-	report: "devhub-token-manager:tokens",
-	copy: "devhub-token-manager:tokens-copy",
-} as const;
-
-/** Tokens as the view writes them: 1,234 · 12.3K · 4.56M · 1.2B. */
-export function formatTokens(tokens: number): string {
-	const abs = Math.abs(tokens);
-	if (abs < 1_000) return String(Math.round(tokens));
-	if (abs < 1_000_000)
-		return `${(tokens / 1_000).toFixed(abs < 10_000 ? 2 : abs < 100_000 ? 1 : 0)}K`;
-	if (abs < 1_000_000_000)
-		return `${(tokens / 1_000_000).toFixed(abs < 10_000_000 ? 2 : abs < 100_000_000 ? 1 : 0)}M`;
-	return `${(tokens / 1_000_000_000).toFixed(2)}B`;
-}
-
-/** Dollars as the view writes them: $0.004 · $1.23 · $1,234. */
-export function formatCost(dollars: number): string {
-	if (dollars === 0) return "$0";
-	if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
-	if (dollars < 1_000) return `$${dollars.toFixed(2)}`;
-	return `$${Math.round(dollars).toLocaleString("en-US")}`;
-}
-
-/** A rate as a percent: 87%, 4.2%, —. */
-export function formatRate(rate: number | null): string {
-	if (rate === null) return "—";
-	const percent = rate * 100;
-	return `${percent.toFixed(percent >= 10 || percent === 0 ? 0 : 1)}%`;
+	readonly extraUsage?: ReadExtraUsage;
 }

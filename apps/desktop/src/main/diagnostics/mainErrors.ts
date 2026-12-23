@@ -7,10 +7,10 @@
  * stack-trace dialog; this takes `uncaughtException` instead, so the person
  * is shown the error in a native box and DevHub exits with status 1
  * (`exitWithError`). The same ending is used for a launch that failed
- * (`main.ts`), for a page that could not get its first snapshot
- * (`appController.ts`, `failedToStart`), and for a state file DevHub refuses
- * to start on (`StartupRefusal`): DevHub starts and works, or says why it
- * could not and stops.
+ * (`main.ts`), a model main could not make its first snapshot of among them
+ * (`appController.ts`, `openWindow`), and for a state file DevHub refuses to
+ * start on (`StartupRefusal`): DevHub starts and works, or says why it could
+ * not and stops.
  *
  * Every uncaught exception goes to main's log, with where in DevHub's life it
  * happened (running, or quitting — `lifecycle.ts`). In a test the harness also
@@ -21,6 +21,9 @@
 
 import { appendFileSync } from "node:fs";
 import { electron } from "../electron.js";
+import { handedOut } from "../secrets/handedOut.js";
+import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** The file a test reads; unset outside a test. */
 export const MAIN_ERRORS_FILE_VARIABLE = "DEVHUB_TEST_MAIN_ERRORS";
@@ -85,7 +88,7 @@ export function noteMainError(
 	reason: unknown,
 	file: string | undefined = process.env[MAIN_ERRORS_FILE_VARIABLE],
 ): void {
-	const record = mainErrorRecord(kind, reason, phaseOf());
+	const record = handedOut.masked(mainErrorRecord(kind, reason, phaseOf()));
 	console.error(
 		`[devhub] ${KIND_SAID[kind]} in main while ${record.phase}: ${record.stack ?? record.message}`,
 	);
@@ -120,23 +123,27 @@ const electronExit = (): FatalExit => ({
  * not take, said in full by whoever refused it — the file and the reason —
  * under its own title. Not a bug, so it is shown without a stack.
  */
-export class StartupRefusal extends Error {
+export class StartupRefusal extends Refusal {
 	constructor(
 		readonly title: string,
 		message: string,
 		options?: ErrorOptions,
 	) {
-		super(message, options);
+		super(message, message, options);
 		this.name = "StartupRefusal";
 	}
 }
 
 /**
- * The words of the box: a refusal's own sentence, or the error's own words
- * with its stack when it has one.
+ * The words of the box: a refusal's own sentence, which is whole without its
+ * stack, or the error's own words with it.
  */
-export function fatalText(reason: unknown): string {
-	if (reason instanceof StartupRefusal) return reason.message;
+function boxText(reason: unknown): string {
+	return reason instanceof Refusal ? reason.shown : ownWords(reason);
+}
+
+/** The words of the log: the error's own, with its stack when it has one. */
+function ownWords(reason: unknown): string {
 	const { message, stack } = describe(reason);
 	return stack ?? message;
 }
@@ -156,11 +163,14 @@ export function exitWithError(
 ): void {
 	// A refusal comes with its own title, which says more than the caller's.
 	const said = reason instanceof StartupRefusal ? reason.title : title;
-	console.error(`[devhub] ${said}: ${fatalText(reason)}`);
+	console.error(`[devhub] ${said}: ${ownWords(reason)}`);
 	if (exiting) return;
 	exiting = true;
+	// What DevHub's own files have not been given yet, before the box: it can
+	// stand for as long as the person leaves it.
+	flushUnwrittenFiles();
 	try {
-		how.showErrorBox(said, fatalText(reason));
+		how.showErrorBox(said, handedOut.masked(boxText(reason)));
 	} finally {
 		how.exit(1);
 	}
@@ -171,10 +181,10 @@ export function forgetExitForTest(): void {
 	exiting = false;
 }
 
-/** The box's title for a launch that did not finish, or a page that could not start. */
+/** The box's title for a launch that did not finish. */
 export const STARTUP_FAILED_TITLE = "DevHub を起動できませんでした";
 
-/** The box's title for a state file DevHub will not start on (`appController.ts`). */
+/** The box's title for a state file DevHub will not start on (`startingState.ts`). */
 export const STATE_REFUSED_TITLE =
 	"DevHub の状態ファイルを使用できませんでした";
 

@@ -94,9 +94,9 @@ describe("completed", () => {
 describe("completions", () => {
   const all = [
     command("review"),
-    command("clear"),
+    { ...command("clear"), firstOnly: true as const },
     command("model", "model"),
-    command("compact"),
+    { ...command("compact"), firstOnly: true as const },
     command("release", "message", "$"),
   ];
 
@@ -110,5 +110,21 @@ describe("completions", () => {
     expect(
       completions(all, completionQuery("so /")!).map((each) => each.name),
     ).toEqual(["review"]);
+  });
+});
+
+describe("the order of completions", () => {
+  const offered = (text: string) =>
+    completions(
+      ["review-security", "compact", "review"].map((name) => command(name)),
+      completionQuery(text)!,
+    ).map((one) => one.name);
+
+  it("is the Agent's while no name is typed", () => {
+    expect(offered("/")).toEqual(["review-security", "compact", "review"]);
+  });
+
+  it("puts the shorter of two that match alike first", () => {
+    expect(offered("/rev")).toEqual(["review", "review-security"]);
   });
 });

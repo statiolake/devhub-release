@@ -85,9 +85,8 @@ repository and `<owner>/<repo>-release` its mirror.
 
 - **The deploy key**: an SSH key pair whose public half may write the mirror
   and nothing else, and whose private half is the development repository's
-  Actions secret `DEVHUB_RELEASE_DEPLOY_KEY`. It does not expire. The secret
-  is set on the day publishing starts; until then every run fails at its
-  first step.
+  Actions secret `DEVHUB_RELEASE_DEPLOY_KEY`. It does not expire. Until the
+  secret is set, every run fails at its first step.
 
   ```sh
   ssh-keygen -t ed25519 -N "" -C devhub-release-sync -f ./sync_key

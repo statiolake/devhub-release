@@ -16,10 +16,7 @@
  */
 
 import { electron } from "../electron.js";
-import type {
-	ContextMenuItemWire,
-	ContextMenuRequestWire,
-} from "../../ipc/contract.js";
+import type { ContextMenuItem, ContextMenu } from "../../ipc/contextMenu.js";
 
 /**
  * The template for a request: one item per entry, in order, each choosing
@@ -29,7 +26,7 @@ import type {
  * without a menu on screen.
  */
 export function contextMenuTemplate(
-	items: readonly ContextMenuItemWire[],
+	items: readonly ContextMenuItem[],
 	choose: (id: string) => void,
 ): Electron.MenuItemConstructorOptions[] {
 	return items.flatMap((item, index): Electron.MenuItemConstructorOptions[] => [
@@ -61,7 +58,7 @@ export function contextMenuTemplate(
  * Where the menu goes: the point the page asked at, in the window's
  * coordinates — the document is the whole window — in whole pixels.
  */
-export function contextMenuPoint(at: ContextMenuRequestWire["at"]): {
+export function contextMenuPoint(at: ContextMenu["at"]): {
 	readonly x: number;
 	readonly y: number;
 } {
@@ -78,7 +75,7 @@ export function contextMenuPoint(at: ContextMenuRequestWire["at"]): {
  */
 export function popupContextMenu(
 	window: Electron.BaseWindow,
-	request: ContextMenuRequestWire,
+	request: ContextMenu,
 ): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		let settled = false;

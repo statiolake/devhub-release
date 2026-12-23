@@ -16,24 +16,22 @@
  *
  * `${workspaceFolder}` and a relative path are the Workspace's folder, as
  * the server's place names it (`settingPath`). Each of these keys is in
- * `PROGRAM_SETTINGS` (`model/workspaceSettings.ts`): a Workspace's own
- * files set it only when its folder is trusted, and a value naming a
- * program in the folder is taken from no layer unless it is, so the tree
- * this is given has them only then.
+ * `PROGRAM_SETTINGS` (`model/workspaceSettings.ts`): a value naming a
+ * program in the folder is taken from no layer unless the folder is
+ * trusted, so the tree this is given has them only then.
  */
 
+import type { JsonValue } from "../../model/jsonValue.js";
 import { accessSync, constants } from "node:fs";
 import { basename } from "node:path";
 import {
   mergeSettings,
   PROGRAM_SETTINGS,
   programTarget,
-  programValues,
   settingAt,
   settingPath,
   settingsSection,
   type SettingsTree,
-  type SettingValue,
 } from "../../model/workspaceSettings.js";
 
 function executable(path: string): boolean {
@@ -51,19 +49,6 @@ function texts(value: unknown): string[] {
         (one): one is string => typeof one === "string" && one !== "",
       )
     : [];
-}
-
-/** A `PROGRAM_SETTINGS` key's value a server is given (`host/program`). */
-export interface ProgramSetting {
-  readonly key: string;
-  readonly value: string;
-}
-
-/** Each `PROGRAM_SETTINGS` value of `settings` (a list's each), as it is given. */
-export function programSettingsOf(settings: SettingsTree): ProgramSetting[] {
-  return PROGRAM_SETTINGS.flatMap((key) =>
-    programValues(settings, key).map((value) => ({ key, value })),
-  );
 }
 
 /**
@@ -88,7 +73,7 @@ export function honouredSettings(
           key,
           (Array.isArray(value)
             ? value.map(absolute)
-            : absolute(value)) as SettingValue,
+            : absolute(value)) as JsonValue,
         ),
       );
   }
@@ -105,7 +90,12 @@ export function honouredSettings(
 export type LaunchProgram =
   | { readonly kind: "same" }
   | { readonly kind: "program"; readonly path: string; readonly why: string }
-  | { readonly kind: "failed"; readonly message: string };
+  | {
+      readonly kind: "failed";
+      /** In a few words (`LspServerFailure.reason`), and what is said after them where there is room. */
+      readonly reason: string;
+      readonly detail: string;
+    };
 
 /** The program the settings choose for `command` (its first word), if they choose one. */
 export function settingsProgram(
@@ -122,7 +112,8 @@ export function settingsProgram(
     if (found === undefined)
       return {
         kind: "failed",
-        message: `ruff.path names ${resolved.join(", ")}, and none of them is an executable here`,
+        reason: "設定 ruff.path のプログラムがありません",
+        detail: `（探した場所: ${resolved.join(", ")}）`,
       };
     return { kind: "program", path: found, why: "ruff.path" };
   }

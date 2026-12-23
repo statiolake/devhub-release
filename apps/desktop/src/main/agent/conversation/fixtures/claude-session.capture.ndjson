@@ -2,7 +2,7 @@
 # DevHub's host (journal "< " and in.log "> ", interleaved at the offsets
 # in.log recorded), captured 2026-09-25 for design §8 stage 0. Scrubbed: paths
 # (/home/testuser), session ids, account, request ids, thinking signatures,
-# the owner's own commands, skills and agents. Everything else is as printed.
+# the account's own commands, skills and agents. Everything else is as printed.
 #
 # The session: handshake; "Reply with one short sentence, then a 2x2 Markdown
 # table and a 3-line TypeScript code block."; "Run `pwd` with the Bash tool,

@@ -5,7 +5,7 @@
  * Main resolves which PTY a surface shows and keeps who owns which view
  * (`terminal/attachments.ts`); the host runs the view and its data path with
  * the page directly. A page gets a `MessagePort` to the host the first time
- * it attaches a view there (`TERMINAL_CHANNELS.port`), one per page per
+ * it attaches a view there (`TERMINAL_PORT_CHANNEL`), one per page per
  * host; what the view and the page say to each other never passes main.
  *
  * **When the host is gone.** Its views end with it, and so do the machines'
@@ -14,27 +14,35 @@
  * `ptyHost/entry.ts`), as its pipes closing alone did not always; the PTYs
  * are the tmux server's and are not touched. A start it had not answered fails as `host_restarted`, every
  * client it held is ended in the ledger, and every page that had a port to it
- * is told (`TERMINAL_CHANNELS.restarted`), so its surfaces show that they are
+ * is told (`TERMINAL_CALLS.onRestarted`), so its surfaces show that they are
  * reconnecting and attach again; the next start starts a new host. A host
- * that keeps dying is given up on: after `MAX_RESTARTS` exits within a
- * minute no new one is started (`available` is false), attaches are refused
- * as `pty_unavailable`, and that is said once. There is no other place for a
- * terminal to run, so the person is offered "Restart Terminals"
- * (`restart`), which forgets those exits and starts a new host for the
- * surfaces to attach to again.
+ * that keeps dying is given up on (`process/supervised.ts`): `available` is
+ * false and attaches are refused as `pty_unavailable`. There is no other
+ * place for a terminal to run, so each surface says so itself and offers
+ * "Restart Terminals" (`restart`), which forgets those deaths and has a new
+ * host started for the surfaces to attach to again.
  */
 
+import { Listeners } from "../../model/listeners.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
-import { join } from "node:path";
 import {
-	TERMINAL_CHANNELS,
+	TERMINAL_CALLS,
+	TERMINAL_PORT_CHANNEL,
 	TerminalFailure,
 	type ExitReason,
 } from "../../ipc/terminal.js";
 import { electron } from "../electron.js";
-import { APP_ROOT } from "../shell/appRoot.js";
+import {
+	helperEntry,
+	SupervisedProcess,
+	utilityProcess,
+	type HelperLauncher,
+	type HelperProcess,
+	type ProcessEnd,
+} from "../process/supervised.js";
 import type { HostedOpen, HostedPtys } from "../terminal/attachments.js";
+import { OWN_SSH } from "../terminal/ownSsh.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import type {
 	BroadcastSet,
@@ -43,21 +51,10 @@ import type {
 	ToPtyHost,
 } from "./protocol.js";
 
-export const MAX_RESTARTS = 3;
-const RESTART_WINDOW_MS = 60_000;
+/** The pty host as its client talks to it. */
+export type PtyHostProcess = HelperProcess<ToPtyHost, FromPtyHost>;
 
-/** A port's end that is handed to the host or a page; Electron's `MessagePortMain`. */
-export type TransferablePort = object;
-
-/** What the client needs of a utility process; Electron's, in DevHub. */
-export interface PtyHostProcess {
-	postMessage(message: ToPtyHost, transfer?: TransferablePort[]): void;
-	onMessage(listener: (message: FromPtyHost) => void): void;
-	onExit(listener: (code: number) => void): void;
-	kill(): void;
-}
-
-export type PtyHostLauncher = () => PtyHostProcess;
+export type PtyHostLauncher = HelperLauncher<ToPtyHost, FromPtyHost>;
 
 /** A page as the client reaches it: Electron's `WebContents` in DevHub. */
 export interface HostedPage {
@@ -71,31 +68,13 @@ export interface HostedPage {
 	send(channel: string, ...args: unknown[]): void;
 }
 
-/** The host's entry, from the app's root, as the process host's is. */
-export const PTY_HOST_ENTRY = join(APP_ROOT, "out", "bundle", "ptyHost.js");
+export const PTY_HOST_ENTRY = helperEntry("ptyHost");
 
 /** The pty host as an Electron utility process. */
-export function electronPtyHostLauncher(): PtyHostProcess {
-	const child = electron.utilityProcess.fork(PTY_HOST_ENTRY, [], {
-		serviceName: "DevHub Pty Host",
-		env: { ...process.env },
-	});
-	return {
-		postMessage: (message, transfer) =>
-			child.postMessage(
-				message,
-				transfer as Electron.MessagePortMain[] | undefined,
-			),
-		onMessage: (listener) =>
-			child.on("message", (message: unknown) =>
-				listener(message as FromPtyHost),
-			),
-		onExit: (listener) => child.on("exit", listener),
-		kill: () => {
-			child.kill();
-		},
-	};
-}
+export const electronPtyHostLauncher: PtyHostLauncher = utilityProcess(
+	PTY_HOST_ENTRY,
+	"DevHub Pty Host",
+);
 
 export interface PtyHostClientOptions {
 	readonly launch: PtyHostLauncher;
@@ -115,36 +94,54 @@ interface PagePort {
 
 export class PtyHostClient implements HostedPtys {
 	readonly #options: PtyHostClientOptions;
-	#host: PtyHostProcess | undefined;
-	#disposed = false;
-	#gaveUp = false;
-	readonly #exits: number[] = [];
-	/** Bumped for each host started: a page's port is to one of them. */
-	#generation = 0;
+	/** Started by whatever needs it next: each surface attaches again by itself. */
+	readonly #host: SupervisedProcess<ToPtyHost, FromPtyHost>;
 	readonly #ports = new Map<HostedPage, PagePort>();
+	readonly #ownSsh = OWN_SSH.teller();
 	readonly #pending = new Map<
 		number,
 		{ resolve: () => void; reject: (failure: TerminalFailure) => void }
 	>();
 	/** Every client the host of this generation was asked to start and has not ended. */
 	readonly #clients = new Set<string>();
-	readonly #ended = new Set<(id: string, reason: ExitReason) => void>();
+	readonly #ended = new Listeners<(id: string, reason: ExitReason) => void>();
 	/** The machines watched in the host of this generation (`watchMachine`). */
 	readonly #watching = new Set<string>();
 	#broadcast: readonly BroadcastSet[] = [];
-	readonly #ptyEvents = new Set<
+	readonly #ptyEvents = new Listeners<
 		(stream: string, event: MachinePtyEvent) => void
 	>();
-	readonly #machineEnded = new Set<(stream: string, reason: string) => void>();
+	readonly #machineEnded = new Listeners<
+		(stream: string, reason: string) => void
+	>();
 	#nextRequest = 1;
 	#nextPage = 1;
 
 	constructor(options: PtyHostClientOptions) {
 		this.#options = options;
+		this.#host = new SupervisedProcess<ToPtyHost, FromPtyHost>({
+			name: "pty host",
+			launch: () => {
+				startupTrace("pty-host:launch");
+				return options.launch();
+			},
+			follows: {
+				again: "its terminals attach again, to a new one",
+				givenUp: "no new one is started until the terminals are restarted",
+			},
+			started: (host) => {
+				if (this.#broadcast.length > 0)
+					host.postMessage({ type: "broadcast", sets: this.#broadcast });
+			},
+			received: (message) => this.#receive(message),
+			ended: (end) => this.#hostEnded(end),
+			log: options.log,
+			now: options.now,
+		});
 	}
 
 	get available(): boolean {
-		return !this.#disposed && !this.#gaveUp;
+		return this.#host.available;
 	}
 
 	/**
@@ -154,11 +151,11 @@ export class PtyHostClient implements HostedPtys {
 	 * the way to the first terminal drawn).
 	 */
 	warm(): void {
-		if (this.available) this.#hostNow();
+		if (this.available) this.#host.ensure();
 	}
 
 	get generation(): number {
-		return this.#generation;
+		return this.#host.generation;
 	}
 
 	/**
@@ -170,7 +167,7 @@ export class PtyHostClient implements HostedPtys {
 	watchMachine(stream: string, launch: PtyLaunch): void {
 		if (!this.available || this.#watching.has(stream)) return;
 		this.#watching.add(stream);
-		this.#hostNow().postMessage({ type: "watch-machine", stream, launch });
+		this.#host.ensure().postMessage({ type: "watch-machine", stream, launch });
 	}
 
 	/**
@@ -182,53 +179,33 @@ export class PtyHostClient implements HostedPtys {
 		if (said === JSON.stringify(this.#broadcast)) return;
 		this.#broadcast = sets;
 		// With no host there is no view to type in: it is said when one starts.
-		this.#host?.postMessage({ type: "broadcast", sets });
+		this.#host.running?.postMessage({ type: "broadcast", sets });
 	}
 
 	onPtyEvent(
 		listener: (stream: string, event: MachinePtyEvent) => void,
 	): () => void {
-		this.#ptyEvents.add(listener);
-		return () => this.#ptyEvents.delete(listener);
+		return this.#ptyEvents.add(listener);
 	}
 
 	onMachineEnded(
 		listener: (stream: string, reason: string) => void,
 	): () => void {
-		this.#machineEnded.add(listener);
-		return () => this.#machineEnded.delete(listener);
+		return this.#machineEnded.add(listener);
 	}
 
 	#unwatched(stream: string, reason: string): void {
 		if (!this.#watching.delete(stream)) return;
-		for (const listener of this.#machineEnded) listener(stream, reason);
+		this.#machineEnded.tell(stream, reason);
 	}
 
 	/** A client the host held has ended, as the host said or because it did. */
 	onEnded(listener: (id: string, reason: ExitReason) => void): () => void {
-		this.#ended.add(listener);
-		return () => this.#ended.delete(listener);
+		return this.#ended.add(listener);
 	}
 
 	#log(line: string): void {
 		(this.#options.log ?? ((text: string) => console.warn(text)))(line);
-	}
-
-	#hostNow(): PtyHostProcess {
-		if (this.#host !== undefined) return this.#host;
-		startupTrace("pty-host:launch");
-		const started = this.#options.launch();
-		this.#generation += 1;
-		started.onMessage((message) => {
-			if (started === this.#host) this.#receive(message);
-		});
-		started.onExit((code) => {
-			if (started === this.#host) this.#lost(code);
-		});
-		this.#host = started;
-		if (this.#broadcast.length > 0)
-			started.postMessage({ type: "broadcast", sets: this.#broadcast });
-		return started;
 	}
 
 	readonly #traces = new Map<
@@ -238,7 +215,7 @@ export class PtyHostClient implements HostedPtys {
 
 	/** The pty host's key trace (`keyTrace.ts`); none when it is not running. */
 	keyTrace(timeoutMs = 2000): Promise<readonly KeyTraceEntry[]> {
-		const host = this.#host;
+		const host = this.#host.running;
 		if (host === undefined) return Promise.resolve([]);
 		const rid = this.#nextRequest++;
 		return new Promise((resolve) => {
@@ -286,70 +263,56 @@ export class PtyHostClient implements HostedPtys {
 				return;
 			}
 			case "pty-event":
-				for (const listener of this.#ptyEvents)
-					listener(message.stream, message.event);
+				this.#ptyEvents.tell(message.stream, message.event);
+				return;
+			case "own-ssh":
+				this.#ownSsh.heard(message);
 				return;
 			case "machine-ended":
 				this.#unwatched(message.stream, message.reason);
 				return;
 			case "ended":
 				if (!this.#clients.delete(message.id)) return;
-				for (const listener of this.#ended)
-					listener(message.id, message.reason);
+				this.#ended.tell(message.id, message.reason);
 				return;
 		}
 	}
 
 	/**
-	 * A host's end: its requests and clients fail, its pages are told.
-	 * `counted`: an end of its own, towards giving up; a restart the person
-	 * asked for is not one.
+	 * A host's end: its requests and clients fail, and its pages are told, so
+	 * that they attach again. At quit nothing attaches again: only what waits
+	 * for an answer is told.
 	 */
-	#lost(code: number | "restart", counted = true): void {
-		const generation = this.#generation;
-		this.#host = undefined;
-		for (const stream of [...this.#watching])
-			this.#unwatched(stream, "the pty host ended");
+	#hostEnded(end: ProcessEnd): void {
+		this.#ownSsh.gone();
+		const quitting = end.how === "disposed";
+		if (!quitting)
+			for (const stream of [...this.#watching])
+				this.#unwatched(stream, "the pty host ended");
 		const pending = [...this.#pending.values()];
 		this.#pending.clear();
-		for (const request of pending) {
+		// A client whose start is refused here leaves `#clients` by it.
+		for (const request of pending)
 			request.reject(new TerminalFailure("host_restarted"));
-		}
 		const clients = [...this.#clients];
 		this.#clients.clear();
-		for (const id of clients) {
-			for (const listener of this.#ended) listener(id, "detached");
-		}
 		const pages = [...this.#ports.entries()];
 		this.#ports.clear();
+		if (quitting) return;
+		for (const id of clients) {
+			this.#ended.tell(id, "detached");
+		}
+		const { generation } = this.#host;
 		for (const [page, port] of pages) {
 			if (port.generation !== generation || page.isDestroyed()) continue;
-			page.send(TERMINAL_CHANNELS.restarted, { generation });
-		}
-		if (this.#disposed || !counted) return;
-		const at = (this.#options.now ?? Date.now)();
-		this.#exits.push(at);
-		while (
-			this.#exits.length > 0 &&
-			at - (this.#exits[0] ?? at) > RESTART_WINDOW_MS
-		) {
-			this.#exits.shift();
-		}
-		this.#log(
-			`[devhub] pty host ended with exit code ${String(code)}; ${String(clients.length)} terminal client(s) reconnect to a new one`,
-		);
-		if (this.#exits.length >= MAX_RESTARTS) {
-			this.#gaveUp = true;
-			this.#log(
-				`[devhub] pty host ended ${String(this.#exits.length)} times in a minute; no new one is started until the terminals are restarted`,
-			);
+			page.send(TERMINAL_CALLS.onRestarted.channel, { generation });
 		}
 	}
 
 	/** The page's number in the host of now, its port handed out if it has none to it. */
 	#pageIn(host: PtyHostProcess, page: HostedPage): number {
 		const known = this.#ports.get(page);
-		if (known?.generation === this.#generation) return known.page;
+		if (known?.generation === this.#host.generation) return known.page;
 		if (known !== undefined)
 			host.postMessage({ type: "page-gone", page: known.page });
 		const channel =
@@ -361,10 +324,9 @@ export class PtyHostClient implements HostedPtys {
 		]);
 		// Before the attach's answer: the page has the port by the time it
 		// learns that a client is on it.
-		page.postMessage(TERMINAL_CHANNELS.port, { generation: this.#generation }, [
-			port2,
-		]);
-		this.#ports.set(page, { generation: this.#generation, page: id });
+		const { generation } = this.#host;
+		page.postMessage(TERMINAL_PORT_CHANNEL, { generation }, [port2]);
+		this.#ports.set(page, { generation, page: id });
 		return id;
 	}
 
@@ -376,10 +338,11 @@ export class PtyHostClient implements HostedPtys {
 		if (page.isDestroyed()) {
 			return Promise.reject(new TerminalFailure("channel_closed"));
 		}
-		const host = this.#hostNow();
-		const generation = this.#generation;
+		const host = this.#host.ensure();
+		const { generation } = this.#host;
 		const pageId = this.#pageIn(host, page);
 		const rid = this.#nextRequest++;
+		const { route, ...view } = spec;
 		this.#clients.add(spec.id);
 		return new Promise<number>((resolve, reject) => {
 			this.#pending.set(rid, {
@@ -392,25 +355,14 @@ export class PtyHostClient implements HostedPtys {
 			host.postMessage({
 				type: "open",
 				rid,
-				spec: {
-					id: spec.id,
-					surfaceKey: spec.surfaceKey,
-					viewLabel: spec.viewLabel,
-					targetGeneration: spec.targetGeneration,
-					size: spec.size,
-					page: pageId,
-					channelId: spec.route.channelId,
-					launch: spec.launch,
-					pty: spec.pty,
-					pool: spec.pool,
-				},
+				spec: { ...view, page: pageId, channelId: route.channelId },
 			});
 		});
 	}
 
 	stop(id: string, reason: ExitReason): void {
 		if (!this.#clients.has(id)) return;
-		this.#host?.postMessage({ type: "stop", id, reason });
+		this.#host.running?.postMessage({ type: "stop", id, reason });
 	}
 
 	/** The page went away: its port, and with it its clients in the host. */
@@ -418,41 +370,26 @@ export class PtyHostClient implements HostedPtys {
 		const known = this.#ports.get(page);
 		if (known === undefined) return;
 		this.#ports.delete(page);
-		if (known.generation === this.#generation) {
-			this.#host?.postMessage({ type: "page-gone", page: known.page });
+		if (known.generation === this.#host.generation) {
+			this.#host.running?.postMessage({
+				type: "page-gone",
+				page: known.page,
+			});
 		}
 	}
 
 	/**
 	 * "Restart Terminals": whatever host there is ends (its clients with it,
-	 * each page told as for any end), its past ends are forgotten, and the
+	 * each page told as for any end), its past deaths are forgotten, and the
 	 * next attach starts a new one. The tmux sessions are untouched: the
 	 * surfaces attach to them again, as after a host that ended by itself.
 	 */
 	restart(): void {
-		if (this.#disposed) return;
-		this.#exits.length = 0;
-		this.#gaveUp = false;
-		const running = this.#host;
-		if (running === undefined) return;
-		this.#log("[devhub] pty host restarted on request");
-		// Its own exit, after this, is not news: `#host` is not it any more.
-		this.#lost("restart", false);
-		running.kill();
+		this.#host.restart();
 	}
 
 	/** Quit: the host goes, and its clients with it; the sessions stay. */
 	dispose(): void {
-		if (this.#disposed) return;
-		this.#disposed = true;
-		const running = this.#host;
-		this.#host = undefined;
-		for (const request of this.#pending.values()) {
-			request.reject(new TerminalFailure("host_restarted"));
-		}
-		this.#pending.clear();
-		this.#clients.clear();
-		this.#ports.clear();
-		running?.kill();
+		this.#host.dispose();
 	}
 }

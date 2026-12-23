@@ -6,21 +6,17 @@
  * again.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { paletteVariables, isPaletteColor } from "../../ipc/palette";
-import {
-  contrast,
-  hexOf,
-  oklchOf,
-  parseHex,
-  normalizeHex,
-} from "../../model/themes/color";
+import { paletteVariables, isPaletteColor } from "../../model/palette";
+import { contrast, paintedOn, oklchOf } from "../../model/themes/color";
 import { builtinThemes, shellPaletteOfTheme } from "../../model/themes/theme";
+import { isTestSupport } from "../../model/testSupport.testKit";
+import { readSheet } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
-const read = (path: string) => readFileSync(join(SRC, path), "utf8");
+const read = (path: string) => readSheet(join(SRC, path));
 const TOKENS = read("shell/styles/tokens.css");
 
 /** The strength `tokens.css` gives an ink token (`--ink-secondary: 66%`). */
@@ -31,12 +27,8 @@ function strength(name: string): number {
 }
 
 /** `color-mix(in srgb, ink amount, transparent)` over `ground`, as drawn. */
-function over(ground: string, ink: string, amount: number): string {
-  const g = parseHex(normalizeHex(ground));
-  const i = parseHex(normalizeHex(ink));
-  const at = (a: number, b: number) => a + (b - a) * amount;
-  return hexOf({ r: at(g.r, i.r), g: at(g.g, i.g), b: at(g.b, i.b) });
-}
+const over = (ground: string, ink: string, amount: number) =>
+  paintedOn(ink, ground, amount);
 
 /** The anchors the token layer is written over: what a theme must give. */
 const ANCHORS = [
@@ -51,6 +43,25 @@ const ANCHORS = [
   "--severity-hint",
 ];
 
+/**
+ * The colours that mean one thing, which a theme gives at its own tone
+ * (`model/themes/meaningColours.ts`, whose test holds what they are).
+ */
+const MEANINGS = [
+  "--status-working",
+  "--status-waiting",
+  "--status-idle",
+  "--status-done",
+  "--pinned",
+  "--bond",
+  "--group-1",
+  "--group-2",
+  "--group-3",
+  "--group-4",
+  "--group-5",
+  "--group-6",
+];
+
 describe("the token layer's anchors", () => {
   it("are each declared once in tokens.css, with a fallback for both appearances", () => {
     for (const name of ANCHORS) {
@@ -63,13 +74,13 @@ describe("the token layer's anchors", () => {
       );
   });
 
-  it("are given, every one and nothing else, by every built-in theme", () => {
+  it("are given, every one, with the colours that mean one thing and nothing else, by every built-in theme", () => {
     for (const theme of builtinThemes()) {
       const given = paletteVariables(shellPaletteOfTheme(theme));
       expect(
         given.map(([name]) => name).filter((name) => name.startsWith("--")),
         theme.name,
-      ).toEqual(ANCHORS);
+      ).toEqual([...ANCHORS, ...MEANINGS]);
       for (const [name, value] of given)
         if (name.startsWith("--"))
           expect(isPaletteColor(value), `${theme.name} ${name}`).toBe(true);
@@ -202,7 +213,7 @@ describe("WCAG AA for the text tokens", () => {
 
 /**
  * The families moved onto the design language (`docs/design-language.md`,
- * "Migration"): their stylesheets name no colour, and no type size,
+ * "What it guards"): their stylesheets name no colour, and no type size,
  * spacing, radius or duration of their own — only the tokens. A hairline
  * (1px) and a focus edge or half step (2px) are the only lengths written
  * out. A family is added here when it is migrated, so the list only grows.
@@ -217,12 +228,16 @@ const MIGRATED = [
   "shell/styles/shell.css",
   "shell/styles/toast.css",
   "shell/styles/reorder.css",
+  "shell/styles/wait.css",
   "shell/pageHost/pageHost.css",
   "shell/sidebar/sidebarPage.css",
   "shell/tooltip/tooltipPage.css",
   "shell/picker/picker.css",
   "shell/window/document.css",
+  "shell/window/floats.css",
   "shell/components/tabStrip/tabStrip.css",
+  "shell/statusBar/statusBar.css",
+  "shell/pageDrops/pageDrops.css",
   // C. The Agent conversation and the Orchestrator
   "shell/conversation/conversation.css",
   "shell/agents/smartButtons.css",
@@ -234,6 +249,7 @@ const MIGRATED = [
   // grid, the pane page, the window background, the phone's page and the
   // extension pages (the tmux surfaces are to be deleted)
   "shell/terminal/terminal.css",
+  "shell/terminal/control/control.css",
   "taskManager/taskManager.css",
   "tokenManager/tokenManager.css",
   "shell/grid/grid.css",
@@ -241,6 +257,8 @@ const MIGRATED = [
   "shell/styles/windowBackground.css",
   "web/web.css",
   "editor/page/extensionPage/page.css",
+  // F. What DevHub draws over a web page
+  "pageOverlay/pageOverlay.css",
 ];
 
 /** The declarations a stylesheet may not write a literal in. */
@@ -285,7 +303,11 @@ function violations(css: string): string[] {
         out.push(`${property}: ${value.trim()} (${n}px)`);
     if (property === "font-size" && /[0-9]px\b/u.test(value))
       out.push(`${property}: ${value.trim()} (a type size)`);
-    if (property.startsWith("transition") && /\b[0-9.]+m?s\b/u.test(value))
+    // `0s` is no duration: a press changes the ground at once.
+    if (
+      property.startsWith("transition") &&
+      /\b(?!0m?s\b)[0-9.]+m?s\b/u.test(value)
+    )
       out.push(`${property}: ${value.trim()} (a duration)`);
   }
   return out;
@@ -318,7 +340,7 @@ describe("a migrated family keeps to the tokens", () => {
             wrong.push(`${file}: border-radius: ${value!.trim()}`);
     }
     for (const file of files.filter(
-      (one) => /\.tsx?$/u.test(one) && !/\.test\./u.test(one),
+      (one) => /\.tsx?$/u.test(one) && !isTestSupport(one),
     ))
       for (const [, value] of read(file).matchAll(
         /borderRadius["']?\s*:\s*(["'`][^"'`]*["'`]|[0-9.]+)/gu,
@@ -335,12 +357,12 @@ describe("a migrated family keeps to the tokens", () => {
   // A control's face is its name; its key is in its tooltip
   // (`docs/design-language.md`, "Where a key is told"). Read from the
   // source: nothing between a `<button` and its `</button>` is a `kbd` or
-  // a keycap.
+  // a keycap. (A waiting card's answers say theirs by `data-key`.)
   it("no button shows a key on its face", () => {
     const wrong: string[] = [];
     const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
     for (const file of files.filter(
-      (one) => /\.tsx$/u.test(one) && !/\.test\./u.test(one),
+      (one) => /\.tsx$/u.test(one) && !isTestSupport(one),
     ))
       for (const [button] of read(file).matchAll(
         /<button\b[\s\S]*?<\/button>/gu,
@@ -350,15 +372,60 @@ describe("a migrated family keeps to the tokens", () => {
     expect(wrong).toEqual([]);
   });
 
-  // One resize handle (`.mac-sash`, `macos.css`): the grip and the resize
+  // An icon font a page does not have draws an empty box, and only where
+  // somebody happens to see it. So the sheet that draws with the codicons
+  // declares their font itself, from a file that is there: a page with its
+  // rules has the font, whatever its entry imports. A part is read in the
+  // sheet that imports it, which is all that may (`frameParts/parts.css`
+  // lists whole sheets for the frame's build, not parts).
+  it("a sheet that draws with the codicons declares their font", () => {
+    const drawing: string[] = [];
+    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
+    const imported = (kind: RegExp, statement: RegExp) =>
+      files
+        .filter((one) => kind.test(one) && !one.startsWith("frameParts"))
+        .flatMap((one) =>
+          [...readFileSync(join(SRC, one), "utf8").matchAll(statement)].map(
+            ([, path]) => join(dirname(one), path!),
+          ),
+        );
+    const parts = new Set(imported(/\.css$/u, /^@import "(\.[^"]+)";$/gmu));
+    for (const sheet of imported(/\.tsx?$/u, /^import "(\.[^"]+\.css)";$/gmu))
+      if (sheet !== join("shell", "styles", "tokens.css"))
+        expect(parts, `${sheet} is a part, and a page's own`).not.toContain(
+          sheet,
+        );
+    for (const file of files.filter((one) => /\.css$/u.test(one))) {
+      if (parts.has(file) || file === join("frameParts", "parts.css")) continue;
+      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/gu)]
+        .map(([, body]) => body!)
+        .filter((body) => /font-family:\s*"?codicon"?\s*;/u.test(body));
+      const rules = css.replace(/@font-face\s*\{[^}]*\}/gu, "");
+      if (!/\bfont(?:-family)?\s*:[^;}]*\bcodicon\b/u.test(rules)) continue;
+      drawing.push(file);
+      expect(faces, `${file} declares the codicons' font`).toHaveLength(1);
+      const url = /url\("([^"]+)"\)/u.exec(faces[0]!)?.[1] ?? "";
+      expect(existsSync(join(SRC, dirname(file), url)), url).toBe(true);
+    }
+    expect(drawing).toContain("shell/styles/macos.css");
+  });
+
+  // One resize handle (`.mac-sash`, `buttons.css`): the grip and the resize
   // cursor are its rules' alone, in every sheet of the app. A site places
   // it and sizes it and draws nothing; while a drag is on, the document
   // holds the cursor (`body.is-resizing-*`).
+  // An extension's page has the handle's own class and no site's, so the
+  // frame's sheet places it there.
   it("only the one resize handle shows the resize cursor", () => {
+    const placing = ["shell/styles/buttons.css", "frameParts/frame.css"];
     const wrong: string[] = [];
     const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
     for (const file of files.filter((one) => /\.css$/u.test(one))) {
-      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      const css = readFileSync(join(SRC, file), "utf8").replace(
+        /\/\*[\s\S]*?\*\//gu,
+        "",
+      );
       for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
         if (!/cursor\s*:\s*(?:col|row|ew|ns|nesw|nwse)-resize/u.test(body!))
           continue;
@@ -371,11 +438,11 @@ describe("a migrated family keeps to the tokens", () => {
           );
         if (
           !owned ||
-          (file !== "shell/styles/macos.css" && /mac-sash/u.test(selector!))
+          (file !== "shell/styles/buttons.css" && /mac-sash/u.test(selector!))
         )
           wrong.push(`${file}: ${selector!.trim()}`);
       }
-      if (file !== "shell/styles/macos.css" && /\.mac-sash\b/u.test(css))
+      if (!placing.includes(file) && /\.mac-sash\b/u.test(css))
         wrong.push(`${file}: styles .mac-sash`);
     }
     expect(wrong).toEqual([]);
@@ -389,7 +456,7 @@ describe("a migrated family keeps to the tokens", () => {
   it("reads no custom property that nothing declares", () => {
     const sources = (dir: string, pattern: RegExp): string[] =>
       readdirSync(join(SRC, dir), { recursive: true, encoding: "utf8" })
-        .filter((file) => pattern.test(file) && !/\.test\./u.test(file))
+        .filter((file) => pattern.test(file) && !isTestSupport(file))
         .map((file) => readFileSync(join(SRC, dir, file), "utf8"));
     const declared = new Set<string>();
     for (const css of sources(".", /\.css$/u))
@@ -441,49 +508,17 @@ function declarations(css: string): (readonly [string, string])[] {
   );
 }
 
-/** The kinds of fault a sheet may still hold, counted per sheet. */
-type Fault =
-  | "lines"
-  | "heights"
-  | "states"
-  | "sizes"
-  | "weights"
-  | "caps"
-  | "tracking";
-
-/**
- * What each sheet still holds of each fault
- * (`designLanguage.baseline.json`): the tolerated exceptions, named by
- * sheet and kind, and counted. A count is exact: a sheet holds neither
- * more nor fewer than its number, so whoever takes a fault out of a sheet
- * lowers that sheet's number in the same commit, and nobody raises one. A
- * kind that is absent is none; a sheet whose kinds are all gone leaves the
- * file.
- */
-const BASELINE = JSON.parse(
-  read("shell/styles/designLanguage.baseline.json"),
-) as Readonly<Record<string, Partial<Record<Fault, number>>>>;
-
-function held(
-  kind: Fault,
+/** No guarded sheet has a fault of this kind: each that does is said, with what it holds. */
+function none(
+  kind: string,
   faults: (css: string, file: string) => string[],
   skip: readonly string[] = [],
 ): void {
-  const wrong: string[] = [];
-  for (const file of MIGRATED) {
-    if (skip.includes(file)) continue;
-    const found = faults(read(file), file);
-    const allowed = BASELINE[file]?.[kind] ?? 0;
-    if (found.length > allowed)
-      wrong.push(
-        `${file} holds ${String(found.length)} ${kind}, over its ${String(allowed)}:\n  ${found.join("\n  ")}`,
-      );
-    if (found.length < allowed)
-      wrong.push(
-        `${file} holds ${String(found.length)} ${kind}, under its ${String(allowed)}: lower "${kind}" for it in designLanguage.baseline.json to ${String(found.length)}`,
-      );
-  }
-  if (wrong.length > 0) throw new Error(wrong.join("\n"));
+  const wrong = MIGRATED.filter((file) => !skip.includes(file)).flatMap(
+    (file) =>
+      faults(read(file), file).map((fault) => `${file}, ${kind}: ${fault}`),
+  );
+  expect(wrong).toEqual([]);
 }
 
 /** An elevation, or a ring or line of 1–2px (`--hairline` is 1) in one colour. */
@@ -512,9 +547,12 @@ function lineFaults(css: string): string[] {
  * (`--line-strong`), the unread edge (dashed, its `--line-strong` set as
  * the node's edge variable), and the asking ring, 3px outside the node's
  * edge (at rest in the node's variables, and lit when a node is arrived
- * at). And the mark of a pane an Agent acts on: its edge, 2px outside the
+ * at). The mark of a pane an Agent acts on: its edge, 2px outside the
  * focus edge, which stays inside it, and its glow; and its tab's line
- * with its light (#276: the glow, not the colour, tells it from a group).
+ * with its light (the glow, not the colour, tells it from a group). And
+ * two marks over a web page, whose ground is anyone's: the box round what
+ * an Agent acts on, with a light outside its edge, and a pin, with an edge
+ * of its ink and a shadow.
  */
 const NAMED_LINES: Readonly<Record<string, readonly string[]>> = {
   "shell/agents/orchestrator.css": [
@@ -522,6 +560,10 @@ const NAMED_LINES: Readonly<Record<string, readonly string[]>> = {
     "border-style: dashed (dashed)",
     "box-shadow: inset 0 0 0 1px var(--node-inner), 0 0 0 calc(2px + var(--hairline)) var(--node-ring) (not an elevation or a ring)",
     "box-shadow: inset 0 0 0 1px var(--node-call), 0 0 0 calc(2px + var(--hairline)) var(--selection-focused) (not an elevation or a ring)",
+  ],
+  "pageOverlay/pageOverlay.css": [
+    "box-shadow: 0 0 0 2px color-mix(in srgb, var(--over-page-agent) 70%, transparent), 0 0 0 var(--space-1) color-mix(in srgb, var(--over-page-agent) 18%, transparent) (not an elevation or a ring)",
+    "box-shadow: 0 0 0 2px var(--over-page-ink), 0 1px 2px var(--over-page-shadow) (not an elevation or a ring)",
   ],
   "shell/pane/panePage.css": [
     "box-shadow: 0 0 0 2px var(--touch), var(--touch-glow) (not an elevation or a ring)",
@@ -595,12 +637,16 @@ function trackingFaults(css: string): string[] {
 }
 
 /**
- * How many custom properties `tokens.css` declares. 163: the stacking
- * order became layers by owner (`docs/rendering-layers.md`, "One stacking
- * order"), the panes' two popup tiers and the status bar's two in place of
- * the popover and menu tiers.
+ * How many custom properties `tokens.css` declares: the Sidebar's
+ * glyphs are the language's two sizes and its rows the one row, so it has no
+ * size of its own but where its columns start; a token nothing reads is
+ * not kept (`tokenLedger.test.ts`); the two opacities of what is out of play
+ * are tokens, where each surface had a strength of its own
+ * (`opacity.test.ts`); the gap between the rows of a list that is chosen
+ * from is one; and the focus mark (its line and how far off it stands) and
+ * a filled button's ink under the pointer and pressed are one each.
  */
-const TOKEN_BOUND = 163;
+const TOKEN_BOUND = 169;
 
 describe("the language stays small", () => {
   // In a sheet other than the primitives': no dashed line, no border wider
@@ -611,7 +657,7 @@ describe("the language stays small", () => {
   // Agent acts on its edge outside the focus edge ("Lines"): they are named
   // here, not counted.
   it("lines have roles", () => {
-    held(
+    none(
       "lines",
       (css, file) =>
         lineFaults(css).filter(
@@ -622,53 +668,31 @@ describe("the language stays small", () => {
   });
 
   it("a height is a token's", () => {
-    held("heights", heightFaults);
+    none("heights", heightFaults);
   });
 
   // The primitives say what hover, press and focus look like; a family's
   // sheet that sets a ground or an outline for one says it a second time.
   it("a migrated sheet states no state", () => {
-    held("states", stateFaults, ["shell/styles/macos.css"]);
+    none("states", stateFaults, ["shell/styles/macos.css"]);
   });
 
   // Type has one scale, three weights, no capitals and no tracking
   // (`docs/design-language.md`, "Type and icons").
   it("a type size is the scale's", () => {
-    held("sizes", sizeFaults);
+    none("sizes", sizeFaults);
   });
 
   it("a weight is one of the three", () => {
-    held("weights", weightFaults);
+    none("weights", weightFaults);
   });
 
   it("nothing is upper-cased", () => {
-    held("caps", capsFaults);
+    none("caps", capsFaults);
   });
 
   it("nothing is letter-spaced", () => {
-    held("tracking", trackingFaults);
-  });
-
-  it("the baseline names only guarded sheets, kinds that exist and counts above none", () => {
-    const kinds = [
-      "lines",
-      "heights",
-      "states",
-      "sizes",
-      "weights",
-      "caps",
-      "tracking",
-    ];
-    for (const [file, counts] of Object.entries(BASELINE)) {
-      expect(MIGRATED).toContain(file);
-      expect(Object.keys(counts).length, file).toBeGreaterThan(0);
-      for (const [kind, count] of Object.entries(counts)) {
-        expect(kinds, `${file} ${kind}`).toContain(kind);
-        expect(count, `${file} ${kind}`).toBeGreaterThan(0);
-      }
-    }
-    for (const kind of ["lines", "states"])
-      expect(BASELINE["shell/styles/macos.css"]).not.toHaveProperty(kind);
+    none("tracking", trackingFaults);
   });
 
   it("the guard sees a size, a weight, capitals and tracking", () => {
@@ -699,7 +723,7 @@ describe("the language stays small", () => {
 describe("one status bar", () => {
   const files = (pattern: RegExp) =>
     readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
-      (file) => pattern.test(file) && !/\.test\./u.test(file),
+      (file) => pattern.test(file) && !isTestSupport(file),
     );
 
   it("only the shell's status bar draws a status item, and only the window mounts it", () => {
@@ -711,7 +735,8 @@ describe("one status bar", () => {
       );
     expect(outside(/status-bar-item|status-bar-item/u)).toEqual([]);
     expect(
-      outside(/<StatusBar(?=[\s/>])/u).map((file) =>
+      // An element, and not the wire's type of the name as a type argument.
+      outside(/(?<![\w$])<StatusBar(?=[\s/>])/u).map((file) =>
         file.replaceAll("\\", "/"),
       ),
     ).toEqual(["shell/window/ShellDocument.tsx"]);
@@ -746,17 +771,20 @@ describe("the completion's kind colours", () => {
       ),
       "utf8",
     );
-    const pairs = (css: string, focused: boolean) =>
+    const pairs = (css: string) =>
       [
         ...css.matchAll(
-          focused
-            ? /\.monaco-list-row\.focused\s+\.codicon\.codicon-symbol-([a-z-]+)\s*\{\s*color:\s*var\((--vscode-symbolIcon-[A-Za-z]+)\);/gu
-            : /\.codicon-symbol-([a-z-]+)\s*\{\s*color:\s*var\((--vscode-symbolIcon-[A-Za-z]+)\);/gu,
+          /\.codicon-symbol-([a-z-]+)\s*\{\s*color:\s*var\((--vscode-symbolIcon-[A-Za-z]+)\);/gu,
         ),
       ].map((found) => `${found[1]} ${found[2]}`);
-    const given = pairs(monaco, false);
+    const given = pairs(monaco);
     expect(given.length).toBeGreaterThan(20);
-    expect(pairs(read("editor/page/editor.css"), true)).toEqual(given);
+    // Each inside the one rule of the focused row's icon.
+    const focused =
+      /\.monaco-list-row\.focused\s+\.codicon \{((?:\s*&\.[^{}]*\{[^{}]*\})+)\s*\}/u.exec(
+        read("editor/page/editor.css"),
+      )?.[1];
+    expect(pairs(focused ?? "")).toEqual(given);
   });
 });
 
@@ -764,7 +792,7 @@ describe("the completion's kind colours", () => {
 // (`docs/design-language.md`, "Type"): selected, current, under the pointer,
 // focused or unread, an item measures what it measured at rest. A heavier
 // label is wider, so the current tab used to grow when it was switched to
-// and a cut title was cut at another letter (#251).
+// and a cut title was cut at another letter.
 describe("no state changes what an item measures", () => {
   /** A selector that says where the selection, the pointer or the keys are, or what is unread. */
   const STATE =
@@ -885,7 +913,7 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
     );
   });
 
-  it("every picker is one width, set aside for a preview whether or not one comes (#320)", () => {
+  it("every picker is one width, set aside for a preview whether or not one comes", () => {
     expect(TOKENS).toMatch(/--picker-width:\s*960px;/u);
     // One width, not one without a preview and another with one: a preview
     // that came later widened the sheet under the pointer.
@@ -903,10 +931,10 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
       expect(at).toBeGreaterThanOrEqual(0);
       return sheet.slice(at, sheet.indexOf("}", at));
     };
-    // The sheet on its own layer and the sheet with a preview beside its list
-    // (on that layer, or in a dialog's scrim) are the same width.
+    // Every sheet is on the layer (`Panel.tsx`, `Picker.tsx`), which gives
+    // it its width; one with a preview beside its list has no other.
     expect(rule(".picker-layer > .picker")).toContain(one);
-    expect(rule(".picker.has-preview")).toContain(one);
+    expect(rule(".picker.has-preview")).not.toMatch(/\bwidth:/u);
     // Nothing in the sheet is sized by what it holds.
     expect(sheet).not.toMatch(
       /(?:max-|min-)?width:\s*(?:max|fit|min)-content/u,

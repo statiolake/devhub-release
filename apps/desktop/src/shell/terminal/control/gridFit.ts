@@ -5,8 +5,8 @@
  * A size counts as told only once it was sent. The window strip appears with
  * the first layout, which can arrive before the attach's answer: the host
  * shrinks while there is no client to send to, and a size recorded then
- * would never be sent, leaving tmux's bottom rows under the strip
- * (project-items#51).
+ * would never be sent, leaving tmux's bottom rows under the strip.
+ *
  */
 
 export interface GridSize {

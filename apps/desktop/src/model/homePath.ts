@@ -1,0 +1,35 @@
+/** Paths from the home folder, `~`: which are, and what one is. Pure. */
+
+import { joinPath, stripSlashes } from "./pathNames.js";
+
+/** An absolute path, `~`, or one starting with `~/`: what a folder's setting takes. */
+export function isHomeOrAbsolutePath(path: string): boolean {
+  return !path.includes("\0") && (path.startsWith("/") || isHomePath(path));
+}
+
+/** Whether `path` starts at the home folder: `~`, or `~/` and more. */
+export function isHomePath(path: string): boolean {
+  return path === "~" || isBelowHome(path);
+}
+
+/** Whether `path` is written as one below the home folder (`~/x`), never the folder itself. */
+export function isBelowHome(path: string): boolean {
+  return path.startsWith("~/");
+}
+
+/**
+ * An absolute path or one below the home folder: what names one file, or a
+ * folder that `~` alone is too much for (all of the home folder).
+ */
+export function isAbsoluteOrBelowHome(path: string): boolean {
+  return path.startsWith("/") || isBelowHome(path);
+}
+
+/**
+ * `path` with its `~` made `home`, the home folder of the machine the path is
+ * on; any other path as it is.
+ */
+export function expandHome(path: string, home: string): string {
+  if (path === "~") return stripSlashes(home);
+  return isHomePath(path) ? joinPath(home, path.slice(2)) : path;
+}

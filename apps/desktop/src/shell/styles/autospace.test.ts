@@ -1,7 +1,7 @@
 /**
  * The space between Japanese and Latin letters or digits is drawn where text
  * is read, and not where characters must stay where they are — laid out in
- * DevHub's own Electron (`layoutPage.ts`). Which rules set it is
+ * DevHub's own Electron (`layoutPage.testKit.ts`). Which rules set it is
  * `textSpacing.test.ts`'s.
  *
  * Each sample is drawn twice: as DevHub draws it, and inside a wrapper that
@@ -9,14 +9,15 @@
  * first is wider; where it is off — a code span — the
  * two are the same width.
  */
+import { needs } from "../../model/needs.testKit";
 import { describe, expect, it } from "vitest";
-import { layOut, layoutCommand } from "./layoutPage";
+import { layOut, lacksLayout } from "./layoutPage.testKit";
 
 const TEXT = "DevHubでテスト123を実行";
 
 const SAMPLES: Record<string, (text: string) => string> = {
   "sidebar row": (text) =>
-    `<div class="app-shell" data-sidebar-density="compact"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text"><span class="row-label" data-measure>${text}</span></span></button></div></div></nav></div>`,
+    `<div class="app-shell"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text"><span class="row-label" data-measure>${text}</span></span></button></div></div></nav></div>`,
   "transcript paragraph": (text) =>
     `<div class="conversation-surface"><div class="conversation-markdown"><p><span data-measure>${text}</span></p></div></div>`,
   chip: (text) =>
@@ -46,8 +47,9 @@ const SHEETS = [
   "shell/conversation/conversation.css",
 ];
 
-describe.skipIf(layoutCommand === undefined)(
+describe(
   "the space between Japanese and Latin, laid out",
+  needs(lacksLayout),
   () => {
     it("is drawn in a Sidebar row, a transcript paragraph and a chip, in the composer's field, and not in code", async () => {
       const { samples, log } = await layOut(

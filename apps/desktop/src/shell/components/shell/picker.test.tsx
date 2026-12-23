@@ -22,6 +22,7 @@ import { hostPlatform } from "../../../model/keyNotation";
 
 /** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
+import { SheetLeave } from "../../picker/sheetLeave";
 import { Picker, type PickerItem } from "./Picker";
 
 const ITEMS: readonly PickerItem[] = [
@@ -35,7 +36,7 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
   render(
     <Picker
       preview="none"
-      title="新規エージェント"
+      title="新しいエージェント"
       question="Which agent profile should the new agent start from?"
       items={ITEMS}
       emptyNoMatch="No agent profiles match."
@@ -55,6 +56,36 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
 Element.prototype.scrollIntoView = vi.fn();
 
 afterEach(cleanup);
+
+it("puts a row's own text in the field at Tab, to type on from", () => {
+  const onChoose = vi.fn();
+  render(
+    <Picker
+      preview="none"
+      title="Open"
+      question={undefined}
+      items={[
+        {
+          id: "a",
+          label: "alpha",
+          searchText: "~/w/alpha/",
+          completes: "~/w/alpha/",
+        },
+        { id: "b", label: "beta", searchText: "~/w/beta/" },
+      ]}
+      onChoose={onChoose}
+      onCancel={vi.fn()}
+    />,
+  );
+  const field = screen.getByRole<HTMLInputElement>("textbox");
+  fireEvent.change(field, { target: { value: "~/w/al" } });
+  fireEvent.keyDown(field, { key: "Tab" });
+  expect(field.value).toBe("~/w/alpha/");
+  fireEvent.change(field, { target: { value: "beta" } });
+  fireEvent.keyDown(field, { key: "Tab" });
+  expect(field.value).toBe("beta");
+  expect(onChoose).not.toHaveBeenCalled();
+});
 
 describe("the picker", () => {
   it("reports a plain Return as a plain choice", () => {
@@ -211,35 +242,43 @@ describe("the picker", () => {
   });
 
   it("puts pinned entries first while nothing is typed", () => {
-    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新しいプロジェクト…" }] });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["新規プロジェクト…", "Claude", "Codex"],
+      ["新しいプロジェクト…", "Claude", "Codex"],
     );
   });
 
   it("puts them last once something is, and keeps them there", () => {
-    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新しいプロジェクト…" }] });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "cod" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["Codex", "新規プロジェクト…"],
+      ["Codex", "新しいプロジェクト…"],
     );
+  });
+
+  it("counts the rows in the list, the pinned ones too", () => {
+    renderPicker({ pinned: [{ id: "new", label: "新しいプロジェクト…" }] });
+    const count = () => document.querySelector(".picker-count")?.textContent;
+    expect(count()).toBe("3 件");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "cod" } });
+    expect(count()).toBe("2 件");
   });
 
   it("keeps a pinned entry when nothing matches at all", () => {
     // The person who typed the name of a project that does not exist yet is
     // exactly the person who wants to create it, so this is the state the
     // entry matters most in.
-    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新しいプロジェクト…" }] });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["新規プロジェクト…"],
+      ["新しいプロジェクト…"],
     );
     expect(screen.getByText("No agent profiles match.")).toBeInTheDocument();
   });
 
   it("reports a pinned entry by its own id", () => {
     const { onChoose } = renderPicker({
-      pinned: [{ id: "new", label: "新規プロジェクト…" }],
+      pinned: [{ id: "new", label: "新しいプロジェクト…" }],
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith({
@@ -391,7 +430,7 @@ describe("the picker", () => {
     };
     renderPicker({
       items: [branch, ...ITEMS],
-      pinned: [{ id: "new", label: "新規プロジェクト…" }],
+      pinned: [{ id: "new", label: "新しいプロジェクト…" }],
     });
     const shown = () =>
       screen.getAllByRole("option").map((row) => row.textContent);
@@ -402,22 +441,22 @@ describe("the picker", () => {
         ?.textContent;
 
     // Nothing typed: after the pinned rows and the candidates.
-    expect(shown()).toEqual(["新規プロジェクト…", "Claude", "Codex", "co"]);
-    expect(selected()).toBe("新規プロジェクト…");
+    expect(shown()).toEqual(["新しいプロジェクト…", "Claude", "Codex", "co"]);
+    expect(selected()).toBe("新しいプロジェクト…");
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "co" } });
-    expect(shown()).toEqual(["Codex", "新規プロジェクト…", "co"]);
+    expect(shown()).toEqual(["Codex", "新しいプロジェクト…", "co"]);
     expect(selected()).toBe("Codex");
   });
 
   it("does not open on a row that makes a branch while there is any other", () => {
     const { onChoose } = renderPicker({
       items: [{ id: "new-branch", label: "zzz", creates: true }],
-      pinned: [{ id: "new", label: "新規プロジェクト…" }],
+      pinned: [{ id: "new", label: "新しいプロジェクト…" }],
     });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["新規プロジェクト…", "zzz"],
+      ["新しいプロジェクト…", "zzz"],
     );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith(
@@ -429,7 +468,7 @@ describe("the picker", () => {
     const first = renderPicker({
       items: [
         ...ITEMS,
-        { id: "new-branch", label: "新規ブランチ", creates: true },
+        { id: "new-branch", label: "新しいブランチ", creates: true },
       ],
     });
     const dialog = screen.getByRole("dialog");
@@ -442,7 +481,7 @@ describe("the picker", () => {
     cleanup();
 
     const only = renderPicker({
-      items: [{ id: "new-branch", label: "新規ブランチ", creates: true }],
+      items: [{ id: "new-branch", label: "新しいブランチ", creates: true }],
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(only.onChoose).toHaveBeenCalledWith(
@@ -466,8 +505,6 @@ describe("the picker", () => {
     fireEvent.keyDown(dialog, { key: "Enter" });
     expect(onChoose).toHaveBeenCalledTimes(1);
 
-    // Escape included: it would cancel work that is already running.
-    fireEvent.keyDown(dialog, { key: "Escape" });
     expect(onCancel).not.toHaveBeenCalled();
 
     // And the wait is attached to the row that was taken.
@@ -475,6 +512,47 @@ describe("the picker", () => {
     expect(
       screen.getAllByRole("option")[0]?.querySelector(".mac-spinner"),
     ).not.toBeNull();
+  });
+
+  it("is left by Escape or a press outside while what was taken goes on, and that is not its question's Cancel", () => {
+    // A sheet's Cancel can be one question back (the clone sheet's second
+    // one): taken for leaving, it would ask again what is being done.
+    for (const go of [
+      () => fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+      () =>
+        fireEvent.keyDown(screen.getByRole("dialog"), {
+          key: "c",
+          ctrlKey: true,
+        }),
+      () => fireEvent.mouseDown(document.querySelector(".picker-layer")!),
+    ]) {
+      const left = vi.fn();
+      const onCancel = vi.fn();
+      const onChoose = vi.fn();
+      render(
+        <SheetLeave.Provider value={left}>
+          <Picker
+            preview="none"
+            title="ワークスペースを開く"
+            question={undefined}
+            items={[{ id: "one", label: "one" }]}
+            onChoose={onChoose}
+            onCancel={onCancel}
+          />
+        </SheetLeave.Provider>,
+      );
+      // Not answered yet, it is the question's own.
+      go();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(left).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+      expect(onChoose).toHaveBeenCalledTimes(1);
+      go();
+      expect(left).toHaveBeenCalledTimes(1);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
   });
 
   it("does not take a second row that is clicked while one is running", () => {
@@ -539,7 +617,7 @@ describe("the picker", () => {
     ).toBeVisible();
   });
 
-  describe("the preview column is the source's declaration (#320)", () => {
+  describe("the preview column is the source's declaration", () => {
     const previewed: readonly PickerItem[] = [
       { ...ITEMS[0]!, preview: { kind: "text", text: "a".repeat(400) } },
       ITEMS[1]!,
@@ -605,6 +683,35 @@ describe("the picker", () => {
       expect(screen.queryByText("a".repeat(400))).toBeNull();
       expect(sheet()).toEqual(opened);
     });
+  });
+
+  it("takes the next of its scopes by its key or a click, and the field keeps the keyboard", () => {
+    const chosen = vi.fn();
+    renderPicker({
+      scope: {
+        name: "範囲",
+        options: [
+          { id: "one", label: "一つ目" },
+          { id: "two", label: "二つ目" },
+        ],
+        chosen: "two",
+        onChoose: chosen,
+      },
+    });
+    expect(screen.getByRole("radio", { name: "二つ目" })).toBeChecked();
+    const key = hostPlatform() === "mac" ? { metaKey: true } : { altKey: true };
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "i",
+      code: "KeyI",
+      ...key,
+    });
+    expect(chosen).toHaveBeenLastCalledWith("one");
+    const other = screen.getByRole("radio", { name: "一つ目" });
+    // Its press is not one that takes the focus.
+    expect(fireEvent.mouseDown(other)).toBe(false);
+    fireEvent.click(other);
+    expect(chosen).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox")).toHaveFocus();
   });
 
   it("numbers a question that is one of several, and only then", () => {

@@ -1,0 +1,76 @@
+/**
+ * What an ACP agent sends, read by hand: a field at a time, each by the type
+ * the protocol gives it.
+ */
+
+import type { ImageRef } from "../../../../model/conversation.js";
+import { programSaid } from "../../../../model/programSaid.js";
+import {
+	isJsonObject,
+	type JsonObject,
+	type JsonValue,
+} from "../../../../model/jsonValue.js";
+import { ProtocolMismatch } from "../protocolAdapter.js";
+
+export function field(object: JsonObject, key: string): JsonValue | undefined {
+	return Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
+export function stringField(
+	object: JsonObject,
+	key: string,
+): string | undefined {
+	const value = field(object, key);
+	return typeof value === "string" ? value : undefined;
+}
+
+export function needText(
+	object: JsonObject,
+	key: string,
+	where: string,
+): string {
+	const value = stringField(object, key);
+	if (value === undefined)
+		throw new ProtocolMismatch(`${where}.${key}`, "a string", undefined);
+	return value;
+}
+
+export function countField(
+	object: JsonObject,
+	key: string,
+): number | undefined {
+	const value = field(object, key);
+	return typeof value === "number" && Number.isFinite(value)
+		? value
+		: undefined;
+}
+
+/** What a JSON-RPC error says. */
+export function rpcErrorWords(error: JsonValue): string {
+	return programSaid(
+		(isJsonObject(error) ? stringField(error, "message") : undefined) ??
+			JSON.stringify(error),
+	);
+}
+
+/** The text of an ACP content block, or nothing for a block that carries none. */
+export function contentText(block: JsonValue | undefined): string | undefined {
+	if (!isJsonObject(block)) return undefined;
+	if (stringField(block, "type") === "text") return stringField(block, "text");
+	if (stringField(block, "type") === "resource_link")
+		return stringField(block, "uri");
+	return undefined;
+}
+
+/** The picture of an ACP content block, or nothing for a block that is none. */
+export function contentImage(
+	block: JsonValue | undefined,
+): ImageRef | undefined {
+	if (!isJsonObject(block) || stringField(block, "type") !== "image")
+		return undefined;
+	return {
+		mediaType: stringField(block, "mimeType") ?? "image/png",
+		source: { kind: "data", base64: stringField(block, "data") ?? "" },
+		label: "image",
+	};
+}

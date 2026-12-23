@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OWNED } from "../../model/layoutTree.js";
+import { OWNED } from "../../model/pageKinds.js";
 import { extensionPages } from "./extensionPages.js";
 
 describe("an extension's page as a page", () => {

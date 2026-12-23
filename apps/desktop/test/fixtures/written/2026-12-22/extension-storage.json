@@ -1,0 +1,18 @@
+{
+	"version": 1,
+	"global": {
+		"theme": {
+			"dark": true,
+			"size": 3
+		}
+	},
+	"workspaces": {
+		"local\u0000/work/a": {
+			"last": [
+				"one",
+				null,
+				2
+			]
+		}
+	}
+}

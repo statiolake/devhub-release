@@ -16,7 +16,7 @@
  *
  * What it does not change:
  *
- * - tsgo still emits the module tree into `out/main`, `out/model` and
+ * - `tsc` still emits the module tree into `out/main`, `out/model` and
  *   `out/ipc` (`build:main`), and it ships: the scripts started by path
  *   (`profilePaths.js`, the Claude SDK bridge) run from it.
  * - A module's `import.meta.url` is still its own: each one is rewritten to
@@ -69,7 +69,7 @@ const BANNER = [
   "const require = __devhubCreateRequire(import.meta.url);",
 ].join("\n");
 
-/** `src/x/y.ts` → `out/x/y.js`: where tsgo emits a source file. */
+/** `src/x/y.ts` → `out/x/y.js`: where `tsc` emits a source file. */
 function emittedPath(sourcePath) {
   return join(out, relative(src, sourcePath)).replace(
     /\.([cm]?)ts$/,

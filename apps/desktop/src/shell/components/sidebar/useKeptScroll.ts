@@ -6,7 +6,7 @@
  * foot is another height, a row the rail does not draw), so going from one
  * to the other the browser may cut the offset to what the new one allows,
  * and going back leaves it there: the list had moved when the card
- * retracted (statiolake/project-items#230).
+ * retracted.
  *
  * So the offset the person chose is the fact, held here, and the
  * container is put back to it (as far as it now allows) whenever its

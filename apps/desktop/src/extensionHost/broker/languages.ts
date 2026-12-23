@@ -1,5 +1,5 @@
 /**
- * A part talks to its own servers (`languages`; `docs/editor-extensions.md`,
+ * A part talks to its own servers (`languages`; `docs/language-servers.md`,
  * "A part talks to its own servers"). The broker
  * has checked the capability; what is here is the rest:
  *
@@ -27,22 +27,27 @@
  *   them with it (`ended`).
  */
 
+import { isJsonObject } from "../../model/jsonValue.js";
+import type {
+  PartRole,
+  ServerLaunch,
+} from "../../../../../packages/extension-api/devhub.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import {
   LSP_UNHOOKED,
   type BrokerExtension,
-  type LspLaunchWire,
   type LspPartMessage,
+  PART_CALL_TIMEOUT_MS,
 } from "../../ipc/extensionBroker.js";
-import {
-  RPC_ERRORS,
+import type {
+  LspServerStatus,
   RpcError,
-  type JsonValue,
-  type LspServerStatus,
-  type RpcPeer,
+  RpcPeer,
 } from "../../ipc/extensionHost.js";
-import type { ApiMemberName, PartRole } from "../../ipc/extensionManifest.js";
-import { PART_CALL_TIMEOUT_MS } from "../parts/processes.js";
-import type { Caller, Service, SubscriptionView } from "./broker.js";
+import { PART_ROLES } from "../../model/extensions/manifest.js";
+import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
+import { refused, type Caller, type Service } from "./access.js";
+import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
 
 const HOOK_MEMBERS = [
   "languages.onNotification",
@@ -52,24 +57,9 @@ const HOOK_MEMBERS = [
 ] as const satisfies readonly ApiMemberName[];
 
 /** What the languages need of the broker. */
-export interface LanguagesBroker {
+export interface LanguagesBroker
+  extends Pick<Subscriptions, "ask" | "publish" | "subscriptionsOf"> {
   serve(member: ApiMemberName, service: Service): void;
-  publish(
-    member: ApiMemberName,
-    args: readonly JsonValue[],
-    filter: (subscription: SubscriptionView) => boolean,
-  ): void;
-  subscriptionsOf(
-    member: ApiMemberName,
-    filter: (subscription: SubscriptionView) => boolean,
-  ): readonly SubscriptionView[];
-  ask(
-    member: ApiMemberName,
-    message: string,
-    args: readonly JsonValue[],
-    filter: (subscription: SubscriptionView) => boolean,
-    what: string,
-  ): Promise<JsonValue>;
   /** The port of the host serving `role` in `workspace` (its parts' servers run there), if connected. */
   hostServing(role: PartRole, workspace: string): RpcPeer | undefined;
   /** The port of the host running `role` of `repository` in `workspace`, if it is connected. */
@@ -87,19 +77,14 @@ export interface LanguagesBroker {
   ): Promise<unknown>;
 }
 
-function refused(message: string): RpcError {
-  return new RpcError({ code: RPC_ERRORS.refused, message });
-}
-
 /** What a `resolveLaunch` hook returned, checked: a new argv, environment, or both. */
 function launchOf(
   answer: JsonValue,
   server: string,
-): Partial<Pick<LspLaunchWire, "command" | "env">> {
+): Partial<Pick<ServerLaunch, "command" | "env">> {
   const bad = (why: string): RpcError =>
     refused(`the launch of ${server} a part resolved ${why}`);
-  if (typeof answer !== "object" || Array.isArray(answer) || answer === null)
-    throw bad("is not an object");
+  if (!isJsonObject(answer)) throw bad("is not an object");
   const record = answer as { readonly [key: string]: JsonValue };
   const out: { command?: string[]; env?: Record<string, string> } = {};
   const command = record["command"];
@@ -115,9 +100,7 @@ function launchOf(
   const env = record["env"];
   if (env !== undefined) {
     if (
-      typeof env !== "object" ||
-      env === null ||
-      Array.isArray(env) ||
+      !isJsonObject(env) ||
       !Object.values(env).every((one) => typeof one === "string")
     )
       throw bad("has an env that is not names to text");
@@ -157,7 +140,7 @@ function statusOf(value: JsonValue | undefined): LspServerStatus | null {
 
 /** The notifications a part does not hear, as it sent them (method → why), checked. */
 function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
+  if (!isJsonObject(value))
     throw refused("ignoreNotifications takes an object of methods to reasons");
   const out: { [method: string]: string } = {};
   for (const [method, why] of Object.entries(value)) {
@@ -376,10 +359,7 @@ export class BrokerLanguages {
           "languages.middleware",
           message.hook === "send" ? "languages.send" : "languages.receive",
           [message.method, value],
-          (one) =>
-            one.id === hook.id &&
-            one.repository === hook.repository &&
-            one.role === hook.role,
+          (one) => one === hook,
           `the ${message.hook} hook of ${message.method}`,
         );
       }
@@ -406,17 +386,14 @@ export class BrokerLanguages {
         "languages.resolveLaunch",
         ours(message, role),
       );
-      let launch: LspLaunchWire = asked.launch;
+      let launch: ServerLaunch = asked.launch;
       let changed = false;
       for (const hook of hooks) {
         const answer = await this.#broker.ask(
           "languages.resolveLaunch",
           "languages.launch",
           [launch as unknown as JsonValue],
-          (one) =>
-            one.id === hook.id &&
-            one.repository === hook.repository &&
-            one.role === hook.role,
+          (one) => one === hook,
           `the launch of ${asked.server}`,
         );
         if (answer === null || answer === undefined) continue;
@@ -517,7 +494,7 @@ export class BrokerLanguages {
   #declaring(repository: string, server: string): PartRole | undefined {
     const manifest = this.#broker.extension(repository)?.manifest;
     if (manifest === undefined) return undefined;
-    return (["ui", "machine", "toolchain"] as const).find((role) =>
+    return PART_ROLES.find((role) =>
       manifest.parts[role]?.servers.some((one) => one.id === server),
     );
   }

@@ -6,9 +6,8 @@
  * it runs in the process host (`main/processHost/`), so that neither the
  * `spawn` (a fork of main, about 8 ms of its thread) nor the bytes — a remote
  * Agent's journal through `ssh -T`, at whatever rate the Agent writes — are
- * main's. Anywhere else (the conversation engine, the tests, main with
- * `DEVHUB_BYTESTREAMS_IN_MAIN=1` or after the host was given up on) it runs
- * right here.
+ * main's. Anywhere else (the conversation engine, the tests, main after the
+ * host was given up on) it runs right here.
  *
  * What it does not do is decide what an ending means: the refusal, the
  * session slot a host's stream holds and the cancellation are
@@ -16,28 +15,19 @@
  * of.
  */
 
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { spawnPiped } from "./pipedChild.js";
 import { Buffer } from "node:buffer";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 
-import { cleanSpawnArgs } from "./cleanSpawn.js";
-import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
-import type { ChildError } from "./childRun.js";
+import { spawnThroughHub, type HubChild } from "./hubChild.js";
+import type { ChildError, CommandSpec } from "./childRun.js";
 import { StreamLink, type StreamLinkPorts } from "./streamLink.js";
 
 export type { LinkPort, StreamLinkPorts } from "./streamLink.js";
 
 /** How much of a stream's stderr is kept: the end of it, where a reason is. */
 export const STREAM_STDERR_BYTES = 16 * 1024;
-
-/** What to run, as plain data: it crosses to the process host as it is. */
-export interface StreamSpawn {
-	readonly file: string;
-	readonly args: readonly string[];
-	readonly cwd: string | undefined;
-	readonly env: Readonly<Record<string, string | undefined>>;
-	/** Run on a host through its hub instead (`hubChild.ts`; `ChildRequest.hub`). */
-	readonly hub?: HubRoute;
-}
 
 /**
  * Where a stream's bytes go instead of its reader: one end of a
@@ -57,7 +47,7 @@ export interface StreamSink {
  * is a fault that ends the stream. Electron's `MessagePortMain` is one. It is
  * started where the child runs, so messages sent before then wait in it.
  */
-export interface StreamSource {
+export interface StdinSource {
 	on(event: "message", listener: (event: { data: unknown }) => void): unknown;
 	on(event: "close", listener: () => void): unknown;
 	start(): void;
@@ -65,21 +55,42 @@ export interface StreamSource {
 }
 
 /**
- * Where a stream's bytes go and come from, past its reader: a `sink` for
- * stdout and a `source` for stdin, each optional; or a `link` of numbered
- * ports framed over both (`streamLink.ts`), which takes stdout from the
- * reader as a sink does. `{}` is the reader's stdout and a stdin held open
- * and never written.
+ * Where a stream's bytes go and come from past its reader, without passing
+ * through the process that asked for it (`StreamRequest`): one port each way,
+ * or a link; the type has one or the other, never both. `{}` is the reader's
+ * stdout and a stdin held open and never written.
  */
 export type StreamEnds =
 	| {
+			/**
+			 * Where the bytes go instead of the reader's stdout, which then
+			 * yields none: one end of a port whose other end is the process that
+			 * reads them (a remote Agent's journal, read by the conversation
+			 * engine). How the program ended is still said to who asked.
+			 */
 			readonly sink?: StreamSink;
-			readonly source?: StreamSource;
-			/** Every chunk of stderr, then `null`, as `sink` gets stdout's. */
+			/**
+			 * Where the program's stdin comes from instead of a pipe held open:
+			 * the port is started where the child runs (the process host, in
+			 * main).
+			 */
+			readonly source?: StdinSource;
+			/**
+			 * Where the program's stderr goes, whole and in order, besides the
+			 * last bytes its end keeps: as `sink` gets stdout's. For a caller
+			 * that passes a command's two outputs on as two (`devhub toolchain`).
+			 */
 			readonly errSink?: StreamSink;
 			readonly link?: undefined;
 	  }
 	| {
+			/**
+			 * Several ports over the program's stdin and stdout, each by the
+			 * number the program knows it by (`streamLink.ts`): its stdout is
+			 * frames for them, so the reader's yields none, and its stdin ends
+			 * once every port is closed. A frame that breaks the rules ends the
+			 * stream, which is refused with why.
+			 */
 			readonly link: StreamLinkPorts;
 			readonly sink?: undefined;
 			readonly source?: undefined;
@@ -98,14 +109,12 @@ export function dropStreamEnds(ends: StreamEnds): void {
 
 /** How a stream's child ended. */
 export type StreamExit =
-	| {
+	| (ProgramEnded & {
 			readonly kind: "closed";
-			readonly code: number | null;
-			readonly signal: string | null;
 			readonly stderr: Uint8Array;
 			/** What its source or link found wrong, if anything. */
 			readonly fault?: StreamFault;
-	  }
+	  })
 	/** It could not be started, or failed on its own (the `error` event). */
 	| { readonly kind: "spawn-error"; readonly error: ChildError };
 
@@ -131,40 +140,25 @@ export interface StreamRun {
 }
 
 export interface StreamRunner {
-	open(spawn: StreamSpawn, ends: StreamEnds): StreamRun;
+	open(spawn: CommandSpec, ends: StreamEnds): StreamRun;
 }
 
 /**
  * Run one stream here, in this process.
  *
  * Its stdin is the source's or the link's, else a pipe held open and never
- * written (`ByteStream`'s contract); it is its own process group, and it is over when its pipes are — `close`,
- * not `exit`: a descendant still holding stdout is still writing to it.
+ * written (`ByteStream`'s contract); it is over when its pipes are: `close`,
+ * not `exit`, as a descendant still holding stdout is still writing to it.
  */
-function spawnStreamHere(launch: StreamSpawn): ChildProcess {
-	const program = cleanSpawnArgs(
-		launch.file,
-		launch.args,
-		launch.cwd,
-		launch.env,
-	);
-	return spawn(program.file, [...program.args], {
-		cwd: launch.cwd,
-		env: launch.env as NodeJS.ProcessEnv,
-		stdio: ["pipe", "pipe", "pipe"],
-		detached: true,
-	});
-}
-
 export function runStreamHere(
-	launch: StreamSpawn,
+	launch: CommandSpec,
 	ends: StreamEnds,
 ): StreamRun {
 	const { sink, source, errSink, link: linkPorts } = ends;
 	// Nothing of this process's open but its stdio (`cleanSpawn.ts`).
 	const child: ChildProcess | HubChild =
 		launch.hub === undefined
-			? spawnStreamHere(launch)
+			? spawnPiped(launch)
 			: spawnThroughHub(launch.hub, "pipe");
 	/** Its pipes are closed, so its group id may already belong to another. */
 	let closed = false;

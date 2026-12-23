@@ -3,17 +3,21 @@
  * handle"): what the pointer drags to re-lay the panes, with zoom and
  * close. One element in two sizes at the card's top right, taking no
  * height: at rest a small translucent mark, and only when the pane has
- * state (a stack, a shared page, a zoom); near the pointer, or with the
+ * state (a stack, a shared page, a zoom), which takes no press; once the
+ * pointer rests in the gap at that corner (`handleZone.ts`), or with the
  * keys on one of its buttons, the handle itself. It widens leftward; its
  * right edge never moves.
  *
  * Every button is a `pane` command, so the keys and `devhub pane …` do the
  * same. In a locked tab only what applies is there: zoom, and the state.
+ * What its page can be asked for from here besides (`menu`) is its context
+ * menu.
  */
 
 import { useState, type CSSProperties, type ReactNode } from "react";
-import type { PageKind } from "../../model/layoutTree";
+import type { PageLook } from "../../model/pageKinds";
 import { Glyph } from "../components/sidebar/icons";
+import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
 
 function Icon({ children }: { readonly children: ReactNode }) {
   return (
@@ -90,9 +94,24 @@ const CLOSE = (
   </Icon>
 );
 
-/** The glyph of a page's kind: the Sidebar's, where it has one. */
-export function PageKindGlyph({ of }: { readonly of: PageKind }) {
-  if (of === "agent" || of === "group") return <Glyph name="conversation" />;
+/** The glyph of a page: its kind's, the Sidebar's where it has one, or the file tree's. */
+export function PageKindGlyph({ of }: { readonly of: PageLook }) {
+  if (of === "agent") return <Glyph name="conversation" />;
+  // Two bubbles, the one behind seen past the one in front.
+  if (of === "group")
+    return (
+      <Icon>
+        <path d="M3.5 6h5A1.5 1.5 0 0 1 10 7.5v2A1.5 1.5 0 0 1 8.5 11H6l-2.5 2v-2A1.5 1.5 0 0 1 2 9.5v-2A1.5 1.5 0 0 1 3.5 6Z" />
+        <path d="M6 3.5A1.5 1.5 0 0 1 7.5 3h5A1.5 1.5 0 0 1 14 4.5v3A1.5 1.5 0 0 1 12.5 9" />
+      </Icon>
+    );
+  // A tree's rows: a stem, and what hangs from it.
+  if (of === "fileTree")
+    return (
+      <Icon>
+        <path d="M2.5 3.5h5M4.5 3.5v9H7M4.5 8H7M9 8h4.5M9 12.5h4.5" />
+      </Icon>
+    );
   if (of === "board") return <Glyph name="orchestrator" />;
   if (of === "editor")
     return (
@@ -118,13 +137,37 @@ export function PageKindGlyph({ of }: { readonly of: PageKind }) {
   return <Glyph name="terminal" />;
 }
 
+/**
+ * Where a pane's handle is asked for: the handle's own grip, lying down, in
+ * the gap over the card's top right corner. It is only looked at; the gap
+ * under it stays the divider's.
+ */
+export function HandleGrip({
+  style,
+  shown,
+}: {
+  readonly style: CSSProperties;
+  readonly shown: boolean;
+}) {
+  return (
+    <span
+      className="pane-grip"
+      data-shown={shown ? "" : undefined}
+      style={style}
+      aria-hidden="true"
+    >
+      {GRIP}
+    </span>
+  );
+}
+
 export interface PaneHandleProps {
   readonly pane: string;
   readonly style: CSSProperties;
-  /** The pointer is in the card's top right corner zone. */
+  /** It was asked for from the gap at the card's corner (`handleZone.ts`). */
   readonly near: boolean;
-  /** The kind of the page beneath the one shown, when the pane is a stack. */
-  readonly beneath: PageKind | undefined;
+  /** The glyph of the page beneath the one shown, when the pane is a stack. */
+  readonly beneath: PageLook | undefined;
   /** The page has panes in several tabs. */
   readonly shared: boolean;
   readonly zoomed: boolean;
@@ -140,6 +183,8 @@ export interface PaneHandleProps {
   /** The pane is being dragged by its grip: the handle stays open. */
   readonly dragged: boolean;
   readonly act: (words: readonly string[]) => void;
+  /** What a right-click on it offers. Absent: nothing. */
+  readonly menu?: readonly RowMenuItem[];
   /** A press on the grip: the drag's start (`PaneApp.tsx`). */
   readonly onGrip?: (event: React.PointerEvent<HTMLElement>) => void;
 }
@@ -161,10 +206,11 @@ export function PaneHandle({
   bound,
   dragged,
   act,
+  menu,
   onGrip,
 }: PaneHandleProps) {
   const stack = beneath !== undefined;
-  // The handle is open near the pointer, under it, with the keys on one of
+  // The handle is open once asked for, under the pointer, with the keys on one of
   // its buttons, and while its pane is dragged: said once, here
   // (`data-open`), and the sheet draws the two forms from it.
   const [under, setUnder] = useState(false);
@@ -202,6 +248,14 @@ export function PaneHandle({
       }
       style={style}
       onMouseDown={keepFocus}
+      onContextMenu={
+        menu === undefined || menu.length === 0
+          ? undefined
+          : (event) => {
+              event.preventDefault();
+              openRowMenu(menu, { x: event.clientX, y: event.clientY });
+            }
+      }
       onPointerEnter={() => {
         setUnder(true);
       }}

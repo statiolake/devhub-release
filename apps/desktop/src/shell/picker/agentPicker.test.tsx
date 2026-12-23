@@ -4,13 +4,14 @@
  * New Agent, and how the Agent it starts is shown.
  *
  * A row launches its profile; it does not choose between a terminal and a GUI,
- * which DevHub decides from the profile's kind (statiolake/project-items#337).
+ * which DevHub decides from the profile's kind.
  * No modifier turns it, and no row names it.
  *
  * Under the New rows, the earlier sessions that ran in the Workspace's folder:
  * filled in once the sheet is up, previewed, and launched the same way.
  */
 
+import { sessionId, agentProfileId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -27,7 +28,10 @@ import { hostPlatform } from "../../model/keyNotation";
 const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
+import { agentCliMissing } from "../../model/runtimeMissing";
 import { AgentPicker } from "./AgentPicker";
+import { Refusal } from "../../model/refusal";
+import { fakeOf } from "../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -37,21 +41,21 @@ const WORKSPACE = "550e8400-e29b-41d4-a716-446655440000";
 const ROOT = "/projects/widget";
 const PLACE = { kind: "local", path: ROOT };
 
-const PROFILES = [
+const PROFILES: PickerValue["agentProfiles"]["profiles"] = [
   {
-    id: "claude",
+    id: agentProfileId("claude"),
     displayName: "Claude",
     kind: "claude",
     presentation: "gui",
   },
   {
-    id: "codex",
+    id: agentProfileId("codex"),
     displayName: "Codex",
     kind: "codex",
     presentation: "gui",
   },
   {
-    id: "cursor",
+    id: agentProfileId("cursor"),
     displayName: "Cursor",
     kind: "cursor",
     presentation: "gui",
@@ -67,9 +71,10 @@ function mount(
   previewAgentSession: PickerValue["previewAgentSession"] = vi
     .fn()
     .mockResolvedValue([]),
+  missing: Readonly<Record<string, string>> = {},
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     dispatch,
     state: {
       status: "ready",
@@ -86,12 +91,18 @@ function mount(
     },
     listAgentSessions,
     previewAgentSession,
+    missingAgentClis: vi.fn().mockResolvedValue(missing),
     agentProfiles: {
       availability: "available",
-      sequence: 1,
       profiles: PROFILES,
     },
-  } as unknown as PickerValue;
+    pickerCandidates: undefined,
+    pickerBusy: undefined,
+    pickerSourceCount: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <AgentPicker workspaceId={WORKSPACE} onDismiss={vi.fn()} />
@@ -133,10 +144,21 @@ describe("launching from New Agent", () => {
     const { dispatch } = mount();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "request_create_agent",
+      type: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "claude",
     });
+  });
+
+  it("lists a profile whose command is not here with how to get it, and does not launch it", async () => {
+    const reason = agentCliMissing("codex");
+    const { dispatch } = mount(undefined, undefined, { codex: reason });
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(reason).toContain("npm install -g @openai/codex");
+    narrowTo("codex");
+    expect(row(/Codex/u)).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it("launches the same with Command held: there is no other presentation to turn to", () => {
@@ -147,7 +169,7 @@ describe("launching from New Agent", () => {
       ...CHORD,
     });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "request_create_agent",
+      type: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "codex",
     });
@@ -171,40 +193,50 @@ describe("what the sheet says will happen", () => {
   it("names no presentation on a row, even with Command held", () => {
     mount();
     const dialog = screen.getByRole("dialog");
-    for (const name of [/^新規 Claude セッション/u, /^新規 Codex セッション/u])
+    for (const name of [
+      /^新しいエージェント: Claude/u,
+      /^新しいエージェント: Codex/u,
+    ])
       expect(row(name)).not.toHaveTextContent(/TUI|GUI/u);
     fireEvent.keyDown(dialog, { key: "Meta", metaKey: true });
-    for (const name of [/^新規 Claude セッション/u, /^新規 Codex セッション/u])
+    for (const name of [
+      /^新しいエージェント: Claude/u,
+      /^新しいエージェント: Codex/u,
+    ])
       expect(row(name)).not.toHaveTextContent(/TUI|GUI/u);
   });
 
   it("says only where the agent starts", () => {
     mount();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "エージェントはこのフォルダで起動します。",
-    );
-    expect(screen.getByRole("status")).not.toHaveTextContent(/TUI|GUI/u);
+    const note = document.querySelector(".picker-note");
+    expect(note).toHaveTextContent("エージェントはこのフォルダで起動します。");
+    expect(note).not.toHaveTextContent(/TUI|GUI/u);
   });
 });
 
 describe("earlier sessions in the Workspace's folder", () => {
   it("draws the New rows at once and fills the sessions in when they are read", async () => {
-    const claude = deferred<readonly unknown[]>();
-    const codex = deferred<readonly unknown[]>();
-    const list = vi.fn((_place: unknown, profileId: string) =>
+    const claude =
+      deferred<Awaited<ReturnType<PickerValue["listAgentSessions"]>>>();
+    const codex =
+      deferred<Awaited<ReturnType<PickerValue["listAgentSessions"]>>>();
+    const list = vi.fn<PickerValue["listAgentSessions"]>((_place, profileId) =>
       profileId === "claude" ? claude.promise : codex.promise,
     );
-    mount(list as unknown as PickerValue["listAgentSessions"]);
+    mount(list);
     // Asked of the Workspace's own folder, on its machine, for each profile
     // whose CLI keeps sessions — and not for Cursor's.
     expect(list.mock.calls).toEqual([
       [PLACE, "claude"],
       [PLACE, "codex"],
     ]);
-    expect(row(/^新規 Claude セッション/u)).toBeInTheDocument();
-    expect(row(/^以前のセッション/u)).toHaveTextContent("読み込み中…");
+    expect(row(/^新しいエージェント: Claude/u)).toBeInTheDocument();
+    // What more is coming is the picker's one wait, not a row to stand on.
+    const waits = () =>
+      document.querySelector(".picker-search > .mac-wait")?.textContent;
+    expect(waits()).toBe("以前のセッションを読み込み中…");
     // The preview's room is there before any session is: the sheet does
-    // not widen when the listings answer (#320).
+    // not widen when the listings answer.
     const aside = () =>
       document.querySelector(
         ".picker.has-preview > .picker-body > .picker-aside",
@@ -215,7 +247,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     await act(async () => {
       claude.resolve([
         {
-          id: "c-old",
+          id: sessionId("c-old"),
           title: "Write the README",
           updatedAt: now - 3 * 24 * HOUR,
           cwd: ROOT,
@@ -224,12 +256,12 @@ describe("earlier sessions in the Workspace's folder", () => {
       ]);
       await claude.promise;
     });
-    // One listing still out: its quiet row stays.
-    expect(row(/^以前のセッション/u)).toBeInTheDocument();
+    // One listing still out: the wait stays.
+    expect(waits()).toBe("以前のセッションを読み込み中…");
     await act(async () => {
       codex.resolve([
         {
-          id: "x-new",
+          id: sessionId("x-new"),
           title: "Fix the login flow",
           updatedAt: now - 2 * HOUR,
           cwd: ROOT,
@@ -239,17 +271,15 @@ describe("earlier sessions in the Workspace's folder", () => {
       ]);
       await codex.promise;
     });
-    expect(
-      screen.queryByRole("option", { name: /^以前のセッション/u }),
-    ).toBeNull();
+    expect(waits()).toBeUndefined();
     expect(aside()).not.toBeNull();
     // New rows first, then the sessions newest first across profiles.
     expect(optionNames()).toEqual([
-      "新規 Claude セッション | New Claude Session",
-      "新規 Codex セッション | New Codex Session",
-      "新規 Cursor セッション | New Cursor Session · Cursor — 処理中と応答待ちのみ",
-      "Codex セッション: Fix the login flow | Codex Session · 2 時間前 · feature/128-wip",
-      "Claude セッション: Write the README | Claude Session · 3 日前",
+      "新しいエージェント: Claude",
+      "新しいエージェント: Codex",
+      "新しいエージェント: Cursor",
+      "Codex セッション: Fix the login flow | 2 時間前 · feature/128-wip",
+      "Claude セッション: Write the README | 3 日前",
     ]);
   });
 
@@ -305,7 +335,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     });
     fireEvent.click(session, { metaKey: true });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "request_create_agent",
+      type: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "codex",
       resume: "thread-1",
@@ -349,7 +379,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     mount(
       vi.fn((_place: unknown, profileId: string) =>
         profileId === "codex"
-          ? Promise.reject(new Error("codex app-server ended: boom"))
+          ? Promise.reject(new Refusal("codex app-server ended: boom"))
           : Promise.resolve([
               {
                 id: "s-1",
@@ -363,7 +393,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     expect(
       await screen.findByText(/codex app-server ended: boom/u),
     ).toBeInTheDocument();
-    expect(row(/^新規 Codex セッション/u)).toBeInTheDocument();
+    expect(row(/^新しいエージェント: Codex/u)).toBeInTheDocument();
     expect(row(/^Claude セッション: Write the README/u)).toBeInTheDocument();
   });
 });

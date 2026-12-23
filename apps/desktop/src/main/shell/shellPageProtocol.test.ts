@@ -8,16 +8,16 @@
  * cannot write into is refused rather than served as it is.
  */
 
+import { contentTypeOf } from "../contentTypes.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { ShellPalette } from "../../ipc/palette.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-const { served, chromeStyleSheet, CONTENT_TYPES } = await import(
-	"./shellPageProtocol.js"
-);
+const { served, chromeStyleSheet } = await import("./shellPageProtocol.js");
+const { DEVHUB_THEMES } = await import("../../model/themes/devhubThemes.js");
+const { shellPaletteOfTheme } = await import("../../model/themes/theme.js");
 const { chromeVariables } = await import("../../model/windowLayout.js");
 
 const PAGE = `<!doctype html>
@@ -42,9 +42,9 @@ describe("the page as it is served", () => {
 	});
 
 	it("carries it beside the palette with one", () => {
-		const html = served(PAGE, {
-			base: "dark",
-		} as ShellPalette);
+		const theme = DEVHUB_THEMES[0];
+		if (theme === undefined) throw new Error("DevHub has no theme");
+		const html = served(PAGE, shellPaletteOfTheme(theme));
 		expect(html).toContain(chromeStyleSheet());
 		expect(html).toContain('<style id="devhub-palette">');
 		expect(html).toContain('<html data-window-material="none" lang="en">');
@@ -83,6 +83,6 @@ describe("the files a page loads", () => {
 		);
 		expect(loaded).toContain(".webp");
 		for (const kind of new Set(loaded))
-			expect(CONTENT_TYPES[kind], kind).toBeDefined();
+			expect(contentTypeOf(`x${kind}`), kind).toBeDefined();
 	});
 });

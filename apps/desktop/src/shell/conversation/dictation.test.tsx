@@ -37,14 +37,13 @@ import {
   it,
   vi,
 } from "vitest";
-import type { VoiceApi, VoiceStatus, VoiceUpdate } from "../../ipc/voice";
+import type { VoiceApi, VoiceStatus } from "../../ipc/voice";
 import { EMPTY_SESSION } from "../../model/conversation";
 import {
   concatenate,
   dictationFailure,
   downsample,
   insertDictation,
-  isDictationKey,
   DICTATION_UNAVAILABLE_TITLE,
   level,
   MICROPHONE_OPEN_MS,
@@ -57,9 +56,13 @@ import {
   savedLanguage,
   VOICE_FAILED_TITLE,
 } from "./dictation";
-import { FALLBACK_ERROR, toAppError } from "../failure";
-import { draw, fakeActions, installResizeObserver } from "./surfaceTestKit";
-import { transcriptOf } from "./transcriptFixtures";
+import { toAppError } from "../failure";
+import { namedFailure } from "../../model/failure";
+import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue";
+import { hostPlatform } from "../../model/keyNotation";
+import { draw, fakeActions, installResizeObserver } from "./surface.testKit";
+import { foldedTranscript } from "./transcripts.fixture";
+import { Refusal } from "../../model/refusal";
 
 describe("the recording, as Whisper reads it", () => {
   it("brings 48 kHz down to 16 kHz, averaging each interval", () => {
@@ -140,23 +143,6 @@ describe("where the words land", () => {
 });
 
 describe("the shortcut and the language", () => {
-  const key = (init: Partial<Parameters<typeof isDictationKey>[0]>) =>
-    isDictationKey({
-      code: "KeyM",
-      metaKey: true,
-      shiftKey: true,
-      altKey: false,
-      ctrlKey: false,
-      ...init,
-    });
-
-  it("is ⌘⇧M by its physical key, and nothing else", () => {
-    expect(key({})).toBe(true);
-    expect(key({ shiftKey: false })).toBe(false);
-    expect(key({ altKey: true })).toBe(false);
-    expect(key({ code: "KeyN" })).toBe(false);
-  });
-
   it("cycles Japanese, English, Auto", () => {
     expect(nextLanguage("auto")).toBe("ja");
     expect(nextLanguage("ja")).toBe("en");
@@ -274,29 +260,28 @@ function hear(samples: number) {
   );
 }
 
-type UpdateListener = (session: number, update: VoiceUpdate) => void;
+type UpdateListener = Parameters<VoiceApi["onUpdate"]>[0];
+type StatusListener = Parameters<VoiceApi["onStatus"]>[0];
 let updateListener: UpdateListener | undefined;
 
 /** Main's answer to the running dictation, as it would send it. */
 function update(committed: string, tentative = "") {
-  act(() => updateListener?.(7, { committed, tentative }));
+  act(() => updateListener?.({ session: 7, update: { committed, tentative } }));
 }
 
 function fakeVoice(overrides: Partial<VoiceApi> = {}): VoiceApi {
   updateListener = undefined;
   return {
-    status: vi.fn(() => Promise.resolve({ available: true as const })),
-    onStatus: vi.fn(() => () => undefined),
-    setUp: vi.fn(() => Promise.resolve({ ok: true as const, value: true })),
-    requestMicrophone: vi.fn(() =>
-      Promise.resolve({ ok: true as const, value: true }),
-    ),
-    warm: vi.fn(() =>
-      Promise.resolve({ ok: true as const, value: true as const }),
-    ),
-    begin: vi.fn(() => Promise.resolve({ ok: true as const, value: 7 })),
+    onStatus: vi.fn((listener: StatusListener) => {
+      listener({ available: true });
+      return () => undefined;
+    }),
+    setUp: vi.fn(() => Promise.resolve(true)),
+    requestMicrophone: vi.fn(() => Promise.resolve(true)),
+    warm: vi.fn(() => Promise.resolve()),
+    begin: vi.fn(() => Promise.resolve(7)),
     audio: vi.fn(),
-    end: vi.fn(() => Promise.resolve({ ok: true as const, value: "直して" })),
+    end: vi.fn(() => Promise.resolve("直して")),
     cancel: vi.fn(),
     onUpdate: vi.fn((listener: UpdateListener) => {
       updateListener = listener;
@@ -308,7 +293,7 @@ function fakeVoice(overrides: Partial<VoiceApi> = {}): VoiceApi {
   };
 }
 
-const READY = transcriptOf([
+const READY = foldedTranscript([
   { type: "session", session: EMPTY_SESSION },
   { type: "state", state: { phase: "ready", turn: "none" } },
 ]);
@@ -335,11 +320,13 @@ describe("dictating in the composer", () => {
 
   it("says why when this build has no recogniser, and again when pressed", async () => {
     const voice = fakeVoice({
-      status: () =>
-        Promise.resolve({
+      onStatus: (listener) => {
+        listener({
           available: false as const,
           reason: "No recogniser.",
-        }),
+        });
+        return () => undefined;
+      },
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
@@ -359,12 +346,14 @@ describe("dictating in the composer", () => {
 
   it("turns voice input on from a press while it is off, recording nothing", async () => {
     const voice = fakeVoice({
-      status: () =>
-        Promise.resolve({
+      onStatus: (listener) => {
+        listener({
           available: false as const,
           reason: "音声入力はオフです。",
           step: { kind: "enable" as const },
-        }),
+        });
+        return () => undefined;
+      },
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
@@ -382,14 +371,13 @@ describe("dictating in the composer", () => {
   it("shows the download's progress, then dictates once main says the model is ready", async () => {
     let push: ((status: VoiceStatus) => void) | undefined;
     const voice = fakeVoice({
-      status: () =>
-        Promise.resolve({
+      onStatus: (listener) => {
+        push = listener;
+        listener({
           available: false as const,
           reason: "音声入力はオフです。",
           step: { kind: "enable" as const },
-        }),
-      onStatus: (listener) => {
-        push = listener;
+        });
         return () => undefined;
       },
     });
@@ -404,8 +392,8 @@ describe("dictating in the composer", () => {
         reason: "ダウンロードしています…",
         step: {
           kind: "downloading",
-          received: 233_000_000,
-          total: 466_000_000,
+          received: 233 * 1024 * 1024,
+          total: 466 * 1024 * 1024,
         },
       }),
     );
@@ -422,14 +410,13 @@ describe("dictating in the composer", () => {
   it("offers a retry under the composer when the download it started fails", async () => {
     let push: ((status: VoiceStatus) => void) | undefined;
     const voice = fakeVoice({
-      status: () =>
-        Promise.resolve({
+      onStatus: (listener) => {
+        push = listener;
+        listener({
           available: false as const,
           reason: "モデルがまだありません。",
           step: { kind: "download" as const },
-        }),
-      onStatus: (listener) => {
-        push = listener;
+        });
         return () => undefined;
       },
     });
@@ -453,7 +440,7 @@ describe("dictating in the composer", () => {
   });
 
   it("shows the press at once, and keeps what it hears until main has opened the session", async () => {
-    const begun = held<{ ok: true; value: number }>();
+    const begun = held<number>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -473,7 +460,7 @@ describe("dictating in the composer", () => {
     hear(12000);
     hear(6000);
     expect(voice.audio).not.toHaveBeenCalled();
-    await act(async () => begun.resolve({ ok: true, value: 7 }));
+    await act(async () => begun.resolve(7));
     expect(voice.audio).toHaveBeenCalledTimes(1);
     expect(vi.mocked(voice.audio).mock.calls[0]![0]).toBe(7);
     expect(vi.mocked(voice.audio).mock.calls[0]![1].byteLength).toBe(12000);
@@ -488,7 +475,7 @@ describe("dictating in the composer", () => {
   it("spins, saying what it waits on, until the microphone and the recogniser are both live", async () => {
     const opened = held<unknown>();
     openMicrophone = () => opened.promise;
-    const warmed = held<{ ok: true; value: true }>();
+    const warmed = held<void>();
     const voice = fakeVoice({ warm: vi.fn(() => warmed.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -498,7 +485,7 @@ describe("dictating in the composer", () => {
     expect(opening).toHaveAttribute("aria-busy", "true");
     expect(opening).toHaveAttribute("data-waiting", "microphone");
     expect(opening.getAttribute("title")).toMatch(/^マイクを起動中…/);
-    expect(opening.querySelector(".mac-spinner")).not.toBeNull();
+    expect(opening).toHaveAttribute("data-busy");
     // The microphone is open; the recogniser is still loading: it records
     // into the buffer, draws what it hears, and still spins.
     await act(async () => opened.resolve(stream));
@@ -512,20 +499,22 @@ describe("dictating in the composer", () => {
     );
     hear(12000);
     // Live: the recording look, no spinner.
-    await act(async () => warmed.resolve({ ok: true, value: true }));
+    await act(async () => warmed.resolve());
     expect(recording).not.toHaveAttribute("data-waiting");
     expect(recording).not.toHaveAttribute("aria-busy");
-    expect(recording.querySelector(".mac-spinner")).toBe(null);
+    expect(recording).not.toHaveAttribute("data-busy");
     expect(recording.getAttribute("title")).toMatch(/^音声入力を停止/);
   });
 
   it("says so when the recogniser cannot start, and closes the microphone", async () => {
     const voice = fakeVoice({
       warm: vi.fn(() =>
-        Promise.resolve({
-          ok: false as const,
-          reason: "The recogniser stopped (exit code 1).",
-        }),
+        Promise.reject(
+          new Refusal(
+            "The recogniser stopped (exit code 1).",
+            "音声認識モデルを読み込めませんでした。",
+          ),
+        ),
       ),
     });
     const actions = fakeActions({ voice });
@@ -536,7 +525,9 @@ describe("dictating in the composer", () => {
       vi.mocked(actions.reportFailure).mock.calls[0]![0],
     );
     expect(reported.summary).toBe(VOICE_FAILED_TITLE);
-    expect(reported.detail).toBe("The recogniser stopped (exit code 1).");
+    expect(reported.detail).toBe("音声認識モデルを読み込めませんでした。");
+    expect(reported.technical).toContain("exit code 1");
+    expect(actions.reportFailure).toHaveBeenCalledTimes(1);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
         "data-phase",
@@ -548,7 +539,7 @@ describe("dictating in the composer", () => {
   });
 
   it("ends a recording stopped before main answered, with all it heard", async () => {
-    const begun = held<{ ok: true; value: number }>();
+    const begun = held<number>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
@@ -556,7 +547,7 @@ describe("dictating in the composer", () => {
     hear(4800);
     fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     expect(voice.end).not.toHaveBeenCalled();
-    await act(async () => begun.resolve({ ok: true, value: 7 }));
+    await act(async () => begun.resolve(7));
     await waitFor(() => expect(composer().value).toBe("直して"));
     expect(vi.mocked(voice.audio).mock.calls[0]![1].byteLength).toBe(3200);
     expect(voice.end).toHaveBeenCalledWith(7);
@@ -598,7 +589,8 @@ describe("dictating in the composer", () => {
         vi.mocked(actions.reportFailure).mock.calls[0]![0],
       );
       expect(reported.summary).toBe(VOICE_FAILED_TITLE);
-      expect(reported.detail).toMatch(/did not open within 10 seconds/);
+      expect(reported.detail).toMatch(/^マイクを開けませんでした。/u);
+      expect(reported.technical).toMatch(/did not open within 10 seconds/);
       expect(voice.cancel).toHaveBeenCalledWith(7);
       expect(contextsOpen).toBe(0);
       expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
@@ -655,12 +647,7 @@ describe("dictating in the composer", () => {
 
   it("puts committed words in as they come, shows tentative ones, and keeps what is typed meanwhile", async () => {
     const voice = fakeVoice({
-      end: vi.fn(() =>
-        Promise.resolve({
-          ok: true as const,
-          value: "Fix the bug in the parser.",
-        }),
-      ),
+      end: vi.fn(() => Promise.resolve("Fix the bug in the parser.")),
     });
     draw(READY, fakeActions({ voice }));
     fireEvent.change(composer(), { target: { value: "Note: " } });
@@ -692,10 +679,15 @@ describe("dictating in the composer", () => {
 
   it("starts and stops on ⌘⇧M", async () => {
     const voice = fakeVoice({
-      end: vi.fn(() => Promise.resolve({ ok: true as const, value: "hello" })),
+      end: vi.fn(() => Promise.resolve("hello")),
     });
     draw(READY, fakeActions({ voice }));
-    const shortcut = { code: "KeyM", key: "M", metaKey: true, shiftKey: true };
+    const shortcut = {
+      code: "KeyM",
+      key: "M",
+      shiftKey: true,
+      ...(hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true }),
+    };
     fireEvent.keyDown(composer(), shortcut);
     await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
@@ -707,7 +699,7 @@ describe("dictating in the composer", () => {
     const voice = fakeVoice();
     const actions = fakeActions({ voice });
     draw(
-      transcriptOf([
+      foldedTranscript([
         { type: "session", session: EMPTY_SESSION },
         { type: "state", state: { phase: "ready", turn: "running" } },
       ]),
@@ -726,8 +718,7 @@ describe("dictating in the composer", () => {
 
   it("hands a refused microphone to the page's root", async () => {
     const voice = fakeVoice({
-      requestMicrophone: () =>
-        Promise.resolve({ ok: false as const, reason: "Not allowed." }),
+      requestMicrophone: () => Promise.resolve(false),
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
@@ -737,7 +728,7 @@ describe("dictating in the composer", () => {
       vi.mocked(actions.reportFailure).mock.calls[0]![0],
     );
     expect(reported.summary).toBe(MICROPHONE_DENIED_TITLE);
-    expect(reported.detail).toBe("Not allowed.");
+    expect(reported.detail).toContain("マイクを開けませんでした。");
     expect(reported.actions).toEqual(["open_microphone_settings"]);
     expect(screen.getByRole("button", { name: "音声入力" })).toBeEnabled();
   });
@@ -836,10 +827,10 @@ describe("how a dictation failure reads", () => {
     const error = toAppError(dictationFailure("open", denied));
     expect(error.summary).toBe(MICROPHONE_DENIED_TITLE);
     expect(error.summary).not.toMatch(/native app shell/);
-    expect(error.detail).toContain("Permission denied");
-    expect(error.detail).toContain(
-      "マイクを開けませんでした: Permission denied。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
+    expect(error.detail).toBe(
+      "マイクを開けませんでした。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
     );
+    expect(error.technical).toContain("Permission denied");
     expect(error.actions).toEqual(["open_microphone_settings"]);
   });
 
@@ -848,29 +839,29 @@ describe("how a dictation failure reads", () => {
     busy.name = "NotReadableError";
     const open = toAppError(dictationFailure("open", busy));
     expect(open.summary).toBe(VOICE_FAILED_TITLE);
-    expect(open.detail).toBe("マイクを開けませんでした: Device in use");
+    expect(open.detail).toMatch(/^マイクを開けませんでした。/u);
+    expect(open.detail).not.toContain("Device in use");
+    expect(open.technical).toContain("Device in use");
     expect(open.actions).toEqual([]);
     const heard = toAppError(
-      dictationFailure("transcribe", new Error("whisper exited 1")),
+      dictationFailure(
+        "transcribe",
+        new Refusal("認識エンジンが終了しました。"),
+      ),
     );
     expect(heard.summary).toBe(VOICE_FAILED_TITLE);
-    expect(heard.detail).toBe("whisper exited 1");
+    expect(heard.detail).toBe("認識エンジンが終了しました。");
     expect(heard.actions).toEqual([]);
   });
 
-  it("reads a failure main worded by its words, not its wire", () => {
+  it("reads what main did not expect as its one sentence, its words kept apart", () => {
     const remote = new Error(
-      `Error invoking remote method 'devhub:voice:end': Error: ${JSON.stringify(
-        {
-          ...FALLBACK_ERROR,
-          summary: "DevHub's devhub:voice:end request failed.",
-          detail: "only the Conversations and Agents pages dictate",
-        },
-      )}`,
+      `Error invoking remote method 'devhub:voice:end': NamedFailure: ${
+        namedFailure(new Error("no page dictates")).message
+      }`,
     );
     const heard = toAppError(dictationFailure("transcribe", remote));
-    expect(heard.detail).toBe(
-      "DevHub's devhub:voice:end request failed. only the Conversations and Agents pages dictate",
-    );
+    expect(heard.detail).toBe(APP_ERROR_SUMMARY.unexpected_failure);
+    expect(heard.technical).toContain("no page dictates");
   });
 });

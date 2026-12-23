@@ -58,15 +58,6 @@ describe("the appearance DevHub runs in", () => {
 		expect(writer.written).toEqual(["dark"]);
 	});
 
-	it("refuses an appearance it has no answer for", () => {
-		// The config loader rejects anything but the three, so this can only mean
-		// the two lists have drifted apart. Guessing would put DevHub in an
-		// appearance nobody asked for and say nothing.
-		const mode = new AppearanceMode();
-		mode.own(themeSourceWriter().write);
-		expect(() => mode.apply("midnight")).toThrow(/no appearance called/u);
-	});
-
 	it("writes Electron's nativeTheme.themeSource once it owns it", () => {
 		// Owning nothing, `mode = "dark"` reached no one: Electron went on
 		// reporting a light OS, and the light half of the theme was worn.

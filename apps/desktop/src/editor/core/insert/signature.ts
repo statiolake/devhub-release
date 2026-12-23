@@ -1,5 +1,5 @@
 /**
- * Signature help (`docs/editor-extensions.md` "Floats"):
+ * Signature help (`docs/language-servers.md` "Signature help"):
  * insert `<C-s>` (on the Mac; on Windows and Linux `<C-s>` is the GUI
  * write, `actions/gui.ts`) and `<M-i>` show it in a float above the cursor; a server's trigger
  * character typed asks for it, and while it shows every character typed
@@ -9,8 +9,9 @@
  * table).
  */
 
-import type { SignatureHelp } from "../languageFeatures";
-import { defineHook, defineInsertAction, onMac } from "../registry";
+import type { SignatureHelp } from "../../../model/languageRequests";
+import { onMac } from "../entryKeys";
+import { defineHook, defineInsertAction } from "../registry";
 
 export const signatureHelp = defineInsertAction({
   id: "signatureHelp",

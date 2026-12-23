@@ -1,9 +1,9 @@
 /**
- * `TextBuffer`: the only way the engine reads or changes text. Frozen by F1.
+ * `TextBuffer`: the only way the engine reads or changes text.
  *
  * It is a slice of Monaco's `ITextModel`, with the same names and the same
  * semantics (`docs/editor.md` "Text and positions"): there is no text buffer
- * of DevHub's own. `MonacoBuffer` (F7) passes it through to the model;
+ * of DevHub's own. `MonacoBuffer` passes it through to the model;
  * `StringBuffer` (`stringBuffer.ts`) is the vitest double. One contract
  * suite (`bufferContract.suite.ts`) runs against both, and what it checks is
  * what this interface promises:

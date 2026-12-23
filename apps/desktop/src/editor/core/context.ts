@@ -1,10 +1,8 @@
 /**
- * What a feature file may use (`docs/editor.md` "The registries"). Frozen
- * by F4, with what F5 (insert sessions, undo, `.`), F6 (registers) and F8
- * (`ChangeContext.session`, the session port) add.
+ * What a feature file may use (`docs/editor.md` "The registries").
  *
  * Every registry entry runs with one of these contexts, made for one
- * command by the executor (`execute.ts`):
+ * command by the executor (`run.ts`):
  *
  * - `CommandContext`: what every command has. It reads; it never edits.
  * - `MotionContext`, `TextObjectContext`: for motions and text objects.
@@ -20,27 +18,37 @@
  * A feature never reaches past these: no engine, no Monaco, no page.
  */
 
-import type { Schema } from "../../model/schema";
+import type {
+  ShellOutcome,
+  ShellRequest,
+  ShellResult,
+} from "../../model/shellRequest";
+import type { LspStanding } from "../../model/languageServerStanding";
+import type { GitLines } from "./gitLines";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { SettingSource } from "../../model/settingCommands";
-import type { SettingScope } from "../../model/settingLayers";
+import type {
+  SettingDeclaration,
+  SettingScope,
+  SettingValue,
+} from "../../model/settingLayers";
 import type { Lines } from "./buffer";
+import type { FileRef } from "../../model/workspaceFile";
+import type { Diagnostic } from "../../model/languageRequests";
 import type {
   CompletionMenu,
-  Diagnostic,
-  FileRef,
   SignaturePopup,
   InlineSuggestions,
   Language,
   Floats,
-  Pickers,
+  PickerPort,
   Prompts,
   LanguageFeatures,
   WorkspaceEdits,
 } from "./languageFeatures";
 import type { Gravity } from "./cursors";
 import type { Forced, ObjectKind } from "./parser";
-import type { JumpLocation, Pending } from "./pending";
+import type { JumpLocation, PendingAnswer } from "./pending";
 import type {
   BufferId,
   Cursor,
@@ -50,11 +58,12 @@ import type {
   Pos,
   Range,
   RegisterValue,
+  VisualMode,
 } from "./types";
 import type { Registers } from "./registers";
 import type { InsertLogItem } from "./repeat";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
-import type { Session, Step, WindowId } from "../session/model";
+import type { Session, SessionStep, WindowId } from "../session/model";
 import type { TreeTabs } from "../session/treeTabs";
 
 // ---- reading ------------------------------------------------------------------
@@ -84,7 +93,7 @@ export interface TextLines extends Lines {
 
 // ---- options and state -----------------------------------------------------------
 
-export type OptionValue = boolean | number | string;
+export type OptionValue = SettingValue;
 
 /**
  * An option, as `defineOption` returns it: pass it to `ctx.option` to read
@@ -92,19 +101,9 @@ export type OptionValue = boolean | number | string;
  */
 export interface OptionRef<T extends OptionValue> {
   readonly kind: "option";
-  readonly name: EditorSettingKey;
+  readonly key: EditorSettingKey;
   /** Only here for the type: never read. */
   readonly __type?: T;
-}
-
-/** An option as `:set` sees it (`OptionsPort`): the entry's own fields. */
-/** A setting as `:set` sees it (`OptionsPort`): its declaration. */
-export interface OptionInfo {
-  readonly name: string;
-  readonly default: OptionValue;
-  readonly schema: Schema;
-  readonly scopes: readonly SettingScope[];
-  readonly description: string;
 }
 
 /**
@@ -114,9 +113,9 @@ export interface OptionInfo {
  */
 export interface OptionsPort {
   /** The setting a key is, or `undefined`. */
-  find(name: string): OptionInfo | undefined;
+  find(name: string): SettingDeclaration | undefined;
   /** Every setting, in definition order. */
-  list(): readonly OptionInfo[];
+  list(): readonly SettingDeclaration[];
   /** The value in effect, where it comes from, and the buffer's language for a language source. */
   resolve(name: string): {
     readonly value: OptionValue;
@@ -126,8 +125,8 @@ export interface OptionsPort {
   /**
    * Set it at a scope it admits, or drop the value there (`undefined`):
    * why not, or `undefined`. A global value, and a value for the buffer's
-   * language, is the run-time one, told to main (every page and the shell
-   * share it).
+   * language, is this run's, asked of main, whose it is for every page,
+   * and in effect here at once.
    */
   set(
     name: string,
@@ -205,7 +204,7 @@ export interface MotionResult {
    * motion answers there itself, as `gd` searches text); when several
    * cursors defer, the primary's is waited for and the rest cancelled.
    */
-  readonly defer?: Pending<JumpLocation>;
+  readonly defer?: PendingAnswer<JumpLocation>;
 }
 
 /**
@@ -219,12 +218,6 @@ export type TypedRange =
       readonly type: "line";
       readonly startLine: number;
       readonly endLine: number;
-      /**
-       * A characterwise text object that spans whole lines (`i{`), which `d`
-       * takes as lines but `c` as characters: no indent is kept (Vim's
-       * `op_delete` makes only a delete linewise).
-       */
-      readonly charwise?: true;
     }
   | {
       readonly type: "block";
@@ -240,6 +233,12 @@ export type TypedRange =
 export type OperatorTarget = TypedRange & {
   /** The index in `ctx.cursors.cursors` of the cursor it came from (the first, when merged). */
   readonly cursor: number;
+  /**
+   * Where the cursor stands at its start. Lines have the column of the
+   * cursor, the motion's landing or the selection's end on the first of
+   * them (`yy`, `yk`, `Vjy`), and column 1 for a text object (`yip`).
+   */
+  readonly start: Pos;
   /** The motion that made it (its id), if a motion did: `cw`, `d`'s linewise rule. */
   readonly motion?: string;
   /** `v` `V` `<C-v>` typed before its motion or text object (`dvj`, `dvip`). */
@@ -299,11 +298,13 @@ export interface CommandContext {
   readonly language: Language;
   /** What the buffer's language servers offer; none without a server. */
   readonly features: LanguageFeatures;
+  /** What git says of the buffer's lines (`gitLines.ts`). */
+  readonly gitLines: GitLines;
   /** The page's float (`K`'s hover, diagnostics, signature help). */
   readonly floats: Floats;
   /** The page's pickers (`gO`'s symbols, `<D-e>`'s files). */
-  readonly pickers: Pickers;
-  /** DevHub's quick pick (`grn`'s name, `gra`'s actions). */
+  readonly pickers: PickerPort;
+  /** DevHub's quick pick (`rename`'s name, `codeAction`'s actions). */
   readonly prompts: Prompts;
 }
 
@@ -326,7 +327,7 @@ export interface TextObjectContext extends MotionContext {
  * has the text after. A function of the text after (`Placement`) answers in
  * the coordinates after.
  */
-export type Place =
+export type AfterChange =
   | Pos
   | {
       readonly head: Pos;
@@ -334,7 +335,7 @@ export type Place =
       readonly wantX?: number | "eol";
     }
   | { readonly lineNumber: number; readonly x: number | "eol" };
-export type Placement = Place | ((after: AfterEdits) => Place);
+export type Placement = AfterChange | ((after: AfterEdits) => AfterChange);
 
 /** The text after the change, for placing cursors there. */
 export interface AfterEdits {
@@ -370,6 +371,11 @@ export interface InsertOptions {
   readonly beforeEach?: (ctx: InsertContext, repetition: number) => void;
 }
 
+export interface JumpOptions {
+  /** In a window of its own below, which it splits off. */
+  readonly split?: boolean;
+}
+
 export interface ChangeContext extends MotionContext {
   /** The registers (`registers.ts`): yanks and deletes into `ctx.register`, puts from it. */
   readonly registers: Registers;
@@ -400,9 +406,12 @@ export interface ChangeContext extends MotionContext {
    * commands after it, or a command running it (`:g`), take the question
    * back with an error.
    */
-  ask(question: Question, answer: (ctx: ExContext, key: Key) => void): boolean;
+  ask(
+    question: CommandQuestion,
+    answer: (ctx: ExContext, key: Key) => void,
+  ): boolean;
   /**
-   * Wait for `pending` (`docs/editor-extensions.md` "Async results"): `then`
+   * Wait for `pending` (`docs/language-servers.md` "Async results"): `then`
    * runs with its answer as a command of its own (on the text and cursors
    * as they are then: `ctx` is its context), its edits in this command's
    * undo step; it may wait again. Meanwhile keys typed are held and given
@@ -422,7 +431,7 @@ export interface ChangeContext extends MotionContext {
    * after it on its line has its wait taken back with the same error.
    */
   awaitResult<T>(
-    pending: Pending<T>,
+    pending: PendingAnswer<T>,
     then: (ctx: ExContext, value: T) => void,
     options: {
       readonly deadlineMs: number | "person";
@@ -443,7 +452,7 @@ export interface ChangeContext extends MotionContext {
    * the session has none), the jump list told. A container file opens as
    * one: its buffer is `on: "toolchain"`.
    */
-  jumpTo(to: JumpLocation): void;
+  jumpTo(to: JumpLocation, options?: JumpOptions): void;
   /**
    * The buffer may be changed: false for a read-only one (the session's
    * `readOnly`: a file that could not be read, a result list). Its edits,
@@ -460,7 +469,7 @@ export interface ChangeContext extends MotionContext {
    */
   runEx(line: string): boolean;
   /** Enter a visual mode, or leave one for normal mode. */
-  enterMode(mode: "normal" | "visual" | "visualLine" | "visualBlock"): void;
+  enterMode(mode: "normal" | VisualMode): void;
   /** Enter insert (or replace) mode at the cursors after the change. */
   startInsert(options?: InsertOptions): void;
   /**
@@ -488,6 +497,8 @@ export interface ChangeContext extends MotionContext {
       readonly noremap?: boolean;
     },
   ): boolean;
+  /** The `feedKeys` and `runEx` in `f`, one undo step (a macro and its count). */
+  oneUndoStep<T>(f: () => T): T;
   /** The register a macro is being recorded into (`q`), or `undefined`. */
   readonly recording: string | undefined;
   startRecording(register: string): void;
@@ -517,7 +528,7 @@ export interface SessionPort {
    * answer: keys typed meanwhile, and the rest of a macro, `:normal` or the
    * ex line, act on the window that results. False when it failed.
    */
-  apply(step: Step): boolean;
+  apply(step: SessionStep): boolean;
   /** The tree's tabs, as the page last heard them (`session/treeTabs.ts`). */
   tabs(): TreeTabs;
 }
@@ -532,8 +543,8 @@ export interface InsertContext extends CommandContext {
   placeCursor(index: number, at: Placement): void;
   /** All the cursors, replacing the set (the insert's cursor keys), as `ChangeContext.placeCursors`. */
   placeCursors(places: readonly Placement[], primary: number): void;
-  /** Close the undo step here and start another (`i_CTRL-W`, `i_CTRL-U`). */
-  breakUndo(): void;
+  /** The undo step ends here and another starts, before an edit (`i_CTRL-W`, a paste) or a cursor key's move, where the engine's one rule says it does (`Engine.breakUndo`). */
+  breakUndo(by: "edit" | "cursor"): void;
   /**
    * `i_CTRL-O`: normal mode for one command, then back to this insert (or
    * replace) mode, the same insert going on; `<Esc>` before the command is
@@ -579,7 +590,7 @@ export interface InsertContext extends CommandContext {
 export const MODIFIABLE_OFF = "E21: 読み取り専用のため変更できません";
 
 /** What a command asks (`ChangeContext.ask`). */
-export interface Question {
+export interface CommandQuestion {
   /** The question, in words (`Replace with`). */
   readonly text: string;
   /** Text of the buffer's quoted in it, drawn monospace after `text` (the replacement). */
@@ -637,40 +648,6 @@ export interface ExCommand {
 }
 
 /**
- * One command for the shell (E6): `sh -c command` in the Workspace's
- * toolchain (its container, else its machine), in its folder, with `stdin` (a filter's lines, `:w !`'s text).
- */
-export interface ShellRequest {
-  readonly command: string;
-  readonly stdin?: string;
-  /** `:machine`: run on the Workspace's machine; otherwise in its toolchain. */
-  readonly machine?: true;
-  /**
-   * Where `%` put an absolute path of the machine into `command` (`start`
-   * and `end` its offsets), for the toolchain to name in its own words.
-   */
-  readonly paths?: readonly ShellPath[];
-}
-
-export interface ShellPath {
-  readonly start: number;
-  readonly end: number;
-}
-
-/** What a command printed (stdout and stderr, as written) and how it ended. */
-export interface ShellResult {
-  readonly output: string;
-  /** The exit code, or `null` when a signal ended it. */
-  readonly code: number | null;
-  readonly signal: string | null;
-}
-
-/** The host's answer: every request's result, or why there is none. */
-export type ShellOutcome =
-  | { readonly results: readonly ShellResult[] }
-  | { readonly error: string };
-
-/**
  * The shell as the editor's host gives it (`CreateEngine.shell`; the page's
  * is main's `main/editorHost/shell.ts`, the tests' a fake). `start` runs the
  * requests (at once, each its own process) and later calls `done` once,
@@ -688,44 +665,17 @@ export interface ShellHost {
   ): { cancel(): void };
 }
 
-/** One language server as `:lsp info` lists it: one per (name, root), or one not running. */
 /**
  * One server as it stands for a buffer (`LspInfoView`): every server a
- * host is given, of the buffer's language or not.
- *
- * - `running`, `starting`, `stopping`: its instance for the buffer's root;
- * - `stopped`: by `:lsp stop`, or its Workspace inactive;
- * - `failed`: it could not start (its program not found, its folder not
- *   trusted, its package not installed), or died past the restart rule;
- * - `installing`: DevHub is installing its package;
- * - `off`: withheld from the buffer by its `enabled_by` setting, or by its
- *   extension (`serving: false`);
- * - `none`: not given the buffer: not for its language, no root
- *   (`root_required`), the buffer not a file a server can read, ...
- *
- * `reason` says why it is not serving the buffer, said where that is
- * decided (the host's `LspClient`, the page's `syncHosts`).
+ * host is given, of the buffer's language or not. What the page decides
+ * itself (`HostDocuments`: a setting, a buffer no server can read) it says
+ * in the host's words.
  */
-export interface LspServerRow {
-  readonly name: string;
+export interface LspServerRow extends LspStanding {
   /** Which host runs it (`machine+toolchain`, `toolchain`, `ui`). */
   readonly host: string;
   /** Where it is declared: `settings`, or its extension's repository. */
   readonly from?: string;
-  readonly state:
-    | "running"
-    | "starting"
-    | "stopping"
-    | "stopped"
-    | "failed"
-    | "installing"
-    | "off"
-    | "none";
-  readonly reason?: string;
-  readonly root?: string;
-  readonly pid?: number;
-  readonly documents?: number;
-  readonly restarts?: number;
   /** It takes the buffer's language: the status item's servers are these. */
   readonly forLanguage: boolean;
   /** The notifications its part does not hear, each with why (`LspServerInfo.ignored`). */
@@ -742,10 +692,13 @@ export interface LspInfoView {
   readonly language: string;
   readonly rows: readonly LspServerRow[];
   /**
-   * What keeps servers away that would otherwise be rows: a host not
-   * connected, the settings file refused, an extension's server not run.
+   * What keeps servers away that would otherwise be rows, until somebody
+   * does something: a host down or lost, the settings file refused, an
+   * extension's server not run.
    */
   readonly problems: readonly string[];
+  /** What more servers are to come from by itself: a host starting. */
+  readonly waits: readonly string[];
 }
 
 /**
@@ -756,6 +709,8 @@ export interface LspInfoView {
 export interface LspHost {
   /** The current buffer's view: what the page holds now, never asked. */
   info(): LspInfoView;
+  /** Open Settings at the server to add for `language`. */
+  add(language: string): Promise<void>;
   /** The names restarted; `undefined`: every server. */
   restart(name: string | undefined): Promise<readonly string[]>;
   /** The names stopped; `undefined`: every server. */
@@ -850,6 +805,8 @@ export type HookEvent =
       readonly to: Mode;
       readonly operator?: string;
     }
+  /** An insert began, the line it opened (`o`) there: typing goes at the cursors. */
+  | { readonly type: "insertStart" }
   /**
    * The engine has handled one input (a key, an IME commit, a command
    * line, the cursors the view reported) without an error, a command or

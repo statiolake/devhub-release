@@ -12,6 +12,7 @@
  * line).
  */
 
+import { tabAt } from "../options/indent";
 import { defineAction, defineAlias } from "../registry";
 import { graphemeStart, nextGrapheme } from "../text";
 
@@ -98,12 +99,12 @@ export const deleteToEnd = defineAlias({
   to: "d$",
 });
 
-export const yankLine = defineAlias({
-  id: "yankLine",
-  title: "行をヤンク",
-  english: "Yank Line",
+export const yankToLineEnd = defineAlias({
+  id: "yankToLineEnd",
+  title: "行末までをヤンク",
+  english: "Yank to Line End",
   keys: ["Y"],
-  to: "yy",
+  to: "y$",
 });
 
 export const replaceChar = defineAction({
@@ -142,6 +143,13 @@ export const replaceChar = defineAction({
     }
     ranges.forEach((range, index) => {
       if (range === undefined) return;
+      let tabs = "";
+      if (typed === "\t") {
+        const at = range.startColumn - 1;
+        const before = ctx.buffer.getLineContent(range.lineNumber).slice(0, at);
+        for (let n = 0; n < count; n++)
+          tabs += tabAt(ctx, before + tabs, at + tabs.length);
+      }
       const edit = ctx.edit(
         {
           startLineNumber: range.lineNumber,
@@ -149,7 +157,7 @@ export const replaceChar = defineAction({
           endLineNumber: range.lineNumber,
           endColumn: range.endColumn,
         },
-        lineBreak ? "\n" : typed.repeat(count),
+        lineBreak ? "\n" : typed === "\t" ? tabs : typed.repeat(count),
       );
       ctx.placeCursor(index, (after) => {
         const end = after.rangeOf(edit);

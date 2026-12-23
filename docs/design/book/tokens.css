@@ -87,6 +87,8 @@
     transparent
   ); /* selected, where the keys are */
   --focus-ring: var(--accent);
+  --focus-mark: 2px solid var(--focus-ring);
+  --focus-mark-offset: -2px;
 
   --severity-error-wash: color-mix(
     in srgb,
@@ -129,11 +131,11 @@
      line under its tabs. Always beside the group's name, never alone.
      On the surface: 6.5, 5.6, 6.2, 5.9, 6.8, 7.1 (light); 7.3, 9.4, 8.2,
      9.5, 8.1, 9.2 (dark). */
-  --group-1: light-dark(#6a5988, #beaedf); /* violet */
-  --group-2: light-dark(#356d73, #8cc2c9); /* teal */
-  --group-3: light-dark(#845169, #dba5be); /* rose */
-  --group-4: light-dark(#5b6a40, #aebf94); /* olive */
-  --group-5: light-dark(#7f5a3c, #d6af90); /* brown */
+  --group-1: light-dark(#7b6b99, #d1c0f4); /* violet */
+  --group-2: light-dark(#255c62, #79b0b6); /* teal */
+  --group-3: light-dark(#95637a, #f0b8d1); /* rose */
+  --group-4: light-dark(#4a5931, #9bac81); /* olive */
+  --group-5: light-dark(#916c4e, #eac1a1); /* brown */
   --group-6: light-dark(#5b646f, #afb9c3); /* slate */
 
   /* ---------------------------------------------------------- elevation

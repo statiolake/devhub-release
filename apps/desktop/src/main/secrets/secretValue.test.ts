@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import { format, inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { maskOf } from "../../model/redactions.js";
+import { handedOut } from "./handedOut.js";
 import { SecretValue } from "./secretValue.js";
+import { isTestSupport } from "../../model/testSupport.testKit.js";
 
 const VALUE = "sk-test-DEVHUB-placed-secret";
 const MASK = maskOf(VALUE.length);
@@ -41,29 +43,36 @@ describe("a secret value", () => {
 		expect(value.reveal("program")).toBe(VALUE);
 	});
 
+	it("is masked from when it is made, wherever its text goes after", () => {
+		const text = "read-for-use-once";
+		expect(handedOut.masked(text)).toBe(text);
+		const one = new SecretValue(text);
+		expect(handedOut.masked(`got ${text}`)).toBe(`got ${maskOf(one.length)}`);
+	});
+
 	it("is never empty", () => {
 		expect(() => new SecretValue("")).toThrow("never empty");
 	});
 });
 
 describe("the code that reveals a value", () => {
-	/** Every source file under `src`, tests and test kits left out. */
+	/** Every source file under `src`, test support left out. */
 	function sources(directory: string): string[] {
 		return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
 			const path = join(directory, entry.name);
 			if (entry.isDirectory()) return sources(path);
 			if (!/\.(ts|tsx)$/u.test(entry.name)) return [];
-			if (/\.(test|testKit|suite)\.tsx?$/u.test(entry.name)) return [];
+			if (isTestSupport(entry.name)) return [];
 			return [path];
 		});
 	}
 
-	it("is the resolver's redaction, the delivery to a program (a launch's file, secrets exec's stdin), an extension's secrets.get, the browser's fill and ssh's askpass and agent", () => {
+	it("is the delivery to a program (a launch's file, secrets exec's stdin), an extension's secrets.get, the browser's fill and ssh's askpass and agent", () => {
 		const root = fileURLToPath(new URL("../../", import.meta.url));
 		const revealing = sources(root)
-			// A call with a `SecretUse`: other `reveal`s (a tree's, a page's) are not this.
+			// A call with a `SecretReader`: other `reveal`s (a tree's, a page's) are not this.
 			.filter((path) =>
-				/\.reveal\(\s*"(?:program|extension|redaction|fill|ssh)"/u.test(
+				/\.reveal\(\s*"(?:program|extension|fill|ssh)"/u.test(
 					readFileSync(path, "utf8"),
 				),
 			)
@@ -73,7 +82,6 @@ describe("the code that reveals a value", () => {
 			"main/browser/loginFill.ts",
 			"main/extensions/secrets.ts",
 			"main/secrets/exec.ts",
-			"main/secrets/resolver.ts",
 			"main/secrets/secretLaunch.ts",
 			"main/secrets/ssh/sshSecrets.ts",
 		]);

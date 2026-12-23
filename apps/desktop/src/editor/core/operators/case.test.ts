@@ -1,13 +1,12 @@
 /**
- * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator. Ported from
- * devhubVim's "gu gU g~ g? and their doubled forms" and the `~` cases of
- * "o O A I x r J". The motions are stand-ins under their exact ids.
+ * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator. The
+ * motions are stand-ins under their exact ids.
  */
 
 import { describe, expect, it } from "vitest";
 import type { MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 import type { Pos } from "../types";
 
 const wordForward = defineMotion({
@@ -97,6 +96,7 @@ describe("~", () => {
     vim("|aB").keys("~~").is("A|b");
     vim("|ab cd").keys("3~").is("AB |cd");
     vim("|ab").keys("5~").is("A|B");
+    vim("|a😀bc").keys("3~").is("A😀B|c");
     vim("|ab cd").keys("~.").is("AB| cd");
   });
 

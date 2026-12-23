@@ -3,13 +3,14 @@
 /**
  * Settings ▸ Extensions: every declared extension with its state; Install
  * shows what the version asks for and Allow lets it run; Update does the
- * same for a newer release and only then writes `version` into the draft;
- * a press always shows that it works, then its result or its refusal with
- * Retry.
+ * same for a newer release. A press asks main for one thing, and what is
+ * drawn is what main tells of it: that it works, then its result or its
+ * refusal with Retry. What main does of it is `main/extensions/presses.test.ts`'s.
  */
 
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -19,13 +20,17 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  ExtensionInstalledWire,
+  ExtensionPressedWire,
   ExtensionStatusWire,
   ExtensionsSettingsApi,
 } from "../ipc/extensions";
-import { ExtensionsGroup, mismatchWords, stateWords } from "./ExtensionsGroup";
+import {
+  extensionMismatch,
+  extensionStateWords,
+} from "../model/extensionStanding";
+import { ExtensionsGroup } from "./ExtensionsGroup";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
@@ -70,174 +75,202 @@ const row = (patch: Partial<ExtensionStatusWire>): ExtensionStatusWire => ({
   ...patch,
 });
 
-const installed = (tag: string): ExtensionInstalledWire => ({
-  repository: "me/docker.devhub",
-  tag,
-  title: "Docker",
-  asks: ASKS,
-});
+const DOCKER = "me/docker.devhub";
 
-function api(patch: Partial<ExtensionsSettingsApi>): ExtensionsSettingsApi {
+/** Main, as the window hears it: `tell` says how the extensions stand now. */
+function mainWith(
+  rows: readonly ExtensionStatusWire[],
+  pressed: Readonly<Record<string, ExtensionPressedWire>> = {},
+) {
+  const listeners = new Set<
+    Parameters<ExtensionsSettingsApi["onExtensions"]>[0]
+  >();
+  let wire = { rows, pressed };
+  const press = vi.fn<ExtensionsSettingsApi["press"]>(() => Promise.resolve());
+  const api: ExtensionsSettingsApi = {
+    onExtensions: (listener) => {
+      listeners.add(listener);
+      queueMicrotask(() => {
+        listener({ value: wire });
+      });
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    look: vi.fn(() => Promise.resolve()),
+    press,
+    putAway: vi.fn(() => Promise.resolve()),
+  };
   return {
-    status: () => Promise.resolve([row({})]),
-    install: () => Promise.reject(new Error("not expected")),
-    allow: () => Promise.reject(new Error("not expected")),
-    retry: () => Promise.reject(new Error("not expected")),
-    ...patch,
+    api,
+    press,
+    tell: (next: Partial<typeof wire>) => {
+      wire = { ...wire, ...next };
+      act(() => {
+        for (const listener of listeners) listener({ value: wire });
+      });
+    },
   };
 }
 
-/** A promise settled from outside, to see a press while it works. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
+/** The one extension's row, with what `rows` says of it: drawn, over `mainWith`. */
+function open(
+  patch: Partial<ExtensionStatusWire>,
+  pressed?: ExtensionPressedWire,
+) {
+  const main = mainWith(
+    [row(patch)],
+    pressed === undefined ? {} : { [DOCKER]: pressed },
+  );
+  const change = vi.fn();
+  const drawn = render(
+    <ExtensionsGroup config={config} change={change} api={main.api} />,
+  );
+  return { ...main, ...drawn, change };
 }
 
 describe("Settings ▸ Extensions", () => {
   it("says each state in words", () => {
-    expect(stateWords(row({ state: "not-installed" }))).toBe("未インストール");
+    expect(extensionStateWords(row({ state: "not-installed" }))).toBe(
+      "未インストール",
+    );
     expect(
-      stateWords(row({ state: "not-installed", installedTag: "v1.1.0" })),
+      extensionStateWords(
+        row({ state: "not-installed", installedTag: "v1.1.0" }),
+      ),
     ).toBe("v1.1.0 がインストール済み（設定では v1.2.0）");
-    expect(stateWords(row({ state: "not-allowed" }))).toBe(
+    expect(extensionStateWords(row({ state: "not-allowed" }))).toBe(
       "インストール済み・未許可のため実行されない",
     );
-    expect(stateWords(row({ runtime: { state: "running" } }))).toBe("実行中");
-    expect(stateWords(row({ runtime: { state: "failed" } }))).toBe("失敗");
-    expect(stateWords(row({ runtime: { state: "idle" } }))).toBe(
+    expect(extensionStateWords(row({ runtime: { state: "running" } }))).toBe(
+      "実行中",
+    );
+    expect(extensionStateWords(row({ runtime: { state: "failed" } }))).toBe(
+      "失敗",
+    );
+    expect(extensionStateWords(row({ runtime: { state: "idle" } }))).toBe(
       "インストール済み・許可済み・使ったときに起動",
     );
-    expect(stateWords(row({ activation: ["startup"] }))).toBe(
+    expect(extensionStateWords(row({ activation: ["startup"] }))).toBe(
       "インストール済み・許可済み・DevHub の起動時に起動",
     );
-    expect(stateWords(row({ activation: ["language:rust"] }))).toBe(
+    expect(extensionStateWords(row({ activation: ["language:rust"] }))).toBe(
       "インストール済み・許可済み・rust のファイルを開いたときに起動",
     );
-    expect(stateWords(row({ enabled: false }))).toBe(
+    expect(extensionStateWords(row({ enabled: false }))).toBe(
       "インストール済み・許可済み・オフ",
     );
   });
 
   it("says what does not match, and what its press will do", () => {
-    expect(mismatchWords(row({ state: "not-installed" }))).toEqual({
+    expect(extensionMismatch(row({ state: "not-installed" }))).toEqual({
+      needs: "install",
       chip: "未インストール",
       action: "v1.2.0 をインストールして許可",
     });
     expect(
-      mismatchWords(row({ state: "not-installed", installedTag: "v1.1.0" })),
+      extensionMismatch(
+        row({ state: "not-installed", installedTag: "v1.1.0" }),
+      ),
     ).toEqual({
+      needs: "install",
       chip: "版が異なる: v1.1.0 → v1.2.0",
       action: "v1.2.0 に更新して許可",
     });
-    expect(mismatchWords(row({ state: "not-allowed" }))).toEqual({
+    expect(extensionMismatch(row({ state: "not-allowed" }))).toEqual({
+      needs: "allow",
       chip: "許可が必要",
       action: "v1.2.0 を許可",
     });
-    expect(mismatchWords(row({ state: "damaged" }))).toEqual({
+    expect(extensionMismatch(row({ state: "damaged" }))).toEqual({
+      needs: "install",
       chip: "破損",
       action: "v1.2.0 を再インストールして許可",
     });
-    expect(mismatchWords(row({}))).toBeUndefined();
+    expect(extensionMismatch(row({}))).toBeUndefined();
   });
 
   it("asks nothing of a page: it is opened and closed as a pane", async () => {
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({ status: () => Promise.resolve([row({})]) })}
-      />,
-    );
+    open({});
     await screen.findByText(/使ったときに起動/u);
     expect(await card()).not.toHaveTextContent("ページの表示");
     expect(within(await card()).queryByRole("combobox")).toBeNull();
   });
 
   it("is the same card while main answers: its state line says it is reading, then the state", async () => {
-    const answer = deferred<readonly ExtensionStatusWire[]>();
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({ status: () => answer.promise })}
-      />,
-    );
-    expect(await card("me/docker.devhub")).toHaveTextContent(
+    open({});
+    expect(screen.getByRole("region", { name: DOCKER })).toHaveTextContent(
       "状態と権限を読み込み中…",
     );
-    answer.resolve([row({})]);
     await screen.findByText(/使ったときに起動/u);
     expect(await card()).not.toHaveTextContent("読み込み中");
   });
 
+  it("asks GitHub for newer releases as it opens", async () => {
+    const { api } = open({});
+    await card();
+    expect(api.look).toHaveBeenCalledTimes(1);
+  });
+
   it("installs on a press, shows what it asks for, and lets it run only on Allow", async () => {
-    const installing = deferred<ExtensionInstalledWire>();
-    const install = vi.fn(() => installing.promise);
-    const allow = vi.fn(() =>
-      Promise.resolve([row({ runtime: { state: "idle" } })]),
-    );
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({
-          status: () => Promise.resolve([row({ state: "not-installed" })]),
-          install,
-          allow,
-        })}
-      />,
-    );
+    const { press, tell } = open({ state: "not-installed" });
+    const install = { kind: "install", tag: "v1.2.0" } as const;
     expect(await card()).toHaveTextContent("未インストール");
     fireEvent.click(
       screen.getByRole("button", { name: "v1.2.0 をインストール" }),
     );
-    expect(install).toHaveBeenCalledWith("me/docker.devhub", "v1.2.0");
-    // Working, at once, and the button cannot be pressed twice.
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(press.mock.calls).toEqual([
+      [[{ repository: DOCKER, press: install }]],
+    ]);
+    // Working, and the button cannot be pressed twice.
+    tell({
+      pressed: {
+        [DOCKER]: { press: install, stands: "working", step: "install" },
+      },
+    });
+    expect(within(await card()).getByRole("status")).toHaveTextContent(
       "v1.2.0 をインストール中…",
     );
     expect(
       screen.getByRole("button", { name: "v1.2.0 をインストール" }),
     ).toBeDisabled();
-    installing.resolve(installed("v1.2.0"));
+    tell({
+      rows: [row({ state: "not-allowed", asks: ASKS })],
+      pressed: {
+        [DOCKER]: {
+          press: install,
+          stands: "asks",
+          title: "Docker",
+          asks: ASKS,
+        },
+      },
+    });
     const asks = await allowGroup("v1.2.0");
     expect(asks).toHaveTextContent("Docker v1.2.0 の要求:");
     expect(asks).toHaveTextContent("権限（machine 2）");
     expect(asks).toHaveTextContent("ワークスペースのマシンでコマンドを実行");
     expect(asks).toHaveTextContent("docker を実行");
-    expect(allow).not.toHaveBeenCalled();
+    expect(press).toHaveBeenCalledTimes(1);
     fireEvent.click(
       within(asks).getByRole("button", { name: "v1.2.0 を許可" }),
     );
-    expect(allow).toHaveBeenCalledWith("me/docker.devhub", "v1.2.0");
-    expect(
-      await within(await card()).findByText(
-        "インストール済み・許可済み・使ったときに起動",
-      ),
-    ).toBeInTheDocument();
+    expect(press).toHaveBeenLastCalledWith([
+      {
+        repository: DOCKER,
+        press: { kind: "allow", tag: "v1.2.0", newer: false },
+      },
+    ]);
+    tell({ rows: [row({ runtime: { state: "idle" } })], pressed: {} });
+    expect(await card()).toHaveTextContent(
+      "インストール済み・許可済み・使ったときに起動",
+    );
     expect(
       screen.queryByRole("group", { name: "Docker v1.2.0 の許可" }),
     ).not.toBeInTheDocument();
   });
 
   it("offers Allow for a version installed and not allowed, with what it asks for", async () => {
-    const allow = vi.fn(() => Promise.resolve([row({})]));
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({
-          status: () =>
-            Promise.resolve([row({ state: "not-allowed", asks: ASKS })]),
-          allow,
-        })}
-      />,
-    );
+    const { press } = open({ state: "not-allowed", asks: ASKS });
     const asks = await allowGroup("v1.2.0");
     expect(asks).toHaveTextContent("docker を実行");
     expect(
@@ -246,134 +279,86 @@ describe("Settings ▸ Extensions", () => {
     fireEvent.click(
       within(asks).getByRole("button", { name: "v1.2.0 を許可" }),
     );
-    await waitFor(() => {
-      expect(allow).toHaveBeenCalledWith("me/docker.devhub", "v1.2.0");
-    });
+    expect(press).toHaveBeenCalledWith([
+      {
+        repository: DOCKER,
+        press: { kind: "allow", tag: "v1.2.0", newer: false },
+      },
+    ]);
   });
 
-  it("updates to a newer release: installs it, and Allow writes the version to the draft", async () => {
-    const install = vi.fn(() => Promise.resolve(installed("v1.3.0")));
-    const allow = vi.fn(() => Promise.resolve([row({})]));
-    const update = vi.fn();
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={update}
-        api={api({
-          status: () => Promise.resolve([row({ available: "v1.3.0" })]),
-          install,
-          allow,
-        })}
-      />,
-    );
+  it("updates to a newer release: what is pressed says it is newer, installed and allowed", async () => {
+    const { press, tell, api, change } = open({ available: "v1.3.0" });
+    const install = { kind: "install", tag: "v1.3.0", newer: true } as const;
     await screen.findByText("v1.3.0 が利用可能");
     fireEvent.click(screen.getByRole("button", { name: "更新" }));
+    expect(press).toHaveBeenLastCalledWith([
+      { repository: DOCKER, press: install },
+    ]);
+    tell({
+      pressed: {
+        [DOCKER]: {
+          press: install,
+          stands: "asks",
+          title: "Docker",
+          asks: ASKS,
+        },
+      },
+    });
     const asks = await allowGroup("v1.3.0");
-    expect(install).toHaveBeenCalledWith("me/docker.devhub", "v1.3.0");
-    expect(update).not.toHaveBeenCalled();
+    expect(asks).toHaveTextContent('version = "v1.3.0"');
+    fireEvent.click(within(asks).getByRole("button", { name: "今はしない" }));
+    expect(api.putAway).toHaveBeenCalledWith(DOCKER);
     fireEvent.click(
       within(asks).getByRole("button", { name: "v1.3.0 を許可" }),
     );
-    await waitFor(() => {
-      expect(update).toHaveBeenCalled();
-    });
-    expect(allow).toHaveBeenCalledWith("me/docker.devhub", "v1.3.0");
-    const next = (update.mock.calls[0] as [typeof config])[0];
-    expect(next.extensions["me/docker.devhub"]?.version).toBe("v1.3.0");
+    expect(press).toHaveBeenLastCalledWith([
+      {
+        repository: DOCKER,
+        press: { kind: "allow", tag: "v1.3.0", newer: true },
+      },
+    ]);
+    // The settings are main's to write, with the rest of the press.
+    expect(change).not.toHaveBeenCalled();
   });
 
   it("offers Update to a declared version other than the one installed", async () => {
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({
-          status: () =>
-            Promise.resolve([
-              row({ state: "not-installed", installedTag: "v1.1.0" }),
-            ]),
-        })}
-      />,
-    );
+    open({ state: "not-installed", installedTag: "v1.1.0" });
     expect(
       await screen.findByRole("button", { name: "v1.2.0 に更新" }),
     ).toBeInTheDocument();
   });
 
-  it("says why an install was refused, and Retry presses it again", async () => {
-    const install = vi
-      .fn<ExtensionsSettingsApi["install"]>()
-      .mockRejectedValueOnce(new Error("the tag was moved"))
-      .mockResolvedValueOnce(installed("v1.2.0"));
-    const update = vi.fn();
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={update}
-        api={api({
-          status: () => Promise.resolve([row({ state: "not-installed" })]),
-          install,
-        })}
-      />,
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "v1.2.0 をインストール" }),
+  it("says why a press was refused, however long ago the window was opened, and Retry presses it again", async () => {
+    const install = { kind: "install", tag: "v1.2.0" } as const;
+    const { press } = open(
+      { state: "not-installed" },
+      { press: install, stands: "failed", reason: "the tag was moved" },
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "the tag was moved",
     );
-    expect(update).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "再試行" }));
-    expect(await allowGroup("v1.2.0")).toHaveTextContent(
-      "Docker v1.2.0 の要求:",
-    );
-    expect(install).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(press).toHaveBeenCalledWith([
+      { repository: DOCKER, press: install },
+    ]);
   });
 
   it("shows a failed part's reason, and Retry starts it again", async () => {
-    const retry = vi.fn(() =>
-      Promise.resolve([row({ runtime: { state: "running" } })]),
-    );
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({
-          status: () =>
-            Promise.resolve([
-              row({
-                runtime: {
-                  state: "failed",
-                  message: "the machine part exited 1",
-                },
-              }),
-            ]),
-          retry,
-        })}
-      />,
-    );
+    const { press } = open({
+      runtime: { state: "failed", message: "the machine part exited 1" },
+    });
     expect(
       await screen.findByText("the machine part exited 1"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "再試行" }));
-    expect(retry).toHaveBeenCalledWith("me/docker.devhub");
-    expect(await within(await card()).findByText("実行中")).toBeInTheDocument();
+    expect(press).toHaveBeenCalledWith([
+      { repository: DOCKER, press: { kind: "restart" } },
+    ]);
   });
 
   it("lists the manifest's problems with the person's settings", async () => {
-    render(
-      <ExtensionsGroup
-        config={config}
-        update={vi.fn()}
-        api={api({
-          status: () =>
-            Promise.resolve([
-              row({ problems: ["settings.interval: not an integer"] }),
-            ]),
-        })}
-      />,
-    );
+    open({ problems: ["settings.interval: not an integer"] });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "settings.interval",
     );
@@ -388,9 +373,7 @@ describe("the Settings window's Extensions screen", () => {
       <SettingsApp
         client={{
           ...client,
-          extensions: api({
-            status: () => Promise.resolve([row({ state: "not-installed" })]),
-          }),
+          extensions: mainWith([row({ state: "not-installed" })]).api,
           subscribeSection: (listener) => {
             show = listener;
             return () => undefined;
@@ -484,18 +467,17 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     render(
       <ExtensionsGroup
         config={bare}
-        update={vi.fn()}
-        api={api({
-          status: () =>
-            Promise.resolve([
-              row({
-                repository: "me/bare.devhub",
-                title: undefined,
-                version: "v1.0.0",
-                state: "not-installed",
-              }),
-            ]),
-        })}
+        change={vi.fn()}
+        api={
+          mainWith([
+            row({
+              repository: "me/bare.devhub",
+              title: undefined,
+              version: "v1.0.0",
+              state: "not-installed",
+            }),
+          ]).api
+        }
       />,
     );
     await card("me/bare.devhub");
@@ -509,65 +491,21 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     );
   });
 
-  /**
-   * The rows as main has them, each press changing them as main would:
-   * Install leaves a version waiting on Allow, Allow makes it installed.
-   */
-  function stateful(fail?: string) {
-    let current = rows();
-    const change = (name: string, patch: Partial<ExtensionStatusWire>) => {
-      current = current.map((one) =>
-        one.repository === name ? { ...one, ...patch } : one,
-      );
-    };
-    const order: string[] = [];
-    const installing = deferred<ExtensionInstalledWire>();
-    const install = vi.fn((name: string, tag: string) => {
-      order.push(`install ${name} ${tag}`);
-      const done = () => {
-        change(name, {
-          state: "not-allowed",
-          installedTag: undefined,
-          asks: ASKS,
-        });
-        return { ...installed(tag), repository: name };
-      };
-      return name === "me/new.devhub"
-        ? installing.promise.then(done)
-        : Promise.resolve(done());
-    });
-    const allow = vi.fn((name: string, tag: string) => {
-      order.push(`allow ${name} ${tag}`);
-      if (name === fail) {
-        return Promise.reject(new Error(`${tag} asks for more than before`));
-      }
-      change(name, { state: "installed" });
-      return Promise.resolve(current);
-    });
-    return {
-      order,
-      installing,
-      install,
-      allow,
-      status: () => Promise.resolve(current),
-    };
-  }
+  /** `rows`, with `name` installed and allowed. */
+  const installedIn = (of: readonly ExtensionStatusWire[], name: string) =>
+    of.map((one) =>
+      one.repository === name
+        ? { ...one, state: "installed" as const, installedTag: undefined }
+        : one,
+    );
 
   const all = () =>
     screen.getByRole("button", { name: "すべてインストール／更新" });
 
   it("lists them first with what is wrong and what the press does, and Install / update all installs and allows each in turn, in place", async () => {
-    const main = stateful("me/old.devhub");
+    const main = mainWith(rows());
     const { container } = render(
-      <ExtensionsGroup
-        config={three}
-        update={vi.fn()}
-        api={api({
-          status: main.status,
-          install: main.install,
-          allow: main.allow,
-        })}
-      />,
+      <ExtensionsGroup config={three} change={vi.fn()} api={main.api} />,
     );
     await card("New");
     const block = container.querySelector("[data-extension-sync]")!;
@@ -607,10 +545,35 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       container.querySelector('[data-not-in-settings="me/stray.devhub"]'),
     ).toHaveTextContent("v3.0.0: 設定になし");
     // Nothing is installed or allowed before the press, and it can be pressed.
-    expect(main.install).not.toHaveBeenCalled();
-    expect(main.allow).not.toHaveBeenCalled();
+    expect(main.press).not.toHaveBeenCalled();
     expect(all()).toBeEnabled();
     fireEvent.click(all());
+    // One act: these, at the versions that are on screen.
+    const match = (tag: string) => ({ kind: "match" as const, tag });
+    expect(main.press.mock.calls).toEqual([
+      [
+        [
+          { repository: "me/new.devhub", press: match("v0.9.0") },
+          { repository: "me/old.devhub", press: match("v0.9.0") },
+          { repository: "me/waits.devhub", press: match("v2.0.0") },
+        ],
+      ],
+    ]);
+    const waiting = (tag: string) => ({
+      press: match(tag),
+      stands: "waiting" as const,
+    });
+    main.tell({
+      pressed: {
+        "me/new.devhub": {
+          press: match("v0.9.0"),
+          stands: "working",
+          step: "install",
+        },
+        "me/old.devhub": waiting("v0.9.0"),
+        "me/waits.devhub": waiting("v2.0.0"),
+      },
+    });
     const first = container.querySelector('[data-sync-item="me/new.devhub"]')!;
     expect(first).toHaveTextContent("v0.9.0 をインストール中…");
     expect(
@@ -620,18 +583,41 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     expect(all()).toBeDisabled();
     expect(all()).toHaveAccessibleDescription(/処理中/u);
     expect(block).toHaveTextContent("（1 / 3 件目）");
-    main.installing.resolve(installed("v0.9.0"));
-    await waitFor(() => {
-      expect(all()).toBeEnabled();
+    // One done is said for as long as the others go on.
+    main.tell({
+      rows: installedIn(rows(), "me/new.devhub"),
+      pressed: {
+        "me/new.devhub": { press: match("v0.9.0"), stands: "done" },
+        "me/old.devhub": {
+          press: match("v0.9.0"),
+          stands: "failed",
+          reason: "v0.9.0 asks for more than before",
+        },
+        "me/waits.devhub": {
+          press: match("v2.0.0"),
+          stands: "working",
+          step: "allow",
+        },
+      },
     });
-    // In order; one installed already is allowed alone.
-    expect(main.order).toEqual([
-      "install me/new.devhub v0.9.0",
-      "allow me/new.devhub v0.9.0",
-      "install me/old.devhub v0.9.0",
-      "allow me/old.devhub v0.9.0",
-      "allow me/waits.devhub v2.0.0",
-    ]);
+    expect(
+      container.querySelector('[data-sync-item="me/new.devhub"]'),
+    ).toHaveTextContent("v0.9.0 をインストールして許可しました");
+    expect(block).toHaveTextContent("（3 / 3 件目）");
+    main.tell({
+      rows: installedIn(
+        installedIn(rows(), "me/new.devhub"),
+        "me/waits.devhub",
+      ),
+      pressed: {
+        "me/old.devhub": {
+          press: match("v0.9.0"),
+          stands: "failed",
+          reason: "v0.9.0 asks for more than before",
+        },
+      },
+    });
+    expect(all()).toBeEnabled();
     // Level-triggered: what matches now is gone from the block; what failed
     // stays, as it is now, with its sentence.
     await waitFor(() => {
@@ -642,7 +628,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       ).toEqual(["me/old.devhub"]);
     });
     const old = container.querySelector('[data-sync-item="me/old.devhub"]')!;
-    expect(old).toHaveTextContent("許可が必要");
+    expect(old).toHaveTextContent("版が異なる");
     expect(old).toHaveTextContent("v0.9.0 asks for more than before");
     expect(block).toHaveTextContent(
       "settings.toml の指定と異なる拡張機能が 1 件あります",
@@ -652,64 +638,27 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     );
   });
 
-  it("is gone once everything matches, not left with what it was pressed on", async () => {
-    const main = stateful();
+  it("follows the rows, not the press: a change from elsewhere takes a row out of the block, and the last takes the block", async () => {
+    const main = mainWith(rows());
     const { container } = render(
-      <ExtensionsGroup
-        config={three}
-        update={vi.fn()}
-        api={api({
-          status: main.status,
-          install: main.install,
-          allow: main.allow,
-        })}
-      />,
+      <ExtensionsGroup config={three} change={vi.fn()} api={main.api} />,
     );
     await card("New");
-    fireEvent.click(all());
-    main.installing.resolve(installed("v0.9.0"));
-    await waitFor(() => {
-      expect(
-        container.querySelector("[data-extension-sync]"),
-      ).not.toBeInTheDocument();
-    });
+    let now: readonly ExtensionStatusWire[] = rows();
+    expect(container.querySelectorAll("[data-sync-item]")).toHaveLength(3);
+    now = installedIn(now, "me/new.devhub");
+    main.tell({ rows: now });
+    expect(container.querySelectorAll("[data-sync-item]")).toHaveLength(2);
+    for (const name of ["me/old.devhub", "me/waits.devhub"])
+      now = installedIn(now, name);
+    main.tell({ rows: now });
     expect(
-      screen.queryByRole("button", { name: "すべてインストール／更新" }),
+      container.querySelector("[data-extension-sync]"),
     ).not.toBeInTheDocument();
   });
 
-  it("follows the rows, not the press: a change from elsewhere takes a row out of the block", async () => {
-    let current = rows();
-    const status = vi.fn(() => Promise.resolve(current));
-    const { container, rerender } = render(
-      <ExtensionsGroup
-        config={three}
-        saved={three.extensions}
-        update={vi.fn()}
-        api={api({ status })}
-      />,
-    );
-    await card("New");
-    expect(container.querySelectorAll("[data-sync-item]")).toHaveLength(3);
-    // Installed and allowed elsewhere; the window reads the rows again.
-    current = current.map((one) =>
-      one.repository === "me/new.devhub" ? { ...one, state: "installed" } : one,
-    );
-    rerender(
-      <ExtensionsGroup
-        config={three}
-        saved={{ ...three.extensions }}
-        update={vi.fn()}
-        api={api({ status })}
-      />,
-    );
-    await waitFor(() => {
-      expect(container.querySelectorAll("[data-sync-item]")).toHaveLength(2);
-    });
-  });
-
   it("has no such list when everything matches", async () => {
-    render(<ExtensionsGroup config={config} update={vi.fn()} api={api({})} />);
+    open({});
     await screen.findByText(/使ったときに起動/u);
     expect(
       screen.queryByRole("button", { name: "すべてインストール／更新" }),

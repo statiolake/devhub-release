@@ -1,129 +1,72 @@
-/**
- * What DevHub asks GitHub, and what the answers can come to.
- *
- * Two subjects, because there are two ways this file talks to GitHub and they
- * fail differently. Asking `gh` for a token is a process that may not exist;
- * asking the API what a branch is about is a round trip that may be refused.
- *
- * The `gh` tests run a real `gh` off a real PATH rather than a mock, because
- * the whole distinction lives in how the process fails: a spawn that never
- * starts and a process that starts and exits non-zero are different events, and
- * a stub that resolves a value tests neither.
- */
+/** What GitHub says of a branch, a pull request and an Issue, and what the answers can come to. */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { parseGitHubItemUrl } from "../../model/github.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { errorWire, failureText } from "../../model/wire.js";
+import { errorWire, failureText } from "../../model/failure.js";
+import { bothRead } from "../../model/refusal.js";
 import {
+	branchStatusOf,
 	GRAPHQL_FLOOR_MS,
-	postGraphQl,
-	readBranchStatus,
-	resetBranchMemory,
-	readGitHubLogin,
-	readGitHubToken,
+	readBranchStatuses,
+	resetProjectScope,
 	readIssueLinkedBranch,
-	readIssueProjects,
 	readItemKinds,
-	resetProjectScopeMemory,
 	readPullRequestHead,
+	type BranchAnswer,
+	type BranchReference,
+	type BranchStatus,
 } from "./github.js";
-import {
-	GitHubUnavailable,
-	parseRateHeaders,
-	readGitHubApis,
-	resetGitHubCalls,
-} from "./githubHttp.js";
+import { GitHubUnavailable, resetGitHubBudgets } from "./githubHttp.js";
+import { GitHubItemKeeper, type ItemAsker } from "./githubItemKeeper.js";
 import { gitHubRest } from "./githubRest.js";
-import { rateVerdict } from "../../model/githubBudget.js";
+import { answers, reply } from "./gitHubAnswers.testKit.js";
 
-let directory: string;
+/** What is known of the items, by whoever looks at the branches. */
+let items: ItemAsker;
 
-/** A `gh` on PATH that behaves however this test needs it to. */
-async function fakeGh(script: string): Promise<void> {
-	const path = join(directory, "gh");
-	await writeFile(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+/** An answer, with how the branch stands by what is known then. */
+type Answered = BranchAnswer & { readonly status?: BranchStatus };
+
+function answered(one: BranchAnswer): Answered {
+	const known =
+		one.about === undefined ? undefined : branchStatusOf(one.about, items);
+	return known === undefined ? one : { ...one, status: known.status };
 }
 
-beforeEach(async () => {
-	directory = await mkdtemp(join(tmpdir(), "devhub-gh-"));
-});
+/** One look at `references`, in the groups its answers came in. */
+async function look(
+	references: readonly BranchReference[],
+	now = Date.now(),
+	trustedMs = GRAPHQL_FLOOR_MS,
+): Promise<readonly (readonly Answered[])[]> {
+	const groups: (readonly Answered[])[] = [];
+	for await (const answers of readBranchStatuses(references, "token", {
+		items,
+		now,
+		trustedMs,
+	}))
+		groups.push(answers.map(answered));
+	return groups;
+}
 
-afterEach(async () => {
-	await rm(directory, { recursive: true, force: true });
+/** What one look at one branch says of it, or its refusal. */
+async function readBranchStatus(
+	reference: BranchReference,
+	token: string,
+	now?: number,
+): Promise<BranchStatus> {
+	let last: Answered | undefined;
+	for await (const [answer] of readBranchStatuses([reference], token, {
+		items,
+		now,
+	}))
+		last = answered(answer!);
+	if (last?.failure !== undefined) throw last.failure;
+	return last!.status!;
+}
+
+afterEach(() => {
 	vi.unstubAllGlobals();
-});
-
-/**
- * "There is no token" used to cover both a `gh` that is not installed and a
- * `gh` that is installed and logged out. One answer meant one sentence, and the
- * sentence told a person with no GitHub CLI at all to run `gh auth login` —
- * advice that cannot work, for a reason that was never the reason.
- */
-describe("reading the GitHub token", () => {
-	it("is the token when `gh` is holding one", async () => {
-		await fakeGh('echo "gho_example"');
-		const result = await readGitHubToken({ PATH: directory });
-		expect(result).toEqual({ kind: "token", token: "gho_example" });
-	});
-
-	it("is `unauthenticated` when `gh` runs and declines", async () => {
-		// The logged-out case: `gh` is installed and exits non-zero. The fix is
-		// `gh auth login`, and this is the only outcome for which that is true.
-		await fakeGh("exit 1");
-		const result = await readGitHubToken({ PATH: directory });
-		expect(result).toEqual({ kind: "unauthenticated" });
-	});
-
-	it("is `unauthenticated` when `gh` succeeds but says nothing", async () => {
-		await fakeGh("exit 0");
-		const result = await readGitHubToken({ PATH: directory });
-		expect(result).toEqual({ kind: "unauthenticated" });
-	});
-
-	it("is `unrunnable`, naming PATH, when there is no `gh` to run", async () => {
-		// Not a logged-out `gh`: no `gh`. Telling this person to log in is the bug
-		// this outcome exists to prevent.
-		const result = await readGitHubToken({ PATH: directory });
-		expect(result).toEqual({
-			kind: "unrunnable",
-			reason: "there is no `gh` on DevHub's PATH",
-		});
-	});
-});
-
-/**
- * Who `gh` says this machine is.
- *
- * Two answers here rather than three: a page that wanted an owner and did not
- * get one has the same thing to do — say so, and ask for `owner/name` — whether
- * `gh` is missing or logged out. The *reason* still differs, because the reason
- * is what a person acts on, so it is carried rather than collapsed.
- */
-describe("reading who GitHub says this machine is", () => {
-	it("is the login when `gh` answers with one", async () => {
-		await fakeGh('echo "octocat"');
-		const result = await readGitHubLogin({ PATH: directory });
-		expect(result).toEqual({ kind: "login", login: "octocat" });
-	});
-
-	it("says to log in when `gh` runs and declines", async () => {
-		await fakeGh("exit 1");
-		const result = await readGitHubLogin({ PATH: directory });
-		expect(result).toEqual({
-			kind: "unknown",
-			reason: "`gh` is not signed in to GitHub — run `gh auth login`",
-		});
-	});
-
-	it("names PATH, not the login, when there is no `gh` to run", async () => {
-		const result = await readGitHubLogin({ PATH: directory });
-		expect(result).toEqual({
-			kind: "unknown",
-			reason: "there is no `gh` on DevHub's PATH",
-		});
-	});
 });
 
 const REFERENCE = {
@@ -145,73 +88,42 @@ const FORKED = {
 	issueNumber: 128,
 };
 
-/** GitHub's answer, as the one round trip returns it. */
-function answers(body: unknown, headers: Record<string, string> = {}) {
-	const fetchMock = vi.fn().mockResolvedValue({
-		ok: true,
-		status: 200,
-		headers: new Headers(headers),
-		json: () => Promise.resolve(body),
-	});
-	vi.stubGlobal("fetch", fetchMock);
-	return fetchMock;
-}
-
-/** One answer of the fake GitHub below. */
-function reply(
-	status: number,
-	body: unknown,
-	headers: Record<string, string> = {},
-) {
-	return {
-		ok: status >= 200 && status < 300,
-		status,
-		headers: new Headers(headers),
-		json: () => Promise.resolve(body),
-	};
-}
-
 /**
  * GitHub as a branch's read meets it: REST's pull requests of a head, its
  * Issue, and the head commit's check runs and status; GraphQL's details of
- * the chosen pull request (by number) and the Issue's Projects.
+ * the pull requests and the Issues' Projects, by node id.
  */
 function withPullRequests(
 	pulls: readonly ReturnType<typeof pullRequest>[],
 	issue: unknown = {
+		node_id: "I_128",
 		number: 128,
 		title: "Tidy",
 		state: "open",
-		html_url: "i",
+		html_url: "https://github.com/example/widget/issues/128",
 	},
 ) {
 	const fetchMock = vi.fn((url: string, init: { body?: string }) => {
 		if (url.endsWith("/graphql")) {
 			const sent = JSON.parse(init.body ?? "{}") as {
 				query: string;
-				variables: { number?: number };
+				variables: { ids: readonly string[] };
 			};
-			if (sent.query.includes("projectItems"))
-				return Promise.resolve(
-					reply(200, {
-						data: { repository: { issue: { projectItems: { nodes: [] } } } },
-					}),
-				);
-			const chosen = pulls.find((one) => one.number === sent.variables.number);
 			return Promise.resolve(
 				reply(200, {
 					data: {
-						repository: {
-							pullRequest:
-								chosen === undefined
-									? null
-									: {
-											number: chosen.number,
-											reviewDecision: chosen.reviewDecision,
-											reviewThreads: chosen.reviewThreads,
-											commits: chosen.commits,
-										},
-						},
+						nodes: sent.variables.ids.map((id) => {
+							if (sent.query.includes("projectItems"))
+								return { projectItems: { nodes: [] } };
+							const chosen = pulls.find((one) => one.rest.node_id === id);
+							return chosen === undefined
+								? null
+								: {
+										reviewDecision: chosen.reviewDecision,
+										reviewThreads: chosen.reviewThreads,
+										commits: chosen.commits,
+									};
+						}),
 					},
 				}),
 			);
@@ -275,8 +187,9 @@ function pullRequest(
 				? over.commits
 				: { nodes: [{ commit: { statusCheckRollup: null } }] },
 		rest: {
+			node_id: `PR_${String(number)}`,
 			number,
-			html_url: "p",
+			html_url: `https://github.com/example/widget/pull/${String(number)}`,
 			title: "Tidy the picker",
 			state: over.state ?? "open",
 			draft: over.draft ?? false,
@@ -296,8 +209,9 @@ function pullRequest(
 
 beforeEach(() => {
 	gitHubRest.reset();
-	resetBranchMemory();
-	resetProjectScopeMemory();
+	resetProjectScope();
+	items = new GitHubItemKeeper().asker(() => undefined);
+	resetGitHubBudgets();
 });
 
 /**
@@ -312,11 +226,17 @@ describe("the pull request a branch is about", () => {
 		withPullRequests([pullRequest({ number: 7 })]);
 		const status = await readBranchStatus(REFERENCE, "token");
 		expect(status.pullRequest).toEqual({
+			kind: "pull",
+			owner: "example",
+			repository: "widget",
 			number: 7,
-			url: "p",
+			nodeId: "PR_7",
 			title: "Tidy the picker",
 			state: "open",
-			conversations: { unresolved: 0, uncounted: 0 },
+			// Nobody asks a row's pull request what Projects it is on.
+			boards: [],
+			boardsUnread: "partial",
+			pull: { conversations: { unresolved: 0, uncounted: 0 } },
 		});
 	});
 
@@ -445,23 +365,52 @@ describe("GraphQL, on demand, for a branch", () => {
 
 	it("is not asked again while REST sees nothing move, and is after the floor", async () => {
 		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
-		await readBranchStatus(REFERENCE, "token", gitHubRest, 1_000);
+		await readBranchStatus(REFERENCE, "token", 1_000);
 		// Details and the Issue's Projects: two GraphQL requests.
 		expect(graphql(fetchMock)).toBe(2);
-		await readBranchStatus(REFERENCE, "token", gitHubRest, 61_000);
+		await readBranchStatus(REFERENCE, "token", 61_000);
 		expect(graphql(fetchMock)).toBe(2);
-		await readBranchStatus(
-			REFERENCE,
-			"token",
-			gitHubRest,
-			1_000 + GRAPHQL_FLOOR_MS,
-		);
+		await readBranchStatus(REFERENCE, "token", 1_000 + GRAPHQL_FLOOR_MS);
 		expect(graphql(fetchMock)).toBe(4);
+	});
+
+	it("is asked again sooner by whoever trusts it for less", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
+		await look([REFERENCE], 1_000);
+		await look([REFERENCE], 12_000, 10_000);
+		expect(graphql(fetchMock)).toBe(4);
+	});
+
+	it("is not asked for what another asker has read meanwhile", async () => {
+		const keeper = new GitHubItemKeeper();
+		items = keeper.asker(() => undefined);
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
+		await look([REFERENCE], 1_000);
+		keeper
+			.asker(() => undefined)
+			.learn([
+				{
+					item: parseGitHubItemUrl("https://github.com/example/widget/pull/7")!,
+					at: GRAPHQL_FLOOR_MS,
+					pull: {
+						conversations: { unresolved: 2, uncounted: 0 },
+						review: "approved",
+					},
+				},
+			]);
+		const [[answer]] = (await look([REFERENCE], 1_000 + GRAPHQL_FLOOR_MS)) as [
+			[Answered],
+		];
+		// The Issue's Projects are past the floor; the pull request is not.
+		expect(graphql(fetchMock)).toBe(3);
+		expect(answer.status?.pullRequest).toMatchObject({
+			pull: { review: "approved", conversations: { unresolved: 2 } },
+		});
 	});
 
 	it("is asked again when the head commit's checks move", async () => {
 		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
-		await readBranchStatus(REFERENCE, "token", gitHubRest, 1_000);
+		await readBranchStatus(REFERENCE, "token", 1_000);
 		const plain = fetchMock.getMockImplementation()!;
 		fetchMock.mockImplementation((url: string, init: { body?: string }) =>
 			/\/check-runs\?/u.test(url)
@@ -474,7 +423,7 @@ describe("GraphQL, on demand, for a branch", () => {
 					)
 				: plain(url, init),
 		);
-		await readBranchStatus(REFERENCE, "token", gitHubRest, 2_000);
+		await readBranchStatus(REFERENCE, "token", 2_000);
 		// The details again; the Issue did not move, so its Projects did not.
 		expect(graphql(fetchMock)).toBe(3);
 	});
@@ -504,7 +453,7 @@ function threads(resolved: readonly boolean[], totalCount = resolved.length) {
 }
 
 describe("the conversations in a branch's pull request", () => {
-	it("are asked of the chosen pull request by number, one page of threads", async () => {
+	it("are asked of the chosen pull request by its node id, one page of threads", async () => {
 		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
 		await readBranchStatus(REFERENCE, "token");
 		const details = fetchMock.mock.calls
@@ -513,14 +462,14 @@ describe("the conversations in a branch's pull request", () => {
 				(call) =>
 					JSON.parse((call[1] as { body: string }).body) as {
 						query: string;
-						variables: { threads: number; number: number };
+						variables: { ids: readonly string[] };
 					},
 			)
 			.find((one) => one.query.includes("reviewThreads"));
 		expect(details?.query).toMatch(
-			/reviewThreads\(first:\$threads\)\{ totalCount nodes\{ isResolved \} \}/,
+			/reviewThreads\(first:100\)\{ totalCount nodes\{ isResolved \} \}/,
 		);
-		expect(details?.variables).toMatchObject({ threads: 100, number: 7 });
+		expect(details?.variables).toEqual({ ids: ["PR_7"] });
 	});
 
 	it("counts the threads nobody has resolved", async () => {
@@ -528,14 +477,16 @@ describe("the conversations in a branch's pull request", () => {
 			pullRequest({ reviewThreads: threads([false, true, false, false]) }),
 		]);
 		expect(
-			(await readBranchStatus(REFERENCE, "token")).pullRequest?.conversations,
+			(await readBranchStatus(REFERENCE, "token")).pullRequest?.pull
+				?.conversations,
 		).toEqual({ unresolved: 3, uncounted: 0 });
 	});
 
 	it("is nought when every thread is resolved", async () => {
 		withPullRequests([pullRequest({ reviewThreads: threads([true, true]) })]);
 		expect(
-			(await readBranchStatus(REFERENCE, "token")).pullRequest?.conversations,
+			(await readBranchStatus(REFERENCE, "token")).pullRequest?.pull
+				?.conversations,
 		).toEqual({ unresolved: 0, uncounted: 0 });
 	});
 
@@ -549,7 +500,8 @@ describe("the conversations in a branch's pull request", () => {
 			}),
 		]);
 		expect(
-			(await readBranchStatus(REFERENCE, "token")).pullRequest?.conversations,
+			(await readBranchStatus(REFERENCE, "token")).pullRequest?.pull
+				?.conversations,
 		).toEqual({ unresolved: 10, uncounted: 150 });
 	});
 
@@ -563,7 +515,8 @@ describe("the conversations in a branch's pull request", () => {
 			}),
 		]);
 		expect(
-			(await readBranchStatus(REFERENCE, "token")).pullRequest?.conversations,
+			(await readBranchStatus(REFERENCE, "token")).pullRequest?.pull
+				?.conversations,
 		).toEqual({ unresolved: 1, uncounted: 1 });
 	});
 
@@ -578,7 +531,7 @@ describe("the conversations in a branch's pull request", () => {
 		]);
 		const chosen = (await readBranchStatus(REFERENCE, "token")).pullRequest;
 		expect(chosen?.number).toBe(4);
-		expect(chosen?.conversations.unresolved).toBe(1);
+		expect(chosen?.pull?.conversations.unresolved).toBe(1);
 	});
 
 	it("is a failure, not a nought, when GitHub leaves the threads out", async () => {
@@ -634,7 +587,8 @@ function rollup(
 describe("the CI of a branch's pull request", () => {
 	async function checksOf(commits: unknown) {
 		withPullRequests([pullRequest({ commits })]);
-		return (await readBranchStatus(REFERENCE, "token")).pullRequest?.checks;
+		return (await readBranchStatus(REFERENCE, "token")).pullRequest?.pull
+			?.checks;
 	}
 
 	it("is GitHub's rollup on the head commit", async () => {
@@ -645,7 +599,7 @@ describe("the CI of a branch's pull request", () => {
 			.map((call) => (call[1] as { body: string }).body);
 		expect(
 			queries.some((one) =>
-				one.includes("commits(last:1){ nodes{ commit{ statusCheckRollup{"),
+				one.includes("commits(last:1){ nodes{ commit{ oid statusCheckRollup{"),
 			),
 		).toBe(true);
 	});
@@ -788,7 +742,9 @@ describe("the Issue a branch names", () => {
 describe("the branch a pull request is from", () => {
 	const head = (over: Record<string, unknown>) =>
 		answers({
+			node_id: "PR_7",
 			number: 7,
+			title: "Tidy the picker",
 			state: "open",
 			merged_at: null,
 			head: { sha: "s", ref: "patch-1", repo: null },
@@ -849,7 +805,8 @@ describe("the branch a pull request is from", () => {
 			),
 		).toMatchObject({
 			code: "github_unavailable",
-			detail: expect.stringMatching(/did not say which branch/u) as string,
+			detail: expect.stringMatching(/どのブランチからのもの/u) as string,
+			technical: expect.stringMatching(/did not say which branch/u) as string,
 		});
 	});
 });
@@ -924,7 +881,7 @@ describe("a refusal", () => {
 			(error: unknown) => error,
 		);
 		expect(failureText(failure)).toBe(
-			"GitHub から取得できませんでした。GitHub answered 500 to /repos/example/widget/pulls.",
+			"GitHub から取得できませんでした。GitHub 側でエラーが起きています。 (GitHub answered 500 to /repos/example/widget/pulls.)",
 		);
 		expect(JSON.stringify(errorWire(failure))).not.toContain("secret-token");
 	});
@@ -943,39 +900,58 @@ async function drawnAs(settled: Promise<unknown>) {
 }
 
 describe("an Issue's Projects lanes", () => {
-	const ISSUE = { owner: "example", repository: "widget", number: 128 };
-
-	beforeEach(() => {
-		resetProjectScopeMemory();
-	});
+	/** The fake GitHub, with GraphQL's answer about Projects replaced. */
+	function withLanes(answer: (ids: readonly string[]) => unknown) {
+		const fetchMock = withPullRequests([]);
+		const plain = fetchMock.getMockImplementation()!;
+		const asked = vi.fn();
+		fetchMock.mockImplementation((url: string, init: { body?: string }) => {
+			if (!url.endsWith("/graphql")) return plain(url, init);
+			const { variables } = JSON.parse(init.body ?? "{}") as {
+				variables: { ids: readonly string[] };
+			};
+			asked(variables.ids);
+			return Promise.resolve(reply(200, answer(variables.ids)));
+		});
+		return asked;
+	}
+	const issueOf = async (now?: number) =>
+		(await readBranchStatus(REFERENCE, "token", now)).issue;
 
 	it("are read from projectItems", async () => {
-		answers({
+		withLanes(() => ({
 			data: {
-				repository: {
-					issue: {
+				nodes: [
+					{
 						projectItems: {
 							nodes: [
 								{
-									project: { title: "DevHub Roadmap" },
-									fieldValueByName: { name: "In Review", color: "YELLOW" },
+									project: {
+										number: 3,
+										title: "DevHub Roadmap",
+										owner: { login: "example" },
+									},
+									status: { name: "In Review", color: "YELLOW" },
 								},
 							],
 						},
 					},
-				},
+				],
 			},
-		});
-		expect(await readIssueProjects(ISSUE, "token")).toEqual({
-			lanes: [
-				{ project: "DevHub Roadmap", status: "In Review", color: "YELLOW" },
-			],
-		});
+		}));
+		expect((await issueOf())?.boards).toEqual([
+			{
+				ref: "example/3",
+				title: "DevHub Roadmap",
+				lane: "In Review",
+				color: "YELLOW",
+			},
+		]);
 	});
 
 	it("are quietly unreadable without read:project, and not asked again soon", async () => {
-		const fetchMock = answers({
-			data: { repository: { issue: null } },
+		const asked = withLanes(() => ({
+			data: { nodes: [null] },
 			errors: [
 				{
 					type: "INSUFFICIENT_SCOPES",
@@ -983,214 +959,239 @@ describe("an Issue's Projects lanes", () => {
 						"Your token has not been granted the required scopes: read:project",
 				},
 			],
-		});
-		expect(await readIssueProjects(ISSUE, "token", 1000)).toEqual({
-			unreadable: true,
-		});
-		expect(await readIssueProjects(ISSUE, "token", 2000)).toEqual({
-			unreadable: true,
-		});
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-	});
-
-	it("are nothing, not an error, when the request fails", async () => {
-		answers({ errors: [{ message: "API rate limit exceeded." }] });
-		expect(await readIssueProjects(ISSUE, "token")).toEqual({});
-	});
-});
-
-describe("postGraphQl", () => {
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.unstubAllGlobals();
-	});
-
-	it("fails, not hangs, when the answer's body stalls past the timeout", async () => {
-		vi.useFakeTimers();
-		vi.stubGlobal(
-			"fetch",
-			vi.fn((_url: string, init: { signal: AbortSignal }) =>
-				Promise.resolve({
-					ok: true,
-					status: 200,
-					headers: new Headers(),
-					json: () =>
-						new Promise((_resolve, reject) => {
-							init.signal.addEventListener("abort", () => {
-								reject(new Error("This operation was aborted"));
-							});
-						}),
-				}),
-			),
+		}));
+		expect((await issueOf(1_000))?.boardsUnread).toBe("unreadable");
+		expect((await issueOf(1_000 + GRAPHQL_FLOOR_MS))?.boardsUnread).toBe(
+			"unreadable",
 		);
-		const asked = postGraphQl({ query: "{}", variables: {} }, "token");
-		const failed = expect(asked).rejects.toThrow(/could not be read/u);
-		await vi.advanceTimersByTimeAsync(21_000);
-		await failed;
+		expect(asked).toHaveBeenCalledTimes(1);
 	});
 
-	it("says a 403 in GitHub's words: a secondary rate limit is not bad credentials", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				ok: false,
-				status: 403,
-				headers: new Headers({ "retry-after": "60" }),
-				json: () =>
-					Promise.resolve({
-						message: "You have exceeded a secondary rate limit.",
-					}),
-			}),
-		);
-		await expect(
-			postGraphQl({ query: "{}", variables: {} }, "token"),
-		).rejects.toThrow(
-			"GitHub answered 403: You have exceeded a secondary rate limit.",
-		);
-	});
-});
-
-describe("GitHub's rate-limit headers", () => {
-	afterEach(() => {
-		resetGitHubCalls();
-		vi.unstubAllGlobals();
-	});
-
-	it("parses the x-ratelimit-* headers (reset in epoch seconds) and retry-after", () => {
-		const seen = parseRateHeaders(
-			new Headers({
-				"x-ratelimit-limit": "5000",
-				"x-ratelimit-remaining": "4990",
-				"x-ratelimit-used": "10",
-				"x-ratelimit-reset": "1700000000",
-				"x-ratelimit-resource": "graphql",
-				"retry-after": "60",
-			}),
-			1_000,
-		);
-		expect(seen).toEqual({
-			rate: {
-				resource: "graphql",
-				limit: 5000,
-				remaining: 4990,
-				used: 10,
-				resetAt: 1_700_000_000_000,
-				readAt: 1_000,
-			},
-			retryAfterUntil: 61_000,
-		});
-		expect(parseRateHeaders(new Headers({ "retry-after": "30" }), 0)).toEqual({
-			retryAfterUntil: 30_000,
-		});
-		expect(parseRateHeaders(new Headers(), 0)).toEqual({});
-	});
-
-	it("keeps, per resource, what the last answers said, without a request of its own", async () => {
-		const fetchMock = answers(
-			{ data: {} },
-			{
-				"x-ratelimit-limit": "5000",
-				"x-ratelimit-remaining": "4000",
-				"x-ratelimit-used": "1000",
-				"x-ratelimit-reset": "4102444800",
-				"x-ratelimit-resource": "graphql",
-			},
-		);
-		await postGraphQl({ query: "{ viewer { login } }", variables: {} }, "t");
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(readGitHubApis(0).graphql.rates).toEqual([
-			{
-				resource: "graphql",
-				limit: 5000,
-				remaining: 4000,
-				used: 1000,
-				resetAt: 4_102_444_800_000,
-				readAt: expect.any(Number) as number,
-			},
-		]);
-		expect(readGitHubApis(0).graphql.lastOkAt).toEqual(expect.any(Number));
-	});
-
-	it("says every failure to the call log, a rate limit's as one", async () => {
-		const limit = {
-			"x-ratelimit-limit": "5000",
-			"x-ratelimit-remaining": "4000",
-			"x-ratelimit-used": "1000",
-			"x-ratelimit-reset": "4102444800",
-			"x-ratelimit-resource": "graphql",
-		};
-		answers({ data: {} }, limit);
-		await postGraphQl({ query: "{}", variables: {} }, "t");
-		const read = readGitHubApis(0).graphql;
-		expect(read.lastFailure).toBeUndefined();
-		// A secondary limit: 403, headers that still say 4,000 left.
-		vi.stubGlobal(
-			"fetch",
-			vi
-				.fn()
-				.mockResolvedValue(
-					reply(
-						403,
-						{ message: "You have exceeded a secondary rate limit." },
-						limit,
-					),
-				),
-		);
-		await expect(
-			postGraphQl({ query: "{}", variables: {} }, "t"),
-		).rejects.toThrow(/secondary rate limit/u);
-		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
-			reason: "GitHub answered 403: You have exceeded a secondary rate limit.",
-			rateLimited: true,
-		});
-		// GraphQL's own way: 200, `RATE_LIMITED` in the body.
-		answers({
+	it("leave the Issue itself standing when a limit refuses them, and the look says so", async () => {
+		withLanes(() => ({
 			data: null,
-			errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }],
-		});
-		await postGraphQl({ query: "{}", variables: {} }, "t");
-		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
-			reason: "GitHub: API rate limit exceeded",
-			rateLimited: true,
-		});
-		// The network: a failure, not a limit's; nothing of REST's moved.
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockRejectedValue(new Error("fetch failed")),
+			errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded." }],
+		}));
+		const [answers] = await look([REFERENCE]);
+		expect(answers?.[0]?.status?.issue?.number).toBe(128);
+		expect(answers?.[0]?.failure?.reason.message).toBe(
+			"GitHub: API rate limit exceeded.",
 		);
-		await expect(
-			postGraphQl({ query: "{}", variables: {} }, "t"),
-		).rejects.toThrow("fetch failed");
-		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
-			reason: "fetch failed",
-			rateLimited: false,
+	});
+});
+
+/** However many there are, they are one look: nobody waits for a next round. */
+describe("many branches at once", () => {
+	/** `count` branches of one repository, each with an Issue and a pull request. */
+	function branches(count: number): readonly BranchReference[] {
+		return Array.from({ length: count }, (_, at) => ({
+			owner: "example",
+			repository: "widget",
+			headOwner: "example",
+			branch: `feature/${String(at + 1)}-x`,
+			remoteBranch: `feature/${String(at + 1)}-x`,
+			issueNumber: at + 1,
+		}));
+	}
+
+	/** GitHub answering each of `branches` with pull request N+1000 and Issue N. */
+	function withBranches(
+		graphql?: (
+			ids: readonly string[],
+			query: string,
+		) => ReturnType<typeof reply> | undefined,
+	) {
+		const sent: { readonly query: string; readonly ids: readonly string[] }[] =
+			[];
+		const fetchMock = vi.fn((url: string, init: { body?: string }) => {
+			if (url.endsWith("/graphql")) {
+				const { query, variables } = JSON.parse(init.body ?? "{}") as {
+					query: string;
+					variables: { ids: readonly string[] };
+				};
+				sent.push({ query, ids: variables.ids });
+				return Promise.resolve(
+					graphql?.(variables.ids, query) ??
+						reply(200, { data: { nodes: variables.ids.map(details) } }),
+				);
+			}
+			const head = /head=example%3Afeature%2F(\d+)-x/u.exec(url)?.[1];
+			if (head !== undefined)
+				return Promise.resolve(
+					reply(200, [pullRequest({ number: 1000 + Number(head) }).rest]),
+				);
+			const issue = /\/issues\/(\d+)$/u.exec(url)?.[1];
+			if (issue !== undefined)
+				return Promise.resolve(
+					reply(200, {
+						node_id: `I_${issue}`,
+						number: Number(issue),
+						title: `Issue ${issue}`,
+						state: "open",
+						html_url: `https://github.com/example/widget/issues/${issue}`,
+					}),
+				);
+			return Promise.resolve(reply(200, {}));
 		});
-		expect(readGitHubApis(0).rest.lastFailure).toBeUndefined();
+		vi.stubGlobal("fetch", fetchMock);
+		return sent;
+	}
+	const details = (id: string) =>
+		id.startsWith("PR_")
+			? {
+					reviewDecision: "APPROVED",
+					reviewThreads: { totalCount: 0, nodes: [] },
+					commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+				}
+			: { projectItems: { nodes: [] } };
+
+	it("are all answered, ten to a GraphQL request for what each of the two kinds needs", async () => {
+		const sent = withBranches();
+		const answers = (await look(branches(40))).flat();
+		expect(answers).toHaveLength(40);
+		expect(
+			answers.every(
+				({ reference, status, failure }) =>
+					failure === undefined &&
+					status?.issue?.number === reference.issueNumber &&
+					status?.pullRequest?.number === 1000 + (reference.issueNumber ?? 0) &&
+					status.pullRequest.pull?.review === "approved",
+			),
+		).toBe(true);
+		expect(sent.map(({ ids }) => ids.length)).toEqual(
+			Array.from({ length: 8 }, () => 10),
+		);
 	});
 
-	it("reads a refusal that carried headers as of that moment: not stale by its own failure", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue(
-				reply(
-					502,
-					{ message: "Server Error" },
-					{
-						"x-ratelimit-limit": "5000",
-						"x-ratelimit-remaining": "4000",
-						"x-ratelimit-used": "1000",
-						"x-ratelimit-reset": "4102444800",
-						"x-ratelimit-resource": "graphql",
-					},
-				),
-			),
+	it.each([
+		["a failure of its own", () => reply(502, {})],
+		[
+			"an error that names none of them",
+			() =>
+				reply(200, {
+					data: null,
+					errors: [
+						{ message: "Something went wrong while executing your query." },
+					],
+				}),
+		],
+	])(
+		"are asked for one by one, at once, when GitHub gave up on them together with %s: only the one it cannot answer goes without",
+		async (_, ended) => {
+			// The third branch's pull request alone takes GitHub too long.
+			const sent = withBranches((ids) =>
+				ids.includes("PR_1003") ? ended() : undefined,
+			);
+			const answers = (await look(branches(12))).flat();
+			expect(
+				answers
+					.filter(({ status }) => status === undefined)
+					.map(({ reference }) => reference.issueNumber),
+			).toEqual([3]);
+			const pulls = sent
+				.map(({ ids }) => ids)
+				.filter(([first]) => first?.startsWith("PR_") === true);
+			// Ten, those ten each on its own, and the two left.
+			expect(pulls.map((ids) => ids.length)).toEqual([
+				10,
+				...Array.from({ length: 10 }, () => 1),
+				2,
+			]);
+		},
+	);
+
+	it("are not asked for one by one when GitHub refuses the token, or its limit is reached", async () => {
+		for (const refused of [
+			() => reply(401, {}),
+			() =>
+				reply(200, {
+					data: null,
+					errors: [{ type: "RATE_LIMITED", message: "Over." }],
+				}),
+		]) {
+			const sent = withBranches((_, query) =>
+				query.includes("reviewThreads") ? refused() : undefined,
+			);
+			await look(branches(3), Date.now(), 0);
+			expect(
+				sent.filter(({ query }) => query.includes("reviewThreads")),
+			).toHaveLength(1);
+		}
+	});
+
+	it("each say their own refusal: an error is of the node it names", async () => {
+		withBranches((ids, query) =>
+			query.includes("reviewThreads")
+				? reply(200, {
+						data: {
+							nodes: ids.map((id, at) => (at === 1 ? null : details(id))),
+						},
+						errors: [{ message: "Something went wrong.", path: ["nodes", 1] }],
+					})
+				: undefined,
 		);
-		await expect(
-			postGraphQl({ query: "{}", variables: {} }, "t"),
-		).rejects.toThrow("GitHub answered 502");
-		const api = readGitHubApis().graphql;
-		expect(api.lastFailure?.at).toBe(api.rates[0]?.readAt);
-		expect(rateVerdict(api, api.rates[0]!, Date.now()).kind).toBe("live");
+		const answers = (await look(branches(3))).flat();
+		expect(answers.map(({ status }) => status !== undefined)).toEqual([
+			true,
+			false,
+			true,
+		]);
+		expect(answers.map(({ failure }) => failure?.reason.message)).toEqual([
+			undefined,
+			"GitHub: Something went wrong.",
+			undefined,
+		]);
+	});
+
+	it("are answered in REST's part at once where nothing is due from GraphQL", async () => {
+		withBranches();
+		const [first, second] = branches(2);
+		await look([first!], 1_000);
+		const groups = await look([first!, second!], 2_000);
+		expect(
+			groups.map((group) => group.map(({ reference }) => reference.branch)),
+		).toEqual([[first!.branch], [second!.branch]]);
+	});
+
+	it("keep what was said of a pull request while GraphQL's limit holds it back, and say until when", async () => {
+		const reset = Math.floor(Date.now() / 1000) + 1800;
+		let limited = false;
+		const sent = withBranches(() =>
+			limited
+				? reply(
+						200,
+						{
+							data: null,
+							errors: [{ type: "RATE_LIMITED", message: "Over." }],
+						},
+						{
+							"x-ratelimit-limit": "5000",
+							"x-ratelimit-remaining": "0",
+							"x-ratelimit-used": "5000",
+							"x-ratelimit-reset": String(reset),
+							"x-ratelimit-resource": "graphql",
+						},
+					)
+				: undefined,
+		);
+		await look(branches(1));
+		limited = true;
+		const [held] = (await look(branches(1), Date.now(), 0)).flat();
+		expect(held?.status?.pullRequest?.pull?.review).toBe("approved");
+		expect(held?.failure?.until).toBe(reset * 1000);
+		// Until then GraphQL is not asked at all, and one with nothing known
+		// has nothing but the reason.
+		const before = sent.length;
+		const answers = (await look(branches(2), Date.now(), 0)).flat();
+		expect(sent).toHaveLength(before);
+		expect(answers.map(({ status }) => status !== undefined)).toEqual([
+			true,
+			false,
+		]);
+		expect(answers.map(({ failure }) => failure?.until)).toEqual([
+			reset * 1000,
+			reset * 1000,
+		]);
 	});
 });
 
@@ -1206,6 +1207,7 @@ describe("readItemKinds", () => {
 				changed: true,
 				known: false,
 				stamp: "s",
+				pages: 1,
 			});
 		});
 		return { get };
@@ -1220,8 +1222,10 @@ describe("readItemKinds", () => {
 		const rest = restOf({
 			1: { number: 1, title: "An Issue" },
 			2: { number: 2, title: "A pull request", pull_request: { url: "u" } },
-			3: new GitHubUnavailable("GitHub has no such Issue.", 404),
-			4: new GitHubUnavailable("Gone.", 410),
+			3: new GitHubUnavailable(bothRead("GitHub has no such Issue."), {
+				status: 404,
+			}),
+			4: new GitHubUnavailable(bothRead("Gone."), { status: 410 }),
 		});
 		expect(
 			await readItemKinds([at(1), at(2), at(3), at(4)], "t", rest),
@@ -1234,7 +1238,9 @@ describe("readItemKinds", () => {
 			readItemKinds(
 				[at(1)],
 				"t",
-				restOf({ 1: new GitHubUnavailable("rate limited", 403) }),
+				restOf({
+					1: new GitHubUnavailable(bothRead("rate limited"), { status: 403 }),
+				}),
 			),
 		).rejects.toThrow();
 		await expect(

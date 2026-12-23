@@ -1,3 +1,4 @@
+import { timeLength } from "./amounts.js";
 import type {
   RunningTask,
   ToolEntry,
@@ -115,7 +116,7 @@ export function transcriptSection(who: string, text: string): string {
       : text;
   return [
     "",
-    `## 直前のトランスクリプト (${who}、抜粋)`,
+    `## 直前の会話 (${who}、抜粋)`,
     "```text",
     tail.replace(/```/gu, "ʼʼʼ"),
     "```",
@@ -128,14 +129,14 @@ export const ACCOUNT_CALL_CHARS = 300;
 /**
  * What an agent did after the message at `asked`, to the end of its
  * conversation as read (`entries`): the account a report raised when a
- * ladder ran out carries for each agent it told (`lastWordsSection`,
- * statiolake/devhub#253). Every top-level entry after the message, in
- * order: what it was told since (`[user]` — a leader's instruction to a
- * member is part of what happened), its words (`[assistant]`), each call
- * it made on one line with how it went (`[tool]`: an agent acts through
- * its calls, so words alone do not say what it did), and a failure
- * (`[error]`, `[turn failed]`). Never cut at the next message: the account
- * runs to the moment it is read. Undefined: nothing after the message.
+ * ladder ran out carries for each agent it told (`lastWordsSection`).
+ * Every top-level entry after the message, in order: what it was told
+ * since (`[user]` — a leader's instruction to a member is part of what
+ * happened), its words (`[assistant]`), each call it made on one line with
+ * how it went (`[tool]`: an agent acts through its calls, so words alone
+ * do not say what it did), and a failure (`[error]`, `[turn failed]`).
+ * Never cut at the next message: the account runs to the moment it is
+ * read. Undefined: nothing after the message.
  */
 export function accountAfter(
   entries: readonly TranscriptEntry[],
@@ -158,12 +159,7 @@ export function accountAfter(
         return text === "" ? [] : [`[assistant] ${text}`];
       }
       case "tool": {
-        const input = isJsonObject(one.input) ? one.input : {};
-        const call = (
-          typeof input["command"] === "string" ? input["command"] : one.title
-        )
-          .trim()
-          .replace(/\s+/gu, " ");
+        const call = calledFor(one).trim().replace(/\s+/gu, " ");
         const failure =
           one.status === "failed"
             ? `: ${firstLine(toolErrorText(one) ?? "")}`.replace(/: $/u, "")
@@ -212,10 +208,6 @@ export function activityExcerpt(
       ? `${line.slice(0, ACTIVITY_FIELD_CHARS)}…`
       : line;
   };
-  const minutes = (ms: number): string =>
-    ms < 60_000
-      ? `${String(Math.round(ms / 1000))}s`
-      : `${String(Math.round(ms / 60_000))}min`;
   const main = entries
     .filter((one) => !("parent" in one) || one.parent === null)
     .slice(-ACTIVITY_ENTRIES);
@@ -231,11 +223,8 @@ export function activityExcerpt(
     }
     if (one.kind === "user") return [`[user] ${cut(one.text)}`];
     if (one.kind !== "tool") return [];
-    const input = isJsonObject(one.input) ? one.input : {};
-    const command =
-      typeof input["command"] === "string" ? input["command"] : one.title;
     const background =
-      one.background !== undefined || input["run_in_background"] === true;
+      one.background !== undefined || one.target?.background === true;
     const ran = runningFor(one);
     const output = (one.output ?? []).flatMap((part) =>
       part.kind === "command"
@@ -245,12 +234,12 @@ export function activityExcerpt(
           : [],
     )[0];
     return [
-      `[tool ${one.tool}] ${cut(command)} (${background ? "background" : "foreground"}, ${one.status}${one.status === "running" && ran !== undefined ? `, ${minutes(ran)}` : ""})${output === undefined || one.status === "running" ? "" : ` → ${cut(output)}`}`,
+      `[tool ${one.tool}] ${cut(calledFor(one))} (${background ? "background" : "foreground"}, ${one.status}${one.status === "running" && ran !== undefined ? `, ${timeLength(ran, { language: "en" })}` : ""})${output === undefined || one.status === "running" ? "" : ` → ${cut(output)}`}`,
     ];
   });
   const tasks = backgroundTasks.map(
     (task) =>
-      `- ${task.kind}: ${cut(task.title)}${task.startedAt === undefined ? "" : ` (${minutes(now - task.startedAt)})`}`,
+      `- ${task.kind}: ${cut(task.title)}${task.ended === true ? " (ended, the agent not told of it yet)" : task.startedAt === undefined ? "" : ` (${timeLength(now - task.startedAt, { language: "en" })})`}`,
   );
   if (lines.length === 0 && tasks.length === 0) return undefined;
   return [
@@ -261,8 +250,7 @@ export function activityExcerpt(
   ].join("\n");
 }
 
-function isJsonObject(
-  value: unknown,
-): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** What a call did, in a line: the command it ran, else its title. */
+function calledFor(call: ToolEntry): string {
+  return call.target?.as === "command" ? call.target.text : call.title;
 }

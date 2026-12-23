@@ -9,14 +9,18 @@
 
 import { posix } from "node:path";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
-import type { PathMachine as CanonicalMachine } from "../cli/canonical.js";
-import { machinePrefix, type FileKind } from "../runtime/runtime.js";
-import { NamedFailure, fileUncheckable } from "../../model/wire.js";
+import type { CanonicalMachine as CanonicalMachine } from "../cli/canonical.js";
+import { type FileKind } from "../runtime/runtime.js";
+import { machinePrefix, type MachineNames } from "../../model/machineName.js";
+import { failureText, NamedFailure } from "../../model/failure.js";
+import { fileUncheckable } from "../../model/wire.js";
+import { isWithin, pathBelow } from "../../model/pathWithin.js";
+import { stripSlashes } from "../../model/pathNames.js";
 
 /** As much of a machine as the answer needs. */
 export interface GoneMachine {
 	readonly stat: (path: string) => Promise<FileKind>;
-	readonly where: string;
+	readonly names: MachineNames;
 }
 
 /** How many other places are named at most. */
@@ -32,9 +36,7 @@ export async function notThereDetail(
 		readonly roots: readonly string[];
 	},
 ): Promise<string> {
-	const roots = [
-		...new Set(options.roots.map((one) => one.replace(/\/+$/u, ""))),
-	];
+	const roots = [...new Set(options.roots.map(stripSlashes))];
 	// The deepest folder above it that is there, and the first one under it
 	// that is not.
 	let missing = path;
@@ -44,7 +46,7 @@ export async function notThereDetail(
 		above = posix.dirname(above);
 	}
 	const lines = [
-		`${options.base === undefined ? "" : `${options.base} を起点に、`}${machinePrefix(machine.where)}${path} を探しました。`,
+		`${options.base === undefined ? "" : `${options.base} を起点に、`}${machinePrefix(machine.names)}${path} を探しました。`,
 	];
 	let suffix: string | undefined;
 	if (missing === path) {
@@ -52,9 +54,9 @@ export async function notThereDetail(
 			`フォルダ ${above} はありますが、ファイルがありません。リンクができた後に、名前が変わったか削除されたと考えられます。`,
 		);
 		const holder = roots
-			.filter((root) => path.startsWith(`${root}/`))
+			.filter((root) => path !== root && isWithin(path, root))
 			.sort((a, b) => b.length - a.length)[0];
-		if (holder !== undefined) suffix = path.slice(holder.length + 1);
+		if (holder !== undefined) suffix = pathBelow(path, holder);
 	} else {
 		lines.push(
 			`フォルダ ${missing} がもうありません。リンクができた後に、ワークツリーかチェックアウトが削除されたと考えられます。`,
@@ -72,7 +74,7 @@ export async function notThereDetail(
 		}
 		if (elsewhere.length > 0)
 			lines.push(
-				`同じファイルが ${elsewhere.join(", ")} にあります (開いている別のワークスペースの、メインのチェックアウトか別のワークツリー)。そちらから開いてください。`,
+				`同じファイルが ${elsewhere.join(", ")} にあります（開いている別のワークスペースの、メインのチェックアウトか別のワークツリー）。そちらから開いてください。`,
 			);
 	}
 	return lines.join("");
@@ -82,7 +84,7 @@ export async function notThereDetail(
 export function errorWords(error: unknown): string {
 	if (error instanceof NamedFailure)
 		return error.wire.detail ?? error.wire.summary;
-	return error instanceof Error ? error.message : String(error);
+	return failureText(error);
 }
 
 /**

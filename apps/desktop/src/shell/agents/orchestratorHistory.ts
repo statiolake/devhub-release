@@ -6,18 +6,18 @@
  *
  * The model holds the history (`model/navigationHistory.ts`); an entry on
  * the Orchestrator row is the selection and the pane's view
- * (`model/orchestratorView.ts`). The pane stays the one that draws, and
- * draws first: a click opens the card in the frame it happens and *then*
- * tells the model (`drawn`), so no input waits for a round trip. The other
- * way, the pane follows the model's `seq`, which moves only when the model
- * moved the pane — Back, Forward, a `devhub:task` link — so a word the
- * pane sent never comes back to it as an order.
+ * (`model/orchestratorView.ts`). Which view is open has that one holder, and
+ * the pane keeps no copy: it draws what it is told to show (`usePaneView`).
+ * No input waits for a round trip all the same: what the pane asks for is
+ * drawn over main's word in the frame it is asked (`DocumentModel.foresee`),
+ * until main has said it. The pane keeps only how it got there: the page
+ * still sliding out (`navStack.ts`), where a popover was moved from.
  *
  * What the pane says, and what it means:
  *
  * - the person opens a card (a click, Enter, a link in a thread):
  *   a navigation, one entry;
- * - its own ‹, Esc, or an answer sent: "up to the page" — Back when Back
+ * - its own way back, Esc, or an answer sent: "up to the page" — Back when Back
  *   leads to the page it was opened from, else a navigation to that page
  *   (`AppModel.leaveOrchestratorView`);
  * - a task that left the board while it was read, a tab chosen: the
@@ -29,6 +29,7 @@
  * page is now.
  */
 
+import type { TaskId } from "../../model/orchestrationIds";
 import {
   useCallback,
   useEffect,
@@ -37,62 +38,44 @@ import {
   type RefObject,
 } from "react";
 import type {
-  AppIntent,
-  AppOutcome,
-  AppSnapshot,
+  AppIntentWire,
+  AppOutcomeWire,
+  AppSnapshotWire,
   OrchestratorPlaceWire,
   OrchestratorViewStateWire,
 } from "../../ipc/appShell";
+import { placeView } from "../../model/orchestratorView";
+import { useModel } from "../model/documentModel";
 import type { NavStack } from "./navStack";
-import { memory } from "./orchestratorMemory";
 
-type Dispatch = (intent: AppIntent) => Promise<AppOutcome | undefined>;
+type Dispatch = (intent: AppIntentWire) => Promise<AppOutcomeWire | undefined>;
 
-/** The model's word on the pane, if the snapshot carries one. */
-export function modelView(
-  snapshot: AppSnapshot | undefined,
+/**
+ * What the pane is told to show: where the page is itself (the phone's
+ * address, `Here`), else what it was just asked to show, else the model's
+ * word, if the snapshot carries one.
+ */
+export function usePaneView(
+  snapshot: AppSnapshotWire,
 ): OrchestratorViewStateWire | undefined {
-  return snapshot?.orchestratorView;
-}
-
-/** What the board shows, read off its memory. */
-export function paneView(): OrchestratorPlaceWire {
-  return memory.task === undefined
-    ? { kind: "graph" }
-    : taskView(memory.task.id);
+  return useModel(
+    ["preview"],
+    ({ preview }) =>
+      preview.here?.view ??
+      preview.orchestratorView ??
+      snapshot.orchestratorView,
+  );
 }
 
 /** A task's full page, as a view. */
-export function taskView(id: number): OrchestratorPlaceWire {
+export function taskView(id: TaskId): OrchestratorPlaceWire {
   return { kind: "task", id };
-}
-
-/**
- * Call `follow` with the model's view each time the model moves the pane
- * (`seq`), never at mount: a page mounting reads the view itself.
- */
-export function useFollowModelView(
-  snapshot: AppSnapshot | undefined,
-  follow: (state: OrchestratorViewStateWire) => void,
-): void {
-  const state = modelView(snapshot);
-  const seen = useRef(state?.seq);
-  const latest = useRef(follow);
-  latest.current = follow;
-  const seq = state?.seq;
-  useEffect(() => {
-    if (state === undefined || seq === seen.current) return;
-    seen.current = seq;
-    latest.current(state);
-    // `state` is read at the `seq` it came with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seq]);
 }
 
 export interface StackHistory<T> {
   /** The person opened it: a place of its own. */
   readonly open: (item: T) => void;
-  /** Its own way back (‹, Esc, an answer): up to the page under. */
+  /** Its own way back (its button, Esc, an answer): up to the page under. */
   readonly close: (returnTo?: T) => void;
   /** It went from under the pane: the entry on screen is written over. */
   readonly drop: () => void;
@@ -105,23 +88,26 @@ export interface StackHistory<T> {
  */
 export function useStackHistory<T>({
   stack,
-  snapshot,
+  told,
   dispatch,
   viewOf,
   under,
   find,
 }: {
   readonly stack: NavStack<T>;
-  readonly snapshot: AppSnapshot | undefined;
+  /** What the pane is told to show (`usePaneView`). */
+  readonly told: OrchestratorViewStateWire | undefined;
   readonly dispatch: Dispatch;
   readonly viewOf: (item: T) => OrchestratorPlaceWire;
   readonly under: OrchestratorPlaceWire;
   readonly find: (view: OrchestratorPlaceWire) => T | undefined;
 }): StackHistory<T> {
-  const live = useRef({ stack, find, viewOf });
-  live.current = { stack, find, viewOf };
+  const live = useRef({ stack, find });
+  live.current = { stack, find };
+  /** What the pane itself asked for: the item opened, where focus lands on closing. */
+  const own = useRef<{ readonly item?: T; readonly returnTo?: T }>({});
   const tell = useCallback(
-    (intent: AppIntent) => {
+    (intent: AppIntentWire) => {
       // A pane without a model to tell (a test's) still draws.
       void dispatch(intent).catch(() => undefined);
     },
@@ -129,45 +115,58 @@ export function useStackHistory<T>({
   );
   const open = useCallback(
     (item: T) => {
-      live.current.stack.open(item);
+      own.current = { item };
       tell({
         type: "show_orchestrator_view",
-        view: live.current.viewOf(item),
+        view: viewOf(item),
         reason: "explicit",
-        drawn: true,
       });
     },
-    [tell],
+    [tell, viewOf],
   );
   const close = useCallback(
     (returnTo?: T) => {
-      live.current.stack.close(returnTo);
-      tell({ type: "leave_orchestrator_view", drawn: true });
+      own.current = returnTo === undefined ? {} : { returnTo };
+      tell({ type: "leave_orchestrator_view" });
     },
     [tell],
   );
   const drop = useCallback(() => {
-    live.current.stack.close();
-    tell({ type: "show_orchestrator_view", view: under, drawn: true });
+    own.current = {};
+    tell({ type: "show_orchestrator_view", view: under });
   }, [tell, under]);
-  useFollowModelView(snapshot, ({ view, arrived }) => {
-    const { stack: now, find: lookUp, viewOf: name } = live.current;
+  // The stack goes where the pane is told to be, in the frame it is told.
+  const at = told === undefined ? undefined : placeKey(told.view);
+  const there =
+    told?.view.kind === under.kind ||
+    (told !== undefined && find(told.view) !== undefined);
+  const seen = useRef(at);
+  useLayoutEffect(() => {
+    // An item that is not there yet is gone to once it is.
+    if (told === undefined || !there || at === seen.current) return;
+    seen.current = at;
+    const { view, arrived } = told;
+    const { stack: now, find: lookUp } = live.current;
+    const { item, returnTo } = own.current;
+    own.current = {};
     if (view.kind === under.kind) {
       if (now.nav === "push" && now.shown !== undefined)
-        now.close(undefined, arrived === "forward" ? "forward" : undefined);
+        now.close(returnTo, arrived === "forward" ? "forward" : undefined);
       return;
     }
-    const item = lookUp(view);
-    if (item === undefined) return;
-    if (
-      now.nav === "push" &&
-      now.shown !== undefined &&
-      JSON.stringify(name(now.shown)) === JSON.stringify(view)
-    )
-      return;
-    now.open(item, arrived === "back" ? "back" : undefined);
-  });
+    const wanted =
+      item !== undefined && placeKey(viewOf(item)) === at ? item : lookUp(view);
+    if (wanted !== undefined)
+      now.open(wanted, arrived === "back" ? "back" : undefined);
+    // `told` is read at the place it moved to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at, there]);
   return { open, close, drop };
+}
+
+/** A view as a place: what is open over the page under is not part of it. */
+function placeKey(view: OrchestratorPlaceWire): string {
+  return JSON.stringify(placeView(view));
 }
 
 /** How a page looked at one entry: how far it was scrolled. */

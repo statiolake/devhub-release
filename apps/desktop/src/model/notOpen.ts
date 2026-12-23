@@ -1,0 +1,26 @@
+/**
+ * An Agent or a Workspace named by its id that is not open any more: the
+ * refusal every place that looks one up makes, naming it to an Agent and the
+ * log, and saying it of what is on the screen to the person.
+ */
+import { Refusal } from "./refusal.js";
+
+export class AgentNotOpen extends Refusal {
+  constructor(agentId: string) {
+    super(
+      `エージェント ${agentId} はもう開いていません`,
+      "このエージェントはもう開いていません。",
+    );
+  }
+}
+
+export class WorkspaceNotOpen extends Refusal {
+  /** `undone`: what was not done for it, a whole clause (`… を書き込みませんでした`). */
+  constructor(workspaceId: string, undone?: string) {
+    const so =
+      undone === undefined
+        ? "はもう開いていません"
+        : `はもう開いていないため、${undone}`;
+    super(`ワークスペース ${workspaceId} ${so}`, `このワークスペース${so}。`);
+  }
+}

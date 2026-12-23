@@ -15,41 +15,52 @@
  *   told and tells only a difference. A write DevHub makes is told at
  *   once; `editor-settings.toml` is watched as `settings.toml` is
  *   (`watchSettingsFile` calls `checkUser`), which reads what has no
- *   Workspace and every Workspace already told again; an edit of a
- *   Workspace's files by hand is read at the next read: the hosts' next
- *   start (`:lsp restart` does not re-read), or an extension's next `get`.
- * - **Person-only keys** (`TreeRules`: the settings that name a program
- *   to run) are taken from a Workspace's own files only when its folder
- *   is trusted (`trusted`); else they are left out and said, and
- *   `workspace.settings.set` refuses them. A change of trust re-reads
- *   (`trustChanged`).
+ *   Workspace and every Workspace already told again. A Workspace's files
+ *   have no watch of their own: one the Editor saves, or sees changed
+ *   while it has it open, is read again at once (`fileChanged`); an edit
+ *   made elsewhere while it is not open there, at the next read: the
+ *   hosts' next start (`:lsp restart` does not re-read), or an extension's
+ *   next `get`.
+ * - **Trust.** A Workspace's own files are read, and written, only when
+ *   its folder is trusted (`trust`), whatever is in them: what a server
+ *   does with a key is not DevHub's to know. Else a file that is there is
+ *   left unopened. What else waits for the folder's trust asks it here
+ *   (`whyUntrusted`: its language servers, its extensions' parts), and what
+ *   the Workspace goes without is said as one (`untrusted`,
+ *   `onDidChangeUntrusted`): what the person is shown, with the way to trust
+ *   the folder. A change of trust re-reads (`trustChanged`).
  * - **What could not be taken** (`SettingsProblem`s: a file DevHub could
  *   not open or that is not JSON or TOML, a key that names no setting, a
- *   person-only key it left out) is said in main's log, in the Workspace's
+ *   program it may not name) is said in main's log, in the Workspace's
  *   hosts' logs, and to the person as a standing condition of its scope
  *   (`said`), taken down when mended or when the Workspace closes
- *   (`keepOnly`). A file that does not read, or a folder not found, is
- *   what it last gave that did (as a refused `settings.toml` is), empty
- *   if it never did: the servers still start. A language override in VS
+ *   (`keepOnly`). A file that does not read, or a folder not found, or
+ *   whose trust cannot be told, is what it last gave that did (as a refused
+ *   `settings.toml` is), empty if it never did or trust has changed since:
+ *   the servers still start. A language override in VS
  *   Code's file is only logged: it is not wrong there.
  */
 
+import { inTurn, type Turns } from "../../model/inTurn.js";
+import { isTable } from "../../model/tomlValue.js";
+import { failureText } from "../../model/failure.js";
+import { Listeners } from "../../model/listeners.js";
+import type { JsonValue } from "../../model/jsonValue.js";
 import { posix } from "node:path";
 import {
 	FILE_LAYERS,
 	fileLayer,
 	parseJsonc,
-	personOnlyIn,
-	personOnlyText,
 	PROGRAM_SETTINGS,
 	programTarget,
 	programValues,
 	inAnyFolder,
 	RETIRED_LAYER_FILES,
 	retiredLayerFileText,
-	settingAt,
 	settingsSection,
 	settingsTree,
+	untrustedText,
+	waitsForTrustText,
 	USER_SETTINGS,
 	workspaceSettings,
 	withoutSetting,
@@ -57,31 +68,35 @@ import {
 	type FileLayer,
 	type TreeRules,
 	type SettingsTree,
-	type SettingValue,
 } from "../../model/workspaceSettings.js";
-import {
-	parseTomlValue,
-	updateTomlDocument,
-	type TomlValue,
-} from "../../model/tomlDocument.js";
+import { parseTomlValue } from "../../model/tomlSource.js";
 import {
 	settingsProblemText,
 	type SettingsProblem,
 } from "../../model/settingsProblems.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
+import { type Runtime } from "../runtime/runtime.js";
+import { readText, readWholeText, writeOver } from "../runtime/wholeText.js";
+import { machineNote, machineWhere } from "../../model/machineName.js";
 import {
-	machineNote,
-	machinePrefix,
-	type Runtime,
-} from "../runtime/runtime.js";
-import type { ProgramToolchain } from "../agent/folderTrust.js";
+	trustWords,
+	type TrustOf,
+	type ProgramToolchain,
+} from "../trust/folderTrust.js";
+import { TrustEpoch, whyNotRun } from "./trustGate.js";
+import type { TrustUnitWire, UntrustedFolderWire } from "../../ipc/trust.js";
+import { Refusal } from "../../model/refusal.js";
+import { settingWritten } from "../../model/settingWritten.js";
+import { failureReason } from "../failureReason.js";
+import { WorkspaceNotOpen } from "../../model/notOpen.js";
 
 /**
  * What the extensions declare not read (`rules`): said as the person's,
  * since it is no Workspace's, by this name in the place of a file.
  */
 export const RULES_UNREAD = "インストールされた拡張機能";
+
+/** What stands in the place of a file for a problem of the trust itself: it could not be judged. */
+export const TRUST_CHECK = "信頼";
 
 /**
  * A problem said as the person's (`said` with `null`): of their file or
@@ -112,9 +127,6 @@ export interface SettingsPlace {
 	readonly toolchain?: ProgramToolchain | { readonly unknown: string };
 }
 
-/** A Workspace asked about is not open (`place` has none). */
-export class WorkspaceNotOpen extends Error {}
-
 export interface WorkspaceSettingsPorts {
 	/**
 	 * Where the Workspace's files are; `undefined`: it is not open. A
@@ -132,12 +144,17 @@ export interface WorkspaceSettingsPorts {
 	 */
 	writeUser?(text: string): Promise<void>;
 	/**
-	 * The folder at `place` is trusted (`main/agent/folderTrust.ts`), as
-	 * granted now; nothing is asked. Its own files may then set the
-	 * person-only keys (`TreeRules`). Asked of the place the files are read
-	 * at, so the two cannot differ.
+	 * Whether the folder at `place` is trusted (`FolderTrust.trustOf`), as granted
+	 * now; nothing is asked. Its own files are read only when it is trusted.
+	 * Asked of the place the files are read at, so the two cannot differ.
+	 * `root`: whether another folder, where a server would start, is
+	 * (`FolderTrust.trustOfRoot`), as the place that runs it names it (`place`
+	 * has a toolchain when that is one).
 	 */
-	trusted(place: SettingsPlace): Promise<boolean>;
+	trust(
+		place: SettingsPlace,
+		root?: string,
+	): Promise<TrustOf | { readonly trusted: true }>;
 	/**
 	 * Why each program (`programTarget`, a path as the place that runs it
 	 * names it) may not run, or `undefined` when it may
@@ -153,117 +170,87 @@ export interface WorkspaceSettingsPorts {
 	): Promise<readonly (string | undefined)[]>;
 	/**
 	 * What the installed extensions declare of the tree
-	 * (`extensionTreeRules`): their `person` settings' and servers'
-	 * person-only keys, and each setting's type. Asked at each read; one
+	 * (`extensionSettingDeclarations`): each setting's type. Asked at each read; one
 	 * that throws (the extensions' lock not read) keeps what it last gave.
 	 */
-	extensionRules(): Omit<TreeRules, "trusted">;
-	/**
-	 * The `person_only` keys of `settings.toml`'s own servers
-	 * (`[editor.language_servers.<name>]`): read at each read, apart from
-	 * the extensions', so a lock that does not read never takes them away.
-	 */
-	settingsPersonOnly(): readonly string[];
+	extensionRules(): DeclaredRules;
 	log(line: string): void;
 	/**
 	 * What of the settings could not be taken, for the person, as a
 	 * standing condition of `scope` (`null`: the person's file; else the
 	 * Workspace and its folder): called when it differs from what that
 	 * scope last said, with none when it no longer holds. A language
-	 * override in VS Code's file (`unhonoured`) is not one.
+	 * override in VS Code's file (`unhonoured`) is not one, nor is a file not
+	 * read for want of trust (`untrusted`), which is `untrusted()`'s to say.
 	 */
 	said?(scope: SaidScope, problems: readonly SettingsProblem[]): void;
 }
 
+/** What the merge enforces of what the extensions declare. */
+export type DeclaredRules = Pick<TreeRules, "declared">;
+
 /** The tree as read, and what of it could not be read. */
-export interface SettingsRead {
+export interface WorkspaceSettingsRead {
 	readonly settings: SettingsTree;
 	readonly problems: readonly SettingsProblem[];
 }
 
 /**
- * A Workspace's tree changed. `restart`: a value taken only because its
- * folder was trusted is no longer taken, so what started on it (its
- * servers) is started again rather than only told.
+ * A Workspace's tree changed. `restart`: its folder's files are read that
+ * were not for want of trust, or what was taken on its trust no longer is,
+ * so what started on the settings before (its servers, some of which take
+ * settings only as they start) is started again rather than only told.
  */
-export type SettingsListener = (
+export type WorkspaceSettingsListener = (
 	workspace: string,
 	settings: SettingsTree,
 	restart: boolean,
 ) => void;
 
-function isTree(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+/** `failureReason` as a part of a sentence that goes on after it. */
+function reasonFor(failure: unknown, what: string): string {
+	return failureReason(failure, `the settings: ${what}`).replace(/。$/u, "");
 }
+
+/** Why what waits for `trust` does not run (`waitsForTrustText`). */
+function waitsText(trust: UntrustedFolderWire["trust"]): string {
+	return waitsForTrustText(trustWords(trust));
+}
+
+/** Whether a Workspace's folder is trusted: it is, `unit` is what is not, or it cannot be told. */
+type FolderTrustRead =
+	| { readonly trusted: true }
+	| { readonly unit: TrustUnitWire; readonly realFolder: string }
+	| { readonly unknown: string };
 
 /**
- * `raw` (a TOML document's value) with the setting `key` (dotted, an API's
- * name for it) set to `value`, or removed when `undefined`, in tables: a
- * TOML key is what TOML says, so the dots of `key` are its tables.
+ * Why nothing that can run a folder's code may start (`whyUntrusted`).
+ * `other`: the folder is not the Workspace's own.
  */
-export function withSetting(
-	raw: Readonly<Record<string, unknown>>,
-	key: string,
-	value: TomlValue | undefined,
-): Record<string, TomlValue> {
-	const segments = key.split(".");
-	if (segments.some((one) => one === ""))
-		throw new Error(`${key} は設定の名前ではありません`);
-	if (segments.includes("__proto__"))
-		throw new Error(
-			`${key} は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱いません`,
-		);
-	const place = (
-		table: Readonly<Record<string, unknown>>,
-		[first = "", ...deeper]: readonly string[],
-	): Record<string, unknown> => {
-		const out: Record<string, unknown> = { ...table };
-		if (deeper.length === 0) {
-			if (value === undefined) delete out[first];
-			else out[first] = value;
-			return out;
-		}
-		const inner = out[first];
-		if (!isTree(inner)) {
-			if (value === undefined) return out;
-			out[first] = place({}, deeper);
-			return out;
-		}
-		const placed = place(inner, deeper);
-		if (Object.keys(placed).length === 0) delete out[first];
-		else out[first] = placed;
-		return out;
-	};
-	return place(raw, segments) as Record<string, TomlValue>;
+export interface WhyUntrusted {
+	readonly reason: string;
+	readonly other?: OtherFolder;
 }
 
-export function tomlValue(value: SettingValue, key: string): TomlValue {
-	if (value === null)
-		throw new Error(
-			`${key} を null にはできません。TOML には null がありません (消すときは undefined にします)`,
-		);
-	if (Array.isArray(value))
-		return value.map((one: SettingValue) => tomlValue(one, key));
-	if (typeof value === "object") {
-		const out: Record<string, TomlValue> = {};
-		for (const [name, one] of Object.entries(value)) {
-			if (name === "__proto__")
-				throw new Error(
-					`${key}.__proto__ は設定の名前ではないため、${key} を書き込みませんでした`,
-				);
-			out[name] = tomlValue(one, `${key}.${name}`);
-		}
-		return out;
-	}
-	return value as TomlValue;
+/** A folder a server of a Workspace would start for, as its host names it (`root`). */
+export interface AskedRoot {
+	readonly root: string;
+	readonly where: "machine" | "toolchain";
 }
 
-function failureText(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
+/** A folder not trusted that a server would start for, other than the Workspace's own. */
+interface OtherFolder {
+	/** As the machine names it, where it has a name there. */
+	readonly folder: string;
+	readonly trust: UntrustedFolderWire["trust"];
+	readonly asked: AskedRoot;
 }
+
+/** A Workspace's folder that is not trusted, with its own files that are there. */
+type Distrusted = Pick<UntrustedFolderWire, "folder" | "files" | "trust">;
 
 /** A file's text as read: `undefined` when it is not there. */
-type FileRead =
+type SettingsFileRead =
 	| { readonly text: string | undefined }
 	| { readonly failure: string };
 
@@ -286,10 +273,13 @@ export function parseLayer(
 					: parseJsonc(text)
 				: parseTomlValue(text);
 	} catch (failure: unknown) {
-		throw new Error(`読み込みません: ${failureText(failure)}`);
+		throw new Refusal(
+			`読み込みません: ${failureText(failure)}`,
+			"読み込みません: 書式が正しくありません。",
+		);
 	}
-	if (!isTree(parsed))
-		throw new Error("読み込みません: 中身がテーブルではありません");
+	if (!isTable(parsed))
+		throw new Refusal("読み込みません: 中身がテーブルではありません");
 	return parsed;
 }
 
@@ -326,13 +316,13 @@ export function settingsFileKind(
 	if (as !== undefined) {
 		const kind = of(as);
 		if (kind === undefined)
-			throw new Error(
+			throw new Refusal(
 				`--as に指定できるのは ${settingsFileNames(settingsName).join(", ")} です (${as} ではありません)`,
 			);
 		return kind;
 	}
 	if (!posix.isAbsolute(path))
-		throw new Error(`${path} は絶対パスではありません`);
+		throw new Refusal(`${path} は絶対パスではありません`);
 	const normal = posix.normalize(path);
 	for (const old of Object.keys(RETIRED_LAYER_FILES))
 		if (normal.endsWith(`/${old}`))
@@ -342,7 +332,7 @@ export function settingsFileKind(
 			return { kind: "layer", layer };
 	const kind = of(posix.basename(normal));
 	if (kind !== undefined) return kind;
-	throw new Error(
+	throw new Refusal(
 		`${path} は、DevHub が名前で判別できる設定ファイル (${settingsFileNames(settingsName).join(", ")}) ではありません。どれにあたるかを --as で指定してください`,
 	);
 }
@@ -350,12 +340,12 @@ export function settingsFileKind(
 /**
  * What `text`, as `layer`'s file, gives that DevHub could not take (`settings
  * check`): what a read of it would say, under the same merge and `rules`
- * (the declared types, and the person-only keys under the trust given).
+ * (the declared types).
  */
 export function layerFileProblems(
 	layer: FileLayer,
 	text: string,
-	rules: TreeRules,
+	rules: DeclaredRules,
 ): SettingsProblem[] {
 	let flat: Record<string, unknown>;
 	try {
@@ -376,18 +366,26 @@ export type SaidScope = {
 	readonly folder: string;
 } | null;
 
+function folderNotFound(why: string): string {
+	return `フォルダが見つかりませんでした: ${why}`;
+}
+
+/** Why where a program is cannot be judged. */
+function placeUnknown(why: string): string {
+	return `場所を判断できません（${why}）`;
+}
+
 export class WorkspaceSettings {
 	readonly #ports: WorkspaceSettingsPorts;
-	readonly #told = new Map<string, string>();
-	readonly #listeners = new Set<SettingsListener>();
-	readonly #personListeners = new Set<(settings: SettingsTree) => void>();
-	readonly #readListeners = new Set<
+	/** The tree last told, as JSON, by Workspace; `null`: the person's (`personState`). */
+	readonly #told = new Map<string | null, string>();
+	readonly #listeners = new Listeners<WorkspaceSettingsListener>();
+	readonly #personListeners = new Listeners<(settings: SettingsTree) => void>();
+	readonly #readListeners = new Listeners<
 		(workspace: string | null, settings: SettingsTree) => void
 	>();
-	/** The person's tree as `personState` last told it; `undefined`: never asked. */
-	#personTold: string | undefined;
 	/** One write at a time per Workspace. */
-	readonly #writing = new Map<string, Promise<unknown>>();
+	readonly #writing: Turns<string> = new Map();
 	/**
 	 * What each file last gave that was read whole, by `#key`: what stands
 	 * for it while it does not read.
@@ -400,20 +398,33 @@ export class WorkspaceSettings {
 	>();
 	/** Each Workspace's folder as `place` last gave it. */
 	readonly #folders = new Map<string, string>();
-	/**
-	 * Told one more each time trust changes (`trustChanged`): a read that
-	 * saw it change while it ran is read again, so what it tells is never of
-	 * the trust before.
-	 */
-	#trustGeneration = 0;
+	/** What a read took is of the trust it was read under (`#state`). */
+	readonly #epoch = new TrustEpoch();
 	/**
 	 * Where each Workspace's files were last found (`#placeKey`): what is
 	 * kept of its folder (its trust, its files' last good) is of that place,
 	 * and goes when the Workspace is found elsewhere (relocated).
 	 */
 	readonly #placed = new Map<string, string>();
-	/** What each Workspace's tree last took only because its folder is trusted (`SettingsListener`'s `restart`). */
+	/** What each Workspace's tree last took on trust: its folder's files, and programs (`WorkspaceSettingsListener`'s `restart`). */
 	readonly #takenByTrust = new Map<string, readonly string[]>();
+	/** Each Workspace whose folder was not trusted, as last read, with its own files left unread. */
+	readonly #distrusted = new Map<string, Distrusted>();
+	/** What of each Workspace wanted to run and waits for its folder's trust (`waitsForTrust`). */
+	readonly #waiting = new Map<
+		string,
+		{ readonly servers: Set<string>; readonly extensions: Set<string> }
+	>();
+	/** The other folders servers of each Workspace wait for the trust of, by `OtherFolder.folder`. */
+	readonly #elsewhere = new Map<
+		string,
+		Map<string, OtherFolder & { readonly servers: Set<string> }>
+	>();
+	/** What each Workspace was last said to go without for its own folder (`untrusted`). */
+	readonly #untrusted = new Map<string, UntrustedFolderWire>();
+	readonly #untrustedListeners = new Listeners<
+		(workspace: string, untrusted: UntrustedFolderWire | undefined) => void
+	>();
 	/** What each Workspace's settings last left out, for its scope (`#sayWorkspace`). */
 	readonly #settingsSaid = new Map<string, readonly SettingsProblem[]>();
 	/** What each Workspace's hosts left out of their servers, by host (`serverProblems`). */
@@ -422,15 +433,14 @@ export class WorkspaceSettings {
 		Map<string, readonly SettingsProblem[]>
 	>();
 	/** One read at a time per Workspace (`state`), so the last told is the last read. */
-	readonly #reading = new Map<string, Promise<unknown>>();
+	readonly #reading: Turns<string> = new Map();
 
 	constructor(ports: WorkspaceSettingsPorts) {
 		this.#ports = ports;
 	}
 
-	onDidChange(listener: SettingsListener): () => void {
-		this.#listeners.add(listener);
-		return () => this.#listeners.delete(listener);
+	onDidChange(listener: WorkspaceSettingsListener): () => void {
+		return this.#listeners.add(listener);
 	}
 
 	/**
@@ -441,14 +451,147 @@ export class WorkspaceSettings {
 	onDidRead(
 		listener: (workspace: string | null, settings: SettingsTree) => void,
 	): () => void {
-		this.#readListeners.add(listener);
-		return () => this.#readListeners.delete(listener);
+		return this.#readListeners.add(listener);
+	}
+
+	/** What the Workspaces go without for want of a folder's trust: their own files, servers, extensions. */
+	untrusted(): readonly UntrustedFolderWire[] {
+		return [
+			...this.#untrusted.values(),
+			...[...this.#elsewhere].flatMap(([workspace, others]) =>
+				[...others.values()].map(({ folder, trust, servers }) => ({
+					workspace,
+					folder,
+					own: false,
+					trust,
+					files: [],
+					servers: [...servers].sort(),
+					extensions: [],
+				})),
+			),
+		];
+	}
+
+	/** What `untrusted` says of a Workspace changed, with what it says of its own folder; `undefined`: nothing. */
+	onDidChangeUntrusted(
+		listener: (
+			workspace: string,
+			untrusted: UntrustedFolderWire | undefined,
+		) => void,
+	): () => void {
+		return this.#untrustedListeners.add(listener);
+	}
+
+	/**
+	 * Why nothing that can run the folder's code may start for `workspace`:
+	 * its folder is not trusted, or that cannot be told; `undefined` when it
+	 * is trusted. The one check its language servers and its extensions'
+	 * parts ask (`docs/language-servers.md`, "In a folder that is not
+	 * trusted"), by the folder on its machine, wherever they run. A server
+	 * that would start for another folder (`asked`) needs that one's trust
+	 * too.
+	 */
+	async whyUntrusted(
+		workspace: string,
+		asked?: AskedRoot,
+	): Promise<WhyUntrusted | undefined> {
+		const own = await this.#ownTrust(workspace);
+		if (!("trusted" in own)) return { reason: waitsText(own) };
+		if (asked === undefined) return undefined;
+		const place = await this.#placeOf(workspace, asked.where);
+		const folder =
+			"unknown" in place ||
+			place.toolchain === undefined ||
+			"unknown" in place.toolchain
+				? asked.root
+				: (place.toolchain.paths.toMachine(asked.root) ?? asked.root);
+		const trust =
+			"unknown" in place ? place : await this.#trust(place, asked.root);
+		if ("trusted" in trust) return undefined;
+		return { reason: waitsText(trust), other: { folder, trust, asked } };
+	}
+
+	/** Whether the folder of `workspace` is trusted, as it is now. */
+	async #ownTrust(workspace: string): Promise<FolderTrustRead> {
+		const place = await this.#placeOf(workspace, "machine");
+		return "unknown" in place ? place : this.#trust(place);
+	}
+
+	/**
+	 * These of `workspace` would have started and wait for its folder's
+	 * trust: said with its files; or (`other`) for another folder's, said by
+	 * itself.
+	 */
+	waitsForTrust(
+		workspace: string,
+		{
+			servers = [],
+			extensions = [],
+			other,
+		}: {
+			readonly servers?: readonly string[];
+			readonly extensions?: readonly string[];
+			readonly other?: OtherFolder;
+		},
+	): void {
+		if (other !== undefined) {
+			const others = this.#elsewhere.get(workspace) ?? new Map();
+			this.#elsewhere.set(workspace, others);
+			const known = others.get(other.folder)?.servers ?? [];
+			others.set(other.folder, {
+				...other,
+				servers: new Set([...known, ...servers]),
+			});
+			this.#tellUntrusted(workspace);
+			return;
+		}
+		let waiting = this.#waiting.get(workspace);
+		if (waiting === undefined) {
+			waiting = { servers: new Set(), extensions: new Set() };
+			this.#waiting.set(workspace, waiting);
+		}
+		for (const one of servers) waiting.servers.add(one);
+		for (const one of extensions) waiting.extensions.add(one);
+		this.#sayUntrusted(workspace);
+	}
+
+	/** What `workspace` goes without for want of trust, told when it changed. */
+	#sayUntrusted(workspace: string): void {
+		const distrusted = this.#distrusted.get(workspace);
+		const waiting = this.#waiting.get(workspace);
+		const servers = [...(waiting?.servers ?? [])].sort();
+		const extensions = [...(waiting?.extensions ?? [])].sort();
+		const now: UntrustedFolderWire | undefined =
+			distrusted === undefined ||
+			distrusted.files.length + servers.length + extensions.length === 0
+				? undefined
+				: { workspace, own: true, ...distrusted, servers, extensions };
+		const before = this.#untrusted.get(workspace);
+		if (JSON.stringify(before) === JSON.stringify(now)) return;
+		if (now === undefined) this.#untrusted.delete(workspace);
+		else this.#untrusted.set(workspace, now);
+		this.#tellUntrusted(workspace);
+	}
+
+	#tellUntrusted(workspace: string): void {
+		const own = this.#untrusted.get(workspace);
+		this.#untrustedListeners.tell(workspace, own);
+	}
+
+	/** The other folders servers of `workspace` waited for, asked again: one that is trusted now is no longer waited for. */
+	async #askElsewhere(workspace: string): Promise<void> {
+		for (const one of [...(this.#elsewhere.get(workspace)?.values() ?? [])]) {
+			const still = await this.whyUntrusted(workspace, one.asked);
+			// The Workspace's own folder is what waits now, or nothing does.
+			if (still?.other !== undefined) continue;
+			if (this.#elsewhere.get(workspace)?.delete(one.folder) === true)
+				this.#tellUntrusted(workspace);
+		}
 	}
 
 	/** The tree of what has no Workspace (`personState`) changed. */
 	onDidChangePerson(listener: (settings: SettingsTree) => void): () => void {
-		this.#personListeners.add(listener);
-		return () => this.#personListeners.delete(listener);
+		return this.#personListeners.add(listener);
 	}
 
 	static #key(workspace: string | null, file: string): string {
@@ -471,14 +614,18 @@ export class WorkspaceSettings {
 		if (was === key) return;
 		this.#placed.set(workspace, key);
 		if (was === undefined) return;
-		for (const layer of FILE_LAYERS)
-			this.#lastGood.delete(WorkspaceSettings.#key(workspace, layer.fileName));
+		this.#dropLastGood(workspace);
 		this.#ports.log(
-			`${workspace} is found at ${place.folder}${place.machine.where} now, so what its other folder's files last gave is dropped`,
+			`${workspace} is found at ${place.folder}${machineWhere(place.machine.names)} now, so what its other folder's files last gave is dropped`,
 		);
 	}
 
-	static #scopeKey(scope: SaidScope): string {
+	#dropLastGood(workspace: string): void {
+		for (const layer of FILE_LAYERS)
+			this.#lastGood.delete(WorkspaceSettings.#key(workspace, layer.fileName));
+	}
+
+	static #scopeKey(scope: { readonly workspace: string } | null): string {
 		return scope === null ? "" : `w:${scope.workspace}`;
 	}
 
@@ -492,7 +639,7 @@ export class WorkspaceSettings {
 	#layer(
 		workspace: string | null,
 		layer: FileLayer,
-		read: FileRead,
+		read: SettingsFileRead,
 		problems: SettingsProblem[],
 		keep: boolean,
 	): Record<string, unknown> | undefined {
@@ -525,18 +672,31 @@ export class WorkspaceSettings {
 		return parsed;
 	}
 
-	async #text(place: SettingsPlace, relative: string): Promise<FileRead> {
+	async #text(
+		place: SettingsPlace,
+		relative: string,
+	): Promise<SettingsFileRead> {
 		const path = posix.join(place.folder, relative);
 		try {
-			if ((await place.machine.stat(path)) !== "file")
-				return { text: undefined };
 			return {
-				text: await place.machine.readTextFile(path, MAX_SETTINGS_BYTES),
+				text: await readText(place.machine, path, MAX_SETTINGS_BYTES),
 			};
 		} catch (failure: unknown) {
 			return {
-				failure: `${machineNote(place.machine.where)}: ${failureText(failure)}`,
+				failure: `${machineNote(place.machine.names)}: ${reasonFor(failure, `${path} was not read`)}`,
 			};
+		}
+	}
+
+	/** `relative` is in the folder at `place`, by a look that does not open it; one that fails counts as there. */
+	async #there(place: SettingsPlace, relative: string): Promise<boolean> {
+		try {
+			return (
+				(await place.machine.stat(posix.join(place.folder, relative))) ===
+				"file"
+			);
+		} catch {
+			return true;
 		}
 	}
 
@@ -545,13 +705,15 @@ export class WorkspaceSettings {
 		problems: SettingsProblem[],
 		keep: boolean,
 	): Promise<Record<string, unknown> | undefined> {
-		let read: FileRead;
+		let read: SettingsFileRead;
 		if (this.#ports.user === undefined) read = { text: undefined };
 		else
 			try {
 				read = { text: await this.#ports.user() };
 			} catch (failure: unknown) {
-				read = { failure: `: ${failureText(failure)}` };
+				read = {
+					failure: `: ${reasonFor(failure, `${USER_SETTINGS} was not read`)}`,
+				};
 			}
 		return this.#layer(null, fileLayer(USER_SETTINGS), read, problems, keep);
 	}
@@ -561,7 +723,9 @@ export class WorkspaceSettings {
 	 * none left takes what it said down (`said` with none).
 	 */
 	#say(scope: SaidScope, problems: readonly SettingsProblem[]): void {
-		const shown = problems.filter((one) => one.kind !== "unhonoured");
+		const shown = problems.filter(
+			(one) => one.kind !== "unhonoured" && one.kind !== "untrusted",
+		);
 		const key = WorkspaceSettings.#scopeKey(scope);
 		const text = shown.map(settingsProblemText).join("\n");
 		if ((this.#said.get(key)?.text ?? "") === text) return;
@@ -573,17 +737,20 @@ export class WorkspaceSettings {
 	/**
 	 * The Workspace's tree from every layer, with what could not be taken.
 	 * Its folder not found is each of its files not read (what they last
-	 * gave stands); whether it is trusted not told counts as not trusted.
-	 * A Workspace that is not open throws.
+	 * gave stands). Its own files are opened only when it is trusted: not
+	 * trusted, one that is there is left unread; whether it is not told, too,
+	 * and what it last gave, which was trusted then, stands (none once trust
+	 * has changed: `trustChanged`). A Workspace that is not open throws.
 	 */
 	async #compute(
 		workspace: string,
 		keep: boolean,
 		unsettled?: string,
 	): Promise<
-		SettingsRead & {
+		WorkspaceSettingsRead & {
 			readonly folder: string | undefined;
 			readonly takenByTrust: readonly string[];
+			readonly distrusted: Distrusted | undefined;
 		}
 	> {
 		const problems: SettingsProblem[] = [];
@@ -593,24 +760,57 @@ export class WorkspaceSettings {
 		let placeFailure: string | undefined;
 		try {
 			place = await this.#ports.place(workspace);
-			if (place === undefined)
-				throw new WorkspaceNotOpen(
-					`ワークスペース ${workspace} はもう開いていません`,
-				);
+			if (place === undefined) throw new WorkspaceNotOpen(workspace);
 		} catch (failure: unknown) {
 			if (failure instanceof WorkspaceNotOpen) throw failure;
-			placeFailure = failureText(failure);
+			placeFailure = reasonFor(
+				failure,
+				`the folder of ${workspace} was not found`,
+			);
 		}
 		if (place !== undefined) this.#at(workspace, place);
+		// Trust that will not hold still (`unsettled`) is none, and no
+		// program is named at all, whoever's file names it.
+		const trust: FolderTrustRead | undefined =
+			place === undefined
+				? undefined
+				: unsettled === undefined
+					? await this.#trust(place)
+					: { unknown: unsettled };
+		const takenByTrust: string[] = [];
+		const left: string[] = [];
 		for (const layer of FILE_LAYERS) {
 			if (layer.owner !== "repository") continue;
-			const read: FileRead =
-				place === undefined
-					? {
-							failure: `: フォルダが見つかりませんでした: ${placeFailure ?? ""}`,
-						}
-					: await this.#text(place, layer.fileName);
-			flat[layer.id] = this.#layer(workspace, layer, read, problems, keep);
+			if (place === undefined || trust === undefined) {
+				flat[layer.id] = this.#layer(
+					workspace,
+					layer,
+					{
+						failure: `: ${folderNotFound(placeFailure ?? "")}`,
+					},
+					problems,
+					keep,
+				);
+			} else if ("trusted" in trust) {
+				const read = await this.#text(place, layer.fileName);
+				flat[layer.id] = this.#layer(workspace, layer, read, problems, keep);
+			} else {
+				const key = WorkspaceSettings.#key(workspace, layer.fileName);
+				if ("unit" in trust && keep) this.#lastGood.delete(key);
+				const last = "unknown" in trust ? this.#lastGood.get(key) : undefined;
+				if (last === undefined && !(await this.#there(place, layer.fileName)))
+					continue;
+				flat[layer.id] = last;
+				if (last === undefined) left.push(layer.fileName);
+				problems.push({
+					file: layer.fileName,
+					kind: "untrusted",
+					message: `読んでいません。${untrustedText(
+						trustWords(trust),
+					)}${last === undefined ? "" : "。わかるまでは、前回読んだ内容を使います"}`,
+				});
+			}
+			if (flat[layer.id] !== undefined) takenByTrust.push(layer.fileName);
 		}
 		// A file left at a layer's old name is said, not passed over.
 		if (place !== undefined)
@@ -623,7 +823,7 @@ export class WorkspaceSettings {
 					problems.push({
 						file: old,
 						kind: "unread",
-						message: `探せませんでした${machineNote(place.machine.where)}: ${failureText(failure)}`,
+						message: `探せませんでした${machineNote(place.machine.names)}: ${reasonFor(failure, `${path} was not looked for`)}`,
 					});
 					continue;
 				}
@@ -634,27 +834,22 @@ export class WorkspaceSettings {
 						message: retiredLayerFileText(old),
 					});
 			}
-		// Trust that will not hold still (`unsettled`): read as untrusted,
-		// and no program named at all, whoever's file names it.
-		const trusted = unsettled === undefined && (await this.#trust(place));
 		const programCovered =
 			unsettled === undefined
 				? await this.#programsCovered(
 						place === undefined
 							? {
-									unknown: `フォルダが見つかりませんでした: ${placeFailure ?? ""}`,
+									unknown: folderNotFound(placeFailure ?? ""),
 								}
 							: place,
 						flat,
 					)
 				: () => unsettled;
-		const takenByTrust: string[] = [];
 		let settings = workspaceSettings(
 			flat,
 			problems,
 			{
 				...this.rules(problems),
-				trusted,
 				programCovered,
 			},
 			takenByTrust,
@@ -663,7 +858,7 @@ export class WorkspaceSettings {
 			for (const key of PROGRAM_SETTINGS)
 				settings = withoutSetting(settings, key);
 			problems.push({
-				file: "信頼",
+				file: TRUST_CHECK,
 				kind: "program",
 				message: `${unsettled}。そのため設定は信頼されていないものとして読み、プログラムは指定しません`,
 			});
@@ -673,6 +868,10 @@ export class WorkspaceSettings {
 			problems,
 			folder: place?.folder,
 			takenByTrust: [...new Set(takenByTrust)].sort(),
+			distrusted:
+				place === undefined || trust === undefined || "trusted" in trust
+					? undefined
+					: { folder: place.folder, files: left, trust },
 		};
 	}
 
@@ -707,7 +906,7 @@ export class WorkspaceSettings {
 		if (asked.length === 0) return judged;
 		if (place !== undefined && "unknown" in place) {
 			for (const { key, value } of asked)
-				answers.set(id(key, value), `場所を判断できません（${place.unknown}）`);
+				answers.set(id(key, value), placeUnknown(place.unknown));
 			return judged;
 		}
 		if (
@@ -716,10 +915,7 @@ export class WorkspaceSettings {
 			"unknown" in place.toolchain
 		) {
 			for (const { key, value } of asked)
-				answers.set(
-					id(key, value),
-					`場所を判断できません: ${place.toolchain.unknown}`,
-				);
+				answers.set(id(key, value), placeUnknown(place.toolchain.unknown));
 			return judged;
 		}
 		const folder =
@@ -740,18 +936,9 @@ export class WorkspaceSettings {
 			of.push({ key, value });
 			targets.push(programTarget(key, value, folder ?? "/"));
 		}
-		let covered: readonly (string | undefined)[] = [];
-		if (targets.length > 0)
-			try {
-				covered = await this.#ports.programsCovered(place, targets);
-				if (covered.length !== targets.length)
-					throw new Error(
-						`${String(covered.length)} answers came for ${String(targets.length)} programs`,
-					);
-			} catch (failure: unknown) {
-				const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureText(failure)}`;
-				covered = targets.map(() => why);
-			}
+		const covered = await whyNotRun(targets, () =>
+			this.#ports.programsCovered(place, targets),
+		);
 		of.forEach(({ key, value }, at) =>
 			answers.set(id(key, value), covered[at]),
 		);
@@ -759,70 +946,71 @@ export class WorkspaceSettings {
 	}
 
 	/** What `extensionRules` last gave (none before it gave anything). */
-	#lastRules: Omit<TreeRules, "trusted"> = { personOnly: [], declared: [] };
+	#lastRules: DeclaredRules = { declared: [] };
 
 	/**
-	 * What the merge enforces but trust: DevHub's program settings,
-	 * `settings.toml`'s servers' `person_only` (read each time) and what the
-	 * extensions declare (`settings check` holds a file to it too). The
-	 * extensions' not read keeps what they last gave (the parts it was told
-	 * for may still run), and is a problem in `problems` (said once, as the
-	 * person's: `RULES_UNREAD`).
+	 * What the extensions declare, which the merge enforces (`settings check`
+	 * holds a file to it too). Not read, it is what they last gave (the
+	 * parts it was told for may still run), and a problem in `problems` (said
+	 * once, as the person's: `RULES_UNREAD`).
 	 */
-	rules(problems?: SettingsProblem[]): Omit<TreeRules, "trusted"> {
-		let extensions: Omit<TreeRules, "trusted">;
+	rules(problems?: SettingsProblem[]): DeclaredRules {
 		try {
-			extensions = this.#ports.extensionRules();
-			this.#lastRules = extensions;
+			this.#lastRules = this.#ports.extensionRules();
 		} catch (failure: unknown) {
-			extensions = this.#lastRules;
 			const problem: SettingsProblem = {
 				file: RULES_UNREAD,
 				kind: "unread",
-				message: `宣言する設定を読めませんでした。前回読んだ内容を使います: ${failureText(failure)}`,
+				message: `宣言する設定を読めませんでした。前回読んだ内容を使います: ${reasonFor(failure, "what the extensions declare was not read")}`,
 			};
 			// Said with a read's problems; else (a write, a check) logged.
 			if (problems !== undefined) problems.push(problem);
 			else this.#ports.log(settingsProblemText(problem));
 		}
-		return {
-			personOnly: [
-				...PROGRAM_SETTINGS,
-				...this.#ports.settingsPersonOnly(),
-				...extensions.personOnly,
-			],
-			declared: extensions.declared,
-		};
+		return this.#lastRules;
 	}
 
 	/**
 	 * Whether the Workspace's folder at `place` is trusted, asked at each
 	 * read (one git run on its machine), never kept: a change of it a read
-	 * sees (its repository, a grant) is what that read takes, and a value
-	 * that goes with it restarts the servers (`SettingsListener`). One not
-	 * told is `unknown`.
+	 * sees (its repository, a grant) is what that read takes, and what comes
+	 * or goes with it restarts the servers (`WorkspaceSettingsListener`). One not
+	 * told is `unknown`. `root`: another folder's, where a server would start.
 	 */
-	async #trust(
-		place: SettingsPlace | undefined,
-	): Promise<TreeRules["trusted"]> {
-		if (place === undefined)
-			return { unknown: "フォルダが見つかりませんでした" };
+	async #trust(place: SettingsPlace, root?: string): Promise<FolderTrustRead> {
 		try {
-			return await this.#ports.trusted(place);
+			const standing = await this.#ports.trust(place, root);
+			return standing.trusted
+				? { trusted: true }
+				: { unit: standing.unit, realFolder: standing.realFolder };
 		} catch (failure: unknown) {
-			return { unknown: failureText(failure) };
+			return {
+				unknown: reasonFor(
+					failure,
+					`the trust of ${root ?? place.folder} was not told`,
+				),
+			};
 		}
 	}
 
-	/** What the Workspace's settings and its hosts' servers left out, said for it. */
+	/**
+	 * What the Workspace's settings and its hosts' servers left out, said for
+	 * it. A program its settings name that may not run is not said while its
+	 * folder is not trusted: no server that would run it starts there, which
+	 * is what is said (`untrusted`).
+	 */
 	#sayWorkspace(workspace: string): void {
+		const trust = this.#distrusted.get(workspace)?.trust;
+		const untrusted = trust !== undefined && "unit" in trust;
 		this.#say(
 			{
 				workspace,
 				folder: this.#folders.get(workspace) ?? workspace,
 			},
 			[
-				...(this.#settingsSaid.get(workspace) ?? []),
+				...(this.#settingsSaid.get(workspace) ?? []).filter(
+					(one) => one.kind !== "program" || !untrusted,
+				),
 				...[...(this.#serversSaid.get(workspace)?.values() ?? [])].flat(),
 			],
 		);
@@ -840,40 +1028,44 @@ export class WorkspaceSettings {
 		where: "machine" | "toolchain",
 		delivered: readonly boolean[] = [],
 	): Promise<readonly (string | undefined)[]> {
-		const all = (why: string) => targets.map(() => why);
-		const covered = async (
-			place: SettingsPlace | undefined,
-		): Promise<readonly (string | undefined)[]> => {
-			try {
-				return await this.#ports.programsCovered(place, targets, delivered);
-			} catch (failure: unknown) {
-				return all(
-					`場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureText(failure)}`,
-				);
-			}
-		};
+		const covered = (place: SettingsPlace | undefined) =>
+			whyNotRun(targets, () =>
+				this.#ports.programsCovered(place, targets, delivered),
+			);
 		// The UI host's: on this Mac, in no folder.
 		if (workspace === undefined) return covered(undefined);
+		const place = await this.#placeOf(workspace, where);
+		return "unknown" in place
+			? targets.map(() => placeUnknown(place.unknown))
+			: covered(place);
+	}
+
+	/** Where `workspace`'s folder is, for paths as its machine or its container (`where`) names them; or why that is not known. */
+	async #placeOf(
+		workspace: string,
+		where: "machine" | "toolchain",
+	): Promise<SettingsPlace | { readonly unknown: string }> {
 		let place: SettingsPlace | undefined;
 		try {
 			place = await this.#ports.place(workspace);
 		} catch (failure: unknown) {
-			return all(
-				`場所を判断できません（フォルダが見つかりませんでした: ${failureText(failure)}）`,
-			);
+			return {
+				unknown: folderNotFound(
+					reasonFor(failure, `the folder of ${workspace} was not found`),
+				),
+			};
 		}
 		if (place === undefined)
-			return all(`場所を判断できません（${workspace} はもう開いていません）`);
+			return { unknown: `${workspace} はもう開いていません` };
 		if (where === "machine")
-			return covered({ folder: place.folder, machine: place.machine });
+			return { folder: place.folder, machine: place.machine };
 		// A container's paths with no container known to take them through.
 		if (place.toolchain === undefined)
-			return all(
-				`場所を判断できません（${workspace} のサーバーはコンテナで動きますが、そのコンテナがわかりません）`,
-			);
-		if ("unknown" in place.toolchain)
-			return all(`場所を判断できません（${place.toolchain.unknown}）`);
-		return covered(place);
+			return {
+				unknown: `${workspace} のサーバーはコンテナで動きますが、そのコンテナがわかりません`,
+			};
+		if ("unknown" in place.toolchain) return place.toolchain;
+		return place;
 	}
 
 	/** What `source` (one of the Workspace's hosts) left out of its servers: said for the Workspace. */
@@ -903,47 +1095,31 @@ export class WorkspaceSettings {
 	 * taken; a change since last told is told, and what could not be taken
 	 * is said (`said`) when it differs from what was.
 	 */
-	state(workspace: string): Promise<SettingsRead> {
-		const before = this.#reading.get(workspace) ?? Promise.resolve();
-		const done = before
-			.catch(() => undefined)
-			.then(() => this.#state(workspace));
-		this.#reading.set(workspace, done);
-		const forget = (): void => {
-			if (this.#reading.get(workspace) === done)
-				this.#reading.delete(workspace);
-		};
-		done.then(forget, forget);
-		return done;
+	state(workspace: string): Promise<WorkspaceSettingsRead> {
+		return inTurn(this.#reading, workspace, () => this.#state(workspace));
 	}
 
-	async #state(workspace: string): Promise<SettingsRead> {
-		let read: SettingsRead & {
-			readonly folder: string | undefined;
-			readonly takenByTrust: readonly string[];
-		};
-		for (let tries = 1; ; tries += 1) {
-			const generation = this.#trustGeneration;
-			read = await this.#compute(workspace, true);
-			if (generation === this.#trustGeneration) break;
-			// Trust changed while it was read: what was read may be of the
-			// trust before, so it is read again (the change's own re-read
-			// follows this one, so a last change is never missed).
-			if (tries === 3) {
-				// What it would be under no settled trust; the read that
-				// follows the last change tells what it is.
-				read = await this.#compute(
-					workspace,
-					true,
-					`読むたびに、信頼するフォルダが変わりました (${String(tries)} 回)`,
-				);
-				break;
-			}
-		}
-		const { settings, problems, folder, takenByTrust } = read;
+	async #state(workspace: string): Promise<WorkspaceSettingsRead> {
+		// What was read under a trust that changed may be of the one before:
+		// it is read again (the change's own re-read follows this one, so a
+		// last change is never missed).
+		const asked = await this.#epoch.settled(
+			() => this.#compute(workspace, true),
+			() => this.#dropLastGood(workspace),
+		);
+		// What it would be under no settled trust; the read that follows the
+		// last change tells what it is.
+		const read =
+			"value" in asked
+				? asked.value
+				: await this.#compute(workspace, true, asked.unsettled);
+		const { settings, problems, folder, takenByTrust, distrusted } = read;
 		const before = this.#takenByTrust.get(workspace) ?? [];
 		this.#takenByTrust.set(workspace, takenByTrust);
-		const restart = before.some((key) => !takenByTrust.includes(key));
+		const wasUnread = this.#distrusted.get(workspace)?.files ?? [];
+		const restart =
+			before.some((key) => !takenByTrust.includes(key)) ||
+			wasUnread.some((file) => takenByTrust.includes(file));
 		if (folder !== undefined) this.#folders.set(workspace, folder);
 		const shownFolder = folder ?? this.#folders.get(workspace) ?? workspace;
 		for (const problem of problems)
@@ -957,14 +1133,16 @@ export class WorkspaceSettings {
 			workspace,
 			problems.filter((one) => !personScope(one)),
 		);
+		if (distrusted === undefined) {
+			this.#distrusted.delete(workspace);
+			this.#waiting.delete(workspace);
+		} else this.#distrusted.set(workspace, distrusted);
 		this.#sayWorkspace(workspace);
-		for (const listener of this.#readListeners) listener(workspace, settings);
-		const json = JSON.stringify(settings);
-		const told = this.#told.get(workspace);
-		this.#told.set(workspace, json);
-		if (told !== undefined && (told !== json || restart))
-			for (const listener of this.#listeners)
-				listener(workspace, settings, restart);
+		this.#sayUntrusted(workspace);
+		await this.#askElsewhere(workspace);
+		const since = this.#read(workspace, settings);
+		if (since === "changed" || (since === "same" && restart))
+			this.#listeners.tell(workspace, settings, restart);
 		return { settings, problems };
 	}
 
@@ -972,7 +1150,7 @@ export class WorkspaceSettings {
 	 * The Workspace's settings as `state` would read them, with nothing
 	 * done: nothing said, told, logged or kept (`settings check --workspace`).
 	 */
-	async inspect(workspace: string): Promise<SettingsRead> {
+	async inspect(workspace: string): Promise<WorkspaceSettingsRead> {
 		const { settings, problems } = await this.#compute(workspace, false);
 		return { settings, problems };
 	}
@@ -996,10 +1174,12 @@ export class WorkspaceSettings {
 	/**
 	 * Which folders are trusted changed (Settings ▸ Trust, or an Agent's
 	 * question answered): every Workspace already told is read again, since
-	 * what its own files may set is what changed.
+	 * whether its own files are read is what changed. What they last gave was
+	 * given under the trust before, so it stands for nothing now.
 	 */
 	async trustChanged(): Promise<void> {
-		this.#trustGeneration += 1;
+		this.#epoch.changed();
+		for (const workspace of this.#placed.keys()) this.#dropLastGood(workspace);
 		await this.#readToldAgain(
 			"which folders are trusted changed",
 			// One being read for the first time is read again too: what it
@@ -1018,11 +1198,31 @@ export class WorkspaceSettings {
 		await this.#readToldAgain("what the extensions declare changed");
 	}
 
-	async #readToldAgain(
-		after: string,
-		also: readonly string[] = [],
-	): Promise<void> {
-		for (const workspace of new Set([...this.#told.keys(), ...also])) {
+	/**
+	 * The Editor of `workspace` saved `path`, on its folder's machine, or saw
+	 * it changed: one of its settings' files is read again, so what is wrong
+	 * in it, or mended, is said now.
+	 */
+	async fileChanged(workspace: string, path: string): Promise<void> {
+		const folder = this.#folders.get(workspace);
+		if (folder === undefined) return;
+		const layer = FILE_LAYERS.find(
+			(one) =>
+				one.owner === "repository" && posix.join(folder, one.fileName) === path,
+		);
+		if (layer !== undefined)
+			await this.#readAgain([workspace], `${layer.fileName} changed`);
+	}
+
+	#readToldAgain(after: string, also: readonly string[] = []): Promise<void> {
+		return this.#readAgain(
+			new Set([...this.#readWorkspaces(), ...also]),
+			after,
+		);
+	}
+
+	async #readAgain(workspaces: Iterable<string>, after: string): Promise<void> {
+		for (const workspace of workspaces) {
 			try {
 				await this.state(workspace);
 			} catch (failure: unknown) {
@@ -1042,7 +1242,7 @@ export class WorkspaceSettings {
 	keepOnly(open: readonly string[]): void {
 		const kept = new Set(open);
 		const known = new Set([
-			...this.#told.keys(),
+			...this.#readWorkspaces(),
 			...this.#folders.keys(),
 			...[...this.#said.values()].flatMap(({ scope }) =>
 				scope === null ? [] : [scope.workspace],
@@ -1052,6 +1252,24 @@ export class WorkspaceSettings {
 			if (!kept.has(workspace)) this.#forget(workspace);
 	}
 
+	/** `settings` were read, for `whose` (`null`: the person): said, and how they stand to what was read last. */
+	#read(
+		whose: string | null,
+		settings: SettingsTree,
+	): "first" | "same" | "changed" {
+		this.#readListeners.tell(whose, settings);
+		const json = JSON.stringify(settings);
+		const told = this.#told.get(whose);
+		this.#told.set(whose, json);
+		if (told === undefined) return "first";
+		return told === json ? "same" : "changed";
+	}
+
+	/** The Workspaces whose settings were read. */
+	#readWorkspaces(): string[] {
+		return [...this.#told.keys()].filter((one) => one !== null);
+	}
+
 	#forget(workspace: string): void {
 		this.#told.delete(workspace);
 		this.#folders.delete(workspace);
@@ -1059,9 +1277,12 @@ export class WorkspaceSettings {
 		this.#takenByTrust.delete(workspace);
 		this.#settingsSaid.delete(workspace);
 		this.#serversSaid.delete(workspace);
-		for (const layer of FILE_LAYERS)
-			this.#lastGood.delete(WorkspaceSettings.#key(workspace, layer.fileName));
-		const said = this.#said.get(`w:${workspace}`);
+		this.#dropLastGood(workspace);
+		this.#distrusted.delete(workspace);
+		this.#waiting.delete(workspace);
+		if (this.#elsewhere.delete(workspace)) this.#tellUntrusted(workspace);
+		this.#sayUntrusted(workspace);
+		const said = this.#said.get(WorkspaceSettings.#scopeKey({ workspace }));
 		if (said !== undefined) this.#say(said.scope, []);
 	}
 
@@ -1071,26 +1292,20 @@ export class WorkspaceSettings {
 	 * could not be taken, which is said; a change since last asked is told
 	 * (`onDidChangePerson`).
 	 */
-	async personState(): Promise<SettingsRead> {
+	async personState(): Promise<WorkspaceSettingsRead> {
 		const problems: SettingsProblem[] = [];
 		const person = await this.#user(problems, true);
-		// No repository's layer is read, so whose folder is trusted does not count.
 		const settings = workspaceSettings({ person }, problems, {
 			...this.rules(problems),
 			programCovered: await this.#programsCovered(undefined, { person }),
-			trusted: false,
 		});
 		for (const problem of problems)
 			this.#ports.log(`the settings: ${settingsProblemText(problem)}`);
 		// A program left out of the servers of every Workspace is in the
 		// log only: no Workspace of the person's is at fault.
 		this.#say(null, problems.filter(personScope));
-		for (const listener of this.#readListeners) listener(null, settings);
-		const json = JSON.stringify(settings);
-		const told = this.#personTold;
-		this.#personTold = json;
-		if (told !== undefined && told !== json)
-			for (const listener of this.#personListeners) listener(settings);
+		if (this.#read(null, settings) === "changed")
+			this.#personListeners.tell(settings);
 		return { settings, problems };
 	}
 
@@ -1098,7 +1313,7 @@ export class WorkspaceSettings {
 	async get(
 		workspace: string,
 		section: string | undefined,
-	): Promise<SettingValue> {
+	): Promise<JsonValue> {
 		return settingsSection(await this.read(workspace), section);
 	}
 
@@ -1109,81 +1324,53 @@ export class WorkspaceSettings {
 	set(
 		workspace: string,
 		key: string,
-		value: SettingValue | undefined,
+		value: JsonValue | undefined,
 	): Promise<SettingsTree> {
-		const before = this.#writing.get(workspace) ?? Promise.resolve();
-		const done = before
-			.catch(() => undefined)
-			.then(() => this.#set(workspace, key, value));
-		this.#writing.set(workspace, done);
-		return done;
+		return inTurn(this.#writing, workspace, () =>
+			this.#set(workspace, key, value),
+		);
 	}
 
 	async #set(
 		workspace: string,
 		key: string,
-		value: SettingValue | undefined,
+		value: JsonValue | undefined,
 	): Promise<SettingsTree> {
 		const file = WRITTEN_LAYER.fileName;
 		// What the listeners have, so the write's change is told to them.
 		if (!this.#told.has(workspace)) await this.read(workspace);
 		const place = await this.#ports.place(workspace);
 		if (place === undefined)
-			throw new WorkspaceNotOpen(
-				`ワークスペース ${workspace} はもう開いていないため、${key} を書き込みませんでした`,
-			);
+			throw new WorkspaceNotOpen(workspace, `${key} を書き込みませんでした`);
 		// Its trust is of the folder written to.
 		this.#at(workspace, place);
-		if (value !== undefined) {
-			const refused = personOnlyIn(
-				settingAt(key, value),
-				this.rules().personOnly,
+		const trust = await this.#trust(place);
+		if (!("trusted" in trust))
+			throw new Refusal(
+				`${key} を ${file} に書き込みませんでした: ${untrustedText(
+					trustWords(trust),
+				)}`,
 			);
-			if (refused.length > 0) {
-				const trusted = await this.#trust(place);
-				if (trusted !== true)
-					throw new Error(
-						`${key} を ${file} に書き込みませんでした: ${refused.map((one) => personOnlyText(one, trusted)).join(" / ")}`,
-					);
-			}
-		}
 		const path = posix.join(place.folder, file);
-		const kind = await place.machine.stat(path);
-		const source =
-			kind === "file"
-				? await place.machine.readTextFile(path, MAX_SETTINGS_BYTES)
-				: "";
-		let raw: Record<string, unknown>;
-		try {
-			raw = parseTomlValue(source);
-		} catch (failure: unknown) {
-			throw new Error(
-				`${file} が TOML として読めないため、${key} を書き込みませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
+		// A failure to read it, or to write over what was read, names the file.
+		const forKey = (failure: unknown): never => {
+			throw new Refusal(
+				`${key} の設定: ${reasonFor(failure, `${key} was not set in ${path}`)}`,
 			);
+		};
+		const read = await readWholeText(
+			place.machine,
+			path,
+			MAX_SETTINGS_BYTES,
+		).catch(forKey);
+		const text = settingWritten(read?.text ?? "", file, key, value);
+		try {
+			if (read === undefined)
+				await place.machine.makeDirectory(posix.dirname(path));
+			await writeOver(place.machine, path, read, text);
+		} catch (failure: unknown) {
+			forKey(failure);
 		}
-		const desired = withSetting(
-			raw,
-			key,
-			value === undefined ? undefined : tomlValue(value, key),
-		);
-		const text = updateTomlDocument(source, desired);
-		if (kind === "absent") {
-			const made = await place.machine.exec({
-				argv: ["/bin/sh", "-c", 'mkdir -p -- "$1"', "sh", posix.dirname(path)],
-				deadline: OperationDeadline.in(30_000),
-				cancel: new CancellationToken(),
-				limits: {
-					stdoutBytes: 4096,
-					stderrBytes: 4096,
-					overflow: { kind: "truncate" },
-				},
-			});
-			if (made.code !== 0)
-				throw new Error(
-					`${machinePrefix(place.machine.where)}${posix.dirname(path)} を作れませんでした: ${made.stderr.toString("utf8").trim() || `終了コード ${String(made.code)}`}`,
-				);
-		}
-		await place.machine.writeTextFile(path, text, 0o644);
 		// `read` tells the listeners, since it differs from what was read first.
 		return this.read(workspace);
 	}
@@ -1194,40 +1381,20 @@ export class WorkspaceSettings {
 	 * kept); then every tree is read again (`checkUser`), as when the file
 	 * is edited by hand.
 	 */
-	setPerson(key: string, value: SettingValue | undefined): Promise<void> {
-		const before = this.#writing.get(PERSON_WRITE) ?? Promise.resolve();
-		const done = before
-			.catch(() => undefined)
-			.then(() => this.#setPerson(key, value));
-		this.#writing.set(PERSON_WRITE, done);
-		return done;
+	setPerson(key: string, value: JsonValue | undefined): Promise<void> {
+		return inTurn(this.#writing, PERSON_WRITE, () =>
+			this.#setPerson(key, value),
+		);
 	}
 
-	async #setPerson(
-		key: string,
-		value: SettingValue | undefined,
-	): Promise<void> {
+	async #setPerson(key: string, value: JsonValue | undefined): Promise<void> {
 		const file = USER_SETTINGS;
 		const { user, writeUser } = this.#ports;
 		if (user === undefined || writeUser === undefined)
-			throw new Error(
+			throw new Refusal(
 				`${file} はここでは書き込まないため、${key} を書き込みませんでした`,
 			);
-		const source = (await user()) ?? "";
-		let raw: Record<string, unknown>;
-		try {
-			raw = parseTomlValue(source);
-		} catch (failure: unknown) {
-			throw new Error(
-				`${file} が TOML として読めないため、${key} を書き込みませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
-			);
-		}
-		const desired = withSetting(
-			raw,
-			key,
-			value === undefined ? undefined : tomlValue(value, key),
-		);
-		await writeUser(updateTomlDocument(source, desired));
+		await writeUser(settingWritten((await user()) ?? "", file, key, value));
 		await this.checkUser();
 	}
 }

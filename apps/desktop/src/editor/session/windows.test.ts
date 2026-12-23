@@ -1,19 +1,22 @@
 /**
- * Windows as the subjects of the tree's places (`docs/editor.md` "Buffers
- * and windows"; devhubVim's "Closing a window and quitting"): the session
+ * Windows as the subjects of the tree's places (`docs/editor.md` "Buffers,
+ * windows, tab pages"): the session
  * keeps each window's buffer, alternate and cursors; where it is and which
  * one has the keyboard are the tree's, asked for by `pane` effects.
  */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { noteCursors, setModified, updateBuffer } from "./buffers";
+import { noteCursors, updateBuffer } from "./buffers";
+import { setModified } from "./session.testKit";
 import {
   bufferOf,
   currentWindow,
   emptySession,
   withBuffer,
   type Session,
-  type Step,
+  type SessionStep,
+  isModified,
 } from "./model";
 import { openPath } from "./open";
 import {
@@ -27,7 +30,7 @@ import {
   tabWindow,
 } from "./windows";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   expect(step.beep).toBeUndefined();
   return step.session;
@@ -55,8 +58,8 @@ describe("session windows: made for a place (the Editor's port)", () => {
   });
 
   it("split from a window: its buffer, cursors and alternate, its view state (the effect's `from`)", () => {
-    let s = must(openPath(one(), { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    let s = must(openPath(one(), { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = noteCursors(s, 1, {
       cursors: [{ head: AT, anchor: AT }],
       primary: 0,
@@ -74,8 +77,8 @@ describe("session windows: made for a place (the Editor's port)", () => {
   });
 
   it("on a named buffer: loaded and listed, the window it was split from its alternate", () => {
-    let s = must(openPath(one(), { path: "a" }));
-    s = must(openPath(s, { path: "b" }));
+    let s = must(openPath(one(), { file: machineFile("a") }));
+    s = must(openPath(s, { file: machineFile("b") }));
     s = withBuffer(s, { ...bufferOf(s, 1), listed: false });
     const made = openWindow(s, { buffer: 1, from: 1 });
     const t = must(made.step);
@@ -174,7 +177,7 @@ describe("session windows: what is asked of the tree", () => {
 
 describe("session windows: ended with their places", () => {
   it("the windows go and their buffers stay, hidden and modified; a closed current window leaves none current", () => {
-    let s = must(openPath(one(), { path: "a" }));
+    let s = must(openPath(one(), { file: machineFile("a") }));
     s = setModified(s, 1, true);
     s = must(openWindow(s, { buffer: "new" }).step);
     const step = closeWindows(s, [1], false);
@@ -182,16 +185,19 @@ describe("session windows: ended with their places", () => {
     const t = must(step);
     expect([...t.windows.keys()]).toEqual([2]);
     expect(t.current).toBeUndefined();
-    expect(bufferOf(t, 1)).toMatchObject({ loaded: true, modified: true });
+    expect(bufferOf(t, 1)).toMatchObject({
+      loaded: true,
+      text: { modified: true },
+    });
   });
 
   it("forced (`:q!`): a modified buffer no window shows any more drops its changes; one still shown keeps them", () => {
-    let s = must(openPath(one(), { path: "a" }));
+    let s = must(openPath(one(), { file: machineFile("a") }));
     s = setModified(s, 1, true);
     s = must(openWindow(s, { from: 1 }).step); // 2 on a too
     let step = closeWindows(s, [2], true);
     expect(step.effects).toEqual([{ type: "closeWindow", window: 2 }]);
-    expect(bufferOf(must(step), 1).modified).toBe(true);
+    expect(isModified(bufferOf(must(step), 1))).toBe(true);
     step = closeWindows(s, [1, 2], true);
     expect(step.effects).toEqual([
       { type: "closeWindow", window: 1 },
@@ -200,7 +206,7 @@ describe("session windows: ended with their places", () => {
     ]);
     expect(bufferOf(must(step), 1)).toMatchObject({
       loaded: false,
-      modified: false,
+      text: undefined,
     });
     expect(must(step).windows.size).toBe(0);
   });

@@ -6,12 +6,13 @@
  * it is on. In visual mode `~` is `g~` either way.
  */
 
+import { wholeLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget } from "../context";
-import { tildeop } from "../options/o3";
+import { tildeop } from "../options/tildeop";
 import type { OperatorSpec } from "../registry";
 import { defineAction, defineAlias, defineOperator } from "../registry";
-import { rot13, toggleCase } from "../text";
-import type { Range } from "../types";
+import { nextGrapheme, rot13, toggleCase } from "../text";
+import { comparePos, type Range } from "../types";
 
 /** The ranges of one target, each within a single line. */
 function lineRanges(ctx: ChangeContext, target: OperatorTarget): Range[] {
@@ -19,12 +20,7 @@ function lineRanges(ctx: ChangeContext, target: OperatorTarget): Range[] {
   if (target.type === "line") {
     const out: Range[] = [];
     for (let l = target.startLine; l <= target.endLine; l++) {
-      out.push({
-        startLineNumber: l,
-        startColumn: 1,
-        endLineNumber: l,
-        endColumn: ctx.buffer.getLineMaxColumn(l),
-      });
+      out.push(wholeLines(ctx.buffer, l, l));
     }
     return out;
   }
@@ -55,25 +51,8 @@ function convertTarget(
     const out = fn(text);
     if (out !== text) ctx.edit(range, out);
   }
-  if (target.type === "char") {
-    ctx.placeCursor(target.cursor, {
-      lineNumber: target.range.startLineNumber,
-      column: target.range.startColumn,
-    });
-  } else if (target.type === "block") {
-    const first = target.ranges[0];
-    ctx.placeCursor(target.cursor, {
-      lineNumber: first.startLineNumber,
-      column: first.startColumn,
-    });
-  } else {
-    // 'nostartofline': up to the first line keeping the column; `guu` stays.
-    const cursor = ctx.cursors.cursors[target.cursor];
-    ctx.placeCursor(target.cursor, {
-      lineNumber: target.startLine,
-      x: cursor.wantX,
-    });
-  }
+  // Its column as it was: the edits replace the text it is in.
+  ctx.placeCursor(target.cursor, () => target.start);
 }
 
 function caseOperator(
@@ -124,15 +103,13 @@ export const tildeAction = defineAction({
     // Cursors sharing a line must not make overlapping edits: each stops where the next starts.
     const order = cursors
       .map((c, index) => ({ c, index }))
-      .sort(
-        (a, b) =>
-          a.c.head.lineNumber - b.c.head.lineNumber ||
-          a.c.head.column - b.c.head.column,
-      );
+      .sort((a, b) => comparePos(a.c.head, b.c.head));
     order.forEach(({ c, index }, i) => {
       const { lineNumber, column } = c.head;
       const text = ctx.buffer.getLineContent(lineNumber);
-      let end = Math.min(text.length, column - 1 + count);
+      let end = column - 1;
+      for (let n = 0; n < count && end < text.length; n++)
+        end = nextGrapheme(text, end);
       const next = order[i + 1];
       if (next !== undefined && next.c.head.lineNumber === lineNumber) {
         end = Math.min(end, next.c.head.column - 1);

@@ -1,37 +1,47 @@
-import { describe, expect, it } from "vitest";
+import type { Wording } from "../../model/notice.js";
+import { describe, expect, it, vi } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
 	entryId,
+	pendingId,
+	type PendingMessage,
 	type Transcript,
 	type TranscriptEntry,
 } from "../../model/conversation.js";
-import { AgentInjectionQueue, IDLE_SETTLE_MS } from "../agent/injection.js";
+import { memoryRecords } from "../agent/conversation/limitResume.testKit.js";
+import { HeldRecord } from "../agent/conversation/heldRecord.js";
+import { agentAtPrompt } from "../../model/agentStatus.js";
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { emptyGroup, groupStep, type GroupState } from "../../model/group.js";
 import { GroupService, type GroupAgentNow } from "./groupService.js";
 import { groupsInMemory } from "./groupStore.js";
 
+/** Between two rounds. */
+const ROUND_MS = 1_000;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
- * The agents a group reads, their conversations, and the injection queue
- * between them, run round by round as `agentWiring` does: what is due goes
- * only to a settled prompt; written, it becomes the turn the test says.
+ * The agents a group reads, their conversations, and what is held for them,
+ * run round by round: words go only to an agent at its prompt; written, they
+ * become the turn the test says.
  */
 class World {
-	readonly queue = new AgentInjectionQueue();
+	readonly #held = new Map<string, HeldRecord>();
+	readonly #disk = memoryRecords<readonly PendingMessage[]>();
 	readonly agents = new Map<string, GroupAgentNow>();
 	readonly transcripts = new Map<string, TranscriptEntry[]>();
+	/** The Agents whose CLI refused the group's message, held again since. */
+	readonly heldAgain = new Set<string>();
 	readonly writes: {
 		agentId: string;
 		text: string;
 		origin: string;
-		interrupts: boolean;
 	}[] = [];
-	readonly failures: { summary: string; detail: string }[] = [];
+	readonly failures: Wording[] = [];
 	/** What each member answers to its next group message: words, a failure, or nothing yet. */
 	readonly replies = new Map<string, string | "interrupted" | "hold">();
 	readonly store = groupsInMemory();
+	readonly network = { away: false, backAt: undefined as number | undefined };
 	now = 1_000_000;
 	#written = 0;
 	service: GroupService;
@@ -41,28 +51,26 @@ class World {
 		this.service = this.start();
 	}
 
+	held(agentId: string): HeldRecord {
+		const held = this.#held.get(agentId) ?? new HeldRecord(this.#disk, agentId);
+		this.#held.set(agentId, held);
+		return held;
+	}
+
 	start(): GroupService {
 		return new GroupService(
 			{
 				agents: () => [...this.agents.values()],
+				network: this.network,
 				workspaceName: (id) => (id === "w" ? "app" : undefined),
 				transcript: async (agentId) => this.transcript(agentId),
-				queue: (agentId, text, delivered) => {
-					const id = `i${String(this.writes.length)}-${String(Math.random())}`;
-					this.queue.queue(agentId, {
-						id,
-						text,
-						origin: "group",
-						state: "confirmed",
-						delivered,
-					});
-					return id;
-				},
+				queue: (agentId, text, settled) =>
+					this.held(agentId).say({ text, origin: "group", settled }).id,
 				withdraw: (agentId, id) => {
-					this.queue.cancel(agentId, id);
+					this.held(agentId).withdraw(pendingId(id));
 				},
-				failed: (summary, detail) => {
-					this.failures.push({ summary, detail });
+				failed: (said) => {
+					this.failures.push(said);
 				},
 				changed: () => {},
 				budget: () => 2,
@@ -97,6 +105,17 @@ class World {
 			...EMPTY_TRANSCRIPT,
 			state: { phase: "ready", turn: "none" },
 			entries: this.transcripts.get(agentId) ?? [],
+			pending: this.heldAgain.has(agentId)
+				? [
+						{
+							id: pendingId("again"),
+							text: "",
+							images: [],
+							state: { kind: "waiting" },
+							devhub: { origin: "group" },
+						},
+					]
+				: [],
 		};
 	}
 
@@ -107,14 +126,13 @@ class World {
 	 */
 	async round(): Promise<void> {
 		for (const agent of this.agents.values()) {
-			const due = this.queue.due(agent.id, agent.status as never, this.now);
-			if (due === undefined) continue;
+			const [due] = this.held(agent.id).messages;
+			if (due === undefined || !agentAtPrompt(agent.status as never)) continue;
 			this.#written += 1;
 			this.writes.push({
 				agentId: agent.id,
 				text: due.text,
-				origin: due.origin,
-				interrupts: due.interrupts,
+				origin: due.devhub!.origin,
 			});
 			const entries = this.transcripts.get(agent.id)!;
 			const n = String(entries.length);
@@ -124,7 +142,7 @@ class World {
 				parent: null,
 				text: due.text,
 				images: [],
-				origin: due.origin,
+				origin: due.devhub!.origin,
 				rewindable: true,
 				send: `${agent.id}-s${n}`,
 			});
@@ -153,13 +171,13 @@ class World {
 						detail: undefined,
 						usage: undefined,
 						durationMs: undefined,
-						limit: undefined,
+						stopped: undefined,
 						answers: [],
 					},
 				);
 			} else this.set(agent.id, { status: "working" });
 			this.set(agent.id, { written: this.#written });
-			this.queue.sent(agent.id, { kind: "written", written: this.#written });
+			this.held(agent.id).keep([], [{ id: due.id, written: this.#written }]);
 		}
 		this.service.observe();
 		await flush();
@@ -168,7 +186,7 @@ class World {
 	/** Rounds until the floor is free (or `limit` rounds). */
 	async settle(limit = 40): Promise<void> {
 		for (let at = 0; at < limit; at += 1) {
-			this.now += IDLE_SETTLE_MS;
+			this.now += ROUND_MS;
 			await this.round();
 			if (this.service.state("w").floor === undefined) return;
 		}
@@ -182,14 +200,14 @@ class World {
 }
 
 describe("the group service", () => {
-	it("(10) delivers through the injection queue with origin group, never interrupting, and waits while the member is at work or asking", async () => {
+	it("(10) has its words held for the member with origin group, never interrupting, and waits while the member is at work or asking", async () => {
 		const world = new World(["a", "b"]);
 		world.service.join("w", "a");
 		world.service.join("w", "b");
 		world.set("a", { status: "working" });
 		world.service.send("w", "@a hello");
 		for (let at = 0; at < 5; at += 1) {
-			world.now += IDLE_SETTLE_MS;
+			world.now += ROUND_MS;
 			await world.round();
 		}
 		expect(world.writes).toEqual([]);
@@ -207,7 +225,6 @@ describe("the group service", () => {
 		expect(world.writes[0]).toMatchObject({
 			agentId: "a",
 			origin: "group",
-			interrupts: false,
 		});
 		expect(world.service.state("w").log.at(-1)).toMatchObject({
 			kind: "said",
@@ -259,13 +276,14 @@ describe("the group service", () => {
 		expect(world.service.sendRefusal(undefined, "a")).toBeUndefined();
 	});
 
-	it("logs and says a mention of no member, and sends nothing", async () => {
+	it("logs and refuses a mention of no member, and sends nothing", async () => {
 		const world = new World(["a"]);
 		world.service.join("w", "a");
-		world.service.send("w", "@zed hi");
+		expect(() => world.service.send("w", "@zed hi")).toThrow(
+			/@zed はメンバーではない/u,
+		);
 		await world.settle(2);
 		expect(world.writes).toEqual([]);
-		expect(world.failures.at(-1)?.detail).toMatch(/@zed はメンバーではない/u);
 		expect(world.service.state("w").log.at(-1)).toMatchObject({ kind: "note" });
 	});
 
@@ -279,7 +297,7 @@ describe("the group service", () => {
 		expect(world.service.state("w").floor?.agentId).toBe("a");
 		world.agents.delete("a");
 		await world.settle();
-		expect(world.failures.map((one) => one.detail).join()).toMatch(
+		expect(world.failures.map((one) => one.technical).join()).toMatch(
 			/left during its turn/u,
 		);
 		expect(world.writesTo("b")).toHaveLength(1);
@@ -295,7 +313,7 @@ describe("the group service", () => {
 		world.replies.set("a", "interrupted");
 		world.service.send("w", "@a @b q");
 		await world.settle();
-		expect(world.failures.at(0)?.detail).toBe("its turn ended interrupted");
+		expect(world.failures.at(0)?.technical).toBe("its turn ended interrupted");
 		expect(
 			world.service.state("w").members.find((one) => one.handle === "a")
 				?.cursor,
@@ -306,9 +324,18 @@ describe("the group service", () => {
 		world.service.send("w", "@a again");
 		await world.settle(2);
 		world.set("a", { status: "idle", silentSince: world.now });
+		// Not while the network is away, nor until it has been back as long.
+		world.network.away = true;
 		world.now += SILENT_TURN_MS;
 		await world.round();
-		expect(world.failures.at(-1)?.detail).toMatch(
+		expect(world.failures).toHaveLength(1);
+		world.network.away = false;
+		world.network.backAt = world.now;
+		await world.round();
+		expect(world.failures).toHaveLength(1);
+		world.now += SILENT_TURN_MS;
+		await world.round();
+		expect(world.failures.at(-1)?.technical).toMatch(
 			/has not taken the group's message/u,
 		);
 		expect(world.service.state("w").floor).toBeUndefined();
@@ -366,7 +393,7 @@ describe("after a restart of DevHub (12)", () => {
 					detail: undefined,
 					usage: undefined,
 					durationMs: undefined,
-					limit: undefined,
+					stopped: undefined,
 					answers: [],
 				},
 			);
@@ -411,13 +438,90 @@ describe("after a restart of DevHub (12)", () => {
 		});
 	});
 
+	it("waits on a message its CLI refused, which is held again, and fails once it is taken back", async () => {
+		const world = restarted("written");
+		world.heldAgain.add("a");
+		await world.settle(3);
+		expect(world.service.state("w").floor?.agentId).toBe("a");
+		expect(world.failures).toEqual([]);
+		world.heldAgain.clear();
+		await world.settle(3);
+		expect(world.writes).toEqual([]);
+		expect(world.service.state("w").floor).toBeUndefined();
+	});
+
 	it("does not send again what it cannot tell arrived, and says so", async () => {
 		const world = restarted("written");
 		await world.settle();
 		expect(world.writes).toEqual([]);
-		expect(world.failures.at(-1)?.detail).toMatch(
+		expect(world.failures.at(-1)?.technical).toMatch(
 			/cannot tell whether it arrived/u,
 		);
 		expect(world.service.state("w").floor).toBeUndefined();
+	});
+});
+
+describe("Agents put together", () => {
+	it("join all or none", () => {
+		const world = new World(["a", "b"]);
+		world.add("t", { presentation: "tui" });
+		expect(() => world.service.joinTogether("w", ["a", "t"])).toThrow(
+			/ターミナル/u,
+		);
+		expect(world.service.state("w").members).toEqual([]);
+		world.service.joinTogether("w", ["a", "b"]);
+		expect(world.service.state("w").members.map((one) => one.agentId)).toEqual([
+			"a",
+			"b",
+		]);
+	});
+
+	it("are taken out as if they had never joined, the log without a line of it", () => {
+		const world = new World(["a", "b", "c"]);
+		const { takeOut } = world.service.joinTogether("w", ["a", "b"]);
+		expect(takeOut()).toBe(true);
+		expect(world.service.state("w").members).toEqual([]);
+		expect(world.store.kept.has("w")).toBe(false);
+		// Into a group that is there: it is as it was, on disk too.
+		world.service.join("w", "a");
+		const before = world.service.state("w");
+		expect(world.service.joinTogether("w", ["b", "c"]).takeOut()).toBe(true);
+		expect(world.service.state("w")).toBe(before);
+		expect(world.store.kept.get("w")).toBe(before);
+	});
+
+	it("stay once anything else has happened in the group", () => {
+		const world = new World(["a", "b"]);
+		const { takeOut } = world.service.joinTogether("w", ["a", "b"]);
+		world.service.send("w", "hello");
+		expect(takeOut()).toBe(false);
+		expect(world.service.state("w").members).toHaveLength(2);
+	});
+
+	it("say once that they can no longer be taken out: by whatever moved the group, or by that", () => {
+		const world = new World(["a", "b", "c"]);
+		const said: string[] = [];
+		const first = world.service.joinTogether("w", ["a", "b"]);
+		first.onceMoved(() => said.push("first"));
+		expect(said).toEqual([]);
+		const second = world.service.joinTogether("w", ["c"]);
+		expect(said).toEqual(["first"]);
+		second.onceMoved(() => said.push("second"));
+		second.takeOut();
+		expect(said).toEqual(["first", "second"]);
+		// Asked after it moved on: at once.
+		second.onceMoved(() => said.push("late"));
+		expect(said).toEqual(["first", "second", "late"]);
+	});
+
+	it("say so when one of them ends, and not while the group is only read", () => {
+		const world = new World(["a", "b"]);
+		const moved = vi.fn();
+		world.service.joinTogether("w", ["a", "b"]).onceMoved(moved);
+		world.service.observe();
+		expect(moved).not.toHaveBeenCalled();
+		world.agents.delete("b");
+		world.service.observe();
+		expect(moved).toHaveBeenCalledOnce();
 	});
 });

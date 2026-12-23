@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
 import { OptionStore } from "../optionStore";
 import { StringBuffer } from "../stringBuffer";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("window settings", () => {
   it("have a value per window, a split's copied from its window", () => {
@@ -31,6 +31,7 @@ describe("window settings", () => {
           languages: {},
         },
         run: { global: {}, languages: {} },
+        runRevision: 0,
       }),
     ).toEqual([]);
     const b = new StringBuffer("x");
@@ -56,6 +57,7 @@ describe("window settings", () => {
     store.setLayers({
       file: { global: {}, languages: {} },
       run: { global: { "editor.tab_width": 6 }, languages: {} },
+      runRevision: 0,
     });
     expect(told).toEqual([kept]);
   });
@@ -118,6 +120,7 @@ describe("the file's own facts: editor.line_ending and editor.bom", () => {
       store.setLayers({
         file: { global: { "editor.line_ending": "dos" }, languages: {} },
         run: { global: {}, languages: {} },
+        runRevision: 0,
       }),
     ).toHaveLength(1);
   });

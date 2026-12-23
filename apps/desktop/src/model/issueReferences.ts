@@ -49,7 +49,6 @@ import {
   gitHubItemUrl,
   parseGitHubItemUrl,
   type GitHubItemKind,
-  type IssueReference,
   parseGitHubRepositoryUrl,
   sameRepositoryName,
   type RepositoryReference,
@@ -295,16 +294,14 @@ export function readIssueMentions(
   return { resolutions, evidence };
 }
 
-/** `owner/repo#12`, as a link's tooltip names what it resolved to. */
-export function issueName(
+/**
+ * Whether `owner`, `repository` and `number` are spelled as GitHub spells
+ * them, as a URL is built of (`issueReferenceUrl`).
+ */
+export function spelledAsGitHub(
   repository: RepositoryReference,
   number: number,
-): string {
-  return `${repository.owner}/${repository.repository}#${String(number)}`;
-}
-
-/** Whether `owner`, `repository` and `number` are spelled as GitHub spells them. */
-function spelledAsGitHub(repository: RepositoryReference, number: number) {
+) {
   return (
     STRICT_OWNER.test(repository.owner) &&
     STRICT_NAME.test(repository.repository) &&
@@ -312,30 +309,6 @@ function spelledAsGitHub(repository: RepositoryReference, number: number) {
     Number.isSafeInteger(number) &&
     number >= 1
   );
-}
-
-/**
- * `items` as references a page asked about (`resolveItemKinds`): each an
- * owner, a repository and a number spelled as GitHub spells them, as a URL
- * is built of (`issueReferenceUrl`). Throws for anything else.
- */
-export function itemReferencesOf(items: unknown): readonly IssueReference[] {
-  if (!Array.isArray(items))
-    throw new Error(`${JSON.stringify(items)} is not a list of references`);
-  return items.map((item: unknown) => {
-    const one = item as Partial<IssueReference> | null;
-    if (
-      typeof one?.owner !== "string" ||
-      typeof one.repository !== "string" ||
-      typeof one.number !== "number" ||
-      !spelledAsGitHub(
-        { owner: one.owner, repository: one.repository },
-        one.number,
-      )
-    )
-      throw new Error(`${JSON.stringify(item)} is not a GitHub reference`);
-    return { owner: one.owner, repository: one.repository, number: one.number };
-  });
 }
 
 /**

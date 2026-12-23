@@ -9,7 +9,7 @@
  *     tab closes (`end`). The window's document starting over (a reload, a
  *     crash) leaves every page as it was.
  * (b) **The document says where each page is seen** (`lay`, from
- *     `CHANNELS.browserPlaces`): its slot's rectangle, and whether the page
+ *     `BROWSER_CALLS.browserPlaces`): its slot's rectangle, and whether the page
  *     is live there or covered, because something of the document's floats
  *     (a picker, a popover, a menu: anything in its float layer), and a
  *     native view is over everything the document draws. One message for
@@ -30,7 +30,7 @@
  *     (`focus`, through the window's one gate), and a page that is hidden
  *     while it has them hands them back to the document (`focusHost`).
  * (e) **What DevHub draws over a live page is a view of DevHub's own over
- *     it**: the page's overlay (`pageOverlay/`, `PagePlace.overlay`), a
+ *     it**: the page's overlay (`pageOverlay/`, `LaidPage.overlay`), a
  *     transparent DevHub page above every page, laid from the same place —
  *     one geometry for both — in boxes. A view takes every press in its
  *     rectangle, and Electron's views have no passthrough
@@ -44,38 +44,39 @@
  *     has nothing native over it). It never keeps the keys: a press that
  *     focuses a box hands them back (`focusHost`), and the document's
  *     placement lands them where they belong.
- * (f) **A covered page is never drawn live** (`PagePlace.covered`): its view
+ * (f) **A covered page is never drawn live** (`LaidPage.covered`): its view
  *     is hidden in the same pass that hears it is covered, whether or not a
  *     still of it exists yet, and the document draws its place as a plain
  *     surface until one does. Its still is asked for in that pass, before
  *     its view is hidden, so the capture holds the page drawing (Electron's
  *     `capturePage` without `stayHidden` keeps a page drawing until it
  *     answers), and sent (`stillTaken`) with the place it was taken for. One
- *     still per covering and place: taken again when the page moves, or is
+ *     still per covering and place: taken again when the page moves, has
+ *     loaded (the person went on to another page from its toolbar), or is
  *     covered again after it was live or off screen. A capture that fails,
  *     comes back empty or does not answer is said with its reason and asked
  *     again, a few times; after the last the page stays the plain surface
  *     until it is live again.
+ * (g) **A view has its pane's corners** (`LaidPage.radius`): nothing the
+ *     document draws can clip a native view, so each is rounded as its
+ *     pane's card is, by its own border radius, and laid and rounded in one
+ *     step (`put`). Electron rounds all four corners of a view or none.
  *
  * Pure of the tabs: the browsers (`workspaceBrowser.ts`) ask for a page and
  * end it, and the host (`browserHost.ts`) says where each is.
  */
 
+import { failureText } from "../../model/failure.js";
+import { sameRect, type LayoutRect } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 import { guestPreferences } from "./pagePolicy.js";
 
-/** A rectangle in the window, in its pixels (DIP). */
-export interface ViewRect {
-	readonly x: number;
-	readonly y: number;
-	readonly width: number;
-	readonly height: number;
-}
-
 /** Where one page is to be: at its slot, live there or covered. */
-export interface PagePlace {
+export interface LaidPage {
 	readonly contents: Electron.WebContents;
-	readonly rect: ViewRect;
+	readonly rect: LayoutRect;
+	/** How far its corners are rounded: its pane's card's radius (rule g). */
+	readonly radius: number;
 	/** Its view is shown there: it is live. Never while it is `covered`. */
 	readonly visible: boolean;
 	/**
@@ -91,7 +92,7 @@ export interface PagePlace {
 	 */
 	readonly overlay?: {
 		readonly state: "shown" | "kept";
-		readonly boxes: "whole" | readonly ViewRect[];
+		readonly boxes: "whole" | readonly LayoutRect[];
 	};
 }
 
@@ -123,7 +124,11 @@ export interface TabViewsPorts {
 	 * A covered page's still, as a `data:` URL at the device's pixels, taken
 	 * for `rect`, the place it was laid at (rule f).
 	 */
-	stillTaken(contents: Electron.WebContents, url: string, rect: ViewRect): void;
+	stillTaken(
+		contents: Electron.WebContents,
+		url: string,
+		rect: LayoutRect,
+	): void;
 }
 
 /** Whether a hidden page an Agent works on is laid in the park (rule c). */
@@ -145,38 +150,39 @@ export function stillRetryDelay(tries: number): number {
 
 /** A covered page's still, asked for at one place (rule f). */
 interface StillAsk {
-	readonly at: ViewRect;
+	readonly at: LayoutRect;
 	tries: number;
 	retry?: ReturnType<typeof setTimeout>;
 }
 
-interface Page {
+/** A view, and where and how rounded it was last laid (`put`). */
+interface Laid {
 	readonly view: Electron.WebContentsView;
+	/** Where it was last seen: a page's size when it is parked. */
+	last?: LayoutRect;
+	radius?: number;
+}
+
+interface Page extends Laid {
 	/** Where it is now. */
 	where: "shown" | "hidden" | "parked";
-	/** Where it was last seen: its size when it is parked. */
-	last?: ViewRect;
 }
 
 /** One box of a page's overlay (rule e). */
-interface Box {
-	readonly view: Electron.WebContentsView;
+interface Box extends Laid {
 	shown: boolean;
 	/** Its page said it is drawn and hears what to draw. */
 	listening: boolean;
-	last?: ViewRect;
 	/** The window's stacking when it was last put on top (`stacked`). */
 	raised: number;
 }
 
-function same(a: ViewRect | undefined, b: ViewRect): boolean {
-	return (
-		a !== undefined &&
-		a.x === b.x &&
-		a.y === b.y &&
-		a.width === b.width &&
-		a.height === b.height
-	);
+/** Lay a view at its place, its corners its card's (rule g). */
+function put(one: Laid, rect: LayoutRect, radius: number): void {
+	if (!sameRect(one.last, rect)) one.view.setBounds(rect);
+	if (one.radius !== radius) one.view.setBorderRadius(radius);
+	one.last = rect;
+	one.radius = radius;
 }
 
 export class TabViews {
@@ -187,7 +193,7 @@ export class TabViews {
 	/** What was laid last: laid again as the window hides or comes back. */
 	private laid:
 		| {
-				readonly places: readonly PagePlace[];
+				readonly places: readonly LaidPage[];
 				readonly held: (contents: Electron.WebContents) => boolean;
 				readonly zoom: number;
 		  }
@@ -256,6 +262,11 @@ export class TabViews {
 			if (this.focusedPage === contents) this.focusedPage = undefined;
 			this.ports.focusChanged(contents, false);
 		});
+		// The still of a covered page is of the page before: another (rule f).
+		contents.on("did-stop-loading", () => {
+			const ask = this.stills.get(contents);
+			if (ask !== undefined) this.askStill(contents, ask.at);
+		});
 		contents.once("destroyed", () => {
 			this.detach(contents);
 		});
@@ -298,7 +309,7 @@ export class TabViews {
 	 * Agent works on it (`held`).
 	 */
 	lay(
-		places: readonly PagePlace[],
+		places: readonly LaidPage[],
 		held: (contents: Electron.WebContents) => boolean,
 		zoom = 1,
 	): void {
@@ -321,8 +332,7 @@ export class TabViews {
 		for (const [contents, place] of placed) {
 			const page = this.pages.get(contents);
 			if (page === undefined || page.where === "parked") continue;
-			if (!same(page.last, place.rect)) page.view.setBounds(place.rect);
-			page.last = place.rect;
+			put(page, place.rect, place.radius);
 		}
 		// Before any view is hidden: the capture holds its page drawing.
 		this.askStills(placed, seen);
@@ -332,10 +342,8 @@ export class TabViews {
 		for (const [contents, page] of this.pages) {
 			const place = placed.get(contents);
 			if (place === undefined || !place.visible) continue;
-			const back = page.where === "parked";
-			if (back) this.unpark(page, window);
-			if (back || !same(page.last, place.rect)) page.view.setBounds(place.rect);
-			page.last = place.rect;
+			if (page.where === "parked") this.unpark(page, window);
+			put(page, place.rect, place.radius);
 			if (page.where !== "shown") {
 				page.view.setVisible(true);
 				seenMoved = true;
@@ -353,9 +361,11 @@ export class TabViews {
 			}
 			if (page.where === "parked") this.unpark(page, window);
 			if (page.where === "hidden") continue;
+			// Read first: hiding a view takes the keys from it, and its page says so.
+			const hadKeys = this.focusedPage === contents;
 			page.view.setVisible(false);
 			page.where = "hidden";
-			if (this.focusedPage === contents) {
+			if (hadKeys) {
 				this.focusedPage = undefined;
 				this.ports.focusHost();
 			}
@@ -372,7 +382,7 @@ export class TabViews {
 	 */
 	private layOverlays(
 		window: Electron.BrowserWindow,
-		placed: ReadonlyMap<Electron.WebContents, PagePlace>,
+		placed: ReadonlyMap<Electron.WebContents, LaidPage>,
 		zoom: number,
 	): boolean {
 		let changed = false;
@@ -420,8 +430,7 @@ export class TabViews {
 				const own = box.view.webContents;
 				if (!own.isDestroyed() && own.getZoomFactor() !== zoom)
 					own.setZoomFactor(zoom);
-				if (!same(box.last, rect)) box.view.setBounds(rect);
-				box.last = rect;
+				put(box, rect, whole ? place.radius : 0);
 				if (box.raised !== this.stacked) {
 					// Put on top again: a page view put in the window since is over it.
 					window.contentView.addChildView(box.view);
@@ -479,7 +488,7 @@ export class TabViews {
 		void contents.loadURL(from.url).catch((error: unknown) => {
 			// Said, not hidden: the page is live with nothing drawn over it.
 			console.error(
-				`[devhub] browser: a page's overlay did not load: ${String(error)}`,
+				`[devhub] browser: a page's overlay did not load: ${failureText(error)}`,
 			);
 		});
 		return box;
@@ -548,11 +557,6 @@ export class TabViews {
 		return this.pages.get(page)?.where === "shown";
 	}
 
-	/** Every overlay box's web contents, for what all of them hear (the theme). */
-	overlayContents(): Electron.WebContents[] {
-		return [...this.overlays.keys()].flatMap((page) => this.overlayOf(page));
-	}
-
 	/**
 	 * Rule f: a still asked for each covered page that has none for its
 	 * place; the ask of a page live again, gone from the screen or moved,
@@ -560,22 +564,28 @@ export class TabViews {
 	 * the window is not seen: asked once it is again.
 	 */
 	private askStills(
-		placed: ReadonlyMap<Electron.WebContents, PagePlace>,
+		placed: ReadonlyMap<Electron.WebContents, LaidPage>,
 		seen: boolean,
 	): void {
 		for (const [contents, ask] of [...this.stills]) {
 			const place = placed.get(contents);
-			if (!seen || place?.covered !== true || !same(ask.at, place.rect))
+			if (!seen || place?.covered !== true || !sameRect(ask.at, place.rect))
 				this.forgetStill(contents);
 		}
 		if (!seen) return;
 		for (const [contents, place] of placed) {
 			if (place.covered !== true || this.stills.has(contents)) continue;
 			if (!this.pages.has(contents) || contents.isDestroyed()) continue;
-			const ask: StillAsk = { at: place.rect, tries: 0 };
-			this.stills.set(contents, ask);
-			this.takeStill(contents, ask);
+			this.askStill(contents, place.rect);
 		}
+	}
+
+	/** A new still of a covered page at `at`; one asked for before is dropped. */
+	private askStill(contents: Electron.WebContents, at: LayoutRect): void {
+		this.forgetStill(contents);
+		const ask: StillAsk = { at, tries: 0 };
+		this.stills.set(contents, ask);
+		this.takeStill(contents, ask);
 	}
 
 	/** One try at `ask`'s still: sent if it is still asked for when it comes. */
@@ -588,7 +598,11 @@ export class TabViews {
 			// answers, though its view is hidden right after this call.
 			capture = contents.capturePage();
 		} catch (error) {
-			this.stillFailed(contents, ask, `capturePage threw: ${String(error)}`);
+			this.stillFailed(
+				contents,
+				ask,
+				`capturePage threw: ${failureText(error)}`,
+			);
 			return;
 		}
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -620,7 +634,7 @@ export class TabViews {
 					this.stillFailed(
 						contents,
 						ask,
-						`capturePage failed: ${String(error)}`,
+						`capturePage failed: ${failureText(error)}`,
 					);
 				},
 			)
@@ -702,9 +716,10 @@ export class TabViews {
 
 	private toPark(page: Page): void {
 		const window = this.ports.window();
+		const hadKeys = this.focusedPage === page.view.webContents;
 		if (window !== undefined && !window.isDestroyed())
 			window.contentView.removeChildView(page.view);
-		if (this.focusedPage === page.view.webContents) {
+		if (hadKeys) {
 			this.focusedPage = undefined;
 			this.ports.focusHost();
 		}
@@ -726,6 +741,8 @@ export class TabViews {
 		if (this.park !== undefined && !this.park.isDestroyed())
 			this.park.contentView.removeChildView(page.view);
 		page.view.setVisible(false);
+		// The park laid it at its own corner.
+		if (page.last !== undefined) page.view.setBounds(page.last);
 		window.contentView.addChildView(page.view);
 		this.stacked += 1;
 		page.where = "hidden";

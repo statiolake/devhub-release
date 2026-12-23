@@ -9,15 +9,16 @@
  * not check the machine is reachable and does not list the remote folder —
  * every one of those needs the connection that opening the Workspace is *for*,
  * and doing them here would mean asking the person to wait for a connection
- * before they have said where they are going. Connecting, authenticating and
- * failing are Open Remote - SSH's, inside that Workspace's pane, which is also
- * the only place a password prompt belongs: a person paging through workspaces
- * must be able to move on from one that is asking for a passphrase.
+ * before they have said where they are going. Connecting and failing are said
+ * on the Workspace's own row and pane, which are there from the moment it is
+ * asked for (`docs/decisions/window.md`, "A Workspace is on screen from the
+ * ask"): a person must be able to move on from one that is asking for a
+ * passphrase.
  */
 
+import type { SshConfigHost } from "../../../model/sshConfig";
 import { useEffect, useState } from "react";
-import type { SshHostWire } from "../../../ipc/contract";
-import { toAppError } from "../../failure";
+import { failureHeadline } from "../../failure";
 import { usePicker } from "../../picker/PickerContext";
 import { Picker, type PickerItem } from "./Picker";
 import { searchText } from "../../../model/fuzzy";
@@ -40,7 +41,8 @@ export function aliasFromRowId(id: string): string | undefined {
     : undefined;
 }
 
-function HostGlyph() {
+/** Another machine's mark, wherever a sheet offers one. */
+export function HostGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path d="M2.4 3.4h11.2a1 1 0 0 1 1 1v3.2a1 1 0 0 1-1 1H2.4a1 1 0 0 1-1-1V4.4a1 1 0 0 1 1-1z" />
@@ -57,14 +59,14 @@ function HostGlyph() {
  * user behind it are the second line, because six aliases in a list are six
  * words that mean nothing without them — and they are shown, never sent.
  */
-function hostDetail(host: SshHostWire): string | undefined {
+function hostDetail(host: SshConfigHost): string | undefined {
   const behind = [host.user, host.hostName].filter(Boolean).join("@");
   return behind.length > 0 ? behind : undefined;
 }
 
 /** The rows for the machines `~/.ssh/config` names. */
 export function sshHostItems(
-  hosts: readonly SshHostWire[],
+  hosts: readonly SshConfigHost[],
 ): readonly PickerItem[] {
   return hosts.map((host) => ({
     id: sshHostRowId(host.alias),
@@ -83,13 +85,13 @@ export function sshHostItems(
  * empty list, which is no rows — not a failure.
  */
 export function useSshHosts(): {
-  readonly hosts: readonly SshHostWire[];
+  readonly hosts: readonly SshConfigHost[];
   /** The config has been read. Before that, "no machines" is not yet true. */
   readonly read: boolean;
   readonly refusal: string | undefined;
 } {
   const { listSshHosts } = usePicker();
-  const [hosts, setHosts] = useState<readonly SshHostWire[]>([]);
+  const [hosts, setHosts] = useState<readonly SshConfigHost[]>([]);
   const [read, setRead] = useState(false);
   const [refusal, setRefusal] = useState<string>();
   useEffect(() => {
@@ -106,7 +108,7 @@ export function useSshHosts(): {
         // would have believed. It went to the window's failure area before
         // this, which on the modal layer draws nothing at all.
         if (!live) return;
-        setRefusal(toAppError(error).summary);
+        setRefusal(failureHeadline(error));
         setRead(true);
       },
     );
@@ -153,7 +155,7 @@ export function splitDestination(typed: string): {
  * honestly, which is a home directory under the user the destination names,
  * and `/` when it names none.
  */
-export function defaultRemoteFolder(host: SshHostWire | undefined): string {
+export function defaultRemoteFolder(host: SshConfigHost | undefined): string {
   const user = host?.user;
   return user === undefined || user.length === 0 ? "/" : `/home/${user}/`;
 }
@@ -185,12 +187,8 @@ export function SshDestinationSheet({
       // Until the config has been read there is nothing true to say about what
       // it names, and the empty state below says something quite definite. The
       // typed destination is available throughout either way.
-      busy={!read}
-      note={
-        refusal ? (
-          <span className="picker-note-failure">{refusal}</span>
-        ) : undefined
-      }
+      waiting={read ? undefined : "SSH の設定を読み込み中…"}
+      problem={refusal}
       pinned={[
         {
           id: CONNECT_TYPED,
@@ -219,7 +217,7 @@ export function SshDestinationSheet({
 export interface SshFolderSheetProps {
   readonly host: string;
   /** What `~/.ssh/config` says about it, when it is a machine from there. */
-  readonly configured?: SshHostWire;
+  readonly configured?: SshConfigHost;
   readonly step?: number;
   readonly onChoose: (path: string) => void;
   readonly onCancel: () => void;

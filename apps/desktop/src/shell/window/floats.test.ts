@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../../model/testSupport.testKit";
 
 /*
  * While anything is shown in the float layer, every browser page is a
@@ -25,14 +26,14 @@ const IN_LAYER = ":where(#floats) ";
  *   left, the stack itself is moved into the layer (`ToastStack.tsx`);
  * - the Sidebar is a region, never moved: the pages are stills while it
  *   is lifted over them (`ShellDocument.tsx`, `lifted`);
- * - a window of its own's notices (`pageNotices/PageNoticesHere.tsx`) are
- *   drawn only in Settings, the Task Manager and the Token Manager, which
- *   have no float layer and no live page to hide behind.
+ * - the handles offered over a group's field are in the group's own pane,
+ *   whose region clips them (`.region`, `document.css`), as a conversation's
+ *   are in theirs.
  */
 const BESIDE = [
   ".toast-stack",
   '.region[data-region="sidebar"]',
-  ".page-notices-here",
+  ".group-offers",
 ];
 
 /**
@@ -42,9 +43,11 @@ const BESIDE = [
  * Editor's page) or is in none (the status bar, a sheet) is the window's.
  */
 const IN_FRAME = [
-  "src/shell/conversation/conversation.css",
+  "src/shell/conversation/composer.css",
+  "src/shell/conversation/settingPicker.css",
   "src/shell/agents/smartButtons.css",
-  "src/shell/agents/orchestrator.css",
+  "src/shell/agents/taskPage.css",
+  "src/shell/agents/taskPopover.css",
 ];
 
 function stylesheets(directory: string): string[] {
@@ -110,9 +113,7 @@ describe("a float of the window's", () => {
       readdirSync(directory).flatMap((name) => {
         const path = join(directory, name);
         if (statSync(path).isDirectory()) return scripts(path);
-        return /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name)
-          ? [path]
-          : [];
+        return /\.tsx?$/u.test(name) && !isTestSupport(name) ? [path] : [];
       });
     const tier =
       /var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;

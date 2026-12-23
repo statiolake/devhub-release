@@ -16,6 +16,8 @@
  *   the listed buffers by name; the encodings (`model/textEncoding.ts`).
  */
 
+import type { DirectoryEntry } from "../../model/directoryEntry";
+import type { SettingDeclaration } from "../../model/settingLayers";
 import { completionTarget, completeNames, type NameEnv } from "./fileNames";
 import { parseExLine } from "./ex/parse";
 import type { Registry } from "./registry";
@@ -25,7 +27,7 @@ import {
   type SettingCommand,
   type SettingInEffect,
 } from "../../model/settingCommands";
-import { shown, type Schema } from "../../model/schema";
+import { shown } from "../../model/schema";
 import { TEXT_ENCODINGS } from "../../model/textEncoding";
 
 export type CompletionKind =
@@ -61,7 +63,7 @@ export interface CompletionSite {
 }
 
 /** One match. */
-export interface Candidate {
+export interface CmdlineCandidate {
   /** What replaces the typed word in the line. */
   readonly text: string;
   /** What the menu names it by (a file: its name, without the typed directory). */
@@ -77,23 +79,11 @@ export interface Candidate {
   readonly match?: readonly [number, number];
 }
 
-/** An entry of a directory, as main lists it. */
-export interface DirectoryEntry {
-  readonly name: string;
-  readonly directory: boolean;
-}
-
 /** What completion reads. */
 export interface CompletionSource {
   readonly registry: Registry;
   /** Every setting, DevHub's and the extensions' (absent: the registry's options). */
-  settings?(): readonly {
-    readonly name: string;
-    readonly description: string;
-    readonly scopes: readonly string[];
-    readonly schema: Schema;
-    readonly default: unknown;
-  }[];
+  settings?(): readonly SettingDeclaration[];
   /** A setting's value in effect here and where it comes from (absent: not known). */
   resolve?(name: string): SettingInEffect;
   /** The buffers `:b` can name, in number order. */
@@ -176,7 +166,7 @@ export function completionSite(
   return { kind: complete, from, typed: prefix.slice(from) };
 }
 
-const byText = (a: Candidate, b: Candidate): number =>
+const byText = (a: CmdlineCandidate, b: CmdlineCandidate): number =>
   a.text < b.text ? -1 : a.text > b.text ? 1 : 0;
 
 /** `[from, to)` where `needle` is in `label`, ignoring case. */
@@ -192,9 +182,9 @@ function matchOf(
 function commandCandidates(
   typed: string,
   registry: Registry,
-): readonly Candidate[] {
+): readonly CmdlineCandidate[] {
   const seen = new Set<string>();
-  const out: Candidate[] = [];
+  const out: CmdlineCandidate[] = [];
   for (const entry of registry.exCommands()) {
     const name = entry.name;
     if (!name.startsWith(typed) || seen.has(name)) continue;
@@ -205,8 +195,8 @@ function commandCandidates(
       text: name,
       label: name,
       kind: "command",
-      ...(entry.abbrev !== undefined && entry.abbrev !== name
-        ? { detail: entry.abbrev }
+      ...(entry.abbreviation !== undefined && entry.abbreviation !== name
+        ? { detail: entry.abbreviation }
         : {}),
       match: matchOf(name, typed),
     });
@@ -218,37 +208,29 @@ function optionCandidates(
   typed: string,
   source: CompletionSource,
   command: string | undefined,
-): readonly Candidate[] {
+): readonly CmdlineCandidate[] {
   const scope =
     command !== undefined && Object.hasOwn(SETTING_COMMANDS, command)
-      ? SETTING_COMMANDS[command as SettingCommand]
+      ? SETTING_COMMANDS[command as SettingCommand].scope
       : undefined;
   return (source.settings?.() ?? source.registry.options())
     .filter(
       (entry) =>
-        entry.name.startsWith(typed) &&
+        entry.key.startsWith(typed) &&
         (scope === undefined || entry.scopes.includes(scope)),
     )
     .map((entry) => {
       // The value in effect at the right; beside the menu, its key as
       // code, its description, type, default, and the value and its source.
-      const now = source.resolve?.(entry.name);
+      const now = source.resolve?.(entry.key);
       return {
-        text: entry.name,
-        label: entry.name,
+        text: entry.key,
+        label: entry.key,
         kind: "option" as const,
         ...(now === undefined ? {} : { detail: shown(now.value) }),
-        signature: entry.name,
-        description: settingMarkdown(
-          {
-            key: entry.name,
-            schema: entry.schema,
-            default: entry.default,
-            description: entry.description,
-          },
-          now,
-        ),
-        match: matchOf(entry.name, typed),
+        signature: entry.key,
+        description: settingMarkdown(entry, now),
+        match: matchOf(entry.key, typed),
       };
     })
     .sort(byText);
@@ -277,7 +259,7 @@ export function listingNeeded(
 function fileCandidates(
   typed: string,
   source: CompletionSource,
-): readonly Candidate[] {
+): readonly CmdlineCandidate[] {
   const target = completionTarget(typed, source.names);
   if ("error" in target) return [];
   const entries = source.listing(target.directory);
@@ -297,7 +279,7 @@ function fileCandidates(
 function extensionCandidates(
   site: CompletionSite,
   source: CompletionSource,
-): readonly Candidate[] {
+): readonly CmdlineCandidate[] {
   const words = source.extension(site.command ?? "", site.before ?? []);
   if (words === undefined) return [];
   return words
@@ -313,9 +295,9 @@ function extensionCandidates(
 function bufferCandidates(
   typed: string,
   source: CompletionSource,
-): readonly Candidate[] {
+): readonly CmdlineCandidate[] {
   const needle = typed.replace(/\\(.)/gu, "$1").toLowerCase();
-  const found: { candidate: Candidate; rank: number }[] = [];
+  const found: { candidate: CmdlineCandidate; rank: number }[] = [];
   for (const { number, name } of source.buffers()) {
     const lower = name.toLowerCase();
     const base = lower.slice(lower.lastIndexOf("/") + 1);
@@ -342,7 +324,7 @@ function bufferCandidates(
   return found.sort((a, b) => a.rank - b.rank).map((f) => f.candidate);
 }
 
-function encodingCandidates(typed: string): readonly Candidate[] {
+function encodingCandidates(typed: string): readonly CmdlineCandidate[] {
   return TEXT_ENCODINGS.filter((one) => one.id.startsWith(typed)).map(
     (one) => ({
       text: one.id,
@@ -358,8 +340,8 @@ function encodingCandidates(typed: string): readonly Candidate[] {
 export function candidatesAt(
   site: CompletionSite,
   source: CompletionSource,
-): readonly Candidate[] {
-  let all: readonly Candidate[];
+): readonly CmdlineCandidate[] {
+  let all: readonly CmdlineCandidate[];
   switch (site.kind) {
     case "command":
       all = commandCandidates(site.typed, source.registry);

@@ -22,13 +22,28 @@ import {
   type Question,
 } from "../../model/conversation";
 import { readFileSync } from "node:fs";
-import { claudeLines, claudeTranscript } from "./adapterFixtures";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { opened, put, transcriptOf, user } from "./transcriptFixtures";
+import { hostPlatform } from "../../model/keyNotation";
+import { claudeLines, claudeTranscript } from "./adapters.fixture";
+import {
+  aMomentLater,
+  draw,
+  entry,
+  installResizeObserver,
+} from "./surface.testKit";
+import {
+  opened,
+  entryEvent,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(installResizeObserver);
 
 afterEach(cleanup);
+
+/** The modifiers of the send key (`field:submit`). */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 const MOCKUP = [
   "+--------+-----------+",
@@ -56,7 +71,7 @@ const LAYOUT: Question = {
 };
 
 function asked(questions: readonly Question[]) {
-  return transcriptOf([
+  return foldedTranscript([
     opened({
       id: requestId("q1"),
       entry: undefined,
@@ -140,7 +155,7 @@ describe("a question whose options carry previews", () => {
     expect(row(/Sidebar/)).toHaveAttribute("data-picked");
     expect(row(/Tabs/)).toHaveAttribute("data-picked");
     expect(row(/Neither/)).not.toHaveAttribute("data-picked");
-    // A chosen row is the current one, with a check at its end.
+    // A chosen row is the current one, with a check in its mark.
     expect(row(/Tabs/)).toHaveClass("mac-list-row");
     expect(row(/Tabs/)).toHaveAttribute("data-current");
     expect(
@@ -232,6 +247,32 @@ describe("a question whose options carry previews", () => {
     expect(row).toHaveAttribute("data-filled");
   });
 
+  it("answers by the send key from an option, as from the words of Other", async () => {
+    const { actions } = draw(asked([LAYOUT]));
+    aMomentLater();
+    const tabs = screen.getByRole("radio", { name: /Tabs/ });
+    fireEvent.click(tabs);
+    fireEvent.keyDown(tabs, { key: "Enter", ...SUBMIT });
+    await waitFor(() =>
+      expect(actions.answer).toHaveBeenCalledWith("q1", {
+        kind: "answers",
+        values: { "Which layout?": "Tabs" },
+      }),
+    );
+  });
+
+  it("leaves out a question sent unanswered, never an empty text", async () => {
+    const { actions } = draw(asked([LAYOUT, { ...LAYOUT, id: "Again?" }]));
+    fireEvent.click(screen.getAllByRole("radio", { name: /Tabs/ })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "回答を送信" }));
+    await waitFor(() =>
+      expect(actions.answer).toHaveBeenCalledWith("q1", {
+        kind: "answers",
+        values: { "Which layout?": "Tabs" },
+      }),
+    );
+  });
+
   it("still answers with the option picked", async () => {
     const { actions } = draw(asked([LAYOUT]));
     fireEvent.click(screen.getByRole("radio", { name: /Tabs/ }));
@@ -279,7 +320,12 @@ describe("the person's answer", () => {
   };
 
   it("is the person's bubble, on the right like their messages, with each question over what was chosen or written", () => {
-    draw(transcriptOf([put(user("u1", "set it up")), put(ANSWER)]));
+    draw(
+      foldedTranscript([
+        entryEvent(user("u1", "set it up")),
+        entryEvent(ANSWER),
+      ]),
+    );
     const drawn = entry("answer:toolu_q");
     expect(drawn).toHaveAttribute("data-kind", "answer");
     const bubble = drawn.querySelector(
@@ -308,7 +354,7 @@ describe("the person's answer", () => {
   });
 
   it("copies as each question and its answer", async () => {
-    const { actions } = draw(transcriptOf([put(ANSWER)]));
+    const { actions } = draw(foldedTranscript([entryEvent(ANSWER)]));
     fireEvent.click(screen.getByRole("button", { name: "返信をコピー" }));
     await waitFor(() =>
       expect(actions.writeClipboard).toHaveBeenCalledWith(
@@ -373,7 +419,7 @@ describe("a claude -p question with multi-line box-drawing previews, from asked 
 
   it("draws a preview monospace, its lines never wrapped, so the boxes stay in line", () => {
     // jsdom applies no stylesheet, so the rules are read where they are written.
-    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const css = readSheet("src/shell/conversation/conversation.css");
     const box = /\n\.conversation-question-preview \{([^}]*)\}/.exec(css);
     expect(box?.[1]).toMatch(/font-family:\s*var\(--font-mono\)/);
     const lines =

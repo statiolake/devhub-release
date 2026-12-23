@@ -1,19 +1,14 @@
 /** Which nodes lie outside what is shown, and past which edge. Pure. */
 
-export type Side = "top" | "bottom" | "left" | "right";
+import type { Edges } from "../../model/geometry";
 
-export interface Box {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-}
+export type EdgeSide = "top" | "bottom" | "left" | "right";
 
 export interface Offscreen {
   /** How many lie past each edge; a side with none is absent. */
-  readonly counts: Partial<Record<Side, number>>;
+  readonly counts: Partial<Record<EdgeSide, number>>;
   /** The nearest past each edge, by its ref. */
-  readonly nearest: Partial<Record<Side, string>>;
+  readonly nearest: Partial<Record<EdgeSide, string>>;
   /** Where the top edge's mark is drawn (the view's business). */
   readonly top: number;
 }
@@ -23,16 +18,16 @@ export interface Offscreen {
  * only — the one it is farthest past — so the counts add up to the nodes.
  */
 export function offscreen(
-  view: Box,
-  nodes: readonly (Box & { readonly ref: string })[],
+  view: Edges,
+  nodes: readonly (Edges & { readonly ref: string })[],
 ): Offscreen {
-  const counts: Partial<Record<Side, number>> = {};
-  const nearest: Partial<Record<Side, string>> = {};
-  const best: Partial<Record<Side, number>> = {};
+  const counts: Partial<Record<EdgeSide, number>> = {};
+  const nearest: Partial<Record<EdgeSide, string>> = {};
+  const best: Partial<Record<EdgeSide, number>> = {};
   for (const node of nodes) {
     const x = (node.left + node.right) / 2;
     const y = (node.top + node.bottom) / 2;
-    const past: readonly (readonly [Side, number])[] = [
+    const past: readonly (readonly [EdgeSide, number])[] = [
       ["bottom", y - view.bottom],
       ["top", view.top - y],
       ["right", x - view.right],

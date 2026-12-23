@@ -1,0 +1,53 @@
+/* A task's ended agent's conversation (`EndedConversation.tsx`): over the
+   whole board while it is read, the surface a live one is drawn on, with a
+   head saying whose it is and that it has ended. It comes in as a page
+   pushed over the board does. */
+.ended-conversation {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  animation: orchestrator-rise-in var(--motion-base) var(--ease-enter);
+}
+
+.ended-conversation-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--gutter);
+}
+
+.ended-conversation-title {
+  overflow: hidden;
+  color: var(--primary);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ended-conversation-state {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.ended-conversation > .conversation-surface {
+  flex: 1;
+  min-height: 0;
+}
+
+.ended-conversation-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.ended-conversation-note {
+  margin: 0;
+  color: var(--secondary);
+  text-align: center;
+}

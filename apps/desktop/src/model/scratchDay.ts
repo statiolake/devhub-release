@@ -22,6 +22,7 @@ import {
   dateTemplateBracketsBalance,
   expandDateTemplate,
 } from "./dateTemplate.js";
+import { isAbsoluteOrBelowHome } from "./homePath.js";
 
 export const DEFAULT_SCRATCH_DAILY = "~/junk/YYYYMMDD";
 
@@ -39,7 +40,7 @@ export function scratchDailyProblem(
   if (
     template.length === 0 ||
     template.includes("\0") ||
-    (!template.startsWith("/") && !template.startsWith("~/"))
+    !isAbsoluteOrBelowHome(template)
   ) {
     return { kind: "not-a-path" };
   }
@@ -73,14 +74,6 @@ export function scratchDailyPath(template: string, now: Date): string {
     throw new Error(`scratch.daily is not a valid template: ${template}`);
   }
   return expandDateTemplate(template, now);
-}
-
-/** `~/…` against this machine's home; an absolute path as it is. */
-export function expandHome(path: string, home: string): string {
-  if (path === "~") return home;
-  if (path.startsWith("~/"))
-    return `${home.replace(/\/+$/, "")}${path.slice(1)}`;
-  return path;
 }
 
 /**

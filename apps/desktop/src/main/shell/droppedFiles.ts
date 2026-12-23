@@ -16,17 +16,17 @@
  *   one): attached as the message's, as a paste of them is.
  */
 
-import type {
-	DropPlacementWire,
-	EditorTreeDoneWire,
-	QuickPickRequestWire,
-} from "../../ipc/contract.js";
+import type { DropPlacementWire } from "../../ipc/pageDrops.js";
+import type { EditorTreeDoneWire } from "../../ipc/editorFiles.js";
 import type { WorkspaceLocationWire } from "../../ipc/appShell.js";
 import { DROPPED_FILES, droppedElsewhere } from "../../model/droppedPaths.js";
+import { type Questions, wordOf } from "../questions/questions.js";
+import { Refusal } from "../../model/refusal.js";
+import { WorkspaceNotOpen } from "../../model/notOpen.js";
+import { baseName } from "../../model/pathNames.js";
 
 export interface DroppedFilesPorts {
-	/** The quick pick: the row's index, or -1 when cancelled. */
-	ask(request: QuickPickRequestWire): Promise<number | string>;
+	readonly questions: Pick<Questions, "act" | "ask">;
 	/** Where the Workspace's folder is; undefined when it is no longer open. */
 	location(workspaceId: string): WorkspaceLocationWire | undefined;
 	copy(
@@ -39,7 +39,7 @@ type Way = "as-is" | "copy" | "attach";
 
 /** Why the copy cannot be made for words about no open Workspace. */
 export const NO_WORKSPACE =
-	"このタスクのワークスペースがこの Mac で開いていないので、コピーする先がありません。ワークスペースを開いてからもう一度ドロップするか、そのままのパスを挿入してください";
+	"このタスクのワークスペースがこのマシンで開いていないので、コピーする先がありません。ワークスペースを開いてからもう一度ドロップするか、そのままのパスを挿入してください";
 
 /** How the dropped files go in, as the person chose; the copy made for `copy`. */
 export async function placeDroppedFiles(
@@ -49,30 +49,29 @@ export async function placeDroppedFiles(
 	paths: readonly string[],
 	canAttach: boolean,
 ): Promise<DropPlacementWire> {
-	if (!Array.isArray(paths) || !paths.every((one) => typeof one === "string"))
-		throw new Error("the dropped files are not a list of paths");
+	const act = ports.questions.act();
 	if (paths.length === 0) throw new Error("nothing was dropped");
 	const location =
 		workspaceId === undefined ? undefined : ports.location(workspaceId);
 	if (workspaceId !== undefined && location === undefined)
-		throw new Error(`the workspace ${workspaceId} is no longer open`);
+		throw new WorkspaceNotOpen(workspaceId);
 	const ways: readonly {
-		readonly way: Way;
+		readonly word: Way;
 		readonly label: string;
 		readonly english: string;
 		readonly detail?: string;
 		readonly unavailable?: string;
 	}[] = [
 		{
-			way: "as-is",
+			word: "as-is",
 			label: "そのままのパスを挿入",
 			english: "Insert the paths as they are",
 		},
 		{
-			way: "copy",
+			word: "copy",
 			label: "ワークツリーにコピーして挿入",
 			english: "Copy into the worktree and insert",
-			detail: `${DROPPED_FILES}/ にコピーします (同じ名前があれば別の名前で)`,
+			detail: `${DROPPED_FILES}/ にコピーします（同じ名前があれば別の名前で）`,
 			...(location === undefined
 				? { unavailable: NO_WORKSPACE }
 				: location.kind === "local"
@@ -82,28 +81,23 @@ export async function placeDroppedFiles(
 		...(canAttach
 			? [
 					{
-						way: "attach" as const,
+						word: "attach" as const,
 						label: "画像として添付",
 						english: "Attach as pictures",
 					},
 				]
 			: []),
 	];
-	const chosen = await ports.ask({
+	const answer = await ports.questions.ask({
+		act,
 		title: "ドロップしたファイル",
 		question:
 			paths.length === 1
 				? `${baseName(paths[0] ?? "")} をどう入れますか？`
 				: `${String(paths.length)} 個のファイルをどう入れますか？`,
-		rows: ways.map(({ label, english, detail, unavailable }) => ({
-			label,
-			english,
-			...(detail === undefined ? {} : { detail }),
-			...(unavailable === undefined ? {} : { unavailable }),
-		})),
+		rows: ways,
 	});
-	const way = typeof chosen === "number" ? ways[chosen]?.way : undefined;
-	switch (way) {
+	switch (wordOf(answer)) {
 		case undefined:
 			return { kind: "cancelled" };
 		case "as-is":
@@ -111,11 +105,7 @@ export async function placeDroppedFiles(
 		case "attach":
 			return { kind: "attach" };
 		case "copy":
-			if (workspaceId === undefined) throw new Error(NO_WORKSPACE);
+			if (workspaceId === undefined) throw new Refusal(NO_WORKSPACE);
 			return { kind: "copied", ...(await ports.copy(workspaceId, paths)) };
 	}
-}
-
-function baseName(path: string): string {
-	return path.replace(/\/+$/u, "").split("/").pop() ?? path;
 }

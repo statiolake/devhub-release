@@ -1,28 +1,29 @@
 /** The Markdown preview's window (`docs/editor.md` "Markdown preview"). */
 
+import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { deleteBuffers, listBuffers } from "./buffers";
-import { oneWindow } from "../core/testing/tree";
+import { oneWindow } from "../core/tree.testKit";
 import {
   bufferName,
   bufferOf,
   currentWindow,
   paneOf,
   type Session,
-  type Step,
+  type SessionStep,
 } from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
 import { previewOf, previewWindow, togglePreview } from "./preview";
 import { closeWindows, openWindow } from "./windows";
 
-function must(step: Step): Session {
+function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   return step.session;
 }
 
 function withReadme(): Session {
-  return must(openPath(oneWindow(), { path: "docs/README.md" }));
+  return must(openPath(oneWindow(), { file: machineFile("docs/README.md") }));
 }
 
 /** The tree made the preview's place: a window on `buffer`, not given the keyboard. */
@@ -48,7 +49,6 @@ describe("the Markdown preview's window", () => {
       kind: "preview",
       readOnly: true,
       loaded: true,
-      modified: false,
       previewOf: 1,
     });
     expect(bufferName(t, entry)).toBe("Markdown プレビュー");
@@ -114,7 +114,7 @@ describe("the Markdown preview's window", () => {
     const preview = previewBuffer(first);
     const shown = shownIn(first, preview);
     // Another file in the same window: the same preview, the same window.
-    const other = must(openPath(shown, { path: "docs/NOTES.md" }));
+    const other = must(openPath(shown, { file: machineFile("docs/NOTES.md") }));
     expect(previewOf(other, preview)).toBe(1);
     expect(previewWindow(other, 1)).toBe(previewWindow(shown, 1));
     // The first Markdown buffer wiped: nothing of the preview closes.

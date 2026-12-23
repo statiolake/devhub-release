@@ -1,6 +1,6 @@
 /**
  * The session: the pure model of the whole editor of one Workspace
- * (`docs/editor.md` "Buffers and windows"). Frozen by F8.
+ * (`docs/editor.md` "Buffers, windows, tab pages").
  *
  * Buffers are numbered from 1 and a number is never given again (not after
  * `:bw`, not after `:qa`). Windows live in `windows`. Where a window is,
@@ -12,9 +12,9 @@
  * command the page sends; the tree makes the window through the Editor's
  * port (`openWindow`) and ends it through it (`closeWindows`).
  *
- * Every operation is a function `(session, args) → Step`: the session
+ * Every operation is a function `(session, args) → SessionStep`: the session
  * after, the effects the page carries out, and an error (the command fails,
- * with the message), a beep (it fails without one) or a message. What the
+ * with the message) or a beep (it fails without one). What the
  * page can see by comparing two sessions is not an effect: which tab page
  * is current (it makes that page's Monaco editors and disposes the others',
  * keeping their view state), which window is current, the layout, and the
@@ -27,17 +27,21 @@
  * (`unloadBuffer`, `wipeBuffer`), a window's engine to make (`openWindow`,
  * with the window it was split from, whose view state the new one copies)
  * or to drop (`closeWindow`), and a buffer's file to write (`writeBuffer`)
- * or read again (`reloadBuffer`), which F10 adds.
+ * or read again (`reloadBuffer`).
  */
 
+import { normalisePath } from "../../model/pathNames";
+import { oneCaret } from "../core/types";
+import type { BufferKind } from "../../model/editorSessionFile";
 import type { BufferId, CursorPlaces, Pos } from "../core/types";
-import { bufferTitle } from "../../model/editorSession";
+import { bufferTitle, unsavedRefusal } from "../../model/editorSession";
+import type { FileRef } from "../../model/workspaceFile";
 import type { TextEncoding } from "../../model/textEncoding";
 
 export type BufferNumber = BufferId;
 export type WindowId = number;
 
-/** A buffer modified in DevHub whose file changed on disk too (F10's W12). */
+/** A buffer modified in DevHub whose file changed on disk too. */
 export interface Conflict {
   /** The hash of the disk version it conflicts with. */
   readonly diskHash: string;
@@ -65,34 +69,33 @@ export interface ListContent {
   readonly about?: BufferNumber;
 }
 
+/** A loaded buffer's text, as the session asks it. */
+export interface BufferText {
+  /** The person's changes would be lost with the buffer: its text is not its file's, now. */
+  readonly modified: boolean;
+}
+
 export interface BufferEntry {
   readonly number: BufferNumber;
   /**
    * `list`: a buffer of no file whose text is made with it (`ListContent`),
    * read-only, shown by its title. `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
    * read-only, drawn by the page from the window it is bound to (`previewOf`).
-   * `lspTrace`: the LSP trace (`docs/editor-extensions.md` "The LSP
+   * `lspTrace`: the LSP trace (`docs/language-servers.md` "The LSP
    * trace"), read-only, drawn by the page from the hosts' records.
    * `files`: the file tree (`fileTree.ts`), drawn by the page.
    */
-  readonly kind:
-    | "file"
-    | "untitled"
-    | "list"
-    | "preview"
-    | "lspTrace"
-    | "files";
+  readonly kind: BufferKind;
   /**
-   * A file's absolute path, normalised (`normalisePath`): on the
-   * Workspace's machine, or in its container with `on`.
+   * A `file`'s file, its path normalised (`normalisePath`), and no other
+   * buffer's. A **container file** (`container-workspaces.md` "Path mapping")
+   * is read, written and polled through the Workspace's toolchain.
    */
-  readonly path?: string;
-  /**
-   * `toolchain`: a **container file** (`container-workspaces.md` "Path
-   * mapping"), read, written and polled through the Workspace's toolchain:
-   * `FileRef.on`. Absent: the machine's, as every other file is.
-   */
-  readonly on?: "toolchain";
+  readonly file?: FileRef;
+  /** Its file's own path, where `file` reaches it by a link or another case (`EditorFileReadWire`), as last read. */
+  readonly real?: string;
+  /** Other paths opened that turned out to be its file (`joinBuffer`): they mean this buffer. */
+  readonly links?: readonly string[];
   /**
    * A `preview`: the Editor window it is bound to, whose Markdown buffer
    * it draws (`session/preview.ts`). It belongs to no buffer.
@@ -102,10 +105,15 @@ export interface BufferEntry {
   readonly listed: boolean;
   /** It has a text model. Every buffer some window shows is loaded. */
   readonly loaded: boolean;
-  readonly modified: boolean;
   /**
-   * A write of its text is queued or under way (`:w`, `:sav`): `modified`
-   * is about to clear once it lands. Set by the page's live session. A quit
+   * The text the page made for it (`Loaded`), asked whether it is its
+   * file's (`isModified`): given once made, gone with the step that unloads
+   * the buffer.
+   */
+  readonly text?: BufferText;
+  /**
+   * A write of its text is queued or under way (`:w`, `:sav`): it is about
+   * to be unmodified once it lands. Set by the page's live session. A quit
    * that finds it waits for the write (`quitAfterWrites`).
    */
   readonly writing?: boolean;
@@ -146,7 +154,7 @@ export interface Session {
   };
 }
 
-export type Effect =
+export type SessionEffect =
   /** Make the buffer's text model: read its file, or an empty one. */
   | { readonly type: "loadBuffer"; readonly buffer: BufferNumber }
   /** Dispose the buffer's text model; `discard`: it was modified, and its changes are dropped. */
@@ -173,7 +181,7 @@ export type Effect =
    */
   | { readonly type: "pane"; readonly words: readonly string[] }
   /**
-   * Write the buffer to its file (F10, `:w`): main checks the hash the
+   * Write the buffer to its file (`:w`): main checks the hash the
    * buffer was read at first (`E949`), unless `force` (`:w!`). The page
    * says how it went once main answers.
    */
@@ -183,16 +191,21 @@ export type Effect =
       readonly force: boolean;
     }
   /**
-   * Put the window's cursor at `at` in the buffer it shows (`openPath`'s
-   * `at`): a window whose engine goes on (it showed the buffer already)
-   * does not read `cursorsByBuffer` again, so the page places it.
+   * `at` in `buffer` was opened (a link, a search result, a definition), in
+   * `window`, or in one still to be made: it is shown with lines around it
+   * (`WindowView.reveal`, `"place"`). A window whose engine goes on (it
+   * showed the buffer already) does not read `cursorsByBuffer` again, so the
+   * page puts its cursor there. With `to`, the text from `at` to it is
+   * selected, the cursor at its start.
    */
   | {
       readonly type: "placeCursor";
-      readonly window: WindowId;
+      readonly buffer: BufferNumber;
+      readonly window?: WindowId;
       readonly at: Pos;
+      readonly to?: Pos;
     }
-  /** Take the file's text from disk again (F10, E3's `:e!`): one undo step, the changes one `u` away. */
+  /** Take the file's text from disk again (`:e!`): one undo step, the changes one `u` away. */
   | {
       readonly type: "reloadBuffer";
       readonly buffer: BufferNumber;
@@ -223,8 +236,8 @@ export type Effect =
       readonly rename: boolean;
     }
   /**
-   * Read the file `path` into the buffer below each line of `after` (E3's
-   * `:r`; 0 is above the first line), as one undo step, the cursors on the
+   * Read the file `path` into the buffer below each line of `after`
+   * (`:r`; 0 is above the first line), as one undo step, the cursors on the
    * first line of each insertion. A file that cannot be read says so (E484).
    */
   | {
@@ -254,45 +267,61 @@ export type Effect =
    */
   | { readonly type: "restartEditor" };
 
-export interface Step {
+export interface SessionStep {
   readonly session: Session;
-  readonly effects: readonly Effect[];
+  readonly effects: readonly SessionEffect[];
   /** The command fails with this message (`E37: …`). `session` and `effects` still apply. */
   readonly error?: string;
+  /** With `error`: the buffer whose unsaved changes the command would lose (`failedUnsaved`). */
+  readonly unsaved?: BufferNumber;
   /** The command fails with no message (Vim's beep). */
   readonly beep?: boolean;
-  /** A message to show; the command does not fail. */
-  readonly message?: string;
 }
 
 // ---- steps ------------------------------------------------------------------------
 
-export function ok(session: Session, effects: readonly Effect[] = []): Step {
+export function ok(
+  session: Session,
+  effects: readonly SessionEffect[] = [],
+): SessionStep {
   return { session, effects };
 }
 
 /** Nothing changes, and the command fails with `error`. */
-export function failed(session: Session, error: string): Step {
+export function failed(session: Session, error: string): SessionStep {
   return { session, effects: [], error };
 }
 
+/**
+ * Nothing changes: the command would lose `buffer`'s unsaved changes. It
+ * says which buffer, so the page can ask, its buttons the answers
+ * (`page/lineOwner.ts`), and save that one.
+ */
+export function failedUnsaved(
+  session: Session,
+  buffer: BufferNumber,
+  code: "E37" | "E89" = "E37",
+): SessionStep {
+  const name = bufferName(session, bufferOf(session, buffer));
+  return { ...failed(session, unsavedRefusal(name, code)), unsaved: buffer };
+}
+
 /** Nothing changes, and the command fails with no message. */
-export function beep(session: Session): Step {
+export function beep(session: Session): SessionStep {
   return { session, effects: [], beep: true };
 }
 
 /** `step`, then `next` on its session, the effects of both; stops at a failed step. */
-export function andThen(step: Step, next: (session: Session) => Step): Step {
+export function andThen(
+  step: SessionStep,
+  next: (session: Session) => SessionStep,
+): SessionStep {
   if (isFailed(step)) return step;
   const after = next(step.session);
-  return {
-    ...after,
-    effects: [...step.effects, ...after.effects],
-    message: after.message ?? step.message,
-  };
+  return { ...after, effects: [...step.effects, ...after.effects] };
 }
 
-export function isFailed(step: Step): boolean {
+export function isFailed(step: SessionStep): boolean {
   return step.error !== undefined || step.beep === true;
 }
 
@@ -311,7 +340,7 @@ export function paneOf(window: WindowId): string {
 }
 
 /** A `pane` effect. */
-export function pane(...words: string[]): Effect {
+export function pane(...words: string[]): SessionEffect {
   return { type: "pane", words };
 }
 
@@ -378,41 +407,52 @@ export function cursorsFor(
   const kept = win.cursorsByBuffer.get(win.buffer);
   if (kept) return kept;
   const last = session.buffers.get(win.buffer)?.lastCursor;
-  return last && { cursors: [{ head: last, anchor: last }], primary: 0 };
+  return last && oneCaret(last);
+}
+
+/** `win` with `cursors` as where it comes back to in `buffer`. */
+export function withCursorsIn(
+  win: Win,
+  buffer: BufferNumber,
+  cursors: CursorPlaces,
+): Win {
+  return {
+    ...win,
+    cursorsByBuffer: new Map(win.cursorsByBuffer).set(buffer, cursors),
+  };
 }
 
 // ---- names --------------------------------------------------------------------------
-
-/** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
-export function normalisePath(root: string, path: string): string {
-  const full = path.startsWith("/") ? path : `${root}/${path}`;
-  const parts: string[] = [];
-  for (const part of full.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") parts.pop();
-    else parts.push(part);
-  }
-  return `/${parts.join("/")}`;
-}
-
-/** A file buffer's `FileRef`: its side and its path. */
-export function fileRefOf(
-  entry: BufferEntry,
-): { readonly on: "machine" | "toolchain"; readonly path: string } | undefined {
-  if (entry.kind !== "file" || entry.path === undefined) return undefined;
-  return { on: entry.on ?? "machine", path: entry.path };
-}
 
 /** A file buffer's path when it is the machine's: what has no meaning for a container file (the tree, extensions, `--wait`). */
 export function machinePath(
   entry: BufferEntry | undefined,
 ): string | undefined {
-  return entry?.on === undefined ? entry?.path : undefined;
+  return entry?.file?.on === "machine" ? entry.file.path : undefined;
 }
 
 /** A buffer's name (`bufferTitle`, the one rule main reads kept windows by). */
 export function bufferName(session: Session, entry: BufferEntry): string {
   return bufferTitle(entry, normalisePath("/", session.root));
+}
+
+/**
+ * How a command line names buffer `number`'s file (`%`, `#`): its path; a
+ * container file's as `:e` takes it, `container:/…`.
+ */
+export function namedInCommand(
+  session: Session,
+  number: BufferNumber,
+): string | undefined {
+  const entry = session.buffers.get(number);
+  return entry?.file?.on === "toolchain"
+    ? bufferName(session, entry)
+    : machinePath(entry);
+}
+
+/** The buffer's text is not its file's, as its text is now; one with no text has no changes. */
+export function isModified(entry: BufferEntry): boolean {
+  return entry.text?.modified === true;
 }
 
 // ---- changing (for the operations of this folder) -----------------------------------
@@ -433,7 +473,7 @@ export function withWindow(session: Session, win: Win): Session {
 export function ensureLoaded(
   session: Session,
   buffer: BufferNumber,
-  effects: Effect[],
+  effects: SessionEffect[],
 ): Session {
   const entry = bufferOf(session, buffer);
   if (entry.loaded) return session;
@@ -444,7 +484,7 @@ export function ensureLoaded(
 /** A new buffer entry, numbered; not loaded. */
 export function addEntry(
   session: Session,
-  entry: Omit<BufferEntry, "number" | "loaded" | "modified" | "listed"> &
+  entry: Omit<BufferEntry, "number" | "loaded" | "text" | "listed"> &
     Partial<Pick<BufferEntry, "listed">>,
 ): { readonly session: Session; readonly buffer: BufferNumber } {
   const number = session.next.buffer;
@@ -453,7 +493,6 @@ export function addEntry(
     ...entry,
     number,
     loaded: false,
-    modified: false,
   });
   return {
     session: { ...added, next: { ...added.next, buffer: number + 1 } },
@@ -482,7 +521,10 @@ export function addWindow(
  * (`openWindow`). `next` carries on from `after`, so no number is given
  * twice.
  */
-export function emptySession(root: string, after?: Session["next"]): Step {
+export function emptySession(
+  root: string,
+  after?: Session["next"],
+): SessionStep {
   return ok({
     root,
     buffers: new Map(),

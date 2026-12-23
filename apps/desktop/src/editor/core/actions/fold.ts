@@ -35,10 +35,9 @@
  */
 
 import type { ChangeContext, MotionContext } from "../context";
-import { isVisual } from "../cursors";
 import { defineAction, defineMotion } from "../registry";
 import { lastGraphemeStart } from "../text";
-import type { Cursor, Pos } from "../types";
+import { isVisual, type Cursor, type Pos } from "../types";
 import type { FoldRegion } from "../view";
 
 /** The regions containing `line`, outermost first. */

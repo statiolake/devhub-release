@@ -8,12 +8,18 @@
 
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ConversationEvent } from "../../model/conversation";
 import { FRESH_LIMIT } from "./freshEntries";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
+import { draw, entry, installResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
+import { readSheet } from "../../../test/sheet";
 
 beforeAll(installResizeObserver);
 afterEach(cleanup);
@@ -23,14 +29,21 @@ const RUNNING: ConversationEvent = {
   state: { phase: "ready", turn: "running" },
 };
 
-const HISTORY = [put(user("u1", "hi")), put(assistant("a1", "hello"))];
+const HISTORY = [
+  entryEvent(user("u1", "hi")),
+  entryEvent(assistant("a1", "hello")),
+];
 
 describe("the activity line", () => {
   it("is the transcript's last line while a turn runs, not the composer's", () => {
-    draw(transcriptOf([...HISTORY, put(user("u2", "more")), RUNNING]));
-    const line = screen.getByRole("status");
+    draw(
+      foldedTranscript([...HISTORY, entryEvent(user("u2", "more")), RUNNING]),
+    );
+    const transcript = document.querySelector<HTMLElement>(
+      ".conversation-transcript",
+    )!;
+    const line = within(transcript).getByRole("status");
     expect(line).toHaveClass("conversation-activity");
-    const transcript = document.querySelector(".conversation-transcript")!;
     expect(line.parentElement).toBe(transcript);
     expect(transcript.lastElementChild).toBe(line);
     expect(
@@ -39,24 +52,24 @@ describe("the activity line", () => {
   });
 
   it("is not drawn while idle", () => {
-    draw(transcriptOf(HISTORY));
+    draw(foldedTranscript(HISTORY));
     expect(document.querySelector(".conversation-activity")).toBeNull();
   });
 });
 
 describe("entries rising in", () => {
   it("does not animate the transcript as it is first drawn", () => {
-    draw(transcriptOf(HISTORY));
+    draw(foldedTranscript(HISTORY));
     expect(entry("u1")).not.toHaveAttribute("data-fresh");
     expect(entry("a1")).not.toHaveAttribute("data-fresh");
   });
 
   it("animates an entry that arrives, once, and keeps it through re-renders", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const streaming = (text: string) =>
-      transcriptOf([
+      foldedTranscript([
         ...HISTORY,
-        put(assistant("a2", text, { streaming: true })),
+        entryEvent(assistant("a2", text, { streaming: true })),
       ]);
     view.redraw(streaming("wor"));
     expect(entry("a2")).toHaveAttribute("data-fresh");
@@ -68,11 +81,11 @@ describe("entries rising in", () => {
   });
 
   it("does not animate a history that arrives in one go", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const many = Array.from({ length: FRESH_LIMIT + 1 }, (_, index) =>
-      put(user(`m${index}`, `message ${index}`)),
+      entryEvent(user(`m${index}`, `message ${index}`)),
     );
-    view.redraw(transcriptOf([...HISTORY, ...many]));
+    view.redraw(foldedTranscript([...HISTORY, ...many]));
     expect(entry("m0")).not.toHaveAttribute("data-fresh");
   });
 });
@@ -98,14 +111,21 @@ describe("coming back to a parked pane", () => {
   });
 
   it("keeps the same entries, and runs what would rise in again to its end", () => {
-    const view = draw(transcriptOf(HISTORY));
-    view.redraw(transcriptOf([...HISTORY, put(assistant("a2", "new"))]));
+    const view = draw(foldedTranscript(HISTORY));
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "new"))]),
+    );
     const fresh = entry("a2");
     expect(fresh).toHaveAttribute("data-fresh");
     const { rise, dots } = stubAnimations();
-    view.redraw(transcriptOf([...HISTORY, put(assistant("a2", "new"))]), true);
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "new"))]),
+      true,
+    );
     expect(rise.finish).not.toHaveBeenCalled();
-    view.redraw(transcriptOf([...HISTORY, put(assistant("a2", "new"))]));
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "new"))]),
+    );
     // Not drawn again: the same element, shown.
     expect(entry("a2")).toBe(fresh);
     expect(rise.finish).toHaveBeenCalledTimes(1);
@@ -114,9 +134,11 @@ describe("coming back to a parked pane", () => {
   });
 
   it("leaves what arrives while it is shown alone", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const { getAnimations } = stubAnimations();
-    view.redraw(transcriptOf([...HISTORY, put(assistant("a2", "new"))]));
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "new"))]),
+    );
     expect(getAnimations).not.toHaveBeenCalled();
   });
 });
@@ -131,7 +153,7 @@ describe("under Reduce Motion", () => {
       .map(([, body]) => body)
       .join("\n");
   const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
-  const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+  const css = readSheet("src/shell/conversation/conversation.css");
 
   it("takes every distance and scale the arrivals are drawn with to nothing, so they only fade", () => {
     const reduced = reducedIn(tokens);
@@ -144,11 +166,7 @@ describe("under Reduce Motion", () => {
       expect(reduced, token).toContain(token);
     }
     // Every arrival moves by those tokens and nothing else.
-    for (const name of [
-      "conversation-rise-in",
-      "conversation-popover-in",
-      "conversation-pop-in",
-    ]) {
+    for (const name of ["conversation-rise-in", "conversation-pop-in"]) {
       const frames = new RegExp(
         `@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`,
       ).exec(css)?.[1];
@@ -166,18 +184,14 @@ describe("under Reduce Motion", () => {
     }
   });
 
-  it("leaves the conversation's fades to it, and turns off what loops and a disclosure's height", () => {
-    // The page-wide cut to an instant spares the conversation, whose own
-    // arrivals become fades.
-    expect(reducedIn(tokens)).toContain(".conversation-surface *");
-    const reduced = reducedIn(css);
-    for (const selector of [
-      ".conversation-request-eyebrow::before",
-      ".conversation-waiting-mark",
-      "details::details-content",
-      ".conversation-dictation",
-    ]) {
-      expect(reduced, selector).toContain(selector);
-    }
+  it("takes no time over a disclosure's height, and repeats nothing", () => {
+    expect(reducedIn(tokens)).toContain("--motion-travel: 0");
+    const details =
+      /details::details-content \{[^}]*?transition:([^;]*);/u.exec(css)?.[1];
+    expect(details?.match(/var\(--motion-travel\)/gu)).toHaveLength(3);
+    for (const [, loop] of css.matchAll(
+      /animation:([^;]*\binfinite\b[^;]*);/gu,
+    ))
+      expect(loop).toContain("var(--motion-travel)");
   });
 });

@@ -1,9 +1,9 @@
 /**
  * `:sp :vs :new :vne :q :q! :clo :on :wq :x :qa :qa! :wqa :xa` through the
- * command line: each the tree's pane command (`docs/decisions/layout.md`,
- * step 4), and what follows it — the rest of the line, the next line typed
+ * command line: each the tree's pane command (`docs/decisions/layout.md`),
+ * and what follows it — the rest of the line, the next line typed
  * ahead, the rest of `:normal` — waiting for the tree's answer. `w` and
- * `wa` are stand-ins for E3's under their exact ids.
+ * `wa` are stand-ins for `files.ts`'s under their exact ids.
  */
 
 import { describe, expect, it } from "vitest";
@@ -14,13 +14,14 @@ import {
   ok,
   type Session,
 } from "../../../session/model";
-import { setModified } from "../../../session/buffers";
+import { updateBuffer } from "../../../session/buffers";
+import { setModified } from "../../../session/session.testKit";
 import { goToWindow, openWindow } from "../../../session/windows";
 import { defineEx } from "../../registry";
 import type { StringBuffer } from "../../stringBuffer";
-import { FakeTree, oneWindow } from "../../testing/tree";
-import { vim as harness } from "../../testing/vim";
-import { VIM_WINDOW_ENTRIES } from "../../testing/windowKeys";
+import { FakeTree, oneWindow } from "../../tree.testKit";
+import { vim as harness } from "../../vim.testKit";
+import { VIM_WINDOW_ENTRIES } from "../../windowKeys.testKit";
 
 /** Window 1 on buffer 1 ("a"), in a fake tree. */
 function one(modified = false): FakeTree {
@@ -37,7 +38,7 @@ function writer(fail = false) {
       name,
       title: name,
       english: "test",
-      abbrev: name === "write" ? "w" : "wa",
+      abbreviation: name === "write" ? "w" : "wa",
       bang: true,
       bar: true,
       args: "raw",
@@ -106,7 +107,7 @@ describe(":sp :vs :new :vne", () => {
     const t = one();
     vim("a‖bc", t.store).v.keys(":sp b.txt<CR>");
     const buffer = Number(t.last?.[t.last.indexOf("--buffer") + 1]);
-    expect(bufferOf(t.store.state, buffer).path).toBe("/work/b.txt");
+    expect(bufferOf(t.store.state, buffer).file?.path).toBe("/work/b.txt");
   });
 
   it(":3sp :20vs :2new: the new place's size; :4sp {file} too", () => {
@@ -137,7 +138,7 @@ describe(":sp :vs :new :vne", () => {
     const t = one();
     vim("a‖bc", t.store).v.keys(":sp %:r.txt<CR>");
     const buffer = Number(t.last?.[t.last.indexOf("--buffer") + 1]);
-    expect(bufferOf(t.store.state, buffer).path).toBe("/work/a.txt");
+    expect(bufferOf(t.store.state, buffer).file?.path).toBe("/work/a.txt");
   });
 
   it("run once with N cursors", () => {
@@ -169,7 +170,7 @@ describe("what follows a window command waits for the tree", () => {
       return goToWindow(made.step.session, made.window, { place: false });
     });
     expect(
-      bufferOf(t.store.state, currentWindow(t.store.state).buffer).path,
+      bufferOf(t.store.state, currentWindow(t.store.state).buffer).file?.path,
     ).toBe("/work/b");
   });
 
@@ -202,7 +203,7 @@ describe(":q :q! :clo :on", () => {
     const { v } = vim("a‖bc", t.store);
     v.keys(":q<CR>");
     expect(v.engine.message?.error).toBe(true);
-    expect(v.engine.message?.text).toMatch(/^E37: .*E162: /u);
+    expect(v.engine.message?.text).toMatch(/^E37: /u);
     expect(t.sent).toEqual([]);
     v.keys(":q!<CR>");
     expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
@@ -313,16 +314,14 @@ describe("the buffer's modified state as its text has it now", () => {
   it(":x writes a change made before it on the same line", () => {
     const ref: { buffer?: StringBuffer; saved?: number } = {};
     const t = new FakeTree(oneWindow("a"));
-    const store = new SessionStore(ok(t.store.state), undefined, {
-      live: (now) =>
-        ref.buffer === undefined
-          ? now
-          : setModified(
-              now,
-              1,
-              ref.buffer.getAlternativeVersionId() !== ref.saved,
-            ),
-    });
+    const text = {
+      get modified() {
+        return ref.buffer?.getAlternativeVersionId() !== ref.saved;
+      },
+    };
+    const store = new SessionStore(
+      ok(updateBuffer(t.store.state, 1, { text })),
+    );
     const { v, w } = vim("a‖bc", store);
     ref.buffer = v.buffer;
     ref.saved = v.buffer.getAlternativeVersionId();

@@ -11,12 +11,22 @@
  *
  * The scaffold owns the list, the selection and the keyboard; the caller owns
  * the words, the rows of the inspector, and what `+` and `−` mean. There is one
- * of these, used by both collections, so the two cannot drift apart.
+ * of these, used by every collection, so no two can drift apart.
  */
 
+import { Empty } from "../shell/components/shell/SurfaceState";
 import { Answers } from "../shell/components/shell/Answers";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { PathLabel } from "../shell/components/shell/PathLabel";
+import {
+  Fragment,
+  useCallback,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { entryNames, keyEdits, listEdits } from "../model/settingsChange";
 import { MinusGlyph, PlusGlyph } from "./controls";
+import type { ApplyEdits } from "./SettingRow";
 
 export interface CollectionEntry {
   /** Stable within one render — the list is keyed and focused by it. */
@@ -24,7 +34,17 @@ export interface CollectionEntry {
   readonly title: string;
   /** The one fact that tells two entries apart at a glance. */
   readonly note?: string;
+  /** What of it does not work here, said in place of its note. */
+  readonly problem?: string;
+  /**
+   * The folder the entry is about, in place of a note: it gives way in the
+   * middle, so what names it is read whole (`PathLabel`). An entry that is a
+   * folder has its last name for a title (`folderName`).
+   */
+  readonly path?: string;
   readonly glyph: ReactNode;
+  /** What the glyph says, where no other word of the entry does. */
+  readonly kind?: string;
   /**
    * The heading this entry sits under, for a list that is a shallow tree.
    *
@@ -47,16 +67,127 @@ export interface CollectionEntry {
   readonly depth?: number;
 }
 
+/**
+ * Which entry of a list is selected, by its key: a list that is put in
+ * another order, or has one added above, keeps the same entry selected. Where
+ * the entry is gone, what stands in its place is.
+ *
+ * `form` is the selected entry's own form, for as long as it is selected: a
+ * renamed entry keeps its form, and another entry has another, so that what
+ * is typed for one is never in a field of the next.
+ */
+export function useSelection(keys: readonly string[]) {
+  const [wanted, want] = useState<{
+    readonly key: string | undefined;
+    readonly at: number;
+    /** Its key before it was renamed: a rename that was refused has it again. */
+    readonly was?: string;
+    readonly form: number;
+  }>({ key: undefined, at: 0, form: 0 });
+  /** Select the entry `key`, which is or will be at `at`. */
+  const select = useCallback((key: string | undefined, at: number) => {
+    want((now) =>
+      key !== undefined && key === now.key
+        ? { ...now, at }
+        : { key, at, form: now.form + 1 },
+    );
+  }, []);
+  /** The selected entry, `was`, is called `key` from now on. */
+  const rename = useCallback((was: string, key: string) => {
+    if (was !== key) want((now) => ({ ...now, key, was }));
+  }, []);
+  const found = Math.max(
+    wanted.key === undefined ? -1 : keys.indexOf(wanted.key),
+    wanted.was === undefined || keys.includes(wanted.key ?? "")
+      ? -1
+      : keys.indexOf(wanted.was),
+  );
+  const selected =
+    keys.length === 0
+      ? undefined
+      : found === -1
+        ? Math.min(wanted.at, keys.length - 1)
+        : found;
+  // What is selected without having been chosen (the first) is held too.
+  if (wanted.key === undefined && selected !== undefined)
+    want({ key: keys[selected], at: selected, form: wanted.form });
+  const form =
+    found === -1 && selected !== undefined && wanted.key !== undefined
+      ? // Another one, in the place of the one that is gone.
+        `${String(wanted.form)} ${keys[selected]!}`
+      : String(wanted.form);
+  return { selected, form, select, rename };
+}
+
+/**
+ * The entries of the list `part` of the settings and which of them is
+ * selected: what a screen that edits one gives `Collection`. What it changes
+ * is of the entry by its name (`entryNames`), whatever its place is by then.
+ */
+export function useEntries<T extends { readonly id: string }>(
+  part: string,
+  entries: readonly T[],
+  change: ApplyEdits,
+) {
+  const names = entryNames(entries);
+  const { selected, form, select, rename } = useSelection(names);
+  const at = (entry: string) => [part, { entry }];
+  return {
+    selected,
+    form,
+    select: (at: number) => {
+      const one = entries[at];
+      if (one !== undefined) select(one.id, at);
+    },
+    entry: selected === undefined ? undefined : entries[selected],
+    /** Make the selected entry `next`: what of it differs. */
+    replace: (next: T) => {
+      if (selected === undefined) return;
+      rename(names[selected]!, next.id);
+      change(keyEdits(at(names[selected]!), entries[selected]!, next));
+    },
+    /** Add `next` as the entry at `index`, and select it. */
+    insert: (index: number, next: T) => {
+      select(next.id, index);
+      change(
+        listEdits([part], entries, [
+          ...entries.slice(0, index),
+          next,
+          ...entries.slice(index),
+        ]),
+      );
+    },
+    /** Take the selected entry out. */
+    remove: () => {
+      if (selected === undefined) return;
+      select(undefined, selected);
+      change([{ kind: "remove", at: at(names[selected]!) }]);
+    },
+  };
+}
+
+/** `prefix` and the first number that makes a name nobody has, so a new entry is never a duplicate. */
+export function freeName(prefix: string, taken: readonly string[]): string {
+  for (let n = 1; ; n += 1) {
+    const candidate = `${prefix}${String(n)}`;
+    if (!taken.includes(candidate)) return candidate;
+  }
+}
+
 export function Collection({
   label,
   entries,
   selected,
+  form,
   onSelect,
   addLabel,
   onAdd,
   removeLabel,
   onRemove,
-  onMove,
+  removable = true,
+  whyKept,
+  moves,
+  another,
   empty,
   reset,
   filter,
@@ -67,6 +198,8 @@ export function Collection({
   readonly entries: readonly CollectionEntry[];
   /** The selected position, or nothing when the collection is empty. */
   readonly selected: number | undefined;
+  /** The selected entry's own form (`useSelection`): another entry's is made anew. */
+  readonly form: string;
   readonly onSelect: (index: number) => void;
   /**
    * Adding and removing, when the membership is the person's to change.
@@ -80,15 +213,27 @@ export function Collection({
   readonly onAdd?: () => void;
   readonly removeLabel?: string;
   readonly onRemove?: () => void;
+  /** Whether the selected entry can be removed; absent, any can. */
+  readonly removable?: boolean;
+  /** Why the selected entry cannot be removed, said by the button that would. */
+  readonly whyKept?: string;
   /**
-   * Move the selected entry one place, when its position means something.
+   * What moves the selected entry one place, where its position means
+   * something; undefined where it has nowhere to go that way.
    *
    * Given a direction rather than a pair of indices: what "one place up" means
    * inside a grouped list is the caller's business (it is a swap within the
    * group, not across it), and a scaffold that computed the target index would
    * be deciding that for it.
    */
-  readonly onMove?: (direction: -1 | 1) => void;
+  readonly moves?: (direction: -1 | 1) => (() => void) | undefined;
+  /**
+   * A button that brings entries in another way than `+` (passwords from a
+   * browser). At the top of the inspector whatever is selected, and beside
+   * the empty state's own button while there is nothing to inspect: a list
+   * is seldom empty, and the person looks for it either way.
+   */
+  readonly another?: ReactElement;
   readonly empty: { readonly title: string; readonly message: string };
   /**
    * "Reset to defaults" for the screen, at the top of the inspector.
@@ -103,9 +248,15 @@ export function Collection({
   readonly reset?: ReactNode;
   /**
    * A field that narrows the list, above it: for a collection that is a
-   * record of what happened rather than a short list somebody made.
+   * record of what happened rather than a short list somebody made. The
+   * caller narrows `entries`; what is typed that matches none is said here.
    */
-  readonly filter?: ReactNode;
+  readonly filter?: {
+    /** What the entries are, in words. */
+    readonly what: string;
+    readonly query: string;
+    readonly onQuery: (query: string) => void;
+  };
   /**
    * What the inspector shows while nothing is selected, in place of the
    * empty message: a form `+` opened that is not an entry yet (Trust's
@@ -115,58 +266,41 @@ export function Collection({
   /** The inspector for the selected entry. */
   readonly children: ReactNode;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  // Roving tabindex: one stop for the whole list, and the arrows move within
-  // it. Tab through the window therefore passes the list once, the way it
-  // passes a popup button once, rather than once per entry.
-  const focusWanted = useRef(false);
   // The list has the keys while the focus is in it: its selected row is then
   // the current one.
   const [focused, setFocused] = useState(false);
 
-  useEffect(() => {
-    if (!focusWanted.current) return;
-    focusWanted.current = false;
-    list.current
-      ?.querySelector<HTMLElement>('[role="option"][tabindex="0"]')
-      ?.focus();
-  });
-
-  const move = (index: number) => {
-    focusWanted.current = true;
-    onSelect(index);
-  };
-
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (entries.length === 0 || selected === undefined) return;
-    const last = entries.length - 1;
-    const next =
-      event.key === "ArrowDown"
-        ? Math.min(selected + 1, last)
-        : event.key === "ArrowUp"
-          ? Math.max(selected - 1, 0)
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : undefined;
-    if (next === undefined) return;
-    event.preventDefault();
-    move(next);
-  };
+  const query = filter?.query.trim() ?? "";
+  const nothing =
+    filter === undefined || query === ""
+      ? empty
+      : {
+          title: "一致するものはありません",
+          message: `「${query}」を含む${filter.what}はありません。`,
+        };
+  const isEmpty = selected === undefined && emptyBody === undefined;
 
   return (
     <div className="sf-split">
       <div className="sf-list-pane">
         {filter === undefined ? null : (
-          <div className="sf-list-filter">{filter}</div>
+          <div className="sf-list-filter">
+            <input
+              type="search"
+              className="mac-field"
+              aria-label={`${filter.what}を絞り込む`}
+              placeholder="絞り込み"
+              value={filter.query}
+              onChange={(event) => {
+                filter.onQuery(event.target.value);
+              }}
+            />
+          </div>
         )}
         <div
           className="sf-list"
           role="listbox"
           aria-label={label}
-          ref={list}
-          onKeyDown={onKeyDown}
           onFocus={() => {
             setFocused(true);
           }}
@@ -188,18 +322,49 @@ export function Collection({
                 data-current={index === selected && focused ? "" : undefined}
                 tabIndex={index === selected ? 0 : -1}
                 className="mac-list-row sf-list-row"
-                data-lines={entry.note ? "2" : undefined}
+                data-lines={
+                  entry.problem || entry.note || entry.path ? "2" : undefined
+                }
                 data-depth={
                   entry.depth ? String(Math.min(entry.depth, 2)) : undefined
                 }
+                // Moving to an entry selects it: the arrows walk the list
+                // (`accessibility/roleKeys.ts`), and it is one stop of Tab.
+                onFocus={() => {
+                  if (index !== selected) onSelect(index);
+                }}
                 onClick={() => {
                   onSelect(index);
                 }}
               >
-                <span className="mac-list-glyph">{entry.glyph}</span>
+                <span
+                  className="mac-list-glyph"
+                  {...(entry.kind === undefined
+                    ? {}
+                    : {
+                        role: "img",
+                        "aria-label": entry.kind,
+                        title: entry.kind,
+                      })}
+                >
+                  {entry.glyph}
+                </span>
                 <span className="mac-list-text">
                   <span className="mac-list-title">{entry.title}</span>
-                  {entry.note ? (
+                  {entry.problem ? (
+                    <span className="mac-list-subtitle">
+                      <span
+                        className="picker-note-failure"
+                        data-level="warning"
+                      >
+                        {entry.problem}
+                      </span>
+                    </span>
+                  ) : entry.path ? (
+                    <span className="mac-list-subtitle">
+                      <PathLabel path={entry.path} />
+                    </span>
+                  ) : entry.note ? (
                     <span className="mac-list-subtitle">{entry.note}</span>
                   ) : null}
                 </span>
@@ -224,23 +389,21 @@ export function Collection({
               type="button"
               className="mac-icon-button"
               aria-label={removeLabel}
-              title={removeLabel}
-              disabled={selected === undefined}
+              title={removable ? removeLabel : (whyKept ?? removeLabel)}
+              disabled={selected === undefined || !removable}
               onClick={onRemove}
             >
               <MinusGlyph />
             </button>
-            {onMove ? (
+            {moves ? (
               <>
                 <button
                   type="button"
                   className="mac-icon-button"
                   aria-label="上に移動"
                   title="上に移動"
-                  disabled={selected === undefined}
-                  onClick={() => {
-                    onMove(-1);
-                  }}
+                  disabled={moves(-1) === undefined}
+                  onClick={moves(-1)}
                 >
                   ↑
                 </button>
@@ -249,10 +412,8 @@ export function Collection({
                   className="mac-icon-button"
                   aria-label="下に移動"
                   title="下に移動"
-                  disabled={selected === undefined}
-                  onClick={() => {
-                    onMove(1);
-                  }}
+                  disabled={moves(1) === undefined}
+                  onClick={moves(1)}
                 >
                   ↓
                 </button>
@@ -262,26 +423,24 @@ export function Collection({
         ) : null}
       </div>
 
-      <div
-        className={`sf-detail${selected === undefined && emptyBody === undefined ? " is-empty" : ""}`}
-      >
+      <div className={`sf-detail${isEmpty ? " is-empty" : ""}`}>
         {reset ? <div className="sf-screen-head">{reset}</div> : null}
-        {selected === undefined && emptyBody !== undefined ? (
-          <div className="sf-detail-column">{emptyBody}</div>
-        ) : selected === undefined ? (
-          <div className="mac-empty">
-            <span className="mac-empty-glyph">
+        {isEmpty ? (
+          <Empty
+            glyph={
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <rect x="3" y="5" width="18" height="14" rx="2.5" />
                 <path d="M3 10h18" />
               </svg>
-            </span>
-            <p className="mac-empty-title">{empty.title}</p>
-            <p className="mac-empty-message">{empty.message}</p>
+            }
+            title={nothing.title}
+            message={nothing.message}
+          >
             {onAdd ? (
               <Answers
                 className="mac-empty-actions"
                 by={{
+                  alternative: another,
                   default: (
                     <button
                       type="button"
@@ -295,9 +454,16 @@ export function Collection({
                 }}
               />
             ) : null}
-          </div>
+          </Empty>
         ) : (
-          <div className="sf-detail-column">{children}</div>
+          <div className="sf-detail-column">
+            {another ? <div className="sf-screen-head">{another}</div> : null}
+            {selected === undefined ? (
+              emptyBody
+            ) : (
+              <Fragment key={form}>{children}</Fragment>
+            )}
+          </div>
         )}
       </div>
     </div>

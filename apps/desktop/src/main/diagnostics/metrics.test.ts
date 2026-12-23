@@ -1,3 +1,4 @@
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import type { CountersReading } from "./counters.js";
 import {
@@ -174,7 +175,7 @@ describe("the tmux clients a reading carries", () => {
 
 describe("what a round costs on each machine", () => {
 	const local = {
-		id: "local" as const,
+		id: THIS_MACHINE,
 		connected: true,
 		masterPid: undefined,
 		medianRoundTripMs: 2,
@@ -257,12 +258,12 @@ describe("whether each machine has a devhub command", () => {
 			notices: noNotices,
 			terminalLauncher: [
 				{
-					machine: "local",
+					machine: THIS_MACHINE,
 					installed: true,
 					reason: undefined,
 				},
 				{
-					machine: "ssh:build-box.example.com",
+					machine: machineOfHost("build-box.example.com"),
 					installed: false,
 					reason: "the bundle is not there",
 				},
@@ -271,12 +272,12 @@ describe("whether each machine has a devhub command", () => {
 
 		expect(report.terminalLauncher).toEqual([
 			{
-				machine: "local",
+				machine: THIS_MACHINE,
 				installed: true,
 				reason: undefined,
 			},
 			{
-				machine: "ssh:build-box.example.com",
+				machine: machineOfHost("build-box.example.com"),
 				installed: false,
 				reason: "the bundle is not there",
 			},
@@ -309,8 +310,10 @@ describe("the machines a sweep could not finish with", () => {
 			metricsReport({ ...input, pendingSweeps: [] }).pendingSweeps,
 		).toEqual([]);
 		expect(
-			metricsReport({ ...input, pendingSweeps: ["ssh:build-box.example.com"] })
-				.pendingSweeps,
+			metricsReport({
+				...input,
+				pendingSweeps: [machineOfHost("build-box.example.com")],
+			}).pendingSweeps,
 		).toEqual(["ssh:build-box.example.com"]);
 	});
 });

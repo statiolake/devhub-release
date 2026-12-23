@@ -47,16 +47,17 @@ createRoot(root).render(
       <StatusPage.Provider value={`page:test:extension:${repository}`}>
         {/* Its notices, drawn in this document for the run to read and
             press, as the window's says them as DevHub's notices. */}
-        <PageNoticesHere />
-        <div className="pane-page">
-          <PageHostProvider instance={1}>
-            <ExtensionPageFrame
-              repository={repository}
-              title={query.get("title") ?? repository}
-              visible
-            />
-          </PageHostProvider>
-        </div>
+        <PageNoticesHere>
+          <div className="pane-page">
+            <PageHostProvider instance={1}>
+              <ExtensionPageFrame
+                repository={repository}
+                title={query.get("title") ?? repository}
+                visible
+              />
+            </PageHostProvider>
+          </div>
+        </PageNoticesHere>
       </StatusPage.Provider>
     </PageBoundary>
   </StrictMode>,

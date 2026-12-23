@@ -1,17 +1,14 @@
 /**
- * `d` (`:help d`). F4's sample: it deletes its targets into the register
- * (one value per target, F6) and places each cursor; O1 adds `"1`'s motion
- * rule, `dd`'s special cases and the rest of `d`.
+ * `d` (`:help d`): it deletes its targets into the register (one value per
+ * target) and places each cursor, with `"1`'s motion rule and `dd`'s special
+ * cases.
  */
 
 import type { ChangeContext, OperatorTarget } from "../context";
 import { defineOperator } from "../registry";
-import { targetText } from "../targets";
-
-/** The 1-based column of the first non-blank (past the end on a blank line). */
-function firstNonBlankColumn(text: string): number {
-  return (/^[ \t]*/u.exec(text)?.[0].length ?? 0) + 1;
-}
+import { editLines, targetText } from "../targets";
+import { indentOf } from "../text";
+import { isEmptyRange } from "../types";
 
 /**
  * `:help d`: a characterwise delete over more than one line that starts at or
@@ -30,7 +27,7 @@ export function asDeleted(
   const start = ctx.buffer.getLineContent(range.startLineNumber);
   const end = ctx.buffer.getLineContent(range.endLineNumber);
   if (
-    range.startColumn <= firstNonBlankColumn(start) &&
+    range.startColumn <= indentOf(start).length + 1 &&
     range.endColumn > end.length
   ) {
     return {
@@ -38,6 +35,7 @@ export function asDeleted(
       startLine: range.startLineNumber,
       endLine: range.endLineNumber,
       cursor: target.cursor,
+      start: target.start,
       motion: target.motion,
       numbered: target.numbered,
     };
@@ -47,12 +45,14 @@ export function asDeleted(
 
 /**
  * Store what a delete or change removes, one value per target, in the
- * register `"1` / `"-` rule (a `numbered` motion's always in `"1`).
+ * register `"1` / `"-` rule (a `numbered` motion's always in `"1`). Nothing
+ * deleted (`cl` on an empty line) leaves the registers as they are.
  */
 export function storeDeleted(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],
 ): void {
+  if (targets.every((t) => t.type === "char" && isEmptyRange(t.range))) return;
   ctx.registers.delete(
     ctx.register,
     {
@@ -97,19 +97,12 @@ export function deleteTarget(
   const lines = ctx.buffer.getLineCount();
   if (target.type === "char") {
     ctx.edit(target.range, "");
-    ctx.placeCursor(target.cursor, {
-      lineNumber: target.range.startLineNumber,
-      column: target.range.startColumn,
-    });
+    ctx.placeCursor(target.cursor, target.start);
     return;
   }
   if (target.type === "block") {
     for (const range of target.ranges) ctx.edit(range, "");
-    const first = target.ranges[0];
-    ctx.placeCursor(target.cursor, {
-      lineNumber: first.startLineNumber,
-      column: first.startColumn,
-    });
+    ctx.placeCursor(target.cursor, target.start);
     return;
   }
   const { startLine, endLine } = target;
@@ -124,37 +117,7 @@ export function deleteTarget(
       },
       "",
     );
-  } else if (endLine < lines) {
-    ctx.edit(
-      {
-        startLineNumber: startLine,
-        startColumn: 1,
-        endLineNumber: endLine + 1,
-        endColumn: 1,
-      },
-      "",
-    );
-  } else if (startLine > 1) {
-    ctx.edit(
-      {
-        startLineNumber: startLine - 1,
-        startColumn: ctx.buffer.getLineMaxColumn(startLine - 1),
-        endLineNumber: endLine,
-        endColumn: ctx.buffer.getLineMaxColumn(endLine),
-      },
-      "",
-    );
-  } else {
-    ctx.edit(
-      {
-        startLineNumber: 1,
-        startColumn: 1,
-        endLineNumber: endLine,
-        endColumn: ctx.buffer.getLineMaxColumn(endLine),
-      },
-      "",
-    );
-  }
+  } else editLines(ctx, startLine, endLine, []);
   // 'nostartofline': the cursor keeps its curswant on the line that is now there.
   const cursor = ctx.cursors.cursors[target.cursor];
   ctx.placeCursor(target.cursor, { lineNumber: startLine, x: cursor.wantX });

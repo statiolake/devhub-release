@@ -15,11 +15,14 @@
 import { isDeepStrictEqual } from "node:util";
 import {
 	sendOf,
-	TranscriptFold,
-	type ConversationEvent,
-	type Transcript,
+	sendAccountOf,
+	type SendAccount,
+} from "../../../model/sendLedger.js";
+import { TranscriptFold } from "../../../model/transcriptFold.js";
+import type {
+	ConversationEvent,
+	Transcript,
 } from "../../../model/conversation.js";
-import { sendAccountOf, type SendAccount } from "../../../model/sendLedger.js";
 
 /**
  * The ids of the messages written: every one ever sending, and any the
@@ -128,12 +131,11 @@ export function ledgerProblems(fold: TranscriptFold): string[] {
 }
 
 /**
- * The conversation's fold (`ledger: false`: it keeps no account of the
- * messages DevHub wrote), fed every event of an adapter's steps: its
- * transcript is the adapter's own fold's, which keeps the one account.
+ * The page's fold, fed every event of an adapter's steps: its transcript is
+ * the adapter's.
  */
-export class BareFold {
-	readonly #fold = new TranscriptFold(undefined, { ledger: false });
+export class PageFold {
+	readonly #fold = new TranscriptFold();
 
 	take(step: { readonly events: readonly ConversationEvent[] }): void {
 		for (const event of step.events) this.#fold.apply(event);
@@ -143,15 +145,10 @@ export class BareFold {
 		const problems: string[] = [];
 		if (!isDeepStrictEqual(this.#fold.current, adapterFold.current))
 			problems.push(
-				"the fold that keeps no ledger has another transcript than the adapter's",
+				"the page's fold has another transcript than the adapter's",
 			);
 		return problems;
 	}
-}
-
-/** The fold an adapter keeps (its own, private): for `ledgerProblems`. */
-export function foldOf(adapter: object): TranscriptFold {
-	return (adapter as { readonly fold: TranscriptFold }).fold;
 }
 
 /** A small seeded generator, so a failing walk names its seed. */

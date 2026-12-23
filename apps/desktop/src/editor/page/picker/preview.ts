@@ -1,25 +1,32 @@
 /**
- * The picker's preview (`docs/editor-tasks.md` P1): a read-only Monaco
+ * The picker's preview: a read-only Monaco
  * editor on the selected item's file, its line revealed in the middle and
  * highlighted (and a grep match on it). It never takes the focus or a key:
  * the query's input keeps them, and the pointer passes through it
  * (`editor.css`).
  *
  * A file a buffer has loaded is shown from the buffer's model, unsaved
- * changes included; any other is read through main (`readFile`) into a
- * model of the preview's own, kept while the picker is open and disposed
- * with it.
+ * changes included, once that buffer has read it: one file is never read
+ * twice at a time. Any other is read through main (`readFile`) into a model
+ * of the preview's own, kept while the picker is open and disposed with it.
+ * What is drawn is the selected row's: another file's text goes as the row
+ * is selected, and until its own comes the pane says what is read
+ * (`PreviewSaid`).
  */
 
-import type { EditorFileReadWire } from "../../../ipc/contract";
+import { RETRY_LABEL } from "../../../model/noticeWords";
+import type { EditorFileReadWire } from "../../../ipc/editorFiles";
+import { baseName } from "../../../model/pathNames";
 import { monaco } from "../../monaco/load";
+import { unopenedOf, type UnopenedFile } from "../files";
 import { layoutOnResize } from "../layoutOnResize";
 import { editorOptions, fontOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
 import { THEME_NAME } from "../../monaco/theme";
+import { failureWords } from "../../../shell/failure";
 
 /** What the preview shows: a file (absolute), and where in it. */
-export interface PreviewTarget {
+export interface ItemPreviewTarget {
   readonly path: string;
   /** The 1-based line to reveal and highlight. */
   readonly line?: number;
@@ -28,9 +35,14 @@ export interface PreviewTarget {
   readonly length?: number;
 }
 
-export interface PreviewPorts {
-  /** The model of the buffer that has the file loaded, if one has. */
-  loadedModel(path: string): monaco.editor.ITextModel | undefined;
+export interface ItemPreviewPorts {
+  /**
+   * What the buffer that has the file loaded shows, once it is read: its
+   * text, or why it was not opened. Nothing when no buffer has it.
+   */
+  loaded(
+    path: string,
+  ): Promise<monaco.editor.ITextModel | UnopenedFile | undefined>;
   /** A file of more than `atMost` bytes is not read: it says it is large. */
   readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
   readonly font: {
@@ -43,22 +55,39 @@ export interface PreviewPorts {
 /** Files bigger than this are not previewed (a log, a bundle). */
 const MAX_PREVIEW = 2 * 1024 * 1024;
 
+/** What the pane says in the text's place. */
+export type PreviewSaid =
+  /** The file (its path) is being read. */
+  | { readonly kind: "reading"; readonly path: string }
+  /** There is no text to show, and nothing went wrong. */
+  | { readonly kind: "note"; readonly text: string }
+  | { readonly kind: "unopened"; readonly file: UnopenedFile };
+
 type Read =
   | { readonly kind: "model"; readonly model: monaco.editor.ITextModel }
-  | { readonly kind: "note"; readonly text: string };
+  | Exclude<PreviewSaid, { readonly kind: "reading" }>;
 
-export class Preview {
+const TOO_LARGE: Read = {
+  kind: "note",
+  text: "プレビューするには大きすぎます。",
+};
+
+export class ItemPreview {
   private readonly editor: monaco.editor.IStandaloneCodeEditor;
   private readonly own = new Map<string, Promise<Read>>();
   private readonly decorations: monaco.editor.IEditorDecorationsCollection;
+  private target: ItemPreviewTarget | undefined;
   private shown: string | undefined;
+  /** The file whose text, or why there is none, is drawn or on its way. */
+  private path: string | undefined;
   private disposed = false;
   private readonly unlayout: () => void;
 
   constructor(
     host: HTMLElement,
-    private readonly note: HTMLElement,
-    private readonly ports: PreviewPorts,
+    private readonly ports: ItemPreviewPorts,
+    /** What stands in the text's place: the pane's to draw. */
+    private readonly say: (said: PreviewSaid | undefined) => void,
   ) {
     this.editor = monaco.editor.create(host, {
       ...editorOptions(null),
@@ -77,26 +106,29 @@ export class Preview {
     this.unlayout = layoutOnResize(this.editor, host);
   }
 
-  show(target: PreviewTarget | undefined): void {
+  show(target: ItemPreviewTarget | undefined): void {
     const key =
       target === undefined
         ? ""
         : `${target.path}:${String(target.line)}:${String(target.column)}`;
     if (key === this.shown) return;
     this.shown = key;
-    if (target === undefined) {
+    this.target = target;
+    if (target?.path !== this.path) {
+      this.path = target?.path;
       this.editor.setModel(null);
-      this.setNote("");
-      return;
+      this.say(target && { kind: "reading", path: target.path });
     }
+    if (target === undefined) return;
+    // One read already (or a buffer's) answers before the next frame.
     void this.read(target.path).then((read) => {
       if (this.disposed || this.shown !== key) return;
-      if (read.kind === "note") {
+      if (read.kind !== "model") {
         this.editor.setModel(null);
-        this.setNote(read.text);
+        this.say(read);
         return;
       }
-      this.setNote("");
+      this.say(undefined);
       if (this.editor.getModel() !== read.model) {
         // A loaded buffer's model may be large: measured by the DOM, its
         // every line would be (`wrappingFor`).
@@ -121,12 +153,17 @@ export class Preview {
     this.own.clear();
   }
 
-  private setNote(text: string): void {
-    this.note.textContent = text;
-    this.note.hidden = text === "";
+  /** The file shown is read again: its pane waits for it as at first. */
+  private readAgain(): void {
+    this.shown = undefined;
+    this.path = undefined;
+    this.show(this.target);
   }
 
-  private reveal(target: PreviewTarget, model: monaco.editor.ITextModel): void {
+  private reveal(
+    target: ItemPreviewTarget,
+    model: monaco.editor.ITextModel,
+  ): void {
     const line = target.line;
     if (line === undefined || line > model.getLineCount()) {
       this.decorations.clear();
@@ -155,32 +192,68 @@ export class Preview {
     this.editor.revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
   }
 
-  private read(path: string): Promise<Read> {
-    const loaded = this.ports.loadedModel(path);
-    if (loaded) return Promise.resolve({ kind: "model", model: loaded });
+  private async read(path: string): Promise<Read> {
+    const loaded = await this.ports.loaded(path);
+    if (loaded !== undefined)
+      return "summary" in loaded
+        ? { kind: "unopened", file: this.retried(loaded) }
+        : { kind: "model", model: loaded };
+    if (this.disposed) return { kind: "note", text: "" };
     let read = this.own.get(path);
     if (!read) {
-      read = this.ports.readFile(path, MAX_PREVIEW).then(
-        (file): Read => {
-          if (file.kind === "absent") {
-            return { kind: "note", text: "ファイルがありません。" };
-          }
-          if (file.kind === "refused")
-            return { kind: "note", text: file.reason };
-          if (file.kind === "large")
-            return { kind: "note", text: "プレビューするには大きすぎます。" };
-          if (file.text.length > MAX_PREVIEW) {
-            return { kind: "note", text: "プレビューするには大きすぎます。" };
-          }
-          return {
-            kind: "model",
-            model: monaco.editor.createModel(file.text, languageForPath(path)),
-          };
-        },
-        (error: unknown): Read => ({ kind: "note", text: String(error) }),
-      );
+      read = this.readOwn(path);
       this.own.set(path, read);
     }
     return read;
+  }
+
+  /** `file`, whose button reads it for this pane too. */
+  private retried(file: UnopenedFile): UnopenedFile {
+    const { again } = file;
+    if (again === undefined) return file;
+    return {
+      ...file,
+      again: {
+        label: again.label,
+        run: () => {
+          again.run();
+          this.readAgain();
+        },
+      },
+    };
+  }
+
+  private async readOwn(path: string): Promise<Read> {
+    let file: EditorFileReadWire;
+    try {
+      file = await this.ports.readFile(path, MAX_PREVIEW);
+    } catch (error: unknown) {
+      file = { kind: "refused", reason: failureWords(error), failed: true };
+    }
+    switch (file.kind) {
+      case "absent":
+        return { kind: "note", text: "ファイルがありません。" };
+      case "large":
+        return TOO_LARGE;
+      case "refused": {
+        if (file.failed !== true) return { kind: "note", text: file.reason };
+        // Not kept: the row chosen again reads it again.
+        this.own.delete(path);
+        return {
+          kind: "unopened",
+          file: unopenedOf(baseName(path), file, {
+            label: RETRY_LABEL,
+            run: () => {
+              this.readAgain();
+            },
+          }),
+        };
+      }
+      case "text":
+        return {
+          kind: "model",
+          model: monaco.editor.createModel(file.text, languageForPath(path)),
+        };
+    }
   }
 }

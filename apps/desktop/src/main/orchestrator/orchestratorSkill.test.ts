@@ -21,7 +21,6 @@ import { charterFor } from "./orchestratorCharter.js";
 import {
 	charterDirectory,
 	codexOrchestratorInstructions,
-	isOrchestratorAgent,
 	orchestratorSkillAnswer,
 	orchestratorSkillPaths,
 	orchestratorSkillText,
@@ -292,13 +291,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"[timer.review_plan]",
 			"DevHub 自身の失敗はアプリ内通知として、必ずマスターに見える",
 			"**タスクのないエスカレーションはない**",
-			"前提が変わっていた",
 			"task gate wait G --note",
 			"毎回必ずする",
 			"「計画: 変更なし — <短い理由>」",
 			"それだけで読めるように書かれている",
 			"--managed",
-			"agent new --task T",
+			"agent new --workspace <w> --task T",
 			"task link",
 			"task done",
 			"agent resume %T",
@@ -372,50 +370,6 @@ describe("the /devhub-orchestrator skill", () => {
 		expect(codexOrchestratorInstructions(skill)).toContain(
 			"/devhub-orchestrator",
 		);
-	});
-
-	it("is the orchestrator's only: the assigned agent, or the one orchestrator start is making", () => {
-		const agents = new Map([["ws-orch", ["old", "new"]]]);
-		const agentsIn = (id: string) => agents.get(id) ?? [];
-		// Nobody is the orchestrator: nobody gets it.
-		for (const id of ["old", "new", "other"])
-			expect(
-				isOrchestratorAgent(id, {
-					assigned: undefined,
-					starting: undefined,
-					agentsIn,
-				}),
-			).toBe(false);
-		// The assigned one, on every restart and thread start.
-		expect(
-			isOrchestratorAgent("orch", {
-				assigned: "orch",
-				starting: undefined,
-				agentsIn,
-			}),
-		).toBe(true);
-		expect(
-			isOrchestratorAgent("other", {
-				assigned: "orch",
-				starting: undefined,
-				agentsIn,
-			}),
-		).toBe(false);
-		// While starting: the new agent in its workspace, not the ones already there.
-		const starting = { workspaceId: "ws-orch", before: new Set(["old"]) };
-		expect(
-			isOrchestratorAgent("new", { assigned: undefined, starting, agentsIn }),
-		).toBe(true);
-		expect(
-			isOrchestratorAgent("old", { assigned: undefined, starting, agentsIn }),
-		).toBe(false);
-		expect(
-			isOrchestratorAgent("elsewhere", {
-				assigned: undefined,
-				starting,
-				agentsIn,
-			}),
-		).toBe(false);
 	});
 
 	it("is a skill named devhub-orchestrator that runs this DevHub's launcher", () => {

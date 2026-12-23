@@ -18,7 +18,7 @@
  * line fails, as does `2J`. With N cursors, each joins its own lines; lines
  * that would be joined by two cursors are joined once (the cursors then
  * meet). The command fails when it joined nothing at any cursor. Visual `J`
- * (V3's, `actions/visualMisc.ts`) joins the lines of its selection through
+ * (`actions/visualMisc.ts`) joins the lines of its selection through
  * `joinLines`.
  */
 

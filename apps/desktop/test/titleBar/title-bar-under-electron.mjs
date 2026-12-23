@@ -1,7 +1,7 @@
 /**
  * The title bar's name stays out of the controls: a title as long as a very
  * long running command, in windows from narrow to wide, is cut with an
- * ellipsis in the room between the traffic lights and the Sidebar, Back and
+ * ellipsis, in the middle of the window, between the traffic lights and the Sidebar, Back and
  * Forward buttons on one side and the Keep awake and notifications buttons on the
  * other — and never reaches any of them. A short title is whole, and a cut one
  * never takes the pointer (the band stays the window's handle). The control: with the name placed as
@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { loadPage } from "../harness/page.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow } = require("electron");
@@ -27,7 +28,8 @@ const COMMAND = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12
 // How the name was placed before: out of the flow, inset from the Sidebar
 // button alone, so Back and Forward were under it.
 const BEFORE = `.title-bar-name { position: absolute; flex: none;
-  right: calc(76px + 8px + 22px + 12px); left: calc(76px + 8px + 22px + 12px); }`;
+  right: calc(76px + 8px + 22px + 12px); left: calc(76px + 8px + 22px + 12px); }
+  .title-bar-trailing { grid-column: 3; }`;
 
 /** Where each part of the bar is, and what the name shows. */
 const MEASURE = `(() => {
@@ -47,6 +49,11 @@ const MEASURE = `(() => {
     const r = b.getBoundingClientRect();
     return { label: b.getAttribute("aria-label"), left: r.left, right: r.right };
   });
+  const keys = document.querySelector(".chord-keys");
+  if (keys !== null) {
+    const r = keys.getBoundingClientRect();
+    buttons.push({ label: keys.textContent, left: r.left, right: r.right, cut: keys.scrollWidth > keys.clientWidth });
+  }
   return {
     bar: box(".title-bar"),
     name: box(".title-bar-name"),
@@ -80,14 +87,22 @@ const MEASURE = `(() => {
   };
 })()`;
 
-async function measured(window, width, title, css, awake = "1") {
+async function measured(window, width, title, css, awake = "1", keys) {
   window.setContentSize(width, 200);
-  await window.loadFile(PAGE, { query: { title, awake } });
-  await window.webContents.executeJavaScript(
-    `new Promise((resolve) => { const wait = () => document.body.dataset.ready ? setTimeout(resolve, 100) : setTimeout(wait, 20); wait(); })`,
+  await loadPage(
+    window,
+    PAGE,
+    { query: { title, awake, ...(keys === undefined ? {} : { keys }) } },
+    100,
   );
   if (css !== undefined) await window.webContents.insertCSS(css);
   return window.webContents.executeJavaScript(MEASURE);
+}
+
+/** The name is in the middle of the bar, whatever stands beside it. */
+function centred(m, what) {
+  const off = (m.name.left + m.name.right) / 2 - (m.bar.left + m.bar.right) / 2;
+  assert.ok(Math.abs(off) <= 0.5, `${what}: the name is ${off}px off centre`);
 }
 
 /** The controls the name must keep clear of, with what is wrong if it does not. */
@@ -145,6 +160,7 @@ async function main() {
         `${width}px: the command is not cut with an ellipsis`,
       );
       assert.ok(m.cut, `${width}px: the long title was not cut`);
+      centred(m, `${width}px`);
       assert.equal(
         m.tail?.text,
         SUFFIX,
@@ -178,8 +194,26 @@ async function main() {
       `ok - a long title keeps clear of the controls at ${WIDTHS.join(", ")}px`,
     );
 
+    // The keys of a sequence under way stand after Forward: a long title is
+    // cut for them, still centred. From the narrowest the window can be.
+    for (const width of [720, 1000, 1400]) {
+      const m = await measured(window, width, COMMAND, undefined, "1", "⌘Q");
+      const [forward, waiting] = [m.buttons[2], m.buttons.at(-1)];
+      assert.match(waiting.label, /…$/u);
+      assert.ok(!waiting.cut, `${width}px: the keys that wait are cut`);
+      assert.ok(
+        waiting.left >= forward.right,
+        `${width}px: they are over 進む`,
+      );
+      assert.deepEqual(overlaps(m, width), [], "the title reaches the keys");
+      assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
+      centred(m, `${width}px, keys waiting`);
+    }
+    console.log("ok - a long title keeps clear of the keys that wait");
+
     const short = await measured(window, 1000, "index.ts — devhub — DevHub");
     assert.equal(short.cut, false);
+    centred(short, "a short title");
     assert.equal(short.pointer, "none");
     assert.deepEqual(overlaps(short, 1000), []);
     console.log(

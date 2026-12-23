@@ -11,13 +11,12 @@
  *     effective = layout at `terminal_font_size` × percent / 100
  *
  * It is applied as CSS `zoom` on the regions that draw the Agent panes (see
- * `docs/window-and-pages.md`, "Four keys that are not chords"), so a zoomed
+ * `docs/window-and-pages.md`, "The terminal zoom keys"), so a zoomed
  * pane is the unzoomed pane made bigger, and nothing inside it is a length
  * worked out at another size: the cell is measured once, at the region's
  * device pixels (the screen's density times the zoom, `grid/painter.ts`
- * `devicePixels`), and rounded once there. A zoom that grew the font alone grew the text inside rows, badges
- * and frames that kept their pixel sizes, which is what made a zoomed Neovim
- * look cramped.
+ * `devicePixels`), and rounded once there. A zoom that grew the font alone would
+ * grow the text inside rows, badges and frames that kept their pixel sizes.
  *
  * Two things fall out of keeping a scale rather than a size. Editing
  * `terminal_font_size` moves the zoomed size with it, because the person
@@ -37,7 +36,7 @@
  * pane at least a few cells wide.
  */
 
-/** The terminal font size a setting may name (`model/config.ts`, `wire.ts`). */
+/** The terminal font size a setting may name (`configTables/appearance.ts`, `wire.ts`). */
 export const MIN_TERMINAL_FONT_SIZE = 9;
 /** The largest. */
 export const MAX_TERMINAL_FONT_SIZE = 24;

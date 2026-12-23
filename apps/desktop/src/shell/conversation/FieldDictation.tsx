@@ -19,6 +19,8 @@
  * press on the box, which focuses the field and leaves the recording running.
  */
 
+import { megabytes } from "../../model/amounts";
+import { displayKeys } from "../../model/keyNotation";
 import {
   useCallback,
   useRef,
@@ -26,16 +28,10 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import type { VoiceApi } from "../../ipc/voice";
+import { downloadPercent, type VoiceLanguage } from "../../model/voiceInput";
 import {
-  downloadPercent,
-  megabytes,
-  type VoiceApi,
-  type VoiceLanguage,
-} from "../../ipc/voice";
-import {
-  DICTATION_KEY,
   hasDictated,
-  isDictationKey,
   LANGUAGE_LABELS,
   nextLanguage,
   placeDictation,
@@ -43,8 +39,10 @@ import {
   savedLanguage,
   type DictationAnchor,
 } from "./dictation";
+import { placeCommandOf, placeKeys } from "../../editor/page/personKeymap";
+import { BusyGlyph } from "../components/BusyGlyph";
 import { MicIcon } from "./icons";
-import { useDictation, type Dictation } from "./useDictation";
+import { storage, useDictation, type Dictation } from "./useDictation";
 
 export interface FieldDictation {
   readonly dictation: Dictation;
@@ -131,7 +129,10 @@ export function useFieldDictation({
     });
   }, []);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (voice !== undefined && isDictationKey(event)) {
+    if (
+      voice !== undefined &&
+      placeCommandOf("field", event.nativeEvent) === "dictate"
+    ) {
       event.preventDefault();
       dictation.toggle();
       return true;
@@ -211,18 +212,7 @@ function setupLine(dictation: Dictation): string {
         : ` ${String(percent)}%（${megabytes(step.received)} / ${megabytes(step.total!)}）`
     }`;
   }
-  if (step?.kind === "verifying")
-    return "ダウンロードした音声認識モデルを検証中…";
   return dictation.reason ?? "";
-}
-
-/** `localStorage`, where the page has one it may use. */
-function storage(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 /** What a press still waits on, as its tooltip says it; a press gives up (or stops). */
@@ -231,12 +221,23 @@ const WAITING_TITLES = {
   recogniser: "音声認識を起動中… — その間に話した内容も保持。押すと停止",
 } as const;
 
-const DICTATION_TITLES = {
-  idle: `音声入力 (${DICTATION_KEY})`,
-  starting: "マイクを開いています… — もう一度押すと中止",
-  recording: `音声入力を停止 (${DICTATION_KEY}) — Esc でまだ入力されていない分を破棄`,
-  transcribing: "この Mac で最後の言葉を処理中…",
-} as const;
+/** What a press does, and the key that does the same (`field:dictate`). */
+function dictationTitle(
+  phase: "idle" | "starting" | "recording" | "transcribing",
+): string {
+  const keys = placeKeys("field", "dictate");
+  const byKey = keys === undefined ? "" : `（${keys}）`;
+  switch (phase) {
+    case "idle":
+      return `音声入力${byKey}`;
+    case "starting":
+      return "マイクを開いています… — もう一度押すと中止";
+    case "recording":
+      return `音声入力を停止${byKey}— ${displayKeys("⎋")} でまだ入力されていない分を破棄`;
+    case "transcribing":
+      return "このマシンで最後の言葉を処理中…";
+  }
+}
 
 /**
  * The microphone and the language it listens for. The button is the state:
@@ -260,10 +261,12 @@ export function DictationControls({
   const { phase, waitingFor } = dictation;
   const recording = phase === "recording";
   const unavailable = phase === "unavailable";
-  const downloading =
-    phase === "setup" &&
-    (dictation.step?.kind === "downloading" ||
-      dictation.step?.kind === "verifying");
+  // What a press asked for is on its way: Busy, from the press on.
+  const busy =
+    waitingFor !== undefined ||
+    (phase === "setup" &&
+      (dictation.step?.kind === "downloading" ||
+        dictation.step?.kind === "verifying"));
   return (
     <>
       {phase !== "unavailable" && phase !== "setup" ? (
@@ -295,24 +298,23 @@ export function DictationControls({
         // Unavailable is drawn so, and still pressed: the press says why.
         aria-disabled={unavailable || undefined}
         data-waiting={waitingFor}
-        aria-busy={waitingFor !== undefined || undefined}
+        data-busy={busy ? "" : undefined}
+        aria-busy={busy || undefined}
         title={
           unavailable || phase === "setup"
             ? dictation.reason
             : waitingFor !== undefined
               ? WAITING_TITLES[waitingFor]
-              : DICTATION_TITLES[phase]
+              : dictationTitle(phase)
         }
         disabled={disabled || phase === "transcribing"}
         onClick={dictation.toggle}
         onPointerEnter={dictation.warm}
         onFocus={dictation.warm}
       >
-        {waitingFor !== undefined || downloading ? (
-          <span className="mac-spinner" aria-hidden="true" />
-        ) : (
+        <BusyGlyph>
           <MicIcon />
-        )}
+        </BusyGlyph>
       </button>
     </>
   );

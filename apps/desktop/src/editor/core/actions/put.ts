@@ -28,16 +28,23 @@
  * after its last line).
  */
 
-import type {
-  ChangeContext,
-  EditRef,
-  Pos,
-  Range,
-  RegisterValue,
-} from "../context";
+import { vimError } from "../../../model/vimErrors";
+import type { ChangeContext, EditRef, Pos, RegisterValue } from "../context";
+import { shownAsOne } from "../closedFold";
 import { expandtab, tabstop } from "../options/indent";
 import { defineAction } from "../registry";
-import { colOfVcol, nextGrapheme, previousGrapheme, vcolOf } from "../text";
+import {
+  cellsOf,
+  colOfVcol,
+  nextGrapheme,
+  previousGrapheme,
+  vcolOf,
+  indentOf,
+} from "../text";
+import { editLines, firstNonBlankOf } from "../targets";
+import { indentOfCells } from "../textFormat";
+import { rangeEnd, rangeStart } from "../types";
+import type { Range } from "../types";
 
 interface PutKind {
   /** Above the line / before the cursor. */
@@ -48,8 +55,6 @@ interface PutKind {
   readonly fixIndent?: boolean;
 }
 
-const indentOf = (line: string) => /^[ \t]*/u.exec(line)?.[0] ?? "";
-
 /** `lines` moved so the first one has the indent of `reference`. */
 function reindent(
   ctx: ChangeContext,
@@ -59,20 +64,18 @@ function reindent(
   const size = ctx.option(tabstop);
   const width = (line: string) => {
     const indent = indentOf(line);
-    return vcolOf(indent, indent.length, size);
+    return cellsOf(indent, size);
   };
   const delta = width(reference) - width(lines[0]);
   return lines.map((line) => {
     if (line === "") return line;
     const target = Math.max(0, width(line) + delta);
-    const indent = ctx.option(expandtab)
-      ? " ".repeat(target)
-      : "\t".repeat(Math.floor(target / size)) + " ".repeat(target % size);
+    const indent = indentOfCells(target, size, ctx.option(expandtab));
     return indent + line.slice(indentOf(line).length);
   });
 }
 
-function putLines(
+export function putLines(
   ctx: ChangeContext,
   cursor: number,
   at: Pos,
@@ -80,23 +83,19 @@ function putLines(
   count: number,
   kind: PutKind,
 ): void {
-  const { lineNumber } = at;
+  // Below a closed fold, not in it.
+  const lineNumber = kind.before
+    ? at.lineNumber
+    : shownAsOne(ctx.view, ctx.buffer, at.lineNumber).endLine;
   const reference = ctx.buffer.getLineContent(lineNumber);
   const put = kind.fixIndent ? reindent(ctx, lines, reference) : lines;
   const all = Array.from({ length: count }, () => put).flat();
-  const body = all.join("\n");
-  const column = kind.before ? 1 : ctx.buffer.getLineMaxColumn(lineNumber);
-  const edit = ctx.edit(
-    {
-      startLineNumber: lineNumber,
-      startColumn: column,
-      endLineNumber: lineNumber,
-      endColumn: column,
-    },
-    kind.before ? `${body}\n` : `\n${body}`,
-  );
+  const above = kind.before ? lineNumber : lineNumber + 1;
+  // Below the last line, the text begins with that line's end.
+  const lead = above > ctx.buffer.getLineCount() ? 1 : 0;
+  const edit = editLines(ctx, above, above - 1, all);
   ctx.placeCursor(cursor, (after) => {
-    const first = after.rangeOf(edit).startLineNumber + (kind.before ? 0 : 1);
+    const first = after.rangeOf(edit).startLineNumber + lead;
     if (kind.cursorEnd) {
       const next = first + all.length;
       return {
@@ -105,11 +104,7 @@ function putLines(
         column: 1,
       };
     }
-    const text = after.buffer.getLineContent(first);
-    return {
-      lineNumber: first,
-      column: indentOf(text).length + 1,
-    };
+    return firstNonBlankOf(after.buffer, first);
   });
 }
 
@@ -137,19 +132,29 @@ function putChars(
     },
     text,
   );
+  placeAtPut(ctx, cursor, edit, lines, text, kind.cursorEnd);
+}
+
+/**
+ * The cursor after a characterwise put (`edit`, its `text`): on the last
+ * character, at the start of several lines, or past the text (`end`).
+ */
+export function placeAtPut(
+  ctx: ChangeContext,
+  cursor: number,
+  edit: EditRef,
+  lines: readonly string[],
+  text: string,
+  end = false,
+): void {
   ctx.placeCursor(cursor, (after) => {
     const range = after.rangeOf(edit);
-    const start = {
-      lineNumber: range.startLineNumber,
-      column: range.startColumn,
-    };
-    const end = { lineNumber: range.endLineNumber, column: range.endColumn };
-    if (kind.cursorEnd) return end;
-    if (text === "" || lines.length > 1) return start;
-    const last = after.buffer.getLineContent(end.lineNumber);
+    if (end) return rangeEnd(range);
+    if (text === "" || lines.length > 1) return rangeStart(range);
+    const last = after.buffer.getLineContent(range.endLineNumber);
     return {
-      lineNumber: end.lineNumber,
-      column: previousGrapheme(last, end.column - 1) + 1,
+      lineNumber: range.endLineNumber,
+      column: previousGrapheme(last, range.endColumn - 1) + 1,
     };
   });
 }
@@ -163,18 +168,22 @@ interface BlockRow {
   readonly tail: number;
 }
 
-const cells = (text: string, size: number) => vcolOf(text, text.length, size);
-
-function putBlock(
+/**
+ * `replaced`: what the block takes the place of (visual `p`), the first
+ * range from the first row's place: each row goes in place of its range, the
+ * rows left over go on below, and the ranges left over are deleted.
+ */
+export function putBlock(
   ctx: ChangeContext,
   cursor: number,
   at: Pos,
   rows: readonly string[],
   count: number,
   kind: PutKind,
+  replaced: readonly Range[] = [],
 ): void {
   const size = ctx.option(tabstop);
-  const width = Math.max(...rows.map((row) => cells(row, size)));
+  const width = Math.max(...rows.map((row) => cellsOf(row, size)));
   const here = ctx.buffer.getLineContent(at.lineNumber);
   let column = 0;
   if (here !== "") {
@@ -183,20 +192,37 @@ function putBlock(
       : vcolOf(here, nextGrapheme(here, at.column - 1), size);
   }
   const piece = (row: string, follows: boolean): string => {
-    const padded = row + " ".repeat(width - cells(row, size));
+    const padded = row + " ".repeat(width - cellsOf(row, size));
     return padded.repeat(count - 1) + (follows ? padded : row);
   };
   const lineCount = ctx.buffer.getLineCount();
+  const lineOf = (row: number): number =>
+    replaced.length === 0
+      ? at.lineNumber + row
+      : replaced[replaced.length - 1].endLineNumber +
+        (row - replaced.length + 1);
   const put: BlockRow[] = [];
   const appended: string[] = [];
   rows.forEach((row, i) => {
-    const lineNumber = at.lineNumber + i;
+    if (i < replaced.length) {
+      const range = replaced[i];
+      const before = ctx.buffer
+        .getLineContent(range.startLineNumber)
+        .slice(0, range.startColumn - 1);
+      const lead = " ".repeat(Math.max(0, column - cellsOf(before, size)));
+      const follows =
+        range.endColumn < ctx.buffer.getLineMaxColumn(range.endLineNumber);
+      const edit = ctx.edit(range, lead + piece(row, follows));
+      put.push({ edit, lead: lead.length, tail: 0 });
+      return;
+    }
+    const lineNumber = lineOf(i);
     if (lineNumber > lineCount) {
       appended.push(" ".repeat(column) + piece(row, false));
       return;
     }
     const text = ctx.buffer.getLineContent(lineNumber);
-    const total = cells(text, size);
+    const total = cellsOf(text, size);
     let from = text.length;
     let to = text.length;
     let lead = "";
@@ -226,18 +252,10 @@ function putBlock(
     );
     put.push({ edit, lead: lead.length, tail: tail.length });
   });
+  for (const range of replaced.slice(rows.length)) ctx.edit(range, "");
   let extra: EditRef | undefined;
   if (appended.length > 0) {
-    const end = ctx.buffer.getLineMaxColumn(lineCount);
-    extra = ctx.edit(
-      {
-        startLineNumber: lineCount,
-        startColumn: end,
-        endLineNumber: lineCount,
-        endColumn: end,
-      },
-      `\n${appended.join("\n")}`,
-    );
+    extra = editLines(ctx, lineCount + 1, lineCount, appended);
   }
   ctx.placeCursor(cursor, (after) => {
     if (kind.cursorEnd) {
@@ -258,14 +276,10 @@ function putBlock(
   });
 }
 
-function rangeEnd(r: Range): Pos {
-  return { lineNumber: r.endLineNumber, column: r.endColumn };
-}
-
 function put(ctx: ChangeContext, count: number, kind: PutKind): void {
   const value: RegisterValue | undefined = ctx.registers.get(ctx.register);
   if (!value) {
-    ctx.error(`E353: レジスタ ${ctx.register ?? '"'} には何もありません`);
+    ctx.error(vimError.nothingInRegister(ctx.register ?? '"'));
     return;
   }
   const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);

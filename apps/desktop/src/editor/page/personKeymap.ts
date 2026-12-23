@@ -8,49 +8,46 @@
  * controller's, a page surface's `commands`, a command line's).
  *
  * And the page places' tables (`model/pagePlaces.ts`: the file tree's, the
- * one picker's, a field's), which the page looks keys up in itself
+ * one picker's, a field's, a terminal's screen's, …), which the page looks keys up in itself
  * (`lookupPlace`): DevHub's defaults until main has sent the person's
  * word (a document main sends nothing has the defaults). Every text field
  * DevHub draws submits by the `field` place's one binding
  * (`submitsField`), and names its keys from it (`submitKeys`).
  */
 
-import type { EditorKeybindingsWire } from "../../ipc/contract";
-import { defaultBindings, placeTable } from "../../model/keybindings";
+import { typedOf } from "../../model/keySequence";
+import { Listeners } from "../../model/listeners";
+import type { EditorKeybindingsWire } from "../../ipc/editor";
+import {
+  defaultBindings,
+  placeTable,
+  type Binding,
+  type EditorBinding,
+} from "../../model/keybindings";
 import { displayKeys, hostPlatform } from "../../model/keyNotation";
 import {
-  pageCommandId,
+  boundPageCommandId,
   pageCommandName,
+  type PageCommandIds,
   type PagePlaceName,
 } from "../../model/pagePlaces";
-import type { KeyInput } from "../../model/vimKeys";
+import { ariaKey, type KeyInput } from "../../model/vimKeys";
 import { readKey } from "../monaco/keys";
-import { parseKeys } from "../core/keys";
 import type { Keymap } from "../core/parser";
 import type { Key } from "../core/types";
-import type { PersonBinding, Registry, TakenKeys } from "../core/registry";
+import type { Registry } from "../core/registry";
 
-let person: readonly PersonBinding[] = [];
-let places:
-  | Readonly<Record<PagePlaceName, readonly PlaceBinding[]>>
-  | undefined;
-let taken: readonly TakenKeys[] = [];
+let person: readonly EditorBinding[] = [];
+let places: Readonly<Record<PagePlaceName, readonly Binding[]>> | undefined;
+let taken: readonly Binding[] = [];
 let generation = 0;
-const listeners = new Set<() => void>();
+const listeners = new Listeners<() => void>();
 
 /** The bindings main sent (`ShellBridge.onEditorKeybindings`, heard once by the document). */
 export function setPersonBindings(wire: EditorKeybindingsWire): void {
-  person = wire.bindings.map((b) => ({ ...b, keys: parseKeys(b.keys) }));
-  taken = wire.taken.map((t) => ({ ...t, keys: parseKeys(t.keys) }));
-  const read = (place: PagePlaceName): readonly PlaceBinding[] =>
-    wire.places[place].map((b) => ({ ...b, keys: parseKeys(b.keys) }));
-  places = {
-    files: read("files"),
-    picker: read("picker"),
-    field: read("field"),
-  };
+  ({ bindings: person, taken, places } = wire);
   generation++;
-  for (const listener of listeners) listener();
+  listeners.tell();
 }
 
 /**
@@ -63,18 +60,11 @@ export function forgetPersonBindings(): void {
   taken = [];
   places = undefined;
   generation++;
-  for (const listener of listeners) listener();
-}
-
-/** One binding of a page place's table: keys to a `<place>:<id>` command. */
-export interface PlaceBinding {
-  readonly keys: readonly Key[];
-  readonly command: string;
-  readonly source: string;
+  listeners.tell();
 }
 
 /** A page place's table now: DevHub's defaults after the person's word. */
-export function placeBindings(place: PagePlaceName): readonly PlaceBinding[] {
+export function placeBindings(place: PagePlaceName): readonly Binding[] {
   if (places !== undefined) return places[place];
   return placeTable(defaultBindings(hostPlatform()), [], place);
 }
@@ -83,19 +73,12 @@ export function placeBindings(place: PagePlaceName): readonly PlaceBinding[] {
 export function lookupPlace(
   place: PagePlaceName,
   typed: readonly Key[],
-): PlaceBinding | "prefix" | undefined {
+): Binding | "prefix" | undefined {
   let prefix = false;
   for (const binding of placeBindings(place)) {
-    const n = Math.min(binding.keys.length, typed.length);
-    let same = true;
-    for (let i = 0; i < n; i++)
-      if (binding.keys[i] !== typed[i]) {
-        same = false;
-        break;
-      }
-    if (!same) continue;
-    if (binding.keys.length === typed.length) return binding;
-    if (binding.keys.length > typed.length) prefix = true;
+    const how = typedOf(binding.keys, typed);
+    if (how === "all") return binding;
+    if (how === "beginning") prefix = true;
   }
   return prefix ? "prefix" : undefined;
 }
@@ -107,28 +90,88 @@ export function lookupPlace(
  * such field makes, whatever its submit does (send, save, answer).
  */
 export function submitsField(event: KeyInput): boolean {
-  const read = readKey(event, false);
-  if (read.kind !== "key") return false;
-  const found = lookupPlace("field", [read.key]);
-  return (
-    found !== undefined &&
-    found !== "prefix" &&
-    pageCommandId("field", found.command) === "submit"
+  return placeCommandOf("field", event) === "submit";
+}
+
+/** The physical letter keys: what a chord on one means whatever its layout types. */
+const LETTER = /^Key([A-Z])$/u;
+
+/** The command of a page place whose one key `key` is, or undefined. */
+export function placeCommandOfKey<P extends PagePlaceName>(
+  place: P,
+  key: Key,
+): PageCommandIds[P] | undefined {
+  const found = lookupPlace(place, [key]);
+  return found === undefined || found === "prefix"
+    ? undefined
+    : boundPageCommandId(place, found.command);
+}
+
+/**
+ * The command of a page place whose one key a `keydown` is, or undefined:
+ * the key is the page's own. Option is Meta but in a field, where it types.
+ *
+ * A Command or Control chord on a letter key that types no ASCII (a Cyrillic
+ * layout, an input method's) is the letter printed there, as the
+ * platform's own chords are.
+ */
+export function placeCommandOf<P extends PagePlaceName>(
+  place: P,
+  event: KeyInput,
+): PageCommandIds[P] | undefined {
+  const letter =
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !/^[\x21-\x7e]$/u.test(event.key)
+      ? LETTER.exec(event.code)?.[1]
+      : undefined;
+  const read = readKey(
+    letter === undefined
+      ? event
+      : {
+          key: letter.toLowerCase(),
+          code: event.code,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          altKey: false,
+          shiftKey: event.shiftKey,
+        },
+    place !== "field",
   );
+  return read.kind === "key" ? placeCommandOfKey(place, read.key) : undefined;
 }
 
 /**
  * The keys a page place's command has now, as the person reads them on this
  * machine (a hint, a button's title); undefined while it has none.
  */
-export function placeKeys(
+export function placeKeys<P extends PagePlaceName>(
+  place: P,
+  id: PageCommandIds[P],
+): string | undefined {
+  const keys = boundIn(place, id).map((keys) => displayKeys(keys.join("")));
+  return keys.length === 0 ? undefined : keys.join(" / ");
+}
+
+/** The same keys as `aria-keyshortcuts` writes them: `Meta+Enter`, `Alt+ArrowUp`. */
+export function placeShortcuts<P extends PagePlaceName>(
+  place: P,
+  ...ids: readonly PageCommandIds[P][]
+): string | undefined {
+  // The attribute has no word for a sequence of keys.
+  const keys = ids
+    .flatMap((id) => boundIn(place, id))
+    .flatMap((keys) => (keys.length === 1 ? [ariaKey(keys[0]!)] : []));
+  return keys.length === 0 ? undefined : keys.join(" ");
+}
+
+function boundIn(
   place: PagePlaceName,
   id: string,
-): string | undefined {
-  const keys = placeBindings(place)
+): readonly (readonly Key[])[] {
+  return placeBindings(place)
     .filter((b) => b.command === pageCommandName(place, id))
-    .map((b) => displayKeys(b.keys.join("")));
-  return keys.length === 0 ? undefined : keys.join(" / ");
+    .map((b) => b.keys);
 }
 
 /** The keys `field:submit` has now (`placeKeys`). */
@@ -136,15 +179,28 @@ export function submitKeys(): string {
   return placeKeys("field", "submit") ?? "未割り当て";
 }
 
+/** Which word of main's the bindings are of: another once they changed. */
+export function personGeneration(): number {
+  return generation;
+}
+
 /** Hear each change of the bindings (an Editor says what its registry leaves out). */
 export function onPersonBindings(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.add(listener);
 }
 
 /** What `registry` leaves out of the bindings now (`Registry.withBindings`). */
 export function personProblems(registry: Registry): readonly string[] {
   return registry.withBindings(person, taken).problems;
+}
+
+/** The keys that run the action, the motion or the alias `id` in normal mode now, for a hint: none while it has none. */
+export function keysOf(
+  registry: Registry,
+  kind: "action" | "motion" | "alias",
+  id: string,
+): readonly string[] {
+  return registry.withBindings(person, taken).keysOf(kind, id);
 }
 
 /** `registry`'s keymap with the person's bindings, following them as they change. */

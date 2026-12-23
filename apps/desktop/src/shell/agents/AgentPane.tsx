@@ -1,24 +1,35 @@
-import type { ReactNode } from "react";
+import type { WorkspaceId } from "../../model/ids";
+import {
+  AGENT_KIND_NAMES,
+  type AgentPresentation,
+} from "../../model/agentProfile";
+import { agentSurfaceKey } from "../../ipc/terminal";
 import type {
-  AgentPresentationWire,
   AgentWire,
+  AppSnapshotWire,
   SmartButtonsSpotWire,
 } from "../../ipc/appShell";
+import type { CommandId } from "../../model/commands";
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
 import { useModel } from "../model/documentModel";
 import {
   agentFailureKey,
   agentFailureNotice,
+  type AgentFailureNotice,
 } from "../../model/agentFailureNotice";
 import { useAgentsPart } from "./AgentsContext";
 import { TerminalSurface } from "../terminal/TerminalSurface";
-import { InjectionStatus } from "../components/shell/InjectionStatus";
+import { MachineSilent } from "../components/shell/MachineSilent";
 import { SmartButtons } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
-import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
+import { shownIn, type ConversationAgent } from "./childAgents";
+import { AgentStopped } from "../components/shell/AgentStopped";
+import { Waiting } from "../components/shell/SurfaceState";
+import { notStartedOf } from "./notStarted";
 import { usePageNotices } from "../pageNotices/registry";
 import { usePageDrop } from "../pageDrops/registry";
-import { agentDrop } from "../pageDrops/agentDrop";
+import { agentFiles } from "../pageDrops/agentDrop";
+import { groupDrop } from "../pageDrops/groupDrop";
 import { shellBridge } from "../window/bridge";
 
 /**
@@ -39,7 +50,7 @@ export function AgentPane({
   page,
   presentation,
   holds,
-  footerExtra,
+  mayRun,
 }: {
   /**
    * The Agent on screen, as the projection says. `undefined` is "none of
@@ -54,36 +65,49 @@ export function AgentPane({
    */
   readonly page?: string;
   /**
-   * Which Agents this region draws: the terminal Agents (the Agents region)
-   * or the GUI Agents' conversations (the conversations region). The window
-   * shows whichever has the Agent on screen (`model/windowLayout.ts`,
-   * `LayoutState.conversation`); a transcript's drawing is kept off the
-   * keys' way by the render workers and a transition
-   * (`docs/decisions/window.md`).
+   * Which Agents this pane draws: a terminal Agent, or a GUI Agent's
+   * conversation, whose drawing is kept off the keys' way by the render
+   * workers and a transition (`docs/decisions/window.md`).
    */
-  readonly presentation: AgentPresentationWire;
+  readonly presentation: AgentPresentation;
   /**
    * Which Agents this pane's pool keeps mounted, by id: an Agent's own place
-   * in its Workspace's tree holds that Agent (`PageApp.tsx`), the
-   * Orchestrator's row its agent and its forks.
+   * in its Workspace's tree holds that Agent (`PageApp.tsx`). The Agents
+   * shown in its conversation are drawn in it, not held here.
    */
   readonly holds: readonly string[];
-  /**
-   * What a GUI Agent's composer footer carries besides its background tasks,
-   * by Agent (the Orchestrator's forks): undefined for none.
-   */
-  readonly footerExtra?: (agentId: string) => ReactNode;
+  /** As the Sidebar's: whether the page may run a command. Absent: every one. */
+  readonly mayRun?: (command: CommandId) => boolean;
 }) {
   // What the pane draws of the Model, and nothing else: a snapshot in which
   // none of it moved draws nothing here.
   const view = useModel(
-    ["snapshot", "appearance"],
-    ({ snapshot, appearance }) => {
+    ["snapshot", "appearance", "board"],
+    ({ snapshot, appearance, board }) => {
       if (snapshot === undefined) return undefined;
       const agents = snapshot.workspaces.flatMap(
         (workspace) => workspace.agents,
       );
-      const pool = [...runningAgentSurfaces(snapshot).values()]
+      const surfaces = [...runningAgentSurfaces(snapshot).values()];
+      const shownOf = (parent: string) =>
+        shownIn(
+          parent,
+          surfaces.flatMap(({ agentId, workspaceId }) => {
+            const child = agents.find((one) => one.id === agentId);
+            return child?.parent !== parent
+              ? []
+              : [
+                  {
+                    ...conversationOf(child, snapshot, workspaceId),
+                    drawn: child.drawn,
+                    standing: child.standing,
+                    launch: child.launch,
+                  },
+                ];
+          }),
+          board,
+        );
+      const pool = surfaces
         .filter(
           (surface) =>
             surface.presentation === presentation &&
@@ -97,25 +121,24 @@ export function AgentPane({
             );
           return {
             ...surface,
-            cli: cliName(agent),
-            apiBilling: agent.billingVia,
-            apiAsk: agent.apiAsk,
-            filesHere:
-              snapshot.workspaces.find(
-                (workspace) => workspace.id === surface.workspaceId,
-              )?.location?.kind === "local",
+            ...conversationOf(agent, snapshot, surface.workspaceId),
+            shown: shownOf(agent.id),
+            silent:
+              snapshot.workspaces.find((one) => one.id === surface.workspaceId)
+                ?.silence !== undefined,
           };
         });
       // What floats over the pane belongs to the Agent on screen and to no
       // other.
       const active = agents.find(
         (agent) =>
-          `agent:${agent.id}` === activeKey &&
+          agentSurfaceKey(agent.id) === activeKey &&
           agent.presentation === presentation,
       );
       const owner = agents.find(
         (agent) =>
-          `agent:${agent.id}` === page && agent.presentation === presentation,
+          agentSurfaceKey(agent.id) === page &&
+          agent.presentation === presentation,
       );
       return {
         pool,
@@ -124,14 +147,13 @@ export function AgentPane({
         activeWorkspace: snapshot.workspaces.find((workspace) =>
           workspace.agents.some((agent) => agent.id === active?.id),
         )?.id,
-        stored:
-          active === undefined
-            ? undefined
-            : snapshot.smartButtons[active.presentation],
+        stored: active === undefined ? undefined : snapshot.smartButtons.gui,
         appearance: presentation === "tui" ? appearance : undefined,
       };
     },
   );
+  const answer = useAgentsPart("answerAgentFailure");
+  const reportFailure = useAgentsPart("reportFailure");
   if (view === undefined) return null;
   const { pool, active, owner, activeWorkspace, stored, appearance } = view;
   return (
@@ -145,29 +167,47 @@ export function AgentPane({
         >
           {/* The one place the two presentations differ in this region: which
               surface the pane is. Everything around it — the pool, the
-              failure drawn over it, the Smart Buttons — is the same pane. */}
+              failure drawn over it — is the same pane. */}
           {surface.presentation === "gui" ? (
-            <ComposerFooterExtra.Provider
-              value={footerExtra?.(surface.agentId) ?? null}
-            >
-              <ConversationPane
-                agentId={surface.agentId}
-                workspaceId={surface.workspaceId}
-                label={surface.label}
-                cli={surface.cli}
-                apiBilling={surface.apiBilling}
-                apiAsk={surface.apiAsk}
-                hidden={surface.key !== activeKey}
-                ownsNotices={surface.key === page}
-                filesHere={surface.filesHere}
+            <ConversationPane
+              agentId={surface.id}
+              workspaceId={surface.workspaceId}
+              label={surface.name}
+              cli={surface.cli}
+              apiBilling={surface.billingVia}
+              apiAsk={surface.apiAsk}
+              credentialQuestions={surface.credentialQuestions}
+              shown={surface.shown}
+              hidden={surface.key !== activeKey}
+              ownsNotices={surface.key === page}
+              filesHere={surface.filesHere}
+              notStarted={surface.notStarted}
+              failure={surface.notice}
+            />
+          ) : surface.notStarted !== undefined ? (
+            // Its terminal is there once its launch has made it.
+            surface.notStarted.wait !== undefined ? (
+              <Waiting
+                key={surface.notStarted.wait}
+                label={surface.notStarted.wait}
               />
-            </ComposerFooterExtra.Provider>
+            ) : surface.notice !== undefined ? (
+              <AgentStopped
+                stopped={{
+                  ...surface.notice,
+                  answer: (remedy) => {
+                    answer(surface.id, remedy).catch(reportFailure);
+                  },
+                }}
+              />
+            ) : null
           ) : (
             <TerminalSurface
               surfaceKey={surface.key}
-              surfaceLabel={surface.label}
+              surfaceLabel={surface.name}
               appearance={appearance}
               hidden={surface.key !== activeKey}
+              silent={surface.silent}
               // The Sidebar already names the Agent on screen; a title inside
               // the pane would say it twice.
               hideTitle
@@ -182,6 +222,7 @@ export function AgentPane({
           agent={active}
           workspaceId={activeWorkspace}
           stored={stored}
+          mayRun={mayRun}
         />
       ) : null}
     </div>
@@ -197,26 +238,26 @@ export function AgentPane({
 function FailureNotice({ agent }: { readonly agent: AgentWire }) {
   const answer = useAgentsPart("answerAgentFailure");
   const reportFailure = useAgentsPart("reportFailure");
-  const failure =
-    agent.failure === undefined
-      ? undefined
-      : agentFailureNotice(agent, agent.failure);
+  const failure = failureOf(agent);
+  const { remedies = [], ...words } = failure ?? { summary: "" };
   usePageNotices(
+    // The part of the page that says them, not the page's key.
     `agent:${agent.id}`,
     failure === undefined
       ? []
       : [
           {
             key: agentFailureKey(agent.id),
-            level: "error",
-            summary: failure.summary,
-            detail: failure.detail,
-            actions: failure.remedies.map(({ remedy, label }) => ({
-              label,
-              run: () => {
-                answer(agent.id, remedy).catch(reportFailure);
-              },
-            })),
+            ...words,
+            // A notice's own answer is its last: the failure's first.
+            actions: remedies
+              .map(({ remedy, label }) => ({
+                label,
+                run: () => {
+                  answer(agent.id, remedy).catch(reportFailure);
+                },
+              }))
+              .reverse(),
           },
         ],
   );
@@ -235,46 +276,79 @@ function OverThePane({
   agent: active,
   workspaceId,
   stored,
+  mayRun,
 }: {
   readonly agent: AgentWire;
   /** The Workspace the Agent is in. */
   readonly workspaceId: string | undefined;
-  /** Where main remembers this presentation's Smart Buttons were put. */
+  /** Where main remembers the Smart Buttons were put. */
   readonly stored: SmartButtonsSpotWire | undefined;
+  readonly mayRun: ((command: CommandId) => boolean) | undefined;
 }) {
-  // A drop on the Agent's page: into its input, files from the OS asked
-  // about first (`pageDrops/agentDrop.ts`).
+  // What is dropped on the Agent's page: files go into its input, the OS's
+  // asked about first (`pageDrops/agentDrop.ts`); another Agent makes a
+  // group with it (`pageDrops/groupDrop.ts`), where the page has groups at
+  // all: one that may not run `group_agent` (the phone's) takes none.
   if (workspaceId === undefined)
     throw new Error(`Agent ${active.id} on screen is in no Workspace`);
-  usePageDrop(
-    agentDrop({
+  usePageDrop({
+    files: agentFiles({
       workspaceId,
       place: (workspace, paths, canAttach) =>
         shellBridge().placeDroppedFiles(workspace, paths, canAttach),
     }),
-  );
+    ...(mayRun?.("group_agent") === false
+      ? {}
+      : { page: groupDrop(workspaceId, active.id) }),
+  });
   return (
     <>
-      <InjectionStatus agent={active} />
-      {/* After the status, so a terminal's buttons can stand on it. Not over
-          a failure: the failure's notice offers what can be done then. */}
-      {active.failure === undefined ? (
+      <MachineSilent
+        workspaceId={workspaceId}
+        terminal={active.presentation === "tui"}
+        mayRun={mayRun}
+      />
+      {/* Only over a conversation: the state of the person's own command is
+          not known, so there is no moment to offer it anything. Not over a
+          failure: the failure's notice offers what can be done then. */}
+      {active.presentation === "gui" && active.failure === undefined ? (
         <SmartButtons agent={active} stored={stored} />
       ) : null}
     </>
   );
 }
 
+/** An Agent's failure, as its notice and its page say it. */
+function failureOf(agent: AgentWire): AgentFailureNotice | undefined {
+  return agent.failure === undefined
+    ? undefined
+    : agentFailureNotice(agent, agent.failure);
+}
+
+/** What an Agent's conversation is drawn from, off the snapshot. */
+function conversationOf(
+  agent: AgentWire,
+  snapshot: AppSnapshotWire,
+  workspaceId: WorkspaceId,
+): ConversationAgent {
+  return {
+    id: agent.id,
+    workspaceId,
+    name: agent.name,
+    billingVia: agent.billingVia,
+    apiAsk: agent.apiAsk,
+    credentialQuestions: agent.credentialQuestions,
+    cli: cliName(agent),
+    notStarted: notStartedOf(agent, snapshot, workspaceId),
+    notice: failureOf(agent),
+    filesHere:
+      snapshot.workspaces.find((one) => one.id === workspaceId)?.location
+        ?.kind === "local",
+  };
+}
+
 /** The name of the CLI an Agent runs, as `/resume`'s picker says it. */
 function cliName(agent: AgentWire): string {
-  switch (agent.profileKind) {
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "opencode":
-      return "OpenCode";
-    default:
-      return agent.profileKind;
-  }
+  const kind = agent.profile.kind;
+  return kind === "custom" ? agent.name : AGENT_KIND_NAMES[kind];
 }

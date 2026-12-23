@@ -1,0 +1,63 @@
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"ses_1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"tool_call","toolCallId":"call-4","title":"npm test","kind":"execute","status":"pending","rawInput":{"command":"npm test"}}}}
+{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"ses_1","toolCall":{"toolCallId":"call-4","title":"npm test","kind":"execute","status":"pending","rawInput":{"command":"npm test"}},"options":[{"optionId":"once","kind":"allow_once","name":"Allow once"},{"optionId":"reject","kind":"reject_once","name":"Reject"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-4","status":"completed","content":[{"type":"content","content":{"type":"text","text":"3 passed"}}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_3","content":{"type":"text","text":"The tests pass."}}}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_6","content":{"type":"text","text":"Answer to: Slowly think"}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_8","content":{"type":"text","text":"Answer to: Held words, changed"}}}}
+{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_10","content":{"type":"text","text":"Going on"}}}}
+{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/fork","result":{"sessionId":"ses_side11"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_side11","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_13","content":{"type":"text","text":"Answer to: ここから先は、上の会話とは別の「横の質問」です。"}}}}
+{"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/turn","result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","id":"aside/845dd075-cd47-451f-8415-ce9c449b6f76/leave","result":{}}
+{"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/fork","result":{"sessionId":"ses_side14"}}
+{"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/turn","error":{"code":-32603,"message":"the model is overloaded"}}
+{"jsonrpc":"2.0","id":"aside/6588633d-0749-47b6-a41b-f9d09ec9706a/leave","result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_18","content":{"type":"text","text":"Answer to: 次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。"}}}}
+{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_20","content":{"type":"text","text":"Answer to: 目標はまだ達成されていません: the tests were not run。続けてください。"}}}}
+{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_22","content":{"type":"text","text":"Answer to: Look at the build"}}}}
+{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_24","content":{"type":"text","text":"Answer to: Look at the build"}}}}
+{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_26","content":{"type":"text","text":"Answer to: Take this back"}}}}
+{"jsonrpc":"2.0","id":10,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_rewind","from":"prompt/9","fresh":false}
+{"type":"devhub_forked","session":"ses_fork27"}
+{"jsonrpc":"2.0","id":11,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":12,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fork27","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_29","content":{"type":"text","text":"Answer to: Said instead"}}}}
+{"jsonrpc":"2.0","id":13,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_restart"}
+{"jsonrpc":"2.0","id":14,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":15,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fork27","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_31","content":{"type":"text","text":"Answer to: After the restart"}}}}
+{"jsonrpc":"2.0","id":16,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/fork","result":{"sessionId":"ses_side32"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_side32","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_34","content":{"type":"text","text":"Answer to: ここから先は、上の会話とは別の「横の質問」です。"}}}}
+{"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/turn","result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","id":"aside/78794679-73df-408f-a04c-66fb8222e111/leave","result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fork27","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_36","content":{"type":"text","text":"Answer to: Stays"}}}}
+{"jsonrpc":"2.0","id":17,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_rewind","from":"prompt/12","fresh":false}
+{"type":"devhub_fork_failed","reason":"OpenCode did not fork the session"}
+{"jsonrpc":"2.0","id":18,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":19,"result":{}}
+{"type":"devhub_sleep"}
+{"type":"devhub_restart"}
+{"jsonrpc":"2.0","id":20,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":21,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fork27","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_38","content":{"type":"text","text":"Answer to: After the sleep"}}}}
+{"jsonrpc":"2.0","id":22,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_over","kind":"exited","code":143,"said":"Terminated"}
+{"type":"devhub_restart"}
+{"jsonrpc":"2.0","id":23,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":24,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fork27","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_40","content":{"type":"text","text":"Answer to: After the end"}}}}
+{"jsonrpc":"2.0","id":25,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}

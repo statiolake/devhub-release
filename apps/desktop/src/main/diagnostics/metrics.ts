@@ -9,9 +9,10 @@
  * the join is a pure function so it can be tested without an app.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import type { CountersReading } from "./counters.js";
-import type { TitleBarMode } from "../../model/config.js";
-import type { RuntimeId, RuntimeReading } from "../runtime/runtime.js";
+import type { TitleBarMode } from "../../model/configTables/appearance.js";
+import type { RuntimeReading } from "../runtime/runtime.js";
 import type { NoticesReading } from "./notices.js";
 import type { WorkspaceRepositoryRound } from "./rounds.js";
 
@@ -146,7 +147,7 @@ export interface MetricsReport {
 	 * readings is a host DevHub cannot reach with sessions of its own still
 	 * running over there, which is otherwise a fact with nowhere to be seen.
 	 */
-	readonly pendingSweeps: readonly RuntimeId[];
+	readonly pendingSweeps: readonly MachineId[];
 	/**
 	 * When each open Workspace's git, pull request and Issue were last read, and
 	 * what made that happen.
@@ -179,7 +180,7 @@ export interface MetricsReport {
 
 /** One machine's answer to "is there a `devhub` command on it". */
 export interface TerminalLauncherStatus {
-	readonly machine: RuntimeId;
+	readonly machine: MachineId;
 	readonly installed: boolean;
 	/**
 	 * Why it is not there, or — with `installed` — why it cannot reach DevHub's
@@ -228,11 +229,11 @@ export interface MetricsInput {
 	readonly terminalClients: readonly TerminalClientReading[];
 	readonly runtimes: readonly RuntimeReading[];
 	readonly terminalLauncher: readonly TerminalLauncherStatus[];
-	readonly pendingSweeps: readonly RuntimeId[];
+	readonly pendingSweeps: readonly MachineId[];
 	readonly repositoryRounds: readonly WorkspaceRepositoryRound[];
 	readonly notices: NoticesReading;
 	/** Reconcile rounds in the last minute, by machine. See `rounds.ts`. */
-	readonly roundsLastMinute: (id: RuntimeId) => number;
+	readonly roundsLastMinute: (id: MachineId) => number;
 }
 
 /**

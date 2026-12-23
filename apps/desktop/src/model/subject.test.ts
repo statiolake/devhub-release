@@ -1,3 +1,4 @@
+import { taskId, gateId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { subjectOf } from "../main/orchestrator/events.js";
 import { parseSubject, subjectKey, type Subject } from "./subject.js";
@@ -5,9 +6,9 @@ import { parseSubject, subjectKey, type Subject } from "./subject.js";
 describe("a subject", () => {
   it("is written by one function and read back whole", () => {
     const subjects: Subject[] = [
-      { kind: "task", id: 12 },
+      { kind: "task", id: taskId(12) },
       { kind: "agent", id: "a1b2c3d4-0000-4000-8000-000000000000" },
-      { kind: "gate", id: 4 },
+      { kind: "gate", id: gateId(4) },
       { kind: "item", key: "acme/app#7" },
       { kind: "devhub" },
     ];
@@ -37,29 +38,21 @@ describe("a subject", () => {
   });
 
   it("keeps the dispatcher's one line per subject as it was spelled (golden)", () => {
-    const task = { id: 3, title: "t" };
+    const task = { id: taskId(3), title: "t" };
     const agent = { id: "a1", name: "n" };
-    const item = { repo: "acme/app", number: 9 };
     expect([
       subjectOf({ type: "task.notice", task, text: "", conditions: [] }),
       subjectOf({ type: "person.new_request", task, text: "" }),
       subjectOf({ type: "person.manage_agent", agent } as never),
       subjectOf({
         type: "agent.untasked",
-        subject: { kind: "agent", agent },
-        breach: { clause: "untasked" },
-        conditions: [],
-      }),
-      subjectOf({
-        type: "agent.untasked",
-        subject: { kind: "pr", item },
-        breach: { clause: "untasked" },
+        agent,
+        text: "",
         conditions: [],
       }),
       subjectOf({
         type: "gate.check",
-        subject: { kind: "plan", node: "g1", key: "gate checks" },
-        breach: { clause: "check_due" },
+        text: "",
         conditions: [],
       }),
       subjectOf({ type: "timer.review_plan", open: 1, changed: [] }),
@@ -69,7 +62,6 @@ describe("a subject", () => {
       "task 3",
       "agent a1",
       "agent a1",
-      "item acme/app#9",
       "plan gate checks",
       "plan review",
       "custom.x y",

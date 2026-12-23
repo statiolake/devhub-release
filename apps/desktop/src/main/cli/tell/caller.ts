@@ -1,0 +1,135 @@
+/**
+ * Who asks: read from what a request carries, and named in an answer.
+ */
+
+import type { AgentId } from "../../../model/ids.js";
+import type { MachineId } from "../../../model/machineId.js";
+import {
+	parseContext,
+	type SessionContext,
+} from "../../orchestrator/sessionContext.js";
+import type { PersonProof } from "../../../model/personGives.js";
+import { parsePaneOrigin } from "../../../model/paneOrigin.js";
+import { Refusal } from "../../../model/refusal.js";
+
+/** Where a caller asks from. */
+type CallerPlace =
+	| {
+			/** The Agent it is; undefined: a terminal, or DevHub's own ssh. */
+			readonly agentId: AgentId | undefined;
+			/**
+			 * The id of the Workspace it runs in, Scratch's like any other's.
+			 * Undefined: an Agent DevHub no longer has, or DevHub's own ssh.
+			 */
+			readonly workspaceId: string | undefined;
+			readonly paneless?: never;
+	  }
+	| {
+			/**
+			 * Not a DevHub pane: a process DevHub did not start (Claude Desktop, a
+			 * script, a login shell), known only by the machine it asks from. It has
+			 * no workspace and no agent, and is known by its `--as` label.
+			 */
+			readonly paneless: true;
+			readonly agentId: undefined;
+			readonly workspaceId: undefined;
+	  };
+
+/** Which Agent is asking, from its pane's `DEVHUB_ORIGIN`. */
+export type TellCaller = CallerPlace & {
+	readonly machine: MachineId;
+	/** `--as NAME`: what an outside caller is called. */
+	readonly label?: string;
+	/**
+	 * Its session's `DEVHUB_CONTEXT`, read: the start-time hint of what it
+	 * is for. The live state wins over it (`TellCall.sessionContext`).
+	 */
+	readonly context?: SessionContext;
+	/**
+	 * It names no Agent: whether its process is known to be the person's, in
+	 * a terminal of DevHub's here that only they have used
+	 * (`whoConnected.ts`). Read only where it matters (`callerDecides`).
+	 */
+	readonly proof?: PersonProof;
+	/**
+	 * It is DevHub's own ssh to this host that asks, as its process shows
+	 * (`whoConnected.ts`): what the askpass answers without the person.
+	 */
+	readonly ownSsh?: string;
+	/**
+	 * It is `agentId` because that Agent opened the terminal it was typed
+	 * in: a refusal says so, since the person may be the one typing.
+	 */
+	readonly opened?: true;
+	/**
+	 * Aborts when the asking command goes away before its answer
+	 * (interrupted, killed, its connection closed): what waits for it — a
+	 * `browser ask` — is withdrawn.
+	 */
+	readonly gone?: AbortSignal;
+};
+
+/** What an outside caller with no `--as` is called. */
+export const OUTSIDE_LABEL = "external";
+
+/**
+ * Who is asking: the pane its `DEVHUB_ORIGIN` names (workspace, agent), on
+ * `machine`, the one the request came from (`cli/hostRoads.ts`), which is
+ * where the paths in the command are. Whether that machine may name that
+ * pane is `cli/originOnRoad.ts`'s.
+ */
+export function tellCaller(
+	origin: string | undefined,
+	machine: MachineId,
+	label?: string,
+	context?: string,
+): TellCaller {
+	const fromOrigin = parsePaneOrigin(origin);
+	if (fromOrigin !== undefined) {
+		// A DevHub pane is already somebody: its agent, or its terminal.
+		if (label !== undefined)
+			throw new Refusal(
+				`--as は DevHub が起動していない呼び出し元のためのものです。ここは DevHub の中 (${fromOrigin.agentId === undefined ? "ターミナル" : `エージェント ${fromOrigin.agentId}`}) なので、--as を外して実行してください。`,
+			);
+		const hint = parseContext(context);
+		return {
+			...fromOrigin,
+			machine,
+			...(hint === undefined ? {} : { context: hint }),
+		};
+	}
+	// Everybody else: a process DevHub did not start.
+	return {
+		machine,
+		agentId: undefined,
+		workspaceId: undefined,
+		paneless: true,
+		...(label === undefined ? {} : { label }),
+	};
+}
+
+/** Who `TellMemory` keeps a caller's reading under: its Agent, or its terminal. */
+export function callerKey(caller: TellCaller | undefined): string {
+	if (caller === undefined || caller.paneless === true)
+		// One reader per label, wherever it runs: `--as reviewer-bot` twice is
+		// the same reader, and every unlabelled outside caller shares one.
+		return `outside:${caller?.label ?? OUTSIDE_LABEL}`;
+	if (caller.agentId !== undefined) return `agent:${caller.agentId}`;
+	return `pane:${caller.machine}:${caller.workspaceId ?? "none"}`;
+}
+
+/** What a refusal adds for the person typing in a terminal an Agent opened. */
+export function openedTerminalNote(caller: TellCaller): string {
+	return caller.opened === true
+		? "このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。"
+		: "";
+}
+
+/** What a question about a secret calls an asker that is no Agent. */
+export function noAgentName(caller: TellCaller | undefined): string {
+	const name =
+		caller === undefined || caller.proof?.kind === "terminal"
+			? "エージェントでないターミナル"
+			: "エージェントのものか確かめられない呼び出し元";
+	return caller?.label === undefined ? name : `${name} (${caller.label})`;
+}

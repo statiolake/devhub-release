@@ -1,0 +1,213 @@
+/* Under the composer's box: what works in the background, and how full the
+   context is. */
+
+/* Under the composer's box: a row with what works in the background and
+   the context readout, and under that row, across the composer's whole
+   width, the list of background tasks once it is opened. */
+.conversation-footer {
+  container: conversation-footer / inline-size;
+  padding: 0 var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.conversation-footer-row {
+  display: flex;
+  /* The row's room is kept before the context readout or a background task
+     has anything to say, so their arriving after the first reply does not
+     lift the composer. */
+  min-height: var(--leading-tight);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Why what was asked of the session with the composer's controls could not
+   be asked (`ConversationSurface`), under the composer that asked. */
+.conversation-not-done {
+  padding: 0 var(--space-3);
+  margin: var(--space-1) 0 0;
+}
+
+/* Direct talk, under the composer (`ConversationPane`): it comes and goes
+   with the state, fading in. */
+.conversation-direct {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+/* What the Agent has working in the background: the CLI footer's quiet line,
+   opened into a list whose each line goes to what started it. */
+.conversation-background-toggle {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  gap: var(--space-1);
+  text-align: left;
+}
+
+.conversation-background-toggle:hover,
+.conversation-background-toggle[aria-expanded="true"] {
+  color: var(--primary);
+}
+
+/* The Sidebar's background ink, as a still dot: something is going on. */
+.conversation-background-mark {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--status-background);
+}
+
+.conversation-background-count {
+  flex: none;
+}
+
+.conversation-background-titles {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-background-count + .conversation-background-titles::before {
+  content: "· ";
+}
+
+.conversation-background-list {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  max-height: 10lh;
+  padding: 0;
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  list-style: none;
+  transform-origin: 0 0;
+  animation: conversation-rise-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-background-line {
+  display: flex;
+  width: 100%;
+  min-height: var(--control-height-small);
+  align-items: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  color: var(--secondary);
+  font: inherit;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+/* A task's line, and at its right end its Stop. */
+.conversation-background-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.conversation-background-row > .conversation-background-line {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* Stop asking once more, under the task, in the list's own size. */
+.conversation-background-task > .conversation-confirm {
+  margin: 2px 0 var(--space-1);
+  padding: 0 var(--space-1);
+}
+
+.conversation-background-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-background-kind,
+.conversation-background-elapsed {
+  flex: none;
+  color: var(--secondary);
+}
+
+/* What it is doing, where its owner says it: the title keeps its half. */
+.conversation-background-kind {
+  overflow: hidden;
+  max-width: 50%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Why it failed or waits, whole, under its line: from where the title
+   starts. */
+.conversation-background-detail {
+  padding: 0 var(--space-1);
+  margin: 0 0 var(--space-1) calc(var(--icon-size) + var(--space-2));
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-background-elapsed {
+  min-width: 5.5em; /* `59 分 59 秒`: the row keeps its place as it counts */
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* How full the context is, beside it: quiet type and a thin meter, coloured
+   only near the end, in the usage ink (`usageLimits.css`, `--usage-ink`). */
+.conversation-context {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+  flex: none;
+  color: var(--usage-ink, var(--secondary));
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  font-variant-numeric: tabular-nums;
+  gap: var(--space-2);
+}
+
+.conversation-context-meter {
+  position: relative;
+  overflow: hidden;
+  width: var(--space-8);
+  height: var(--space-1);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+}
+
+.conversation-context-meter::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--context-fill);
+  border-radius: inherit;
+  background: var(--usage-ink, var(--secondary));
+  content: "";
+}
+
+/* A narrow pane, a phone's page: how many work in the background and how
+   full the context is are both said whole. What only draws the same again
+   (the bar, the tasks' titles) goes, and a longer count has its own line. */
+@container conversation-footer (max-width: 30em) {
+  .conversation-footer-row {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .conversation-background-count + .conversation-background-titles,
+  .conversation-background-toggle
+    ~ .conversation-context
+    > .conversation-context-meter {
+    display: none;
+  }
+}

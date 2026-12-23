@@ -12,6 +12,7 @@
  * pid alone, so what it had started stayed.
  */
 
+import { conversationWith } from "./ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import {
 	mkdirSync,
@@ -27,9 +28,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
-import { CACHE_KEEP_OFF, type CacheKeepSettings } from "./cacheKeeper.js";
+import { SLEEP_OFF, type SleepSettings } from "./sleepPlan.js";
 import { CodexAdapter } from "./codex/adapter.js";
-import { AgentConversation, SLEEP_MARK, hostOn } from "./conversation.js";
+import type { AgentConversation } from "./conversation.js";
+import { SLEEP_MARK, hostOn } from "./conversationHost.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
@@ -48,7 +50,7 @@ import {
 	hostSessionCommand,
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
-import { HandClock, resumeOff } from "./limitResumeTestKit.js";
+import { HandClock } from "./limitResume.testKit.js";
 
 const SCRATCH_ROOT = fileURLToPath(
 	new URL("../../../../../../.spike/", import.meta.url),
@@ -64,8 +66,8 @@ const HANDSHAKE = fileURLToPath(
 );
 const THREAD = "00000000-0000-7000-8000-0000000000d1";
 const HOUR = 3_600_000;
-const IDLE: CacheKeepSettings = {
-	...CACHE_KEEP_OFF,
+const IDLE: SleepSettings = {
+	...SLEEP_OFF,
 	sleepIdleAfterSeconds: 3600,
 };
 
@@ -159,23 +161,22 @@ function host(): {
 function follow(
 	at: ReturnType<typeof host>,
 	clock: HandClock,
-	settings: CacheKeepSettings,
+	settings: SleepSettings,
 ): AgentConversation {
-	const conversation = new AgentConversation(
-		hostOn(
+	const conversation = conversationWith({
+		host: hostOn(
 			new HostLink(new LocalRuntime(), at.directory),
 			(session) => guiAgentCli(profile(at.children), { env: {} }, session),
 			noHostInPlace,
 		),
-		new CodexAdapter({
+		adapter: new CodexAdapter({
 			clientVersion: "0.1.0",
 			cwd: "/home/testuser/project",
 			resumeThreadId: THREAD,
 		}),
-		() => undefined,
-		resumeOff(),
-		{ settings: () => settings, clock },
-	);
+		clock,
+		settings: () => ({ sleep: settings }),
+	});
 	conversations.push(conversation);
 	conversation.start();
 	return conversation;
@@ -257,7 +258,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 
 	it("is put to sleep at once by a DevHub that attaches again after it sat for two hours", async () => {
 		const at = host();
-		const first = follow(at, new HandClock(Date.now()), CACHE_KEEP_OFF);
+		const first = follow(at, new HandClock(Date.now()), SLEEP_OFF);
 		await until("the handshake is done", () =>
 			settled(first.reading().transcript),
 		);

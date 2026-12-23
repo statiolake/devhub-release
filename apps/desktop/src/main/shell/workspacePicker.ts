@@ -11,52 +11,105 @@
  * every command has a timeout it cannot exceed. And a run is identified by its
  * operation id, so a stale source finishing after the person typed again cannot
  * put its results into the new list.
+ *
+ * **A path typed** (`~/work/al`, `/srv/`) is looked up besides: the folders
+ * of the directory it is in that begin with its last part, the folder it names,
+ * or, where nothing is there, an offer to make it.
+ *
+ * A source that does not answer is one source failing, not the search: the run
+ * ends with what the others found, and with which did not answer and why
+ * (`unansweredSources`), for the list to say that it may not be all.
  */
 
+import { meansAbsent } from "../runtime/meansAbsent.js";
 import { privacyRefusals } from "./privacyRefusals.js";
-import { spawn } from "node:child_process";
-import { childEnvironment } from "./loginEnvironment.js";
+import { withPathShortfall } from "./loginEnvironment.js";
+import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
 	CommandSource,
-	Config,
 	DateSource,
 	FilesystemSource,
 	WorkspaceSource,
-} from "../../model/config.js";
+} from "../../model/configTables/workspaceSources.js";
+import type { Config } from "../../model/config.js";
+import { deepestOf } from "../../model/configTables/sourceKeys.js";
 import { expandDateTemplate } from "../../model/dateTemplate.js";
-import type { WorkspacePickerEvent } from "../../ipc/contract.js";
-import { fuzzyMatch } from "../../model/fuzzy.js";
-import { CancellationToken, portFailure } from "../terminal/ports.js";
+import type {
+	FoundFolders,
+	WorkspacePickerEvent,
+} from "../../ipc/workspaceOpening.js";
+import { reasonOf } from "../../model/failure.js";
+import { abbreviateHome } from "../../model/location.js";
+import { fuzzyMatch, searchText } from "../../model/fuzzy.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
+import { programWhy } from "../../model/programSaid.js";
+import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
+import {
+	CancellationToken,
+	notOnPath,
+	portFailure,
+} from "../terminal/ports.js";
+import { expandHome, isHomeOrAbsolutePath } from "../../model/homePath.js";
+import { localRuntime } from "../runtime/registry.js";
+import { readWorktreeFolder } from "./worktreeFolder.js";
+import { baseName, stripSlashes } from "../../model/pathNames.js";
 
+/**
+ * How many rows a list on screen is given for one query. The rest are counted
+ * (`leftOut`), and the list says so: typing more is what reaches them.
+ */
 const MAX_CANDIDATES = 1000;
-const MAX_STDERR_BYTES = 16 * 1024;
 
-export function expandHome(path: string): string {
-	if (path === "~") return homedir();
-	if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-	return path;
-}
+/**
+ * What a run looks for: what the person typed, scored, for a list on screen
+ * (`MAX_CANDIDATES`); or every path `takes` says yes to, however many, for a
+ * question whose answer would be wrong with one missing.
+ */
+export type PickerQuery =
+	| string
+	| { readonly takes: (path: string) => boolean };
 
 interface RunState {
 	readonly operationId: string;
 	sequence: number;
-	cancelled: boolean;
 	/**
-	 * What to stop when the run is cancelled.
-	 *
-	 * The walk notices `cancelled` between directories, but a command source is
-	 * a child process: nothing in this file runs again until it exits, so a flag
-	 * it cannot see is a flag that does not stop it. A source configured to run
-	 * something that hangs used to keep running after the dialog was gone.
+	 * Cancelled when nobody waits for the run. The walk looks at it between
+	 * directories; a command source's program is stopped by it.
 	 */
-	readonly stopping: Set<() => void>;
+	readonly cancel: CancellationToken;
 	candidateCount: number;
-	errorCount: number;
-	stderrBytes: number;
-	truncated: boolean;
+	/** The sources that did not answer, as they failed. */
+	readonly unanswered: Unanswered[];
+	/** The paths a list on screen had no room for, once each. */
+	readonly leftOut: Set<string>;
+}
+
+/** One source that did not answer. */
+interface Unanswered {
+	/** Its place in `workspace_sources`, which is the order they are said in. */
+	readonly rank: number;
+	/** Its id, which is its name in Settings. */
+	readonly id: string;
+	readonly reason: Reason;
+}
+
+/**
+ * That sources did not answer, said once for every reader of a search: a list
+ * is not all there is, and "none was found" is not known. Undefined when they
+ * all answered.
+ */
+function unansweredSources(
+	unanswered: readonly Unanswered[],
+): Reason | undefined {
+	if (unanswered.length === 0) return undefined;
+	const each = unanswered.toSorted((left, right) => left.rank - right.rank);
+	return {
+		message: `Not every workspace source answered, so something may be missing: ${each.map((one) => `"${one.id}": ${one.reason.message}`).join("; ")}. Check them in Settings (workspace_sources in config.toml).`,
+		shown: `答えなかったソースがあるため、足りないものがあるかもしれません。${each.map((one) => `「${one.id}」: ${one.reason.shown}`).join("、")}。設定の「ワークスペースのソース」を確かめてください。`,
+	};
 }
 
 export type PickerEmit = (event: WorkspacePickerEvent) => void;
@@ -64,7 +117,7 @@ export type PickerEmit = (event: WorkspacePickerEvent) => void;
 /** One picker run. Cancel it by calling the returned function. */
 export function startWorkspacePicker(
 	config: Config,
-	query: string,
+	query: PickerQuery,
 	operationId: string,
 	emit: PickerEmit,
 	/**
@@ -79,12 +132,10 @@ export function startWorkspacePicker(
 	const state: RunState = {
 		operationId,
 		sequence: 0,
-		cancelled: false,
-		stopping: new Set(),
+		cancel: new CancellationToken(),
 		candidateCount: 0,
-		errorCount: 0,
-		stderrBytes: 0,
-		truncated: false,
+		unanswered: [],
+		leftOut: new Set(),
 	};
 
 	const next = () => (state.sequence += 1);
@@ -93,8 +144,20 @@ export function startWorkspacePicker(
 		kind: "started",
 		operationId,
 		sequence: next(),
-		sourceCount: config.workspaceSources.length,
+		sourceCount: config.workspace_sources.length,
 	});
+
+	const home = homedir();
+	/** What a folder is found by: its path, and that path as a person writes it. */
+	const namesOf = (path: string) =>
+		searchText([path, abbreviateHome(path, home)]);
+	/** How well `path` is what is looked for, or nothing when it is not. */
+	const scoreOf = (path: string): number | undefined =>
+		typeof query === "string"
+			? fuzzyMatch(query, namesOf(path), { path: true })?.score
+			: query.takes(path)
+				? 0
+				: undefined;
 
 	/**
 	 * What one source offers, tagged with which source it was.
@@ -108,6 +171,8 @@ export function startWorkspacePicker(
 	 * which one it belongs to is applied where the list is assembled: the first
 	 * source in Settings that names a path is the source it came from.
 	 */
+	/** Every path some source has offered: none of them is left out. */
+	const offered = new Set<string>();
 	const offerFrom = (sourceId: string, sourceRank: number) => {
 		const seen = new Set<string>();
 		return async (
@@ -115,27 +180,28 @@ export function startWorkspacePicker(
 			label: string,
 			missing = false,
 		): Promise<void> => {
-			if (state.cancelled || seen.has(path)) return;
-			if (state.candidateCount >= MAX_CANDIDATES) {
-				state.truncated = true;
+			if (state.cancel.isCancelled || seen.has(path)) return;
+			const score = scoreOf(path);
+			if (score === undefined) return;
+			if (typeof query === "string" && state.candidateCount >= MAX_CANDIDATES) {
+				if (!offered.has(path)) state.leftOut.add(path);
 				return;
 			}
-			const match = fuzzyMatch(query, path, { path: true });
-			if (match === undefined) return;
-			const value = match.score;
 			seen.add(path);
+			offered.add(path);
 			state.candidateCount += 1;
 			// A folder that is not there yet is no checkout of anything.
 			const worktree = !missing && (await gitCheckout(path)) === "git_worktree";
-			if (state.cancelled) return;
+			if (state.cancel.isCancelled) return;
 			emit({
 				kind: "candidate",
 				operationId,
 				sequence: next(),
 				label,
-				searchText: path,
+				searchText: namesOf(path),
 				path,
-				score: value,
+				written: abbreviateHome(path, home),
+				score,
 				sourceId,
 				sourceRank,
 				missing,
@@ -157,17 +223,11 @@ export function startWorkspacePicker(
 			} else {
 				await runCommandSource(source, state, offer);
 			}
-		} catch {
-			// A source that cannot be read is one source failing, not the search.
-			// It is counted and reported, so the dialog can say the list is partial.
-			state.errorCount += 1;
-			emit({
-				kind: "source-error",
-				operationId,
-				sequence: next(),
-				sourceId: source.id,
-				errorCount: state.errorCount,
-				truncated: state.truncated,
+		} catch (error: unknown) {
+			state.unanswered.push({
+				rank: sourceRank,
+				id: source.id,
+				reason: reasonOf(error),
 			});
 			return;
 		}
@@ -177,17 +237,57 @@ export function startWorkspacePicker(
 			sequence: next(),
 			sourceId: source.id,
 			candidateCount: state.candidateCount,
-			errorCount: state.errorCount,
-			stderrBytes: state.stderrBytes,
 		});
 	};
+
+	/** The folders the path typed names. */
+	const lookUpTyped = async (typed: string): Promise<void> => {
+		const { folders, missing } = await typedFolders(typed, home);
+		for (const path of missing === undefined
+			? folders
+			: [...folders, missing]) {
+			const isMissing = path === missing;
+			const worktree =
+				!isMissing && (await gitCheckout(path)) === "git_worktree";
+			if (state.cancel.isCancelled) return;
+			offered.add(path);
+			const written = abbreviateHome(path, home);
+			emit({
+				kind: "candidate",
+				operationId,
+				sequence: next(),
+				label: baseName(path),
+				// With its slash too: typed so, it is still this folder.
+				searchText: `${namesOf(path)}\n${path}/\n${written}/`,
+				path,
+				written,
+				score: 0,
+				sourceRank: -1,
+				missing: isMissing,
+				worktree,
+				...(isMissing ? { forQuery: typed } : {}),
+			});
+		}
+	};
+	const typed = typeof query === "string" ? query.trim() : "";
 
 	// `map` hands `runSource` each source's index, which *is* its rank: the
 	// order of `workspace_sources` is the order the person wrote in Settings.
 	void Promise.all([
-		...config.workspaceSources.map((source, rank) => runSource(source, rank)),
+		...(isHomeOrAbsolutePath(typed)
+			? [
+					lookUpTyped(typed).catch((error: unknown) => {
+						state.unanswered.push({
+							rank: -1,
+							id: typed,
+							reason: reasonOf(error),
+						});
+					}),
+				]
+			: []),
+		...config.workspace_sources.map((source, rank) => runSource(source, rank)),
 	]).then(() => {
-		if (state.cancelled) {
+		if (state.cancel.isCancelled) {
 			emit({ kind: "cancelled", operationId, sequence: next() });
 			return;
 		}
@@ -196,17 +296,14 @@ export function startWorkspacePicker(
 			operationId,
 			sequence: next(),
 			candidateCount: state.candidateCount,
-			errorCount: state.errorCount,
-			stderrBytes: state.stderrBytes,
 			cancelled: false,
-			truncated: state.truncated,
+			leftOut: state.leftOut.size,
+			unanswered: unansweredSources(state.unanswered),
 		});
 	});
 
 	return () => {
-		state.cancelled = true;
-		for (const stop of state.stopping) stop();
-		state.stopping.clear();
+		state.cancel.cancel();
 	};
 }
 
@@ -223,14 +320,72 @@ async function isDirectory(path: string): Promise<boolean> {
 	}
 }
 
+/** The most folders of a directory a typed path lists. */
+const MAX_TYPED = 200;
+
+/**
+ * What a path typed stands for, `home` being what its `~` is: the folders in
+ * its directory whose names begin with its last part (a hidden one only when a
+ * dot is typed), the folder it names first; and, where nothing is there by
+ * that name, that path, to be made. A file's path is neither.
+ */
+async function typedFolders(
+	typed: string,
+	home: string,
+): Promise<{
+	readonly folders: readonly string[];
+	readonly missing: string | undefined;
+}> {
+	const whole = expandHome(typed, home);
+	const named = stripSlashes(whole);
+	const cut = whole.lastIndexOf("/");
+	const directory = whole.slice(0, cut) || "/";
+	const begins = whole.slice(cut + 1);
+	const like = begins.toLowerCase();
+	const folders: string[] = [];
+	const there = await stat(named).then(
+		(stats) => stats,
+		() => undefined,
+	);
+	if (there?.isDirectory() === true) folders.push(named);
+	let entries: readonly Dirent[] = [];
+	try {
+		entries = await readdir(directory, { withFileTypes: true });
+	} catch (error: unknown) {
+		// A directory that is not there has no folders; one that cannot be read
+		// is said.
+		if (!meansAbsent(error)) {
+			privacyRefusals.saw("workspace_picker", error, directory);
+			throw error;
+		}
+	}
+	for (const entry of entries
+		.filter((one) => one.name.toLowerCase().startsWith(like))
+		.sort((a, b) => a.name.localeCompare(b.name))) {
+		if (folders.length >= MAX_TYPED) break;
+		if (entry.name.startsWith(".") && !begins.startsWith(".")) continue;
+		const path = join(directory, entry.name);
+		if (path === named) continue;
+		if (
+			entry.isDirectory() ||
+			(entry.isSymbolicLink() && (await isDirectory(path)))
+		)
+			folders.push(path);
+	}
+	return { folders, missing: there === undefined ? named : undefined };
+}
+
 /** Offers one folder. Awaited, so a source's rows arrive in its own order. */
 type Offer = (path: string, label: string, missing?: boolean) => Promise<void>;
 
 /**
  * What kind of git checkout a folder is, or `undefined` when it is none.
  *
- * A repository has a `.git` directory; a worktree has a `.git` file pointing
- * at one. Neither needs git itself to be run. The one reading of a folder's
+ * A `.git` directory is a repository's. A `.git` file is a worktree's where
+ * it names a worktree's record (`readWorktreeFolder`), else a repository's
+ * whose git directory is elsewhere: a submodule. Neither needs git itself to
+ * be run, and the folder is on this machine, so a file is read and no more.
+ * The one reading of a folder's
  * kind, for both questions asked of it: whether a filesystem source's `kinds`
  * take it, and whether the row it becomes is a worktree.
  */
@@ -239,7 +394,10 @@ async function gitCheckout(
 ): Promise<"git_repository" | "git_worktree" | undefined> {
 	try {
 		const stats = await stat(join(path, ".git"));
-		return stats.isDirectory() ? "git_repository" : "git_worktree";
+		if (stats.isDirectory()) return "git_repository";
+		return (await readWorktreeFolder(localRuntime(), path)) === undefined
+			? "git_repository"
+			: "git_worktree";
 	} catch {
 		return undefined;
 	}
@@ -274,8 +432,8 @@ async function runDateSource(
 	now: Date,
 	offer: Offer,
 ): Promise<void> {
-	const path = expandHome(expandDateTemplate(source.path, now));
-	const label = basename(path) || path;
+	const path = expandHome(expandDateTemplate(source.path, now), homedir());
+	const label = baseName(path);
 	if (await isDirectory(path)) {
 		await offer(path, label);
 		return;
@@ -288,27 +446,30 @@ async function walkFilesystemSource(
 	state: RunState,
 	offer: Offer,
 ): Promise<void> {
-	const root = expandHome(source.path);
-	const maxDepth = source.max_depth ?? source.min_depth;
+	const root = expandHome(source.path, homedir());
+	const maxDepth = deepestOf(source);
 	const excluded = new Set(source.exclude_names);
 
 	const visit = async (directory: string, depth: number): Promise<void> => {
-		if (state.cancelled || depth > maxDepth) return;
+		if (state.cancel.isCancelled || depth > maxDepth) return;
 		let entries;
 		try {
 			entries = await readdir(directory, { withFileTypes: true });
 		} catch (error: unknown) {
-			// One unreadable directory does not end the walk; the source's own
-			// error count already says the result is partial. The root macOS
-			// refuses is said (`privacyRefusals.ts`): the person named it. A
-			// guarded folder the walk only passes through on its way is not
-			// theirs to be told about.
-			if (directory === root)
-				privacyRefusals.saw("workspace_picker", error, directory);
-			return;
+			// A folder the walk only passes through on its way, and cannot read,
+			// is passed by: it is not the person's to be told about. The root is:
+			// they named it, and without it the source has no answer. What macOS
+			// refuses there is a notice too (`privacyRefusals.ts`).
+			if (directory !== root) return;
+			privacyRefusals.saw("workspace_picker", error, directory);
+			const why = reasonOf(error);
+			throw new Refusal(
+				`${source.path} could not be read (${why.message})`,
+				`${source.path} を読めません（${why.shown}）`,
+			);
 		}
 		for (const entry of entries) {
-			if (state.cancelled) return;
+			if (state.cancel.isCancelled) return;
 			if (!entry.isDirectory()) continue;
 			if (excluded.has(entry.name)) continue;
 			if (!source.include_hidden && entry.name.startsWith(".")) continue;
@@ -323,83 +484,70 @@ async function walkFilesystemSource(
 		}
 	};
 
-	if (!(await isDirectory(root))) {
-		throw new Error(`workspace source root is not a directory: ${source.id}`);
-	}
 	await visit(root, 1);
 }
 
-function runCommandSource(
+async function runCommandSource(
 	source: CommandSource,
 	state: RunState,
 	offer: Offer,
 ): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const [command, ...args] = source.command;
-		if (!command) {
-			reject(new Error(`workspace source has no command: ${source.id}`));
-			return;
-		}
-		// The person's own command (`ghq list`, a `gh` query): run in their
-		// login environment, as everything DevHub starts is (`childEnvironment`).
-		const child = spawn(command, args, {
-			env: childEnvironment(),
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		let stdout = "";
-		let settled = false;
-		const kill = () => {
-			child.kill("SIGKILL");
-		};
-		state.stopping.add(kill);
-		const finish = (error?: Error) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			state.stopping.delete(kill);
-			if (error) reject(error);
-			else resolve();
-		};
-		// The run was cancelled between this source being scheduled and the
-		// spawn happening, so the child that has just started has nobody waiting
-		// for it.
-		if (state.cancelled) kill();
-		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			finish(new Error(`workspace source timed out: ${source.id}`));
-		}, source.timeout_ms);
-
-		child.stdout.setEncoding("utf8");
-		child.stdout.on("data", (chunk: string) => {
-			stdout += chunk;
-		});
-		child.stderr.on("data", (chunk: Buffer) => {
-			state.stderrBytes = Math.min(
-				MAX_STDERR_BYTES,
-				state.stderrBytes + chunk.length,
-			);
-		});
-		child.on("error", (error) => {
-			finish(error);
-		});
-		child.on("close", (code) => {
-			if (code !== 0) {
-				finish(new Error(`workspace source exited with ${String(code)}`));
-				return;
-			}
-			// The timeout bounds the program, which has exited. Reading what it
-			// named is this file's own work and is not the source running long.
-			clearTimeout(timer);
-			const offerAll = async () => {
-				for (const line of stdout.split("\n")) {
-					const path = line.trim();
-					if (path.length === 0 || !path.startsWith("/")) continue;
-					await offer(path, basename(path) || path);
-				}
-			};
-			void offerAll().then(() => finish(), finish);
-		});
+	const [command, ...args] = source.command;
+	if (!command)
+		throw new Refusal(
+			"it has no command to run",
+			"実行するコマンドがありません",
+		);
+	const ended = await runToEnd({
+		file: command,
+		args,
+		timeoutMs: source.timeout_ms,
+		cancel: state.cancel,
+	}).catch((failure: unknown) => {
+		throw commandNotRun(command, source.timeout_ms, failure);
 	});
+	if (ended.code !== 0) {
+		const said = programWhy(ended.stderr.toString("utf8"));
+		throw new Refusal(
+			`${command} ${ended.code === null ? `was ended by ${String(ended.signal)}` : `exited with ${String(ended.code)}`}${said === "" ? "" : ` (${said})`}`,
+			`${command} が${ended.code === null ? ` ${String(ended.signal)} で止められました` : `終了コード ${String(ended.code)} で終わりました`}${said === "" ? "" : `（${said}）`}`,
+		);
+	}
+	for (const line of ended.stdout.toString("utf8").split("\n")) {
+		const path = line.trim();
+		if (path.length === 0 || !path.startsWith("/")) continue;
+		await offer(path, baseName(path));
+	}
+}
+
+/** Why a source's command did not run to its end, as part of the list's sentence. */
+function commandNotRun(
+	command: string,
+	timeoutMs: number,
+	failure: unknown,
+): unknown {
+	if (!(failure instanceof ProgramFailure)) return failure;
+	if (failure.end === "timed-out") {
+		const seconds = String(timeoutMs / 1000);
+		return new Refusal(
+			`${command} did not finish in ${seconds} s (its timeout_ms)`,
+			`${command} が ${seconds} 秒以内に終わりませんでした`,
+		);
+	}
+	const cause = failure.cause;
+	const why = notOnPath(
+		command,
+		(cause as NodeJS.ErrnoException | undefined)?.code,
+	)
+		? withPathShortfall({
+				message: "it is not on DevHub's PATH",
+				shown: "コマンドが見つかりません",
+			})
+		: reasonOf(cause ?? failure);
+	return new Refusal(
+		`${command} could not be run (${why.message})`,
+		`${command} を実行できません（${why.shown}）`,
+	);
 }
 
 /**
@@ -411,7 +559,7 @@ function runCommandSource(
  * `~/dev/github` is somewhere a repository goes. Nobody has to write the second
  * list down, and it cannot drift from the first.
  *
- * One search of every source, with no query, gathered rather than streamed:
+ * One search of every source, for every path, gathered rather than streamed:
  * this answers a modal question that is not re-asked as the person types —
  * `Picker` filters what it is given locally — so a single call is the whole of
  * it. The order is the sources' own (see `sourceRank`), and a parent named by
@@ -429,12 +577,12 @@ export function collectParentDirectories(
 	 */
 	cancel?: CancellationToken,
 	now: () => Date = () => new Date(),
-): Promise<readonly string[]> {
+): Promise<FoundFolders> {
 	return new Promise((resolve, reject) => {
 		const found: { path: string; rank: number; sequence: number }[] = [];
 		const stop = startWorkspacePicker(
 			config,
-			"",
+			{ takes: () => true },
 			"parents",
 			(event) => {
 				if (event.kind === "candidate") {
@@ -471,7 +619,7 @@ export function collectParentDirectories(
 					seen.add(parent);
 					parents.push(parent);
 				}
-				resolve(parents);
+				resolve({ folders: parents, unanswered: event.unanswered });
 			},
 			now,
 		);

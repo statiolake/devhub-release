@@ -3,7 +3,7 @@
  * in the one schema language (`model/schema.ts`), with the scopes it admits.
  * Everything else is derived from this table: the Editor's option entries
  * (`editor/core/options/`), the `[editor]` keys `settings.toml` takes
- * (`model/config.ts`, `configReference.ts`), the signatures of `:set`,
+ * (`configTables/editor.ts`), the signatures of `:set`,
  * `:setglobal`, `:setwindow` and `:setbuffer` (`settingCommands`), and the
  * Settings window's controls.
  *
@@ -42,20 +42,24 @@ const whole = (description: string, minimum: number, maximum?: number) =>
 const text = (description: string) =>
   ({ type: "string", description }) as const;
 
+/** Some of `of` in one string, with commas between, as Vim writes a list of flags. */
+const words = (description: string, of: readonly string[]) =>
+  ({ type: "words", of, description }) as const;
+
 export const EDITOR_SETTINGS = [
   {
     key: "editor.tab_width",
-    schema: whole("タブの幅 (桁数)。", 1),
+    schema: whole("タブの幅（桁数）。", 1),
     default: 4,
     scopes: BUFFER,
-    description: "タブが占める桁数 (Vim の 'tabstop')。",
+    description: "タブが占める桁数（Vim の 'tabstop'）。",
   },
   {
     key: "editor.indent_width",
     schema: whole("インデント 1 段の桁数。", 1),
     default: 4,
     scopes: BUFFER,
-    description: "`>>` と自動インデントが使う桁数 (Vim の 'shiftwidth')。",
+    description: "`>>` と自動インデントが使う桁数（Vim の 'shiftwidth'）。",
   },
   {
     key: "editor.insert_spaces",
@@ -63,7 +67,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "インデントと `<Tab>` がスペースを入れる (Vim の 'expandtab')。",
+      "インデントと `<Tab>` がスペースを入れる（Vim の 'expandtab'）。",
   },
   {
     key: "editor.text_width",
@@ -71,7 +75,7 @@ export const EDITOR_SETTINGS = [
     default: 0,
     scopes: BUFFER,
     description:
-      "入力で折り返す桁 (0: 折り返さない) と `gq` で整える桁 (0: 79) (Vim の 'textwidth')。",
+      "入力で折り返す桁（0: 折り返さない）と `gq` で整える桁（0: 79）（Vim の 'textwidth'）。",
   },
   // ── Vim's 'formatoptions', one setting per behaviour (`docs/editor.md`
   // "Formatting and joining"); the defaults are Neovim's "tcqj". ──
@@ -81,7 +85,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "`editor.text_width` を超えて入力すると行を折る (Vim の 'formatoptions' t)。",
+      "`editor.text_width` を超えて入力すると行を折る（Vim の 'formatoptions' t）。",
   },
   {
     key: "editor.auto_wrap_comments",
@@ -89,7 +93,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "行コメントで `editor.text_width` を超えて入力すると折り、次の行をコメントの先頭記号で始める (Vim の 'formatoptions' c)。",
+      "行コメントで `editor.text_width` を超えて入力すると折り、次の行をコメントの先頭記号で始める（Vim の 'formatoptions' c）。",
   },
   {
     key: "editor.comment_leader_on_enter",
@@ -97,7 +101,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "挿入モードで行コメント内の `<CR>` は、新しい行をその先頭記号で始める (Vim の 'formatoptions' r)。",
+      "挿入モードで行コメント内の `<CR>` は、新しい行をその先頭記号で始める（Vim の 'formatoptions' r）。",
   },
   {
     key: "editor.comment_leader_on_open",
@@ -105,7 +109,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "行コメント上の `o` と `O` は、新しい行をその先頭記号で始める (Vim の 'formatoptions' o)。",
+      "行コメント上の `o` と `O` は、新しい行をその先頭記号で始める（Vim の 'formatoptions' o）。",
   },
   {
     key: "editor.format_comments",
@@ -113,7 +117,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "`gq` と `gw` は行コメントを理解する: 段落は先頭記号を保ち、先頭記号が変わるか先頭記号だけの行で段落が終わる (Vim の 'formatoptions' q)。",
+      "`gq` と `gw` は行コメントを理解する: 段落は先頭記号を保ち、先頭記号が変わるか先頭記号だけの行で段落が終わる（Vim の 'formatoptions' q）。",
   },
   {
     key: "editor.format_numbered_lists",
@@ -121,7 +125,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "番号 (`1.` `2)` `3:`) で始まる行は段落を始め、折り返した行は番号のあとの文字にそろう (Vim の 'formatoptions' n)。",
+      "番号（`1.` `2)` `3:`）で始まる行は段落を始め、折り返した行は番号のあとの文字にそろう（Vim の 'formatoptions' n）。",
   },
   {
     key: "editor.format_second_line_indent",
@@ -129,7 +133,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "`gq` と `gw` は段落の行に、1 行目ではなく 2 行目の字下げを与える (Vim の 'formatoptions' 2)。",
+      "`gq` と `gw` は段落の行に、1 行目ではなく 2 行目の字下げを与える（Vim の 'formatoptions' 2）。",
   },
   {
     key: "editor.trailing_blank_continues_paragraph",
@@ -137,7 +141,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "行が空白で終わる間は段落が続き、`gq` と折り返しはその空白を保つ (Vim の 'formatoptions' w)。",
+      "行が空白で終わる間は段落が続き、`gq` と折り返しはその空白を保つ（Vim の 'formatoptions' w）。",
   },
   {
     key: "editor.auto_wrap_long_lines",
@@ -145,7 +149,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "挿入を始めた行が既に `editor.text_width` より長くても、入力で折り返す (オフ: Vim の 'formatoptions' l)。",
+      "挿入を始めた行が既に `editor.text_width` より長くても、入力で折り返す（オフ: Vim の 'formatoptions' l）。",
   },
   {
     key: "editor.break_at_multibyte",
@@ -153,7 +157,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "折り返しと `gq` は、CJK の文章に要るとおり U+00FF より上の文字の前後で行を折ってよい。禁則は守る (`、` `。` `」` の前、`「` `（` のあとでは折らない) (Vim の 'formatoptions' m)。",
+      "折り返しと `gq` は、CJK の文章に要るとおり U+00FF より上の文字の前後で行を折ってよい。禁則は守る（`、` `。` `」` の前、`「` `（` のあとでは折らない）（Vim の 'formatoptions' m）。",
   },
   {
     key: "editor.hang_punctuation",
@@ -161,7 +165,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "`editor.break_at_multibyte` のとき、行頭に置けない句読点 (`。` `、`) は、手前で行を折る代わりに `editor.text_width` からはみ出してよい (オフ: Vim の 'formatoptions' ])。",
+      "`editor.break_at_multibyte` のとき、行頭に置けない句読点（`。` `、`）は、手前で行を折る代わりに `editor.text_width` からはみ出してよい（オフ: Vim の 'formatoptions' ]）。",
   },
   {
     key: "editor.break_after_one_letter_word",
@@ -169,7 +173,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "折り返しと `gq` は 1 文字の語で行を終えてよい (オフ: Vim の 'formatoptions' 1。その語の前で折る)。",
+      "折り返しと `gq` は 1 文字の語で行を終えてよい（オフ: Vim の 'formatoptions' 1。その語の前で折る）。",
   },
   {
     key: "editor.break_after_single_spaced_period",
@@ -177,7 +181,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "折り返しと `gq` は `.` のあとの 1 つのスペースで折ってよい (オフ: Vim の 'formatoptions' p。文の間にスペースを 2 つ置く文章のため)。",
+      "折り返しと `gq` は `.` のあとの 1 つのスペースで折ってよい（オフ: Vim の 'formatoptions' p。文の間にスペースを 2 つ置く文章のため）。",
   },
   {
     key: "editor.join_removes_comment_leader",
@@ -185,7 +189,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "`J`、`gJ`、`:join` は、行コメントで終わる行に連結した行コメントの先頭記号を消す (Vim の 'formatoptions' j)。",
+      "`J`、`gJ`、`:join` は、行コメントで終わる行に連結した行コメントの先頭記号を消す（Vim の 'formatoptions' j）。",
   },
   {
     key: "editor.join_space_at_multibyte",
@@ -196,15 +200,16 @@ export const EDITOR_SETTINGS = [
     default: "always",
     scopes: BUFFER,
     description:
-      "`J` と `gq` が連結した行の間、U+00FF より上の文字が接するところに入れるスペース: `always` は常に。`unless_both` は両方がマルチバイトか、片方が CJK の句読点なら入れない (Vim の 'formatoptions' B)。`unless_either` は片方がマルチバイトなら入れない (Vim の 'formatoptions' M)。",
+      "`J` と `gq` が連結した行の間、U+00FF より上の文字が接するところに入れるスペース: `always` はいつも。`unless_both` は両方がマルチバイトか、片方が CJK の句読点なら入れない（Vim の 'formatoptions' B）。`unless_either` は片方がマルチバイトなら入れない（Vim の 'formatoptions' M）。",
   },
   {
     key: "editor.number_formats",
-    schema: text("bin、hex、octal、alpha のカンマ区切り。"),
+    // Vim's `octal` and `unsigned` do nothing here, so they are refused rather than ignored.
+    schema: words("数として扱う形式。", ["bin", "hex", "alpha"]),
     default: "bin,hex",
     scopes: BUFFER,
     description:
-      "`CTRL-A` と `CTRL-X` が数として扱うもの: `bin`、`hex`、`octal`、`alpha` のカンマ区切り (Vim の 'nrformats')。",
+      "`CTRL-A` と `CTRL-X` が数として扱うもの: `bin`、`hex`、`alpha` のカンマ区切り（Vim の 'nrformats'）。",
   },
   {
     key: "editor.quote_escape",
@@ -212,7 +217,7 @@ export const EDITOR_SETTINGS = [
     default: "\\",
     scopes: BUFFER,
     description:
-      "`i\"` の中で引用符をエスケープする文字 (Vim の 'quoteescape')。",
+      "`i\"` の中で引用符をエスケープする文字（Vim の 'quoteescape'）。",
   },
   {
     key: "editor.end_of_line",
@@ -220,7 +225,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: FACT,
     description:
-      "ファイルの最終行が改行で終わっているか: 読んだときのファイルのもの (Vim の 'endofline')。",
+      "ファイルの最終行が改行で終わっているか: 読んだときのファイルのもの（Vim の 'endofline'）。",
   },
   {
     key: "editor.fix_end_of_line",
@@ -228,14 +233,14 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "`editor.end_of_line` によらず最終行を改行で終えて書く (Vim の 'fixendofline')。",
+      "`editor.end_of_line` によらず最終行を改行で終えて書く（Vim の 'fixendofline'）。",
   },
   {
     key: "editor.language",
     schema: text("言語の id。"),
     default: "plaintext",
     scopes: FACT,
-    description: "ファイルから判定したバッファーの言語 (Vim の 'filetype')。",
+    description: "ファイルから判定したバッファの言語（Vim の 'filetype'）。",
   },
   {
     key: "editor.line_ending",
@@ -243,7 +248,7 @@ export const EDITOR_SETTINGS = [
     default: "unix",
     scopes: FACT,
     description:
-      "読んだときのファイルの改行コード。表示され、書くときも保つ (Vim の 'fileformat')。",
+      "読んだときのファイルの改行コード。表示され、書くときも保つ（Vim の 'fileformat'）。",
   },
   {
     key: "editor.bom",
@@ -251,7 +256,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: FACT,
     description:
-      "読んだときのファイルがバイトオーダーマークで始まるか。書くときも保つ (Vim の 'bomb')。",
+      "読んだときのファイルがバイトオーダーマークで始まるか。書くときも保つ（Vim の 'bomb'）。",
   },
   {
     key: "editor.encoding",
@@ -259,7 +264,7 @@ export const EDITOR_SETTINGS = [
     default: "utf-8",
     scopes: FACT,
     description:
-      "読んだときのファイルのエンコーディング。表示され、書くときもこれで書く。変えると次の書き込みからそのエンコーディングになる (Vim の 'fileencoding')。別のエンコーディングで読み直すのは `:reopen`。",
+      "読んだときのファイルのエンコーディング。表示され、書くときもこれで書く。変えると次の書き込みからそのエンコーディングになる（Vim の 'fileencoding'）。別のエンコーディングで読み直すのは `:reopen`。",
   },
   {
     key: "editor.fallback_encoding",
@@ -274,42 +279,42 @@ export const EDITOR_SETTINGS = [
     schema: bool("長い行を折り返して表示する。"),
     default: true,
     scopes: WINDOW,
-    description: "長い行を折り返して表示する (Vim の 'wrap')。",
+    description: "長い行を折り返して表示する（Vim の 'wrap'）。",
   },
   {
     key: "editor.line_numbers",
     schema: bool("行番号を表示する。"),
     default: true,
     scopes: WINDOW,
-    description: "ガターに行番号を出す (Vim の 'number')。",
+    description: "ガターに行番号を出す（Vim の 'number'）。",
   },
   {
     key: "editor.relative_line_numbers",
     schema: bool("相対行番号を表示する。"),
     default: false,
     scopes: WINDOW,
-    description: "カーソルの行からの相対行番号 (Vim の 'relativenumber')。",
+    description: "カーソルの行からの相対行番号（Vim の 'relativenumber'）。",
   },
   {
     key: "editor.show_whitespace",
     schema: bool("タブと行末の空白を表示する。"),
     default: false,
     scopes: WINDOW,
-    description: "タブ、行末の空白、NBSP を描く (Vim の 'list')。",
+    description: "タブ、行末の空白、NBSP を描く（Vim の 'list'）。",
   },
   {
     key: "editor.cursor_line",
     schema: bool("カーソルの行を強調する。"),
     default: false,
     scopes: WINDOW,
-    description: "カーソルの行を強調する (Vim の 'cursorline')。",
+    description: "カーソルの行を強調する（Vim の 'cursorline'）。",
   },
   {
     key: "editor.scroll_off",
     schema: whole("カーソルの上下に残す行数。", 0),
     default: 0,
     scopes: WINDOW,
-    description: "カーソルの上下に何行残すか (Vim の 'scrolloff')。",
+    description: "カーソルの上下に何行残すか（Vim の 'scrolloff'）。",
   },
   {
     key: "editor.mark_invisibles",
@@ -325,7 +330,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: GLOBAL,
     description:
-      "スクロールを滑らかに動かす (VS Code のスムーズスクロール)。OS の「視差効果を減らす」設定でオフになる。",
+      "スクロールを滑らかに動かす（VS Code のスムーズスクロール）。OS の「視差効果を減らす」設定でオフになる。",
   },
   {
     key: "editor.ignore_case",
@@ -333,7 +338,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "検索パターンで大文字と小文字を区別しない (Vim の 'ignorecase')。",
+      "検索パターンで大文字と小文字を区別しない（Vim の 'ignorecase'）。",
   },
   {
     key: "editor.smart_case",
@@ -341,14 +346,14 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "`editor.ignore_case` のとき、大文字を含むパターンは大文字と小文字を区別する (Vim の 'smartcase')。",
+      "`editor.ignore_case` のとき、大文字を含むパターンは大文字と小文字を区別する（Vim の 'smartcase'）。",
   },
   {
     key: "editor.wrap_scan",
     schema: bool("検索が末尾で先頭に戻る。"),
     default: true,
     scopes: GLOBAL,
-    description: "検索がバッファーの末尾で先頭に戻る (Vim の 'wrapscan')。",
+    description: "検索がバッファの末尾で先頭に戻る（Vim の 'wrapscan'）。",
   },
   {
     key: "editor.highlight_search",
@@ -356,14 +361,14 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "最後の検索に一致したものをすべて強調する (Vim の 'hlsearch')。",
+      "最後の検索に一致したものをすべて強調する（Vim の 'hlsearch'）。",
   },
   {
     key: "editor.incremental_search",
     schema: bool("入力中に一致を表示する。"),
     default: true,
     scopes: GLOBAL,
-    description: "検索を入力している間に一致を表示する (Vim の 'incsearch')。",
+    description: "検索を入力している間に一致を表示する（Vim の 'incsearch'）。",
   },
   {
     key: "editor.incremental_command",
@@ -371,14 +376,24 @@ export const EDITOR_SETTINGS = [
     default: "nosplit",
     scopes: GLOBAL,
     description:
-      "`:s` を入力している間に結果を見せる: `nosplit` はバッファー内に、`\"\"` は見せない (Neovim の 'inccommand')。",
+      "`:s` を入力している間に結果を見せる: `nosplit` はバッファ内に、`\"\"` は見せない（Neovim の 'inccommand'）。",
   },
   {
     key: "editor.which_wrap",
-    schema: text("行をまたぐキーのカンマ区切り。"),
+    schema: words("行をまたぐキー。", [
+      "b",
+      "s",
+      "h",
+      "l",
+      "<",
+      ">",
+      "~",
+      "[",
+      "]",
+    ]),
     default: "b,s",
     scopes: GLOBAL,
-    description: "行の端で前後の行へ移るキー (Vim の 'whichwrap')。",
+    description: "行の端で前後の行へ移るキー（Vim の 'whichwrap'）。",
   },
   {
     key: "editor.start_of_line",
@@ -386,14 +401,14 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "`gg`、`G`、`dd` などが最初の空白でない文字へ移る (Vim の 'startofline')。",
+      "`gg`、`G`、`dd` などが最初の空白でない文字へ移る（Vim の 'startofline'）。",
   },
   {
     key: "editor.tilde_operator",
     schema: bool("`~` をオペレーターにする。"),
     default: false,
     scopes: GLOBAL,
-    description: "`~` がモーションを取る (Vim の 'tildeop')。",
+    description: "`~` がモーションを取る（Vim の 'tildeop'）。",
   },
   {
     key: "editor.join_spaces",
@@ -401,7 +416,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "`J` は `.`、`?`、`!` のあとにスペースを 2 つ置く (Vim の 'joinspaces')。",
+      "`J` は `.`、`?`、`!` のあとにスペースを 2 つ置く（Vim の 'joinspaces'）。",
   },
   {
     key: "editor.completion.auto",
@@ -409,7 +424,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "挿入モードで入力すると補完メニューを開く (Neovim の 'autocomplete')。",
+      "挿入モードで入力すると補完メニューを開く（Neovim の 'autocomplete'）。",
   },
   {
     key: "editor.completion.preselect",
@@ -419,7 +434,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: BUFFER,
     description:
-      "補完メニューを最初の項目を選んだ状態で開く。オフ (既定) なら `<C-n>` `<C-p>` `<Tab>` で選ぶまで何も選ばれず、誰も選んでいない項目を `<CR>` が確定することはない (Vim の 'completeopt' で `noselect` なしとあり)。",
+      "補完メニューを最初の項目を選んだ状態で開く。オフ（既定）なら `<C-n>` `<C-p>` `<Tab>` で選ぶまで何も選ばれず、誰も選んでいない項目を `<CR>` が確定することはない（Vim の 'completeopt' で `noselect` なしとあり）。",
   },
   {
     key: "editor.completion.documentation",
@@ -427,7 +442,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "選んだ補完項目の説明をメニューの横に出す (Vim の 'completeopt' `popup`)。",
+      "選んだ補完項目の説明をメニューの横に出す（Vim の 'completeopt' `popup`）。",
   },
   {
     key: "editor.diagnostics.underline",
@@ -435,7 +450,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "診断の範囲に、その重大度の色で下線を引く (Neovim の `vim.diagnostic.config` `underline`)。",
+      "診断の範囲に、その重大度の色で下線を引く（Neovim の `vim.diagnostic.config` `underline`）。",
   },
   {
     key: "editor.diagnostics.signs",
@@ -443,7 +458,7 @@ export const EDITOR_SETTINGS = [
     default: true,
     scopes: BUFFER,
     description:
-      "行のいちばん重い重大度を、ウインドウの左、行番号の横の列にアイコンで出す (Neovim の `vim.diagnostic.config` `signs`)。",
+      "行のいちばん重い重大度を、ウインドウの左、行番号の横の列にアイコンで出す（Neovim の `vim.diagnostic.config` `signs`）。",
   },
   {
     key: "editor.diagnostics.virtual_text",
@@ -451,7 +466,7 @@ export const EDITOR_SETTINGS = [
     default: "off",
     scopes: BUFFER,
     description:
-      "行の診断を行末のあとに出す: `off`、カーソルの行だけ (`current_line`)、すべての行 (`all`) (Neovim の `vim.diagnostic.config` `virtual_text`)。",
+      "行の診断を行末のあとに出す: `off`、カーソルの行だけ（`current_line`）、すべての行（`all`）（Neovim の `vim.diagnostic.config` `virtual_text`）。",
   },
   {
     key: "editor.lsp_trace",

@@ -1,5 +1,5 @@
 /**
- * Ghost text in insert mode (`docs/editor-extensions.md` "Copilot" and
+ * Ghost text in insert mode (`docs/language-servers.md` "Ghost text" and
  * "Keys that depend on what is shown"): the buffer's servers' inline
  * completions, drawn by the page with Monaco's inline completions
  * (`InsertContext.inline`, `page/inline.ts`).
@@ -25,12 +25,8 @@
 
 import type { HookContext, InsertContext, Pos } from "../context";
 import { noLanguageServer } from "../languageFeatures";
-import {
-  defineHook,
-  defineInsertAction,
-  defineState,
-  onMac,
-} from "../registry";
+import { onMac } from "../entryKeys";
+import { defineHook, defineInsertAction, defineState } from "../registry";
 import { acceptedLog } from "./completion";
 
 /**
@@ -73,7 +69,7 @@ export const inlineAcceptWord = defineInsertAction({
 function cycle(ctx: InsertContext, by: 1 | -1): void {
   ctx.logAs([]);
   if (!ctx.features.provides("inlineCompletion")) {
-    ctx.error(noLanguageServer(ctx.language.id, "inlineCompletion"));
+    ctx.error(noLanguageServer(ctx, "inlineCompletion"));
     return;
   }
   if (ctx.cursors.cursors.length > 1) return;

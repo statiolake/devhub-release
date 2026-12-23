@@ -1,0 +1,113 @@
+/* ---- the file tree (`page/fileTree/`) --------------------------------------- */
+
+/* The page's ground, a section header and rows of the one list
+   (`.mac-list-row`, whose states are the primitive's). The indent says the
+   level: no guide, no ring, no side bar. */
+.devhub-editor-tree {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: var(--text-body);
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.devhub-editor-tree-header {
+  flex: none;
+  height: var(--row-height);
+  padding: 0 var(--gutter);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary);
+}
+
+.devhub-editor-tree-rows {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-2);
+  overflow-y: auto;
+  overflow-x: hidden;
+  outline: none;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+/* The root being listed: the wait's middle is the rows' area's. */
+.devhub-editor-tree-rows > .mac-wait {
+  height: 100%;
+}
+
+.devhub-editor-tree-row {
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+/* A drag in the tree (`FileTree.tsx`), as the states say: the row dragged
+   is the Dragged state; the folder that would take the drop — a row,
+   or the rows' area for the root — wears the one drop mark
+   (`--selection-focused` with a 1px accent edge, as a pane's). */
+.devhub-editor-tree-row[data-dragged] {
+  opacity: var(--dim-dragged);
+}
+
+:is(.devhub-editor-tree-row, .devhub-editor-tree-rows)[data-drop-target] {
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.devhub-editor-tree-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--secondary);
+}
+
+.devhub-editor-tree-label {
+  display: flex;
+  min-width: 0;
+  text-autospace: no-autospace;
+}
+
+/* How git has the file (`page/gitMarks.ts`), a folder by what is in it, in
+   the roles its lines' marks have. The word is the row's tooltip's. */
+.devhub-editor-tree-row:is(
+    [data-git="changed"],
+    [data-git="renamed"],
+    [data-git="deleted"]
+  )
+  .devhub-editor-tree-label {
+  color: var(--devhub-editor-role-changed);
+}
+
+.devhub-editor-tree-row:is([data-git="added"], [data-git="untracked"])
+  .devhub-editor-tree-label {
+  color: var(--devhub-editor-role-added);
+}
+
+.devhub-editor-tree-row[data-git="conflict"] .devhub-editor-tree-label {
+  color: var(--severity-error);
+}
+
+.devhub-editor-tree-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--secondary);
+}

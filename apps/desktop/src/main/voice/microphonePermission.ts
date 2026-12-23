@@ -15,6 +15,7 @@
  * (`main/browser/pagePolicy.ts`), whose handlers are not these.
  */
 
+import type { CheckHandler, RequestHandler } from "../shell/systemHandoff.js";
 import type { Session, WebContents } from "electron";
 
 import { SHELL_ORIGIN } from "../shell/shellPageProtocol.js";
@@ -60,9 +61,6 @@ export function allowsAgentsMicrophoneCheck(
 	if (requestingOrigin !== SHELL_ORIGIN) return false;
 	return isAgentsPage(details.requestingUrl ?? pageUrl);
 }
-
-type RequestHandler = Parameters<Session["setPermissionRequestHandler"]>[0];
-type CheckHandler = Parameters<Session["setPermissionCheckHandler"]>[0];
 
 type PermissionSetters = Pick<
 	Session,

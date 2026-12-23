@@ -6,9 +6,12 @@
  * descending priority (`priorityOrder`). Nothing else orders them.
  */
 
+import type { TaskId } from "./orchestrationIds.js";
+import { Refusal } from "./refusal.js";
+
 /** A task as priority reads it. */
 export interface Prioritized {
-  readonly id: number;
+  readonly id: TaskId;
   readonly priority?: number;
   readonly done?: unknown;
 }
@@ -20,7 +23,7 @@ export type PriorityPlace =
   | { readonly after: number };
 
 /** A refusal about priority, said to the caller as it is. */
-export class PriorityError extends Error {}
+export class PriorityError extends Refusal {}
 
 /** `3`, `2.5`: a priority as it is shown and typed. */
 export function priorityWords(value: number): string {
@@ -31,7 +34,7 @@ export function priorityWords(value: number): string {
  * The open tasks' ids, highest priority first. A task without one goes
  * last, by id; equal ones (never stored) by id.
  */
-export function priorityOrder(tasks: readonly Prioritized[]): number[] {
+export function priorityOrder(tasks: readonly Prioritized[]): TaskId[] {
   return tasks
     .filter((one) => one.done === undefined)
     .sort(
@@ -102,7 +105,7 @@ export function resolvePriority(
       const above = between(value, others[at + 1]);
       const below = between(others[at - 1], value);
       throw new PriorityError(
-        `priority ${priorityWords(value)} is %${String(holder.id)}'s: priorities are unique among open tasks. Free next to it: ${priorityWords(above)} (just above %${String(holder.id)}) or ${priorityWords(below)} (just below), or 'task priority ${id === undefined ? "<t>" : String(id)} --before ${String(holder.id)}' / '--after ${String(holder.id)}'.`,
+        `priority ${priorityWords(value)} is %${String(holder.id)}'s: priorities are unique among open tasks. Free next to it: ${priorityWords(above)} (just above %${String(holder.id)}) or ${priorityWords(below)} (just below), or 'task new … --priority-before ${String(holder.id)}' / 'task new … --priority-after ${String(holder.id)}'.`,
       );
     }
     return value;

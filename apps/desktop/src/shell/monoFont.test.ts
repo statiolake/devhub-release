@@ -15,15 +15,17 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AppAppearance } from "../ipc/appShell";
-import { defaultAppearance } from "../model/config";
+import type { AppAppearanceWire } from "../ipc/appShell";
+import { APPEARANCE } from "../model/configTables/appearance";
 import { applyMonoFont, applyMonoLeading, installMonoFont } from "./appearance";
 import { measureFont } from "./grid/painter";
 import { terminalFontStack } from "./terminal/theme";
+import { isTestSupport } from "../model/testSupport.testKit";
+import { readSheet } from "../../test/sheet";
 
 // Vitest runs from the package root, and the stylesheets are files, not
 // modules a test can import.
-const read = (path: string): string => readFileSync(path, "utf8");
+const read = (path: string): string => readSheet(path);
 
 function sources(directory: string, extensions: readonly string[]): string[] {
   return readdirSync(directory).flatMap((name) => {
@@ -38,34 +40,31 @@ function sources(directory: string, extensions: readonly string[]): string[] {
 const mono = () =>
   document.documentElement.style.getPropertyValue("--font-mono");
 
-function appearance(
-  sequence: number,
-  family: string,
-  lineHeight = 1,
-): AppAppearance {
+function appearance(family: string, lineHeight = 1): AppAppearanceWire {
   return {
-    sequence,
     terminalFontFamily: family,
     terminalFontSize: 13,
     terminalLineHeight: lineHeight,
-  } as AppAppearance;
+  } as AppAppearanceWire;
 }
 
 const leading = () =>
   document.documentElement.style.getPropertyValue("--leading-code");
 
 /** A page's bridge with the appearance on it, pushed by hand. */
-function stubBridge(initial: AppAppearance) {
-  const listeners = new Set<(next: AppAppearance) => void>();
+function stubBridge(initial: AppAppearanceWire) {
+  const listeners = new Set<(next: AppAppearanceWire) => void>();
   window.devhub = {
-    getAppearance: () => Promise.resolve(initial),
-    onAppearance: (listener: (next: AppAppearance) => void) => {
+    onAppearance: (listener: (next: AppAppearanceWire) => void) => {
       listeners.add(listener);
+      queueMicrotask(() => {
+        if (listeners.has(listener)) listener(initial);
+      });
       return () => listeners.delete(listener);
     },
   };
   return {
-    push: (next: AppAppearance) => {
+    push: (next: AppAppearanceWire) => {
       for (const listener of listeners) listener(next);
     },
     listening: () => listeners.size,
@@ -85,16 +84,12 @@ describe("the monospace family", () => {
   });
 
   it("is read from the appearance and follows every change to it", async () => {
-    const bridge = stubBridge(appearance(1, "Example Mono"));
+    const bridge = stubBridge(appearance("Example Mono"));
     const dispose = installMonoFont(document);
 
     await expect.poll(mono).toBe(terminalFontStack("Example Mono"));
 
-    bridge.push(appearance(2, "Other Mono"));
-    expect(mono()).toBe(terminalFontStack("Other Mono"));
-
-    // An answer older than one already applied does not undo it.
-    bridge.push(appearance(1, "Example Mono"));
+    bridge.push(appearance("Other Mono"));
     expect(mono()).toBe(terminalFontStack("Other Mono"));
 
     dispose();
@@ -117,14 +112,14 @@ describe("the monospace family", () => {
     const tokens = read("src/shell/styles/tokens.css");
     const declared = /\n\s*--font-mono:\s*([^;]+);/.exec(tokens)?.[1];
     expect(declared).toBe(
-      terminalFontStack(defaultAppearance().terminalFontFamily),
+      terminalFontStack(APPEARANCE.keys.terminal_font_family.default),
     );
   });
 
   it("is the only monospace family any DevHub stylesheet names", () => {
     for (const path of sources("src", [".css"])) {
       // Declarations, not the prose around them.
-      const css = read(path).replace(/\/\*[\s\S]*?\*\//g, "");
+      const css = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
       for (const [, value] of css.matchAll(/font-family:\s*([^;]+);/g)) {
         const family = value.replace(/\s+/g, " ").trim();
         expect(
@@ -147,13 +142,13 @@ describe("the monospace family", () => {
     for (const path of sources("src/shell", [".tsx"]).concat(
       sources("src/settings", [".tsx"]),
     )) {
-      if (path.endsWith(".test.tsx")) continue;
+      if (isTestSupport(path)) continue;
       expect(read(path), path).not.toMatch(/fontFamily\s*:/);
     }
   });
 });
 
-describe("the monospace line height (#313)", () => {
+describe("the monospace line height", () => {
   it("is the terminal's row as a multiple of its size, from terminal_line_height", () => {
     applyMonoLeading(document.documentElement, {
       family: "Example Mono",
@@ -175,11 +170,11 @@ describe("the monospace line height (#313)", () => {
   });
 
   it("is read from the appearance and follows every change to it", async () => {
-    const bridge = stubBridge(appearance(1, "Example Mono", 1));
+    const bridge = stubBridge(appearance("Example Mono", 1));
     const dispose = installMonoFont(document);
     await expect.poll(leading).not.toBe("");
     const before = Number(leading());
-    bridge.push(appearance(2, "Example Mono", 1.6));
+    bridge.push(appearance("Example Mono", 1.6));
     expect(Number(leading())).toBeGreaterThan(before);
     dispose();
   });
@@ -194,11 +189,20 @@ describe("the monospace line height (#313)", () => {
       /\/\*[\s\S]*?\*\//g,
       "",
     );
+    // A `pre` has the face from `tokens.css` and says only its line.
+    const blocks = new Set([
+      ".conversation-code pre, .conversation-json, .conversation-output, .conversation-request-command",
+      ".conversation-command-output",
+      ".conversation-workflow-agent-result",
+    ]);
     for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (!/font-family:\s*var\(--font-mono\)/.test(body!)) continue;
+      const name = selector!.replace(/\s+/g, " ").trim();
+      if (blocks.delete(name)) expect(body, name).toMatch(/line-height:/);
+      else if (!/font-family:\s*var\(--font-mono\)/.test(body!)) continue;
       const height = /line-height:\s*([^;]+);/.exec(body!)?.[1];
       if (height === undefined) continue;
-      expect(height, selector!.trim()).toBe("var(--leading-code)");
+      expect(height, name).toBe("var(--leading-code)");
     }
+    expect([...blocks]).toEqual([]);
   });
 });

@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-
 import {
 	listedEnvironmentNames,
 	serverEnvironmentSource,
 	sessionEnvironmentSource,
-	tmuxConfigWord,
-} from "./tmux.js";
+} from "./serverEnvironment.js";
 
 describe("listedEnvironmentNames", () => {
 	it("reads each variable's name, those marked for removal included", () => {
@@ -21,22 +19,6 @@ describe("listedEnvironmentNames", () => {
 				].join("\n"),
 			),
 		).toEqual(["HOME", "PATH", "GONE", "EMPTY", "WITH_EQUALS"]);
-	});
-});
-
-describe("tmuxConfigWord", () => {
-	// What tmux reads back from each was checked against tmux itself: a
-	// pane started after `source-file` of these held the value byte for byte.
-	it("quotes a word so tmux expands nothing in it", () => {
-		expect(tmuxConfigWord("$HOME ~/x #{pane_id} ; {")).toBe(
-			"'$HOME ~/x #{pane_id} ; {'",
-		);
-		expect(tmuxConfigWord("")).toBe("''");
-	});
-
-	it("writes a quote and a backslash outside the quotes", () => {
-		expect(tmuxConfigWord("it's")).toBe("'it'\\''s'");
-		expect(tmuxConfigWord("a\\\nb")).toBe("'a'\\\\'\nb'");
 	});
 });
 

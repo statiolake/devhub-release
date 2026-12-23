@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentId, workspaceId } from "../../model/domain.js";
+import { agentId } from "../../model/ids.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import {
 	operationId,
@@ -8,13 +8,14 @@ import {
 	type ProviderEvent,
 } from "../../model/intents.js";
 import {
-	agentRefusal,
 	errorWire,
 	errorWireAt,
 	NamedFailure,
 	withDetail,
-} from "../../model/wire.js";
+} from "../../model/failure.js";
+import { agentRefusal } from "../../model/wire.js";
 import { completionRefusal } from "./completionRefusal.js";
+import { bothRead } from "../../model/refusal.js";
 
 const token = operationToken(
 	operationId("550e8400-e29b-41d4-a716-000000000001"),
@@ -35,12 +36,15 @@ const failed: ProviderEvent = {
 const launched: ProviderEvent = {
 	type: "agent_launch_completed",
 	token,
-	workspaceId: workspaceId("550e8400-e29b-41d4-a716-000000000002"),
 	agentId: agentId("550e8400-e29b-41d4-a716-000000000003"),
-	result: { kind: "failed", code: "tmux_command_failed", detail: "no tmux" },
+	result: {
+		kind: "failed",
+		code: "tmux_command_failed",
+		reason: bothRead("no tmux"),
+	},
 };
 
-const launchRefusal = agentRefusal("tmux_command_failed", "no tmux");
+const launchRefusal = agentRefusal("tmux_command_failed", bothRead("no tmux"));
 
 function rejectionWire(refusal: ReturnType<typeof completionRefusal>) {
 	if (refusal.kind !== "answer") throw new Error("expected an answer");
@@ -61,6 +65,26 @@ describe("a completion the coordinator refused", () => {
 		const drawn = errorWire(launchRefusal);
 		expect(refusal).toMatchObject({ kind: "answer", publish: drawn });
 		expect(rejectionWire(refusal)).toEqual({ ...drawn, reported: true });
+	});
+
+	it("is not drawn again when the coordinator says it is said already", () => {
+		const said = { ...errorWire(launchRefusal), reported: true as const };
+		const refusal = completionRefusal(launched, new NamedFailure(said));
+		expect(refusal).not.toHaveProperty("publish");
+		expect(rejectionWire(refusal)).toEqual(said);
+	});
+
+	it("is whoever asked for the worktree's to say, in the words it was refused in", () => {
+		const refused = {
+			type: "workspace_path_unresolved",
+			token,
+			failure: errorWire(launchRefusal),
+			reason: "not to be had",
+		} as const;
+		expect(
+			completionRefusal({ ...refused, askerSays: true }, launchRefusal),
+		).toEqual({ kind: "answer", rejection: launchRefusal });
+		expect(completionRefusal(refused, launchRefusal)).toHaveProperty("publish");
 	});
 
 	it("is only refused, undrawn, when it answers an operation something newer settled", () => {

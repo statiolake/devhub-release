@@ -16,6 +16,7 @@ import unittest
 from darwin_bundle import (
 	APP_NAME,
 	BUNDLE_IDENTIFIER,
+	COPYRIGHT,
 	DOCUMENT_EXTENSIONS,
 	ICON_FILE,
 	MICROPHONE_USAGE,
@@ -52,6 +53,13 @@ class Identity(unittest.TestCase):
 	def test_is_devhubs(self) -> None:
 		self.assertEqual(APP_NAME, "DevHub")
 		self.assertEqual(BUNDLE_IDENTIFIER, "net.statiolake.devhub")
+
+	def test_names_licenses_holder(self) -> None:
+		from pathlib import Path
+
+		license_text = (Path(__file__).resolve().parent.parent / "LICENSE").read_text()
+		holder = next(line for line in license_text.splitlines() if line.startswith("Copyright "))
+		self.assertEqual(COPYRIGHT, f"{holder}. MIT licensed.")
 
 	def test_asks_for_the_microphone_in_devhubs_words(self) -> None:
 		self.assertIn("DevHub", MICROPHONE_USAGE)

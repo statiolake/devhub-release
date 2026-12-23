@@ -1,15 +1,28 @@
 # Contributing to DevHub
 
-DevHub is being built as a local-first personal application. Changes should
-preserve the domain model and the ownership seams in the design records before
-adding convenience code around an existing implementation.
+DevHub is a local-first personal application. A change keeps to the domain
+model and to who owns what, as the documents say them, before it adds
+convenience around an existing implementation.
 
 ## Before changing code
 
-Read [`README.md`](README.md) for the product shape.
-Rust owns application state and decisions; frontend code consumes immutable
-snapshots and sends narrow intents through adapters. Provider details do not
-cross into product-domain types.
+Read [`README.md`](README.md) for the product's shape, then
+[`docs/README.md`](docs/README.md): it says what to read first and which
+document covers the part you are changing. A document says what is; why it is
+so is in the decision records (`docs/decisions/`), which are only added to.
+A change that makes a document untrue corrects it in the same commit.
+
+- **Main owns the state and the decisions** (`apps/desktop/src/main`, with the
+  pure rules in `src/model`). A page draws the snapshots it is sent and asks
+  for what the person wants (`src/ipc`); it decides nothing of its own.
+- **`src/model` imports nothing above it**, and a CLI's own protocol stays in
+  its adapter (`src/main/agent/conversation`): no vendor's word reaches the
+  model's types.
+- **One thing, one mechanism.** Before adding a control, a list, a store or a
+  setting's reader, look for the one there is
+  ([`docs/design/primitives.md`](docs/design/primitives.md) for what is drawn).
+  This and the rest of how DevHub is designed is [`CLAUDE.md`](CLAUDE.md),
+  "Design principles".
 
 ## Local checks
 
@@ -26,42 +39,27 @@ git diff --check
 Run focused commands while iterating, e.g. `CI=true pnpm --filter
 @devhub/desktop test`.
 
-The app build builds DevHub's own tmux, bash and OpenSSH for every target
-the app carries (`scripts/build_tools.py`), and keeps them in
-`~/.cache/devhub/tools` under the key of their inputs, so only the first
-build, and the first after a change to them, takes minutes. This machine's
-are built natively; a Linux target of another architecture is built in
+The app build builds DevHub's own tmux and bash for every target the app
+carries, and OpenSSH for this machine (`scripts/build_tools.py`), and keeps
+them in `~/.cache/devhub/tools` under the key of what is run to build them, so
+only the first build, and the first after a change to them, takes minutes.
+This machine's are built natively; a Linux target of another architecture is built in
 Docker, so a Mac needs Docker Desktop, and Linux needs `musl-tools`,
 `build-essential`, `patch`, `libkrb5-dev`, `bison` and `pkg-config` (plus
 Docker, able to run the other architecture, for its tools). See [docs/bundled-binaries.md](docs/bundled-binaries.md).
 
 `pnpm test:local` (`scripts/test-local.sh`) runs everything CI runs, on this
-machine — Linux included: fmt, lint, every typecheck, vitest, `test:pty`
-under DevHub's own Electron, the script tests and the app smoke test (on an
-Xvfb display of its own on Linux, `scripts/with-xvfb.sh`, against the packaged layout `package-nightly.py
---layout-only` writes, since the bundle itself is macOS-only). Its first
-stage installs what the tests need (system packages, the test user, tmux,
-`pnpm install`, npm's Electron, the desktop build) and is quick once done.
-Name stages to run only those (`scripts/test-local.sh vitest pty`;
-`--help` lists them). A bare run runs every stage, in about 3.5 minutes on 4
-CPUs: the source checks side by side, then vitest (in one process per CPU,
-each a share of the files balanced by their last times;
-`DEVHUB_TEST_WORKERS` sets how many), the Electron suites and the app side
-by side, then, each on its own, the latency guard (the `latency` stage, the
-last of `test:pty`, `apps/desktop/test/latency`: its bounds are a quiet
-machine's, and beside the suites its pace fell under them) and quitting the
-app while it is busy (the `quit` stage, `apps/desktop/test/app/quit-fuzz.mjs`); a step whose inputs have not changed (the install, the desktop
-build) is skipped. It uses every core, so on a machine several agents share,
-run it under the lock they share. While iterating, `scripts/test-local.sh
---changed` checks only what a change reaches, in well under a minute for a
-change to a few modules: fmt and lint on the changed files, the typecheck,
-and the vitest files that import them (`apps/desktop/scripts/related-tests.mjs`),
-against where the branch left `origin/main` (or `--changed <base>`). It runs
-no Electron suite and no app: run the full suite before pushing. Under root the test stages run as an
+machine, Linux included, in minutes. `scripts/test-local.sh --help` is the list
+of its stages, what each runs and how a run is made short. Name stages to run
+only those (`scripts/test-local.sh vitest pty`); the first, `provision`,
+installs what the tests need and is quick once done. A run uses every core, so
+on a machine several agents share, run it under the lock they share. While
+iterating, `scripts/test-local.sh --changed` checks only what a change reaches,
+without the Electron suites and the app. Under root the test stages run as an
 unprivileged `devhub-test` user, so tests that rely on a permission being
 refused behave as on CI. Iterate with it. This repository runs no CI; the
 public mirror runs it once a day on its snapshot of `main`, as a check whose
-failures are fixed here (docs/ci.md).
+failures are fixed here ([docs/ci.md](docs/ci.md)).
 
 The fmt stage checks the Markdown too: everything under `docs/` and the
 three files at the root are prettier's (`fmt:check` in
@@ -72,9 +70,14 @@ Orchestrator spec's kinds, verdicts, decoys and verbs:
 formatter leaves it as rendered; write it from the renderer, never by hand.
 The design book's pages (`docs/design/book`) are not formatted.
 
-Types are checked with `tsgo` (pinned `@typescript/native-preview`); if its
-result looks wrong, compare with `pnpm --filter @devhub/desktop run
-typecheck:tsc` before changing code.
+A test that hands a class a part it does not have whole makes it with
+`fakeOf` (`apps/desktop/src/model/fake.testKit.ts`), never with a cast: what
+the test does not answer is then refused by name.
+
+Types are checked with TypeScript 7 (`typescript-native`, README.md), every
+program at once. One alone: `pnpm --filter @devhub/desktop run
+typecheck:shell` (or `main`, `extension-host`, `ui-runner`, `preload`,
+`test`).
 
 Do not claim hosted CI, macOS artifact generation, signing, or release status
 from a local run. Hosted CI runs on the public mirror only:
@@ -102,5 +105,5 @@ case-only change in two steps, since a one-step `git mv` is a no-op on macOS:
 ## Change boundaries
 
 Keep one coherent change per local commit and include its tests and design
-record updates. Do not commit build output, Cargo targets, package-manager
-stores, generated Tauri caches, or release artifacts.
+record updates. Do not commit build output, package-manager stores,
+the tools cache, or release artifacts.

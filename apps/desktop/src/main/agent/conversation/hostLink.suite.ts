@@ -3,7 +3,7 @@
  *
  * The host here is started as a plain process group rather than a tmux
  * session, because what is under test is the host's files and the link's
- * reading of them; tmux adds nothing to either. (`tmux.real.test.ts` runs the
+ * reading of them; tmux adds nothing to either. (`agentHosts.real.test.ts` runs the
  * same host as an Agent session, for the part tmux does add: Stop.) A tmux
  * kill is a SIGHUP to the pane's process group, and that is what `hangUp`
  * sends.
@@ -15,6 +15,10 @@
  * `container.test.ts` run it through the fake ssh and the fake docker, whose
  * "machine" is this one, so the host process and its files are the same and
  * only the transport differs.
+ *
+ * What a conversation counts on of any host is a list of its own, which the
+ * fakes run too (`conversationHost.suite.ts`); here is what only the real one
+ * has: its scripts, its processes and its files.
  *
  * A suite, not a test file: vitest does not collect it, and
  * `hostLink.test.ts` runs its local instance. Were it a test file, importing
@@ -33,6 +37,7 @@ import {
 	spawnHostGroup,
 } from "./hostGroups.testKit.js";
 import {
+	appendFileSync,
 	chmodSync,
 	existsSync,
 	mkdirSync,
@@ -50,7 +55,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import { agentStateDirectory, hostSessionCommand } from "./hostCommand.js";
-import { HostLink, HostLinkFailure, type JournalLine } from "./hostLink.js";
+import { hostOn } from "./conversationHost.js";
+import { describeConversationHost } from "./conversationHost.suite.js";
+import { HostLink, type JournalLine } from "./hostLink.js";
+import { HostLinkFailure } from "./hostFailure.js";
+import { overOf } from "./hostOver.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import type { SecretLocations } from "../../secrets/secretLaunch.js";
 
@@ -213,8 +222,54 @@ async function failureOf(work: Promise<unknown>): Promise<HostLinkFailure> {
 	return outcome;
 }
 
+/**
+ * What follows the journal of `directory` is killed from outside: its `tail`,
+ * whose argv is the one that names that journal after `-f`.
+ */
+function loseStream(directory: string): void {
+	spawn("pkill", ["-f", `tail -c \\+[0-9]+ -f ${directory}/out`], {
+		stdio: "ignore",
+	});
+}
+
 /** Every behaviour of the link, on whichever machine `make` is. */
 export function describeHostLink(name: string, make: () => Runtime): void {
+	describeConversationHost(name, async () => {
+		const directory = stateDirectory();
+		// It reads what it is written and says nothing: each line is the case's.
+		const cli = {
+			file: "/bin/sh",
+			args: ["-c", "while IFS= read -r line; do :; done"],
+		};
+		let host = startHost(directory, [cli.file, ...cli.args]);
+		const link = new HostLink(make(), directory, TEST_POLL);
+		const until = async (done: () => boolean | Promise<boolean>) => {
+			const last = Date.now() + 10_000;
+			while (!(await done())) {
+				if (Date.now() > last) throw new Error("it did not come to it");
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		};
+		const started = () => until(() => existsSync(join(directory, "cli")));
+		await started();
+		return {
+			host: hostOn(
+				link,
+				() => ({ ...cli, env: {} }),
+				async (_, mark) => {
+					await link.beginReplacement(mark);
+					host = startHost(directory, [cli.file, ...cli.args]);
+				},
+			),
+			print: (line) => appendFileSync(join(directory, "out"), `${line}\n`),
+			end: async () => {
+				hangUp(host);
+				await until(async () => (await link.ending()) !== undefined);
+			},
+			lose: () => loseStream(directory),
+		};
+	});
+
 	describe(`the Agent host and its link (${name})`, () => {
 		it("delivers the agent's lines as they are written, and takes a line to it", async () => {
 			const directory = stateDirectory();
@@ -240,7 +295,11 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			cancel.cancel();
 			expect(await lines.next()).toEqual({ done: true, value: undefined });
 			expect(await link.sentLog()).toEqual([
-				{ afterOffset: 0, line: '{"say":"日本語も一行"}' },
+				{
+					afterOffset: 0,
+					at: expect.any(Number),
+					line: '{"say":"日本語も一行"}',
+				},
 			]);
 			// How far a DevHub attaching again replays: the journal's length.
 			expect(await link.journalSize()).toBe(echo?.offset);
@@ -343,8 +402,8 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const rest = await readAll(lines);
 			expect(rest.map((each) => each.line)).toEqual(['{"mark":"here"}']);
 			const ending = await link.ending();
-			expect(ending.stderrTail).toContain("K を渡すファイル");
-			expect(ending.stderrTail).toContain(
+			expect(ending?.stderrTail).toContain("K を渡すファイル");
+			expect(ending?.stderrTail).toContain(
 				"(ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした",
 			);
 			expect(existsSync(key)).toBe(false);
@@ -393,68 +452,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(mode(directory)).toBe(0o700);
 			for (const name of ["out", "err", "in.log"])
 				expect(mode(join(directory, name))).toBe(0o600);
-		}, 20_000);
-
-		it("says it follows from an offset once tail has given the newline before it, before any new line", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const firstCancel = new CancellationToken();
-			let fromTheTop = 0;
-			const first = await readUntil(
-				link.lines(0, firstCancel, () => (fromTheTop += 1)),
-				(seen) => seen.length === 1,
-			);
-			firstCancel.cancel();
-			// From 0 there is no byte before: the first line says it instead.
-			expect(fromTheTop).toBe(0);
-
-			const cancel = new CancellationToken();
-			let followed = 0;
-			const lines = link.lines(first[0]!.offset, cancel, () => (followed += 1));
-			const next = lines.next();
-			const until = Date.now() + 10_000;
-			while (followed === 0 && Date.now() < until)
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			expect(followed).toBe(1);
-			// The newline is not a line: the next one is what the agent says next.
-			await link.write('{"after":"follow"}', first[0]!.offset);
-			expect((await next).value?.line).toBe('{"echo":{"after":"follow"}}');
-			cancel.cancel();
-			await lines.return(undefined);
-		}, 20_000);
-
-		it("reads an over host's journal to its end without saying it follows it", async () => {
-			const directory = stateDirectory();
-			startHost(directory);
-			const link = new HostLink(make(), directory, TEST_POLL);
-			const firstCancel = new CancellationToken();
-			const first = await readUntil(
-				link.lines(0, firstCancel),
-				(seen) => seen.length === 1,
-			);
-			firstCancel.cancel();
-			await link.write('{"before":"exit"}', first[0]!.offset);
-			await link.write('{"fake":"exit","code":3}', first[0]!.offset);
-			const until = Date.now() + 10_000;
-			while (
-				(await link.ending().then(
-					() => false,
-					() => true,
-				)) &&
-				Date.now() < until
-			)
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			let followed = 0;
-			const rest = await readAll(
-				link.lines(first[0]!.offset, new CancellationToken(), () => {
-					followed += 1;
-				}),
-			);
-			expect(rest.map((entry) => entry.line)).toEqual([
-				'{"echo":{"before":"exit"}}',
-			]);
-			expect(followed).toBe(0);
 		}, 20_000);
 
 		it("fails visibly on an offset that is not where a line ends", async () => {
@@ -753,7 +750,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(again?.line).toBe('{"mark":"in place"}');
 		}, 30_000);
 
-		it("keeps the environment it was started with on a restart in place, and a host started in its place runs the next CLI under another (statiolake/project-items#331)", async () => {
+		it("keeps the environment it was started with on a restart in place, and a host started in its place runs the next CLI under another", async () => {
 			const directory = stateDirectory();
 			const seen = join(directory, "profile.seen");
 			// A CLI that writes down the profile its environment is, then is
@@ -779,9 +776,8 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			await readUntil(lines, (got) => got.length === 1);
 			expect(readFileSync(seen, "utf8")).toBe("old");
 			// In place, the new profile's variables do not reach the CLI.
-			await link.restart({ ...cli, env: { DEVHUB_TEST_PROFILE: "new" } }, [
-				'{"mark":"in place"}',
-			]);
+			const switched = { ...cli, env: { DEVHUB_TEST_PROFILE: "new" } };
+			await link.restart(switched, ['{"mark":"in place"}']);
 			await readUntil(lines, (got) => got.length === 2);
 			expect(readFileSync(seen, "utf8")).toBe("old");
 			// A host started in the place of this running one does.
@@ -891,6 +887,98 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(failure.message).toContain("there is no CLI to start again");
 		}, 20_000);
 
+		it("says in the journal, once, that a host is over and how it ended, and starts another in its place on the same journal", async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			const [hello] = await readUntil(lines, (seen) => seen.length === 1);
+			expect(await link.over(false)).toBe("running");
+			// Cut short in the middle of a line, as a program that is killed is.
+			await link.write('{"fake":"partial"}', 0);
+			await readAll(lines);
+
+			expect(await link.over(false)).toBe("said");
+			expect(await link.over(false)).toBe("known");
+			const said = await readAll(
+				link.lines(hello!.offset, new CancellationToken()),
+			);
+			expect(said.map((each) => overOf(each.line))).toEqual([
+				undefined,
+				expect.objectContaining({ kind: "exited", code: 9 }),
+			]);
+			expect(said[0]?.line).toBe('{"cut":');
+
+			// A start that came to nothing is said again.
+			expect(await link.over(true)).toBe("said");
+			const from = await link.journalSize();
+
+			expect(await link.beginReplacement(['{"mark":"woken"}'])).toBe("over");
+			// On its way: nobody calls it over, and nobody else starts one.
+			expect(await link.over(false)).toBe("running");
+			expect(
+				(await failureOf(link.beginReplacement(["{}"]))).message,
+			).toContain("already being replaced");
+			// Unless the machine went down before one came.
+			const replacing = join(directory, "replacing");
+			const long = new Date(Date.now() - 10 * 60_000);
+			utimesSync(replacing, long, long);
+			expect(await link.over(false)).toBe("known");
+			expect(await link.beginReplacement(['{"mark":"woken"}'])).toBe("over");
+			startHost(directory);
+			const woken = link.lines(from, new CancellationToken());
+			const [mark, again] = await readUntil(woken, (seen) => seen.length === 2);
+			expect(mark?.line).toBe('{"mark":"woken"}');
+			expect(again?.line).toBe('{"type":"hello","argc":0}');
+			await link.write('{"still":"here"}', 0);
+			const [echo] = await readUntil(woken, (seen) => seen.length === 1);
+			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
+			await woken.return(undefined);
+		}, 30_000);
+
+		it("stops a CLI that outlived its host before another is started in the host's place", async () => {
+			const directory = stateDirectory();
+			startHost(directory, [
+				"/bin/sh",
+				"-c",
+				`trap "" HUP TERM; echo '{"hello":"stubborn"}'; while :; do sleep 1; done`,
+			]);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			const cli = identifyFromFile(join(directory, "cli"));
+			const host = identifyFromFile(join(directory, "pid"));
+			process.kill(host?.pid ?? 0, "SIGKILL");
+			await readAll(lines);
+			expect(isRunning(cli)).toBe(true);
+			expect(await link.beginReplacement(['{"mark":"next"}'])).toBe("over");
+			startHost(directory);
+			const next = link.lines(
+				Buffer.byteLength('{"hello":"stubborn"}\n'),
+				new CancellationToken(),
+			);
+			const [mark] = await readUntil(next, (got) => got.length === 1);
+			expect(mark?.line).toBe('{"mark":"next"}');
+			expect(isRunning(cli)).toBe(false);
+			await next.return(undefined);
+		}, 30_000);
+
+		it("calls a host that never came to write anything over once it had the time to start, and starting until then", async () => {
+			const directory = stateDirectory();
+			const link = new HostLink(make(), directory, TEST_POLL);
+			expect(await link.ending()).toBeUndefined();
+			expect(await link.over(false)).toBe("running");
+			const long = new Date(Date.now() - 10 * 60_000);
+			utimesSync(directory, long, long);
+			expect(await link.ending()).toMatchObject({ kind: "vanished" });
+			expect(await link.over(false)).toBe("said");
+			const [said, ...more] = await readAll(
+				link.lines(0, new CancellationToken()),
+			);
+			expect(more).toEqual([]);
+			expect(overOf(said!.line)).toMatchObject({ kind: "vanished" });
+		}, 20_000);
+
 		it("ends the journal when the agent exits, and says with what and why", async () => {
 			const directory = stateDirectory();
 			startHost(directory);
@@ -906,7 +994,45 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			]);
 			const ending = await link.ending();
 			expect(ending).toMatchObject({ kind: "exited", code: 3 });
-			expect(ending.stderrTail).toContain("fake-agent: exiting with 3");
+			expect(ending?.stderrTail).toContain("fake-agent: exiting with 3");
+		}, 20_000);
+
+		it("ends with what the last start wrote, and nothing of the starts DevHub stopped before it", async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			// Stopped and started again under the same host.
+			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
+				'{"mark":"again"}',
+			]);
+			await readUntil(lines, (seen) => seen.length === 2);
+			await link.restart(
+				{ file: "/bin/sh", args: ["-c", "echo first reason >&2; exit 4"] },
+				['{"mark":"fails"}'],
+			);
+			await readAll(lines);
+			expect(await link.ending()).toEqual({
+				kind: "exited",
+				code: 4,
+				stderrTail: "first reason\n",
+			});
+			// And under a host in that one's place.
+			await link.over(false);
+			const from = await link.journalSize();
+			expect(await link.beginReplacement(['{"mark":"woken"}'])).toBe("over");
+			startHost(directory, [
+				"/bin/sh",
+				"-c",
+				"echo broken install >&2; exit 1",
+			]);
+			await readAll(link.lines(from, new CancellationToken()));
+			expect(await link.ending()).toEqual({
+				kind: "exited",
+				code: 1,
+				stderrTail: "broken install\n",
+			});
 		}, 20_000);
 
 		it("hands on a last line the agent never finished", async () => {
@@ -932,7 +1058,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (seen) => seen.length === 1);
 
-			expect((await failureOf(link.ending())).code).toBe("host_running");
+			expect(await link.ending()).toBeUndefined();
 			hangUp(host);
 
 			expect(await readAll(lines)).toEqual([]);
@@ -974,8 +1100,10 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			});
 			// Far more than any pipe holds, so the write has to wait for a reader.
 			const failure = await failureOf(link.write("x".repeat(1024 * 1024), 0));
-			expect(failure.code).toBe("write_failed");
-			expect(failure.message).toContain("行を受け取りませんでした");
+			expect(failure.code).toBe("write_unanswered");
+			expect(failure.message).toContain(
+				"行を受け取ったかどうかを答えませんでした",
+			);
 		}, 20_000);
 
 		it("fails visibly when the journal is truncated under it", async () => {
@@ -1023,17 +1151,12 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
-			const [hello] = await readUntil(lines, (seen) => seen.length === 1);
+			await readUntil(lines, (seen) => seen.length === 1);
 
-			// Only this case's `tail`: its argv is the one that names this
-			// directory's journal after `-f`.
-			spawn("pkill", ["-f", `tail -c \\+[0-9]+ -f ${directory}/out`], {
-				stdio: "ignore",
-			});
+			loseStream(directory);
 			const failure = await failureOf(readAll(lines));
 			expect(failure.code).toBe("stream_lost");
 			expect(failure.message).toContain("tail stopped following");
-			expect(failure.offset).toBe(hello?.offset);
 		}, 20_000);
 
 		it("says the host could not start the agent, and why", async () => {
@@ -1043,14 +1166,10 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
 
-			const failure = await failureOf(
-				readAll(link.lines(0, new CancellationToken())),
-			);
-			expect(failure.code).toBe("host_not_started");
-			expect(failure.message).toContain("cannot make the input pipe");
+			expect(await readAll(link.lines(0, new CancellationToken()))).toEqual([]);
 			const ending = await link.ending();
-			expect(ending.kind).toBe("host_failed");
-			expect(ending.stderrTail).toContain(
+			expect(ending?.kind).toBe("host_failed");
+			expect(ending?.stderrTail).toContain(
 				"devhub-agent-host: cannot make the input pipe",
 			);
 		}, 20_000);
@@ -1063,7 +1182,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(await readAll(link.lines(0, new CancellationToken()))).toEqual([]);
 			const ending = await link.ending();
 			expect(ending).toMatchObject({ kind: "exited", code: 127 });
-			expect(ending.stderrTail).toContain("devhub-no-such-agent-cli");
+			expect(ending?.stderrTail).toContain("devhub-no-such-agent-cli");
 		}, 20_000);
 
 		it("fails visibly on a state directory that is not there", async () => {
@@ -1078,27 +1197,23 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect((await failureOf(link.ending())).code).toBe("state_missing");
 		}, 20_000);
 
-		it("keeps each written line with the journal offset it followed, and gives both back", async () => {
+		it("gives the agent the line alone, not what DevHub notes with it", async () => {
 			const directory = stateDirectory();
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
-			const [hello] = await readUntil(lines, (seen) => seen.length === 1);
-
-			await link.write('{"a":"one line"}', 0);
-			await link.write('{"b":"with  spaces "}', hello!.offset);
-			const echoes = await readUntil(lines, (seen) => seen.length === 2);
-
-			// The agent was given the lines alone.
-			expect(echoes.map((each) => each.line)).toEqual([
-				'{"echo":{"a":"one line"}}',
-				'{"echo":{"b":"with  spaces "}}',
-			]);
-			expect(await link.sentLog()).toEqual([
-				{ afterOffset: 0, line: '{"a":"one line"}' },
-				{ afterOffset: hello!.offset, line: '{"b":"with  spaces "}' },
-			]);
+			await link.write('{"b":"with  spaces "}', 12, 2_000);
+			const seen = await readUntil(lines, (so) => so.length === 2);
+			expect(seen[1]?.line).toBe('{"echo":{"b":"with  spaces "}}');
 			await lines.return(undefined);
+		}, 20_000);
+
+		it("reads a line kept without its time", async () => {
+			const directory = stateDirectory();
+			writeFileSync(join(directory, "in.log"), '12 {"fine":1}\n');
+			expect(
+				await new HostLink(make(), directory, TEST_POLL).sentLog(),
+			).toEqual([{ afterOffset: 12, line: '{"fine":1}' }]);
 		}, 20_000);
 
 		it("fails visibly on an input log line with no offset", async () => {

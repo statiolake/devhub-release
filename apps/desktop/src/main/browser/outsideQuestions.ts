@@ -1,11 +1,11 @@
 /**
  * What is known of each link to another app the person is asked about
- * (`BrowserHost.askExternal`): the one place that decides whether asking
+ * (`PageQuestions.askExternal`): the one place that decides whether asking
  * for a URL is a new question.
  *
  * The app opens only from the answer, so the question and the act are one
  * path. What this keeps is why a question would be about something already
- * settled (#201, #229, #370):
+ * settled:
  *
  * - **Waiting**: the URL is being asked now, in some Workspace's pane. Asked
  *   again from anywhere — a second click, the page as well as the link, the

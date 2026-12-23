@@ -1,8 +1,6 @@
 /**
  * The duplicate check of an agent's report (`docs/orchestrator.md`,
- * "困りごと", "One report per defect"; statiolake/project-items#343:
- * 「quick_textでフィルタリングして既に同じ不具合として起票されていそうだったら
- * 断ろう（それがエラーになったら問答無用で出す）」): before `trouble new`
+ * "困りごと", "One report per defect"): before `trouble new`
  * files a report, one `quick_text` step reads it beside the reports open
  * now and says whether it is the same defect as one of them. Same: it is
  * not filed, and its raiser is pointed at that one. Anything else — no
@@ -13,8 +11,12 @@
  * Pure: the question, the answer as read, the report on a failed check.
  */
 
-import { scrubSecrets } from "./describeFailure.js";
+import { type TroubleId } from "./orchestrationIds.js";
+import { dateTime } from "./clockTime.js";
+import { scrubSecrets } from "./secretShapes.js";
 import { injected } from "./injectedTexts.js";
+import type { Reason } from "./refusal.js";
+import type { Trouble } from "./troubles.js";
 
 /** The most open reports the question carries (the newest). */
 export const SAME_CANDIDATES = 30;
@@ -27,7 +29,7 @@ export const SAME_REPORT_CHARS = 3_000;
 
 /** A report as the check reads it. */
 export interface SameCandidate {
-  readonly id: number;
+  readonly id: TroubleId;
   readonly title: string;
   readonly markdown: string;
 }
@@ -76,7 +78,7 @@ export function samePrompt(
 /** What the check's answer says. */
 export type SameVerdict =
   | { readonly kind: "new" }
-  | { readonly kind: "same"; readonly id: number };
+  | { readonly kind: "same"; readonly id: TroubleId };
 
 /**
  * The answer, read strictly: `NONE`, or exactly one candidate's number
@@ -95,42 +97,46 @@ export function sameVerdictOf(
   const named = /^(?:trouble\s*)?(\d+)$/iu.exec(said);
   if (named === null) return undefined;
   const id = Number(named[1]);
-  return candidates.some((one) => one.id === id)
-    ? { kind: "same", id }
-    : undefined;
+  const same = candidates.find((one) => one.id === id);
+  return same && { kind: "same", id: same.id };
 }
 
 /** Why a check gave no verdict. */
 export type SameCheckCause = "no_profile" | "unclear" | "failed";
 
-/** The short title of a cause's report. */
-const SAME_TITLES: Readonly<Record<SameCheckCause, string>> = {
-  no_profile: "quick_text のプロファイルがない",
-  unclear: "quick_text の答えが読めない",
-  failed: "quick_text が失敗した",
+/** A report's short title, by what kept the quick_text prompt from an answer. */
+export const QUICK_TEXT_TITLES: Readonly<Record<SameCheckCause, string>> = {
+  no_profile: "短い問いのプロファイルがない",
+  unclear: "短い問いの答えが読めない",
+  failed: "短い問いが失敗した",
 };
 
 /**
  * The report DevHub raises when the check gave no verdict and the
- * agent's report was filed unchecked: one stands per cause (its key), so
+ * agent's report was filed unchecked: one stands per cause (its condition), so
  * a cause that fails every time (no profile) raises one; while it is
  * open, the checks failing the same way are logged only.
  */
 export function sameCheckReport(
   failure: {
     readonly cause: SameCheckCause;
-    readonly message: string;
+    readonly reason: Reason;
   },
-  report: { readonly id: number; readonly title: string },
+  report: { readonly id: TroubleId; readonly title: string },
   now: number,
-): { readonly key: string; readonly title: string; readonly markdown: string } {
+): Pick<Trouble, "title" | "markdown" | "reason" | "condition"> {
   return {
-    key: `trouble_same ${failure.cause}`,
-    title: `困りごとの重複を確かめられない (${SAME_TITLES[failure.cause]})`,
+    reason: failure.reason,
+    condition: {
+      subject: "devhub",
+      kind: "trouble_same",
+      marks: failure.cause,
+    },
+    title: `困りごとの重複を確かめられない（${QUICK_TEXT_TITLES[failure.cause]}）`,
     markdown: [
-      `DevHub は、困りごと trouble ${String(report.id)}「${report.title}」が開いている困りごとと同じ不具合かを確かめられなかったので、確かめずに上げました。理由: ${failure.message}`,
-      "同じ不具合の困りごとが重ねて上がっているかもしれません。",
-      `- 時刻: ${new Date(now).toISOString()}`,
+      `DevHub は、困りごと trouble ${String(report.id)}「${report.title}」が開いている困りごとと同じものかを確かめられなかったので、確かめずに上げました。理由: ${failure.reason.shown}`,
+      "同じ困りごとが重ねて上がっているかもしれません。",
+      `- 時刻: ${dateTime(now)}`,
       "この困りごとが開いている間は、同じ理由で確かめられなかったものは DevHub のログに残すだけで、困りごとを新しく立てません。理由を取り除いたら閉じてください。",
     ].join("\n\n"),
   };

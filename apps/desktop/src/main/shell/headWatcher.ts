@@ -11,7 +11,9 @@
  * poll behind it. The poll is what makes the watcher safe to be wrong about:
  * an event that never arrives costs a minute of staleness, not a branch name
  * that is wrong forever, and a watcher that could not be armed at all says so
- * rather than quietly becoming a poll nobody knows they are running.
+ * rather than quietly becoming a poll nobody knows they are running. One that
+ * ends is begun again by itself (`runtime/followedFolder.ts`), and is said for
+ * as long as it cannot be.
  *
  * What is watched is the git directory and its `refs/`, not the working tree.
  * `HEAD` and `packed-refs` are direct children of the git directory, `refs/`
@@ -19,7 +21,7 @@
  * file — which is the whole point, because a watcher on the working tree of a
  * repository being built would fire thousands of times for a branch that never
  * changed. Which directory that is, and how it is watched, belong to the
- * checkout's `Runtime` — locally two `fs.watch`es, across a network a poll —
+ * checkout's `Runtime` — locally two followed folders, across a network a poll —
  * because there is no honest local imitation of the remote answer. Everything
  * in this file is above that line: the debounce, the re-arm rule and the
  * record of what could not be watched read the same either way.
@@ -27,7 +29,7 @@
 
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import type { Runtime, Watcher } from "../runtime/runtime.js";
-import { failureText } from "../../model/wire.js";
+import { failureText } from "../../model/failure.js";
 
 /**
  * How long after the last filesystem event the branch is read.
@@ -66,7 +68,10 @@ export interface WatchedRepository {
 	readonly runtime: Runtime;
 }
 
-/** Why one checkout is not being watched, in a sentence a person can read. */
+/**
+ * Why one checkout is not being watched: everything that was said of it, for
+ * the text that goes with the notice (`repositoryStatus.ts`'s diagnostic).
+ */
 export interface WatchFailure {
 	readonly key: string;
 	readonly worktree: string;
@@ -92,13 +97,16 @@ export class HeadWatcher {
 	readonly #armed = new Map<string, Armed>();
 	readonly #failures = new Map<string, WatchFailure>();
 	readonly #onChange: () => void;
+	readonly #onFailures: () => void;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	/** When the burst now being coalesced started, for the ceiling. */
 	#burstStartedAt: number | undefined;
 	#stopped = false;
 
-	constructor(onChange: () => void) {
+	/** `onFailures`: `failures` is no longer what it was, outside of an `arm`. */
+	constructor(onChange: () => void, onFailures: () => void) {
 		this.#onChange = onChange;
+		this.#onFailures = onFailures;
 	}
 
 	/**
@@ -126,6 +134,10 @@ export class HeadWatcher {
 					watcher: await repository.runtime.watchGitDirectory(
 						repository.worktree,
 						() => this.#touched(),
+						(failure) => {
+							this.#troubled(repository, failure);
+							this.#onFailures();
+						},
 					),
 				});
 				activityCounters.record(COUNTER.repositoryHeadWatch);
@@ -133,14 +145,19 @@ export class HeadWatcher {
 				// Not a swallow: a checkout that cannot be watched is exactly what
 				// this class is asked about, and the caller shows it. The safety
 				// poll keeps the branch true meanwhile, a minute at a time.
-				activityCounters.record(COUNTER.repositoryHeadWatchFailed);
-				this.#failures.set(key, {
-					key,
-					worktree: repository.worktree,
-					reason: failureText(error),
-				});
+				this.#troubled(repository, error);
 			}
 		}
+	}
+
+	/** Why `repository` is not followed; `undefined`: it is. */
+	#troubled({ key, worktree }: WatchedRepository, failure: unknown): void {
+		if (failure === undefined) {
+			this.#failures.delete(key);
+			return;
+		}
+		activityCounters.record(COUNTER.repositoryHeadWatchFailed);
+		this.#failures.set(key, { key, worktree, reason: failureText(failure) });
 	}
 
 	/** The checkouts that are not being watched, and why. */

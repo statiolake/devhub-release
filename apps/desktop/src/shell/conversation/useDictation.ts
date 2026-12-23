@@ -49,11 +49,10 @@ import {
   VOICE_MAX_SECONDS,
   VOICE_SAMPLE_RATE,
   type VoiceApi,
-  type VoiceLanguage,
-  type VoiceResult,
   type VoiceSetupStep,
   type VoiceStatus,
 } from "../../ipc/voice";
+import type { VoiceLanguage } from "../../model/voiceInput";
 import {
   concatenate,
   dictationFailure,
@@ -63,6 +62,8 @@ import {
   pcm16,
   StreamingDownsampler,
 } from "./dictation";
+import { failureWords } from "../failure";
+import { whenIdle } from "../whenIdle";
 
 export type DictationPhase =
   /** No recogniser in this build, or no bridge: a press says why. */
@@ -86,7 +87,7 @@ const SEND_EVERY_SECONDS = 0.25;
 /** One press: the session main opens for it, once main has answered. */
 interface Attempt {
   cancelled: boolean;
-  readonly session: Promise<VoiceResult<number>>;
+  readonly session: Promise<number>;
   id: number | undefined;
 }
 
@@ -134,7 +135,7 @@ export interface Dictation {
 }
 
 /** `localStorage`, where the page has one it may use. */
-function storage(): Storage | undefined {
+export function storage(): Storage | undefined {
   try {
     return window.localStorage;
   } catch {
@@ -151,12 +152,6 @@ function painted(): Promise<void> {
     }
     requestAnimationFrame(() => setTimeout(resolve, 0));
   });
-}
-
-function whenIdle(work: () => void): void {
-  if (typeof requestIdleCallback === "function")
-    requestIdleCallback(work, { timeout: 1_000 });
-  else setTimeout(work, 50);
 }
 
 let audioPrimed = false;
@@ -176,12 +171,7 @@ function primeAudio(): void {
       // No audio here: the press says so.
     }
     void navigator.mediaDevices?.enumerateDevices?.().catch(() => undefined);
-  });
-}
-
-/** For tests: the next warm-up primes the page's audio again. */
-export function resetAudioPrimingForTests(): void {
-  audioPrimed = false;
+  }, 1_000);
 }
 
 class MicrophoneTimeout extends Error {
@@ -223,6 +213,19 @@ function openMicrophone(): Promise<MediaStream> {
   });
 }
 
+/**
+ * What main last said of each bridge's voice input: a composer drawn after
+ * another starts from it, and does not show for a moment what it cannot do.
+ */
+const lastStatus = new WeakMap<VoiceApi, VoiceStatus>();
+
+const restingPhase = (status: VoiceStatus): DictationPhase =>
+  status.available
+    ? "idle"
+    : status.step === undefined
+      ? "unavailable"
+      : "setup";
+
 export function useDictation(options: {
   readonly voice: VoiceApi | undefined;
   readonly language: VoiceLanguage;
@@ -233,13 +236,18 @@ export function useDictation(options: {
   readonly reportFailure: (error: unknown) => void;
 }): Dictation {
   const { voice, language } = options;
-  const [phase, setPhase] = useState<DictationPhase>(
-    voice === undefined ? "unavailable" : "idle",
+  const [known] = useState<VoiceStatus>(() =>
+    voice === undefined
+      ? { available: false, reason: "ここでは音声入力は使えません。" }
+      : (lastStatus.get(voice) ?? { available: true }),
   );
+  const [phase, setPhase] = useState<DictationPhase>(restingPhase(known));
   const [reason, setReason] = useState<string | undefined>(
-    voice === undefined ? "ここでは音声入力は使えません。" : undefined,
+    known.available ? undefined : known.reason,
   );
-  const [step, setStep] = useState<VoiceSetupStep | undefined>(undefined);
+  const [step, setStep] = useState<VoiceSetupStep | undefined>(
+    known.available ? undefined : known.step,
+  );
   const [settingUp, setSettingUp] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | undefined>(undefined);
   const [tentative, setTentative] = useState("");
@@ -261,14 +269,15 @@ export function useDictation(options: {
 
   useEffect(() => {
     if (voice === undefined) return;
-    let live = true;
     // A recording under way is left to finish: main answers it.
     const settled = (current: DictationPhase) =>
       current === "idle" || current === "unavailable" || current === "setup";
-    const apply = (status: VoiceStatus) => {
-      if (!live) return;
+    return voice.onStatus((status) => {
+      lastStatus.set(voice, status);
+      setPhase((current) =>
+        settled(current) ? restingPhase(status) : current,
+      );
       if (status.available) {
-        setPhase((current) => (settled(current) ? "idle" : current));
         setReason(undefined);
         setStep(undefined);
         setSettingUp(false);
@@ -276,22 +285,7 @@ export function useDictation(options: {
       }
       setReason(status.reason);
       setStep(status.step);
-      setPhase((current) =>
-        settled(current)
-          ? status.step === undefined
-            ? "unavailable"
-            : "setup"
-          : current,
-      );
-    };
-    const unsubscribe = voice.onStatus(apply);
-    void voice
-      .status()
-      .then(apply, (error: unknown) => latest.current.reportFailure(error));
-    return () => {
-      live = false;
-      unsubscribe();
-    };
+    });
   }, [voice]);
 
   /** A press while voice input is not ready: main asks, enables, downloads. */
@@ -302,14 +296,12 @@ export function useDictation(options: {
       return;
     }
     void voice.setUp().then(
-      (result) => {
-        if (!result.ok) {
-          latest.current.reportFailure(dictationUnavailable(result.reason));
-          return;
-        }
-        if (result.value) setSettingUp(true);
+      (on) => {
+        if (on) setSettingUp(true);
       },
-      (error: unknown) => latest.current.reportFailure(error),
+      (error: unknown) => {
+        latest.current.reportFailure(dictationUnavailable(failureWords(error)));
+      },
     );
   }, [step, voice]);
 
@@ -325,7 +317,7 @@ export function useDictation(options: {
 
   useEffect(() => {
     if (voice === undefined) return;
-    return voice.onUpdate((session, update) => {
+    return voice.onUpdate(({ session, update }) => {
       if (delivery.current?.session !== session) return;
       deliver(session, update.committed);
       setTentative(update.tentative);
@@ -381,25 +373,20 @@ export function useDictation(options: {
     if (done === undefined || voice === undefined) return;
     const given = done.attempt;
     setPhase("transcribing");
-    const ended = async (): Promise<VoiceResult<string> | undefined> => {
-      const begun = await given.session;
+    const ended = async (): Promise<string | undefined> => {
       // Refused, or given up on: said where that was found.
-      if (!begun.ok || given.cancelled) return undefined;
+      const begun = await given.session.catch(() => undefined);
+      if (begun === undefined || given.cancelled) return undefined;
       done.flush();
-      return voice.end(begun.value);
+      return voice.end(begun);
     };
     void ended().then(
-      (result) => {
-        if (result === undefined || given.cancelled) return;
+      (said) => {
+        if (said === undefined || given.cancelled) return;
         if (attempt.current === given) attempt.current = undefined;
         setPhase("idle");
         setTentative("");
-        if (!result.ok) {
-          delivery.current = undefined;
-          fail("transcribe", new Error(result.reason));
-          return;
-        }
-        deliver(given.id!, result.value);
+        deliver(given.id!, said);
         delivery.current = undefined;
       },
       (error: unknown) => {
@@ -407,7 +394,7 @@ export function useDictation(options: {
         setPhase("idle");
         setTentative("");
         delivery.current = undefined;
-        latest.current.reportFailure(error);
+        fail("transcribe", error);
       },
     );
   }, [deliver, fail, release, voice]);
@@ -442,47 +429,47 @@ export function useDictation(options: {
     // Live once main has the session and the recogniser can take audio;
     // until then what the microphone hears is kept.
     void Promise.all([given.session, recogniser]).then(
-      ([begun, warmedUp]) => {
-        if (given.cancelled || !begun.ok) return;
-        if (!warmedUp.ok) {
-          abandon(given);
-          fail("transcribe", new Error(warmedUp.reason));
-          return;
-        }
-        setRecogniserLive(true);
+      () => {
+        if (!given.cancelled) setRecogniserLive(true);
       },
-      () => undefined,
+      (error: unknown) => {
+        if (given.cancelled) return;
+        abandon(given);
+        fail("transcribe", error);
+      },
     );
 
     void given.session.then(
       (begun) => {
         if (given.cancelled) {
-          if (begun.ok) voice.cancel(begun.value);
+          voice.cancel(begun);
           return;
         }
-        if (!begun.ok) {
-          abandon(given);
-          fail("transcribe", new Error(begun.reason));
-          return;
-        }
-        given.id = begun.value;
-        delivery.current = { session: begun.value, delivered: 0 };
+        given.id = begun;
+        delivery.current = { session: begun, delivered: 0 };
         // What was heard while main answered goes now.
         if (recording.current?.attempt === given) recording.current.flush();
       },
       (error: unknown) => {
         if (given.cancelled) return;
         abandon(given);
-        setPhase("idle");
-        latest.current.reportFailure(error);
+        fail("transcribe", error);
       },
     );
 
-    const permission = await voice.requestMicrophone();
-    if (given.cancelled) return;
-    if (!permission.ok) {
+    let permitted: boolean;
+    try {
+      permitted = await voice.requestMicrophone();
+    } catch (error: unknown) {
+      if (given.cancelled) return;
       abandon(given);
-      fail("permission", new Error(permission.reason));
+      fail("transcribe", error);
+      return;
+    }
+    if (given.cancelled) return;
+    if (!permitted) {
+      abandon(given);
+      fail("permission", undefined);
       return;
     }
     const opening = openMicrophone();

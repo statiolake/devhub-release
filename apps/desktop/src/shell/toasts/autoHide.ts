@@ -1,12 +1,13 @@
 /**
  * A toast's time on screen.
  *
- * `general.notice_seconds` after it appears it hides itself (it stays in the
+ * `general.notice_seconds` after it appears, or was last said again, it hides itself (it stays in the
  * notification history; see `main/shell/noticeBoard.ts`), `0` never. The clock stops while the
  * person is with it — the pointer over it, the keyboard in it, or words in it
- * selected (they are being copied) — and when they leave it runs on from
- * where it stopped, with at least `RESUME_FLOOR_MS` left, so a toast does not
- * vanish the instant the pointer moves off it.
+ * selected (they are being copied) — and while it waits under a dialog or a
+ * picker (`held`), where it cannot be read or pressed. After that it runs on
+ * from where it stopped, with at least `RESUME_FLOOR_MS` left, so a toast does
+ * not vanish the instant the pointer moves off it or the dialog closes.
  */
 
 import {
@@ -28,7 +29,14 @@ export interface AutoHide {
   readonly onBlur: (event: FocusEvent) => void;
 }
 
-export function useAutoHide(seconds: number, onHide: () => void): AutoHide {
+export function useAutoHide(
+  seconds: number,
+  onHide: () => void,
+  /** How many times it was said again: each starts the clock over. */
+  again = 0,
+  /** A dialog or a picker stands over it. */
+  held = false,
+): AutoHide {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState(false);
@@ -36,10 +44,11 @@ export function useAutoHide(seconds: number, onHide: () => void): AutoHide {
   const hideRef = useRef(onHide);
   hideRef.current = onHide;
   const remaining = useRef(seconds * 1000);
-  const forSeconds = useRef(seconds);
-  if (forSeconds.current !== seconds) {
-    // A new setting starts the clock over.
-    forSeconds.current = seconds;
+  // A new setting starts the clock over, and so does its being said again.
+  const run = `${String(seconds)} ${String(again)}`;
+  const forRun = useRef(run);
+  if (forRun.current !== run) {
+    forRun.current = run;
     remaining.current = seconds * 1000;
   }
 
@@ -62,7 +71,7 @@ export function useAutoHide(seconds: number, onHide: () => void): AutoHide {
     };
   }, []);
 
-  const paused = hovered || focused || selected;
+  const paused = hovered || focused || selected || held;
   const wasPaused = useRef(false);
   if (paused) wasPaused.current = true;
   useEffect(() => {
@@ -78,11 +87,11 @@ export function useAutoHide(seconds: number, onHide: () => void): AutoHide {
     );
     return () => {
       clearTimeout(timer);
-      // Not when it is the setting that changed: that started over.
-      if (forSeconds.current !== seconds) return;
+      // Not when the clock started over: what is left is the whole of it.
+      if (forRun.current !== run) return;
       remaining.current -= Date.now() - started;
     };
-  }, [paused, seconds]);
+  }, [paused, seconds, run]);
 
   return {
     ref: useCallback((node: HTMLElement | null) => {

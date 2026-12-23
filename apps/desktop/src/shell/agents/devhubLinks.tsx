@@ -15,7 +15,7 @@ import {
 } from "../../model/devhubLinkNavigation";
 import {
   DevhubLinksProvider,
-  type DevhubLinks,
+  type DevhubLinkActs,
 } from "../conversation/DevhubLink";
 import { useAgentsPart } from "./AgentsContext";
 import { useModel } from "../model/documentModel";
@@ -36,7 +36,7 @@ export function AgentsDevhubLinks({
   const places = useModel(["snapshot", "board"], ({ snapshot, board }) =>
     linkPlaces(snapshot, board),
   );
-  const value = useMemo<DevhubLinks>(() => {
+  const value = useMemo<DevhubLinkActs>(() => {
     const ports: LinkNavigationPorts = {
       dispatch,
       openLinkedFile: (workspaceId, path, range) =>

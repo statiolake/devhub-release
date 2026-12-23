@@ -1,38 +1,14 @@
 /**
  * What a turn of an agent's conversation is, for the orchestrator: whose
- * turns DevHub can read at all (`turnReadable`, and why a terminal is
- * refused), and which dropped messages are DevHub's bug (`droppedByBug`).
+ * turns DevHub can read at all (`turnReadable`, why a terminal is refused
+ * the orchestrator, and why nothing is told to one nor waits for it).
  * A turn ends only by a turn's end that answers what was written, or by a
  * message dropped, by name (`Transcript.dropped`): the transcript is the
  * account.
  */
-import type {
-  DropReason,
-  TranscriptEntry,
-  TurnOutcome,
-} from "./conversation.js";
+import type { AgentPresentation } from "./agentProfile.js";
+import type { TranscriptEntry, TurnOutcome } from "./conversation.js";
 import { accountAfter } from "./devhubEscalation.js";
-
-/**
- * Whether a message dropped for `reason` is DevHub's own failure (an アプリ内通知,
- * and a try counted), not the person's doing or the CLI's: the CLI refused a
- * turn DevHub started, or took a message written after it (`passed_over`).
- * A restart, a rewind, a resume or a reload is someone's choice, and a
- * refused steer is given again.
- */
-export function droppedByBug(reason: DropReason): boolean {
-  switch (reason) {
-    case "passed_over":
-    case "start_refused":
-      return true;
-    case "restart":
-    case "rewind":
-    case "resume":
-    case "session_reloaded":
-    case "steer_refused":
-      return false;
-  }
-}
 
 /**
  * Whether DevHub can read an agent's turns: a GUI agent's conversation says
@@ -41,7 +17,7 @@ export function droppedByBug(reason: DropReason): boolean {
  * task's to bind (`docs/orchestrator.md`).
  */
 export function turnReadable(agent: {
-  readonly presentation: "gui" | "tui";
+  readonly presentation: AgentPresentation;
 }): boolean {
   return agent.presentation === "gui";
 }
@@ -50,8 +26,19 @@ export function turnReadable(agent: {
  * Why a terminal agent is refused the orchestrator, for `what` (what was
  * refused, a noun phrase): said the same by the CLI and DevHub's own UI.
  */
-export function terminalRefusal(what: string): string {
-  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、このセッションを GUI で続けるか、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+export function terminalAgentRefusal(what: string): string {
+  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+}
+
+/**
+ * Why DevHub neither tells a terminal agent anything nor waits for it, for
+ * `what` (what was refused): its state is never known (`turnReadable`), so
+ * words queued for it would wait for good, and so would whoever waits. Said
+ * the same wherever it is asked, before anything is made for it; what was
+ * left undone is the caller's to add.
+ */
+export function unfollowedRefusal(what: string): string {
+  return `${what}: 自分で指定したコマンドを動かすターミナルのエージェントで、いつ言葉を受け付けるか、いつ作業を終えたかが DevHub には分かりません。伝えることは、マスターがそのエージェントのターミナルに直接入力します。DevHub から伝えたり、終わるのを待ったりするには、GUI のあるプロファイル (custom 以外) で新しいエージェントを始めてください。`;
 }
 
 /**
@@ -114,7 +101,7 @@ export function turnWordsAfter(
 
 /**
  * The turn that took words `told` an agent was written (a rung of the
- * ladder, statiolake/project-items#205): `turnWordsAfter` the last
+ * ladder): `turnWordsAfter` the last
  * top-level message that carries them — matched by their first line, as
  * a delivery may wrap them. Undefined: no message of the conversation
  * carries them.

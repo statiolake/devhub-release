@@ -19,10 +19,11 @@
  * a page is keyed by an instance without being written again.
  */
 
-import { CHANNELS } from "../../ipc/contract.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { type Pushed, type RegionKind, PAGE_REGIONS } from "../../ipc/calls.js";
+import { EXTENSION_HOST_PORT_CHANNEL } from "../../ipc/extensionHostPages.js";
+import type { StateOutbox } from "../pageStates.js";
 import type { DocumentTarget } from "./documentOutbox.js";
-
-export type RegionKind = "pageHost" | "editor";
 
 /**
  * A request or message of a region main has ended (its Workspace closed, or
@@ -40,15 +41,18 @@ export class RegionGone extends Error {
 	}
 }
 
-export class RegionInstance {
+/** The document its regions are told through. */
+type RegionDocument = DocumentTarget & StateOutbox;
+
+export class RegionInstance implements StateOutbox {
 	private ended = false;
 	private readonly endings: (() => void)[] = [];
 
 	constructor(
 		readonly id: number,
 		readonly kind: RegionKind,
-		readonly workspaceId: string,
-		private readonly contents: () => DocumentTarget | undefined,
+		readonly workspaceId: WorkspaceId,
+		private readonly contents: () => RegionDocument | undefined,
 	) {}
 
 	/** A push to this instance alone: its id first, then the payload. */
@@ -59,12 +63,23 @@ export class RegionInstance {
 		contents.send(channel, this.id, ...args);
 	}
 
+	/** What its family pushes (`ipc/calls.ts`), to this instance alone. */
+	tell<T>(push: Pushed<T>, value: NoInfer<T>): void {
+		this.send(push.channel, value);
+	}
+
+	/** A state of its family (`pageStates.ts`), as this instance's stands when the turn ends. */
+	state(channel: string, read: () => unknown): void {
+		if (this.ended) return;
+		this.contents()?.state(channel, read, this.id);
+	}
+
 	/** Its end of the extension hosts' mesh (`ExtensionHostEndWire`). */
 	postPort(end: unknown, port: Electron.MessagePortMain): void {
 		if (this.ended) return;
 		const contents = this.contents();
 		if (contents === undefined || contents.isDestroyed()) return;
-		contents.postMessage(CHANNELS.extensionHostPort, [this.id, end], [port]);
+		contents.postMessage(EXTENSION_HOST_PORT_CHANNEL, [this.id, end], [port]);
 	}
 
 	isDestroyed(): boolean {
@@ -94,14 +109,14 @@ export class RegionInstances {
 	/** Every instance main ended, by id: what a late request names. */
 	private readonly ended = new Map<number, RegionKind>();
 
-	constructor(private readonly contents: () => DocumentTarget | undefined) {}
+	constructor(private readonly contents: () => RegionDocument | undefined) {}
 
 	/**
 	 * Make an instance for every Workspace of `kind` in `workspaceIds` that
 	 * has none, and end the ones whose Workspace is not among them. Whether
 	 * anything changed.
 	 */
-	sync(kind: RegionKind, workspaceIds: readonly string[]): boolean {
+	sync(kind: RegionKind, workspaceIds: readonly WorkspaceId[]): boolean {
 		const wanted = new Set(workspaceIds);
 		let changed = false;
 		for (const one of [...this.all.values()]) {
@@ -129,7 +144,7 @@ export class RegionInstances {
 	restart(): void {
 		const kept = [...this.all.values()];
 		for (const one of kept) this.retire(one);
-		for (const kind of ["pageHost", "editor"] as const) {
+		for (const kind of PAGE_REGIONS) {
 			this.sync(
 				kind,
 				kept.filter((one) => one.kind === kind).map((one) => one.workspaceId),

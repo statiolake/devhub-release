@@ -15,20 +15,17 @@ func fakeClipboard(t *testing.T, socket string, refusePaste string) (*sync.Mutex
 	requests := fakeDevhub(t, socket, func(request map[string]any) map[string]any {
 		mu.Lock()
 		defer mu.Unlock()
-		if request["kind"] != "clipboard" {
-			return map[string]any{"ok": false, "message": "not a clipboard request"}
-		}
-		switch request["op"] {
-		case "copy":
+		switch request["kind"] {
+		case RequestClipboardCopy:
 			text = request["text"].(string)
 			return map[string]any{"ok": true, "message": ""}
-		case "paste":
+		case RequestClipboardPaste:
 			if refusePaste != "" {
 				return map[string]any{"ok": false, "message": refusePaste}
 			}
 			return map[string]any{"ok": true, "message": "", "data": map[string]any{"text": text}}
 		}
-		return map[string]any{"ok": false, "message": "no op"}
+		return map[string]any{"ok": false, "message": "not a clipboard request"}
 	})
 	return &mu, &text, requests
 }
@@ -52,7 +49,7 @@ func TestClipboardCopyAndPasteRoundTrip(t *testing.T) {
 		t.Fatalf("paste: %d %q %q", code, stdout, stderr)
 	}
 	seen := requests()
-	if len(seen) != 2 || seen[0]["machine"] != "ssh:box" || seen[1]["op"] != "paste" || seen[1]["text"] != nil {
+	if len(seen) != 2 || seen[0]["machine"] != nil || seen[1]["kind"] != RequestClipboardPaste || seen[1]["text"] != nil {
 		t.Fatalf("requests: %v", seen)
 	}
 }

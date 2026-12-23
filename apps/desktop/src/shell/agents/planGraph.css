@@ -1,0 +1,435 @@
+/* The diagram (`PlanGraphView.tsx`): its lines, its nodes, and the marks for
+   what lies outside the view. */
+
+/* The plan's diagram (`planGraph.ts`): positioned nodes over an SVG of
+   lines; the page scrolls both ways when the plan is wider or deeper. */
+.orchestrator-graph {
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+/* While a node's popover is open the diagram behind it holds still: no wheel,
+   no trackpad's momentum, no Page Down or Space from inside the popover
+   moves it. `hidden` keeps the scroll position, and the gutter is kept
+   (`scrollbar-gutter: stable`, above), so nothing moves as it opens or
+   closes; closing it gives the diagram its scrolling back where it was. */
+.orchestrator-graph:has(.orchestrator-graph-popover) {
+  overflow: hidden;
+}
+
+/* No open task: in the middle of the page. It arrives after the last nodes
+   have left (`PlanGraphView.tsx`). */
+.orchestrator-graph-empty {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.orchestrator-graph-canvas {
+  position: relative;
+  margin: 0 auto;
+}
+
+/* The lines' drawing, in a box of its own: a new drawing fades in over the
+   old one fading out (`LingeringList`), on the boxes, never in the SVG. */
+.orchestrator-graph-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: mac-fade-in calc(var(--motion-slow) * var(--motion-travel))
+    var(--ease-standard);
+}
+
+.mac-lingers[data-leaving] > .orchestrator-graph-lines {
+  animation: mac-fade-out calc(var(--motion-slow) * var(--motion-travel))
+    var(--ease-standard) forwards;
+}
+
+.orchestrator-graph-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.orchestrator-graph-edges > path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.25;
+  transition:
+    stroke var(--motion-base, var(--motion-fast)),
+    opacity var(--motion-base, var(--motion-fast));
+}
+
+.orchestrator-graph-edges marker path {
+  fill: var(--secondary);
+  stroke: none;
+}
+
+/* A node pointed at or focused: its lines in and out in the accent, the
+   rest stepped back. */
+.orchestrator-graph-edges > path[data-lit="true"] {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.orchestrator-graph-edges > path[data-lit="false"] {
+  opacity: 0.35;
+}
+
+/* A node is a card: `--raised`, a hairline, `--radius-large`. Its height
+   and width are the layout's (`planGraph.ts`), set where it is placed.
+
+   Its edge says one thing, and is drawn on the node: a border in
+   `--node-edge`, and inside it a second pixel (`--node-inner`) that makes
+   it the focus edge under the pointer, with the keys, and while its
+   details are open. Around it, a ring (`--node-ring`) only on a node that
+   asks the person (an open trouble on a task asks them too). The
+   plan's lines are the language's ("Every line there is") and no others:
+   no glow, no shadow, no edge in a severity's colour. */
+.orchestrator-node {
+  /* The emphasis: the asking ripple. */
+  --node-call: var(--accent);
+  --node-edge: var(--line);
+  --node-inner: transparent;
+  --node-ring: transparent;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--node-edge);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--node-inner),
+    0 0 0 calc(2px + var(--hairline)) var(--node-ring);
+  color: var(--primary);
+  font: inherit;
+  text-align: left;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-node[data-priority-drag] {
+  cursor: grab;
+}
+
+.orchestrator-priority-grip {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .orchestrator-node[data-priority-drag] .orchestrator-node-meta {
+    padding-inline-end: var(--space-5);
+  }
+
+  .orchestrator-priority-grip {
+    position: absolute;
+    inset-inline-end: 2px;
+    bottom: 2px;
+    display: grid;
+    width: var(--row-height);
+    height: var(--row-height);
+    place-items: center;
+    touch-action: none;
+  }
+
+  .orchestrator-priority-grip > span {
+    width: var(--icon-size-small);
+    height: var(--space-1);
+    border-block: 1px solid var(--secondary);
+  }
+}
+
+.orchestrator-node[data-priority-drag="active"] {
+  cursor: grabbing;
+  opacity: var(--dim-dragged);
+}
+
+.orchestrator-priority-drop {
+  position: absolute;
+  border-top: 2px solid var(--accent);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+/* 未読: nothing known holds it; its cards are not read yet. Its edge is
+   the one dashed line there is. */
+.orchestrator-node[data-state="unread"] {
+  --node-edge: var(--line-strong);
+  border-style: dashed;
+}
+
+/* A gate is not work: no fill, only the hairline and its diamond. */
+.orchestrator-node[data-state="gate"] {
+  background: none;
+}
+
+/* A task's place on the diagram: its node, and its pin over the node's
+   top right corner (the small icon button). The pin is there when it is
+   on; off, it shows while the node is pointed at or the pin has the keys,
+   in grey, as a close button does. */
+.orchestrator-node-slot {
+  position: absolute;
+}
+
+/* The head gives the pin its corner: no flag runs under it. */
+.orchestrator-node-slot .orchestrator-node-head {
+  margin-right: var(--space-4);
+}
+
+.orchestrator-node-pin {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  color: var(--tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-node-slot:hover .orchestrator-node-pin,
+.orchestrator-node-pin:focus-visible {
+  opacity: 1;
+}
+
+/* A finger has no hover to see it by: only a pinned one is there, and the
+   task's details have the pin of any. */
+@media (pointer: coarse) {
+  .orchestrator-node-pin[aria-pressed="false"] {
+    display: none;
+  }
+}
+
+/* Pinned, here and in the details' head: the pin's yellow and no fill. */
+.orchestrator-board
+  :is(.orchestrator-node-pin, .orchestrator-popover-pin)[aria-pressed="true"] {
+  background: none;
+  color: var(--pinned);
+  opacity: 1;
+}
+
+/* Asking the person: a ring of the focused selection round a neutral edge
+   (the accent edge is the focus's alone, so the card with the keys is told
+   from the ones that ask), and a ripple that leaves the node's outline and fades as it
+   goes out, every 2.4s: the one thing on the diagram that is waiting on
+   them. All the nodes ripple in step (the phase is the page's clock,
+   `rippleDelay` in PlanGraphView.tsx). The ripple is an absolutely
+   placed ::after that only scales and fades: it moves nothing, and it ends
+   8px out, inside the diagram's padding and the gaps between nodes, so the
+   scroll box never clips it. Under Reduce Motion it does not run; the edge
+   and the ring stay. */
+.orchestrator-node[data-state="answer"] {
+  --node-edge: var(--line-strong);
+  --node-ring: var(--selection-focused);
+}
+
+/* Under the pointer, with the keys, or with its details open: the focus
+   edge. */
+.orchestrator-board
+  .orchestrator-node:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  --node-edge: var(--focus-ring);
+  --node-inner: var(--node-edge);
+}
+
+/* Pinned: it runs even while the Orchestrator is off, so its edge is always
+   drawn in the pin's yellow, 1.5px, over every other edge (an asking
+   one's, the focus edge while it is selected). */
+.orchestrator-board .orchestrator-node[data-pinned] {
+  --node-call: var(--pinned);
+  --node-edge: var(--pinned);
+  border-width: 1.5px;
+  /* With the keys the focus mark lies on its edge: in the pin's yellow. */
+  outline-color: var(--pinned);
+}
+
+.orchestrator-node[data-state="answer"]::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px var(--node-call);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  animation: orchestrator-node-ripple
+    calc(var(--ripple-beat) * var(--motion-travel)) var(--ease-standard)
+    infinite;
+  animation-delay: var(--ripple-delay, 0ms);
+}
+
+/* 8px out on every side: the width + 16 across (`--ripple-x`, from
+   `NODE_WIDTH`), 60 + 16 down. */
+@keyframes orchestrator-node-ripple {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(var(--ripple-x), 1.2667);
+  }
+}
+
+/* Arrived at from a count or an off-screen mark (`revealNode.ts`): the node
+   beats once, so the eye finds which card it was taken to. It swells to
+   1.12 and back in 640ms — rising on `--ease-enter`, settling on
+   `--ease-standard` — well past the ripple's 8px, and its edge goes to the
+   accent with the ring, which hold, then fade back over 1.2s. The
+   swell ends 15.6px out at most (130 x 0.12), inside the diagram's 16px
+   padding and its 48px columns, so the scroll box never grows for it; it
+   is drawn over its neighbours and their lines while it lasts. The light's
+   end takes `data-beat` off. Under Reduce Motion it does not swell: the
+   edge and the ring alone say it. */
+.orchestrator-node[data-beat] {
+  z-index: var(--z-raised);
+  animation:
+    orchestrator-node-arrive calc(640ms * var(--motion-travel))
+      var(--ease-enter),
+    orchestrator-node-arrive-light 1200ms var(--ease-standard);
+}
+
+@keyframes orchestrator-node-arrive {
+  0% {
+    transform: scale(1);
+  }
+
+  35% {
+    transform: scale(1.12);
+    animation-timing-function: var(--ease-standard);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes orchestrator-node-arrive-light {
+  0%,
+  50% {
+    border-color: var(--node-call);
+    box-shadow:
+      inset 0 0 0 1px var(--node-call),
+      0 0 0 calc(2px + var(--hairline)) var(--selection-focused);
+  }
+}
+
+.orchestrator-node-head {
+  display: flex;
+  min-width: 0;
+  /* One line, whatever it carries, never wrapped into the title's room:
+     the flags give way to the width with an ellipsis, the rest stays. */
+  overflow: hidden;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.orchestrator-node-head > * {
+  flex: none;
+}
+
+/* The one flag gives way to the width with an ellipsis. */
+.orchestrator-node-head > .mac-flag {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orchestrator-node-id {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrator-node-title {
+  overflow: hidden;
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nothing is under it: it takes that line too. */
+.orchestrator-node-title:not(:has(+ .orchestrator-node-meta)) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: var(--leading-tight);
+  white-space: normal;
+}
+
+.orchestrator-node-meta {
+  overflow: hidden;
+  min-height: var(--leading-tight);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Questions awaiting an answer outside what the diagram shows, at the edge
+   they lie past (`OrchestratorOffscreen.tsx`). Over the diagram: nothing
+   moves when one comes or goes. */
+.orchestrator-offscreen {
+  position: absolute;
+  z-index: var(--z-sticky);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.orchestrator-offscreen[data-side="top"] {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.orchestrator-offscreen[data-side="bottom"] {
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.orchestrator-offscreen[data-side="left"] {
+  top: 50%;
+  left: 8px;
+}
+
+.orchestrator-offscreen[data-side="right"] {
+  top: 50%;
+  right: 14px;
+}
+
+.orchestrator-node-agent {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* A pull request under its Issue in a task's card tree. */
+.orchestrator-card-children {
+  list-style: none;
+}
+
+/* The canvas's box on screen: the diagram's size times its fit (a touch
+   device draws it smaller to fit the pane), centred in the pane. It starts
+   under the line the status bar and the pane's handle share, and scrolls
+   beneath both. */
+.orchestrator-graph-fit {
+  position: relative;
+  margin: calc(var(--inset) + var(--control-height-small)) auto 0;
+}
+
+.orchestrator-graph-fit > .orchestrator-graph-canvas {
+  margin: 0;
+}

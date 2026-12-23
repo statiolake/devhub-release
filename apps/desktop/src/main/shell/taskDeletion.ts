@@ -5,142 +5,142 @@
  *
  * What is asked before anything is done, in words: the task, the agents
  * stopped, each worktree removed or kept with what is left in it (counts:
- * changed files, commits not pushed), its branch kept. Work left in a
- * worktree to be removed refuses the plain deletion: the only way on is
- * the forced choice, which names what is lost.
+ * changed files, commits not pushed, commits no branch has), its branch
+ * kept. Work left in a worktree to be removed refuses the plain deletion: the
+ * only way on is the forced choice, which names what is lost.
  *
  * Asked in the window's quick pick (`docs/native-picker.md`), the row that
  * keeps everything first, so Return on the question as it opens deletes
  * nothing. Pure, so what the person is asked is tested without a window.
  */
 
-/** A worktree of the task, as read now. */
-export interface DeletedWorktree {
-	readonly root: string;
-	readonly branch?: string;
-	/** Files changed, added or untracked (`git status` lines). */
-	readonly changed: number;
-	/** Commits its branch is ahead of its upstream. */
-	readonly ahead: number;
-}
+import type { QuestionRow } from "../questions/questions.js";
+import {
+	countedWords,
+	LOOSE_COMMITS,
+	looseCommitsWords,
+} from "../../model/closeInspection.js";
+import { CHANGES, UNPUSHED, type WorktreeLeftovers } from "./taskWorktrees.js";
 
 export interface DeletionAsk {
 	readonly task: { readonly id: number; readonly title: string };
 	/** The task's agents open now: stopped first. */
 	readonly agents: readonly string[];
-	/** Whether its worktrees go too (「タスクとワークツリーを削除」). */
-	readonly removeWorktrees: boolean;
-	/** Its worktrees: removed when `removeWorktrees`, else kept. */
-	readonly worktrees: readonly DeletedWorktree[];
+	/** Its worktrees: removed with it, each as read now (「タスクとワークツリーを削除」), or kept, by their roots. */
+	readonly worktrees:
+		| { readonly removed: readonly WorktreeLeftovers[] }
+		| { readonly stay: readonly string[] };
 	/** Folders its agents ran in that are not removed, and why. */
-	readonly kept: readonly { readonly root: string; readonly why: string }[];
+	readonly kept: readonly { readonly root: string; readonly reason: string }[];
 }
 
-/** One answer of the question, in the quick pick's terms. */
-export interface DeletionRow {
-	readonly label: string;
+/** One answer of the question. Only `delete` deletes. */
+export interface DeletionRow extends QuestionRow<"cancel" | "delete"> {
 	readonly english: string;
 }
 
-/** What the confirm says, and which of its rows does what. */
+/** What the confirm says, and its rows. */
 export interface DeletionConfirm {
 	readonly message: string;
 	readonly detail: string;
 	/** Its rows, the one that keeps everything first. */
 	readonly rows: readonly DeletionRow[];
-	/** The row that deletes; every other answer (Escape too) cancels. */
-	readonly deleteId: number;
 	/** The deleting row discards what is left in the worktrees. */
 	readonly discards: boolean;
 }
 
-const CANCEL_ROW: DeletionRow = { label: "キャンセル", english: "Cancel" };
+const CANCEL_ROW: DeletionRow = {
+	word: "cancel",
+	label: "キャンセル",
+	english: "Cancel",
+	refuses: true,
+};
 
-/** Whether a worktree holds anything a removal would lose or leave behind. */
-export function holdsWork(worktree: {
-	readonly changed: number;
-	readonly ahead: number;
-}): boolean {
-	return worktree.changed > 0 || worktree.ahead > 0;
-}
-
-function worktreeLine(worktree: DeletedWorktree): string {
+function worktreeLine(worktree: WorktreeLeftovers): string {
 	const facts = [
 		...(worktree.branch === undefined
 			? []
 			: [`ブランチ ${worktree.branch} は残す`]),
-		...(worktree.changed > 0
-			? [`コミットしていない変更 ${String(worktree.changed)} 件`]
-			: []),
-		...(worktree.ahead > 0
-			? [`push していないコミット ${String(worktree.ahead)} 件`]
+		...(worktree.changed > 0 ? [countedWords(CHANGES, worktree.changed)] : []),
+		...(worktree.ahead > 0 ? [countedWords(UNPUSHED, worktree.ahead)] : []),
+		...(worktree.loose > 0
+			? [countedWords(LOOSE_COMMITS, worktree.loose)]
 			: []),
 	];
-	return `・${worktree.root}${facts.length === 0 ? "" : ` (${facts.join("、")})`}`;
+	return `・${worktree.root}${facts.length === 0 ? "" : `（${facts.join("、")}）`}`;
 }
 
 /** The confirm for `ask`. */
 export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 	const name = `%${String(ask.task.id)}「${ask.task.title}」`;
+	const message =
+		"removed" in ask.worktrees
+			? `${name}とワークツリーを削除しますか？`
+			: `${name}を削除しますか？`;
 	const lines: string[] = [];
 	lines.push(
 		ask.agents.length === 0
 			? "動いているエージェントはありません。"
 			: `先にエージェントを止めます: ${ask.agents.join("、")}`,
 	);
-	if (ask.removeWorktrees) {
-		lines.push("", "削除するワークツリー (git worktree remove):");
-		lines.push(...ask.worktrees.map(worktreeLine));
-	} else if (ask.worktrees.length > 0) {
+	const removed = "removed" in ask.worktrees ? ask.worktrees.removed : [];
+	if ("removed" in ask.worktrees) {
+		lines.push("", "削除するワークツリー（git worktree remove）:");
+		lines.push(...removed.map(worktreeLine));
+	} else if (ask.worktrees.stay.length > 0) {
 		lines.push("", "ワークツリーは残します:");
-		lines.push(...ask.worktrees.map((one) => `・${one.root}`));
+		lines.push(...ask.worktrees.stay.map((root) => `・${root}`));
 	}
 	if (ask.kept.length > 0) {
 		lines.push("", "削除しないフォルダ:");
-		lines.push(...ask.kept.map((one) => `・${one.root} (${one.why})`));
+		lines.push(...ask.kept.map((one) => `・${one.root}（${one.reason}）`));
 	}
 	lines.push(
 		"",
-		"ブランチは削除しません。Issue や pull request も GitHub にそのまま残ります。",
+		"ブランチは削除しません。Issue や PR も GitHub にそのまま残ります。",
 	);
-	const held = ask.removeWorktrees ? ask.worktrees.filter(holdsWork) : [];
+	const held = removed.filter((one) => one.lines.length > 0);
 	if (held.length > 0) {
 		const changed = held.reduce((sum, one) => sum + one.changed, 0);
 		const ahead = held.reduce((sum, one) => sum + one.ahead, 0);
+		const loose = held.reduce((sum, one) => sum + one.loose, 0);
 		lines.push(
 			"",
 			"ワークツリーに作業が残っているので、このままでは削除できません。",
 			...(changed > 0
 				? [
-						`「変更を破棄して削除」を選ぶと、コミットしていない変更 ${String(changed)} 件が失われます。`,
+						`「変更を破棄して削除」を選ぶと、${countedWords(CHANGES, changed)}が失われます。`,
 					]
 				: []),
 			...(ahead > 0
 				? [
-						`push していないコミット ${String(ahead)} 件はブランチに残りますが、どこにも push されていません。`,
+						`${countedWords(UNPUSHED, ahead)}はブランチに残りますが、どこにも push されていません。`,
 					]
 				: []),
+			...(loose > 0 ? [looseCommitsWords(loose)] : []),
 		);
 		return {
-			message: ask.removeWorktrees
-				? `${name} とワークツリーを削除しますか？`
-				: `${name} を削除しますか？`,
+			message,
 			detail: lines.join("\n"),
 			rows: [
 				CANCEL_ROW,
-				{ label: "変更を破棄して削除", english: "Discard Changes and Delete" },
+				{
+					word: "delete",
+					label: "変更を破棄して削除",
+					english: "Discard Changes and Delete",
+					destroys: true,
+				},
 			],
-			deleteId: 1,
 			discards: true,
 		};
 	}
 	return {
-		message: ask.removeWorktrees
-			? `${name} とワークツリーを削除しますか？`
-			: `${name} を削除しますか？`,
+		message,
 		detail: lines.join("\n"),
-		rows: [CANCEL_ROW, { label: "削除", english: "Delete" }],
-		deleteId: 1,
+		rows: [
+			CANCEL_ROW,
+			{ word: "delete", label: "削除", english: "Delete", destroys: true },
+		],
 		discards: false,
 	};
 }

@@ -28,45 +28,53 @@
 
 import type { CommandDeclaration, Signature } from "./commandLine.js";
 import { describeSchema, shown, type Schema } from "./schema.js";
-import { SETTINGS_FILE_NAME } from "../ipc/settings.js";
 import {
   FILE_SCOPES,
   type SettingDeclaration,
   type SettingScope,
 } from "./settingLayers.js";
-import { USER_SETTINGS } from "./workspaceSettings.js";
+import { SETTINGS_FILE_NAME, USER_SETTINGS } from "./workspaceSettings.js";
 
-/** The five commands and the scope each names (`set`: the narrowest there). */
+/** The five commands: the scope each names (`set`: the narrowest there), and what it does, for DevHub and the Editor. */
 export const SETTING_COMMANDS = {
-  set: undefined,
-  setglobal: "global",
-  setlanguage: "language",
-  setwindow: "window",
-  setbuffer: "buffer",
-} as const satisfies Record<string, SettingScope | undefined>;
+  set: {
+    scope: undefined,
+    title: "設定をここで最も狭い範囲で変える、または値を表示する",
+    english: "Change a setting at the narrowest scope here, or show its value",
+  },
+  setglobal: {
+    scope: "global",
+    title: "設定をすべてのバッファとペーンで変える",
+    english: "Change a setting for every buffer and window",
+  },
+  setlanguage: {
+    scope: "language",
+    title: "設定をこのバッファの言語のバッファすべてで変える",
+    english: "Change a setting for every buffer of this buffer's language",
+  },
+  setwindow: {
+    scope: "window",
+    title: "設定をこのペーンで変える",
+    english: "Change a setting for this window",
+  },
+  setbuffer: {
+    scope: "buffer",
+    title: "設定をこのバッファで変える",
+    english: "Change a setting for this buffer",
+  },
+} as const satisfies Record<
+  string,
+  {
+    readonly scope: SettingScope | undefined;
+    readonly title: string;
+    readonly english: string;
+  }
+>;
 
 export type SettingCommand = keyof typeof SETTING_COMMANDS;
 
-/** What each does: its declaration's title, the Editor's `:set` as DevHub's. */
-export const SETTING_TITLES: Record<SettingCommand, string> = {
-  set: "設定をここで最も狭い範囲で変える、または値を表示する",
-  setglobal: "設定をすべてのバッファとウィンドウで変える",
-  setlanguage: "設定をこのバッファの言語のバッファすべてで変える",
-  setwindow: "設定をこのウィンドウで変える",
-  setbuffer: "設定をこのバッファで変える",
-};
-
-/** The same in English (`CommandDeclaration.english`). */
-export const SETTING_ENGLISH: Record<SettingCommand, string> = {
-  set: "Change a setting at the narrowest scope here, or show its value",
-  setglobal: "Change a setting for every buffer and window",
-  setlanguage: "Change a setting for every buffer of this buffer's language",
-  setwindow: "Change a setting for this window",
-  setbuffer: "Change a setting for this buffer",
-};
-
-/** What a line of one of the four asks, once read. */
-export type SettingRequest =
+/** What a line of one of the five asks, once read. */
+type SettingRequest =
   | { readonly kind: "list" }
   | { readonly kind: "show"; readonly key: string }
   | {
@@ -82,7 +90,7 @@ export function settingCommands(
   settings: readonly SettingDeclaration[],
 ): readonly CommandDeclaration[] {
   return (Object.keys(SETTING_COMMANDS) as SettingCommand[]).map((name) => {
-    const scope = SETTING_COMMANDS[name];
+    const { scope, title, english } = SETTING_COMMANDS[name];
     const signatures: Signature[] =
       name === "set"
         ? [{ title: "List the settings not at their default" }]
@@ -119,8 +127,8 @@ export function settingCommands(
     }
     return {
       name,
-      title: SETTING_TITLES[name],
-      english: SETTING_ENGLISH[name],
+      title,
+      english,
       // The language scope is the current buffer's language.
       needs:
         scope === "window" || scope === "buffer" || scope === "language"
@@ -177,7 +185,7 @@ export function settingFile(key: string): string {
  * `go, settings.toml`, `editor-settings.toml`, `the default`. `language`
  * is the buffer's, for the two language sources. The extension API's
  * `ActiveEditor.settings[name].from`, a value an extension may compare,
- * so it stays as it is; what the person reads is `sourceLabel`.
+ * so it stays as it is; what the person reads is `settingSourceLabel`.
  */
 export function sourceWords(
   source: SettingSource,
@@ -209,7 +217,7 @@ export function sourceWords(
  * details, the status item's `オフ: …`): `このバッファ`,
  * `go、この実行のあいだ`, `go、settings.toml`, `デフォルト`.
  */
-export function sourceLabel(
+export function settingSourceLabel(
   source: SettingSource,
   key: string,
   language?: string,
@@ -242,8 +250,8 @@ export interface SettingInEffect {
 }
 
 /** What `:set key` says: `editor.tab_width = 2（このバッファ）`. */
-export function settingSaid(key: string, now: SettingInEffect): string {
-  return `${key} = ${shown(now.value)}（${sourceLabel(now.source, key, now.language)}）`;
+export function editorSettingSaid(key: string, now: SettingInEffect): string {
+  return `${key} = ${shown(now.value)}（${settingSourceLabel(now.source, key, now.language)}）`;
 }
 
 /**
@@ -269,7 +277,7 @@ export function settingMarkdown(
     ...(now === undefined
       ? []
       : [
-          `値: ${shown(now.value)}（${sourceLabel(now.source, setting.key, now.language)}）`,
+          `値: ${shown(now.value)}（${settingSourceLabel(now.source, setting.key, now.language)}）`,
         ]),
     fence,
   ].join("\n");

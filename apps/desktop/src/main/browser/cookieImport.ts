@@ -2,86 +2,111 @@
  * Importing cookies and saved passwords from the person's Chrome or Edge
  * into DevHub (`docs/browser.md`, "Importing cookies and passwords from
  * Chrome or Edge"; `docs/secrets.md`, "Importing from Chrome or Edge"):
- * the one command `import_from_browser`, the person's only — the
- * command line offers it, the `devhub` CLI refuses it, and nothing runs it
- * on its own.
+ * the one command `import_from_browser` (`model/commands.ts`), the
+ * person's only: the `devhub` CLI refuses it, and nothing runs it on its
+ * own.
  *
- * 1. The person picks a profile of Chrome or Edge.
+ * 1. The person picks a profile of Chrome or Edge, told there what the
+ *    operating system will ask for its key.
  * 2. Its cookie store and its password stores (`Login Data`, `Login Data
  *    For Account`) are read from copies deleted at once
  *    (`chromiumStore.ts`); the values stay encrypted.
- * 3. The person picks, on one sheet of one row per site with a box for
+ * 3. The saved passwords DevHub has a login of are compared with DevHub's,
+ *    here in main (`secrets/loginImport.ts`): one that is the same is not
+ *    offered, and one that differs is offered as what it is, a replacement.
+ *    While DevHub's logins cannot be read, no password is offered, and the
+ *    sheet and the notice say why.
+ * 4. The person picks, on one sheet of one row per site with a box for
  *    each kind (`model/cookieSites.ts`), which sites' cookies and which
- *    sites' passwords to bring in: banking, mail and sign-in sites start
- *    with neither. Only the site names and counts reach the window.
- * 4. The key is fetched (`cookieKeys.ts`; on macOS, macOS asks the person
- *    first), and the chosen values are decrypted here in main. Each cookie
+ *    sites' passwords to bring in, and which passwords of DevHub's to
+ *    replace: banking, mail and sign-in sites start with neither, and nothing
+ *    starts replaced. The site names, the counts and the users of the logins
+ *    to replace reach the window, and nothing of a value.
+ * 5. The chosen values are decrypted here. Each cookie
  *    is set in the kept profile (`persist:devhub-browser`); each password
  *    becomes a DevHub login entry in `devhub://web`
  *    (`secrets/loginImport.ts`) — the decrypted value goes nowhere else. A
  *    kind chosen for no site is not touched.
- * 5. What came in, what did not and why, is said in one notice, each kind
+ * 6. What came in, what was replaced, what did not come in and why, is said
+ *    in one notice, each kind
  *    apart, with what Agents may do with it, and the `[credentials]
  *    sources` line to add when `devhub://web` is not listed.
+ *
+ * The key is fetched where a value is first decrypted (`cookieKeys.ts`; on
+ * macOS, macOS asks the person first): to compare, else once the person has
+ * chosen.
  */
 
+import { saysMore } from "../../model/refusal.js";
+import { cookieUrl, SAME_SITE, type SameSite } from "./cookieShapes.js";
+import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import {
 	type CookieSiteRow,
 	cookieSiteRows,
 	FULL_MODE_NOTE,
 	type ImportChoice,
-	IMPORTED_LOGINS_NAMESPACE,
 	PASSWORD_NOTE,
+	type PasswordsKeptOut,
 	siteOf,
 } from "../../model/cookieSites.js";
+import { failureText } from "../../model/failure.js";
+import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import {
 	type ImportedLogin,
 	importHint,
 	type LoginImportTally,
+	type LoginName,
+	type LoginPlan,
+	type LoginStanding,
 } from "../secrets/loginImport.js";
-import { parseOrigin, unlistedSourceWords } from "../secrets/logins.js";
+import { parseLoginOrigin, unlistedSourceWords } from "../secrets/logins.js";
 import {
 	type ChromiumProfile,
 	type CookieStore,
 	type ImportPlatform,
 	type StoredCookie,
 	type StoredLogin,
+	safeStorageOf,
 } from "./chromiumStore.js";
 import {
 	decryptCookieValue,
 	decryptPasswordValue,
 	type DecryptFailure,
 } from "./cookieCrypto.js";
-import { KeyUnavailable, type ObtainedKeys } from "./cookieKeys.js";
-
-/** What the person is told, as a notice. */
-export interface ImportNotice {
-	readonly level: "info" | "error";
-	readonly summary: string;
-	readonly detail?: string;
-	/** The program's own words: never a value or a key. */
-	readonly technical?: string;
-}
+import type { ObtainedKeys } from "./cookieKeys.js";
+import { because, type Wording } from "../../model/notice.js";
 
 /** What the site sheet shows. */
 export interface ImportSheet {
 	/** The browser and profile read: `Microsoft Edge（仕事）`. */
 	readonly source: string;
 	readonly rows: readonly CookieSiteRow[];
-	/** What the operating system will ask before the values can be read. */
-	readonly keyNote: string;
+	/** How many saved passwords DevHub has already, the same: in no row. */
+	readonly same: number;
+	/** The saved passwords, where none can be brought in: in no row. */
+	readonly keptOut: PasswordsKeptOut | undefined;
 }
 
 export interface CookieImportPorts {
 	readonly platform: ImportPlatform;
 	profiles(): Promise<readonly ChromiumProfile[]>;
-	/** The profile chosen, or undefined when the person cancelled. */
+	/**
+	 * The profile chosen, or undefined when the person cancelled. `keyNote`:
+	 * what the operating system will ask before a value is read.
+	 */
 	chooseProfile(
 		profiles: readonly ChromiumProfile[],
+		keyNote: string,
 	): Promise<ChromiumProfile | undefined>;
 	readStore(file: string): Promise<CookieStore>;
 	readLogins(file: string): Promise<readonly StoredLogin[]>;
-	/** The sites chosen for each kind, or undefined when the person cancelled. */
+	/** What DevHub has in `namespace` of each saved password (`planLoginImport`). */
+	planLogins<T extends LoginName>(
+		namespace: string,
+		logins: readonly T[],
+		passwordOf: (login: T) => Promise<string | undefined>,
+	): Promise<LoginPlan<T>>;
+	/** What was chosen, or undefined when the person cancelled. */
 	chooseSites(sheet: ImportSheet): Promise<ImportChoice | undefined>;
 	keys(profile: ChromiumProfile): Promise<ObtainedKeys>;
 	setCookie(details: Electron.CookiesSetDetails): Promise<void>;
@@ -95,7 +120,8 @@ export interface CookieImportPorts {
 	/** `[credentials] sources`, as the settings have them now. */
 	credentialSources(): readonly string[];
 	nowSeconds(): number;
-	say(notice: ImportNotice): void;
+	/** Tell the person; never a value or a key, in `technical` either. */
+	say(notice: Wording): void;
 }
 
 /** Whose words a store's profile is called by: `Google Chrome（仕事）`. */
@@ -103,14 +129,19 @@ export function sourceLabel(profile: ChromiumProfile): string {
 	return `${profile.browser.label}（${profile.name}）`;
 }
 
-/** What the person is asked before the key is read, said on the sheet. */
+/** What the person is asked before the key is read, said as they choose of `profiles`. */
 export function keyNote(
-	profile: ChromiumProfile,
+	profiles: readonly ChromiumProfile[],
 	platform: ImportPlatform,
 ): string {
+	const keys = [
+		...new Set(
+			profiles.map(({ browser }) => `「${safeStorageOf(browser, platform)}」`),
+		),
+	].join("か");
 	return platform === "darwin"
-		? `取り込むとき、macOS がキーチェーンの「${profile.browser.macKeyName} Safe Storage」を使ってよいか尋ねます (DevHub はこの鍵を /usr/bin/security で読むので、尋ねる画面には security と出て、ログインのパスワードを求められることがあります)。${profile.browser.label} が Cookie とパスワードを暗号化している鍵なので、許可してください。拒否すると何も取り込みません。`
-		: `取り込むとき、鍵リング (GNOME Keyring や KWallet) が「${profile.browser.linuxKeyName} Safe Storage」を読む許可やロックの解除を尋ねることがあります。`;
+		? `このあと、macOS がキーチェーンの${keys}を使ってよいか尋ねます（DevHub はこの鍵を /usr/bin/security で読むので、尋ねる画面には security と出て、ログインのパスワードを求められることがあります）。ブラウザが Cookie とパスワードを暗号化している鍵なので、許可してください。拒否すると何も取り込みません。`
+		: `このあと、鍵リング（GNOME Keyring や KWallet）が${keys}を読む許可やロックの解除を尋ねることがあります。`;
 }
 
 /** A saved password that can become a login entry, still encrypted. */
@@ -120,6 +151,9 @@ interface Candidate {
 	readonly user: string;
 	readonly encrypted: Uint8Array;
 }
+
+/** One the person chose, new or in place of DevHub's. */
+type ChosenLogin = Candidate & Pick<ImportedLogin, "standing">;
 
 /** Saved passwords left out before the sheet, counted by why. */
 interface LoginsLeftOut {
@@ -147,7 +181,7 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 	let noPassword = 0;
 	for (const login of stores.flat()) {
 		const parsed = /^https?:\/\//iu.test(login.signonRealm)
-			? parseOrigin(login.signonRealm)
+			? parseLoginOrigin(login.signonRealm)
 			: undefined;
 		if (parsed === undefined || "problem" in parsed) {
 			notWeb += 1;
@@ -190,13 +224,19 @@ export async function importFromBrowser(
 				summary:
 					"Google Chrome と Microsoft Edge のプロファイルが見つかりませんでした。",
 				detail:
-					"このコンピュータで Chrome か Edge を一度起動してから、もう一度実行してください。",
+					"このマシンで Chrome か Edge を一度起動してから、もう一度実行してください。",
 			});
 			return;
 		}
-		profile = await ports.chooseProfile(profiles);
-		if (profile === undefined) return;
-		const source = sourceLabel(profile);
+		const from = await ports.chooseProfile(
+			profiles,
+			keyNote(profiles, ports.platform),
+		);
+		if (from === undefined) return;
+		profile = from;
+		const source = sourceLabel(from);
+		let obtained: Promise<ObtainedKeys> | undefined;
+		const keys = () => (obtained ??= ports.keys(from));
 		doing =
 			"Cookie データベースを読めませんでした。ブラウザを終了してから、もう一度実行してください。";
 		const store: CookieStore =
@@ -204,34 +244,74 @@ export async function importFromBrowser(
 				? { metaVersion: 0, cookies: [] }
 				: await ports.readStore(profile.cookies);
 		doing =
-			"パスワードのデータベース (Login Data) を読めませんでした。ブラウザを終了してから、もう一度実行してください。";
+			"パスワードのデータベース（Login Data）を読めませんでした。ブラウザを終了してから、もう一度実行してください。";
 		const stores: (readonly StoredLogin[])[] = [];
 		for (const file of profile.logins)
 			stores.push(await ports.readLogins(file));
 		const { candidates, leftOut } = loginCandidates(stores);
-		doing = "取り込むサイトの選択を表示できませんでした。";
-		const choice = await ports.chooseSites({
-			source,
-			rows: cookieSiteRows(
-				store.cookies.map((cookie) => cookie.hostKey),
-				candidates.map((candidate) => new URL(candidate.origin).hostname),
+		doing = "保存されたパスワードを DevHub にあるものと比べられませんでした。";
+		const { logins: planned, unread } = await ports.planLogins(
+			LOGINS_NAMESPACE,
+			candidates,
+			async ({ encrypted }) => {
+				const value = decryptPasswordValue(encrypted, (await keys()).keys);
+				return value.ok ? value.value : undefined;
+			},
+		);
+		const hosts = (kind: LoginStanding["kind"]) =>
+			planned
+				.filter(({ standing }) => standing.kind === kind)
+				.map(({ login }) => new URL(login.origin).hostname);
+		const same = hosts("same").length;
+		const rows = cookieSiteRows(
+			store.cookies.map((cookie) => cookie.hostKey),
+			hosts("new"),
+			planned.flatMap(({ login, standing }) =>
+				standing.kind === "differs"
+					? [
+							{
+								ref: standing.ref,
+								host: new URL(login.origin).hostname,
+								user: login.user,
+							},
+						]
+					: [],
 			),
-			keyNote: keyNote(profile, ports.platform),
-		});
+		);
+		const keptOut =
+			unread === undefined
+				? undefined
+				: { count: candidates.length, reason: bothRead(unread) };
+		if (rows.length === 0 && keptOut !== undefined) {
+			what = kindsWords(false, true);
+			throw new Refusal(keptOut.reason.shown);
+		}
+		if (rows.length === 0) {
+			ports.say({
+				level: "info",
+				summary: `${source} に新しく取り込むものはありません。`,
+				...(same === 0 ? {} : { detail: sameWords(same) }),
+			});
+			return;
+		}
+		doing = "取り込むサイトの選択を表示できませんでした。";
+		const choice = await ports.chooseSites({ source, rows, same, keptOut });
 		if (choice === undefined) return;
 		const cookieSites = new Set(choice.cookies);
 		const passwordSites = new Set(choice.passwords);
-		if (cookieSites.size === 0 && passwordSites.size === 0) return;
-		what = kindsWords(cookieSites.size > 0, passwordSites.size > 0);
+		const toReplace = new Set(choice.replace);
+		const passwordsChosen = passwordSites.size + toReplace.size > 0;
+		if (cookieSites.size === 0 && !passwordsChosen) return;
+		what = kindsWords(cookieSites.size > 0, passwordsChosen);
 		doing = "暗号化の鍵を取得できませんでした。";
-		const keys = await ports.keys(profile);
+		const { keyringProblem } = await keys();
 		let cookies: ImportTally | undefined;
 		if (cookieSites.size > 0) {
 			doing = "DevHub のブラウザに Cookie を保存できませんでした。";
 			cookies = await setChosen(
 				ports,
 				store,
-				keys,
+				await keys(),
 				store.cookies.filter((cookie) =>
 					cookieSites.has(siteOf(cookie.hostKey)),
 				),
@@ -239,42 +319,56 @@ export async function importFromBrowser(
 			await ports.flush();
 		}
 		let passwords: PasswordTally | undefined;
-		if (passwordSites.size > 0) {
+		let notSaved: PasswordsKeptOut | undefined = keptOut;
+		if (passwordsChosen) {
 			doing = "パスワードを DevHub のログイン情報に保存できませんでした。";
-			const saved = await saveChosen(
-				ports,
-				keys,
-				candidates.filter((candidate) => passwordSites.has(candidate.site)),
-				source,
-			);
-			passwords = { ...saved, leftOut };
+			const chosen: ChosenLogin[] = [];
+			const kept: LoginName[] = [];
+			for (const { login, standing } of planned) {
+				if (standing.kind === "same") continue;
+				if (standing.kind === "differs" && !toReplace.has(standing.ref))
+					kept.push(login);
+				else if (standing.kind === "differs" || passwordSites.has(login.site))
+					chosen.push({ ...login, standing });
+			}
+			try {
+				const saved = await saveChosen(ports, await keys(), chosen, source);
+				passwords = { ...saved, leftOut, same, kept };
+			} catch (error) {
+				// None of them is in. The cookies are, when some were chosen.
+				if (cookies === undefined) throw error;
+				notSaved = { count: chosen.length, reason: whyNot(error, doing) };
+			}
 		}
 		ports.say(
 			resultNotice(
 				source,
 				cookies,
 				passwords,
-				keys.keyringProblem,
+				notSaved,
+				keyringProblem,
 				ports.credentialSources(),
 			),
 		);
 	} catch (error) {
 		const from = profile === undefined ? "" : `${sourceLabel(profile)} の `;
 		ports.say(
-			error instanceof KeyUnavailable
-				? {
-						level: "error",
-						summary: `${from}${what}を取り込めませんでした。`,
-						detail: error.message,
-					}
-				: {
-						level: "error",
-						summary: `${from}${what}を取り込めませんでした。`,
-						detail: doing,
-						technical: error instanceof Error ? error.message : String(error),
-					},
+			because(`${from}${what}を取り込めませんでした。`, whyNot(error, doing)),
 		);
 	}
+}
+
+/**
+ * Why something did not come in: a refusal's own words, else what was being
+ * done, with the program's words apart.
+ */
+function whyNot(error: unknown, doing: string): Reason {
+	return error instanceof Refusal
+		? bothRead(error.shown)
+		: {
+				shown: doing,
+				message: failureText(error),
+			};
 }
 
 /** The kinds an import brings in, in words: `Cookie とパスワード`. */
@@ -303,6 +397,10 @@ export interface PasswordTally extends LoginImportTally {
 	readonly sites: ReadonlySet<string>;
 	readonly undecrypted: Readonly<Record<DecryptFailure, number>>;
 	readonly leftOut: LoginsLeftOut;
+	/** The ones that differ from DevHub's, which the person did not have replaced. */
+	readonly kept: readonly LoginName[];
+	/** How many DevHub had already, the same. */
+	readonly same: number;
 }
 
 const noFailures = (): Record<DecryptFailure, number> => ({
@@ -314,9 +412,9 @@ const noFailures = (): Record<DecryptFailure, number> => ({
 async function saveChosen(
 	ports: CookieImportPorts,
 	{ keys }: ObtainedKeys,
-	candidates: readonly Candidate[],
+	candidates: readonly ChosenLogin[],
 	source: string,
-): Promise<Omit<PasswordTally, "leftOut">> {
+): Promise<Omit<PasswordTally, "leftOut" | "kept" | "same">> {
 	const undecrypted = noFailures();
 	const opened: ImportedLogin[] = [];
 	const sites = new Set<string>();
@@ -330,17 +428,14 @@ async function saveChosen(
 			origin: candidate.origin,
 			user: candidate.user,
 			password: value.value,
+			standing: candidate.standing,
 		});
 		sites.add(candidate.site);
 	}
 	const saved =
 		opened.length === 0
-			? { added: 0, replaced: 0, failed: 0 }
-			: await ports.saveLogins(
-					IMPORTED_LOGINS_NAMESPACE,
-					opened,
-					importHint(source),
-				);
+			? { added: 0, replaced: [], failed: 0 }
+			: await ports.saveLogins(LOGINS_NAMESPACE, opened, importHint(source));
 	return { ...saved, sites, undecrypted };
 }
 
@@ -389,7 +484,7 @@ async function setChosen(
 		} catch (error) {
 			refused += 1;
 			// Electron's words name the attribute it refused, never the value.
-			refusal ??= `${cookie.hostKey} ${cookie.name}: ${error instanceof Error ? error.message : String(error)}`;
+			refusal ??= `${cookie.hostKey} ${cookie.name}: ${failureText(error)}`;
 		}
 	}
 	return {
@@ -412,9 +507,12 @@ export function expirationSeconds(cookie: StoredCookie): number | undefined {
 	return Number(cookie.expiresUtc / 1_000_000n - WINDOWS_EPOCH_OFFSET);
 }
 
-const SAME_SITE: Readonly<
-	Record<number, NonNullable<Electron.CookiesSetDetails["sameSite"]>>
-> = { 0: "no_restriction", 1: "lax", 2: "strict" };
+/** SameSite as Chromium's store numbers it; any other number names none. */
+const STORED_SAME_SITE: readonly (SameSite | undefined)[] = [
+	"None",
+	"Lax",
+	"Strict",
+];
 
 /**
  * What `cookies.set` takes for a stored cookie. A domain cookie
@@ -427,22 +525,31 @@ export function setDetails(
 	expires: number | undefined,
 ): Electron.CookiesSetDetails {
 	const domainCookie = cookie.hostKey.startsWith(".");
-	const host = domainCookie ? cookie.hostKey.slice(1) : cookie.hostKey;
+	const sameSite = STORED_SAME_SITE[cookie.sameSite];
 	const path = cookie.path.startsWith("/") ? cookie.path : "/";
 	return {
-		url: `${cookie.secure ? "https" : "http"}://${host}${path}`,
+		url: cookieUrl(cookie.secure, cookie.hostKey, path),
 		name: cookie.name,
 		value,
 		path,
 		secure: cookie.secure,
 		httpOnly: cookie.httpOnly,
-		sameSite: SAME_SITE[cookie.sameSite] ?? "unspecified",
+		sameSite: sameSite === undefined ? "unspecified" : SAME_SITE[sameSite],
 		...(domainCookie ? { domain: cookie.hostKey } : {}),
 		...(expires === undefined ? {} : { expirationDate: expires }),
 	};
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
+
+/** The logins by name, for a sentence: `alice（console.example.test）`. */
+const named = (logins: readonly LoginName[]) =>
+	logins
+		.map(({ origin, user }) => `${user}（${new URL(origin).host}）`)
+		.join("、");
+
+const sameWords = (n: number) =>
+	`保存されたパスワードのうち ${count(n)} 件は、DevHub にあるものと同じです。`;
 
 const failedOf = (undecrypted: Readonly<Record<DecryptFailure, number>>) =>
 	undecrypted["no-key"] +
@@ -467,17 +574,19 @@ function undecryptedWords(
 /**
  * The one notice an import ends with: never a value. Each kind is said
  * apart, and only a kind the person chose for some site (`undefined` is a
- * kind chosen for none).
+ * kind chosen for none); and the passwords that were there and could not be
+ * brought in (`notSaved`).
  */
 export function resultNotice(
 	source: string,
 	cookies: ImportTally | undefined,
 	passwords: PasswordTally | undefined,
+	notSaved: PasswordsKeptOut | undefined,
 	keyringProblem: string | undefined,
 	sources: readonly string[],
-): ImportNotice {
+): Wording {
 	const savedPasswords =
-		passwords === undefined ? 0 : passwords.added + passwords.replaced;
+		passwords === undefined ? 0 : passwords.added + passwords.replaced.length;
 	const brought = [
 		cookies === undefined
 			? undefined
@@ -488,7 +597,7 @@ export function resultNotice(
 			: `パスワード ${count(savedPasswords)} 件（${count(passwords.sites.size)} サイト）`,
 	].filter((part) => part !== undefined);
 	const summary = `${source} から${brought.join("と")}を取り込みました。`;
-	const namespace = `devhub://${IMPORTED_LOGINS_NAMESPACE}`;
+	const namespace = `devhub://${LOGINS_NAMESPACE}`;
 	const skippedCookies =
 		cookies === undefined
 			? []
@@ -506,7 +615,7 @@ export function resultNotice(
 			? []
 			: [
 					leftOut.notWeb > 0
-						? `アプリ用やフェデレーションなどウェブのオリジンのない ${count(leftOut.notWeb)} 件`
+						? `アプリ用やフェデレーションなど Web のオリジンのない ${count(leftOut.notWeb)} 件`
 						: undefined,
 					leftOut.noUser > 0
 						? `ユーザー ID のない ${count(leftOut.noUser)} 件`
@@ -518,7 +627,16 @@ export function resultNotice(
 	const unlisted = unlistedSourceWords(namespace, sources);
 	const notes = [
 		passwords !== undefined && savedPasswords > 0
-			? `パスワードは ${namespace} に保存しました（新しく ${count(passwords.added)} 件、前からあったものを更新 ${count(passwords.replaced)} 件）。一覧は devhub --tell secrets logins list で見られます。`
+			? `パスワードは ${namespace} に保存しました（新しく ${count(passwords.added)} 件、置き換え ${count(passwords.replaced.length)} 件）。一覧は devhub --tell secrets logins list で見られます。`
+			: undefined,
+		passwords !== undefined && passwords.replaced.length > 0
+			? `DevHub にあったパスワードを置き換えたもの: ${named(passwords.replaced)}`
+			: undefined,
+		passwords !== undefined && passwords.kept.length > 0
+			? `ブラウザのものと違いますが、DevHub のパスワードをそのまま残したもの: ${named(passwords.kept)}`
+			: undefined,
+		passwords !== undefined && passwords.same > 0
+			? sameWords(passwords.same)
 			: undefined,
 		savedPasswords > 0 && unlisted !== "" ? unlisted : undefined,
 		cookies !== undefined && cookies.imported > 0 ? FULL_MODE_NOTE : undefined,
@@ -531,6 +649,9 @@ export function resultNotice(
 			: undefined,
 	];
 	const problems = [
+		notSaved === undefined
+			? undefined
+			: `保存されたパスワード ${count(notSaved.count)} 件は取り込んでいません。${notSaved.reason.shown}`,
 		cookies === undefined
 			? undefined
 			: undecryptedWords("Cookie", cookies.undecrypted, keyringProblem),
@@ -544,9 +665,11 @@ export function resultNotice(
 			? `パスワード ${count(passwords.failed)} 件は DevHub のログイン情報に保存できませんでした。`
 			: undefined,
 	].filter((problem) => problem !== undefined);
-	const technical = [cookies?.refusal, passwords?.failure].filter(
-		(words) => words !== undefined,
-	);
+	const technical = [
+		cookies?.refusal,
+		passwords?.failure,
+		notSaved && saysMore(notSaved.reason),
+	].filter((words) => words !== undefined);
 	const join = (lines: readonly (string | undefined)[]) =>
 		lines.filter((line) => line !== undefined).join("\n");
 	if (problems.length === 0) {

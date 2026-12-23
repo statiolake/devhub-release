@@ -11,6 +11,7 @@
  * on screen with nothing drawn on it.
  */
 
+import { agentProfileId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -21,141 +22,33 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ShellBridge } from "../../ipc/contract";
 import type {
-  AgentProfiles,
-  AppAppearance,
-  AppOutcome,
-  AppSnapshot,
+  AppSnapshotWire,
   ConfirmationPurposeWire,
 } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
-import type { PickerBridge } from "../../ipc/contract";
 import { CloseConfirmation } from "./CloseConfirmation";
 import {
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "../components/sidebar/scratchFixture";
+  AGENT_ID,
+  agentWire,
+  installBridge,
+  snapshotOf,
+  updated,
+  WORKSPACE_ID,
+} from "./sheet.fixture";
 
-const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
-const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
 
-function snapshotWith(agents: boolean): AppSnapshot {
-  return {
-    schemaVersion: 1,
-    revision: 7,
-    readiness: "ready",
-    editorHost: { status: "ready", host: "local" } as AppSnapshot["editorHost"],
-    layout: {
-      kind: "editor",
-      editorKey: `workspace-editor:${WORKSPACE_ID}`,
-    },
-    selection: {
-      context: { kind: "agent", agentId: AGENT_ID },
-    } as AppSnapshot["selection"],
-    sidebar: { width: 240 } as AppSnapshot["sidebar"],
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
-    workspaces: [
-      scratchWorkspace(),
-      {
-        id: WORKSPACE_ID,
-        label: "folderA",
-        location: { kind: "local" },
-        root: "/tmp/folderA",
-        displayRoot: "/tmp/folderA",
-        key: "/tmp/folderA",
-        groupKey: "/tmp/folderA",
-        selectedPath: "/tmp/folderA",
-        state: { kind: "available" } as never,
-        close: { kind: "idle" } as never,
-        canCreateAgent: true,
-        agents: agents
-          ? [
-              {
-                id: AGENT_ID,
-                workspaceId: WORKSPACE_ID,
-                displayName: "claude 1",
-                profileId: "claude",
-                ordinal: 1,
-                status: "working",
-                unread: undefined,
-                activity: undefined,
-                injection: {
-                  queued: 0,
-                  waitingFor: "nothing_queued",
-                  lastResult: undefined,
-                },
-                controlState: { kind: "running" } as never,
-                runtimeHealth: { kind: "healthy" } as never,
-              },
-            ]
-          : [],
-      },
-    ],
-  } as AppSnapshot;
-}
-
-const APPEARANCE = {
-  sequence: 1,
-  colorScheme: "light",
-  sidebarDensity: "comfortable",
-  terminalFontFamily: "monospace",
-  terminalFontSize: 12,
-  terminalLineHeight: 1.2,
-  terminalMargin: 8,
-  terminalTheme: { background: "#fff", foreground: "#000" },
-} as unknown as AppAppearance;
-
-const PROFILES: AgentProfiles = {
-  sequence: 2,
-  availability: "available",
-  profiles: [],
-} as unknown as AgentProfiles;
-
-/**
- * A transport whose projections arrive after the first render, which is the
- * only way they ever arrive on the picker page.
- */
-function client(
-  snapshot: AppSnapshot,
-  dispatch: (action: unknown) => Promise<AppOutcome | undefined>,
-): PickerBridge {
-  const later = <T,>(value: T) =>
-    new Promise<T>((resolve) => setTimeout(() => resolve(value), 0));
-  return {
-    getSnapshot: () => later(snapshot),
-    getAppearance: () => later(APPEARANCE),
-    getAgentProfiles: () => later(PROFILES),
-    replay: () => later({ cursor: 0, events: [], snapshot }),
-    dispatch,
-    onSnapshot: () => () => undefined,
-    onTheme: () => () => undefined,
-    onAppearance: () => () => undefined,
-    getWindowTitle: async () => "DevHub",
-    onWindowTitle: () => () => undefined,
-    onAgentProfiles: () => () => undefined,
-    onWorkspacePicker: () => () => undefined,
-    getRepositoryStatus: () => later({ sequence: 0, workspaces: [] }),
-    onRepositoryStatus: () => () => undefined,
-    startWorkspacePicker: async () => "",
-    cancelWorkspacePicker: async () => undefined,
-    selectWorkspacePicker: async () => ({}) as never,
-    chooseWorkspaceFolder: async () => undefined,
-    openSettings: async () => undefined,
-    openLink: async () => undefined,
-    openModal: async () => "",
-    closeModal: async () => undefined,
-    raiseFailure: () => undefined,
-  } as unknown as PickerBridge;
-}
+const snapshotWith = (agents: boolean) =>
+  snapshotOf(agents ? [agentWire()] : []);
 
 // jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
 // selected row visible is the picker's job, not this file's subject.
 Element.prototype.scrollIntoView = vi.fn();
 
 const STOP_AGENT: ConfirmationPurposeWire = {
-  kind: "agent_stop",
+  kind: "agent_close",
   agentId: AGENT_ID,
 };
 
@@ -165,9 +58,15 @@ const CLOSE_WORKSPACE: ConfirmationPurposeWire = {
   inspection: {
     workspaceId: WORKSPACE_ID,
     workspaceLabel: "folderA",
-    agents: { kind: "busy", count: 2 },
+    agents: {
+      kind: "busy",
+      count: 2,
+      each: ["「調査」: 進行中のターン", "「質問」: 回答を待っている質問"],
+    },
     terminalProcesses: { kind: "clean" },
     unsavedEditors: { kind: "unsaved", tabs: ["main.ts", "Untitled-1"] },
+    looseCommits: { kind: "clean" },
+    idle: { agents: 0, terminals: 0 },
   },
   worktree: "keep",
 };
@@ -187,17 +86,12 @@ function closeWorkspaceWith(
 }
 
 function mount(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   onDismiss: () => void,
   purpose: ConfirmationPurposeWire = STOP_AGENT,
-  dispatch = vi.fn(
-    async (): Promise<AppOutcome | undefined> =>
-      ({ kind: "applied", snapshot }) as never,
-  ),
+  dispatch = vi.fn<ShellBridge["dispatch"]>(async () => updated(snapshot)),
 ) {
-  // The bridge is what a page has, so the fake is installed the way the
-  // preload installs the real one.
-  window.devhub = client(snapshot, dispatch);
+  installBridge(snapshot, { dispatch });
   render(
     <PickerProvider>
       <CloseConfirmation
@@ -229,7 +123,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("「claude 1」を停止しますか？"),
+        screen.getByText("「claude 1」を閉じますか？"),
       ).toBeInTheDocument();
     });
     // Nothing settled it, so nothing may close it: a modal that closes itself
@@ -253,7 +147,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
   it("offers two answers, with Cancel last and therefore under Return", async () => {
     mount(snapshotWith(true), vi.fn());
     await waitFor(() => {
-      expect(rows()).toEqual(["エージェントを停止", "キャンセル"]);
+      expect(rows()).toEqual(["閉じる", "キャンセル"]);
     });
     expect(
       within(screen.getByRole("alertdialog")).getAllByRole("button").at(-1),
@@ -298,11 +192,11 @@ describe("stopping an Agent, asked on the modal layer", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "エージェントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "confirm_stop_agent",
+        type: "confirm_close_agent",
         confirmationId: CONFIRMATION_ID,
       });
     });
@@ -320,102 +214,16 @@ describe("stopping an Agent, asked on the modal layer", () => {
    */
   it("goes when the answer failed, rather than offering a used confirmation again", async () => {
     const onDismiss = vi.fn();
-    const failed = vi.fn(
-      async (): Promise<AppOutcome | undefined> => undefined,
+    const failed = vi.fn<ShellBridge["dispatch"]>(() =>
+      Promise.reject(new Error("the restart failed")),
     );
     mount(snapshotWith(true), onDismiss, STOP_AGENT, failed);
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "エージェントを停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
 
-    await waitFor(() => {
-      expect(onDismiss).toHaveBeenCalled();
-    });
-    expect(failed).toHaveBeenCalledTimes(1);
-  });
-});
-
-/**
- * A continue stops the Agent it replaces once the new one runs, so it is asked
- * about when that Agent is not idle, exactly as a stop is — and says what
- * stops with it, which is the one thing a person deciding needs to know.
- */
-describe("continuing an Agent that is not idle, asked on the modal layer", () => {
-  afterEach(cleanup);
-
-  for (const [presentation, where, row] of [
-    ["tui", "ターミナル", "ターミナルで続ける"],
-    ["gui", "GUI", "GUI で続ける"],
-  ] as const) {
-    const purpose: ConfirmationPurposeWire = {
-      kind: "agent_continue",
-      agentId: AGENT_ID,
-      presentation,
-    };
-
-    it(`names the Agent and where it goes on (${presentation}), and what stops`, async () => {
-      mount(snapshotWith(true), vi.fn(), purpose);
-      await waitFor(() => {
-        expect(
-          screen.getByText(`「claude 1」を${where}で続けますか？`),
-        ).toBeInTheDocument();
-      });
-      expect(
-        screen.getByText(
-          "このエージェントは作業中です。続けると、実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクは停止し、新しいエージェントがセッションを再開します。",
-        ),
-      ).toBeInTheDocument();
-      expect(rows()).toEqual([row, "キャンセル"]);
-    });
-
-    it(`continues on its own answer (${presentation})`, async () => {
-      const onDismiss = vi.fn();
-      const dispatch = mount(snapshotWith(true), onDismiss, purpose);
-      await waitFor(() => {
-        expect(rows()).toHaveLength(2);
-      });
-      fireEvent.click(screen.getByRole("button", { name: row }));
-      await waitFor(() => {
-        expect(dispatch).toHaveBeenCalledWith({
-          type: "confirm_continue_agent",
-          confirmationId: CONFIRMATION_ID,
-        });
-      });
-      await waitFor(() => {
-        expect(onDismiss).toHaveBeenCalled();
-      });
-    });
-  }
-
-  it("stops asking once the Agent it asks about is gone", async () => {
-    const onDismiss = vi.fn();
-    mount(snapshotWith(false), onDismiss, {
-      kind: "agent_continue",
-      agentId: AGENT_ID,
-      presentation: "tui",
-    });
-    await waitFor(() => {
-      expect(onDismiss).toHaveBeenCalled();
-    });
-  });
-
-  it("goes when the answer failed, as every confirmation does", async () => {
-    const onDismiss = vi.fn();
-    const failed = vi.fn(
-      async (): Promise<AppOutcome | undefined> => undefined,
-    );
-    mount(
-      snapshotWith(true),
-      onDismiss,
-      { kind: "agent_continue", agentId: AGENT_ID, presentation: "gui" },
-      failed,
-    );
-    await waitFor(() => {
-      expect(rows()).toHaveLength(2);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "GUI で続ける" }));
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
     });
@@ -431,37 +239,128 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(screen.getByText("「folderA」を閉じますか？")).toBeInTheDocument();
     });
-    expect(rows()).toEqual(["ワークスペースを閉じる", "キャンセル"]);
+    expect(rows()).toEqual([
+      "保存せずに閉じる",
+      "保存して閉じる",
+      "キャンセル",
+    ]);
+    // Agents are at work in it: Return stops none of them.
+    expect(screen.getByRole("button", { name: "キャンセル" })).toHaveAttribute(
+      "data-kind",
+      "primary",
+    );
   });
 
-  /**
-   * What is open is the whole reason a person hesitates over this question, so
-   * it stays on the sheet — under the list, where a picker says things about
-   * itself, rather than in a table under a message.
-   */
-  it("keeps the diagnostics, and only the ones that are not clean", async () => {
-    mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
-    await waitFor(() => {
-      expect(screen.getByText("作業中のエージェント")).toBeInTheDocument();
+  it("saves and closes on Return where unsaved files are all there is to lose", async () => {
+    const purpose = closeWorkspaceWith({ kind: "unsaved", tabs: ["main.ts"] });
+    if (purpose.kind !== "workspace_close") throw new Error("fixture");
+    const dispatch = mount(snapshotWith(true), vi.fn(), {
+      ...purpose,
+      inspection: { ...purpose.inspection, agents: { kind: "clean" } },
     });
-    expect(screen.getByText("2 件")).toBeInTheDocument();
-    expect(screen.getByText("未保存のファイル")).toBeInTheDocument();
-    expect(screen.getByText("main.ts, Untitled-1")).toBeInTheDocument();
-    // A clean resource is not news, and listing it would bury the ones that are.
-    expect(
-      screen.queryByText("ターミナルで実行中のプログラム"),
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(rows()).toEqual([
+        "保存せずに閉じる",
+        "キャンセル",
+        "保存して閉じる",
+      ]);
+    });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
+    await waitFor(() => {
+      expect(dispatch).toHaveBeenCalledWith({
+        type: "confirm_close_workspace",
+        confirmationId: CONFIRMATION_ID,
+        save: true,
+      });
+    });
   });
 
-  it("says that closing discards the unsaved files", async () => {
-    mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
+  it("names the buffer that has no file name, and how to keep it, instead of offering to save", async () => {
+    mount(
+      snapshotWith(true),
+      vi.fn(),
+      closeWorkspaceWith({ kind: "unsaved", tabs: ["main.ts", "[無名]"] }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/\[無名\] はファイル名がないので.*:w <ファイル名>/u),
+      ).toBeInTheDocument();
+    });
+    expect(rows()).toEqual(["閉じる", "キャンセル"]);
+  });
+
+  /** What each fact of the question says, a line each, by its label. */
+  const facts = () =>
+    Object.fromEntries(
+      [...document.querySelectorAll(".mac-facts > div")].map((one) => [
+        one.querySelector("dt")!.textContent,
+        [...one.querySelectorAll("dd > div")].map((line) => line.textContent),
+      ]),
+    );
+
+  it("says all that is lost, all that stops and what else closes, each by its name", async () => {
+    const purpose = closeWorkspaceWith({
+      kind: "unsaved",
+      tabs: ["main.ts", "b.ts"],
+    });
+    if (purpose.kind !== "workspace_close") throw new Error("fixture");
+    mount(snapshotWith(true), vi.fn(), {
+      ...purpose,
+      inspection: {
+        ...purpose.inspection,
+        terminalProcesses: {
+          kind: "busy",
+          count: 1,
+          each: ["「sleep · alpha」: 実行中の sleep"],
+        },
+        idle: { agents: 1, terminals: 2 },
+      },
+    });
+    await screen.findByRole("alertdialog");
+    expect(facts()).toEqual({
+      失われるもの: [
+        "「main.ts」: 保存していない変更",
+        "「b.ts」: 保存していない変更",
+      ],
+      止まるもの: [
+        "「調査」: 進行中のターン",
+        "「質問」: 回答を待っている質問",
+        "「sleep · alpha」: 実行中の sleep",
+      ],
+      ほかに閉じるもの: [
+        "待機中のエージェント 1 件",
+        "何も実行していないターミナル 2 件",
+      ],
+    });
+  });
+
+  it("does not list what there is none of", async () => {
+    mount(snapshotWith(true), vi.fn(), closeWorkspaceWith({ kind: "clean" }));
+    await screen.findByRole("alertdialog");
+    expect(Object.keys(facts())).toEqual(["止まるもの"]);
+  });
+
+  it("counts the commits no branch has, and says nothing brings them back", async () => {
+    if (CLOSE_WORKSPACE.kind !== "workspace_close") throw new Error("fixture");
+    mount(snapshotWith(true), vi.fn(), {
+      ...CLOSE_WORKSPACE,
+      inspection: {
+        ...CLOSE_WORKSPACE.inspection,
+        looseCommits: { kind: "busy", count: 3 },
+      },
+      worktree: "remove",
+    });
     await waitFor(() => {
       expect(
         screen.getByText(
-          "閉じると、以下のものもすべて閉じ、未保存の変更は破棄されます。",
+          /どのブランチにもないコミットが 3 件あります。消すと元に戻せません。/u,
         ),
       ).toBeInTheDocument();
     });
+    expect(facts()["失われるもの"]).toContain(
+      "どのブランチにもないコミット 3 件",
+    );
+    expect(rows()).toEqual(["閉じる", "キャンセル"]);
   });
 
   it("names five tabs and counts the rest", async () => {
@@ -474,9 +373,10 @@ describe("closing a workspace with things open in it", () => {
       }),
     );
     await waitFor(() => {
-      expect(
-        screen.getByText("a.ts, b.ts, c.ts, d.ts, e.ts、ほか 2 件"),
-      ).toBeInTheDocument();
+      expect(facts()["失われるもの"]?.slice(-2)).toEqual([
+        "「e.ts」: 保存していない変更",
+        "ほか 2 件の保存していない変更",
+      ]);
     });
   });
 
@@ -488,62 +388,45 @@ describe("closing a workspace with things open in it", () => {
       closeWorkspaceWith({
         kind: "unknown",
         diagnostic: "close_editor_unresponsive",
-        reason: "timed out",
+        reason: { message: "timed out", shown: "応答なし" },
       }),
     );
     await waitFor(() => {
-      expect(
-        screen.getByText(
-          "未保存のファイルの有無を読み取れない: 確認できない: エディタが応答しない — timed out",
-        ),
-      ).toBeInTheDocument();
+      expect(facts()["失われるもの"]).toEqual([
+        "未保存のファイル: エディタが応答しませんでした。 応答なし",
+      ]);
     });
-    expect(
-      screen.getByText(
-        "閉じると、以下のものもすべて閉じ、未保存の変更は破棄されます。",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("does not mention discarding when nothing is unsaved", async () => {
-    mount(snapshotWith(true), vi.fn(), closeWorkspaceWith({ kind: "clean" }));
-    await waitFor(() => {
-      expect(
-        screen.getByText("閉じると、以下のものもすべて閉じます。"),
-      ).toBeInTheDocument();
-    });
-    expect(screen.queryByText("未保存のファイル")).not.toBeInTheDocument();
+    expect(rows()).toEqual(["閉じる", "キャンセル"]);
   });
 
   for (const worktree of ["remove", "remove-anyway"] as const) {
     it(`says the folder is removed when the close is "${worktree}"`, async () => {
       mount(snapshotWith(true), vi.fn(), { ...CLOSE_WORKSPACE, worktree });
       await waitFor(() => {
-        expect(screen.getByText("ワークツリー")).toBeInTheDocument();
+        expect(facts()["失われるもの"]).toContain(
+          "ワークツリーのフォルダ: ディスクから削除される",
+        );
       });
-      expect(
-        screen.getByText("フォルダはディスクから削除される"),
-      ).toBeInTheDocument();
+      // A file written into it would go with it.
+      expect(rows()).toEqual(["閉じる", "キャンセル"]);
     });
   }
 
   it("does not mention the folder when the worktree is kept", async () => {
     mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(screen.getByText("未保存のファイル")).toBeInTheDocument();
+      expect(facts()["失われるもの"]).toBeDefined();
     });
-    expect(screen.queryByText("ワークツリー")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ワークツリー/u)).not.toBeInTheDocument();
   });
 
   it("closes the workspace on its own answer", async () => {
     const dispatch = mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(rows()).toHaveLength(2);
+      expect(rows()).toHaveLength(3);
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "ワークスペースを閉じる" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "保存せずに閉じる" }));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
@@ -554,15 +437,6 @@ describe("closing a workspace with things open in it", () => {
   });
 });
 
-/**
- * A confirmation renders from its purpose and nothing else.
- *
- * The subject used to travel beside the purpose, and the page recovered it by
- * sniffing the request it had sent — `intent.type === "stop_agent" ? … :
- * pendingConfirmation?.agentId : undefined`, a three-way chain reading the
- * state it was about to overwrite. It said nothing at all for a confirmation
- * main raised on its own, which is the one the chord and the menu produce.
- */
 /**
  * A restart stops the Agent's CLI where it stands before it starts it again,
  * so it is asked about when the Agent is not idle, exactly as a stop is, and
@@ -601,6 +475,48 @@ describe("restarting an Agent's session that is not idle, asked on the modal lay
   });
 });
 
+describe("restarting an Agent that runs the person's own command", () => {
+  afterEach(cleanup);
+
+  it("says it starts from the beginning, never that a conversation stays", async () => {
+    const snapshot = snapshotWith(true);
+    mount(
+      {
+        ...snapshot,
+        workspaces: snapshot.workspaces.map((workspace) => ({
+          ...workspace,
+          agents: workspace.agents.map((agent) => ({
+            ...agent,
+            presentation: "tui" as const,
+            profile: {
+              id: agentProfileId("custom"),
+              kind: "custom" as const,
+              chosenModel: undefined,
+            },
+          })),
+        })),
+      },
+      vi.fn(),
+      { kind: "agent_restart", agentId: AGENT_ID },
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/同じコマンドを同じターミナルで始めから動かします/),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/会話は残ります/)).toBeNull();
+  });
+});
+
+/**
+ * A confirmation renders from its purpose and nothing else.
+ *
+ * The subject used to travel beside the purpose, and the page recovered it by
+ * sniffing the request it had sent — `intent.type === "request_close_agent" ? … :
+ * pendingConfirmation?.agentId : undefined`, a three-way chain reading the
+ * state it was about to overwrite. It said nothing at all for a confirmation
+ * main raised on its own, which is the one the chord and the menu produce.
+ */
 describe("what a confirmation knows about itself", () => {
   afterEach(cleanup);
 
@@ -608,32 +524,39 @@ describe("what a confirmation knows about itself", () => {
     // Nothing was dispatched from this page: the sheet is handed the purpose
     // and has to be able to draw the whole question out of it.
     mount(snapshotWith(true), vi.fn(), {
-      kind: "agent_stop",
+      kind: "agent_close",
       agentId: AGENT_ID,
     });
     await waitFor(() => {
       expect(
-        screen.getByText("「claude 1」を停止しますか？"),
+        screen.getByText("「claude 1」を閉じますか？"),
       ).toBeInTheDocument();
     });
+  });
+
+  it("names the loop and the goal that end with it, and says how they come back", async () => {
+    const on = {
+      ...agentWire(),
+      drawn: { status: "idle" as const, unread: undefined },
+      loop: "CI を見る",
+    };
+    mount(snapshotOf([on]), vi.fn(), STOP_AGENT);
+    expect(await screen.findByText("繰り返し「CI を見る」")).toBeVisible();
+    expect(
+      screen.getByText(
+        "会話は残り、「最近閉じた項目」から開き直せます。開き直すと、繰り返しは一時停止していて、「再開」を押すと続きます。",
+      ),
+    ).toBeVisible();
   });
 
   it("answers each purpose with that purpose's own intent", async () => {
     for (const [purpose, expected] of [
       [
         {
-          kind: "agent_stop",
+          kind: "agent_close",
           agentId: AGENT_ID,
         } as ConfirmationPurposeWire,
-        { type: "confirm_stop_agent", confirmationId: CONFIRMATION_ID },
-      ],
-      [
-        {
-          kind: "agent_continue",
-          agentId: AGENT_ID,
-          presentation: "tui",
-        } as ConfirmationPurposeWire,
-        { type: "confirm_continue_agent", confirmationId: CONFIRMATION_ID },
+        { type: "confirm_close_agent", confirmationId: CONFIRMATION_ID },
       ],
       [
         { kind: "agent_restart", agentId: AGENT_ID } as ConfirmationPurposeWire,
@@ -646,7 +569,7 @@ describe("what a confirmation knows about itself", () => {
     ] as const) {
       const dispatch = mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
-        expect(rows()).toHaveLength(2);
+        expect(rows().length).toBeGreaterThan(1);
       });
       fireEvent.click(screen.getByRole("button", { name: rows()[0]! }));
       await waitFor(() => {
@@ -667,16 +590,12 @@ describe("the one Cancel a confirmation has", () => {
 
   for (const [name, purpose] of [
     ["a stop", STOP_AGENT],
-    [
-      "a continue",
-      { kind: "agent_continue", agentId: AGENT_ID, presentation: "tui" },
-    ],
     ["a close", CLOSE_WORKSPACE],
   ] as const) {
     it(`is its last answer, the one under Return, and nothing else, for ${name}`, async () => {
       mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
-        expect(rows()).toHaveLength(2);
+        expect(rows().length).toBeGreaterThan(1);
       });
       expect(rows().at(-1)).toBe("キャンセル");
       expect(

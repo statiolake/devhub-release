@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * Renaming an Agent, now that it is a picker like every other question.
+ * Renaming an Agent: a picker, like every other question.
  *
- * What is checked here is the keyboard, because the keyboard is the reason the
- * rename stopped being an alert: the field starts with the name the Agent has,
- * Return takes the row that means "what I typed", Escape cancels, and an empty
- * field offers no row at all — which is the refusal the disabled button used
- * to be.
+ * What is checked here is the keyboard, which is what the picker is for: the
+ * field starts with the name the Agent has, Return takes the row that means
+ * "what I typed", Escape cancels, and an empty field offers no row at all,
+ * which is how an empty name is refused.
  *
  * The picker page's projection arrives after the first render, always, so the
  * transport here answers late the way the real one does.
@@ -22,145 +21,34 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AgentProfiles,
-  AppAppearance,
-  AppOutcome,
-  AppSnapshot,
-} from "../../ipc/appShell";
+import type { ShellBridge } from "../../ipc/contract";
+import type { AppSnapshotWire } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
-import type { PickerBridge } from "../../ipc/contract";
 import { AgentRename } from "./AgentRename";
 import {
-  SCRATCH_ID,
-  scratchWorkspace,
-} from "../components/sidebar/scratchFixture";
+  AGENT_ID,
+  agentWire,
+  installBridge,
+  snapshotOf,
+  updated,
+} from "./sheet.fixture";
 
 // jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
 // selected row visible is the picker's job and not this file's subject.
 Element.prototype.scrollIntoView = vi.fn();
 
-const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
-const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
-
-function snapshotWith(control: "running" | "stopping" | "gone"): AppSnapshot {
-  return {
-    schemaVersion: 1,
-    revision: 7,
-    readiness: "ready",
-    editorHost: { status: "ready", host: "local" } as AppSnapshot["editorHost"],
-    layout: {
-      kind: "editor",
-      editorKey: `workspace-editor:${WORKSPACE_ID}`,
-    },
-    selection: {
-      context: { kind: "agent", agentId: AGENT_ID },
-    } as AppSnapshot["selection"],
-    sidebar: { width: 240 } as AppSnapshot["sidebar"],
-    smartButtons: {},
-    scratchWorkspaceId: SCRATCH_ID,
-    workspaces: [
-      scratchWorkspace(),
-      {
-        id: WORKSPACE_ID,
-        label: "folderA",
-        location: { kind: "local" },
-        root: "/tmp/folderA",
-        displayRoot: "/tmp/folderA",
-        key: "/tmp/folderA",
-        groupKey: "/tmp/folderA",
-        selectedPath: "/tmp/folderA",
-        state: { kind: "available" } as never,
-        close: { kind: "idle" } as never,
-        canCreateAgent: true,
-        agents:
-          control === "gone"
-            ? []
-            : [
-                {
-                  id: AGENT_ID,
-                  workspaceId: WORKSPACE_ID,
-                  displayName: "claude 1",
-                  profileId: "claude",
-                  ordinal: 1,
-                  status: "working",
-                  unread: undefined,
-                  activity: undefined,
-                  injection: {
-                    queued: 0,
-                    waitingFor: "nothing_queued",
-                    lastResult: undefined,
-                  },
-                  controlState: { kind: control },
-                  runtimeHealth: { kind: "healthy" } as never,
-                },
-              ],
-      },
-    ],
-  } as AppSnapshot;
-}
-
-const APPEARANCE = {
-  sequence: 1,
-  colorScheme: "light",
-  sidebarDensity: "comfortable",
-  terminalFontFamily: "monospace",
-  terminalFontSize: 12,
-  terminalLineHeight: 1.2,
-  terminalMargin: 8,
-  terminalTheme: { background: "#fff", foreground: "#000" },
-} as unknown as AppAppearance;
-
-const PROFILES: AgentProfiles = {
-  sequence: 2,
-  availability: "available",
-  profiles: [],
-} as unknown as AgentProfiles;
-
-function client(
-  snapshot: AppSnapshot,
-  dispatch: (action: unknown) => Promise<AppOutcome | undefined>,
-): PickerBridge {
-  const later = <T,>(value: T) =>
-    new Promise<T>((resolve) => setTimeout(() => resolve(value), 0));
-  return {
-    getSnapshot: () => later(snapshot),
-    getAppearance: () => later(APPEARANCE),
-    getAgentProfiles: () => later(PROFILES),
-    replay: () => later({ cursor: 0, events: [], snapshot }),
-    dispatch,
-    onSnapshot: () => () => undefined,
-    onTheme: () => () => undefined,
-    onAppearance: () => () => undefined,
-    getWindowTitle: async () => "DevHub",
-    onWindowTitle: () => () => undefined,
-    onAgentProfiles: () => () => undefined,
-    onWorkspacePicker: () => () => undefined,
-    getRepositoryStatus: () => later({ sequence: 0, workspaces: [] }),
-    onRepositoryStatus: () => () => undefined,
-    startWorkspacePicker: async () => "",
-    cancelWorkspacePicker: async () => undefined,
-    selectWorkspacePicker: async () => ({}) as never,
-    chooseWorkspaceFolder: async () => undefined,
-    openSettings: async () => undefined,
-    openLink: async () => undefined,
-    openModal: async () => "",
-    closeModal: async () => undefined,
-    raiseFailure: () => undefined,
-  } as unknown as PickerBridge;
+function snapshotWith(control: "idle" | "running" | "gone") {
+  return snapshotOf(
+    control === "gone" ? [] : [agentWire({ close: { kind: control } })],
+  );
 }
 
 function mount(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   onDismiss: () => void,
-  dispatch = vi.fn(
-    async (): Promise<AppOutcome> =>
-      ({ kind: "applied", snapshot }) as unknown as AppOutcome,
-  ),
+  dispatch = vi.fn<ShellBridge["dispatch"]>(async () => updated(snapshot)),
 ) {
-  // The bridge is what a page has, so the fake is installed the way the
-  // preload installs the real one.
-  window.devhub = client(snapshot, dispatch);
+  installBridge(snapshot, { dispatch });
   render(
     <PickerProvider>
       <AgentRename agentId={AGENT_ID} onDismiss={onDismiss} />
@@ -180,13 +68,13 @@ describe("renaming an Agent", () => {
   afterEach(cleanup);
 
   it("starts with the name the Agent already has", async () => {
-    mount(snapshotWith("running"), vi.fn());
+    mount(snapshotWith("idle"), vi.fn());
     expect(await field()).toHaveValue("claude 1");
   });
 
   it("renames on Return, the way every other picker chooses a row", async () => {
     const onDismiss = vi.fn();
-    const dispatch = mount(snapshotWith("running"), onDismiss);
+    const dispatch = mount(snapshotWith("idle"), onDismiss);
     const input = await field();
 
     fireEvent.change(input, { target: { value: "reviewer" } });
@@ -196,7 +84,7 @@ describe("renaming an Agent", () => {
       expect(dispatch).toHaveBeenCalledWith({
         type: "rename_agent",
         agentId: AGENT_ID,
-        displayName: "reviewer",
+        name: "reviewer",
       });
     });
     await waitFor(() => {
@@ -206,7 +94,7 @@ describe("renaming an Agent", () => {
 
   it("cancels on Escape without renaming anything", async () => {
     const onDismiss = vi.fn();
-    const dispatch = mount(snapshotWith("running"), onDismiss);
+    const dispatch = mount(snapshotWith("idle"), onDismiss);
 
     fireEvent.keyDown(await field(), { key: "Escape" });
 
@@ -221,7 +109,7 @@ describe("renaming an Agent", () => {
    */
   it("offers nothing to take while the field is empty", async () => {
     const onDismiss = vi.fn();
-    const dispatch = mount(snapshotWith("running"), onDismiss);
+    const dispatch = mount(snapshotWith("idle"), onDismiss);
     const input = await field();
 
     fireEvent.change(input, { target: { value: "" } });
@@ -234,10 +122,10 @@ describe("renaming an Agent", () => {
 
   it("keeps the sheet up, with what was typed, when the rename is refused", async () => {
     const onDismiss = vi.fn();
-    const refuse = vi.fn(
-      async (): Promise<AppOutcome | undefined> => undefined,
+    const refuse = vi.fn<ShellBridge["dispatch"]>(() =>
+      Promise.reject(new Error("no such name")),
     );
-    mount(snapshotWith("running"), onDismiss, refuse as never);
+    mount(snapshotWith("idle"), onDismiss, refuse);
     const input = await field();
 
     fireEvent.change(input, { target: { value: "reviewer" } });
@@ -256,6 +144,24 @@ describe("renaming an Agent", () => {
     expect(await field()).toHaveValue("reviewer");
   });
 
+  it.each([
+    ["   ", "空白だけの名前は使えません。"],
+    ["a".repeat(257), "256 文字以内の名前にしてください。"],
+    ["a\0b", "名前に使えない文字が含まれています。"],
+  ])(
+    "says what is wrong with a name that cannot be one",
+    async (name, said) => {
+      const dispatch = mount(snapshotWith("idle"), vi.fn());
+      const input = await field();
+
+      fireEvent.change(input, { target: { value: name } });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      expect(await screen.findByText(said)).toBeInTheDocument();
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
+
   it("stops asking once the Agent it renames is gone", async () => {
     const onDismiss = vi.fn();
     mount(snapshotWith("gone"), onDismiss);
@@ -266,7 +172,7 @@ describe("renaming an Agent", () => {
 
   it("stops asking once the Agent is no longer running", async () => {
     const onDismiss = vi.fn();
-    mount(snapshotWith("stopping"), onDismiss);
+    mount(snapshotWith("running"), onDismiss);
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
     });

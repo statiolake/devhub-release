@@ -1,5 +1,5 @@
 /* DevHub's carets and highlights (`monaco/view.ts`): in the Editor's windows
-   and in a page's code and diff views (XV1), wherever they are drawn. */
+   and in a page's code and diff views, wherever they are drawn. */
 
 /* Outside insert mode the carets are DevHub's: Monaco's own is hidden. */
 .devhub-own-carets .cursors-layer {
@@ -8,6 +8,19 @@
 
 .devhub-caret {
   background: var(--devhub-editor-caret);
+}
+
+/* The caret of a view without the keys (another window is current, the
+   other side of a comparison, or its pane does not have them: the file
+   tree, a picker, a command line, another pane, the window in the
+   background; `shell/window/paneKeys.ts`, the answer a terminal's cursor
+   reads too): the hollow block every page's cursor is without the keys, a
+   hairline in the cursor colour inside the same cell, the text on the plain
+   ground (`control.css`'s is the terminal's). The selections of such a view
+   are Monaco's inactive ones. */
+.devhub-own-carets:not(.devhub-has-keys) .devhub-caret {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--hairline) var(--devhub-editor-caret-line);
 }
 
 /* A caret past a line's end: a block one character wide, after it. */
@@ -53,7 +66,7 @@
 }
 
 .devhub-invisible-label {
-  font-size: 0.7em;
+  font-size: var(--text-caption);
   padding: 0 2px;
   margin: 0 1px;
   border: 1px solid var(--severity-warning);

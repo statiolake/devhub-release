@@ -27,13 +27,21 @@
  * named in the person's own config. *
  * DevHub's own short text steps (`quick_text`, the screener) on a bare
  * profile are no session at all but its CLI's one-shot mode, with the same
- * taking-away (`oneShotArgs`, `oneShotReply`, statiolake/project-items#361):
+ * taking-away (`oneShotArgs`, `oneShotReply`):
  * Claude's `-p`, Codex's `exec`.
  */
 
+import { endedAs, type ProgramEnded } from "../../../model/endedWords.js";
+import { isJsonObject } from "../../../model/jsonValue.js";
+import { programSaid } from "../../../model/programSaid.js";
+import { isSessionId, type SessionId } from "../../../model/ids.js";
+import type { KindTaking } from "../../../model/configTables/agentProfiles.js";
 import type { JsonValue } from "./codex/protocol/serde_json/JsonValue.js";
 import type { AskForApproval } from "./codex/protocol/v2/AskForApproval.js";
 import type { SandboxMode } from "./codex/protocol/v2/SandboxMode.js";
+import { CLI_WORDS } from "../../../model/cliDefaults.js";
+import { scrubSecrets } from "../../../model/secretShapes.js";
+import { Refusal } from "../../../model/refusal.js";
 
 /** The whole system prompt of a bare session: the question says the form. */
 export const BARE_INSTRUCTIONS =
@@ -121,30 +129,21 @@ export function codexBareThread(): CodexBareThread {
 // One-shot runs.
 
 /**
- * The CLIs a bare profile is (`config.ts` refuses `bare` on any other kind),
+ * The CLIs a bare profile is (`configTables/agentProfiles.ts` refuses `bare` on any other kind),
  * each with a one-shot mode DevHub runs a bare question in.
  */
-export type OneShotKind = "claude" | "codex";
+export type OneShotKind = KindTaking<"bare">;
 
 /**
- * Whether `kind` has a one-shot mode DevHub runs: the kinds a profile may be
- * bare. OpenCode, Cursor and other ACP agents have none DevHub runs, and a
- * bare profile of theirs is refused on load.
- */
-export function isOneShotKind(kind: string): kind is OneShotKind {
-	return kind === "claude" || kind === "codex";
-}
-
-/**
- * The argv after the program of a bare profile's one-shot run
- * (statiolake/project-items#361): the profile's own arguments (its model and
+ * The argv after the program of a bare profile's one-shot run:
+ * the profile's own arguments (its model and
  * effort), the same taking-away as its GUI session's (`CLAUDE_BARE_FLAGS`,
  * `codexBareThread`), and the CLI's one-shot mode, the question read from
  * stdin (never argv: it is a report's words, and argv is seen by `ps`).
  *
- * - Claude: `-p --output-format json` — the one result object on stdout,
- *   its session kept (the Token Manager and `session list` read it by its
- *   `session-meta.json` record).
+ * - Claude: `-p --output-format json` — its result message on stdout
+ *   (`claudeOneShotReply`), its session kept (the Token Manager and
+ *   `session list` read it by its `session-meta.json` record).
  * - Codex: `exec --json -` — its events as JSON lines, the question from
  *   stdin, outside any repository (`--skip-git-repo-check`), without the
  *   person's `config.toml` (`--ignore-user-config`), with the bare
@@ -194,98 +193,180 @@ export function oneShotArgs(
 }
 
 /** What a one-shot run left: its output and how it ended. */
-export interface OneShotExit {
+export interface OneShotExit extends ProgramEnded {
 	readonly stdout: string;
 	/** Its last words on stderr (a tail). */
 	readonly stderr: string;
-	readonly code: number | null;
-	readonly signal: string | null;
 }
 
 /** A one-shot run's answer: its final text (trimmed), and the session it kept. */
 export interface OneShotReply {
 	readonly text: string;
-	readonly session: string | undefined;
+	readonly session: SessionId | undefined;
 }
 
 /**
- * The answer of a one-shot run of `kind`, from its output; rejects — with the
- * CLI's own words — when it failed: a non-zero exit, an error result, or
- * output that is not the mode's.
+ * The answer of a one-shot run of `kind`, from its output; refuses — with the
+ * CLI's own words — when it failed: a non-zero exit, an error result, or no
+ * answer among what it wrote (`unanswered`).
  */
 export function oneShotReply(
 	kind: OneShotKind,
 	exit: OneShotExit,
 ): OneShotReply {
-	const ended =
-		exit.signal !== null
-			? `stopped by ${exit.signal}`
-			: `exit code ${String(exit.code)}`;
-	const stderr = exit.stderr.trim();
-	const fail = (why: string): never => {
-		throw new Error(
-			`${kind} ${why} (${ended})${stderr === "" ? "" : `: ${stderr}`}`,
-		);
+	const messages = messagesOf(exit.stdout);
+	const ended = endedAs(exit);
+	const stderr = programSaid(exit.stderr);
+	const said = (why: string) =>
+		`${kind} ${programSaid(why)} (${ended})${stderr === "" ? "" : `: ${stderr}`}`;
+	const read: OneShotRead = {
+		messages,
+		failed: exit.code !== 0,
+		fail: (why) => {
+			throw new Refusal(
+				said(why),
+				`${CLI_WORDS[kind]} がエラーを返しました。サインインしているか、利用上限に達していないかを確かめてください。`,
+			);
+		},
+		unanswered: (why) => {
+			throw new Refusal(
+				`${said(why)}. ${writtenInstead(kind, exit.stdout, messages)}`,
+				`${CLI_WORDS[kind]} の出力に答えが見つかりませんでした。プロファイルのコマンドが ${CLI_WORDS[kind]} をそのまま起動しているかを確かめ、${CLI_WORDS[kind]} を更新してください。`,
+			);
+		},
 	};
 	switch (kind) {
 		case "claude":
-			return claudeOneShotReply(exit, fail);
+			return claudeOneShotReply(read);
 		case "codex":
-			return codexOneShotReply(exit, fail);
+			return codexOneShotReply(read);
 	}
 }
 
-function claudeOneShotReply(
-	exit: OneShotExit,
-	fail: (why: string) => never,
-): OneShotReply {
-	let result: unknown;
+/** One message a CLI wrote: an object, known by its `type`. */
+export type WrittenMessage = Readonly<Record<string, unknown>>;
+
+/** A run's output as its CLI's reader is given it. */
+interface OneShotRead {
+	readonly messages: readonly WrittenMessage[];
+	/** It did not exit with 0. */
+	readonly failed: boolean;
+	/** The CLI said why there is no answer. */
+	readonly fail: (why: string) => never;
+	/** There is no answer among what it wrote, and nothing it wrote says why. */
+	readonly unanswered: (why: string) => never;
+}
+
+function isMessage(value: unknown): value is WrittenMessage {
+	return isJsonObject(value);
+}
+
+function jsonOf(text: string): unknown {
 	try {
-		result = JSON.parse(exit.stdout);
+		return JSON.parse(text) as unknown;
 	} catch {
-		return fail(
-			exit.code === 0
-				? "wrote no result object on stdout"
-				: "failed before writing a result",
-		);
+		return undefined;
 	}
-	if (typeof result !== "object" || result === null)
-		return fail("wrote a result that is not an object");
-	const record = result as Record<string, unknown>;
-	const text = typeof record["result"] === "string" ? record["result"] : "";
-	const session =
-		typeof record["session_id"] === "string" ? record["session_id"] : undefined;
-	if (record["is_error"] === true || exit.code !== 0)
-		return fail(
-			`answered with an error (${typeof record["subtype"] === "string" ? record["subtype"] : "no subtype"}${text === "" ? "" : `: ${text}`})`,
-		);
-	if (record["type"] !== "result")
-		return fail("wrote an object that is not its result");
-	return { text: text.trim(), session };
 }
 
-function codexOneShotReply(
-	exit: OneShotExit,
-	fail: (why: string) => never,
-): OneShotReply {
-	let session: string | undefined;
+/**
+ * The messages on a run's stdout, in order, in every form a CLI writes them:
+ * one object, one array of them, or one per line. A line that is not JSON is
+ * a note of the CLI's (or of a wrapper around it) beside them.
+ */
+export function messagesOf(stdout: string): readonly WrittenMessage[] {
+	const whole = jsonOf(stdout);
+	const written =
+		whole === undefined ? stdout.split("\n").map(jsonOf) : [whole];
+	return written.flat().filter(isMessage);
+}
+
+/** How much of the output a refusal quotes. */
+const QUOTED_OUTPUT = 200;
+
+/** Which message each CLI's answer is read from. */
+const ANSWER_MESSAGE: Readonly<Record<OneShotKind, string>> = {
+	claude: 'the "result" message of `claude -p --output-format json`',
+	codex: 'the "turn.completed" event of `codex exec --json`',
+};
+
+/**
+ * The rest of a refusal whose run left no answer: what it wrote instead (each
+ * message's type, and how it starts, without secrets), why that may be, and
+ * what to do.
+ */
+function writtenInstead(
+	kind: OneShotKind,
+	stdout: string,
+	messages: readonly WrittenMessage[],
+): string {
+	const types = messages.map(({ type, subtype }) =>
+		[typeof type === "string" ? type : "no type", subtype]
+			.filter((part) => typeof part === "string")
+			.join("/"),
+	);
+	// Before it is cut: half a key would not be known for one.
+	const text = scrubSecrets(stdout.trim());
+	const why = `DevHub reads the answer from ${ANSWER_MESSAGE[kind]}. Without one, the run was cut short, the profile's command is a wrapper that writes something else, or this version of the CLI writes a form DevHub does not know. Ask again; if it stays, check the profile's command and args, update the CLI, or choose another profile for the step in [orchestrator.purposes], and report this message as a DevHub bug.`;
+	if (text === "") return `It wrote nothing on stdout. ${why}`;
+	const wrote =
+		types.length === 0
+			? "It wrote no JSON message."
+			: `It wrote these messages: ${[...new Set(types)].join(", ")}.`;
+	return `${wrote} ${why} Its output starts: ${text.slice(0, QUOTED_OUTPUT)}${text.length > QUOTED_OUTPUT ? "…" : ""}`;
+}
+
+/**
+ * Claude's answer is its message of type `result`, wherever it is: `json`
+ * writes that message alone, or, where the CLI's verbose output is on, the
+ * array of every message of the run (`system`, `assistant`,
+ * `rate_limit_event`, …). Verbose is on by a `--verbose` among the profile's
+ * arguments, or by a `verbose` in the CLI's own `.claude.json`, which
+ * `--setting-sources ""` does not leave out. The last one counts: a run that
+ * goes on after a result ends with another.
+ */
+function claudeOneShotReply(read: OneShotRead): OneShotReply {
+	const result = read.messages
+		.filter((message) => message["type"] === "result")
+		.at(-1);
+	if (result === undefined)
+		return read.unanswered(
+			read.failed ? "failed before writing a result" : "wrote no result",
+		);
+	const text = typeof result["result"] === "string" ? result["result"] : "";
+	if (result["is_error"] === true || read.failed) {
+		// `result` holds an API error's words, `errors` those of a run the
+		// CLI itself ended.
+		const errors: unknown[] = Array.isArray(result["errors"])
+			? result["errors"]
+			: [];
+		const words = [text, ...errors].filter(
+			(one) => typeof one === "string" && one !== "",
+		);
+		return read.fail(
+			`answered with an error (${typeof result["subtype"] === "string" ? result["subtype"] : "no subtype"}${words.length === 0 ? "" : `: ${words.join("; ")}`})`,
+		);
+	}
+	return {
+		text: text.trim(),
+		session: sessionOf(result["session_id"]),
+	};
+}
+
+/** The session a run says it ran in; undefined: it names none that can be gone on with. */
+function sessionOf(id: unknown): SessionId | undefined {
+	return typeof id === "string" && isSessionId(id) ? id : undefined;
+}
+
+function codexOneShotReply(read: OneShotRead): OneShotReply {
+	let session: SessionId | undefined;
 	let text: string | undefined;
 	let completed = false;
 	const failed: string[] = [];
 	// Codex says passing trouble as `error` events (a reconnect it then
 	// gets past): only the reason of a run that did not complete.
 	let lastError: string | undefined;
-	for (const line of exit.stdout.split("\n")) {
-		if (line.trim() === "") continue;
-		let event: Record<string, unknown>;
-		try {
-			const parsed: unknown = JSON.parse(line);
-			if (typeof parsed !== "object" || parsed === null) continue;
-			event = parsed as Record<string, unknown>;
-		} catch {
-			// Codex writes its own notes beside the events; only events count.
-			continue;
-		}
+	for (const event of read.messages) {
 		const message = (value: unknown) =>
 			typeof value === "object" &&
 			value !== null &&
@@ -294,8 +375,7 @@ function codexOneShotReply(
 				: undefined;
 		switch (event["type"]) {
 			case "thread.started":
-				if (typeof event["thread_id"] === "string")
-					session = event["thread_id"];
+				session = sessionOf(event["thread_id"]) ?? session;
 				break;
 			case "item.completed": {
 				const item = event["item"];
@@ -319,11 +399,13 @@ function codexOneShotReply(
 				break;
 		}
 	}
-	if (failed.length > 0) return fail(`failed: ${failed.join("; ")}`);
+	if (failed.length > 0) return read.fail(`failed: ${failed.join("; ")}`);
 	if (!completed)
-		return fail(
-			`ended without completing its turn${lastError === undefined ? "" : ` (last said: ${lastError})`}`,
-		);
-	if (exit.code !== 0) return fail("failed after completing its turn");
+		return lastError === undefined
+			? read.unanswered("ended without completing its turn")
+			: read.fail(
+					`ended without completing its turn (last said: ${lastError})`,
+				);
+	if (read.failed) return read.fail("failed after completing its turn");
 	return { text: (text ?? "").trim(), session };
 }

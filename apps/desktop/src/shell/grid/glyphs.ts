@@ -67,7 +67,7 @@ export interface Arms {
 /** A box-drawing character's arms, or `undefined` (an arc, a diagonal, …). */
 export function boxArms(c: string): Arms | undefined {
   const cp = c.codePointAt(0) ?? 0;
-  if (c.length !== 1 || cp < 0x2500 || cp > 0x257f) return undefined;
+  if (glyphKind(c) !== "box") return undefined;
   const code = BOX_ARMS[cp - 0x2500];
   if (code === undefined || code === "....") return undefined;
   return {
@@ -78,13 +78,20 @@ export function boxArms(c: string): Arms | undefined {
   };
 }
 
+/**
+ * The code points of the Nerd Font icons, first and last of each run. The
+ * font's `unicode-range` in `grid.css` is the same list, which a test holds
+ * it to: a stylesheet cannot read this one.
+ */
+export const NERD_ICONS: readonly (readonly [number, number])[] = [
+  [0x23fb, 0x23fe],
+  [0x2b58, 0x2b58],
+  [0xe000, 0xf8ff],
+  [0xf0000, 0xffffd],
+];
+
 function isNerdIcon(cp: number): boolean {
-  return (
-    (cp >= 0xe000 && cp <= 0xf8ff) ||
-    (cp >= 0xf0000 && cp <= 0xffffd) ||
-    (cp >= 0x23fb && cp <= 0x23fe) ||
-    cp === 0x2b58
-  );
+  return NERD_ICONS.some(([first, last]) => cp >= first && cp <= last);
 }
 
 /** What kind of character the painter treats specially, if any. */
@@ -100,7 +107,7 @@ export function glyphKind(c: string): GlyphKind | undefined {
 }
 
 /** A filled rectangle, a filled polygon or ellipse, or a stroked path. */
-export type Shape =
+export type GlyphShape =
   | {
       readonly kind: "rect";
       readonly x: number;
@@ -151,7 +158,7 @@ export function glyphShapes(
   cell: CellBox,
   dpr: number,
   fontSize: number,
-): Shape[] | undefined {
+): GlyphShape[] | undefined {
   const kind = glyphKind(c);
   if (kind === undefined || kind === "icon") return undefined;
   const cp = c.codePointAt(0) ?? 0;
@@ -169,7 +176,7 @@ class Grid {
   readonly x1: number;
   readonly y0: number;
   readonly y1: number;
-  readonly out: Shape[] = [];
+  readonly out: GlyphShape[] = [];
 
   constructor(
     cell: CellBox,
@@ -230,7 +237,7 @@ function thickness(weight: number, light: number): number {
  * a double arm is two light lines, which meet a double perpendicular at its
  * inner and outer lines (`╔`, `╬`) or end on a single one (`╞`).
  */
-function armShapes(arms: Arms, dashes: number, g: Grid): Shape[] {
+function armShapes(arms: Arms, dashes: number, g: Grid): GlyphShape[] {
   const L = g.light;
   const band = 3 * L; // a double line: line, gap, line
   // The perpendicular span each axis offers the other to end on.
@@ -361,7 +368,7 @@ function armShapes(arms: Arms, dashes: number, g: Grid): Shape[] {
 }
 
 /** The rounded corners and the diagonals. */
-function pathShapes(cp: number, g: Grid): Shape[] {
+function pathShapes(cp: number, g: Grid): GlyphShape[] {
   const L = g.light;
   const lineWidth = g.css(L);
   if (cp >= 0x256d && cp <= 0x2570) {
@@ -399,7 +406,7 @@ function pathShapes(cp: number, g: Grid): Shape[] {
 }
 
 /** U+2580–259F: eighths, halves, quadrants, shades — the whole cell. */
-function blockShapes(cp: number, g: Grid): Shape[] {
+function blockShapes(cp: number, g: Grid): GlyphShape[] {
   const { x0, x1, y0, y1 } = g;
   const W = g.width;
   const H = g.height;
@@ -447,7 +454,7 @@ function blockShapes(cp: number, g: Grid): Shape[] {
  * E0B0–E0B3 the triangles and thin arrows, E0B4–E0B7 the half circles,
  * E0B8–E0BF the slants.
  */
-function powerlineShapes(cp: number, g: Grid): Shape[] {
+function powerlineShapes(cp: number, g: Grid): GlyphShape[] {
   const [l, t, r, b] = [g.x0, g.y0, g.x1, g.y1].map((v) => g.css(v)) as [
     number,
     number,
@@ -575,13 +582,6 @@ export interface IconRoom {
   readonly faceHeight: number;
   /** The text font's capital height. */
   readonly capHeight: number;
-  /**
-   * `first`: centred on the first cell, or from its left edge when wider
-   * than a cell (the patcher's `c`, Ghostty's `center1`) — a file icon
-   * before its name. `centre`: centred across all its cells — a sign in
-   * the sign column's two.
-   */
-  readonly align: "first" | "centre";
 }
 
 /**
@@ -596,6 +596,15 @@ export interface IconPlacement {
 }
 
 /**
+ * How wide a symbol given `cells` cells may be: with a blank after it, two
+ * less half of one, so that it keeps a gap before the text that follows (a
+ * full-width badge, Seti's `TS`, ran into the name at two).
+ */
+export function symbolRoom(cells: number, cellWidth: number): number {
+  return (cells > 1 ? cells - 0.5 : cells) * cellWidth;
+}
+
+/**
  * Where a Nerd Font icon goes in its cells: Ghostty's constraint for the
  * Nerd Font icons (`src/font/Glyph.zig`, `fit_cover1` with `center1`, the
  * patcher's `pa` rule; MIT), on the icon's design box — `design`, the em
@@ -607,7 +616,8 @@ export interface IconPlacement {
  *   and the patcher's icon height, `(2 × cap height + face height) / 3`,
  *   alone; with a blank after it, the face's height and two cells less
  *   half of one wide, so a gap stays before the text that follows.
- * - **Across**: per `align`.
+ * - **Across**: centred on the first cell, or from its left edge when wider
+ *   than a cell (the patcher's `c`, Ghostty's `center1`).
  * - **Down**: centred on the face (the font's ascent and descent), which is
  *   centred in the cell, `linespace` or line height around it.
  * - **Powerline Extra** separators (`isStretchedIcon`) are stretched to the
@@ -643,16 +653,11 @@ export function placeIcon(
     room.cells > 1
       ? room.faceHeight
       : Math.min(room.faceHeight, (2 * room.capHeight + room.faceHeight) / 3);
-  // Two cells less half of one: the icon keeps a gap before the text after
-  // it (a full-width badge, Seti's `TS`, ran into the name at two).
-  const roomWidth = room.cells > 1 ? width - room.cellWidth / 2 : width;
+  const roomWidth = symbolRoom(room.cells, room.cellWidth);
   const scale = Math.min(roomWidth / gw, height / gh);
   const w = gw * scale;
   const h = gh * scale;
-  const left =
-    room.align === "centre"
-      ? (width - w) / 2
-      : Math.max(0, (room.cellWidth - w) / 2);
+  const left = Math.max(0, (room.cellWidth - w) / 2);
   const top = room.faceTop + (room.faceHeight - h) / 2;
   return {
     x: room.x + left + design.left * scale,

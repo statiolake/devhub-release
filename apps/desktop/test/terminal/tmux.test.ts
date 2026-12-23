@@ -1,85 +1,59 @@
 /**
  * The tmux runtime's seams, without a tmux server.
  *
- * Ported from the pure `#[test]`s in the Rust `terminal/mod.rs`: session naming,
- * what counts as ownership, version acceptance, config precedence, the bounded
- * runner's refusals, and the operation gate. The tests that need a real server
- * are in `tmux.real.test.ts`.
+ * Version acceptance, config precedence, and what a refused or silent tmux is
+ * said to be. The tests that need a real server are the `*.real.test.ts` here.
  */
 
-import {
-  isWorkspaceSessionName,
-  workspaceDigest,
-} from "../../src/main/pty/tmux/legacySessions";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   OperationDeadline,
-  MAX_OUTPUT_BYTES,
-  MAX_STDERR_BYTES,
-  parseLines,
-  parseOptionValue,
   parseRecords,
-  resolveExecutable,
-  runBounded,
   serverReach,
 } from "../../src/main/terminal/command";
-import type { ExecLimits } from "../../src/main/runtime/runtime";
 import {
-  CancellationToken,
   isSafeTmuxArgument,
   isValidSocketName,
+} from "../../src/model/configTables/runtimes";
+import {
+  CancellationToken,
   portFailure,
   socketName,
   terminalPreflight,
 } from "../../src/main/terminal/ports";
 import { terminalFailureFromPort } from "../../src/main/terminal/surfaces";
-import { APP_ERROR_SUMMARY } from "../../src/ipc/appShell";
 import {
   TMUX_COMMAND_LIMIT,
-  TmuxTerminalRuntime,
-  isMarked,
-  launchScriptText,
   tmuxCommandBytes,
   tmuxSubcommand,
-  isRootMetadata,
-  parseNumericPrefix,
-  serverDiedDetail,
+} from "../../src/main/terminal/tmuxClient";
+import { TmuxTerminalRuntime } from "../../src/main/terminal/tmux";
+import {
   serverVersionMismatch,
   tmuxRelease,
-} from "../../src/main/terminal/tmux";
-import { scratchDirectory, SCRATCH_ROOT } from "./scratch";
+} from "../../src/main/terminal/tmuxServer";
+import { launchScriptText } from "../../src/main/terminal/launchScripts";
+import { SCRATCH_ROOT, scratchHomes } from "./scratch";
 import { charterFor } from "../../src/main/orchestrator/orchestratorCharter";
+import { errorWire } from "../../src/model/failure";
+import { bothRead } from "../../src/model/refusal";
 
-const created: string[] = [];
-
-function home(): string {
-  const directory = scratchDirectory("tmux-unit");
-  created.push(directory);
-  return directory;
-}
-
-afterEach(() => {
-  while (created.length > 0) {
-    rmSync(created.pop() as string, { recursive: true, force: true });
-  }
-});
+const { home, remove } = scratchHomes("tmux-unit");
+afterEach(remove);
 
 function runtime(overrides: {
   home?: string;
   tmux?: { path: string; basename: string };
 
-  shell?: { path: string; basename: string };
   tmuxArgs?: readonly string[];
   socket?: string;
   environment?: Record<string, string | undefined>;
@@ -90,6 +64,7 @@ function runtime(overrides: {
   const root = overrides.home ?? SCRATCH_ROOT;
   return new TmuxTerminalRuntime({
     owner: "0123456789abcdef0123456789abcdef",
+    historyLines: () => 2000,
     named: () => ({ workspaces: new Set(), agents: new Set() }),
     context: {
       home: root,
@@ -99,11 +74,12 @@ function runtime(overrides: {
       overrides.tmux === undefined
         ? {
             kind: "unavailable",
-            reason:
+            reason: bothRead(
               "DevHub could not find 'tmux' on PATH (looked in: /usr/bin, /bin).",
+            ),
           }
         : { kind: "resolved", value: overrides.tmux },
-    shell: overrides.shell,
+    shell: () => "",
     tmuxArgs: overrides.tmuxArgs ?? [],
     effectiveSocketName: overrides.socket ?? "devhub",
     timeoutMs: overrides.timeoutMs ?? 1,
@@ -125,131 +101,8 @@ function fakeTmux(script: string): { path: string; basename: string } {
   return { path, basename: "tmux" };
 }
 
-describe("session naming", () => {
-  it("is stable, bounded, and derived only from the root", () => {
-    const root = "/workspaces/devhub-terminal-test";
-    const digest = workspaceDigest(root);
-    expect(digest).toHaveLength(64);
-    expect(`ws-${digest.slice(0, 20)}`.length).toBeLessThanOrEqual(256);
-    expect(`ws-${digest.slice(0, 32)}`.length).toBeLessThanOrEqual(256);
-    // The same root is the same session on the next launch. That is what
-    // makes a terminal findable again after a restart.
-    expect(workspaceDigest(root)).toBe(digest);
-    expect(isWorkspaceSessionName(`ws-${digest.slice(0, 20)}`, root)).toBe(
-      true,
-    );
-    expect(isWorkspaceSessionName(`ws-${digest.slice(0, 32)}`, root)).toBe(
-      true,
-    );
-    expect(isWorkspaceSessionName("ws-whatever", root)).toBe(false);
-  });
-
-  it("keeps root metadata bounded and unambiguous", () => {
-    // A newline in a path is part of the path, not a record separator.
-    const first = "/workspaces/a\nb";
-    const second = "/workspaces/ab";
-    expect(first).not.toBe(second);
-    expect(isRootMetadata(first)).toBe(true);
-    expect(isRootMetadata("hex:2f746d70")).toBe(false);
-    expect(isRootMetadata("")).toBe(false);
-    expect(isRootMetadata("relative/path")).toBe(false);
-  });
-});
-
-describe("ownership", () => {
-  it("owns an Agent session only when the whole marker tuple is its own", () => {
-    const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    const root = "/workspaces/project";
-    const session = {
-      name: `ag-${agentId}`,
-      context: "agent",
-      workspaceId,
-      root,
-      agentId,
-    };
-    expect(isMarked(session, "/workspaces")).toBe(true);
-    // The name is the id. A session claiming to be this Agent under another
-    // name is a session DevHub did not create.
-    expect(isMarked({ ...session, name: "ag-other" }, "/workspaces")).toBe(
-      false,
-    );
-    // An Agent context with no Agent id is a half-written marker, not an
-    // Agent whose id happens to be missing.
-    expect(isMarked({ ...session, agentId: "none" }, "/workspaces")).toBe(
-      false,
-    );
-    // A workspace terminal that has picked up an Agent id is not a terminal
-    // DevHub wrote, so it is nobody's to touch.
-    expect(
-      isMarked(
-        {
-          name: `ws-${workspaceDigest(root).slice(0, 20)}`,
-          context: "workspace",
-          workspaceId,
-          root,
-          agentId,
-        },
-        "/workspaces",
-      ),
-    ).toBe(false);
-  });
-
-  it("never treats unknown metadata as owned", () => {
-    const session = {
-      name: "scratch",
-      context: "other",
-      workspaceId: "secret",
-      root: "/elsewhere/secret",
-      agentId: "none",
-    };
-    expect(isMarked(session, "/workspaces")).toBe(false);
-  });
-
-  it("requires the whole marker triple, not just a matching name", () => {
-    const root = "/workspaces/project";
-    const name = `ws-${workspaceDigest(root).slice(0, 20)}`;
-    expect(
-      isMarked(
-        {
-          name,
-          context: "workspace",
-          workspaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-          root,
-          agentId: "none",
-        },
-        "/workspaces",
-      ),
-    ).toBe(true);
-    // The right name with a workspace id that is not an id is not ownership.
-    expect(
-      isMarked(
-        {
-          name,
-          context: "workspace",
-          workspaceId: "not-a-uuid",
-          root,
-          agentId: "none",
-        },
-        "/workspaces",
-      ),
-    ).toBe(false);
-    // A scratch session rooted somewhere other than this launch's home is
-    // another DevHub's, or another user's.
-    expect(
-      isMarked(
-        {
-          name: "scratch",
-          context: "global",
-          workspaceId: "global",
-          root: "/elsewhere",
-          agentId: "none",
-        },
-        "/workspaces",
-      ),
-    ).toBe(false);
-  });
-});
+/** A fake tmux's answer for a server that does not carry DevHub's mark. */
+const UNMARKED = "printf 'server-look\\037\\03742\\036\\n'";
 
 describe("configuration", () => {
   it("disables the adapter when the socket selector is passed as an argument", () => {
@@ -280,16 +133,6 @@ describe("configuration", () => {
     }
     expect(runtime({ socket: "dev/hub" }).adapterAvailable).toBe(false);
   });
-
-  it("accepts numeric version suffixes but rejects versions before 3.3", () => {
-    for (const version of ["3.3", "3.7b", "4.0"]) {
-      const [major, minor] = version.split(".").map(parseNumericPrefix);
-      expect(major > 3 || (major === 3 && minor >= 3)).toBe(true);
-    }
-    const [major, minor] = "3.2".split(".").map(parseNumericPrefix);
-    expect(major < 3 || (major === 3 && minor < 3)).toBe(true);
-    expect(parseNumericPrefix("next")).toBe(0);
-  });
 });
 
 describe("a socket's preflight", () => {
@@ -302,273 +145,6 @@ describe("a socket's preflight", () => {
     expect(() =>
       terminalPreflight(socket, "target_devhub_empty", 1, 0),
     ).toThrow();
-  });
-});
-
-describe("the bounded runner", () => {
-  // The caps and the over-long rule are the caller's, not the runner's, so
-  // every case here states the ones tmux states.
-  const limits: ExecLimits = {
-    stdoutBytes: MAX_OUTPUT_BYTES,
-    stderrBytes: MAX_STDERR_BYTES,
-    overflow: { kind: "fail", failure: () => new Error("too much") },
-  };
-
-  it("checks cancellation and the deadline before spawning anything", async () => {
-    const expired = OperationDeadline.in(0);
-    expect(() =>
-      runBounded(
-        { file: "not-spawned", args: [], cwd: ".", env: {} },
-        expired,
-        new CancellationToken(),
-        limits,
-      ),
-    ).toThrowError(
-      expect.objectContaining({ code: "timed_out" }) as unknown as Error,
-    );
-
-    const cancelled = new CancellationToken();
-    cancelled.cancel();
-    expect(() =>
-      runBounded(
-        { file: "not-spawned", args: [], cwd: ".", env: {} },
-        OperationDeadline.in(1_000),
-        cancelled,
-        limits,
-      ),
-    ).toThrowError(
-      expect.objectContaining({ code: "cancelled" }) as unknown as Error,
-    );
-  });
-
-  it("hands no output to its caller once it has settled", async () => {
-    // A child that never stops talking, cancelled: what it still had in its
-    // pipe when it was killed arrives after the caller has its answer, and
-    // a caller that reads output as state (a sign-in's prompt) would be
-    // moved by it.
-    const cancel = new CancellationToken();
-    let settled = false;
-    let late = 0;
-    const run = runBounded(
-      {
-        file: "/bin/sh",
-        args: ["-c", "while :; do echo talking >&2; done"],
-        cwd: ".",
-        env: {},
-      },
-      OperationDeadline.in(10_000),
-      cancel,
-      { ...limits, stderrBytes: 256 * 1024 * 1024 },
-      undefined,
-      () => {
-        if (settled) late += 1;
-      },
-    ).catch((error: unknown) => error);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    cancel.cancel();
-    const outcome = await run;
-    settled = true;
-    expect(outcome).toEqual(expect.objectContaining({ code: "cancelled" }));
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(late).toBe(0);
-  });
-
-  it("reports a missing executable as unavailable, not as a failure", async () => {
-    await expect(
-      runBounded(
-        {
-          file: join(SCRATCH_ROOT, "no-such-program"),
-          args: [],
-          cwd: ".",
-          env: {},
-        },
-        OperationDeadline.in(2_000),
-        new CancellationToken(),
-        limits,
-      ),
-    ).rejects.toThrowError(
-      expect.objectContaining({ code: "unavailable" }) as unknown as Error,
-    );
-  });
-
-  it("gives the next command a full budget once one has answered", async () => {
-    // The budget is a watchdog on silence, not a ration of commands. An
-    // attach runs a sequence of these; a cold start with several Agents
-    // ran hundreds, every one of them answering in milliseconds, and the
-    // operation still failed as "the terminal runtime did not answer in
-    // time".
-    //
-    // The clock is the test's: each command starts with 6 s of a 10 s
-    // budget gone, three of them 18 s in all, so only a budget given back
-    // by each answer lets the last one run. The 4 s left to each is real
-    // time, for a loaded machine to spawn `echo` in.
-    const deadline = OperationDeadline.in(10_000);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      for (let round = 0; round < 3; round += 1) {
-        vi.setSystemTime(Date.now() + 6_000);
-        const output = await runBounded(
-          {
-            file: "/bin/echo",
-            args: [String(round)],
-            cwd: SCRATCH_ROOT,
-            env: { PATH: "/usr/bin:/bin" },
-          },
-          deadline,
-          new CancellationToken(),
-          limits,
-        );
-        expect(output.success).toBe(true);
-      }
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("still times out a command that goes quiet for the whole budget", async () => {
-    await expect(
-      runBounded(
-        {
-          file: "/bin/sleep",
-          args: ["5"],
-          cwd: SCRATCH_ROOT,
-          env: { PATH: "/usr/bin:/bin" },
-        },
-        OperationDeadline.in(200),
-        new CancellationToken(),
-        limits,
-      ),
-    ).rejects.toThrowError(
-      expect.objectContaining({ code: "timed_out" }) as unknown as Error,
-    );
-  });
-
-  it("collects a real child's output within the budget", async () => {
-    const output = await runBounded(
-      {
-        file: "/bin/echo",
-        args: ["devhub"],
-        cwd: SCRATCH_ROOT,
-        env: { PATH: "/usr/bin:/bin" },
-      },
-      OperationDeadline.in(5_000),
-      new CancellationToken(),
-      limits,
-    );
-    expect(output.success).toBe(true);
-    expect(output.stdout.toString("utf8")).toBe("devhub\n");
-  });
-});
-
-describe("provider output parsing", () => {
-  it("refuses malformed records rather than using part of them", () => {
-    expect(parseLines(Buffer.from("a\nb\r\n\nc\n"))).toEqual(["a", "b", "c"]);
-    expect(() => parseLines(Buffer.from("a\0b"))).toThrow();
-    expect(() => parseLines(Buffer.from(`${"x".repeat(4097)}\n`))).toThrow();
-  });
-
-  it("keeps a newline inside one option value", () => {
-    expect(parseOptionValue(Buffer.from("/workspaces/a\nb\n"))).toBe(
-      "/workspaces/a\nb",
-    );
-    // tmux always terminates the value; output without it is truncated.
-    expect(() => parseOptionValue(Buffer.from("/workspaces"))).toThrow();
-    expect(() => parseOptionValue(Buffer.from("/works\0paces\n"))).toThrow();
-  });
-
-  it("reads a listing by its record separator, not by tmux's newline", () => {
-    const field = "\u001f";
-    const record = "\u001e";
-    const listing =
-      `scratch${field}global${field}/a${record}\n` +
-      `ws${field}${field}/x\ny${record}\n`;
-    expect(parseRecords(Buffer.from(listing), 3)).toEqual([
-      ["scratch", "global", "/a"],
-      // A value containing a newline stays one field of one record, and
-      // an unset marker is the empty string rather than a missing field.
-      ["ws", "", "/x\ny"],
-    ]);
-    // A record of the wrong width, and a listing that stops mid-record, are
-    // malformed answers rather than partial ones.
-    expect(() =>
-      parseRecords(Buffer.from(`a${field}b${record}\n`), 3),
-    ).toThrow();
-    expect(() =>
-      parseRecords(Buffer.from(`a${field}b${field}c\n`), 3),
-    ).toThrow();
-    expect(parseRecords(Buffer.from(""), 3)).toEqual([]);
-  });
-});
-
-describe("executable resolution", () => {
-  it("looks a bare name up in absolute PATH entries only", () => {
-    const context = {
-      home: SCRATCH_ROOT,
-      environment: { PATH: `relative/bin:${""}:/bin` },
-    };
-    expect(resolveExecutable(context, "echo")?.basename).toBe("echo");
-    expect(
-      resolveExecutable(context, "definitely-not-a-program"),
-    ).toBeUndefined();
-    // A relative path with a separator is never resolved against the
-    // process's own working directory.
-    expect(resolveExecutable(context, "bin/echo")).toBeUndefined();
-    expect(resolveExecutable(context, "")).toBeUndefined();
-    // The resolved path is canonical: on a merged-/usr Linux /bin/echo is
-    // /usr/bin/echo.
-    expect(resolveExecutable(context, "/bin/echo")?.path).toBe(
-      realpathSync("/bin/echo"),
-    );
-  });
-});
-
-describe("the operation gate", () => {
-  it("excludes ordinary operations during a transition and honours cancellation", async () => {
-    const gate = runtime({});
-    const transition = await gate.beginTransition();
-    const cancel = new CancellationToken();
-    const waiting = gate.acquireOperation(cancel);
-    let settled = false;
-    void waiting.then(
-      () => (settled = true),
-      () => (settled = true),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    // A socket transition must be able to inventory the old socket without
-    // an ordinary operation creating a session on it underneath.
-    expect(settled).toBe(false);
-
-    cancel.cancel();
-    await expect(waiting).rejects.toThrowError(
-      expect.objectContaining({ code: "cancelled" }) as unknown as Error,
-    );
-
-    transition();
-    const release = await gate.acquireOperation(new CancellationToken());
-    release();
-  });
-
-  it("lets a transition wait for the operations already running", async () => {
-    const gate = runtime({});
-    const release = await gate.acquireOperation(new CancellationToken());
-    let acquired = false;
-    const transition = gate.beginTransition().then((done) => {
-      acquired = true;
-      return done;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(acquired).toBe(false);
-    release();
-    (await transition)();
-    expect(acquired).toBe(true);
-  });
-});
-
-describe("scratch directories", () => {
-  it("are created inside the repository, never in the OS temp directory", () => {
-    const directory = mkdtempSync(join(SCRATCH_ROOT, "probe-"));
-    created.push(directory);
-    expect(directory.startsWith(SCRATCH_ROOT)).toBe(true);
   });
 });
 
@@ -616,7 +192,7 @@ describe("what a failed tmux client says about its server", () => {
       expect(answer.kind).toBe("socket_unusable");
       if (answer.kind !== "socket_unusable") return;
       expect(answer.failure.code).toBe("socket_path_too_long");
-      expect(answer.failure.detail).toBe(
+      expect(answer.failure.reason?.message).toBe(
         `${path} is ${String(Buffer.byteLength(path))} bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.`,
       );
     }
@@ -635,7 +211,7 @@ describe("what a failed tmux client says about its server", () => {
       expect(answer.kind, stderr).toBe("socket_unusable");
       if (answer.kind !== "socket_unusable") return;
       expect(answer.failure.code).toBe("socket_unusable");
-      expect(answer.failure.detail).toBe(
+      expect(answer.failure.reason?.message).toBe(
         `tmux could not use its socket: ${stderr}`,
       );
     }
@@ -662,95 +238,10 @@ describe("what a failed tmux client says about its server", () => {
 });
 
 /**
- * What a failure is *called* when it reaches a person.
- *
- * This is the one place a provider-level reason becomes the wire's vocabulary,
- * so it is the one place a condition can be given the wrong name — and a wrong
- * name here is expensive in a way a wrong message usually is not. Somebody told
- * "the terminal runtime is unavailable" goes and looks at tmux. If what
- * actually happened is that their worktree folder was removed, or that a
- * command ran out of its three seconds while the runtime answered every other
- * one, they are looking in a place where nothing is wrong.
- */
-describe("naming a runtime failure for the person who reads it", () => {
-  it("blames the folder, not the runtime, when the root is gone", () => {
-    expect(terminalFailureFromPort(portFailure("root_missing")).code).toBe(
-      "workspace_root_missing",
-    );
-    expect(terminalFailureFromPort(portFailure("root_inaccessible")).code).toBe(
-      "workspace_root_inaccessible",
-    );
-  });
-
-  /**
-   * Removing a worktree deletes the folder before the workspace it held is
-   * closed, so for a moment the workspace is open and its root is not there.
-   * A terminal operation landing in that window is what produced the report:
-   * an error, on a close that worked, naming the runtime.
-   */
-  it("does not call a missing folder an unavailable runtime", () => {
-    expect(terminalFailureFromPort(portFailure("root_missing")).code).not.toBe(
-      "runtime_unavailable",
-    );
-  });
-
-  it("keeps a timeout apart from a runtime that is not there", () => {
-    expect(terminalFailureFromPort(portFailure("timed_out")).code).toBe(
-      "runtime_timed_out",
-    );
-    expect(terminalFailureFromPort(portFailure("unavailable")).code).toBe(
-      "runtime_unavailable",
-    );
-  });
-
-  it("says a version it cannot work with is a version, not an absence", () => {
-    expect(terminalFailureFromPort(portFailure("incompatible")).code).toBe(
-      "runtime_incompatible",
-    );
-  });
-
-  /**
-   * A socket tmux cannot use is drawn under its own title, never as a
-   * conflict: there was no server on the other end to be another DevHub's.
-   */
-  it("gives a socket tmux cannot use its own title, and calls it the runtime not being there", () => {
-    const tooLong = portFailure("socket_path_too_long", {
-      detail:
-        "/tmp/x/tmux-501/devhub is 120 bytes; macOS allows 103 and Linux 107. Set TMUX_TMPDIR to a shorter directory.",
-    });
-    expect(tooLong.wire.code).toBe("terminal_socket_path_too_long");
-    expect(APP_ERROR_SUMMARY[tooLong.wire.code]).toBe(
-      "DevHub のデータフォルダのパスが長すぎるため、ターミナルを起動できません。",
-    );
-    expect(tooLong.wire.detail).toBe(tooLong.detail);
-    expect(portFailure("socket_unusable").wire.code).toBe(
-      "terminal_socket_unusable",
-    );
-    for (const code of ["socket_path_too_long", "socket_unusable"] as const) {
-      const drawn = terminalFailureFromPort(
-        portFailure(code, { detail: "which socket, and why" }),
-      );
-      expect(drawn.code).toBe("runtime_unavailable");
-      expect(drawn.summary).toBe("which socket, and why");
-    }
-  });
-
-  /** Unchanged, and the reason lifecycle code can still tell an abort apart. */
-  it("still reports a cancelled operation as a stale target", () => {
-    expect(terminalFailureFromPort(portFailure("cancelled")).code).toBe(
-      "stale_target",
-    );
-    expect(terminalFailureFromPort(portFailure("conflict")).code).toBe(
-      "session_unavailable",
-    );
-  });
-});
-
-/**
  * What a refused or silent tmux tells the person looking at the pane.
  *
  * Run against a real child, because the whole point is that the argv and the
- * stderr meet at one place: a fake that returned a `CommandOutput` would be
+ * stderr meet at one place: a fake that returned an `ExecResult` would be
  * asserting the shape of the test's own object.
  */
 describe("what a tmux command says when it goes wrong", () => {
@@ -758,6 +249,14 @@ describe("what a tmux command says when it goes wrong", () => {
     expect(tmuxSubcommand(["kill-session", "-t", "a"])).toBe("kill-session");
     expect(tmuxSubcommand(["-u", "capture-pane", "-p"])).toBe("capture-pane");
     // A queue is named by the command that says what the queue was for.
+    // Not by an option set for it in the same queue.
+    expect(
+      tmuxSubcommand([
+        ...["set-option", "-g", "history-limit", "2000", ";"],
+        ...["new-session", "-d", ";", "set-option", "@a", "1"],
+      ]),
+    ).toBe("new-session");
+    expect(tmuxSubcommand(["set-option", "@a", "1"])).toBe("set-option");
     expect(
       tmuxSubcommand(["display-message", "-p", "x", ";", "list-sessions"]),
     ).toBe("display-message");
@@ -770,10 +269,9 @@ describe("what a tmux command says when it goes wrong", () => {
           'echo "can\'t find session: nope" >&2\nexit 1',
       ),
     });
-    const output = await runner.runTmux(
+    const output = await runner.client.run(
       socketName("devhub"),
       ["kill-session", "-t", "nope"],
-      SCRATCH_ROOT,
       new CancellationToken(),
       OperationDeadline.in(5_000),
     );
@@ -782,7 +280,11 @@ describe("what a tmux command says when it goes wrong", () => {
     // reason it actually stopped.
     expect(output.refusal()).toMatchObject({
       code: "failed",
-      detail: "tmux `kill-session` failed: can't find session: nope",
+      reason: {
+        message: "tmux `kill-session` failed: can't find session: nope",
+        shown:
+          "tmux の kill-session が失敗しました（tmux: can't find session: nope）。",
+      },
     });
   });
 
@@ -810,26 +312,32 @@ describe("what a tmux command says when it goes wrong", () => {
           `case " $* " in *" -V "*) echo "tmux 3.4"; exit 0 ;; esac\necho ${JSON.stringify(said)} >&2\nexit 1`,
         ),
       });
-      await expect(runner.ptyList([])).rejects.toMatchObject({ code });
+      await expect(runner.ptyList()).rejects.toMatchObject({ code });
       await expect(
-        runner.preflight(socketName("devhub")),
+        runner.owned.preflight(socketName("devhub")),
       ).rejects.toMatchObject({ code });
     }
   });
 
-  it("still reads a server that refused the marker probe as a conflict", async () => {
+  it("says tmux's own words of a server that did not answer, which is nobody's yet", async () => {
     const runner = runtime({
       timeoutMs: 5_000,
       tmux: fakeTmux(
         'case " $* " in *" -V "*) echo "tmux 3.4"; exit 0 ;; esac\necho "unknown command: display-message" >&2\nexit 1',
       ),
     });
-    await expect(runner.ptyList([])).rejects.toMatchObject({
-      code: "conflict",
-    });
-    expect((await runner.preflight(socketName("devhub"))).state).toBe(
-      "wrong_marker",
-    );
+    const words = {
+      code: "failed",
+      reason: {
+        shown: expect.stringContaining(
+          "unknown command: display-message",
+        ) as string,
+      },
+    };
+    await expect(runner.ptyList()).rejects.toMatchObject(words);
+    await expect(
+      runner.owned.preflight(socketName("devhub")),
+    ).rejects.toMatchObject(words);
   });
 
   /**
@@ -846,14 +354,16 @@ describe("what a tmux command says when it goes wrong", () => {
         `echo "$*" >> ${JSON.stringify(log)}\ncase " $* " in *" #{version} "*) echo "3.4"; exit 0 ;; esac\nexit 1`,
       ),
     });
-    const refused = runner.preflight(socketName("devhub"));
+    const refused = runner.owned.preflight(socketName("devhub"));
     await expect(refused).rejects.toMatchObject({ code: "incompatible" });
     await expect(refused).rejects.toMatchObject({
-      detail: expect.stringContaining(
-        'The tmux server on socket "devhub" is tmux 3.4, not DevHub\'s own 3.7c',
-      ),
+      reason: {
+        message: expect.stringContaining(
+          'The tmux server on socket "devhub" is tmux 3.4, not DevHub\'s own 3.7c',
+        ) as string,
+      },
     });
-    await expect(runner.ptyList([])).rejects.toMatchObject({
+    await expect(runner.ptyList()).rejects.toMatchObject({
       code: "incompatible",
     });
     const asked = readFileSync(log, "utf8");
@@ -862,11 +372,11 @@ describe("what a tmux command says when it goes wrong", () => {
     expect(
       terminalFailureFromPort(
         portFailure("incompatible", {
-          detail: serverVersionMismatch(
+          reason: serverVersionMismatch(
             "devhub",
             "3.4",
             "3.7c",
-            "",
+            {},
             "/a b/tmux",
           ),
         }),
@@ -880,18 +390,37 @@ describe("what a tmux command says when it goes wrong", () => {
       timeoutMs: 5_000,
       serverVersion: "3.7c",
       tmux: fakeTmux(
-        `echo "$*" >> ${JSON.stringify(log)}\ncase " $* " in *" #{version} "*) echo "3.7c"; exit 0 ;; esac\necho "unknown command: display-message" >&2\nexit 1`,
+        `echo "$*" >> ${JSON.stringify(log)}\ncase " $* " in *" #{version} "*) echo "3.7c"; exit 0 ;; esac\n${UNMARKED}`,
       ),
     });
-    expect((await runner.preflight(socketName("devhub"))).state).toBe(
+    expect((await runner.owned.preflight(socketName("devhub"))).state).toBe(
       "wrong_marker",
     );
-    await runner.preflight(socketName("devhub"));
+    await runner.owned.preflight(socketName("devhub"));
     expect(
       readFileSync(log, "utf8")
         .split("\n")
         .filter((line) => line.includes("#{version}")),
     ).toHaveLength(1);
+  });
+
+  it("asks the server that comes after the one it accepted, however that one went", async () => {
+    const running = join(home(), "running");
+    const runner = runtime({
+      timeoutMs: 5_000,
+      serverVersion: "3.7c",
+      tmux: fakeTmux(
+        `v=$(cat ${JSON.stringify(running)})\n[ -n "$v" ] || { echo "no server running on /tmp/tmux-501/devhub" >&2; exit 1; }\ncase " $* " in *" #{version} "*) echo "$v"; exit 0 ;; esac\n${UNMARKED}`,
+      ),
+    });
+    const preflight = async () =>
+      (await runner.owned.preflight(socketName("devhub"))).state;
+    writeFileSync(running, "3.7c");
+    expect(await preflight()).toBe("wrong_marker");
+    writeFileSync(running, "");
+    expect(await preflight()).toBe("target_absent");
+    writeFileSync(running, "3.4");
+    await expect(preflight()).rejects.toMatchObject({ code: "incompatible" });
   });
 
   /**
@@ -905,19 +434,21 @@ describe("what a tmux command says when it goes wrong", () => {
         timeoutMs: 5_000,
         serverVersion: "3.7c+devhub.1",
         tmux: fakeTmux(
-          `case " $* " in *" #{version} "*) echo "${version}"; exit 0 ;; esac\necho "unknown command: display-message" >&2\nexit 1`,
+          `case " $* " in *" #{version} "*) echo "${version}"; exit 0 ;; esac\n${UNMARKED}`,
         ),
       });
     expect(
-      (await answering("3.7c").preflight(socketName("devhub"))).state,
+      (await answering("3.7c").owned.preflight(socketName("devhub"))).state,
     ).toBe("wrong_marker");
     await expect(
-      answering("3.4").preflight(socketName("devhub")),
+      answering("3.4").owned.preflight(socketName("devhub")),
     ).rejects.toMatchObject({
       code: "incompatible",
-      detail: expect.stringContaining(
-        "is tmux 3.4, not DevHub's own 3.7c+devhub.1",
-      ),
+      reason: {
+        message: expect.stringContaining(
+          "is tmux 3.4, not DevHub's own 3.7c+devhub.1",
+        ) as string,
+      },
     });
     expect(tmuxRelease("3.7c+devhub.1")).toBe("3.7c");
     expect(tmuxRelease("3.7c")).toBe("3.7c");
@@ -938,10 +469,9 @@ describe("what a tmux command says when it goes wrong", () => {
         reportAnomaly: (failure, what) => reported.push({ failure, what }),
       });
     const run = (said: string, ...args: string[]) =>
-      answering(said).runTmux(
+      answering(said).client.run(
         socketName("devhub"),
         args,
-        SCRATCH_ROOT,
         new CancellationToken(),
         OperationDeadline.in(5_000),
       );
@@ -949,12 +479,15 @@ describe("what a tmux command says when it goes wrong", () => {
     const lost = await run("server exited unexpectedly", "list-sessions");
     expect(lost).toMatchObject({ noServer: true, serverLost: true });
     expect(reported).toHaveLength(1);
-    expect(reported[0]?.what).toBe(
-      'Keeping the terminal server on socket "devhub" running',
-    );
-    expect(String(reported[0]?.failure)).toContain(
-      'The tmux server on socket "devhub" ended unexpectedly while DevHub was using it',
-    );
+    // As the notice draws it (`appController.ts`): the person's words whole.
+    expect(errorWire(reported[0]?.failure, reported[0]?.what)).toMatchObject({
+      summary: "ターミナル用の tmux サーバーが予期せず終了しました。",
+      detail:
+        "そこで動いていたターミナルとエージェントは、すべて終了しました。次に開いたものは、新しいサーバーで動きます。",
+      technical: expect.stringContaining(
+        'The tmux server on socket "devhub" ended unexpectedly while DevHub was using it ("server exited unexpectedly", under `list-sessions`)',
+      ) as string,
+    });
 
     reported.length = 0;
     expect(
@@ -974,10 +507,9 @@ describe("what a tmux command says when it goes wrong", () => {
       reportAnomaly: (failure, what) => reported.push({ failure, what }),
     });
     const on = (...args: string[]) =>
-      shared.runTmux(
+      shared.client.run(
         socketName("devhub"),
         args,
-        SCRATCH_ROOT,
         new CancellationToken(),
         OperationDeadline.in(5_000),
       );
@@ -987,26 +519,48 @@ describe("what a tmux command says when it goes wrong", () => {
     await on("has-session", "-t", "y");
     await on("list-sessions");
     expect(reported).toHaveLength(1);
+  });
 
-    expect(
-      serverDiedDetail("devhub", ["devhub-pty", "scratch"], "list-sessions"),
-    ).toBe(
-      'The tmux server on socket "devhub" ended unexpectedly while DevHub was using it ("server exited unexpectedly", under `list-sessions`); the 2 session(s) it held when DevHub last listed them ended with it: devhub-pty, scratch. Every terminal and Agent that ran there has ended. DevHub starts a new server for what is opened next.',
-    );
+  it("says a server's death once, however many see it go, and the next one's again", async () => {
+    const reported: unknown[] = [];
+    const up = join(home(), "up");
+    const runner = runtime({
+      timeoutMs: 5_000,
+      tmux: fakeTmux(
+        `[ -e ${JSON.stringify(up)} ] && exit 0\necho "server exited unexpectedly" >&2\nexit 1`,
+      ),
+      reportAnomaly: (failure) => reported.push(failure),
+    });
+    const see = async () => {
+      const at = runner.server.calls(
+        socketName("devhub"),
+        new CancellationToken(),
+      );
+      await Promise.all([at.run(["list-sessions"]), at.run(["list-panes"])]);
+      expect(runner.server.streamLost("server exited unexpectedly")).toBe(true);
+    };
+    await see();
+    expect(reported).toHaveLength(1);
+    writeFileSync(up, "");
+    await runner.server
+      .calls(socketName("devhub"), new CancellationToken())
+      .run(["list-sessions"]);
+    rmSync(up);
+    await see();
+    expect(reported).toHaveLength(2);
   });
 
   it("says which command fell silent, and how long DevHub waited", async () => {
     await expect(
-      runtime({ tmux: fakeTmux("sleep 5") }).runTmux(
+      runtime({ tmux: fakeTmux("sleep 5") }).client.run(
         socketName("devhub"),
         ["list-sessions", "-F", "#{session_name}"],
-        SCRATCH_ROOT,
         new CancellationToken(),
         OperationDeadline.in(200),
       ),
     ).rejects.toMatchObject({
       code: "timed_out",
-      detail: "tmux `list-sessions` did not answer within 0.2 s",
+      reason: { message: "tmux `list-sessions` did not answer within 0.2 s" },
     });
   });
 
@@ -1021,7 +575,7 @@ describe("what a tmux command says when it goes wrong", () => {
     }
     expect(thrown).toMatchObject({
       code: "failed",
-      detail:
+      technical:
         "DevHub could not read what tmux answered: it had an unterminated record.",
     });
   });
@@ -1082,10 +636,9 @@ describe("a command too long for tmux", () => {
     });
     const command = ["set-option", "-g", "@x"];
     const fits = "a".repeat(TMUX_COMMAND_LIMIT - tmuxCommandBytes(command) - 1);
-    const at = await runner.runTmux(
+    const at = await runner.client.run(
       socketName("devhub"),
       [...command, fits],
-      SCRATCH_ROOT,
       new CancellationToken(),
       OperationDeadline.in(5_000),
     );
@@ -1093,164 +646,16 @@ describe("a command too long for tmux", () => {
     rmSync(ran);
     const over = [...command, `${fits}a`];
     await expect(
-      runner.runTmux(
+      runner.client.run(
         socketName("devhub"),
         over,
-        SCRATCH_ROOT,
         new CancellationToken(),
         OperationDeadline.in(5_000),
       ),
     ).rejects.toMatchObject({
       code: "failed",
-      detail: `tmux \`set-option\` would be ${TMUX_COMMAND_LIMIT + 1} bytes, over the ${TMUX_COMMAND_LIMIT} bytes a tmux command can carry, so DevHub did not send it`,
+      technical: `tmux \`set-option\` would be ${TMUX_COMMAND_LIMIT + 1} bytes, over the ${TMUX_COMMAND_LIMIT} bytes a tmux command can carry, so DevHub did not send it`,
     });
     expect(existsSync(ran)).toBe(false);
-  });
-});
-
-describe("a session command with no arguments", () => {
-  it("is a line for the pane's shell, as tmux runs one", () => {
-    const exec = (command: Parameters<typeof launchScriptText>[0]) =>
-      launchScriptText(command).split("\n").at(-2);
-    expect(exec({ file: "x --flag", args: [], env: {} })).toBe(
-      `exec "$SHELL" -c 'x --flag'`,
-    );
-    expect(exec({ file: "/bin/x", args: ["a b"], env: {} })).toBe(
-      `exec '/bin/x' 'a b'`,
-    );
-  });
-});
-
-describe("a program DevHub starts in a PTY", () => {
-  it("is not told it is in tmux: TMUX and TMUX_PANE are gone", () => {
-    const directory = home();
-    const script = join(directory, "launch");
-    writeFileSync(
-      script,
-      launchScriptText({
-        file: "/bin/sh",
-        args: ["-c", 'printf "%s|%s" "${TMUX-unset}" "${TMUX_PANE-unset}"'],
-        env: {},
-      }),
-      { mode: 0o600 },
-    );
-    const printed = execFileSync("/bin/sh", [script], {
-      env: {
-        PATH: process.env["PATH"] ?? "/usr/bin:/bin",
-        TMUX: "/tmp/tmux-0/devhub,1,0",
-        TMUX_PANE: "%3",
-      },
-    }).toString("utf8");
-    expect(printed).toBe("unset|unset");
-  });
-
-  it("with no command is the person's shell, as a login shell", () => {
-    expect(launchScriptText(undefined).split("\n").at(-2)).toBe(
-      `exec "$SHELL" -l`,
-    );
-  });
-});
-
-describe("a launch script that cannot remove itself", () => {
-  it("says so and stops, rather than run with its argv on disk", () => {
-    const directory = home();
-    const script = join(directory, "launch");
-    const ran = join(directory, "ran");
-    writeFileSync(
-      script,
-      launchScriptText({
-        file: "/bin/sh",
-        args: ["-c", `: > '${ran}'`],
-        env: {},
-      }),
-      { mode: 0o600 },
-    );
-    // No `rm` on this PATH: the removal cannot happen.
-    const answer = spawnSync("/bin/sh", [script], {
-      env: { PATH: join(directory, "nothing") },
-      encoding: "utf8",
-    });
-    expect(answer.status).not.toBe(0);
-    expect(answer.stderr).toContain(
-      `DevHub could not remove its launch script ${script}, so it did not start the command`,
-    );
-    expect(existsSync(ran)).toBe(false);
-  });
-});
-
-describe("a launch script with secrets", () => {
-  const VALUE = "sk-test-DEVHUB-secret-value";
-
-  /** The script for a command that prints `$KEY_VAR`, and where it printed. */
-  function launch(path: string) {
-    const directory = home();
-    const script = join(directory, "launch");
-    const out = join(directory, "out");
-    const text = launchScriptText({
-      file: "/bin/sh",
-      args: ["-c", `printf '%s' "$KEY_VAR" > '${out}'`],
-      env: {},
-      secrets: { KEY_VAR: path },
-    });
-    writeFileSync(script, text, { mode: 0o600 });
-    return { script, out, text };
-  }
-
-  function secretFile(mode: number): string {
-    const path = join(home(), "slot.KEY_VAR");
-    writeFileSync(path, VALUE, { mode });
-    chmodSync(path, mode);
-    return path;
-  }
-
-  it("reads one from its delivery file just before the program, deletes it, and holds only where it was", () => {
-    const path = secretFile(0o600);
-    const { script, out, text } = launch(path);
-    expect(text).not.toContain(VALUE);
-    expect(text).toContain(path);
-    const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
-    expect(answer.stderr).toBe("");
-    expect(answer.status).toBe(0);
-    expect(readFileSync(out, "utf8")).toBe(VALUE);
-    expect(existsSync(script)).toBe(false);
-    expect(existsSync(path)).toBe(false);
-  });
-
-  it("refuses a file anyone else could read, deletes it, and never starts the program", () => {
-    const path = secretFile(0o644);
-    const { script, out } = launch(path);
-    const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
-    expect(answer.status).not.toBe(0);
-    expect(answer.stderr).toContain(
-      `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため (ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした`,
-    );
-    expect(answer.stderr).not.toContain(VALUE);
-    expect(existsSync(out)).toBe(false);
-    expect(existsSync(path)).toBe(false);
-  });
-
-  it("refuses a secret that is not there, or is empty", () => {
-    const missing = join(home(), "absent.KEY_VAR");
-    for (const path of [missing, secretFile(0o600)]) {
-      if (path !== missing) writeFileSync(path, "");
-      const { script, out } = launch(path);
-      const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
-      expect(answer.status).not.toBe(0);
-      expect(answer.stderr).toContain(
-        `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため`,
-      );
-      expect(existsSync(out)).toBe(false);
-    }
-  });
-
-  it("refuses a variable name a shell cannot export", () => {
-    expect(() =>
-      launchScriptText({
-        file: "/bin/x",
-        args: [],
-        env: {},
-        secrets: { "A;B": "/p" },
-      }),
-    ).toThrow("is not a name a shell can export");
   });
 });

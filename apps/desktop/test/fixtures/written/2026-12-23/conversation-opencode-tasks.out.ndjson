@@ -1,0 +1,16 @@
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true},"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"ses_1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_3","content":{"type":"text","text":"Answer to: Look at these"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_5","content":{"type":"text","text":"Answer to: "}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}
+{"type":"devhub_resume","session":"ses_other"}
+{"jsonrpc":"2.0","id":4,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true},"sessionCapabilities":{"close":{},"fork":{},"list":{},"resume":{}}},"authMethods":[],"agentInfo":{"name":"OpenCode","version":"1.18.0"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"user_message_chunk","messageId":"msg_past1","content":{"type":"text","text":"Seen before"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"user_message_chunk","messageId":"msg_past1","content":{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_past1a","content":{"type":"text","text":"Answer to: Seen before"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"user_message_chunk","messageId":"msg_past2","content":{"type":"text","text":"Said before"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_past2a","content":{"type":"text","text":"Answer to: Said before"}}}}
+{"jsonrpc":"2.0","id":5,"result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_other","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg_7","content":{"type":"text","text":"Answer to: And at this"}}}}
+{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":100,"totalTokens":1000}}}

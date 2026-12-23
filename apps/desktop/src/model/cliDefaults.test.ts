@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANTIGRAVITY_MODES,
+  BUILT_IN_ANTIGRAVITY_START,
   BUILT_IN_CLI_DEFAULTS,
+  CLI_MODES,
+  CLI_NAMES,
+  CODEX_MODES,
   claudeStarted,
   cliDefaultsOf,
-  cliStartProblem,
+  STRICTEST_ANTIGRAVITY_MODE,
+  STRICTEST_CLI_MODE,
   withCliDefaults,
 } from "./cliDefaults.js";
 
@@ -212,47 +218,31 @@ describe("cliDefaultsOf", () => {
   });
 });
 
-describe("cliStartProblem", () => {
-  it("accepts the built-in defaults", () => {
-    expect(cliStartProblem("claude", BUILT_IN_CLI_DEFAULTS.claude)).toBe(
-      undefined,
-    );
-    expect(cliStartProblem("codex", BUILT_IN_CLI_DEFAULTS.codex)).toBe(
-      undefined,
-    );
-  });
-
-  it("refuses a model that is not one word and an effort the CLI does not take", () => {
-    expect(cliStartProblem("claude", { ...CLAUDE, model: "" })).toBe("model");
-    expect(cliStartProblem("claude", { ...CLAUDE, model: "--resume" })).toBe(
-      "model",
-    );
-    expect(cliStartProblem("claude", { ...CLAUDE, effort: "ultra" })).toBe(
-      "effort",
-    );
-    expect(cliStartProblem("codex", { ...CODEX, effort: "ultra" })).toBe(
-      undefined,
-    );
-    expect(cliStartProblem("codex", { ...CODEX, effort: "Hi gh" })).toBe(
-      "effort",
-    );
-  });
-
-  it("refuses a mode the CLI does not have", () => {
-    expect(cliStartProblem("claude", { ...CLAUDE, mode: "full-access" })).toBe(
-      "mode",
-    );
-    expect(cliStartProblem("codex", { ...CODEX, mode: "acceptEdits" })).toBe(
-      "mode",
-    );
-    expect(cliStartProblem("codex", { ...CODEX, mode: "read-only" })).toBe(
-      undefined,
-    );
-  });
-
+describe("the modes sessions start in", () => {
   it("starts both CLIs in their Auto mode by default", () => {
     expect(BUILT_IN_CLI_DEFAULTS.claude.mode).toBe("auto");
     expect(BUILT_IN_CLI_DEFAULTS.codex.mode).toBe("auto");
+  });
+
+  it("names a strictest mode for each, one of its own modes and not the one it starts in by default", () => {
+    for (const cli of CLI_NAMES) {
+      expect(CLI_MODES[cli].map((one) => one.id)).toContain(
+        STRICTEST_CLI_MODE[cli],
+      );
+      expect(STRICTEST_CLI_MODE[cli], cli).not.toBe(
+        BUILT_IN_CLI_DEFAULTS[cli].mode,
+      );
+    }
+    // Codex's: its requests go to the person, in a sandbox that writes nothing.
+    expect(
+      CODEX_MODES.find((one) => one.id === STRICTEST_CLI_MODE.codex),
+    ).toMatchObject({ approvalPolicy: "on-request", sandbox: "read-only" });
+    expect(ANTIGRAVITY_MODES.map((one) => one.id)).toContain(
+      STRICTEST_ANTIGRAVITY_MODE,
+    );
+    expect(STRICTEST_ANTIGRAVITY_MODE).not.toBe(
+      BUILT_IN_ANTIGRAVITY_START.mode,
+    );
   });
 });
 

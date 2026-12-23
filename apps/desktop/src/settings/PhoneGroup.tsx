@@ -1,6 +1,10 @@
 /**
- * General → Phone: signing a phone in to DevHub's page for a phone
- * (`docs/web-ui.md`).
+ * General → Phone: DevHub's page for a phone (`docs/web-ui.md`), turned on
+ * and off, and signing a phone in to it.
+ *
+ * The switch is `[web] enabled`, an ordinary value of the settings. Beside it
+ * stands what it opens, on or off: where the page answers, and that nobody
+ * gets in without signing in (`WebStatusWire.opens`).
  *
  * "Show QR code" asks main for a one-time sign-in code and draws it as a QR
  * code (`ipc/web.ts`): the phone's camera opens the page with it and the
@@ -10,32 +14,20 @@
  * them all out. A failure is said under the row it happened in.
  */
 
-import { useCallback, useEffect, useState } from "react";
-import type {
-  WebCodeWire,
-  WebResult,
-  WebSignInApi,
-  WebStatusWire,
-} from "../ipc/web";
-import { Group, Row } from "./controls";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Config } from "../model/config";
+import { setTo } from "../model/settingsChange";
+import type { ApplyEdits } from "./SettingRow";
+import type { WebCodeWire, WebSignInApi, WebStatusWire } from "../ipc/web";
+import { Group, Row, SwitchRow } from "./controls";
 import { failureWords } from "../shell/failure";
-
-function when(ms: number): string {
-  return new Date(ms).toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-}
-
-function reasonOf(failure: unknown): string {
-  return failureWords(failure);
-}
+import { Waiting } from "../shell/components/shell/SurfaceState";
+import { timeLength } from "../model/amounts";
+import { dateTime } from "../model/clockTime";
+import { CODE_MS, SESSION_MS } from "../ipc/web";
 
 /** The QR code, drawn as one path of squares on a white field. */
-export function QrCode({ modules }: { readonly modules: readonly string[] }) {
+function QrCode({ modules }: { readonly modules: readonly string[] }) {
   const size = modules.length;
   const quiet = 4;
   let path = "";
@@ -62,67 +54,72 @@ export function QrCode({ modules }: { readonly modules: readonly string[] }) {
   );
 }
 
-export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
+export function PhoneGroup({
+  client,
+  config,
+  change,
+}: {
+  readonly client: WebSignInApi;
+  readonly config: Config;
+  readonly change: ApplyEdits;
+}) {
+  const { enabled } = config.web;
   const [status, setStatus] = useState<WebStatusWire>();
-  const [statusError, setStatusError] = useState<string>();
   const [code, setCode] = useState<WebCodeWire>();
   const [codeError, setCodeError] = useState<string>();
   const [signOutError, setSignOutError] = useState<string>();
   const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(() => {
-    void client.status().then(
-      (next) => {
-        setStatus(next);
-        setStatusError(undefined);
-      },
-      (failure: unknown) => {
-        setStatusError(reasonOf(failure));
-      },
-    );
-  }, [client]);
-
-  useEffect(load, [load]);
+  useEffect(() => client.onStatus(setStatus), [client]);
 
   const show = useCallback(() => {
     setCodeError(undefined);
     void client.showCode().then(
-      (result: WebResult<WebCodeWire>) => {
-        if (result.ok) {
-          setNow(Date.now());
-          setCode(result.value);
-        } else {
-          setCode(undefined);
-          setCodeError(result.reason);
-        }
+      (made) => {
+        setNow(Date.now());
+        setCode(made);
       },
       (failure: unknown) => {
         setCode(undefined);
-        setCodeError(reasonOf(failure));
+        setCodeError(failureWords(failure));
       },
     );
   }, [client]);
 
-  // While a code is shown: count down, take a new one when it runs out, and
-  // read the phones again so the one that just signed in shows.
+  // The button gives way to a code many times its height: all of it is brought
+  // into the window, for the camera, once as it appears.
+  const codeBox = useRef<HTMLDivElement>(null);
+  const shown = code !== undefined;
   useEffect(() => {
-    if (code === undefined) return;
+    if (shown) codeBox.current?.scrollIntoView({ block: "nearest" });
+  }, [shown]);
+
+  // The address the page is on changed since the code was made (Tailscale came
+  // up, or got another address): the code opens one no longer answered on.
+  const moved =
+    code !== undefined && status?.url !== undefined && code.page !== status.url;
+  useEffect(() => {
+    if (moved) show();
+  }, [moved, show]);
+
+  // A code shown counts down, and a new one takes its place when it runs out.
+  useEffect(() => {
+    if (code === undefined) return undefined;
     const timer = setInterval(() => {
       const at = Date.now();
       setNow(at);
       if (at >= code.expiresAt) show();
-      load();
     }, 3_000);
     return () => {
       clearInterval(timer);
     };
-  }, [code, show, load]);
+  }, [code, show]);
 
   if (status === undefined) {
-    return statusError === undefined ? null : (
+    return (
       <Group heading="スマートフォン">
-        <Row label="状態" help={statusError}>
-          <span>スマートフォン用ページの状態を読み取れませんでした。</span>
+        <Row>
+          <Waiting line label="スマートフォン用ページの状態を読み込み中…" />
         </Row>
       </Group>
     );
@@ -135,19 +132,22 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
   return (
     <Group
       heading="スマートフォン"
-      note="コードは 1 回だけ 5 分間有効。サインインは 7 日間有効。"
+      note={`コードは 1 回だけ ${timeLength(CODE_MS)}間有効。サインインは ${timeLength(SESSION_MS)}間有効。`}
     >
-      <Row label="ページ" help={status.problem ?? statusError}>
-        <span>
-          {!status.enabled
-            ? "オフ — settings.toml で [web] enabled = true を設定し、DevHub を再起動する。"
-            : status.url !== undefined
-              ? status.url
-              : "停止中"}
-        </span>
+      <SwitchRow
+        label="スマートフォン用ページ"
+        setting="web.enabled"
+        help={status.opens}
+        checked={enabled}
+        onChange={(next) => {
+          change([setTo(["web", "enabled"], next)]);
+        }}
+      />
+      <Row label="アドレス" help={status.problem}>
+        <span>{status.url ?? "なし"}</span>
       </Row>
       {status.enabled ? (
-        <Row label="サインイン" help={codeError ?? code?.warning}>
+        <Row label="サインイン" help={codeError}>
           {code === undefined ? (
             <button
               type="button"
@@ -158,7 +158,7 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
               QR コードを表示
             </button>
           ) : (
-            <div className="sf-qr-box">
+            <div className="sf-qr-box" ref={codeBox}>
               <QrCode modules={code.modules} />
               <span className="mac-caption">
                 残り {String(minutes)}:{String(seconds).padStart(2, "0")}
@@ -185,7 +185,8 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
             <ul>
               {status.sessions.map((each) => (
                 <li key={each.createdAt}>
-                  {when(each.createdAt)} から {when(each.expiresAt)} まで
+                  {dateTime(each.createdAt)} から {dateTime(each.expiresAt)}{" "}
+                  まで
                 </li>
               ))}
             </ul>
@@ -196,15 +197,9 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
               className="mac-button"
               onClick={() => {
                 setSignOutError(undefined);
-                void client.signOutAll().then(
-                  (result) => {
-                    if (result.ok) setStatus(result.value);
-                    else setSignOutError(result.reason);
-                  },
-                  (failure: unknown) => {
-                    setSignOutError(reasonOf(failure));
-                  },
-                );
+                client.signOutAll().catch((failure: unknown) => {
+                  setSignOutError(failureWords(failure));
+                });
               }}
             >
               すべてのスマートフォンをサインアウト

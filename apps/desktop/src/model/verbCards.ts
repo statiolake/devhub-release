@@ -1,0 +1,2697 @@
+/**
+ * The verbs of `devhub --tell`, each declared once, by its card: how it is
+ * typed, what it takes, what `--help` says of it, whose texts tell of it
+ * and what it does.
+ *
+ * Everything that is said or decided of a verb by its name reads its card:
+ * the reader of its line (`main/cli/tell/line.ts`), `--help`, who may run
+ * it (`main/cli/tell/mayRun.ts`), the refusals that name it
+ * and the spec's table. What a verb's arguments must be together, and what
+ * it does, are functions beside the service (`main/cli/tell/`): this layer
+ * imports nothing above it. Pure.
+ */
+
+import {
+  AGENT_GRANT_LIST,
+  AGENT_GRANTS,
+  isAgentGrant,
+  type AgentGrant,
+} from "./grants.js";
+import { BROWSER_VERB_CARDS, type BrowserTaken } from "./browserVerbCards.js";
+import { MODEL_ALIASES } from "./agentModel.js";
+import { SAVING_FORK_CAP, SAVING_MAX_RUNNING } from "./orchestratorModes.js";
+import {
+  SESSION_META_LIMIT,
+  SESSION_META_MAX_AGE_DAYS,
+} from "./sessionMeta.js";
+import { OPEN_STATES_WORDS } from "./taskState.js";
+import { ESCALATION_KINDS } from "./escalationKinds.js";
+import { PICTURE_PLACED, VISUAL_RULE } from "./figureGuide.js";
+import {
+  askHow,
+  ESCALATION_IS,
+  helpEntry,
+  RAISE_NEW,
+  table,
+  TROUBLE_CHECKED,
+  TROUBLE_IS,
+} from "./ruleCards.js";
+import type { PersonGives } from "./personGives.js";
+import { isSecretName, parseDevhubRef, SECRET_NAME_MAX } from "./secretRef.js";
+import {
+  attachments,
+  count,
+  typedEscalationId,
+  expectation,
+  flag,
+  gateTerms,
+  gateId,
+  isoTime,
+  links,
+  list,
+  memoryLine,
+  metaPairs,
+  typedAgentName,
+  typedModelName,
+  nodeRefs,
+  oneOf,
+  positional,
+  priorityValue,
+  typedTaskId,
+  type TellSignature,
+  toggle,
+  typedTroubleId,
+} from "./tellArguments.js";
+import { Refusal } from "./refusal.js";
+import { timeLength } from "./amounts.js";
+import { ASIDE_TIMEOUT_MS } from "./aside.js";
+import {
+  FIRST_AGENT_INTERVAL_MS,
+  MAX_AGENT_INTERVAL_MS,
+  MIN_LOOP_INTERVAL_MS,
+} from "./agentLoop.js";
+import { META_KEY_LIMIT, META_VALUE_LIMIT } from "./agentMeta.js";
+import {
+  CMD_DEFAULT_EVERY_MS,
+  everyWords,
+  GATE_CHECK_EVERY_MS,
+} from "./gateTerms.js";
+import { ESTIMATE_SIZES, UNIT_WORDS } from "./plan.js";
+import { TROUBLE_SCREENING_MS } from "./troubles.js";
+import { FIVE_HOUR_MINUTES } from "./usage.js";
+
+/**
+ * Who is told of a verb, by the text they are given: the leader (its
+ * charter), the gate checker (its brief), a member (`/devhub-member`),
+ * anyone DevHub starts (`/devhub`, `/devhub-terminal`, `/devhub-browser`),
+ * or nobody but who asks for `--help`. Not who may run it: that is `by`.
+ */
+export type VerbReader = "leader" | "gate" | "member" | "anyone" | "help";
+
+/**
+ * What a verb does, for what each role's acts lead to (`main/cli/tell/mayRun.ts`):
+ *
+ * - `read`: changes nothing — anyone's, on any subject;
+ * - `transcript`: reads what is an Agent's own — its conversation (or waits
+ *   on it), its state, what is noted on it — read, and never a screening
+ *   leader turn's, which judges a report from what it says;
+ * - `upkeep`: the orchestrator's — the plan, the escalations' screening and
+ *   withdrawal, its controls, a task's edits — never a member's;
+ * - `gate`: upkeep a gate-check turn may do on its own gate;
+ * - `discard`: ends a task's work, its Agents and worktrees with it — a
+ *   member's is asked of the leader, not run;
+ * - `act`: work on a task — a member's on its own task only.
+ */
+export type VerbClass =
+  | "read"
+  | "transcript"
+  | "upkeep"
+  | "gate"
+  | "discard"
+  | "act";
+
+/**
+ * Who runs a verb, as DevHub tells its callers apart: the person (a caller
+ * that is no Agent), the leader (the main leader, a turn of its), a member of
+ * a task, any other Agent.
+ */
+export type VerbCaller = "person" | "leader" | "member" | "agent";
+
+const EVERYONE = ["person", "leader", "member", "agent"] as const;
+
+/** The leader's to run, and the person's. */
+const LEADERS = ["leader", "person"] as const;
+
+/** An entry of `--help`. */
+export interface HelpEntry {
+  /** The command's words, each line as it is printed, from its entry's edge. */
+  readonly synopsis: string;
+  /** What is said of it; left out where the entry above says it. */
+  readonly text?: string;
+  /** The verb whose entries it stands after, where that is not its own place. */
+  readonly after?: string;
+}
+
+/** A CLI verb's card. */
+export type VerbCard = {
+  /** How it is typed, as its texts name it. */
+  readonly spelled: string;
+  /**
+   * Its entries in `--help`, or the head of what tells of it there: another
+   * verb's entry, or a part written from another declaration (`pane`,
+   * `term`).
+   */
+  readonly help: readonly HelpEntry[] | { readonly in: string };
+  /** Whose texts tell of it (`VerbReader`). */
+  readonly for: readonly VerbReader[];
+  /**
+   * Who may run it (`main/cli/tell/mayRun.ts` judges it, and nothing else
+   * does): every verb says, `EVERYONE` where it is held to nobody. One that
+   * is the person's alone is no Agent's, whatever its role.
+   */
+  readonly by: readonly VerbCaller[];
+  /**
+   * Set where the leader runs it without asking the person each time, unless
+   * they say otherwise: the default of `[orchestrator] permissions`
+   * (`orchestratorPermissions.ts`). A string: the words it is granted by,
+   * where they are not its own.
+   */
+  readonly unasked?: true | string;
+  /** What anybody else is told to do instead, where that is not to ask one of `by`. */
+  readonly instead?: string;
+  /** What it does (`VerbClass`): every verb says. */
+  readonly class: VerbClass;
+  /**
+   * Set on one that changes something and yet only says or plans it: it
+   * starts, answers and ends nothing by itself and runs no program. One that
+   * ends or answers what another raised, or ends or changes a gate or who
+   * works on a task, is never one; an order taken away (`--remove`,
+   * `task deps set`), or one that makes another's task wait, is asked about
+   * for all that. What comes from an ssh host is let do these about anything;
+   * one not set is asked of the person where it reaches past that host
+   * (`main/cli/tell/beyondHost.ts`).
+   */
+  readonly onlySays?: true;
+  /**
+   * The argument whose `cmd:` conditions DevHub runs on this machine: with
+   * one, it does more than say something, `onlySays` or not.
+   */
+  readonly runs?: "until";
+  /**
+   * Set when it gives a permission or answers for the person
+   * (`personGives.ts`): run by a caller that is no Agent, it is taken only
+   * from one proven to be the person. `pane`'s are its requests'
+   * (`PANE_GIVES`).
+   */
+  readonly gives?: PersonGives;
+  /**
+   * Set on one that is held to the asking Agent's grants, or to what a
+   * terminal lets one do: what carries it out asks (`main/browser/policy.ts`,
+   * `main/pane/paneRights.ts`, …), an ssh host's caller too.
+   */
+  readonly held?: true;
+  /**
+   * Set on a verb of `browser` that only watches: it goes on while the person
+   * has the browser, where another is refused until they hand it back. A key
+   * of what it takes: only where that is given.
+   */
+  readonly watches?: true | "handedBack";
+  /**
+   * Set on a verb of `browser` that is about the Agent and not its pages: an
+   * Agent that may use no browser runs it too, and it shows the person none.
+   */
+  readonly aboutItself?: true;
+  /**
+   * What a verb of `browser` acts on, as the log says it: an element, a URL, a
+   * key. Never typed text.
+   */
+  readonly target?: (taken: BrowserTaken) => string | undefined;
+  /**
+   * What the pane says an Agent is doing while a verb of `browser` runs,
+   * `target` what it acts on. Absent: the verb's name.
+   */
+  readonly doing?: (target: string) => string;
+  /** Set on one that starts an Agent: what may be chosen for it is its asker's (`TellCall.asker`). */
+  readonly starts?: true;
+  /**
+   * Set on one that cuts in on the Agent it names: refused to the
+   * leader's side while the person talks with that Agent (direct talk).
+   */
+  readonly cutsIn?: true;
+  /**
+   * Set on one that says to the person, or to the leader where it names it,
+   * what an Agent the person is talking with says to them there: refused to
+   * that Agent until the direct talk ends.
+   */
+  readonly inDirectTalk?: "person" | "leader";
+  /** Set on one that, naming no Agent and no Workspace, is about where it is typed. */
+  readonly here?: true;
+} & (
+  | {
+      /** What it takes after the words it is spelled as. */
+      readonly takes: TellSignature;
+    }
+  | {
+      /** The verb whose line it is typed as: what the line asks makes it this one. */
+      readonly lineOf: string;
+    }
+);
+
+/** The longest `agent wait` there is: a request stays open no longer. */
+export const MAX_AGENT_WAIT_SECONDS = 600;
+export const DEFAULT_AGENT_WAIT_SECONDS = 300;
+/** How many of the last entries `agent read` gives. */
+export const DEFAULT_READ_LAST = 20;
+export const DEFAULT_SESSIONS_LIMIT = 20;
+export const MAX_SESSIONS_LIMIT = 200;
+/** How many of its newest sessions each CLI is asked for in a listing. */
+export const SESSIONS_READ = 50;
+/** How long `debug cpu-profile` records: without a number, and at most. */
+export const CPU_PROFILE_DEFAULT_SECONDS = 10;
+export const CPU_PROFILE_MAX_SECONDS = 120;
+
+/** An open Workspace, as a verb takes one. */
+const W = { shown: "<w>" } as const;
+
+/** How a verb is typed: in `--help`, and whole in its refusals (`typed`). */
+const AGENT_SEND = "agent send <a> --text <t>|-";
+const AGENT_ASK = "agent ask <a> --text <q>|-";
+const NOTIFY = "notify --text <t>|-";
+const TROUBLE_NEW =
+  "trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]";
+
+/** `synopsis` as a refusal says it: each form it has whole, on one line. */
+function typed(synopsis: string): string {
+  return synopsis
+    .split(/\n(?!\s)/u)
+    .map((form) => `devhub --tell ${form.replaceAll(/\s+/gu, " ")}`)
+    .join(" か ");
+}
+
+/** A task, an escalation, a gate, as a verb takes one. */
+const TASK = { shown: "<task>", reads: typedTaskId } as const;
+const ESCALATION = { reads: typedEscalationId } as const;
+const GATE = { shown: "<gate>", reads: gateId } as const;
+
+/** How many events the orchestrator's log keeps: the most `orchestrator events --last` shows. */
+export const EVENT_LOG_SIZE = 200;
+/** How many it shows unasked. */
+const DEFAULT_EVENTS_LAST = 20;
+
+/** The longest one item of a conversation is in `agent read`'s text: a tool's output is a summary. */
+export const READ_ITEM_CHARS = 2_000;
+
+/** How long a program `secrets exec` runs may take before DevHub stops it. */
+export const EXEC_TIMEOUT_MS = 10 * 60_000;
+
+/** A reference of DevHub's store, checked here so a bad one is a usage error. */
+function storedRef(text: string): string {
+  const parsed = parseDevhubRef(text);
+  if ("problem" in parsed) throw new Refusal(parsed.problem);
+  return parsed.uri;
+}
+
+/** A secret of DevHub's store, as a verb takes one. */
+const REF = { shown: "<reference>", reads: storedRef } as const;
+
+/** A namespace of DevHub's store. */
+function secretNamespace(text: string): string {
+  if (!isSecretName(text))
+    throw new Refusal(
+      `${JSON.stringify(text)} は名前空間に使えません: 英小文字・数字・. _ - で、先頭は英小文字か数字、${String(SECRET_NAME_MAX)} 文字までです。`,
+    );
+  return text;
+}
+
+/** `<grant>=on|off`. */
+function grantWord(text: string): {
+  readonly grant: AgentGrant;
+  readonly on: boolean;
+} {
+  const at = text.indexOf("=");
+  const grant = at < 0 ? text : text.slice(0, at);
+  const value = at < 0 ? undefined : text.slice(at + 1);
+  if (!isAgentGrant(grant) || (value !== "on" && value !== "off"))
+    throw new Refusal(
+      `agent-access の ${JSON.stringify(text)} は <grant>=on か <grant>=off にしてください (<grant> は ${AGENT_GRANTS.join("、")})。`,
+    );
+  return { grant, on: value === "on" };
+}
+
+/** An extension's repository on GitHub. */
+function ownerRepo(text: string): string {
+  if (!/^[\w.-]+\/[\w.-]+$/u.test(text))
+    throw new Refusal(`${text} は owner/repo の形ではありません。`);
+  return text;
+}
+
+/**
+ * Every verb of `devhub --tell` (`TellVerb`; the test holds the two
+ * equal), by its card. A decoy is no verb of its own: it is chosen by
+ * its trigger (`DECOYS`).
+ */
+export const VERB_CARDS = {
+  help: {
+    spelled: "help",
+    help: { in: "usage: devhub --tell" },
+    for: ["leader", "gate", "anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {},
+  },
+  skill: {
+    spelled: "skill",
+    help: [
+      {
+        synopsis: "skill",
+        text: "この DevHub の devhub コマンドの /devhub スキル (SKILL.md)。DevHub が起動していないエージェント (Claude Desktop、ほかのツール) はこれで CLI を学べる",
+      },
+      {
+        synopsis: "skill --orchestrator",
+        text: "DevHub がリーダーにだけ渡す /devhub-orchestrator スキル (SKILL.md): チームのスキル (領域の知識だけ) の書き方 (DevHub が起動していないリーダー向け)",
+      },
+      {
+        synopsis: "skill --config",
+        text: "/devhub-config スキル (SKILL.md): settings.toml のすべてのキー、名前で断るキー、編集の確かめ方",
+      },
+      {
+        synopsis: "skill --member | --terminal | --browser",
+        text: "/devhub の隣の、必要なときに読むスキル: メンバーの仕事 (エスカレーション、完了の報告)、自分のターミナルのペーン (pane、term)、DevHub のブラウザ",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {
+      flags: [
+        toggle("orchestrator"),
+        toggle("config"),
+        toggle("member"),
+        toggle("terminal"),
+        toggle("browser"),
+      ],
+    },
+  },
+  "settings-check": {
+    spelled: "settings check",
+    help: [
+      {
+        synopsis: "settings check [--file PATH [--as NAME] | --workspace W]",
+        text: "DevHub の settings.toml と、その隣の設定ツリーのファイル (と W 自身のツリーのファイル) を DevHub と同じに読む。PATH だけなら、DevHub のマシンでそのファイルを、名前か NAME の示すファイル (例: --as settings.toml) として読む。OK か、断られるもの (コード、キー、行) と取り込まれないものを言う。断られる・取り込まれないものがあれば 0 以外で終わる",
+      },
+    ],
+    for: ["help"],
+    by: EVERYONE,
+    class: "read",
+    takes: { flags: [flag("file"), flag("workspace"), flag("as")] },
+  },
+  "workspace-list": {
+    spelled: "workspace list",
+    help: [
+      {
+        synopsis: "workspace list",
+        text: '開いているワークスペースの一覧: id、名前、パス、マシン、ブランチ、worktree、Issue、pull request、未解決のレビューの会話、CI (--json: 行のツールチップの事実を "github" の下に (分からなければ null) と fetchedAt)',
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {},
+  },
+  "workspace-show": {
+    spelled: "workspace show",
+    help: [
+      {
+        synopsis: "workspace show <w>",
+        text: "1 つのワークスペースの詳細: ブランチ、worktree、Issue (番号、題、状態、url、Projects のレーン)、pull request (draft、レビューの判定)、未解決の会話、CI の件数、いつの時点か",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: { positionals: [positional("workspace", W)] },
+  },
+  "workspace-open": {
+    spelled: "workspace open",
+    help: [
+      {
+        synopsis:
+          "workspace open <path> [--worktree <branch> [--worktree-name <folder>]]",
+        text: "フォルダをワークスペースとして開く (Cmd+Q f)。--worktree なら、<path> のクローンの <branch> の worktree を (なければ作って) 開く。どこにもないブランチは origin の既定から始める。Issue を示すブランチ (feature/123-x) は Issue のフォルダ <repo>_123 に、示さないブランチ (investigate-api-500s: まだ Issue のない作業) は <repo>_<branch> に置く。--worktree-name はクローンの隣のフォルダ <folder> にそのまま置き、リーダーの側 (リーダー、fork、管理下のエージェント) からは必須 (そこでは何も導かない)。--worktree なしなら <path> そのもの。ここでは設定を読まない。開いているワークスペースの id を <path> に渡すと、そのマシン上のフォルダ (SSH ワークスペースならホスト上、git もそこで動く)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    here: true,
+    takes: {
+      positionals: [positional("path")],
+      flags: [flag("worktree"), flag("worktree-name")],
+    },
+  },
+  "workspace-manage": {
+    spelled: "workspace manage",
+    help: [
+      {
+        synopsis: "workspace manage <w>",
+        text: "ワークスペースを Orchestrator の管理下に置く (Sidebar で Orchestrator 行の下に出る)。リーダーが作業のために開くフォルダと、エージェントを管理下に置いたフォルダは、もう管理下",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: { positionals: [positional("workspace", W)] },
+  },
+  "workspace-close": {
+    spelled: "workspace close",
+    help: [
+      {
+        synopsis:
+          "workspace close <w> [--worktree keep|remove] [--agents stop]\n                    [--terminals close] [--discard-unsaved]",
+        text: "ウインドウと同じにワークスペースを閉じる。シートが聞くことはそれぞれフラグで、当てはまるときは必須: worktree のワークスペースなら --worktree (remove はフォルダを消す。どのブランチにもないコミットがあれば断る)、動いているエージェントがあれば --agents stop、動いているターミナルがあれば --terminals close、保存していないエディタがあれば --discard-unsaved (名前を出す)。足りなければ何も閉じず、要るものを並べる。Scratch、リーダーのもの、自分のワークスペースは閉じられない。選択中なら、手で閉じたときと同じく次の行を選ぶ。ほかは何も動かない",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "act",
+    takes: {
+      positionals: [positional("workspace", W)],
+      flags: [
+        flag("worktree", { reads: oneOf(["keep", "remove"]) }),
+        flag("agents", { reads: oneOf(["stop"]) }),
+        flag("terminals", { reads: oneOf(["close"]) }),
+        toggle("discard-unsaved", { absent: false }),
+      ],
+    },
+  },
+  "profile-list": {
+    spelled: "profile list",
+    help: [
+      {
+        synopsis: "profile list",
+        text: "エージェントのプロファイルを、エージェントの選択と同じに: id、名前、種類、GUI か TUI か (種類で決まる: custom だけが TUI)、ここで始められるか (と、なぜ無理か)。その下にプランの残り (usage が最後に読んだ、窓ごとの割合とリセット) といまセッションを始められない理由、いまメンバーを動かせるか (と、なぜ無理か: bare、GUI なし、上限)、説明 (得手不得手)。リーダーの側は、始めるたびにこの 2 つでメンバーのプロファイルを選ぶ",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {},
+  },
+  "agent-list": {
+    spelled: "agent list",
+    help: [
+      {
+        synopsis: "agent list [--workspace <w>] [--meta KEY=VALUE]...",
+        text: "エージェントの一覧: id、名前、種類、状態 (とその長さ)、未読の項目、開いている依頼、コンテキスト、活動、メタデータ。--json は各エージェントの agent show の全体を state に持つ。--meta は与えたすべての組を持つエージェントだけ残す",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: { flags: [flag("workspace"), flag("meta", { gathers: metaPairs })] },
+  },
+  "agent-show": {
+    spelled: "agent show",
+    help: [
+      {
+        synopsis: "agent show <a>",
+        text: "1 体の詳細: 種類、プロファイル、モデル、ワークスペース、状態といつからか、番、最後の活動、開いている質問と許可の確認、未読の項目と cursor、コンテキストの使用量、プロンプトのキャッシュ、止まった・壊れた理由、管理下か、不変条件に対してどうか (タスクと、それかタスクが満たさない条項)。状態の全体は status <a>",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "transcript",
+    takes: { positionals: [positional("agent")] },
+  },
+  "agent-new": {
+    spelled: "agent new",
+    help: [
+      {
+        synopsis: `agent new --workspace <w> --profile <p> --managed|--unmanaged\n          [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...\n          [--task <t> --primary|--secondary]\n          [--model ${MODEL_ALIASES.join("|")}|<id>]\n          [--branch <b> --worktree-name <folder>]`,
+        text: "エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。--task には --primary か --secondary が必須: --primary は主担当 (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は横に付ける (副担当: 並行の検証役など)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    starts: true,
+    here: true,
+    takes: {
+      flags: [
+        flag("workspace"),
+        flag("profile"),
+        flag("name", { reads: typedAgentName }),
+        flag("prompt", { stdin: true }),
+        flag("meta", { gathers: metaPairs }),
+        toggle("managed"),
+        toggle("unmanaged"),
+        flag("task", { reads: typedTaskId }),
+        toggle("primary"),
+        toggle("secondary"),
+        flag("model", { reads: typedModelName }),
+        flag("branch"),
+        flag("worktree-name"),
+      ],
+    },
+  },
+  "agent-manage": {
+    spelled: "agent manage",
+    help: [
+      {
+        synopsis: "agent manage <a>",
+        text: "エージェントを Orchestrator の管理下に置く (再起動・再開をまたいで残る。agent list、agent show、行に出る)。GUI エージェントだけ: ターミナルは断る",
+      },
+    ],
+    for: ["help"],
+    by: ["person", "leader", "agent"],
+    class: "upkeep",
+    takes: { positionals: [positional("agent")] },
+  },
+  "agent-rename": {
+    spelled: "agent rename",
+    help: [
+      {
+        synopsis: "agent rename <a> <name>\nagent rename <a> --clear",
+        text: "行のメニューの Rename...: Sidebar、ペーン、再開の一覧に出る名前 (--clear: DevHub の表示名に戻す)",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    cutsIn: true,
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("agent"),
+        positional("name", { optional: true, many: true }),
+      ],
+      flags: [toggle("clear")],
+    },
+  },
+  "agent-meta": {
+    spelled: "agent meta",
+    help: [
+      {
+        synopsis:
+          "agent meta <a>\nagent meta <a> set <key> <value>\nagent meta <a> unset <key>",
+        text: `エージェント自身の KEY=VALUE のメタデータ (自分のものもほかのものも: role=reviewer、…。parent は始めたエージェントの id で、DevHub だけが付ける)。再起動をまたいで残り、行のツールチップに出る。キーは英字 1 つに [A-Za-z0-9_.-] が ${String(META_KEY_LIMIT - 1)} 個まで、値は ${String(META_VALUE_LIMIT)} 文字までの 1 行`,
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("agent"),
+        positional("op", { optional: true }),
+        positional("key", { optional: true }),
+        positional("value", { optional: true, many: true }),
+      ],
+    },
+  },
+  // Of `agent meta`'s line, what only says them.
+  "agent-meta-show": {
+    spelled: "agent meta",
+    help: { in: "agent meta <a>" },
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "transcript",
+    lineOf: "agent-meta",
+  },
+  "agent-read": {
+    spelled: "agent read",
+    help: [
+      {
+        synopsis: "agent read <a> [--last <n>] [--since <cursor>] [--full]",
+        text: `GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は ${READ_ITEM_CHARS.toLocaleString("en-US")} 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)`,
+      },
+      {
+        synopsis: "agent read <a> --entry <id>",
+        text: "1 つの項目の全体。cursor は動かさない (agent wait --any の未読は変わらない)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "transcript",
+    takes: {
+      positionals: [positional("agent")],
+      flags: [
+        flag("last", { reads: count(1, 1000) }),
+        flag("since"),
+        flag("entry"),
+        toggle("full"),
+      ],
+    },
+  },
+  "agent-send": {
+    spelled: "agent send",
+    help: [
+      {
+        synopsis: AGENT_SEND,
+        text: "エージェントに話す。忙しい間はコンポーザーと同じに並べる",
+      },
+    ],
+    for: ["leader", "gate", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    inDirectTalk: "leader",
+    cutsIn: true,
+    onlySays: true,
+    takes: {
+      positionals: [positional("agent")],
+      flags: [
+        flag("text", {
+          stdin: true,
+          required: `--text を付けてください: ${typed(AGENT_SEND)}`,
+        }),
+      ],
+      form: typed(AGENT_SEND),
+    },
+  },
+  "agent-interrupt": {
+    spelled: "agent interrupt",
+    help: [
+      {
+        synopsis: "agent interrupt <a>",
+        text: "エージェントのいまの番を止める",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    cutsIn: true,
+    takes: { positionals: [positional("agent")] },
+  },
+  "agent-ask": {
+    spelled: "agent ask",
+    help: [
+      {
+        synopsis: AGENT_ASK,
+        text: `GUI エージェントの会話について横で聞く (コンポーザーの /btw と同じ)。相手の番を止めず、会話にも残さず、答えを出す (最長 ${timeLength(ASIDE_TIMEOUT_MS)})。ツールは使わせない (Codex は読むだけ)。リーダーは自分のメンバーに聞ける。ほかのエージェントには許可が要る (ask_agents)`,
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "transcript",
+    held: true,
+    takes: {
+      positionals: [positional("agent")],
+      flags: [
+        flag("text", {
+          stdin: true,
+          required: `--text に質問を付けてください: ${typed(AGENT_ASK)}`,
+        }),
+      ],
+      form: typed(AGENT_ASK),
+    },
+  },
+  // Neither this nor `agent loop` is `unasked`: a goal keeps another Agent
+  // working until it is met, a loop until it is stopped, and whether the
+  // default carries them is the person's to decide.
+  "agent-goal": {
+    spelled: "agent goal",
+    help: [
+      {
+        synopsis:
+          "agent goal <a> --text <t>|- [--budget <n>]\nagent goal <a> pause|resume|clear",
+        text: "GUI エージェントの目標 (コンポーザーの /goal と同じ): 決めると達成までエージェントが自分で続ける。番の最中でもすぐ伝わる。--budget はトークンの上限、pause・resume・--budget は Claude Code の目標にはない",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "act",
+    cutsIn: true,
+    takes: {
+      positionals: [
+        positional("agent", { optional: true }),
+        positional("action", { optional: true, many: true }),
+      ],
+      flags: [
+        flag("text", { stdin: true }),
+        flag("budget", { reads: count(1, Number.MAX_SAFE_INTEGER) }),
+      ],
+    },
+  },
+  "agent-loop": {
+    spelled: "agent loop",
+    help: [
+      {
+        synopsis:
+          "agent loop [<a>] [--every <d>] [--times <n>] --text <t>|-\nagent loop [<a>] pause|resume|stop|next <d>",
+        text: `GUI エージェントの繰り返し (コンポーザーの /loop と同じ): 同じ指示を <d> (5m、2h、1d。${everyWords(MIN_LOOP_INTERVAL_MS)} 以上) ごとに送る。番の最中なら終わってから、止まっていれば起こして送る。--every を省くと送られた側が毎回 next ${everyWords(MIN_LOOP_INTERVAL_MS)}〜${everyWords(MAX_AGENT_INTERVAL_MS)} で次を決める (初めは ${everyWords(FIRST_AGENT_INTERVAL_MS)})。--times は送る回数で、--every 45m --times 1 なら 45 分後に 1 回だけ。<a> を省くと自分。1 つのエージェントに 1 つ`,
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    cutsIn: true,
+    here: true,
+    takes: {
+      positionals: [
+        positional("agent", { optional: true }),
+        positional("action", { optional: true, many: true }),
+      ],
+      flags: [
+        flag("text", { stdin: true }),
+        flag("every"),
+        flag("times", { reads: count(1, 1_000_000) }),
+      ],
+    },
+  },
+  "agent-requests": {
+    spelled: "agent requests",
+    help: [
+      {
+        synopsis: "agent requests <a>",
+        text: "エージェントが待っている質問と許可の確認を、id と番号つきの選択肢で",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "transcript",
+    takes: { positionals: [positional("agent")] },
+  },
+  "agent-answer": {
+    spelled: "agent answer",
+    help: [
+      {
+        synopsis: "agent answer <a> <request> [--option <n>]... [--text <t>]",
+        text: "AskUserQuestion 型の質問に答える。許可の確認は、DevHub が上げたエスカレーションへのマスターの答えをリーダーが渡す (--option を 1 つ、理由を取る選択肢には --text)",
+      },
+      {
+        synopsis:
+          "agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]\n                         [--q <question> ...]...",
+        text: "複数の質問のある依頼に 1 回で答える: --q で各質問を指し (agent requests の番号、id、見出し)、その選択肢 (質問ごとの番号。multi-select なら複数) と自分の言葉 (--text、Other を取るとき) を続ける。--q で指さない質問は、答えがないとエージェントに伝わる",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    cutsIn: true,
+    gives: {
+      what: "エージェントの質問にマスターとして答える",
+      where: "そのエージェントの会話に出ている質問",
+    },
+    takes: {
+      positionals: [positional("agent"), positional("request")],
+      flags: [flag("q"), flag("option"), flag("text", { stdin: true })],
+    },
+  },
+  "agent-forward": {
+    spelled: "agent forward",
+    help: [
+      {
+        synopsis: "agent forward <a> <request> [--note <why>]",
+        text: "リーダーが管理下のメンバーの質問を、そのタスクのエスカレーションとしてマスターに上げる (マスターにしか決められないことだけ)。答えはリーダーに戻り、リーダーが質問に答える",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: ["leader", "member"],
+    unasked: true,
+    instead:
+      "マスターに聞くことは escalation new --task <タスク> … で上げてください。",
+    class: "upkeep",
+    takes: {
+      positionals: [positional("agent"), positional("request")],
+      flags: [flag("note", { stdin: true })],
+    },
+  },
+  "agent-wait": {
+    spelled: "agent wait",
+    help: [
+      {
+        synopsis:
+          "agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]",
+        text: "エージェントが待機・誰か待ち・そのどちらか (既定: any) になったら戻る",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "transcript",
+    takes: {
+      positionals: [positional("agents", { optional: true, many: true })],
+      flags: [
+        flag("until", { reads: oneOf(["idle", "waiting", "any"]) }),
+        flag("timeout", { reads: count(1, MAX_AGENT_WAIT_SECONDS) }),
+        toggle("any"),
+        toggle("all"),
+        flag("workspace"),
+      ],
+    },
+  },
+  "agent-wait-many": {
+    spelled: "agent wait --any",
+    help: [
+      {
+        synopsis:
+          "agent wait --any [<a>...] [--workspace <w>] [--until ...] [--timeout ...]",
+        text: "GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。<a> なしなら自分以外のすべての GUI エージェント。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない",
+      },
+      {
+        synopsis:
+          "agent wait --all [<a>...] [--workspace <w>] [--until ...] [--timeout ...]",
+        text: "すべて (<a> なしなら自分以外のすべての GUI エージェント) がその状態になったら戻る",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "transcript",
+    lineOf: "agent-wait",
+  },
+  "agent-stop": {
+    spelled: "agent stop",
+    help: [
+      {
+        synopsis: "agent stop <a>",
+        text: "行と同じに閉じる。自分が始めたエージェント (リーダーなら管理下のもの) は聞かずに閉じ、ほかはそのペーンの pane close と同じくマスターに確かめてから閉じる。ほかのエージェントへの agent restart・manage・interrupt・goal・loop・answer、task bind、それがいるワークスペースの workspace close も同じ (agent send は聞かない)。忙しいエージェントの番も止まり、ターミナルはエディタに移る",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    cutsIn: true,
+    takes: { positionals: [positional("agent")] },
+  },
+  "agent-restart": {
+    spelled: "agent restart",
+    help: [
+      {
+        synopsis: "agent restart <a> [--profile <p>]",
+        text: "行のメニューと同じにセッションを再起動する (エージェントは自分を閉じたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は同じ CLI の別のプロファイルに切り替える (profile list): 同じセッションを <p> で続け、エージェントとペーンは残る。CLI は <p> の環境変数・シークレット・アカウントで起動し直し、モデルは <p> のもの (<p> の --model、なければ既定) で、前に --model で選んだモデルは引き継がない。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルを言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "act",
+    cutsIn: true,
+    takes: { positionals: [positional("agent")], flags: [flag("profile")] },
+  },
+  "session-list": {
+    spelled: "session list",
+    help: [
+      {
+        synopsis:
+          "session list [--workspace <w> | --all] [--profile <p>]\n         [--limit <n>] [--meta KEY=VALUE]...",
+        text: `再開できる以前の Claude/Codex のセッションを、エージェントの選択と同じに: id、プロファイル、いつ、題かエージェント名、ブランチか worktree、再開するフォルダとそれを開いているワークスペース、いま動かしているエージェント、動かしたエージェントのメタデータ (停止・終了後も残る) (既定: 自分のワークスペース、${String(DEFAULT_SESSIONS_LIMIT)} 件)。<w> は開いていないフォルダのパスでもよい (下の <w>)。--all: このマシンのすべてのフォルダのものを新しい順に (各 CLI の最新 ${String(SESSIONS_READ)} 件を読む)。--meta は与えたすべての組を持つセッションだけ残す`,
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "transcript",
+    here: true,
+    takes: {
+      flags: [
+        flag("workspace"),
+        toggle("all"),
+        flag("limit", {
+          reads: count(1, MAX_SESSIONS_LIMIT),
+          absent: DEFAULT_SESSIONS_LIMIT,
+        }),
+        flag("profile"),
+        flag("meta", { gathers: metaPairs }),
+      ],
+    },
+  },
+  "session-meta": {
+    spelled: "session meta",
+    help: [
+      {
+        synopsis:
+          "session meta <session> [--workspace <w>] [--profile <p>]\n             [set <key> <value> | unset <key>]",
+        text: `止まったセッションのメタデータ (agent meta と同じキーと値)。エージェントが動かしているセッションは、そのエージェントのもの。最近変えた ${String(SESSION_META_LIMIT)} セッションまで、それぞれ ${String(SESSION_META_MAX_AGE_DAYS)} 日残る`,
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("session")],
+      flags: [flag("workspace"), flag("profile")],
+    },
+  },
+  "agent-resume": {
+    spelled: "agent resume",
+    help: [
+      {
+        synopsis:
+          "agent resume <session> [--workspace <w>] [--profile <p>]\n             [--name <n>] [--prompt <text>|-] [--model <m>]\nagent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]\n             [--workspace <clone>]",
+        text: "タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデル (その --model、なければ既定) で続ける。セッションが動いていたモデルは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは選択もフォーカスもせずにワークスペースとして開く。--workspace は探す場所: ワークスペースか、開いていないフォルダのパス (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    cutsIn: true,
+    starts: true,
+    here: true,
+    takes: {
+      positionals: [
+        positional("session", { shown: "<session|agent|subject>" }),
+      ],
+      flags: [
+        flag("workspace"),
+        flag("profile"),
+        flag("name", { reads: typedAgentName }),
+        flag("prompt", { stdin: true }),
+        flag("model", { reads: typedModelName }),
+      ],
+    },
+  },
+  "group-ask": {
+    spelled: "group ask",
+    help: [
+      {
+        synopsis: "group ask <handle> [<handle>...]",
+        text: "自分のグループの番の間に、発言をこのメンバーたちに渡す: 自分の番が終わったあと、名指した順に、この回の予算が続く限り話す (越えればマスターのために保留)。すぐ答える: 並べた (と残りの予算)、もう予定にある、保留。読まれるのは自分の番の最後の文で、コマンドは文を取らない。自分のグループの番の外、自分自身、メンバーでない handle は断る",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("handles", { shown: "<handle>", many: true })],
+      wants: "<handle> を付けてください: group ask <handle> [<handle>...]",
+    },
+  },
+  "group-show": {
+    spelled: "group show",
+    help: [
+      {
+        synopsis: "group show [<w>]",
+        text: "ワークスペースのグループ (既定: 自分のもの): メンバーと handle、いま答える者、予定の者、保留の指名、残りの予算、記録 (--json: すべて)",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: { positionals: [positional("workspace", { ...W, optional: true })] },
+  },
+  "issue-actions": {
+    spelled: "issue actions",
+    help: [
+      {
+        synopsis: "issue actions",
+        text: "Assign Issue が出す Issue のアクション: id、ラベル、文面",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {},
+  },
+  "issue-assign": {
+    spelled: "issue assign",
+    help: [
+      {
+        synopsis:
+          "issue assign <url> --branch <name>|--root [--worktree] [--worktree-name <folder>]\n             --profile <p> --action <id>|none\n             --managed|--unmanaged [--repo <github-url>] [--workspace <w>]\n             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...\n             [--task <t> --primary|--secondary] [--offline] [--model <m>]\n             ([] 以外は必須)\nissue assign <url> --branch <name>|--root --editor-only\n             [--repo <github-url>] [--workspace <w>] [--offline]",
+        text: "Issue か pull request を新しいエージェントに渡す (Cmd+Q i): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (--branch もあればそれに切り替え、なければそのまま)。コードのリポジトリは --repo (https://github.com/OWNER/NAME)、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (issue_assignment: Issue を読んで実装する) で、その文面を最初のメッセージとして送る (レビューのシートなし)。none は何も伝えない。--managed / --unmanaged、--primary / --secondary、--model は agent new と同じ。--worktree-name は worktree をクローンの隣のフォルダ <folder> にそのまま置く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    starts: true,
+    takes: {
+      positionals: [positional("url")],
+      flags: [
+        toggle("root"),
+        toggle("worktree"),
+        flag("prompt", { stdin: true }),
+        flag("repo"),
+        flag("workspace"),
+        flag("branch"),
+        flag("worktree-name"),
+        flag("profile"),
+        flag("action"),
+        flag("meta", { gathers: metaPairs }),
+        flag("name", { reads: typedAgentName }),
+        toggle("managed"),
+        toggle("unmanaged"),
+        flag("task", { reads: typedTaskId }),
+        toggle("primary"),
+        toggle("secondary"),
+        flag("model", { reads: typedModelName }),
+        toggle("editor-only"),
+        toggle("offline"),
+      ],
+    },
+  },
+  ...BROWSER_VERB_CARDS,
+  pane: {
+    spelled: "pane",
+    help: { in: "pane split" },
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    held: true,
+    takes: { own: true },
+  },
+  "pane-read": {
+    spelled: "pane list",
+    help: { in: "pane list" },
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    held: true,
+    lineOf: "pane",
+  },
+  term: {
+    spelled: "term",
+    help: { in: "term type" },
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    held: true,
+    takes: { own: true },
+  },
+  "term-read": {
+    spelled: "term capture",
+    help: { in: "term capture" },
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    held: true,
+    lineOf: "term",
+  },
+  usage: {
+    spelled: "usage",
+    help: [
+      {
+        synopsis: "usage [--json]",
+        text: "各 CLI のプランの上限を Sidebar と同じに: 窓 (5-hour、7-day、…) ごとの使用率とリセットの時刻、またはプランの上限なし。DevHub が最後に読んだ時刻と、それ以降読めなかった理由。自分では読まず、分かっている最新のものとその古さを出す (--json: 決まったスキーマ、分からないものは null)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {
+      flags: [
+        flag("by"),
+        flag("since"),
+        flag("until"),
+        flag("cache"),
+        toggle("tokens"),
+        toggle("json"),
+      ],
+    },
+  },
+  "usage-tokens": {
+    spelled: "usage --by",
+    help: [
+      {
+        synopsis:
+          "usage --by agent|task|workspace|role|model | --tokens [--since <when>]\n      [--until <when>] [--cache raw|weighted] [--json]",
+        text: `誰がどれだけトークンを使ったかを、エージェントの記録から (サブエージェントはそのエージェントに含め、各リクエストは 1 回): 入力、キャッシュ読み、キャッシュ書き、出力、合計 (raw)、または価格で重み付けした入力、ヒット率、API の定価での推定費用 (プランはこの額では課金されない) (weighted)。--by がなければエージェント別で、--tokens はそれだけを頼む。--since: window (Claude の ${timeLength(FIVE_HOUR_MINUTES * 60_000)}の窓、既定)、today、week (週の窓)、7d、90m/12h/3d、または date[Thh:mm]。--json: 報告の全体`,
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "transcript",
+    onlySays: true,
+    lineOf: "usage",
+  },
+  "secrets-set": {
+    spelled: "secrets set",
+    help: [
+      {
+        synopsis: "secrets set <reference>",
+        text: "パイプで渡したシークレット (API キー) を DevHub の保存先に、参照 devhub://<名前空間>/<名前> で保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set devhub://local/anthropic-api-key < key.txt",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: { positionals: [positional("ref", REF)] },
+  },
+  "secrets-list": {
+    spelled: "secrets list",
+    help: [
+      {
+        synopsis: "secrets list [<namespace>]",
+        text: "保存先にある参照 (値は出さない)。名前空間を付ければその中だけ",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {
+      positionals: [
+        positional("namespace", { optional: true, reads: secretNamespace }),
+      ],
+    },
+  },
+  "secrets-refs": {
+    spelled: "secrets refs",
+    help: [
+      {
+        synopsis: "secrets refs",
+        text: "設定が名指すシークレットの参照と、それを書いた設定の場所 (値は読まない)",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {},
+  },
+  "secrets-logins-add": {
+    spelled: "secrets logins add",
+    help: [
+      {
+        synopsis:
+          "secrets logins add <reference> --origin <origin> [--origin …] --user <id>\n      [--hint <text>]...",
+        text: "ブラウザのログイン情報を 1 つ登録する: パスワードはパイプで渡したものを <reference> (devhub://web/<名前> など) に保存し、オリジン・ユーザー ID・ヒント (エージェントが ID を選ぶ手がかり。秘密ではない) を記録する。エージェントはヒントと ID だけを見て、パスワードは DevHub が欄に入れる",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: {
+      positionals: [positional("ref", REF)],
+      flags: [
+        flag("origin", { gathers: list }),
+        flag("user"),
+        flag("hint", { gathers: list }),
+      ],
+    },
+  },
+  "secrets-logins-edit": {
+    spelled: "secrets logins edit",
+    help: [
+      {
+        synopsis:
+          "secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...\n      [--no-hints] [--password]",
+        text: "登録を変える: 付けたものだけを置き換える。--password はパイプで渡した新しいパスワードを保存する",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: {
+      positionals: [positional("ref", REF)],
+      flags: [
+        flag("origin", { gathers: list }),
+        flag("user"),
+        flag("hint", { gathers: list }),
+        toggle("no-hints"),
+        toggle("password"),
+      ],
+    },
+  },
+  "secrets-logins-remove": {
+    spelled: "secrets logins remove",
+    help: [
+      {
+        synopsis: "secrets logins remove <reference>",
+        text: "登録とそのパスワードを消す",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: { positionals: [positional("ref", REF)] },
+  },
+  "secrets-logins-list": {
+    spelled: "secrets logins list",
+    help: [
+      {
+        synopsis: "secrets logins list [--origin <origin>]",
+        text: "登録の一覧: 参照、オリジン、ユーザー ID、ヒント (パスワードは出さない)。--origin でそのページに合うものだけ",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: { flags: [flag("origin")] },
+  },
+  "secrets-exec": {
+    spelled: "secrets exec",
+    help: [
+      {
+        synopsis:
+          "secrets exec [--env <VAR>=<reference>]... [--stdin <reference>]\n      -- <program> [<arg>...]",
+        text: "プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウインドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。TTY なしで、devhub を実行したディレクトリで動く。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    held: true,
+    takes: {
+      positionals: [positional("argv", { optional: true, many: true })],
+      flags: [flag("env", { gathers: list }), flag("stdin")],
+    },
+  },
+  "secrets-askpass": {
+    spelled: "secrets askpass",
+    help: [
+      {
+        synopsis: "secrets askpass [--] <prompt>",
+        text: "ssh の SSH_ASKPASS: ssh が聞いたパスワード (ログイン情報のオリジン ssh://<ホスト> とユーザーで探す) を、尋ねてきたプログラムの標準出力に答える (読むのは ssh)。OpenSSH のパスワードの問いだけに答え、鍵のパスフレーズの問い (パスフレーズのある [[ssh.keys]] の鍵は DevHub のエージェントが持って署名する)、ホスト鍵の問い、ほかの問いは断る。エージェントの ssh には DevHub が設定済み (SSH_ASKPASS、SSH_ASKPASS_REQUIRE=force、SSH_AUTH_SOCK) で、自分で実行するものではない。エージェントには「コマンドと SSH にシークレットを渡す」の許可と、そのたびのマスターの承認が要る (パスワードの承認は覚えない)",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    held: true,
+    takes: {
+      positionals: [positional("prompt", { optional: true, many: true })],
+    },
+  },
+  "secrets-approve": {
+    spelled: "secrets approve",
+    help: [
+      {
+        synopsis: "secrets approve [<request> [--user <id>]]",
+        text: "エージェントのログイン情報の入力やシークレットを渡すコマンドの実行を、ターミナルから承認する (そのあと Touch ID を求める。Touch ID のない環境では断られ、ウインドウのボタンで答える)。<request> なしなら待っているものの一覧",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    gives: {
+      what: "シークレットを使うことを承認する",
+      where: "DevHub のウインドウに出ている質問",
+    },
+    takes: {
+      positionals: [positional("request", { optional: true })],
+      flags: [flag("user")],
+    },
+  },
+  // Of `secrets approve`'s line, what only says what waits.
+  "secrets-approve-waiting": {
+    spelled: "secrets approve",
+    help: { in: "secrets approve" },
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    lineOf: "secrets-approve",
+  },
+  "secrets-log": {
+    spelled: "secrets log",
+    help: [
+      {
+        synopsis: "secrets log",
+        text: "ログイン情報とシークレットの入力、シークレットを渡したコマンドの記録 (誰が、どのページやディレクトリで、どの項目を、承認の仕方、断った理由。値は出さない)",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {},
+  },
+  "secrets-migrate": {
+    spelled: "secrets migrate",
+    help: [
+      {
+        synopsis: "secrets migrate",
+        text: "参照より前の形を移す: 保存先の項目 devhub.<名前> を devhub://local/<名前> に、設定の api_key_secret、api_keys のラベル、プロファイルの secrets、拡張機能のシークレットを参照に書き換える。何度実行しても同じ",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: {},
+  },
+  "agent-access": {
+    spelled: "agent-access",
+    help: [
+      {
+        synopsis: "agent-access <agent> [--settings] [<grant>=on|off]...",
+        text: `マスターだけ: そのエージェントに許可していること (設定の [browser]、[secrets]、[ssh]、[agents] の agent_access の今の値。どれも既定はなし。<grant>=on|off で変えたものだけは、そのエージェントでの値がこの起動の間優先する。--settings はそれをすべて設定に戻す)。<grant> は ${AGENT_GRANT_LIST.map((one) => `${one.grant} (${one.label})`).join("、")}。full_session か private がなければブラウザを使えない。語なしならいまの値を言う`,
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    gives: {
+      what: "エージェントに許可を与える",
+      where:
+        "そのエージェントのペーンを選んだときの、ステータスバー右の許可の項目",
+      anyone:
+        "許可を外す (<grant>=off だけを付ける) のは、どこからでもできます。",
+    },
+    takes: {
+      positionals: [
+        positional("agent"),
+        positional("set", {
+          optional: true,
+          many: true,
+          reads: grantWord,
+          absent: [],
+        }),
+      ],
+      flags: [toggle("settings")],
+      wants:
+        "agent-access には <agent> を付けてください: 許可を見る・変えるエージェント (id、id の先頭、名前)。",
+    },
+  },
+  // Of `agent-access`'s line, what only says the grants, and what only takes
+  // some away: neither gives anything.
+  "agent-access-show": {
+    spelled: "agent-access",
+    help: { in: "agent-access" },
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    lineOf: "agent-access",
+  },
+  "agent-access-take": {
+    spelled: "agent-access",
+    help: { in: "agent-access" },
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    lineOf: "agent-access",
+  },
+  "secrets-delete": {
+    spelled: "secrets delete",
+    help: [
+      { synopsis: "secrets delete <reference>", text: "保存先から 1 つ消す" },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: { positionals: [positional("ref", REF)] },
+  },
+  "extensions-list": {
+    spelled: "extensions list",
+    help: [
+      {
+        synopsis: "extensions list",
+        text: "インストールした拡張機能: バージョン、状態、有効か、問題",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {},
+  },
+  "extensions-update": {
+    spelled: "extensions update",
+    help: [
+      {
+        synopsis: "extensions update",
+        text: "list と同じで、それぞれ新しいバージョンがあるかも確かめる",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: {},
+  },
+  "extensions-forget": {
+    spelled: "extensions forget",
+    help: [
+      {
+        synopsis: "extensions forget <owner/repo>",
+        text: "マスターだけ: 拡張機能の承認と固定した中身を捨てる (次のインストールでまた確認する)",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: {
+      positionals: [
+        positional("repository", { shown: "<owner/repo>", reads: ownerRepo }),
+      ],
+    },
+  },
+  "command-list": {
+    spelled: "command list",
+    help: [
+      { synopsis: "command list", text: "コマンドラインのコマンドの一覧" },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "read",
+    takes: {},
+  },
+  run: {
+    spelled: "run",
+    help: [
+      {
+        synopsis: "run <command-id>",
+        text: "その 1 つをコマンドラインと同じに実行する — ウインドウで何も動かさないもの (refresh_repositories、mark_agent_unread) だけ。何かを聞く・どこかへ移るものは、代わりに使う --tell のコマンドを示して断る",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    takes: { positionals: [positional("command", { shown: "<command-id>" })] },
+  },
+  focus: {
+    spelled: "focus",
+    help: [
+      {
+        synopsis: "focus <agent|workspace|orchestrator>",
+        text: "DevHub でそれを選ぶ (orchestrator: Orchestrator の画面)",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("target", { shown: "<agent|workspace>" })],
+    },
+  },
+  "debug-keys": {
+    spelled: "debug keys",
+    help: [
+      {
+        synopsis: "debug keys",
+        text: "最近入力したキーと、それぞれの行き先 (ページ、pty ホスト、ターミナルの返答、main) — キーがターミナルに届かなくなったら実行する。キーは名前で記録し、文は残さない",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {},
+  },
+  perf: {
+    spelled: "perf",
+    help: [
+      {
+        synopsis: "perf",
+        text: "最近の遅いクリックとキー、入力から次の描画までと、時間の行き先 (待ち、ハンドラ、描画、長いフレーム、main への依頼、main の遅れ) — DevHub が遅いと感じたらすぐ実行する",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "read",
+    takes: {},
+  },
+  "debug-cpu-profile": {
+    spelled: "debug cpu-profile",
+    help: [
+      {
+        synopsis: "debug cpu-profile [seconds]",
+        text: `main の CPU を seconds 秒 (${String(CPU_PROFILE_DEFAULT_SECONDS)}。1-${String(CPU_PROFILE_MAX_SECONDS)}) 記録し、.cpuprofile のパス (ログのフォルダ。マシンの外には出ない) を出す — DevHub が遅い間に実行して送る`,
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "act",
+    takes: { positionals: [positional("seconds", { optional: true })] },
+  },
+  notify: {
+    spelled: "notify",
+    help: [{ synopsis: NOTIFY, text: "DevHub に通知を出す" }],
+    for: ["anyone"],
+    by: EVERYONE,
+    class: "act",
+    onlySays: true,
+    takes: {
+      flags: [
+        flag("text", {
+          stdin: true,
+          required: `--text を付けてください: ${typed(NOTIFY)}`,
+        }),
+      ],
+      form: typed(NOTIFY),
+    },
+  },
+  link: {
+    spelled: "link",
+    help: [
+      {
+        synopsis:
+          "link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>\n     | escalation <id> | orchestrator | session <session>",
+        text: "それへの正規の devhub: リンクを出す (確かめる: 開いていること)。エスカレーションの --link や、本文やチャットの答えの Markdown のリンク [text](devhub:...) に使う。DevHub はそこへ移るチップとして描く",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: "link agent",
+    class: "read",
+    takes: {
+      positionals: [
+        positional("kind", { optional: true }),
+        positional("target", { optional: true }),
+      ],
+    },
+  },
+  board: {
+    spelled: "board",
+    help: [
+      {
+        synopsis: "board",
+        text: `ボードをデータで: 開いているタスクを状態ごとに (${OPEN_STATES_WORDS}。1 つもない状態は出さず、完了したものはすぐ外れる)、計画のゲートと実行の待ち行列、モード、fork、いま成り立つ状態 (--json の needsAction: 対象とその条項)。編集する計画は --json task plan`,
+      },
+    ],
+    for: ["member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {},
+  },
+  status: {
+    spelled: "status",
+    help: [
+      {
+        synopsis: "status <task|item|agent>",
+        text: "1 つの対象の状態の全体を 1 回で: タスク (%12) — 状態、リンク (DevHub が読んだとおり: 状態、PR、レビュー、チェック)、エージェントとそれぞれの状態、質問。項目 (URL か owner/repo#N) — 状態、自分に割り当てられ対象に入っているか、レーン、pull request、リンクしているタスク。エージェント (id、先頭、名前) — そのタスクと満たさない条項",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: { positionals: [positional("ref", { shown: "<task|item|agent>" })] },
+  },
+  "task-new": {
+    spelled: "task new",
+    help: [
+      {
+        synopsis:
+          "task new --title <t> [--issue <url>]\n         [--after <node>,...] [--before <node>,...] [--deadline <datetime>]\n         [--estimate S|M|L] [--scope <path>]...\n         [--priority <v> | --priority-before <t> | --priority-after <t>]\n         [--ephemeral]",
+        text: `タスク: 1 つの作業で、計画のノード。--issue: それを決める Issue で、いま渡すか、渡さないか (なし: Issue より前の作業で、カードもない)。--after: これらを待つ (タスク 12、ゲート g3)。--before: これらがこれを待つ。状態は導かれ、設定しない (task plan で見る)。--deadline: 本当の、はっきりした期限 (マスターか Issue のもの) だけ。仮の期限は付けない。既定はなし。前のタスクには最遅完了が付く。--estimate: S、M (既定)、L — ${ESTIMATE_SIZES} (${UNIT_WORDS})。--scope: 変えるパスや領域。順序のない 2 つのタスクが同じパスなら断るので、辺で順序を付ける。マージ衝突の修正は 2 つの間の普通のタスク (--after A --before B) で、エージェントが受け持つ。循環は断る。--priority…: 優先度 (task priority を参照)。なしなら開いているタスクの最下位。--ephemeral: マスターのタイマーの配信を扱っている間だけ (その fork か、タイマーを受けた番のメインのリーダー) — ボードに出ず、ワークフローなし、task done ですぐ閉じる。リーダーの番が作ったタスクは、そのパスが終わるまでその番のもの (確認中で、放置にならない): そのパスで担当を付ける (agent new --task / task bind)`,
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "act",
+    onlySays: true,
+    takes: {
+      flags: [
+        flag("title"),
+        flag("issue"),
+        flag("after", { gathers: nodeRefs }),
+        flag("before", { gathers: nodeRefs }),
+        flag("deadline", { reads: isoTime }),
+        flag("estimate"),
+        flag("scope", { gathers: list }),
+        flag("priority", { reads: priorityValue }),
+        flag("priority-before", { reads: typedTaskId }),
+        flag("priority-after", { reads: typedTaskId }),
+        toggle("ephemeral"),
+        flag("link", { unsaid: "gone" }),
+      ],
+    },
+  },
+  "task-edit": {
+    spelled: "task edit",
+    help: [
+      {
+        synopsis:
+          "task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...\n              [--no-scope]",
+        text: "題、見積もり、スコープを変える",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", TASK)],
+      flags: [
+        flag("title"),
+        flag("estimate"),
+        flag("scope", { gathers: list }),
+        toggle("no-scope"),
+      ],
+    },
+  },
+  "task-deadline": {
+    spelled: "task deadline",
+    help: [
+      {
+        synopsis: "task deadline <t> <datetime> | --clear",
+        text: "タスク自身の期限: 残りの作業の割合と残りの時間の割合をいま固め、計算した時点で遅れを促し、過ぎた期限はマスターに聞く",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("id", TASK),
+        positional("at", {
+          shown: "<datetime>",
+          optional: true,
+          reads: isoTime,
+        }),
+      ],
+      flags: [toggle("clear")],
+      wants:
+        "task deadline には <task> <datetime> か <task> --clear を付けてください。",
+    },
+  },
+  "task-after": {
+    spelled: "task after",
+    help: [
+      {
+        synopsis:
+          "task after <t> <node>,... [--remove] | task before <t> <node>,... [--remove]",
+        text: "辺: <t> を各ノードの後に (after)、または各ノードを <t> の後に (before)。循環は断る",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", TASK), positional("refs", { many: true })],
+      flags: [toggle("remove")],
+      wants:
+        "task after には <task> <node>[,<node>]... [--remove] を付けてください: タスクが各ノード (タスク 12、ゲート g3) の後に来ます。",
+    },
+  },
+  "task-before": {
+    spelled: "task before",
+    help: { in: "task after" },
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", TASK), positional("refs", { many: true })],
+      flags: [toggle("remove")],
+      wants:
+        "task before には <task> <node>[,<node>]... [--remove] を付けてください: 各ノードがタスクの後に来ます。",
+    },
+  },
+  "task-deps-set": {
+    spelled: "task deps set",
+    help: [
+      {
+        synopsis: "task deps set <t>=[<t2>,...]...",
+        text: "並べたタスクの依存を 1 つの変更で置き換える。ゲートはそのまま",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [positional("sets", { many: true })],
+      wants:
+        "task deps set には <task>=[<task>,...] を 1 つ以上付けてください (12=7,9 や %12=7。12= は 12 の前のタスクをすべて外します)。",
+    },
+  },
+  "task-priority": {
+    spelled: "task priority",
+    help: [
+      {
+        synopsis: "task priority set <t> <t2> ...",
+        text: `開いているすべてのタスクを優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは [orchestrator] max_running まで (saving と off は ${String(SAVING_MAX_RUNNING)})。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume %<t> は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える`,
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("order", { optional: true, many: true, reads: typedTaskId }),
+      ],
+    },
+  },
+  "task-plan": {
+    spelled: "task plan",
+    help: [
+      {
+        synopsis: "task plan",
+        text: `計画をテキストで: 実行枠 n/m · 枠待ちの起動 k · 配信待ち j と実行の待ち行列、DAG の木ごとに各タスクの状態 (${OPEN_STATES_WORDS})、ゲート (◇) と満たす者、期限とその危うさ (--all: 完了も)。--json (サブコマンドの前): タスクの state (状態)、plan (after、before、deadline、risk)、agents、開いている質問。run (running、accepted、limit、checks、order)。ゲート`,
+      },
+    ],
+    for: ["leader", "gate"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "read",
+    takes: {},
+  },
+  "task-gate-new": {
+    spelled: "task gate new",
+    help: [
+      {
+        synopsis:
+          "task gate new --before <t>,... [--after <node>,...] --until <cond>...\n              [--by <who>] --expect <duration|datetime> [--note <text>]",
+        text: `ゲート: 後の作業が待つもの。次のどれか: cmd:'<shell>' [every=${everyWords(CMD_DEFAULT_EVERY_MS)}]、time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。checks-*: と lane-left: はもうない (断る)。足せるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクの前だけ。止まっていないタスクのゲートと、checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    runs: "until",
+    takes: {
+      flags: [
+        flag("before", { gathers: nodeRefs }),
+        flag("after", { gathers: nodeRefs }),
+        flag("until", { gathers: gateTerms }),
+        flag("by"),
+        flag("expect", { reads: expectation }),
+        flag("note", { stdin: true }),
+      ],
+    },
+  },
+  "task-gate-pass": {
+    spelled: "task gate pass",
+    help: [
+      {
+        synopsis: "task gate pass <g> [--note <text>]",
+        text: "満たされた (external: なら確かめた)",
+      },
+    ],
+    for: ["leader", "gate"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "gate",
+    takes: {
+      positionals: [positional("id", GATE)],
+      flags: [flag("note", { stdin: true })],
+    },
+  },
+  "task-gate-wait": {
+    spelled: "task gate wait",
+    help: [
+      {
+        synopsis: "task gate wait <g> --note <what was checked>",
+        text: "external: のゲートを確かめ、まだ満たされていない: 確かめたことと分かったことを記録する。次の確認は次の枠",
+      },
+    ],
+    for: ["leader", "gate"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "gate",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", GATE)],
+      flags: [flag("note", { stdin: true })],
+    },
+  },
+  "task-gate-edit": {
+    spelled: "task gate edit",
+    help: [
+      {
+        synopsis:
+          "task gate edit <g> [--until <cond>...] [--by …] [--expect …] [--note …]",
+        text: `直す。--until は条件をまるごと置き換え (new と同じ形、何個でも)、そのときゲートは今から有効になったものとして数え直す (--expect の期間、${timeLength(GATE_CHECK_EVERY_MS)}ごとの確認、changed: の新しい項目)。時計のゲート (時刻だけ) をほかの条件にするなら --by も付ける`,
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "gate",
+    runs: "until",
+    takes: {
+      positionals: [positional("id", GATE)],
+      flags: [
+        flag("until", { gathers: gateTerms }),
+        flag("by"),
+        flag("expect", { reads: expectation }),
+        flag("note", { stdin: true }),
+      ],
+    },
+  },
+  "task-gate-remove": {
+    spelled: "task gate remove",
+    help: [{ synopsis: "task gate remove <g>" }],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    takes: { positionals: [positional("id", GATE)] },
+  },
+  "task-link": {
+    spelled: "task link",
+    help: [
+      {
+        synopsis: "task link <t> <pr>",
+        text: "タスクの作業の pull request をタスクに付ける: これでそのタスクのものになる (GitHub が Issue に関連付けたものも、DevHub が読むときに付ける)。ほかは何もリンクしない: ほかの Issue、ほかの URL、ラベルはなし",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("id", { ...TASK, optional: true }),
+        positional("url", { optional: true, many: true }),
+      ],
+      flags: [
+        flag("under", { unsaid: "gone" }),
+        flag("not-under", { unsaid: "gone" }),
+      ],
+    },
+  },
+  "task-unlink": {
+    spelled: "task unlink",
+    help: [
+      {
+        synopsis: "task unlink <t> <pr>",
+        text: "pull request をタスクから外す",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", TASK), positional("url")],
+      wants:
+        "task unlink には <task> <pull request> を付けてください: タスクから外す pull request 1 つです。",
+    },
+  },
+  "task-bind": {
+    spelled: "task bind",
+    help: [
+      {
+        synopsis:
+          "task bind <t> <a> --primary | task bind <t> <a>... --secondary\ntask unbind <t> <a>",
+        text: "タスクで作業するエージェント (エージェントは開いているタスク 1 つに付く: 付けると移る)。タスクには主担当が 1 体いて、イベント、マスターの言葉、%T が届く。ほかは副担当。unbind は止まった・古いエージェントをタスクから外す (会話は CLI に残る)",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    takes: {
+      positionals: [
+        positional("id", { ...TASK, optional: true }),
+        positional("agents", { optional: true, many: true }),
+      ],
+      flags: [toggle("primary"), toggle("secondary")],
+    },
+  },
+  "task-unbind": {
+    spelled: "task unbind",
+    help: { in: "task unbind" },
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    takes: { positionals: [positional("id", TASK), positional("agent")] },
+  },
+  "task-primary": {
+    spelled: "task primary",
+    help: [
+      {
+        synopsis: "task primary <t> <a>",
+        text: "タスクのエージェント (動いていても止まっていても) を主担当にする。前の主担当は副担当として残る",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "upkeep",
+    takes: {
+      positionals: [positional("id", TASK), positional("agent")],
+      wants:
+        "task primary には <task> <agent> を付けてください: 主担当にするタスクのエージェント (id、id の先頭、名前。動いていても止まっていても)。エージェントは task show <task> で見られます。",
+    },
+  },
+  "task-done": {
+    spelled: "task done",
+    help: [
+      {
+        synopsis:
+          "task done <t> --body <text>|- [--title <t>] [--agent <a>]\n              [--attach <file>[=<caption>]]... [--link <url>[=<label>]]... [--no-visual-appropriate]",
+        text: `作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「完了」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「完了」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる。完了のエスカレーションになるときの${VISUAL_RULE}。${PICTURE_PLACED}`,
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", TASK)],
+      flags: [
+        flag("body", { stdin: true }),
+        flag("title"),
+        flag("agent"),
+        flag("attach", { gathers: attachments }),
+        flag("link", { gathers: links }),
+        toggle("no-visual-appropriate"),
+        flag("note", { unsaid: "gone" }),
+        flag("follow-up", { unsaid: "wrong turn" }),
+        flag("then", { unsaid: "wrong turn" }),
+        flag("next", { unsaid: "wrong turn" }),
+      ],
+    },
+  },
+  "task-drop": {
+    spelled: "task drop",
+    help: [
+      {
+        synopsis: "task drop <t>",
+        text: "リーダー (メインか fork): カードがあってもなくてもタスクをあきらめる (完了ではなく、何も伝えない。エージェントは止まり、worktree は消える。何かが動いている間は断る)。メンバーが使うと、リーダーへの頼みになる",
+      },
+    ],
+    for: ["leader", "anyone"],
+    by: ["leader"],
+    unasked: "task",
+    class: "discard",
+    takes: { positionals: [positional("id", TASK)] },
+  },
+  "task-cleanup": {
+    spelled: "task cleanup",
+    help: [
+      {
+        synopsis: "task cleanup <t> [--discard]",
+        text: "リーダーかマスター (メンバーが使うとリーダーへの頼み): worktree に作業が残って後片付けが止まった完了・取り下げを片付ける (待機: 後片付け待ち、通知 cleanup_leftovers)。もう一度実行する (作業が残っていれば断る)。--discard は残ったもの — コミットしていない変更と追跡していないファイル — を worktree ごと消し、決まったとおりタスクを閉じるか取り下げる (ブランチとそのコミットは残る。どのブランチにもないコミットがあれば断る)",
+      },
+    ],
+    for: ["leader"],
+    by: LEADERS,
+    unasked: "task",
+    class: "discard",
+    takes: {
+      positionals: [positional("id", TASK)],
+      flags: [toggle("discard", { absent: false })],
+    },
+  },
+  "task-show": {
+    spelled: "task show",
+    help: [
+      {
+        synopsis: "task show <t>",
+        text: "タスク、そのエージェント、開いている質問",
+      },
+    ],
+    for: ["leader", "gate", "member", "anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "read",
+    takes: { positionals: [positional("id", TASK)] },
+  },
+  "task-list": {
+    spelled: "task list",
+    help: [
+      {
+        synopsis: "task list",
+        text: "開いているタスク (DevHub はほかを持たない)",
+      },
+    ],
+    for: ["anyone"],
+    by: EVERYONE,
+    unasked: "task",
+    class: "read",
+    takes: {},
+  },
+  "task-workflow-enter": {
+    spelled: "task workflow enter",
+    help: [
+      {
+        synopsis: "task workflow enter <t> [<state>] [--project <owner/n>]",
+        text: "リーダーかマスター: タスクの Issue をワークフローの入口の状態 (か指定した状態) に入れる",
+      },
+    ],
+    for: ["leader", "member"],
+    by: ["leader", "member", "person"],
+    unasked: "task",
+    class: "upkeep",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("id", { ...TASK, optional: true }),
+        positional("state", { optional: true, many: true }),
+      ],
+      flags: [flag("project")],
+    },
+  },
+  "escalation-new": {
+    spelled: "escalation new",
+    help: [
+      {
+        synopsis:
+          "escalation new --task <t> --title <t> --body <text>|- [--option <o>]...\n               [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...\n               [--link <url>[=<label>]]... [--no-visual-appropriate]",
+        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
+      },
+      {
+        synopsis:
+          "escalation new --task <t> --title <t> --body - [--step <s>]\n               [--agent <a>]",
+        text: "代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとスクリーナーが読み、マスターにしか決められないものだけがボードに出る (差し戻されたもの・リーダーが決められるとされたものは取り下げられて理由がリーダーに届く。--step 付きはそのままボードに出る)。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)。エージェントの外 (マスターのターミナル、DevHub が起動していないプログラム) から上げたものも同じ道で、答えも取り下げもリーダーに届く。--agent は省ける",
+        after: "trouble-screen",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    inDirectTalk: "person",
+    onlySays: true,
+    takes: {
+      flags: [
+        flag("task", { reads: typedTaskId }),
+        flag("title"),
+        flag("body", { stdin: true }),
+        flag("option", { gathers: list }),
+        flag("step"),
+        flag("event"),
+        flag("pr"),
+        flag("attach", { gathers: attachments }),
+        flag("link", { gathers: links }),
+        toggle("no-visual-appropriate"),
+        flag("agent"),
+        toggle("to-master", { unsaid: "wrong turn" }),
+        // The old classifications: what an escalation asks is named by what it carries (`docs/orchestrator.md`, "Raising one: a draft").
+        flag("kind", { unsaid: "gone" }),
+        flag("recommend", { unsaid: "gone" }),
+        flag("recommend-option", { unsaid: "gone" }),
+        flag("undo", { unsaid: "gone" }),
+        flag("about", { unsaid: "gone" }),
+        flag("scope", { unsaid: "gone" }),
+        flag("branch", { unsaid: "gone" }),
+        flag("action", { unsaid: "gone" }),
+        toggle("review", { unsaid: "gone" }),
+        toggle("secret", { unsaid: "gone" }),
+        toggle("reversible", { unsaid: "gone" }),
+        toggle("irreversible", { unsaid: "gone" }),
+      ],
+    },
+  },
+  "trouble-new": {
+    spelled: "trouble new",
+    help: [
+      {
+        synopsis: TROUBLE_NEW,
+        text: `行き詰まった、動かない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待ちが誤りと判定された) ときの困りごと。${TROUBLE_CHECKED}。上げたら作業を続ける。既定では別タスクになり、自分のタスクを名指す。--body: 何が起きたか、何を期待したか、証拠。--task: どのタスクで起きたか (メンバーなら自分のタスク)。--no-task: どのタスクにもよらない。何も補わないので、どちらかを付ける。--blocking (--task と): 直るまで進めない — タスクはマスターを待つ`,
+      },
+    ],
+    for: ["leader", "gate", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    onlySays: true,
+    takes: {
+      flags: [
+        flag("title"),
+        flag("body", { stdin: true }),
+        flag("task", { reads: typedTaskId }),
+        toggle("no-task"),
+        toggle("blocking"),
+      ],
+      form: typed(TROUBLE_NEW),
+    },
+  },
+  "trouble-list": {
+    spelled: "trouble list",
+    help: [
+      {
+        synopsis: "trouble list [--task <t>]",
+        text: `開いている困りごとを 1 行ずつ (${TROUBLE_IS}。マスターへの問いは escalation list)`,
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: { flags: [flag("task", { reads: typedTaskId })] },
+  },
+  "trouble-show": {
+    spelled: "trouble show",
+    help: [
+      {
+        synopsis: "trouble show <n>",
+        text: "開いている困りごと 1 つの全体: タスク、文面、マスターのボタン",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {
+      positionals: [
+        positional("id", { shown: "<n>", reads: typedTroubleId("show") }),
+      ],
+    },
+  },
+  "trouble-edit": {
+    spelled: "trouble edit",
+    help: [
+      {
+        synopsis: "trouble edit <n> [--title <t>] [--body <text>|-]",
+        text: "開いている困りごとの文面をよりよく書き直す (誰でもよい: 上げた者、ほかのエージェント、リーダー、マスター)。状態も番号もそのままで、マスターには新しい文面が見え、前の文面は書き直した者と時刻とともに残る",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("id", { shown: "<n>", reads: typedTroubleId("edit") }),
+      ],
+      flags: [flag("title"), flag("body", { stdin: true })],
+    },
+  },
+  "trouble-separate": {
+    spelled: "trouble separate",
+    help: [
+      {
+        synopsis: "trouble separate <n> [--reason <r>]",
+        text: "止めている困りごとを別タスクに移す (誰でもよい): 止めていたタスクは続く (回り道が見つかった。--reason で理由を言う)。止まったメンバーのものは移せない (タスクが続けられない)",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [
+        positional("id", { shown: "<n>", reads: typedTroubleId("separate") }),
+      ],
+      flags: [flag("reason", { stdin: true })],
+    },
+  },
+  "trouble-screen": {
+    spelled: "trouble screen",
+    help: [
+      {
+        synopsis:
+          "trouble screen <n> answer --text <words> --reason <why>\ntrouble screen <n> release --reason <why>",
+        text: `リーダーの確認: メンバーの困りごとが誤解・誤用か、あなたが決められることなら、マスターに知らせずに閉じる (answer。--text がメンバーに届く)。通知や断りが本当に不適当・DevHub の誤りなら、確かめたことを理由に添えてマスターに上げる (release。確認しないまま ${timeLength(TROUBLE_SCREENING_MS)}たつと DevHub が上げる)`,
+      },
+    ],
+    for: ["leader"],
+    by: ["leader"],
+    unasked: true,
+    instead:
+      "この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。",
+    class: "upkeep",
+    takes: {
+      positionals: [
+        positional("id", { shown: "<n>", reads: typedTroubleId("screen") }),
+        positional("verdict"),
+      ],
+      flags: [flag("reason", { stdin: true }), flag("text", { stdin: true })],
+    },
+  },
+  "escalation-reraise": {
+    spelled: "escalation reraise",
+    help: [
+      {
+        synopsis: "escalation reraise <id>",
+        text: `取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものは同じ文面では上げ直せない。文面は変えられない: 変えるなら ${RAISE_NEW}`,
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    inDirectTalk: "person",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", ESCALATION)],
+      flags: [
+        flag("title", { unsaid: "wrong turn" }),
+        flag("body", { unsaid: "wrong turn" }),
+      ],
+    },
+  },
+  "escalation-show": {
+    spelled: "escalation show",
+    help: [
+      {
+        synopsis: "escalation show <id> [--body]",
+        text: "問い (--body: Markdown だけ)",
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {
+      positionals: [positional("id", ESCALATION)],
+      flags: [toggle("body")],
+    },
+  },
+  "escalation-list": {
+    spelled: "escalation list",
+    help: [
+      {
+        synopsis:
+          "escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]\n              [--cause <kind>]",
+        text: `未処理のエスカレーション (${ESCALATION_IS}。困りごとは trouble list): すべての種類の未処理のものを状態つきで (screening: スクリーナーかリーダーの代理判断の番を待っていて、まだどのボードにもない)。--state で絞る (draft: 上げたが、上げた者の番が終わるまで出ない)。--kind: ${ESCALATION_KINDS.join(", ")}。--cause: その種類の配信で上がったもの (gate.check、timer.review_plan、router、unknown …)。それぞれ起票のきっかけを出す`,
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {
+      flags: [
+        flag("cause"),
+        flag("state"),
+        flag("kind"),
+        flag("task", { reads: typedTaskId }),
+        flag("class", { unsaid: "gone" }),
+      ],
+    },
+  },
+  "escalation-edit": {
+    spelled: "escalation edit",
+    help: [
+      {
+        synopsis:
+          "escalation edit <id> [--title <t>] [--body <text>|- [--attach <file>[=<caption>]]... [--no-visual-appropriate]] [--agent <a>]",
+        text: "--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。新しい本文も escalation new と同じ規則 (視覚資料か --no-visual-appropriate): 前の本文の画像は escalation show <id> --body に出るパスのまま残すか、--attach で付け直して ![説明](FILE) で置く。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
+      },
+    ],
+    for: ["leader", "member"],
+    by: EVERYONE,
+    unasked: true,
+    class: "act",
+    onlySays: true,
+    takes: {
+      positionals: [positional("id", ESCALATION)],
+      flags: [
+        flag("agent"),
+        flag("title"),
+        flag("body", { stdin: true }),
+        flag("attach", { gathers: attachments }),
+        toggle("no-visual-appropriate"),
+      ],
+    },
+  },
+  "escalation-screen": {
+    spelled: "escalation screen",
+    help: [
+      {
+        synopsis:
+          'escalation screen <id> answer --text <words> --reason "<why>"\nescalation screen <id> release --reason "<why>"',
+        text: "スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。回答してはいけない部類だけ、理由をつけて書いたとおりボードに出す (release)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する",
+      },
+    ],
+    for: ["leader"],
+    by: ["leader"],
+    unasked: true,
+    instead:
+      "マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。",
+    class: "upkeep",
+    takes: {
+      positionals: [positional("id", ESCALATION), positional("verdict")],
+      flags: [
+        flag("reason", { stdin: true }),
+        flag("text", { stdin: true }),
+        flag("as", { unsaid: "gone" }),
+        toggle("incomplete", { unsaid: "wrong turn" }),
+      ],
+    },
+  },
+  "escalation-withdraw": {
+    spelled: "escalation withdraw",
+    help: [
+      {
+        synopsis: "escalation withdraw <id> [--note <why>]",
+        text: "問いがもう成り立たない: 答えを待たずに終わらせる (ボードから消え、マスターには答えられなくなる)。上げた本人が自分のものを、リーダーはメンバーのものも取り下げられる。DevHub が上げたものは取り下げられない",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: true,
+    class: "upkeep",
+    takes: {
+      positionals: [positional("id", ESCALATION)],
+      flags: [flag("note", { stdin: true })],
+    },
+  },
+  "memory-show": {
+    spelled: "memory show",
+    help: [
+      {
+        synopsis: "memory show",
+        text: "リーダーの記憶 (マスターの答えがリーダーの判断と食い違った件から学んだこと。DevHub が保存し、会話が始まったとき・要約のあと・変わったあとにメインリーダーに渡す) を、番号つきで 1 行ずつ",
+      },
+    ],
+    for: ["leader"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {},
+  },
+  "memory-edit": {
+    spelled: "memory edit",
+    help: [
+      {
+        synopsis: "memory edit <n> --text <line>|-\nmemory forget <n>",
+        text: "リーダーの記憶の n 行目 (memory show の番号) を書き直す / 消す。リーダーとマスターのもの (メンバーからは断る)。マスターが Orchestrator の画面で直すのと同じ記憶で、変わったところはメインリーダーに渡る。答えは書き直した・消した行を言う。行を足すのは DevHub (マスターの答えのあとの quick_text)",
+      },
+    ],
+    for: ["leader"],
+    by: LEADERS,
+    unasked: true,
+    instead: "要ることはリーダーかマスターに伝えてください。",
+    class: "upkeep",
+    takes: {
+      positionals: [
+        positional("line", { shown: "<n>", reads: memoryLine("edit") }),
+      ],
+      flags: [flag("text", { stdin: true })],
+    },
+  },
+  "memory-forget": {
+    spelled: "memory forget",
+    help: { in: "memory forget" },
+    for: ["leader"],
+    by: LEADERS,
+    unasked: true,
+    instead: "要ることはリーダーかマスターに伝えてください。",
+    class: "upkeep",
+    takes: {
+      positionals: [
+        positional("line", { shown: "<n>", reads: memoryLine("forget") }),
+      ],
+    },
+  },
+  "orchestrator-start": {
+    spelled: "orchestrator start",
+    help: [
+      {
+        synopsis: "orchestrator start --root <path> [--prompt <text>|-]",
+        text: "<path> をワークスペースとして開き、そこでフォーカスせずにリーダーを始め、init イベント (か --prompt) を送る。いつも Claude Code の GUI エージェントとして [orchestrator] の model、effort、env で動く。--profile は断る。動いている間は断る",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: {
+      flags: [
+        flag("root"),
+        flag("prompt", { stdin: true }),
+        flag("profile", { unsaid: "gone" }),
+      ],
+    },
+  },
+  "orchestrator-status": {
+    spelled: "orchestrator status",
+    help: [
+      {
+        synopsis: "orchestrator status",
+        text: "エージェント、状態、タスクの数、イベントを止めているか、GitHub のボードごとの項目と自分への割り当て",
+      },
+    ],
+    for: ["help"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {},
+  },
+  "orchestrator-stop": {
+    spelled: "orchestrator stop",
+    help: [
+      {
+        synopsis: "orchestrator stop | restart",
+        text: "それを閉じる / 再起動する",
+      },
+    ],
+    for: ["help"],
+    by: ["person", "leader", "agent"],
+    unasked: true,
+    class: "upkeep",
+    takes: {},
+  },
+  "orchestrator-restart": {
+    spelled: "orchestrator restart",
+    help: { in: "orchestrator stop | restart" },
+    for: ["help"],
+    by: ["person", "leader", "agent"],
+    unasked: true,
+    class: "upkeep",
+    takes: {},
+  },
+  "orchestrator-mode": {
+    spelled: "orchestrator mode",
+    help: [
+      {
+        synopsis: "orchestrator mode [full|saving|off]",
+        text: `モードを見る、または選ぶ: full はイベントをそれぞれすぐ届ける。saving は並列を抑えた full (fork ${String(SAVING_FORK_CAP)}、実行中のタスク ${String(SAVING_MAX_RUNNING)}) で、ほかは同じ。off はマスターの答え以外をすべて止め、タイマーを捨てる (起動時はいつも off)。full はプランの窓の [orchestrator] saving_threshold で自分で saving に切り替わり、リセットで戻る。[orchestrator.auto_off] の時間には毎正時に自分で off になる (自分で on にはならない)`,
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: { positionals: [positional("mode", { optional: true })] },
+  },
+  // Of `orchestrator mode`'s line, what only says it.
+  "orchestrator-mode-show": {
+    spelled: "orchestrator mode",
+    help: { in: "orchestrator mode" },
+    for: ["help"],
+    by: EVERYONE,
+    class: "read",
+    lineOf: "orchestrator-mode",
+  },
+  "orchestrator-pause": {
+    spelled: "orchestrator pause",
+    help: [
+      {
+        synopsis: "orchestrator pause | resume",
+        text: "mode off / mode full: off はマスターの言葉だけを届け、後のために何も取っておかない。on にすると、いま成り立っていることを伝える",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: {},
+  },
+  "orchestrator-resume": {
+    spelled: "orchestrator resume",
+    help: { in: "orchestrator pause | resume" },
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: {},
+  },
+  "orchestrator-recheck": {
+    spelled: "orchestrator recheck",
+    help: [
+      {
+        synopsis: "orchestrator recheck",
+        text: "仕事に戻る: エージェントが自分の言葉で上げたエスカレーションをすべて取り下げて上げた者に見直すよう伝え (まだ要るときだけ上げ直す)、計画の見直しをいま送る。ボードの一括再確認と同じ",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: {},
+  },
+  "orchestrator-forks": {
+    spelled: "orchestrator forks",
+    help: [
+      {
+        synopsis: "orchestrator forks [--json]",
+        text: "配信ごとのセッションの fork: 待ち、実行中、最近終わったもの (失敗したものは理由も)",
+      },
+    ],
+    for: ["help"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: { flags: [toggle("json")] },
+  },
+  "orchestrator-forks-stop": {
+    spelled: "orchestrator forks stop",
+    help: [
+      {
+        synopsis: "orchestrator forks stop <fork-N>",
+        text: "実行中の fork を止める",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: { positionals: [positional("key", { shown: "<fork-N>" })] },
+  },
+  "orchestrator-forks-drop": {
+    spelled: "orchestrator forks drop",
+    help: [
+      {
+        synopsis: "orchestrator forks drop <fork-N> [--words] | --all-waiting",
+        text: "待っている配信、または保留した失敗したものを捨て、マスターが捨てたと記録する。マスターの言葉はキーと --words を付けたときだけ",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: {
+      positionals: [positional("key", { optional: true, many: true })],
+      flags: [toggle("words"), toggle("all-waiting")],
+    },
+  },
+  "orchestrator-events": {
+    spelled: "orchestrator events",
+    help: [
+      {
+        synopsis: "orchestrator events [--last <n>] [--json]",
+        text: `最近のイベントを 1 行ずつ、どうなったかとともに: delivered、filtered、dropped-stale、dropped (既定 ${String(DEFAULT_EVENTS_LAST)}。--json: データ)`,
+      },
+    ],
+    for: ["help"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {
+      flags: [
+        flag("last", {
+          reads: count(1, EVENT_LOG_SIZE),
+          absent: DEFAULT_EVENTS_LAST,
+        }),
+        toggle("json"),
+      ],
+    },
+  },
+  "orchestrator-emit": {
+    spelled: "orchestrator emit",
+    help: [
+      {
+        synopsis: "orchestrator emit --type custom.<name> --text <text>|-",
+        text: "スクリプトのイベントを送る: すぐ届くか、off (かリーダーなし) の間は取っておいて on で一度伝える。[orchestrator] events が除く種類は断る (0 以外で終わる)",
+      },
+    ],
+    for: ["help"],
+    by: ["person"],
+    class: "upkeep",
+    takes: { flags: [flag("type"), flag("text", { stdin: true })] },
+  },
+  "orchestrator-timer-list": {
+    spelled: "orchestrator timer list",
+    help: [
+      {
+        synopsis: "orchestrator timer list",
+        text: "マスターの [[orchestrator.timers]] (timer.elapsed)。リーダーは自分のタイマーを作らない: 待ちはゲート",
+      },
+    ],
+    for: ["help"],
+    by: EVERYONE,
+    unasked: true,
+    class: "read",
+    takes: {},
+  },
+} as const satisfies Readonly<Record<string, VerbCard>>;
+
+/** The verbs that have a card. */
+export type CardedVerb = keyof typeof VERB_CARDS;
+
+/** A verb's card, as it is written. */
+export type DeclaredCard<V extends CardedVerb> = (typeof VERB_CARDS)[V];
+
+/** The card of `verb`, by its name; none for a named wrong turn (`decoy`). */
+export function cardOf(verb: string): VerbCard | undefined {
+  return Object.hasOwn(VERB_CARDS, verb)
+    ? VERB_CARDS[verb as CardedVerb]
+    : undefined;
+}
+
+/** Whether `verb` changes nothing. */
+export function onlyReads(verb: string): boolean {
+  const kind = cardOf(verb)?.class;
+  return kind === "read" || kind === "transcript";
+}
+
+/** A synopsis, each of its lines from the edge of its entry. */
+function printedForm(synopsis: string): string {
+  return `  ${synopsis.replaceAll("\n", "\n  ")}`;
+}
+
+/**
+ * The entries in `--help` of the verbs whose first word is one of `nouns`,
+ * in the cards' order: a part of it is headed where it is written
+ * (`TELL_USAGE`), and a verb of a noun already there needs only its card.
+ */
+export function helpOf(...nouns: readonly string[]): string {
+  const cards = (Object.entries(VERB_CARDS) as [CardedVerb, VerbCard][])
+    .filter(([, { spelled }]) => nouns.includes(spelled.split(" ")[0]!))
+    .map(([verb, { help }]) => ({ verb, help: "in" in help ? [] : help }));
+  const moved = cards
+    .flatMap(({ help }) => help)
+    .filter((one) => one.after !== undefined);
+  return cards
+    .flatMap(({ verb, help }) => [
+      ...help.filter((one) => one.after === undefined),
+      ...moved.filter((one) => one.after === verb),
+    ])
+    .map(printedEntry)
+    .join("\n");
+}
+
+/** An entry as `--help` prints it. */
+function printedEntry({ synopsis, text }: HelpEntry): string {
+  const printed = printedForm(synopsis);
+  return text === undefined ? printed : helpEntry(printed, text);
+}
+
+/**
+ * The entries of the verb typed as `words`, or of every verb that begins
+ * with them (a noun), as `--help` after them prints them; one that another
+ * verb's entry tells of, that entry. Undefined: none.
+ */
+export function helpUnder(words: string): string | undefined {
+  const cards: readonly VerbCard[] = Object.values(VERB_CARDS);
+  const entries = new Set(
+    cards
+      .filter(
+        ({ spelled }) => spelled === words || spelled.startsWith(`${words} `),
+      )
+      .flatMap(({ help }) =>
+        "in" in help
+          ? cards
+              .flatMap((one) => ("in" in one.help ? [] : one.help))
+              .filter(({ synopsis }) =>
+                synopsis.split("\n").some((line) => line.startsWith(help.in)),
+              )
+          : help,
+      ),
+  );
+  return entries.size === 0
+    ? undefined
+    : [...entries].map(printedEntry).join("\n");
+}
+
+/** How `verb` is typed, whole, as its refusals say it: its card's own synopsis. */
+export function formOf(verb: CardedVerb): string {
+  const { help } = VERB_CARDS[verb] as VerbCard;
+  return ("in" in help ? [] : help)
+    .map(({ synopsis }) => typed(synopsis))
+    .join(" か ");
+}
+
+/** How each verb that begins with `noun` is typed, as `--help` has it. */
+export function formsOf(noun: string): string {
+  return (Object.values(VERB_CARDS) as VerbCard[])
+    .filter(({ spelled }) => spelled.startsWith(`${noun} `))
+    .flatMap(({ help }) => ("in" in help ? [] : help))
+    .map(({ synopsis }) => printedForm(synopsis))
+    .join("\n");
+}
+
+/** The spec's table of who is told of each verb ("Rule cards"). */
+export function verbsTable(): string {
+  const readers: readonly VerbReader[] = [
+    "leader",
+    "gate",
+    "member",
+    "anyone",
+    "help",
+  ];
+  return table(
+    ["reader", "verbs"],
+    readers.map((reader) => [
+      reader,
+      [
+        ...new Set(
+          Object.values(VERB_CARDS)
+            .filter((card) =>
+              (card.for as readonly VerbReader[]).includes(reader),
+            )
+            .map((card) => `\`${card.spelled}\``),
+        ),
+      ].join(", "),
+    ]),
+  );
+}

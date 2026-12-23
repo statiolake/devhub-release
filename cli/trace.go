@@ -15,6 +15,7 @@ import (
 // each a stage's end in milliseconds since main began. A second request on the
 // same command (the text or files `--tell` was asked for, a `--wait`'s end)
 // adds its stages again with `#2`, `#3`. Off, nothing is timed or written.
+// testdata/trace.txt holds bench_cli.py to the line.
 const TraceVariable = "DEVHUB_TRACE"
 
 type traceMark struct {
@@ -65,9 +66,13 @@ func writeTrace(out io.Writer) {
 		return
 	}
 	trace.marks = append(trace.marks, traceMark{"exit", time.Since(trace.start)})
-	parts := make([]string, 0, len(trace.marks))
-	for _, mark := range trace.marks {
+	fmt.Fprint(out, traceLine(trace.marks))
+}
+
+func traceLine(marks []traceMark) string {
+	parts := make([]string, 0, len(marks))
+	for _, mark := range marks {
 		parts = append(parts, fmt.Sprintf("%s=%.2f", mark.stage, float64(mark.at.Microseconds())/1000))
 	}
-	fmt.Fprintf(out, "devhub-trace: %s\n", strings.Join(parts, " "))
+	return fmt.Sprintf("devhub-trace: %s\n", strings.Join(parts, " "))
 }

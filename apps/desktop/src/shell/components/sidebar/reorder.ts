@@ -28,10 +28,10 @@
  * they have to be told.
  */
 
+import { listedAgents, sidebarWorkspaces } from "../../../model/sidebarOrder";
 import {
-  sidebarWorkspaces,
-  type AppSnapshot,
-  type WorkspaceSnapshot,
+  type AppSnapshotWire,
+  type WorkspaceWire,
 } from "../../../ipc/appShell";
 import {
   moveAgent,
@@ -58,27 +58,17 @@ export type DragSource =
       readonly workspaceId: string;
     };
 
-/** A drag in progress: what is moving, and the gap it is currently over. */
-export interface DragState {
-  readonly source: DragSource;
-  /**
-   * The row the gap is in front of, `undefined` for the end of the range, and
-   * absent when the pointer is not over any gap this row may use.
-   */
-  readonly before?: string | undefined;
-  /** Whether the pointer is over a gap at all. See `before`. */
-  readonly over: boolean;
-}
-
 /** Every row of a group, in order — a group being contiguous on screen. */
 function agentsOf(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   workspaceId: string,
 ): readonly string[] {
   const workspace = snapshot.workspaces.find(
     (one) => one.id === workspaceId,
-  ) as WorkspaceSnapshot | undefined;
-  return workspace?.agents.map((agent) => agent.id) ?? [];
+  ) as WorkspaceWire | undefined;
+  return workspace === undefined
+    ? []
+    : listedAgents(workspace.agents).map((agent) => agent.id);
 }
 
 /**
@@ -88,7 +78,7 @@ function agentsOf(
  * "the gap in front of the row below me" a gap that does not exist.
  */
 export function dropLane(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   source: DragSource,
 ): readonly string[] {
   if (source.kind === "agent") return agentsOf(snapshot, source.workspaceId);
@@ -141,7 +131,7 @@ export function gapUnder(
  * `"none"`: a group is never split and an Agent never leaves its Workspace.
  */
 export function gapOver(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   source: DragSource,
   lane: readonly string[],
   rowId: string,
@@ -227,7 +217,7 @@ export function halfOf(rect: DOMRect, clientY: number): "top" | "bottom" {
  * revision on the wire for a gesture that changed the list not at all.
  */
 export function dropIntent(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   source: DragSource,
   before: string | undefined,
 ):
@@ -272,7 +262,7 @@ export function dropIntent(
  * two different rows.
  */
 export function sourceOfTreeItem(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   treeItemId: string,
 ): DragSource | undefined {
   const [kind, id] = [
@@ -302,7 +292,7 @@ export function sourceOfTreeItem(
  * of the Sidebar would be a keystroke nobody could aim.
  */
 export function moveIntent(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
   source: DragSource,
   direction: MoveDirection,
 ): ReturnType<typeof dropIntent> {

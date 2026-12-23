@@ -5,7 +5,7 @@
  *
  * Everything here asks the machine's `docker` and reads what it answers; the
  * choosing (the quick pick) and the writing (`set_workspace_container`) are
- * `appController`'s. Nothing in a container is changed: a stopped one is
+ * `workspaceContainers.ts`'s. Nothing in a container is changed: a stopped one is
  * attached as it is and started when its toolchain is first asked for
  * (`startIfStopped`).
  *
@@ -15,17 +15,21 @@
  * folder.
  */
 
+import { randomUUID } from "node:crypto";
 import {
 	containerAttachment,
-	abbreviateHome,
 	type ContainerAttachment,
-	type ContainerRef,
-} from "../../model/domain.js";
+} from "../../model/container.js";
+import { abbreviateHome } from "../../model/location.js";
+import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import {
 	canonicalMounts,
 	ContainerToolchain,
 	containerFilters,
+	dockerFailure,
+	labelledRefs,
 	locateContainer,
+	refNames,
 	type DockerOnMachine,
 } from "../runtime/container.js";
 import {
@@ -36,23 +40,18 @@ import {
 } from "../runtime/dockerJson.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { portFailure, type PortFailure } from "../terminal/ports.js";
-
-/** The labels Compose writes on every container it makes. */
-const COMPOSE_PROJECT = "com.docker.compose.project";
-const COMPOSE_SERVICE = "com.docker.compose.service";
+import { containerTerminalArgv } from "../terminal/containerTerminal.js";
+import { portFailure } from "../terminal/ports.js";
 
 /** One running container, as the quick pick offers it. */
 export interface ContainerChoice {
 	readonly id: string;
 	readonly name: string;
-	/** `compose-project/service`, when Compose made it. */
-	readonly service: string | undefined;
 	/**
-	 * The definition it was built from, when it is this folder's dev
-	 * container (`devcontainer.local_folder` is the folder).
+	 * What its labels say it is (`labelledRefs`): this folder's dev container,
+	 * a Compose service.
 	 */
-	readonly devcontainer: string | undefined;
+	readonly refs: ReturnType<typeof labelledRefs>;
 	/** Why it cannot be attached, when it cannot. */
 	readonly unavailable: string | undefined;
 	/** The Workspace's container now (by name, or by its Compose service). */
@@ -81,7 +80,7 @@ export async function listAttachable(
 	},
 ): Promise<ContainerChoice[]> {
 	const listed = await docker.run(["ps", "--no-trunc", "--format", PS_FORMAT]);
-	if (listed.code !== 0) throw dockerFailed(docker, listed);
+	if (listed.code !== 0) throw dockerFailure(docker, listed);
 	const ids = parsePs(listed.stdout.toString("utf8")).map((row) => row.id);
 	if (ids.length === 0) return [];
 	const inspected = await inspectAll(docker, ids);
@@ -93,12 +92,13 @@ export async function listAttachable(
 			return {
 				id: container.id,
 				name: container.name,
-				service: composeServiceOf(container),
-				devcontainer: devContainerConfigOf(container, input.folder),
+				refs: labelledRefs(container, input.folder),
 				unavailable: mapped
 					? undefined
 					: `mounts nothing of ${abbreviateHome(input.folder, input.home)}`,
-				attached: isAttached(container, input.current),
+				attached:
+					input.current !== undefined &&
+					refNames(input.current.ref, input.folder, container),
 			};
 		}),
 	);
@@ -121,22 +121,9 @@ export async function refFor(
 	choice: ContainerChoice,
 	folder: string,
 ): Promise<ContainerRef> {
-	if (choice.devcontainer !== undefined) {
-		const devcontainer: ContainerRef = {
-			by: "devcontainer",
-			configFile: choice.devcontainer,
-		};
-		if (await namesOnly(docker, devcontainer, choice, folder)) {
-			return devcontainer;
-		}
-	}
-	const byName: ContainerRef = { by: "name", name: choice.name };
-	const parts = choice.service?.split("/");
-	if (parts === undefined) return byName;
-	const [project, service] = parts;
-	if (project === undefined || service === undefined) return byName;
-	const compose: ContainerRef = { by: "compose", project, service };
-	return (await namesOnly(docker, compose, choice, folder)) ? compose : byName;
+	for (const ref of choice.refs)
+		if (await namesOnly(docker, ref, choice, folder)) return ref;
+	return { by: "name", name: choice.name };
 }
 
 /** Whether `ref` names this container and no other (`ps --all`). */
@@ -154,7 +141,7 @@ async function namesOnly(
 		"--format",
 		PS_FORMAT,
 	]);
-	if (found.code !== 0) throw dockerFailed(docker, found);
+	if (found.code !== 0) throw dockerFailure(docker, found);
 	const only = parsePs(found.stdout.toString("utf8"));
 	return only.length === 1 && only[0]?.id === choice.id;
 }
@@ -175,62 +162,31 @@ export async function verifiedAttachment(
 		/** The id DevHub started, for `shutdownAction` (`devcontainer.ts`). */
 		readonly startedId?: string | undefined;
 	},
-): Promise<ContainerAttachment> {
+): Promise<{
+	readonly attachment: ContainerAttachment;
+	/** The container the ref names now. */
+	readonly container: InspectedContainer;
+}> {
 	const container = await locateContainer(docker, input.ref, input.folder);
 	const mounts = await canonicalMounts(docker.machine, container.mounts);
 	if (pathMapFromMounts(mounts).toToolchain(input.folder) === undefined) {
 		throw portFailure("unavailable", {
-			detail: `The container ${container.name} on ${docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so its toolchain would see other files. Choose a container that mounts the folder.`,
+			reason: {
+				message: `The container ${container.name} on ${docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so its toolchain would see other files. Choose a container that mounts the folder.`,
+				shown: `${docker.machineShown("の")}コンテナ ${container.name} には ${abbreviateHome(input.folder, input.home)} がマウントされていないため、同じファイルを使えません。このフォルダをマウントしているコンテナを選んでください。`,
+			},
 		});
 	}
-	return containerAttachment({
-		ref: input.ref,
-		user: input.user,
-		// Only the container found now: an id DevHub started that is not it
-		// any more is nothing DevHub may stop.
-		startedId: input.startedId === container.id ? container.id : undefined,
-	});
-}
-
-/**
- * The script the container terminal's `docker exec` runs: the shell of the
- * user it runs as (`getent passwd`, by uid), else `/bin/sh`. A user whose
- * shell is `nologin` or `false` (a service account) gets `/bin/sh` too, since
- * a person who asked for a terminal wants one. One argv word, with no part of
- * it from anywhere but here.
- */
-export const CONTAINER_SHELL_SCRIPT =
-	's=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7); ' +
-	'case "$s" in ""|*/nologin|*/false) s=/bin/sh;; esac; ' +
-	'[ -x "$s" ] || s=/bin/sh; exec "$s"';
-
-/**
- * The command of a container terminal's tmux window: `docker exec -it [-u
- * <user>] -w <folder> <id> /bin/sh -c <script>`, with `docker` as the
- * machine resolved it. tmux runs it on the machine (this Mac, or the host
- * over ssh), so nothing is needed of the container: no tmux, no DevHub.
- * `folder` is the Workspace's folder as the container names it
- * (`PathMap.toToolchain`).
- */
-export function containerTerminalArgv(input: {
-	readonly docker: string;
-	readonly containerId: string;
-	readonly user: string | undefined;
-	readonly folder: string;
-}): readonly string[] {
-	return [
-		input.docker,
-		"exec",
-		"-it",
-		...(input.user === undefined ? [] : ["-u", input.user]),
-		"-w",
-		input.folder,
-		input.containerId,
-		"/bin/sh",
-		"-c",
-		CONTAINER_SHELL_SCRIPT,
-		"devhub-container-shell",
-	];
+	return {
+		attachment: containerAttachment({
+			ref: input.ref,
+			user: input.user,
+			// Only the container found now: an id DevHub started that is not it
+			// any more is nothing DevHub may stop.
+			startedId: input.startedId === container.id ? container.id : undefined,
+		}),
+		container,
+	};
 }
 
 /**
@@ -249,13 +205,19 @@ export function containerRunWindow(input: {
 	const { toolchain } = input;
 	if (!(toolchain instanceof ContainerToolchain)) {
 		throw portFailure("unavailable", {
-			detail: "The Workspace's toolchain is not a container.",
+			reason: {
+				message: "The Workspace's toolchain is not a container.",
+				shown: "このワークスペースはコンテナを使っていません。",
+			},
 		});
 	}
 	const folder = toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
 		throw portFailure("unavailable", {
-			detail: `The container ${toolchain.containerName} mounts nothing of ${input.folder}.`,
+			reason: {
+				message: `The container ${toolchain.containerName} mounts nothing of ${input.folder}.`,
+				shown: `コンテナ ${toolchain.containerName} には ${input.folder} がマウントされていません。`,
+			},
 		});
 	}
 	return {
@@ -321,13 +283,19 @@ export function containerTerminalWindow(input: {
 	const { toolchain } = input;
 	if (!(toolchain instanceof ContainerToolchain)) {
 		throw portFailure("unavailable", {
-			detail: "The Workspace's toolchain is not a container.",
+			reason: {
+				message: "The Workspace's toolchain is not a container.",
+				shown: "このワークスペースはコンテナを使っていません。",
+			},
 		});
 	}
 	const folder = input.inContainer ?? toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
 		throw portFailure("unavailable", {
-			detail: `The container ${toolchain.containerName} on ${input.docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so there is no folder to open its terminal in.`,
+			reason: {
+				message: `The container ${toolchain.containerName} on ${input.docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so there is no folder to open its terminal in.`,
+				shown: `${input.docker.machineShown("の")}コンテナ ${toolchain.containerName} には ${abbreviateHome(input.folder, input.home)} がマウントされていないため、ターミナルを開くフォルダがありません。`,
+			},
 		});
 	}
 	return {
@@ -338,6 +306,7 @@ export function containerTerminalWindow(input: {
 			containerId: toolchain.containerId,
 			user: toolchain.user,
 			folder,
+			mark: randomUUID(),
 		}),
 	};
 }
@@ -346,53 +315,15 @@ export function containerTerminalWindow(input: {
 export function choiceDetail(choice: ContainerChoice): string {
 	return [
 		choice.attached ? "attached" : undefined,
-		choice.devcontainer === undefined ? undefined : "dev container",
-		choice.service === undefined ? undefined : `Compose ${choice.service}`,
+		...choice.refs.map((ref) =>
+			ref.by === "compose"
+				? `Compose ${ref.project}/${ref.service}`
+				: "dev container",
+		),
 		choice.id.slice(0, 12),
 	]
 		.filter((part) => part !== undefined)
 		.join(" · ");
-}
-
-/** The definition of this folder's dev container, or `undefined`. */
-function devContainerConfigOf(
-	container: InspectedContainer,
-	folder: string,
-): string | undefined {
-	const configFile = container.labels["devcontainer.config_file"];
-	return container.labels["devcontainer.local_folder"] === folder &&
-		configFile?.startsWith("/") === true
-		? configFile
-		: undefined;
-}
-
-function composeServiceOf(container: InspectedContainer): string | undefined {
-	const project = container.labels[COMPOSE_PROJECT];
-	const service = container.labels[COMPOSE_SERVICE];
-	return project === undefined || service === undefined
-		? undefined
-		: `${project}/${service}`;
-}
-
-/** Whether the Workspace's attachment names this container. */
-function isAttached(
-	container: InspectedContainer,
-	current: ContainerAttachment | undefined,
-): boolean {
-	const ref = current?.ref;
-	switch (ref?.by) {
-		case undefined:
-			return false;
-		case "name":
-			return ref.name === container.name;
-		case "compose":
-			return (
-				container.labels[COMPOSE_PROJECT] === ref.project &&
-				container.labels[COMPOSE_SERVICE] === ref.service
-			);
-		case "devcontainer":
-			return container.labels["devcontainer.config_file"] === ref.configFile;
-	}
 }
 
 async function inspectAll(
@@ -405,7 +336,7 @@ async function inspectAll(
 		"container",
 		...ids,
 	]);
-	if (inspected.code !== 0) throw dockerFailed(docker, inspected);
+	if (inspected.code !== 0) throw dockerFailure(docker, inspected);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(inspected.stdout.toString("utf8"));
@@ -421,22 +352,4 @@ async function inspectAll(
 		);
 	}
 	return parsed.map(parseInspectedContainer);
-}
-
-function dockerFailed(
-	docker: DockerOnMachine,
-	result: {
-		readonly code: number | null;
-		readonly stderr: Buffer;
-	},
-): PortFailure {
-	const lines = result.stderr
-		.toString("utf8")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	const said = lines.at(-1) ?? "it said nothing";
-	return portFailure("failed", {
-		detail: `docker on ${docker.machineLabel} failed (exit ${String(result.code)}): ${said}`,
-	});
 }

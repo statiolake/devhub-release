@@ -7,11 +7,11 @@ made and merged, completion.
 
 It covers only what DevHub and its agents were seen to ask in such a run.
 That is the REST polls (with ETag/304 and rate-limit headers), the GraphQL
-reading in `src/main/orchestrator/githubItems.ts`, the lane write, Projects
+reading in `src/main/orchestrator/githubQuery.ts`, the lane write, Projects
 v2 items and fields over REST, pull requests and their check runs. Anything
 else is a 404 that names itself and is logged as `unhandled`, so whatever
 DevHub starts asking for shows up there. The unit tests' fakes
-(`orchestratorService.test.ts`'s `fakeGitHub()`, `github.test.ts`'s `fakeGh`)
+(`orchestratorService.test.ts`'s `fakeGitHub()`, `ghCli.test.ts`'s `fakeGh`)
 stand in for ports inside the process. This one is the HTTP layer under them,
 for the real app.
 

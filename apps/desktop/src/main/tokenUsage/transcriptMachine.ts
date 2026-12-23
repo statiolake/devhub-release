@@ -15,14 +15,25 @@
  *   escaped in a string), so the separator cannot be inside a file's lines.
  */
 
+import { machineScript, whyFailed } from "../runtime/machineScript.js";
+import {
+	CLAUDE_TRANSCRIPTS,
+	claudeProjects,
+} from "../agent/conversation/claude/sessionFiles.js";
+import {
+	CODEX_ROLLOUTS,
+	codexThreads,
+} from "../agent/conversation/codex/sessionFiles.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { Runtime } from "../runtime/runtime.js";
+import type { ExecOverflow, Runtime } from "../runtime/runtime.js";
 import type { TokenCli } from "../../model/tokenTranscripts.js";
+import type { MachineId } from "../../model/machineId.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** One CLI's folder on one machine: Claude's config dir, `CODEX_HOME`. */
 export interface TranscriptRoot {
-	readonly machine: string;
+	readonly machine: MachineId;
 	readonly cli: TokenCli;
 	readonly root: string;
 }
@@ -61,8 +72,8 @@ done
 
 const where = (root: TranscriptRoot) =>
 	root.cli === "claude"
-		? { folder: `${root.root}/projects`, pattern: "*.jsonl" }
-		: { folder: `${root.root}/sessions`, pattern: "rollout-*.jsonl" };
+		? { folder: claudeProjects(root.root), pattern: CLAUDE_TRANSCRIPTS }
+		: { folder: codexThreads(root.root), pattern: CODEX_ROLLOUTS };
 
 /** `size mtime path` lines, as the list script prints them. */
 export function parseListing(output: string): ListedFile[] {
@@ -105,22 +116,19 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 		script: string,
 		args: readonly string[],
 		maxBytes: number,
+		overflow: ExecOverflow = { kind: "truncate" },
 	): Promise<Buffer> => {
 		const answer = await runtime.exec({
-			argv: ["/bin/sh", "-c", script, "sh", ...args],
+			argv: machineScript(script, args),
 			deadline: OperationDeadline.in(30_000),
 			cancel: new CancellationToken(),
 			limits: {
 				stdoutBytes: maxBytes,
 				stderrBytes: 16 * 1024,
-				overflow: { kind: "truncate" },
+				overflow,
 			},
 		});
-		if (answer.code !== 0)
-			throw new Error(
-				answer.stderr.toString("utf8").trim() ||
-					`exit ${String(answer.code ?? answer.signal)}`,
-			);
+		if (answer.code !== 0) throw new Error(whyFailed(answer));
 		return answer.stdout;
 	};
 	return {
@@ -130,6 +138,12 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 				LIST_SCRIPT,
 				[folder, pattern, String(days)],
 				16 * 1024 * 1024,
+				// Cut short, it would name fewer files than there are.
+				{
+					kind: "fail",
+					failure: () =>
+						new Refusal(`${folder} のファイルが多すぎて一覧にできません`),
+				},
 			);
 			return parseListing(output.toString("utf8"));
 		},

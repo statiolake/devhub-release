@@ -1,0 +1,82 @@
+0@1790000000000 {"type":"control_request","request_id":"boot-a:1","request":{"subtype":"initialize"}}
+564@1790000000000 {"type":"control_request","request_id":"boot-a:2","request":{"subtype":"mcp_status"}}
+564@1790000001000 {"type":"user","uuid":"d5b0e701-a70d-423f-88eb-17274b618d94","message":{"role":"user","content":"Run the tests"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+1735@1790000002000 {"type":"control_response","response":{"subtype":"success","request_id":"perm-6","response":{"behavior":"allow","updatedInput":{"command":"npm test","description":"Run the tests"}}}}
+4299@1790000002000 {"type":"control_request","request_id":"boot-a:3","request":{"subtype":"mcp_status"}}
+4299@1790000003000 {"type":"user","uuid":"d5b0e701-700c-40c1-8976-e1b775c35c3c","message":{"role":"user","content":"Ask me"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+5418@1790000004000 {"type":"control_response","response":{"subtype":"success","request_id":"perm-21","response":{"behavior":"allow","updatedInput":{"questions":[{"question":"Which colour?","header":"Colour","options":[{"label":"Blue","description":"calm"},{"label":"Red","description":"loud"}],"multiSelect":false}],"answers":{"Which colour?":"Blue"}}}}}
+8237@1790000004000 {"type":"control_request","request_id":"boot-a:4","request":{"subtype":"mcp_status"}}
+8237@1790000005000 {"type":"user","uuid":"d5b0e701-bd4f-4d47-9a0e-fd6e7997933c","message":{"role":"user","content":"Slowly think"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+11103@1790000006000 {"type":"control_request","request_id":"boot-a:5","request":{"subtype":"mcp_status"}}
+11103@1790000007000 {"type":"user","uuid":"d5b0e701-d8bc-457e-ba9e-04a03c6266a9","message":{"role":"user","content":"Held words, changed"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+14227@1790000007000 {"type":"control_request","request_id":"boot-a:6","request":{"subtype":"mcp_status"}}
+14227@1790000008000 {"type":"user","uuid":"d5b0e701-f421-4942-9298-fae293f37d50","message":{"role":"user","content":"Keep going"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+14894@1790000009000 {"type":"control_request","request_id":"boot-a:7","request":{"subtype":"interrupt"}}
+15927@1790000009000 {"type":"control_request","request_id":"boot-a:8","request":{"subtype":"mcp_status"}}
+15927@1790000010000 {"type":"devhub_aside","aside":{"id":"83cdd0b9-3666-436a-96de-c40bf94f5e9b","question":"Why blue?","at":1790000010000}}
+16041@1790000010000 {"type":"devhub_aside","aside":{"id":"83cdd0b9-3666-436a-96de-c40bf94f5e9b","question":"Why blue?","at":1790000010000,"outcome":{"kind":"answered","answer":"Because it is calm."}}}
+16041@1790000011000 {"type":"devhub_aside","aside":{"id":"15bb56b4-dd21-488d-9406-bbb55bd4298c","question":"Why not red?","by":"Reviewer","at":1790000011000}}
+16041@1790000011000 {"type":"devhub_aside","aside":{"id":"15bb56b4-dd21-488d-9406-bbb55bd4298c","question":"Why not red?","by":"Reviewer","at":1790000011000,"outcome":{"kind":"failed","why":"DevHub の中で問題が起きたため、処理を完了できませんでした。"}}}
+16041@1790000012000 {"type":"user","uuid":"d5b0e701-5ba0-46b7-9281-d2b71e92b1fa","message":{"role":"user","content":"/goal The tests pass"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+19291@1790000012000 {"type":"control_request","request_id":"boot-a:9","request":{"subtype":"mcp_status"}}
+19291@1790000013000 {"type":"devhub_loop","record":{"n":1,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000013000,"runs":0,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-4000-8000-000000000001"}}}
+19291@1790000013000 {"type":"devhub_loop","record":{"n":2,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790000613000,"runs":1,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-4000-8000-000000000001"}}}
+19291@1790000013000 {"type":"user","uuid":"d5b0e710-1784-47bf-9915-3cfdbd928e85","message":{"role":"user","content":"Look at the build\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"loop"}
+22776@1790000013000 {"type":"control_request","request_id":"boot-a:10","request":{"subtype":"mcp_status"}}
+22776@1790000614000 {"type":"devhub_loop","record":{"n":3,"loop":{"instruction":"Look at the build","by":{"kind":"person"},"paced":"fixed","every":600000,"next":1790001213000,"runs":2,"maxRuns":2,"until":1790604813000,"session":"00000000-0000-4000-8000-000000000001","ended":"runs"}}}
+22776@1790000614000 {"type":"user","uuid":"d5b0e710-c029-4a77-97bc-7c5005a2facc","message":{"role":"user","content":"Look at the build\n\n(DevHub の繰り返し、最後の 2 回目。)"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"loop"}
+26184@1790000614000 {"type":"control_request","request_id":"boot-a:11","request":{"subtype":"mcp_status"}}
+26184@1790000615000 {"type":"user","uuid":"d5b0e701-8c76-4706-9dc5-6dd3b936fe4b","message":{"role":"user","content":"Take this back"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+29296@1790000615000 {"type":"control_request","request_id":"boot-a:12","request":{"subtype":"mcp_status"}}
+29490@1790000616000 {"type":"control_request","request_id":"boot-a:13","request":{"subtype":"initialize"}}
+30055@1790000617000 {"type":"control_request","request_id":"boot-a:14","request":{"subtype":"mcp_status"}}
+30055@1790000617000 {"type":"user","uuid":"d5b0e701-b120-496f-a147-a435f9db8f3d","message":{"role":"user","content":"Said instead"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+33229@1790000617000 {"type":"control_request","request_id":"boot-a:15","request":{"subtype":"mcp_status"}}
+33370@1790000618000 {"type":"control_request","request_id":"boot-a:16","request":{"subtype":"initialize"}}
+33935@1790000619000 {"type":"control_request","request_id":"boot-a:17","request":{"subtype":"mcp_status"}}
+33935@1790000619000 {"type":"user","uuid":"d5b0e701-238f-4b39-9050-e4589ada84fb","message":{"role":"user","content":"After the restart"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+37361@1790000619000 {"type":"control_request","request_id":"boot-a:18","request":{"subtype":"mcp_status"}}
+37361@1790000620000 {"type":"user","uuid":"d5b0e701-c52a-4f29-b3fc-b595c3ae9a8b","message":{"role":"user","content":"/compact"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+38614@1790000620000 {"type":"control_request","request_id":"boot-a:19","request":{"subtype":"mcp_status"}}
+38614@1790000621000 {"type":"user","uuid":"d5b0e702-5414-40e6-b439-fc4d302a1314","message":{"role":"user","content":"Words of injection"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"injection"}
+41738@1790000621000 {"type":"control_request","request_id":"boot-a:20","request":{"subtype":"mcp_status"}}
+41738@1790000622000 {"type":"user","uuid":"d5b0e703-9c27-4adf-9a37-1b3c9652083c","message":{"role":"user","content":"Words of command"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"command"}
+44856@1790000622000 {"type":"control_request","request_id":"boot-a:21","request":{"subtype":"mcp_status"}}
+44856@1790000623000 {"type":"user","uuid":"d5b0e704-60db-48cc-b636-86670ed969b1","message":{"role":"user","content":"Words of review"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"review"}
+47971@1790000623000 {"type":"control_request","request_id":"boot-a:22","request":{"subtype":"mcp_status"}}
+47971@1790000624000 {"type":"user","uuid":"d5b0e705-7161-4a10-9884-87d782044510","message":{"role":"user","content":"Words of extension"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"extension"}
+51095@1790000624000 {"type":"control_request","request_id":"boot-a:23","request":{"subtype":"mcp_status"}}
+51095@1790000625000 {"type":"user","uuid":"d5b0e706-cba3-4d32-9522-a9f31263a23e","message":{"role":"user","content":"Words of orchestrator"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"orchestrator"}
+54228@1790000625000 {"type":"control_request","request_id":"boot-a:24","request":{"subtype":"mcp_status"}}
+54228@1790000626000 {"type":"user","uuid":"d5b0e707-9443-4584-8952-cea20ee5a9d4","message":{"role":"user","content":"Words of event"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"event"}
+57340@1790000626000 {"type":"control_request","request_id":"boot-a:25","request":{"subtype":"mcp_status"}}
+57340@1790000627000 {"type":"user","uuid":"d5b0e708-65a3-4768-a78d-56daa2022dbd","message":{"role":"user","content":"Words of fork-summary"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"fork-summary"}
+60473@1790000627000 {"type":"control_request","request_id":"boot-a:26","request":{"subtype":"mcp_status"}}
+60473@1790000628000 {"type":"user","uuid":"d5b0e709-1b7e-44c0-a841-ca34e77186b2","message":{"role":"user","content":"Words of browser-comments"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"browser-comments"}
+63618@1790000628000 {"type":"control_request","request_id":"boot-a:27","request":{"subtype":"mcp_status"}}
+63618@1790000629000 {"type":"user","uuid":"d5b0e70c-418c-4f8b-8ae4-44cdc1f8309e","message":{"role":"user","content":"Words of group"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"group"}
+66730@1790000629000 {"type":"control_request","request_id":"boot-a:28","request":{"subtype":"mcp_status"}}
+66730@1790000630000 {"type":"user","uuid":"d5b0e70d-4536-4b8f-b52d-863ba01a47d0","message":{"role":"user","content":"Words of person-words"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person-words"}
+69863@1790000630000 {"type":"control_request","request_id":"boot-a:29","request":{"subtype":"mcp_status"}}
+69863@1790000631000 {"type":"user","uuid":"d5b0e70b-4d7a-408e-a8d9-2ccc2d5f67b0","message":{"role":"user","content":"/compact"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"auto-compact"}
+71116@1790000631000 {"type":"control_request","request_id":"boot-a:30","request":{"subtype":"mcp_status"}}
+71116@1790000632000 {"type":"user","uuid":"d5b0e701-b023-4fe5-a54d-7d145dc32ced","message":{"role":"user","content":"Hit the limit"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+74535@1790000632000 {"type":"devhub_limit","record":{"entry":"turn:24","at":1790003630000}}
+74535@1790004333000 {"type":"control_request","request_id":"boot-a:31","request":{"subtype":"mcp_status"}}
+74535@1790004333000 {"type":"devhub_limit","record":{"entry":"turn:24"}}
+74535@1790004333000 {"type":"user","uuid":"d5b0e70a-4c94-47c9-9add-185a2f051bb3","message":{"role":"user","content":"続けて"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"after-limit"}
+77158@1790004333000 {"type":"control_request","request_id":"boot-a:32","request":{"subtype":"mcp_status"}}
+77158@1790004334000 {"type":"user","uuid":"d5b0e701-23fa-4701-b2c4-4012be600397","message":{"role":"user","content":"Fail"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+79819@1790004334000 {"type":"control_request","request_id":"boot-a:33","request":{"subtype":"mcp_status"}}
+79960@1790004335000 {"type":"control_request","request_id":"boot-a:34","request":{"subtype":"initialize"}}
+80525@1790004335000 {"type":"user","uuid":"d5b0e70e-a5b8-4475-bf42-0737400c0177","message":{"role":"user","content":"失敗して止まっていました。起動し直したので、止まったところから作業を続けてください。"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"after-stop"}
+80525@1790004335000 {"type":"control_request","request_id":"boot-a:35","request":{"subtype":"mcp_status"}}
+83689@1790004335000 {"type":"control_request","request_id":"boot-a:36","request":{"subtype":"mcp_status"}}
+83969@1790004936000 {"type":"control_request","request_id":"boot-a:37","request":{"subtype":"initialize"}}
+84534@1790004936000 {"type":"user","uuid":"d5b0e701-afb9-44c1-b610-2005333ceee8","message":{"role":"user","content":"After the sleep"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+84534@1790004936000 {"type":"control_request","request_id":"boot-a:38","request":{"subtype":"mcp_status"}}
+87839@1790004936000 {"type":"control_request","request_id":"boot-a:39","request":{"subtype":"mcp_status"}}
+88165@1790004937000 {"type":"control_request","request_id":"boot-a:40","request":{"subtype":"initialize"}}
+88730@1790004937000 {"type":"user","uuid":"d5b0e701-ec07-463f-be54-dd6707eb3908","message":{"role":"user","content":"After the end"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
+88730@1790004937000 {"type":"control_request","request_id":"boot-a:41","request":{"subtype":"mcp_status"}}
+92029@1790004937000 {"type":"control_request","request_id":"boot-a:42","request":{"subtype":"mcp_status"}}

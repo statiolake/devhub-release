@@ -1,0 +1,31 @@
+name: Install packages from Ubuntu's archive
+description: >-
+  `apt-get install` of the given packages, from Ubuntu's own archive only.
+  A runner image also lists other sources (packages.microsoft.com, PPAs) that
+  no job here installs from, and `apt-get update` fails the job when any of
+  them does not answer: a 403 from packages.microsoft.com once stopped every
+  job behind the tools build. So those sources are dropped first.
+
+inputs:
+  packages:
+    description: The packages, space-separated.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install from Ubuntu's archive
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        # Ubuntu's own sources: ubuntu.sources (or sources.list), naming
+        # *.ubuntu.com or the image's mirror list (apt-mirrors.txt).
+        for source in /etc/apt/sources.list.d/*; do
+          [ -f "$source" ] || continue
+          grep -qE 'ubuntu\.com|apt-mirrors\.txt' "$source" || sudo rm -f "$source"
+        done
+        sudo apt-get update
+        # shellcheck disable=SC2086 # one word per package
+        sudo apt-get install -y --no-install-recommends $PACKAGES

@@ -6,25 +6,38 @@
  *   handles and cursors), the round, the queue, what is held, the turn in
  *   flight and the budget the control is at — written whole on every
  *   change (`AgentRecords`, keyed by Workspace), a file that does not read
- *   moved to `.corrupt` and said, a Workspace gone pruned.
- * - `groups/<workspace>.jsonl`: its log, one entry a line, appended to.
+ *   moved to `.corrupt` and said, with every log beside it, a Workspace gone
+ *   pruned.
+ * - `groups/<workspace>.jsonl`: its log, one entry a line, appended to; put
+ *   back whole only when Agents put together are taken apart again before
+ *   anything was said (`GroupService.joinTogether`).
+ *
+ * What the person was writing to each and has not sent is a draft
+ * (`drafts/drafts.ts`), apart from the group: writing changes nothing of it (a
+ * group just made can still be taken back), and what is not sent is no Agent's
+ * to read. It ends with its group.
+ *
+ * Both are on disk when a call returns: a member's cursor in the one is a
+ * line of the other.
  */
 
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-} from "node:fs";
+import { type FileSaid, unreadFile } from "../storage/fileSaid.js";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
 	AgentRecords,
 	RecordRefused,
 	type AgentRecordsKind,
+	type KeptIds,
 } from "../agent/conversation/agentRecords.js";
+import type { Drafts } from "../drafts/drafts.js";
+import { whyUnread, appendPrivate, setAside } from "../storage/jsonFile.js";
+import {
+	isLeftAsItIs,
+	leaveAsItIs,
+	removeFile,
+	writeFileAtomic,
+} from "../../model/atomicFile.js";
 import type {
 	GroupDue,
 	GroupEntry,
@@ -34,6 +47,7 @@ import type {
 	GroupState,
 	GroupWhy,
 } from "../../model/group.js";
+import { STATE_FILES, STATE_FOLDERS } from "../storage/recordFiles.js";
 
 /** A group as `groups.json` keeps it: everything but its log. */
 export type GroupRecord = Omit<GroupState, "log">;
@@ -43,12 +57,14 @@ export interface GroupStore {
 	/** Every group kept, with its log; `refused`: what could not be read, for the person. */
 	load(): {
 		readonly groups: ReadonlyMap<string, GroupState>;
-		readonly refused: readonly string[];
+		readonly refused: readonly FileSaid[];
 	};
-	/** The group of `workspaceId` is now `state` (its log apart); undefined: none. */
+	/** The group of `workspaceId` is now `state` (its log apart); undefined: none, and its draft goes too. */
 	save(workspaceId: string, state: GroupState | undefined): void;
 	/** These entries were added to its log. */
 	append(workspaceId: string, entries: readonly GroupEntry[]): void;
+	/** The group of `workspaceId` is again as it was: `state`, its log whole. */
+	putBack(workspaceId: string, state: GroupState): void;
 }
 
 /** A store that keeps nothing across a restart: a test's. */
@@ -63,30 +79,54 @@ export function groupsInMemory(
 			else kept.set(workspaceId, state);
 		},
 		append: () => {},
+		putBack: (workspaceId, state) => {
+			kept.set(workspaceId, state);
+		},
 	};
 }
 
-/** The files beside `state.json` in `folder`, for the Workspaces `open` says are there. */
+/**
+ * The files beside `state.json` in `folder`, for the Workspaces `open` says are
+ * there. One `kept` keeps that is not open stays in the files, and is no group
+ * of this run.
+ */
 export function groupsOnDisk(
 	folder: string,
 	open: () => ReadonlySet<string>,
+	drafts: Pick<Drafts, "set">,
+	kept: () => KeptIds = open,
 ): GroupStore {
-	const logs = join(folder, "groups");
+	const logs = join(folder, STATE_FOLDERS.groupLogs);
 	const logOf = (workspaceId: string) =>
 		join(logs, `${encodeURIComponent(workspaceId)}.jsonl`);
 	let records: AgentRecords<GroupRecord> | undefined;
+	const linesOf = (entries: readonly GroupEntry[]) =>
+		entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+	const save: GroupStore["save"] = (workspaceId, state) => {
+		if (records === undefined) throw new Error("the groups are not loaded");
+		if (state === undefined) {
+			records.set(workspaceId, undefined);
+			removeFile(logOf(workspaceId));
+			// Taken back by the person, its draft goes with it. Closed with its
+			// Workspace, what was being written waits for that (`Drafts.follow`).
+			if (open().has(workspaceId))
+				drafts.set({ kind: "group", workspaceId }, "");
+			return;
+		}
+		const { log: _log, ...record } = state;
+		records.set(workspaceId, record);
+	};
 	return {
 		load: () => {
-			const refused: string[] = [];
-			const loaded = AgentRecords.load(
-				join(folder, "groups.json"),
-				GROUP_RECORDS,
-				open,
-			);
+			const refused: FileSaid[] = [];
+			const at = join(folder, STATE_FILES.groups);
+			const loaded = AgentRecords.load(at, GROUP_RECORDS, kept);
 			records = loaded.records;
 			if (loaded.refused !== undefined) refused.push(loaded.refused);
 			const groups = new Map<string, GroupState>();
+			const there = open();
 			for (const workspaceId of records.agents()) {
+				if (!there.has(workspaceId)) continue;
 				const record = records.get(workspaceId)!;
 				const path = logOf(workspaceId);
 				let log: GroupEntry[] = [];
@@ -101,9 +141,14 @@ export function groupsOnDisk(
 							!(error instanceof SyntaxError || error instanceof RecordRefused)
 						)
 							throw error;
-						renameSync(path, `${path}.corrupt`);
+						const aside = setAside(path);
 						refused.push(
-							`${path} を読めませんでした (${error.message})。${path}.corrupt に移し、${workspaceId} のグループはログなしで始め直します。`,
+							unreadFile(
+								path,
+								whyUnread(path, error),
+								aside,
+								"そのワークスペースのグループは空から始めます",
+							),
 						);
 						records.set(workspaceId, undefined);
 						continue;
@@ -111,39 +156,36 @@ export function groupsOnDisk(
 				}
 				groups.set(workspaceId, { ...record, log });
 			}
-			// A log whose group is gone (its Workspace closed) goes with it.
+			// A log whose group is gone (its Workspace closed) goes with it. With
+			// the groups unread, no log's is known to be: each is set aside too,
+			// out of the way of the group its Workspace starts next.
 			if (existsSync(logs))
 				for (const file of readdirSync(logs)) {
 					if (!file.endsWith(".jsonl")) continue;
+					const path = join(logs, file);
 					const workspaceId = decodeURIComponent(file.slice(0, -6));
-					if (!groups.has(workspaceId)) rmSync(join(logs, file));
+					// A newer DevHub's groups stay as they are, and so do their logs.
+					if (isLeftAsItIs(at)) leaveAsItIs(path);
+					else if (loaded.refused !== undefined) setAside(path);
+					else if (records.get(workspaceId) === undefined) rmSync(path);
 				}
 			return { groups, refused };
 		},
-		save: (workspaceId, state) => {
-			if (records === undefined) throw new Error("the groups are not loaded");
-			if (state === undefined) {
-				records.set(workspaceId, undefined);
-				rmSync(logOf(workspaceId), { force: true });
-				return;
-			}
-			const { log: _log, ...record } = state;
-			records.set(workspaceId, record);
-		},
+		save,
 		append: (workspaceId, entries) => {
 			if (entries.length === 0) return;
-			mkdirSync(logs, { recursive: true });
-			appendFileSync(
-				logOf(workspaceId),
-				entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""),
-			);
+			appendPrivate(logOf(workspaceId), linesOf(entries));
+		},
+		putBack: (workspaceId, state) => {
+			writeFileAtomic(logOf(workspaceId), linesOf(state.log));
+			save(workspaceId, state);
 		},
 	};
 }
 
 const GROUP_RECORDS: AgentRecordsKind<GroupRecord> = {
 	key: "groups",
-	lost: "ワークスペースのグループチャットは空から始めます (ログは groups/ に残っています)",
+	lost: "ワークスペースのグループは空から始めます（ログは groups フォルダに .corrupt を付けて残しています）",
 	decode: (value, workspaceId) => decodeRecord(value, workspaceId),
 };
 

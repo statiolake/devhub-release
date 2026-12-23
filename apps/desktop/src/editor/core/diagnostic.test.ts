@@ -1,16 +1,16 @@
 /**
- * `]d` `[d` `]D` `[D` and `CTRL-W d` over the fake port.
+ * `]d` `[d` `]D` `[D` and `gd` over the fake port.
  */
 
-import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
+import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
-import type { Diagnostic } from "./languageFeatures";
+import type { Diagnostic } from "../../model/languageRequests";
 import {
   FakeFloats,
   FakeLanguageFeatures,
   fakeLanguages,
-} from "./testing/languageFeatures";
-import { vim } from "./testing/vim";
+} from "./languageFeatures.testKit";
+import { vim } from "./vim.testKit";
 
 const diag = (
   line: number,
@@ -88,6 +88,37 @@ describe("]d [d ]D [D", () => {
     ]);
   });
 
+  it("shows what it landed on there, every one that starts there", () => {
+    const { v, floats } = setup(text, list);
+    v.keys("]d");
+    expect(floats.opened).toEqual([
+      {
+        at: { lineNumber: 1, column: 2 },
+        markdown: "**エラー**\n\nbad\n\n---\n\n**エラー**\n\nagain",
+        prefer: "below",
+        about: "diagnostic",
+      },
+    ]);
+    expect(floats.focused).toBe(false);
+    v.keys("]D");
+    expect(floats.opened).toHaveLength(2);
+  });
+
+  it("as an operator's target it shows nothing", () => {
+    const { v, floats } = setup("|abc\nabc", [diag(2, 2)]);
+    v.keys("d]d");
+    expect(floats.opened).toEqual([]);
+  });
+
+  it("goes on from one past the line's end, and shows that one", () => {
+    const { v, floats } = setup(text, [diag(1, 4, "';' expected"), diag(3, 1)]);
+    v.keys("]d");
+    expect(head(v)).toEqual({ lineNumber: 1, column: 3 });
+    expect(floats.opened[0]?.markdown).toContain("';' expected");
+    v.keys("]d");
+    expect(head(v)).toEqual({ lineNumber: 3, column: 1 });
+  });
+
   it("d]d is an exclusive motion", () => {
     const { v } = setup("|abc\nabc", [diag(2, 2)]);
     v.keys("d]d");
@@ -108,7 +139,17 @@ describe("]d [d ]D [D", () => {
   });
 });
 
-describe("CTRL-W d", () => {
+describe("gd", () => {
+  it("shows a message as it is written, not as Markdown", () => {
+    const { v, floats } = setup("a|b", [
+      diag(1, 1, "`__init__` of *A*\n  list[str]"),
+    ]);
+    v.keys("gd");
+    expect(floats.opened[0]?.markdown).toBe(
+      "**エラー**\n\n\\`\\_\\_init\\_\\_\\` of \\*A\\*\\\n  list\\[str\\]",
+    );
+  });
+
   it("shows the line's diagnostics in a float below the cursor", () => {
     const { v, floats } = setup("a\nb|c\nd", [
       diag(1, 1, "other"),
@@ -122,6 +163,7 @@ describe("CTRL-W d", () => {
         markdown:
           "**エラー** · rustc(E0308)\n\nfirst\n\n---\n\n**警告**\n\nsecond",
         prefer: "below",
+        about: "diagnostic",
       },
     ]);
   });

@@ -13,9 +13,8 @@ manifests name and built with `--system`, so nothing else is reached.
 `BUILD.json` holds the module's sha256; `libghosttyVt.test.ts` checks the
 committed bytes against it.
 
-Why it is committed rather than downloaded (as tmux and bash are, through
-`product-overrides.json`): those are per-platform binaries a DevHub fetches
-onto an SSH host at run time; this is one file, the same everywhere, that
+Why it is committed rather than built with the app (as tmux and bash are): those
+are per-platform binaries; this is one file, the same everywhere, that
 every build needs. Committed, a build needs no network and no release to
 exist, and the script reproduces it byte for byte.
 

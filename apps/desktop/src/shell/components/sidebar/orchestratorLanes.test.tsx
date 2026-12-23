@@ -7,8 +7,12 @@
  * folded how, walked by which keys, and what holds still.
  */
 
+import { workspaceRoot } from "../../../model/location";
+import type { WorkspaceId, AgentId } from "../../../model/ids";
+import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
+import { taskId } from "../../../model/orchestrationIds";
+import type { TaskStateKind } from "../../../model/taskState";
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   act,
@@ -19,32 +23,40 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import type { ChordKeysWire } from "../../../ipc/window";
 import {
   EMPTY_BOARD,
-  type AgentOrchestrationWire,
   type OrchestratorBoardWire,
-} from "../../../ipc/contract";
-import { askingTask, taskWire } from "../../agents/taskFixture";
+} from "../../../ipc/orchestratorBoard";
+import { askingTask, taskWire } from "../../agents/task.fixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
-import { modelCommitted } from "../../model/modelFixture";
+import { modelCommitted } from "../../model/model.fixture";
 import { Sidebar } from "./Sidebar";
 import { POINTER_IDLE_MS, SETTLE_MS } from "./orchestratorGroup";
 import { laneOf, orchestratorItems } from "./orchestratorLanes";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
+import { readSheet } from "../../../../test/sheet";
+import { installRoleKeys } from "../../accessibility/roleKeys";
+
+// As the page's document has them.
+installRoleKeys(document);
 
 // The document's Model hears the prefix once, for every test of the file.
-let pushArmed: ((armed: boolean) => void) | undefined;
+let pushKeys: ((keys: ChordKeysWire | undefined) => void) | undefined;
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
   showContextMenu: vi.fn(() => Promise.resolve(undefined)),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: (listener: (armed: boolean) => void) => {
-    pushArmed = listener;
+  lookedAtWorkspace: () => Promise.resolve(),
+  onPromptCaches: () => () => undefined,
+  onChordKeys: (listener: (keys: ChordKeysWire | undefined) => void) => {
+    pushKeys = listener;
     return () => undefined;
   },
   showTooltip: () => undefined,
@@ -56,12 +68,12 @@ afterEach(async () => {
   cleanup();
   vi.useRealTimers();
   // Disarmed for the next test: the Model outlives the render.
-  act(() => pushArmed?.(false));
+  act(() => pushKeys?.(undefined));
   await modelCommitted();
   window.sessionStorage.clear();
 });
 
-const ROOT_ID = "orch-ws";
+const ROOT_ID = aWorkspaceId("orch-ws");
 
 function agent(
   id: string,
@@ -73,28 +85,25 @@ function agent(
     id,
     workspaceId,
     ordinal: 0,
-    displayName: id,
+    name: id,
     named: true,
-    profileId: "p",
-    status,
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: status, unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
     ...extra,
   };
 }
 
-function workspace(id: string, agents: readonly unknown[], managed = false) {
+function workspace(
+  id: WorkspaceId,
+  agents: readonly unknown[],
+  managed = false,
+) {
   return scratchWorkspace({
     id,
     label: id,
-    root: `/src/${id}`,
+    root: workspaceRoot(`/src/${id}`),
     key: `/src/${id}`,
     agents: agents as never,
     ...(managed ? ({ managed: true, pinned: false } as object) : {}),
@@ -107,41 +116,39 @@ function workspace(id: string, agents: readonly unknown[], managed = false) {
  */
 function snapshot(
   options: {
-    readonly context?: AppSnapshot["selection"]["context"];
+    readonly context?: AppSnapshotWire["selection"]["context"];
     readonly empty?: boolean;
   } = {},
-): AppSnapshot {
+): AppSnapshotWire {
   const managed = options.empty
     ? []
     : [
         workspace(
-          "rounding",
+          aWorkspaceId("rounding"),
           [agent("r1", "rounding", "idle", { managed: true })],
           true,
         ),
         workspace(
-          "investigate",
+          aWorkspaceId("investigate"),
           [agent("i1", "investigate", "working", { managed: true })],
           true,
         ),
         workspace(
-          "invoice",
+          aWorkspaceId("invoice"),
           [agent("v1", "invoice", "idle", { managed: true })],
           true,
         ),
         workspace(
-          "review",
+          aWorkspaceId("review"),
           [agent("p1", "review", "working", { managed: true })],
           true,
         ),
-        workspace("finished", [], true),
+        workspace(aWorkspaceId("finished"), [], true),
       ];
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: options.context ?? ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -157,48 +164,43 @@ function snapshot(
         ...(options.empty ? [] : [agent("research", ROOT_ID)]),
       ]),
       ...managed,
-      workspace("dotfiles", [agent("d1", "dotfiles", "working")]),
-      workspace("notes", []),
+      workspace(aWorkspaceId("dotfiles"), [agent("d1", "dotfiles", "working")]),
+      workspace(aWorkspaceId("notes"), []),
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
-/** How the board files a task: its state, the in-progress ones as 処理中. */
-type Filed = "answer" | "in_progress" | "waiting" | "unread" | "done";
-
-/** Each agent's task, as the board says it: `[agent, task id, filed]`. */
-function bound(
-  ...entries: readonly (readonly [string, number, Filed])[]
-): Record<string, AgentOrchestrationWire> {
-  return Object.fromEntries(
-    entries.map(([agentId, id, filed]) => [
-      agentId,
-      {
-        task: {
-          id,
-          title: `#${String(id)}`,
-          state: filed === "in_progress" ? "processing" : filed,
-        },
-      },
-    ]),
-  );
-}
+/** An agent bound to a task, in the state given: `[agent, task id, state]`. */
+type Bound = readonly [string, number, TaskStateKind];
 
 /** The fixture's: r1 asked, v1 parked, research a managed helper with no task. */
-const STATES = {
-  ...bound(["r1", 1, "answer"], ["v1", 2, "waiting"]),
-  research: { needsAction: "no_task" },
-};
+const BOUND: readonly Bound[] = [
+  ["r1", 1, "answer"],
+  ["v1", 2, "waiting"],
+];
 
+/** The fixture's board, with these agents bound to their tasks besides. */
 function board(
   overrides: Partial<OrchestratorBoardWire> = {},
+  ...more: readonly Bound[]
 ): OrchestratorBoardWire {
+  const tasks = new Map([
+    [1, askingTask(taskId(1))],
+    [2, taskWire({ id: taskId(2), state: "waiting" })],
+    ...more.map(
+      ([, id, state]) => [id, taskWire({ id: taskId(id), state })] as const,
+    ),
+  ]);
   return {
     ...EMPTY_BOARD,
     orchestratorAgentId: "orch",
-    answer: [askingTask(1)],
-    waiting: [taskWire({ id: 2, state: "waiting" })],
-    agentStates: STATES,
+    tasks: [...tasks.values()],
+    agentStates: {
+      ...Object.fromEntries(
+        [...BOUND, ...more].map(([id, taskId]) => [id, { taskId }]),
+      ),
+      research: { needsAction: "agent_untasked" },
+    },
     ...overrides,
   };
 }
@@ -211,21 +213,21 @@ beforeEach(() => {
 });
 
 function contextValue(value: OrchestratorBoardWire): SidebarValue {
-  return {
+  return fakeOf<SidebarValue>("SidebarValue", {
     dispatch: dispatched,
     openLink: vi.fn(),
     closeWorkspace: closed,
     reportFailure: vi.fn(),
-    retry: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
+    repositoryStatus: { workspaces: [] },
     board: value,
-  } as unknown as SidebarValue;
+    appearance: undefined,
+  });
 }
 
 function mount(
-  value: AppSnapshot = snapshot(),
+  value: AppSnapshotWire = snapshot(),
   boardValue: OrchestratorBoardWire = board(),
 ) {
   const view = render(
@@ -234,7 +236,7 @@ function mount(
     </SidebarContext.Provider>,
   );
   return {
-    update(next: AppSnapshot, nextBoard: OrchestratorBoardWire) {
+    update(next: AppSnapshotWire, nextBoard: OrchestratorBoardWire) {
       view.rerender(
         <SidebarContext.Provider value={contextValue(nextBoard)}>
           <Sidebar snapshot={next} />
@@ -270,37 +272,37 @@ const focused = () =>
 
 describe("which lane an item is in", () => {
   it("is the first that holds of its tasks: 回答待ち, 処理中, 待機, else 完了", () => {
-    const value = board({
-      agentStates: {
-        ...bound(
-          ["r1", 1, "answer"],
-          ["x", 3, "in_progress"],
-          ["v1", 2, "waiting"],
-          ["u1", 5, "unread"],
-        ),
-        y: { needsAction: "no_task" },
-        d: { task: { id: 9, title: "#9", state: "done" } },
-      },
+    const value = board(
+      {},
+      ["r1", 1, "answer"],
+      ["x", 3, "processing"],
+      ["c", 6, "checking"],
+      ["l", 7, "neglected"],
+      ["v1", 2, "waiting"],
+      ["u1", 5, "unread"],
+    );
+    const idle = (id: AgentId) => ({
+      id,
+      drawn: { status: "idle" as const, unread: undefined },
     });
-    const idle = (id: string) => ({ id, status: "idle" as const });
-    expect(laneOf([idle("r1")], undefined, value)).toBe("ask");
+    expect(laneOf([idle(anAgentId("r1"))], undefined, value)).toBe("ask");
     // A task whose stopped agent ran in the Workspace.
     expect(
       laneOf(
         [],
         "ws",
         board({
-          answer: [
+          tasks: [
             taskWire({
-              id: 4,
+              id: taskId(4),
               state: "answer",
               agents: [
                 {
-                  agentId: "gone",
+                  agentId: anAgentId("gone"),
                   name: "g",
                   live: false,
                   resumable: true,
-                  workspaceId: "ws",
+                  workspaceId: aWorkspaceId("ws"),
                 },
               ],
             }),
@@ -308,18 +310,34 @@ describe("which lane an item is in", () => {
         }),
       ),
     ).toBe("ask");
-    expect(laneOf([idle("x")], undefined, value)).toBe("progress");
-    expect(laneOf([{ id: "w", status: "working" }], undefined, value)).toBe(
-      "progress",
-    );
-    expect(laneOf([idle("v1")], undefined, value)).toBe("waiting");
+    expect(laneOf([idle(anAgentId("x"))], undefined, value)).toBe("progress");
+    // 確認中 and 放置 are DevHub's to move on: with what is under way.
+    expect(laneOf([idle(anAgentId("c"))], undefined, value)).toBe("progress");
+    expect(laneOf([idle(anAgentId("l"))], undefined, value)).toBe("progress");
+    expect(
+      laneOf(
+        [
+          {
+            id: anAgentId("w"),
+            drawn: { status: "working", unread: undefined },
+          },
+        ],
+        undefined,
+        value,
+      ),
+    ).toBe("progress");
+    expect(laneOf([idle(anAgentId("v1"))], undefined, value)).toBe("waiting");
     // Cards not read yet: 未読, on the waiting side, as the board files it.
-    expect(laneOf([idle("u1")], undefined, value)).toBe("waiting");
+    expect(laneOf([idle(anAgentId("u1"))], undefined, value)).toBe("waiting");
     // Needing a task, stopped: 待機, with its △.
-    expect(laneOf([idle("y")], undefined, value)).toBe("waiting");
-    expect(laneOf([idle("d")], undefined, value)).toBe("closed");
-    expect(laneOf([idle("z")], undefined, value)).toBe("closed");
+    expect(laneOf([idle(anAgentId("research"))], undefined, value)).toBe(
+      "waiting",
+    );
+    expect(laneOf([idle(anAgentId("z"))], undefined, value)).toBe("closed");
     expect(laneOf([], "gone", value)).toBe("closed");
+    // Prepared for a start that waits: its task's, and never done.
+    expect(laneOf([], "ws", board({ startsIn: { ws: 1 } }))).toBe("ask");
+    expect(laneOf([], "ws", board({ startsIn: { ws: 77 } }))).toBe("progress");
   });
 
   it("takes the helpers and the managed Workspaces, never the others", () => {
@@ -332,6 +350,31 @@ describe("which lane an item is in", () => {
       ["workspace:review", "progress"],
       ["workspace:finished", "closed"],
     ]);
+  });
+});
+
+describe("an Agent shown in the orchestrator's conversation", () => {
+  it("has no row under the Orchestrator's", () => {
+    const value = snapshot();
+    const items = orchestratorItems(
+      {
+        ...value,
+        workspaces: value.workspaces.map((workspace) =>
+          workspace.id === ROOT_ID
+            ? {
+                ...workspace,
+                agents: [
+                  ...workspace.agents,
+                  agent("fork", ROOT_ID, "working", { parent: "orch" }),
+                ],
+              }
+            : workspace,
+        ),
+      } as AppSnapshotWire,
+      board(),
+    );
+    expect(items.map((item) => item.key)).not.toContain("agent:fork");
+    expect(items.map((item) => item.key)).toContain("agent:research");
   });
 });
 
@@ -372,15 +415,16 @@ describe("the Orchestrator row's group", () => {
     );
   });
 
-  it("marks an Agent the person talks with directly with the direct-talk mark in the accent's state, first (#323)", () => {
+  it("marks an Agent the person talks with directly with the direct-talk mark in the accent's state, first", () => {
     mount(
       snapshot(),
-      board({
+      ((value) => ({
+        ...value,
         agentStates: {
-          ...STATES,
-          i1: { task: { id: 5, title: "#5", state: "direct" }, direct: true },
+          ...value.agentStates,
+          i1: { taskId: taskId(5), direct: true },
         },
-      }),
+      }))(board({}, ["i1", 5, "direct"])),
     );
     const marks = button("agent:i1")!
       .closest(".agent-row")!
@@ -413,7 +457,7 @@ describe("the Orchestrator row's group", () => {
             }
           : one,
       ),
-    } as unknown as AppSnapshot);
+    } as unknown as AppSnapshotWire);
     expect(drawnItems()).toContain(`workspace:${SCRATCH_ID}`);
     const managedRow = button(`workspace:${SCRATCH_ID}`)!.closest(
       "[role=treeitem]",
@@ -445,6 +489,20 @@ describe("the Orchestrator row's group", () => {
     ).not.toHaveAttribute("aria-expanded");
   });
 
+  it("says on a Workspace prepared for a start that the start waits for a slot, while it does", () => {
+    const task = taskWire({ id: taskId(7), state: "processing", queued: true });
+    const startsIn = { finished: 7 };
+    const { update } = mount(snapshot(), board({ tasks: [task], startsIn }));
+    expect(button("workspace:finished")).toHaveTextContent("キュー待ち");
+    expect(button("workspace:finished")).toHaveAccessibleName(
+      /キュー待ち: %7/u,
+    );
+    const { queued: _queued, ...started } = task;
+    void _queued;
+    update(snapshot(), board({ tasks: [started], startsIn }));
+    expect(button("workspace:finished")).not.toHaveTextContent("キュー待ち");
+  });
+
   it("keeps the person's own Workspaces open, with no fold", () => {
     mount();
     const dotfiles = [
@@ -461,7 +519,7 @@ describe("the Orchestrator row's group", () => {
 
   it("draws a Workspace holding managed and the person's own agents in both places, each with its own", () => {
     const value = snapshot();
-    const mixed = (context?: AppSnapshot["selection"]["context"]) =>
+    const mixed = (context?: AppSnapshotWire["selection"]["context"]) =>
       ({
         ...value,
         ...(context === undefined
@@ -472,7 +530,7 @@ describe("the Orchestrator row's group", () => {
             ? { ...one, agents: [...one.agents, agent("mine", "review")] }
             : one,
         ),
-      }) as unknown as AppSnapshot;
+      }) as unknown as AppSnapshotWire;
     mount(mixed());
     // Among the person's rows, where a Workspace of theirs stands (the
     // model's order), and still under the Orchestrator row in its lane.
@@ -508,7 +566,7 @@ describe("the Orchestrator row's group", () => {
     );
     // Selected, both rows show it.
     cleanup();
-    mount(mixed({ kind: "workspace", workspaceId: "review" }));
+    mount(mixed({ kind: "workspace", workspaceId: aWorkspaceId("review") }));
     for (const one of [managedRow(), ownRow()]) {
       expect(one).toHaveAttribute("aria-selected", "true");
       // The row primitive draws its tree item's selection.
@@ -518,7 +576,7 @@ describe("the Orchestrator row's group", () => {
     }
     // An agent selected is highlighted on its own row, in its own place.
     cleanup();
-    mount(mixed({ kind: "agent", agentId: "mine" }));
+    mount(mixed({ kind: "agent", agentId: anAgentId("mine") }));
     expect(button("agent:mine")).toHaveAttribute("aria-current", "page");
     expect(ownRow()).toContainElement(button("agent:mine"));
     expect(managedRow()).not.toContainElement(button("agent:mine"));
@@ -553,7 +611,7 @@ describe("the Orchestrator row's group", () => {
           ? { ...one, agents: [agent("mine", "review")] }
           : one,
       ),
-    } as unknown as AppSnapshot);
+    } as unknown as AppSnapshotWire);
     // No managed agent in it and no task open: done, drawn in 待機.
     const managedRow =
       button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
@@ -563,7 +621,9 @@ describe("the Orchestrator row's group", () => {
   });
 
   it("draws an agent the person is in direct talk with among the person's rows, selected and focused across the move, and back when it ends", () => {
-    const value = snapshot({ context: { kind: "agent", agentId: "p1" } });
+    const value = snapshot({
+      context: { kind: "agent", agentId: anAgentId("p1") },
+    });
     const direct = (on: boolean) =>
       ({
         ...value,
@@ -577,7 +637,7 @@ describe("the Orchestrator row's group", () => {
               }
             : one,
         ),
-      }) as unknown as AppSnapshot;
+      }) as unknown as AppSnapshotWire;
     const view = mount(direct(false));
     const rowOf = (id: string) =>
       button(id)!.closest<HTMLElement>("[role=treeitem]")!;
@@ -650,9 +710,9 @@ describe("the Orchestrator row's group", () => {
       ),
     ).not.toBeNull();
     // The badge is a request to the person, on the row as before.
-    expect(
-      orchestratorItem().querySelector(".orchestrator-badge"),
-    ).toHaveTextContent("1");
+    expect(orchestratorItem().querySelector(".mac-badge")).toHaveTextContent(
+      "1",
+    );
     // ← on the row folds nothing: it stays open, the keyboard where it was.
     button("orchestrator")!.focus();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
@@ -668,16 +728,17 @@ describe("the Orchestrator row's group", () => {
     // The same items, in the same order.
     expect(drawnItems()).toEqual(expanded);
     expect(
-      orchestratorItem().querySelector(".orchestrator-badge.is-rail"),
+      orchestratorItem().querySelector(".mac-badge.is-rail"),
     ).toHaveTextContent("1");
   });
 
   it("gives the digits to the person's Workspaces only", async () => {
     mount();
     act(() => {
-      pushArmed?.(true);
+      pushKeys?.({ keys: "⌘Q", digits: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] });
     });
     await modelCommitted();
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     const digits = [
       ...document.querySelectorAll<HTMLElement>("[data-chord-digit]"),
     ].map((one) => [
@@ -734,10 +795,7 @@ describe("the keyboard in the group", () => {
     expect(focused()).toBe("workspace:investigate");
     // i1's work now waits for the person: nothing moves it, it is only drawn
     // differently.
-    view.update(
-      snapshot(),
-      board({ agentStates: { ...STATES, ...bound(["i1", 5, "answer"]) } }),
-    );
+    view.update(snapshot(), board({}, ["i1", 5, "answer"]));
     expect(focused()).toBe("workspace:investigate");
     expect(button("workspace:investigate")).toHaveAttribute("tabindex", "0");
   });
@@ -748,10 +806,7 @@ describe("a lane change under the pointer", () => {
     const view = mount();
     const group = orchestratorItem();
     fireEvent.pointerMove(group);
-    view.update(
-      snapshot(),
-      board({ agentStates: { ...STATES, ...bound(["p1", 1, "answer"]) } }),
-    );
+    view.update(snapshot(), board({}, ["p1", 1, "answer"]));
     // p1 is still drawn where it was; its row is live.
     expect(drawnItems()).toContain("workspace:review");
     fireEvent.pointerLeave(group);
@@ -766,10 +821,7 @@ describe("a lane change under the pointer", () => {
     const view = mount();
     const group = orchestratorItem();
     fireEvent.pointerDown(group);
-    view.update(
-      snapshot(),
-      board({ agentStates: { ...STATES, ...bound(["p1", 1, "answer"]) } }),
-    );
+    view.update(snapshot(), board({}, ["p1", 1, "answer"]));
     act(() => {
       vi.advanceTimersByTime(POINTER_IDLE_MS * 2);
     });
@@ -799,12 +851,12 @@ describe("a lane change under the pointer", () => {
         workspaces: [
           ...value.workspaces.filter((one) => one.id !== "rounding"),
           workspace(
-            "arrived",
+            aWorkspaceId("arrived"),
             [agent("n1", "arrived", "working", { managed: true })],
             true,
           ),
         ],
-      } as unknown as AppSnapshot,
+      } as unknown as AppSnapshotWire,
       board(),
     );
     expect(button("workspace:rounding")).toBeNull();
@@ -817,12 +869,9 @@ describe("a lane change under the pointer", () => {
 describe("a lane change once the board is read", () => {
   it("moves a row only once the change has stood, and not for a flicker", () => {
     vi.useFakeTimers();
-    const read = (overrides: Partial<OrchestratorBoardWire> = {}) =>
-      board({ revision: 1, ...overrides });
+    const read = (...more: readonly Bound[]) => board({ revision: 1 }, ...more);
     const view = mount(snapshot(), read());
-    const asked = read({
-      agentStates: { ...STATES, ...bound(["p1", 1, "answer"]) },
-    });
+    const asked = read(["p1", 1, "answer"]);
     // A flicker: there and back inside the settle time moves nothing.
     view.update(snapshot(), asked);
     act(() => {
@@ -849,8 +898,11 @@ describe("a lane change once the board is read", () => {
   });
 });
 
-const railed = (value: AppSnapshot): AppSnapshot =>
-  ({ ...value, sidebar: { ...value.sidebar, collapsed: true } }) as AppSnapshot;
+const railed = (value: AppSnapshotWire): AppSnapshotWire =>
+  ({
+    ...value,
+    sidebar: { ...value.sidebar, collapsed: true },
+  }) as AppSnapshotWire;
 
 /**
  * The rail and the Sidebar it grows into stand every row at the same y: the
@@ -897,7 +949,7 @@ describe("the rail and the expanded Sidebar", () => {
       return `${id ?? "-"} ${path.join(" > ")}`;
     });
 
-  const both = (value: AppSnapshot, boardValue: OrchestratorBoardWire) => {
+  const both = (value: AppSnapshotWire, boardValue: OrchestratorBoardWire) => {
     mount(value, boardValue);
     const expanded = rowBoxes();
     cleanup();
@@ -931,14 +983,14 @@ describe("the rail and the expanded Sidebar", () => {
             "finished",
           ].includes(each.id),
       ),
-    } as AppSnapshot;
+    } as AppSnapshotWire;
     const single = both(one, board());
     expect(single.rail).toEqual(single.expanded);
     expect(single.expanded.some((row) => row.startsWith("lane:"))).toBe(false);
   });
 
   const stylesheet = (path: string) =>
-    readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8").replace(
+    readSheet(fileURLToPath(new URL(path, import.meta.url))).replace(
       /\/\*[\s\S]*?\*\//g,
       "",
     );
@@ -965,7 +1017,7 @@ describe("the rail and the expanded Sidebar", () => {
       .join("\n");
     const modal = rules(css).filter(
       (rule) =>
-        /\[data-(collapsed|tree)=/.test(rule.selector) &&
+        /\[data-(collapsed|tree)[=\]]/.test(rule.selector) &&
         // The pane itself (its width), and the usage rows at its foot,
         // under the scroll region, below every row.
         /\]\s+\S/.test(rule.selector) &&
@@ -990,14 +1042,13 @@ describe("the rail and the expanded Sidebar", () => {
           (name) =>
             // The tree growing in is a translation along x (`shell.css`,
             // "The tree growing in"), checked below.
-            !(rule.selector.includes("data-tree=") && name === "animation"),
+            !(rule.selector.includes("[data-tree]") && name === "transform"),
         );
         if (moved.length > 0) faults.push(`${rule.selector}: ${moved.join()}`);
         continue;
       }
       // Inside a row's first line: words and marks taken off, and marks
-      // drawn at a size, none taller than the shortest floor (26px compact,
-      // less 2 × 3px of padding).
+      // drawn at a size, none taller than a row's glyph.
       for (const match of rule.body.matchAll(
         /(^|;)\s*(height|min-height|line-height|font-size)\s*:\s*([^;]+)/g,
       )) {
@@ -1014,13 +1065,10 @@ describe("the rail and the expanded Sidebar", () => {
     }
     expect(faults).toEqual([]);
     // The tree growing in moves along x only.
-    const growth = /@keyframes sidebar-tree-indent-in\s*\{([\s\S]*?)\n\}/.exec(
-      css,
+    const growth = rules(css).find(
+      (rule) => rule.selector === ".sidebar[data-tree] .agent-row .row-head",
     );
-    expect(growth?.[1]).toMatch(/translateX\(/);
-    expect(growth?.[1]).not.toMatch(
-      /translateY|translate\(|scale\(|top|margin/,
-    );
+    expect(growth?.body).toMatch(/^\s*transform:\s*translateX\([^;]*;\s*$/);
   });
 });
 
@@ -1035,9 +1083,9 @@ describe("closing the orchestrator's Workspaces", () => {
             ? { ...one, agents: [...one.agents, agent("mine", "review")] }
             : one,
         ),
-        workspace("gone-too", [], true),
+        workspace(aWorkspaceId("gone-too"), [], true),
       ],
-    } as unknown as AppSnapshot);
+    } as unknown as AppSnapshotWire);
     const finished = button("workspace:finished")!.closest("[role=treeitem]")!;
     fireEvent.click(
       within(finished as HTMLElement).getByRole("button", {
@@ -1055,6 +1103,40 @@ describe("closing the orchestrator's Workspaces", () => {
     expect(
       screen.queryByRole("button", { name: "完了をすべて閉じる" }),
     ).toBeNull();
+  });
+
+  it("says the stopped member of a task in its Workspace's tooltip: the primary, and nobody in its place", () => {
+    const at = (primary: boolean) => {
+      mount(
+        snapshot(),
+        board({
+          tasks: [
+            taskWire({
+              id: taskId(4),
+              title: "請求の丸め",
+              state: "waiting",
+              ...(primary ? { primaryAgentId: "gone" } : {}),
+              agents: [
+                {
+                  agentId: anAgentId("gone"),
+                  name: "g",
+                  live: false,
+                  resumable: true,
+                  workspaceId: aWorkspaceId("finished"),
+                },
+              ],
+            }),
+          ],
+        }),
+      );
+      const lines =
+        button("workspace:finished")!.closest<HTMLElement>(".workspace-row")!
+          .dataset["tooltipLines"] ?? "";
+      cleanup();
+      return lines;
+    };
+    expect(at(true)).toContain("%4: 請求の丸め");
+    expect(at(false)).not.toContain("%4");
   });
 
   it("marks a done Workspace DevHub keeps 要整理, the reason in its tooltip", () => {

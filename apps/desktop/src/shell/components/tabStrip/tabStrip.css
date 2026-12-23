@@ -12,14 +12,12 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--row-gap);
   overflow: hidden;
-  box-sizing: border-box;
   height: var(--strip-height);
   padding: 0 var(--inset) var(--inset);
   font-size: var(--text-body);
   background: var(--chrome);
-  user-select: none;
 }
 
 .devhub-tab {
@@ -27,7 +25,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  box-sizing: border-box;
   height: var(--row-height);
   min-width: 96px;
   max-width: 220px;
@@ -49,21 +46,15 @@
    that closed glide over it (`glide.ts`); the one that is closing fades in
    its place first (`data-leaving`, `motion.tsx`). */
 .devhub-tab[data-leaving] {
-  animation: devhub-tab-out var(--motion-exit) var(--ease-exit) forwards;
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
   pointer-events: none;
-}
-
-@keyframes devhub-tab-out {
-  to {
-    opacity: 0;
-  }
 }
 
 /* An Agent acting on what the tab holds: a line in the Agent's colour
    along its foot (`--touch`, one of the group colours) and its light
    rising from it inside the tab, there from its first act until its turn
    ends. The light is what says "an Agent acts here": a group's line under
-   its tabs is flat (#276). It comes and goes with the tab's own ground. */
+   its tabs is flat. It comes and goes with the tab's own ground. */
 .devhub-tab {
   transition:
     background var(--motion-fast) var(--ease-standard),
@@ -80,7 +71,7 @@
 /* A tab being dragged along the strip (`TabStrip.tsx`): dimmed in its
    place, and a 2px bar in the accent where it would land. */
 .devhub-tab[data-dragged] {
-  opacity: 0.6;
+  opacity: var(--dim-dragged);
 }
 
 .devhub-tab[data-drop] {
@@ -135,10 +126,38 @@
 
 .devhub-tab-label {
   flex: 1;
+  display: flex;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   text-autospace: no-autospace;
+}
+
+/* How git has the tab's file, in the colours the file tree's names have. */
+.devhub-tab:is([data-git="changed"], [data-git="renamed"], [data-git="deleted"])
+  .devhub-tab-label {
+  color: var(--devhub-editor-role-changed);
+}
+
+.devhub-tab:is([data-git="added"], [data-git="untracked"]) .devhub-tab-label {
+  color: var(--devhub-editor-role-added);
+}
+
+.devhub-tab[data-git="conflict"] .devhub-tab-label {
+  color: var(--severity-error);
+}
+
+/* What tells the tab from its neighbours is cut last, at its end, a file's
+   name in its middle (`CutName`); what it says like them gives way first
+   (`CutLead`). It is told not to shrink, as a path's tail is: of two parts
+   that may both shrink, each gives a share, and what tells the tab apart is
+   cut with the rest. Alone and too long for the tab, it is cut at the tab's
+   width. */
+.devhub-tab-tell {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 .devhub-tab-detail {
@@ -203,18 +222,12 @@
   width: var(--control-height-small);
   height: var(--control-height-small);
   color: var(--severity-warning);
-  animation: devhub-tab-broadcast-in var(--motion-fast) var(--ease-standard);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
 .devhub-tab-broadcast svg {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
-}
-
-@keyframes devhub-tab-broadcast-in {
-  from {
-    opacity: 0;
-  }
 }
 
 .devhub-tab-lock svg {
@@ -228,8 +241,8 @@
 }
 
 .devhub-tab-lock[data-refused] svg {
-  animation: devhub-tab-lock-nudge calc(var(--motion-fast) * 4)
-    var(--ease-standard);
+  animation: devhub-tab-lock-nudge
+    calc(var(--motion-fast) * 4 * var(--motion-travel)) var(--ease-standard);
 }
 
 @keyframes devhub-tab-lock-ground {
@@ -258,39 +271,6 @@
   58% {
     transform: translateX(2px);
   }
-}
-
-/* Reduced motion: no nudge; the ground and ink only, cut in and out and
-   held as long. */
-@media (prefers-reduced-motion: reduce) {
-  .devhub-tab-lock[data-refused] {
-    animation-timing-function: step-end;
-    animation-name: devhub-tab-lock-held;
-  }
-
-  .devhub-tab-lock[data-refused] svg {
-    animation: none;
-  }
-}
-
-@keyframes devhub-tab-lock-held {
-  0% {
-    background: var(--wash-strong);
-    color: var(--primary);
-  }
-  100% {
-    background: transparent;
-    color: var(--secondary);
-  }
-}
-
-/* Unread (the Sidebar's mark): an accent dot (8) before the close. */
-.devhub-tab-unread {
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
 }
 
 /* New tab is the icon button (`.mac-icon-button`, 24) directly after the

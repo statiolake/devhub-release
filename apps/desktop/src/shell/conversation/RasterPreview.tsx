@@ -11,6 +11,7 @@ import { memo, useState } from "react";
 import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
+import { pngOf } from "./diagramCopy";
 import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Picture } from "./Picture";
@@ -19,28 +20,6 @@ export const IMAGE_MENU = [
   { id: "copy-image", label: "画像をコピー" },
 ] as const;
 
-/** The image at `url` as PNG bytes: its own, when it is a PNG already. */
-export async function pngOf(url: string): Promise<Uint8Array> {
-  const comma = url.indexOf(",");
-  if (url.startsWith("data:image/png;base64,")) {
-    return Uint8Array.from(atob(url.slice(comma + 1)), (c) => c.charCodeAt(0));
-  }
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const context = canvas.getContext("2d");
-  if (context === null) throw new Error("描画先のキャンバスがありません。");
-  context.drawImage(image, 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
-  if (blob === null) throw new Error("画像を PNG にできませんでした。");
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
 export const RasterPreview = memo(function RasterPreview({
   code: url,
   info,
@@ -48,7 +27,7 @@ export const RasterPreview = memo(function RasterPreview({
   const { writeClipboardImage } = useConversationActions();
   const reading = url === "";
   const copy = async () => {
-    if (!reading) await writeClipboardImage(await pngOf(url));
+    if (!reading) await writeClipboardImage(pngOf(url));
   };
   const [enlarged, setEnlarged] = useState(false);
   const alt = info ?? "画像";

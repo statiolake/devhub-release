@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+/**
+ * What a field is given, and what it cannot take: the very sources run on the
+ * page's element (`pageFill.ts`), run here on jsdom's document.
+ */
+import { describe, expect, it, vi } from "vitest";
+import type { MuxClient } from "./debuggerMux.js";
+import {
+	CHOOSE_OPTIONS,
+	chooseOptions,
+	fillElement,
+	TAKE_VALUE,
+} from "./pageFill.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+
+const takeValue = new Function(`return (${TAKE_VALUE})`)() as (
+	this: Element,
+	value: string,
+) => string;
+const chooseIn = new Function(`return (${CHOOSE_OPTIONS})`)() as (
+	this: Element,
+	wanted: readonly string[],
+) => string;
+
+/** The document's one field, and the events it hears. */
+const field = <T extends HTMLElement>(html: string) => {
+	document.body.innerHTML = html;
+	const element = document.body.firstElementChild as T;
+	const heard: string[] = [];
+	for (const type of ["input", "change"])
+		element.addEventListener(type, () => heard.push(type));
+	return { element, heard };
+};
+
+describe("a field given a value", () => {
+	it("that holds text has all of it selected, for what is typed to replace", () => {
+		const { element } = field<HTMLInputElement>('<input value="before">');
+		expect(takeValue.call(element, "after")).toBe("type");
+		expect([element.selectionStart, element.selectionEnd]).toEqual([0, 6]);
+	});
+
+	it("that is editable text has all of it selected too", () => {
+		const { element } = field("<div>before <b>and</b> after</div>");
+		Object.defineProperty(element, "isContentEditable", { value: true });
+		expect(takeValue.call(element, "new")).toBe("type");
+		expect(getSelection()!.toString()).toBe("before and after");
+	});
+
+	it("that is not typed into is set at once, and the page hears it", () => {
+		const { element, heard } = field<HTMLInputElement>(
+			'<input type="range" min="0" max="10" value="2">',
+		);
+		expect(takeValue.call(element, "7")).toBe("");
+		expect(element.value).toBe("7");
+		expect(heard).toEqual(["input", "change"]);
+	});
+
+	it("that it cannot hold keeps what it held, and says so", () => {
+		const { element, heard } = field<HTMLInputElement>(
+			'<input type="range" min="0" max="10" value="2">',
+		);
+		expect(takeValue.call(element, "70")).toContain('"10" になる');
+		expect(element.value).toBe("2");
+		expect(heard).toEqual([]);
+	});
+});
+
+describe("a choice in a select", () => {
+	const SELECT =
+		'<select><option value="a">Apple</option><option value="b">Berry</option></select>';
+
+	it("is by value or by label", () => {
+		const { element, heard } = field<HTMLSelectElement>(SELECT);
+		expect(chooseIn.call(element, ["Berry"])).toBe("");
+		expect(element.value).toBe("b");
+		expect(heard).toEqual(["input", "change"]);
+		expect(chooseIn.call(element, ["a"])).toBe("");
+		expect(element.value).toBe("a");
+	});
+
+	it("that is not there changes nothing, and names those that are", () => {
+		const { element, heard } = field<HTMLSelectElement>(SELECT);
+		const why = chooseIn.call(element, ["Cherry"]);
+		expect(why).toContain('"Cherry" はない');
+		expect(why).toContain('"Apple", "Berry"');
+		expect(element.value).toBe("a");
+		expect(heard).toEqual([]);
+	});
+
+	it("is refused of anything else", () => {
+		const { element } = field("<div></div>");
+		expect(chooseIn.call(element, ["a"])).toContain("ではない");
+	});
+});
+
+describe("what the field answers", () => {
+	/** A page whose field answers `value`, and what it was sent after. */
+	const answering = (value: string) => {
+		const send = vi.fn(async (method: string) =>
+			method === "DOM.resolveNode"
+				? { object: { objectId: "1" } }
+				: { result: { value } },
+		);
+		const typed = () =>
+			send.mock.calls
+				.map(([method]) => method)
+				.filter((method) => method.startsWith("Input."));
+		return { client: fakeOf<MuxClient>("MuxClient", { send }), typed };
+	};
+
+	it("is typed over, left as set, or a refusal by the field's name", async () => {
+		const text = answering("type");
+		await fillElement(text.client, 7, "Name", "x");
+		expect(text.typed()).toEqual(["Input.insertText"]);
+		const set = answering("");
+		await fillElement(set.client, 7, "Volume", "7");
+		expect(set.typed()).toEqual([]);
+		const no = answering("入れられない");
+		await expect(fillElement(no.client, 7, "Volume", "70")).rejects.toThrow(
+			"Volume: 入れられない",
+		);
+		expect(no.typed()).toEqual([]);
+		await expect(
+			chooseOptions(answering("はない").client, 7, "Fruit", ["Cherry"]),
+		).rejects.toThrow("Fruit: はない");
+	});
+});

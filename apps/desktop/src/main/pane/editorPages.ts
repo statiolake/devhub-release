@@ -15,9 +15,12 @@
  * last window on a modified buffer, as the page said it.
  */
 
-import type { PageKindPort } from "./ports.js";
-import type { EditorWindowWire } from "../../ipc/contract.js";
-import { closeRefusal } from "../../model/editorSession.js";
+import { UNSAVED } from "../../model/closing.js";
+import { posix } from "node:path";
+import type { PageEntry, PageKindPort } from "./ports.js";
+import type { EditorWindowWire } from "../../ipc/editor.js";
+import type { EditorFileAt } from "../../model/editorFileAt.js";
+import { closeLoses, unsavedWords } from "../../model/editorSession.js";
 
 export function editorPages(ports: {
 	/** The Workspace's windows (`EditorHost.windows`). */
@@ -27,19 +30,22 @@ export function editorPages(ports: {
 		request: {
 			readonly buffer?: number | "new" | "files";
 			readonly from?: string;
-			readonly file?: {
-				readonly path: string;
-				readonly line?: number;
-				readonly column?: number;
-			};
+			readonly file?: EditorFileAt;
 		},
 	) => Promise<string>;
+	/** Write the windows' files; rejects with what was not written. */
+	readonly save: (
+		workspaceId: string,
+		windows: readonly string[],
+	) => Promise<void>;
 	readonly close: (
 		workspaceId: string,
 		windows: readonly string[],
 		force: boolean,
 	) => Promise<void>;
 }): PageKindPort {
+	const windowOf = (workspaceId: string, page: PageEntry) =>
+		ports.windows(workspaceId).find((one) => one.id === page.id);
 	return {
 		of: "editor",
 		pages: (workspaceId) =>
@@ -48,6 +54,10 @@ export function editorPages(ports: {
 					.windows(workspaceId)
 					.map((one) => ({ id: one.id, label: one.label })),
 			),
+		lookOf: (workspaceId, page) =>
+			ports.windows(workspaceId).find((one) => one.id === page)?.files === true
+				? "fileTree"
+				: undefined,
 		make: (workspaceId, request) =>
 			ports.open(workspaceId, request.editor ?? {}),
 		// A new window on the same buffer, with its cursors (`:sp`, `:vs`); in
@@ -57,12 +67,28 @@ export function editorPages(ports: {
 			of: "editor",
 			editor: tab ? { buffer: "new" } : { from: page.id },
 		}),
-		// Where the window's file lives.
-		context: (workspaceId, page) =>
-			ports.windows(workspaceId).find((one) => one.id === page.id)?.context,
+		// Where the window's file lives: a terminal opened from it starts there.
+		context: (workspaceId, page) => {
+			const file = windowOf(workspaceId, page)?.file;
+			return file === undefined
+				? undefined
+				: {
+						cwd: posix.dirname(file.path),
+						...(file.on === "toolchain" ? { container: true } : {}),
+					};
+		},
+		// The file (its buffer keeps the cursor) or the file tree. A
+		// container's file is not one a new window is opened on by its path.
+		closed: (workspaceId, page) => {
+			const window = windowOf(workspaceId, page);
+			if (window?.files === true) return { of: "editor" };
+			return window?.file === undefined || window.file.on !== "machine"
+				? undefined
+				: { of: "editor", path: window.file.path };
+		},
 		// A window on a new empty buffer, the file tree, and one on each
 		// buffer a window shows (the tree's is its own row).
-		variants: (workspaceId) => {
+		variants: async (workspaceId) => {
 			const shown = new Map<number, string>();
 			for (const one of ports.windows(workspaceId))
 				if (one.files !== true && !shown.has(one.buffer))
@@ -74,6 +100,7 @@ export function editorPages(ports: {
 				},
 				{
 					of: "editor",
+					look: "fileTree",
 					id: "files",
 					label: "ファイルツリー",
 					english: "File Tree",
@@ -82,7 +109,7 @@ export function editorPages(ports: {
 				...[...shown].map(([buffer, label]) => ({
 					of: "editor" as const,
 					id: `buffer-${String(buffer)}`,
-					label: `新しいエディタウィンドウ: ${label}`,
+					label: `新しいエディタ: ${label}`,
 					english: `New Editor Window: ${label}`,
 					what: {
 						kind: "new" as const,
@@ -93,10 +120,18 @@ export function editorPages(ports: {
 			];
 		},
 		refusal: (workspaceId, page, closing) => {
-			const said = closeRefusal(ports.windows(workspaceId), page.id, closing);
-			return said === undefined
+			const lost = closeLoses(ports.windows(workspaceId), page.id, closing);
+			return lost === undefined
 				? undefined
-				: { said, shown: "保存していない変更" };
+				: {
+						said: unsavedWords(lost.label),
+						shown: UNSAVED,
+						// A buffer without a name has no file to be written to.
+						unsaved:
+							lost.file === undefined
+								? {}
+								: { save: () => ports.save(workspaceId, [page.id]) },
+					};
 		},
 		// An end that reaches here was not refused, or was forced: the page
 		// drops what only the windows closing held.

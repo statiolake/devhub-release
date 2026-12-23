@@ -22,12 +22,15 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS } from "../model/commands";
 import type { KeybindingSpec } from "../model/keybindings";
+import { PAGE_PLACES } from "../model/pagePlaces";
+import { PANE_DEFAULT_KEYS, paneLineTitle } from "../model/paneCommands";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
@@ -38,9 +41,7 @@ function bind(keys: string, command: string): KeybindingSpec {
 
 async function open(keybindings: readonly KeybindingSpec[] = []) {
   const harness = testClient(testConfig({ keybindings }));
-  render(
-    <SettingsApp client={harness.client} saveDelayMs={TEST_SAVE_DELAY_MS} />,
-  );
+  render(<SettingsApp client={harness.client} />);
   fireEvent.click(await screen.findByRole("tab", { name: "キーボード" }));
   return harness;
 }
@@ -48,13 +49,29 @@ async function open(keybindings: readonly KeybindingSpec[] = []) {
 /**
  * The recorder button for one command, by the command's own label.
  *
- * By the label it carries rather than by role: a role query computes the role
- * and accessible name of every element on the screen, a row per command, and
- * took 0.4 s a call on a loaded machine, so the cases that ask for a few
- * recorders spent most of a case's 5 s on the lookups alone.
+ * Read off the attribute it is named by. A query by role or by label works
+ * the names out of every element on the screen, a row per command: 0.15 s a
+ * call, and ten times that on a loaded machine, most of a case's 5 s.
  */
 function recorder(label: string): HTMLElement {
-  return screen.getByLabelText(`${label} のキーを変更`, {
+  const found = recorders().filter(
+    (one) => one.getAttribute("aria-label") === `${label} のキーを変更`,
+  );
+  expect(found, `recorders of ${label}`).toHaveLength(1);
+  return found[0]!;
+}
+
+function recorders(): readonly HTMLElement[] {
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      'button[aria-label$=" のキーを変更"]',
+    ),
+  ];
+}
+
+/** The button of the same row that says `words`. */
+function besideRecorder(label: string, words: string): HTMLElement {
+  return within(recorder(label).parentElement!).getByText(words, {
     selector: "button",
   });
 }
@@ -70,15 +87,23 @@ describe("the keyboard screen", () => {
     cleanup();
   }, 60_000);
 
-  it("lists every command in the registry, and nothing else", async () => {
+  it("lists every line of the table once, and nothing else", async () => {
     await open();
     await screen.findByText("次のワークスペース");
-    // The recorders read once, and by their labels (`recorder`).
-    const recorders = screen
-      .getAllByLabelText(/ のキーを変更$/, { selector: "button" })
-      .map((button) => button.getAttribute("aria-label") ?? button.textContent);
-    expect([...recorders].sort()).toEqual(
-      COMMANDS.map((command) => `${command.label} のキーを変更`).sort(),
+    expect(
+      recorders()
+        .map((button) => button.getAttribute("aria-label"))
+        .sort(),
+    ).toEqual(
+      [
+        ...COMMANDS.map((command) => command.title),
+        ...PANE_DEFAULT_KEYS.map((one) => paneLineTitle(one.args) ?? ""),
+        ...PAGE_PLACES.flatMap(({ commands }) =>
+          commands.map((command) => command.title),
+        ),
+      ]
+        .map((name) => `${name} のキーを変更`)
+        .sort(),
     );
   });
 
@@ -93,8 +118,57 @@ describe("the keyboard screen", () => {
       "g",
     );
     expect(
-      recorder("ワークスペースまたはエージェントに移動…"),
+      recorder("ワークスペース、タブ、エージェント、タスクに移動…"),
     ).toHaveTextContent("未割り当て");
+  });
+
+  it("groups the lines by the place they work in, by names the person knows", async () => {
+    await open();
+    await screen.findByText("ファイルツリー");
+    for (const heading of [
+      "どこでも",
+      "ブラウザ",
+      "ピッカー、ダイアログ",
+      "入力欄",
+    ])
+      expect(screen.getByText(heading)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/pageHost|\(global\)/u);
+  });
+
+  it("records a pane's keys as it does a command's, for that line alone", async () => {
+    const harness = await open();
+    // Named by what it does, the line under it.
+    await screen.findByText("ペーンのズームを切り替える");
+    expect(screen.getByText(":pane zoom")).toBeInTheDocument();
+    recordAfterPrefix(recorder("ペーンのズームを切り替える"), {
+      key: "9",
+      code: "Digit9",
+    });
+    await waitFor(() => {
+      expect(harness.saves.at(-1)?.keybindings).toEqual([
+        { keys: "<D-q>z", in: ["global"], command: "", args: [] },
+        { keys: "<D-q>9", in: ["global"], command: "pane", args: ["zoom"] },
+      ]);
+    });
+  });
+
+  it("takes the first key where one is all there can be, Return too", async () => {
+    const harness = await open();
+    await screen.findByText("ピッカー、ダイアログ");
+    const button = recorder("次の項目へ");
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
+    await waitFor(() => {
+      expect(harness.saves.at(-1)?.keybindings.at(-1)).toEqual({
+        keys: "<CR>",
+        in: ["picker"],
+        command: "picker:down",
+        args: [],
+      });
+    });
+    expect(screen.getByText(/に割り当てられていました/u)).toHaveTextContent(
+      "選んで決定",
+    );
   });
 
   it("shows the character the key produces", async () => {
@@ -173,6 +247,21 @@ describe("the keyboard screen", () => {
     });
   });
 
+  it("says it of a pane's key too", async () => {
+    const harness = await open();
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
+    recordAfterPrefix(recorder("次のタブ、またはサイドバーの次の行"), {
+      key: "z",
+      code: "KeyZ",
+    });
+    expect(
+      await screen.findByText(/に割り当てられていました/u),
+    ).toHaveTextContent("「ペーンのズームを切り替える」");
+    await waitFor(() => {
+      expect(savedFor(harness, "<D-q>z")).toBe("next_tab");
+    });
+  });
+
   it("ignores a modifier pressed on its own while recording", async () => {
     // The same rule main's layer follows: `Shift` is not a key.
     const harness = await open();
@@ -188,6 +277,20 @@ describe("the keyboard screen", () => {
     expect(button).toHaveTextContent("キーを押して Return…");
   });
 
+  it("tells main while it records, whose layer would else take the prefix", async () => {
+    const harness = await open();
+    await screen.findByText("次のタブ、またはサイドバーの次の行");
+    const button = recorder("次のタブ、またはサイドバーの次の行");
+    fireEvent.click(button);
+    expect(harness.recordings).toEqual([true]);
+    fireEvent.keyDown(button, { key: "x", code: "KeyX" });
+    fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
+    expect(harness.recordings).toEqual([true, false]);
+    fireEvent.click(button);
+    fireEvent.blur(button);
+    expect(harness.recordings).toEqual([true, false, true, false]);
+  });
+
   it("abandons a recording on Escape, saving nothing", async () => {
     const harness = await open();
     await screen.findByText("次のタブ、またはサイドバーの次の行");
@@ -201,11 +304,7 @@ describe("the keyboard screen", () => {
   it("unbinds a shipped key by an entry that removes it, never as an absence", async () => {
     const harness = await open();
     await screen.findByText("ワークスペースを追加…");
-    fireEvent.click(
-      screen.getAllByText("割り当て解除", { selector: "button" })[
-        COMMANDS.findIndex((command) => command.id === "add_workspace")
-      ],
-    );
+    fireEvent.click(besideRecorder("ワークスペースを追加…", "割り当て解除"));
     await waitFor(() => {
       expect(savedFor(harness, "<D-q>f")).toBe("");
     });
@@ -218,11 +317,7 @@ describe("the keyboard screen", () => {
     ]);
     await screen.findByText("ワークスペースを追加…");
     expect(recorder("ワークスペースを追加…")).toHaveTextContent("g");
-    fireEvent.click(
-      screen.getAllByText("リセット", { selector: "button" })[
-        COMMANDS.findIndex((command) => command.id === "add_workspace")
-      ],
-    );
+    fireEvent.click(besideRecorder("ワークスペースを追加…", "リセット"));
     await waitFor(() => {
       expect(harness.saves.length).toBeGreaterThan(0);
     });

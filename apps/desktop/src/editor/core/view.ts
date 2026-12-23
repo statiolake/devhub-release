@@ -1,6 +1,6 @@
 /**
  * What the engine asks of a window on screen (`docs/editor.md` "The view:
- * Monaco"). Frozen by F5.
+ * Monaco").
  *
  * The engine works on model positions only. Wrapping, folding and layout
  * are the view's, and everything that depends on them goes through `View`:
@@ -8,14 +8,14 @@
  * with curswant, which is a pixel x (`xOf`, `positionAtX`), so a vertical
  * move does not drift through narrow and wide glyphs.
  *
- * `MonacoView` (F7) implements it over Monaco's ViewModel; `FakeView`
- * (`testing/fakeView.ts`) is monospace with a fixed wrap width for vitest.
+ * `MonacoView` implements it over Monaco's ViewModel; `FakeView`
+ * (`fakeView.testKit.ts`) is monospace with a fixed wrap width for vitest.
  */
 
 import type { CursorPlaces, CursorSet, Mode, Pos, Range } from "./types";
 
 /** A position in view coordinates: a view line (a screen row) and a column on it. */
-export interface ViewPos {
+export interface RowPos {
   /** 1-based, counting screen rows after wrapping and folding. */
   readonly viewLine: number;
   /**
@@ -28,8 +28,8 @@ export interface ViewPos {
 /** Display geometry of one window. Lines here are VIEW lines (after wrapping and folding). */
 export interface View {
   /** The view position showing a model position (a position in a fold: the fold's row). */
-  modelToView(p: Pos): ViewPos;
-  viewToModel(p: ViewPos): Pos;
+  modelToView(p: Pos): RowPos;
+  viewToModel(p: RowPos): Pos;
   viewLineCount(): number;
   /** The model range a view line shows (one screen row of a wrapped line, end exclusive). */
   viewLineRange(viewLine: number): Range;
@@ -58,6 +58,41 @@ export interface View {
    */
   positionAtX(viewLine: number, x: number): Pos;
 }
+
+/** The view line a cursor's head is on. */
+export function rowOf(
+  view: Pick<View, "modelToView">,
+  cursor: { readonly head: Pos },
+): number {
+  return view.modelToView(cursor.head).viewLine;
+}
+
+/**
+ * The rows the cursor keeps to in a window that shows `first`..`last` of
+ * `total` rows: `margin` rows (`editor.scroll_off`, at most half the window)
+ * from either edge, but up to the file's first and last row where they are on
+ * screen. One rule for a scroll that takes the cursor along
+ * (`actions/scroll.ts`), for `H` `M` `L` (`motions/display.ts`) and for a
+ * reveal that scrolls to the cursor (`WindowView.reveal`): did they differ,
+ * the reveal would undo the scroll, or scroll after the jump.
+ */
+export function cursorRows(
+  shown: { readonly first: number; readonly last: number },
+  total: number,
+  scrollOff: number,
+): { readonly from: number; readonly to: number; readonly margin: number } {
+  const { first, last } = shown;
+  const half = Math.floor((last - first) / 2);
+  const margin = Math.max(0, Math.min(scrollOff, half));
+  return {
+    from: first === 1 ? 1 : first + margin,
+    to: last === total ? total : last - margin,
+    margin,
+  };
+}
+
+/** The lines a place opened has on each side to be comfortably in view (`WindowView.reveal`). */
+export const PLACE_LINES = 5;
 
 /** One fold: a stretch of lines the window can show as its first line alone. */
 export interface FoldRegion {
@@ -108,6 +143,9 @@ export interface InsertPrimitives {
   cursors(): CursorPlaces;
 }
 
+/** How a position comes into view (`WindowView.reveal`). */
+export type Reveal = "minimal" | "place" | "centerIfOutside";
+
 /** A window on screen: its geometry and what the engine tells it to do. */
 export interface WindowView extends View {
   /**
@@ -119,10 +157,19 @@ export interface WindowView extends View {
   showCursors(set: CursorSet, mode: Mode): void;
   setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
   scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void;
-  /** CTRL-E / CTRL-Y; CTRL-D / CTRL-F move by `visibleViewLines`. */
+  /** The first row on screen, `n` rows down (negative: up), to the file's last row at most. */
   scrollByViewLines(n: number): void;
-  reveal(pos: Pos, how: "minimal" | "centerIfOutside"): void;
+  /**
+   * Scroll `pos` into view. `"minimal"`: the person's own moves, by as little
+   * as it takes. `"place"`: a place opened from outside the text (a link, a
+   * search result, a definition): in the middle, as `zz`, unless it is in
+   * view with `PLACE_LINES` around it, when nothing scrolls.
+   * `"centerIfOutside"`: what a search line typed so far finds.
+   */
+  reveal(pos: Pos, how: Reveal): void;
   readonly insert: InsertPrimitives;
+  /** `insert` for keys the person did not type (`EngineCore.insert`): Monaco makes no typing stops of its own in them. */
+  readonly insertFed: InsertPrimitives;
   readonly folding: Folding;
   /** The IME switch: the input is editable only in insert and replace mode. */
   setInputEditable(editable: boolean): void;

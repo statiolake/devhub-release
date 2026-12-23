@@ -12,7 +12,7 @@ import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
 import { commentTokens, type FormatSettings } from "../textFormat";
 import { expandtab, tabstop } from "./indent";
-import { joinspaces, textwidth } from "./o4";
+import { joinspaces, textwidth } from "./textwidth";
 
 const flag = (setting: Parameters<typeof defineOption>[0]["setting"]) =>
   defineOption<boolean>({ setting });

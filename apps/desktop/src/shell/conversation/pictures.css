@@ -1,0 +1,207 @@
+/* Pictures: the lightbox, and the thumbnails that open it. */
+
+/* ------------------------------------------------------------- Lightbox */
+
+/* A drawing opened large, over the Agents page: the page dimmed behind,
+   the drawing fitted to the window, arriving the way a popover does. */
+.conversation-lightbox {
+  position: fixed;
+  inset: 0;
+  /* Nothing behind it scrolls while it is open: a wheel or a key at the
+     picture's edge stops there. */
+  overscroll-behavior: contain;
+  background: var(--scrim);
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-lightbox[data-leaving] {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .conversation-lightbox {
+  z-index: var(--z-sheet);
+}
+
+/* The whole window, the picture in its middle: what stands at the window's
+   edges (the close, the count) is placed in the box that arrives, so it is
+   where it will be from the first frame. */
+.conversation-lightbox-dialog {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  outline: none;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+.conversation-lightbox-close {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+}
+
+.conversation-lightbox-stage {
+  max-width: calc(100vw - 2 * var(--space-8));
+  max-height: calc(100vh - 2 * var(--space-8));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: var(--elevation-float);
+}
+
+.conversation-lightbox-stage img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - 2 * var(--space-8));
+  max-height: calc(100vh - 2 * var(--space-8));
+  padding: var(--space-4);
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+/* Where it is among the pictures it steps through (←/→): quiet, under it. */
+.conversation-lightbox-count {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+
+/* At its own size: as large as it is, scrolled to pan. */
+.conversation-lightbox-stage[data-actual] img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.conversation-lightbox-page {
+  width: min(1200px, calc(100vw - 2 * var(--space-8)));
+  height: calc(100vh - 2 * var(--space-8));
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-float);
+}
+
+.conversation-lightbox-slides {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.conversation-lightbox-slides img {
+  display: block;
+  width: min(
+    calc(100vw - 2 * var(--space-8)),
+    calc((100vh - 4 * var(--space-8)) * 16 / 9)
+  );
+  height: auto;
+  border-radius: var(--radius-medium);
+  box-shadow: var(--elevation-float);
+}
+
+.conversation-lightbox-slides .conversation-slides-bar {
+  color: var(--ink-on-strong);
+}
+
+/* ---------------------------------------------------------------- Images */
+
+/* Thumbnails in a row: on the person's message, and on the call of a tool
+   that gave images back (a screenshot), unfolded, since the picture is often
+   the result. Each stays its size, and opens in the lightbox. */
+.conversation-images {
+  display: flex;
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 var(--space-2);
+  gap: var(--space-2);
+}
+
+.conversation-image {
+  margin: 0;
+}
+
+.conversation-image-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  cursor: zoom-in;
+}
+
+/* A thumbnail is a tile of one size whatever the picture: its room is there
+   before the picture has been decoded (an image's size is not known until
+   then, and what comes after it would be pushed down), and the picture is
+   drawn in it at its own size or smaller, never enlarged. */
+.conversation-image-open > img {
+  display: block;
+  width: calc(6 * var(--space-8));
+  height: calc(4 * var(--space-8));
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  object-fit: scale-down;
+}
+
+/* A thumbnail's caption: under it, at its width, one or two lines. */
+.conversation-image-caption {
+  display: -webkit-box;
+  width: calc(6 * var(--space-8));
+  margin-top: var(--space-1);
+  overflow: hidden;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Images attached to the next message, over the field, each with its
+   Remove beside it (a small icon button; nothing lies over the picture). */
+.conversation-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  gap: var(--space-2);
+  list-style: none;
+}
+
+.conversation-attachment {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.conversation-attachment .conversation-image-open > img {
+  width: calc(3 * var(--space-8));
+  height: calc(2 * var(--space-8));
+}
+
+/* What is said of attached pictures the draft does not keep. */
+.conversation-attachments-note {
+  margin: 0 0 var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-image-missing {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--sunken);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}

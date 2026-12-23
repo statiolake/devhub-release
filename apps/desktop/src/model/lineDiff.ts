@@ -35,16 +35,7 @@ export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   const a = splitLines(oldText);
   const b = splitLines(newText);
   const out: MergedLine[] = [];
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
-  let tail = 0;
-  while (
-    tail < a.length - head &&
-    tail < b.length - head &&
-    a[a.length - 1 - tail] === b[b.length - 1 - tail]
-  ) {
-    tail += 1;
-  }
+  const { head, tail } = sharedEnds(a, b);
   for (let i = 0; i < head; i += 1) {
     out.push({ text: a[i] ?? "", kind: "same", old: i + 1, new: i + 1 });
   }
@@ -91,13 +82,98 @@ export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   return out;
 }
 
+/** How many lines two texts share at their head, and at their tail. */
+export function sharedEnds(
+  a: readonly string[],
+  b: readonly string[],
+): { readonly head: number; readonly tail: number } {
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  return { head, tail };
+}
+
+/** One stretch of lines that differs. */
+export interface LineChange {
+  /** Its first line on the new side; with no line there, the line it is under (0: above the first). */
+  readonly start: number;
+  /** How many lines it is on the new side; none: lines were only removed. */
+  readonly count: number;
+  /** The old side's lines. */
+  readonly was: readonly string[];
+}
+
+/** Lines added and removed past this many are one change, not a script of them: it is worked out as the person types. */
+const MOST_EDITS = 1_000;
+
+/** Where the lines `b` differ from the lines `a`, in order. */
+export function lineChanges(
+  a: readonly string[],
+  b: readonly string[],
+): LineChange[] {
+  const { head, tail } = sharedEnds(a, b);
+  const was = a.slice(head, a.length - tail);
+  const now = b.slice(head, b.length - tail);
+  if (was.length === 0 && now.length === 0) return [];
+  const change = (from: number, count: number, old: readonly string[]) => ({
+    start: count === 0 ? from : from + 1,
+    count,
+    was: old,
+  });
+  // One side has none of it: no script to look for.
+  const script =
+    was.length === 0 || now.length === 0
+      ? undefined
+      : editScript(was, now, MOST_EDITS);
+  if (script === undefined) return [change(head, now.length, was)];
+  const out: LineChange[] = [];
+  let at = head;
+  let count = 0;
+  let old: string[] = [];
+  const flush = () => {
+    if (count > 0 || old.length > 0) out.push(change(at, count, old));
+    at += count;
+    count = 0;
+    old = [];
+  };
+  for (const op of script) {
+    if (op.kind === "same") {
+      flush();
+      at += 1;
+    } else if (op.kind === "added") count += 1;
+    else old.push(was[op.a]!);
+  }
+  flush();
+  return out;
+}
+
 type Op =
   | { readonly kind: "same"; readonly a: number; readonly b: number }
   | { readonly kind: "removed"; readonly a: number }
   | { readonly kind: "added"; readonly b: number };
 
-/** Myers' O((N+M)D) shortest edit script from `a` to `b`, in order. */
-function editScript(a: readonly string[], b: readonly string[]): Op[] {
+/**
+ * Myers' O((N+M)D) shortest edit script from `a` to `b`, in order;
+ * nothing: it takes more than `most` lines added and removed.
+ */
+function editScript(a: readonly string[], b: readonly string[]): Op[];
+function editScript(
+  a: readonly string[],
+  b: readonly string[],
+  most: number,
+): Op[] | undefined;
+function editScript(
+  a: readonly string[],
+  b: readonly string[],
+  most = Infinity,
+): Op[] | undefined {
   const n = a.length;
   const m = b.length;
   const max = n + m;
@@ -106,7 +182,9 @@ function editScript(a: readonly string[], b: readonly string[]): Op[] {
   const trace: Int32Array[] = [];
   let found = n === 0 && m === 0;
   for (let d = 0; d <= max && !found; d += 1) {
-    trace.push(v.slice());
+    if (d > most) return undefined;
+    // What this round can read of the ones before: `k` from -d-1 to d+1.
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
     for (let k = -d; k <= d; k += 2) {
       let x =
         k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
@@ -131,11 +209,9 @@ function editScript(a: readonly string[], b: readonly string[]): Op[] {
   for (let d = trace.length - 1; d >= 0; d -= 1) {
     const before = trace[d]!;
     const k = x - y;
-    const down =
-      k === -d ||
-      (k !== d && before[offset + k - 1]! < before[offset + k + 1]!);
+    const down = k === -d || (k !== d && before[d + k]! < before[d + k + 2]!);
     const prevK = down ? k + 1 : k - 1;
-    const prevX = d === 0 ? 0 : before[offset + prevK]!;
+    const prevX = d === 0 ? 0 : before[d + 1 + prevK]!;
     const prevY = d === 0 ? 0 : prevX - prevK;
     while (x > prevX && y > prevY) {
       x -= 1;

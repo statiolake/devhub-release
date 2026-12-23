@@ -1,0 +1,58 @@
+/* ---- a command's question -------------------------------------------------- */
+
+/* The one float (`.mac-float`): only its place and its parts' layout are
+   here. */
+.devhub-editor-question {
+  position: absolute;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  transform: translateY(-100%);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-editor-question {
+  z-index: var(--z-pane-menu);
+}
+
+.devhub-editor-question-icon {
+  flex: none;
+  display: flex;
+  padding-top: 1px;
+  color: var(--accent);
+}
+
+.devhub-editor-question-body {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A command's question (`:s///c`): the quoted text is buffer text. */
+.devhub-editor-question-quoted {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  font-family: var(--devhub-editor-font);
+  white-space: pre;
+  border-radius: var(--radius-small);
+  background: var(--devhub-editor-incsearch);
+}
+
+.devhub-editor-question-answers {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding-left: var(--space-6);
+  font-size: var(--text-small);
+}
+
+.devhub-editor-question-answer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--secondary);
+}

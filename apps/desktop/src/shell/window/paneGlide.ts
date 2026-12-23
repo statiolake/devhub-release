@@ -5,7 +5,7 @@
  * The layout is final at the commit: every region, edge and handle is laid
  * at its resting rectangle, with the keys, before anything here runs. What
  * is drawn then starts from what was seen and ends on that layout, by the
- * planner's tracks (`grid/paneMotion.ts`, `grid/paneScene.ts`):
+ * planner's tracks (`paneMotion.ts`, `paneScene.ts`):
  *
  * - a pane kept: its page travels with its corner (a transform) inside a
  *   clip that goes from the rectangle it was seen in to its own box; where
@@ -29,50 +29,45 @@
  * what travels; nothing is laid out by it.
  */
 
+import type { WorkspaceId } from "../../model/ids";
 import { useLayoutEffect, useRef } from "react";
-import {
-  leaves,
-  pageOf,
-  renderings,
-  type WorkspaceLayout,
-} from "../../model/layoutTree";
+import { allPanes, type WorkspaceLayout } from "../../model/layoutShape";
+import { pageHeld } from "../../model/pageKinds";
+import { renderings } from "../../model/layoutRenderings";
 import {
   regionKey,
+  PANE_SEAM,
   treePanes,
-  type LayoutChild,
+  type PlacedChild,
   type LayoutInput,
 } from "../../model/windowLayout";
-import {
-  POINT_TO_POINT_CSS,
-  reducedMotion,
-  type Place,
-  type Rect,
-  type Track,
-  type Transition,
-} from "../grid/paneMotion";
+import type { Edges } from "../../model/geometry";
+import { POINT_TO_POINT, type DrawnPlace, type Transition } from "./paneMotion";
+import { reducedMotion } from "../reducedMotion";
 import {
   STEP_REPEAT_MS,
   changeBetween,
-  overlap,
   restingPlace,
   sceneTransition,
   uncoveredBy,
-  within,
+  liesWithin,
   glanceLeft,
   glancesArrived,
   type PaneScene,
   type PaneTops,
-} from "../grid/paneScene";
+} from "./paneScene";
 import { arrive } from "../motion";
 import { takeDropOrigin } from "./paneDropOrigin";
 
 interface Running {
   readonly transition: Transition<string>;
-  readonly animations: Animation[];
-  readonly ghosts: HTMLElement[];
+  /** How far into it the last frame drawn is, in milliseconds. */
+  readonly elapsed: () => number;
+  /** Everything at rest, now. */
+  readonly stop: () => void;
 }
 
-interface TreeState {
+interface GlidingTree {
   scene: PaneScene;
   /** Each pane's page on top, and how many it covers. */
   tops: PaneTops;
@@ -85,7 +80,7 @@ export function topsOf(layout: WorkspaceLayout): PaneTops {
   return new Map(
     tab === undefined
       ? []
-      : leaves({ tabs: [tab], active: 0 }).map((one) => [
+      : allPanes({ tabs: [tab], active: 0 }).map((one) => [
           one.id,
           (one.under ?? []).map((ref) => ref.id),
         ]),
@@ -101,7 +96,7 @@ interface PaneElements {
 
 function sceneOf(
   layout: WorkspaceLayout,
-  tree: LayoutChild,
+  tree: PlacedChild,
   input: LayoutInput,
 ): PaneScene {
   const tab = layout.tabs[layout.active];
@@ -115,7 +110,7 @@ function sceneOf(
 }
 
 function elementsOf(
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   layout: WorkspaceLayout,
   treeElement: HTMLElement,
   pane: string,
@@ -124,7 +119,7 @@ function elementsOf(
     [...treeElement.querySelectorAll<HTMLElement>(selector)].find(
       (one) => one.dataset["pane"] === pane,
     );
-  const node = leaves(layout).find((one) => one.id === pane);
+  const node = allPanes(layout).find((one) => one.id === pane);
   let page: HTMLElement | undefined = find(".pane-placeholder");
   if (
     node !== undefined &&
@@ -136,7 +131,7 @@ function elementsOf(
       kind: "page",
       workspaceId,
       of: node.of,
-      page: pageOf(node),
+      page: pageHeld(node),
       pane: node.id,
     });
     page = [
@@ -147,12 +142,6 @@ function elementsOf(
 }
 
 const px = (n: number) => `${String(Math.round(n * 100) / 100)}px`;
-
-function end(running: Running | undefined): void {
-  if (running === undefined) return;
-  for (const one of running.animations) one.cancel();
-  for (const ghost of running.ghosts) ghost.remove();
-}
 
 interface Inset {
   /** Top, right, bottom, left, in pixels. */
@@ -172,41 +161,73 @@ function insetOf(clip: string): Inset {
   return { sides: [top, right, bottom, left], round: match[2] ?? "0px" };
 }
 
+/** A clip on its way, in pixels. */
+interface Clip {
+  readonly element: HTMLElement;
+  readonly from: Inset;
+  readonly to: Inset;
+}
+
 /**
- * Clips `element` from one inset to another on `animation`'s clock and
- * curve, a frame at a time, and leaves it unclipped when the animation is
- * over or cancelled.
+ * Moves everything a transition moves, by one clock: once a frame, one
+ * eased progress is worked out and every animation and every clip is put
+ * there. The animations are paused, and never run by themselves: one that
+ * did would go on while the document's frames are late (the compositor's
+ * clock), and the clips, which only a frame can write, would not, so two
+ * panes with a shared edge would be drawn over each other. A late frame
+ * moves nothing, and the next one moves it all.
  *
- * Written to the element's style each frame, not animated: an animation
- * of `clip-path` beside one of transform or opacity stops DevHub's
- * Chromium (152) for good: the renderer's main thread never comes back,
- * seen on the first split (`docs/pane-motion.md`, "What is not transform
- * and opacity"). The clip moves nothing that is laid out.
+ * It starts at the first frame drawn, not at the commit: what a split makes
+ * is not taken out of the motion.
+ *
+ * A clip is written to the element's style, not animated: an animation of
+ * `clip-path` beside one of transform or opacity stops DevHub's Chromium
+ * (152) for good: the renderer's main thread never comes back, seen on the
+ * first split (`docs/pane-motion.md`, "What is not transform and opacity").
+ * The clip moves nothing that is laid out.
  */
-function clipWith(
-  element: HTMLElement,
-  animation: Animation,
-  from: Inset,
-  to: Inset,
-): void {
-  const frame = () => {
-    const progress = animation.effect?.getComputedTiming().progress;
-    if (
-      progress === null ||
-      progress === undefined ||
-      animation.playState === "finished" ||
-      animation.playState === "idle"
-    ) {
-      element.style.clipPath = "";
+export function runTogether(
+  transition: Transition<string>,
+  animations: readonly Animation[],
+  clips: readonly Clip[],
+  over: () => void,
+): { readonly elapsed: () => number; readonly stop: () => void } {
+  const { ms } = transition;
+  let elapsed = 0;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    for (const one of animations) one.cancel();
+    for (const { element } of clips) element.style.clipPath = "";
+    over();
+  };
+  const put = () => {
+    const progress = POINT_TO_POINT(elapsed / ms);
+    for (const one of animations) one.currentTime = progress * ms;
+    for (const { element, from, to } of clips) {
+      const sides = from.sides.map((side, index) =>
+        px(side + (to.sides[index]! - side) * progress),
+      );
+      element.style.clipPath = `inset(${sides.join(" ")} round ${to.round})`;
+    }
+  };
+  let start: number | undefined;
+  const frame = (now: number) => {
+    if (stopped) return;
+    start ??= now;
+    elapsed = Math.min(ms, now - start);
+    if (elapsed >= ms) {
+      stop();
       return;
     }
-    const sides = from.sides.map((side, index) =>
-      px(side + (to.sides[index]! - side) * progress),
-    );
-    element.style.clipPath = `inset(${sides.join(" ")} round ${to.round})`;
+    put();
     requestAnimationFrame(frame);
   };
-  frame();
+  for (const one of animations) one.pause();
+  put();
+  requestAnimationFrame(frame);
+  return { elapsed: () => elapsed, stop };
 }
 
 /**
@@ -219,29 +240,24 @@ function draw(
   ghosts: HTMLElement,
 ): Running {
   const animations: Animation[] = [];
+  const clipped: Clip[] = [];
   const made: HTMLElement[] = [];
-  const play = (
-    element: HTMLElement,
-    frames: Keyframe[],
-    track: Track<string>,
-  ) => {
-    // The clip is not given to the animation: see `clipWith`.
+  const play = (element: HTMLElement, frames: Keyframe[]) => {
+    // The clip is not given to the animation: see `runTogether`.
     const clips = frames.map((frame) => frame["clipPath"]);
     const rest = frames.map((frame) => {
       const { clipPath: _clip, ...others } = frame;
       return others;
     });
-    const animation = element.animate(rest, {
-      duration: track.ms,
-      easing: POINT_TO_POINT_CSS,
-    });
-    animations.push(animation);
+    // Linear: the curve is in where `runTogether` puts it.
+    animations.push(
+      element.animate(rest, { duration: transition.ms, easing: "linear" }),
+    );
     const [first, last] = [clips[0], clips.at(-1)];
     if (typeof first === "string" && typeof last === "string")
-      clipWith(element, animation, insetOf(first), insetOf(last));
-    return animation;
+      clipped.push({ element, from: insetOf(first), to: insetOf(last) });
   };
-  const ghost = (rect: Rect) => {
+  const ghost = (rect: Edges) => {
     const element = document.createElement("div");
     element.className = "pane-ghost";
     element.style.left = px(rect.left);
@@ -254,7 +270,7 @@ function draw(
   };
   const radius = (element: HTMLElement) =>
     getComputedStyle(element).borderTopLeftRadius || "0px";
-  const moved = (from: Place, to: Place) =>
+  const moved = (from: DrawnPlace, to: DrawnPlace) =>
     `translate(${px(from.x - to.x)}, ${px(from.y - to.y)})`;
   const keeps = [...transition.tracks.values()].filter(
     (one) => one.role === "keep",
@@ -265,14 +281,10 @@ function draw(
     if (track.role === "gone") {
       // Its card's ground, where it was; under a zoom it recedes and fades.
       const element = ghost(from.rect);
-      play(
-        element,
-        [
-          { transform: "none", opacity: from.opacity },
-          { transform: moved(to, from), opacity: to.opacity },
-        ],
-        track,
-      );
+      play(element, [
+        { transform: "none", opacity: from.opacity },
+        { transform: moved(to, from), opacity: to.opacity },
+      ]);
       continue;
     }
     const { page, edge, handle } = elements(track.key);
@@ -288,25 +300,21 @@ function draw(
         from.y === to.y &&
         from.opacity === to.opacity;
       if (still) continue;
-      if (!within(from.rect, to.rect)) {
+      if (!liesWithin(from.rect, to.rect)) {
         // Where it was larger: its ground, under the edge that travels.
         const under = ghost(from.rect);
         const round = page === undefined ? "0px" : radius(page);
-        play(
-          under,
-          [
-            { clipPath: `inset(0px round ${round})`, opacity: from.opacity },
-            {
-              clipPath: `inset(${px(Math.max(0, to.rect.top - from.rect.top))} ${px(
-                Math.max(0, from.rect.right - to.rect.right),
-              )} ${px(Math.max(0, from.rect.bottom - to.rect.bottom))} ${px(
-                Math.max(0, to.rect.left - from.rect.left),
-              )} round ${round})`,
-              opacity: 1,
-            },
-          ],
-          track,
-        );
+        play(under, [
+          { clipPath: `inset(0px round ${round})`, opacity: from.opacity },
+          {
+            clipPath: `inset(${px(Math.max(0, to.rect.top - from.rect.top))} ${px(
+              Math.max(0, from.rect.right - to.rect.right),
+            )} ${px(Math.max(0, from.rect.bottom - to.rect.bottom))} ${px(
+              Math.max(0, to.rect.left - from.rect.left),
+            )} round ${round})`,
+            opacity: 1,
+          },
+        ]);
       }
       if (page !== undefined) {
         const round = radius(page);
@@ -315,96 +323,69 @@ function draw(
         const left = from.rect.left - from.x;
         const right = width - (from.rect.right - from.x);
         const bottom = height - (from.rect.bottom - from.y);
-        play(
-          page,
-          [
-            {
-              transform: moved(from, to),
-              clipPath: `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)} round ${round})`,
-              opacity: from.opacity,
-            },
-            {
-              transform: "none",
-              clipPath: `inset(0px round ${round})`,
-              opacity: 1,
-            },
-          ],
-          track,
-        );
+        play(page, [
+          {
+            transform: moved(from, to),
+            clipPath: `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)} round ${round})`,
+            opacity: from.opacity,
+          },
+          {
+            transform: "none",
+            clipPath: `inset(0px round ${round})`,
+            opacity: 1,
+          },
+        ]);
       }
       if (edge !== undefined) {
         // Its own box: laid in the tree's coordinates, which its resting
         // style says, so the start is said from there.
         const dx = edge.offsetLeft - to.rect.left;
         const dy = edge.offsetTop - to.rect.top;
-        play(
-          edge,
-          [
-            {
-              left: px(from.rect.left + dx),
-              top: px(from.rect.top + dy),
-              width: px(from.rect.right - from.rect.left),
-              height: px(from.rect.bottom - from.rect.top),
-              opacity: from.opacity,
-            },
-            {
-              left: px(to.rect.left + dx),
-              top: px(to.rect.top + dy),
-              width: px(width),
-              height: px(height),
-              opacity: 1,
-            },
-          ],
-          track,
-        );
+        play(edge, [
+          {
+            left: px(from.rect.left + dx),
+            top: px(from.rect.top + dy),
+            width: px(from.rect.right - from.rect.left),
+            height: px(from.rect.bottom - from.rect.top),
+            opacity: from.opacity,
+          },
+          {
+            left: px(to.rect.left + dx),
+            top: px(to.rect.top + dy),
+            width: px(width),
+            height: px(height),
+            opacity: 1,
+          },
+        ]);
       }
       if (handle !== undefined)
-        play(
-          handle,
-          [
-            {
-              transform: `translate(${px(from.rect.right - to.rect.right)}, ${px(
-                from.rect.top - to.rect.top,
-              )})`,
-              opacity: from.opacity,
-            },
-            { transform: "none", opacity: 1 },
-          ],
-          track,
-        );
+        play(handle, [
+          {
+            transform: `translate(${px(from.rect.right - to.rect.right)}, ${px(
+              from.rect.top - to.rect.top,
+            )})`,
+            opacity: from.opacity,
+          },
+          { transform: "none", opacity: 1 },
+        ]);
       continue;
     }
     // New. Back from a zoom: from where it was sent, fading in.
     if (from.x !== to.x || from.y !== to.y || from.opacity !== to.opacity) {
       for (const element of [page, edge, handle])
         if (element !== undefined)
-          play(
-            element,
-            [
-              { transform: moved(from, to), opacity: from.opacity },
-              { transform: "none", opacity: 1 },
-            ],
-            track,
-          );
+          play(element, [
+            { transform: moved(from, to), opacity: from.opacity },
+            { transform: "none", opacity: 1 },
+          ]);
       continue;
     }
-    // Uncovered in place by the edge of the pane that was over its place.
-    let cover: Track<string> | undefined;
-    let most = 0;
-    for (const keep of keeps) {
-      const shared = overlap(keep.from.rect, to.rect);
-      if (shared > most) {
-        most = shared;
-        cover = keep;
-      }
-    }
-    const cut =
-      cover === undefined
-        ? undefined
-        : uncoveredBy(to.rect, {
-            from: cover.from.rect,
-            to: cover.to.rect,
-          });
+    // Uncovered in place by the edges of the panes that were over its place.
+    const cut = uncoveredBy(
+      to.rect,
+      keeps.map((keep) => ({ from: keep.from.rect, to: keep.to.rect })),
+      PANE_SEAM,
+    );
     if (page !== undefined) {
       const round = radius(page);
       play(
@@ -417,32 +398,40 @@ function draw(
               },
               { clipPath: `inset(0px round ${round})` },
             ],
-        track,
       );
     }
-    for (const element of [edge, handle])
-      if (element !== undefined)
-        play(element, [{ opacity: 0 }, { opacity: 1 }], track);
+    if (edge !== undefined) {
+      // Its ring is the page's: uncovered with it, never around what the
+      // panes that leave still cover.
+      const box = cut ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      play(edge, [
+        {
+          left: px(edge.offsetLeft + box.left),
+          top: px(edge.offsetTop + box.top),
+          width: px(Math.max(0, width - box.left - box.right)),
+          height: px(Math.max(0, height - box.top - box.bottom)),
+          opacity: 0,
+        },
+        {
+          left: px(edge.offsetLeft),
+          top: px(edge.offsetTop),
+          width: px(width),
+          height: px(height),
+          opacity: 1,
+        },
+      ]);
+    }
+    if (handle !== undefined) play(handle, [{ opacity: 0 }, { opacity: 1 }]);
   }
 
-  const running: Running = { transition, animations, ghosts: made };
-  // The ghosts go with the last track; an animation ended leaves the
-  // resting style, which is the layout.
-  const last = animations.reduce<Animation | undefined>(
-    (longest, one) =>
-      longest === undefined ||
-      Number(one.effect?.getTiming().duration ?? 0) >
-        Number(longest.effect?.getTiming().duration ?? 0)
-        ? one
-        : longest,
-    undefined,
-  );
-  if (last === undefined) for (const one of made) one.remove();
-  else
-    last.onfinish = () => {
+  return {
+    transition,
+    // The ghosts go with it; an animation cancelled leaves the resting
+    // style, which is the layout.
+    ...runTogether(transition, animations, clipped, () => {
       for (const one of made) one.remove();
-    };
-  return running;
+    }),
+  };
 }
 
 /**
@@ -451,11 +440,11 @@ function draw(
  * region in the document, where the grounds of what was are drawn.
  */
 export function usePaneMotion(
-  regions: readonly LayoutChild[],
+  regions: readonly PlacedChild[],
   input: LayoutInput | undefined,
   ghosts: { readonly current: HTMLElement | null },
 ): void {
-  const trees = useRef(new Map<string, TreeState>());
+  const trees = useRef(new Map<string, GlidingTree>());
   useLayoutEffect(() => {
     const seen = new Set<string>();
     const layer = ghosts.current;
@@ -514,21 +503,27 @@ export function usePaneMotion(
         typeof treeElement.animate !== "function" ||
         reducedMotion()
       ) {
-        end(running);
+        running?.stop();
         delete state.running;
         continue;
       }
-      // What is seen: where a motion still running has each pane now.
-      const shown = new Map<string, Place>();
+      // What is seen: where the last frame of a motion still running drew
+      // each pane.
+      const shown = new Map<string, DrawnPlace>();
       for (const [id, box] of before.panes) shown.set(id, restingPlace(box));
-      if (running !== undefined && !running.transition.done(now))
+      const drawn = running?.elapsed();
+      if (
+        running !== undefined &&
+        drawn !== undefined &&
+        drawn < running.transition.ms
+      )
         for (const [id, place] of running.transition.at(
-          now,
+          drawn,
           window.devicePixelRatio,
         ))
           if (running.transition.tracks.get(id)?.role !== "gone")
             shown.set(id, place);
-      // A pane just dropped is seen where its ghost was: it travels from
+      // A pane just dropped is seen where its drag was: it travels from
       // there (`paneDropOrigin.ts`). The others are as in any move.
       const dropped = takeDropOrigin(now);
       if (dropped !== undefined && after.panes.has(dropped.pane))
@@ -538,9 +533,8 @@ export function usePaneMotion(
           y: dropped.rect.top,
           opacity: 1,
         });
-      end(running);
+      running?.stop();
       const transition = sceneTransition({
-        now,
         change,
         shown,
         before,
@@ -555,7 +549,7 @@ export function usePaneMotion(
     }
     for (const [key, state] of trees.current)
       if (!seen.has(key)) {
-        end(state.running);
+        state.running?.stop();
         trees.current.delete(key);
       }
   }, [regions, input, ghosts]);

@@ -7,8 +7,5 @@
     "outDir": "../../out/test-shell-focus",
     "rootDir": "../../src"
   },
-  "include": [
-    "../../src/main/shell/shellWindow.ts",
-    "../../src/ipc/contract.ts"
-  ]
+  "include": ["../../src/main/shell/shellWindow.ts", "../../src/ipc/window.ts"]
 }

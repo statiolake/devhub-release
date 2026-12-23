@@ -3,6 +3,11 @@
  * its text copy and its back-pressure gate.
  */
 
+import type {
+  FeatureAnswer,
+  RequestAt,
+  RequestFeature,
+} from "../../model/languageRequests.js";
 import { Buffer } from "node:buffer";
 import { PassThrough } from "node:stream";
 
@@ -10,21 +15,21 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LspConnection } from "./connection.js";
 import {
-  answerOf,
+  exchange,
   featuresOf,
   featuresOfRegistration,
   triggersOf,
   triggersOfRegistration,
   pathsOf,
   pathToUri,
-  requestParams,
   snippetText,
   CLIENT_CAPABILITIES,
   diagnosticsOf,
+  type Asking,
   type SemanticLegend,
 } from "./convert.js";
 import { DocText } from "./docText.js";
-import { globRegex, section } from "./server.js";
+import { globOf } from "./glob.js";
 import { WriteGate } from "./writeGate.js";
 
 const identity = pathsOf(null);
@@ -42,37 +47,87 @@ const DR = {
   endColumn: 6,
 };
 
-function answer(
-  feature: Parameters<typeof answerOf>[0],
+/** A document at version 7, whose server answers `result`; what it is sent goes to `sent`. */
+function asking(result: unknown, given: Partial<Asking> = {}): Asking {
+  const text = new DocText("let name = 1;\nfoo bar\n");
+  return {
+    uri: "file:///a",
+    version: 7,
+    diagnostics: [],
+    paths: identity,
+    textIn: (range) => text.textIn(range),
+    wordAt: (pos) => text.wordAt(pos),
+    legend: () => undefined,
+    ask: () => Promise.resolve(result),
+    tokens: () => Promise.reject(new Error("the SemanticTokenStore's")),
+    ...given,
+  };
+}
+
+/** What is asked where the answer is what is looked at. */
+const AT = {
+  pos: { lineNumber: 1, column: 6 },
+  range: DR,
+  newName: "n",
+  tabSize: 2,
+  insertSpaces: true,
+  invoked: true,
+  server: "ra",
+  item: {},
+  command: { title: "", command: "c" },
+};
+
+/** `feature`'s answer when the server says `result`. */
+function answer<F extends RequestFeature>(
+  feature: F,
   result: unknown,
   paths = identity,
   legend?: SemanticLegend,
-) {
-  const text = new DocText("let name = 1;\nfoo bar\n");
-  return answerOf(
+): Promise<FeatureAnswer<F>> {
+  return exchange(
     feature,
-    result,
-    paths,
-    (range) => text.textIn(range),
-    (pos) => text.wordAt(pos),
-    { pos: { lineNumber: 1, column: 6 } },
-    legend,
+    AT as RequestAt<F>,
+    asking(result, { paths, legend: () => legend }),
   );
 }
 
-describe("semantic tokens (LS12)", () => {
+/** What the server is sent for `feature`: the method's parameters. */
+async function asked<F extends RequestFeature>(
+  feature: F,
+  at: RequestAt<F>,
+  diagnostics: readonly unknown[] = [],
+): Promise<unknown> {
+  let params: unknown;
+  // Null is an answer to every feature but an item to resolve.
+  await exchange(
+    feature,
+    at,
+    asking(null, {
+      diagnostics,
+      ask: (_, given) => {
+        params = given;
+        return Promise.resolve(feature === "completionResolve" ? given : null);
+      },
+    }),
+  );
+  return params;
+}
+
+describe("semantic tokens", () => {
   // The server's legend: `weird` is not DevHub's; `static` is a modifier it has.
   const legend: SemanticLegend = {
     tokenTypes: ["function", "weird", "variable"],
     tokenModifiers: ["declaration", "nope", "readonly"],
   };
-  it("are re-encoded in DevHub's legend, dropping what it lacks without moving the rest", () => {
+  it("are re-encoded in DevHub's legend, dropping what it lacks without moving the rest", async () => {
     // line 0: function@0 (declaration, nope), weird@5, variable@9 (readonly);
     // line 2: variable@4.
     const data = [
       0, 0, 4, 0, 0b011, 0, 5, 3, 1, 0, 0, 4, 2, 2, 0b100, 2, 4, 1, 2, 0,
     ];
-    expect(answer("semanticTokensRange", { data }, identity, legend)).toEqual({
+    expect(
+      await answer("semanticTokensRange", { data }, identity, legend),
+    ).toEqual({
       data: [
         // function: type 12 in DevHub's; declaration is bit 2.
         0,
@@ -121,32 +176,34 @@ describe("semantic tokens (LS12)", () => {
       }),
     ).toEqual(["semanticTokens", "semanticTokensRange"]);
   });
-  it("of the whole document are the store's, not a plain answer", () => {
-    expect(() =>
+  it("of the whole document are the store's, not a plain answer", async () => {
+    await expect(
       answer("semanticTokens", { data: [] }, identity, legend),
-    ).toThrow(/SemanticTokenStore/u);
+    ).rejects.toThrow(/SemanticTokenStore/u);
   });
-  it("are none for a null answer, and refused without a legend", () => {
-    expect(answer("semanticTokensRange", null, identity, legend)).toEqual({
-      data: [],
-    });
-    expect(() => answer("semanticTokensRange", { data: [] })).toThrow(
+  it("are none for a null answer, and refused without a legend", async () => {
+    expect(await answer("semanticTokensRange", null, identity, legend)).toEqual(
+      {
+        data: [],
+      },
+    );
+    await expect(answer("semanticTokensRange", { data: [] })).rejects.toThrow(
       /legend/u,
     );
-    expect(() =>
+    await expect(
       answer("semanticTokensRange", { data: [1, 2] }, identity, legend),
-    ).toThrow(/not LSP/u);
+    ).rejects.toThrow(/not LSP/u);
   });
 });
 
 describe("answers", () => {
-  it("are locations from a Location, a list and LocationLinks, mapped out of a container", () => {
+  it("are locations from a Location, a list and LocationLinks, mapped out of a container", async () => {
     const uri = pathToUri("/workspaces/proj/src/a.rs");
-    expect(answer("definition", { uri, range: R }, container)).toEqual([
+    expect(await answer("definition", { uri, range: R }, container)).toEqual([
       { file: { on: "machine", path: "/Users/me/proj/src/a.rs" }, range: DR },
     ]);
     expect(
-      answer(
+      await answer(
         "definition",
         [
           {
@@ -163,12 +220,12 @@ describe("answers", () => {
     ).toEqual([
       { file: { on: "toolchain", path: "/usr/lib/x.rs" }, range: DR },
     ]);
-    expect(answer("references", null)).toEqual([]);
+    expect(await answer("references", null)).toEqual([]);
   });
 
-  it("are hovers from MarkupContent, a MarkedString and a list of them", () => {
+  it("are hovers from MarkupContent, a MarkedString and a list of them", async () => {
     expect(
-      answer("hover", {
+      await answer("hover", {
         contents: { kind: "markdown", value: "**b**" },
         range: R,
       }),
@@ -177,19 +234,19 @@ describe("answers", () => {
       range: DR,
     });
     expect(
-      answer("hover", { contents: { kind: "plaintext", value: "a*b" } }),
+      await answer("hover", { contents: { kind: "plaintext", value: "a*b" } }),
     ).toEqual({
       markdown: "a\\*b",
     });
     expect(
-      answer("hover", {
+      await answer("hover", {
         contents: [{ language: "rust", value: "fn f()" }, "doc"],
       }),
     ).toEqual({ markdown: "```rust\nfn f()\n```\n\n---\n\ndoc" });
-    expect(answer("hover", null)).toBeNull();
+    expect(await answer("hover", null)).toBeNull();
   });
 
-  it("are completions from a list or a bare array, the text edit's text inserted, the item as sent kept", () => {
+  it("are completions from a list or a bare array, the text edit's text inserted, the item as sent kept", async () => {
     const push = {
       label: "push",
       kind: 2,
@@ -199,7 +256,7 @@ describe("answers", () => {
       sortText: "a",
     };
     expect(
-      answer("completion", {
+      await answer("completion", {
         isIncomplete: true,
         items: [push],
       }),
@@ -218,7 +275,9 @@ describe("answers", () => {
         },
       ],
     });
-    expect(answer("completion", [{ label: "x", insertText: "xx" }])).toEqual({
+    expect(
+      await answer("completion", [{ label: "x", insertText: "xx" }]),
+    ).toEqual({
       incomplete: false,
       items: [
         {
@@ -230,9 +289,9 @@ describe("answers", () => {
     });
   });
 
-  it("takes a snippet a server sends anyway as its plain text", () => {
+  it("takes a snippet a server sends anyway as its plain text", async () => {
     const [item] = (
-      answer("completion", [
+      await answer("completion", [
         {
           label: "push",
           insertTextFormat: 2,
@@ -240,31 +299,20 @@ describe("answers", () => {
         },
         // Plain text keeps its dollars.
         { label: "$x", insertText: "$x" },
-      ]) as { items: { insertText: string }[] }
+      ])
     ).items;
     expect(item.insertText).toBe("push(value)");
     expect(
-      (
-        answer("completion", [{ label: "$x", insertText: "$x" }]) as {
-          items: { insertText: string }[];
-        }
-      ).items[0].insertText,
+      (await answer("completion", [{ label: "$x", insertText: "$x" }])).items[0]
+        .insertText,
     ).toBe("$x");
   });
 
-  it("resolves an item: asked with the item as sent, answered as one item", () => {
+  it("resolves an item: asked with the item as sent, answered as one item", async () => {
     const sent = { label: "Vec", data: { id: 7 } };
     expect(
-      requestParams(
-        "completionResolve",
-        "file:///a",
-        { server: "ra", item: sent },
-        [],
-      ),
+      await asked("completionResolve", { server: "ra", item: sent }),
     ).toEqual(sent);
-    expect(() =>
-      requestParams("completionResolve", "file:///a", { server: "ra" }, []),
-    ).toThrow("completionResolve was asked without an item");
     const resolved = {
       ...sent,
       documentation: "A vector",
@@ -278,7 +326,7 @@ describe("answers", () => {
         },
       ],
     };
-    expect(answer("completionResolve", resolved)).toEqual({
+    expect(await answer("completionResolve", resolved)).toEqual({
       label: "Vec",
       documentation: "A vector",
       insertText: "Vec",
@@ -320,9 +368,9 @@ describe("answers", () => {
     });
   });
 
-  it("are symbols from DocumentSymbols and SymbolInformation", () => {
+  it("are symbols from DocumentSymbols and SymbolInformation", async () => {
     expect(
-      answer("documentSymbol", [
+      await answer("documentSymbol", [
         {
           name: "S",
           kind: 23,
@@ -357,16 +405,16 @@ describe("answers", () => {
       },
     ]);
     expect(
-      answer("documentSymbol", [
+      await answer("documentSymbol", [
         { name: "g", kind: 12, location: { uri: "file:///a", range: R } },
       ]),
     ).toEqual([{ name: "g", kind: "function", range: DR, selectionRange: DR }]);
   });
 
-  it("are code actions from Commands and CodeActions with edits", () => {
+  it("are code actions from Commands and CodeActions with edits", async () => {
     const uri = pathToUri("/workspaces/proj/a.rs");
     expect(
-      answer(
+      await answer(
         "codeAction",
         [
           { title: "Run", command: "run", arguments: [1] },
@@ -408,11 +456,11 @@ describe("answers", () => {
     ]);
   });
 
-  it("are a workspace edit's file operations, in order, with their options", () => {
+  it("are a workspace edit's file operations, in order, with their options", async () => {
     const a = pathToUri("/workspaces/proj/a.rs");
     const b = pathToUri("/workspaces/proj/b.rs");
     expect(
-      answer(
+      await answer(
         "rename",
         {
           documentChanges: [
@@ -454,13 +502,13 @@ describe("answers", () => {
         recursive: true,
       },
     ]);
-    expect(() =>
+    await expect(
       answer("rename", {
         documentChanges: [{ kind: "move", uri: "file:///a" }],
       }),
-    ).toThrow("a file operation that is not LSP's");
+    ).rejects.toThrow("a file operation that is not LSP's");
     expect(
-      answer("rename", {
+      await answer("rename", {
         changes: { [pathToUri("/a.rs")]: [{ range: R, newText: "y" }] },
       }),
     ).toEqual([
@@ -471,7 +519,7 @@ describe("answers", () => {
     ]);
   });
 
-  it("are prepareRename's placeholder, read from the text when the server gives a range or its default", () => {
+  it("are prepareRename's placeholder, read from the text when the server gives a range or its default", async () => {
     const first = {
       start: { line: 0, character: 4 },
       end: { line: 0, character: 8 },
@@ -482,25 +530,25 @@ describe("answers", () => {
       endLineNumber: 1,
       endColumn: 9,
     };
-    expect(answer("prepareRename", first)).toEqual({
+    expect(await answer("prepareRename", first)).toEqual({
       range,
       placeholder: "name",
     });
-    expect(answer("prepareRename", { range: first, placeholder: "n" })).toEqual(
-      {
-        range,
-        placeholder: "n",
-      },
-    );
-    expect(answer("prepareRename", { defaultBehavior: true })).toEqual({
+    expect(
+      await answer("prepareRename", { range: first, placeholder: "n" }),
+    ).toEqual({
+      range,
+      placeholder: "n",
+    });
+    expect(await answer("prepareRename", { defaultBehavior: true })).toEqual({
       range,
       placeholder: "name",
     });
   });
 
-  it("are signature help with the active parameter", () => {
+  it("are signature help with the active parameter", async () => {
     expect(
-      answer("signatureHelp", {
+      await answer("signatureHelp", {
         signatures: [
           {
             label: "f(a, b)",
@@ -528,24 +576,28 @@ describe("answers", () => {
   });
 });
 
+describe("a signature's parameter", () => {
+  it("is refused when its label is neither a text nor two offsets", async () => {
+    await expect(
+      answer("signatureHelp", {
+        signatures: [{ label: "f(a)", parameters: [{ label: 3 }] }],
+      }),
+    ).rejects.toThrow("a parameter whose label is not LSP's: 3");
+  });
+});
+
 describe("requests", () => {
-  it("take Monaco's positions to LSP's", () => {
+  it("take Monaco's positions to LSP's", async () => {
     expect(
-      requestParams(
-        "references",
-        "file:///a",
-        { pos: { lineNumber: 3, column: 1 } },
-        [],
-      ),
+      await asked("references", { pos: { lineNumber: 3, column: 1 } }),
     ).toEqual({
       textDocument: { uri: "file:///a" },
       position: { line: 2, character: 0 },
       context: { includeDeclaration: true },
     });
     expect(
-      requestParams(
+      await asked(
         "codeAction",
-        "file:///a",
         {
           range: {
             startLineNumber: 2,
@@ -574,7 +626,7 @@ describe("requests", () => {
     ).toEqual(["diagnostics", "hover", "rename"]);
   });
 
-  it("know a server's trigger characters, from its capabilities and a registration (LS10)", () => {
+  it("know a server's trigger characters, from its capabilities and a registration", () => {
     expect(
       triggersOf({ completionProvider: { triggerCharacters: [".", 1, ""] } }),
     ).toEqual({ completion: ["."] });
@@ -600,50 +652,35 @@ describe("requests", () => {
   });
 });
 
-describe("inline completions (CP1)", () => {
-  it("are asked with the version, how they were asked, and the buffer's indent", () => {
+describe("inline completions", () => {
+  it("are asked with the version, how they were asked, and the buffer's indent", async () => {
     const at = {
       pos: { lineNumber: 3, column: 5 },
       invoked: false,
       tabSize: 2,
       insertSpaces: true,
     };
-    expect(requestParams("inlineCompletion", "file:///a", at, [], 7)).toEqual({
+    expect(await asked("inlineCompletion", at)).toEqual({
       textDocument: { uri: "file:///a", version: 7 },
       position: { line: 2, character: 4 },
       context: { triggerKind: 2 },
       formattingOptions: { tabSize: 2, insertSpaces: true },
     });
     expect(
-      requestParams(
-        "inlineCompletion",
-        "file:///a",
-        { ...at, invoked: true },
-        [],
-        7,
-      ),
+      await asked("inlineCompletion", { ...at, invoked: true }),
     ).toMatchObject({ context: { triggerKind: 1 } });
-    expect(() =>
-      requestParams(
-        "inlineCompletion",
-        "file:///a",
-        { pos: at.pos, invoked: false },
-        [],
-        7,
-      ),
-    ).toThrow("inlineCompletion was asked without its indent options");
     expect([...featuresOf({ inlineCompletionProvider: {} })]).toContain(
       "inlineCompletion",
     );
   });
 
-  it("answer each item's text, range and command, and the item as sent", () => {
+  it("answer each item's text, range and command, and the item as sent", async () => {
     const item = {
       insertText: "42;",
       range: R,
       command: { title: "", command: "accepted", arguments: [{ id: 1 }] },
     };
-    expect(answer("inlineCompletion", { items: [item] })).toEqual({
+    expect(await answer("inlineCompletion", { items: [item] })).toEqual({
       items: [
         {
           insertText: "42;",
@@ -653,19 +690,19 @@ describe("inline completions (CP1)", () => {
         },
       ],
     });
-    expect(answer("inlineCompletion", [{ insertText: "x" }])).toEqual({
+    expect(await answer("inlineCompletion", [{ insertText: "x" }])).toEqual({
       items: [{ insertText: "x", source: { insertText: "x" } }],
     });
-    expect(answer("inlineCompletion", null)).toEqual({ items: [] });
+    expect(await answer("inlineCompletion", null)).toEqual({ items: [] });
     // A snippet, which DevHub asks for none of, is its plain text.
     expect(
-      answer("inlineCompletion", [
+      await answer("inlineCompletion", [
         { insertText: { kind: "snippet", value: "f(${1:x})$0" } },
       ]),
     ).toMatchObject({ items: [{ insertText: "f(x)" }] });
-    expect(() =>
+    await expect(
       answer("inlineCompletion", [{ insertText: { kind: "other" } }]),
-    ).toThrow("neither a string nor a snippet");
+    ).rejects.toThrow("neither a string nor a snippet");
   });
 });
 
@@ -712,6 +749,11 @@ describe("snippetText", () => {
     ["line\n\t${1:x}", "line\n\tx"],
   ])("%j is %j", (snippet, text) => {
     expect(snippetText(snippet)).toBe(text);
+  });
+
+  it("reads unclosed placeholders nested in each other once", () => {
+    const nested = "${1:".repeat(60);
+    expect(snippetText(nested)).toBe(nested);
   });
 });
 
@@ -777,17 +819,21 @@ describe("the pieces", () => {
     });
   });
 
-  it("answer workspace/configuration by section", () => {
-    const settings = { a: { b: { c: 1 } } };
-    expect(section(settings, "a.b")).toEqual({ c: 1 });
-    expect(section(settings, undefined)).toEqual(settings);
-    expect(section(settings, "x.y")).toBeNull();
-  });
-
   it("match LSP's globs", () => {
-    expect(globRegex("**/*.{rs,toml}").test("src/a/b.rs")).toBe(true);
-    expect(globRegex("**/*.{rs,toml}").test("Cargo.toml")).toBe(true);
-    expect(globRegex("*.rs").test("src/b.rs")).toBe(false);
+    expect(globOf("**/*.{rs,toml}").test("src/a/b.rs")).toBe(true);
+    expect(globOf("**/*.{rs,toml}").test("Cargo.toml")).toBe(true);
+    expect(globOf("*.rs").test("src/b.rs")).toBe(false);
+    // A comma outside braces is the name's own.
+    expect(globOf("**/a,b.rs").test("src/a,b.rs")).toBe(true);
+    expect(globOf("**/a,b.rs").test("src/a")).toBe(false);
+    expect(globOf("a}b").test("a}b")).toBe(true);
+    expect(globOf("a{b").test("a{b")).toBe(true);
+    expect(globOf("{a,b{c,d}}/?[!x-z].[jt]s").test("bd/1a.ts")).toBe(true);
+    expect(globOf("{a,b{c,d}}/?[!x-z].[jt]s").test("bd/1y.ts")).toBe(false);
+    expect(globOf("{a*,b}").test("ab")).toBe(true);
+    expect(globOf("{a*,b}").test("bb")).toBe(false);
+    expect(globOf("src/**").test("src/a/b")).toBe(true);
+    expect(globOf("**/a").test("xa")).toBe(false);
   });
 
   it("hold the servers' readers while the way out is full", () => {
@@ -802,5 +848,15 @@ describe("the pieces", () => {
     gate.drained();
     expect(resumed).toEqual([1, 2]);
     expect(gate.congested).toBe(false);
+  });
+});
+
+describe("a glob of many wildcards", () => {
+  it("is read in one pass over the path", () => {
+    const glob = globOf(`${"**/*a*".repeat(200)}b`);
+    const started = performance.now();
+    expect(glob.test("a/".repeat(2_000))).toBe(false);
+    // As a regular expression it would not end; in one pass it is well under.
+    expect(performance.now() - started).toBeLessThan(10_000);
   });
 });

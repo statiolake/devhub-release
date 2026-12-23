@@ -1,0 +1,60 @@
+/* A menu DevHub draws (`class="mac-float mac-menu"`, `role="menu"`): the
+   float, padded, with the one row (`.mac-list-row`, `role="menuitem"`),
+   groups parted by a soft divider (`<hr>`). A context menu is the system's
+   own and never this.
+
+   It is as wide as its rows say, up to the width a float grows to
+   (`--float-width`) and never wider than the box it is in; past that a
+   row's second line wraps. Given less height than its rows take, it
+   scrolls: no row is squeezed. */
+.mac-menu {
+  display: flex;
+  width: max-content;
+  max-width: min(100%, var(--float-width));
+  min-height: 0;
+  flex-direction: column;
+  padding: var(--space-1);
+  overflow-y: auto;
+}
+
+/* A menu that is a float of its own hangs from what opened it, and that
+   box (a button) says nothing of the room there is: the window does. */
+.mac-float.mac-menu {
+  max-width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
+}
+
+.mac-menu > * {
+  flex: none;
+}
+
+.mac-menu > .mac-list-row {
+  border-radius: var(--radius-small);
+}
+
+/* A menu row's second line says what the row does: a sentence, read
+   whole. It wraps where the menu is no wider, and the row grows by its
+   lines, keeping over and under them what a row of two lines has. */
+.mac-menu > .mac-list-row[data-lines="2"] {
+  padding-block: var(--space-1);
+}
+
+.mac-menu .mac-list-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A menu's heading (`CheckMenuIntro`): what its rows are of, on the
+   menu's left line, as its rows' glyph boxes. */
+.mac-menu-intro {
+  padding: var(--space-1) var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.mac-menu > hr {
+  width: 100%;
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: var(--hairline) solid var(--line-soft);
+}

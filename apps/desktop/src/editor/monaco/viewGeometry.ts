@@ -35,7 +35,7 @@
 
 import type { Pos, Range } from "../core/types";
 import { graphemeStart, nextGrapheme } from "../core/text";
-import type { View, ViewPos } from "../core/view";
+import type { View, RowPos } from "../core/view";
 import { monaco } from "./load";
 
 /** What this file reads of Monaco's ViewModel, and nothing more. */
@@ -118,7 +118,7 @@ export class ViewGeometry implements View {
     return range.endColumn === this.model.getLineMaxColumn(range.endLineNumber);
   }
 
-  modelToView(p: Pos): ViewPos {
+  modelToView(p: Pos): RowPos {
     // At a wrap point the position is the next row's start (Monaco's
     // default affinity), as `FakeView` has it.
     const viewLine =
@@ -129,7 +129,7 @@ export class ViewGeometry implements View {
     return { viewLine, column: p.column - range.startColumn + 1 };
   }
 
-  viewToModel(p: ViewPos): Pos {
+  viewToModel(p: RowPos): Pos {
     const range = this.viewLineRange(p.viewLine);
     return {
       lineNumber: range.startLineNumber,

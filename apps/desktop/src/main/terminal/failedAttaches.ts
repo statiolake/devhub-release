@@ -10,14 +10,15 @@
  * next failure puts it back.
  */
 
-import type { RuntimeId } from "../runtime/runtime.js";
+import { failureStack } from "../../model/failure.js";
+import type { MachineId } from "../../model/machineId.js";
 import { refusalSettled } from "./ports.js";
 
 export class FailedAttaches<Page> {
 	readonly #failed = new Map<
 		string,
 		{
-			readonly machine: RuntimeId;
+			readonly machine: MachineId;
 			readonly page: Page;
 			readonly serial: number;
 		}
@@ -28,7 +29,7 @@ export class FailedAttaches<Page> {
 	 * `surfaceKey`'s attach, from `page`, failed on `machine`. Returns which
 	 * failure this is, for `settled`.
 	 */
-	failed(surfaceKey: string, machine: RuntimeId, page: Page): number {
+	failed(surfaceKey: string, machine: MachineId, page: Page): number {
 		this.#serial += 1;
 		this.#failed.set(surfaceKey, { machine, page, serial: this.#serial });
 		return this.#serial;
@@ -48,7 +49,7 @@ export class FailedAttaches<Page> {
 
 	/** `machine` connected: the surfaces to tell, each with its page. */
 	connected(
-		machine: RuntimeId,
+		machine: MachineId,
 	): readonly { readonly surfaceKey: string; readonly page: Page }[] {
 		const due: { surfaceKey: string; page: Page }[] = [];
 		for (const [surfaceKey, surface] of this.#failed) {
@@ -88,7 +89,7 @@ export function reviveOnConnect<Page>(
 		readonly gone: (page: Page) => boolean;
 		readonly revive: (page: Page, surfaceKey: string) => void;
 	},
-): (machine: RuntimeId) => void {
+): (machine: MachineId) => void {
 	return (machine) => {
 		for (const { surfaceKey, page: each } of failed.connected(machine)) {
 			if (page.gone(each)) continue;
@@ -131,7 +132,7 @@ export function reviveWhenSettled<Page>(
 		.catch((error: unknown) => {
 			console.error(
 				`[devhub] asking terminal ${surfaceKey} to attach again failed`,
-				error,
+				failureStack(error),
 			);
 		});
 }
@@ -144,7 +145,7 @@ export function reviveWhenSettled<Page>(
 export function attachFailed<Page>(
 	failed: FailedAttaches<Page>,
 	surfaceKey: string,
-	machine: RuntimeId,
+	machine: MachineId,
 	sender: Page,
 	failure: unknown,
 	page: {

@@ -5,13 +5,14 @@
  * When a context's value changes, React looks through everything under the
  * provider for whoever reads it — every fiber of a long transcript, on every
  * app snapshot and every frame of a streaming conversation, which was a large
- * part of the Conversations page's frames (docs/process-model.md, phase 6c).
+ * part of a conversation's frames (docs/decisions/processes.md, record 3).
  * Here the context holds a store that is the same object for the provider's
  * life. The provider puts each new value in it as it draws, so what draws in
  * the same pass reads that value; once it is committed the store tells its
  * readers, and React draws again only those whose reading of it changed.
  */
 
+import { Listeners } from "../../model/listeners";
 import {
   createContext,
   useContext,
@@ -24,7 +25,7 @@ import {
 
 export class ValueStore<T> {
   #value: T;
-  readonly #listeners = new Set<() => void>();
+  readonly #listeners = new Listeners<() => void>();
 
   constructor(value: T) {
     this.#value = value;
@@ -39,12 +40,11 @@ export class ValueStore<T> {
 
   /** The value is committed: every reader compares what it reads. */
   publish(): void {
-    for (const listener of [...this.#listeners]) listener();
+    this.#listeners.tell();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    return this.#listeners.add(listener);
   };
 }
 

@@ -1,13 +1,12 @@
 /**
- * The GUI keys (`docs/editor.md` "GUI keys the editor owns"). `y` is O1's
- * and `write` the ex command F10/E3 provides: stand-ins under their ids.
+ * The GUI keys (`docs/editor.md` "GUI keys the editor owns"). `y` and the ex
+ * command `write` are stand-ins under their ids.
  */
 
 import { describe, expect, it } from "vitest";
 import { defineEx, defineOperator } from "../registry";
 import { targetText } from "../targets";
-import { vimWithVimKeys as harness } from "../testing/vimKeys";
-import type { Platform } from "../../../model/keyNotation";
+import { vimWithVimKeys as harness } from "../vimKeys.testKit";
 
 const yank = defineOperator({
   id: "yank",
@@ -26,7 +25,7 @@ const write = defineEx({
   name: "write",
   title: "write",
   english: "test",
-  abbrev: "w",
+  abbreviation: "w",
   bang: true,
   run(ctx) {
     written.push(
@@ -37,10 +36,8 @@ const write = defineEx({
   },
 });
 
-const vim = (
-  text: string,
-  options: { clipboard?: string; platform?: Platform } = {},
-) => harness(text, { entries: [yank, write], ...options });
+const vim = (text: string, options: Parameters<typeof harness>[1] = {}) =>
+  harness(text, { entries: [yank, write], ...options });
 
 describe("<D-v>", () => {
   it("pastes before the cursor in normal mode, as one undo step", () => {
@@ -189,6 +186,16 @@ describe("<D-x>", () => {
     expect(v.clipboard).toBe("b\n");
     expect(v.register('"')).toBeUndefined();
     expect(v.register("1")).toBeUndefined();
+  });
+
+  it("cuts, whatever the person has `d` for", () => {
+    const bindings = (["normal", "visual"] as const).map((mode) => ({
+      keys: "d",
+      in: mode,
+      command: "motion:right",
+    }));
+    vim("a\n|b\nc", { bindings }).keys("<D-x>").is("a\n|c");
+    vim("a[bc]d", { bindings }).keys("<D-x>").is("a|d");
   });
 
   it("cuts the selection in visual mode, leaving it", () => {

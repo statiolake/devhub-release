@@ -19,7 +19,7 @@ await build({
       name: "devhub-side-test-entry",
       // The config file's `input` names every page; this test builds one.
       config(config) {
-        config.build.rollupOptions.input = {
+        config.build.rolldownOptions.input = {
           side: fileURLToPath(new URL("./page.html", import.meta.url)),
         };
         config.build.outDir = fileURLToPath(

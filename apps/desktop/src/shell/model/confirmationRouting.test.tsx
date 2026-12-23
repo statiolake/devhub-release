@@ -21,11 +21,15 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { EMPTY_BOARD } from "../../ipc/contract";
+import { EMPTY_BOARD, GITHUB_IDLE } from "../../ipc/orchestratorBoard";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { AppIntent, AppOutcome, AppSnapshot } from "../../ipc/appShell";
+import type {
+  AppIntentWire,
+  AppOutcomeWire,
+  AppSnapshotWire,
+} from "../../ipc/appShell";
 import { reportUnhandled, subscribeToUnhandled } from "../failure";
 import { raiseUnlessReported } from "./documentModel";
 import { shellBridge } from "../window/bridge";
@@ -37,7 +41,8 @@ import {
   ON_SCRATCH,
   SCRATCH_ID,
   scratchWorkspace,
-} from "../components/sidebar/scratchFixture";
+} from "../components/sidebar/scratch.fixture";
+import { stands } from "../state.fixture";
 
 const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
 const CONFIRMATION_ID = "0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e";
@@ -46,52 +51,42 @@ const SNAPSHOT = {
   schemaVersion: 1,
   revision: 1,
   readiness: "ready",
-  editorHost: { status: "ready", host: "local" },
-  layout: { kind: "unavailable" },
   selection: { context: ON_SCRATCH },
   sidebar: { width: 240, collapsed: false },
   smartButtons: {},
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
 const CONFIRMATION_REQUIRED = {
   kind: "confirmation_required",
   confirmationId: CONFIRMATION_ID,
-  purpose: { kind: "agent_stop", agentId: AGENT_ID, terminal: false },
+  purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
   snapshot: SNAPSHOT,
-} as unknown as AppOutcome;
+} as unknown as AppOutcomeWire;
 
 /** Everything a page's model client subscribes to, answering with nothing. */
-function bridge(dispatch: () => Promise<AppOutcome>) {
+function bridge(dispatch: () => Promise<AppOutcomeWire>) {
   return {
-    getSnapshot: async () => SNAPSHOT,
-    replay: async () => ({ cursor: 0, events: [], snapshot: SNAPSHOT }),
-    onSnapshot: () => () => undefined,
+    onSnapshot: stands(SNAPSHOT),
     dispatch,
-    getAppearance: async () => ({ sequence: 1 }),
-    onAppearance: () => () => undefined,
-    getWindowTitle: async () => "DevHub",
+    onAppearance: stands({}),
     onWindowTitle: () => () => undefined,
-    getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-    getOrchestratorBoard: async () => EMPTY_BOARD,
-    onOrchestratorBoard: () => () => undefined,
-    onRepositoryStatus: () => () => undefined,
-    getUsageLimits: async () => ({ clis: [] }),
-    onUsageLimits: () => () => undefined,
-    getAgentProfiles: async () => ({
-      sequence: 1,
+    onOrchestratorBoard: stands(EMPTY_BOARD),
+    onGitHubStatus: stands(GITHUB_IDLE),
+    onRepositoryStatus: stands({ workspaces: [] }),
+    onUsageLimits: stands({ clis: [] }),
+    onAgentProfiles: stands({
       availability: "available",
       profiles: [],
     }),
-    onAgentProfiles: () => () => undefined,
-    agentActions: async () => [],
-    onAgentActions: () => () => undefined,
+    onAgentActions: stands([]),
     onWorkspacePicker: () => () => undefined,
     onTheme: () => () => undefined,
-    onMenuCommand: () => () => undefined,
+    onFocusSidebar: () => () => undefined,
     onSidebarArea: () => () => undefined,
-    onChordArmed: () => () => undefined,
+    onPromptCaches: () => () => undefined,
+    onChordKeys: () => () => undefined,
     onModals: () => () => undefined,
     showTooltip: () => undefined,
     hideTooltip: () => undefined,
@@ -99,7 +94,6 @@ function bridge(dispatch: () => Promise<AppOutcome>) {
     openLink: async () => undefined,
     previewLayout: async () => undefined,
     focusSurface: async () => undefined,
-    openSettings: async () => undefined,
     chooseWorkspaceFolder: async () => undefined,
     writeClipboard: async () => undefined,
     closeModal: async () => undefined,
@@ -113,8 +107,8 @@ function bridge(dispatch: () => Promise<AppOutcome>) {
  * its controls is. Every page is asked through its own `dispatch`, because
  * that is the member every control in it reaches for.
  */
-function Raise({ dispatch }: { dispatch: (intent: AppIntent) => unknown }) {
-  void dispatch({ type: "stop_agent", agentId: AGENT_ID });
+function Raise({ dispatch }: { dispatch: (intent: AppIntentWire) => unknown }) {
+  void dispatch({ type: "request_close_agent", agentId: AGENT_ID });
   return null;
 }
 
@@ -197,7 +191,7 @@ describe("a question a dispatch came back with", () => {
         expect(openModal).toHaveBeenCalledWith({
           kind: "close-confirmation",
           confirmationId: CONFIRMATION_ID,
-          purpose: { kind: "agent_stop", agentId: AGENT_ID, terminal: false },
+          purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
         });
       });
     });

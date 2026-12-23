@@ -1,6 +1,6 @@
 /**
  * `@devhub/api/std/exec`: running a program with the Runtime's semantics in
- * the part's place (`docs/editor-extensions.md`, "The standard library").
+ * the part's place (`docs/extensions.md`, "The standard library").
  *
  * - **The place's login environment.** A `machine` or `toolchain` part's
  *   process is started by its host in that place's login environment (the
@@ -9,9 +9,16 @@
  * - **`resolveProgram`'s search.** A name is looked up on that environment's
  *   `PATH`, a name with a `/` is its own location, and a program that is not
  *   there is a `ProgramUnavailable` whose message is DevHub's sentence for a
- *   missing runtime (`runtimeUnavailableMessage` in DevHub's
+ *   missing runtime (`runtimeUnavailable` in DevHub's
  *   `ipc/settings.ts`), word for word.
  * - **Argv only**, never a shell string.
+ * - **Without the part's Node flags.** Node puts a part's `--permission` and
+ *   its grants into the `NODE_OPTIONS` of whatever the part starts, so a
+ *   program written in Node would be held to the part's own files, and one
+ *   on an older Node would not start at all. Here every program is started
+ *   without them, Node or not (`started`). It takes no right the part has not: a
+ *   part with `exec` can start any program, and only its own process is held
+ *   to its flags.
  * - **Line streams** (`lines`), **cancellation** (`signal`: an
  *   `AbortSignal`, or anything with its three members), and **a non-zero
  *   exit as an error** (`ExecError`, with the program's stderr).
@@ -29,6 +36,7 @@
  */
 
 import type { ExtensionContext } from "../../devhub.js";
+import { saidWhy } from "./saidWhy.js";
 
 /** How many searched directories the sentence names before it summarises (DevHub's `MAX_SEARCHED_DIRECTORIES`). */
 export const MAX_SEARCHED_DIRECTORIES = 12;
@@ -66,15 +74,29 @@ export type ProgramLookup =
   | { readonly kind: "path"; readonly directories: readonly string[] }
   | { readonly kind: "explicit"; readonly path: string };
 
-/** What a program name means in the part's place (DevHub's `SettingsResolvedRuntimeWire`). */
+/** Where a program was looked for, by name. */
+export type ProgramPlace =
+  | {
+      readonly kind: "machine";
+      /** The machine's name; absent on the one DevHub runs on. */
+      readonly machine?: string;
+    }
+  | {
+      readonly kind: "container";
+      /** The container's name, where the Workspace names it by one. */
+      readonly container?: string;
+      /** The machine it is on; absent on the one DevHub runs on. */
+      readonly machine?: string;
+    };
+
+/** What a program name means in the part's place, as a Runtime answers it. */
 export type ResolvedProgram =
   | { readonly kind: "absolute_path"; readonly value: string }
   | {
       readonly kind: "unavailable";
       readonly configured: string;
       readonly lookup: ProgramLookup;
-      /** The place, for a sentence: `""` on this Mac, `" on build-box"`. */
-      readonly where: string;
+      readonly place: ProgramPlace;
     };
 
 /** The program is not there: its message is DevHub's sentence for it. */
@@ -82,12 +104,12 @@ export class ProgramUnavailable extends Error {
   override readonly name = "ProgramUnavailable";
   readonly configured: string;
   readonly lookup: ProgramLookup;
-  readonly where: string;
+  readonly place: ProgramPlace;
   constructor(resolved: Extract<ResolvedProgram, { kind: "unavailable" }>) {
     super(unavailableSentence(resolved));
     this.configured = resolved.configured;
     this.lookup = resolved.lookup;
-    this.where = resolved.where;
+    this.place = resolved.place;
   }
 }
 
@@ -110,7 +132,7 @@ export class ExecError extends Error {
       ended.code !== null
         ? `exited with ${String(ended.code)}`
         : `was ended by ${ended.signal ?? "an unknown signal"}`;
-    const reason = lastLine(output.stderr);
+    const reason = saidWhy(output.stderr);
     super(
       `${argv[0] ?? "the program"}${where} ${how}${reason === "" ? "" : `: ${reason}`}`,
     );
@@ -126,8 +148,15 @@ export class ExecError extends Error {
 export class ExecCancelled extends Error {
   override readonly name = "ExecCancelled";
   readonly argv: readonly string[];
-  constructor(argv: readonly string[]) {
-    super(`${argv[0] ?? "the program"} was cancelled`);
+  /**
+   * `cause`, when there is one, is why its process group could not be
+   * signalled (anything but "no such group").
+   */
+  constructor(argv: readonly string[], cause?: unknown) {
+    super(
+      `${argv[0] ?? "the program"} was cancelled`,
+      cause === undefined ? undefined : { cause },
+    );
     this.argv = argv;
   }
 }
@@ -258,7 +287,7 @@ export async function resolveProgram(
     return { kind: "absolute_path", value: answer.path };
   if (answer.kind === "no-cwd") {
     throw new Error(
-      `std/exec: ${answer.cwd}${placeWhere(ctx)} is not a folder`,
+      `std/exec: ${answer.cwd}${placeSaid(placeOf(ctx))} is not a folder`,
     );
   }
   return unavailable(ctx, program, options.cwd, env);
@@ -266,11 +295,11 @@ export async function resolveProgram(
 
 // ---- the sentence ----------------------------------------------------------------------
 
-/** DevHub's `runtimeUnavailableMessage`, for the same facts. */
+/** The `message` of DevHub's `runtimeUnavailable`, for the same facts. */
 function unavailableSentence(
   resolved: Extract<ResolvedProgram, { kind: "unavailable" }>,
 ): string {
-  const where = resolved.where;
+  const where = placeSaid(resolved.place);
   if (resolved.lookup.kind === "explicit") {
     const path = resolved.lookup.path;
     const named =
@@ -337,6 +366,8 @@ interface ChildProcessModule {
 /** What this file reads of the global object in a part's Node. */
 interface Globals {
   readonly process?: {
+    /** There under `--permission` alone. */
+    readonly permission?: unknown;
     readonly env: Readonly<Record<string, string | undefined>>;
     kill(pid: number, signal: string): void;
   };
@@ -378,6 +409,49 @@ function environment(
   return merged;
 }
 
+/**
+ * `argv` as it is spawned: through `env`, which sets `NODE_OPTIONS` to what
+ * `env` has, or takes it out, after Node has added the part's flags to it
+ * (`spawn` adds them to any environment it is given). `env` keeps the
+ * process and every other variable. It reads a first word with a `=` as a
+ * variable, so such a program is started by a shell it starts. Without
+ * `--permission` nothing is added, and `argv` is spawned as it is.
+ */
+function started(
+  argv: readonly string[],
+  env: Readonly<Record<string, string>>,
+): [string, ...string[]] {
+  const [file = "", ...args] = argv;
+  if (nodeProcess().permission === undefined) return [file, ...args];
+  const own = env["NODE_OPTIONS"];
+  return [
+    "/usr/bin/env",
+    ...(own === undefined ? ["-u", "NODE_OPTIONS"] : [`NODE_OPTIONS=${own}`]),
+    ...(file.includes("=")
+      ? ["/bin/sh", "-c", 'exec "$@"', "env", file, ...args]
+      : [file, ...args]),
+  ];
+}
+
+/**
+ * What `spawn` would have said of a program `env` could not start: `env`
+ * exits 127 for one not there and 126 for one that cannot be run, with its
+ * reason, which names it. `undefined` for any other end: a program of its
+ * own that ended so because of another one says its own words.
+ */
+function envCouldNot(
+  file: string,
+  code: number | null,
+  stderr: string,
+): (Error & { readonly code: string }) | undefined {
+  if (code !== 126 && code !== 127) return undefined;
+  const why = /^(?:\/usr\/bin\/)?env: (.*)/u.exec(stderr)?.[1];
+  if (why?.includes(file) !== true) return undefined;
+  return Object.assign(new Error(why), {
+    code: code === 127 ? "ENOENT" : "EACCES",
+  });
+}
+
 // ---- running one -----------------------------------------------------------------------
 
 interface Running {
@@ -395,6 +469,7 @@ function start(
 ): Running {
   let child: Child | undefined;
   let killed = false;
+  let killFailure: unknown;
   let paused = false;
   const cancelled = () => killed;
   const killGroup = () => {
@@ -402,8 +477,14 @@ function start(
     if (child?.pid === undefined) return;
     try {
       nodeProcess().kill(-child.pid, "SIGKILL");
-    } catch {
-      // Not a swallow: the group is already gone, which is what this asks for.
+    } catch (error: unknown) {
+      // ESRCH: the group is already gone, which is what this asks for.
+      // Anything else (macOS says EPERM for a group of zombies only) is
+      // the cancellation's cause, and the program itself is killed.
+      if ((error as { readonly code?: unknown }).code !== "ESRCH") {
+        killFailure ??= error;
+        child.kill("SIGKILL");
+      }
     }
   };
   const ended = (async (): Promise<ExecOutput> => {
@@ -417,10 +498,11 @@ function start(
       signal?.removeEventListener("abort", abort);
       throw new ExecCancelled(argv);
     }
-    const [file, ...args] = argv as [string, ...string[]];
+    const file = argv[0] ?? "";
+    const [program, ...args] = started(argv, env);
     let spawned: Child;
     try {
-      spawned = spawn(file, args, {
+      spawned = spawn(program, args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         env,
         stdio: [
@@ -435,7 +517,7 @@ function start(
       // (ERR_ACCESS_DENIED), before there is a child.
       signal?.removeEventListener("abort", abort);
       throw new Error(
-        `std/exec: ${file}${placeWhere(ctx)} could not be started: ${error instanceof Error ? error.message : String(error)}`,
+        `std/exec: ${file}${placeSaid(placeOf(ctx))} could not be started: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
       );
     }
@@ -481,20 +563,27 @@ function start(
     if (onLine !== undefined && partial !== "") {
       onLine(withoutCarriageReturn(partial));
     }
-    if (killed) throw new ExecCancelled(argv);
+    if (killed) throw new ExecCancelled(argv, killFailure);
     if (outcome.kind === "error") {
       const code = outcome.error.code;
       if (code === "ENOENT" || code === "EACCES") {
         throw await notStarted(ctx, argv, options.cwd, env, outcome.error);
       }
       throw new Error(
-        `std/exec: ${file}${placeWhere(ctx)} could not be started: ${outcome.error.message}`,
+        `std/exec: ${file}${placeSaid(placeOf(ctx))} could not be started: ${outcome.error.message}`,
         { cause: outcome.error },
       );
     }
     const output = { stdout, stderr };
     if (outcome.code !== 0) {
-      throw new ExecError(argv, outcome, output, placeWhere(ctx));
+      const could =
+        nodeProcess().permission === undefined
+          ? undefined
+          : envCouldNot(file, outcome.code, stderr);
+      if (could !== undefined) {
+        throw await notStarted(ctx, argv, options.cwd, env, could);
+      }
+      throw new ExecError(argv, outcome, output, placeSaid(placeOf(ctx)));
     }
     return output;
   })();
@@ -532,15 +621,15 @@ async function notStarted(
   const answer = await probe(program, cwd, env);
   if (answer.kind === "no-cwd") {
     return new Error(
-      `std/exec: ${program} could not be started: ${answer.cwd}${placeWhere(ctx)} is not a folder`,
+      `std/exec: ${program} could not be started: ${answer.cwd}${placeSaid(placeOf(ctx))} is not a folder`,
       { cause: error },
     );
   }
   if (answer.kind === "found") {
     return new Error(
       error.code === "ENOENT"
-        ? `std/exec: ${answer.path}${placeWhere(ctx)} could not be started: the interpreter its first line names is not there`
-        : `std/exec: ${answer.path}${placeWhere(ctx)} could not be started: ${error.message}`,
+        ? `std/exec: ${answer.path}${placeSaid(placeOf(ctx))} could not be started: the interpreter its first line names is not there`
+        : `std/exec: ${answer.path}${placeSaid(placeOf(ctx))} could not be started: ${error.message}`,
       { cause: error },
     );
   }
@@ -597,7 +686,7 @@ function unavailable(
   cwd: string | undefined,
   env: Readonly<Record<string, string>>,
 ): Extract<ResolvedProgram, { kind: "unavailable" }> {
-  const where = placeWhere(ctx);
+  const place = placeOf(ctx);
   if (program.includes("/")) {
     const path =
       program.startsWith("/") || cwd === undefined
@@ -607,7 +696,7 @@ function unavailable(
       kind: "unavailable",
       configured: program,
       lookup: { kind: "explicit", path },
-      where,
+      place,
     };
   }
   return {
@@ -619,7 +708,7 @@ function unavailable(
         .split(":")
         .filter((directory) => directory.length > 0),
     },
-    where,
+    place,
   };
 }
 
@@ -659,28 +748,32 @@ function checkArgv(argv: readonly string[]): void {
   }
 }
 
-/**
- * Where the part's place is, for a sentence, as the Runtime's `where` says
- * it: `""` on this Mac, `" on build-box"`, `" in the container api on
- * build-box"` (a container named by its ref; otherwise unnamed).
- */
-function placeWhere(ctx: ExtensionContext): string {
+/** The part's place, by name. */
+function placeOf(ctx: ExtensionContext): ProgramPlace {
   const info = ctx.workspace?.info;
-  const on = info?.machine.kind === "ssh" ? ` on ${info.machine.host}` : "";
-  if (ctx.place.role !== "toolchain") return on;
-  const name = info?.container?.by === "name" ? ` ${info.container.name}` : "";
+  const on = info?.machine.kind === "ssh" ? { machine: info.machine.host } : {};
+  if (ctx.place.role !== "toolchain") return { kind: "machine", ...on };
+  return {
+    kind: "container",
+    ...(info?.container?.by === "name"
+      ? { container: info.container.name }
+      : {}),
+    ...on,
+  };
+}
+
+/**
+ * A place in a sentence, as DevHub's `machineWhere` says it: `""` on the
+ * machine DevHub runs on, `" on build-box"`, `" in the container api on
+ * build-box"`.
+ */
+function placeSaid(place: ProgramPlace): string {
+  const on = place.machine === undefined ? "" : ` on ${place.machine}`;
+  if (place.kind === "machine") return on;
+  const name = place.container === undefined ? "" : ` ${place.container}`;
   return ` in the container${name}${on}`;
 }
 
 function withoutCarriageReturn(line: string): string {
   return line.endsWith("\r") ? line.slice(0, -1) : line;
-}
-
-function lastLine(text: string): string {
-  const all = text.split("\n").map((line) => line.trim());
-  for (let index = all.length - 1; index >= 0; index--) {
-    const line = all[index];
-    if (line !== undefined && line !== "") return line;
-  }
-  return "";
 }

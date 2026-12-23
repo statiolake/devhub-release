@@ -1,554 +1,51 @@
 /**
- * Listing a CLI's earlier sessions, and reading one back as history.
- *
- * `claude-session-file.handwritten.jsonl` is HAND-WRITTEN, not a capture: a
- * session file in the shape Claude writes (one record per line, each naming
- * its parent), composed to hold every case the history has to get right — a
- * meta message, a tool call and its result, a rewound branch, a subagent's
- * line, a compaction with its summary, and an `ai-title`.
+ * Listing a CLI's earlier sessions, and looking into one.
  *
  * The listing scripts run for real, under `sh`, against files and a fake
  * `codex` made in a temporary directory.
  */
 
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { codexThreadFolders } from "./codex/sessionFiles.js";
+import { sessionId, type SessionId } from "../../../model/ids.js";
+import { claudeProjectName } from "./claude/sessionFiles.js";
+import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import {
-	chmod,
-	mkdir,
 	mkdtemp,
-	readdir,
-	readFile,
 	rm,
-	stat,
+	mkdir,
 	writeFile,
+	readFile,
+	chmod,
+	stat,
+	readdir,
 } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Runtime } from "../../runtime/runtime.js";
-import { RuntimeFileError } from "../../runtime/runtime.js";
-import { errorWire } from "../../../model/wire.js";
-import { agentProfileId } from "../../../model/domain.js";
 import {
-	claudeHistory,
-	claudeHistoryLines,
-	codexForkArgs,
-	codexStructuredArgs,
+	SESSION,
+	FIXTURE,
+	touch,
+	fakeRuntime,
+	CLAUDE,
+	CODEX,
+	drawnAs,
+	drawnAsSync,
+} from "./sessions.testKit.js";
+import {
 	listPastSessions,
-	parseCodexListing,
 	previewPastSession,
-	terminalSession,
-	codexPaneThread,
-	parsePaneRecords,
-	resumeArgs,
-	resumedSession,
-	withSession,
-	carryClaudeSession,
-	claudeProjectName,
-	claudeSessionPresent,
 	sessionPresent,
-	codexThreadFolders,
-	codexImportedThreads,
-	importedThreadIds,
 	placeSessions,
-	type RepositoryWorktrees,
-	type SessionProfile,
-	workflowEnds,
 } from "./resume.js";
-import { readFileSync } from "node:fs";
-import { ClaudeAdapter } from "./claude/adapter.js";
-import { SessionNotResumable } from "./failures.js";
-
-const FIXTURE = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"fixtures",
-	"claude-session-file.handwritten.jsonl",
-);
-const SESSION = "00000000-0000-4000-8000-00000000000a";
-
-describe("the one spelling of a resume", () => {
-	it("is the terminal mode's arguments, and reads back from the end of an argv", () => {
-		expect(resumeArgs("claude", "s1")).toEqual(["--resume", "s1"]);
-		expect(resumeArgs("codex", "t1")).toEqual(["resume", "t1"]);
-		expect(resumedSession("claude", ["--model", "x", "--resume", "s1"])).toBe(
-			"s1",
-		);
-		expect(resumedSession("codex", ["-c", "a=b", "resume", "t1"])).toBe("t1");
-		expect(resumedSession("claude", ["--model", "x"])).toBeUndefined();
-		expect(resumedSession("codex", ["--resume", "t1"])).toBeUndefined();
-		expect(resumedSession("cursor", ["--resume", "s1"])).toBeUndefined();
-	});
-
-	it("becomes thread/resume for Codex's app-server, which has no such argument", () => {
-		expect(codexStructuredArgs(["-c", "a=b", "resume", "t1"])).toEqual({
-			args: ["-c", "a=b", "app-server"],
-			resumeThreadId: "t1",
-			forkThreadId: undefined,
-		});
-		expect(codexStructuredArgs(["-c", "a=b"])).toEqual({
-			args: ["-c", "a=b", "app-server"],
-			resumeThreadId: undefined,
-			forkThreadId: undefined,
-		});
-	});
-
-	it("takes the thread out wherever it is, so options after it never leave app-server a TUI's prompt", () => {
-		const trust = ["-c", 'projects={"/r"={trust_level="trusted"}}'];
-		expect(
-			codexStructuredArgs(["-c", "a=b", "resume", "t1", ...trust]),
-		).toEqual({
-			args: ["-c", "a=b", ...trust, "app-server"],
-			resumeThreadId: "t1",
-			forkThreadId: undefined,
-		});
-		expect(codexStructuredArgs([...codexForkArgs("t1"), ...trust])).toEqual({
-			args: [...trust, "app-server"],
-			resumeThreadId: undefined,
-			forkThreadId: "t1",
-		});
-	});
-
-	it("refuses an argv app-server would not be the subcommand of, as DevHub's bug", () => {
-		expect(() => codexStructuredArgs(["resume", "t1", "fork", "t2"])).toThrow(
-			/^DevHub bug: .* picks 2 threads/u,
-		);
-		expect(() => codexStructuredArgs(["resume", "--last"])).toThrow(
-			/goes on with a thread by its id/u,
-		);
-		expect(() => codexStructuredArgs(["-c", "a=b", "exec"])).toThrow(
-			/^DevHub bug: .* has "exec" where only options belong/u,
-		);
-		expect(() => codexStructuredArgs(["--search", "-m", "x", "hi"])).toThrow(
-			/has "hi" where only options belong/u,
-		);
-	});
-
-	it("becomes thread/fork for Codex's app-server: fork <thread>, as `codex fork` spells it", () => {
-		expect(codexForkArgs("t1")).toEqual(["fork", "t1"]);
-		expect(() => codexForkArgs("--last")).toThrow(/not a thread to fork/u);
-		expect(codexStructuredArgs(["-c", "a=b", ...codexForkArgs("t1")])).toEqual({
-			args: ["-c", "a=b", "app-server"],
-			resumeThreadId: undefined,
-			forkThreadId: "t1",
-		});
-		// The fork going on with its own thread (a restart, a rewind) no
-		// longer forks: the fork's arguments give way to the resume.
-		expect(
-			withSession(
-				"codex",
-				["-c", "a=b", "fork", "t1"],
-				resumeArgs("codex", "t2"),
-			),
-		).toEqual(["-c", "a=b", "resume", "t2"]);
-	});
-});
-
-describe("the CLI's argv for a session", () => {
-	it("replaces every argument that picks a session, rather than adding to them", () => {
-		expect(
-			withSession(
-				"claude",
-				["--model", "x", "--resume", "old", "--verbose"],
-				["--resume", "new"],
-			),
-		).toEqual(["--model", "x", "--verbose", "--resume", "new"]);
-		expect(
-			withSession(
-				"claude",
-				[
-					"--continue",
-					"-r",
-					"a",
-					"--resume=b",
-					"--resume-session-at",
-					"m1",
-					"--resume-session-at=m2",
-					"--resume-drops-turn",
-					"-c",
-					"--model",
-					"x",
-				],
-				["--resume", "s", "--resume-session-at", "m3"],
-			),
-		).toEqual(["--model", "x", "--resume", "s", "--resume-session-at", "m3"]);
-		expect(
-			withSession("codex", ["-c", "a=b", "resume", "old"], ["resume", "new"]),
-		).toEqual(["-c", "a=b", "resume", "new"]);
-		expect(
-			withSession("codex", ["resume", "--last", "-m", "x"], ["resume", "t"]),
-		).toEqual(["-m", "x", "resume", "t"]);
-	});
-
-	it("starts a new session when nothing picks one", () => {
-		expect(
-			withSession("claude", ["--resume", "old", "--model", "x"], []),
-		).toEqual(["--model", "x"]);
-	});
-
-	it("is what a launch resuming a session runs, which reads its session back", () => {
-		const args = withSession(
-			"claude",
-			["--resume", "old"],
-			resumeArgs("claude", "new"),
-		);
-		expect(args).toEqual(["--resume", "new"]);
-		expect(resumedSession("claude", args)).toBe("new");
-	});
-});
-
-describe("a Claude session read back as history", () => {
-	it("is the chain from the last message back, across a compaction, without what nobody wrote", async () => {
-		const lines = claudeHistoryLines(SESSION, await readFile(FIXTURE, "utf8"));
-		const records = lines.map(
-			(line) =>
-				(JSON.parse(line) as { type: string; record: { uuid: string } }).record
-					.uuid,
-		);
-		// Not the meta caveat (u1), the rewound branch (u4, a4), the subagent
-		// (s1), the CLI's note to the model (t1) or the summary (u5); the
-		// boundary (c1) is the compaction, which is drawn.
-		expect(records).toEqual(["u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
-		expect(JSON.parse(lines[0]!)).toEqual({
-			type: "devhub_history",
-			record: {
-				type: "user",
-				uuid: "u2",
-				message: { role: "user", content: "List the files in src" },
-			},
-		});
-	});
-
-	it("goes up the file past a record Claude wrote twice under one uuid, across the compaction once", async () => {
-		// HAND-WRITTEN (claude-session-rewritten-uuid.handwritten.jsonl), in
-		// the shape of a long real session: an attachment written again under
-		// its uuid after a compaction, whose boundary names the first copy as
-		// its logical parent. Taking the second copy there closed a loop.
-		const lines = claudeHistoryLines(
-			SESSION,
-			await readFile(
-				join(
-					dirname(FIXTURE),
-					"claude-session-rewritten-uuid.handwritten.jsonl",
-				),
-				"utf8",
-			),
-		);
-		expect(
-			lines.map(
-				(line) =>
-					(JSON.parse(line) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "a1", "c1", "u6", "a6"]);
-	});
-
-	it("follows a parent written only after its child, as the CLI's own resume reads the file by uuid, rather than refusing the session", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
-		const lines = claudeHistoryLines(
-			SESSION,
-			[
-				line({ uuid: "u1", parentUuid: null }),
-				line({ uuid: "u3", parentUuid: "u2" }),
-				line({ uuid: "u2", parentUuid: "u1" }),
-				line({ uuid: "u4", parentUuid: "u3" }),
-			].join("\n"),
-		);
-		expect(
-			lines.map(
-				(each) =>
-					(JSON.parse(each) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "u2", "u3", "u4"]);
-	});
-
-	it("goes on across a compaction whose logical parent was written after it, under its summary, to the conversation above it in the file", async () => {
-		// HAND-WRITTEN (claude-session-logical-parent-after.handwritten.jsonl),
-		// in the link structure of real compacted sessions: the boundary's
-		// logicalParentUuid names a reminder the CLI wrote only after the
-		// summary, parented under it, so following it re-enters the chain after
-		// the compaction. What came before is the conversation standing above
-		// the boundary, a queued message of the person's included.
-		const lines = claudeHistoryLines(
-			SESSION,
-			await readFile(
-				join(
-					dirname(FIXTURE),
-					"claude-session-logical-parent-after.handwritten.jsonl",
-				),
-				"utf8",
-			),
-		).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
-		expect(
-			lines.map((each) => each.record["uuid"] ?? each.record["type"]),
-		).toEqual(["u1", "a1", "q1", "c1", "attachment", "u6", "a6"]);
-	});
-
-	it("goes on across a compaction whose logical parent is not in the file, to the conversation above it", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
-		const lines = claudeHistoryLines(
-			SESSION,
-			[
-				line({ uuid: "u1", parentUuid: null }),
-				line({ uuid: "u2", parentUuid: "u1" }),
-				JSON.stringify({
-					type: "system",
-					subtype: "compact_boundary",
-					uuid: "c1",
-					parentUuid: null,
-					logicalParentUuid: "gone",
-				}),
-				line({ uuid: "u3", parentUuid: "c1" }),
-			].join("\n"),
-		);
-		expect(
-			lines.map(
-				(each) =>
-					(JSON.parse(each) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "u2", "c1", "u3"]);
-	});
-
-	it("reads every record of a chain that loops back once, without a warning, rather than refusing the session", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
-		const lines = claudeHistoryLines(
-			SESSION,
-			[
-				line({ uuid: "u1", parentUuid: "u3" }),
-				line({ uuid: "u2", parentUuid: "u1" }),
-				line({ uuid: "u3", parentUuid: "u2" }),
-				line({ uuid: "u4", parentUuid: "u3" }),
-			].join("\n"),
-		).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
-		expect(lines.map((each) => each.record["uuid"])).toEqual([
-			"u1",
-			"u2",
-			"u3",
-			"u4",
-		]);
-	});
-
-	it("resumes a session too large to read back, saying its history is not drawn, rather than refusing it", async () => {
-		const runtime = {
-			...fakeRuntime("/home/testuser"),
-			readTextFile: () => Promise.resolve("x".repeat(33 * 1024 * 1024)),
-		} as Runtime;
-		const lines = await claudeHistory(runtime, CLAUDE, "/work/project", "big");
-		expect(lines.map((each) => JSON.parse(each) as unknown)).toEqual([
-			{
-				type: "devhub_history",
-				record: {
-					type: "system",
-					subtype: "informational",
-					level: "warning",
-					content:
-						"このセッションのファイルは DevHub が読み戻せる大きさ (32 MiB) を超えているため、これより前の会話はここに表示しません。CLI はすべて持っています。",
-				},
-			},
-		]);
-	});
-
-	it("is refused with the path when the session is not there", async () => {
-		const runtime = fakeRuntime("/home/testuser");
-		await expect(
-			claudeHistory(runtime, CLAUDE, "/work/project", "missing-session"),
-		).rejects.toThrow(
-			"/home/testuser/.claude/projects/-work-project/missing-session.jsonl",
-		);
-	});
-
-	it("reads past lines an unclean end left as NUL bytes or cut short, wherever they are, saying how many and logging their numbers", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
-		const warned: string[] = [];
-		const warn = vi
-			.spyOn(console, "warn")
-			.mockImplementation((said: string) => void warned.push(said));
-		try {
-			const lines = claudeHistoryLines(
-				SESSION,
-				[
-					line({ uuid: "u1", parentUuid: null }),
-					// A line cut short, and an unclean end's NUL padding, as the
-					// CLI appends after them when the session goes on.
-					line({ uuid: "u2", parentUuid: "u1" }).slice(0, 30),
-					"\0".repeat(844),
-					line({ uuid: "u3", parentUuid: "u1" }),
-					`{"type":"user","uuid":"u4","parentUuid":"u3","mes`,
-					"\0".repeat(3262),
-				].join("\n"),
-			).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
-			expect(lines.map((each) => each.record["uuid"])).toEqual([
-				undefined,
-				"u1",
-				"u3",
-			]);
-			expect(lines[0]!.record).toEqual({
-				type: "system",
-				subtype: "informational",
-				level: "warning",
-				content:
-					"このセッションのファイルのうち 4 行は壊れていて読めないため (異常終了で NUL バイトになった行や途中で切れた行)、読み飛ばしました。それ以外の会話はそのまま続けられます。",
-			});
-			expect(warned).toHaveLength(1);
-			expect(warned[0]).toContain(SESSION);
-			expect(warned[0]).toContain("line 2, 3, 5, 6 ");
-			expect(warned[0]).not.toContain("\0");
-			expect(warned[0]).not.toContain("u4");
-		} finally {
-			warn.mockRestore();
-		}
-	});
-
-	it("resumes a session whose file ends in NUL bytes, reading the history before them", async () => {
-		const text = `${await readFile(FIXTURE, "utf8")}${"\0".repeat(1024)}`;
-		const runtime = {
-			...fakeRuntime("/home/testuser"),
-			readTextFile: () => Promise.resolve(text),
-		} as Runtime;
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		try {
-			const lines = await claudeHistory(
-				runtime,
-				CLAUDE,
-				"/work/project",
-				SESSION,
-			);
-			expect(
-				lines.map(
-					(line) =>
-						(JSON.parse(line) as { record: { uuid?: string } }).record.uuid,
-				),
-			).toEqual([undefined, "u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
-			expect(warn).toHaveBeenCalledTimes(1);
-		} finally {
-			warn.mockRestore();
-		}
-	});
-});
-
-describe("a resumed session's workflows", () => {
-	const LAUNCH = JSON.stringify({
-		type: "user",
-		isSidechain: false,
-		message: {
-			role: "user",
-			content: [
-				{
-					tool_use_id: "toolu_01RKB39xUL6X9SrfrG4eqyvo",
-					type: "tool_result",
-					content: "Workflow launched in background. Task ID: w57qcsg2t",
-				},
-			],
-		},
-		toolUseResult: {
-			status: "async_launched",
-			taskId: "w57qcsg2t",
-			taskType: "local_workflow",
-			workflowName: "greet",
-			runId: "wf_108ca042-4f1",
-		},
-	});
-	const RECORD = readFileSync(
-		join(
-			dirname(fileURLToPath(import.meta.url)),
-			"fixtures",
-			"claude-workflow-record.capture.json",
-		),
-		"utf8",
-	);
-
-	it("end as the CLI recorded them, phases and agents and all", async () => {
-		const read: string[] = [];
-		const lines = await workflowEnds(
-			{
-				readTextFile: async (path: string) => {
-					read.push(path);
-					return RECORD;
-				},
-			},
-			"/p/session",
-			`${LAUNCH}\n`,
-		);
-		expect(read).toEqual(["/p/session/workflows/wf_108ca042-4f1.json"]);
-		const adapter = new ClaudeAdapter("boot");
-		adapter.received(
-			JSON.stringify({
-				type: "devhub_history",
-				record: {
-					type: "assistant",
-					message: {
-						id: "m",
-						role: "assistant",
-						content: [
-							{
-								type: "tool_use",
-								id: "toolu_01RKB39xUL6X9SrfrG4eqyvo",
-								name: "Workflow",
-								input: {},
-							},
-						],
-					},
-				},
-			}),
-		);
-		for (const line of lines) adapter.received(line);
-		const call = adapter.transcript.entries.find(
-			(each) => each.id === "tool:toolu_01RKB39xUL6X9SrfrG4eqyvo",
-		);
-		expect(call).toMatchObject({
-			workflow: {
-				name: "greet",
-				state: "completed",
-				tokens: 84620,
-				phases: [
-					{ index: 1, title: "Draft" },
-					{ index: 2, title: "Pick" },
-				],
-			},
-		});
-		expect(
-			call?.kind === "tool"
-				? call.workflow?.agents.map((each) => each.state)
-				: [],
-		).toEqual(["done", "done", "done"]);
-	});
-
-	it("are left as their calls drew them when the record is gone", async () => {
-		const lines = await workflowEnds(
-			{
-				readTextFile: async () => {
-					throw new RuntimeFileError(
-						"/p/session/workflows/wf_108ca042-4f1.json",
-						"ENOENT",
-					);
-				},
-			},
-			"/p/session",
-			`${LAUNCH}\n`,
-		);
-		expect(lines).toEqual([]);
-	});
-});
+import { Refusal } from "../../../model/refusal.js";
+import type { Runtime } from "../../runtime/runtime.js";
+import {
+	parseCodexListing,
+	importedThreadIds,
+	codexImportedThreads,
+} from "./codex/sessions.js";
+import type { SessionProfile, RepositoryWorktrees } from "./sessionReading.js";
+import { claudeSessionPresent, carryClaudeSession } from "./claude/sessions.js";
 
 describe("listing a Workspace's sessions", () => {
 	let dir: string;
@@ -608,6 +105,46 @@ describe("listing a Workspace's sessions", () => {
 				resumableHere: true,
 			},
 		]);
+	});
+
+	it("names a session by what a person first said: not by a task's end, however many come first, nor by a compaction's summary", async () => {
+		const project = join(dir, ".claude", "projects", "-work-told");
+		await mkdir(project, { recursive: true });
+		const user = (content: unknown, more = {}) =>
+			JSON.stringify({
+				type: "user",
+				uuid: "u",
+				message: { content },
+				...more,
+			});
+		const ended =
+			"<task-notification><task-id>t</task-id><status>completed</status></task-notification>";
+		await writeFile(
+			join(project, "s1.jsonl"),
+			[
+				user("The summary", { isCompactSummary: true }),
+				...Array.from({ length: 6 }, () => user(ended)),
+				user([{ type: "text", text: `<system-reminder>r${ended}` }]),
+				user([
+					{ type: "text", text: "Fix the build" },
+					{ type: "text", text: ended },
+				]),
+				user("And the tests"),
+			].join("\n"),
+		);
+		await writeFile(
+			join(project, "s2.jsonl"),
+			user(
+				"<command-message>review</command-message><command-name>/review</command-name><command-args>42</command-args>",
+			),
+		);
+		await touch(join(project, "s1.jsonl"), 2_000);
+		await touch(join(project, "s2.jsonl"), 1_000);
+		expect(
+			(await listPastSessions(fakeRuntime(dir), CLAUDE, "/work/told")).map(
+				({ title }) => title,
+			),
+		).toEqual([expect.stringMatching(/^Fix the build/u), "/review 42"]);
 	});
 
 	it("reads every project's sessions when asked for all of them, newest first across directories, and says which can go on here", async () => {
@@ -789,7 +326,7 @@ done
 	it("says what was being asked when the machine gives no answer at all", async () => {
 		const runtime = {
 			...fakeRuntime(dir),
-			exec: () => Promise.reject(new Error("terminal runtime timed out")),
+			exec: () => Promise.reject(new Refusal("terminal runtime timed out")),
 		} as Runtime;
 		expect(
 			await drawnAs(listPastSessions(runtime, CODEX, "/work/project")),
@@ -819,6 +356,23 @@ done
 				"の Claude のセッションを一覧できませんでした",
 			) as string,
 		});
+	});
+
+	it("leaves out a Codex thread whose id leads out of its folder, and lists the rest", () => {
+		const thread = (id: string) => ({
+			id,
+			preview: "hi",
+			name: null,
+			updatedAt: 1,
+			cwd: "/work/app",
+		});
+		const answer = {
+			id: 2,
+			result: { data: [thread("../elsewhere"), thread("t-1")] },
+		};
+		expect(
+			parseCodexListing(JSON.stringify(answer), "").map((one) => one.id),
+		).toEqual(["t-1"]);
 	});
 
 	it("says what Codex said when it refuses, or that it ended without answering", () => {
@@ -892,7 +446,12 @@ describe("a session's preview", () => {
 			].join("\n"),
 		);
 		expect(
-			await previewPastSession(fakeRuntime(dir), CODEX, "t-1", "/work/project"),
+			await previewPastSession(
+				fakeRuntime(dir),
+				CODEX,
+				sessionId("t-1"),
+				"/work/project",
+			),
 		).toEqual([
 			{ role: "person", text: "Fix the title" },
 			{ role: "agent", text: "Fixed." },
@@ -911,497 +470,70 @@ describe("a session's preview", () => {
 			) as string,
 		});
 	});
-
-	it("refuses an id that is not one, before asking the machine", async () => {
-		await expect(
-			previewPastSession(fakeRuntime(dir), CLAUDE, "../x", "/work/project"),
-		).rejects.toThrow(/not a session id/);
-	});
 });
 
-describe("the session of a terminal Agent", () => {
+describe("OpenCode's sessions, asked of its own commands", () => {
 	let dir: string;
-	const panes: ChildProcess[] = [];
+	let opencode: SessionProfile;
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-terminal-session-"));
-	});
-	afterEach(async () => {
-		for (const pane of panes.splice(0)) pane.kill("SIGKILL");
-		await rm(dir, { recursive: true, force: true });
-	});
-
-	/**
-	 * A pane running `command` under a shell that does not exec it, as a
-	 * profile's wrapper would: the CLI is a child of the pane's process, not
-	 * the process itself. Ready once the command has touched `ready`.
-	 */
-	async function pane(command: string): Promise<number> {
-		const ready = join(dir, `ready-${String(panes.length)}`);
-		const child = spawn("/bin/sh", ["-c", `${command}; :`], {
-			env: { ...process.env, READY: ready },
-			stdio: "ignore",
-		});
-		panes.push(child);
-		for (let tries = 0; ; tries += 1) {
-			try {
-				await readFile(ready);
-				return child.pid!;
-			} catch (error: unknown) {
-				if (tries > 200) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 25));
-			}
-		}
-	}
-
-	/** Until process `pid` runs `command`. */
-	async function commandIs(pid: number, command: string): Promise<void> {
-		for (let tries = 0; tries < 200; tries += 1) {
-			const name = await new Promise<string>((resolve) =>
-				execFile("ps", ["-o", "comm=", "-p", String(pid)], (_, out) =>
-					resolve(String(out).trim()),
-				),
-			);
-			if (name.split("/").pop() === command) return;
-			await new Promise((resolve) => setTimeout(resolve, 25));
-		}
-		throw new Error(`process ${String(pid)} never ran ${command}`);
-	}
-
-	/** Until a process under `pid` has exited and is not reaped. */
-	async function zombieUnder(pid: number): Promise<void> {
-		for (let tries = 0; tries < 200; tries += 1) {
-			const table = await new Promise<string>((resolve) =>
-				execFile(
-					"ps",
-					["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat="],
-					(_, out) => resolve(String(out)),
-				),
-			);
-			const rows = table
-				.split("\n")
-				.map((row) => row.trim().split(/\s+/))
-				.filter((row) => row.length === 3)
-				.map(([each, parent, stat]) => ({
-					pid: Number(each),
-					ppid: Number(parent),
-					stat: stat!,
-				}));
-			const under = new Set([pid]);
-			for (let grew = true; grew; ) {
-				grew = false;
-				for (const row of rows) {
-					if (under.has(row.ppid) && !under.has(row.pid)) {
-						under.add(row.pid);
-						grew = true;
-					}
-				}
-			}
-			if (rows.some((row) => under.has(row.pid) && row.stat.startsWith("Z")))
-				return;
-			await new Promise((resolve) => setTimeout(resolve, 25));
-		}
-		throw new Error(`no process under ${String(pid)} became a zombie`);
-	}
-
-	/**
-	 * A fake `claude` that keeps Claude's record of its process the way
-	 * 2.1.282 does: `<config>/sessions/<its pid>.json`, naming its session.
-	 */
-	async function fakeClaude(session: string): Promise<string> {
-		const script = join(dir, `claude-${session}`);
-		await writeFile(
-			script,
-			`#!/bin/sh
-mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
-printf '{"pid":%s,"sessionId":"%s","cwd":"/w","kind":"interactive"}' $$ "${session}" >"$CLAUDE_CONFIG_DIR/sessions/$$.json"
-: >"$READY"
-exec sleep 30
-`,
-		);
-		await chmod(script, 0o755);
-		return `CLAUDE_CONFIG_DIR='${join(dir, ".claude")}' '${script}'`;
-	}
-
-	/**
-	 * A fake `codex` that holds its rollouts open as the TUI does while it
-	 * writes a thread: one of the thread it is in — begun by its terminal
-	 * mode (`source: cli`) unless `source` says otherwise, its first line
-	 * `firstLine` when that is given (one Codex is writing this moment) — and,
-	 * when asked, a subagent's beside it. `zombie` leaves a child under it
-	 * that has exited and nobody reaps, as a command Codex ran can be for a
-	 * moment.
-	 */
-	async function fakeCodex(
-		thread: string,
-		subagent?: string,
-		options: {
-			readonly source?: unknown;
-			readonly firstLine?: string;
-			readonly zombie?: boolean;
-		} = {},
-	): Promise<string> {
-		const day = join(dir, ".codex", "sessions", "2026", "09", "26");
-		await mkdir(day, { recursive: true });
-		const rollout = (id: string, source: unknown, line?: string) => {
-			const path = join(day, `rollout-2026-09-26T10-00-00-${id}.jsonl`);
-			return writeFile(
-				path,
-				line ??
-					`${JSON.stringify({ type: "session_meta", payload: { id, source, cwd: "/w" } })}\n`,
-			).then(() => path);
+		dir = await mkdtemp(join(tmpdir(), "devhub-resume-opencode-"));
+		const command = join(dir, "opencode");
+		const kept = [
+			{ id: "ses_new", title: "Newer", updated: 2_000, directory: dir },
+			{ id: "ses_old", title: "Older", updated: 1_000, directory: dir },
+			{ id: "ses_far", title: "Elsewhere", updated: 3_000, directory: "/far" },
+		];
+		const said = {
+			messages: [
+				{ info: { role: "user" }, parts: [{ type: "text", text: "hello" }] },
+				{ info: { role: "assistant" }, parts: [{ type: "text", text: "hi" }] },
+			],
 		};
-		const main = await rollout(
-			thread,
-			options.source ?? "cli",
-			options.firstLine,
-		);
-		const side =
-			subagent === undefined
-				? undefined
-				: await rollout(subagent, { subagent: { thread_spawn: {} } });
-		const script = join(dir, `codex-${thread}`);
 		await writeFile(
-			script,
+			command,
 			`#!/bin/sh
-exec 3<'${main}'
-${side === undefined ? "" : `exec 4<'${side}'`}
-: >"$READY"
-${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sleep 30"}
+case "$1 $2" in
+"session list") cat <<'EOF'
+${JSON.stringify(kept)}
+EOF
+;;
+"export ses_new") cat <<'EOF'
+${JSON.stringify(said)}
+EOF
+;;
+*) echo "unexpected: $*" >&2; exit 64 ;;
+esac
 `,
+			{ mode: 0o755 },
 		);
-		await chmod(script, 0o755);
-		return `'${script}'`;
-	}
+		opencode = { ...CLAUDE, kind: "opencode", command };
+	});
+	afterEach(() => rm(dir, { recursive: true, force: true }));
 
-	it("is Claude's record of the process under the Agent's pane, each pane its own", async () => {
-		const first = await pane(await fakeClaude("s-first"));
-		const second = await pane(await fakeClaude("s-second"));
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, first)).toBe(
-			"s-first",
-		);
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, second)).toBe(
-			"s-second",
-		);
+	it("lists those of the folder, newest first", async () => {
+		const listed = await listPastSessions(fakeRuntime(dir), opencode, dir);
+		expect(listed.map((one) => one.id)).toEqual(["ses_new", "ses_old"]);
 	});
 
-	// The owner's case: Claude went on in a new session (after a compaction)
-	// without a SessionStart, so what a hook last wrote down — DevHub gave
-	// terminal Claudes one until it was taken out, and its file is still in
-	// their directories — named the session before. Claude's record followed;
-	// it is the one source, and a file beside it is not read.
-	it("follows Claude's record when the session changes under a running Claude, whatever an old hook's file says", async () => {
-		const running = await pane(await fakeClaude("s-before"));
-		const agent = join(dir, "agent");
-		await mkdir(agent, { recursive: true });
-		await writeFile(
-			join(agent, "claude-session"),
-			JSON.stringify({ session_id: "s-before", source: "startup" }),
-		);
-		const sessions = join(dir, ".claude", "sessions");
-		const [record] = await readdir(sessions);
-		const kept = JSON.parse(
-			await readFile(join(sessions, record!), "utf8"),
-		) as Record<string, unknown>;
-		await writeFile(
-			join(sessions, record!),
-			JSON.stringify({ ...kept, sessionId: "s-continued" }),
-		);
-		expect(await terminalSession(fakeRuntime(dir), CLAUDE, running)).toBe(
-			"s-continued",
-		);
-	});
-
-	it("is refused, saying where DevHub looked and why there may be nothing, when no process of the pane has Claude's record", async () => {
-		const quiet = await pane(': >"$READY"; exec sleep 30');
-		const refusal = terminalSession(fakeRuntime(dir), CLAUDE, quiet);
-		await expect(refusal).rejects.toBeInstanceOf(SessionNotResumable);
-		await expect(refusal).rejects.toThrow(
-			/ペイン \(pid \d+\) のどのプロセスにも、.*sessions に Claude の記録がありません。.*ペインで Claude がもう動いていないか、記録を残さない古いバージョンだと/u,
-		);
-	});
-
-	it("says it could not read the pane's processes, as its own failure, when the machine does not answer", async () => {
-		const runtime = {
+	it("previews one, and says whether one is still kept", async () => {
+		const runtime: Runtime = {
 			...fakeRuntime(dir),
-			exec: () => Promise.reject(new Error("terminal runtime timed out")),
-		} as Runtime;
-		expect(await drawnAs(terminalSession(runtime, CLAUDE, 1))).toMatchObject({
-			code: "sessions_unreadable",
-			detail: expect.stringContaining(
-				"DevHub はターミナルのエージェントのペイン (pid 1) のプロセスを読めませんでした: terminal runtime timed out",
-			) as string,
-		});
-	});
-
-	it("says Claude's record is not what DevHub reads, as its own failure, when it names no session", async () => {
-		const sessions = join(dir, ".claude", "sessions");
-		const running = await pane(
-			`mkdir -p '${sessions}'; printf '{"pid":%s}' $$ >'${sessions}'/$$.json; : >"$READY"; exec sleep 30`,
-		);
+			stat: () => Promise.resolve("directory"),
+		};
 		expect(
-			await drawnAs(terminalSession(fakeRuntime(dir), CLAUDE, running)),
-		).toMatchObject({
-			code: "sessions_unreadable",
-			detail: expect.stringMatching(/に sessionId がありません$/) as string,
-		});
-	});
-
-	it("is the Codex thread the Agent's process holds open, each pane its own, never a subagent's", async () => {
-		const first = await pane(await fakeCodex("t-first", "t-helper"));
-		const second = await pane(await fakeCodex("t-second"));
-		expect(await terminalSession(fakeRuntime(dir), CODEX, first)).toBe(
-			"t-first",
-		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, second)).toBe(
-			"t-second",
-		);
-	});
-
-	it("is refused when the Agent's Codex holds no thread open yet", async () => {
-		const quiet = await pane(': >"$READY"; exec sleep 30');
-		await expect(
-			terminalSession(fakeRuntime(dir), CODEX, quiet),
-		).rejects.toThrow(/まだスレッドを開いていません/);
-	});
-
-	const HAS_LSOF = (() => {
-		try {
-			return existsSync("/usr/bin/lsof") || existsSync("/usr/sbin/lsof");
-		} catch {
-			return false;
-		}
-	})();
-
-	// macOS has no /proc: the files Codex holds open are lsof's word, asked
-	// once for every process of the pane.
-	it.skipIf(!HAS_LSOF)(
-		"is the thread the Agent's Codex holds open as lsof lists it, as on macOS",
-		async () => {
-			const first = await pane(await fakeCodex("t-first", "t-helper"));
-			const second = await pane(await fakeCodex("t-second"));
-			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, first, "lsof"),
-			).toBe("t-first");
-			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, second, "lsof"),
-			).toBe("t-second");
-		},
-	);
-
-	// It used to be that lsof failing on any one process still there — a
-	// command Codex ran that had exited and was not yet reaped — failed the
-	// whole ask, though Codex's own process held the thread open.
-	it.skipIf(!HAS_LSOF)(
-		"is found past a process under the pane that has exited and is not reaped",
-		async () => {
-			const running = await pane(
-				await fakeCodex("t-past-zombie", undefined, { zombie: true }),
-			);
-			await zombieUnder(running);
-			expect(
-				await terminalSession(fakeRuntime(dir), CODEX, running, "lsof"),
-			).toBe("t-past-zombie");
-			expect(await terminalSession(fakeRuntime(dir), CODEX, running)).toBe(
-				"t-past-zombie",
-			);
-		},
-	);
-
-	// The thread a GUI Agent began, carried on in a terminal Agent: its
-	// rollout's session_meta still says app-server started it.
-	it("is a thread begun elsewhere and resumed in the TUI, not only one its terminal mode began", async () => {
-		const resumed = await pane(
-			await fakeCodex("t-from-gui", undefined, { source: "vscode" }),
-		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, resumed)).toBe(
-			"t-from-gui",
-		);
-	});
-
-	it("is the thread a rollout's name says while Codex is still writing its first line", async () => {
-		const writing = await pane(
-			await fakeCodex("t-writing", undefined, {
-				firstLine: '{"type":"session_meta","payload":{"id":"t-wr',
-			}),
-		);
-		expect(await terminalSession(fakeRuntime(dir), CODEX, writing)).toBe(
-			"t-writing",
-		);
-	});
-
-	it("says what was in the pane when it has no thread", async () => {
-		const quiet = await pane(': >"$READY"; exec sleep 30');
-		// It touched `ready` as the shell it still was: the pane is `sleep`
-		// once the shell has exec'd it.
-		await commandIs(quiet, "sleep");
-		const refusal = await drawnAs(
-			terminalSession(fakeRuntime(dir), CODEX, quiet),
-		);
-		expect(refusal).toMatchObject({
-			code: "conversation_not_resumable",
-			detail: expect.stringMatching(
-				/ペインに Codex のプロセスがありません.*調べたプロセス: .*sleep \(\d+\)/,
-			) as string,
-		});
+			await previewPastSession(runtime, opencode, sessionId("ses_new"), dir),
+		).toEqual([
+			{ role: "person", text: "hello" },
+			{ role: "agent", text: "hi" },
+		]);
+		expect(
+			await sessionPresent(runtime, opencode, dir, sessionId("ses_old")),
+		).toBe(true);
+		expect(
+			await sessionPresent(runtime, opencode, dir, sessionId("ses_gone")),
+		).toBe(false);
 	});
 });
-
-describe("the thread a pane's Codex holds open", () => {
-	const record = (
-		pid: number,
-		path: string,
-		mtime: number,
-		meta: unknown,
-	): string =>
-		`codex\t${String(pid)}\t${String(mtime)}\t${path}\n${typeof meta === "string" ? meta : JSON.stringify(meta)}\n`;
-	const meta = (id: string, source: unknown) => ({
-		type: "session_meta",
-		payload: { id, source },
-	});
-	const at = (id: string) =>
-		`/u/.codex/sessions/2026/10/22/rollout-2026-10-22T09-00-00-${id}.jsonl`;
-
-	it("is the one written last, never a subagent's however it is spelled", () => {
-		const records = parsePaneRecords(
-			"proc\t10\t\tcodex\n\n" +
-				record(10, at("a"), 100, meta("a", "cli")) +
-				record(10, at("b"), 300, meta("b", { subAgent: "review" })) +
-				record(10, at("c"), 250, meta("c", "subagent_compact")) +
-				record(10, at("d"), 200, meta("d", "appServer")),
-		);
-		expect(codexPaneThread(records, "pane pid 9")).toBe("d");
-	});
-
-	it("takes a readable rollout over one only its name says", () => {
-		const records = parsePaneRecords(
-			record(10, at("old"), 100, meta("old", "cli")) +
-				record(10, at("new"), 200, ""),
-		);
-		expect(codexPaneThread(records, "pane pid 9")).toBe("old");
-	});
-
-	it("says which processes it looked at, what it passed over and why lsof could not say", () => {
-		const records = parsePaneRecords(
-			"proc\t9\t\tzsh\n\n" +
-				"proc\t10\t\t/opt/homebrew/bin/codex\n\n" +
-				record(10, at("h"), 100, meta("h", { subagent: {} })) +
-				"note\t\t\tlsof exited 1 listing the files of processes 9,10\n\n",
-		);
-		expect(() => codexPaneThread(records, "pane pid 9")).toThrow(
-			/まだスレッドを開いていません.*調べたプロセス: zsh \(9\), \/opt\/homebrew\/bin\/codex \(10\)。 開いているが選ばなかったロールアウト: .*rollout-2026-10-22T09-00-00-h\.jsonl \(サブエージェントのもの\)。 lsof exited 1/,
-		);
-	});
-});
-
-const CLAUDE: SessionProfile = {
-	id: agentProfileId("claude"),
-	kind: "claude",
-	command: "claude",
-	args: [],
-	env: new Map(),
-	displayName: "Claude",
-	secretEnv: new Map(),
-};
-const CODEX: SessionProfile = {
-	id: agentProfileId("codex"),
-	kind: "codex",
-	command: "codex",
-	args: [],
-	env: new Map(),
-	displayName: "Codex",
-	secretEnv: new Map(),
-};
-
-async function touch(path: string, seconds: number): Promise<void> {
-	const { utimes } = await import("node:fs/promises");
-	await utimes(path, seconds, seconds);
-}
-
-/**
- * The parts of a machine these read: its home, a realpath that maps `/work`
- * under it, a file read, and `exec` run here for real.
- */
-/** What a failure is drawn as: its code, and the sentence its raiser wrote. */
-async function drawnAs(settled: Promise<unknown>) {
-	return errorWire(
-		await settled.then(
-			() => {
-				throw new Error("it did not fail");
-			},
-			(failure: unknown) => failure,
-		),
-	);
-}
-
-function drawnAsSync(run: () => unknown) {
-	try {
-		run();
-	} catch (failure: unknown) {
-		return errorWire(failure);
-	}
-	throw new Error("it did not fail");
-}
-
-function fakeRuntime(home: string): Runtime {
-	const machine = { PATH: process.env["PATH"] ?? "/usr/bin:/bin" };
-	const runtime: Partial<Runtime> = {
-		where: "",
-		home: () => Promise.resolve(home),
-		environment: () => Promise.resolve(machine),
-		realpath: (path) => Promise.resolve(path),
-		readTextFile: async (path) => {
-			try {
-				return await readFile(path, "utf8");
-			} catch (error: unknown) {
-				throw new RuntimeFileError(path, (error as { code?: string }).code);
-			}
-		},
-		// As the real runner does (`childRun.ts`): a request with no input
-		// gives the script none (no pipe to write into, so nothing to break
-		// when it ends without reading); a script that ends without reading
-		// the input it was given answers with its own status, and only one
-		// that says it succeeded with its input unread has failed to take it.
-		exec: (request) =>
-			new Promise((resolve, reject) => {
-				let unread: Error | undefined;
-				// `stdio` is spawn's, which execFile passes on.
-				const options = {
-					// As a runtime does (`ExecRequest.env`): none named is the
-					// machine's own.
-					env: (request.env ?? machine) as NodeJS.ProcessEnv,
-					encoding: "buffer" as const,
-					stdio: [
-						request.stdin === undefined ? "ignore" : "pipe",
-						"pipe",
-						"pipe",
-					],
-				};
-				const child = execFile(
-					request.argv[0]!,
-					request.argv.slice(1),
-					options,
-					(error, stdout, stderr) => {
-						if (!error && unread) {
-							reject(unread);
-							return;
-						}
-						resolve({
-							code: error ? ((error as { code?: number }).code ?? 1) : 0,
-							signal: null,
-							stdout,
-							stderr,
-						});
-					},
-				);
-				if (request.stdin === undefined) return;
-				child.stdin!.on("error", (error) => {
-					unread ??= error;
-				});
-				child.stdin!.end(request.stdin);
-			}),
-	};
-	return runtime as Runtime;
-}
 
 describe("a Workspace's sessions across its repository's worktrees", () => {
 	let dir: string;
@@ -1516,14 +648,24 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				Promise.reject(new Error("a gone folder has no real path")),
 		};
 		expect(
-			await claudeSessionPresent(runtime, CLAUDE, "/work/widget_gone", "gone"),
+			await claudeSessionPresent(
+				runtime,
+				CLAUDE,
+				"/work/widget_gone",
+				sessionId("gone"),
+			),
 		).toBe(true);
 		expect(
-			await claudeSessionPresent(runtime, CLAUDE, "/work/widget_gone", "x"),
+			await claudeSessionPresent(
+				runtime,
+				CLAUDE,
+				"/work/widget_gone",
+				sessionId("x"),
+			),
 		).toBe(false);
 	});
 
-	it("asks the CLI by the id, so a session older than any listing shows is still there (#317)", async () => {
+	it("asks the CLI by the id, so a session older than any listing shows is still there", async () => {
 		// More sessions than a listing offers: the oldest is not listed, and
 		// Claude still keeps it.
 		for (let at = 0; at <= 50; at += 1)
@@ -1538,12 +680,12 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		};
 		const listed = await listPastSessions(runtime, CLAUDE, "/work/widget");
 		expect(listed.map((one) => one.id)).not.toContain("s0");
-		expect(await sessionPresent(runtime, CLAUDE, "/work/widget", "s0")).toBe(
-			true,
-		);
-		expect(await sessionPresent(runtime, CLAUDE, "/work/widget", "never")).toBe(
-			false,
-		);
+		expect(
+			await sessionPresent(runtime, CLAUDE, "/work/widget", sessionId("s0")),
+		).toBe(true);
+		expect(
+			await sessionPresent(runtime, CLAUDE, "/work/widget", sessionId("never")),
+		).toBe(false);
 		// Codex: a rollout named for the thread, live or archived.
 		const day = join(dir, ".codex", "sessions", "2026", "01", "02");
 		await mkdir(day, { recursive: true });
@@ -1557,18 +699,18 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 			join(archived, "rollout-2026-01-01T03-04-05-t-old.jsonl"),
 			"{}\n",
 		);
-		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-live")).toBe(
-			true,
-		);
-		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-old")).toBe(
-			true,
-		);
-		expect(await sessionPresent(runtime, CODEX, "/work/widget", "t-gone")).toBe(
-			false,
-		);
+		expect(
+			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-live")),
+		).toBe(true);
+		expect(
+			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-old")),
+		).toBe(true);
+		expect(
+			await sessionPresent(runtime, CODEX, "/work/widget", sessionId("t-gone")),
+		).toBe(false);
 		// A thread id Codex makes (a UUIDv7) names the day it started: only
 		// that day's folder, the days beside it and the archive are listed.
-		const v7 = "01936f2a-1c00-7abc-8def-0123456789ab";
+		const v7 = sessionId("01936f2a-1c00-7abc-8def-0123456789ab");
 		expect(codexThreadFolders(v7)).toEqual([
 			"sessions/2024/11/27",
 			"sessions/2024/11/26",
@@ -1588,7 +730,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		);
 		expect(await sessionPresent(runtime, CODEX, "/work/widget", v7)).toBe(true);
 		// Elsewhere in the tree is not where Codex writes it: not looked for.
-		const stray = "01936f2a-1c00-7abc-8def-0123456789ac";
+		const stray = sessionId("01936f2a-1c00-7abc-8def-0123456789ac");
 		await writeFile(
 			join(day, `rollout-2026-01-02T03-04-05-${stray}.jsonl`),
 			"{}\n",
@@ -1746,7 +888,7 @@ done
 	});
 
 	it("keeps every directory's sessions when asked for all of them, saying which ran in a worktree", () => {
-		const session = (id: string, cwd: string) => ({
+		const session = (id: SessionId, cwd: string) => ({
 			id,
 			title: id,
 			updatedAt: 1,
@@ -1758,9 +900,9 @@ done
 			placeSessions(
 				"codex",
 				[
-					session("a", "/work/widget"),
-					session("b", "/work/widget_topic"),
-					session("c", "/work/far"),
+					session(sessionId("a"), "/work/widget"),
+					session(sessionId("b"), "/work/widget_topic"),
+					session(sessionId("c"), "/work/far"),
 				],
 				"/work/widget",
 				REPOSITORY,
@@ -1784,7 +926,7 @@ done
 			CLAUDE,
 			"/work/widget_gone",
 			"/work/widget_topic",
-			"s1",
+			sessionId("s1"),
 		);
 		const moved = join(dir, ".claude", "projects", "-work-widget-topic");
 		expect(await readdir(moved)).toEqual(["s1", "s1.jsonl"].sort());
@@ -1794,7 +936,7 @@ done
 			CLAUDE,
 			"/work/widget_gone",
 			"/work/widget_topic",
-			"s1",
+			sessionId("s1"),
 		);
 		await expect(
 			carryClaudeSession(
@@ -1802,7 +944,7 @@ done
 				CLAUDE,
 				"/work/widget_gone",
 				"/work/widget",
-				"missing",
+				sessionId("missing"),
 			),
 		).rejects.toThrow(/there is no/u);
 	});

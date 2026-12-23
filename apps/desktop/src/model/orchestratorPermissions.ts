@@ -22,59 +22,22 @@
  * people, and messages to outside services stay the person's to confirm.
  */
 
+import { withAdded } from "./injectedTexts.js";
+import { VERB_CARDS, type VerbCard } from "./verbCards.js";
+
 /**
- * What the orchestrator may run unasked when `permissions` is not set: every
- * leader command of `devhub --tell` (its usage's orchestrator section) and
- * the agent and issue work the charter gives it. A command DevHub retired
- * is never here; `orchestratorPermissions.test.ts` holds the list to the
- * CLI both ways.
+ * What the orchestrator may run unasked when `permissions` is not set: what
+ * the verbs' cards say it may (`VerbCard.unasked`), in their order.
  */
 export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
-  "agent new",
-  "agent resume",
-  "agent stop",
-  "agent send",
-  "agent forward",
-  "agent answer",
-  "agent interrupt",
-  // Not `agent goal`: a goal keeps another Agent working on its own until it
-  // is met. Granted only where the person lists it; whether the default
-  // carries it is theirs to decide (`docs/orchestrator.md`, "The person's
-  // permission").
-  "agent read",
-  "agent wait",
-  "agent requests",
-  "issue assign",
-  "issue actions",
-  "escalation new",
-  "escalation screen",
-  "escalation reraise",
-  "escalation withdraw",
-  "escalation show",
-  "escalation list",
-  "escalation edit",
-  // A trouble on DevHub: every verb of the noun, each by name like the
-  // escalation's, so a renamed verb fails the test rather than staying
-  // granted under a word the CLI no longer reads (statiolake/devhub#255).
-  "trouble new",
-  "trouble list",
-  "trouble show",
-  "trouble edit",
-  "trouble separate",
-  "trouble resolve",
-  "trouble pass",
-  // The leader's memory: read, a line rewritten or forgotten (never
-  // `delete`, a word the grant never carries).
-  "memory show",
-  "memory edit",
-  "memory forget",
-  // `task gate …` is under `task`: there is no `gate` verb.
-  "task",
-  "orchestrator",
-  "board",
-  "status",
-  "workspace open",
-  "link agent",
+  ...new Set(
+    (Object.values(VERB_CARDS) as VerbCard[]).flatMap(({ unasked, spelled }) =>
+      unasked === undefined
+        ? []
+        : // Another form of a verb (`agent wait --any`) goes by its words.
+          [unasked === true ? spelled.replace(/ --.*$/u, "") : unasked],
+    ),
+  ),
 ];
 
 /**
@@ -101,10 +64,10 @@ export function permissionProblem(entry: string): string | undefined {
     entry.trim() === "" ||
     !words.every((word) => /^[a-z][a-z-]*$/.test(word))
   )
-    return `"${entry}" is not a devhub --tell command (lowercase words, like "agent stop")`;
+    return `"${entry}" は devhub --tell のコマンドではありません。小文字の語で書いてください（例: "agent stop"）。`;
   const bad = words.find((word) => IRREVERSIBLE.includes(word));
   if (bad !== undefined)
-    return `"${entry}" is irreversible or reaches other people ("${bad}"), which stays the person's to confirm`;
+    return `"${entry}" は取り消せないか、ほかの人に届く操作（"${bad}"）なので、前もって許可できません。そのつどマスターが確かめます。`;
   return undefined;
 }
 
@@ -136,15 +99,12 @@ export function grantMessage(
   return `${GRANT_HEAD}([orchestrator] permissions) 次の devhub --tell の操作は、マスターに確認せずに必要なときに実行してよい: ${granted.join(" / ")}。取り返しのつかない操作 (データやブランチの削除、force-push、マージ・リリース・デプロイ、外部への連絡) は含まない: それらはエスカレーションで聞く。`;
 }
 
-/**
- * `text` with the grant after it, unless it already has it: after, so a
- * message that invokes a skill (`/make-progress …`) still starts with it.
- */
-export function withGrant(
+/** `text` with the grant after it (`withAdded`), unless it already has it. */
+export function withPermissionGrant(
   text: string,
   permissions: readonly string[],
 ): string {
   const grant = grantMessage(permissions);
   if (grant === undefined || text.includes(GRANT_HEAD)) return text;
-  return `${text}\n\n---\n\n${grant}`;
+  return withAdded(text, grant);
 }

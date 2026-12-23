@@ -1,0 +1,337 @@
+/* ------------------------------------------------------- alerts and sheets */
+
+/*
+ * The dialog (`components/shell/Dialog.tsx`; `docs/design-language.md`,
+ * "Dialog"): what DevHub stops to ask that is not a choice from a list. A
+ * panel 440 wide with all four corners, hung under the title bar over the
+ * scrim; its buttons end at the right, the default one last. The scrim
+ * fades in as the panel arrives as a float, and both leave together
+ * (`.modal-slot[data-leaving]`, below).
+ */
+.mac-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--scrim);
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .mac-dialog-scrim {
+  z-index: var(--z-sheet);
+}
+
+.mac-dialog {
+  display: flex;
+  width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100vh - var(--titlebar-height) - 2 * var(--gutter));
+  flex-direction: column;
+  overflow: hidden auto;
+  border-radius: var(--radius-large);
+  margin-top: calc(var(--titlebar-height) + var(--space-2));
+  background: var(--raised);
+  --ground: var(--raised);
+
+  box-shadow: var(--elevation-modal);
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* A dialog of words and buttons; one made of a picker's bands (the
+   wizard's wait) is laid by them (`.picker`). */
+.mac-dialog:not(.picker) {
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.mac-dialog[data-size="wide"] {
+  width: min(640px, calc(100vw - 2 * var(--gutter)));
+}
+
+.mac-dialog-title {
+  margin: 0;
+  color: var(--primary);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.mac-dialog-question {
+  color: var(--secondary);
+  font-size: var(--text-body);
+  line-height: var(--leading);
+  /* A question of several lines keeps them, as the picker's does (each
+     thing a close would lose on its own line). */
+  white-space: pre-line;
+}
+
+.mac-dialog-note {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.mac-dialog-field {
+  width: 100%;
+}
+
+/* A field of several lines: its own line breaks are the message, so it
+   wraps and scrolls instead of collapsing them. */
+.mac-dialog-field[data-lines="many"] {
+  min-height: calc(9 * var(--leading));
+  padding: var(--space-2);
+  line-height: var(--leading);
+  resize: none;
+  white-space: pre-wrap;
+}
+
+.mac-dialog-actions {
+  margin-top: var(--space-2);
+}
+
+/* The answers under a question (`Answers.tsx`): a row ending at the
+   trailing edge; a column at the surface's width when they do not fit side
+   by side, where a label still too wide is cut. */
+.mac-answers {
+  display: flex;
+  min-width: 0;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* What an extension contributes stands at the leading edge, the answers at
+   the trailing one. */
+.mac-answers-contribution {
+  display: flex;
+  gap: var(--space-2);
+  margin-inline-end: auto;
+}
+
+.mac-answers[data-column] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.mac-answers[data-column] > *,
+.mac-answers[data-column] > .mac-button > .mac-button-glyph {
+  min-width: 0;
+}
+
+.mac-answers[data-column] > .mac-button .mac-button-glyph > :first-child {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+/* A picker or a dialog that is leaving (`ShellDocument.tsx`, the modal
+   layer's slot): the float fades in place, half a rise down, the scrim with
+   it; neither takes a key or the pointer. */
+.modal-slot {
+  display: contents;
+}
+
+.modal-slot[data-leaving] :is(.picker, .mac-dialog) {
+  animation: mac-leave var(--motion-exit) var(--ease-exit) forwards;
+}
+
+.modal-slot[data-leaving] .mac-dialog-scrim {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+}
+
+.modal-slot[data-leaving] * {
+  pointer-events: none;
+}
+
+/* Facts, as label and value in two columns (`Facts.tsx`): what answering a
+   question is about. One value to a line, whole. */
+.mac-facts {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.mac-facts > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.mac-facts dt {
+  color: var(--secondary);
+}
+
+.mac-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+
+.mac-facts .mac-facts-note {
+  color: var(--secondary);
+}
+
+/* What is used of a machine (`Reach`): before the other facts, a warning on
+   its wash. With nothing of it to tell it is a sentence like any other. */
+.mac-reach {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.mac-reach > p {
+  margin: 0;
+}
+
+.mac-reach[data-tone="warning"] {
+  color: var(--primary);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  background: var(--severity-warning-wash);
+}
+
+/* What cannot be told is as loud as what can. */
+.mac-reach .mac-facts-note {
+  color: var(--primary);
+}
+
+.mac-reach > .mac-reach-says {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.mac-reach > .mac-reach-says::before {
+  flex: none;
+  color: var(--severity-warning);
+  font: normal normal normal var(--icon-size-small) / 1lh codicon;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ----------------------------------------------------------- empty states */
+
+/*
+ * What a surface says when it has nothing to show. A large quiet glyph, one
+ * sentence, and at most one action — the Finder's empty-folder idiom, not a
+ * card with a heading and a paragraph.
+ */
+.mac-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-8);
+  text-align: center;
+  /* Broken where its words break, not inside one. */
+  word-break: auto-phrase;
+}
+
+.mac-empty-glyph {
+  color: var(--tertiary);
+}
+
+.mac-empty-glyph svg {
+  width: var(--space-6);
+  height: var(--space-6);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mac-empty-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  color: var(--primary);
+}
+
+.mac-empty-message {
+  margin: 0;
+  max-width: var(--words-width);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  color: var(--secondary);
+  text-wrap: pretty;
+}
+
+/* No wider than the surface: answers that do not fit then stand in a column
+   (`Answers`), never past its edges. */
+.mac-empty-actions {
+  max-width: 100%;
+  justify-content: center;
+  margin-top: var(--space-2);
+}
+
+/* The keys that matter where nothing is yet (`KeyHints.tsx`): what each does,
+   and its keys at the trailing edge. */
+.mac-key-hints {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-1) var(--space-6);
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-small);
+  color: var(--secondary);
+  text-align: start;
+}
+
+.mac-key-hints > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.mac-key-hints dd {
+  margin: 0;
+  color: var(--tertiary);
+  text-align: end;
+}
+
+/* A failure reads as one before it is read: the glyph takes the danger ink,
+   the title the primary ink, and what the reader may want to quote can be
+   selected. */
+.mac-empty[data-tone="failure"] .mac-empty-glyph {
+  color: var(--severity-error);
+}
+
+.mac-empty[data-tone="failure"] .mac-empty-title {
+  max-width: 36ch;
+  text-wrap: balance;
+}
+
+.mac-empty[data-tone="failure"] .mac-empty-message {
+  max-width: 52ch;
+  overflow-wrap: anywhere;
+}
+
+/* The spinner (`docs/design-language.md`, "States, once", Busy): the one
+   there is. 12, in the working status's colour, in place of the glyph or
+   the mark; in a button, in the button's ink. A ring with its gap, turning
+   once in six `--motion-fast`: an animated image (`motion/spinner.webp`,
+   drawn by `scripts/motion_images.py` from the tokens) used as the mask
+   over its colour, so it takes the theme's colour as a glyph does. The
+   compositor turns an image alone; a CSS animation cost the document's
+   thread on every frame (docs/motion.md, "What may animate"). Under
+   reduced motion it stands still: the ring with its gap. */
+.mac-spinner {
+  display: inline-block;
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  flex: none;
+  background-color: var(--status-working);
+  mask: url("./motion/spinner.webp") center / 100% 100% no-repeat;
+}
+
+/* A mark left going turns at a walk: twenty-five `--motion-base`. */
+@keyframes mac-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

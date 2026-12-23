@@ -1,16 +1,15 @@
 /**
- * The registers (`docs/editor.md` "Registers"). Ported from devhubVim's
- * `vimEngine.test.ts`: "system clipboard register" and the register parts
- * of "dd yy p P" (and "numbered registers shift; small deletes go to "-",
- * ""0 keeps the last yank; "_ writes nothing", "A-Z append"). `y` and `p`
- * are O1's and A2's: stand-ins under their ids here.
+ * The registers (`docs/editor.md` "Registers"): the system clipboard's,
+ * the numbered ones shifting, small deletes in `"-`, `"0` keeping the last
+ * yank, `"_` writing nothing, `"A-Z` appending. `y` and `p` are stand-ins
+ * under their ids.
  */
 
 import { describe, expect, it } from "vitest";
 import { defineAction, defineOperator } from "./registry";
 import { Clipboard, RegisterStore, valueText } from "./registers";
 import { targetText } from "./targets";
-import { vim as harness } from "./testing/vim";
+import { vim as harness } from "./vim.testKit";
 import type { RegisterValue } from "./types";
 
 const char = (...values: string[][]): RegisterValue => ({
@@ -144,7 +143,7 @@ describe("the system clipboard", () => {
 
 // ---- through the keys ------------------------------------------------------------
 
-/** O1's `y`, as far as these cases need: one value per target, the cursor to the target's start. */
+/** `y`, as far as these cases need: one value per target, the cursor to the target's start. */
 const yank = defineOperator({
   id: "yank",
   keys: ["y"],
@@ -165,7 +164,7 @@ const yank = defineOperator({
   },
 });
 
-/** A2's `p`, linewise below and characterwise after the cursor, spread over the cursors. */
+/** `p`, linewise below and characterwise after the cursor, spread over the cursors. */
 const put = defineAction({
   title: "テスト",
   english: "Test",

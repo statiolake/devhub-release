@@ -1,39 +1,91 @@
+import { itemGlyph } from "../itemGlyph";
+import { worktreeOf } from "../../../model/worktrees";
+import type { NeedsActionKind } from "../../../model/condition";
+import {
+  type Checks,
+  type Conversations,
+  gitHubItemUrl,
+  ITEM_STATE_WORDS,
+  type KnownItem,
+  repositoryElsewhere,
+  CHECK_WORDS,
+} from "../../../model/github";
 import type {
-  AgentSnapshot,
+  CloseWire,
+  AgentWire,
   WorkspaceLocationWire,
-  WorkspaceSnapshot,
+  WorkspaceWire,
 } from "../../../ipc/appShell";
 import type {
   AgentOrchestrationWire,
-  TooltipFactLineWire,
-  TooltipLineWire,
-  WorkspaceRepositoryWire,
-} from "../../../ipc/contract";
+  TaskWire,
+} from "../../../ipc/orchestratorBoard";
+import type { TooltipFactLine, TooltipLine } from "../../tooltip/lines";
+import type { WorkspaceRepositoryWire } from "../../../ipc/repositoryStatus";
 import type { GlyphName } from "./icons";
 import {
   PROJECT_SCOPE_HINT,
   projectsTooltip,
 } from "../../../model/projectStatus";
-import { agentLeadingText } from "../../../model/domain";
-import { QUEUED_TEXT_WORDS, TASK_STATE_WORDS } from "../../../model/taskState";
-import { statusLabel } from "./status";
+import { clockTime } from "../../../model/clockTime";
+import { type AgentStatus, agentStatusWord } from "../../../model/agentStatus";
+import { abbreviateHome } from "../../../model/location";
+import {
+  silenceLine,
+  type SilentWorkspace,
+} from "../../../model/machineSilence";
+import {
+  NOT_OPENED_NOTE,
+  openingNote,
+} from "../../../model/workspaceOpeningWords";
+import {
+  QUEUED_WORDS,
+  taskStateDisplayWords,
+  type TaskStateKind,
+} from "../../../model/taskState";
 import { isGitHubPage } from "../../githubPage";
-import { TROUBLE_STOPPED_WORD, unreadShows } from "../StatusMark";
+import { LOOP_SENTENCE } from "../../../model/agentLoop";
+import {
+  ASLEEP_SENTENCE,
+  ASLEEP_WORD,
+  CUT_SENTENCE,
+  CUT_WORD,
+  CLOSING_WORD,
+} from "../../../model/stoppedAgent";
+import {
+  TROUBLE_STOPPED_WORD,
+  troubleStopped,
+  unreadShows,
+} from "../StatusMark";
 import { agentFailureLabel } from "../../../model/agentFailureWords";
+import { launchNote } from "../../../model/agentLaunchWords";
 import {
   closeDiagnosticLabel,
   closeFailureLabel,
-} from "../shell/diagnosticLabel";
+} from "../../../model/closeFailureWords";
+import { isHomePath } from "../../../model/homePath";
 
 /**
- * A needs-action clause (the code the board and `status` carry) in a
- * person's words; an unknown one as it is.
+ * The mark an Agent's row wears for its task's state: the hourglass for one
+ * held (stopped, and fine), the △ for one nobody moves (放置); none for the
+ * rest.
  */
-const NEEDS_ACTION_WORDS: Readonly<Record<string, string>> = {
-  untasked: "どのタスクにも紐づいていない",
-  check_due: "確認が必要",
-  neglected: "放置されている",
-  idle: "待機中のまま",
+export function taskGlyph(state: TaskStateKind): GlyphName | undefined {
+  switch (state) {
+    case "waiting":
+    case "unread":
+      return "orchestratorWaiting";
+    case "neglected":
+      return "orchestratorNeedsAction";
+    default:
+      return undefined;
+  }
+}
+
+/** What needs action (`NeedsActionWire.kind`), in a person's words. */
+const NEEDS_ACTION_WORDS: Readonly<Record<NeedsActionKind, string>> = {
+  agent_untasked: "どのタスクにも紐づいていない",
+  gate_check: "確認が必要",
 };
 
 /**
@@ -48,7 +100,7 @@ const NEEDS_ACTION_WORDS: Readonly<Record<string, string>> = {
  * /projects/widget, branch main" spent three quarters of its ink on label words
  * naming the categories of facts a person had already recognised.
  *
- * So there is one list of facts and two renderings of it. `describe` turns the
+ * So there is one list of facts and two renderings of it. `rowSpoken` turns the
  * list into the sentence a reader hears — `spoken` where a fact has words of
  * its own, the fact itself where the fact *is* the words. `tooltipLines` turns
  * the same list into the lines the tooltip page draws, each behind the same
@@ -60,32 +112,12 @@ const NEEDS_ACTION_WORDS: Readonly<Record<string, string>> = {
  * them: what it is, where it is, what it is a checkout of, what it is on, what
  * it is for, how it is going out, and which machine it is all happening on.
  */
-export interface RowFact {
-  /** The mark this fact is drawn behind, by name. Never a drawing. */
-  readonly icon?: GlyphName;
-  /** The fact itself, in the words the row would draw. */
-  readonly text: string;
+export interface RowFact extends TooltipFactLine {
   /**
-   * What a reader is told instead, where the mark carries what the words would
-   * have been. Absent when the fact already says itself.
+   * What a reader is told instead of `text`, where the mark carries what the
+   * words would have been. Absent when the fact already says itself.
    */
   readonly spoken?: string;
-  readonly style?: TooltipFactLineWire["style"];
-  readonly tone?: TooltipFactLineWire["tone"];
-  /**
-   * The GitHub page this fact names, for the tooltip to link: the repository,
-   * the Issue, the pull request. Only ever a `https://github.com/` page
-   * (`gitHubHref`); the spoken sentence has no use for it.
-   */
-  readonly href?: string;
-  /** Subdued words after the fact, on its line (`TooltipFactLineWire`). */
-  readonly qualifier?: string;
-  /** An absolute path the text names, for the box's copy button. */
-  readonly copy?: string;
-  /** An absolute path the qualifier names, for a copy button after it. */
-  readonly qualifierCopy?: string;
-  /** How that path is written in the qualifier: the button follows it. */
-  readonly qualifierCopyAfter?: string;
 }
 
 /** A URL as a tooltip link, when it is a GitHub page; nothing otherwise. */
@@ -98,12 +130,12 @@ function said(facts: readonly (RowFact | undefined)[]): RowFact[] {
 }
 
 /** The sentence a screen reader is given: one fact per line, in words. */
-export function describe(facts: readonly RowFact[]): string {
+export function rowSpoken(facts: readonly RowFact[]): string {
   return facts.map((fact) => fact.spoken ?? fact.text).join("\n");
 }
 
 /** The same facts, as the tooltip page draws them. */
-export function tooltipLines(facts: readonly RowFact[]): TooltipLineWire[] {
+export function tooltipLines(facts: readonly RowFact[]): TooltipLine[] {
   return facts.map((fact) => ({
     ...(fact.icon === undefined ? {} : { icon: fact.icon }),
     text: fact.text,
@@ -169,7 +201,7 @@ export interface RowIdentity {
 
 /**
  * One object per identity, so a memoised row given the same identity on
- * the next snapshot is given the same object (`Sidebar.tsx`'s `memo`).
+ * the next snapshot is given the same object (`WorkspaceRow.tsx`'s `memo`).
  */
 const IDENTITIES = new Map<string, RowIdentity>();
 
@@ -187,7 +219,7 @@ function identity(glyph: GlyphName, fixed: boolean): RowIdentity {
 export const ORCHESTRATOR_IDENTITY = identity("orchestrator", true);
 
 export function rowIdentity(
-  workspace: WorkspaceSnapshot,
+  workspace: WorkspaceWire,
   scratchWorkspaceId: string,
 ): RowIdentity {
   return workspace.id === scratchWorkspaceId
@@ -196,75 +228,32 @@ export function rowIdentity(
 }
 
 /** The Issue, as the row draws it: which one, and what it is called. */
-export function issueMark(
-  issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
-): string {
+export function issueMark(issue: KnownItem): string {
   return `#${String(issue.number)} ${issue.title}`;
 }
 
-/** An Issue's or a pull request's state, in words. */
-const STATE_WORDS: Readonly<Record<string, string>> = {
-  open: "オープン",
-  closed: "クローズ",
-  merged: "マージ済み",
-  draft: "ドラフト",
-};
-
-function stateWords(state: string): string {
-  return STATE_WORDS[state] ?? state;
-}
-
 /** The Issue, in full, for a reader who cannot see the mark beside it. */
-export function issueLabel(
-  issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
-): string {
-  return `Issue #${String(issue.number)}、${stateWords(issue.state)}: ${issue.title}`;
-}
-
-/**
- * Which repository the Issue is in, as `owner/name`, for its tooltip.
- *
- * What the Issue's own GitHub URL names — a tracker's, when the branch named
- * one (`owner/repo#128`), is not where the workspace numbers its Issues — and
- * otherwise the repository the workspace numbers its Issues in
- * (`issueRepository`). Undefined when neither says — a number with a guessed
- * repository is a wrong link.
- */
-export function issueRepositoryName(
-  repository: WorkspaceRepositoryWire | undefined,
-  issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
-): string | undefined {
-  const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\//u.exec(
-    issue.url,
-  );
-  if (match !== null) return `${match[1]}/${match[2]}`;
-  const named = repository?.issueRepository;
-  return named === undefined ? undefined : `${named.owner}/${named.repository}`;
+export function issueLabel(issue: KnownItem): string {
+  return `Issue #${String(issue.number)}、${ITEM_STATE_WORDS[issue.state]}: ${issue.title}`;
 }
 
 /**
  * The Issue's Projects line for a tooltip: boards and lanes, or the one hint
  * that the token cannot read them. Undefined when there is nothing to say.
  */
-export function issueProjectLine(
-  issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
-): string | undefined {
-  if (issue.projects?.length) return projectsTooltip(issue.projects);
-  return issue.projectsUnreadable ? PROJECT_SCOPE_HINT : undefined;
+export function issueProjectLine(issue: KnownItem): string | undefined {
+  if (issue.boards.length > 0) return projectsTooltip(issue.boards);
+  return issue.boardsUnread === "unreadable" ? PROJECT_SCOPE_HINT : undefined;
 }
 
 /** The pull request, as the row draws it. */
-export function pullRequestMark(
-  pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
-): string {
+export function pullRequestMark(pullRequest: KnownItem): string {
   return `#${String(pullRequest.number)} ${pullRequest.title}`;
 }
 
 /** The pull request, in full. */
-export function pullRequestLabel(
-  pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
-): string {
-  return `プルリクエスト #${String(pullRequest.number)}、${stateWords(pullRequest.state)}: ${pullRequest.title}`;
+export function pullRequestLabel(pullRequest: KnownItem): string {
+  return `プルリクエスト #${String(pullRequest.number)}、${ITEM_STATE_WORDS[pullRequest.state]}: ${pullRequest.title}`;
 }
 
 /**
@@ -277,9 +266,7 @@ export function pullRequestLabel(
  * that is merely what fitted.
  */
 export function unresolvedConversationsText(
-  conversations: NonNullable<
-    WorkspaceRepositoryWire["pullRequest"]
-  >["conversations"],
+  conversations: Conversations,
 ): string | undefined {
   const { unresolved, uncounted } = conversations;
   if (unresolved === 0 && uncounted === 0) return undefined;
@@ -295,18 +282,12 @@ export function unresolvedConversationsText(
  * One that went uncounted is not known to be, so it is said in words and not
  * drawn.
  */
-export function hasUnresolvedConversations(
-  pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
-): boolean {
-  return pullRequest.conversations.unresolved > 0;
+export function hasUnresolvedConversations(pullRequest: KnownItem): boolean {
+  return (pullRequest.pull?.conversations.unresolved ?? 0) > 0;
 }
 
-type PullRequestChecks = NonNullable<
-  NonNullable<WorkspaceRepositoryWire["pullRequest"]>["checks"]
->;
-
 /** The mark each CI verdict is drawn with, in a tooltip line and as a badge. */
-const CHECKS_GLYPH: Record<PullRequestChecks["state"], GlyphName> = {
+const CHECKS_GLYPH: Record<Checks["state"], GlyphName> = {
   passing: "checksPassing",
   failing: "checksFailing",
   pending: "checksPending",
@@ -323,19 +304,19 @@ const CHECKS_GLYPH: Record<PullRequestChecks["state"], GlyphName> = {
  * state (a rollup GitHub calls failing while every counted check is fine, say)
  * says the verdict alone rather than "0 of 12".
  */
-export function checksText(checks: PullRequestChecks): string {
+export function checksText(checks: Checks): string {
   const checksOf = (count: number) => `${String(count)} 件のチェック`;
   switch (checks.state) {
     case "failing":
       return checks.failing === 0
-        ? "CI: 失敗"
-        : `CI: 失敗（${checksOf(checks.total)}中 ${String(checks.failing)} 件）`;
+        ? `CI: ${CHECK_WORDS.failing}`
+        : `CI: ${CHECK_WORDS.failing}（${checksOf(checks.total)}中 ${String(checks.failing)} 件）`;
     case "pending":
       return checks.pending === 0
-        ? "CI: 実行中"
-        : `CI: 実行中（${checksOf(checks.total)}中 ${String(checks.pending)} 件）`;
+        ? `CI: ${CHECK_WORDS.pending}`
+        : `CI: ${CHECK_WORDS.pending}（${checksOf(checks.total)}中 ${String(checks.pending)} 件）`;
     case "passing":
-      return `CI: 成功（${checksOf(checks.total)}）`;
+      return `CI: ${CHECK_WORDS.passing}（${checksOf(checks.total)}）`;
   }
 }
 
@@ -348,10 +329,8 @@ export function checksText(checks: PullRequestChecks): string {
  * never read. A failure and a run still going are the two worth a glance; the
  * tooltip still says "passing" for the one that is.
  */
-export function checksBadge(
-  pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
-): GlyphName | undefined {
-  const checks = pullRequest.checks;
+export function checksBadge(pullRequest: KnownItem): GlyphName | undefined {
+  const checks = pullRequest.pull?.checks;
   if (checks === undefined || checks.state === "passing") return undefined;
   return CHECKS_GLYPH[checks.state];
 }
@@ -363,26 +342,25 @@ export function checksBadge(
  * two cannot come to say differently. The order is the badges' own, top-right
  * before bottom-right.
  */
-export function pullRequestFacts(
-  pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
-): RowFact[] {
-  const conversations = unresolvedConversationsText(pullRequest.conversations);
+export function pullRequestFacts(pullRequest: KnownItem): RowFact[] {
+  const { pull } = pullRequest;
+  const conversations = pull && unresolvedConversationsText(pull.conversations);
   return said([
     {
-      icon: PULL_REQUEST_GLYPH[pullRequest.state],
+      icon: itemGlyph(pullRequest),
       text: pullRequestMark(pullRequest),
       spoken: pullRequestLabel(pullRequest),
       style: "muted",
-      ...gitHubHref(pullRequest.url),
+      ...gitHubHref(gitHubItemUrl(pullRequest)),
     },
     conversations === undefined
       ? undefined
       : { icon: "conversation", text: conversations, style: "muted" },
-    pullRequest.checks === undefined
+    pull?.checks === undefined
       ? undefined
       : {
-          icon: CHECKS_GLYPH[pullRequest.checks.state],
-          text: checksText(pullRequest.checks),
+          icon: CHECKS_GLYPH[pull.checks.state],
+          text: checksText(pull.checks),
           style: "muted",
         },
   ]);
@@ -393,25 +371,18 @@ export function unavailableText(
   unavailable: NonNullable<WorkspaceRepositoryWire["unavailable"]>,
 ): string {
   return unavailable.number === undefined
-    ? unavailable.reason
-    : `#${String(unavailable.number)} · ${unavailable.reason}`;
+    ? unavailable.reason.shown
+    : `#${String(unavailable.number)} · ${unavailable.reason.shown}`;
 }
 
-/**
- * The repository the Issue is numbered in, as `owner/name`, when it is not the
- * checkout's own repository; undefined when it is, or when nothing says.
- */
-function issueRepositoryElsewhere(
-  repository: WorkspaceRepositoryWire | undefined,
-  issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
-): string | undefined {
-  const name = issueRepositoryName(repository, issue);
-  if (name === undefined) return undefined;
-  const own = repository?.repositoryUrl;
-  return own !== undefined &&
-    repositoryPage(own).toLowerCase() === `github.com/${name}`.toLowerCase()
-    ? undefined
-    : name;
+/** The Issue is not read yet: it is being read, or GitHub's limit says from when. */
+export function pendingText(
+  pending: NonNullable<WorkspaceRepositoryWire["pending"]>,
+  now: number = Date.now(),
+): string {
+  return pending.until === undefined
+    ? `#${String(pending.number)} を読み込み中`
+    : `#${String(pending.number)} は GitHub のレート制限のため、${clockTime(pending.until, now)} 以降に読み込み`;
 }
 
 /**
@@ -423,17 +394,14 @@ function issueRepositoryElsewhere(
  * written with `~` too. Anything else is written as it is.
  */
 export function writtenLikeRoot(
-  workspace: Pick<WorkspaceSnapshot, "root" | "displayRoot">,
+  workspace: Pick<WorkspaceWire, "root" | "displayRoot">,
   path: string,
 ): string {
   const { root, displayRoot } = workspace;
-  if (displayRoot !== "~" && !displayRoot.startsWith("~/")) return path;
+  if (!isHomePath(displayRoot)) return path;
   const tail = displayRoot.slice(1);
   if (!root.endsWith(tail)) return path;
-  const home = root.slice(0, root.length - tail.length);
-  if (home === "" || home === "/") return path;
-  if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  return abbreviateHome(path, root.slice(0, root.length - tail.length));
 }
 
 /** The page a repository mark leads to, as it would be written down. */
@@ -441,51 +409,15 @@ function repositoryPage(url: string): string {
   return url.replace(/^https:\/\//, "");
 }
 
-const ISSUE_GLYPH: Record<
-  NonNullable<WorkspaceRepositoryWire["issue"]>["state"],
-  GlyphName
-> = { open: "issueOpen", closed: "issueClosed" };
-
-/**
- * Which mark a pull request wears, by what became of it.
- *
- * Four states, four of GitHub's own drawings — there is no state here that has
- * to be told from another by colour, which is what lets the whole column go
- * grey at rest. See `icons.tsx`.
- */
-export function pullRequestGlyphName(
-  state: NonNullable<WorkspaceRepositoryWire["pullRequest"]>["state"],
-): GlyphName {
-  return PULL_REQUEST_GLYPH[state];
-}
-
-const PULL_REQUEST_GLYPH: Record<
-  NonNullable<WorkspaceRepositoryWire["pullRequest"]>["state"],
-  GlyphName
-> = {
-  open: "pullRequest",
-  draft: "pullRequestDraft",
-  closed: "pullRequestClosed",
-  merged: "pullRequestMerged",
-};
-
 export function workspaceRowFacts(
-  workspace: WorkspaceSnapshot,
+  workspace: WorkspaceWire,
   repository: WorkspaceRepositoryWire | undefined,
 ): RowFact[] {
-  const closeFailed =
-    workspace.close.kind === "failed" ? workspace.close : undefined;
   const issue = repository?.issue;
+  const elsewhere =
+    issue && repositoryElsewhere(issue, repository?.repositoryUrl);
   const pullRequest = repository?.pullRequest;
-  // The checkout this folder is a worktree of, when it is one and that is
-  // somewhere else.
-  const mainCheckout =
-    repository?.mainWorktree !== undefined &&
-    repository.worktree !== undefined &&
-    repository.worktree !== repository.mainWorktree &&
-    repository.mainWorktree !== workspace.root
-      ? repository.mainWorktree
-      : undefined;
+  const mainCheckout = worktreeOf(repository);
   // Where it is, when that is not simply a folder on this Mac: said beside
   // the name in the heading, subdued, rather than as lines of their own.
   const whereabouts = [
@@ -511,6 +443,8 @@ export function workspaceRowFacts(
         ? {}
         : { qualifier: `· ${whereabouts.join(" · ")}` }),
     },
+    silenceFact(workspace),
+    openingFact(workspace.state),
     // What it is a checkout of, and the link to it: the folder glyph is an
     // inert mark, so this line is the way to the repository on GitHub. First
     // after the name, before the path.
@@ -534,7 +468,7 @@ export function workspaceRowFacts(
     // `WorkspaceWire.displayRoot`.
     //
     // One path line. A worktree says what it was cut from on the same line,
-    // subdued — "(worktree of ~/src/widget)" — written with `~` the way this
+    // subdued, written with `~` the way this
     // folder's path is, so the box never holds two bare paths for a reader to
     // tell apart. Each path carries its absolute form for the box's copy
     // button, drawn inline right after the path it copies.
@@ -556,23 +490,7 @@ export function workspaceRowFacts(
             qualifierCopyAfter: writtenLikeRoot(workspace, mainCheckout),
           }),
     },
-    // A close that stopped. Said and not only drawn: the row's colour is what a
-    // sighted reader gets, and this is the same statement for everyone else.
-    //
-    // Labelled with what the row's × does about it now, which used to be the
-    // ×'s own hover and is the row's to say: the × has none.
-    closeFailed
-      ? {
-          icon: "statusError",
-          text: `閉じる処理を再試行: ${closeFailureLabel(
-            closeFailed.step,
-            closeFailed.diagnostic,
-            closeFailed.detail,
-          )}`,
-          spoken: `閉じる処理に失敗: ${closeFailureLabel(closeFailed.step, closeFailed.diagnostic, closeFailed.detail)}`,
-          style: "danger",
-        }
-      : undefined,
+    closeFailedFact(workspace.close),
     // What its own terminals are doing, when there is anything to say. The
     // mark on the row is the Agents' (`StatusMark`); this is the same fact for
     // a reader and for the rail, where the mark is not drawn.
@@ -607,20 +525,20 @@ export function workspaceRowFacts(
     // What it is for, and how it is going out.
     issue
       ? {
-          icon: ISSUE_GLYPH[issue.state],
+          icon: itemGlyph(issue),
           text: issueMark(issue),
           spoken: issueLabel(issue),
           style: "muted",
-          ...gitHubHref(issue.url),
+          ...gitHubHref(gitHubItemUrl(issue)),
         }
       : undefined,
     // Which repository the Issue is numbered in, when that is not the
     // checkout's own — an upstream's Issues, say. The same repository twice
     // would be one fact on two lines.
-    issue && issueRepositoryElsewhere(repository, issue) !== undefined
+    elsewhere !== undefined
       ? {
           icon: "repository",
-          text: `${issueRepositoryElsewhere(repository, issue) as string} の Issue`,
+          text: `${elsewhere} の Issue`,
           style: "muted",
         }
       : undefined,
@@ -634,8 +552,8 @@ export function workspaceRowFacts(
     ...(pullRequest ? pullRequestFacts(pullRequest) : []),
     repository?.pending
       ? {
-          text: `#${String(repository.pending.number)} を読み込み中`,
-          spoken: `#${String(repository.pending.number)} を読み込み中`,
+          text: pendingText(repository.pending),
+          spoken: pendingText(repository.pending),
           style: "muted",
         }
       : undefined,
@@ -651,19 +569,26 @@ export function workspaceRowFacts(
   ]);
 }
 
-function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
-  switch (health) {
-    case "starting":
-      return "ランタイムを起動中";
-    case "degraded":
-      return "ランタイムに要対応の問題あり";
-    case "unavailable":
-      return "ランタイムを使用不可";
-    case "failed":
-      return "ランタイムを使用不可";
-    case "healthy":
-      return "接続済み";
-  }
+/**
+ * A close that stopped, a Workspace's or an Agent's. Said and not only drawn:
+ * the row's colour is what a sighted reader gets, and this is the same
+ * statement for everyone else. Labelled with what the row's × does about it
+ * now, for the × has no hover of its own.
+ */
+function closeFailedFact(close: CloseWire): RowFact | undefined {
+  if (close.kind !== "failed") return undefined;
+  const why = closeFailureLabel(close);
+  return {
+    icon: "statusError",
+    text: `閉じる処理を再試行: ${why}`,
+    spoken: `閉じる処理に失敗: ${why}`,
+    style: "danger",
+  };
+}
+
+/** Whether its CLI is stopped with nothing of it cut (`CUT_WORD` says that one). */
+export function agentAsleep(agent: AgentWire): boolean {
+  return agent.asleep === true && agent.turnCut !== true;
 }
 
 /**
@@ -672,18 +597,16 @@ function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
  * The row draws it and the sentence says it, from here, so the two cannot
  * disagree about what stopped.
  */
-export function agentNote(agent: AgentSnapshot): string | undefined {
-  const control = agent.controlState;
-  if (control.kind === "stopping") return "停止中";
-  if (control.kind === "stop-failed")
-    return closeDiagnosticLabel(control.diagnostic);
+export function agentNote(agent: AgentWire): string | undefined {
+  const { close } = agent;
+  if (close.kind === "running") return CLOSING_WORD;
+  if (close.kind === "failed") return closeDiagnosticLabel(close.diagnostic);
   if (agent.failure) return agentFailureLabel(agent.failure);
-  return agent.runtimeHealth === "healthy"
-    ? undefined
-    : runtimeHealthLabel(agent.runtimeHealth);
+  if (agent.launch?.kind === "under_way") return launchNote(agent.launch.step);
+  return undefined;
 }
 
-const STATUS_GLYPH: Record<AgentSnapshot["status"], GlyphName> = {
+const STATUS_GLYPH: Record<AgentStatus, GlyphName> = {
   working: "statusWorking",
   background: "statusBackground",
   waiting: "statusWaiting",
@@ -692,35 +615,71 @@ const STATUS_GLYPH: Record<AgentSnapshot["status"], GlyphName> = {
   unknown: "statusUnknown",
 };
 
+/**
+ * The machine of `workspace` does not answer: the facts beside this one, its
+ * Agents' among them, are of the time it names.
+ */
+export function silenceFact(workspace: SilentWorkspace): RowFact | undefined {
+  const text = silenceLine(workspace, Date.now());
+  return text === undefined
+    ? undefined
+    : { icon: "remote", text, style: "note" };
+}
+
+/** The Workspace is not open: that it is being opened, or why it is not. */
+function openingFact(state: WorkspaceWire["state"]): RowFact | undefined {
+  switch (state.kind) {
+    case "under_way":
+      return { text: openingNote(state.step), style: "note" };
+    case "failed":
+      return { text: `${NOT_OPENED_NOTE}: ${state.detail}`, style: "note" };
+    default:
+      return undefined;
+  }
+}
+
 export function agentRowFacts(
-  agent: AgentSnapshot,
+  agent: AgentWire,
   /** The Workspace this Agent is in, for the fact that says which. */
   owner?: { readonly label: string; readonly icon: GlyphName },
 ): RowFact[] {
   const note = agentNote(agent);
-  const unread = unreadShows(agent.status, agent.unread);
+  const unread = unreadShows(agent.drawn.status, agent.drawn.unread);
   return said([
-    { text: agent.displayName, style: "name" },
+    { text: agent.name, style: "name" },
     // What it is doing, in its own colour — the one coloured thing anywhere in
     // this window, and the reason a person looked at the row at all. Unread is
-    // part of this fact and not a fact of its own: it only means anything while
-    // the Agent is idle, and then it *is* the status. See `unreadShows`.
-    {
-      icon: unread ? "statusUnread" : STATUS_GLYPH[agent.status],
-      text: unread
-        ? `${statusLabel(agent.status)} · 未読`
-        : statusLabel(agent.status),
-      spoken: unread
-        ? `${statusLabel(agent.status)} エージェント、未読`
-        : `${statusLabel(agent.status)} エージェント`,
-      tone: agent.unread !== undefined && unread ? agent.unread : agent.status,
-    },
+    // part of this fact and not a fact of its own: it shows only while
+    // the status says nothing to look at. See `unreadShows`.
+    // One that has not started does nothing yet: its note says how far it is.
+    agent.launch !== undefined
+      ? undefined
+      : {
+          icon: unread ? "statusUnread" : STATUS_GLYPH[agent.drawn.status],
+          text: unread
+            ? `${agentStatusWord(agent.drawn.status)} · 未読`
+            : agentStatusWord(agent.drawn.status),
+          spoken: unread
+            ? `${agentStatusWord(agent.drawn.status)} エージェント、未読`
+            : `${agentStatusWord(agent.drawn.status)} エージェント`,
+          tone:
+            agent.drawn.unread !== undefined && unread
+              ? agent.drawn.unread
+              : agent.drawn.status,
+        },
     // What it says it is doing, in its own words.
     agent.activity === undefined
       ? undefined
       : { text: agent.activity, style: "muted" },
-    // Its idle CLI is stopped: a badge on the row, said in words here.
-    agent.asleep === true ? { text: "スリープ中", style: "muted" } : undefined,
+    // Its CLI is stopped, in the middle of a turn or idle.
+    agent.turnCut === true
+      ? { text: CUT_WORD, style: "muted" }
+      : agentAsleep(agent)
+        ? { text: ASLEEP_WORD, style: "muted" }
+        : undefined,
+    agent.loop !== undefined
+      ? { text: "繰り返し中", style: "muted" }
+      : undefined,
     // Why it may not be doing what its status says.
     note === undefined ? undefined : { text: note, style: "note" },
     owner === undefined
@@ -729,58 +688,34 @@ export function agentRowFacts(
   ]);
 }
 
-export function agentRowDescription(
-  agent: AgentSnapshot,
-  owner?: { readonly label: string; readonly icon: GlyphName },
-): string {
-  return describe(agentRowFacts(agent, owner));
-}
-
 /**
- * The one fact an Agent's tooltip is: its mark, and what the row leads with —
- * and, for an Agent somebody named, what the row says after its name.
+ * An Agent's tooltip: its mark with its name, what it says it is doing, and
+ * what its row has no room to say. On the rail it is the only place to read
+ * any of it. The mark and its tone are the row's, taken from the same place
+ * `agentRowFacts` takes them.
  *
- * A Workspace's tooltip is a list because a Workspace *has* a list of facts a
- * person cannot see on the row — the path, the branch, the Issue, the machine.
- * An Agent has none of that. Its tooltip drew the status in words beside the
- * mark that already says it, the note the row already draws, and the Workspace
- * whose row is directly above it, which between them made four lines out of a
- * row that has one thing to tell you: which Agent this is and what it is
- * doing. On the rail, where the tooltip is the only way to ask, the answer is
- * the row's own leading text — so that is the answer, behind the row's own
- * mark, and nothing else.
- *
- * The mark and its tone are the row's, taken from the same place
- * `agentRowFacts` takes them, so the box and the row cannot disagree about
- * what colour this Agent is. The text is the row's leading rule,
- * `agentLeadingText`: what it says it is doing, or its name when it has not
- * said anything yet — or the name, first, when a person gave it one. Then the
- * box carries the second thing too, dimmed, the way the row does: on the rail
- * the box is the only place left to read what a named Agent is doing, and a
- * tooltip that answered "Investigator" and stopped would have dropped the one
- * fact the row had and the rail did not.
- *
- * The spoken sentence is *not* cut down with it. A reader has no mark to look
- * at and no row to glance at either, so `agentRowFacts` stays as it was and
- * remains what the row's `aria-label` is composed from — the same facts, in
- * the form the reader who needs them can receive.
+ * The spoken sentence is not cut down with it: `agentRowFacts` is what the
+ * row's `aria-label` is composed from, for a reader with no mark to look at.
  */
 export function agentTooltipFacts(
-  agent: AgentSnapshot,
-  orchestration?: AgentOrchestrationWire,
+  agent: AgentWire,
+  orchestration?: Pick<AgentOrchestrationWire, "needsAction" | "notManaged">,
+  /** The task it is bound to, off the board (`agentTask`). */
+  task?: TaskWire,
   /** The model it was given over its profile's own (`chosenModel`). */
   model?: string,
-  /** Its task is stopped on a trouble (`agentMark`). */
-  stopped = false,
 ): RowFact[] {
-  const unread = unreadShows(agent.status, agent.unread);
+  const unread = unreadShows(agent.drawn.status, agent.drawn.unread);
   return said([
     {
-      icon: unread ? "statusUnread" : STATUS_GLYPH[agent.status],
-      text: agentLeadingText(agent),
-      tone: agent.unread !== undefined && unread ? agent.unread : agent.status,
+      icon: unread ? "statusUnread" : STATUS_GLYPH[agent.drawn.status],
+      text: agent.name,
+      tone:
+        agent.drawn.unread !== undefined && unread
+          ? agent.drawn.unread
+          : agent.drawn.status,
     },
-    agent.named === true && agent.activity !== undefined
+    agent.activity !== undefined
       ? { text: agent.activity, style: "muted" }
       : undefined,
     model === undefined
@@ -795,41 +730,46 @@ export function agentTooltipFacts(
       : undefined,
     // What the orchestration says of it: the task it is bound to (and its
     // state), and needing action (and the clause it fails).
-    orchestration?.task === undefined
+    task === undefined
       ? undefined
       : {
-          icon:
-            orchestration.task.state === "waiting" ||
-            orchestration.task.state === "unread"
-              ? "orchestratorWaiting"
-              : "orchestrator",
+          icon: taskGlyph(task.state.kind) ?? "orchestrator",
           // 処理中 held for a run slot says so (`TaskWire.queued`).
-          text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}${orchestration.task.queued === true ? ` · ${QUEUED_TEXT_WORDS}` : ""}): ${orchestration.task.title}`,
+          text: `%${String(task.id)} (${taskStateDisplayWords(task.state)}${task.queued === true ? ` · ${QUEUED_WORDS}` : ""}): ${task.title}`,
           style: "muted",
         },
-    stopped
+    troubleStopped(task)
       ? { icon: "statusError", text: TROUBLE_STOPPED_WORD, style: "danger" }
       : undefined,
-    orchestration?.needsAction === undefined
-      ? undefined
-      : {
-          icon: "orchestratorNeedsAction",
-          text: `要対応: ${NEEDS_ACTION_WORDS[orchestration.needsAction] ?? orchestration.needsAction}`,
-          tone: "waiting",
-        },
+    agent.turnCut === true
+      ? { text: CUT_SENTENCE, style: "muted" }
+      : agentAsleep(agent)
+        ? { text: ASLEEP_SENTENCE, style: "muted" }
+        : undefined,
+    agent.loop !== undefined
+      ? { icon: "loop", text: LOOP_SENTENCE, style: "muted" }
+      : undefined,
+    ...[
+      orchestration?.needsAction === undefined
+        ? undefined
+        : NEEDS_ACTION_WORDS[orchestration.needsAction],
+      orchestration?.notManaged === undefined
+        ? undefined
+        : `管理下に置けない: ${orchestration.notManaged}`,
+    ].map((words): RowFact | undefined =>
+      words === undefined
+        ? undefined
+        : {
+            icon: "orchestratorNeedsAction",
+            text: `要対応: ${words}`,
+            tone: "waiting",
+          },
+    ),
     // Its own key/value pairs (`model/agentMeta.ts`), quietly, one a line:
     // somebody's notes about the Agent, never the row's business.
     ...Object.entries(agent.meta ?? {}).map(
       ([key, value]): RowFact => ({ text: `${key}: ${value}`, style: "muted" }),
     ),
-    // A stop that failed, and what the row's × does about it now. It was the
-    // ×'s own hover ("Retry stop"); the × has none, so the row says it.
-    agent.controlState.kind === "stop-failed"
-      ? {
-          icon: "statusError",
-          text: `停止を再試行: ${closeDiagnosticLabel(agent.controlState.diagnostic)}`,
-          style: "danger",
-        }
-      : undefined,
+    closeFailedFact(agent.close),
   ]);
 }

@@ -4,8 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TOKEN_USAGE_CHANNELS } from "../../ipc/tokenUsage.js";
-import { fixtureReport } from "../cli/tell/tokensTestKit.js";
+import { TOKEN_MANAGER_CALLS } from "../../ipc/tokenManager.js";
+import { fixtureReport } from "../cli/tell/tokens.testKit.js";
 
 class FakeWindow {
 	static made: FakeWindow[] = [];
@@ -14,6 +14,7 @@ class FakeWindow {
 	shown = 0;
 	focuses = 0;
 	closes = 0;
+	readonly isMinimized = (): boolean => false;
 	url = "";
 	readonly options: Electron.BrowserWindowConstructorOptions;
 	readonly webContents = {
@@ -73,9 +74,10 @@ const handlers = new Map<
 const showMessageBox = vi.fn();
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
-vi.mock("../electron.js", () => ({
+vi.mock("../electron.js", async () => ({
 	electron: {
 		BrowserWindow: FakeWindow,
+		screen: (await import("./displays.testKit.js")).screen,
 		ipcMain: {
 			handle: (
 				channel: string,
@@ -94,10 +96,8 @@ vi.mock("../electron.js", () => ({
 const {
 	installTokenManagerWindow,
 	openTokenManagerWindow,
-	tokenManagerWindowIsFocused,
-	applyTokenManagerPalette,
+	tokenManagerWindow,
 } = await import("./tokenManagerWindow.js");
-const { TOKEN_MANAGER_CHANNELS } = await import("../../ipc/tokenManager.js");
 
 const host = {
 	preloadPath: "/preload/tokenManager.js",
@@ -136,27 +136,23 @@ describe("opening the Token Manager", () => {
 	it("closes it when it is the window in front, and makes a fresh one after", () => {
 		openTokenManagerWindow();
 		FakeWindow.made[0]!.focused = true;
-		expect(tokenManagerWindowIsFocused()).toBe(true);
+		expect(tokenManagerWindow.isFocused()).toBe(true);
 		openTokenManagerWindow();
 		expect(FakeWindow.made[0]!.closes).toBe(1);
 		openTokenManagerWindow();
 		expect(FakeWindow.made).toHaveLength(2);
 	});
 
-	it("wears a new theme, its ground and its page", () => {
+	it("wears a new theme on its ground", () => {
 		openTokenManagerWindow();
-		applyTokenManagerPalette({ chrome: "#123456" } as never);
+		tokenManagerWindow.applyPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
-		expect(window!.webContents.send).toHaveBeenCalledWith(
-			"devhub:theme-changed",
-			{ chrome: "#123456" },
-		);
 	});
 
 	it("closes itself when its page asks", () => {
 		openTokenManagerWindow();
-		void call(TOKEN_MANAGER_CHANNELS.close);
+		void call(TOKEN_MANAGER_CALLS.close.channel);
 		expect(FakeWindow.made[0]!.closes).toBe(1);
 	});
 });
@@ -164,13 +160,23 @@ describe("opening the Token Manager", () => {
 describe("what the Token Manager's page may ask", () => {
 	it("answers a token report for a query it checked, and copies it as the CLI's table", async () => {
 		await expect(
-			call(TOKEN_USAGE_CHANNELS.report, { range: "forever", by: "agent" }),
-		).rejects.toThrow("not a token query");
-		await call(TOKEN_USAGE_CHANNELS.report, {
+			call(TOKEN_MANAGER_CALLS.tokens.channel, {
+				range: "forever",
+				by: "agent",
+			}),
+		).rejects.toThrow("is not one of");
+		await expect(
+			call(TOKEN_MANAGER_CALLS.tokens.channel, {
+				range: "custom",
+				by: "task",
+				from: 5,
+				to: "soon",
+			}),
+		).rejects.toThrow("query.to is not a number");
+		await call(TOKEN_MANAGER_CALLS.tokens.channel, {
 			range: "custom",
 			by: "task",
 			from: 5,
-			to: "soon",
 		});
 		expect(host.tokens).toHaveBeenLastCalledWith({
 			range: "custom",
@@ -178,7 +184,7 @@ describe("what the Token Manager's page may ask", () => {
 			from: 5,
 		});
 		await call(
-			TOKEN_USAGE_CHANNELS.copy,
+			TOKEN_MANAGER_CALLS.copyTokens.channel,
 			{ range: "window5h", by: "agent" },
 			"weighted",
 		);

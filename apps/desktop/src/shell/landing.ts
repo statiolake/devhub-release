@@ -16,7 +16,7 @@
  * ("最初よりも中間のほうが移動量が多くて、典型的な詰まった感じ"): every
  * curve here is fastest in its first frame.
  *
- * A target that changes mid-way (`retarget`) starts a new curve from where
+ * A target that changes mid-way (`landElsewhere`) starts a new curve from where
  * the old one is and at its velocity, or faster: position is continuous,
  * and velocity never drops at a retarget, however often it changes.
  *
@@ -24,6 +24,9 @@
  * (`grid/scrollGlide.ts`) lands on a row with it; anything that scrolls to
  * an exact place after a gesture can.
  */
+
+/** A frame, at 60 Hz (ms). */
+export const FRAME_MS = 16;
 
 export interface Landing {
   readonly from: number;
@@ -145,7 +148,7 @@ export function landingAt(
 }
 
 /** The same landing onto `to` instead, from where and how fast it is at `now`. */
-export function retarget(
+export function landElsewhere(
   l: Landing,
   to: number,
   now: number,

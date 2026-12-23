@@ -1,5 +1,5 @@
 /**
- * The file tree's state and keys (`docs/editor-tasks.md` FT1): pure, so the
+ * The file tree's state and keys: pure, so the
  * page's tree (`tree.ts`) only carries out what a key asks for.
  *
  * - **What is shown**: the root's entries, and under every expanded
@@ -17,7 +17,7 @@
  *   typed; `<CR>` stays there, `<Esc>` goes back (`tree.ts`). `n` `N` go to
  *   the next and previous row it finds, round the ends; `<Esc>` puts the
  *   search away. Nothing is hidden: every row stays where it is.
- * - **Keys** are nvim-tree's as the master's Neovim has them: `j k` move,
+ * - **Keys** are nvim-tree's as a common Neovim setup has them: `j k` move,
  *   `l` (a closed folder opens, an open one is gone into, a file opens),
  *   `h` (an open folder closes, else the parent is gone to and closed),
  *   `<CR>` / `o` open (in the Editor window last used: it shows that file
@@ -26,33 +26,39 @@
  *   search, `n` `N` again. Making the node the root (`;` `+`, ⌘↩ on the
  *   Mac, Ctrl+Enter elsewhere: `rootAt`) and the file operations (`a` `r`
  *   `d`, ⌘C ⌘V …) are not these list keys: they are the binding table's
- *   `files` place (`model/fileTreeCommands.ts`), looked up first (`tree.ts`). `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
- *   page down and up (the view scrolls with the cursor, as Vim's). `:` is the window's, as
+ *   `files` place (`model/fileTreeCommands.ts`), looked up first
+ *   (`tree.ts`). The keys that move, with their counts, are every list's
+ *   (`rowKeys.ts`); on a half page the view scrolls with the cursor. `:` is the window's, as
  *   in any window, and the pane's keys are DevHub's (`<D-q>l` to the pane
  *   right, `<D-q><Left>` narrower): the tree is a window's
- *   (`session/fileTree.ts`).
+ *   (`session/ownBuffers.ts`).
  */
 
+import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
 import type { Key } from "../../core/types";
 import { findMatch, regexError } from "../../core/search";
-import { withBuffer, type Session } from "../../session/model";
-import type { OpenWay } from "../../session/open";
-import {
-  baseName,
-  isWithin,
-  joinPath,
-  parentOf,
-} from "../../../model/fileTreeCommands";
 
-export interface TreeEntry {
+import type { OpenWay } from "../../session/open";
+import { isWithin } from "../../../model/pathWithin";
+import { joinPath, parentPath } from "../../../model/pathNames";
+
+export interface FileTreeEntry {
   readonly name: string;
   readonly directory: boolean;
 }
 
+/** What was typed toward a longer key: a count, and the keys after it. */
+interface TypedKeys {
+  readonly count: string;
+  readonly pending: readonly Key[];
+}
+
+const NOTHING_TYPED: TypedKeys = { count: "", pending: [] };
+
 /** A directory as the tree has it: being listed, its entries in order, or why not. */
 export type TreeListing =
   | { readonly kind: "loading" }
-  | { readonly kind: "entries"; readonly entries: readonly TreeEntry[] }
+  | { readonly kind: "entries"; readonly entries: readonly FileTreeEntry[] }
   | { readonly kind: "failed"; readonly reason: string };
 
 export interface TreeState {
@@ -65,7 +71,7 @@ export interface TreeState {
   /** The last search, what `n` `N` look for again; none before one or after `<Esc>`. */
   readonly search: TreeSearch | undefined;
   /** A key waiting for the next (`g`). */
-  readonly pending: Key | undefined;
+  readonly typed: TypedKeys;
 }
 
 /** A search of the rows' names (`/` `?`), as it was typed and read. */
@@ -80,7 +86,7 @@ export interface TreeSearch {
   readonly wrap: boolean;
 }
 
-export interface TreeRow {
+export interface FileTreeRow {
   readonly path: string;
   readonly name: string;
   /** 0 for the root's entries. */
@@ -89,14 +95,16 @@ export interface TreeRow {
   readonly expanded: boolean;
   /** An expanded directory still being listed, or one that could not be. */
   readonly status?: "loading" | "failed";
+  /** Why it could not be listed. */
+  readonly reason?: string;
 }
 
 /**
  * Where a file chosen in the tree opens, as nvim-tree's `api.node.open`
  * has it: `edit` (`<CR>` `o` `l`, a click) in the Editor window last
  * used, which switches the buffer it shows, as `:e` does; `vsplit`
- * (`<C-v>`) in a new window right of it, `split` (`<C-x>`) below it (the
- * master's `splitright` and `splitbelow`).
+ * (`<C-v>`) in a new window right of it, `split` (`<C-x>`) below it (Neovim's
+ * `splitright` and `splitbelow` set).
  */
 export type TreeOpenWay = OpenWay;
 
@@ -119,32 +127,15 @@ export interface TreeStep {
   readonly beep?: boolean;
 }
 
-export { baseName, isWithin, joinPath, parentOf };
-
-/** `session` after a rename of `from` to `to`: every buffer at or under `from` is at or under `to` (the same session when none is). */
-export function movedBuffers(
-  session: Session,
-  from: string,
-  to: string,
-): Session {
-  let moved = session;
-  for (const entry of session.buffers.values()) {
-    if (entry.path === undefined || !isWithin(entry.path, from)) continue;
-    moved = withBuffer(moved, {
-      ...entry,
-      path: to + entry.path.slice(from.length),
-    });
-  }
-  return moved;
-}
-
 const collator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
 
 /** Directories first, then files, each by name (numbers by value, case aside). */
-export function sortEntries(entries: readonly TreeEntry[]): TreeEntry[] {
+export function sortEntries(
+  entries: readonly FileTreeEntry[],
+): FileTreeEntry[] {
   return [...entries].sort(
     (a, b) =>
       Number(b.directory) - Number(a.directory) ||
@@ -160,7 +151,7 @@ export function initialTree(root: string): TreeState {
     listings: new Map(),
     cursor: undefined,
     search: undefined,
-    pending: undefined,
+    typed: NOTHING_TYPED,
   };
 }
 
@@ -197,8 +188,8 @@ export function withListing(
 }
 
 /** The rows on screen, top to bottom. */
-export function treeRows(state: TreeState): TreeRow[] {
-  const rows: TreeRow[] = [];
+export function treeRows(state: TreeState): FileTreeRow[] {
+  const rows: FileTreeRow[] = [];
   const walk = (directory: string, depth: number) => {
     const listing = state.listings.get(directory);
     if (listing?.kind !== "entries") return;
@@ -217,7 +208,7 @@ export function treeRows(state: TreeState): TreeRow[] {
             ? { status: "loading" as const }
             : {}
           : own.kind === "failed"
-            ? { status: "failed" as const }
+            ? { status: "failed" as const, reason: own.reason }
             : {}),
       });
       if (expanded) walk(path, depth + 1);
@@ -230,7 +221,7 @@ export function treeRows(state: TreeState): TreeRow[] {
 /** Where the cursor is among `rows`: its row, else the row where it was, else the first. */
 export function cursorIndex(
   state: TreeState,
-  rows: readonly TreeRow[],
+  rows: readonly FileTreeRow[],
 ): number {
   if (rows.length === 0) return -1;
   const cursor = state.cursor;
@@ -238,10 +229,10 @@ export function cursorIndex(
   const here = rows.findIndex((row) => row.path === cursor);
   if (here >= 0) return here;
   // Gone (collapsed away, deleted): the nearest shown directory it was in…
-  for (let up = parentOf(cursor); up !== state.root && up !== "/"; ) {
+  for (let up = parentPath(cursor); up !== state.root && up !== "/"; ) {
     const at = rows.findIndex((row) => row.path === up);
     if (at >= 0) return at;
-    up = parentOf(up);
+    up = parentPath(up);
   }
   // …else the first row that sorts after it.
   const after = rows.findIndex((row) => row.path > cursor);
@@ -259,12 +250,16 @@ export function shownDirectories(state: TreeState): string[] {
 }
 
 /** The rows' names as the Editor's search reads a buffer: one line each. */
-function namesOf(rows: readonly TreeRow[]) {
+function namesOf(rows: readonly FileTreeRow[]) {
   return {
     getLineCount: () => rows.length,
     getLineContent: (line: number) => rows[line - 1]?.name ?? "",
   };
 }
+
+/** Whether a row's name has what `search` looks for. */
+const nameMatcher = (search: TreeSearch) =>
+  new RegExp(search.pattern, search.matchCase ? "u" : "iu");
 
 /**
  * The row `search` finds from row `from` (`core/search.ts` `findMatch`, the
@@ -275,7 +270,7 @@ function namesOf(rows: readonly TreeRow[]) {
  * matches, or the pattern does not compile.
  */
 export function findRow(
-  rows: readonly TreeRow[],
+  rows: readonly FileTreeRow[],
   search: TreeSearch,
   from: number,
   backwards: boolean,
@@ -286,11 +281,7 @@ export function findRow(
   if (rows.length === 0) return undefined;
   const start = Math.max(0, Math.min(rows.length - 1, from));
   const name = rows[start]!.name;
-  if (
-    here &&
-    new RegExp(search.pattern, search.matchCase ? "u" : "iu").test(name)
-  )
-    return start;
+  if (here && nameMatcher(search).test(name)) return start;
   const found = findMatch(
     namesOf(rows),
     search.pattern,
@@ -310,7 +301,7 @@ export function findRow(
  * it, 0 above the first. `invalid`: the pattern does not compile.
  */
 export function rowSearchCount(
-  rows: readonly TreeRow[],
+  rows: readonly FileTreeRow[],
   search: TreeSearch,
   at: number,
 ):
@@ -319,7 +310,7 @@ export function rowSearchCount(
   | undefined {
   if (search.pattern === "") return undefined;
   if (regexError(search.pattern) !== undefined) return { kind: "invalid" };
-  const regex = new RegExp(search.pattern, search.matchCase ? "u" : "iu");
+  const regex = nameMatcher(search);
   let total = 0;
   let index = 0;
   rows.forEach((row, i) => {
@@ -339,7 +330,7 @@ export function dropFolder(state: TreeState, path: string | undefined): string {
   if (path === undefined) return state.root;
   const row = treeRows(state).find((one) => one.path === path);
   if (row === undefined) return state.root;
-  return row.directory ? row.path : parentOf(row.path);
+  return row.directory ? row.path : parentPath(row.path);
 }
 
 const step = (
@@ -354,23 +345,33 @@ const beep = (state: TreeState): TreeStep => ({
 
 /** The keys that open in a new window, and the way each does. */
 const OPEN_WAYS: Readonly<Partial<Record<Key, TreeOpenWay>>> = {
-  "<C-v>": "vsplit",
-  "<C-x>": "split",
+  "<C-v>": "right",
+  "<C-x>": "below",
 };
 
 function open(s: TreeState, path: string, way: TreeOpenWay): TreeStep {
   return step(s, [{ type: "open", path, way }]);
 }
 
-/** Expand `directory`, listing it when it never was. */
+/** List `directory` as at first: it waits for its entries. */
+export function listAnew(state: TreeState, directory: string): TreeStep {
+  return step(withListing(state, directory, { kind: "loading" }), [
+    { type: "list", directories: [directory] },
+  ]);
+}
+
+/** `directory` is shown now: it is listed when it never was, or could not be. */
+function shows(state: TreeState, directory: string): TreeStep {
+  const listing = state.listings.get(directory);
+  return listing === undefined || listing.kind === "failed"
+    ? listAnew(state, directory)
+    : step(state);
+}
+
 function expand(state: TreeState, directory: string): TreeStep {
   const expanded = new Set(state.expanded);
   expanded.add(directory);
-  const next = { ...state, expanded };
-  if (state.listings.has(directory)) return step(next);
-  return step(withListing(next, directory, { kind: "loading" }), [
-    { type: "list", directories: [directory] },
-  ]);
+  return shows({ ...state, expanded }, directory);
 }
 
 function collapse(state: TreeState, directory: string): TreeState {
@@ -385,11 +386,7 @@ export function setRoot(
   directory: string,
   cursor = state.cursor,
 ): TreeStep {
-  const next = { ...state, root: directory, cursor };
-  if (state.listings.has(directory)) return step(next);
-  return step(withListing(next, directory, { kind: "loading" }), [
-    { type: "list", directories: [directory] },
-  ]);
+  return shows({ ...state, root: directory, cursor }, directory);
 }
 
 /**
@@ -397,76 +394,88 @@ export function setRoot(
  * file its folder; a path no row shows beeps.
  */
 export function rootAt(state: TreeState, path: string): TreeStep {
-  const s: TreeState = { ...state, pending: undefined };
+  const s: TreeState = { ...state, typed: NOTHING_TYPED };
   const row = treeRows(s).find((one) => one.path === path);
   if (row === undefined) return beep(s);
-  return setRoot(s, row.directory ? row.path : parentOf(row.path));
+  return setRoot(s, row.directory ? row.path : parentPath(row.path));
+}
+
+/** What was typed toward a longer key is given up: another's key was typed. */
+export function untyped(state: TreeState): TreeState {
+  return { ...state, typed: NOTHING_TYPED };
 }
 
 /**
- * One key, with the tree having the keys. `halfPage`: half the rows the
- * view shows, what `<C-d>` and `<C-u>` move by.
+ * One key, with the tree having the keys: those of every list
+ * (`rowKeys.ts`), then the tree's own. `halfPage`: half the rows the view
+ * shows, what `<C-d>` and `<C-u>` move by.
  */
 export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
-  const pending = state.pending;
-  const s: TreeState = { ...state, pending: undefined };
+  const { typed } = state;
+  const s = untyped(state);
+  const digits =
+    typed.pending.length === 0 ? countTyped(typed.count, key) : undefined;
+  if (digits !== undefined)
+    return step({ ...s, typed: { count: digits, pending: [] } });
+  const pending = [...typed.pending, key];
+  if (pending.length === 1 && beginsRowKey(key))
+    return step({ ...s, typed: { count: typed.count, pending } });
+  const count = countOf(typed.count);
   const rows = treeRows(s);
   const index = cursorIndex(s, rows);
   const row = index >= 0 ? rows[index] : undefined;
-  const at = (i: number): TreeStep => {
-    const target = rows[i];
-    return target === undefined ? beep(s) : step({ ...s, cursor: target.path });
-  };
-  if (pending === "g") return key === "g" ? at(0) : beep(s);
+  const moved = rowStep(
+    pending,
+    count,
+    rows.map(({ depth, directory, expanded }) => ({
+      depth,
+      parent: directory,
+      open: expanded,
+    })),
+    index,
+    halfPage,
+  );
+  if (moved?.kind === "to") {
+    const { to, by } = moved;
+    return step(
+      { ...s, cursor: rows[to]!.path },
+      by === undefined ? [] : [{ type: "scroll", rows: by }],
+    );
+  }
+  if (moved?.kind === "beep") return beep(s);
+  if (moved !== undefined && row !== undefined) {
+    const there: TreeState = { ...s, cursor: row.path };
+    switch (moved.kind) {
+      case "open":
+        return expand(there, row.path);
+      case "close":
+        return step(collapse(there, row.path));
+      case "up": {
+        // The folder it is in is closed with it.
+        const parent = parentPath(row.path);
+        return step({ ...collapse(s, parent), cursor: parent });
+      }
+      case "into":
+      case "activate":
+        return open(s, row.path, "edit");
+    }
+  }
+  if (pending.length > 1) return beep(s);
   switch (key) {
-    case "g":
-      return step({ ...s, pending: key });
-    case "j":
-    case "<Down>":
-      return index + 1 < rows.length ? at(index + 1) : beep(s);
-    case "k":
-    case "<Up>":
-      return index > 0 ? at(index - 1) : beep(s);
-    case "G":
-      return at(rows.length - 1);
-    case "<C-d>":
-    case "<C-u>": {
-      const by = Math.max(1, halfPage) * (key === "<C-d>" ? 1 : -1);
-      const to = Math.max(0, Math.min(rows.length - 1, index + by));
-      if (row === undefined || to === index) return beep(s);
-      return step({ ...s, cursor: rows[to]!.path }, [
-        { type: "scroll", rows: by },
-      ]);
-    }
-    case "l":
-    case "<Right>":
-      if (row === undefined) return beep(s);
-      if (!row.directory) return open(s, row.path, "edit");
-      if (!row.expanded) return expand({ ...s, cursor: row.path }, row.path);
-      return rows[index + 1]?.depth === row.depth + 1 ? at(index + 1) : beep(s);
-    case "h":
-    case "<Left>": {
-      if (row === undefined) return beep(s);
-      if (row.expanded) return step(collapse(s, row.path));
-      const parent = parentOf(row.path);
-      if (row.depth === 0) return beep(s);
-      return step({ ...collapse(s, parent), cursor: parent });
-    }
-    case "<CR>":
-    case "o":
     case "<C-v>":
     case "<C-x>":
       if (row === undefined) return beep(s);
-      if (!row.directory) return open(s, row.path, OPEN_WAYS[key] ?? "edit");
-      return row.expanded
-        ? step(collapse({ ...s, cursor: row.path }, row.path))
-        : expand({ ...s, cursor: row.path }, row.path);
+      return row.directory
+        ? row.expanded
+          ? step(collapse({ ...s, cursor: row.path }, row.path))
+          : expand({ ...s, cursor: row.path }, row.path)
+        : open(s, row.path, OPEN_WAYS[key] ?? "edit");
     case "-": {
       if (s.root === "/") return beep(s);
       const old = s.root;
       const expanded = new Set(s.expanded);
       expanded.add(old);
-      return setRoot({ ...s, expanded }, parentOf(old), s.cursor ?? old);
+      return setRoot({ ...s, expanded }, parentPath(old), s.cursor ?? old);
     }
     case "q":
       return step(s, [{ type: "close" }]);
@@ -479,14 +488,18 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
     case "N": {
       const search = s.search;
       if (search === undefined) return beep(s);
-      const found = findRow(
-        rows,
-        search,
-        index,
-        search.backwards !== (key === "N"),
-        false,
-      );
-      return found === undefined ? beep(s) : at(found);
+      let found: number | undefined = index;
+      for (let i = 0; i < (count ?? 1) && found !== undefined; i += 1)
+        found = findRow(
+          rows,
+          search,
+          found,
+          search.backwards !== (key === "N"),
+          false,
+        );
+      return found === undefined
+        ? beep(s)
+        : step({ ...s, cursor: rows[found]!.path });
     }
     case "<Esc>":
       return s.search === undefined
@@ -515,7 +528,7 @@ export function reveal(state: TreeState, path: string): TreeStep {
   const expanded = new Set(state.expanded);
   const list: string[] = [];
   let next: TreeState = state;
-  for (let up = parentOf(path); up !== state.root; up = parentOf(up)) {
+  for (let up = parentPath(path); up !== state.root; up = parentPath(up)) {
     expanded.add(up);
     if (!next.listings.has(up)) {
       next = withListing(next, up, { kind: "loading" });

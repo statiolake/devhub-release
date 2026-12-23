@@ -13,6 +13,21 @@ describe("what is typed while a terminal's view is coming", () => {
     expect(hold.take()).toEqual([]);
   });
 
+  it("is let go of when its machine stops answering, and the wait goes on", () => {
+    const hold = new AttachHold<string>();
+    hold.begin();
+    hold.hold("a");
+    hold.forget();
+    expect(hold.waiting).toBe(true);
+    // Typed once the machine answers again, for the view that is coming.
+    hold.hold("b");
+    expect(hold.take()).toEqual(["b"]);
+    expect(hold.waiting).toBe(false);
+    // With no wait there is nothing to let go of, and none begins.
+    hold.forget();
+    expect(hold.waiting).toBe(false);
+  });
+
   it("keeps nothing while no view is coming", () => {
     const hold = new AttachHold<string>();
     expect(hold.hold("a")).toBe(false);

@@ -1,21 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  DROP_REASONS,
+  toolEntry,
   type EntryId,
   type TranscriptEntry,
 } from "./conversation.js";
-import { droppedByBug, wordsAfterTold } from "./turns.js";
+import { wordsAfterTold } from "./turns.js";
 
-describe("which dropped messages are DevHub's bug", () => {
-  it("is a refused start and a message passed over, never someone's restart, rewind, resume or reload, nor a refused steer", () => {
-    expect(DROP_REASONS.filter(droppedByBug)).toEqual([
-      "start_refused",
-      "passed_over",
-    ]);
-  });
-});
-
-describe("the turn that took words told an agent (wordsAfterTold, #205)", () => {
+describe("the turn that took words told an agent (wordsAfterTold)", () => {
   const id = (one: string) => one as EntryId;
   const user = (text: string): TranscriptEntry => ({
     kind: "user",
@@ -40,7 +31,7 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
     detail: undefined,
     usage: undefined,
     durationMs: undefined,
-    limit: undefined,
+    stopped: undefined,
     answers: [],
   };
   const told = "%1: 作業が止まっています。次の一手を進めてください。";
@@ -74,19 +65,19 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
     });
   });
 
-  it("carries what the agent did after the words, to the end of the conversation: what it was told since, its words, each call with how it went, a failure — never a subagent's (statiolake/devhub#253)", () => {
+  it("carries what the agent did after the words, to the end of the conversation: what it was told since, its words, each call with how it went, a failure — never a subagent's", () => {
     const tool = (
       command: string,
       status: "succeeded" | "failed",
-      parent: string | null = null,
+      parent: EntryId | null = null,
     ) =>
-      ({
-        kind: "tool",
+      toolEntry({
         id: id(`t-${command}`),
         parent,
         tool: "Bash",
         title: `Bash: ${command}`,
         input: { command },
+        target: { text: command, as: "command" },
         status,
         output:
           status === "failed"
@@ -100,7 +91,7 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
                 },
               ]
             : undefined,
-      }) as unknown as TranscriptEntry;
+      });
     const entries = [
       user("前の話"),
       said("前の返事"),
@@ -109,7 +100,7 @@ describe("the turn that took words told an agent (wordsAfterTold, #205)", () => 
       tool("devhub --tell agent read abc", "succeeded"),
       said("メンバーは待っている"),
       tool("devhub --tell task gate new", "failed"),
-      tool("ls", "succeeded", "sub-1"),
+      tool("ls", "succeeded", id("sub-1")),
       said("ゲートを作れなかった"),
       ended,
       user("リーダーより: 進めて"),

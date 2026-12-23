@@ -90,6 +90,14 @@ describe("ranking (the one picker's, `picker.ts`)", () => {
 });
 
 describe("names", () => {
+  it("puts a term that is the whole of a name before one that is a part", () => {
+    const score = (text: string) =>
+      fuzzyMatch("w", text, { path: true })?.score ?? 0;
+    expect(score("write\nw")).toBeGreaterThan(score("wq"));
+    expect(score("src/w")).toBeGreaterThan(score("w/q"));
+    expect(score("src/w")).toBeGreaterThan(score("src/wq"));
+  });
+
   it("matches each term in the name it matches best, positions in the whole text", () => {
     const text = searchText(["Claude", "devhub"]);
     expect(text).toBe("Claude\ndevhub");

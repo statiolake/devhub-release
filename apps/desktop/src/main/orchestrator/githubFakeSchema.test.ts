@@ -5,22 +5,14 @@
  * for and the fake does not know fails every reading there (it did, for
  * `PullRequest.headRepository`), and nothing else would say so.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { buildSchema, parse, validate } from "graphql";
+import { parse, validate } from "graphql";
 import { describe, expect, it } from "vitest";
+import { schema } from "./githubFake.testKit.js";
 import {
 	githubQuery,
 	reviewThreadsQuery,
 	type GitHubAsk,
-} from "./githubItems.js";
-
-const schema = buildSchema(
-	readFileSync(
-		join(__dirname, "../../../test/fakeGitHub/schema.graphql"),
-		"utf8",
-	),
-);
+} from "./githubQuery.js";
 
 const ASKS: Record<string, GitHubAsk> = {
 	"the search's page": { search: { after: null } },

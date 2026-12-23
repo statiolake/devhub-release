@@ -2,17 +2,23 @@
  * What a condition DevHub keeps is about (`docs/orchestrator.md`, "The
  * ledger"): a task, an agent, a gate, an Issue or pull request, or DevHub
  * itself. The one vocabulary of subjects: the ledger's rows
- * (`model/standing.ts`) and the dispatcher's one line per subject
+ * (`model/row.ts`) and the dispatcher's one line per subject
  * (`subjectOf`) both write it with `subjectKey`, and nothing else spells
  * one by hand.
  *
  * Pure.
  */
+import {
+  gateId,
+  type TaskId,
+  taskId,
+  type GateId,
+} from "./orchestrationIds.js";
 
 export type Subject =
-  | { readonly kind: "task"; readonly id: number }
+  | { readonly kind: "task"; readonly id: TaskId }
   | { readonly kind: "agent"; readonly id: string }
-  | { readonly kind: "gate"; readonly id: number }
+  | { readonly kind: "gate"; readonly id: GateId }
   /** An Issue or a pull request, by its key (`owner/repo#N`, a URL key). */
   | { readonly kind: "item"; readonly key: string }
   | { readonly kind: "devhub" };
@@ -45,7 +51,9 @@ export function parseSubject(key: string): Subject | undefined {
     case "gate": {
       const id = Number(rest);
       return Number.isInteger(id) && id > 0 && String(id) === rest
-        ? { kind, id }
+        ? kind === "task"
+          ? { kind, id: taskId(id) }
+          : { kind, id: gateId(id) }
         : undefined;
     }
     case "agent":
@@ -58,6 +66,6 @@ export function parseSubject(key: string): Subject | undefined {
 }
 
 /** Task `id`'s subject key. */
-export function taskSubject(id: number): string {
+export function taskSubject(id: TaskId): string {
   return subjectKey({ kind: "task", id });
 }

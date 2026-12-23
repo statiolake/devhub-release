@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Editor page in DevHub's own Electron (it needs a real page, Monaco's
 # DOM and a display): the bundle, the CSP and the editor worker, and the key
-# path in front of Monaco (`docs/editor.md`, F0 of `docs/editor-tasks.md`).
+# path in front of Monaco (`docs/editor.md`).
 # On an Xvfb display of its own on Linux when there is none
 # (scripts/with-xvfb.sh).
 set -euo pipefail
@@ -15,7 +15,7 @@ if [ ! -x "$ELECTRON" ]; then
 	exit 1
 fi
 
-"$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+"$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/tsconfig.json"
 (cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
 # The test's scratch, its Electron profile in it, is removed here once

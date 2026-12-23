@@ -13,8 +13,9 @@
  *    so at the cursor, as VS Code's "No definition found" (`cursor`).
  * 3. **A notice** — a failure or a state the person must know, not tied to
  *    a widget (`notices.ts`): the file facts (`files.ts`), the servers'.
- * 4. **A question** — a close with unsaved changes asks, as a notice whose
- *    buttons are the answers (保存して閉じる / 破棄して閉じる).
+ * 4. **A question** — a close with unsaved changes asks over the buffer's
+ *    text (`BufferFiles.askUnsaved`), its buttons the answers (保存して閉じる / 破棄して閉じる): the error names
+ *    its buffer (`Message.unsaved`), and `lineOwner.ts` asks.
  *
  * The words shown are the error's own without Vim's code (`plainText`).
  */
@@ -22,13 +23,12 @@
 import type { CmdlineKind } from "../core/cmdline";
 
 /** What ran: a command line typed after `:` `/` `?`, or keys (and what answers them later). */
-export type Origin = CmdlineKind | "keys";
+export type RanFrom = CmdlineKind | "keys";
 
 export type Feedback =
   | { readonly kind: "none" }
   | { readonly kind: "line"; readonly text: string }
-  | { readonly kind: "cursor"; readonly text: string }
-  | { readonly kind: "unsaved"; readonly text: string };
+  | { readonly kind: "cursor"; readonly text: string };
 
 /**
  * Class 1: a key that cannot do anything does nothing, from any key or
@@ -36,7 +36,7 @@ export type Feedback =
  */
 export const NOTHING: ReadonlyMap<string, string> = new Map([
   ["E20", "マークが設定されていない"],
-  ["E23", "副ファイル (# のバッファ) がない"],
+  ["E23", "副ファイル（# のバッファ）がない"],
   ["E30", "繰り返す以前のコマンド行がない"],
   ["E33", "以前の置換パターンがない"],
   ["E34", "以前のシェルコマンドがない"],
@@ -56,9 +56,6 @@ export const NOTHING: ReadonlyMap<string, string> = new Map([
   ["E748", "レジスタが空 / 以前のレジスタがない"],
 ]);
 
-/** Class 4: a close (or a re-edit) that would lose unsaved changes. */
-const UNSAVED = new Set(["E37", "E89", "E162"]);
-
 /** The error's Vim code (`E486`), if it has one with a number. */
 export function codeOf(text: string): string | undefined {
   return /^(E\d+):/u.exec(text)?.[1];
@@ -69,23 +66,18 @@ const PLAIN: ReadonlyMap<string, string> = new Map([
   ["E21", "読み取り専用のため変更できません"],
 ]);
 
-/** The words without Vim's code (`E486: `, `E: `); a second code inside (`E37: …  E162: …`) goes too. */
+/** The words without Vim's code (`E486: `, `E: `). */
 export function plainText(text: string): string {
   const plain = PLAIN.get(codeOf(text) ?? "");
   if (plain !== undefined) return plain;
   const first = text.split("\n")[0] ?? "";
-  return first
-    .replace(/^[EW]\d*:\s*/u, "")
-    .replace(/\s+[EW]\d+:\s*/gu, " ")
-    .trim();
+  return first.replace(/^[EW]\d*:\s*/u, "").trim();
 }
 
-/** Where `text`, an error a command said, goes (the classes above). */
-export function feedbackOf(text: string, origin: Origin): Feedback {
+/** Where `text`, an error a command said, goes (classes 1 to 3 above). */
+export function feedbackOf(text: string, origin: RanFrom): Feedback {
   const code = codeOf(text);
   const plain = plainText(text);
-  if (code !== undefined && UNSAVED.has(code))
-    return { kind: "unsaved", text: plain };
   if (text === "割込まれました") return { kind: "none" };
   if (origin === ":") return { kind: "line", text: plain };
   if (code !== undefined && NOTHING.has(code)) return { kind: "none" };
@@ -94,20 +86,12 @@ export function feedbackOf(text: string, origin: Origin): Feedback {
 }
 
 /**
- * The two answers to an unsaved close, as command lines: write first then
- * do it, or do it with `!` (dropping the changes). `line` is what was
- * typed (`q`, `qa`, `bd 3`, `e`); a close by keys is `q`.
+ * `line` with `!`: it goes on and drops the changes (`q`, `qa`, `bd 3`, `e`;
+ * a close by keys is `q`).
  */
-export function unsavedAnswers(line: string): {
-  readonly save: string;
-  readonly discard: string;
-} {
+export function discarding(line: string): string {
   const m = /^(\s*[^A-Za-z]*)([A-Za-z]+)(!?)(.*)$/u.exec(line);
-  if (!m) return { save: `w | ${line}`, discard: line };
+  if (!m) return line;
   const [, range = "", name = "", , rest = ""] = m;
-  const all = /^(qa|qal|qall|quita|quitall|wqa|wqall|xa|xall)$/u.test(name);
-  return {
-    save: `${all ? "wa" : "w"} | ${range}${name}${rest}`,
-    discard: `${range}${name}!${rest}`,
-  };
+  return `${range}${name}!${rest}`;
 }

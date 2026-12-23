@@ -1,7 +1,4 @@
-/**
- * The command line's reducer. Ported from devhubVim's
- * "DevHub Vim prompt: the line's commands" (`vimCmdline.test.ts`).
- */
+/** The command line's reducer: what each key does to the line. */
 
 import { describe, expect, it } from "vitest";
 import {

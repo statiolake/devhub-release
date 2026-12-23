@@ -1,14 +1,14 @@
 /**
  * A new profile's first settings.
  *
- * A profile that starts with an empty `~/.config/devhub-<profile>/` starts with
- * no shell, no workspace sources and no Agent profiles — which is not a second
- * DevHub, it is an unconfigured one, and the first thing anybody would do is
- * copy the file across by hand. So the first launch does it: the default
- * profile's `settings.toml` is copied in, once, when the new profile's
- * directory holds no settings of its own, and its `editor-settings.toml`
- * with it when there is one: a profile with the servers but
- * not what they are told would be half a copy.
+ * A profile that starts with an empty `~/.config/devhub-<profile>/` starts at
+ * the defaults, with none of the person's workspace sources, Agent profiles or
+ * keys — which is not a second DevHub, it is an unconfigured one, and the
+ * first thing anybody would do is copy the file across by hand. So the first
+ * launch does it: the default profile's `settings.toml` is copied in, once,
+ * when the new profile's directory holds no settings of its own, and its
+ * `editor-settings.toml` with it when there is one: a profile with the servers
+ * but not what they are told would be half a copy.
  *
  * Copied, never symlinked. The two profiles are meant to drift — that is what
  * a development profile is for — and a symlink would make every experiment in
@@ -16,9 +16,10 @@
  * the ones made from its Settings window.
  */
 
+import { SETTINGS_FILE_NAME } from "../model/workspaceSettings.js";
 import { copyFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { CONFIG_FILE_NAME, retiredConfigFiles } from "../model/config.js";
+import { retiredConfigFiles } from "../model/configPaths.js";
 import type { ProfileLocations } from "../model/profile.js";
 import { USER_SETTINGS } from "../model/workspaceSettings.js";
 
@@ -48,7 +49,7 @@ export type SeedOutcome =
  */
 function hasSettings(directory: string): boolean {
 	try {
-		lstatSync(join(directory, CONFIG_FILE_NAME));
+		lstatSync(join(directory, SETTINGS_FILE_NAME));
 		return true;
 	} catch {
 		return false;
@@ -71,11 +72,11 @@ export function seedProfileSettings(
 	if (hasSettings(locations.configDirectory)) {
 		return { kind: "already-configured" };
 	}
-	const from = join(defaultLocations.configDirectory, CONFIG_FILE_NAME);
+	const from = join(defaultLocations.configDirectory, SETTINGS_FILE_NAME);
 	if (!existsSync(from)) {
 		return { kind: "nothing-to-copy" };
 	}
-	const to = join(locations.configDirectory, CONFIG_FILE_NAME);
+	const to = join(locations.configDirectory, SETTINGS_FILE_NAME);
 	mkdirSync(locations.configDirectory, { recursive: true, mode: 0o700 });
 	const notRead = retiredConfigFiles(locations.configDirectory);
 	copyFileSync(from, to);

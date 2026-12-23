@@ -23,11 +23,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { SettingsApp } from "./SettingsApp";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
 import { installPalette } from "../shell/appearance";
 import { installRootFailureHandler } from "../shell/failure";
 import { PageBoundary } from "../shell/PageBoundary";
 import { installSelectionGuard } from "../shell/selection";
-import { WINDOW_TITLES } from "../ipc/windowTitles";
+import { installWindowKey } from "../shell/windowKey";
+import { WINDOW_TITLES } from "../model/windowTitles";
 
 const container = document.getElementById("root");
 if (!container) {
@@ -39,7 +41,9 @@ if (!container) {
 // current when a workbench changes theme.
 installRootFailureHandler();
 installSelectionGuard(document);
+installRoleKeys(document);
 installPalette(document);
+installWindowKey(document);
 
 // Electron gives a window its page's title. Main names the window when it
 // creates it, so the name it chose lasts only until this line — which is why

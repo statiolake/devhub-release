@@ -1,12 +1,13 @@
+import { bothRead } from "./refusal.js";
 import { describe, expect, it } from "vitest";
-import { pickPurposeProfile } from "./orchestratorSettings.js";
+import { pickPurposeProfile } from "./orchestratorPurposes.js";
 import {
   offeredProfiles,
   purposeUsability,
   unusableFrom,
   type UsabilityFacts,
 } from "./purposeUsability.js";
-import { extraUsageRemaining, extraUsageRemains } from "./conversation.js";
+import { extraUsageRemaining, extraUsageRemains } from "./usage.js";
 
 const base = { provider: "claude", threshold: 90, now: 1_000 };
 
@@ -14,30 +15,30 @@ describe("whether a purpose's profile is usable now", () => {
   it("skips a provider near its limit until the window resets", () => {
     const near = {
       ...base,
-      windows: [{ window: "5h", usedPercent: 93, resetsAt: 5_000 }],
+      windows: [{ window: "5-hour", usedPercent: 93, resetsAt: 5_000 }],
     };
     expect(unusableFrom(near)).toEqual({
       provider: "claude",
-      why: "5h 93%",
+      reason: { message: "5-hour 93%", shown: "5 時間枠 93%" },
       until: 5_000,
     });
     expect(unusableFrom({ ...near, now: 6_000 })).toBeUndefined();
     expect(
       unusableFrom({
         ...base,
-        windows: [{ window: "5h", usedPercent: 50, resetsAt: 5_000 }],
+        windows: [{ window: "5-hour", usedPercent: 50, resetsAt: 5_000 }],
       }),
     ).toBeUndefined();
     // No utilization given: only a hard limit counts.
     expect(
-      unusableFrom({ ...base, windows: [{ window: "5h" }] }),
+      unusableFrom({ ...base, windows: [{ window: "5-hour" }] }),
     ).toBeUndefined();
   });
 
   it("skips a provider that recently hit a limit, until its resume", () => {
     expect(unusableFrom({ ...base, limitStops: [3_000] })).toEqual({
       provider: "claude",
-      why: "a usage limit was hit",
+      reason: { message: "a usage limit was hit", shown: "使用上限に到達" },
       until: 3_000,
     });
     expect(unusableFrom({ ...base, limitStops: [500] })).toBeUndefined();
@@ -46,21 +47,25 @@ describe("whether a purpose's profile is usable now", () => {
   it("counts Claude usable via API while its fallback is on, thresholds kept otherwise", () => {
     const exhausted = {
       ...base,
-      windows: [{ window: "5h", usedPercent: 100, resetsAt: 5_000 }],
+      windows: [{ window: "5-hour", usedPercent: 100, resetsAt: 5_000 }],
       limitStops: [3_000],
     };
-    expect(unusableFrom(exhausted)?.why).toBe("5h 100%");
+    expect(unusableFrom(exhausted)?.reason.message).toBe("5-hour 100%");
     expect(unusableFrom({ ...exhausted, viaApi: true })).toBeUndefined();
     // Not a way round a CLI that is not there.
     expect(
-      unusableFrom({ ...exhausted, viaApi: true, cliNotFound: true })?.why,
+      unusableFrom({ ...exhausted, viaApi: true, cliNotFound: true })?.reason
+        .message,
     ).toMatch(/not installed/u);
   });
 
   it("skips a provider an open agent of which stands stopped for want of a sign-in, while it does, past the API key only", () => {
     expect(unusableFrom({ ...base, signedOut: "worker" })).toEqual({
       provider: "claude",
-      why: "not signed in (worker stands stopped for it)",
+      reason: {
+        message: "not signed in (worker stands stopped for it)",
+        shown: "サインインしていない（「worker」がそのために停止中）",
+      },
     });
     expect(
       unusableFrom({ ...base, signedOut: "worker", viaApi: true }),
@@ -78,11 +83,12 @@ describe("whether a purpose's profile is usable now", () => {
   });
 
   it("skips one not installed, or whose profile cannot start here", () => {
-    expect(unusableFrom({ ...base, cliNotFound: true })?.why).toMatch(
-      /not installed/u,
-    );
     expect(
-      unusableFrom({ ...base, problem: "not usable: no codex" })?.why,
+      unusableFrom({ ...base, cliNotFound: true })?.reason.message,
+    ).toMatch(/not installed/u);
+    expect(
+      unusableFrom({ ...base, problem: bothRead("not usable: no codex") })
+        ?.reason.message,
     ).toBe("not usable: no codex");
   });
 
@@ -159,7 +165,11 @@ describe("Claude's extra usage", () => {
     for (const used of [extra(true, 10_000, 10_000), extra(false, 0, 10_000)])
       expect(
         unusableFrom({ ...full, extraUsageRemains: extraUsageRemains(used) }),
-      ).toEqual({ provider: "claude", why: "5-hour 100%", until: 5_000 });
+      ).toEqual({
+        provider: "claude",
+        reason: { message: "5-hour 100%", shown: "5 時間枠 100%" },
+        until: 5_000,
+      });
     expect(extraUsageRemains(undefined)).toBe(false);
     expect(extraUsageRemaining(extra(true, 12_000, 10_000))).toBe(0);
     expect(extraUsageRemaining(extra(true, 2_500, 10_000))).toBe(7_500);
@@ -170,7 +180,7 @@ describe("Claude's extra usage", () => {
       unusableFrom({ ...base, limitStops: [9_000], extraUsageRemains: true }),
     ).toEqual({
       provider: "claude",
-      why: "a usage limit was hit",
+      reason: { message: "a usage limit was hit", shown: "使用上限に到達" },
       until: 9_000,
     });
   });
@@ -179,7 +189,7 @@ describe("Claude's extra usage", () => {
 describe("subscriptions before pay-per-use", () => {
   const claudeOut: UsabilityFacts = {
     ...base,
-    windows: [{ window: "5h", usedPercent: 100, resetsAt: 9_000 }],
+    windows: [{ window: "5-hour", usedPercent: 100, resetsAt: 9_000 }],
   };
   const codexOut: UsabilityFacts = {
     ...base,

@@ -1,11 +1,8 @@
-/**
- * `>` `<` and `=`. Ported from devhubVim's "> and <". Motions are stand-ins
- * under their exact ids where the real ones are not landed.
- */
+/** `>` `<` and `=`. The motions are stand-ins under their exact ids. */
 
 import { describe, expect, it } from "vitest";
 import { defineMotion } from "../registry";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 import type { Mode, Pos } from "../types";
 
 const down = defineMotion({
@@ -101,5 +98,11 @@ describe("=", () => {
 
   it("at every cursor", () => {
     vim("  x\n|a\n  y\n|b").keys("==").is("  x\n  |a\n  y\n  |b");
+  });
+});
+
+describe("a selection that ends in a line end", () => {
+  it("does not shift the line after it", () => {
+    vim("a\n|\nb").keys("v>").is("a\n|\nb");
   });
 });

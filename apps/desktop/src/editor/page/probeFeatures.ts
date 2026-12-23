@@ -1,6 +1,6 @@
 /**
- * The probe's half for the spike (`docs/editor-extensions.md` "Completion:
- * Monaco's widget, spiked"): Monaco's suggest widget, inline completions,
+ * The probe's half of what `docs/language-servers.md` ("Completion: Monaco's
+ * widget") says holds of Monaco's features: its suggest widget, inline completions,
  * markers and semantic tokens, each fed by a fake provider and driven only
  * by `editor.trigger` commands, as the diagnostics, the semantic tokens and the ghost text drive them.
  *

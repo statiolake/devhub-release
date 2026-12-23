@@ -1,3 +1,4 @@
+import { lacksGo, needs } from "../../model/needs.testKit.js";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,33 +10,23 @@ import { identifyFromFile, signalProcess } from "../ownedProcess.testKit.js";
 
 import { runChildHere, type ChildRequest } from "./childRun.js";
 import {
-	encodeFrame,
+	encodeHubFrame,
 	FrameReader,
 	HUB_LOST,
 	HUB_UNAVAILABLE,
 	type HubRoute,
 } from "./hubChild.js";
 import { runStreamHere } from "./streamRun.js";
-import { testChannel } from "../runtime/testPorts.js";
+import { testChannel } from "../runtime/ports.testKit.js";
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
-
-/** Go is a build dependency of the app (`scripts/build-devhub-cli.mjs`). */
-function haveGo(): boolean {
-	try {
-		execFileSync("go", ["version"], { stdio: "ignore" });
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 describe("frames", () => {
 	it("are read back whole, however the bytes are cut", () => {
 		const bytes = Buffer.concat([
-			encodeFrame(11, 3, Buffer.from("hello")),
-			encodeFrame(13, 3, Buffer.from('{"code":0}')),
-			encodeFrame(3, 4),
+			encodeHubFrame(11, 3, Buffer.from("hello")),
+			encodeHubFrame(13, 3, Buffer.from('{"code":0}')),
+			encodeHubFrame(3, 4),
 		]);
 		const reader = new FrameReader();
 		const frames = [];
@@ -51,7 +42,7 @@ describe("frames", () => {
 	});
 });
 
-describe.runIf(haveGo())("children through a real hub", () => {
+describe("children through a real hub", needs(lacksGo()), () => {
 	let dir = "";
 	let devhub = "";
 	let routes = 0;
@@ -106,6 +97,29 @@ describe.runIf(haveGo())("children through a real hub", () => {
 			outcome.kind === "closed" && Buffer.from(outcome.stdout).toString(),
 		).toBe("secret");
 	});
+
+	it(
+		"hands a command more than one frame may carry, and the hub stays up",
+		{ timeout: 30_000 },
+		async () => {
+			const hub = route("");
+			const beside = runChildHere(
+				request({ ...hub, script: "sleep 0.2; echo fine" }),
+			);
+			const megabytes = 65;
+			const taken = runChildHere(
+				request({ ...hub, script: "wc -c" }, "x".repeat(megabytes << 20)),
+			);
+			const said = async (run: typeof taken) => {
+				const outcome = await run.outcome;
+				return outcome.kind === "closed"
+					? Buffer.from(outcome.stdout).toString().trim()
+					: outcome;
+			};
+			expect(await said(taken)).toBe(String(megabytes << 20));
+			expect(await said(beside)).toBe("fine");
+		},
+	);
 
 	it("carries many children on one hub at once", async () => {
 		const shared = route("");

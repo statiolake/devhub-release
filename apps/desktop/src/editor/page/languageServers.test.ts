@@ -1,7 +1,7 @@
 /** The page's side of the LSP client: a server's messages, and its edit given to the applier. */
 
 import { describe, expect, it } from "vitest";
-import type { Diagnostic } from "../core/languageFeatures";
+import type { Diagnostic } from "../../model/languageRequests";
 import { joinFileDiagnostics, pageServerPorts } from "./languageServers";
 
 describe("the page's side of the LSP client", () => {
@@ -14,6 +14,7 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      runStep: () => undefined,
       textWindow: () => undefined,
       markJump: () => undefined,
       extensionDiagnostics: () => new Map(),
@@ -39,7 +40,11 @@ describe("the page's side of the LSP client", () => {
       applied: true,
     });
     expect(
-      await ports.applyEdit({ server: "ra", label: "Fix", edit: [{}] }),
+      await ports.applyEdit({
+        server: "ra",
+        label: "Fix",
+        edit: [{ kind: "delete", file: { on: "machine", path: "/w/a" } }],
+      }),
     ).toEqual({ applied: false, failureReason: "E: moved" });
     expect(
       await ports.showDocument({
@@ -80,6 +85,7 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      runStep: () => undefined,
       textWindow: () => undefined,
       markJump: () => undefined,
       extensionDiagnostics: () => new Map(),

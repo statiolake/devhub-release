@@ -16,13 +16,9 @@
  *   session id.
  * - **In.** A `user` line is the next message of the streaming input. A
  *   `control_request` DevHub writes is carried out with the query's own
- *   method — `initialize` → `initializationResult()`, `interrupt` →
- *   `interrupt()`, `set_model` → `setModel()`, `set_permission_mode` →
- *   `setPermissionMode()`, `stop_task` → `stopTask()`, `background_tasks` →
- *   `backgroundTasks()`, `mcp_status`/`mcp_reconnect`/`mcp_toggle` →
- *   `mcpServerStatus()`/`reconnectMcpServer()`/`toggleMcpServer()` — and
- *   answered with a `control_response` as the CLI answers; any other is
- *   refused, saying the SDK backend does not do it.
+ *   method (`control`) and answered with a `control_response` as the CLI
+ *   answers; one the query has no method for is refused, saying the SDK
+ *   backend does not do it.
  * - **Permissions.** `canUseTool` prints the CLI's `can_use_tool` control
  *   request and waits for DevHub's `control_response`, which is the SDK's
  *   `PermissionResult` already (`answerResponse`); the SDK's abort of an ask
@@ -34,9 +30,11 @@
  * never in an argv, never logged.
  */
 
+import type { JsonObject } from "../../../../model/jsonValue.js";
+import { failureText } from "../../../../model/failure.js";
+import { readControl } from "./control.js";
+import { Fields } from "./fields.js";
 import { sdkOptionsFromArgv, type SdkArgvOptions } from "./sdkOptions.js";
-
-type Json = Record<string, unknown>;
 
 /** The part of the SDK's `Query` the bridge uses. */
 export interface BridgeQuery extends AsyncIterable<unknown> {
@@ -79,16 +77,16 @@ export interface BridgeQueryOptions extends SdkArgvOptions {
 		toolName: string,
 		input: Record<string, unknown>,
 		options: BridgePermissionOptions,
-	) => Promise<Json>;
+	) => Promise<Record<string, unknown>>;
 	onElicitation: (
 		request: BridgeElicitation,
 		options: { signal: AbortSignal },
-	) => Promise<Json | null>;
+	) => Promise<Record<string, unknown> | null>;
 	stderr: (data: string) => void;
 }
 
 export type BridgeQueryFunction = (params: {
-	prompt: AsyncIterable<Json>;
+	prompt: AsyncIterable<Record<string, unknown>>;
 	options: BridgeQueryOptions;
 }) => BridgeQuery;
 
@@ -102,12 +100,12 @@ export interface BridgeIo {
 }
 
 /** A queue the SDK reads its streaming input from. */
-class InputQueue implements AsyncIterable<Json> {
-	readonly #items: Json[] = [];
+class InputQueue implements AsyncIterable<Record<string, unknown>> {
+	readonly #items: Record<string, unknown>[] = [];
 	#wake: (() => void) | undefined;
 	#done = false;
 
-	push(item: Json): void {
+	push(item: Record<string, unknown>): void {
 		this.#items.push(item);
 		this.#wake?.();
 	}
@@ -117,7 +115,7 @@ class InputQueue implements AsyncIterable<Json> {
 		this.#wake?.();
 	}
 
-	async *[Symbol.asyncIterator](): AsyncIterator<Json> {
+	async *[Symbol.asyncIterator](): AsyncIterator<Record<string, unknown>> {
 		for (;;) {
 			const item = this.#items.shift();
 			if (item !== undefined) {
@@ -151,10 +149,6 @@ function failure(requestId: string, error: string): string {
 	});
 }
 
-function message(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /** The words of a refused control request. */
 export function unsupportedOnSdk(subtype: string): string {
 	return `このエージェントは API キー (Agent SDK バックエンド) で動いているため、${subtype} は使えません`;
@@ -169,23 +163,32 @@ export interface BridgeDependencies {
 	readonly io: BridgeIo;
 }
 
+/** The exit status of a bridge that was told to stop (SIGTERM's, as a shell gives it). */
+export const STOPPED = 143;
+
 /**
  * Run one session to its end. Resolves with the exit status: 0 once the
  * query ends of itself, 1 when it failed (said on stderr).
  */
-export async function runSdkBridge(deps: BridgeDependencies): Promise<{
+export function runSdkBridge(deps: BridgeDependencies): {
 	readonly done: Promise<number>;
 	readonly stop: () => void;
-}> {
+} {
 	const { io } = deps;
 	const input = new InputQueue();
 	const abortController = new AbortController();
-	const answers = new Map<string, (response: Json) => void>();
+	const answers = new Map<
+		string,
+		(response: Record<string, unknown>) => void
+	>();
 	let next = 0;
-	const ask = (request: Json, signal: AbortSignal): Promise<Json> => {
+	const ask = (
+		request: Record<string, unknown>,
+		signal: AbortSignal,
+	): Promise<Record<string, unknown>> => {
 		next += 1;
 		const requestId = `sdk-${String(next)}`;
-		return new Promise<Json>((resolve) => {
+		return new Promise<Record<string, unknown>>((resolve) => {
 			answers.set(requestId, resolve);
 			signal.addEventListener(
 				"abort",
@@ -236,7 +239,7 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 				response.subtype === "success" &&
 				typeof response.response === "object"
 			)
-				return response.response as Json;
+				return response.response as Record<string, unknown>;
 			return {
 				behavior: "deny",
 				message:
@@ -266,17 +269,26 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 				response.subtype === "success" &&
 				typeof response.response === "object"
 			)
-				return response.response as Json;
+				return response.response as Record<string, unknown>;
 			return { action: "cancel" };
 		},
 		stderr: (data) => io.complain(data.replace(/\n$/u, "")),
 	};
 	const query = deps.query({ prompt: input, options });
 
-	const control = async (requestId: string, request: Json): Promise<void> => {
-		const subtype = String(request.subtype);
+	const control = async (
+		requestId: string,
+		asked: Record<string, unknown>,
+	): Promise<void> => {
 		try {
-			switch (subtype) {
+			const request = readControl(asked as JsonObject, new Fields(undefined));
+			// This process outlives the DevHub that started it: a newer one may
+			// ask what this one was not made to carry out.
+			if (request === undefined) {
+				io.write(failure(requestId, unsupportedOnSdk(String(asked.subtype))));
+				return;
+			}
+			switch (request.subtype) {
 				case "initialize":
 					io.write(success(requestId, await query.initializationResult()));
 					return;
@@ -284,24 +296,18 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 					await query.interrupt();
 					break;
 				case "set_model":
-					await query.setModel(
-						typeof request.model === "string" ? request.model : undefined,
-					);
+					await query.setModel(request.model);
 					break;
 				case "set_permission_mode":
 					await query.setPermissionMode(request.mode as never);
 					break;
 				case "stop_task":
-					await query.stopTask(String(request.task_id));
+					await query.stopTask(request.task_id);
 					break;
 				case "background_tasks":
 					io.write(
 						success(requestId, {
-							backgrounded: await query.backgroundTasks(
-								typeof request.tool_use_id === "string"
-									? request.tool_use_id
-									: undefined,
-							),
+							backgrounded: await query.backgroundTasks(request.tool_use_id),
 						}),
 					);
 					return;
@@ -311,29 +317,25 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 					);
 					return;
 				case "mcp_reconnect":
-					await query.reconnectMcpServer(String(request.serverName));
+					await query.reconnectMcpServer(request.serverName);
 					break;
 				case "mcp_toggle":
-					await query.toggleMcpServer(
-						String(request.serverName),
-						request.enabled === true,
-					);
+					await query.toggleMcpServer(request.serverName, request.enabled);
 					break;
 				default:
-					io.write(failure(requestId, unsupportedOnSdk(subtype)));
-					return;
+					request satisfies never;
 			}
 			io.write(success(requestId, undefined));
 		} catch (error) {
-			io.write(failure(requestId, message(error)));
+			io.write(failure(requestId, failureText(error)));
 		}
 	};
 
 	const take = (line: string): void => {
 		if (line.trim() === "") return;
-		let parsed: Json;
+		let parsed: Record<string, unknown>;
 		try {
-			parsed = JSON.parse(line) as Json;
+			parsed = JSON.parse(line) as Record<string, unknown>;
 		} catch {
 			io.complain(`devhub-sdk-bridge: a line DevHub wrote is not JSON`);
 			return;
@@ -343,14 +345,14 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 				input.push(parsed);
 				return;
 			case "control_request": {
-				const request = parsed.request as Json | undefined;
+				const request = parsed.request as Record<string, unknown> | undefined;
 				if (typeof parsed.request_id !== "string" || request === undefined)
 					return;
 				void control(parsed.request_id, request);
 				return;
 			}
 			case "control_response": {
-				const response = parsed.response as Json | undefined;
+				const response = parsed.response as Record<string, unknown> | undefined;
 				const requestId = response?.request_id;
 				if (typeof requestId !== "string") return;
 				const answer = answers.get(requestId);
@@ -373,16 +375,16 @@ export async function runSdkBridge(deps: BridgeDependencies): Promise<{
 		})();
 		void reading.catch((error: unknown) =>
 			io.complain(
-				`devhub-sdk-bridge: reading DevHub's input stopped: ${message(error)}`,
+				`devhub-sdk-bridge: reading DevHub's input stopped: ${failureText(error)}`,
 			),
 		);
 		try {
 			for await (const each of query) io.write(JSON.stringify(each));
 			return 0;
 		} catch (error) {
-			if (abortController.signal.aborted) return 143;
+			if (abortController.signal.aborted) return STOPPED;
 			io.complain(
-				`devhub-sdk-bridge: the Agent SDK's query failed: ${message(error)}`,
+				`devhub-sdk-bridge: the Agent SDK's query failed: ${failureText(error)}`,
 			);
 			return 1;
 		}

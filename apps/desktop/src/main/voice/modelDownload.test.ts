@@ -5,11 +5,17 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	contentRangeTotal,
@@ -21,6 +27,7 @@ import {
 import {
 	modelIsReady,
 	partialPath,
+	verifiedRecordPath,
 	voiceModelPins,
 	type VoiceModelPin,
 } from "./voiceModels.js";
@@ -260,6 +267,30 @@ describe("a model's download", () => {
 		expect(existsSync(join(directory, pin.file))).toBe(false);
 		expect(existsSync(partialPath(directory, pin.file))).toBe(false);
 		expect(modelIsReady(directory, pin)).toBe(false);
+	});
+
+	it("does not use a model whose record does not read, and says so", async () => {
+		const pin = pinFor(MODEL);
+		await downloadModel({
+			pin,
+			directory,
+			fetch: server(MODEL).fetch,
+			signal: signal(),
+		});
+		const record = verifiedRecordPath(directory, pin.file);
+		expect(statSync(record).mode & 0o777).toBe(0o600);
+		writeFileSync(record, "{ half");
+		const said = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		expect(modelIsReady(directory, pin)).toBe(false);
+		// What is wrong with it, and what became of it; and no more of it at
+		// the next look, which finds no record.
+		expect(modelIsReady(directory, pin)).toBe(false);
+		expect(said.mock.calls.map(([line]) => String(line))).toEqual([
+			expect.stringMatching(/ does not read: .*JSON/u),
+			expect.stringContaining(`${record}.corrupt に移し`),
+		]);
+		said.mockRestore();
+		expect(existsSync(`${record}.corrupt`)).toBe(true);
 	});
 
 	it("reads the total out of a content range", () => {

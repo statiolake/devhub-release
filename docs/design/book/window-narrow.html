@@ -12,9 +12,9 @@
   <body data-full>
     <main>
       <h1>A narrow window</h1>
-      <p class="lead">At 720px the frame gives way before the content does: the Sidebar leaves, the title bar’s words leave, tabs shrink and then overflow. Heights, the gap and type do not change.</p>
+      <p class="lead">At 720px the frame gives way before the content does: the Sidebar is folded to the rail, the title bar’s words leave, tabs shrink and then overflow. Heights, the gap and type do not change.</p>
       <ul class="notes">
-        <li><b>Under 880px the Sidebar is hidden</b> (<kbd>⌘Q</kbd> <kbd>b</kbd> shows it over the body, as a float).</li>
+        <li><b>The Sidebar is never hidden.</b> Folded (<kbd>⌘Q</kbd> <kbd>b</kbd>) it is the rail: the glyph column alone, 40px, where what is open and which Agent wants you are still read. Under the pointer the rail grows over the body, as a float.</li>
         <li><b>A lit control keeps its glyph and loses its word</b> when the bar is short of room.</li>
         <li><b>Tabs shrink to 96px, then overflow</b> into a count at the strip’s end that opens the picker on the tabs. The current tab is never the one that leaves.</li>
         <li><b>The gap stays 8px.</b> Two panes stacked lose 24px of 720 across and 16px down to gaps: one terminal column each side.</li>
@@ -27,7 +27,7 @@
       document.getElementById("window").innerHTML = win({
         width: 720,
         height: 900,
-        sidebar: false,
+        sidebar: "rail",
         status: DH.items.conversation(),
         tabs: tabsWith(2).map((one) => ({ ...one, detail: undefined })).concat([{ icon: "terminal", label: "pnpm dev" }, { icon: "code", label: "tokens.css" }]),
         stripOptions: { overflow: "2" },

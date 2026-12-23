@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef } from "react";
+import { reducedMotion } from "../reducedMotion";
 
 /** One bar and the gap after it, in CSS pixels. */
 export const BAR_PX = 4;
@@ -39,7 +40,7 @@ const STILL_FRAME_MS = 150;
 const HISTORY = 1_024;
 
 /** How loud `samples` are, 0 (silence, or below -60 dBFS) to 1. */
-export function levelOf(samples: Float32Array): number {
+export function loudnessOf(samples: Float32Array): number {
   let sum = 0;
   for (const sample of samples) sum += sample * sample;
   const rms = Math.sqrt(sum / Math.max(1, samples.length));
@@ -89,14 +90,6 @@ export function waveBars(
   return bars;
 }
 
-function reducedMotion(): boolean {
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
 export function DictationWaveform({
   analyser,
 }: {
@@ -125,7 +118,7 @@ export function DictationWaveform({
       if (now - lastFrame < (still ? STILL_FRAME_MS : MIN_FRAME_MS)) return;
       lastFrame = now;
       analyser.getFloatTimeDomainData(samples);
-      const heard = levelOf(samples);
+      const heard = loudnessOf(samples);
       // Quick to rise, slower to fall: speech reads as words, not flicker.
       level = heard > level ? heard : level * 0.7 + heard * 0.3;
       if (Math.abs(level - shownLevel) >= 0.02) {

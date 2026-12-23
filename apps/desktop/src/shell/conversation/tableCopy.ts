@@ -8,7 +8,7 @@
  */
 
 /** Each row of `table`, the header's included, as its cells' text. */
-export function tableRows(table: HTMLTableElement): string[][] {
+export function tableTexts(table: HTMLTableElement): string[][] {
   return [...table.rows].map((row) =>
     [...row.cells].map((cell) => (cell.textContent ?? "").trim()),
   );

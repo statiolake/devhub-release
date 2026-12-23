@@ -1,126 +1,91 @@
 /**
  * The GUI Agents' conversations in this DevHub, one per Agent.
  *
- * A conversation exists from the first time anything asks for it — the round
- * that first finds its Agent's session, or the page attaching — until its
- * Agent is stopped or ends. It is never remembered across a restart: the host
- * is, and a new conversation on the same host replays to the same transcript
- * (see `conversation.ts`), so there is nothing here worth keeping.
+ * An Agent has its conversation from the start, before its CLI and whether or
+ * not anything follows it yet: what is said to the Agent is held there. It is
+ * opened (followed, `ConversationHandle.opened`) by the first round that finds
+ * its Agent, or the page attaching, and is over when its Agent leaves. Of it
+ * a restart finds the host, on which a new conversation replays to the same
+ * transcript (see `conversation.ts`), and what is held (`heldRecord.ts`).
  *
- * Every conversation's events leave through one listener list, tagged with
- * their Agent, so the page is fed from one place — for a conversation run in
- * main (`localHandle`). One run in the conversation engine feeds its page
- * directly, and main is told only of its usage (`onUsage`) and of the CLI
- * session it names (`onSession`), which every conversation reports, wherever
- * it runs.
+ * Its events are the pages', which the engine sends them; main is told when
+ * what it reads of one (`ConversationHandle.facts`) changed.
  */
 
-export type ConversationUsageListener = (
-	agentId: AgentId,
-	usage: Usage,
-) => void;
-
-/** A conversation's CLI named its session: its first, or another after `/resume`. */
-export type ConversationSessionListener = (
-	agentId: AgentId,
-	session: string,
-) => void;
-
-import type { ConversationEvent, Usage } from "../../../model/conversation.js";
-import type { AgentId } from "../../../model/domain.js";
-import type { ConversationPublish } from "./conversation.js";
+import { Listeners } from "../../../model/listeners.js";
+import type { AgentId } from "../../../model/ids.js";
 import type { ConversationHandle } from "./handle.js";
+import type { ConversationFacts } from "./reading.js";
+import { withDeadline } from "../../withDeadline.js";
 
-export type ConversationEventListener = (
-	agentId: AgentId,
-	revision: number,
-	event: ConversationEvent,
-) => void;
+export class ConversationRegistry<
+	Conversation extends ConversationHandle = ConversationHandle,
+> {
+	readonly #conversations = new Map<AgentId, Conversation>();
+	readonly #facts = new Listeners<(agentId: AgentId) => void>();
+	readonly #make: (agentId: AgentId) => Conversation;
 
-export class ConversationRegistry {
-	readonly #conversations = new Map<AgentId, ConversationHandle>();
-	readonly #listeners = new Set<ConversationEventListener>();
-	readonly #usage = new Set<ConversationUsageListener>();
-	readonly #sessions = new Set<ConversationSessionListener>();
-
-	get(agentId: AgentId): ConversationHandle | undefined {
-		return this.#conversations.get(agentId);
+	constructor(make: (agentId: AgentId) => Conversation) {
+		this.#make = make;
 	}
 
-	/** The Agent's conversation, made and started by `create` if it has none. */
-	open(
-		agentId: AgentId,
-		create: (publish: ConversationPublish) => ConversationHandle,
-	): ConversationHandle {
+	/** The Agent's conversation, opened or not. */
+	conversation(agentId: AgentId): Conversation {
 		const existing = this.#conversations.get(agentId);
 		if (existing !== undefined) return existing;
-		/** The session last told of, so a `session` event that only changed its model is not. */
-		let named: string | undefined;
-		const conversation = create((revision, event) => {
-			for (const listener of this.#listeners)
-				listener(agentId, revision, event);
-			if (event.type === "usage") this.usage(agentId, event.usage);
-			const session =
-				event.type === "session"
-					? event.session.sessionId
-					: event.type === "session-switched"
-						? event.session
-						: undefined;
-			if (session !== undefined && session !== named) {
-				named = session;
-				for (const listener of this.#sessions) listener(agentId, session);
-			}
-		});
+		const conversation = this.#make(agentId);
 		this.#conversations.set(agentId, conversation);
-		conversation.start();
 		return conversation;
 	}
 
-	/** Stop following the Agent's host, and forget the conversation. The host is untouched. */
-	async close(agentId: AgentId): Promise<void> {
+	/** The Agent's conversation, if it is opened. */
+	get(agentId: AgentId): Conversation | undefined {
 		const conversation = this.#conversations.get(agentId);
-		if (conversation === undefined) return;
+		return conversation?.opened === true ? conversation : undefined;
+	}
+
+	/** The Agent leaves: its conversation is over, and what is held for it with it. The host is untouched. */
+	async close(agentId: AgentId): Promise<void> {
+		const conversation = this.conversation(agentId);
 		this.#conversations.delete(agentId);
 		await conversation.stop();
 	}
 
 	/** `[agents] auto_compact_*` may have changed: every conversation judges itself again. */
-	reconsiderCacheKeeping(): void {
+	reconsiderSleep(): void {
 		for (const conversation of this.#conversations.values())
-			conversation.reconsiderCacheKeeping();
+			if (conversation.opened) conversation.reconsiderSleep();
 	}
 
-	/** Every conversation open now, by Agent. */
-	entries(): IterableIterator<[AgentId, ConversationHandle]> {
-		return this.#conversations.entries();
+	/** What a conversation reads as (`ConversationHandle.facts`), or what is held for it, changed. */
+	factsChanged(agentId: AgentId): void {
+		this.#facts.tell(agentId);
 	}
 
-	/**
-	 * Forget every conversation without stopping it: they are gone already
-	 * (the engine that ran them ended), and the next ask makes each anew.
-	 */
-	forgetAll(): void {
-		this.#conversations.clear();
+	/** Told each time a conversation's facts change. */
+	onFacts(listener: (agentId: AgentId) => void): () => void {
+		return this.#facts.add(listener);
 	}
 
-	/** A conversation's usage changed (`onUsage`). */
-	usage(agentId: AgentId, usage: Usage): void {
-		for (const listener of this.#usage) listener(agentId, usage);
-	}
-
-	onUsage(listener: ConversationUsageListener): () => void {
-		this.#usage.add(listener);
-		return () => this.#usage.delete(listener);
-	}
-
-	/** A conversation run here named its CLI session (the engine's tell `EngineClient.onSession`). */
-	onSession(listener: ConversationSessionListener): () => void {
-		this.#sessions.add(listener);
-		return () => this.#sessions.delete(listener);
-	}
-
-	onEvent(listener: ConversationEventListener): () => void {
-		this.#listeners.add(listener);
-		return () => this.#listeners.delete(listener);
+	/** Once `holds` is true of the conversation's facts; rejects with `message` when it is not in time. */
+	async until(
+		agentId: AgentId,
+		conversation: ConversationHandle,
+		holds: (facts: ConversationFacts) => boolean,
+		timeoutMs: number,
+		message: string,
+	): Promise<void> {
+		if (holds(conversation.facts())) return;
+		let unlisten = (): void => undefined;
+		const held = new Promise<void>((resolve) => {
+			unlisten = this.onFacts((id) => {
+				if (id === agentId && holds(conversation.facts())) resolve();
+			});
+		});
+		try {
+			await withDeadline(held, timeoutMs, message);
+		} finally {
+			unlisten();
+		}
 	}
 }

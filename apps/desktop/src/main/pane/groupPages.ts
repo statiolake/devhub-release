@@ -8,10 +8,30 @@
  * is nothing to do.
  */
 
+import type { AppModel } from "../../model/appModel.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import { held } from "../../model/layoutShape.js";
 import type { PageKindPort } from "./ports.js";
 
 /** The one group chat's page in every Workspace. */
 export const GROUP_PAGE = "group";
+
+/**
+ * The Workspaces whose tree holds the group's page: whose page follows the
+ * Workspace's Agents, a group there or none yet, since it says who can join.
+ */
+export function holdingGroupPage(
+	model: Pick<AppModel, "workspaces" | "terminalLayout">,
+): readonly WorkspaceId[] {
+	return model.workspaces
+		.map((one) => one.id)
+		.filter((id) => {
+			const layout = model.terminalLayout(id);
+			return (
+				layout !== undefined && held(layout).some((page) => page.of === "group")
+			);
+		});
+}
 
 export function groupPages(): PageKindPort {
 	return {

@@ -19,35 +19,40 @@
  * host over its ssh master), like the path links' check.
  */
 
+import { megabytes } from "../../../model/amounts.js";
+import { exitOf, machineScript } from "../../runtime/machineScript.js";
+import { programSaid } from "../../../model/programSaid.js";
+import type { EmbedFileWire } from "../../../ipc/embeds.js";
 import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { PathMachine } from "./pathLinks.js";
-import { machinePrefix } from "../../runtime/runtime.js";
+import { machinePrefix } from "../../../model/machineName.js";
+import { FIGURE_KINDS, type FigureKind } from "../../../model/figures.js";
+import { PICTURE_TYPES } from "../../../model/pictures.js";
+import { Refusal } from "../../../model/refusal.js";
 
 /** The most an embed reads: a big chart or deck, not a data set. */
 export const MAX_EMBED_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 
+const readAs = (
+	kind: FigureKind,
+	type: string,
+): readonly (readonly [string, string])[] =>
+	kind.extensions.map((end) => [end, type] as const);
+
 /** What an embed may be, by the end of its name, and the type it is read as. */
 export const EMBED_TYPES: readonly (readonly [string, string])[] = [
-	[".png", "image/png"],
-	[".jpg", "image/jpeg"],
-	[".jpeg", "image/jpeg"],
-	[".gif", "image/gif"],
-	[".webp", "image/webp"],
-	[".avif", "image/avif"],
-	[".svg", "image/svg+xml"],
+	...Object.entries(PICTURE_TYPES),
 	[".md", "text/markdown"],
 	[".markdown", "text/markdown"],
-	[".mmd", "text/vnd.mermaid"],
-	[".mermaid", "text/vnd.mermaid"],
+	...readAs(FIGURE_KINDS.mermaid, "text/vnd.mermaid"),
 	[".diff", "text/x-diff"],
 	[".patch", "text/x-diff"],
 	[".html", "text/html"],
 	[".htm", "text/html"],
-	[".vl.json", "application/vnd.vegalite+json"],
-	[".vega-lite.json", "application/vnd.vegalite+json"],
+	...readAs(FIGURE_KINDS["vega-lite"], "application/vnd.vegalite+json"),
 ];
 
 /** The type `path` is embedded as, or `undefined` when it may not be. */
@@ -68,18 +73,11 @@ export function embedPath(path: unknown): string {
 		throw new Error(`${JSON.stringify(path)} is not a file to embed`);
 	}
 	if (embedType(path) === undefined) {
-		throw new Error(
+		throw new Refusal(
 			`${posix.basename(path)} は DevHub が埋め込める種類のファイルではありません`,
 		);
 	}
 	return posix.normalize(path);
-}
-
-export interface EmbedFile {
-	readonly mediaType: string;
-	readonly bytes: Uint8Array;
-	/** What `embedSignature` answers for these bytes. */
-	readonly signature: string;
 }
 
 /**
@@ -105,15 +103,11 @@ async function ask(
 	read: boolean,
 ): Promise<{ readonly signature: string; readonly bytes: Buffer } | null> {
 	const result = await machine.exec({
-		argv: [
-			"/bin/sh",
-			"-c",
+		argv: machineScript(
 			SCRIPT,
+			[path, String(MAX_EMBED_BYTES), read ? "1" : "0"],
 			"devhub-embed",
-			path,
-			String(MAX_EMBED_BYTES),
-			read ? "1" : "0",
-		],
+		),
 		deadline: OperationDeadline.in(TIMEOUT_MS),
 		cancel: new CancellationToken(),
 		limits: {
@@ -128,13 +122,14 @@ async function ask(
 		newline < 0 ? "" : result.stdout.subarray(0, newline).toString("utf8");
 	if (result.code === 4) {
 		const size = Number(signature.split(" ")[0]);
-		throw new Error(
-			`${posix.basename(path)} は大きすぎて埋め込めません (${Math.round(size / 1024 / 1024)} MB。上限は ${MAX_EMBED_BYTES / 1024 / 1024} MB)。`,
+		throw new Refusal(
+			`${posix.basename(path)} は大きすぎて埋め込めません (${megabytes(size)}。上限は ${megabytes(MAX_EMBED_BYTES)})。`,
 		);
 	}
 	if (result.code !== 0 || newline < 0) {
-		throw new Error(
-			`DevHub は ${machinePrefix(machine.where)}${path} を読めませんでした (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
+		throw new Refusal(
+			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${exitOf(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした。`,
 		);
 	}
 	return { signature, bytes: result.stdout.subarray(newline + 1) };
@@ -144,7 +139,7 @@ async function ask(
 export async function readEmbedFile(
 	machine: PathMachine,
 	path: unknown,
-): Promise<EmbedFile | null> {
+): Promise<EmbedFileWire | null> {
 	const file = embedPath(path);
 	const answer = await ask(machine, file, true);
 	if (answer === null) return null;

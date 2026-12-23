@@ -18,7 +18,7 @@ import {
   windowsShowing,
   type BufferNumber,
   type Session,
-  type Step,
+  type SessionStep,
   type WindowId,
 } from "./model";
 import { splitWindow } from "./windows";
@@ -52,7 +52,7 @@ export function previewWindow(
  * opens right of the current window, bound to it, the keys staying where
  * they are.
  */
-export function togglePreview(session: Session): Step {
+export function togglePreview(session: Session): SessionStep {
   const win = currentWindowIfAny(session);
   if (win === undefined) return ok(session);
   const shown =

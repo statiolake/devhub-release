@@ -14,7 +14,10 @@
  * (docs/process-model.md).
  */
 
+import { parentPort } from "../process/parentPort.js";
+import { failureText } from "../../model/failure.js";
 import { runChildHere, type ChildRun } from "../terminal/childRun.js";
+import { tellOwnSshTo } from "../terminal/ownSsh.js";
 import {
 	runStreamHere,
 	type LinkPort,
@@ -23,25 +26,12 @@ import {
 } from "../terminal/streamRun.js";
 import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
-interface ParentPort {
-	on(
-		event: "message",
-		/** Electron's `MessagePortMain`s: a sink, a source and a link port each. */
-		listener: (event: { data: unknown; ports?: readonly LinkPort[] }) => void,
-	): void;
-	postMessage(message: unknown): void;
-}
-
-const parent = (process as unknown as { parentPort?: ParentPort }).parentPort;
-if (parent === undefined) {
-	throw new Error("the process host runs only as an Electron utility process");
-}
-const port: ParentPort = parent;
+/** What comes with a message: a sink, a source and a link port each. */
+const port = parentPort<LinkPort>("the process host");
 const runs = new Map<number, ChildRun>();
 const streams = new Map<number, StreamRun>();
 const say = (message: FromHost) => port.postMessage(message);
-const failureText = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
+tellOwnSshTo(say);
 
 function stream(id: number, run: StreamRun, ends: StreamEnds) {
 	streams.set(id, run);
@@ -63,9 +53,11 @@ port.on("message", ({ data, ports }) => {
 		case "kill":
 			runs.get(message.id)?.kill();
 			runs.delete(message.id);
+			say({ type: "killed", id: message.id });
 			return;
 		case "stream-kill":
 			streams.get(message.id)?.kill();
+			say({ type: "killed", id: message.id });
 			return;
 		case "stream": {
 			const given = ports ?? [];

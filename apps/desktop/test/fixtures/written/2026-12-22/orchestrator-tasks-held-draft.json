@@ -1,0 +1,74 @@
+{
+ "version": 11,
+ "nextTask": 2,
+ "nextEscalation": 4,
+ "tasks": [
+  {
+   "id": 1,
+   "title": "open",
+   "rev": 1,
+   "premiseRev": 1,
+   "pulls": [],
+   "agents": [],
+   "createdAt": 1,
+   "updatedAt": 1,
+   "priority": 0
+  }
+ ],
+ "escalations": [
+  {
+   "id": 1,
+   "taskId": 1,
+   "title": "q",
+   "question": {
+    "markdown": "b",
+    "at": 2
+   },
+   "links": [],
+   "createdAt": 2,
+   "recommendation": {
+    "text": "r",
+    "reversible": true
+   },
+   "origin": "leader",
+   "kind": "question",
+   "draft": {
+    "held": {
+     "at": 10,
+     "trouble": 1
+    }
+   }
+  }
+ ],
+ "troubles": [
+  {
+   "id": 1,
+   "taskId": 1,
+   "blocking": true,
+   "origin": "agent",
+   "title": "DevHub が CI を読み違えた",
+   "markdown": "b",
+   "at": 2
+  }
+ ],
+ "nextTrouble": 2,
+ "gates": [],
+ "nextGate": 1,
+ "edges": [],
+ "standings": [
+  {
+   "subject": "task 1",
+   "kind": "ci_failing",
+   "marks": "pr1@abc",
+   "text": "CI が落ちている",
+   "at": 3,
+   "rungs": [
+    {
+     "to": "member",
+     "at": 3,
+     "text": "CI が落ちている"
+    }
+   ]
+  }
+ ]
+}

@@ -3,19 +3,21 @@
  * the digests the build wrote, and never from the network.
  */
 
+import { needs } from "../../model/needs.testKit.js";
+import { lacksHostTools } from "./hostTools.testKit.js";
+import { deliveredDirectory } from "./machineHome.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { APP_ROOT } from "../shell/appRoot.js";
+import { APP_ROOT, HOST_TOOLS } from "../shell/appRoot.js";
 import {
 	BundledArchiveDelivery,
 	bundledHostTool,
 	toolBinaryPath,
-	toolInstallDirectory,
 	toolVersionArgument,
 	type HostTool,
 	type HostToolsManifest,
@@ -102,12 +104,8 @@ describe("a tool from the app's out/host-tools", () => {
 
 describe("how a tool is installed and asked", () => {
 	it("keeps each tool under the server folder, by name", () => {
-		expect(toolInstallDirectory(".devhub-server", "bash")).toBe(
-			".devhub-server/bash",
-		);
-		expect(toolInstallDirectory(".devhub-server", "rg")).toBe(
-			".devhub-server/rg",
-		);
+		expect(deliveredDirectory("bash")).toBe(".devhub-server/bash");
+		expect(deliveredDirectory("rg")).toBe(".devhub-server/rg");
 	});
 
 	it("finds rg at the top of its archive, the rest in bin/", () => {
@@ -126,15 +124,16 @@ describe("how a tool is installed and asked", () => {
 });
 
 describe("this build's out/host-tools", () => {
-	const directory = join(APP_ROOT, "out", "host-tools");
+	const directory = HOST_TOOLS;
 	const manifestPath = join(directory, "manifest.json");
 	const product = JSON.parse(
 		readFileSync(join(APP_ROOT, "product.json"), "utf8"),
 	) as Record<string, unknown>;
 
 	// `pnpm test` runs `build:binaries` first.
-	it.skipIf(!existsSync(manifestPath) && process.env.CI !== "true")(
+	it(
 		"holds every host tool for both Linux architectures, at the pinned versions",
+		needs(process.env.CI === "true" ? undefined : lacksHostTools()),
 		() => {
 			const manifest = JSON.parse(
 				readFileSync(manifestPath, "utf8"),
@@ -162,8 +161,12 @@ describe("this build's out/host-tools", () => {
 
 	// A musl Node starts on a bare Alpine only with the C++ runtime it links
 	// beside it, in `lib/`, where `nodeBuild.ts` points LD_LIBRARY_PATH.
-	it.skipIf(!existsSync(manifestPath) && process.env.CI !== "true")(
+	it(
 		"gives each musl Node its pinned libraries in lib/, and every other build as published",
+		{
+			timeout: 60_000,
+			...needs(process.env.CI === "true" ? undefined : lacksHostTools()),
+		},
 		() => {
 			const manifest = JSON.parse(
 				readFileSync(manifestPath, "utf8"),
@@ -194,6 +197,5 @@ describe("this build's out/host-tools", () => {
 				}
 			}
 		},
-		60_000,
 	);
 });

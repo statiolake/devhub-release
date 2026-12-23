@@ -4,7 +4,7 @@
  * `:sav`, `:r`, `:e[!] [file]`, `:ene`, and the normal-mode `ZZ` / `ZQ`.
  *
  * A command does no I/O: it hands the session an effect and the page
- * carries it out (`page/controller.ts`) with main's file calls.
+ * carries it out (`page/bufferFiles.ts`) with main's file calls.
  * `writeBuffer` is `:w` of the buffer's own file, checked against the hash
  * it was read at (E949); `writeFile` writes to any file or appends (E13
  * when the file is there); `readFileInto` is `:r`; `reloadBuffer` is `:e`
@@ -16,30 +16,40 @@
  * `:sp`, `:tabe` open one, and its buffer's own `:w` writes it; `:r`,
  * `:sav` and `:w {file}` take machine files alone (a container file's
  * buffer may be written to one), and say so. `:w !cmd`, `:r !cmd` and `:r!`
- * are E6's (`shell.ts`), which these commands hand over to. Vim's `++enc=`
+ * are `shell.ts`'s, which these commands hand over to. Vim's `++enc=`
  * and the like are not taken (E474): a file is read in the encoding it is
  * found in, `:reopen {encoding}` reads it again in another, and
  * `:set editor.encoding {encoding}` is what it is next written in.
  *
  * `ZZ` is `:x` and `ZQ` is `:q!`, run as ex lines: closing windows and
- * the write-then-quit rules are `ex/commands/windows.ts`'s (E4).
+ * the write-then-quit rules are `ex/commands/windows.ts`'s.
  */
 
+import { normalisePath } from "../../../../model/pathNames";
+import { vimError } from "../../../../model/vimErrors";
 import {
-  bufferForPath,
+  machineFile,
+  sameFile,
+  type FileRef,
+} from "../../../../model/workspaceFile";
+import {
+  bufferOfFile,
+  hadByAnother,
   addUntitled,
   editBuffer,
+  writeOwnFile,
 } from "../../../session/buffers";
-import { CONTAINER_PREFIX } from "../../../../model/editorSession";
+import { readFileName } from "../../../../model/editorSession";
 import {
   bufferName,
   bufferOf,
   currentWindow,
-  normalisePath,
+  failedUnsaved,
+  namedInCommand,
   ok,
-  type BufferEntry,
-  type Effect,
+  type SessionEffect,
   type Session,
+  isModified,
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { MODIFIABLE_OFF, type ExCommand, type ExContext } from "../../context";
@@ -62,11 +72,7 @@ import {
 function nameEnv(ctx: ExContext): NameEnv {
   const state = ctx.session.state;
   const win = currentWindow(state);
-  const pathOf = (n: number): string | undefined => {
-    const entry = state.buffers.get(n);
-    if (entry?.path === undefined) return undefined;
-    return entry.on === "toolchain" ? bufferName(state, entry) : entry.path;
-  };
+  const pathOf = (n: number) => namedInCommand(state, n);
   return {
     root: state.root,
     home: ctx.get(machineHome),
@@ -76,14 +82,8 @@ function nameEnv(ctx: ExContext): NameEnv {
   };
 }
 
-/** A file a command names: an absolute path on the machine, or with `on` in the container. */
-export interface NamedFile {
-  readonly path: string;
-  readonly on?: "toolchain";
-}
-
 /** The file `arg` names, or the command fails. */
-function fileFor(ctx: ExContext, arg: string): NamedFile | undefined {
+function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
   const env = nameEnv(ctx);
   const expanded = expandFileName(arg.trim(), env);
   if ("error" in expanded) {
@@ -92,17 +92,16 @@ function fileFor(ctx: ExContext, arg: string): NamedFile | undefined {
   }
   const text = expanded.text;
   if (text === "") {
-    ctx.error("E32: ファイル名がありません");
+    ctx.error(vimError.noFileName);
     return undefined;
   }
-  if (!text.startsWith(CONTAINER_PREFIX))
-    return { path: normalisePath(env.root, text) };
-  const inside = text.slice(CONTAINER_PREFIX.length);
-  if (!inside.startsWith("/")) {
+  const { on, path } = readFileName(text);
+  if (on === "machine") return machineFile(normalisePath(env.root, path));
+  if (!path.startsWith("/")) {
     ctx.error(`E: コンテナ内のファイルは絶対パスで指定します: ${text}`);
     return undefined;
   }
-  return { path: normalisePath("/", inside), on: "toolchain" };
+  return { on, path: normalisePath("/", path) };
 }
 
 /** The machine file `arg` names; a container file fails the command (`:r`, `:sav`, `:w {file}`). */
@@ -121,18 +120,25 @@ function pathFor(
   return file?.path;
 }
 
-/** `entry` is the file `file` names. */
-function isFileOf(entry: BufferEntry, file: NamedFile): boolean {
-  return (
-    entry.kind === "file" && entry.path === file.path && entry.on === file.on
-  );
+/** `hadByAnother`, which fails the command (E139). */
+function refuseAnothers(
+  ctx: ExContext,
+  path: string,
+  become: boolean,
+): boolean {
+  if (!hadByAnother(ctx.session.state, ctx.buffer.id, path, become))
+    return false;
+  ctx.error(vimError.openInAnother);
+  return true;
 }
 
 /** A `++opt` word a file argument may not start with here. */
 function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
     ctx.error(
-      `E474: 引数が正しくありません: ${arg.split(/\s/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
+      vimError.argument(
+        `${arg.split(/\s/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
+      ),
     );
     return true;
   }
@@ -141,13 +147,9 @@ function badArgument(ctx: ExContext, arg: string): boolean {
 
 /**
  * The file another command names (`:sp {file}`, `:tabe {file}`), with
- * `%`, `#` and `~` expanded: its absolute path, a container file's with
- * `on`, or the command fails (a `++opt`, E32, E499, E194).
+ * `%`, `#` and `~` expanded: or the command fails (a `++opt`, E32, E499, E194).
  */
-export function fileArgument(
-  ctx: ExContext,
-  arg: string,
-): NamedFile | undefined {
+export function fileArgument(ctx: ExContext, arg: string): FileRef | undefined {
   if (badArgument(ctx, arg)) return undefined;
   return fileFor(ctx, arg);
 }
@@ -166,21 +168,21 @@ function write(ctx: ExContext, command: ExCommand): void {
   if (badArgument(ctx, arg)) return;
   const append = arg.startsWith(">>");
   const typed = (append ? arg.slice(2) : arg).trim();
-  const own = entry.kind === "file" ? entry.path : undefined;
-  const container = entry.on === "toolchain";
-  let path: string | undefined;
+  const own = entry.file;
+  const container = own?.on === "toolchain";
+  let path: string;
   let toOwn: boolean;
   if (typed === "") {
     if (own === undefined) {
-      ctx.error("E32: ファイル名がありません");
+      ctx.error(vimError.noFileName);
       return;
     }
-    path = own;
+    path = own.path;
     toOwn = true;
   } else {
     const file = fileFor(ctx, typed);
     if (file === undefined) return;
-    toOwn = isFileOf(entry, file);
+    toOwn = bufferOfFile(state, file) === entry.number;
     if (file.on === "toolchain" && !toOwn) {
       ctx.error(
         `E: :w はマシン上のファイルを受け付けます。${typed} ではありません`,
@@ -203,7 +205,7 @@ function write(ctx: ExContext, command: ExCommand): void {
     return;
   }
   if (toOwn && entry.readOnly === true && !command.bang) {
-    ctx.error("E45: 読み取り専用です (! を付けると上書きします)");
+    ctx.error(vimError.readOnly);
     return;
   }
   if (toOwn && !append && !partial) {
@@ -215,6 +217,7 @@ function write(ctx: ExContext, command: ExCommand): void {
     return;
   }
   const rename = !append && !partial && !toOwn && entry.kind === "untitled";
+  if (refuseAnothers(ctx, path, rename)) return;
   ctx.session.apply(
     ok(state, [
       {
@@ -235,7 +238,7 @@ export const writeCommand = defineEx({
   name: "write",
   title: "ファイルに書き込む",
   english: "Write to the file",
-  abbrev: "w",
+  abbreviation: "w",
   range: true,
   bang: true,
   machine: true,
@@ -252,7 +255,7 @@ export const update = defineEx({
   name: "update",
   title: "変更があればファイルに書き込む",
   english: "Write to the file if changed",
-  abbrev: "up",
+  abbreviation: "up",
   range: true,
   bang: true,
   bar: true,
@@ -260,7 +263,7 @@ export const update = defineEx({
   complete: "file",
   run(ctx, command) {
     const entry = bufferOf(ctx.session.state, ctx.buffer.id);
-    if (!entry.modified) return;
+    if (!isModified(entry)) return;
     write(ctx, command);
   },
 });
@@ -270,27 +273,19 @@ export const writeAll = defineEx({
   name: "wall",
   title: "変更のあるバッファをすべて書き込む",
   english: "Write every changed buffer",
-  abbrev: "wa",
+  abbreviation: "wa",
   bang: true,
   bar: true,
   args: "none",
   run(ctx, command) {
     const state = ctx.session.state;
-    const effects: Effect[] = [];
+    const effects: SessionEffect[] = [];
     let error: string | undefined;
     for (const entry of state.buffers.values()) {
-      if (!entry.modified) continue;
-      if (entry.kind !== "file" || entry.path === undefined) {
-        error ??= `E141: バッファ ${String(entry.number)} には名前がありません`;
-      } else if (entry.readOnly === true && !command.bang) {
-        error ??= "E45: 読み取り専用です (! を付けると上書きします)";
-      } else {
-        effects.push({
-          type: "writeBuffer",
-          buffer: entry.number,
-          force: command.bang,
-        });
-      }
+      if (!isModified(entry)) continue;
+      const step = writeOwnFile(state, entry.number, command.bang);
+      error ??= step.error;
+      effects.push(...step.effects);
     }
     ctx.session.apply(ok(state, effects));
     if (error !== undefined) ctx.error(error);
@@ -302,7 +297,7 @@ export const saveAs = defineEx({
   name: "saveas",
   title: "別のファイルに書き込み、以後そのファイルを編集する",
   english: "Write to another file and edit it from now on",
-  abbrev: "sav",
+  abbreviation: "sav",
   bang: true,
   bar: true,
   args: "required",
@@ -313,11 +308,7 @@ export const saveAs = defineEx({
     if (badArgument(ctx, arg)) return;
     const path = pathFor(ctx, arg, ":sav");
     if (path === undefined) return;
-    const other = bufferForPath(state, path);
-    if (other !== undefined && other !== ctx.buffer.id) {
-      ctx.error("E139: 同じファイルがすでに別のバッファで開かれています");
-      return;
-    }
+    if (refuseAnothers(ctx, path, true)) return;
     ctx.session.apply(
       ok(state, [
         {
@@ -338,7 +329,7 @@ export const read = defineEx({
   name: "read",
   title: "ファイルの内容を行の下に読み込む",
   english: "Read a file's contents below the line",
-  abbrev: "r",
+  abbreviation: "r",
   range: true,
   zero: true,
   bang: true,
@@ -363,17 +354,17 @@ export const read = defineEx({
     let path: string | undefined;
     if (arg === "") {
       const here = bufferOf(state, ctx.buffer.id);
-      path = here.path;
-      if (path === undefined) {
-        ctx.error("E32: ファイル名がありません");
+      if (here.file === undefined) {
+        ctx.error(vimError.noFileName);
         return;
       }
-      if (here.on === "toolchain") {
+      if (here.file.on === "toolchain") {
         ctx.error(
           `E: :r はマシン上のファイルを受け付けます。${bufferName(state, here)} ではありません`,
         );
         return;
       }
+      path = here.file.path;
     } else {
       path = pathFor(ctx, arg, ":r");
       if (path === undefined) return;
@@ -388,14 +379,12 @@ export const read = defineEx({
 /** `:e[!]` re-edits the buffer's file (E37 for a modified one without `!`). */
 function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
   const entry = bufferOf(state, ctx.buffer.id);
-  if (entry.kind !== "file" || entry.path === undefined) {
-    ctx.error("E32: ファイル名がありません");
+  if (entry.file === undefined) {
+    ctx.error(vimError.noFileName);
     return;
   }
-  if (entry.modified && !command.bang) {
-    ctx.error(
-      "E37: 保存していない変更があります (! を付けると変更を破棄します)",
-    );
+  if (isModified(entry) && !command.bang) {
+    ctx.session.apply(failedUnsaved(state, entry.number));
     return;
   }
   ctx.session.apply(
@@ -411,8 +400,9 @@ export const edit = defineEx({
   name: "edit",
   title: "ファイルを開く（名前がなければ読み直す）",
   english: "Open a file (no name: reload)",
-  abbrev: "e",
+  abbreviation: "e",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -426,13 +416,13 @@ export const edit = defineEx({
     if (badArgument(ctx, arg)) return;
     const file = fileFor(ctx, arg);
     if (file === undefined) return;
-    if (isFileOf(bufferOf(state, ctx.buffer.id), file)) {
+    if (sameFile(bufferOf(state, ctx.buffer.id).file, file)) {
       reedit(ctx, command, state);
       return;
     }
     // A jump (Vim's setpcmark): `CTRL-O` comes back.
     ctx.markJump();
-    ctx.session.apply(openPath(state, file));
+    ctx.session.apply(openPath(state, { file }));
   },
 });
 
@@ -455,19 +445,19 @@ export const reopen = defineEx({
     const encoding = command.args.trim();
     if (!isTextEncoding(encoding)) {
       ctx.error(
-        `E474: 引数が正しくありません: ${encoding} (${TEXT_ENCODING_IDS.join("、")} のどれか)`,
+        vimError.argument(
+          `${encoding} (${TEXT_ENCODING_IDS.join("、")} のどれか)`,
+        ),
       );
       return;
     }
     const entry = bufferOf(state, ctx.buffer.id);
-    if (entry.kind !== "file" || entry.path === undefined) {
-      ctx.error("E32: ファイル名がありません");
+    if (entry.file === undefined) {
+      ctx.error(vimError.noFileName);
       return;
     }
-    if (entry.modified && !command.bang) {
-      ctx.error(
-        "E37: 保存していない変更があります (! を付けると変更を破棄します)",
-      );
+    if (isModified(entry) && !command.bang) {
+      ctx.session.apply(failedUnsaved(state, entry.number));
       return;
     }
     ctx.session.apply(
@@ -481,14 +471,15 @@ export const enew = defineEx({
   name: "enew",
   title: "新しい空のバッファを開く",
   english: "Open a new empty buffer",
-  abbrev: "ene",
+  abbreviation: "ene",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run(ctx) {
     const state = ctx.session.state;
     const here = bufferOf(state, ctx.buffer.id);
-    if (here.kind === "untitled" && !here.modified) return;
+    if (here.kind === "untitled" && !isModified(here)) return;
     const added = addUntitled(state);
     ctx.session.apply(editBuffer(added.session, { buffer: added.buffer }));
   },
@@ -497,7 +488,7 @@ export const enew = defineEx({
 /** `ZZ`: `:x`. */
 export const writeQuit = defineAction({
   id: "writeQuit",
-  title: "変更があれば保存してウィンドウを閉じる",
+  title: "変更があれば保存してペーンを閉じる",
   english: "Write and Close Window",
   keys: ["ZZ"],
   run(ctx) {
@@ -508,9 +499,10 @@ export const writeQuit = defineAction({
 /** `ZQ`: `:q!`. */
 export const quitDiscard = defineAction({
   id: "quitDiscard",
-  title: "変更を捨ててウィンドウを閉じる",
+  title: "変更を捨ててペーンを閉じる",
   english: "Close Window Discarding Changes",
   keys: ["ZQ"],
+  apart: true,
   run(ctx) {
     if (!ctx.runEx("q!")) ctx.fail();
   },

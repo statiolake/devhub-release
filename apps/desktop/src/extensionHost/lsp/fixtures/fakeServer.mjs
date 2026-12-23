@@ -30,10 +30,13 @@
 // - an inline completion answers `42; // v<version> tab <tabSize>`, with
 //   the command `fake.accepted`;
 // - with FAKE_FOLDERS=1 in its environment it takes
-//   `workspace/didChangeWorkspaceFolders`.
+//   `workspace/didChangeWorkspaceFolders`;
+// - with FAKE_INITIALIZE_WAITS_FOR=<file> it answers `initialize` once that
+//   file is there.
 import { Buffer } from "node:buffer";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import process from "node:process";
+import { setTimeout } from "node:timers";
 
 const record = process.argv[2];
 let buffer = Buffer.alloc(0);
@@ -76,6 +79,57 @@ function diagnose(uri, version) {
   });
 }
 
+/** Answers `initialize`, once it may (FAKE_INITIALIZE_WAITS_FOR). */
+function initialize(message) {
+  const waitsFor = process.env.FAKE_INITIALIZE_WAITS_FOR;
+  if (waitsFor !== undefined && !existsSync(waitsFor)) {
+    setTimeout(() => initialize(message), 20);
+    return;
+  }
+  const { id } = message;
+  send({
+    id,
+    result: {
+      capabilities: {
+        textDocumentSync: {
+          openClose: true,
+          change: 2,
+          save: { includeText: false },
+        },
+        hoverProvider: true,
+        definitionProvider: true,
+        renameProvider: { prepareProvider: true },
+        completionProvider: { triggerCharacters: ["."] },
+        semanticTokensProvider: {
+          legend: {
+            tokenTypes: ["variable", "weird", "function"],
+            tokenModifiers: ["readonly"],
+          },
+          full: true,
+        },
+        signatureHelpProvider: {
+          triggerCharacters: ["("],
+          retriggerCharacters: [","],
+        },
+        referencesProvider: true,
+        documentSymbolProvider: true,
+        codeActionProvider: true,
+        executeCommandProvider: { commands: ["fake.apply"] },
+        documentFormattingProvider: true,
+        documentRangeFormattingProvider: true,
+        inlineCompletionProvider: {},
+        ...(process.env.FAKE_FOLDERS === "1"
+          ? {
+              workspace: {
+                workspaceFolders: { changeNotifications: true },
+              },
+            }
+          : {}),
+      },
+    },
+  });
+}
+
 function handle(message) {
   if (record) appendFileSync(record, `${JSON.stringify(message)}\n`);
   const { id, method, params } = message;
@@ -86,47 +140,7 @@ function handle(message) {
   }
   switch (method) {
     case "initialize":
-      send({
-        id,
-        result: {
-          capabilities: {
-            textDocumentSync: {
-              openClose: true,
-              change: 2,
-              save: { includeText: false },
-            },
-            hoverProvider: true,
-            definitionProvider: true,
-            renameProvider: { prepareProvider: true },
-            completionProvider: { triggerCharacters: ["."] },
-            semanticTokensProvider: {
-              legend: {
-                tokenTypes: ["variable", "weird", "function"],
-                tokenModifiers: ["readonly"],
-              },
-              full: true,
-            },
-            signatureHelpProvider: {
-              triggerCharacters: ["("],
-              retriggerCharacters: [","],
-            },
-            referencesProvider: true,
-            documentSymbolProvider: true,
-            codeActionProvider: true,
-            executeCommandProvider: { commands: ["fake.apply"] },
-            documentFormattingProvider: true,
-            documentRangeFormattingProvider: true,
-            inlineCompletionProvider: {},
-            ...(process.env.FAKE_FOLDERS === "1"
-              ? {
-                  workspace: {
-                    workspaceFolders: { changeNotifications: true },
-                  },
-                }
-              : {}),
-          },
-        },
-      });
+      initialize(message);
       return;
     case "initialized":
       // A log line, as servers send them at their start: the trace's alone.

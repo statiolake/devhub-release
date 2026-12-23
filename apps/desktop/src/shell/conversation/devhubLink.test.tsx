@@ -7,15 +7,19 @@
  * that still opens in the browser.
  */
 
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
+import { workspaceRoot } from "../../model/location";
+import { taskId, escalationId } from "../../model/orchestrationIds";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LinkPlaces } from "../../model/devhubLink";
 import { ConversationActionsProvider } from "./ConversationContext";
-import { DevhubLinksProvider, type DevhubLinks } from "./DevhubLink";
+import { DevhubLinksProvider, type DevhubLinkActs } from "./DevhubLink";
 import { Markdown } from "./Markdown";
 import { PathLinks, PathLinksProvider } from "./pathLinks";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 import {
   linkPlaces,
   navigateLink,
@@ -27,21 +31,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const AGENT = "3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e";
+const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 
 const PLACES: LinkPlaces = {
   workspaces: [
     {
-      id: "w1",
+      id: aWorkspaceId("w1"),
       label: "login-fix",
-      root: "/Users/me/app",
-      local: true,
-      agents: [{ id: AGENT, displayName: "API fix", status: "waiting" }],
+      root: workspaceRoot("/Users/me/app"),
+      location: { kind: "local" },
+      agents: [{ id: AGENT, name: "API fix", drawn: { status: "waiting" } }],
     },
   ],
-  tasks: [{ id: 3, title: "列追加の作業", state: "answer" }],
+  tasks: [{ id: taskId(3), title: "列追加の作業" }],
   escalations: [
-    { id: 12, taskId: 3, title: "列を追加してよいか", state: "open" },
+    {
+      id: escalationId(12),
+      taskId: taskId(3),
+      title: "列を追加してよいか",
+      state: "open",
+    },
   ],
   orchestrator: true,
 };
@@ -49,10 +58,10 @@ const PLACES: LinkPlaces = {
 function drawn(
   source: string,
   /** `null`: a page with no provider. */
-  links: Partial<DevhubLinks> | null = {},
+  links: Partial<DevhubLinkActs> | null = {},
   actions = fakeActions(),
 ) {
-  const value: DevhubLinks | undefined =
+  const value: DevhubLinkActs | undefined =
     links === null
       ? undefined
       : {
@@ -136,20 +145,20 @@ describe("a devhub: link in Markdown", () => {
     ]);
   });
 
-  it("draws a task or an escalation that closed as what it was: its number, title, how and when it closed — quiet, going nowhere (statiolake/project-items#207)", async () => {
+  it("draws a task or an escalation that closed as what it was: its number, title, how and when it closed — quiet, going nowhere", async () => {
     const at = new Date(2026, 11, 10, 15).getTime();
     const closed = vi.fn((kind: "task" | "escalation", id: number) =>
       Promise.resolve(
         kind === "task" && id === 7
-          ? { kind, id, title: "移行の作業", how: "完了", at }
+          ? { kind, id: taskId(id), title: "移行の作業", how: "完了", at }
           : kind === "escalation" && id === 99
             ? {
                 kind,
-                id,
+                id: escalationId(id),
                 title: "本番に出してよいか",
                 how: "回答済み",
                 at,
-                taskId: 7,
+                taskId: taskId(7),
               }
             : null,
       ),
@@ -322,23 +331,22 @@ describe("following a link on the Agents page", () => {
     expect(none.dispatch).not.toHaveBeenCalled();
   });
 
-  it("names Scratch as Scratch, from the snapshot", () => {
-    const places = linkPlaces(
-      {
-        scratchWorkspaceId: "w1",
-        workspaces: [
-          {
-            id: "w1",
-            label: "2026-11-05",
-            root: "/s",
-            location: { kind: "local" },
-            agents: [],
-          },
-        ],
-      } as never,
-      { answer: [], inProgress: [], waiting: [], done: [] } as never,
-    );
-    expect(places.workspaces[0]?.label).toBe("Scratch");
+  it("takes of a row only what a link asks, so a turn moves none of the places", () => {
+    const row = {
+      id: "w1",
+      label: "app",
+      root: "/s",
+      location: { kind: "local" },
+      agents: [{ id: AGENT, name: "API fix", drawn: { status: "working" } }],
+    };
+    const working = {
+      ...row,
+      canCreateAgent: true,
+      agents: row.agents.map((agent) => ({ ...agent, activity: "Read a.ts" })),
+    };
+    expect(
+      linkPlaces({ workspaces: [working] } as never, EMPTY_BOARD).workspaces,
+    ).toEqual([row]);
   });
 });
 

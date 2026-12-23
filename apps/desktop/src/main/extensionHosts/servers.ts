@@ -5,30 +5,33 @@
  * by main's `#configuration` in `hosts.ts`.
  */
 
-import type { HostRole, LspServerConfigWire } from "../../ipc/extensionHost.js";
-import type { Config, LanguageServerConfig } from "../../model/config.js";
+import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import type { LspServerConfigWire } from "../../ipc/extensionHost.js";
+import type { Config } from "../../model/config.js";
+import type { LanguageServerPackages } from "../languageServers/packages.js";
 import { extensionCommandId } from "../../model/keybindings.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
-import type {
-	ManifestJson,
-	ServerDeclaration,
-} from "../../ipc/extensionManifest.js";
 import {
-	machineName,
-	machinePrefix,
-	type NodeProgram,
-	type ToolchainRuntime,
-} from "../runtime/runtime.js";
+	DEVHUB_VERSION,
+	EXTENSION_DIRECTORY,
+	EXTENSION_VERSION,
+	NODE_PROGRAM,
+	placeWord,
+	type ServerDeclaration,
+	WORKSPACE_FOLDER,
+} from "../../model/extensions/manifest.js";
+import { type NodeProgram, type ToolchainRuntime } from "../runtime/runtime.js";
+import { machineName, machinePrefix } from "../../model/machineName.js";
+import { joined } from "../../model/japaneseSpacing.js";
+import { failureReason } from "../failureReason.js";
+import { isWithin } from "../../model/pathWithin.js";
 
-/** What resolves a settings server's `package` (`main/languageServers/packages.ts`). */
-export interface SettingsPackages {
-	serverWire(
-		name: string,
-		server: LanguageServerConfig & { readonly package: string },
-		place: ToolchainRuntime,
-		source?: LspServerConfigWire["source"],
-	): Promise<LspServerConfigWire>;
-}
+/** What installs a server's `package`. */
+export type SettingsPackages = Pick<
+	LanguageServerPackages,
+	"installed" | "tryAgain" | "lookAgain" | "onDidChange"
+>;
 
 /**
  * How long a host's answer waits for a package being installed
@@ -43,49 +46,41 @@ export const INSTALL_WAIT_MS = 2_000;
  * place, or `unavailable` with why), concurrently, in the settings' order.
  * A package still being installed after `waitMs` is `installing`, and
  * `installed` is called when its install ends, either way, for the host
- * to be sent its servers again; that next answer is the install's outcome
- * (kept in `settled` until then), not a second install, so a failing one
- * is said `failed` rather than tried again and again.
+ * to be sent its servers again. That next answer is the outcome of the one
+ * install every host shares (`packages`), not a second one.
  */
 export async function languageServersWire(
-	editor: Config["editor"],
-	roles: readonly HostRole[],
+	editor: Pick<Config["editor"], "language_servers">,
+	roles: readonly PartRole[],
 	place: ToolchainRuntime,
-	packages: SettingsPackages,
+	packages: Pick<SettingsPackages, "installed">,
 	installed: () => void = () => undefined,
-	settled: Map<string, LspServerConfigWire> = new Map(),
 	waitMs = INSTALL_WAIT_MS,
 	now: () => Date = () => new Date(),
 ): Promise<LspServerConfigWire[]> {
 	if (!roles.includes("toolchain")) return [];
 	return Promise.all(
-		Object.entries(editor.languageServers).map(([name, server]) => {
+		Object.entries(editor.language_servers).map(([name, server]) => {
 			const base: LspServerConfigWire = {
 				name,
 				source: { kind: "settings" },
 				command: [...server.command],
 				languages: [...server.languages],
-				rootMarkers: [...server.rootMarkers],
-				rootRequired: server.rootRequired,
+				rootMarkers: [...server.root_markers],
+				rootRequired: server.root_required,
 				disable: [...server.disable],
 				// What it is told is the settings tree's:
 				// a settings server has no defaults of its own.
 				settings: {},
 				initOptions: {},
-				...(server.initOptionsSection === undefined
+				...(server.init_options_section === undefined
 					? {}
-					: { initOptionsSection: server.initOptionsSection }),
+					: { initOptionsSection: server.init_options_section }),
 			};
 			if (server.package === undefined) return Promise.resolve(base);
-			const key = `${place.id}\u0000${name}\u0000${server.package}@${server.version ?? ""}`;
-			const outcome = settled.get(key);
-			if (outcome !== undefined) {
-				settled.delete(key);
-				return Promise.resolve(outcome);
-			}
 			const since = now();
-			const wire = packages.serverWire(
-				name,
+			const wire = packages.installed(
+				base,
 				{ ...server, package: server.package },
 				place,
 			);
@@ -98,13 +93,10 @@ export async function languageServersWire(
 			return Promise.race([wire, waited]).then((done) => {
 				clearTimeout(timer);
 				if (done !== undefined) return done;
-				void wire.then((done) => {
-					settled.set(key, done);
-					installed();
-				});
+				void wire.then(installed);
 				return {
 					...base,
-					installing: `DevHub が${machinePrefix(place.where) === "" ? "" : ` ${machinePrefix(place.where).trimEnd()}`}パッケージ ${server.package}${server.version === undefined ? "" : ` ${server.version}`} をインストールしています (${since.toTimeString().slice(0, 8)} から)。終わると言語サーバーが起動します`,
+					installing: `${joined("DevHub が", machinePrefix(place.names), "パッケージ")} ${server.package}${server.version === undefined ? "" : ` ${server.version}`} をインストールしています（${since.toTimeString().slice(0, 8)} から）。終わると言語サーバーが起動します`,
 				};
 			});
 		}),
@@ -138,13 +130,13 @@ export interface PartServerSource {
  */
 export async function partServersWire(
 	source: PartServerSource,
-	roles: readonly HostRole[],
+	roles: readonly PartRole[],
 	place: ToolchainRuntime,
 	folder: string,
 	taken: ReadonlySet<string>,
 	devhubVersion: string,
 	log: (line: string) => void,
-	packages?: SettingsPackages,
+	packages?: Pick<SettingsPackages, "installed">,
 	problem: (line: string) => void = log,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set(taken);
@@ -164,23 +156,17 @@ export async function partServersWire(
 		try {
 			directory = await source.deliver(extension.repository, place);
 		} catch (failure: unknown) {
-			undelivered = `${machinePrefix(place.where, "で").trimEnd()}拡張機能 ${extension.repository} を配置できませんでした: ${failure instanceof Error ? failure.message : String(failure)}`;
+			undelivered = `${joined(machinePrefix(place.names, "で"), "拡張機能")} ${extension.repository} を配置できませんでした: ${failureReason(failure, `${extension.repository} was not delivered`)}`;
 		}
 		for (const server of declared) {
 			if (names.has(server.id)) {
-				problem(
-					`${extension.repository} の言語サーバー ${server.id} は実行しません: 同じ名前の言語サーバーがほかにあります`,
-				);
+				problem(notRun(extension, server, SAME_NAME));
 				continue;
 			}
 			const refuse = (why: string): void => {
-				log(
-					`${extension.repository} の言語サーバー ${server.id} は実行しません: ${why}`,
-				);
+				log(notRun(extension, server, why));
 				names.add(server.id);
-				out.push(
-					refused(extension.repository, extension.manifest.name, server, why),
-				);
+				out.push({ ...declaredServer(extension, server), unavailable: why });
 			};
 			if (directory === undefined) {
 				refuse(undelivered!);
@@ -188,51 +174,29 @@ export async function partServersWire(
 			}
 			if (
 				root === undefined &&
-				server.command.some((word) => word.includes("${root}"))
+				server.command.some((word) => word.includes(WORKSPACE_FOLDER))
 			) {
 				refuse(
-					`\${root} はワークスペースのフォルダ ${folder} を指していますが、${machineName(place.where) === "" ? "" : `${machineName(place.where)} に`}マウントされていません`,
+					`${WORKSPACE_FOLDER} はワークスペースのフォルダ ${folder} を指していますが、${machineName(place.names) === "" ? "" : `${machineName(place.names)} に`}マウントされていません`,
 				);
 				continue;
 			}
 			const resolve = (word: string): string =>
-				word
-					.replaceAll("${extension}", directory!)
-					.replaceAll("${root}", root ?? "");
-			const variables: OptionVariables = {
-				devhubVersion,
-				extensionVersion: extension.manifest.version,
-			};
+				placeWord(word, { extension: directory!, root: root ?? "" });
+			const ready = resolvedServer(extension, server, resolve, devhubVersion);
 			if (server.package !== undefined) {
 				if (packages === undefined) {
 					refuse(
-						`パッケージ ${server.package} を指定していますが、${machineName(place.where) === "" ? "ここ" : `${machineName(place.where)} `}にはパッケージをインストールできません`,
+						`パッケージ ${server.package} を指定していますが、${machineName(place.names) === "" ? "ここ" : `${machineName(place.names)} `}にはパッケージをインストールできません`,
 					);
 					continue;
 				}
 				names.add(server.id);
-				const wire = await packages.serverWire(
-					server.id,
-					{
-						command: server.command.map(resolve),
-						package: server.package,
-						...(server.version === undefined
-							? {}
-							: { version: server.version }),
-						languages: server.languages,
-						rootMarkers: [],
-						rootRequired: false,
-						disable: [],
-						personOnly: server.personOnly,
-						...(server.initOptionsSection === undefined
-							? {}
-							: { initOptionsSection: server.initOptionsSection }),
-					},
+				const wire = await packages.installed(
+					ready,
+					{ ...server, package: server.package },
 					place,
-					{ kind: "part", extension: extension.repository },
 				);
-				// The manifest's options are JSON (a `null` a TOML table cannot
-				// hold), so they go on the wire, not through the settings' shape.
 				// Its arguments follow the words the package put first.
 				const first = wire.command.length - server.command.length;
 				const rooted = rootedWords(server.command).filter((at) => at > 0);
@@ -245,24 +209,18 @@ export async function partServersWire(
 					...(own.length === 0 || wire.unavailable !== undefined
 						? {}
 						: { extensionWords: own }),
-					settings: filledTable(server.settings, variables),
-					initOptions: filledTable(server.initializationOptions, variables),
-					...gate(extension.manifest.name, extension.repository, server),
 				});
 				continue;
 			}
 			const node = await nodeFor(server.command, () => place.nodeProgram());
 			if (node.kind === "unavailable") {
 				refuse(
-					`${machineName(place.where) === "" ? "" : `${machineName(place.where)} に`}\${node} がありません: ${node.reason}`,
+					`${machineName(place.names) === "" ? "" : `${machineName(place.names)} に`}${NODE_PROGRAM} がありません: ${node.reason.shown}`,
 				);
 				continue;
 			}
 			names.add(server.id);
-			out.push({
-				...serverWire(extension.repository, server, node, resolve, variables),
-				...gate(extension.manifest.name, extension.repository, server),
-			});
+			out.push(runBy(node, ready, server, resolve));
 		}
 	}
 	return out;
@@ -294,19 +252,13 @@ export async function uiServersWire(
 		if (extension.approved.ui === undefined) continue;
 		for (const server of part.servers) {
 			if (names.has(server.id)) {
-				problem(
-					`${extension.repository} の言語サーバー ${server.id} は実行しません: 同じ名前の言語サーバーがほかにあります`,
-				);
+				problem(notRun(extension, server, SAME_NAME));
 				continue;
 			}
 			const refuse = (why: string): void => {
-				log(
-					`${extension.repository} の言語サーバー ${server.id} は実行しません: ${why}`,
-				);
+				log(notRun(extension, server, why));
 				names.add(server.id);
-				out.push(
-					refused(extension.repository, extension.manifest.name, server, why),
-				);
+				out.push({ ...declaredServer(extension, server), unavailable: why });
 			};
 			if (server.package !== undefined) {
 				refuse(
@@ -314,28 +266,28 @@ export async function uiServersWire(
 				);
 				continue;
 			}
-			if (server.command.some((word) => word.includes("${root}"))) {
+			if (server.command.some((word) => word.includes(WORKSPACE_FOLDER))) {
 				refuse(
-					"ui パートの言語サーバーはすべてのワークスペースに使われるため、${root} は何も指しません",
+					`ui パートの言語サーバーはすべてのワークスペースに使われるため、${WORKSPACE_FOLDER} は何も指しません`,
 				);
 				continue;
 			}
 			const program = await nodeFor(server.command, node);
 			if (program.kind === "unavailable") {
-				refuse(`\${node} がありません: ${program.reason}`);
+				refuse(`${NODE_PROGRAM} がありません: ${program.reason.shown}`);
 				continue;
 			}
 			names.add(server.id);
-			out.push({
-				...serverWire(
-					extension.repository,
-					server,
+			const resolve = (word: string): string =>
+				word.replaceAll(EXTENSION_DIRECTORY, extension.directory);
+			out.push(
+				runBy(
 					program,
-					(word) => word.replaceAll("${extension}", extension.directory),
-					{ devhubVersion, extensionVersion: extension.manifest.version },
+					resolvedServer(extension, server, resolve, devhubVersion),
+					server,
+					resolve,
 				),
-				...gate(extension.manifest.name, extension.repository, server),
-			});
+			);
 		}
 	}
 	return out;
@@ -346,7 +298,9 @@ export async function uiServersWire(
  * folder, whose programs main judges at the spawn (`rooted`).
  */
 function rootedWords(command: readonly string[]): number[] {
-	return command.flatMap((word, at) => (word.includes("${root}") ? [at] : []));
+	return command.flatMap((word, at) =>
+		word.includes(WORKSPACE_FOLDER) ? [at] : [],
+	);
 }
 
 /**
@@ -362,22 +316,32 @@ function extensionWords(
 	return command
 		.filter(
 			(word) =>
-				(word === "${extension}" || word.startsWith("${extension}/")) &&
-				!word.includes("${root}") &&
+				isWithin(word, EXTENSION_DIRECTORY) &&
+				!word.includes(WORKSPACE_FOLDER) &&
 				!word.split("/").includes(".."),
 		)
 		.map(resolve);
 }
 
-/**
- * A part's server that cannot run: named, with its languages and gate,
- * `unavailable` with why, so it is said for each document it would serve.
- */
-function refused(
-	repository: string,
-	extension: string,
-	server: ServerDeclaration,
+const SAME_NAME = "同じ名前の言語サーバーがほかにあります";
+
+/** That a declared server is not run, and why. */
+function notRun(
+	extension: { readonly repository: string },
+	server: { readonly id: string },
 	why: string,
+): string {
+	return `${extension.repository} の言語サーバー ${server.id} は実行しません: ${why}`;
+}
+
+/**
+ * A part's server as its manifest declares it, with its languages and gate:
+ * what is said of one that cannot run. A part has no say in where a server's
+ * root is, nor in what of it is turned off: those are the settings' alone.
+ */
+function declaredServer(
+	{ repository, manifest }: ExtensionServed,
+	server: ServerDeclaration,
 ): LspServerConfigWire {
 	return {
 		name: server.id,
@@ -389,8 +353,29 @@ function refused(
 		disable: [],
 		settings: {},
 		initOptions: {},
-		unavailable: why,
-		...gate(extension, repository, server),
+		...(server.initOptionsSection === undefined
+			? {}
+			: { initOptionsSection: server.initOptionsSection }),
+		...gate(manifest.name, repository, server),
+	};
+}
+
+/** It with its words and its options resolved. */
+function resolvedServer(
+	extension: ExtensionServed,
+	server: ServerDeclaration,
+	resolve: (word: string) => string,
+	devhubVersion: string,
+): LspServerConfigWire {
+	const variables: OptionVariables = {
+		devhubVersion,
+		extensionVersion: extension.manifest.version,
+	};
+	return {
+		...declaredServer(extension, server),
+		command: server.command.map(resolve),
+		settings: filledTable(server.settings, variables),
+		initOptions: filledTable(server.initializationOptions, variables),
 	};
 }
 
@@ -399,7 +384,7 @@ async function nodeFor(
 	command: readonly string[],
 	node: () => Promise<NodeProgram>,
 ): Promise<NodeProgram | { readonly kind: "none" }> {
-	if (!command.some((word) => word.includes("${node}")))
+	if (!command.some((word) => word.includes(NODE_PROGRAM)))
 		return { kind: "none" };
 	return node();
 }
@@ -433,6 +418,12 @@ function gate(
 	};
 }
 
+/** An extension whose part declares a server. */
+type ExtensionServed = Pick<
+	BrokerConfig["extensions"][number],
+	"repository" | "manifest"
+>;
+
 /** What a server's options name (`SERVER_OPTION_VARIABLES`). */
 interface OptionVariables {
 	readonly devhubVersion: string;
@@ -440,11 +431,11 @@ interface OptionVariables {
 }
 
 /** A manifest server's options with their variables filled. */
-function filled(value: ManifestJson, variables: OptionVariables): ManifestJson {
+function filled(value: JsonValue, variables: OptionVariables): JsonValue {
 	if (typeof value === "string")
 		return value
-			.replaceAll("${devhub.version}", variables.devhubVersion)
-			.replaceAll("${extension.version}", variables.extensionVersion);
+			.replaceAll(DEVHUB_VERSION, variables.devhubVersion)
+			.replaceAll(EXTENSION_VERSION, variables.extensionVersion);
 	if (Array.isArray(value)) return value.map((one) => filled(one, variables));
 	if (typeof value === "object" && value !== null)
 		return Object.fromEntries(
@@ -454,44 +445,34 @@ function filled(value: ManifestJson, variables: OptionVariables): ManifestJson {
 }
 
 function filledTable(
-	table: { readonly [key: string]: ManifestJson },
+	table: { readonly [key: string]: JsonValue },
 	variables: OptionVariables,
-): { readonly [key: string]: ManifestJson } {
-	return filled(table, variables) as { readonly [key: string]: ManifestJson };
+): { readonly [key: string]: JsonValue } {
+	return filled(table, variables) as { readonly [key: string]: JsonValue };
 }
 
-function serverWire(
-	repository: string,
-	server: ServerDeclaration,
+/** `ready` as it is run without a package: its `${node}` too, and whose its words are. */
+function runBy(
 	node: NodeProgram | { readonly kind: "none" },
+	ready: LspServerConfigWire,
+	server: ServerDeclaration,
 	resolve: (word: string) => string,
-	variables: OptionVariables,
 ): LspServerConfigWire {
 	const resolved = node.kind === "resolved" ? node : undefined;
 	const rooted = rootedWords(server.command);
 	const own = extensionWords(server.command, resolve);
 	return {
-		name: server.id,
-		source: { kind: "part", extension: repository },
-		command: server.command.map((word) =>
-			resolve(
-				resolved === undefined
-					? word
-					: word.replaceAll("${node}", resolved.path),
-			),
-		),
-		languages: [...server.languages],
-		rootMarkers: [],
-		rootRequired: false,
-		disable: [],
-		settings: filledTable(server.settings, variables),
-		initOptions: filledTable(server.initializationOptions, variables),
-		...(server.initOptionsSection === undefined
+		...ready,
+		...(resolved === undefined
 			? {}
-			: { initOptionsSection: server.initOptionsSection }),
+			: {
+					command: ready.command.map((word) =>
+						word.replaceAll(NODE_PROGRAM, resolved.path),
+					),
+				}),
 		// DevHub's own Node, delivered by it: judged at the spawn only for
 		// being in the Workspace's folder.
-		...(resolved !== undefined && server.command[0] === "${node}"
+		...(resolved !== undefined && server.command[0] === NODE_PROGRAM
 			? { delivered: 1 }
 			: {}),
 		...(rooted.length === 0 ? {} : { rooted }),

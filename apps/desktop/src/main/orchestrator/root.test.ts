@@ -1,20 +1,12 @@
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ensureOrchestratorRoot, expandOrchestratorRoot } from "./root.js";
-import { makeTempDir } from "../../model/testTemp.js";
+import { ensureOrchestratorRoot } from "./root.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const home = () => makeTempDir("devhub-orchestrator-root-");
 
 describe("the orchestrator's folder", () => {
-	it("expands ~ against the home folder", () => {
-		expect(expandOrchestratorRoot("~/orchestrator", "/Users/me")).toBe(
-			"/Users/me/orchestrator",
-		);
-		expect(expandOrchestratorRoot("~", "/Users/me")).toBe("/Users/me");
-		expect(expandOrchestratorRoot("/srv/o", "/Users/me")).toBe("/srv/o");
-	});
-
 	it("is made by the window's Start when it is missing", () => {
 		const me = home();
 		const path = ensureOrchestratorRoot("~/orchestrator", {
@@ -35,7 +27,7 @@ describe("the orchestrator's folder", () => {
 		const me = home();
 		expect(() =>
 			ensureOrchestratorRoot("~/missing", { create: false, home: me }),
-		).toThrow(/is not a folder on this Mac/u);
+		).toThrow(/is not a folder on this machine/u);
 		writeFileSync(join(me, "file"), "x");
 		expect(() =>
 			ensureOrchestratorRoot("~/file", { create: true, home: me }),

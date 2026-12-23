@@ -1,10 +1,10 @@
 # SCRUBBED REAL CAPTURE. codex-cli 0.156.1 app-server, through DevHub's host
 # (journal "< " and in.log "> ", interleaved at the offsets in.log recorded),
-# captured 2026-09-25 for design §8 stage 0, with the owner's approval: the
-# owner's own CODEX_HOME, an empty working directory, model gpt-6-luna, effort
+# captured 2026-09-25 for design §8 stage 0: a real signed-in
+# CODEX_HOME, an empty working directory, model gpt-6-luna, effort
 # low, a read-only sandbox, and one prompt: "Hello! Please reply with a
 # one-line greeting." Scrubbed: paths, host name, every id, the account and
-# its plan, the owner's MCP server names.
+# its plan, the account's MCP server names.
 > {"id":0,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
 < {"id":0,"result":{"userAgent":"devhub/0.156.1 (Mac OS 15.0.0; arm64) tmux-256color (devhub; 0.1.0)","codexHome":"/home/testuser/.codex","platformFamily":"unix","platformOs":"macos"}}
 > {"method":"initialized"}

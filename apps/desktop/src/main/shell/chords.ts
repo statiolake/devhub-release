@@ -34,38 +34,46 @@
  * - `everyTab` — every row of the tree in order, of both kinds.
  */
 
+import type { NavigationDirection } from "../../model/navigationHistory.js";
+import type { WorkspaceId, AgentId } from "../../model/ids.js";
+import { isFollowedKind } from "../../model/agentProfile.js";
+import { type TaskId, taskId } from "../../model/orchestrationIds.js";
+import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { PrivacyPane } from "../../model/macPrivacy.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
 	browserCommandAvailable,
+	tabInFront,
 	isBrowserCommand,
 	type BrowserCommandId,
 } from "../../model/browserCommands.js";
-import { type TerminalAccess } from "../../model/terminalModes.js";
-import { type AgentGrant } from "../../model/browserAccess.js";
+import { type AgentGrant } from "../../model/grants.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
-import { agentContinuation } from "../../model/domain.js";
 import {
 	commandById,
 	isSelectEntryCommand,
 	type CommandId,
 } from "../../model/commands.js";
+import type { FindAct } from "../../ipc/window.js";
 import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
 import type {
 	AgentWire,
+	AppIntentWire,
 	AppSnapshotWire,
-	NavigationContext,
+	ContextWire,
 	WorkspaceWire,
 } from "../../ipc/appShell.js";
 import {
+	selectedWorkspace,
+	listedAgents,
 	sidebarOrder,
 	sidebarWorkspaces,
 	type TabOf,
 	tabOrder,
 	tabPosition,
-} from "../../ipc/appShell.js";
+} from "../../model/sidebarOrder.js";
 
 /**
  * One keystroke as the main process sees it.
@@ -87,6 +95,80 @@ export interface KeyStroke {
 }
 
 /**
+ * The commands with nothing to resolve but whether they can be done now: the
+ * act is the command, and it goes by the command's name.
+ */
+export type PlainCommandId =
+	/**
+	 * Put the keyboard on the Sidebar's selected row.
+	 *
+	 * The one effect that moves focus into DevHub's own chrome rather than
+	 * acting on the model. Everything the Sidebar can do with a keyboard was
+	 * already written and none of it could be reached; this is the door.
+	 */
+	| "focus_sidebar"
+	/** Choose a folder to open as a Workspace. */
+	| "add_workspace"
+	/** Every Workspace and Agent, as a list to choose from. */
+	| "open_tab_picker"
+	/** Take an Issue and start work on it: the Sidebar's Issue button. */
+	| "open_issue_picker"
+	/** Whichever failure is on screen in whichever window is in front. */
+	| "dismiss_alert"
+	/** The notification history: the toasts this run (`notificationHistory.ts`). */
+	| "open_notification_history"
+	/** The newest of what was closed, opened again (`model/recentlyClosed.ts`). */
+	| "reopen_closed"
+	/** What was closed lately, as a list to choose from. */
+	| "open_recently_closed"
+	/** Every Workspace's branch, pull request and Issue looked at again, now. */
+	| "refresh_repositories"
+	/** The list of chords, drawn from the registry they are run from. */
+	| "show_chord_help"
+	| "open_settings"
+	/** Main's log file (`diagnostics/mainLog.ts`), in the Mac's viewer. */
+	| "open_log"
+	/** Theme: Preview…: themes worn for the session only. */
+	| "preview_color_theme"
+	/** The Task Manager window, or away with it when it is in front. */
+	| "open_task_manager"
+	/** The Token Manager window, or away with it when it is in front. */
+	| "open_token_manager"
+	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
+	| "install_cli"
+	/** The person's Chrome or Edge cookies into DevHub's browser, for the sites they pick. */
+	| "import_from_browser"
+	/** The clipboard into DevHub's store, at a reference asked for. */
+	| "register_secret"
+	/** The old secrets moved to references (`secrets/migrate.ts`). */
+	| "migrate_secrets"
+	/** The pty host started afresh; every terminal attaches again. */
+	| "restart_terminals"
+	/** The Web Inspector on whatever the keyboard is in. */
+	| "open_developer_tools"
+	/** DevHub's help, in the system's browser. */
+	| "open_help"
+	| "quit"
+	/** The Orchestrator's recheck of every escalation and its plan. */
+	| "orchestrator_recheck"
+	/** The Orchestrator started, as the board's button starts it. */
+	| "orchestrator_start"
+	/** Every notification gone from the history, as its すべて消す does. */
+	| "clear_notification_history"
+	/** The Orchestrator screen, with its request composer open. */
+	| "orchestrator_request"
+	/** 「リーダーの記憶…」: the Orchestrator screen, its memory editor open. */
+	| "orchestrator_memory"
+	/** The keys on the window's status bar. */
+	| "focus_status_bar"
+	/** The last picker closed, opened as it was. */
+	| "resume_picker"
+	/** The picker on the Orchestrator's modes (the status bar's mode item). */
+	| "orchestrator_mode"
+	/** Every command, by name: the registry as a picker. */
+	| "open_command_line";
+
+/**
  * What running a chord comes to, once it has been resolved against the model.
  *
  * Every one of these is something DevHub can already be asked for by pointing
@@ -95,9 +177,17 @@ export interface KeyStroke {
  * implementation of one.
  */
 export type ChordEffect =
+	/** What the command's own name says. */
+	| { readonly kind: PlainCommandId }
+	/**
+	 * A change of the model's and nothing more: the intent a press in the
+	 * window raises, so a command, a drag and a row's menu change it alike.
+	 */
+	| { readonly kind: "intent"; readonly intent: AppIntentWire }
+	/** Go there, and take the keyboard along (`KeyboardPlace.arrive`). */
 	| {
 			readonly kind: "select-context";
-			readonly context: NavigationContext;
+			readonly context: ContextWire;
 			/**
 			 * `"explicit"`: a jump to a place named by the key — `Cmd+Q 0`–`9` —
 			 * which is a place in Back and Forward at once, as a link is.
@@ -106,15 +196,19 @@ export type ChordEffect =
 			readonly reason?: "explicit";
 	  }
 	/**
-	 * `show_terminal`, `show_browser`, `show_editor`: the Workspace selected,
-	 * its tree on screen, and the keys in it — at its browser's tab in front
-	 * or its Editor, at their panes (`AppController.showWorkspacePage`).
+	 * `show_terminal`, `show_browser`, `show_editor`, `show_group`: the
+	 * Workspace selected, its tree on screen, and the keys in it — at its
+	 * browser's tab in front, its Editor or its group chat, at their panes
+	 * (`PagesShown.showWorkspacePage`).
 	 */
 	| {
 			readonly kind: "show-workspace-page";
 			readonly workspaceId: string;
 			readonly page: WorkspacePage;
 	  }
+	/** Ask which Agent this one is put together with as a group (`group/grouping.ts`). */
+	| { readonly kind: "group-agent"; readonly agentId: string }
+	/** Take over a Workspace's browser from its Agent, or hand it back. */
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	/**
 	 * The Workspace's Editor shown with the keys, and its Markdown preview
@@ -133,12 +227,14 @@ export type ChordEffect =
 			readonly workspaceId: string;
 			readonly where: BrowserOpener;
 	  }
-	/** One grant of an Agent's, checked or unchecked (`model/browserAccess.ts`). */
+	/** One grant of an Agent's, checked or unchecked (`model/grants.ts`). */
 	| {
 			readonly kind: "toggle-agent-grant";
 			readonly agentId: string;
 			readonly grant: AgentGrant;
 	  }
+	/** An Agent's grants, every one the settings' again. */
+	| { readonly kind: "reset-agent-grants"; readonly agentId: string }
 	/**
 	 * A browser pane's act (`BrowserCommandId`) on the page in front of the
 	 * Workspace's browser; its owner says whether it took the key (`Esc`
@@ -146,26 +242,9 @@ export type ChordEffect =
 	 */
 	| {
 			readonly kind: "browser";
-			readonly workspaceId: string;
+			readonly workspaceId: WorkspaceId;
 			readonly command: BrowserCommandId;
 	  }
-	| { readonly kind: "toggle-terminal-agents"; readonly workspaceId: string }
-	| {
-			readonly kind: "set-terminal-access";
-			readonly workspaceId: string;
-			readonly access: TerminalAccess;
-	  }
-	/** Close the terminal pane with the keyboard, and its session with it. */
-	/**
-	 * Put the keyboard on the Sidebar's selected row.
-	 *
-	 * The one effect that moves focus into DevHub's own chrome rather than
-	 * acting on the model. Everything the Sidebar can do with a keyboard was
-	 * already written and none of it could be reached; this is the door.
-	 */
-	| { readonly kind: "focus-sidebar" }
-	/** The Sidebar as its icon rail, or back to its width. */
-	| { readonly kind: "toggle-sidebar" }
 	/**
 	 * Out to Scratch or the Orchestrator, or back to wherever the jump out
 	 * started.
@@ -176,111 +255,54 @@ export type ChordEffect =
 	 * is on screen cannot say where somebody was before it.
 	 */
 	| { readonly kind: "toggle-place"; readonly place: TogglePlace }
-	| { readonly kind: "open-workspace-picker" }
-	| { readonly kind: "open-tab-picker" }
+	/** Ask which Agent to start in this Workspace: the Sidebar's `+`. */
 	| { readonly kind: "open-agent-picker"; readonly workspaceId: string }
-	| { readonly kind: "open-issue-picker" }
+	/** Ask which of this Agent's configured actions to send it. */
 	| { readonly kind: "open-agent-actions"; readonly agentId: string }
+	/** Ask what this Agent should be called: the row's Rename. */
 	| { readonly kind: "rename-agent"; readonly agentId: string }
-	| { readonly kind: "mark-agent-unread"; readonly agentId: string }
-	/** Whichever failure is on screen in whichever window is in front. */
-	| { readonly kind: "dismiss-alert" }
-	/** The notification history: the toasts this run (`notificationHistory.ts`). */
-	| { readonly kind: "open-notification-history" }
+	/** Stop this Agent, asked first as the row's own close asks. */
 	| { readonly kind: "close-agent"; readonly agentId: string }
+	/** Restart this Agent's session, asked first as the row menu's Restart Session asks. */
 	| { readonly kind: "restart-agent"; readonly agentId: string }
 	/** Close it, and delete the worktree if that is what it is. */
 	| { readonly kind: "close-workspace"; readonly workspaceId: string }
-	/** Put it under the orchestrator's management. */
-	| { readonly kind: "manage-workspace"; readonly workspaceId: string }
 	/** Choose a container on its machine to attach (`DevHub: Attach Container…`). */
 	| { readonly kind: "attach-container"; readonly workspaceId: string }
-	/** Its toolchain is the machine again (`DevHub: Detach Container`). */
-	| { readonly kind: "detach-container"; readonly workspaceId: string }
+	/** `DevHub: Reopen in Container`: the folder's dev container. */
 	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
 	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
 	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
+	/** The Workspace's focused terminal enters its scrollback mode. */
 	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: string }
 	/** Hand the Agent to the orchestrator. */
 	| { readonly kind: "manage-agent"; readonly agentId: string }
-	/**
-	 * Stop this Workspace's VS Code (`Cmd+Q Shift+E`): closed as a long frozen
-	 * one is discarded, back to the placeholder Enter starts it from.
-	 */
-	/** The newest of what was closed, opened again (`model/recentlyClosed.ts`). */
-	| { readonly kind: "reopen-closed" }
-	/** What was closed lately, as a list to choose from. */
-	| { readonly kind: "open-recently-closed" }
-	/**
-	 * The rows, in the order the person has just put them.
-	 *
-	 * The whole list and not "this one moved there", because that is what the
-	 * intent carries and what the model stores — and because the rule that
-	 * produced it (`model/workspaceOrder.ts`) has already been applied here,
-	 * against the same projection the Sidebar drew. `workspaceId` says which
-	 * list: absent for the top-level rows, present for that workspace's Agents.
-	 */
-	| {
-			readonly kind: "reorder-entries";
-			readonly workspaceId?: string;
-			readonly order: readonly string[];
-	  }
-	| { readonly kind: "refresh-repositories" }
-	| { readonly kind: "open-chord-help" }
-	| { readonly kind: "open-settings" }
-	/** Main's log file (`diagnostics/mainLog.ts`), in the Mac's viewer. */
-	| { readonly kind: "open-log" }
 	/** A pane of macOS's privacy settings (`model/macPrivacy.ts`). */
 	| { readonly kind: "open-privacy-settings"; readonly pane: PrivacyPane }
-	| { readonly kind: "preview-color-theme" }
-	| { readonly kind: "open-task-manager" }
-	| { readonly kind: "open-token-manager" }
-	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
-	| { readonly kind: "install-cli" }
-	| { readonly kind: "import-from-browser" }
-	/** The clipboard into DevHub's store, at a reference asked for. */
-	| { readonly kind: "save-clipboard-as-secret" }
-	/** The old secrets moved to references (`secrets/migrate.ts`). */
-	| { readonly kind: "migrate-secrets" }
-	| { readonly kind: "restart-terminals" }
-	| { readonly kind: "continue-agent"; readonly agentId: string }
-	| { readonly kind: "toggle-direct-talk"; readonly agentId: string }
+	/** The Agent's own CLI on its conversation, typed into a terminal. */
+	| { readonly kind: "open-cli-in-terminal"; readonly agentId: string }
+	/** Direct talk with the Agent on or off, whichever it is not. */
+	| { readonly kind: "toggle-direct-talk"; readonly agentId: AgentId }
+	/** Ask for a Workspace that is not available again. */
 	| { readonly kind: "retry-workspace"; readonly workspaceId: string }
+	/** Ask where a Workspace that is not available is now, and look there. */
 	| { readonly kind: "locate-workspace"; readonly workspaceId: string }
-	| { readonly kind: "keep-awake"; readonly on: boolean }
-	| { readonly kind: "open-developer-tools" }
-	| { readonly kind: "open-help" }
-	| { readonly kind: "quit" }
-	| { readonly kind: "orchestrator-recheck" }
-	| { readonly kind: "orchestrator-start" }
-	| { readonly kind: "clear-notification-history" }
 	/**
 	 * The task open over the board deleted, asked first
 	 * (`main/shell/taskDeletion.ts`): with its worktrees, or only the task.
 	 */
 	| {
 			readonly kind: "delete-task";
-			readonly taskId: number;
+			readonly taskId: TaskId;
 			readonly worktree: boolean;
 	  }
-	/** The Orchestrator screen, with its request composer open. */
-	| { readonly kind: "orchestrator-request" }
-	| { readonly kind: "orchestrator-memory" }
 	/** The Orchestrator's mode, as the person chooses it. */
 	| {
 			readonly kind: "orchestrator-mode";
-			readonly mode: "full" | "saving" | "off";
+			readonly mode: OrchestratorMode;
 	  }
-	/** The keys on the window's status bar. */
-	| { readonly kind: "focus-status-bar" }
-	/** The last picker closed, opened as it was. */
-	| { readonly kind: "resume-picker" }
-	/** The picker on the Orchestrator's modes (the status bar's mode item). */
-	| { readonly kind: "orchestrator-mode-pick" }
 	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	| { readonly kind: "orchestrator-restart"; readonly clean: boolean }
-	/** Every command, by name: the registry as a picker. */
-	| { readonly kind: "open-command-line" }
 	/**
 	 * The keys are in a Workspace's panes: the act is a `pane` line there,
 	 * the one the `:` line and `devhub --tell pane` run.
@@ -288,15 +310,19 @@ export type ChordEffect =
 	| { readonly kind: "pane-words"; readonly words: readonly string[] }
 	/** Name the tab on screen in the Workspace's panes: asked, then `pane tab rename`. */
 	| { readonly kind: "rename-tab" }
-	/** Back or Forward through the places the window has shown. */
+	/** The keys on what waits for an answer in the pane they are in (`shell/window/questionHere.ts`). */
+	| { readonly kind: "focus-question" }
+	/** The one find bar, on the page with the keyboard (`shell/find`). */
+	| { readonly kind: "find-in-page"; readonly act: FindAct }
+	/** The Agent panes' zoom (`model/terminalZoom.ts`). */
 	| {
-			/** The Agent panes' zoom (`model/terminalZoom.ts`). */
 			readonly kind: "terminal-zoom";
 			readonly direction: TerminalZoomDirection;
 	  }
+	/** Back or Forward through the places the window has shown. */
 	| {
 			readonly kind: "navigate-history";
-			readonly direction: "back" | "forward";
+			readonly direction: NavigationDirection;
 	  }
 	/**
 	 * A `devhub:` link to what is selected, on the clipboard: canonical, or
@@ -318,10 +344,6 @@ function orderedWorkspaces(
 	return sidebarOrder(sidebarWorkspaces(snapshot));
 }
 
-function scratchContext(snapshot: AppSnapshotWire): NavigationContext {
-	return { kind: "workspace", workspaceId: snapshot.scratchWorkspaceId };
-}
-
 /**
  * Scratch, then the workspaces in sidebar order. What a digit names (0 is
  * Scratch); the Orchestrator row has `Cmd+Q Shift+O` and no digit, and
@@ -330,10 +352,10 @@ function scratchContext(snapshot: AppSnapshotWire): NavigationContext {
  */
 function sidebarEntries(
 	snapshot: AppSnapshotWire,
-): readonly TabOf<string, string>[] {
+): readonly TabOf<WorkspaceId, AgentId>[] {
 	const { scratch, rows } = sidebarWorkspaces(snapshot);
 	return [scratch, ...rows].map(
-		(workspace): TabOf<string, string> => ({
+		(workspace): TabOf<WorkspaceId, AgentId> => ({
 			kind: "workspace",
 			workspaceId: workspace.id,
 		}),
@@ -341,7 +363,7 @@ function sidebarEntries(
 }
 
 /**
- * Every Agent there is, in sidebar order.
+ * Every Agent of its own there is (`listedAgents`), in sidebar order.
  *
  * Across workspaces, deliberately: an Agent is the unit of work, and which
  * folder it happens to be rooted in is not what somebody stepping through them
@@ -349,7 +371,9 @@ function sidebarEntries(
  * at a boundary that means nothing to the person pressing it.
  */
 function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
-	return orderedWorkspaces(snapshot).flatMap((workspace) => workspace.agents);
+	return orderedWorkspaces(snapshot).flatMap((workspace) =>
+		listedAgents(workspace.agents),
+	);
 }
 
 /**
@@ -357,31 +381,13 @@ function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
  * Orchestrator row is not one of them (it has `Cmd+Q Shift+O`); the agents
  * under it are.
  */
-function everyTab(snapshot: AppSnapshotWire): readonly TabOf<string, string>[] {
+function everyTab(
+	snapshot: AppSnapshotWire,
+): readonly TabOf<WorkspaceId, AgentId>[] {
 	return tabOrder(orderedWorkspaces(snapshot)).filter((tab) =>
 		tab.kind === "workspace"
 			? tab.workspaceId !== snapshot.orchestratorWorkspaceId
 			: tab.agentId !== snapshot.orchestratorAgentId,
-	);
-}
-
-/**
- * The workspace the selection is in, whether a row or one of its agents. The
- * Orchestrator row is its Workspace's row (`orchestratorWorkspaceId`), as
- * Scratch's row is Scratch's: its board's Terminal and Editor tabs are that
- * Workspace's pages, so a command on the Workspace in view acts on it there
- * as from any Workspace's terminal or editor.
- */
-export function selectedWorkspace(
-	snapshot: AppSnapshotWire,
-): WorkspaceWire | undefined {
-	const context = snapshot.selection.context;
-	return snapshot.workspaces.find((workspace) =>
-		context.kind === "workspace"
-			? workspace.id === context.workspaceId
-			: context.kind === "agent"
-				? workspace.agents.some((agent) => agent.id === context.agentId)
-				: workspace.id === snapshot.orchestratorWorkspaceId,
 	);
 }
 
@@ -419,17 +425,19 @@ export function copyLinkOf(snapshot: AppSnapshotWire): string | undefined {
  * page, or its node's popover (`t12`). What `delete_task` acts on, as
  * `copyLinkOf` reads it.
  */
-export function taskInView(snapshot: AppSnapshotWire): number | undefined {
+export function taskInView(snapshot: AppSnapshotWire): TaskId | undefined {
 	if (snapshot.selection.context.kind !== "orchestrator") return undefined;
 	const view = snapshot.orchestratorView?.view;
 	if (view?.kind === "task") return view.id;
 	const ref = view?.kind === "graph" ? view.popover : undefined;
 	const id = ref === undefined ? undefined : /^t([1-9]\d*)$/u.exec(ref)?.[1];
-	return id === undefined ? undefined : Number(id);
+	return id === undefined ? undefined : taskId(Number(id));
 }
 
 /** The Agent the selection is on, or nothing when it is on a row. */
-function selectedAgent(snapshot: AppSnapshotWire): AgentWire | undefined {
+export function selectedAgent(
+	snapshot: AppSnapshotWire,
+): AgentWire | undefined {
 	const context = snapshot.selection.context;
 	if (context.kind !== "agent") return undefined;
 	return everyAgent(snapshot).find((agent) => agent.id === context.agentId);
@@ -437,8 +445,8 @@ function selectedAgent(snapshot: AppSnapshotWire): AgentWire | undefined {
 
 /**
  * Close the workspace the selection is in — nothing, when that is Scratch,
- * which does not close (it stops being Scratch at midnight instead). The same
- * rule File ▸ Close Workspace reads in `menu.ts`.
+ * which does not close (it stops being Scratch at midnight instead). File ▸
+ * Close Workspace is enabled by it (`menu.ts`).
  */
 function closeWorkspace(
 	snapshot: AppSnapshotWire,
@@ -459,13 +467,18 @@ function wrap(index: number, length: number): number {
 }
 
 /**
- * Step through a ring, from wherever the selection is in it.
+ * Step through a ring, from wherever the selection is.
  *
  * One function for every cycle, because they differ only in what the ring holds
- * and which of its entries count. Every caller steps from somewhere that is in
- * its ring — the Agent cycle walks the whole tree, so that every tab, an
- * editor's row included, steps from its own place in it — so a starting point
- * the ring does not hold is a broken snapshot, not a case (`tabPosition`).
+ * and which of its entries count. The Agent cycle walks the whole tree, so that
+ * every tab, an editor's row included, steps from its own place in it.
+ *
+ * A place on screen that is no entry of the ring (the Orchestrator row and its
+ * Workspace, a Workspace that is the orchestrator's alone, one drawn nowhere)
+ * stands outside it, between its last entry and its first: the step forward is
+ * the first entry, the step back the last. Every command's resolution is asked
+ * whenever a command line is run or opened (`CommandLine`),
+ * so there is an answer from everywhere the window can be.
  *
  * `wanted` is what makes `}` a narrowing of `]` rather than a second cycle: the
  * same ring, from the same place, in the same direction, stopping at the first
@@ -473,19 +486,14 @@ function wrap(index: number, length: number): number {
  * so a ring with nothing wanted in it is a no-op rather than a loop.
  */
 function step(
-	ring: readonly TabOf<string, string>[],
-	from: NavigationContext,
+	ring: readonly TabOf<WorkspaceId, AgentId>[],
+	from: ContextWire,
 	direction: 1 | -1,
 	wanted: (index: number) => boolean = () => true,
 ): ChordEffect | undefined {
-	// From the Orchestrator row, which is in no ring: as if from just before
-	// the first entry (forward) or just after the last (back).
 	const current =
-		from.kind === "orchestrator"
-			? direction === 1
-				? -1
-				: ring.length
-			: tabPosition(ring, from);
+		(from.kind === "orchestrator" ? undefined : tabPosition(ring, from)) ??
+		(direction === 1 ? -1 : ring.length);
 	for (let offset = 1; offset <= ring.length; offset += 1) {
 		const index = wrap(current + direction * offset, ring.length);
 		if (wanted(index)) {
@@ -494,6 +502,13 @@ function step(
 	}
 	return undefined;
 }
+
+/**
+ * What `show_terminal`, `show_browser`, `show_editor` and `show_group` show
+ * of a Workspace: its tree, its browser's tab in front, its Editor, its
+ * group chat.
+ */
+export type WorkspacePage = "terminal" | "browser" | "editor" | "group";
 
 /**
  * Turn a command into the one thing it should do now, or nothing.
@@ -505,12 +520,6 @@ function step(
  * What a command needs is asked once, from the registry, before the switch — so
  * no case restates it and no command added later can forget to.
  */
-/**
- * What `show_terminal`, `show_browser` and `show_editor` show of a
- * Workspace: its tree, its browser's tab in front, its Editor.
- */
-export type WorkspacePage = "terminal" | "browser" | "editor";
-
 export function resolveChord(
 	commandId: CommandId,
 	snapshot: AppSnapshotWire,
@@ -521,11 +530,8 @@ export function resolveChord(
 	const workspace = selectedWorkspace(snapshot);
 	const agent = selectedAgent(snapshot);
 	// Keys act on what has them: in a Workspace's tree, close, rename and
-	// the next and previous are the pane's and the tab's.
-	if (
-		snapshot.keysInPanes === true &&
-		snapshot.selection.context.kind !== "agent"
-	) {
+	// the next and previous are the pane's and the tab's, an Agent's too.
+	if (snapshot.keysInPanes === true) {
 		switch (commandId) {
 			case "close_selection":
 				// What the pane shows; the pane goes with the last thing it holds.
@@ -551,9 +557,17 @@ export function resolveChord(
 	}
 
 	if (isBrowserCommand(commandId)) {
-		// The page in front of the Workspace's browser, when its act would
+		// The tab in front of the Workspace's browser, when its act would
 		// do something there: the one predicate the toolbar's buttons read.
-		if (!workspace || !browserCommandAvailable(commandId, snapshot.browserPage))
+		const { browser } = snapshot;
+		if (
+			!workspace ||
+			!browserCommandAvailable(
+				commandId,
+				browser,
+				browser && tabInFront(browser),
+			)
+		)
 			return undefined;
 		return { kind: "browser", workspaceId: workspace.id, command: commandId };
 	}
@@ -563,21 +577,12 @@ export function resolveChord(
 			// Handled by the router before anything is resolved.
 			return undefined;
 
-		case "add_workspace":
-			return { kind: "open-workspace-picker" };
-
-		case "open_tab_picker":
-			return { kind: "open-tab-picker" };
-
 		case "add_agent":
 			// A workspace that says it cannot start an Agent — it is closing, or
 			// unavailable — is not asked to. The chord is a no-op.
 			return workspace?.canCreateAgent
 				? { kind: "open-agent-picker", workspaceId: workspace.id }
 				: undefined;
-
-		case "open_issue_picker":
-			return { kind: "open-issue-picker" };
 
 		case "send_agent_action":
 			return agent
@@ -590,13 +595,13 @@ export function resolveChord(
 		case "mark_agent_unread":
 			// `needs: "agent"` has already answered "is there one".
 			return agent
-				? { kind: "mark-agent-unread", agentId: agent.id }
+				? { kind: "intent", intent: { type: commandId, agentId: agent.id } }
 				: undefined;
 
 		case "close_selection": {
 			// The small thing if you are standing on one, the big thing if you are
 			// not. `close_workspace` is the same second half, under its own key.
-			// A pane of a Workspace's tree is closed above.
+			// What a pane of a Workspace's tree shows is closed above.
 			return agent
 				? { kind: "close-agent", agentId: agent.id }
 				: closeWorkspace(snapshot, workspace);
@@ -605,14 +610,10 @@ export function resolveChord(
 		case "restart_agent":
 			return agent ? { kind: "restart-agent", agentId: agent.id } : undefined;
 
-		case "continue_in_terminal":
-		case "continue_in_gui":
-			// The row menu's rule (`agentContinuation`): the other presentation
-			// of a healthy Agent DevHub follows.
-			return agent !== undefined &&
-				agentContinuation(agent) ===
-					(commandId === "continue_in_terminal" ? "terminal" : "gui")
-				? { kind: "continue-agent", agentId: agent.id }
+		case "open_cli_in_terminal":
+			// The row menu's rule: a CLI whose sessions DevHub can name.
+			return agent !== undefined && isFollowedKind(agent.profile.kind)
+				? { kind: "open-cli-in-terminal", agentId: agent.id }
 				: undefined;
 
 		case "toggle_direct_talk":
@@ -629,8 +630,18 @@ export function resolveChord(
 
 		case "retry_workspace":
 		case "locate_workspace":
-			// The answers of a Workspace that is not available, and only then.
-			if (workspace?.state.kind !== "unavailable") return undefined;
+			// The answers of a Workspace that is not available, and only then;
+			// and the first, of one that could not be opened, or whose machine
+			// does not answer.
+			if (
+				workspace?.state.kind !== "unavailable" &&
+				!(
+					commandId === "retry_workspace" &&
+					(workspace?.state.kind === "failed" ||
+						workspace?.silence !== undefined)
+				)
+			)
+				return undefined;
 			return {
 				kind:
 					commandId === "retry_workspace"
@@ -658,7 +669,14 @@ export function resolveChord(
 				workspace.managed === true
 			)
 				return undefined;
-			return { kind: "manage-workspace", workspaceId: workspace.id };
+			return {
+				kind: "intent",
+				intent: {
+					type: "set_workspace_managed",
+					workspaceId: workspace.id,
+					managed: true,
+				},
+			};
 
 		case "detach_page":
 			return workspace
@@ -695,7 +713,13 @@ export function resolveChord(
 			}
 			if (workspace.container === undefined) return undefined;
 			return commandId === "detach_container"
-				? { kind: "detach-container", workspaceId: workspace.id }
+				? {
+						kind: "intent",
+						intent: {
+							type: "set_workspace_container",
+							workspaceId: workspace.id,
+						},
+					}
 				: { kind: "open-container-terminal", workspaceId: workspace.id };
 
 		case "reopen_closed":
@@ -703,36 +727,10 @@ export function resolveChord(
 			// Main keeps the stack; a snapshot that does not say how long it is
 			// offers the command and main decides, the way history does.
 			if (snapshot.recentlyClosed === 0) return undefined;
-			return commandId === "reopen_closed"
-				? { kind: "reopen-closed" }
-				: { kind: "open-recently-closed" };
-
-		case "refresh_repositories":
-			return { kind: "refresh-repositories" };
-
-		case "focus_sidebar":
-			return { kind: "focus-sidebar" };
+			return { kind: commandId };
 
 		case "toggle_sidebar":
-			return { kind: "toggle-sidebar" };
-
-		case "dismiss_alert":
-			// Whether anything is showing is a fact about a page, not about the
-			// model, so it is not decidable here. The page answers with nothing
-			// when it has nothing to put away.
-			return { kind: "dismiss-alert" };
-
-		case "clear_notification_history":
-			return { kind: "clear-notification-history" };
-
-		case "open_notification_history":
-			return { kind: "open-notification-history" };
-
-		case "open_settings":
-			return { kind: "open-settings" };
-
-		case "open_log":
-			return { kind: "open-log" };
+			return { kind: "intent", intent: { type: commandId } };
 
 		case "open_files_privacy_settings":
 			return { kind: "open-privacy-settings", pane: "files_and_folders" };
@@ -740,47 +738,21 @@ export function resolveChord(
 		case "open_full_disk_access_settings":
 			return { kind: "open-privacy-settings", pane: "full_disk_access" };
 
-		case "preview_color_theme":
-			return { kind: "preview-color-theme" };
-
-		case "open_task_manager":
-			return { kind: "open-task-manager" };
-
-		case "open_token_manager":
-			return { kind: "open-token-manager" };
-
-		case "install_cli":
-			return { kind: "install-cli" };
-
-		case "import_from_browser":
-			return { kind: "import-from-browser" };
-
-		case "save_clipboard_as_secret":
-			return { kind: "save-clipboard-as-secret" };
-
-		case "migrate_secrets":
-			return { kind: "migrate-secrets" };
-
-		case "restart_terminals":
-			return { kind: "restart-terminals" };
 		case "toggle_keep_awake":
-			return { kind: "keep-awake", on: snapshot.keepAwake !== true };
-		case "open_developer_tools":
-			return { kind: "open-developer-tools" };
-		case "open_help":
-			return { kind: "open-help" };
-		case "quit":
-			return { kind: "quit" };
+			return {
+				kind: "intent",
+				intent: { type: "keep_awake", on: snapshot.keepAwake !== true },
+			};
 		case "orchestrator_start":
 			// Before there is one: once it runs, restarting is its own command.
 			return snapshot.orchestratorAgentId === undefined
-				? { kind: "orchestrator-start" }
+				? { kind: commandId }
 				: undefined;
 		case "orchestrator_recheck":
 			// The board's rule: only while an orchestrator runs.
 			return snapshot.orchestratorAgentId === undefined
 				? undefined
-				: { kind: "orchestrator-recheck" };
+				: { kind: commandId };
 		case "delete_task":
 		case "delete_task_and_worktree": {
 			const taskId = taskInView(snapshot);
@@ -792,22 +764,12 @@ export function resolveChord(
 						worktree: commandId === "delete_task_and_worktree",
 					};
 		}
-		case "orchestrator_request":
-			return { kind: "orchestrator-request" };
-		case "orchestrator_memory":
-			return { kind: "orchestrator-memory" };
 		case "orchestrator_full":
 			return { kind: "orchestrator-mode", mode: "full" };
 		case "orchestrator_saving":
 			return { kind: "orchestrator-mode", mode: "saving" };
 		case "orchestrator_off":
 			return { kind: "orchestrator-mode", mode: "off" };
-		case "focus_status_bar":
-			return { kind: "focus-status-bar" };
-		case "resume_picker":
-			return { kind: "resume-picker" };
-		case "orchestrator_mode":
-			return { kind: "orchestrator-mode-pick" };
 		case "orchestrator_restart":
 		case "orchestrator_clean_restart":
 			// The row menu's rule: only while an orchestrator runs.
@@ -816,12 +778,6 @@ export function resolveChord(
 				kind: "orchestrator-restart",
 				clean: commandId === "orchestrator_clean_restart",
 			};
-
-		case "show_chord_help":
-			return { kind: "open-chord-help" };
-
-		case "open_command_line":
-			return { kind: "open-command-line" };
 
 		case "copy_link":
 		case "copy_markdown_link": {
@@ -834,6 +790,15 @@ export function resolveChord(
 						markdown: commandId === "copy_markdown_link",
 					};
 		}
+
+		case "focus_question":
+			return { kind: "focus-question" };
+		case "find_in_page":
+			return { kind: "find-in-page", act: "open" };
+		case "find_in_page_next":
+			return { kind: "find-in-page", act: "next" };
+		case "find_in_page_previous":
+			return { kind: "find-in-page", act: "previous" };
 
 		case "terminal_zoom_in":
 			return { kind: "terminal-zoom", direction: "in" };
@@ -869,17 +834,14 @@ export function resolveChord(
 			if (!workspace) return undefined;
 			return { kind: "browser-take-over", workspaceId: workspace.id };
 
-		case "toggle_terminal_agents":
-			// The current Workspace's switch: each Workspace has its own.
-			if (!workspace) return undefined;
-			return { kind: "toggle-terminal-agents", workspaceId: workspace.id };
-
 		case "browser_access_full_session":
 		case "browser_access_private":
 		case "browser_access_send_files":
 		case "browser_access_receive_files":
 		case "browser_access_fill_logins":
 		case "agent_access_secrets_for_programs":
+		case "agent_access_ssh":
+		case "agent_access_ask_agents":
 			// The selected Agent's own grant: each Agent has its own.
 			// `needs: "agent"` has already answered "is there one".
 			return agent
@@ -892,15 +854,10 @@ export function resolveChord(
 					}
 				: undefined;
 
-		case "terminal_access_off":
-		case "terminal_access_text":
-		case "terminal_access_full":
-			if (!workspace) return undefined;
-			return {
-				kind: "set-terminal-access",
-				workspaceId: workspace.id,
-				access: commandId.slice("terminal_access_".length) as TerminalAccess,
-			};
+		case "agent_access_reset":
+			return agent
+				? { kind: "reset-agent-grants", agentId: agent.id }
+				: undefined;
 
 		case "toggle_markdown_preview":
 			if (!workspace) return undefined;
@@ -918,12 +875,16 @@ export function resolveChord(
 		case "show_terminal":
 		case "show_browser":
 		case "show_editor":
+		case "show_group":
 			if (!workspace) return undefined;
 			return {
 				kind: "show-workspace-page",
 				workspaceId: workspace.id,
 				page: commandId.slice("show_".length) as WorkspacePage,
 			};
+
+		case "group_agent":
+			return agent ? { kind: "group-agent", agentId: agent.id } : undefined;
 
 		case "toggle_scratch":
 			// Both directions, unconditionally: the model holds the memory this
@@ -947,7 +908,8 @@ export function resolveChord(
 			// Back to the Agent you were last in, or the first one if you have
 			// not been in any: its place in the Workspace's tree. Only a
 			// Workspace with no Agents has nowhere to go.
-			const last = workspace.lastAgentId ?? workspace.agents[0]?.id;
+			const last =
+				workspace.lastAgentId ?? listedAgents(workspace.agents)[0]?.id;
 			return last === undefined
 				? undefined
 				: {
@@ -963,15 +925,11 @@ export function resolveChord(
 			if (entries.length < 2) return undefined;
 			// From wherever the selection is, the workspace it belongs to — an
 			// Agent is somewhere in this ring even though it is not a row of it.
-			// The Orchestrator row's Workspace (its helpers' too) is in no ring:
-			// from there it steps as from the row.
 			return step(
 				entries,
 				workspace === undefined
-					? scratchContext(snapshot)
-					: workspace.id === snapshot.orchestratorWorkspaceId
-						? { kind: "orchestrator" }
-						: { kind: "workspace", workspaceId: workspace.id },
+					? snapshot.selection.context
+					: { kind: "workspace", workspaceId: workspace.id },
 				direction,
 			);
 		}
@@ -992,7 +950,7 @@ export function resolveChord(
 			const tabs = everyTab(snapshot);
 			const unread = new Set(
 				everyAgent(snapshot)
-					.filter((one) => one.unread !== undefined)
+					.filter((one) => one.drawn.unread !== undefined)
 					.map((one) => one.id),
 			);
 			return step(
@@ -1028,13 +986,20 @@ export function resolveChord(
 			if (context.kind === "agent") {
 				if (!workspace) return undefined;
 				const order = moveAgent(
-					workspace.agents.map((one) => one.id),
+					listedAgents(workspace.agents).map((one) => one.id),
 					context.agentId,
 					direction,
 				);
 				return order === undefined
 					? undefined
-					: { kind: "reorder-entries", workspaceId: workspace.id, order };
+					: {
+							kind: "intent",
+							intent: {
+								type: "reorder_agents",
+								workspaceId: workspace.id,
+								order,
+							},
+						};
 			}
 			const order = moveWorkspace(
 				sidebarWorkspaces(snapshot).rows,
@@ -1044,7 +1009,7 @@ export function resolveChord(
 			);
 			return order === undefined
 				? undefined
-				: { kind: "reorder-entries", order };
+				: { kind: "intent", intent: { type: "reorder_workspaces", order } };
 		}
 
 		case "next_tab":
@@ -1054,5 +1019,8 @@ export function resolveChord(
 			if (tabs.length < 2) return undefined;
 			return step(tabs, snapshot.selection.context, direction);
 		}
+
+		default:
+			return { kind: commandId };
 	}
 }

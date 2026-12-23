@@ -18,19 +18,23 @@
  * the Orchestrator row, it is closed like any other once its last agent has
  * gone, an open task whose stopped member ran there included (its resume
  * opens the folder again). One whose work is done is the done sweep's
- * (`main/orchestrator/autoClose.ts`), which closes it its own way (its
- * worktree removed) — the very last step differs, the rule does not; this
- * sweep leaves those to it (`AppController.unheldCloser`).
+ * (`main/orchestrator/autoClose.ts`), which closes it its own way (a
+ * worktree made for that work removed) — the very last step differs, the rule does not; this
+ * sweep leaves those to it (`FinishedWork.unheldCloser`).
  *
- * Nothing else holds one: its terminals, its Editor and the buffers it
- * keeps over a restart, its browser tabs (shown or kept), its page host
+ * What of the person's stands in it is waited for: text not saved in its
+ * Editor, or a program running in a terminal they opened
+ * (`FinishedWork.personsStands`). Saved, dropped or ended, it is closed a
+ * minute later.
+ *
+ * Nothing else holds one: its terminals at their prompt or an Agent's, its
+ * Editor and the buffers it keeps over a restart, its browser tabs (shown or kept), its page host
  * and the window's region instances for it, comments and pins decorate a
  * Workspace and go with it. It is closed once it has stayed unheld for
  * `UNHELD_CLOSE_DELAY_MS` (read again then: an agent being started in it
  * keeps it), its folder kept, as a worktree always is unless someone asks
- * for it to be removed; running terminals end with it. Unsaved Editor
- * buffers are not discarded: that close is refused, said, and not tried
- * again while it stays unheld.
+ * for it to be removed. A close refused is said, and not tried again while
+ * it stays unheld.
  *
  * The rule is read off the projection each time it changes
  * (`AppController.projectionChanged`), never at one close path, so every
@@ -40,21 +44,23 @@
  * which only unpins it) reaches it.
  */
 
-import { sidebarWorkspaces } from "../../ipc/appShell.js";
-import { describeFailure } from "../../model/describeFailure.js";
+import type { WorkspaceSnapshot } from "../../model/appModel.js";
+import type { WorkspaceId } from "../../model/ids.js";
+import {
+	sidebarWorkspaces,
+	type SidedAgent,
+	type SidedWorkspace,
+} from "../../model/sidebarOrder.js";
+import { reasonOf } from "../../model/failure.js";
+import { type Reason, reasonIn } from "../../model/refusal.js";
 
 export const UNHELD_CLOSE_DELAY_MS = 60_000;
 
-/** A Workspace as the rule reads it: what the Sidebar draws it by. */
-export interface HeldWorkspace {
-	readonly id: string;
-	readonly label: string;
-	readonly pinned?: boolean | undefined;
-	readonly managed?: boolean | undefined;
-	readonly agents: readonly {
-		readonly managed?: boolean | undefined;
-		readonly direct?: boolean | undefined;
-	}[];
+/** Of a Workspace's snapshot, what the rule reads: what the Sidebar draws it by. */
+export interface HeldWorkspace
+	extends SidedWorkspace,
+		Pick<WorkspaceSnapshot, "label"> {
+	readonly agents: readonly SidedAgent[];
 }
 
 /** The Workspaces nothing holds open now, in the order given. */
@@ -77,16 +83,16 @@ export interface UnheldClosePorts {
 	/** Close it, its folder kept; a refusal says why. */
 	readonly close: (
 		workspace: Pick<HeldWorkspace, "id" | "label">,
-	) => Promise<{ readonly problem?: string }>;
-	/** A line for the log; `failed`: it is said to the person too. */
-	readonly note: (line: string, failed: boolean) => void;
+	) => Promise<{ readonly problem?: Reason }>;
+	/** A line for the log; `failed`: it did not close, and why, said to the person too. */
+	readonly note: (line: string, failed?: Reason) => void;
 	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
 }
 
 export class UnheldCloser {
-	readonly #pending = new Map<string, { cancel(): void }>();
+	readonly #pending = new Map<WorkspaceId, { cancel(): void }>();
 	/** Tried and refused: not tried again while it stays unheld. */
-	readonly #failed = new Set<string>();
+	readonly #failed = new Set<WorkspaceId>();
 
 	constructor(
 		private readonly ports: UnheldClosePorts,
@@ -115,7 +121,7 @@ export class UnheldCloser {
 	}
 
 	/** At the end of the delay: still unheld, closed. */
-	async #closeIfStill(id: string): Promise<void> {
+	async #closeIfStill(id: WorkspaceId): Promise<void> {
 		const workspace = this.ports.unheld().find((one) => one.id === id);
 		if (workspace === undefined) {
 			this.observe();
@@ -123,19 +129,18 @@ export class UnheldCloser {
 		}
 		const closed = await this.ports
 			.close(workspace)
-			.catch((error: unknown): { problem?: string } => ({
-				problem: describeFailure(error),
+			.catch((error: unknown): { problem?: Reason } => ({
+				problem: reasonOf(error),
 			}));
 		if (closed.problem === undefined)
 			this.ports.note(
 				`[workspace.unheld_closed] ${workspace.label}: エージェントがいなくなって ${String(this.delayMs / 1000)} 秒、人のサイドバーにないので閉じた`,
-				false,
 			);
 		else {
 			this.#failed.add(id);
 			this.ports.note(
-				`[workspace.unheld_close_failed] ${workspace.label}: エージェントがいなくなり人のサイドバーにもないが閉じられなかった: ${closed.problem}`,
-				true,
+				`[workspace.unheld_close_failed] ${workspace.label}: エージェントがいなくなり人のサイドバーにもないが閉じられなかった: ${closed.problem.message}`,
+				reasonIn(closed.problem, (why) => `${workspace.label}: ${why}`),
 			);
 		}
 		this.observe();

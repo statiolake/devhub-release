@@ -3,8 +3,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { FakeTree, oneWindow } from "../../testing/tree";
-import { vim } from "../../testing/vim";
+import { FakeTree, oneWindow } from "../../tree.testKit";
+import { vim } from "../../vim.testKit";
 import { terminal } from "./terminal";
 
 describe(":terminal", () => {

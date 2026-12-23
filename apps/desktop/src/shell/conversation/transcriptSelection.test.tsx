@@ -10,15 +10,20 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { isSelectable } from "../selection";
-import { draw, entry, installResizeObserver } from "./surfaceTestKit";
-import { assistant, put, tool, transcriptOf } from "./transcriptFixtures";
+import { draw, entry, installResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+} from "./transcripts.fixture";
 
 beforeAll(installResizeObserver);
 afterEach(cleanup);
 
-const SESSION = transcriptOf([
-  put(assistant("a1", "Some prose.\n\n```ts\nconst answer = 42;\n```")),
-  put(
+const SESSION = foldedTranscript([
+  entryEvent(assistant("a1", "Some prose.\n\n```ts\nconst answer = 42;\n```")),
+  entryEvent(
     tool("task", "Task: look", {
       name: "タスク",
       status: "running",
@@ -31,7 +36,7 @@ const SESSION = transcriptOf([
       },
     }),
   ),
-  put(assistant("inner", "found it", { parent: "task" })),
+  entryEvent(assistant("inner", "found it", { parent: "task" })),
 ]);
 
 describe("selecting text in a GUI Agent", () => {

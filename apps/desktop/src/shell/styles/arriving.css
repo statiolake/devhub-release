@@ -1,0 +1,66 @@
+/* What comes, goes or changes in its place: the keyframes and the boxes
+   `motion.tsx` draws. */
+
+@keyframes mac-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes mac-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* What stays for its leaving (`motion.tsx`, `Lingers`): a box that lays
+   nothing out around a component; while it leaves, what it holds takes no
+   pointer. Its fade is the script's (`useLeave`), so that it can turn round;
+   one gone from a list (`LingeringList`) fades by the rule here. */
+.mac-lingers {
+  display: contents;
+}
+
+.mac-lingers[data-leaving] > * {
+  pointer-events: none;
+}
+
+.mac-lingers[data-leaving="for-good"] > * {
+  animation: mac-leave var(--motion-exit) var(--ease-exit) forwards;
+}
+
+@keyframes mac-leave {
+  to {
+    opacity: 0;
+    translate: 0 calc(var(--motion-rise) / 2);
+  }
+}
+
+/* What arrives in its place (a flag): the one arrival. */
+@keyframes mac-arrive {
+  from {
+    opacity: 0;
+    translate: 0 var(--motion-rise);
+    scale: var(--motion-scale-in);
+  }
+}
+
+/* A count that changes (`motion.tsx`, `Count`): the old number fades out
+   over the new one fading in, in the one box. Tabular figures. */
+.mac-count {
+  position: relative;
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-count-now[data-turned] {
+  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+.mac-count-was {
+  position: absolute;
+  top: 0;
+  right: 0;
+  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+  pointer-events: none;
+}

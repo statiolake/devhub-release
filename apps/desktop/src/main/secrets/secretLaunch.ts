@@ -23,30 +23,39 @@
  * the Agent's id); any other program gets a slot of its own, at random.
  */
 
+import { machineScript } from "../runtime/machineScript.js";
+import { programSaid } from "../../model/programSaid.js";
+import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
 import { randomBytes } from "node:crypto";
 
-import type { ConfiguredAgentProfile } from "../../model/config.js";
+import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
+import { failureText } from "../../model/failure.js";
+import { plaintextSecretsProblem } from "../../model/profileSecrets.js";
 import {
-	plaintextSecretsProblem,
 	type AgentProfile,
-} from "../../model/domain.js";
+	isEnvironmentName,
+} from "../../model/agentProfile.js";
 import { secretRef } from "../../model/secretRef.js";
-import { shellQuote } from "../runtime/quote.js";
+import { shellQuote } from "../../model/shellQuote.js";
 import { privateDirectoryLines } from "../runtime/privateDirectory.js";
-import { machinePrefix, type Runtime } from "../runtime/runtime.js";
+import { type Runtime } from "../runtime/runtime.js";
+import { machinePrefix } from "../../model/machineName.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import type { SecretResolver } from "./resolver.js";
+import {
+	SecretMissing,
+	SecretRefused,
+	type SecretResolver,
+} from "./resolver.js";
 import type { SecretValue } from "./secretValue.js";
+import { Refusal } from "../../model/refusal.js";
+import { failureReason } from "../failureReason.js";
 
 /**
  * Each variable, by the file its value is delivered in on the machine the
  * program runs on (`placeSecret`).
  */
 export type SecretLocations = Readonly<Record<string, string>>;
-
-/** What a shell can export: the names `secretReaderLines` may write. */
-const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 /** How old a delivery file is before a placement sweeps it: no start waits this long. */
 export const SWEEP_MINUTES = 10;
@@ -62,7 +71,7 @@ export const SWEEP_MINUTES = 10;
  */
 export function secretReaderLines(secrets: SecretLocations): string[] {
 	return Object.entries(secrets).flatMap(([name, file]) => {
-		if (!VARIABLE.test(name)) {
+		if (!isEnvironmentName(name)) {
 			throw new Error(
 				`${JSON.stringify(name)} is not a name a shell can export`,
 			);
@@ -86,13 +95,34 @@ export function withSecretReader(
 	secrets: SecretLocations,
 ): readonly string[] {
 	if (Object.keys(secrets).length === 0) return argv;
-	return [
-		"/bin/sh",
-		"-c",
+	return machineScript(
 		[...secretReaderLines(secrets), 'exec "$@"'].join("\n"),
+		argv,
 		"devhub-secrets",
-		...argv,
-	];
+	);
+}
+
+/** A small command on a delivery file: how long it may take, and how much it may say. */
+const briefly = () =>
+	({
+		deadline: OperationDeadline.in(30_000),
+		cancel: new CancellationToken(),
+		limits: {
+			stdoutBytes: 4096,
+			stderrBytes: 4096,
+			overflow: { kind: "truncate" },
+		},
+	}) as const;
+
+/** Take delivery files no start read away now, rather than at the next sweep. */
+export async function dropSecrets(
+	host: Pick<Runtime, "exec">,
+	files: readonly string[],
+): Promise<void> {
+	if (files.length === 0) return;
+	await host
+		.exec({ argv: ["rm", "-f", "--", ...files], ...briefly() })
+		.catch(() => undefined);
 }
 
 /**
@@ -116,16 +146,16 @@ export function withSecretReader(
  * start's that never read it (or a copy an earlier DevHub kept there).
  */
 export async function placeSecret(
-	host: Pick<Runtime, "exec" | "where">,
+	host: Pick<Runtime, "exec" | "names">,
 	file: string,
 	value: SecretValue,
 ): Promise<string> {
-	if (!DELIVERY_FILE.test(file))
+	if (!isDeliveryFile(file))
 		throw new Error(`${JSON.stringify(file)} is not a delivery file's name`);
 	const script = [
 		"set -u",
 		"umask 077",
-		'd="$HOME/.devhub/secrets"',
+		`d="$HOME/${LIVE_DIRECTORY.secrets}"`,
 		...privateDirectoryLines('"$d"'),
 		`find "$d" -type f -mmin +${String(SWEEP_MINUTES)} -exec rm -f {} + 2>/dev/null`,
 		'f="$d/$1"',
@@ -159,35 +189,34 @@ export async function placeSecret(
 	].join("\n");
 	const bytes = Buffer.from(value.reveal("program"), "utf8");
 	const result = await host.exec({
-		argv: [
-			"/bin/sh",
-			"-c",
+		argv: machineScript(
 			script,
+			[file, randomBytes(12).toString("hex")],
 			"devhub-secret",
-			file,
-			randomBytes(12).toString("hex"),
-		],
+		),
 		stdin: Buffer.concat([Buffer.from(`${String(bytes.length)}\n`), bytes]),
-		deadline: OperationDeadline.in(30_000),
-		cancel: new CancellationToken(),
-		limits: {
-			stdoutBytes: 4096,
-			stderrBytes: 4096,
-			overflow: { kind: "truncate" },
-		},
+		...briefly(),
 	});
 	const path = result.stdout.toString("utf8").trim();
 	if (result.code !== 0 || path === "") {
-		const said = result.stderr.toString("utf8").trim();
-		throw new Error(
-			`DevHub はシークレットを渡すファイル ${file} を ${machinePrefix(host.where)}~/.devhub/secrets に置けませんでした${said === "" ? "" : `: ${said}`}`,
+		const said = programSaid(result.stderr.toString("utf8"));
+		const failed = `DevHub はシークレットを渡すファイル ${file} を ${machinePrefix(host.names)}~/${LIVE_DIRECTORY.secrets} に置けませんでした`;
+		throw new Refusal(
+			`${failed}${said === "" ? "" : `: ${said}`}`,
+			`${failed}。`,
 		);
 	}
 	return path;
 }
 
 /** A delivery file's name: `<slot>.<VARIABLE>`, nothing a path could climb out of. */
-const DELIVERY_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*$/u;
+function isDeliveryFile(file: string): boolean {
+	const dot = file.indexOf(".");
+	return (
+		/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(file.slice(0, Math.max(0, dot))) &&
+		isEnvironmentName(file.slice(dot + 1))
+	);
+}
 
 /** A slot for a program's own delivery files: at random. */
 export function freshSlot(): string {
@@ -234,11 +263,23 @@ export function processProfileOf(
  * notice already says (`profile-plaintext:<id>`), so a caller that asks
  * again and again (the usage readers) can tell it from a failure to say.
  */
-export class PlaintextSecretRefused extends Error {
+export class PlaintextSecretRefused extends Refusal {
 	constructor(message: string) {
 		super(message);
 		this.name = "PlaintextSecretRefused";
 	}
+}
+
+/**
+ * A profile's own variables, without its secrets. One that gives a key as
+ * plain text (`plaintextSecretsProblem`) is refused.
+ */
+export function profileEnvironment(
+	profile: ProcessProfile,
+): Record<string, string> {
+	const problem = plaintextSecretsProblem(profile, profile);
+	if (problem !== undefined) throw new PlaintextSecretRefused(problem);
+	return Object.fromEntries(profile.env);
 }
 
 /**
@@ -256,16 +297,14 @@ export class PlaintextSecretRefused extends Error {
  */
 export async function profileProcess(
 	profile: ProcessProfile,
-	machine: () => Pick<Runtime, "exec" | "where">,
+	machine: () => Pick<Runtime, "exec" | "names">,
 	slot: string = freshSlot(),
 	resolver = installed,
 ): Promise<ProfileProcess> {
-	const problem = plaintextSecretsProblem(profile, profile);
-	if (problem !== undefined) throw new PlaintextSecretRefused(problem);
-	const env = Object.fromEntries(profile.env);
+	const env = profileEnvironment(profile);
 	if (profile.secretEnv.size === 0) return { env, secrets: {} };
 	if (resolver === undefined) {
-		throw new Error(
+		throw new Refusal(
 			`${profile.displayName} はシークレットを使いますが、この DevHub にはシークレットを読む仕組みがまだ用意されていないため、始めませんでした。DevHub の起動が終わってから、もう一度試してください。`,
 		);
 	}
@@ -279,11 +318,37 @@ export async function profileProcess(
 				`${profile.displayName} の secret_env.${variable}`,
 			);
 		} catch (failure: unknown) {
-			throw new Error(
-				`DevHub は ${machinePrefix(host.where)}${profile.displayName} を始めませんでした。${failure instanceof Error ? failure.message : String(failure)}`,
-			);
+			const refused = `DevHub は ${machinePrefix(host.names)}${profile.displayName} を始めませんでした。`;
+			const message = `${refused}${failureText(failure)}`;
+			const shown = `${refused}${failureReason(failure, `secret_env.${variable} of ${profile.displayName} was not read`)}`;
+			throw failure instanceof SecretMissing
+				? new SecretMissing(failure.ref, message, shown)
+				: new SecretRefused(message, shown);
 		}
 		secrets[variable] = await placeSecret(host, `${slot}.${variable}`, value);
 	}
 	return { env, secrets };
+}
+
+/**
+ * What a program of `profile`'s runs with where DevHub starts it itself, by no
+ * session's own environment: a CLI asked for its limits or its sessions, a
+ * one-shot run. The machine's launch environment, `under` over it (what the
+ * profile may say otherwise: an Agent's shell), and the profile's own last. An
+ * Agent and a terminal have the machine's from the session they run in.
+ *
+ * `CLAUDE_CODE_SHELL` (`Runtime.claudeShell`) is for a Claude that runs
+ * commands: one only asked something is started without it, and so does not
+ * fail where DevHub's bash is missing.
+ */
+export async function profileRun(
+	profile: ProcessProfile,
+	runtime: Pick<Runtime, "exec" | "names" | "environment">,
+	under: Readonly<Record<string, string>> = {},
+): Promise<ProfileProcess> {
+	const started = await profileProcess(profile, () => runtime);
+	return {
+		env: { ...(await runtime.environment()), ...under, ...started.env },
+		secrets: started.secrets,
+	};
 }

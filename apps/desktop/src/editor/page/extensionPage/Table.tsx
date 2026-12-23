@@ -5,11 +5,11 @@
  * keys work on is marked in the heading while the table has the keys.
  */
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { TableNode } from "../../../../../../packages/extension-api/devhub";
-import { Chevron } from "../fileTree/icons";
+import { Chevron } from "../icons";
 import { sortedRows, type TableState } from "./tableModel";
-import { rowsInSight } from "./rowsInSight";
+import { useRows } from "./useRows";
 import type { ExtensionPage } from "./surface";
 
 export function TableView({
@@ -27,27 +27,11 @@ export function TableView({
   readonly focused: boolean;
 }) {
   const rows = sortedRows(node, table);
-  const body = useRef<HTMLTableSectionElement | null>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
   const at = rows.findIndex((row) => row.id === table.focus);
-  useEffect(() => {
-    if (at < 0) return;
-    body.current
-      ?.querySelector(`[data-index="${String(at)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [at]);
-  useEffect(() => {
-    const element = body.current;
-    if (element === null || !focused) return;
-    const measure = () => {
-      page.setHalfPage(rowsInSight(element) / 2);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [page, focused]);
+  useRows(page, scroller, { at, count: rows.length, keyed: focused });
   return (
-    <div className="devhub-extension-page-tablewrap">
+    <div ref={scroller} className="devhub-extension-page-tablewrap">
       <table className="devhub-extension-page-table" role="grid">
         <thead>
           <tr>
@@ -81,13 +65,15 @@ export function TableView({
             })}
           </tr>
         </thead>
-        <tbody ref={body}>
+        <tbody>
           {rows.map((row, index) => (
             <tr
               key={row.id}
+              className="mac-hit"
               data-index={index}
               data-tone={row.tone}
               aria-selected={row.id === table.focus}
+              data-current={focused && row.id === table.focus ? "" : undefined}
               onClick={() => {
                 page.clickTableRow(region, row.id);
               }}

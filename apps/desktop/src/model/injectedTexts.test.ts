@@ -16,7 +16,7 @@ describe("DevHub's injected texts", () => {
       /^!3「t」はまだマスターに上げていません: w\n/u,
     );
     // Changed words are a new escalation: never `escalation edit`, which a
-    // withdrawn one refuses (#346), nor a reraise, which rewords nothing.
+    // withdrawn one refuses, nor a reraise, which rewords nothing.
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
       /escalation new で新しいエスカレーションとして[^]*--title/u,
     );
@@ -24,7 +24,7 @@ describe("DevHub's injected texts", () => {
     expect(injected("leader_prefix")).toBe("リーダー: ");
   });
 
-  it("says a held card by its state's rules, never of a gate (statiolake/project-items#333)", () => {
+  it("says a held card by its state's rules, never of a gate", () => {
     const locked = injected("card_held_locked", { TASK: "7", STEP: "release" });
     expect(locked).toContain("自分では戻さないでください");
     expect(locked).toContain('--task 7 --step "release"');

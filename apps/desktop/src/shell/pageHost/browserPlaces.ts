@@ -7,7 +7,7 @@
  * `PageSlot`). The document measures; main lays. Its rules:
  *
  * (a) **One message says every page on screen** (`browserPlaces`): its
- *     slot's rectangle and how it is shown, sent once per frame at most,
+ *     slot's rectangle, its card's radius and how it is shown, sent once per frame at most,
  *     and only when any of it changed. A page whose slot is gone, or whose
  *     region is hidden, is not in it: main hides it (or keeps it drawing
  *     where no one sees it, while an Agent works on it).
@@ -19,7 +19,8 @@
  *     and takes the still and sends it (`onBrowserStill`,
  *     `main/browser/tabViews.ts` rule f). Its place in this layer, under
  *     every region, is its cover: a plain surface of the page's canvas
- *     (`--browser-canvas`) at once, the still in it once it is drawn, so
+ *     (`--browser-canvas`) at once, or the page's last still if that was of
+ *     this size, and its own still in it once it is drawn, so
  *     what floats is seen over it either way. Each page has its own cover
  *     and its own still, side by side or alone; a page that moves, or
  *     leaves the screen and comes back, has its still taken again. Heard
@@ -29,31 +30,28 @@
  *     moment later, under the view that came back.
  * (c) **The keys go to a page through main** (`page`, `focusBrowserPage`):
  *     the document cannot focus a view. Which page holds them is main's to
- *     say (`onBrowserPageFocus`, `window/keyboard.ts`).
+ *     say (`onBrowserPageFocus`, `window/keyboard.ts`). A page that has not
+ *     come yet (`data-awaited` on its slot) is not on screen for them: they
+ *     are its as it comes.
  *
  * The layer is the first child of `<body>`, before the document's root, so
  * everything the regions draw paints over a still. A tab's pane leaves its
  * page slot transparent (`data-page-host-page`).
  */
 
+import { failureText } from "../../model/failure";
+import { Listeners } from "../../model/listeners";
+import { placedAt, sameRect, type LayoutRect } from "../../model/geometry";
+import type { ShellBridge } from "../../ipc/contract";
 import type {
   BrowserPlaceWire,
   BrowserPlacesWire,
   BrowserStillWire,
   BrowserTabRef,
   BrowserTargetUrlWire,
-  ShellBridge,
-} from "../../ipc/contract";
+} from "../../ipc/browser";
 import { setStatusHint } from "../statusBar/registry";
 import { floatLayer, floatsShown, watchFloats } from "../window/floats";
-
-/** A page's place: its slot's rectangle, in the document's CSS pixels. */
-export interface Rect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
 
 export interface BrowserPlacesPorts {
   readonly bridge: Pick<
@@ -85,26 +83,23 @@ export interface BrowserPageHandle {
  * notices read to stand beside them rather than over one
  * (`toasts/besidePages.ts`).
  */
-let pagePlaces: readonly Rect[] = [];
-const pagePlacesHeard = new Set<() => void>();
+let pagePlaces: readonly LayoutRect[] = [];
+const pagePlacesHeard = new Listeners<() => void>();
 
 /** The pages' places on screen now (`pagePlaces`). */
-export function pagePlacesNow(): readonly Rect[] {
+export function pagePlacesNow(): readonly LayoutRect[] {
   return pagePlaces;
 }
 
 /** Hear the pages' places move. */
 export function onPagePlaces(listener: () => void): () => void {
-  pagePlacesHeard.add(listener);
-  return () => {
-    pagePlacesHeard.delete(listener);
-  };
+  return pagePlacesHeard.add(listener);
 }
 
-function setPagePlaces(next: readonly Rect[]): void {
+function setPagePlaces(next: readonly LayoutRect[]): void {
   if (JSON.stringify(next) === JSON.stringify(pagePlaces)) return;
   pagePlaces = next;
-  for (const listener of [...pagePlacesHeard]) listener();
+  pagePlacesHeard.tell();
 }
 
 /** How long a page's cover stays under it once it is live again: its view's first frame. */
@@ -129,31 +124,19 @@ export function tabOfHintSource(
   return { workspaceId, tab: Number(tab) };
 }
 
-function sameRect(a: Rect | undefined, b: Rect): boolean {
-  return (
-    a !== undefined &&
-    a.x === b.x &&
-    a.y === b.y &&
-    a.width === b.width &&
-    a.height === b.height
-  );
-}
-
 /** A covered page's place in the layer: a plain surface, its still in it once drawn. */
 interface Cover {
   readonly element: HTMLElement;
-  rect: Rect;
+  rect: LayoutRect;
   /** Its still, once drawn; none while it is the plain surface. */
   still?: HTMLImageElement;
   /** Its leaving, once its page is live again. */
   leaving?: ReturnType<typeof setTimeout>;
 }
 
-function placeAt(element: HTMLElement, rect: Rect): void {
-  element.style.left = `${String(rect.x)}px`;
-  element.style.top = `${String(rect.y)}px`;
-  element.style.width = `${String(rect.width)}px`;
-  element.style.height = `${String(rect.height)}px`;
+/** How far the card a page is in is rounded (`document.css`): the one place that says it. */
+function radiusOf(card: Element): number {
+  return Number.parseFloat(getComputedStyle(card).borderBottomRightRadius) || 0;
 }
 
 export class BrowserPlaces {
@@ -162,8 +145,13 @@ export class BrowserPlaces {
     { readonly workspaceId: string; readonly tab: number; element: HTMLElement }
   >();
   private readonly covers = new Map<string, Cover>();
-  /** How each page on screen was last said to be shown. */
-  private readonly shows = new Map<string, BrowserPlaceWire["show"]>();
+  /** Each page's last still, for its next cover of that size to begin with. */
+  private readonly lastStills = new Map<
+    string,
+    { readonly image: HTMLImageElement; readonly rect: LayoutRect }
+  >();
+  /** The pages with a place on screen, and whether each is live there: come, and not covered. */
+  private readonly live = new Map<string, boolean>();
   private said: string | undefined;
   private frame: number | undefined;
   private readonly resized = new ResizeObserver(() => {
@@ -210,6 +198,7 @@ export class BrowserPlaces {
         "hidden",
         "data-hidden",
         "data-lifted",
+        "data-awaited",
       ],
     });
     const onResize = () => {
@@ -238,7 +227,10 @@ export class BrowserPlaces {
     if (element !== undefined) {
       this.slots.set(id, { workspaceId, tab, element });
       this.resized.observe(element);
-    } else setStatusHint(hintSource(workspaceId, tab), undefined);
+    } else {
+      this.lastStills.delete(id);
+      setStatusHint(hintSource(workspaceId, tab), undefined);
+    }
     this.place();
   }
 
@@ -247,7 +239,7 @@ export class BrowserPlaces {
     const id = key(workspaceId, tab);
     return {
       key: id,
-      shown: () => this.shows.get(id) === "live",
+      shown: () => this.live.get(id) === true,
       focus: () => {
         const page: BrowserTabRef = { workspaceId, tab };
         this.ports.bridge.focusBrowserPage(page);
@@ -285,7 +277,8 @@ export class BrowserPlaces {
       if (slot.element.closest(".region[data-hidden]") !== null) continue;
       const box = slot.element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) continue;
-      const rect: Rect = {
+      const card = slot.element.closest(".region");
+      const rect: LayoutRect = {
         x: Math.round(box.left),
         y: Math.round(box.top),
         width: Math.round(box.width),
@@ -297,14 +290,22 @@ export class BrowserPlaces {
         this.cover(id, rect);
         show = "covered";
       } else this.leave(id, rect);
-      if (show === "live" && this.shows.get(id) !== "live")
+      const live =
+        show === "live" && !slot.element.hasAttribute("data-awaited");
+      if (live && this.live.get(id) !== true)
         cameLive.push({ workspaceId: slot.workspaceId, tab: slot.tab });
-      this.shows.set(id, show);
-      pages.push({ workspaceId: slot.workspaceId, tab: slot.tab, rect, show });
+      this.live.set(id, live);
+      pages.push({
+        workspaceId: slot.workspaceId,
+        tab: slot.tab,
+        rect,
+        radius: card === null ? 0 : radiusOf(card),
+        show,
+      });
     }
-    for (const id of [...this.shows.keys()])
+    for (const id of [...this.live.keys()])
       if (!onScreen.has(id)) {
-        this.shows.delete(id);
+        this.live.delete(id);
         this.drop(id);
       }
     setPagePlaces(pages.map((one) => one.rect));
@@ -319,10 +320,10 @@ export class BrowserPlaces {
 
   /**
    * Rule (b): a covered page's cover at its place, at once. One that moved
-   * is the plain surface again until the still taken for its new place
-   * comes: a still is of one place only.
+   * has its last still until the one taken for its new place comes, and one
+   * of another size is the plain surface again: a still is never scaled.
    */
-  private cover(id: string, rect: Rect): void {
+  private cover(id: string, rect: LayoutRect): void {
     const was = this.covers.get(id);
     if (was !== undefined) {
       if (was.leaving !== undefined) {
@@ -331,16 +332,32 @@ export class BrowserPlaces {
       }
       if (sameRect(was.rect, rect)) return;
       was.rect = rect;
-      placeAt(was.element, rect);
-      was.still?.remove();
-      delete was.still;
+      Object.assign(was.element.style, placedAt(rect));
+      this.beginStill(id, was);
       return;
     }
     const element = document.createElement("div");
     element.className = "browser-still";
-    placeAt(element, rect);
-    this.covers.set(id, { element, rect });
+    Object.assign(element.style, placedAt(rect));
+    const cover: Cover = { element, rect };
+    this.covers.set(id, cover);
+    this.beginStill(id, cover);
     this.layer.append(element);
+  }
+
+  /** What a cover shows until its own still comes: the page's last one, at its size. */
+  private beginStill(id: string, cover: Cover): void {
+    const last = this.lastStills.get(id);
+    cover.still?.remove();
+    delete cover.still;
+    if (
+      last === undefined ||
+      last.rect.width !== cover.rect.width ||
+      last.rect.height !== cover.rect.height
+    )
+      return;
+    cover.still = last.image;
+    cover.element.append(last.image);
   }
 
   /** A page's still came: drawn in its cover, if it is still covered at the place it was taken for. */
@@ -350,7 +367,7 @@ export class BrowserPlaces {
     if (
       cover === undefined ||
       cover.leaving !== undefined ||
-      this.shows.get(id) !== "covered" ||
+      this.live.get(id) !== false ||
       !sameRect(cover.rect, wire.rect)
     )
       return;
@@ -365,18 +382,19 @@ export class BrowserPlaces {
         cover.still?.remove();
         cover.still = image;
         cover.element.append(image);
+        this.lastStills.set(id, { image, rect: wire.rect });
       },
       (error: unknown) => {
         // Said, not hidden: the page stays the plain surface while covered.
         console.error(
-          `[devhub] browser: tab ${String(wire.tab)}'s still could not be drawn (${String(error)}); its place stays a plain surface until the page is live again.`,
+          `[devhub] browser: tab ${String(wire.tab)}'s still could not be drawn (${failureText(error)}); its place stays a plain surface until the page is live again.`,
         );
       },
     );
   }
 
   /** The page is live again: its cover goes once the view is over it, at once if it is elsewhere. */
-  private leave(id: string, rect: Rect): void {
+  private leave(id: string, rect: LayoutRect): void {
     const cover = this.covers.get(id);
     if (cover === undefined) return;
     if (!sameRect(cover.rect, rect)) {

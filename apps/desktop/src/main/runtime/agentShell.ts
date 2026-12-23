@@ -21,10 +21,12 @@
  * the Agent does not start, with a sentence naming the machine and why.
  */
 
+import { type Reason, Refusal } from "../../model/refusal.js";
+
 /** What delivering DevHub's bash came to. */
 export type DeliveredBash =
 	| { readonly kind: "installed"; readonly path: string }
-	| { readonly kind: "failed"; readonly reason: string };
+	| { readonly kind: "failed"; readonly reason: Reason };
 
 /** The environment a Claude Agent runs with for `bash`, DevHub's own. */
 export function claudeShellEnvironment(
@@ -38,21 +40,26 @@ export function claudeShellEnvironment(
  * sentence names the machine and the reason.
  */
 export function deliveredClaudeShell(
-	machine: string,
+	machine: { readonly name: string; readonly shown: string },
 	delivered: DeliveredBash,
 ): Readonly<Record<string, string>> {
 	if (delivered.kind === "installed") {
 		return claudeShellEnvironment(delivered.path);
 	}
-	throw new Error(noShellRefusal(machine, delivered.reason));
+	throw noShellRefusal(machine, delivered.reason);
 }
 
-/** The sentence a Claude Agent that cannot start for want of a shell shows. */
-export function noShellRefusal(machine: string, reason: string): string {
-	return (
-		`Claude Code on ${machine} runs in DevHub's own bash, and DevHub could ` +
-		`not put it there: ${reason}. DevHub does not fall back to a bash or zsh ` +
-		`installed on ${machine}; check that ${machine} can be reached and that ` +
-		`DevHub carries a bash for its architecture, then start the Agent again.`
+/** Why a Claude Agent cannot start for want of a shell. */
+export function noShellRefusal(
+	machine: { readonly name: string; readonly shown: string },
+	reason: Reason,
+): Refusal {
+	const { name } = machine;
+	return new Refusal(
+		`Claude Code on ${name} runs in DevHub's own bash, and DevHub could ` +
+			`not put it there: ${reason.message}. DevHub does not fall back to a bash or zsh ` +
+			`installed on ${name}; check that ${name} can be reached and that ` +
+			`DevHub carries a bash for its architecture, then start the Agent again.`,
+		`Claude Code を動かす DevHub の bash を ${machine.shown} に用意できないため、エージェントを起動できません。${reason.shown}`,
 	);
 }

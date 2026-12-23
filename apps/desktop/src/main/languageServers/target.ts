@@ -14,6 +14,7 @@
  *   `linux_x64` before `linux_x64_musl`, and a musl host gets the first.
  */
 
+import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import {
@@ -22,7 +23,9 @@ import {
 	type HostLibc,
 } from "../runtime/nodeBuild.js";
 import { architectureName } from "../runtime/remoteShellRuntime.js";
-import { machineName, type ToolchainRuntime } from "../runtime/runtime.js";
+import { type ToolchainRuntime } from "../runtime/runtime.js";
+import { machineName } from "../../model/machineName.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** A place, as a package's targets are matched against it. */
 export interface PlaceTarget {
@@ -39,7 +42,7 @@ export interface PlaceTarget {
 }
 
 /** The most specific name of a place: `linux_x64_gnu`, `darwin_arm64`. */
-export function targetName(place: PlaceTarget): string {
+export function placeTargetName(place: PlaceTarget): string {
 	const base = `${place.os}_${place.arch}`;
 	return place.libc === undefined ? base : `${base}_${place.libc}`;
 }
@@ -82,7 +85,7 @@ export function coalesceByTarget<T extends Targeted>(
 }
 
 /** Every target a list of candidates names, for a sentence. */
-export function targetsOf(
+export function candidateTargets(
 	candidates: Targeted | readonly Targeted[],
 ): string[] {
 	const list: readonly Targeted[] = Array.isArray(candidates)
@@ -120,7 +123,7 @@ const PROBE_TIMEOUT_MS = 30_000;
 
 /** What a place is, asked of it: `uname -s`, `uname -m`, then its C library. */
 export async function probeTarget(
-	place: Pick<ToolchainRuntime, "exec" | "where">,
+	place: Pick<ToolchainRuntime, "exec" | "names">,
 ): Promise<PlaceTarget> {
 	const script = [
 		"uname -s",
@@ -130,7 +133,7 @@ export async function probeTarget(
 		"fi",
 	].join("\n");
 	const result = await place.exec({
-		argv: ["/bin/sh", "-c", script],
+		argv: machineScript(script),
 		deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
 		cancel: new CancellationToken(),
 		limits: {
@@ -140,10 +143,8 @@ export async function probeTarget(
 		},
 	});
 	if (result.code !== 0) {
-		const why = result.stderr.toString("utf8").trim();
-		throw new Error(
-			`DevHub は${machineName(place.where) === "" ? "" : ` ${machineName(place.where)} で`}、どのシステムか (uname) を確かめられませんでした: ${why || `exit ${String(result.code)}`}`,
-		);
+		const failed = `DevHub は${machineName(place.names) === "" ? "" : ` ${machineName(place.names)} で`}、どのシステムか (uname) を確かめられませんでした`;
+		throw new Refusal(`${failed}: ${whyFailed(result)}`, `${failed}。`);
 	}
 	return readTarget(result.stdout.toString("utf8"));
 }

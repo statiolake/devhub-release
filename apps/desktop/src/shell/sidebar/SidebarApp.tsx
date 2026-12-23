@@ -14,11 +14,10 @@
  * - **reads**, from the document's Model (`model/documentModel.ts`): the
  *   snapshot (`workspaces` and their agents, `selection`,
  *   `sidebar.{collapsed,width}`, `readiness`), the appearance
- *   (`sidebarDensity`, `titleBar`), the repository status, the agent
+ *   (`titleBar`), the repository status, the agent
  *   profiles, the usage limits, the board, and the command line.
- * - **is pushed**: `themeChanged`, and `menuCommand` — of which it answers `open_workspace_picker` and
- *   `focus_sidebar`. The other commands that used to arrive here belong
- *   to other pages now, or to main.
+ * - **is pushed**: `themeChanged`, and `onFocusSidebar` (`focus_sidebar`: the
+ *   keys on the selected row).
  * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openLink`,
  *   `previewLayout` (the width under the pointer, while a drag lasts),
  *   `focusSurface` (Escape, which is a request to main because what should get
@@ -46,6 +45,7 @@
 import { SidebarProvider } from "./SidebarContext";
 import { useModel } from "../model/documentModel";
 import { Sidebar } from "../components/sidebar/Sidebar";
+import { APPEARANCE } from "../../model/configTables/appearance";
 
 export function SidebarApp() {
   return (
@@ -66,27 +66,26 @@ export function SidebarApp() {
  */
 function Column() {
   const snapshot = useModel(["snapshot"], (model) => model.snapshot);
-  const chrome = useModel(["appearance"], ({ appearance }) => ({
-    density: appearance?.sidebarDensity ?? "compact",
-    titleBar: appearance?.titleBar ?? "shown",
-  }));
+  const titleBar = useModel(
+    ["appearance"],
+    ({ appearance }) =>
+      appearance?.titleBar ?? APPEARANCE.keys.title_bar.default,
+  );
   if (snapshot === undefined) return null;
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two
     // chromes' numbers off; `sidebar-page` because this column is the whole of
     // its region rather than one pane in a row of them.
     //
-    // The two attributes are the same two the shell region carries, and
-    // they say the same things: which chrome is up decides the band this
-    // column keeps clear at its top for the traffic lights, and the density
-    // decides how wide the rail is. Both are also the owner's numbers — see
-    // `windowLayout.ts` — which is what keeps the column the owner sized and
-    // the column this region draws the same column.
+    // `data-title-bar` is the one the shell region carries, and says the same
+    // thing: which chrome is up decides the band this column keeps clear at
+    // its top for the traffic lights, and how wide the rail is. Both are also
+    // the owner's numbers — see `windowLayout.ts` — which is what keeps the
+    // column the owner sized and the column this region draws the same column.
     <div
       className="app-shell sidebar-page"
       data-readiness={snapshot.readiness}
-      data-sidebar-density={chrome.density}
-      data-title-bar={chrome.titleBar}
+      data-title-bar={titleBar}
     >
       <Sidebar snapshot={snapshot} />
     </div>

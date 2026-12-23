@@ -12,6 +12,10 @@
  * picture of the situation.
  */
 
+import { PICTURE_TYPES } from "./pictures.js";
+
+import { baseName } from "./pathNames.js";
+
 export type FigureKindId = "image" | "svg" | "mermaid" | "vega-lite";
 
 export interface FigureKind {
@@ -25,6 +29,12 @@ export interface FigureKind {
    * (`undefined` for a file, whose extension has already matched).
    */
   readonly accepts: (code: string, word: string | undefined) => boolean;
+  /**
+   * Whether it is a visual of an escalation (`escalationVisuals.ts`), as well
+   * as drawn. Mermaid is drawn and is not one: it places the boxes and arrows
+   * itself, so a list put in boxes passes with no thought of what to show.
+   */
+  readonly shows: boolean;
 }
 
 const SVG_ROOT =
@@ -41,33 +51,44 @@ export const FIGURE_KINDS: Readonly<Record<FigureKindId, FigureKind>> = {
   image: {
     id: "image",
     languages: [],
-    extensions: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"],
+    // An SVG is a kind of its own: its code may be in a fence.
+    extensions: Object.keys(PICTURE_TYPES).filter((end) => end !== ".svg"),
     accepts: () => true,
+    shows: true,
   },
   mermaid: {
     id: "mermaid",
     languages: ["mermaid"],
     extensions: [".mmd", ".mermaid"],
     accepts: hasText,
+    shows: false,
   },
   svg: {
     id: "svg",
     languages: ["svg", "xml"],
     extensions: [".svg"],
     accepts: (code) => isWholeSvg(code),
+    shows: true,
   },
   "vega-lite": {
     id: "vega-lite",
     languages: ["vega-lite", "vegalite", "vl"],
     extensions: [".vl.json", ".vega-lite.json"],
     accepts: hasText,
+    shows: true,
   },
 };
 
-/** The fence info words a figure is written under, for the words that name them. */
-export const FIGURE_FENCE_WORDS: readonly string[] = Object.values(
-  FIGURE_KINDS,
-).flatMap((kind) => kind.languages.slice(0, 1));
+/**
+ * The fence info words a figure is written under, for the words that name
+ * them: those of the kinds an escalation's visual may be (`shows`), or of
+ * the kinds that are only drawn.
+ */
+export function figureFenceWords(shows: boolean): readonly string[] {
+  return Object.values(FIGURE_KINDS)
+    .filter((kind) => kind.shows === shows)
+    .flatMap((kind) => kind.languages.slice(0, 1));
+}
 
 /** A fenced block's figure, by its first info word and contents, or `undefined`. */
 export function figureOfFence(
@@ -82,7 +103,7 @@ export function figureOfFence(
 
 /** The figure a picture file is by its name: an image or an SVG, or `undefined`. */
 export function pictureFileKind(path: string): FigureKindId | undefined {
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const name = baseName(path).toLowerCase();
   return (["image", "svg"] as const).find((id) =>
     FIGURE_KINDS[id].extensions.some(
       (extension) => name.endsWith(extension) && name.length > extension.length,

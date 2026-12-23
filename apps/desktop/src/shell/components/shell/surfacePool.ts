@@ -1,14 +1,18 @@
-import type { AgentPresentationWire, AppSnapshot } from "../../../ipc/appShell";
+import { agentSurfaceKey } from "../../../ipc/terminal";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
+import type { AgentPresentation } from "../../../model/agentProfile";
+import { beingClosed } from "../../../model/close";
+import type { WorkspaceId } from "../../../model/ids";
 
 /** One mounted Agent pane: what the pool needs to keep it, and its label. */
 export interface PooledSurface {
   readonly key: string;
   readonly agentId: string;
   /** The Workspace the Agent is in. */
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly label: string;
   /** Which surface the pane is: a terminal, or a conversation. Fixed at launch. */
-  readonly presentation: AgentPresentationWire;
+  readonly presentation: AgentPresentation;
 }
 
 /**
@@ -28,19 +32,20 @@ export interface PooledSurface {
  * pane is the only Surface this pool keeps.
  */
 export function runningAgentSurfaces(
-  snapshot: AppSnapshot,
+  snapshot: AppSnapshotWire,
 ): ReadonlyMap<string, PooledSurface> {
   const surfaces = new Map<string, PooledSurface>();
   for (const workspace of snapshot.workspaces) {
-    if (workspace.state.kind !== "available") continue;
+    // One that is not open has its Agents' panes: each waits there for it.
+    if (workspace.state.kind === "unavailable") continue;
     for (const agent of workspace.agents) {
-      if (agent.controlState.kind !== "running") continue;
-      const key = `agent:${agent.id}`;
+      if (beingClosed(agent)) continue;
+      const key = agentSurfaceKey(agent.id);
       surfaces.set(key, {
         key,
         agentId: agent.id,
         workspaceId: workspace.id,
-        label: agent.displayName,
+        label: agent.name,
         presentation: agent.presentation,
       });
     }

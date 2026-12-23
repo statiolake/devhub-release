@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { splitLink, TELL_USAGE } from "./command.js";
+import { splitLink } from "../../../model/tellArguments.js";
+import { TELL_USAGE } from "./command.js";
 import {
 	expandWorkspacePath,
 	tellFromWords,
@@ -120,6 +121,29 @@ describe("devhub --tell's words, as the app reads them", () => {
 		});
 	});
 
+	it("asks for what is piped in for a terminal's text that is '-', wherever its flags stand", () => {
+		for (const words of [
+			["type", "self", "-"],
+			["paste", "self", "-"],
+			["--workspace", "w", "type", "self", "-"],
+		])
+			expect(tellFromWords(["term", ...words], "/", "/h", undefined)).toEqual({
+				kind: "needs-stdin",
+			});
+		for (const words of [
+			["type", "self", "--", "-"],
+			["paste", "self", "--", "-"],
+			["keys", "self", "--", "-"],
+			["type", "self", "[ -f x ] && echo y"],
+			["type", "self", "a", "-"],
+			["run", "--", "cat", "-"],
+		])
+			expect(command(["term", ...words]).command).toMatchObject({
+				verb: "term",
+				words,
+			});
+	});
+
 	it("makes a workspace spelled as a relative path absolute, and nothing else", () => {
 		expect(expandWorkspacePath(".", "/srv/app", "/home/d")).toBe("/srv/app");
 		expect(expandWorkspacePath("../lib", "/srv/app", "/home/d")).toBe(
@@ -153,15 +177,17 @@ describe("devhub --tell's words, as the app reads them", () => {
 		).toMatchObject({
 			kind: "tell",
 			command: {
-				verb: "browser",
-				words: ["run", "--timeout", "9000", "/srv/app/flows/sign-in.js"],
-				files: { "/srv/app/flows/sign-in.js": "cmV0dXJu" },
+				verb: "browser-run",
+				filename: "/srv/app/flows/sign-in.js",
+				source: "return",
+				timeoutMs: 9000,
+				cwd: "/srv/app",
 			},
 		});
 		// From stdin: no file to ask for.
 		expect(
 			tellFromWords(["browser", "run", "-"], "/srv", "/home/d", "return 1;"),
-		).toMatchObject({ kind: "tell", command: { stdin: "return 1;" } });
+		).toMatchObject({ kind: "tell", command: { source: "return 1;" } });
 	});
 
 	it("asks for the files --attach names, made absolute where it was typed, then carries their bytes", () => {
@@ -271,7 +297,7 @@ describe("agent resume text from stdin", () => {
 	});
 });
 
-describe("every text a '-' can stand for reads what is piped in (#185)", () => {
+describe("every text a '-' can stand for reads what is piped in", () => {
 	// One case per verb and text flag: the words, and where the text lands.
 	const cases: readonly (readonly [readonly string[], string])[] = [
 		[
@@ -318,7 +344,7 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 			);
 			expect(told.kind).toBe("invalid");
 			expect((told as { message: string }).message).toMatch(
-				/--body -.*nothing was piped in/u,
+				/--body -.*何も渡されていません/u,
 			);
 		}
 	});
@@ -358,28 +384,5 @@ describe("secrets exec's words, as the app reads them", () => {
 			argv: ["curl", "-H", "@-", "-"],
 			cwd: "/work/app",
 		});
-	});
-});
-
-describe("secrets askpass's stdin", () => {
-	it("is DevHub's own ssh's token, and nobody else's is read", () => {
-		expect(
-			withStdinText(
-				{ verb: "secrets-askpass", prompt: "p", own: true, host: "build" },
-				"token-for-tests\n",
-			),
-		).toEqual({
-			verb: "secrets-askpass",
-			prompt: "p",
-			own: true,
-			host: "build",
-			token: "token-for-tests",
-		});
-		expect(
-			withStdinText(
-				{ verb: "secrets-askpass", prompt: "p", own: false },
-				"ignored",
-			),
-		).toEqual({ verb: "secrets-askpass", prompt: "p", own: false });
 	});
 });

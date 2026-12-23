@@ -11,6 +11,7 @@ import {
 	toolchainTargetFor,
 	type PortPair,
 } from "./toolchainRun.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 /** Entangled in-memory ports, as `MessageChannelMain` makes them. */
 class MemoryPort extends EventEmitter implements LinkPort {
@@ -143,11 +144,11 @@ describe("devhub toolchain, app side", () => {
 
 describe("which toolchain, and where", () => {
 	const machine = new LocalRuntime();
-	const container = {
+	const container = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 		paths: pathMapFromMounts([
 			{ type: "bind", source: "/home/u/app", destination: "/workspace" },
 		]),
-	} as unknown as ToolchainRuntime;
+	});
 
 	it("is the machine's own directory without a container", async () => {
 		const target = await toolchainTargetFor(
@@ -177,11 +178,11 @@ describe("which toolchain, and where", () => {
 	});
 
 	it("refuses a directory the container cannot see", async () => {
-		const hidden = {
+		const hidden = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			paths: pathMapFromMounts([
 				{ type: "bind", source: "/home/u/app/src", destination: "/src" },
 			]),
-		} as unknown as ToolchainRuntime;
+		});
 		await expect(
 			toolchainTargetFor("/home/u/app/docs", ["/home/u/app"], () =>
 				Promise.resolve(hidden),

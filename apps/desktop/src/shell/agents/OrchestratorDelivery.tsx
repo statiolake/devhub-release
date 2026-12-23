@@ -6,32 +6,37 @@
  * (`OrchestratorGitHub.tsx`).
  */
 
-import type {
-  OrchestratorBoardWire,
-  OrchestratorModeWire,
-} from "../../ipc/contract";
-import { clockTime } from "./OrchestratorGitHub";
-import { MODES } from "../../model/orchestratorModes";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
+import { clockTime } from "../../model/clockTime";
+import {
+  ORCHESTRATOR_MODES,
+  modeWords,
+  type OrchestratorMode,
+} from "../../model/orchestratorModes";
 import type { StatusItem } from "../statusBar/registry";
 import { runCommandLine } from "../window/runCommandLine";
-import { usageWindowWords } from "../components/sidebar/usageRow";
+import type { UsageLimitsWire } from "../../ipc/usageLimits";
+import { planWindowWords } from "../../model/usageClis";
 
-/** Why saving is on, when the usage readout turned it on: one quiet line. */
+/**
+ * Why saving is on, when the usage readout turned it on: one quiet line. How
+ * full the window is now is the plan's limits' to say; while they do not say
+ * it (they have not arrived yet), the line is without it.
+ */
 export function autoSavingWords(
   auto: OrchestratorBoardWire["autoSaving"],
+  limits: UsageLimitsWire,
 ): string | undefined {
   if (auto === undefined) return undefined;
-  const cli =
-    auto.cli === "claude"
-      ? "Claude"
-      : auto.cli === "codex"
-        ? "Codex"
-        : auto.cli;
   const resets =
     auto.resetsAt === undefined
       ? "枠のリセット時"
-      : `${clockTime(auto.resetsAt)} のリセット時`;
-  return `自動で Saving: ${cli} の ${usageWindowWords(auto.window)} が ${String(Math.round(auto.usedPercent))}%（${String(auto.threshold)}% 以上）。${resets}に Full に戻る。`;
+      : `${clockTime(auto.resetsAt, Date.now())} のリセット時`;
+  const used = limits.clis
+    .find((one) => one.cli === auto.cli)
+    ?.windows?.find((one) => one.window === auto.window)?.usedPercent;
+  const threshold = `${String(auto.threshold)}% 以上`;
+  return `自動で Saving: ${planWindowWords(auto)}が ${used === undefined ? threshold : `${String(Math.round(used))}%（${threshold}）`}。${resets}に Full に戻る。`;
 }
 
 /**
@@ -45,11 +50,11 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   return {
     ...(auto?.at === undefined
       ? {}
-      : { note: `${clockTime(auto.at)} に自動で Off` }),
+      : { note: `${clockTime(auto.at, Date.now())} に自動で Off` }),
     ...(auto?.nextAt === undefined
       ? {}
       : {
-          next: `${clockTime(auto.nextAt)} に自動で Off（auto_off）。以降は夜間の毎正時。`,
+          next: `${clockTime(auto.nextAt, Date.now())} に自動で Off。以降は夜間の毎正時。`,
         }),
   };
 }
@@ -60,10 +65,13 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
  * choices). Why the mode is as it is (the usage readout, the nightly
  * switch) is the set's tooltip.
  */
-export function useModeStatus(board: OrchestratorBoardWire): StatusItem {
-  const current: OrchestratorModeWire = board.mode ?? "off";
-  const mode = MODES.find((one) => one.mode === current) ?? MODES[0]!;
-  const auto = autoSavingWords(board.autoSaving);
+export function useModeStatus(
+  board: OrchestratorBoardWire,
+  limits: UsageLimitsWire,
+): StatusItem {
+  const current: OrchestratorMode = board.mode ?? "off";
+  const mode = modeWords(current);
+  const auto = autoSavingWords(board.autoSaving, limits);
   const night = autoOffWords(board.autoOff);
   const why = [auto, night.note, night.next].filter(
     (one): one is string => one !== undefined,
@@ -77,7 +85,7 @@ export function useModeStatus(board: OrchestratorBoardWire): StatusItem {
       ...why,
     ].join(" "),
     choices: {
-      options: MODES.map((one) => ({
+      options: ORCHESTRATOR_MODES.map((one) => ({
         id: one.mode,
         label:
           one.mode === current && auto !== undefined
@@ -87,7 +95,7 @@ export function useModeStatus(board: OrchestratorBoardWire): StatusItem {
       })),
       chosen: current,
       choose: (id) => {
-        const chosen = MODES.find((one) => one.mode === id);
+        const chosen = ORCHESTRATOR_MODES.find((one) => one.mode === id);
         // Its command (`orchestrator_full` …), as the line runs it.
         if (chosen !== undefined) runCommandLine(`orchestrator_${chosen.mode}`);
       },

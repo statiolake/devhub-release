@@ -11,7 +11,10 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { FloatHost } from "../components/shell/floatHost";
+import { Waits } from "../window/byItself";
 import { useInitialFocus } from "./initialFocus";
 
 /** A sheet whose field arrives with the text it is for, a tick after the sheet. */
@@ -52,6 +55,25 @@ describe("the field a sheet opens on", () => {
     expect(field.selectionStart).toBe("hello".length);
   });
 
+  it("is the sheet's home, and is prepared though the placement put the focus there first", () => {
+    /** The placement, which runs between the sheet's layout and its effects. */
+    function Placed() {
+      useLayoutEffect(() => {
+        document.querySelector<HTMLElement>("[data-focus-home]")?.focus();
+      });
+      return null;
+    }
+    render(
+      <>
+        <LateField ready={true} />
+        <Placed />
+      </>,
+    );
+    const field = screen.getByLabelText("message") as HTMLTextAreaElement;
+    expect(field).toHaveFocus();
+    expect(field.selectionStart).toBe("hello".length);
+  });
+
   it("does not chase the focus a person moved inside the sheet", () => {
     render(<TwoFields />);
     const button = screen.getByRole("button");
@@ -86,5 +108,43 @@ describe("the field a sheet opens on", () => {
     fireEvent.focus(window);
 
     expect(document.activeElement).not.toBe(field);
+  });
+});
+
+describe("the field of a sheet that came up by itself", () => {
+  function Sheet({ waits }: { readonly waits: boolean }) {
+    const [host, setHost] = useState<HTMLElement | null>(null);
+    return (
+      <>
+        <input aria-label="composer" />
+        <div ref={setHost}>
+          {host === null ? null : (
+            <FloatHost.Provider value={host}>
+              <Waits.Provider value={waits}>
+                <TwoFields />
+              </Waits.Provider>
+            </FloatHost.Provider>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  it("takes the focus from nothing while it waits, and has it as the wait ends", () => {
+    const { rerender } = render(<Sheet waits />);
+    const composer = screen.getByLabelText("composer");
+    composer.focus();
+    rerender(<Sheet waits />);
+    fireEvent(window, new Event("focus"));
+    expect(composer).toHaveFocus();
+    rerender(<Sheet waits={false} />);
+    expect(screen.getByLabelText("first")).toHaveFocus();
+  });
+
+  it("leaves it on what the person pressed of the sheet meanwhile", () => {
+    const { rerender } = render(<Sheet waits />);
+    screen.getByRole("button").focus();
+    rerender(<Sheet waits={false} />);
+    expect(screen.getByRole("button")).toHaveFocus();
   });
 });

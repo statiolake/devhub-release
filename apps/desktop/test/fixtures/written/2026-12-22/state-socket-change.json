@@ -1,0 +1,120 @@
+{
+  "schema_version": 16,
+  "workspaces": [
+    {
+      "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+      "selected_path": "/dev/a",
+      "canonical_path": "/dev/a",
+      "location": {
+        "kind": "local"
+      },
+      "last_agent_id": "550e8400-e29b-41d4-a716-4466554400a0",
+      "pinned": false,
+      "terminal_layout": {
+        "tabs": [
+          {
+            "root": {
+              "id": "rrwobe1qj",
+              "of": "agent",
+              "page": "550e8400-e29b-41d4-a716-4466554400a0",
+              "kind": "pane"
+            },
+            "focused": "rrwobe1qj"
+          }
+        ],
+        "active": 0
+      },
+      "lifecycle": {
+        "kind": "available"
+      },
+      "agents": [
+        {
+          "agent_id": "550e8400-e29b-41d4-a716-4466554400a0",
+          "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+          "profile_id": "codex",
+          "profile_kind": "codex",
+          "profile_display_name": "Codex",
+          "profile_command": "codex",
+          "profile_args": [],
+          "profile_env": {},
+          "ordinal": 1,
+          "temporary_name": "Codex",
+          "status": "unknown",
+          "runtime_health": "starting",
+          "control_state": {
+            "kind": "running"
+          }
+        }
+      ]
+    },
+    {
+      "workspace_id": "550e8400-e29b-41d4-a716-446655440001",
+      "selected_path": "/dev/b",
+      "canonical_path": "/dev/b",
+      "location": {
+        "kind": "local"
+      },
+      "pinned": false,
+      "lifecycle": {
+        "kind": "available"
+      },
+      "agents": []
+    }
+  ],
+  "session_machines": [],
+  "recently_closed": [],
+  "session_names": [],
+  "agent_aliases": [],
+  "removed_worktrees": [],
+  "navigation": {
+    "context": {
+      "kind": "agent",
+      "agent_id": "550e8400-e29b-41d4-a716-4466554400a0"
+    }
+  },
+  "sidebar": {
+    "width": 248,
+    "collapsed": false,
+    "order": []
+  },
+  "split": {},
+  "terminal": {
+    "zoom_percent": 100
+  },
+  "smart_buttons": {},
+  "tmux": {
+    "effective_socket_name": "devhub",
+    "transition": {
+      "kind": "cleaning_old",
+      "old_socket_name": "devhub",
+      "requested_socket_name": "devhub-next",
+      "target_preflight": "target_absent",
+      "required": [
+        {
+          "kind": "workspace",
+          "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+          "session_name": "ws-0123456789abcdef0123"
+        },
+        {
+          "kind": "workspace",
+          "workspace_id": "550e8400-e29b-41d4-a716-446655440001",
+          "session_name": "ws-fedcba9876543210fedc"
+        }
+      ],
+      "sessions": [
+        {
+          "session": {
+            "kind": "workspace",
+            "workspace_id": "550e8400-e29b-41d4-a716-446655440000",
+            "session_name": "ws-0123456789abcdef0123"
+          },
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "shutdown": {
+    "clean": true,
+    "launch_generation": 0
+  }
+}

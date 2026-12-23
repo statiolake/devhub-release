@@ -19,7 +19,7 @@ public repository. An older build stays downloadable from its own release.
 
 The build is signed ad-hoc, not by a registered developer, and it is not
 notarised, so the browser's quarantine flag has to come off before macOS will
-open it. Take it off the *archive*, before unpacking:
+open it. Take it off the _archive_, before unpacking:
 
 1. Download the zip, and clear the flag on the zip file:
 
@@ -59,15 +59,19 @@ The packaging script assembles the same bundle from a built tree, and is the
 only supported way to reproduce a release locally:
 
 ```sh
-scripts/provision-vscode.sh          # the VS Code submodule: deps, patches, compile
-pnpm install --frozen-lockfile
-pnpm run build                       # apps/desktop and the bridge extension
-scripts/package-nightly.py --out-dir dist --zip
+pnpm run build                       # scripts/build-app.sh: install, build, package
 ```
 
-The result is `dist/DevHub.app` and, with `--zip`, the archive beside it. The
-script neither signs with a real identity, notarises, nor publishes anything;
-it only fetches what VS Code's own extension build fetches.
+`scripts/build-app.sh` runs `pnpm install --frozen-lockfile`, `pnpm run
+build:packages` (DevHub, with the tools it builds itself: tmux, bash and
+OpenSSH, `docs/bundled-binaries.md`) and `scripts/package-nightly.py --zip`,
+and refuses, with a message, anything but macOS on Apple Silicon and a
+machine without the Xcode command line tools, python3 or pnpm. The `devhub`
+command's build needs Go on PATH, and the speech recogniser's cmake. The
+result is `dist/DevHub.app` and the archive beside it. The
+script neither signs with a real identity, notarises, nor publishes
+anything; it fetches only the pinned sources and releases the build names
+(`docs/bundled-binaries.md`).
 
 `scripts/package-icon.sh` regenerates `distribution/DevHub.icns` from
 `assets/icon-master.svg` and `assets/icon-master-small.svg` — the second is the
@@ -78,8 +82,13 @@ imagemagick`) alongside macOS's own `qlmanage` and `iconutil`.
 
 ## What is inside
 
-`DevHub.app/Contents/Resources/app` holds DevHub's own main process and App
-Shell, and `node_modules/code-oss-dev` holds the pinned VS Code submodule: its
-compiled `out/`, its production dependencies, and the built-in extension set,
-with DevHub's bridge extension among them. The licences of everything
-redistributed are in `DevHub.app/Contents/Resources/licenses`.
+`DevHub.app/Contents/Resources/app` holds DevHub's main process and App
+Shell (`out/`, `dist/`), the npm packages they load (`node_modules/`, the
+Claude Agent SDK and its Claude Code among them), and the tools DevHub
+carries (`out/bash`, `out/rg`, `out/tmux`, `out/openssh`, `out/cli`, and
+`out/host-tools` for SSH hosts); `Resources/whisper` holds the speech
+recogniser's programs. `docs/bundled-binaries.md` lists each one. The
+licences of everything redistributed are in
+`DevHub.app/Contents/Resources/licenses`, named by its
+`THIRD-PARTY-NOTICES.txt`; each nightly release also carries the source of
+every tool DevHub builds (`DevHub-third-party-sources.tar`).

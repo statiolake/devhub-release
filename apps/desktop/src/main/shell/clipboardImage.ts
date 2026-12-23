@@ -12,6 +12,7 @@
  */
 
 import { electron } from "../electron.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** The eight bytes every PNG starts with. */
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -20,12 +21,12 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export const MAX_CLIPBOARD_PNG_BYTES = 64 * 1024 * 1024;
 
 /** `value` as PNG bytes, or a thrown reason it is not one. */
-export function clipboardPng(value: unknown): Buffer {
-	if (!(value instanceof Uint8Array)) {
-		throw new Error("The image to copy is not a sequence of bytes.");
-	}
+export function clipboardPng(value: Uint8Array): Buffer {
 	if (value.byteLength > MAX_CLIPBOARD_PNG_BYTES) {
-		throw new Error("The image to copy is too large.");
+		throw new Refusal(
+			"The image to copy is too large.",
+			"画像が大きすぎるため、コピーできません。",
+		);
 	}
 	if (
 		value.byteLength < PNG_SIGNATURE.length ||
@@ -37,10 +38,13 @@ export function clipboardPng(value: unknown): Buffer {
 }
 
 /** Write the PNG `value` to the clipboard as an image, or reject why not. */
-export async function writeClipboardImage(value: unknown): Promise<void> {
+export async function writeClipboardImage(value: Uint8Array): Promise<void> {
 	const png = clipboardPng(value);
 	if (electron.nativeImage.createFromBuffer(png).isEmpty()) {
-		throw new Error("The image to copy could not be read.");
+		throw new Refusal(
+			"The image to copy could not be read.",
+			"コピーする画像を読めませんでした。",
+		);
 	}
 	await electron.clipboard.write([
 		new electron.ClipboardItem({

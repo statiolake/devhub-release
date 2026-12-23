@@ -7,7 +7,13 @@
  * Chromium reports — not the physical key — is what a chord is matched by.
  */
 
+import { agentProfileId } from "../../model/ids.js";
+import { workspaceRoot } from "../../model/location.js";
+import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { browserWith } from "../../model/browserChrome.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import { parseKeys } from "../../model/vimKeys.js";
 
 vi.mock("../electron.js", () => ({
 	electron: {
@@ -22,7 +28,11 @@ const {
 	isPointerInteraction,
 	resetChordRouterForTests,
 	runBinding,
+	runCommand,
+	runNamedCommand,
+	setKeymap,
 } = await import("./keyboard.js");
+const { MainKeymap } = await import("../../model/keybindings.js");
 const { SHELL_ORIGIN } = await import("./shellPageProtocol.js");
 const { hostPlatform } = await import("../../model/keyNotation.js");
 type KeySurface = import("./keySurface.js").KeySurface;
@@ -49,7 +59,7 @@ function input(
 		location: 0,
 		modifiers: [],
 		...overrides,
-	} as unknown as Electron.Input;
+	};
 }
 
 const PREFIX = input("KeyQ", "q", { meta: true });
@@ -57,62 +67,74 @@ const PREFIX = input("KeyQ", "q", { meta: true });
 const PAGE: KeySurface = { url: "https://example.com/" };
 const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
-const SNAPSHOT = {
+const SNAPSHOT: AppSnapshotWire = {
 	schemaVersion: 1,
 	revision: 1,
 	readiness: "ready",
-	editorHost: { status: "ready" },
-	layout: { kind: "editor", editorKey: "workspace-editor:s-0" },
+	showing: "s-0",
 	// On Scratch — today's daily folder, a workspace with nothing in it.
 	selection: {
-		context: { kind: "workspace", workspaceId: "s-0" },
+		context: { kind: "workspace", workspaceId: aWorkspaceId("s-0") },
 	},
-	scratchWorkspaceId: "s-0",
-	sidebar: { width: 248 },
+	scratchWorkspaceId: aWorkspaceId("s-0"),
+	sidebar: { width: 248, collapsed: false },
 	smartButtons: {},
 	// One workspace with one Agent, unread, so that every cycle — including the
 	// one narrowed to unread Agents — has somewhere to go and a chord that was
 	// recognised is visibly distinct from one that was not.
 	workspaces: [
 		{
-			id: "s-0",
+			id: aWorkspaceId("s-0"),
 			label: "Scratch",
-			root: "/workspaces/junk/20260923",
-			selectedPath: "/workspaces/junk/20260923",
+			location: { kind: "local" },
+			root: workspaceRoot("/workspaces/junk/20260923"),
+			displayRoot: "/workspaces/junk/20260923",
+			key: "/workspaces/junk/20260923",
+			groupKey: "/workspaces/junk/20260923",
 			state: { kind: "available" },
+			close: { kind: "idle" },
 			canCreateAgent: true,
 			agents: [],
 		},
 		{
-			id: "w-1",
+			id: aWorkspaceId("w-1"),
 			label: "widget",
-			root: "/workspaces/widget",
-			selectedPath: "/workspaces/widget",
+			location: { kind: "local" },
+			root: workspaceRoot("/workspaces/widget"),
+			displayRoot: "/workspaces/widget",
+			key: "/workspaces/widget",
+			groupKey: "/workspaces/widget",
 			state: { kind: "available" },
+			close: { kind: "idle" },
 			pinned: true,
 			canCreateAgent: true,
 			agents: [
 				{
-					id: "a-1",
-					workspaceId: "w-1",
-					displayName: "Claude",
+					id: anAgentId("a-1"),
+					workspaceId: aWorkspaceId("w-1"),
+					name: "Claude",
 					ordinal: 1,
-					profileId: "claude",
-					status: "idle",
-					runtimeHealth: "healthy",
-					controlState: { kind: "running" },
-					unread: "idle",
-					activity: undefined,
-					injection: {
-						queued: 0,
-						waitingFor: "nothing_queued",
-						lastResult: undefined,
+					profile: {
+						id: agentProfileId("claude"),
+						kind: "claude",
+						chosenModel: undefined,
 					},
+					presentation: "gui",
+					automaticActions: [],
+					drawn: { status: "idle", unread: "idle" },
+					close: { kind: "idle" },
+					named: false,
+					meta: {},
+					managed: false,
+					failure: undefined,
+					draftEnds: undefined,
+					launch: undefined,
+					activity: undefined,
 				},
 			],
 		},
 	],
-} as unknown as ReturnType<ChordHost["snapshot"]>;
+};
 
 function host(zoomActs = true) {
 	const calls: string[] = [];
@@ -123,102 +145,45 @@ function host(zoomActs = true) {
 		(...args: unknown[]) => {
 			calls.push([name, ...args.map(String)].join(" "));
 		};
-	const chordHost: ChordHost = {
+	const own: Partial<ChordHost> = {
 		snapshot: () => SNAPSHOT,
-		runExtensionCommand: record("runExtensionCommand"),
-		reportKeyFailure: record("reportKeyFailure"),
-		selectContext: record("selectContext"),
-		setOrchestratorMode: record("setOrchestratorMode"),
-		focusStatusBar: vi.fn(),
-		resumePicker: vi.fn(),
-		pickOrchestratorMode: record("setOrchestratorMode"),
-		restartOrchestrator: record("restartOrchestrator"),
-		openOrchestratorRequest: record("openOrchestratorRequest"),
-		openOrchestratorMemory: record("openOrchestratorMemory"),
 		interacted: (surface) => {
 			interactions.push(surface);
 		},
 		surfaceOf: () => PAGE,
 		held: () => false,
-		manageWorkspace: record("manageWorkspace"),
-		manageAgent: record("manageAgent"),
 		runPaneCommand: record("runPaneCommand"),
-		renameTab: record("renameTab"),
-		showWorkspacePage: record("showWorkspacePage"),
+		questionStandsBefore: () => false,
+		nothingToDo: record("nothingToDo"),
 		showPage: record("showPage"),
-		browserTakeOver: record("browserTakeOver"),
-		toggleAgentGrant: record("toggleAgentGrant"),
-		toggleTerminalAgents: record("toggleTerminalAgents"),
-		setTerminalAccess: record("setTerminalAccess"),
+		runExtensionCommand: record("runExtensionCommand"),
+		reportFailure: record("reportFailure"),
 		browserCommand: (workspaceId, command) => {
 			calls.push(`browserCommand ${workspaceId} ${command}`);
 			return zoomActs;
 		},
-		toggleMarkdownPreview: record("toggleMarkdownPreview"),
-		openEditorFileInBrowser: record("openEditorFileInBrowser"),
-		focusSidebar: record("focusSidebar"),
-		toggleSidebar: record("toggleSidebar"),
-		togglePlace: record("togglePlace"),
-		openWorkspacePicker: record("openWorkspacePicker"),
-		openTabPicker: record("openTabPicker"),
-		openAgentPicker: record("openAgentPicker"),
-		openIssuePicker: record("openIssuePicker"),
-		openAgentActions: record("openAgentActions"),
-		renameAgent: record("renameAgent"),
-		markAgentUnread: record("markAgentUnread"),
-		dismissAlert: record("dismissAlert"),
-		openNotificationHistory: record("openNotificationHistory"),
+		focusQuestion: () => false,
+		findInPage: (act) => {
+			calls.push(`findInPage ${act}`);
+			return zoomActs;
+		},
 		terminalZoom: (direction) => {
 			calls.push(`terminalZoom ${direction}`);
 			return zoomActs;
 		},
-		navigateHistory: (direction) => {
-			calls.push(`navigateHistory ${direction}`);
-			return zoomActs;
+		orchestrator_start: () => {
+			calls.push("orchestrator_start");
+			return Promise.reject(new Error("no folder"));
 		},
-		closeAgent: record("closeAgent"),
-		restartAgent: record("restartAgent"),
-		closeWorkspace: record("closeWorkspace"),
-		reopenClosed: record("reopenClosed"),
-		openRecentlyClosed: record("openRecentlyClosed"),
-		attachContainer: record("attachContainer"),
-		detachContainer: record("detachContainer"),
-		reopenInContainer: record("reopenInContainer"),
-		openContainerTerminal: record("openContainerTerminal"),
-		terminalScrollMode: record("terminalScrollMode"),
-		reorderEntries: record("reorderEntries"),
-		refreshRepositories: record("refreshRepositories"),
-		openChordHelp: record("openChordHelp"),
-		openSettings: record("openSettings"),
-		openLog: record("openLog"),
-		openPrivacySettings: record("openPrivacySettings"),
-		previewColorTheme: record("previewColorTheme"),
-		openTaskManager: record("openTaskManager"),
-		openTokenManager: record("openTokenManager"),
-		installCli: record("installCli"),
-		importFromBrowser: record("importFromBrowser"),
-		saveClipboardAsSecret: record("saveClipboardAsSecret"),
-		migrateSecrets: record("migrateSecrets"),
-		restartTerminals: record("restartTerminals"),
-		continueAgent: record("continueAgent"),
-		toggleDirectTalk: record("toggleDirectTalk"),
-		retryWorkspace: record("retryWorkspace"),
-		locateWorkspace: record("locateWorkspace"),
-		keepAwake: record("keepAwake"),
-		openDeveloperTools: record("openDeveloperTools"),
-		openHelp: record("openHelp"),
-		quit: record("quit"),
-		recheckOrchestrator: record("recheckOrchestrator"),
-		startOrchestrator: () => {
-			record("startOrchestrator")();
-			return Promise.resolve();
-		},
-		reportFailure: record("reportFailure"),
-		clearNotificationHistory: record("clearNotificationHistory"),
-		deleteTask: record("deleteTask"),
-		openCommandLine: record("openCommandLine"),
-		copyLink: record("copyLink"),
 	};
+	// Every other effect is recorded as its kind and what it carries.
+	const chordHost = new Proxy(own, {
+		get: (host, name) =>
+			Reflect.get(host, name) ??
+			(({ kind, ...carried }: { readonly kind: string }) => {
+				record(kind)(...Object.values(carried));
+			}),
+	}) as ChordHost;
 	return { calls, chordHost, interactions };
 }
 
@@ -255,14 +220,12 @@ function type(
 function named(commandId: string): string {
 	switch (commandId) {
 		case "add_workspace":
-			return "openWorkspacePicker";
 		case "open_settings":
-			return "openSettings";
 		case "show_chord_help":
-			return "openChordHelp";
+			return commandId;
 		default:
 			// previous_workspace, next_workspace, the unread steps: selections.
-			return "selectContext [object Object]";
+			return "select-context [object Object] undefined";
 	}
 }
 
@@ -282,7 +245,7 @@ describe("a chord, as Electron delivers it", () => {
 	])("opens the command line on prefix + ':' (%s)", (_layout, colon) => {
 		const { calls, chordHost } = host();
 		expect(type(chordHost, [PREFIX, colon])).toEqual([true, true]);
-		expect(calls).toEqual(["openCommandLine"]);
+		expect(calls).toEqual(["open_command_line"]);
 	});
 
 	it("does not open the command line on a semicolon", () => {
@@ -295,7 +258,7 @@ describe("a chord, as Electron delivers it", () => {
 		const { calls, chordHost } = host();
 		const taken = type(chordHost, [PREFIX, input("KeyF", "f")]);
 		expect(taken).toEqual([true, true]);
-		expect(calls).toEqual(["openWorkspacePicker"]);
+		expect(calls).toEqual(["add_workspace"]);
 	});
 
 	/**
@@ -313,7 +276,7 @@ describe("a chord, as Electron delivers it", () => {
 		expect(type(chordHost, [input("KeyF", "f")], region("shell"))).toEqual([
 			true,
 		]);
-		expect(calls).toEqual(["openWorkspacePicker"]);
+		expect(calls).toEqual(["add_workspace"]);
 	});
 
 	/**
@@ -327,7 +290,6 @@ describe("a chord, as Electron delivers it", () => {
 			region("shell"),
 			region("sidebar"),
 			region("agents"),
-			region("conversations"),
 			region("modal"),
 			PAGE,
 		];
@@ -337,7 +299,7 @@ describe("a chord, as Electron delivers it", () => {
 				const { calls, chordHost } = host();
 				expect(type(chordHost, [PREFIX], armed)).toEqual([true]);
 				expect(type(chordHost, [input("KeyF", "f")], finished)).toEqual([true]);
-				expect(calls).toEqual(["openWorkspacePicker"]);
+				expect(calls).toEqual(["add_workspace"]);
 			}
 		}
 	});
@@ -349,13 +311,13 @@ describe("a chord, as Electron delivers it", () => {
 	it("hands the jump to Scratch to the host", () => {
 		const { calls, chordHost } = host();
 		type(chordHost, [PREFIX, input("KeyJ", "J", { shift: true, meta: true })]);
-		expect(calls).toEqual(["togglePlace scratch"]);
+		expect(calls).toEqual(["toggle-place scratch"]);
 	});
 
 	it("hands Shift+O to the Orchestrator toggle, and leaves the bare o to the panes", () => {
 		const { calls, chordHost } = host();
 		type(chordHost, [PREFIX, input("KeyO", "O", { shift: true })]);
-		expect(calls).toEqual(["togglePlace orchestrator"]);
+		expect(calls).toEqual(["toggle-place orchestrator"]);
 	});
 
 	it("keeps the chord through the Shift that arrives before the key", () => {
@@ -442,9 +404,17 @@ describe("a chord, as Electron delivers it", () => {
 
 	it("swallows a mistyped second stroke rather than letting it through", () => {
 		const { calls, chordHost } = host();
-		const taken = type(chordHost, [PREFIX, input("KeyY", "y")]);
+		// A key the prefix has nothing on.
+		const taken = type(chordHost, [PREFIX, input("KeyQ", "q")]);
 		expect(taken).toEqual([true, true]);
 		expect(calls).toEqual([]);
+	});
+
+	it("tells of a command that had nothing to act on, its keys taken", () => {
+		const { calls, chordHost } = host();
+		const taken = type(chordHost, [PREFIX, input("KeyY", "y")]);
+		expect(taken).toEqual([true, true]);
+		expect(calls).toEqual(["nothingToDo"]);
 	});
 
 	it("leaves everything alone when no prefix is armed", () => {
@@ -481,6 +451,16 @@ describe("a chord, as Electron delivers it", () => {
 			(role) => roles.push(role),
 		);
 		expect(roles).toEqual(["selectAll"]);
+		// Not while that page records keys: they are what is recorded.
+		roles.length = 0;
+		handleInput(
+			chordHost,
+			input("KeyA", "a", { meta: true }),
+			{ url: `${SHELL_ORIGIN}/settings.html`, recordsKeys: true },
+			() => undefined,
+			(role) => roles.push(role),
+		);
+		expect(roles).toEqual([]);
 		// And not on a browser's page, which answers its own.
 		roles.length = 0;
 		handleInput(
@@ -491,6 +471,19 @@ describe("a chord, as Electron delivers it", () => {
 			(role) => roles.push(role),
 		);
 		expect(roles).toEqual([]);
+	});
+
+	it("leaves a chord to a page that records keys, and arms nothing", () => {
+		const { calls, chordHost } = host();
+		const settings: KeySurface = { url: `${SHELL_ORIGIN}/settings.html` };
+		const z = input("KeyZ", "z");
+		expect(
+			type(chordHost, [PREFIX, z], { ...settings, recordsKeys: true }),
+		).toEqual([false, false]);
+		expect(calls).toEqual([]);
+		// The page records no more: a plain key after it completes nothing.
+		expect(type(chordHost, [z], settings)).toEqual([false]);
+		expect(type(chordHost, [PREFIX, z], settings)).toEqual([true, true]);
 	});
 
 	/**
@@ -533,19 +526,55 @@ describe("a chord, as Electron delivers it", () => {
 		expect(calls).toEqual(["terminalZoom out"]);
 	});
 
-	it("leaves the find keys to the Agents page, where a GUI Agent's find bar takes them", () => {
+	it("runs nothing behind a question of the window: a sequence is taken, a key of one stroke is the question's", () => {
 		const { calls, chordHost } = host();
-		const taken = type(
-			chordHost,
-			[
-				input("KeyF", "f", { meta: true }),
-				input("F3", "F3"),
-				input("F3", "F3", { shift: true }),
-			],
-			region("agents"),
-		);
-		expect(taken).toEqual([false, false, false]);
-		expect(calls).toEqual([]);
+		chordHost.questionStandsBefore = () => {
+			calls.push("the question answers");
+			return true;
+		};
+		expect(type(chordHost, [PREFIX, input("KeyN", "n")])).toEqual([true, true]);
+		expect(
+			type(chordHost, [input("Minus", "-", { meta: true })], region("agents")),
+		).toEqual([false]);
+		expect(calls).toEqual(["the question answers", "the question answers"]);
+	});
+
+	const FIND_KEYS = [
+		input("KeyF", "f", { meta: true }),
+		input("F3", "F3"),
+		input("F3", "F3", { shift: true }),
+	];
+
+	it("finds in the page with the keyboard: a conversation, a terminal, a browser's page", () => {
+		for (const page of ["agents", "terminal", "pageHost"] as const) {
+			const { calls, chordHost } = host();
+			expect(type(chordHost, FIND_KEYS, region(page))).toEqual([
+				true,
+				true,
+				true,
+			]);
+			expect(calls).toEqual([
+				"findInPage open",
+				"findInPage next",
+				"findInPage previous",
+			]);
+		}
+	});
+
+	it("leaves the find keys to a page that cannot be searched, and to the Editor", () => {
+		const { chordHost } = host(false);
+		expect(type(chordHost, FIND_KEYS, region("agents"))).toEqual([
+			false,
+			false,
+			false,
+		]);
+		const editor = host();
+		expect(type(editor.chordHost, FIND_KEYS, region("editor"))).toEqual([
+			false,
+			false,
+			false,
+		]);
+		expect(editor.calls).toEqual([]);
 	});
 
 	it("does not zoom from any other surface", () => {
@@ -574,8 +603,8 @@ describe("a chord, as Electron delivers it", () => {
 				surface,
 			);
 			expect(calls).toEqual([
-				"navigateHistory back",
-				"navigateHistory forward",
+				"navigate-history back",
+				"navigate-history forward",
 			]);
 		}
 	});
@@ -608,17 +637,8 @@ describe("a chord, as Electron delivers it", () => {
 
 	it("runs a browser command on a browser tab's page, and leaves Esc to it when nothing is under way", () => {
 		const { calls, chordHost } = host();
-		const page = {
-			url: "https://example.com/",
-			loading: false,
-			canGoBack: true,
-			canGoForward: false,
-			operated: false,
-			picking: false,
-			tabs: 1,
-		};
-		chordHost.snapshot = () =>
-			({ ...SNAPSHOT, browserPage: page }) as typeof SNAPSHOT;
+		const browser = browserWith({ canGoBack: true });
+		chordHost.snapshot = () => ({ ...SNAPSHOT, browser }) as typeof SNAPSHOT;
 		const back =
 			hostPlatform() === "mac"
 				? input("BracketLeft", "[", { meta: true })
@@ -631,13 +651,38 @@ describe("a chord, as Electron delivers it", () => {
 		expect(calls).toEqual(["browserCommand s-0 browser_back"]);
 	});
 
+	it("runs a row of the Agents' place in it, none of a page's in an extension's page, and the prefix's in both", () => {
+		const table = [
+			{
+				keys: "<D-y>",
+				in: ["shell", "agents"],
+				command: "toggle_sidebar",
+				args: [],
+			},
+		];
+		setKeymap(new MainKeymap(table, hostPlatform()));
+		for (const [surface, ran] of [
+			[region("agents"), true],
+			[region("page"), false],
+		] as const) {
+			const { calls, chordHost } = host();
+			expect(
+				type(chordHost, [input("KeyY", "y", { meta: true })], surface),
+			).toEqual([ran]);
+			expect(calls.length > 0).toBe(ran);
+			calls.length = 0;
+			type(chordHost, [PREFIX, input("KeyF", "f")], surface);
+			expect(calls).toEqual(["add_workspace"]);
+		}
+		setKeymap(new MainKeymap([], hostPlatform()));
+	});
+
 	it("leaves Cmd+[, Cmd+] and Alt+arrows to whatever has the keyboard, in every region", () => {
 		for (const surface of [
 			PAGE,
 			region("shell"),
 			region("sidebar"),
 			region("agents"),
-			region("conversations"),
 			region("terminal"),
 			region("editor"),
 		]) {
@@ -710,12 +755,72 @@ describe("a binding to pane or term", () => {
 		const { calls, chordHost } = host();
 		expect(
 			runBinding(chordHost, {
-				keys: ["<D-q>", "|"],
-				place: "anywhere",
+				keys: parseKeys("<D-q>|"),
+				place: "global",
 				command: "pane",
 				args: ["split", "right", "--focus"],
-			} as unknown as Parameters<typeof runBinding>[1]),
+				source: ["keybindings", 0],
+			}),
 		).toBe("done");
 		expect(calls).toEqual(["runPaneCommand pane split,right,--focus"]);
+	});
+});
+
+describe("an effect that settles later", () => {
+	const START = "orchestrator_start";
+
+	it("is waited for by who runs it by name, whose the failure is to say", async () => {
+		const { calls, chordHost } = host();
+		await expect(runNamedCommand(chordHost, START)).rejects.toThrow(
+			"no folder",
+		);
+		expect(calls).toEqual(["orchestrator_start"]);
+	});
+
+	it("is waited for by nobody at a key: its failure is said", async () => {
+		const { calls, chordHost } = host();
+		expect(runCommand(chordHost, START)).toBe(true);
+		await vi.waitFor(() => {
+			expect(calls).toEqual([
+				"orchestrator_start",
+				"reportFailure Error: no folder",
+			]);
+		});
+	});
+
+	it("is no other effect: done once it is called, and what fails later is said", async () => {
+		const { calls, chordHost } = host();
+		Object.assign(chordHost, {
+			open_log: () => Promise.reject(new Error("no log")),
+		});
+		expect(await runNamedCommand(chordHost, "open_log")).toBeUndefined();
+		await vi.waitFor(() => {
+			expect(calls).toEqual(["reportFailure Error: no log"]);
+		});
+	});
+});
+
+describe("why a selection was made", () => {
+	it("is the caller's word where the command has none of its own", () => {
+		const { calls, chordHost } = host();
+		runCommand(chordHost, "next_workspace", [], "explicit");
+		runCommand(chordHost, "next_workspace");
+		// A digit names its place, whoever runs it.
+		runCommand(chordHost, "select_entry_1");
+		expect(calls).toEqual([
+			"select-context [object Object] explicit",
+			"select-context [object Object] undefined",
+			"select-context [object Object] explicit",
+		]);
+	});
+});
+
+describe("a name DevHub has no command for", () => {
+	it("is said, never dropped", () => {
+		const { calls, chordHost } = host();
+		expect(runCommand(chordHost, "no_such_command")).toBe(false);
+		expect(calls).toEqual([
+			"reportFailure Refusal: no_such_command は DevHub のコマンドではありません",
+		]);
 	});
 });

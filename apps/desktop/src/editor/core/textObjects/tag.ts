@@ -9,6 +9,7 @@
  * the inner text of the one around it.
  */
 
+import { range } from "../types";
 import type { TextLines, TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import type { Cursor, Pos } from "../types";
@@ -134,12 +135,7 @@ function tagObject(
     const t = o.posOf(span.end);
     return {
       type: "char",
-      range: {
-        startLineNumber: s.lineNumber,
-        startColumn: s.column,
-        endLineNumber: t.lineNumber,
-        endColumn: t.column,
-      },
+      range: range(s, t),
     };
   }
   return undefined;

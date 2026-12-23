@@ -3,11 +3,7 @@
  * app's `Resources/app/package.json`): DevHub's main process, from the first
  * line.
  *
- * It used to be a copy of VS Code's `src/main.ts`, which booted VS Code's
- * main process — its ESM bootstrap, its DI container, its single-instance
- * server — with DevHub's shell started inside it. DevHub no longer has VS
- * Code (docs/without-vscode.md); the copy is in `retired-vscode/`. What is
- * left is what was DevHub's in it, in the order it has to happen:
+ * What it does, in the order it has to happen:
  *
  *   1. `./shimEntry.js` first: the quit trace and the microphone permission,
  *      before anything can quit or ask.
@@ -19,35 +15,43 @@
  *      one DevHub, two profiles are two.
  *   4. `devhub-app:`, the pages' scheme, registered as privileged before
  *      `ready`, as Electron requires.
- *   5. Finder's `open-file` and the system's `open-url` (a `devhub:` link
+ *   5. What answers a quit, for as long as this process runs
+ *      (`shell/lifecycle.ts`).
+ *   6. Finder's `open-file` and the system's `open-url` (a `devhub:` link
  *      from Slack or a browser), listened for before `ready` (they fire
  *      earlier), and the `devhub` scheme claimed for this DevHub.
- *   6. On `ready`: the process host, then the shell (`bootstrapShell`), then
- *      the shell is told it may serve everything (`markReady`), and the
- *      links that waited are followed.
+ *   7. On `ready`: the process host, then the shell (`bootstrapShell`), then
+ *      the links that waited are followed.
  */
 
 // The quit trace and the microphone permission. MUST stay the first import.
+import { PAGE_SCHEME } from "../ipc/origins.js";
 import "./shimEntry.js";
 
 import minimist from "minimist";
 import { electron } from "./electron.js";
 import { startupTrace } from "./diagnostics/startupTrace.js";
-import { exitWithError, STARTUP_FAILED_TITLE } from "./diagnostics/mainErrors.js";
-import { migrateUserDataDirectory } from "./userDataMigration.js";
+import {
+	exitWithError,
+	STARTUP_FAILED_TITLE,
+} from "./diagnostics/mainErrors.js";
 import { installMainLog, mainLogPath } from "./diagnostics/mainLog.js";
 import { startEventLoopLagMonitor } from "./diagnostics/eventLoopLag.js";
-import { processHostRunner } from "./processHost/client.js";
+import {
+	PROCESS_HOST_GIVEN_UP,
+	processHostRunner,
+} from "./processHost/client.js";
 import { setChildRunner } from "./terminal/command.js";
 import { setStreamRunner } from "./runtime/byteStream.js";
 import { watchForFinderOpens } from "./shell/openFromFinder.js";
 import {
-	answerDevhubUrls,
 	claimDevhubScheme,
+	devhubUrlOpens,
 	offerDevhubUrls,
 	watchForDevhubUrls,
 } from "./shell/openFromUrl.js";
 import { bootstrapShell } from "./shell/bootstrapShell.js";
+import { answerQuits, runs } from "./shell/lifecycle.js";
 import { keepAppAwakeWith } from "./browser/agentHold.js";
 import { appController } from "./shell/appController.js";
 import { shellWindowIfCreated } from "./shell/shellWindow.js";
@@ -68,7 +72,6 @@ const userDataPath =
 	typeof args["user-data-dir"] === "string" && args["user-data-dir"] !== ""
 		? args["user-data-dir"]
 		: profile.userDataDirectory;
-migrateUserDataDirectory(userDataPath);
 // Main's console goes to <userData>/logs/devhub-main.log as well, from here
 // on — a packaged app's stdout is nobody's (diagnostics/mainLog.ts).
 installMainLog(mainLogPath(userDataPath));
@@ -114,7 +117,7 @@ if (!app.requestSingleInstanceLock()) {
 	// (shell/shellPageProtocol.ts).
 	protocol.registerSchemesAsPrivileged([
 		{
-			scheme: "devhub-app",
+			scheme: PAGE_SCHEME,
 			privileges: {
 				secure: true,
 				standard: true,
@@ -127,7 +130,11 @@ if (!app.requestSingleInstanceLock()) {
 		FRAME_SCHEME_PRIVILEGES,
 	]);
 
-	// 5. macOS: a file dropped on a DevHub that is not running yet arrives as
+	// 5. Before `ready`, and so before there is a window or anything to stop:
+	// a quit is DevHub's to answer at every moment from here on.
+	answerQuits(app);
+
+	// 6. macOS: a file dropped on a DevHub that is not running yet arrives as
 	// `open-file` before `ready`; `openFromFinder.ts` queues it until there is
 	// a shell to open it in.
 	watchForFinderOpens();
@@ -155,43 +162,63 @@ if (!app.requestSingleInstanceLock()) {
 async function onReady(): Promise<void> {
 	// tmux, git and the Agents' host scripts are started by a utility process
 	// from here on, not on main's thread (processHost/client.ts), and so are
-	// the long-lived streams, a remote Agent's journal among them, unless
-	// `DEVHUB_BYTESTREAMS_IN_MAIN=1`. Let go of it last (below).
+	// the long-lived streams, a remote Agent's journal among them.
 	const processHost = processHostRunner();
 	setChildRunner(processHost);
-	if (process.env["DEVHUB_BYTESTREAMS_IN_MAIN"] !== "1") {
-		setStreamRunner(processHost);
-	}
+	setStreamRunner(processHost);
 	const letGoOfProcessHost = () => {
 		setChildRunner(undefined);
 		setStreamRunner(undefined);
 		processHost.dispose();
 	};
-	// The shutdown's last step lets go of it. A quit before `bootstrapShell`
-	// has its `before-quit` (DevHub still starting) is Electron's own and runs
-	// no shutdown, and a shutdown past its deadline never reaches that step:
-	// then it is let go of at `quit`. Letting go twice is once
-	// (`processHost/client.ts`, `dispose`).
+	// Made first, so the shutdown lets go of it last (`shell/lifecycle.ts`):
+	// what shutting down still runs needs it, and what runs after that step
+	// starts in main again.
+	runs({
+		stopped: [
+			{
+				name: "let go of the process host",
+				run: async () => {
+					// What the steps before this one ended is ended by it.
+					await processHost.killed();
+					letGoOfProcessHost();
+				},
+			},
+		],
+	});
+	// And at `quit`, for the ends that do not wait for that step: a shutdown
+	// past its deadline, and an exit on an error (`exitWithError`). Letting go
+	// twice is once (`processHost/client.ts`, `dispose`).
 	app.once("quit", letGoOfProcessHost);
-	await bootstrapShell(userDataPath, [
-		{
-			// The shutdown's last step (`shell/lifecycle.ts`): what runs after
-			// it, and what it still runs itself, starts in main again.
-			name: "let go of the process host",
-			run: letGoOfProcessHost,
-		},
-	]);
-	// Everything the shell projects is available once its runtimes are. Until
-	// then the page shows "Connecting…" rather than an empty shell that looks
-	// like a state.
-	appController().markReady();
+	// Past this line only a start nobody quit (`shell/startPlan.ts`).
+	await bootstrapShell(userDataPath);
+	const controller = appController();
+	// Commands go on without the process host, from main's thread: the person
+	// is told, and starts it again from the notice. It has run commands since
+	// before there was anyone to tell, so one given up on by now is said here.
+	processHost.onGaveUp(() => {
+		const { key, summary, detail, restart } = PROCESS_HOST_GIVEN_UP;
+		controller.notices.report({
+			key,
+			summary,
+			detail,
+			actions: [
+				{
+					label: restart,
+					run: () => {
+						processHost.restart();
+						controller.notices.resolve(key);
+					},
+				},
+			],
+		});
+	});
 	// A link that launched DevHub, or arrived while it started, is followed
 	// now that there is a model to find its place in.
-	const controller = appController();
-	answerDevhubUrls(
-		(url) => controller.openDevhubUrl(url),
+	devhubUrlOpens.answerWith(
+		(url) => controller.devhubLinks.openDevhubUrl(url),
 		(error) => {
-			controller.noteFailure(error);
+			controller.notices.noteFailure(error);
 		},
 	);
 }

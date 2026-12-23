@@ -13,29 +13,13 @@
  * of the composer the caller puts under it (`OrchestratorComposer.tsx`) — an
  * escalation's options (「完了」 / 「直してほしい」), a trouble's special
  * actions (「閉じる」 / 「再試行」 / …, each carried out in main by rule,
- * nothing typed), in the same row, the same buttons
- * (statiolake/project-items#191).
+ * nothing typed), in the same row, the same buttons.
+ *
  */
 
 import type { ReactNode } from "react";
-import { troubleMark } from "../../model/troubles";
-
-/** `45s`, `12m`, `3h`, `2d`. */
-export function span(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${String(seconds)}s`;
-  if (seconds < 3600) return `${String(Math.floor(seconds / 60))}m`;
-  if (seconds < 172800) return `${String(Math.floor(seconds / 3600))}h`;
-  return `${String(Math.floor(seconds / 86400))}d`;
-}
-
-/** What is raised: an escalation, or a trouble. */
-export type ReportKind = "escalation" | "trouble";
-
-/** Its number as the board says it: `!N`, or 「困りごと N」. */
-export function reportRef(kind: ReportKind, id: number): string {
-  return kind === "trouble" ? troubleMark(id) : `!${String(id)}`;
-}
+import { agoWords } from "../../model/clockTime";
+import { type Raised, raisedMark } from "../../model/raised";
 
 /** A special action: a button main carries out by rule (`run`). */
 export interface SpecialAction {
@@ -44,8 +28,7 @@ export interface SpecialAction {
 }
 
 export function ReportCard({
-  kind,
-  id,
+  raised,
   title,
   place,
   at,
@@ -57,8 +40,7 @@ export function ReportCard({
   blocking,
   children,
 }: {
-  readonly kind: ReportKind;
-  readonly id: number;
+  readonly raised: Raised;
   readonly title: string;
   /** The graph's popover, or the task's page. */
   readonly place: "popover" | "page";
@@ -76,7 +58,8 @@ export function ReportCard({
   /** What follows it. */
   readonly children?: ReactNode;
 }) {
-  const ref = reportRef(kind, id);
+  const { kind, id } = raised;
+  const ref = raisedMark(raised);
   const ids =
     kind === "trouble"
       ? { "data-trouble-id": id }
@@ -90,7 +73,7 @@ export function ReportCard({
       <span className="orchestrator-card-id">{ref}</span>
     );
   const time = (
-    <span className="orchestrator-entry-time">{span(now - at)} 前</span>
+    <span className="orchestrator-entry-time">{agoWords(now - at)}</span>
   );
   const recommend =
     recommendation === undefined ? null : (
@@ -122,7 +105,7 @@ export function ReportCard({
         </div>
         <div
           className="orchestrator-popover-text conversation-selectable conversation-typeset"
-          // The keys go here first: reading it, they scroll the popover.
+          // A stop of the keyboard's own: its keys scroll the popover.
           tabIndex={0}
           aria-label={`${ref} の本文`}
         >

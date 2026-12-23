@@ -1,5 +1,5 @@
 /**
- * Main's side of the extension hosts (`docs/editor-extensions.md`, "Hosts
+ * Main's side of the extension hosts (`docs/extensions.md`, "Hosts
  * and the one RPC"): it starts them, makes the port mesh between them and
  * the Editor pages, and supervises them. It carries none of their messages:
  * every port it makes is handed to the two participants it joins, and the
@@ -22,7 +22,7 @@
  *
  * **Lifecycle**.
  * - A Workspace's hosts live while it is open (`sync`). Its Editor page
- *   attaches to them when it is first shown (`attachPage`): each host's
+ *   attaches to them when it is made (`attachPage`): each host's
  *   end for the page is kept, unstarted, until then. A page that goes
  *   (`detachPage`) leaves them running; a page that starts again
  *   (`:restart` reloads it) asks again, which ends them and starts new
@@ -36,16 +36,28 @@
  *   themselves stay up.
  * - A host whose link was refused (an `ssh` or `docker exec` that dropped,
  *   a Node that could not be had) is `disconnected` and started again on
- *   `resumed()` (the Mac woke up) or the page's next request (`reconnect`).
- * - A host that dies on its own is restarted under `RestartBudget` (5 in 3
- *   minutes), then is `down` with its last stderr in the message. The UI
+ *   `reconnectDropped()` (the Mac woke up, or a machine connected) or the
+ *   page's next request (`reconnect`). So is one that says no hello by
+ *   `HELLO_MS`, once it is ended.
+ * - A host that dies on its own is restarted under `RestartBudget`
+ *   (`EXTENSION_RESTARTS`), then is `down` with its last stderr in the message. The UI
  *   host likewise; and because a link's ports are fixed when it starts, a
  *   UI host started again starts every Workspace's hosts again too (not
  *   charged to them).
  */
 
-import type { FileValues } from "../../model/settingLayers.js";
+import type { ProgramEnded } from "../../model/endedWords.js";
+import { inTurn, type Turns } from "../../model/inTurn.js";
+import { EXTENSION_COMMAND_MS } from "../../ipc/extensionCommands.js";
+import type {
+	CommandContext,
+	PartRole,
+} from "../../../../../packages/extension-api/devhub.js";
+import type { JsonValue } from "../../model/jsonValue.js";
+import type { SettingValue, LayerValues } from "../../model/settingLayers.js";
+import { readPaneLine } from "../extensions/paneLine.js";
 import {
+	describePeer,
 	channelOfPort,
 	HOST_LINK_PORTS,
 	roleFlag,
@@ -54,10 +66,8 @@ import {
 	type ExtensionHostStateWire,
 	type HostConfiguration,
 	type HostLog,
-	type HostRole,
 	type HostStatus,
-	type JsonValue,
-	type LspServerConfigWire,
+	type ProgramRefused,
 	type RpcMethods,
 	type UiHostConnect,
 } from "../../ipc/extensionHost.js";
@@ -66,38 +76,34 @@ import type {
 	ExtensionInfoWire,
 	HostPlaceWire,
 	MainServiceParams,
+	PartFile,
 	PartInit,
 	RegisteredCommandWire,
 } from "../../ipc/extensionBroker.js";
-import type { CommandContextWire } from "../../ipc/extensionManifest.js";
-import { failureText } from "../../model/wire.js";
-import {
-	machineName,
-	machinePrefix,
-	type NodeProgram,
-	type ToolchainRuntime,
-} from "../runtime/runtime.js";
+import { failureText } from "../../model/failure.js";
+import type { ToolchainRuntime } from "../runtime/runtime.js";
+import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { LinkPort } from "../terminal/streamLink.js";
+import { keep } from "./hostLog.js";
 import {
-	partServersWire,
-	uiServersWire,
-	type SettingsPackages,
-} from "./servers.js";
+	HostServers,
+	type HostServersPorts,
+	type PlacedHost,
+	problemSource,
+	type ServedHost,
+} from "./hostServers.js";
+import { HostSettings, type HostSettingsPorts } from "./hostSettings.js";
+import type { SettingsTree } from "../../model/workspaceSettings.js";
+import { TRUST_CHECK } from "./workspaceSettings.js";
 import {
-	inAnyFolder,
-	PROGRAM_SETTINGS,
-	programTarget,
-	programValues,
-	settingPath,
-	withoutSetting,
-	type SettingsTree,
-} from "../../model/workspaceSettings.js";
-import {
-	settingsProblemText,
-	type SettingsProblem,
-} from "../../model/settingsProblems.js";
-import { RestartBudget } from "../../extensionHost/restarts.js";
+	EXTENSION_RESTARTS,
+	lastSaid,
+	RestartBudget,
+} from "../../model/restartBudget.js";
+import { Refusal } from "../../model/refusal.js";
+import { runsFolderCode } from "../../model/extensions/manifest.js";
+import { failureReason } from "../failureReason.js";
 
 /** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
 export type MeshPort = LinkPort;
@@ -114,6 +120,8 @@ export interface UiHostProcess {
 	/** Once, when it is gone. */
 	onExit(listener: (code: number) => void): void;
 	kill(): void;
+	/** The end of what it has written on stderr. */
+	lastStderr(): string;
 }
 
 /** Where a Workspace's hosts run. */
@@ -144,22 +152,27 @@ export interface HostsExtensions {
 	runUi(repository: string, port: MeshPort): Promise<void>;
 	/** A member main answers the broker (`ext/service`; `extensions/services.ts`). */
 	service(params: MainServiceParams): Promise<JsonValue>;
-	/** A toolchain's paths named in the other place (`ext/paths`); `null` for one not under a mount. */
-	paths(
+	/** Which of `files` a part of `role` reaches in the Editor, named in the other place (`ext/files`; `extensions/partFiles.ts`). */
+	files(
 		workspace: string,
-		paths: readonly string[],
+		role: PartRole,
+		files: readonly string[],
 		to: "machine" | "place",
-	): Promise<(string | null)[]>;
+	): Promise<readonly PartFile[]>;
 	/** The UI host went: every `ui` part's Worker ends with its port. */
 	uiHostGone(reason: string): void;
 }
 
-export interface ExtensionHostsPorts {
+export interface ExtensionHostsPorts
+	extends HostServersPorts,
+		HostSettingsPorts {
 	readonly extensions: HostsExtensions;
 	/** A new pair of ports: Electron's `MessageChannelMain`. */
 	channel(): MeshChannel;
 	launchUiHost(): UiHostProcess;
 	places(workspace: string): Promise<WorkspacePlaces>;
+	/** A Workspace's Agents and the one beside it, as text that differs when they do (`agents.onDidChange`). */
+	agents(workspace: string): string;
 	/** The host program's path on `place`, delivered there if need be. */
 	hostProgram(place: ToolchainRuntime): Promise<string>;
 	/**
@@ -168,76 +181,11 @@ export interface ExtensionHostsPorts {
 	 */
 	hostDigest(): Promise<string>;
 	/**
-	 * The language servers a Workspace's host runs, by its roles, read when
-	 * it starts (`host/configuration`): a toolchain host the settings'
-	 * `[editor.language_servers]`. The parts' declared servers are joined
-	 * after them (`partServersWire`, through `extensions`).
-	 */
-	languageServers(
-		workspace: string,
-		roles: readonly HostRole[],
-		place: ToolchainRuntime,
-		/** Called when a package that was still being installed has been installed, or failed. */
-		installed?: () => void,
-	): Promise<readonly LspServerConfigWire[]>;
-	/**
-	 * Why `settings.toml` is refused now, naming what DevHub runs on
-	 * instead, or `undefined` when it is not: a host's servers are said to
-	 * be those of the defaults or the last accepted settings.
-	 */
-	settingsRefusal?(): string | undefined;
-	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}`. */
-	uiNode(): Promise<NodeProgram>;
-	/** What resolves a part's server's `package`; none: such a server is not run. */
-	readonly packages?: SettingsPackages;
-	/**
-	 * A Workspace's settings tree (`SETTINGS_LAYERS`), read when each of its hosts starts (a machine
-	 * host runs the `machine` parts' servers), with what of it could not be
-	 * read, which goes into each host's log; `{}` when not given.
-	 */
-	workspaceSettings?(workspace: string): Promise<{
-		readonly settings: SettingsTree;
-		readonly problems: readonly SettingsProblem[];
-	}>;
-	/**
-	 * Why each program a Workspace's server would run may not
-	 * (`WorkspaceSettings.programsCovered`), or `undefined` when it may:
-	 * `targets` are paths as the place that runs it names them, the
-	 * machine's or its container's (`where`); `workspace` undefined: the UI
-	 * host's, on this Mac, with no folder. One that throws counts every
-	 * one as not allowed.
-	 */
-	programsCovered(
-		workspace: string | undefined,
-		targets: readonly string[],
-		where: "machine" | "toolchain",
-		delivered?: readonly boolean[],
-	): Promise<readonly (string | undefined)[]>;
-	/**
-	 * What of a Workspace's servers was left out for that (`source`: which
-	 * host's), said for the Workspace with its settings' problems; none
-	 * takes it down (`WorkspaceSettings.serverProblems`).
-	 */
-	serverProblems(
-		workspace: string,
-		source: string,
-		problems: readonly SettingsProblem[],
-	): void;
-	/**
-	 * The settings tree of what has no Workspace (`SETTINGS_LAYERS` up to the
-	 * person's), read when the UI host starts, for its servers, which serve
-	 * every Workspace; `{}` when not given.
-	 */
-	personSettings?(): Promise<{
-		readonly settings: SettingsTree;
-		readonly problems: readonly SettingsProblem[];
-	}>;
-	/**
 	 * The settings' run-time layer (`:setglobal`, `:setlanguage`): told the
 	 * broker with its configuration, so a part's settings are its effective
 	 * values. Absent: none.
 	 */
-	runSettings?(): FileValues;
+	runSettings?(): LayerValues;
 	/**
 	 * A part's `settings.set` of its own setting (`broker/setSetting`): the
 	 * run-time value (`null`: dropped), global or that language's, as
@@ -245,11 +193,9 @@ export interface ExtensionHostsPorts {
 	 */
 	setRunSetting?(
 		key: string,
-		value: boolean | number | string | null,
+		value: SettingValue | null,
 		language: string | null,
 	): void;
-	/** DevHub's version: a server's `${devhub.version}` (`SERVER_OPTION_VARIABLES`). */
-	readonly devhubVersion: string;
 	now(): number;
 	/** A line for main's log. */
 	log(line: string): void;
@@ -259,19 +205,32 @@ export interface ExtensionHostsPorts {
 	 * is not open.
 	 */
 	failed(workspace: string | undefined, message: string): void;
-	/**
-	 * The settings of a Workspace (or, `undefined`, of the UI host) could not
-	 * be read, said while it holds: `message`, or `undefined` once a read
-	 * succeeds again. One standing notice per Workspace, never folded into
-	 * another's.
-	 */
-	settingsUnread(
-		workspace: string | undefined,
-		message: string | undefined,
-	): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
 	readonly inactiveStopMs?: number;
+	/** `HELLO_MS` unless a test says otherwise. */
+	readonly helloMs?: number;
+	/** `STOP_MS` unless a test says otherwise. */
+	readonly stopMs?: number;
 }
+
+/**
+ * How long a host may take from its start to its hello; then it is ended,
+ * and whoever waits for it is told so. What comes before it (the place's
+ * Node, the host program delivered) has limits of its own, so this is one
+ * connection to the machine, a far one included (`ConnectTimeout`, 10 s),
+ * and Node loading one file: long enough for a machine that is busy, and
+ * past it the program is stuck.
+ */
+const HELLO_MS = 60_000;
+
+/**
+ * How long a host ended for its silence has to be gone, its stderr read,
+ * before that is said without it.
+ */
+const STOP_MS = 5_000;
+
+/** Its commands are listed once its part has started. */
+const COMMAND_LIST_MS = 60_000;
 
 /**
  * How long a Workspace is inactive before its parts and language servers
@@ -287,18 +246,9 @@ export interface PageEnds {
 	state(state: ExtensionHostStateWire): void;
 }
 
-/** One host's log, as main keeps it: its last `LOG_LINES` lines. */
-export const LOG_LINES = 500;
-
-/** The last lines of a host's stderr put in a message. */
-const STDERR_LINES = 5;
-
-export interface HostReading {
+export interface HostReading extends ExtensionHostStateWire {
 	/** `undefined` for the UI host. */
 	readonly workspace: string | undefined;
-	readonly roles: readonly HostRole[];
-	readonly state: ExtensionHostStateWire["state"];
-	readonly message: string | undefined;
 	readonly log: readonly HostLog[];
 }
 
@@ -312,30 +262,13 @@ interface Run {
 	stopping: boolean;
 }
 
-interface Supervised {
-	/**
-	 * The servers last given to its host (`host/configuration`,
-	 * `host/servers`), by name: what a program it asks about
-	 * (`host/program`) is judged against.
-	 */
-	sent: ReadonlyMap<string, LspServerConfigWire>;
-	/**
-	 * The servers a refusal at their spawn is said for
-	 * (`<roles> host spawn:<server>`), each with the Workspace it is said
-	 * for: taken down when the server is no longer given.
-	 */
-	readonly spawnRefused: Map<string, string>;
-	readonly roles: readonly HostRole[];
+interface Supervised extends ServedHost {
 	state: ExtensionHostStateWire["state"];
 	message: string | undefined;
-	readonly log: HostLog[];
 	readonly budget: RestartBudget;
 }
 
-interface LinkHost extends Supervised {
-	readonly place: ToolchainRuntime;
-	/** The Workspace's folder on its machine. */
-	readonly folder: string;
+interface LinkHost extends Supervised, PlacedHost {
 	/** Where it runs, told to the broker with its port. */
 	readonly placeWire: HostPlaceWire;
 	run: Run | undefined;
@@ -366,33 +299,79 @@ interface WorkspaceRecord {
 	ended: boolean;
 }
 
+/** The open Workspaces, and which of them are on screen (`sync`). */
+interface Wanted {
+	readonly open: readonly string[];
+	readonly active: ReadonlySet<string>;
+}
+
+/** A host whose servers could not be built again runs on with what it has. */
+function keepsServers(failure: unknown): string {
+	return `its servers could not be built again, so it keeps those it has: ${failureText(failure)}`;
+}
+
 export class ExtensionHosts {
 	readonly #ports: ExtensionHostsPorts;
+	/** The servers each host is given, and what may run of them. */
+	readonly #servers: HostServers;
+	/** The settings tree each host is given. */
+	readonly #settings: HostSettings;
 	readonly #workspaces = new Map<string, WorkspaceRecord>();
+	/** Who waits for a host to come up (`#comesUp`): each looks again at every change. */
+	#waiting: (() => void)[] = [];
 	#ui: UiHost | undefined;
 	#disposed = false;
+	/** Each open Workspace's Agents as they were last (`agents.onDidChange`). */
+	#agents: ReadonlyMap<string, string> = new Map();
 	/** Each Workspace's page host, by the Workspace: its port to the UI host for its extension tabs. */
 	readonly #sides = new Map<string, { ends: PageEnds; generation: number }>();
 
 	constructor(ports: ExtensionHostsPorts) {
 		this.#ports = ports;
+		this.#servers = new HostServers(ports);
+		ports.packages?.onDidChange(() => void this.#tellAll());
+		this.#settings = new HostSettings(ports, {
+			read: (workspace, settings) => this.#tellBroker(workspace, settings),
+			isOpen: (workspace) => this.#workspaces.has(workspace),
+		});
+	}
+
+	/** A Workspace host's servers now; told again once a package they wait for is there. */
+	#serversOf(
+		record: WorkspaceRecord,
+		host: LinkHost,
+	): ReturnType<HostServers["of"]> {
+		return this.#servers.of(record.id, host, () => {
+			void this.#tellServers(record, host);
+		});
 	}
 
 	/**
 	 * The open Workspaces and the active ones, on each change of the model:
 	 * a Workspace opened has its hosts started, one closed has them ended,
-	 * and each follows its activity.
+	 * and each follows its activity. One whose Agents changed is said to the
+	 * broker.
 	 */
 	sync(open: readonly string[], active: ReadonlySet<string>): void {
+		this.#wanted = { open, active };
+		if (this.#started) this.#follow(this.#wanted);
+	}
+
+	/** The hosts of what is open run from now on: a step of the start. */
+	start(): void {
+		this.#started = true;
+		this.#follow(this.#wanted);
+	}
+	#started = false;
+	#wanted: Wanted = { open: [], active: new Set() };
+
+	#follow({ open, active }: Wanted): void {
 		if (this.#disposed) return;
 		const opened = new Set(open);
 		for (const record of [...this.#workspaces.values()]) {
 			if (!opened.has(record.id)) {
 				this.#end(record);
-				this.#lastTrees.delete(record.id);
-				// Closed: what was said of its settings goes with it.
-				if (this.#unread.delete(record.id))
-					this.#ports.settingsUnread(record.id, undefined);
+				this.#settings.forget(record.id);
 			}
 		}
 		for (const workspace of open) {
@@ -400,6 +379,11 @@ export class ExtensionHosts {
 				this.#workspaces.get(workspace) ?? this.#open(workspace, undefined);
 			this.#activity(record, active.has(workspace));
 		}
+		const before = this.#agents;
+		this.#agents = new Map(open.map((id) => [id, this.#ports.agents(id)]));
+		for (const [workspace, agents] of this.#agents)
+			if (before.has(workspace) && before.get(workspace) !== agents)
+				this.#ui?.control?.notify("broker/agentsChanged", { workspace });
 	}
 
 	/**
@@ -470,6 +454,7 @@ export class ExtensionHosts {
 		if (record.inactive !== undefined) clearTimeout(record.inactive);
 		record.inactive = undefined;
 		for (const host of record.hosts ?? []) this.#stop(host);
+		this.#moved();
 	}
 
 	// --- activity ---------------------------------------------
@@ -520,14 +505,16 @@ export class ExtensionHosts {
 			},
 			(failure: unknown) =>
 				failed(
-					`the parts of ${record.id} could not be started again: ${text(failure)}`,
+					`the parts of ${record.id} could not be started again: ${failureText(failure)}`,
 				),
 		);
 	}
 
 	/**
 	 * A Workspace's page host (`side.html`) wants its port to the UI host,
-	 * for its extension tabs: a new one replaces the one it had.
+	 * for its extension tabs: a new one replaces the one it had. Someone is
+	 * at that page, so a UI host that is down is started once more; its
+	 * restarts stay counted.
 	 */
 	attachSide(workspace: string, ends: PageEnds): void {
 		if (this.#disposed) return;
@@ -536,6 +523,10 @@ export class ExtensionHosts {
 			generation: this.#sides.get(workspace)?.generation ?? 0,
 		};
 		this.#sides.set(workspace, side);
+		if (this.#ui?.state === "down") {
+			this.#startUiAgain(this.#ui);
+			return;
+		}
 		const ui = this.#ensureUi();
 		if (ui.process !== undefined) this.#connectPageHostToUi(workspace);
 		else ends.state(stateOf(ui));
@@ -562,14 +553,17 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * The page's next request after a drop: each of its hosts that is
+	 * The next request after a drop, the page's or the broker's: each of its hosts that is
 	 * `disconnected` starts again.
 	 */
 	reconnect(workspace: string): void {
 		const record = this.#workspaces.get(workspace);
 		if (record === undefined) return;
 		if (record.hosts === undefined) {
-			if (record.placing !== undefined) void this.#place(record);
+			if (record.placing !== undefined) {
+				record.placing = undefined;
+				void this.#place(record);
+			}
 			return;
 		}
 		for (const host of record.hosts) {
@@ -577,8 +571,8 @@ export class ExtensionHosts {
 		}
 	}
 
-	/** This Mac woke up (`Runtime.resumed()`): every drop is asked again. */
-	resumed(): void {
+	/** This Mac woke up, or a machine connected: every drop is asked again. */
+	reconnectDropped(): void {
 		for (const workspace of this.#workspaces.keys()) this.reconnect(workspace);
 	}
 
@@ -595,12 +589,8 @@ export class ExtensionHosts {
 	}
 
 	/** The UI host's `host/status`: it and each of its peers asked now. */
-	uiStatus(): Promise<HostStatus> {
-		const control = this.#ui?.control;
-		if (control === undefined) {
-			return Promise.reject(new Error("the UI host is not running"));
-		}
-		return control.request("host/status", null);
+	async uiStatus(): Promise<HostStatus> {
+		return this.#uiControl().request("host/status", null);
 	}
 
 	/** Each of a Workspace's hosts' `host/status`. */
@@ -611,9 +601,7 @@ export class ExtensionHosts {
 				const control = host.run?.control;
 				return control === undefined
 					? Promise.reject(
-							new Error(
-								`the ${host.roles.join("+")} host of ${workspace} is not running`,
-							),
+							new Error(`${hostName(workspace, host)} is not running`),
 						)
 					: control.request("host/status", null);
 			}),
@@ -642,9 +630,10 @@ export class ExtensionHosts {
 				state: "starting",
 				message: undefined,
 				log: [],
-				budget: new RestartBudget(),
+				budget: new RestartBudget(EXTENSION_RESTARTS),
 				sent: new Map(),
 				spawnRefused: new Map(),
+				failing: false,
 				process: undefined,
 				control: undefined,
 			};
@@ -660,39 +649,34 @@ export class ExtensionHosts {
 		try {
 			process = this.#ports.launchUiHost();
 		} catch (failure: unknown) {
-			this.#uiDown(ui, `the UI host could not be started: ${text(failure)}`);
+			this.#uiDown(
+				ui,
+				`the UI host could not be started: ${failureText(failure)}`,
+			);
 			return;
 		}
 		ui.process = process;
+		/** Gone, and not started again: its exit is not one to restart. */
+		const giveUp = (message: string): void => {
+			process.kill();
+			this.#uiGone(ui, message);
+			this.#uiDown(ui, message);
+			this.#ports.failed(undefined, message);
+		};
 		const control = this.#ports.channel();
 		ui.control = this.#controlPeer(
 			ui,
 			control.port1,
 			"UI ホスト",
 			async () => {
-				const named = await this.#uiServers();
 				return {
 					folder: null,
-					servers: this.#given(ui, named.servers),
-					...problemsOf(named),
-					workspaceSettings: await this.#treeFor(
-						ui,
-						undefined,
-						"UI ホスト",
-						this.#ports.personSettings,
-					),
+					...this.#servers.given(ui, await this.#servers.ofUi(ui)),
+					workspaceSettings: await this.#settings.treeFor(ui, undefined),
 					mounts: null,
 				};
 			},
-			(asked) =>
-				this.#judgeProgram(
-					ui,
-					undefined,
-					undefined,
-					asked,
-					(targets, delivered) =>
-						this.#covered(undefined, targets, "machine", delivered),
-				),
+			(asked) => this.#servers.judgeOnUi(ui, asked),
 			() => {
 				if (ui.process !== process) return;
 				ui.state = "running";
@@ -700,14 +684,11 @@ export class ExtensionHosts {
 			},
 			(message) => {
 				if (ui.process !== process) return;
-				// Gone, and not started again: its exit is not one to restart.
-				ui.process = undefined;
-				ui.control?.close();
-				ui.control = undefined;
-				process.kill();
-				this.#ports.extensions.uiHostGone(message);
-				this.#uiDown(ui, message);
-				this.#ports.failed(undefined, message);
+				giveUp(message);
+			},
+			(message) => {
+				if (ui.process !== process) return;
+				giveUp(`${message}${lastSaid(process.lastStderr())}`);
 			},
 		);
 		process.connect({ type: "connect", peer: { kind: "main" } }, control.port2);
@@ -724,37 +705,41 @@ export class ExtensionHosts {
 			}
 		}
 		process.onExit((code) => {
-			if (ui.process !== process) return;
-			ui.process = undefined;
-			ui.control?.close();
-			ui.control = undefined;
-			if (this.#disposed) return;
-			const message = `UI ホストがコード ${String(code)} で終了しました`;
-			this.#ports.log(message);
-			this.#ports.extensions.uiHostGone(message);
-			if (!ui.budget.take(this.#ports.now())) {
-				this.#uiDown(
-					ui,
-					`${message} (再起動の上限に達しました: 3 分間に 5 回)`,
-				);
+			if (ui.process !== process || this.#disposed) return;
+			const { again, rest } = ui.budget.died(
+				this.#ports.now(),
+				process.lastStderr(),
+			);
+			const message = `UI ホストがコード ${String(code)} で終了しました${rest}`;
+			this.#uiGone(ui, message);
+			if (!again) {
+				this.#uiDown(ui, message);
 				return;
 			}
-			this.#startUi(ui);
-			// Its ports to every page and every host went with it, and a
-			// link's ports are fixed when it starts: all of it is made again.
-			for (const workspace of this.#sides.keys()) {
-				this.#connectPageHostToUi(workspace);
-			}
-			for (const record of this.#workspaces.values()) {
-				this.#connectPageToUi(record);
-				for (const host of record.hosts ?? []) {
-					if (host.run !== undefined || host.state === "disconnected") {
-						this.#start(record, host);
-					}
-				}
-			}
+			this.#ports.log(message);
+			this.#startUiAgain(ui);
 		});
 		this.#tellPages(stateOf(ui));
+	}
+
+	/**
+	 * The UI host after one that ended. Its ports to every page and every
+	 * host went with that one, and a link's ports are fixed when it starts:
+	 * all of it is made again.
+	 */
+	#startUiAgain(ui: UiHost): void {
+		this.#startUi(ui);
+		for (const workspace of this.#sides.keys()) {
+			this.#connectPageHostToUi(workspace);
+		}
+		for (const record of this.#workspaces.values()) {
+			this.#connectPageToUi(record);
+			for (const host of record.hosts ?? []) {
+				if (host.run !== undefined || host.state === "disconnected") {
+					this.#start(record, host);
+				}
+			}
+		}
 	}
 
 	/**
@@ -774,13 +759,10 @@ export class ExtensionHosts {
 
 	/** Settings ▸ Extensions' Retry: the broker lets go of its parts that are down. */
 	async retry(repository: string): Promise<void> {
-		const control = this.#ui?.control;
-		if (control === undefined) {
-			throw new Error(
-				`the UI host is not running, so ${repository} cannot be started again`,
-			);
-		}
-		await control.request("broker/retry", { repository });
+		await this.#uiControl(`, so ${repository} cannot be started again`).request(
+			"broker/retry",
+			{ repository },
+		);
 	}
 
 	/**
@@ -811,14 +793,10 @@ export class ExtensionHosts {
 		workspace: string,
 		extension: string,
 		id: string,
-		context?: CommandContextWire,
+		context?: CommandContext,
 		args: readonly string[] = [],
 	): Promise<void> {
-		const control = this.#ui?.control;
-		if (control === undefined) {
-			throw new Error("the UI host is not running");
-		}
-		// The part may start, and its approval wait on the person.
+		const control = this.#uiControl();
 		await control.request(
 			"command/run",
 			{
@@ -828,23 +806,23 @@ export class ExtensionHosts {
 				...(args.length === 0 ? {} : { args }),
 				...(context === undefined ? {} : { context }),
 			},
-			10 * 60_000,
+			EXTENSION_COMMAND_MS,
 		);
 	}
 
-	/** The commands `extension`'s part registers for `workspace`, with their titles (`command/list`). */
+	/**
+	 * The commands `extension`'s part registers for `workspace`, with their
+	 * titles (`command/list`); none before the first host was ever started.
+	 */
 	async listCommands(
 		workspace: string,
 		extension: string,
 	): Promise<readonly RegisteredCommandWire[]> {
-		const control = this.#ui?.control;
-		if (control === undefined) {
-			throw new Error("the UI host is not running");
-		}
-		const { commands } = await control.request(
+		if (this.#ui === undefined) return [];
+		const { commands } = await this.#uiControl().request(
 			"command/list",
 			{ workspace, extension },
-			60_000,
+			COMMAND_LIST_MS,
 		);
 		return commands;
 	}
@@ -867,30 +845,26 @@ export class ExtensionHosts {
 			if (control === undefined) continue;
 			// Told in the order they came: a change behind a restart waits
 			// for the restart's servers to be built and sent.
-			const next = (this.#settingsTold.get(control) ?? Promise.resolve()).then(
-				async () => {
-					if (restart)
-						try {
-							const named = await this.#servers(record!, host);
-							const servers = this.#given(host, named.servers);
-							if (!control.closed)
-								control.notify("host/servers", {
-									servers,
-									...problemsOf(named),
-								});
-						} catch (failure: unknown) {
-							const line = `its servers could not be built again before the restart, so it restarts on those it has; each asks again at its spawn: ${text(failure)}`;
-							this.#ports.log(line);
-							keep(host.log, { level: "error", text: line });
-						}
-					if (!control.closed)
-						control.notify("host/workspaceSettings", {
-							settings,
-							...(restart ? { restart: true } : {}),
-						});
-				},
-			);
-			this.#settingsTold.set(control, next);
+			this.#next(control, async () => {
+				if (restart)
+					try {
+						await this.#serversAgain(
+							control,
+							host,
+							this.#serversOf(record!, host),
+						);
+					} catch (failure: unknown) {
+						this.#notBuilt(
+							host,
+							`its servers could not be built again before the restart, so it restarts on those it has; each asks again at its spawn: ${failureText(failure)}`,
+						);
+					}
+				if (!control.closed)
+					control.notify("host/workspaceSettings", {
+						settings,
+						...(restart ? { restart: true } : {}),
+					});
+			});
 		}
 		this.#ui?.control?.notify("broker/workspaceSettings", {
 			workspace,
@@ -936,8 +910,25 @@ export class ExtensionHosts {
 			this.#configure(control);
 			this.#tellUiServers(control);
 		}
-		for (const record of [...this.#workspaces.values()])
-			for (const host of record.hosts ?? []) this.#tellServers(record, host);
+		void this.serversAgain();
+	}
+
+	/**
+	 * Every Workspace's host told its servers again, a package that could not
+	 * be installed tried once more; done when each has been told.
+	 */
+	async serversAgain(): Promise<void> {
+		this.#ports.packages?.tryAgain();
+		await this.#tellAll();
+	}
+
+	/** Every Workspace's host told its servers again. */
+	async #tellAll(): Promise<void> {
+		await Promise.all(
+			[...this.#workspaces.values()].flatMap((record) =>
+				(record.hosts ?? []).map((host) => this.#tellServers(record, host)),
+			),
+		);
 	}
 
 	/**
@@ -945,321 +936,55 @@ export class ExtensionHosts {
 	 * the host keeps each one that is the same and starts what changed.
 	 * One not yet configured asks for them when it is.
 	 */
-	#tellServers(record: WorkspaceRecord, host: LinkHost): void {
+	async #tellServers(record: WorkspaceRecord, host: LinkHost): Promise<void> {
 		const control = host.run?.control;
 		if (control === undefined || control.closed) return;
-		const next = (this.#settingsTold.get(control) ?? Promise.resolve()).then(
-			async () => {
-				try {
-					const named = await this.#servers(record, host);
-					if (control.closed) return;
-					control.notify("host/servers", {
-						servers: this.#given(host, named.servers),
-						...problemsOf(named),
-					});
-				} catch (failure: unknown) {
-					const line = `its servers could not be built again after the settings changed, so it keeps those it has: ${text(failure)}`;
-					this.#ports.log(line);
-					keep(host.log, { level: "error", text: line });
-				}
-			},
-		);
-		this.#settingsTold.set(control, next);
+		await this.#next(control, async () => {
+			try {
+				await this.#serversAgain(control, host, this.#serversOf(record, host));
+			} catch (failure: unknown) {
+				this.#notBuilt(host, keepsServers(failure));
+			}
+		});
 	}
 
 	/**
-	 * The servers `ui` parts declare, as the UI host runs them: read
-	 * at its start, and sent again (`host/servers`) at each change of the
-	 * extensions and after an approval.
+	 * Send a host its servers once they are built again (`building`).
+	 * False when they were not sent: the host is gone, or the trust they were
+	 * built under (`trust`) has changed since.
 	 */
-	async #uiServers(): Promise<Named> {
-		let config: BrokerConfig;
-		try {
-			config = this.#ports.extensions.config();
-		} catch (failure: unknown) {
-			const line = `no ui part's server can run: ${text(failure)}`;
-			this.#ports.log(line);
-			return { servers: [], problems: [line] };
-		}
-		const problems: string[] = [];
-		const say = (line: string): void => {
-			this.#ports.log(line);
-			if (this.#ui !== undefined)
-				keep(this.#ui.log, { level: "warn", text: line });
-		};
-		const servers = await uiServersWire(
-			config.extensions,
-			() => this.#ports.uiNode(),
-			this.#ports.devhubVersion,
-			say,
-			(line) => {
-				say(line);
-				problems.push(line);
-			},
-		);
-		// Their defaults that name a program (`PROGRAM_SETTINGS`): with no
-		// folder, one in "the Workspace's folder" is left out, and one by
-		// an absolute path is judged as the person's own (no folder).
-		const asked: { server: number; key: string; value: string }[] = [];
-		servers.forEach((server, at) => {
-			for (const key of PROGRAM_SETTINGS)
-				for (const value of programValues(server.settings, key))
-					asked.push({ server: at, key, value });
-		});
-		const absolute = asked.filter(({ value }) => !inAnyFolder(value));
-		const covered = await this.#covered(
-			undefined,
-			absolute.map(({ key, value }) => programTarget(key, value, "/")),
-			"machine",
-		);
-		const out = [...servers];
-		for (const one of asked) {
-			const at = absolute.indexOf(one);
-			const why =
-				at === -1
-					? "ui パートのサーバーはすべてのワークスペースに共通なので、フォルダの中のプログラムを指せません"
-					: covered[at];
-			if (why === undefined) continue;
-			const server = out[one.server]!;
-			out[one.server] = {
-				...server,
-				settings: withoutSetting(server.settings, one.key),
-			};
-			say(
-				`サーバー ${server.name} の既定値 ${JSON.stringify(one.key)} は ${JSON.stringify(one.value)} を指していますが、${why}。使いません`,
-			);
-		}
-		return { servers: out, problems };
+	async #serversAgain(
+		control: RpcPeer,
+		host: Supervised,
+		building: ReturnType<HostServers["of"]>,
+		trust?: number,
+	): Promise<boolean> {
+		const named = await building;
+		if (control.closed) return false;
+		if (trust !== undefined && trust !== this.#servers.trust) return false;
+		control.notify("host/servers", this.#servers.given(host, named));
+		return true;
+	}
+
+	/** Why a host still runs the servers it had, on the log and in its own. */
+	#notBuilt(host: Supervised, line: string): void {
+		this.#ports.log(line);
+		keep(host.log, { level: "error", text: line });
+	}
+
+	/** `tell` once what `control` was to be told before it has been. */
+	#next(control: RpcPeer, tell: () => Promise<void>): Promise<void> {
+		return inTurn(this.#settingsTold, control, tell);
 	}
 
 	#tellUiServers(control: RpcPeer): void {
 		const ui = this.#ui;
 		if (ui === undefined) return;
-		void this.#uiServers().then((named) => {
-			if (!control.closed)
-				control.notify("host/servers", {
-					servers: this.#given(ui, named.servers),
-					...problemsOf(named),
-				});
-		});
-	}
-
-	/**
-	 * `servers`, kept as what `host` was last given (`sent`); a refusal at
-	 * the spawn of a server no longer among them is taken down.
-	 */
-	#given(
-		host: Supervised,
-		servers: LspServerConfigWire[],
-	): LspServerConfigWire[] {
-		host.sent = new Map(servers.map((server) => [server.name, server]));
-		for (const [server, workspace] of host.spawnRefused) {
-			if (host.sent.has(server)) continue;
-			this.#spawnRefused(host, workspace, server, undefined);
-		}
-		return servers;
-	}
-
-	/**
-	 * Says, or takes down (`problem` undefined), the refusal of `server`'s
-	 * spawn for `workspace`.
-	 */
-	#spawnRefused(
-		host: Supervised,
-		workspace: string,
-		server: string,
-		problem: SettingsProblem | undefined,
-	): void {
-		if (problem === undefined) {
-			if (!host.spawnRefused.delete(server)) return;
-		} else host.spawnRefused.set(server, workspace);
-		this.#ports.serverProblems(
-			workspace,
-			`${host.roles.join("+")} host spawn:${server}`,
-			problem === undefined ? [] : [problem],
+		this.#serversAgain(control, ui, this.#servers.ofUi(ui)).catch(
+			(failure: unknown) => {
+				this.#notBuilt(ui, keepsServers(failure));
+			},
 		);
-	}
-
-	/**
-	 * Why each of `targets` may not run, as `programsCovered` says: one
-	 * that throws, or answers for other than each, counts every one as in
-	 * an untrusted folder.
-	 */
-	async #covered(
-		workspace: string | undefined,
-		targets: readonly string[],
-		where: "machine" | "toolchain",
-		delivered: readonly boolean[] = [],
-	): Promise<readonly (string | undefined)[]> {
-		if (targets.length === 0) return [];
-		try {
-			const covered = await this.#ports.programsCovered(
-				workspace,
-				targets,
-				where,
-				...(delivered.some(Boolean) ? [delivered] : []),
-			);
-			if (covered.length !== targets.length)
-				throw new Error(
-					`${String(covered.length)} answers came for ${String(targets.length)} programs`,
-				);
-			return covered;
-		} catch (failure: unknown) {
-			const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${text(failure)}`;
-			return targets.map(() => why);
-		}
-	}
-
-	/**
-	 * Whether a host may spawn a server's program (`host/program`), asked
-	 * just before each spawn: what it runs is what is judged here, so a
-	 * program that appeared, or a folder whose trust was taken back, since
-	 * its servers were sent is refused all the same. Judged in the frame of
-	 * the place that runs it (`folder` as that place names it; none: the
-	 * UI host's, which has no folder):
-	 *
-	 * - its program, `argv[0]`, an absolute path (a name the host found on
-	 *   `PATH`);
-	 * - each other word that is an absolute path, and each that is a word
-	 *   of the command it was sent that named `${root}` (`rooted`), by its
-	 *   text wherever it stands (a part's `resolveLaunch` may put words
-	 *   before it);
-	 * - each program its settings name (`PROGRAM_SETTINGS`), as the host
-	 *   gives them to the server.
-	 *
-	 * DevHub's own words (the leading `delivered` ones where they were
-	 * sent: a package's program, or `${node}`; and `extensionWords`, files
-	 * of the delivered extension, by their text) are judged only for being
-	 * in the Workspace's folder; a word that named `${root}` never is. A
-	 * judgement during which trust changed is made again. Why not is said
-	 * for the Workspace (`<roles> host spawn:<server>`), unless the server
-	 * was sent `unavailable` (said where that was decided) or is no longer
-	 * given once judged, and taken down once allowed or no longer given;
-	 * the answer is why not, or `null`.
-	 */
-	async #judgeProgram(
-		host: Supervised & { readonly roles: readonly HostRole[] },
-		workspace: string | undefined,
-		folder: string | undefined,
-		asked: RpcMethods["host/program"]["params"],
-		covered: (
-			targets: readonly string[],
-			delivered: readonly boolean[],
-		) => Promise<readonly (string | undefined)[]>,
-	): Promise<string | null> {
-		const { server } = asked;
-		let refused: string | null = null;
-		for (let tries = 1; ; tries += 1) {
-			const generation = this.#trustGeneration;
-			refused = await this.#judgedOnce(host, folder, asked, covered);
-			if (generation === this.#trustGeneration) break;
-			if (tries === 3) {
-				refused = `信頼するフォルダが判断のたびに変わったため (${String(tries)} 回)、実行しません`;
-				break;
-			}
-		}
-		const wire = host.sent.get(server);
-		const file =
-			wire === undefined
-				? "拡張機能ホスト"
-				: wire.source.kind === "settings"
-					? `[editor.language_servers.${server}]`
-					: `${wire.source.extension} のマニフェスト`;
-		if (refused !== null)
-			keep(host.log, {
-				level: "warn",
-				text: `言語サーバー ${server} は実行しません: ${refused}`,
-			});
-		// A server sent `unavailable` is said where that was decided
-		// (`#gated`, or the server's build), not again here; one no longer
-		// given (servers sent again while it was judged) is not said at all.
-		if (workspace !== undefined)
-			this.#spawnRefused(
-				host,
-				workspace,
-				server,
-				refused === null || wire === undefined || refused === wire.unavailable
-					? undefined
-					: {
-							file,
-							kind: "program",
-							message: `言語サーバー ${server} は実行しません: ${refused}`,
-						},
-			);
-		return refused;
-	}
-
-	/** `#judgeProgram`'s one judgement, under the trust as it is now. */
-	async #judgedOnce(
-		host: Supervised,
-		folder: string | undefined,
-		{ server, argv, programs }: RpcMethods["host/program"]["params"],
-		covered: (
-			targets: readonly string[],
-			delivered: readonly boolean[],
-		) => Promise<readonly (string | undefined)[]>,
-	): Promise<string | null> {
-		const wire = host.sent.get(server);
-		if (wire === undefined)
-			return `DevHub はこのホストに ${server} という言語サーバーを渡していません`;
-		if (wire.unavailable !== undefined) return wire.unavailable;
-		const program = argv[0] ?? "";
-		if (!program.startsWith("/"))
-			return `プログラム ${JSON.stringify(program)} が絶対パスではありません`;
-		const asked: { what: string; path: string; delivered: boolean }[] = [];
-		const refused: string[] = [];
-		const rooted = new Set((wire.rooted ?? []).map((at) => wire.command[at]));
-		const own = new Set(wire.extensionWords ?? []);
-		argv.forEach((word, at) => {
-			const what = at === 0 ? "プログラム" : "引数";
-			// A word that named `${root}` is the folder's, whatever else it is.
-			if (at > 0 && rooted.has(word)) {
-				if (folder === undefined)
-					refused.push(
-						`${JSON.stringify(word)} はフォルダを指していますが、このホストにはフォルダがありません`,
-					);
-				else
-					asked.push({
-						what,
-						path: settingPath(word, folder),
-						delivered: false,
-					});
-				return;
-			}
-			if (!word.startsWith("/")) return;
-			// DevHub's own: the leading words it resolved, where it sent
-			// them, and a file of the delivered extension, by its text.
-			const delivered =
-				(at < (wire.delivered ?? 0) && word === wire.command[at]) ||
-				own.has(word);
-			asked.push({ what, path: word, delivered });
-		});
-		for (const { key, value } of programs) {
-			if (folder === undefined && inAnyFolder(value)) {
-				refused.push(
-					`${key} が指す ${JSON.stringify(value)} はワークスペースのフォルダの中ですが、このホストにはワークスペースのフォルダがありません`,
-				);
-				continue;
-			}
-			asked.push({
-				what: `${key} が指すプログラム`,
-				path: programTarget(key, value, folder ?? "/"),
-				delivered: false,
-			});
-		}
-		const answers =
-			asked.length === 0
-				? []
-				: await covered(
-						asked.map(({ path }) => path),
-						asked.map(({ delivered }) => delivered),
-					);
-		asked.forEach(({ what, path }, at) => {
-			const why = answers[at];
-			if (why !== undefined)
-				refused.push(`${what} ${JSON.stringify(path)}: ${why}`);
-		});
-		return refused.length === 0 ? null : refused.join("; ");
 	}
 
 	#configure(control: RpcPeer): void {
@@ -1268,7 +993,7 @@ export class ExtensionHosts {
 			config = this.#ports.extensions.config();
 		} catch (failure: unknown) {
 			// A lock that cannot be read: no extension runs, and why is said.
-			this.#ports.log(`no extension can run: ${text(failure)}`);
+			this.#ports.log(`no extension can run: ${failureText(failure)}`);
 			config = { extensions: [] };
 		}
 		control.notify("broker/configure", config);
@@ -1278,7 +1003,7 @@ export class ExtensionHosts {
 	}
 
 	/** The settings' run-time layer changed: the broker's parts follow. */
-	runSettingsChanged(run: FileValues): void {
+	runSettingsChanged(run: LayerValues): void {
 		const control = this.#ui?.control;
 		if (control === undefined || control.closed) return;
 		control.notify("broker/runSettings", { run });
@@ -1293,17 +1018,7 @@ export class ExtensionHosts {
 			const ui = this.#ui;
 			if (ui?.control !== control)
 				throw new Error("the UI host that asked has gone");
-			const read =
-				workspace === null
-					? this.#ports.personSettings
-					: this.#ports.workspaceSettings &&
-						(() => this.#ports.workspaceSettings!(workspace));
-			return this.#treeFor(
-				ui,
-				workspace ?? undefined,
-				workspace ?? "UI ホスト",
-				read,
-			);
+			return this.#settings.treeFor(ui, workspace ?? undefined);
 		});
 		control.handle("broker/setSetting", ({ key, value, language }) => {
 			const set = this.#ports.setRunSetting;
@@ -1339,22 +1054,26 @@ export class ExtensionHosts {
 			const known = this.#workspaces.get(workspace)?.places;
 			return (known ?? (await this.#ports.places(workspace))).info;
 		});
+		control.handle("ext/paneLine", ({ words }) => readPaneLine(words));
 		control.handle("ext/service", (params) => extensions.service(params));
-		control.handle("ext/paths", async ({ workspace, paths, to }) => ({
-			paths: await extensions.paths(workspace, paths, to),
+		control.handle("ext/files", async ({ workspace, role, files, to }) => ({
+			files: await extensions.files(workspace, role, files, to),
 		}));
+		control.handle("ext/host", async ({ workspace, role }) => {
+			this.reconnect(workspace);
+			return { down: await this.#comesUp(workspace, role) };
+		});
 		control.handle("ext/deliver", async ({ repository, workspace, role }) => {
 			const record = this.#workspaces.get(workspace);
 			const places = record?.places;
 			const host = record?.hosts?.find((candidate) =>
-				candidate.roles.includes(role as HostRole),
+				candidate.roles.includes(role),
 			);
 			if (places === undefined || host === undefined) {
 				throw new Error(
 					`the ${role} host of ${workspace} is not running, so ${repository} cannot be delivered there`,
 				);
 			}
-			const directory = await extensions.deliver(repository, host.place);
 			const folder = places.info.folder;
 			const root =
 				host.place.id === places.machine.id
@@ -1362,15 +1081,48 @@ export class ExtensionHosts {
 					: host.place.paths.toToolchain(folder);
 			if (root === undefined) {
 				throw new Error(
-					`${folder} is not mounted in the toolchain${host.place.where}, so a toolchain part has no folder there`,
+					`${folder} is not mounted in the toolchain${machineWhere(host.place.names)}, so a toolchain part has no folder there`,
 				);
 			}
+			const extension = extensions
+				.config()
+				.extensions.find((one) => one.repository === repository);
+			const part = extension?.manifest.parts[role];
+			if (extension === undefined || part === undefined)
+				throw new Error(`${repository} has no ${role} part that may run`);
+			const byTrust = runsFolderCode(part, root);
+			const untrusted = byTrust
+				? (await this.#ports.whyUntrusted(workspace))?.reason
+				: undefined;
+			if (untrusted !== undefined) {
+				const { title } = extension.manifest;
+				this.#ports.waitsForTrust(workspace, { extensions: [title] });
+				return { untrusted: `拡張機能 ${title} は、${untrusted}` };
+			}
+			const directory = await extensions.deliver(repository, host.place);
 			return {
 				directory,
 				root,
+				byTrust,
 				workspace: { ...places.info, folder: root },
 			};
 		});
+	}
+
+	/** The process that ran is not the UI host any more: its port is closed, and what ran there is told why. */
+	#uiGone(ui: UiHost, message: string): void {
+		ui.process = undefined;
+		ui.control?.close();
+		ui.control = undefined;
+		this.#ports.extensions.uiHostGone(message);
+	}
+
+	/** The UI host's control port, for what only a running one can do. */
+	#uiControl(so = "") {
+		const control = this.#ui?.control;
+		if (control === undefined)
+			throw new Error(`the UI host is not running${so}`);
+		return control;
 	}
 
 	#uiDown(ui: UiHost, message: string): void {
@@ -1381,30 +1133,27 @@ export class ExtensionHosts {
 	}
 
 	#connectPageToUi(record: WorkspaceRecord): void {
-		const ui = this.#ui;
-		if (ui?.process === undefined) return;
-		const channel = this.#ports.channel();
-		ui.process.connect(
-			{ type: "connect", peer: { kind: "page", workspace: record.id } },
-			channel.port1,
-		);
-		record.page?.deliver(
-			{ generation: ++record.generation, peer: { kind: "ui" } },
-			channel.port2,
-		);
+		this.#joinUi({ kind: "page", workspace: record.id }, record, record.page);
 	}
 
 	#connectPageHostToUi(workspace: string): void {
-		const ui = this.#ui;
 		const side = this.#sides.get(workspace);
-		if (ui?.process === undefined || side === undefined) return;
+		if (side === undefined) return;
+		this.#joinUi({ kind: "pageHost", workspace }, side, side.ends);
+	}
+
+	/** A port between the UI host, if it runs, and one of a Workspace's pages. */
+	#joinUi(
+		peer: UiHostConnect["peer"],
+		page: { generation: number },
+		ends: PageEnds | undefined,
+	): void {
+		const process = this.#ui?.process;
+		if (process === undefined) return;
 		const channel = this.#ports.channel();
-		ui.process.connect(
-			{ type: "connect", peer: { kind: "pageHost", workspace } },
-			channel.port1,
-		);
-		side.ends.deliver(
-			{ generation: ++side.generation, peer: { kind: "ui" } },
+		process.connect({ type: "connect", peer }, channel.port1);
+		ends?.deliver(
+			{ generation: ++page.generation, peer: { kind: "ui" } },
 			channel.port2,
 		);
 	}
@@ -1422,15 +1171,19 @@ export class ExtensionHosts {
 			places = await this.#ports.places(record.id);
 		} catch (failure: unknown) {
 			if (record.ended) return;
-			record.placing = text(failure);
+			record.placing = failureReason(
+				failure,
+				`where the parts of ${record.id} run was not told`,
+			);
 			record.page?.state(placingState(record.placing));
+			this.#moved();
 			return;
 		}
 		if (record.ended || record.hosts !== undefined) return;
 		record.placing = undefined;
 		record.places = places;
 		const host = (
-			roles: readonly HostRole[],
+			roles: readonly PartRole[],
 			place: ToolchainRuntime,
 		): LinkHost => ({
 			roles,
@@ -1438,6 +1191,7 @@ export class ExtensionHosts {
 			folder: places.info.folder,
 			sent: new Map(),
 			spawnRefused: new Map(),
+			failing: false,
 			placeWire: {
 				machine: places.info.machine,
 				container: place.id !== places.machine.id,
@@ -1445,7 +1199,7 @@ export class ExtensionHosts {
 			state: "starting",
 			message: undefined,
 			log: [],
-			budget: new RestartBudget(),
+			budget: new RestartBudget(EXTENSION_RESTARTS),
 			run: undefined,
 		});
 		record.hosts =
@@ -1469,6 +1223,27 @@ export class ExtensionHosts {
 		run.cancel.cancel();
 	}
 
+	/** Settles once `workspace`'s host of `role` is up, or with why it is not coming. */
+	async #comesUp(workspace: string, role: PartRole): Promise<string | null> {
+		for (;;) {
+			const record = this.#workspaces.get(workspace);
+			if (record === undefined)
+				return "ワークスペースが閉じているため、拡張機能のホストがありません。";
+			const host = record.hosts?.find(({ roles }) => roles.includes(role));
+			if (host === undefined) {
+				if (record.placing !== undefined) return record.placing;
+			} else if (host.state === "running") return null;
+			else if (host.state !== "starting")
+				return host.message ?? `${hostName(workspace, host)} is ${host.state}`;
+			await new Promise<void>((resolve) => this.#waiting.push(resolve));
+		}
+	}
+
+	/** A host's state moved, or its Workspace ended. */
+	#moved(): void {
+		for (const look of this.#waiting.splice(0)) look();
+	}
+
 	#setState(
 		record: WorkspaceRecord,
 		host: LinkHost,
@@ -1477,6 +1252,7 @@ export class ExtensionHosts {
 	): void {
 		host.state = state;
 		host.message = message;
+		this.#moved();
 		if (record.ended) return;
 		if (record.page !== undefined) record.page.state(stateOf(host));
 		else if (state === "down" && message !== undefined) {
@@ -1486,6 +1262,7 @@ export class ExtensionHosts {
 
 	#start(record: WorkspaceRecord, host: LinkHost): void {
 		this.#stop(host);
+		this.#servers.failing(record.id, host, []);
 		const run: Run = {
 			cancel: new CancellationToken(),
 			control: undefined,
@@ -1508,11 +1285,11 @@ export class ExtensionHosts {
 		let env: Record<string, string>;
 		try {
 			const node = await place.nodeProgram();
-			if (node.kind === "unavailable") throw new Error(node.reason);
+			if (node.kind === "unavailable")
+				throw new Refusal(node.reason.message, node.reason.shown);
 			const program = await this.#ports.hostProgram(place);
 			// The place's environment, as a person's shell there has it, with
-			// the Node's own on top: a stream's `env` is the whole of it here
-			// and is laid over the login environment on a host.
+			// the Node's own on top: a stream's `env` is the whole of it.
 			env = { ...(await place.environment()), ...node.environment };
 			argv = [
 				node.path,
@@ -1523,13 +1300,17 @@ export class ExtensionHosts {
 		} catch (failure: unknown) {
 			if (host.run !== run) return;
 			host.run = undefined;
-			const message = `${machinePrefix(place.where, "で")}${name}を起動できませんでした: ${text(failure)}`;
+			const message = `${machinePrefix(place.names, "で")}${name}を起動できませんでした: ${failureReason(failure, `${hostName(record.id, host)} did not start`)}`;
 			this.#ports.log(message);
 			this.#setState(record, host, "disconnected", message);
 			return;
 		}
 		if (host.run !== run || run.stopping) return;
 
+		/** That it said no hello in time, once it did not: it is being ended for it. */
+		let silent: string | undefined;
+		let notGone: (failure: Refusal) => void = () => undefined;
+		const lingers = new Promise<never>((_, reject) => (notGone = reject));
 		const control = this.#ports.channel();
 		const page = this.#ports.channel();
 		const ui = this.#ports.channel();
@@ -1538,17 +1319,7 @@ export class ExtensionHosts {
 			control.port1,
 			name,
 			() => this.#configuration(record, host),
-			(asked) => {
-				const frame = this.#frame(host);
-				return this.#judgeProgram(
-					host,
-					record.id,
-					frame.folder,
-					asked,
-					(targets, delivered) =>
-						this.#inFrame(record.id, host, frame, targets, delivered),
-				);
-			},
+			(asked) => this.#servers.judgeOn(record.id, host, asked),
 			() => {
 				if (host.run !== run) return;
 				// Started again while its Workspace is inactive: it stays so.
@@ -1562,7 +1333,25 @@ export class ExtensionHosts {
 				this.#stop(host);
 				this.#setState(record, host, "down", message);
 			},
+			(message) => {
+				if (host.run !== run) return;
+				silent = `${machinePrefix(place.names)}${message}`;
+				run.cancel.cancel();
+				setTimeout(
+					() =>
+						notGone(new Refusal("it has not ended", "まだ終了していません")),
+					this.#ports.stopMs ?? STOP_MS,
+				);
+			},
 		);
+		run.control.on("host/serversWanted", ({ servers }) => {
+			if (host.run !== run) return;
+			this.#ports.packages?.lookAgain(host.place, servers);
+			this.#servers.wanted(record.id, host, servers);
+		});
+		run.control.on("host/serverFailures", ({ failures }) => {
+			if (host.run === run) this.#servers.failing(record.id, host, failures);
+		});
 		const pageEnd: ExtensionHostEndWire = {
 			generation: ++record.generation,
 			peer: { kind: "host", roles: host.roles },
@@ -1601,49 +1390,52 @@ export class ExtensionHosts {
 		void (async () => {
 			for await (const chunk of stream.stdout) void chunk;
 		})();
-		let ending: {
-			end?: { code: number | null; signal: string | null; stderr: string };
-			refused?: string;
-		};
+		let ending:
+			| (ProgramEnded & { readonly stderr: string })
+			| { failure: unknown };
 		try {
-			const end = await stream.ended;
+			const end = await Promise.race([stream.ended, lingers]);
 			ending = {
-				end: {
-					code: end.code,
-					signal: end.signal,
-					stderr: end.stderr.toString("utf8"),
-				},
+				code: end.code,
+				signal: end.signal,
+				stderr: end.stderr.toString("utf8"),
 			};
 		} catch (failure: unknown) {
-			ending = { refused: text(failure) };
+			ending = { failure };
 		}
 		run.control?.close();
+		// Ended by DevHub: however its stream ended, nothing was lost.
 		if (host.run !== run || run.stopping || record.ended) return;
 		host.run = undefined;
-		if (ending.refused !== undefined) {
-			const message = `${machinePrefix(place.where)}${name}との接続が切れました: ${ending.refused}`;
+		this.#servers.failing(record.id, host, []);
+		if ("failure" in ending) {
+			const why = failureReason(
+				ending.failure,
+				`${hostName(record.id, host)} was lost`,
+			);
+			const message =
+				silent === undefined
+					? `${machinePrefix(place.names)}${name}との接続が切れました: ${why}`
+					: `${silent}: ${why}`;
 			this.#ports.log(message);
 			this.#setState(record, host, "disconnected", message);
 			return;
 		}
-		const end = ending.end;
-		const how =
-			end?.signal != null
-				? `${end.signal} で強制終了されました`
-				: `コード ${String(end?.code)} で終了しました`;
-		const last = lastLines(end?.stderr ?? "");
-		const message = `${machinePrefix(place.where)}${name}が${how}${last === "" ? "" : `: ${last}`}`;
-		this.#ports.log(message);
-		if (!host.budget.take(this.#ports.now())) {
-			this.#setState(
-				record,
-				host,
-				"down",
-				`${message} (再起動の上限に達しました: 3 分間に 5 回)`,
-			);
+		if (silent !== undefined) {
+			const message = `${silent}${lastSaid(ending.stderr)}`;
+			this.#ports.log(message);
+			this.#setState(record, host, "disconnected", message);
 			return;
 		}
-		this.#start(record, host);
+		const how =
+			ending.signal !== null
+				? `${ending.signal} で強制終了されました`
+				: `コード ${String(ending.code)} で終了しました`;
+		const { again, rest } = host.budget.died(this.#ports.now(), ending.stderr);
+		const message = `${machinePrefix(place.names)}${name}が${how}${rest}`;
+		this.#ports.log(message);
+		if (again) this.#start(record, host);
+		else this.#setState(record, host, "down", message);
 	}
 
 	/**
@@ -1655,19 +1447,17 @@ export class ExtensionHosts {
 		record: WorkspaceRecord,
 		host: LinkHost,
 	): Promise<HostConfiguration> {
-		const named = await this.#servers(record, host);
-		const servers = this.#given(host, named.servers);
-		const workspaceSettings = await this.#treeFor(
+		// A Workspace opened is told a package failed only once it has been
+		// looked for anew; an attempt under way is its too.
+		if (host.roles.includes("toolchain")) this.#ports.packages?.tryAgain();
+		const servers = this.#servers.given(
 			host,
-			record.id,
-			record.id,
-			this.#ports.workspaceSettings &&
-				(() => this.#ports.workspaceSettings!(record.id)),
+			await this.#serversOf(record, host),
 		);
+		const workspaceSettings = await this.#settings.treeFor(host, record.id);
 		return {
 			folder: host.folder,
-			servers,
-			...problemsOf(named),
+			...servers,
 			workspaceSettings,
 			mounts:
 				host.place.paths.mounts === undefined
@@ -1680,203 +1470,8 @@ export class ExtensionHosts {
 		};
 	}
 
-	/**
-	 * A Workspace host's servers: the settings' and its parts', with no
-	 * program in an untrusted folder (`#gated`). The settings tree is not
-	 * read for them, so building them again (`trustChanged`) tells nothing.
-	 */
-	async #servers(record: WorkspaceRecord, host: LinkHost): Promise<Named> {
-		const problems: string[] = [];
-		// The settings' servers are the toolchain's: a refused settings file
-		// is said where they would be.
-		const refusal = host.roles.includes("toolchain")
-			? this.#ports.settingsRefusal?.()
-			: undefined;
-		if (refusal !== undefined) problems.push(refusal);
-		const settings = await this.#ports.languageServers(
-			record.id,
-			host.roles,
-			host.place,
-			// A package installed after the host was answered: its servers again.
-			() => {
-				this.#tellServers(record, host);
-			},
-		);
-		const say = (line: string): void => {
-			this.#ports.log(line);
-			keep(host.log, { level: "warn", text: line });
-		};
-		const parts = await partServersWire(
-			this.#ports.extensions,
-			host.roles,
-			host.place,
-			host.folder,
-			new Set(settings.map((one) => one.name)),
-			this.#ports.devhubVersion,
-			say,
-			this.#ports.packages,
-			(line) => {
-				say(line);
-				problems.push(line);
-			},
-		);
-		return {
-			servers: await this.#gated(record.id, host, [...settings, ...parts]),
-			problems,
-		};
-	}
-
-	/**
-	 * Where a Workspace host's programs are judged: its folder as its place
-	 * names it (a container's by its mounts), and which place that is. A
-	 * folder not mounted there (`unmounted`) has no paths there to tell in
-	 * it from out of it, so every program there counts as in the folder.
-	 */
-	#frame(host: LinkHost): Frame {
-		const folder = host.place.paths.toToolchain(host.folder);
-		if (folder === undefined)
-			return {
-				folder,
-				unmounted: `ワークスペースのフォルダ ${host.folder} が${machineName(host.place.where) === "" ? "" : ` ${machineName(host.place.where)} に`}マウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います`,
-			};
-		return {
-			folder,
-			where: host.place.paths.mounts === undefined ? "machine" : "toolchain",
-		};
-	}
-
-	/**
-	 * `targets` judged in `frame`: as its place names them, or, the folder
-	 * not mounted there, each as the folder itself, by its trust on its
-	 * machine.
-	 */
-	async #inFrame(
-		workspace: string,
-		host: LinkHost,
-		frame: Frame,
-		targets: readonly string[],
-		delivered: readonly boolean[] = [],
-	): Promise<readonly (string | undefined)[]> {
-		if (frame.folder !== undefined)
-			return this.#covered(workspace, targets, frame.where, delivered);
-		if (targets.length === 0) return [];
-		const [why] = await this.#covered(workspace, [host.folder], "machine");
-		return targets.map((): string | undefined =>
-			why === undefined ? undefined : `${frame.unmounted}: ${why}`,
-		);
-	}
-
-	/**
-	 * `servers` with no program in an untrusted folder or repository
-	 * (`programsCovered`), as their wires say them, before they are sent
-	 * (`host/program` judges each again at its spawn, which is what keeps
-	 * one from running): a settings server's program relative to the
-	 * Workspace's folder, run as the absolute path it is judged as, and
-	 * each word of a part's command that names `${root}` (`rooted`), make
-	 * the server `unavailable`, with why; such a default
-	 * (`PROGRAM_SETTINGS` in a part's `servers[].settings`) is left out.
-	 * Each is said for the Workspace. All are judged in the frame of the
-	 * host's place (`#frame`).
-	 */
-	async #gated(
-		workspace: string,
-		host: LinkHost,
-		servers: readonly LspServerConfigWire[],
-	): Promise<LspServerConfigWire[]> {
-		type Asked =
-			| { readonly server: number; readonly word: number }
-			| {
-					readonly server: number;
-					readonly key: string;
-					readonly value: string;
-			  };
-		const asked: Asked[] = [];
-		const targets: string[] = [];
-		const frame = this.#frame(host);
-		servers.forEach((server, at) => {
-			const judged = (word: string, index: number): boolean =>
-				server.source.kind === "settings"
-					? index === 0 && word.includes("/") && !word.startsWith("/")
-					: (server.rooted ?? []).includes(index);
-			server.command.forEach((word, index) => {
-				if (!judged(word, index)) return;
-				asked.push({ server: at, word: index });
-				targets.push(
-					frame.folder === undefined ? word : settingPath(word, frame.folder),
-				);
-			});
-			for (const key of PROGRAM_SETTINGS)
-				for (const value of programValues(server.settings, key)) {
-					asked.push({ server: at, key, value });
-					targets.push(
-						frame.folder === undefined
-							? value
-							: programTarget(key, value, frame.folder),
-					);
-				}
-		});
-		const source = `${host.roles.join("+")} host`;
-		if (targets.length === 0) {
-			this.#ports.serverProblems(workspace, source, []);
-			return [...servers];
-		}
-		const covered = await this.#inFrame(workspace, host, frame, targets);
-		// What is run is what was judged: a relative program becomes the
-		// path it was judged as, in the place's own frame.
-		const out = servers.map((server, at) => {
-			const first = asked.findIndex(
-				(one) => one.server === at && "word" in one && one.word === 0,
-			);
-			return first === -1 || server.source.kind !== "settings"
-				? { ...server }
-				: {
-						...server,
-						command: [targets[first]!, ...server.command.slice(1)],
-					};
-		});
-		const problems: SettingsProblem[] = [];
-		asked.forEach((one, at) => {
-			const why = covered[at];
-			if (why === undefined) return;
-			const server = out[one.server]!;
-			const file =
-				server.source.kind === "settings"
-					? `[editor.language_servers.${server.name}]`
-					: `${server.source.extension} のマニフェスト`;
-			if ("word" in one) {
-				const word = servers[one.server]?.command[one.word] ?? "";
-				const message = `言語サーバー ${server.name} は ${JSON.stringify(word)} を実行しますが、${why}。そのため起動しません`;
-				out[one.server] = {
-					...server,
-					unavailable: server.unavailable ?? message,
-				};
-				problems.push({ file, kind: "program", message });
-			} else {
-				out[one.server] = {
-					...server,
-					settings: withoutSetting(server.settings, one.key),
-				};
-				problems.push({
-					file,
-					kind: "program",
-					message: `言語サーバー ${server.name} の既定値 ${JSON.stringify(one.key)} は ${JSON.stringify(one.value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`,
-				});
-			}
-		});
-		for (const problem of problems)
-			keep(host.log, {
-				level: "warn",
-				text: `${problem.file}: ${problem.message}`,
-			});
-		this.#ports.serverProblems(workspace, source, problems);
-		return out;
-	}
-
-	/** Each host's last settings change told (`workspaceSettingsChanged`), by its control port. */
-	readonly #settingsTold = new WeakMap<RpcPeer, Promise<void>>();
-
-	/** Told one more at each trust change (`trustChanged`): an older pass stops. */
-	#trustGeneration = 0;
+	/** The last each host is told of its settings and servers (`#next`), by its control port. */
+	readonly #settingsTold: Turns<RpcPeer> = new Map();
 
 	/**
 	 * Which folders are trusted changed. Each host's servers are built
@@ -1887,102 +1482,52 @@ export class ExtensionHosts {
 	 * that fails is said for its Workspace, and the others are still told.
 	 * A host not yet configured asks for its servers when it is, under the
 	 * trust then. A pass a newer change overtakes stops; the newer one
-	 * tells everything.
+	 * tells everything. The broker does the same for the extensions' parts
+	 * (`broker/trustChanged`).
 	 */
 	async trustChanged(): Promise<void> {
-		const generation = ++this.#trustGeneration;
+		const trust = this.#servers.trustChanged();
 		const ui = this.#ui;
 		const uiControl = ui?.control;
+		if (uiControl !== undefined && !uiControl.closed)
+			uiControl.notify("broker/trustChanged", null);
 		if (ui !== undefined && uiControl !== undefined && !uiControl.closed)
 			try {
-				const named = await this.#uiServers();
-				const servers = this.#given(ui, named.servers);
-				if (generation !== this.#trustGeneration) return;
-				if (!uiControl.closed) {
-					uiControl.notify("host/servers", { servers, ...problemsOf(named) });
+				if (
+					await this.#serversAgain(uiControl, ui, this.#servers.ofUi(ui), trust)
+				)
 					uiControl.notify("host/recheck", null);
-				}
 			} catch (failure: unknown) {
-				const line = `the UI host's servers could not be judged again after the trust changed: ${text(failure)}`;
-				this.#ports.log(line);
-				keep(ui.log, { level: "error", text: line });
+				this.#notBuilt(
+					ui,
+					`the UI host's servers could not be judged again after the trust changed: ${failureText(failure)}`,
+				);
 			}
 		for (const record of [...this.#workspaces.values()])
 			for (const host of record.hosts ?? []) {
-				if (generation !== this.#trustGeneration) return;
+				if (trust !== this.#servers.trust) return;
 				const control = host.run?.control;
 				if (control === undefined || control.closed) continue;
 				try {
-					const named = await this.#servers(record, host);
-					const servers = this.#given(host, named.servers);
-					if (generation !== this.#trustGeneration) return;
-					if (control.closed) continue;
-					control.notify("host/servers", { servers, ...problemsOf(named) });
-					control.notify("host/recheck", null);
+					if (
+						await this.#serversAgain(
+							control,
+							host,
+							this.#serversOf(record, host),
+							trust,
+						)
+					)
+						control.notify("host/recheck", null);
 				} catch (failure: unknown) {
-					const message = `信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: ${text(failure)}`;
+					const message = `信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: ${failureReason(failure, "the language servers were not judged again")}`;
 					keep(host.log, { level: "error", text: message });
-					this.#ports.serverProblems(
-						record.id,
-						`${host.roles.join("+")} host`,
-						[{ file: "信頼", kind: "program", message }],
-					);
+					this.#ports.serverProblems(record.id, problemSource(host, "judged"), [
+						{ file: TRUST_CHECK, kind: "program", message },
+					]);
 					if (!control.closed) control.notify("host/recheck", null);
 				}
 			}
 	}
-
-	/**
-	 * A host's settings tree from `read` (none: `{}`), what of it could not
-	 * be taken in the host's log (main's log has it already). A read that
-	 * fails (`read` says what it could not take rather than failing, so
-	 * this is its Workspace gone, or a fault) is said in both logs and to
-	 * the person (`failed`), and what `read` last gave for `workspace`
-	 * stands (`{}` if nothing did), so the servers still start.
-	 */
-	async #treeFor(
-		host: { readonly log: HostLog[] },
-		workspace: string | undefined,
-		whose: string,
-		read:
-			| (() => Promise<{
-					readonly settings: SettingsTree;
-					readonly problems: readonly SettingsProblem[];
-			  }>)
-			| undefined,
-	): Promise<SettingsTree> {
-		if (read === undefined) return {};
-		const lastKey = workspace ?? "";
-		try {
-			const { settings, problems } = await read();
-			for (const problem of problems)
-				keep(host.log, {
-					level: "warn",
-					text: `the settings: ${settingsProblemText(problem)}`,
-				});
-			this.#lastTrees.set(lastKey, settings);
-			if (this.#unread.delete(lastKey))
-				this.#ports.settingsUnread(workspace, undefined);
-			this.#tellBroker(workspace, settings);
-			return settings;
-		} catch (failure: unknown) {
-			const last = this.#lastTrees.get(lastKey);
-			const line = `${whose} の設定を読めなかったため、言語サーバーは${last === undefined ? "設定なしで" : "前回の設定で"}起動します: ${text(failure)}`;
-			this.#ports.log(line);
-			keep(host.log, { level: "warn", text: line });
-			// A Workspace closed meanwhile has nobody to tell.
-			if (workspace === undefined || this.#workspaces.has(workspace)) {
-				this.#unread.add(lastKey);
-				this.#ports.settingsUnread(workspace, line);
-			}
-			return last ?? {};
-		}
-	}
-
-	/** What `#treeFor` last read, by Workspace (`""`: the UI host's). */
-	readonly #lastTrees = new Map<string, SettingsTree>();
-	/** Whose settings `settingsUnread` says now could not be read, by the same key. */
-	readonly #unread = new Set<string>();
 
 	/** Main's end of a host's control port: its hello, its log, its configuration. */
 	#controlPeer(
@@ -1992,9 +1537,10 @@ export class ExtensionHosts {
 		configuration: () => HostConfiguration | Promise<HostConfiguration>,
 		program: (
 			asked: RpcMethods["host/program"]["params"],
-		) => Promise<string | null>,
+		) => Promise<ProgramRefused | null>,
 		hello: () => void,
 		otherBuild: (message: string) => void,
+		silent: (message: string) => void,
 	): RpcPeer {
 		const control = new RpcPeer(channelOfPort(port), {
 			name,
@@ -2003,6 +1549,15 @@ export class ExtensionHosts {
 				keep(host.log, { level: "warn", text: line });
 			},
 		});
+		const helloMs = this.#ports.helloMs ?? HELLO_MS;
+		const deadline = setTimeout(() => {
+			const message = `${name}が起動から ${String(helloMs / 1000)} 秒たっても応答しないため、停止しました`;
+			keep(host.log, { level: "error", text: message });
+			// Not heard any more: a hello that comes now is too late.
+			control.close();
+			silent(message);
+		}, helloMs);
+		control.onClose(() => clearTimeout(deadline));
 		// Its build is what it speaks: a host of another `host.js` (one
 		// rebuilt under a running DevHub, a file changed on its place) is
 		// told nothing, and goes down rather than being started again.
@@ -2013,6 +1568,7 @@ export class ExtensionHosts {
 				keep(host.log, { level: "warn", text: "said hello again; not heard" });
 				return;
 			}
+			clearTimeout(deadline);
 			keep(host.log, {
 				level: "info",
 				text: `hello from pid ${String(identity.pid)} on Node ${identity.node}`,
@@ -2024,42 +1580,37 @@ export class ExtensionHosts {
 						hello();
 						return true;
 					}
-					const message = `${name}はこの DevHub のものと違う host.js で動いているため (sha256 ${got === "" ? "不明" : `${got.slice(0, 16)}…`}、この DevHub のものは ${want.slice(0, 16)}…)、停止し、起動し直しません。この Mac なら DevHub を開き直してください (動いている間に host.js が変わりました)。ホストやコンテナなら、そのデータフォルダから extension-host/${want.slice(0, 16)} を消すと、次の起動で配り直します`;
+					const message = `${name}はこの DevHub のものと違う host.js で動いているため（sha256 ${got === "" ? "不明" : `${got.slice(0, 16)}…`}、この DevHub のものは ${want.slice(0, 16)}…）、停止し、起動し直しません。このマシンなら DevHub を開き直してください（動いている間に host.js が変わりました）。ホストやコンテナなら、そのデータフォルダから extension-host/${want.slice(0, 16)} を消すと、次の起動で配り直します`;
 					keep(host.log, { level: "error", text: message });
 					otherBuild(message);
 					return false;
 				},
 				(failure: unknown) => {
-					const message = `${name}がこの DevHub の host.js で動いているか確かめられなかったため、停止しました: ${text(failure)}`;
+					const message = `${name}がこの DevHub の host.js で動いているか確かめられなかったため、停止しました: ${failureReason(failure, `the build of ${name} was not told`)}`;
 					keep(host.log, { level: "error", text: message });
 					otherBuild(message);
 					return false;
 				},
 			);
 		});
-		control.on("host/log", (line) => keep(host.log, line));
-		control.handle("host/configuration", async () => {
+		const itsBuildIsOurs = async (): Promise<void> => {
 			if (ours === undefined || !(await ours))
 				throw new Error(
 					"this host has not said it is this DevHub's build, so it is told nothing",
 				);
+		};
+		control.on("host/log", (line) => keep(host.log, line));
+		control.handle("host/configuration", async () => {
+			await itsBuildIsOurs();
 			return configuration();
 		});
 		control.handle("host/program", async (asked) => {
-			if (ours === undefined || !(await ours))
-				throw new Error(
-					"this host has not said it is this DevHub's build, so it is told nothing",
-				);
+			await itsBuildIsOurs();
 			return { refused: await program(asked) };
 		});
 		return control;
 	}
 }
-
-/** Where a Workspace host's programs are judged (`#frame`). */
-type Frame =
-	| { readonly folder: string; readonly where: "machine" | "toolchain" }
-	| { readonly folder: undefined; readonly unmounted: string };
 
 /** A Workspace whose places could not be had, as its page shows it. */
 function placingState(message: string): ExtensionHostStateWire {
@@ -2087,27 +1638,7 @@ function readingOf(
 	};
 }
 
-function keep(log: HostLog[], line: HostLog): void {
-	log.push(line);
-	if (log.length > LOG_LINES) log.splice(0, log.length - LOG_LINES);
-}
-
-function lastLines(stderr: string): string {
-	return stderr.trimEnd().split("\n").slice(-STDERR_LINES).join("\n").trim();
-}
-
-/** A failure as words: a named one's summary and detail (`failureText`). */
-function text(failure: unknown): string {
-	return failureText(failure);
-}
-
-/** A host's servers, and what keeps others from it (`HostConfiguration.problems`). */
-interface Named {
-	readonly servers: LspServerConfigWire[];
-	readonly problems: readonly string[];
-}
-
-/** `problems` on the wire, when there are any. */
-function problemsOf(named: Named): { readonly problems?: readonly string[] } {
-	return named.problems.length === 0 ? {} : { problems: named.problems };
+/** A Workspace's host, as a log names it. */
+function hostName(workspace: string, { roles }: Supervised): string {
+	return describePeer({ kind: "host", workspace, roles });
 }

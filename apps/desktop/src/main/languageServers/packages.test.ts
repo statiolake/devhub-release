@@ -1,14 +1,15 @@
 /**
  * Language servers from mason-registry: target selection, the registry's
  * recipes, the lock, and a package installed here and delivered to the
- * fake SSH host and the fake container (`docs/editor-extensions.md`,
+ * fake SSH host and the fake container (`docs/language-servers.md`,
  * "Language servers from mason-registry"). Every download is a fake
  * fetcher's; npm is a fake `npm-cli.js` that lays out what npm would.
  */
 
+import { deliveredDirectory } from "../runtime/machineHome.js";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import {
 	chmod,
 	mkdir,
@@ -22,8 +23,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { containerAttachment } from "../../model/domain.js";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { containerAttachment } from "../../model/container.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { ContainerToolchains } from "../runtime/container.js";
 import {
 	fakeContainers,
@@ -32,7 +33,7 @@ import {
 import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { SshRuntime } from "../runtime/ssh.js";
-import { shellQuote } from "../runtime/quote.js";
+import { shellQuote } from "../../model/shellQuote.js";
 import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
 import {
 	gzip,
@@ -44,14 +45,10 @@ import {
 } from "./archive.js";
 import { interpolate } from "./expr.js";
 import { golangBin, golangBins, goModules, type GolangPlan } from "./golang.js";
-import type { PackageFetcher } from "./fetch.js";
+import { download, type PackageFetcher } from "./fetch.js";
 import { RegistryFeed } from "./registryFeed.js";
 import { PackageLock } from "./lock.js";
-import {
-	LanguageServerPackages,
-	LANGUAGE_SERVERS_DIRECTORY,
-	type PackagePlace,
-} from "./packages.js";
+import { LanguageServerPackages, type PackagePlace } from "./packages.js";
 import {
 	MasonRegistry,
 	parsePurl,
@@ -65,9 +62,11 @@ import {
 	coalesceByTarget,
 	readTarget,
 	targetHolds,
-	targetName,
+	placeTargetName,
 	type PlaceTarget,
 } from "./target.js";
+import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
+import { reasonOf } from "../../model/failure.js";
 
 const GNU: PlaceTarget = { os: "linux", arch: "x64", libc: "gnu" };
 const MUSL: PlaceTarget = { os: "linux", arch: "x64", libc: "musl" };
@@ -567,9 +566,21 @@ describe("the lock", () => {
 			now,
 		);
 		expect(lock.get("ra")?.version).toBe("2");
+		// An entry with no digest to hold an artifact to is no pin.
+		await writeFile(
+			join(root, "lock.json"),
+			JSON.stringify({
+				packages: [
+					{ package: "ra", version: "2", targets: { t: [{ url: "u" }] } },
+				],
+			}),
+		);
+		expect(() => new PackageLock(join(root, "lock.json")).get("ra")).toThrow(
+			/packages\[0\] is malformed/u,
+		);
 		await writeFile(join(root, "lock.json"), "{");
 		expect(() => new PackageLock(join(root, "lock.json")).get("ra")).toThrow(
-			/is not JSON/u,
+			/lock\.json cannot be read \(.+\): repair or remove it/u,
 		);
 		await rm(root, { recursive: true, force: true });
 	});
@@ -677,8 +688,26 @@ const SERVER = {
 	disable: [],
 	settings: {},
 	initOptions: {},
-	personOnly: [],
 } as const;
+
+/** `server`, a settings server that names a package, installed for `place`. */
+function onPlace(
+	packages: LanguageServerPackages,
+	name: string,
+	server: {
+		readonly command: readonly string[];
+		readonly package: string;
+		readonly version?: string;
+	},
+	place: PackagePlace,
+) {
+	const { package: _, version: _version, ...said } = server;
+	return packages.installed(
+		{ ...SERVER, ...said, name, source: { kind: "settings" } },
+		server,
+		place,
+	);
+}
 
 beforeAll(async () => {
 	scratch = await mkdtemp(join(tmpdir(), "devhub-ls-"));
@@ -721,7 +750,7 @@ function hereTarget(): PlaceTarget {
 
 /** This machine, which every place here is. */
 const HERE = hereTarget();
-const HERE_NAME = targetName(HERE);
+const HERE_NAME = placeTargetName(HERE);
 type FilesPlan = Extract<PackagePlan, { kind: "files" }>;
 const RA_HERE = planPackage(RA, undefined, HERE) as FilesPlan;
 
@@ -795,6 +824,14 @@ describe("a package installed here and delivered", () => {
 		);
 		expect((await first.current()).tag).toBe("reg-b");
 		expect((await first.kept())?.tag).toBe("reg-b");
+		// A record that does not read is set aside and said, and GitHub asked.
+		publishRegistry("reg-b", newer);
+		const current = join(root, "registry", "current.json");
+		writeFileSync(current, "{ half");
+		expect((await feed().current()).tag).toBe("reg-b");
+		expect(existsSync(`${current}.corrupt`)).toBe(true);
+		expect(log.some((line) => line.includes(`${current}.corrupt`))).toBe(true);
+		expect((await first.kept())?.tag).toBe("reg-b");
 		// No copy and no network: said whole.
 		offline = true;
 		await expect(
@@ -817,7 +854,8 @@ describe("a package installed here and delivered", () => {
 		const root = join(scratch, "moves");
 		publishRegistry("test-tag", REGISTRY);
 		const server = { ...SERVER, command: [], package: "rust-analyzer" };
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"ra",
 			server,
 			new LocalRuntime(),
@@ -842,7 +880,7 @@ describe("a package installed here and delivered", () => {
 		publishRegistry("test-tag-2", registryZip([bumped]));
 		const later = packages(root);
 		await later.feed.check();
-		const again = await later.serverWire("ra", server, new LocalRuntime());
+		const again = await onPlace(later, "ra", server, new LocalRuntime());
 		expect(again.command).toEqual(wire.command);
 		expect(lock().version).toBe(locked);
 		publishRegistry("test-tag", REGISTRY);
@@ -850,7 +888,8 @@ describe("a package installed here and delivered", () => {
 
 	it("runs from this machine's cache when the place is this machine", async () => {
 		const root = join(scratch, "local");
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"lua",
 			{
 				...SERVER,
@@ -896,15 +935,15 @@ describe("a package installed here and delivered", () => {
 		const server = { ...SERVER, command: [], package: "rust-analyzer" };
 		const before = fetched.length;
 		const [a, b] = await Promise.all([
-			made.serverWire("ra", server, ssh),
-			made.serverWire("ra", server, ssh),
+			onPlace(made, "ra", server, ssh),
+			onPlace(made, "ra", server, ssh),
 		]);
 		expect(a.unavailable).toBeUndefined();
 		expect(b).toEqual(a);
 		const program = a.command[0] ?? "";
 		expect(program).toMatch(
 			new RegExp(
-				`^${remoteHome}/${LANGUAGE_SERVERS_DIRECTORY}/[0-9a-f]{64}/${RA_HERE.bins["rust-analyzer"] ?? ""}$`,
+				`^${remoteHome}/${deliveredDirectory("language-servers")}/[0-9a-f]{64}/${RA_HERE.bins["rust-analyzer"] ?? ""}$`,
 				"u",
 			),
 		);
@@ -912,7 +951,7 @@ describe("a package installed here and delivered", () => {
 		// One download for both, the registry's three (its release, checksums, zip) included.
 		expect(fetched.length - before).toBe(4);
 		// A second DevHub start: nothing downloaded, the delivery already there.
-		const again = await packages(root).serverWire("ra", server, ssh);
+		const again = await onPlace(packages(root), "ra", server, ssh);
 		expect(again.command).toEqual(a.command);
 		expect(fetched.length - before).toBe(4);
 	});
@@ -932,7 +971,8 @@ describe("a package installed here and delivered", () => {
 			folder: "/src/api",
 			attachment: containerAttachment({ ref: { by: "name", name: "api" } }),
 		});
-		const wire = await packages(join(scratch, "container")).serverWire(
+		const wire = await onPlace(
+			packages(join(scratch, "container")),
 			"lua",
 			{
 				...SERVER,
@@ -944,7 +984,9 @@ describe("a package installed here and delivered", () => {
 		expect(wire.unavailable).toBeUndefined();
 		const program = wire.command[0] ?? "";
 		expect(
-			program.startsWith(join(state, "home", LANGUAGE_SERVERS_DIRECTORY)),
+			program.startsWith(
+				join(state, "home", deliveredDirectory("language-servers")),
+			),
 		).toBe(true);
 		expect(program.endsWith("/libexec/bin/lua-language-server")).toBe(true);
 		expect(existsSync(program)).toBe(true);
@@ -952,7 +994,8 @@ describe("a package installed here and delivered", () => {
 
 	it("installs an npm package for the place with npm's platform flags, its bin run by the place's Node", async () => {
 		const root = join(scratch, "npm");
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"ts",
 			{
 				...SERVER,
@@ -1001,7 +1044,8 @@ describe("a package installed here and delivered", () => {
 		process.env["FAKE_NPM_SCRIPT"] = "1";
 		try {
 			const log: string[] = [];
-			const wire = await packages(join(scratch, "npm-script"), log).serverWire(
+			const wire = await onPlace(
+				packages(join(scratch, "npm-script"), log),
 				"ts",
 				server,
 				new LocalRuntime(),
@@ -1017,34 +1061,107 @@ describe("a package installed here and delivered", () => {
 		}
 		process.env["FAKE_NPM_NATIVE"] = "1";
 		try {
-			const wire = await packages(join(scratch, "npm-native")).serverWire(
+			const wire = await onPlace(
+				packages(join(scratch, "npm-native")),
 				"ts",
 				server,
 				new LocalRuntime(),
 			);
 			expect(wire.unavailable).toMatch(
-				/typescript-language-server is built natively \(binding\.gyp\) when it is installed, and a native build here would be this machine's/u,
+				/typescript-language-server はインストールするときにそのマシン用にビルドするパッケージ（binding\.gyp）で、DevHub はビルドしません。/u,
 			);
 		} finally {
 			delete process.env["FAKE_NPM_NATIVE"];
 		}
 	});
 
+	it("tries a failing package once for every Workspace, and again when one opens or, a minute on, its file does", async () => {
+		const log: string[] = [];
+		let asked = 0;
+		let clock = 0;
+		let net: "down" | "refusing" | "up" = "down";
+		const down = new LanguageServerPackages({
+			root: join(scratch, "one-attempt"),
+			fetcher: async (url) => {
+				asked += 1;
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				if (net === "down") throw new Error("net::ERR_INTERNET_DISCONNECTED");
+				return net === "up" ? fetcher(url) : new Response("", { status: 503 });
+			},
+			npm: () => Promise.reject(new Error("no npm")),
+			now: () => new Date(clock),
+			log: (line) => log.push(line),
+		});
+		let changes = 0;
+		down.onDidChange(() => (changes += 1));
+		const local = new LocalRuntime();
+		const wanted = { ...SERVER, command: [], package: "rust-analyzer" };
+		const ask = () => onPlace(down, "ra", wanted, local);
+		const failures = () =>
+			log.filter((line) => line.startsWith("言語サーバーのパッケージ")).length;
+		const [first, second] = await Promise.all([ask(), ask()]);
+		expect(first.unavailable).toMatch(/rust-analyzer を用意できませんでした/u);
+		expect(second).toEqual(first);
+		// A host answered again, long after too: the failure stands.
+		clock += 3_600_000;
+		const once = asked;
+		expect(await ask()).toEqual(first);
+		expect(asked).toBe(once);
+		expect(failures()).toBe(1);
+
+		// A Workspace opened: tried anew, once for all.
+		down.tryAgain();
+		await Promise.all([ask(), ask()]);
+		expect(failures()).toBe(2);
+		// Failed as before: nobody needs telling.
+		expect(changes).toBe(0);
+
+		// A file of its language opened: within the minute nothing is tried,
+		// nor for another server's.
+		clock += 59_000;
+		down.lookAgain(local, ["ra"]);
+		clock += 1_000;
+		down.lookAgain(local, ["go"]);
+		const still = asked;
+		expect(await ask()).toEqual(first);
+		expect(asked).toBe(still);
+		// A minute on, one attempt, however many files; another cause is told.
+		net = "refusing";
+		down.lookAgain(local, ["ra"]);
+		down.lookAgain(local, ["ra"]);
+		await expect.poll(failures).toBe(3);
+		expect(changes).toBe(1);
+
+		// Had: everybody given the failure is to ask again.
+		clock += 60_000;
+		net = "up";
+		down.lookAgain(local, ["ra"]);
+		await expect.poll(() => changes).toBe(2);
+		expect((await ask()).unavailable).toBeUndefined();
+	});
+
 	it("says, as the server's own failure, what it could not install, and a changed artifact", async () => {
 		const log: string[] = [];
 		const local = new LocalRuntime();
-		const cargo = await packages(join(scratch, "refused"), log).serverWire(
+		const cargo = await onPlace(
+			packages(join(scratch, "refused"), log),
 			"toml",
 			{ ...SERVER, command: [], package: "taplo" },
 			local,
 		);
 		expect(cargo.unavailable).toMatch(
-			/^言語サーバーのパッケージ taplo を用意できませんでした: taplo 0\.10\.0 \(pkg:cargo\/taplo-cli\) for [a-z0-9_]+: a cargo package is built from source/u,
+			/^言語サーバーのパッケージ taplo を用意できませんでした: taplo 0\.10\.0 は cargo でソースからビルドするパッケージで、DevHub はビルドしません。自分でインストールした言語サーバーなら、/u,
 		);
+		// The log keeps what the person is spared.
 		expect(
 			log.filter((line) => line.startsWith("言語サーバーのパッケージ")),
-		).toHaveLength(1);
-		const wrongBin = await packages(join(scratch, "local")).serverWire(
+		).toEqual([
+			expect.stringMatching(
+				/taplo 0\.10\.0 \(pkg:cargo\/taplo-cli\) for [a-z0-9_]+: a cargo package is built from source/u,
+			),
+		]);
+		const wrongBin = await onPlace(
+			packages(join(scratch, "local")),
 			"lua",
 			{ ...SERVER, command: ["lua"], package: "lua-language-server" },
 			local,
@@ -1054,7 +1171,8 @@ describe("a package installed here and delivered", () => {
 		);
 		// The same version's asset changed upstream: refused by the lock.
 		const root = join(scratch, "moved");
-		await packages(root).serverWire(
+		await onPlace(
+			packages(root),
 			"ra",
 			{ ...SERVER, command: [], package: "rust-analyzer" },
 			local,
@@ -1067,17 +1185,37 @@ describe("a package installed here and delivered", () => {
 			gzip(new TextEncoder().encode("#!/bin/sh\necho changed\n")),
 		);
 		try {
-			const moved = await packages(root).serverWire(
+			const moved = await onPlace(
+				packages(root),
 				"ra",
 				{ ...SERVER, command: [], package: "rust-analyzer" },
 				local,
 			);
 			expect(moved.unavailable).toMatch(
-				/rust-analyzer 2026-11-30 \([a-z0-9_]+\): .* was locked at [0-9a-f]{64} and now is [0-9a-f]{64}, so it is refused/u,
+				/rust-analyzer 2026-11-30 \([a-z0-9_]+\): .* の中身が、前にインストールしたときから変わっているため、インストールしませんでした/u,
 			);
 		} finally {
 			if (original !== undefined) assets.set(url, original);
 		}
+	});
+});
+
+describe("a download", () => {
+	it("cut short is one that did not come, not DevHub's fault", async () => {
+		const url = "https://example.com/a.tar.gz";
+		const cut = new Response(
+			new ReadableStream({
+				start: (controller) => {
+					controller.error(new Error("terminated"));
+				},
+			}),
+		);
+		const failed = await download(() => Promise.resolve(cut), url).then(
+			() => undefined,
+			(failure: unknown) => reasonOf(failure),
+		);
+		expect(failed?.message).toMatch(/could not download .*: terminated/u);
+		expect(failed?.shown).toMatch(/ネットワークのつながりを確かめて/u);
 	});
 });
 
@@ -1213,7 +1351,7 @@ describe("a pypi package on DevHub's Python", () => {
 			fetcher,
 			python: {
 				version: "3.13.18",
-				builds: { [HERE_NAME]: python, [targetName(OTHER)]: python },
+				builds: { [HERE_NAME]: python, [placeTargetName(OTHER)]: python },
 			},
 			pypiIndex: `file://${index}`,
 			npm: () => Promise.reject(new Error("no npm here")),
@@ -1276,7 +1414,8 @@ describe("a pypi package on DevHub's Python", () => {
 	it("installs wheels here with DevHub's Python, writes launchers, and runs the server on that Python", async () => {
 		const root = join(scratch, "pypi-local");
 		const log: string[] = [];
-		const wire = await pyPackages(root, log).serverWire(
+		const wire = await onPlace(
+			pyPackages(root, log),
 			"py",
 			PY_SERVER,
 			new LocalRuntime(),
@@ -1302,7 +1441,7 @@ describe("a pypi package on DevHub's Python", () => {
 				"--index-url",
 				`file://${index}`,
 				"--target",
-				expect.stringMatching(/\.installing\/site$/u),
+				expect.stringMatching(/\.tmp\/site$/u),
 				"fake-pyls[all]==1.2.0",
 				"fake-helper",
 			]),
@@ -1362,14 +1501,14 @@ describe("a pypi package on DevHub's Python", () => {
 			localEnvironment: { ...process.env, SHELL: "/bin/sh", HOME: remoteHome },
 			tmux: NO_DELIVERY("tmux"),
 		});
-		const wire = await pyPackages(root).serverWire("py", PY_SERVER, ssh);
+		const wire = await onPlace(pyPackages(root), "py", PY_SERVER, ssh);
 		expect(wire.unavailable).toBeUndefined();
 		expect(wire.command[0]).toBe(
 			`${remoteHome}/.devhub-server/python/${python.sha256}/python/bin/python3`,
 		);
 		expect(wire.command[2]).toMatch(
 			new RegExp(
-				`^${remoteHome}/${LANGUAGE_SERVERS_DIRECTORY}/[0-9a-f]{64}/devhub-bin/fake-pyls\\.py$`,
+				`^${remoteHome}/${deliveredDirectory("language-servers")}/[0-9a-f]{64}/devhub-bin/fake-pyls\\.py$`,
 				"u",
 			),
 		);
@@ -1392,7 +1531,8 @@ describe("a pypi package on DevHub's Python", () => {
 			folder: "/src/py",
 			attachment: containerAttachment({ ref: { by: "name", name: "py" } }),
 		});
-		const wire = await pyPackages(join(scratch, "pypi-container")).serverWire(
+		const wire = await onPlace(
+			pyPackages(join(scratch, "pypi-container")),
 			"py",
 			PY_SERVER,
 			toolchain as unknown as PackagePlace,
@@ -1410,7 +1550,7 @@ describe("a pypi package on DevHub's Python", () => {
 		expect(existsSync(wire.command[0] ?? "")).toBe(true);
 		expect(
 			(wire.command[2] ?? "").startsWith(
-				join(state, "home", LANGUAGE_SERVERS_DIRECTORY),
+				join(state, "home", deliveredDirectory("language-servers")),
 			),
 		).toBe(true);
 	});
@@ -1455,7 +1595,7 @@ describe("a pypi package on DevHub's Python", () => {
 			),
 		).rejects.toThrow(
 			new RegExp(
-				`pip found no wheel for ${targetName(OTHER)} \\(No matching distribution found for fake-pyls\\[all\\]==1\\.2\\.0\\)\\. DevHub installs wheels only: a source build would run the package's own build here, for this machine and not the place`,
+				`pip found no wheel for ${placeTargetName(OTHER)} \\(No matching distribution found for fake-pyls\\[all\\]==1\\.2\\.0\\)\\. DevHub installs wheels only: a source build would run the package's own build here, for this machine and not the place`,
 				"u",
 			),
 		);
@@ -1529,12 +1669,12 @@ describe("a golang package, built with the place's go", () => {
 		const local = new LocalRuntime();
 		return {
 			id: local.id,
-			where: local.where,
+			names: local.names,
 			home: () => local.home(),
 			exec: (request) =>
 				// `FAKE_PROBE_FAILS`: the question whether it is installed fails.
 				extra["FAKE_PROBE_FAILS"] !== undefined &&
-				(request.argv[2] ?? "").includes("devhub-package.json")
+				request.argv.some((word) => word.endsWith("devhub-package.json"))
 					? Promise.resolve({
 							code: 2,
 							signal: null,
@@ -1622,8 +1762,8 @@ describe("a golang package, built with the place's go", () => {
 			package: "gopls",
 		};
 		const [wire, twice] = await Promise.all([
-			made.serverWire("go", server, place),
-			made.serverWire("go", server, place),
+			onPlace(made, "go", server, place),
+			onPlace(made, "go", server, place),
 		]);
 		expect(wire.unavailable).toBeUndefined();
 		expect(twice).toEqual(wire);
@@ -1685,13 +1825,14 @@ describe("a golang package, built with the place's go", () => {
 			"golang:golang.org/x/tools/gopls@v0.24.0",
 		]);
 		// A second DevHub: the install is there, nothing built.
-		const again = await packages(root).serverWire("go", server, place);
+		const again = await onPlace(packages(root), "go", server, place);
 		expect(again.command).toEqual(wire.command);
 		expect(
 			readFileSync(join(directory, "go-calls.txt"), "utf8").match(/^args=/gmu),
 		).toHaveLength(1);
 		// Another version: built anew, and the lock follows it.
-		const newer = await packages(root).serverWire(
+		const newer = await onPlace(
+			packages(root),
 			"go",
 			{ ...server, version: "v0.25.0" },
 			place,
@@ -1704,13 +1845,14 @@ describe("a golang package, built with the place's go", () => {
 			"golang:golang.org/x/tools/gopls@v0.25.0",
 		);
 		// With no `version`, the server stays on the locked one.
-		const locked = await packages(root).serverWire("go", server, place);
+		const locked = await onPlace(packages(root), "go", server, place);
 		expect(locked.command[0]).toBe(newer.command[0]);
 	});
 
 	it("builds a module's subpath and its extra packages", async () => {
 		const root = join(scratch, "golang-sub");
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"sc",
 			{ ...SERVER, command: [], package: "staticcheck" },
 			goPlace(withGo()),
@@ -1748,31 +1890,37 @@ describe("a golang package, built with the place's go", () => {
 	});
 
 	it("refuses a build with a cache program, or one go version -m cannot lock", async () => {
-		const cases: [Record<string, string>, RegExp][] = [
+		const cases: [Record<string, string>, RegExp, RegExp][] = [
 			[
 				{ FAKE_GO_CACHEPROG: "/opt/cacheprog" },
+				/GOCACHEPROG が設定されているため、ビルドしませんでした。/u,
 				/go's GOCACHEPROG is set \(\/opt\/cacheprog\), which would put the build's cache outside DevHub's area/u,
 			],
 			[
 				{ FAKE_GO_VERSIONM_FAIL: "1" },
+				/ビルドに失敗しました（go: .*go version -m gopls failed \(the bin gopls\)/u,
 				/go version -m gopls failed \(the bin gopls\)/u,
 			],
 			[
 				{ FAKE_GO_NOMOD: "1" },
+				new RegExp(APP_ERROR_SUMMARY.unexpected_failure, "u"),
 				/go version -m states no module with its h1: sum for the bin gopls, so it cannot be locked/u,
 			],
 		];
-		for (const [extra, said] of cases) {
+		for (const [extra, said, logged] of cases) {
 			const root = join(
 				scratch,
 				`golang-unlocked-${Object.keys(extra)[0] ?? ""}`,
 			);
-			const wire = await packages(root).serverWire(
+			const log: string[] = [];
+			const wire = await onPlace(
+				packages(root, log),
 				"go",
 				{ ...SERVER, command: [], package: "gopls" },
 				goPlace(withGo(), extra),
 			);
 			expect(wire.unavailable).toMatch(said);
+			expect(log.join("\n")).toMatch(logged);
 			const parent = join(root, "packages/gopls/v0.24.0");
 			expect(
 				existsSync(parent) ? (await import("node:fs")).readdirSync(parent) : [],
@@ -1784,19 +1932,16 @@ describe("a golang package, built with the place's go", () => {
 	it("says a failed question whether it is installed, and keeps the install", async () => {
 		const root = join(scratch, "golang-probe");
 		const server = { ...SERVER, command: [], package: "gopls" };
-		const wire = await packages(root).serverWire(
-			"go",
-			server,
-			goPlace(withGo()),
-		);
+		const wire = await onPlace(packages(root), "go", server, goPlace(withGo()));
 		expect(wire.unavailable).toBeUndefined();
-		const failed = await packages(root).serverWire(
+		const failed = await onPlace(
+			packages(root),
 			"go",
 			server,
 			goPlace(withGo(), { FAKE_PROBE_FAILS: "1" }),
 		);
 		expect(failed.unavailable).toMatch(
-			/DevHub は .*\/packages\/gopls\/v0\.24\.0\/[a-z0-9_]+ がインストール済みか確かめられませんでした: cat: Input\/output error/u,
+			/DevHub は .*\/packages\/gopls\/v0\.24\.0\/[a-z0-9_]+ がインストール済みか確かめられませんでした。$/u,
 		);
 		// Not rebuilt over it.
 		expect(run(wire.command)).toBe("gopls \n");
@@ -1811,15 +1956,22 @@ describe("a golang package, built with the place's go", () => {
 	it("says a place with no go cannot have the package", async () => {
 		const root = join(scratch, "golang-none");
 		const log: string[] = [];
-		const wire = await packages(root, log).serverWire(
+		const wire = await onPlace(
+			packages(root, log),
 			"go",
 			{ ...SERVER, command: [], package: "gopls" },
 			goPlace(noGo),
 		);
 		expect(wire.unavailable).toMatch(
-			/^言語サーバーのパッケージ gopls を用意できませんでした: gopls v0\.24\.0 \([a-z0-9_]+\): このパッケージは go でビルドしますが、このマシンに go がありません \(DevHub could not find 'go' on PATH \(looked in: .*no-go-bin\)\)$/u,
+			/^言語サーバーのパッケージ gopls を用意できませんでした: gopls v0\.24\.0 \([a-z0-9_]+\): このパッケージは go でビルドしますが、使える go がありません。PATH に go が見つかりません。このマシンに Go をインストールしてから、もう一度試してください。$/u,
 		);
-		expect(log).toContain(wire.unavailable);
+		// The log has the places searched too.
+		expect(log).toContain(
+			wire.unavailable?.replace(
+				"PATH に go が見つかりません。",
+				`PATH に go が見つかりません。探した場所: ${noGo}。`,
+			),
+		);
 		expect(existsSync(join(root, "packages"))).toBe(false);
 		expect(existsSync(join(root, "lock.json"))).toBe(false);
 	});
@@ -1827,13 +1979,14 @@ describe("a golang package, built with the place's go", () => {
 	it("says a failed build with the end of its output, links cut, and leaves nothing behind", async () => {
 		const root = join(scratch, "golang-fails");
 		const place = goPlace(withGo(), { FAKE_GO_FAIL: "1" });
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"go",
 			{ ...SERVER, command: [], package: "gopls" },
 			place,
 		);
 		expect(wire.unavailable).toMatch(
-			/gopls v0\.24\.0 \([a-z0-9_]+\): go install golang\.org\/x\/tools\/gopls@v0\.24\.0 failed \(exit 1\): .*go: downloading example\.test\/m29 v1\.0\.0 \/ go: golang\.org\/x\/tools\/gopls@v0\.24\.0: reading https:\/\/proxy\.golang\.org\/…: 404 Not Found \(このマシンで .*\/fake-go-bin\/go によりビルド\)$/u,
+			/gopls v0\.24\.0 \([a-z0-9_]+\): このマシンでの .*\/fake-go-bin\/go によるビルドに失敗しました（go: go install golang\.org\/x\/tools\/gopls@v0\.24\.0 failed \(exit 1\): .*go: downloading example\.test\/m29 v1\.0\.0 \/ go: golang\.org\/x\/tools\/gopls@v0\.24\.0: reading https:\/\/proxy\.golang\.org\/…: 404 Not Found）。$/u,
 		);
 		// Only the end of the output.
 		expect(wire.unavailable).not.toContain("example.test/m0 ");
@@ -1861,7 +2014,8 @@ describe("a golang package, built with the place's go", () => {
 			tmux: NO_DELIVERY("tmux"),
 		});
 		const before = fetched.length;
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"go",
 			{ ...SERVER, command: ["gopls"], package: "gopls" },
 			ssh,
@@ -1869,7 +2023,7 @@ describe("a golang package, built with the place's go", () => {
 		expect(wire.unavailable).toBeUndefined();
 		const directory = join(
 			remoteHome,
-			LANGUAGE_SERVERS_DIRECTORY,
+			deliveredDirectory("language-servers"),
 			`packages/gopls/v0.24.0/${HERE_NAME}`,
 		);
 		expect(wire.command).toEqual([join(directory, "gopls")]);
@@ -1877,7 +2031,7 @@ describe("a golang package, built with the place's go", () => {
 		expect(run([...wire.command, "x"])).toBe("gopls x\n");
 		const calls = readFileSync(join(directory, "go-calls.txt"), "utf8");
 		expect(calls).toContain(
-			`GOPATH=${join(remoteHome, LANGUAGE_SERVERS_DIRECTORY, "go", "path")}\n`,
+			`GOPATH=${join(remoteHome, deliveredDirectory("language-servers"), "go", "path")}\n`,
 		);
 		// Built there, not here: no package directory here, nothing delivered by digest.
 		expect(existsSync(join(root, "packages"))).toBe(false);
@@ -1917,7 +2071,8 @@ describe("a golang package, built with the place's go", () => {
 			attachment: containerAttachment({ ref: { by: "name", name: "go-api" } }),
 		});
 		const root = join(scratch, "golang-container");
-		const wire = await packages(root).serverWire(
+		const wire = await onPlace(
+			packages(root),
 			"go",
 			{ ...SERVER, command: ["gopls"], package: "gopls" },
 			toolchain as unknown as PackagePlace,
@@ -1927,7 +2082,7 @@ describe("a golang package, built with the place's go", () => {
 			join(
 				state,
 				"home",
-				LANGUAGE_SERVERS_DIRECTORY,
+				deliveredDirectory("language-servers"),
 				`packages/gopls/v0.24.0/${HERE_NAME}/gopls`,
 			),
 		]);

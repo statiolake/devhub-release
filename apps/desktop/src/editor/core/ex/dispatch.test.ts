@@ -1,15 +1,13 @@
 /**
  * Ex lines run through the entries: ranges resolved, the spans with N
- * cursors and N selections, `|`, one undo step, the errors. Ported from
- * devhubVim's `resolveExAddress` cases (`vimText.test.ts`) and the
- * command-line engine suite of `vimCmdline.test.ts`, with stand-in
- * entries that record what they were given.
+ * cursors and N selections, `|`, one undo step, the errors. The entries are
+ * stand-ins that record what they were given.
  */
 
 import { describe, expect, it } from "vitest";
 import type { ExCommand } from "../context";
 import { defineEx } from "../registry";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 import { exSpans } from "./dispatch";
 
 function spy() {
@@ -198,7 +196,7 @@ describe("the ex line", () => {
     const v = vim("|a\nb", { entries: [mark] });
     v.keys(":mark|frob|2mark<CR>").is("|a!\nb");
     expect(v.engine.message).toEqual({
-      text: "E492: そのコマンドはありません: frob",
+      text: "E492: frob というコマンドはありません",
       error: true,
     });
     expect(v.engine.lastFailed).toBe(true);

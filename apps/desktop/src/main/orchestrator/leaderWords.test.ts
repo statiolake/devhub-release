@@ -1,3 +1,5 @@
+import { anAgentId } from "../../model/ids.testKit.js";
+import { agentAs } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { TranscriptEntry, UserOrigin } from "../../model/conversation.js";
 import {
@@ -133,10 +135,10 @@ function routerWords(verdict: WordsVerdict | Error = "master") {
 	});
 	/** It works a turn, which ends on `turn`. */
 	const turn = async (next: LeaderTurn) => {
-		words.observe({ id: "orch", status: "working" });
+		words.observe(agentAs({ id: anAgentId("orch"), status: "working" }));
 		state.turn = next;
 		state.now += WORDS_READ_EVERY_MS;
-		words.observe({ id: "orch", status: "idle" });
+		words.observe(agentAs({ id: anAgentId("orch"), status: "idle" }));
 		await tick();
 	};
 	return { words, state, read, told, logs, unread, turn };
@@ -180,19 +182,23 @@ describe("the main leader's words, read for the master", () => {
 		const run = routerWords();
 		// Idle, never seen at work (a turn from before DevHub started): not read.
 		run.state.turn = ON_EVENT;
-		run.words.observe({ id: "orch", status: "idle" });
+		// What it is restored as is no reading of it.
+		run.words.observe(
+			agentAs({ id: anAgentId("orch"), status: "waiting", notRead: true }),
+		);
+		run.words.observe(agentAs({ id: anAgentId("orch"), status: "idle" }));
 		await tick();
 		expect(run.read).toEqual([]);
 		// Seen at work, idle while its turn is not over yet: read once over.
-		run.words.observe({ id: "orch", status: "working" });
+		run.words.observe(agentAs({ id: anAgentId("orch"), status: "working" }));
 		run.state.turn = { ...ON_EVENT, over: false };
 		run.state.now += WORDS_READ_EVERY_MS;
-		run.words.observe({ id: "orch", status: "idle" });
+		run.words.observe(agentAs({ id: anAgentId("orch"), status: "idle" }));
 		await tick();
 		expect(run.read).toEqual([]);
 		run.state.turn = ON_EVENT;
 		run.state.now += WORDS_READ_EVERY_MS;
-		run.words.observe({ id: "orch", status: "idle" });
+		run.words.observe(agentAs({ id: anAgentId("orch"), status: "idle" }));
 		await tick();
 		expect(run.read).toHaveLength(1);
 		// The same turn again (a compaction in between): not read twice.
@@ -206,7 +212,7 @@ describe("the main leader's words, read for the master", () => {
 		expect(record.told).toEqual([]);
 		expect(record.unread).toEqual([]);
 		const failed = routerWords(
-			new WordsUnread("no_profile", "quick_text に使えるプロファイルがない"),
+			new WordsUnread("no_profile", "短い問いに使えるプロファイルがない"),
 		);
 		await failed.turn(ON_EVENT);
 		expect(failed.told).toEqual([]);
@@ -228,10 +234,11 @@ describe("the main leader's words, read for the master", () => {
 			read: () => Promise.resolve("master"),
 			tell: () => Promise.resolve(false),
 			now: () => WORDS_READ_EVERY_MS,
+			log: () => undefined,
 			unread: (one) => run.unread.push(one),
 		});
-		words.observe({ id: "orch", status: "working" });
-		words.observe({ id: "orch", status: "idle" });
+		words.observe(agentAs({ id: anAgentId("orch"), status: "working" }));
+		words.observe(agentAs({ id: anAgentId("orch"), status: "idle" }));
 		await tick();
 		expect(run.unread.map((one) => one.failure.kind)).toEqual(["not_taken"]);
 	});
@@ -243,7 +250,7 @@ describe("the trouble on words not checked", () => {
 			{
 				failure: new WordsUnread(
 					"unclear",
-					"quick_text の答えが YES でも NO でもない",
+					"短い問いの答えが YES でも NO でもない",
 				),
 				who: "メインのリーダー",
 				text: "マスター、%9 は止めてよいですか？\n理由は下に",
@@ -251,10 +258,14 @@ describe("the trouble on words not checked", () => {
 			},
 			0,
 		);
-		expect(report.key).toBe("unseen_words unclear");
+		expect(report.condition).toEqual({
+			subject: "devhub",
+			kind: "unseen_words",
+			marks: "unclear",
+		});
 		expect(report.title).toContain("リーダーの言葉を確かめられない");
 		expect(report.markdown).toContain(
-			"理由: quick_text の答えが YES でも NO でもない",
+			"理由: 短い問いの答えが YES でも NO でもない",
 		);
 		expect(report.markdown).toContain(
 			"> マスター、%9 は止めてよいですか？\n> 理由は下に",

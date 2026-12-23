@@ -1,14 +1,14 @@
 /**
- * Claude's and Codex's rate limits, at the foot of the Sidebar.
+ * Claude's, Codex's and Antigravity's rate limits, at the foot of the Sidebar.
  *
  * One slim row per CLI that has reported: its name, a bar of how much is used
  * of its shortest window (the five-hour one over the seven-day one) and the
  * percentage. When that window resets is the tooltip's to say, not the row's:
  * a parenthesis there took its width from every bar in the grid. A reset that
  * has passed means the window has started again since its last reading, and
- * the row is faded, `0%`. The row is coloured by the strictest of the CLI's
+ * the row is `0%`, in the ink of what is unavailable. The row is coloured by the strictest of the CLI's
  * windows, and when that is not the shown one a small caption under
- * the bar names it, *Approaching 7-day limit* (`usageRow.ts` decides all
+ * the bar names it with its figure, *週間枠 81%（上限に接近）* (`usageRow.ts` decides all
  * three). On the rail the names and numbers go and the bars stay, one per
  * CLI, so a limit coming close still shows.
  *
@@ -30,40 +30,39 @@
  * so, rather than zero.
  *
  * The tooltip also says, per CLI, when its limits were last read and by what
- * — DevHub's reader of the account or a live GUI Agent's report — (*Updated
- * 14:02 by an Agent · 3 min ago*) and, when the reader's latest attempt gave
- * nothing, why (*Not refreshed since: …*, the failure or the CLI's own "could
- * not fetch"). A row whose reader cannot read and that nothing has read for
- * `OUTDATED_MS` is faded a little, as the reset one is, so a number that has
+ * — DevHub's reader of the account or a live GUI Agent's report — and, when the
+ * reader's latest attempt gave nothing, why (the failure or the CLI's own
+ * "could not fetch"). A row whose reader cannot read and that nothing has read for
+ * `OUTDATED_MS` is in that ink too, as the reset one is, so a number that has
  * stopped moving does not pass for a current one.
  *
  * While `[claude] api_switch` is on, the hover's Claude section ends with an
  * API part below its 7-day bar (`apiUsage.ts`): this month's Console spend
  * against the hard limit `[claude] api_monthly_limit_usd`, as a bar like the
- * windows', with a short line under it — and, where a key is missing, a
- * "(how…)" link to how to register it. Never a key.
+ * windows', with a short line under it — and, where a key is missing, the
+ * button that registers it. Never a key.
  *
  * Nothing at all is drawn while neither CLI has anything to say: a readout
  * that only ever says "unknown" is noise in a column that is about Workspaces.
  */
 
-import { useEffect, useState, type CSSProperties } from "react";
-import type { TooltipLineWire, UsageLimitsWire } from "../../../ipc/contract";
-import { clockTime } from "../../../model/clockTime";
+import type { CSSProperties } from "react";
+import type { TooltipLine } from "../../tooltip/lines";
+import type { UsageLimitsWire } from "../../../ipc/usageLimits";
+import { agoWords, clockTime } from "../../../model/clockTime";
+import { LIMITED_CLI_NAMES, type CliLimits } from "../../../model/usageClis";
 import { resetTime } from "../../resetTime";
+import { useNow } from "../../useNow";
 import { apiMeter } from "./apiUsage";
-import { usageRow, usageWindowWords, type UsageRow } from "./usageRow";
-
-const CLI_NAMES = { claude: "Claude", codex: "Codex" } as const;
-
-const NO_PLAN_LIMITS = "プランの上限なし";
+import { NO_PLAN_LIMITS, usageWindowWords } from "../../../model/usage";
+import { usageRow, type UsageRow } from "./usageRow";
 
 /** What the tooltip says of a CLI besides its windows. */
 const NOTES = {
   no_plan_limits: (cli: string) =>
-    `この ${cli} のサインインにはプランの上限なし: API キーまたはクラウドプロバイダー`,
+    `この ${cli} のサインインには${NO_PLAN_LIMITS}: API キーまたはクラウドプロバイダー`,
   cli_not_found: (cli: string) =>
-    `未取得: 最初の ${cli} プロファイルのコマンドがこの Mac にない`,
+    `未取得: 最初の ${cli} プロファイルのコマンドが見つからない`,
 } as const;
 
 /**
@@ -76,34 +75,10 @@ export const OUTDATED_MS = 10 * 60_000;
 /** The longest reason the tooltip quotes; a CLI's stderr can run on. */
 const PROBLEM_CHARS = 300;
 
-type CliLimits = UsageLimitsWire["clis"][number];
-
 /** Whether nothing has read a CLI's limits for a while and the reader's latest attempt gave nothing. */
 function outdated(one: CliLimits, now: number): boolean {
   if (one.problem === undefined) return false;
   return one.read === undefined || now - one.read.at >= OUTDATED_MS;
-}
-
-/** How long ago, in the largest two units: `3 min ago`, `2 h 5 min ago`. */
-function ago(epochMs: number, now: number): string {
-  const minutes = Math.floor((now - epochMs) / 60_000);
-  if (minutes < 1) return "たった今";
-  if (minutes < 60) return `${String(minutes)} 分前`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0
-    ? `${String(hours)} 時間前`
-    : `${String(hours)} 時間 ${String(rest)} 分前`;
-}
-
-/** The clock, a minute at a time: a reading turns into history on its own. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 export function UsageLimits({
@@ -114,7 +89,7 @@ export function UsageLimits({
   /** When "history" is measured from; the clock, except in a test. */
   readonly now?: number;
 }) {
-  const clock = useMinuteClock();
+  const clock = useNow(60_000);
   const at = now ?? clock;
   const rows = limits.clis.flatMap((one) => {
     const shown = usageRow(one.windows ?? [], at);
@@ -139,7 +114,7 @@ export function UsageLimits({
   const spoken = [
     ...rows.map(
       (row) =>
-        `${CLI_NAMES[row.cli]} ${percent(row.usedPercent)}${
+        `${LIMITED_CLI_NAMES[row.cli]} ${percent(row.usedPercent)}${
           row.until === undefined ? "" : ` ${row.until}`
         }${row.caption === undefined ? "" : `、${row.caption}`}${
           row.outdated
@@ -149,13 +124,13 @@ export function UsageLimits({
             : ""
         }`,
     ),
-    ...planless.map((one) => `${CLI_NAMES[one.cli]} ${NO_PLAN_LIMITS}`),
+    ...planless.map((one) => `${LIMITED_CLI_NAMES[one.cli]} ${NO_PLAN_LIMITS}`),
   ].join("、");
   return (
     <div
       className="sidebar-usage"
       role="status"
-      aria-label={`使用量の上限: ${spoken}`}
+      aria-label={`使用上限: ${spoken}`}
       data-tooltip-lines={JSON.stringify(tooltipLines(limits, at))}
     >
       {rows.map((row) => (
@@ -166,7 +141,9 @@ export function UsageLimits({
           data-stale={row.stale || undefined}
           data-outdated={row.outdated || undefined}
         >
-          <span className="sidebar-usage-name">{CLI_NAMES[row.cli]}</span>
+          <span className="sidebar-usage-name">
+            {LIMITED_CLI_NAMES[row.cli]}
+          </span>
           <span className="sidebar-usage-track" aria-hidden="true">
             <span
               className="sidebar-usage-fill"
@@ -187,7 +164,9 @@ export function UsageLimits({
       ))}
       {planless.map((one) => (
         <div key={one.cli} className="sidebar-usage-cli" data-planless="true">
-          <span className="sidebar-usage-name">{CLI_NAMES[one.cli]}</span>
+          <span className="sidebar-usage-name">
+            {LIMITED_CLI_NAMES[one.cli]}
+          </span>
           <span className="sidebar-usage-note">{NO_PLAN_LIMITS}</span>
         </div>
       ))}
@@ -209,18 +188,21 @@ function percent(used: number | undefined): string {
 
 /**
  * The hover: per CLI, its name and a bar per window. The words about time are
- * the tooltip page's, worked out as it draws (`TooltipMeterLineWire`).
+ * the tooltip page's, worked out as it draws (`TooltipMeterLine`).
  */
 function tooltipLines(
   limits: UsageLimitsWire,
   now: number,
-): readonly TooltipLineWire[] {
-  return limits.clis.flatMap((one): TooltipLineWire[] => {
-    const name: TooltipLineWire = { text: CLI_NAMES[one.cli], style: "name" };
+): readonly TooltipLine[] {
+  return limits.clis.flatMap((one): TooltipLine[] => {
+    const name: TooltipLine = {
+      text: LIMITED_CLI_NAMES[one.cli],
+      style: "name",
+    };
     const windows = one.windows ?? [];
-    const note: TooltipLineWire[] =
+    const note: TooltipLine[] =
       one.note !== undefined
-        ? [{ text: NOTES[one.note](CLI_NAMES[one.cli]), style: "note" }]
+        ? [{ text: NOTES[one.note](LIMITED_CLI_NAMES[one.cli]), style: "note" }]
         : windows.length === 0
           ? [{ text: "未取得", style: "note" }]
           : [];
@@ -229,7 +211,7 @@ function tooltipLines(
       ...note,
       ...readerLines(one, now),
       ...windows.map(
-        (window): TooltipLineWire => ({
+        (window): TooltipLine => ({
           kind: "meter",
           label: usageWindowWords(window.window),
           ...(window.usedPercent === undefined
@@ -250,12 +232,12 @@ function tooltipLines(
  * When a CLI's limits were last read and by what, and why the reader's latest
  * attempt gave nothing, when it did.
  */
-function readerLines(one: CliLimits, now: number): TooltipLineWire[] {
+function readerLines(one: CliLimits, now: number): TooltipLine[] {
   const { read, problem } = one;
-  const lines: TooltipLineWire[] = [];
+  const lines: TooltipLine[] = [];
   if (read !== undefined) {
     lines.push({
-      text: `${clockTime(read.at, now)} に${read.by === "agent" ? "エージェントが" : ""}更新 · ${ago(read.at, now)}`,
+      text: `${clockTime(read.at, now)} に${read.by === "agent" ? "エージェントが" : ""}更新 · ${agoWords(now - read.at)}`,
       style: "muted",
     });
   }

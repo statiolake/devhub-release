@@ -28,24 +28,28 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  AgentControlStateWire,
-  AgentStatus,
-  AppSnapshot,
-} from "../../../ipc/appShell";
+import type { CloseWire, AppSnapshotWire } from "../../../ipc/appShell";
+import type { AgentStatus } from "../../../model/agentStatus";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
+import {
+  ASLEEP_SENTENCE,
+  CUT_SENTENCE,
+  CUT_WORD,
+} from "../../../model/stoppedAgent";
 import { Sidebar } from "./Sidebar";
-import { closeDiagnosticLabel } from "../shell/diagnosticLabel";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { closeDiagnosticLabel } from "../../../model/closeFailureWords";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 window.devhub = {
   openModal: () => Promise.resolve(""),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   // The Sidebar asks main for its tooltips now rather than drawing them
   // (`RowTooltip.tsx`), so every render of it reaches these three.
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -56,14 +60,12 @@ afterEach(cleanup);
 function snapshotWithAgent(
   activity: string | undefined,
   unread: AgentStatus | undefined = undefined,
-  controlState: AgentControlStateWire = { kind: "running" },
-): AppSnapshot {
+  close: CloseWire = { kind: "idle" },
+): AppSnapshotWire {
   return {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -77,7 +79,6 @@ function snapshotWithAgent(
         root: "/projects/widget",
         displayRoot: "/projects/widget",
         key: "/projects/widget",
-        selectedPath: "/projects/widget",
         state: { kind: "available" },
         pinned: true,
         close: { kind: "idle" },
@@ -86,42 +87,41 @@ function snapshotWithAgent(
           {
             id: "a-1",
             workspaceId: "w-1",
-            profileId: "claude",
-            displayName: "Claude 1",
+            profile: { id: "claude", kind: "claude", chosenModel: undefined },
+            name: "Claude 1",
             ordinal: 1,
-            status: "working",
-            runtimeHealth: "healthy",
-            controlState,
-            unread,
+            drawn: { status: "working", unread: unread },
+            close,
             activity,
           },
         ],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 function mount(
   activity: string | undefined,
   unread: AgentStatus | undefined = undefined,
-  controlState: AgentControlStateWire = { kind: "running" },
+  close: CloseWire = { kind: "idle" },
 ): void {
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
     agentProfiles: {
-      sequence: 1,
       availability: "available",
       // The kind word the row drops, as the row learns it: from the profile
       // the Agent was started from.
       profiles: [{ id: "claude", displayName: "Claude" }],
     },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshotWithAgent(activity, unread, controlState)} />
+      <Sidebar snapshot={snapshotWithAgent(activity, unread, close)} />
     </SidebarContext.Provider>,
   );
 }
@@ -135,17 +135,18 @@ function mountNamed(
   /** Whether a person gave it `displayName`, rather than DevHub. */
   named = false,
 ): void {
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch: vi.fn().mockResolvedValue(undefined),
     openLink: vi.fn(),
     agentProfiles: {
-      sequence: 1,
       availability: "available",
       profiles: [{ id: "claude", displayName: "Claude" }],
     },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   const snapshot = snapshotWithAgent(activity, unread);
   const withAgent = {
     ...snapshot,
@@ -153,12 +154,12 @@ function mountNamed(
       ...workspace,
       agents: workspace.agents.map((agent) => ({
         ...agent,
-        displayName,
-        status,
+        name: displayName,
+        drawn: { status, unread },
         ...(named ? { named: true } : {}),
       })),
     })),
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
   render(
     <SidebarContext.Provider value={value}>
       <Sidebar snapshot={withAgent} />
@@ -204,32 +205,14 @@ function statusGlyph(): string | null | undefined {
 }
 
 describe("what an Agent's row leads with", () => {
-  it("leads with what the Agent is doing, and names itself after it", () => {
+  it("leads with its name, and says what it is doing after it", () => {
     mount("Reading the reconciler");
     expect(agentLines()).toEqual({
-      leading: "Reading the reconciler",
-      after: "Claude 1",
+      leading: "Claude 1",
+      after: "Reading the reconciler",
     });
   });
 
-  /**
-   * The kind word is the profile's own name, and it says nothing a person did
-   * not already know from the mark in front of it. "Claude 1" is kept because
-   * the ordinal is what tells two Claudes apart; a lone "Claude" is dropped.
-   */
-  it("drops the name when the name is only the kind of Agent it is", () => {
-    mountNamed("Claude", "Reading the reconciler");
-    expect(agentLines()).toEqual({
-      leading: "Reading the reconciler",
-      after: undefined,
-    });
-  });
-
-  /**
-   * The row's accessible name is the same facts in words, from the same
-   * composition — including the name the *row* drops, because a reader has no
-   * mark to read the kind off and the words are all they get.
-   */
   it("says all of it in the row's accessible name, kind word included", () => {
     mountNamed("Claude", "Reading the reconciler");
     expect(
@@ -282,12 +265,12 @@ describe("what a row leads with when somebody named the Agent", () => {
     });
   });
 
-  /** DevHub's label is not a name somebody gave, so it keeps today's order. */
-  it("leaves an Agent DevHub labelled leading with what it is doing", () => {
+  /** Whoever gave the name: a row is found by it. */
+  it("leads with the name DevHub gave, too", () => {
     mountNamed("Claude 2", "Reading the reconciler");
     expect(agentLines()).toEqual({
-      leading: "Reading the reconciler",
-      after: "Claude 2",
+      leading: "Claude 2",
+      after: "Reading the reconciler",
     });
   });
 
@@ -335,22 +318,15 @@ function agentTooltip(): unknown {
 }
 
 /**
- * An Agent's tooltip is one line, where a Workspace's is a list.
- *
- * A Workspace has facts a person cannot see on the row — the path, the branch,
- * the Issue. An Agent has none: the status is the mark, the note is drawn on
- * the row, and the Workspace is the row directly above it. What the box is for
- * is the one thing the rail cuts off, which is the row's own leading text.
+ * An Agent's tooltip is short, where a Workspace's is a list: what the rail
+ * cuts off, its name and what it is doing, and what its row has no room to say.
  */
 describe("what an Agent's tooltip says", () => {
-  it("is the row's mark and the row's leading text, and nothing else", () => {
+  it("is the row's mark and name, and what it is doing", () => {
     mount("Reading the reconciler");
     expect(agentTooltip()).toEqual([
-      {
-        icon: "statusWorking",
-        text: "Reading the reconciler",
-        tone: "working",
-      },
+      { icon: "statusWorking", text: "Claude 1", tone: "working" },
+      { text: "Reading the reconciler", style: "muted" },
     ]);
   });
 
@@ -381,7 +357,7 @@ describe("what an Agent's tooltip says", () => {
         .querySelector(".agent-row .sidebar-context-button")
         ?.getAttribute("aria-label") ?? "";
     expect(name).toContain("Claude 1");
-    expect(name).toContain("応答待ち エージェント");
+    expect(name).toContain("回答待ち エージェント");
     expect(name).toContain("Reading the reconciler");
   });
 });
@@ -487,7 +463,8 @@ describe("how an Agent says it has not been read", () => {
 describe("an Agent that would not stop", () => {
   it("says why on the row, not merely that the stop failed", () => {
     mount(undefined, undefined, {
-      kind: "stop-failed",
+      kind: "failed",
+      step: "agents",
       diagnostic: "close_agents_unknown",
     });
     expect(agentLines().after).toContain(
@@ -504,57 +481,61 @@ describe("an Agent that would not stop", () => {
           ?.getAttribute("data-tooltip-lines") ?? "[]",
       ) as { icon?: string; text: string; style?: string }[];
     mount(undefined, undefined, {
-      kind: "stop-failed",
+      kind: "failed",
+      step: "agents",
       diagnostic: "close_agents_unknown",
     });
     // The stop button has no hover of its own; the row's tooltip says it.
     expect(
-      screen.getByRole("button", { name: /^「.*」を停止$/ }),
+      screen.getByRole("button", { name: /^「.*」を閉じる$/ }),
     ).not.toHaveAttribute("data-tooltip");
     expect(tip()).toContainEqual({
       icon: "statusError",
-      text: `停止を再試行: ${closeDiagnosticLabel("close_agents_unknown")}`,
+      text: `閉じる処理を再試行: エージェントを閉じる途中で閉じる処理が止まりました。${closeDiagnosticLabel("close_agents_unknown")}`,
       style: "danger",
     });
     cleanup();
     mount(undefined);
     expect(
-      screen.getByRole("button", { name: /^「.*」を停止$/ }),
+      screen.getByRole("button", { name: /^「.*」を閉じる$/ }),
     ).not.toHaveAttribute("data-tooltip");
-    expect(JSON.stringify(tip())).not.toContain("停止を再試行");
+    expect(JSON.stringify(tip())).not.toContain("再試行");
   });
 
   it("says it in the row's accessible name too", () => {
     mount(undefined, undefined, {
-      kind: "stop-failed",
-      diagnostic: "close_editor_vetoed",
+      kind: "failed",
+      step: "agents",
+      diagnostic: "close_agents_unknown",
     });
     expect(
       screen.getByRole("button", {
-        name: new RegExp(closeDiagnosticLabel("close_editor_vetoed")),
+        name: new RegExp(closeDiagnosticLabel("close_agents_unknown")),
       }),
     ).toBeInTheDocument();
   });
 });
 
 /**
- * An Agent under the orchestrator's management is told apart by its whole
+ * An Agent under the orchestrator's management that stands among the person's
+ * own rows, in direct talk with them, is told apart by its whole
  * row — a pale wash of the accent (`.agent-row.is-managed`) — not by a mark
  * after its words; the tooltip still says it in words.
  */
 describe("an Agent the orchestrator manages", () => {
   function mountManaged(managed: boolean): void {
-    const value = {
+    const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn().mockResolvedValue(undefined),
       openLink: vi.fn(),
       agentProfiles: {
-        sequence: 1,
         availability: "available",
         profiles: [{ id: "claude", displayName: "Claude" }],
       },
       usageLimits: { clis: [] },
-      repositoryStatus: { sequence: 1, workspaces: [] },
-    } as unknown as SidebarValue;
+      repositoryStatus: { workspaces: [] },
+      appearance: undefined,
+      board: undefined,
+    });
     const snapshot = snapshotWithAgent(undefined);
     const withAgent = {
       ...snapshot,
@@ -562,10 +543,10 @@ describe("an Agent the orchestrator manages", () => {
         ...workspace,
         agents: workspace.agents.map((agent) => ({
           ...agent,
-          ...(managed ? { managed: true } : {}),
+          ...(managed ? { managed: true, direct: true } : {}),
         })),
       })),
-    } as unknown as AppSnapshot;
+    } as unknown as AppSnapshotWire;
     render(
       <SidebarContext.Provider value={value}>
         <Sidebar snapshot={withAgent} />
@@ -595,21 +576,22 @@ describe("an Agent the orchestrator manages", () => {
 
 /**
  * An Agent whose idle CLI DevHub stopped is still the Agent it was: its name and
- * its words stay, and a small badge beside them says it is asleep.
+ * its words stay; its mark is quieter.
  */
 describe("an Agent that is asleep", () => {
-  function mountAsleep(asleep: boolean): void {
-    const value = {
+  function mountAsleep(asleep: boolean, turnCut = false, loops = false): void {
+    const value = fakeOf<SidebarValue>("SidebarValue", {
       dispatch: vi.fn().mockResolvedValue(undefined),
       openLink: vi.fn(),
       agentProfiles: {
-        sequence: 1,
         availability: "available",
         profiles: [{ id: "claude", displayName: "Claude" }],
       },
       usageLimits: { clis: [] },
-      repositoryStatus: { sequence: 1, workspaces: [] },
-    } as unknown as SidebarValue;
+      repositoryStatus: { workspaces: [] },
+      appearance: undefined,
+      board: undefined,
+    });
     const snapshot = snapshotWithAgent("Reading the reconciler");
     const withAgent = {
       ...snapshot,
@@ -617,11 +599,13 @@ describe("an Agent that is asleep", () => {
         ...workspace,
         agents: workspace.agents.map((agent) => ({
           ...agent,
-          status: "idle",
+          drawn: { status: "idle", unread: undefined },
           ...(asleep ? { asleep: true } : {}),
+          ...(turnCut ? { turnCut: true } : {}),
+          ...(loops ? { loop: "CI を見る" } : {}),
         })),
       })),
-    } as unknown as AppSnapshot;
+    } as unknown as AppSnapshotWire;
     render(
       <SidebarContext.Provider value={value}>
         <Sidebar snapshot={withAgent} />
@@ -629,15 +613,19 @@ describe("an Agent that is asleep", () => {
     );
   }
 
-  it("keeps its words and name, and wears an Asleep badge", () => {
+  it("keeps its words and name, its mark quieter, and the tooltip says it", () => {
     mountAsleep(true);
     expect(agentLines()).toEqual({
-      leading: "Reading the reconciler",
-      after: "Claude 1",
+      leading: "Claude 1",
+      after: "Reading the reconciler",
     });
-    const badge = document.querySelector(".agent-row .asleep-tag");
-    expect(badge?.textContent).toBe("スリープ中");
-    expect(badge).toHaveClass("row-model");
+    expect(document.querySelector(".agent-row .row-model")).toBeNull();
+    expect(
+      document.querySelector(".agent-row .row-glyph[data-asleep]"),
+    ).not.toBeNull();
+    expect(
+      document.querySelector(".agent-row")?.getAttribute("data-tooltip-lines"),
+    ).toContain(ASLEEP_SENTENCE);
   });
 
   it("says it in the row's accessible name too", () => {
@@ -649,8 +637,29 @@ describe("an Agent that is asleep", () => {
     ).toBeInTheDocument();
   });
 
-  it("has no badge while it runs", () => {
+  it("says instead that it was stopped in the middle of a turn, on the row and in its name", () => {
+    mountAsleep(true, true);
+    const badges = document.querySelectorAll(".agent-row .cut-tag");
+    expect(document.querySelector("[data-asleep]")).toBeNull();
+    expect([...badges].map((badge) => badge.textContent)).toEqual([CUT_WORD]);
+    expect(badges[0]).toHaveAttribute("title", CUT_SENTENCE);
+    expect(
+      screen.getByRole("button", {
+        name: new RegExp(`Reading the reconciler[\\s\\S]*${CUT_WORD}`, "u"),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("has the mark of a loop it is on, and says it", () => {
+    mountAsleep(true, false, true);
+    expect(document.querySelectorAll(".row-agent-mark")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: /繰り返し中/u }),
+    ).toBeInTheDocument();
+  });
+
+  it("has its mark as ever while it runs", () => {
     mountAsleep(false);
-    expect(document.querySelector(".asleep-tag")).toBeNull();
+    expect(document.querySelector("[data-asleep]")).toBeNull();
   });
 });

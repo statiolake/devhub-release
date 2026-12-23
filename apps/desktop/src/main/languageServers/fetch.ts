@@ -8,6 +8,9 @@
  * a fake); a place DevHub delivers to never reaches the internet.
  */
 
+import { failureText } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
+
 /** The part of `fetch` a download uses: a URL and, for an API, its headers. */
 export type PackageFetcher = (
 	url: string,
@@ -109,6 +112,17 @@ export function githubAssetUrl(
 	return `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${file}`;
 }
 
+/**
+ * What came from `url` is not what its publisher says it is, by its digest:
+ * a download cut short, or changed on the way. It is not used.
+ */
+export function notWhatWasPublished(url: string, message: string): Refusal {
+	return new Refusal(
+		message,
+		`${url} の中身が、公開されているものと一致しないため、使いませんでした。ダウンロードが途中で切れた可能性があります。もう一度試してください。`,
+	);
+}
+
 /** The bytes at `url`, or a sentence naming it and what went wrong. */
 export async function download(
 	fetcher: PackageFetcher,
@@ -116,19 +130,24 @@ export async function download(
 	headers?: Readonly<Record<string, string>>,
 ): Promise<Uint8Array> {
 	let response: Response;
+	let bytes: ArrayBuffer | undefined;
 	try {
 		response = await (headers === undefined
 			? fetcher(url)
 			: fetcher(url, { headers }));
+		// Within the same guard: a download cut short is no answer either.
+		if (response.ok) bytes = await response.arrayBuffer();
 	} catch (failure: unknown) {
-		throw new Error(
-			`DevHub could not download ${url}: ${failure instanceof Error ? failure.message : String(failure)}`,
+		throw new Refusal(
+			`DevHub could not download ${url}: ${failureText(failure)}`,
+			`${url} をダウンロードできませんでした。ネットワークのつながりを確かめてから、もう一度試してください。`,
 		);
 	}
-	if (!response.ok) {
-		throw new Error(
+	if (bytes === undefined) {
+		throw new Refusal(
 			`DevHub could not download ${url}: HTTP ${String(response.status)}`,
+			`${url} をダウンロードできませんでした（HTTP ${String(response.status)}）。`,
 		);
 	}
-	return new Uint8Array(await response.arrayBuffer());
+	return new Uint8Array(bytes);
 }

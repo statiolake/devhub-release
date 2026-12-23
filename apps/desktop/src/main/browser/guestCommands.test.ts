@@ -9,9 +9,10 @@ import {
 } from "./guestCommands.js";
 
 /** A page's own input, recording what it was given. */
-function page() {
+function page(loading = true) {
 	const done: unknown[] = [];
 	const keyboard: GuestPage = {
+		isLoadingMainFrame: () => loading,
 		reload: () => done.push("reload"),
 		reloadIgnoringCache: () => done.push("reloadIgnoringCache"),
 		insertText: async (text) => {
@@ -170,6 +171,14 @@ describe("an Agent's keys, by the page's own input", () => {
 			{ type: "char", keyCode: "\r", modifiers: [] },
 			"reloadIgnoringCache",
 		]);
+	});
+
+	it("refuses a reload that begins nothing: the page is the answer to a form", async () => {
+		const { keyboard, done } = page(false);
+		await expect(deliverToGuest(keyboard, "Page.reload", {})).rejects.toThrow(
+			/フォームを送信した答え/u,
+		);
+		expect(done).toEqual(["reload"]);
 	});
 
 	it("reloads the page by its own, and refuses a reload's script", async () => {

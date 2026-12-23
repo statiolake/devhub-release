@@ -5,9 +5,11 @@
  * the global layers main gives (`OptionStore.setLayers`).
  */
 
-import { describe, expect, it } from "vitest";
-import { flush } from "../../testing/pending";
-import { vim } from "../../testing/vim";
+import { describe, expect, it, vi } from "vitest";
+import { Refusal } from "../../../../model/refusal";
+import { flush } from "../../pending.testKit";
+import { OptionStore } from "../../optionStore";
+import { vim } from "../../vim.testKit";
 
 const said = (v: ReturnType<typeof vim>) => v.engine.message?.text;
 
@@ -30,6 +32,7 @@ describe(":set", () => {
     v.services!.options.setLayers({
       file: { global: { "editor.text_width": 72 }, languages: {} },
       run: { global: {}, languages: {} },
+      runRevision: 0,
     });
     v.keys(":se editor.text_width<CR>");
     expect(said(v)).toBe("editor.text_width = 72（settings.toml）");
@@ -59,7 +62,7 @@ describe(":set", () => {
     );
   });
 
-  it("checks a value by the setting's schema and its own check", () => {
+  it("checks a value by the setting's schema", () => {
     const v = vim("|a");
     v.keys(":set editor.tab_width 0<CR>");
     expect(said(v)).toBe("E: value: 0 は 1 以上の整数ではありません");
@@ -67,7 +70,7 @@ describe(":set", () => {
     expect(said(v)).toBe("E: value: yes は true か false ではありません");
     v.keys(":set editor.number_formats foo<CR>");
     expect(said(v)).toBe(
-      "E: E474: 引数が正しくありません: editor.number_formats foo",
+      'E: value: "foo" は "bin"、"hex"、"alpha" のカンマ区切りではありません: "foo" はありません',
     );
     v.keys(":set nonsense 1<CR>");
     expect(said(v)).toMatch(/^E: key: nonsense は "editor\./u);
@@ -113,11 +116,18 @@ describe(":set", () => {
     expect(v.option("editor.ignore_case")).toBe(false);
   });
 
-  it("--persist without a settings file is refused, never dropped", async () => {
+  it("a store with no main sets nothing for the whole run and writes no file, and says so", async () => {
     const v = vim("|a");
-    v.keys(":set editor.text_width 5 --persist<CR>");
-    await flush();
-    expect(said(v)).toMatch(/ここには設定ファイルがないため、書き込めません/u);
+    const store = new OptionStore(v.services!.registry);
+    const set = (scope: "global" | "language" | "buffer") =>
+      store.set("editor.text_width", 5, scope, v.buffer);
+    expect(set("global")).toMatch(/ここでは/u);
+    expect(set("language")).toMatch(/ここでは/u);
+    expect(store.get("editor.text_width", v.buffer)).toBe(0);
+    expect(set("buffer")).toBeUndefined();
+    await expect(
+      store.persist("editor.text_width", 5, "global", v.buffer),
+    ).rejects.toThrow(/ここには設定ファイルがないため、書き込めません/u);
     v.keys(":setbuffer editor.text_width 5 --persist<CR>");
     expect(said(v)).toMatch(/^E: .* --persist というフラグはありません/u);
   });
@@ -131,6 +141,105 @@ describe(":set", () => {
   });
 });
 
+describe("a value for the whole run, on its way to main", () => {
+  /** Main, which answers and tells its layers when the test says. */
+  function world() {
+    const asks: {
+      readonly value: unknown;
+      yes(revision: number): Promise<void>;
+      no(why: string): Promise<void>;
+    }[] = [];
+    const answered = vi.fn<(refused?: string) => void>();
+    const v = vim("|a", {
+      settings: {
+        setRun: (_name, value) =>
+          new Promise((resolve, reject) => {
+            asks.push({
+              value,
+              yes: (revision) => {
+                resolve(revision);
+                return flush();
+              },
+              no: (why) => {
+                reject(new Refusal(why));
+                return flush();
+              },
+            });
+          }),
+        persist: () => Promise.resolve(),
+        answered,
+      },
+    });
+    const told = (runRevision: number, value?: number) =>
+      v.services!.options.setLayers({
+        file: { global: { "editor.tab_width": 2 }, languages: {} },
+        run: {
+          global: value === undefined ? {} : { "editor.tab_width": value },
+          languages: {},
+        },
+        runRevision,
+      });
+    const width = () => [
+      v.option("editor.tab_width"),
+      v.buffer.getOptions().tabSize,
+    ];
+    told(0);
+    return { v, asks, answered, told, width };
+  }
+
+  it("is in effect at once, and main's once its layers have it, in either order", async () => {
+    for (const answerFirst of [true, false]) {
+      const { v, asks, told, width } = world();
+      v.keys(":setglobal editor.tab_width 7<CR>");
+      expect(width()).toEqual([7, 7]);
+      if (answerFirst) await asks[0]!.yes(1);
+      expect(width()).toEqual([7, 7]);
+      told(1, 7);
+      expect(width()).toEqual([7, 7]);
+      if (!answerFirst) await asks[0]!.yes(1);
+      // Another page's, later: main's value is the one in effect.
+      told(2, 9);
+      expect(width()).toEqual([9, 9]);
+    }
+  });
+
+  it("stays over layers told before main had it", async () => {
+    const { v, asks, told, width } = world();
+    v.keys(":setglobal editor.tab_width 7<CR>");
+    told(0);
+    await asks[0]!.yes(2);
+    told(1, 5);
+    expect(width()).toEqual([7, 7]);
+    told(2, 7);
+    told(3);
+    expect(width()).toEqual([2, 2]);
+  });
+
+  it("is taken back with main's reason when main refuses it", async () => {
+    const { v, asks, answered, width } = world();
+    v.keys(":setglobal editor.tab_width 7<CR>");
+    await asks[0]!.no("why not");
+    expect(width()).toEqual([2, 2]);
+    expect(answered.mock.calls).toEqual([["why not"]]);
+  });
+
+  it("is the last one asked, whichever is answered first", async () => {
+    const { v, asks, width } = world();
+    v.keys(":setglobal editor.tab_width 7<CR>");
+    v.keys(":setglobal editor.tab_width 8<CR>");
+    await asks[0]!.no("why not");
+    expect(width()).toEqual([8, 8]);
+  });
+
+  it("drops main's value at once with --unset", () => {
+    const { v, asks, told, width } = world();
+    told(1, 7);
+    v.keys(":setglobal editor.tab_width --unset<CR>");
+    expect(asks[0]!.value).toBeUndefined();
+    expect(width()).toEqual([2, 2]);
+  });
+});
+
 describe(":setlanguage and the language scope", () => {
   const layers = (
     file: Record<string, Record<string, number>>,
@@ -138,6 +247,7 @@ describe(":setlanguage and the language scope", () => {
   ) => ({
     file: { global, languages: file },
     run: { global: {}, languages: {} },
+    runRevision: 0,
   });
 
   it("resolves the narrowest scope holding a value: buffer, window, the buffer's language, global; in a file-held scope this run's over the file's", () => {
@@ -201,8 +311,10 @@ describe(":setlanguage and the language scope", () => {
     const v = vim("|a", {
       options: { "editor.language": "go" },
       settings: {
-        setRun: (name, value, language) => run.push([name, value, language]),
+        setRun: (name, value, language) =>
+          Promise.resolve(run.push([name, value, language])),
         persist: () => Promise.resolve(),
+        answered: () => undefined,
       },
     });
     v.keys(":setlanguage editor.text_width 72<CR>");
@@ -224,7 +336,8 @@ describe(":setlanguage and the language scope", () => {
     const v = vim("|a", {
       options: { "editor.language": "gitcommit" },
       settings: {
-        setRun: () => undefined,
+        setRun: () => Promise.resolve(1),
+        answered: () => undefined,
         persist: (name, value, language) => {
           written.push([name, value, language]);
           return Promise.resolve();
@@ -281,6 +394,7 @@ describe("the buffer's indentation", () => {
         languages: {},
       },
       run: { global: { "editor.indent_width": 0 }, languages: {} },
+      runRevision: 0,
     });
     expect(refused).toEqual([
       "settings.toml: editor.nonsense という設定はありません",

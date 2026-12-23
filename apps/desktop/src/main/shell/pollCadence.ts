@@ -17,7 +17,8 @@
  * a person is looking at is never made slower).
  *
  * **What it never stretches.** A wait that is not a blind poll: a reaction
- * to something known to have changed — an fs event, an Agent's own event
+ * to something known to have changed — an fs event, what a GUI Agent's
+ * conversation says (`AgentRounds.changed`), a machine that came back
  * (`AgentReconciler.wake`), REST seeing GitHub move (`GitHubItemSource`'s
  * wake), a deadline, a rate limit's wait. Those keep their own timers;
  * only the loops' "ask again in N" goes through `after`.
@@ -31,8 +32,11 @@
  * and forth is not a round each time.
  */
 
+import { Listeners } from "../../model/listeners.js";
+import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
+
 /** What the person is doing with DevHub and the machine, as last seen. */
-export interface Presence {
+export interface PersonPresence {
 	/** One of DevHub's windows has the focus. */
 	readonly focused: boolean;
 	/** At least one of DevHub's windows is on screen (shown, not minimised). */
@@ -44,7 +48,7 @@ export interface Presence {
 }
 
 /** In front of a person, on mains: what a loop's own interval is for. */
-export const PRESENT: Presence = {
+export const PRESENT: PersonPresence = {
 	focused: true,
 	visible: true,
 	idle: false,
@@ -54,10 +58,15 @@ export const PRESENT: Presence = {
 /** How long without input before the machine is idle. */
 export const IDLE_SECONDS = 5 * 60;
 
+/** Nobody can be looking at DevHub: no window on screen, or nobody at the machine. */
+export function nobodyLooking(presence: PersonPresence): boolean {
+	return !presence.visible || presence.idle;
+}
+
 /** The multiplier on every blind poll's interval for `presence`. */
-export function stretchFactor(presence: Presence): number {
+export function stretchFactor(presence: PersonPresence): number {
 	if (presence.focused && !presence.idle) return 1;
-	const away = !presence.visible || presence.idle ? 10 : 3;
+	const away = nobodyLooking(presence) ? 10 : 3;
 	return presence.onBattery ? away * 2 : away;
 }
 
@@ -89,31 +98,12 @@ export const STEADY_PACE: PollPace = {
 	},
 };
 
-/** The clock a cadence runs on (a fake one in tests). */
-export interface CadenceClock {
-	now(): number;
-	setTimeout(run: () => void, ms: number): unknown;
-	clearTimeout(timer: unknown): void;
-}
-
-const SYSTEM_CLOCK: CadenceClock = {
-	now: () => Date.now(),
-	setTimeout: (run, ms) => {
-		const timer = setTimeout(run, ms);
-		// A poll's wait must never be what keeps the process alive.
-		timer.unref();
-		return timer;
-	},
-	clearTimeout: (timer) => {
-		clearTimeout(timer as ReturnType<typeof setTimeout>);
-	},
-};
-
 interface Armed {
 	readonly baseMs: number;
 	readonly armedAt: number;
 	readonly run: () => void;
-	timer: unknown;
+	/** Calls its timer off, while one runs. */
+	off: (() => void) | undefined;
 }
 
 /**
@@ -121,14 +111,14 @@ interface Armed {
  * presence by `presence.ts`.
  */
 export class PollCadence implements PollPace {
-	#presence: Presence = PRESENT;
+	#presence: PersonPresence = PRESENT;
 	#factor = 1;
 	readonly #waits = new Set<Armed>();
-	readonly #listeners = new Set<(factor: number) => void>();
+	readonly #listeners = new Listeners<(factor: number) => void>();
 
-	constructor(private readonly clock: CadenceClock = SYSTEM_CLOCK) {}
+	constructor(private readonly clock: Clock = SYSTEM_CLOCK) {}
 
-	get presence(): Presence {
+	get presence(): PersonPresence {
 		return this.#presence;
 	}
 
@@ -137,22 +127,19 @@ export class PollCadence implements PollPace {
 	}
 
 	/** The person's presence moved: every armed wait is due again by the new factor. */
-	set(presence: Partial<Presence>): void {
+	set(presence: Partial<PersonPresence>): void {
 		const next = { ...this.#presence, ...presence };
 		this.#presence = next;
 		const factor = stretchFactor(next);
 		if (factor === this.#factor) return;
 		this.#factor = factor;
 		for (const wait of [...this.#waits]) this.#arm(wait);
-		for (const listener of this.#listeners) listener(factor);
+		this.#listeners.tell(factor);
 	}
 
 	/** Be told when the factor moves (`devhub --metrics`, tests). */
 	onChange(listener: (factor: number) => void): () => void {
-		this.#listeners.add(listener);
-		return () => {
-			this.#listeners.delete(listener);
-		};
+		return this.#listeners.add(listener);
 	}
 
 	after(baseMs: number, run: () => void): PollWait {
@@ -160,7 +147,7 @@ export class PollCadence implements PollPace {
 			baseMs,
 			armedAt: this.clock.now(),
 			run,
-			timer: undefined,
+			off: undefined,
 		};
 		this.#waits.add(wait);
 		this.#arm(wait);
@@ -172,21 +159,21 @@ export class PollCadence implements PollPace {
 	}
 
 	#arm(wait: Armed): void {
-		if (wait.timer !== undefined) this.clock.clearTimeout(wait.timer);
+		wait.off?.();
 		const due = wait.armedAt + wait.baseMs * this.#factor;
 		const ms = Math.max(0, due - this.clock.now());
-		wait.timer = this.clock.setTimeout(() => {
+		wait.off = this.clock.after(ms, () => {
 			if (!this.#waits.has(wait)) return;
 			this.#waits.delete(wait);
-			wait.timer = undefined;
+			wait.off = undefined;
 			wait.run();
-		}, ms);
+		});
 	}
 
 	#disarm(wait: Armed): void {
 		if (!this.#waits.delete(wait)) return;
-		if (wait.timer !== undefined) this.clock.clearTimeout(wait.timer);
-		wait.timer = undefined;
+		wait.off?.();
+		wait.off = undefined;
 	}
 }
 

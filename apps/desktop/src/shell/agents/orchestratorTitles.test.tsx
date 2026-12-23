@@ -1,30 +1,30 @@
 // @vitest-environment jsdom
 
+import { knownItem } from "../../model/github.testKit";
+import { taskId, escalationId } from "../../model/orchestrationIds";
+import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { OrchestratorBoardWire } from "../../ipc/contract";
-import { boardTitles, refWords } from "./orchestratorTitles";
-import { taskWire, questionWire } from "./taskFixture";
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
+import { boardTitles, refText, linkedRefs } from "./orchestratorTitles";
+import { taskWire, questionWire } from "./task.fixture";
 
 const board = {
-  answer: [
+  tasks: [
     taskWire({
-      id: 7,
+      id: taskId(7),
       title: "ログイン修正",
-      escalations: [{ ...questionWire(), id: 12, title: "本番に出してよい?" }],
+      escalations: [
+        { ...questionWire(), id: escalationId(12), title: "本番に出してよい?" },
+      ],
       pulls: [
-        {
-          url: "https://github.com/acme/app/pull/9",
-          repo: "acme/app",
-          number: 9,
+        knownItem("https://github.com/acme/app/pull/9", {
           title: "Fix the login race",
-        },
+        }),
       ],
     }),
   ],
-  inProgress: [],
-  waiting: [],
   done: [],
   plan: {
     gates: [
@@ -37,12 +37,9 @@ const board = {
             words: "issue-closed acme/app#5",
             short: "#5",
             full: "#5",
-            item: {
-              url: "https://github.com/acme/app/issues/5",
-              kind: "issue",
+            item: knownItem("https://github.com/acme/app/issues/5", {
               title: "Crash on start",
-              state: "open",
-            },
+            }),
           },
         ],
         by: "devhub",
@@ -59,25 +56,21 @@ describe("the board's titles", () => {
     expect(titles.task(7)).toBe("ログイン修正");
     expect(titles.escalation(12)).toBe("本番に出してよい?");
     const pull = titles.item("https://github.com/acme/app/pull/9/files");
-    expect(pull?.kind === "pull" ? pull.pull.title : undefined).toBe(
-      "Fix the login race",
-    );
+    expect(pull?.title).toBe("Fix the login race");
     const issue = titles.item("https://github.com/acme/app/issues/5");
-    expect(issue?.kind === "issue" ? issue.issue.title : undefined).toBe(
-      "Crash on start",
-    );
+    expect(issue?.title).toBe("Crash on start");
     expect(boardTitles(board)).toBe(titles);
   });
 
   it("finds DevHub's escalation on its tracking task by its number", () => {
     const tracking = taskWire({
-      id: 30,
+      id: taskId(30),
       title: "困りごと: カードを読めていない を追跡",
       state: "answer",
       escalations: [
         questionWire({
-          id: 40,
-          taskId: 30,
+          id: escalationId(40),
+          taskId: taskId(30),
           origin: "devhub",
           kind: "question",
           title: "カードを読めていない",
@@ -86,7 +79,9 @@ describe("the board's titles", () => {
     });
     const titles = boardTitles({
       ...board,
-      answer: [...board.answer, tracking],
+      tasks: regrouped(board, {
+        answer: [...tasksIn(board, "answer"), tracking],
+      }),
     });
     expect(titles.escalation(40)).toBe("カードを読めていない");
     expect(titles.task(30)).toBe("困りごと: カードを読めていない を追跡");
@@ -95,11 +90,17 @@ describe("the board's titles", () => {
   it("titles !N and %N in words, and leaves an unknown one as it is", () => {
     render(
       <p data-testid="words">
-        {refWords("!12 の対応 / %7 / !99", boardTitles(board))}
+        {linkedRefs(
+          "!12 の対応 / %7 / %7 [task.notice] / !99",
+          boardTitles(board),
+        )}
       </p>,
     );
     expect(screen.getByTestId("words")).toHaveTextContent(
-      "本番に出してよい? (!12) の対応 / ログイン修正 (%7) / !99",
+      "本番に出してよい?（!12）の対応 / ログイン修正（%7） / ログイン修正（%7）[task.notice] / !99",
+    );
+    expect(refText("%7 [task.notice] の対応", boardTitles(board))).toBe(
+      "ログイン修正（%7）[task.notice] の対応",
     );
   });
 });

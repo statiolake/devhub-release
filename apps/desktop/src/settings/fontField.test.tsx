@@ -21,12 +21,7 @@ import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import { terminalFontStack } from "../shell/terminal/theme";
 import { SettingsApp } from "./SettingsApp";
 import type { SettingsClient } from "./client";
-import {
-  testClient,
-  testConfig,
-  TEST_SAVE_DELAY_MS,
-  TEST_SAVE_QUIET_MS,
-} from "./testHarness";
+import { testClient, testConfig, TEST_SAVE_QUIET_MS } from "./settings.testKit";
 
 afterEach(() => {
   cleanup();
@@ -37,16 +32,19 @@ function harness(terminalFontFamily = "SF Mono") {
   const config = testConfig();
   const { saves, client } = testClient({
     ...config,
-    appearance: { ...config.appearance, terminalFontFamily },
+    appearance: {
+      ...config.appearance,
+      terminal_font_family: terminalFontFamily,
+    },
   });
   return {
     client,
-    families: () => saves.map((save) => save.appearance.terminalFontFamily),
+    families: () => saves.map((save) => save.appearance.terminal_font_family),
   };
 }
 
 async function openFontField(client: SettingsClient) {
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.
   fireEvent.click(await screen.findByRole("tab", { name: "一般" }));

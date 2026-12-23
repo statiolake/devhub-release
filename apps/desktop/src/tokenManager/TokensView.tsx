@@ -17,53 +17,64 @@
  * went (uncached, cache read, cache write 5 min and 1 h). Each row has a
  * sparkline of its tokens (or cost) over the range. The table walks as the
  * process tree does: ↑ ↓ move, → opens an Agent's subagents (a task's or a
- * Workspace's Agents), ← closes, and every column heading sorts.
+ * Workspace's Agents), ← closes (`TreeTable`), and every column heading sorts.
  */
 
-import { reportWords } from "./reportWords";
+import { namesOfMachine } from "../model/machineId";
+import { tokenCount } from "../model/amounts";
+import { reportText, type ReportText } from "../model/tokenReportWords";
+import { useCallback, useMemo, useState } from "react";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import {
-  formatCost,
-  formatRate,
-  formatTokens,
   type TokenGrouping,
   type TokenQueryWire,
+  TOKEN_RANGE_KINDS,
   type TokenRangeKind,
   type TokenReportWire,
   type TokenRowWire,
   type TokenView,
 } from "../ipc/tokenUsage";
+import { formatCost, formatRate } from "../model/tokenFigures";
 import type { TokenManagerApi } from "../ipc/tokenManager";
-import { extraUsageRemaining } from "../model/conversation";
-import { modelLabel } from "../model/tokenPrices";
+import { extraUsageRemaining } from "../model/usage";
+import { usePolled } from "../shell/components/polled";
+import {
+  TreeTable,
+  shownRows,
+  useToggled,
+  type RowFace,
+} from "../shell/components/TreeTable";
+import { OwnWindowBar, type SayFailed } from "../shell/pageNotices/OwnWindow";
+import { useCopied } from "../shell/components/shell/copying";
+import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
+import { COPIED_LABEL, RETRY_LABEL } from "../model/noticeWords";
+import { failureNotice } from "../shell/failure";
+import { copyDetail } from "../shell/pageNotices/copyDetail";
+import { countedAtDearest, modelLabel } from "../model/tokenPrices";
 import {
   DEFAULT_SORT,
   TOKEN_COLUMNS,
   inputParts,
-  visibleTokenRows,
+  priced,
+  unpricedWords,
+  sortTokenRows,
+  columnOf,
   type TokenColumnKey,
   type TokenSort,
-  type VisibleTokenRow,
 } from "./tokenRows";
+import { clockTime } from "../model/clockTime";
+import { machinePrefix } from "../model/machineName";
+
+/** The report's texts, in the page's language. */
+const said = (text: ReportText | readonly ReportText[]) =>
+  reportText(text, "ja");
 
 /** How often the visible window asks again. */
 export const TOKENS_REFRESH_MS = 5_000;
 
-const RANGES: readonly { key: TokenRangeKind; label: string }[] = [
-  { key: "window5h", label: "5 時間枠" },
-  { key: "today", label: "今日" },
-  { key: "week", label: "週間枠" },
-  { key: "days7", label: "7 日間" },
-  { key: "custom", label: "カスタム" },
-];
+const RANGES = TOKEN_RANGE_KINDS.map((key) => ({
+  key,
+  label: said({ word: key }),
+}));
 
 const GROUPINGS: readonly { key: TokenGrouping; label: string }[] = [
   { key: "agent", label: "エージェント" },
@@ -88,16 +99,9 @@ const VIEWS: readonly { key: TokenView; label: string; title: string }[] = [
   },
 ];
 
-const ROLE_LABEL = {
-  orchestrator: "Orchestrator",
-  worker: "管理下",
-  unmanaged: "管理外",
-  outside: "DevHub 外",
-} as const;
-
 /**
- * A row of buttons of which one is chosen: Tab reaches the chosen one, the
- * arrow keys move the choice, as a native radio group does.
+ * A row of buttons of which one is chosen, with a radio group's keys
+ * (`accessibility/roleKeys.ts`).
  */
 function Segmented<K extends string>({
   label,
@@ -110,40 +114,15 @@ function Segmented<K extends string>({
   value: K;
   onChange: (key: K) => void;
 }) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const at = options.findIndex((one) => one.key === value);
-    const next = (at + step + options.length) % options.length;
-    onChange(options[next]!.key);
-    refs.current[next]?.focus();
-  };
   return (
-    <div
-      className="mac-segmented"
-      role="radiogroup"
-      aria-label={label}
-      onKeyDown={onKeyDown}
-    >
-      {options.map((one, index) => (
+    <div className="mac-segmented" role="radiogroup" aria-label={label}>
+      {options.map((one) => (
         <button
           key={one.key}
-          ref={(element) => {
-            refs.current[index] = element;
-          }}
           type="button"
           className="mac-button"
           role="radio"
           aria-checked={value === one.key}
-          tabIndex={value === one.key ? 0 : -1}
           title={one.title}
           onClick={() => {
             onChange(one.key);
@@ -154,81 +133,6 @@ function Segmented<K extends string>({
       ))}
     </div>
   );
-}
-
-/**
- * Reports while the window is visible: one now (and at
- * every change of the query), the next `TOKENS_REFRESH_MS` after the last
- * answered.
- */
-function useTokenReports(
-  api: TokenManagerApi,
-  query: TokenQueryWire,
-  onError: (error: unknown) => void,
-): { report: TokenReportWire | undefined; loading: boolean } {
-  const [report, setReport] = useState<TokenReportWire>();
-  const [loading, setLoading] = useState(true);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const generation = useRef(0);
-  const key = JSON.stringify(query);
-  useEffect(() => {
-    const mine = ++generation.current;
-    let inFlight = false;
-    const take = () => {
-      clearTimeout(timer.current);
-      if (inFlight || document.visibilityState !== "visible") return;
-      inFlight = true;
-      void api
-        .tokens(JSON.parse(key) as TokenQueryWire)
-        .then(
-          (next) => {
-            if (generation.current === mine) {
-              setReport(next);
-              setLoading(false);
-            }
-          },
-          (error: unknown) => {
-            if (generation.current === mine) {
-              setLoading(false);
-              onError(error);
-            }
-          },
-        )
-        .finally(() => {
-          inFlight = false;
-          if (
-            generation.current === mine &&
-            document.visibilityState === "visible"
-          )
-            timer.current = setTimeout(take, TOKENS_REFRESH_MS);
-        });
-    };
-    setLoading(true);
-    take();
-    const visibility = () => {
-      if (document.visibilityState === "visible") take();
-      else clearTimeout(timer.current);
-    };
-    document.addEventListener("visibilitychange", visibility);
-    return () => {
-      generation.current += 1;
-      clearTimeout(timer.current);
-      document.removeEventListener("visibilitychange", visibility);
-    };
-  }, [api, key, onError]);
-  return { report, loading };
-}
-
-/** `09:41`, or `Nov 12 09:41` when not today. */
-function when(ms: number, now: number): string {
-  const at = new Date(ms);
-  const time = at.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return new Date(now).toDateString() === at.toDateString()
-    ? time
-    : `${at.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /** A value for `<input type="datetime-local">`, in local time. */
@@ -269,10 +173,10 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
     <section className="tm-header tk-api" aria-label="今月の Extra usage">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">今月の Extra usage</span>
+          <span className="tm-caption">今月の Extra usage</span>
           <span className="tm-figure">
             {extra.enabled ? "オン" : "オフまたは使い切り"} · 取得{" "}
-            {when(extra.readAt, report.takenAt)}
+            {clockTime(extra.readAt, report.takenAt)}
           </span>
         </div>
         <span className="tm-of tk-source">
@@ -301,7 +205,7 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
           value={
             remaining === undefined
               ? extra.monthlyLimit === undefined && extra.enabled
-                ? "no limit"
+                ? "無制限"
                 : "—"
               : money(remaining)
           }
@@ -322,37 +226,54 @@ export function ApiMonth({ report }: { report: TokenReportWire }) {
   const api = report.api;
   if (api === undefined) return null;
   const { credit, devhub } = api;
+  // Requests with no price: not in the spend, at the dearest in what is left.
+  const unpriced = credit.unpricedModels;
+  const counted =
+    unpriced === undefined || credit.limitUsd <= 0
+      ? ""
+      : `。上限までの残りでは、${countedAtDearest(unpriced)}`;
   return (
     <section className="tm-header tk-api" aria-label="今月の API 支出">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">今月の API（DevHub）</span>
+          <span className="tm-caption">今月の API（DevHub）</span>
           <span className="tm-figure">
-            {when(api.from, report.takenAt)} から
+            {clockTime(api.from, report.takenAt)} から
           </span>
         </div>
         <span className="tm-of tk-source">
-          {credit.exhausted === undefined
-            ? "DevHub 自身の集計: DevHub のエージェントが API キーで行ったリクエストを定価で計算 — ほかでのキーの使用は含まない。残高ではない"
-            : `${when(credit.exhausted.at, report.takenAt)}に API がリクエストを拒否: クレジット残高が不足しているため、DevHub は API を使わない`}
+          {credit.exhausted !== undefined
+            ? `${clockTime(credit.exhausted.at, report.takenAt)}に API がリクエストを拒否: クレジット残高が不足しているため、DevHub は API を使わない`
+            : "DevHub 自身の集計: DevHub のエージェントが API キーで行ったリクエストを定価で計算 — ほかでのキーの使用は含まない。残高ではない"}
+          {counted}
+          {credit.unread === undefined
+            ? null
+            : credit.unread.kind === "reading"
+              ? "。まだ集計中のため、これまでに読んだ分だけ"
+              : `。読めない記録があり、読めた分だけ: ${credit.unread.why}`}
         </span>
       </div>
       <dl className="tk-figures">
         <Figure
           label="今月の API 支出"
-          value={`~${formatCost(credit.spendUsd)}`}
-          title="DevHub が集計した今月の API 費用: DevHub のエージェントによる API 課金リクエストを定価で計算"
+          value={`~${formatCost(credit.spendUsd)}${unpriced === undefined ? "" : "+"}`}
+          title={[
+            "DevHub が集計した今月の API 費用: DevHub のエージェントによる API 課金リクエストを定価で計算",
+            unpricedWords(devhub),
+          ]
+            .filter((part) => part !== undefined)
+            .join("。")}
         />
         {credit.limitUsd <= 0 ? null : (
           <Figure
             label="上限までの残り"
             value={formatCost(credit.remainingUsd)}
-            title={`[claude] api_monthly_limit_usd ${formatCost(credit.limitUsd)} less DevHub's tracked spend: a hard limit. Once the spend reaches it, DevHub stops choosing the API key and moves Agents on it back to the subscription`}
+            title={`月間の上限 ${formatCost(credit.limitUsd)} から、DevHub が数えた今月の支出を引いた額。支出が上限に達すると、DevHub は API キーを選ばず、API で動くエージェントをサブスクリプションに戻す`}
           />
         )}
         <Figure
           label="API での DevHub"
-          value={formatTokens(devhub.total)}
+          value={tokenCount(devhub.total)}
           title="今月、DevHub のエージェントが Agent SDK バックエンド（API キー）で使ったトークン"
         />
       </dl>
@@ -387,22 +308,23 @@ function Summary({
   const { totals, range } = report;
   const parts = inputParts(totals, view);
   const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
-  const unit = view === "raw" ? "" : " weighted";
+  const unit = view === "raw" ? "" : "（重み付き）";
+  const missing = unpricedWords(totals);
   return (
     <section className="tm-header tk-summary" aria-label="トークンの合計">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">{reportWords(range.label)}</span>
+          <span className="tm-caption">{said({ word: range.kind })}</span>
           <span className="tm-figure">
-            {when(range.from, report.takenAt)} –{" "}
-            {when(range.to, report.takenAt)}
+            {clockTime(range.from, report.takenAt)} –{" "}
+            {clockTime(range.to, report.takenAt)}
           </span>
         </div>
         <span className="tm-of tk-source">
-          {reportWords(range.source)}
+          {said(range.source)}
           {range.resetsAt === undefined
             ? ""
-            : ` · ${when(range.resetsAt, report.takenAt)}にリセット`}
+            : ` · ${clockTime(range.resetsAt, report.takenAt)}にリセット`}
         </span>
       </div>
       <dl className="tk-figures">
@@ -410,14 +332,14 @@ function Summary({
           <>
             <Figure
               label="合計トークン"
-              value={formatTokens(totals.total)}
-              title="キャッシュを含む処理済みのすべての入力と出力"
+              value={tokenCount(totals.total)}
+              title={columnOf("raw", "total").title}
             />
             <Figure
               label="処理済みの入力"
-              value={formatTokens(totals.processedInput)}
+              value={tokenCount(totals.processedInput)}
             />
-            <Figure label="出力" value={formatTokens(totals.output)} />
+            <Figure label="出力" value={tokenCount(totals.output)} />
             <Figure
               label="リクエスト"
               value={totals.requests.toLocaleString("en-US")}
@@ -427,19 +349,19 @@ function Summary({
           <>
             <Figure
               label="見積もり費用"
-              value={formatCost(totals.cost)}
+              value={priced(totals, formatCost(totals.cost))}
               title="Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない"
             />
             <Figure
               label="重み付き入力"
-              value={formatTokens(totals.weightedInput)}
+              value={priced(totals, tokenCount(totals.weightedInput))}
               title="基本入力価格に換算した入力トークン"
             />
-            <Figure label="出力" value={formatTokens(totals.output)} />
+            <Figure label="出力" value={tokenCount(totals.output)} />
             <Figure
               label="キャッシュヒット率"
               value={formatRate(totals.hitRate)}
-              title="全入力のうちキャッシュ読み取りの割合"
+              title={columnOf("weighted", "hitRate").title}
             />
           </>
         )}
@@ -447,14 +369,14 @@ function Summary({
       <div
         className="tm-meter tk-input"
         role="img"
-        aria-label={`入力${unit}: ${parts.map((part) => `${part.label} ${formatTokens(part.amount)} (${percent(part.share)})`).join(", ")}`}
+        aria-label={`入力${unit}: ${parts.map((part) => `${part.label} ${tokenCount(part.amount)}（${percent(part.share)}）`).join(", ")}`}
       >
         {parts.map((part) =>
           part.amount > 0 ? (
             <span
               key={part.key}
               data-part={part.key}
-              title={`${part.label}: ${formatTokens(part.amount)}${unit} (${percent(part.share)})`}
+              title={`${part.label}: ${tokenCount(part.amount)}${unit} (${percent(part.share)})`}
               style={{ width: percent(part.share) }}
             />
           ) : null,
@@ -468,8 +390,8 @@ function Summary({
               data-part={part.key}
               aria-hidden="true"
             />
-            <span className="tm-key">{part.label}</span>
-            <span className="tm-figure">{formatTokens(part.amount)}</span>
+            <span className="tm-caption">{part.label}</span>
+            <span className="tm-figure">{tokenCount(part.amount)}</span>
           </li>
         ))}
       </ul>
@@ -478,9 +400,9 @@ function Summary({
           費用は Anthropic の API 定価（{report.prices.asOf}{" "}
           時点の価格）での見積もり。Claude プランではこの額は請求されず、5
           時間枠と週間枠が上限になる。
-          {totals.unpricedTokens > 0
-            ? ` 価格が固定されていないモデル（Codex）の ${formatTokens(totals.unpricedTokens)} トークンは含まない。`
-            : ""}
+          {missing === undefined
+            ? ""
+            : ` ${missing}。「+」の付いた値はその分を欠いている。`}
         </p>
       ) : null}
       {report.overlapping ? (
@@ -540,14 +462,14 @@ function sparkLabel(
   });
   const at = report.range.from + peak * report.bucketMs;
   const value = series[peak] ?? 0;
-  return `ピーク ${view === "raw" ? formatTokens(value) : formatCost(value)}（${when(at, report.takenAt)} 頃）`;
+  return `ピーク ${view === "raw" ? tokenCount(value) : formatCost(value)}（${clockTime(at, report.takenAt)} 頃）`;
 }
 
 function detailOf(row: TokenRowWire): string | undefined {
   const parts = [
-    row.detail === undefined ? undefined : reportWords(row.detail),
+    row.detail === undefined ? undefined : said(row.detail),
     row.kind === "agent" && row.role !== undefined && row.role !== "outside"
-      ? ROLE_LABEL[row.role]
+      ? said({ word: row.role })
       : undefined,
     row.kind === "agent" || row.kind === "task" || row.kind === "workspace"
       ? row.models.slice(0, 3).map(modelLabel).join(", ")
@@ -556,79 +478,50 @@ function detailOf(row: TokenRowWire): string | undefined {
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
-function Row({
-  visible,
-  view,
-  report,
-  selected,
-  onSelect,
-  onToggle,
-}: {
-  visible: VisibleTokenRow;
-  view: TokenView;
-  report: TokenReportWire;
-  selected: boolean;
-  onSelect: (id: string) => void;
-  onToggle: (id: string) => void;
-}) {
-  const { row, depth, open } = visible;
-  const expandable = row.children.length > 0;
+/** A row as the view draws it: its name, its trend and the view's columns. */
+function face(
+  row: TokenRowWire,
+  view: TokenView,
+  report: TokenReportWire,
+): RowFace {
   const detail = detailOf(row);
-  return (
-    <div
-      role="row"
-      id={`tk-row-${row.id}`}
-      className="mac-hit tm-row tk-row"
-      data-kind={row.kind}
-      data-depth={depth}
-      aria-level={depth + 1}
-      aria-expanded={expandable ? open : undefined}
-      aria-selected={selected}
-      onClick={() => {
-        onSelect(row.id);
-      }}
-      onDoubleClick={() => {
-        if (expandable) onToggle(row.id);
-      }}
-    >
-      <div role="gridcell" className="tm-name" title={detail}>
-        {depth > 0 ? <span className="tm-guide" aria-hidden="true" /> : null}
-        <button
-          type="button"
-          tabIndex={-1}
-          className="mac-twisty"
-          aria-hidden="true"
-          data-open={open ? "" : undefined}
-          data-leaf={expandable ? undefined : ""}
-          disabled={!expandable}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggle(row.id);
-          }}
-        />
-        <span className="tm-label">{reportWords(row.label)}</span>
+  return {
+    marks: { "data-kind": row.kind },
+    title: detail,
+    name: (
+      <>
+        <span className="tm-label">{said(row.label)}</span>
         {detail === undefined ? null : (
           <span className="tm-detail">{detail}</span>
         )}
-      </div>
-      <div role="gridcell" className="tk-trend">
-        <Sparkline
-          series={view === "raw" ? row.series : row.costSeries}
-          label={sparkLabel(row, view, report)}
-        />
-      </div>
-      {TOKEN_COLUMNS[view].map((column) => (
-        <div
-          key={column.key}
-          role="gridcell"
-          className="tm-num"
-          data-column={column.key}
-        >
-          {column.text(row.totals)}
+      </>
+    ),
+    cells: (
+      <>
+        <div role="gridcell" className="tk-trend">
+          <Sparkline
+            series={view === "raw" ? row.series : row.costSeries}
+            label={sparkLabel(row, view, report)}
+          />
         </div>
-      ))}
-    </div>
-  );
+        {TOKEN_COLUMNS[view].map((column) => (
+          <div
+            key={column.key}
+            role="gridcell"
+            className="tm-num"
+            data-column={column.key}
+            title={
+              column.key === "cost" || column.key === "weightedInput"
+                ? unpricedWords(row.totals)
+                : undefined
+            }
+          >
+            {column.text(row.totals)}
+          </div>
+        ))}
+      </>
+    ),
+  };
 }
 
 function Sources({ report }: { report: TokenReportWire }) {
@@ -640,9 +533,10 @@ function Sources({ report }: { report: TokenReportWire }) {
     <ul className="tk-sources" aria-label="トランスクリプト">
       {said.map((one) => (
         <li key={`${one.machine}/${one.cli}/${one.root}`}>
+          {machinePrefix(namesOfMachine(one.machine))}
           {one.problem === undefined
-            ? `${one.machine === "local" ? "" : `${one.machine.replace(/^ssh:/u, "")} の`}${one.cli === "claude" ? "Claude" : "Codex"} の古いトランスクリプトを読み込み中: 数値は増えます。`
-            : `${one.machine.replace(/^ssh:/u, "")} の ${one.cli === "claude" ? "Claude" : "Codex"} を読み取れませんでした: ${one.problem}`}
+            ? `${one.cli === "claude" ? "Claude" : "Codex"} の古いトランスクリプトを読み込み中: 数値は増えます。`
+            : `${one.cli === "claude" ? "Claude" : "Codex"} を読み込めませんでした: ${one.problem}`}
         </li>
       ))}
     </ul>
@@ -653,13 +547,10 @@ export function TokensView({
   client,
   onError,
   onClose,
-  toolbar,
 }: {
   client: TokenManagerApi;
-  onError: (error: unknown) => void;
+  onError: SayFailed;
   onClose: () => void;
-  /** Where the view's own tools go: the window's toolbar. */
-  toolbar: (tools: ReactNode) => ReactNode;
 }) {
   const [range, setRange] = useState<TokenRangeKind>("window5h");
   const [custom, setCustom] = useState(() => {
@@ -672,9 +563,8 @@ export function TokensView({
     key: DEFAULT_SORT.raw,
     ascending: false,
   });
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const [selected, setSelected] = useState<string>();
-  const [copied, setCopied] = useState(false);
+  const [opened, toggle] = useToggled();
+  const [copied, sayCopied] = useCopied<true>();
   const query: TokenQueryWire = useMemo(
     () =>
       range === "custom"
@@ -682,24 +572,33 @@ export function TokensView({
         : { range, by },
     [range, by, custom],
   );
-  const { report, loading } = useTokenReports(client, query, onError);
+  const {
+    value: report,
+    failure,
+    again,
+  } = usePolled(
+    useCallback(() => client.tokens(query), [client, query]),
+    {
+      everyMs: TOKENS_REFRESH_MS,
+      unread: "トランスクリプトを読み込めませんでした",
+      onError,
+    },
+  );
 
   const chooseView = useCallback((next: TokenView) => {
     setView(next);
     setSort({ key: DEFAULT_SORT[next], ascending: false });
   }, []);
   const rows = useMemo(
-    () => (report ? visibleTokenRows(report.rows, view, sort, opened) : []),
+    () =>
+      shownRows(
+        report?.rows ?? [],
+        (level) => sortTokenRows(level, view, sort),
+        // Every row is folded until opened.
+        (row) => opened.has(row.id),
+      ),
     [report, view, sort, opened],
   );
-  const toggle = useCallback((id: string) => {
-    setOpened((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
   const sortBy = (key: TokenColumnKey) => {
     setSort((current) =>
       current.key === key
@@ -711,156 +610,114 @@ export function TokensView({
   const copy = () => {
     void client.copyTokens(query, view).then(
       () => {
-        setCopied(true);
-        setTimeout(() => {
-          setCopied(false);
-        }, 1_500);
+        sayCopied(true);
       },
       (error: unknown) => {
-        onError(error);
+        onError(failureNotice(error, "コピーできませんでした"));
       },
     );
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-    const index = rows.findIndex((one) => one.row.id === selected);
-    const at = rows[index];
-    const go = (next: VisibleTokenRow | undefined) => {
-      if (!next) return;
-      event.preventDefault();
-      setSelected(next.row.id);
-      document
-        .getElementById(`tk-row-${next.row.id}`)
-        ?.scrollIntoView({ block: "nearest" });
-    };
-    switch (event.key) {
-      case "ArrowDown":
-        go(rows[index + 1] ?? rows[0]);
-        return;
-      case "ArrowUp":
-        go(index <= 0 ? rows[0] : rows[index - 1]);
-        return;
-      case "Home":
-        go(rows[0]);
-        return;
-      case "End":
-        go(rows[rows.length - 1]);
-        return;
-      case "Enter":
-      case " ":
-        if (at && at.row.children.length > 0) {
-          event.preventDefault();
-          toggle(at.row.id);
-        }
-        return;
-      case "ArrowRight":
-        if (at && at.row.children.length > 0 && !at.open) {
-          event.preventDefault();
-          toggle(at.row.id);
-        } else go(at?.open ? rows[index + 1] : undefined);
-        return;
-      case "ArrowLeft":
-        if (at?.open) {
-          event.preventDefault();
-          toggle(at.row.id);
-        } else go(rows.find((one) => one.row.id === at?.parentId));
-        return;
-    }
   };
 
   const columns = TOKEN_COLUMNS[view];
   return (
     <>
-      {toolbar(
-        <>
+      <OwnWindowBar title="Token Manager">
+        <Segmented
+          label="表示"
+          options={VIEWS}
+          value={view}
+          onChange={chooseView}
+        />
+        <button
+          type="button"
+          className="mac-button tm-copy"
+          disabled={report === undefined}
+          onClick={copy}
+        >
+          {copied ? COPIED_LABEL : "表をコピー"}
+        </button>
+      </OwnWindowBar>
+      <div className="tm-above">
+        <div className="tk-controls">
           <Segmented
-            label="表示"
-            options={VIEWS}
-            value={view}
-            onChange={chooseView}
+            label="期間"
+            options={RANGES}
+            value={range}
+            onChange={setRange}
           />
-          <button
-            type="button"
-            className="mac-button tm-copy"
-            disabled={report === undefined}
-            onClick={copy}
-          >
-            {copied ? "コピーしました" : "表をコピー"}
-          </button>
-        </>,
-      )}
-      <div className="tk-controls">
-        <Segmented
-          label="期間"
-          options={RANGES}
-          value={range}
-          onChange={setRange}
-        />
-        <Segmented
-          label="グループ化"
-          options={GROUPINGS}
-          value={by}
-          onChange={setBy}
-        />
-        {range === "custom" ? (
-          <div className="tk-custom">
-            <label>
-              <span className="tm-key">開始</span>
-              <input
-                className="mac-field"
-                type="datetime-local"
-                value={localInput(custom.from)}
-                onChange={(event) => {
-                  const at = Date.parse(event.target.value);
-                  if (Number.isFinite(at))
-                    setCustom((current) => ({ ...current, from: at }));
-                }}
-              />
-            </label>
-            <label>
-              <span className="tm-key">終了</span>
-              <input
-                className="mac-field"
-                type="datetime-local"
-                value={localInput(custom.to)}
-                onChange={(event) => {
-                  const at = Date.parse(event.target.value);
-                  if (Number.isFinite(at))
-                    setCustom((current) => ({ ...current, to: at }));
-                }}
-              />
-            </label>
-          </div>
-        ) : null}
-      </div>
-      {report === undefined ? (
-        <div className="tm-loading mac-caption">
-          {loading ? "トランスクリプトを読み込み中…" : "レポートなし。"}
+          <Segmented
+            label="グループ化"
+            options={GROUPINGS}
+            value={by}
+            onChange={setBy}
+          />
+          {range === "custom" ? (
+            <div className="tk-custom">
+              <label>
+                <span className="tm-caption">開始</span>
+                <input
+                  className="mac-field"
+                  type="datetime-local"
+                  value={localInput(custom.from)}
+                  onChange={(event) => {
+                    const at = Date.parse(event.target.value);
+                    if (Number.isFinite(at))
+                      setCustom((current) => ({ ...current, from: at }));
+                  }}
+                />
+              </label>
+              <label>
+                <span className="tm-caption">終了</span>
+                <input
+                  className="mac-field"
+                  type="datetime-local"
+                  value={localInput(custom.to)}
+                  onChange={(event) => {
+                    const at = Date.parse(event.target.value);
+                    if (Number.isFinite(at))
+                      setCustom((current) => ({ ...current, to: at }));
+                  }}
+                />
+              </label>
+            </div>
+          ) : null}
         </div>
+        {report === undefined ? null : (
+          <>
+            <Summary report={report} view={view} />
+            {report.extraUsage === undefined ? null : (
+              <ExtraUsageMonth report={report} />
+            )}
+            {report.api === undefined ? null : <ApiMonth report={report} />}
+            <Sources report={report} />
+          </>
+        )}
+      </div>
+      {report === undefined && failure !== undefined ? (
+        <Failure
+          {...failure}
+          actions={{
+            primary: { label: RETRY_LABEL, run: again },
+            quiet: copyDetail(failure),
+          }}
+        />
+      ) : report === undefined ? (
+        <Waiting label="トランスクリプトを読み込み中…" />
       ) : (
-        <>
-          <Summary report={report} view={view} />
-          {report.extraUsage === undefined ? null : (
-            <ExtraUsageMonth report={report} />
-          )}
-          {report.api === undefined ? null : <ApiMonth report={report} />}
-          <Sources report={report} />
-          <div
-            className="tm-table tk-table"
-            data-view={view}
-            role="treegrid"
-            aria-label="トークン"
-            aria-activedescendant={
-              selected === undefined ? undefined : `tk-row-${selected}`
-            }
-            tabIndex={0}
-            onKeyDown={onKeyDown}
-          >
+        <TreeTable
+          className="tk-table"
+          data-view={view}
+          aria-label="トークン"
+          rows={rows}
+          draw={(row) => face(row, view, report)}
+          onToggle={toggle}
+          onClose={onClose}
+          empty={
+            <div className="tm-loading mac-caption">
+              この期間にリクエストはありません。
+            </div>
+          }
+          columns={
             <div role="row" className="tm-row tm-columns tk-row">
               <div role="columnheader" className="tm-name">
                 {GROUPINGS.find((one) => one.key === by)?.label}
@@ -884,13 +741,10 @@ export function TokensView({
                 >
                   <button
                     type="button"
-                    className="tk-sort"
+                    className="mac-hit tk-sort"
                     title={column.title}
                     onClick={() => {
                       sortBy(column.key);
-                    }}
-                    onKeyDown={(event) => {
-                      event.stopPropagation();
                     }}
                   >
                     {column.label}
@@ -898,25 +752,8 @@ export function TokensView({
                 </div>
               ))}
             </div>
-            {rows.length === 0 ? (
-              <div className="tm-loading mac-caption">
-                この期間にリクエストはありません。
-              </div>
-            ) : (
-              rows.map((visible) => (
-                <Row
-                  key={visible.row.id}
-                  visible={visible}
-                  view={view}
-                  report={report}
-                  selected={visible.row.id === selected}
-                  onSelect={setSelected}
-                  onToggle={toggle}
-                />
-              ))
-            )}
-          </div>
-        </>
+          }
+        />
       )}
     </>
   );

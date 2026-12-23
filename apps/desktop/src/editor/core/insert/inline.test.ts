@@ -5,9 +5,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Feature } from "../languageFeatures";
-import { FakeInline, FakeLanguageFeatures } from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+import type { Feature } from "../../../model/languageRequests";
+import { FakeInline, FakeLanguageFeatures } from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 
 function setup(
   notation: string,

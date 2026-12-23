@@ -13,6 +13,11 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    // A thing compared with itself is a name that covers the one that was
+    // meant: the test it stands for is not made, and nothing else says so.
+    rules: { "no-self-compare": "error" },
+  },
+  {
     files: ["**/*.{ts,tsx}"],
     languageOptions: {
       globals: {
@@ -31,6 +36,48 @@ export default tseslint.config(
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
+    },
+  },
+  {
+    // An act taken only as its question is put up holds none of the keys
+    // typed while something was waited for: the question would take them.
+    files: ["src/main/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "Property[key.name='act'] > CallExpression.value[callee.property.name='act']",
+          "CallExpression[callee.property.name=/^(openModal|openWatched|choose)$/] > CallExpression.arguments[callee.property.name='act']",
+        ].map((selector) => ({
+          selector,
+          message:
+            "Take the person's act first, before anything is waited for (`const act = questions.act();` at the top of what answers the key or the press), and hand it to the question (docs/window-and-pages.md).",
+        })),
+      ],
+    },
+  },
+  {
+    // A test that does not run says what it lacks, and the run says it at its
+    // end (`src/model/needs.testKit.ts`).
+    files: ["src/**/*.{ts,tsx}", "test/**/*.ts"],
+    ignores: ["src/model/needs.testKit.ts"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        ...["describe", "it", "test"].flatMap((object) =>
+          ["skip", "skipIf", "runIf"].map((property) => ({ object, property })),
+        ),
+        { object: "context", property: "skip" },
+      ].map((one) =>
+        typeof one === "string"
+          ? one
+          : {
+              ...one,
+              message:
+                "Say what is missing and what brings it: `needs(…)` as the test's options, or `skipFor(context, …)` (src/model/needs.testKit.ts).",
+            },
+      ),
     },
   },
   {
@@ -80,11 +127,5 @@ export default tseslint.config(
       sourceType: "commonjs",
       globals: { ...globals.node },
     },
-  },
-  {
-    // Near-verbatim copies of VS Code's entry points. They are kept diffable
-    // against upstream, so upstream's unused bindings stay where they are.
-    files: ["src/main/main.ts", "src/main/codeMain.ts"],
-    rules: { "@typescript-eslint/no-unused-vars": "off" },
   },
 );

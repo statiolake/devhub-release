@@ -1,0 +1,26 @@
+{
+	"version": 2,
+	"sessions": [
+		{
+			"id": "b807c065b736",
+			"hash": "cb761a92642c1f70d02bcffad1bfc7903f2435d177a795edc1d98e021b52d558",
+			"pageHash": "00aa3f60f5f8dd2cde1be248e87cfdcc83d093dc684cf0cfd7cd1de91ced906c",
+			"createdAt": 1798049213459,
+			"expiresAt": 1798654013459
+		},
+		{
+			"id": "c40490f2dc2b",
+			"hash": "660474805b362005a56f255f8f0447d8d02180040e7a0ee5f5eee09fa49170fe",
+			"pageHash": "693075347a864d6fd59713e2e7ade1a328baa7889c2e42fa4d9449f909c0dd2d",
+			"createdAt": 1798049213474,
+			"expiresAt": 1798654013474
+		},
+		{
+			"id": "b44f3ab41268",
+			"hash": "5061a681e28c6fa812c1c96187a1d671d06a54921bd717178957e2b34a994718",
+			"pageHash": "c95628bb14e4ac27456cc7e48222e3ad2086215333887f813bea9c337a13a378",
+			"createdAt": 1798049213482,
+			"expiresAt": 1798654013482
+		}
+	]
+}

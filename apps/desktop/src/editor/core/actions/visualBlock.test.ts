@@ -1,13 +1,12 @@
 /**
- * Visual-block mode. Ported from devhubVim's `vimEngine.test.ts` ("block
- * visual: d c r $D y p", "block visual I and A", "block visual O", "p P gp gP
- * ]p", blockwise), with N cursors added. After a block insert `<Esc>` keeps
- * one cursor per line, as `docs/editor.md`, "The master's decisions" says (Vim keeps one),
- * and a second `<Esc>` collapses them to the primary.
+ * Visual-block mode: `d c r $D y p`, `I` and `A`, `O`, and blockwise puts,
+ * with N cursors too. After a block insert `<Esc>` keeps one cursor per line,
+ * as `docs/editor.md` "Multiple cursors" says (Vim keeps one), and a second `<Esc>`
+ * collapses them to the primary.
  */
 
 import { describe, expect, it } from "vitest";
-import { vimWithVimKeys as vim } from "../testing/vimKeys";
+import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("<C-v>", () => {
   it("starts, switches and leaves blockwise visual mode", () => {
@@ -75,6 +74,9 @@ describe("block I and A", () => {
   it("charwise and linewise visual modes: I A are linewise", () => {
     vim("ab|c\ndef").keys("vjIX<Esc>").is("|Xabc\ndef");
     vim("ab|c\ndef").keys("VjAX<Esc>").is("abc\ndef|X");
+    vim("|abc def").keys("veAX<Esc>").is("abc|X def");
+    vim("ab|c\ndef").keys("vjAX<Esc>").is("abc\ndef|X");
+    vim("ab|cd\nef").keys("v$AX<Esc>").is("abcd|X\nef");
   });
 
   it("N cursors: a rectangle each, a cursor per line", () => {

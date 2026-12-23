@@ -4,6 +4,9 @@
  * shows, by lines written from the ACP specification — each such test says so.
  */
 
+import { sessionId, type SessionId } from "../../../../model/ids.js";
+import { OpenRequests } from "../openRequests.js";
+import { heldOpen } from "../openRequests.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,14 +14,9 @@ import {
 	type ToolEntry,
 	type TranscriptEntry,
 } from "../../../../model/conversation.js";
-import { RESTART_MARK } from "../protocolAdapter.js";
-import { OPENCODE_FORK_ARG } from "../resume.js";
-import {
-	AcpAdapter,
-	opencodeResumeMark,
-	opencodeRewindMark,
-	wholeFileDiff,
-} from "../acp/adapter.js";
+import { RESTART_MARK, resumeMark, rewindMark } from "../journalMarks.js";
+import { OPENCODE_FORK_ARG } from "../sessionArgs.js";
+import { AcpAdapter } from "../acp/adapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 
 const CWD = "/home/user/project";
@@ -35,7 +33,7 @@ function capture(name: string): readonly Crossed[] {
 		.map((line) => JSON.parse(line) as Crossed);
 }
 
-function adapter(resumeSessionId?: string): AcpAdapter {
+function adapter(resumeSessionId?: SessionId): AcpAdapter {
 	return new AcpAdapter({
 		clientVersion: "0.1.0",
 		cwd: CWD,
@@ -173,6 +171,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		).toEqual([
 			["resume", "resume"],
 			["restart", "restart"],
+			["goal", "goal"],
 		]);
 		// OpenCode's own, once it lists them, come first and are sent as words.
 		const listed = adapter();
@@ -188,6 +187,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			["review", "message"],
 			["resume", "resume"],
 			["restart", "restart"],
+			["goal", "goal"],
 		]);
 	});
 
@@ -205,12 +205,12 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		expect(target.rewind(later!.id)).toEqual({
 			kind: "restart",
 			session: [OPENCODE_FORK_ARG, REWOUND_SESSION, `reply:${SECOND_REPLY}`],
-			mark: [opencodeRewindMark(later!.id, false)],
+			mark: [rewindMark(later!.id, false)],
 		});
 		expect(target.rewind(first!.id)).toEqual({
 			kind: "restart",
 			session: [],
-			mark: [opencodeRewindMark(first!.id, true)],
+			mark: [rewindMark(first!.id, true)],
 		});
 	});
 
@@ -443,7 +443,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		replay(target, capture("turn.capture.ndjson"), (each) =>
 			each.line.includes('"method":"session/prompt"'),
 		);
-		expect(() => target.encode({ kind: "interrupt" })).toThrow();
+		expect(target.encode({ kind: "interrupt" })).toEqual([]);
 		const [prompt] = target.encode({
 			kind: "send",
 			text: "hello",
@@ -462,11 +462,44 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			phase: "ready",
 			turn: "running",
 		});
-		expect(JSON.parse(target.encode({ kind: "interrupt" })[0]!)).toEqual({
+		const [cancel] = target.encode({ kind: "interrupt" });
+		expect(JSON.parse(cancel!)).toEqual({
 			jsonrpc: "2.0",
 			method: "session/cancel",
 			params: { sessionId: "ses_df9964c17ffeaQXoS1TGVlpFAE" },
 		});
+		// The CLI answers a cancel with the prompt's end alone.
+		target.sent(cancel!);
+		expect(target.transcript.asked).toEqual([{ control: "stop" }]);
+		target.received(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: (JSON.parse(prompt!) as { id: number }).id,
+				result: { stopReason: "cancelled" },
+			}),
+		);
+		expect(target.transcript.asked).toEqual([]);
+	});
+
+	it("asks for a setting until the CLI has answered, and leaves its value until then", () => {
+		const target = adapter();
+		replay(target, capture("turn.capture.ndjson"), (each) =>
+			each.line.includes('"method":"session/prompt"'),
+		);
+		const before = target.transcript.session.mode.current;
+		const { replies } = target.configure("mode", "plan");
+		target.sent(replies[0]!);
+		expect(target.transcript.asked).toEqual([{ control: "mode" }]);
+		expect(target.transcript.session.mode.current).toBe(before);
+		target.received(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: (JSON.parse(replies[0]!) as { id: number }).id,
+				error: { code: -32600, message: "not now" },
+			}),
+		);
+		expect(target.transcript.asked).toEqual([]);
+		expect(target.transcript.session.mode.current).toBe(before);
 	});
 
 	it("sets the model with session/set_config_option and the mode with session/set_mode", () => {
@@ -529,7 +562,11 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 					Object.entries((target as unknown as { cli: object }).cli).map(
 						([key, value]) => [
 							key,
-							value instanceof Map ? [...value.values()] : value,
+							value instanceof OpenRequests
+								? heldOpen(value)
+								: value instanceof Map
+									? [...value.values()]
+									: value,
 						],
 					),
 				);
@@ -578,7 +615,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 	});
 
 	it("draws a resumed session from session/load's replay", () => {
-		const target = adapter("ses_df9964c17ffeaQXoS1TGVlpFAE");
+		const target = adapter(sessionId("ses_df9964c17ffeaQXoS1TGVlpFAE"));
 		const lines = capture("turn.capture.ndjson");
 		target.sent(target.opening()[0]!);
 		const step = target.received(lines[1]!.line);
@@ -606,18 +643,49 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		).toBe(true);
 	});
 
+	it("leaves no call of a loaded session running: one its last turn never closed was interrupted", () => {
+		const target = adapter(sessionId("ses_df9964c17ffeaQXoS1TGVlpFAE"));
+		const lines = capture("turn.capture.ndjson");
+		target.sent(target.opening()[0]!);
+		const step = target.received(lines[1]!.line);
+		const load = JSON.parse(step.replies[0]!) as { id: number };
+		target.sent(step.replies[0]!);
+		target.received(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: "ses_df9964c17ffeaQXoS1TGVlpFAE",
+					update: {
+						sessionUpdate: "tool_call",
+						toolCallId: "call_1",
+						title: "bash",
+						kind: "execute",
+						status: "in_progress",
+					},
+				},
+			}),
+		);
+		target.received(
+			JSON.stringify({ jsonrpc: "2.0", id: load.id, result: {} }),
+		);
+		expect(tools(target.transcript.entries)).toMatchObject([
+			{ status: "interrupted" },
+		]);
+	});
+
 	it("switches to another session for /resume, and loads it", () => {
 		const target = adapter();
 		replay(target, capture("turn.capture.ndjson"), (each) =>
 			each.line.includes('"method":"session/load"'),
 		);
-		const plan = target.resumeSession("ses_other", []);
+		const plan = target.resumeSession(sessionId("ses_other"), []);
 		expect(plan).toEqual({
 			kind: "restart",
 			session: [],
-			mark: [opencodeResumeMark("ses_other")],
+			mark: [resumeMark(sessionId("ses_other"))],
 		});
-		const step = target.received(opencodeResumeMark("ses_other"));
+		const step = target.received(resumeMark(sessionId("ses_other")));
 		target.sent(step.replies[0]!);
 		const greeted = target.received(
 			answering(step.replies[0]!, capture("resume.capture.ndjson")[1]!.line),
@@ -632,7 +700,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 	});
 
 	it("stops, saying why, when the session to go on with is gone", () => {
-		const target = adapter("ses_doesnotexist");
+		const target = adapter(sessionId("ses_doesnotexist"));
 		const lines = capture("missing.capture.ndjson");
 		target.sent(target.opening()[0]!);
 		const step = target.received(lines[1]!.line);
@@ -770,13 +838,5 @@ describe("what only an account shows, read from the ACP specification", () => {
 				},
 			],
 		});
-	});
-});
-
-describe("wholeFileDiff", () => {
-	it("says a new file as all added", () => {
-		expect(wholeFileDiff("/a", undefined, "x\n")).toBe(
-			"--- /dev/null\n+++ /a\n@@ -0,0 +1,1 @@\n+x\n",
-		);
 	});
 });

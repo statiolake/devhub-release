@@ -16,6 +16,7 @@
  * argument form `:tabclose 2` works), `:tab {cmd}` and `+cmd`.
  */
 
+import { vimError } from "../../../../model/vimErrors";
 import { openPath } from "../../../session/open";
 import { tabWindow } from "../../../session/windows";
 import {
@@ -40,7 +41,7 @@ function newTab(ctx: ExContext, command: ExCommand): void {
   }
   const file = fileArgument(ctx, arg);
   if (file === undefined) return;
-  ctx.session.apply(openPath(state, { ...file, tab: true }));
+  ctx.session.apply(openPath(state, { file, tab: true }));
 }
 
 export const tabnew = defineEx({
@@ -48,6 +49,7 @@ export const tabnew = defineEx({
   title: "新しいタブページを開く",
   english: "Open a new tab page",
   range: "number",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -58,8 +60,9 @@ export const tabedit = defineEx({
   name: "tabedit",
   title: "新しいタブページでファイルを開く",
   english: "Open a file in a new tab page",
-  abbrev: "tabe",
+  abbreviation: "tabe",
   range: "number",
+  apart: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -70,8 +73,9 @@ export const tabclose = defineEx({
   name: "tabclose",
   title: "タブページを閉じる",
   english: "Close the tab page",
-  abbrev: "tabc",
+  abbreviation: "tabc",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) =>
@@ -90,7 +94,7 @@ function countArg(ctx: ExContext, arg: string): number | undefined | false {
   const a = arg.trim();
   if (a === "") return undefined;
   if (!/^\d+$/u.test(a)) {
-    ctx.error(`E488: 余分な文字があります: ${a}`);
+    ctx.error(vimError.trailing(a));
     return false;
   }
   return Number(a);
@@ -100,7 +104,8 @@ export const tabnext = defineEx({
   name: "tabnext",
   title: "次のタブページ",
   english: "Next tab page",
-  abbrev: "tabn",
+  abbreviation: "tabn",
+  apart: true,
   bar: true,
   args: "raw",
   run(ctx, command) {
@@ -120,7 +125,8 @@ export const tabprevious = defineEx({
   name: "tabprevious",
   title: "前のタブページ",
   english: "Previous tab page",
-  abbrev: "tabp",
+  abbreviation: "tabp",
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) => previous(ctx, command.args),
@@ -130,7 +136,8 @@ export const tabNext = defineEx({
   name: "tabNext",
   title: "前のタブページ（:tabprevious と同じ）",
   english: "Previous tab page (same as :tabprevious)",
-  abbrev: "tabN",
+  abbreviation: "tabN",
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) => previous(ctx, command.args),
@@ -144,7 +151,8 @@ export const tabfirst = defineEx({
   name: "tabfirst",
   title: "最初のタブページ",
   english: "First tab page",
-  abbrev: "tabfir",
+  abbreviation: "tabfir",
+  apart: true,
   bar: true,
   args: "none",
   run: first,
@@ -154,7 +162,8 @@ export const tabrewind = defineEx({
   name: "tabrewind",
   title: "最初のタブページ（:tabfirst と同じ）",
   english: "First tab page (same as :tabfirst)",
-  abbrev: "tabr",
+  abbreviation: "tabr",
+  apart: true,
   bar: true,
   args: "none",
   run: first,
@@ -164,7 +173,8 @@ export const tablast = defineEx({
   name: "tablast",
   title: "最後のタブページ",
   english: "Last tab page",
-  abbrev: "tabl",
+  abbreviation: "tabl",
+  apart: true,
   bar: true,
   args: "none",
   run(ctx) {
@@ -177,7 +187,8 @@ export const tabmove = defineEx({
   name: "tabmove",
   title: "タブページを指定した位置に移動する",
   english: "Move the tab page to the given position",
-  abbrev: "tabm",
+  abbreviation: "tabm",
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) =>
@@ -190,6 +201,7 @@ export const tabs = defineEx({
   name: "tabs",
   title: "タブページとその中身の一覧",
   english: "List tab pages and what they hold",
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx) =>

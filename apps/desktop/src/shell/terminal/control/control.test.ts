@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { sgrMouse, tmuxKey, type KeyLike } from "./controlKeys";
-import {
-  applyView,
-  GRID,
-  hlOf,
-  newTerminalView,
-  terminalBoxes,
-} from "./terminalView";
+import { BELOW_ROWS } from "../../../ipc/terminalControl";
+import { terminalKey, type KeyLike } from "./controlKeys";
+import { applyView, hlOf, newTerminalView } from "./terminalView";
+
+/** The colours of a view's marks, each its own. */
+const COLORS = {
+  foreground: 0xffffff,
+  background: 0,
+  selection: 1,
+  found: 2,
+  current: 3,
+  currentText: 4,
+};
 
 const key = (k: string, code = "", mods: Partial<KeyLike> = {}): KeyLike => ({
   key: k,
@@ -17,53 +22,57 @@ const key = (k: string, code = "", mods: Partial<KeyLike> = {}): KeyLike => ({
   metaKey: false,
   ...mods,
 });
-const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
 describe("keys by name", () => {
   it("names characters, named keys and their modifiers", () => {
-    expect(tmuxKey(key("a", "KeyA"), false)).toBe("a");
-    expect(tmuxKey(key(";", "Semicolon"), false)).toBe(";");
-    expect(tmuxKey(key(" ", "Space"), false)).toBe("Space");
-    expect(tmuxKey(key("q", "KeyQ", { ctrlKey: true }), false)).toBe("C-q");
-    expect(
-      tmuxKey(key("Q", "KeyQ", { ctrlKey: true, shiftKey: true }), false),
-    ).toBe("C-q");
-    expect(tmuxKey(key("Enter"), false)).toBe("Enter");
-    expect(tmuxKey(key("Backspace"), false)).toBe("BSpace");
-    expect(tmuxKey(key("Tab", "Tab", { shiftKey: true }), false)).toBe("BTab");
-    expect(tmuxKey(key("ArrowUp", "ArrowUp", { shiftKey: true }), false)).toBe(
-      "S-Up",
+    expect(terminalKey(key("a", "KeyA"), false)).toBe("a");
+    expect(terminalKey(key(";", "Semicolon"), false)).toBe(";");
+    expect(terminalKey(key(" ", "Space"), false)).toBe(" ");
+    expect(terminalKey(key("q", "KeyQ", { ctrlKey: true }), false)).toBe(
+      "<C-q>",
     );
-    expect(tmuxKey(key("PageDown"), false)).toBe("NPage");
-    expect(tmuxKey(key("F5"), false)).toBe("F5");
+    expect(
+      terminalKey(key("Q", "KeyQ", { ctrlKey: true, shiftKey: true }), false),
+    ).toBe("<C-q>");
+    expect(terminalKey(key("Enter"), false)).toBe("<CR>");
+    expect(terminalKey(key("Backspace"), false)).toBe("<BS>");
+    expect(terminalKey(key("Tab", "Tab", { shiftKey: true }), false)).toBe(
+      "<S-Tab>",
+    );
+    expect(
+      terminalKey(key("ArrowUp", "ArrowUp", { shiftKey: true }), false),
+    ).toBe("<S-Up>");
+    expect(terminalKey(key("PageDown"), false)).toBe("<PageDown>");
+    expect(terminalKey(key("F5"), false)).toBe("<F5>");
   });
 
   it("makes Option Meta only when it is, by the physical key", () => {
-    expect(tmuxKey(key("≈", "KeyX", { altKey: true }), true)).toBe("M-x");
-    expect(tmuxKey(key("≈", "KeyX", { altKey: true }), false)).toBe("≈");
-    expect(tmuxKey(key("ArrowUp", "ArrowUp", { altKey: true }), true)).toBe(
-      "M-Up",
+    expect(terminalKey(key("≈", "KeyX", { altKey: true }), true)).toBe("<M-x>");
+    expect(terminalKey(key("≈", "KeyX", { altKey: true }), false)).toBe("≈");
+    expect(terminalKey(key("ArrowUp", "ArrowUp", { altKey: true }), true)).toBe(
+      "<M-Up>",
     );
   });
 
-  it("leaves Cmd chords, bare modifiers and an IME's keys alone", () => {
-    expect(tmuxKey(key("v", "KeyV", { metaKey: true }), false)).toBeUndefined();
-    expect(tmuxKey(key("Shift", "ShiftLeft"), false)).toBeUndefined();
-    expect(tmuxKey(key("Process"), false)).toBeUndefined();
+  it("says Option on a key that types nothing, Meta or not", () => {
+    for (const meta of [true, false])
+      expect(
+        terminalKey(key("ArrowUp", "ArrowUp", { altKey: true }), meta),
+      ).toBe("<M-Up>");
   });
 
-  it("reports the mouse in SGR", () => {
-    expect(dec(sgrMouse(0, 4, 2, false))).toBe("\x1b[<0;5;3M");
-    expect(dec(sgrMouse(64, 0, 0, true))).toBe("\x1b[<64;1;1m");
+  it("leaves Cmd chords, bare modifiers and an IME's keys alone", () => {
+    expect(
+      terminalKey(key("v", "KeyV", { metaKey: true }), false),
+    ).toBeUndefined();
+    expect(terminalKey(key("Shift", "ShiftLeft"), false)).toBeUndefined();
+    expect(terminalKey(key("Process"), false)).toBeUndefined();
   });
 });
 
 describe("the terminal as the painter's grid", () => {
   const modes = {
-    mouse: 0,
-    sgrMouse: false,
-    bracketedPaste: false,
-    focusEvents: false,
+    mouse: false,
     alternateScreen: false,
   };
   const frame = (cells: string[], style = 1) => ({
@@ -86,15 +95,15 @@ describe("the terminal as the painter's grid", () => {
     ][],
   });
 
-  it("fills the surface with its one grid, from its first cell", () => {
-    const view = newTerminalView({ foreground: 0xffffff, background: 0 });
+  it("folds a frame into its grid, which it has none of before", () => {
+    const view = newTerminalView({
+      ...COLORS,
+    });
     applyView(view, { kind: "layout", cols: 10, rows: 5 });
-    expect(terminalBoxes(view)).toEqual([]);
+    expect(view.state.grid).toBeUndefined();
     applyView(view, { kind: "pane", seq: 1, modes, frame: frame(["h", "i"]) });
-    expect(
-      terminalBoxes(view).map((b) => [b.col, b.row, b.width, b.height]),
-    ).toEqual([[0, 0, 10, 5]]);
-    const grid = view.state.grids.get(GRID);
+    const { grid } = view.state;
+    expect(grid?.width).toBe(10);
     expect(grid?.chars.slice(0, 2)).toEqual(["h", "i"]);
     expect(view.state.hl.get(grid?.hls[0] ?? 0)).toEqual({
       foreground: 0xff0000,
@@ -105,7 +114,9 @@ describe("the terminal as the painter's grid", () => {
   });
 
   it("glides a frame its view moved in, and not one output moved", () => {
-    const view = newTerminalView({ foreground: 0xffffff, background: 0 });
+    const view = newTerminalView({
+      ...COLORS,
+    });
     applyView(view, { kind: "layout", cols: 10, rows: 5 });
     const moved = applyView(view, {
       kind: "pane",
@@ -113,14 +124,44 @@ describe("the terminal as the painter's grid", () => {
       modes,
       frame: { ...frame(["u", "p"]), scrolled: -3 },
     });
-    expect([...moved.scrolled]).toEqual([[GRID, -3]]);
+    expect(moved.scrolled).toBe(-3);
     const written = applyView(view, {
       kind: "pane",
       seq: 2,
       modes,
       frame: frame(["o", "k"]),
     });
-    expect(written.scrolled.size).toBe(0);
+    expect(written.scrolled).toBe(0);
+  });
+
+  it("holds the rows under the screen beneath it while the view is scrolled back, and none at the bottom", () => {
+    const view = newTerminalView({
+      ...COLORS,
+    });
+    applyView(view, { kind: "layout", cols: 10, rows: 5 });
+    const under = {
+      y: 5,
+      cells: ["u", ...Array<string>(9).fill(" ")],
+      styles: new Uint32Array(10),
+    };
+    applyView(view, {
+      kind: "pane",
+      seq: 1,
+      modes,
+      frame: { ...frame(["u", "p"]), back: 3, below: [under] },
+    });
+    const { grid } = view.state;
+    expect(grid?.height).toBe(5 + BELOW_ROWS);
+    expect(grid?.chars[5 * 10]).toBe("u");
+    expect(view).toMatchObject({ rows: 5, below: 1 });
+    applyView(view, {
+      kind: "pane",
+      seq: 2,
+      modes,
+      frame: { ...frame(["o", "k"]), back: 0 },
+    });
+    expect(grid?.chars[5 * 10]).toBe(" ");
+    expect(view).toMatchObject({ below: 0 });
   });
 
   it("draws faint ink half way to its ground and hidden ink as the ground", () => {

@@ -17,12 +17,13 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../model/testSupport.testKit.js";
 
 const DESKTOP = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
  * The programs DevHub may name by a literal, and why each is the system's or
- * the person's rather than DevHub's (category (c) in the doc).
+ * the person's rather than DevHub's (the doc's inventory).
  */
 const SYSTEM_PROGRAMS: Readonly<Record<string, string>> = {
 	// The POSIX bootstrap: always by its absolute path, never `sh` from a PATH.
@@ -35,7 +36,8 @@ const SYSTEM_PROGRAMS: Readonly<Record<string, string>> = {
 	mv: "POSIX base utility",
 	test: "POSIX base utility",
 	sleep: "POSIX base utility",
-	find: "POSIX base utility (the sweep of a crash's launch scripts, `tmux.ts`)",
+	true: "POSIX base utility (whether a machine answers, `runtime/ssh.ts`)",
+	find: "POSIX base utility (the sweep of a crash's launch scripts, `launchScripts.ts`)",
 	ps: "POSIX base utility (process table: the Task Manager, an Agent pane's processes)",
 	// This Mac's own, by absolute path (main's own readings, never a host's).
 	"/bin/ps":
@@ -71,20 +73,23 @@ const DEVHUB_CARRIES = [
 ];
 
 /**
- * Commands the words DevHub hands an Agent tell the Agent to run itself, in
- * its own shell, and why: DevHub never starts them (`docs/bundled-binaries.md`,
+ * Commands DevHub's words name as an Agent's own, run by the Agent in its own
+ * shell, and why: DevHub never starts them (`docs/bundled-binaries.md`,
  * "What an Agent is told to run").
  */
 const AGENT_RUNS: Readonly<Record<string, string>> = {
 	"python3 -m http.server":
 		"the Agent serves a local HTML file's folder over http so DevHub's browser opens it (a refused navigation, the devhub-browser skill)",
+	"bash -c の中のコマンド":
+		"the settings say which of an Agent's commands a rule of theirs does not see (`model/configTables/agents.ts`)",
 };
 
 /** Where a runtime spawn names its program. */
 const PROGRAM_LITERALS: readonly RegExp[] = [
 	/\bargv:\s*\[\s*"([^"]+)"/gu,
 	/\b(?:spawn|spawnSync|execFile|execFileSync|nodeSpawn)\(\s*"([^"]+)"/gu,
-	/\bfile:\s*"([a-z/][\w./-]*)"/gu,
+	// Not a `.json`, which is a file of data: nothing runs one.
+	/\bfile:\s*"(?![^"]*\.json")([a-z/][\w./-]*)"/gu,
 	/\[\s*"((?:\/[^"]*\/)?(?:sh|bash|zsh|dash|ksh))",\s*"-c",/gu,
 	/\brun\(\s*runtime,\s*\[\s*"([^"]+)"/gu,
 	/\b(?:sources\.run|output)\(\s*"([^"]+)"/gu,
@@ -99,14 +104,7 @@ function runtimeSources(): string[] {
 		for (const name of readdirSync(directory)) {
 			const path = join(directory, name);
 			if (statSync(path).isDirectory()) walk(path);
-			else if (
-				path.endsWith(".ts") &&
-				!path.endsWith(".test.ts") &&
-				// A suite several test files run (`runtime.contract.suite.ts`).
-				!path.endsWith(".suite.ts") &&
-				// A CLI's screens, as data: what Codex prints, not what DevHub runs.
-				!path.endsWith(".fixture.ts")
-			) {
+			else if (path.endsWith(".ts") && !isTestSupport(name)) {
 				found.push(path);
 			}
 		}

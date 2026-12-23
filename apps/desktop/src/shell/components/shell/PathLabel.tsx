@@ -1,19 +1,11 @@
 /**
- * A filesystem path on one line, truncated in the middle.
- *
- * The last segment is what identifies a folder, so it is the part that must
- * survive: `/Users/someone/dev/git…/devhub` tells you which workspace this is,
- * and `/Users/someone/dev/git…` does not. Truncating in the middle is what
- * AppKit does with a path too (`NSLineBreakByTruncatingMiddle`), and it is why
- * the separator stays with the tail: the ellipsis then sits between two path
- * components and reads as one path with a piece missing.
- *
- * This replaces a `direction: rtl` trick that moved the ellipsis to the
- * leading edge by reordering the line. Bidi reordering is not truncation: the
- * separators in a path are neutral characters, so `~/dev` — which fits, and
- * needs no truncation at all — was drawn as `dev/~`. Here the line is laid out
- * left to right and only the head is allowed to give way.
+ * A filesystem path on one line. The last segment is what is looked for, so
+ * the folders before it give way first, and from their start: `…/git/devhub`
+ * (`CutLead`). A name longer than the line is cut in its middle (`CutName`).
+ * The separator goes with the name.
  */
+
+import { CutLead, CutName } from "./CutName";
 
 export function splitPath(path: string): {
   readonly head: string;
@@ -26,19 +18,22 @@ export function splitPath(path: string): {
   return { head: path.slice(0, cut), tail: path.slice(cut) };
 }
 
-export function PathLabel({ path }: { readonly path: string }) {
+export function PathLabel({
+  path,
+  whole = path,
+}: {
+  readonly path: string;
+  /** The path a hover says, where `path` is said from a folder. */
+  readonly whole?: string;
+}) {
   const { head, tail } = splitPath(path);
   return (
-    // The whole path for a screen reader and for hover; the two halves are a
+    // The whole path for a screen reader and for hover; its parts are a
     // presentation of it and are hidden from the accessibility tree.
-    <span className="mac-path" title={path} aria-label={path}>
-      {head && (
-        <span className="mac-path-head" aria-hidden="true">
-          {head}
-        </span>
-      )}
-      <span className="mac-path-tail" aria-hidden="true">
-        {tail}
+    <span className="mac-path" title={whole} aria-label={path}>
+      <span className="mac-path-line" aria-hidden="true">
+        {head && <CutLead text={head} />}
+        <CutName name={tail} />
       </span>
     </span>
   );

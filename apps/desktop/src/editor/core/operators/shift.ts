@@ -8,37 +8,21 @@
  * of the line before it (a blank line is emptied).
  */
 
+import { spansOfLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget } from "../context";
+import { shiftLines } from "../indents";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
-import { formatSpans, spansOfLines } from "../formatting";
+import { formatSpans } from "../formatting";
 import { defineOperator } from "../registry";
-import { vcolOf } from "../text";
-
-const indentOf = (line: string) => /^[ \t]*/u.exec(line)?.[0] ?? "";
-
-/** The whitespace that reaches screen column `from + width`, from `from`. */
-function whitespace(ctx: ChangeContext, from: number, width: number): string {
-  if (width <= 0) return "";
-  if (ctx.option(expandtab)) return " ".repeat(width);
-  const size = ctx.option(tabstop);
-  const end = from + width;
-  let out = "";
-  let at = from;
-  while (Math.floor(at / size) * size + size <= end) {
-    out += "\t";
-    at = Math.floor(at / size) * size + size;
-  }
-  return out + " ".repeat(end - at);
-}
+import { vcolOf, indentOf } from "../text";
+import { indentOfCells } from "../textFormat";
+import { firstNonBlankOf, linesOf } from "../targets";
 
 /** The distinct lines of the targets, in order. */
-function linesOf(targets: readonly OperatorTarget[]): number[] {
+function allLines(targets: readonly OperatorTarget[]): number[] {
   const lines = new Set<number>();
   for (const t of targets) {
-    const [first, last] =
-      t.type === "char"
-        ? [t.range.startLineNumber, t.range.endLineNumber]
-        : [t.startLine, t.endLine];
+    const [first, last] = linesOf(t);
     for (let l = first; l <= last; l++) lines.add(l);
   }
   return [...lines].sort((a, b) => a - b);
@@ -47,35 +31,6 @@ function linesOf(targets: readonly OperatorTarget[]): number[] {
 /** How many times a visual `{count}>` shifts; a count in normal mode went to the target. */
 function amountOf(ctx: ChangeContext): number {
   return ctx.mode.startsWith("visual") ? (ctx.count ?? 1) : 1;
-}
-
-function shiftLines(
-  ctx: ChangeContext,
-  targets: readonly OperatorTarget[],
-  sign: 1 | -1,
-): void {
-  const amount = amountOf(ctx);
-  const delta = sign * ctx.option(shiftwidth) * amount;
-  const size = ctx.option(tabstop);
-  const lines = linesOf(targets);
-  for (const lineNumber of lines) {
-    const text = ctx.buffer.getLineContent(lineNumber);
-    // An empty line stays empty (a blank one is shifted).
-    if (text === "") continue;
-    const indent = indentOf(text);
-    const width = Math.max(0, vcolOf(indent, indent.length, size) + delta);
-    const next = whitespace(ctx, 0, width);
-    if (next === indent) continue;
-    ctx.edit(
-      {
-        startLineNumber: lineNumber,
-        startColumn: 1,
-        endLineNumber: lineNumber,
-        endColumn: indent.length + 1,
-      },
-      next,
-    );
-  }
 }
 
 /** A visual block: the whitespace at its left edge grows or shrinks. */
@@ -95,7 +50,12 @@ function shiftBlock(
     const run = /^[ \t]*/u.exec(text.slice(start))?.[0] ?? "";
     const from = vcolOf(text, start, size);
     const oldWidth = vcolOf(text, start + run.length, size) - from;
-    const next = whitespace(ctx, from, Math.max(0, oldWidth + delta));
+    const next = indentOfCells(
+      Math.max(0, oldWidth + delta),
+      size,
+      ctx.option(expandtab),
+      from,
+    );
     if (next === run) return;
     ctx.edit(
       {
@@ -125,7 +85,8 @@ function shift(
     for (const t of blocks) shiftBlock(ctx, t, sign);
     return;
   }
-  shiftLines(ctx, targets, sign);
+  const delta = sign * ctx.option(shiftwidth) * amountOf(ctx);
+  shiftLines(ctx, allLines(targets), delta);
   for (const target of targets) {
     const first =
       target.type === "char" ? target.range.startLineNumber : target.startLine;
@@ -155,7 +116,7 @@ export const reindentOperator = defineOperator({
   id: "reindent",
   keys: ["="],
   run(ctx, targets) {
-    const lines = linesOf(targets);
+    const lines = allLines(targets);
     // A language server's range formatter indents when there is one.
     if (ctx.features.provides("rangeFormatting")) {
       formatSpans(ctx, spansOfLines(lines), (after) => {
@@ -169,13 +130,7 @@ export const reindentOperator = defineOperator({
               lineNumber: first,
               column: 1,
             }).lineNumber;
-            return {
-              lineNumber: line,
-              column: Math.min(
-                indentOf(placed.buffer.getLineContent(line)).length + 1,
-                Math.max(1, placed.buffer.getLineMaxColumn(line) - 1),
-              ),
-            };
+            return firstNonBlankOf(placed.buffer, line);
           });
         }
       });
@@ -214,13 +169,9 @@ export const reindentOperator = defineOperator({
         target.type === "char"
           ? target.range.startLineNumber
           : target.startLine;
-      ctx.placeCursor(target.cursor, (after) => {
-        const text = after.buffer.getLineContent(first);
-        return {
-          lineNumber: first,
-          column: Math.min(indentOf(text).length + 1, Math.max(1, text.length)),
-        };
-      });
+      ctx.placeCursor(target.cursor, (after) =>
+        firstNonBlankOf(after.buffer, first),
+      );
     }
   },
 });

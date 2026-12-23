@@ -19,6 +19,9 @@
  *   alone is matched there, and scores above any match that needs the
  *   folders (VS Code's Quick Open puts a basename match first). The
  *   positions are still indices into the whole candidate.
+ * - **Whole**: a term that is all of a name (or of a path's basename)
+ *   scores above any term that is part of one: `w` finds the command whose
+ *   short name is `w` before `wq`.
  * - **Names**: a candidate's search text of several lines is several names
  *   for one thing (`searchText`): each term matches the name it matches
  *   best, so `claude dev` finds the Agent "Claude" of the Workspace
@@ -26,6 +29,8 @@
  *
  * Positions are UTF-16 indices into the candidate, ascending.
  */
+
+import { baseName } from "./pathNames.js";
 
 export interface FuzzyMatch {
   readonly score: number;
@@ -51,6 +56,8 @@ const BONUS_CONSECUTIVE = GAP_START + GAP_EXTENSION;
 const FIRST_CHAR_MULTIPLIER = 2;
 /** A term matched in the basename alone outranks every match that is not. */
 const BONUS_BASENAME = 1000;
+/** A term that is the whole of what it is matched in outranks every one that is a part. */
+const BONUS_WHOLE = 1000;
 
 const NONE = -1e9;
 
@@ -95,23 +102,20 @@ function matchName(
   options: FuzzyOptions,
 ): FuzzyMatch | undefined {
   const exact = term !== term.toLowerCase();
-  if (options.path === true) {
-    const base = name.lastIndexOf("/") + 1;
-    const found = matchTerm(term, name, base, exact);
-    if (found) {
-      return {
-        score: found.score + BONUS_BASENAME,
-        positions: found.positions,
-      };
-    }
-  }
-  return matchTerm(term, name, 0, exact);
-}
-
-/** The last path component of a name, or the whole of it when it has none. */
-function lastComponent(text: string): string {
-  const cut = text.lastIndexOf("/");
-  return cut < 0 ? text : text.slice(cut + 1);
+  const matchFrom = (start: number, bonus: number): FuzzyMatch | undefined => {
+    const found = matchTerm(term, name, start, exact);
+    if (found === undefined) return undefined;
+    const whole = term.length === name.length - start ? BONUS_WHOLE : 0;
+    return {
+      score: found.score + bonus + whole,
+      positions: found.positions,
+    };
+  };
+  const inBase =
+    options.path === true
+      ? matchFrom(name.lastIndexOf("/") + 1, BONUS_BASENAME)
+      : undefined;
+  return inBase ?? matchFrom(0, 0);
 }
 
 /**
@@ -126,7 +130,7 @@ export function searchText(names: readonly string[]): string {
   const kept: string[] = [];
   for (const name of names) {
     if (name === "" || kept.includes(name)) continue;
-    if (kept.some((one) => lastComponent(one) === name)) continue;
+    if (kept.some((one) => baseName(one) === name)) continue;
     kept.push(name);
   }
   return kept.join("\n");

@@ -1,0 +1,51 @@
+/*
+ * The one wait (`Waiting`, `components/shell/SurfaceState.tsx`;
+ * `docs/design-language.md`, "The wait"). `Waiting` brings this sheet, so
+ * every document that draws a wait holds it back alike.
+ *
+ * It says nothing until it has lasted `--wait-after`, then fades in. The
+ * delay is the animation's, so a wait that ends sooner is never drawn, and
+ * Reduce Motion, which cuts durations, leaves it as it is. `--wait-lasted`
+ * is what a wait drawn in another place now had lasted there (`since`).
+ */
+.mac-wait {
+  animation: mac-wait-said var(--motion-fast) var(--ease-standard) both;
+  animation-delay: calc(var(--wait-after) - var(--wait-lasted, 0ms));
+}
+
+/* The document has nothing else to show (`atOnce`). */
+.mac-wait[data-at-once] {
+  animation: none;
+}
+
+@keyframes mac-wait-said {
+  from {
+    opacity: 0;
+  }
+}
+
+/* What a wait beside it takes the place of: it stays until that is said. */
+.mac-wait-instead {
+  animation: mac-wait-instead both;
+  animation-delay: var(--wait-after);
+}
+
+@keyframes mac-wait-instead {
+  to {
+    display: none;
+  }
+}
+
+/* Beside other words, or in a row: the spinner and the words on one line,
+   which is where the words beside it stand. */
+.mac-wait-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--secondary);
+}
+
+.mac-wait-line > :last-child {
+  align-self: baseline;
+}

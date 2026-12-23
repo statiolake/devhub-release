@@ -1,0 +1,270 @@
+/* What is typed into or set: a field, a popup, a checkbox, a switch, a badge,
+   a keycap. */
+
+/*
+ * A field: a well with a quiet edge (`--field` with a `--line` hairline).
+ * The edge is what says "type here" when it is empty and what tells it
+ * from a button, which never has one. Hover is the stronger well and
+ * edge; with the caret, the edge is the focus mark; in error the error's
+ * edge; disabled the weakest well. A select is a field with a chevron, which
+ * is a picture in its ground: a state sets the ground's colour alone, since
+ * the shorthand would tile the chevron over the words.
+ */
+.mac-field,
+.mac-popup {
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-medium);
+  background-color: var(--field);
+  color: var(--primary);
+  font-size: var(--text-body);
+  font-family: inherit;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.mac-field:hover,
+.mac-popup:hover {
+  border-color: var(--line-strong);
+  background-color: var(--field-hover);
+}
+
+.mac-field[aria-invalid="true"] {
+  border-color: var(--severity-error);
+}
+
+.mac-field:disabled,
+.mac-popup:disabled {
+  border-color: var(--line-soft);
+  background-color: var(--field-disabled);
+  color: var(--tertiary);
+}
+
+/* A field with the caret: the one focus mark, on its own edge. A text
+   field has it whenever it has the caret, by pointer too. */
+.mac-field:focus,
+.mac-popup:focus-visible {
+  border-color: var(--focus-ring);
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
+}
+
+/* A box that is the field, a bare input inside it (`.mac-field-box`: the
+   composer, a browser's address, a question's Other row, a picker's band):
+   the ground, the edge and the caret's mark are the box's, and the input in
+   it is its text alone, so no second edge hugs the text inside the first. */
+.mac-field-box:focus-within {
+  outline: var(--focus-mark);
+  outline-offset: var(--focus-mark-offset);
+}
+
+.mac-field-box :is(input, textarea) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--primary);
+}
+
+:is(.mac-field, .mac-field-box :is(input, textarea))::placeholder {
+  color: var(--tertiary);
+}
+
+/* A field's panel form (`data-size="panel"`): the composer and any field
+   of several lines. */
+.mac-field[data-size="panel"] {
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+}
+
+/*
+ * A popup button's trailing chevrons.
+ *
+ * They are the whole difference between "this opens a menu" and "type here":
+ * without them the control is a text field that ignores typing.
+ */
+.mac-popup {
+  appearance: none;
+  padding-right: var(--space-6);
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2710%27%20height%3D%2716%27%20viewBox%3D%270%200%2010%2016%27%3E%3Cpath%20d%3D%27M2%206.5%205%203.5%208%206.5M2%209.5%205%2012.5%208%209.5%27%20fill%3D%27none%27%20stroke%3D%27%236b6b6b%27%20stroke-width%3D%271.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 10px 16px;
+}
+
+/* The open list where Chromium draws it itself (Linux): it floats, so it has a
+   float's ground. The field's own is see-through, and would lie on white. */
+.mac-popup option {
+  background-color: var(--raised);
+  color: var(--primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  .mac-popup {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2710%27%20height%3D%2716%27%20viewBox%3D%270%200%2010%2016%27%3E%3Cpath%20d%3D%27M2%206.5%205%203.5%208%206.5M2%209.5%205%2012.5%208%209.5%27%20fill%3D%27none%27%20stroke%3D%27%23a8a8a8%27%20stroke-width%3D%271.5%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E");
+  }
+}
+
+/* A number: room for five figures and the stepper. */
+.mac-field[type="number"] {
+  width: calc(var(--space-8) * 2 + var(--space-2));
+}
+
+/* What a field says under itself; in error, in the error's colour. */
+.mac-field-note {
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.mac-field-note[data-tone="error"] {
+  color: var(--severity-error);
+}
+
+/*
+ * A checkbox: one of several that may each be on. The field's well and
+ * edge at 16; on, the accent's fill and its ink's check. (A setting that
+ * takes effect at once is a switch.)
+ */
+.mac-checkbox {
+  position: relative;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  margin: 0;
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--field);
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.mac-checkbox:hover {
+  border-color: var(--line-strong);
+  background: var(--field-hover);
+}
+
+.mac-checkbox:checked {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+/* The check: two edges of a turned box, in the accent's ink. */
+.mac-checkbox:checked::after {
+  position: absolute;
+  top: 1px;
+  left: var(--space-1);
+  width: var(--space-1);
+  height: var(--space-2);
+  box-sizing: border-box;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.mac-checkbox:disabled {
+  border-color: var(--line-soft);
+  background: var(--field-disabled);
+}
+
+.mac-checkbox:checked:disabled {
+  background: var(--wash-strong);
+}
+
+/* On the accent's fill the focus edge is cut from the fill by the ground,
+   as on a primary button. */
+.mac-checkbox:checked:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ground);
+}
+
+/*
+ * A switch. macOS uses these for a setting that takes effect immediately,
+ * which is what every setting in a preferences window does.
+ */
+.mac-switch {
+  position: relative;
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-5);
+  margin: 0;
+  appearance: none;
+  border-radius: var(--radius-pill);
+  background: var(--fill-pressed);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.mac-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--thumb);
+  transition: transform calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard);
+}
+
+.mac-switch:checked {
+  background: var(--accent);
+}
+
+.mac-switch:checked::after {
+  transform: translateX(var(--space-3));
+}
+
+/* A badge: a number or a word beside a label. A pill 16 tall on the strong
+   wash; one that asks is on the accent. */
+.mac-badge {
+  display: inline-flex;
+  min-width: var(--space-4);
+  height: var(--space-4);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.mac-badge[data-tone="attention"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* A keycap (`<kbd class="mac-keycap">`): the keys that do something, 20
+   tall on the wash. */
+.mac-keycap {
+  display: inline-flex;
+  min-width: var(--control-height-small);
+  height: var(--control-height-small);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--wash);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+/* A key, on its cap or written in a sentence, and an option of a command
+   (`keepWords.tsx`) are never broken inside. */
+.mac-keycap,
+.mac-word {
+  white-space: nowrap;
+}

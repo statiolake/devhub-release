@@ -11,7 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentsValueProvider } from "./AgentsContext";
 import { RichText } from "./orchestratorRichText";
-import { agentsValue } from "./agentsFixture";
+import { agentsValue } from "./agents.fixture";
 
 beforeEach(() => {
   // The thread's actions are made over the page's bridge; none is called.
@@ -28,7 +28,6 @@ it("links a thread's references by its task's repository, the clones and the doc
       value={agentsValue({
         reportFailure: vi.fn(),
         repositoryStatus: {
-          sequence: 1,
           workspaces: [
             {
               workspaceId: "w-1",

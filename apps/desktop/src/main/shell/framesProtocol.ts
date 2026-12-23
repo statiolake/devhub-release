@@ -1,41 +1,56 @@
 /**
- * An extension page's web frames (`docs/editor-extensions.md`, "Web
+ * An extension page's web frames (`docs/extensions.md`, "Web
  * frames"): `devhub-frame://<token>/<path>`.
  *
  * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts
- * allow-same-origin"`: its origin is its own token's, `devhub-frame://<token>`,
- * never its page's) on the Editor page or a page host. Its page makes a random
- * token, registers it here (`WebFramesBridge.register`) and only then loads
- * the iframe. Each file the frame loads comes to this handler, which asks
- * the page that registered the token (`frameRead`); the page asks the UI
- * host, which reads the extension's `page/` or asks the part that served the
- * directory, over the port mesh. Main never reads a frame's file itself.
+ * allow-same-origin allow-forms"`: its origin is its own token's,
+ * `devhub-frame://<token>`, never its page's) on the Editor page or a page
+ * host. Its page makes a random token, registers it here
+ * (`WEB_FRAME_CALLS.register`) and only then loads the iframe. Each file the
+ * frame loads comes to this handler, which asks the page that registered the
+ * token (`onRead`); the page asks the UI host, which reads the extension's
+ * `page/` or asks the part that served the directory, over the port mesh.
+ * Main never reads a frame's file itself.
  *
  * Every answer, a refusal included, carries the frame's policy (`frameCsp`):
- * nothing but its own token's files, no network, no nested frame, worker,
- * form or plugin. An HTML file gets DevHub's frame script first (after its
- * doctype, so the document keeps its mode): the theme's colours as CSS
- * variables, `devhub.post`/`devhub.onMessage`, `<Esc><Esc>`
- * handed back to the page, and every error the frame's scripts leave
- * unhandled said to the page with its stack. The frame's scripts are of its
+ * nothing but its own token's files, no network, no nested frame, worker or
+ * plugin. A form's `submit` fires for the frame's own script to handle
+ * (`allow-forms`; without it the browser fires nothing and the script never
+ * learns why), and that is all it does: a form is sent nowhere, its own
+ * token included (`form-action 'none'`). An HTML file gets DevHub's frame
+ * script first (after its doctype, so the document keeps its mode): the
+ * theme's colours as CSS variables, `devhub.post`/`devhub.onMessage`,
+ * `<Esc><Esc>` handed back to the page, the focus coming and going said to
+ * it, and every error the frame's scripts leave unhandled said to it with
+ * its stack; and it takes the theme's changes the page sends (`theme`), so a
+ * frame is never in the colours it was opened in. The frame's scripts are of its
  * own origin, so that error is the script's own: in an opaque origin every
  * file the frame loads is another origin's, and the browser hides what such a
  * script throws behind "Script error." (and drops its rejections). A navigation of the frame elsewhere is refused by
  * `sendLinksToTheBrowser` (`staysInItsFrame`, `isFrameOf`).
+ *
+ * `/.devhub/` on every frame's origin is DevHub's own: the UI parts
+ * (`docs/extensions.md`, "The UI parts"; `scripts/build-frame-parts.mjs`),
+ * answered here and never asked of the page. A frame has them by linking
+ * them, under the policy it has anyway.
  */
 
-import { extname } from "node:path";
+import { contentTypeOf } from "../contentTypes.js";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
-	CHANNELS,
+	FRAME_SCHEME,
 	FRAME_GONE,
+	WEB_FRAME_CALLS,
+	type FrameTheme,
 	type WebFrameAnswerWire,
 	type WebFrameReadWire,
-} from "../../ipc/contract.js";
-import { paletteVariables, type ShellPalette } from "../../ipc/palette.js";
+} from "../../ipc/webFrames.js";
+import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
-import { pageIpc } from "../pageIpc.js";
-
-export const FRAME_SCHEME = "devhub-frame";
+import { answerCalls, pageIpc } from "../pageIpc.js";
+import { APP_ROOT } from "./appRoot.js";
+import { PAGE_REQUEST_TIMEOUT_MS } from "../../ipc/extensionHost.js";
 
 /** The scheme's privileges, registered before `ready` (`main.ts`). */
 export const FRAME_SCHEME_PRIVILEGES = {
@@ -49,44 +64,17 @@ export const FRAME_SCHEME_PRIVILEGES = {
 } as const;
 
 /**
- * How long a file may take: longer than the page's own wait on the UI host
- * (`PART_CALL_TIMEOUT_MS`), so the page's reason is the one said.
+ * How long a file may take: longer than the page's own wait on the UI host,
+ * so the page's reason is the one said.
  */
-const READ_TIMEOUT_MS = 45_000;
+const READ_TIMEOUT_MS = PAGE_REQUEST_TIMEOUT_MS + 5_000;
 
-const TOKEN = /^[0-9a-f-]{16,64}$/u;
-
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
-	".html": "text/html; charset=utf-8",
-	".htm": "text/html; charset=utf-8",
-	".js": "text/javascript; charset=utf-8",
-	".mjs": "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".txt": "text/plain; charset=utf-8",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".ico": "image/x-icon",
-	".wasm": "application/wasm",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".otf": "font/otf",
-	".mp4": "video/mp4",
-	".webm": "video/webm",
-	".mp3": "audio/mpeg",
-	".wav": "audio/wav",
-};
-
-export function frameContentType(path: string): string {
-	return (
-		CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream"
-	);
-}
+/**
+ * Where the UI parts are on a frame's origin, and in the app. A path of a
+ * URL, not a folder: no Workspace's `.devhub` is under it.
+ */
+const PARTS_PATH = ".devhub/";
+const PARTS_DIRECTORY = join(APP_ROOT, "out", "frame-parts");
 
 /** A frame's policy: its own token's files and nothing else. */
 export function frameCsp(token: string): string {
@@ -114,7 +102,10 @@ export function frameCsp(token: string): string {
  * DevHub's frame script, first in each HTML file. Its key listener is on
  * `window` in the capture phase, before any of the frame's own: a second
  * `<Esc>` straight after a first (no other key between) goes back to the
- * page; the first `<Esc>` is the frame's. WebRTC is taken away:
+ * page; the first `<Esc>` is the frame's. Its document is hidden while its page
+ * is off screen, as a tab's is in a browser (`document.hidden`,
+ * `visibilityState`, `visibilitychange`): the engine says it of the window
+ * alone. WebRTC is taken away:
  * its traffic is outside the policy. An uncaught error or an unhandled
  * rejection is said to the page (`error`, its stack) once every listener has
  * had it, unless the frame's own listener handled it (`preventDefault`, the
@@ -133,10 +124,33 @@ export const FRAME_SCRIPT = `(() => {
       },
     }),
   });
+  const engines = (name) => Object.getOwnPropertyDescriptor(Document.prototype, name).get;
+  const hidden = engines("hidden");
+  const visibilityState = engines("visibilityState");
+  let offScreen = false;
+  Object.defineProperties(document, {
+    hidden: { get: () => offScreen || hidden.call(document) },
+    visibilityState: { get: () => (offScreen ? "hidden" : visibilityState.call(document)) },
+  });
   window.addEventListener("message", (event) => {
     if (event.source !== parentWindow) return;
     const data = event.data && event.data.devhubFrame;
-    if (data && data.kind === "message") for (const fn of [...listeners]) fn(data.message);
+    if (!data) return;
+    if (data.kind === "message") for (const fn of [...listeners]) fn(data.message);
+    if (data.kind === "shown") {
+      const before = document.visibilityState;
+      offScreen = !data.shown;
+      if (document.visibilityState !== before)
+        document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    }
+    if (data.kind === "theme") {
+      // The new colours land in one frame, whatever has a transition.
+      const root = document.documentElement;
+      root.dataset.recoloring = "";
+      for (const [name, value] of data.properties) root.style.setProperty(name, value);
+      void root.offsetHeight;
+      requestAnimationFrame(() => delete root.dataset.recoloring);
+    }
   });
   let escaped = false;
   window.addEventListener("keydown", (event) => {
@@ -174,6 +188,7 @@ export const FRAME_SCRIPT = `(() => {
     unhandled(event, "処理されない Promise の拒否: " + described(event.reason)),
   );
   window.addEventListener("focus", () => send({ kind: "entered" }));
+  window.addEventListener("blur", () => send({ kind: "exited" }));
   window.addEventListener("pointermove", (event) => send({ kind: "pointer", x: event.clientX, y: event.clientY }), { passive: true });
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver"]) {
     delete window[name];
@@ -181,20 +196,14 @@ export const FRAME_SCRIPT = `(() => {
   window.addEventListener("load", () => send({ kind: "ready" }));
 })();`;
 
-/** The frame script and the theme's colours, after the doctype of `html`. */
-export function withFrameScript(
-	html: string,
-	palette: ShellPalette | undefined,
-): string {
+/** The frame script and the page's appearance, after the doctype of `html`. */
+export function withFrameScript(html: string, properties: FrameTheme): string {
 	const theme =
-		palette === undefined
+		properties.length === 0
 			? ""
-			: `<style>:root{${paletteVariables(palette)
-					.map(([name, value]) =>
-						name.startsWith("--")
-							? `--devhub-${name.slice(2)}:${value};`
-							: `${name}:${value};`,
-					)
+			: // Over the parts' own values for a page nobody told its theme.
+				`<style>:root:root{${properties
+					.map(([name, value]) => `${name}:${value};`)
 					.join("")}}</style>`;
 	const prelude = `${theme}<script>${FRAME_SCRIPT}</script>`;
 	const doctype = /^\uFEFF?\s*<!doctype[^>]*>/iu.exec(html);
@@ -202,8 +211,11 @@ export function withFrameScript(
 	return doctype[0] + prelude + html.slice(doctype[0].length);
 }
 
-/** Each registered token's page. */
-const registered = new Map<string, Electron.WebContents>();
+/** Each registered token's page, and the appearance its document starts in. */
+const registered = new Map<
+	string,
+	{ readonly page: Electron.WebContents; readonly theme: FrameTheme }
+>();
 const waiting = new Map<
 	number,
 	{
@@ -220,7 +232,7 @@ export function isFrameOf(
 ): boolean {
 	if (!url.startsWith(`${FRAME_SCHEME}://`)) return false;
 	try {
-		return registered.get(new URL(url).host) === contents;
+		return registered.get(new URL(url).host)?.page === contents;
 	} catch {
 		return false;
 	}
@@ -263,7 +275,7 @@ function ask(
 				resolve(answer);
 			},
 		});
-		contents.send(CHANNELS.frameRead, { id, ...request });
+		contents.send(WEB_FRAME_CALLS.onRead.channel, { id, ...request });
 	});
 }
 
@@ -277,52 +289,70 @@ function forget(token: string, session: Electron.Session): void {
 		.clearStorageData({ origin: `${FRAME_SCHEME}://${token}` })
 		.catch((error: unknown) => {
 			console.error(
-				`the storage of frame ${token} could not be cleared: ${error instanceof Error ? error.message : String(error)}`,
+				`the storage of frame ${token} could not be cleared: ${failureText(error)}`,
 			);
 		});
 }
 
+/** One of the UI parts' files; what is not one is said with those there are. */
+async function part(token: string, name: string): Promise<Response> {
+	// One directory, no path in it: nothing of the app's beside it is served.
+	if (!/^[\w-]+(?:\.[\w-]+)+$/u.test(name))
+		return refusal(token, 404, `/${PARTS_PATH}${name}: no such part`);
+	try {
+		return new Response(
+			new Uint8Array(await readFile(join(PARTS_DIRECTORY, name))),
+			{
+				headers: frameHeaders(
+					token,
+					contentTypeOf(name) ?? "application/octet-stream",
+				),
+			},
+		);
+	} catch (error) {
+		const why = failureText(error);
+		console.error(`a frame's UI part could not be read: ${why}`);
+		return refusal(
+			token,
+			404,
+			`/${PARTS_PATH}${name} could not be read (${why}). The parts are /${PARTS_PATH}parts.css and /${PARTS_PATH}parts.js.`,
+		);
+	}
+}
+
 /**
- * The scheme's handler and the pages' channels. `palette` is the theme the
- * frame script gives.
+ * The scheme's handler and the pages' channels.
  */
-export function installWebFrames(
-	palette: () => ShellPalette | undefined,
-): void {
+export function installWebFrames(): void {
 	const { protocol } = electron;
 	// The Editor page's and a page host's: DevHub's own pages, so behind the
-	// one guard (`pageIpc.ts`) like every other channel — a browser tab must
+	// one guard (`pageIpc.ts`) like every other call — a browser tab must
 	// not register a frame token, or the scheme would serve it.
-	const ipc = pageIpc();
-	ipc.handle(CHANNELS.frameRegister, (event, token: unknown) => {
-		if (typeof token !== "string" || !TOKEN.test(token)) {
-			throw new Error(`${String(token)} is not a frame token`);
-		}
-		if (registered.has(token))
-			throw new Error(`frame ${token} is registered already`);
-		const contents = event.sender;
-		const { session } = contents;
-		registered.set(token, contents);
-		contents.once("destroyed", () => {
-			if (registered.get(token) === contents) forget(token, session);
-		});
-	});
-	ipc.on(CHANNELS.frameUnregister, (event, token: unknown) => {
-		if (typeof token === "string" && registered.get(token) === event.sender) {
-			forget(token, event.sender.session);
-		}
-	});
-	ipc.on(CHANNELS.frameAnswer, (event, answer: WebFrameAnswerWire) => {
-		const one = waiting.get(answer.id);
-		// Only the page asked may answer.
-		if (one === undefined || one.contents !== event.sender) return;
-		one.done(answer);
+	answerCalls(pageIpc(), WEB_FRAME_CALLS, {
+		register: (page, token, theme) => {
+			if (registered.has(token))
+				throw new Error(`frame ${token} is registered already`);
+			const { session } = page;
+			registered.set(token, { page, theme });
+			page.once("destroyed", () => {
+				if (registered.get(token)?.page === page) forget(token, session);
+			});
+		},
+		unregister: (page, token) => {
+			if (registered.get(token)?.page === page) forget(token, page.session);
+		},
+		answer: (page, answer) => {
+			const one = waiting.get(answer.id);
+			// Only the page asked may answer.
+			if (one === undefined || one.contents !== page) return;
+			one.done(answer);
+		},
 	});
 	protocol.handle(FRAME_SCHEME, async (request) => {
 		const url = new URL(request.url);
 		const token = url.host;
-		const contents = registered.get(token);
-		if (contents === undefined || contents.isDestroyed()) {
+		const frame = registered.get(token);
+		if (frame === undefined || frame.page.isDestroyed()) {
 			return refusal(token, 404, FRAME_GONE);
 		}
 		let path: string;
@@ -331,13 +361,15 @@ export function installWebFrames(
 		} catch {
 			return refusal(token, 400, `${request.url}: not a path`);
 		}
-		const answer = await ask(contents, { token, path });
+		if (path.startsWith(PARTS_PATH))
+			return part(token, path.slice(PARTS_PATH.length));
+		const answer = await ask(frame.page, { token, path });
 		if ("error" in answer) return refusal(token, 404, answer.error);
-		const type = frameContentType(path);
+		const type = contentTypeOf(path) ?? "application/octet-stream";
 		if (type.startsWith("text/html")) {
 			const html = withFrameScript(
 				new TextDecoder().decode(answer.bytes),
-				palette(),
+				frame.theme,
 			);
 			return new Response(html, { headers: frameHeaders(token, type) });
 		}

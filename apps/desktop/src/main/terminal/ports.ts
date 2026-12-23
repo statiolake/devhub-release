@@ -1,21 +1,31 @@
 /**
  * The terminal runtime's port vocabulary.
  *
- * Ported from the Rust `devhub_app_core::ports` and `state` types the tmux
- * adapter spoke: the domain values it accepts and the inspection values it
- * returns. Everything tmux — socket names, session names, marker options,
- * process output — stops inside the runtime; nothing here names any of it
- * except the socket, which is a configured value the settings window shows,
- * and a diagnostic, which may quote what tmux itself said (see `PortFailure`).
+ * The domain values it accepts and the inspection values it returns.
+ * Everything tmux — socket names, session names, marker options, process
+ * output — stops inside the runtime; nothing here names any of it except the
+ * socket, which is a configured value the settings window shows, and a
+ * diagnostic, which may quote what tmux itself said (see `PortFailure`).
  *
  * These types live beside the runtime rather than in the app model because the
  * model must not be able to describe a tmux resource. The model passes targets
  * in and reads inspections out.
  */
 
-import type { AppErrorCodeWire } from "../../ipc/appShell.js";
-import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
-import type { RuntimeId } from "../runtime/runtime.js";
+import { existsSync } from "node:fs";
+import type { PageId } from "../../model/pageId.js";
+import type { MachineId } from "../../model/machineId.js";
+import { Listeners } from "../../model/listeners.js";
+import type { AppErrorCodeWire } from "../../ipc/failure.js";
+import { isValidSocketName } from "../../model/configTables/runtimes.js";
+import {
+	failureText,
+	errorWireAt,
+	NamedFailure,
+	withReason,
+} from "../../model/failure.js";
+import type { Reason } from "../../model/refusal.js";
+import type { SocketPreflight } from "../../model/socketPreflight.js";
 import type { SecretLocations } from "../secrets/secretLaunch.js";
 
 /** Why a runtime operation could not complete. */
@@ -57,7 +67,8 @@ const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCodeWire>> =
 	};
 
 /**
- * A runtime failure: a code, and one optional `detail` sentence.
+ * A runtime failure: a code, and what it was in a sentence of each reader's
+ * (`reason`), or the program's words alone (`technical`).
  *
  * # What the isolation between DevHub and a foreign tmux actually protects
  *
@@ -76,40 +87,54 @@ const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCodeWire>> =
  * as "the Agent runtime refused the request", which names no command, no
  * reason and nothing to try.
  *
- * So `detail` is one short sentence naming what DevHub asked for and what it
- * was told — composed at the one place that runs tmux (`runTmux`, in
- * `tmux.ts`), so what a refusal says is decided once rather than at forty
+ * So what it says is one short sentence naming what DevHub asked for and what
+ * it was told — composed at the one place that runs tmux (`TmuxClient`,
+ * in `tmuxClient.ts`), so what a refusal says is decided once rather than at forty
  * throw sites. It is bounded: one line, not a transcript, because a diagnostic
  * is something a person reads on a pane and not a log. A failure raised for
  * the *shape* of an answer rather than for a refusal carries its own sentence
  * instead, saying which shape rule the answer broke — no provider output is
  * involved in one of those, and there is nothing of tmux's to quote.
  *
+ * The person's sentence is given wherever they could do something about it
+ * (start the container, install the program, wait for the machine), with what
+ * to do; where they could not, there is only `technical`, and they are given
+ * what the code says.
+ *
  * # How it is drawn
  *
  * A `NamedFailure`: where it reaches the one conversion outside an Agent's
  * pane — opening a dev container, a folder on a host — it is drawn as the
- * machine's failure its code says (`PORT_FAILURE_SHOWN_AS`), with its
- * sentence as the detail. An Agent's pane names it in the Agent's own words
+ * machine's failure its code says (`PORT_FAILURE_SHOWN_AS`), with the
+ * person's sentence as the detail. An Agent's pane names it in the Agent's own words
  * instead (`portRefusal`), before it gets that far.
  */
 export class PortFailure extends NamedFailure {
 	readonly code: PortErrorCode;
-	readonly detail: string | undefined;
+	/** See `PortFailureOptions`. */
+	readonly reason: Reason | undefined;
+	readonly technical: string | undefined;
 	/** See `PortFailureOptions.settled`. */
 	readonly settled: Promise<void> | undefined;
 
 	constructor(code: PortErrorCode, options?: PortFailureOptions) {
+		const titled = errorWireAt(PORT_FAILURE_SHOWN_AS[code]);
 		super(
-			withDetail(
-				errorWireAt(PORT_FAILURE_SHOWN_AS[code]),
-				options?.detail ?? `terminal runtime ${code.replaceAll("_", " ")}`,
-			),
+			options?.reason === undefined
+				? {
+						...titled,
+						// Its title is all there is for the person.
+						technical:
+							options?.technical ??
+							`terminal runtime ${code.replaceAll("_", " ")}`,
+					}
+				: withReason(titled, options.reason),
 			{ cause: options?.cause },
 		);
 		this.name = "PortFailure";
 		this.code = code;
-		this.detail = options?.detail;
+		this.reason = options?.reason;
+		this.technical = options?.technical;
 		this.settled = options?.settled?.then(
 			() => undefined,
 			() => undefined,
@@ -118,8 +143,10 @@ export class PortFailure extends NamedFailure {
 }
 
 export interface PortFailureOptions extends ErrorOptions {
-	/** One short sentence: what was asked for, and what it was told. */
-	readonly detail?: string;
+	/** One short sentence for each reader: what was asked for, and what it was told. */
+	readonly reason?: Reason;
+	/** That sentence in the program's words alone, where the person could do nothing about it. */
+	readonly technical?: string;
 	/**
 	 * A refusal that holds only until this settles, however it settles: a
 	 * terminal refused while its host is opened. The one refused is asked
@@ -149,6 +176,53 @@ export function portFailure(
 }
 
 /**
+ * Whether a program that did not start is a name that is not on PATH, by the
+ * system's `code`. Where a directory of PATH cannot be searched (another
+ * user's home) the system says EACCES of a name that is in none of them, not
+ * ENOENT.
+ */
+export function notOnPath(file: string, code: string | undefined): boolean {
+	return !file.includes("/") && (code === "ENOENT" || code === "EACCES");
+}
+
+/**
+ * A program that did not start, by what the system said of it: one word for
+ * the program and for the folder it was to run in, so both are named, but
+ * for a `cwd` of this machine that is seen to be gone.
+ */
+export function spawnFailure(
+	file: string,
+	error: { readonly code?: string | undefined; readonly message: string },
+	cause: unknown = error,
+	cwd?: string,
+): PortFailure {
+	const { code } = error;
+	if (code === "ENOENT" && cwd !== undefined && !existsSync(cwd))
+		return portFailure("unavailable", {
+			reason: {
+				message: `${file} could not be started: the folder ${cwd} is not there (${failureText(error)})`,
+				shown: `フォルダ ${cwd} が見つからないため、実行できませんでした。フォルダを元の場所に戻してから、もう一度試してください。`,
+			},
+			cause,
+		});
+	const missing = code === "ENOENT" || code === "EACCES";
+	return portFailure(missing ? "unavailable" : "failed", {
+		reason: {
+			message: `${file} could not be started: ${failureText(error)}`,
+			shown:
+				code === "ENOENT"
+					? `${file} か作業フォルダが見つからないため、起動できませんでした。`
+					: code === "EACCES"
+						? `${notOnPath(file, code) ? `${file} が見つからないか` : `${file} を実行する権限がないか`}、作業フォルダを開く権限がないため、起動できませんでした。`
+						: code === "EMFILE" || code === "ENFILE" || code === "EAGAIN"
+							? `開けるファイルかプロセスの数の上限に達しているため、${file} を起動できませんでした（${code}）。使っていないターミナルやアプリを閉じてから、もう一度試してください。`
+							: `${file} を起動できませんでした（${code ?? failureText(error)}）。`,
+		},
+		cause,
+	});
+}
+
+/**
  * Cooperative cancellation for one operation.
  *
  * A child token is cancelled by its parent but not the reverse, which is how a
@@ -157,7 +231,7 @@ export function portFailure(
 export class CancellationToken {
 	private cancelled = false;
 	private readonly children = new Set<CancellationToken>();
-	private readonly listeners = new Set<() => void>();
+	private readonly listeners = new Listeners<() => void>();
 
 	get isCancelled(): boolean {
 		return this.cancelled;
@@ -168,7 +242,7 @@ export class CancellationToken {
 		this.cancelled = true;
 		for (const child of this.children) child.cancel();
 		this.children.clear();
-		for (const listener of this.listeners) listener();
+		this.listeners.tell();
 		this.listeners.clear();
 	}
 
@@ -184,13 +258,16 @@ export class CancellationToken {
 	 * Running immediately when the token is already cancelled is the whole point
 	 * rather than a convenience: a caller that registered a moment too late
 	 * would otherwise wait forever for an event that has been and gone.
+	 *
+	 * What it returns takes the listener off again, for work that ends long
+	 * before the token does.
 	 */
-	onCancelled(listener: () => void): void {
+	onCancelled(listener: () => void): () => void {
 		if (this.cancelled) {
 			listener();
-			return;
+			return () => undefined;
 		}
-		this.listeners.add(listener);
+		return this.listeners.add(listener);
 	}
 
 	child(): CancellationToken {
@@ -206,8 +283,6 @@ export class CancellationToken {
 	}
 }
 
-const MAX_SOCKET_NAME_BYTES = 64;
-
 /**
  * A tmux socket name (`tmux -L <name>`).
  *
@@ -217,22 +292,9 @@ const MAX_SOCKET_NAME_BYTES = 64;
  */
 export type SocketName = string & { readonly __brand: "SocketName" };
 
-export function isValidSocketName(value: string): boolean {
-	return (
-		value.length > 0 &&
-		value.length <= MAX_SOCKET_NAME_BYTES &&
-		/^[A-Za-z0-9_.-]+$/u.test(value)
-	);
-}
-
 export function socketName(value: string): SocketName {
 	if (!isValidSocketName(value)) throw portFailure("failed");
 	return value as SocketName;
-}
-
-/** The extra tmux arguments the config may set. Only these two are safe. */
-export function isSafeTmuxArgument(argument: string): boolean {
-	return argument === "-u" || argument === "-2";
 }
 
 /**
@@ -245,7 +307,7 @@ export function isSafeTmuxArgument(argument: string): boolean {
  * one it happens to hold.
  */
 export interface TerminalMachine {
-	readonly machine: RuntimeId;
+	readonly machine: MachineId;
 }
 
 /**
@@ -276,22 +338,22 @@ export type TerminalTarget =
 /** A pane of a Workspace's layout (`model/layoutTree.ts`): its PTY, by its id. */
 export interface PageTerminalTarget extends TerminalMachine {
 	readonly workspaceId: string;
-	readonly pageId: string;
+	readonly pageId: PageId;
 	/** Absolute, canonical: the root of the Workspace it belongs to. */
 	readonly root: string;
 }
 
 export function pageTarget(
-	machine: RuntimeId,
+	machine: MachineId,
 	workspaceId: string,
-	pageId: string,
+	pageId: PageId,
 	root: string,
 ): TerminalTarget {
 	return { kind: "page", machine, workspaceId, pageId, root };
 }
 
 export function agentTarget(
-	machine: RuntimeId,
+	machine: MachineId,
 	agentId: string,
 	workspaceId: string,
 	root: string,
@@ -381,7 +443,6 @@ export type OwnedSessionRecord =
 	| {
 			readonly kind: "pty";
 			readonly ptyId: string;
-			readonly ptyKind: "agent" | "agent-host";
 			readonly workspaceId: string;
 			readonly sessionName: string;
 	  };
@@ -404,27 +465,12 @@ export interface MarkedSession {
 	readonly owner: string | undefined;
 }
 
-/** What a socket looks like before the app is allowed to adopt it. */
-export type SocketTargetPreflightState =
-	| "not_checked"
-	| "target_absent"
-	| "target_devhub_empty"
-	| "wrong_marker"
-	| "marked_sessions";
-
-export interface TerminalPreflight {
-	readonly requestedSocketName: SocketName;
-	readonly state: SocketTargetPreflightState;
-	readonly ownedSessionCount: number;
-	readonly unknownSessionCount: number;
-}
-
 export function terminalPreflight(
 	requestedSocketName: SocketName,
-	state: SocketTargetPreflightState,
+	state: SocketPreflight["state"],
 	ownedSessionCount: number,
 	unknownSessionCount: number,
-): TerminalPreflight {
+): SocketPreflight {
 	if (
 		(state === "target_absent" &&
 			(ownedSessionCount !== 0 || unknownSessionCount !== 0)) ||
@@ -457,7 +503,6 @@ export function terminalOwnedSessions(
 	return { sessions, unknownSessionCount };
 }
 
-/** What closing a workspace would destroy, per resource kind. */
 /**
  * The environment and home every DevHub child is launched with.
  *

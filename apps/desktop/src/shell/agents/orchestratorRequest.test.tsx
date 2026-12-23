@@ -6,6 +6,7 @@
  * the 待機 task it makes on the board.
  */
 
+import { taskId, type TaskId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -15,14 +16,18 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../ipc/appShell";
-import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
+import type { AppSnapshotWire } from "../../ipc/appShell";
+import {
+  EMPTY_BOARD,
+  type OrchestratorBoardWire,
+} from "../../ipc/orchestratorBoard";
 import { AgentsValueProvider } from "./AgentsContext";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
-import { taskWire } from "./taskFixture";
-import { agentsValue } from "./agentsFixture";
+import { taskWire } from "./task.fixture";
+import { agentsValue, mainHasSaid } from "./agents.fixture";
 import { hostPlatform } from "../../model/keyNotation";
+import { Refusal } from "../../model/refusal";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
@@ -44,6 +49,14 @@ let openComposer: (() => void) | undefined;
 let openMemory: (() => void) | undefined;
 const saveOrchestratorMemory = vi.fn(() => Promise.resolve());
 window.devhub = {
+  // No projection comes: what reads it (a key's name) has none.
+  onSnapshot: () => () => undefined,
+  saveDraft: () => Promise.resolve(true),
+  onDraftElsewhere: () => () => undefined,
+  onDraftPictures: () => () => undefined,
+  getDraftPictures: () => Promise.resolve([]),
+  addDraftPicture: () => Promise.resolve(null),
+  dropDraftPicture: () => Promise.resolve(),
   saveOrchestratorMemory,
   onOpenOrchestratorMemory: (listener: () => void) => {
     openMemory = listener;
@@ -63,6 +76,7 @@ window.devhub = {
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
 
+forgetOrchestratorMemory();
 afterEach(() => {
   cleanup();
   forgetOrchestratorMemory();
@@ -70,7 +84,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(board: Partial<OrchestratorBoardWire>, task?: number) {
+function mount(board: Partial<OrchestratorBoardWire>, task?: TaskId) {
+  mainHasSaid();
   render(
     <AgentsValueProvider
       value={agentsValue({
@@ -95,8 +110,8 @@ function mount(board: Partial<OrchestratorBoardWire>, task?: number) {
             orchestratorView:
               task === undefined
                 ? undefined
-                : { view: { kind: "task", id: task }, seq: 1, arrived: "open" },
-          } as unknown as AppSnapshot
+                : { view: { kind: "task", id: task }, arrived: "open" },
+          } as unknown as AppSnapshotWire
         }
       />
     </AgentsValueProvider>,
@@ -109,7 +124,9 @@ describe("the request composer", () => {
     const board = screen.getByRole("region", { name: "Orchestrator のボード" });
     // The board draws no button for it: the command is the way in.
     expect(
-      screen.queryByRole("button", { name: "Orchestrator への新規リクエスト" }),
+      screen.queryByRole("button", {
+        name: "Orchestrator への新しいリクエスト",
+      }),
     ).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => {
@@ -128,14 +145,18 @@ describe("the request composer", () => {
       await Promise.resolve();
     });
     expect(sendOrchestratorRequest).toHaveBeenCalledWith("CSV を直して");
-    expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "新しいリクエスト" }),
+    ).toBeNull();
     act(() => {
       openComposer?.();
     });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "リクエスト" }), {
       key: "Escape",
     });
-    expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "新しいリクエスト" }),
+    ).toBeNull();
     expect(board).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -155,14 +176,14 @@ describe("the request composer", () => {
 describe("a request on the board", () => {
   it("is a task in the plan carrying the person's words: waiting to send until it is delivered", () => {
     const board = {
-      inProgress: [
+      tasks: [
         taskWire({
-          id: 4,
+          id: taskId(4),
           title: "ログを調べる",
           request: { text: "ログを調べる", at: Date.now() },
         }),
         taskWire({
-          id: 5,
+          id: taskId(5),
           title: "CSV を直す",
           request: { text: "CSV を直す", at: Date.now(), sentAt: Date.now() },
         }),
@@ -179,12 +200,12 @@ describe("a request on the board", () => {
     // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "リクエスト" })).toBeNull();
     cleanup();
-    mount(board, 4);
+    mount(board, taskId(4));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
       /あなた · リクエスト.*送信待ち/u,
     );
     cleanup();
-    mount(board, 5);
+    mount(board, taskId(5));
     expect(
       document.querySelector(".orchestrator-reading"),
     ).not.toHaveTextContent("送信待ち");
@@ -203,7 +224,9 @@ describe("the leader's memory editor", () => {
     expect(field).toHaveValue("本番はマスターに聞く");
     fireEvent.change(field, { target: { value: "ログは 30 日残す" } });
     saveOrchestratorMemory.mockImplementationOnce(() =>
-      Promise.reject(new Error("開いている間にリーダーの記憶が変わりました。")),
+      Promise.reject(
+        new Refusal("開いている間にリーダーの記憶が変わりました。"),
+      ),
     );
     await act(async () => {
       fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });

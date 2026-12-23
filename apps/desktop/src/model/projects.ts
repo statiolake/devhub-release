@@ -1,3 +1,5 @@
+import { type GitHubLogin, repositoryUrl } from "./github.js";
+import { joinPath, stripSlashes } from "./pathNames.js";
 /**
  * What a person means when they name a repository, and what it is called on
  * disk once it is cloned.
@@ -33,22 +35,7 @@ export function cloneDirectoryName(url: string): string | undefined {
 }
 
 /**
- * What a folder is called: the last segment of its path.
- *
- * The name is what a person recognises a checkout by — `128-wip` rather than
- * the eight directories above it — so it is what a list of them is labelled
- * with. A path that is all separators has no name and answers with itself,
- * because a blank row would be worse than a long one.
- */
-export function folderName(path: string): string {
-  const trimmed = path.replace(/\/+$/u, "");
-  const cut = trimmed.lastIndexOf("/");
-  const name = cut < 0 ? trimmed : trimmed.slice(cut + 1);
-  return name.length > 0 ? name : path;
-}
-
-/**
- * `parent` and `name`, joined the way a path is, with no doubled separator.
+ * Where a folder typed as `name` goes, with `parent` the folder offered.
  *
  * A name that is already a path from the root *is* the answer, and joining it
  * onto anything would be nonsense — `/projects//tmp/thing` names nowhere. This
@@ -56,9 +43,9 @@ export function folderName(path: string): string {
  * types an absolute path into the workspace picker and then asks for a new
  * project has said exactly where they want it.
  */
-export function joinPath(parent: string, name: string): string {
+export function typedIn(parent: string, name: string): string {
   if (name.startsWith("/") || name.startsWith("~")) return name;
-  return `${parent.replace(/\/+$/u, "")}/${name}`;
+  return joinPath(parent, name);
 }
 
 /**
@@ -68,10 +55,7 @@ export function joinPath(parent: string, name: string): string {
  * in" and "DevHub has not asked yet" lead to different sentences, and a person
  * told the wrong one goes looking for the wrong problem.
  */
-export type GitHubLogin =
-  | { readonly kind: "known"; readonly login: string }
-  | { readonly kind: "unknown"; readonly reason: string }
-  | { readonly kind: "pending" };
+export type CloneLogin = GitHubLogin | { readonly kind: "pending" };
 
 /**
  * What is going to be cloned, or why that cannot be said yet.
@@ -124,7 +108,7 @@ export function githubCloneTarget(
   }
   return {
     kind: "clone",
-    url: `https://github.com/${owner}/${name}.git`,
+    url: `${repositoryUrl({ owner, repository: name })}.git`,
     name,
   };
 }
@@ -143,7 +127,7 @@ export function githubCloneTarget(
  * of the typing. That failure is answered here, in words, rather than by
  * quietly cloning `github.com/undefined/name`.
  */
-export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
+export function cloneTarget(typed: string, login: CloneLogin): CloneTarget {
   const trimmed = typed.trim();
   if (trimmed.length === 0) {
     return {
@@ -163,7 +147,7 @@ export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
       : { kind: "clone", url: trimmed, name };
   }
 
-  const segments = trimmed.replace(/\/+$/u, "").split("/");
+  const segments = stripSlashes(trimmed).split("/");
   if (segments.length === 2) {
     return githubCloneTarget(segments[0] ?? "", segments[1] ?? "");
   }
@@ -189,7 +173,7 @@ export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
         kind: "unreadable",
         reason: `名前だけの場合は自分のリポジトリを指しますが、サインイン中の GitHub アカウントがわかりません: ${login.reason}。代わりに owner/${withoutGitSuffix(repository)} と入力してください。`,
       };
-    case "known":
+    case "login":
       return githubCloneTarget(login.login, repository);
   }
 }

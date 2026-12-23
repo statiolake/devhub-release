@@ -20,15 +20,14 @@ import {
   registerStatus,
   type StatusItem,
 } from "../../shell/statusBar/registry";
-import { CommandLine, SearchGlyph } from "./CommandLine";
+import { CommandLine } from "./CommandLine";
+import { SearchGlyph } from "../../shell/components/shell/PickerParts";
+import { ADD_SERVER } from "../core/languageFeatures";
 import type { EditorController } from "./controller";
-import {
-  CONFLICT_FLAG,
-  type StatusBar as StatusBarState,
-  type StatusLine,
-} from "./frames";
+import type { StatusBar as StatusBarState, StatusLine } from "./frames";
 import { Float } from "./Float";
-import type { ServerItemState } from "./hosts";
+import { floatArea } from "./pageFloat";
+import type { ServerItemState } from "./hostStanding";
 import { Question } from "./Question";
 
 /**
@@ -54,10 +53,10 @@ export function Chrome({
 }) {
   const chrome = useSyncExternalStore(
     (listener) => controller.subscribe(listener),
-    () => controller.chrome(),
+    () => controller.chrome.now(),
   );
   const run = (line: string) => {
-    controller.runLine(line);
+    controller.line.runLine(line);
   };
   return (
     <>
@@ -69,6 +68,9 @@ export function Chrome({
               page={statusKey(one.window)}
               status={one.status}
               run={run}
+              askTrust={(folder) => {
+                controller.askFolderTrust(folder);
+              }}
               onCommand={(command) => {
                 controller.runStatusCommand(command);
               }}
@@ -84,22 +86,25 @@ export function Chrome({
           kind={chrome.awaited}
           start={chrome.lineStart}
           note={chrome.lineNote}
-          context={controller.lineContext(chrome.awaited)}
+          context={controller.line.lineContext(chrome.awaited)}
         />
       )}
       {chrome.float === undefined ? null : (
         <Float
           parts={chrome.float.parts}
           anchor={chrome.float.anchor}
-          area={chrome.page}
+          area={floatArea(chrome.page, chrome.float)}
           prefer={chrome.float.prefer}
           focused={chrome.float.focused}
           ports={controller.floatPorts}
           onFocus={() => {
-            controller.focusFloat();
+            controller.float.focus();
           }}
           onClose={() => {
-            controller.closeFloat();
+            controller.float.close();
+          }}
+          onPass={(keys) => {
+            controller.float.pass(keys);
           }}
         />
       )}
@@ -149,27 +154,36 @@ const SERVER_ITEMS_MAX = 2;
  * keys and the `devhub` CLI reach it by name.
  */
 export function statusItems(
-  line: StatusLine | StatusBarState,
+  status: StatusLine & Partial<StatusBarState>,
   /** Runs a command line, as typed after `:`. */
   run: (line: string) => void,
   /** Runs a bound command (`ext:<owner/repo>:<id>`): a server's part's. */
   onCommand: (command: string) => void,
+  /** Asks the person whether the folder waited for is trusted (`StatusBar.untrusted`). */
+  askTrust: (folder: string | null) => void,
   /** A server's extension's page, as the card over its word. */
   pageCard?: StatusPageCard,
 ): readonly StatusItem[] {
-  const status = "language" in line ? line : undefined;
-  const flags = [...(line.modified ? ["変更あり"] : []), ...line.flags];
+  const flags = [...(status.modified ? ["変更あり"] : []), ...status.flags];
   const left: StatusItem[] = [
-    {
-      id: "editor.mode",
-      side: "left",
-      order: 0,
-      mode: true,
-      text: line.mode,
-      tooltip: `モード: ${line.mode}`,
-    },
-    // The buffer's name is the window's path line's (`controller.ts`,
-    // `writePath`), said once; what the bar adds is what holds of it.
+    // What has no modes (the file tree, a preview) starts with what it is.
+    status.mode === undefined
+      ? {
+          id: "editor.page",
+          side: "left",
+          order: 0,
+          text: status.name,
+          tooltip: status.name,
+        }
+      : {
+          id: "editor.mode",
+          side: "left",
+          order: 0,
+          mode: true,
+          text: status.mode,
+          tooltip: `モード: ${status.mode}`,
+        },
+    // The buffer's name is the window's path line's (`pathLine.ts`), said once; what the bar adds is what holds of it.
     ...(flags.length === 0
       ? []
       : [
@@ -178,13 +192,21 @@ export function statusItems(
             side: "left" as const,
             order: 3,
             text: flags.join(" · "),
-            ...(line.flags.includes(CONFLICT_FLAG)
-              ? {
-                  tone: "warning" as const,
-                  icon: <span className="mac-severity mac-severity-warning" />,
-                }
-              : {}),
-            tooltip: `${line.name}: ${flags.join("、")}`,
+            tooltip: `${status.name}: ${flags.join("、")}`,
+          },
+        ]),
+    ...(status.file === undefined
+      ? []
+      : [
+          {
+            id: "editor.file",
+            side: "left" as const,
+            order: 3.5,
+            tone: "warning" as const,
+            icon: <span className="mac-severity mac-severity-warning" />,
+            text: status.file.text,
+            tooltip: `${status.file.detail}（クリックで選択肢を表示）`,
+            press: status.file.press,
           },
         ]),
   ];
@@ -194,10 +216,6 @@ export function statusItems(
   const add = (item: Omit<StatusItem, "side" | "order">) => {
     right.push({ ...item, side: "right", order: order++ });
   };
-  if (status === undefined) {
-    add({ id: "editor.position", text: line.position, tooltip: line.position });
-    return [...left, ...right];
-  }
   if (status.recording !== undefined)
     left.push({
       id: "editor.recording",
@@ -217,6 +235,21 @@ export function statusItems(
       text: status.waiting,
       tooltip: `${status.waiting} を待機中。Ctrl+C でキャンセル。待機中に入力したキーは応答の後に実行します。`,
     });
+  if (status.untrusted !== undefined) {
+    const { reason: why, folder } = status.untrusted;
+    left.push({
+      id: "editor.untrusted",
+      side: "left",
+      order: 6,
+      icon: <span className="mac-severity mac-severity-warning" />,
+      tone: "warning",
+      text: "未信頼",
+      tooltip: `${why}（クリックで信頼を確認）`,
+      press: () => {
+        askTrust(folder);
+      },
+    });
+  }
   if (status.diagnostics !== undefined) {
     const diagnostics = status.diagnostics;
     const press = () => {
@@ -292,41 +325,56 @@ export function statusItems(
           }),
     });
   }
-  add({
-    id: "editor.language",
-    text: status.language,
-    ...(servers === undefined
-      ? { tooltip: `言語: ${status.language}` }
-      : {
-          ...(servers.problems
-            ? {
-                tone: "warning" as const,
-                icon: <span className="mac-severity mac-severity-warning" />,
-              }
-            : {}),
-          tooltip: `${servers.detail}（:lsp info）`,
-          press: () => {
-            run("lsp info");
-          },
-        }),
-  });
-  add({ id: "editor.eol", text: status.eol, tooltip: `改行: ${status.eol}` });
-  add({
-    id: "editor.encoding",
-    text: status.encoding,
-    tooltip: `エンコーディング: ${status.encoding}`,
-  });
-  add({ id: "editor.indent", text: status.indent, tooltip: status.indent });
-  add({
-    id: "editor.position",
-    text: status.position,
-    tooltip: status.position,
-  });
+  if (status.addable !== undefined)
+    add({
+      id: "editor.addServer",
+      icon: <span className="mac-icon mac-icon-circle-slash" />,
+      text: "言語サーバーなし",
+      tooltip: `${status.language} の補完、診断、定義へのジャンプは使えません。クリックで設定を開き、${status.addable} を追加できます（:${ADD_SERVER}）`,
+      press: () => {
+        run(ADD_SERVER);
+      },
+    });
+  if (status.language !== undefined)
+    add({
+      id: "editor.language",
+      text: status.language,
+      ...(servers === undefined
+        ? { tooltip: `言語: ${status.language}` }
+        : {
+            ...(servers.problems
+              ? {
+                  tone: "warning" as const,
+                  icon: <span className="mac-severity mac-severity-warning" />,
+                }
+              : {}),
+            tooltip: `${servers.detail}（:lsp info）`,
+            press: () => {
+              run("lsp info");
+            },
+          }),
+    });
+  if (status.eol !== undefined)
+    add({ id: "editor.eol", text: status.eol, tooltip: `改行: ${status.eol}` });
+  if (status.encoding !== undefined)
+    add({
+      id: "editor.encoding",
+      text: status.encoding,
+      tooltip: `エンコーディング: ${status.encoding}`,
+    });
+  if (status.indent !== undefined)
+    add({ id: "editor.indent", text: status.indent, tooltip: status.indent });
+  if (status.position !== undefined)
+    add({
+      id: "editor.position",
+      text: status.position,
+      tooltip: status.position,
+    });
   if (status.search !== undefined) {
     const { pattern, index, total } = status.search;
     add({
       id: "editor.search",
-      icon: <SearchGlyph backward={false} />,
+      icon: <SearchGlyph />,
       text: `${String(index)}/${String(total)}`,
       tooltip:
         index === 0
@@ -363,16 +411,21 @@ function WindowStatus({
   status,
   run,
   onCommand,
+  askTrust,
   pageCard,
 }: {
   readonly page: string;
   readonly status: StatusLine | StatusBarState;
   readonly run: (line: string) => void;
   readonly onCommand: (command: string) => void;
+  readonly askTrust: (folder: string | null) => void;
   readonly pageCard: StatusPageCard | undefined;
 }) {
   useEffect(() => {
-    registerStatus(page, statusItems(status, run, onCommand, pageCard));
+    registerStatus(
+      page,
+      statusItems(status, run, onCommand, askTrust, pageCard),
+    );
   });
   useEffect(
     () => () => {

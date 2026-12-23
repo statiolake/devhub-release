@@ -6,6 +6,65 @@
  */
 
 /**
+ * The OpenSSH version every fake ssh here says it is, and what a runtime over
+ * one is told to expect (`SshRuntimeOptions.sshVersion`): `-V` is asked once
+ * per client before anything else (`sshClient.ts`), and answered before the
+ * argv log, so a test's log holds what it held before DevHub carried its own
+ * ssh.
+ */
+export const FAKE_SSH_VERSION = "0.0p0-fake";
+
+/** The `-V` answer, as the first line of a fake ssh's script. */
+export const FAKE_SSH_VERSION_LINE = `[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }`;
+
+/**
+ * One command over a master's connection: `<link> <marker> <command>`, its
+ * bytes carried both ways while the connection lives.
+ */
+const FAKE_LINK = `import os, signal, subprocess, sys, threading, time
+link, marker, command = sys.argv[1:4]
+def master():
+    try:
+        said = os.stat(marker)
+        return (said.st_ino, said.st_mtime_ns)
+    except OSError:
+        return None
+mine = master()
+child = None
+def gone():
+    if child is not None:
+        try: os.killpg(child.pid, signal.SIGKILL)
+        except OSError: pass
+    os._exit(255)
+def held():
+    while os.path.exists(os.path.join(link, "dead")):
+        if master() != mine: gone()
+        time.sleep(0.02)
+    if master() != mine: gone()
+try: time.sleep(float(open(os.path.join(link, "slow")).read()))
+except OSError: pass
+held()
+child = subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+def carry(source, sink):
+    while True:
+        chunk = os.read(source, 65536)
+        held()
+        if not chunk: break
+        try:
+            while chunk: chunk = chunk[os.write(sink, chunk):]
+        except OSError: break
+    os.close(sink)
+threading.Thread(target=carry, args=(0, child.stdin.fileno()), daemon=True).start()
+back = [threading.Thread(target=carry, args=each, daemon=True) for each in ((child.stdout.fileno(), 1), (child.stderr.fileno(), 2))]
+for each in back: each.start()
+while any(each.is_alive() for each in back) or child.poll() is None:
+    if master() != mine: gone()
+    time.sleep(0.02)
+held()
+os._exit(child.returncode if child.returncode >= 0 else 255)
+`;
+
+/**
  * An `ssh` that never leaves this machine.
  *
  * It reads the argv DevHub composes — the `-o` pairs, the host, the `--`, and
@@ -13,7 +72,10 @@
  * `/bin/sh -c`, which is exactly what a real sshd's login shell does with it.
  * `-tt` is accepted and ignored, because there is no tty to force here.
  * `-O check` and `-O exit` touch and remove a file named after the control
- * path, so the master's lifecycle is observable without a master.
+ * path, so the master's lifecycle is observable without a master. With
+ * `DEVHUB_FAKE_EXIT_AFTER`, the master goes that many seconds after it said
+ * it would, as OpenSSH's goes some time after; `never`: it says so and stays;
+ * `mute`: it does not answer.
  *
  * `-G` prints the control path as OpenSSH does, expanded: here, the marker —
  * or `DEVHUB_FAKE_CONTROLPATH`, a path the connection never makes (an ssh
@@ -51,19 +113,16 @@
  * mistaken for. `<dir>/crowded`: the master refuses a session to a command
  * that contains what it says, as sshd's `MaxSessions` does. `<dir>/down`:
  * the host does not answer at all.
+ *
+ * With `DEVHUB_FAKE_LINK` naming a directory, what goes over the master goes
+ * over a connection that can fail as one does (`FAKE_LINK`): `<dir>/dead`,
+ * nothing passes in either direction, and nobody is told; it is that
+ * connection's, so it goes with its master (`-O exit`). `<dir>/slow`: each
+ * command is that many seconds on its way. A command whose master goes ends
+ * with 255 and no word, as OpenSSH's does. `<dir>/unreachable`: a new
+ * connection finds no host. `<dir>/password`: a new connection is refused
+ * for want of a password.
  */
-/**
- * The OpenSSH version every fake ssh here says it is, and what a runtime over
- * one is told to expect (`SshRuntimeOptions.sshVersion`): `-V` is asked once
- * per client before anything else (`sshClient.ts`), and answered before the
- * argv log, so a test's log holds what it held before DevHub carried its own
- * ssh.
- */
-export const FAKE_SSH_VERSION = "0.0p0-fake";
-
-/** The `-V` answer, as the first line of a fake ssh's script. */
-export const FAKE_SSH_VERSION_LINE = `[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }`;
-
 export const FAKE_SSH = `#!/bin/sh
 ${FAKE_SSH_VERSION_LINE}
 [ -z "$DEVHUB_FAKE_SSH_LOG" ] || printf '%s\\n' "$*" >> "$DEVHUB_FAKE_SSH_LOG"
@@ -86,20 +145,28 @@ while [ $# -gt 0 ]; do
   esac
 done
 marker="\${control%/*}/fake-master"
+link="\${DEVHUB_FAKE_LINK:-}"
 case "$operation" in
   G) echo "controlpath \${DEVHUB_FAKE_CONTROLPATH:-$marker}"; exit 0;;
   check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
          echo "Master running (pid=$(cat "$marker"))"; exit 0;;
-  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
+  exit)  case "\${DEVHUB_FAKE_EXIT_AFTER:-}" in
+           '') rm -f "$marker";;
+           never) ;;
+           mute) exec sleep 30;;
+           *) (sleep "$DEVHUB_FAKE_EXIT_AFTER"; rm -f "$marker") </dev/null >/dev/null 2>&1 &;;
+         esac
+         [ -z "$link" ] || rm -f "$link/dead"
+         echo 'Exit request sent.'; exit 0;;
   # The sweep of an earlier ssh's masters (\`sshClient.ts\`): the marker is
   # a file, never a socket, so this is asked only of a test's own socket.
   stop)  rm -f "$control"; echo 'Stop listening request sent.'; exit 0;;
   forward)
     if [ "$direction" = "-L" ]; then
-      # <port>:<remote socket>. A real listener on the port, because the
+      # localhost:<port>:<remote>. A real listener on the port, because the
       # runtime checks its own forward by connecting to it -- which is the
       # whole point of that check and would be untested against a stub.
-      port="\${forward%%:*}"
+      port="\${forward#localhost:}"; port="\${port%%:*}"
       case "\${DEVHUB_FAKE_FORWARD:-bind}" in
         refuse) echo 'channel_setup_fwd_listener_tcpip: cannot listen to port' >&2; exit 255;;
         # -O forward reporting success and binding nothing is a real
@@ -142,7 +209,7 @@ sock.listen(1)' "$forward";;
     esac;;
   cancel)
     if [ "$direction" = "-L" ]; then
-      port="\${forward%%:*}"
+      port="\${forward#localhost:}"; port="\${port%%:*}"
       [ -f "\${control%/*}/L$port.pid" ] || { echo 'Cancel forwarding request failed.' >&2; exit 255; }
       kill "$(cat "\${control%/*}/L$port.pid")" 2>/dev/null || :
       rm -f "\${control%/*}/L$port" "\${control%/*}/L$port.pid"
@@ -160,6 +227,10 @@ if [ -n "$ts" ] && [ -f "$ts/down" ]; then echo "ssh: connect to host $host port
 # <dir>/crowded says.
 if [ -n "$ts" ] && [ -f "$ts/crowded" ] && [ "$control" != none ] && [ -f "$marker" ]; then
   case "$1" in *"$(cat "$ts/crowded")"*) echo 'mux_client_request_session: session request failed: Session open refused by peer' >&2; exit 255;; esac
+fi
+if [ -n "$link" ] && { [ "$control" = none ] || [ ! -f "$marker" ]; }; then
+  if [ -f "$link/unreachable" ]; then echo "ssh: connect to host $host port 22: Operation timed out" >&2; exit 255; fi
+  if [ -f "$link/password" ]; then echo "alice@$host: Permission denied (publickey,password)." >&2; exit 255; fi
 fi
 authenticates=''
 { [ "$control" = none ] || [ ! -f "$marker" ]; } && authenticates=1
@@ -232,5 +303,6 @@ fi
 if [ -n "\${DEVHUB_FAKE_NO_ENV:-}" ]; then
   case "$1" in *env*) echo 'sh: env: not found' >&2; exit 127;; esac
 fi
+[ -z "$link" ] || [ "$control" = none ] || exec python3 -c '${FAKE_LINK}' "$link" "$marker" "$1"
 exec /bin/sh -c "$1"
 `;

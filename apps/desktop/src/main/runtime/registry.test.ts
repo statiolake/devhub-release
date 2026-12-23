@@ -2,24 +2,38 @@
  * The one switch, and the fact that it is the only one.
  */
 
+import { deliveredDirectory } from "./machineHome.js";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { makeSocketDir } from "../../model/testScratch.js";
-import { containerAttachment, workspaceLocation } from "../../model/domain.js";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { containerAttachment } from "../../model/container.js";
+import { workspaceLocation } from "../../model/location.js";
 import {
 	disposeRuntime,
 	forgetRuntimeProfile,
+	letGoOfMachines,
 	liveRuntimes,
 	localRuntime,
 	runtimeFor,
 	setRuntimeProfile,
 	toolchainFor,
 } from "./registry.js";
+import { failureText } from "../../model/failure.js";
 import { PortFailure } from "../terminal/ports.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { containerToolchainId } from "./runtime.js";
-import { toolInstallDirectory, type ToolDelivery } from "./toolDelivery.js";
+import { SshRuntime } from "./ssh.js";
+import { type ToolDelivery } from "./toolDelivery.js";
+import { machineOfHost } from "../../model/machineId.js";
 
 /**
  * A tmux nobody asks for.
@@ -31,26 +45,26 @@ import { toolInstallDirectory, type ToolDelivery } from "./toolDelivery.js";
 const NO_TMUX: ToolDelivery = {
 	tool: "tmux",
 	version: "0",
-	directory: toolInstallDirectory(".devhub-server", "tmux"),
+	directory: deliveredDirectory("tmux"),
 	tarball: () => Promise.reject(new Error("no tarball in this test")),
 };
 
 const NO_BASH: ToolDelivery = {
 	...NO_TMUX,
 	tool: "bash",
-	directory: toolInstallDirectory(".devhub-server", "bash"),
+	directory: deliveredDirectory("bash"),
 };
 
 const NO_RG: ToolDelivery = {
 	...NO_TMUX,
 	tool: "rg",
-	directory: toolInstallDirectory(".devhub-server", "rg"),
+	directory: deliveredDirectory("rg"),
 };
 
 const NO_NODE: ToolDelivery = {
 	...NO_TMUX,
 	tool: "node",
-	directory: toolInstallDirectory(".devhub-server", "node"),
+	directory: deliveredDirectory("node"),
 };
 
 /**
@@ -66,7 +80,7 @@ const NO_SSH = {
 const NO_DEVHUB: ToolDelivery = {
 	...NO_TMUX,
 	tool: "devhub",
-	directory: toolInstallDirectory(".devhub-server", "devhub"),
+	directory: deliveredDirectory("devhub"),
 };
 
 /**
@@ -76,8 +90,7 @@ const NO_DEVHUB: ToolDelivery = {
  */
 let userDataDirectory: string;
 
-beforeAll(async () => {
-	userDataDirectory = makeSocketDir("profile");
+function setProfile(): void {
 	setRuntimeProfile({
 		userDataDirectory,
 		home: homedir(),
@@ -88,6 +101,11 @@ beforeAll(async () => {
 		node: NO_NODE,
 		ssh: NO_SSH,
 	});
+}
+
+beforeAll(async () => {
+	userDataDirectory = makeSocketDir("profile");
+	setProfile();
 });
 afterAll(async () => {
 	forgetRuntimeProfile();
@@ -101,7 +119,7 @@ describe("runtimeFor", () => {
 		expect(one).toBe(two);
 		expect(one).toBe(localRuntime());
 		expect(one.id).toBe("local");
-		expect(one.where).toBe("");
+		expect(one.names).toEqual({});
 	});
 
 	it("gives every Workspace on one host the same runtime", () => {
@@ -120,7 +138,7 @@ describe("runtimeFor", () => {
 		expect(one).toBe(two);
 		expect(one).not.toBe(other);
 		expect(one.id).toBe("ssh:build-box");
-		expect(one.where).toBe(" on build-box");
+		expect(one.names).toEqual({ host: "build-box" });
 	});
 
 	it("gives a remote runtime the profile's ssh, and no other", async () => {
@@ -202,6 +220,62 @@ describe("runtimeFor", () => {
 	});
 });
 
+describe("a host's runtime let go of", () => {
+	const at = (host: string) =>
+		runtimeFor(workspaceLocation({ kind: "ssh", host, path: "/srv/a" }));
+	const said = (work: Promise<unknown>): Promise<string> =>
+		work.then(
+			() => "it was answered",
+			(failure: unknown) => failureText(failure),
+		);
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		forgetRuntimeProfile();
+		setProfile();
+	});
+
+	it("has the next one begin where it has ended", async () => {
+		const former = at("again-box");
+		let gone: () => void = () => undefined;
+		vi.spyOn(SshRuntime.prototype, "dispose").mockReturnValueOnce(
+			new Promise((resolve) => {
+				gone = resolve;
+			}),
+		);
+		const leaving = disposeRuntime(former.id);
+		const next = at("again-box");
+		expect(next).not.toBe(former);
+		// Asked at once, it looks at nothing yet: this build has no ssh, and
+		// that is the first thing it would say.
+		const seen: string[] = [];
+		const asked = said(next.home()).then((text) => seen.push(text));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(seen).toEqual([]);
+		gone();
+		await Promise.all([leaving, asked]);
+		expect(seen).toEqual([expect.stringContaining("has no ssh")]);
+	});
+
+	it("as DevHub quits is every one's, and one made later connects to nothing either", async () => {
+		const there = at("quit-box");
+		await letGoOfMachines();
+		for (const runtime of [there, at("later-box")])
+			expect(() =>
+				(runtime as SshRuntime).ptyPlan({
+					file: "/bin/cat",
+					args: [],
+					cwd: "/",
+					cols: 80,
+					rows: 24,
+					pixelWidth: 0,
+					pixelHeight: 0,
+					env: {},
+				}),
+			).toThrow("DevHub is quitting");
+	});
+});
+
 describe("toolchainFor", () => {
 	it("gives the machine's own runtime, with the identity map, when nothing is attached", async () => {
 		const local = workspaceLocation({ kind: "local", path: "/projects/api" });
@@ -236,8 +310,8 @@ describe("toolchainFor", () => {
 	});
 
 	it("spells a container's id with its Docker id and its machine", () => {
-		expect(containerToolchainId("ssh:build-box", "0123456789ab")).toBe(
-			"container:0123456789ab@ssh:build-box",
-		);
+		expect(
+			containerToolchainId(machineOfHost("build-box"), "0123456789ab"),
+		).toBe("container:0123456789ab@ssh:build-box");
 	});
 });

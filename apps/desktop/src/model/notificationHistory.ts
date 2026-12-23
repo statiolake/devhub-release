@@ -17,11 +17,7 @@
  * Pure, so the rules are tested without a window.
  */
 
-import type {
-  NoticeLevel,
-  NotificationHistoryRowWire,
-} from "../ipc/contract.js";
-import { closedAgo } from "./recentlyClosed.js";
+import type { Notice, NoticeButton } from "./notice.js";
 
 /**
  * What the history is called, everywhere it is named: the command line's command
@@ -58,32 +54,10 @@ export function historyPressed(
 /** The words of "clear all", the history's one control. */
 export const NOTIFICATION_HISTORY_CLEAR = "すべて消す";
 
-/** As much of an entry as a row is drawn from. */
-export interface NotificationHistoryEntry {
+/** One notice of the history: as it was drawn, its buttons gone once it closed. */
+export interface NotificationHistoryEntry extends Notice<NoticeButton> {
+  readonly id: number;
   readonly at: number;
-  readonly summary: string;
-  readonly detail?: string;
-  readonly level: NoticeLevel;
-  readonly actions: readonly string[];
+  /** Not seen yet when the history opened. */
   readonly unread: boolean;
-}
-
-/**
- * The rows the popover draws, newest first: each is what the notice was —
- * its level, its words, its buttons — and when.
- */
-export function notificationRows(
-  entries: readonly NotificationHistoryEntry[],
-  now: number,
-): NotificationHistoryRowWire[] {
-  return entries.map((entry) => ({
-    message: entry.summary,
-    ...(entry.detail === undefined || entry.detail === ""
-      ? {}
-      : { detail: entry.detail }),
-    level: entry.level,
-    when: closedAgo(now - entry.at),
-    actions: entry.actions,
-    unread: entry.unread,
-  }));
 }

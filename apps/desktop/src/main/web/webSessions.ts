@@ -4,37 +4,41 @@
  * A phone signs in by reading a QR code DevHub shows in its own window
  * (Settings → Phone): the code carries a one-time sign-in code, good for a
  * few minutes and once, kept only in memory. Redeeming it gives the phone a
- * session — a random secret in an HttpOnly cookie — good for a week.
+ * session, good for a week, of two random secrets, asked for together: one in
+ * an HttpOnly cookie, which no script reads but which a browser sends to every
+ * server at the address whatever its port, and one the page keeps itself,
+ * which only this page has (`web/pageSecret.ts`).
  *
  * Sessions outlive a restart: they are kept in the user-data directory, in
- * `web-sessions.json` (mode 0600), each by the SHA-256 of its secret, never
- * the secret itself, so the file does not sign anyone in. Nothing extends a
+ * `web-sessions.json` (mode 0600), each by the SHA-256 of its secrets, never
+ * the secrets themselves, so the file does not sign anyone in; a sign-out is on
+ * disk before it is answered, so it is not undone by a crash. Nothing extends a
  * session: within its last day the page says so, and the person reads a new
  * code from DevHub's window. No request to the page can make a code; that
  * is the point of showing it on the machine.
  */
 
+import { Listeners } from "../../model/listeners.js";
+import type { FileSaid } from "../storage/fileSaid.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import {
-	chmodSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+	goneOnWithout,
+	JsonShapeRefused,
+	readJsonFile,
+	recordForm,
+} from "../storage/jsonFile.js";
+import { CODE_MS, SESSION_MS } from "../../ipc/web.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
+import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
-/** How long a session lasts. */
-export const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 /** Within this much of its end, the page asks for a new sign-in. */
 export const RENEW_WARNING_MS = 24 * 60 * 60 * 1000;
-/** How long a code shown in the window may be read. */
-export const CODE_MS = 5 * 60 * 1000;
 /** At most this many sessions; the oldest goes first beyond it. */
 const MAX_SESSIONS = 20;
 
 export function webSessionsPath(userDataPath: string): string {
-	return join(userDataPath, "web-sessions.json");
+	return join(userDataPath, USER_DATA_FILES.webSessions);
 }
 
 export interface WebSession {
@@ -43,10 +47,21 @@ export interface WebSession {
 	readonly expiresAt: number;
 }
 
-interface StoredSession extends WebSession {
-	/** SHA-256 of the secret, hex. */
+interface StoredWebSession extends WebSession {
+	/** SHA-256 of the cookie's secret, hex. */
 	readonly hash: string;
+	/** SHA-256 of the page's, hex. */
+	readonly pageHash: string;
 }
+
+/** What a phone shows that it is signed in: both, or it is not. */
+export interface PhoneSecrets {
+	readonly cookie: string;
+	readonly page: string;
+}
+
+const isHash = (value: unknown): boolean =>
+	typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
 function hashOf(secret: string): string {
 	return createHash("sha256").update(secret).digest("hex");
@@ -58,26 +73,47 @@ function sameHash(a: string, b: string): boolean {
 	return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function isStored(value: unknown): value is StoredSession {
+function isStored(value: unknown): value is StoredWebSession {
 	if (typeof value !== "object" || value === null) return false;
 	const each = value as Record<string, unknown>;
 	return (
 		typeof each["id"] === "string" &&
-		typeof each["hash"] === "string" &&
-		/^[0-9a-f]{64}$/.test(each["hash"]) &&
+		isHash(each["hash"]) &&
+		isHash(each["pageHash"]) &&
 		typeof each["createdAt"] === "number" &&
 		typeof each["expiresAt"] === "number"
 	);
 }
 
+const SESSIONS = recordForm(2, "sessions");
+/**
+ * Its sessions have no secret the page keeps, so none of them is a sign-in:
+ * each phone signs in once more, and its own page says so. The file is
+ * DevHub's all the same, and the next sign-in writes it anew.
+ */
+const WITHOUT_PAGE_SECRETS = 1;
+
+function decodeSessions(value: unknown): StoredWebSession[] {
+	if ((value as { version?: unknown } | null)?.version === WITHOUT_PAGE_SECRETS)
+		return [];
+	const rows = SESSIONS.body(value);
+	if (!Array.isArray(rows))
+		throw new JsonShapeRefused("it has no list of sessions");
+	return rows.filter(isStored);
+}
+
 export class WebSessions {
 	readonly #path: string;
 	readonly #now: () => number;
-	#sessions: StoredSession[];
+	#sessions: StoredWebSession[];
+	/** Who is told that a phone was signed out (`onEnded`). */
+	readonly #endedListeners = new Listeners<() => void>();
+	/** Who is told that who is signed in changed (`onChanged`). */
+	readonly #changedListeners = new Listeners<() => void>();
 	/** Codes shown and not yet read: hash → when it stops being good. */
 	readonly #codes = new Map<string, number>();
 	/** Why the file could not be read at start, for the window to say. */
-	readonly problem: string | undefined;
+	readonly problem: FileSaid | undefined;
 
 	constructor(path: string, now: () => number = Date.now) {
 		this.#path = path;
@@ -88,44 +124,35 @@ export class WebSessions {
 	}
 
 	static #load(path: string): {
-		sessions: StoredSession[];
-		problem?: string;
+		sessions: StoredWebSession[];
+		problem?: FileSaid;
 	} {
-		let text: string;
 		try {
-			text = readFileSync(path, "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				return { sessions: [] };
-			}
+			const { value, refused } = readJsonFile(
+				path,
+				decodeSessions,
+				"すべてのスマートフォンをサインアウトしました",
+			);
 			return {
-				sessions: [],
-				problem: `サインイン情報を読めませんでした: ${(error as Error).message}`,
+				sessions: value ?? [],
+				...(refused === undefined ? {} : { problem: refused }),
 			};
-		}
-		try {
-			const parsed = JSON.parse(text) as { sessions?: unknown };
-			const rows = Array.isArray(parsed.sessions) ? parsed.sessions : [];
-			return { sessions: rows.filter(isStored) };
-		} catch {
+		} catch (error) {
+			// The page for a phone is not what DevHub's start hangs on: it runs
+			// with nobody signed in, and says so.
 			return {
 				sessions: [],
-				problem:
-					"サインイン情報のファイルが壊れていたため、すべてサインアウトしました。",
+				problem: goneOnWithout(
+					path,
+					error,
+					"どのスマートフォンもサインインしていない状態で始めました",
+				),
 			};
 		}
 	}
 
 	#save(): void {
-		mkdirSync(dirname(this.#path), { recursive: true, mode: 0o700 });
-		const temporary = `${this.#path}.${process.pid}.tmp`;
-		writeFileSync(
-			temporary,
-			`${JSON.stringify({ version: 1, sessions: this.#sessions }, null, "\t")}\n`,
-			{ mode: 0o600 },
-		);
-		chmodSync(temporary, 0o600);
-		renameSync(temporary, this.#path);
+		writeFileAtomic(this.#path, SESSIONS.text(this.#sessions));
 	}
 
 	#prune(): boolean {
@@ -148,12 +175,15 @@ export class WebSessions {
 	}
 
 	/**
-	 * A code read from the window, for a session: the secret to keep in the
-	 * cookie, and when it ends. Unknown, used or stale: undefined.
+	 * A code read from the window, for a session: the secrets to keep in the
+	 * cookie and in the page, and when it ends. Unknown, used or stale:
+	 * undefined.
 	 */
 	redeem(
 		code: string,
-	): { readonly secret: string; readonly session: WebSession } | undefined {
+	):
+		| { readonly secrets: PhoneSecrets; readonly session: WebSession }
+		| undefined {
 		this.#prune();
 		const hash = hashOf(code);
 		let found: string | undefined;
@@ -162,42 +192,78 @@ export class WebSessions {
 		}
 		if (found === undefined) return undefined;
 		this.#codes.delete(found);
-		const secret = randomBytes(32).toString("base64url");
+		const secrets: PhoneSecrets = {
+			cookie: randomBytes(32).toString("base64url"),
+			page: randomBytes(32).toString("base64url"),
+		};
 		const now = this.#now();
-		const stored: StoredSession = {
+		const stored: StoredWebSession = {
 			id: randomBytes(6).toString("hex"),
-			hash: hashOf(secret),
+			hash: hashOf(secrets.cookie),
+			pageHash: hashOf(secrets.page),
 			createdAt: now,
 			expiresAt: now + SESSION_MS,
 		};
 		this.#sessions = [...this.#sessions, stored].slice(-MAX_SESSIONS);
+		this.#changedListeners.tell();
 		this.#save();
-		return { secret, session: publicOf(stored) };
+		return { secrets, session: publicOf(stored) };
 	}
 
-	/** The session a cookie's secret is, while it lasts. */
-	check(secret: string): WebSession | undefined {
+	/**
+	 * Told as soon as a sign-in was ended, one phone's or every one's: what
+	 * is open with it is to be let go (`stands` says which). Gives what stops
+	 * the telling.
+	 */
+	onEnded(listener: () => void): () => void {
+		return this.#endedListeners.add(listener);
+	}
+
+	/** Told as a phone signs in or out, not as a sign-in runs out. */
+	onChanged(listener: () => void): () => void {
+		return this.#changedListeners.add(listener);
+	}
+
+	/** The sign-ins left are kept, and whoever holds something of one ended lets go. */
+	#ended(): void {
+		// Told first: a file that cannot be written keeps no page open.
+		this.#endedListeners.tell();
+		this.#changedListeners.tell();
+		this.#save();
+	}
+
+	/** The session that both of `secrets` are of, while it lasts. */
+	check(secrets: PhoneSecrets): WebSession | undefined {
 		if (this.#prune()) this.#trySave();
-		const hash = hashOf(secret);
-		const found = this.#sessions.find((each) => sameHash(each.hash, hash));
+		const hash = hashOf(secrets.cookie);
+		const pageHash = hashOf(secrets.page);
+		const found = this.#sessions.find((each) => {
+			// Both are always compared: how long it takes says nothing of either.
+			const cookies = sameHash(each.hash, hash);
+			const pages = sameHash(each.pageHash, pageHash);
+			return cookies && pages;
+		});
 		return found === undefined ? undefined : publicOf(found);
 	}
 
-	/** Sign out the phone with this secret. */
-	end(secret: string): void {
-		const hash = hashOf(secret);
+	/** Whether the session `id`, checked before, still lasts. */
+	stands(id: string): boolean {
+		if (this.#prune()) this.#trySave();
+		return this.#sessions.some((each) => each.id === id);
+	}
+
+	/** Sign out the phone of the session `id`. */
+	end(id: string): void {
 		const before = this.#sessions.length;
-		this.#sessions = this.#sessions.filter(
-			(each) => !sameHash(each.hash, hash),
-		);
-		if (this.#sessions.length !== before) this.#save();
+		this.#sessions = this.#sessions.filter((each) => each.id !== id);
+		if (this.#sessions.length !== before) this.#ended();
 	}
 
 	/** Sign out every phone, and forget the codes shown. */
 	endAll(): void {
 		this.#sessions = [];
 		this.#codes.clear();
-		this.#save();
+		this.#ended();
 	}
 
 	list(): readonly WebSession[] {
@@ -214,7 +280,7 @@ export class WebSessions {
 	}
 }
 
-function publicOf(stored: StoredSession): WebSession {
+function publicOf(stored: StoredWebSession): WebSession {
 	return {
 		id: stored.id,
 		createdAt: stored.createdAt,

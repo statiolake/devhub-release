@@ -2,50 +2,22 @@
  * The conversation of a GUI Agent, normalized: one shape for Claude and Codex.
  *
  * A protocol adapter turns what its CLI prints into `ConversationEvent`s, and
- * `applyEvent` folds them into a `Transcript`. That fold is the only one.
- * main holds the true Transcript and folds every event into it; the page takes
- * a snapshot and folds the events that follow into its copy — with this same
- * function, because a second reducer on the page would be a second path that
- * says the same thing, and one of the two would drift.
+ * one fold (`transcriptFold.ts`) makes them a `Transcript`. These are the
+ * shapes; what is read off one is `conversationReadings.ts`.
  *
  * Nothing here does I/O, and nothing here knows which CLI is on the other end.
  * The page draws what is here without asking which adapter produced it.
- *
- * # What the fold refuses
- *
- * An event is the adapter's claim about the conversation. An event that cannot
- * be true of the Transcript it lands on — a delta for an entry that does not
- * exist, an entry that changes its kind, a request about a tool call nobody
- * made — means the adapter's bookkeeping has broken, and the fold throws
- * `TranscriptInvariantError` rather than drawing something plausible. The
- * adapter's caller turns that into a broken conversation at its one root.
- *
- * What the *CLI* says that DevHub does not understand is a different thing
- * and is not refused here: the adapter reports it as a `notice` entry (an
- * unknown event) or as `state: broken` (a known event of the wrong shape).
- * Both arrive as ordinary events, and the fold records them like any other.
- *
- * # What the fold does not infer
- *
- * Every event says one thing and the fold records exactly that thing. A
- * `turn-end` entry does not end the turn in `state`; a finished tool does not
- * close the request about it. The adapter sends each fact it knows, so there
- * is one place each fact comes from.
  */
 
-import type { AgentStatus } from "./domain.js";
+import type { SessionId } from "./ids.js";
+import type { Brand } from "./brand.js";
+import type { JsonValue } from "./jsonValue.js";
+import type { Usage } from "./usage.js";
 import type { FormField } from "./elicitationForm.js";
-import type { AgentGoal, GoalControls } from "./goal.js";
-import { NOTICE_WORDS } from "./noticeWords.js";
-import {
-  SendLedger,
-  type SendAccount,
-  type WholeRead,
-  wholeReadOf,
-} from "./sendLedger.js";
-
-declare const brand: unique symbol;
-type Brand<T, B extends string> = T & { readonly [brand]: B };
+import type { GoalControls, AgentGoal } from "./goal.js";
+import type { AsideControls, Aside, AsideOutcome } from "./aside.js";
+import type { ShownLoop } from "./agentLoop.js";
+import { MESSAGE_PICTURES } from "./pictures.js";
 
 export type EntryId = Brand<string, "EntryId">;
 export type RequestId = Brand<string, "RequestId">;
@@ -57,15 +29,6 @@ export function entryId(raw: string): EntryId {
 export function requestId(raw: string): RequestId {
   return raw as RequestId;
 }
-
-/** JSON as it came off the wire, kept for display (tool input, raw events). */
-export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly JsonValue[]
-  | { readonly [key: string]: JsonValue };
 
 /**
  * An image in the conversation: one the person attached to a message, or one
@@ -89,37 +52,44 @@ export type ImageSource =
   | { readonly kind: "url"; readonly url: string }
   | { readonly kind: "file"; readonly path: string };
 
-/** The kinds of image a person can send: the ones both CLIs' models take. */
-export const SENDABLE_IMAGE_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-] as const;
+/**
+ * An image on its way to an Agent: its own bytes, never a place they are at.
+ * The page's machine is not the Agent's, so nothing else would reach it.
+ */
+export interface SentImage extends ImageRef {
+  readonly source: Extract<ImageSource, { kind: "data" }>;
+}
+
+export const isSentImage = (image: ImageRef): image is SentImage =>
+  image.source.kind === "data";
 
 /**
  * Images a page says the person attached, checked: each its own bytes, of a
- * kind a model takes. Anything else is refused, with what was wrong.
+ * kind a model takes. Anything else is refused, with what was wrong. The one
+ * check: past it an image is a `SentImage`, which every CLI is written as.
  */
-export function attachedImages(value: unknown): readonly ImageRef[] {
+export function attachedImages(value: unknown): readonly SentImage[] {
   if (!Array.isArray(value)) throw new Error("attached images are not a list");
   return value.map((each: unknown, index) => {
     const image = each as Partial<ImageRef> | null;
-    const source = image?.source as Partial<ImageSource> | undefined;
+    const source = image?.source as
+      | { readonly kind?: unknown; readonly base64?: unknown }
+      | undefined;
     if (
       typeof image?.mediaType !== "string" ||
-      !(SENDABLE_IMAGE_TYPES as readonly string[]).includes(image.mediaType) ||
+      !MESSAGE_PICTURES.some((kind) => kind.mediaType === image.mediaType) ||
       typeof image.label !== "string" ||
       source?.kind !== "data" ||
-      typeof (source as { base64?: unknown }).base64 !== "string"
+      typeof source.base64 !== "string" ||
+      source.base64 === ""
     ) {
       throw new Error(
-        `attached image ${index} is not a PNG, JPEG, GIF or WebP image's own bytes`,
+        `attached image ${index} is not the own bytes of an image a CLI takes (${MESSAGE_PICTURES.map(({ name }) => name).join(", ")})`,
       );
     }
     return {
       mediaType: image.mediaType,
-      source: { kind: "data", base64: (source as { base64: string }).base64 },
+      source: { kind: "data", base64: source.base64 },
       label: image.label,
     };
   });
@@ -136,7 +106,7 @@ export type TranscriptEntry =
   | TurnEndEntry;
 
 /**
- * Who had DevHub queue a message for an Agent (`AgentInjectionQueue`):
+ * Who had DevHub queue a message for an Agent (`main/agent/conversation/heldRecord.ts`):
  * a template (`injection`, the configured agent actions), a `devhub --tell`
  * command (`command`: `agent send`, a start's `--prompt`), the Review tab's
  * send before it was the Review extension's (`review`: no sender writes it
@@ -152,7 +122,8 @@ export type TranscriptEntry =
  * `docs/group-chat.md`); and the person's own words that DevHub's loop
  * carries to an agent to act on — an answer, an instruction, a request
  * (`person-words`, `personDeliveries`) — written apart from its events so
- * that the pane says whose words they are (`EntryView.tsx`).
+ * that the pane says whose words they are (`UserView.tsx`); and DevHub's
+ * goal keeper sending an Agent back to work (`goal`, `goalKeeper.ts`).
  */
 export const INJECTED_ORIGINS = [
   "injection",
@@ -165,6 +136,8 @@ export const INJECTED_ORIGINS = [
   "browser-comments",
   "group",
   "person-words",
+  "goal",
+  "loop",
 ] as const;
 export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
 
@@ -192,7 +165,29 @@ export function isSentOrigin(value: unknown): value is SentOrigin {
   return (SENT_ORIGINS as readonly unknown[]).includes(value);
 }
 
+/**
+ * Whom a line of DevHub's says it was written for. A journal outlives the
+ * names: words for one there is no more are the person's, as nothing else is
+ * known of them.
+ */
+export function sentOrigin(word: unknown): SentOrigin {
+  return isSentOrigin(word) ? word : "person";
+}
+
 export type UserOrigin = SentOrigin | "other";
+
+/**
+ * Whose a user message is. `sent`: whom DevHub wrote it for, where the message
+ * says so. Any other is the person's where it is of a session's past read back
+ * (`past`), typed at the CLI's own terminal, and nobody's else: DevHub alone
+ * writes to a CLI it follows.
+ */
+export function userOrigin(
+  sent: SentOrigin | undefined,
+  past: boolean,
+): UserOrigin {
+  return sent ?? (past ? "person" : "other");
+}
 
 export interface UserEntry {
   readonly kind: "user";
@@ -317,6 +312,18 @@ export const TOOL_STATUSES = [
 ] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 
+/** The one thing a tool's call acts on, exactly, as its adapter reads it from the call's input. */
+export interface CallTarget {
+  readonly text: string;
+  /**
+   * `path`: a file or folder, said from the Agent's folder. `document`:
+   * Markdown written for the person (a plan put before them), drawn as that.
+   */
+  readonly as: "text" | "command" | "path" | "document";
+  /** The call asks for its command to run in the background. */
+  readonly background?: true;
+}
+
 export interface ToolEntry {
   readonly kind: "tool";
   readonly id: EntryId;
@@ -324,7 +331,9 @@ export interface ToolEntry {
   readonly tool: string;
   /** The Agent's own words for the call: `Bash: npm test`, `Edit: src/x.ts`. */
   readonly title: string;
+  /** As the CLI has it, to be shown whole; what DevHub reads of it is `target` and the fields below. */
   readonly input: JsonValue;
+  readonly target?: CallTarget | undefined;
   readonly status: ToolStatus;
   readonly output: ToolOutput | undefined;
   /** Set on a call that starts a subagent; that subagent's entries name this one as their parent. */
@@ -357,8 +366,9 @@ export interface ToolEntry {
    */
   readonly asked: readonly AskedQuestion[] | undefined;
   /**
-   * The call was refused by the CLI's own permission check (a rule, auto
-   * mode's classifier), not by the person: who refused it and why.
+   * Why the call was refused: by the CLI's own permission check (a rule,
+   * auto mode's classifier), who refused it and why; by the person, the
+   * words they gave with it, when they gave any.
    */
   readonly denial: Denial | undefined;
   /**
@@ -368,13 +378,35 @@ export interface ToolEntry {
   readonly workflow?: WorkflowRun | undefined;
 }
 
+/** A call's entry: what every call has, and what more there is to say of this one. */
+export function toolEntry(
+  call: Pick<
+    ToolEntry,
+    "id" | "parent" | "tool" | "title" | "input" | "status"
+  > &
+    Partial<Omit<ToolEntry, "kind">>,
+): ToolEntry {
+  return {
+    kind: "tool",
+    output: undefined,
+    spawns: undefined,
+    background: undefined,
+    outsideSandbox: false,
+    plan: undefined,
+    change: undefined,
+    asked: undefined,
+    denial: undefined,
+    ...call,
+  };
+}
+
 /** A multi-agent workflow a call started, as its CLI reports it. */
 export interface WorkflowRun {
   /** The script's own name (`meta.name`). */
   readonly name: string | undefined;
   /** What it is for, in its own words. */
   readonly description: string | undefined;
-  readonly state: "running" | "completed" | "failed" | "stopped";
+  readonly state: StartedWorkState;
   /** In the script's order; an agent's `phase` is one of their indexes. */
   readonly phases: readonly WorkflowPhase[];
   readonly agents: readonly WorkflowAgent[];
@@ -396,8 +428,17 @@ export interface WorkflowAgent {
   readonly index: number;
   readonly label: string;
   readonly phase: number | undefined;
-  /** `queued`: waiting for a slot; `skipped`: the script passed it over. */
-  readonly state: "queued" | "running" | "done" | "failed" | "skipped";
+  /**
+   * `queued`: waiting for a slot; `skipped`: the script passed it over;
+   * `unknown`: it was queued or running when the CLI that ran it ended.
+   */
+  readonly state:
+    | "queued"
+    | "running"
+    | "done"
+    | "failed"
+    | "skipped"
+    | "unknown";
   readonly agentId: string | undefined;
   readonly model: string | undefined;
   readonly tokens: number | undefined;
@@ -413,6 +454,21 @@ export interface WorkflowAgent {
   readonly result: string | undefined;
   readonly error: string | undefined;
 }
+
+/**
+ * How a workflow's agent stands, in a word: not a `WorkState`, since a script
+ * queues its agents and passes them over.
+ */
+export const WORKFLOW_AGENT_WORDS: Readonly<
+  Record<WorkflowAgent["state"], string>
+> = {
+  queued: "待機中",
+  running: "実行中",
+  done: "完了",
+  failed: "失敗",
+  skipped: "スキップ",
+  unknown: "不明",
+};
 
 export interface Denial {
   /** In a line: `Denied by auto mode: Modify Shared Resources`. */
@@ -431,13 +487,27 @@ export interface Denial {
  */
 export type WorkState = ToolStatus | "idle" | "unknown";
 
-const STARTED_WORK: Readonly<Record<SubagentInfo["state"], WorkState>> = {
-  running: "running",
-  idle: "idle",
-  completed: "succeeded",
-  failed: "failed",
-  unknown: "unknown",
+/** How a call's work is going, in a word. */
+export const WORK_STATE_WORDS: Readonly<Record<WorkState, string>> = {
+  running: "処理中",
+  succeeded: "完了",
+  failed: "失敗",
+  denied: "拒否",
+  interrupted: "中断",
+  idle: "待機",
+  unknown: "不明",
 };
+
+/**
+ * How work a call started goes, apart from the call: a subagent, a workflow,
+ * a command in the background. `interrupted`: it was stopped, by the person,
+ * its Agent or its CLI, which is no failure of its own. `idle`: alive and
+ * waiting to be told something (a Claude teammate between tasks). `unknown`:
+ * nothing says how it stands, which is what one whose CLI has ended is unless
+ * its end was recorded. An adapter reads its CLI's word for it once, into
+ * this.
+ */
+export type StartedWorkState = Exclude<WorkState, "denied">;
 
 export function workState(entry: ToolEntry): WorkState {
   const started = entry.background?.state ?? entry.spawns?.state;
@@ -448,11 +518,11 @@ export function workState(entry: ToolEntry): WorkState {
     (entry.status !== "running" && entry.status !== "succeeded")
   )
     return entry.status;
-  return STARTED_WORK[started];
+  return started;
 }
 
 export interface BackgroundTask {
-  readonly state: SubagentInfo["state"];
+  readonly state: StartedWorkState;
   /** The CLI's one line about how it ended, once it has. */
   readonly summary: string | undefined;
 }
@@ -462,14 +532,26 @@ export interface BackgroundTask {
  * command run in the background, a subagent started in the background, a
  * teammate at work, a watcher. It stays in `Transcript.backgroundTasks` while
  * it works and leaves when it ends (or, for a subagent that can be told
- * something again, when it goes idle).
+ * something again, when it goes idle) — with no turn running, once the Agent
+ * has been told of the end too: a CLI that starts a turn on the result has
+ * more to do until then.
+ *
+ * How the work of a call goes is on its entry (`workState`) and not said
+ * here. An adapter makes the list anew after each line. Where the CLI tells
+ * of no list, a place in it is read off the entry (a Codex subagent, a Claude
+ * teammate). Claude Code tells of its own list apart from each task's news,
+ * and the two can disagree for a while: what it lists is here as it says it,
+ * but for one whose entry is `idle`. No entry has the rest: a task no call
+ * started, the CLI's name for it, whether it can be stopped, and an end the
+ * Agent has not been told of.
  */
 export interface RunningTask {
   /** The CLI's own name for the task; unique among those running. */
   readonly id: string;
   /**
-   * What kind of task it is, in a word: `shell`, `subagent`, or the CLI's own
-   * name for a kind DevHub has no word for.
+   * What kind of task it is: `shell`, `subagent`, `teammate`, `workflow`, or
+   * the CLI's own name for a kind DevHub has none for. The person is told in
+   * a word of theirs (`taskKind`, `BackgroundTasks.tsx`).
    */
   readonly kind: string;
   /** The CLI's words for it: the command's description, the subagent's errand. */
@@ -482,6 +564,12 @@ export interface RunningTask {
    * known, or when the CLI wrote none.
    */
   readonly startedAt: number | undefined;
+  /**
+   * It is known to have ended, and the Agent not to have been told of it
+   * yet: nothing of it runs any more. Absent: it works, as far as the CLI
+   * says.
+   */
+  readonly ended?: true;
   /**
    * Whether DevHub can ask the CLI to stop it (the `stop-task` command), or,
    * when it cannot, why not, in words for the person.
@@ -555,12 +643,8 @@ export interface TurnEndEntry {
   readonly detail: string | undefined;
   readonly usage: Usage | undefined;
   readonly durationMs: number | undefined;
-  /**
-   * The turn ended because a usage or rate limit of the CLI's plan stopped
-   * it, by the CLI's own documented signals (the adapter says which). Set
-   * only on a turn that did not complete.
-   */
-  readonly limit: LimitStop | undefined;
+  /** What stopped the turn, where it is more than its `outcome`: the adapter's to say. */
+  readonly stopped: TurnStopped | undefined;
   /**
    * The messages DevHub wrote that this turn answered (`UserEntry.send`),
    * oldest first: those it took in. Empty for a turn the CLI started by
@@ -570,33 +654,19 @@ export interface TurnEndEntry {
   readonly answers: readonly string[];
 }
 
-/** What stopped a turn at a usage limit. */
-export interface LimitStop {
+/** Why a turn stopped, for one that something is done about by its cause. */
+export type TurnStopped =
   /**
-   * When the window that stopped it resets, in epoch ms, as the CLI reported
-   * it; undefined while it has not said. An adapter fills it in on the same
-   * entry when the CLI says it after the turn ended.
+   * A usage or rate limit of the CLI's plan, never an API key's own. `resetsAt`: when it resets, in
+   * epoch ms, where the CLI said so of this stop itself, with it or after the
+   * turn ended (on the same entry then). Undefined: the CLI's windows say it
+   * (`limitReset`).
    */
-  readonly resetsAt: number | undefined;
-}
-
-/**
- * The reset of the window a usage limit stopped the CLI at, from the windows
- * it reports: one that is used up (100%). With more than one, the latest
- * reset, since the CLI cannot go on before every one of them has reset.
- */
-export function usedUpReset(
-  windows: readonly RateLimit[] | undefined,
-): number | undefined {
-  let latest: number | undefined;
-  for (const window of windows ?? []) {
-    if ((window.usedPercent ?? 0) < 100 || window.resetsAt === undefined)
-      continue;
-    if (latest === undefined || window.resetsAt > latest)
-      latest = window.resetsAt;
-  }
-  return latest;
-}
+  | { readonly kind: "limit"; readonly resetsAt: number | undefined }
+  /** The API account has no credit left. */
+  | { readonly kind: "credit" }
+  /** Its program was gone in the middle of it: nobody goes on with it by itself. */
+  | { readonly kind: "cut" };
 
 export type TurnOutcome = "completed" | "interrupted" | "failed";
 
@@ -655,12 +725,7 @@ export interface SubagentInfo {
   readonly label: string;
   readonly prompt: string;
   readonly model: string | undefined;
-  /**
-   * `idle`: alive and waiting to be told something (a Claude teammate
-   * between tasks). `unknown`: nothing says how it stands, which is what a
-   * subagent whose CLI has ended is unless its end was recorded.
-   */
-  readonly state: "running" | "idle" | "completed" | "failed" | "unknown";
+  readonly state: StartedWorkState;
   /**
    * Whether the person can say something to this subagent directly. The
    * adapter says, from what its CLI offers: a message then goes to the
@@ -678,21 +743,46 @@ export interface PendingRequest {
   readonly choices: readonly RequestChoice[];
 }
 
+/**
+ * What an adapter can say of a permission besides what it acts on: the
+ * person decides on the sentence, the exact act, and what else changes what
+ * allowing it means.
+ */
+interface RequestWords {
+  /** What the act is for, a sentence: the Agent's own, or what the tool does. */
+  readonly heading?: string;
+  readonly notes?: readonly RequestNote[];
+  /** Why it is asked rather than allowed. */
+  readonly reason: string | undefined;
+}
+
+export interface RequestNote {
+  readonly text: string;
+  /** A file or folder said after `text`, from the Agent's folder where that is known. */
+  readonly path?: string;
+  /** It makes the act riskier than it looks. */
+  readonly warning?: boolean;
+}
+
 export type RequestSubject =
-  | {
+  | ({
       readonly kind: "tool";
       readonly tool: string;
       readonly title: string;
       readonly input: JsonValue;
-      readonly reason: string | undefined;
-    }
-  | {
+      /** Absent: the adapter knows no more of the call than its input, which is shown whole. */
+      readonly target?: CallTarget;
+    } & RequestWords)
+  | ({
       readonly kind: "command";
       readonly command: string;
-      readonly cwd: string;
-      readonly reason: string | undefined;
-    }
-  | { readonly kind: "file-change"; readonly files: readonly FileDiff[] }
+      /** Undefined: the CLI does not say, and it is the Agent's own. */
+      readonly cwd: string | undefined;
+    } & RequestWords)
+  | ({
+      readonly kind: "file-change";
+      readonly files: readonly FileDiff[];
+    } & RequestWords)
   | { readonly kind: "question"; readonly questions: readonly Question[] }
   /**
    * An MCP server asking the person something through the Agent. It is
@@ -762,12 +852,12 @@ export type RequestAnswer =
 
 export interface SessionFacts {
   readonly agentVersion: string | undefined;
-  /** Claude's session_id / Codex's threadId: what "continue in terminal" resumes. */
-  readonly sessionId: string | undefined;
+  /** Claude's session_id / Codex's threadId: what the CLI's own resume takes. */
+  readonly sessionId: SessionId | undefined;
   readonly cwd: string | undefined;
-  readonly model: Setting;
-  readonly effort: Setting;
-  readonly mode: Setting;
+  readonly model: AgentSetting;
+  readonly effort: AgentSetting;
+  readonly mode: AgentSetting;
   /** The Agent's own slash commands. */
   readonly commands: readonly SlashCommand[];
   /**
@@ -778,13 +868,80 @@ export interface SessionFacts {
   readonly canRewind: boolean;
   /**
    * What the Agent's goal can be asked to do beyond being set and cleared
-   * (`model/goal.ts`); undefined for a CLI that has no goal. The adapter
-   * says, from what the CLI told it.
+   * (`model/goal.ts`); undefined for a CLI that has no goal and none DevHub
+   * keeps. The adapter says, from what the CLI told it.
    */
   readonly goals: GoalControls | undefined;
+  /**
+   * How a side question (`model/aside.ts`) is answered from this session;
+   * undefined for a CLI whose conversation cannot be forked, which answers
+   * none. The adapter says, from what the CLI told it.
+   */
+  readonly aside: AsideControls | undefined;
 }
 
-export interface Setting {
+/**
+ * The model and the effort a session shows, from the list of its CLI's. A
+ * model in use that the whole list does not name is a choice of its own,
+ * first in the list; it has no efforts DevHub could offer, and the effort
+ * says so, unless the adapter knows them another way (`efforts`).
+ */
+export function modelSettings(
+  program: string,
+  model: {
+    /** The model in use, as the CLI names it. */
+    readonly inUse: string | undefined;
+    /** The choice it is; undefined: none of `choices`. */
+    readonly choice: string | undefined;
+    /** What the CLI lists; undefined until it has listed them. */
+    readonly choices: AgentSetting["choices"] | undefined;
+  },
+  effort: {
+    readonly current: string | undefined;
+    /** What the model in use takes; undefined: not known. */
+    readonly choices: AgentSetting["choices"] | undefined;
+  },
+): Pick<SessionFacts, "model" | "effort"> {
+  const { inUse, choice, choices } = model;
+  const own = choices !== undefined && choice === undefined ? inUse : undefined;
+  return {
+    model: {
+      current: choice ?? inUse,
+      choices: [
+        ...(own === undefined ? [] : [{ id: own, label: own }]),
+        ...(choices ?? []),
+      ],
+    },
+    effort: {
+      current: effort.current,
+      choices: effort.choices ?? [],
+      ...(own === undefined || effort.choices !== undefined
+        ? {}
+        : {
+            unchangeable: `${program} のモデル一覧に ${own} がないため、その推論の強さはここでは分かりません`,
+          }),
+    },
+  };
+}
+
+/** The three settings a session offers choices for, as `SessionFacts` names them. */
+export type SettingName = "model" | "effort" | "mode";
+
+/** What the running session is asked with: Stop, and each of its settings. */
+export type SessionControl = "stop" | SettingName;
+
+/** One thing asked of the running session that its CLI has not done yet (`Transcript.asked`). */
+export interface SessionAsk {
+  readonly control: SessionControl;
+  /**
+   * What the setting changes to, an id as its choices have it, once the turn
+   * running has ended: the CLI takes it up only then, which can be minutes,
+   * and the control says so. Absent when nothing is in its way.
+   */
+  readonly afterTurn?: string;
+}
+
+export interface AgentSetting {
   readonly current: string | undefined;
   /**
    * What can be chosen: `label` is how a choice reads, in the list and as the
@@ -822,7 +979,7 @@ export interface Setting {
  * do not name as it is. The one reading — the composer's pickers and an
  * Agent's pill say the same word. Undefined while the session has said none.
  */
-export function settingSaid(setting: Setting): string | undefined {
+export function agentSettingLabel(setting: AgentSetting): string | undefined {
   const current = setting.current;
   if (current === undefined) return undefined;
   return (
@@ -832,7 +989,7 @@ export function settingSaid(setting: Setting): string | undefined {
 
 /**
  * The model and the effort a session runs on, as its pickers say them
- * (`settingSaid`). A CLI or a model with no effort has none; one that has
+ * (`agentSettingLabel`). A CLI or a model with no effort has none; one that has
  * said neither yet has neither.
  */
 export interface SessionRuns {
@@ -841,8 +998,8 @@ export interface SessionRuns {
 }
 
 export function sessionRuns(session: SessionFacts): SessionRuns | undefined {
-  const model = settingSaid(session.model);
-  const effort = settingSaid(session.effort);
+  const model = agentSettingLabel(session.model);
+  const effort = agentSettingLabel(session.effort);
   if (model === undefined && effort === undefined) return undefined;
   return {
     ...(model === undefined ? {} : { model }),
@@ -862,14 +1019,22 @@ export interface SlashCommand {
   readonly description: string;
   readonly argumentHint: string | undefined;
   /**
+   * The CLI's own, which acts only as the message's first word (`/compact`):
+   * inside a sentence its name is a word like any other, where a skill's or a
+   * custom command's tells the Agent to use it.
+   */
+  readonly firstOnly?: true;
+  /**
    * `message`: sent as the text of a user message. `resume`: DevHub's picker
    * of the Workspace's earlier sessions, one of which this Agent then goes on
    * with (`/resume`). `restart`: DevHub's Restart session, which stops the
    * Agent's CLI and starts it again on the same session (`/restart`).
    * `mcp`: DevHub's MCP panel, the Agent's MCP servers and what can be done
    * about each (`/mcp`). `goal`: the Agent's goal (`/goal <objective>`,
-   * `/goal clear`, …), read by `model/goal.ts` and asked of the CLI at once
-   * as a goal request, never held as a message. Otherwise the header picker for that setting, which
+   * `/goal clear`, …), read by `model/goal.ts` and asked for at once
+   * as a goal request, never held as a message. `aside`: a question on the
+   * side (`/btw <question>`, `model/aside.ts`). `loop`: the Agent's loop
+   * (`/loop 10m <instruction>`, `model/agentLoop.ts`). Otherwise the header picker for that setting, which
    * DevHub opens instead of sending (`/model`).
    */
   readonly route:
@@ -878,9 +1043,28 @@ export interface SlashCommand {
     | "restart"
     | "mcp"
     | "goal"
+    | "aside"
+    | "loop"
     | "model"
     | "effort"
     | "mode";
+}
+
+/** Whether a command's name may stand inside a message, and so is offered and marked there; DevHub's own are read only as its first word. */
+export function mayStandInside(command: SlashCommand): boolean {
+  return command.route === "message" && command.firstOnly !== true;
+}
+
+/** Whether a command of `route` takes words after its name: chosen, it is completed into the field. */
+export function routeTakesWords(
+  route: SlashCommand["route"],
+): route is "message" | "goal" | "aside" | "loop" {
+  return (
+    route === "message" ||
+    route === "goal" ||
+    route === "aside" ||
+    route === "loop"
+  );
 }
 
 /**
@@ -913,8 +1097,8 @@ export interface McpServer {
   /** Why it failed, when the CLI says. */
   readonly error: string | undefined;
   /**
-   * Where it is configured, in the CLI's words (`user`, `project`, `local`,
-   * `claudeai`, `plugin: …`); undefined when the CLI does not say.
+   * Where it is configured, in the person's words (「自分の設定」,
+   * 「このプロジェクト」, a plugin's name); undefined when the CLI does not say.
    */
   readonly source: string | undefined;
   /** The actions the adapter offers for it now, in the order they are drawn. */
@@ -973,200 +1157,11 @@ export interface McpSignIn {
     | {
         readonly kind: "unforwarded";
         readonly port: number;
-        readonly why: string;
+        readonly reason: string;
       }
     | undefined;
   /** Why it failed, when it did. */
   readonly failure: string | undefined;
-}
-
-/**
- * Tokens and money, as far as the CLI reports them. Every field is optional
- * because neither CLI reports all of them; an absent field is "not reported",
- * never zero.
- */
-export interface Usage {
-  readonly inputTokens: number | undefined;
-  readonly outputTokens: number | undefined;
-  readonly cachedInputTokens: number | undefined;
-  /** How much of the context window the conversation fills now. */
-  readonly contextTokens: number | undefined;
-  readonly contextWindow: number | undefined;
-  readonly costUsd: number | undefined;
-  /**
-   * Every rate-limit window the CLI has reported — Claude's five-hour,
-   * seven-day and per-model weeks, whichever the plan has, Codex's primary
-   * and secondary — one entry per window, each as last reported.
-   */
-  readonly rateLimits: readonly RateLimit[] | undefined;
-  /**
-   * The main conversation's prompt cache, as DevHub works it out from the
-   * cache token counts of each API response. Absent until the first response
-   * that reports them, and for a CLI that does not.
-   */
-  readonly promptCache?: PromptCache | undefined;
-}
-
-/**
- * A conversation's prompt cache: when it goes cold and how well it is used.
- *
- * Claude Code computes the same statistics for its status line
- * (`prompt_cache`, v2.1.251+), but a status line never runs in the `-p`
- * stream-json mode DevHub drives, so DevHub derives them itself from each
- * main-conversation response's `usage` — an estimate of the same thing,
- * computed the same way (see `main/agent/conversation/claude/promptCache.ts`).
- */
-export interface PromptCache {
-  /** How long the cached prefix lives after it was last read or written. */
-  readonly ttlSeconds: number;
-  /**
-   * Whether the TTL was read off the response (`cache_creation`'s
-   * `ephemeral_5m`/`ephemeral_1h` split) rather than assumed.
-   */
-  readonly ttlKnown: boolean;
-  /**
-   * When the cached prefix goes cold, in ms since the epoch; `undefined`
-   * when the last response reported no cache tokens at all.
-   */
-  readonly expiresAt: number | undefined;
-  /** Cache reads over all input tokens this session, 0..1. */
-  readonly hitRatio: number | undefined;
-  readonly requests: number;
-  /** Requests that re-processed a prefix the cache should still have held. */
-  readonly misses: number;
-  /** Tokens the next request writes again if the cache is cold by then. */
-  readonly recacheTokens: number | undefined;
-  /**
-   * When DevHub will compact the idle conversation before the cache goes
-   * cold (`[agents] auto_compact_before_cache_expiry`); absent when it will
-   * not. Main's, added to the reading, never the adapter's.
-   */
-  readonly autoCompactAt?: number | undefined;
-}
-
-/**
- * When the last response that wrote or read the cache came, in ms since the
- * epoch (the start of its TTL: `expiresAt` less `ttlSeconds`); undefined
- * while no response has, or the last one reported no cache tokens.
- */
-export function promptCacheWrittenAt(
-  cache: PromptCache | undefined,
-): number | undefined {
-  return cache?.expiresAt === undefined
-    ? undefined
-    : cache.expiresAt - cache.ttlSeconds * 1000;
-}
-
-/**
- * Whether a profile's CLI says what its responses did with the prompt cache
- * (`PromptCache`, read off each response's usage by the Claude adapter and
- * Claude's transcripts): Claude Code's does; Codex, Cursor, OpenCode and a
- * custom command say nothing of it, so no cache fact ever comes from them.
- */
-export function reportsPromptCache(kind: string | undefined): boolean {
-  return kind === "claude";
-}
-
-export interface RateLimit {
-  /**
-   * Which window, in words: `5-hour`, `7-day`, or the CLI's own name for it.
-   * A label and the window's identity, never read for its length.
-   */
-  readonly window: string;
-  /**
-   * How long the window is, in minutes, as the CLI says it where it is
-   * decoded (Codex's `windowDurationMins`, the documented length of Claude's
-   * `five_hour` and `seven_day`); `undefined` when the CLI does not say.
-   */
-  readonly durationMinutes: number | undefined;
-  /** 0–100. */
-  readonly usedPercent: number | undefined;
-  /** Epoch milliseconds. */
-  readonly resetsAt: number | undefined;
-}
-
-/**
- * What a CLI's account said of its plan's limits when DevHub asked it
- * (`main/shell/usageReaders.ts`): the windows it has, or that the sign-in has
- * none — an API key, Bedrock — which is an answer, not a failure.
- */
-export type UsageReading =
-  | {
-      readonly kind: "windows";
-      readonly windows: readonly RateLimit[];
-      /** The plan's extra usage this month, when the account said (Claude's `get_usage`). */
-      readonly extraUsage?: ExtraUsage;
-    }
-  | { readonly kind: "no_plan_limits" };
-
-/**
- * A Pro or Max plan's extra usage ("usage credits", `/usage-credits`), as
- * Claude's usage endpoint (`GET /api/oauth/usage`, through `get_usage`'s
- * `rate_limits.extra_usage`) says it: what Claude Code spends by itself,
- * with no API key, once the plan's 5-hour or weekly limit is hit, up to the
- * monthly spend limit the person set. Amounts are in minor units of
- * `currency` (cents for USD), as the endpoint sends them.
- */
-export interface ExtraUsage {
-  /** false while extra usage cannot cover sends: off, out of balance, or at the limit. */
-  readonly enabled: boolean;
-  /** The monthly spend limit; undefined: none set (unlimited) or not said. */
-  readonly monthlyLimit: number | undefined;
-  /** Spent this month. */
-  readonly used: number | undefined;
-  /** 0–100 (above 100 once over), as the endpoint says it. */
-  readonly utilization: number | undefined;
-  /** `USD`; undefined: not said (taken as USD). */
-  readonly currency: string | undefined;
-}
-
-/** What `extraUsageRemaining` reads: the model's or the wire's. */
-export interface ExtraUsageAmounts {
-  readonly enabled: boolean;
-  readonly monthlyLimit?: number | undefined;
-  readonly used?: number | undefined;
-}
-
-/** What is left under the monthly limit, in minor units; undefined: no limit, or not known. */
-export function extraUsageRemaining(
-  extra: ExtraUsageAmounts,
-): number | undefined {
-  if (extra.monthlyLimit === undefined || extra.used === undefined)
-    return undefined;
-  return Math.max(0, extra.monthlyLimit - extra.used);
-}
-
-/**
- * Whether Claude Code would go on, on extra usage, past the plan's limit:
- * it is enabled and, with a limit, some of it is left.
- */
-export function extraUsageRemains(
-  extra: ExtraUsageAmounts | undefined,
-): boolean {
-  if (extra === undefined || !extra.enabled) return false;
-  const remaining = extraUsageRemaining(extra);
-  return remaining === undefined || remaining > 0;
-}
-
-/** A window's name from its length: `5-hour`, `7-day`, `90-minute`. */
-export function rateLimitWindowName(minutes: number): string {
-  if (minutes % 1440 === 0) return `${String(minutes / 1440)}-day`;
-  if (minutes % 60 === 0) return `${String(minutes / 60)}-hour`;
-  return `${String(minutes)}-minute`;
-}
-
-/**
- * The windows known after a report: each window the report names replaces
- * the one of the same name, and a window it does not name stays as last seen
- * — a report that leaves a window out has not said it cleared.
- */
-export function withRateLimits(
-  known: readonly RateLimit[] | undefined,
-  reported: readonly RateLimit[],
-): readonly RateLimit[] {
-  const byName = new Map((known ?? []).map((one) => [one.window, one]));
-  for (const one of reported) byName.set(one.window, one);
-  return [...byName.values()];
 }
 
 export const CONVERSATION_FAILURE_CODES = [
@@ -1190,8 +1185,9 @@ export type ConversationState =
   /** Attaching to the host, handshaking, or replaying the journal. */
   | { readonly phase: "connecting" }
   /**
-   * `rewinding`: turns are being taken back (the person rewound the
-   * conversation). It takes no input until the CLI says it is done.
+   * `rewinding`: the CLI is being brought to its session's state (a rewind, a
+   * `/resume`, Restart Session, a wake from sleep), mostly by a start
+   * again. What the person sends is held until the CLI has answered.
    */
   | {
       readonly phase: "ready";
@@ -1199,6 +1195,19 @@ export type ConversationState =
     }
   /** Takes no more input. The Transcript up to here stays readable. */
   | { readonly phase: "broken"; readonly failure: ConversationFailure };
+
+/** The turn of a CLI that is there; undefined while none is. */
+export function turnOf(
+  state: ConversationState,
+): "none" | "running" | "rewinding" | undefined {
+  return state.phase === "ready" ? state.turn : undefined;
+}
+
+/** Whether the CLI has greeted and is not being started again: it takes a message now, a running turn too. */
+export function isUp(state: ConversationState): boolean {
+  const turn = turnOf(state);
+  return turn === "none" || turn === "running";
+}
 
 export interface Transcript {
   /** Display order. Subagent entries are here too; `parent` makes the tree. */
@@ -1209,11 +1218,23 @@ export interface Transcript {
   readonly state: ConversationState;
   readonly usage: Usage | undefined;
   /**
-   * The person's messages DevHub holds because the Agent could not take them
-   * when they were sent (a turn running, still connecting), oldest first.
-   * They are not part of the conversation yet: the CLI has not seen them.
+   * The messages DevHub has for the Agent and has not written to the CLI yet,
+   * in the order they go: the person's first, then DevHub's own
+   * (`PendingMessage.devhub`), each oldest first. Every one is here from the
+   * moment it is sent, one on its way to an idle Agent
+   * (`HeldState` `going`) and one that waits (a turn running, still
+   * connecting) alike. The CLI has not seen them. What they keep from
+   * happening meanwhile is `heldFirst`'s to say.
    */
   readonly pending: readonly PendingMessage[];
+  /**
+   * The Agent's program ended, and nobody has had a word for it since: what
+   * waited was sent into something that may no longer be so. Nothing goes on
+   * by itself, neither these nor what DevHub does there later (going on after
+   * a usage limit, a move to another account): it goes with somebody's next
+   * word to the Agent (a message, one sent now, a restart).
+   */
+  readonly unasked: boolean;
   /**
    * The messages written to the CLI that it has not taken yet (not echoed
    * back), oldest first. They are drawn where they will land, at the end of
@@ -1232,19 +1253,11 @@ export interface Transcript {
    * CLI took and never answered is here though it stays an entry. Two
    * name them: the adapter (a `dropped` event: a restart, a refusal), from
    * what was written and what the CLI said (`in.log`), so a replay says the
-   * same; and the fold, for a rewind or a switch of session (`rewind`,
-   * `resume`): each message whose entry went, or whose answer went with
+   * same; and the fold, for a rewind or a switch of session (`left`): each
+   * message whose entry went, or whose answer went with
    * the turn's end it took (`TranscriptFold`). Kept whole.
    */
   readonly dropped: readonly DroppedSend[];
-  /**
-   * The messages written that the CLI took and has said nothing of yet, for
-   * a CLI whose message is drawn as an entry the moment it is written
-   * (OpenCode's, Cursor's prompt): until the first word of the turn it
-   * started. Always empty for a CLI that echoes what it took (`sending` is
-   * that). The adapter's.
-   */
-  readonly unread: readonly string[];
   /**
    * The CLI process has a turn open: it said something of a turn (its first
    * live line of it) that it has not ended (a result, a turn's end) — and
@@ -1271,10 +1284,19 @@ export interface Transcript {
   /** The MCP sign-in running or run last (DevHub's). */
   readonly mcpSignIn: McpSignIn | undefined;
   /**
-   * The Agent's goal as its CLI last reported it, or none (`model/goal.ts`).
-   * The adapter's, replaced whole: the CLI holds the goal, this is its word.
+   * The Agent's goal, or none (`model/goal.ts`), replaced whole: as its CLI
+   * last reported it (the adapter's), or DevHub's own (`goalKeeper.ts`).
    */
   readonly goal: AgentGoal | undefined;
+  /**
+   * The side questions asked of this session and their answers, oldest
+   * first (`model/aside.ts`). DevHub's own, like `pending`, but for the
+   * answer of a CLI that is asked itself (`aside-answer`); gone with the
+   * session they were asked of.
+   */
+  readonly asides: readonly Aside[];
+  /** What DevHub sends the Agent again and again, or none (`model/agentLoop.ts`). DevHub's own. */
+  readonly loop: ShownLoop | undefined;
   /**
    * What DevHub will do about the usage limit the last turn stopped at, while
    * that turn's end is the last thing in the conversation (`limitStop`).
@@ -1287,6 +1309,15 @@ export interface Transcript {
    * compaction's divider, or with the turn. Only ever true while a turn runs.
    */
   readonly compacting: boolean;
+  /**
+   * What the person asked of the session that its CLI has not done yet, each
+   * by the control it is asked with: the turn to stop, until it has ended; a
+   * setting to change, until the CLI has answered. The adapter's. The
+   * session's own values say what is so (`session`, `state`); this says what
+   * is on its way, and the control asked with is Busy for it
+   * (`docs/design-language.md`, "Response"). Empty once the CLI is gone.
+   */
+  readonly asked: readonly SessionAsk[];
   /**
    * When the turn running now started, in ms since the epoch: the first
    * instant the adapter knows of it (`state`'s `at`). The one thing a
@@ -1317,41 +1348,32 @@ export interface Transcript {
  * DevHub going on with a conversation a usage limit stopped, once the limit
  * has reset: by writing a fixed message (`[agents]
  * resume_after_limit_message`) for the person, at `at`. `unscheduled` is a
- * limit whose reset the CLI did not say, so nothing is written; `failed` is a
+ * limit nothing is written after (its reset is not known, the Agent's program
+ * ended), and why; `told` is one gone on with when the Orchestrator has a
+ * place for it, the Agent being a task's member; `failed` is a
  * write that did not happen, and why. Each is one quiet line at the end of
  * the conversation.
  */
 export type LimitResume =
   | { readonly kind: "scheduled"; readonly at: number }
   | { readonly kind: "unscheduled"; readonly reason: string }
+  | { readonly kind: "told" }
   | { readonly kind: "failed"; readonly failure: string };
-
-/** What a GUI Agent is told, for the person, once a usage limit it stopped at has reset. */
-export const DEFAULT_RESUME_MESSAGE = "続けて";
-
-/** Whether `text` cannot be the message written after a usage limit: empty, or with a null character. */
-export function resumeMessageProblem(text: string): boolean {
-  return text.trim().length === 0 || text.includes("\0");
-}
 
 /**
  * Why a message written to the CLI will never be answered:
- * - `restart`: the CLI was stopped and started again (Restart session) first;
- * - `rewind`: the turns it was part of were taken back;
- * - `resume`: the Agent went on with another session (`/resume`) first;
- * - `session_reloaded`: the CLI opened its session afresh first;
- * - `start_refused`, `steer_refused`: the CLI refused the turn it was to
- *   start, or to join (Codex's `turn/start`, `turn/steer`);
+ * - `cli_gone`: the CLI it was written to ended, or was replaced, first;
+ * - `left`: the turns it was part of were taken back, or their session left;
+ * - `refused`: the CLI refused the turn it was to start, or to join (Codex's
+ *   `turn/start`, `turn/steer`). It did not arrive: one DevHub held is held
+ *   again, and written as another send;
  * - `passed_over`: the CLI took a message written after it, and it not: the
  *   CLI reads its input in order, so it never will (DevHub's account broke).
  */
 export const DROP_REASONS = [
-  "restart",
-  "rewind",
-  "resume",
-  "session_reloaded",
-  "start_refused",
-  "steer_refused",
+  "cli_gone",
+  "left",
+  "refused",
   "passed_over",
 ] as const;
 export type DropReason = (typeof DROP_REASONS)[number];
@@ -1366,7 +1388,7 @@ export interface SendingMessage {
   /** Unique among the messages sending; not the entry id the echo will have. */
   readonly id: string;
   readonly text: string;
-  readonly images: readonly ImageRef[];
+  readonly images: readonly SentImage[];
   readonly origin: SentOrigin;
 }
 
@@ -1377,24 +1399,149 @@ export function pendingId(raw: string): PendingId {
 }
 
 /**
- * A message the person sent that DevHub has not written to the CLI yet. It
- * is written when the turn running ends, or at once if the person says so
- * (which a running turn takes in as it goes). Until then it can be changed
- * or taken back.
+ * The id of a message about to be sent. Whoever sends it makes it (the page,
+ * for the person's), so that the message is the same one before DevHub has
+ * answered and after, and one asked for twice is held once.
+ */
+export function newPendingId(): PendingId {
+  // Not `randomUUID`: the phone's page may be no secure context.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return pendingId(
+    `held:${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+  );
+}
+
+/**
+ * A message for the Agent that DevHub has not written to the CLI yet: held
+ * from the moment it is sent. It goes at once when nothing is in its way
+ * (`going`), else when the turn running ends, or at once if the person says
+ * so (which a running turn takes in as it goes). While it waits the person can
+ * take it back, and change it where it is theirs.
  */
 export interface PendingMessage {
   readonly id: PendingId;
   readonly text: string;
   /** The images attached to it, sent with its words. */
-  readonly images: readonly ImageRef[];
-  /** Why the last try to write it failed, if it did. It is held until the person tries again. */
-  readonly failure: string | undefined;
+  readonly images: readonly SentImage[];
+  readonly state: HeldState;
+  /** It is DevHub's, not the person's: whose, and what of it is so of DevHub's alone. */
+  readonly devhub?: DevhubWords;
+}
+
+/** What a held message waits for, while nobody is at it. */
+export type WaitingState =
+  /** Its turn. */
+  | { readonly kind: "waiting" }
+  /** DevHub's: the person's word on its wording. Nothing waits behind it. */
+  | { readonly kind: "review" }
+  /** DevHub's, whose write was refused, so it did not arrive: it is tried again by itself. */
+  | { readonly kind: "again"; readonly failure: string }
+  /** The person's decision: it did not go, or may have, and why. */
+  | { readonly kind: "stands"; readonly failure: string };
+
+/**
+ * Who has a held message open to change it: the window's document, or the
+ * phone of a sign-in (`WebSession.id`), whose pages come and go with its line.
+ */
+export type HeldEditor = "window" | `phone:${string}`;
+
+export type HeldState =
+  | WaitingState
   /**
    * The person has it open to change it: it is not written until they save
-   * the change or give it up, or the page that had it open goes away. A
-   * message behind it waits too, so the order they were sent in holds.
+   * the change or give it up (`from` again), or `by`, who has it open, goes
+   * away: another's going ends nothing of it. A message behind it waits too, so the order they were sent in
+   * holds.
    */
-  readonly editing: boolean;
+  | {
+      readonly kind: "open";
+      readonly by: HeldEditor;
+      readonly from: WaitingState;
+    }
+  /**
+   * It is on its way: DevHub is writing it (`writing`: its write has begun,
+   * and may have arrived), or is about to with nothing in its way (it may
+   * first wake a sleeping CLI for it). It is drawn where it will land, as a
+   * message being sent, not among those that wait. `from`: what it is again
+   * if it does not go after all.
+   */
+  | {
+      readonly kind: "going";
+      readonly writing: boolean;
+      readonly from: WaitingState;
+    };
+
+export const WAITING: WaitingState = { kind: "waiting" };
+
+/** What is so of a held message of DevHub's (`PendingMessage.devhub`). */
+export interface DevhubWords {
+  /** Who had it said, as the conversation labels it once it is written. */
+  readonly origin: InjectedOrigin;
+  /**
+   * Whoever had it said keeps it too, and says it again after a restart of
+   * DevHub: kept on disk here as well, it would be said twice.
+   */
+  readonly owned?: true;
+}
+
+/** What `message` waits for once nobody is at it: not on its way, nor open. */
+export function waitsFor({ state }: PendingMessage): WaitingState {
+  return state.kind === "open" || state.kind === "going" ? state.from : state;
+}
+
+/** Why `message` did not go, if it was tried. */
+export function heldFailure(message: PendingMessage): string | undefined {
+  const waits = waitsFor(message);
+  return "failure" in waits ? waits.failure : undefined;
+}
+
+export function isGoing({ state }: PendingMessage): boolean {
+  return state.kind === "going";
+}
+
+/** Whether `message` waits for the person to decide about it: it did not go, or may have, and is not tried again by itself. */
+export function standsHeld(message: PendingMessage): boolean {
+  return waitsFor(message).kind === "stands";
+}
+
+/** Whether the person can have `message` written now, not waiting for the Agent's turn to end. */
+export function goesNow(
+  { state }: PendingMessage,
+  conversation: ConversationState,
+): boolean {
+  return isUp(conversation) && state.kind !== "open" && state.kind !== "review";
+}
+
+/**
+ * Whether what is held comes before anything else the conversation could do:
+ * a message of the person's, whatever it waits for, and one of DevHub's that
+ * is on its way or stands. The Agent is not idle then: it is not put to
+ * sleep, taken back to an earlier message, sent a loop's words or gone on
+ * with after a limit. DevHub's that only wait for a prompt do not, as nobody
+ * looks to the Agent for them.
+ */
+export function heldFirst(pending: readonly PendingMessage[]): boolean {
+  return pending.some(
+    (each) => each.devhub === undefined || isGoing(each) || standsHeld(each),
+  );
+}
+
+/** A message the person took back, and before which it stood: what putting it back needs. */
+export interface RemovedPending {
+  readonly message: PendingMessage;
+  readonly before: PendingId | undefined;
+}
+
+/** A message of the person's as it is sent, named by whoever sends it (`newPendingId`). */
+export type SentMessage = Pick<PendingMessage, "id" | "text" | "images">;
+
+/**
+ * DevHub has the message, on disk: the transcript shows it held at
+ * `revision`, or has shown it by then. Undefined when the engine that was
+ * asked ended (`agentEngine/client.ts`): it is in what the next one shows.
+ */
+export interface HeldReceipt {
+  readonly revision: number | undefined;
 }
 
 export type ConversationEvent =
@@ -1425,6 +1572,8 @@ export type ConversationEvent =
   | { readonly type: "usage"; readonly usage: Usage }
   /** Replaces the messages DevHub holds whole. DevHub's own, not an adapter's. */
   | { readonly type: "pending"; readonly pending: readonly PendingMessage[] }
+  /** Whether what is held waits for somebody's next word (`Transcript.unasked`). */
+  | { readonly type: "unasked"; readonly unasked: boolean }
   /** Replaces the messages written and not yet taken whole. The adapter's. */
   | { readonly type: "sending"; readonly sending: readonly SendingMessage[] }
   /**
@@ -1435,9 +1584,12 @@ export type ConversationEvent =
       readonly type: "dropped";
       readonly sends: readonly string[];
       readonly reason: DropReason;
+      /**
+       * The CLI answered the write itself with a refusal, so they did not
+       * arrive: why, as a held message says it (`heldFailure`).
+       */
+      readonly refused?: string;
     }
-  /** Replaces the messages taken and not read yet whole (`Transcript.unread`). The adapter's. */
-  | { readonly type: "unread"; readonly sends: readonly string[] }
   /** Whether the CLI process has a turn open (`Transcript.turnOpen`). The adapter's. */
   | { readonly type: "turn-open"; readonly open: boolean }
   /** Replaces the tasks working in the background whole. The adapter's. */
@@ -1452,8 +1604,21 @@ export type ConversationEvent =
     }
   /** Replaces the MCP servers' state whole. The adapter's. */
   | { readonly type: "mcp"; readonly mcp: McpState }
-  /** Replaces the Agent's goal whole (`Transcript.goal`). The adapter's. */
+  /** Replaces the Agent's goal whole (`Transcript.goal`). The adapter's, or DevHub's keeper's. */
   | { readonly type: "goal"; readonly goal: AgentGoal | undefined }
+  /** Replaces the side questions whole (`Transcript.asides`). DevHub's own. */
+  | { readonly type: "asides"; readonly asides: readonly Aside[] }
+  /** Replaces the Agent's loop whole (`Transcript.loop`). DevHub's own. */
+  | { readonly type: "loop"; readonly loop: ShownLoop | undefined }
+  /**
+   * What became of the side question a CLI was asked (`AsideControls` "request").
+   * The adapter's; a question that is there no more has no use for it.
+   */
+  | {
+      readonly type: "aside-answer";
+      readonly id: string;
+      readonly outcome: AsideOutcome;
+    }
   /** Replaces the MCP sign-in whole. DevHub's own, not an adapter's. */
   | { readonly type: "mcp-sign-in"; readonly signIn: McpSignIn | undefined }
   /** Whether DevHub is still reading the past (`Transcript.restoring`). DevHub's own. */
@@ -1462,15 +1627,18 @@ export type ConversationEvent =
   | { readonly type: "limit-resume"; readonly resume: LimitResume | undefined }
   /** Whether the CLI is compacting the conversation now. The adapter's. */
   | { readonly type: "compacting"; readonly compacting: boolean }
+  /** Replaces what the CLI was asked and has not done whole (`Transcript.asked`). The adapter's. */
+  | { readonly type: "asked"; readonly asked: readonly SessionAsk[] }
   /**
    * The CLI took back the turns from a message of the person's on: that
    * message and every entry after it are no longer part of the conversation.
    */
   | { readonly type: "rewound"; readonly from: EntryId }
   /**
-   * The CLI took these entries back (a refused partial answer it answered
-   * again on another model): they, and any entry under them, are no longer
-   * part of the conversation. A notice keeps them folded (`folded`).
+   * These entries are taken back: a refused partial answer the CLI answered
+   * again on another model, which a notice keeps folded (`folded`), or a
+   * notice of DevHub's that turned out not to be so. They, and any entry under
+   * them, are no longer part of the conversation.
    */
   | { readonly type: "retracted"; readonly entries: readonly EntryId[] }
   /**
@@ -1478,57 +1646,18 @@ export type ConversationEvent =
    * entry, and the usage, belonged to the one it left. What the other session
    * holds follows as entries.
    */
-  | { readonly type: "session-switched"; readonly session: string }
+  | { readonly type: "session-switched"; readonly session: SessionId }
   /**
-   * The CLI was stopped and started again on the same session (Restart
-   * session): the entries stay, and nothing the CLI that was stopped had
-   * going goes on. Each request it asked closes, each call still running was
+   * The CLI is gone, stopped to sleep, ended, or started again on the same
+   * session (Restart session): the entries stay, and nothing it had going
+   * goes on. Each request it asked closes, each call still running was
    * interrupted, each message still streaming ends where it got to, each
    * subagent or background task it started ends nobody knows how, and a
    * message written to it and not yet taken never reached it.
    */
   | { readonly type: "restarted" };
 
-/**
- * An event that cannot be true of the Transcript it was applied to. It is the
- * adapter's bookkeeping that broke, never the CLI's output, so nothing
- * recovers from it in place.
- */
-export class TranscriptInvariantError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "TranscriptInvariantError";
-  }
-}
-
-/**
- * What is said when the fold's ledger of the messages DevHub wrote refused
- * an event that the whole transcript, read afresh (`wholeReadOf`), does not:
- * the ledger is an index of the transcript and never overrides it, so it is
- * rebuilt from the transcript and the event goes through — DevHub's bug in
- * the fold, said loudly (`TranscriptFold.takeLedgerBreaks`).
- */
-export function ledgerBreakSaying(refusal: string): string {
-  return `the send ledger broke: it refused (${refusal}), which the whole transcript does not; it was rebuilt from the transcript, and the line let through`;
-}
-
-const NO_SETTING: Setting = { current: undefined, choices: [] };
-
-/** Why `end` cannot answer `send`, by `read` (the ledger's, or the whole transcript's). */
-function answerProblem(
-  end: TurnEndEntry,
-  send: string,
-  read: WholeRead,
-): string | undefined {
-  const answered = read.answeredBy(send);
-  return !read.entered(send)
-    ? "which is no entry"
-    : read.dropped(send)
-      ? "which was dropped"
-      : answered !== undefined && answered !== end.id
-        ? `which turn ${answered} answered`
-        : undefined;
-}
+const NO_SETTING: AgentSetting = { current: undefined, choices: [] };
 
 export const EMPTY_SESSION: SessionFacts = {
   agentVersion: undefined,
@@ -1540,7 +1669,11 @@ export const EMPTY_SESSION: SessionFacts = {
   commands: [],
   canRewind: false,
   goals: undefined,
+  aside: undefined,
 };
+
+/** One list, so that a transcript with nothing asked is drawn as the one before it. */
+export const NOTHING_ASKED: readonly SessionAsk[] = [];
 
 /** The Transcript before the first event: nothing said, still connecting. */
 export const EMPTY_TRANSCRIPT: Transcript = {
@@ -1550,17 +1683,20 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   state: { phase: "connecting" },
   usage: undefined,
   pending: [],
+  unasked: false,
   sending: [],
   dropped: [],
-  unread: [],
   turnOpen: false,
   backgroundTasks: [],
   foregroundTasks: [],
   mcp: NO_MCP,
   mcpSignIn: undefined,
   goal: undefined,
+  asides: [],
+  loop: undefined,
   limitResume: undefined,
   compacting: false,
+  asked: NOTHING_ASKED,
   turnStartedAt: undefined,
   restoring: false,
 };
@@ -1575,1441 +1711,8 @@ export const UNREAD_TRANSCRIPT: Transcript = {
   restoring: true,
 };
 
-/**
- * The one fold, as a pure function: returns a new Transcript; the one passed
- * in is not touched. It copies the entries for each event it changes them
- * by, so a loop over a stream folds with `TranscriptFold` instead.
- */
-export function applyEvent(
-  transcript: Transcript,
-  event: ConversationEvent,
-): Transcript {
-  const fold = new TranscriptFold(transcript, { index: false });
-  fold.apply(event);
-  return fold.snapshot();
-}
-
-/** `applyEvent` over a sequence, in order: a replayed journal, a batch off the wire. */
-export function applyEvents(
-  transcript: Transcript,
-  events: Iterable<ConversationEvent>,
-): Transcript {
-  const fold = new TranscriptFold(transcript);
-  for (const event of events) fold.apply(event);
-  return fold.snapshot();
-}
-
-/**
- * The fold of a stream of events, at a cost per event that does not grow
- * with the transcript.
- *
- * `applyEvent` has to copy the entries array for every event that touches
- * it and look the entry up by scanning: with a long conversation, each
- * streamed delta cost a copy and a scan of every entry. A `TranscriptFold`
- * owns its entries array between snapshots and changes it in place, and
- * keeps an id → index map beside it, so an event costs a map lookup and a
- * write; a snapshot makes the array the snapshot's for good, and the next
- * event that changes the entries starts a copy of its own (one copy per
- * snapshot, not per event).
- *
- * - `snapshot()` is a Transcript that never changes again: what may be kept,
- *   handed to React, compared by identity with an earlier one (it is the
- *   same object until an event is applied).
- * - `current` is the Transcript now, without that promise: its entries
- *   array may be changed in place by the next `apply`. It is for reading at
- *   once — what a caller works out from it between two events — never for
- *   keeping.
- *
- * `apply` checks everything an event must be true of before it changes
- * anything, so an event that throws `TranscriptInvariantError` leaves the
- * fold as it was.
- */
-export class TranscriptFold {
-  #transcript: Transcript;
-  #entries: TranscriptEntry[];
-  /** Whether `#entries` is this fold's alone: not a snapshot's, not the caller's. */
-  #owned = false;
-  /** Each entry's index in `#entries`; built at the first lookup, when indexing. */
-  #index: Map<EntryId, number> | undefined;
-  readonly #indexed: boolean;
-  /**
-   * The account of the messages DevHub wrote (`SendLedger`), built from the
-   * transcript the first time an event touches one, and kept from then on.
-   */
-  #ledgerValue: SendLedger | undefined;
-  readonly #keepsLedger: boolean;
-  #ledgerBreaks: string[] = [];
-
-  constructor(
-    start: Transcript = EMPTY_TRANSCRIPT,
-    options: {
-      /** `false` looks entries up by scanning from the end instead (one event, no map to build). */
-      readonly index?: boolean;
-      /**
-       * `false` keeps no account of the messages DevHub wrote, and checks
-       * nothing of them: for a fold fed only events another fold — the
-       * adapter's, which keeps the one account — has already taken. A
-       * rewind or a switch of session reads the whole transcript to name
-       * what it drops.
-       */
-      readonly ledger?: boolean;
-    } = {},
-  ) {
-    this.#transcript = start;
-    this.#entries = start.entries as TranscriptEntry[];
-    this.#indexed = options.index ?? true;
-    this.#keepsLedger = options.ledger ?? true;
-  }
-
-  /** The transcript now; read it at once, do not keep it (see the class's doc). */
-  get current(): Transcript {
-    return this.#transcript;
-  }
-
-  /** The entry with `id` now, if there is one. */
-  entry(id: EntryId): TranscriptEntry | undefined {
-    const index = this.#indexOf(id);
-    return index < 0 ? undefined : this.#entries[index];
-  }
-
-  /**
-   * The account of the messages DevHub wrote, now (`SendLedger.account`):
-   * the index the conservation walks hold to `sendAccountOf`.
-   */
-  account(): SendAccount {
-    return this.#ledger().account();
-  }
-
-  /** The transcript now, never to change again. */
-  snapshot(): Transcript {
-    this.#owned = false;
-    return this.#transcript;
-  }
-
-  apply(event: ConversationEvent): void {
-    const transcript = this.#transcript;
-    switch (event.type) {
-      case "entry":
-        this.#putEntry(
-          event.entry,
-          this.#keepsLedger &&
-            (sendOf(event.entry) !== undefined ||
-              event.entry.kind === "turn-end")
-            ? this.#ledger()
-            : this.#ledgerValue,
-        );
-        this.#transcript = { ...transcript, entries: this.#entries };
-        return;
-      case "text-delta":
-        this.#appendDelta(event.entry, event.block, event.text);
-        this.#transcript = { ...transcript, entries: this.#entries };
-        return;
-      case "request-opened":
-        this.#transcript = {
-          ...transcript,
-          requests: this.#openRequest(event.request),
-        };
-        return;
-      case "request-closed":
-        this.#transcript = {
-          ...transcript,
-          requests: closeRequest(transcript.requests, event.request),
-        };
-        return;
-      case "session":
-        this.#transcript = { ...transcript, session: event.session };
-        return;
-      case "state": {
-        const running =
-          event.state.phase === "ready" && event.state.turn === "running";
-        this.#transcript = {
-          ...transcript,
-          state: event.state,
-          // A compaction is part of a turn: no turn running, none going on.
-          compacting: running ? transcript.compacting : false,
-          // The first instant known of the turn, kept while it runs.
-          turnStartedAt: running
-            ? (transcript.turnStartedAt ?? event.at)
-            : undefined,
-        };
-        return;
-      }
-      case "usage":
-        this.#transcript = { ...transcript, usage: event.usage };
-        return;
-      case "pending":
-        this.#transcript = { ...transcript, pending: event.pending };
-        return;
-      case "sending": {
-        if (this.#keepsLedger) {
-          this.#leaveSending(event.sending);
-          this.#ledger().sending(event.sending.map((each) => each.id));
-        }
-        this.#transcript = { ...transcript, sending: event.sending };
-        return;
-      }
-      case "dropped":
-        this.#transcript = this.#drop(transcript, event.sends, event.reason);
-        return;
-      case "unread":
-        this.#transcript = { ...transcript, unread: event.sends };
-        return;
-      case "turn-open":
-        this.#transcript = { ...transcript, turnOpen: event.open };
-        return;
-      case "restoring":
-        this.#transcript = { ...transcript, restoring: event.restoring };
-        return;
-      case "background-tasks":
-        this.#transcript = {
-          ...transcript,
-          backgroundTasks: this.#backgroundTasks(event.tasks),
-        };
-        return;
-      case "foreground-tasks":
-        this.#transcript = {
-          ...transcript,
-          foregroundTasks: this.#foregroundTasks(event.tasks),
-        };
-        return;
-      case "mcp":
-        this.#transcript = { ...transcript, mcp: event.mcp };
-        return;
-      case "mcp-sign-in":
-        this.#transcript = { ...transcript, mcpSignIn: event.signIn };
-        return;
-      case "goal":
-        this.#transcript = { ...transcript, goal: event.goal };
-        return;
-      case "limit-resume":
-        this.#transcript = { ...transcript, limitResume: event.resume };
-        return;
-      case "compacting": {
-        const { state } = transcript;
-        if (
-          event.compacting &&
-          (state.phase !== "ready" || state.turn !== "running")
-        ) {
-          throw new TranscriptInvariantError(
-            "a compaction started while no turn is running",
-          );
-        }
-        this.#transcript = { ...transcript, compacting: event.compacting };
-        return;
-      }
-      case "rewound": {
-        // A copy: the rewind may cut the entries in place.
-        const before = [...this.#entries];
-        const ledger = this.#ledgerKept();
-        this.#rewind(event.from);
-        ledger?.retain(this.#entries);
-        // No turn waits on a call once the turns are taken back.
-        this.#transcript = {
-          ...this.#dropTaken(transcript, before, "rewind"),
-          entries: this.#entries,
-          foregroundTasks: [],
-        };
-        return;
-      }
-      case "retracted": {
-        const ledger = this.#ledgerKept();
-        const gone = new Set(event.entries);
-        // An entry under a call that goes, goes with it.
-        for (const entry of this.#entries) {
-          const parent = parentOf(entry);
-          if (parent !== null && gone.has(parent)) gone.add(entry.id);
-        }
-        // A refused answer is the model's: never a message DevHub wrote.
-        for (const entry of this.#entries) {
-          if (gone.has(entry.id) && sendOf(entry) !== undefined) {
-            throw new TranscriptInvariantError(
-              `entry ${entry.id}, which message ${sendOf(entry)!} became, was retracted`,
-            );
-          }
-        }
-        this.#entries = this.#entries.filter((entry) => !gone.has(entry.id));
-        this.#owned = true;
-        this.#index = undefined;
-        ledger?.retain(this.#entries);
-        this.#transcript = {
-          ...transcript,
-          entries: this.#entries,
-          requests: transcript.requests.filter(
-            (request) =>
-              request.entry === undefined || !gone.has(request.entry),
-          ),
-          foregroundTasks: transcript.foregroundTasks.filter(
-            (task) => !gone.has(task.call),
-          ),
-        };
-        return;
-      }
-      case "session-switched": {
-        const open = transcript.requests[0];
-        if (open !== undefined) {
-          throw new TranscriptInvariantError(
-            `a switch to session ${event.session} while request ${open.id} is open`,
-          );
-        }
-        const running = transcript.backgroundTasks[0];
-        if (running !== undefined) {
-          throw new TranscriptInvariantError(
-            `a switch to session ${event.session} while background task ${running.id} is running`,
-          );
-        }
-        const ledger = this.#ledgerKept();
-        const before = this.#entries;
-        this.#entries = [];
-        this.#owned = true;
-        this.#index = undefined;
-        ledger?.retain(this.#entries);
-        this.#transcript = {
-          ...this.#dropTaken(transcript, before, "resume"),
-          entries: this.#entries,
-          usage: undefined,
-          foregroundTasks: [],
-          session: { ...transcript.session, sessionId: event.session },
-        };
-        return;
-      }
-      case "restarted":
-        // The adapter names what the stopped CLI had not taken (`dropped`)
-        // before it says the CLI was started again.
-        if (transcript.sending.length > 0) {
-          throw new TranscriptInvariantError(
-            `the CLI was started again with message ${transcript.sending[0]!.id} still sending and not dropped`,
-          );
-        }
-        this.#own();
-        for (let index = 0; index < this.#entries.length; index += 1) {
-          this.#entries[index] = withProcessEnded(this.#entries[index]!);
-        }
-        this.#transcript = {
-          ...transcript,
-          entries: this.#entries,
-          requests: [],
-          sending: [],
-          backgroundTasks: [],
-          foregroundTasks: [],
-          compacting: false,
-        };
-        return;
-      default:
-        unknownEvent(event);
-    }
-  }
-
-  /**
-   * The messages that leave `sending` for `next`: each became an entry, or
-   * was dropped. One that went nowhere is the adapter's bookkeeping broken.
-   */
-  #leaveSending(next: readonly SendingMessage[]): void {
-    const kept = new Set(next.map((each) => each.id));
-    const left = this.#transcript.sending.filter((each) => !kept.has(each.id));
-    if (left.length === 0) return;
-    const ledger = this.#ledger();
-    const lost = left.find(
-      (each) => !ledger.isDropped(each.id) && !ledger.isEntered(each.id),
-    );
-    if (lost !== undefined) {
-      this.#refuse(
-        this.#transcript,
-        `message ${lost.id} left sending, but no entry is it and it was not dropped`,
-        (whole) => !whole.dropped(lost.id) && !whole.entered(lost.id),
-      );
-    }
-  }
-
-  /**
-   * The ledger refuses an event: an invariant error when the whole
-   * transcript (`wholeReadOf`) says the same (`confirmed`). When it does
-   * not, the ledger broke: it is rebuilt from the transcript, the break is
-   * kept to be said (`takeLedgerBreaks`), and the event goes through — the
-   * transcript is the source, the ledger only its index.
-   */
-  #refuse(
-    transcript: Transcript,
-    refusal: string,
-    confirmed: (whole: WholeRead) => boolean,
-  ): void {
-    if (confirmed(wholeReadOf(transcript)))
-      throw new TranscriptInvariantError(refusal);
-    this.#ledgerValue = SendLedger.of(transcript);
-    this.#ledgerBreaks.push(ledgerBreakSaying(refusal));
-  }
-
-  /** The ledger breaks since the last call (`#refuse`), each said once; the caller says them. */
-  takeLedgerBreaks(): readonly string[] {
-    if (this.#ledgerBreaks.length === 0) return [];
-    const taken = this.#ledgerBreaks;
-    this.#ledgerBreaks = [];
-    return taken;
-  }
-
-  #drop(
-    transcript: Transcript,
-    sends: readonly string[],
-    reason: DropReason,
-  ): Transcript {
-    if (sends.length === 0) return transcript;
-    const gone = new Set<string>();
-    for (const send of sends) {
-      if (gone.has(send))
-        throw new TranscriptInvariantError(`message ${send} was dropped twice`);
-      gone.add(send);
-      if (!this.#keepsLedger) continue;
-      // Read afresh each time: a break rebuilds it (`#refuse`).
-      if (this.#ledger().isDropped(send))
-        this.#refuse(transcript, `message ${send} was dropped twice`, (whole) =>
-          whole.dropped(send),
-        );
-      const answered = this.#ledger().answeredBy(send);
-      if (answered !== undefined)
-        this.#refuse(
-          transcript,
-          `message ${send} was dropped, but turn ${answered} answered it`,
-          (whole) => whole.answeredBy(send) !== undefined,
-        );
-    }
-    const dropped = [
-      ...transcript.dropped,
-      ...sends.map((send) => ({ send, reason })),
-    ];
-    this.#ledgerKept()?.drop(sends, dropped);
-    return {
-      ...transcript,
-      sending: transcript.sending.some((each) => gone.has(each.id))
-        ? transcript.sending.filter((each) => !gone.has(each.id))
-        : transcript.sending,
-      dropped,
-    };
-  }
-
-  /**
-   * The messages DevHub wrote that were entries of `before` and are not of
-   * the entries now (a rewind, a switch of session took them), or were
-   * answered by a turn's end that is not, dropped for `reason` unless they
-   * were already.
-   */
-  #dropTaken(
-    transcript: Transcript,
-    before: readonly TranscriptEntry[],
-    reason: DropReason,
-  ): Transcript {
-    // The ledger is already `#entries`' (`SendLedger.retain`); without
-    // one, the whole transcript with them is read.
-    const ledger = this.#ledgerKept();
-    const read: WholeRead =
-      ledger === undefined
-        ? wholeReadOf({ ...transcript, entries: this.#entries })
-        : {
-            entered: (send) => ledger.isEntered(send),
-            dropped: (send) => ledger.isDropped(send),
-            answeredBy: (send) => ledger.answeredBy(send),
-          };
-    const gone = new Set<string>();
-    for (const entry of before) {
-      // A message whose entry went; or one that stays, whose answer went
-      // with the end of the turn that gave it: nothing answers it again.
-      const sends =
-        entry.kind === "turn-end"
-          ? entry.answers
-          : [sendOf(entry) ?? []].flat();
-      for (const send of sends) {
-        if (read.dropped(send) || read.answeredBy(send) !== undefined) continue;
-        if (entry.kind === "turn-end" || !read.entered(send)) gone.add(send);
-      }
-    }
-    return this.#drop(transcript, [...gone], reason);
-  }
-
-  /**
-   * A turn answers only messages the CLI took (entries), not dropped, that
-   * no other turn answered.
-   */
-  #checkAnswers(end: TurnEndEntry): void {
-    for (const send of end.answers) {
-      const ledger = this.#ledger();
-      const problem = answerProblem(end, send, {
-        entered: (one) => ledger.isEntered(one),
-        dropped: (one) => ledger.isDropped(one),
-        answeredBy: (one) => ledger.answeredBy(one),
-      });
-      if (problem !== undefined)
-        this.#refuse(
-          this.#transcript,
-          `turn ${end.id} answers message ${send}, ${problem}`,
-          (whole) => answerProblem(end, send, whole) !== undefined,
-        );
-    }
-  }
-
-  /** The ledger, built from the transcript as it stands if it is not yet. */
-  #ledger(): SendLedger {
-    if (!this.#keepsLedger)
-      throw new Error(
-        "this transcript fold keeps no ledger of the messages DevHub wrote",
-      );
-    this.#ledgerValue ??= SendLedger.of(this.#transcript);
-    return this.#ledgerValue;
-  }
-
-  /** `#ledger()`, when this fold keeps one. */
-  #ledgerKept(): SendLedger | undefined {
-    return this.#keepsLedger ? this.#ledger() : undefined;
-  }
-
-  /** Make `#entries` this fold's own to change: a copy, once per snapshot. */
-  #own(): void {
-    if (this.#owned) return;
-    this.#entries = [...this.#entries];
-    this.#owned = true;
-  }
-
-  #indexOf(id: EntryId): number {
-    if (!this.#indexed) {
-      // Searched from the end: the entries events touch — the one streaming,
-      // the tool running — are almost always the last few.
-      const entries = this.#entries;
-      for (let index = entries.length - 1; index >= 0; index -= 1) {
-        if (entries[index]!.id === id) return index;
-      }
-      return -1;
-    }
-    let map = this.#index;
-    if (map === undefined) {
-      map = new Map();
-      this.#entries.forEach((entry, index) => map!.set(entry.id, index));
-      this.#index = map;
-    }
-    return map.get(id) ?? -1;
-  }
-
-  #requireToolEntry(id: EntryId, role: string): void {
-    const index = this.#indexOf(id);
-    if (index < 0) {
-      throw new TranscriptInvariantError(`${role} ${id} is not an entry`);
-    }
-    const kind = this.#entries[index]!.kind;
-    if (kind !== "tool") {
-      throw new TranscriptInvariantError(
-        `${role} ${id} is a ${kind} entry, not a tool call`,
-      );
-    }
-  }
-
-  /** `ledger`: the fold's, when it is built or `entry` touches it. */
-  #putEntry(entry: TranscriptEntry, ledger: SendLedger | undefined): void {
-    if (
-      ledger !== undefined &&
-      entry.kind === "turn-end" &&
-      entry.answers.length > 0
-    ) {
-      this.#checkAnswers(entry);
-      // A break rebuilt it.
-      ledger = this.#ledger();
-    }
-    const index = this.#indexOf(entry.id);
-    if (index < 0) {
-      const parent = parentOf(entry);
-      // A child arrives after the call that started it: the parent must
-      // already be here, which is also what keeps the tree free of cycles.
-      if (parent !== null)
-        this.#requireToolEntry(parent, `parent of ${entry.id}`);
-      this.#own();
-      this.#entries.push(entry);
-      this.#index?.set(entry.id, this.#entries.length - 1);
-      ledger?.put(entry, undefined);
-      return;
-    }
-    const previous = this.#entries[index]!;
-    if (previous.kind !== entry.kind) {
-      throw new TranscriptInvariantError(
-        `entry ${entry.id} was a ${previous.kind} and cannot become a ${entry.kind}`,
-      );
-    }
-    if (parentOf(previous) !== parentOf(entry)) {
-      throw new TranscriptInvariantError(
-        `entry ${entry.id} cannot move from parent ${parentOf(previous)} to ${parentOf(entry)}`,
-      );
-    }
-    // Which message DevHub wrote an entry is stays (`Transcript.dropped`).
-    if (sendOf(previous) !== undefined && sendOf(previous) !== sendOf(entry)) {
-      throw new TranscriptInvariantError(
-        `entry ${entry.id} was message ${sendOf(previous)!} and cannot become ${String(sendOf(entry))}`,
-      );
-    }
-    this.#own();
-    this.#entries[index] = entry;
-    ledger?.put(entry, previous);
-  }
-
-  #appendDelta(id: EntryId, block: number, text: string): void {
-    const index = this.#indexOf(id);
-    if (index < 0) {
-      throw new TranscriptInvariantError(
-        `text delta for ${id}, which is not an entry`,
-      );
-    }
-    const entry = this.#entries[index]!;
-    if (entry.kind !== "assistant") {
-      throw new TranscriptInvariantError(
-        `text delta for ${id}, which is a ${entry.kind} entry`,
-      );
-    }
-    if (!entry.streaming) {
-      throw new TranscriptInvariantError(
-        `text delta for ${id}, which is no longer streaming`,
-      );
-    }
-    const target = entry.blocks[block];
-    if (target === undefined) {
-      throw new TranscriptInvariantError(
-        `text delta for block ${block} of ${id}, which has ${entry.blocks.length}`,
-      );
-    }
-    let grown: AssistantBlock;
-    switch (target.kind) {
-      case "text":
-        grown = { ...target, markdown: target.markdown + text };
-        break;
-      case "thinking":
-        grown = { ...target, text: target.text + text };
-        break;
-      case "plan":
-        throw new TranscriptInvariantError(
-          `text delta for block ${block} of ${id}, which is a plan`,
-        );
-    }
-    const blocks = [...entry.blocks];
-    blocks[block] = grown;
-    this.#own();
-    this.#entries[index] = { ...entry, blocks };
-  }
-
-  #openRequest(request: PendingRequest): readonly PendingRequest[] {
-    const { requests } = this.#transcript;
-    if (requests.some((pending) => pending.id === request.id)) {
-      throw new TranscriptInvariantError(
-        `request ${request.id} is already open`,
-      );
-    }
-    if (request.entry !== undefined) {
-      this.#requireToolEntry(request.entry, `subject of request ${request.id}`);
-    }
-    return [...requests, request];
-  }
-
-  #backgroundTasks(tasks: readonly RunningTask[]): readonly RunningTask[] {
-    const seen = new Set<string>();
-    for (const task of tasks) {
-      if (seen.has(task.id)) {
-        throw new TranscriptInvariantError(
-          `background task ${task.id} is listed twice`,
-        );
-      }
-      seen.add(task.id);
-      if (task.call !== undefined)
-        this.#requireToolEntry(task.call, `call of background task ${task.id}`);
-    }
-    return tasks;
-  }
-
-  #foregroundTasks(
-    tasks: readonly ForegroundTask[],
-  ): readonly ForegroundTask[] {
-    const seen = new Set<string>();
-    for (const task of tasks) {
-      if (seen.has(task.id)) {
-        throw new TranscriptInvariantError(
-          `foreground task ${task.id} is listed twice`,
-        );
-      }
-      seen.add(task.id);
-      this.#requireToolEntry(task.call, `call of foreground task ${task.id}`);
-    }
-    return tasks;
-  }
-
-  #rewind(from: EntryId): void {
-    const transcript = this.#transcript;
-    const open = transcript.requests[0];
-    if (open !== undefined) {
-      throw new TranscriptInvariantError(
-        `a rewind to ${from} while request ${open.id} is open`,
-      );
-    }
-    const index = this.#indexOf(from);
-    if (index < 0) {
-      throw new TranscriptInvariantError(
-        `a rewind to ${from}, which is not an entry`,
-      );
-    }
-    const entry = this.#entries[index]!;
-    if (entry.kind !== "user" || entry.parent !== null) {
-      throw new TranscriptInvariantError(
-        `a rewind to ${from}: ${from} is a ${entry.kind} entry, not a message the person sent`,
-      );
-    }
-    const orphan = transcript.backgroundTasks.find((task) => {
-      if (task.call === undefined) return false;
-      const call = this.#indexOf(task.call);
-      return call < 0 || call >= index;
-    });
-    if (orphan !== undefined) {
-      throw new TranscriptInvariantError(
-        `a rewind to ${from} takes back ${orphan.call}, which started background task ${orphan.id}, still running`,
-      );
-    }
-    for (let at = index; at < this.#entries.length; at += 1) {
-      this.#index?.delete(this.#entries[at]!.id);
-    }
-    if (this.#owned) this.#entries.length = index;
-    else {
-      this.#entries = this.#entries.slice(0, index);
-      this.#owned = true;
-    }
-  }
-}
-
-function unknownEvent(event: never): never {
-  throw new TranscriptInvariantError(
-    `unknown conversation event ${JSON.stringify((event as { type?: unknown }).type)}`,
-  );
-}
-
-/** The message DevHub wrote that `entry` is, if it is one. */
-export function sendOf(entry: TranscriptEntry): string | undefined {
-  return entry.kind === "user" || entry.kind === "command"
-    ? entry.send
-    : undefined;
-}
-
-export function parentOf(entry: TranscriptEntry): EntryId | null {
+export function entryParent(entry: TranscriptEntry): EntryId | null {
   return entry.kind === "turn-end" ? null : entry.parent;
-}
-
-/**
- * `entry` once the CLI process that was running it has ended (it was
- * replaced, or the entry is read back from a session file): a call still
- * running was interrupted, a message still streaming ends where it got to,
- * and a subagent or background task it started cannot run now, though how it
- * ended nobody recorded. Anything else is as it was.
- */
-export function withProcessEnded(entry: TranscriptEntry): TranscriptEntry {
-  switch (entry.kind) {
-    case "assistant":
-      return entry.streaming ? { ...entry, streaming: false } : entry;
-    case "tool": {
-      const status = entry.status === "running" ? "interrupted" : entry.status;
-      const spawns =
-        entry.spawns?.state === "running" || entry.spawns?.state === "idle"
-          ? { ...entry.spawns, state: "unknown" as const }
-          : entry.spawns;
-      const background =
-        entry.background?.state === "running"
-          ? { state: "unknown" as const, summary: undefined }
-          : entry.background;
-      return status === entry.status &&
-        spawns === entry.spawns &&
-        background === entry.background
-        ? entry
-        : { ...entry, status, spawns, background };
-    }
-    default:
-      return entry;
-  }
-}
-
-function closeRequest(
-  requests: readonly PendingRequest[],
-  id: RequestId,
-): readonly PendingRequest[] {
-  const remaining = requests.filter((pending) => pending.id !== id);
-  if (remaining.length === requests.length) {
-    throw new TranscriptInvariantError(`request ${id} is not open`);
-  }
-  return remaining;
-}
-
-// ---------------------------------------------------------------------------
-// Readings. Pure derivations the reconcile round and the page both take from
-// a Transcript, so neither works them out a second time.
-
-/** Whether two lists of background tasks say the same, task for task. */
-export function sameRunningTasks(
-  one: readonly RunningTask[],
-  other: readonly RunningTask[],
-): boolean {
-  return (
-    one.length === other.length &&
-    one.every(
-      (task, index) =>
-        task.id === other[index]!.id &&
-        task.kind === other[index]!.kind &&
-        task.title === other[index]!.title &&
-        task.call === other[index]!.call &&
-        task.startedAt === other[index]!.startedAt &&
-        sameStoppable(task.stoppable, other[index]!.stoppable),
-    )
-  );
-}
-
-function sameStoppable(
-  one: RunningTask["stoppable"],
-  other: RunningTask["stoppable"],
-): boolean {
-  return one === true || other === true
-    ? one === other
-    : one.reason === other.reason;
-}
-
-/** The entries directly under `parent` (`null` for the top level), in display order. */
-export function childrenOf(
-  transcript: Transcript,
-  parent: EntryId | null,
-): readonly TranscriptEntry[] {
-  return transcript.entries.filter((entry) => parentOf(entry) === parent);
-}
-
-/**
- * The usage limit the conversation stands stopped at, if it does: its last
- * top-level entry is the end of a turn a limit stopped (`TurnEndEntry.limit`),
- * and nothing has happened since — no turn running, nothing written and not
- * taken, nothing held, no question open. Anything that moves the
- * conversation on — the person's words, a turn the Agent starts, a restart,
- * a rewind, another session — ends it, which is the one rule that ends a
- * `LimitResume`.
- */
-export function limitStop(transcript: Transcript):
-  | {
-      readonly entry: EntryId;
-      readonly resetsAt: number | undefined;
-      /** What the CLI said of the failure (`TurnEndEntry.detail`). */
-      readonly detail?: string;
-    }
-  | undefined {
-  const { state, requests, pending, sending, entries } = transcript;
-  if (state.phase !== "ready" || state.turn !== "none") return undefined;
-  if (requests.length > 0 || pending.length > 0 || sending.length > 0)
-    return undefined;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (parentOf(entry) !== null) continue;
-    if (entry.kind !== "turn-end") return undefined;
-    // The adapter's reading of the CLI's own signal first; else a failed
-    // turn whose words are the CLI's usage-limit message
-    // (`usageLimitSaid`).
-    if (
-      entry.limit === undefined &&
-      (entry.outcome !== "failed" || usageLimitSaid(entry.detail) === undefined)
-    )
-      return undefined;
-    return {
-      entry: entry.id,
-      resetsAt: entry.limit?.resetsAt,
-      ...(entry.detail === undefined ? {} : { detail: entry.detail }),
-    };
-  }
-  return undefined;
-}
-
-/**
- * When a usage limit lifts, as a CLI's failure says it (`usageLimitSaid`):
- * an instant, a clock time (the next one after the failure was seen, in
- * the machine's local time), or a span from then.
- */
-export type LimitResetSaid =
-  | { readonly kind: "at"; readonly at: number }
-  | { readonly kind: "clock"; readonly hour: number; readonly minute: number }
-  | { readonly kind: "in"; readonly ms: number };
-
-/**
- * Whether a failed turn's words are its CLI's usage-limit message, and when
- * they say it lifts (`reset`, absent: they do not say). The one place a
- * usage limit is read from text, beside the structured readings
- * (`usedUpReset`, the adapters' `LimitStop`), which come first wherever
- * they exist:
- *
- * - Codex: "You've hit your usage limit. … try again at 5:18 AM." (or
- *   "try again in 2 hours 5 minutes");
- * - Claude Code: "Claude AI usage limit reached|1760000000" (the reset in
- *   epoch seconds), "5-hour limit reached ∙ resets 3pm", "You've hit your
- *   limit · resets 5:30am (Asia/Tokyo)".
- *
- * Undefined: not a usage-limit message — the failure stays what it is.
- */
-export function usageLimitSaid(
-  text: string | undefined,
-): { readonly reset?: LimitResetSaid } | undefined {
-  if (text === undefined) return undefined;
-  const limited =
-    /you'?ve hit your (?:usage |session |weekly )?limit/iu.test(text) ||
-    /usage limit (?:reached|exceeded)/iu.test(text) ||
-    /\b(?:\d+-hour|weekly|session) limit reached\b/iu.test(text);
-  if (!limited) return undefined;
-  const epoch = /usage limit reached\|(\d{9,11})\b/iu.exec(text);
-  if (epoch !== null)
-    return { reset: { kind: "at", at: Number(epoch[1]) * 1000 } };
-  const clock =
-    /(?:try again at|resets(?: at)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/iu.exec(
-      text,
-    );
-  if (clock !== null) {
-    const raw = Number(clock[1]);
-    const minute = clock[2] === undefined ? 0 : Number(clock[2]);
-    const half = clock[3]?.toLowerCase();
-    // A bare hour with no minutes and no am/pm is not a time.
-    if (clock[2] === undefined && half === undefined) return {};
-    const hour =
-      half === undefined ? raw : (raw % 12) + (half === "pm" ? 12 : 0);
-    if (hour > 23 || minute > 59) return {};
-    return { reset: { kind: "clock", hour, minute } };
-  }
-  const span =
-    /try again in\s+((?:~?\d+\s*(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)/iu.exec(
-      text,
-    );
-  if (span !== null) {
-    const units: Record<string, number> = {
-      d: 86_400_000,
-      h: 3_600_000,
-      m: 60_000,
-      s: 1_000,
-    };
-    let ms = 0;
-    for (const part of span[1]!.matchAll(/(\d+)\s*([dhms])/giu))
-      ms += Number(part[1]) * units[part[2]!.toLowerCase()]!;
-    if (ms > 0) return { reset: { kind: "in", ms } };
-  }
-  return {};
-}
-
-/**
- * Whether a provider's refusal, in its own words, says the agent is not
- * signed in: its sign-in is missing, expired or revoked, and only the
- * person signing in again gets past it. The one place it is read from
- * text, beside the structured signals the adapters read first (Claude's
- * `authentication_failed`, Codex's `unauthorized` and `account/read`):
- * each adapter reads a refusal of the provider's (never a tool's output)
- * through it, so a sign-in stop is the same condition
- * (`ConversationFailure` `not_signed_in`) whichever CLI said it, and in
- * whichever words:
- *
- * - Claude Code: "Invalid API key · Please run /login", "OAuth token has
- *   expired. Please obtain a new token or refresh your existing token.",
- *   "API Error: 401 … authentication_error";
- * - Codex: "Your access token could not be refreshed because your refresh
- *   token has expired. Please log out and sign in again.";
- * - OpenCode, Cursor (ACP): "Authentication required", "Unauthorized".
- */
-export function signInSaid(text: string | undefined): boolean {
-  if (text === undefined) return false;
-  return (
-    /\b(?:unauthori[sz]ed|unauthenticated|authentication(?:_| )(?:required|failed|error))\b/iu.test(
-      text,
-    ) ||
-    /\bnot (?:signed|logged) in\b/iu.test(text) ||
-    /\bplease (?:run \/login|log ?in|sign ?in)\b/iu.test(text) ||
-    /\b(?:sign|log) ?in again\b/iu.test(text) ||
-    /\binvalid (?:api key|x-api-key|bearer token|access token|credentials?)\b/iu.test(
-      text,
-    ) ||
-    /\b(?:oauth|access|refresh|auth) token (?:has |was |is )?(?:expired|revoked|been revoked|invalid)\b/iu.test(
-      text,
-    ) ||
-    /\brefresh token\b.*\b(?:expired|revoked|already used|invalid)\b/iu.test(
-      text,
-    )
-  );
-}
-
-/**
- * The documented command that signs CLI `kind` (a profile's kind) in, in a
- * terminal on the agent's machine: what DevHub tells the person when the
- * provider says the agent is not signed in. DevHub never signs in itself.
- */
-export function signInCommand(kind: string): string {
-  switch (kind) {
-    case "claude":
-      return "claude auth login";
-    case "codex":
-      return "codex login";
-    case "opencode":
-      return "opencode auth login";
-    case "cursor":
-      return "cursor-agent login";
-    case "acp":
-      return "エージェント自身のドキュメントにあるサインイン手順";
-    default:
-      return `${kind} のサインイン`;
-  }
-}
-
-/**
- * The words DevHub writes, for the person, into a conversation a failure
- * stopped (`turnStop`), once its CLI is started again on the same session
- * (`AgentConversation.restart`): the turn the failure stopped is gone on
- * with from where it stopped (`after-stop`).
- */
-export function resumeAfterStopMessage(kind: TurnStop["kind"]): string {
-  return kind === "sign_in"
-    ? "サインインが切れて止まっていました。サインインし直したので、止まったところから作業を続けてください。"
-    : "失敗して止まっていました。起動し直したので、止まったところから作業を続けてください。";
-}
-
-/**
- * A turn a failure stopped, that a CLI started again can go on with: the
- * provider said the agent is not signed in (`sign_in`, `signInStop`), or
- * the last turn failed for any other reason and nothing has happened since
- * (`failed`: the conversation reads `error`, `conversationStatus`) — but not
- * at a usage limit, whose resume is its own (`limitStop`), and not a CLI
- * that refused to start or that DevHub could not read, which stopped no turn.
- */
-export interface TurnStop {
-  readonly kind: "sign_in" | "failed";
-  /** What the provider or the CLI said of it. */
-  readonly detail: string;
-}
-
-/** The turn a failure stopped, if one stands (`TurnStop`). */
-export function turnStop(transcript: Transcript): TurnStop | undefined {
-  const signedOut = signInStop(transcript);
-  if (signedOut !== undefined) return { kind: "sign_in", ...signedOut };
-  if (transcript.state.phase !== "ready") return undefined;
-  if (conversationStatus(transcript) !== "error") return undefined;
-  if (limitStop(transcript) !== undefined) return undefined;
-  for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
-    const entry = transcript.entries[index]!;
-    if (entry.kind === "turn-end")
-      return { kind: "failed", detail: entry.detail ?? "" };
-  }
-  return undefined;
-}
-
-/**
- * Whether the conversation stands stopped because its provider says the
- * agent is not signed in (`ConversationFailure` `not_signed_in`, whichever
- * adapter read it): the one reading of the condition, until a CLI started
- * again on the session lifts it. Its words, when so.
- */
-export function signInStop(
-  transcript: Pick<Transcript, "state">,
-): { readonly detail: string } | undefined {
-  const { state } = transcript;
-  return state.phase === "broken" && state.failure.code === "not_signed_in"
-    ? { detail: state.failure.detail }
-    : undefined;
-}
-
-/**
- * When the usage limit a conversation stands stopped at (`limitStop`)
- * lifts, from the best reading there is: the CLI's own on the turn's end;
- * else a window of the same CLI's readout used up (`usedUpReset`, the
- * usage readers' and the agents' reports) and not reset by `now`; else what
- * the failure's words say (`usageLimitSaid`), read against `now`, when the
- * stop was first seen. Undefined: nothing says.
- */
-export function limitResetAt(
-  stop: { readonly resetsAt: number | undefined; readonly detail?: string },
-  windows: readonly RateLimit[] | undefined,
-  now: number,
-): number | undefined {
-  if (stop.resetsAt !== undefined) return stop.resetsAt;
-  const read = usedUpReset(
-    (windows ?? []).filter(
-      (one) => one.resetsAt !== undefined && one.resetsAt > now,
-    ),
-  );
-  if (read !== undefined) return read;
-  const reset = usageLimitSaid(stop.detail)?.reset;
-  if (reset === undefined) return undefined;
-  switch (reset.kind) {
-    case "at":
-      return reset.at;
-    case "in":
-      return now + reset.ms;
-    case "clock": {
-      const at = new Date(now);
-      at.setHours(reset.hour, reset.minute, 0, 0);
-      if (at.getTime() <= now) at.setDate(at.getDate() + 1);
-      return at.getTime();
-    }
-  }
-}
-
-/**
- * The notice an adapter writes when the API refused a request because the
- * organization has no credit left (`creditRefusal`): what `creditStop` reads.
- */
-
-/**
- * Whether an API error is Anthropic's "no credit left": a 400
- * `invalid_request_error` (the CLI says `invalid_request`, or
- * `billing_error`) whose text says the credit balance is too low ("Your
- * credit balance is too low to access the Anthropic API…", Claude Code's
- * "Credit balance too low · Add funds: …").
- */
-export function creditRefusal(error: string, text: string): boolean {
-  return (
-    /invalid_request|billing_error/u.test(error) &&
-    /credit balance/iu.test(text)
-  );
-}
-
-/**
- * Whether the conversation's latest turn was refused for want of API credit:
- * the credit notice is newer than any turn that completed.
- */
-export function creditStop(transcript: Transcript): boolean {
-  const { entries } = transcript;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (parentOf(entry) !== null) continue;
-    if (entry.kind === "turn-end" && entry.outcome === "completed")
-      return false;
-    if (
-      entry.kind === "notice" &&
-      entry.text === NOTICE_WORDS.creditExhausted().text
-    )
-      return true;
-  }
-  return false;
-}
-
-/** Whether the most recent turn ended in failure. False before any turn has ended. */
-export function lastTurnFailed(transcript: Transcript): boolean {
-  return lastTurnOutcome(transcript) === "failed";
-}
-
-/**
- * How the conversation's last turn ended (its `turn-end`): completed,
- * interrupted (the person's stop, or DevHub's), or failed; undefined while
- * no turn has ended.
- */
-export function lastTurnOutcome(
-  transcript: Pick<Transcript, "entries">,
-): TurnOutcome | undefined {
-  for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
-    const entry = transcript.entries[index]!;
-    if (entry.kind === "turn-end") return entry.outcome;
-  }
-  return undefined;
-}
-
-/**
- * A permission prompt the Agent's CLI waits on, as the orchestrator's board
- * shows it (docs/orchestrator.md "DevHub's own kinds"):
- * the request to answer, what is asked in Markdown, and the CLI's choices.
- */
-export interface PermissionAsk {
-  readonly request: string;
-  /** What is asked: the tool, the command, the files, the CLI's reason. */
-  readonly what: string;
-  readonly choices: readonly RequestChoice[];
-}
-
-/** The most an asked command, input or diff takes on the board. */
-const ASK_LIMIT = 4000;
-
-function cut(text: string): string {
-  return text.length <= ASK_LIMIT
-    ? text
-    : `${text.slice(0, ASK_LIMIT)}\n… (${String(text.length - ASK_LIMIT)} 文字省略)`;
-}
-
-function fenced(text: string, lang = ""): string {
-  const ticks = /`{3,}/u.test(text) ? "~~~~" : "```";
-  return `${ticks}${lang}\n${cut(text)}\n${ticks}`;
-}
-
-/**
- * A question the Agent asks through its CLI's question tool (Claude's
- * AskUserQuestion, Codex's requestUserInput): for a managed member, its
- * task's leader answers it (docs/orchestrator.md "DevHub's own kinds").
- */
-export interface QuestionAsk {
-  readonly request: string;
-  readonly questions: readonly Question[];
-}
-
-/** The first open request that is a question (never a permission prompt). */
-export function questionAsk(
-  transcript: Pick<Transcript, "requests">,
-): QuestionAsk | undefined {
-  for (const one of transcript.requests)
-    if (one.subject.kind === "question")
-      return { request: one.id, questions: one.subject.questions };
-  return undefined;
-}
-
-/**
- * The answer that declines question request `request` with `words`, for
- * the Agent to read (statiolake/project-items#373: an orchestrated member's
- * question is declined, never left waiting): its CLI's own decline where it
- * offers one that carries words (Claude's AskUserQuestion: a deny, its
- * message `words`); else, where the protocol has none (Codex's
- * requestUserInput takes only answers), `words` as the answer to each
- * question. Undefined: `request` asks no questions.
- */
-export function declineQuestions(
-  request: PendingRequest,
-  words: string,
-): RequestAnswer | undefined {
-  if (request.subject.kind !== "question") return undefined;
-  const decline = request.choices.find(
-    (one) => one.tone === "deny" && one.takesText,
-  );
-  if (decline !== undefined)
-    return { kind: "choice", choiceId: decline.id, text: words };
-  return {
-    kind: "answers",
-    values: Object.fromEntries(
-      request.subject.questions.map((one) => [one.id, words]),
-    ),
-  };
-}
-
-/**
- * The first open request that is a permission prompt — a tool call, a
- * command or a file change; never a question or an MCP form.
- */
-export function permissionAsk(
-  transcript: Pick<Transcript, "requests">,
-): PermissionAsk | undefined {
-  const request = transcript.requests.find(
-    (one) =>
-      one.subject.kind === "tool" ||
-      one.subject.kind === "command" ||
-      one.subject.kind === "file-change",
-  );
-  if (request === undefined) return undefined;
-  const { subject } = request;
-  const lines: string[] = [];
-  switch (subject.kind) {
-    case "tool":
-      lines.push(`ツール: \`${subject.tool}\` — ${subject.title}`);
-      lines.push(fenced(JSON.stringify(subject.input, null, 2), "json"));
-      if (subject.reason !== undefined) lines.push(`理由: ${subject.reason}`);
-      break;
-    case "command":
-      lines.push(`コマンド (\`${subject.cwd}\` で):`);
-      lines.push(fenced(subject.command, "sh"));
-      if (subject.reason !== undefined) lines.push(`理由: ${subject.reason}`);
-      break;
-    case "file-change":
-      lines.push(
-        `ファイルの変更: ${subject.files.map((one) => `\`${one.path}\``).join(", ")}`,
-      );
-      lines.push(
-        fenced(subject.files.map((one) => one.unifiedDiff).join("\n"), "diff"),
-      );
-      break;
-    default:
-      return undefined;
-  }
-  return {
-    request: request.id,
-    what: lines.join("\n\n"),
-    choices: request.choices,
-  };
-}
-
-/**
- * The Agent's status, read off its conversation. A failed turn stays `error`
- * until the next turn starts; a pending request is `waiting` even mid-turn,
- * because somebody has to answer it before the turn goes anywhere.
- *
- * Working is the turn's alone: the adapter says a turn runs from the moment
- * a message is written to the CLI until the CLI's own end of the turn that
- * answers it (Claude's `result`, Codex's `turn/completed`), whatever the CLI
- * printed or did not print in between. What is drawn as sending plays no
- * part in it. DevHub's hold on the person's words counts too, because
- * stopping the CLI (a stop, a continue) loses them: one DevHub holds at the
- * prompt — open to change, or its write failed — waits on the person
- * (`waiting`).
- *
- * With no turn running, what the Agent set going apart from its turn — a
- * command, a subagent, a teammate still at work — is `background`: it is not
- * idle, because stopping it stops them, and it is not working, because it
- * takes the person's next message as an idle Agent does. A failed last turn
- * still says `error` first: that is the one the person has to read.
- */
-export function conversationStatus(transcript: Transcript): AgentStatus {
-  const { state } = transcript;
-  switch (state.phase) {
-    case "connecting":
-      return "unknown";
-    case "broken":
-      return "error";
-    case "ready":
-      if (transcript.requests.length > 0) return "waiting";
-      if (state.turn !== "none") return "working";
-      if (transcript.pending.length > 0) return "waiting";
-      if (lastTurnFailed(transcript)) return "error";
-      return transcript.backgroundTasks.length > 0 ? "background" : "idle";
-  }
-}
-
-/** A `/compact`, with or without its instructions: the CLI's own compaction. */
-export function isCompactCommand(text: string | undefined): boolean {
-  return text !== undefined && /^\s*\/compact(?:\s|$)/u.test(text);
-}
-
-/**
- * Whether the turn running now is upkeep of the conversation rather than
- * work on its task: a turn that only compacts it — DevHub's `/compact` just
- * before the prompt cache goes cold (`CacheKeeper`, origin `auto-compact`:
- * the keep-warm compaction), or the person's own `/compact`. The one
- * predicate (`AgentSnapshot.maintenance`): the orchestrator's escalation
- * notes and `agent.*` events, its 停滞 and the "Finished" notification of
- * the person's own Agents
- * go by the status the Agent had before such a turn, as if it had not run.
- *
- * Read off what started the turn, never its length: the last top-level
- * message since the last turn's end — a `/compact` command (echoed, or drawn
- * when the turn ends) is upkeep, the person's words, an answer or anything
- * else that reached the CLI is work. Until one is drawn, the turn is the
- * oldest message written and not yet taken: Claude prints no echo of a
- * `/compact`, and the turn runs from its write. A compaction the CLI does by
- * itself inside a turn (`compacting`, Claude's auto compact, Codex's
- * `contextCompaction`) is part of that turn's work: whatever started the
- * turn decides. So does a usage-limit resume (`after-limit`): it goes on
- * with the task.
- *
- * The CLI being started on its session again is upkeep too: a `rewinding`
- * turn — a `/resume`, Restart Session, a wake from sleep, the start-up of a
- * rewind — runs until the new CLI has answered its greeting, and does no
- * work (`conversationStatus` still says `working`, for the spinner). What
- * reaches the CLI after it is a turn of its own, and decides for itself.
- */
-export function isMaintenanceTurn(transcript: Transcript): boolean {
-  const { state, entries } = transcript;
-  if (state.phase === "ready" && state.turn === "rewinding") return true;
-  if (state.phase !== "ready" || state.turn !== "running") return false;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "turn-end") break;
-    if (entry.parent !== null) continue;
-    if (entry.kind === "user" || entry.kind === "answer") return false;
-    if (entry.kind === "command") return isCompactCommand(entry.line);
-  }
-  const first = transcript.sending[0];
-  return first !== undefined && isCompactCommand(first.text);
-}
-
-/**
- * Whether the turn running answers a Workspace's group chat: the last
- * top-level message since the last turn's end is the group's (origin
- * `group`), or, until one is drawn, the oldest written and not yet taken
- * is. Such a turn is read in the group (`docs/group-chat.md`): it marks the
- * group's tab, not the Agent's row, and raises no "finished" notification.
- * Decided by origin, as `isMaintenanceTurn` decides upkeep.
- */
-export function isGroupTurn(transcript: Transcript): boolean {
-  const { state, entries } = transcript;
-  if (state.phase !== "ready" || state.turn !== "running") return false;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "turn-end") break;
-    if (entry.parent !== null) continue;
-    if (entry.kind === "user") return entry.origin === "group";
-    if (entry.kind === "answer" || entry.kind === "command") return false;
-  }
-  return transcript.sending[0]?.origin === "group";
-}
-
-/**
- * Which context a message sent now lands in, as a key that changes exactly
- * when the model's context starts afresh: another session (a `/resume` to
- * another conversation, a new CLI) or a compaction. A compaction is counted
- * once a `/compact` turn runs (`isMaintenanceTurn`: whatever is sent during
- * it is taken after it, into the compacted context), and not again when its
- * entry is written. A compaction the CLI does by itself (Claude's auto
- * compact, Codex's `contextCompaction`) counts once its entry is written;
- * a subagent's own compaction (`parent`) is not the conversation's. The
- * orchestrator's skill text goes once per key (`EventDispatcher`).
- */
-export function contextKey(transcript: Transcript): string {
-  const { state, entries } = transcript;
-  let compactions = 0;
-  for (const entry of entries)
-    if (entry.kind === "compaction" && entry.parent === null) compactions += 1;
-  let compacting =
-    state.phase === "ready" &&
-    state.turn === "running" &&
-    isMaintenanceTurn(transcript);
-  for (let index = entries.length - 1; compacting && index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "turn-end") break;
-    if (entry.kind === "compaction" && entry.parent === null)
-      compacting = false;
-  }
-  return `${transcript.session.sessionId ?? "-"}:${String(
-    compactions + (compacting ? 1 : 0),
-  )}`;
-}
-
-/**
- * The status a watcher of work goes by: while a maintenance turn runs
- * (`isMaintenanceTurn`), the one the Agent had before it — idle when none
- * was seen — so it neither starts nor ends anything.
- */
-export function workStatus(
-  agent: { readonly status: string; readonly maintenance?: boolean },
-  before: string | undefined,
-): string {
-  return agent.maintenance === true && agent.status === "working"
-    ? (before ?? "idle")
-    : agent.status;
-}
-
-/**
- * What the Agent is doing, in its own words: the title of the latest running
- * tool call, else the in-progress step of the latest plan. Outside a turn,
- * what works in the background: the one task's title, or how many there are.
- */
-export function conversationActivity(
-  transcript: Transcript,
-): string | undefined {
-  const { state, entries, backgroundTasks } = transcript;
-  if (state.phase !== "ready") return undefined;
-  if (state.turn !== "running") {
-    if (state.turn !== "none" || backgroundTasks.length === 0) return undefined;
-    return backgroundTasks.length === 1
-      ? backgroundTasks[0]!.title
-      : `バックグラウンドタスク ${String(backgroundTasks.length)} 件`;
-  }
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "tool" && entry.status === "running") return entry.title;
-  }
-  const plan = latestPlan(transcript)?.steps;
-  return plan?.find((step) => step.status === "in_progress")?.text;
-}
-
-/**
- * The Agent's plan as it last stood: the latest plan block of an answer
- * (Codex) or plan a call set (Claude's TodoWrite), and the entry it is on.
- */
-export function latestPlan(
-  transcript: Transcript,
-):
-  | { readonly entry: EntryId; readonly steps: readonly PlanStep[] }
-  | undefined {
-  const { entries } = transcript;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind === "tool" && entry.plan !== undefined)
-      return { entry: entry.id, steps: entry.plan };
-    if (entry.kind !== "assistant") continue;
-    for (let block = entry.blocks.length - 1; block >= 0; block -= 1) {
-      const candidate = entry.blocks[block]!;
-      if (candidate.kind === "plan")
-        return { entry: entry.id, steps: candidate.steps };
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -3018,31 +1721,3 @@ export function latestPlan(
  * why, and nothing was dropped.
  */
 export type RewindOutcome = "rewound" | "refused";
-
-/**
- * The messages the conversation can be rewound to before now: the person's
- * top-level messages, those DevHub sent for them after a usage limit
- * included, that the CLI can cut before, when the session can take turns
- * back, nothing is running or waiting, and DevHub holds no message of the
- * person's. Rewinding drops the message and everything after it.
- */
-export function rewindTargets(transcript: Transcript): ReadonlySet<EntryId> {
-  const { state, session, requests, entries, pending } = transcript;
-  if (!session.canRewind || requests.length > 0 || pending.length > 0)
-    return NO_TARGETS;
-  if (state.phase !== "ready" || state.turn !== "none") return NO_TARGETS;
-  return new Set(
-    entries.flatMap((entry) =>
-      entry.kind === "user" &&
-      entry.parent === null &&
-      (entry.origin === "person" ||
-        entry.origin === "after-limit" ||
-        entry.origin === "after-stop") &&
-      entry.rewindable
-        ? [entry.id]
-        : [],
-    ),
-  );
-}
-
-const NO_TARGETS: ReadonlySet<EntryId> = new Set();

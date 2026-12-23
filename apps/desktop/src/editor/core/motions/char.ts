@@ -4,25 +4,28 @@
  * `<Down>` `<Up>` by lines.
  *
  * Left and right wrap to the neighbouring line where `editor.which_wrap` says so
- * (`options/m1.ts`: `<BS>` `b`, `<Space>` `s`, `h`, `l`, `<Left>` `<`,
+ * (`options/whichwrap.ts`: `<BS>` `b`, `<Space>` `s`, `h`, `l`, `<Left>` `<`,
  * `<Right>` `>`). A step that moves nowhere fails, but the count only has to
- * move once: `5l` three characters from the end goes there.
+ * move once: `5l` three characters from the end goes there. After `c` it never
+ * fails: `cl` on an empty line (and `s`, which is it) and `ch` at a line start
+ * delete nothing and insert.
  *
  * Up and down keep curswant, a pixel x: the cursor goes to the line's
  * first screen row, at the position nearest to that x (`View.positionAtX`),
  * or to the line end after `$` (`wantX: "eol"`). They fail on the first and
  * last line only; a count past them goes as far as there is. A closed fold
- * is one line to them (`View.folding`): the cursor stops on its first line
- * and the next step leaves it; after an operator `j` takes all its lines.
+ * is one line to them (`closedFold.ts`): the cursor stops on its first line
+ * and the next step leaves it. An operator takes all its lines, as it does
+ * for every linewise target (`commandTargets.ts`).
  */
 
 import type { MotionContext, MotionResult } from "../context";
-import { isVisual } from "../cursors";
 import { positionAtWantX } from "../change";
+import { shownAsOne } from "../closedFold";
 import { defineMotion } from "../registry";
-import { whichwrap } from "../options/m1";
+import { wraps } from "../options/whichwrap";
 import { graphemeStart, lastGraphemeStart, nextGrapheme } from "../text";
-import type { Cursor, Pos } from "../types";
+import { isVisual, type Cursor, type Pos } from "../types";
 
 /** The column of the grapheme before `column` on the line (1-based), or `undefined` at its start. */
 function columnBefore(text: string, column: number): number | undefined {
@@ -35,11 +38,6 @@ function columnAfter(text: string, column: number): number | undefined {
   if (column - 1 >= text.length) return undefined;
   const next = nextGrapheme(text, column - 1);
   return next < text.length ? next + 1 : undefined;
-}
-
-/** Whether `editor.which_wrap` holds the flag. */
-function wraps(ctx: MotionContext, flag: string): boolean {
-  return ctx.option(whichwrap).includes(flag);
 }
 
 /** `d` and `c` are waiting (`d<BS>` at a line start). */
@@ -83,7 +81,7 @@ export function stepLeft(
     }
     moved = true;
   }
-  if (!moved) return undefined;
+  if (!moved && ctx.operator !== "change") return undefined;
   const pos = { lineNumber, column };
   return noExclusiveAdjust ? { pos, noExclusiveAdjust } : pos;
 }
@@ -117,7 +115,9 @@ export function stepRight(
     }
     moved = true;
   }
-  return moved ? { lineNumber, column } : undefined;
+  return moved || ctx.operator === "change"
+    ? { lineNumber, column }
+    : undefined;
 }
 
 /** Line `lineNumber` at curswant: its first screen row's position nearest to the x, or the line end. */
@@ -133,41 +133,35 @@ export function positionOnLine(
 }
 
 /**
- * `lines` lines down (negative: up), as far as there are, at the cursor's
- * curswant; `undefined` when already on the edge line (Vim's `cursor_down`).
+ * The line `lines` below `from` (negative: above), as far as there are;
+ * `undefined` when already on the edge line (Vim's `cursor_down`). A closed
+ * fold is one line, its first.
  */
+export function lineStep(
+  ctx: MotionContext,
+  from: number,
+  lines: number,
+): number | undefined {
+  const foldAt = (line: number) => shownAsOne(ctx.view, ctx.buffer, line);
+  const last = ctx.buffer.getLineCount();
+  let to = from;
+  for (let n = Math.abs(lines); n > 0; n--) {
+    const next = lines > 0 ? foldAt(to).endLine + 1 : foldAt(to).startLine - 1;
+    if (next < 1 || next > last) break;
+    to = next;
+  }
+  to = foldAt(to).startLine;
+  return to === from ? undefined : to;
+}
+
+/** `lineStep` from the cursor, at its curswant. */
 export function lineDelta(
   ctx: MotionContext,
   cursor: Cursor,
   lines: number,
 ): Pos | undefined {
-  const from = cursor.head.lineNumber;
-  const last = ctx.buffer.getLineCount();
-  const closed = ctx.view.folding.regions().filter((r) => r.collapsed);
-  // The outermost closed fold over a line, which a step takes as one line.
-  const foldAt = (line: number) =>
-    closed.find((r) => r.startLine <= line && line <= r.endLine);
-  let to = from;
-  for (let n = Math.abs(lines); n > 0; n--) {
-    if (lines > 0) {
-      const next = (foldAt(to)?.endLine ?? to) + 1;
-      if (next > last) break;
-      to = next;
-    } else {
-      if (to <= 1) break;
-      to = foldAt(to - 1)?.startLine ?? to - 1;
-    }
-  }
-  const fold = foldAt(to);
-  // On a closed fold the cursor is on its first line (Vim's cursor_down);
-  // after an operator `j` takes the whole fold (Vim widens the lines).
-  if (fold && ctx.operator !== undefined && lines > 0) {
-    // a hidden line has no place on screen: the line is what counts
-    return { lineNumber: fold.endLine, column: 1 };
-  }
-  if (fold) to = fold.startLine;
-  if (to === from) return undefined;
-  return positionOnLine(ctx, to, cursor.wantX);
+  const to = lineStep(ctx, cursor.head.lineNumber, lines);
+  return to === undefined ? undefined : positionOnLine(ctx, to, cursor.wantX);
 }
 
 export const left = defineMotion({

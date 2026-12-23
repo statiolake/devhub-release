@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   wipBranchForIssue,
   gitHubItemUrl,
-  branchIssueMark,
+  issueName,
   branchNamesIssue,
   issueFromBranch,
   issueUrl,
@@ -10,6 +10,13 @@ import {
   parseGitHubItemUrl,
   parseGitHubRepositoryUrl,
   parseIssueUrl,
+  gitHubItemKey,
+  gitHubUrlKey,
+  isPullKey,
+  itemIdentity,
+  linkKey,
+  linkName,
+  parseIssueName,
 } from "./github.js";
 
 describe("an Issue or pull request URL", () => {
@@ -160,24 +167,24 @@ describe("the branch naming convention", () => {
 
 describe("a branch for an Issue of another repository", () => {
   const TRACKER = {
-    owner: "statiolake",
-    repository: "project-items",
+    owner: "acme",
+    repository: "tracker",
     number: 111,
   } as const;
-  const CODE = { owner: "statiolake", repository: "devhub" } as const;
+  const CODE = { owner: "acme", repository: "app" } as const;
 
   it("reads the repository the branch names, as GitHub writes it", () => {
-    // In a clone of statiolake/devhub, `feature/111-project-items-…` was read
-    // as statiolake/devhub#111: whose Issue it was could not be read at all.
-    const branch = `feature/${branchIssueMark(TRACKER)}-naming`;
-    expect(branch).toBe("feature/statiolake/project-items#111-naming");
+    // In a clone of acme/app, `feature/111-tracker-…` was read
+    // as acme/app#111: whose Issue it was could not be read at all.
+    const branch = `feature/${issueName(TRACKER)}-naming`;
+    expect(branch).toBe("feature/acme/tracker#111-naming");
     expect(issueFromBranch(branch)).toEqual({
       number: 111,
-      in: { owner: "statiolake", repository: "project-items" },
+      in: { owner: "acme", repository: "tracker" },
     });
-    expect(issueFromBranch("statiolake/project-items#111")).toEqual({
+    expect(issueFromBranch("acme/tracker#111")).toEqual({
       number: 111,
-      in: { owner: "statiolake", repository: "project-items" },
+      in: { owner: "acme", repository: "tracker" },
     });
     expect(issueFromBranch("alice/acme/my.repo_2#7-x")).toEqual({
       number: 7,
@@ -193,7 +200,7 @@ describe("a branch for an Issue of another repository", () => {
   });
 
   it("names an Issue only in the repository it is numbered in", () => {
-    const tracker = `feature/${branchIssueMark(TRACKER)}-naming`;
+    const tracker = `feature/${issueName(TRACKER)}-naming`;
     expect(branchNamesIssue(tracker, TRACKER, CODE)).toBe(true);
     // The code repository's own #111 is another Issue.
     expect(branchNamesIssue(tracker, { ...CODE, number: 111 }, CODE)).toBe(
@@ -205,9 +212,9 @@ describe("a branch for an Issue of another repository", () => {
     ).toBe(true);
     expect(branchNamesIssue("feature/111-naming", TRACKER, CODE)).toBe(false);
     // Owner and repository compare as GitHub's, without case.
-    expect(
-      branchNamesIssue("feature/Statiolake/Project-Items#111", TRACKER, CODE),
-    ).toBe(true);
+    expect(branchNamesIssue("feature/Acme/Tracker#111", TRACKER, CODE)).toBe(
+      true,
+    );
   });
 });
 
@@ -260,5 +267,59 @@ describe("an agent's link naming an item", () => {
     ).toBe(false);
     expect(linkNamesItem(undefined, item)).toBe(false);
     expect(linkNamesItem("not a url", item)).toBe(false);
+  });
+});
+
+describe("one key and one name for an item", () => {
+  const KEY = "https://github.com/acme/app/pull/9";
+
+  it("is the same however its page is written", () => {
+    for (const url of [
+      "https://github.com/Acme/App/pull/9",
+      "http://www.github.com/acme/app/pull/9/files#diff",
+      " https://github.com/acme/app/pull/9#issuecomment-1 ",
+      "https://github.com/acme/app/pull/9/",
+    ])
+      expect(gitHubUrlKey(url)).toBe(KEY);
+    expect(
+      gitHubItemKey({
+        owner: "Acme",
+        repository: "App",
+        number: 9,
+        kind: "pull",
+      }),
+    ).toBe(KEY);
+    expect(isPullKey(KEY)).toBe(true);
+    expect(isPullKey("https://github.com/acme/app/issues/9")).toBe(false);
+  });
+
+  it("is no other link's, which is kept as itself", () => {
+    for (const url of ["https://notion.so/page", "https://github.com/acme/app"])
+      expect([gitHubUrlKey(url), linkKey(url), linkName(url)]).toEqual([
+        undefined,
+        url,
+        url,
+      ]);
+  });
+
+  it("tells one item by either of its pages, on an Enterprise host too", () => {
+    expect(itemIdentity("https://ghe.example.com/Acme/App/issues/9")).toBe(
+      itemIdentity("http://ghe.example.com/acme/app/pull/9/files"),
+    );
+    expect(itemIdentity("https://ghe.example.com/acme/app/issues/9")).not.toBe(
+      itemIdentity("https://github.com/acme/app/issues/9"),
+    );
+    expect(gitHubUrlKey("https://ghe.example.com/acme/app/pull/9")).toBe(
+      undefined,
+    );
+  });
+
+  it("reads back the name it writes", () => {
+    const item = { owner: "Acme", repository: "app.js", number: 9 };
+    expect(parseIssueName(issueName(item))).toEqual(item);
+    expect(parseIssueName("acme/app/pull#9")).toBeUndefined();
+    expect(linkName("https://github.com/Acme/app.js/pull/9/files")).toBe(
+      issueName(item),
+    );
   });
 });

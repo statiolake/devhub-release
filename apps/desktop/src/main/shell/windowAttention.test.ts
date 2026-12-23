@@ -9,34 +9,34 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { WindowAttention, wantsAttention } from "./windowAttention.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import { owedLook, WindowAttention } from "./windowAttention.js";
+import { addRunningAgent } from "../../model/agents.testKit.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import {
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
 
-function snapshot(options: {
-	readonly unreadAgentId?: string;
-	readonly selectedAgentId?: string;
-}): AppSnapshotWire {
-	return {
-		selection: {
-			context: options.selectedAgentId
-				? { kind: "agent", agentId: options.selectedAgentId }
-				: { kind: "global" },
-		},
-		workspaces: [
-			{
-				agents: [
-					{
-						id: "a",
-						unread: options.unreadAgentId === "a" ? "idle" : undefined,
-					},
-					{
-						id: "b",
-						unread: options.unreadAgentId === "b" ? "idle" : undefined,
-					},
-				],
-			},
-		],
-	} as unknown as AppSnapshotWire;
+const REPO = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
+
+/** The person's one Agent, selected, its turn over while the window was in front or not. */
+function finished(focused: boolean, managed = false) {
+	const model = scratchModel();
+	model.addWorkspace(localWorkspace("/src/repo", REPO));
+	addRunningAgent(
+		model,
+		REPO,
+		AGENT,
+		AgentProfile.create(agentProfileId("claude"), "Claude", "claude", "claude"),
+	);
+	if (managed) model.agent(AGENT)!.setManaged(true);
+	model.selectContext({ kind: "agent", agentId: AGENT });
+	model.setWindowFocused(focused);
+	model.setAgentStatus(AGENT, "working");
+	model.setAgentStatus(AGENT, "idle");
+	return model;
 }
 
 function dock() {
@@ -51,23 +51,21 @@ function dock() {
 }
 
 describe("what asks for the person's attention", () => {
-	it("is an unread Agent that is not the one being looked at", () => {
-		expect(wantsAttention(snapshot({ unreadAgentId: "a" }))).toBe(true);
+	it("is an Agent that finished while the window was behind another app, the one selected too, until the person comes back", () => {
+		const model = finished(false);
+		expect(owedLook(model, () => false)).toBe(true);
+		model.setWindowFocused(true);
+		expect(owedLook(model, () => false)).toBe(false);
 	});
 
-	/**
-	 * Opening it reads it, so this case is the retract rule: there is no second
-	 * condition to keep in step, and no way for the signal to outlive its
-	 * reason.
-	 */
-	it("is not the unread Agent the selection is already on", () => {
-		expect(
-			wantsAttention(snapshot({ unreadAgentId: "a", selectedAgentId: "a" })),
-		).toBe(false);
+	it("is not one that finished under the person's eyes", () => {
+		expect(owedLook(finished(true), () => false)).toBe(false);
 	});
 
-	it("is nothing at all when nothing is unread", () => {
-		expect(wantsAttention(snapshot({}))).toBe(false);
+	it("is not the orchestrator's work, unless the person talks with it", () => {
+		const model = finished(false, true);
+		expect(owedLook(model, () => false)).toBe(false);
+		expect(owedLook(model, () => true)).toBe(true);
 	});
 });
 
@@ -75,18 +73,17 @@ describe("how the window says it", () => {
 	it("badges the Dock while something is waiting, and only while", () => {
 		const { calls, dock: fake } = dock();
 		const attention = new WindowAttention(fake);
-		attention.observe(snapshot({ unreadAgentId: "a" }));
+		attention.observe(true);
 		expect(calls).toEqual(["badge:●"]);
-		attention.observe(snapshot({}));
+		attention.observe(false);
 		expect(calls).toEqual(["badge:●", "badge:-"]);
 	});
 
 	it("says it once, however many times it is told the same thing", () => {
 		const { calls, dock: fake } = dock();
 		const attention = new WindowAttention(fake);
-		attention.observe(snapshot({ unreadAgentId: "a" }));
-		attention.observe(snapshot({ unreadAgentId: "a" }));
-		attention.observe(snapshot({ unreadAgentId: "b" }));
+		attention.observe(true);
+		attention.observe(true);
 		expect(calls).toEqual(["badge:●"]);
 	});
 

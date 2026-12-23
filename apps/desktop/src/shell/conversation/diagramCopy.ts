@@ -12,7 +12,9 @@
  * page's own clipboard is gated on the view having the focus.
  */
 
+import { namedFailure } from "../../model/failure";
 import { svgDataUrl, type SvgSize } from "./diagramSvg";
+import { Refusal } from "../../model/refusal";
 
 export const MAX_CANVAS_SIDE = 8192;
 /** Room around the picture, in CSS pixels, so a paste does not crop it to its ink. */
@@ -40,25 +42,90 @@ export async function svgToPng(
   pixelRatio: number = window.devicePixelRatio,
   margin: number = PNG_MARGIN,
 ): Promise<Uint8Array> {
-  const image = new Image();
-  image.decoding = "async";
-  image.src = svgDataUrl(svg);
-  await image.decode();
-  const scale = rasterScale(size, pixelRatio, margin);
-  const canvas = document.createElement("canvas");
-  const room = margin * scale;
-  canvas.width = Math.max(1, Math.round(size.width * scale + 2 * room));
-  canvas.height = Math.max(1, Math.round(size.height * scale + 2 * room));
-  const context = canvas.getContext("2d");
-  if (context === null) throw new Error("描画先のキャンバスがありません。");
-  if (background !== undefined) {
-    context.fillStyle = background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
+  return pngOfPicture(svgDataUrl(svg), () => {
+    const scale = rasterScale(size, pixelRatio, margin);
+    return {
+      width: size.width * scale,
+      height: size.height * scale,
+      room: margin * scale,
+      background,
+    };
+  });
+}
+
+/** How a picture is painted, in the canvas's pixels. */
+interface Painted {
+  readonly width: number;
+  readonly height: number;
+  /** Room around it. */
+  readonly room: number;
+  /** What is under it (none: transparent). */
+  readonly background: string | undefined;
+}
+
+/**
+ * The picture at `src`, loaded and painted `as` said of it, as PNG bytes. A
+ * failure is thrown as its wire (`NamedFailure`): the preload it goes through
+ * (`Making`, `ipc/clipboard.ts`) carries only an error's message.
+ */
+export async function pngOfPicture(
+  src: string,
+  as: (image: HTMLImageElement) => Painted,
+): Promise<Uint8Array> {
+  try {
+    const image = new Image();
+    image.decoding = "async";
+    image.src = src;
+    await image.decode();
+    const { width, height, room, background } = as(image);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width + 2 * room));
+    canvas.height = Math.max(1, Math.round(height + 2 * room));
+    const context = canvas.getContext("2d");
+    if (context === null) throw new Refusal("描画先のキャンバスがありません。");
+    if (background !== undefined) {
+      context.fillStyle = background;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(image, room, room, width, height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (blob === null)
+      throw new Refusal(
+        `${canvas.width} × ${canvas.height} の PNG を作れませんでした。`,
+      );
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch (error) {
+    throw namedFailure(
+      error instanceof Refusal
+        ? error
+        : new Refusal("画像を PNG にできませんでした。", undefined, {
+            cause: error,
+          }),
+    );
   }
-  context.drawImage(image, room, room, size.width * scale, size.height * scale);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
-  if (blob === null) throw new Error("図を PNG にできませんでした。");
-  return new Uint8Array(await blob.arrayBuffer());
+}
+
+/**
+ * The image at `url` (a `data:` URL) as PNG bytes: its own, when it is a PNG
+ * already; an animation's first frame. An SVG, which has no pixels of its
+ * own, is painted as sharp as a diagram is.
+ */
+export async function pngOf(url: string): Promise<Uint8Array> {
+  const comma = url.indexOf(",");
+  if (url.startsWith("data:image/png;base64,")) {
+    return Uint8Array.from(atob(url.slice(comma + 1)), (c) => c.charCodeAt(0));
+  }
+  return pngOfPicture(url, ({ naturalWidth: width, naturalHeight: height }) => {
+    const scale = url.startsWith("data:image/svg+xml")
+      ? rasterScale({ width, height }, window.devicePixelRatio, 0)
+      : 1;
+    return {
+      width: width * scale,
+      height: height * scale,
+      room: 0,
+      background: undefined,
+    };
+  });
 }

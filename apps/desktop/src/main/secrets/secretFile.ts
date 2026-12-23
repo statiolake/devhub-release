@@ -8,7 +8,10 @@
  * (`secretReaderLines`).
  */
 
+import { meansAbsent } from "../runtime/meansAbsent.js";
 import { constants, promises as fs } from "node:fs";
+import { failureText } from "../../model/failure.js";
+import { failureReason } from "../failureReason.js";
 
 /** What of a `stat` (of an open file, or an `lstat`) the rule reads. */
 export interface SecretFileStat {
@@ -34,10 +37,10 @@ export function secretFileRefusal(
 	if (!stat.isFile())
 		return `${path} はファイルではありません。DevHub はシークレットをファイルからだけ読みます`;
 	if (uid !== undefined && stat.uid !== uid)
-		return `${path} は別のログイン (uid ${String(stat.uid)}) のものです。DevHub はシークレットをこのログインのファイルからだけ読みます`;
+		return `${path} は別のログイン（uid ${String(stat.uid)}）のものです。DevHub はシークレットをこのログインのファイルからだけ読みます`;
 	const mode = stat.mode & 0o7777;
 	if (mode !== 0o600 && mode !== 0o400)
-		return `${path} はほかの人も読み書きできます (mode ${mode.toString(8).padStart(4, "0")})。DevHub はシークレットを 0600 のファイルからだけ読みます`;
+		return `${path} はほかの人も読み書きできます（mode ${mode.toString(8).padStart(4, "0")}）。DevHub はシークレットを 0600 のファイルからだけ読みます`;
 	return undefined;
 }
 
@@ -50,7 +53,7 @@ export const SECRET_FILE_BYTES = 64 * 1024;
 /** What reading a secret file came to (`readSecretFile`). */
 export type SecretFileRead =
 	| { readonly kind: "absent" }
-	| { readonly kind: "refused"; readonly why: string }
+	| { readonly kind: "refused"; readonly reason: string }
 	| { readonly kind: "read"; readonly text: string };
 
 /**
@@ -58,8 +61,9 @@ export type SecretFileRead =
  * opened first — not following a symlink, and not waiting on a pipe — and
  * that open file's own `stat` is what `secretFileRefusal` is asked, so
  * nothing put in its place between a check and a read is what is read.
- * Not there is `absent`; anything else that stops it (a symlink, a file
- * this login may not open) is `refused`, saying why.
+ * Not there, or not even the folder it would be in, is `absent`; anything
+ * else that stops it (a symlink, a file this login may not open) is
+ * `refused`, saying why.
  */
 export async function readSecretFile(
 	path: string,
@@ -72,21 +76,20 @@ export async function readSecretFile(
 			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
 		);
 	} catch (failure: unknown) {
-		const code = (failure as NodeJS.ErrnoException).code;
-		if (code === "ENOENT") return { kind: "absent" };
-		if (code === "ELOOP")
+		if (meansAbsent(failure)) return { kind: "absent" };
+		if ((failure as NodeJS.ErrnoException).code === "ELOOP")
 			return {
 				kind: "refused",
-				why: `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
+				reason: `${path} はシンボリックリンクです。DevHub はシークレットを専用のファイルからだけ読みます`,
 			};
 		return {
 			kind: "refused",
-			why: `${path} を開けませんでした (${failure instanceof Error ? failure.message : String(failure)})`,
+			reason: `${path} を開けませんでした（${failureReason(failure, `${path} was not opened`)}）`,
 		};
 	}
 	try {
 		const why = secretFileRefusal(path, await handle.stat(), uid);
-		if (why !== undefined) return { kind: "refused", why };
+		if (why !== undefined) return { kind: "refused", reason: why };
 		// Read to one byte past the limit, and no more: that byte is what
 		// says a file is over it.
 		const buffer = Buffer.alloc(SECRET_FILE_BYTES + 1);
@@ -105,13 +108,13 @@ export async function readSecretFile(
 		if (length > SECRET_FILE_BYTES)
 			return {
 				kind: "refused",
-				why: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
+				reason: `${path} は DevHub がシークレットを読む上限 ${String(SECRET_FILE_BYTES)} バイトを超えています`,
 			};
 		return { kind: "read", text: buffer.toString("utf8", 0, length) };
 	} catch (failure: unknown) {
 		return {
 			kind: "refused",
-			why: `${path} could not be read (${failure instanceof Error ? failure.message : String(failure)})`,
+			reason: `${path} could not be read (${failureText(failure)})`,
 		};
 	} finally {
 		await handle.close();

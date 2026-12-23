@@ -27,6 +27,9 @@
  * One sentence per obstacle, in one place.
  */
 
+import { Refusal } from "./refusal.js";
+import { baseName } from "./pathNames.js";
+
 export type ResumeObstacle =
   | {
       /**
@@ -105,22 +108,17 @@ export function isFolderObstacle(
 /**
  * A resume that cannot start, refused before anything is opened or drawn:
  * what is in the way, typed. Its message is the program's own (the
- * `devhub` CLI prints it, the journal keeps it); what the person reads is
- * `obstacleSaid(obstacle)`, never the message.
+ * `devhub` CLI prints it, the journal keeps it); what the person is shown
+ * is `obstacleSaid(obstacle)`, never the message.
  */
-export class ResumeRefused extends Error {
+export class ResumeRefused extends Refusal {
   constructor(
     readonly obstacle: ResumeObstacle,
     message: string = obstacleInEnglish(obstacle),
   ) {
-    super(message);
+    super(message, obstacleSaid(obstacle));
     this.name = "ResumeRefused";
   }
-}
-
-function folderName(folder: string): string {
-  const trimmed = folder.replace(/\/+$/u, "");
-  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
 }
 
 /** What the person can do instead, when going on is not possible. */
@@ -146,10 +144,31 @@ export function obstacleSaid(obstacle: ResumeObstacle): string {
       return `セッションを実行していた ${obstacle.folder} は、いまはフォルダではなくファイルです。フォルダに戻すと再開できます。そうでなければ${START_ANEW}`;
     case "clone_unknown":
       return obstacle.clones.length === 0
-        ? `ワークツリー ${folderName(obstacle.folder)} は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。`
-        : `ワークツリー ${folderName(obstacle.folder)} は削除済みで、作り直す元になりうるリポジトリが複数あります（${obstacle.clones.join("、")}）。どれから作り直すか決められないため、${START_ANEW}`;
+        ? `ワークツリー ${baseName(obstacle.folder)} は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。`
+        : `ワークツリー ${baseName(obstacle.folder)} は削除済みで、作り直す元になりうるリポジトリが複数あります（${obstacle.clones.join("、")}）。どれから作り直すか決められないため、${START_ANEW}`;
     case "profile_gone":
       return `プロファイル「${obstacle.profile}」はもう DevHub の設定にありません。設定に戻すと再開できます。そうでなければ${START_ANEW}`;
+  }
+}
+
+/**
+ * Whether the person can take the obstacle away and go on with the same
+ * conversation, as `obstacleSaid` tells them how; else a new Agent is all
+ * there is.
+ */
+export function obstacleYields(obstacle: ResumeObstacle): boolean {
+  switch (obstacle.kind) {
+    case "folder_file":
+    case "profile_gone":
+    case "profile_cli_mismatch":
+      return true;
+    case "clone_unknown":
+      return obstacle.clones.length === 0;
+    case "session_gone":
+    case "no_session":
+    case "place_unknown":
+    case "cli_unresumable":
+      return false;
   }
 }
 

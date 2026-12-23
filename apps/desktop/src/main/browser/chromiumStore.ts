@@ -11,9 +11,12 @@
  * decrypts them is `cookieCrypto.ts`, for the sites the person chose.
  */
 
+import { isMissing } from "../../model/atomicFile.js";
 import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { failureText } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
 
 export type ChromiumBrowserId = "chrome" | "edge";
 
@@ -56,6 +59,14 @@ export const CHROMIUM_BROWSERS: readonly ChromiumBrowser[] = [
 
 /** The platforms an import reads from. */
 export type ImportPlatform = "darwin" | "linux";
+
+/** What the browser's key is kept as: the Keychain's service, the keyring's label. */
+export function safeStorageOf(
+	browser: ChromiumBrowser,
+	platform: ImportPlatform,
+): string {
+	return `${platform === "darwin" ? browser.macKeyName : browser.linuxKeyName} Safe Storage`;
+}
 
 export function isImportPlatform(
 	platform: NodeJS.Platform,
@@ -116,7 +127,7 @@ export async function chromiumProfiles(
 		try {
 			text = await readFile(localState, "utf8");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			if (isMissing(error)) continue;
 			throw error;
 		}
 		for (const profile of profilesOfLocalState(text, localState)) {
@@ -148,14 +159,15 @@ export function profilesOfLocalState(
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw new Error(
-			`${path} を JSON として読めません: ${error instanceof Error ? error.message : String(error)}`,
+		throw new Refusal(
+			`${path} を JSON として読めません: ${failureText(error)}`,
+			`${path} を JSON として読めません。`,
 		);
 	}
 	const cache = (parsed as { profile?: { info_cache?: unknown } } | null)
 		?.profile?.info_cache;
 	if (typeof cache !== "object" || cache === null) {
-		throw new Error(`${path} に profile.info_cache がありません`);
+		throw new Refusal(`${path} に profile.info_cache がありません`);
 	}
 	return Object.entries(cache as Record<string, unknown>)
 		.map(([directory, info]) => {
@@ -187,7 +199,7 @@ async function cookieStoreOf(profile: string): Promise<string | undefined> {
 			if (newest === undefined || mtimeMs > newest.at)
 				newest = { path, at: mtimeMs };
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			if (!isMissing(error)) throw error;
 		}
 	}
 	return newest?.path;
@@ -204,7 +216,7 @@ async function loginStoresOf(profile: string): Promise<readonly string[]> {
 			await stat(path);
 			found.push(path);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			if (!isMissing(error)) throw error;
 		}
 	}
 	return found;
@@ -268,7 +280,7 @@ async function readCopy<T>(
 			try {
 				await copyFile(`${file}${suffix}`, `${copy}${suffix}`);
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				if (!isMissing(error)) throw error;
 			}
 		}
 		const database = open(copy);
@@ -304,7 +316,7 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	const meta = query("SELECT value FROM meta WHERE key = 'version'")[0];
 	const metaVersion = Number.parseInt(String(meta?.value ?? ""), 10);
 	if (!Number.isInteger(metaVersion)) {
-		throw new Error("Cookie データベースの meta.version を読めません");
+		throw new Refusal("Cookie データベースの meta.version を読めません");
 	}
 	const columns = new Set(
 		query("PRAGMA table_info(cookies)").map((column) => String(column.name)),
@@ -322,7 +334,7 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 	const httpOnly = pick("is_httponly", "httponly");
 	const missing = required.filter((name) => !columns.has(name));
 	if (missing.length > 0 || secure === undefined || httpOnly === undefined) {
-		throw new Error(
+		throw new Refusal(
 			`Cookie データベースの形式が想定と違います（列 ${[...missing, ...(secure === undefined ? ["is_secure"] : []), ...(httpOnly === undefined ? ["is_httponly"] : [])].join(", ")} がありません）`,
 		);
 	}
@@ -387,7 +399,7 @@ function readLogins(database: ReturnType<OpenDatabase>): StoredLogin[] {
 		"password_value",
 	].filter((name) => !columns.has(name));
 	if (missing.length > 0) {
-		throw new Error(
+		throw new Refusal(
 			`パスワードのデータベースの形式が想定と違います（列 ${missing.join(", ")} がありません）`,
 		);
 	}

@@ -6,7 +6,7 @@
  * an Agent on this machine has; only what needs the machine is main's. A
  * stream (`spawnStream`) is started by main's runtime — the `ssh -T` it
  * composes, the session slot it holds, its refusals — in the process host,
- * and its bytes come here over a port of their own (`StreamRequest.to`), so
+ * and its bytes come here over a port of their own (`StreamRequest.sink`), so
  * that main brokers the stream and never reads it. How it ended comes from
  * main, which is where the refusal is decided. A command (`exec`: the end of
  * the journal of a host that is over) is main's and answered as data.
@@ -14,7 +14,7 @@
 
 import { Buffer } from "node:buffer";
 
-import type { AgentId } from "../../model/domain.js";
+import type { AgentId } from "../../model/ids.js";
 import type { HostRuntime } from "../agent/conversation/hostLink.js";
 import type {
 	ByteStream,
@@ -24,6 +24,7 @@ import type {
 	StreamRequest,
 } from "../runtime/runtime.js";
 import type { EngineQuestion, ExecAnswer, FromEngine } from "./protocol.js";
+import type { MachineNames } from "../../model/machineName.js";
 
 /** The engine's end of a stream's port, as both Electron's `MessagePortMain` and a test's fake are. */
 export interface StreamPort {
@@ -58,10 +59,10 @@ export class StreamBroker {
 
 	/** A stream of `agentId`'s machine, started by main. */
 	open(agentId: AgentId, request: StreamRequest): ByteStream {
-		if (request.from !== undefined || request.link !== undefined) {
+		if (request.source !== undefined || request.link !== undefined) {
 			// Main gives the engine's streams a port for their bytes alone; a
 			// stream that writes its program's stdin is not brokered.
-			throw new Error("a brokered stream carries no stdin: `from` or `link`");
+			throw new Error("a brokered stream carries no stdin: `source` or `link`");
 		}
 		const stream = this.#next++;
 		let settle: (end: StreamEnd) => void = () => undefined;
@@ -164,12 +165,12 @@ export class StreamBroker {
 /** `agentId`'s machine, as main reaches it, for its `HostLink` here. */
 export function brokeredRuntime(
 	agentId: AgentId,
-	where: string,
+	names: MachineNames,
 	streams: StreamBroker,
 	ask: (question: EngineQuestion) => Promise<unknown>,
 ): HostRuntime {
 	return {
-		where,
+		names,
 		spawnStream: (request) => streams.open(agentId, request),
 		async exec(request: ExecRequest): Promise<ExecResult> {
 			const answer = (await ask({

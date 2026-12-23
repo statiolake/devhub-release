@@ -3,15 +3,16 @@
  * value DevHub resolved or handed out, replaced wherever it appears by the
  * mask, which says only its length.
  *
- * One class, for both processes that hand values out: main (its resolver,
- * `main/secrets/resolver.ts`) and the extension host's broker
+ * One class, for both processes that hand values out: main (its one set,
+ * `main/secrets/handedOut.ts`) and the extension host's broker
  * (`extensionHost/broker/broker.ts`, which logs what an extension's calls
  * carried). Each process holds its own set, of the values it saw: a value
  * cannot cross from one to the other to be masked, and must not.
  *
  * Each value is matched as it is and in the forms a program or a page most
- * often passes it on in: URL-encoded (`%20`, and `+` for a form body), as a
- * JSON string's inside, base64 and hex. Longest first, so a value that
+ * often passes it on in: URL-encoded (a component's way, a whole address's and
+ * a form's, which encodes `!'()~` too), as a JSON string's inside, base64 (an
+ * address's alphabet too) and hex. Longest first, so a value that
  * contains another goes whole. A value under `MIN_MASKED` characters is not
  * kept: masking every `"1"` would mask the page.
  *
@@ -34,22 +35,36 @@ export function maskOf(length: number): string {
 /** The forms of `value` that are matched, each with what replaces it. */
 function formsOf(value: string): string[] {
   const forms = new Set<string>([value]);
-  forms.add(encodeURIComponent(value));
-  forms.add(encodeURIComponent(value).replaceAll("%20", "+"));
+  const form = new URLSearchParams([["", value]]).toString().slice(1);
+  for (const encoded of [
+    encodeURIComponent(value),
+    encodeURIComponent(value).replaceAll("%20", "+"),
+    encodeURI(value),
+    form,
+  ]) {
+    forms.add(encoded);
+    forms.add(encoded.replace(/%[0-9A-F]{2}/g, (byte) => byte.toLowerCase()));
+  }
   forms.add(JSON.stringify(value).slice(1, -1));
   const bytes = new TextEncoder().encode(value);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  forms.add(btoa(binary));
+  const base64 = btoa(binary);
+  forms.add(base64);
   forms.add(
-    [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+    base64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
   );
+  const hex = [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  forms.add(hex);
+  forms.add(hex.toUpperCase());
   return [...forms].filter((form) => form.length >= MIN_MASKED);
 }
 
 export class Redactions {
-  /** Each form matched, with the mask of the value it is a form of. */
-  readonly #forms = new Map<string, string>();
+  /** Each form matched, with the mask of the value it is a form of, longest first. */
+  #forms: ReadonlyMap<string, string> = new Map();
 
   /**
    * A value handed out (a secret): never in a line from now on. Whether it
@@ -58,8 +73,10 @@ export class Redactions {
   add(value: string): boolean {
     if (value.length < MIN_MASKED) return false;
     const mask = maskOf(value.length);
+    const forms = new Map(this.#forms);
     for (const form of formsOf(value))
-      if (!this.#forms.has(form)) this.#forms.set(form, mask);
+      if (!forms.has(form)) forms.set(form, mask);
+    this.#forms = new Map([...forms].sort(([a], [b]) => b.length - a.length));
     return true;
   }
 
@@ -69,37 +86,73 @@ export class Redactions {
    * head of a value cut by the cap would stand unmatched.
    */
   longest(): number {
-    let most = 0;
-    for (const form of this.#forms.keys()) most = Math.max(most, form.length);
-    return most;
+    for (const form of this.#forms.keys()) return form.length;
+    return 0;
   }
 
-  apply(text: string): string {
-    let out = text;
-    for (const [form, mask] of [...this.#forms].sort(
-      ([a], [b]) => b.length - a.length,
-    ))
-      out = out.replaceAll(form, mask);
-    return out;
+  /**
+   * `value` as a reader may have it, whatever it is: the one way anything
+   * leaves (an answer, a failure, a line of a log, a notice).
+   *
+   * Text has every form masked. A list or an object has each member masked,
+   * keys included, never across its numbers or JSON's own syntax, and comes
+   * back a copy where anything was. An error is masked whole and in place, so
+   * it is still the error it was: every field it has, whatever its name, its
+   * message, its stack and its cause among them. What holds no text of its
+   * own (a number, a function, a promise, bytes) comes back as it is.
+   */
+  masked<T>(value: T): T {
+    return this.#forms.size === 0 ? value : (this.#masked(value, []) as T);
   }
-}
 
-/**
- * `data` with every string in it masked, keys included: each leaf on its
- * own, so a value is never matched across JSON's own syntax. What holds no
- * string comes back as it is. The CLI's answers (`TellService.run`) and what
- * a script's calls return (`main/browser/script.ts`) pass through it.
- */
-export function maskedData(data: unknown, redactions: Redactions): unknown {
-  if (typeof data === "string") return redactions.apply(data);
-  if (Array.isArray(data))
-    return data.map((one: unknown) => maskedData(one, redactions));
-  if (typeof data === "object" && data !== null && !(data instanceof Date))
-    return Object.fromEntries(
-      Object.entries(data).map(([key, value]) => [
-        redactions.apply(key),
-        maskedData(value, redactions),
-      ]),
+  /** `within`: what `value` is a member of, outermost first. */
+  #masked(value: unknown, within: readonly object[]): unknown {
+    if (typeof value === "string") {
+      let out: string = value;
+      for (const [form, mask] of this.#forms) out = out.replaceAll(form, mask);
+      return out;
+    }
+    if (typeof value !== "object" || value === null) return value;
+    if (ArrayBuffer.isView(value)) return value;
+    const inside = [...within, value];
+    if (value instanceof Error) {
+      // One it is itself the cause of, however far down: being masked now.
+      if (within.includes(value)) return value;
+      for (const key of new Set([
+        "message",
+        "stack",
+        ...Reflect.ownKeys(value),
+      ])) {
+        const was: unknown = Reflect.get(value, key);
+        const now = this.#masked(was, inside);
+        // Defined, not assigned: a class's `readonly`, and a DOMException's
+        // `message`, which only its prototype has.
+        if (now !== was)
+          Object.defineProperty(value, key, {
+            value: now,
+            enumerable: Object.prototype.propertyIsEnumerable.call(value, key),
+            configurable: true,
+            writable: true,
+          });
+      }
+      return value;
+    }
+    // A member that is what it is in: no reader can be given it.
+    if (within.includes(value)) return undefined;
+    if (Array.isArray(value)) {
+      const list = value.map((one: unknown) => this.#masked(one, inside));
+      return list.every((one, at) => one === value[at]) ? value : list;
+    }
+    const was = Object.entries(value);
+    const now = was.map(
+      ([key, one]) =>
+        [this.#masked(key, []) as string, this.#masked(one, inside)] as const,
     );
-  return data;
+    return now.every(([key, one], at) => {
+      const [name, own] = was[at] as [string, unknown];
+      return key === name && one === own;
+    })
+      ? value
+      : Object.fromEntries(now);
+  }
 }

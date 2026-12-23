@@ -13,12 +13,13 @@ import type {
 	ChildOutcome,
 	ChildRequest,
 	OutputStream,
+	CommandSpec,
 } from "../terminal/childRun.js";
+import type { OwnSshNews } from "../terminal/ownSsh.js";
 import type {
 	LinkPort,
 	StreamEnds,
 	StreamExit,
-	StreamSpawn,
 } from "../terminal/streamRun.js";
 
 /**
@@ -45,7 +46,7 @@ export type ToHost =
 	| {
 			readonly type: "stream";
 			readonly id: number;
-			readonly spawn: StreamSpawn;
+			readonly spawn: CommandSpec;
 			readonly ports: StreamPorts;
 	  }
 	| { readonly type: "stream-kill"; readonly id: number };
@@ -62,6 +63,8 @@ export type FromHost =
 			readonly id: number;
 			readonly outcome: ChildOutcome;
 	  }
+	/** A `kill` or `stream-kill` was carried out: its process group was told to end. */
+	| { readonly type: "killed"; readonly id: number }
 	/** The host could not start the run at all (`spawn` threw). */
 	| { readonly type: "threw"; readonly id: number; readonly message: string }
 	/** A stream's bytes, for one that came without a port. */
@@ -74,7 +77,8 @@ export type FromHost =
 			readonly type: "stream-ended";
 			readonly id: number;
 			readonly exit: StreamExit;
-	  };
+	  }
+	| OwnSshNews;
 
 /** A port that goes to the host with a stream: its sink, source or link port. */
 export type TransferredPort = NonNullable<

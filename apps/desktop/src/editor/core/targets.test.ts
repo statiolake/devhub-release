@@ -146,6 +146,18 @@ describe("merging targets", () => {
       endColumn: to,
     },
     cursor,
+    start: { lineNumber: 1, column: from },
+  });
+  const line = (
+    cursor: number,
+    startLine: number,
+    endLine: number,
+  ): OperatorTarget => ({
+    type: "line",
+    startLine,
+    endLine,
+    cursor,
+    start: { lineNumber: startLine, column: 1 },
   });
 
   it("merges overlapping targets, keeps touching ones apart, sorts", () => {
@@ -156,12 +168,9 @@ describe("merging targets", () => {
       char(0, 1, 4),
       char(1, 4, 6),
     ]);
-    expect(
-      mergeTargets([
-        { type: "line", startLine: 3, endLine: 4, cursor: 1 },
-        { type: "line", startLine: 1, endLine: 3, cursor: 0 },
-      ]),
-    ).toEqual([{ type: "line", startLine: 1, endLine: 4, cursor: 0 }]);
+    expect(mergeTargets([line(1, 3, 4), line(0, 1, 3)])).toEqual([
+      line(0, 1, 4),
+    ]);
   });
 
   it("merges blocks whose columns overlap on a line, keeps side-by-side ones apart", () => {
@@ -187,6 +196,7 @@ describe("merging targets", () => {
         ranges,
         toEol: false,
         cursor,
+        start: { lineNumber: startLine, column: from },
       };
     };
     expect(mergeTargets([block(1, 4, 4, 1, 3), block(0, 3, 4, 1, 3)])).toEqual([
@@ -224,11 +234,8 @@ describe("merging targets", () => {
   });
 
   it("throws on overlapping targets of different types", () => {
-    expect(() =>
-      mergeTargets([
-        char(0, 1, 4),
-        { type: "line", startLine: 1, endLine: 1, cursor: 1 },
-      ]),
-    ).toThrow(/only targets of one type merge/u);
+    expect(() => mergeTargets([char(0, 1, 4), line(1, 1, 1)])).toThrow(
+      /only targets of one type merge/u,
+    );
   });
 });

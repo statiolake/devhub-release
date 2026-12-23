@@ -4,17 +4,18 @@ import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentStatus } from "../../ipc/appShell";
+import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import type { WorkState } from "../../model/conversation";
 import { TASK_STATE_WORDS, type TaskStateKind } from "../../model/taskState";
 import {
-  STATUSES,
+  STATUS_SHAPES,
   StatusMark,
   agentStatus,
   taskStatus,
   workStatus,
   type Status,
 } from "./StatusMark";
+import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -42,10 +43,9 @@ function distinct(states: readonly Status[]): void {
 }
 
 describe("the status vocabulary", () => {
-  it("gives every state a shape no other state has, and a word", () => {
-    const shapes = Object.values(STATUSES).map((one) => one.shape);
+  it("gives every state a shape no other state has", () => {
+    const shapes = Object.values(STATUS_SHAPES);
     expect(new Set(shapes).size).toBe(shapes.length);
-    for (const one of Object.values(STATUSES)) expect(one.word).not.toBe("");
   });
 
   it("has a mark of its own for every status of an Agent, and for unread", () => {
@@ -54,7 +54,8 @@ describe("the status vocabulary", () => {
       ...statuses.map((status) => agentStatus(status)),
       agentStatus("idle", "idle"),
     ]);
-    // Unread says something only of an Agent at rest.
+    // Unread says something only where the status says nothing to look at.
+    expect(agentStatus("unknown", "idle")).toBe("unread");
     expect(agentStatus("idle", "working")).toBe("unread");
     expect(agentStatus("waiting", "idle")).toBe("asking");
   });
@@ -92,7 +93,7 @@ describe("the status vocabulary", () => {
             "gate",
             "unread",
           ] as const
-        ).map((status) => [status, STATUSES[status].shape]),
+        ).map((status) => [status, STATUS_SHAPES[status]]),
       ),
     ).toEqual({
       working: "spinner",
@@ -111,11 +112,13 @@ describe("the status vocabulary", () => {
 
 describe("a status mark", () => {
   it("has its word as its name and its tooltip, and beside it only where asked", () => {
-    const { container, rerender } = render(<StatusMark status="asking" />);
+    const { container, rerender } = render(
+      <StatusMark status="asking" word={agentStatusWord("waiting")} />,
+    );
     const status = container.querySelector(".mac-status")!;
     expect(status).toHaveAttribute("data-status", "asking");
-    expect(status).toHaveAttribute("aria-label", "応答待ち");
-    expect(status).toHaveAttribute("title", "応答待ち");
+    expect(status).toHaveAttribute("aria-label", "回答待ち");
+    expect(status).toHaveAttribute("title", "回答待ち");
     expect(status).toHaveTextContent("");
     expect(status.querySelector("[data-shape]")).toHaveAttribute(
       "data-shape",
@@ -127,23 +130,23 @@ describe("a status mark", () => {
   });
 
   it("is the one spinner while working", () => {
-    const { container } = render(<StatusMark status="working" />);
+    const { container } = render(<StatusMark status="working" word="処理中" />);
     expect(container.querySelector(".mac-status-mark")).toHaveClass(
       "mac-spinner",
     );
   });
 
   it("has a colour for every state but those drawn in the secondary ink", () => {
-    const css = readFileSync("src/shell/styles/macos.css", "utf8");
+    const css = readSheet("src/shell/styles/macos.css");
     const plain: readonly Status[] = ["working", "gate", "unknown"];
-    for (const status of Object.keys(STATUSES) as Status[])
+    for (const status of Object.keys(STATUS_SHAPES) as Status[])
       expect(css.includes(`[data-status="${status}"]`), status).toBe(
         !plain.includes(status),
       );
   });
 
-  it("says direct talk in the accent, its mark and its word (#323)", () => {
-    const css = readFileSync("src/shell/styles/macos.css", "utf8");
+  it("says direct talk in the accent, its mark and its word", () => {
+    const css = readSheet("src/shell/styles/macos.css");
     expect(css).toMatch(
       /\.mac-status\[data-status="direct"\] \{\s*color: var\(--accent\);/u,
     );
@@ -155,7 +158,7 @@ describe("the spinner", () => {
   // the compositor (`scripts/motion_images.py`), and the walk of the
   // background mark the one rule that turns.
   it("is the one turning image, and stands still under reduced motion", () => {
-    const css = readFileSync("src/shell/styles/macos.css", "utf8").replace(
+    const css = readSheet("src/shell/styles/macos.css").replace(
       /\/\*[\s\S]*?\*\//gu,
       "",
     );

@@ -285,6 +285,10 @@ describe("std/watch on this machine", () => {
     );
     open.push(watch);
     expect(watch.mode).toBe("events");
+    // FSEvents (macOS) may still hand over the folders made just before the
+    // watch began: what came before it settles first, and is not counted.
+    await new Promise((r) => setTimeout(r, 800));
+    calls.length = 0;
     await writeFile(join(dir, ".git", "index"), "x");
     await writeFile(join(dir, "gen", "out"), "x");
     await new Promise((r) => setTimeout(r, 800));
@@ -299,7 +303,7 @@ describe("std/watch on this machine", () => {
     await new Promise((r) => setTimeout(r, 700));
     expect(calls.length).toBe(1);
     expect((calls[0] ?? 0) - lastWrite).toBeGreaterThanOrEqual(450);
-  });
+  }, 10_000);
 
   it("follows a commit and a branch, and not git's index", async () => {
     const dir = await scratch();

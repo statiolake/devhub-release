@@ -2,10 +2,11 @@
 
 /**
  * The Agents page's way to another session: `/resume`'s picker inside a GUI
- * Agent — its scope, its preview, and the sessions it cannot offer. (Continue
- * in Terminal / GUI is the Sidebar's row menu now: `rowMenu.test.tsx`.)
+ * Agent — its scope, its preview, and the sessions it cannot offer.
  */
 
+import { sessionId } from "../../model/ids";
+import { anAgentId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -16,7 +17,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PastSessionWire } from "../../ipc/contract";
+import type { PastSessionWire } from "../../ipc/sessions";
 import type { ConversationActions } from "../conversation/ConversationContext";
 import { ConversationPane } from "./ConversationPane";
 
@@ -35,7 +36,7 @@ const reportFailure = vi.fn();
 vi.mock("./AgentsContext", () => {
   const value = () => ({
     reportFailure,
-    repositoryStatus: { sequence: 0, workspaces: [] },
+    repositoryStatus: { workspaces: [] },
     // No board: a pane drawn alone.
     board: undefined,
   });
@@ -46,14 +47,14 @@ vi.mock("./AgentsContext", () => {
 });
 
 const HERE: PastSessionWire = {
-  id: "s-here",
+  id: sessionId("s-here"),
   title: "Fix the build",
   updatedAt: Date.UTC(2026, 8, 20),
   cwd: "/work/project",
   resumableHere: true,
 };
 const ELSEWHERE: PastSessionWire = {
-  id: "s-else",
+  id: sessionId("s-else"),
   title: "Another project's work",
   cwd: "/work/other",
   resumableHere: false,
@@ -71,9 +72,7 @@ const bridge = {
       { role: "agent", text: "A missing import." },
     ]),
   ),
-  resumeSession: vi.fn(() => Promise.resolve()),
-  continueInTerminal: vi.fn(() => Promise.resolve()),
-  continueInGui: vi.fn(() => Promise.resolve()),
+  resumeSession: vi.fn(() => Promise.resolve({ words: "", pictures: [] })),
 };
 
 beforeEach(() => {
@@ -85,8 +84,6 @@ beforeEach(() => {
     // The document's snapshot, which the pane's status items read (its
     // Workspace's switches): never answered here, so it has none.
     onSnapshot: () => () => undefined,
-    replay: () => new Promise(() => undefined),
-    getSnapshot: () => new Promise(() => undefined),
   };
   vi.stubGlobal(
     "ResizeObserver",
@@ -106,7 +103,7 @@ afterEach(() => {
 function pane() {
   return render(
     <ConversationPane
-      agentId="agent-1"
+      agentId={anAgentId("agent-1")}
       workspaceId="workspace-1"
       label="Claude 1"
       cli="Claude"

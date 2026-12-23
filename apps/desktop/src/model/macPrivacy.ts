@@ -23,7 +23,12 @@
  * read here.
  */
 
+import { joined } from "./japaneseSpacing.js";
 import { posix } from "node:path";
+import { isWithin, pathBelow } from "./pathWithin.js";
+import { abbreviateHome } from "./location.js";
+import type { Wording } from "./notice.js";
+import { stripSlashes } from "./pathNames.js";
 
 /** The System Settings pane that holds the switch: Files and Folders, or Full Disk Access. */
 export type PrivacyPane = "files_and_folders" | "full_disk_access";
@@ -132,16 +137,6 @@ const GUARDED_IN_HOME: readonly GuardedPlace[] = [
 /** Removable and network volumes are mounted here, one folder each. */
 const VOLUMES = "/Volumes";
 
-/** Whether `path` is `folder` or inside it. */
-function within(path: string, folder: string): boolean {
-  return path === folder || path.startsWith(`${folder}/`);
-}
-
-/** `path` with the home folder written `~`. */
-function homeShown(path: string, home: string): string {
-  return within(path, home) ? `~${path.slice(home.length)}` : path;
-}
-
 /**
  * Whether the failure is EPERM: its errno (`code`, on it or on what it was
  * caused by), or the words a command said for it (`Operation not
@@ -184,12 +179,12 @@ export function guardedPlace(
   home: string,
 ): PrivacyRefusal | undefined {
   if (!posix.isAbsolute(path) || !posix.isAbsolute(home)) return undefined;
-  const at = posix.normalize(path).replace(/\/+$/u, "") || "/";
-  const homeAt = posix.normalize(home).replace(/\/+$/u, "");
+  const at = stripSlashes(posix.normalize(path));
+  const homeAt = stripSlashes(posix.normalize(home));
   for (const one of GUARDED_IN_HOME) {
     const place = posix.join(homeAt, one.under);
-    if (!within(at, place)) continue;
-    const shown = homeShown(place, homeAt);
+    if (!isWithin(at, place)) continue;
+    const shown = abbreviateHome(place, homeAt);
     return {
       place,
       name: one.name ?? shown,
@@ -198,8 +193,8 @@ export function guardedPlace(
       ...(one.toggle === undefined ? {} : { toggle: one.toggle }),
     };
   }
-  if (within(at, VOLUMES) && at !== VOLUMES) {
-    const volume = at.slice(VOLUMES.length + 1).split("/")[0] ?? "";
+  const [volume] = pathBelow(at, VOLUMES)?.split("/") ?? [];
+  if (volume) {
     const place = posix.join(VOLUMES, volume);
     return {
       place,
@@ -244,19 +239,22 @@ export const OPEN_PRIVACY_SETTINGS_LABEL = "システム設定を開く";
 export function privacyNoticeWords(
   refusal: PrivacyRefusal,
   feature: PrivacyFeature,
-): { readonly summary: string; readonly detail: string } {
+): Wording {
   const where =
     refusal.name === refusal.shown
       ? refusal.shown
-      : `${refusal.name} (${refusal.shown})`;
+      : `${refusal.name}（${refusal.shown}）`;
   const pane = PRIVACY_PANE_NAMES[refusal.pane];
   const how =
     refusal.pane === "files_and_folders"
       ? `システム設定 ▸ プライバシーとセキュリティ ▸ ${pane} で、DevHub の「${refusal.toggle ?? refusal.name}」をオンにしてください。`
       : `システム設定 ▸ プライバシーとセキュリティ ▸ ${pane} で DevHub をオンにしてください。変更を反映するには DevHub の再起動が必要なことがあります。`;
   return {
-    // A path is set apart by a space, as in every notice; a 「」 needs none.
-    summary: `${PRIVACY_FEATURES[feature]}が${where.startsWith("「") ? "" : " "}${where} にアクセスできませんでした。`,
+    summary: joined(
+      `${PRIVACY_FEATURES[feature]}が`,
+      where,
+      "にアクセスできませんでした。",
+    ),
     detail: [
       "macOS のプライバシー設定で、DevHub にこの場所へのアクセスが許可されていないためと思われます。",
       "確認のダイアログで一度「許可しない」を選ぶと、macOS はその後もう尋ねません。",

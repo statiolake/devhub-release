@@ -14,7 +14,9 @@
  */
 
 import { Dialog } from "../components/shell/Dialog";
+import { Facts } from "../components/shell/Facts";
 import type { VoiceConsentWire } from "../../ipc/voice";
+import { VOICE_CONSENT_HEADING } from "../../model/voiceInput";
 
 export const DOWNLOAD = "voice:download";
 
@@ -22,29 +24,16 @@ export const DOWNLOAD = "voice:download";
 function ConsentFacts({ consent }: { readonly consent: VoiceConsentWire }) {
   return (
     <>
-      <ul className="mac-detail-list">
-        <li>
-          <span>モデル</span>
-          <span>
-            {consent.label}（{consent.file}）
-          </span>
-        </li>
-        <li>
-          <span>サイズ</span>
-          <span>約 {consent.size}</span>
-        </li>
-        <li>
-          <span>ダウンロード元</span>
-          <span>{consent.host}</span>
-        </li>
-        <li>
-          <span>保存先</span>
-          <span>{consent.directory}</span>
-        </li>
-      </ul>
+      <Facts
+        facts={[
+          { label: "モデル", values: [`${consent.label}（${consent.file}）`] },
+          { label: "サイズ", values: [`約 ${consent.size}`] },
+          { label: "ダウンロード元", values: [consent.host] },
+          { label: "保存先", values: [consent.directory] },
+        ]}
+      />
       <p className="voice-consent-local">
-        ダウンロードは一度だけです。その後、音声認識はこの Mac
-        上だけで動き、音声が外部に送られることはありません。
+        ダウンロードは一度だけです。その後、音声認識はこのマシン上だけで動き、音声が外部に送られることはありません。
       </p>
     </>
   );
@@ -66,7 +55,7 @@ export function VoiceConsentPicker({
     <Dialog
       title={
         turningOn
-          ? "音声入力をオンにしますか？"
+          ? VOICE_CONSENT_HEADING
           : `${consent.label} に切り替えますか？`
       }
       question={`音声入力には音声認識モデル（${consent.label}、約 ${consent.size}）が必要です。DevHub には同梱していないため、${consent.host} からダウンロードします。`}

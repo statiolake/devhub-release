@@ -22,6 +22,15 @@ import { GRAMMARS, type GrammarId } from "../grammars";
 const LIGHT = "light-plus";
 const DARK = "dark-plus";
 
+/**
+ * A line this long is drawn in the text's own ink: a minified file, a line of
+ * data. Colouring one costs by the square of its length, and Shiki gives up on
+ * it after half a second, which leaves it half coloured and the lines after it
+ * in the wrong colours. No line a person reads is this long, and one just under
+ * it takes about a tenth of a second.
+ */
+export const COLOURED_LINE = 1000;
+
 interface Palette {
   readonly highlighter: HighlighterCore;
   /** Each theme's foreground: a token in it is drawn in the text's own ink. */
@@ -99,6 +108,7 @@ export async function colourCode(
     lang: grammar,
     themes: { light: LIGHT, dark: DARK },
     defaultColor: false,
+    tokenizeMaxLineLength: COLOURED_LINE,
   });
   return tokens.map((line) =>
     line.map((token) => {

@@ -1,23 +1,24 @@
 # The Editor's extensions: decision records
 
-Why `docs/editor-extensions.md` is as it is. Append-only, the oldest first:
+Why `docs/language-servers.md`, `docs/extensions.md` and `docs/copilot.md`
+are as they are. Append-only, the oldest first:
 a record is never edited to match a later change; a later decision is a new
-record that names the one it changes. The specification says only what is,
-and names no record.
+record that names the one it changes. They say only what is,
+and name no record.
 
-## The master's decisions, 1–25
+## Decisions 1–25
 
-The design's open questions, as the master answered them. Recorded in the
+The design's open questions, as answered. Recorded in the
 specification from 2026-11-29 (`fcbaec42`, decisions 1–12) to 2026-12-05
-(`9b5468a0`, decision 25), as its section "The master's decisions"; moved
-here, unchanged, on 2026-12-05. A decision's number is how commits and the
-work ledger (`editor-tasks.md`) name it.
+(`9b5468a0`, decision 25), as its section "Decisions"; moved
+here, unchanged, on 2026-12-05. A decision's number is how commits and
+other documents name it.
 
 1. **The trust model.** Trust what the person names and pins by sha256;
    Node's flags guard `machine` and `toolchain` parts against accidents
    and are called a seat belt, not a sandbox; ask once per version,
    listing each part's role, flags and capabilities. `ui` parts and pages
-   are sandboxed for real ([Permissions](#permissions-capabilities-the-broker)).
+   are sandboxed for real ([Permissions](../extensions.md#permissions-capabilities-the-broker)).
 2. **Third-party credentials, and Copilot.** A third-party server that
    writes its own credential file is accepted: the one stated exception to
    "keys only in the secret store". To avoid a sign-in per machine, such a
@@ -27,7 +28,7 @@ work ledger (`editor-tasks.md`) name it.
    A server that must run remotely may have its extension sync its own
    credential file; DevHub provides no generic secret sync to remote
    machines, for the reasons in [Third-party
-   credentials](#third-party-credentials). Copilot's release vendors the
+   credentials](../extensions.md#third-party-credentials). Copilot's release vendors the
    pinned npm package's `dist/` (MIT), run on Electron as Node, so nothing
    downloads while DevHub runs.
 3. **The docker extension uses the machine's Docker**: a `machine` part,
@@ -45,7 +46,7 @@ work ledger (`editor-tasks.md`) name it.
    `devhub/`, and Review, `statiolake/review-relay` (decision 11).
    Code shared among DevHub extensions belongs in DevHub, as the standard
    library versioned with the API ([The standard
-   library](#the-standard-library)); third-party libraries through npm,
+   library](../extensions.md#the-standard-library)); third-party libraries through npm,
    pinned by the extension. `docker-container.devhub` is archived. The API
    types come from this repository at a tag, not from npm.
 7. **The Editor's defaults follow stock Neovim**: `editor.autocomplete`
@@ -61,19 +62,19 @@ true` (editor.md "Settings"). Earlier this decision had it on by
    parts less trusted than the Mac, host-sensitive capabilities never
    granted to them by default, UI-state reads granted by default, and
    every call logged without secrets or text bodies ([The
-   broker](#the-broker), [Capabilities](#capabilities), [The call
-   log](#the-call-log)).
+   broker](../extensions.md#the-broker), [Capabilities](../extensions.md#capabilities), [The call
+   log](../extensions.md#the-call-log)).
 9. **WASM** is not the main extension runtime now; the API stays
    capability-based and message-passing only so that a WASM part kind can
    be added later without an API change, and WASM modules inside a part
-   are allowed now ([WASM](#wasm-not-now-but-not-precluded)).
+   are allowed now ([WASM](../extensions.md#wasm-not-now-but-not-precluded)).
 10. **The Review tab is the first extension carved out**, before Pahcer:
     its code through the page API's `codeView`/`diffView`, rendered by
     DevHub with the Editor's Monaco bundle (extensions never bundle
     Monaco), read-only Vim in those views by the Editor's engine, two-way
     navigation with the Editor, and the in-tree tab removed once it is
     replaced ([The Review
-    extension](#the-review-extension-the-apis-proving-ground)).
+    extension](../review.md)).
 11. **The Review extension lives in `statiolake/review-relay`**, the one
     home of Review Relay: its Go core (what the レビュー tab does about the
     repository — scopes as diff arguments, changed files, a file's view,
@@ -83,13 +84,13 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     through `codeView`/`diffView`), released from one tag. It is not
     bundled (decision 18): the person's settings name it at a release; the
     in-tree tab is removed once it replaces it. `review-relay-ui.devhub` is archived, and merging
-    vscode-review-relay in is the master's act in those repositories
-    ([The Review extension](#the-review-extension-the-apis-proving-ground)).
+    vscode-review-relay in is done in those repositories
+    ([The Review extension](../review.md)).
 12. **Review's keys in the file** over read-only Vim: `e`, `?` and
     `<Space>` override Vim's in that view; `]c`/`[c` changes, `]f`/`[f`
     files, `x` viewed and next, `v` stays visual, `t` on the file list
     and the toolbar ([The code is a
-    `diffView`](#the-code-is-a-diffview)).
+    `diffView`](../review.md)).
 
 13. **Extension pages are an activity bar, with no "close"** (VS Code's
     activity bar): each page is a view in the right area's strip, badge
@@ -106,14 +107,15 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     buffers and windows — may use the `editor` placement, and there the
     same command shows its split; every other page declaring
     `editor` is refused at install. This replaces a manifest's `side`
-    chord, XT6's "`q` goes to the engine" and its `:q` hiding the page.
+    chord, and the rule that `q` in a page goes to the engine and `:q` hides
+    the page.
 
 14. **The LSP client: official wire, DevHub's own client** (Neovim's
     shape, not coc.nvim's). The framing, JSON-RPC and the protocol's types
     are Microsoft's official `vscode-jsonrpc` and
     `vscode-languageserver-protocol`, bundled into the host (official
     packages are allowed; unofficial ones are not). Everything above them
-    — sync, capabilities, restarts, path mapping, the core's `Answer` — is
+    — sync, capabilities, restarts, path mapping, the core's `FeatureAnswer` — is
     DevHub's. `vscode-languageclient` is not ported: it is shaped by VS
     Code's API, which DevHub does not run, and coc.nvim's port shows the
     cost of following it. What coc.nvim's language extensions did need is
@@ -128,7 +130,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     Editor's current file and cursor (`ui.active`) as context; extension
     management (`:ext open/info/log`) moves to the palette too. Only an
     Editor extension (`"editor": true`, decision 13) may add ex commands.
-    This replaces XT5's `:Name` per extension; Review's `:Review` becomes
+    This replaces a `:Name` of each extension's own; Review's `:Review` becomes
     a palette entry. A page placed in the Editor follows the Editor's
     habits (`:q`, `CTRL-W` act on its window as on any window).
 
@@ -140,7 +142,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     pages' state and the parts' storage restored. A server initializing
     again on return is fine; a connection that is cut and never comes
     back is not, and is shown, never swallowed. This replaces the "Start"
-    rule (first buffer of a configured language) and LS1's "one minute
+    rule (first buffer of a configured language) and "one minute
     after the last document closes" as the reason a server stops.
 17. **`@devhub/api` is published to npm as types only.** An extension's
     bundle keeps `@devhub/api` external — the host provides it and its
@@ -153,12 +155,13 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     included, is named in the person's settings (`[extensions."owner/repo"]`
     with `version` a GitHub Release's tag name) and downloaded from that
     release's assets, locked by sha256: the one install path ([Packaging,
-    versions, updates](#packaging-versions-updates)). DevHub's build fetches
+    versions, updates](../extensions.md#packaging-versions-updates)). DevHub's build fetches
     and ships no extension, there is no `extensions/bundled.json`, and no
     extension is loaded without the person's lock or granted its
     capabilities without the question: Review is asked about like any other.
-    This replaces the bundled-extension parts of decision 5 and XT2, and
-    the earlier plan "DevHub pins and bundles Review" (decision 11).
+    This replaces the bundled extensions of decision 5 and of the install
+    as first built, and the earlier plan "DevHub pins and bundles Review"
+    (decision 11).
 19. **Extensions install only from immutable releases**, verified against
     the release attestation. An extension's release is a GitHub immutable
     release: its workflow creates a draft, uploads every asset, then
@@ -166,7 +169,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     already published (a fix is a new tag). DevHub refuses a release that
     is not immutable and checks `devhub-extension.tgz` against the
     release's attestation with `gh release verify-asset`; the sha256 lock
-    stays as a second check ([Packaging](#packaging-versions-updates)).
+    stays as a second check ([Packaging](../extensions.md#packaging-versions-updates)).
     No escape setting: turning on immutability is a free repository
     setting, and a fork made to try a change can turn it on too and cut
     its own release, so local development does not need DevHub to install
@@ -176,7 +179,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     The server's place may have no internet, so DevHub downloads the
     package on this machine, locks each artifact by sha256, and delivers
     it to the place by digest, once ([Language servers from
-    mason-registry](#language-servers-from-mason-registry)).
+    mason-registry](../language-servers.md#language-servers-from-mason-registry)).
 
 21. **mason-registry follows its latest release**, not a date pinned in
     DevHub. DevHub asks GitHub for the registry's latest release at start
@@ -186,7 +189,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     latest data is accepted; packages stay pinned by `version` and the
     sha256 lock, so updating one is still an explicit version change (or
     the settings window's Update action) ([Language servers from
-    mason-registry](#language-servers-from-mason-registry)).
+    mason-registry](../language-servers.md#language-servers-from-mason-registry)).
 
 22. **DevHub delivers Python as it delivers Node**, for mason's `pkg:pypi`
     packages: python-build-standalone's CPython, pinned with its sha256
@@ -195,7 +198,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     installs the place's wheels into the package
     (`~/.devhub-server/language-servers/<sha>/` once delivered); a native
     build for another target is refused, saying so ([Language servers
-    from mason-registry](#language-servers-from-mason-registry)).
+    from mason-registry](../language-servers.md#language-servers-from-mason-registry)).
 
 23. **A Workspace's settings layer.** DevHub reads the Workspace's
     `.vscode/settings.json` (JSONC) and `.devhub/editor-settings.toml`, merged
@@ -210,7 +213,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     (`languages.resolveLaunch`), beside decision 14's middleware. DevHub
     itself honours the simple interpreter settings (`ruff.path`,
     `ruff.interpreter`, `python.defaultInterpreterPath`); the rest is the
-    extension's ([The Workspace's settings](#the-workspaces-settings-decision-23)).
+    extension's ([The Workspace's settings](../language-servers.md#the-settings-tree)).
 24. **The settings tree has a user layer, and the servers' settings live
     only there and below.** The person's `editor-settings.toml`, beside
     DevHub's `settings.toml`, is the lowest layer the person writes:
@@ -221,7 +224,7 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     pointing there): `settings.toml` says how a server is run,
     `editor-settings.toml` what it is told. This supersedes decision 23's
     "the server's own `settings` on top" ([The settings
-    tree](#the-settings-tree-decision-24)).
+    tree](../language-servers.md#the-settings-tree)).
 25. **mason's `pkg:golang` packages are built with the place's own `go`.**
     A Go language server runs only where Go is used, so DevHub does not
     provide Go: the package is built on the place it runs on (this
@@ -229,12 +232,12 @@ true` (editor.md "Settings"). Earlier this decision had it on by
     place with none cannot have it, saying so. No package is special-cased
     (gopls is one golang package among them).
 
-## The master's decisions, from 26
+## Decisions from 26
 
 Recorded here directly, from 2026-12-06.
 
 26. **DevHub ships only the contribution points that must blend into the
-    UI DevHub manages.** In the master's words: 「devhub側で共通部品として
+    UI DevHub manages.** As asked: 「devhub側で共通部品として
     用意するのはdevhub側が管理するUIの中に溶け込ませる必要があるcontribution
     pointのみです。（e.g. サイドバー、コンテキストメニュー、devhub側の機能の
     呼び出し、エディタコンポーネントを丸ごと取り込むなど）」. So the API
@@ -243,15 +246,15 @@ Recorded here directly, from 2026-12-06.
     extension draws inside its own area — a chart, for one — is the
     extension's own business, drawn in its own frame with whatever library
     it likes, and DevHub ships no component for it. This removes the
-    page's `chart` component (XT13, built in `67971508`) and changes
-    Pahcer's comparison (PH3) from a `chart` in a `split` to its own
-    frame. The `chart` came from the phase-2 design (`c0164aa8`), which
+    page's `chart` component, which was built, and changes
+    Pahcer's comparison of runs from a `chart` in a `split` to its own
+    frame. The `chart` came from the design of the page API, which
     mapped Pahcer's Chart.js webview onto a DevHub component after the
-    Neovim era's lesson "the webview is the escape hatch"; no decision of
-    the master's asked for it.
+    Neovim era's lesson "the webview is the escape hatch"; no decision
+    asked for it.
 
-27. **What blends into DevHub's UI stays, Markdown included.** In the
-    master's words: 「markdownはたとえばdevhubのUIとして（ホバーなど）使うので
+27. **What blends into DevHub's UI stays, Markdown included.** As
+    asked: 「markdownはたとえばdevhubのUIとして（ホバーなど）使うので
     あればdevhub側から提供してもよいです。どのみちdevhubはmarkdownをレンダリング
     するわけだし、拡張が個別にkatexとかに対応する必要も別にないです。もちろん
     拡張独自のwebviewを使ってるなら単にじゃまになりそうだけど。それ以外も
@@ -267,7 +270,7 @@ Recorded here directly, from 2026-12-06.
     extension's own content, went (decision 26).
 
 28. **Extensions are installed and allowed in the settings window, by a
-    press, never at launch.** In the master's words: 「設定画面に拡張機能
+    press, never at launch.** As asked: 「設定画面に拡張機能
     一覧とか出すべきだし、起動時に勝手にはいるより設定画面で明示的に
     インストールするほうがいいな。いきなりallow ? みたいなの来ても困る」.
     A declared `[extensions."owner/repo"] version` had been installed at
@@ -286,8 +289,8 @@ Recorded here directly, from 2026-12-06.
     the install at start; the lock, the immutable-release check and the
     attestation (decision 19) are unchanged.
 
-29. **An extension follows a `devhub:` link as DevHub's chips do.** In the
-    master's words (project-items#140): 「review-relayの「送り先」みたいな
+29. **An extension follows a `devhub:` link as DevHub's chips do.** As
+    asked: 「review-relayの「送り先」みたいな
     ところは他と同じpill styleのリンクにしてほしい」. The Review page drew
     the Agent its review goes to as a pill like DevHub's `devhub:` link
     chip, but its frame could not follow it, so the pill was a dead click.
@@ -302,7 +305,7 @@ Recorded here directly, from 2026-12-06.
     Agents are the Mac's. Settings ▸ Extensions lists it at Allow.
 
 30. **An extension has the person pick an element in DevHub's browser.**
-    In the master's words (project-items#149): 「devhub: ブラウザ内で要素を
+    As asked: 「devhub: ブラウザ内で要素を
     選択してコメントできる機能をreview-relayに実装してほしい。これは
     contribution pointをdevhubに実装する必要がある」. DevHub's browser
     already let the person pick an element and send a comment on it to the
@@ -331,7 +334,7 @@ Recorded here directly, from 2026-12-06.
 
 31. **An extension starts when it is used; the person decides what is
     shown; DevHub's start compares the settings with what is installed.**
-    In the master's words (2026-12-07): activation is lazy by default, the
+    As asked (2026-12-07): activation is lazy by default, the
     extension side has no `when`, a page's visibility is the person's
     per-extension setting, and the start checks the declared extensions as
     lazy.nvim does. Four changes, one reason each: - **Lazy by default.** An extension starts the first time its page is
@@ -411,3 +414,49 @@ page = "always" | "on_demand"` (absent: `always`, so no tab
       `:{Ex}`), not an API option: one way to open a page is simpler to
       learn than a choice each extension makes, and an extension that
       wants the keys in its page has no case yet. No `apiVersion` change.
+
+33. **A form in a web frame fires its `submit`, and is sent nowhere**
+    (2026-12-22). A frame's sandbox had no `allow-forms`, so Chromium
+    fired no `submit` in it: an extension that handles the event in its
+    script, as any web page does, had a form whose button and `<CR>` did
+    nothing, with the reason on a console nobody reads. Two ways were
+    open: leave the sandbox and say the refusal where the extension's log
+    is, or allow the event. The sandbox flag guards against a form being
+    sent somewhere, and in a web frame that is not the sandbox's to guard:
+    every file of a frame carries DevHub's own policy, which has
+    `form-action 'none'`, so with `allow-forms` the event fires for the
+    script and no form is sent, not to the network and not to the frame's
+    own origin. So it is allowed: the ordinary way to write a form works,
+    and nothing more can leave the frame than before. An HTML preview in a
+    conversation is not an extension's page: what it shows was written by
+    a model, no script of it runs that could handle the event, and its
+    sandbox keeps no permission at all. No `apiVersion` change: what an
+    extension has keeps working; one that handles `submit` needs a DevHub
+    that has this.
+
+34. **An extension's frame has DevHub's own parts, as a sheet and a script**
+    (2026-12-22). A web frame had the theme's colours and nothing to draw
+    with, so each extension drew its own buttons, menus and trees, in
+    another language than DevHub's and with no keys or motion. Three forms
+    were weighed. A stylesheet alone gives the looks and leaves each page to
+    write the keys of a tree, the focus of a menu and the placement of a
+    popover again, which is most of what makes a part feel right. DevHub's
+    React components would tie every extension to a framework and to its
+    version. So: the sheet, and a script that needs no framework, acting on
+    ARIA roles and offering the few parts that are more than a class as
+    elements. Menus, popovers and dialogs are the platform's (`popover`,
+    `<dialog>`), which open, place and close themselves. Neither file is
+    written by hand: both are built from DevHub's own sheets and components,
+    so there is no second design to keep alike. A frame takes them by
+    linking them, from its own origin, and its policy and sandbox are what
+    they were. A page asks a question through `ctx.ui`, which DevHub draws,
+    and not through a part.
+
+35. **An extension hears that Agents changed, and asks again**
+    (2026-12-22). A page that offers Agents to send to could only poll
+    `agents.list` or show who was there when it opened. `agents.onDidChange`
+    says the Workspace alone, not its Agents: `list` and `beside` stay the
+    one answer, with their own check of what a part may reach. It is told
+    when either would answer something else, not when an Agent works or
+    stops, which neither says. No `apiVersion` change: what an extension has
+    keeps working; one that subscribes needs a DevHub that has this.

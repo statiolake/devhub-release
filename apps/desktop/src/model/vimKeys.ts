@@ -31,14 +31,19 @@
  * listener and main's key layer (`main/shell/keyboard.ts`) both read with it.
  */
 
-/** A key in the canonical notation below (`editor/core/types.ts`'s `Key`). */
+import { GRAPHEMES } from "./graphemes.js";
+import { isImeComposing } from "./ime.js";
+import { Refusal } from "./refusal.js";
+
+/** A key in the canonical notation below. */
 export type Key = string;
 
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** The keys that cancel: `<Esc>` to the Editor's engine in every mode, and to its command line. */
+export const ESCAPE_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
 
 /** The text's graphemes (user-perceived characters). */
 function graphemes(text: string): { readonly text: string }[] {
-  return [...SEGMENTER.segment(text)].map((s) => ({ text: s.segment }));
+  return [...GRAPHEMES.segment(text)].map((s) => ({ text: s.segment }));
 }
 
 /** `KeyboardEvent.key` values that have a name in Vim's notation. */
@@ -79,6 +84,26 @@ export const CHAR_NAMES: Readonly<Record<string, string>> = {
   "|": "Bar",
   " ": "Space",
 };
+
+const ARIA_MODIFIERS: Readonly<Record<string, string>> = {
+  D: "Meta",
+  C: "Control",
+  M: "Alt",
+  S: "Shift",
+};
+
+/** A key as `aria-keyshortcuts` writes it: `<D-CR>` is `Meta+Enter`, `<M-Up>` `Alt+ArrowUp`. */
+export function ariaKey(key: Key): string {
+  const inner = /^<(.+)>$/u.exec(key)?.[1];
+  if (inner === undefined) return key;
+  const [, held = "", name = inner] = /^((?:[DCMS]-)*)(.+)$/u.exec(inner) ?? [];
+  const of = (names: Readonly<Record<string, string>>) =>
+    Object.keys(names).find((one) => names[one] === name);
+  return [
+    ...[...held.replaceAll("-", "")].map((m) => ARIA_MODIFIERS[m]!),
+    name === "Space" ? name : (of(KEY_NAMES) ?? of(CHAR_NAMES) ?? name),
+  ].join("+");
+}
 
 /**
  * The pseudo-key of insert and replace mode's typing: the entry bound to it
@@ -138,23 +163,23 @@ const ALIASES: ReadonlyMap<string, Alias> = new Map<string, Alias>([
 ]);
 
 const MODIFIER_ORDER = ["D", "C", "M", "S"] as const;
-type Modifier = (typeof MODIFIER_ORDER)[number];
+type KeyModifier = (typeof MODIFIER_ORDER)[number];
 
 /** A key taken apart: its modifiers and either a name or a character. */
 export interface KeyParts {
-  readonly modifiers: ReadonlySet<Modifier>;
+  readonly modifiers: ReadonlySet<KeyModifier>;
   readonly name?: string;
   readonly char?: string;
 }
 
-function spell(mods: ReadonlySet<Modifier>, key: string): Key {
+function spell(mods: ReadonlySet<KeyModifier>, key: string): Key {
   const prefix = MODIFIER_ORDER.filter((m) => mods.has(m))
     .map((m) => `${m}-`)
     .join("");
   return `<${prefix}${key}>`;
 }
 
-function build(mods: Set<Modifier>, name?: string, char?: string): Key {
+function build(mods: Set<KeyModifier>, name?: string, char?: string): Key {
   if (name !== undefined) return spell(mods, name);
   if (char === undefined) throw new Error("keys: a key with no name");
   let c = char;
@@ -181,13 +206,13 @@ function build(mods: Set<Modifier>, name?: string, char?: string): Key {
  * is not a key's: `parseKeys` then reads the `<` as a character, as Vim does.
  */
 function readBracketed(inner: string): Key | undefined {
-  const mods = new Set<Modifier>();
+  const mods = new Set<KeyModifier>();
   let rest = inner;
   for (;;) {
     const m = /^([DdCcMmAaSs])-(.+)$/u.exec(rest);
     if (!m) break;
     const letter = m[1].toUpperCase();
-    mods.add(letter === "A" ? "M" : (letter as Modifier));
+    mods.add(letter === "A" ? "M" : (letter as KeyModifier));
     rest = m[2];
   }
   const alias = ALIASES.get(rest.toLowerCase());
@@ -210,7 +235,10 @@ export function parseKeys(text: string): Key[] {
   const chars = graphemes(text).map((g) => g.text);
   for (let i = 0; i < chars.length; i++) {
     if (chars[i] === "<") {
-      const close = chars.indexOf(">", i + 2);
+      let close = chars.indexOf(">", i + 2);
+      // `<C->>` is Ctrl with `>`: the first `>` is the key.
+      if (close > i + 2 && chars[close - 1] === "-" && chars[close + 1] === ">")
+        close += 1;
       if (close > i) {
         const inner = chars.slice(i + 1, close).join("");
         const key = readBracketed(inner);
@@ -220,8 +248,8 @@ export function parseKeys(text: string): Key[] {
           continue;
         }
         if (/^(?:[A-Za-z]-)*[A-Za-z][A-Za-z0-9]+$/u.test(inner)) {
-          throw new Error(
-            `keys: <${inner}> is not a key in ${JSON.stringify(text)}`,
+          throw new Refusal(
+            `${JSON.stringify(text)} の <${inner}> というキーはありません`,
           );
         }
       }
@@ -255,12 +283,12 @@ export function keyParts(key: Key): KeyParts {
     return { modifiers: new Set(), char: key };
   }
   const inner = key.slice(1, -1);
-  const mods = new Set<Modifier>();
+  const mods = new Set<KeyModifier>();
   let rest = inner;
   for (;;) {
     const m = /^([DCMS])-(.+)$/u.exec(rest);
     if (!m) break;
-    mods.add(m[1] as Modifier);
+    mods.add(m[1] as KeyModifier);
     rest = m[2];
   }
   if (NAMES.has(rest)) return { modifiers: mods, name: rest };
@@ -328,6 +356,7 @@ export interface KeyLayout {
   base(code: string, shift: boolean): string | undefined;
 }
 
+/** What is read of a keydown. */
 export interface KeyInput {
   readonly key: string;
   readonly code: string;
@@ -344,7 +373,8 @@ export type KeyRead =
   | { readonly kind: "compose" }
   | { readonly kind: "none" };
 
-const MODIFIER_KEYS = new Set([
+/** Keys that are only held for another, by `KeyboardEvent.key`. */
+const MODIFIER_KEYS: ReadonlySet<string> = new Set([
   "Shift",
   "Control",
   "Alt",
@@ -356,6 +386,8 @@ const MODIFIER_KEYS = new Set([
   "Hyper",
   "Super",
   "OS",
+  "Symbol",
+  "SymbolLock",
   "NumLock",
   "ScrollLock",
 ]);
@@ -374,7 +406,7 @@ const NAMED_CODES: Readonly<Record<string, string>> = {
 /**
  * Keys that type nothing, so Option has no character of the layout's to
  * reach with them: Option with one is Meta whatever `optionIsMeta` says
- * (`<M-Left>`, MacVim's Option+arrow; `<D-M-Down>`, decision 7's).
+ * (`<M-Left>`, MacVim's Option+arrow; `<D-M-Down>`, a cursor on the line below).
  */
 const NAVIGATION = new Set([
   "ArrowLeft",
@@ -399,11 +431,14 @@ function chord(mods: string, name: string): string {
   return `<${mods}${CHAR_NAMES[name] ?? name}>`;
 }
 
+/** Whether `key` is a modifier: pressed alone, it does nothing. */
+export const isModifierKey = (key: string): boolean => MODIFIER_KEYS.has(key);
+
 /** Whether the event is a modifier going down on its own (Shift, ⌘, an input source key): no key. */
 export function isModifierEvent(
   event: Pick<KeyInput, "key" | "code">,
 ): boolean {
-  return MODIFIER_KEYS.has(event.key) || MODIFIER_CODE.test(event.code);
+  return isModifierKey(event.key) || MODIFIER_CODE.test(event.code);
 }
 
 export function readKey(
@@ -417,10 +452,7 @@ export function readKey(
   // input method (a dead key's "Dead", keyCode 229's "Process").
   if (
     !meta &&
-    (event.isComposing === true ||
-      event.key === "Process" ||
-      event.key === "Dead" ||
-      event.keyCode === 229)
+    (isImeComposing(event) || event.key === "Process" || event.key === "Dead")
   ) {
     return COMPOSE;
   }
@@ -441,8 +473,9 @@ export function readKey(
     } else {
       // A key whose Shift this layout has not shown: the key, and Shift.
       const unshifted = layout.base(event.code, false);
-      if (unshifted === undefined) return NONE;
-      return key(chord(mods + "S-", unshifted));
+      if (unshifted !== undefined) return key(chord(mods + "S-", unshifted));
+      // No layout names the key (a keypad's `+`): Option made nothing of it,
+      // so its `key` is what it types.
     }
   }
   // One character from here on; a key with no character (`Unidentified`,

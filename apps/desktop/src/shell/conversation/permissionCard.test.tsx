@@ -6,24 +6,54 @@
  * answer — the first — is the filled primary.
  */
 
+import { aWorkspaceId } from "../../model/ids.testKit";
+import type { JsonValue } from "../../model/jsonValue";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  requestId,
-  type ConversationEvent,
-  type JsonValue,
-} from "../../model/conversation";
-import { draw, installResizeObserver } from "./surfaceTestKit";
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { requestId, type ConversationEvent } from "../../model/conversation";
+import {
+  aMomentLater,
+  draw,
+  fakeActions,
+  installResizeObserver,
+  keysOn,
+} from "./surface.testKit";
 import {
   ALLOW_DENY,
   opened,
   toolRequest,
-  transcriptOf,
-} from "./transcriptFixtures";
-import { knownToolRequest } from "./toolRequest";
-import { submitKeys } from "../../editor/page/personKeymap";
-import { hostPlatform } from "../../model/keyNotation";
+  foldedTranscript,
+} from "./transcripts.fixture";
+import { placeShortcuts, submitKeys } from "../../editor/page/personKeymap";
+import { toolRequestSubject } from "../../main/agent/conversation/claude/toolRequests";
+import { displayKeys, hostPlatform } from "../../model/keyNotation";
+import { TYPING_QUIET_MS } from "../../model/quiet";
+import type { ChildIdentity } from "../../model/windowLayout";
+import {
+  place,
+  registerRegion,
+  resetKeyboardForTests,
+} from "../window/keyboard";
+import { installQuestions } from "../window/questionHere";
+import { QuestionKey } from "../components/shell/QuestionWay";
+import { RequestEyebrow } from "./RequestEyebrow";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
@@ -32,12 +62,13 @@ beforeAll(installResizeObserver);
 
 afterEach(cleanup);
 
-function asking(tool: string, input: JsonValue, title = `${tool}: x`) {
-  return transcriptOf([
+/** The card of a request to run Claude's `tool`, as its adapter hands it over. */
+function asking(tool: string, input: { readonly [key: string]: JsonValue }) {
+  return foldedTranscript([
     opened({
       id: requestId("p1"),
       entry: undefined,
-      subject: { kind: "tool", tool, title, input, reason: undefined },
+      subject: toolRequestSubject(tool, input, undefined),
       choices: ALLOW_DENY,
     }),
   ]);
@@ -67,65 +98,21 @@ describe("a known tool's request", () => {
     expect(card().querySelector(".conversation-json")).toBeNull();
     expect(card().querySelector(".conversation-request-title")).toBeNull();
   });
+});
 
-  it.each([
-    ["Bash", { command: "ls" }, "コマンドを実行", "ls"],
-    ["Read", { file_path: "/w/a.ts" }, "ファイルを読む", "/w/a.ts"],
-    [
-      "Edit",
-      { file_path: "/w/a.ts", old_string: "a", new_string: "b" },
-      "ファイルを編集",
-      "/w/a.ts",
-    ],
-    [
-      "Write",
-      { file_path: "/w/b.ts", content: "x" },
-      "ファイルを書き込む",
-      "/w/b.ts",
-    ],
-    [
-      "WebFetch",
-      { url: "https://example.com", prompt: "the title" },
-      "Web ページを取得",
-      "https://example.com",
-    ],
-    ["WebSearch", { query: "devhub" }, "Web を検索", "devhub"],
-    ["Glob", { pattern: "**/*.ts" }, "ファイルを探す", "**/*.ts"],
-    ["Grep", { pattern: "TODO", path: "src" }, "ファイルの内容を検索", "TODO"],
-  ] as const)(
-    "reads %s as what it does and its target",
-    (tool, input, heading, target) => {
-      expect(knownToolRequest(tool, input)).toMatchObject({ heading, target });
-    },
-  );
+describe("a plan put before the person", () => {
+  const PLAN = "# The plan\n\n1. Mend `core.ts`\n2. Add a test";
 
-  it("says what else changes the call, a line each", () => {
+  it("is read as the document it is, not as its input", async () => {
+    draw(asking("ExitPlanMode", { plan: PLAN, planFilePath: "/w/p.md" }));
     expect(
-      knownToolRequest("Read", { file_path: "/a", offset: 10, limit: 5 })
-        ?.notes,
-    ).toEqual([{ text: "10–14 行目" }]);
-    expect(
-      knownToolRequest("Bash", {
-        command: "make",
-        dangerouslyDisableSandbox: true,
-      })?.notes,
-    ).toEqual([{ text: "サンドボックスの外", warning: true }]);
-    expect(
-      knownToolRequest("Grep", { pattern: "x", path: "src" })?.notes,
-    ).toEqual([{ text: "場所: src" }]);
-  });
-
-  it("is drawn as its input when the shape is not the known one", () => {
-    // A key the tool is not known to take: nothing the call carries is hidden.
-    expect(
-      knownToolRequest("Bash", { command: "ls", surprise: true }),
-    ).toBeUndefined();
-    // The target missing, or not text.
-    expect(knownToolRequest("Read", { path: "/a" })).toBeUndefined();
-    expect(knownToolRequest("Bash", { command: ["ls"] })).toBeUndefined();
-    // A tool DevHub does not know, and a name that only looks like a key.
-    expect(knownToolRequest("mcp__x__y", { command: "ls" })).toBeUndefined();
-    expect(knownToolRequest("toString", { command: "ls" })).toBeUndefined();
+      card().querySelector(".conversation-request-heading"),
+    ).toHaveTextContent("この計画で進めますか？");
+    await waitFor(() =>
+      expect(within(card()).getAllByRole("listitem")).toHaveLength(2),
+    );
+    expect(card().querySelector(".conversation-json")).toBeNull();
+    expect(card()).toHaveTextContent("計画のファイル: /w/p.md");
   });
 });
 
@@ -186,7 +173,7 @@ describe("a file tool's request", () => {
 
 describe("an unknown tool's request", () => {
   it("shows its title and its input as JSON", () => {
-    draw(asking("mcp__db__query", { sql: "select 1" }, "db · query: select 1"));
+    draw(asking("mcp__db__query", { sql: "select 1" }));
     expect(
       card().querySelector(".conversation-request-title"),
     ).toHaveTextContent("db · query: select 1");
@@ -197,8 +184,9 @@ describe("an unknown tool's request", () => {
 });
 
 describe("the answers", () => {
-  it("fill only the first, the one Return presses", async () => {
+  it("fill only the last, the one Return presses", async () => {
     const { actions } = draw(asking("Bash", { command: "ls" }));
+    aMomentLater();
     const buttons = [
       ...card().querySelectorAll<HTMLButtonElement>(
         ".conversation-request-choice",
@@ -206,7 +194,7 @@ describe("the answers", () => {
     ];
     expect(
       buttons.map((button) => button.getAttribute("data-kind") === "primary"),
-    ).toEqual([true, false, false]);
+    ).toEqual([false, false, true]);
     fireEvent.keyDown(card(), { key: "Enter" });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {
@@ -219,6 +207,7 @@ describe("the answers", () => {
 
   it("still answer by number", async () => {
     const { actions } = draw(asking("Bash", { command: "ls" }));
+    aMomentLater();
     fireEvent.keyDown(card(), { key: "2" });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {
@@ -237,14 +226,31 @@ describe("the keyboard after an answer", () => {
   });
   const cardOf = (id: string) =>
     document.querySelector<HTMLElement>(`[data-request-id="${id}"]`);
+  /** A card has been there for a while, and nobody pressed a key. */
+  const quiet = () => {
+    act(() => {
+      vi.advanceTimersByTime(TYPING_QUIET_MS);
+    });
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("goes to the next card waiting, so 1 answers it too", async () => {
     const one = opened(toolRequest("p1", undefined));
     const two = opened(toolRequest("p2", undefined));
-    const { actions, redraw } = draw(transcriptOf([one, two]));
+    const { actions, redraw } = draw(foldedTranscript([one, two]));
+    quiet();
     cardOf("p1")?.focus();
-    redraw(transcriptOf([one, two, closed("p1")]));
-    expect(document.activeElement).toBe(cardOf("p2"));
+    redraw(foldedTranscript([one, two, closed("p1")]));
+    expect(keysOn()).toBe(cardOf("p2"));
+    // The key that answered the card before, still held down, answers none.
+    fireEvent.keyDown(document.activeElement!, { key: "1", repeat: true });
+    fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true });
+    expect(actions.answer).not.toHaveBeenCalled();
     fireEvent.keyDown(document.activeElement!, { key: "1" });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p2", {
@@ -255,27 +261,191 @@ describe("the keyboard after an answer", () => {
     );
   });
 
-  it("goes to the next card drawn when none was waiting, unless it was put elsewhere", () => {
+  it("goes to the composer when no card is waiting, and on to the next card drawn unless it was used", () => {
     const one = opened(toolRequest("p1", undefined));
-    const { redraw } = draw(transcriptOf([one]));
+    const { redraw } = draw(foldedTranscript([one]));
+    const composer = () => screen.getByRole("textbox", { name: /メッセージ/u });
     cardOf("p1")?.focus();
-    redraw(transcriptOf([one, closed("p1")]));
+    redraw(foldedTranscript([one, closed("p1")]));
+    // What is typed now is typed into the composer, never into nothing.
+    expect(keysOn()).toBe(composer());
     const two = opened(toolRequest("p2", undefined));
-    redraw(transcriptOf([one, closed("p1"), two]));
-    expect(document.activeElement).toBe(cardOf("p2"));
+    redraw(foldedTranscript([one, closed("p1"), two]));
+    // It came up by itself: what is typed just now is still the composer's.
+    expect(keysOn()).toBe(composer());
+    quiet();
+    expect(keysOn()).toBe(cardOf("p2"));
 
     cardOf("p2")?.focus();
-    redraw(transcriptOf([one, closed("p1"), two, closed("p2")]));
-    screen.getByRole("textbox", { name: /メッセージ/u }).focus();
+    redraw(foldedTranscript([one, closed("p1"), two, closed("p2")]));
+    // The person writes: no card takes the keyboard from under them.
+    fireEvent.keyDown(composer(), { key: "a" });
     const three = opened(toolRequest("p3", undefined));
-    redraw(transcriptOf([one, closed("p1"), two, closed("p2"), three]));
-    expect(document.activeElement).not.toBe(cardOf("p3"));
+    redraw(foldedTranscript([one, closed("p1"), two, closed("p2"), three]));
+    quiet();
+    expect(keysOn()).toBe(composer());
+  });
+
+  it("stays in the card while its answer is on its way, answered from the keyboard", () => {
+    // A focused control loses the keyboard as it is disabled.
+    draw(
+      foldedTranscript([opened(toolRequest("p1", undefined))]),
+      fakeActions({ answer: () => new Promise(() => undefined) }),
+    );
+    quiet();
+    const allow = screen.getByRole("button", { name: /Allow once/u });
+    allow.focus();
+    fireEvent.keyDown(allow, { key: "1" });
+    expect(allow).toBeDisabled();
+    expect(keysOn()).toBe(cardOf("p1"));
+  });
+
+  it("is the composer's once a card is answered with the pointer, whatever card is next", () => {
+    const one = opened(toolRequest("p1", undefined));
+    const two = opened(toolRequest("p2", undefined));
+    const { redraw } = draw(
+      foldedTranscript([one, two]),
+      fakeActions({ answer: () => new Promise(() => undefined) }),
+    );
+    quiet();
+    const composer = screen.getByRole("textbox", { name: /メッセージ/u });
+    const allow = within(cardOf("p1")!).getByRole("button", {
+      name: /Allow once/u,
+    });
+    fireEvent.pointerDown(allow);
+    allow.focus();
+    fireEvent.click(allow, { detail: 1 });
+    expect(keysOn()).toBe(composer);
+    redraw(foldedTranscript([one, two, closed("p1")]));
+    const three = opened(toolRequest("p3", undefined));
+    redraw(foldedTranscript([one, two, closed("p1"), three]));
+    quiet();
+    expect(keysOn()).toBe(composer);
+  });
+
+  it("goes to the composer with a character that is no answer", () => {
+    const { actions } = draw(
+      foldedTranscript([opened(toolRequest("p1", undefined))]),
+    );
+    quiet();
+    const composer = screen.getByRole("textbox", { name: /メッセージ/u });
+    const card = cardOf("p1")!;
+    // A place no answer has, and the key that scrolls the band: the card's.
+    for (const key of ["9", " ", "ArrowDown", "Tab"]) {
+      card.focus();
+      fireEvent.keyDown(document.activeElement!, { key });
+      expect(keysOn(), key).toBe(card);
+    }
+    fireEvent.keyDown(document.activeElement!, { key: "n" });
+    expect(keysOn()).toBe(composer);
+    expect(actions.answer).not.toHaveBeenCalled();
+  });
+
+  it("is not taken by the next card once the keys are another pane's", async () => {
+    Element.prototype.checkVisibility ??= () => true;
+    const one = opened(toolRequest("p1", undefined));
+    const { redraw, container } = draw(foldedTranscript([one]));
+    const pane = (page: string): ChildIdentity => ({
+      kind: "page",
+      workspaceId: aWorkspaceId("w"),
+      of: "agent",
+      page,
+      pane: page,
+    });
+    registerRegion(pane("1"), container);
+    const other = document.body.appendChild(document.createElement("div"));
+    try {
+      cardOf("p1")?.focus();
+      redraw(foldedTranscript([one, closed("p1")]));
+      // The person went to the other pane, which is still being drawn: the
+      // keys are that pane's, and it has them once it is there.
+      place({ identity: pane("2"), sequence: 1 });
+      const two = opened(toolRequest("p2", undefined));
+      redraw(foldedTranscript([one, closed("p1"), two]));
+      registerRegion(pane("2"), other);
+      await waitFor(() => expect(document.activeElement).toBe(other));
+      quiet();
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+      resetKeyboardForTests();
+    }
+  });
+
+  it("goes to a card that came up over the empty composer by focus_question, and 1 answers it then", async () => {
+    Element.prototype.checkVisibility ??= () => true;
+    Element.prototype.scrollIntoView ??= () => undefined;
+    let press = (): void => undefined;
+    const questionHere = vi.fn();
+    const uninstall = installQuestions({
+      onFocusQuestion: (listener) => {
+        press = listener;
+        return () => undefined;
+      },
+      questionHere,
+    });
+    const { actions, redraw, container } = draw(foldedTranscript([]));
+    const agent: ChildIdentity = {
+      kind: "page",
+      workspaceId: aWorkspaceId("w"),
+      of: "agent",
+      page: "1",
+      pane: "1",
+    };
+    registerRegion(agent, container);
+    try {
+      place({ identity: agent, sequence: 1 });
+      const composer = screen.getByRole("textbox", { name: /メッセージ/u });
+      composer.focus();
+      redraw(foldedTranscript([opened(toolRequest("p1", undefined))]));
+      quiet();
+      fireEvent.keyDown(composer, { key: "1" });
+      expect(actions.answer).not.toHaveBeenCalled();
+      expect(questionHere).toHaveBeenLastCalledWith(true);
+      act(press);
+      await waitFor(() => expect(keysOn()).toBe(cardOf("p1")));
+      fireEvent.keyDown(document.activeElement!, { key: "1" });
+      expect(actions.answer).toHaveBeenCalledOnce();
+    } finally {
+      uninstall();
+      resetKeyboardForTests();
+    }
+  });
+
+  it("names the key that goes to a card where the page has one, and none on a page without, the phone's", () => {
+    const eyebrow = <RequestEyebrow>確認</RequestEyebrow>;
+    const { container, rerender } = render(eyebrow);
+    expect(container.textContent).toBe("確認");
+    rerender(
+      <QuestionKey.Provider value="<D-q><CR>">{eyebrow}</QuestionKey.Provider>,
+    );
+    expect(container.textContent).toBe(
+      `確認${displayKeys("<D-q><CR>")} で答える`,
+    );
   });
 
   it("is not taken by a card when no card had it", () => {
-    const { redraw } = draw(transcriptOf([]));
-    redraw(transcriptOf([opened(toolRequest("p1", undefined))]));
-    expect(document.activeElement).not.toBe(cardOf("p1"));
+    const { redraw } = draw(foldedTranscript([]));
+    redraw(foldedTranscript([opened(toolRequest("p1", undefined))]));
+    quiet();
+    expect(keysOn()).not.toBe(cardOf("p1"));
+  });
+
+  it("is not taken, nor an answer pressed, by a press meant for what the card came up over", () => {
+    const { actions } = draw(asking("Bash", { command: "ls" }));
+    const press = () => {
+      const allow = screen.getByRole("button", { name: /Allow once/u });
+      fireEvent.pointerDown(allow);
+      const pressed = fireEvent.mouseDown(allow, { detail: 1 });
+      fireEvent.click(allow, { detail: 1 });
+      return pressed;
+    };
+    // Prevented: it moves no focus either.
+    expect(press()).toBe(false);
+    expect(actions.answer).not.toHaveBeenCalled();
+    quiet();
+    expect(press()).toBe(true);
+    expect(actions.answer).toHaveBeenCalledTimes(1);
   });
 
   it("answers a Deny reason with ⌘Return, Return being a new line", async () => {
@@ -285,10 +455,13 @@ describe("the keyboard after an answer", () => {
     fireEvent.change(reason, { target: { value: "not now" } });
     fireEvent.keyDown(reason, { key: "Enter" });
     expect(actions.answer).not.toHaveBeenCalled();
-    // The key that answers is in the button's tooltip, not on its face.
-    const answer = card().querySelector('[aria-keyshortcuts="Meta+Enter"]')!;
+    // The key that answers is drawn beside its words, and is none of them.
+    const answer = card().querySelector(
+      `[aria-keyshortcuts="${placeShortcuts("field", "submit")!}"]`,
+    )!;
     expect(answer).toHaveTextContent(/^Deny$/u);
-    expect(answer).toHaveAttribute("title", `Deny (${submitKeys()})`);
+    expect(answer).toHaveAttribute("data-key", submitKeys());
+    expect(answer).toHaveAttribute("title", `Deny（${submitKeys()}）`);
     fireEvent.keyDown(reason, { key: "Enter", ...SUBMIT });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {

@@ -1,7 +1,14 @@
+import { withKeys } from "../../model/keyNotation";
+import {
+  placeCommandOf,
+  placeKeys,
+  placeShortcuts,
+} from "../../editor/page/personKeymap";
+import type { TaskId } from "../../model/orchestrationIds";
 import { useRef, useState, type PointerEvent, type RefObject } from "react";
 import { NODE_HEIGHT, type GraphNode } from "./planGraph";
 
-type RootTask = GraphNode & { readonly taskId: number };
+type RootTask = GraphNode & { readonly taskId: TaskId };
 
 type Drop = { readonly anchor: RootTask; readonly before: boolean };
 
@@ -18,7 +25,7 @@ export function useGraphPriorityDrag(
   nodes: readonly GraphNode[],
   canvas: RefObject<HTMLDivElement | null>,
   fit: number,
-  move: (task: number, anchor: number, before: boolean) => void,
+  move: (task: TaskId, anchor: TaskId, before: boolean) => void,
 ) {
   const roots = nodes.filter(
     (node): node is RootTask => node.layer === 0 && node.taskId !== undefined,
@@ -26,7 +33,7 @@ export function useGraphPriorityDrag(
   const drag = useRef<Drag | undefined>(undefined);
   const suppressClick = useRef<number | undefined>(undefined);
   const [preview, setPreview] = useState<
-    { readonly task: number; readonly drop?: Drop } | undefined
+    { readonly task: TaskId; readonly drop?: Drop } | undefined
   >(undefined);
 
   function dropAt(active: Drag, clientY: number): Drop | undefined {
@@ -58,28 +65,28 @@ export function useGraphPriorityDrag(
 
   return {
     preview,
-    canMove: (task: number) =>
+    canMove: (task: TaskId) =>
       roots.length > 1 && roots.some((root) => root.taskId === task),
-    forNode(task: number, toggle: () => void) {
+    forNode(task: TaskId, toggle: () => void) {
       const at = roots.findIndex((root) => root.taskId === task);
       const root = roots.length > 1 ? roots[at] : undefined;
       if (root === undefined) return { onClick: toggle };
+      const keys = (["up", "down"] as const).flatMap(
+        (way) => placeKeys("move", way) ?? [],
+      );
       return {
         "data-priority-drag": preview?.task === task ? "active" : "available",
-        "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
-        title: "上下にドラッグして優先度を変更 (Alt+↑ / Alt+↓)",
+        "aria-keyshortcuts": placeShortcuts("move", "up", "down"),
+        title: withKeys("上下にドラッグして優先度を変更", keys.join(" / ")),
         onClick(event: React.MouseEvent<HTMLButtonElement>) {
           if (event.detail === 0 || suppressClick.current !== task) toggle();
           suppressClick.current = undefined;
         },
         onKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
-          if (
-            !event.altKey ||
-            (event.key !== "ArrowUp" && event.key !== "ArrowDown")
-          )
-            return;
+          const way = placeCommandOf("move", event.nativeEvent);
+          if (way !== "up" && way !== "down") return;
           event.preventDefault();
-          const before = event.key === "ArrowUp";
+          const before = way === "up";
           const anchor = roots[at + (before ? -1 : 1)];
           if (anchor !== undefined) move(task, anchor.taskId, before);
         },

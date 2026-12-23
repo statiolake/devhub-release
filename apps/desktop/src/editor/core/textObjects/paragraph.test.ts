@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("ip and ap", () => {
   it("ip takes the lines of a paragraph, or of blank lines", () => {
@@ -56,6 +56,11 @@ describe("ip and ap", () => {
 
   it("extend over a single-line paragraph already selected linewise", () => {
     vim("[a]\n\nb", { mode: "visualLine" }).keys("ipd").is("|b");
+  });
+
+  it("stop at a line that starts a paragraph, as } does", () => {
+    vim("|a\nb\n.PP\nc\n\nd").keys("dip").is("|.PP\nc\n\nd");
+    vim("a\nb\n.PP\n|c\n\nd").keys("dip").is("a\nb\n|\nd");
   });
 
   it("work at every cursor", () => {

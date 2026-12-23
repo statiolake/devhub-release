@@ -1,0 +1,15 @@
+0@1790000000000 {"id":0,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+168@1790000000000 {"method":"initialized"}
+168@1790000000000 {"id":1,"method":"account/read","params":{}}
+289@1790000000000 {"id":2,"method":"thread/start","params":{"cwd":"/home/user/project"}}
+1306@1790000000000 {"id":3,"method":"model/list","params":{"includeHidden":true}}
+1306@1790000001000 {"id":4,"method":"skills/list","params":{"cwds":["/home/user/project"]}}
+1306@1790000001000 {"id":5,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-000000000001","input":[{"type":"text","text":"Left behind","text_elements":[]}],"clientUserMessageId":"devhub-person-0","approvalsReviewer":"auto_review"}}
+6238@1790000002000 {"id":6,"method":"initialize","params":{"clientInfo":{"name":"devhub","title":"DevHub","version":"0.1.0"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}
+6406@1790000002000 {"method":"initialized"}
+6406@1790000002000 {"id":7,"method":"account/read","params":{}}
+6527@1790000002000 {"id":8,"method":"thread/resume","params":{"threadId":"00000000-0000-7000-8000-0000000000ff","cwd":"/home/user/project"}}
+8004@1790000003000 {"id":9,"method":"model/list","params":{"includeHidden":true}}
+8004@1790000003000 {"id":10,"method":"skills/list","params":{"cwds":["/home/user/project"]}}
+8004@1790000003000 {"id":11,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-0000000000ff","input":[{"type":"text","text":"After the resume","text_elements":[]}],"clientUserMessageId":"devhub-person-1","approvalsReviewer":"auto_review"}}
+13029@1790000004000 {"id":12,"method":"turn/start","params":{"threadId":"00000000-0000-7000-8000-0000000000ff","input":[{"type":"text","text":"Run the tests","text_elements":[]}],"clientUserMessageId":"devhub-person-2","approvalsReviewer":"auto_review"}}

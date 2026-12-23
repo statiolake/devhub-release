@@ -2,8 +2,7 @@
  * What stands on a task for the master (`docs/orchestrator.md`, "What
  * stands on a task: one, the strongest"): **at most one thing, ever** —
  * one escalation (a CLI's permission prompt included) or one trouble,
- * never two (the owner: 「(エスカレ(含む権限プロンプト)+不具合)<=1が常に成り
- * 立つはずです」), and the draft kept for what waits (「権限プロンプトがある
+ * never two, and the draft kept for what waits (「権限プロンプトがある
  * からエスカレの下書きの構造は維持してね」).
  *
  * **The order** (`PRECEDENCE`, `precedes`), the one place it is said:
@@ -13,7 +12,8 @@
  *    there can be trusted until the person has handled it.
  * 2. **A member's live request** (`isLiveRequest`: what DevHub raised on a
  *    live condition of the member's — a CLI's permission prompt or
- *    question, a usage limit, a `browser ask`, a question the leader
+ *    question, a usage limit, a `browser ask`, a question about a secret,
+ *    a question the leader
  *    forwards): the member is stopped on it now, and nothing moves until
  *    the person answers; it cannot wait as a draft the way an ask can.
  * 3. **Any other escalation** (an agent's or the leader's ask: a question,
@@ -35,7 +35,7 @@
  *   draft.
  * - **It comes back by the draft's promotion** once nothing stands on the
  *   task, if a draft may be shown then by the rules every draft is shown
- *   by (`#promoteDrafts`) — of several drafts, in this same order: a
+ *   by (`ShownEscalations.promoteDrafts`) — of several drafts, in this same order: a
  *   member's to the leader's screening again, any other to the board, its
  *   hour from then.
  * - **Its member running** still overrides it as it did while shown: what
@@ -45,6 +45,9 @@
  * - **Under a trouble, what is on its way waits too**: an agent's raise
  *   is the task's draft; DevHub's is not raised (its condition read again
  *   each pass).
+ *
+ * A trouble the person said they know of (`Trouble.seen`) is before them no
+ * more, so it stands on no task here: nothing is held back for it.
  *
  * A report counts on the task it is on (`Trouble.taskId`): a blocking
  * one on the task with the problem; a separate one on its own task, never
@@ -58,18 +61,22 @@
  * Pure.
  */
 
-import { troubleOpen, type Trouble } from "./troubles.js";
+import { type Condition, sameCondition } from "./condition.js";
+import { type Raised, raisedRef, escalationRef } from "./raised.js";
+import type { TaskId } from "./orchestrationIds.js";
+import { troubleOn, troubleOpen, type Trouble } from "./troubles.js";
 import {
-  heldUnderRef,
+  escalationState,
   holdEscalation,
+  isDraft,
   isHeld,
   isOpen,
   isPending,
   standsForCondition,
   type Escalation,
-  type HeldUnder,
+  standsFor,
 } from "./escalations.js";
-import type { TasksFile } from "./tasks.js";
+import type { TasksFile } from "./tasksFile.js";
 
 /** What stands on a task for the master: one trouble, or else one escalation. */
 export interface Stands<E, B> {
@@ -118,16 +125,17 @@ export function precedes(
 /**
  * The precedence, on any shapes (the store's records, the wire's): of a
  * task's pending `escalations` (the stronger first) and open `troubles`
- * (oldest first), the first trouble alone when there is one, else the
- * first escalation — never both, never two.
+ * (oldest first), the first trouble alone when there is one the person has not
+ * seen (`Trouble.seen`), else the first escalation — never both, never two.
  */
-export function whatStands<E, B>(
+export function whatStands<E, B extends Pick<Trouble, "seen">>(
   escalations: readonly E[],
   troubles: readonly B[],
 ): Stands<E, B> {
-  return troubles.length > 0
-    ? { troubles: troubles.slice(0, 1), escalations: [] }
-    : { troubles, escalations: escalations.slice(0, 1) };
+  const unseen = troubles.filter((one) => one.seen === undefined).slice(0, 1);
+  return unseen.length > 0
+    ? { troubles: unseen, escalations: [] }
+    : { troubles: [], escalations: escalations.slice(0, 1) };
 }
 
 /**
@@ -138,7 +146,7 @@ export function whatStands<E, B>(
  * draft, never closed; `precedes`).
  */
 export function forMaster(
-  taskId: number,
+  taskId: TaskId,
   escalations: readonly Escalation[],
   reports: readonly Trouble[],
 ): Stands<Escalation, Trouble> {
@@ -147,7 +155,7 @@ export function forMaster(
       .filter((one) => one.taskId === taskId && isPending(one))
       .sort(precedes),
     reports
-      .filter((one) => one.taskId === taskId && troubleOpen(one))
+      .filter((one) => troubleOn(one, taskId) && troubleOpen(one))
       .sort((a, b) => a.id - b.id),
   );
 }
@@ -162,6 +170,19 @@ export function awaitsMaster(stands: Stands<Escalation, Trouble>): boolean {
   return stands.troubles.length > 0 || stands.escalations.some(isOpen);
 }
 
+/**
+ * Of a task's `escalations`, the one that is not before the person yet: the
+ * one in screening, else its first draft (`precedes`); undefined: none is.
+ */
+export function unshownOf(
+  escalations: readonly Escalation[],
+): Escalation | undefined {
+  return (
+    escalations.find((one) => escalationState(one) === "screening") ??
+    escalations.filter(isDraft).sort(precedes)[0]
+  );
+}
+
 /** Whether anything stands at all: the task's slot is taken (a draft waits). */
 export function standsAny(stands: Stands<unknown, unknown>): boolean {
   return stands.troubles.length > 0 || stands.escalations.length > 0;
@@ -170,7 +191,7 @@ export function standsAny(stands: Stands<unknown, unknown>): boolean {
 /** What overrides an escalation on its task (the precedence rule, above). */
 export type Override =
   /** Something stronger stands on the task: a pending one is held, back to its draft. */
-  | { readonly by: "held"; readonly under: HeldUnder }
+  | { readonly by: "held"; readonly under: Raised }
   /** Its member running: the kinds whose premise a run changes, withdrawn. */
   | { readonly by: "running" };
 
@@ -195,14 +216,14 @@ function outranking(
     readonly escalations: readonly Escalation[];
     readonly troubles: readonly Trouble[];
   },
-): HeldUnder | undefined {
+): Raised | undefined {
   const stands = forMaster(one.taskId, on.escalations, on.troubles);
   const trouble = stands.troubles[0];
-  if (trouble !== undefined) return { trouble: trouble.id };
+  if (trouble !== undefined) return { kind: "trouble", id: trouble.id };
   const first = stands.escalations[0];
   return first === undefined || first.id === one.id
     ? undefined
-    : { escalation: first.id };
+    : { kind: "escalation", id: first.id };
 }
 
 /**
@@ -234,9 +255,9 @@ export function overrideOf(
  */
 export function overridingTrouble(
   file: Pick<TasksFile, "troubles">,
-  taskId: number,
+  taskId: TaskId,
 ): Trouble | undefined {
-  return forMaster(taskId, [], file.troubles ?? []).troubles[0];
+  return forMaster(taskId, [], file.troubles).troubles[0];
 }
 
 /**
@@ -252,17 +273,38 @@ export function applyPrecedence(
   now: number,
 ): { readonly file: TasksFile; readonly said: readonly string[] } {
   const said: string[] = [];
-  const on = { escalations: file.escalations, troubles: file.troubles ?? [] };
+  const on = { escalations: file.escalations, troubles: file.troubles };
   const escalations = file.escalations.map((one) => {
     if (!isPending(one)) return one;
     const under = outranking(one, on);
     if (under === undefined) return one;
     said.push(
-      `!${String(one.id)}「${one.title}」 (${one.kind}) on %${String(one.taskId)} was put back to its task's draft: ${heldUnderRef(under)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
+      `${escalationRef(one.id)}「${one.title}」 (${one.kind}) on %${String(one.taskId)} was put back to its task's draft: ${raisedRef(under)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
     );
     return holdEscalation(one, under, now);
   });
   return said.length === 0
     ? { file, said }
     : { file: { ...file, escalations }, said };
+}
+
+/**
+ * Whether an escalation or a report stands for `condition` now, of
+ * `escalations` and `troubles`: before the person already, and not raised
+ * twice. Not a hold: what else is told about its subject is `judge`'s.
+ */
+export function raisedFor(
+  condition: Condition,
+  escalations: readonly Escalation[],
+  troubles: readonly Trouble[],
+): boolean {
+  return (
+    escalations.some((one) => standsFor(one, condition)) ||
+    troubles.some(
+      (one) =>
+        troubleOpen(one) &&
+        one.condition !== undefined &&
+        sameCondition(one.condition, condition),
+    )
+  );
 }

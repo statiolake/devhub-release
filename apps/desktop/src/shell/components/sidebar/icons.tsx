@@ -16,8 +16,8 @@
  *     glyph therefore has the same optical size, whatever its silhouette, and
  *     the column has a straight leading edge.
  *   - Stroked, never filled: `fill: none`, `stroke: currentcolor`, round caps
- *     and joins, and one weight carried by `--sidebar-glyph-stroke` so a
- *     glyph's line is 1.5 device pixels at either density. `.glyph-fill` is
+ *     and joins, and one weight, 1.5 of the box's units (`.sidebar-glyph` in
+ *     `sidebarRow.css`). `.glyph-fill` is
  *     the exception, and it covers two cases: the marks that are a dot — a dot
  *     cannot be drawn as an outline at this size without closing to a smudge —
  *     and the six Octicons below.
@@ -29,7 +29,7 @@
  * Agent's status — are drawn here, because codicons and Octicons taken
  * verbatim for those was the mistake underneath the rest: both families are
  * drawn for a 16-pixel box with interior detail sized for it, and the Sidebar
- * renders them at thirteen and fourteen, so a stroked `loading` arc arrived as
+ * draws a status at twelve, so a stroked `loading` arc arrived as
  * a hairline crescent.
  *
  * The marks that say what *GitHub* says — the Issue and pull-request states —
@@ -44,6 +44,7 @@ import type { ReactNode } from "react";
 
 export type GlyphName =
   | "folder"
+  | "loop"
   | "terminal"
   | "plus"
   | "close"
@@ -90,7 +91,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
    *
    * Three marks share the leading column, and a row is identified by which of
    * them starts it: a plain folder, a repository, and a worktree of one. They
-   * have to be told apart at thirteen pixels, in one glance, in a column where
+   * have to be told apart at sixteen pixels, in one glance, in a column where
    * they sit directly above one another — so they are three different
    * silhouettes rather than one silhouette with a detail added to it.
    *
@@ -112,7 +113,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
 
      The alternative, kept here because it was close: a commit graph — a trunk
      with two nodes and a branch leaving it. It says "repository" at least as
-     well, and it was dropped because at thirteen pixels it is mostly the same
+     well, and it was dropped because at this size it is mostly the same
      strokes as `pullRequest` two lines further down the same row. */
   repository: (
     <>
@@ -147,7 +148,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      a rack unit to a disk icon has used for forty years — rather than a folder
      with a badge on it, because this column is scanned and not read: a row on
      another machine has to be tellable from a row on this one at a glance, and
-     a badge at fourteen units is a smudge. Drawn in the same live area as
+     a badge at this size is a smudge. Drawn in the same live area as
      `folder` so the leading column does not move. */
   remote: (
     <path d="M2.29 3.43h11.42v3.43H2.29zM2.29 9.14h11.42v3.43H2.29zM4.57 5.14h.01M4.57 10.86h.01" />
@@ -207,7 +208,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
    * So they are filled rather than stroked (`glyph-fill`, the same class the
    * dots use), and the four pull-request states are four drawings rather than
    * two-plus-colour. That second part is what lets the colour go away at rest
-   * — see `.row-link-button` in `shell.css`. A column whose state is carried
+   * — see `.row-link-button` in `sidebarRow.css`. A column whose state is carried
    * only by colour cannot be greyed without losing the state; one whose state
    * is carried by shape can, and then the only colour left in the Sidebar at
    * rest is an Agent's status, which is the one thing worth a glance. */
@@ -265,7 +266,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      second bubble drawn differently would only invite the question of how the
      two differ. It is a name of its own so that the two can part if they ever
      have to. Drawn outlined in a tooltip line; the pull request mark's badge
-     fills it (`.row-mark-badge` in `shell.css`), because an outline at the
+     fills it (`.row-mark-badge` in `sidebarRow.css`), because an outline at the
      badge's size is a smudge. */
   conversation: (
     <path d="M4 3.5h8a1.75 1.75 0 0 1 1.75 1.75v3.5A1.75 1.75 0 0 1 12 10.5H7.2L4 13v-2.5A1.75 1.75 0 0 1 2.25 8.75v-3.5A1.75 1.75 0 0 1 4 3.5Z" />
@@ -280,8 +281,8 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      second check would only ask how the two differ.
 
      Drawn outlined in a tooltip line. As the pull request mark's badge they
-     are drawn heavier (`.row-mark-badge` in `shell.css`), because a stroke at
-     the badge's size in the glyph's own weight is under a pixel. The dot is
+     are drawn heavier (`.row-mark-badge` in `sidebarRow.css`), because a stroke at
+     the badge's size in the glyph's own weight is about a pixel. The dot is
      filled either way: an outlined dot is a ring. */
   checksPassing: <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />,
   checksFailing: <path d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5" />,
@@ -313,6 +314,11 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
      it still turns, slower, and in a quieter ink. */
   statusBackground: (
     <path d="M9.62 3.01A5.25 5.25 0 0 1 12.99 6.38M12.99 9.62A5.25 5.25 0 0 1 9.62 12.99M6.38 12.99A5.25 5.25 0 0 1 3.01 9.62M3.01 6.38A5.25 5.25 0 0 1 6.38 3.01" />
+  ),
+
+  /* A loop: what comes round again. */
+  loop: (
+    <path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.75 2.25 13 4.5l-2.25 2.25M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.25 13.75 3 11.5l2.25-2.25" />
   ),
 
   /* Waiting: the Agent has stopped to ask you something, so it is a speech
@@ -402,16 +408,6 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 };
-
-/**
- * Every mark there is, by name.
- *
- * Exported because the tooltip page is given a mark's *name* over the bridge
- * and has to decide whether it is one — see `TooltipApp`. It is derived from
- * the table rather than written out beside it, so a mark cannot be added and
- * left unspellable on the wire.
- */
-export const GLYPH_NAMES = Object.keys(GLYPHS) as readonly GlyphName[];
 
 export interface GlyphProps {
   readonly name: GlyphName;

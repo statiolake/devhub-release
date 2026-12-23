@@ -14,8 +14,10 @@
  * Settings, a restart (`ShellTheme.configure`).
  */
 
-import type { ThemePreviewRowWire } from "../../ipc/contract.js";
-import type { AvailableTheme, ShellTheme } from "./shellTheme.js";
+import type { AvailableTheme } from "../../model/themes/theme.js";
+import type { ThemePreviewRowWire } from "../../ipc/modals.js";
+import { failureText } from "../../model/failure.js";
+import type { ShellTheme } from "./shellTheme.js";
 
 export interface ThemePreviewOptions {
 	readonly theme: () => ShellTheme | undefined;
@@ -85,9 +87,7 @@ export class ThemePreview {
 				theme.wearTemporarily(undefined, "session");
 			}
 		} catch (error) {
-			this.options.report(
-				error instanceof Error ? error.message : String(error),
-			);
+			this.options.report(failureText(error));
 		}
 	}
 
@@ -97,9 +97,7 @@ export class ThemePreview {
 		try {
 			this.options.theme()?.wearTemporarily(name, "preview");
 		} catch (error) {
-			this.options.report(
-				error instanceof Error ? error.message : String(error),
-			);
+			this.options.report(failureText(error));
 		}
 	}
 }

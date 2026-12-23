@@ -27,7 +27,11 @@
  * Pure: text in, usage out. What a file has been read up to is the caller's.
  */
 
+import { asRecord } from "./record.js";
 import type { TokenCounts } from "./tokenPrices.js";
+
+/** What a message Claude Code wrote itself (an error, an interruption) names as its model. */
+export const SYNTHETIC_MODEL = "<synthetic>";
 
 export type TokenCli = "claude" | "codex";
 
@@ -57,13 +61,6 @@ export interface TranscriptState {
   readonly skipToLine?: true;
 }
 
-type Json = Record<string, unknown>;
-
-const object = (value: unknown): Json | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Json)
-    : undefined;
-
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
@@ -78,36 +75,53 @@ const time = (value: unknown): number | undefined => {
   return Number.isFinite(at) ? at : undefined;
 };
 
-function parse(line: string): Json | undefined {
+function parse(line: string): Record<string, unknown> | undefined {
   if (line.length === 0 || line.charCodeAt(0) !== 123) return undefined;
   try {
-    return object(JSON.parse(line));
+    return asRecord(JSON.parse(line));
   } catch {
     // A line cut short or not JSON says nothing about usage.
     return undefined;
   }
 }
 
+/**
+ * What Claude calls each count of a `usage`. A conversation reads them
+ * strictly, off a live line (`claude/decode.ts`); a transcript's are counted
+ * as far as they can be read (`claudeCounts`).
+ */
+export const CLAUDE_USAGE = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cacheRead: "cache_read_input_tokens",
+  cacheWrite: "cache_creation_input_tokens",
+  /** The write's split by how long it is kept: an object of the two below. */
+  split: "cache_creation",
+  write5m: "ephemeral_5m_input_tokens",
+  write1h: "ephemeral_1h_input_tokens",
+} as const;
+
 /** Claude's `message.usage`, as counts. */
-export function claudeCounts(usage: Json): TokenCounts {
-  const write = count(usage["cache_creation_input_tokens"]);
-  const split = object(usage["cache_creation"]);
-  const write1h = split ? count(split["ephemeral_1h_input_tokens"]) : 0;
+export function claudeCounts(usage: Record<string, unknown>): TokenCounts {
+  const write = count(usage[CLAUDE_USAGE.cacheWrite]);
+  const split = asRecord(usage[CLAUDE_USAGE.split]);
+  const write1h = split ? count(split[CLAUDE_USAGE.write1h]) : 0;
   // The split, when given, says which TTL; what it does not account for is
   // the default, five minutes.
   const write5m = split
-    ? Math.max(count(split["ephemeral_5m_input_tokens"]), write - write1h)
+    ? Math.max(count(split[CLAUDE_USAGE.write5m]), write - write1h)
     : write;
   return {
-    input: count(usage["input_tokens"]),
-    output: count(usage["output_tokens"]),
-    cacheRead: count(usage["cache_read_input_tokens"]),
+    input: count(usage[CLAUDE_USAGE.input]),
+    output: count(usage[CLAUDE_USAGE.output]),
+    cacheRead: count(usage[CLAUDE_USAGE.cacheRead]),
     cacheWrite5m: write5m,
     cacheWrite1h: write1h,
   };
 }
 
-const empty = (counts: TokenCounts): boolean =>
+/** Whether nothing was used. */
+export const emptyCounts = (counts: TokenCounts): boolean =>
   counts.input +
     counts.output +
     counts.cacheRead +
@@ -131,13 +145,13 @@ export function claudeUsage(
     if (next.session === undefined && text(entry["sessionId"]) !== undefined)
       next = { ...next, session: text(entry["sessionId"]) };
     if (entry["type"] !== "assistant") continue;
-    const message = object(entry["message"]);
-    const usage = message ? object(message["usage"]) : undefined;
+    const message = asRecord(entry["message"]);
+    const usage = message ? asRecord(message["usage"]) : undefined;
     if (!message || !usage) continue;
     const model = text(message["model"]) ?? "unknown";
-    if (model === "<synthetic>") continue;
+    if (model === SYNTHETIC_MODEL) continue;
     const counts = claudeCounts(usage);
-    if (empty(counts)) continue;
+    if (emptyCounts(counts)) continue;
     const key =
       text(message["id"]) ?? text(entry["requestId"]) ?? text(entry["uuid"]);
     const at = time(entry["timestamp"]);
@@ -166,7 +180,7 @@ export function codexUsage(
   for (const line of lines.split("\n")) {
     const entry = parse(line);
     if (entry === undefined) continue;
-    const payload = object(entry["payload"]);
+    const payload = asRecord(entry["payload"]);
     if (!payload) continue;
     switch (entry["type"]) {
       case "session_meta":
@@ -186,9 +200,9 @@ export function codexUsage(
         continue;
       case "event_msg": {
         if (payload["type"] !== "token_count") continue;
-        const info = object(payload["info"]);
-        const total = info ? object(info["total_token_usage"]) : undefined;
-        const last = info ? object(info["last_token_usage"]) : undefined;
+        const info = asRecord(payload["info"]);
+        const total = info ? asRecord(info["total_token_usage"]) : undefined;
+        const last = info ? asRecord(info["last_token_usage"]) : undefined;
         const at = time(entry["timestamp"]);
         if (!total || !last || at === undefined) continue;
         const cached = count(last["cached_input_tokens"]);
@@ -199,7 +213,7 @@ export function codexUsage(
           cacheWrite5m: 0,
           cacheWrite1h: 0,
         };
-        if (empty(counts)) continue;
+        if (emptyCounts(counts)) continue;
         const running =
           count(total["total_tokens"]) ||
           count(total["input_tokens"]) + count(total["output_tokens"]);

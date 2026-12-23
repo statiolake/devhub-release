@@ -14,7 +14,7 @@
  * recently, `LIVE_WORKSPACES` in all; every other Workspace's are
  * discarded. What they draw is main's and stays: the terminals' screens and
  * history in the pty host, the conversations and their drafts, the browser's
- * tabs, the group chat; shown again, each page is made again from it, and
+ * tabs, the group chat and its draft; shown again, each page is made again from it, and
  * what only the document held (a conversation's or a terminal's scroll) is
  * put back from the document's kept views (`shell/window/keptViews.ts`).
  *
@@ -34,6 +34,8 @@
  *   Workspace's page host stay while its pane does.
  */
 
+import type { WorkspaceId } from "../../model/ids.js";
+
 /**
  * How many Workspaces keep their pages in the window, the one on screen
  * among them.
@@ -45,9 +47,9 @@ export const LIVE_WORKSPACES = 4;
  * now, it is the most recently used.
  */
 export function touched(
-	recency: readonly string[],
-	id: string,
-): readonly string[] {
+	recency: readonly WorkspaceId[],
+	id: WorkspaceId,
+): readonly WorkspaceId[] {
 	return recency[0] === id
 		? recency
 		: [id, ...recency.filter((one) => one !== id)];
@@ -58,10 +60,10 @@ export function touched(
  * recent until there are `limit`.
  */
 export function liveWorkspaces(
-	recency: readonly string[],
-	onScreen: ReadonlySet<string>,
+	recency: readonly WorkspaceId[],
+	onScreen: ReadonlySet<WorkspaceId>,
 	limit = LIVE_WORKSPACES,
-): ReadonlySet<string> {
+): ReadonlySet<WorkspaceId> {
 	const live = new Set(onScreen);
 	for (const id of recency) {
 		if (live.size >= limit) break;
@@ -72,16 +74,16 @@ export function liveWorkspaces(
 
 /**
  * The Workspaces whose Editor page is wanted: the one whose Editor is on
- * screen (a page is made when its Editor is first shown), each that has a
- * page and is live, and each the tree waits on (`EditorHost.asking`). A page
- * not wanted is flushed and then discarded (`AppController.followPages`).
+ * screen, each that has a page and is live (the Workspace on screen is given
+ * its first one ahead: `PagePublication`), and each the tree waits on (`EditorHost.asking`). A page
+ * not wanted is flushed and then discarded (`PagePublication.followPages`).
  */
 export function editorPagesWanted(
-	live: ReadonlySet<string>,
-	pages: ReadonlySet<string>,
-	editorOnScreen: ReadonlySet<string>,
-	asking: ReadonlySet<string>,
-): ReadonlySet<string> {
+	live: ReadonlySet<WorkspaceId>,
+	pages: ReadonlySet<WorkspaceId>,
+	editorOnScreen: ReadonlySet<WorkspaceId>,
+	asking: ReadonlySet<WorkspaceId>,
+): ReadonlySet<WorkspaceId> {
 	const wanted = new Set([...editorOnScreen, ...asking]);
 	for (const id of pages) if (live.has(id)) wanted.add(id);
 	return wanted;
@@ -93,8 +95,8 @@ export function editorPagesWanted(
  * could not be): its windows are panes of that tree.
  */
 export function treesInWindow(
-	live: ReadonlySet<string>,
-	editorPages: ReadonlySet<string>,
-): ReadonlySet<string> {
+	live: ReadonlySet<WorkspaceId>,
+	editorPages: ReadonlySet<WorkspaceId>,
+): ReadonlySet<WorkspaceId> {
 	return new Set([...live, ...editorPages]);
 }

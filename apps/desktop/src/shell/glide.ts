@@ -14,8 +14,8 @@
  * jumps at either end, and nothing moves twice to one change.
  *
  * What arrives (a key not seen before, after the first commit) rises in
- * where it is; what leaves is gone. Under Reduce Motion nothing glides and
- * nothing rises. Keys are the element's identity across commits, so an
+ * where it is; what leaves is gone. Under Reduce Motion nothing glides, and
+ * what arrives fades in where it is. Keys are the element's identity across commits, so an
  * element drawn anew (a card that changed lanes) glides from where its
  * predecessor was.
  *
@@ -25,28 +25,15 @@
  */
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { arrive, motionEase, motionMs, STILL_PX } from "./motion";
+import { reducedMotion } from "./reducedMotion";
 
-/** How long a glide takes, and its easing: `--motion-slow`, standard. */
-export const GLIDE_MS = 240;
-const GLIDE_EASING = "cubic-bezier(0.2, 0, 0, 1)";
-/** What arrives: `--motion-base`, rising `--motion-rise`, entering. */
-const ARRIVE_MS = 180;
-const ARRIVE_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
-const ARRIVE_RISE_PX = 6;
-
-/** Closer than this is the same place: sub-pixel rounding, not a move. */
-const STILL_PX = 0.5;
+/** How long a glide takes: 0 where the tokens are not there, and nothing glides. */
+const glideMs = () => motionMs("--motion-slow");
 
 interface Place {
   readonly x: number;
   readonly y: number;
-}
-
-function reducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 /** How far the element's transform has it translated now. */
@@ -100,8 +87,8 @@ export function useGlide(
      */
     readonly dimBeyond?: number;
     /**
-     * How what arrives arrives: rising (a row, a card: the default) or
-     * growing from `--motion-scale-in` in its place (a tab).
+     * How what arrives arrives (`arrive`): rising as it grows (a row, a
+     * card: the default) or only growing, in its place (a tab).
      */
     readonly arrival?: "rise" | "scale";
   } = {},
@@ -127,7 +114,7 @@ export function useGlide(
     cause !== last.cause &&
     element !== null &&
     typeof element.animate === "function" &&
-    !reducedMotion()
+    glideMs() > 0
       ? measure(element, selector, keyOf)
       : undefined;
 
@@ -136,6 +123,8 @@ export function useGlide(
     const element = container.current;
     if (!element || before === undefined) return;
     const box = element.getBoundingClientRect();
+    const duration = glideMs();
+    const still = reducedMotion();
     const arrivals: HTMLElement[] = [];
     for (const item of element.querySelectorAll<HTMLElement>(selector)) {
       const key = keyOf(item);
@@ -153,6 +142,7 @@ export function useGlide(
         arrivals.push(item);
         continue;
       }
+      if (still) continue;
       // Where it is drawn now: its last place, and the glide it is on.
       const running = glides.current.get(item);
       const offset = running ? translation(item) : { x: 0, y: 0 };
@@ -175,7 +165,7 @@ export function useGlide(
               { transform: "none", opacity: 1 },
             ]
           : [{ transform: from }, { transform: "none" }],
-        { duration: GLIDE_MS, easing: GLIDE_EASING },
+        { duration, easing: motionEase("--ease-standard") },
       );
       track(glide);
       moving.current.add(glide);
@@ -192,28 +182,15 @@ export function useGlide(
     const wait = Math.max(
       0,
       ...[...moving.current].map(
-        (glide) => GLIDE_MS - Number(glide.currentTime ?? 0),
+        (glide) => duration - Number(glide.currentTime ?? 0),
       ),
     );
     for (const item of arrivals) {
-      const arrival = item.animate(
-        [
-          {
-            opacity: 0,
-            transform:
-              arrives === "scale"
-                ? "scale(var(--motion-scale-in))"
-                : `translateY(${ARRIVE_RISE_PX}px)`,
-          },
-          { opacity: 1, transform: "none" },
-        ],
-        {
-          duration: ARRIVE_MS,
-          easing: ARRIVE_EASING,
-          delay: wait,
-          fill: "backwards",
-        },
-      );
+      const arrival = arrive(item, {
+        rises: arrives !== "scale",
+        delay: wait,
+      });
+      if (arrival === undefined) continue;
       glides.current.set(item, arrival);
       arrival.onfinish = () => {
         if (glides.current.get(item) === arrival) glides.current.delete(item);

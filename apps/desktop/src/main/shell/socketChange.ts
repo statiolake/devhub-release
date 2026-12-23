@@ -7,24 +7,13 @@
  * socket's server and PTY session are made when a PTY is next spawned.
  */
 
-import { hostname } from "node:os";
-import type { RuntimeId } from "../runtime/runtime.js";
+import { type MachineId } from "../../model/machineId.js";
 import {
 	CancellationToken,
 	socketName,
 	type OwnedSessionRecord,
 	type SocketName,
 } from "../terminal/ports.js";
-
-/**
- * A machine as the person knows it, wherever DevHub names one to them: this
- * one by its host name (this computer, when it has none), a host by its own.
- */
-export function machineName(machine: RuntimeId): string {
-	if (machine !== "local") return machine.slice("ssh:".length);
-	const name = hostname();
-	return name === "" ? "this computer" : name;
-}
 
 /** As much of one machine's tmux adapter as a socket change uses. */
 export interface SocketTransition {
@@ -46,8 +35,8 @@ export interface SocketChangeWorld {
 	/** Let go of the clients kept on the socket being left. */
 	letGo(): void;
 	/** Every machine with sessions to move. */
-	machines(): readonly RuntimeId[];
-	runtimeFor(machine: RuntimeId): Promise<SocketTransition>;
+	machines(): readonly MachineId[];
+	runtimeFor(machine: MachineId): Promise<SocketTransition>;
 	/** Make `next` DevHub's socket, and save it. */
 	adopt(next: SocketName): Promise<void>;
 }

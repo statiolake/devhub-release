@@ -11,7 +11,7 @@ import {
   withoutPictureReference,
   withPictureReferences,
 } from "./escalationVisuals.js";
-import { figureOfFence, pictureFileKind } from "./figures.js";
+import { figureFenceWords, figureOfFence, pictureFileKind } from "./figures.js";
 
 const fence = (word: string, code: string) =>
   `前置き\n\n\`\`\`${word}\n${code}\n\`\`\`\n\n後書き`;
@@ -33,8 +33,7 @@ describe("an escalation shows, not only tells", () => {
     expect(hasVisual("[shot](shot.png)")).toBe(false);
   });
 
-  it("counts the figure blocks the renderer draws, and only those", () => {
-    expect(hasVisual(fence("mermaid", "flowchart LR\n  a --> b"))).toBe(true);
+  it("counts the figure blocks that show, and only those", () => {
     expect(
       hasVisual(fence("svg", '<svg xmlns="http://www.w3.org/2000/svg"></svg>')),
     ).toBe(true);
@@ -42,14 +41,26 @@ describe("an escalation shows, not only tells", () => {
       hasVisual(fence("xml", '<svg xmlns="http://www.w3.org/2000/svg"></svg>')),
     ).toBe(true);
     expect(hasVisual(fence("vega-lite", '{"mark": "bar"}'))).toBe(true);
-    expect(hasVisual(fence("Mermaid title", "graph TD\n a"))).toBe(true);
-    // Not a picture: an empty diagram, XML that is no SVG, code, a diff.
-    expect(hasVisual(fence("mermaid", "  "))).toBe(false);
+    expect(hasVisual(fence("SVG title", "<svg></svg>"))).toBe(true);
+    // Not a picture: an empty chart, XML that is no SVG, code, a diff.
+    expect(hasVisual(fence("vega-lite", "  "))).toBe(false);
     expect(hasVisual(fence("xml", "<a/>"))).toBe(false);
     expect(hasVisual(fence("ts", "const a = 1;"))).toBe(false);
     expect(hasVisual(fence("diff", "-a\n+b"))).toBe(false);
     // A fence still open is code, never drawn.
-    expect(hasVisual("```mermaid\nflowchart LR\n  a --> b")).toBe(false);
+    expect(hasVisual("```svg\n<svg></svg>")).toBe(false);
+  });
+
+  it("does not count Mermaid, which is drawn all the same", () => {
+    const flow = "flowchart LR\n  a --> b";
+    expect(figureOfFence("mermaid", flow)).toBe("mermaid");
+    expect(hasVisual(fence("mermaid", flow))).toBe(false);
+    // Beside a figure that counts, it does no harm.
+    expect(hasVisual(`${fence("mermaid", flow)}\n\n![修正後](shot.png)`)).toBe(
+      true,
+    );
+    expect(figureFenceWords(true)).toEqual(["svg", "vega-lite"]);
+    expect(figureFenceWords(false)).toEqual(["mermaid"]);
   });
 
   it("reads the figures from the one list", () => {

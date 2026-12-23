@@ -20,39 +20,39 @@
  * stops two ids being spelled the same.
  */
 
+import { type SessionId, isSessionId } from "./ids.js";
+import { FOLLOWED, type SessionNameKind } from "./agentProfile.js";
+import {
+  storedAgentName,
+  checked,
+  memberOf,
+  notesOf,
+  number,
+  record,
+  text,
+  type ReadBy,
+} from "./stateReading.js";
+
 /** How many sessions' names are remembered. The oldest is forgotten first. */
 export const SESSION_NAMES_LIMIT = 200;
 
-export type SessionNameKind = "claude" | "codex" | "opencode";
+/** A session's id, checked as the one a CLI is started on is. */
+export const cliSession = checked(text, isSessionId, "a session's id");
 
-/**
- * The CLIs whose GUI agents the orchestrator follows and whose sessions
- * resume, are named and keep meta: the one list of them.
- */
-export const FOLLOWED_KINDS: ReadonlySet<string> = new Set<SessionNameKind>([
-  "claude",
-  "codex",
-  "opencode",
-]);
+/** Which CLI a session is of. */
+export const sessionNameKind = memberOf(FOLLOWED);
 
-export function isFollowedKind(
-  kind: string | undefined,
-): kind is SessionNameKind {
-  return FOLLOWED_KINDS.has(kind ?? "");
-}
-
-export interface SessionNameRecord {
-  kind: SessionNameKind;
+const sessionName = record({
+  kind: sessionNameKind,
   /** Claude's session id, Codex's thread id, OpenCode's session id. */
-  session: string;
+  session: cliSession,
   /** The name the person gave the Agent. */
-  name: string;
+  name: storedAgentName,
   /** When it was written down, in ms since the epoch. */
-  at: number;
-}
+  at: number,
+});
 
-/** The same shape a session id is checked against elsewhere in the state file. */
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+export type SessionNameRecord = ReadBy<typeof sessionName>;
 
 /**
  * `names` with `record` at the head: any earlier name of the same session
@@ -84,27 +84,15 @@ export function rememberSessionName(
 export function sessionNameOf(
   names: readonly SessionNameRecord[],
   kind: SessionNameKind,
-  session: string,
+  session: SessionId,
 ): string | undefined {
   return names.find((each) => each.kind === kind && each.session === session)
     ?.name;
 }
 
-/**
- * The state file's `session_names`, read leniently: absent is the empty
- * list, and an entry that is not a record of this shape is left out.
- */
-export function decodeSessionNames(value: unknown): SessionNameRecord[] {
-  if (!Array.isArray(value)) return [];
-  const records: SessionNameRecord[] = [];
-  for (const entry of value as unknown[]) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const { kind, session, name, at } = entry as Record<string, unknown>;
-    if (typeof kind !== "string" || !isFollowedKind(kind)) continue;
-    if (typeof session !== "string" || !SESSION_ID.test(session)) continue;
-    if (typeof name !== "string" || name.trim().length === 0) continue;
-    if (typeof at !== "number" || !Number.isFinite(at)) continue;
-    records.push({ kind, session, name, at });
-  }
-  return records.slice(0, SESSION_NAMES_LIMIT);
-}
+/** The state file's `session_names`. */
+export const sessionNames = notesOf(
+  sessionName,
+  SESSION_NAMES_LIMIT,
+  "会話に付けた名前",
+);

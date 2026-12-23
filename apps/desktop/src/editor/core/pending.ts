@@ -1,11 +1,13 @@
 /**
- * An answer that comes later (`docs/editor-extensions.md` "Async results"):
+ * An answer that comes later (`docs/language-servers.md` "Async results"):
  * what a command waits for with `ChangeContext.awaitResult`, and what a
  * deferred motion (`MotionResult.defer`) jumps to. The engine is what
  * waits on it. `languageFeatures.ts` answers its requests with it, and
- * the harness has a fake one it settles (`testing/pending.ts`).
+ * the harness has a fake one it settles (`pending.testKit.ts`).
  */
 
+import type { Clock } from "../../model/clock";
+import type { FileRef } from "../../model/workspaceFile";
 import type { BufferId, Pos } from "./types";
 
 /**
@@ -14,13 +16,30 @@ import type { BufferId, Pos } from "./types";
  * words); `cancel` asks the server to stop (`$/cancelRequest`), after which
  * `settled` may still settle and is ignored.
  */
-export interface Pending<T> {
+export interface PendingAnswer<T> {
   /** Who answers it, for the messages: `rust-analyzer`. */
   readonly server: string;
-  /** What is asked, for the messages and the status bar: `textDocument/definition`. */
+  /** What is asked, for the messages and the status bar: a feature's words (`定義`). */
   readonly what: string;
   readonly settled: Promise<T>;
   cancel(): void;
+}
+
+/** DevHub's own answer to `what`, asked for once somebody waits for it. */
+export function askLater<T>(
+  what: string,
+  ask: () => Promise<T>,
+): PendingAnswer<T> {
+  let asked: Promise<T> | undefined;
+  return {
+    server: "DevHub",
+    what,
+    get settled() {
+      asked ??= ask();
+      return asked;
+    },
+    cancel: () => undefined,
+  };
 }
 
 /** How long a wait may last (`awaitResult`'s `deadlineMs`), by the design's rule. */
@@ -31,15 +50,14 @@ export const DEADLINE_MS = {
   long: 30_000,
 } as const;
 
-/** After this long the status bar shows the wait (`Engine.waitingFor`'s `busy`). */
-export const BUSY_AFTER_MS = 300;
-
 /**
  * Several requests as one (formatting once per target, `N cursors`): the
  * answers in order, the first error the wait's, `cancel` cancelling every
  * one. Named after the first.
  */
-export function allPending<T>(pendings: readonly Pending<T>[]): Pending<T[]> {
+export function allPending<T>(
+  pendings: readonly PendingAnswer<T>[],
+): PendingAnswer<T[]> {
   if (pendings.length === 0) throw new Error("allPending: no requests");
   const cancel = () => {
     for (const p of pendings) p.cancel();
@@ -58,12 +76,6 @@ export function allPending<T>(pendings: readonly Pending<T>[]): Pending<T[]> {
   };
 }
 
-/** A file as a language server names it: `FileRef` of the Editor bridge's wire types, structurally. */
-export interface FileName {
-  readonly on: "machine" | "toolchain";
-  readonly path: string;
-}
-
 /**
  * Where a deferred motion goes (`MotionResult.defer`): `pos` in `file`, in
  * the buffer `buffer`, or, with neither, in the buffer the motion ran in.
@@ -71,18 +83,25 @@ export interface FileName {
  */
 export interface JumpLocation {
   readonly pos: Pos;
-  readonly file?: FileName;
+  readonly file?: FileRef;
   readonly buffer?: BufferId;
 }
 
 /**
  * The engine's clock (`CreateEngine.clock`): the core has no timers of its
- * own. `after` calls `f` once, `ms` from now, unless the function it
- * returns is called first.
+ * own.
  */
-export interface Clock {
-  after(ms: number, f: () => void): () => void;
+export interface EngineClock extends Pick<Clock, "after"> {
+  /**
+   * How long a command waits before the status bar shows it
+   * (`Engine.waitingFor`'s `busy`): the page's one threshold for a wait
+   * (`docs/design-language.md`, "The wait").
+   */
+  readonly waitAfterMs: number;
 }
 
 /** A clock that never fires: no deadline, no busy status (an engine without one). */
-export const NO_CLOCK: Clock = { after: () => () => undefined };
+export const NO_CLOCK: EngineClock = {
+  after: () => () => undefined,
+  waitAfterMs: 0,
+};

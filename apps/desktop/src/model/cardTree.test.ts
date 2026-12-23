@@ -1,13 +1,16 @@
+import { knownItem } from "./github.testKit.js";
+import { linkName, type KnownItem } from "./github.js";
+import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   cardClassOf,
-  cardRef,
   cardsStateOf,
   cardTreeOf,
   openPrsUnderClosedIssues,
-  type CardFacts,
+  type CardsState,
 } from "./cardTree.js";
-import { cardsHold, taskStateOf, taskStateWords } from "./taskState.js";
+import { taskMoment } from "./taskMoment.testKit.js";
+import { taskStateOf, taskStateWords } from "./taskState.js";
 import { createTask, linkPull, syncPulls } from "./tasks.js";
 
 const I = (n: number) => `https://github.com/acme/app/issues/${String(n)}`;
@@ -34,7 +37,7 @@ describe("a task's card tree", () => {
   });
 
   it("gets its pull requests from syncPulls and task link, and never an Issue later", () => {
-    const task = createTask(1, { title: "x", issue: I(1) }, 0);
+    const task = createTask(taskId(1), { title: "x", issue: I(1) }, 0);
     const synced = syncPulls(task, [P(10), P(10)], 1);
     expect(synced.pulls).toEqual([P(10)]);
     expect(synced.premiseRev).toBe(task.premiseRev + 1);
@@ -43,7 +46,7 @@ describe("a task's card tree", () => {
     expect(() => linkPull(synced, I(2), 3)).toThrow(
       /GitHub の pull request の URL ではありません/u,
     );
-    const bare = createTask(2, { title: "y" }, 0);
+    const bare = createTask(taskId(2), { title: "y" }, 0);
     expect(() => linkPull(bare, P(10), 1)).toThrow(/には Issue がない/u);
     expect(() => syncPulls(bare, [P(10)], 1)).toThrow(
       /には Issue がありません/u,
@@ -52,11 +55,10 @@ describe("a task's card tree", () => {
 });
 
 describe("card classes, and the task's state from them", () => {
-  const card = (over: Partial<CardFacts> & { lane?: string }): CardFacts => ({
-    state: "open",
-    projects: [{ project: "acme/7", lane: over.lane ?? "Todo" }],
-    ...over,
-  });
+  const card = (over: Partial<KnownItem> & { lane?: string }): KnownItem => {
+    const { lane = "Todo", ...rest } = over;
+    return knownItem(I(1), { boards: [{ ref: "acme/7", lane }], ...rest });
+  };
 
   it("gives each card exactly one class, closed or workable, by its state alone: no lane and no assignee holds anything", () => {
     expect(cardClassOf(card({ state: "merged", lane: "Blocked" }))).toBe(
@@ -64,7 +66,7 @@ describe("card classes, and the task's state from them", () => {
     );
     expect(cardClassOf(card({ lane: "Blocked" }))).toBe("workable");
     // A card's facts carry no assignment: someone else's open Issue is
-    // workable until a workflow state says otherwise (statiolake/devhub#248).
+    // workable until a workflow state says otherwise.
     expect(
       cardClassOf({
         ...card({}),
@@ -88,33 +90,15 @@ describe("card classes, and the task's state from them", () => {
   });
 
   it("makes a held or blocked task 待機 with its reason, and leaves a task with no cards as it was", () => {
-    const base = { done: false, member: false, leader: false, answer: false };
     // The loop's `is_waiting()`: the cards' hold, when they hold it.
-    const of = (cards: Parameters<typeof cardsHold>[0]) =>
-      taskStateOf({
-        ...base,
-        ...(cardsHold(cards) ? { waitReason: { kind: "cards", cards } } : {}),
-      });
-    expect(of(undefined)).toEqual({ kind: "neglected" });
-    expect(of({ kind: "none" })).toEqual({ kind: "neglected" });
-    expect(of({ kind: "workable" })).toEqual({ kind: "neglected" });
-    expect(of({ kind: "closed" })).toEqual({ kind: "neglected" });
+    const of = (cards: CardsState) =>
+      taskStateWords(taskStateOf(taskMoment({ cards })));
+    const alone = taskStateWords(taskStateOf(taskMoment()));
+    for (const kind of ["none", "workable", "closed"] as const)
+      expect(of({ kind })).toBe(alone);
     // A hold is a paused workflow state's, said by the state's own name.
-    expect(taskStateWords(of({ kind: "held", state: "レビュー中" }))).toBe(
-      "待機 (レビュー中)",
-    );
-    expect(taskStateWords(of({ kind: "held", state: "担当が他の人" }))).toBe(
-      "待機 (担当が他の人)",
-    );
-    expect(taskStateWords(of({ kind: "blocked" }))).toBe("待機 (ブロック中)");
-    // Being worked on still wins.
-    expect(
-      taskStateOf({
-        ...base,
-        member: true,
-        waitReason: { kind: "cards", cards: { kind: "blocked" } },
-      }),
-    ).toEqual({ kind: "processing" });
+    expect(of({ kind: "held", state: "レビュー中" })).toBe("待機 (レビュー中)");
+    expect(of({ kind: "blocked" })).toBe("待機 (ブロック中)");
   });
 });
 
@@ -134,6 +118,6 @@ describe("openPrsUnderClosedIssues", () => {
     ]);
     expect(openPrsUnderClosedIssues(tree, () => "open")).toEqual([]);
     expect(openPrsUnderClosedIssues(tree, () => undefined)).toEqual([]);
-    expect(cardRef(P)).toBe("acme/app#2");
+    expect(linkName(P)).toBe("acme/app#2");
   });
 });

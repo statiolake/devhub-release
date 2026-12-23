@@ -15,13 +15,13 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "dh-click-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 
 // A page that keeps every press it gets, and says so in its title.
 const web = createServer((req, res) => {
@@ -111,9 +111,7 @@ async function check(name, run) {
 
 try {
   const page = await until("the window's document", async () =>
-    (await targets()).find(
-      (t) => t.type === "page" && t.url.includes("index.html"),
-    ),
+    (await targets()).find(isShellDocument),
   );
   const doc = await cdp(page.webSocketDebuggerUrl);
   await until("the document drawn", () =>
@@ -248,6 +246,11 @@ try {
         .find((b) => b.textContent.trim() === ${JSON.stringify(name)})?.dataset.workspaceId`),
     );
   let workspace;
+  /** A pane command, as the Workspace's tree runs it. */
+  const act = (words) =>
+    doc.evaluate(
+      `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
+    );
   const open = async (url) => {
     await doc.evaluate(
       `window.devhub.openLink(${JSON.stringify(url)}, ${JSON.stringify({ page: workspace })}).then(() => true)`,
@@ -304,90 +307,123 @@ try {
   });
 
   await check(
-    "after a divider was dragged, and after a drag the window's blur ended",
+    "a divider dragged while the page has the keys: it follows the mouse, stays where it is let go, and the page has them again",
     async () => {
-      /** The first divider drawn: where its middle is. */
-      const grab = () =>
+      const url = `${site}/a2`;
+      /** Where the middle of the first divider `selector` draws is. */
+      const middle = (selector) =>
         doc.evaluate(`(() => {
-        const d = [...document.querySelectorAll(".pane-border, .sidebar-resize-handle")]
+        const d = [...document.querySelectorAll(${JSON.stringify(selector)})]
+          .filter((e) => e.closest("[data-hidden]") === null)
           .map((e) => e.getBoundingClientRect())
           .find((r) => r.width > 0 && r.height > 0);
         return d === undefined ? undefined : { x: d.x + d.width / 2, y: d.y + d.height / 2 };
       })()`);
-      const shielded = () =>
-        doc.evaluate(
-          "[...document.body.classList].filter((one) => one.startsWith('is-resizing'))",
-        );
       // What the document heard of each drag, for a failure's message: its
-      // pointer events and focus, and the shield's class as it changed.
+      // pointer events and focus.
       await doc.evaluate(`(() => {
         const heard = (window.__dragHeard = []);
-        const t0 = performance.now();
-        const at = () => Math.round(performance.now() - t0);
         const name = (e) => e instanceof Element ? e.tagName.toLowerCase() + "." + [...e.classList].join(".") : String(e?.constructor?.name);
-        for (const type of ["pointerover", "pointerdown", "pointermove", "pointerup", "pointercancel", "gotpointercapture", "lostpointercapture", "blur", "focus"])
-          window.addEventListener(type, (e) => heard.push(at() + " " + type + " " + name(e.target) + (e.clientX === undefined ? "" : " (" + e.clientX + "," + e.clientY + ")")), true);
-        new MutationObserver(() => heard.push(at() + " body " + [...document.body.classList].filter((c) => c.startsWith("is-resizing")).join(" "))).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "gotpointercapture", "lostpointercapture", "blur", "focus"])
+          window.addEventListener(type, (e) => heard.push(Math.round(performance.now()) + " " + type + " " + name(e.target) + (e.clientX === undefined ? "" : " (" + e.clientX + "," + e.clientY + ")")), true);
         return true;
       })()`);
-      /**
-       * The mouse, as a person's: a move while the button is held carries
-       * it (`button` and `buttons`), as every motion event of a real drag
-       * does. A move sent as no button held is a hover: Chromium ends the
-       * press's pointer capture on it, and the divider lets go.
-       */
-      const mouse = (type, x, y, held) =>
-        doc.send("Input.dispatchMouseEvent", {
-          type,
-          x,
-          y,
-          button: type === "mouseMoved" && !held ? "none" : "left",
-          buttons: held ? 1 : 0,
-          clickCount: type === "mouseMoved" ? 0 : 1,
-        });
-      /**
-       * A divider taken and moved by `dx`: the pointer on it, drawn lit
-       * under it before the press (a person presses what they see), then
-       * one move. The divider follows the pointer, and the pages are
-       * shielded from the drag; a failure says what the document heard.
-       */
-      const drag = async (dx) => {
-        const from = await until("a divider", grab);
-        const heardBefore = await doc.evaluate("window.__dragHeard.length");
-        await mouse("mouseMoved", from.x, from.y, false);
-        await presented();
-        await mouse("mousePressed", from.x, from.y, true);
-        await mouse("mouseMoved", from.x + dx, from.y, true);
-        const shield = await shielded();
-        const now = await grab();
-        if (
-          shield.length === 0 ||
-          now === undefined ||
-          Math.abs(now.x - (from.x + dx)) > 1
-        ) {
-          const heard = await doc.evaluate(
-            `JSON.stringify(window.__dragHeard.slice(${String(heardBefore)}))`,
-          );
-          assert.fail(
-            `the drag shields the pages and the divider follows: pressed at (${String(from.x)}, ${String(from.y)}) on ${await topAt(from.x, from.y)}, moved by ${String(dx)}; the shield ${JSON.stringify(shield)}, the divider at ${JSON.stringify(now)}; the document heard ${heard}`,
-          );
-        }
-        return { x: from.x + dx, y: from.y };
+      const pageSays = async (expression) => {
+        const target = (await targets()).find((t) => t.url === url);
+        const session = await cdp(target.webSocketDebuggerUrl);
+        const said = await session.evaluate(expression);
+        session.close();
+        return said;
       };
-      const end = await drag(-30);
-      await mouse("mouseReleased", end.x, end.y, false);
-      await until("the shield gone after the release", async () =>
-        (await shielded()).length === 0 ? true : undefined,
+      // A terminal beside the page: the tree's seam is between them.
+      const places = () =>
+        doc.evaluate(
+          `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page[data-pane]")].map((e) => e.dataset.pane)`,
+        );
+      const were = await places();
+      await act(["split", "right", "--focus"]);
+      const beside = await until("a terminal beside the page", async () =>
+        (await places()).find((one) => !were.includes(one)),
       );
-      await pressReaches(`${site}/a2`, "after a divider's drag");
-      // A drag the window's blur interrupts (the release never comes).
-      const held = await drag(20);
-      await doc.evaluate("window.dispatchEvent(new Event('blur')), true");
-      await until("the shield gone after the blur", async () =>
-        (await shielded()).length === 0 ? true : undefined,
+      await until("the tree's seam", () => middle(".pane-border"));
+      // More than once: what the press does to the focus is a race. And
+      // with a document that is busy from the press on: it hears the last
+      // move and the release one after the other.
+      for (const selector of [".pane-border", ".sidebar-resize-handle"])
+        for (const [dx, busy] of [
+          [40, false],
+          [-30, false],
+          [30, false],
+          [-40, false],
+          [40, true],
+          [-40, true],
+        ]) {
+          await pressReaches(url, `before ${selector} is dragged`);
+          await until("the page has the keys", () =>
+            pageSays("document.hasFocus()"),
+          );
+          const presses = (await pressesOf(url)).length;
+          const from = await middle(selector);
+          const at = windowAt();
+          const to = (x) =>
+            xdotool(
+              "mousemove",
+              "--sync",
+              String(Math.round(at.x + x)),
+              String(Math.round(at.y + from.y)),
+            );
+          to(from.x);
+          await presented();
+          const heardBefore = await doc.evaluate("window.__dragHeard.length");
+          const follows = async (when) => {
+            const now = await until(
+              `${selector} ${when}`,
+              async () => {
+                const seen = await middle(selector);
+                return Math.abs(seen.x - (from.x + dx)) <= 1 ? seen : undefined;
+              },
+              2_000,
+            ).catch(() => undefined);
+            if (now !== undefined) return;
+            assert.fail(
+              `${selector} pressed at ${String(from.x)} and moved by ${String(dx)}${busy ? ", the document busy," : ""} is at ${String((await middle(selector)).x)} ${when}; the document heard ${await doc.evaluate(`JSON.stringify(window.__dragHeard.slice(${String(heardBefore)}))`)}`,
+            );
+          };
+          if (busy)
+            await doc.evaluate(
+              `document.addEventListener("pointerdown", () => setTimeout(() => { const until = performance.now() + 500; while (performance.now() < until); }), { once: true, capture: true }), true`,
+            );
+          xdotool("mousedown", "1");
+          try {
+            for (const part of [0.25, 0.5, 0.75, 1]) {
+              if (!busy) await sleep(30);
+              to(from.x + dx * part);
+            }
+            if (!busy) await follows("while it is held");
+          } finally {
+            xdotool("mouseup", "1");
+          }
+          await sleep(busy ? 800 : 300);
+          await follows("once let go");
+          assert.equal(
+            (await pressesOf(url)).length,
+            presses,
+            "the page heard nothing of the drag",
+          );
+          await until("the page has the keys again", () =>
+            pageSays("document.hasFocus()"),
+          ).catch(async (error) => {
+            throw new Error(
+              `${error.message}: ${selector} moved by ${String(dx)}${busy ? ", the document busy" : ""}; the window's document ${(await doc.evaluate("document.hasFocus()")) ? "has" : "has not"} the focus, at ${await doc.evaluate("document.activeElement?.tagName + '.' + document.activeElement?.className")}; it heard ${await doc.evaluate(`JSON.stringify(window.__dragHeard.slice(${String(heardBefore)}))`)}`,
+            );
+          });
+        }
+      await act(["close", beside]);
+      await until(
+        "the terminal gone",
+        async () => (await middle(".pane-border")) === undefined,
       );
-      await mouse("mouseReleased", held.x, held.y, false);
-      await pressReaches(`${site}/a2`, "after a drag the blur ended");
+      await pressReaches(url, "after a divider's drag");
     },
   );
 
@@ -424,9 +460,19 @@ try {
       if (r.width === 0 || r.height === 0) return undefined;
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`);
-  /** A real press on what `selector` (and `text`) names. */
+  /**
+   * A real press on what `selector` (and `text`) names, once it has come to
+   * rest: it is where it was a moment ago. A person presses what they see,
+   * and a notice over a page is seen once the page is its still.
+   */
   const pressOn = async (what, selector, text, over) => {
-    const at = await until(what, () => middleOf(selector, text, over));
+    let was;
+    const at = await until(what, async () => {
+      const now = await middleOf(selector, text, over);
+      const rests = now !== undefined && now.x === was?.x && now.y === was.y;
+      was = now;
+      return rests ? now : undefined;
+    });
     await press(at.x, at.y);
   };
   /** Something `selector` names is drawn (the document keeps some hidden). */
@@ -536,10 +582,6 @@ try {
   // The right area's own tabs are gone: a tab of the Workspace's tree
   // with something else in front of the page, then back.
   await check("another tab of the tree was in front first", async () => {
-    const act = (words) =>
-      doc.evaluate(
-        `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)}).then(() => true)`,
-      );
     await act(["tab", "new", "--focus"]);
     await until(
       "the page put away",
@@ -552,6 +594,20 @@ try {
   await check("a popup opened by the page, and its opener after", async () => {
     await open(`${site}/opener`);
     await pressReaches(`${site}/opener`, "the opener");
+  });
+
+  // What the window's ground says where no page is shown is pressed too.
+  await check("a Workspace that could not be opened is closed", async () => {
+    await doc.evaluate(
+      `void window.devhub.openBranchWorkspace(${JSON.stringify({ kind: "local", path: paths.workspaceA })}, "no..branch", true), true`,
+    );
+    const close = "ワークスペースを閉じる";
+    await pressOn("its close button", ".surface button", close);
+    await until(
+      "it is gone",
+      async () => (await middleOf(".surface button", close)) === undefined,
+      4_000,
+    );
   });
   doc.close();
 } catch (error) {

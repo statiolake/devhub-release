@@ -5,7 +5,9 @@
  * (Vim's `sw=0`).
  */
 
+import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
+import { vcolOf } from "../text";
 
 export const tabstop = defineOption<number>({
   setting: "editor.tab_width",
@@ -21,3 +23,14 @@ export const expandtab = defineOption<boolean>({
   setting: "editor.insert_spaces",
   backing: "insertSpaces",
 });
+
+/** What a tab typed at the offset `at` of `line` puts in: a tab, or spaces to the next indent stop. */
+export function tabAt(
+  ctx: Pick<CommandContext, "option">,
+  line: string,
+  at: number,
+): string {
+  if (!ctx.option(expandtab)) return "\t";
+  const width = ctx.option(shiftwidth);
+  return " ".repeat(width - (vcolOf(line, at, ctx.option(tabstop)) % width));
+}

@@ -2,7 +2,7 @@
  * The extension hosts in DevHub's own Electron: what vitest cannot hold,
  * because it needs a utility process and `MessageChannelMain`.
  *
- * - XD's question (`docs/editor-extensions.md`, "The duplex stream"): the
+ * - The order of a port's last messages and its close (`docs/extensions.md`, "The duplex stream"): the
  *   messages posted on a `MessagePortMain` just before its `close()` reach
  *   the other end before its `close` event — with both ends in main, with
  *   the far end in a utility process that starts it late, and with the far
@@ -39,6 +39,7 @@
  *   parent document, no WebRTC.
  */
 
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
@@ -48,6 +49,7 @@ import {
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { channelsOf } from "../harness/channels.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -59,6 +61,13 @@ const {
   utilityProcess,
   webContents,
 } = require("electron");
+
+// Else Electron says it in a dialog, which stops this process until someone
+// presses it.
+process.on("uncaughtException", (error) => {
+  console.log(`not ok - uncaught in main\n  ${String(error?.stack ?? error)}`);
+  app.exit(1);
+});
 
 // `main.ts` registers DevHub's page scheme; this test is its own main.
 protocol.registerSchemesAsPrivileged([
@@ -98,6 +107,11 @@ const {
 const { LocalRuntime } = await import(
   new URL("main/runtime/local.js", OUT).href
 );
+const { establishChildEnvironment } = await import(
+  new URL("main/shell/loginEnvironment.js", OUT).href
+);
+// As the app's start does, before anything starts a program: this process's own.
+establishChildEnvironment({ kind: "disabled" });
 const { RpcPeer, channelOfPort } = await import(
   new URL("ipc/extensionHost.js", OUT).href
 );
@@ -105,7 +119,10 @@ const { buildExtensionHost } = await import(
   new URL("../../scripts/build-extension-host.mjs", import.meta.url).href
 );
 const { buildUiRunner } = await import(
-  new URL("../../scripts/build-ui-runner.mjs", import.meta.url).href
+  new URL("../../scripts/build-sandboxed-pages.mjs", import.meta.url).href
+);
+const { buildFrameParts } = await import(
+  new URL("../../scripts/build-frame-parts.mjs", import.meta.url).href
 );
 const { UiRunner, electronRunnerPage, uiPartStart } = await import(
   new URL("main/extensions/uiRunner.js", OUT).href
@@ -116,7 +133,10 @@ const { installExtensionHostIpc } = await import(
 const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
   new URL("main/shell/shellPageProtocol.js", OUT).href
 );
-const { CHANNELS } = await import(new URL("ipc/contract.js", OUT).href);
+const { EDITOR_HOST_CALLS, EXTENSION_HOST_PORT_CHANNEL, PAGE_HOST_HOST_CALLS } =
+  await import(new URL("ipc/extensionHostPages.js", OUT).href);
+const { EDITORS_CALLS } = await import(new URL("ipc/editor.js", OUT).href);
+const { WEB_FRAME_CALLS } = await import(new URL("ipc/webFrames.js", OUT).href);
 const { RegionInstance } = await import(
   new URL("main/shell/regionInstances.js", OUT).href
 );
@@ -237,7 +257,7 @@ function lateStarter(delayMs) {
 }
 
 async function main() {
-  await test("XD: messages posted before close() come before the close, both ends in main", async () => {
+  await test("messages posted before close() come before the close, both ends in main", async () => {
     const { port1, port2 } = new MessageChannelMain();
     const seen = heard(port2);
     port1.postMessage(1);
@@ -251,7 +271,7 @@ async function main() {
     assert.deepEqual(seen, [1, { two: 2 }, "three", "close"]);
   });
 
-  await test("XD: the same with the far end in a utility process that starts it late", async () => {
+  await test("the same with the far end in a utility process that starts it late", async () => {
     const { child, answer } = lateStarter(300);
     const { port1, port2 } = new MessageChannelMain();
     child.postMessage(null, [port2]);
@@ -260,7 +280,7 @@ async function main() {
     assert.deepEqual(await answer, [...Array(50).keys(), "close"]);
   });
 
-  await test("XD: the same with the far end transferred only after its peer closed", async () => {
+  await test("the same with the far end transferred only after its peer closed", async () => {
     const { child, answer } = lateStarter(100);
     const { port1, port2 } = new MessageChannelMain();
     port1.postMessage("before");
@@ -286,6 +306,7 @@ async function main() {
 import { logger } from "@devhub/api/std/log";
 const WASM = ${JSON.stringify(WASM)};
 let saved;
+let stays = false;
 export async function activate(ctx) {
   saved = ctx;
   logger(ctx).info("ui part up, api " + apiVersion + ", " + typeof PermissionError);
@@ -301,8 +322,12 @@ export async function activate(ctx) {
   });
   ctx.handle("hang", () => { for (;;) {} });
   ctx.handle("throw", () => { setTimeout(() => { throw new Error("thrown later"); }, 0); return null; });
+  ctx.handle("stay", () => { stays = true; return null; });
 }
-export function deactivate() { saved.log.info("deactivated"); }
+export function deactivate() {
+  saved.log.info("deactivated");
+  return stays ? new Promise(() => undefined) : undefined;
+}
 `,
   );
   const uiConfig = {
@@ -311,7 +336,7 @@ export function deactivate() { saved.log.info("deactivated"); }
       name: "ui",
       title: "UI",
       version: "1.0.0",
-      apiVersion: 4,
+      apiVersion: 5,
       activation: [],
       command: { ex: "Ui", part: "ui", palette: [] },
       parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
@@ -373,11 +398,11 @@ export function deactivate() { saved.log.info("deactivated"); }
     return broker;
   }
 
-  await test("XT4: a ui part in a Worker of the sandboxed runner answers a call", async () => {
+  await test("a ui part in a Worker of the sandboxed runner answers a call", async () => {
     const part = await startPart();
     assert.equal(await part.call("add", 2, 3), 5);
     await until("its log", () =>
-      part.seen.some((line) => line.includes("ui part up, api 4, function")),
+      part.seen.some((line) => line.includes("ui part up, api 5, function")),
     ).catch((failure) => {
       throw new Error(`${failure.message}: ${JSON.stringify(part.seen)}`);
     });
@@ -393,7 +418,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     part.rpc.close();
   });
 
-  await test("XT4: fetch and require fail in a ui part; WebAssembly from bytes runs", async () => {
+  await test("fetch and require fail in a ui part; WebAssembly from bytes runs", async () => {
     let reached = 0;
     const server = createServer((_request, response) => {
       reached += 1;
@@ -424,7 +449,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     }
   });
 
-  await test("XT4: a hung Worker and a throwing one are terminated alone, the broker told first", async () => {
+  await test("a hung Worker and a throwing one are terminated alone, the broker told first", async () => {
     const hung = await startPart(1_000);
     const other = await startPart(1_000);
     hung.call("hang").catch(() => undefined);
@@ -447,14 +472,28 @@ export function deactivate() { saved.log.info("deactivated"); }
     );
   });
 
-  await test("XT4: a stopped part deactivates and its port closes, with no exit said", async () => {
+  await test("a stopped part deactivates and its port closes, with no exit said", async () => {
     const part = await startPart();
     await part.rpc.request("part/stop", { extension: "me/ui", role: "ui" });
     await until("the port closed", () => part.seen.includes("close"));
     assert.deepEqual(part.seen.slice(-2), ["log.info deactivated", "close"]);
   });
 
-  await test("XT4: every Worker ends when the UI host went; a crashed runner is made again", async () => {
+  await test("a stopped part whose deactivate never ends is ended after 5 s, with no exit said", async () => {
+    const part = await startPart();
+    await part.call("stay");
+    const asked = Date.now();
+    // By its port closing, not for want of an answer.
+    await assert.rejects(
+      part.rpc.request("part/stop", { extension: "me/ui", role: "ui" }),
+      /went away/u,
+    );
+    assert.ok(Date.now() - asked >= 4_900, "deactivate had its 5 s");
+    await until("the port closed", () => part.seen.includes("close"));
+    assert.deepEqual(part.seen.slice(-2), ["log.info deactivated", "close"]);
+  });
+
+  await test("every Worker ends when the UI host went; a crashed runner is made again", async () => {
     const part = await startPart();
     const said = [];
     webContents
@@ -510,6 +549,7 @@ export function deactivate() { saved.log.info("deactivated"); }
           node: "the page",
           digest: "",
         }));
+        rpc.on("lsp/serversChanged", () => undefined);
         peers.get(key)?.rpc.close();
         peers.set(key, { generation: end.generation, rpc });
       },
@@ -551,7 +591,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
-      return lines.some((line) => line.includes("ui part up, api 4"));
+      return lines.some((line) => line.includes("ui part up, api 5"));
     });
   }
 
@@ -573,6 +613,7 @@ exports.activate = (ctx) => ctx.log.info(
     const hosts = new ExtensionHosts({
       channel: electronChannel,
       launchUiHost: electronUiHost,
+      agents: () => "",
       extensions: {
         config: () => ({
           extensions: [
@@ -582,7 +623,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "sample",
                 title: "Sample",
                 version: "1.0.0",
-                apiVersion: 4,
+                apiVersion: 5,
                 activation: ["startup"],
                 parts: {
                   machine: {
@@ -630,10 +671,13 @@ exports.activate = (ctx) => ctx.log.info(
       // Every program trusted here: what is judged is `hosts.test.ts`'s.
       programsCovered: (_workspace, targets) =>
         Promise.resolve(targets.map(() => undefined)),
+      whyUntrusted: () => Promise.resolve(undefined),
+      waitsForTrust: () => undefined,
       serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
+    hosts.start();
     try {
       const page = testPage();
       hosts.attachPage("w1", page);
@@ -668,7 +712,7 @@ exports.activate = (ctx) => ctx.log.info(
           .catch(() => ({ lines: [] }));
         return lines.some((line) =>
           line.includes(
-            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 4`,
+            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 5`,
           ),
         );
       });
@@ -713,7 +757,7 @@ exports.activate = (ctx) => ctx.log.info(
     }
   });
 
-  await test("LS14: a ui part's server in the real UI host, on Electron as Node by ${node}, fed by two Workspaces' pages; the page that wants its trace hears it, redacted", async () => {
+  await test("a ui part's server in the real UI host, on Electron as Node by ${node}, fed by two Workspaces' pages; the page that wants its trace hears it, redacted", async () => {
     await buildExtensionHost(HOST_DIRECTORY);
     const local = new LocalRuntime();
     const record = join(scratch, "ghost.jsonl");
@@ -727,6 +771,7 @@ exports.activate = (ctx) => ctx.log.info(
     const hosts = new ExtensionHosts({
       channel: electronChannel,
       launchUiHost: electronUiHost,
+      agents: () => "",
       extensions: {
         config: () => ({
           extensions: [
@@ -736,7 +781,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "ghost",
                 title: "Ghost",
                 version: "1.0.0",
-                apiVersion: 4,
+                apiVersion: 5,
                 activation: [],
                 parts: {
                   ui: {
@@ -802,10 +847,13 @@ exports.activate = (ctx) => ctx.log.info(
           }),
         );
       },
+      whyUntrusted: () => Promise.resolve(undefined),
+      waitsForTrust: () => undefined,
       serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
+    hosts.start();
     /** A page that hears what its UI host end says, and complains of nothing. */
     const ghostPage = (trace = false) => {
       const page = testPage();
@@ -919,8 +967,8 @@ exports.activate = (ctx) => ctx.log.info(
       assert.equal(answer.dir, "in");
       assert.equal(typeof answer.elapsedMs, "number");
       assert.deepEqual(asked.payload.initializationOptions, {
-        apiKey: "‹redacted›",
-        proxy: "https://‹redacted›@proxy:8080",
+        apiKey: "[redacted]",
+        proxy: "https://[redacted]@proxy:8080",
       });
       assert.match(
         entries.find((e) => e.method === "textDocument/didOpen").summary,
@@ -990,11 +1038,14 @@ exports.activate = (ctx) => ctx.log.info(
       env: { ELECTRON_RUN_AS_NODE: "1" },
       ...extra,
     });
+    let folderUntrusted;
+    const waits = [];
     const refusal =
       "settings.toml: editor.language_servers.gopls.root_markers は拒否されました（3 行目、1 列目）: invalid_type。DevHub は最後に受け付けた設定で動作し続けています。";
     const hosts = new ExtensionHosts({
       channel: electronChannel,
       launchUiHost: electronUiHost,
+      agents: () => "",
       extensions: {
         config: () => ({ extensions: [] }),
         deliver: () => Promise.reject(new Error("not delivered here")),
@@ -1036,7 +1087,7 @@ exports.activate = (ctx) => ctx.log.info(
             : [],
         ),
       settingsRefusal: () => refusal,
-      // The untrusted server's words are the folder's, which is not trusted.
+      // The untrusted server's words are in another folder, which is not trusted.
       programsCovered: (_workspace, targets) =>
         Promise.resolve(
           targets.map((target) =>
@@ -1045,10 +1096,18 @@ exports.activate = (ctx) => ctx.log.info(
               : undefined,
           ),
         ),
+      whyUntrusted: () =>
+        Promise.resolve(
+          folderUntrusted === undefined
+            ? undefined
+            : { reason: folderUntrusted },
+        ),
+      waitsForTrust: (_workspace, { servers }) => waits.push(...servers),
       serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
+    hosts.start();
     const page = testPage();
     const heard = [];
     const deliver = page.deliver;
@@ -1107,7 +1166,7 @@ exports.activate = (ctx) => ctx.log.info(
       const stood = now();
       assert.match(
         stood.get("missing").reason,
-        /no-such-language-server-xyz が PATH にありません \(探した場所: /u,
+        /no-such-language-server-xyz が PATH にありません（探した場所: /u,
       );
       assert.deepEqual(stood.get("rooted"), {
         name: "rooted",
@@ -1117,12 +1176,33 @@ exports.activate = (ctx) => ctx.log.info(
       assert.match(stood.get("untrusted").reason, /is not trusted/u);
       // Nothing was spawned for the untrusted server.
       assert.equal(existsSync(untrusted), false);
+      // The Workspace's folder not trusted: no server of it runs, or is
+      // looked for, and each that would serve the document says it waits.
+      folderUntrusted = "フォルダを信頼していないため";
+      await hosts.trustChanged();
+      await until("the servers wait", () =>
+        ["missing", "untrusted"].every(
+          (name) => now().get(name)?.state === "untrusted",
+        ),
+      );
+      assert.equal(now().get("missing").reason, folderUntrusted);
+      assert.equal(now().get("rooted").state, "none");
+      await until("main is told which", () =>
+        ["missing", "untrusted"].every((name) => waits.includes(name)),
+      );
+      // Trusted: each starts for the open document by itself.
+      folderUntrusted = undefined;
+      await hosts.trustChanged();
+      await until(
+        "the servers are started",
+        () => now().get("missing")?.state === "failed",
+      );
     } finally {
       hosts.dispose();
     }
   });
 
-  await test("XT9: a page page's ui part draws a side-by-side diffView with the Editor's Monaco, in its theme", async () => {
+  await test("a page page's ui part draws a side-by-side diffView with the Editor's Monaco, in its theme", async () => {
     const review = join(scratch, "review-extension");
     mkdirSync(join(review, "dist"), { recursive: true });
     writeFileSync(
@@ -1167,7 +1247,7 @@ exports.activate = (ctx) => ctx.log.info(
         name: "review",
         title: "Review",
         version: "1.0.0",
-        apiVersion: 4,
+        apiVersion: 5,
         activation: [],
         page: { title: "Review" },
         parts: {
@@ -1193,6 +1273,7 @@ exports.activate = (ctx) => ctx.log.info(
     const hosts = new ExtensionHosts({
       channel: electronChannel,
       launchUiHost: electronUiHost,
+      agents: () => "",
       extensions: {
         config: () => ({ extensions: [reviewConfig] }),
         deliver: () => Promise.resolve(review),
@@ -1217,10 +1298,13 @@ exports.activate = (ctx) => ctx.log.info(
       // Every program trusted here: what is judged is `hosts.test.ts`'s.
       programsCovered: (_workspace, targets) =>
         Promise.resolve(targets.map(() => undefined)),
+      whyUntrusted: () => Promise.resolve(undefined),
+      waitsForTrust: () => undefined,
       serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
+    hosts.start();
     const failures = [];
     const copied = [];
     ipcMain.handle("side-test:clipboard", (_event, text) => {
@@ -1232,16 +1316,23 @@ exports.activate = (ctx) => ctx.log.info(
     );
     ipcMain.on("side-test:channels", (event) => {
       event.returnValue = {
-        channels: CHANNELS,
+        channels: channelsOf(
+          EDITORS_CALLS,
+          PAGE_HOST_HOST_CALLS,
+          WEB_FRAME_CALLS,
+        ),
+        port: EXTENSION_HOST_PORT_CHANNEL,
         portMessage: EXTENSION_HOST_PORT_MESSAGE,
       };
     });
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
-    ipcMain.handle(CHANNELS.getEditorTheme, () => ({
-      theme,
-      fontFamily: "monospace",
-      fontSize: 13,
-    }));
+    ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
+      event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
+        theme,
+        fontFamily: "monospace",
+        fontSize: 13,
+      });
+    });
     const win = new BrowserWindow({
       width: 1000,
       height: 700,
@@ -1253,11 +1344,7 @@ exports.activate = (ctx) => ctx.log.info(
       },
     });
     // The area's instance in the window (`RegionInstance`): one, for w1.
-    installExtensionHostIpc(
-      hosts,
-      (channel, listener) => ipcMain.on(channel, listener),
-      regionsIn(win),
-    );
+    installExtensionHostIpc(hosts, ipcMain, regionsIn(win));
     win.webContents.on("console-message", (event) => {
       if (event.level === "error") failures.push(event.message);
     });
@@ -1402,7 +1489,7 @@ exports.activate = (ctx) => ctx.log.info(
     }
   });
 
-  await test("XT14: a machine part's served directory in a page page's web frame: keys in and out, no network", async () => {
+  await test("a machine part's served directory in a page page's web frame: keys in and out, no network", async () => {
     let reached = 0;
     const server = createServer((_request, response) => {
       reached += 1;
@@ -1448,12 +1535,14 @@ window.addEventListener("load", async () => {
   if (navigator.sendBeacon) navigator.sendBeacon(net + "/beacon", "x");
   devhub.post({
     hello: true,
-    accent: getComputedStyle(document.documentElement).getPropertyValue("--devhub-accent").trim(),
+    accent: getComputedStyle(document.documentElement).getPropertyValue("--dh-accent").trim(),
     devhub: Object.keys(devhub).sort(),
     parentDocument,
     rtc: typeof RTCPeerConnection,
     wasm: await WebAssembly.instantiateStreaming(fetch("add.wasm")).then((m) => m.instance.exports.add(2, 3), (e) => String(e)),
     own: await fetch("data.bin").then((r) => r.arrayBuffer()).then((b) => b.byteLength, (e) => String(e)),
+    parts: await fetch("/.devhub/parts.css").then((r) => r.headers.get("content-type"), (e) => String(e)),
+    noPart: await outcome(fetch("/.devhub/nothing.css")),
     outside: await outcome(fetch("../secret.txt")),
     otherFrame: await outcome(fetch("devhub-frame://00000000-0000-0000-0000-000000000000/index.html")),
     network: await outcome(fetch(net + "/fetch")),
@@ -1492,7 +1581,7 @@ window.addEventListener("load", async () => {
         name: "vis",
         title: "Visualizer",
         version: "1.0.0",
-        apiVersion: 4,
+        apiVersion: 5,
         activation: [],
         page: { title: "Visualizer" },
         parts: {
@@ -1523,9 +1612,13 @@ window.addEventListener("load", async () => {
       log: (line) => console.log(`# ${line}`),
     });
     const local = new LocalRuntime();
+    // The Workspace's host does not start until it is let.
+    let starts = false;
+    const program = hostProgramOn(local.id);
     const hosts = new ExtensionHosts({
       channel: electronChannel,
       launchUiHost: electronUiHost,
+      agents: () => "",
       extensions: {
         config: () => ({ extensions: [visConfig] }),
         deliver: () => Promise.resolve(vis),
@@ -1544,35 +1637,34 @@ window.addEventListener("load", async () => {
           machine: local,
           toolchain: local,
         }),
-      hostProgram: hostProgramOn(local.id),
+      hostProgram: (place) =>
+        starts
+          ? program(place)
+          : Promise.reject(new Error("the host is held back")),
       hostDigest: () => appHostScript().then((script) => script.sha256),
       languageServers: () => Promise.resolve([]),
       // Every program trusted here: what is judged is `hosts.test.ts`'s.
       programsCovered: (_workspace, targets) =>
         Promise.resolve(targets.map(() => undefined)),
+      whyUntrusted: () => Promise.resolve(undefined),
+      waitsForTrust: () => undefined,
       serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
+    hosts.start();
     // The code view test's main is replaced by this one's.
     for (const channel of [
-      CHANNELS.startPageHostPages,
-      CHANNELS.startExtensionHosts,
+      PAGE_HOST_HOST_CALLS.startPageHostPages.channel,
+      EDITOR_HOST_CALLS.startExtensionHosts.channel,
       "side-test:failure",
     ]) {
       ipcMain.removeAllListeners(channel);
     }
     const failures = [];
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
-    installWebFrames(() => ({
-      base: "dark",
-      surface: "#111111",
-      chrome: "#222222",
-      canvas: "#000000",
-      ink: "#eeeeee",
-      accent: "#3399ff",
-      accentInk: "#ffffff",
-    }));
+    await buildFrameParts(fileURLToPath(new URL("frame-parts", OUT)));
+    installWebFrames();
     // The Workspace's host, as its Editor page would start it.
     const editor = testPage();
     hosts.attachPage("w1", editor);
@@ -1587,11 +1679,7 @@ window.addEventListener("load", async () => {
       },
     });
     // The area's instance in the window (`RegionInstance`): one, for w1.
-    installExtensionHostIpc(
-      hosts,
-      (channel, listener) => ipcMain.on(channel, listener),
-      regionsIn(win),
-    );
+    installExtensionHostIpc(hosts, ipcMain, regionsIn(win));
     // DevHub's pages' own guard: a frame loads its registered token alone.
     sendLinksToTheBrowser(win.webContents);
     win.webContents.on("console-message", (event) => {
@@ -1648,6 +1736,19 @@ window.addEventListener("load", async () => {
       await win.loadURL(
         `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/vis&title=Visualizer`,
       );
+      // Its machine part has no host: the page says why, and its 再試行
+      // opens it once there can be one.
+      await until("the page saying why it did not open", async () => {
+        const text = await page("document.body.innerText");
+        return (
+          text.includes("Visualizer を開けませんでした") &&
+          text.includes("machine+toolchain ホストを起動できませんでした")
+        );
+      });
+      starts = true;
+      await page(
+        `[...document.querySelectorAll("button")].find((one) => one.textContent.trim() === "再試行").click()`,
+      );
       const hello = await until(
         "the frame's first message",
         async () => (await said()).find((m) => m.hello),
@@ -1665,6 +1766,8 @@ window.addEventListener("load", async () => {
         rtc: "undefined",
         wasm: 5,
         own: 1000,
+        parts: "text/css; charset=utf-8",
+        noPart: "status 404",
         outside: "status 404",
         otherFrame: "refused",
         network: "refused",
@@ -1788,16 +1891,16 @@ window.addEventListener("load", async () => {
     }
   });
 
-  await test("XT9: a page page's codeView and inline diffView: the theme, a thread and the composer placed, a copy without numbers, the view's keys and its / line", async () => {
+  await test("a page page's codeView and inline diffView: the theme, a thread and the composer placed, a copy without numbers, the view's keys and its / line", async () => {
     // A broker of the test's own on the Workspace's port: it opens the page,
     // hears its events and draws what the test renders.
-    for (const channel of [CHANNELS.startPageHostPages, "side-test:failure"])
-      ipcMain.removeAllListeners(channel);
     for (const channel of [
-      "side-test:clipboard",
-      "side-test:said",
-      CHANNELS.getEditorTheme,
+      PAGE_HOST_HOST_CALLS.startPageHostPages.channel,
+      EDITORS_CALLS.onEditorTheme.channel,
+      "side-test:failure",
     ])
+      ipcMain.removeAllListeners(channel);
+    for (const channel of ["side-test:clipboard", "side-test:said"])
       ipcMain.removeHandler(channel);
     // What the page tells the person: the window's notices, in the app.
     const told = [];
@@ -1813,11 +1916,13 @@ window.addEventListener("load", async () => {
     const theme = editorTheme(
       DEVHUB_THEMES.find((one) => one.name === "DevHub Dark"),
     );
-    ipcMain.handle(CHANNELS.getEditorTheme, () => ({
-      theme,
-      fontFamily: "monospace",
-      fontSize: 13,
-    }));
+    ipcMain.on(EDITORS_CALLS.onEditorTheme.channel, (event) => {
+      event.sender.send(EDITORS_CALLS.onEditorTheme.channel, {
+        theme,
+        fontFamily: "monospace",
+        fontSize: 13,
+      });
+    });
     const opened = [];
     const events = [];
     let broker;
@@ -1831,23 +1936,26 @@ window.addEventListener("load", async () => {
         preload: new URL("page-host-preload.cjs", import.meta.url).pathname,
       },
     });
-    ipcMain.on(CHANNELS.startPageHostPages, (_event, instance) => {
-      const { port1, port2 } = new MessageChannelMain();
-      broker = new RpcPeer(channelOfPort(port2), {
-        name: "the page",
-        anomaly: (text) => failures.push(`fake broker: ${text}`),
-      });
-      broker.handle("page/open", (params) => {
-        opened.push(params);
-        return null;
-      });
-      broker.on("page/event", (params) => events.push(params));
-      win.webContents.postMessage(
-        CHANNELS.extensionHostPort,
-        [instance, { generation: 1, peer: { kind: "ui" } }],
-        [port1],
-      );
-    });
+    ipcMain.on(
+      PAGE_HOST_HOST_CALLS.startPageHostPages.channel,
+      (_event, instance) => {
+        const { port1, port2 } = new MessageChannelMain();
+        broker = new RpcPeer(channelOfPort(port2), {
+          name: "the page",
+          anomaly: (text) => failures.push(`fake broker: ${text}`),
+        });
+        broker.handle("page/open", (params) => {
+          opened.push(params);
+          return null;
+        });
+        broker.on("page/event", (params) => events.push(params));
+        win.webContents.postMessage(
+          EXTENSION_HOST_PORT_CHANNEL,
+          [instance, { generation: 1, peer: { kind: "ui" } }],
+          [port1],
+        );
+      },
+    );
     win.webContents.on("console-message", (event) => {
       if (event.level === "error") failures.push(event.message);
     });

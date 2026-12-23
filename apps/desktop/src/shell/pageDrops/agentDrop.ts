@@ -1,23 +1,26 @@
 /**
  * How an Agent's page — and the Orchestrator's, whose tasks' composers are
- * the conversation's box — takes a drop (`docs/page-drops.md`): into its
- * input (its terminal, or its conversation's composer), as every page does; but
+ * the conversation's box — takes files (`docs/page-drops.md`): into its
+ * input (its conversation's composer, or a `custom` Agent's terminal), as every page does; but
  * files from the OS are asked about first (`placeDroppedFiles`): their paths
  * as they are, or copied into the Workspace's folder and the copies' paths,
- * or — in a composer, when every file is a picture it can send — attached.
+ * or — in a composer, when every file is a picture DevHub knows — attached.
  * Rows of the file tree are the Workspace's already: their paths go in as
  * they are, unasked.
  */
 
-import type { DropPlacementWire } from "../../ipc/contract";
-import { SENDABLE_IMAGE_TYPES } from "../../model/conversation";
+import type { DropPlacementWire } from "../../ipc/pageDrops";
+import { isPictureType } from "../../model/pictures";
 import {
-  DropRefusal,
   inputOf,
-  insertDrop,
+  insertFiles,
   insertPaths,
-  type PageDrop,
+  type FilesDrag,
+  type FilesDropped,
+  type Taking,
 } from "./registry";
+import { Refusal } from "../../model/refusal";
+import { baseName } from "../../model/pathNames";
 
 export interface AgentDropPorts {
   /**
@@ -34,13 +37,11 @@ export interface AgentDropPorts {
   ): Promise<DropPlacementWire>;
 }
 
-function baseName(path: string): string {
-  return path.replace(/\/+$/u, "").split("/").pop() ?? path;
-}
-
-export function agentDrop(ports: AgentDropPorts): PageDrop {
+export function agentFiles(
+  ports: AgentDropPorts,
+): Taking<FilesDrag, FilesDropped> {
   return {
-    over: insertDrop.over,
+    over: insertFiles.over,
     take: async (drop) => {
       const paths = drop.entries.map((one) => one.path);
       if (drop.source === "tree") {
@@ -49,15 +50,13 @@ export function agentDrop(ports: AgentDropPorts): PageDrop {
       }
       const found = inputOf(drop);
       if (found === undefined)
-        throw new DropRefusal("このページにはパスを入れる入力欄がありません");
+        throw new Refusal("このページにはパスを入れる入力欄がありません");
       const files = drop.entries.flatMap((one) =>
         one.file === undefined ? [] : [one.file],
       );
       const pictures =
         files.length === drop.entries.length &&
-        files.every((file) =>
-          (SENDABLE_IMAGE_TYPES as readonly string[]).includes(file.type),
-        );
+        files.every((file) => isPictureType(file.type));
       const attach = found.input.attach;
       const placed = await ports.place(
         found.input.workspaceId ?? ports.workspaceId,
@@ -87,7 +86,7 @@ export function agentDrop(ports: AgentDropPorts): PageDrop {
             ),
             ...renamed.map(
               (one) =>
-                `${baseName(one.from ?? "")} → ${baseName(one.path)} (同じ名前がありました)`,
+                `${baseName(one.from ?? "")} → ${baseName(one.path)}（同じ名前がありました）`,
             ),
           ];
           if (placed.failed.length > 0)

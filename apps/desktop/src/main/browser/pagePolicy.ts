@@ -73,8 +73,8 @@ export function popupDisposition(
  * opener's session (Electron keeps it for a popup), with a tab's preferences
  * (`preferences`, `guestPreferences`).
  * One an Agent's act opened is not shown here: a window shown is a window
- * focused, which ends whatever the person was typing in DevHub's window
- * (#335). Its opener shows it without the focus (`showInactive`) once made.
+ * focused, which ends whatever the person was typing in DevHub's window.
+ * Its opener shows it without the focus (`showInactive`) once made.
  */
 export function popupWindowOptions(
 	parent: Electron.BaseWindow | undefined,

@@ -1,9 +1,7 @@
 /**
  * `/ ? n N`, offsets, the JavaScript patterns, `E383`, 'ignorecase' and
- * 'smartcase', 'wrapscan' and the history. Ported from devhubVim's
- * "search / ? n N" and "Neovim search" suites and `vimText.test.ts`'s
- * `regexError` and `patternMatchCase`, with N cursors added. The command
- * line is the harness's (`vim.ts` types `/…<CR>` as F11's line will).
+ * 'smartcase', 'wrapscan' and the history, with N cursors too. The command
+ * line is the harness's (`vim.testKit.ts` types `/…<CR>`).
  */
 
 import { describe, expect, it } from "vitest";
@@ -14,7 +12,7 @@ import {
   searchHistory,
 } from "../search";
 import { pushHistory } from "../../../model/lineHistory";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("/ ? n N", () => {
   it("searches forward and backward, n and N repeat", () => {
@@ -103,6 +101,15 @@ describe("search offsets", () => {
     vim("|x foo y").keys("/foo/s<CR>").is("x |foo y");
   });
 
+  it("the match the cursor is on is one when the offset is past it", () => {
+    vim("|foo foo").keys("/foo/e<CR>").is("fo|o foo");
+    vim("|foo foo").keys("/foo/e<CR>n").is("foo fo|o");
+    vim("|foo foo").keys("2/foo/e<CR>").is("foo fo|o");
+    vim("|foo foo").keys("d/foo/e<CR>").is("| foo");
+    vim("|foo foo").keys("/foo/s+1<CR>").is("f|oo foo");
+    vim("|foo\nx foo\ny").keys("/foo/+1<CR>").is("foo\nx foo\n|y");
+  });
+
   it("a line offset is linewise, to the first non-blank", () => {
     vim("|x\nfoo\n  y").keys("/foo/+1<CR>").is("x\nfoo\n  |y");
     vim("x\nfoo\n  |y").keys("?foo?-1<CR>").is("|x\nfoo\n  y");
@@ -169,13 +176,14 @@ describe("patterns are JavaScript regular expressions", () => {
     vim("|a👍🏽 👍🏽").keys("/👍🏽<CR>").is("a|👍🏽 👍🏽");
   });
 
-  it("E383 for an invalid pattern: the cursor stays, nothing is remembered", () => {
+  it("E383 for an invalid pattern: the cursor stays, and n says it again, as Vim's", () => {
     const v = vim("|a(b").keys("/(b<CR>").is("|a(b");
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.message?.text).toMatch(
       /^E383: 検索パターンが正しくありません: \(b/u,
     );
-    expect(v.services?.state.get(lastSearch, v.buffer.id)).toBeUndefined();
+    v.keys("n").is("|a(b");
+    expect(v.engine.message?.text).toMatch(/^E383/u);
   });
 
   it("regexError", () => {

@@ -11,7 +11,7 @@ import {
   type ParserState,
   type StepResult,
 } from "./parser";
-import { tableKeymap } from "./testing/tableKeymap";
+import { tableKeymap } from "./tableKeymap.testKit";
 
 const keymap = tableKeymap({
   normal: {
@@ -24,7 +24,7 @@ const keymap = tableKeymap({
     gg: { kind: "motion", id: "fileStart", chars: 0 },
     f: { kind: "motion", id: "findForward", chars: 1 },
     "/": { kind: "motion", id: "searchForward", chars: 0, line: "/" },
-    x: { kind: "alias", keys: parseKeys("dl") },
+    x: { kind: "alias", id: "x", keys: parseKeys("dl") },
     l: { kind: "motion", id: "right", chars: 0 },
     r: { kind: "action", id: "replaceChar", chars: 1 },
     ":": { kind: "action", id: "cmdline", chars: 0, line: ":" },
@@ -33,7 +33,7 @@ const keymap = tableKeymap({
     d: { kind: "operator", id: "delete", charsAfterTarget: 0 },
     j: { kind: "motion", id: "down", chars: 0 },
   },
-  operatorPending: {
+  operator: {
     w: { kind: "motion", id: "wordForward", chars: 0 },
     j: { kind: "motion", id: "down", chars: 0 },
     l: { kind: "motion", id: "right", chars: 0 },
@@ -219,7 +219,7 @@ describe("the pending-key parser", () => {
   });
 
   it("an unknown key cancels what is pending", () => {
-    for (const keys of ["dz", '"a2z', "gz", "2d3z", "diz", "z"]) {
+    for (const keys of ["dz", '"a2X', "gz", "2d3z", "diz", "X"]) {
       const result = feed(keys);
       expect(result.cancelled, keys).toBe(true);
       expect(result.state, keys).toBe(INITIAL);

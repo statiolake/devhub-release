@@ -2,7 +2,8 @@
  * URLs written as plain text: where one starts and where it ends. The one
  * rule every place DevHub finds a URL by its spelling follows — the
  * conversation's Markdown (and so the Orchestrator's threads, the document
- * pane and the editor's markdown, `remarkUrls.ts`), the terminal's links
+ * pane and the editor's markdown), a group chat's and an extension page's
+ * (`remarkUrls.ts`), the terminal's links
  * (`terminal/control/links.ts`), the MCP sign-in's output — so a URL ends in
  * the same place wherever it is drawn.
  *

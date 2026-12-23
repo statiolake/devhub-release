@@ -9,24 +9,35 @@
  * were.
  */
 
-import { useEffect, useMemo, useState } from "react";
-import type { CommandLineNowWire } from "../../ipc/contract";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CommandLineNowWire } from "../../ipc/commandLine";
 import {
+  exCommand,
   extensionCommandEnglish,
   extensionCommandTitle,
 } from "../../model/commandLineEntries";
-import type { LineNote } from "../../editor/page/controller";
 import { builtinRegistry } from "../../editor/core/builtins";
+import type { LineAnswer } from "../../model/commandLine";
 import { hostPlatform } from "../../model/keyNotation";
-import { CommandLine, type LineContext } from "../../editor/page/CommandLine";
+import {
+  CommandLine,
+  type LineContext,
+  type LineNote,
+} from "../../editor/page/CommandLine";
 import { commandHistory } from "../../editor/page/commandHistory";
-import { editorCommandNames } from "../../editor/page/lineCompletion";
+import { editorCommands } from "../../editor/page/lineCompletion";
 import { prepareLine } from "../../editor/page/lineEditor";
 import { setDocumentLine } from "../../editor/page/lineLayer";
-import { FALLBACK_ERROR } from "../failure";
+import {
+  subscribeEditorTheme,
+  wornEditorTheme,
+} from "../../editor/monaco/theme";
+import { whenIdle } from "../whenIdle";
+import { toAppError } from "../failure";
 import { shellBridge } from "./bridge";
 import { documentCommands } from "./documentCommands";
 import { documentLineServices } from "./documentLine";
+import { Refusal } from "../../model/refusal";
 
 interface Open {
   readonly serial: number;
@@ -41,6 +52,32 @@ let extensionEditorCommands: CommandLineNowWire["extensionEditorCommands"] = [];
 
 export function DocumentCommandLine() {
   const [open, setOpen] = useState<Open | undefined>(undefined);
+  /** The line on screen now, for an answer that comes after the line it is of closed. */
+  const shown = useRef<Open | undefined>(undefined);
+  useEffect(() => {
+    shown.current = open;
+  }, [open]);
+  useEffect(() => {
+    // And once more when the Editor's theme is worn: its font is measured
+    // and its colours drawn by the first line in them. When idle, and one
+    // for all that come at once.
+    let asked = false;
+    let gone = false;
+    const again = () => {
+      if (asked) return;
+      asked = true;
+      whenIdle(() => {
+        asked = false;
+        if (!gone) prepareLine(document);
+      });
+    };
+    if (wornEditorTheme() !== undefined) again();
+    const stop = subscribeEditorTheme(again);
+    return () => {
+      gone = true;
+      stop();
+    };
+  }, []);
   useEffect(() => {
     // The line made once ahead, out of sight, before this document can
     // open one: no line pays Monaco's first editor (`prepareLine`).
@@ -73,42 +110,56 @@ export function DocumentCommandLine() {
             extensionEditorCommands = now.extensionEditorCommands;
             return now.entries;
           }),
-      editorCommands: [
-        ...editorCommandNames(builtinRegistry(hostPlatform())),
-        ...extensionEditorCommands.map((one) => ({
-          name: one.ex,
-          title: extensionCommandTitle(one.name),
-          english: extensionCommandEnglish(one.name),
-          range: false,
-        })),
-      ],
+      // Read each time: the extensions' come with `entries`.
+      get editorCommands() {
+        return [
+          ...editorCommands(builtinRegistry(hostPlatform())),
+          ...extensionEditorCommands.map((one) =>
+            exCommand(
+              {
+                name: one.ex,
+                title: extensionCommandTitle(one.name),
+                english: extensionCommandEnglish(one.name),
+              },
+              false,
+            ),
+          ),
+        ];
+      },
       history: commandHistory(),
-      runDevHub: (line, typed) => {
+      runDevHub: (typed, runner) => {
         setOpen(undefined);
         back();
-        shellBridge()
-          // No Editor here to show output in: main says a `--help` as a
-          // notice. What comes back is why the line was refused.
-          .runCommandLine(line, true)
+        runner
+          .then((who): LineAnswer | null | Promise<LineAnswer | null> =>
+            who.kind === "refused"
+              ? { kind: "refused", reason: who.message }
+              : // No Editor here to show output in: main says a `--help` as a
+                // notice. What comes back is why the line was refused.
+                shellBridge().runCommandLine(
+                  who.kind === "devhub" ? (who.line ?? typed) : typed,
+                  true,
+                ),
+          )
           .then((answer) => {
             if (answer?.kind !== "refused") return;
+            // Another line is typed by now: it is not taken away.
+            if (shown.current !== undefined) {
+              shellBridge().raiseFailure(
+                toAppError(new Refusal(`:${typed}: ${answer.reason}`)),
+              );
+              return;
+            }
             // Said under the line, opened again with it: where it was typed.
             setOpen({
               serial: open.serial + 1,
               start: typed,
-              note: { text: answer.why, error: true },
+              note: { text: answer.reason, error: true },
               had: open.had,
             });
           })
           .catch((failure: unknown) => {
-            shellBridge().raiseFailure({
-              ...FALLBACK_ERROR,
-              module: "app",
-              summary:
-                failure instanceof Error ? failure.message : String(failure),
-              timestampMs: Date.now(),
-              actions: [],
-            });
+            shellBridge().raiseFailure(toAppError(failure));
           });
       },
       cancel: (refocus) => {
@@ -117,13 +168,7 @@ export function DocumentCommandLine() {
       },
       commands: documentCommands,
       shared: documentLineServices((refused) => {
-        shellBridge().raiseFailure({
-          ...FALLBACK_ERROR,
-          module: "editor",
-          summary: refused,
-          timestampMs: Date.now(),
-          actions: [],
-        });
+        shellBridge().raiseFailure(toAppError(new Refusal(refused)));
       }),
     };
   }, [open]);

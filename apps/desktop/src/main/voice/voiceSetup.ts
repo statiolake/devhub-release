@@ -16,24 +16,26 @@
  * and is retried from there; a cancelled one is deleted. Turning voice input
  * off stops a download and, when the person says so, deletes the models.
  *
- * The confirmation is asked by whoever turns it on: Settings draws its own
- * sheet and then calls `enable`; the microphone's press calls `setUp`, which
- * asks through `ask` (the modal layer of the main window).
+ * `enable` is the one way on, and says whether the person is asked first:
+ * Settings draws that on its own sheet, and the microphone's press (`setUp`)
+ * asks it through `ask` (the modal layer of the main window).
  */
 
+import { Listeners } from "../../model/listeners.js";
 import { join } from "node:path";
 
+import type {
+	VoiceConsentWire,
+	VoiceTurnedOn,
+	VoiceModelState,
+	VoiceSetupWire,
+	VoiceStatus,
+} from "../../ipc/voice.js";
 import {
-	consentFor,
 	NO_RECOGNISER,
 	voiceStatusOf,
-	type VoiceConsentWire,
 	type VoiceModelId,
-	type VoiceModelState,
-	type VoiceResult,
-	type VoiceSetupWire,
-	type VoiceStatus,
-} from "../../ipc/voice.js";
+} from "../../model/voiceInput.js";
 import {
 	downloadModel as realDownload,
 	isAbort,
@@ -42,6 +44,8 @@ import {
 	type ModelFetcher,
 } from "./modelDownload.js";
 import { hostOf, modelIsReady, type VoiceModelPin } from "./voiceModels.js";
+import { errorWire, failureLine, failureText } from "../../model/failure.js";
+import { Refusal } from "../../model/refusal.js";
 
 /** `[voice]` as main reads and writes it. */
 export interface VoiceSettings {
@@ -61,7 +65,8 @@ export interface VoiceSetupDeps {
 	readonly override: (pin: VoiceModelPin) => string | undefined;
 	readonly settings: {
 		read(): VoiceSettings;
-		write(next: VoiceSettings): Promise<void>;
+		/** Write these keys of it. */
+		write(next: Partial<VoiceSettings>): Promise<void>;
 	};
 	/** The confirmation, for `setUp`: `true` on ダウンロード. */
 	readonly ask: (consent: VoiceConsentWire) => Promise<boolean>;
@@ -78,7 +83,7 @@ const NO_SUCH_MODEL = "その音声認識モデルはこの DevHub では選べ�
 export class VoiceSetup {
 	readonly #deps: VoiceSetupDeps;
 	readonly #states = new Map<VoiceModelId, VoiceModelState>();
-	readonly #listeners = new Set<() => void>();
+	readonly #listeners = new Listeners<() => void>();
 	#running:
 		| {
 				readonly model: VoiceModelId;
@@ -102,14 +107,11 @@ export class VoiceSetup {
 
 	/** Be told whenever anything `wire` says changes. */
 	subscribe(listener: () => void): () => void {
-		this.#listeners.add(listener);
-		return () => {
-			this.#listeners.delete(listener);
-		};
+		return this.#listeners.add(listener);
 	}
 
 	#changed(): void {
-		for (const listener of [...this.#listeners]) listener();
+		this.#listeners.tell();
 	}
 
 	#pin(model: VoiceModelId): VoiceModelPin | undefined {
@@ -174,111 +176,115 @@ export class VoiceSetup {
 	/**
 	 * A press of the microphone while dictation cannot run: turn voice input
 	 * on (asking first when that downloads), or retry a failed download.
-	 * `ok` with `true` once it is on or downloading, `false` on キャンセル.
+	 * `true` once it is on or downloading, `false` on キャンセル.
 	 */
-	async setUp(): Promise<VoiceResult<boolean>> {
-		if (!this.#deps.recogniser) return { ok: false, reason: NO_RECOGNISER };
+	async setUp(): Promise<boolean> {
+		if (!this.#deps.recogniser) throw new Refusal(NO_RECOGNISER);
 		const settings = this.#deps.settings.read();
 		const pin = this.#pin(settings.model);
-		if (pin === undefined) return { ok: false, reason: NO_SUCH_MODEL };
+		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
 		const state = this.#states.get(pin.id);
 		if (state?.kind === "downloading" || state?.kind === "verifying")
-			return { ok: true, value: true };
-		if (settings.enabled && state?.kind === "failed")
-			return this.retry().then(ok);
-		if (this.#needsDownload(pin)) {
-			const consent = consentFor(this.wire(), pin.id);
-			if (consent === undefined || !(await this.#deps.ask(consent)))
-				return { ok: true, value: false };
+			return true;
+		if (settings.enabled && state?.kind === "failed") {
+			this.retry();
+			return true;
 		}
-		return (await this.enable(pin.id)).ok
-			? { ok: true, value: true }
-			: { ok: false, reason: "音声入力をオンにできませんでした。" };
+		const turned = await this.enable(pin.id, false);
+		if (turned !== true) {
+			if (!(await this.#deps.ask(turned.asks))) return false;
+			await this.enable(pin.id, true);
+		}
+		return true;
 	}
 
 	/**
-	 * Turn voice input on with `model`, the person having agreed: the setting
-	 * is written, and the model downloaded if it is not here.
+	 * Turn voice input on with `model`: the setting is written, and the model
+	 * downloaded if it is not here. Nothing is downloaded, or written, that the
+	 * person has not `agreed` to: what they are to be asked is the answer.
 	 */
-	async enable(model: VoiceModelId): Promise<VoiceResult<VoiceSetupWire>> {
+	async enable(model: VoiceModelId, agreed: boolean): Promise<VoiceTurnedOn> {
 		const pin = this.#pin(model);
-		if (pin === undefined) return { ok: false, reason: NO_SUCH_MODEL };
-		if (!this.#deps.recogniser) return { ok: false, reason: NO_RECOGNISER };
+		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
+		if (!this.#deps.recogniser) throw new Refusal(NO_RECOGNISER);
+		if (!agreed && this.#needsDownload(pin))
+			return { asks: this.#consent(pin) };
 		const before = this.#deps.settings.read();
 		try {
 			await this.#deps.settings.write({ enabled: true, model });
 		} catch (error: unknown) {
-			return { ok: false, reason: settingsFailure(error) };
+			throw settingsRefused(error);
 		}
 		// Another model's download is not wanted any more.
 		if (this.#running !== undefined && this.#running.model !== model)
 			await this.#stop(true);
 		if (this.#needsDownload(pin)) this.#start(pin);
 		else if (before.enabled !== true || before.model !== model) this.#changed();
-		return { ok: true, value: this.wire() };
+		return true;
+	}
+
+	#consent(pin: VoiceModelPin): VoiceConsentWire {
+		return {
+			model: pin.id,
+			label: pin.label,
+			file: pin.file,
+			size: pin.size,
+			host: hostOf(pin),
+			directory: this.#deps.displayDirectory,
+		};
 	}
 
 	/** Turn voice input off: any download stops, and the models go when asked. */
-	async disable(deleteModels: boolean): Promise<VoiceResult<VoiceSetupWire>> {
+	async disable(deleteModels: boolean): Promise<void> {
 		const settings = this.#deps.settings.read();
 		await this.#stop(true);
 		try {
-			if (settings.enabled)
-				await this.#deps.settings.write({ ...settings, enabled: false });
+			if (settings.enabled) await this.#deps.settings.write({ enabled: false });
 		} catch (error: unknown) {
-			return { ok: false, reason: settingsFailure(error) };
+			throw settingsRefused(error);
 		}
 		if (deleteModels) {
 			for (const pin of this.#deps.pins) {
-				const deleted = await this.#delete(pin);
-				if (!deleted.ok) return deleted;
+				await this.#delete(pin);
 			}
 		}
 		this.#changed();
-		return { ok: true, value: this.wire() };
 	}
 
 	/** Delete one model (Settings asks first). */
-	async deleteModel(model: VoiceModelId): Promise<VoiceResult<VoiceSetupWire>> {
+	async deleteModel(model: VoiceModelId): Promise<void> {
 		const pin = this.#pin(model);
-		if (pin === undefined) return { ok: false, reason: NO_SUCH_MODEL };
+		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
 		if (this.#running?.model === model) await this.#stop(true);
-		const deleted = await this.#delete(pin);
-		return deleted.ok ? { ok: true, value: this.wire() } : deleted;
+		await this.#delete(pin);
 	}
 
-	async #delete(
-		pin: VoiceModelPin,
-	): Promise<VoiceResult<never> | { ok: true }> {
+	async #delete(pin: VoiceModelPin): Promise<void> {
 		try {
 			await (this.#deps.remove ?? realRemove)(this.#deps.directory, pin);
 		} catch (error: unknown) {
-			return {
-				ok: false,
-				reason: `${pin.file} を削除できませんでした: ${error instanceof Error ? error.message : String(error)}`,
-			};
+			throw new Refusal(
+				`${pin.file} is not deleted: ${failureText(error)}`,
+				`${pin.file} を削除できませんでした。`,
+				{ cause: error },
+			);
 		}
 		this.#set(pin.id, { kind: "absent" });
-		return { ok: true };
 	}
 
 	/** Download again what failed, from where it stopped. */
-	async retry(): Promise<VoiceResult<VoiceSetupWire>> {
+	retry(): void {
 		const settings = this.#deps.settings.read();
 		const pin = this.#pin(settings.model);
-		if (pin === undefined) return { ok: false, reason: NO_SUCH_MODEL };
+		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
 		if (!settings.enabled)
-			return {
-				ok: false,
-				reason: "音声入力がオフです。先にオンにしてください。",
-			};
+			throw new Refusal("音声入力がオフです。先にオンにしてください。");
 		if (this.#running === undefined && this.#needsDownload(pin))
 			this.#start(pin);
-		return { ok: true, value: this.wire() };
 	}
 
 	/** Stop the download and leave voice input off: the person changed their mind. */
-	async cancelDownload(): Promise<VoiceResult<VoiceSetupWire>> {
+	cancelDownload(): Promise<void> {
 		return this.disable(false);
 	}
 
@@ -354,7 +360,7 @@ export class VoiceSetup {
 				}
 				this.#set(pin.id, {
 					kind: "failed",
-					reason: error instanceof Error ? error.message : String(error),
+					reason: failureLine(errorWire(error)),
 				});
 			},
 		);
@@ -362,10 +368,10 @@ export class VoiceSetup {
 	}
 }
 
-function ok(result: VoiceResult<VoiceSetupWire>): VoiceResult<boolean> {
-	return result.ok ? { ok: true, value: true } : result;
-}
-
-function settingsFailure(error: unknown): string {
-	return `settings.toml に書けませんでした: ${error instanceof Error ? error.message : String(error)}`;
+function settingsRefused(error: unknown): Refusal {
+	return new Refusal(
+		`settings.toml was not written: ${failureText(error)}`,
+		`settings.toml に書けませんでした: ${failureLine(errorWire(error))}`,
+		{ cause: error },
+	);
 }

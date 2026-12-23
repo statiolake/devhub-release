@@ -19,7 +19,7 @@ import {
   BAR_WIDTH_PX,
   BARS_PER_SECOND,
   DictationWaveform,
-  levelOf,
+  loudnessOf,
   waveBars,
 } from "./DictationWaveform";
 
@@ -99,13 +99,13 @@ function drawInBox(analyser: AnalyserNode) {
 
 describe("the level", () => {
   it("reads silence as nothing, a voice as some, and loud as all", () => {
-    expect(levelOf(new Float32Array(512))).toBe(0);
+    expect(loudnessOf(new Float32Array(512))).toBe(0);
     // -60 dBFS is the floor; about -20 dBFS is most of the way up.
-    expect(levelOf(new Float32Array(512).fill(0.0005))).toBe(0);
-    const voice = levelOf(new Float32Array(512).fill(0.1));
+    expect(loudnessOf(new Float32Array(512).fill(0.0005))).toBe(0);
+    const voice = loudnessOf(new Float32Array(512).fill(0.1));
     expect(voice).toBeGreaterThan(0.5);
     expect(voice).toBeLessThan(1);
-    expect(levelOf(new Float32Array(512).fill(0.5))).toBe(1);
+    expect(loudnessOf(new Float32Array(512).fill(0.5))).toBe(1);
   });
 });
 

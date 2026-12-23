@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { errorWireAt, NamedFailure } from "../../model/wire.js";
+import { errorWireAt, NamedFailure } from "../../model/failure.js";
 import { installMainFailureRoot } from "./mainFailureRoot.js";
 
 function processWithListeners() {

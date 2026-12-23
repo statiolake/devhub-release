@@ -1,18 +1,17 @@
 /**
- * The grids on screen: one 2D canvas per grid, positioned where its box
- * (`GridBox`) says, repainted a dirty row at a time — a terminal's
- * (`terminal/control/`).
+ * The terminal's cells on screen: one 2D canvas, repainted a dirty row at a
+ * time, and what its display shows of it while it scrolls.
  *
- * Thin on purpose — everything about *what* is on a grid is its owner's
+ * Thin on purpose — everything about *what* is on the grid is its owner's
  * (`terminal/control/terminalView.ts`). A row is painted as runs of one style:
- * the background filled, the text drawn (a run of single-width characters
- * as one string, anything wider cell by cell so a CJK glyph from a
- * fallback font still lands on its two cells), then the underline family
+ * the background filled, the text drawn (characters as wide as a cell as
+ * one string, any other in its own cells, so that no glyph a fallback font
+ * draws moves what comes after it), then the underline family
  * and strikethrough in the special colour. Ligatures are off
  * (`font-variant-ligatures: none`): a cell grid cannot place a glyph that
  * spans cells it did not ask for.
  *
- * Every grid is an opaque canvas (`alpha: false`): every cell's ground is
+ * The grid is an opaque canvas (`alpha: false`): every cell's ground is
  * painted, and Chromium sets text with subpixel antialiasing — on macOS,
  * CoreText's font smoothing — only on an opaque canvas. On one with alpha
  * the same text is grayscale and lighter, the thin, hazy look of
@@ -20,25 +19,34 @@
  * draws its glyphs on their ground for the same reason).
  */
 
-import type { GridBox, GridChanges, GridState, HlAttr } from "./state";
-import type { CellSpan } from "./cursorInk";
-import { strokesFor, type Stroke, type StrokeKind } from "./strokes";
+import type { Grid, GridChanges, GridView, HlAttr } from "./state";
+import { isTail, isWide, type CellSpan } from "./cursorInk";
+import { over, parseCssColor, type Rgb } from "../../model/themes/color";
+import { reducedMotion } from "../reducedMotion";
+import { strokeKinds, strokesFor, type Stroke } from "./strokes";
 import {
   glyphKind,
   glyphShapes,
   placeIcon,
+  symbolRoom,
   type GlyphBox,
-  type Shape,
+  type GlyphShape,
 } from "./glyphs";
 import {
+  aim,
+  drawnRange,
+  GLIDE_MS,
   isActive,
+  isGliding,
   newScrollView,
-  shifted,
-  step,
+  shiftView,
+  toRow,
+  stepGlide,
   type ScrollView,
 } from "./scrollGlide";
 
 export interface FontSpec {
+  /** A CSS stack that ends in a generic (`terminalFontStack`). */
   readonly family: string;
   readonly size: number;
   /**
@@ -88,8 +96,6 @@ export interface Metrics extends CellMetrics {
   readonly textTop: number;
 }
 
-const FALLBACK_FAMILY = `Menlo, "SF Mono", Monaco, "DejaVu Sans Mono", monospace`;
-
 /**
  * The Symbols Nerd Font Mono DevHub bundles (`fonts/`, declared in
  * `grid.css` with a `unicode-range` of the Nerd Font icon code points
@@ -127,17 +133,21 @@ export function iconBox(
   };
 }
 
-/** A CSS colour (a theme token's value) as 24-bit RGB, or `undefined`. */
+/** An opaque CSS colour (a theme token's value) as 24-bit RGB, or `undefined`. */
 export function rgbOfCss(value: string): number | undefined {
-  const ctx = document.createElement("canvas").getContext("2d");
-  if (!ctx || value.trim() === "") return undefined;
-  ctx.fillStyle = "#000001";
-  ctx.fillStyle = value.trim();
-  const out = ctx.fillStyle;
-  if (typeof out !== "string" || !out.startsWith("#") || out === "#000001") {
-    return undefined;
-  }
-  return Number.parseInt(out.slice(1, 7), 16);
+  const color = parseCssColor(value);
+  return color === undefined || color.a < 1 ? undefined : numberOf(color);
+}
+
+/** A cell's colour is one 24-bit number, as a program's SGR gives it. */
+function numberOf({ r, g, b }: Rgb): number {
+  const part = (channel: number) => Math.round(channel * 255);
+  return (part(r) << 16) | (part(g) << 8) | part(b);
+}
+
+function channelsOf(rgb: number): Rgb {
+  const part = (shift: number) => ((rgb >> shift) & 0xff) / 255;
+  return { r: part(16), g: part(8), b: part(0) };
 }
 
 export function cssColor(rgb: number, alpha = 1): string {
@@ -149,15 +159,10 @@ export function cssColor(rgb: number, alpha = 1): string {
     : `rgba(${String(r)},${String(g)},${String(b)},${String(alpha)})`;
 }
 
-/** `rgb` blended `percent` of the way to `under`. */
-export function mixColors(rgb: number, under: number, percent: number): number {
-  const t = Math.max(0, Math.min(100, percent)) / 100;
-  const channel = (shift: number) => {
-    const a = (rgb >> shift) & 0xff;
-    const b = (under >> shift) & 0xff;
-    return Math.round(a + (b - a) * t) << shift;
-  };
-  return channel(16) | channel(8) | channel(0);
+/** `rgb` faded `percent` of the way into `under`, the ground it is on. */
+export function fadedInto(rgb: number, under: number, percent: number): number {
+  const a = 1 - Math.max(0, Math.min(100, percent)) / 100;
+  return numberOf(over({ ...channelsOf(rgb), a }, channelsOf(under)));
 }
 
 /** A style's colours on the default ones, `reverse` applied. */
@@ -172,12 +177,12 @@ export function resolveColors(
 }
 
 export function fontOf(spec: FontSpec, attr?: HlAttr): string {
-  return `${attr?.italic === true ? "italic " : ""}${attr?.bold === true ? "bold " : ""}${String(spec.size)}px ${ICON_FAMILY}, ${spec.family ? `${spec.family}, ${FALLBACK_FAMILY}` : FALLBACK_FAMILY}`;
+  return `${attr?.italic === true ? "italic " : ""}${attr?.bold === true ? "bold " : ""}${String(spec.size)}px ${ICON_FAMILY}, ${spec.family}`;
 }
 
 /** `fontOf` without the icon font: what the cell is measured in. */
 function textFontOf(spec: FontSpec): string {
-  return `${String(spec.size)}px ${spec.family ? `${spec.family}, ${FALLBACK_FAMILY}` : FALLBACK_FAMILY}`;
+  return `${String(spec.size)}px ${spec.family}`;
 }
 
 /**
@@ -219,59 +224,94 @@ export function cellMetrics(
 
 export function measureFont(spec: FontSpec, dpr = 1): Metrics {
   const ctx = document.createElement("canvas").getContext("2d");
-  if (!ctx) {
-    return cellMetrics(
-      spec,
-      {
-        ascent: spec.size * 0.8,
-        descent: spec.size * 0.25,
-        advance: spec.size * 0.6,
-      },
-      dpr,
-    );
-  }
-  ctx.font = textFontOf(spec);
-  const m = ctx.measureText("M");
+  if (ctx) ctx.font = textFontOf(spec);
+  const m = ctx?.measureText("M");
   return cellMetrics(
     spec,
     {
-      ascent: m.fontBoundingBoxAscent || spec.size * 0.8,
-      descent: m.fontBoundingBoxDescent || spec.size * 0.25,
-      advance: m.width,
+      // What a face that says nothing of itself is taken to be.
+      ascent: m?.fontBoundingBoxAscent || spec.size * 0.8,
+      descent: m?.fontBoundingBoxDescent || spec.size * 0.25,
+      advance: m?.width ?? spec.size * 0.6,
     },
     dpr,
   );
 }
 
-interface GridCanvas {
-  readonly canvas: HTMLCanvasElement;
-  readonly ctx: CanvasRenderingContext2D;
-  width: number;
-  height: number;
+/**
+ * `canvas` made `w` by `h` CSS pixels on a screen of `dpr`: whether that
+ * changed it. One that did is empty, and has lost its context's state.
+ */
+function sized(
+  canvas: HTMLCanvasElement,
+  w: number,
+  h: number,
+  dpr: number,
+): boolean {
+  const pw = Math.max(1, Math.ceil(w * dpr));
+  const ph = Math.max(1, Math.ceil(h * dpr));
+  const width = `${String(w)}px`;
+  const height = `${String(h)}px`;
+  if (
+    canvas.width === pw &&
+    canvas.height === ph &&
+    canvas.style.width === width &&
+    canvas.style.height === height
+  )
+    return false;
+  canvas.width = pw;
+  canvas.height = ph;
+  canvas.style.width = width;
+  canvas.style.height = height;
+  return true;
 }
 
 /**
- * Where a grid stacks inside its level: declared, so that nothing depends on
- * which element happened to be appended last. A level is one element per
- * `GridBox.z` (`GridPainter.level`); in it the grids (a canvas, or a grid's
- * scroll port).
+ * A small canvas over the grid, `w` by `h` CSS pixels, on a ground of `bg`.
+ * The ground is painted whole, so the canvas is opaque and its text is set as
+ * the grid's is (subpixel, font smoothing; see the top).
  */
-export const PART_Z = {
-  grid: 0,
-} as const;
-/** Inside a grid's scroll port: the canvas over the ghost, where they meet. */
+function grounded(
+  canvas: HTMLCanvasElement,
+  w: number,
+  h: number,
+  dpr: number,
+  bg: number,
+): CanvasRenderingContext2D | undefined {
+  sized(canvas, w, h, dpr);
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) return undefined;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = cssColor(bg);
+  ctx.fillRect(0, 0, w, h);
+  return ctx;
+}
+
+/** How long the display takes to its new place: none with reduced motion. */
+const glideMs = () => (reducedMotion() ? 0 : GLIDE_MS);
+
+interface GridCanvas {
+  readonly canvas: HTMLCanvasElement;
+  readonly ctx: CanvasRenderingContext2D;
+}
+
+/**
+ * How the canvas and the ghost stack where they meet, in the scroll port:
+ * declared, so that nothing depends on which was put in last.
+ */
 export const PORT_Z = {
   ghost: 0,
   canvas: 1,
 } as const;
+
 /**
- * A grid's scrolling (`scrollGlide.ts`): its display, and the ghost of what
- * was on screen when its view last moved.
+ * The grid's scrolling (`scrollGlide.ts`): its display, and the ghost of
+ * what was on screen when its view last moved.
  */
-interface ScrollSlot {
+interface Scroll {
   readonly view: ScrollView;
   /**
-   * The grid's area, clipping what moves in it: the canvas and the ghost
+   * The screen's area, clipping what moves in it: the canvas and the ghost
    * are moved inside it by transforms only, which the compositor does
    * without painting anything again.
    */
@@ -294,23 +334,41 @@ export function devicePixels(element: Element): number {
   );
 }
 
+/** One face of the font, and what was measured in it. */
+interface Face {
+  /** As the canvas takes it (`fontOf`). */
+  readonly font: string;
+  /** Characters' own advances, whichever font draws them (`advanceOf`). */
+  readonly advances: Map<string, number>;
+  /** Icons' design boxes (`iconBox`). */
+  readonly icons: Map<string, GlyphBox>;
+}
+
+/**
+ * How far, in CSS pixels, a character's advance may be from the font's for
+ * it to be drawn in a run with others: nothing to see, over a whole row.
+ */
+const SAME_ADVANCE = 0.001;
+
+/** Cells of one style in a row: columns `start` to `end` (end excluded). */
+interface Run {
+  readonly row: number;
+  readonly start: number;
+  readonly end: number;
+  readonly hl: number;
+}
+
 export class GridPainter {
-  private readonly canvases = new Map<number, GridCanvas>();
-  /** One stacking element per `GridBox.z`, by z (`PART_Z`). */
-  private readonly levels = new Map<number, HTMLDivElement>();
-  /** Each scrolling grid's display, by grid. */
-  private readonly scrolls = new Map<number, ScrollSlot>();
-  /**
-   * The grids whose scrolls the owner says (`GridChanges.scrolled`): tmux's
-   * panes in copy mode, with the glide each one's shift takes.
-   */
-  private readonly shiftedGrids = new Map<number, number>();
+  /** The grid's canvas, from the first paint that has a grid. */
+  private cells: GridCanvas | undefined;
+  /** Its scrolling, while the display is anywhere but on the grid. */
+  private scroll: Scroll | undefined;
   private font: FontSpec;
   private metrics: Metrics;
   private dpr: number;
-  /** The grid face's cap height: an icon's size. */
-  private capHeight = 0;
-  /** The row's icons, drawn after its backgrounds (`paintRow`). */
+  /** The grid face's cap height, an icon's size: measured once per font. */
+  private capHeight: number | undefined;
+  /** The row's icons, drawn after its text (`paintText`). */
   private readonly icons: {
     c: string;
     x: number;
@@ -318,11 +376,13 @@ export class GridPainter {
     attr: HlAttr | undefined;
     fg: number;
   }[] = [];
-  /** Icons' design boxes, by font and character (`iconBox`). */
-  private readonly inks = new Map<string, GlyphBox>();
+  /** The font's faces, upright and italic, regular and bold (`faceOf`). */
+  private readonly faces = new Map<number, Face>();
 
   constructor(
     private readonly root: HTMLElement,
+    /** What is drawn, read as it is at each paint. */
+    private readonly view: GridView,
     font: FontSpec,
   ) {
     this.font = font;
@@ -333,14 +393,14 @@ export class GridPainter {
   /**
    * The window moved to a screen of another density, or the region the grid
    * is in was zoomed (the Agent panes' zoom, CSS `zoom`): the cell is
-   * measured again and every canvas redrawn at it. Answers whether it had
+   * measured again, for the canvas to be redrawn at it. Answers whether it had
    * changed.
    */
   syncDevicePixelRatio(): boolean {
     const dpr = devicePixels(this.root);
     if (dpr === this.dpr) return false;
     this.dpr = dpr;
-    this.metrics = measureFont(this.font, dpr);
+    this.measure();
     return true;
   }
 
@@ -358,176 +418,99 @@ export class GridPainter {
       return false;
     }
     this.font = font;
-    this.metrics = measureFont(font, this.dpr);
+    this.measure();
     return true;
+  }
+
+  /** Another font, size or density: nothing measured before holds. */
+  private measure(): void {
+    this.metrics = measureFont(this.font, this.dpr);
+    this.capHeight = undefined;
+    this.faces.clear();
   }
 
   fontSpec(): FontSpec {
     return this.font;
   }
 
-  /**
-   * The element everything at stacking order `z` is drawn in: its own
-   * stacking context, so its parts stack by `PART_Z` and every level stacks
-   * by its z, whatever their order in the page.
-   */
-  private level(z: number): HTMLDivElement {
-    let el = this.levels.get(z);
-    if (!el) {
-      el = document.createElement("div");
-      el.className = "grid-level";
-      el.style.zIndex = String(z);
-      el.dataset.z = String(z);
-      this.levels.set(z, el);
-      this.root.append(el);
+  /** Bring the canvas in line with the view; repaint what changed. */
+  paint(changes: GridChanges): void {
+    const { grid } = this.view.state;
+    if (!grid) return;
+    const cells = (this.cells ??= this.makeCanvas());
+    const { canvas } = cells;
+    // Made again only when its size changes: the grid's, or its pixels (a
+    // font, a device pixel ratio). A repaint of everything (a font that
+    // loaded) repaints its rows and keeps it — and keeps a scroll under way.
+    const w = grid.width * this.metrics.width;
+    const h = grid.height * this.metrics.height;
+    const fresh = sized(canvas, w, h, this.dpr);
+    if (fresh) {
+      this.dropScroll();
+    } else if (changes.scrolled !== 0) {
+      this.scrolledBy(cells, changes.scrolled);
     }
-    return el;
+    const rows =
+      fresh || changes.whole
+        ? Array.from({ length: grid.height }, (_, row) => row)
+        : grid.dirty;
+    for (const row of rows) this.paintRow(cells.ctx, grid, row);
+    grid.dirty.clear();
+    if (this.scroll) this.placeScroll(cells, this.scroll);
+    else this.clipToScreen(canvas);
   }
 
-  /** `el` as a grid in level `z`, moved there if it was elsewhere. */
-  private put(el: HTMLElement, z: number): void {
-    const parent = this.level(z);
-    if (el.parentElement !== parent) parent.append(el);
-    el.style.zIndex = String(PART_Z.grid);
-  }
-
-  /** Levels nothing is drawn in any more. */
-  private dropEmptyLevels(): void {
-    for (const [z, el] of this.levels) {
-      if (el.childElementCount === 0) {
-        el.remove();
-        this.levels.delete(z);
-      }
-    }
-  }
-
-  /** Bring every canvas in line with the state; repaint what changed. */
-  paint(
-    state: GridState,
-    changes: GridChanges,
-    boxes: readonly GridBox[],
-    forceAll: boolean,
-  ): void {
-    const onScreen = new Set(boxes.map((box) => box.grid));
-    for (const [id, canvas] of this.canvases) {
-      if (!state.grids.has(id)) {
-        canvas.canvas.remove();
-        this.canvases.delete(id);
-      } else if (!onScreen.has(id)) {
-        canvas.canvas.style.display = "none";
-      }
-    }
-    for (const id of this.scrolls.keys()) {
-      if (!onScreen.has(id)) this.dropScroll(id);
-    }
-    for (const box of boxes) {
-      const grid = state.grids.get(box.grid);
-      if (!grid) continue;
-      let entry = this.canvases.get(box.grid);
-      let fresh = false;
-      if (!entry) {
-        const canvas = document.createElement("canvas");
-        canvas.className = "grid-canvas";
-        const ctx = canvas.getContext("2d", { alpha: false });
-        // Without one the grid is never drawn: said, not left blank.
-        if (!ctx)
-          throw new Error(
-            `grid ${String(box.grid)}'s canvas has no 2D context: the page cannot draw it`,
-          );
-        entry = { canvas, ctx, width: -1, height: -1 };
-        this.canvases.set(box.grid, entry);
-        fresh = true;
-      }
-      const { canvas } = entry;
-      // In its level; a grid scrolling in pixels is in its port, which is.
-      const port = this.scrolls.get(box.grid)?.port;
-      if (port?.isConnected === true && canvas.parentElement === port)
-        this.put(port, box.z);
-      else this.put(canvas, box.z);
-      canvas.style.display = "";
-      canvas.style.left = `${String(box.col * this.metrics.width)}px`;
-      canvas.style.top = `${String(box.row * this.metrics.height)}px`;
-      // Made again only when its size changes: the grid's, or
-      // its pixels (a font, a device pixel ratio). A repaint of everything
-      // (a font that loaded) repaints its rows and keeps it — and keeps a
-      // scroll under way.
-      const w = grid.width * this.metrics.width;
-      const h = grid.height * this.metrics.height;
-      const pw = Math.max(1, Math.ceil(w * this.dpr));
-      const ph = Math.max(1, Math.ceil(h * this.dpr));
-      if (
-        entry.width !== grid.width ||
-        entry.height !== grid.height ||
-        canvas.width !== pw ||
-        canvas.height !== ph ||
-        canvas.style.width !== `${String(w)}px` ||
-        canvas.style.height !== `${String(h)}px` ||
-        fresh
-      ) {
-        canvas.width = pw;
-        canvas.height = ph;
-        canvas.style.width = `${String(w)}px`;
-        canvas.style.height = `${String(h)}px`;
-        entry.width = grid.width;
-        entry.height = grid.height;
-        fresh = true;
-      }
-      const scrolled = changes.scrolled.get(box.grid) ?? 0;
-      const smooth = this.shiftedGrids.has(box.grid);
-      if (!smooth || fresh) this.dropScroll(box.grid);
-      else if (scrolled !== 0) this.scrolledBy(box, entry, scrolled);
-      const rows =
-        fresh || forceAll
-          ? Array.from({ length: grid.height }, (_, row) => row)
-          : [...grid.dirty];
-      for (const row of rows) this.paintRow(entry, state, box, row);
-      grid.dirty.clear();
-      if (smooth) this.placeScroll(box);
-    }
-    this.dropEmptyLevels();
+  private makeCanvas(): GridCanvas {
+    const canvas = document.createElement("canvas");
+    canvas.className = "grid-canvas";
+    canvas.style.zIndex = String(PORT_Z.canvas);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    // Without one the grid is never drawn: said, not left blank.
+    if (!ctx)
+      throw new Error(
+        "the terminal's canvas has no 2D context: the page cannot draw it",
+      );
+    this.root.append(canvas);
+    return { canvas, ctx };
   }
 
   /**
-   * A grid's view moved by `rows`: before its canvas takes the new rows,
-   * what is on screen now becomes the ghost (the canvas and the old ghost,
-   * as displayed), and the display is measured from the new view. With
-   * reduced motion nothing glides.
+   * The view moved by `rows`: before the canvas takes the new rows, what is
+   * on screen now becomes the ghost (the canvas and the old ghost, as
+   * displayed), and the display is measured from the new view.
    */
-  private scrolledBy(box: GridBox, entry: GridCanvas, rows: number): void {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      this.dropScroll(box.grid);
+  private scrolledBy({ canvas }: GridCanvas, rows: number): void {
+    // With reduced motion nothing glides: the display is at its rest at
+    // once (a wheel's place in the history is still kept).
+    if (reducedMotion() && this.scroll?.view.hold !== true) {
+      this.dropScroll();
       return;
     }
-    let slot = this.scrolls.get(box.grid);
-    if (!slot) {
-      slot = { view: newScrollView() };
-      this.scrolls.set(box.grid, slot);
-    }
+    const scroll = (this.scroll ??= { view: newScrollView() });
     const { height: ch } = this.metrics;
-    this.takeGhost(slot, entry);
-    // A pane's scroll glides in its own time, seen from the frame it lands
-    // in (the whole glide is drawn); one coming while the last glides takes
-    // it on at its speed or faster (`glideOn`).
-    shifted(
-      slot.view,
+    this.takeGhost(scroll, canvas);
+    // Seen from the frame it lands in (the whole glide is drawn); one coming
+    // while the last glides takes it on at its speed or faster (`glideOn`).
+    shiftView(
+      scroll.view,
       rows,
       ch,
-      box.height * ch,
+      this.view.rows * ch,
       performance.now(),
-      this.shiftedGrids.get(box.grid),
+      glideMs(),
     );
   }
 
-  /** What the grid shows now, drawn into its ghost (`scrolledBy`). */
-  private takeGhost(slot: ScrollSlot, entry: GridCanvas): void {
-    const { canvas } = entry;
+  /** What the display shows now, drawn into the ghost (`scrolledBy`). */
+  private takeGhost(scroll: Scroll, canvas: HTMLCanvasElement): void {
     const make = () => {
       const c = document.createElement("canvas");
       c.className = "grid-canvas grid-scroll-ghost";
+      c.style.zIndex = String(PORT_Z.ghost);
       return c;
     };
-    const old = slot.view.ghost !== undefined ? slot.ghost : undefined;
-    const into = old ? (slot.spare ?? make()) : (slot.ghost ?? make());
+    const old = scroll.view.ghost !== undefined ? scroll.ghost : undefined;
+    const into = old ? (scroll.spare ?? make()) : (scroll.ghost ?? make());
     if (into.width !== canvas.width || into.height !== canvas.height) {
       into.width = canvas.width;
       into.height = canvas.height;
@@ -535,168 +518,148 @@ export class GridPainter {
     const ctx = into.getContext("2d");
     if (!ctx) return;
     const dpr = this.dpr;
-    const off = Math.round(slot.view.off * dpr);
+    const off = Math.round(scroll.view.off * dpr);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, into.width, into.height);
-    if (old && slot.view.ghost !== undefined) {
-      ctx.drawImage(old, 0, Math.round(slot.view.ghost * dpr) - off);
+    if (old && scroll.view.ghost !== undefined) {
+      ctx.drawImage(old, 0, Math.round(scroll.view.ghost * dpr) - off);
     }
     ctx.drawImage(canvas, 0, -off);
-    if (into !== slot.ghost) {
-      if (slot.ghost) {
-        slot.ghost.remove();
-        slot.spare = slot.ghost;
+    if (into !== scroll.ghost) {
+      if (scroll.ghost) {
+        scroll.ghost.remove();
+        scroll.spare = scroll.ghost;
       }
-      slot.ghost = into;
-    }
-    if (into.parentElement !== canvas.parentElement) {
-      // Beside the canvas, hidden, until `placeScroll` has it in the port:
-      // never a frame of it outside the grid.
-      if (!canvas.parentElement?.classList.contains("grid-scroll-port"))
-        into.style.display = "none";
-      canvas.before(into);
+      scroll.ghost = into;
     }
   }
 
   /**
-   * Off screen: every canvas gives back its pixels (a canvas of no size
-   * holds no backing store) and every glide ends. The canvases stay where
-   * they are, and the next `paint` sizes and paints each one whole, from
-   * the state the owner kept.
+   * Off screen: the canvas gives back its pixels (a canvas of no size holds
+   * no backing store) and a glide ends. The canvas stays where it is, and
+   * the next `paint` sizes and paints it whole, from the state the owner
+   * kept.
    */
   release(): void {
-    for (const id of [...this.scrolls.keys()]) this.dropScroll(id);
-    for (const entry of this.canvases.values()) {
-      entry.canvas.width = 0;
-      entry.canvas.height = 0;
-      entry.width = -1;
-      entry.height = -1;
-    }
+    this.dropScroll();
+    if (!this.cells) return;
+    this.cells.canvas.width = 0;
+    this.cells.canvas.height = 0;
   }
 
-  /** Forget a grid's scrolling: its canvas shows the grid as it is. */
-  private dropScroll(grid: number): void {
-    const slot = this.scrolls.get(grid);
-    if (!slot) return;
-    slot.ghost?.remove();
-    this.scrolls.delete(grid);
-    const entry = this.canvases.get(grid);
-    if (entry && slot.port) {
-      const { canvas } = entry;
-      slot.port.before(canvas);
-      canvas.style.zIndex = String(PART_Z.grid);
-      canvas.style.transform = "";
-      canvas.style.left = slot.port.dataset.left ?? "0px";
-      canvas.style.top = slot.port.dataset.top ?? "0px";
-    }
-    slot.port?.remove();
+  /** Forget the scrolling: the canvas shows the grid as it is. */
+  private dropScroll(): void {
+    const { scroll, cells } = this;
+    this.scroll = undefined;
+    if (!scroll?.port || !cells) return;
+    const { canvas } = cells;
+    scroll.port.before(canvas);
+    canvas.style.transform = "";
+    this.clipToScreen(canvas);
+    scroll.port.remove();
+  }
+
+  /**
+   * The grid is taller than the screen (`GridView.below`): it is cut there
+   * while the display is on it. Only a moved display, in its port, shows the
+   * rows under it.
+   */
+  private clipToScreen(canvas: HTMLCanvasElement): void {
+    const { state, rows } = this.view;
+    const extra =
+      Math.max(0, (state.grid?.height ?? rows) - rows) * this.metrics.height;
+    const clip = extra > 0 ? `inset(0px 0px ${String(extra)}px 0px)` : "";
+    if (canvas.style.clipPath !== clip) canvas.style.clipPath = clip;
   }
 
   /**
    * The canvas and the ghost where the display is: moved by `off`, clipped
-   * to the grid's area.
+   * to the screen.
    */
-  private placeScroll(box: GridBox): void {
-    const slot = this.scrolls.get(box.grid);
-    const entry = this.canvases.get(box.grid);
-    if (!slot || !entry) return;
-    const { canvas } = entry;
-    const view = slot.view;
+  private placeScroll({ canvas }: GridCanvas, scroll: Scroll): void {
+    const { view, ghost } = scroll;
     if (!isActive(view)) {
-      this.dropScroll(box.grid);
+      this.dropScroll();
       return;
     }
-    const { width: cw, height: ch } = this.metrics;
-    // On whole device pixels, as every frame after it is (`step`): the
+    const { height: ch } = this.metrics;
+    // On whole device pixels, as every frame after it is (`stepGlide`): the
     // frame a shift lands in is placed from the glide as it is, between.
     const snap = (v: number) => Math.round(v * this.dpr) / this.dpr;
-    const off = snap(view.off);
-    let port = slot.port;
+    const range = drawnRange(view, this.view.below * ch);
+    const off = snap(Math.min(range.hi, Math.max(range.lo, view.off)));
+    let { port } = scroll;
     if (!port) {
-      port = document.createElement("div");
+      port = scroll.port = document.createElement("div");
       port.className = "grid-scroll-port";
-      slot.port = port;
-    }
-    if (canvas.parentElement !== port) {
       canvas.before(port);
       port.append(canvas);
     }
-    // The ghost is the grid's last view: it is in the port, under the
-    // canvas, cut where the grid is.
-    if (slot.ghost && slot.ghost.parentElement !== port)
-      canvas.before(slot.ghost);
-    const left = `${String(box.col * cw)}px`;
-    const top = `${String(box.row * ch)}px`;
-    port.dataset.left = left;
-    port.dataset.top = top;
-    port.style.left = left;
-    port.style.top = top;
     port.style.width = canvas.style.width;
-    port.style.height = `${String(box.height * ch)}px`;
-    port.style.zIndex = String(PART_Z.grid);
-    port.style.display = canvas.style.display;
-    // In the port: the canvas over the ghost, where they meet.
-    canvas.style.zIndex = String(PORT_Z.canvas);
-    canvas.style.left = "0px";
-    canvas.style.top = "0px";
+    port.style.height = `${String(this.view.rows * ch)}px`;
+    canvas.style.clipPath = "";
     canvas.style.transform = off === 0 ? "" : `translateY(${String(-off)}px)`;
-    const ghost = slot.ghost;
-    if (ghost && view.ghost !== undefined) {
-      ghost.style.display = "";
-      ghost.style.zIndex = String(PORT_Z.ghost);
-      ghost.style.left = "0px";
-      ghost.style.top = "0px";
-      ghost.style.width = canvas.style.width;
-      ghost.style.height = canvas.style.height;
-      ghost.style.transform = `translateY(${String(snap(view.ghost) - off)}px)`;
-    } else if (ghost) {
+    if (!ghost) return;
+    if (ghost.parentElement !== port) port.append(ghost);
+    if (view.ghost === undefined) {
       ghost.style.display = "none";
+      return;
     }
+    ghost.style.display = "";
+    ghost.style.width = canvas.style.width;
+    ghost.style.height = canvas.style.height;
+    ghost.style.transform = `translateY(${String(snap(view.ghost) - off)}px)`;
   }
 
-  /**
-   * The grids whose scrolls the owner says, and how long each one's shift
-   * glides (`shiftedGrids`).
-   */
-  setShiftedGrids(grids: ReadonlyMap<number, number>): void {
-    for (const grid of this.shiftedGrids.keys())
-      if (!grids.has(grid)) this.dropScroll(grid);
-    this.shiftedGrids.clear();
-    for (const [grid, ms] of grids) this.shiftedGrids.set(grid, ms);
-  }
-
-  /** Whether any grid's display is away from its grid (moving, or held). */
+  /** Whether the display is moving on its own (a glide). */
   get scrolling(): boolean {
-    return this.scrolls.size > 0;
+    return this.scroll !== undefined && isGliding(this.scroll.view);
   }
 
-  /** How far a grid's display is from the grid, in pixels. */
-  scrollOffset(grid: number): number {
-    return this.scrolls.get(grid)?.view.off ?? 0;
+  /** Where the display goes to rest, in pixels from the grid as it is. */
+  get scrollRest(): number {
+    return this.scroll?.view.rest ?? 0;
+  }
+
+  /** How far the display is from the grid, in pixels. */
+  get scrollOffset(): number {
+    return this.scroll?.view.off ?? 0;
   }
 
   /**
-   * One frame of every grid's scrolling: the displays moved. Answers
-   * whether any is still moving.
+   * The display to rest `rest` pixels from the grid as it is: a place in the
+   * history, kept as the view moves (`scrollGlide.ts`'s `aim`). `follow`:
+   * there at once (a trackpad); else it glides there (a notch), at once with
+   * reduced motion. Drawn by the next `scrollFrame`.
    */
-  scrollFrame(boxes: readonly GridBox[]): boolean {
-    const now = performance.now();
-    let moving = false;
-    for (const [grid, slot] of [...this.scrolls]) {
-      const box = boxes.find((b) => b.grid === grid);
-      if (!box) {
-        this.dropScroll(grid);
-        continue;
-      }
-      step(slot.view, now, this.metrics.height, this.dpr);
-      this.placeScroll(box);
-      if (this.scrolls.has(grid)) moving = true;
-    }
-    return moving;
+  aimScroll(rest: number, follow: boolean): void {
+    if (!this.scroll && rest === 0) return;
+    const { view } = (this.scroll ??= { view: newScrollView() });
+    aim(view, rest, follow, performance.now(), glideMs());
+  }
+
+  /** The display to rest on the grid's first row, wherever its view goes (a key's scroll). */
+  scrollToRow(): void {
+    if (!this.scroll) return;
+    toRow(this.scroll.view, performance.now(), glideMs());
+  }
+
+  /** One frame of the scrolling: the display moved. Answers whether it is still moving. */
+  scrollFrame(): boolean {
+    const { scroll, cells } = this;
+    if (!scroll || !cells) return false;
+    stepGlide(
+      scroll.view,
+      performance.now(),
+      this.dpr,
+      this.view.below * this.metrics.height,
+    );
+    this.placeScroll(cells, scroll);
+    return isGliding(scroll.view);
   }
 
   /**
-   * The cursor's ink (`cursorInk.ts`): `span`'s cells of a grid drawn as
+   * The cursor's ink (`cursorInk.ts`): `span`'s cells drawn as
    * their rows draw them (`paintRun`: each cell's face, the grid's
    * baseline and cell, box drawing and icons as shapes) in the cursor's
    * colours — `fg` for the text on a ground of `bg` — so each character
@@ -706,65 +669,17 @@ export class GridPainter {
    */
   paintCursorInk(
     canvas: HTMLCanvasElement,
-    state: GridState,
-    gridId: number,
     span: CellSpan,
     fg: number,
     bg: number,
   ): void {
-    const { width: cw, height: ch, baseline } = this.metrics;
-    const grid = state.grids.get(gridId);
+    const { width: cw, height: ch } = this.metrics;
+    const { grid } = this.view.state;
     const cols = Math.max(1, span.col1 - span.col0);
-    const rows = Math.max(1, span.row1 - span.row0);
-    const w = Math.ceil(cols * cw * this.dpr);
-    const h = Math.ceil(rows * ch * this.dpr);
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    canvas.style.width = `${String(cols * cw)}px`;
-    canvas.style.height = `${String(rows * ch)}px`;
-    // Its ground is painted whole: opaque, so its text is set as the
-    // grid's is (subpixel, font smoothing; see the top).
-    const ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx) return;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = cssColor(bg);
-    ctx.fillRect(0, 0, cols * cw, rows * ch);
-    if (grid === undefined) return;
+    const ctx = grounded(canvas, cols * cw, ch, this.dpr, bg);
+    if (ctx === undefined || grid === undefined) return;
     ctx.translate(-span.col0 * cw, 0);
-    this.icons.length = 0;
-    const end = Math.min(span.col1, grid.width);
-    for (let row = span.row0; row < span.row1; row += 1) {
-      if (row < 0 || row >= grid.height) continue;
-      const base = row * grid.width;
-      const y = (row - span.row0) * ch;
-      // In runs of one highlight, as the row is drawn: each cell's face.
-      let col = Math.max(0, span.col0);
-      while (col < end) {
-        const hl = grid.hls[base + col] ?? 0;
-        let stop = col + 1;
-        while (stop < end && (grid.hls[base + stop] ?? 0) === hl) stop += 1;
-        this.paintRun(
-          ctx,
-          state,
-          grid.chars,
-          grid.hls,
-          grid.width,
-          base,
-          col,
-          stop,
-          hl,
-          y,
-          baseline,
-          fg,
-        );
-        col = stop;
-      }
-      for (const icon of this.icons) {
-        ctx.fillStyle = cssColor(icon.fg);
-        this.paintIcon(ctx, icon.c, icon.x, y, icon.cells, icon.attr);
-      }
-      this.icons.length = 0;
-    }
+    this.paintText(ctx, grid, this.runsOf(grid, span), 0, fg);
   }
 
   /**
@@ -784,44 +699,37 @@ export class GridPainter {
   ): void {
     const { width: cw, height: ch, baseline } = this.metrics;
     const w = Math.max(1, layout.cells) * cw + 2;
-    canvas.width = Math.max(1, Math.ceil(w * this.dpr));
-    canvas.height = Math.max(1, Math.ceil(ch * this.dpr));
-    canvas.style.width = `${String(w)}px`;
-    canvas.style.height = `${String(ch)}px`;
-    // Its ground is painted whole: opaque, so its text is set as the
-    // grid's is (subpixel, font smoothing; see the top).
-    const ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx) return;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = cssColor(bg);
-    ctx.fillRect(0, 0, w, ch);
+    const ctx = grounded(canvas, w, ch, this.dpr, bg);
+    if (ctx === undefined) return;
     ctx.fillStyle = cssColor(fg);
-    ctx.font = fontOf(this.font);
+    const face = this.faceOf(undefined);
+    ctx.font = face.font;
     ctx.textBaseline = "alphabetic";
     ctx.letterSpacing = "0px";
     for (const c of layout.chars) {
-      this.paintCellText(ctx, c.ch, c.col * cw, baseline, c.cells);
+      this.paintCellText(ctx, face, c.ch, c.col * cw, baseline, c.cells);
     }
     ctx.strokeStyle = cssColor(fg);
-    ctx.lineWidth = 1;
-    const uy = baseline + 2.5;
-    ctx.beginPath();
-    ctx.moveTo(0, uy);
-    ctx.lineTo(layout.cells * cw, uy);
-    ctx.stroke();
+    for (const stroke of strokesFor(
+      "underline",
+      0,
+      layout.cells * cw,
+      0,
+      ch,
+      baseline,
+      this.font.size,
+      this.dpr,
+    ))
+      this.paintStroke(ctx, stroke);
     ctx.fillRect(layout.cells * cw, 0, 2, ch);
   }
 
   private paintRow(
-    entry: GridCanvas,
-    state: GridState,
-    box: GridBox,
+    ctx: CanvasRenderingContext2D,
+    grid: Grid,
     row: number,
   ): void {
-    const grid = state.grids.get(box.grid);
-    if (!grid || row >= grid.height) return;
-    const { ctx } = entry;
-    const { width: cw, height: ch, baseline } = this.metrics;
+    const { width: cw, height: ch } = this.metrics;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const y = row * ch;
     ctx.save();
@@ -829,49 +737,55 @@ export class GridPainter {
     ctx.rect(0, y, grid.width * cw, ch);
     ctx.clip();
     ctx.clearRect(0, y, grid.width * cw, ch);
-    const base = row * grid.width;
-    this.icons.length = 0;
-    const runs: { start: number; end: number; hl: number }[] = [];
-    let col = 0;
-    while (col < grid.width) {
-      const hl = grid.hls[base + col] ?? 0;
-      let end = col + 1;
-      while (end < grid.width && grid.hls[base + end] === hl) end += 1;
-      runs.push({ start: col, end, hl });
-      col = end;
-    }
+    const runs = this.runsOf(grid, { row, col0: 0, col1: grid.width });
     // Every ground first, then the shapes over them, then the text: no
     // run's ground covers the text of the run before it.
-    for (const run of runs) this.paintGround(ctx, state, run, y);
-    for (const run of runs) {
-      this.paintRun(
-        ctx,
-        state,
-        grid.chars,
-        grid.hls,
-        grid.width,
-        base,
-        run.start,
-        run.end,
-        run.hl,
-        y,
-        baseline,
-      );
+    for (const run of runs) this.paintGround(ctx, run, y);
+    this.paintText(ctx, grid, runs, y);
+    ctx.restore();
+  }
+
+  /** `span`'s cells in runs of one style. */
+  private runsOf(grid: Grid, { row, col0, col1 }: CellSpan): Run[] {
+    const base = row * grid.width;
+    const runs: Run[] = [];
+    let start = col0;
+    while (start < col1) {
+      const hl = grid.hls[base + start];
+      let end = start + 1;
+      while (end < col1 && grid.hls[base + end] === hl) end += 1;
+      runs.push({ row, start, end, hl });
+      start = end;
     }
-    // After every background of the row: an icon may reach into the blank
-    // cell after it, which a later run would otherwise paint over.
+    return runs;
+  }
+
+  /**
+   * A row's text over its grounds, its top at `y`: in each run's colours, or
+   * in `ink` (the cursor's).
+   */
+  private paintText(
+    ctx: CanvasRenderingContext2D,
+    grid: Grid,
+    runs: readonly Run[],
+    y: number,
+    ink?: number,
+  ): void {
+    this.icons.length = 0;
+    for (const run of runs) this.paintRun(ctx, grid, run, y, ink);
+    // After the whole row: an icon may reach into the blank cell after it,
+    // which a later run is.
     for (const icon of this.icons) {
       ctx.fillStyle = cssColor(icon.fg);
       this.paintIcon(ctx, icon.c, icon.x, y, icon.cells, icon.attr);
     }
     this.icons.length = 0;
-    ctx.restore();
   }
 
   /** Rectangles and paths from `glyphShapes`, in the foreground. */
   private paintShapes(
     ctx: CanvasRenderingContext2D,
-    shapes: readonly Shape[],
+    shapes: readonly GlyphShape[],
     fg: number,
   ): void {
     ctx.save();
@@ -919,14 +833,13 @@ export class GridPainter {
   ): void {
     const { width: cw, height: ch, textHeight, textTop } = this.metrics;
     const capHeight = this.capHeightOf(ctx);
-    const font = fontOf(this.font, attr);
+    const { font, icons } = this.faceOf(attr);
     ctx.font = font;
     ctx.letterSpacing = "0px";
-    const key = `${font}\u0000${c}`;
-    let box = this.inks.get(key);
+    let box = icons.get(c);
     if (!box) {
       box = iconBox(ctx.measureText(c), this.font.size);
-      this.inks.set(key, box);
+      icons.set(c, box);
     }
     const at = placeIcon(c.codePointAt(0) ?? 0, box, {
       x,
@@ -937,7 +850,6 @@ export class GridPainter {
       faceTop: textTop,
       faceHeight: textHeight,
       capHeight,
-      align: "first",
     });
     ctx.save();
     ctx.translate(at.x, at.y);
@@ -951,6 +863,7 @@ export class GridPainter {
    * `thicken` stroked over in the same colour (`thickenWidth`; `scale` is
    * the transform's, which the stroke's width would otherwise take too).
    * The stroke's join is round: a miter would spike at a glyph's corners.
+   * `most`: condensed to that width.
    */
   private ink(
     ctx: CanvasRenderingContext2D,
@@ -958,40 +871,35 @@ export class GridPainter {
     x: number,
     y: number,
     scale = 1,
+    most?: number,
   ): void {
-    ctx.fillText(text, x, y);
+    ctx.fillText(text, x, y, most);
     const width = thickenWidth(this.font.thicken, this.dpr);
     if (width === 0) return;
     ctx.strokeStyle = ctx.fillStyle;
     ctx.lineWidth = width / scale;
     ctx.lineJoin = "round";
-    ctx.strokeText(text, x, y);
+    ctx.strokeText(text, x, y, most);
     ctx.lineJoin = "miter";
   }
 
-  /** The grid font's capital height, measured once per font. */
+  /** `capHeight`, measured the first time an icon asks. */
   private capHeightOf(ctx: CanvasRenderingContext2D): number {
-    if (this.capHeight === 0) {
-      ctx.font = fontOf(this.font, undefined);
+    if (this.capHeight === undefined) {
+      ctx.font = this.faceOf(undefined).font;
       this.capHeight = ctx.measureText("H").actualBoundingBoxAscent;
     }
     return this.capHeight;
   }
 
-  /** Fonts arrived (the icon font, the terminal font): icon fits are measured again. */
-  fontsLoaded(): void {
-    this.inks.clear();
-    this.capHeight = 0;
-  }
-
   /** A run's background. */
   private paintGround(
     ctx: CanvasRenderingContext2D,
-    state: GridState,
-    run: { readonly start: number; readonly end: number; readonly hl: number },
+    run: Run,
     y: number,
   ): void {
     const { width: cw, height: ch } = this.metrics;
+    const { state } = this.view;
     const { bg } = resolveColors(state.hl.get(run.hl), state.defaults);
     ctx.fillStyle = cssColor(bg);
     ctx.fillRect(run.start * cw, y, (run.end - run.start) * cw, ch);
@@ -1019,38 +927,69 @@ export class GridPainter {
     ctx.lineCap = "butt";
   }
 
-  /** Place wide text by its advance, preserving the font's side bearings. */
+  /** The face a style's text is in. */
+  private faceOf(attr: HlAttr | undefined): Face {
+    const key = (attr?.italic === true ? 1 : 0) + (attr?.bold === true ? 2 : 0);
+    let face = this.faces.get(key);
+    if (!face) {
+      const font = fontOf(this.font, attr);
+      face = { font, advances: new Map(), icons: new Map() };
+      this.faces.set(key, face);
+    }
+    return face;
+  }
+
+  /**
+   * How wide `text` is in `face`, the context's font, by whichever font has
+   * the character.
+   */
+  private advanceOf(
+    ctx: CanvasRenderingContext2D,
+    face: Face,
+    text: string,
+  ): number {
+    let advance = face.advances.get(text);
+    if (advance === undefined) {
+      const spacing = ctx.letterSpacing;
+      ctx.letterSpacing = "0px";
+      advance = ctx.measureText(text).width;
+      ctx.letterSpacing = spacing;
+      face.advances.set(text, advance);
+    }
+    return advance;
+  }
+
+  /**
+   * A character in its own cells: a wide one centred on its two by its
+   * advance, preserving the font's side bearings, and one wider than it may
+   * be (`most`) condensed to that.
+   */
   private paintCellText(
     ctx: CanvasRenderingContext2D,
+    face: Face,
     text: string,
     x: number,
     baseline: number,
     cells: number,
+    most = cells * this.metrics.width,
   ): void {
-    if (cells === 2) {
-      const spare = cells * this.metrics.width - ctx.measureText(text).width;
-      x += Math.max(0, spare / 2);
-    }
-    this.ink(ctx, text, x, baseline);
+    const advance = this.advanceOf(ctx, face, text);
+    if (cells === 2) x += Math.max(0, most - advance) / 2;
+    this.ink(ctx, text, x, baseline, 1, advance > most ? most : undefined);
   }
 
   /** A run's text, glyphs and lines, over the grounds. */
   private paintRun(
     ctx: CanvasRenderingContext2D,
-    state: GridState,
-    chars: readonly string[],
-    hls: ArrayLike<number>,
-    rowWidth: number,
-    base: number,
-    start: number,
-    end: number,
-    hl: number,
+    grid: Grid,
+    { row, start, end, hl }: Run,
     y: number,
-    baseline: number,
-    /** The text's colour instead of the highlight's (the cursor's). */
-    ink?: number,
+    ink: number | undefined,
   ): void {
-    const { width: cw, height: ch } = this.metrics;
+    const { width: cw, height: ch, baseline, advance } = this.metrics;
+    const { chars, hls, width: rowWidth } = grid;
+    const { state } = this.view;
+    const base = row * rowWidth;
     const attr = state.hl.get(hl);
     const colors = resolveColors(attr, state.defaults);
     const { bg, sp } = colors;
@@ -1058,12 +997,26 @@ export class GridPainter {
     const x0 = start * cw;
     const x1 = end * cw;
     ctx.fillStyle = cssColor(fg);
-    ctx.font = fontOf(this.font, attr);
+    const face = this.faceOf(attr);
+    ctx.font = face.font;
     ctx.textBaseline = "alphabetic";
     // A run is one string; the gap between the font's advance and the
     // cell's (whole device pixels) is spread between its letters, so every
     // glyph still starts on its cell.
     ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
+    // A symbol followed by a blank cell of the same background gets both
+    // cells, as Ghostty, kitty and WezTerm give it: prompts and TUIs put a
+    // space after their icons, and one squeezed into one cell is half the
+    // size its font draws it.
+    const roomAt = (col: number, cells: number): number => {
+      const next = base + col + 1;
+      const roomy =
+        cells === 1 &&
+        col + 1 < rowWidth &&
+        chars[next] === " " &&
+        resolveColors(state.hl.get(hls[next]), state.defaults).bg === bg;
+      return roomy ? 2 : cells;
+    };
     let text = "";
     let textStart = start;
     const flush = () => {
@@ -1073,14 +1026,15 @@ export class GridPainter {
     };
     for (let col = start; col < end; col += 1) {
       const c = chars[base + col] ?? " ";
-      if (c === "") continue;
-      const wide = col + 1 < rowWidth && chars[base + col + 1] === "";
+      if (isTail(grid, col, row)) continue;
+      const wide = isWide(grid, col, row);
       const kind = glyphKind(c);
       const simple =
         kind === undefined &&
         c.length === 1 &&
         c.charCodeAt(0) < 0x2e80 &&
-        !wide;
+        !wide &&
+        Math.abs(this.advanceOf(ctx, face, c) - advance) < SAME_ADVANCE;
       if (simple) {
         if (text.length === 0) textStart = col;
         text += c;
@@ -1088,38 +1042,35 @@ export class GridPainter {
         flush();
         const cells = wide ? 2 : 1;
         const shapes =
-          kind === "box" || kind === "block" || kind === "powerline"
-            ? glyphShapes(
+          kind === undefined
+            ? undefined
+            : glyphShapes(
                 c,
                 { x: col * cw, y, w: cells * cw, h: ch },
                 this.dpr,
                 this.font.size,
-              )
-            : undefined;
+              );
         if (shapes !== undefined) {
           this.paintShapes(ctx, shapes, fg);
         } else if (kind === "icon") {
-          // An icon followed by a blank cell of the same background gets
-          // both cells, as Ghostty, kitty and WezTerm give it: prompts and
-          // TUIs put a space after their icons, and a Mono icon squeezed
-          // into one cell is half the size the Nerd Font draws it.
-          const next = base + col + 1;
-          const roomy =
-            !wide &&
-            col + 1 < rowWidth &&
-            chars[next] === " " &&
-            resolveColors(state.hl.get(hls[next] ?? 0), state.defaults).bg ===
-              bg;
           this.icons.push({
             c,
             x: col * cw,
-            cells: roomy ? 2 : cells,
+            cells: roomAt(col, cells),
             attr,
             fg,
           });
         } else if (c.trim().length > 0) {
           ctx.letterSpacing = "0px";
-          this.paintCellText(ctx, c, col * cw, y + baseline, cells);
+          this.paintCellText(
+            ctx,
+            face,
+            c,
+            col * cw,
+            y + baseline,
+            cells,
+            wide ? undefined : symbolRoom(roomAt(col, cells), cw),
+          );
           ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
         }
         textStart = col + 1;
@@ -1127,22 +1078,8 @@ export class GridPainter {
     }
     flush();
     ctx.letterSpacing = "0px";
-    if (
-      attr?.underline ||
-      attr?.undercurl ||
-      attr?.underdouble ||
-      attr?.underdotted ||
-      attr?.underdashed ||
-      attr?.strikethrough
-    ) {
-      const kinds: StrokeKind[] = [];
-      if (attr.undercurl) kinds.push("undercurl");
-      else if (attr.underdouble) kinds.push("underdouble");
-      else if (attr.underdotted) kinds.push("underdotted");
-      else if (attr.underdashed) kinds.push("underdashed");
-      else if (attr.underline) kinds.push("underline");
-      if (attr.strikethrough) kinds.push("strikethrough");
-      for (const kind of kinds) {
+    if (attr !== undefined) {
+      for (const kind of strokeKinds(attr)) {
         ctx.strokeStyle = cssColor(kind === "strikethrough" ? fg : sp);
         for (const stroke of strokesFor(
           kind,

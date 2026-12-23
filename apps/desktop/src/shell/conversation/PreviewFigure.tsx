@@ -53,8 +53,8 @@ export function usePreviewMenu(
 }
 
 /**
- * What a header names first: the language, or — for an embedded file — the
- * file, as a button that opens it in the editor.
+ * What a header names first: the language, or — for an embedded file — what
+ * the answer calls it, as a button that opens the file in the editor.
  */
 export function HeaderName({ language }: { readonly language: ReactNode }) {
   const embed = useEmbedSource();
@@ -65,10 +65,10 @@ export function HeaderName({ language }: { readonly language: ReactNode }) {
     <button
       type="button"
       className="conversation-code-language conversation-embed-name"
-      title={`${embed.shown} をエディタで開く`}
+      title={`${embed.path} をエディタで開く`}
       onClick={embed.open}
     >
-      {embed.shown}
+      {embed.name}
     </button>
   );
 }

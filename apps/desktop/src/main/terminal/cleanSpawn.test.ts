@@ -1,3 +1,4 @@
+import { lacksCompiler, lacksLinux, needs } from "../../model/needs.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,14 +9,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
 	cleanSpawnArgs,
 	ownedSpawnArgs,
-	resolveProgram,
+	executedFile,
 	setExecCleanHelper,
 } from "./cleanSpawn.js";
 import { runChildHere } from "./childRun.js";
 
 const SOURCE = fileURLToPath(new URL("../native/execClean.c", import.meta.url));
-const linux = process.platform === "linux";
-const compiler = linux && spawnSync("cc", ["--version"]).status === 0;
 
 describe("cleanSpawnArgs", () => {
 	it("leaves a child alone off Linux", () => {
@@ -55,9 +54,7 @@ describe("cleanSpawnArgs", () => {
 				"linux",
 			),
 		).toEqual({ file: "no-such-program-anywhere", args: [] });
-		expect(
-			resolveProgram("/bin/no-such-program", undefined, {}),
-		).toBeUndefined();
+		expect(executedFile("/bin/no-such-program", undefined, {})).toBeUndefined();
 	});
 
 	it("does nothing without a helper", () => {
@@ -128,8 +125,9 @@ describe("ownedSpawnArgs", () => {
  * program started is in the same position as a child of main or of a utility
  * process.
  */
-describe.runIf(compiler)(
+describe(
 	"a child started through devhub-exec-clean (Linux)",
+	needs(lacksLinux(), lacksCompiler()),
 	() => {
 		let directory: string;
 		let helper: string;

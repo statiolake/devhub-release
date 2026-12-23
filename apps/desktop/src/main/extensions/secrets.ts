@@ -1,6 +1,6 @@
 /**
  * An extension's secrets (`secrets.get`, `secrets.set`;
- * `docs/editor-extensions.md`, "Secrets"): the value of the secret
+ * `docs/extensions.md`, "Secrets"): the value of the secret
  * reference the person mapped a declared slot to (`[extensions."o/r"]
  * secrets = { slot = "devhub://<namespace>/<name>" }`). The broker has
  * checked that the slot is declared for the calling part, that it is
@@ -12,7 +12,8 @@
 
 import { secretRef, type SecretRef } from "../../model/secretRef.js";
 import type { SecretResolver } from "../secrets/resolver.js";
-import type { SecretStore } from "../secrets/secretStore.js";
+import type { LoginBook } from "../secrets/logins.js";
+import { storeSecret, type SecretStore } from "../secrets/secretStore.js";
 
 export class ExtensionSecrets {
 	readonly #resolver: Pick<SecretResolver, "resolve" | "readable">;
@@ -21,6 +22,7 @@ export class ExtensionSecrets {
 	constructor(
 		resolver: Pick<SecretResolver, "resolve" | "readable">,
 		store: Pick<SecretStore, "set">,
+		private readonly logins: Pick<LoginBook, "look">,
 		/** A value was stored: whatever kept or probed it looks again. */
 		private readonly changed: (ref: string) => void = () => undefined,
 	) {
@@ -47,7 +49,7 @@ export class ExtensionSecrets {
 			throw new Error(
 				`the slot is mapped to ${ref.uri}, which DevHub does not write: map it to a reference of DevHub's own store (devhub://<namespace>/<name>) for the extension to set it`,
 			);
-		await this.#store.set(ref, value);
+		await storeSecret(this.#store, this.logins, ref, value);
 		this.changed(ref.uri);
 	}
 

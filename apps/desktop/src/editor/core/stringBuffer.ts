@@ -1,7 +1,7 @@
 /**
  * `StringBuffer`: the vitest double for `TextBuffer`, Monaco's `ITextModel`
  * semantics over an array of lines (`buffer.ts` states them;
- * `bufferContract.suite.ts` checks them against this and, in F7, against
+ * `bufferContract.suite.ts` checks them against this and against
  * `MonacoBuffer`).
  *
  * Where Monaco's behaviour is a detail an engine could come to depend on, it
@@ -11,6 +11,7 @@
  * more becoming one, the line-end rule, and how undo groups open and close.
  */
 
+import { Listeners } from "../../model/listeners";
 import type {
   ContentChange,
   ContentRangeChange,
@@ -21,7 +22,7 @@ import type {
 import { checkPlaces, checkRange } from "./buffer";
 import { rangesAfter } from "./cursors";
 import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
-import { comparePos, rangeEnd, rangeStart } from "./types";
+import { comparePos, rangeEnd, rangeStart, range } from "./types";
 
 const LINE_BREAK = /\r\n|\r|\n/gu;
 
@@ -99,7 +100,7 @@ export class StringBuffer implements TextBuffer {
   private future: Group[] = [];
   /** Whether the last group of `past` still takes batches. */
   private open = false;
-  private readonly listeners = new Set<(change: ContentChange) => void>();
+  private readonly listeners = new Listeners<(change: ContentChange) => void>();
 
   constructor(text: string, init: StringBufferOptions = {}) {
     this.id = init.id ?? 1;
@@ -245,8 +246,7 @@ export class StringBuffer implements TextBuffer {
   }
 
   onDidChangeContent(listener: (change: ContentChange) => void): Disposable {
-    this.listeners.add(listener);
-    return { dispose: () => this.listeners.delete(listener) };
+    return { dispose: this.listeners.add(listener) };
   }
 
   // ---- the batch ------------------------------------------------------------
@@ -424,12 +424,7 @@ export class StringBuffer implements TextBuffer {
     const start = this.posAt(prefix);
     const end = this.posAt(old.length - suffix);
     return {
-      range: {
-        startLineNumber: start.lineNumber,
-        startColumn: start.column,
-        endLineNumber: end.lineNumber,
-        endColumn: end.column,
-      },
+      range: range(start, end),
       rangeOffset: prefix,
       rangeLength: old.length - suffix - prefix,
       text: next.slice(prefix, next.length - suffix),
@@ -458,7 +453,7 @@ export class StringBuffer implements TextBuffer {
 
   private emit(event: ContentChange | undefined): void {
     if (!event) return;
-    for (const listener of [...this.listeners]) listener(event);
+    this.listeners.tell(event);
   }
 
   // ---- offsets --------------------------------------------------------------

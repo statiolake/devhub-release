@@ -6,8 +6,9 @@
  * own page. The preload *is* the enforcement: a member a page does not own
  * is not refused at runtime, it is absent, which TypeScript can say and a
  * running page cannot work around. That only holds while the correspondence
- * holds — so this asserts the lists that have to agree, and the containment
- * rule that makes a bridge a page's own.
+ * holds — so this asserts the lists that have to agree, what each page's
+ * preload gives it (the preload run, and its bridge read: `exposed.testKit.ts`),
+ * and the containment rule that makes a bridge a page's own.
  *
  * The failure it exists to catch is quiet in both directions. A page added to
  * `vite.config.ts` and forgotten in `build-preloads.mjs` loads with no
@@ -17,7 +18,15 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exposed, fakeElectron, names, partOf } from "./exposed.testKit.js";
+
+vi.mock("electron", () => fakeElectron());
+
+afterEach(() => {
+	exposed.clear();
+	vi.resetModules();
+});
 
 const read = (relative: string): string =>
 	readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
@@ -43,7 +52,7 @@ const entryOf = (page: string) => ENTRY[page as (typeof PAGES)[number]] ?? page;
 
 /** Each page's entry module, under `src/`. */
 const ENTRIES = {
-	shell: "shell/main.tsx",
+	shell: "shell/start.ts",
 	settings: "settings/main.tsx",
 	taskManager: "taskManager/main.tsx",
 	tokenManager: "tokenManager/main.tsx",
@@ -58,6 +67,111 @@ const BRIDGES = {
 	tokenManager: "tokenManager/client.ts",
 	pageOverlay: "pageOverlay/client.ts",
 } as const;
+
+/** What every page has: a way to say it failed, and the theme. */
+const EVERY_PAGE = ["onTheme", "raiseFailure"];
+
+/** What the page of a window has besides: whether the window is the key one. */
+const EVERY_WINDOW = ["onTheme", "onWindowKey", "raiseFailure"];
+
+/**
+ * What the pages beside the window's document have, whole, by the global
+ * each is given. A name added to one of their preloads is added here, or it
+ * was not meant for that page.
+ */
+const SLICES = {
+	settings: {
+		devhub: [...EVERY_WINDOW, "runCommandLine", "writeClipboard"],
+		devhubSettings: [
+			"acceptPending",
+			"change",
+			"close",
+			"copyDiagnostics",
+			"extensions.look",
+			"extensions.onExtensions",
+			"extensions.press",
+			"extensions.putAway",
+			"onShowSection",
+			"onSnapshot",
+			"openLogFolder",
+			"recheck",
+			"recordKeys",
+			"reload",
+			"secrets.dismiss",
+			"secrets.onSecrets",
+			"secrets.openMakeAt",
+			"secrets.readAgain",
+			"secrets.readApiKeyAgain",
+			"secrets.register",
+			"secrets.remove",
+			"secrets.save",
+			"socketApply",
+			"socketPreflight",
+			"stays",
+			"themes",
+			"trust.askGitFolder",
+			"trust.browse",
+			"trust.machines",
+			"trust.onGitFolders",
+			"trust.onGrants",
+			"trust.onUntrusted",
+			"trust.revoke",
+			"trust.trustParent",
+			"trust.trustWaiting",
+			"voice.cancelDownload",
+			"voice.deleteModel",
+			"voice.disable",
+			"voice.enable",
+			"voice.onSetup",
+			"voice.retry",
+			"web.onStatus",
+			"web.showCode",
+			"web.signOutAll",
+		],
+	},
+	taskManager: {
+		devhub: [...EVERY_WINDOW, "writeClipboard"],
+		devhubTaskManager: [
+			"close",
+			"copy",
+			"kill",
+			"reveal",
+			"snapshot",
+			"stopAgent",
+		],
+	},
+	tokenManager: {
+		devhub: [...EVERY_WINDOW, "writeClipboard"],
+		devhubTokenManager: ["close", "copyTokens", "tokens"],
+	},
+	pageOverlay: {
+		devhub: EVERY_PAGE,
+		devhubPageOverlay: ["act", "onOverlay"],
+	},
+} as const satisfies Record<
+	Exclude<(typeof PAGES)[number], "shell">,
+	Record<string, readonly string[]>
+>;
+
+/** Each page's preload, by a path the related tests are found by. */
+const PRELOADS = {
+	shell: () => import("./shell.js"),
+	settings: () => import("./settings.js"),
+	taskManager: () => import("./taskManager.js"),
+	tokenManager: () => import("./tokenManager.js"),
+	pageOverlay: () => import("./pageOverlay.js"),
+} as const satisfies Record<(typeof PAGES)[number], () => Promise<unknown>>;
+
+/** What a page's preload gives it: the names of each global. */
+async function given(
+	page: (typeof PAGES)[number],
+): Promise<Record<string, readonly string[]>> {
+	exposed.clear();
+	await PRELOADS[page]();
+	return Object.fromEntries(
+		[...exposed].map(([key, api]) => [key, names(api)]),
+	);
+}
 
 describe("the pages, and what each of them may say", () => {
 	it("has one preload bundle per page", () => {
@@ -103,90 +217,57 @@ describe("the pages, and what each of them may say", () => {
 		}
 	});
 
-	it("builds a bridge in each preload and exposes it", () => {
-		for (const page of PAGES) {
-			const preload = read(`./${page}.ts`);
-			expect(preload).toContain("contextBridge.exposeInMainWorld");
-		}
-	});
+	for (const page of Object.keys(SLICES) as (keyof typeof SLICES)[])
+		it(`gives the ${page} page its own calls and no other`, async () => {
+			expect(await given(page)).toEqual(SLICES[page]);
+		});
 
 	/**
-	 * A member main answers for the window's document only must be spelled
-	 * in its preload and in no other, or the absence is a comment rather than
-	 * a fact.
+	 * A member main answers for the window's document only is in its preload
+	 * and in no other page's, which the slices above say; these are the ones
+	 * that made it worth asserting.
 	 *
-	 * `cancelPickerLookup` is the case that made this worth asserting. Main
-	 * keeps one repository lookup per window and cancels "the one that is
-	 * running", so another window's page able to call it could stop a lookup
-	 * it never started — a bug with no error in it, because cancelling is a
-	 * thing that succeeds quietly.
+	 * - `cancelPickerLookup`: main keeps one repository lookup per window and
+	 *   cancels "the one that is running", so another page able to call it
+	 *   could stop a lookup it never started, a bug with no error in it.
+	 * - `openLink`: a Sidebar row's tooltip is where its repository, Issue and
+	 *   pull request are followed, so a document whose preload never exposed
+	 *   it would have links that silently do nothing.
+	 * - `conversation`: main sends every event of every attached conversation
+	 *   to its attacher, so another page that could attach would be a second
+	 *   reader of every word, and one that could `send` a second place a
+	 *   person's words come from.
 	 */
-	it("spells the picker's cancel in the window's preload and nowhere else", () => {
-		const pickerOnly = "cancelPickerLookup";
-		expect(read("../ipc/contract.ts")).toContain(pickerOnly);
-		for (const page of PAGES) {
-			const spelled = read(`./${page}.ts`).includes(pickerOnly);
-			expect(
-				spelled,
-				spelled
-					? `the ${page} page can cancel a lookup it never started`
-					: "the window's preload does not expose cancelPickerLookup",
-			).toBe(page === "shell");
-		}
-		// `bridge.ts` is shared by every preload, so a member that reached it
-		// would reach every page — the same failure by a different route.
-		expect(read("./bridge.ts")).not.toContain(pickerOnly);
-	});
-
-	/**
-	 * The other direction of the same rule: a member the window's bridge
-	 * declares must be in its preload, or the document spells a name its
-	 * `window.devhub` does not have.
-	 *
-	 * `openLink` is the case worth pinning. A Sidebar row's tooltip is where
-	 * its repository, Issue and pull request are followed — the marks on the
-	 * row have no hover — so a document that could spell the call but whose
-	 * preload never exposed it would have links that silently do nothing.
-	 */
-	it("exposes a link to the browser on the window's bridge, which the tooltip draws", () => {
-		const contract = read("../ipc/contract.ts");
-		const shellBridge = /export interface ShellBridge[\s\S]*?\n}/.exec(
-			contract,
-		)?.[0];
-		expect(shellBridge).toBeDefined();
-		expect(read("../shell/tooltip/TooltipApp.tsx")).toContain(
-			"shellBridge()\n      .openLink(",
+	it("gives the window's document what is the window's", async () => {
+		const { devhub, ...others } = await given("shell");
+		expect(others).toEqual({});
+		expect(devhub).toEqual(
+			expect.arrayContaining([
+				...EVERY_PAGE,
+				"cancelPickerLookup",
+				"openLink",
+				"conversation.attach",
+				"conversation.send",
+			]),
 		);
-		expect(read("./shell.ts")).toMatch(/^\topenLink,$/mu);
 	});
 
 	/**
-	 * A conversation is attached by the document that draws it. Main sends
-	 * every event of every attached conversation to its attacher, so another
-	 * window's page that could attach would be a second reader of every word,
-	 * and one that could `send` would be a second place a person's words come
-	 * from.
+	 * No page closes a terminal: that is main's (`Cmd+Q X`, the CLI, exit).
+	 * The document's Editor and page hosts are read too, each a bridge of
+	 * its own.
 	 */
-	it("gives the conversations to the window's document and to no other page", () => {
-		const member = "conversationApi";
-		for (const page of PAGES) {
-			const spelled = read(`./${page}.ts`).includes(member);
-			expect(
-				spelled,
-				spelled
-					? `the ${page} page can reach the GUI Agents' conversations`
-					: "the window's preload does not expose the conversations",
-			).toBe(page === "shell");
+	it("gives no page a way to close a terminal pane", async () => {
+		const { devhub } = await given("shell");
+		const window_ = exposed.get("devhub");
+		for (const spelled of [
+			devhub,
+			names(partOf(window_, "editor")),
+			names(partOf(window_, "pageHost")),
+		]) {
+			expect(spelled?.length).toBeGreaterThan(5);
+			expect(spelled).not.toContain("closePaneTerminal");
 		}
-		expect(read("./bridge.ts")).not.toContain(member);
-	});
-
-	/** No page closes a terminal: that is main's (`Cmd+Q X`, the CLI, exit). */
-	it("gives no page a way to close a terminal pane", () => {
-		for (const page of PAGES) {
-			expect(read(`./${page}.ts`), page).not.toContain("closePaneTerminal");
-		}
-		expect(read("./bridge.ts")).not.toContain("closePaneTerminal");
 	});
 
 	it("reaches each page's bridge from that page's entry and from no other", () => {

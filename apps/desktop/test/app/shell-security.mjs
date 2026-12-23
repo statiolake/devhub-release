@@ -17,13 +17,13 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startApp } from "../harness/app.mjs";
+import { isShellDocument, startApp, freePort } from "../harness/app.mjs";
 import { makeProfile } from "../harness/profile.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "dh-sec-"));
 const paths = makeProfile(root);
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await freePort();
 
 // The web page a frame must not load: it says when it is asked.
 let asked = 0;
@@ -105,9 +105,7 @@ async function check(name, run) {
 
 try {
   const page = await until("the window's document", async () =>
-    (await targets()).find(
-      (t) => t.type === "page" && t.url.includes("index.html"),
-    ),
+    (await targets()).find(isShellDocument),
   );
   const doc = await cdp(page.webSocketDebuggerUrl);
   await until("the document drawn", () =>

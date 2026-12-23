@@ -4,8 +4,8 @@
 .vscode/
 
 # Build output
-node_modules/
-**/node_modules/
+# No slash after it: a link to another checkout's is ignored too.
+node_modules
 apps/desktop/out/
 apps/desktop/dist/
 
@@ -16,11 +16,10 @@ apps/desktop/dist/
 /vscode-toolchain/
 /vscode-reh-*/
 
-# Where scripts/build_tmux.py downloads, unpacks and builds tmux and its two
-# dependencies. Kept between runs so a second one reuses the verified
-# downloads; hundreds of megabytes of upstream sources and object files.
+# Build trees of the bundled tools: hundreds of megabytes of upstream sources
+# and object files. scripts/build_tools.py builds beside the tools cache, so
+# one in a checkout is a leftover that can be deleted.
 tmux-build/
-# ...and where scripts/build_bash.py does the same for bash.
 bash-build/
 tools-build/
 openssh-build/

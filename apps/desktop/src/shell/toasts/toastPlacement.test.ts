@@ -3,7 +3,7 @@
  *
  * jsdom computes no layout, so what is pinned here is the decision rather than
  * the result: the stack is **out of the flow and sized by its content**, at
- * the top right of the window's body, the gutter in, over every region (`--z-toast`); and it is anchored
+ * the top right of the window's body, the gutter in, over every region (`--z-toast`) and under a dialog; and it is anchored
  * to nothing else — no rule here mentions the Sidebar.
  */
 
@@ -45,7 +45,7 @@ describe("the notice stack's placement", () => {
 
   it("is the float's width, and never wider than the window", () => {
     const stack = rule(toast, ".toast-stack");
-    expect(stack).toContain("width: 360px");
+    expect(stack).toContain("width: var(--notice-width)");
     expect(stack).toContain("max-width: calc(100vw - 2 * var(--gutter))");
   });
 

@@ -24,6 +24,7 @@
  * says how it ended.
  */
 
+import { lacksCompiler, needs } from "../../src/model/needs.testKit";
 import {
   execFileSync,
   spawn,
@@ -49,7 +50,7 @@ import {
   it,
   onTestFailed,
 } from "vitest";
-import { TMUX, killTmuxServer } from "../tmuxSockets";
+import { lacksTmux, TMUX, killTmuxServer } from "../tmuxSockets";
 import {
   identify,
   isRunning,
@@ -64,8 +65,6 @@ import {
 const SOURCE = fileURLToPath(
   new URL("../../src/main/native/execClean.c", import.meta.url),
 );
-const supported = process.platform === "linux" || process.platform === "darwin";
-const compiler = supported && spawnSync("cc", ["--version"]).status === 0;
 
 /** How long a client may outlive its owner. */
 const BOUND_MS = 3_000;
@@ -129,8 +128,9 @@ async function until(
   }
 }
 
-describe.skipIf(TMUX === undefined || !compiler)(
+describe(
   "a tmux control client and the process that started it",
+  needs(lacksTmux, lacksCompiler()),
   () => {
     let directory: string;
     const socket = `owner-${String(process.pid)}`;

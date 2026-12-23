@@ -1,5 +1,5 @@
 /**
- * What the Editor knows of a buffer's language (`docs/editor-extensions.md`
+ * What the Editor knows of a buffer's language (`docs/language-servers.md`
  * "Into the core"): its facts (`CommandContext.language`), what its
  * language servers offer (`CommandContext.features`, the `LanguageFeatures`
  * port), and the two insert-mode ports whose state some keys check first
@@ -9,15 +9,25 @@
  * gives the real ports to `createEngine` (the language facts from
  * `monaco/languageConfig.ts`; the features over the toolchain host;
  * the menu; the ghost text), and a test gives fakes
- * (`testing/languageFeatures.ts`).
+ * (`languageFeatures.testKit.ts`).
  *
- * Positions and ranges are the core's own (`types.ts`): LSP's UTF-16
- * characters are Monaco's columns minus one, and lines are one-based.
+ * What is asked and answered is `model/languageRequests.ts`'s, which the hosts
+ * and the wire to them name too; here is the port the core asks by.
  */
 
-import type { CommandContext, TextLines } from "./context";
-import type { Pending } from "./pending";
-import type { Pos, Range, TextEdit } from "./types";
+import type {
+  FeatureAnswer,
+  Diagnostic,
+  DocumentSymbol,
+  Feature,
+  RequestAt,
+  RequestFeature,
+  TriggeredFeature,
+  WorkspaceEdit,
+} from "../../model/languageRequests";
+import type { TextLines } from "./context";
+import type { PendingAnswer } from "./pending";
+import type { Pos, Range } from "./types";
 
 // ---- language facts ----------------------------------------------------------------
 
@@ -40,71 +50,7 @@ export interface Languages {
   facts(id: string): Language;
 }
 
-// ---- files -------------------------------------------------------------------------
-
-/**
- * A file an answer names: a path on the Workspace's machine, or a container
- * file (a path in the toolchain outside every mount,
- * `docs/container-workspaces.md` "Path mapping"). The same shape as the container's
- * wire type.
- */
-export interface FileRef {
-  readonly on: "machine" | "toolchain";
-  readonly path: string;
-}
-
-/** A place in a file. */
-export interface Location {
-  readonly file: FileRef;
-  readonly range: Range;
-}
-
-/**
- * A language server's edit (LSP's `WorkspaceEdit`), its steps in order: text
- * edits to a file (each edit's range in the file before any of that step's
- * edits) and file operations. The page's edit applier carries it out
- * (`page/workspaceEdit.ts`; a command through `ChangeContext.edits`).
- */
-export type WorkspaceEdit = readonly WorkspaceEditStep[];
-
-export type WorkspaceEditStep = FileTextEdit | FileOperation;
-
-/** Text edits to one file. */
-export interface FileTextEdit {
-  readonly file: FileRef;
-  /** The version (the page's, `PageHosts.version`) the edits were made for; another refuses the whole edit. */
-  readonly version?: number;
-  readonly edits: readonly TextEdit[];
-}
-
-/** LSP's `CreateFile`, `RenameFile` and `DeleteFile`, with their options. */
-export type FileOperation =
-  | {
-      readonly kind: "create";
-      readonly file: FileRef;
-      readonly overwrite?: boolean;
-      readonly ignoreIfExists?: boolean;
-    }
-  | {
-      readonly kind: "rename";
-      readonly from: FileRef;
-      readonly to: FileRef;
-      readonly overwrite?: boolean;
-      readonly ignoreIfExists?: boolean;
-    }
-  | {
-      readonly kind: "delete";
-      readonly file: FileRef;
-      readonly recursive?: boolean;
-      readonly ignoreIfNotExists?: boolean;
-    };
-
-/** Whether `step` is a file operation rather than text edits. */
-export function isFileOperation(
-  step: WorkspaceEditStep,
-): step is FileOperation {
-  return "kind" in step;
-}
+// ---- the edit applier -------------------------------------------------------------
 
 /**
  * The page's edit applier, for a command that has a `WorkspaceEdit` (a
@@ -141,292 +87,44 @@ export const noWorkspaceEdits: WorkspaceEdits = {
   apply: () => "E: ここには言語サーバーの編集を適用する仕組みがありません",
 };
 
-// ---- answers -------------------------------------------------------------------------
-
-export interface Diagnostic {
-  readonly range: Range;
-  readonly severity: "error" | "warning" | "info" | "hint";
-  readonly message: string;
-  /** Who said it (`rustc`, `clippy`). */
-  readonly source?: string;
-  readonly code?: string;
-  /**
-   * LSP's `DiagnosticTag`s: `unnecessary` code is faded, `deprecated` code
-   * struck through (VS Code's rendering), whatever the severity.
-   */
-  readonly tags?: readonly DiagnosticTag[];
-}
-
-export type DiagnosticTag = "unnecessary" | "deprecated";
-
-/** Each severity's rank, the worst first. */
-export const SEVERITY_RANK: Readonly<Record<Diagnostic["severity"], number>> = {
-  error: 0,
-  warning: 1,
-  info: 2,
-  hint: 3,
-};
-
-/** Each severity in words (the float, the result list). */
-export const SEVERITY_WORDS: Readonly<Record<Diagnostic["severity"], string>> =
-  {
-    error: "エラー",
-    warning: "警告",
-    info: "情報",
-    hint: "ヒント",
-  };
-
-/** Who said a diagnostic: its source and code (`rustc(E0308)`), or `""`. */
-export function diagnosticWho(d: Diagnostic): string {
-  return [d.source, d.code === undefined ? undefined : `(${d.code})`]
-    .filter((one) => one !== undefined)
-    .join("");
-}
-
-/** By where they start, then the worst first (every source's order: `]d`, the markers). */
-export function sortDiagnostics(list: readonly Diagnostic[]): Diagnostic[] {
-  const worst = SEVERITY_RANK;
-  return [...list].sort(
-    (a, b) =>
-      a.range.startLineNumber - b.range.startLineNumber ||
-      a.range.startColumn - b.range.startColumn ||
-      worst[a.severity] - worst[b.severity],
-  );
-}
-
-export interface Hover {
-  /** Markdown. */
-  readonly markdown: string;
-  /** The text it is about. */
-  readonly range?: Range;
-}
-
-export interface SignatureHelp {
-  readonly signatures: readonly {
-    readonly label: string;
-    /** Markdown. */
-    readonly documentation?: string;
-    readonly parameters: readonly {
-      /** The parameter's text, or its offsets in `label` (end exclusive). */
-      readonly label: string | readonly [number, number];
-      readonly documentation?: string;
-    }[];
-  }[];
-  readonly active: number;
-  readonly activeParameter?: number;
-}
-
-/** Where a rename may happen and the name it starts from; `null` where none may. */
-export type PrepareRename = {
-  readonly range: Range;
-  readonly placeholder: string;
-} | null;
-
-/** A command the server runs itself (`workspace/executeCommand`). */
-export interface ServerCommand {
-  readonly title: string;
-  readonly command: string;
-  readonly arguments?: readonly unknown[];
-}
-
-export interface CodeAction {
-  readonly title: string;
-  /** LSP's kind (`quickfix`, `refactor.extract`). */
-  readonly kind?: string;
-  readonly preferred?: boolean;
-  /** Why it is shown but cannot be taken. */
-  readonly disabled?: string;
-  readonly edit?: WorkspaceEdit;
-  readonly command?: ServerCommand;
-  /** The server that offered it (set by the page's hosts): its `command` goes back to it. */
-  readonly server?: string;
-}
-
-export interface DocumentSymbol {
-  readonly name: string;
-  readonly detail?: string;
-  /** LSP's `SymbolKind`, by name in lower case (`function`, `struct`). */
-  readonly kind: string;
-  readonly range: Range;
-  readonly selectionRange: Range;
-  readonly children?: readonly DocumentSymbol[];
-}
-
-export interface CompletionItem {
-  readonly label: string;
-  /** LSP's `CompletionItemKind`, by name in lower case. */
-  readonly kind?: string;
-  /**
-   * The details panel's code line (a signature); on the row's right too,
-   * unless `labelDescription` is there.
-   */
-  readonly detail?: string;
-  /**
-   * The row's right column on its own (LSP's `labelDetails.description`),
-   * apart from the panel's `detail`; `""`: none.
-   */
-  readonly labelDescription?: string;
-  /** Markdown. */
-  readonly documentation?: string;
-  /** What accepting it types: plain text (a snippet a server sent anyway is its text). */
-  readonly insertText: string;
-  /** The text it replaces (the word typed so far); none: the word before the cursor, as VS Code takes it. */
-  readonly range?: Range;
-  /** Edits elsewhere (an import), applied but not repeated by `.`. */
-  readonly additionalTextEdits?: readonly TextEdit[];
-  readonly filterText?: string;
-  readonly sortText?: string;
-  /** The item as the server sent it: `completionResolve` sends it back. */
-  readonly source: unknown;
-  /**
-   * The server that offered it, when that server resolves items
-   * (`completionResolve`; set by the page's hosts): it is asked.
-   */
-  readonly resolveBy?: string;
-  /**
-   * Offered, but it cannot be taken now (a command that would do nothing
-   * here): drawn disabled, passed over by `move`, never selected for
-   * `hasSelection`, and accepting it types nothing.
-   */
-  readonly disabled?: true;
-}
-
-export interface Completion {
-  readonly items: readonly CompletionItem[];
-  /** Typing on asks again (LSP's `isIncomplete`). */
-  readonly incomplete: boolean;
-}
-
-/** One of a server's inline completions (ghost text). */
-export interface InlineItem {
-  /** What accepting it types (never a snippet). */
-  readonly insertText: string;
-  /** The text it replaces; none: it is inserted at the cursor. */
-  readonly range?: Range;
-  /** Run in its server once it is accepted whole (Copilot's acceptance telemetry). */
-  readonly command?: ServerCommand;
-  readonly filterText?: string;
-  /** The item as the server sent it: its events carry it back (`LSP_INLINE_EVENTS`). */
-  readonly source: unknown;
-  /** The server that offered it (set by the page's hosts). */
-  readonly server?: string;
-}
-
-export interface InlineCompletions {
-  readonly items: readonly InlineItem[];
-}
-
 // ---- the port ----------------------------------------------------------------------
-
-/** Where each request is made, and what it answers. */
-export interface Requests {
-  definition: { at: { pos: Pos }; answer: readonly Location[] };
-  declaration: { at: { pos: Pos }; answer: readonly Location[] };
-  typeDefinition: { at: { pos: Pos }; answer: readonly Location[] };
-  implementation: { at: { pos: Pos }; answer: readonly Location[] };
-  references: {
-    at: { pos: Pos; includeDeclaration?: boolean };
-    answer: readonly Location[];
-  };
-  hover: { at: { pos: Pos }; answer: Hover | null };
-  signatureHelp: {
-    at: { pos: Pos; trigger?: string };
-    answer: SignatureHelp | null;
-  };
-  rename: { at: { pos: Pos; newName: string }; answer: WorkspaceEdit };
-  prepareRename: { at: { pos: Pos }; answer: PrepareRename };
-  codeAction: { at: { range: Range }; answer: readonly CodeAction[] };
-  /** Run `command` in `server` (the one that offered the action); its edits arrive as `workspace/applyEdit`. */
-  executeCommand: {
-    at: { server: string; command: ServerCommand };
-    answer: null;
-  };
-  /** `tabSize` and `insertSpaces` are the buffer's (`editor.indent_width`, `editor.insert_spaces`). */
-  rangeFormatting: {
-    at: { range: Range; tabSize: number; insertSpaces: boolean };
-    answer: readonly TextEdit[];
-  };
-  formatting: {
-    at: { tabSize: number; insertSpaces: boolean };
-    answer: readonly TextEdit[];
-  };
-  documentSymbol: {
-    at: Record<string, never>;
-    answer: readonly DocumentSymbol[];
-  };
-  completion: { at: { pos: Pos; trigger?: string }; answer: Completion };
-  /**
-   * An item's documentation, detail and additional edits, asked of the
-   * `server` that offered it when it is focused (`completionItem/resolve`):
-   * the item again, with them.
-   */
-  completionResolve: {
-    at: { server: string; item: unknown };
-    answer: CompletionItem;
-  };
-  /**
-   * Ghost text at the primary cursor. `invoked`: a person asked
-   * (`<M-]>`), else typing did; `tabSize` and `insertSpaces` are the
-   * buffer's, as for formatting.
-   */
-  inlineCompletion: {
-    at: { pos: Pos; invoked: boolean; tabSize: number; insertSpaces: boolean };
-    answer: InlineCompletions;
-  };
-  /**
-   * The whole document's tokens, in DevHub's legend (`SEMANTIC_TOKEN_TYPES`):
-   * LSP's relative encoding. Given the `resultId` the page holds, the answer
-   * may be the edits from it (`extensionHost/lsp/semanticTokens.ts`).
-   */
-  semanticTokens: {
-    at: { previousResultId?: string };
-    answer: SemanticTokensAnswer;
-  };
-  /** The tokens of a range (the viewport, before the whole is there): in DevHub's legend. */
-  semanticTokensRange: {
-    at: { range: Range };
-    answer: { readonly data: readonly number[] };
-  };
-}
-
-/** One edit of a token array: `deleteCount` integers at `start` replaced by `data`. */
-export interface SemanticTokensEdit {
-  readonly start: number;
-  readonly deleteCount: number;
-  readonly data: readonly number[];
-}
-
-/** The whole document's tokens, or the edits from the `resultId` the page named. */
-export type SemanticTokensAnswer =
-  | { readonly resultId: string; readonly data: readonly number[] }
-  | {
-      readonly resultId: string;
-      readonly edits: readonly SemanticTokensEdit[];
-    };
-
-export type RequestFeature = keyof Requests;
-export type Feature = RequestFeature | "diagnostics";
-export type RequestAt<F extends RequestFeature> = Requests[F]["at"];
-export type Answer<F extends RequestFeature> = Requests[F]["answer"];
 
 /**
  * A request on its way: who answers and what is asked (the wait's
  * messages), and its answer. The one type the engine waits on
  * (`pending.ts`, `ChangeContext.awaitResult`).
  */
-export type { Pending } from "./pending";
+export type { PendingAnswer } from "./pending";
+
+/** What `noLanguageServer` reads of a command's context. */
+interface AskingContext {
+  readonly features: Pick<LanguageFeatures, "servers">;
+  readonly language: { readonly id: string };
+}
+
+/** The servers of a buffer's language that do not run now, by name. */
+export interface ServersAway {
+  /** Being started or installed: they come by themselves. One still unnamed (its host has not said) is "". */
+  readonly coming: readonly string[];
+  /** Failed, stopped, or starting for very long: they may stay so until somebody acts. */
+  readonly down: readonly string[];
+  /** Not started, since the folder is not trusted: they start once the person trusts it. */
+  readonly untrusted: readonly string[];
+}
 
 /** What the current buffer's language servers offer (`CommandContext.features`). */
 export interface LanguageFeatures {
   /** Synchronous: what the current buffer's servers offer now. */
   provides(feature: Feature): boolean;
-  /** The buffer's diagnostics, sorted, as last published (`]d`, `CTRL-W d`). */
+  /** The servers of the buffer's language that do not run; none: it has no server, nor may yet turn out to. */
+  servers(): ServersAway | undefined;
+  /** The buffer's diagnostics, sorted, as last published (`]d`, `gd`). */
   diagnostics(): readonly Diagnostic[];
   /** One request at the primary cursor (or a range), answered later. */
   request<F extends RequestFeature>(
     feature: F,
     at: RequestAt<F>,
-  ): Pending<Answer<F>>;
+  ): PendingAnswer<FeatureAnswer<F>>;
   /**
    * The characters whose typing asks the servers again (LSP's
    * `triggerCharacters`: `.` for a member), every server's together.
@@ -434,12 +132,10 @@ export interface LanguageFeatures {
   triggerCharacters(feature: TriggeredFeature): readonly string[];
 }
 
-/** The features a typed character can ask for (`LanguageFeatures.triggerCharacters`). */
-export type TriggeredFeature = "completion" | "signatureHelp";
-
 /** No language server: what an engine has when it is given none. */
 export const noLanguageFeatures: LanguageFeatures = {
   provides: () => false,
+  servers: () => undefined,
   diagnostics: () => [],
   request(feature) {
     throw new Error(`languageFeatures: no server provides ${feature}`);
@@ -447,8 +143,8 @@ export const noLanguageFeatures: LanguageFeatures = {
   triggerCharacters: () => [],
 };
 
-/** Each feature in words, for the messages. */
-const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
+/** Each feature in words, for the messages and the status bar. */
+export const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
   definition: "定義",
   declaration: "宣言",
   typeDefinition: "型定義",
@@ -471,29 +167,56 @@ const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
   semanticTokensRange: "セマンティックトークン",
 };
 
-/** `E: rust の言語サーバーはどれもホバーを提供していません`. */
-export function noLanguageServer(language: string, feature: Feature): string {
+/** The line that opens Settings at the server to add for the buffer's language. */
+export const ADD_SERVER = "lsp add";
+
+/**
+ * Why `feature` cannot be asked: a server that may offer it is still coming
+ * or does not run, no server of the language offers it
+ * (`E: rust の言語サーバーはどれもホバーを提供していません`), or the language has
+ * no server at all, with the line that adds one. Servers that wait for the
+ * folder's trust are said first: the person starts them with a press.
+ */
+export function noLanguageServer(
+  { features, language: { id: language } }: AskingContext,
+  feature: Feature,
+): string {
+  const away = features.servers();
+  if (away === undefined)
+    return `E: ${language} の言語サーバーが設定されていません。:${ADD_SERVER} で追加できます`;
+  const waiting = serversUntrusted(features);
+  if (waiting !== undefined) return `E: ${waiting}`;
+  if (away.coming.length > 0)
+    return `E: ${named(away.coming)}を起動しています。起動してから、もう一度実行してください`;
+  if (away.down.length > 0)
+    return `E: ${named(away.down)}が動いていません。理由は :lsp info で確認できます`;
   return `E: ${language} の言語サーバーはどれも${FEATURE_WORDS[feature]}を提供していません`;
 }
 
-/**
- * The entry of an LSP key whose task has not landed yet: it says there is
- * no server for the feature, or, when a server provides it, that the key
- * does not use it yet. The task replaces the entry (same file, same id).
- */
-export function notYet(ctx: CommandContext, feature: Feature): void {
-  ctx.error(
-    ctx.features.provides(feature)
-      ? `E: 言語サーバーからの${FEATURE_WORDS[feature]}はまだエディタにありません`
-      : noLanguageServer(ctx.language.id, feature),
-  );
+/** Servers, by name, in a sentence that goes on after them. */
+function named(names: readonly string[]): string {
+  const known = names.filter((name) => name !== "").join("、");
+  return `言語サーバー${known === "" ? "" : ` ${known} `}`;
+}
+
+/** That servers of the buffer wait for the person to trust the folder, and how to; `undefined`: none does. */
+export function serversUntrusted(
+  features: Pick<LanguageFeatures, "servers">,
+): string | undefined {
+  const waiting = features.servers()?.untrusted ?? [];
+  return waiting.length === 0
+    ? undefined
+    : `フォルダを信頼していないため、${named(waiting)}を起動していません。ステータスバーの「未信頼」を押して信頼すると、すぐに起動します`;
 }
 
 // ---- floats ----------------------------------------------------------------------------
 
+/** What a float tells, for the command that asks for the keys of its own (`Floats.focus`). */
+export type FloatAbout = "hover" | "diagnostic";
+
 /**
- * The page's one float (`docs/editor-extensions.md` "Floats"): what `K`
- * (hover), `CTRL-W d` (diagnostics) and signature help show at a position of
+ * The page's one float (`docs/language-servers.md` "Floats"): what `K`
+ * (hover), `gd` (diagnostics) and signature help show at a position of
  * the current window. Unfocused when opened, the editor keeping the keys; it
  * closes by itself when the text, the cursor, the window or its scroll change.
  */
@@ -510,9 +233,14 @@ export interface Floats {
      * typing the arguments); the window changing or scrolling still closes it.
      */
     readonly follows?: boolean;
+    /** Absent: no command gives it the keys (signature help). */
+    readonly about?: FloatAbout;
   }): void;
-  /** Give the open float the keys (`K` again): false when none is open. */
-  focus(): boolean;
+  /**
+   * Give the open float the keys (`K` again) when it is one of `about`:
+   * false when it is not, or none is open.
+   */
+  focus(...about: readonly FloatAbout[]): boolean;
   close(): void;
 }
 
@@ -533,7 +261,7 @@ export type PickerKind = "files" | "grep" | "buffers" | "resume";
  * the command ran in; choosing a row acts there itself, so a command only
  * names the picker or hands it the answer.
  */
-export interface Pickers {
+export interface PickerPort {
   /** A buffer's symbols (`gO`, VS Code's Go to Symbol look: `page/picker/symbols.ts`). */
   symbols(symbols: readonly DocumentSymbol[]): void;
   /** Open `kind`; false when there are no pickers here (the command says so). */
@@ -541,7 +269,7 @@ export interface Pickers {
 }
 
 /** No pickers (a command line, a page's code view, a test without a page). */
-export const noPickers: Pickers = {
+export const noPickers: PickerPort = {
   symbols: () => undefined,
   open: () => false,
 };
@@ -558,8 +286,8 @@ export interface PromptRow {
 }
 
 /**
- * DevHub's quick pick as a command waits for it (`grn`'s name, `gra`'s
- * actions): each answers `undefined` when the person cancels. A command
+ * DevHub's quick pick as a command waits for it (`rename`'s name,
+ * `codeAction`'s actions): each answers `undefined` when the person cancels. A command
  * waits with `awaitResult(…, { deadlineMs: "person" })`, so the answer is
  * given inside the command's undo step and keys typed meanwhile are held.
  */
@@ -569,13 +297,13 @@ export interface Prompts {
     readonly title: string;
     readonly question: string;
     readonly rows: readonly PromptRow[];
-  }): Pending<number | undefined>;
+  }): PendingAnswer<number | undefined>;
   /** Type a line, starting with `default`. */
   input(request: {
     readonly title: string;
     readonly question: string;
     readonly default: string;
-  }): Pending<string | undefined>;
+  }): PendingAnswer<string | undefined>;
 }
 
 /** No quick pick (a test without a page): asking is an error. */

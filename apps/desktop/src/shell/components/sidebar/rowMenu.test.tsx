@@ -11,15 +11,16 @@
  * row's own controls dispatch. Nothing of the menu is drawn here any more.
  */
 
+import { agentProfileId } from "../../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  AgentSnapshot,
-  AppSnapshot,
-  WorkspaceSnapshot,
+  AgentWire,
+  AppSnapshotWire,
+  WorkspaceWire,
 } from "../../../ipc/appShell";
-import type { ContextMenuRequestWire } from "../../../ipc/contract";
+import type { ContextMenu } from "../../../ipc/contextMenu";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
@@ -28,26 +29,33 @@ import {
   orchestratorMenuItems,
   workspaceMenuItems,
 } from "./rowMenu";
-import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { isPhoneCommand } from "../../../model/phoneCommands";
+import { fakeOf } from "../../../model/fake.testKit";
 
 let answer: string | undefined;
-const showContextMenu = vi.fn((_request: ContextMenuRequestWire) =>
+const showContextMenu = vi.fn((_request: ContextMenu) =>
   Promise.resolve(answer),
 );
 const openModal = vi.fn(() => Promise.resolve(""));
 const copyDevhubLink = vi.fn(() => Promise.resolve());
+const chooseGrouping = vi.fn(() => Promise.resolve());
+const raiseFailure = vi.fn();
 
 window.devhub = {
   openModal,
   focusSurface: vi.fn(() => Promise.resolve()),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
   showContextMenu,
   copyDevhubLink,
+  chooseGrouping,
+  raiseFailure,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
@@ -56,32 +64,22 @@ afterEach(() => {
   answer = undefined;
 });
 
-function agent(overrides: Partial<AgentSnapshot> = {}): AgentSnapshot {
+function agent(overrides: Partial<AgentWire> = {}): AgentWire {
   return {
     id: "a-1",
     workspaceId: "w-1",
     ordinal: 0,
-    displayName: "Codex",
-    profileId: "p",
-    profileKind: "codex",
+    name: "Codex",
+    profile: { id: "p", kind: "codex", chosenModel: undefined },
     presentation: "gui",
-    status: "idle",
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    drawn: { status: "idle", unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
     ...overrides,
-  } as unknown as AgentSnapshot;
+  } as unknown as AgentWire;
 }
 
-function workspace(
-  overrides: Partial<WorkspaceSnapshot> = {},
-): WorkspaceSnapshot {
+function workspace(overrides: Partial<WorkspaceWire> = {}): WorkspaceWire {
   return {
     id: "w-1",
     label: "widget",
@@ -89,42 +87,37 @@ function workspace(
     root: "/projects/widget",
     displayRoot: "/projects/widget",
     key: "/projects/widget",
-    selectedPath: "/projects/widget",
     state: { kind: "available" },
     pinned: true,
     close: { kind: "idle" },
     canCreateAgent: true,
     agents: [agent()],
     ...overrides,
-  } as unknown as WorkspaceSnapshot;
+  } as unknown as WorkspaceWire;
 }
 
-function mount(collapsed: boolean) {
+function mount(collapsed: boolean, mayRun?: typeof isPhoneCommand) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const reopenEditorLocally = vi.fn();
   const reopenEditorInContainer = vi.fn();
-  const continueAgent = vi.fn();
+  const openCliInTerminal = vi.fn();
   const closeWorkspace = vi.fn();
-  const value = {
+  const value = fakeOf<SidebarValue>("SidebarValue", {
     dispatch,
-    reopenEditorLocally,
-    reopenEditorInContainer,
-    continueAgent,
+    openCliInTerminal,
     openLink: vi.fn(),
-    answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace,
     reportFailure: vi.fn(),
-    dismissIntentError: vi.fn(),
-    agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+    agentProfiles: { availability: "available", profiles: [] },
     usageLimits: { clis: [] },
-    repositoryStatus: { sequence: 1, workspaces: [] },
-  } as unknown as SidebarValue;
+    repositoryStatus: { workspaces: [] },
+    appearance: undefined,
+    board: undefined,
+  });
   const snapshot = {
     schemaVersion: 1,
     revision: 1,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: {
       context: { kind: "workspace", workspaceId: "w-1" },
     },
@@ -132,17 +125,20 @@ function mount(collapsed: boolean) {
     smartButtons: {},
     scratchWorkspaceId: SCRATCH_ID,
     workspaces: [scratchWorkspace(), workspace()],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
   render(
     <SidebarContext.Provider value={value}>
-      <Sidebar snapshot={snapshot} />
+      <Sidebar
+        snapshot={snapshot}
+        {...(mayRun === undefined ? {} : { mayRun })}
+      />
     </SidebarContext.Provider>,
   );
   return {
     dispatch,
     reopenEditorLocally,
     reopenEditorInContainer,
-    continueAgent,
+    openCliInTerminal,
     closeWorkspace,
   };
 }
@@ -153,14 +149,14 @@ const labels = (items: readonly { readonly label: string }[]) =>
 describe("what a right-click on an Agent offers", () => {
   const none = () => undefined;
 
-  it("offers Rename, Mark as Unread, Restart, Continue in Terminal, Manage with Orchestrator and Stop on a running GUI Agent", () => {
+  it("offers Rename, Mark as Unread, Restart, the CLI in a terminal, Manage with Orchestrator and Stop on a running GUI Agent", () => {
     expect(labels(agentMenuItems(agent(), none, none, none))).toEqual([
       "名前を変更…",
       "未読にする",
       "セッションを再起動",
-      "ターミナルで続ける",
+      "CLI をターミナルで開く",
       "Orchestrator で管理",
-      "エージェントを停止",
+      "エージェントを閉じる",
     ]);
   });
 
@@ -208,77 +204,89 @@ describe("what a right-click on an Agent offers", () => {
     ).toBe(true);
   });
 
-  it("offers a terminal Claude or Codex Agent Continue in GUI, and runs it for that Agent", () => {
-    const continued: string[] = [];
-    const items = agentMenuItems(
-      agent({ presentation: "tui" }),
-      none,
-      none,
-      (each) => continued.push(each.id),
-    );
-    expect(labels(items)).toContain("GUI で続ける");
-    expect(labels(items)).not.toContain("ターミナルで続ける");
-    items.find((item) => item.id === "continue")?.run();
-    expect(continued).toEqual(["a-1"]);
-  });
-
-  it("offers no Continue where the pane control did not: other CLIs, a failed Agent, one not running", () => {
+  it("offers the CLI in a terminal for each CLI DevHub knows how to go on with, however the Agent stands, and runs it for that Agent", () => {
+    const opened: string[] = [];
     for (const overrides of [
-      { profileKind: "cursor" },
+      { profile: { id: "codex", kind: "codex", chosenModel: undefined } },
       { failure: { code: "conversation_failed" } },
-      { controlState: { kind: "stopping" } },
-      { controlState: { kind: "stop-failed" } },
-    ]) {
+      { close: { kind: "failed" } },
+    ])
+      agentMenuItems(agent(overrides as never), none, none, (each) =>
+        opened.push(each.id),
+      )
+        .find((item) => item.id === "open-cli")
+        ?.run();
+    expect(opened).toEqual(["a-1", "a-1", "a-1"]);
+    for (const profileKind of ["cursor", "acp", "custom"] as const)
       expect(
-        labels(agentMenuItems(agent(overrides as never), none, none, none)),
-      ).not.toContain("ターミナルで続ける");
-    }
+        agentMenuItems(
+          agent({
+            profile: {
+              id: agentProfileId(profileKind),
+              kind: profileKind,
+              chosenModel: undefined,
+            },
+          }),
+          none,
+          none,
+          none,
+        ).some((item) => item.id === "open-cli"),
+      ).toBe(false);
   });
 
-  it("puts Stop Agent last and apart", () => {
+  it("puts Close Agent last and apart", () => {
     const items = agentMenuItems(agent(), none, none, none);
-    expect(items.at(-1)).toMatchObject({ id: "stop", separated: true });
-    expect(items.slice(0, -1).some((item) => item.separated)).toBe(false);
+    expect(items.at(-1)).toMatchObject({ id: "close", separatorBefore: true });
+    expect(items.slice(0, -1).some((item) => item.separatorBefore)).toBe(false);
   });
 
   it("leaves out Mark as Unread on an Agent that is already unread", () => {
     expect(
       labels(
-        agentMenuItems(agent({ unread: "idle" } as never), none, none, none),
+        agentMenuItems(
+          agent({ drawn: { status: "idle", unread: "idle" } }),
+          none,
+          none,
+          none,
+        ),
       ),
     ).not.toContain("未読にする");
-  });
-
-  it("offers Restart Session on a terminal Claude or Codex Agent too", () => {
-    for (const profileKind of ["claude", "codex"] as const) {
-      expect(
-        labels(
-          agentMenuItems(
-            agent({ presentation: "tui", profileKind }),
-            none,
-            none,
-            none,
-          ),
-        ),
-      ).toContain("セッションを再起動");
-    }
   });
 
   it("leaves out Restart Session where the coordinator would refuse it", () => {
     expect(
       labels(
         agentMenuItems(
-          agent({ presentation: "tui", profileKind: "custom" }),
+          agent({
+            failure: { code: "conversation_protocol_mismatch" },
+          } as never),
           none,
           none,
           none,
         ),
       ),
     ).not.toContain("セッションを再起動");
+    expect(
+      labels(
+        agentMenuItems(
+          agent({
+            presentation: "tui",
+            profile: {
+              id: agentProfileId("custom"),
+              kind: "custom",
+              chosenModel: undefined,
+            },
+          }),
+          none,
+          none,
+          none,
+        ),
+      ),
+    ).toContain("セッションを再起動");
   });
 
-  it("says Retry Stop after a stop failed, and nothing while stopping", () => {
-    const failed = agent({ controlState: { kind: "stop-failed" } } as never);
+  it("offers the close again after one failed, and nothing while one runs", () => {
+    const failed = agent({ close: { kind: "failed" } } as never);
     const dispatched: unknown[] = [];
     const items = agentMenuItems(
       failed,
@@ -286,19 +294,21 @@ describe("what a right-click on an Agent offers", () => {
       none,
       none,
     );
-    expect(labels(items)).toContain("停止を再試行");
-    items.find((item) => item.id === "stop")?.run();
-    expect(dispatched).toEqual([{ type: "retry_stop_agent", agentId: "a-1" }]);
+    expect(labels(items)).toContain("もう一度閉じる");
+    items.find((item) => item.id === "close")?.run();
+    expect(dispatched).toEqual([
+      { type: "request_close_agent", agentId: "a-1" },
+    ]);
     expect(
       labels(
         agentMenuItems(
-          agent({ controlState: { kind: "stopping" } } as never),
+          agent({ close: { kind: "running" } } as never),
           none,
           none,
           none,
         ),
       ),
-    ).not.toContain("エージェントを停止");
+    ).not.toContain("エージェントを閉じる");
   });
 });
 
@@ -312,10 +322,10 @@ describe("Copy Link", () => {
     expect(labels(items).slice(-3)).toEqual([
       "リンクをコピー",
       "Markdown リンクをコピー",
-      "エージェントを停止",
+      "エージェントを閉じる",
     ]);
-    items.find((item) => item.id === "copy-link")?.run();
-    items.find((item) => item.id === "copy-markdown-link")?.run();
+    items.find((item) => item.id === "copy_link")?.run();
+    items.find((item) => item.id === "copy_markdown_link")?.run();
     expect(copied).toEqual([
       ["devhub:agent/a-1", false],
       ["devhub:agent/a-1", true],
@@ -335,15 +345,17 @@ describe("Copy Link", () => {
       fixed: false,
       copyLink,
       attachContainer: vi.fn(),
+      openGroup: vi.fn(),
     });
     expect(labels(items)).toEqual([
+      "グループを開く",
       "Orchestrator で管理",
       "コンテナをアタッチ…",
       "リンクをコピー",
       "Markdown リンクをコピー",
       "ワークスペースを閉じる…",
     ]);
-    items.find((item) => item.id === "copy-markdown-link")?.run();
+    items.find((item) => item.id === "copy_markdown_link")?.run();
     expect(copied).toEqual([[`devhub:workspace/${local.id}`, true]]);
     expect(
       workspaceMenuItems(local, {
@@ -353,6 +365,7 @@ describe("Copy Link", () => {
         fixed: true,
         copyLink,
         attachContainer: vi.fn(),
+        openGroup: vi.fn(),
       }),
     ).toEqual([]);
   });
@@ -365,12 +378,14 @@ describe("what a right-click on a Workspace offers", () => {
     deletesWorktree: false,
     fixed: false,
     attachContainer: vi.fn(),
+    openGroup: vi.fn(),
     ...over,
   });
 
   it("offers Manage with Orchestrator and the close on an ordinary Workspace, and says Worktree where closing deletes the folder", () => {
     const local = workspace();
     expect(labels(workspaceMenuItems(local, actions()))).toEqual([
+      "グループを開く",
       "Orchestrator で管理",
       "コンテナをアタッチ…",
       "ワークスペースを閉じる…",
@@ -378,22 +393,32 @@ describe("what a right-click on a Workspace offers", () => {
     expect(
       labels(workspaceMenuItems(local, actions({ deletesWorktree: true }))),
     ).toEqual([
+      "グループを開く",
       "Orchestrator で管理",
       "コンテナをアタッチ…",
       "ワークツリーを閉じる…",
     ]);
   });
 
+  it("opens the row's own group chat", () => {
+    const given = actions();
+    const local = workspace();
+    workspaceMenuItems(local, given)
+      .find((item) => item.id === "show_group")
+      ?.run();
+    expect(given.openGroup).toHaveBeenCalledWith(local);
+  });
+
   it("asks main which container on Attach Container…, and detaches one that is attached", () => {
     const given = actions();
     const local = workspace();
     workspaceMenuItems(local, given)
-      .find((item) => item.id === "attach-container")
+      .find((item) => item.id === "attach_container")
       ?.run();
     expect(given.attachContainer).toHaveBeenCalledWith(local);
     expect(
       workspaceMenuItems(local, given).some(
-        (item) => item.id === "detach-container",
+        (item) => item.id === "detach_container",
       ),
     ).toBe(false);
     const attached = {
@@ -401,7 +426,7 @@ describe("what a right-click on a Workspace offers", () => {
       container: { ref: { by: "name" as const, name: "app" } },
     };
     workspaceMenuItems(attached, given)
-      .find((item) => item.id === "detach-container")
+      .find((item) => item.id === "detach_container")
       ?.run();
     expect(given.dispatch).toHaveBeenCalledWith({
       type: "set_workspace_container",
@@ -453,11 +478,12 @@ describe("the menu is main's to draw", () => {
           { id: "rename", label: "名前を変更…" },
           { id: "unread", label: "未読にする" },
           { id: "restart", label: "セッションを再起動" },
-          { id: "continue", label: "ターミナルで続ける" },
+          { id: "open-cli", label: "CLI をターミナルで開く" },
+          { id: "group", label: "グループにする…" },
           { id: "manage", label: "Orchestrator で管理" },
-          { id: "copy-link", label: "リンクをコピー" },
-          { id: "copy-markdown-link", label: "Markdown リンクをコピー" },
-          { id: "stop", label: "エージェントを停止", separatorBefore: true },
+          { id: "copy_link", label: "リンクをコピー" },
+          { id: "copy_markdown_link", label: "Markdown リンクをコピー" },
+          { id: "close", label: "エージェントを閉じる", separatorBefore: true },
         ],
         at: { x: 12, y: 34 },
       });
@@ -495,19 +521,29 @@ describe("the menu is main's to draw", () => {
     expect(openModal).not.toHaveBeenCalled();
   });
 
-  it("continues the Agent in its other presentation through main", async () => {
-    const { continueAgent } = mount(false);
-    answer = "continue";
+  it("says so when the menu could not be put up", async () => {
+    mount(false);
+    showContextMenu.mockRejectedValueOnce(new Error("no window"));
+    await act(async () => {
+      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(raiseFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the Agent's CLI in a terminal through main", async () => {
+    const { openCliInTerminal } = mount(false);
+    answer = "open-cli";
     await act(async () => {
       fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
       await Promise.resolve();
     });
-    expect(continueAgent).toHaveBeenCalledWith("a-1");
+    expect(openCliInTerminal).toHaveBeenCalledWith("a-1");
   });
 
   it("copies the Agent's link through main, which writes it and says so", async () => {
     mount(false);
-    answer = "copy-markdown-link";
+    answer = "copy_markdown_link";
     await act(async () => {
       fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
       await Promise.resolve();
@@ -524,6 +560,46 @@ describe("the menu is main's to draw", () => {
       await Promise.resolve();
     });
     expect(closeWorkspace).toHaveBeenCalledWith("w-1");
+  });
+
+  it("asks main whom the Agent is put together with as a group", async () => {
+    mount(false);
+    answer = "group";
+    await act(async () => {
+      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
+      await Promise.resolve();
+    });
+    expect(chooseGrouping).toHaveBeenCalledWith("a-1");
+  });
+
+  it("leaves putting an Agent in a group out on the phone, which draws none", async () => {
+    mount(false, isPhoneCommand);
+    await act(async () => {
+      fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
+      await Promise.resolve();
+    });
+    expect(
+      showContextMenu.mock.lastCall?.[0].items.map((item) => item.id),
+    ).not.toContain("group");
+  });
+
+  it("leaves the group chat out on the phone, which does not run its command", async () => {
+    const offered = async (mayRun?: typeof isPhoneCommand) => {
+      mount(false, mayRun);
+      await act(async () => {
+        fireEvent.contextMenu(
+          document.querySelector(".workspace-row:not(.is-scratch)") as Element,
+        );
+        await Promise.resolve();
+      });
+      cleanup();
+      return showContextMenu.mock.lastCall?.[0].items.map((item) => item.id);
+    };
+    const window = await offered();
+    expect(window).toContain("show_group");
+    expect(await offered(isPhoneCommand)).toEqual(
+      window?.filter((id) => id !== "show_group"),
+    );
   });
 
   it("puts up no menu on Scratch, which cannot be closed", async () => {
@@ -549,9 +625,9 @@ describe("the Orchestrator row's menu", () => {
       "Orchestrator を再起動",
       "Orchestrator をクリーン再起動…",
     ]);
-    expect(items[1]?.separated).toBe(true);
-    items.find((item) => item.id === "restart-orchestrator")?.run();
-    items.find((item) => item.id === "clean-restart-orchestrator")?.run();
+    expect(items[1]?.separatorBefore).toBe(true);
+    items.find((item) => item.id === "orchestrator_restart")?.run();
+    items.find((item) => item.id === "orchestrator_clean_restart")?.run();
     expect(restarts).toEqual([false, true]);
   });
 

@@ -70,7 +70,7 @@ describe("the UI part runner in main", () => {
 		pages.at(-1)?.gone("exited (crashed, code 5)");
 		expect(runner.state.state).toBe("down");
 		await expect(runner.run(START, PORT)).rejects.toThrow(
-			"the UI part runner is down: the UI part runner exited (crashed, code 5), and has been restarted as often as the rule allows (5 times in 3 minutes)",
+			"the UI part runner is down: the UI part runner exited (crashed, code 5) (it has been restarted as often as the rule allows: 5 times in 3 minutes)",
 		);
 		expect(pages).toHaveLength(6);
 	});

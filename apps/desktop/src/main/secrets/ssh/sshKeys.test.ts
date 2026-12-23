@@ -1,3 +1,4 @@
+import { lacksOpenSsh, needs } from "../../../model/needs.testKit.js";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -113,8 +114,9 @@ describe("a private key", () => {
 		).toContain("公開鍵 .pub ではなく");
 	});
 
-	it.runIf(spawnSync("ssh-keygen", ["-?"]).error === undefined)(
+	it(
 		"is the key ssh-keygen reads, with the same fingerprint",
+		needs(lacksOpenSsh("ssh-keygen")),
 		() => {
 			const directory = mkdtempSync(join(tmpdir(), "devhub-sshkey-"));
 			const { privateKey } = generateKeyPairSync("ed25519");

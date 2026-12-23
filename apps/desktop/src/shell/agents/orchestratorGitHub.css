@@ -1,0 +1,84 @@
+/* GitHub's state in the status bar, and its card (`OrchestratorGitHub.tsx`). */
+
+.orchestrator-github-dot {
+  display: inline-block;
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--tertiary);
+}
+
+[data-health="active"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="active"] {
+  background: var(--status-idle);
+}
+
+[data-health="idle"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="idle"] {
+  border: 1px solid var(--tertiary);
+  background: transparent;
+}
+
+[data-health="backing_off"] > .orchestrator-github-dot,
+.orchestrator-github-dot[data-health="backing_off"] {
+  background: var(--status-working);
+}
+
+/* GitHub's card, in the status bar's own card (`.status-bar-card`): what
+   the item's one word does not say. */
+.orchestrator-github-card {
+  width: max-content;
+  max-width: 320px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-github-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.orchestrator-github-boards {
+  padding: 0;
+  margin: var(--space-1) 0 0;
+  list-style: none;
+}
+
+.orchestrator-github-boards a {
+  text-decoration: none;
+}
+
+.orchestrator-github-boards a:hover {
+  text-decoration: underline;
+}
+
+.orchestrator-github-title {
+  color: var(--secondary);
+}
+
+.orchestrator-github-facts {
+  display: grid;
+  margin: var(--space-1) 0 0;
+  color: var(--secondary);
+  gap: 0 var(--space-2);
+  grid-template-columns: auto auto;
+}
+
+.orchestrator-github-facts:empty {
+  display: none;
+}
+
+.orchestrator-github-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* GitHub's own sentence, which can be long: wrapped, in the error ink. */
+.orchestrator-github-problem {
+  color: var(--severity-error);
+  overflow-wrap: anywhere;
+}

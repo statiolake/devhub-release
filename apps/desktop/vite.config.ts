@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
 
 // What `import 'electron'` means to a test: there is no Electron under vitest.
 // See the stub for why it is not DevHub's own `electron` package.
@@ -16,14 +15,24 @@ const DESKTOP = fileURLToPath(new URL(".", import.meta.url));
 /**
  * The files that wait more than they compute: measured alone, each spends
  * well under half its time on the CPU (ssh 15 s for about 8 s of CPU,
- * controlClient 14 s for 2 s, tmux 11 s for 6 s, headWatcher 9 s for 1 s,
- * hostLink 7 s for 3 s, std's place and watch about 5 s each, mostly asleep).
+ * tmux 11 s for 6 s, headWatcher 9 s for 1 s, hostLink 7 s for 3 s, std's
+ * place and watch about 5 s each, mostly asleep).
  */
 const WAITING = [
+  "src/main/runtime/deliveredTools.test.ts",
+  "src/main/runtime/hostLauncher.test.ts",
+  "src/main/runtime/muxSessions.test.ts",
+  "src/main/runtime/remoteScript.test.ts",
+  "src/main/runtime/remoteShellRuntime.test.ts",
   "src/main/runtime/ssh.test.ts",
+  "src/main/runtime/sshOptions.test.ts",
   "src/main/runtime/realSshd.test.ts",
-  "test/terminal/controlClient.real.test.ts",
   "test/terminal/tmux.real.test.ts",
+  "test/terminal/agentHosts.real.test.ts",
+  "test/terminal/agentPtys.real.test.ts",
+  "test/terminal/launchScripts.real.test.ts",
+  "test/terminal/ownedSessions.real.test.ts",
+  "test/terminal/tmuxServer.real.test.ts",
   "src/main/shell/headWatcher.test.ts",
   "src/main/agent/conversation/hostLink.test.ts",
   "src/main/extensionHosts/hosts.real.test.ts",
@@ -43,10 +52,11 @@ const WAITING = [
  *   import between them; `test/sharedProcess.ts` puts the environment
  *   variables and globals back after each.
  * - `mocked`: Node files that replace a module or a global (`vi.mock`,
- *   `vi.stubGlobal` and the like). vitest forgets the modules and the mocks
- *   before each file, so a replacement never reaches the next one.
- * - `page`: jsdom files. One jsdom for all of them; vitest forgets the app's
- *   modules before each file, and `test/sharedPage.ts` puts the page back
+ *   `vi.stubGlobal` and the like). The modules are forgotten before each
+ *   file (`test/freshModules.ts`) and the mocks after it, so a replacement
+ *   never reaches the next one.
+ * - `page`: jsdom files. One jsdom for all of them; the app's modules are
+ *   forgotten before each file, and `test/sharedPage.ts` puts the page back
  *   after it.
  * - `waiting`: the Node files that spend their time waiting on a real tmux,
  *   ssh or git rather than computing (`WAITING`). The same as `node`,
@@ -145,17 +155,9 @@ function share(files: readonly string[]): string[] {
   return mine;
 }
 
-/** One worker for a whole project; `isolate` is whether modules start afresh per file. */
-function oneWorker(isolate: boolean) {
-  return {
-    threads: {
-      singleThread: true,
-      isolate,
-      execArgv: ["--no-experimental-webstorage"],
-    },
-  };
-}
-
+const freshModules = fileURLToPath(
+  new URL("./test/freshModules.ts", import.meta.url),
+);
 const sharedProcess = fileURLToPath(
   new URL("./test/sharedProcess.ts", import.meta.url),
 );
@@ -224,7 +226,6 @@ function workerEntries(): Plugin {
 
 export default defineConfig({
   base: "./",
-  plugins: [react()],
   // A measurement build only (`src/shell/perfProbe.ts`); `false` everywhere else.
   define: {
     __DEVHUB_PERF_PROBE__: JSON.stringify(
@@ -236,12 +237,24 @@ export default defineConfig({
   // only an ES module worker can be. A worker has no document, so a package
   // that ships one build for a document and another for a worker
   // (`decode-named-character-reference`, `hast-util-from-html-isomorphic`)
-  // is given its worker's (`workerEntry`).
+  // is given its worker's (`workerEntries`).
   worker: { format: "es", plugins: () => [workerEntries()] },
   build: {
     outDir: "dist/shell",
     emptyOutDir: true,
-    rollupOptions: {
+    // The oldest browsers that draw the pages as they are written. The
+    // window's are drawn by DevHub's own Electron, far newer; the phone's
+    // page (`web.html`) by the phone's browser. For an older target the CSS
+    // minifier rewrites what that browser does not know, and two rewrites
+    // are not the same page:
+    // - `light-dark()`, every colour of the design tokens, whose side is
+    //   chosen while the page runs (`color-scheme` on the root,
+    //   `model/palette.ts`), becomes variables that follow only the
+    //   `color-scheme` written in the same stylesheet;
+    // - a list with a `:has()` in it becomes one `:is()`, so each selector
+    //   of the list weighs as much as its heaviest.
+    target: ["chrome123", "firefox121", "safari17.5", "ios17.5"],
+    rolldownOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
         settings: fileURLToPath(new URL("./settings.html", import.meta.url)),
@@ -275,55 +288,55 @@ export default defineConfig({
     // a real tmux server drop their sockets in the shared `/tmp/tmux-<uid>/`
     // next to the developer's own, and tmux leaves a dead file there whenever
     // a server does not exit through `kill-server`. See the file.
+    globalSetup: [
+      fileURLToPath(new URL("./test/tmuxSockets.ts", import.meta.url)),
+    ],
+    // One worker for all the files of a project, one project after another
+    // (`testFiles`): a thread, which is started more cheaply than a process.
+    pool: "threads",
+    maxWorkers: 1,
+    isolate: false,
+    // In the order they are listed: `freshModules` before the one after it.
+    sequence: { setupFiles: "list" },
     // Node's own Web Storage stays off in the test workers. From Node 25 it is
     // on by default and puts a `localStorage` getter on `globalThis` that, with
     // no `--localstorage-file`, answers `undefined`; vitest's jsdom environment
     // does not replace a global that is already there, so `window.localStorage`
     // in a jsdom suite would be Node's empty one instead of jsdom's.
-    poolOptions: {
-      forks: { execArgv: ["--no-experimental-webstorage"] },
-      // `scripts/test-local.sh` runs on threads: a file still gets a worker of
-      // its own, started more cheaply than a process.
-      threads: { execArgv: ["--no-experimental-webstorage"] },
-    },
-    globalSetup: [
-      fileURLToPath(new URL("./test/tmuxSockets.ts", import.meta.url)),
-    ],
+    execArgv: ["--no-experimental-webstorage"],
+    // A group of its own for each (`groupOrder`): vitest gives a worker the
+    // files of one project only where the group holds no other's.
     projects: [
       {
-        extends: true,
         test: {
           name: "node",
           include: files.node,
-          poolOptions: oneWorker(false),
+          sequence: { groupOrder: 1 },
           setupFiles: [sharedProcess],
         },
       },
       {
-        extends: true,
         test: {
           name: "waiting",
           include: files.waiting,
-          poolOptions: oneWorker(false),
+          sequence: { groupOrder: 2 },
           setupFiles: [sharedProcess],
         },
       },
       {
-        extends: true,
         test: {
           name: "mocked",
           include: files.mocked,
-          poolOptions: oneWorker(true),
-          setupFiles: [sharedProcess],
+          sequence: { groupOrder: 3 },
+          setupFiles: [freshModules, sharedProcess],
         },
       },
       {
-        extends: true,
         test: {
           name: "page",
           include: files.page,
-          poolOptions: oneWorker(true),
-          setupFiles: [sharedPage],
+          sequence: { groupOrder: 4 },
+          setupFiles: [freshModules, sharedPage],
         },
       },
     ],

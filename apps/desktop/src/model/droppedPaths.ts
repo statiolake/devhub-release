@@ -3,21 +3,18 @@
  * paths as text, written for the input they go into.
  *
  * - **A terminal** (`shell`): each path one POSIX shell word, by the app's
- *   one quoting rule (`main/runtime/quote.ts`), left bare when it has
+ *   one quoting rule (`shellQuote.ts`), left bare when it has
  *   nothing a shell reads; a space after the last, as a terminal does, so
  *   the next word is typed after it.
  * - **A text field** (`plain`): the paths as they are, a space between.
  */
 
-import { shellQuote } from "../main/runtime/quote.js";
+import { readableShellWord } from "./shellQuote.js";
 import { DEVHUB_FOLDER } from "./devhubFolder.js";
 import type { Platform } from "./keyNotation.js";
 
 /** How an input takes paths: a shell's words, or a field's text. */
 export type DropQuoting = "shell" | "plain";
-
-/** What a shell reads as itself: a path of only these needs no quotes. */
-const BARE = /^[A-Za-z0-9_@%+=:,./-]+$/u;
 
 /** `paths` as the text `quoting` wants. */
 export function droppedText(
@@ -25,9 +22,7 @@ export function droppedText(
   quoting: DropQuoting,
 ): string {
   if (quoting === "plain") return paths.join(" ");
-  return `${paths
-    .map((path) => (BARE.test(path) ? path : shellQuote(path)))
-    .join(" ")} `;
+  return `${paths.map(readableShellWord).join(" ")} `;
 }
 
 /**
@@ -42,7 +37,7 @@ export const DROPPED_FILES = `${DEVHUB_FOLDER}/dropped`;
  * machine (`host`): there is no road for a file's bytes to that machine.
  */
 export function droppedElsewhere(host: string): string {
-  return `このワークスペースは ${host} にあるため、この Mac のファイルはコピーできません`;
+  return `このワークスペースは ${host} にあるため、このマシンのファイルはコピーできません`;
 }
 
 /**

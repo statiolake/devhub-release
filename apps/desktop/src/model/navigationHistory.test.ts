@@ -166,6 +166,12 @@ describe("navigation history", () => {
     expect([a, b]).not.toContain(h.currentId);
   });
 
+  it("lists each place once, the last one been to first, those ahead of Back included", () => {
+    const h = history("a", "b", "a", "c");
+    h.go("back", always);
+    expect(h.latestFirst((entry) => entry, same)).toEqual(["c", "a", "b"]);
+  });
+
   it("keeps the ids with their entries when the oldest fall off", () => {
     const h = new NavigationHistory<string>("0", { same, limit: 2 });
     h.visit("1");

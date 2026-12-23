@@ -27,6 +27,7 @@
  * character that cannot be written, with its line and column.
  */
 
+import type { DecodedText, Decoding } from "../../model/textEncoding.js";
 import { Buffer } from "node:buffer";
 import iconv from "iconv-lite";
 import {
@@ -56,24 +57,6 @@ const BOMS: readonly {
 
 const REPLACEMENT = "\uFFFD";
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-/** How a read takes the bytes: in `encoding`, or found, with `fallback` for a tie. */
-export interface Decoding {
-	readonly encoding?: TextEncoding;
-	readonly fallback: FallbackEncoding;
-}
-
-export type Decoded =
-	| {
-			readonly kind: "text";
-			/** Without the BOM. */
-			readonly text: string;
-			readonly encoding: TextEncoding;
-			readonly bom: boolean;
-			/** The other encoding the file could be read in, when it was a tie. */
-			readonly ambiguous?: TextEncoding;
-	  }
-	| { readonly kind: "refused"; readonly reason: string };
 
 function bomOf(bytes: Uint8Array): TextEncoding | undefined {
 	return BOMS.find(
@@ -117,7 +100,12 @@ function strictly(
 }
 
 /** `bytes` as text (the order above). */
-export function decodeFile(bytes: Uint8Array, how: Decoding): Decoded {
+export function decodeFile(
+	bytes: Uint8Array,
+	how: Decoding,
+):
+	| ({ readonly kind: "text" } & DecodedText)
+	| { readonly kind: "refused"; readonly reason: string } {
 	const marked = bomOf(bytes);
 	if (how.encoding !== undefined) {
 		const bom = marked === how.encoding;
@@ -189,7 +177,7 @@ export function encodeText(
 			reason:
 				at === undefined
 					? `${encodingLabel(encoding)} で書けない文字があるため書き込みません`
-					: `${encodingLabel(encoding)} で書けない文字「${at.char}」(U+${at.char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}、${String(at.line)} 行 ${String(at.column)} 列) があるため書き込みません`,
+					: `${encodingLabel(encoding)} で書けない文字「${at.char}」（U+${at.char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}、${String(at.line)} 行 ${String(at.column)} 列）があるため書き込みません`,
 		};
 	}
 	const mark = bom && takesBom(encoding) ? bomBytes(encoding) : [];

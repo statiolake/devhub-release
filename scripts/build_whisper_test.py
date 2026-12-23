@@ -36,7 +36,7 @@ class Pins(unittest.TestCase):
 			bw.chosen_model({bw.MODEL_ENV: "ggml-tiny.bin"})
 
 	def test_reads_the_pins_the_app_downloads_by(self) -> None:
-		product = json.loads(bw.PRODUCT_FILE.read_text())
+		product = bw.PRODUCT
 		for pin in product["whisperModels"].values():
 			self.assertEqual(bw.MODELS[pin["file"]].sha1, pin["sha1"])
 			self.assertEqual(bw.model_url(pin["file"]), pin["url"])

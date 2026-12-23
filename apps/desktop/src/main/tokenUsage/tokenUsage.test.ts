@@ -7,17 +7,31 @@
  * task, Workspace, role and model.
  */
 
+import { sessionId } from "../../model/ids.js";
+import { workspaceRoot } from "../../model/location.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { taskId } from "../../model/orchestrationIds.js";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { TokenIndex, TOKEN_RETENTION_MS } from "../../model/tokenIndex.js";
+import {
+	TokenIndex,
+	TOKEN_RETENTION_MS,
+	type UsedTokens,
+} from "../../model/tokenIndex.js";
 import {
 	canonicalModel,
 	costOf,
+	limitRatesFor,
+	modelLabel,
+	PRICE_TABLE,
 	priceOf,
 	ratesFor,
+	unpricedName,
 	weightedInput,
 } from "../../model/tokenPrices.js";
 import {
+	type ApiUse,
 	buildTokenReport,
 	resolveRange,
 	type SessionOwner,
@@ -25,9 +39,10 @@ import {
 } from "../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../model/tokenTranscripts.js";
 import type { TokenReportWire } from "../../ipc/tokenUsage.js";
+import { WRITTEN } from "../storage/written.testKit.js";
 import {
 	TokenUsageService,
-	transcriptOf,
+	transcriptOfFile,
 	type TokenSource,
 } from "./tokenUsageService.js";
 import type {
@@ -36,11 +51,16 @@ import type {
 	TranscriptMachine,
 } from "./transcriptMachine.js";
 import { parseListing, parseReads } from "./transcriptMachine.js";
+import {
+	type MachineId,
+	THIS_MACHINE,
+	machineOfHost,
+} from "../../model/machineId.js";
 
 const fixture = (name: string): Buffer =>
 	readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
-const SESSION = "11111111-1111-4111-8111-111111111111";
+const SESSION = sessionId("11111111-1111-4111-8111-111111111111");
 const THREAD = "0199a0b0-0000-7000-8000-000000000001";
 const CLAUDE = "/home/me/.claude";
 const CODEX = "/home/me/.codex";
@@ -112,12 +132,16 @@ function serviceOn(
 ): TokenUsageService {
 	const saved = options.saved ?? { value: undefined };
 	const sources: TokenSource[] = [
-		{ root: { machine: "local", cli: "claude", root: CLAUDE }, machine },
-		{ root: { machine: "local", cli: "codex", root: CODEX }, machine },
+		{ root: { machine: THIS_MACHINE, cli: "claude", root: CLAUDE }, machine },
+		{ root: { machine: THIS_MACHINE, cli: "codex", root: CODEX }, machine },
 		...(options.remote
 			? [
 					{
-						root: { machine: "ssh:box", cli: "claude" as const, root: CLAUDE },
+						root: {
+							machine: machineOfHost("box"),
+							cli: "claude" as const,
+							root: CLAUDE,
+						},
 						machine: options.remote,
 					},
 				]
@@ -127,7 +151,7 @@ function serviceOn(
 		sources: async () => sources,
 		load: async () => saved.value,
 		save: async (value) => {
-			saved.value = JSON.parse(JSON.stringify(value));
+			saved.value = JSON.parse(JSON.stringify(value()));
 		},
 		now: options.now ?? (() => NOW),
 	});
@@ -137,7 +161,7 @@ const OWNER: SessionOwner = {
 	agentId: "agent-1",
 	name: "Builder",
 	profile: "Claude",
-	machine: "local",
+	machine: THIS_MACHINE,
 	workspaceId: "ws-1",
 	workspaceLabel: "app",
 	role: "worker",
@@ -146,8 +170,18 @@ const OWNER: SessionOwner = {
 const context = {
 	tasks: [] as readonly TokenTask[],
 	workspaces: [
-		{ id: "ws-1", label: "app", machine: "local", root: "/work/app" },
-		{ id: "ws-2", label: "api", machine: "local", root: "/work/api" },
+		{
+			id: aWorkspaceId("ws-1"),
+			label: "app",
+			machine: THIS_MACHINE,
+			root: workspaceRoot("/work/app"),
+		},
+		{
+			id: aWorkspaceId("ws-2"),
+			label: "api",
+			machine: THIS_MACHINE,
+			root: workspaceRoot("/work/api"),
+		},
 	],
 	windows: { fiveHourResetsAt: Date.parse("2026-11-13T12:00:00.000Z") },
 };
@@ -216,15 +250,19 @@ describe("the transcripts", () => {
 	});
 
 	it("knows a transcript by its path", () => {
-		expect(transcriptOf("claude", CLAUDE, MAIN)).toEqual({ session: SESSION });
-		expect(transcriptOf("claude", CLAUDE, SUB)).toEqual({
+		expect(transcriptOfFile("claude", CLAUDE, MAIN)).toEqual({
+			session: SESSION,
+		});
+		expect(transcriptOfFile("claude", CLAUDE, SUB)).toEqual({
 			session: SESSION,
 			subagent: "abc123",
 		});
-		expect(transcriptOf("claude", CLAUDE, `${CLAUDE}/todos/x.jsonl`)).toBe(
+		expect(transcriptOfFile("claude", CLAUDE, `${CLAUDE}/todos/x.jsonl`)).toBe(
 			undefined,
 		);
-		expect(transcriptOf("codex", CODEX, ROLLOUT)).toEqual({ session: THREAD });
+		expect(transcriptOfFile("codex", CODEX, ROLLOUT)).toEqual({
+			session: THREAD,
+		});
 	});
 
 	it("parses what the machine scripts print", () => {
@@ -251,6 +289,79 @@ describe("the prices", () => {
 		expect(priceOf("claude-opus-5-5")?.label).toBe("Opus 5.5");
 		expect(priceOf("claude-opus-5")?.label).toBe("Opus 5");
 		expect(priceOf("gpt-5.1-codex")).toBe(undefined);
+	});
+
+	it("knows one model by every id it is served under", () => {
+		for (const id of [
+			"claude-haiku-4-5",
+			"claude-haiku-4-5-20251001",
+			"claude-haiku-4-5@20251001",
+			"anthropic.claude-haiku-4-5-20251001-v1:0",
+			"global.anthropic.claude-haiku-4-5-20251001-v1:0",
+			"arn:aws:bedrock:us-west-2:000000000000:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		])
+			expect(modelLabel(id)).toBe("Haiku 4.5");
+		expect(modelLabel("global.anthropic.claude-opus-4-6-v1")).toBe("Opus 4.6");
+		expect(modelLabel("claude-opus-4-20250514")).toBe("Opus 4");
+		expect(modelLabel("global.anthropic.claude-opus-5-6[1m]")).toBe("Opus 5.6");
+	});
+
+	it("never takes a model for another version of it", () => {
+		const counts = {
+			input: 1_000_000,
+			output: 1_000_000,
+			cacheRead: 1_000_000,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		expect(costOf(counts, ratesFor("claude-opus-5-6", counts)!)).toBeCloseTo(
+			24.2,
+		);
+		expect(costOf(counts, ratesFor("claude-sonnet-5-6", counts)!)).toBeCloseTo(
+			12.1,
+		);
+		// Not in the table: its own name, and no price.
+		for (const id of ["claude-opus-5-99", "claude-sonnet-5-99"]) {
+			expect(priceOf(id)).toBeUndefined();
+			expect(ratesFor(id, counts)).toBeUndefined();
+			expect(modelLabel(id)).toBe(id);
+			expect(unpricedName(id, true)).toBe(id);
+		}
+		expect(new Set(PRICE_TABLE.map((row) => row.model)).size).toBe(
+			PRICE_TABLE.length,
+		);
+		for (const row of PRICE_TABLE)
+			expect(canonicalModel(row.model)).toBe(row.model);
+	});
+
+	it("has no price for a fast request on a model with no fast price", () => {
+		const counts = {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		expect(ratesFor("claude-opus-4-8", counts)?.input).toBe(5);
+		expect(ratesFor("claude-opus-4-8", counts, true)).toBeUndefined();
+		expect(unpricedName("claude-opus-4-8", true)).toBe("Opus 4.8 Fast");
+		// Against a limit it counts at the dearest: Fable's fast mode in and
+		// out, Opus 4's cache reads. One with a price counts at its own.
+		for (const id of ["claude-opus-4-8", "claude-opus-5-99", "unknown"])
+			expect(limitRatesFor(id, counts, true)).toEqual({
+				input: 16,
+				output: 80,
+				cacheRead: 1.5,
+			});
+		expect(limitRatesFor("claude-opus-5-6", counts)).toBe(
+			ratesFor("claude-opus-5-6", counts),
+		);
+		// The cache's multiples go on top of the fast price.
+		expect(ratesFor("claude-opus-5", counts, true)).toEqual({
+			input: 10,
+			output: 50,
+			cacheRead: 1,
+		});
 	});
 
 	it("weighs cache reads at the model's price and writes at 1.25× and 2×", () => {
@@ -283,7 +394,7 @@ describe("the index", () => {
 			{},
 		);
 		index.ingest(
-			{ machine: "local", cli: "claude", path: MAIN, session: SESSION },
+			{ machine: THIS_MACHINE, cli: "claude", path: MAIN, session: SESSION },
 			{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, state, events },
 			NOW,
 		);
@@ -374,6 +485,37 @@ describe("the index", () => {
 		).toBe(7);
 	});
 
+	it("keeps what an earlier DevHub read of transcripts that are gone, and counts the others' once", async () => {
+		const read = async (gone: readonly string[], saved?: unknown) => {
+			const machine = machineWithFixtures();
+			machine.put(
+				MAIN.replace(SESSION, "22222222-2222-4222-8222-222222222222"),
+				fixture("claude-session.jsonl"),
+			);
+			for (const path of gone) machine.files.delete(path);
+			const kept = { value: saved };
+			const service = serviceOn(machine, { saved: kept });
+			await service.refresh();
+			await service.save();
+			const totals = totalsOf(service);
+			// And so after the next start, of the file as it is written now.
+			const again = serviceOn(machine, { saved: kept });
+			await again.refresh();
+			expect(totalsOf(again)).toEqual(totals);
+			return totals;
+		};
+		const totalsOf = (service: TokenUsageService) =>
+			service.report({ range: "days7", by: "role" }, context).totals;
+		const old: unknown = JSON.parse(
+			readFileSync(join(WRITTEN, "2026-12-22/token-usage-whole.json"), "utf8"),
+		);
+		const whole = await read([]);
+		for (const gone of [[], [MAIN], [SUB], [ROLLOUT], [MAIN, SUB, ROLLOUT]])
+			expect(await read(gone, old)).toEqual(whole);
+		// Without it they are lost: no transcript says them.
+		expect((await read([ROLLOUT])).requests).toBe(whole.requests - 2);
+	});
+
 	it("leaves the saved index alone when nothing was read this run", async () => {
 		const saved = { value: { version: 1, kept: true } as unknown };
 		await serviceOn(machineWithFixtures(), { saved }).save();
@@ -411,7 +553,7 @@ describe("the index", () => {
 			{},
 		);
 		index.ingest(
-			{ machine: "local", cli: "claude", path: MAIN, session: SESSION },
+			{ machine: THIS_MACHINE, cli: "claude", path: MAIN, session: SESSION },
 			{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, state, events },
 			NOW,
 		);
@@ -490,6 +632,7 @@ describe("the report", () => {
 		);
 		// Codex's model has no pinned price: its tokens are said as unpriced.
 		expect(totals.unpricedTokens).toBe(4000 + 1000 + 300 + 3000 + 4000 + 200);
+		expect(totals.unpricedModels).toEqual(["gpt-5.1-codex"]);
 		expect(totals.hitRate).toBeCloseTo(
 			totals.cacheRead / totals.processedInput,
 		);
@@ -545,8 +688,8 @@ describe("the report", () => {
 			builder.children.map((one) => [one.label, one.totals.requests]),
 		).toEqual([
 			["Survey the parser", 2],
-			["Main conversation", 3],
-			["Subagent inline1", 1],
+			[{ word: "mainConversation" }, 3],
+			[{ word: "subagentNamed", of: ["inline1"] }, 1],
 		]);
 		// A session no Agent of DevHub's ran is said by its folder.
 		const codex = row(report, `outside:local:/work/api`);
@@ -557,7 +700,7 @@ describe("the report", () => {
 	it("counts toward a task what its Agents used while bound", async () => {
 		const report = await reportBy("task", [
 			{
-				id: 7,
+				id: taskId(7),
 				title: "Parser",
 				agents: [
 					{
@@ -569,7 +712,7 @@ describe("the report", () => {
 				],
 			},
 			{
-				id: 8,
+				id: taskId(8),
 				title: "Codex work",
 				agents: [
 					{
@@ -626,46 +769,117 @@ describe("the report", () => {
 });
 
 describe("DevHub's API spend", () => {
-	const billedFor =
-		(machine: string, session: string) =>
-		(m: string, s: string): boolean =>
-			m === machine && s === session;
+	const billedFor = (
+		machine: MachineId,
+		session: string,
+		asides: readonly UsedTokens[] = [],
+	): ApiUse => ({
+		billed: (m, s) => m === machine && s === session,
+		asides: () => asides,
+	});
 
 	it("reads the transcripts itself: no report asked for, no Agent seen running", async () => {
 		const machine = machineWithFixtures();
 		const service = serviceOn(machine);
-		const billed = billedFor("local", SESSION);
+		const billed = billedFor(THIS_MACHINE, SESSION);
 		// What is read so far is nothing; the sum starts a reading.
-		expect(service.apiBilledCost(0, NOW, billed)).toBe(0);
+		expect(service.apiBilledCost(0, NOW, billed).cost).toBe(0);
 		await vi.waitFor(() => {
-			expect(service.apiBilledCost(0, NOW, billed)).toBeGreaterThan(0);
+			expect(service.apiBilledCost(0, NOW, billed).cost).toBeGreaterThan(0);
 		});
 		// Another session in the same time, or the same on another machine: none.
-		expect(service.apiBilledCost(0, NOW, billedFor("local", "other"))).toBe(0);
-		expect(service.apiBilledCost(0, NOW, billedFor("ssh:box", SESSION))).toBe(
-			0,
+		expect(
+			service.apiBilledCost(0, NOW, billedFor(THIS_MACHINE, "other")).cost,
+		).toBe(0);
+		expect(
+			service.apiBilledCost(0, NOW, billedFor(machineOfHost("box"), SESSION))
+				.cost,
+		).toBe(0);
+	});
+
+	it("is not whole until this machine's Claude transcripts are read to their end, and says so when they cannot be", async () => {
+		const machine = machineWithFixtures();
+		const large = `${JSON.stringify({ type: "user", text: "x".repeat(1_000_000) })}\n`;
+		machine.put(
+			MAIN.replace(SESSION, "00000000-0000-4000-8000-00000000beef"),
+			Buffer.from(large.repeat(6)),
 		);
+		const service = serviceOn(machine);
+		const billed = billedFor(THIS_MACHINE, SESSION);
+		const unread = () => service.apiBilledCost(0, NOW, billed).unread;
+		expect(unread()).toEqual({ kind: "reading" });
+		await service.refresh();
+		expect(unread()).toEqual({ kind: "reading" });
+		await service.spendRead();
+		expect(unread()).toBeUndefined();
+		machine.list = () => Promise.reject(new Error("no home"));
+		await service.refresh();
+		await service.refresh();
+		expect(unread()).toEqual({ kind: "failed", why: "no home" });
+	});
+
+	it("counts a request that two sessions' files hold once, whichever was read first", async () => {
+		const FORK = "00000000-0000-4000-8000-00000000f04c";
+		const forked = MAIN.replace(SESSION, FORK);
+		const cost = async (first: string) => {
+			const machine = machineWithFixtures();
+			machine.put(forked, fixture("claude-session.jsonl"));
+			for (const [path, file] of machine.files)
+				file.mtimeMs = path === first ? NOW : NOW - 60_000;
+			const saved = { value: undefined as unknown };
+			const service = serviceOn(machine, { saved });
+			await service.refresh();
+			const sum = (one: TokenUsageService) =>
+				one.apiBilledCost(0, NOW, billedFor(THIS_MACHINE, SESSION)).cost;
+			await service.save();
+			const again = serviceOn(machine, { saved });
+			await again.refresh();
+			expect(sum(again)).toBeCloseTo(sum(service));
+			return sum(service);
+		};
+		const once = await cost(MAIN);
+		expect(once).toBeGreaterThan(0);
+		expect(await cost(forked)).toBeCloseTo(once);
+	});
+
+	it("counts a side question, which is in no transcript", () => {
+		const service = serviceOn(machineWithFixtures());
+		const counts = {
+			input: 1_000_000,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		const use = billedFor(THIS_MACHINE, "none", [
+			{ at: NOW - 1000, model: "claude-opus-5", counts },
+		]);
+		expect(service.apiBilledCost(0, NOW, use).cost).toBeCloseTo(5);
+		expect(service.apiBilledCost(NOW, NOW, use).cost).toBe(0);
 	});
 
 	it("says the same figure in the Task Manager's report", async () => {
 		const service = serviceOn(machineWithFixtures());
 		await service.refresh();
-		const billed = billedFor("local", SESSION);
+		const billed = billedFor(THIS_MACHINE, SESSION);
 		const report = service.report(
 			{ range: "days7", by: "agent" },
 			{
 				...context,
-				apiBilled: billed,
-				apiCredit: {
-					from: 0,
-					spendUsd: 0,
-					limitUsd: 10,
-					remainingUsd: 10,
+				api: {
+					use: billed,
+					credit: {
+						from: 0,
+						spendUsd: 0,
+						countedUsd: 0,
+						limitUsd: 10,
+						remainingUsd: 10,
+					},
 				},
 			},
 		);
 		expect(report.api?.devhub.cost).toBeCloseTo(
-			service.apiBilledCost(report.api!.from, NOW, billed),
+			service.apiBilledCost(report.api!.from, NOW, billed).cost,
 		);
 		expect(report.api?.devhub.cost).toBeGreaterThan(0);
 	});

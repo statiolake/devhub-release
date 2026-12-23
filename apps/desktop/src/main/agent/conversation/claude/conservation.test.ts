@@ -1,13 +1,14 @@
+import { sessionId } from "../../../../model/ids.js";
+import { entryId } from "../../../../model/conversation.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ConversationCommand } from "../protocolAdapter.js";
-import { RESTART_MARK } from "../protocolAdapter.js";
+import { RESTART_MARK, resumeMark, rewindMark } from "../journalMarks.js";
 import {
 	WrittenSends,
 	conservationProblems,
 	sendAccount,
 	seeded,
-	foldOf,
-	BareFold,
+	PageFold,
 	ledgerProblems,
 } from "../conservation.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
@@ -54,7 +55,7 @@ type Line = { readonly side: "sent" | "received"; readonly line: string };
 /** A conversation driven at random, every line kept for a replay. */
 class Walk {
 	readonly adapter = new ClaudeAdapter("walk");
-	readonly bare = new BareFold();
+	readonly page = new PageFold();
 	readonly lines: Line[] = [];
 	readonly written = new WrittenSends();
 	#uuids = 0;
@@ -65,14 +66,14 @@ class Walk {
 
 	sent(line: string): void {
 		this.lines.push({ side: "sent", line });
-		this.bare.take(this.adapter.sent(line));
+		this.page.take(this.adapter.sent(line));
 		this.written.see(this.adapter.transcript);
 	}
 
 	received(line: string): void {
 		this.lines.push({ side: "received", line });
 		const step = this.adapter.received(line);
-		this.bare.take(step);
+		this.page.take(step);
 		for (const reply of step.replies) this.sent(reply);
 	}
 
@@ -117,8 +118,8 @@ class Walk {
 		return [
 			...conservationProblems(this.adapter.transcript, this.written.ids),
 			...this.written.reused.map((id) => `${id} was written again`),
-			...ledgerProblems(foldOf(this.adapter)),
-			...this.bare.problems(foldOf(this.adapter)),
+			...ledgerProblems(this.adapter.fold),
+			...this.page.problems(this.adapter.fold),
 		];
 	}
 }
@@ -158,11 +159,9 @@ function step(walk: Walk, random: () => number): void {
 			(entry) => entry.kind === "user" && entry.rewindable,
 		);
 		if (targets.length === 0) return;
-		walk.startedAgain(
-			json({ type: "devhub_rewind", message: at(targets.map((t) => t.id)) }),
-		);
+		walk.startedAgain(rewindMark(entryId(at(targets.map((t) => t.id))), false));
 	} else {
-		walk.startedAgain(json({ type: "devhub_resume", session: "other" }));
+		walk.startedAgain(resumeMark(sessionId("other")));
 	}
 }
 
@@ -257,7 +256,7 @@ describe("the messages written to Claude", () => {
 		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
 		walk.startedAgain(RESTART_MARK);
 		expect(walk.adapter.transcript.dropped).toEqual([
-			{ send: "sent:1", reason: "restart" },
+			{ send: "sent:1", reason: "cli_gone" },
 		]);
 		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
 		const uuid = walk.uuid();
@@ -265,16 +264,16 @@ describe("the messages written to Claude", () => {
 		walk.received(RESULT);
 		walk.perform({ kind: "send", text: "go on", images: [], origin: "person" });
 		// Rewound to before "look": it goes with its entry; "go on" was never taken.
-		walk.startedAgain(json({ type: "devhub_rewind", message: `user:${uuid}` }));
+		walk.startedAgain(rewindMark(entryId(`user:${uuid}`), false));
 		expect(walk.adapter.transcript.dropped.slice(1)).toEqual([
-			{ send: "sent:3", reason: "rewind" },
-			{ send: "sent:2", reason: "rewind" },
+			{ send: "sent:3", reason: "cli_gone" },
+			{ send: "sent:2", reason: "left" },
 		]);
 		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });
-		walk.startedAgain(json({ type: "devhub_resume", session: "other" }));
+		walk.startedAgain(resumeMark(sessionId("other")));
 		expect(walk.adapter.transcript.dropped.at(-1)).toEqual({
 			send: "sent:4",
-			reason: "resume",
+			reason: "cli_gone",
 		});
 		expect(walk.problems()).toEqual([]);
 	});
@@ -368,8 +367,8 @@ describe("whether Claude has a turn open", () => {
 				mark === "restart"
 					? RESTART_MARK
 					: mark === "rewind"
-						? json({ type: "devhub_rewind", message: rewindable(walk) })
-						: json({ type: "devhub_resume", session: "other" }),
+						? rewindMark(entryId(rewindable(walk)), false)
+						: resumeMark(sessionId("other")),
 			);
 			expect(open(walk), mark).toBe(false);
 			expect(
@@ -382,7 +381,7 @@ describe("whether Claude has a turn open", () => {
 
 	it("is not raised by a resumed session's past read back", () => {
 		const walk = new Walk();
-		walk.startedAgain(json({ type: "devhub_resume", session: "other" }));
+		walk.startedAgain(resumeMark(sessionId("other")));
 		walk.received(
 			json({
 				type: "devhub_history",
@@ -461,7 +460,7 @@ describe("Claude echoing one message twice, under one uuid", () => {
 		}
 		expect(logged).toEqual([
 			expect.stringMatching(
-				/protocol oddity \(transcript invariant\) on a "user" line, skipped; the conversation goes on/u,
+				/printed a "user" line DevHub could not follow \(.*\); DevHub skipped it$/u,
 			),
 		]);
 		const notices = walk.adapter.transcript.entries.filter(
@@ -553,7 +552,7 @@ describe("a message DevHub injects", () => {
 		write("go on");
 		walk.received(echo("go on", walk.uuid()));
 		walk.received(RESULT);
-		walk.startedAgain(json({ type: "devhub_resume", session: "other" }));
+		walk.startedAgain(resumeMark(sessionId("other")));
 		write("look");
 		expect(walk.problems()).toEqual([]);
 	});
@@ -585,7 +584,7 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		// The line went through: the message is an entry, and its turn answers it.
 		expect(walk.adapter.transcript.sending).toEqual([]);
 		walk.received(RESULT);
-		const fold = foldOf(walk.adapter);
+		const fold = walk.adapter.fold;
 		expect(fold.account().ends.map((end) => end.answers)).toEqual([["sent:1"]]);
 		// A second break is said again, not once per kind.
 		walk.perform({ kind: "send", text: "look", images: [], origin: "person" });

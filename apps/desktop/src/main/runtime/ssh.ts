@@ -1,15 +1,17 @@
 /**
  * A host behind OpenSSH, as a `Runtime`.
  *
- * What is *here* is only the transport and the things that are true of ssh and
- * of nothing else: one client process per operation, multiplexed over one
- * connection per host; the control socket and its 104-byte path arithmetic; the
- * session limit sshd imposes on a multiplexed connection; the forwards added to
- * a master that is already up; and the failures ssh itself has, as opposed to
- * the failures of the command it carried. Everything a machine does when you
- * run POSIX `sh` on it — the login environment, the filesystem operations, the
- * `HEAD` poll, the tmux install, the terminal launcher — is in
- * `remoteShellRuntime.ts`, because none of it knows what carried it.
+ * What is *here* is the connection: one client process per operation,
+ * multiplexed over one connection per host, and the opening of that. Every ssh
+ * is named in one place (`#client`), which refuses a machine that was let go
+ * of, and everything that would authenticate waits at one gate (`#gate`). What has a state of its
+ * own beside that is a part, which asks through the runtime and names no ssh
+ * itself: the person's configuration (`sshHostConfig.ts`), the master's process
+ * and socket (`controlMaster.ts`) and its sessions (`muxSessions.ts`), the hub
+ * (`hostHub.ts`), DevHub's control socket over there (`controlForward.ts`), the
+ * `devhub` launcher (`hostLauncher.ts`), and how the machine stands
+ * (`machineStanding.ts`). Everything a machine does when you run POSIX `sh` on it
+ * is in `remoteShellRuntime.ts`, because none of it knows what carried it.
  *
  * Two consequences of the architecture are worth stating up front, because they
  * are why `RemoteShellRuntime` composes scripts rather than argvs.
@@ -17,7 +19,7 @@
  * **`ssh host -- a b c` does not deliver an argv.** OpenSSH joins its remaining
  * words with spaces and hands the string to the remote login shell. So every
  * operation composes a POSIX shell script itself, with `shellQuote`
- * (`quote.ts`) and nothing else, and hands ssh exactly one word.
+ * (`model/shellQuote.ts`) and nothing else, and hands ssh exactly one word.
  *
  * **What is bounded is the local ssh client.** `#send` hands `runBounded` — the
  * same function `LocalRuntime` uses for its children — an ssh command line, so
@@ -28,37 +30,31 @@
  * from sshd.
  */
 
+import { type MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { childEnvironment } from "../shell/loginEnvironment.js";
-import { join } from "node:path";
+import {
+	childEnvironment,
+	childEnvironmentMade,
+} from "../shell/loginEnvironment.js";
 import { StringDecoder } from "node:string_decoder";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
-import { RollingTally } from "../diagnostics/rollingTally.js";
+import { privateDirectory } from "./privateDirectory.js";
+import { RoundTrips } from "./roundTrips.js";
 import {
 	errorWireAt,
 	failureText,
 	NamedFailure,
 	withSummary,
-} from "../../model/wire.js";
-import {
-	OperationDeadline,
-	runBounded,
-	type CommandOutput,
-} from "../terminal/command.js";
+} from "../../model/failure.js";
+import type { CommandSpec } from "../terminal/childRun.js";
+import { OperationDeadline, runBounded } from "../terminal/command.js";
 import {
 	CancellationToken,
 	PortFailure,
 	portFailure,
 } from "../terminal/ports.js";
-import {
-	HUB_LOST,
-	HUB_UNAVAILABLE,
-	type HubRoute,
-} from "../terminal/hubChild.js";
+import { HUB_UNAVAILABLE, type HubRoute } from "../terminal/hubChild.js";
 import {
 	openPty,
 	type Pty,
@@ -70,30 +66,34 @@ import {
 	remoteReconcileIntervalMs,
 } from "./cadence.js";
 import type { StreamLaunch } from "./byteStream.js";
-import { runtimeConnected } from "./connectivity.js";
-import { shellQuote } from "./quote.js";
 import {
-	describeFailure,
 	HEAD_WATCH_POLL_MS,
-	lastLine,
-	PROBE_LIMITS,
-	PROBE_TIMEOUT_MS,
 	RemoteShellRuntime,
-	remoteScript,
-	SCRIPT_MARKER,
 	untilCancelled,
 } from "./remoteShellRuntime.js";
+import {
+	PROBE_LIMITS,
+	PROBE_TIMEOUT_MS,
+	remoteScript,
+	scriptRefusal,
+} from "./remoteScript.js";
 import type {
+	ExecLimits,
 	ExecRequest,
 	ExecResult,
 	LoopbackForward,
-	MachineCommand,
 	PtyRequest,
 	Runtime,
 	RuntimeCadence,
-	RuntimeId,
 	RuntimeReading,
+	StreamEnd,
+	TerminalLauncher,
+	TerminalLauncherSpec,
 } from "./runtime.js";
+import {
+	silenceRefusal,
+	type MachineSilence,
+} from "../../model/machineSilence.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import { sshHelperEnvironment } from "./bundledSsh.js";
 import {
@@ -101,7 +101,6 @@ import {
 	controlStamp,
 	isClientSpawnFailure,
 	sshClientGone,
-	sayUnsupportedOptions,
 	sshClientReady,
 } from "./sshClient.js";
 import {
@@ -110,76 +109,53 @@ import {
 	readTailscaleCheck,
 	holdExit,
 	TailscaleBanners,
-	tailscaleSignInChanged,
-	withoutLinks,
+	withoutSignInLinks,
 	type TailscaleCheck,
 	type TailscaleSignIn,
 } from "./tailscaleCheck.js";
+import { withoutLinks } from "../../model/withoutLinks.js";
 
-export {
-	errnoFromMessage,
-	parseLoginEnvironment,
-	remoteScript,
-	unsupportedPlatformFailure,
-} from "./remoteShellRuntime.js";
-
-/** How many recent round trips a median is taken over. */
-const LATENCY_SAMPLES = 16;
-const A_MINUTE = 60 * 1000;
-
-/**
- * The longest a control socket's path may be.
- *
- * `sun_path` is 104 bytes on macOS, including the terminating NUL, and OpenSSH
- * fails per-command with `unix_listener: path too long` when the expanded path
- * does not fit. Four bytes of headroom under 104 is the margin, and the check is
- * arithmetic at construction rather than a connection that goes wrong later.
- */
-export const CONTROL_PATH_LIMIT = 100;
-
-/**
- * How long OpenSSH expands `%C` to.
- *
- * A SHA-1 of `(local host, remote host, port, user)` in hex. It is a constant
- * because the length of the path is decided before any host is contacted.
- */
-const CONTROL_TOKEN_LENGTH = 40;
-
-/**
- * What the master adds to the path while it binds.
- *
- * `ControlMaster` listens on `<path>.<16 random characters>` and renames that
- * into place (OpenSSH's `muxserver_listen`), so the socket that must fit is
- * seventeen bytes longer than the one named.
- */
-const CONTROL_BIND_SUFFIX = `.${"X".repeat(16)}`;
-
-/** How long the multiplexed connection outlives the last command on it. */
-const CONTROL_PERSIST = "10m";
+import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
+import { programWhy } from "../../model/programSaid.js";
+import type { MachineNames } from "../../model/machineName.js";
+import {
+	AUTHENTICATION_READ_SECONDS,
+	controlPathOf,
+	fitsControlPath,
+	sshOptionArgv,
+} from "./sshOptions.js";
+import { socketPathMost } from "./socketDirectory.js";
+import {
+	clientFailure,
+	isLetGo,
+	isTimedOut,
+	isTransportFailure,
+	needsPersonFailure,
+	signInFailure,
+	unreachableFailure,
+} from "./sshFailures.js";
+import {
+	isMuxFailure,
+	muxFallbackWarning,
+	MuxSessions,
+} from "./muxSessions.js";
+import { HostLauncher } from "./hostLauncher.js";
+import { type HostKeys, SshHostConfig } from "./sshHostConfig.js";
+import { ControlMaster } from "./controlMaster.js";
+import { ControlSocketForward } from "./controlForward.js";
+import { HostHub, hubFailureCode } from "./hostHub.js";
+import {
+	MACHINE_ASK_AGAIN_MS,
+	type LetGoReason,
+	MachineStanding,
+	SILENT_AFTER_MS,
+} from "./machineStanding.js";
+import { baseName } from "../../model/pathNames.js";
+import { machineOfHost } from "../../model/machineId.js";
 
 /**
- * How many commands may be in flight through one ControlMaster at once.
- *
- * sshd's `MaxSessions` is 10 per connection by default, and a multiplexed
- * client that asks for an eleventh does not queue — it fails, with
- * `mux_client_request_session: send fds failed`, and OpenSSH exits 255 with
- * nothing on stdout, which is indistinguishable from the host being down. That
- * is what a packaged run measured: a close that failed twice at the terminal
- * step saying `DevHub cannot reach <host>` while the master was alive and
- * DevHub was running 155 execs a minute through it.
- *
- * Six rather than ten, because the master is shared with things DevHub did not
- * count: the reverse-forwarded control socket's channel, the local forward of
- * the remote extension host, the person's own `ssh` if they reuse it, and the
- * pty of every terminal and Agent, each of which holds a session for as long as
- * it is open. The headroom is the point — a limit that is exactly the server's
- * is a limit that is exceeded whenever anything else uses the connection.
- */
-const MUX_SESSION_LIMIT = 6;
-
-/**
- * How long opening a connection may take, Tailscale sign-in aside: today's
- * first command's budget, which is what used to bound it.
+ * How long opening a connection may take, Tailscale sign-in aside: what a
+ * probe on a machine is given.
  */
 const OPEN_TIMEOUT_MS = PROBE_TIMEOUT_MS;
 
@@ -193,157 +169,26 @@ const OPEN_TIMEOUT_MS = PROBE_TIMEOUT_MS;
  */
 const SIGN_IN_LIMIT_MS = 40 * 60_000;
 
-/** The master's liveness check: a keepalive this often, this many missed. */
-const KEEPALIVE_SECONDS = 15;
-const KEEPALIVE_MISSES = 3;
-
 /**
- * How long OpenSSH waits on any read during authentication: the keepalive's
- * whole budget. A check held on a connection that keeps its keepalive — the
- * master's own, when a rule checks every connection — is lost after this.
- */
-export const AUTHENTICATION_READ_SECONDS = KEEPALIVE_SECONDS * KEEPALIVE_MISSES;
-
-/** How long a host whose hub could not be started goes without one. */
-const HUB_RETRY_MS = 5 * 60_000;
-
-/** The `HUB_*` code a failure from a hub child carries, if any. */
-function hubFailureCode(failure: unknown): string | undefined {
-	for (let at: unknown = failure; at instanceof Error; at = at.cause) {
-		const code = (at as { code?: unknown }).code;
-		if (code === HUB_UNAVAILABLE || code === HUB_LOST) return code;
-	}
-	return undefined;
-}
-
-/**
- * How many commands always run, however many long-lived sessions (ptys,
- * Agent journals) hold the master's slots. See `MuxSessions#commandMayStart`.
- */
-const COMMANDS_ALWAYS_SERVED = 2;
-
-/**
- * The sessions in flight through one host's ControlMaster.
+ * How long a machine has to answer the question asked of it after this
+ * computer wakes (`SshRuntime.resumed`), counted only while the system says
+ * there is a network.
  *
- * A counting semaphore, and it is here rather than in a general utility
- * because the thing it counts is specific: sshd's per-connection session
- * limit. Two ways in, because there are two kinds of caller and only one of
- * them can wait.
- *
- * `acquire` is for `exec`, which is a promise already and is the flood — the
- * reconcile loop, the repository poll, the head watch. It queues, in order,
- * and that queueing is the whole fix: a bounded number of round trips takes
- * marginally longer and always arrives, where an unbounded number fails and
- * reports the host as unreachable.
- *
- * `take` is for `spawnPty`, which is synchronous and must not wait: a person
- * pressed Ctrl+` and a terminal that queues behind a reconcile round is a
- * terminal that appears to hang. So a pty takes a slot whether or not one is
- * free — it may push the count over the limit — and holds it for its whole
- * life. The effect is that terminals and Agents are always served and execs
- * give way to them, which is the right order: one is a person waiting and the
- * other is a poll. Give way, not stop: a few commands always go, however many
- * long-lived sessions there are (`#commandMayStart`), because the messages to
- * an Agent and the reads of its state are commands too.
+ * Not less than what a connection that survived the sleep needs to be heard
+ * from. A network is still being joined, addressed and routed for some seconds
+ * after the system says it is there, and TCP sends again what was lost on a
+ * timer that doubles (about 0.2, 0.6, 1.4, 3, 6 and 13 s), so a link that is
+ * back after 7 s says so at 13. A shorter limit drops connections that were
+ * about to answer. A longer one only leaves a dead one standing: ssh itself
+ * gives it up after `AUTHENTICATION_READ_SECONDS`.
  */
-export class MuxSessions {
-	readonly #limit: number;
-	readonly #waiting: ((release: () => void) => void)[] = [];
-	/** Every session open: the commands and the long-lived ones. */
-	#held = 0;
-	/** The commands among them (`acquire`). */
-	#commands = 0;
+const WAKE_ANSWER_MS = 15_000;
 
-	constructor(limit: number = MUX_SESSION_LIMIT) {
-		this.#limit = limit;
-	}
+/** How often the network is looked at. */
+const LOOK_MS = 250;
 
-	/** How many sessions are open through the master right now. */
-	get held(): number {
-		return this.#held;
-	}
-
-	/** How many commands are queued for a slot. */
-	get waiting(): number {
-		return this.#waiting.length;
-	}
-
-	/** A slot, when there is one. Release exactly once, in a `finally`. */
-	acquire(): Promise<() => void> {
-		if (this.#waiting.length === 0 && this.#commandMayStart()) {
-			return Promise.resolve(this.#command());
-		}
-		// Counted in by the release that hands it the slot, not when it
-		// resumes, so a count read in between is already true.
-		return new Promise((resolve) => this.#waiting.push(resolve));
-	}
-
-	/** A slot now, free or not. See the class comment. */
-	take(): () => void {
-		return this.#hold(() => undefined);
-	}
-
-	/**
-	 * Whether one more command may go now.
-	 *
-	 * Under the limit, always; at or over it, still while fewer than
-	 * `COMMANDS_ALWAYS_SERVED` commands are in flight. Long-lived sessions
-	 * take their slot without asking and keep it — six of them (three Agents'
-	 * journals and three terminals) once filled the limit, and every command
-	 * after that waited for one of them to close: six and a half minutes in
-	 * which no message reached an Agent and no reply was read. A command over
-	 * the limit that sshd does refuse is retried off the master
-	 * (`isMuxFailure`), which is slower; one that never starts is a host that
-	 * looks dead.
-	 */
-	#commandMayStart(): boolean {
-		return this.#held < this.#limit || this.#commands < COMMANDS_ALWAYS_SERVED;
-	}
-
-	#command(): () => void {
-		this.#commands += 1;
-		return this.#hold(() => {
-			this.#commands -= 1;
-		});
-	}
-
-	#hold(onRelease: () => void): () => void {
-		this.#held += 1;
-		let released = false;
-		return () => {
-			// Idempotent because a pty's exit can be reported more than once and
-			// a release that ran twice would let two extra sessions through.
-			if (released) return;
-			released = true;
-			this.#held -= 1;
-			onRelease();
-			// Hand on every slot that is free now, in order.
-			while (this.#waiting.length > 0 && this.#commandMayStart()) {
-				this.#waiting.shift()?.(this.#command());
-			}
-		};
-	}
-}
-
-/**
- * Whether ssh's own multiplexing is what refused, rather than the host.
- *
- * OpenSSH's mux client writes these to stderr and exits 255 with no stdout,
- * which `clientFailure` would otherwise read as "the host is unreachable" —
- * and that sentence sent a person to check a host that was answering fine.
- * The strings are the mux client's own (`mux_client_*`), plus the two the
- * master writes when it is going away underneath a command.
- */
-export function isMuxFailure(result: ExecResult): boolean {
-	if (result.code !== 255 || result.stdout.byteLength > 0) return false;
-	const said = result.stderr.toString("utf8").toLowerCase();
-	return (
-		said.includes("mux_client") ||
-		said.includes("control socket connect") ||
-		said.includes("multiplexing") ||
-		said.includes("session open refused")
-	);
-}
+const later = (ms: number): Promise<void> =>
+	new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A minute between repository polls, remote or not: the number is the same. */
 const REPOSITORY_POLL_MS = 60 * 1000;
@@ -378,8 +223,8 @@ export interface SshRuntimeOptions {
 	 */
 	readonly sshVersion: string;
 	/**
-	 * The build of DevHub's tools that client came in (`bundledSshBuild`:
-	 * the tools' key), recorded with the version in a control directory's
+	 * Which build of that client it is (`bundledSshBuild`: its key in
+	 * DevHub's tools), recorded with the version in a control directory's
 	 * stamp (`controlStamp`). Absent in tests, whose clients are fakes.
 	 */
 	readonly sshBuild?: string;
@@ -409,14 +254,73 @@ export interface SshRuntimeOptions {
 	readonly node?: ToolDelivery;
 	/** How long opening a connection may take, sign-in aside (`OPEN_TIMEOUT_MS`). */
 	readonly openTimeoutMs?: number;
+	/** How long the machine has to answer after a wake (`WAKE_ANSWER_MS`). */
+	readonly wakeAnswerMs?: number;
+	/** How soon a machine that does not answer is asked again (`MACHINE_ASK_AGAIN_MS`). */
+	readonly askAgainMs?: number;
+	/**
+	 * Whether this computer has a network now, as the system says it: no is
+	 * believed, yes is not proof. Absent (tests, the PTY program): yes.
+	 */
+	readonly online?: () => boolean;
 	/**
 	 * DevHub's SSH secrets (`main/secrets/ssh/sshSecrets.ts`): the agent
-	 * holding `[[ssh.keys]]`, and the askpass for a host with a password or
-	 * passphrase to answer. Asked at every ssh, so a changed setting is
+	 * holding `[[ssh.keys]]`, and the askpass every prompt of DevHub's ssh
+	 * goes to. Asked at every ssh, so a changed setting is
 	 * used by the next one. Absent (tests, the PTY program): `BatchMode=yes`
 	 * and the person's own environment, as ever.
 	 */
 	readonly secrets?: SshRuntimeSecrets;
+	/**
+	 * This host's former runtime, while it is still being let go of: settled
+	 * once its master is gone (`dispose`), and never a rejection. The two have
+	 * one control socket (`%C`), so what runs before that runs on the master
+	 * that is about to exit. Absent: there is none (`registry.ts`).
+	 */
+	readonly former?: Promise<void> | undefined;
+}
+
+/** DevHub's own ssh to a host, to be started. */
+type OwnSshSpec = CommandSpec & { readonly ownSsh: string };
+
+/** One opening of DevHub's own ssh to a host, as the askpass sees it. */
+export interface SshOpening {
+	/**
+	 * Whether a question of this host's ssh stands before the person now
+	 * (1Password's or the Keychain's own among them, while a key is read):
+	 * the wait is theirs, and the opening's time budget does not run.
+	 */
+	standing(): boolean;
+	/**
+	 * Whether the askpass took something from the person that only another
+	 * ssh can use (a key opened with a typed passphrase): true once, and
+	 * the opening runs its ssh again.
+	 */
+	again(): boolean;
+	/**
+	 * Whether it went without something only the person can give: ssh had
+	 * something to ask that was put to nobody (nobody waited to be asked, or
+	 * they had refused it, `declined`), or a key DevHub holds was not read.
+	 * A key is read once per ask, so the opening is not run again by itself.
+	 */
+	unasked(): boolean;
+	/** The opening is over. */
+	end(): void;
+}
+
+/** What DevHub's own ssh to one host runs with. */
+export interface SshConnectionSecrets {
+	/** Whether it answers prompts through the askpass (`BatchMode` off). */
+	readonly askpass: boolean;
+	/** The variables it runs with, beside its own. */
+	readonly environment: Readonly<Record<string, string>>;
+	/**
+	 * DevHub's socket for the host, to name on ssh's command line (`-o
+	 * IdentityAgent=`): a host's `IdentityAgent` in ssh_config would
+	 * otherwise take ssh past it. Undefined: DevHub has no socket for the
+	 * host (no key held, no `IdentityAgent`).
+	 */
+	readonly identityAgent?: string;
 }
 
 /** What `SshRuntime` asks of DevHub's SSH secrets, per ssh it runs. */
@@ -426,421 +330,26 @@ export interface SshRuntimeSecrets {
 	 * password prompt says them. `hostKeys`: where the host keys of this
 	 * host's connections are known, its `ProxyJump` hops included
 	 * (`HostKeys`); the agent signs for DevHub's own ssh only on a
-	 * connection bound to one of those keys.
+	 * connection bound to one of those keys. `identityAgent`: the host's
+	 * `IdentityAgent` as `ssh -G` printed it (undefined: none set, or not
+	 * asked yet), which DevHub's socket for the host passes through to.
+	 * Answers `identityAgent` when DevHub has a socket for the host: named
+	 * on ssh's command line, since ssh_config's would take ssh past it.
 	 */
 	connection(
 		host: string,
 		names: readonly string[],
 		hostKeys: HostKeys,
-	): {
-		readonly askpass: boolean;
-		readonly environment: Readonly<Record<string, string>>;
-	};
-}
-
-/**
- * Where the host keys of DevHub's own ssh to a host are known: the names
- * known_hosts holds them under and the known_hosts files ssh reads
- * (`hostKeysOf`). DevHub's agent signs for that ssh only on a connection
- * bound to one of those keys (`main/secrets/ssh/sshSecrets.ts`).
- */
-export interface HostKeys {
-	readonly names: readonly string[];
-	/** Empty: the default files. */
-	readonly files: readonly string[];
-}
-
-/** One `ProxyJump` hop, as `ssh -G` prints it. */
-export interface JumpHop {
-	readonly host: string;
-	readonly port: string | undefined;
-}
-
-/**
- * What `ssh -G <host>` printed (`resolved`) says of the host's keys: its
- * `HostKeyAlias` if it has one, else its alias and `HostName` (each also
- * as `[name]:port` off port 22, which a hashed line needs); the files of
- * `UserKnownHostsFile` and `GlobalKnownHostsFile`; and its `ProxyJump`
- * hops, whose ssh binds DevHub's agent to each hop's own key, to be asked
- * `-G` in turn (`hopArgv`).
- */
-export function hostKeysOf(
-	resolved: string,
-	host: string,
-): { names: string[]; files: string[]; hops: JumpHop[] } {
-	const field = (name: string) =>
-		new RegExp(`^${name} (.+)$`, "mu").exec(resolved)?.[1]?.trim();
-	const alias = field("hostkeyalias");
-	const hostName = field("hostname");
-	const port = field("port");
-	const plain =
-		hostName === undefined || hostName === host ? [host] : [host, hostName];
-	const names =
-		alias !== undefined && alias !== "none"
-			? [alias]
-			: port === undefined || port === "22"
-				? plain
-				: [...plain, ...plain.map((name) => `[${name}]:${port}`)];
-	const files = ["userknownhostsfile", "globalknownhostsfile"].flatMap(
-		(name) => field(name)?.split(/\s+/u) ?? [],
-	);
-	const hops: JumpHop[] = [];
-	const jump = field("proxyjump");
-	if (jump !== undefined && jump !== "none")
-		for (const hop of jump.split(",")) {
-			const at = hop.lastIndexOf("@");
-			const place = at < 0 ? hop : hop.slice(at + 1);
-			const parsed =
-				/^\[([^\]]+)\](?::(\d+))?$/u.exec(place) ??
-				/^([^:]+)(?::(\d+))?$/u.exec(place);
-			if (parsed !== null) hops.push({ host: parsed[1]!, port: parsed[2] });
-		}
-	return { names, files, hops };
-}
-
-/** `ssh -G` for a `ProxyJump` hop: its host, with its port when the hop names one. */
-export function hopArgv(hop: JumpHop): string[] {
-	return [...(hop.port === undefined ? [] : ["-p", hop.port]), "-G", hop.host];
-}
-
-/**
- * Where the control socket for a profile lives, or why it cannot.
- *
- * `<userData>/ssh/%C` is the first choice, because every other resource DevHub
- * keys on the profile and a second DevHub must not adopt the first one's
- * connection. On macOS that is well over a hundred characters under
- * `~/Library/Application Support/…` once the master's bind suffix is counted,
- * so `~/.devhub/ssh/<profile>/%C` is the named fallback — short on any
- * machine. If even that does not fit, this throws and says both numbers,
- * because the alternative is `ssh` failing on every command with a message
- * about a listener nobody asked for.
- */
-export function chooseControlDirectory(
-	userDataDirectory: string,
-	home: string,
-): string {
-	const preferred = join(userDataDirectory, "ssh");
-	if (fitsControlPath(preferred)) return preferred;
-	const fallback = join(home, ".devhub", "ssh", profileTag(userDataDirectory));
-	if (fitsControlPath(fallback)) return fallback;
-	throw new Error(
-		`no ssh control socket fits: ${controlPathOf(preferred)} and ` +
-			`${controlPathOf(fallback)} are both longer than ${String(
-				CONTROL_PATH_LIMIT,
-			)} bytes`,
-	);
-}
-
-/**
- * Which DevHub a fallback control directory belongs to.
- *
- * `%C` hashes the *connection* — local host, remote host, port, user — and
- * nothing about DevHub, so two profiles reaching the same host expand to the
- * same socket name. Under `<userData>/ssh` that is harmless, because the
- * directory is already the profile's; under the shared `~/.devhub/ssh` it
- * meant a second DevHub adopting the first one's master, which is the one
- * thing the preferred path exists to prevent. So the fallback carries the
- * profile too — eight hex characters of the user data directory, because the
- * whole reason this branch exists is that the full path was too long.
- */
-function profileTag(userDataDirectory: string): string {
-	return createHash("sha256")
-		.update(userDataDirectory)
-		.digest("hex")
-		.slice(0, 8);
-}
-
-/**
- * The longest path OpenSSH will actually bind: `%C` at its expanded length,
- * plus the temporary suffix the master binds under first.
- */
-export function controlPathOf(directory: string): string {
-	return join(
-		directory,
-		"C".repeat(CONTROL_TOKEN_LENGTH) + CONTROL_BIND_SUFFIX,
-	);
-}
-
-function fitsControlPath(directory: string): boolean {
-	return (
-		Buffer.byteLength(controlPathOf(directory), "utf8") <= CONTROL_PATH_LIMIT
-	);
-}
-
-/**
- * The options DevHub sets on every ssh it runs, and why each one is here.
- *
- * `-F` is deliberately absent: the default `~/.ssh/config` is exactly what must
- * be read, because the host is usually an alias and not a hostname.
- * `StrictHostKeyChecking` is deliberately absent too — that is the person's
- * decision, and a runtime that quietly set it to `no` would be answering a
- * security question on their behalf. `ProxyCommand` and `ProxyJump` are left
- * alone because they are how a lot of real hosts are reached.
- *
- * `BatchMode=yes` is not a hardening flag, it is load-bearing: DevHub's own ssh
- * has no pane to prompt in, so it must fail rather than sit at a password
- * prompt no one can see. The one exception is `askpass`: a host DevHub has a
- * password or passphrase for (`docs/secrets.md`, "SSH") runs with
- * `BatchMode=no` and the askpass forced (`SSH_ASKPASS_REQUIRE=force`, in the
- * environment `SshRuntimeSecrets` gives), so every prompt goes to DevHub,
- * which answers it or refuses — never to a terminal. One password prompt:
- * a refused or wrong answer is not asked again.
- */
-export function sshOptionArgv(
-	// `undefined` is the one-off connection: no master, and said out loud
-	// rather than left out, because a `~/.ssh/config` that sets `ControlMaster`
-	// would otherwise put DevHub back on the master this call exists to avoid.
-	// See `#run`'s mux retry.
-	controlDirectory: string | undefined,
+		identityAgent: string | undefined,
+	): SshConnectionSecrets;
 	/**
-	 * What the ssh is for. `command`: a command, over the master. `open`: the
-	 * one ssh that builds the master (`SshRuntime#open`) — banners on, because
-	 * a Tailscale check is one. `hold`: the connection that waits for a
-	 * Tailscale sign-in — banners on, and no read timeout, because OpenSSH
-	 * bounds every read during authentication by `ServerAliveInterval` ×
-	 * `ServerAliveCountMax` (45 s here) and a held authentication reads
-	 * nothing until the person has signed in. Options, not appended
-	 * overrides: ssh keeps the *first* value of a repeated `-o`.
+	 * The ssh that opens `host`'s connection runs now. `asks`: whether a
+	 * person waits on it, read when ssh has something to ask (a password,
+	 * a passphrase, a new host's key); only then is the person asked.
 	 */
-	purpose: "command" | "open" | "hold" = "command",
-	askpass = false,
-): string[] {
-	return [
-		"-o",
-		askpass ? "BatchMode=no" : "BatchMode=yes",
-		...(askpass ? ["-o", "NumberOfPasswordPrompts=1"] : []),
-		// A person's `LogLevel ERROR` would hide the banner the check is.
-		...(purpose === "command" ? [] : ["-o", "LogLevel=INFO"]),
-		...(controlDirectory === undefined
-			? ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
-			: [
-					"-o",
-					"ControlMaster=auto",
-					"-o",
-					// Quoted: ssh splits an option's value at whitespace, and the
-					// preferred directory is under `~/Library/Application Support`.
-					`ControlPath="${join(controlDirectory, "%C")}"`,
-					"-o",
-					`ControlPersist=${CONTROL_PERSIST}`,
-				]),
-		...(purpose === "hold"
-			? ["-o", "ServerAliveInterval=0"]
-			: [
-					"-o",
-					`ServerAliveInterval=${String(KEEPALIVE_SECONDS)}`,
-					"-o",
-					`ServerAliveCountMax=${String(KEEPALIVE_MISSES)}`,
-				]),
-		"-o",
-		"ConnectTimeout=10",
-	];
-}
-
-/**
- * The sentence a host DevHub cannot log into gets, composed once.
- *
- * It is one sentence in one place because the state it describes is a real and
- * confusing one — the editor connects, because the SSH extension has a window
- * to ask for a password in, and git, terminals and Agents do not — and a reader
- * who meets it twice in two wordings will conclude they are two problems.
- */
-export function unauthenticatedFailure(
-	host: string,
-	platform: NodeJS.Platform = process.platform,
-): NamedFailure {
-	// DevHub's ssh runs with `BatchMode=yes` and has no pane to prompt in, so
-	// what changes this is a key, or a password or passphrase given to DevHub
-	// (its askpass then answers: `docs/secrets.md`, "SSH"), which is a thing
-	// a person does.
-	//
-	// On a Mac, first the other reason, which is DevHub's own: its ssh is
-	// upstream OpenSSH, which cannot read a key's passphrase from the macOS
-	// Keychain as Apple's `UseKeychain` does. A key that is on the host and
-	// in the Keychain but not in the agent — the usual state after a login,
-	// before a Terminal ssh has added it — is refused, and `ssh-copy-id`
-	// would be the wrong advice for it. Said on every Mac, since nothing
-	// DevHub reads tells which host's key that is.
-	const keychain =
-		platform === "darwin"
-			? `${host} 用の鍵がすでに登録済みで、パスフレーズを macOS のキーチェーンに保存している場合、` +
-				"DevHub の ssh はキーチェーンから読めません。" +
-				"/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵> (またはログインのたびに " +
-				"/usr/bin/ssh-add --apple-load-keychain) で鍵をエージェントに読み込み、" +
-				"ワークスペースを開き直してください。そうでなければ、"
-			: "";
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`パスワードなしでは ${host} でコマンドを実行できません。${keychain}` +
-				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。` +
-				"パスワードや鍵のパスフレーズで入るホストなら、DevHub に預けることもできます: " +
-				`パスワードはオリジン ssh://<HostName> のログイン情報（devhub --tell secrets logins add <参照> --origin ssh://<HostName> --user <ユーザー>）、` +
-				"鍵は設定の [[ssh.keys]]、1Password など SSH_AUTH_SOCK と別の ssh-agent にある鍵は設定の [ssh] agent にそのソケットのパスです（docs/secrets.md の「SSH」）。預けたものが使われなかった理由（[ssh] agent に届かなかったなど）は devhub --tell secrets log に出ます。",
-		),
-	);
-}
-
-/**
- * What ssh says when the person's config does not parse for it
- * (`readconf.c`), each line `<file>[:] line N: …`: an unknown keyword (Apple's
- * `UseKeychain` above all), a key type, cipher, MAC or KEX it does not know.
- * Any of them is fatal: ssh ends with `terminating, N bad configuration
- * options` and exit 255.
- */
-const CONFIG_REJECTED =
-	/^(.+?):? line (\d+): (Bad configuration option: (\S+)|Bad key types '.*'\.?|Bad SSH2 .*)$/u;
-const CONFIG_TERMINATING = /terminating, \d+ bad configuration options?/u;
-
-/**
- * The person's ssh config, refused by DevHub's ssh: never "cannot reach".
- *
- * Read across all of stderr, not its last line: through a `ProxyJump` the
- * jump's refusal is followed by `Connection closed by UNKNOWN port 65535`.
- * `UseKeychain` is told its exact fix (`IgnoreUnknown UseKeychain` as the
- * first line of `~/.ssh/config`: the option applies only to what comes after
- * it); anything else is quoted as ssh said it.
- */
-export function configRejectedFailure(
-	host: string,
-	code: number | null,
-	stderr: string,
-): NamedFailure | undefined {
-	if (code !== 255) return undefined;
-	const lines = stderr.split("\n").map((line) => line.trim());
-	const rejected = lines.filter((line) => CONFIG_REJECTED.test(line));
-	if (
-		rejected.length === 0 &&
-		!lines.some((line) => CONFIG_TERMINATING.test(line))
-	) {
-		return undefined;
-	}
-	const keychain = rejected.find(
-		(line) => CONFIG_REJECTED.exec(line)?.[4]?.toLowerCase() === "usekeychain",
-	);
-	const said =
-		keychain !== undefined
-			? `DevHub の ssh は Apple 独自の ssh オプション UseKeychain を知らないため ` +
-				`(${keychain})、${host} に接続しませんでした。` +
-				"~/.ssh/config の最初の行に `IgnoreUnknown UseKeychain` を足してください " +
-				"(Apple の ssh もこれを受け付けます)。それでも DevHub の ssh はキーチェーンから" +
-				"パスフレーズを読めないので、鍵はエージェントに入れておいてください " +
-				"(/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵>)。" +
-				(rejected.length > 1
-					? `ほかにも拒否されました: ${rejected.filter((line) => line !== keychain).join("; ")}。`
-					: "")
-			: `DevHub の ssh があなたの ssh の設定を受け付けなかったため、` +
-				`${host} に接続しませんでした: ${rejected.length > 0 ? rejected.join("; ") : lastLine(stderr)}。` +
-				"SSH のワークスペースは PATH の ssh ではなく、DevHub 自身の OpenSSH で動きます。";
-	return new NamedFailure(
-		withSummary(errorWireAt("workspace_unavailable"), said),
-	);
-}
-
-export function hostKeyFailure(host: string): NamedFailure {
-	// Accepting a host key is something a person does in a terminal.
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("workspace_unavailable"),
-			`${host} のホスト鍵を DevHub は知りません。ターミナルで一度 ssh ${host} ` +
-				`を実行して受け入れてください。`,
-		),
-	);
-}
-
-/**
- * A Tailscale sign-in that did not finish, and what DevHub does next: nothing,
- * until the person says to — asking again is another prompt, every round.
- */
-export function signInFailure(host: string, reason: string): NamedFailure {
-	return new NamedFailure(
-		withSummary(
-			errorWireAt("machine_sign_in_failed"),
-			`${host} への接続を中止しました: Tailscale のサインインが完了しませんでした` +
-				`（${reason}）。お知らせから再サインインしてください。`,
-		),
-	);
-}
-
-/** A host ssh could not reach: the network's, not a sign-in's. */
-class UnreachableFailure extends NamedFailure {}
-
-/**
- * Whether a failure is the way to the host — refused, timed out, unable to
- * answer — and not the sign-in's. An opening let go of is neither: nobody
- * is waiting on what it would say (`isLetGo`).
- */
-function isTransportFailure(failure: unknown): boolean {
-	return (
-		failure instanceof UnreachableFailure ||
-		(failure instanceof PortFailure && !isLetGo(failure))
-	);
-}
-
-/** An opening let go of: DevHub quitting, the machine let go of. */
-function isLetGo(failure: unknown): boolean {
-	return failure instanceof PortFailure && failure.code === "cancelled";
-}
-
-export function unreachableFailure(host: string, stderr: string): NamedFailure {
-	// Any link cut to its host: a connection of its own (the mux fallback's)
-	// can meet a check, and a sign-in link is a one-time credential.
-	const said = withoutLinks(lastLine(stderr));
-	// The machine's own failure, by its code: what reads one as the machine
-	// out of reach for now (an Agent's link, `machineFailed`) reads this.
-	return new UnreachableFailure(
-		withSummary(
-			errorWireAt("machine_unavailable"),
-			`${host} に到達できません${said.length === 0 ? "" : `: ${said}`}。`,
-		),
-	);
-}
-
-/**
- * What ssh itself said went wrong, as opposed to what the command said.
- *
- * ssh exits 255 for its own failures, and a remote command may also exit 255,
- * so the code alone is not the test: the client's failures are the ones that
- * produced no output at all and wrote something recognisable to stderr. Getting
- * this wrong in the safe direction means a strange remote exit status is
- * reported as a strange remote exit status, which is true.
- */
-function clientFailure(
-	host: string,
-	result: ExecResult,
-): NamedFailure | undefined {
-	if (result.code !== 255 || result.stdout.byteLength > 0) return undefined;
-	const stderr = result.stderr.toString("utf8");
-	if (stderr.trim().length === 0) return undefined;
-	const refused = configRejectedFailure(host, result.code, stderr);
-	if (refused !== undefined) return refused;
-	const text = stderr.toLowerCase();
-	if (
-		text.includes("permission denied") ||
-		text.includes("no supported authentication") ||
-		text.includes("too many authentication failures")
-	) {
-		return unauthenticatedFailure(host);
-	}
-	if (
-		text.includes("host key verification failed") ||
-		text.includes("remote host identification has changed")
-	) {
-		return hostKeyFailure(host);
-	}
-	return unreachableFailure(host, stderr);
-}
-
-/**
- * A `-L` forward DevHub is holding open on this host's ControlMaster.
- *
- * It is a *held* thing and not a fact that was true once, which is the whole
- * reason there is a registry: the forward dies with the master, `resumed()`
- * exists to kill the master, and VS Code asks for the endpoint again on every
- * reconnect. So each of those three has to be able to see the other two.
- */
-interface HeldForward {
-	readonly port: number;
-	readonly remotePath: string;
+	opening?(host: string, asks: () => boolean): SshOpening;
+	/** The person asks for `host`: a question they refused may be asked again. */
+	askAgain?(host: string): void;
 }
 
 /** A command beside the master was held for a check: see `SshRuntime#aside`. */
@@ -868,42 +377,9 @@ interface Opening {
 /** A quiet opening met a Tailscale check, and let it go unasked. */
 class QuietlyChecked extends Error {}
 
-interface ControlForward {
-	readonly remote: string;
-	readonly local: string;
-	readonly cli: string;
-	readonly onStatusChange?: (unreachable: string | undefined) => void;
-	pid: number | undefined;
-	unreachable: string | undefined;
-}
-
-/**
- * The log line for a session the master refused, retried on a connection
- * of its own: what ssh said, with any link cut to its host.
- */
-export function muxFallbackWarning(id: string, stderr: string): string {
-	return (
-		`[devhub] ${id}: the ssh ControlMaster refused a session ` +
-		`(${withoutLinks(lastLine(stderr))}); retrying without it`
-	);
-}
-
-/** A sign-in as a reading may show it: its link, and links in its words, cut. */
-function withoutSignInLinks(signIn: TailscaleSignIn): TailscaleSignIn {
-	if (signIn.kind === "failed") {
-		return { ...signIn, reason: withoutLinks(signIn.reason) };
-	}
-	const { url, ...rest } = signIn;
-	return {
-		...rest,
-		said: withoutLinks(signIn.said),
-		...(url === undefined ? {} : { url: withoutLinks(url) }),
-	};
-}
-
 export class SshRuntime extends RemoteShellRuntime implements Runtime {
-	readonly id: RuntimeId;
-	readonly where: string;
+	readonly id: MachineId;
+	readonly names: MachineNames;
 
 	readonly #host: string;
 	readonly #controlDirectory: string;
@@ -912,135 +388,126 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly #sshBuild: string;
 	readonly #openTimeoutMs: number;
 	readonly #ptyFactory: PtyFactory;
-	readonly #baseEnvironment: Readonly<Record<string, string | undefined>>;
+	/** `SshRuntimeOptions.localEnvironment`. */
+	readonly #givenEnvironment:
+		| Readonly<Record<string, string | undefined>>
+		| undefined;
 	readonly #secrets: SshRuntimeSecrets | undefined;
-	/** The `HostName` ssh resolves the host to (`ssh -G`), once asked. */
-	#hostName: string | undefined;
-	/** Where its host keys are known (`hostKeysOf`, hops included), once asked. */
-	#hostKeys: HostKeys | undefined;
+	/** What the person's ssh configuration says of the host (`ssh -G`). */
+	readonly #config: SshHostConfig;
 	readonly #deliveries: Partial<Record<HostTool, ToolDelivery>>;
 
-	readonly #latencies: number[] = [];
-	/**
-	 * Execs of the last minute, counted rather than listed: a rate is a count,
-	 * and a list of every exec since launch is what this used to be. See
-	 * `diagnostics/rollingTally.ts`.
-	 */
-	readonly #recentExecs = new RollingTally(A_MINUTE);
-	#connected = false;
-	#masterPid: number | undefined;
-	#askedForMasterPid = false;
-	#controlForward: ControlForward | undefined;
-	#controlForwardTimer: ReturnType<typeof setInterval> | undefined;
-	#checkingControlForward: Promise<void> | undefined;
+	readonly #roundTrips = new RoundTrips();
+	/** How the machine stands: whether it is connected, silent, waits on the person, was let go of. */
+	readonly #standing: MachineStanding;
+	readonly #master: ControlMaster;
+	readonly #controlForward: ControlSocketForward;
+	readonly #launcher: HostLauncher;
 	/** Sessions in flight through this host's ControlMaster. */
 	readonly #sessions = new MuxSessions();
 	/** How many commands the master refused and a one-off connection ran. */
 	#muxFallbacks = 0;
-	/** The `-L` forwards this runtime is holding, by their far end's path. */
-	readonly #forwards = new Map<string, HeldForward>();
-	/**
-	 * The host's hub: not asked for, being made ready, ready to route through,
-	 * or off until a time (it could not be started, and plain ssh is used).
-	 */
-	#hub:
-		| { readonly kind: "disabled" }
-		| { readonly kind: "idle" }
-		| { readonly kind: "preparing" }
-		| {
-				readonly kind: "ready";
-				readonly launch: HubRoute["launch"];
-				readonly release: () => void;
-		  }
-		| { readonly kind: "off"; readonly until: number };
+	readonly #hub: HostHub;
 	/** The client checked and the control directory made and swept: once. */
 	#prepared: Promise<void> | undefined;
-	/** The person's ssh config, as `-G` refused it; asked again until it is not. */
-	#configRefused: NamedFailure | undefined;
-	/** The master's socket as ssh itself names it (`ssh -G`), asked once. */
-	#controlSocketAsked: Promise<void> | undefined;
-	#controlSocket: string | undefined;
-	/** The socket has been there since the master last opened. */
-	#controlSocketSeen = false;
 	/**
 	 * The one opening of the master in flight; every command waits on it.
 	 * `abandoned` once something wiser than it started over (`resumed`): its
 	 * waiters move to the next one rather than fail with it.
 	 */
 	#opening: Opening | undefined;
-	/** Abandons the opening in flight: the machine is being let go of. */
-	#openCancel = new CancellationToken();
+	/**
+	 * Cancelled once, when DevHub lets go of the machine (`letGo`), and for
+	 * good: from then `#client` names no ssh for it, so nothing that was under
+	 * way — a command waiting for its turn, a login environment being read, a
+	 * question asked after an answer that did not come — connects to it again.
+	 * A Workspace opened there later has a runtime of its own (`registry.ts`).
+	 */
+	readonly #letGo = new CancellationToken();
+	/** The master's end, once asked for: a second `dispose` waits on the first. */
+	#gone: Promise<void> | undefined;
+	readonly #former: Promise<void> | undefined;
+	/** Every ssh this runtime runs to its end, while it runs (`#runSsh`). */
+	readonly #running = new Set<Promise<ExecResult>>();
 	/**
 	 * The person's Cancel on the opening in flight — one token for all of
 	 * it, the hold and the connection after it alike, because either can be
 	 * the one a notice with a Cancel button stands for.
 	 */
 	#personCancel: CancellationToken | undefined;
-	/** Where this host's Tailscale sign-in stands, while there is one. */
-	#signIn: TailscaleSignIn | undefined;
-
+	readonly #wakeAnswerMs: number;
+	readonly #online: () => boolean;
+	/** Moves each time DevHub drops the connection under what it carries. */
+	#drops = 0;
 	/**
 	 * DevHub's SSH secrets for this host now (`SshRuntimeSecrets`): asked at
 	 * every ssh, under the alias and the `HostName` it resolves to.
 	 */
-	#connectionSecrets(): {
-		readonly askpass: boolean;
-		readonly environment: Readonly<Record<string, string>>;
-	} {
+	#connectionSecrets(): SshConnectionSecrets {
 		if (this.#secrets === undefined) return { askpass: false, environment: {} };
 		const names =
-			this.#hostName === undefined || this.#hostName === this.#host
+			this.#config.hostName === undefined ||
+			this.#config.hostName === this.#host
 				? [this.#host]
-				: [this.#host, this.#hostName];
+				: [this.#host, this.#config.hostName];
 		return this.#secrets.connection(
 			this.#host,
 			names,
-			this.#hostKeys ?? { names, files: [] },
+			this.#config.hostKeys ?? { names, files: [] },
+			this.#config.identityAgent,
 		);
 	}
 
-	/** The environment every ssh to this host runs with. */
+	/**
+	 * The environment every ssh to this host runs with: this machine's child
+	 * environment (`childEnvironment`; an opening waits for it, `#open`), with
+	 * DevHub's helpers named (`sshHelperEnvironment`), never the compiled-in
+	 * `/usr/libexec` ones.
+	 */
 	get #localEnvironment(): Readonly<Record<string, string | undefined>> {
-		const secrets = this.#connectionSecrets().environment;
-		return Object.keys(secrets).length === 0
-			? this.#baseEnvironment
-			: { ...this.#baseEnvironment, ...secrets };
+		return {
+			...(this.#givenEnvironment ?? childEnvironment()),
+			...sshHelperEnvironment(this.#sshPath),
+			...this.#connectionSecrets().environment,
+		};
 	}
 
-	/** `sshOptionArgv`, with `BatchMode` off when this host is answered by the askpass. */
+	/**
+	 * `sshOptionArgv`, with `BatchMode` off when this host is answered by
+	 * the askpass, and DevHub's agent socket for it named. `asking`: the
+	 * `ssh -G` that reads the person's configuration, which must print the
+	 * host's own `IdentityAgent`, not DevHub's.
+	 */
 	#optionArgv(
 		controlDirectory: string | undefined,
 		purpose?: "command" | "open" | "hold",
+		asking = false,
 	): string[] {
+		const secrets = this.#connectionSecrets();
 		return sshOptionArgv(
 			controlDirectory,
 			purpose,
-			this.#connectionSecrets().askpass,
+			secrets.askpass,
+			asking ? undefined : secrets.identityAgent,
 		);
 	}
 
 	constructor(options: SshRuntimeOptions) {
 		super();
 		this.#host = options.host;
-		this.id = `ssh:${options.host}`;
-		this.where = ` on ${options.host}`;
+		this.id = machineOfHost(options.host);
+		this.names = { host: options.host };
 		this.#controlDirectory = options.controlDirectory;
 		this.#sshPath = options.sshPath;
 		this.#sshVersion = options.sshVersion;
 		this.#sshBuild = options.sshBuild ?? "";
 		this.#openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
+		this.#wakeAnswerMs = options.wakeAnswerMs ?? WAKE_ANSWER_MS;
+		this.#online = options.online ?? (() => true);
 		this.#ptyFactory = options.ptyFactory ?? openPty;
-		// A copy, once: every command and pty for this host carries it to the
-		// process host or the pty host. This machine's child environment
-		// (`childEnvironment`), taken when the host is first reached, which is
-		// after the login environment was imported (`startRuntimes`).
-		// With DevHub's helpers named (`sshHelperEnvironment`) on every ssh,
-		// never the compiled-in `/usr/libexec` ones.
-		this.#baseEnvironment = {
-			...(options.localEnvironment ?? childEnvironment()),
-			...sshHelperEnvironment(this.#sshPath),
-		};
+		this.#givenEnvironment = options.localEnvironment;
 		this.#secrets = options.secrets;
+		this.#former = options.former;
 		this.#deliveries = {
 			tmux: options.tmux,
 			bash: options.bash,
@@ -1048,11 +515,84 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			rg: options.rg,
 			node: options.node,
 		};
-		this.#hub = options.hub === true ? { kind: "idle" } : { kind: "disabled" };
+		const failed = (said: string): void => {
+			this.lastFailure = said;
+		};
+		this.#config = new SshHostConfig(this.#host, {
+			id: this.id,
+			ask: (on, args) =>
+				this.#runSsh(
+					[
+						...this.#optionArgv(
+							on === "master" ? this.#controlDirectory : undefined,
+							"command",
+							true,
+						),
+						...args,
+					],
+					OperationDeadline.in(PROBE_TIMEOUT_MS),
+					new CancellationToken(),
+					PROBE_LIMITS,
+				),
+			failed,
+		});
+		this.#master = new ControlMaster({
+			id: this.id,
+			host: this.#host,
+			controlDirectory: this.#controlDirectory,
+			socket: () => this.#config.controlSocket,
+			optionArgv: () => this.#optionArgv(this.#controlDirectory),
+			run: (args, deadline) =>
+				this.#runSsh(args, deadline, new CancellationToken(), PROBE_LIMITS),
+			environment: () => this.#localEnvironment,
+			failed,
+		});
+		this.#controlForward = new ControlSocketForward({
+			host: this.#host,
+			masterPid: () => this.#master.readPid(),
+			mux: (operation, spec) => this.#master.mux(operation, "-R", spec),
+			sh: (script, extra) => this.sh(script, extra),
+			failed,
+		});
+		this.#launcher = new HostLauncher({
+			id: this.id,
+			home: () => this.home(),
+			sh: (script, extra) => this.sh(script, extra),
+			devhub: async () => (await this.tools.installed("devhub")).path,
+			publish: (...args) => this.#controlForward.publish(...args),
+		});
+		this.#standing = new MachineStanding({
+			id: this.id,
+			host: this.#host,
+			askAgainMs: options.askAgainMs ?? MACHINE_ASK_AGAIN_MS,
+			online: () => this.#online(),
+			opening: () => this.#opening !== undefined,
+			ask: () =>
+				this.run({
+					argv: ["true"],
+					deadline: OperationDeadline.in(this.#wakeAnswerMs),
+					cancel: new CancellationToken(),
+					limits: PROBE_LIMITS,
+				}),
+		});
+		this.#hub = new HostHub(options.hub === true, {
+			id: this.id,
+			key: `${this.id} ${this.#controlDirectory}`,
+			launch: (script) =>
+				this.#client([
+					...this.#optionArgv(this.#controlDirectory),
+					"-T",
+					this.#host,
+					"--",
+					script,
+				]),
+			program: () => this.devhubProgram(),
+			session: () => this.#sessions.take(),
+		});
 		if (!fitsControlPath(this.#controlDirectory)) {
 			throw new Error(
 				`the ssh control socket ${controlPathOf(this.#controlDirectory)} is ` +
-					`longer than the ${String(CONTROL_PATH_LIMIT)} bytes a unix socket ` +
+					`longer than the ${String(socketPathMost(process.platform))} bytes a unix socket ` +
 					`path may be`,
 			);
 		}
@@ -1069,7 +609,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			// ocean. The rule itself is `cadence.ts`'s and not this file's: the
 			// reconciler's tests assert the bound it states, and two copies of
 			// one line of arithmetic is one copy that will drift.
-			reconcileIntervalMs: remoteReconcileIntervalMs(this.#medianRoundTripMs()),
+			reconcileIntervalMs: remoteReconcileIntervalMs(
+				this.#roundTrips.medianMs(),
+			),
 			repositoryPollMs: REPOSITORY_POLL_MS,
 			repositoryFocusRefreshMinIntervalMs:
 				REMOTE_REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS,
@@ -1112,20 +654,13 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		hub?: HubRoute,
 	): Promise<ExecResult> {
 		return this.#runSsh(
-			{
-				file: this.#sshPath,
-				args: [...this.#optionArgv(controlDirectory), this.#host, "--", script],
-				// The client's own working directory is nobody's business: the
-				// caller's `cwd` is a `cd` in the script, on the other machine.
-				cwd: undefined,
-				env: this.#localEnvironment,
-				...(hub === undefined ? {} : { hub }),
-			},
+			[...this.#optionArgv(controlDirectory), this.#host, "--", script],
 			request.deadline,
 			request.cancel,
 			request.limits,
 			request.stdin,
 			request.onOutput,
+			hub,
 		);
 	}
 
@@ -1134,13 +669,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		// The remote fork is invisible to `getAppMetrics`, so the count is the
 		// only place it exists. Named with the host, so a reading says where.
 		activityCounters.record(
-			COUNTER.process(`${this.id}/${basenameOf(request.argv[0] ?? "")}`),
+			COUNTER.process(`${this.id}/${baseName(request.argv[0] ?? "")}`),
 		);
 		await this.#gate(request.cancel, request.deadline);
-		const startedAt = Date.now();
-		this.#recentExecs.record();
+		const ended = this.#roundTrips.begun();
+		const drops = this.#drops;
+		const answers = this.#standing.answers;
 		let result: ExecResult;
-		const route = this.#hubRoute(script);
+		const route = this.#hub.route(script);
 		if (route !== undefined) {
 			try {
 				result = await this.#send(
@@ -1150,53 +686,63 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					route,
 				);
 			} catch (failure: unknown) {
-				this.#record(startedAt);
-				if (hubFailureCode(failure) === HUB_UNAVAILABLE) {
+				ended();
+				const code = hubFailureCode(failure);
+				if (code === HUB_UNAVAILABLE && drops === this.#drops) {
 					// Never ran: the same command, on an ssh session of its own.
-					this.#hubFailed(failure);
+					// Not when the connection was dropped under it: whether it
+					// reached the machine is then not known.
+					this.#hub.failed(failure);
 					return this.run(request);
 				}
-				this.#connected = false;
-				this.lastFailure = describeFailure(failure);
+				this.#failed(failure, code === undefined ? { answers } : "lost");
 				// DevHub's own ssh gone (`#runSsh`) is said as it is: the
 				// reason names the build's missing client, not the host.
 				if (CLIENT_GONE.has(failure as object)) throw failure;
 				// Said as the machine's: a hub that went away is the
 				// connection to the host gone, which its sign-in may be
 				// holding — never a bare code from the hub's own child.
-				const signIn = this.#signIn;
-				if (signIn?.kind === "failed")
-					throw signInFailure(this.#host, signIn.reason);
-				throw portFailure("unavailable", {
-					detail: this.#connectionDetail(
-						`${this.#host} でコマンドを実行中に、DevHub の接続が切れました。`,
-					),
-					cause: failure,
-				});
+				throw this.#signInRefusal ?? this.#lost(failure);
 			}
-			this.#record(startedAt);
-			this.#markConnected();
-			if (result.code === 127) {
-				const stderr = result.stderr.toString("utf8");
-				if (stderr.includes(SCRIPT_MARKER)) {
-					throw portFailure("unavailable", { detail: lastLine(stderr) });
-				}
-			}
+			ended();
+			this.#standing.answered();
+			const missing = scriptRefusal(result, this.names);
+			if (missing !== undefined) throw missing;
 			return result;
 		}
 		// Queued behind the other commands on this master, because sshd counts
 		// sessions per connection and refuses the one over its limit. See
 		// `MuxSessions`.
-		const release = await this.#sessions.acquire();
+		let release: () => void;
+		try {
+			release = await this.#abandonable(request.cancel, (own) =>
+				this.#sessions.acquire(request.deadline, own),
+			);
+		} catch (failure: unknown) {
+			// Never sent, so it says nothing of the host or its connection.
+			ended();
+			throw failure;
+		}
 		try {
 			result = await this.#send(this.#controlDirectory, script, request);
 		} catch (failure: unknown) {
-			this.#record(startedAt);
-			this.#connected = false;
-			this.lastFailure = describeFailure(failure);
+			ended();
+			this.#failed(failure, { answers });
 			throw failure;
 		} finally {
 			release();
+		}
+		// The connection went under it, with nothing said: an ssh whose master
+		// goes exits 255 without a word, which is no answer of the command's.
+		// Whether the command ran is not known, so it is never run again here.
+		if (
+			result.code === 255 &&
+			(drops !== this.#drops || this.#wentQuiet(result))
+		) {
+			ended();
+			const lost = this.#lost();
+			this.#failed(lost, "lost");
+			throw lost;
 		}
 		// The master refused, not the host. One more try, on a connection of its
 		// own, so that a limit DevHub cannot see from here costs a slower command
@@ -1210,34 +756,69 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			try {
 				result = await this.#aside(script, request);
 			} catch (failure: unknown) {
-				this.#record(startedAt);
-				// The master is up — it is the one that had no room — so a
-				// connection of its own that Tailscale held says nothing
-				// about it.
-				if (!(failure instanceof AsideChecked)) this.#connected = false;
-				this.lastFailure = describeFailure(failure);
-				throw failure instanceof AsideChecked ? failure.said : failure;
+				ended();
+				if (failure instanceof AsideChecked) {
+					// The master is up — it is the one that had no room — so a
+					// connection of its own that Tailscale held says nothing
+					// about it.
+					this.lastFailure = failureText(failure);
+					throw failure.said;
+				}
+				this.#failed(failure, { answers });
+				throw failure;
 			}
 		}
-		this.#record(startedAt);
+		ended();
 		const refused = clientFailure(this.#host, result);
 		if (refused) {
-			this.#connected = false;
-			this.lastFailure = failureText(refused);
+			this.#failed(refused, "lost");
 			throw refused;
 		}
-		this.#markConnected();
+		this.#standing.answered();
 		// A program that is not there is `ENOENT` locally and a marker here; both
 		// arrive at the caller as `unavailable`, which is the point of having a
 		// contract rather than two runtimes that mostly agree.
-		if (result.code === 127) {
-			const stderr = result.stderr.toString("utf8");
-			if (stderr.includes(SCRIPT_MARKER)) {
-				throw portFailure("unavailable", { detail: lastLine(stderr) });
-			}
-		}
-		this.#learnMasterPid();
+		const missing = scriptRefusal(result, this.names);
+		if (missing !== undefined) throw missing;
+		this.#master.learnPid();
 		return result;
+	}
+
+	/**
+	 * What went there failed, and says something of the connection: it is
+	 * gone (`lost`), or there was no answer, which is asked about when nothing
+	 * else was heard from the machine since (`MachineStanding.unanswered`).
+	 */
+	#failed(failure: unknown, how: "lost" | { readonly answers: number }): void {
+		this.lastFailure = failureText(failure);
+		if (how === "lost") this.#standing.silent("connecting");
+		else this.#standing.unanswered(failure, how.answers);
+	}
+
+	/** A Tailscale sign-in that did not finish, as what refuses whoever goes there. */
+	get #signInRefusal(): NamedFailure | undefined {
+		return this.#standing.signIn === undefined
+			? undefined
+			: this.#standing.refusal;
+	}
+
+	/** The connection went while a command was out on it. */
+	#lost(cause?: unknown): NamedFailure {
+		return portFailure("unavailable", {
+			reason: this.#connectionReason(
+				`${this.#host} でコマンドを実行中に、DevHub の接続が切れました。`,
+			),
+			...(cause === undefined ? {} : { cause }),
+		});
+	}
+
+	/** ssh ended with no word of its own or the command's, and its master is gone. */
+	#wentQuiet(result: ExecResult): boolean {
+		return (
+			result.stdout.byteLength === 0 &&
+			result.stderr.byteLength === 0 &&
+			this.#master.gone()
+		);
 	}
 
 	/**
@@ -1253,19 +834,24 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	spawnPty(request: PtyRequest): Pty {
 		const plan = this.ptyPlan(request);
 		const pty = this.#ptyFactory(plan.launch);
-		pty.onExit(() => plan.ended());
+		const unheld = this.#letGo.onCancelled(() => pty.kill());
+		pty.onExit(() => {
+			unheld();
+			plan.ended();
+		});
 		return pty;
 	}
 
 	/**
 	 * The ssh client `spawnPty` opens, said rather than opened, for a PTY
 	 * opened in the pty host. Its session slot is taken now and given back by
-	 * `ended`, as `spawnPty` gives it back when its PTY exits.
+	 * `ended`, as `spawnPty` gives it back when its PTY exits. It is the pty
+	 * host's to end; with the machine let go of it ends with the master it is
+	 * a session of (`dispose`).
 	 */
 	ptyPlan(request: PtyRequest): PtyPlan {
 		this.#ptyGate();
-		const login = this.login;
-		if (login === undefined) {
+		if (this.login === undefined) {
 			throw new Error(
 				`a pseudo-terminal was asked for on ${this.#host} before DevHub had ` +
 					`read that machine's login environment, so the program in it would ` +
@@ -1275,11 +861,18 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		const script = remoteScript({
 			argv: [request.file, ...request.args],
 			cwd: request.cwd,
-			env: { ...login, ...request.env },
+			env: request.env,
 		});
 		// A control client on pipes goes through the hub when there is one:
 		// the pty host's hub, one session for all of this host's terminals.
-		const hub = request.pipes === true ? this.#hubRoute(script) : undefined;
+		const hub = request.pipes === true ? this.#hub.route(script) : undefined;
+		const client = this.#client([
+			...this.#optionArgv(this.#controlDirectory),
+			request.pipes === true ? "-T" : "-tt",
+			this.#host,
+			"--",
+			script,
+		]);
 		// A pty holds a session for as long as it is open, so it holds a slot
 		// for as long as it is open. It takes one without waiting — see
 		// `MuxSessions` — because a person pressed a key and an exec did not.
@@ -1287,91 +880,56 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		const release = hub === undefined ? this.#sessions.take() : () => undefined;
 		return {
 			launch: {
-				file: this.#sshPath,
-				args: [
-					...this.#optionArgv(this.#controlDirectory),
-					request.pipes === true ? "-T" : "-tt",
-					this.#host,
-					"--",
-					script,
-				],
+				file: client.file,
+				args: client.args,
 				// The ssh client runs here; the remote `cd` is in the script.
 				cwd: homedir(),
 				cols: request.cols,
 				rows: request.rows,
 				pixelWidth: request.pixelWidth,
 				pixelHeight: request.pixelHeight,
-				env: this.#localEnvironment,
+				env: client.env,
 				...(request.pipes === true ? { pipes: true } : {}),
 				...(hub === undefined ? {} : { hub }),
+				ownSsh: client.ownSsh,
 			},
 			ended: release,
 		};
 	}
 
 	/**
-	 * A command for this host, as a pty on this Mac runs it: `ssh -tt` over this
-	 * host's master, with the host's login environment exported first. See
-	 * `Runtime.commandFromHere`.
-	 *
-	 * The session it opens is the pty's, held for as long as that terminal is
-	 * open, and it is not counted against `MuxSessions`: the process belongs to
-	 * the workbench's pty host, not to DevHub, so DevHub never sees it end.
-	 */
-	async commandFromHere(command: MachineCommand): Promise<MachineCommand> {
-		await this.#gate();
-		const { login } = await this.describeRemote();
-		return {
-			file: this.#sshPath,
-			args: [
-				...this.#optionArgv(this.#controlDirectory),
-				"-tt",
-				this.#host,
-				"--",
-				remoteScript({
-					argv: [command.file, ...command.args],
-					env: { ...login, ...command.env },
-				}),
-			],
-			// DevHub's helpers, as on every ssh it runs (`sshHelperEnvironment`),
-			// and its SSH secrets for this host (`#connectionSecrets`).
-			env: {
-				...sshHelperEnvironment(this.#sshPath),
-				...this.#connectionSecrets().environment,
-			},
-		};
-	}
-
-	/**
 	 * `localhost:<port>` here reaching `localhost:<port>` on this host:
-	 * `ssh -O forward -L <port>:localhost:<port>` on the master that is
+	 * `ssh -O forward -L localhost:<port>:localhost:<port>` on the master that is
 	 * already up — a sign-in's command is running through it — and `-O
 	 * cancel` of the same pair to close it. See `Runtime.forwardLoopbackPort`.
+	 * The address it listens on is said, so it answers this machine only
+	 * whatever the person's `GatewayPorts` gives their own forwards.
 	 *
-	 * Cancel-first, as `#forward` is: a master outlives the DevHub that
+	 * Cancel-first, as the control socket's forward is (`controlForward.ts`): a master outlives the DevHub that
 	 * started it, and answers a second forward of a pair it holds with
-	 * success while binding nothing. Not probed afterwards as `#forward` is:
+	 * success while binding nothing. Not probed afterwards as that one is:
 	 * nothing listens on the far end until the command does, and a probe
 	 * that connected would be taken by the command for the browser.
 	 */
 	async forwardLoopbackPort(port: number): Promise<LoopbackForward> {
 		await this.#prepare();
-		const spec = `${String(port)}:localhost:${String(port)}`;
-		await this.#mux("cancel", "-L", spec);
-		const forwarded = await this.#mux("forward", "-L", spec);
+		const spec = `localhost:${String(port)}:localhost:${String(port)}`;
+		await this.#master.mux("cancel", "-L", spec);
+		const forwarded = await this.#master.mux("forward", "-L", spec);
 		if (forwarded.code !== 0) {
-			const said = lastLine(forwarded.stderr.toString("utf8"));
+			const said = programWhy(forwarded.stderr.toString("utf8"));
 			this.lastFailure = said;
-			throw new Error(
+			throw new Refusal(
 				`DevHub could not forward localhost:${String(port)} to ${this.#host}: ${said}`,
+				`localhost:${String(port)} を ${this.#host} に転送できませんでした: ${said}`,
 			);
 		}
 		return {
 			to: this.#host,
 			close: async () => {
-				const cancelled = await this.#mux("cancel", "-L", spec);
+				const cancelled = await this.#master.mux("cancel", "-L", spec);
 				if (cancelled.code !== 0) {
-					const said = lastLine(cancelled.stderr.toString("utf8"));
+					const said = programWhy(cancelled.stderr.toString("utf8"));
 					this.lastFailure = said;
 					throw new Error(
 						`DevHub could not take away the forward of localhost:${String(port)} to ${this.#host}: ${said}`,
@@ -1396,273 +954,45 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	protected override async streamLaunch(script: string): Promise<StreamLaunch> {
 		await this.#gate();
 		activityCounters.record(COUNTER.process(`${this.id}/stream`));
-		const hub = this.#hubRoute(script);
-		if (hub !== undefined) {
-			// No session of its own: the hub's one carries it.
-			return { file: this.#sshPath, args: [], cwd: undefined, env: {}, hub };
-		}
-		const release = this.#sessions.take();
+		const client = this.#client([
+			...this.#optionArgv(this.#controlDirectory),
+			"-T",
+			this.#host,
+			"--",
+			script,
+		]);
+		const cut = (end: StreamEnd): Error | undefined =>
+			this.#standing.ended !== undefined && end.code !== 0
+				? this.#letGoFailure()
+				: undefined;
+		const hub = this.#hub.route(script);
+		// Through the hub, no session of its own: the hub's one carries it.
+		if (hub !== undefined)
+			return { ...client, hub, letGo: this.#letGo, refusal: cut };
 		return {
-			file: this.#sshPath,
-			args: [
-				...this.#optionArgv(this.#controlDirectory),
-				"-T",
-				this.#host,
-				"--",
-				script,
-			],
-			// The client's own working directory is nobody's business: the
-			// caller's `cwd` is a `cd` in the script, on the other machine.
-			cwd: undefined,
-			env: this.#localEnvironment,
-			release,
+			...client,
+			letGo: this.#letGo,
+			release: this.#sessions.take(),
 			refusal: (end) =>
+				cut(end) ??
 				clientFailure(this.#host, { ...end, stdout: Buffer.alloc(0) }),
 		};
 	}
 
-	/**
-	 * The hub route for `script`, when the hub is ready; `undefined` otherwise
-	 * — and the first call starts making it ready, without waiting for it:
-	 * installing the hub's `devhub` is itself commands on this host, and they
-	 * go the plain way meanwhile.
-	 */
-	#hubRoute(script: string): HubRoute | undefined {
-		const hub = this.#hub;
-		if (hub.kind === "ready") {
-			return {
-				key: `${this.id} ${this.#controlDirectory}`,
-				launch: hub.launch,
-				script,
-			};
-		}
-		if (
-			hub.kind === "idle" ||
-			(hub.kind === "off" && Date.now() >= hub.until)
-		) {
-			this.#hub = { kind: "preparing" };
-			void this.#prepareHub();
-		}
-		return undefined;
-	}
-
-	async #prepareHub(): Promise<void> {
-		const program = await this.devhubProgram();
-		if (program.kind !== "resolved") {
-			console.warn(
-				`[devhub] ${this.id}: no hub (${program.reason}); one ssh session per command`,
-			);
-			this.#hub = { kind: "off", until: Date.now() + HUB_RETRY_MS };
-			return;
-		}
-		this.#hub = {
-			kind: "ready",
-			launch: {
-				file: this.#sshPath,
-				args: [
-					...this.#optionArgv(this.#controlDirectory),
-					"-T",
-					this.#host,
-					"--",
-					`exec ${shellQuote(program.path)} __hub`,
-				],
-				env: this.#localEnvironment,
-			},
-			// The hub's own session, held for as long as it is routed through.
-			release: this.#sessions.take(),
-		};
-	}
-
-	/** The hub could not be started: plain ssh, and another try later. */
-	#hubFailed(failure: unknown): void {
-		const hub = this.#hub;
-		if (hub.kind !== "ready") return;
-		hub.release();
-		this.#hub = { kind: "off", until: Date.now() + HUB_RETRY_MS };
-		console.warn(
-			`[devhub] ${this.id}: the hub is not available (${describeFailure(failure)}); ` +
-				`one ssh session per command for ${String(HUB_RETRY_MS / 60_000)} minutes`,
-		);
-	}
-
-	/** Take away every forward this runtime is holding, and forget them. */
-	async #dropForwards(): Promise<void> {
-		const held = [...this.#forwards.values()];
-		this.#forwards.clear();
-		for (const forward of held) {
-			await this.#mux(
-				"cancel",
-				"-L",
-				`${String(forward.port)}:${forward.remotePath}`,
-			).catch(() => undefined);
-		}
-	}
-
-	protected override async publishControlSocket(
-		remote: string,
-		local: string,
-		cli: string,
-		onStatusChange?: (unreachable: string | undefined) => void,
-	): Promise<ControlForward> {
-		const forward: ControlForward = {
-			remote,
-			local,
-			cli,
-			onStatusChange,
-			pid: undefined,
-			unreachable: undefined,
-		};
-		this.#controlForward = forward;
-		const initial = this.#restoreControlForward(forward);
-		this.#checkingControlForward = initial;
-		await initial;
-		this.#checkingControlForward = undefined;
-		if (this.#controlForward !== forward) return forward;
-		// An existing pane can call the shim without causing any new runtime
-		// commands, so reconnection must be detected independently of execs.
-		this.#controlForwardTimer = setInterval(() => {
-			if (this.#checkingControlForward !== undefined) return;
-			const checking = this.#checkControlForward(forward).finally(() => {
-				this.#checkingControlForward = undefined;
-			});
-			this.#checkingControlForward = checking;
-		}, 10_000);
-		this.#controlForwardTimer.unref();
-		return forward;
-	}
-
-	async #checkControlForward(forward: ControlForward): Promise<void> {
-		try {
-			const pid = await this.#readMasterPid();
-			if (pid === undefined) {
-				forward.pid = undefined;
-				this.#setControlForwardStatus(
-					forward,
-					`SSH ControlMaster is not running on ${this.#host}`,
-				);
-				return;
-			}
-			if (pid !== forward.pid && this.#controlForward === forward) {
-				await this.#restoreControlForward(forward);
-			}
-		} catch (failure: unknown) {
-			forward.pid = undefined;
-			this.lastFailure = describeFailure(failure);
-			this.#setControlForwardStatus(forward, this.lastFailure);
-		}
-	}
-
-	async #restoreControlForward(forward: ControlForward): Promise<void> {
-		forward.pid = undefined;
-		try {
-			const before = await this.#readMasterPid();
-			if (before === undefined)
-				throw new Error("SSH ControlMaster is not running");
-			const spec = `${forward.remote}:${forward.local}`;
-			// A master can outlive DevHub, and sshd need not unlink stale
-			// socket files. Clear both registrations before rebinding.
-			await this.#mux("cancel", "-R", spec);
-			const removed = await this.sh(`rm -f -- ${shellQuote(forward.remote)}`);
-			if (removed.code !== 0)
-				throw new Error(lastLine(removed.stderr.toString("utf8")));
-			const result = await this.#mux("forward", "-R", spec);
-			if (result.code !== 0)
-				throw new Error(lastLine(result.stderr.toString("utf8")));
-			const bound = await this.sh(`test -S ${shellQuote(forward.remote)}`);
-			if (bound.code !== 0)
-				throw new Error("nothing is listening at the remote socket");
-			const probe = await this.sh(`${shellQuote(forward.cli)} --version`);
-			if (probe.code !== 0)
-				throw new Error(
-					`DevHub did not answer: ${lastLine(probe.stderr.toString("utf8"))}`,
-				);
-			const after = await this.#readMasterPid();
-			if (before !== after)
-				throw new Error("SSH ControlMaster changed during forwarding");
-			forward.pid = after;
-			this.#setControlForwardStatus(forward, undefined);
-		} catch (failure: unknown) {
-			const reason = `DevHub's control socket could not be forwarded to ${forward.remote} on ${this.#host}: ${describeFailure(failure)}`;
-			this.lastFailure = reason;
-			this.#setControlForwardStatus(forward, reason);
-		}
-	}
-
-	#setControlForwardStatus(
-		forward: ControlForward,
-		reason: string | undefined,
-	): void {
-		if (forward.unreachable === reason) return;
-		forward.unreachable = reason;
-		forward.onStatusChange?.(reason);
-	}
-
-	async #readMasterPid(): Promise<number | undefined> {
-		const result = await this.#runSsh(
-			{
-				file: this.#sshPath,
-				args: [
-					...this.#optionArgv(this.#controlDirectory),
-					"-O",
-					"check",
-					this.#host,
-				],
-				cwd: undefined,
-				env: this.#localEnvironment,
-			},
-			OperationDeadline.in(PROBE_TIMEOUT_MS),
-			new CancellationToken(),
-			PROBE_LIMITS,
-		);
-		const pid = /pid=(\d+)/u.exec(
-			result.stdout.toString("utf8") + result.stderr.toString("utf8"),
-		)?.[1];
-		return result.code === 0 && pid !== undefined ? Number(pid) : undefined;
-	}
-
-	/**
-	 * One forward request to the ControlMaster: `forward`, or `cancel`.
-	 *
-	 * The direction and the pair are the forward's *name* to OpenSSH, so a
-	 * cancel that named either differently would cancel nothing and report that
-	 * it had. One function for both directions and both operations, because
-	 * four places that compose this argv are four places for the name to drift.
-	 */
-	#mux(
-		operation: "forward" | "cancel",
-		direction: "-R" | "-L",
-		spec: string,
-	): Promise<CommandOutput> {
-		return this.#runSsh(
-			{
-				file: this.#sshPath,
-				args: [
-					...this.#optionArgv(this.#controlDirectory),
-					"-O",
-					operation,
-					direction,
-					spec,
-					this.#host,
-				],
-				cwd: undefined,
-				env: this.#localEnvironment,
-			},
-			OperationDeadline.in(PROBE_TIMEOUT_MS),
-			new CancellationToken(),
-			PROBE_LIMITS,
-		);
+	/** The `devhub` command, its shim and skill on this host (`HostLauncher`). */
+	terminalLauncher(spec: TerminalLauncherSpec): Promise<TerminalLauncher> {
+		return this.#launcher.install(spec);
 	}
 
 	/**
 	 * The one way onto this host: everything that would start an ssh that
-	 * authenticates — a command, a stream, a pty, a command for the
-	 * workbench's pty host — asks here first.
+	 * authenticates — a command, a stream, a pty — asks here first.
 	 *
-	 * A master that went away while the runtime still read connected used to
+	 * A master that went away while the runtime still reads connected must not
 	 * be found by the commands themselves: each, with `ControlMaster=auto`,
-	 * authenticated on its own, so after a check period ran out every command
-	 * in flight met its own Tailscale check — a URL each, read by nobody —
-	 * and hung to its deadline. So the master's socket is looked at before
+	 * would authenticate on its own, and after a check period ran out every
+	 * command in flight would meet its own Tailscale check — a URL each, read
+	 * by nobody — and hang to its deadline. So the master's socket is looked at before
 	 * each one (a `stat`, on this Mac), and a socket that is gone is the
 	 * runtime not connected, which is the gate's to open: once, for all of
 	 * them.
@@ -1672,15 +1002,31 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		deadline?: OperationDeadline,
 	): Promise<void> {
 		await this.#prepare();
-		await this.#askControlSocket();
+		await this.#config.asked();
 		// The person's config, as DevHub's ssh refused it: said, and nothing
 		// opened, until `-G` reads it again without a refusal.
-		if (this.#configRefused !== undefined) throw this.#configRefused;
+		if (this.#config.refused !== undefined) throw this.#config.refused;
 		this.#noticeMasterGone();
 		await this.#opened(cancel, deadline);
 		// The master is up: its socket is there to be seen, and from now its
 		// going is a master lost.
-		this.#masterGone();
+		this.#master.gone();
+	}
+
+	/**
+	 * What a refusal on this machine says: `otherwise`, or — while one waits —
+	 * the Tailscale sign-in it waits on, which is what the person can act on.
+	 */
+	#connectionReason(otherwise: string): Reason {
+		return bothRead(
+			this.#standing.signIn?.kind === "waiting"
+				? silenceRefusal(
+						this.#host,
+						"sign_in",
+						"終われば DevHub が接続します。",
+					)
+				: otherwise,
+		);
 	}
 
 	/**
@@ -1696,25 +1042,19 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * own and prints its own check into the terminal. While an opening runs
 	 * or a sign-in waits, nothing goes through at all.
 	 */
-	/**
-	 * What a refusal on this machine says: `otherwise`, or — while one waits —
-	 * the Tailscale sign-in it waits on, which is what the person can act on.
-	 */
-	#connectionDetail(otherwise: string): string {
-		return this.#signIn?.kind === "waiting"
-			? `${this.#host} は Tailscale のサインイン待ちです。お知らせからサインインしてください。` +
-					`終われば DevHub が接続します。`
-			: otherwise;
-	}
-
 	#ptyGate(): void {
-		const signIn = this.#signIn;
-		if (signIn?.kind === "failed") {
-			throw signInFailure(this.#host, signIn.reason);
-		}
+		this.#refuseLetGo();
+		const { refusal, signIn } = this.#standing;
+		if (refusal !== undefined) throw refusal;
 		this.#noticeMasterGone();
 		const opening = this.#opening !== undefined || signIn !== undefined;
-		if (!opening && (this.#connected || this.#socketThere())) return;
+		// A master this computer slept on is asked first, by the opening.
+		if (
+			!opening &&
+			(this.#standing.up ||
+				(!this.#standing.slept && this.#master.socketThere()))
+		)
+			return;
 		// Joined, when an opening runs (a quiet one is asked again for it);
 		// a sign-in that waits is already the opening, held for the person.
 		// Either way the terminal is asked again when it settles — not only
@@ -1734,7 +1074,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 						.then(() => this.#opening?.done)
 						.catch((failure: unknown) => {
 							console.warn(
-								`[devhub] ${this.id}: opening the host for a terminal failed: ${withoutLinks(describeFailure(failure))}`,
+								`[devhub] ${this.id}: opening the host for a terminal failed: ${withoutLinks(failureText(failure))}`,
 							);
 						})
 				: undefined;
@@ -1743,9 +1083,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		);
 		const settled = waits.length === 0 ? undefined : Promise.allSettled(waits);
 		throw portFailure("unavailable", {
-			detail: this.#connectionDetail(
-				`DevHub が ${this.#host} への接続を開いています。` +
-					`つながればターミナルが接続します。`,
+			reason: this.#connectionReason(
+				silenceRefusal(
+					this.#host,
+					"connecting",
+					"つながればターミナルが接続します。",
+				),
 			),
 			...(settled === undefined ? {} : { settled }),
 		});
@@ -1756,147 +1099,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * when this is what found it.
 	 */
 	#noticeMasterGone(): boolean {
-		if (!this.#connected || !this.#masterGone()) return false;
+		if (!this.#standing.up || !this.#master.gone()) return false;
 		console.warn(
 			`[devhub] ${this.id}: the ssh master is gone; DevHub opens the host ` +
 				`again before anything else goes there`,
 		);
-		this.#connected = false;
-		this.#masterPid = undefined;
-		this.#askedForMasterPid = false;
-		// The next master makes it again; until it is seen, it is not gone.
-		this.#controlSocketSeen = false;
+		this.#master.forget();
+		this.#standing.inDoubt();
 		return true;
-	}
-
-	/**
-	 * Whether the master's socket is gone: it was there once, and is not now.
-	 * Not known is not gone, and neither is a path that has never been there
-	 * — `ssh -G` naming a socket some other way than the connection makes it
-	 * (a `%C` it did not expand, an ssh that differs) would otherwise read as
-	 * a master lost before every command, and open the host for each.
-	 */
-	#masterGone(): boolean {
-		if (this.#controlSocket === undefined) return false;
-		return !this.#socketThere() && this.#controlSocketSeen;
-	}
-
-	/** Whether the master's socket can be seen now; seeing it is noted. */
-	#socketThere(): boolean {
-		const socket = this.#controlSocket;
-		if (socket === undefined) return false;
-		try {
-			statSync(socket);
-			this.#controlSocketSeen = true;
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
-	/**
-	 * Where the master's socket is: `ssh -G` with DevHub's own options, which
-	 * expands `%C` exactly as the connection will. Asked once — again only
-	 * after it refused the person's config, so a fixed config is read.
-	 *
-	 * DevHub's own ssh always names it (`readconf.c` expands `%C` before
-	 * `-G` prints), so an answer without it is an error in DevHub's build,
-	 * said at that level. What `-G` says on stderr is read too: the person's
-	 * config refused (`configRejectedFailure`, the runtime's failure), and an
-	 * option this build does not support (`Unsupported option`: a fault in
-	 * DevHub's build, said once per config line, `sayUnsupportedOptions`).
-	 */
-	#askControlSocket(): Promise<void> {
-		this.#controlSocketAsked ??= this.#runSsh(
-			{
-				file: this.#sshPath,
-				args: [...this.#optionArgv(this.#controlDirectory), "-G", this.#host],
-				cwd: undefined,
-				env: this.#localEnvironment,
-			},
-			OperationDeadline.in(PROBE_TIMEOUT_MS),
-			new CancellationToken(),
-			PROBE_LIMITS,
-		).then(
-			async (result) => {
-				const stderr = result.stderr.toString("utf8");
-				const refused = configRejectedFailure(this.#host, result.code, stderr);
-				if (refused !== undefined) {
-					this.#configRefused = refused;
-					this.#controlSocketAsked = undefined;
-					this.lastFailure = failureText(refused);
-					console.error(`[devhub] ${this.id}: ${failureText(refused)}`);
-					return;
-				}
-				this.#configRefused = undefined;
-				sayUnsupportedOptions(stderr);
-				const resolved = result.stdout.toString("utf8");
-				const socket = /^controlpath (.+)$/mu.exec(resolved)?.[1]?.trim();
-				// The name ssh's password prompt says (`<user>@<HostName>'s
-				// password:`), for DevHub's logins (`#connectionSecrets`).
-				this.#hostName = /^hostname (.+)$/mu.exec(resolved)?.[1]?.trim();
-				// The host keys DevHub's agent signs for its ssh on (`hostKeysOf`),
-				// each ProxyJump hop's asked of `-G` too.
-				this.#hostKeys = await this.#askHostKeys(resolved);
-				if (result.code === 0 && socket !== undefined && socket !== "none") {
-					this.#controlSocket = socket;
-					return;
-				}
-				console.error(
-					`[devhub] ${this.id}: DevHub's ssh, asked with -G, did not name the control socket ` +
-						`(${lastLine(stderr) || `exit ${String(result.code)}`}), ` +
-						`which its own OpenSSH always does; a master that goes away is ` +
-						`found by the command that needed it`,
-				);
-			},
-			(failure: unknown) => {
-				console.error(
-					`[devhub] ${this.id}: asking DevHub's ssh with -G failed (${describeFailure(failure)}); ` +
-						`a master that goes away is found by the command that needed it`,
-				);
-			},
-		);
-		return this.#controlSocketAsked;
-	}
-
-	/**
-	 * Where the host keys of this host's connections are known: its own, from
-	 * `-G`'s answer (`resolved`), and each `ProxyJump` hop's, asked `-G` in
-	 * turn (one level: a hop's own hops are not followed). A hop `-G` cannot
-	 * answer is known by its name as `ProxyJump` writes it.
-	 */
-	async #askHostKeys(resolved: string): Promise<HostKeys> {
-		const own = hostKeysOf(resolved, this.#host);
-		const hops = await Promise.all(
-			own.hops.map(async (hop) => {
-				const written = hostKeysOf(
-					hop.port === undefined ? "" : `port ${hop.port}\n`,
-					hop.host,
-				);
-				try {
-					const result = await this.#runSsh(
-						{
-							file: this.#sshPath,
-							args: [...this.#optionArgv(undefined), ...hopArgv(hop)],
-							cwd: undefined,
-							env: this.#localEnvironment,
-						},
-						OperationDeadline.in(PROBE_TIMEOUT_MS),
-						new CancellationToken(),
-						PROBE_LIMITS,
-					);
-					return result.code === 0
-						? hostKeysOf(result.stdout.toString("utf8"), hop.host)
-						: written;
-				} catch {
-					return written;
-				}
-			}),
-		);
-		return {
-			names: [...new Set([own, ...hops].flatMap((one) => one.names))],
-			files: [...new Set([own, ...hops].flatMap((one) => one.files))],
-		};
 	}
 
 	/**
@@ -1914,17 +1124,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		let checked = false;
 		try {
 			return await this.#runSsh(
-				{
-					file: this.#sshPath,
-					args: [
-						...this.#optionArgv(undefined, "open"),
-						this.#host,
-						"--",
-						script,
-					],
-					cwd: undefined,
-					env: this.#localEnvironment,
-				},
+				[...this.#optionArgv(undefined, "open"), this.#host, "--", script],
 				request.deadline,
 				own,
 				request.limits,
@@ -1977,7 +1177,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		deadline?: OperationDeadline,
 	): Promise<void> {
 		for (;;) {
-			if (this.#connected) break;
+			if (this.#standing.up) break;
+			const { refusal } = this.#standing;
+			if (refusal !== undefined) throw refusal;
 			const opening = this.#opening ?? this.#startOpening();
 			opening.quiet = false;
 			try {
@@ -2003,24 +1205,33 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 
 	#startOpening(quiet = false): Opening {
 		const opening: Opening = {
-			cancel: this.#openCancel.child(),
+			cancel: this.#letGo.child(),
 			abandoned: false,
 			quiet,
 			done: Promise.resolve(),
 		};
+		// A machine that has answered, and is being reached again for longer
+		// than an answer takes: what is drawn from it is no longer current.
+		const late = setTimeout(() => {
+			if (this.#opening === opening && this.#standing.known)
+				this.#standing.late();
+		}, SILENT_AFTER_MS);
 		opening.done = this.#open(opening.cancel, () => opening.quiet).finally(
 			() => {
+				clearTimeout(late);
 				if (this.#opening === opening) this.#opening = undefined;
+				this.#standing.tell();
 			},
 		);
 		// Waiters may all have gone; the failure is recorded regardless.
 		opening.done.catch(() => undefined);
 		this.#opening = opening;
+		this.#standing.reaches("connecting");
 		return opening;
 	}
 
 	/**
-	 * Open the master: with today's options and today's budget — and when
+	 * Open the master — and when
 	 * Tailscale holds it for a check, by way of a connection that can wait.
 	 *
 	 * The master is the ssh that authenticates, and its keepalive options are
@@ -2038,50 +1249,188 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		/** Whether it is still DevHub's own errand: read at the check. */
 		quiet: () => boolean,
 	): Promise<void> {
-		const latched = this.#signIn;
-		if (latched?.kind === "failed") {
-			throw signInFailure(this.#host, latched.reason);
-		}
-		// Under the opening's own token, so letting the machine go (`dispose`)
+		if (this.#givenEnvironment === undefined) await childEnvironmentMade();
+		// Under the opening's own token, so letting the machine go (`letGo`)
 		// or starting over (`resumed`) ends it too — and is told apart from
 		// the person's Cancel by which of the two is cancelled.
 		const person = cancel.child();
 		this.#personCancel = person;
 		try {
-			// A master already there is not proof the host answers — one that
-			// slept can hold a dead connection — so it is left to the command
-			// to show, and only an ssh that went there and back says connected.
-			if ((await this.#readMasterPid()) !== undefined) return;
-			if ((await this.#connect("open", cancel, person)) === "check") {
+			// A master already there is not proof the host answers. It is left
+			// to the command to show, and only an ssh that went there and back
+			// says connected; except after a sleep, when it is asked.
+			const master = await this.#master.readPid();
+			if (master !== undefined) {
+				if (!this.#standing.slept) return;
+				if (await this.#answersAfterWake(cancel)) {
+					this.#standing.wakeOver();
+					this.#standing.answered();
+					return;
+				}
+				await this.#dropMaster(cancel, master);
+			}
+			this.#standing.wakeOver();
+			if ((await this.#connect("open", cancel, person, quiet)) === "check") {
 				if (quiet()) {
 					throw new QuietlyChecked(
 						`${this.#host} asks for a Tailscale sign-in; not asked for DevHub's own errand`,
 					);
 				}
 				await this.#holdForSignIn(cancel, person);
-				await this.#connect("after-sign-in", cancel, person);
+				await this.#connect("after-sign-in", cancel, person, quiet);
 			}
-			this.#markConnected();
+			this.#standing.answered();
 		} finally {
 			if (this.#personCancel === person) this.#personCancel = undefined;
 			// However it ended, nothing is waiting on a sign-in any more: a
 			// prompt left standing would offer a dead link and a Cancel that
 			// cancels nothing. A sign-in that did not finish stays, latched —
 			// and an opening started in this one's place says its own.
-			if (
-				this.#signIn?.kind === "waiting" &&
-				(this.#opening === undefined || this.#opening.cancel === cancel)
-			) {
-				this.#setSignIn(undefined);
+			if (this.#opening === undefined || this.#opening.cancel === cancel) {
+				this.#standing.signInOver();
 			}
 		}
 	}
 
-	/** One ssh that leaves a master behind. See `#open`. */
+	/**
+	 * Whether the machine answers over the connection this computer slept on:
+	 * asked once, with nothing for it to do, and given `#wakeAnswerMs` to say
+	 * so. Whatever comes back from the far side is an answer, its sshd
+	 * refusing one more session among them.
+	 *
+	 * The time runs only while there is a network. Without one the question
+	 * waits, and one the network went from is asked again: no answer says
+	 * something about the machine only when an answer could have come.
+	 */
+	async #answersAfterWake(cancel: CancellationToken): Promise<boolean> {
+		// What waits on this opening is not kept waiting on a network that does
+		// not come: it is told, and the next opening asks.
+		const until = Date.now() + this.#openTimeoutMs;
+		for (;;) {
+			this.#standing.reaches("asking");
+			while (!this.#online()) {
+				cancel.check();
+				this.#standing.silent("asking");
+				if (Date.now() >= until)
+					throw this.#openFailed(
+						portFailure("unavailable", {
+							reason: bothRead(
+								`このコンピュータがネットワークにつながっていないため、` +
+									`${this.#host} に問い合わせていません。つながれば DevHub が確かめます。`,
+							),
+						}),
+					);
+				await later(LOOK_MS);
+			}
+			this.#standing.tell();
+			const { answers } = this.#standing;
+			let steady = true;
+			const look = setInterval(() => {
+				steady &&= this.#online();
+			}, LOOK_MS);
+			const release = this.#sessions.take();
+			try {
+				const result = await this.#runSsh(
+					[
+						...this.#optionArgv(this.#controlDirectory),
+						this.#host,
+						"--",
+						"exit 0",
+					],
+					OperationDeadline.in(this.#wakeAnswerMs),
+					cancel,
+					PROBE_LIMITS,
+				);
+				return (
+					result.code === 0 ||
+					result.stderr
+						.toString("utf8")
+						.toLowerCase()
+						.includes("session open refused")
+				);
+			} catch (failure: unknown) {
+				if (!isTimedOut(failure)) throw failure;
+				// Something else this machine was asked meanwhile came back.
+				if (this.#standing.answers !== answers) return true;
+				if (steady && this.#online()) return false;
+			} finally {
+				clearInterval(look);
+				release();
+			}
+		}
+	}
+
+	/**
+	 * The connection did not survive the sleep: it goes, with everything it
+	 * carries, and `#open` makes another.
+	 *
+	 * What it carries is on the machine and is attached to again: a terminal's
+	 * program and an Agent run in its tmux, and only DevHub's view of them
+	 * was on the connection. A command in flight is lost, and fails saying so
+	 * (`run`); whether it arrived is not known, so it is never sent again
+	 * from here.
+	 */
+	async #dropMaster(cancel: CancellationToken, pid: number): Promise<void> {
+		console.warn(
+			`[devhub] ${this.id}: no answer within ${String(this.#wakeAnswerMs / 1000)} s ` +
+				`of waking; the connection (${String(this.#sessions.held)} sessions) is ` +
+				`dropped and opened again`,
+		);
+		this.#drops += 1;
+		this.#master.forget();
+		this.#standing.silent("connecting");
+		await this.#master.exit(pid);
+		cancel.check();
+	}
+
+	/**
+	 * One ssh that leaves a master behind (see `#open`), and that ssh once
+	 * more when the person's answer to its question is one only another
+	 * ssh can use (a key opened with the passphrase they typed).
+	 */
 	async #connect(
 		stage: "open" | "after-sign-in",
 		cancel: CancellationToken,
 		person: CancellationToken,
+		quiet: () => boolean,
+	): Promise<"connected" | "check"> {
+		this.#standing.reaches("connecting");
+		const asked = this.#secrets?.opening?.(
+			this.#host,
+			() => !quiet() && this.#standing.attended,
+		);
+		try {
+			try {
+				return await this.#connectOnce(stage, cancel, person, asked);
+			} catch (failure: unknown) {
+				if (asked?.again() !== true || cancel.isCancelled) throw failure;
+			}
+			return await this.#connectOnce(stage, cancel, person, asked);
+		} catch (failure: unknown) {
+			if (
+				(!this.#standing.attended || !quiet()) &&
+				asked?.unasked() === true &&
+				!isTransportFailure(failure) &&
+				!isLetGo(failure)
+			) {
+				// Asked again by every round, it would go unanswered every
+				// round: a failed login a second on the host, for nothing,
+				// and 1Password's prompt with each when a key is there.
+				const needs = needsPersonFailure(this.#host);
+				this.#standing.needsPerson(needs);
+				throw this.#openFailed(needs);
+			}
+			throw failure;
+		} finally {
+			asked?.end();
+		}
+	}
+
+	async #connectOnce(
+		stage: "open" | "after-sign-in",
+		cancel: CancellationToken,
+		person: CancellationToken,
+		asked: SshOpening | undefined,
 	): Promise<"connected" | "check"> {
 		const own = person.child();
 		const banners = new TailscaleBanners();
@@ -2091,26 +1440,28 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		// The connect budget, unless Tailscale is holding the connection for
 		// the person: that wait is theirs, and only Tailscale bounds it. A
 		// check passed gives the connection after it a budget of its own.
+		// Nor while a question of this ssh stands before the person (a
+		// password, a new host's key): that wait is theirs too, and the
+		// budget starts over once they have answered.
 		const expire = () => {
 			if (banners.check !== undefined && !banners.accepted) return;
+			if (asked?.standing() === true) {
+				timer = setTimeout(expire, this.#openTimeoutMs);
+				return;
+			}
 			timedOut = true;
 			own.cancel();
 		};
 		let timer = setTimeout(expire, this.#openTimeoutMs);
-		let result: CommandOutput;
+		let result: ExecResult;
 		try {
 			result = await this.#runSsh(
-				{
-					file: this.#sshPath,
-					args: [
-						...this.#optionArgv(this.#controlDirectory, "open"),
-						this.#host,
-						"--",
-						"exit 0",
-					],
-					cwd: undefined,
-					env: this.#localEnvironment,
-				},
+				[
+					...this.#optionArgv(this.#controlDirectory, "open"),
+					this.#host,
+					"--",
+					"exit 0",
+				],
 				OperationDeadline.in(SIGN_IN_LIMIT_MS),
 				own,
 				PROBE_LIMITS,
@@ -2182,9 +1533,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	/** A connection that did not open within its budget. */
 	#openTimedOut(): NamedFailure {
 		return portFailure("timed_out", {
-			detail: `ssh to ${this.#host} did not connect within ${String(
-				this.#openTimeoutMs / 1000,
-			)} s.`,
+			reason: {
+				message: `ssh to ${this.#host} did not connect within ${String(
+					this.#openTimeoutMs / 1000,
+				)} s.`,
+				shown: `${this.#host} に ${String(
+					this.#openTimeoutMs / 1000,
+				)} 秒以内に接続できませんでした。マシンが起動していて、ネットワークから届くことを確かめてから、もう一度試してください。`,
+			},
 		});
 	}
 
@@ -2192,7 +1548,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * What ssh said went wrong, with any link in it cut to its host: a
 	 * failure is shown and logged, and a sign-in link is a credential.
 	 */
-	#refused(result: CommandOutput, said?: string): NamedFailure {
+	#refused(result: ExecResult, said?: string): NamedFailure {
 		// `said`, when the caller read the stream: its end, where ssh's own
 		// copy of stderr is its first 8 KiB.
 		const stderr = withoutLinks(said ?? result.stderr.toString("utf8"));
@@ -2221,7 +1577,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * hold, or DevHub's own connection, checked again after it. One rule for
 	 * both, and the failure to throw.
 	 *
-	 * Let go of with the machine (`dispose`, `resumed`): nothing to latch.
+	 * Let go of with the machine (`letGo`, `resumed`): nothing to latch.
 	 * The person's Cancel, DevHub's backstop, or an end in authentication by
 	 * the server's choice (`heldConnectionEnd`): the sign-in did not finish,
 	 * latched with why. The transport going under it: a host DevHub could
@@ -2235,7 +1591,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		person: CancellationToken,
 		end:
 			| { readonly failure: unknown }
-			| { readonly result: CommandOutput; readonly said: string },
+			| { readonly result: ExecResult; readonly said: string },
 		check: TailscaleCheck,
 		/** Tailscale said the check was passed before the connection ended. */
 		accepted = false,
@@ -2244,7 +1600,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			return "failure" in end
 				? end.failure
 				: portFailure("cancelled", {
-						detail: `the opening of ${this.#host} was let go of`,
+						technical: `the opening of ${this.#host} was let go of`,
 					});
 		}
 		const asked =
@@ -2252,7 +1608,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				? "Tailscale asked again for DevHub's own connection: "
 				: "";
 		if (person.isCancelled) {
-			this.#signInFailed("cancelled");
+			return this.#signInFailed("cancelled");
 		} else if (accepted) {
 			// Signed in: whatever ended the connection after that, it was not
 			// the sign-in, and saying it "did not finish" would be untrue.
@@ -2260,7 +1616,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				"failure" in end ? end.failure : this.#refused(end.result, end.said);
 			console.warn(
 				`[devhub] ${this.id}: Tailscale let the sign-in through, and then ` +
-					`the connection ended (${withoutLinks(describeFailure(failure))}); ` +
+					`the connection ended (${withoutLinks(failureText(failure))}); ` +
 					`not latched, and opened again on the next command`,
 			);
 			return this.#openFailed(failure);
@@ -2272,12 +1628,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			) {
 				console.warn(
 					`[devhub] ${this.id}: the connection waiting on a Tailscale sign-in ` +
-						`failed (${withoutLinks(describeFailure(end.failure))}); not ` +
+						`failed (${withoutLinks(failureText(end.failure))}); not ` +
 						`latched, and opened again on the next command`,
 				);
 				return this.#openFailed(end.failure);
 			}
-			this.#signInFailed(
+			return this.#signInFailed(
 				`${asked}no answer from Tailscale in ${String(SIGN_IN_LIMIT_MS / 60_000)} minutes`,
 			);
 		} else {
@@ -2291,14 +1647,13 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			if (ended.kind === "lost") {
 				console.warn(
 					`[devhub] ${this.id}: the connection waiting on a Tailscale sign-in ` +
-						`was lost (${ended.said}); not latched, and opened again on the ` +
+						`was lost (${ended.reason}); not latched, and opened again on the ` +
 						`next command`,
 				);
 				return this.#openFailed(this.#refused(end.result, end.said));
 			}
-			this.#signInFailed(`${asked}${ended.reason}`);
+			return this.#signInFailed(`${asked}${ended.reason}`);
 		}
-		return signInFailure(this.#host, this.#latchedReason());
 	}
 
 	/**
@@ -2321,20 +1676,10 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		// gives the connection after it the connect budget.
 		let timedOut = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let result: CommandOutput;
+		let result: ExecResult;
 		try {
 			result = await this.#runSsh(
-				{
-					file: this.#sshPath,
-					args: [
-						...this.#optionArgv(undefined, "hold"),
-						this.#host,
-						"--",
-						"exit 0",
-					],
-					cwd: undefined,
-					env: this.#localEnvironment,
-				},
+				[...this.#optionArgv(undefined, "hold"), this.#host, "--", "exit 0"],
 				OperationDeadline.in(SIGN_IN_LIMIT_MS),
 				hold,
 				PROBE_LIMITS,
@@ -2373,11 +1718,10 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		switch (holdExit(result.code, person.isCancelled, cancel.isCancelled)) {
 			case "through":
 				// Let through: the prompt's link is spent, whatever was said.
-				if (this.#signIn?.kind === "waiting") this.#setSignIn(undefined);
+				this.#standing.signInOver();
 				return;
 			case "cancelled":
-				this.#signInFailed("cancelled");
-				throw signInFailure(this.#host, this.#latchedReason());
+				throw this.#signInFailed("cancelled");
 			case "ended":
 				break;
 		}
@@ -2409,49 +1753,37 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	): void {
 		const check = banners.check;
 		if (said === "check" && check !== undefined) {
-			this.#setSignIn({
+			this.#standing.signInWaits({
 				kind: "waiting",
 				host: this.#host,
 				...check,
 				...(withinSeconds === undefined ? {} : { withinSeconds }),
 			});
-		} else if (said === "accepted" && this.#signIn?.kind === "waiting") {
-			this.#setSignIn(undefined);
+		} else if (said === "accepted") {
+			this.#standing.signInOver();
 		}
 	}
 
-	#latchedReason(): string {
-		const signIn = this.#signIn;
-		return signIn?.kind === "failed" ? signIn.reason : "unknown";
-	}
-
-	#signInFailed(said: string): void {
+	/** The sign-in did not finish, latched with why: what whoever waited is refused with. */
+	#signInFailed(said: string): NamedFailure {
 		const reason = withoutLinks(said);
 		console.warn(
 			`[devhub] ${this.id}: the Tailscale sign-in did not finish: ${reason}`,
 		);
-		this.#setSignIn({ kind: "failed", host: this.#host, reason });
+		this.#standing.signInFailed(reason);
+		return signInFailure(this.#host, reason);
 	}
 
 	#openFailed(failure: unknown): unknown {
-		this.#connected = false;
-		this.lastFailure = describeFailure(failure);
-		const latched = this.#signIn;
-		return latched?.kind === "failed"
-			? signInFailure(this.#host, latched.reason)
-			: failure;
+		this.#failed(failure, "lost");
+		return this.#standing.refusal ?? failure;
 	}
 
-	#setSignIn(next: TailscaleSignIn | undefined): void {
-		if (JSON.stringify(next) === JSON.stringify(this.#signIn)) return;
-		this.#signIn = next;
-		tailscaleSignInChanged(this.id);
+	/** That it does not answer, and what DevHub does about it (`MachineStanding`). */
+	silence(): MachineSilence | undefined {
+		return this.#standing.silence();
 	}
 
-	/**
-	 * The person's Cancel on a waiting sign-in, at whichever stage it is
-	 * waiting — and DevHub's own on the way out. Latched until they retry.
-	 */
 	/**
 	 * Open the host for DevHub's own errand (the startup sweep), without
 	 * asking anybody: true once it is open. A host that asks for a Tailscale
@@ -2462,33 +1794,32 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * reason of the person's own.
 	 */
 	async openQuietly(): Promise<boolean> {
-		if (this.#connected) return true;
-		if (this.#signIn !== undefined || this.#opening !== undefined) return false;
+		const waited = (): boolean =>
+			this.#standing.refusal !== undefined ||
+			this.#standing.signIn !== undefined ||
+			this.#opening !== undefined;
+		if (this.#standing.up) return true;
+		if (waited()) return false;
 		await this.#prepare();
-		await this.#askControlSocket();
-		if (this.#connected) return true;
-		if (this.#signIn !== undefined || this.#opening !== undefined) return false;
+		await this.#config.asked();
+		if (this.#standing.up) return true;
+		if (waited()) return false;
 		try {
 			await this.#startOpening(true).done;
 			return true;
 		} catch (failure: unknown) {
 			console.info(
 				`[devhub] ${this.id}: not opened for DevHub's own errand: ` +
-					withoutLinks(describeFailure(failure)),
+					withoutLinks(failureText(failure)),
 			);
 			return false;
 		}
 	}
 
 	/**
-	 * DevHub is going: an opening in flight — a hold above all, which has no
-	 * keepalive and would outlive DevHub — is let go of, as a machine let go
-	 * of lets it go: nothing latched, nothing said to the person.
+	 * The person's Cancel on a waiting sign-in, at whichever stage it is
+	 * waiting. Latched until they retry.
 	 */
-	letGoOfOpening(): void {
-		this.#opening?.cancel.cancel();
-	}
-
 	cancelTailscaleSignIn(): void {
 		const person = this.#personCancel;
 		if (person === undefined) {
@@ -2507,20 +1838,20 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * reason it fails is not latched: one the network gave (the host does not
 	 * answer, the wait timed out) is the promise's rejection, the press's own
 	 * failure to be said once, and the next command opens the host again; an
-	 * opening let go of (DevHub quitting) is said to nobody. Anything else (ssh refusing the key, a host key that
-	 * changed) goes back onto the notice, with its button.
+	 * opening let go of with the machine (`letGo`) is said to nobody. Anything
+	 * else (ssh refusing the key, a host key that changed) goes back onto the
+	 * notice, with its button.
 	 */
 	retryTailscaleSignIn(): Promise<void> {
-		if (this.#signIn?.kind !== "failed") {
+		if (!this.#standing.signInAgain()) {
 			console.warn(
 				`[devhub] ${this.id}: Sign In Again, and no Tailscale sign-in had ` +
 					`failed`,
 			);
 			return Promise.resolve();
 		}
-		this.#setSignIn(undefined);
 		return this.#opened().then(undefined, (failure: unknown) => {
-			if (this.#signIn !== undefined) return;
+			if (this.#standing.signIn !== undefined) return;
 			if (isLetGo(failure)) {
 				console.warn(
 					`[devhub] ${this.id}: Sign In Again's opening was let go of; ` +
@@ -2531,30 +1862,31 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			if (isTransportFailure(failure)) {
 				console.warn(
 					`[devhub] ${this.id}: Sign In Again could not reach the host ` +
-						`(${withoutLinks(describeFailure(failure))}); not latched, and ` +
+						`(${withoutLinks(failureText(failure))}); not latched, and ` +
 						`opened again on the next command`,
 				);
 				throw failure;
 			}
 			this.#signInFailed(
-				`the connection after signing in: ${describeFailure(failure)}`,
+				`the connection after signing in: ${failureText(failure)}`,
 			);
 		});
 	}
 
 	/** The sign-in as it stands, link and all: for the notice and its buttons. */
 	tailscaleSignIn(): TailscaleSignIn | undefined {
-		return this.#signIn;
+		return this.#standing.signIn;
 	}
 
 	reading(): RuntimeReading {
+		const { signIn } = this.#standing;
 		return {
 			id: this.id,
-			connected: this.#connected,
-			masterPid: this.#masterPid,
-			medianRoundTripMs: this.#medianRoundTripMs(),
+			connected: this.#standing.up,
+			masterPid: this.#master.pid,
+			medianRoundTripMs: this.#roundTrips.medianMs(),
 			reconcileIntervalMs: this.cadence.reconcileIntervalMs,
-			execsLastMinute: this.#recentExecs.count(),
+			execsLastMinute: this.#roundTrips.lastMinute(),
 			muxSessionsHeld: this.#sessions.held,
 			muxSessionsWaiting: this.#sessions.waiting,
 			muxFallbacks: this.#muxFallbacks,
@@ -2568,48 +1900,43 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			// The link cut to its host: a reading goes into `devhub --metrics`,
 			// logs and pasted issues, and a sign-in link is a one-time
 			// credential. The notice reads it whole from `tailscaleSignIn()`.
-			...(this.#signIn === undefined
+			...(signIn === undefined
 				? {}
-				: { tailscaleSignIn: withoutSignInLinks(this.#signIn) }),
+				: { tailscaleSignIn: withoutSignInLinks(signIn) }),
 		};
 	}
 
 	/**
-	 * The Mac woke up, so the ControlMaster is suspect until proven otherwise.
+	 * This computer woke, so the connection is asked before it is used.
 	 *
-	 * A master that slept through a suspend usually has a dead TCP connection
-	 * under a live local socket: `ssh` happily hands new commands to it and
-	 * every one of them hangs and then fails, for as long as `ControlPersist`
-	 * keeps the corpse around — which is minutes of rounds that cannot work,
-	 * and (before `machineConditions`) minutes of a notice flapping about it.
-	 * Nothing DevHub can ask distinguishes that master from a healthy one
-	 * without paying a round trip, so it is not asked: the master is dropped,
-	 * and the next command builds a new one, which costs one connection on a
-	 * machine DevHub is about to talk to anyway.
+	 * A master that slept often has a dead TCP connection under a live local
+	 * socket: `ssh` hands new commands to it, and every one of them hangs until
+	 * ssh gives the connection up (`AUTHENTICATION_READ_SECONDS`). So the
+	 * machine is asked once, and everything for it waits on the answer as on
+	 * any opening (`#open`). One that answers loses nothing. One that does not
+	 * is dropped and connected again, whatever the connection carries
+	 * (`docs/decisions/remote-ssh.md`).
 	 *
-	 * Only when nothing is in flight through it, and a held `-L` forward counts.
-	 * Killing a master with an attached pty under it would take a person's
-	 * terminal down to save a connection — the wrong trade every time — and a
-	 * busy master is a master that is demonstrably working. A forward is the
-	 * same kind of thing said about a different channel: a workbench is talking
-	 * down it, and the ordering is real — a power event delivered *after* the
-	 * workbench has already reconnected through a brand-new forward would
-	 * otherwise destroy the very thing the reconnection just built. A forward
-	 * that has stopped answering is cancelled by its owner, which is what lets
-	 * this go back to dropping the master.
+	 * With nothing connected there is nothing to ask: the next command opens
+	 * the machine, and asks a master that still stands.
 	 */
 	resumed(): void {
 		this.#openAgain();
-		if (this.#sessions.held > 0 || this.#sessions.waiting > 0) return;
-		if (this.#forwards.size > 0) return;
-		this.#connected = false;
-		this.#masterPid = undefined;
-		this.#askedForMasterPid = false;
-		void this.#exitMaster().catch((failure: unknown) => {
-			// No master to exit is the state this call wants, not a failure; a
-			// master that refused to go is a line in `devhub --metrics`.
-			this.lastFailure = describeFailure(failure);
-		});
+		if (!this.#standing.woke()) return;
+		this.#master.forgetPid();
+		this.#startOpening(true);
+	}
+
+	/**
+	 * The person asks for the machine: it is opened now, and what its ssh asks
+	 * is asked of them. A Tailscale sign-in that did not finish is begun again.
+	 */
+	async reach(): Promise<void> {
+		this.#secrets?.askAgain?.(this.#host);
+		this.#standing.personAsks();
+		if (this.#standing.signIn?.kind === "failed")
+			return this.retryTailscaleSignIn();
+		await this.#gate();
 	}
 
 	/**
@@ -2626,105 +1953,87 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		const opening = this.#opening;
 		if (opening === undefined) return;
 		console.warn(
-			`[devhub] ${this.id}: the Mac woke while DevHub was still opening ` +
+			`[devhub] ${this.id}: the machine woke while DevHub was still opening ` +
 				`this host; starting the opening again`,
 		);
 		opening.abandoned = true;
 		this.#opening = undefined;
 		opening.cancel.cancel();
-		if (this.#signIn?.kind === "waiting") this.#setSignIn(undefined);
-	}
-
-	#markConnected(): void {
-		const was = this.#connected;
-		this.#connected = true;
-		if (!was) runtimeConnected(this.id);
+		this.#standing.signInOver();
 	}
 
 	/**
-	 * Let go of the connection.
+	 * Let go of the machine, for good.
+	 *
+	 * Nothing of this runtime's starts an ssh from here (`#letGo`), and what
+	 * runs is ended — an opening waiting on a sign-in among it, which has no
+	 * keepalive and would outlive DevHub — and waited for. Whoever waited is
+	 * told why (`#letGoFailure`); of an opening nothing is latched, and nothing
+	 * is said to the person.
+	 *
+	 * The master is left as it is, to exit by itself (`ControlPersist`):
+	 * DevHub started again is on it at once. `dispose` ends it too.
+	 */
+	async letGo(why: LetGoReason): Promise<void> {
+		// Nothing of the machine stands from here — no sign-in, no silence — so
+		// whoever asks it is told that it was let go of, and not how it was.
+		this.#standing.letGo(why);
+		this.#letGo.cancel();
+		this.#controlForward.letGo();
+		await Promise.allSettled([
+			...this.#running,
+			this.#opening?.done,
+			this.#controlForward.checking,
+		]);
+		this.#master.pid = undefined;
+		this.forgetRemote();
+	}
+
+	/**
+	 * Let go of the machine, and of its master: settled once that is gone, which
+	 * is where the host's next runtime begins (`SshRuntimeOptions.former`).
+	 *
+	 * After what ran, not before: an ssh still authenticating when the master
+	 * was told to exit would be the next one.
 	 *
 	 * `ssh -O exit` rather than waiting out `ControlPersist`, because a host no
 	 * Workspace uses any more should not be holding a socket open for ten
-	 * minutes. No master is not a failure — it is the state this call exists to
-	 * reach — so only a master that refused to exit is reported.
+	 * minutes; what others run over the master (a terminal in the pty host, the
+	 * hub) ends with it. No master is not a failure — it is the state this call
+	 * exists to reach — so only a master that did not go by itself is reported.
 	 */
-	async dispose(): Promise<void> {
-		// An opening in flight — a sign-in waiting among them — goes with it.
-		this.#openCancel.cancel();
-		this.#openCancel = new CancellationToken();
-		this.#setSignIn(undefined);
-		if (this.#controlForwardTimer !== undefined)
-			clearInterval(this.#controlForwardTimer);
-		this.#controlForwardTimer = undefined;
-		this.#controlForward = undefined;
-		await this.#checkingControlForward;
-		this.#connected = false;
-		this.#masterPid = undefined;
-		// Read again on the next connection rather than remembered across one: a
-		// person who fixes their `~/.profile` and reconnects has fixed it.
-		this.forgetRemote();
-		this.forgetLauncher();
-		await this.#dropForwards();
-		let result: CommandOutput;
+	dispose(): Promise<void> {
+		this.#gone ??= this.#letGoWithMaster();
+		return this.#gone;
+	}
+
+	async #letGoWithMaster(): Promise<void> {
+		const pid = this.#master.pid;
+		await this.letGo("unused");
 		try {
-			result = await this.#exitMaster();
+			// Behind the same check as every other ssh: the pinned client, and a
+			// control directory an earlier ssh's masters were swept from.
+			await this.#prepare();
+			// The only ssh processes there are of a machine let go of: they reach
+			// no machine, only the master here.
+			await this.#master.exit(pid, (args, deadline) =>
+				this.#toItsEnd(
+					this.#ownSsh(args),
+					deadline,
+					new CancellationToken(),
+					PROBE_LIMITS,
+				),
+			);
 		} catch (failure: unknown) {
 			// The client itself failed (`#prepare`): already said, and there is
 			// no master this client could have made.
-			this.lastFailure = describeFailure(failure);
-			return;
-		}
-		const said = result.stderr.toString("utf8");
-		if (result.code !== 0 && !/no such file|no controlpath/iu.test(said)) {
-			this.lastFailure = lastLine(said);
+			this.lastFailure = failureText(failure);
 		}
 	}
 
-	async #exitMaster(): Promise<CommandOutput> {
-		// Through the same gate as every other ssh: the pinned client, and a
-		// control directory an earlier ssh's masters were swept from.
-		await this.#prepare();
-		return await this.#runSsh(
-			{
-				file: this.#sshPath,
-				args: [
-					...this.#optionArgv(this.#controlDirectory),
-					"-O",
-					"exit",
-					this.#host,
-				],
-				cwd: undefined,
-				env: this.#localEnvironment,
-			},
-			OperationDeadline.in(PROBE_TIMEOUT_MS),
-			new CancellationToken(),
-			PROBE_LIMITS,
-		);
-	}
-
 	/**
-	 * The multiplexed connection's pid, asked once.
-	 *
-	 * `ssh -O check` answers "Master running (pid=N)" without a round trip to the
-	 * host — it talks to the local socket — which is why it can be afforded at
-	 * all, and why it is not used to measure latency: it never leaves this Mac.
-	 * The round-trip figure comes from the execs themselves, which do.
-	 */
-	#learnMasterPid(): void {
-		if (this.#askedForMasterPid) return;
-		this.#askedForMasterPid = true;
-		void this.#readMasterPid()
-			.then((pid) => {
-				this.#masterPid = pid;
-			})
-			.catch((failure: unknown) => {
-				this.lastFailure = describeFailure(failure);
-			});
-	}
-
-	/**
-	 * The directory the control socket is bound in, made once, 0700.
+	 * The directory the control socket is bound in, made once, 0700
+	 * (`privateDirectory`).
 	 *
 	 * A control socket is a capability: anyone who can connect to it can run
 	 * commands on the host as this user, without a key. So the directory is the
@@ -2734,7 +2043,10 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	#prepare(): Promise<void> {
 		if (this.#prepared !== undefined) return this.#prepared;
 		const prepared = (async () => {
-			await mkdir(this.#controlDirectory, { recursive: true, mode: 0o700 });
+			// Before anything looks at the control socket: until the host's former
+			// runtime has ended, it is that one's.
+			await this.#former;
+			privateDirectory(this.#controlDirectory);
 			await sshClientReady(
 				this.#sshPath,
 				this.#sshVersion,
@@ -2755,9 +2067,116 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		// Only a success is kept: the next operation asks again after a failure.
 		prepared.catch((failure: unknown) => {
 			if (this.#prepared === prepared) this.#prepared = undefined;
-			this.lastFailure = describeFailure(failure);
+			this.lastFailure = failureText(failure);
 		});
 		return prepared;
+	}
+
+	/**
+	 * The one place an ssh of this machine's is named, whoever starts it: a
+	 * command run to its end (`#runSsh`), a stream, a terminal, the hub. None is
+	 * once the machine is let go of, whatever was under way, so there is
+	 * nothing for those who ask to check.
+	 *
+	 * The client's own working directory is nobody's business: a command's
+	 * `cwd` is a `cd` in its script, on the other machine.
+	 */
+	#client(args: readonly string[]): OwnSshSpec {
+		this.#refuseLetGo();
+		return this.#ownSsh(args);
+	}
+
+	/** DevHub's ssh with `args`, whoever asks: `#client`'s, and the master's end. */
+	#ownSsh(args: readonly string[]): OwnSshSpec {
+		return {
+			file: this.#sshPath,
+			args,
+			cwd: undefined,
+			env: this.#localEnvironment,
+			ownSsh: this.#host,
+		};
+	}
+
+	#refuseLetGo(): void {
+		if (this.#standing.ended !== undefined) throw this.#letGoFailure();
+	}
+
+	/** What whoever asks a machine that was let go of is told. */
+	#letGoFailure(): PortFailure {
+		return portFailure("cancelled", {
+			reason:
+				this.#standing.ended === "quitting"
+					? {
+							message:
+								`DevHub let go of ${this.#host}: DevHub is quitting. ` +
+								`What was under way there may not have finished; ask again ` +
+								`once DevHub has started.`,
+							shown:
+								`DevHub を終了するため、${this.#host} での処理を打ち切りました。` +
+								`起動してから、もう一度操作してください。`,
+						}
+					: {
+							message:
+								`DevHub let go of ${this.#host}: no Workspace is on it any more. ` +
+								`Asked for again, it is connected to anew.`,
+							shown:
+								`${this.#host} を使っているワークスペースがなくなったため、DevHub は接続を閉じました。` +
+								`もう一度操作すると、接続し直します。`,
+						},
+		});
+	}
+
+	/**
+	 * One ssh run to its end, and ended with the machine: `letGo` ends what
+	 * runs here and waits for it, whatever token its caller gave it.
+	 */
+	async #runSsh(
+		args: readonly string[],
+		deadline: OperationDeadline,
+		cancel: CancellationToken,
+		limits: ExecLimits,
+		stdin?: Uint8Array,
+		onOutput?: Parameters<typeof runBounded>[5],
+		hub?: HubRoute,
+	): Promise<ExecResult> {
+		const client = this.#client(args);
+		return this.#abandonable(cancel, async (own) => {
+			const running = this.#toItsEnd(
+				hub === undefined ? client : { ...client, hub },
+				deadline,
+				own,
+				limits,
+				stdin,
+				onOutput,
+			);
+			this.#running.add(running);
+			try {
+				return await running;
+			} finally {
+				this.#running.delete(running);
+			}
+		});
+	}
+
+	/**
+	 * `work` under a token that rings for its asker's `cancel` and for the
+	 * machine let go of, which is what it is then refused with.
+	 */
+	async #abandonable<T>(
+		cancel: CancellationToken,
+		work: (own: CancellationToken) => Promise<T>,
+	): Promise<T> {
+		const own = new CancellationToken();
+		const end = (): void => own.cancel();
+		const unheld = [cancel.onCancelled(end), this.#letGo.onCancelled(end)];
+		try {
+			return await work(own);
+		} catch (failure: unknown) {
+			if (isLetGo(failure)) this.#refuseLetGo();
+			throw failure;
+		} finally {
+			for (const stop of unheld) stop();
+		}
 	}
 
 	/**
@@ -2767,36 +2186,19 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * is said as a build without an ssh is (`sshClientGone`), and the next
 	 * operation checks the client again.
 	 */
-	async #runSsh(
-		...args: Parameters<typeof runBounded>
-	): Promise<CommandOutput> {
+	async #toItsEnd(...args: Parameters<typeof runBounded>): Promise<ExecResult> {
 		try {
 			return await runBounded(...args);
 		} catch (failure: unknown) {
 			if (!isClientSpawnFailure(failure)) throw failure;
 			this.#prepared = undefined;
-			this.#connected = false;
 			const gone = sshClientGone(this.#sshPath);
 			CLIENT_GONE.add(gone);
-			this.lastFailure = describeFailure(gone);
+			this.#failed(gone, { answers: this.#standing.answers });
 			throw gone;
 		}
-	}
-
-	#medianRoundTripMs(): number {
-		const sorted = [...this.#latencies].sort((left, right) => left - right);
-		return sorted[Math.floor(sorted.length / 2)] ?? 0;
-	}
-
-	#record(startedAt: number): void {
-		this.#latencies.push(Date.now() - startedAt);
-		if (this.#latencies.length > LATENCY_SAMPLES) this.#latencies.shift();
 	}
 }
 
 /** The failures `#runSsh` raised for DevHub's own ssh gone (`sshClientGone`). */
 const CLIENT_GONE = new WeakSet<object>();
-
-function basenameOf(path: string): string {
-	return path.slice(path.lastIndexOf("/") + 1);
-}

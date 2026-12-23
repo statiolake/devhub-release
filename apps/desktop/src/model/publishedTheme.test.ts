@@ -1,5 +1,6 @@
+import { profileLocations } from "./profile.js";
 import { describe, expect, it } from "vitest";
-import { ThemeCatalog, terminalPaletteOfTheme } from "./themes/theme.js";
+import { ThemeCatalog } from "./themes/theme.js";
 import {
   fzfColorsOf,
   opaqueHex,
@@ -17,12 +18,7 @@ function builtin(name: string) {
 }
 
 function nord(temporary = false) {
-  const theme = builtin("Nord");
-  return publishedThemeOf({
-    theme,
-    terminal: terminalPaletteOfTheme(theme),
-    temporary,
-  });
+  return publishedThemeOf(builtin("Nord"), temporary);
 }
 
 describe("the published theme", () => {
@@ -44,12 +40,7 @@ describe("the published theme", () => {
   });
 
   it("says a light theme is light, and whether it is only worn for now", () => {
-    const latte = builtin("Catppuccin Latte");
-    const theme = publishedThemeOf({
-      theme: latte,
-      terminal: terminalPaletteOfTheme(latte),
-      temporary: true,
-    });
+    const theme = publishedThemeOf(builtin("Catppuccin Latte"), true);
     expect(theme.kind).toBe("light");
     expect(theme.background).toBe("light");
     expect(theme.temporary).toBe(true);
@@ -87,18 +78,15 @@ describe("the published theme", () => {
   });
 
   it("is written where XDG says state goes, one directory per profile", () => {
-    const profile = { isDefault: true, profile: "default" };
-    expect(themeFilePath(profile, "/home/me", {})).toBe(
-      "/home/me/.local/state/devhub/theme.json",
+    const at = (profile: string, environment = {}) =>
+      themeFilePath(profileLocations(profile, "/home/me", environment));
+    expect(at("default")).toBe("/home/me/.local/state/devhub/theme.json");
+    expect(at("default", { XDG_STATE_HOME: "/state" })).toBe(
+      "/state/devhub/theme.json",
     );
-    expect(
-      themeFilePath(profile, "/home/me", { XDG_STATE_HOME: "/state" }),
-    ).toBe("/state/devhub/theme.json");
-    expect(
-      themeFilePath({ isDefault: false, profile: "dev" }, "/home/me", {
-        XDG_STATE_HOME: "relative",
-      }),
-    ).toBe("/home/me/.local/state/devhub-dev/theme.json");
+    expect(at("dev", { XDG_STATE_HOME: "relative" })).toBe(
+      "/home/me/.local/state/devhub-dev/theme.json",
+    );
   });
 
   it("makes CSS colours opaque", () => {

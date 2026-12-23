@@ -7,19 +7,15 @@
 
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
-import {
-  createEngine,
-  EditorHub,
-  StateStore,
-  type SharedServices,
-} from "./execute";
+import { createEngine } from "./createEngine";
+import { EditorHub, StateStore, type SharedServices } from "./services";
 import { changeList, jumpList } from "./jumps";
 import { parseKeys } from "./keys";
 import { OptionStore } from "./optionStore";
 import { RegisterStore } from "./registers";
 import { StringBuffer } from "./stringBuffer";
-import { FakeView } from "./testing/fakeView";
-import { parse, print } from "./testing/notation";
+import { FakeView } from "./fakeView.testKit";
+import { parse, print } from "./notation.testKit";
 import type { Engine } from "./engine";
 
 const registry = builtinRegistry("mac");

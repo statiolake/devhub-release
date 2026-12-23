@@ -10,6 +10,11 @@
  * DevHub writes every such path with these, never by hand.
  */
 
+import {
+  SETTINGS_SECTION_NAMES,
+  type SettingsSection,
+} from "./settingsSections.js";
+
 /** U+2060 WORD JOINER: no line break here, and nothing drawn. */
 const JOINER = "⁠";
 /** The steps' separator, a no-break space on each side. */
@@ -20,7 +25,10 @@ export function menuPath(...steps: readonly string[]): string {
   return steps.map((step) => [...step].join(JOINER)).join(STEP);
 }
 
-/** A section of the settings window as running text names it: 「設定 ▸ <section>」. */
-export function settingsPath(...sections: readonly string[]): string {
-  return menuPath("設定", ...sections);
+/** A section of the settings window, and a place in it, as running text names it: 「設定 ▸ <section>」. */
+export function settingsPath(
+  section: SettingsSection,
+  ...within: readonly string[]
+): string {
+  return menuPath("設定", SETTINGS_SECTION_NAMES[section], ...within);
 }

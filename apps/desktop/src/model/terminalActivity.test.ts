@@ -1,17 +1,15 @@
+import { aPageId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   TERMINALS_IDLE,
   TerminalPanes,
   type TerminalPaneObservation,
 } from "./terminalActivity.js";
-import { scratchModel } from "./testWorkspaces.js";
+import { scratchModel } from "./workspaces.testKit.js";
 import { newTab, selectTab, single, split, zoom } from "./layoutTree.js";
-import {
-  displayPath,
-  Workspace,
-  workspaceId,
-  workspaceLocation,
-} from "./domain.js";
+import { Workspace } from "./workspace.js";
+import { workspaceId } from "./ids.js";
+import { workspaceLocation } from "./location.js";
 
 const WORKING = { status: "working", unread: undefined } as const;
 const UNREAD = { status: "idle", unread: "idle" } as const;
@@ -23,9 +21,9 @@ function pane(id: string, running: boolean): TerminalPaneObservation {
 const NONE: ReadonlySet<string> = new Set();
 const on = (...ids: string[]): ReadonlySet<string> => new Set(ids);
 
-const A = "raaaaaaaa";
-const B = "rbbbbbbbb";
-const C = "rcccccccc";
+const A = aPageId("raaaaaaaa");
+const B = aPageId("rbbbbbbbb");
+const C = aPageId("rcccccccc");
 
 describe("a Workspace's terminals", () => {
   it("is idle and draws nothing until something runs", () => {
@@ -33,6 +31,17 @@ describe("a Workspace's terminals", () => {
     expect(panes.activity).toEqual(TERMINALS_IDLE);
     expect(panes.observe([pane(A, false)], NONE)).toBe(false);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
+  });
+
+  it("says which terminal runs what, quiet or not, and that it moved", () => {
+    const panes = new TerminalPanes();
+    const vim = { ...pane(A, false), program: "vim" };
+    expect(panes.observe([vim, pane(B, false)], NONE)).toBe(true);
+    expect(panes.programs).toEqual([{ terminal: A, program: "vim" }]);
+    expect(panes.activity).toEqual(TERMINALS_IDLE);
+    expect(panes.observe([vim, pane(B, false)], NONE)).toBe(false);
+    expect(panes.observe([pane(A, false), pane(B, false)], NONE)).toBe(true);
+    expect(panes.programs).toEqual([]);
   });
 
   it("goes working → finished unseen → unread → viewed → read", () => {
@@ -130,11 +139,7 @@ describe("the model's half of seen", () => {
       [OTHER, "/dev/b"],
     ] as const) {
       app.addWorkspace(
-        new Workspace(
-          id,
-          workspaceLocation({ kind: "local", path }),
-          displayPath(path),
-        ),
+        new Workspace(id, workspaceLocation({ kind: "local", path })),
       );
     }
     app.setTerminalLayout(WS, LAYOUT);

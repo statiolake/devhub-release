@@ -7,7 +7,7 @@
  *
  * The conversations are the real surface (`ConversationSurface`), fed a
  * heavy stream (`stream.ts`) through the real fold and published once a
- * frame as the Agents page publishes it (`ConversationPane.tsx`). Their
+ * frame as the Agents page publishes it (`useConversation.ts`). Their
  * drawing work goes where the document's goes: the render workers
  * (`render/renderService.ts`). `?pipeline=off` takes them away — the drawing
  * in place on the document's thread — which is how the guard is shown to
@@ -24,20 +24,23 @@ import {
   monaco,
   ignoreMonacoCancellations,
 } from "../../src/editor/monaco/load";
-import {
-  TranscriptFold,
-  type ConversationEvent,
-  type Transcript,
+import { TranscriptFold } from "../../src/model/transcriptFold";
+import type {
+  ConversationEvent,
+  Transcript,
 } from "../../src/model/conversation";
 import { ConversationSurface } from "../../src/shell/conversation/ConversationSurface";
-import type { ConversationActions } from "../../src/shell/conversation/ConversationContext";
+import {
+  type ConversationActions,
+  NO_PICTURES,
+} from "../../src/shell/conversation/ConversationContext";
 import { NO_ISSUE_PLACE } from "../../src/shell/conversation/issueLinks";
 import {
   InPlaceRenderService,
   RenderContext,
   documentRenderService,
 } from "../../src/shell/conversation/render/renderService";
-import { longTranscript } from "../../src/shell/conversation/transcriptFixtures";
+import { longTranscript } from "../../src/shell/conversation/transcripts.fixture";
 import { type Load, Stream } from "./stream";
 import "../../src/shell/styles/tokens.css";
 
@@ -111,7 +114,11 @@ const actions = new Proxy(
 ) as ConversationActions;
 
 function action(name: PropertyKey): unknown {
-  if (name === "then" || name === "voice") return undefined;
+  if (name === "then" || name === "voice" || name === "filesGone")
+    return undefined;
+  if (name === "draftPictures") return NO_PICTURES;
+  if (name === "onDraftElsewhere") return () => () => undefined;
+  if (name === "keptDraft") return () => Promise.resolve("");
   if (name === "resolvePaths")
     return (_cwd: string | undefined, paths: readonly string[]) =>
       Promise.resolve(paths.map(() => null));

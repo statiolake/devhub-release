@@ -10,11 +10,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { TokenManagerApp } from "./TokenManagerApp";
 import { createTokenManagerClient } from "./client";
+import { installRoleKeys } from "../shell/accessibility/roleKeys";
 import { installPalette } from "../shell/appearance";
 import { installRootFailureHandler } from "../shell/failure";
 import { PageBoundary } from "../shell/PageBoundary";
 import { installSelectionGuard } from "../shell/selection";
-import { WINDOW_TITLES } from "../ipc/windowTitles";
+import { installWindowKey } from "../shell/windowKey";
+import { WINDOW_TITLES } from "../model/windowTitles";
 
 const container = document.getElementById("root");
 if (!container) {
@@ -23,7 +25,9 @@ if (!container) {
 
 installRootFailureHandler();
 installSelectionGuard(document);
+installRoleKeys(document);
 installPalette(document);
+installWindowKey(document);
 document.title = WINDOW_TITLES.tokenManager;
 
 createRoot(container).render(

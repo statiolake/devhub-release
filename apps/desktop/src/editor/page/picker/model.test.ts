@@ -1,18 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { machineFile } from "../../../model/workspaceFile";
 import { currentWindow, type Session } from "../../session/model";
 import { openPath } from "../../session/open";
-import { oneWindow } from "../../core/testing/tree";
-import { splitPath, type PickerItem } from "./model";
+import { oneWindow } from "../../core/tree.testKit";
+import type { FoundItem } from "./model";
 import { bufferItems, openIn, openItem } from "./pickers";
 
-const file = (path: string): PickerItem => ({ kind: "file", path });
+const file = (path: string): FoundItem => ({ kind: "file", path });
 
 describe("the Editor's candidates", () => {
-  it("splits a path into its base name and folder", () => {
-    expect(splitPath("a/b/c.ts")).toEqual(["c.ts", "a/b"]);
-    expect(splitPath("c.ts")).toEqual(["c.ts", ""]);
-  });
-
   it("opens with Command in a split to the right, with Command and Shift in one below", () => {
     expect(openIn({ split: false, alternate: false })).toBe("window");
     expect(openIn({ split: false, alternate: true })).toBe("right");
@@ -21,7 +17,7 @@ describe("the Editor's candidates", () => {
 });
 
 const open = (s: Session, path: string): Session =>
-  openPath(s, { path }).session;
+  openPath(s, { file: machineFile(path) }).session;
 
 describe("the buffers source", () => {
   it("lists the alternate buffer first and the current one last", () => {
@@ -42,14 +38,14 @@ describe("opening an item", () => {
   it("opens a file in the current window, or in a split to the right or below", () => {
     const s = oneWindow();
     const here = openItem(s, file("src/x.ts"), "window").session;
-    expect(here.buffers.get(currentWindow(here).buffer)?.path).toBe(
+    expect(here.buffers.get(currentWindow(here).buffer)?.file?.path).toBe(
       "/work/src/x.ts",
     );
     expect(here.windows.size).toBe(1);
     const split = openItem(s, file("src/x.ts"), "right");
     // The tree makes the new place's window on the file's buffer.
     const buffer = [...split.session.buffers.values()].find(
-      (one) => one.path === "/work/src/x.ts",
+      (one) => one.file?.path === "/work/src/x.ts",
     )?.number;
     expect(split.effects).toContainEqual({
       type: "pane",
@@ -73,10 +69,10 @@ describe("opening an item", () => {
     s = open(s, "b.ts");
     const [first] = bufferItems(s);
     const after = openItem(s, first, "window").session;
-    expect(after.buffers.get(currentWindow(after).buffer)?.path).toBe(
+    expect(after.buffers.get(currentWindow(after).buffer)?.file?.path).toBe(
       "/work/a.ts",
     );
-    const gone: PickerItem = {
+    const gone: FoundItem = {
       kind: "buffer",
       number: 99,
       name: "x",

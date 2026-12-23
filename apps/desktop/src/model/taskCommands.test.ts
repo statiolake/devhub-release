@@ -1,12 +1,13 @@
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
+import type { WorkspaceId, AgentId } from "./ids.js";
+import { knownItem } from "./github.testKit.js";
+import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
-import type { TaskAgentWire } from "../ipc/contract.js";
-import {
-  taskCommandContext,
-  taskCommandOffers,
-  workspaceOfTaskAgent,
-} from "./taskCommands.js";
+import type { TaskAgentWire } from "../ipc/orchestratorBoard.js";
+import { taskCommandContext, taskCommandOffers } from "./taskCommands.js";
+import { workspaceOfTaskAgent } from "./taskPlaces.js";
 
-const agent = (agentId: string, workspaceId?: string): TaskAgentWire => ({
+const agent = (agentId: AgentId, workspaceId?: WorkspaceId): TaskAgentWire => ({
   agentId,
   name: agentId,
   live: true,
@@ -15,8 +16,8 @@ const agent = (agentId: string, workspaceId?: string): TaskAgentWire => ({
 });
 
 const workspaces = [
-  { id: "w1", agents: [{ id: "a1" }] },
-  { id: "w2", agents: [] },
+  { id: aWorkspaceId("w1"), agents: [{ id: anAgentId("a1") }] },
+  { id: aWorkspaceId("w2"), agents: [] },
 ];
 
 const pull = { repo: "o/r", number: 3, url: "https://github.com/o/r/pull/3" };
@@ -26,17 +27,18 @@ describe("a task entry's context", () => {
     expect(
       taskCommandContext(
         {
-          id: 7,
-          agents: [agent("gone", "w9"), agent("a2", "w2"), agent("a1")],
-          issue: {
-            repo: "o/r",
-            number: 1,
-            url: "https://github.com/o/r/issues/1",
+          id: taskId(7),
+          agents: [
+            agent(anAgentId("gone"), aWorkspaceId("w9")),
+            agent(anAgentId("a2"), aWorkspaceId("w2")),
+            agent(anAgentId("a1")),
+          ],
+          issue: knownItem("https://github.com/o/r/issues/1", {
             title: "kept out",
-          },
-          pulls: [{ ...pull, title: "kept out", additions: 3 }],
+          }),
+          pulls: [knownItem(pull.url, { title: "kept out" })],
         },
-        (one) => workspaceOfTaskAgent(one, workspaces),
+        workspaces,
       ),
     ).toEqual({
       task: {
@@ -51,14 +53,32 @@ describe("a task entry's context", () => {
       },
     });
     expect(
-      taskCommandContext({ id: 8, agents: [agent("gone")] }, () => undefined),
+      taskCommandContext(
+        { id: taskId(8), agents: [agent(anAgentId("gone"))] },
+        workspaces,
+      ),
     ).toEqual({ task: { id: 8, prs: [] } });
   });
 
   it("finds an Agent's Workspace by its list first, then where it was bound", () => {
-    expect(workspaceOfTaskAgent(agent("a1", "w2"), workspaces)).toBe("w1");
-    expect(workspaceOfTaskAgent(agent("x", "w2"), workspaces)).toBe("w2");
-    expect(workspaceOfTaskAgent(agent("x", "w9"), workspaces)).toBeUndefined();
+    expect(
+      workspaceOfTaskAgent(
+        agent(anAgentId("a1"), aWorkspaceId("w2")),
+        workspaces,
+      ),
+    ).toBe("w1");
+    expect(
+      workspaceOfTaskAgent(
+        agent(anAgentId("x"), aWorkspaceId("w2")),
+        workspaces,
+      ),
+    ).toBe("w2");
+    expect(
+      workspaceOfTaskAgent(
+        agent(anAgentId("x"), aWorkspaceId("w9")),
+        workspaces,
+      ),
+    ).toBeUndefined();
   });
 });
 

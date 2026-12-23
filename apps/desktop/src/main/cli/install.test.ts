@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import {
-	cliBinaryPath,
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
+import {
 	installLauncher,
 	launchCommandFor,
 	launcherScript,
@@ -173,16 +175,5 @@ describe("the command that starts this DevHub", () => {
 			"/Applications/DevHub.app",
 			"--background",
 		]);
-	});
-});
-
-describe("the devhub binary the build leaves", () => {
-	it("is under out/cli, by platform", () => {
-		expect(cliBinaryPath("/app", "darwin-arm64")).toBe(
-			"/app/out/cli/darwin-arm64/devhub",
-		);
-		expect(cliBinaryPath("/app")).toBe(
-			`/app/out/cli/${process.platform}-${process.arch}/devhub`,
-		);
 	});
 });

@@ -17,7 +17,7 @@
 
 import { join } from "node:path";
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
-import { CLI_FLAG, FALLBACK_FLAG, KEY_FLAG } from "./sdkOptions.js";
+import { AS_NODE, CLI_FLAG, FALLBACK_FLAG, KEY_FLAG } from "./sdkOptions.js";
 
 /** What it takes to start the SDK backend on this Mac. */
 export interface SdkLaunch {
@@ -62,8 +62,8 @@ const SDK_NAME = "devhub-agent-sdk";
  */
 export const SDK_SCRIPT = `e=$1 s=$2 k=$3 w=$4 c=$5 f=$6
 shift 6
-ELECTRON_RUN_AS_NODE=1
-export ELECTRON_RUN_AS_NODE
+${AS_NODE}=1
+export ${AS_NODE}
 exec "$e" "$s" ${KEY_FLAG} "$k" "$w" ${CLI_FLAG} "$c" ${FALLBACK_FLAG} "$f" -- "$@"
 `;
 

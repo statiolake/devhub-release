@@ -7,10 +7,8 @@
  * Pure: a `ui` part's Worker provides the same module.
  */
 
-import {
-  EXTENSION_API_VERSION,
-  type Capability,
-} from "../../ipc/extensionManifest.js";
+import type { Capability } from "../../../../../packages/extension-api/devhub.js";
+import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
 
 export const apiVersion = EXTENSION_API_VERSION;
 

@@ -1,12 +1,12 @@
 /**
- * The page's diagnostics (`docs/editor-extensions.md` "Features, keys and
+ * The page's diagnostics (`docs/language-servers.md` "Features, keys and
  * how each is drawn"): a buffer's are the language servers' (`lsp/diagnostics`,
  * through `PageHosts`) joined with an extension's (`editor.diagnostics(source)`),
- * sorted, as `]d` and `CTRL-W d` read them. `markers.ts` draws them as Monaco
+ * sorted, as `]d` and `gd` read them. `markers.ts` draws them as Monaco
  * markers in the theme's roles; the status bar counts them (`statusCounts`).
  */
 
-import { sortDiagnostics, type Diagnostic } from "../core/languageFeatures";
+import { sortDiagnostics, type Diagnostic } from "../../model/languageRequests";
 import type { StatusBar } from "./frames";
 
 /** The sources that are not language servers: an extension's, by source name and file. */

@@ -1,0 +1,37 @@
+{
+  "variables": {
+    "controlSocket": "DEVHUB_CONTROL_SOCKET",
+    "machine": "DEVHUB_MACHINE",
+    "origin": "DEVHUB_ORIGIN",
+    "context": "DEVHUB_CONTEXT",
+    "launchCommand": "DEVHUB_LAUNCH_COMMAND"
+  },
+  "installHint": "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」",
+  "clipboardBytes": 16777216,
+  "attachmentBytes": 10485760,
+  "attachmentsBytes": 26214400,
+  "clipboardTools": [
+    "pbcopy",
+    "pbpaste",
+    "xclip",
+    "xsel",
+    "wl-copy",
+    "wl-paste"
+  ],
+  "hub": {
+    "command": "__hub",
+    "protocol": "devhub-hub 1",
+    "frames": {
+      "start": 1,
+      "stdin": 2,
+      "stdinEnd": 3,
+      "kill": 4,
+      "hello": 10,
+      "stdout": 11,
+      "stderr": 12,
+      "exit": 13,
+      "failed": 14
+    }
+  },
+  "peerCommand": "__peer"
+}

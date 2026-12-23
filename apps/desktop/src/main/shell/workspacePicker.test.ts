@@ -11,16 +11,25 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { WorkspacePickerEvent } from "../../ipc/contract.js";
-import type { Config, WorkspaceSource } from "../../model/config.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
+import type { Config } from "../../model/config.js";
+import type { WorkspaceSource } from "../../model/configTables/workspaceSources.js";
 import { defaultConfig } from "../../model/config.js";
-import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
 import {
 	collectParentDirectories,
+	type PickerQuery,
 	startWorkspacePicker,
 } from "./workspacePicker.js";
 import { CancellationToken } from "../terminal/ports.js";
+import {
+	establishChildEnvironment,
+	resetChildEnvironmentForTests,
+} from "./loginEnvironment.js";
 
 let root: string;
 
@@ -29,11 +38,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllEnvs();
+	resetChildEnvironmentForTests();
 	removeScratchDir(root);
 });
 
 function configWith(sources: readonly WorkspaceSource[]): Config {
-	return { ...defaultConfig(), workspaceSources: [...sources] };
+	return { ...defaultConfig(), workspace_sources: [...sources] };
 }
 
 function directorySource(id: string, path: string): WorkspaceSource {
@@ -49,8 +60,32 @@ function directorySource(id: string, path: string): WorkspaceSource {
 	};
 }
 
+/** A source that names `/projects/p1` to `/projects/p{count}`, in that order, then `after`. */
+function manySource(
+	id: string,
+	count: number,
+	...after: readonly string[]
+): WorkspaceSource {
+	return {
+		type: "command",
+		id,
+		command: [
+			"sh",
+			"-c",
+			[
+				`seq -f /projects/p%g ${String(count)}`,
+				...after.map((path) => `echo ${path}`),
+			].join("; "),
+		],
+		timeout_ms: 30_000,
+	};
+}
+
 /** Runs one search to completion and returns everything it emitted. */
-function run(config: Config, query: string): Promise<WorkspacePickerEvent[]> {
+function run(
+	config: Config,
+	query: PickerQuery,
+): Promise<WorkspacePickerEvent[]> {
 	return new Promise((resolve) => {
 		const events: WorkspacePickerEvent[] = [];
 		startWorkspacePicker(config, query, "op-1", (event) => {
@@ -153,16 +188,164 @@ describe("the workspace picker's search", () => {
 	});
 });
 
+describe("a search that finds more than a list on screen is given", () => {
+	const paths = (events: readonly WorkspacePickerEvent[]) =>
+		events.flatMap((event) => (event.kind === "candidate" ? [event.path] : []));
+
+	it("gives a list a thousand, and says how many more there are", async () => {
+		const events = await run(configWith([manySource("one", 1005)]), "");
+		expect(paths(events)).toHaveLength(1000);
+		expect(events.at(-1)).toMatchObject({ kind: "completed", leftOut: 5 });
+	});
+
+	it("reaches the rest as the person types", async () => {
+		const events = await run(configWith([manySource("one", 1005)]), "p1005");
+		expect(paths(events)).toContain("/projects/p1005");
+		expect(events.at(-1)).toMatchObject({ kind: "completed", leftOut: 0 });
+	});
+
+	it("counts a folder two sources name once", async () => {
+		const events = await run(
+			configWith([manySource("one", 1005), manySource("two", 1005)]),
+			"",
+		);
+		const given = new Set(paths(events));
+		expect(events.at(-1)).toMatchObject({
+			kind: "completed",
+			leftOut: 1005 - given.size,
+		});
+	});
+
+	it("gives every one to a question that must not miss any", async () => {
+		const events = await run(configWith([manySource("one", 1005)]), {
+			takes: (path) => path !== "/projects/p1",
+		});
+		expect(paths(events)).toHaveLength(1004);
+		expect(paths(events)).toContain("/projects/p1005");
+		expect(events.at(-1)).toMatchObject({ kind: "completed", leftOut: 0 });
+	});
+});
+
+describe("a source that does not answer", () => {
+	const command = (
+		id: string,
+		argv: readonly string[],
+		timeout_ms = 30_000,
+	): WorkspaceSource => ({
+		type: "command",
+		id,
+		command: [...argv],
+		timeout_ms,
+	});
+	/** Why the search is not all there is, as it says it at its end. */
+	const unanswered = async (...sources: readonly WorkspaceSource[]) => {
+		const last = (await run(configWith(sources), "")).at(-1);
+		return last?.kind === "completed" ? last.unanswered : undefined;
+	};
+
+	it("is said with the reason and what to do, in the order of Settings, and the others' folders are given", async () => {
+		await mkdir(join(root, "here", "widget"), { recursive: true });
+		const gone = join(root, "gone");
+		const events = await run(
+			configWith([
+				directorySource("gone", gone),
+				directorySource("here", join(root, "here")),
+				command("repos", [
+					"sh",
+					"-c",
+					"echo 'fatal: no such host' >&2; echo 'closing' >&2; exit 3",
+				]),
+			]),
+			"",
+		);
+		expect(candidates(events).map((one) => one.sourceId)).toEqual(["here"]);
+		const last = events.at(-1);
+		expect(last).toMatchObject({
+			kind: "completed",
+			unanswered: {
+				shown: `答えなかったソースがあるため、足りないものがあるかもしれません。「gone」: ${gone} を読めません（ファイルかフォルダがありません）、「repos」: sh が終了コード 3 で終わりました（fatal: no such host）。設定の「ワークスペースのソース」を確かめてください。`,
+				message: expect.stringMatching(
+					/^Not every workspace source answered, so something may be missing: "gone": .*ENOENT.*; "repos": sh exited with 3 \(fatal: no such host\)\. Check them in Settings/u,
+				),
+			},
+		});
+	});
+
+	it("is one whose command is not there, on a PATH that cannot all be searched too", async () => {
+		// Another user's home on PATH: the system then says EACCES of a name
+		// that is nowhere on it (for root, who may search it, ENOENT).
+		const closed = join(root, "closed");
+		await mkdir(closed, { mode: 0o000 });
+		for (const path of ["/usr/bin:/bin", `${closed}:/usr/bin:/bin`]) {
+			vi.stubEnv("PATH", path);
+			expect(
+				(await unanswered(command("repos", ["devhub-no-such-command"])))?.shown,
+			).toContain(
+				"「repos」: devhub-no-such-command を実行できません（コマンドが見つかりません）。",
+			);
+		}
+	});
+
+	it("is said with why PATH may be short, of a command that is not on it", async () => {
+		establishChildEnvironment(
+			{
+				kind: "failed",
+				shell: "/bin/zsh",
+				reason: { message: "it timed out.", shown: "時間切れ。" },
+			},
+			{ PATH: "/usr/bin:/bin" },
+		);
+		const short = "/bin/zsh から環境を読み取れなかった: 時間切れ。";
+		expect(
+			(await unanswered(command("repos", ["devhub-no-such-command"])))?.shown,
+		).toContain(
+			`「repos」: devhub-no-such-command を実行できません（コマンドが見つかりません。${short}`,
+		);
+		expect(
+			(await unanswered(command("repos", ["/no/such/command"])))?.shown,
+		).not.toContain(short);
+	});
+
+	it("is one whose command is a file that may not be run", async () => {
+		const plain = join(root, "plain");
+		await writeFile(plain, "");
+		expect((await unanswered(command("repos", [plain])))?.shown).toContain(
+			`「repos」: ${plain} を実行できません（権限がありません）。`,
+		);
+	});
+
+	it("is one that takes longer than its timeout", async () => {
+		expect(
+			(await unanswered(command("slow", ["sleep", "30"], 100)))?.shown,
+		).toContain("「slow」: sleep が 0.1 秒以内に終わりませんでした。");
+	});
+
+	it("is not one that has nothing", async () => {
+		expect(
+			await unanswered(
+				directorySource("here", root),
+				command("none", ["true"]),
+			),
+		).toBeUndefined();
+	});
+});
+
 describe("a candidate's kind", () => {
 	it("says which folders are worktrees, whatever the source looked for", async () => {
-		// A repository's `.git` is a directory and a worktree's is a file; a
-		// plain folder has neither. The source takes every directory, so the
+		// A repository's `.git` is a directory and a worktree's is a file that
+		// names its record; a submodule's is a file too, and it is no worktree;
+		// a plain folder has neither. The source takes every directory, so the
 		// kind is read from the folder rather than from what the source asked.
 		await mkdir(join(root, "repository", ".git"), { recursive: true });
 		await mkdir(join(root, "worktree"), { recursive: true });
 		await writeFile(
 			join(root, "worktree", ".git"),
 			"gitdir: ../repository/.git/worktrees/worktree\n",
+		);
+		await mkdir(join(root, "submodule"), { recursive: true });
+		await writeFile(
+			join(root, "submodule", ".git"),
+			"gitdir: ../repository/.git/modules/submodule\n",
 		);
 		await mkdir(join(root, "plain"), { recursive: true });
 
@@ -178,6 +361,7 @@ describe("a candidate's kind", () => {
 		).toEqual([
 			{ path: join(root, "plain"), worktree: false },
 			{ path: join(root, "repository"), worktree: false },
+			{ path: join(root, "submodule"), worktree: false },
 			{ path: join(root, "worktree"), worktree: true },
 		]);
 	});
@@ -263,7 +447,7 @@ describe("a date source", () => {
 		// The whole point: a default configuration cannot depend on a command
 		// being installed, so a date source has nothing that can be missing.
 		const events = await runAt(configWith([dated(true)]), NOW);
-		expect(events.some((event) => event.kind === "source-error")).toBe(false);
+		expect(events.at(-1)).toMatchObject({ unanswered: undefined });
 	});
 });
 
@@ -273,7 +457,7 @@ describe("the default configuration's sources", () => {
 		// root is not there *fails* rather than going quiet — so a shipped guess
 		// opens a new installation's first picker onto errors about folders the
 		// person has never heard of. The picker says so instead.
-		expect(defaultConfig().workspaceSources).toEqual([]);
+		expect(defaultConfig().workspace_sources).toEqual([]);
 	});
 });
 
@@ -295,7 +479,9 @@ describe("the folders a clone could go into", () => {
 			include_hidden: false,
 			exclude_names: [],
 		};
-		const parents = await collectParentDirectories(configWith([source]));
+		const { folders: parents } = await collectParentDirectories(
+			configWith([source]),
+		);
 
 		expect([...parents].sort()).toEqual([
 			join(root, "code"),
@@ -317,7 +503,7 @@ describe("the folders a clone could go into", () => {
 			include_hidden: false,
 			exclude_names: [],
 		});
-		const parents = await collectParentDirectories(
+		const { folders: parents } = await collectParentDirectories(
 			configWith([
 				at("one", join(root, "first")),
 				at("two", join(root, "second")),
@@ -327,11 +513,36 @@ describe("the folders a clone could go into", () => {
 		expect(parents).toEqual([join(root, "first"), join(root, "second")]);
 	});
 
+	it("is the parents of every folder, however many there are", async () => {
+		expect(
+			await collectParentDirectories(
+				configWith([manySource("one", 1005, "/elsewhere/last")]),
+			),
+		).toEqual({ folders: ["/projects", "/elsewhere"], unanswered: undefined });
+	});
+
+	it("says which source did not answer, beside what the others imply", async () => {
+		await mkdir(join(root, "projects", "widget"), { recursive: true });
+		const { folders, unanswered } = await collectParentDirectories(
+			configWith([
+				directorySource("gone", join(root, "gone")),
+				directorySource("here", join(root, "projects")),
+			]),
+		);
+		expect(folders).toEqual([join(root, "projects")]);
+		expect(unanswered?.shown).toContain(
+			`「gone」: ${join(root, "gone")} を読めません（ファイルかフォルダがありません）。`,
+		);
+	});
+
 	it("offers nothing when no source names anything", async () => {
 		// What a configuration with no sources produces. The fallback to somewhere
 		// a clone can actually go is the controller's, not this function's — this
 		// one answers only for the sources.
-		expect(await collectParentDirectories(configWith([]))).toEqual([]);
+		expect(await collectParentDirectories(configWith([]))).toEqual({
+			folders: [],
+			unanswered: undefined,
+		});
 	});
 });
 
@@ -404,10 +615,56 @@ describe("the folders a clone could go into", () => {
 
 	it("still answers normally when nothing cancels it", async () => {
 		await mkdir(join(root, "projects", "widget"), { recursive: true });
-		const parents = await collectParentDirectories(
+		const { folders: parents } = await collectParentDirectories(
 			configWith([directorySource("one", join(root, "projects"))]),
 			new CancellationToken(),
 		);
 		expect(parents).toEqual([join(root, "projects")]);
+	});
+});
+
+describe("a path typed", () => {
+	const rows = async (query: string) =>
+		(await run(configWith([]), `${root}${query}`)).flatMap((event) =>
+			event.kind === "candidate"
+				? [
+						`${event.written}${event.missing ? ` (made for ${String(event.forQuery)})` : ""}`.replaceAll(
+							root,
+							"",
+						),
+					]
+				: [],
+		);
+
+	beforeEach(async () => {
+		await mkdir(join(root, "work/alpha/src"), { recursive: true });
+		await mkdir(join(root, "work/Alto"), { recursive: true });
+		await mkdir(join(root, "work/.hidden"), { recursive: true });
+		await writeFile(join(root, "work/album.txt"), "");
+	});
+
+	it("lists the folders it can still become, and offers to make what is not there", async () => {
+		expect(await rows("/work/al")).toEqual([
+			"/work/alpha",
+			"/work/Alto",
+			"/work/al (made for /work/al)",
+		]);
+		expect(await rows("/work/.h")).toEqual([
+			"/work/.hidden",
+			"/work/.h (made for /work/.h)",
+		]);
+	});
+
+	it("is a folder that is there first, with the folders in it after its slash", async () => {
+		expect(await rows("/work/alpha")).toEqual(["/work/alpha"]);
+		expect(await rows("/work/")).toEqual([
+			"/work",
+			"/work/alpha",
+			"/work/Alto",
+		]);
+	});
+
+	it("offers nothing for a file's path", async () => {
+		expect(await rows("/work/album.txt")).toEqual([]);
 	});
 });

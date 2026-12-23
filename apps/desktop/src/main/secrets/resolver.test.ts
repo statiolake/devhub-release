@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Redactions, maskOf } from "../../model/redactions.js";
-import { secretRef, type DevhubRef } from "../../model/secretRef.js";
-import { SecretRefused, SecretResolver } from "./resolver.js";
+import { maskOf } from "../../model/redactions.js";
+import { handedOut } from "./handedOut.js";
+import {
+	SECRETS_PAGE,
+	secretRef,
+	type DevhubRef,
+} from "../../model/secretRef.js";
+import { SecretMissing, SecretRefused, SecretResolver } from "./resolver.js";
 import { OpSource, type OpRunResult } from "./sources/op.js";
 
 const VALUE = "sk-test-DEVHUB-placed-secret";
@@ -14,12 +19,13 @@ function memory(values: Record<string, string> = { [KEY.uri]: VALUE }) {
 	return {
 		reads,
 		store: {
-			label: "file",
+			label: "file" as const,
 			get: (ref: DevhubRef) => {
 				reads.push(ref.uri);
 				return Promise.resolve(values[ref.uri]);
 			},
 			has: (ref: DevhubRef) => Promise.resolve(ref.uri in values),
+			whyAbsent: () => Promise.resolve(undefined),
 		},
 	};
 }
@@ -53,30 +59,33 @@ function fakeOp(answer: () => OpRunResult) {
 describe("the resolver", () => {
 	it("reads DevHub's store, and masks the value from then on", async () => {
 		const { store } = memory();
-		const redactions = new Redactions();
 		const resolver = new SecretResolver({
 			op: NO_OP,
 			store,
 			rememberUntilQuit: () => [],
-			redactions,
 		});
 		const value = await resolver.resolve(KEY, "Claude の API キー");
 		expect(value.reveal("program")).toBe(VALUE);
 		expect(`${value}`).toBe(maskOf(VALUE.length));
-		expect(redactions.apply(`sent ${VALUE}`)).toBe(
+		expect(handedOut.masked(`sent ${VALUE}`)).toBe(
 			`sent ${maskOf(VALUE.length)}`,
 		);
 	});
 
-	it("names secrets migrate, not secrets set, for a devhub://local/ key whose old item is still there", async () => {
+	it("says why nothing is there as the store knows it, and never that it is to be registered", async () => {
 		const { store } = memory({});
+		const missing: string[] = [];
 		const resolver = new SecretResolver({
 			op: NO_OP,
+			missing: (ref) => missing.push(ref),
 			store: {
 				...store,
-				legacy: {
-					has: (name: string) => Promise.resolve(name === "cursor-api-key"),
-				},
+				whyAbsent: (ref: DevhubRef) =>
+					Promise.resolve(
+						ref.uri === "devhub://local/cursor-api-key"
+							? `${ref.uri} はまだ移されていません。`
+							: undefined,
+					),
 			},
 			rememberUntilQuit: () => [],
 		});
@@ -90,19 +99,20 @@ describe("the resolver", () => {
 				(error: unknown) => error as Error,
 			);
 		expect(failure).toBeInstanceOf(SecretRefused);
-		expect(failure?.message).toContain("devhub --tell secrets migrate");
-		expect(failure?.message).toContain("devhub.cursor-api-key");
-		expect(failure?.message).not.toContain("secrets set");
-		expect(
-			await resolver.problem(secretRef("devhub://local/cursor-api-key")),
-		).toContain("secrets migrate");
-		// Never stored at all: the command that puts one in.
-		expect(
-			await resolver.problem(secretRef("devhub://local/github-token")),
-		).toContain("devhub --tell secrets set devhub://local/github-token");
-		expect(
-			await resolver.problem(secretRef("devhub://work/cursor-api-key")),
-		).toContain("secrets set");
+		expect(failure?.message).toBe(
+			"プロファイル Cursor: devhub://local/cursor-api-key はまだ移されていません。",
+		);
+		expect(failure).not.toBeInstanceOf(SecretMissing);
+		expect(missing).toEqual([]);
+		expect(failure?.message).not.toContain(SECRETS_PAGE);
+		// Never stored at all: the page it is registered on.
+		for (const ref of [
+			"devhub://local/github-token",
+			"devhub://work/cursor-api-key",
+		])
+			await expect(resolver.resolve(secretRef(ref), "x")).rejects.toThrow(
+				SECRETS_PAGE,
+			);
 	});
 
 	it("reads again at each use, unless its source is remembered until quit", async () => {
@@ -130,10 +140,12 @@ describe("the resolver", () => {
 		expect(kept.reads).toHaveLength(2);
 	});
 
-	it("refuses a reference with no value, saying which, why and the command that puts it in", async () => {
+	it("refuses a reference with no value, saying which, why and what to ask the person, who is told", async () => {
 		const { store } = memory({});
+		const missing: string[] = [];
 		const resolver = new SecretResolver({
 			store,
+			missing: (ref) => missing.push(ref),
 			rememberUntilQuit: () => [],
 			op: NO_OP,
 		});
@@ -143,30 +155,47 @@ describe("the resolver", () => {
 				() => undefined,
 				(error: unknown) => error as Error,
 			);
-		expect(failure).toBeInstanceOf(SecretRefused);
+		expect(failure).toBeInstanceOf(SecretMissing);
+		expect((failure as SecretMissing).ref).toBe(KEY.uri);
 		expect(failure?.message).toMatch(
-			/^プロファイル Codex の secret_env\.OPENAI_API_KEY: devhub:\/\/work\/anthropic-api-key は DevHub の保存先 \(file\) にないため/u,
+			/^プロファイル Codex の secret_env\.OPENAI_API_KEY: devhub:\/\/work\/anthropic-api-key の値が DevHub の保存先 \(file\) に登録されていないため/u,
 		);
-		expect(failure?.message).toContain(
-			"devhub --tell secrets set devhub://work/anthropic-api-key",
-		);
+		expect(failure?.message).toContain(SECRETS_PAGE);
+		expect(failure?.message).toContain("マスターに頼んで");
+		expect(failure?.message).not.toContain("pbpaste");
+		expect(missing).toEqual([KEY.uri]);
+	});
+
+	it("says each use of a value, a kept one too, and none for asking whether it can be read", async () => {
+		const { store } = memory();
+		const used: string[] = [];
+		const resolver = new SecretResolver({
+			op: NO_OP,
+			store,
+			used: (ref) => used.push(ref.uri),
+			rememberUntilQuit: () => ["devhub://work"],
+		});
+		await resolver.readable(KEY);
+		expect(used).toEqual([]);
+		await resolver.resolve(KEY, "x");
+		await resolver.resolve(KEY, "x");
+		expect(used).toEqual([KEY.uri, KEY.uri]);
 	});
 
 	it("reads a 1Password reference with op read, the reference in its argv and the value from its stdout, masked from then on", async () => {
 		const { store, reads } = memory();
-		const redactions = new Redactions();
-		const { op, calls } = fakeOp(() => ({ kind: "output", stdout: VALUE }));
+		const secret = "op-value-for-this-test";
+		const { op, calls } = fakeOp(() => ({ kind: "output", stdout: secret }));
 		const resolver = new SecretResolver({
 			store,
 			rememberUntilQuit: () => [],
-			redactions,
 			op,
 		});
 		const value = await resolver.resolve(OP, "Claude の API キー");
-		expect(value.reveal("program")).toBe(VALUE);
+		expect(value.reveal("program")).toBe(secret);
 		expect(calls).toEqual([["read", "--no-newline", OP.uri]]);
 		expect(reads).toEqual([]);
-		expect(redactions.apply(VALUE)).toBe(maskOf(VALUE.length));
+		expect(handedOut.masked(secret)).toBe(maskOf(secret.length));
 		// Not kept: read again, and 1Password asked again.
 		await resolver.resolve(OP, "Claude の API キー");
 		expect(calls).toHaveLength(2);
@@ -202,7 +231,6 @@ describe("the resolver", () => {
 			op,
 		});
 		expect(await resolver.readable(OP)).toBe(true);
-		expect(await resolver.problem(OP)).toBeUndefined();
 		expect(calls).toEqual([]);
 		const failure = await resolver.resolve(OP, "Claude の API キー").then(
 			() => undefined,
@@ -211,8 +239,8 @@ describe("the resolver", () => {
 		expect(failure).toBeInstanceOf(SecretRefused);
 		expect(failure?.message).toMatch(/^Claude の API キー: 1Password に /u);
 		expect(failure?.message).toContain("見つからなかった");
-		expect(await resolver.readable(OP)).toBe(false);
-		expect(await resolver.problem(OP)).toContain("見つからなかった");
+		// "No" would be that there is none, which nobody said.
+		await expect(resolver.readable(OP)).rejects.toThrow("見つからなかった");
 		resolver.forget();
 		expect(await resolver.readable(OP)).toBe(true);
 	});
@@ -225,7 +253,6 @@ describe("the resolver", () => {
 			op: NO_OP,
 		});
 		expect(await resolver.readable(KEY)).toBe(true);
-		expect(await resolver.problem(KEY)).toBeUndefined();
 		expect(
 			await resolver.readable(secretRef("devhub://work/nothing-here")),
 		).toBe(false);
@@ -233,17 +260,47 @@ describe("the resolver", () => {
 	});
 
 	it("says a store that fails, never a value", async () => {
+		const missing: string[] = [];
 		const resolver = new SecretResolver({
 			op: NO_OP,
 			store: {
-				label: "Keychain",
+				label: "Keychain" as const,
 				get: () => Promise.reject(new Error("User canceled the operation.")),
-				has: () => Promise.resolve(true),
+				whyAbsent: () => Promise.resolve(undefined),
+				has: () => Promise.reject(new Error("User canceled the operation.")),
 			},
 			rememberUntilQuit: () => [],
+			missing: (ref) => missing.push(ref),
 		});
+		// Never taken for one that is not registered: that invites a new value
+		// over the one that is there.
+		await expect(resolver.readable(KEY)).rejects.toThrow("User canceled");
 		await expect(resolver.resolve(KEY, "x")).rejects.toThrow(
 			"x: devhub://work/anthropic-api-key を DevHub の保存先 (Keychain) から読めませんでした (User canceled the operation.)",
 		);
+		expect(missing).toEqual([]);
+	});
+
+	it("takes none for not registered while the store cannot say why nothing is there", async () => {
+		const missing: string[] = [];
+		const resolver = new SecretResolver({
+			op: NO_OP,
+			store: {
+				label: "Keychain" as const,
+				get: () => Promise.resolve(undefined),
+				has: () => Promise.resolve(false),
+				whyAbsent: () =>
+					Promise.reject(new Error("User canceled the operation.")),
+			},
+			rememberUntilQuit: () => [],
+			missing: (ref) => missing.push(ref),
+		});
+		const failure = await resolver
+			.resolve(secretRef("devhub://local/github-token"), "x")
+			.catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(SecretRefused);
+		expect(failure).not.toBeInstanceOf(SecretMissing);
+		expect((failure as Error).message).toContain("User canceled");
+		expect(missing).toEqual([]);
 	});
 });

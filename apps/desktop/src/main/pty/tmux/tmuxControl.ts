@@ -18,7 +18,7 @@
 export type TmuxId = number;
 
 /** One node of a window's layout: a pane, or a row or column of nodes. */
-export type LayoutNode =
+export type TmuxLayoutNode =
 	| {
 			readonly kind: "pane";
 			readonly pane: TmuxId;
@@ -34,7 +34,7 @@ export type LayoutNode =
 			readonly height: number;
 			readonly x: number;
 			readonly y: number;
-			readonly children: readonly LayoutNode[];
+			readonly children: readonly TmuxLayoutNode[];
 	  };
 
 export type ControlEvent =
@@ -54,9 +54,9 @@ export type ControlEvent =
 	| {
 			readonly type: "layout-change";
 			readonly window: TmuxId;
-			readonly layout: LayoutNode;
+			readonly layout: TmuxLayoutNode;
 			/** What is shown: the zoomed pane alone, when one is zoomed. */
-			readonly visible: LayoutNode;
+			readonly visible: TmuxLayoutNode;
 			readonly flags: string;
 	  }
 	| {
@@ -156,7 +156,7 @@ export function parseId(text: string | undefined): TmuxId | undefined {
  * Parse a layout as `window_layout` writes it: `csum,WxH,X,Y` and then a
  * pane id (`,7`), or `{…}` / `[…]` of children separated by commas.
  */
-export function parseLayout(text: string): LayoutNode {
+export function parseLayout(text: string): TmuxLayoutNode {
 	const comma = text.indexOf(",");
 	if (comma < 0) throw new Error(`not a layout: ${text}`);
 	let i = comma + 1;
@@ -176,7 +176,7 @@ export function parseLayout(text: string): LayoutNode {
 			throw new Error(`expected '${c}' at ${String(i)}: ${text}`);
 		i++;
 	};
-	const node = (): LayoutNode => {
+	const node = (): TmuxLayoutNode => {
 		const width = number();
 		expect("x");
 		const height = number();
@@ -187,7 +187,7 @@ export function parseLayout(text: string): LayoutNode {
 		const open = text[i];
 		if (open === "{" || open === "[") {
 			i++;
-			const children: LayoutNode[] = [node()];
+			const children: TmuxLayoutNode[] = [node()];
 			while (text[i] === ",") {
 				i++;
 				children.push(node());
@@ -212,8 +212,8 @@ export function parseLayout(text: string): LayoutNode {
 
 /** Every pane of a layout, in order. */
 export function layoutPanes(
-	node: LayoutNode,
-): Extract<LayoutNode, { kind: "pane" }>[] {
+	node: TmuxLayoutNode,
+): Extract<TmuxLayoutNode, { kind: "pane" }>[] {
 	if (node.kind === "pane") return [node];
 	return node.children.flatMap(layoutPanes);
 }
@@ -264,7 +264,7 @@ export function quoteData(text: string): string {
 }
 
 /** One command line: words quoted, `;`-free. */
-export function commandLine(words: readonly string[]): string {
+export function tmuxCommandLine(words: readonly string[]): string {
 	return words.map(quoteArg).join(" ");
 }
 

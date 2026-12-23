@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readSheet } from "../../../test/sheet";
 
 /*
  * One document draws every region, and a region drawn later (the
@@ -11,7 +12,7 @@ import { describe, expect, it } from "vitest";
  */
 
 function rule(file: string, selector: string): string {
-  const css = readFileSync(file, "utf8");
+  const css = readSheet(file);
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const found = new RegExp(`(?:^|\\n)${escaped}\\s*\\{[^}]*\\}`, "u").exec(css);
   if (found === null) throw new Error(`${selector} is not in ${file}`);
@@ -59,16 +60,17 @@ describe("a popup over the regions drawn over its own", () => {
 
 describe("what is over a browser's page", () => {
   it("is never the shell region's ground: it lies under the pages, and its layout box takes no pointer", () => {
-    expect(rule("src/shell/styles/shell.css", ".surface")).toContain(
+    expect(rule("src/shell/styles/shell.css", ".surface:empty")).toContain(
       "z-index: var(--z-behind);",
     );
     expect(rule("src/shell/styles/shell.css", ".app-shell-content")).toContain(
       "pointer-events: none;",
     );
-    // What it draws for the person takes the pointer back.
-    expect(rule("src/shell/styles/shell.css", ".surface")).toContain(
-      "pointer-events: auto;",
-    );
+    // What it draws for the person takes the pointer back, and is not under
+    // the window's own boxes, where no press would reach it.
+    const says = rule("src/shell/styles/shell.css", ".surface");
+    expect(says).toContain("pointer-events: auto;");
+    expect(says).not.toContain("z-index");
     const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
     const tier = (name: string) =>
       Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
@@ -124,8 +126,8 @@ describe("what is over a browser's page", () => {
    * unclipped box counts where its region clips it (electron/electron#55476):
    * a region that says it has every scrolled row it holds say it over the
    * title bar. So the one declaration a region makes is its cover's, and
-   * the only other stylesheet that says it at all is the shell region's
-   * band (`shell.css`: the bar, its controls, the strip).
+   * the only others that say it at all are the shell region's band: the bar
+   * and its controls (`titleBar.css`), and the strip (`layout.css`).
    */
   it("declares app-region on no region itself, only on its cover", () => {
     const declaring = (file: string): string[] => {
@@ -144,8 +146,9 @@ describe("what is over a browser's page", () => {
         readFileSync(`src/shell/${path}`, "utf8").includes("app-region"),
       )
       .sort();
-    expect(sheets).toEqual(["styles/shell.css", "window/document.css"]);
-    for (const selector of declaring("src/shell/styles/shell.css"))
+    const band = ["components/shell/titleBar.css", "styles/layout.css"];
+    expect(sheets).toEqual([...band, "window/document.css"]);
+    for (const selector of band.flatMap((one) => declaring(`src/shell/${one}`)))
       expect(selector).toMatch(/title-bar|window-drag-strip/u);
   });
 });
@@ -155,7 +158,7 @@ describe("a pane's furniture over its page", () => {
   // it lays over a pane is at the chrome tier, over whatever the page
   // draws inside (an extension's page is a raised box, its headings
   // sticky), whatever the kind.
-  it.each([".pane-edge", ".pane-drop", ".pane-dim", ".pane-handle"])(
+  it.each([".pane-edge", ".pane-dim", ".pane-handle"])(
     "%s is at the chrome tier",
     (selector) => {
       // Every rule of its own (`.pane-handle` is also in a list above).
@@ -198,6 +201,7 @@ describe("the layers: panes, then the status bar, then the Sidebar", () => {
       "status-bar",
       "status-bar-popover",
       "sidebar",
+      "toast",
       "sheet",
     ].map(tier);
     expect(order.every(Number.isFinite)).toBe(true);

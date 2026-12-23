@@ -8,20 +8,21 @@
  * here, once, and the transport is the one thing a subclass supplies.
  *
  * The seam is deliberately narrow, and it is narrow in a way that is checkable:
- * a subclass says how to *run* one composed script (`run`), what to call the
- * machine in a sentence (`machineName`), where its tmux comes from
- * (`delivery`), and how to make DevHub's control socket answerable over there
- * (`publishControlSocket`). Everything else on `Runtime` — `$HOME`, the login
- * environment, the eight filesystem operations, the `HEAD` poll, the terminal
- * launcher, the tmux install — is composed from those four and is identical on
- * every machine, because a `cd -P && pwd -P` does not know what carried it.
+ * a subclass says how to *run* one composed script (`run`, and `streamLaunch`
+ * for one that stays), what to call the machine in a sentence (`machineName`)
+ * and where DevHub's programs for it come from (`delivery`). Everything else a
+ * container and an ssh host both have — `$HOME`, the login environment, the
+ * filesystem operations, the `HEAD` poll, DevHub's own programs
+ * (`deliveredTools.ts`) — is composed from those and is identical on every
+ * machine, because a `cd -P && pwd -P` does not know what carried it. What only
+ * an ssh host has (terminals, the `devhub` launcher) is `ssh.ts`'s.
  *
  * Three rules travel with the scripts and are the reason they read as they do.
  *
  * **A remote command line is one shell word, not an argv.** `ssh host -- a b c`
  * joins its words with spaces and hands the string to a login shell, and a
  * `docker exec sh -c` is the same shape. So every operation composes the script
- * itself, with `shellQuote` (`quote.ts`) and nothing else. A branch name with a
+ * itself, with `shellQuote` (`model/shellQuote.ts`) and nothing else. A branch name with a
  * space, a quote or a `;` in it survives, exactly as it does locally through
  * `spawn`.
  *
@@ -37,101 +38,65 @@
  * **Secrets never appear in argv.** Argv is world-readable in `ps` on the far
  * machine as much as on this Mac, and the composed script *is* the far argv of
  * the shell that runs it. So nothing secret is ever composed into it — that is
- * what `ExecRequest.stdin` is for, and it is why `writeTextFile` pipes its
+ * what `ExecRequest.stdin` is for, and it is why `saveFile` pipes its
  * content instead of echoing it.
  */
 
+import { machineScript } from "./machineScript.js";
+import { LIVE_DIRECTORY } from "./machineHome.js";
 import { privateDirectoryLines } from "./privateDirectory.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
-import { Buffer } from "node:buffer";
 import { posix } from "node:path";
 import {
 	errorWireAt,
+	failureText,
 	NamedFailure,
 	withDetail,
 	withSummary,
-	failureText,
-} from "../../model/wire.js";
+} from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
-import type { Pty } from "../terminal/pty.js";
-import {
-	remoteTerminalPaths,
-	remoteCliScript,
-	type RemoteTerminalPaths,
-} from "../terminal/launcher.js";
+import type { MachineNames } from "../../model/machineName.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
+import { onRuntimeConnected } from "./connectivity.js";
+import { Following, goneFailure, type FollowFailed } from "./followedFolder.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
-import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
-import { shellQuote } from "./quote.js";
+import { openByteStream, type StreamLaunch } from "./byteStream.js";
 import {
-	RuntimeFileError,
 	type ByteStream,
 	type DeepestExisting,
 	type DirEntry,
-	type ExecLimits,
 	type ExecRequest,
 	type ExecResult,
 	type FileKind,
-	type PtyRequest,
+	type NodeProgram,
 	type RuntimeCadence,
-	type StreamEnd,
+	RuntimeFileError,
 	type StreamRequest,
-	type TerminalLauncher,
-	type TerminalLauncherSpec,
-	type ToolProgram,
-	type RuntimeId,
+	type TmuxProgram,
 	type ToolchainId,
 	type ToolchainReading,
-	type NodeProgram,
-	type TmuxProgram,
+	type ToolProgram,
 	type Watcher,
 } from "./runtime.js";
+import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import {
-	toolBinaryPath,
-	toolVersionArgument,
-	type HostTool,
-	type ToolDelivery,
-} from "./toolDelivery.js";
+	type FileAsk,
+	type FileFound,
+	type FileSaved,
+	transferTimeoutMs,
+} from "./wholeFile.js";
+import { KIND_AT, NOT_ALLOWED, REAL } from "./wholeFileScripts.js";
 import {
-	HOST_LIBC_PROBE,
-	hostLibc,
-	nodeBuildFor,
-	type NodeBuild,
-} from "./nodeBuild.js";
-import { deliveredClaudeShell, type DeliveredBash } from "./agentShell.js";
-
-/**
- * The prefix every message composed into a remote script carries.
- *
- * A remote command may legitimately exit 127, and a remote command's own stderr
- * may legitimately say "not found". Neither can say this, because DevHub wrote
- * it, which is what makes "the program was not there" distinguishable from "the
- * program ran and was unhappy" over a transport that only returns a number.
- */
-export const SCRIPT_MARKER = "devhub-exec:";
-
-/** What `ExecRequest.env` keys may look like, because they become shell names. */
-const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-/** Bounds for the small answers the filesystem scripts give. */
-export const PROBE_LIMITS: ExecLimits = {
-	stdoutBytes: 1024 * 1024,
-	stderrBytes: 8 * 1024,
-	overflow: { kind: "truncate" },
-};
-
-/** How long a filesystem probe may go without an answer. */
-export const PROBE_TIMEOUT_MS = 20_000;
-
-/**
- * How long the remote extension host's install may take: a hundred
- * megabytes on the stdin of a `tar`, which over an SSH connection to a far
- * machine is minutes, not the seconds a probe gets. Ten of them is a link of
- * under 200 kB/s — slower than that, the person has a bigger problem than
- * this install, and an install that never ends is not a better answer.
- */
-export const INSTALL_TIMEOUT_MS = 10 * 60_000;
+	PROBE_LIMITS,
+	PROBE_TIMEOUT_MS,
+	remoteScript,
+	saidFileError,
+	scriptRefusal,
+} from "./remoteScript.js";
+import { listBy, readFileBy, saveFileBy } from "./filesByCommand.js";
+import { DeliveredTools } from "./deliveredTools.js";
+import { isEnvironmentName } from "../../model/agentProfile.js";
 
 /**
  * How much of a login environment DevHub will read.
@@ -199,7 +164,7 @@ export function parseLoginEnvironment(
 		if (entry.length === 0) continue;
 		const at = entry.indexOf("=");
 		const name = at === -1 ? "" : entry.slice(0, at);
-		if (at === -1 || !ENVIRONMENT_NAME.test(name)) {
+		if (at === -1 || !isEnvironmentName(name)) {
 			if (last !== undefined) found[last] = `${found[last] ?? ""}\n${entry}`;
 			continue;
 		}
@@ -210,6 +175,15 @@ export function parseLoginEnvironment(
 	return found;
 }
 
+/** What `RemoteShellRuntime.sh` is given beside the script. */
+export interface ScriptExtra {
+	args?: readonly string[];
+	stdin?: Uint8Array;
+	stdoutBytes?: number;
+	/** For a script that carries a payload (`INSTALL_TIMEOUT_MS`). */
+	timeoutMs?: number;
+}
+
 /** What one machine's login environment is, and how it was read. */
 export interface RemoteMachine {
 	readonly home: string;
@@ -217,11 +191,6 @@ export interface RemoteMachine {
 	/** `uname -m`, as the tarball names it: `x64` or `arm64`. */
 	readonly architecture: string;
 	readonly login: Readonly<Record<string, string>>;
-}
-
-/** `uname -s` as the download URL spells it. */
-export function platformName(uname: string): string {
-	return uname.toLowerCase();
 }
 
 /**
@@ -251,113 +220,6 @@ export function untilCancelled<T>(
 	});
 }
 
-export function describeFailure(failure: unknown): string {
-	return failureText(failure);
-}
-
-/**
- * One remote command line, as one shell word.
- *
- * The shape is fixed so that every failure it can have is one DevHub wrote:
- * a working directory that is not there and a program that is not there both
- * end at `SCRIPT_MARKER` and exit 127, which is how `exec` gives the same
- * `unavailable` answer `spawn`'s `ENOENT` gives locally. Everything after that
- * is the caller's command, `exec`'d so that the shell is replaced and the exit
- * status is the command's own.
- *
- * `cd -P` and not `cd`: `chdir` is what `spawn` does locally, and it resolves
- * symlinks, so a `pwd` in the command sees the physical path on both machines.
- * A logical `cd` would leave `$PWD` naming a symlink and make the same command
- * answer two different things depending on which machine it ran on.
- *
- * The environment is *added* to the remote login shell's, not substituted for
- * it — `export K=V` and never `ssh -o SendEnv`, which needs the far end's
- * `AcceptEnv` and produces a variable that silently does not arrive.
- */
-export function remoteScript(request: {
-	readonly argv: readonly string[];
-	readonly cwd?: string | undefined;
-	readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-}): string {
-	const program = request.argv[0];
-	if (program === undefined) {
-		throw new Error("a runtime exec needs a program to run");
-	}
-	const lines: string[] = [];
-	if (request.cwd !== undefined) {
-		lines.push(
-			`cd -P -- ${shellQuote(request.cwd)} 2>/dev/null || ` +
-				`{ echo ${shellQuote(`${SCRIPT_MARKER} no directory ${request.cwd}`)} >&2; exit 127; }`,
-		);
-	}
-	for (const [key, value] of Object.entries(request.env ?? {})) {
-		if (value === undefined) continue;
-		if (!ENVIRONMENT_NAME.test(key)) {
-			throw new Error(`${key} is not a name a shell can export`);
-		}
-		lines.push(`export ${key}=${shellQuote(value)}`);
-	}
-	lines.push(
-		`command -v -- ${shellQuote(program)} >/dev/null 2>&1 || ` +
-			`{ echo ${shellQuote(`${SCRIPT_MARKER} no program ${program}`)} >&2; exit 127; }`,
-	);
-	lines.push(`exec ${request.argv.map(shellQuote).join(" ")}`);
-	return lines.join("\n");
-}
-
-/**
- * The errno behind a POSIX tool's complaint.
- *
- * `stat`, `ls` and `head` all print `strerror` at the end of their message, on
- * GNU and on BSD alike — the two differ in what comes *before* it (`ls: cannot
- * access 'p': …` against `ls: p: …`), which is exactly the part this does not
- * read. So there is one table rather than one per platform, and a message it
- * does not recognise keeps its own words instead of being rounded to the
- * nearest errno: `RuntimeFileError` carries "could not look", and a wrong errno
- * is worse than an unfamiliar sentence.
- */
-export function errnoFromMessage(message: string): string | undefined {
-	const text = message.toLowerCase();
-	if (text.includes("no such file or directory")) return "ENOENT";
-	if (text.includes("permission denied")) return "EACCES";
-	if (text.includes("operation not permitted")) return "EPERM";
-	if (text.includes("not a directory")) return "ENOTDIR";
-	if (text.includes("is a directory")) return "EISDIR";
-	if (text.includes("directory not empty")) return "ENOTEMPTY";
-	if (text.includes("file name too long")) return "ENAMETOOLONG";
-	if (text.includes("file exists")) return "EEXIST";
-	if (text.includes("no space left on device")) return "ENOSPC";
-	if (text.includes("read-only file system")) return "EROFS";
-	if (
-		text.includes("too many levels of symbolic links") ||
-		text.includes("symbolic link loop")
-	) {
-		return "ELOOP";
-	}
-	return undefined;
-}
-
-export function lastLine(text: string): string {
-	const lines = text
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	return lines[lines.length - 1] ?? "";
-}
-
-/**
- * A stream whose program was never there, in the words `exec` uses for it.
- *
- * Only the marker counts, for the reason `SCRIPT_MARKER` exists: a program
- * that ran and exited 127 of its own accord is an answer, not a refusal.
- */
-function scriptRefusal(end: StreamEnd): Error | undefined {
-	if (end.code !== 127) return undefined;
-	const stderr = end.stderr.toString("utf8");
-	if (!stderr.includes(SCRIPT_MARKER)) return undefined;
-	return portFailure("unavailable", { detail: lastLine(stderr) });
-}
-
 export function unsupportedPlatformFailure(
 	machine: string,
 	uname: string,
@@ -384,43 +246,29 @@ export class LoginEnvironmentUnreadable extends NamedFailure {
 }
 
 /**
- * The machine a `devhub` shim names: a host's own id. A container has no
- * launcher (`ContainerToolchain.terminalLauncher` refuses), so a container's
- * id here is DevHub's bug.
- */
-function launcherMachine(id: ToolchainId): RuntimeId {
-	if (id.startsWith("container:")) {
-		throw new Error(`${id} is a container and has no devhub launcher`);
-	}
-	return id as RuntimeId;
-}
-
-/**
  * The half of a `Runtime` that is the same on every machine DevHub shells into.
  *
- * What a subclass owes is below, and nothing else: four members, of which two
- * are one line each. What it gets is the other twenty-odd, written once.
+ * What a subclass owes is its abstract members, and nothing else.
  */
 export abstract class RemoteShellRuntime {
 	/**
-	 * A host's `RuntimeId`, or a container's `ToolchainId`: a container on a
+	 * A host's `MachineId`, or a container's `ToolchainId`: a container on a
 	 * machine is the other shell this class composes for (`container.ts`).
 	 */
 	abstract readonly id: ToolchainId;
-	abstract readonly where: string;
+	abstract readonly names: MachineNames;
 	abstract readonly cadence: RuntimeCadence;
 	/** A machine is its own toolchain: the identity (`Runtime.paths`). */
 	readonly paths = IDENTITY_PATH_MAP;
 	abstract reading(): ToolchainReading;
 	abstract resumed(): void;
-	abstract spawnPty(request: PtyRequest): Pty;
 
 	/**
 	 * One composed script on the far machine, however it gets there.
 	 *
 	 * The whole of the transport. It is handed a fully-formed `ExecRequest` —
-	 * the caller's argv, cwd and environment, already merged with the login
-	 * environment — and owes an `ExecResult`; how it becomes a command line over
+	 * the caller's argv and cwd, and the environment, the caller's or else the
+	 * login's — and owes an `ExecResult`; how it becomes a command line over
 	 * there is the subclass's business and nothing above this line's.
 	 */
 	protected abstract run(request: ExecRequest): Promise<ExecResult>;
@@ -438,6 +286,11 @@ export abstract class RemoteShellRuntime {
 	/** What to call this machine in a sentence: a host name, a container label. */
 	protected abstract get machineName(): string;
 
+	/** What the person is told it is called, where that is another name. */
+	get machineShown(): string {
+		return this.machineName;
+	}
+
 	/**
 	 * Where this machine's tmux — or bash — comes from: an invariant, not a
 	 * case.
@@ -451,24 +304,6 @@ export abstract class RemoteShellRuntime {
 	 * entirely.
 	 */
 	protected abstract delivery(tool: HostTool): ToolDelivery;
-
-	/**
-	 * DevHub's control socket, made answerable at `remoteSocketPath`.
-	 *
-	 * `undefined` when it is answerable; the sentence saying why it is not,
-	 * otherwise. The far machine's launcher and `devhub` shim are written either
-	 * way — run from over there they say the same fact in the place a person is
-	 * actually looking — so this is never a throw.
-	 *
-	 * The mechanism is the one thing that cannot be shared: ssh reverse-forwards
-	 * it onto the host, and anything without a reverse forward has to relay it.
-	 */
-	protected abstract publishControlSocket(
-		remoteSocketPath: string,
-		localSocketPath: string,
-		cli: string,
-		onStatusChange?: (unreachable: string | undefined) => void,
-	): Promise<{ readonly unreachable: string | undefined }>;
 
 	/**
 	 * The login environment, once it has been read.
@@ -488,12 +323,13 @@ export abstract class RemoteShellRuntime {
 	#remote: Promise<RemoteMachine> | undefined;
 	/** What `#remote` answered, once it has: the machine is known. */
 	#described: RemoteMachine | undefined;
-	#launcher: Promise<TerminalLauncher> | undefined;
-	#tmux: Promise<TmuxProgram> | undefined;
-	#bash: Promise<string> | undefined;
-	#devhub: Promise<string> | undefined;
-	#rg: Promise<string> | undefined;
-	#node: Promise<NodeProgram> | undefined;
+	/** DevHub's own programs here; `describeRemote` is a subclass's to add to. */
+	protected readonly tools = new DeliveredTools({
+		name: () => ({ name: this.machineName, shown: this.machineShown }),
+		delivery: (tool) => this.delivery(tool),
+		describe: () => this.describeRemote(),
+		sh: (script, extra) => this.sh(script, extra),
+	});
 
 	/**
 	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
@@ -512,18 +348,14 @@ export abstract class RemoteShellRuntime {
 	 * What a command on this machine runs in: the machine's own login
 	 * environment.
 	 *
-	 * Read once from its own login shell (`#readLoginEnvironment`) and already
-	 * the base of every `exec` and every pty here — this is that same answer,
+	 * Read once from its own login shell (`#readLoginEnvironment`), and what
+	 * every `exec` that names none runs in — this is that same answer,
 	 * said out loud, so that a caller who needs to *compose* something on top of
 	 * it (a pane's PATH, a tmux server's environment) builds it from the far
 	 * machine's own and never from this Mac's. See `Runtime.environment`.
 	 */
 	async environment(): Promise<Readonly<Record<string, string>>> {
 		return (await this.describeRemote()).login;
-	}
-
-	async platform(): Promise<string> {
-		return (await this.describeRemote()).platform;
 	}
 
 	protected describeRemote(): Promise<RemoteMachine> {
@@ -595,7 +427,7 @@ export abstract class RemoteShellRuntime {
 			[];
 		if (shell.startsWith("/")) {
 			attempts.push({
-				script: `exec ${shellQuote(shell)} -lc 'env -0'`,
+				script: `exec "$1" -lc 'env -0'`,
 				separator: "\0",
 			});
 		}
@@ -603,6 +435,7 @@ export abstract class RemoteShellRuntime {
 		attempts.push({ script: `exec /bin/sh -lc 'env'`, separator: "\n" });
 		for (const attempt of attempts) {
 			const result = await this.sh(attempt.script, {
+				args: [shell],
 				stdoutBytes: LOGIN_ENVIRONMENT_BYTES,
 			});
 			if (result.code !== 0) continue;
@@ -621,12 +454,8 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * One command on the other machine, in that machine's own environment.
-	 *
-	 * The caller's own variables win over the person's, and DevHub's own
-	 * `DEVHUB_*` are the caller's: a runtime that let a profile's `PATH`
-	 * override the one a command was given would be answering a question the
-	 * caller had already answered.
+	 * One command on the other machine: in the environment its caller gave,
+	 * whole, or in that machine's own when it gave none (`ExecRequest.env`).
 	 */
 	async exec(request: ExecRequest): Promise<ExecResult> {
 		// The first command on a machine waits for the machine — its
@@ -639,18 +468,9 @@ export abstract class RemoteShellRuntime {
 			? await this.describeRemote()
 			: await untilCancelled(this.describeRemote(), request.cancel);
 		if (!known) request.deadline.answered();
-		return this.run({ ...request, env: { ...login, ...request.env } });
+		return this.run({ ...request, env: request.env ?? login });
 	}
 
-	/**
-	 * A long-lived program on the other machine, in its own environment.
-	 *
-	 * The same composed script `exec` sends — so a missing program or
-	 * directory is the same `unavailable`, in the same words — handed to the
-	 * transport's long-lived form instead of its one-shot one. The login
-	 * environment is waited for inside the stream, which is why this can be
-	 * synchronous where `spawnPty` has to find it already read.
-	 */
 	/**
 	 * A long-lived command on this machine as a process on this Mac whose
 	 * stdin and stdout are the command's: the launch, not the process. Under
@@ -662,6 +482,15 @@ export abstract class RemoteShellRuntime {
 		return this.streamLaunch(remoteScript({ argv, env: login }));
 	}
 
+	/**
+	 * A long-lived program on the other machine, in its own environment.
+	 *
+	 * The same composed script `exec` sends — so a missing program or
+	 * directory is the same `unavailable`, in the same words — handed to the
+	 * transport's long-lived form instead of its one-shot one. The login
+	 * environment is waited for inside the stream, which is why this can be
+	 * synchronous where `spawnPty` has to find it already read.
+	 */
 	spawnStream(request: StreamRequest): ByteStream {
 		return openByteStream(
 			async () => {
@@ -670,16 +499,17 @@ export abstract class RemoteShellRuntime {
 					remoteScript({
 						argv: request.argv,
 						cwd: request.cwd,
-						env: { ...login, ...request.env },
+						env: request.env ?? login,
 					}),
 				);
 				return {
 					...launch,
-					refusal: (end) => launch.refusal?.(end) ?? scriptRefusal(end),
+					refusal: (end) =>
+						launch.refusal?.(end) ?? scriptRefusal(end, this.names),
 				};
 			},
 			request.cancel,
-			streamEnds(request),
+			request,
 		);
 	}
 
@@ -709,7 +539,7 @@ export abstract class RemoteShellRuntime {
 		const { login } = await this.describeRemote();
 		const path = login["PATH"] ?? "";
 		const result = await this.run({
-			argv: ["/bin/sh", "-c", `command -v -- ${shellQuote(configured)}`],
+			argv: machineScript('command -v -- "$1"', [configured]),
 			env: login,
 			deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
 			cancel: new CancellationToken(),
@@ -722,7 +552,7 @@ export abstract class RemoteShellRuntime {
 		return {
 			kind: "unavailable",
 			configured,
-			where: this.where,
+			machine: this.names,
 			lookup: configured.includes("/")
 				? { kind: "explicit", path: configured }
 				: {
@@ -732,307 +562,28 @@ export abstract class RemoteShellRuntime {
 		};
 	}
 
-	/**
-	 * The tmux DevHub put on this machine, put there now if it is not already.
-	 *
-	 * The far machine's own tmux is never used, as this machine's PATH's is
-	 * not here (`bundledTmux.ts`). That is a decision and not an oversight: tmux's control output — the
-	 * `list-sessions` format, `capture-pane -e`, `display-message -p` — differs
-	 * between versions in ways that surface as an Agent whose output is subtly
-	 * wrong rather than as an error, and this adapter is written against one
-	 * version. The machine that made this necessary has no tmux at all and no way
-	 * for its owner to install one. One version, published by DevHub, is the
-	 * version the tests are about.
-	 *
-	 * The install is four steps and every one of them names the machine when it
-	 * fails, because "tmux did not work" with no machine in it is the least
-	 * useful thing to say about two machines: ask the version already there,
-	 * fetch the tarball *here*, unpack it *there* from a stream on stdin, and
-	 * ask the version again. The last step is the one that makes the first
-	 * meaningful — an unpack that wrote something that will not run is caught
-	 * on the way in rather than at the first attach.
-	 *
-	 * Idempotent by the same question it starts with: a version directory whose
-	 * `bin/tmux -V` answers is an install that has happened, whether this DevHub
-	 * did it, an older one did, or somebody unpacked the tarball by hand.
-	 */
-	async tmuxProgram(): Promise<TmuxProgram> {
-		// Outside the catch below: a missing delivery is not something the next
-		// window should retry, and reporting it as "tmux is unavailable on that
-		// machine" would send whoever reads it to look at the machine.
-		const delivery = this.delivery("tmux");
-		this.#tmux ??= this.#installTmux(delivery);
-		try {
-			return await this.#tmux;
-		} catch (failure: unknown) {
-			// Tried again by the next window: a machine that had no route to the
-			// release when the first one opened may have one by the second.
-			this.#tmux = undefined;
-			return { kind: "unavailable", reason: describeFailure(failure) };
-		}
+	/** DevHub's tmux here (`DeliveredTools.tmux`). */
+	tmuxProgram(): Promise<TmuxProgram> {
+		return this.tools.tmux();
 	}
 
-	async #installTmux(delivery: ToolDelivery): Promise<TmuxProgram> {
-		const { directory, program } = await this.#installTool(delivery);
-		return {
-			kind: "resolved",
-			path: program,
-			environment: { TERMINFO: posix.join(directory, "terminfo") },
-		};
+	/** What a Claude Agent here adds to its environment (`DeliveredTools.claudeShell`). */
+	claudeShell(): Promise<Readonly<Record<string, string>>> {
+		return this.tools.claudeShell();
 	}
 
-	/**
-	 * The environment a Claude Agent on this machine adds to its own: DevHub's
-	 * own bash — delivered like tmux, under `~/.devhub-server/bash/<version>`
-	 * — as `CLAUDE_CODE_SHELL`, for that Agent's process only,
-	 * whatever shells the host has (`agentShell.ts`). When that bash cannot
-	 * be had, a throw whose sentence names the machine and the reason.
-	 */
-	async claudeShell(): Promise<Readonly<Record<string, string>>> {
-		return deliveredClaudeShell(this.machineName, await this.#deliveredBash());
+	/** The `devhub` command, installed as an ssh host's launcher installs it. */
+	devhubProgram(): Promise<ToolProgram> {
+		return this.tools.program("devhub");
 	}
 
-	/** DevHub's bash on this machine, installed once; tried again after a failure. */
-	async #deliveredBash(): Promise<DeliveredBash> {
-		// Outside the catch: a runtime built without a bash delivery is DevHub's
-		// bug, and a sentence telling someone to install bash would be wrong.
-		const delivery = this.delivery("bash");
-		this.#bash ??= this.#installTool(delivery).then(({ program }) => program);
-		try {
-			return { kind: "installed", path: await this.#bash };
-		} catch (failure: unknown) {
-			this.#bash = undefined;
-			return { kind: "failed", reason: describeFailure(failure) };
-		}
+	rgProgram(): Promise<ToolProgram> {
+		return this.tools.program("rg");
 	}
 
-	/** The `devhub` command, installed as `terminalLauncher` installs it. */
-	async devhubProgram(): Promise<ToolProgram> {
-		const delivery = this.delivery("devhub");
-		this.#devhub ??= this.#installTool(delivery).then(({ program }) => program);
-		try {
-			return { kind: "resolved", path: await this.#devhub };
-		} catch (failure: unknown) {
-			this.#devhub = undefined;
-			return { kind: "unavailable", reason: describeFailure(failure) };
-		}
-	}
-
-	/** ripgrep, installed as `devhubProgram` installs the command. */
-	async rgProgram(): Promise<ToolProgram> {
-		const delivery = this.delivery("rg");
-		this.#rg ??= this.#installTool(delivery).then(({ program }) => program);
-		try {
-			return { kind: "resolved", path: await this.#rg };
-		} catch (failure: unknown) {
-			this.#rg = undefined;
-			return { kind: "unavailable", reason: describeFailure(failure) };
-		}
-	}
-
-	/**
-	 * Node, installed as `rgProgram` installs ripgrep, in the build this
-	 * host's C library runs (`nodeBuild.ts`): asked of the host first, then
-	 * `~/.devhub-server/node/<version><suffix>`, binary `bin/node`. A glibc
-	 * build needs nothing added to its environment; a musl one is given
-	 * `LD_LIBRARY_PATH`, its own `lib/`, which holds the C++ runtime a bare
-	 * Alpine lacks.
-	 */
-	async nodeProgram(): Promise<NodeProgram> {
-		const delivery = this.delivery("node");
-		this.#node ??= this.#installNode(delivery);
-		try {
-			return await this.#node;
-		} catch (failure: unknown) {
-			this.#node = undefined;
-			return { kind: "unavailable", reason: describeFailure(failure) };
-		}
-	}
-
-	async #installNode(delivery: ToolDelivery): Promise<NodeProgram> {
-		const { home, platform, architecture } = await this.describeRemote();
-		let build: NodeBuild = {
-			kind: "build",
-			platform: `${platformName(platform)}-${architecture}`,
-			suffix: "",
-			libraryDirectory: undefined,
-		};
-		if (platform === "Linux") {
-			const probe = await this.sh(HOST_LIBC_PROBE);
-			build = nodeBuildFor(
-				architecture,
-				hostLibc(probe.stdout.toString("utf8")),
-			);
-		}
-		if (build.kind === "unavailable") {
-			throw new Error(
-				`DevHub has no Node for ${this.machineName}: ${build.reason}`,
-			);
-		}
-		const version = `${delivery.version}${build.suffix}`;
-		const environment: Record<string, string> =
-			build.libraryDirectory === undefined
-				? {}
-				: {
-						LD_LIBRARY_PATH: posix.join(
-							home,
-							delivery.directory,
-							version,
-							build.libraryDirectory,
-						),
-					};
-		const { program } = await this.#installTool(delivery, {
-			target: build.platform,
-			version,
-			environment,
-		});
-		return { kind: "resolved", path: program, environment };
-	}
-
-	/**
-	 * One of DevHub's tools on this machine — `<home>/<directory>/<version>`,
-	 * with the binary at `bin/<tool>` — put there now if it is not already.
-	 *
-	 * Four steps, and every one of them names the machine when it fails: ask
-	 * the version already there, fetch the tarball *here*, unpack it *there*
-	 * from a stream on stdin, and ask the version again. The last step is the
-	 * one that makes the first meaningful — an unpack that wrote something that
-	 * will not run is caught on the way in rather than at first use.
-	 *
-	 * Idempotent by the same question it starts with: a version directory whose
-	 * binary answers is an install that has happened, whether this DevHub did
-	 * it, an older one did, or somebody unpacked the tarball by hand.
-	 */
-	async #installTool(
-		delivery: ToolDelivery,
-		build?: {
-			/** The tarball's key, when not `<os>-<arch>` (Node's builds). */
-			readonly target: string;
-			/** The version directory's name, when not the delivery's version. */
-			readonly version: string;
-			/** What the binary is run with, as its users will run it. */
-			readonly environment: Readonly<Record<string, string>>;
-		},
-	): Promise<{ readonly directory: string; readonly program: string }> {
-		const { tool } = delivery;
-		const version = build?.version ?? delivery.version;
-		const { home, platform, architecture } = await this.describeRemote();
-		const target = build?.target ?? `${platformName(platform)}-${architecture}`;
-		const directory = posix.join(home, delivery.directory, version);
-		const program = posix.join(directory, toolBinaryPath(tool));
-		const exports = Object.entries(build?.environment ?? {}).map(
-			([name, value]) => `${name}=${shellQuote(value)}; export ${name}`,
-		);
-		/** Why the binary does not answer (its last line), or undefined when it does. */
-		const silence = async (): Promise<string | undefined> => {
-			const run = await this.sh(
-				[
-					...exports,
-					`exec ${shellQuote(program)} ${toolVersionArgument(tool)} >/dev/null`,
-				].join("\n"),
-			);
-			return run.code === 0
-				? undefined
-				: lastLine(run.stderr.toString("utf8")) || `exit ${String(run.code)}`;
-		};
-		if ((await silence()) === undefined) return { directory, program };
-		let tarball;
-		try {
-			tarball = await delivery.tarball(target);
-		} catch (failure: unknown) {
-			throw new Error(
-				`DevHub could not get the ${tool} ${version} it installs on ` +
-					`${this.machineName} (${target}): ${describeFailure(failure)}`,
-				{ cause: failure },
-			);
-		}
-		const staging = `${directory}.unpacking`;
-		if (tarball.format === "binary") {
-			await this.#installBinary(
-				tool,
-				version,
-				tarball.bytes,
-				staging,
-				directory,
-			);
-			const written = await silence();
-			if (written !== undefined) {
-				throw new Error(
-					`DevHub wrote ${program} on ${this.machineName}, but ` +
-						`${program} ${toolVersionArgument(tool)} did not answer — ` +
-						`the binary cannot run on that machine (${target}): ${written}`,
-				);
-			}
-			return { directory, program };
-		}
-		const unpacked = posix.join(staging, tarball.topLevelDirectory);
-		// `tar` reading a stream from stdin, into a directory of its own, and a
-		// rename at the end. Not `--strip-components`, which is GNU's and
-		// bsdtar's and not POSIX's, and not an unpack straight onto the version
-		// directory, which would leave half an install behind a name that means
-		// "installed" if the connection dropped in the middle.
-		const unpack = await this.sh(
-			[
-				`rm -rf -- ${shellQuote(staging)} ${shellQuote(directory)}`,
-				`mkdir -p -- ${shellQuote(staging)} || exit 1`,
-				`tar xzf - -C ${shellQuote(staging)} || exit 1`,
-				`[ -d ${shellQuote(unpacked)} ] || { echo "no ${tarball.topLevelDirectory} in the tarball" >&2; exit 1; }`,
-				`mkdir -p -- ${shellQuote(posix.dirname(directory))} || exit 1`,
-				`mv -- ${shellQuote(unpacked)} ${shellQuote(directory)} || exit 1`,
-				`exec rm -rf -- ${shellQuote(staging)}`,
-			].join("\n"),
-			// Node's tarball is ~58 MB: more than a probe's time over a slow link.
-			{ stdin: tarball.bytes, timeoutMs: INSTALL_TIMEOUT_MS },
-		);
-		if (unpack.code !== 0) {
-			throw new Error(
-				`DevHub could not unpack ${tool} ${version} into ${directory} ` +
-					`on ${this.machineName}: ${lastLine(unpack.stderr.toString("utf8"))}`,
-			);
-		}
-		const afterUnpack = await silence();
-		if (afterUnpack !== undefined) {
-			throw new Error(
-				`DevHub unpacked ${tool} ${version} into ${directory} on ` +
-					`${this.machineName}, but ${program} ${toolVersionArgument(tool)} ` +
-					`did not answer — the binary that came out cannot run on that ` +
-					`machine (${target}): ${afterUnpack}`,
-			);
-		}
-		return { directory, program };
-	}
-
-	/**
-	 * A tool that is one static file (the app's own `devhub`): written to
-	 * `bin/<tool>` from a stream on stdin, through the same staging directory
-	 * and rename as an unpack, so a dropped connection never leaves half a
-	 * binary behind the name that means "installed".
-	 */
-	async #installBinary(
-		tool: HostTool,
-		version: string,
-		bytes: Uint8Array,
-		staging: string,
-		directory: string,
-	): Promise<void> {
-		const binary = posix.join(staging, "bin", tool);
-		const written = await this.sh(
-			[
-				`rm -rf -- ${shellQuote(staging)} ${shellQuote(directory)}`,
-				`mkdir -p -- ${shellQuote(posix.dirname(binary))} || exit 1`,
-				`cat > ${shellQuote(binary)} || exit 1`,
-				`chmod 755 ${shellQuote(binary)} || exit 1`,
-				`mkdir -p -- ${shellQuote(posix.dirname(directory))} || exit 1`,
-				`exec mv -- ${shellQuote(staging)} ${shellQuote(directory)}`,
-			].join("\n"),
-			{ stdin: bytes, timeoutMs: INSTALL_TIMEOUT_MS },
-		);
-		if (written.code !== 0) {
-			throw new Error(
-				`DevHub could not write ${tool} ${version} into ${directory} ` +
-					`on ${this.machineName}: ${lastLine(written.stderr.toString("utf8"))}`,
-			);
-		}
+	/** Node, in the build this machine's C library runs (`DeliveredTools.node`). */
+	nodeProgram(): Promise<NodeProgram> {
+		return this.tools.node();
 	}
 
 	/**
@@ -1052,9 +603,10 @@ export abstract class RemoteShellRuntime {
 	 */
 	async scratchDirectory(): Promise<string> {
 		const { home } = await this.describeRemote();
-		const path = posix.join(home, ".devhub", "tmp");
-		const quoted = shellQuote(path);
-		const result = await this.sh(privateDirectoryLines(quoted).join("\n"));
+		const path = posix.join(home, LIVE_DIRECTORY.scratch);
+		const result = await this.sh(privateDirectoryLines('"$1"').join("\n"), {
+			args: [path],
+		});
 		if (result.code !== 0) throw this.fileError(path, result);
 		return path;
 	}
@@ -1064,7 +616,7 @@ export abstract class RemoteShellRuntime {
 	 *
 	 * `test` rather than `stat`, because the two `stat`s take different flags
 	 * (`-c` and `-f`) and the answer needed is three words wide, not a format
-	 * string. The `ls` in the last branch is the part that is not obvious: `test`
+	 * string. The `ls` for an absent one is the part that is not obvious: `test`
 	 * cannot tell "there is nothing there" from "I was not allowed to look", and
 	 * those are the two answers `worktreeFolder.ts` must never confuse — a close
 	 * that reads `EACCES` as "already gone" deletes git's record of a worktree
@@ -1072,88 +624,39 @@ export abstract class RemoteShellRuntime {
 	 * asks once more, and only then.
 	 */
 	async stat(path: string): Promise<FileKind> {
-		const quoted = shellQuote(path);
-		const result = await this.sh(
-			[
-				`if [ -d ${quoted} ]; then printf d`,
-				`elif [ -e ${quoted} ]; then printf f`,
-				`else`,
-				`  why=$(ls -ld -- ${quoted} 2>&1 >/dev/null) || :`,
-				`  case "$why" in *[Pp]ermission*) printf '%s' "$why" >&2; exit 1;; esac`,
-				`  printf n`,
-				`fi`,
-			].join("\n"),
-		);
+		const result = await this.sh(KIND_AT, { args: [path] });
 		if (result.code !== 0) throw this.fileError(path, result);
-		switch (result.stdout.toString("utf8").trim()) {
-			case "d":
-				return "directory";
-			case "f":
-				return "file";
-			default:
-				return "absent";
-		}
-	}
-
-	/** At most `maxBytes` of a file, as UTF-8. `head -c` is the whole of it. */
-	async readTextFile(path: string, maxBytes: number): Promise<string> {
-		const result = await this.sh(
-			`exec head -c ${String(maxBytes)} -- ${shellQuote(path)}`,
-			{ stdoutBytes: maxBytes },
-		);
-		if (result.code !== 0) throw this.fileError(path, result);
-		return result.stdout.toString("utf8");
+		const kind = result.stdout.toString("utf8").trim();
+		if (kind === "directory" || kind === "file" || kind === "absent")
+			return kind;
+		throw new Error(`the machine answered "${kind}" about ${path}`);
 	}
 
 	/**
-	 * A file, written through the connection rather than into the command line.
+	 * A whole file in one round trip (`Runtime.readFile`, `READ_FILE`).
 	 *
-	 * The mode is set on an empty file *before* the content arrives, so there is
-	 * no window in which a 0600 file exists at 0644 with its contents in it. The
-	 * content itself travels as stdin because the composed script is the remote
-	 * shell's argv, and argv is world-readable in `ps`.
+	 * Under the login environment, as `exec` runs a command: where a
+	 * machine's `sha256sum` is found is its login shell's to say.
 	 */
-	async writeTextFile(path: string, text: string, mode: number): Promise<void> {
-		const quoted = shellQuote(path);
-		const result = await this.sh(
-			`: > ${quoted} && chmod ${mode.toString(8).padStart(4, "0")} ${quoted} && exec cat > ${quoted}`,
-			{ stdin: Buffer.from(text, "utf8") },
-		);
-		if (result.code !== 0) throw this.fileError(path, result);
+	readFile(path: string, ask: FileAsk): Promise<FileFound> {
+		return readFileBy((request) => this.exec(request), path, ask);
 	}
 
-	/**
-	 * `set -C` is the remote spelling of `open(…, "wx")`.
-	 *
-	 * The shell's `noclobber` refuses a redirection onto an existing path, and
-	 * it refuses it in the shell that is about to write — so there is no gap
-	 * between asking whether the name is free and taking it. Exit 3 is this
-	 * command's own word for "it was taken"; every other non-zero exit is a
-	 * failure with the far end's own stderr on it, because a caller that
-	 * retried those would retry them for ever.
-	 */
-	async writeNewTextFile(
+	/** A whole file saved in one round trip (`Runtime.saveFile`, `SAVE_FILE`). */
+	saveFile(
 		path: string,
-		text: string,
-		mode: number,
-	): Promise<boolean> {
-		const quoted = shellQuote(path);
-		const result = await this.sh(
-			[
-				`if (set -C; : > ${quoted}) 2>/dev/null; then :`,
-				`elif [ -e ${quoted} ]; then exit 3`,
-				`else (set -C; : > ${quoted}); exit 1`,
-				`fi`,
-				// Created here, so a chmod or a write that fails (a full disk)
-				// takes the file with it. A connection cut mid-write ends this
-				// shell before it can, which is what the launch-script sweep is for.
-				`chmod ${mode.toString(8).padStart(4, "0")} ${quoted} && cat > ${quoted} || { s=$?; rm -f ${quoted}; exit $s; }`,
-			].join("\n"),
-			{ stdin: Buffer.from(text, "utf8") },
+		bytes: Uint8Array,
+		over: string | null,
+		mode?: number,
+	): Promise<FileSaved> {
+		return saveFileBy(
+			(request) => this.exec(request),
+			path,
+			bytes,
+			over,
+			mode,
+			OperationDeadline.in(transferTimeoutMs(bytes.byteLength)),
 		);
-		if (result.code === 3) return false;
-		if (result.code !== 0) throw this.fileError(path, result);
-		return true;
 	}
 
 	/**
@@ -1166,67 +669,58 @@ export abstract class RemoteShellRuntime {
 	 * two; that is the known limit of a line-oriented listing, and no format
 	 * `ls` has avoids it.
 	 */
-	async readdir(path: string): Promise<readonly DirEntry[]> {
-		const quoted = shellQuote(path);
-		const result = await this.sh(
-			[
-				`if [ -d ${quoted} ]; then exec ls -A1p -- ${quoted}; fi`,
-				`if [ -e ${quoted} ]; then echo "ls: ${path}: Not a directory" >&2; exit 1; fi`,
-				`echo "ls: ${path}: No such file or directory" >&2; exit 1`,
-			].join("\n"),
-		);
-		if (result.code !== 0) throw this.fileError(path, result);
-		return result.stdout
-			.toString("utf8")
-			.split("\n")
-			.filter((line) => line.length > 0)
-			.map((line) =>
-				line.endsWith("/")
-					? { name: line.slice(0, -1), directory: true }
-					: { name: line, directory: false },
-			);
+	readdir(path: string): Promise<readonly DirEntry[]> {
+		return listBy((request) => this.run(request), path);
 	}
 
 	/** `rm -rf`, on a path the caller has already validated — as locally. */
 	async removeTree(path: string): Promise<void> {
-		const result = await this.sh(`exec rm -rf -- ${shellQuote(path)}`);
+		const result = await this.sh('exec rm -rf -- "$1"', { args: [path] });
 		if (result.code !== 0) throw this.fileError(path, result);
 	}
 
 	async makeDirectory(path: string): Promise<void> {
-		const result = await this.sh(`exec mkdir -p -- ${shellQuote(path)}`);
+		const result = await this.sh('exec mkdir -p -- "$1"', { args: [path] });
 		if (result.code !== 0) throw this.fileError(path, result);
 	}
 
 	/**
-	 * A path with its symlinks resolved.
+	 * A path with its symlinks resolved, a file's own included.
 	 *
 	 * `cd && pwd -P` rather than `realpath` or `readlink -f`, because the shell
 	 * has done this since before either tool existed and neither is on every
 	 * machine — `realpath` is not in macOS before 12.3 and `readlink -f` is not
 	 * in BSD's `readlink` at all. One code path on every machine beats two that
-	 * are chosen by a probe.
+	 * are chosen by a probe. Plain `readlink` is on all of them, for a file
+	 * that is itself a link (`REAL`).
 	 */
 	async realpath(path: string): Promise<string> {
-		const quoted = shellQuote(path);
 		const result = await this.sh(
 			[
-				`if [ -d ${quoted} ]; then cd -- ${quoted} && exec pwd -P; fi`,
-				`if [ ! -e ${quoted} ]; then echo "realpath: ${path}: No such file or directory" >&2; exit 1; fi`,
-				`cd -- "$(dirname -- ${quoted})" || exit 1`,
-				`printf '%s/%s\\n' "$(pwd -P)" "$(basename -- ${quoted})"`,
+				REAL,
+				`if [ ! -e "$1" ]; then echo "realpath: $1: No such file or directory" >&2; exit 1; fi`,
+				`real "$1"`,
 			].join("\n"),
+			{ args: [path] },
 		);
 		if (result.code !== 0) throw this.fileError(path, result);
 		return result.stdout.toString("utf8").trim();
 	}
 
+	async linkAt(path: string): Promise<string | undefined> {
+		const result = await this.sh(`if [ -L "$1" ]; then readlink -- "$1"; fi`, {
+			args: [path],
+		});
+		if (result.code !== 0) throw this.fileError(path, result);
+		return result.stdout.toString("utf8").replace(/\n+$/u, "") || undefined;
+	}
+
 	/**
-	 * `stat`, `realpath` and `stat` again, for a path and each missing
-	 * ancestor, in one script and so one round trip (`Runtime.deepestExisting`).
+	 * `stat`, then `realpath` and `stat`, or `linkAt`, for a path and each
+	 * missing ancestor, in one script and so one round trip (`Runtime.deepestExisting`).
 	 * Each step is the same shell as the method it stands for: `test` and the
 	 * `ls` that tells "not there" from "not allowed to look" (`stat`), then
-	 * `cd && pwd -P` (`realpath`).
+	 * `REAL` (`realpath`).
 	 */
 	async deepestExisting(
 		chain: readonly string[],
@@ -1234,16 +728,17 @@ export abstract class RemoteShellRuntime {
 		if (chain.length === 0) return undefined;
 		const result = await this.sh(
 			[
-				`set -- ${chain.map(shellQuote).join(" ")}`,
+				REAL,
 				`i=0`,
 				`for p do`,
-				`  if [ -d "$p" ]; then r=$(cd -- "$p" && pwd -P) || exit 1`,
-				`  elif [ -e "$p" ]; then`,
-				`    d=$(cd -- "$(dirname -- "$p")" && pwd -P) || exit 1`,
-				`    r=$(printf '%s/%s' "$d" "$(basename -- "$p")")`,
+				`  if [ -e "$p" ]; then r=$(real "$p") || exit 1`,
 				`  else`,
 				`    why=$(ls -ld -- "$p" 2>&1 >/dev/null) || :`,
-				`    case "$why" in *[Pp]ermission*) printf '%s' "$why" >&2; exit 1;; esac`,
+				`    case "$why" in ${NOT_ALLOWED}) printf '%s' "$why" >&2; exit 1;; esac`,
+				`    if [ -L "$p" ]; then`,
+				`      t=$(readlink -- "$p") || exit 1`,
+				`      printf '%s\\nl\\n%s' "$i" "$t"; exit 0`,
+				`    fi`,
 				`    i=$((i + 1)); continue`,
 				`  fi`,
 				`  if [ -d "$r" ]; then k=d; else k=f; fi`,
@@ -1252,17 +747,19 @@ export abstract class RemoteShellRuntime {
 				`done`,
 				`exit 3`,
 			].join("\n"),
+			{ args: chain },
 		);
 		if (result.code === 3) return undefined;
 		if (result.code !== 0) throw this.fileError(chain[0]!, result);
 		const text = result.stdout.toString("utf8");
 		const first = text.indexOf("\n");
 		const second = text.indexOf("\n", first + 1);
-		return {
-			index: Number(text.slice(0, first)),
-			isDirectory: text.slice(first + 1, second) === "d",
-			path: text.slice(second + 1),
-		};
+		const index = Number(text.slice(0, first));
+		const kind = text.slice(first + 1, second);
+		const said = text.slice(second + 1);
+		return kind === "l"
+			? { index, link: said }
+			: { index, isDirectory: kind === "d", path: said };
 	}
 
 	/**
@@ -1274,39 +771,59 @@ export abstract class RemoteShellRuntime {
 	 * `ls`-grade timestamps are minute-resolution on some machines, and a `HEAD`
 	 * that changed twice inside a minute is exactly the case a checkout produces.
 	 *
-	 * A poll that cannot run fires the callback, which is the same rule the local
-	 * watcher follows for a watcher that dies: a checkout that stopped being
-	 * watched is news, and the caller re-reads and finds out why.
+	 * A poll that cannot run ends the watch, which begins again as a local one
+	 * does (`followedFolder.ts`), and at once when the machine is back. While
+	 * the machine does not answer that is what is said, and not this.
 	 */
 	async watchGitDirectory(
 		worktree: string,
 		onChange: () => void,
+		trouble: FollowFailed,
 	): Promise<Watcher> {
-		const gitDirectory = await gitDirectoryOf(this, worktree);
-		let previous = await this.#refsDigest(gitDirectory);
-		let closed = false;
-		let inFlight = false;
-		const timer = setInterval(() => {
-			if (inFlight) return;
-			inFlight = true;
-			void this.#refsDigest(gitDirectory)
-				.then((digest) => {
-					if (closed || digest === previous) return;
-					previous = digest;
-					onChange();
-				})
-				.catch((failure: unknown) => {
-					this.lastFailure = describeFailure(failure);
-					if (!closed) onChange();
-				})
-				.finally(() => {
-					inFlight = false;
-				});
-		}, HEAD_WATCH_POLL_MS);
+		const begin = async (): Promise<Watcher> => {
+			const gitDirectory = await gitDirectoryOf(this, worktree);
+			let previous = await this.#refsDigest(gitDirectory);
+			let closed = false;
+			let inFlight = false;
+			const timer = setInterval(() => {
+				if (inFlight) return;
+				inFlight = true;
+				void this.#refsDigest(gitDirectory)
+					.then((digest) => {
+						if (closed || digest === previous) return;
+						previous = digest;
+						onChange();
+					})
+					.catch((failure: unknown) => {
+						this.lastFailure = failureText(failure);
+						if (!closed) following.lost(failure);
+					})
+					.finally(() => {
+						inFlight = false;
+					});
+			}, HEAD_WATCH_POLL_MS);
+			return {
+				close: () => {
+					closed = true;
+					clearInterval(timer);
+				},
+			};
+		};
+		const following = new Following({
+			what: `${worktree} on ${this.machineName}`,
+			begin,
+			anew: onChange,
+			trouble,
+			saidElsewhere: () => !this.reading().connected,
+		});
+		following.began(await begin());
+		const stopHearing = onRuntimeConnected((machine) => {
+			if (machine === this.id) following.again();
+		});
 		return {
 			close: () => {
-				closed = true;
-				clearInterval(timer);
+				stopHearing();
+				following.close();
 			},
 		};
 	}
@@ -1314,156 +831,18 @@ export abstract class RemoteShellRuntime {
 	async #refsDigest(gitDirectory: string): Promise<string> {
 		const result = await this.sh(
 			[
-				`cd -- ${shellQuote(gitDirectory)} 2>/dev/null || { echo gone; exit 0; }`,
+				`cd -- "$1" 2>/dev/null || { echo gone; exit 0; }`,
 				`{ printf 'HEAD '; cat HEAD 2>/dev/null; printf '\\npacked-refs ';`,
 				`  cat packed-refs 2>/dev/null; printf '\\n';`,
 				`  find refs -type f -exec /bin/sh -c 'for f do printf "%s " "$f"; cat -- "$f"; done' sh {} + 2>/dev/null;`,
 				`} | cksum`,
 			].join("\n"),
+			{ args: [gitDirectory] },
 		);
 		if (result.code !== 0) throw this.fileError(gitDirectory, result);
-		return result.stdout.toString("utf8").trim();
-	}
-
-	/**
-	 * DevHub's own programs on that machine — the `devhub` command and the
-	 * `/devhub` skill naming it — installed once, with the socket the command
-	 * talks to made answerable over there by `publishControlSocket`. So there
-	 * is one protocol and one answering side.
-	 *
-	 * The command is this app's own static Go binary for that platform
-	 * (`ToolDelivery` `devhub`, from `out/cli`, under
-	 * `~/<serverDataFolderName>/devhub/<version>`), so nothing over there
-	 * needs a Node, glibc or anything else to run it (`docs/devhub-cli.md`).
-	 * What goes on a pane's PATH is a shim beside it that names the socket
-	 * and the machine and `exec`s it: two facts the binary cannot discover,
-	 * written into a file rather than exported, because `DEVHUB_*` is a
-	 * family a terminal is not supposed to inherit.
-	 */
-	async terminalLauncher(
-		spec: TerminalLauncherSpec,
-	): Promise<TerminalLauncher> {
-		this.#launcher ??= this.#installLauncher(spec);
-		return this.#launcher;
-	}
-
-	async #installLauncher(
-		spec: TerminalLauncherSpec,
-	): Promise<TerminalLauncher> {
-		// The same install as the pane tools' clipboard scripts run
-		// (`devhubProgram`): one, whichever asks first.
-		this.#devhub ??= this.#installTool(this.delivery("devhub")).then(
-			({ program }) => program,
-		);
-		const program = await this.#devhub.catch((failure: unknown) => {
-			this.#devhub = undefined;
-			throw failure;
-		});
-		const paths = remoteTerminalPaths({
-			home: await this.home(),
-			controlSocketPath: spec.controlSocketPath,
-		});
-		const written = await this.#writeLauncherFiles(paths, spec, program);
-		const socket = await this.publishControlSocket(
-			paths.socket,
-			spec.controlSocketPath,
-			paths.cli,
-			spec.onStatusChange,
-		);
-		return {
-			get unreachable() {
-				return socket.unreachable;
-			},
-			binDirectory: paths.cliBinDirectory,
-			...(written.skill === undefined ? {} : { skill: written.skill }),
-		};
-	}
-
-	/** Write the shim and skills on the host. */
-	async #writeLauncherFiles(
-		paths: RemoteTerminalPaths,
-		spec: TerminalLauncherSpec,
-		program: string,
-	): Promise<{
-		readonly skill?: TerminalLauncher["skill"];
-	}> {
-		const shim = remoteCliScript({
-			execPath: program,
-			socketPath: paths.socket,
-			machine: launcherMachine(this.id),
-		});
-		const skills = spec.skillTexts?.(paths.cli);
-		const skillText = skills?.["devhub"];
-		const others = Object.entries(skills ?? {}).filter(
-			([name]) => name !== "devhub",
-		);
-		const skillDirectory = posix.dirname(paths.skillFile);
-		const q = shellQuote;
-		const result = await this.sh(
-			[
-				// A failure before the skill is written still reads the skill
-				// from stdin: a command that stops reading its input early is a
-				// failed write to the ssh carrying it.
-				skillText === undefined
-					? `fail() { exit "$1"; }`
-					: `fail() { cat >/dev/null; exit "$1"; }`,
-				`mkdir -p -- ${q(paths.cliBinDirectory)} && chmod 700 ${q(paths.directory)} ${q(paths.cliBinDirectory)} || fail 11`,
-				// Subshells: a redirection `:` cannot make ends the shell itself.
-				`( : > ${q(paths.cli)} && chmod 0755 ${q(paths.cli)} && printf '%s' ${q(shim)} > ${q(paths.cli)} ) || fail 12`,
-				...(skillText === undefined
-					? []
-					: [
-							`mkdir -p -- ${q(skillDirectory)} && chmod 700 ${q(paths.skillRoot)} || fail 13`,
-							`( : > ${q(paths.skillFile)} && chmod 0600 ${q(paths.skillFile)} && cat > ${q(paths.skillFile)} ) || fail 14`,
-							...others.map(([name, text]) => {
-								const file = posix.join(
-									paths.skillRoot,
-									".claude",
-									"skills",
-									name,
-									"SKILL.md",
-								);
-								return `( mkdir -p -- ${q(posix.dirname(file))} && : > ${q(file)} && chmod 0600 ${q(file)} && printf '%s' ${q(text)} > ${q(file)} ) || fail 14`;
-							}),
-						]),
-			].join("\n"),
-			skillText === undefined ? {} : { stdin: Buffer.from(skillText, "utf8") },
-		);
-		const said = lastLine(result.stderr.toString("utf8"));
-		switch (result.code) {
-			case 0:
-				break;
-			case 11:
-				throw this.fileError(paths.directory, result);
-			case 12:
-				throw this.fileError(paths.cli, result);
-			case 13:
-				console.error(
-					`[devhub] ${this.id}: could not make the /devhub skill directory: ${said}`,
-				);
-				return {};
-			case 14:
-				console.error(
-					`[devhub] ${this.id}: could not write the /devhub skill: ${String(this.fileError(paths.skillFile, result))}`,
-				);
-				return {};
-			default:
-				throw this.fileError(paths.directory, result);
-		}
-		return skillText === undefined
-			? {}
-			: {
-					skill: {
-						root: paths.skillRoot,
-						skillFile: paths.skillFile,
-						cli: paths.cli,
-					},
-				};
-	}
-
-	/** Forget the launcher install, so the next window does it again. */
-	protected forgetLauncher(): void {
-		this.#launcher = undefined;
+		const digest = result.stdout.toString("utf8").trim();
+		if (digest === "gone") throw goneFailure(gitDirectory, "does not exist");
+		return digest;
 	}
 
 	/**
@@ -1473,18 +852,12 @@ export abstract class RemoteShellRuntime {
 	 * POSIX tools named the same everywhere, so they need nothing a person's
 	 * profile adds — and reading that profile is itself one of them, which would
 	 * otherwise be a command waiting on its own answer.
+	 *
+	 * A value goes in `args` (`machineScript`).
 	 */
-	protected sh(
-		script: string,
-		extra: {
-			stdin?: Uint8Array;
-			stdoutBytes?: number;
-			/** For the one script that carries a payload: see `INSTALL_TIMEOUT_MS`. */
-			timeoutMs?: number;
-		} = {},
-	): Promise<ExecResult> {
+	protected sh(script: string, extra: ScriptExtra = {}): Promise<ExecResult> {
 		return this.run({
-			argv: ["/bin/sh", "-c", script],
+			argv: machineScript(script, [...(extra.args ?? [])]),
 			deadline: OperationDeadline.in(extra.timeoutMs ?? PROBE_TIMEOUT_MS),
 			cancel: new CancellationToken(),
 			limits:
@@ -1496,7 +869,6 @@ export abstract class RemoteShellRuntime {
 	}
 
 	protected fileError(path: string, result: ExecResult): RuntimeFileError {
-		const said = lastLine(result.stderr.toString("utf8"));
-		return new RuntimeFileError(path, errnoFromMessage(said) ?? said);
+		return saidFileError(path, result);
 	}
 }

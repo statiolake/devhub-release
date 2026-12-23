@@ -24,37 +24,24 @@
  * connected its bridge: that is reported as the window's failure.
  */
 
+import { Listeners } from "../../model/listeners";
 import { useContext, useEffect, useRef } from "react";
+import type { ShellBridge } from "../../ipc/contract";
 import type {
-  NoticeLevel,
   PageNoticePressWire,
   PageNoticeSaidWire,
-  ShellBridge,
-} from "../../ipc/contract";
+} from "../../ipc/pageNotices";
+import { buttonOf, type Notice } from "../../model/notice";
 import { reportUnhandled } from "../failure";
 import { StatusPage } from "../statusBar/registry";
 
-/** One button of a notice: what it says, and what pressing it does (a command where there is one). */
-export interface PageNoticeAction {
-  readonly label: string;
-  readonly run: () => void;
-}
-
-export interface PageNotice {
+export interface PageNotice extends Notice {
   /**
    * The trouble it is: the same key is the same notice while the page
    * declares it, so a trouble that moves updates rather than stacks.
    * Unique among the page's notices.
    */
   readonly key: string;
-  /** The app's levels (`NOTICE_LEVELS`): `error` something failed, `info` the rest. */
-  readonly level: NoticeLevel;
-  /** What is wrong, in a sentence, in the person's terms (no internal code). */
-  readonly summary: string;
-  /** Why, and the one thing to do. */
-  readonly detail?: string;
-  /** The buttons, in reading order: the notice's own answer last. */
-  readonly actions?: readonly PageNoticeAction[];
   /**
    * The person may put it away (×, Escape): what the page does then. A
    * notice without it is there until the page stops declaring it.
@@ -64,7 +51,7 @@ export interface PageNotice {
 
 const pages = new Map<string, readonly PageNotice[]>();
 const parts = new Map<string, Map<string, readonly PageNotice[]>>();
-const listeners = new Set<() => void>();
+const listeners = new Listeners<() => void>();
 const NONE: readonly PageNotice[] = [];
 /**
  * The notices a part withdrew as they were — it unmounted, or is not shown
@@ -101,7 +88,7 @@ let telling = false;
 
 function told(): void {
   everything = [...pages.values()].flat();
-  for (const listener of [...listeners]) listener();
+  listeners.tell();
   if (telling) return;
   // Once the render's declarations have settled: a part that moves its
   // set (one resolved, one declared) is one telling.
@@ -115,16 +102,15 @@ function told(): void {
 function tell(): void {
   const all: PageNoticeSaidWire[] = [];
   for (const [page, notices] of pages)
-    for (const one of notices)
+    for (const { actions = [], close, ...said } of notices)
       all.push({
+        ...said,
         page,
-        key: one.key,
-        level: one.level,
-        summary: one.summary,
-        ...(one.detail === undefined ? {} : { detail: one.detail }),
-        actions: (one.actions ?? []).map((action) => action.label),
-        closable: one.close !== undefined,
-        ...(returning.has(idOf(page, one.key)) ? { again: true as const } : {}),
+        actions: actions.map(buttonOf),
+        closable: close !== undefined,
+        ...(returning.has(idOf(page, said.key))
+          ? { again: true as const }
+          : {}),
       });
   returning.clear();
   for (const left of withdrawn.values()) left.told = true;
@@ -163,8 +149,7 @@ export function pageNotices(page: string | undefined): readonly PageNotice[] {
 }
 
 export function watchPageNotices(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.add(listener);
 }
 
 /** Every page's notices now, in order, and the page each is about. */
@@ -173,7 +158,7 @@ export function allPageNotices(): readonly PageNotice[] {
 }
 
 /** The page `notice` (one of `allPageNotices`) is about. */
-export function pageOf(notice: PageNotice): string | undefined {
+export function noticePage(notice: PageNotice): string | undefined {
   return pageOfNotice.get(notice);
 }
 
@@ -226,7 +211,7 @@ export function resetPageNotices(): void {
   returning.clear();
   outlet = undefined;
   everything = [];
-  for (const listener of [...listeners]) listener();
+  listeners.tell();
 }
 
 /**
@@ -272,7 +257,7 @@ function saidOf(notices: readonly PageNotice[]): string {
   return JSON.stringify(
     notices.map(({ actions, close, ...words }) => [
       words,
-      (actions ?? []).map((one) => one.label),
+      (actions ?? []).map(buttonOf),
       close !== undefined,
     ]),
   );
@@ -317,7 +302,7 @@ export function usePageNotices(
           ? {}
           : {
               actions: one.actions.map((action, at) => ({
-                label: action.label,
+                ...buttonOf(action),
                 run: () => latest.current[index]?.actions?.[at]?.run(),
               })),
             }),

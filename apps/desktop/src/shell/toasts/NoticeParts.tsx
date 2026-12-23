@@ -12,30 +12,17 @@
  * (`styles/toast.css`).
  */
 
+import { isImeComposing } from "../../model/ime";
 import { Answers } from "../components/shell/Answers";
-import { useEffect, useState } from "react";
-import { COPIED_LABEL, COPY_DETAIL_LABEL } from "../../model/noticeWords";
+import { useCopying } from "../components/shell/copying";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import type { NoticeLevel } from "../../ipc/contract";
-
-/** A notice's content, as main's board says it. */
-export interface NoticeContent {
-  readonly summary: string;
-  readonly detail?: string;
-  readonly level: NoticeLevel;
-  /** The buttons' labels, in reading order; the notice's own answer last. */
-  readonly actions: readonly string[];
-}
-
-/** An info with nothing but its summary: the one-line form. */
-export function isOneLine(notice: NoticeContent): boolean {
-  return (
-    notice.level === "info" && !notice.detail && notice.actions.length === 0
-  );
-}
-
-/** How long 詳細をコピー says it was done. */
-const COPIED_SHOWN_MS = 2000;
+import {
+  noticeLevelOf,
+  type Notice,
+  type NoticeButton,
+} from "../../model/notice";
+import type { NoticeTypedWire } from "../../ipc/notices";
 
 export function NoticeParts({
   notice,
@@ -43,61 +30,99 @@ export function NoticeParts({
   onAct,
   done,
 }: {
-  readonly notice: NoticeContent;
+  readonly notice: Notice<NoticeButton>;
   /** What is at the summary's end: the close, or the time. */
   readonly end: ReactNode;
-  /** Button `index` was pressed. */
-  readonly onAct: (index: number) => void;
+  /** Button `index` was pressed, with what is typed when the notice has an input. */
+  readonly onAct: (index: number, typed?: NoticeTypedWire) => void;
   /** A button already pressed that left the notice as it was: it says so. */
   readonly done?: number;
 }) {
-  // 詳細をコピー leaves the notice where it is: its own button says it was
-  // done, in place, and is itself again a moment later.
-  const [copied, setCopied] = useState(done);
-  useEffect(() => {
-    if (copied === undefined) return;
-    const timer = setTimeout(() => {
-      setCopied(undefined);
-    }, COPIED_SHOWN_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [copied]);
-  const buttons = notice.actions.map((label, index) => (
+  const copying = useCopying(done);
+  // What is typed stays here until a button takes it: never in the
+  // notice's words, and gone with the notice.
+  const [text, setText] = useState("");
+  const [remember, setRemember] = useState(false);
+  const { input, actions = [] } = notice;
+  const act = (index: number) => {
+    onAct(index, input?.action === index ? { text, remember } : undefined);
+  };
+  const fieldId = useId();
+  const buttons = actions.map((action, index) => (
     <button
       // The labels are the notice's own, in its order.
-      key={`${String(index)}:${label}`}
+      key={`${String(index)}:${action.label}`}
       type="button"
       className="mac-button toast-action"
+      {...(action.copies === true
+        ? { "data-kind": "quiet", "data-size": "small" }
+        : {})}
+      // The button that takes what was typed: with nothing typed there is
+      // nothing to answer with.
+      disabled={input?.action === index && text === ""}
       onClick={() => {
-        if (label === COPY_DETAIL_LABEL) setCopied(index);
-        onAct(index);
+        copying.pressed(action, index);
+        act(index);
       }}
     >
-      {label === COPY_DETAIL_LABEL && copied === index ? COPIED_LABEL : label}
+      {copying.said(action, index)}
     </button>
   ));
+  // What it offers to do is a button, however many there are. 「詳細をコピー」
+  // answers nothing: it is quiet, with the detail it copies.
+  const isCopy = (_: unknown, index: number) => actions[index]?.copies === true;
+  const more = buttons.filter(isCopy);
+  const answers = buttons.filter((one, index) => !isCopy(one, index));
   return (
     <>
       <span
-        className={`toast-mark mac-severity mac-severity-${notice.level}`}
+        className={`toast-mark mac-severity mac-severity-${noticeLevelOf(notice)}`}
         aria-hidden="true"
       />
       <p className="toast-summary">{notice.summary}</p>
       {end}
       {/* The summary says what happened; the detail why, and what to do. */}
       {notice.detail ? <p className="toast-detail">{notice.detail}</p> : null}
-      {/* The answers, on a row of their own (`Answers`): the notice's own
-          answer is the one that goes on, and is its last (`NoticeBoard`);
-          what comes before it (詳細をコピー, a second way) is beside it. */}
-      {notice.actions.length === 0 ? null : (
-        <Answers
-          className="toast-actions"
-          by={{
-            alternative: buttons.slice(0, -1),
-            default: buttons.at(-1),
-          }}
-        />
+      {more.length === 0 ? null : <div className="toast-more">{more}</div>}
+      {input === undefined ? null : (
+        <div className="toast-input">
+          <label className="toast-input-label" htmlFor={fieldId}>
+            {input.label}
+          </label>
+          <input
+            id={fieldId}
+            className="mac-field"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              // Return in the field is the button it is for.
+              if (event.key !== "Enter" || isImeComposing(event.nativeEvent))
+                return;
+              event.preventDefault();
+              if (text !== "") act(input.action);
+            }}
+          />
+          {input.remember === undefined ? null : (
+            <label className="toast-input-remember">
+              <input
+                type="checkbox"
+                className="mac-checkbox"
+                checked={remember}
+                onChange={(event) => setRemember(event.target.checked)}
+              />
+              {input.remember}
+            </label>
+          )}
+        </div>
+      )}
+      {/* The answers, on a row of their own (`Answers`). None is a primary
+          (a notice never has the keys), so they keep the notice's order,
+          its own answer last (`NoticeBoard`), in a row and in a column. */}
+      {answers.length === 0 ? null : (
+        <Answers className="toast-actions" by={{ alternative: answers }} />
       )}
     </>
   );

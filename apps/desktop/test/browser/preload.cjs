@@ -25,11 +25,11 @@ contextBridge.exposeInMainWorld("devhub", {
   browserPlaces: (places) => {
     ipcRenderer.send(channels.browserPlaces, places);
   },
-  onBrowserStill: (listener) => on(channels.browserStill, listener),
+  onBrowserStill: (listener) => on(channels.onBrowserStill, listener),
   focusBrowserPage: (page) => {
     ipcRenderer.send(channels.focusBrowserPage, page);
   },
-  onBrowserTargetUrl: (listener) => on(channels.browserTargetUrl, listener),
+  onBrowserTargetUrl: (listener) => on(channels.onBrowserTargetUrl, listener),
 });
 
 // What a page's overlay draws and says, for the standalone browsers'

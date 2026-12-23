@@ -2,11 +2,12 @@
  * DevHub as the clipboard of the programs in its panes, end to end: the
  * scripts `TmuxTerminalRuntime` writes among a pane's tools
  * (`clipboardShims.ts`), the real `devhub clipboard` they run
- * (`cli/clipboard.go`, the app build's, `testDevhub.ts`), and the real
+ * (`cli/clipboard.go`, the app build's, `devhub.testKit.ts`), and the real
  * control socket (`startControlServer`) — reached as a host's pane reaches
  * it, through the `devhub` shim a host gets (`remoteCliScript`).
  */
 
+import { needs } from "../../model/needs.testKit.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
 	chmodSync,
@@ -17,19 +18,26 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { makeSocketDir } from "../../model/testScratch.js";
+import { Refusal } from "../../model/refusal.js";
+import { makeSocketDir } from "../../model/scratch.testKit.js";
 import {
 	startControlServer,
 	type ControlHandlers,
 	type ControlServer,
 } from "../cli/controlServer.js";
-import { TEST_DEVHUB } from "../cli/testDevhub.js";
+import { startedWith } from "../cli/devhubStart.testKit.js";
+import { lacksDevhub, TEST_DEVHUB } from "../cli/devhub.testKit.js";
 import { remoteCliScript } from "./launcher.js";
 import {
 	CLIPBOARD_TOOLS,
 	clipboardShimScript,
 	type ClipboardShimTarget,
 } from "./clipboardShims.js";
+import {
+	isThisMachine,
+	THIS_MACHINE,
+	machineOfHost,
+} from "../../model/machineId.js";
 
 const DEVHUB = TEST_DEVHUB;
 const BASE_PATH = "/usr/bin:/bin";
@@ -50,21 +58,23 @@ const handlers: ControlHandlers = {
 	toolchain: () => Promise.resolve(0),
 	metrics: () => Promise.resolve(""),
 	tell: () => Promise.resolve({ message: "", data: {} }),
-	clipboardWrite: (text, machine) => {
-		mac.asked.push(`copy ${machine ?? "here"}`);
+	clipboardWrite: (text) => {
+		mac.asked.push("copy");
 		mac.text = text;
 		return Promise.resolve();
 	},
 	clipboardRead: (machine) => {
-		mac.asked.push(`paste ${machine ?? "here"}`);
-		if (machine !== undefined && machine !== "local" && !mac.remoteRead)
-			return Promise.reject(new Error("reading from hosts is off"));
+		mac.asked.push(`paste ${machine}`);
+		if (!isThisMachine(machine) && !mac.remoteRead)
+			return Promise.reject(new Refusal("reading from hosts is off"));
 		return Promise.resolve(mac.text);
 	},
 };
 
 let scratch = "";
 let server: ControlServer | undefined;
+/** The socket the host's requests come to. */
+let hostServer: ControlServer | undefined;
 /** A host's pane's tools (`remote`), and this Mac's (`local`). */
 let hostTools = "";
 let localTools = "";
@@ -84,16 +94,26 @@ beforeAll(async () => {
 	if (DEVHUB === undefined) return;
 	scratch = makeSocketDir("clip");
 	const socket = join(scratch, "c.sock");
-	server = await startControlServer(socket, handlers);
-	// The host's `devhub`, as `RemoteShellRuntime.terminalLauncher` writes it.
+	server = await startControlServer(
+		socket,
+		startedWith(handlers),
+		THIS_MACHINE,
+	);
+	const hostSocket = join(scratch, "h.sock");
+	hostServer = await startControlServer(
+		hostSocket,
+		startedWith(handlers),
+		machineOfHost("box"),
+	);
+	// The host's `devhub`, as `SshRuntime.terminalLauncher` writes it.
 	const hostDevhub = join(scratch, "bin", "devhub");
 	mkdirSync(join(scratch, "bin"));
 	writeFileSync(
 		hostDevhub,
 		remoteCliScript({
 			execPath: DEVHUB,
-			socketPath: socket,
-			machine: "ssh:box",
+			socketPath: hostSocket,
+			machine: machineOfHost("box"),
 		}),
 	);
 	chmodSync(hostDevhub, 0o755);
@@ -109,6 +129,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await server?.close();
+	await hostServer?.close();
 	if (scratch !== "") rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -152,9 +173,9 @@ function run(
 // Each test runs real tools one after another — a shell shim, DevHub's CLI and
 // a round trip over the control socket, a few hundred ms apiece — so it is
 // given a real-process budget, not the unit tests' 5 s.
-describe.skipIf(DEVHUB === undefined)(
+describe(
 	"a pane's clipboard tools",
-	{ timeout: 20_000 },
+	{ timeout: 20_000, ...needs(lacksDevhub) },
 	() => {
 		it("copy and paste the Mac's clipboard from a host, as each tool is run", async () => {
 			expect(
@@ -185,8 +206,7 @@ describe.skipIf(DEVHUB === undefined)(
 			expect(
 				(await run(hostTools, "printf 'four' | pbcopy && pbpaste")).stdout,
 			).toBe("four");
-			expect(mac.asked).toContain("copy ssh:box");
-			expect(mac.asked.every((asked) => asked.endsWith("ssh:box"))).toBe(true);
+			expect(new Set(mac.asked)).toEqual(new Set(["copy", "paste ssh:box"]));
 		});
 
 		it("moves 16 MiB, and refuses more without sending it", async () => {
@@ -228,7 +248,7 @@ describe.skipIf(DEVHUB === undefined)(
 			// No wl-copy on this Mac (and an xclip with no display is none): DevHub's.
 			expect((await run(localTools, "wl-copy", "x11", path)).code).toBe(0);
 			expect(mac.text).toBe("x11");
-			expect(mac.asked).toEqual(["copy local"]);
+			expect(mac.asked).toEqual(["copy"]);
 			const x11 = join(scratch, "x11");
 			mkdirSync(x11, { recursive: true });
 			writeFileSync(join(x11, "xclip"), "#!/bin/sh\nexit 1\n");

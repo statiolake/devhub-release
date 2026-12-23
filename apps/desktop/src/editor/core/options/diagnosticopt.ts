@@ -1,6 +1,6 @@
 /**
  * `editor.diagnostics.*`: how a buffer's diagnostics are drawn
- * (`docs/editor-extensions.md` "Diagnostics on screen"), DevHub's settings
+ * (`docs/language-servers.md` "What the client does"), DevHub's settings
  * standing for Neovim's `vim.diagnostic.config()` handlers:
  *
  * - `editor.diagnostics.underline`: the range is underlined in its
@@ -14,8 +14,8 @@
  *   icon and message in its severity and `+N` for the others; `off`: none.
  *
  * The defaults are Neovim's: underline and signs, no virtual text. The
- * status bar's count and `CTRL-W d` are always there. The page reads them
- * per buffer (`page/controller.ts`, `page/markers.ts`).
+ * status bar's count and `gd` are always there. The page reads them
+ * per buffer (`page/diagnosticsDrawn.ts`, `page/markers.ts`).
  */
 
 import { defineOption } from "../registry";

@@ -1,21 +1,25 @@
 /**
  * The extension host imports neither `electron` nor `main/`
- * (`docs/editor-extensions.md`, "Hosts and the one RPC"): the same file runs
+ * (`docs/extensions.md`, "Hosts and the one RPC"): the same file runs
  * under Electron as Node here and under a plain delivered Node on a host or
  * in a container, where neither exists.
  *
  * Two checks: every import specifier of `src/extensionHost/` (relative ones
- * only into it, into the pure `ipc/` modules it shares and into the one
- * named `main/` module below; `node:` built-ins allowed; tests may import
+ * only into it, into what it shares and into the named
+ * `main/` modules below; `node:` built-ins allowed; tests may import
  * `vitest`), and the bundle itself, which must hold no `electron` and no
  * module but those.
  *
- * The `main/` module is the LSP client's: the LSP client maps paths through the
- * `PathMap`, one fact in one place. It may import nothing but
- * `node:`.
+ * What it shares is every module of `ipc/` and `model/` it reaches, found by
+ * its imports: each is pure (no `node:`, no package, nothing but such
+ * modules and the API's types), and none is the app's own state.
+ *
+ * The `main/` modules are the LSP client's: it maps paths through the
+ * `PathMap` and follows folders as main does (`followedFolder.ts`), one fact
+ * in one place. They may import nothing but `node:` and what is shared.
  *
  * The packages are the LSP's wire and types, Microsoft's official ones
- * (`docs/editor-extensions.md`, "Microsoft's wire, DevHub's client"): `vscode-jsonrpc` and
+ * (`docs/language-servers.md`, "Microsoft's wire, DevHub's client"): `vscode-jsonrpc` and
  * `vscode-languageserver-protocol`, with `vscode-languageserver-types`, the
  * protocol's own dependency, in the bundle beside them. No other.
  */
@@ -30,34 +34,12 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const HOST = join(SRC, "extensionHost");
 /**
- * The modules the host shares: pure, with no `node:` import. The manifest's
- * module (the broker checks capabilities with it) brings the chord
- * grammar it validates `side` chords with.
- */
-const SHARED = [
-  "ipc/extensionHost.ts",
-  "ipc/frames.ts",
-  "ipc/extensionBroker.ts",
-  "ipc/extensionManifest.ts",
-  "model/keyNotation.ts",
-  // The Workspace's settings tree, and the shape of what it
-  // could not take: no import but each other.
-  "model/workspaceSettings.ts",
-  "model/settingsProblems.ts",
-  // The one schema language an extension's settings are typed in: pure.
-  "model/schema.ts",
-  // The settings' scopes, declarations and language sections: the schema's type only.
-  "model/settingLayers.ts",
-  // A menu's path as running text (「設定 ▸ 信頼」): no import.
-  "model/menuPath.ts",
-  // The masking of secret values, main's and the broker's: no import.
-  "model/redactions.ts",
-].map((file) => join(SRC, file));
-/**
  * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
  * a part's process is given at run time (`parts/runner.ts`).
  */
 const API_PACKAGE = resolve(SRC, "..", "..", "..", "packages", "extension-api");
+/** Its declarations alone: types and no code, so the shared modules name them too. */
+const API_TYPES = join(API_PACKAGE, "devhub.ts");
 
 /** The packages the host may import, and their `/node` entries. */
 const PACKAGES = new Set([
@@ -70,7 +52,16 @@ const MAIN_PURE = [
   "main/runtime/pathMap.ts",
   // The symlink to `std/docker/parse.ts`: no import at all.
   "main/runtime/dockerJson.ts",
+  // How a folder is followed, main's and the root watcher's.
+  "main/runtime/followedFolder.ts",
+  // Which errno says that nothing is there: no import.
+  "main/runtime/meansAbsent.ts",
 ].map((file) => join(SRC, file));
+
+/** Where what every process shares is. */
+const SHARED_DIRS = ["ipc", "model"].map((dir) => join(SRC, dir) + "/");
+/** What main alone holds: the app's state, no matter for a host. */
+const APP_STATE = join(SRC, "model/appModel.ts");
 
 function sources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -111,42 +102,71 @@ function imports(file: string): string[] {
   return found;
 }
 
+/** The source a relative `specifier` of `file` names. */
+function targetOf(file: string, specifier: string): string {
+  return resolve(dirname(file), specifier).replace(/\.js$/u, ".ts");
+}
+
+const isTest = (file: string) => file.endsWith(".test.ts");
+const isShared = (file: string) =>
+  SHARED_DIRS.some((dir) => file.startsWith(dir));
+
+/** The modules the host shares: those its files reach, and those they reach. */
+function shared(): readonly string[] {
+  const found = new Set<string>();
+  const reach = (file: string): void => {
+    for (const specifier of imports(file)) {
+      const target = targetOf(file, specifier);
+      if (!specifier.startsWith(".") || !isShared(target) || found.has(target))
+        continue;
+      found.add(target);
+      reach(target);
+    }
+  };
+  [...sources(HOST).filter((file) => !isTest(file)), ...MAIN_PURE].forEach(
+    reach,
+  );
+  return [...found].sort();
+}
+
 function badImport(file: string, specifier: string): string | undefined {
-  const test = file.endsWith(".test.ts");
+  const test = isTest(file);
   if (test && specifier === "../../scripts/build-extension-host.mjs") {
     return undefined;
   }
   if (specifier.startsWith(".")) {
-    const target = resolve(dirname(file), specifier).replace(/\.js$/u, ".ts");
+    const target = targetOf(file, specifier);
+    if (target === APP_STATE) return `imports ${specifier}, the app's state`;
     if (
-      target.startsWith(HOST + "/") ||
-      SHARED.includes(target) ||
-      MAIN_PURE.includes(target) ||
-      (target.startsWith(API_PACKAGE + "/") && !SHARED.includes(file))
+      isShared(target) ||
+      target === API_TYPES ||
+      (!isShared(file) &&
+        (target.startsWith(HOST + "/") ||
+          MAIN_PURE.includes(target) ||
+          target.startsWith(API_PACKAGE + "/")))
     )
       return undefined;
-    return `imports ${specifier}, outside src/extensionHost, @devhub/api and the shared modules`;
+    return `imports ${specifier}, outside src/extensionHost, @devhub/api and what is shared`;
+  }
+  if (isShared(file)) {
+    return `imports ${specifier}: what the host shares is pure`;
   }
   if (MAIN_PURE.includes(file)) {
     return specifier.startsWith("node:")
       ? undefined
       : `imports ${specifier}: the host's main/ modules import only node:`;
   }
-  if (specifier.startsWith("node:")) {
-    return SHARED.includes(file)
-      ? `imports ${specifier}: the shared ipc modules are pure`
-      : undefined;
-  }
+  if (specifier.startsWith("node:")) return undefined;
   if (test && (specifier === "vitest" || specifier === "typescript")) {
     return undefined;
   }
-  if (PACKAGES.has(specifier) && !SHARED.includes(file)) return undefined;
+  if (PACKAGES.has(specifier)) return undefined;
   return `imports ${specifier}: the host imports no package but the LSP's wire and types`;
 }
 
 describe("the extension host's purity", () => {
-  it("imports nothing but itself, the shared ipc modules and Node", () => {
-    const bad = [...sources(HOST), ...SHARED, ...MAIN_PURE].flatMap((file) =>
+  it("imports nothing but itself, Node and pure modules it shares", () => {
+    const bad = [...sources(HOST), ...shared(), ...MAIN_PURE].flatMap((file) =>
       imports(file).flatMap((specifier) => {
         const why = badImport(file, specifier);
         return why === undefined ? [] : [`${relative(SRC, file)} ${why}`];
@@ -181,9 +201,9 @@ describe("the extension host's purity", () => {
         "vscode-languageserver-protocol",
         "vscode-languageserver-types",
       ]);
-      // The host's own modules, and those it may share (the lists above).
+      // The host's own modules, and those it shares.
       const allowed = new Set(
-        [...SHARED, ...MAIN_PURE].map(
+        [...shared(), ...MAIN_PURE].map(
           (file) => `src/${relative(SRC, file).split(sep).join("/")}`,
         ),
       );

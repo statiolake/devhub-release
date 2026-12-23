@@ -10,6 +10,7 @@
  * but the last entry's own.
  */
 
+import { KeyedListeners } from "../../model/listeners";
 import {
   createContext,
   useContext,
@@ -69,7 +70,7 @@ export class IssueHistory {
   #steps: Step[] = [];
   #before = new Map<EntryId, IssueEvidence>();
   #published = new Map<EntryId, IssueEvidence>();
-  readonly #listeners = new Map<EntryId, Set<() => void>>();
+  readonly #listeners = new KeyedListeners<EntryId, () => void>();
 
   /** Read `entries` against `context`, reusing what did not change. */
   set(entries: readonly TranscriptEntry[], context: IssueContext): void {
@@ -101,24 +102,14 @@ export class IssueHistory {
   publish(): void {
     const before = this.#published;
     this.#published = this.#before;
-    for (const [id, readers] of this.#listeners)
-      if (before.get(id) !== this.#published.get(id))
-        for (const listener of [...readers]) listener();
+    for (const id of this.#listeners.keys())
+      if (before.get(id) !== this.#published.get(id)) this.#listeners.tell(id);
   }
 
   readonly before = (id: EntryId): IssueEvidence => this.#published.get(id);
 
   subscribe(id: EntryId, listener: () => void): () => void {
-    let readers = this.#listeners.get(id);
-    if (readers === undefined) {
-      readers = new Set();
-      this.#listeners.set(id, readers);
-    }
-    readers.add(listener);
-    return () => {
-      readers.delete(listener);
-      if (readers.size === 0) this.#listeners.delete(id);
-    };
+    return this.#listeners.add(id, listener);
   }
 }
 

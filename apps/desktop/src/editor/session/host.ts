@@ -1,5 +1,5 @@
 /**
- * How commands reach the session (`docs/editor.md` "Buffers and windows",
+ * How commands reach the session (`docs/editor.md` "Buffers, windows, tab pages",
  * the session port). The page owns the session and carries out the
  * effects; an engine is given a `SessionHost` (`createEngine`'s
  * `session`), and a command sees it as `ChangeContext.session`.
@@ -11,16 +11,16 @@
  * (`ChangeContext.session.apply`).
  */
 
-import type { Pending } from "../core/pending";
-import type { Effect, Session, Step } from "./model";
+import type { PendingAnswer } from "../core/pending";
+import type { SessionEffect, Session, SessionStep } from "./model";
 import { NO_TABS, type TreeTabs } from "./treeTabs";
 
 /** What an engine is given: the session now, and a way to carry out a step. */
 export interface SessionHost {
   /**
-   * The session now. Each buffer's `modified` is its text's now, also
-   * within a command line (`:s/a/b/ | x`, `… | qa`): the page's models are
-   * read when the session is.
+   * The session now. Whether a buffer is modified is asked of its text
+   * (`isModified`), so it is as the text is now within a command line too
+   * (`:s/a/b/ | x`, `… | qa`).
    */
   readonly state: Session;
   /**
@@ -28,20 +28,20 @@ export interface SessionHost {
    * the command's (`ChangeContext.session`). With a `pane` effect: its
    * answer, which the command waits for.
    */
-  apply(step: Step): Pending<void> | undefined;
+  apply(step: SessionStep): PendingAnswer<void> | undefined;
   /** The tree's tabs, as the page last heard them (`treeTabs.ts`). */
   tabs(): TreeTabs;
 }
 
 export interface SessionStoreOptions {
-  /** The session with what only the page knows brought up to date (each buffer's `modified`, from its model). */
+  /** The session with what only the page knows brought up to date (which buffers are being written). */
   readonly live?: (session: Session) => Session;
   /**
    * Send a pane command (`pane` effects): settled once the tree has
    * answered and the page has its reading. Without it a `pane` effect is
    * only recorded (the tests read `effects`).
    */
-  readonly pane?: (words: readonly string[]) => Pending<void>;
+  readonly pane?: (words: readonly string[]) => PendingAnswer<void>;
   /** `SessionHost.tabs`; default: none. */
   readonly tabs?: () => TreeTabs;
 }
@@ -53,12 +53,12 @@ export interface SessionStoreOptions {
 export class SessionStore implements SessionHost {
   private current: Session;
   /** Every effect carried out so far, in order. */
-  readonly effects: Effect[] = [];
+  readonly effects: SessionEffect[] = [];
 
   constructor(
-    initial: Step,
+    initial: SessionStep,
     private readonly onEffects?: (
-      effects: readonly Effect[],
+      effects: readonly SessionEffect[],
       session: Session,
     ) => void,
     private readonly options: SessionStoreOptions = {},
@@ -73,7 +73,7 @@ export class SessionStore implements SessionHost {
     return this.current;
   }
 
-  apply(step: Step): Pending<void> | undefined {
+  apply(step: SessionStep): PendingAnswer<void> | undefined {
     this.current = step.session;
     return this.carry(step.effects);
   }
@@ -82,15 +82,17 @@ export class SessionStore implements SessionHost {
     return this.options.tabs?.() ?? NO_TABS;
   }
 
-  /** Change the session without effects (`noteCursors`, `setModified`). */
+  /** Change the session without effects (`noteCursors`, `updateBuffer`). */
   update(f: (session: Session) => Session): void {
     this.current = f(this.state);
   }
 
-  private carry(effects: readonly Effect[]): Pending<void> | undefined {
+  private carry(
+    effects: readonly SessionEffect[],
+  ): PendingAnswer<void> | undefined {
     this.effects.push(...effects);
     this.onEffects?.(effects, this.state);
-    let answer: Pending<void> | undefined;
+    let answer: PendingAnswer<void> | undefined;
     for (const effect of effects) {
       if (effect.type !== "pane") continue;
       if (answer !== undefined)

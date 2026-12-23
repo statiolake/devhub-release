@@ -19,7 +19,7 @@ import type {
   PageOverlayAct,
   PageOverlayApi,
   PageOverlayWire,
-} from "../ipc/contract";
+} from "../ipc/pageOverlay";
 import { PageOverlayApp } from "./PageOverlayApp";
 import { pinMark } from "../model/pinMark";
 

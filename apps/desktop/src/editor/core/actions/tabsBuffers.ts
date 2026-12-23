@@ -8,28 +8,33 @@
  * there beeps, E23, E85, E86).
  */
 
+import { vimError } from "../../../model/vimErrors";
+import { failed } from "../../session/model";
 import {
-  failed,
-  type BufferNumber,
-  type Session,
-  type Step,
-} from "../../session/model";
-import {
-  editAlternate,
+  alternateBuffer as alternateOf,
   editBuffer,
   edgeBuffer,
   stepBuffer,
-  type Found,
+  type FoundBuffer,
 } from "../../session/buffers";
 import { nextTab, previousTab } from "../../session/treeTabs";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 
 /** Edit the buffer `found` names, or fail with its error. */
-function editFound(session: Session, found: Found): Step {
-  return found.error === undefined
-    ? editBuffer(session, { buffer: found.buffer })
-    : failed(session, found.error);
+export function editFound(
+  ctx: Pick<ChangeContext, "buffer" | "markJump" | "session">,
+  found: FoundBuffer,
+): void {
+  const { state } = ctx.session;
+  // Another buffer is a jump (Vim's setpcmark): `CTRL-O` comes back.
+  if (found.error === undefined && found.buffer !== ctx.buffer.id)
+    ctx.markJump();
+  ctx.session.apply(
+    found.error === undefined
+      ? editBuffer(state, { buffer: found.buffer })
+      : failed(state, found.error),
+  );
 }
 
 export const nextTabPage = defineAction({
@@ -37,6 +42,7 @@ export const nextTabPage = defineAction({
   title: "次のタブページへ",
   english: "Next Tab Page",
   keys: [],
+  apart: true,
   run: (ctx) => {
     ctx.session.apply(
       nextTab(ctx.session.state, ctx.session.tabs(), ctx.count),
@@ -49,6 +55,7 @@ export const previousTabPage = defineAction({
   title: "前のタブページへ",
   english: "Previous Tab Page",
   keys: [],
+  apart: true,
   run: (ctx) => {
     ctx.session.apply(
       previousTab(ctx.session.state, ctx.session.tabs(), ctx.count),
@@ -57,8 +64,7 @@ export const previousTabPage = defineAction({
 });
 
 function bufferStep(ctx: ChangeContext, sign: 1 | -1, count: number): void {
-  const { state } = ctx.session;
-  ctx.session.apply(editFound(state, stepBuffer(state, sign * count)));
+  editFound(ctx, stepBuffer(ctx.session.state, sign * count));
 }
 
 export const nextBuffer = defineAction({
@@ -66,6 +72,7 @@ export const nextBuffer = defineAction({
   title: "次のバッファへ",
   english: "Next Buffer",
   keys: ["]b"],
+  apart: true,
   run: (ctx, count) => bufferStep(ctx, 1, count),
 });
 
@@ -74,6 +81,7 @@ export const previousBuffer = defineAction({
   title: "前のバッファへ",
   english: "Previous Buffer",
   keys: ["[b"],
+  apart: true,
   run: (ctx, count) => bufferStep(ctx, -1, count),
 });
 
@@ -82,9 +90,9 @@ export const lastBuffer = defineAction({
   title: "最後のバッファへ",
   english: "Last Buffer",
   keys: ["]B"],
+  apart: true,
   run(ctx) {
-    const { state } = ctx.session;
-    ctx.session.apply(editFound(state, edgeBuffer(state, true)));
+    editFound(ctx, edgeBuffer(ctx.session.state, true));
   },
 });
 
@@ -93,9 +101,9 @@ export const firstBuffer = defineAction({
   title: "最初のバッファへ",
   english: "First Buffer",
   keys: ["[B"],
+  apart: true,
   run(ctx) {
-    const { state } = ctx.session;
-    ctx.session.apply(editFound(state, edgeBuffer(state, false)));
+    editFound(ctx, edgeBuffer(ctx.session.state, false));
   },
 });
 
@@ -104,17 +112,17 @@ export const alternateBuffer = defineAction({
   title: "直前のバッファへ",
   english: "Alternate Buffer",
   keys: ["<C-^>"],
+  apart: true,
   run(ctx) {
     const { state } = ctx.session;
-    if (ctx.count === undefined) {
-      ctx.session.apply(editAlternate(state));
-      return;
-    }
-    const buffer: BufferNumber = ctx.count;
-    ctx.session.apply(
-      state.buffers.has(buffer)
-        ? editBuffer(state, { buffer })
-        : failed(state, `E86: バッファ ${String(buffer)} はありません`),
-    );
+    const buffer = ctx.count;
+    if (buffer === undefined) editFound(ctx, alternateOf(state));
+    else
+      editFound(
+        ctx,
+        state.buffers.has(buffer)
+          ? { buffer }
+          : { error: vimError.noBufferNumbered(buffer) },
+      );
   },
 });

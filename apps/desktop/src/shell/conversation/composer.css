@@ -1,0 +1,237 @@
+/* The composer: its box, its field, dictation, the completions, and what
+   stands in its place once the Agent has ended. */
+
+/* Docked under the transcript, in the same column. */
+.conversation-composer {
+  container: conversation-composer / inline-size;
+  position: relative;
+  width: 100%;
+  max-width: calc(var(--measure) + 2 * var(--gutter));
+  flex: none;
+  padding: 0 var(--gutter) var(--space-3);
+  margin: 0 auto;
+}
+
+/* The box is the field at a panel's size (`docs/design-language.md`,
+   "Composer"): the well and its quiet edge, and with the keyboard the
+   field's focus edge. It does not move or glow. */
+.conversation-composer-box {
+  --ground: var(--field);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-large);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: text;
+  transition: background-color var(--motion-base) var(--ease-standard);
+}
+
+.conversation-composer-box[data-disabled] {
+  background: var(--field-disabled);
+}
+
+/* The field is as tall as what is in it, from one line up to 40% of the
+   view, and the browser does the measuring (`field-sizing`). A script would
+   measure a pooled pane, mounted hidden, before it has a width. */
+.conversation-composer-input {
+  field-sizing: content;
+  min-height: var(--leading);
+  max-height: 40vh;
+  line-height: var(--leading);
+  resize: none;
+}
+
+.conversation-composer-input:disabled {
+  color: var(--secondary);
+}
+
+/* A recognised command or skill name: a tint behind it and the accent on it.
+   It changes no metric (no padding, border or weight), so the composer's
+   mirror stays character for character under the field. */
+.conversation-skill {
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--accent) var(--ink-tint), transparent);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--accent) var(--ink-tint), transparent);
+  color: var(--accent-ink);
+}
+
+.conversation-composer-field {
+  position: relative;
+}
+
+.conversation-composer-field .conversation-composer-input {
+  display: block;
+  width: 100%;
+}
+
+/* Behind the field, in its metrics; it follows the field by scrollTop, so it
+   draws no scrollbar. Its text is transparent: only the tint
+   of a recognised name shows, and the field's own text is drawn over it. */
+.conversation-composer-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  overflow: hidden;
+  color: transparent;
+  font: inherit;
+  line-height: var(--leading);
+  overflow-wrap: break-word;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
+.conversation-composer-backdrop .conversation-skill {
+  color: transparent;
+}
+
+/* Where a setting's value and the buttons do not fit on one row, the buttons
+   take the next: no value is cut for them. */
+.conversation-composer-toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--space-2);
+  gap: var(--space-1);
+}
+
+/* On the settings' last row, where they wrap to more than one. */
+.conversation-composer-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-end;
+  margin-left: auto;
+  gap: var(--space-1);
+}
+
+/* One with nothing to do keeps its room (`MessageBox`'s `firstAction`). */
+.conversation-composer-actions > [data-idle] {
+  visibility: hidden;
+}
+
+/* Shown on the phone's page only (`web.css`): the window pastes and drops. */
+.conversation-attach-picture {
+  display: none;
+}
+
+/* Send is the one button with a glyph for its word: the primary one only
+   while there is something to send (`MessageBox.tsx`). */
+.conversation-send {
+  width: var(--control-height);
+  padding: 0;
+}
+
+.conversation-stop {
+  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
+}
+
+/* Dictation (`dictation.ts`): the microphone, an icon button as quiet as
+   the rest of the bar until it records. Recording is the one state that
+   must be impossible to miss, since the microphone is open: the button is
+   in the error's colour on its wash, and what it hears is drawn behind the
+   words (`DictationWaveform.tsx`). Pressed and not live yet, it is on and
+   holds the spinner; waiting on the transcript is a slow pulse. */
+.conversation-dictation[data-phase="recording"] {
+  background: var(--severity-error-wash);
+  color: var(--severity-error);
+}
+
+.conversation-dictation[data-phase="transcribing"] {
+  animation: conversation-dictation-wait calc(1.2s * var(--motion-travel))
+    ease-in-out infinite;
+}
+
+/* No recogniser: drawn unavailable, and a press says why. */
+.conversation-dictation[aria-disabled="true"] {
+  color: var(--tertiary);
+}
+
+/* What the microphone hears, behind the words (`DictationWaveform.tsx`):
+   the box's own background, under its text and controls, in the accent at
+   low contrast. The box is its stacking context, so the canvas sits over the
+   box's fill and under everything in it. */
+.conversation-composer-box[data-dictating] {
+  isolation: isolate;
+}
+
+.conversation-dictation-wave {
+  position: absolute;
+  z-index: var(--z-behind);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  color: color-mix(in srgb, var(--accent) 30%, transparent);
+  pointer-events: none;
+  animation: mac-fade-in var(--motion-base) var(--ease-enter);
+}
+
+@keyframes conversation-dictation-wait {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* The words being spoken, before the pause that commits them into the field
+   above: in the quieter ink, as text that may still change. */
+.conversation-dictation-tentative {
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  animation: mac-fade-in var(--motion-fast) var(--ease-enter);
+}
+
+/* After a press turned voice input on: how the model's download is going,
+   and a retry when it failed. */
+.conversation-dictation-setup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
+.conversation-dictation-setup[data-failed] {
+  color: var(--severity-error);
+}
+
+/* The commands or skills being completed (`OptionList`), over the field: as
+   the setting picker's, the one float with a list (`mac-float`), grown from
+   the edge it opens from. */
+.conversation-completions {
+  position: absolute;
+  z-index: var(--z-pane-menu);
+  right: var(--gutter);
+  bottom: calc(100% - var(--space-1));
+  left: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  max-height: 40vh;
+  transform-origin: 50% 100%;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* Where the composer stands, for an Agent that has ended
+   (`EndedConversation.tsx`): the composer's box, saying it has ended and
+   that sending needs it resumed, with 「再開」 at its end. */
+.conversation-ended {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.conversation-ended-words {
+  flex: 1;
+  min-width: 0;
+  color: var(--secondary);
+}

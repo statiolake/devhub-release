@@ -298,6 +298,27 @@ export class MonacoBuffer implements TextBuffer {
   }
 }
 
+/**
+ * The `TextBuffer` one engine is given: the buffer's model, with the
+ * engine's content listener ended when the engine is (an engine has no
+ * `dispose`; its listener would otherwise outlive it on a model that does).
+ */
+export class EngineBuffer extends MonacoBuffer {
+  private readonly listeners: Disposable[] = [];
+
+  override onDidChangeContent(
+    listener: (change: ContentChange) => void,
+  ): Disposable {
+    const subscription = super.onDidChangeContent(listener);
+    this.listeners.push(subscription);
+    return subscription;
+  }
+
+  dispose(): void {
+    for (const one of this.listeners.splice(0)) one.dispose();
+  }
+}
+
 /** A model for `text`, as the contract's maker builds buffers: Monaco's EOL rule, a default. */
 export function createModel(
   text: string,

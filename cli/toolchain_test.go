@@ -8,11 +8,14 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
-// fakeToolchain answers a toolchain request as the app does: frames, in order,
-// after reading the request and the command's stdin to its end.
-func fakeToolchain(t *testing.T, socket string, reply func(request map[string]any, stdin string) []string) (request func() map[string]any) {
+// fakeToolchain answers a toolchain request as the app does: the frames of
+// `before`, then the command's stdin asked for and read to its end, then the
+// frames of `reply`. With no `reply` the stdin is never asked for, and nothing
+// of it may come.
+func fakeToolchain(t *testing.T, socket string, before []string, reply func(stdin string) []string) (request func() map[string]any) {
 	t.Helper()
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -31,6 +34,22 @@ func fakeToolchain(t *testing.T, socket string, reply func(request map[string]an
 		var asked map[string]any
 		_ = json.Unmarshal(line, &asked)
 		seen <- asked
+		say := func(frames ...string) {
+			for _, frame := range frames {
+				connection.Write([]byte(frame + "\n"))
+			}
+		}
+		say(before...)
+		// Long enough for a command that sends its stdin unasked to have.
+		connection.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if line, _ := reader.ReadBytes('\n'); len(line) > 0 {
+			t.Errorf("%s was sent before it was asked for", line)
+		}
+		connection.SetReadDeadline(time.Time{})
+		if reply == nil {
+			return
+		}
+		say(`{"stdin":true}`)
 		var stdin bytes.Buffer
 		for {
 			line, err := reader.ReadBytes('\n')
@@ -45,9 +64,7 @@ func fakeToolchain(t *testing.T, socket string, reply func(request map[string]an
 			decoded, _ := base64.StdEncoding.DecodeString(input["stdin"].(string))
 			stdin.Write(decoded)
 		}
-		for _, frame := range reply(asked, stdin.String()) {
-			connection.Write([]byte(frame + "\n"))
-		}
+		say(reply(stdin.String())...)
 	}()
 	return func() map[string]any { return <-seen }
 }
@@ -56,7 +73,7 @@ func b64(text string) string { return base64.StdEncoding.EncodeToString([]byte(t
 
 func TestToolchainKeepsStreamsApartAndPassesStatusAndStdin(t *testing.T) {
 	socket := shortSocket(t)
-	asked := fakeToolchain(t, socket, func(_ map[string]any, stdin string) []string {
+	asked := fakeToolchain(t, socket, nil, func(stdin string) []string {
 		return []string{
 			`{"stdout":"` + b64("out:"+stdin) + `"}`,
 			`{"stderr":"` + b64("err\n") + `"}`,
@@ -76,12 +93,21 @@ func TestToolchainKeepsStreamsApartAndPassesStatusAndStdin(t *testing.T) {
 	}
 }
 
+func TestToolchainHeldWhileDevhubStartsIsSaidOnStderr(t *testing.T) {
+	socket := shortSocket(t)
+	fakeToolchain(t, socket, []string{`{"held":true}`}, func(stdin string) []string {
+		return []string{`{"stdout":"` + b64("out:"+stdin) + `"}`, `{"ok":true,"code":0}`}
+	})
+	code, stdout, stderr := run(t, []string{"toolchain", "--", "ls"}, localEnv(socket), "piped", false)
+	if code != 0 || stdout != "out:piped" || !strings.Contains(stderr, "起動を待っています") {
+		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
 func TestToolchainRefusalIsPrintedAndExits1(t *testing.T) {
 	socket := shortSocket(t)
-	fakeToolchain(t, socket, func(map[string]any, string) []string {
-		return []string{`{"ok":false,"message":"/work/repo is not inside any open DevHub workspace"}`}
-	})
-	code, stdout, stderr := run(t, []string{"toolchain", "--", "ls"}, localEnv(socket), "", false)
+	fakeToolchain(t, socket, []string{`{"ok":false,"message":"/work/repo is not inside any open DevHub workspace"}`}, nil)
+	code, stdout, stderr := run(t, []string{"toolchain", "--", "ls"}, localEnv(socket), "piped", false)
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "not inside any open DevHub workspace") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -89,9 +115,7 @@ func TestToolchainRefusalIsPrintedAndExits1(t *testing.T) {
 
 func TestToolchainConnectionLostBeforeTheEndIsAFailure(t *testing.T) {
 	socket := shortSocket(t)
-	fakeToolchain(t, socket, func(map[string]any, string) []string {
-		return []string{`{"stdout":"` + b64("partial") + `"}`}
-	})
+	fakeToolchain(t, socket, []string{`{"stdout":"` + b64("partial") + `"}`}, nil)
 	code, stdout, stderr := run(t, []string{"toolchain", "--", "ls"}, localEnv(socket), "", false)
 	if code != 1 || stdout != "partial" || !strings.Contains(stderr, "コマンドが終わる前に DevHub が接続を閉じました") {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)

@@ -1,13 +1,15 @@
 /**
  * A page's question in DevHub's quick pick — rows to choose from, or a
  * line to type — such as the Editor's file tree asks (`docs/native-picker.md`,
- * "Quick pick").
+ * "The quick pick").
  *
  * The program says what is asked and what the answers are; this is the
  * ordinary picker, so typing filters with the shared scorer, the arrows and
  * Ctrl-N / Ctrl-P move, Return answers and Escape cancels — the keys every
  * other question DevHub asks takes. The answer goes back to the program
- * (the row's index, or the text typed), which goes on from its callback.
+ * (the row's index, or the text typed), which goes on from its callback. A
+ * question that offers a Workspace's files (`files`) has them beneath its
+ * rows once something is typed, and answers with the path of one taken.
  *
  * The heading band is the question: the program's prompt is what the sheet
  * has to say first, so it is the title, and who is asking ("Editor") is not
@@ -18,18 +20,57 @@
  * question's `devhub` command line, `docs/decisions/layout.md`). An input
  * is the field alone, and Return answers with what is in it: no list, and no
  * row that means "what was typed".
+ *
+ * A confirmation is not a list either (`Picker`'s docstring): a question of
+ * one row that refuses (`QuickPickRowWire.refuses`) and one that goes on, one
+ * that destroys something (`destroys`), or one of each, is a dialog. Each is
+ * its answer, by its own name, and the refusing row is its Cancel: Escape and
+ * the scrim answer with it, and so does Return when no answer goes on without
+ * destroying. No filter, no second line.
  */
 
 import { useMemo } from "react";
-import { Picker, type PickerItem } from "../components/shell/Picker";
+import { searchText } from "../../model/fuzzy";
+import {
+  NOTHING_LISTED,
+  Picker,
+  type PickerItem,
+} from "../components/shell/Picker";
+import { PageKindGlyph } from "../pane/PaneHandle";
 import { Dialog } from "../components/shell/Dialog";
-import type { QuickPickRequestWire, SessionRowWire } from "../../ipc/contract";
+import { Facts, Reach } from "../components/shell/Facts";
+import type { SessionRowWire } from "../../ipc/sessions";
+import { quickPickAsks, type QuickPickRequestWire } from "../../ipc/quickPick";
 import {
   relativeTime,
   SessionPreview,
   useSessionPreview,
 } from "../components/shell/sessionRows";
 import { usePicker } from "./PickerContext";
+import { useWorkspaceFiles } from "./workspaceFiles";
+
+/** The rows of a confirmation, by what each does; undefined: `rows` are a list. */
+function confirmationOf(rows: QuickPickRequestWire["rows"]) {
+  const at = (is: (row: (typeof rows)[number]) => boolean) =>
+    rows.flatMap((row, index) => (is(row) ? [index] : []));
+  const [refusing, ...others] = at((row) => row.refuses === true);
+  const destroying = at((row) => row.refuses !== true && row.destroys === true);
+  const going = at((row) => row.refuses !== true && row.destroys !== true);
+  if (
+    refusing === undefined ||
+    others.length > 0 ||
+    rows.length < 2 ||
+    destroying.length > 1 ||
+    going.length > 1
+  )
+    return undefined;
+  return {
+    refusing,
+    goesOn: going[0],
+    second: going[0] !== undefined && rows[going[0]]?.alternative === true,
+    destroys: destroying[0],
+  };
+}
 
 /**
  * An earlier session's last exchanges, beside its row: the preview the
@@ -48,6 +89,16 @@ function SessionRowPreview({ row }: { readonly row: SessionRowWire }) {
   return <SessionPreview preview={preview} empty={false} />;
 }
 
+/** When a session was last used, at its row's end. */
+function sessionAge(
+  session: SessionRowWire | undefined,
+  now: number,
+): Pick<PickerItem, "accessory"> {
+  if (session?.updatedAt === undefined) return {};
+  const age = relativeTime(session.updatedAt, now);
+  return { accessory: () => age };
+}
+
 export interface QuickPickProps {
   readonly request: QuickPickRequestWire;
   /** The row's index or the text typed; nothing when cancelled. */
@@ -56,21 +107,29 @@ export interface QuickPickProps {
 
 export function QuickPick({ request, onDismiss }: QuickPickProps) {
   const now = useMemo(() => Date.now(), []);
-  const items = useMemo(
+  const files = useWorkspaceFiles(request.files?.workspaceId);
+  const own = useMemo(
     (): readonly PickerItem[] =>
       request.rows.map((row, index) => ({
         id: String(index),
         label: row.label,
-        ...(row.detail === undefined && row.session?.updatedAt === undefined
+        ...(row.of === undefined
           ? {}
-          : {
-              detail: [
-                ...(row.detail === undefined ? [] : [row.detail]),
-                ...(row.session?.updatedAt === undefined
-                  ? []
-                  : [relativeTime(row.session.updatedAt, now)]),
-              ].join(" · "),
-            }),
+          : { glyph: <PageKindGlyph of={row.of} /> }),
+        // Sessions stand among rows of one line, and may come after them:
+        // in a list they join, what a row says is on its own line, so that
+        // the rows keep their height.
+        ...(row.detail === undefined
+          ? {}
+          : request.sessionPreview !== true
+            ? { detail: row.detail }
+            : { description: row.detail }),
+        // A session is found by all that names it, as in the other lists of
+        // them: its Agent, what the CLI calls it, the profile, the branch.
+        ...(row.session === undefined || row.detail === undefined
+          ? {}
+          : { searchText: searchText([row.detail, row.label]) }),
+        ...sessionAge(row.session, now),
         ...(row.session === undefined || request.sessionPreview !== true
           ? {}
           : {
@@ -86,11 +145,9 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
       })),
     [request.rows, request.sessionPreview, now],
   );
+  const items = useMemo(() => [...own, ...files.rows], [own, files.rows]);
   const input = request.input;
-  // A program that asks nothing in words is only who it is.
-  const asked =
-    request.question.trim() === "" ? request.title : request.question;
-  const [heading = "", ...under] = asked.split("\n");
+  const [heading = "", ...under] = quickPickAsks(request).split("\n");
   const sentence = under.join("\n").trim();
 
   // One line of typing is not a list: a dialog with one field.
@@ -113,6 +170,55 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         }}
       />
     );
+  const asked = confirmationOf(request.rows);
+  if (asked !== undefined) {
+    const { refusing, goesOn, second, destroys } = asked;
+    const answerAt = (index: number) => {
+      const row = request.rows[index]!;
+      return {
+        id: String(index),
+        label: row.label,
+        ...(row.unavailable === undefined
+          ? {}
+          : { unavailable: row.unavailable }),
+      };
+    };
+    return (
+      <Dialog
+        title={heading}
+        question={sentence === "" ? undefined : sentence}
+        {...(request.facts?.reach === undefined
+          ? {}
+          : { size: "wide" as const })}
+        answers={{
+          ...(goesOn === undefined
+            ? {}
+            : second
+              ? { alternative: answerAt(goesOn) }
+              : { default: answerAt(goesOn) }),
+          ...(destroys === undefined
+            ? {}
+            : { destructive: answerAt(destroys) }),
+        }}
+        cancel={{ label: request.rows[refusing]?.label }}
+        onChoose={(id) => {
+          onDismiss(Number(id));
+        }}
+        onCancel={() => {
+          onDismiss(refusing);
+        }}
+      >
+        {request.facts === undefined ? null : (
+          <>
+            {request.facts.reach === undefined ? null : (
+              <Reach reach={request.facts.reach} />
+            )}
+            <Facts facts={request.facts.more} />
+          </>
+        )}
+      </Dialog>
+    );
+  }
   return (
     <Picker
       // The asker's declaration (`sessionPreview`), never the rows': a
@@ -121,10 +227,14 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
       title={heading}
       question={sentence === "" ? undefined : sentence}
       items={items}
-      emptyNoMatch="一致するものはありません。"
-      emptyNoItems="選択できるものはありません。"
+      {...NOTHING_LISTED}
+      waiting={files.waiting}
+      note={files.note}
+      {...(request.files === undefined
+        ? {}
+        : { onQueryChange: files.typed, queryDelayMs: 0 })}
       onChoose={({ id }) => {
-        onDismiss(Number(id));
+        onDismiss(files.pathOf(id) ?? Number(id));
       }}
       onCancel={() => {
         onDismiss();

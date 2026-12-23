@@ -45,10 +45,10 @@ import {
 } from "../../secrets/secretLaunch.js";
 import { Buffer } from "node:buffer";
 import type { McpSignIn } from "../../../model/conversation.js";
-import { failureText } from "../../../model/wire.js";
 import { findUrls } from "../../../model/urlText.js";
 import type { LoopbackForward, Runtime } from "../../runtime/runtime.js";
 import type { Pty } from "../../terminal/pty.js";
+import { failureReason } from "../../failureReason.js";
 
 /** What a sign-in needs of the Agent's machine. */
 export type SignInMachine = Pick<
@@ -199,13 +199,17 @@ export class McpSignInRun {
 		try {
 			exitCode = await this.#command();
 		} catch (failure: unknown) {
-			failures.push(failureText(failure));
+			failures.push(
+				failureReason(failure, "an MCP server's sign-in did not run"),
+			);
 		}
 		// However the command ended, the forward goes with it.
 		try {
 			await this.#closeForward();
 		} catch (failure: unknown) {
-			failures.push(failureText(failure));
+			failures.push(
+				failureReason(failure, "an MCP sign-in's forward was not closed"),
+			);
 		}
 		if (failures.length === 0 && exitCode !== 0) {
 			failures.push(
@@ -223,7 +227,7 @@ export class McpSignInRun {
 		} catch (failure: unknown) {
 			this.#show({
 				phase: "succeeded",
-				failure: `サインインしましたが、サーバーに再接続できませんでした: ${failureText(failure)}`,
+				failure: `サインインしましたが、サーバーに再接続できませんでした: ${failureReason(failure, "an MCP server was not connected again")}`,
 			});
 			return this.#state;
 		}
@@ -285,7 +289,14 @@ export class McpSignInRun {
 				// The sign-in goes on without it: the redirect URL can still be
 				// pasted at the command's prompt, and the panel says so.
 				this.#show({
-					callback: { kind: "unforwarded", port, why: failureText(failure) },
+					callback: {
+						kind: "unforwarded",
+						port,
+						reason: failureReason(
+							failure,
+							"an MCP sign-in's port was not forwarded",
+						),
+					},
 				});
 				return undefined;
 			},

@@ -14,12 +14,16 @@
 import {
   cloneElement,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
   type ReactElement,
   type Ref,
 } from "react";
+
+/** Closer than this (px) is the same place: sub-pixel rounding, not a move. */
+export const STILL_PX = 0.5;
 
 type Duration =
   | "--motion-instant"
@@ -28,12 +32,7 @@ type Duration =
   | "--motion-slow"
   | "--motion-slower"
   | "--motion-exit";
-type Curve =
-  | "--ease-enter"
-  | "--ease-exit"
-  | "--ease-standard"
-  | "--ease-emphasized"
-  | "--ease-pop";
+type Curve = "--ease-enter" | "--ease-exit" | "--ease-standard" | "--ease-pop";
 type Scale = "--motion-scale-in" | "--motion-scale-popover";
 
 function token(name: string): string {
@@ -43,12 +42,46 @@ function token(name: string): string {
     .trim();
 }
 
-/** A duration token, in milliseconds. */
-export function motionMs(name: Duration): number {
+function milliseconds(name: string): number {
   const value = token(name);
   const n = Number.parseFloat(value);
   if (!Number.isFinite(n)) return 0;
   return /[0-9.]s$/u.test(value) && !value.endsWith("ms") ? n * 1000 : n;
+}
+
+/** A duration token, in milliseconds. */
+export function motionMs(name: Duration): number {
+  return milliseconds(name);
+}
+
+/**
+ * How long a wait lasts before it is said (`--wait-after`), in milliseconds,
+ * for a wait that is not drawn by the one component (`Waiting`): the status
+ * bar's of a command that waits for a language server, a placeholder's
+ * (`useWaitSaid`).
+ */
+export function waitAfterMs(): number {
+  return milliseconds("--wait-after");
+}
+
+/**
+ * Whether `waiting` has lasted long enough to be said (`--wait-after`), for
+ * a wait said in the words of something that stands anyway (a field's
+ * placeholder), where the one component is not drawn.
+ */
+export function useWaitSaid(waiting: boolean): boolean {
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(() => {
+      setSaid(true);
+    }, waitAfterMs());
+    return () => {
+      clearTimeout(timer);
+      setSaid(false);
+    };
+  }, [waiting]);
+  return waiting && said;
 }
 
 /** A curve token, as CSS says it. */
@@ -68,17 +101,25 @@ function animates(element: HTMLElement): boolean {
 
 /**
  * The arrival: fades in, rising `--motion-rise` and growing from `scale`,
- * over `--motion-base` on `--ease-enter`. A float rises half as far.
+ * over `--motion-base` on `--ease-enter`. A float rises half as far; what
+ * has no room above it to rise in (a tab in its strip) does not.
  */
 export function arrive(
   element: HTMLElement,
-  options: { readonly scale?: Scale; readonly delay?: number } = {},
+  options: {
+    readonly scale?: Scale;
+    readonly rises?: boolean;
+    readonly delay?: number;
+  } = {},
 ): Animation | undefined {
   const ms = motionMs("--motion-base");
   if (ms === 0 || !animates(element)) return undefined;
   const scale = options.scale ?? "--motion-scale-in";
   const rise =
-    number("--motion-rise", 0) * (scale === "--motion-scale-popover" ? 0.5 : 1);
+    options.rises === false
+      ? 0
+      : number("--motion-rise", 0) *
+        (scale === "--motion-scale-popover" ? 0.5 : 1);
   return element.animate(
     [
       {
@@ -113,6 +154,44 @@ export function leave(element: HTMLElement): Animation | undefined {
     ],
     { duration: ms, easing: motionEase("--ease-exit"), fill: "forwards" },
   );
+}
+
+/**
+ * What is already there answering again: it lifts a rise, dimmed, and comes
+ * back, once, over `--motion-base`. Under Reduce Motion it only dims.
+ */
+export function nudge(element: HTMLElement): Animation | undefined {
+  const ms = motionMs("--motion-base");
+  if (ms === 0 || !animates(element)) return undefined;
+  const still = { opacity: 1, transform: "none" };
+  return element.animate(
+    [
+      still,
+      {
+        opacity: number("--dim", 1),
+        transform: `translateY(${String(-number("--motion-rise", 0))}px)`,
+      },
+      still,
+    ],
+    { duration: ms, easing: motionEase("--ease-standard") },
+  );
+}
+
+/**
+ * `nudge` each time `again` grows: how many times what is drawn was said
+ * again while it stands (`NoticeWire.again`, `OpenModal.again`).
+ */
+export function useNudge(
+  drawn: () => HTMLElement | null | undefined,
+  again: number,
+): void {
+  const answered = useRef(again);
+  useEffect(() => {
+    if (answered.current === again) return;
+    answered.current = again;
+    const element = drawn();
+    if (element) nudge(element);
+  });
 }
 
 /** A look turning into another in place: `--motion-fast`, standard. */
@@ -222,16 +301,31 @@ export function useLingeringOne<T>(
   return all[0];
 }
 
-/** Plays the leaving on the element while `leaving`. */
+/**
+ * Plays the leaving while `leaving`, on the element or on each it `holds`.
+ * One that comes back before it has left turns round where it is: the
+ * leaving runs backwards from there, and its arrival is not played again.
+ */
 export function useLeave(
   element: { readonly current: HTMLElement | null },
   leaving: boolean,
+  holds = false,
 ): void {
-  useEffect(() => {
-    if (!leaving || element.current === null) return;
-    const animation = leave(element.current);
-    return () => animation?.cancel();
-  }, [element, leaving]);
+  const played = useRef<readonly Animation[]>([]);
+  useLayoutEffect(() => {
+    const own = element.current;
+    if (!leaving || own === null) return;
+    const turn = () => {
+      for (const animation of played.current) animation.reverse();
+    };
+    // Left again while it was still coming back: the same leaving goes on.
+    if (played.current.some((one) => one.playState === "running")) turn();
+    else
+      played.current = (holds ? [...own.children] : [own])
+        .map((one) => leave(one as HTMLElement))
+        .filter((one) => one !== undefined);
+    return turn;
+  }, [element, leaving, holds]);
 }
 
 /**
@@ -242,8 +336,7 @@ export function useLeave(
  *
  * An element is itself marked and faded. A component is drawn in a box
  * that lays nothing out (`.mac-lingers`, `macos.css`; a `span`, so it may
- * stand inside a button), which is marked, and what it draws fades by that
- * sheet's rule.
+ * stand inside a button), which is marked, and what it draws fades.
  */
 export function Lingers({
   children,
@@ -256,12 +349,12 @@ export function Lingers({
   const element = useRef<HTMLElement | null>(null);
   const leaving = kept?.leaving === true;
   const own = typeof kept?.item.type === "string";
-  useLeave(element, leaving && own);
+  useLeave(element, leaving, !own);
   if (kept === undefined) return null;
   const mark = leaving ? { inert: true, "data-leaving": "" } : {};
   if (!own)
     return (
-      <span className="mac-lingers" {...mark}>
+      <span ref={element} className="mac-lingers" {...mark}>
         {kept.item}
       </span>
     );
@@ -280,7 +373,9 @@ export function Lingers({
 /**
  * Keyed elements, each staying for its leaving: one no longer given is
  * drawn as it last was, in a box that lays nothing out (`.mac-lingers`),
- * marked `data-leaving` and `inert`, for `over`, where it was.
+ * marked `data-leaving` and `inert`, for `over`, where it was. That box is
+ * another place in the document, so the leaving is that sheet's rule
+ * (`for-good`): one that comes back arrives anew.
  */
 export function LingeringList({
   children,
@@ -294,7 +389,12 @@ export function LingeringList({
     <>
       {drawn.map(({ item, leaving }) =>
         leaving ? (
-          <div key={item.key} className="mac-lingers" data-leaving="" inert>
+          <div
+            key={item.key}
+            className="mac-lingers"
+            data-leaving="for-good"
+            inert
+          >
             {item}
           </div>
         ) : (

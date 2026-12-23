@@ -4,11 +4,9 @@
 .status-bar {
   position: absolute;
   z-index: var(--z-status-bar);
-  box-sizing: border-box;
   padding: 0 var(--inset);
   color: var(--secondary);
   font-size: var(--text-small);
-  user-select: none;
 }
 
 .status-bar-items {
@@ -17,14 +15,17 @@
   height: 100%;
   align-items: center;
   gap: var(--space-1);
-  animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+  animation: mac-fade-in calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard);
 }
 
-/* The page before: its items fade out under the new page's fading in. */
+/* The page before: its items fade out under the new page's fading in. The
+   whole row turns at once under Reduce Motion. */
 .status-bar-items[data-leaving] {
   position: absolute;
   inset: 0 var(--inset);
-  animation: mac-fade-out var(--motion-fast) var(--ease-standard) forwards;
+  animation: mac-fade-out calc(var(--motion-fast) * var(--motion-travel))
+    var(--ease-standard) forwards;
   pointer-events: none;
 }
 
@@ -47,7 +48,6 @@
   align-items: center;
   gap: var(--space-1);
   height: var(--control-height-small);
-  box-sizing: border-box;
   margin: 0;
   padding: 0 var(--space-2);
   border-radius: var(--radius-small);
@@ -132,7 +132,7 @@
   align-items: center;
   justify-content: center;
   margin: 0;
-  line-height: 1;
+  line-height: var(--icon-size-small);
 }
 
 .status-bar-count {
@@ -149,12 +149,25 @@
 /* An item's own card: hung over its item, above the bar, from the item's
    edge on its side of the bar (`placeOf`), its tail pointing down at the
    item's middle. It is the one popover over the bar: a card DevHub draws
-   (GitHub's) and an extension's page (`.status-page-card`) alike. */
+   (GitHub's, an Agent's grants) and an extension's page
+   (`.status-page-card`) alike.
+
+   Whatever it holds, it is inside the window: never wider than a float
+   grows (`--float-width`) nor than the bar between its insets (a card
+   wider than the room on its item's side gives way along the bar,
+   `fittedPlace`), and never taller than the room over the bar
+   (`--status-card-room`). */
 .status-bar-card {
+  --status-card-room: calc(
+    100vh - var(--titlebar-height) - var(--statusline-height) - 2 *
+      var(--inset) - var(--space-2)
+  );
+
   position: absolute;
   bottom: calc(100% + var(--space-2));
-  box-sizing: border-box;
-  max-width: calc(100% - 2 * var(--inset));
+  display: flex;
+  max-width: min(var(--float-width), calc(100% - 2 * var(--inset)));
+  max-height: var(--status-card-room);
   border-radius: var(--radius-medium);
   background: var(--raised);
   box-shadow: var(--elevation-float);
@@ -165,6 +178,11 @@
   user-select: text;
 }
 
+.status-bar-card[data-leaving] {
+  animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .status-bar-card {
@@ -173,6 +191,17 @@
 
 .status-bar-card:focus {
   outline: none;
+}
+
+/* What the card holds is laid out in the card's box, whatever size it
+   states for itself: it gives way to the card's width, and to the card's
+   height, where it scrolls under the card's corners. The card itself
+   clips nothing: its tail hangs outside it. (No specificity: what it
+   holds says its own overflow and corners where it has them.) */
+:where(.status-bar-card) > * {
+  min-width: 0;
+  border-radius: inherit;
+  overflow-y: auto;
 }
 
 /* The tail: the card's ground, `--space-3` across and `--space-2` deep,
@@ -198,21 +227,16 @@
 /* An extension's page in the card (`StatusPageCard`, the manifest's
    `statusPage`): one size for every page, since a page fills what it is
    given and has no size of its own. `--float-width` across and
-   `--float-page-height` tall, never more than the window has room for
-   over the bar; the page's own ground and corners are the card's. */
+   `--float-page-height` tall, never more than the card has room for (the
+   card's own limits, above); the page's own ground and corners are the
+   card's. */
 .status-page-card {
   position: relative;
   display: flex;
   overflow: hidden;
   flex-direction: column;
-  width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
-  height: min(
-    var(--float-page-height),
-    calc(
-      100vh - var(--titlebar-height) - var(--statusline-height) - 2 *
-        var(--inset) - var(--space-2)
-    )
-  );
+  width: var(--float-width);
+  height: min(var(--float-page-height), var(--status-card-room));
   border-radius: inherit;
 }
 
@@ -241,7 +265,6 @@
 .status-bar-hint {
   display: flex;
   min-width: 0;
-  box-sizing: border-box;
   padding: 0 var(--space-2);
   color: var(--secondary);
   line-height: var(--leading-tight);

@@ -1,13 +1,12 @@
 /**
- * vim-surround: `ds cs cS ys yS yss ySS` and visual `S gS`. Ported from
- * devhubVim's "vim-surround (tpope/vim-surround)" suite, whose expected
+ * vim-surround: `ds cs cS ys yS yss ySS` and visual `S gS`. The expected
  * results are Vim 9.1's with tpope/vim-surround and vim-repeat
  * ('noexpandtab', as there). The tag is typed as character arguments, so
  * the cases that read the prompt's text read the result instead.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../testing/vim";
+import { vim as harness } from "../vim.testKit";
 
 /** The notation of a text whose `[ ] \\` are characters, `|` its cursors. */
 const n = (text: string) => text.replace(/[[\]\\]/gu, (c) => `\\${c}`);
@@ -58,9 +57,13 @@ describe("ds", () => {
     check("foo(|bar)", "dsx", "foo(|bar)");
     check("foo b|ar baz", "dsw", "foo |bar baz");
     check("a |b c", "ds(", "a |b c");
-    check("(a) |b (c)", "ds(", "(a) |b (c)");
-    check("(|a) b (c)", "ds(Wds(W.", "a b |c");
+    check("(a) b |c", "ds(", "(a) b |c");
     expect(vim("a |b c").keys("ds(").engine.lastFailed).toBe(true);
+  });
+
+  it("with no pair around the cursor takes the next one, as di( does", () => {
+    check("(a) |b (c)", "ds(", "(a) b |c");
+    check("(|a) b (c)", "ds(W.", "a b |c");
   });
 
   it("several lines: the lines the pair was alone on go too", () => {

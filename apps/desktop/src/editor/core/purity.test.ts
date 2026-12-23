@@ -1,7 +1,8 @@
 /**
  * `editor/core/` and `editor/session/` are pure (`docs/editor.md` "The
  * code"): no DOM, no Monaco, no React, no Electron, no Node. They import
- * only each other and `src/model/`, so every feature runs in vitest against
+ * only each other, `src/model/` and the published API's types (`@devhub/api`,
+ * whose positions, ranges and edits are the core's), so every feature runs in vitest against
  * the fakes, and the engine can never reach past `TextBuffer` and
  * `WindowView` into the page.
  *
@@ -9,7 +10,7 @@
  *
  * - every import specifier: no `monaco-editor`, `react`, `electron`,
  *   `node:` or Node built-in, and relative imports only into the pure
- *   folders (test files may import `vitest`);
+ *   folders (test support may import `vitest`);
  * - every global: the files are type-checked with the ES library alone, no
  *   DOM, so a use of `document` or `window` (or any other browser global)
  *   is a name that does not exist. A local named `window` (a Vim window) is
@@ -24,10 +25,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = fileURLToPath(new URL("../..", import.meta.url));
 const PURE = ["editor/core", "editor/session"].map((d) => join(SRC, d));
 const ALLOWED_ROOTS = [...PURE, join(SRC, "model")];
+/** `devhub.d.ts`, as an import names it. */
+const API_TYPES = resolve(SRC, "../../../packages/extension-api/devhub");
 const SELF = fileURLToPath(import.meta.url);
 
 function sources(directory: string): string[] {
@@ -52,6 +56,7 @@ const FORBIDDEN = /^(?:monaco-editor|react|react-dom|electron)(?:\/|$)/u;
 export function badImport(file: string, specifier: string): string | undefined {
   if (specifier.startsWith(".")) {
     const target = resolve(dirname(file), specifier);
+    if (target === API_TYPES) return undefined;
     return ALLOWED_ROOTS.some(
       (root) => target === root || target.startsWith(root + "/"),
     )
@@ -65,8 +70,7 @@ export function badImport(file: string, specifier: string): string | undefined {
   ) {
     return `imports ${specifier} (Node)`;
   }
-  if (specifier === "vitest" && /\.test\.tsx?$/u.test(file)) return undefined;
-  if (specifier === "vitest" && /\/testing\//u.test(file)) return undefined;
+  if (specifier === "vitest" && isTestSupport(file)) return undefined;
   return `imports ${specifier}, a package the pure core does not use`;
 }
 
@@ -169,9 +173,7 @@ describe("the editor's core and session are pure", () => {
   it("use no DOM or Node global", () => {
     const sourcesOnly = new Map(
       files
-        .filter(
-          (file) => !/\.test\.tsx?$/u.test(file) && !/\/testing\//u.test(file),
-        )
+        .filter((file) => !isTestSupport(file))
         .map((file) => [file, readFileSync(file, "utf8")]),
     );
     expect(unknownGlobals(sourcesOnly)).toEqual([]);

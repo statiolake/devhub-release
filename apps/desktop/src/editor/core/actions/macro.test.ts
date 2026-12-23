@@ -1,12 +1,12 @@
 /**
- * Macros. Ported from devhubVim's "macros record commands, typed text and
- * ex lines" and "v_@ runs a register on every line", with N cursors added.
- * `@:` reads the register `":`, which the ex command line (F11) fills after
- * each line; these tests fill it themselves.
+ * Macros: commands, typed text and ex lines recorded, and a register run on
+ * every line of a selection, with N cursors too. `@:` reads the register
+ * `":`, which the command line fills after each line; these tests fill it
+ * themselves.
  */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("q and @", () => {
   it("record keys, @ runs them, @@ again", () => {
@@ -74,9 +74,12 @@ describe("q and @", () => {
     vim("|a b c d e").keys("qqdwq@q@@.").is("|e");
   });
 
-  it("changes in a macro are undone one command at a time", () => {
+  it("a macro and its count are one undo step, and u goes back to where it ran", () => {
+    // Recorded, its commands are typed ones.
     vim("|a b c").keys("qqdwdwq").keys("u").is("|b c");
-    vim("|a b c d").keys("qqdwq").keys("@q").keys("u").is("|b c d");
+    vim("|a b c d e").keys("qqdwdwq").keys("@q").keys("u").is("|c d e");
+    vim("|a\nb\nc\nd").keys("qqddq").keys("2@q").keys("u").is("|b\nc\nd");
+    vim("|aa\nbb\ncc\ndd").keys("qqjxq").keys("k2@qu").is("|aa\nb\ncc\ndd");
   });
 
   it("with N cursors the macro runs once, each command at every cursor", () => {
@@ -122,11 +125,11 @@ describe("visual @", () => {
     vim("|a\nb\n|c\nd").keys("qqA;<Esc>q").keys("V@q").is("a;;\nb\nc;|;\nd");
   });
 
-  it("leaves visual mode, and a failure stops the lines", () => {
+  it("leaves visual mode, and a line where it fails is passed over", () => {
     const v = vim("|a\nb\nc").keys("qqA;<Esc>q").keys("Vjj@q");
     v.isMode("normal");
     const w = vim("|ab\n\nef").keys("qqxq").keys("Vjj@q");
-    expect(w.engine.lastFailed).toBe(true);
-    w.is("\n|\nef");
+    w.is("\n\n|f");
+    vim("|ab").keys("qqfzq").keys("V@q").is("|ab");
   });
 });

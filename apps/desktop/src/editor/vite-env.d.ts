@@ -37,6 +37,19 @@ declare module "monaco-editor/editor/common/languages/languageConfigurationRegis
 declare module "monaco-editor/editor/contrib/suggest/browser/suggestController.js" {
   export const SuggestController: { get(editor: unknown): unknown };
 }
+declare module "monaco-editor/editor/contrib/suggest/browser/suggestWidget.js" {
+  export const SuggestWidget: {
+    LOADING_MESSAGE: string;
+    NO_SUGGESTIONS_MESSAGE: string;
+  };
+}
+declare module "monaco-editor/base/common/codicons.js" {}
+declare module "monaco-editor/base/common/codiconsUtil.js" {
+  /** Every codicon's character, by its name. */
+  export function getCodiconFontCharacters(): Readonly<
+    Record<string, number | undefined>
+  >;
+}
 declare module "monaco-editor/base/common/errors.js" {
   export function isCancellationError(error: unknown): boolean;
 }

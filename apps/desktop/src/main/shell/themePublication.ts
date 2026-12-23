@@ -6,7 +6,7 @@
  *
  * - **the environment**: `environmentFor(machine)` is what every DevHub tmux
  *   server is started with and states with `set-environment -g`
- *   (`TmuxTerminalRuntime.publishThemeEnvironment`), so a new PTY — a
+ *   (`TmuxTerminalRuntime.publishSettings`), so a new PTY — a
  *   Workspace's terminal pane, an Agent's —
  *   starts with `DEVHUB_THEME` and the rest;
  * - **the file**: `theme.json` at `themeFilePath`, written whole and renamed
@@ -23,16 +23,15 @@
  * `docs/window-and-pages.md`, "Terminal programs".
  */
 
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import type { MachineId } from "../../model/machineId.js";
 import {
 	themeEnvironment,
 	themeFileText,
 	type PublishedTheme,
 } from "../../model/publishedTheme.js";
-import type { RuntimeId } from "../runtime/runtime.js";
+import { writeFileAtomic } from "../../model/atomicFile.js";
 import { InvariantViolation } from "../../model/invariant.js";
+import { isThisMachine } from "../../model/machineId.js";
 
 export type ThemeSink = (theme: PublishedTheme) => Promise<void>;
 
@@ -41,25 +40,16 @@ export interface ThemePublicationOptions {
 	readonly file: string;
 	readonly debounceMs?: number;
 	/** Write `text` to `path` so that no reader sees a partial file. */
-	readonly writeFile?: (path: string, text: string) => Promise<void>;
+	readonly writeFile?: (path: string, text: string) => Promise<void> | void;
 	/** The same, synchronously: the first value, written before any pane. */
 	readonly writeFileSync?: (path: string, text: string) => void;
 	/** A delivery that failed, for the log. Delivery goes on regardless. */
 	readonly onFailure?: (what: string, error: unknown) => void;
 }
 
-async function writeAtomically(path: string, text: string): Promise<void> {
-	await mkdir(dirname(path), { recursive: true });
-	const temporary = `${path}.${String(process.pid)}.tmp`;
-	await writeFile(temporary, text, { mode: 0o644 });
-	await rename(temporary, path);
-}
-
-function writeAtomicallySync(path: string, text: string): void {
-	mkdirSync(dirname(path), { recursive: true });
-	const temporary = `${path}.${String(process.pid)}.tmp`;
-	writeFileSync(temporary, text, { mode: 0o644 });
-	renameSync(temporary, path);
+/** Other programs read it: not the person's alone, as DevHub's own files are. */
+function writeTheme(path: string, text: string): void {
+	writeFileAtomic(path, text, 0o644);
 }
 
 export class ThemePublication {
@@ -88,12 +78,12 @@ export class ThemePublication {
 	 * What a new pane on `machine` is given. The file's path only on this
 	 * Mac, where the file is.
 	 */
-	environmentFor(machine: RuntimeId): Readonly<Record<string, string>> {
+	environmentFor(machine: MachineId): Readonly<Record<string, string>> {
 		const theme = this.#current;
 		if (!theme) return {};
 		return themeEnvironment(
 			theme,
-			machine === "local" ? this.#options.file : undefined,
+			isThisMachine(machine) ? this.#options.file : undefined,
 		);
 	}
 
@@ -118,10 +108,7 @@ export class ThemePublication {
 			// `$DEVHUB_THEME_FILE` — a program colouring its first frame from it
 			// must never find it missing.
 			try {
-				(this.#options.writeFileSync ?? writeAtomicallySync)(
-					this.#options.file,
-					text,
-				);
+				(this.#options.writeFileSync ?? writeTheme)(this.#options.file, text);
 				this.#writtenText = text;
 			} catch (error) {
 				this.#options.onFailure?.(this.#options.file, error);
@@ -162,10 +149,7 @@ export class ThemePublication {
 		if (!theme || text === undefined) return;
 		if (text !== this.#writtenText) {
 			try {
-				await (this.#options.writeFile ?? writeAtomically)(
-					this.#options.file,
-					text,
-				);
+				await (this.#options.writeFile ?? writeTheme)(this.#options.file, text);
 				this.#writtenText = text;
 			} catch (error) {
 				this.#options.onFailure?.(this.#options.file, error);

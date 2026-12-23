@@ -18,30 +18,26 @@ import type { ReactNode } from "react";
 import {
   formatDevhubLink,
   resolveDevhubLink,
-  targetName,
+  linkTargetName,
   type DevhubLink,
 } from "../../model/devhubLink";
 import { useDevhubLinks } from "./DevhubLink";
 import { devhubMenu, linkMenuHandlers } from "./linkMenu";
 
 export function RefLink({
-  kind,
-  id,
+  to,
   children,
 }: {
-  readonly kind: "task" | "escalation";
-  readonly id: number;
+  readonly to: Extract<DevhubLink, { kind: "task" | "escalation" }>;
   readonly children: ReactNode;
 }) {
   const links = useDevhubLinks();
   if (links === undefined) return <>{children}</>;
-  const link: DevhubLink = { kind, id };
-  const resolved = resolveDevhubLink(link, links.places);
+  const resolved = resolveDevhubLink(to, links.places);
   if (!resolved.found) return <>{children}</>;
   const open = () => links.navigate(resolved.target);
   const menu = linkMenuHandlers(
-    () =>
-      devhubMenu(formatDevhubLink(link), { open, copyLink: links.copyLink }),
+    () => devhubMenu(formatDevhubLink(to), { open, copyLink: links.copyLink }),
     links.showContextMenu,
     links.reportFailure,
   );
@@ -50,8 +46,8 @@ export function RefLink({
       type="button"
       role="link"
       className="conversation-ref-link"
-      data-kind={kind}
-      title={targetName(resolved.target)}
+      data-kind={to.kind}
+      title={linkTargetName(resolved.target)}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

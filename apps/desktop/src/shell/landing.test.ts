@@ -8,7 +8,7 @@ import {
   landingAt,
   moved,
   reglide,
-  retarget,
+  landElsewhere,
   type Landing,
 } from "./landing";
 
@@ -83,7 +83,7 @@ describe("a landing", () => {
   it("is retargeted from where and how fast it is: no jump in either", () => {
     const l = land(0, 0.4, 80, 0);
     const at = landingAt(l, 120);
-    const r = retarget(l, 120, 120);
+    const r = landElsewhere(l, 120, 120);
     const now = landingAt(r, 120);
     expect(now.pos).toBeCloseTo(at.pos, 9);
     expect(now.vel).toBeCloseTo(at.vel, 9);

@@ -2,16 +2,17 @@
  * A terminal's scrollback mode (`docs/keybindings.md`, `<D-q>[`): the keys
  * go to DevHub instead of the program, a cursor moves over what the
  * terminal shows and through its history with Vim's keys, `v` or `V`
- * begins a selection, `y` copies it and leaves, `q` leaves.
+ * begins a selection, `y` copies it and leaves, `/` finds, `q` leaves.
  *
- * Pure: the surface (`ControlTerminalSurface.tsx`) holds the mode, draws
- * its cursor and selection as DevHub's selection (`selection.ts`), scrolls
- * the view's history and copies. The cursor is on the screen; where the
- * selection began is in the engine's rows (`VtFrame.top`), so it stays on
- * its text as the view scrolls, however far, and the whole selection is
- * copied, the rows that left the screen too.
+ * Pure: the surface's marks (`marks.ts`) hold the mode, draw its cursor and
+ * selection as DevHub's selection (`selection.ts`), scroll the view's
+ * history and copy. The cursor is on the screen; where the selection began
+ * is in the engine's rows (`VtFrame.top`), so it stays on its text as the
+ * view scrolls, however far, and the whole selection is copied, the rows
+ * that left the screen too.
  */
 
+import { MODE_NAMES } from "../../../editor/core/modeNames";
 import { wordAt, type Cell, type Rows, type Selection } from "./selection";
 
 export interface ScrollMode {
@@ -25,6 +26,27 @@ export interface ScrollMode {
   readonly unit: "cell" | "line";
 }
 
+/**
+ * Where a terminal's keys go, as its surface tells it: to the program, or
+ * through its history, with a selection begun by characters or by lines.
+ */
+export type TerminalMode = "program" | "scrollback" | "visual" | "visualLine";
+
+/** The terminal's mode, from its scrollback mode while it is in one. */
+export function terminalMode(mode: ScrollMode | undefined): TerminalMode {
+  if (mode === undefined) return "program";
+  if (mode.anchor === undefined) return "scrollback";
+  return mode.unit === "line" ? "visualLine" : "visual";
+}
+
+/** What each is called, in the status bar. */
+export const TERMINAL_MODE_NAMES: Readonly<Record<TerminalMode, string>> = {
+  program: MODE_NAMES.normal,
+  scrollback: "スクロールバック",
+  visual: `スクロールバック · ${MODE_NAMES.visual}`,
+  visualLine: `スクロールバック · ${MODE_NAMES.visualLine}`,
+};
+
 /** A key as the page's `keydown` names it (`KeyboardEvent.key`). */
 export interface ScrollKey {
   readonly key: string;
@@ -36,6 +58,8 @@ export interface ScrollStep {
   readonly mode?: ScrollMode;
   /** Lines to move the view through the history: up negative. */
   readonly scroll?: number;
+  /** `/` and `?` open the find bar. */
+  readonly find?: true;
   /** Copy the selection (before leaving). */
   readonly copy?: true;
 }
@@ -207,6 +231,9 @@ export function scrollModeKey(
       const anchor = mode.anchor ?? { x, y: y + top };
       return { mode: { ...mode, anchor, unit } };
     }
+    case "/":
+    case "?":
+      return { mode, find: true };
     case "y":
     case "Enter":
       return mode.anchor === undefined

@@ -24,7 +24,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsClient } from "./client";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
+import { testClient, testConfig } from "./settings.testKit";
 
 // jsdom implements no layout, so it has no `scrollIntoView`. Keeping the
 // selected row visible is the picker's job, not this file's subject.
@@ -43,7 +43,7 @@ async function askToMove() {
       return harness.client.socketApply(socketName);
     },
   };
-  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
+  render(<SettingsApp client={client} />);
   fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
   const field = await screen.findByRole("textbox", { name: /ソケット/u });
   fireEvent.change(field, { target: { value: "devhub-other" } });

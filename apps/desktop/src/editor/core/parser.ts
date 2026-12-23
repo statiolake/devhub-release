@@ -25,23 +25,15 @@
  * entry of the pseudo-key `<Char>` (insert mode's typing).
  */
 
-import type { Key } from "./types";
+import type { CmdlineKind } from "./cmdline";
+import type { EditorMode } from "../../model/keybindings";
+import { absentKeys, type AbsentKey } from "./absentKeys";
+import { isTyping, type Key, type VisualMode } from "./types";
 import { CHAR_KEY, isPlainChar, keyChar } from "./keys";
 import { graphemes } from "./text";
 
 /** The keymap's tables: one per mode, plus the text objects after `i`/`a`. */
-export type KeymapMode =
-  | "normal"
-  | "visual"
-  | "operatorPending"
-  | "textObject"
-  | "insert"
-  /** Insert mode while the completion menu shows: looked up before `insert`. */
-  | "completion"
-  | "replace";
-
-/** A command that takes a line typed on the command line: `:` and the searches. */
-export type LineKind = ":" | "/" | "?";
+export type KeymapMode = EditorMode | "textObject";
 
 /**
  * How many character arguments a command takes: a number, or one that
@@ -58,12 +50,12 @@ export function charsNeeded(need: CharsNeeded, got: readonly string[]): number {
 }
 
 /** What a complete key sequence is bound to. */
-export type Binding =
+export type BoundTo =
   | {
       readonly kind: "motion";
       readonly id: string;
       readonly chars: CharsNeeded;
-      readonly line?: LineKind;
+      readonly line?: CmdlineKind;
     }
   | { readonly kind: "textObject"; readonly id: string }
   | {
@@ -78,7 +70,7 @@ export type Binding =
       readonly kind: "action";
       readonly id: string;
       readonly chars: CharsNeeded;
-      readonly line?: LineKind;
+      readonly line?: CmdlineKind;
     }
   | {
       readonly kind: "insert";
@@ -86,7 +78,11 @@ export type Binding =
       readonly chars: CharsNeeded;
     }
   /** The keys stand for other keys (`x` is `dl`): they are parsed in their place. */
-  | { readonly kind: "alias"; readonly keys: readonly Key[] }
+  | {
+      readonly kind: "alias";
+      readonly id: string;
+      readonly keys: readonly Key[];
+    }
   /**
    * A binding of the person's (`model/keybindings.ts`): keys typed as if
    * typed, commands of DevHub's run (`FeedPart`), by the engine.
@@ -114,11 +110,11 @@ export type FeedPart =
 export type Lookup =
   | { readonly kind: "none" }
   | { readonly kind: "prefix" }
-  | { readonly kind: "binding"; readonly binding: Binding };
+  | { readonly kind: "binding"; readonly binding: BoundTo };
 
 /** What a lookup may depend on besides the keys. */
 export interface LookupContext {
-  /** The waiting operator's id, in `operatorPending` and `textObject` lookups. */
+  /** The waiting operator's id, in `operator` and `textObject` lookups. */
   readonly operator?: string;
   readonly recording: boolean;
   /**
@@ -144,7 +140,7 @@ export interface Keymap {
 export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
   normal: ['"', "1", "2", "3", "4", "5", "6", "7", "8", "9"],
   visual: ['"', "1", "2", "3", "4", "5", "6", "7", "8", "9", "i", "a"],
-  operatorPending: [
+  operator: [
     "1",
     "2",
     "3",
@@ -196,7 +192,7 @@ export type Target =
    */
   | {
       readonly kind: "amount";
-      readonly mode: "visual" | "visualLine" | "visualBlock";
+      readonly mode: VisualMode;
       readonly lines: number;
       readonly columns: number;
       /** A block that went to every line's end (`$`). */
@@ -266,7 +262,7 @@ type Unfinished =
     }
   | {
       readonly kind: "line";
-      readonly line: LineKind;
+      readonly line: CmdlineKind;
       readonly into: "target" | "command";
       readonly command: Command;
     };
@@ -285,6 +281,10 @@ export interface ParserState {
   /** The keys of the entry being looked up (`g` of `gg`). */
   readonly keys: readonly Key[];
   readonly unfinished?: Unfinished;
+  /** A key DevHub does not have, whose argument is being typed (`settled`). */
+  readonly absent?: AbsentKey;
+  /** The shell command after an absent `!{motion}`: every key to its `<CR>`. */
+  readonly filter?: boolean;
 }
 
 export const INITIAL: ParserState = { typed: [], keys: [] };
@@ -295,6 +295,8 @@ export interface StepResult {
   readonly command?: Command;
   /** The key matched nothing (or was not a character where one was needed): what was pending is dropped. */
   readonly cancelled?: boolean;
+  /** It is a key of Neovim's that DevHub does not have: what to say of it (`absentKeys.ts`). */
+  readonly absent?: string;
 }
 
 /** Whether anything is pending (an action run by name may wait for its characters with no key typed). */
@@ -306,37 +308,73 @@ export function isPending(state: ParserState): boolean {
   );
 }
 
-/**
- * An action run by its name (`:action:<id>`, `docs/editor.md` "Actions on
- * the command line"), as if its key were typed now with nothing before it:
- * complete, or waiting for its characters or its line as its key's does.
- */
-export function pressAction(
-  state: ParserState,
-  binding: Extract<Binding, { kind: "action" }>,
-): StepResult {
-  const command: Command = {
-    kind: "action",
-    id: binding.id,
-    chars: [],
-    keys: state.typed,
-    register: state.register,
-    count: state.count,
-  };
-  return needs(state, command, binding.chars, binding.line, "command");
-}
-
 /** The command line the parser waits for, if any (`:`, `/`, `?`, `d/`). */
-export function awaitedLine(state: ParserState): LineKind | undefined {
+export function awaitedLine(state: ParserState): CmdlineKind | undefined {
   return state.unfinished?.kind === "line" ? state.unfinished.line : undefined;
 }
 
 /** Whether the parser waits for a character argument (or a register name). */
 export function awaitsChar(state: ParserState): boolean {
-  return state.awaitingRegister === true || state.unfinished?.kind === "chars";
+  return (
+    state.awaitingRegister === true ||
+    state.unfinished?.kind === "chars" ||
+    state.filter === true
+  );
 }
 
 const CANCELLED: StepResult = { state: INITIAL, cancelled: true };
+
+/** Stands for what an absent key would run, while its argument is typed: never run (`settled`). */
+const ABSENT_ID = "absent";
+
+/** An absent key, typed whole: it waits for what it takes, or says so at once. */
+function pressAbsent(
+  state: ParserState,
+  absent: AbsentKey,
+  visual: boolean,
+): StepResult {
+  const waiting: ParserState = { ...state, keys: [], count: undefined, absent };
+  switch (absent.takes) {
+    case "mark":
+      return needs(
+        waiting,
+        { kind: "action", id: ABSENT_ID, chars: [], keys: state.typed },
+        1,
+        undefined,
+        "command",
+      );
+    case "motion":
+    case "filter":
+      if (!visual) {
+        return {
+          state: {
+            ...waiting,
+            operator: { id: ABSENT_ID, charsAfterTarget: 0 },
+          },
+        };
+      }
+      if (absent.takes === "filter")
+        return { state: { ...waiting, filter: true } };
+  }
+  return { ...CANCELLED, absent: absent.say };
+}
+
+/**
+ * What `result` is when `before` was an absent key's argument: that argument
+ * typed on, or the key's end, which runs nothing and says what it says.
+ */
+function settled(before: ParserState, result: StepResult): StepResult {
+  const { absent } = before;
+  if (absent === undefined) return result;
+  if (result.command === undefined && result.cancelled !== true) return result;
+  if (
+    absent.takes === "filter" &&
+    before.filter !== true &&
+    result.command !== undefined
+  )
+    return { state: { typed: before.typed, keys: [], absent, filter: true } };
+  return { ...CANCELLED, absent: absent.say };
+}
 
 function multiply(a: number | undefined, b: number | undefined) {
   return a === undefined && b === undefined ? undefined : (a ?? 1) * (b ?? 1);
@@ -372,7 +410,7 @@ function needs(
   state: ParserState,
   command: Command,
   chars: CharsNeeded,
-  line: LineKind | undefined,
+  line: CmdlineKind | undefined,
   into: "target" | "command",
 ): StepResult {
   if (charsNeeded(chars, []) > 0) {
@@ -458,6 +496,7 @@ function giveChar(state: ParserState, char: string | undefined): StepResult {
  */
 export function commit(state: ParserState, text: string): StepResult {
   if (!awaitsChar(state)) return CANCELLED;
+  if (state.filter === true) return { state };
   const first = graphemes(text)[0]?.text;
   const result = giveChar(
     {
@@ -466,7 +505,7 @@ export function commit(state: ParserState, text: string): StepResult {
     },
     first,
   );
-  return result;
+  return settled(state, result);
 }
 
 /** The line typed for `awaitedLine` (the text after `:`, `/`, `?`). */
@@ -477,15 +516,19 @@ export function submitLine(state: ParserState, line: string): StepResult {
   }
   const command = withLine(unfinished.command, unfinished.into, line);
   const rest: ParserState = { ...state, unfinished: undefined };
-  if (unfinished.into === "target") return complete(rest, command);
-  return { state: INITIAL, command };
+  return settled(
+    state,
+    unfinished.into === "target"
+      ? complete(rest, command)
+      : { state: INITIAL, command },
+  );
 }
 
 const MAX_ALIAS_DEPTH = 16;
 
 /**
  * One key. `mode` is the engine's keymap mode (`normal`, `visual`, `insert`
- * or `replace`; `operatorPending` and `textObject` are the parser's own).
+ * or `replace`; `operator` and `textObject` are the parser's own).
  */
 export function step(
   state: ParserState,
@@ -494,13 +537,18 @@ export function step(
   keymap: Keymap,
   context: Omit<LookupContext, "operator">,
 ): StepResult {
-  return feed(
-    { ...state, typed: [...state.typed, key] },
-    key,
-    mode,
-    keymap,
-    context,
-    0,
+  if (state.filter === true)
+    return key === "<CR>" ? settled(state, CANCELLED) : { state };
+  return settled(
+    state,
+    feed(
+      { ...state, typed: [...state.typed, key] },
+      key,
+      mode,
+      keymap,
+      context,
+      0,
+    ),
   );
 }
 
@@ -519,7 +567,7 @@ function feed(
   }
   if (awaitsChar(state)) return giveChar(state, keyChar(key));
 
-  const insertLike = mode === "insert" || mode === "replace";
+  const insertLike = isTyping(mode);
   const lookupContext: LookupContext = {
     ...context,
     operator: state.operator?.id,
@@ -534,23 +582,10 @@ function feed(
     }
     if (found.kind === "none") return CANCELLED;
     if (found.kind === "prefix") return { state: { ...state, keys } };
-    const binding = found.binding;
-    if (binding.kind === "feed") {
-      return {
-        state: INITIAL,
-        command: { kind: "feed", parts: binding.parts, keys: state.typed },
-      };
-    }
-    if (binding.kind !== "insert") {
-      throw new Error(`parser: a ${binding.kind} in ${mode} mode`);
-    }
-    const command: Command = {
-      kind: "insert",
-      id: binding.id,
+    return bound({ ...state, keys }, found.binding, mode, keymap, context, {
       chars,
-      keys: state.typed,
-    };
-    return needs(state, command, binding.chars, undefined, "command");
+      depth,
+    });
   }
 
   if (state.keys.length === 0 && state.objectKind === undefined) {
@@ -580,12 +615,100 @@ function feed(
     state.objectKind !== undefined
       ? "textObject"
       : state.operator !== undefined
-        ? "operatorPending"
+        ? "operator"
         : mode;
   const found = keymap.lookup(table, keys, lookupContext);
-  if (found.kind === "none") return CANCELLED;
+  if (found.kind === "none") {
+    const own = state.absent?.keys;
+    if (table === "operator" && own !== undefined) {
+      // Its own keys again: the lines, as an operator's.
+      if (keys.some((one, i) => one !== own[i])) return CANCELLED;
+      if (keys.length < own.length) return { state: { ...state, keys } };
+      const command: Command = {
+        kind: "operator",
+        id: ABSENT_ID,
+        target: { kind: "line" },
+        chars: [],
+        keys: state.typed,
+      };
+      return { state: INITIAL, command };
+    }
+    if (table !== mode) return CANCELLED;
+    const absent = absentKeys(keys);
+    if (absent.kind === "prefix") return { state: { ...state, keys } };
+    return absent.kind === "none"
+      ? CANCELLED
+      : pressAbsent(state, absent.key, mode === "visual");
+  }
   if (found.kind === "prefix") return { state: { ...state, keys } };
-  const binding = found.binding;
+  return bound({ ...state, keys }, found.binding, mode, keymap, context, {
+    chars: [],
+    depth,
+  });
+}
+
+/**
+ * An entry asked for by itself, no key looked up (`Engine.act`,
+ * `:action:<id>`): what its `binding` does where the parser is, after a
+ * count, a register or an operator typed before it; what else waits (the
+ * start of a longer key, a character to come) is given up. `keys` are the keys
+ * DevHub has for it, for what keeps what was typed.
+ */
+export function press(
+  before: ParserState,
+  binding: BoundTo,
+  keys: readonly Key[],
+  mode: "normal" | "visual" | "insert" | "replace",
+  keymap: Keymap,
+  context: Omit<LookupContext, "operator">,
+): StepResult {
+  const state =
+    awaitsChar(before) ||
+    before.keys.length > 0 ||
+    before.objectKind !== undefined ||
+    before.absent !== undefined
+      ? INITIAL
+      : before;
+  return bound(
+    { ...state, typed: [...state.typed, ...keys], keys },
+    binding,
+    mode,
+    keymap,
+    context,
+    { chars: [], depth: 0 },
+  );
+}
+
+/** What `binding`, which `state.keys` came to, does. */
+function bound(
+  state: ParserState,
+  binding: BoundTo,
+  mode: "normal" | "visual" | "insert" | "replace",
+  keymap: Keymap,
+  context: Omit<LookupContext, "operator">,
+  at: { readonly chars: readonly string[]; readonly depth: number },
+): StepResult {
+  const { keys } = state;
+  const { depth } = at;
+  if (isTyping(mode)) {
+    if (binding.kind === "feed") {
+      return {
+        state: INITIAL,
+        command: { kind: "feed", parts: binding.parts, keys: state.typed },
+      };
+    }
+    if (binding.kind !== "insert") {
+      throw new Error(`parser: a ${binding.kind} in ${mode} mode`);
+    }
+    const command: Command = {
+      kind: "insert",
+      id: binding.id,
+      chars: at.chars,
+      keys: state.typed,
+    };
+    return needs(state, command, binding.chars, undefined, "command");
+  }
+
   const register = state.register;
   const operator = state.operator;
 
@@ -746,6 +869,6 @@ function feed(
       };
     }
     case "insert":
-      throw new Error(`parser: an insert-mode entry in ${table} mode`);
+      throw new Error(`parser: an insert-mode entry in ${mode} mode`);
   }
 }

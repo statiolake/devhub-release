@@ -8,15 +8,24 @@
  * reported rather than vanishing.
  */
 
-import { cleanup, render } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   PageNoticePressWire,
   PageNoticeSaidWire,
-} from "../../ipc/contract";
+} from "../../ipc/pageNotices";
+import { COPIED_LABEL, COPY_DETAIL_LABEL } from "../../model/noticeWords";
 import { subscribeToUnhandled } from "../failure";
 import { StatusPage } from "../statusBar/registry";
+import { PageNoticesHere } from "./PageNoticesHere";
 import {
   connectPageNotices,
   pageNotices,
@@ -87,12 +96,89 @@ const failed = (summary: string): PageNotice => ({
   summary,
 });
 
+describe("a document that says its failures itself", () => {
+  afterEach(() => {
+    window.devhub = undefined;
+  });
+
+  it("offers 「詳細をコピー」 first, which copies the sentences with the program's words, and says it did", async () => {
+    const copied: string[] = [];
+    window.devhub = {
+      writeClipboard: (text: string) => {
+        copied.push(text);
+        return Promise.resolve();
+      },
+    };
+    const again = vi.fn();
+    render(
+      <Page page="settings">
+        <PageNoticesHere>
+          <Declares
+            notices={[
+              {
+                ...failed("保存できませんでした。"),
+                detail: "ディスクに空きがありません。",
+                technical: "ENOSPC: no space left on device, write",
+                actions: [{ label: "再試行", run: again }],
+              },
+            ]}
+          />
+        </PageNoticesHere>
+      </Page>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).not.toHaveTextContent("ENOSPC");
+    expect(
+      within(alert)
+        .getAllByRole("button")
+        .map((one) => one.textContent),
+    ).toEqual([COPY_DETAIL_LABEL, "再試行"]);
+    fireEvent.click(screen.getByRole("button", { name: COPY_DETAIL_LABEL }));
+    expect(copied).toEqual([
+      "保存できませんでした。\nディスクに空きがありません。\nENOSPC: no space left on device, write",
+    ]);
+    expect(
+      screen.getByRole("button", { name: COPIED_LABEL }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no copy where the program said no more than is drawn", async () => {
+    render(
+      <Page page="settings">
+        <PageNoticesHere>
+          <Declares notices={[failed("名前が空です。")]} />
+        </PageNoticesHere>
+      </Page>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).queryByRole("button")).toBeNull();
+  });
+});
+
 describe("a page's notices", () => {
+  it("tells what the program said with it, for main's notice to copy", async () => {
+    const said = outlet();
+    render(
+      <Page>
+        <Declares
+          notices={[{ ...failed("停止しました。"), technical: "exit code 1" }]}
+        />
+      </Page>,
+    );
+    await settled();
+    expect(said.last()[0]).toMatchObject({
+      technical: "exit code 1",
+      actions: [],
+    });
+  });
+
   it("tells a notice under the same key updated in place, and none once no longer declared", async () => {
     const said = outlet();
     const { rerender } = render(
       <Page>
-        <Declares notices={[failed("読み取れませんでした。")]} />
+        <Declares notices={[failed("読み込めませんでした。")]} />
       </Page>,
     );
     await settled();
@@ -101,7 +187,7 @@ describe("a page's notices", () => {
         page: "page:w:agent:a",
         key: "read",
         level: "error",
-        summary: "読み取れませんでした。",
+        summary: "読み込めませんでした。",
         actions: [],
         closable: false,
       },
@@ -188,7 +274,7 @@ describe("a page's notices", () => {
     );
     await settled();
     expect(said.last()[0]).toMatchObject({
-      actions: ["続ける"],
+      actions: [{ label: "続ける" }],
       closable: true,
     });
     said.press({ page: "page:w:agent:a", key: "k", press: 0 });

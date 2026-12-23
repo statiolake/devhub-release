@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StringBuffer } from "./stringBuffer";
-import { vim, type Vim } from "./testing/vim";
+import { vim, type Vim } from "./vim.testKit";
 import {
   cursorsThrough,
   lineHunks,

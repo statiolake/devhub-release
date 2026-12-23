@@ -1,3 +1,4 @@
+import type { FileKind } from "../runtime/runtime.js";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -27,7 +28,7 @@ const LINKS: Record<string, string> = {
 };
 
 function ports(
-	kind: "file" | "directory" | "none" = "file",
+	kind: FileKind = "file",
 	options: { readonly trusted?: boolean; readonly folder?: string | null } = {},
 ) {
 	return {
@@ -81,7 +82,7 @@ describe("a local HTML file opened in a browser", () => {
 		await expect(
 			openFileInBrowser("/w/site.html", "builtin", true, ports("directory")),
 		).rejects.toThrow(/ファイルが見つかりません/u);
-		const gone = ports("none");
+		const gone = ports("absent");
 		await expect(
 			openFileInBrowser("/w/report.html", "system", true, gone),
 		).rejects.toThrow(/ファイルが見つかりません/u);

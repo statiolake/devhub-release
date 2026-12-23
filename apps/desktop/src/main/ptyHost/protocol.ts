@@ -9,40 +9,20 @@
  * `TerminalResult`.
  */
 
-import type {
-	ExitReason,
-	TerminalResult,
-	TerminalSize,
-} from "../../ipc/terminal.js";
+import { type HostedOpen } from "../terminal/attachments.js";
+import type { ExitReason, TerminalResult } from "../../ipc/terminal.js";
+import type { OwnSshNews } from "../terminal/ownSsh.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import type { KeyTraceEntry } from "../../model/keyTrace.js";
 import type { ControlToPage } from "../../ipc/terminalControl.js";
 import type { PtyEvent } from "../pty/ptyServer.js";
 
-/** One view to start: its identity, its page, and the PTY it shows. */
-export interface OpenSpec {
-	readonly id: string;
-	readonly surfaceKey: string;
-	readonly viewLabel: string;
-	readonly targetGeneration: number;
-	readonly size: TerminalSize;
+/** One view to start: the ledger's, its page by the number it has here. */
+export interface ViewOpenSpec extends Omit<HostedOpen, "route"> {
 	/** The page's number, as `page` gave it. */
 	readonly page: number;
 	/** The page's channel id for this surface: what its news is sent under. */
 	readonly channelId: string;
-	/**
-	 * The machine's stream (`pty/tmux/machineStream.ts`), run on pipes if
-	 * it is not running: one per `pty.stream` key, shared by every view of
-	 * that machine's PTYs.
-	 */
-	readonly launch: PtyLaunch;
-	/** The PTY the view (`ptyView.ts`) shows. */
-	readonly pty: PtyViewSpec;
-	/**
-	 * The view's place in the pool (`host.ts`): one view per PTY, kept
-	 * whatever is on screen and handed to whichever page shows it.
-	 */
-	readonly pool: string;
 }
 
 /** Which PTY a view shows, and the machine stream it is read from. */
@@ -57,7 +37,7 @@ export type ToPtyHost =
 	/** A page's port, transferred with this message; `viewLabel` owns what it opens. */
 	| { readonly type: "page"; readonly page: number; readonly viewLabel: string }
 	| { readonly type: "page-gone"; readonly page: number }
-	| { readonly type: "open"; readonly rid: number; readonly spec: OpenSpec }
+	| { readonly type: "open"; readonly rid: number; readonly spec: ViewOpenSpec }
 	| {
 			readonly type: "stop";
 			readonly id: string;
@@ -80,8 +60,15 @@ export type ToPtyHost =
 	 */
 	| { readonly type: "broadcast"; readonly sets: readonly BroadcastSet[] };
 
-/** PTYs that receive what the person types in any one of them. */
-export type BroadcastSet = readonly PtyViewSpec[];
+/**
+ * PTYs that receive what the person types in any one of them: one tab's, so
+ * one Workspace's and on one machine, whose one stream reaches them all or
+ * none of them.
+ */
+export interface BroadcastSet {
+	readonly stream: string;
+	readonly ids: readonly string[];
+}
 
 /**
  * What main hears of a machine's PTYs: an ending, a title, a bell, that one
@@ -122,7 +109,8 @@ export type FromPtyHost =
 			readonly type: "machine-ended";
 			readonly stream: string;
 			readonly reason: string;
-	  };
+	  }
+	| OwnSshNews;
 
 export type PageToPtyHost = {
 	/** A `ControlRequest`, for a view. */

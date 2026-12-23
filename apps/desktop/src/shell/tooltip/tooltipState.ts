@@ -9,15 +9,14 @@
  * the box a row raised is still the Sidebar's (`sidebarOverlayHolds`).
  */
 
-import type { TooltipLineWire } from "../../ipc/contract";
-import type {
-  LayoutRect,
-  LayoutSize,
-  TooltipPlacement,
-} from "../../model/windowLayout";
+import { Listeners } from "../../model/listeners";
+import type { TooltipLine } from "./lines";
+import type { LayoutRect, Size } from "../../model/geometry";
+import type { TooltipPlacement } from "../../model/windowLayout";
+import { SETTLED_MS } from "../../model/hand";
 
 export interface TooltipRequest {
-  readonly lines: readonly TooltipLineWire[];
+  readonly lines: readonly TooltipLine[];
   /** The row's rectangle, in the window's coordinates. */
   readonly anchor: LayoutRect;
 }
@@ -26,12 +25,12 @@ export interface TooltipRequest {
  * How long a row's tooltip stays once the pointer has left the row: long
  * enough to reach the box, which holds links (`release`).
  */
-export const RELEASE_GRACE_MS = 150;
+export const RELEASE_GRACE_MS = SETTLED_MS;
 
 type Listener = () => void;
 
 let request: TooltipRequest | undefined;
-let size: LayoutSize = { width: 0, height: 0 };
+let size: Size = { width: 0, height: 0 };
 /**
  * What `tooltipPlacement` answers, made once per change: a store read by
  * `useSyncExternalStore` must answer the same object until it changes.
@@ -39,14 +38,14 @@ let size: LayoutSize = { width: 0, height: 0 };
 let placement: TooltipPlacement | undefined;
 let releasing: ReturnType<typeof setTimeout> | undefined;
 let pointerInside = false;
-const listeners = new Set<Listener>();
+const listeners = new Listeners<Listener>();
 
 function changed(): void {
   placement =
     request !== undefined && size.width > 0 && size.height > 0
       ? { anchor: request.anchor, size }
       : undefined;
-  for (const listener of [...listeners]) listener();
+  listeners.tell();
 }
 
 function settle(): void {
@@ -99,7 +98,7 @@ export function hideTooltip(): void {
 }
 
 /** The box's drawn size, in the window's pixels, whole. */
-export function setTooltipSize(next: LayoutSize): void {
+export function setTooltipSize(next: Size): void {
   const whole = {
     width: upToWhole(next.width),
     height: upToWhole(next.height),
@@ -121,8 +120,7 @@ export function tooltipPlacement(): TooltipPlacement | undefined {
 
 /** Told on every change; answers its own removal. */
 export function watchTooltip(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.add(listener);
 }
 
 /** Tests only: nothing up, nobody listening. */

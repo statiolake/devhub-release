@@ -11,12 +11,12 @@
  *    wizard entirely.
  */
 
+import type { PickerChoice } from "./Picker";
 import { describe, expect, it, vi } from "vitest";
-import { UserFacingFailure } from "../../failure";
+import { Refusal } from "../../../model/refusal";
 import {
   runWizard,
   WIZARD_BACK,
-  type WizardAnswer,
   type WizardPresenter,
   type WizardPrompt,
   type WizardStep,
@@ -30,7 +30,7 @@ const EMPTY: Omit<WizardPrompt, "title"> = {
   emptyNoItems: "",
 };
 
-function answer(id: string): WizardAnswer {
+function answer(id: string): PickerChoice {
   return { id, split: false, alternate: false, query: "" };
 }
 
@@ -118,7 +118,7 @@ describe("the wizard runner", () => {
     const { presenter, asked } = scripted(["bad", "good"]);
     const clone = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValueOnce(new UserFacingFailure("Repository not found."))
+      .mockRejectedValueOnce(new Refusal("Repository not found."))
       .mockResolvedValueOnce(undefined);
     const first: WizardStep = async (input) => {
       await input.ask({ ...EMPTY, title: "url" });
@@ -158,9 +158,7 @@ describe("the wizard runner", () => {
     };
     const launch = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValueOnce(
-        new UserFacingFailure("The worktree is in the way."),
-      )
+      .mockRejectedValueOnce(new Refusal("The worktree is in the way."))
       .mockResolvedValueOnce(undefined);
     const agent: WizardStep = async (input) => {
       const chosen = await input.sheet<string>((controls) => {
@@ -188,7 +186,7 @@ describe("the wizard runner", () => {
     const { presenter, asked } = scripted(["bad", "good", "next"]);
     const clone = vi
       .fn<() => Promise<void>>()
-      .mockRejectedValueOnce(new UserFacingFailure("Repository not found."))
+      .mockRejectedValueOnce(new Refusal("Repository not found."))
       .mockResolvedValueOnce(undefined);
     const second: WizardStep = async (input) => {
       await input.ask({ ...EMPTY, title: "branch" });

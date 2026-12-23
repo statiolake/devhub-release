@@ -155,7 +155,7 @@ async function main() {
   );
   for (let i = 0; ; i += 1) {
     const ready = await page(
-      `!!window.latency && !!document.querySelector(".monaco-editor") && document.querySelectorAll("[data-entry-id]").length > 0`,
+      `!!window.latency && !!document.querySelector(".monaco-editor") && document.querySelector("[data-entry-id]") !== null && document.querySelector("[data-unfilled]") === null`,
     );
     if (ready) break;
     if (i > 400)

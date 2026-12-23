@@ -16,6 +16,7 @@
  * what `currentColor` is.
  */
 
+import { failureText } from "../../model/failure";
 import { isWholeSvg } from "../../model/figures";
 
 /** The kinds drawn as a picture by `Diagram.tsx`. */
@@ -161,7 +162,7 @@ export function prepareSvg(
   } catch (error) {
     return {
       ok: false,
-      error: `SVG を解析できません: ${error instanceof Error ? error.message : String(error)}`,
+      error: `SVG を解析できません: ${failureText(error)}`,
     };
   }
   const failure = document.getElementsByTagName("parsererror")[0];
@@ -207,7 +208,7 @@ export function svgDataUrl(svg: string): string {
 
 /** What an error says, on one line, for the line under a source drawn instead. */
 export function errorLine(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = failureText(error);
   const lines = text
     .split("\n")
     .map((line) => line.trim())

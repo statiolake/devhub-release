@@ -6,6 +6,7 @@ import {
   GroupRefused,
   handleFor,
   headerRange,
+  mentionBeingTyped,
   mentionsIn,
   type GroupEntry,
   type GroupFloor,
@@ -192,6 +193,9 @@ describe("a group chat's rounds", () => {
       { agentId: "B", handle: "b", kind: "claude", cursor: 1 },
       { agentId: "C", handle: "c", kind: "codex", cursor: 1 },
     ];
+    expect(mentionBeingTyped("@c と @a", 7)).toEqual({ start: 5, typed: "a" });
+    expect(mentionBeingTyped("@c と @a", 3)).toBeUndefined();
+    expect(mentionBeingTyped("a@c", 3)).toBeUndefined();
     expect(mentionsIn("@c @a, then @b and @c again", members)).toEqual({
       agentIds: ["C", "A", "B"],
       unknown: [],
@@ -254,7 +258,7 @@ describe("a group chat's rounds", () => {
       if (end === "answered")
         g.step({ kind: "answered", agentId: "a", words: "w" });
       else if (end === "failed")
-        g.step({ kind: "failed", agentId: "a", why: "boom" });
+        g.step({ kind: "failed", agentId: "a", reason: "boom" });
       else g.step({ kind: "skip" });
       expect(g.order()).toEqual(["a", "b"]);
     }
@@ -293,7 +297,7 @@ describe("group ask", () => {
     g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
     g.step({ kind: "ask", by: "a", handles: ["b"] });
     expect(g.state.round.left).toBe(1);
-    g.step({ kind: "failed", agentId: "a", why: "interrupted" });
+    g.step({ kind: "failed", agentId: "a", reason: "interrupted" });
     expect(g.state.round.left).toBe(2);
     expect(g.state.floor).toBeUndefined();
     expect(g.state.queue).toEqual([]);
@@ -406,7 +410,7 @@ describe("failures", () => {
     g.step({
       kind: "failed",
       agentId: "a",
-      why: "its CLI dropped the message",
+      reason: "its CLI dropped the message",
     });
     expect(g.state.members.find((one) => one.agentId === "a")!.cursor).toBe(
       before,
@@ -424,7 +428,7 @@ describe("failures", () => {
     g.person("q", ["a", "b"]);
     const step = groupStep(
       g.state,
-      { kind: "leave", agentId: "a", why: "gone" },
+      { kind: "leave", agentId: "a", reason: "gone" },
       9,
     );
     expect(step.withdraw?.agentId).toBe("a");

@@ -1,35 +1,37 @@
+import type { SocketPreflight } from "../model/socketPreflight";
 import type {
   SettingsApi,
-  SettingsError,
-  SettingsResetRequestWire,
-  SettingsSaveRequestWire,
-  SettingsSectionWire,
-  SettingsSnapshot,
-  SettingsSocketPreflightWire,
+  SettingsAnswer,
+  SettingsRead,
 } from "../ipc/settings";
-import { describeFailure } from "../model/describeFailure";
+import type { SettingsChange } from "../model/settingsChange";
 import type { ThemesClient } from "./ThemePreviewRow";
 import type { VoiceSetupApi } from "../ipc/voice";
 import type { WebSignInApi } from "../ipc/web";
 import type { ExtensionsSettingsApi } from "../ipc/extensions";
+import type { SecretsSettingsApi } from "../ipc/secrets";
 import type { TrustSettingsApi } from "../ipc/trust";
 
 export interface SettingsClient {
-  getSnapshot(): Promise<SettingsSnapshot>;
-  save(request: SettingsSaveRequestWire): Promise<SettingsSnapshot>;
-  resetScope(request: SettingsResetRequestWire): Promise<SettingsSnapshot>;
-  reload(): Promise<SettingsSnapshot>;
-  recheck(): Promise<SettingsSnapshot>;
+  /** What DevHub is on, now and as it changes. */
+  onSnapshot(listener: (read: SettingsRead) => void): () => void;
+  /** Make one change to them, after those asked for before it. */
+  change(change: SettingsChange): Promise<SettingsAnswer>;
+  reload(): Promise<SettingsAnswer>;
+  /** Apply the change to the file that waits, as `revision`'s diff showed it. */
+  acceptPending(revision: string): Promise<SettingsAnswer>;
+  recheck(): Promise<SettingsAnswer>;
   openLogFolder(): Promise<void>;
   copyDiagnostics(): Promise<void>;
-  socketPreflight(socketName: string): Promise<SettingsSocketPreflightWire>;
-  socketApply(socketName: string): Promise<SettingsSnapshot>;
+  socketPreflight(socketName: string): Promise<SocketPreflight>;
+  socketApply(socketName: string): Promise<SettingsAnswer>;
+  /** The keyboard screen begins or ends recording keys. */
+  recordKeys(recording: boolean): Promise<void>;
   close(): Promise<void>;
-  subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void;
-  /** Main asks for a section (Settings ▸ Extensions); absent where there is no main to ask. */
-  subscribeSection?(
-    listener: (section: SettingsSectionWire) => void,
-  ): () => void;
+  /** The window was asked to close and stays: a change made in it is not saved. */
+  stays(): Promise<void>;
+  /** Main asks for a place (`settingsPlace`: Settings ▸ Extensions); absent where there is no main to ask. */
+  subscribeSection?(listener: (place: string) => void): () => void;
   /** Appearance's colour themes; absent where there is no main to ask. */
   readonly themes?: ThemesClient;
   /** Voice input's setup; absent where there is no main to ask. */
@@ -38,6 +40,8 @@ export interface SettingsClient {
   readonly web?: WebSignInApi;
   /** Workspace trust's decisions; absent where there is no main to ask. */
   readonly trust?: TrustSettingsApi;
+  /** What DevHub remembers; absent where there is no main to ask. */
+  readonly secrets?: SecretsSettingsApi;
   /** The extensions' state and installing; absent where there is no main to ask. */
   readonly extensions?: ExtensionsSettingsApi;
 }
@@ -48,7 +52,7 @@ declare global {
   }
 }
 
-export function settingsApi(): SettingsApi {
+function settingsApi(): SettingsApi {
   const api = window.devhubSettings;
   if (!api) {
     throw new Error(
@@ -62,17 +66,18 @@ export function createSettingsClient(
   api: SettingsApi = settingsApi(),
 ): SettingsClient {
   return {
-    getSnapshot: () => api.getSnapshot(),
-    save: (request) => api.save(request),
-    resetScope: (request) => api.resetScope(request),
+    onSnapshot: (listener) => api.onSnapshot(listener),
+    change: (change) => api.change(change),
     reload: () => api.reload(),
+    acceptPending: (revision) => api.acceptPending(revision),
     recheck: () => api.recheck(),
     openLogFolder: () => api.openLogFolder(),
     copyDiagnostics: () => api.copyDiagnostics(),
     socketPreflight: (socketName) => api.socketPreflight(socketName),
     socketApply: (socketName) => api.socketApply(socketName),
+    recordKeys: (recording) => api.recordKeys(recording),
     close: () => api.close(),
-    subscribe: (listener) => api.onChanged(listener),
+    stays: () => api.stays(),
     subscribeSection: (listener) => api.onShowSection(listener),
     themes: {
       themes: () => api.themes(),
@@ -80,59 +85,7 @@ export function createSettingsClient(
     voice: api.voice,
     web: api.web,
     trust: api.trust,
+    secrets: api.secrets,
     extensions: api.extensions,
-  };
-}
-
-const SETTINGS_ERROR_CODES: ReadonlySet<string> = new Set<
-  SettingsError["code"]
->([
-  "invalid_config",
-  "external_edit_conflict",
-  "invalid_file",
-  "runtime_unavailable",
-  "unexpected_failure",
-  "permission_denied",
-  "native_busy",
-  "native_timed_out",
-]);
-
-/** Only a code the window has words for: anything else is a cause to show. */
-function isSettingsError(value: unknown): value is SettingsError {
-  if (typeof value !== "object" || value === null) return false;
-  const code = (value as Partial<SettingsError>).code;
-  return typeof code === "string" && SETTINGS_ERROR_CODES.has(code);
-}
-
-/**
- * Decode the stable error algebra at the transport boundary.
- *
- * Electron wraps a rejection's payload in an `Error` message, so the structured
- * value can arrive either as itself or embedded in the text. Anything that is
- * neither becomes the one sentence the window can act on.
- */
-export function parseSettingsTransportError(value: unknown): SettingsError {
-  if (isSettingsError(value)) {
-    return value;
-  }
-  if (value instanceof Error) {
-    const start = value.message.indexOf("{");
-    if (start >= 0) {
-      try {
-        const decoded: unknown = JSON.parse(value.message.slice(start));
-        if (isSettingsError(decoded)) {
-          return decoded;
-        }
-      } catch {
-        // Not a structured payload; fall through to the stable sentence.
-      }
-    }
-  }
-  return {
-    code: "unexpected_failure",
-    detail: describeFailure(value).replace(
-      /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/u,
-      "",
-    ),
   };
 }

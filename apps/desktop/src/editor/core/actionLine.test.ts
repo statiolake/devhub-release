@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { actionLine } from "./ex/parse";
-import { vim } from "./testing/vim";
+import { vim } from "./vim.testKit";
 
 describe("actionLine", () => {
   it("reads a name, the visual line start and a count's range", () => {

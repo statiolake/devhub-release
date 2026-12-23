@@ -16,7 +16,12 @@
 export class AttachHold<T> {
   #held: T[] | undefined;
 
-  /** A view is coming. A wait that stands goes on, with what it has. */
+  /** A view is coming. */
+  get waiting(): boolean {
+    return this.#held !== undefined;
+  }
+
+  /** A view is coming now. A wait that stands goes on, with what it has. */
   begin(): void {
     this.#held ??= [];
   }
@@ -26,6 +31,15 @@ export class AttachHold<T> {
     if (this.#held === undefined) return false;
     this.#held.push(message);
     return true;
+  }
+
+  /**
+   * What was typed is let go of, and the wait stands: the view comes so much
+   * later that its keys would land in another moment (a machine that stopped
+   * answering, whose pane then says that it takes none).
+   */
+  forget(): void {
+    if (this.#held !== undefined) this.#held = [];
   }
 
   /** The view is attached: what was typed for it, in order. */

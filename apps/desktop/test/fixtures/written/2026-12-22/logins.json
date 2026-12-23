@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "logins": [
+    {
+      "ref": "devhub://web/admin",
+      "origins": [
+        "https://console.example.com"
+      ],
+      "user": "alice@example.com",
+      "hints": [
+        "管理者"
+      ]
+    }
+  ]
+}

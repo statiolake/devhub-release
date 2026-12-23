@@ -2,9 +2,8 @@
  * Claude's stream-json lines, read into DevHub's own types.
  *
  * Written from the public headless / Agent SDK documentation and from what
- * `.spike/agent-gui/research.md` records of the wire — not from the SDK's
- * type declarations, which are proprietary. Every shape here is DevHub's
- * reading of the protocol, and stage 0's captures are what confirm it.
+ * was seen of the wire — not from the SDK's type declarations, which are
+ * proprietary. Every shape here is DevHub's reading of the protocol.
  *
  * # How strict
  *
@@ -23,28 +22,36 @@
  * and they never raise the "DevHub does not know this event" notice.
  */
 
-import type { CacheSample } from "./promptCache.js";
+import { programSaid } from "../../../../model/programSaid.js";
+import type { SessionId } from "../../../../model/ids.js";
 import {
-	isSentOrigin,
-	SENT_ORIGINS,
-	type ImageRef,
+	isJsonObject,
+	type JsonObject,
 	type JsonValue,
-	type Question,
-	type ExtraUsage,
-	type RateLimit,
-	rateLimitWindowName,
-	type SentOrigin,
-	type UsageReading,
-} from "../../../../model/conversation.js";
-import { type Elicitation, formFields } from "../elicitation.js";
-import { ProtocolMismatch } from "../protocolAdapter.js";
-import type { AgentGoal } from "../../../../model/goal.js";
+} from "../../../../model/jsonValue.js";
+import { claudeWindow, inWindowOrder } from "./usageWindows.js";
+import type { CacheSample } from "./promptCache.js";
+import { SoftFields, UNREADABLE, Fields } from "./fields.js";
+import { textBlock } from "./cliText.js";
+import { taskEvent, type TaskEvent } from "./taskEvents.js";
+import { readControl, type ClaudeControl } from "./control.js";
+import { elicited, formFields, type Elicitation } from "../elicitation.js";
+import { CLAUDE_USAGE } from "../../../../model/tokenTranscripts.js";
+import { ASK_USER_QUESTION } from "./tools.js";
 import {
 	NOTICE_WORDS,
-	type NoticeWords,
+	type NoticeLine,
 } from "../../../../model/noticeWords.js";
-
-type JsonObject = { readonly [key: string]: JsonValue };
+import type { AgentGoal } from "../../../../model/goal.js";
+import {
+	sentOrigin,
+	type ImageRef,
+	isSentImage,
+	type SentImage,
+	type Question,
+	type SentOrigin,
+} from "../../../../model/conversation.js";
+import type { UsageWindow } from "../../../../model/usage.js";
 
 export type ClaudeLine =
 	| {
@@ -81,12 +88,20 @@ export type ClaudeLine =
 	| { readonly type: "control_cancel_request"; readonly requestId: string }
 	| {
 			readonly type: "init";
-			readonly sessionId: string;
+			readonly sessionId: SessionId;
 			readonly cwd: string;
 			readonly model: string;
 			readonly permissionMode: string | undefined;
 			readonly slashCommands: readonly string[];
+			/** The names of the session's tools. */
+			readonly tools: readonly string[];
 			readonly version: string | undefined;
+			/**
+			 * What its requests are billed to is an API key (`apiKeySource`),
+			 * not the plan it is signed in to; undefined on a CLI that does not
+			 * say.
+			 */
+			readonly onKey: boolean | undefined;
 			/**
 			 * The effort the session sends on its next request (the SDK's
 			 * `SDKSystemMessage.effort`), when this CLI publishes it: absent on
@@ -133,6 +148,8 @@ export type ClaudeLine =
 			readonly type: "user";
 			readonly parent: string | null;
 			readonly uuid: string | undefined;
+			/** The name of the message of DevHub's it echoes, where that is not `uuid` (`ECHO_OF_KEY`). */
+			readonly echoOf?: string | undefined;
 			readonly replay: boolean;
 			/**
 			 * The CLI says nobody typed this (`isSynthetic`), or names where
@@ -225,7 +242,7 @@ export type ClaudeLine =
 	| {
 			readonly type: "said";
 			readonly level: "info" | "warning" | "error";
-			readonly words: NoticeWords;
+			readonly words: NoticeLine;
 			/** The CLI's own text, when the words are DevHub's: the notice's detail. */
 			readonly detail: string | undefined;
 	  }
@@ -248,15 +265,7 @@ export type ClaudeLine =
 			readonly message: string | undefined;
 			readonly raw: JsonObject;
 	  }
-	| {
-			readonly type: "task";
-			readonly subtype: string;
-			readonly taskId: string | undefined;
-			readonly toolUseId: string | undefined;
-			readonly status: string | undefined;
-			readonly text: string | undefined;
-			readonly raw: JsonObject;
-	  }
+	| TaskEvent
 	/**
 	 * Every task the CLI has working in the background now (commands, subagents
 	 * started in the background), whole: printed each time the set changes.
@@ -268,12 +277,23 @@ export type ClaudeLine =
 				/** `local_bash`, `local_agent`, or another kind the CLI has. */
 				readonly taskType: string;
 				readonly description: string;
+				/** The subagent's task that started it; undefined: the conversation itself. */
+				readonly parent: string | undefined;
+				/** Not activity, in the CLI's words (its housekeeping, a watcher of live updates). */
+				readonly ambient: boolean;
 			}[];
 	  }
+	/**
+	 * Whether the CLI has nothing left to do (`SESSION_STATE_VARIABLE`,
+	 * `argv.ts`): its turn is over, what it held back is out, and the Agent
+	 * has been told of everything that ended in the background. What still
+	 * works there is no part of it.
+	 */
+	| { readonly type: "session_state"; readonly idle: boolean }
 	| {
 			readonly type: "rate_limit";
 			/** Every window the event reports. */
-			readonly windows: readonly RateLimit[];
+			readonly windows: readonly UsageWindow[];
 			/**
 			 * Whether the CLI may go on (`allowed`, `allowed_warning`) or has
 			 * been refused (`rejected`): the event's `status`, when it says.
@@ -287,26 +307,8 @@ export type ClaudeLine =
 	  }
 	/**
 	 * A message of the session this conversation resumed, put at the head of
-	 * the journal by DevHub (`resume.ts`) — not something the CLI printed.
+	 * the journal by DevHub (`history.ts`) — not something the CLI printed.
 	 */
-	/**
-	 * The host started the CLI again on the session cut short before
-	 * `message` (the person edited it), and put this line between the two
-	 * CLIs' output — not something the CLI printed.
-	 */
-	| { readonly type: "rewind"; readonly message: string }
-	/**
-	 * The host started the CLI again on another session (`/resume`), and put
-	 * this line between the two CLIs' output, followed by that session's past
-	 * as `devhub_history` lines — not something the CLI printed.
-	 */
-	| { readonly type: "resume"; readonly session: string }
-	/**
-	 * The host stopped the CLI and started it again on the same session
-	 * (Restart session), and put this line (`RESTART_MARK`) between the two
-	 * CLIs' output — not something the CLI printed.
-	 */
-	| { readonly type: "restart" }
 	| {
 			readonly type: "history";
 			readonly message: Extract<ClaudeLine, { type: "assistant" | "user" }>;
@@ -411,9 +413,10 @@ export type ContentBlock =
  */
 export interface ToolUseResult {
 	/**
-	 * The task the call started in the background (`status`
-	 * "async_launched"): its result says only that it began, and its end
-	 * arrives later as a task notification.
+	 * The task the call started in the background, on this machine (`status`
+	 * "async_launched") or in the cloud ("remote_launched"): its result says
+	 * only that it began, and its end arrives later as a task notification.
+	 * A subagent here is named by its agent id, anything else by its task's.
 	 */
 	readonly launchedTask: string | undefined;
 	/**
@@ -512,11 +515,7 @@ export type UserBlock =
 	| { readonly kind: "image"; readonly image: ImageRef }
 	| {
 			readonly kind: "task_notification";
-			readonly taskId: string | undefined;
-			readonly toolUseId: string | undefined;
-			readonly status: string | undefined;
-			readonly summary: string | undefined;
-			readonly raw: JsonObject;
+			readonly event: TaskEvent;
 	  }
 	| ToolResultBlock
 	| { readonly kind: "unused" }
@@ -527,7 +526,12 @@ export type UserBlock =
 	  };
 
 /** DevHub's answer to a request of the CLI's: a permission's behavior, or an elicitation's action. */
-export type SentAnswer = "allow" | "deny" | "accept" | "decline" | "cancel";
+const SENT_ANSWERS = {
+	behavior: ["allow", "deny"],
+	action: ["accept", "decline", "cancel"],
+} as const;
+export type SentAnswer =
+	(typeof SENT_ANSWERS)[keyof typeof SENT_ANSWERS][number];
 
 /** What DevHub writes, read back: the lines of `in.log`. */
 export type SentLine =
@@ -535,19 +539,20 @@ export type SentLine =
 			readonly type: "user";
 			readonly uuid: string | undefined;
 			readonly text: string;
-			readonly images: readonly ImageRef[];
+			readonly images: readonly SentImage[];
 			readonly origin: SentOrigin;
 	  }
 	| {
 			readonly type: "control_request";
 			readonly requestId: string;
-			readonly subtype: string;
-			readonly request: JsonObject;
+			readonly request: ClaudeControl;
 	  }
 	| {
 			readonly type: "control_response";
 			readonly requestId: string;
 			readonly answer: SentAnswer;
+			/** What a permission's deny says to the CLI. */
+			readonly message?: string;
 	  }
 	/** DevHub's refusal of a control request it does not serve. */
 	| { readonly type: "control_refusal"; readonly requestId: string };
@@ -559,79 +564,12 @@ export type SentLine =
  */
 export const ORIGIN_KEY = "devhub_origin";
 
+/** Where a journal's echo names the message it is of, for one DevHub wrote with no uuid (`unnamedMessages.ts`). */
+export const ECHO_OF_KEY = "devhub_echo_of";
+
 /** A string, or nothing: for fields read leniently, where another shape is no reading. */
 function softString(value: JsonValue | undefined): string | undefined {
 	return typeof value === "string" ? value : undefined;
-}
-
-/** Reads fields of one line, failing with that line's path and the CLI's version. */
-class Fields {
-	constructor(private readonly version: string | undefined) {}
-
-	fail(path: string, expected: string): never {
-		throw new ProtocolMismatch(path, expected, this.version);
-	}
-
-	object(value: JsonValue | undefined, path: string): JsonObject {
-		if (typeof value !== "object" || value === null || Array.isArray(value)) {
-			return this.fail(path, "an object");
-		}
-		return value as JsonObject;
-	}
-
-	array(value: JsonValue | undefined, path: string): readonly JsonValue[] {
-		if (!Array.isArray(value)) return this.fail(path, "an array");
-		return value;
-	}
-
-	string(value: JsonValue | undefined, path: string): string {
-		if (typeof value !== "string") return this.fail(path, "a string");
-		return value;
-	}
-
-	number(value: JsonValue | undefined, path: string): number {
-		if (typeof value !== "number") return this.fail(path, "a number");
-		return value;
-	}
-
-	boolean(value: JsonValue | undefined, path: string): boolean {
-		if (typeof value !== "boolean") return this.fail(path, "a boolean");
-		return value;
-	}
-
-	/** An ISO 8601 time, as ms since the epoch. */
-	optionalTime(value: JsonValue | undefined, path: string): number | undefined {
-		const text = this.optionalString(value, path);
-		if (text === undefined) return undefined;
-		const time = Date.parse(text);
-		return Number.isNaN(time) ? this.fail(path, "an ISO 8601 time") : time;
-	}
-
-	optionalString(
-		value: JsonValue | undefined,
-		path: string,
-	): string | undefined {
-		return value === undefined || value === null
-			? undefined
-			: this.string(value, path);
-	}
-
-	optionalNumber(
-		value: JsonValue | undefined,
-		path: string,
-	): number | undefined {
-		return value === undefined || value === null
-			? undefined
-			: this.number(value, path);
-	}
-
-	/** `parent_tool_use_id`: present on every message, null at the top level. */
-	parent(line: JsonObject, type: string): string | null {
-		const value = line.parent_tool_use_id;
-		return value === undefined || value === null
-			? null
-			: this.string(value, `${type}.parent_tool_use_id`);
-	}
 }
 
 /**
@@ -709,18 +647,6 @@ export function decodeReceived(
 			return decodeRateLimit(raw, f);
 		case "devhub_history":
 			return decodeHistory(raw, f);
-		case "devhub_rewind":
-			return {
-				type: "rewind",
-				message: f.string(raw.message, "devhub_rewind.message"),
-			};
-		case "devhub_resume":
-			return {
-				type: "resume",
-				session: f.string(raw.session, "devhub_resume.session"),
-			};
-		case "devhub_restart":
-			return { type: "restart" };
 		// `/clear` (and the CLI's other fresh starts): the model goes on
 		// from nothing, in a new session the next `system/init` names.
 		case "conversation_reset":
@@ -806,36 +732,42 @@ function decodeHistory(raw: JsonObject, f: Fields): ClaudeLine {
 }
 
 /**
- * Something the CLI attached to the conversation that a session file keeps
- * and stream-json does not print: a file the person attached, and a file
- * changed outside the conversation. `resume.ts` passes only these.
+ * What the CLI attached to the conversation that a session file keeps and
+ * stream-json does not print, by its type: a file the person attached, and a
+ * file changed outside the conversation. No other is drawn (`history.ts`).
  */
+const ATTACHMENTS: Readonly<
+	Record<string, (attachment: JsonObject, at: string, f: Fields) => NoticeLine>
+> = {
+	file: (attachment, at, f) =>
+		NOTICE_WORDS.attached(
+			f.optionalString(attachment.displayPath, `${at}.displayPath`) ??
+				f.string(attachment.filename, `${at}.filename`),
+		),
+	edited_text_file: (attachment, at, f) =>
+		NOTICE_WORDS.changedOutside(
+			f.string(attachment.filename, `${at}.filename`),
+		),
+};
+
+/** Whether an attachment of this type is drawn. */
+export const drawsAttachment = (type: unknown): boolean =>
+	typeof type === "string" && Object.hasOwn(ATTACHMENTS, type);
+
 function decodeAttachment(attachment: JsonObject, f: Fields): ClaudeLine {
 	const at = "devhub_history.record.attachment";
 	const type = f.string(attachment.type, `${at}.type`);
-	switch (type) {
-		case "file":
-			return {
-				type: "said",
-				level: "info",
-				words: NOTICE_WORDS.attached(
-					f.optionalString(attachment.displayPath, `${at}.displayPath`) ??
-						f.string(attachment.filename, `${at}.filename`),
-				),
-				detail: undefined,
-			};
-		case "edited_text_file":
-			return {
-				type: "said",
-				level: "info",
-				words: NOTICE_WORDS.changedOutside(
-					f.string(attachment.filename, `${at}.filename`),
-				),
-				detail: undefined,
-			};
-		default:
-			return f.fail(`${at}.type`, "file or edited_text_file");
-	}
+	if (!drawsAttachment(type))
+		return f.fail(
+			`${at}.type`,
+			`one of ${Object.keys(ATTACHMENTS).join(", ")}`,
+		);
+	return {
+		type: "said",
+		level: "info",
+		words: ATTACHMENTS[type]!(attachment, at, f),
+		detail: undefined,
+	};
 }
 
 function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
@@ -868,7 +800,9 @@ function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
 			requestId,
 			outcome: {
 				ok: false,
-				error: f.string(response.error, "control_response.response.error"),
+				error: programSaid(
+					f.string(response.error, "control_response.response.error"),
+				),
 			},
 		};
 	}
@@ -878,10 +812,18 @@ function decodeControlResponse(raw: JsonObject, f: Fields): ClaudeLine {
 	);
 }
 
-function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
-	const requestId = f.string(raw.request_id, "control_request.request_id");
+/** What every control request has: the id its answer names, and what is asked. */
+function controlRequest(raw: JsonObject, f: Fields) {
 	const request = f.object(raw.request, "control_request.request");
-	const subtype = f.string(request.subtype, "control_request.request.subtype");
+	return {
+		requestId: f.string(raw.request_id, "control_request.request_id"),
+		request,
+		subtype: f.string(request.subtype, "control_request.request.subtype"),
+	};
+}
+
+function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
+	const { requestId, request, subtype } = controlRequest(raw, f);
 	const at = "control_request.request";
 	if (subtype === "elicitation") {
 		return {
@@ -941,20 +883,17 @@ function decodeElicitation(
 		return f.fail(`${at}.mode`, `"form" or "url", not ${JSON.stringify(mode)}`);
 	}
 	const schema = request.requested_schema;
-	return {
+	return elicited({
 		server: f.string(request.mcp_server_name, `${at}.mcp_server_name`),
 		message: f.string(request.message, `${at}.message`),
 		url: mode === "url" ? f.string(request.url, `${at}.url`) : undefined,
-		fields:
-			mode === "url" || schema === undefined || schema === null
+		fields: () =>
+			schema === undefined || schema === null
 				? []
 				: formFields(f, schema, `${at}.requested_schema`),
-		remember: [],
-	};
+		remember: () => [],
+	});
 }
-
-/** The tool whose permission request is a set of questions for the person. */
-export const ASK_USER_QUESTION = "AskUserQuestion";
 
 /**
  * AskUserQuestion's input. Its answers are filed under each question's text,
@@ -1105,6 +1044,13 @@ export function decodeMcpStatus(
  */
 export const RETRACTED_UUID_PREFIX = 24;
 
+/** Claude Code's `apiKeySource`: where its key is from, `none` and `oauth` being the sign-in of a plan. */
+function onKeyOf(source: string | undefined): boolean | undefined {
+	return source === undefined
+		? undefined
+		: source !== "none" && source !== "oauth";
+}
+
 function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 	const subtype = f.string(raw.subtype, "system.subtype");
 	const at = `system/${subtype}`;
@@ -1112,7 +1058,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 		case "init":
 			return {
 				type: "init",
-				sessionId: f.string(raw.session_id, `${at}.session_id`),
+				sessionId: f.sessionId(raw.session_id, `${at}.session_id`),
 				cwd: f.string(raw.cwd, `${at}.cwd`),
 				model: f.string(raw.model, `${at}.model`),
 				permissionMode: f.optionalString(
@@ -1125,9 +1071,16 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 				).map((each, index) =>
 					f.string(each, `${at}.slash_commands[${index}]`),
 				),
+				tools: (raw.tools === undefined
+					? []
+					: f.array(raw.tools, `${at}.tools`)
+				).map((each, index) => f.string(each, `${at}.tools[${index}]`)),
 				version: f.optionalString(
 					raw.claude_code_version,
 					`${at}.claude_code_version`,
+				),
+				onKey: onKeyOf(
+					f.optionalString(raw.apiKeySource, `${at}.apiKeySource`),
 				),
 				effort:
 					raw.effort === null
@@ -1338,33 +1291,17 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 						detail: `A stop hook failed: ${errors.join("; ")}`,
 					};
 		}
-		// Read leniently, field by field. These are many and concurrent under
-		// a workflow or a crowd of background subagents, each kind of task
-		// fills them its own way (a workflow's progress carries objects where
-		// a subagent's carries words), and none of them is the conversation:
-		// a field in a shape DevHub does not read is a field it does not have.
 		case "task_started":
 		case "task_progress":
 		case "task_updated":
 		case "task_notification":
-			return {
-				type: "task",
-				subtype,
-				taskId: softString(raw.task_id),
-				toolUseId: softString(raw.tool_use_id),
-				status: softString(raw.status),
-				text: softString(raw.summary) ?? softString(raw.description),
-				raw,
-			};
+			return taskEvent(subtype, raw);
 		case "background_tasks_changed":
 			return {
 				type: "background_tasks",
 				tasks: (Array.isArray(raw.tasks) ? raw.tasks : []).flatMap(
 					(each: JsonValue) => {
-						const task =
-							typeof each === "object" && each !== null && !Array.isArray(each)
-								? (each as JsonObject)
-								: undefined;
+						const task = isJsonObject(each) ? each : undefined;
 						const taskId = softString(task?.task_id);
 						// A task with no id cannot be listed, stopped or matched.
 						if (task === undefined || taskId === undefined) return [];
@@ -1373,11 +1310,15 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 								taskId,
 								taskType: softString(task.task_type) ?? "task",
 								description: softString(task.description) ?? taskId,
+								parent: softString(task.parent_task_id),
+								ambient: task.ambient === true,
 							},
 						];
 					},
 				),
 			};
+		case "session_state_changed":
+			return { type: "session_state", idle: raw.state === "idle" };
 		// Known, and not drawn:
 		// - hook_*: a hook the owner configured (SessionStart and the like)
 		//   reports itself whether or not hook events were asked for; v1 does
@@ -1409,7 +1350,7 @@ function decodeSystem(raw: JsonObject, f: Fields): ClaudeLine {
 function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 	const said = (
 		level: "info" | "warning" | "error",
-		words: NoticeWords,
+		words: NoticeLine,
 		detail?: string,
 	) => ({ type: "said", level, words, detail }) as const;
 	const AGENT = "Claude";
@@ -1500,9 +1441,9 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 		// - api_error: the snapshot of a failed request behind api_retry's
 		//   banner, which api_retry already draws; a request that finally
 		//   fails ends the turn with an assistant error and a result.
-		// - task_summary, post_turn_summary, task_list_statuses,
-		//   session_state_changed: summaries and levels for a session list
-		//   or a task panel; DevHub's own fold of the stream says the same.
+		// - task_summary, post_turn_summary, task_list_statuses: summaries
+		//   and levels for a session list or a task panel; DevHub's own fold
+		//   of the stream says the same.
 		// - session_title_changed, session_metadata, cloud_session_delta,
 		//   cloud_session_status, code_change_published, dev_intent,
 		//   feedback_draft_queued, upgrade_relay_marker, worker_shutting_down,
@@ -1524,7 +1465,6 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 		case "task_summary":
 		case "post_turn_summary":
 		case "task_list_statuses":
-		case "session_state_changed":
 		case "session_title_changed":
 		case "session_metadata":
 		case "cloud_session_delta":
@@ -1569,7 +1509,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 function vcsChange(
 	kind: string,
 	branch: string | undefined,
-): { readonly words: NoticeWords; readonly detail: string | undefined } {
+): { readonly words: NoticeLine; readonly detail: string | undefined } {
 	const detail = `vcs_state_changed: ${kind}${branch === undefined ? "" : ` on ${branch}`}`;
 	if (branch === undefined)
 		return { words: NOTICE_WORDS.repositoryChanged(), detail };
@@ -1801,6 +1741,7 @@ function decodeAssistant(
 	f: Fields,
 ): Extract<ClaudeLine, { type: "assistant" }> {
 	const message = f.object(raw.message, "assistant.message");
+	const usage = messageUsage(message.usage, f);
 	return {
 		type: "assistant",
 		parent: f.parent(raw, "assistant"),
@@ -1817,72 +1758,67 @@ function decodeAssistant(
 			),
 		error: f.optionalString(raw.error, "assistant.error"),
 		model: f.optionalString(message.model, "assistant.message.model"),
-		contextTokens: contextTokens(message.usage, f),
-		cache: cacheSample(message.usage, f),
+		contextTokens: contextTokens(usage),
+		cache: cacheSample(usage, f),
 		timestamp: f.optionalTime(raw.timestamp, "assistant.timestamp"),
 	};
 }
 
-function contextTokens(
-	value: JsonValue | undefined,
-	f: Fields,
-): number | undefined {
-	if (value === undefined || value === null) return undefined;
-	const usage = f.object(value, "assistant.message.usage");
-	const counts = [
-		"input_tokens",
-		"cache_creation_input_tokens",
-		"cache_read_input_tokens",
-		"output_tokens",
-	].map((key) =>
-		f.optionalNumber(usage[key], `assistant.message.usage.${key}`),
-	);
-	return counts.every((count) => count === undefined)
+/** A message's `usage`, as it is counted: undefined where the CLI gave no such count. */
+function messageUsage(value: JsonValue | undefined, f: Fields) {
+	const at = "assistant.message.usage";
+	const usage =
+		value === undefined || value === null ? {} : f.object(value, at);
+	const count = (key: string) => f.optionalNumber(usage[key], `${at}.${key}`);
+	return {
+		at,
+		raw: usage,
+		input: count(CLAUDE_USAGE.input),
+		write: count(CLAUDE_USAGE.cacheWrite),
+		read: count(CLAUDE_USAGE.cacheRead),
+		output: count(CLAUDE_USAGE.output),
+	};
+}
+
+type MessageUsage = ReturnType<typeof messageUsage>;
+
+function contextTokens(usage: MessageUsage): number | undefined {
+	const { input, write, read, output } = usage;
+	return [input, write, read, output].every((count) => count === undefined)
 		? undefined
-		: counts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
+		: (input ?? 0) + (write ?? 0) + (read ?? 0) + (output ?? 0);
 }
 
 function cacheSample(
-	value: JsonValue | undefined,
+	{ at, raw: usage, input, write, read, output }: MessageUsage,
 	f: Fields,
 ): CacheSample | undefined {
-	if (value === undefined || value === null) return undefined;
-	const at = "assistant.message.usage";
-	const usage = f.object(value, at);
-	const write = f.optionalNumber(
-		usage.cache_creation_input_tokens,
-		`${at}.cache_creation_input_tokens`,
-	);
-	const read = f.optionalNumber(
-		usage.cache_read_input_tokens,
-		`${at}.cache_read_input_tokens`,
-	);
 	// A provider that reports no cache counts at all says nothing about a cache.
 	if (write === undefined && read === undefined) return undefined;
+	const splitAt = `${at}.${CLAUDE_USAGE.split}`;
+	const given = usage[CLAUDE_USAGE.split];
 	const split =
-		usage.cache_creation === undefined || usage.cache_creation === null
+		given === undefined || given === null
 			? undefined
-			: f.object(usage.cache_creation, `${at}.cache_creation`);
+			: f.object(given, splitAt);
 	return {
-		inputTokens:
-			f.optionalNumber(usage.input_tokens, `${at}.input_tokens`) ?? 0,
-		outputTokens:
-			f.optionalNumber(usage.output_tokens, `${at}.output_tokens`) ?? 0,
+		inputTokens: input ?? 0,
+		outputTokens: output ?? 0,
 		cacheWriteTokens: write ?? 0,
 		cacheReadTokens: read ?? 0,
 		write5mTokens:
 			split === undefined
 				? undefined
 				: f.optionalNumber(
-						split.ephemeral_5m_input_tokens,
-						`${at}.cache_creation.ephemeral_5m_input_tokens`,
+						split[CLAUDE_USAGE.write5m],
+						`${splitAt}.${CLAUDE_USAGE.write5m}`,
 					),
 		write1hTokens:
 			split === undefined
 				? undefined
 				: f.optionalNumber(
-						split.ephemeral_1h_input_tokens,
-						`${at}.cache_creation.ephemeral_1h_input_tokens`,
+						split[CLAUDE_USAGE.write1h],
+						`${splitAt}.${CLAUDE_USAGE.write1h}`,
 					),
 	};
 }
@@ -1925,6 +1861,7 @@ function decodeUser(
 		type: "user",
 		parent: f.parent(raw, "user"),
 		uuid: f.optionalString(raw.uuid, "user.uuid"),
+		echoOf: f.optionalString(raw[ECHO_OF_KEY], `user.${ECHO_OF_KEY}`),
 		replay: raw.isReplay === true,
 		authoredByCli: raw.isSynthetic === true || originKind(raw, f) !== "human",
 		content: (typeof content === "string"
@@ -1975,8 +1912,8 @@ function decodeToolUseResult(
 					);
 	return {
 		launchedTask:
-			result.status === "async_launched"
-				? f.string(result.agentId, `${at}.agentId`)
+			result.status === "async_launched" || result.status === "remote_launched"
+				? (text("agentId") ?? f.string(result.taskId, `${at}.taskId`))
 				: undefined,
 		teammate:
 			result.status === "teammate_spawned"
@@ -2049,152 +1986,6 @@ function unifiedHunk(hunk: JsonObject, at: string, f: Fields): string {
 		`@@ -${n("oldStart")},${n("oldLines")} +${n("newStart")},${n("newLines")} @@`,
 		...lines,
 	].join("\n");
-}
-
-/** Whether a text is task notifications: it opens with one, bare or in a system reminder. */
-export function isTaskNotificationText(text: string): boolean {
-	return /^\s*(?:<system-reminder>[\s\S]*?)?<task-notification>/u.test(text);
-}
-
-const TASK_NOTIFICATION =
-	/<task-notification>([\s\S]*?)<\/task-notification>/gu;
-
-/**
- * A text the CLI put in the conversation. One made of `<task-notification>`
- * elements is not anybody's words: it is how the CLI tells the model that a
- * background task ended (a session file records it so), and each element is
- * that task's end. Whatever wraps them (a system reminder) is the model's
- * reading aid, not something to draw.
- */
-function textBlock(text: string): UserBlock[] {
-	const command = commandBlock(text);
-	if (command !== undefined) return command;
-	if (/^\s*<teammate-message[\s>]/u.test(text)) return teammateMessages(text);
-	if (!isTaskNotificationText(text)) return [{ kind: "text", text }];
-	const notifications = [...text.matchAll(TASK_NOTIFICATION)].map(
-		([, body]): UserBlock => ({
-			kind: "task_notification",
-			taskId: notificationField(body!, "task-id"),
-			toolUseId: notificationField(body!, "tool-use-id"),
-			status: notificationField(body!, "status"),
-			summary: notificationField(body!, "summary"),
-			raw: { text },
-		}),
-	);
-	return notifications;
-}
-
-/**
- * A text the CLI wrote of a command it ran itself, as the session file
- * records it: the command (`<command-name>` and `<command-args>`, or a
- * shell-mode `<bash-input>`), what it printed (`<local-command-stdout>` /
- * `-stderr`, `<bash-stdout>` / `-stderr`), or the caveat it puts before
- * them, which is for the model and is not drawn.
- */
-function commandBlock(text: string): UserBlock[] | undefined {
-	const opening = /^\s*<([a-z-]+)>/u.exec(text)?.[1];
-	switch (opening) {
-		case "local-command-caveat":
-			return [];
-		case "command-name":
-		case "command-message": {
-			const name = notificationField(text, "command-name") ?? "";
-			const args = (notificationField(text, "command-args") ?? "").trim();
-			const line = name.startsWith("/") ? name : `/${name}`;
-			return [
-				{ kind: "command", line: args === "" ? line : `${line} ${args}` },
-			];
-		}
-		case "bash-input":
-			return [
-				{
-					kind: "command",
-					line: `! ${notificationField(text, "bash-input") ?? ""}`,
-				},
-			];
-		case "local-command-stdout":
-		case "local-command-stderr":
-		case "bash-stdout":
-		case "bash-stderr": {
-			const family = opening.startsWith("bash") ? "bash" : "local-command";
-			const stdout = plain(notificationField(text, `${family}-stdout`));
-			const stderr = plain(notificationField(text, `${family}-stderr`));
-			return [
-				{
-					kind: "command_output",
-					output: [stdout, stderr].filter((each) => each !== "").join("\n"),
-					failed: stderr !== "",
-				},
-			];
-		}
-		default:
-			return undefined;
-	}
-}
-
-const TEAMMATE_MESSAGE =
-	/<teammate-message([^>]*)>([\s\S]*?)<\/teammate-message>/gu;
-
-/**
- * Messages from teammates, as the CLI hands them to the model: each in a
- * `<teammate-message teammate_id="…">` element, its body words or one of the
- * team protocol's JSON messages (which may have words after it).
- */
-function teammateMessages(text: string): UserBlock[] {
-	return [...text.matchAll(TEAMMATE_MESSAGE)].map(([, attributes, body]) => {
-		const from = /teammate_id="([^"]*)"/u.exec(attributes!)?.[1] ?? "";
-		const words = body!.trim();
-		return {
-			kind: "teammate_message",
-			from,
-			text: words,
-			signal: teamSignal(words),
-		};
-	});
-}
-
-function teamSignal(
-	words: string,
-): { readonly type: string; readonly failure: string | undefined } | undefined {
-	if (!words.startsWith("{")) return undefined;
-	const firstLine = words.split("\n", 1)[0]!;
-	let value: unknown;
-	try {
-		value = JSON.parse(words);
-	} catch {
-		try {
-			value = JSON.parse(firstLine);
-		} catch {
-			// Words that open with a brace and are not the protocol's JSON:
-			// they are words, drawn as such.
-			return undefined;
-		}
-	}
-	if (typeof value !== "object" || value === null) return undefined;
-	const { type, failureReason } = value as Record<string, unknown>;
-	if (typeof type !== "string") return undefined;
-	return {
-		type,
-		failure:
-			typeof failureReason === "string" && failureReason !== ""
-				? failureReason
-				: undefined,
-	};
-}
-
-/** A command's printout without the terminal's colours. */
-function plain(text: string | undefined): string {
-	// eslint-disable-next-line no-control-regex
-	return (text ?? "").replace(/\u001b\[[0-9;]*m/gu, "").trim();
-}
-
-/** The first `<name>` of a notification, as written (the CLI escapes nothing it would need undone here). */
-function notificationField(body: string, name: string): string | undefined {
-	const start = body.indexOf(`<${name}>`);
-	if (start < 0) return undefined;
-	const from = start + name.length + 2;
-	const end = body.indexOf(`</${name}>`, from);
-	return end < 0 ? undefined : body.slice(from, end);
 }
 
 function decodeUserBlock(
@@ -2290,7 +2081,10 @@ function decodeImage(block: JsonObject, at: string, f: Fields): ImageRef {
 	}
 }
 
-function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
+function decodeResult(
+	raw: JsonObject,
+	f: Fields,
+): Extract<ClaudeLine, { type: "result" }> {
 	const usage =
 		raw.usage === undefined || raw.usage === null
 			? undefined
@@ -2314,19 +2108,49 @@ function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
 				? undefined
 				: {
 						inputTokens: f.optionalNumber(
-							usage.input_tokens,
-							"result.usage.input_tokens",
+							usage[CLAUDE_USAGE.input],
+							`result.usage.${CLAUDE_USAGE.input}`,
 						),
 						outputTokens: f.optionalNumber(
-							usage.output_tokens,
-							"result.usage.output_tokens",
+							usage[CLAUDE_USAGE.output],
+							`result.usage.${CLAUDE_USAGE.output}`,
 						),
 						cacheReadTokens: f.optionalNumber(
-							usage.cache_read_input_tokens,
-							"result.usage.cache_read_input_tokens",
+							usage[CLAUDE_USAGE.cacheRead],
+							`result.usage.${CLAUDE_USAGE.cacheRead}`,
 						),
 					},
 	};
+}
+
+/**
+ * What a line DevHub could not decode still has to do, when it is one the
+ * conversation waits on: a turn's `result` still ends the turn (with what of
+ * it can be read), and a request of the CLI's is still answered — refused —
+ * so that the CLI is not left waiting for an answer that never comes. Any
+ * other line is skipped.
+ */
+export function fallbackLine(line: string): ClaudeLine | undefined {
+	const f = new SoftFields(undefined);
+	let raw: JsonObject;
+	try {
+		raw = f.object(JSON.parse(line) as JsonValue);
+	} catch {
+		return undefined;
+	}
+	if (raw.type === "result")
+		return {
+			...decodeResult(raw, f),
+			// A count read as nothing would be told as none used.
+			usage: undefined,
+			contextWindows: {},
+		};
+	if (raw.type === "control_request") {
+		const { requestId, subtype } = controlRequest(raw, f);
+		if (requestId !== UNREADABLE)
+			return { type: "control_request_unserved", requestId, subtype, raw };
+	}
+	return undefined;
 }
 
 /**
@@ -2378,196 +2202,6 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 	};
 }
 
-const WEEK_MINUTES = 7 * 24 * 60;
-
-/**
- * Every window Claude names by a key — the stream's `unifiedWindows` and
- * `rateLimitType`, `get_usage`'s `rate_limits` — with its length, as the
- * Agent SDK's types (`SDKRateLimitInfo`, `SDKControlGetUsageResponse`) and
- * the CLI's schema describe it, in the order DevHub shows them: the
- * five-hour session window, the account's week, then the weeks that count
- * one model's or one surface's use. The one table both decoders read.
- *
- * `account`: the window counts every use of the plan, so a full one stops
- * every Agent — the two DevHub's API switch goes by (`claudeBilling.ts`). A
- * per-model week full stops only that model, and is shown, not switched on.
- *
- * `overage` (a `rateLimitType` only, with no length documented) and any key
- * not here are shown under their own key, with no length, after these.
- */
-const CLAUDE_WINDOWS: Readonly<
-	Record<
-		string,
-		{ readonly minutes: number; readonly of?: string; readonly account?: true }
-	>
-> = {
-	five_hour: { minutes: 5 * 60, account: true },
-	seven_day: { minutes: WEEK_MINUTES, account: true },
-	seven_day_opus: { minutes: WEEK_MINUTES, of: "Opus" },
-	seven_day_sonnet: { minutes: WEEK_MINUTES, of: "Sonnet" },
-	seven_day_overage_included: { minutes: WEEK_MINUTES, of: "overage-included" },
-	seven_day_oauth_apps: { minutes: WEEK_MINUTES, of: "OAuth apps" },
-};
-
-const CLAUDE_WINDOW_KEYS = Object.keys(CLAUDE_WINDOWS);
-
-/** Keyed windows in the table's order, any key it does not know after them as given. */
-function inWindowOrder<T>(
-	entries: readonly (readonly [string, T])[],
-): (readonly [string, T])[] {
-	const rank = (key: string) => {
-		const index = CLAUDE_WINDOW_KEYS.indexOf(key);
-		return index === -1 ? CLAUDE_WINDOW_KEYS.length : index;
-	};
-	return [...entries].sort(([a], [b]) => rank(a) - rank(b));
-}
-
-/**
- * A week's name: its length, then whose use it counts, when it is not the
- * account's — `7-day`, `7-day Opus`. The readout tells windows apart by
- * name, so a per-model week never takes the account week's.
- */
-function weekName(of: string | undefined): string {
-	const name = rateLimitWindowName(WEEK_MINUTES);
-	return of === undefined ? name : `${name} ${of}`;
-}
-
-/**
- * A window's name and length, decided once from Claude's key for it: a
- * window of known length is named by it, as Codex's are (with whose use it
- * counts, for a per-model one), and any other by its own key, with no length.
- */
-export function claudeWindow(
-	key: string,
-): Pick<RateLimit, "window" | "durationMinutes"> {
-	const known = CLAUDE_WINDOWS[key];
-	if (known === undefined)
-		return { window: key.replaceAll("_", " "), durationMinutes: undefined };
-	return {
-		window:
-			known.minutes === WEEK_MINUTES
-				? weekName(known.of)
-				: rateLimitWindowName(known.minutes),
-		durationMinutes: known.minutes,
-	};
-}
-
-/** The names of the account's own windows (five-hour, seven-day): what DevHub's API switch goes by. */
-export const CLAUDE_ACCOUNT_WINDOWS: ReadonlySet<string> = new Set(
-	CLAUDE_WINDOW_KEYS.filter((key) => CLAUDE_WINDOWS[key]?.account).map(
-		(key) => claudeWindow(key).window,
-	),
-);
-
-/**
- * The payload of the CLI's success response to `get_usage`
- * (`SDKControlGetUsageResponse`, marked experimental by the SDK).
- *
- * `rate_limits_available: false` is a sign-in with no plan limits — an API
- * key, Bedrock — and says so. Otherwise every window the types name is read
- * — the table's keys, and `model_scoped`'s per-model weeks named by their
- * `display_name` — and none is required: a plan without a five-hour limit
- * (Ultra) answers with the windows it has. A window that is null, or whose
- * `utilization` is null, is one the plan does not have or has not started:
- * not reported, as the CLI's own `/usage` leaves it out. The rest are read
- * strictly, because the request is experimental: a shape other than the one
- * decoded here is a mismatch that says where, never a guess. Other keys of
- * `rate_limits` (the endpoint's body is passed through: `limits`, …) are not
- * read. Unlike the stream's event, utilization is already 0–100 here and the
- * reset an ISO time.
- */
-export function decodeUsage(
-	payload: JsonObject | undefined,
-	version: string | undefined,
-): UsageReading | undefined {
-	const f = new Fields(version);
-	const at = "control_response(get_usage).response.response";
-	const body = f.object(payload, at);
-	if (!f.boolean(body.rate_limits_available, `${at}.rate_limits_available`)) {
-		return { kind: "no_plan_limits" };
-	}
-	// The plan has limits but the CLI could not fetch them this time (the
-	// usage endpoint rate-limited it, or was unreachable): `rate_limits` is
-	// null. That is no reading, not a mismatch — the next request may have one.
-	if (body.rate_limits === null) return undefined;
-	const limits = f.object(body.rate_limits, `${at}.rate_limits`);
-	const extraUsage = decodeExtraUsage(
-		limits.extra_usage,
-		`${at}.rate_limits.extra_usage`,
-		f,
-	);
-	const window = (
-		value: JsonValue | undefined,
-		path: string,
-		name: Pick<RateLimit, "window" | "durationMinutes">,
-	): RateLimit[] => {
-		if (value === undefined || value === null) return [];
-		const window = f.object(value, path);
-		if (window.utilization === null) return [];
-		return [
-			{
-				...name,
-				usedPercent: f.number(window.utilization, `${path}.utilization`),
-				resetsAt: f.optionalTime(window.resets_at, `${path}.resets_at`),
-			},
-		];
-	};
-	const keyed = CLAUDE_WINDOW_KEYS.flatMap((key) =>
-		window(limits[key], `${at}.rate_limits.${key}`, claudeWindow(key)),
-	);
-	const scoped =
-		limits.model_scoped === undefined
-			? []
-			: f
-					.array(limits.model_scoped, `${at}.rate_limits.model_scoped`)
-					.flatMap((each, index) => {
-						const path = `${at}.rate_limits.model_scoped[${index}]`;
-						const name = f.string(
-							f.object(each, path).display_name,
-							`${path}.display_name`,
-						);
-						return window(each, path, {
-							window: weekName(name),
-							durationMinutes: WEEK_MINUTES,
-						});
-					})
-					// The same model's week under its key too: one window, read once.
-					.filter((one) => !keyed.some((known) => known.window === one.window));
-	return {
-		kind: "windows",
-		...(extraUsage === undefined ? {} : { extraUsage }),
-		windows: [...keyed, ...scoped],
-	};
-}
-
-/**
- * `get_usage`'s `rate_limits.extra_usage` (the usage endpoint's
- * `extra_usage`): the plan's extra usage, amounts in minor units of
- * `currency`. Absent or null: the plan has none, or it was not said.
- */
-function decodeExtraUsage(
-	value: JsonValue | undefined,
-	at: string,
-	f: Fields,
-): ExtraUsage | undefined {
-	if (value === undefined || value === null) return undefined;
-	const extra = f.object(value, at);
-	const optional = (key: string): number | undefined =>
-		extra[key] === null
-			? undefined
-			: f.optionalNumber(extra[key], `${at}.${key}`);
-	return {
-		enabled: f.boolean(extra.is_enabled, `${at}.is_enabled`),
-		monthlyLimit: optional("monthly_limit"),
-		used: optional("used_credits"),
-		utilization: optional("utilization"),
-		currency:
-			extra.currency === null
-				? undefined
-				: f.optionalString(extra.currency, `${at}.currency`),
-	};
-}
-
 /**
  * A line of `in.log`. DevHub wrote every one of them, so a line of any other
  * shape is not the CLI's doing and not a version skew: it is DevHub's own
@@ -2581,26 +2215,26 @@ export function decodeSent(line: string): SentLine {
 		case "user": {
 			const message = f.object(raw.message, "sent user.message");
 			const uuid = f.optionalString(raw.uuid, "sent user.uuid");
-			const origin = f.string(raw[ORIGIN_KEY], `sent user.${ORIGIN_KEY}`);
-			if (!isSentOrigin(origin)) {
-				return f.fail(
-					`sent user.${ORIGIN_KEY}`,
-					SENT_ORIGINS.map((each) => JSON.stringify(each)).join(" or "),
-				);
-			}
+			const origin = sentOrigin(
+				f.string(raw[ORIGIN_KEY], `sent user.${ORIGIN_KEY}`),
+			);
 			const content = message.content;
 			if (typeof content === "string")
 				return { type: "user", uuid, text: content, images: [], origin };
 			const blocks = f
 				.array(content, "sent user.message.content")
-				.map((each, index): { text: string } | { image: ImageRef } => {
+				.map((each, index): { text: string } | { image: SentImage } => {
 					const at = `sent user.message.content[${index}]`;
 					const block = f.object(each, at);
 					switch (f.string(block.type, `${at}.type`)) {
 						case "text":
 							return { text: f.string(block.text, `${at}.text`) };
-						case "image":
-							return { image: decodeImage(block, at, f) };
+						case "image": {
+							const image = decodeImage(block, at, f);
+							if (!isSentImage(image))
+								return f.fail(`${at}.source.type`, `"base64"`);
+							return { image };
+						}
 						default:
 							return f.fail(`${at}.type`, `"text" or "image"`);
 					}
@@ -2620,11 +2254,12 @@ export function decodeSent(line: string): SentLine {
 			return {
 				type: "control_request",
 				requestId: f.string(raw.request_id, "sent control_request.request_id"),
-				subtype: f.string(
-					request.subtype,
-					"sent control_request.request.subtype",
-				),
-				request,
+				request:
+					readControl(request, f) ??
+					f.fail(
+						"sent control_request.request.subtype",
+						"a control request DevHub writes",
+					),
 			};
 		}
 		case "control_response": {
@@ -2645,19 +2280,21 @@ export function decodeSent(line: string): SentLine {
 			);
 			// A permission's answer says how it behaves; an elicitation's, what
 			// the person did with it.
-			const [key, answers] =
-				inner.behavior !== undefined
-					? (["behavior", ["allow", "deny"]] as const)
-					: (["action", ["accept", "decline", "cancel"]] as const);
+			const key = inner.behavior !== undefined ? "behavior" : "action";
+			const answers: readonly SentAnswer[] = SENT_ANSWERS[key];
 			const path = `sent control_response.response.response.${key}`;
-			const answer = f.string(inner[key], path);
-			if (!(answers as readonly string[]).includes(answer)) {
+			const said = f.string(inner[key], path);
+			const answer = answers.find((each) => each === said);
+			if (answer === undefined) {
 				return f.fail(path, answers.map((each) => `"${each}"`).join(" or "));
 			}
 			return {
 				type: "control_response",
 				requestId,
-				answer: answer as SentAnswer,
+				answer,
+				...(typeof inner.message === "string"
+					? { message: inner.message }
+					: {}),
 			};
 		}
 		default:

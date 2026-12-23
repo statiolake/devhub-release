@@ -10,6 +10,8 @@
  * does not read is set aside (`storage/jsonFile.ts`).
  */
 
+import type { Wording } from "./notice.js";
+
 export type SettingsProblemKind =
   /** The file was not read: it could not be opened, or is not its format. */
   | "unread"
@@ -22,6 +24,20 @@ export type SettingsProblemKind =
    */
   | "program"
   /**
+   * A Workspace's own file was not read: its folder is not trusted. Nothing
+   * is wrong with the file; it is said with what else waits for that, by a
+   * notice of its own (`untrustedCondition`).
+   */
+  | "untrusted"
+  /** A server the person declared does not run: its program is not there, or it ended until the restart limit (`server`). */
+  | "server"
+  /**
+   * A server the person declared does not run: its package could not be
+   * installed (`server`). A fact of the package, not of the Workspace it was
+   * met in: one alert for all of them (`main/shell/failedPackages.ts`).
+   */
+  | "package"
+  /**
    * Something in a file that is not DevHub's own that DevHub leaves to
    * another program (a language override in VS Code's file): not an error
    * there, so it is not a notice either.
@@ -32,30 +48,168 @@ export interface SettingsProblem {
   /** The file as the person finds it: a layer's file (`SETTINGS_LAYERS`) or a path. */
   readonly file: string;
   readonly kind: SettingsProblemKind;
+  /** The language server that does not run, by name (`server`, `package`). */
+  readonly server?: string;
   /** What is wrong, as a sentence that follows the file's name. */
   readonly message: string;
+  /** Why a server does not run, in a few words with no path (`server`): drawn. */
+  readonly reason?: string;
 }
+
+import { settingsPath } from "./menuPath.js";
 
 /** `file: message`, as every place that shows one says it. */
 export function settingsProblemText(problem: SettingsProblem): string {
   return `${problem.file}: ${problem.message}`;
 }
 
+/** A folder's own name. */
+function lastPart(folder: string): string | undefined {
+  return folder
+    .split(/[\\/]/u)
+    .filter((part) => part !== "")
+    .pop();
+}
+
+/** What trusting a folder lets happen: the trust is one, the Agents' too. */
+export const FOLDER_TRUST_COVERS =
+  "信頼すると、言語サーバーと拡張機能がフォルダの設定ですぐに動きます。エージェントも、起動するときに信頼を確認しなくなります。";
+
+/** `names`: what names the programs git did not start (`GitFolderWire.programs`). */
+export function withoutPrograms(names: readonly string[]): string {
+  return `リポジトリが指定するプログラム（${names.join("、")}）を使わずに`;
+}
+
+/** What DevHub's git goes without in a folder nobody trusts, and what trusting it does. */
+export const GIT_WITHOUT_PROGRAMS =
+  "フィルターが要るファイルが変更ありに見えたり、認証に失敗したりすることがあります。フォルダを信頼すると使います。";
+
+/**
+ * What a Workspace in `folder` goes without since the folder is not trusted
+ * (its language servers and extensions' parts not started, its own settings
+ * files not read), as the one standing condition that is: `trust` is the
+ * repository or folder to trust for it, in words, or why that is not known.
+ */
+export function untrustedCondition(
+  folder: string,
+  without: {
+    readonly files: readonly string[];
+    readonly servers: readonly string[];
+    readonly extensions: readonly string[];
+  },
+  trust: { readonly place: string } | { readonly unknown: string },
+): Wording {
+  const { files, servers, extensions } = without;
+  const idle = [
+    ...(servers.length === 0 ? [] : [`言語サーバー ${servers.join("、")} `]),
+    ...(extensions.length === 0 ? [] : [`拡張機能 ${extensions.join("、")} `]),
+  ].join("と");
+  return {
+    summary: `${lastPart(folder) ?? folder} では${idle === "" ? "" : `、${idle}を起動していません。`}${
+      files.length === 0
+        ? ""
+        : `${idle === "" ? "、" : ""}フォルダの ${files.join("、")} を読んでいません。`
+    }`,
+    detail: `${
+      "unknown" in trust
+        ? "フォルダを信頼しているかどうかを判断できなかったためです。"
+        : `${trust.place} を信頼していないためです。`
+    }${
+      servers.length === 0
+        ? ""
+        : "信頼するまで、補完や診断、定義へのジャンプは使えません。"
+    }${"unknown" in trust ? "" : FOLDER_TRUST_COVERS}`,
+    technical: [
+      ...files.map((file) => `${folder}/${file}`),
+      "unknown" in trust ? trust.unknown : trust.place,
+    ].join("\n"),
+  };
+}
+
 /**
  * What of the settings tree could not be taken, as the one standing
  * condition of its scope (`folder`: the Workspace's, for its own files;
  * absent: the person's file); `undefined` when nothing is wrong, which
- * takes it down.
+ * takes it down. The notice names what is not used and what to do (a
+ * sentence for each kind of what is wrong), and why each server does not run. Why with its paths is long (where a program
+ * was looked for, its repository, the folder to trust), so that is what
+ * 「詳細をコピー」 gives.
  */
-export function settingsConditionText(
+export function settingsCondition(
   folder: string | undefined,
   problems: readonly SettingsProblem[],
-): string | undefined {
+): Wording | undefined {
   if (problems.length === 0) return undefined;
-  return (
-    (folder === undefined
-      ? "言語サーバーの設定: "
-      : `${folder} のワークスペースの言語サーバーの設定: `) +
-    problems.map(settingsProblemText).join("、")
-  );
+  const has = (...kinds: readonly SettingsProblemKind[]): boolean =>
+    problems.some((problem) => kinds.includes(problem.kind));
+  const unused = [
+    ...new Set(
+      problems.flatMap((one) => (one.server === undefined ? [one.file] : [])),
+    ),
+  ];
+  const down = [...new Set(problems.flatMap((one) => one.server ?? []))];
+  const name = folder === undefined ? undefined : lastPart(folder);
+  const reasons = [
+    ...new Set(
+      problems.flatMap((one) =>
+        one.server === undefined || one.reason === undefined
+          ? []
+          : [`${one.server}: ${one.reason}。`],
+      ),
+    ),
+  ];
+  return {
+    summary: `${name === undefined ? "" : `${name} の`}${[
+      ...(down.length === 0
+        ? []
+        : [`言語サーバー ${down.join("、")} が動いていません。`]),
+      ...(unused.length === 0
+        ? []
+        : [
+            `言語サーバーの設定のうち、${unused.join("、")} を使っていません。`,
+          ]),
+    ].join("")}`,
+    detail: [
+      ...reasons,
+      ...(has("server")
+        ? [
+            "言語サーバーは、プログラムをインストールするか設定を直してから、エディタの :lsp restart で起動してください。",
+          ]
+        : []),
+      ...(has("program")
+        ? [
+            `信頼していないフォルダのプログラムは実行しません。使うなら ${settingsPath("Trust")} でそのフォルダを信頼してください。`,
+          ]
+        : []),
+      ...(has("unread", "key", "unhonoured")
+        ? ["読めなかった設定は、そのファイルを直すと使われます。"]
+        : []),
+      ...(unused.length === 0
+        ? []
+        : ["どれのことかは「詳細をコピー」で確認できます。"]),
+    ].join(""),
+    technical: [
+      ...(folder === undefined ? [] : [folder]),
+      ...problems.map(settingsProblemText),
+    ].join("\n"),
+  };
+}
+
+/**
+ * The packages of language servers that could not be installed (`kind`
+ * `package`, of every open Workspace), as the one standing condition they
+ * are: the servers that do not run, and each cause once.
+ */
+export function packagesCondition(
+  problems: readonly SettingsProblem[],
+): Wording | undefined {
+  if (problems.length === 0) return undefined;
+  const once = (texts: readonly string[]): string[] => [...new Set(texts)];
+  return {
+    summary: `言語サーバー ${once(problems.flatMap((one) => one.server ?? [])).join("、")} が動いていません。`,
+    detail: once(problems.map((one) => one.message))
+      .map((why) => (why.endsWith("。") ? why : `${why}。`))
+      .join(""),
+    technical: once(problems.map(settingsProblemText)).join("\n"),
+  };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("iw and aw", () => {
   it("take a word, with the blanks after it for aw", () => {
@@ -95,5 +95,13 @@ describe("a charwise object in linewise visual mode", () => {
 
   it("N cursors: each selection becomes its word", () => {
     vim("|foo x\n|bar y").keys("Viwd").is("| x\n| y");
+  });
+});
+
+describe("aw over empty lines", () => {
+  it("takes them as blanks, with the word after them", () => {
+    vim("ab\n|\ngh ij").keys("daw").is("ab\n| ij");
+    vim("|ab\n\n\ngh ij").keys("d2aw").is("| ij");
+    vim("|ab\n\ngh ij").keys("v2awd").is("| ij");
   });
 });

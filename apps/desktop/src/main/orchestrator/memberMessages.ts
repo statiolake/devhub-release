@@ -9,7 +9,7 @@
  *   it — a leader turn is a fork, so it shares the leader's mind and name.
  *
  * DevHub's own rule-based notice starts with the one word 「システム: 」
- * (`notice`, `system_prefix`) — so who gave an instruction can be audited
+ * (`systemNotice`, `system_prefix`) — so who gave an instruction can be audited
  * later — and nothing longer: it reads as an instruction — the fact and the
  * one next step — and ends with the one line on 困りごと (`trouble_line`),
  * and, for an event that can be muted, how to ask to mute it
@@ -22,6 +22,8 @@
  * text is the person's to replace by name (`model/injectedTexts.ts`).
  */
 
+import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
+import { cliFacts } from "../../model/cliFacts.js";
 import { injected } from "../../model/injectedTexts.js";
 
 export const MASTER = "マスター";
@@ -32,8 +34,27 @@ export const MEMBER_SPEAKERS = [MASTER, LEADER] as const;
 export type MemberSpeaker = (typeof MEMBER_SPEAKERS)[number];
 
 /** `text`, said by `speaker`. */
-export function spoken(speaker: MemberSpeaker, text: string): string {
+export function spokenBy(speaker: MemberSpeaker, text: string): string {
 	return `${injected(speaker === MASTER ? "master_prefix" : "leader_prefix")}${text}`;
+}
+
+/**
+ * The leader's words to a member: its first and every later one. A member of
+ * an ephemeral task ends that task by ending its turn with nothing at work in
+ * the background; on a CLI that does not say when that is (`kind`,
+ * `cliFacts`) it is told to have none.
+ */
+export function leaderTo(
+	member: {
+		readonly ephemeral: boolean;
+		readonly kind: string | undefined;
+	},
+	text: string,
+): string {
+	const words = spokenBy(LEADER, text);
+	return member.ephemeral && !cliFacts(member.kind).saysBackgroundWork
+		? `${words}\n\n${injected("ephemeral_no_background")}`
+		: words;
 }
 
 /**
@@ -41,9 +62,9 @@ export function spoken(speaker: MemberSpeaker, text: string): string {
  * line on 困りごと; for event `mute` of task `mute.task` (one `escalation new
  * --event` takes), how to ask the master to mute it.
  */
-export function notice(
+export function systemNotice(
 	text: string,
-	mute?: { readonly task: number; readonly kind: string },
+	mute?: { readonly task: TaskId; readonly kind: string },
 ): string {
 	return [
 		`${injected("system_prefix")}${text}`,
@@ -57,11 +78,6 @@ export function notice(
 				]),
 		injected("trouble_line", { WHAT: "通知" }),
 	].join("\n");
-}
-
-/** The speaker of an answer DevHub's orchestrator side gave. */
-export function answererOf(_kind: "router" | "handler"): MemberSpeaker {
-	return LEADER;
 }
 
 /**
@@ -104,28 +120,28 @@ export const HEARSAY_FORMS: readonly RegExp[] = [
 
 /** Said as the person starts talking with the agent directly. */
 export function directEnterMessage(): string {
-	return notice(injected("direct_enter"));
+	return systemNotice(injected("direct_enter"));
 }
 
 /** Said as the person leaves direct talk. */
 export function directLeaveMessage(): string {
-	return notice(injected("direct_leave"));
+	return systemNotice(injected("direct_leave"));
 }
 
 /** The leader's decision on the member's question (`escalation answer`). */
 export function decidedMessage(
 	speaker: MemberSpeaker,
-	id: number,
+	id: EscalationId,
 	title: string,
 	words: string,
 	reason: string,
 ): string {
-	return spoken(speaker, decidedWords(id, title, words, reason));
+	return spokenBy(speaker, decidedWords(id, title, words, reason));
 }
 
 /** `decidedMessage`'s words, without the speaker: a leader's instruction. */
 export function decidedWords(
-	id: number,
+	id: EscalationId,
 	title: string,
 	words: string,
 	reason: string,
@@ -140,9 +156,13 @@ export function decidedWords(
 
 /**
  * The screener returned an escalation to its writer, to be written again:
- * DevHub's notice (`notice`, via the task's words from DevHub).
+ * DevHub's notice (`systemNotice`, via the task's words from DevHub).
  */
-export function returnedWords(id: number, title: string, why: string): string {
+export function returnedWords(
+	id: EscalationId,
+	title: string,
+	why: string,
+): string {
 	return injected("sent_back", { ID: String(id), TITLE: title, WHY: why });
 }
 
@@ -152,7 +172,7 @@ export function returnedWords(id: number, title: string, why: string): string {
  * next step, with its workflow state's instruction when it has one.
  */
 export function noProgressFact(
-	task: { readonly id: number; readonly title: string },
+	task: { readonly id: TaskId; readonly title: string },
 	workflow?: {
 		readonly name: string;
 		readonly instruction?: string | undefined;
@@ -175,12 +195,12 @@ export function noProgressFact(
  * the event's, when one can be muted (`escalation new --event`).
  */
 export function eventMessage(
-	task: { readonly id: number; readonly title: string },
+	task: { readonly id: TaskId; readonly title: string },
 	fact: string,
 	gated?: string,
 	kind?: string,
 ): string {
-	return notice(
+	return systemNotice(
 		[
 			...(gated === undefined
 				? []
@@ -200,10 +220,10 @@ export function eventMessage(
  * (docs/orchestrator.md, "Usage limits"): go on where it stopped.
  */
 export function limitResumeMessage(
-	task: { readonly id: number; readonly title: string },
+	task: { readonly id: TaskId; readonly title: string },
 	cli: string,
 ): string {
-	return notice(
+	return systemNotice(
 		injected("limit_resume", {
 			TASK: String(task.id),
 			TITLE: task.title,

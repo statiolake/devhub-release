@@ -1,0 +1,305 @@
+/* What stands on the composer: the way back to the end, what waits, what
+   the session stands on, the queued messages. */
+
+/* --------------------------------------------------- Back to the end */
+
+/* Shown whenever the transcript is not following the end, whatever moved it
+   (the person, a find match, a Clip closing). A row of its own under the
+   transcript, centred: the transcript is that much shorter while it shows, so
+   it lies over no line. A chip (`mac-button`, small) that pops in. */
+.conversation-latest {
+  align-self: center;
+  margin: var(--space-1) 0;
+  transform-origin: 50% 100%;
+  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
+}
+
+/* What stands on the composer: requests waiting, and the composer itself.
+   It is in the flow under the transcript: nothing lies over the
+   conversation's text (`docs/design-language.md`, "Agent conversation"). */
+
+.conversation-dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+/* The conversation's own composer and what stands on it: boxes of the dock's,
+   set aside together. */
+.conversation-asking {
+  display: contents;
+}
+
+.conversation-asking[hidden] {
+  display: none;
+}
+
+/* The panels on the composer, or nothing: a box of its own that no motion
+   moves, so what stands on the composer (the Smart Buttons) stands on them.
+   Over it is the Smart Buttons' room, kept whether or not there is a button
+   now, so that one coming moves nothing: as tall as their row is
+   (`smartButtonsMetrics.ts`), none where the person put them elsewhere. */
+.conversation-standings {
+  margin-top: var(
+    --smart-buttons-room,
+    calc(var(--control-height-small) + var(--space-2))
+  );
+  container: conversation-standings / inline-size;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+/* What the Agent goes on with by itself (`StandingBar.tsx`), its goal and its
+   loop: a quiet panel each over the composer, as wide as it. Its dot is in
+   the status colour it stands in: working while it goes on, waiting while it
+   waits on the person, done once it is over. */
+.conversation-standing {
+  display: flex;
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--measure);
+  flex-direction: column;
+  align-self: center;
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  animation: conversation-rise-in var(--motion-base) var(--ease-enter);
+  background: var(--wash);
+  font-size: var(--text-caption);
+  gap: var(--space-1);
+  line-height: var(--leading-tight);
+}
+
+.conversation-standing-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.conversation-standing-mark {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--status-working);
+}
+
+[data-mark="waiting"] > * > .conversation-standing-mark {
+  background: var(--status-waiting);
+}
+
+[data-mark="done"] > * > .conversation-standing-mark {
+  background: var(--status-done);
+}
+
+.conversation-standing-status {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+/* Takes the room left before the buttons; what does not fit is in its title. */
+.conversation-standing-facts {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Too narrow for the facts beside the buttons (a split pane, a phone): they
+   are a line of their own under them, whole, since when it comes next is what
+   the panel is there to say. */
+@container conversation-standings (max-width: 32em) {
+  .conversation-standing-head {
+    flex-wrap: wrap;
+  }
+
+  .conversation-standing-status {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .conversation-standing-facts {
+    flex: 1 0 100%;
+    order: 1;
+    white-space: normal;
+  }
+}
+
+.conversation-standing-words,
+.conversation-standing-why {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.conversation-standing-why {
+  color: var(--secondary);
+}
+
+/* Requests waiting: a chip (`mac-button`, small) in a row of its own over
+   the composer, its dot breathing in the waiting colour; it pops in when
+   the first one arrives. */
+.conversation-waiting {
+  max-width: calc(100% - 2 * var(--gutter));
+  align-self: center;
+  margin: var(--space-2) 0;
+  gap: var(--space-2);
+  transform-origin: 50% 100%;
+  animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
+}
+
+.conversation-waiting svg {
+  color: var(--secondary);
+}
+
+/* Asking once more before something that cannot be taken back
+   (`Confirm.tsx`): the question, and its answers beside it or under it. */
+.conversation-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-top: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-small);
+  gap: var(--space-2);
+}
+
+.conversation-confirm-note {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.conversation-confirm > .mac-answers {
+  max-width: 100%;
+}
+
+/* In a column they have the width of the surface. */
+.conversation-confirm > .mac-answers[data-column] {
+  flex: 1 1 100%;
+}
+
+/* The transcript's last lines: the person's messages DevHub holds, oldest
+   first, after the activity line, scrolling with everything above them. */
+.conversation-pending {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  gap: var(--space-2);
+  list-style: none;
+}
+
+/* A queued message: the person's own well in the quiet ink, under one quiet line that says it
+   waits and where, its controls at that line's end. It rises in at the end of the
+   transcript, over the composer it was sent from. */
+.conversation-pending-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  transform-origin: 100% 100%;
+  animation: conversation-rise-in var(--motion-slow) var(--ease-enter);
+}
+
+.conversation-pending-label {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: var(--control-height-small);
+  align-items: center;
+  margin-bottom: 2px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  gap: var(--space-1);
+}
+
+.conversation-pending-status {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-pending-item[data-failed] .conversation-pending-label {
+  color: var(--status-error);
+}
+
+/* Why it was not sent ends with what the person can do about it: never cut. */
+.conversation-pending-item[data-failed] .conversation-pending-status {
+  overflow: visible;
+  white-space: normal;
+}
+
+.conversation-pending-row {
+  display: flex;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.conversation-pending-row > .conversation-user {
+  min-width: 0;
+  max-width: min(85%, 60ch);
+}
+
+.conversation-pending-item[data-editing]
+  .conversation-pending-row
+  > .conversation-user {
+  max-width: 100%;
+  flex: 1;
+}
+
+.conversation-pending-row .conversation-user-text {
+  max-width: 100%;
+}
+
+/* One long paste does not fill the pane: a queued message is cut to a few
+   lines (`Clip`), its last fading out, with Show all under them. */
+.conversation-pending-item .conversation-clip-box:not([data-open]) {
+  max-height: 6lh;
+}
+
+.conversation-pending-item .conversation-clip-toggle {
+  display: flex;
+  margin: var(--space-1) 0 0 auto;
+}
+
+/* A message not yet sent is the person's well in the quiet ink; one that
+   failed to send, in the error's. */
+.conversation-pending-item:not([data-editing]) .conversation-user-text {
+  color: var(--secondary);
+}
+
+.conversation-pending-item[data-failed] .conversation-user-text {
+  color: var(--status-error);
+}
+
+/* What can be done to it, at the end of its line: always there, so where to
+   press does not wait for a hover nor move with the bubble's width. */
+.conversation-pending-actions {
+  display: flex;
+  flex: none;
+  gap: var(--row-gap);
+}
+
+/* Room to change a message in place (the field at a panel's size): it grows
+   with its text as the composer's field does, from three lines up to the
+   composer's own limit. */
+.conversation-pending-input {
+  field-sizing: content;
+  width: 100%;
+  min-height: calc(3lh + 2 * var(--space-3));
+  max-height: 40vh;
+  resize: none;
+}
+
+.conversation-pending-footer {
+  align-self: stretch;
+  margin-top: var(--space-2);
+}

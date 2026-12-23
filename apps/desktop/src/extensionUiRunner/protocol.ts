@@ -1,27 +1,21 @@
 /**
- * The UI part runner's messages (`docs/editor-extensions.md`, "Hosts and
- * the one RPC"): main → the runner page (through its port bridge, the
- * preload), and the runner page ↔ each `ui` part's Worker.
+ * The UI part runner's messages (`docs/extensions.md`, "Hosts and
+ * the one RPC"): main → the runner page, and the runner page ↔ each `ui` part's Worker.
  *
- * - **main → the page**: `UI_RUNNER_PART` with a `UiPartStart` and the
- *   part's port to the broker (one per part instance, its identity there);
- *   `UI_RUNNER_END_ALL` when the UI host went, so every Worker ends with
+ * - **main → the page**: `part` with a `UiPartStart` and the part's port
+ *   to the broker (one per part instance, its identity there); `endAll` when the UI host went, so every Worker ends with
  *   the ports it held.
  * - **the page ↔ a Worker**: the page holds the part's port and relays its
  *   JSON-RPC both ways (`rpc`), pings the Worker (`ping`/`pong`) to find a
  *   hang, and ends it on `stopped` (it answered `part/stop`), `failed` (an
- *   unhandled rejection), its `error` event or a missed pong; then the
- *   page tells the broker why (`part/exited`) and closes the port.
+ *   unhandled rejection), its `error` event, a missed pong, or no `stopped`
+ *   `DEACTIVATE_MS` after `part/stop`; then the page tells the broker why
+ *   (`part/exited`), unless the broker was stopping it, and closes the port.
  *
  * Pure, with type-only imports.
  */
 
-import type { JsonValue } from "../ipc/extensionHost.js";
-
-/** The preload's channel for a part's start (with its port). */
-export const UI_RUNNER_PART = "devhub:ui-runner:part";
-/** The preload's channel for ending every Worker. */
-export const UI_RUNNER_END_ALL = "devhub:ui-runner:end-all";
+import type { JsonValue } from "../model/jsonValue.js";
 
 /**
  * The runner's policy, on every response it is served (the page and the
@@ -48,7 +42,7 @@ export interface UiPartStart {
   readonly hangMs: number;
 }
 
-/** What the preload posts to the page (`window.postMessage`). */
+/** What main says to the page (`main/sandboxedPage.ts`). */
 export type UiRunnerWindowMessage =
   | { readonly devhubUiRunner: "part"; readonly start: UiPartStart }
   | { readonly devhubUiRunner: "endAll"; readonly reason: string };

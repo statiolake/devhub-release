@@ -15,13 +15,15 @@
  * port it came in on, so a page can only reach the clients it was given.
  */
 
+import { failureText } from "../../model/failure.js";
 import { hostKeyTrace } from "./keyTrace.js";
 import { TerminalFailure, type TerminalResult } from "../../ipc/terminal.js";
 import type { PtyLaunch } from "../terminal/pty.js";
 import {
 	validateControlRequest,
-	type ControlRequest,
+	type ViewRequest,
 	type ControlToPage,
+	type ViewEnd,
 } from "../../ipc/terminalControl.js";
 import { PtyView } from "./ptyView.js";
 import type { PtyInput, PtyStream } from "../pty/ptyServer.js";
@@ -29,7 +31,7 @@ import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
 import type {
 	BroadcastSet,
 	FromPtyHost,
-	OpenSpec,
+	ViewOpenSpec,
 	PageToPtyHost,
 	PtyHostToPage,
 	PtyViewSpec,
@@ -158,7 +160,8 @@ export class PtyHost {
 			case "broadcast": {
 				const sets = new Map<string, BroadcastSet>();
 				for (const set of message.sets)
-					for (const pty of set) sets.set(ptyKey(pty), set);
+					for (const id of set.ids)
+						sets.set(ptyKey({ id, stream: set.stream }), set);
 				this.#broadcast = sets;
 				return;
 			}
@@ -211,7 +214,7 @@ export class PtyHost {
 	 * other page has it — handed over with the whole picture — else a new
 	 * one, pooled if no other page has the PTY's. Its end is said to main.
 	 */
-	async #openControl(rid: number, spec: OpenSpec): Promise<void> {
+	async #openControl(rid: number, spec: ViewOpenSpec): Promise<void> {
 		const page = this.#pages.get(spec.page);
 		const fail = (message: string) =>
 			this.#options.post({ type: "open-failed", rid, message });
@@ -263,9 +266,9 @@ export class PtyHost {
 	 */
 	async #start(spec: {
 		readonly surfaceKey: string;
-		readonly size: OpenSpec["size"];
-		readonly launch: OpenSpec["launch"];
-		readonly pty: OpenSpec["pty"];
+		readonly size: ViewOpenSpec["size"];
+		readonly launch: ViewOpenSpec["launch"];
+		readonly pty: ViewOpenSpec["pty"];
 		readonly pool: string | undefined;
 	}): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
 		let vt: LibGhosttyVt;
@@ -274,7 +277,7 @@ export class PtyHost {
 			vt = await this.#vt;
 		} catch (failure: unknown) {
 			this.#vt = undefined;
-			return failure instanceof Error ? failure.message : String(failure);
+			return failureText(failure);
 		}
 		// Asked twice while the engine loaded: the first one's view is it.
 		if (spec.pool !== undefined) {
@@ -296,7 +299,7 @@ export class PtyHost {
 				message,
 			});
 		};
-		const ended = (reason: string) => {
+		const ended = (reason: ViewEnd) => {
 			const control = made.control;
 			if (control === undefined) return;
 			const exit = reason === "detached" ? "detached" : "eof";
@@ -320,10 +323,7 @@ export class PtyHost {
 		const view: PtyView = new PtyView({
 			stream,
 			id: spec.pty.id,
-			typed: (input) => {
-				const problem = this.#typed(spec.pty, input);
-				if (problem !== undefined) post({ kind: "failure", summary: problem });
-			},
+			typed: (input) => this.#typed(spec.pty, stream, input),
 			vt,
 			cols: spec.size.cols,
 			rows: spec.size.rows,
@@ -362,7 +362,7 @@ export class PtyHost {
 			stream = this.#options.openStream(launch, (reason) => {
 				if (this.#streams.get(key)?.stream === stream)
 					this.#streams.delete(key);
-				for (const view of [...views]) view.streamEnded(reason);
+				for (const view of [...views]) view.streamEnded();
 				const watch = this.#watched.get(key);
 				if (watch === undefined) return;
 				watch.dispose();
@@ -370,7 +370,7 @@ export class PtyHost {
 				this.#options.post({ type: "machine-ended", stream: key, reason });
 			});
 		} catch (failure: unknown) {
-			return failure instanceof Error ? failure.message : String(failure);
+			return failureText(failure);
 		}
 		const place = { stream, views };
 		this.#streams.set(key, place);
@@ -379,19 +379,16 @@ export class PtyHost {
 
 	/**
 	 * What the person typed in the view of `from`, written to it, and to
-	 * every other PTY of its broadcast set when it is in one. A sentence
-	 * when one of them could not be written to.
+	 * every other PTY of its broadcast set when it is in one: all of them
+	 * over the view's own stream, which is open while there is a view of it.
 	 */
-	#typed(from: PtyViewSpec, input: PtyInput): string | undefined {
-		const missed: string[] = [];
-		for (const to of this.#broadcast.get(ptyKey(from)) ?? [from]) {
-			const place = this.#streams.get(to.stream);
-			if (place === undefined) missed.push(to.id);
-			else place.stream.input(to.id, input);
-		}
-		return missed.length === 0
-			? undefined
-			: `Broadcast did not reach ${missed.join(", ")}: its machine's terminals are not connected`;
+	async #typed(
+		from: PtyViewSpec,
+		stream: HostStream,
+		input: PtyInput,
+	): Promise<void> {
+		const ids = this.#broadcast.get(ptyKey(from))?.ids ?? [from.id];
+		await Promise.all(ids.map((id) => stream.input(id, input)));
 	}
 
 	/** Main's watch of a machine: its PTYs' endings, titles and bells. */
@@ -428,7 +425,7 @@ export class PtyHost {
 	#bind(
 		control: Control,
 		binding: Binding,
-		size: OpenSpec["size"],
+		size: ViewOpenSpec["size"],
 		handedOver = true,
 	): void {
 		control.binding = binding;
@@ -468,7 +465,7 @@ export class PtyHost {
 		this.#options.post({ type: "ended", id: binding.id, reason: "detached" });
 	}
 
-	#ownedControl(page: Page, request: ControlRequest): PtyView {
+	#ownedControl(page: Page, request: ViewRequest): PtyView {
 		const control = this.#controls.get(request.attachmentId);
 		const binding = control?.binding;
 		if (

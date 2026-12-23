@@ -1,0 +1,75 @@
+{
+  "schema_version": 16,
+  "workspaces": [],
+  "session_machines": [],
+  "recently_closed": [
+    {
+      "kind": "agent",
+      "closed_at": 1700000000000,
+      "place": {
+        "kind": "local",
+        "path": "/src/app"
+      },
+      "agent": {
+        "profile_id": "claude",
+        "profile_kind": "claude",
+        "display_name": "Reviewer",
+        "named": true,
+        "session": "0b6f4c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e"
+      }
+    },
+    {
+      "kind": "workspace",
+      "closed_at": 1699999000000,
+      "place": {
+        "kind": "ssh",
+        "host": "build.example.com",
+        "path": "/srv/api"
+      },
+      "agents": [
+        {
+          "profile_id": "codex",
+          "profile_kind": "codex",
+          "display_name": "Codex 1"
+        }
+      ]
+    },
+    {
+      "kind": "workspace",
+      "closed_at": 1699999500000,
+      "place": {
+        "kind": "local",
+        "path": "/Users/user/src/app-feat"
+      },
+      "agents": [],
+      "worktree": {
+        "repository": "/Users/user/src/app",
+        "branch": "feat"
+      }
+    }
+  ],
+  "session_names": [],
+  "agent_aliases": [],
+  "removed_worktrees": [],
+  "navigation": {},
+  "sidebar": {
+    "width": 248,
+    "collapsed": false,
+    "order": []
+  },
+  "split": {},
+  "terminal": {
+    "zoom_percent": 100
+  },
+  "smart_buttons": {},
+  "tmux": {
+    "effective_socket_name": "devhub",
+    "transition": {
+      "kind": "stable"
+    }
+  },
+  "shutdown": {
+    "clean": true,
+    "launch_generation": 0
+  }
+}

@@ -12,7 +12,8 @@ import {
   type ChangeContext,
   type InsertContext,
 } from "../context";
-import { defineAction, defineInsertAction, offMac, onMac } from "../registry";
+import { offMac, onMac } from "../entryKeys";
+import { defineAction, defineInsertAction } from "../registry";
 
 function undo(ctx: ChangeContext | InsertContext, count: number): void {
   if (!ctx.modifiable) {

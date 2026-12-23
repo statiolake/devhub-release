@@ -7,18 +7,34 @@
 //     turn, SIM, argv }) { return [actions]; }   // the turn's actions
 //   export async function quick(prompt) { return "text"; }  // claude -p
 //
-// Actions, run in order: { say }, { bash, background?, timeout? (ms, 120 s) }, { sleep: ms },
-// { permission: { tool, input } } (asks DevHub through the control
-// protocol and waits for the answer), { hold } (until ctl/<agent>/release
-// exists), { manual } (until ctl/<agent>/script.json holds more actions),
-// { final } (the turn's closing text). Without a policy.mjs a turn only
-// says Done. It shows what DevHub does around an agent (delivery, nags,
-// escalations, waits, interrupts, resume, background tasks); it cannot show
-// how a model reads a prompt, so a wording problem needs a real `claude`.
+// Actions, run in order:
+//   { say }                                 a message
+//   { stream: text, step?: ms, size?: n }   one written as it goes, n
+//                                           characters at a time
+//   { tool: { name, input, result, failed? } }  a call already answered
+//   { event }                               a protocol line as it is
+//   { bash, background?, timeout? }         a command run (ms, 120 s)
+//   { sleep: ms }
+//   { permission: { tool, input } }         asks DevHub through the control
+//                                           protocol and waits for the answer
+//                                           (a question: AskUserQuestion)
+//   { hold }                                until ctl/<agent>/release exists
+//   { manual }                              until ctl/<agent>/script.json
+//                                           holds more actions
+//   { final }                               the turn's closing text
+//   { fail: words }                         ends the turn as one whose API
+//                                           request failed
+//   { crash: { code?, stderr? } }           the CLI dies in the turn
+// Any other action fails the turn and is named in it. Without a policy.mjs a
+// turn only says Done. The puppet shows what DevHub does around an agent
+// (delivery, nags, escalations, waits, interrupts, resume, background tasks);
+// it cannot show how a model reads a prompt, so a wording problem needs a
+// real `claude`.
 // Writes puppet.log, agents/<id>/{env.json,inbox.log,io.log} under $SIM_DIR;
 // a message's image blocks are listed in inbox.log under its text.
-import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
+import { claudeWire, usageOf } from "../harness/claudeWire.mjs";
+import { built } from "../harness/profile.mjs";
 import { ownGroup, signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -34,9 +50,12 @@ import { join } from "node:path";
 const SIM = process.env.SIM_DIR;
 const argv = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const origin = process.env.DEVHUB_ORIGIN ?? "";
-const agentId = origin.split("\t").at(-1) || "none";
-const ctx = process.env.DEVHUB_CONTEXT ?? "";
+const { DEVHUB_VARIABLES } = built("main/cli/devhubLine");
+const agentId =
+  built("model/paneOrigin").parsePaneOrigin(
+    process.env[DEVHUB_VARIABLES.origin],
+  )?.agentId ?? "none";
+const ctx = process.env[DEVHUB_VARIABLES.context] ?? "";
 const plog = (line) => {
   try {
     appendFileSync(
@@ -71,7 +90,9 @@ const resumed = ri >= 0 ? argv[ri + 1] : undefined;
 const forked = argv.includes("--fork-session");
 const SESSION = resumed && !forked ? resumed : randomUUID();
 const role =
-  /role=(\w[\w-]*)/.exec(ctx)?.[1] ?? process.env.SIM_ROLE ?? "person";
+  built("main/orchestrator/sessionContext").parseContext(ctx)?.role ??
+  process.env.SIM_ROLE ??
+  "person";
 const configDir =
   process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, ".claude");
 const projDir = join(
@@ -112,7 +133,8 @@ plog(
 );
 
 let n = 0;
-const uuid = () => randomUUID();
+/** In every message's id: a session gone on with has the ids of its earlier processes too. */
+const life = randomUUID().slice(0, 8);
 /** Every line to and from DevHub, timed: `<agentDir>/io.log`. */
 const io = (dir, line) => {
   try {
@@ -124,11 +146,12 @@ const io = (dir, line) => {
     // best effort
   }
 };
-const out = (value) => {
-  const line = JSON.stringify(value);
-  io(">", line);
-  process.stdout.write(`${line}\n`);
-};
+const wire = claudeWire({
+  session: SESSION,
+  model: "puppet",
+  tools: ["Bash"],
+  wrote: (line) => io(">", line),
+});
 // The branch of the folder it runs in, as the real CLI writes it on every
 // line; empty outside a repository or on a detached HEAD.
 const BRANCH = (() => {
@@ -138,7 +161,7 @@ const BRANCH = (() => {
   return asked.status === 0 ? asked.stdout.trim() : "";
 })();
 let lastUuid = null;
-function record(type, message, extra = {}, u = uuid()) {
+function record(type, message, u = randomUUID()) {
   appendFileSync(
     sessionFile,
     JSON.stringify({
@@ -153,50 +176,13 @@ function record(type, message, extra = {}, u = uuid()) {
       uuid: u,
       timestamp: new Date().toISOString(),
       message,
-      ...extra,
     }) + "\n",
   );
   lastUuid = u;
 }
-const assistant = (content) => {
-  const message = {
-    id: `msg_${++n}`,
-    type: "message",
-    role: "assistant",
-    model: "puppet",
-    content,
-  };
-  out({
-    type: "assistant",
-    message,
-    parent_tool_use_id: null,
-    session_id: SESSION,
-    uuid: uuid(),
-  });
-  record("assistant", message);
-};
-const say = (text) => assistant([{ type: "text", text }]);
-function result(text) {
-  out({
-    type: "result",
-    subtype: "success",
-    is_error: false,
-    duration_ms: 500,
-    duration_api_ms: 400,
-    num_turns: 1,
-    result: text,
-    session_id: SESSION,
-    total_cost_usd: 0,
-    usage: {
-      input_tokens: 100,
-      cache_creation_input_tokens: 0,
-      cache_read_input_tokens: 0,
-      output_tokens: 20,
-    },
-    permission_denials: [],
-    uuid: uuid(),
-  });
-}
+const assistant = (content, id = `msg_${life}_${++n}`) =>
+  record("assistant", wire.assistant(id, content));
+const say = (text, id) => assistant([{ type: "text", text }], id);
 
 // ---- control requests from DevHub, and ours to DevHub ----
 const pending = new Map();
@@ -210,26 +196,61 @@ function killGroup(proc) {
   if (group !== undefined) signalGroup(group, "SIGKILL");
 }
 const background = new Map(); // task_id -> {proc, description}
+const backgroundTasks = () =>
+  [...background].map(([task_id, b]) => ({
+    task_id,
+    task_type: "local_bash",
+    description: b.description,
+  }));
 function reportBackground() {
-  out({
-    type: "system",
-    subtype: "background_tasks_changed",
-    tasks: [...background].map(([task_id, b]) => ({
-      task_id,
-      task_type: "local_bash",
-      description: b.description,
-    })),
-    session_id: SESSION,
-    uuid: uuid(),
-  });
+  wire.system("background_tasks_changed", { tasks: backgroundTasks() });
 }
 function ask(request) {
   const id = `puppet-${++n}`;
-  out({ type: "control_request", request_id: id, request });
+  wire.out({ type: "control_request", request_id: id, request });
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
 // ---- actions ----
+/** What an action is; one that is none of these is a mistake of the policy's. */
+const ACTIONS = [
+  "say",
+  "stream",
+  "tool",
+  "event",
+  "bash",
+  "sleep",
+  "permission",
+  "hold",
+  "manual",
+  "final",
+  "fail",
+  "crash",
+];
+async function stream(text, step = 40, size = 8) {
+  const id = `msg_${life}_${++n}`;
+  wire.opened(id);
+  wire.blockOpened({ type: "text", text: "" });
+  for (let at = 0; at < text.length && !interrupted; at += size) {
+    wire.blockGrown({
+      type: "text_delta",
+      text: text.slice(at, at + size),
+    });
+    await sleep(step);
+  }
+  wire.blockClosed();
+  say(text, id);
+}
+function tool({ name, input, result: content, failed = false }) {
+  const id = `toolu_${++n}`;
+  assistant([{ type: "tool_use", id, name, input }]);
+  record(
+    "user",
+    wire.user([
+      { type: "tool_result", tool_use_id: id, content, is_error: failed },
+    ]),
+  );
+}
 async function bash(
   command,
   { background: bg = false, description, timeout = 120_000 } = {},
@@ -259,30 +280,27 @@ async function bash(
       proc,
       description: description ?? command.slice(0, 60),
     });
-    out({
-      type: "system",
-      subtype: "task_started",
+    wire.system("task_started", {
       task_id: taskId,
       tool_use_id: id,
       description: description ?? command,
       task_type: "local_bash",
       is_backgrounded: true,
-      session_id: SESSION,
-      uuid: uuid(),
     });
     reportBackground();
     proc.on("exit", () => {
       if (background.delete(taskId)) {
-        out({
-          type: "system",
-          subtype: "task_notification",
+        wire.system("task_notification", {
           task_id: taskId,
           status: "completed",
           summary: "exited",
-          session_id: SESSION,
-          uuid: uuid(),
         });
         reportBackground();
+        // As the CLI does: the Agent is told by a turn of its own.
+        takeTurn(
+          `<task-notification>\n<task-id>${taskId}</task-id>\n<status>completed</status>\n</task-notification>`,
+          [],
+        );
       }
     });
     text = `Command running in background with ID: ${taskId}`;
@@ -311,20 +329,12 @@ async function bash(
   plog(
     `bash${bg ? " (bg)" : ""}: ${command.slice(0, 200).replace(/\n/g, "⏎")} => ${String(text).slice(0, 300).replace(/\n/g, "⏎")}`,
   );
-  const message = {
-    role: "user",
-    content: [
+  record(
+    "user",
+    wire.user([
       { type: "tool_result", tool_use_id: id, content: text, is_error: false },
-    ],
-  };
-  out({
-    type: "user",
-    message,
-    parent_tool_use_id: null,
-    session_id: SESSION,
-    uuid: uuid(),
-  });
-  record("user", message);
+    ]),
+  );
   return text;
 }
 async function permission(tool, input) {
@@ -339,24 +349,14 @@ async function permission(tool, input) {
     permission_suggestions: [],
   });
   plog(`permission answer ${JSON.stringify(answer).slice(0, 300)}`);
-  const message = {
-    role: "user",
-    content: [
-      {
-        type: "tool_result",
-        tool_use_id: id,
-        content: JSON.stringify(answer),
-        is_error: answer?.behavior !== "allow",
-      },
-    ],
-  };
-  out({
-    type: "user",
-    message,
-    parent_tool_use_id: null,
-    session_id: SESSION,
-    uuid: uuid(),
-  });
+  wire.user([
+    {
+      type: "tool_result",
+      tool_use_id: id,
+      content: JSON.stringify(answer),
+      is_error: answer?.behavior !== "allow",
+    },
+  ]);
   return answer;
 }
 
@@ -366,8 +366,26 @@ async function runActions(actions, state) {
       plog("interrupted: dropping the rest");
       return;
     }
+    if (!ACTIONS.some((name) => a[name] !== undefined)) {
+      state.fail = `the policy's action is none the puppet knows: ${JSON.stringify(a).slice(0, 200)}`;
+      return;
+    }
     if (a.final) state.final = a.final;
+    if (a.fail) {
+      state.fail = a.fail;
+      return;
+    }
+    if (a.crash) {
+      plog("crashing");
+      process.stderr.write(`${a.crash.stderr ?? "puppet: crashed"}\n`, () =>
+        process.exit(a.crash.code ?? 1),
+      );
+      await new Promise(() => {});
+    }
     if (a.say) say(a.say);
+    if (a.stream) await stream(a.stream, a.step, a.size);
+    if (a.tool) tool(a.tool);
+    if (a.event) wire.out(a.event);
     if (a.bash) state.last = await bash(a.bash, a);
     if (a.sleep) {
       for (let t = 0; t < a.sleep && !interrupted; t += 500) await sleep(500);
@@ -390,6 +408,7 @@ async function runActions(actions, state) {
         const more = JSON.parse(readFileSync(f, "utf8"));
         rmSync(f);
         await runActions(more, state);
+        if (state.fail !== undefined) return;
       }
     }
   }
@@ -406,22 +425,7 @@ async function turn(text, images = []) {
   plog(`turn ${turnNo} <= ${text.slice(0, 160).replace(/\n/g, "⏎")}`);
   // The CLI starts streaming at once (DevHub runs it with
   // --include-partial-messages): a turn held for a script still shows output.
-  out({
-    type: "stream_event",
-    event: {
-      type: "message_start",
-      message: {
-        id: `msg_${++n}`,
-        type: "message",
-        role: "assistant",
-        model: "puppet",
-        content: [],
-      },
-    },
-    parent_tool_use_id: null,
-    session_id: SESSION,
-    uuid: uuid(),
-  });
+  wire.opened(`msg_${life}_${++n}`);
   let actions = [];
   try {
     const policy = join(SIM, "policy.mjs");
@@ -446,116 +450,85 @@ async function turn(text, images = []) {
   }
   const state = {};
   await runActions(actions, state);
-  const final = interrupted ? "(interrupted)" : (state.final ?? "Done.");
+  const final = interrupted
+    ? "(interrupted)"
+    : (state.fail ?? state.final ?? "Done.");
   if (!interrupted) say(final);
-  result(final);
+  wire.result(final, usageOf(100, 0, 0, 20), {
+    failed: !interrupted && state.fail !== undefined,
+    ms: 500,
+    apiMs: 400,
+  });
   plog(`turn ${turnNo} end${interrupted ? " (interrupted)" : ""}`);
 }
 
 let queue = Promise.resolve();
-createInterface({ input: process.stdin }).on("line", (line) => {
-  io("<", line);
-  let value;
-  try {
-    value = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (value.type === "control_response") {
-    const r = value.response;
-    const resolve = pending.get(r?.request_id);
-    if (resolve) {
-      pending.delete(r.request_id);
-      resolve(r.response ?? r);
-    }
-    return;
-  }
-  if (value.type === "control_request") {
-    const subtype = value.request?.subtype;
-    let response = {};
-    if (subtype === "initialize")
-      response = {
-        commands: [],
-        models: [{ value: "default", displayName: "Default", description: "" }],
-      };
-    else if (subtype === "mcp_status") response = { mcpServers: [] };
-    else if (subtype === "interrupt") {
-      interrupted = true;
-      plog(
-        `interrupt received${foreground ? ": killing the running command" : ""}`,
-      );
-      if (foreground) killGroup(foreground);
-    } else if (subtype === "stop_task") {
-      const b = background.get(value.request.task_id);
-      plog(`stop_task ${value.request.task_id} ${b ? "killing" : "unknown"}`);
-      if (b) {
-        killGroup(b.proc);
-        background.delete(value.request.task_id);
-        reportBackground();
-      }
-    } else if (subtype === "get_usage") {
-      try {
-        response = JSON.parse(readFileSync(join(SIM, "usage.json"), "utf8"));
-      } catch {
-        response = { rate_limits_available: false };
-      }
-    } else if (subtype === "background_tasks")
-      response = {
-        tasks: [...background].map(([task_id, b]) => ({
-          task_id,
-          task_type: "local_bash",
-          description: b.description,
-        })),
-      };
-    else plog(`control_request ${subtype}`);
-    out({
-      type: "control_response",
-      response: { subtype: "success", request_id: value.request_id, response },
+let turnsLeft = 0;
+/** A turn on `text`, after those before it; with none left, the CLI says so. */
+function takeTurn(text, images) {
+  turnsLeft += 1;
+  queue = queue
+    .then(() => turn(text, images))
+    .catch((e) => plog(`turn error ${e.stack}`))
+    .then(() => {
+      turnsLeft -= 1;
+      if (
+        turnsLeft === 0 &&
+        process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS === "1"
+      )
+        wire.system("session_state_changed", {
+          state: "idle",
+        });
     });
-    if (subtype === "initialize") {
-      out({
-        type: "system",
-        subtype: "init",
-        session_id: SESSION,
-        cwd: process.cwd(),
-        model: "puppet",
-        permissionMode: "default",
-        slash_commands: [],
-        claude_code_version: "2.1.0",
-        tools: ["Bash"],
-        uuid: uuid(),
-      });
+}
+/** What the puppet itself does on a control request; undefined: what every stand-in answers. */
+function control(subtype, request) {
+  if (subtype === "interrupt") {
+    interrupted = true;
+    plog(
+      `interrupt received${foreground ? ": killing the running command" : ""}`,
+    );
+    if (foreground) killGroup(foreground);
+  } else if (subtype === "stop_task") {
+    const b = background.get(request.task_id);
+    plog(`stop_task ${request.task_id} ${b ? "killing" : "unknown"}`);
+    if (b) {
+      killGroup(b.proc);
+      background.delete(request.task_id);
+      reportBackground();
     }
-    return;
-  }
-  if (value.type === "user") {
-    const content = value.message?.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : (content ?? []).map((p) => p.text ?? "").join("");
+  } else if (subtype === "get_usage") {
+    try {
+      return JSON.parse(readFileSync(join(SIM, "usage.json"), "utf8"));
+    } catch {
+      // None said, or it is being written: as every stand-in.
+    }
+  } else if (subtype === "background_tasks") {
+    return { tasks: backgroundTasks() };
+  } else if (subtype !== "initialize" && subtype !== "mcp_status")
+    plog(`control_request ${subtype}`);
+  return undefined;
+}
+wire.listen({
+  read: (line) => io("<", line),
+  control,
+  answered: (response) => {
+    const resolve = pending.get(response?.request_id);
+    pending.delete(response?.request_id);
+    resolve?.(response.response ?? response);
+  },
+  message: (text, uuid, content) => {
+    record("user", { role: "user", content: text }, uuid);
     // Image blocks are logged, not read: inbox.log shows what came with the
     // words (kind and size), so a delivery's pictures can be checked.
-    const images = (typeof content === "string" ? [] : (content ?? []))
+    const images = content
       .filter((p) => p.type === "image")
       .map(
         (p) =>
           `[image ${p.source?.media_type ?? "?"} ${String(Math.floor(((p.source?.data ?? "").length * 3) / 4))} bytes]`,
       );
-    const userUuid = value.uuid ?? uuid();
-    out({
-      type: "user",
-      message: { role: "user", content: text },
-      parent_tool_use_id: null,
-      session_id: SESSION,
-      uuid: userUuid,
-      isReplay: true,
-    });
-    record("user", { role: "user", content: text }, {}, userUuid);
-    queue = queue
-      .then(() => turn(text, images))
-      .catch((e) => plog(`turn error ${e.stack}`));
-  }
+    takeTurn(text, images);
+  },
 });
 process.on("SIGTERM", () => {
   for (const b of background.values()) killGroup(b.proc);

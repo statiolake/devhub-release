@@ -66,7 +66,6 @@ describe("the editing keys on DevHub's own chrome", () => {
 			"shell",
 			"sidebar",
 			"agents",
-			"conversations",
 			"pageHost",
 			"modal",
 		] as const) {

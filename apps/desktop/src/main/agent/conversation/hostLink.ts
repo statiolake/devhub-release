@@ -21,35 +21,55 @@
  * for now, not over, and following it again is what recovers.
  */
 
-import { Buffer } from "node:buffer";
-import { posix } from "node:path";
-import { OperationDeadline } from "../../terminal/command.js";
-import { CancellationToken } from "../../terminal/ports.js";
-import {
-	machineNote,
-	machinePrefix,
-	type ExecLimits,
-	type ExecRequest,
-	type ExecResult,
-	type Runtime,
+import { exitOf, machineScript } from "../../runtime/machineScript.js";
+import { Turnstile } from "./turnstile.js";
+import type {
+	ExecLimits,
+	Runtime,
+	ExecResult,
+	ExecRequest,
+	StreamEnd,
 } from "../../runtime/runtime.js";
 import {
-	argvWords,
-	ENDING_SCRIPT,
-	REPLACE_SCRIPT,
-	REPLACED,
-	RESTART_SCRIPT,
-	SENT_LOG_SCRIPT,
-	STREAM_EXIT,
+	HostLinkFailure,
+	STATE_GONE,
+	linkFailure,
+	machineFailure,
+	hostFailureWords,
+} from "./hostFailure.js";
+import { Buffer } from "node:buffer";
+import { programSaid, programWhy } from "../../../model/programSaid.js";
+import {
 	STREAM_NAME,
 	STREAM_POLL_TENTHS,
 	STREAM_SCRIPT,
+	STREAM_EXIT,
+	WRITE_SCRIPT,
+	KEEP_SCRIPT,
+	argvWords,
+	RESTART_SCRIPT,
+	REPLACED,
+	REPLACE_SCRIPT,
 	UNREPLACE_SCRIPT,
 	WRITE_EXIT,
-	WRITE_SCRIPT,
+	SENT_LOG_SCRIPT,
+	OVER_SCRIPT,
+	ENDING_SCRIPT,
 } from "./hostScript.js";
-import { failureText, NamedFailure } from "../../../model/wire.js";
+import {
+	type MachineNames,
+	machineWhere,
+	machinePrefix,
+	machineNote,
+} from "../../../model/machineName.js";
+import {
+	type AgentSessionCommand,
+	CancellationToken,
+} from "../../terminal/ports.js";
+import { OperationDeadline } from "../../terminal/command.js";
 import { REAP_EXIT } from "../../terminal/processTree.js";
+import { type HostOver, overMark, type HostEnding } from "./hostOver.js";
+import { posix } from "node:path";
 
 /**
  * What a DevHub attaching again knows of how long the Agent has sat, by this
@@ -92,70 +112,13 @@ export interface LastActivity {
 	readonly idle: { readonly offset: number; readonly age: number } | undefined;
 }
 
-/** Why the link to a host could not do what it was asked. */
-export type HostLinkFailureCode =
-	/** The host never wrote its `pid`, or ended before it did. */
-	| "host_not_started"
-	/** A write found no host running to take it. */
-	| "host_gone"
-	/** `ending()` was asked of a host that is still running. */
-	| "host_running"
-	/** The state directory, or a file the contract says is in it, is not there. */
-	| "state_missing"
-	/** The journal is shorter than what was already read from it. */
-	| "journal_truncated"
-	/** The stream following the journal stopped for another reason. */
-	| "stream_lost"
-	/** A write did not complete: refused, or not taken before its deadline. */
-	| "write_failed"
-	/**
-	 * A read DevHub needed of the host or its machine (opening the host, its
-	 * small files, the end of its journal) did not complete: the machine did
-	 * not answer in time, could not be reached, or could not run it.
-	 */
-	| "read_failed"
-	/**
-	 * A read or write the machine refused because DevHub stopped connecting
-	 * to it until the person signs in again (`machine_sign_in_failed`): the
-	 * host is out of reach as for `read_failed`, for as long as the sign-in
-	 * stands, which no number of attempts makes shorter.
-	 */
-	| "sign_in_failed"
-	/** The host's files say something the contract does not allow. */
-	| "unreadable"
-	/**
-	 * A restart stopped the CLI and set the next one going, but not every
-	 * process the old CLI started could be stopped (`processTree.ts`).
-	 */
-	| "left_running"
-	/**
-	 * The host cannot start its CLI again itself: an earlier DevHub's, whose
-	 * records do not say which process its CLI is, or which does not take a
-	 * restart's argv (`RESTART_SCRIPT`, `WRITE_EXIT.notInPlace`). Nothing was
-	 * signalled; a host started in its place is the remedy (`hostOn`).
-	 */
-	| "not_in_place"
-	/**
-	 * No host could be started in the place of one that cannot start its CLI
-	 * again (`AgentWiring`, `replaceHost`). Whoever started none has said so
-	 * to the person, with the program's own words as the notice's detail to
-	 * copy; this failure's message is that sentence, in the person's words,
-	 * so a caller that shows a failure's message shows nothing else, and one
-	 * that raises a notice of its own for a failure raises none for this.
-	 */
-	| "not_replaced";
-
-/** The CLI a host is started again as: the whole of its argv. */
-export interface RestartedCli {
-	readonly file: string;
-	readonly args: readonly string[];
-	/**
-	 * The CLI's own variables, as its launch composed them. A host that
-	 * starts its CLI again keeps the environment it was started with, so this
-	 * is read only by a host started in the place of one that cannot
-	 * (`hostOn`).
-	 */
-	readonly env?: Readonly<Record<string, string>>;
+/**
+ * The CLI of a start in a host that runs (`AgentHosts.again`). A host that
+ * starts its CLI again keeps the environment it was started with, so of this
+ * it takes the argv (`HostLink.restart`); the variables and the secrets are
+ * for a host started in the place of one that cannot (`hostOn`).
+ */
+export interface RestartedCli extends AgentSessionCommand {
 	/**
 	 * The host's own environment is not this CLI's (`hostStart.ts`): its
 	 * Agent was switched to another profile or account since the host
@@ -169,21 +132,8 @@ export interface RestartedCli {
 	readonly freshHost?: true;
 }
 
-export class HostLinkFailure extends Error {
-	constructor(
-		readonly code: HostLinkFailureCode,
-		message: string,
-		/**
-		 * For a failure of `lines`: the offset to attach from again, which is
-		 * everything that was delivered whole before it.
-		 */
-		readonly offset: number | undefined,
-		options?: ErrorOptions,
-	) {
-		super(message, options);
-		this.name = "HostLinkFailure";
-	}
-}
+/** A program and its arguments: what a host is told to start again. */
+export type HostArgv = Pick<AgentSessionCommand, "file" | "args">;
 
 /** One line of the journal, without its newline. */
 export interface JournalLine {
@@ -195,27 +145,33 @@ export interface JournalLine {
 	readonly offset: number;
 }
 
-/** A line DevHub wrote to the host, and the journal offset it was written after. */
+/** A line DevHub wrote to the host, the journal offset it was written after, and when. */
 export interface SentRecord {
 	readonly afterOffset: number;
+	/** Epoch milliseconds. None: a DevHub that kept no time wrote it. */
+	readonly at?: number;
 	readonly line: string;
 }
 
-/** How a host that is no longer running ended. */
-export type HostEnding =
-	/** The CLI exited, and this is its status (128 + n for a signal). */
-	| {
-			readonly kind: "exited";
-			readonly code: number;
-			readonly stderrTail: string;
-	  }
-	/** The host could not start the CLI; the reason is in `stderrTail`. */
-	| { readonly kind: "host_failed"; readonly stderrTail: string }
-	/**
-	 * Nothing was written down: tmux killed the session (DevHub's Stop, or a
-	 * person's), or the machine went away under it.
-	 */
-	| { readonly kind: "vanished"; readonly stderrTail: string };
+/**
+ * The commands a link runs on its machine, each by the name its script is run
+ * under (`sh`'s `$0`): which one a machine was asked is read off this, never
+ * off a script's text.
+ */
+export const LINK_COMMAND = {
+	write: "devhub-agent-write",
+	keep: "devhub-agent-keep",
+	restart: "devhub-agent-restart",
+	replace: "devhub-agent-replace",
+	unreplace: "devhub-agent-unreplace",
+	over: "devhub-agent-over",
+	ending: "devhub-agent-ending",
+	journalSize: "devhub-agent-journal-size",
+	journalEnd: "devhub-agent-journal-end",
+	sentLog: "devhub-agent-sent-log",
+	lastActivity: "devhub-agent-last-activity",
+	markIdle: "devhub-agent-mark-idle",
+} as const;
 
 /** How long a write may take before the host is reported as not taking it. */
 export const HOST_WRITE_TIMEOUT_MS = 10_000;
@@ -245,18 +201,13 @@ function limits(what: string, path: string): ExecLimits {
 	};
 }
 
-function lastLine(buffer: Buffer): string {
-	const lines = buffer
-		.toString("utf8")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	return lines[lines.length - 1] ?? "";
+function saidIn(stderr: Buffer): string {
+	return programWhy(stderr.toString("utf8"));
 }
 
 /**
  * What a journal stream said about why it stopped: its own last sentence
- * (`say` in `STREAM_SCRIPT`), else the last line of its stderr. The stream
+ * (`say` in `STREAM_SCRIPT`), else why by its stderr. The stream
  * shares its stderr with the `tail -f` it runs, and GNU `tail` says "file
  * truncated" of its own accord when the journal shrinks, in its own time:
  * before the watchdog's sentence or, on a loaded machine, after it, as the
@@ -271,105 +222,52 @@ function streamSaid(buffer: Buffer): string {
 		.split("\n")
 		.flatMap((line) => {
 			const at = line.lastIndexOf(own);
-			return at < 0 ? [] : [line.slice(at).trim()];
+			return at < 0 ? [] : [programSaid(line.slice(at))];
 		});
-	return said[said.length - 1] ?? lastLine(buffer);
+	return said[said.length - 1] ?? saidIn(buffer);
 }
 
 /**
  * What a conversation says on its Agent's pane when the host's files are not
  * where DevHub made them, while its session is still there.
  *
- * DevHub removes them only once the Agent's session is gone, so this is never
- * DevHub's own doing: the host removed them (a clean of the home), or the path
- * DevHub works out moved under the Agent (its profile tag, or the home the
- * machine reports). They do not come back, so the conversation can neither
+ * The host removed them (a clean of the home), the path DevHub works out moved
+ * under the Agent (its profile tag, or the home the machine reports), or a
+ * DevHub that started on a state without this Agent swept them as nobody's
+ * (`stateUnread.ts`) and the state was put back after. Which one, nothing
+ * here says. They do not come back, so the conversation can neither
  * be read nor written again, and it says so once, with what is left to do.
- * Japanese, as the person reads it; the host's own sentence goes to the log.
+ * The host's own sentence goes to the log.
  */
-function stateMissing(directory: string, where: string, said: string): string {
+function stateMissing(
+	directory: string,
+	machine: MachineNames,
+	said: string,
+): string {
 	if (said.length > 0) {
 		console.warn(
-			`[devhub] the host files of a GUI Agent are gone: ${said}${where}`,
+			`[devhub] the host files of a GUI Agent are gone: ${said}${machineWhere(machine)}`,
 		);
 	}
-	return `このエージェントのホストの状態 ${machinePrefix(where)}${directory} が見つかりません。DevHub が消したのではなく、エージェントの実行中にホスト側で削除されたか (ホームの掃除など)、DevHub のプロファイルかホームの場所が変わったためです。この会話はもう読むことも送ることもできません。「ターミナルで続ける」でセッションを続けるか、エージェントを停止して、そのセッションを新しいエージェントで再開してください。`;
+	return `このエージェントのホストの状態 ${machinePrefix(machine)}${directory} が見つかりません。${STATE_GONE}`;
 }
 
-function describe(failure: unknown): string {
-	return failureText(failure);
-}
-
-/**
- * Whether a failure is the machine's: it did not answer in time, could not be
- * reached, could not run what DevHub asked (a `PortFailure`, drawn as the
- * machine's; across the conversation engine's wire it is the same
- * `NamedFailure`, so it is told by its code), or DevHub stopped connecting to
- * it until it is signed in again. **The one rule** of what a machine failed,
- * which `linkFailure` takes a command's failure by, `lines` a stream's, and
- * `followsAgain` offers Retry by: `"sign_in"` for the last, `"machine"` for
- * the others, `undefined` for anything else.
- *
- * A machine's failure rejects one command before anything was read from it,
- * so whatever read the lines before it stands where the last whole line left
- * it, and doing the command again reads nothing twice.
- */
-export function machineFailure(
-	failure: unknown,
-): "machine" | "sign_in" | undefined {
-	if (!(failure instanceof NamedFailure)) return undefined;
-	switch (failure.wire.code) {
-		case "machine_timed_out":
-		case "machine_unavailable":
-		case "machine_command_failed":
-			return "machine";
-		case "machine_sign_in_failed":
-			return "sign_in";
-		default:
-			return undefined;
+/** A mark as it goes into the journal: its lines, each a journal line of its own. */
+function markLines(mark: readonly string[]): string {
+	if (mark.length === 0) throw new Error("a restart's mark has no line");
+	if (mark.some((line) => line.includes("\n"))) {
+		throw new Error("a restart's mark line must not contain a newline");
 	}
+	return mark.map((line) => `${line}\n`).join("");
 }
 
-/** Whether a failure is the machine's (`machineFailure`). */
-export function machineFailed(failure: unknown): failure is NamedFailure {
-	return machineFailure(failure) !== undefined;
-}
-
-/**
- * A command DevHub ran for a host that failed, as the link's failure when the
- * machine failed it (`machineFailure`): `code`, or `sign_in_failed` for a
- * sign-in that stands, with `said` and the machine's own words. It is the
- * same for a read as for a write: the host is out of reach for now, not over,
- * and following it again recovers (`AgentConversation.reattach`). Anything
- * else is handed on as it is: a `HostLinkFailure` already (a read too large
- * to take), or DevHub's own failure, which no attempt gets past.
- */
-export function linkFailure(
-	failure: unknown,
-	code: "read_failed" | "write_failed",
-	said: string,
-): unknown {
-	if (failure instanceof HostLinkFailure) return failure;
-	const machine = machineFailure(failure);
-	if (machine === undefined) return failure;
-	return new HostLinkFailure(
-		machine === "sign_in" ? "sign_in_failed" : code,
-		`${said}: ${describe(failure)}`,
-		undefined,
-		{ cause: failure },
-	);
-}
-
-/**
- * What opening a host that failed is (`openedLater`): asking the machine
- * where its home is, the read every other one needs first.
- */
-export function openingFailure(failure: unknown): unknown {
-	return linkFailure(
-		failure,
-		"read_failed",
-		"DevHub はこのエージェントのホストを開けませんでした",
-	);
+/** A line of `in.log`: `line`, written after `afterOffset` of the journal at the time `at`. */
+export function writtenRecord(
+	line: string,
+	afterOffset: number,
+	at: number,
+): string {
+	return `${String(afterOffset)}@${String(at)} ${line}\n`;
 }
 
 /**
@@ -378,15 +276,15 @@ export function openingFailure(failure: unknown): unknown {
  * for an Agent on another machine, main's runtime of it at one remove
  * (`agentEngine/brokeredRuntime.ts`).
  */
-export type HostRuntime = Pick<Runtime, "where" | "exec" | "spawnStream">;
+export type HostRuntime = Pick<Runtime, "names" | "exec" | "spawnStream">;
 
 export class HostLink {
 	readonly #runtime: HostRuntime;
 	readonly #directory: string;
 	readonly #writeTimeoutMs: number;
 	readonly #pollTenths: number;
-	/** The last write, so that the next one starts after it. */
-	#writes: Promise<unknown> = Promise.resolve();
+	/** The writes, one after another: the failure of one is its asker's. */
+	readonly #writes = new Turnstile();
 
 	constructor(
 		runtime: HostRuntime,
@@ -438,15 +336,11 @@ export class HostLink {
 			throw new Error(`${String(fromOffset)} is not a journal offset`);
 		}
 		const stream = this.#runtime.spawnStream({
-			argv: [
-				"/bin/sh",
-				"-c",
+			argv: machineScript(
 				STREAM_SCRIPT,
+				[this.#directory, String(fromOffset), String(this.#pollTenths)],
 				STREAM_NAME,
-				this.#directory,
-				String(fromOffset),
-				String(this.#pollTenths),
-			],
+			),
 			cancel,
 		});
 		/** Everything before this was delivered as whole lines. */
@@ -477,7 +371,7 @@ export class HostLink {
 					delivered += newline + 1;
 					const line = pending.subarray(0, newline).toString("utf8");
 					pending = pending.subarray(newline + 1);
-					yield { line, offset: delivered };
+					if (line !== "") yield { line, offset: delivered };
 				}
 			}
 		} catch (failure: unknown) {
@@ -491,7 +385,7 @@ export class HostLink {
 			stream.ended.catch(() => undefined);
 			throw new HostLinkFailure(
 				"journal_truncated",
-				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルが、DevHub が読み終えた ${String(fromOffset)} バイト目で行を終えていません。切り詰められたか置き換えられました`,
+				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルが、DevHub が読み終えた ${String(fromOffset)} バイト目で行を終えていません。切り詰められたか置き換えられました`,
 				fromOffset,
 			);
 		}
@@ -513,10 +407,8 @@ export class HostLink {
 				const newline = tail.indexOf(0x0a, start);
 				if (newline === -1) break;
 				delivered += newline + 1 - start;
-				yield {
-					line: tail.subarray(start, newline).toString("utf8"),
-					offset: delivered,
-				};
+				const line = tail.subarray(start, newline).toString("utf8");
+				if (line !== "") yield { line, offset: delivered };
 				start = newline + 1;
 			}
 			if (start < tail.byteLength) {
@@ -528,13 +420,14 @@ export class HostLink {
 			}
 			return;
 		}
-		throw this.#streamFailure(end.code, end.signal, end.stderr, delivered);
+		throw this.#streamFailure(end, delivered);
 	}
 
 	/**
-	 * One line into the CLI's stdin, and into `in.log` after `afterOffset`:
-	 * the journal offset the caller had read when it wrote, which is what lets
-	 * a replay put the line back where it was written.
+	 * One line into the CLI's stdin, and into `in.log` as `afterOffset@at `
+	 * and the line: the journal offset the caller had read when it wrote,
+	 * which is what lets a replay put the line back where it was written, and
+	 * when that was, which nothing the CLI prints says.
 	 *
 	 * Writes run one at a time, in the order they were asked for: a line
 	 * longer than `PIPE_BUF` is not written atomically, and two of them at
@@ -542,7 +435,43 @@ export class HostLink {
 	 * contain a newline — that is the framing, and a caller that has one in a
 	 * line has not encoded it.
 	 */
-	write(line: string, afterOffset: number): Promise<void> {
+	write(line: string, afterOffset: number, at = Date.now()): Promise<void> {
+		return this.#logged(line, afterOffset, at, async (record) => {
+			await this.#input(
+				WRITE_SCRIPT,
+				LINK_COMMAND.write,
+				record,
+				"行を受け取りませんでした",
+				{
+					code: "write_unanswered",
+					said: "行を受け取ったかどうかを答えませんでした",
+				},
+			);
+		});
+	}
+
+	/**
+	 * One line of DevHub's own into `in.log` after `afterOffset`, as `write`'s
+	 * and in order with them, and not to the CLI (`KEEP_SCRIPT`): kept whether
+	 * or not the host is running.
+	 */
+	keep(line: string, afterOffset: number, at = Date.now()): Promise<void> {
+		return this.#logged(line, afterOffset, at, async (record) => {
+			await this.#input(
+				KEEP_SCRIPT,
+				LINK_COMMAND.keep,
+				record,
+				"DevHub の記録を保存しませんでした",
+			);
+		});
+	}
+
+	#logged(
+		line: string,
+		afterOffset: number,
+		at: number,
+		log: (record: string) => Promise<void>,
+	): Promise<void> {
 		if (line.includes("\n")) {
 			throw new Error(
 				"a line written to an Agent host must not contain a newline",
@@ -551,21 +480,7 @@ export class HostLink {
 		if (!Number.isSafeInteger(afterOffset) || afterOffset < 0) {
 			throw new Error(`${String(afterOffset)} is not a journal offset`);
 		}
-		const next = this.#writes.then(async () => {
-			await this.#input(
-				WRITE_SCRIPT,
-				"devhub-agent-write",
-				`${String(afterOffset)} ${line}\n`,
-				"行を受け取りませんでした",
-			);
-		});
-		// Only the order is kept here; the failure itself is `next`'s, and it
-		// goes to the caller that asked for this write.
-		this.#writes = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
+		return this.#writes.run(() => log(writtenRecord(line, afterOffset, at)));
 	}
 
 	/**
@@ -580,26 +495,18 @@ export class HostLink {
 	 * many lines long — and goes to the host as `argvWords` frames it. The mark's lines are journal lines, so none of them may
 	 * contain a newline, as a written line may not.
 	 */
-	restart(cli: RestartedCli, mark: readonly string[]): Promise<void> {
-		if (mark.length === 0) throw new Error("a restart's mark has no line");
-		if (mark.some((line) => line.includes("\n"))) {
-			throw new Error("a restart's mark line must not contain a newline");
-		}
+	restart(cli: HostArgv, mark: readonly string[]): Promise<void> {
+		const lines = markLines(mark);
 		const argv = [cli.file, ...cli.args];
 		const words = argvWords(argv);
-		const next = this.#writes.then(async () => {
+		return this.#writes.run(async () => {
 			await this.#input(
 				RESTART_SCRIPT,
-				"devhub-agent-restart",
-				`${String(argv.length)}\n${words}${mark.map((line) => `${line}\n`).join("")}`,
+				LINK_COMMAND.restart,
+				`${String(argv.length)}\n${words}${lines}`,
 				"CLI を再び始めませんでした",
 			);
 		});
-		this.#writes = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
 	}
 
 	/**
@@ -608,76 +515,82 @@ export class HostLink {
 	 * host to put in the journal, and the old host's processes are written
 	 * down for it to stop — when the system names the process at the recorded
 	 * pid as this directory's host (`identified`); otherwise nothing will be
-	 * signalled (`unidentified`). In order with the writes. Signals nothing
+	 * signalled (`unidentified`). A host that is over leaves at most a CLI that
+	 * outlived it (`over`). In order with the writes. Signals nothing
 	 * itself: whoever starts the next host closes this one's pane.
 	 */
 	beginReplacement(
 		mark: readonly string[],
 	): Promise<(typeof REPLACED)[keyof typeof REPLACED]> {
-		if (mark.length === 0) throw new Error("a restart's mark has no line");
-		if (mark.some((line) => line.includes("\n"))) {
-			throw new Error("a restart's mark line must not contain a newline");
-		}
-		const next = this.#writes.then(async () => {
+		const lines = markLines(mark);
+		return this.#writes.run(async () => {
 			const said = (
 				await this.#input(
 					REPLACE_SCRIPT,
-					"devhub-agent-replace",
-					mark.map((line) => `${line}\n`).join(""),
+					LINK_COMMAND.replace,
+					lines,
 					"代わりのホストを迎える準備ができませんでした",
 				)
 			)
 				.toString("utf8")
 				.trim();
-			if (said === REPLACED.identified || said === REPLACED.unidentified)
+			if (
+				said === REPLACED.over ||
+				said === REPLACED.identified ||
+				said === REPLACED.unidentified
+			)
 				return said;
 			throw new HostLinkFailure(
 				"unreadable",
-				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は、記録した pid が誰のプロセスかを答えませんでした: ${JSON.stringify(said)}`,
+				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は、記録した pid が誰のプロセスかを答えませんでした: ${JSON.stringify(said)}`,
 				undefined,
 			);
 		});
-		this.#writes = next.then(
-			() => undefined,
-			() => undefined,
-		);
-		return next;
 	}
 
 	/** The host was not replaced after all: it is as it was (`UNREPLACE_SCRIPT`). */
 	async abandonReplacement(): Promise<void> {
 		await this.#input(
 			UNREPLACE_SCRIPT,
-			"devhub-agent-unreplace",
+			LINK_COMMAND.unreplace,
 			"",
 			"元の状態に戻せませんでした",
 		);
 	}
 
-	/** Run one of the host's input scripts with `stdin`; its refusals are `HostLinkFailure`s. */
+	/**
+	 * Run one of the host's input scripts with `stdin`; its refusals are
+	 * `HostLinkFailure`s, worded by `refused`, and by `unanswered` when no
+	 * answer came and that is not the same thing.
+	 */
 	async #input(
 		script: string,
-		name: string,
+		name: (typeof LINK_COMMAND)[keyof typeof LINK_COMMAND],
 		stdin: string,
 		refused: string,
+		unanswered: {
+			readonly code: "write_failed" | "write_unanswered";
+			readonly said: string;
+		} = { code: "write_failed", said: refused },
+		extra: readonly string[] = [],
 	): Promise<Buffer> {
 		const result = await this.#exec(
 			{
-				argv: ["/bin/sh", "-c", script, name, this.#directory],
+				argv: machineScript(script, [this.#directory, ...extra], name),
 				stdin: Buffer.from(stdin, "utf8"),
 				deadline: OperationDeadline.in(this.#writeTimeoutMs),
 				cancel: new CancellationToken(),
 				limits: limits("書き込み", this.#directory),
 			},
-			"write_failed",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は${refused}`,
+			unanswered.code,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は${unanswered.said}`,
 		);
 		if (result.code === 0) return result.stdout;
-		const said = `${lastLine(result.stderr)}${machineNote(this.#runtime.where)}`;
+		const said = `${saidIn(result.stderr)}${machineNote(this.#runtime.names)}`;
 		if (result.code === REAP_EXIT.leftRunning) {
 			throw new HostLinkFailure(
 				"left_running",
-				`${result.stderr.toString("utf8").trim().split("\n").join("; ")}${machineNote(this.#runtime.where)}`,
+				`${programSaid(result.stderr.toString("utf8")).split("\n").join("; ")}${machineNote(this.#runtime.names)}`,
 				undefined,
 			);
 		}
@@ -692,15 +605,15 @@ export class HostLink {
 				"state_missing",
 				stateMissing(
 					this.#directory,
-					this.#runtime.where,
-					lastLine(result.stderr),
+					this.#runtime.names,
+					saidIn(result.stderr),
 				),
 				undefined,
 			);
 		}
 		throw new HostLinkFailure(
 			"write_failed",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) は${refused} (exit ${String(result.code ?? result.signal)}): ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) は${refused} (${exitOf(result)}): ${saidIn(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -712,6 +625,7 @@ export class HostLink {
 	async journalSize(): Promise<number> {
 		const result = await this.#read(
 			'[ -f "$1/out" ] || { echo 0; exit 0; }; exec wc -c < "$1/out"',
+			LINK_COMMAND.journalSize,
 			[],
 			limits("ジャーナルの大きさ", this.#directory),
 			"ジャーナルの大きさの読み取り",
@@ -729,6 +643,7 @@ export class HostLink {
 	async lastActivity(): Promise<LastActivity | undefined> {
 		const result = await this.#read(
 			LAST_ACTIVITY_SCRIPT,
+			LINK_COMMAND.lastActivity,
 			[],
 			limits("ジャーナルの経過時間", this.#directory),
 			"ジャーナルの経過時間の読み取り",
@@ -740,7 +655,7 @@ export class HostLink {
 		const unreadable = () =>
 			new HostLinkFailure(
 				"unreadable",
-				`ジャーナルの経過時間 (${machinePrefix(this.#runtime.where)}${this.#directory}) が DevHub の書いた形ではありません: ${JSON.stringify(text)}`,
+				`ジャーナルの経過時間 (${machinePrefix(this.#runtime.names)}${this.#directory}) が DevHub の書いた形ではありません: ${JSON.stringify(text)}`,
 				undefined,
 			);
 		const journalAge = Number(journal);
@@ -768,6 +683,7 @@ export class HostLink {
 	async markIdle(offset: number, agoSeconds: number): Promise<void> {
 		const result = await this.#read(
 			MARK_IDLE_SCRIPT,
+			LINK_COMMAND.markIdle,
 			[String(offset), String(Math.max(0, Math.round(agoSeconds)))],
 			limits("待機の記録", this.#directory),
 			"エージェントが待機に入った時刻の記録",
@@ -776,7 +692,7 @@ export class HostLink {
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"write_failed",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) に、エージェントが待機に入った時刻を記録できませんでした: ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) に、エージェントが待機に入った時刻を記録できませんでした: ${saidIn(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -785,6 +701,7 @@ export class HostLink {
 	async sentLog(): Promise<readonly SentRecord[]> {
 		const result = await this.#read(
 			SENT_LOG_SCRIPT,
+			LINK_COMMAND.sentLog,
 			[],
 			limits("入力ログ", this.#directory),
 			"入力ログの読み取り",
@@ -794,8 +711,8 @@ export class HostLink {
 				"state_missing",
 				stateMissing(
 					this.#directory,
-					this.#runtime.where,
-					lastLine(result.stderr),
+					this.#runtime.names,
+					saidIn(result.stderr),
 				),
 				undefined,
 			);
@@ -806,7 +723,7 @@ export class HostLink {
 		if (!text.endsWith("\n")) {
 			throw new HostLinkFailure(
 				"unreadable",
-				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の入力ログが行の途中で終わっています`,
+				`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の入力ログが行の途中で終わっています`,
 				undefined,
 			);
 		}
@@ -814,31 +731,50 @@ export class HostLink {
 			.slice(0, -1)
 			.split("\n")
 			.map((entry, index) => {
-				const match = /^(\d+) /u.exec(entry);
+				const match = /^(\d+)(?:@(\d+))? /u.exec(entry);
 				if (match === null) {
 					throw new HostLinkFailure(
 						"unreadable",
-						`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
+						`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
 						undefined,
 					);
 				}
 				return {
 					afterOffset: Number(match[1]),
+					...(match[2] === undefined ? {} : { at: Number(match[2]) }),
 					line: entry.slice(match[0].length),
 				};
 			});
 	}
 
 	/**
-	 * How the host ended, for a host that is no longer running.
-	 *
-	 * Asked once, after its session is gone. A host that is still running
-	 * when this is asked is a caller that got the order wrong, and it throws
-	 * rather than guessing an ending that has not happened.
+	 * Whether the host is over — and, when it is, that and how it ended are in
+	 * the journal (`OVER_SCRIPT`, `overMark`), where a replay finds them:
+	 * `said` now, or `known` from before. Said once, and `again` only for a
+	 * start of the CLI that came to nothing. `running` while the host runs, or
+	 * is on its way: one that has written nothing yet has not ended, which the
+	 * journal's stream waits for and says (`host_not_started`).
 	 */
-	async ending(): Promise<HostEnding> {
+	async over(again: boolean): Promise<HostOver> {
+		const ending = await this.ending();
+		if (ending === undefined) return "running";
+		const said = await this.#input(
+			OVER_SCRIPT,
+			LINK_COMMAND.over,
+			`${overMark(ending)}\n`,
+			"CLI が終了したことを記録できませんでした",
+			undefined,
+			again ? ["again"] : [],
+		);
+		const answer = said.toString("utf8").trim();
+		return answer === "running" || answer === "known" ? answer : "said";
+	}
+
+	/** How the host ended (`ENDING_SCRIPT`); undefined for one that has not. */
+	async ending(): Promise<HostEnding | undefined> {
 		const result = await this.#read(
 			ENDING_SCRIPT,
+			LINK_COMMAND.ending,
 			[],
 			limits("終わり方", this.#directory),
 			"終わり方の読み取り",
@@ -851,17 +787,11 @@ export class HostLink {
 		if (verdict === "missing") {
 			throw new HostLinkFailure(
 				"state_missing",
-				`ホストの状態 (${machinePrefix(this.#runtime.where)}${this.#directory}) がありません`,
+				stateMissing(this.#directory, this.#runtime.names, ""),
 				undefined,
 			);
 		}
-		if (verdict === "running") {
-			throw new HostLinkFailure(
-				"host_running",
-				`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) はまだ動いているため、終わり方はまだありません`,
-				undefined,
-			);
-		}
+		if (verdict === "running" || verdict === "starting") return undefined;
 		if (verdict === "vanished") return { kind: "vanished", stderrTail };
 		const written = verdict.startsWith("exit ") ? verdict.slice(5) : undefined;
 		if (written === "host") return { kind: "host_failed", stderrTail };
@@ -870,7 +800,7 @@ export class HostLink {
 		}
 		throw new HostLinkFailure(
 			"unreadable",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) が DevHub の読めない終わり方を書きました: ${JSON.stringify(verdict)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) が DevHub の読めない終わり方を書きました: ${JSON.stringify(verdict)}`,
 			undefined,
 		);
 	}
@@ -879,6 +809,7 @@ export class HostLink {
 	async #readFrom(offset: number): Promise<Buffer> {
 		const result = await this.#read(
 			'exec tail -c "+$2" -- "$1/out"',
+			LINK_COMMAND.journalEnd,
 			[String(offset + 1)],
 			limits("ジャーナル", posix.join(this.#directory, "out")),
 			"ジャーナルの末尾の読み取り",
@@ -894,6 +825,7 @@ export class HostLink {
 	 */
 	#read(
 		script: string,
+		name: (typeof LINK_COMMAND)[keyof typeof LINK_COMMAND],
 		extra: readonly string[],
 		bounds: ExecLimits,
 		doing: string,
@@ -901,27 +833,20 @@ export class HostLink {
 	): Promise<ExecResult> {
 		return this.#exec(
 			{
-				argv: [
-					"/bin/sh",
-					"-c",
-					script,
-					"devhub-agent-read",
-					this.#directory,
-					...extra,
-				],
+				argv: machineScript(script, [this.#directory, ...extra], name),
 				deadline: OperationDeadline.in(HOST_READ_TIMEOUT_MS),
 				cancel: new CancellationToken(),
 				limits: bounds,
 			},
 			code,
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) で${doing}ができませんでした`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) で${doing}ができませんでした`,
 		);
 	}
 
 	/** Every command a link runs on its machine: the machine's failure is the link's (`linkFailure`). */
 	async #exec(
 		request: ExecRequest,
-		code: "read_failed" | "write_failed",
+		code: "read_failed" | "write_failed" | "write_unanswered",
 		said: string,
 	): Promise<ExecResult> {
 		try {
@@ -936,7 +861,7 @@ export class HostLink {
 		if (result.code === 0) return;
 		throw new HostLinkFailure(
 			"unreadable",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) の${what}を読めませんでした: ${lastLine(result.stderr)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の${what}を読めませんでした: ${saidIn(result.stderr)}`,
 			undefined,
 		);
 	}
@@ -948,16 +873,14 @@ export class HostLink {
 	#streamLost(failure: unknown, offset: number): HostLinkFailure {
 		return new HostLinkFailure(
 			machineFailure(failure) === "sign_in" ? "sign_in_failed" : "stream_lost",
-			`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルを見失いました: ${describe(failure)}`,
+			`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルを見失いました: ${hostFailureWords(failure)}`,
 			offset,
 			{ cause: failure },
 		);
 	}
 
 	#streamFailure(
-		code: number | null,
-		signal: string | null,
-		stderr: Buffer,
+		{ code, signal, stderr }: StreamEnd,
 		offset: number,
 	): HostLinkFailure {
 		// The three it stops with itself are in its own words; anything else
@@ -967,26 +890,26 @@ export class HostLink {
 			case STREAM_EXIT.truncated:
 				return new HostLinkFailure(
 					"journal_truncated",
-					`${said}${machineNote(this.#runtime.where)}`,
+					`${said}${machineNote(this.#runtime.names)}`,
 					offset,
 				);
 			case STREAM_EXIT.notStarted:
 				return new HostLinkFailure(
 					"host_not_started",
-					`${said}${machineNote(this.#runtime.where)}`,
+					`${said}${machineNote(this.#runtime.names)}`,
 					offset,
 				);
 			case STREAM_EXIT.stateMissing:
 				return new HostLinkFailure(
 					"state_missing",
-					stateMissing(this.#directory, this.#runtime.where, said),
+					stateMissing(this.#directory, this.#runtime.names, said),
 					offset,
 				);
 			default: {
-				const last = lastLine(stderr);
+				const why = saidIn(stderr);
 				return new HostLinkFailure(
 					"stream_lost",
-					`エージェントホスト (${machinePrefix(this.#runtime.where)}${this.#directory}) のジャーナルが止まりました (${code === null ? `signal ${String(signal)}` : `exit ${String(code)}`})${last.length === 0 ? "" : `: ${last}`}`,
+					`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) のジャーナルが止まりました (${code === null ? `signal ${String(signal)}` : `exit ${String(code)}`})${why.length === 0 ? "" : `: ${why}`}`,
 					offset,
 				);
 			}

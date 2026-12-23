@@ -23,18 +23,15 @@
  * The colour is the strictest level (`usageLevel.ts`) among every window, a
  * reset one counting as empty, so a weekly window near its end still turns
  * the row. When that colour comes from a window other than the shown one, the
- * caption names it by the CLI's own label: *Approaching 7-day limit*, *7-day
- * limit nearly reached*.
+ * caption names it with its own figure: *週間枠 81%（上限に接近）*.
  */
 
+import {
+  usageWindowWords,
+  windowAt,
+  type UsageWindow,
+} from "../../../model/usage";
 import { usageLevel, type UsageLevel } from "../../usageLevel";
-
-export interface UsageWindow {
-  readonly window: string;
-  readonly durationMinutes?: number | undefined;
-  readonly usedPercent?: number | undefined;
-  readonly resetsAt?: number | undefined;
-}
 
 export interface UsageRow {
   /** The shown window's label. */
@@ -74,7 +71,7 @@ export function usageRow(
     level: strictest.level,
     caption:
       RANK[strictest.level] > RANK[shown.level]
-        ? caption(strictest.window, strictest.level)
+        ? caption(strictest)
         : undefined,
   };
 }
@@ -92,33 +89,18 @@ interface Reading {
 /** What a window's last reading says of it now. */
 function asOf(one: UsageWindow, now: number): Reading {
   const minutes = one.durationMinutes ?? Infinity;
-  const stale = one.resetsAt !== undefined && one.resetsAt <= now;
-  const usedPercent = stale ? 0 : one.usedPercent;
+  const { reset, usedPercent, resetsAt } = windowAt(one, now);
   return {
     window: one.window,
     minutes,
     usedPercent,
-    resetsAt: stale ? undefined : one.resetsAt,
-    stale,
+    resetsAt,
+    stale: reset,
     level: usageLevel(usedPercent),
   };
 }
 
-function caption(window: string, level: UsageLevel): string {
-  const label = usageWindowWords(window);
-  return level === "at" ? `${label}の上限にほぼ到達` : `${label}の上限に接近`;
-}
-
-/**
- * A window's name as the person reads it: `5-hour` → `5 時間枠`, `7-day Opus`
- * → `7 日枠（Opus）`. The name itself is the CLI's (and `devhub --tell`'s); a
- * name of no known shape is shown as it is.
- */
-export function usageWindowWords(window: string): string {
-  const match = /^(\d+)-(minute|hour|day)(?: (.+))?$/iu.exec(window);
-  if (match === null) return window;
-  const unit = { minute: "分", hour: "時間", day: "日" }[
-    match[2]!.toLowerCase() as "minute" | "hour" | "day"
-  ];
-  return `${match[1]!} ${unit}枠${match[3] === undefined ? "" : `（${match[3]}）`}`;
+/** The other window, by its name and its own figure: the row's figure is not of it. */
+function caption({ window, level, usedPercent }: Reading): string {
+  return `${usageWindowWords(window)} ${String(Math.round(usedPercent ?? 0))}%（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;
 }

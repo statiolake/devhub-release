@@ -1,3 +1,4 @@
+import { escalationId } from "../../model/orchestrationIds.js";
 import {
 	mkdirSync,
 	readFileSync,
@@ -11,7 +12,9 @@ import {
 	EscalationFileError,
 	importEscalationFiles,
 } from "./escalationFiles.js";
-import { makeTempDir } from "../../model/testTemp.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+
+const PNG = "\x89PNG\r\n\x1a\n";
 
 function world() {
 	const base = realpathSync(makeTempDir("devhub-esc-files-"));
@@ -21,7 +24,7 @@ function world() {
 	const store = join(base, "userData/devhub/escalations");
 	for (const dir of [join(worktree, "out"), orchestrator, elsewhere])
 		mkdirSync(dir, { recursive: true });
-	writeFileSync(join(worktree, "out/list.png"), "PNG-BYTES");
+	writeFileSync(join(worktree, "out/list.png"), PNG, "latin1");
 	writeFileSync(join(worktree, "out/flow.svg"), "<svg/>");
 	writeFileSync(join(elsewhere, "secret.png"), "NOPE");
 	symlinkSync(join(elsewhere, "secret.png"), join(worktree, "out/leak.png"));
@@ -31,7 +34,7 @@ function world() {
 		store,
 		place: {
 			storeRoot: store,
-			id: 7,
+			id: escalationId(7),
 			baseDir: worktree,
 			allowedRoots: [worktree, orchestrator],
 		},
@@ -57,7 +60,7 @@ describe("an escalation's pictures, kept with it", () => {
 			{ from: join(worktree, "out/list.png"), to: png },
 			{ from: join(worktree, "out/flow.svg"), to: svg },
 		]);
-		expect(readFileSync(png, "utf8")).toBe("PNG-BYTES");
+		expect(readFileSync(png, "latin1")).toBe(PNG);
 		expect(readFileSync(svg, "utf8")).toBe("<svg/>");
 		expect(markdown).toBe(
 			[
@@ -105,12 +108,32 @@ describe("an escalation's pictures, kept with it", () => {
 		).toThrow(/relative/u);
 	});
 
+	it("takes every picture DevHub knows, and refuses what is none by its bytes; what is embedded otherwise stays", () => {
+		const { worktree, store, place } = world();
+		const put = (name: string, bytes: string) =>
+			writeFileSync(join(worktree, "out", name), bytes, "latin1");
+		put("a.avif", "\0\0\0\x18ftypavif\0\0\0\0avifmif1");
+		put("b.bmp", "BM\x46\0\0\0\0\0\0\0\x36\0\0\0");
+		put("photo.heic", "\0\0\0\x18ftypheic\0\0\0\0mif1heic");
+		put("log.png", "a log");
+		expect(
+			importEscalationFiles(
+				"![a](out/a.avif) ![b](out/b.bmp) ![deck](out/deck.md)",
+				place,
+			).files.map(({ to }) => to),
+		).toEqual([join(store, "7/1-a.avif"), join(store, "7/1-b.bmp")]);
+		for (const name of ["photo.heic", "log.png"])
+			expect(() => importEscalationFiles(`![x](out/${name})`, place)).toThrow(
+				new RegExp(`${name} は画像として扱えません`, "u"),
+			);
+	});
+
 	it("keeps to a size per file and in all", () => {
 		const { worktree, place } = world();
 		writeFileSync(join(worktree, "out/big.png"), Buffer.alloc(2048));
 		expect(() =>
 			importEscalationFiles("![b](out/big.png)", { ...place, maxFile: 1024 }),
-		).toThrow(/at most 0\.0 MB|files of at most/u);
+		).toThrow(/at most 0 MB|files of at most/u);
 		expect(() =>
 			importEscalationFiles("![a](out/list.png) ![b](out/flow.svg)", {
 				...place,

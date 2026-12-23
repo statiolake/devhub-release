@@ -11,7 +11,7 @@ describeRuntimeContract("local", () => new LocalRuntime());
 describe("the local runtime's environment", () => {
 	it("gives a program exactly the environment its caller names, and nothing of the machine's", async () => {
 		// A caller that keeps a program's environment narrow (tmux's, git's)
-		// still gets only what it gave; the machine's own is for a caller
+		// gets only what it gave; the machine's own is for a caller
 		// that names none.
 		const runtime = new LocalRuntime();
 		expect((await runtime.environment())["HOME"]).toBeTruthy();

@@ -35,7 +35,7 @@ describe("the theme DevHub wears", () => {
 		h.setDark(false);
 		expect(h.theme.wornName()).toBe("DevHub Light");
 		expect(h.theme.palette().base).toBe("light");
-		expect(h.theme.terminalPalette().background).toBe("#ffffff");
+		expect(h.theme.wornTheme().background).toBe("#ffffff");
 		expect(h.changes()).toBe(1);
 	});
 
@@ -55,7 +55,7 @@ describe("the theme DevHub wears", () => {
 		h.theme.configure({ light: "Nord", dark: "Nord" }, [
 			{ ...MINE, name: "Nord" },
 		]);
-		expect(h.theme.terminalPalette().background).toBe("#101010");
+		expect(h.theme.wornTheme().background).toBe("#101010");
 		expect(h.theme.available()[0]).toEqual({
 			name: "Nord",
 			kind: "dark",

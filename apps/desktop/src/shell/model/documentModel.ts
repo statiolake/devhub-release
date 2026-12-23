@@ -1,19 +1,19 @@
 /**
  * The document's one Model: main's facts as they arrive in the window's
- * document, and the document's own two (its size, and what the pointer is
- * saying while a divider is dragged). Every view of the document derives
+ * document, and the document's own two (its size, and what it draws over
+ * them until main has it: `LayoutPreview`). Every view of the document derives
  * what it draws from here, through a selector (`useModel`); nothing keeps a
  * copy of a fact.
  *
  * # How a fact arrives
  *
  * Each part is subscribed once for the document, the first time anything
- * reads it, and read once from main (or replayed, for the snapshot); its
- * ordering rule is decided as it arrives (`offer`), so what waits is always
- * the newest. What arrives within one frame is applied together, at the
- * frame (`flush`): one push of the snapshot, the arrangement and the title
- * for one Workspace switch is one change of the Model and one commit, not
- * three.
+ * reads it: main tells it as it stands, then each time it changes, in order.
+ * An act answers with the snapshot too, which says which is newer (`#offer`).
+ * What waits is always the newest. What arrives within
+ * one frame is applied together, at the frame (`flush`): one push of the
+ * snapshot, the arrangement and the title for one Workspace switch is one
+ * change of the Model and one commit, not three.
  *
  * Applied, a value keeps every part equal to the last one's as the last
  * one's object (`shareStructure`): a Workspace, an Agent, a region that did
@@ -26,85 +26,129 @@
  * frame.
  */
 
+import { Listeners } from "../../model/listeners";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type {
-  AgentProfiles,
-  AppAppearance,
-  AppError,
-  AppIntent,
-  AppOutcome,
-  AppSnapshot,
+  AppIntentWire,
+  AppOutcomeWire,
+  AppSnapshotWire,
   ConfirmationPurposeWire,
   ContextWire,
+  OrchestratorPlaceWire,
+  OrchestratorViewStateWire,
 } from "../../ipc/appShell";
-import {
-  EMPTY_BOARD,
-  type AgentActionWire,
-  type KeyboardPlacementWire,
-  type OpenModal,
-  type OrchestratorBoardWire,
-  type RepositoryStatusWire,
-  type ShellBridge,
-  type UsageLimitsWire,
-  type WindowArrangementWire,
-} from "../../ipc/contract";
-import type { LayoutSize, TreeDividing } from "../../model/windowLayout";
+import type { AppErrorWire } from "../../ipc/failure";
+import { type ShellBridge } from "../../ipc/contract";
+import { EMPTY_BOARD, GITHUB_IDLE } from "../../ipc/orchestratorBoard";
+import type { KeyboardPlacedWire } from "../../ipc/window";
+import type { Size } from "../../model/geometry";
+import { taskId } from "../../model/orchestrationIds";
+import { GRAPH_VIEW } from "../../model/orchestratorView";
+import type { TreeDividing } from "../../model/windowLayout";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { shareStructure } from "./sharedStructure";
 
 /**
- * What the pointer says while it says it: a divider being dragged, the
- * compact Sidebar floating. Each is the document's own until the person
- * lets go, when main is told the result and the preview goes.
+ * Where the page is, when that is not what main's snapshot says: a Workspace
+ * the person has just chosen, until main is there too, and on the phone its
+ * own address (`web/here.ts`), which main's selection never is. It is
+ * drawn over the snapshot (`contextOf`, `usePaneView`), never written into it.
+ */
+export interface Here {
+  readonly context?: ContextWire;
+  /** The tree that goes with it (`previewed`). */
+  readonly editorKey?: string;
+  /** What the Orchestrator's pane shows. */
+  readonly view?: OrchestratorViewStateWire;
+}
+
+/**
+ * What the document says while it says it, drawn over what main said: a
+ * divider being dragged, the compact Sidebar floating, where the page is
+ * (`Here`). Each is the document's own until main is told the result; it
+ * stays drawn until main's own is (`previewUntil`).
  */
 export interface LayoutPreview {
+  readonly here?: Here;
+  /** What the Orchestrator's pane was just told to show, until main says it (`#foreseeView`). */
+  readonly orchestratorView?: OrchestratorViewStateWire;
   readonly sidebarWidth?: number;
   readonly sidebarOverlay?: boolean;
   /** A tree's seam being dragged (`PaneApp.tsx`). */
   readonly dividing?: TreeDividing;
 }
 
-export interface Model {
-  /** Main's projection; undefined until the first one arrives. */
-  readonly snapshot: AppSnapshot | undefined;
-  readonly appearance: AppAppearance | undefined;
-  /** What the window holds (`WindowArrangementWire`). */
-  readonly arrangement: WindowArrangementWire | undefined;
+/**
+ * The parts main tells the document as they stand, each by the bridge's way
+ * to hear it, which says what it is. A new one is a line here, and its value
+ * until main has said it in `UNTIL_SAID` where that is not "nothing".
+ */
+const PUSHED = {
+  /** Main's projection. */
+  snapshot: "onSnapshot",
+  promptCaches: "onPromptCaches",
+  appearance: "onAppearance",
+  /** What the window holds. */
+  arrangement: "onWindowArrangement",
   /** The questions on the modal layer. */
-  readonly modals: readonly OpenModal[];
+  modals: "onModals",
+  repositoryStatus: "onRepositoryStatus",
+  usageLimits: "onUsageLimits",
+  board: "onOrchestratorBoard",
+  githubStatus: "onGitHubStatus",
+  agentProfiles: "onAgentProfiles",
+  agentActions: "onAgentActions",
+  /** The window's name, as main gave it to the OS. */
+  windowTitle: "onWindowTitle",
+  /** Whether the chord prefix is armed. */
+  chordKeys: "onChordKeys",
+} as const satisfies Readonly<Record<string, keyof ShellBridge>>;
+
+type PushedPart = keyof typeof PUSHED;
+
+/** What main says of a part. */
+type Said<P extends PushedPart> = Parameters<
+  Parameters<ShellBridge[(typeof PUSHED)[P]]>[0]
+>[0];
+
+/** What stands before main has said a part; one not here is undefined until then. */
+const UNTIL_SAID = {
+  promptCaches: {},
+  modals: [],
+  repositoryStatus: { workspaces: [] },
+  usageLimits: { clis: [] },
+  board: EMPTY_BOARD,
+  githubStatus: GITHUB_IDLE,
+  agentProfiles: {
+    availability: "unavailable",
+    diagnostic: "projection_unavailable",
+    profiles: [],
+  },
+  agentActions: [],
+  windowTitle: "",
+} as const satisfies { readonly [P in PushedPart]?: Said<P> };
+
+type PushedParts = {
+  readonly [P in PushedPart]:
+    | Said<P>
+    | (P extends keyof typeof UNTIL_SAID ? never : undefined);
+};
+
+export interface Model extends PushedParts {
   /**
    * Where main placed the keyboard, newest first: applied with the
    * arrangement it is for, so a placement said and replaced within one
    * frame is never acted on (`window/keyboard.ts`).
    */
-  readonly placement: PlacementArrival | undefined;
-  readonly repositoryStatus: RepositoryStatusWire;
-  readonly usageLimits: UsageLimitsWire;
-  readonly board: OrchestratorBoardWire;
-  readonly agentProfiles: AgentProfiles;
-  readonly agentActions: readonly AgentActionWire[];
-  /** The window's name, as main gave it to the OS. */
-  readonly windowTitle: string;
-  /** Whether the chord prefix is armed. */
-  readonly chordArmed: boolean;
+  readonly placement: KeyboardPlacedWire | undefined;
   /** The document's size. */
-  readonly size: LayoutSize;
-  /** What the pointer says now. */
+  readonly size: Size;
+  /** What the document says over main's now. */
   readonly preview: LayoutPreview;
 }
 
-export type Part = keyof Model;
-
-/**
- * One placement as it arrived. Each one said is a change of the Model,
- * even one equal to the last: main says it again to put back a focus the
- * document lost (the window's own focus coming back).
- */
-export interface PlacementArrival {
-  readonly wire: KeyboardPlacementWire;
-  readonly arrival: number;
-}
+export type DocumentPart = keyof Model;
 
 /** What a dispatch came back asking to have confirmed. */
 export interface PendingConfirmation {
@@ -112,14 +156,7 @@ export interface PendingConfirmation {
   readonly purpose: ConfirmationPurposeWire;
 }
 
-const PROFILES_UNAVAILABLE: AgentProfiles = {
-  sequence: 1,
-  availability: "unavailable",
-  diagnostic: "projection_unavailable",
-  profiles: [],
-};
-
-function windowSize(): LayoutSize {
+function windowSize(): Size {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
@@ -129,35 +166,29 @@ function windowSize(): LayoutSize {
  */
 export function raiseUnlessReported(
   bridge: Pick<ShellBridge, "raiseFailure">,
-  error: AppError,
+  error: AppErrorWire,
 ): void {
   if (error.reported === true) return;
   bridge.raiseFailure(error);
 }
 
 interface Listener {
-  readonly parts: ReadonlySet<Part>;
+  readonly parts: ReadonlySet<DocumentPart>;
   readonly heard: () => void;
 }
 
 export class DocumentModel {
   #model: Model;
   readonly #bridge: ShellBridge;
-  readonly #connected = new Set<Part>();
-  readonly #pending = new Map<Part, unknown>();
-  readonly #listeners = new Set<Listener>();
+  readonly #connected = new Set<DocumentPart>();
+  readonly #pending = new Map<DocumentPart, unknown>();
+  readonly #listeners = new Listeners<Listener>();
   /** What was said apart from the Model, to apply with it (`atFrame`). */
   readonly #alongside: (() => void)[] = [];
   #frame: number | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  /** Each part's newest said, by its own clock (`offer`). */
+  /** The newest of what an act answers with too (`#offer`). */
   #snapshotRevision = -1;
-  #arrangementRevision = -1;
-  #appearanceSequence = -1;
-  #repositorySequence = -1;
-  #boardRevision = -1;
-  #profilesSequence = 0;
-  #placementArrival = 0;
 
   constructor(bridge: ShellBridge) {
     this.#bridge = bridge;
@@ -165,15 +196,9 @@ export class DocumentModel {
       snapshot: undefined,
       appearance: undefined,
       arrangement: undefined,
-      modals: [],
+      chordKeys: undefined,
+      ...UNTIL_SAID,
       placement: undefined,
-      repositoryStatus: { sequence: 0, workspaces: [] },
-      usageLimits: { clis: [] },
-      board: EMPTY_BOARD,
-      agentProfiles: PROFILES_UNAVAILABLE,
-      agentActions: [],
-      windowTitle: "",
-      chordArmed: false,
       size: windowSize(),
       preview: {},
     };
@@ -186,13 +211,10 @@ export class DocumentModel {
    * Hear every change of `parts`, connecting each the first time it is
    * read. Returns the unsubscribing.
    */
-  subscribe(parts: readonly Part[], heard: () => void): () => void {
+  subscribe(parts: readonly DocumentPart[], heard: () => void): () => void {
     for (const part of parts) this.#connect(part);
     const listener: Listener = { parts: new Set(parts), heard };
-    this.#listeners.add(listener);
-    return () => {
-      this.#listeners.delete(listener);
-    };
+    return this.#listeners.add(listener);
   }
 
   /** Hand a failure to main. What arrived is never raised again. */
@@ -207,17 +229,15 @@ export class DocumentModel {
    * and answered. A refusal is raised.
    */
   readonly dispatch = async (
-    intent: AppIntent,
+    intent: AppIntentWire,
     confirm: (confirmation: PendingConfirmation) => void = this.#askMain,
-  ): Promise<AppOutcome | undefined> => {
+  ): Promise<AppOutcomeWire | undefined> => {
     // Asked first, then drawn: main starts on it while the document draws.
     const asked = this.#bridge.dispatch(intent);
-    const foreseen = this.#foresee(intent);
+    this.foresee(intent, asked);
     try {
       const outcome = await asked;
       this.applySnapshot(outcome.snapshot);
-      if (foreseen !== undefined)
-        this.#settleForeseen(foreseen, outcome.snapshot);
       if (outcome.kind === "confirmation_required")
         confirm({
           confirmationId: outcome.confirmationId,
@@ -225,13 +245,6 @@ export class DocumentModel {
         });
       return outcome;
     } catch (error) {
-      if (foreseen !== undefined) {
-        // Refused: what was drawn ahead is main's again.
-        this.#settleForeseen(foreseen, undefined);
-        void this.#bridge.getSnapshot().then((snapshot) => {
-          this.#offer("snapshot", snapshot);
-        }, this.raise);
-      }
       this.raise(error);
       return undefined;
     }
@@ -241,58 +254,54 @@ export class DocumentModel {
    * Draw what a move the document can see the end of will show, now,
    * before main has it: going to a Workspace whose tree the window holds
    * (every one, `WindowArrangementWire.trees`) shows that tree and selects
-   * its row in this frame, from what the document already knows. Main's
-   * answer is the fact, and replaces it when it comes, as any push does: its
-   * revision is newer. What was foreseen, to check main's answer against
-   * (`#settleForeseen`).
+   * its row in this frame, from what the document already knows. It is drawn
+   * until main has answered: what main shows then was told before the answer
+   * (`main/shell/documentOutbox.ts`), wherever it went. So is what the
+   * Orchestrator's pane is told to show.
    */
-  #foresee(intent: AppIntent): ContextWire | undefined {
+  foresee(intent: AppIntentWire, asked: Promise<unknown>): void {
+    this.#foreseeView(intent, asked);
     if (intent.type !== "select_context" || intent.context.kind !== "workspace")
-      return undefined;
-    const { snapshot, arrangement } = this.#model;
-    if (snapshot === undefined || arrangement === undefined) return undefined;
-    if (arrangement.state.surface.kind !== "editor") return undefined;
-    const { workspaceId } = intent.context;
+      return;
+    const { arrangement } = this.#model;
+    if (arrangement?.state.surface.kind !== "editor") return;
+    const { context } = intent;
     const tree = arrangement.trees.find(
-      (one) => one.workspaceId === workspaceId,
+      (one) => one.workspaceId === context.workspaceId,
     );
-    if (tree === undefined) return undefined;
-    this.#applyNow({
-      snapshot: {
-        ...snapshot,
-        selection: { ...snapshot.selection, context: intent.context },
-      },
-      arrangement: {
-        ...arrangement,
-        state: {
-          ...arrangement.state,
-          surface: { kind: "editor", editorKey: tree.editorKey },
-        },
+    if (tree === undefined) return;
+    this.preview({
+      here: {
+        context: { kind: "workspace", workspaceId: tree.workspaceId },
+        editorKey: tree.editorKey,
       },
     });
-    return intent.context;
+    this.previewUntil("here", asked);
   }
 
-  /**
-   * Main answered a foreseen move: its snapshot is applied
-   * (`applySnapshot`), and its arrangement comes as a push, in no order
-   * with the answer. Main went where it was foreseen: that push says so,
-   * or says what else it shows. Main did not (refused, or chose
-   * elsewhere): the arrangement may never move, so the one drawn is asked
-   * again.
-   */
-  #settleForeseen(
-    foreseen: ContextWire,
-    answer: AppSnapshot | undefined,
-  ): void {
-    if (
-      answer !== undefined &&
-      JSON.stringify(answer.selection.context) === JSON.stringify(foreseen)
-    )
-      return;
-    void this.#bridge.getWindowArrangement().then((arrangement) => {
-      this.#offer("arrangement", arrangement);
-    }, this.raise);
+  /** The Orchestrator's diagram as it was last said, its popover with it: what leaving a task's page comes back to. */
+  #under: OrchestratorPlaceWire = GRAPH_VIEW;
+
+  #foreseeView(intent: AppIntentWire, asked: Promise<unknown>): void {
+    const { preview, snapshot } = this.#model;
+    // The page's own address says it (the phone), and has moved already.
+    if (preview.here?.view !== undefined) return;
+    const now = preview.orchestratorView ?? snapshot?.orchestratorView;
+    let view: OrchestratorPlaceWire;
+    if (intent.type === "show_orchestrator_view") {
+      view =
+        intent.view.kind === "task"
+          ? { kind: "task", id: taskId(intent.view.id) }
+          : intent.view;
+      if (view.kind === "graph") this.#under = view;
+    } else if (intent.type === "leave_orchestrator_view") {
+      view = now?.view.kind === "task" ? this.#under : GRAPH_VIEW;
+      this.#under = view;
+    } else return;
+    this.preview({
+      orchestratorView: { arrived: "open", view },
+    });
+    this.previewUntil("orchestratorView", asked);
   }
 
   readonly #askMain = (confirmation: PendingConfirmation): void => {
@@ -302,11 +311,11 @@ export class DocumentModel {
   };
 
   /** A snapshot a call answered with, under the pushes' ordering rule. */
-  readonly applySnapshot = (snapshot: AppSnapshot): void => {
+  readonly applySnapshot = (snapshot: AppSnapshotWire): void => {
     this.#offer("snapshot", snapshot);
   };
 
-  /** What the pointer says now changes; `null` for a part ends it. */
+  /** What the document says now changes; `null` for a part ends it. */
   preview(change: {
     readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
   }): void {
@@ -319,64 +328,45 @@ export class DocumentModel {
   }
 
   /**
+   * The preview's `part` is what main was just told, and `answered` is its
+   * answer: it is drawn until then, and goes in the frame the arrangement
+   * main said before it answered is drawn in (`atFrame`), never before. So
+   * nothing is drawn, for a frame, as it was before the drag. What the
+   * pointer has said since (another drag) stays.
+   */
+  previewUntil(part: keyof LayoutPreview, answered: Promise<unknown>): void {
+    const told = this.#model.preview[part];
+    const over = () => {
+      this.atFrame(() => {
+        if (this.#model.preview[part] === told) this.preview({ [part]: null });
+      });
+    };
+    void answered.then(over, over);
+  }
+
+  /**
    * Parts given outright, now, and never asked of main: a test's state of
-   * the document (`modelFixture.ts`).
+   * the document (`model.fixture.ts`).
    */
   seed(parts: Partial<Model>): void {
-    for (const part of Object.keys(parts) as Part[]) this.#connected.add(part);
+    for (const part of Object.keys(parts) as DocumentPart[])
+      this.#connected.add(part);
     this.#applyNow(parts);
   }
 
-  /** Each part's ordering rule, as it arrives: only the newest waits. */
-  #offer<P extends Part>(part: P, value: Model[P]): void {
+  /** As it arrives: only the newest waits. */
+  #offer<P extends DocumentPart>(part: P, value: Model[P]): void {
     if (!this.#newest(part, value)) return;
     this.#pending.set(part, value);
     this.#schedule();
   }
 
-  #newest(part: Part, value: unknown): boolean {
-    switch (part) {
-      case "snapshot": {
-        const { revision } = value as AppSnapshot;
-        if (revision < this.#snapshotRevision) return false;
-        this.#snapshotRevision = revision;
-        return true;
-      }
-      case "arrangement": {
-        const { revision } = value as WindowArrangementWire;
-        if (revision < this.#arrangementRevision) return false;
-        this.#arrangementRevision = revision;
-        return true;
-      }
-      case "appearance": {
-        const { sequence } = value as AppAppearance;
-        if (sequence < this.#appearanceSequence) return false;
-        this.#appearanceSequence = sequence;
-        return true;
-      }
-      case "repositoryStatus": {
-        const { sequence } = value as RepositoryStatusWire;
-        if (sequence < this.#repositorySequence) return false;
-        this.#repositorySequence = sequence;
-        return true;
-      }
-      case "board": {
-        // A read answered after a push is older than the push; one the
-        // document holds already keeps the board it has.
-        const { revision } = value as OrchestratorBoardWire;
-        if (revision <= this.#boardRevision) return false;
-        this.#boardRevision = revision;
-        return true;
-      }
-      case "agentProfiles": {
-        const { sequence } = value as AgentProfiles;
-        if (sequence <= this.#profilesSequence) return false;
-        this.#profilesSequence = sequence;
-        return true;
-      }
-      default:
-        return true;
-    }
+  #newest(part: DocumentPart, value: unknown): boolean {
+    if (part !== "snapshot") return true;
+    const { revision } = value as AppSnapshotWire;
+    if (revision < this.#snapshotRevision) return false;
+    this.#snapshotRevision = revision;
+    return true;
   }
 
   #schedule(): void {
@@ -392,7 +382,7 @@ export class DocumentModel {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#frame = undefined;
     this.#timer = undefined;
-    const arrived: Partial<Record<Part, unknown>> = {};
+    const arrived: Partial<Record<DocumentPart, unknown>> = {};
     for (const [part, value] of this.#pending) arrived[part] = value;
     this.#pending.clear();
     this.#applyNow(arrived as Partial<Model>);
@@ -404,7 +394,7 @@ export class DocumentModel {
    * the frame the Model's own arrivals are applied, after them: what main
    * said in order is drawn in that order, never a later fact before the
    * arrangement it follows (a browser's tabs without the one its pane
-   * still names, #286).
+   * still names).
    */
   atFrame(apply: () => void): void {
     this.#alongside.push(apply);
@@ -414,9 +404,12 @@ export class DocumentModel {
   /** Apply `changes` sharing structure, and tell the readers of what moved. */
   #applyNow(changes: Partial<Model>): void {
     const before = this.#model;
-    const moved = new Set<Part>();
+    const moved = new Set<DocumentPart>();
     const next: Record<string, unknown> = { ...before };
-    for (const [part, value] of Object.entries(changes) as [Part, unknown][]) {
+    for (const [part, value] of Object.entries(changes) as [
+      DocumentPart,
+      unknown,
+    ][]) {
       const shared = shareStructure(before[part], value);
       if (shared === before[part]) continue;
       next[part] = shared;
@@ -424,99 +417,22 @@ export class DocumentModel {
     }
     if (moved.size === 0) return;
     this.#model = next as unknown as Model;
-    for (const listener of [...this.#listeners])
-      for (const part of moved)
-        if (listener.parts.has(part)) {
-          listener.heard();
-          break;
-        }
+    const said = this.#model.snapshot?.orchestratorView?.view;
+    if (moved.has("snapshot") && said?.kind === "graph") this.#under = said;
+    this.#listeners.each((listener) => {
+      if ([...moved].some((part) => listener.parts.has(part))) listener.heard();
+    });
   }
 
-  /** Subscribe `part` and read it once, the first time it is needed. */
-  #connect(part: Part): void {
+  /** Subscribe to `part`, the first time it is needed. */
+  #connect(part: DocumentPart): void {
     if (this.#connected.has(part)) return;
     this.#connected.add(part);
-    const bridge = this.#bridge;
-    const take =
-      <P extends Part>(p: P) =>
-      (value: Model[P]) => {
-        this.#offer(p, value);
-      };
     switch (part) {
-      case "snapshot": {
-        // Subscribed before the first query, so an update cannot be missed
-        // in the gap; the replay's snapshot replaces the projection on a
-        // gap, before any later push.
-        bridge.onSnapshot(take("snapshot"));
-        void (async () => {
-          try {
-            const replay = await bridge.replay(0);
-            this.#offer("snapshot", replay.snapshot);
-            this.#offer("snapshot", await bridge.getSnapshot());
-          } catch (error) {
-            // Main could not answer its own document: DevHub did not
-            // start. Main shows it and exits; the document goes on saying
-            // it is starting until then (`ProjectionBridge.failedToStart`).
-            bridge.failedToStart(toAppError(error));
-          }
-        })();
-        return;
-      }
-      case "appearance":
-        bridge.onAppearance(take("appearance"));
-        void bridge.getAppearance().then(take("appearance"), this.raise);
-        return;
-      case "arrangement":
-        bridge.onWindowArrangement(take("arrangement"));
-        return;
-      case "modals":
-        bridge.onModals(take("modals"));
-        return;
       case "placement":
-        bridge.onPlaceKeyboard((wire) => {
-          this.#placementArrival += 1;
-          this.#offer("placement", { wire, arrival: this.#placementArrival });
+        this.#bridge.onPlaceKeyboard((wire) => {
+          this.#offer("placement", wire);
         });
-        return;
-      case "repositoryStatus":
-        bridge.onRepositoryStatus(take("repositoryStatus"));
-        // A failed read recovers in place: the next round brings it.
-        void bridge
-          .getRepositoryStatus()
-          .then(take("repositoryStatus"), this.raise);
-        return;
-      case "usageLimits":
-        bridge.onUsageLimits(take("usageLimits"));
-        void bridge.getUsageLimits().then(take("usageLimits"), this.raise);
-        return;
-      case "board":
-        bridge.onOrchestratorBoard(take("board"));
-        void bridge.getOrchestratorBoard().then(take("board"), this.raise);
-        return;
-      case "agentProfiles":
-        bridge.onAgentProfiles(take("agentProfiles"));
-        void bridge.getAgentProfiles().then(take("agentProfiles"), () => {
-          // Discovery failing is not a config with no profiles: said as
-          // the unavailable projection. A local fallback, not main's own
-          // sequence, so main's next one is still taken.
-          this.#pending.set("agentProfiles", {
-            ...PROFILES_UNAVAILABLE,
-            sequence: Math.max(1, this.#profilesSequence + 1),
-          });
-          this.#schedule();
-        });
-        return;
-      case "agentActions":
-        // Subscribed before the first read, so an edit cannot land in the gap.
-        bridge.onAgentActions(take("agentActions"));
-        void bridge.agentActions().then(take("agentActions"), this.raise);
-        return;
-      case "windowTitle":
-        bridge.onWindowTitle(take("windowTitle"));
-        void bridge.getWindowTitle().then(take("windowTitle"), this.raise);
-        return;
-      case "chordArmed":
-        bridge.onChordArmed(take("chordArmed"));
         return;
       case "size":
         window.addEventListener("resize", () => {
@@ -525,7 +441,18 @@ export class DocumentModel {
         return;
       case "preview":
         return;
+      default:
+        this.#hear(part);
     }
+  }
+
+  #hear<P extends PushedPart>(part: P): void {
+    const listen = this.#bridge[PUSHED[part]] as (
+      heard: (value: Model[P]) => void,
+    ) => unknown;
+    listen((value) => {
+      this.#offer(part, value);
+    });
   }
 }
 
@@ -543,6 +470,16 @@ export function documentModel(
   return model;
 }
 
+/** Some parts of the Model, as they stand. */
+export function partsOf<P extends DocumentPart>(
+  model: Model,
+  parts: readonly P[],
+): Pick<Model, P> {
+  return Object.fromEntries(
+    parts.map((part) => [part, model[part]]),
+  ) as unknown as Pick<Model, P>;
+}
+
 /**
  * A view of the Model: `select` derives what the caller draws from the
  * `parts` it reads, and the caller is drawn again only when that changes.
@@ -551,7 +488,7 @@ export function documentModel(
  * a Map or a Set.
  */
 export function useModel<T>(
-  parts: readonly Part[],
+  parts: readonly DocumentPart[],
   select: (model: Model) => T,
 ): T {
   const model = documentModel();
@@ -560,7 +497,8 @@ export function useModel<T>(
   >(undefined);
   const key = parts.join();
   const subscribe = useCallback(
-    (heard: () => void) => model.subscribe(key.split(",") as Part[], heard),
+    (heard: () => void) =>
+      model.subscribe(key.split(",") as DocumentPart[], heard),
     // `key` stands for `parts`, whose identity is the caller's.
     [model, key],
   );
@@ -574,4 +512,19 @@ export function useModel<T>(
     return next;
   };
   return useSyncExternalStore(subscribe, view);
+}
+
+/** Where the page is: where it says itself, else main's selection. */
+export function contextOf(
+  { selection }: Pick<AppSnapshotWire, "selection">,
+  { here }: LayoutPreview,
+): ContextWire {
+  return here?.context ?? selection.context;
+}
+
+/** `contextOf` of the snapshot a view is given. */
+export function useContextOf(
+  snapshot: Pick<AppSnapshotWire, "selection">,
+): ContextWire {
+  return useModel(["preview"], ({ preview }) => contextOf(snapshot, preview));
 }

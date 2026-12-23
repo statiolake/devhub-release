@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
 	commandName,
-	isShellCommand,
+	programRunning,
 	PaneActivityTracker,
 } from "./paneActivity.js";
 import type { PtyInfo } from "../pty/ptyServer.js";
-import { isMarked } from "./tmux.js";
+import { isMarked } from "./tmuxSessions.js";
 import { terminalSessionName } from "../pty/tmux/legacySessions.js";
 import { TerminalPanes } from "../../model/terminalActivity.js";
 import { terminalObservations } from "../shell/terminalActivityLoop.js";
@@ -13,25 +13,45 @@ import { terminalObservations } from "../shell/terminalActivityLoop.js";
 const WS = "550e8400-e29b-41d4-a716-446655440000";
 const ROOT = "/Users/me/projects/widget";
 
-describe("which foreground process is a shell", () => {
+describe("which program runs in a terminal", () => {
 	it("strips a login shell's dash and a path", () => {
 		expect(commandName("-zsh")).toBe("zsh");
 		expect(commandName("/bin/bash")).toBe("bash");
 	});
 
-	it("knows the configured shell, the common ones, and nothing else", () => {
-		expect(isShellCommand("zsh", "zsh")).toBe(true);
-		expect(isShellCommand("bash", "zsh")).toBe(true);
-		expect(isShellCommand("myshell", "myshell")).toBe(true);
-		expect(isShellCommand("", "zsh")).toBe(true);
-		expect(isShellCommand("vim", "zsh")).toBe(false);
-		expect(isShellCommand("claude", "zsh")).toBe(false);
+	it("the program a close would end is anything in front but a shell at its prompt", () => {
+		const running = (command: string, argv?: string) =>
+			programRunning(
+				{ command, shell: "ownsh" },
+				argv === undefined ? undefined : { argv },
+			).running;
+		// A shell at its prompt, whichever and wherever it was started from.
+		for (const shell of ["zsh", "bash", "-bash", "ash", "ownsh", ""])
+			expect(running(shell)).toBeUndefined();
+		for (const line of [
+			"-zsh",
+			"/bin/bash -i -l",
+			"bash --rcfile /tmp/rc -o vi",
+			"zsh --login",
+		])
+			expect(running("bash", line)).toBeUndefined();
+		// A shell that runs something is what it runs.
+		expect(running("bash", "/bin/bash ./deploy.sh now")).toBe("deploy.sh");
+		expect(running("bash", "bash -o errexit /w/go.sh")).toBe("go.sh");
+		expect(running("sh", "sh -c sleep 9; true")).toBe("sh");
+		expect(running("bash", "bash -lc make")).toBe("bash");
+		// A pipeline whose first program has ended: tmux names the shell.
+		expect(running("zsh", "tee out.log")).toBe("tee");
+		expect(running("vim", "vim a.ts")).toBe("vim");
+		expect(running("claude")).toBe("claude");
 	});
 });
 
 interface Sample {
 	readonly command?: string;
 	readonly dead?: boolean;
+	/** The command line of a job stopped behind it. */
+	readonly stopped?: string;
 	/** Unix seconds. */
 	readonly activity?: number;
 	readonly screen?: string;
@@ -39,6 +59,12 @@ interface Sample {
 
 /** A terminal's PTY as the listing gives it. */
 function sample(overrides: Sample = {}): PtyInfo {
+	const command = overrides.command ?? "zsh";
+	const exited = overrides.dead === true ? { exited: { status: 0 } } : {};
+	const jobs =
+		overrides.stopped === undefined
+			? undefined
+			: { argv: command, stopped: overrides.stopped };
 	return {
 		id: "rterm0001",
 		kind: "terminal",
@@ -47,12 +73,13 @@ function sample(overrides: Sample = {}): PtyInfo {
 		cols: 80,
 		rows: 24,
 		activity: String(overrides.activity ?? 1_000),
-		command: overrides.command ?? "zsh",
+		command,
 		written: overrides.screen ?? "0:0:0",
 		cwd: "/",
 		tty: "/dev/pts/4",
 		title: "",
-		...(overrides.dead === true ? { exited: { status: 0 } } : {}),
+		...exited,
+		front: programRunning({ command, ...exited }, jobs),
 	};
 }
 
@@ -62,16 +89,15 @@ describe("the output clock", () => {
 
 	it("is working while a command prints, quiet after N seconds, working again on output", () => {
 		const tracker = new PaneActivityTracker();
-		expect(
-			tracker.observe([sample()], at(1_000), IDLE, "zsh")[0]?.running,
-		).toBe(false);
+		expect(tracker.observe([sample()], at(1_000), IDLE)[0]?.running).toBe(
+			false,
+		);
 		// A command starts: the foreground process changed, which is output.
 		const run = (seconds: number, screen: string, activity = seconds) =>
 			tracker.observe(
 				[sample({ command: "make", screen, activity: activity })],
 				at(seconds),
 				IDLE,
-				"zsh",
 			)[0]?.running;
 		expect(run(1_001, "0:0:0")).toBe(true);
 		expect(run(1_002, "1:0:1")).toBe(true);
@@ -83,7 +109,7 @@ describe("the output clock", () => {
 		expect(run(1_008, "2:0:1")).toBe(true);
 		// It exits: the shell is back.
 		expect(
-			tracker.observe([sample({ screen: "3:0:2" })], at(1_009), IDLE, "zsh")[0]
+			tracker.observe([sample({ screen: "3:0:2" })], at(1_009), IDLE)[0]
 				?.running,
 		).toBe(false);
 	});
@@ -95,7 +121,6 @@ describe("the output clock", () => {
 				[sample({ command: "htop", screen: "0:0:0", activity: seconds })],
 				at(seconds),
 				IDLE,
-				"zsh",
 			)[0]?.running;
 		htop(1_000);
 		for (let second = 1_001; second < 1_020; second += 1) {
@@ -112,17 +137,42 @@ describe("the output clock", () => {
 				[sample({ command: "less", activity: 100 })],
 				at(1_000),
 				IDLE,
-				"zsh",
 			)[0]?.running,
 		).toBe(false);
 	});
 
+	it("names the program a close would end, however quiet, and none at a prompt or in a dead pane", () => {
+		const named = (overrides: Sample) => {
+			const [verdict] = new PaneActivityTracker().observe(
+				[sample({ activity: 100, ...overrides })],
+				at(1_000),
+				IDLE,
+			);
+			return terminalObservations(verdict === undefined ? [] : [verdict], [
+				WS,
+			])[0]?.panes[0]?.program;
+		};
+		expect(named({ command: "less" })).toBe("less");
+		expect(named({ command: "-bash" })).toBeUndefined();
+		expect(named({ command: "make", dead: true })).toBeUndefined();
+	});
+
+	it("a job Ctrl-Z stopped is a program that does no work; a shell stopped at its prompt is none", () => {
+		const seen = (stopped: string) =>
+			new PaneActivityTracker().observe(
+				[sample({ stopped, activity: 1_000 })],
+				at(1_000),
+				IDLE,
+			)[0];
+		expect(seen("vim a.ts")).toMatchObject({ program: "vim", running: false });
+		expect(seen("bash -i")?.program).toBeUndefined();
+	});
+
 	it("never goes quiet with N = 0", () => {
 		const tracker = new PaneActivityTracker();
-		tracker.observe([sample({ command: "sleep" })], at(1_000), 0, "zsh");
+		tracker.observe([sample({ command: "sleep" })], at(1_000), 0);
 		expect(
-			tracker.observe([sample({ command: "sleep" })], at(9_000), 0, "zsh")[0]
-				?.running,
+			tracker.observe([sample({ command: "sleep" })], at(9_000), 0)[0]?.running,
 		).toBe(true);
 	});
 
@@ -133,7 +183,6 @@ describe("the output clock", () => {
 				[sample({ command: "make", dead: true, activity: 1_000 })],
 				at(1_000),
 				IDLE,
-				"zsh",
 			)[0]?.running,
 		).toBe(false);
 	});
@@ -144,12 +193,7 @@ describe("from tmux to the row", () => {
 		const tracker = new PaneActivityTracker();
 		const panes = new TerminalPanes();
 		const round = (seconds: number, overrides: Sample, visible = false) => {
-			const verdicts = tracker.observe(
-				[sample(overrides)],
-				seconds * 1000,
-				5,
-				"zsh",
-			);
+			const verdicts = tracker.observe([sample(overrides)], seconds * 1000, 5);
 			const [observation] = terminalObservations(verdicts, [WS]);
 			panes.observe(
 				observation?.panes ?? [],

@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 const TEXT = "Hello there.  How |are you?  Fine.";
 
@@ -40,6 +40,12 @@ describe("is and as", () => {
 
   it("stop at an empty line", () => {
     vim("One\ntwo|\n\nThree.").keys("dis").is("|\nThree.");
+  });
+
+  it("stop at a line that starts a paragraph, as ) does", () => {
+    vim("One a.\n|Two b\n.PP\nThree c.")
+      .keys("dis")
+      .is("One a.\n|.PP\nThree c.");
   });
 
   it("extend a visual selection", () => {

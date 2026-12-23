@@ -84,8 +84,8 @@ jobs:
         run: pnpm run test:cli
 
   # Every Linux binary DevHub sends to SSH hosts (tmux, bash, ripgrep, Node) starts on the
-  # oldest CPU of its architecture: x86-64 without AVX, ARMv8.0 without LSE
-  # (issue #52). On a native runner for each.
+  # oldest CPU of its architecture: x86-64 without AVX, ARMv8.0 without LSE.
+  # On a native runner for each.
   baseline-cpu:
     name: "Test: host tools run on a baseline CPU (${{ matrix.target }})"
     needs: tools
@@ -96,8 +96,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Not ubuntu-latest: Ubuntu 26.04's runner installs its amd64v3
+          # (x86-64-v3, AVX2) build of glibc and libstdc++, and a glibc-linked
+          # binary here is started with the runner's own libraries, so the
+          # glibc-217 Node died of SIGILL under qemu64 for the runner's libc,
+          # not its own. 24.04's are baseline x86-64, as tools.yml's are.
           - target: linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             alpine: x86_64
             alpine_sha256: d225c786541b5ae5ba006ef541701d9ecc7e732bd16317c08adfb93212345efa
           - target: linux-arm64
@@ -114,6 +119,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
         with:
           install: "false"
+          go: "false"
 
       # The tools the Tools job built, where build:binaries' build_tools.py
       # finds them, so it builds nothing (tools.yml).
@@ -125,10 +131,9 @@ jobs:
           path: ~/.cache/devhub/tools
 
       - name: Install qemu-user
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user
+        uses: ./.github/actions/apt-install
+        with:
+          packages: qemu-user
 
       - name: Fetch the bundled binaries (build:binaries)
         run: node apps/desktop/scripts/fetch-binaries.mjs
@@ -149,7 +154,7 @@ jobs:
         run: scripts/check_baseline_cpu.py apps/desktop/out/host-tools/${{ matrix.target }} --musl-root "$RUNNER_TEMP/alpine"
 
       # What Node's permission model does under the delivered Node, on each
-      # architecture (docs/editor-extensions.md, "Permissions"); vitest's
+      # architecture (docs/extensions.md, "Permissions"); vitest's
       # runtime/nodeProgram.test.ts states the answers on Linux x64. Every
       # glibc build runs on the runner; the musl one is probed on an Alpine
       # host (docs/bundled-binaries.md, "Node on a host").
@@ -268,3 +273,24 @@ jobs:
       # the server is that tmux.
       - name: Smoke-test the app
         run: scripts/smoke_packaged_app.py dist/DevHub.app
+
+  # What the jobs handed each other is of no use once they are done
+  # (discard-artifacts). A failed job run again alone finds nothing to
+  # collect: run the whole workflow again instead.
+  discard:
+    name: "Clean up: artifacts of this run"
+    needs: [tools, baseline-cpu, test-desktop, build-app, test-app]
+    if: always() && endsWith(github.repository, '-release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Discard the artifacts
+        uses: ./.github/actions/discard-artifacts

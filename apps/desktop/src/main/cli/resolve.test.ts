@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contains, expandPath, workspaceRootFor } from "./resolve.js";
+import { expandPath, workspaceRootFor } from "./resolve.js";
 
 describe("which workspace a path belongs to", () => {
 	const roots = ["/work/alpha", "/work/beta", "/work/alpha/nested"];
@@ -26,11 +26,18 @@ describe("which workspace a path belongs to", () => {
 
 	it("does not mistake a sibling whose name starts the same", () => {
 		expect(workspaceRootFor("/work/alpha-two/file.txt", roots)).toBeUndefined();
-		expect(contains("/work/alpha", "/work/alpha-two")).toBe(false);
 	});
 
 	it("has no workspace to offer when none are open", () => {
 		expect(workspaceRootFor("/work/alpha/file.txt", [])).toBeUndefined();
+	});
+
+	it("answers with a Workspace on / for / alone: it would hold every path", () => {
+		expect(workspaceRootFor("/work/alpha/file.txt", ["/"])).toBeUndefined();
+		expect(workspaceRootFor("/work/alpha/file.txt", ["/", "/work"])).toBe(
+			"/work",
+		);
+		expect(workspaceRootFor("/", ["/"])).toBe("/");
 	});
 });
 
@@ -47,6 +54,14 @@ describe("expanding what was typed", () => {
 			"/home/dev/notes.md",
 		);
 		expect(expandPath("./~weird", "/work", "/home/dev")).toBe("/work/./~weird");
+	});
+
+	it("adds no second slash after a folder that ends in one", () => {
+		expect(expandPath("~/notes.md", "/work", "/home/dev/")).toBe(
+			"/home/dev/notes.md",
+		);
+		expect(expandPath("~/notes.md", "/work", "/")).toBe("/notes.md");
+		expect(expandPath("notes.md", "/", "/home/dev")).toBe("/notes.md");
 	});
 
 	it("leaves an absolute path alone", () => {

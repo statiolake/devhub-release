@@ -1,32 +1,39 @@
+import {
+	taskId,
+	type EscalationId,
+	escalationId,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEBOUNCE_MS } from "./agentNotifications.js";
+import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
 } from "./escalationNotifications.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import type { AppModel } from "../../model/appModel.js";
+import {
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
 import type {
 	EscalationWire,
 	OrchestratorBoardWire,
 	TaskWire,
-} from "../../ipc/contract.js";
+} from "../../ipc/orchestratorBoard.js";
 
 type State = EscalationWire["state"];
 
 let onTask: Map<number, State>;
 let tracking: Map<number, State>;
-let focused = false;
-let enabled = true;
-let selection: AppSnapshotWire["selection"]["context"] = {
-	kind: "workspace",
-	workspaceId: "w1",
-};
-let view: { kind: "graph"; popover?: string } | { kind: "task"; id: number } = {
-	kind: "graph",
-};
+let model: AppModel;
 const sent: EscalationNotification[] = [];
 
-function escalation(id: number, state: State, taskId: number): EscalationWire {
+function escalation(
+	id: EscalationId,
+	state: State,
+	taskId: TaskId,
+): EscalationWire {
 	return {
 		id,
 		taskId,
@@ -41,40 +48,32 @@ function escalation(id: number, state: State, taskId: number): EscalationWire {
 }
 
 function board(): OrchestratorBoardWire {
-	const task = (id: number, title: string, on: Map<number, State>) =>
+	const task = (id: TaskId, title: string, on: Map<number, State>) =>
 		({
 			id,
 			title,
-			escalations: [...on].map(([one, state]) => escalation(one, state, id)),
+			escalations: [...on].map(([one, state]) =>
+				escalation(escalationId(one), state, id),
+			),
 		}) as unknown as TaskWire;
 	return {
-		answer: [task(7, "Fix the login", onTask)],
-		inProgress: [task(8, "困りごと: x を追跡", tracking)],
-		waiting: [],
+		tasks: [
+			task(taskId(7), "Fix the login", onTask),
+			task(taskId(8), "困りごと: x を追跡", tracking),
+		],
 	} as unknown as OrchestratorBoardWire;
-}
-
-function snap(): AppSnapshotWire {
-	return {
-		selection: { context: selection },
-		orchestratorView: { view, seq: 0, arrived: "open" },
-		workspaces: [],
-	} as unknown as AppSnapshotWire;
 }
 
 function make(): EscalationNotifier {
 	return new EscalationNotifier({
-		settings: () => ({ enabled, sound: true }),
-		windowFocused: () => focused,
-		snapshot: snap,
+		model: () => model,
 		board,
 		notify: (n) => sent.push(n),
-		setTimer: (fn, ms) => setTimeout(fn, ms),
-		clearTimer: (h) => clearTimeout(h as NodeJS.Timeout),
+		clock: SYSTEM_CLOCK,
 	});
 }
 
-function step(n: EscalationNotifier, ms = DEBOUNCE_MS + 1): void {
+function step(n: EscalationNotifier, ms = NOTIFICATION_DEBOUNCE_MS + 1): void {
 	n.observe(board());
 	vi.advanceTimersByTime(ms);
 }
@@ -83,10 +82,10 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	onTask = new Map();
 	tracking = new Map();
-	focused = false;
-	enabled = true;
-	selection = { kind: "workspace", workspaceId: "w1" };
-	view = { kind: "graph" };
+	model = scratchModel();
+	model.addWorkspace(localWorkspace("/src/orchestrator"));
+	model.setOrchestratorRoot("/src/orchestrator");
+	model.setWindowFocused(false);
 	sent.length = 0;
 });
 afterEach(() => vi.useRealTimers());
@@ -115,7 +114,6 @@ describe("escalation notifications", () => {
 				escalationId: 1,
 				title: "!1 question 1",
 				body: "Fix the login: Merge **now**?",
-				sound: true,
 			},
 		]);
 	});
@@ -159,7 +157,7 @@ describe("escalation notifications", () => {
 		const n = make();
 		step(n);
 		onTask.set(1, "open");
-		step(n, DEBOUNCE_MS / 2);
+		step(n, NOTIFICATION_DEBOUNCE_MS / 2);
 		onTask.set(1, "answered");
 		step(n);
 		expect(sent).toHaveLength(0);
@@ -168,35 +166,26 @@ describe("escalation notifications", () => {
 	it("is quiet when focused on that escalation, loud elsewhere", () => {
 		const n = make();
 		step(n);
-		focused = true;
-		selection = { kind: "orchestrator" };
-		view = { kind: "task", id: 7 };
+		model.setWindowFocused(true);
+		model.showOrchestratorView({ kind: "task", id: taskId(7) }, "explicit");
+		expect(model.selection.context).toEqual({ kind: "orchestrator" });
 		onTask.set(1, "open");
 		step(n);
 		expect(sent).toHaveLength(0);
-		view = { kind: "graph", popover: "t7" };
+		model.showOrchestratorView({ kind: "graph", popover: "t7" });
 		onTask.set(2, "open");
 		step(n);
 		expect(sent).toHaveLength(0);
 		// Another task's page, the bare graph, not focused: not looking.
 		tracking.set(3, "open");
 		step(n);
-		view = { kind: "graph" };
+		model.showOrchestratorView({ kind: "graph" });
 		onTask.set(4, "open");
 		step(n);
-		focused = false;
-		view = { kind: "task", id: 7 };
+		model.setWindowFocused(false);
+		model.showOrchestratorView({ kind: "task", id: taskId(7) });
 		onTask.set(5, "open");
 		step(n);
 		expect(sent.map((one) => one.escalationId)).toEqual([3, 4, 5]);
-	});
-
-	it("respects the setting", () => {
-		const n = make();
-		step(n);
-		enabled = false;
-		onTask.set(1, "open");
-		step(n);
-		expect(sent).toHaveLength(0);
 	});
 });

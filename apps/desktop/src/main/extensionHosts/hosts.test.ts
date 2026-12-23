@@ -9,7 +9,7 @@
 
 import { Buffer } from "node:buffer";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	ExtensionHostEndWire,
 	ExtensionHostStateWire,
@@ -17,7 +17,7 @@ import type {
 	UiHostConnect,
 } from "../../ipc/extensionHost.js";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
-import { parseManifest } from "../../ipc/extensionManifest.js";
+import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import type {
 	ByteStream,
 	NodeProgram,
@@ -25,7 +25,7 @@ import type {
 	StreamRequest,
 	ToolchainRuntime,
 } from "../runtime/runtime.js";
-import { electronShaped } from "../runtime/testPorts.js";
+import { electronShaped } from "../runtime/ports.testKit.js";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 import { portFailure } from "../terminal/ports.js";
 import {
@@ -38,7 +38,7 @@ import {
 	type ExtensionHostsPorts,
 	type WorkspacePlaces,
 } from "./hosts.js";
-import { MAX_RESTARTS } from "../../extensionHost/restarts.js";
+import { EXTENSION_RESTARTS } from "../../model/restartBudget.js";
 import type { SettingsTree } from "../../model/workspaceSettings.js";
 import {
 	channelOfPort,
@@ -46,6 +46,9 @@ import {
 	RpcPeer,
 	type LspServerConfigWire,
 } from "../../ipc/extensionHost.js";
+import { bothRead, Refusal } from "../../model/refusal.js";
+import type { MachineNames } from "../../model/machineName.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 const opened: MessagePort[] = [];
 afterEach(() => {
@@ -77,17 +80,22 @@ class FakePlace {
 
 	constructor(
 		readonly id: string,
-		readonly where: string,
+		readonly names: MachineNames,
 	) {}
 
+	/** What a program stopped here has said on stderr. */
+	stderr = "";
+	/** Whether a program here ends when it is stopped. */
+	stops = true;
+
 	get runtime(): ToolchainRuntime {
-		return {
+		return fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			id: this.id,
-			where: this.where,
+			names: this.names,
 			nodeProgram: () => Promise.resolve(this.node),
 			environment: () => Promise.resolve({ PATH: "/usr/bin" }),
 			spawnStream: (request: StreamRequest) => this.#spawn(request),
-		} as unknown as ToolchainRuntime;
+		});
 	}
 
 	#spawn(request: StreamRequest): ByteStream {
@@ -104,7 +112,12 @@ class FakePlace {
 		request.cancel.onCancelled(() => {
 			cancelled = true;
 			closeLink();
-			resolve({ code: null, signal: "SIGTERM", stderr: Buffer.alloc(0) });
+			if (this.stops)
+				resolve({
+					code: null,
+					signal: "SIGTERM",
+					stderr: Buffer.from(this.stderr),
+				});
 		});
 		this.spawned.push({
 			request,
@@ -118,7 +131,7 @@ class FakePlace {
 			},
 			drop: (reason) => {
 				closeLink();
-				reject(portFailure("unavailable", { detail: reason }));
+				reject(portFailure("unavailable", { reason: bothRead(reason) }));
 			},
 			cancelled: () => cancelled,
 		});
@@ -134,6 +147,7 @@ class FakeUi implements UiHostProcess {
 	readonly connects: UiHostConnect[] = [];
 	#exit: ((code: number) => void) | undefined;
 	killed = false;
+	stderr = "";
 	/** The broker's end of main's control port, when a test speaks on it. */
 	main: RpcPeer | undefined;
 
@@ -154,6 +168,9 @@ class FakeUi implements UiHostProcess {
 	}
 	kill(): void {
 		this.killed = true;
+	}
+	lastStderr(): string {
+		return this.stderr;
 	}
 	exit(code: number): void {
 		this.#exit?.(code);
@@ -181,7 +198,7 @@ const NO_EXTENSIONS: HostsExtensions = {
 	deliver: () => Promise.reject(new Error("no extension here")),
 	runUi: () => Promise.reject(new Error("no extension here")),
 	service: () => Promise.resolve(null),
-	paths: () => Promise.resolve([]),
+	files: () => Promise.resolve([]),
 	uiHostGone: () => undefined,
 };
 
@@ -209,13 +226,20 @@ function setup(
 	places: () => Promise<Omit<WorkspacePlaces, "info">>,
 	options: {
 		inactiveStopMs?: number;
+		helloMs?: number;
+		stopMs?: number;
 		speak?: (main: RpcPeer) => void;
 		extensions?: HostsExtensions;
 		personSettings?: ExtensionHostsPorts["personSettings"];
 		workspaceSettings?: ExtensionHostsPorts["workspaceSettings"];
 		programsCovered?: ExtensionHostsPorts["programsCovered"];
+		whyUntrusted?: ExtensionHostsPorts["whyUntrusted"];
+		waitsForTrust?: ExtensionHostsPorts["waitsForTrust"];
+		config?: HostsExtensions["config"];
 		languageServers?: ExtensionHostsPorts["languageServers"];
 		settingsRefusal?: ExtensionHostsPorts["settingsRefusal"];
+		packages?: ExtensionHostsPorts["packages"];
+		agents?: ExtensionHostsPorts["agents"];
 	} = {},
 ) {
 	let now = 0;
@@ -229,12 +253,15 @@ function setup(
 		...(options.inactiveStopMs === undefined
 			? {}
 			: { inactiveStopMs: options.inactiveStopMs }),
+		...(options.helloMs === undefined ? {} : { helloMs: options.helloMs }),
+		...(options.stopMs === undefined ? {} : { stopMs: options.stopMs }),
 		launchUiHost: () => {
 			const ui = new FakeUi(options.speak);
 			uis.push(ui);
 			return ui;
 		},
 		extensions: options.extensions ?? NO_EXTENSIONS,
+		agents: options.agents ?? (() => ""),
 		places: async () => ({ info: TEST_INFO, ...(await places()) }),
 		hostProgram: (place) => Promise.resolve(`/home/${place.id}/host.js`),
 		hostDigest: () => Promise.resolve(HOST_DIGEST),
@@ -249,6 +276,8 @@ function setup(
 		programsCovered:
 			options.programsCovered ??
 			((_workspace, targets) => Promise.resolve(targets.map(() => undefined))),
+		whyUntrusted: options.whyUntrusted ?? (() => Promise.resolve(undefined)),
+		waitsForTrust: options.waitsForTrust ?? (() => undefined),
 		serverProblems: (workspace, source, problems) =>
 			serverProblems.push([
 				workspace,
@@ -267,10 +296,12 @@ function setup(
 		...(options.settingsRefusal === undefined
 			? {}
 			: { settingsRefusal: options.settingsRefusal }),
+		...(options.packages === undefined ? {} : { packages: options.packages }),
 		...(options.workspaceSettings === undefined
 			? {}
 			: { workspaceSettings: options.workspaceSettings }),
 	});
+	hosts.start();
 	return {
 		hosts,
 		uis,
@@ -284,7 +315,7 @@ function setup(
 
 describe("a Workspace's hosts", () => {
 	it("are one process with both roles when the toolchain is the machine", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		const { hosts, uis } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
@@ -332,11 +363,11 @@ describe("a Workspace's hosts", () => {
 	});
 
 	it("are a machine host and a toolchain host, each on its place, when a container is attached", async () => {
-		const machine = new FakePlace("ssh:box", " on box");
-		const container = new FakePlace(
-			"container:abc@ssh:box",
-			" in the container abc on box",
-		);
+		const machine = new FakePlace("ssh:box", { host: "box" });
+		const container = new FakePlace("container:abc@ssh:box", {
+			container: "abc",
+			host: "box",
+		});
 		const { hosts, uis } = setup(() =>
 			Promise.resolve({
 				machine: machine.runtime,
@@ -368,12 +399,15 @@ describe("a Workspace's hosts", () => {
 	});
 
 	it("say why when their places cannot be had, and are asked again on the next request", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		let refuse = true;
 		const { hosts } = setup(() =>
 			refuse
 				? Promise.reject(
-						new Error("this DevHub cannot run a toolchain in a container yet"),
+						new Refusal(
+							"ワークスペース w1 はもう開いていません",
+							"このワークスペースはもう開いていません。",
+						),
 					)
 				: Promise.resolve({
 						machine: machine.runtime,
@@ -387,7 +421,7 @@ describe("a Workspace's hosts", () => {
 			.toEqual({
 				roles: ["machine", "toolchain"],
 				state: "disconnected",
-				message: "this DevHub cannot run a toolchain in a container yet",
+				message: "このワークスペースはもう開いていません。",
 			});
 		refuse = false;
 		hosts.reconnect("w1");
@@ -396,8 +430,14 @@ describe("a Workspace's hosts", () => {
 	});
 
 	it("say a Node that cannot be had, and are asked again on the next request", async () => {
-		const machine = new FakePlace("ssh:old", " on old");
-		machine.node = { kind: "unavailable", reason: "glibc 2.17 is too old" };
+		const machine = new FakePlace("ssh:old", { host: "old" });
+		machine.node = {
+			kind: "unavailable",
+			reason: {
+				message: "glibc 2.17 is too old",
+				shown: "glibc が古すぎます。",
+			},
+		};
 		const { hosts } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
@@ -407,7 +447,7 @@ describe("a Workspace's hosts", () => {
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("disconnected");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			"old で w1 の machine+toolchain ホストを起動できませんでした: glibc 2.17 is too old",
+			"old で w1 の machine+toolchain ホストを起動できませんでした: glibc が古すぎます。",
 		);
 		expect(machine.spawned).toHaveLength(0);
 		machine.node = { kind: "resolved", path: "/n", environment: {} };
@@ -415,11 +455,57 @@ describe("a Workspace's hosts", () => {
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		hosts.dispose();
 	});
+
+	it("tell the broker, asked for one, that it is up once it is, or why it is not coming, starting a dropped one again", async () => {
+		const machine = new FakePlace("local", {});
+		const { hosts, uis } = setup(
+			() =>
+				Promise.resolve({
+					machine: machine.runtime,
+					toolchain: machine.runtime,
+				}),
+			{ speak: () => undefined },
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => uis[0]?.main !== undefined).toBe(true);
+		const answers: unknown[] = [];
+		const ask = (workspace: string) =>
+			void uis[0]!
+				.main!.request("ext/host", { workspace, role: "machine" })
+				.then(({ down }) => answers.push(down));
+		ask("w1");
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		// Answered at once, so the one before it was heard, and waits.
+		ask("elsewhere");
+		await expect.poll(() => answers.length).toBe(1);
+		expect(answers[0]).toContain("ワークスペースが閉じている");
+		machine.spawned[0]!.drop("the network went");
+		await expect.poll(() => answers.length).toBe(2);
+		expect(answers[1]).toContain("the network went");
+		// Asked again: the host starts again, and is answered for once it is up.
+		ask("w1");
+		await expect.poll(() => machine.spawned.length).toBe(2);
+		expect(answers).toHaveLength(2);
+		const host = new RpcPeer(
+			channelOfPort(
+				machine.spawned[1]!.request.link!.get(HOST_LINK_PORTS.main)!,
+			),
+			{ name: "main", anomaly: () => undefined },
+		);
+		host.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		await expect.poll(() => answers.slice(2)).toEqual([null]);
+		hosts.dispose();
+	});
 });
 
 describe("the lifecycle", () => {
 	async function started() {
-		const machine = new FakePlace("ssh:box", " on box");
+		const machine = new FakePlace("ssh:box", { host: "box" });
 		const fixture = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
@@ -431,7 +517,7 @@ describe("the lifecycle", () => {
 
 	it("restarts a host that dies, 5 times in 3 minutes, then leaves it down with its last stderr", async () => {
 		const { hosts, machine, page, advance } = await started();
-		for (let death = 1; death <= MAX_RESTARTS; death += 1) {
+		for (let death = 1; death <= EXTENSION_RESTARTS.restarts; death += 1) {
 			machine.spawned.at(-1)!.exit({ code: 1 });
 			await expect.poll(() => machine.spawned.length).toBe(death + 1);
 			advance(10_000);
@@ -442,21 +528,21 @@ describe("the lifecycle", () => {
 		});
 		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			"box の w1 の machine+toolchain ホストがコード 7 で終了しました: first\nTypeError: no\n    at host.js:1 (再起動の上限に達しました: 3 分間に 5 回)",
+			"box の w1 の machine+toolchain ホストがコード 7 で終了しました: first\nTypeError: no\n    at host.js:1（再起動の上限に達しました: 3 分間に 5 回）",
 		);
-		expect(machine.spawned).toHaveLength(MAX_RESTARTS + 1);
+		expect(machine.spawned).toHaveLength(EXTENSION_RESTARTS.restarts + 1);
 		// Each restart handed the page a new end, newer than the last.
 		const generations = page.ends
 			.filter((end) => end.peer.kind === "host")
 			.map((end) => end.generation);
 		expect(generations).toEqual([...generations].sort((a, b) => a - b));
-		expect(generations).toHaveLength(MAX_RESTARTS + 1);
+		expect(generations).toHaveLength(EXTENSION_RESTARTS.restarts + 1);
 		hosts.dispose();
 	});
 
 	it("forgets deaths older than 3 minutes", async () => {
 		const { hosts, machine, advance } = await started();
-		for (let death = 1; death <= MAX_RESTARTS + 2; death += 1) {
+		for (let death = 1; death <= EXTENSION_RESTARTS.restarts + 2; death += 1) {
 			machine.spawned.at(-1)!.exit({ code: 1 });
 			await expect.poll(() => machine.spawned.length).toBe(death + 1);
 			advance(60_000);
@@ -474,9 +560,20 @@ describe("the lifecycle", () => {
 			"box の w1 の machine+toolchain ホストとの接続が切れました: マシンを使用できません。ssh: connect to host box: Connection refused",
 		);
 		expect(machine.spawned).toHaveLength(1);
-		hosts.resumed();
+		hosts.reconnectDropped();
 		await expect.poll(() => machine.spawned.length).toBe(2);
 		hosts.dispose();
+	});
+
+	it("says nothing is lost of a host it ends itself, though its stream fails as DevHub goes", async () => {
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { hosts, machine, log } = await started();
+		hosts.dispose();
+		machine.spawned[0]!.drop("could not be started: DevHub is quitting");
+		await new Promise((done) => setImmediate(done));
+		expect(warned).not.toHaveBeenCalled();
+		expect(log).toEqual([]);
+		warned.mockRestore();
 	});
 
 	it("keeps the hosts when the page goes, starts new ones for a page that starts again, and ends them with the Workspace, none as a restart", async () => {
@@ -497,8 +594,41 @@ describe("the lifecycle", () => {
 		hosts.dispose();
 	});
 
+	it("tell the broker once of a Workspace whose Agents changed", async () => {
+		const machine = new FakePlace("local", {});
+		const agents: Record<string, string> = { w1: "one", w2: "two" };
+		const told: string[] = [];
+		const { hosts, uis } = setup(
+			() =>
+				Promise.resolve({
+					machine: machine.runtime,
+					toolchain: machine.runtime,
+				}),
+			{
+				agents: (workspace) => agents[workspace] ?? "",
+				speak: (main) => {
+					main.on("broker/agentsChanged", ({ workspace }) => {
+						told.push(workspace);
+					});
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => uis[0]?.main).toBeDefined();
+		// Opened: nobody was told what its Agents were before.
+		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		agents["w2"] = "two, three";
+		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		await expect.poll(() => told).toEqual(["w2"]);
+		agents["w1"] = "";
+		hosts.sync(["w1", "w2"], new Set(["w1"]));
+		await expect.poll(() => told).toEqual(["w2", "w1"]);
+		hosts.dispose();
+	});
+
 	it("start with the Workspace, before its page, and hand the page their ends when it comes", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		const { hosts, uis } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
@@ -541,14 +671,115 @@ describe("the lifecycle", () => {
 
 	it("leaves the UI host down after 5 deaths in 3 minutes, and says so to every page", async () => {
 		const { hosts, page, uis } = await started();
-		for (let death = 0; death <= MAX_RESTARTS; death += 1) uis.at(-1)!.exit(1);
-		expect(uis).toHaveLength(MAX_RESTARTS + 1);
+		for (let death = 0; death <= EXTENSION_RESTARTS.restarts; death += 1)
+			uis.at(-1)!.exit(1);
+		expect(uis).toHaveLength(EXTENSION_RESTARTS.restarts + 1);
 		expect(page.last("ui")).toEqual({
 			roles: ["ui"],
 			state: "down",
 			message:
-				"UI ホストがコード 1 で終了しました (再起動の上限に達しました: 3 分間に 5 回)",
+				"UI ホストがコード 1 で終了しました（再起動の上限に達しました: 3 分間に 5 回）",
 		});
+		hosts.dispose();
+	});
+
+	it("starts a UI host that is down once more when a page host asks for its port, and tells it if that one dies too", async () => {
+		const { hosts, uis } = await started();
+		const side = new FakePage();
+		hosts.attachSide("w1", side);
+		for (let death = 0; death <= EXTENSION_RESTARTS.restarts; death += 1)
+			uis.at(-1)!.exit(1);
+		const down = uis.length;
+		expect(side.last("ui")?.state).toBe("down");
+		const ports = side.ends.length;
+		hosts.attachSide("w1", side);
+		expect(uis).toHaveLength(down + 1);
+		expect(side.last("ui")?.state).toBe("starting");
+		expect(side.ends).toHaveLength(ports + 1);
+		// Its restarts are spent still: this death is the last too.
+		uis.at(-1)!.exit(1);
+		expect(uis).toHaveLength(down + 1);
+		expect(side.last("ui")?.state).toBe("down");
+		hosts.dispose();
+	});
+});
+
+describe("a host that says nothing", () => {
+	it.each([
+		["with its last stderr", true, ": loading\nwaiting for a lock"],
+		["though it does not end", false, ": まだ終了していません"],
+	])(
+		"is ended at the deadline, told to everyone who waits %s, and started again when asked for",
+		async (_what, stops, why) => {
+			const machine = new FakePlace("ssh:box", { host: "box" });
+			machine.stderr = "loading\nwaiting for a lock\n";
+			machine.stops = stops;
+			const { hosts, uis } = setup(
+				() =>
+					Promise.resolve({
+						machine: machine.runtime,
+						toolchain: machine.runtime,
+					}),
+				{ speak: hello, helloMs: 300, stopMs: 50 },
+			);
+			const page = new FakePage();
+			hosts.attachPage("w1", page);
+			await expect.poll(() => machine.spawned.length).toBe(1);
+			const ask = () =>
+				uis[0]!.main!.request("ext/host", { workspace: "w1", role: "machine" });
+			const said = `box の w1 の machine+toolchain ホストが起動から 0.3 秒たっても応答しないため、停止しました${why}`;
+			await expect(Promise.all([ask(), ask()])).resolves.toEqual([
+				{ down: said },
+				{ down: said },
+			]);
+			expect(machine.spawned[0]!.cancelled()).toBe(true);
+			expect(page.last("machine+toolchain")).toMatchObject({
+				state: "disconnected",
+				message: said,
+			});
+			const again = ask();
+			await expect.poll(() => machine.spawned.length).toBe(2);
+			const host = new RpcPeer(
+				channelOfPort(
+					machine.spawned[1]!.request.link!.get(HOST_LINK_PORTS.main)!,
+				),
+				{ name: "main", anomaly: () => undefined },
+			);
+			hello(host);
+			await expect(again).resolves.toEqual({ down: null });
+			// Its deadline went with its hello.
+			await new Promise((done) => setTimeout(done, 350));
+			expect(page.last("machine+toolchain")?.state).toBe("running");
+			expect(machine.spawned).toHaveLength(2);
+			hosts.dispose();
+		},
+	);
+
+	it("is the UI host too: ended, down with its last stderr, and started again when a page asks for its port", async () => {
+		const machine = new FakePlace("local", {});
+		const { hosts, uis } = setup(
+			() =>
+				Promise.resolve({
+					machine: machine.runtime,
+					toolchain: machine.runtime,
+				}),
+			{ helloMs: 50 },
+		);
+		const side = new FakePage();
+		hosts.attachSide("w1", side);
+		uis[0]!.stderr = "waiting for a lock\n";
+		await expect
+			.poll(() => side.last("ui"))
+			.toEqual({
+				roles: ["ui"],
+				state: "down",
+				message:
+					"UI ホストが起動から 0.05 秒たっても応答しないため、停止しました: waiting for a lock",
+			});
+		expect(uis[0]!.killed).toBe(true);
+		hosts.attachSide("w1", side);
+		expect(uis).toHaveLength(2);
+		expect(side.last("ui")?.state).toBe("starting");
 		hosts.dispose();
 	});
 });
@@ -557,7 +788,7 @@ describe("a host of another build", () => {
 	const OTHER = "cd".repeat(32);
 
 	it("stops a Workspace's host whose host.js is not DevHub's, tells it nothing, and leaves it down", async () => {
-		const machine = new FakePlace("ssh:box", " on box");
+		const machine = new FakePlace("ssh:box", { host: "box" });
 		const { hosts } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
@@ -581,7 +812,7 @@ describe("a host of another build", () => {
 		await expect(configuration).rejects.toThrow();
 		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
 		expect(page.last("machine+toolchain")?.message).toBe(
-			`w1 の machine+toolchain ホストはこの DevHub のものと違う host.js で動いているため (sha256 ${OTHER.slice(0, 16)}…、この DevHub のものは ${HOST_DIGEST.slice(0, 16)}…)、停止し、起動し直しません。この Mac なら DevHub を開き直してください (動いている間に host.js が変わりました)。ホストやコンテナなら、そのデータフォルダから extension-host/${HOST_DIGEST.slice(0, 16)} を消すと、次の起動で配り直します`,
+			`w1 の machine+toolchain ホストはこの DevHub のものと違う host.js で動いているため（sha256 ${OTHER.slice(0, 16)}…、この DevHub のものは ${HOST_DIGEST.slice(0, 16)}…）、停止し、起動し直しません。このマシンなら DevHub を開き直してください（動いている間に host.js が変わりました）。ホストやコンテナなら、そのデータフォルダから extension-host/${HOST_DIGEST.slice(0, 16)} を消すと、次の起動で配り直します`,
 		);
 		// Its end is not a death to restart.
 		machine.spawned[0]!.exit({ code: 1 });
@@ -647,7 +878,7 @@ describe("activity (decision 16)", () => {
 	}
 
 	it("stops an inactive Workspace's parts and servers, brings them back when it is active, and shows a part that did not come back", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		const broker: string[] = [];
 		const { hosts, failures } = setup(
 			() =>
@@ -697,12 +928,12 @@ describe("activity (decision 16)", () => {
 	});
 
 	it("says a host that is down while no page is there to show it", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		const { hosts, failures } = setup(() =>
 			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
 		);
 		hosts.sync(["w1"], new Set(["w1"]));
-		for (let death = 0; death <= MAX_RESTARTS; death++) {
+		for (let death = 0; death <= EXTENSION_RESTARTS.restarts; death++) {
 			await expect.poll(() => machine.spawned.length).toBe(death + 1);
 			machine.spawned[death]!.exit({ code: 1 });
 		}
@@ -712,15 +943,15 @@ describe("activity (decision 16)", () => {
 	});
 });
 
-describe("the UI host's servers (LS14)", () => {
+describe("the UI host's servers", () => {
 	it("are the ui parts' approved servers, ${node} this Mac's, sent again after an approval and a change", async () => {
-		const machine = new FakePlace("local", "");
+		const machine = new FakePlace("local", {});
 		const manifest = parseManifest(
 			JSON.stringify({
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 4,
+				apiVersion: 5,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -835,13 +1066,14 @@ describe("the UI host's servers (LS14)", () => {
 
 	it("keeps the UI host's servers at the tree last read when a read fails, and says so while it holds", async () => {
 		let reads = 0;
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const configurations: Promise<HostConfiguration>[] = [];
 		const { hosts, failures, unread, log } = setup(
 			() => new Promise(() => undefined),
 			{
 				personSettings: () =>
 					++reads === 2
-						? Promise.reject(new Error("the disk is gone"))
+						? Promise.reject(new Error("EIO: i/o error, read"))
 						: Promise.resolve({
 								settings: { gopls: { staticcheck: reads === 1 } },
 								problems: [],
@@ -861,7 +1093,7 @@ describe("the UI host's servers (LS14)", () => {
 		expect(second!.workspaceSettings).toEqual({ gopls: { staticcheck: true } });
 		expect(third!.workspaceSettings).toEqual({ gopls: { staticcheck: false } });
 		const line =
-			"UI ホスト の設定を読めなかったため、言語サーバーは前回の設定で起動します: the disk is gone";
+			"UI ホスト の設定を読めなかったため、言語サーバーは前回の設定で起動します: ディスクの読み書きに失敗しました";
 		// A standing notice of its own, down once a read succeeds again.
 		expect(unread).toEqual([
 			["-", line],
@@ -869,16 +1101,23 @@ describe("the UI host's servers (LS14)", () => {
 		]);
 		expect(failures).toEqual([]);
 		expect(log).toContain(line);
+		// What the file system said is on main's log.
+		expect(warned.mock.calls).toEqual([
+			[
+				"[devhub] the settings of the extensions' host were not read: EIO: i/o error, read",
+			],
+		]);
+		warned.mockRestore();
 		hosts.dispose();
 	});
 
 	it("tells the broker a Workspace's settings changed (decision 23)", async () => {
 		const told: unknown[] = [];
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		const { hosts, uis } = setup(
 			() => Promise.resolve({ machine: place, toolchain: place }),
 			{
@@ -925,13 +1164,13 @@ describe("the UI host's servers (LS14)", () => {
 	});
 });
 
-describe("programs in an untrusted folder (A program in the folder)", () => {
+describe("programs in an untrusted folder (A program in a folder)", () => {
 	it("does not start a server whose program is in one, leaves out such a default, says so for the Workspace, and builds them again when trust changes", async () => {
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		let trusted = false;
 		let treeReads = 0;
 		const asked: [string | undefined, readonly string[], string][] = [];
@@ -958,6 +1197,10 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 					Promise.resolve([
 						server("relative", ["bin/server", "--stdio"]),
 						server("bare", ["gopls"]),
+						{
+							...server("packaged", []),
+							unavailable: "パッケージ x を用意できませんでした",
+						},
 						server(
 							"py",
 							["node", "/ext/py.js"],
@@ -1020,6 +1263,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				{},
 			],
 			["bare", undefined, {}],
+			["packaged", "パッケージ x を用意できませんでした", {}],
 			["py", undefined, { other: 1 }],
 		]);
 		// What runs is the path judged, not one its root would resolve.
@@ -1029,10 +1273,32 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			"w1",
 			"machine+toolchain host",
 			[
+				"[editor.language_servers.packaged]: パッケージ x を用意できませんでした",
 				'[editor.language_servers.relative]: 言語サーバー relative は "bin/server" を実行しますが、ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません。そのため起動しません',
 				`o/py のマニフェスト: 言語サーバー py の既定値 "ruff.interpreter" は ".venv/bin/python" を指していますが、ワークスペースのフォルダ /work の中にあり、そのフォルダは信頼されていません。リポジトリにあるプログラムが実行されてしまうため、使いません`,
 			],
 		]);
+		// What the host says does not run is said for a server the person
+		// declared, never for an extension's own, and goes when it runs.
+		const missing = (name: string) => ({
+			server: name,
+			message: `${name} が PATH にありません`,
+			reason: `プログラム ${name} が PATH にありません`,
+		});
+		rpc.notify("host/serverFailures", {
+			failures: [missing("bare"), missing("py")],
+		});
+		await expect
+			.poll(() => serverProblems.at(-1))
+			.toEqual([
+				"w1",
+				"machine+toolchain host running",
+				["[editor.language_servers.bare]: bare が PATH にありません"],
+			]);
+		rpc.notify("host/serverFailures", { failures: [missing("py")] });
+		await expect
+			.poll(() => serverProblems.at(-1))
+			.toEqual(["w1", "machine+toolchain host running", []]);
 		// Trusted: built again and sent, each as it is now; nothing is said,
 		// and the settings tree is not read for it (its read would tell the
 		// settings' restart before the servers are sent).
@@ -1046,13 +1312,20 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		).toEqual([
 			["relative", undefined, {}],
 			["bare", undefined, {}],
+			["packaged", "パッケージ x を用意できませんでした", {}],
 			[
 				"py",
 				undefined,
 				{ ruff: { interpreter: [".venv/bin/python"] }, other: 1 },
 			],
 		]);
-		expect(serverProblems.at(-1)).toEqual(["w1", "machine+toolchain host", []]);
+		expect(serverProblems.at(-1)).toEqual([
+			"w1",
+			"machine+toolchain host",
+			[
+				"[editor.language_servers.packaged]: パッケージ x を用意できませんでした",
+			],
+		]);
 		// Then each running server is asked about again.
 		await expect.poll(() => order).toEqual(["servers", "recheck"]);
 		// Not trusted again: refused again.
@@ -1066,11 +1339,11 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 	});
 
 	it("judges each program a host asks about just before its spawn, in its place's frame, a package's own exempt", async () => {
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		let cloned = false;
 		let changeTrust = 0;
 		let dropped = false;
@@ -1159,7 +1432,14 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			argv: readonly string[],
 			programs: readonly { key: string; value: string }[] = [],
 		) =>
-			(await rpc.request("host/program", { server, argv, programs })).refused;
+			(
+				await rpc.request("host/program", {
+					server,
+					root: "/work",
+					argv,
+					programs,
+				})
+			).refused?.reason ?? null;
 		// Not this DevHub's build said yet: told nothing.
 		await expect(program("bare", ["/usr/bin/gopls"])).rejects.toThrow(
 			/has not said it is this DevHub's build/u,
@@ -1263,7 +1543,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		).toHaveLength(2);
 		changeTrust = 3;
 		expect(await program("bare", ["/usr/bin/gopls"])).toBe(
-			"信頼するフォルダが判断のたびに変わったため (3 回)、実行しません",
+			"確かめるたびに、信頼するフォルダが変わりました（3 回）",
 		);
 		// The programs its settings name, as the host gives them.
 		expect(
@@ -1313,19 +1593,19 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 	});
 
 	it("judges a container's programs as the container names them, through mounts that are not the same path", async () => {
-		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in the container abc");
-		const machinePlace = {
+		const machine = new FakePlace("local", {});
+		const container = new FakePlace("container:abc", { container: "abc" });
+		const machinePlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		const paths = pathMapFromMounts([
 			{ type: "bind", source: "/work", destination: "/workspaces/w" },
 		]);
-		const containerPlace = {
+		const containerPlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...container.runtime,
 			paths,
-		} as unknown as ToolchainRuntime;
+		});
 		const asked: [string | undefined, readonly string[], string][] = [];
 		const { hosts } = setup(
 			() =>
@@ -1377,13 +1657,14 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		expect(
 			(
 				await rpc.request("host/program", {
+					root: "/work",
 					server: "relative",
 					argv: ["/workspaces/w/bin/server"],
 					programs: [
 						{ key: "ruff.path", value: "/workspaces/w/.venv/bin/ruff" },
 					],
 				})
-			).refused,
+			).refused?.reason ?? null,
 		).toBeNull();
 		expect(asked.at(-1)).toEqual([
 			"w1",
@@ -1396,18 +1677,18 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 	it("judges every program of a container its folder is not mounted in as in the folder, by its trust", async () => {
 		let trusted = false;
 		const asked: [string | undefined, readonly string[], string][] = [];
-		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in the container abc");
-		const machinePlace = {
+		const machine = new FakePlace("local", {});
+		const container = new FakePlace("container:abc", { container: "abc" });
+		const machinePlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
-		const containerPlace = {
+		});
+		const containerPlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...container.runtime,
 			paths: pathMapFromMounts([
 				{ type: "bind", source: "/elsewhere", destination: "/e" },
 			]),
-		} as unknown as ToolchainRuntime;
+		});
 		const { hosts } = setup(
 			() =>
 				Promise.resolve({ machine: machinePlace, toolchain: containerPlace }),
@@ -1458,11 +1739,12 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		const program = async () =>
 			(
 				await rpc.request("host/program", {
+					root: "/work",
 					server: "bare",
 					argv: ["/usr/bin/gopls"],
 					programs: [],
 				})
-			).refused;
+			).refused?.reason ?? null;
 		expect(await program()).toBe(
 			`プログラム "/usr/bin/gopls": ワークスペースのフォルダ /work が コンテナ abc にマウントされていないため、そこのプログラムはフォルダの中にあるものとして扱います: フォルダ /work は信頼されていません`,
 		);
@@ -1478,7 +1760,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 4,
+				apiVersion: 5,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -1513,11 +1795,11 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			directory: "/mac/extensions/ghost",
 			secrets: {},
 		};
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		const asked: [string | undefined, readonly string[], string][] = [];
 		let configuration: Promise<HostConfiguration> | undefined;
 		const { hosts, uis } = setup(
@@ -1559,7 +1841,14 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			argv: readonly string[],
 			programs: readonly { key: string; value: string }[] = [],
 		) =>
-			(await main.request("host/program", { server, argv, programs })).refused;
+			(
+				await main.request("host/program", {
+					server,
+					root: "/work",
+					argv,
+					programs,
+				})
+			).refused?.reason ?? null;
 		// Its own Node, as sent: not judged.
 		expect(
 			await program("ghost", [
@@ -1592,18 +1881,18 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 	});
 
 	it("tells every host again when trust changes, one that fails said for its Workspace and the others still told", async () => {
-		const machine = new FakePlace("local", "");
-		const container = new FakePlace("container:abc", " in the container abc");
-		const machinePlace = {
+		const machine = new FakePlace("local", {});
+		const container = new FakePlace("container:abc", { container: "abc" });
+		const machinePlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
-		const containerPlace = {
+		});
+		const containerPlace = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...container.runtime,
 			paths: pathMapFromMounts([
 				{ type: "bind", source: "/work", destination: "/work" },
 			]),
-		} as unknown as ToolchainRuntime;
+		});
 		let failMachine = false;
 		const { hosts, serverProblems } = setup(
 			() =>
@@ -1611,7 +1900,14 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			{
 				languageServers: (_workspace, roles) =>
 					failMachine && roles.includes("machine")
-						? Promise.reject(new Error("the machine went away"))
+						? Promise.reject(
+								portFailure("unavailable", {
+									reason: {
+										message: "ssh: connect to host box: No route to host",
+										shown: "box に接続できません。",
+									},
+								}),
+							)
 						: Promise.resolve([]),
 			},
 		);
@@ -1647,18 +1943,18 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			"w1",
 			"machine host",
 			[
-				"信頼: 信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: the machine went away",
+				"信頼: 信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: マシンを使用できません。box に接続できません。",
 			],
 		]);
 		hosts.dispose();
 	});
 
 	it("forwards a restart the settings ask for to each of the Workspace's hosts, its servers sent first, and every change in the order it came", async () => {
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		let built = 0;
 		let release: (() => void) | undefined;
 		const { hosts } = setup(
@@ -1711,14 +2007,17 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 	});
 
 	it("sends a Workspace's host its servers again when the settings change, with a refused file said beside them, and once a package is installed", async () => {
-		const machine = new FakePlace("local", "");
-		const place = {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
+		});
 		let refusal: string | undefined;
 		let names: string[] = [];
 		let installed: (() => void) | undefined;
+		let changed: (() => void) | undefined;
+		const tryAgain = vi.fn();
+		const lookAgain = vi.fn();
 		const { hosts } = setup(
 			() => Promise.resolve({ machine: place, toolchain: place }),
 			{
@@ -1739,6 +2038,14 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 					);
 				},
 				settingsRefusal: () => refusal,
+				packages: {
+					installed: () => Promise.reject(new Error("no part asks for one")),
+					tryAgain,
+					lookAgain,
+					onDidChange: (listener) => {
+						changed = listener;
+					},
+				},
 			},
 		);
 		hosts.sync(["w1"], new Set(["w1"]));
@@ -1760,6 +2067,8 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 			digest: HOST_DIGEST,
 		});
 		expect((await rpc.request("host/configuration", null)).servers).toEqual([]);
+		// A Workspace opened: a package that failed before is looked for anew.
+		expect(tryAgain).toHaveBeenCalledOnce();
 		// `[editor.language_servers.gopls]` added while the host runs.
 		names = ["gopls"];
 		hosts.reconfigure();
@@ -1777,53 +2086,292 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		refusal = undefined;
 		installed!();
 		await expect.poll(() => told.at(-1)).toEqual([["gopls"], []]);
+		// One that failed tried again: done once every host has been told.
+		names = ["gopls", "taplo"];
+		await hosts.serversAgain();
+		await expect.poll(() => told.at(-1)).toEqual([["gopls", "taplo"], []]);
+		// A file of one that does not run opened: its package looked for again,
+		// and every host told once that came out otherwise.
+		rpc.notify("host/serversWanted", { servers: ["taplo"] });
+		await expect.poll(() => lookAgain.mock.calls).toEqual([[place, ["taplo"]]]);
+		names = ["taplo"];
+		changed!();
+		await expect.poll(() => told.at(-1)).toEqual([["taplo"], []]);
 		hosts.dispose();
 	});
 
-	it("counts every program as not allowed when where they are cannot be told", async () => {
-		const machine = new FakePlace("local", "");
-		const place = {
+	it.each(["the machine", "a container"])(
+		"starts no language server while the folder is not trusted, whatever its program, and each at once when it is (on %s)",
+		async (on) => {
+			const machine = new FakePlace("local", {});
+			const box = new FakePlace("box", {});
+			const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+				...machine.runtime,
+				paths: IDENTITY_PATH_MAP,
+			});
+			const toolchain =
+				on === "the machine"
+					? place
+					: fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+							...box.runtime,
+							paths: IDENTITY_PATH_MAP,
+						});
+			let untrusted: string | undefined = "フォルダ /work を信頼していないため";
+			const waits: unknown[] = [];
+			const { hosts, serverProblems } = setup(
+				() => Promise.resolve({ machine: place, toolchain }),
+				{
+					// The program is the machine's own: nothing of the folder.
+					languageServers: (_workspace, roles) =>
+						Promise.resolve(
+							roles.includes("toolchain")
+								? [
+										{
+											name: "gopls",
+											source: { kind: "settings" },
+											command: ["/usr/bin/gopls"],
+											languages: ["go"],
+											rootMarkers: [],
+											rootRequired: false,
+											disable: [],
+											settings: {},
+											initOptions: {},
+										},
+									]
+								: [],
+						),
+					whyUntrusted: (_workspace, asked) =>
+						Promise.resolve(
+							untrusted !== undefined
+								? { reason: untrusted }
+								: asked === undefined
+									? undefined
+									: {
+											reason: "リポジトリ /other/clone を信頼していないため",
+											other: {
+												folder: asked.root,
+												trust: { unknown: "" },
+												asked,
+											},
+										},
+						),
+					waitsForTrust: (...given) => waits.push(given),
+				},
+			);
+			hosts.sync(["w1"], new Set(["w1"]));
+			const runs = on === "the machine" ? machine : box;
+			await expect.poll(() => runs.spawned.length).toBe(1);
+			const port = runs.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+			if (port === undefined) throw new Error("no control port");
+			const rpc = new RpcPeer(channelOfPort(port), {
+				name: "host",
+				anomaly: () => undefined,
+			});
+			const resent: (string | undefined)[] = [];
+			rpc.on("host/servers", ({ servers }) =>
+				resent.push(...servers.map((one) => one.untrusted)),
+			);
+			rpc.notify("host/hello", {
+				roles: on === "the machine" ? ["machine", "toolchain"] : ["toolchain"],
+				pid: 1,
+				node: "v24",
+				digest: HOST_DIGEST,
+			});
+			const { servers } = await rpc.request("host/configuration", null);
+			expect(servers.map((one) => one.untrusted)).toEqual([untrusted]);
+			rpc.notify("host/serversWanted", { servers: ["gopls"] });
+			await expect.poll(() => waits).toEqual([["w1", { servers: ["gopls"] }]]);
+
+			// Trusted: sent as one that runs, and its spawn allowed.
+			untrusted = undefined;
+			await hosts.trustChanged();
+			await expect.poll(() => resent).toEqual([undefined]);
+			const asked = {
+				server: "gopls",
+				root: "/work",
+				argv: ["/usr/bin/gopls"],
+				programs: [],
+			};
+			expect(await rpc.request("host/program", asked)).toEqual({
+				refused: null,
+			});
+
+			// A file of another repository: what the server would run is that
+			// one's, whose own trust it needs. It is no fault of the server.
+			expect(
+				await rpc.request("host/program", { ...asked, root: "/other/clone" }),
+			).toEqual({
+				refused: {
+					kind: "untrusted",
+					reason: "リポジトリ /other/clone を信頼していないため",
+					folder: "/other/clone",
+				},
+			});
+			expect(waits.at(-1)).toEqual([
+				"w1",
+				{
+					servers: ["gopls"],
+					other: {
+						folder: "/other/clone",
+						trust: { unknown: "" },
+						asked: {
+							root: "/other/clone",
+							where: "machine",
+						},
+					},
+				},
+			]);
+
+			// Not any more, before the host was sent its servers again: the
+			// spawn is where it is refused, and it is no fault of the server.
+			untrusted = "フォルダ /work を信頼していないため";
+			expect(await rpc.request("host/program", asked)).toEqual({
+				refused: { kind: "untrusted", reason: untrusted, folder: null },
+			});
+			expect(serverProblems.flatMap(([, , problems]) => problems)).toEqual([]);
+			hosts.dispose();
+		},
+	);
+
+	it("starts a part that can run the folder's code only where the folder is trusted, and one that only draws anywhere", async () => {
+		const machine = new FakePlace("local", {});
+		const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 			...machine.runtime,
 			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
-		const { hosts } = setup(
+		});
+		const extension = (name: string, exec: readonly string[]) => {
+			const parsed = parseManifest(
+				JSON.stringify({
+					name,
+					title: name,
+					version: "1.0.0",
+					apiVersion: 5,
+					parts: {
+						machine: {
+							main: "dist/machine.js",
+							capabilities: [],
+							node: { exec, fs: { read: ["${root}"] } },
+						},
+					},
+				}),
+			);
+			if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+			return {
+				repository: `me/${name}`,
+				manifest: parsed.manifest,
+				tag: "v1",
+				approved: {},
+				grants: [],
+				directory: `/${name}`,
+				secrets: {},
+			};
+		};
+		let untrusted: string | undefined =
+			"フォルダ /work を信頼していないため、起動していません";
+		const waits: unknown[] = [];
+		const { hosts, uis } = setup(
 			() => Promise.resolve({ machine: place, toolchain: place }),
 			{
-				languageServers: () =>
-					Promise.resolve([
-						{
-							name: "abs",
-							source: { kind: "settings" },
-							command: ["bin/server"],
-							languages: ["python"],
-							rootMarkers: [],
-							rootRequired: false,
-							disable: [],
-							settings: {},
-							initOptions: {},
-						},
-					]),
-				programsCovered: () => Promise.reject(new Error("no machine")),
+				extensions: {
+					...NO_EXTENSIONS,
+					config: () => ({
+						extensions: [extension("runs", ["make"]), extension("draws", [])],
+					}),
+					deliver: (repository) => Promise.resolve(`/there/${repository}`),
+				},
+				whyUntrusted: () =>
+					Promise.resolve(
+						untrusted === undefined ? undefined : { reason: untrusted },
+					),
+				waitsForTrust: (...given) => waits.push(given),
+				speak: () => undefined,
 			},
 		);
 		hosts.sync(["w1"], new Set(["w1"]));
 		await expect.poll(() => machine.spawned.length).toBe(1);
-		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
-		if (port === undefined) throw new Error("no control port");
-		const rpc = new RpcPeer(channelOfPort(port), {
-			name: "host",
-			anomaly: () => undefined,
+		const broker = uis[0]!.main!;
+		let changed = 0;
+		broker.on("broker/trustChanged", () => (changed += 1));
+		const deliver = (repository: string) =>
+			broker.request("ext/deliver", {
+				repository,
+				workspace: "w1",
+				role: "machine",
+			});
+		expect(await deliver("me/draws")).toMatchObject({
+			directory: "/there/me/draws",
+			byTrust: false,
 		});
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
+		expect(await deliver("me/runs")).toEqual({
+			untrusted: `拡張機能 runs は、${untrusted}`,
 		});
-		const { servers } = await rpc.request("host/configuration", null);
-		expect(servers[0]!.unavailable).toMatch(
-			/場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: no machine/u,
-		);
+		expect(waits).toEqual([["w1", { extensions: ["runs"] }]]);
+		untrusted = undefined;
+		await hosts.trustChanged();
+		await expect.poll(() => changed).toBe(1);
+		expect(await deliver("me/runs")).toMatchObject({
+			directory: "/there/me/runs",
+			byTrust: true,
+		});
 		hosts.dispose();
 	});
+
+	it.each([
+		[
+			"cannot be told",
+			() => Promise.reject(new Refusal("no machine")),
+			/場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: no machine/u,
+		],
+		[
+			"is told for other than each",
+			() => Promise.resolve([]),
+			/場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います/u,
+		],
+	])(
+		"counts every program as not allowed when where they are %s",
+		async (_, programsCovered, said) => {
+			const machine = new FakePlace("local", {});
+			const place = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+				...machine.runtime,
+				paths: IDENTITY_PATH_MAP,
+			});
+			const { hosts } = setup(
+				() => Promise.resolve({ machine: place, toolchain: place }),
+				{
+					languageServers: () =>
+						Promise.resolve([
+							{
+								name: "abs",
+								source: { kind: "settings" },
+								command: ["bin/server"],
+								languages: ["python"],
+								rootMarkers: [],
+								rootRequired: false,
+								disable: [],
+								settings: {},
+								initOptions: {},
+							},
+						]),
+					programsCovered,
+				},
+			);
+			hosts.sync(["w1"], new Set(["w1"]));
+			await expect.poll(() => machine.spawned.length).toBe(1);
+			const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+			if (port === undefined) throw new Error("no control port");
+			const rpc = new RpcPeer(channelOfPort(port), {
+				name: "host",
+				anomaly: () => undefined,
+			});
+			rpc.notify("host/hello", {
+				roles: ["machine", "toolchain"],
+				pid: 1,
+				node: "v24",
+				digest: HOST_DIGEST,
+			});
+			const { servers } = await rpc.request("host/configuration", null);
+			expect(servers[0]!.unavailable).toMatch(said);
+			hosts.dispose();
+		},
+	);
 });

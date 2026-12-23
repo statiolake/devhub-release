@@ -25,7 +25,7 @@ import (
 )
 
 // MaxClipboardBytes is the most the command moves either way: the app's
-// limit too (`MAX_CLIPBOARD_BYTES`), and a pane's paste's. A copy over it is
+// limit (testdata/known.json), kept here too: a copy over it is
 // refused before anything is sent, so a stray `cat big.log | pbcopy` does
 // not hold the ssh connection a host's panes share.
 const MaxClipboardBytes = 16 << 20
@@ -33,7 +33,7 @@ const MaxClipboardBytes = 16 << 20
 // clipboardTimeout bounds one request: 16 MiB over a slow link included.
 const clipboardTimeout = 2 * time.Minute
 
-// ClipboardTools are the names DevHub writes a script for.
+// ClipboardTools are the names DevHub writes a script for (testdata/known.json).
 var ClipboardTools = []string{"pbcopy", "pbpaste", "xclip", "xsel", "wl-copy", "wl-paste"}
 
 // ClipboardOp is what one invocation does.
@@ -169,7 +169,7 @@ func parseXclip(args []string) (ClipboardOp, error) {
 		case xclipOption(arg, "version"):
 			return ClipboardOp{Print: "xclip version 0.13 (DevHub: this Mac's clipboard)\n"}, nil
 		case xclipOption(arg, "help"):
-			return ClipboardOp{Print: "DevHub の xclip: -i (既定) で標準入力か指定したファイルをコピー、-o で貼り付け。どの selection もこの Mac のクリップボードです。\n"}, nil
+			return ClipboardOp{Print: "DevHub の xclip: -i (既定) で標準入力か指定したファイルをコピー、-o で貼り付け。どの selection も DevHub のあるマシンのクリップボードです。\n"}, nil
 		case xclipOption(arg, "quiet", "silent", "verbose", "noutf8", "sensitive", "alt-text", "wait"):
 			if xclipOption(arg, "alt-text", "wait") {
 				index++
@@ -226,7 +226,7 @@ func parseXsel(args []string, stdinTerminal bool) (ClipboardOp, error) {
 		case "--version":
 			return ClipboardOp{Print: "xsel version 1.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case "-h", "--help":
-			return ClipboardOp{Print: "DevHub の xsel: -i で標準入力をコピー、-a で追記、-o で貼り付け、-c で消去。どの selection もこの Mac のクリップボードです。\n"}, nil
+			return ClipboardOp{Print: "DevHub の xsel: -i で標準入力をコピー、-a で追記、-o で貼り付け、-c で消去。どの selection も DevHub のあるマシンのクリップボードです。\n"}, nil
 		default:
 			return ClipboardOp{}, fmt.Errorf("xsel: DevHub の xsel に %s はありません", arg)
 		}
@@ -293,7 +293,7 @@ func parseWlCopy(args []string) (ClipboardOp, error) {
 		case arg == "-v" || arg == "--version":
 			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case arg == "-h" || arg == "--help":
-			return ClipboardOp{Print: "DevHub の wl-copy: 標準入力か引数の語をコピーします。どの selection もこの Mac のクリップボードです。\n"}, nil
+			return ClipboardOp{Print: "DevHub の wl-copy: 標準入力か引数の語をコピーします。どの selection も DevHub のあるマシンのクリップボードです。\n"}, nil
 		case strings.HasPrefix(arg, "-") && arg != "-":
 			return op, fmt.Errorf("wl-copy: DevHub の wl-copy に %s はありません", arg)
 		default:
@@ -329,7 +329,7 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 		case arg == "-v" || arg == "--version":
 			return ClipboardOp{Print: "wl-clipboard 2.2.1 (DevHub: this Mac's clipboard)\n"}, nil
 		case arg == "-h" || arg == "--help":
-			return ClipboardOp{Print: "DevHub の wl-paste: この Mac のクリップボードを出力します。-n で末尾の改行なし。\n"}, nil
+			return ClipboardOp{Print: "DevHub の wl-paste: DevHub のあるマシンのクリップボードを出力します。-n で末尾の改行なし。\n"}, nil
 		default:
 			return op, fmt.Errorf("wl-paste: DevHub の wl-paste に %s はありません", arg)
 		}
@@ -337,7 +337,7 @@ func parseWlPaste(args []string) (ClipboardOp, error) {
 	return op, nil
 }
 
-// ClipboardData is the app's answer to a paste.
+// ClipboardData is the data of the app's answer to a paste.
 type ClipboardData struct {
 	Text string `json:"text"`
 }
@@ -353,12 +353,12 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 		io_.Stdout.Write([]byte(op.Print))
 		return 0
 	}
-	socketPath := env["DEVHUB_CONTROL_SOCKET"]
+	socketPath := env[ControlSocketVariable]
 	if socketPath == "" {
-		fmt.Fprintf(io_.Stderr, "devhub: clipboard: DEVHUB_CONTROL_SOCKET が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。\n", InstallCommandHint)
+		fmt.Fprintf(io_.Stderr, "devhub: clipboard: %s が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。\n", ControlSocketVariable, InstallCommandHint)
 		return 1
 	}
-	request := Request{Kind: "clipboard", Op: op.Op, Machine: env["DEVHUB_MACHINE"]}
+	request := Request{Kind: RequestClipboardPaste}
 	if op.Op == "copy" {
 		text := op.Text
 		if !op.Given {
@@ -380,13 +380,13 @@ func RunClipboard(args []string, env map[string]string, io_ IO) int {
 			text = strings.TrimSuffix(text, "\n")
 		}
 		if op.Append {
-			before, code := askClipboard(socketPath, Request{Kind: "clipboard", Op: "paste", Machine: request.Machine}, io_)
+			before, code := askClipboard(socketPath, Request{Kind: RequestClipboardPaste}, io_)
 			if code != 0 {
 				return code
 			}
 			text = before + text
 		}
-		request.Text = &text
+		request = Request{Kind: RequestClipboardCopy, Text: &text}
 	}
 	text, code := askClipboard(socketPath, request, io_)
 	if code != 0 || op.Op != "paste" {
@@ -418,7 +418,7 @@ func askClipboard(socketPath string, request Request, io_ IO) (string, int) {
 		fmt.Fprintf(io_.Stderr, "devhub: clipboard: %s\n", response.Message)
 		return "", 1
 	}
-	if request.Op != "paste" {
+	if request.Kind != RequestClipboardPaste {
 		return "", 0
 	}
 	var data ClipboardData

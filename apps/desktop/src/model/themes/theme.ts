@@ -14,13 +14,11 @@
  *   `light:<name>,dark:<name>`, as Ghostty spells it, the half chosen by the
  *   appearance DevHub is in (`appearance.mode`).
  *
- * Derived from it (`shellPaletteOfTheme`, `terminalPaletteOfTheme`, and
- * `editorRoles.ts`): DevHub's window and pages, its terminals, and the
- * Editor.
+ * Derived from it (`shellPaletteOfTheme` and `editorRoles.ts`): DevHub's
+ * window and pages, and the Editor. Its terminals wear the theme itself.
  */
 
-import type { TerminalPaletteWire } from "../../ipc/appShell.js";
-import type { ShellPalette } from "../../ipc/palette.js";
+import type { ShellPalette } from "../palette.js";
 import { BUILTIN_THEME_ROWS } from "./builtinThemes.generated.js";
 import {
   contrast,
@@ -32,7 +30,9 @@ import {
   withContrast,
 } from "./color.js";
 import { DEVHUB_THEMES } from "./devhubThemes.js";
+import { codeColors } from "./codeRoles.js";
 import { extensionRoles } from "./extensionRoles.js";
+import { meaningColoursOf } from "./meaningColours.js";
 
 export {
   DEFAULT_DARK_THEME,
@@ -66,6 +66,11 @@ export interface CatalogTheme extends Theme {
 
 /** `dark` or `light`, by the theme's background. */
 export type ThemeKind = "dark" | "light";
+
+/** One theme that can be worn, for a list to choose from. */
+export interface AvailableTheme extends Pick<CatalogTheme, "name" | "origin"> {
+  readonly kind: ThemeKind;
+}
 
 export function themeKindOf(theme: Theme): ThemeKind {
   return isDark(theme.background) ? "dark" : "light";
@@ -129,17 +134,6 @@ export class ThemeCatalog {
   }
 }
 
-/** The fields a `[themes.<name>]` table may set, as TOML spells them. */
-export const CUSTOM_THEME_KEYS: readonly string[] = [
-  "background",
-  "foreground",
-  "cursor",
-  "cursor_text",
-  "selection_background",
-  "selection_foreground",
-  "palette",
-];
-
 /**
  * A custom theme's colours, with the optional ones filled in the way a
  * terminal would: the cursor is the foreground, the text under it the
@@ -151,17 +145,17 @@ export function completeTheme(fields: {
   readonly background: string;
   readonly foreground: string;
   readonly cursor?: string | undefined;
-  readonly cursorText?: string | undefined;
-  readonly selectionBackground?: string | undefined;
-  readonly selectionForeground?: string | undefined;
+  readonly cursor_text?: string | undefined;
+  readonly selection_background?: string | undefined;
+  readonly selection_foreground?: string | undefined;
   readonly palette: readonly string[];
 }): Theme {
   const background = normalizeHex(fields.background);
   const foreground = normalizeHex(fields.foreground);
   const selectionForeground =
-    fields.selectionForeground === undefined
+    fields.selection_foreground === undefined
       ? undefined
-      : normalizeHex(fields.selectionForeground);
+      : normalizeHex(fields.selection_foreground);
   return {
     name: fields.name,
     background,
@@ -169,13 +163,13 @@ export function completeTheme(fields: {
     cursor:
       fields.cursor === undefined ? foreground : normalizeHex(fields.cursor),
     cursorText:
-      fields.cursorText === undefined
+      fields.cursor_text === undefined
         ? background
-        : normalizeHex(fields.cursorText),
+        : normalizeHex(fields.cursor_text),
     selectionBackground:
-      fields.selectionBackground === undefined
+      fields.selection_background === undefined
         ? mix(background, foreground, 0.25)
-        : normalizeHex(fields.selectionBackground),
+        : normalizeHex(fields.selection_background),
     ...(selectionForeground === undefined ? {} : { selectionForeground }),
     palette: fields.palette.map(normalizeHex),
   };
@@ -235,18 +229,7 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
     warning: severity(roles.warning),
     info: severity(roles.info),
     hint: severity(roles.hint),
-  };
-}
-
-/** The terminal's palette: the theme itself. */
-export function terminalPaletteOfTheme(theme: Theme): TerminalPaletteWire {
-  return {
-    background: theme.background,
-    foreground: theme.foreground,
-    cursor: theme.cursor,
-    cursorText: theme.cursorText,
-    selectionBackground: theme.selectionBackground,
-    selectionForeground: theme.selectionForeground,
-    ansi: [...theme.palette],
+    ...meaningColoursOf(theme),
+    code: codeColors(theme),
   };
 }

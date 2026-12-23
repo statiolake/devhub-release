@@ -1,11 +1,11 @@
 /**
  * Each page's `MessagePort` to the conversation engine: one per page per
  * engine, made when an attach first needs it, one end handed to the engine
- * and the other to the page (`CONVERSATION_CHANNELS.port`).
+ * and the other to the page (`CONVERSATION_PORT_CHANNEL`).
  */
 
 import type { WebContents } from "electron";
-import { CONVERSATION_CHANNELS } from "../../ipc/conversation.js";
+import { CONVERSATION_PORT_CHANNEL } from "../../ipc/conversation.js";
 import { electron } from "../electron.js";
 import type { PagePorts } from "../shell/conversationIpc.js";
 import type { EngineClient } from "./client.js";
@@ -24,7 +24,7 @@ export function enginePagePorts(engine: EngineClient): PagePorts {
 			const id = engine.attachPage(port1);
 			// After `attachPage`, which starts an engine if there was none.
 			const generation = engine.generation;
-			page.postMessage(CONVERSATION_CHANNELS.port, { generation }, [port2]);
+			page.postMessage(CONVERSATION_PORT_CHANNEL, { generation }, [port2]);
 			handed.set(page, { generation, page: id });
 			return generation;
 		},
@@ -36,7 +36,6 @@ export function enginePagePorts(engine: EngineClient): PagePorts {
 		},
 		onReplaced(listener) {
 			engine.onRestarted(listener);
-			engine.onGaveUp(listener);
 		},
 	};
 }

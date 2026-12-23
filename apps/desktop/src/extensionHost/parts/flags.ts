@@ -1,5 +1,5 @@
 /**
- * A `machine` or `toolchain` part's seat belt (`docs/editor-extensions.md`,
+ * A `machine` or `toolchain` part's seat belt (`docs/extensions.md`,
  * "Permissions"): its `node` flags as Node's permission arguments.
  *
  * - `--permission`, always;
@@ -22,7 +22,10 @@ import { dirname, join, resolve } from "node:path";
 import {
   GIT_DIRECTORIES,
   type NodeFlags,
-} from "../../ipc/extensionManifest.js";
+  placeWord,
+} from "../../model/extensions/manifest.js";
+import { isWithin } from "../../model/pathWithin.js";
+import { stripSlashes } from "../../model/pathNames.js";
 
 export interface PartPaths {
   /** The extension's unpacked directory in the part's place. */
@@ -35,13 +38,6 @@ export interface PartPaths {
   readonly git: readonly string[];
 }
 
-/** `${root}` and `${extension}` in a declared path, filled in. */
-export function placePath(path: string, paths: PartPaths): string {
-  return path
-    .replaceAll("${root}", paths.root)
-    .replaceAll("${extension}", paths.extension);
-}
-
 export function permissionArguments(
   node: NodeFlags,
   paths: PartPaths,
@@ -50,13 +46,13 @@ export function permissionArguments(
     paths.extension,
     paths.hostProgram,
     ...node.fs.read.flatMap((path) =>
-      path === GIT_DIRECTORIES ? paths.git : [placePath(path, paths)],
+      path === GIT_DIRECTORIES ? paths.git : [placeWord(path, paths)],
     ),
   ];
   return [
     "--permission",
     ...outermost(read).map((path) => `--allow-fs-read=${path}`),
-    ...outermost(node.fs.write.map((path) => placePath(path, paths))).map(
+    ...outermost(node.fs.write.map((path) => placeWord(path, paths))).map(
       (path) => `--allow-fs-write=${path}`,
     ),
     ...(node.exec.length > 0 ? ["--allow-child-process"] : []),
@@ -71,8 +67,10 @@ export function permissionArguments(
  * `--allow-fs-read=/a/.git`, `/a/.git` itself cannot be listed.
  */
 export function outermost(paths: readonly string[]): string[] {
-  const inside = (path: string, other: string) =>
-    path.startsWith(other.endsWith("/") ? other : `${other}/`);
+  const inside = (path: string, other: string) => {
+    const folder = stripSlashes(other);
+    return path !== folder && isWithin(path, folder);
+  };
   const unique = [...new Set(paths)];
   return unique.filter(
     (path) => !unique.some((other) => other !== path && inside(path, other)),

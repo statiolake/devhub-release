@@ -1,16 +1,17 @@
+import { locationKey } from "./location.js";
+import { sessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
   agentEntriesOf,
   aliasedAgent,
   closedAgentLink,
   closedAgentNamed,
-  decodeAgentAliases,
+  agentAliases,
   rememberAlias,
   closedEntryDetail,
   closedEntryLabel,
   closeRemembers,
-  decodeRecentlyClosed,
-  placeKey,
+  recentlyClosed,
   RECENTLY_CLOSED_LIMIT,
   rememberClosed,
   restoreEntry,
@@ -25,8 +26,7 @@ const reviewer: ClosedAgentRecord = {
   profile_kind: "claude",
   display_name: "Reviewer",
   named: true,
-  presentation: "gui",
-  session: "0b6f4c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e",
+  session: sessionId("0b6f4c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e"),
 };
 
 function agentEntry(path: string, at = 0): ClosedEntryRecord {
@@ -107,10 +107,10 @@ describe("the stack of what was closed", () => {
   });
 
   it("files an ssh folder under its host", () => {
-    expect(placeKey({ kind: "ssh", host: "build", path: "/srv" })).toBe(
+    expect(locationKey({ kind: "ssh", host: "build", path: "/srv" })).toBe(
       "ssh://build/srv",
     );
-    expect(placeKey({ kind: "local", path: "/srv" })).toBe("/srv");
+    expect(locationKey({ kind: "local", path: "/srv" })).toBe("/srv");
   });
 });
 
@@ -126,7 +126,7 @@ describe("what can come back", () => {
     const { session: _session, ...unnamed } = reviewer;
     const answer = resumableSession(unnamed);
     expect(answer.kind).toBe("none");
-    if (answer.kind === "none") expect(answer.why).toContain("Reviewer");
+    if (answer.kind === "none") expect(answer.reason).toContain("Reviewer");
   });
 
   it("is not an Agent of a CLI with no sessions to resume", () => {
@@ -138,15 +138,56 @@ describe("what can come back", () => {
 
 describe("how an entry is said", () => {
   it("names what it was and where", () => {
-    expect(closedEntryLabel(agentEntry("/src/app"))).toBe(
+    expect(closedEntryLabel(agentEntry("/src/app"), "/home/user")).toBe(
       "Reviewer のエージェント「/src/app」",
     );
     expect(
-      closedEntryLabel({
-        ...workspaceEntry("/srv/api"),
-        place: { kind: "ssh", host: "build", path: "/srv/api" },
-      }),
+      closedEntryLabel(
+        {
+          ...workspaceEntry("/srv/api"),
+          place: { kind: "ssh", host: "build", path: "/srv/api" },
+        },
+        undefined,
+      ),
     ).toBe("ワークスペース build:/srv/api");
+  });
+
+  it("says the folder from its machine's home, as its row does", () => {
+    expect(closedEntryLabel(agentEntry("/home/user/app"), "/home/user")).toBe(
+      "Reviewer のエージェント「~/app」",
+    );
+    expect(
+      closedEntryLabel(
+        {
+          ...workspaceEntry("/srv/me/api"),
+          place: { kind: "ssh", host: "build", path: "/srv/me/api" },
+        },
+        "/srv/me",
+      ),
+    ).toBe("ワークスペース build:~/api");
+  });
+
+  it("says a page by its kind and name, a terminal as the new one it comes back as", () => {
+    const page = (
+      closed: Extract<ClosedEntryRecord, { kind: "page" }>["page"],
+      label: string,
+    ): ClosedEntryRecord => ({
+      kind: "page",
+      closed_at: 0,
+      place: { kind: "local", path: "/home/user/work" },
+      page: closed,
+      label,
+    });
+    const said = (entry: ClosedEntryRecord) => [
+      closedEntryLabel(entry, "/home/user"),
+      closedEntryDetail(entry, 60_000, "/home/user"),
+    ];
+    expect(
+      said(page({ of: "editor", path: "/home/user/work/a.ts" }, "a.ts")),
+    ).toEqual(["エディタ「a.ts」", "~/work · 1 分前に閉じた"]);
+    expect(
+      said(page({ of: "terminal", cwd: "/home/user/work/src" }, "zsh"))[0],
+    ).toBe("新しいターミナル「~/work/src」");
   });
 
   it("says what came with it and when", () => {
@@ -154,27 +195,28 @@ describe("how an entry is said", () => {
       closedEntryDetail(
         workspaceEntry("/a", 0, [reviewer, reviewer]),
         5 * 60_000,
+        "/home/user",
       ),
     ).toBe("エージェント 2 件 · 5 分前に閉じた");
-    expect(closedEntryDetail(agentEntry("/a", 0), 10_000)).toBe(
-      "GUI · たった今閉じた",
+    expect(closedEntryDetail(agentEntry("/a", 0), 10_000, undefined)).toBe(
+      "たった今閉じた",
     );
   });
 });
 
 describe("reading it from the file", () => {
   it("is the empty stack when the file has none", () => {
-    expect(decodeRecentlyClosed(undefined)).toEqual([]);
-    expect(decodeRecentlyClosed({})).toEqual([]);
+    expect(recentlyClosed("recently_closed", undefined)).toEqual([]);
+    expect(recentlyClosed("recently_closed", {})).toEqual([]);
   });
 
   it("keeps what reads and leaves out what does not", () => {
     const good = agentEntry("/a", 1);
     expect(
-      decodeRecentlyClosed([
+      recentlyClosed("recently_closed", [
         good,
         { ...good, place: { kind: "local", path: "relative" } },
-        { ...good, agent: { ...reviewer, presentation: "web" } },
+        { ...good, agent: { ...reviewer, profile_kind: "web" } },
         workspaceEntry("/b", 2, [reviewer]),
         { ...workspaceEntry("/c"), agents: [{}] },
         null,
@@ -227,6 +269,7 @@ describe("which closes are remembered", () => {
           worktree: { repository: "/src/app", branch: "feat" },
         },
         0,
+        undefined,
       ),
     ).toBe("エージェントなし · feat のワークツリー · たった今閉じた");
   });
@@ -239,9 +282,9 @@ describe("a deleted worktree in the file", () => {
   };
 
   it("reads back as it was written", () => {
-    expect(decodeRecentlyClosed(JSON.parse(JSON.stringify([entry])))).toEqual([
-      entry,
-    ]);
+    expect(
+      recentlyClosed("recently_closed", JSON.parse(JSON.stringify([entry]))),
+    ).toEqual([entry]);
   });
 
   it("leaves out a worktree that does not read rather than reopening a folder", () => {
@@ -251,7 +294,9 @@ describe("a deleted worktree in the file", () => {
       { repository: "/src/app" },
       "feat",
     ]) {
-      expect(decodeRecentlyClosed([{ ...entry, worktree }])).toEqual([]);
+      expect(
+        recentlyClosed("recently_closed", [{ ...entry, worktree }]),
+      ).toEqual([]);
     }
   });
 });
@@ -268,11 +313,13 @@ describe("a link to a closed Agent", () => {
   const none = () => false;
 
   it("remembers the id it had, and reads it back", () => {
-    expect(decodeRecentlyClosed(JSON.parse(JSON.stringify([own])))).toEqual([
-      own,
-    ]);
+    expect(
+      recentlyClosed("recently_closed", JSON.parse(JSON.stringify([own]))),
+    ).toEqual([own]);
     const bad = { ...own, agent: { ...linked, agent_id: "x/../y" } };
-    expect(decodeRecentlyClosed([bad])).toEqual([{ ...own, agent: reviewer }]);
+    expect(recentlyClosed("recently_closed", [bad])).toEqual([
+      { ...own, agent: reviewer },
+    ]);
   });
 
   it("finds it by id or a unique prefix, in its own entry or its Workspace's", () => {
@@ -301,13 +348,12 @@ describe("a link to a closed Agent", () => {
         profile_id: "c",
         profile_kind: "custom",
         display_name: "Shell",
-        presentation: "tui",
         agent_id: ID,
       },
     };
     expect(
       closedAgentLink(ID, { aliases: [], stack: [sessionless], isOpen: none }),
-    ).toMatchObject({ kind: "gone", why: expect.stringContaining("Shell") });
+    ).toMatchObject({ kind: "gone", reason: expect.stringContaining("Shell") });
     expect(
       closedAgentLink(ID, { aliases: [], stack: [], isOpen: none }),
     ).toMatchObject({ kind: "gone" });
@@ -325,9 +371,9 @@ describe("a link to a closed Agent", () => {
         isOpen: (id) => id === "cccc3333",
       }),
     ).toEqual({ kind: "successor", agentId: "cccc3333" });
-    expect(decodeAgentAliases([...aliases, { from: "x", to: 1 }])).toEqual(
-      aliases,
-    );
+    expect(
+      agentAliases("agent_aliases", [...aliases, { from: "x", to: 1 }]),
+    ).toEqual(aliases);
   });
 
   it("reopens the successor when it was closed again", () => {

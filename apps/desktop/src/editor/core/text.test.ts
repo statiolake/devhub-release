@@ -1,12 +1,12 @@
 /**
- * Ported from devhubVim's `test/common/vimText.test.ts` ("text helpers") and
- * the overlay's `scriptWordBoundaries.test.ts` ("classes", and its words as
- * class changes). The ex and pattern suites of `vimText.test.ts` belong to the
- * ex parser (F11) and search (S1).
+ * The text helpers (`text.ts`): graphemes, script classes and the words they
+ * make, cells, and the text work of a few commands.
  */
 
 import { describe, expect, it } from "vitest";
 import {
+  keywordAt,
+  wordPattern,
   ScriptClass,
   addToNumber,
   cellWidth,
@@ -22,6 +22,7 @@ import {
   scriptClassAt,
   toggleCase,
   vcolOf,
+  firstNonBlankIndex,
 } from "./text";
 
 const indices = (text: string) =>
@@ -276,5 +277,45 @@ describe("text helpers", () => {
   it("rot13 and ~", () => {
     expect(rot13("Hello, World")).toBe("Uryyb, Jbeyq");
     expect(toggleCase("aBc É")).toBe("AbC é");
+    // No capital of one letter: as it is.
+    expect(toggleCase("Maß")).toBe("mAß");
+  });
+});
+
+describe("firstNonBlankIndex", () => {
+  it("skips spaces and tabs alone, and keeps to the line", () => {
+    expect(firstNonBlankIndex(" \t a")).toBe(3);
+    // A full-width space is a character, as Vim has it.
+    expect(firstNonBlankIndex(" \u3000a")).toBe(1);
+    expect(firstNonBlankIndex("   ")).toBe(2);
+    expect(firstNonBlankIndex("")).toBe(0);
+  });
+});
+
+describe("the word under the cursor", () => {
+  it("is the keyword at or after the place, else the non-blanks", () => {
+    expect(keywordAt("  ab_1 c", 0)).toEqual({
+      start: 2,
+      end: 6,
+      text: "ab_1",
+      keyword: true,
+    });
+    expect(keywordAt("漢字かな", 2)?.text).toBe("かな");
+    expect(keywordAt("  += ", 0)).toMatchObject({ text: "+=", keyword: false });
+    expect(keywordAt("ab  ", 2)).toBeUndefined();
+  });
+
+  it("matches whole where its neighbours are of another class, by the same classes", () => {
+    const found = (word: string, text: string) =>
+      [...text.matchAll(new RegExp(wordPattern(word, true), "gu"))].map(
+        (m) => m.index,
+      );
+    expect(found("a", "a ab a漢 ba é")).toEqual([0, 5]);
+    expect(found("字", "字 漢字 字か")).toEqual([0, 5]);
+    // 〆 is written as a kanji; ー goes on with the hiragana before it.
+    expect(found("字", "〆字 か字")).toEqual([4]);
+    expect(found("か", "かー か")).toEqual([3]);
+    // A combining mark is of the letter before it.
+    expect(found("e", "e\u0301 e")).toEqual([3]);
   });
 });

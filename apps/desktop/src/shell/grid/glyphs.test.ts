@@ -5,10 +5,10 @@ import {
   glyphShapes,
   lightThickness,
   placeIcon,
-  type Shape,
+  type GlyphShape,
 } from "./glyphs";
 
-const rects = (shapes: readonly Shape[] | undefined) =>
+const rects = (shapes: readonly GlyphShape[] | undefined) =>
   (shapes ?? []).flatMap((s) =>
     s.kind === "rect" ? [[s.x, s.y, s.w, s.h, s.alpha ?? 1]] : [],
   );
@@ -161,7 +161,6 @@ describe("icon placement", () => {
     faceTop: 3,
     faceHeight: 14,
     capHeight: 9,
-    align: "first" as const,
   };
   /** The drawn design box: left, top, width, height. */
   const drawn = (p: ReturnType<typeof placeIcon>, box = EM) => [
@@ -192,19 +191,6 @@ describe("icon placement", () => {
     // Taller than one cell's icon would be.
     const [, , one] = drawn(placeIcon(0xe628, EM, { ...room, cellWidth: 8 }));
     expect(w).toBeGreaterThan(one!);
-  });
-
-  it("centres a sign across its two cells", () => {
-    const [left, , w] = drawn(
-      placeIcon(0xf057, EM, {
-        ...room,
-        x: 10,
-        cellWidth: 8,
-        cells: 2,
-        align: "centre",
-      }),
-    );
-    expect(left! + w! / 2).toBeCloseTo(10 + 8);
   });
 
   it("keeps a small icon small: the em square is fitted, not the ink", () => {

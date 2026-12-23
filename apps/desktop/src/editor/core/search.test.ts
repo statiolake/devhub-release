@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Lines } from "./buffer";
-import { findMatch, matchesIn, mayCrossLines, type Found } from "./search";
+import { findMatch, matchesIn, mayCrossLines, type FoundMatch } from "./search";
 import type { Pos } from "./types";
 
 function linesOf(text: string): Lines & { getVersionId(): number } {
@@ -19,7 +19,7 @@ function wholeText(
   from: Pos,
   backwards: boolean,
   wrap: boolean,
-): Found | undefined {
+): FoundMatch | undefined {
   const starts = [0];
   for (let i = 0; i < text.length; i++)
     if (text[i] === "\n") starts.push(i + 1);
@@ -34,7 +34,7 @@ function wholeText(
     return i + (code !== undefined && code > 0xffff ? 2 : 1);
   };
   const regex = new RegExp(pattern, "gmu");
-  const found = (m: RegExpExecArray, wrapped: boolean): Found => ({
+  const found = (m: RegExpExecArray, wrapped: boolean): FoundMatch => ({
     match: { start: pos(m.index), end: pos(m.index + m[0].length) },
     wrapped,
   });

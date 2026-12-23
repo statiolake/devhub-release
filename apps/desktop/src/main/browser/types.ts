@@ -4,10 +4,14 @@
  * and a test can hand them a real one without the window.
  */
 
-import type { BrowserPageProblemWire } from "../../ipc/contract.js";
-import type { AuditLog } from "./audit.js";
+import type { DownloadState } from "../../model/browserStates.js";
+import { type AgentRoad, type AuditLog } from "./audit.js";
+import type { BrowserContainer } from "../../model/browserContainer.js";
+import type { BrowserTrail } from "../../model/browserTrail.js";
+import type { BrowserPageProblemWire } from "../../ipc/pageHost.js";
 import type { AgentControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
+import type { PageFile } from "./pageFile.js";
 import type { PageDialog } from "./pageDialogs.js";
 import type { TabDisposition } from "./pagePolicy.js";
 
@@ -27,28 +31,10 @@ export interface BrowserTab {
 	 */
 	readonly popupWindow?: Electron.BrowserWindow;
 	/**
-	 * Its session is not kept: an in-memory profile of its own (with its
-	 * popups), gone when it closes.
+	 * Its container (`model/browserContainer.ts`): which profile it is in,
+	 * whose, and what may be done in it. Its popups are in it too.
 	 */
-	readonly incognito: boolean;
-	/**
-	 * Its container: 0 the full session (the kept profile), 1, 2, 3 … a
-	 * secret container, shared by every tab in it.
-	 */
-	readonly container: number;
-	/**
-	 * The trusted folder whose local files its container serves
-	 * (`localFiles.ts`), by real path: none for the full session and a
-	 * secret container. What the container is, by name, is
-	 * `model/browserContainer.ts`.
-	 */
-	readonly folder?: string;
-	/**
-	 * The Agent whose container it is in, as the Sidebar names it, and the
-	 * container's name in that Agent's namespace; absent: the person's.
-	 */
-	readonly owner?: string;
-	readonly containerName?: string;
+	readonly container: BrowserContainer;
 	/**
 	 * The zoom its page is drawn at, DevHub's (`zoom.ts`): its site's, said
 	 * as each navigation starts and when the person zooms; its page's own
@@ -65,13 +51,17 @@ export interface BrowserTab {
 	 */
 	problem?: BrowserPageProblemWire;
 	/**
-	 * A tab kept from the last run, not loaded yet (#389): its page's
-	 * address and title as they were kept, and nothing loaded in its
-	 * contents. It loads once it is shown (the tab on screen in a pane) or
+	 * A tab kept from the last run, not loaded yet: its page's
+	 * address, title and Back and Forward as they were kept, and nothing
+	 * loaded in its contents. It loads once it is shown (the tab on screen in a pane) or
 	 * an Agent reaches it (`WorkspaceBrowser.ready`), and is never
 	 * `unloaded` again. Until then a list says it as it was kept (`pageOf`).
 	 */
-	unloaded?: { readonly url: string; readonly title: string };
+	unloaded?: {
+		readonly url: string;
+		readonly title: string;
+		readonly trail?: BrowserTrail | undefined;
+	};
 }
 
 /**
@@ -83,7 +73,8 @@ export function pageOf(tab: BrowserTab): {
 	readonly url: string;
 	readonly title: string;
 } {
-	if (tab.unloaded !== undefined) return tab.unloaded;
+	if (tab.unloaded !== undefined)
+		return { url: tab.unloaded.url, title: tab.unloaded.title };
 	if (tab.contents.isDestroyed()) return { url: "", title: "" };
 	return { url: tab.contents.getURL(), title: tab.contents.getTitle() };
 }
@@ -92,15 +83,15 @@ export interface BrowserDownload {
 	readonly id: number;
 	readonly url: string;
 	readonly path: string;
-	readonly state: "progressing" | "completed" | "cancelled" | "interrupted";
+	readonly state: DownloadState;
 	readonly received: number;
 	readonly total: number;
 	/**
-	 * It began during an Agent's act (`WorkspaceBrowserImpl.agentActs`), or
-	 * in an Agent's container: saved in the Workspace's folder, and
-	 * `browser downloads` lists it. The person's own are no Agent's business.
+	 * The Agent whose act began it (`WorkspaceBrowserImpl.agentOf`), or in
+	 * whose container it began: saved in the Workspace's folder, and that
+	 * Agent's `browser downloads` lists it. The person's own have none.
 	 */
-	readonly agent: boolean;
+	readonly agentId?: string;
 	/** Why it did not start, when it could not be saved at all. */
 	readonly failure?: string;
 	/**
@@ -124,7 +115,7 @@ export interface BrowserFileChooser {
 }
 
 /** Files an Agent names for a page's file input (`WorkspaceBrowser.sendFiles`). */
-export interface FileRequest {
+export interface FileInputRequest {
 	/** Absolute paths on this Mac. */
 	readonly paths: readonly string[];
 	/**
@@ -161,14 +152,8 @@ export interface WorkspaceBrowser {
 		options?: {
 			readonly disposition?: TabDisposition;
 			readonly incognito?: boolean;
-			/** A container by number; absent, `incognito` or the front tab's. */
-			readonly container?: number;
-			/**
-			 * An Agent's own container by name (`AgentBrowser`): the person's
-			 * roads name none.
-			 */
+			/** A container of the Agent's own by name, or `full`. */
 			readonly named?: string;
-			readonly id?: number;
 		},
 	): Promise<BrowserTab>;
 	activate(id: number): void;
@@ -185,7 +170,18 @@ export interface WorkspaceBrowser {
 	 * or inside the Workspace's folder when they left it to Agents. The
 	 * files sent; a refusal says why nothing was.
 	 */
-	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]>;
+	sendFiles(
+		tab: BrowserTab,
+		request: FileInputRequest,
+	): Promise<readonly string[]>;
+	/**
+	 * The files a page may be handed, asked for and answered as `sendFiles`
+	 * asks, for the one act that hands them over itself (a drag's drop).
+	 */
+	allowFiles(
+		tab: BrowserTab,
+		paths: readonly string[],
+	): Promise<readonly PageFile[]>;
 	/**
 	 * The JavaScript dialog a tab's page holds open, waiting for its
 	 * answer (`pageDialogs.ts`); none: the page is not asking.
@@ -200,13 +196,18 @@ export interface WorkspaceBrowser {
 		tab: BrowserTab,
 		accept: boolean,
 		text: string | undefined,
-		road: "cli" | "cdp" | "script",
+		road: AgentRoad,
 	): PageDialog;
 	/** Hear a dialog a tab's page opens. */
 	onDialog(listener: (tab: BrowserTab, dialog: PageDialog) => void): () => void;
 	/** The kept profile's cookies, for `Storage.getCookies`. */
 	cookies(): Promise<readonly Electron.Cookie[]>;
 	setCookies(cookies: readonly Electron.CookiesSetDetails[]): Promise<void>;
+	/**
+	 * Clear what `site` keeps in the profile of `tab`: chosen by the person in
+	 * a fill's question. No verb, script or CDP command reaches it.
+	 */
+	clearSite(tab: BrowserTab, site: string): Promise<void>;
 	clearCookies(): Promise<void>;
 	/**
 	 * Agent `agentId` acts on `tab`: it operates the page from now until its

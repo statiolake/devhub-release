@@ -1,5 +1,5 @@
 /**
- * The keys of a drawn `codeView` or `diffView` (`docs/editor-extensions.md`
+ * The keys of a drawn `codeView` or `diffView` (`docs/extensions.md`
  * "Code in a page"): the Editor's engine in its read-only view mode
  * (`core/view/mode.ts`) over the view's Monaco, one engine per side.
  *
@@ -23,48 +23,51 @@
  *   keys (`ExtensionPage.clickView`).
  */
 
+import { clampPos } from "../../core/cursors";
+import { oneCaret } from "../../core/types";
+import { Listeners } from "../../../model/listeners";
 import type {
   ActionItem,
   CodeViewNode,
   DiffViewNode,
   ViewPos,
-  ViewSelection as WireSelection,
+  ViewSelection,
 } from "../../../../../../packages/extension-api/devhub";
+import { guiCopy } from "../../core/actions/gui";
 import { builtinRegistry } from "../../core/builtins";
+import { entryName } from "../../core/entryKeys";
 import { hostPlatform } from "../../../model/keyNotation";
 import { ACT_KEYS, printKeys } from "../../core/keys";
+import { cmdlineEnv, createEngine } from "../../core/createEngine";
+import { lineServicesOf, type ExecutorServices } from "../../core/services";
 import {
-  cmdlineEnv,
-  createEngine,
-  EditorHub,
-  StateStore,
-  type Services,
-} from "../../core/execute";
-import { endIncsearch, type HighlightHost } from "../../core/actions/highlight";
+  activeSearchCount,
+  endIncsearch,
+  highlightHost,
+  type HighlightHost,
+} from "../../core/actions/highlight";
 import type { CmdlineKind } from "../../core/cmdline";
-import type { LineContext, LineTarget } from "../CommandLine";
-import type { LineNote } from "../controller";
+import type { LineContext, LineNote, LineTarget } from "../CommandLine";
 import { feedbackOf, plainText } from "../feedback";
-import { previewLineSearch } from "../lineSearch";
+import { previewLineSearch, scrollBack } from "../lineSearch";
 import { personKeymap } from "../personKeymap";
-import type { Engine, Message } from "../../core/engine";
-import type { LineKind } from "../../core/parser";
-import type { ContentChange, Disposable } from "../../core/buffer";
+import type { Engine } from "../../core/engine";
+import type { EngineMessage } from "../../core/engineCore";
 import type { Pos } from "../../core/types";
 import {
   checkViewActions,
   viewPort,
   viewRegistry,
   type ViewAction,
-  type ViewSelection,
+  type BufferSelection,
 } from "../../core/view/mode";
-import { MonacoBuffer } from "../../monaco/buffer";
+import { EngineBuffer } from "../../monaco/buffer";
 import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
 import type { MergedLine } from "../../../model/lineDiff";
 import type { Choice, PageKey } from "./model";
-import type { ExtensionPage, PageView } from "./surface";
+import type { ExtensionPage, PageView, ViewStatus } from "./surface";
 
 /**
  * The keys the Editor's copy (`guiCopy`) is typed with on this platform,
@@ -78,7 +81,7 @@ function copyKeys(): readonly string[] {
     .filter(
       (b) =>
         b.table === "normal" &&
-        b.sources.includes("action guiCopy") &&
+        b.sources.includes(entryName(guiCopy)) &&
         !acts.includes(printKeys(b.keys)),
     )
     .map((b) => printKeys(b.keys));
@@ -110,28 +113,12 @@ export interface ViewKeysOptions {
 /** Buffer ids of views: below the session's, which start at 1. */
 let views = 0;
 
-class ViewBuffer extends MonacoBuffer {
-  private readonly listeners: Disposable[] = [];
-
-  override onDidChangeContent(
-    listener: (change: ContentChange) => void,
-  ): Disposable {
-    const subscription = super.onDidChangeContent(listener);
-    this.listeners.push(subscription);
-    return subscription;
-  }
-
-  dispose(): void {
-    for (const one of this.listeners.splice(0)) one.dispose();
-  }
-}
-
 interface SideEngine {
   readonly side: ViewSide;
-  readonly buffer: ViewBuffer;
+  readonly buffer: EngineBuffer;
   readonly view: MonacoView;
   engine: Engine;
-  readonly services: Services;
+  readonly services: ExecutorServices;
   mouse: monaco.IDisposable;
   /** The model's version the cursor was last known in. */
   version: number;
@@ -142,14 +129,16 @@ export class ViewKeys implements PageView {
   #actions: readonly ViewAction[] = [];
   #engines: SideEngine[] = [];
   #focused = 0;
-  #line: LineKind | undefined;
+  /** The page's keys act on this view. */
+  #keys = false;
+  #line: CmdlineKind | undefined;
   #version = 0;
-  #message: Message | undefined;
+  #message: EngineMessage | undefined;
   /** What the search line finds so far (`3/17`), at its end. */
   #lineNote: LineNote | undefined;
-  /** Where the view was when the line opened: `<Esc>` scrolls back there. */
-  #lineScroll: { readonly top: number; readonly left: number } | undefined;
-  readonly #listeners = new Set<() => void>();
+  /** The view back where it was when the line opened (`<Esc>`). */
+  #scrollBack: (() => void) | undefined;
+  readonly #listeners = new Listeners<() => void>();
   readonly #detach: () => void;
 
   constructor(private readonly options: ViewKeysOptions) {
@@ -193,7 +182,7 @@ export class ViewKeys implements PageView {
       const model = side.editor.getModel();
       if (model === null) throw new Error("view keys: the editor has no model");
       views -= 1;
-      const buffer = new ViewBuffer(views, model);
+      const buffer = new EngineBuffer(views, model);
       const view = before?.view ?? new MonacoView(side.editor);
       const { engine, services } = createEngine({
         buffer,
@@ -233,7 +222,9 @@ export class ViewKeys implements PageView {
       const moved = listenMouse(side.editor, buffer, (places) => {
         const primary = places.cursors[places.primary];
         this.#focused = index;
+        this.#showKeys();
         engine.handleViewCursors({ cursors: [primary], primary: 0 });
+        this.options.page.viewMoved();
       });
       // A press in the view gives it the page's keys, as a row's click does.
       const pressed = side.editor.onMouseDown(() => {
@@ -255,6 +246,8 @@ export class ViewKeys implements PageView {
         version: buffer.getVersionId(),
       };
     });
+    this.#showKeys();
+    this.options.page.viewMoved();
   }
 
   // ---- PageView ----------------------------------------------------------------
@@ -263,13 +256,27 @@ export class ViewKeys implements PageView {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
     if (one === undefined) return "beep";
     const engine = one.engine;
-    // A view of two sides: `<Tab>` goes to the other one.
+    // A view of two sides: `<Tab>` goes to the other one, to what is drawn
+    // beside the cursor.
     const idle = !engine.pending && engine.awaitedLine === undefined;
     if (idle && key === "<Tab>" && this.#engines.length === 2) {
-      this.#focus(this.#focused === 0 ? 1 : 0);
+      const index = this.#focused === 0 ? 1 : 0;
+      this.#across(one, this.#engines[index]);
+      this.#focus(index);
+      this.options.page.viewMoved();
       return "done";
     }
-    engine.handleKey(key);
+    return this.does((keys) => {
+      keys.handleKey(key);
+    });
+  }
+
+  does(f: (engine: Engine) => void): "done" | "beep" {
+    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    if (one === undefined) return "beep";
+    const { engine } = one;
+    f(engine);
+    this.options.page.viewMoved();
     this.#lineChanged(engine.awaitedLine);
     this.#messageChanged(engine.message);
     // A command part typed (`m`, `"a`) has not failed, whatever the last did.
@@ -277,10 +284,29 @@ export class ViewKeys implements PageView {
     return engine.lastFailed ? "beep" : "done";
   }
 
+  /** The side with the keys: its cursor, and its search but while the line that says it is open. */
+  status(): ViewStatus | undefined {
+    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    if (one === undefined) return undefined;
+    const { cursors } = one.engine;
+    const { head } = cursors.cursors[cursors.primary];
+    const search =
+      one.engine.awaitedLine === undefined
+        ? activeSearchCount(this.#highlightHost(one), head)
+        : undefined;
+    return {
+      mode: one.engine.mode,
+      line: head.lineNumber,
+      column: head.column,
+      ...(one.side.side === undefined ? {} : { side: one.side.side }),
+      ...(search === undefined ? {} : { search }),
+    };
+  }
+
   // ---- the search line ---------------------------------------------------------------
 
   /** The line the focused engine waits for (`/`, `?`), or none. */
-  get line(): LineKind | undefined {
+  get line(): CmdlineKind | undefined {
     return this.#line;
   }
 
@@ -290,8 +316,7 @@ export class ViewKeys implements PageView {
   }
 
   subscribe(listener: () => void): () => void {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    return this.#listeners.add(listener);
   }
 
   /** What the search line finds so far, said at its end. */
@@ -311,35 +336,28 @@ export class ViewKeys implements PageView {
     const target: LineTarget = {
       handleLine: (text) => {
         endIncsearch(this.#highlightHost(one));
-        this.#lineScroll = undefined;
+        this.#scrollBack = undefined;
         this.#setNote(undefined);
         one.engine.handleLine(text);
         this.#lineChanged(one.engine.awaitedLine);
         this.#messageChanged(one.engine.message);
+        this.options.page.viewMoved();
       },
       cancelLine: () => {
         endIncsearch(this.#highlightHost(one));
-        const scroll = this.#lineScroll;
-        if (scroll !== undefined) {
-          one.side.editor.setScrollPosition({
-            scrollTop: scroll.top,
-            scrollLeft: scroll.left,
-          });
-        }
-        this.#lineScroll = undefined;
+        this.#scrollBack?.();
+        this.#scrollBack = undefined;
         this.#setNote(undefined);
         one.engine.cancelLine();
         this.#lineChanged(one.engine.awaitedLine);
+        this.options.page.viewMoved();
       },
       lineOpen: () => one.engine.awaitedLine !== undefined,
       // A view gives no line its keys back: the keys going anywhere close it.
       keepsLineAt: () => false,
       // A view's keys go to the view: none comes to it while its line is open.
       lineOpened: () => {
-        this.#lineScroll = {
-          top: one.view.geometry.targetScrollTop(),
-          left: one.side.editor.getScrollLeft(),
-        };
+        this.#scrollBack = scrollBack(one.side.editor, one.view);
         return () => undefined;
       },
       lineEdited: () => undefined,
@@ -360,7 +378,6 @@ export class ViewKeys implements PageView {
       },
       focus,
     };
-    const { registers, options } = one.services;
     return {
       target,
       entries: () => Promise.resolve([]),
@@ -368,12 +385,7 @@ export class ViewKeys implements PageView {
       history: cmdlineEnv(one.services, one.buffer).history(kind),
       cancel: () => undefined,
       commands: this.options.page.commands,
-      shared: {
-        registers,
-        options,
-        state: new StateStore(),
-        hub: new EditorHub(),
-      },
+      shared: lineServicesOf(one.services),
     };
   }
 
@@ -400,7 +412,7 @@ export class ViewKeys implements PageView {
         label: label(action.name),
         detail:
           overrides.length > 0
-            ? `${action.key} (Vim の ${overrides.join(" ")} を上書き)`
+            ? `${action.key}（Vim の ${overrides.join(" ")} を上書き）`
             : action.key,
         effect: {
           type: "action",
@@ -412,7 +424,7 @@ export class ViewKeys implements PageView {
     if (composeKeys.length > 0) {
       out.push({ label: label(COMPOSE), detail: composeKeys.join(" ") });
     }
-    for (const { action, why } of check.refused) {
+    for (const { action, reason: why } of check.refused) {
       if (action.name === COMPOSE) continue;
       out.push({
         label: label(action.name),
@@ -438,7 +450,7 @@ export class ViewKeys implements PageView {
   refused(): string[] {
     return checkViewActions(builtinRegistry(hostPlatform()), this.#actions)
       .refused.filter((r) => r.action.name !== COMPOSE)
-      .map((r) => `${r.action.name} (${r.action.key}): ${r.why}`);
+      .map((r) => `${r.action.name}（${r.action.key}）: ${r.reason}`);
   }
 
   dispose(): void {
@@ -453,8 +465,40 @@ export class ViewKeys implements PageView {
 
   // ---- inside ----------------------------------------------------------------------
 
+  /** `to`'s cursor on its line drawn beside `from`'s: the sides are laid out line by line, so at the same height. */
+  #across(from: SideEngine, to: SideEngine): void {
+    const { cursors } = from.engine;
+    const { head } = cursors.cursors[cursors.primary];
+    const top = from.side.editor.getTopForLineNumber(head.lineNumber);
+    let low = 1;
+    let high = to.buffer.getLineCount();
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (to.side.editor.getTopForLineNumber(middle) <= top) low = middle;
+      else high = middle - 1;
+    }
+    to.engine.handleViewCursors(
+      oneCaret(
+        clampPos(to.buffer, { lineNumber: low, column: head.column }, "normal"),
+      ),
+    );
+  }
+
+  /** Whether the page's keys act on this view: its one caret is filled then. */
+  setKeys(has: boolean): void {
+    this.#keys = has;
+    this.#showKeys();
+  }
+
+  /** The caret of the side the keys act on is filled; the other's is hollow. */
+  #showKeys(): void {
+    for (const [index, one] of this.#engines.entries())
+      one.view.showKeys(this.#keys && index === this.#focused);
+  }
+
   #focus(index: number): void {
     this.#focused = index;
+    this.#showKeys();
     const one = this.#engines[index];
     one.side.editor.focus();
     one.view.showCursors(one.engine.cursors, one.engine.mode);
@@ -465,28 +509,18 @@ export class ViewKeys implements PageView {
     if (version === one.version) return;
     one.version = version;
     const c = one.engine.cursors.cursors[one.engine.cursors.primary];
-    const lines = one.buffer.getLineCount();
-    const inside = (p: Pos): Pos => {
-      const lineNumber = Math.min(p.lineNumber, lines);
-      return {
-        lineNumber,
-        column: Math.min(p.column, one.buffer.getLineMaxColumn(lineNumber)),
-      };
-    };
-    const head = inside(c.head);
-    one.engine.handleViewCursors({
-      cursors: [{ head, anchor: head }],
-      primary: 0,
-    });
+    one.engine.handleViewCursors(
+      oneCaret(clampPos(one.buffer, c.head, "normal")),
+    );
   }
 
-  #selection(): ViewSelection {
+  #selection(): BufferSelection {
     const one = this.#engines[this.#focused];
     const c = one.engine.cursors.cursors[one.engine.cursors.primary];
     return { cursor: c.head };
   }
 
-  #taken(index: number, name: string, selection: ViewSelection): void {
+  #taken(index: number, name: string, selection: BufferSelection): void {
     if (name === COMPOSE) {
       this.options.compose?.();
       return;
@@ -498,9 +532,9 @@ export class ViewKeys implements PageView {
     this.options.page.viewHelp(this.choices());
   }
 
-  #item(index: number, selection: ViewSelection): ActionItem {
+  #item(index: number, selection: BufferSelection): ActionItem {
     const pos = (p: Pos) => this.#pos(index, p);
-    const view: WireSelection = {
+    const view: ViewSelection = {
       cursor: pos(selection.cursor),
       ...(selection.range
         ? {
@@ -530,16 +564,7 @@ export class ViewKeys implements PageView {
   }
 
   #highlightHost(one: SideEngine): HighlightHost {
-    const { options, state } = one.services;
-    return {
-      buffer: one.buffer,
-      view: one.view,
-      option: (ref) => options.get(ref.name, one.buffer) as never,
-      get: (ref) => state.get(ref, one.buffer.id),
-      set: (ref, value) => {
-        state.set(ref, one.buffer.id, value);
-      },
-    };
+    return highlightHost(one.services, one.buffer, one.view);
   }
 
   #setNote(note: LineNote | undefined): void {
@@ -559,7 +584,7 @@ export class ViewKeys implements PageView {
    * in its words without Vim's code (a change in the read-only view);
    * anything else is an info notice (a search that went round).
    */
-  #messageChanged(message: Message | undefined): void {
+  #messageChanged(message: EngineMessage | undefined): void {
     if (message === this.#message) return;
     this.#message = message;
     if (message === undefined || message.text === "") return;
@@ -575,7 +600,7 @@ export class ViewKeys implements PageView {
     });
   }
 
-  #lineChanged(line: LineKind | undefined): void {
+  #lineChanged(line: CmdlineKind | undefined): void {
     if (line === this.#line) return;
     this.#line = line;
     this.#changed();
@@ -583,6 +608,6 @@ export class ViewKeys implements PageView {
 
   #changed(): void {
     this.#version += 1;
-    for (const listener of [...this.#listeners]) listener();
+    this.#listeners.tell();
   }
 }

@@ -1,7 +1,7 @@
 /**
  * The `TextBuffer` contract (`buffer.ts`), as cases any runner can run:
- * vitest against `StringBuffer` (`stringBuffer.test.ts`), and in F7 the
- * Electron test against `MonacoBuffer` over a real `ITextModel`. So it
+ * against `StringBuffer` (`stringBuffer.test.ts`), and against
+ * `MonacoBuffer` over a real `ITextModel` (`monaco/buffer.test.ts`). It
  * imports no test framework: a case is a name and a function that throws on
  * a failure.
  */

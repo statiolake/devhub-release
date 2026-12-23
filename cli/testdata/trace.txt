@@ -1,0 +1,1 @@
+devhub-trace: connected=0.10 written=0.12 answered=2.50 written#2=2.60 answered#2=5.60 exit=6.00

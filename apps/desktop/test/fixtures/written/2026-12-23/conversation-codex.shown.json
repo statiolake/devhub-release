@@ -1,0 +1,66 @@
+{
+	"entries": [
+		"person: Run the tests",
+		"tool: commandExecution succeeded",
+		"agent: The tests pass.",
+		"turn: completed",
+		"person: Ask me",
+		"answer",
+		"agent: Blue it is.",
+		"turn: completed",
+		"person: Slowly think",
+		"agent: Answer to: Slowly think",
+		"turn: completed",
+		"person: Held words, changed",
+		"agent: Answer to: Held words, changed",
+		"turn: completed",
+		"person: Keep going",
+		"tool: commandExecution failed",
+		"turn: interrupted",
+		"loop: Look at the build\n\n(DevHub の繰り返し、1 回目。10 分ごとに来る。用が済んだら devhub --tell agent loop stop で終える。)",
+		"agent: Answer to: Look at the build",
+		"turn: completed",
+		"loop: Look at the build\n\n(DevHub の繰り返し、最後の 2 回目。)",
+		"agent: Answer to: Look at the build",
+		"turn: completed",
+		"person: Said instead",
+		"agent: Answer to: Said instead",
+		"turn: completed",
+		"notice: セッションを再起動しました。",
+		"person: After the restart",
+		"agent: Answer to: After the restart",
+		"turn: completed",
+		"person: Compact yourself",
+		"compaction",
+		"agent: Compacted.",
+		"turn: completed",
+		"notice: セッションを再起動しました。",
+		"person: After the sleep",
+		"agent: Answer to: After the sleep",
+		"turn: completed",
+		"notice: セッションを再起動しました。",
+		"person: After the end",
+		"agent: Answer to: After the end",
+		"turn: completed"
+	],
+	"requests": [],
+	"asides": [
+		[
+			"person",
+			"Why blue?",
+			"answered",
+			"Answer to: ここから先は、上の会話とは別の「横の質問」です。"
+		],
+		[
+			"Reviewer",
+			"Why not red?",
+			"failed",
+			"Codex が横の質問に答えられませんでした（Codex: the model is overloaded）。もう一度聞くか、メインの会話で聞いてください。"
+		]
+	],
+	"loop": [
+		"Look at the build",
+		2,
+		"runs"
+	]
+}

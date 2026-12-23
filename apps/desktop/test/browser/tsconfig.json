@@ -9,11 +9,13 @@
   },
   "include": [
     "../../src/main/browser/workspaceBrowser.ts",
+    "../../src/main/browser/agentBrowser.ts",
     "../../src/main/browser/cdpEndpoint.ts",
     "../../src/main/browser/driver.ts",
-    "../../src/main/browser/cliCommand.ts",
+    "../../src/main/browser/browserCommand.testKit.ts",
     "../../src/main/browser/session.ts",
     "../../src/main/browser/browserHost.ts",
-    "../../src/main/pageIpc.ts"
+    "../../src/main/pageIpc.ts",
+    "../../src/ipc/page.ts"
   ]
 }

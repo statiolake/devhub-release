@@ -1,7 +1,7 @@
 /**
  * What `AppController` does once DevHub is quitting (`lifecycle.ts`,
  * `docs/process-model.md` "Quitting"). Its methods are called on an object
- * holding only what they read, as in `appControllerAccounts.test.ts`: the
+ * holding only what they read: the
  * whole controller needs Electron.
  *
  * DevHub crashed with "A JavaScript error occurred in the main process" when
@@ -11,37 +11,47 @@
  * test (`test/app/quit-fuzz.mjs`) quits the real app at many moments.
  */
 
+import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AppOutcomeWire } from "../../ipc/appShell.js";
 import { TerminalFailure } from "../../ipc/terminal.js";
-import { intentId, operationId } from "../../model/intents.js";
-import { coordinatorFor, scratchModel } from "../../model/testWorkspaces.js";
-import { CancellationToken, portFailure } from "../terminal/ports.js";
-import { refuse } from "../terminal/service.js";
+import {
+	coordinatorFor,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
+import { portFailure } from "../terminal/ports.js";
+import { terminalRefused } from "../terminal/service.js";
 import { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { AppController } from "./appController.js";
+import { WindowTitle } from "./windowTitle.js";
+import { CloseQuestions, type CloseQuestionsPorts } from "./closeQuestions.js";
+import { LateServices } from "./lateServices.js";
 import {
 	pagesClosed,
 	resetLifecycleForTests,
 	runtimesLetGo,
 	shutdown,
 } from "./lifecycle.js";
-import { FailureOnce } from "./terminalActivityLoop.js";
+import { quietNotices } from "./notices.testKit.js";
+import { Operations } from "./operations.js";
+import type { SecretsWiring } from "./secretsWiring.js";
 
-/** An `AppController` that has only `fields`. */
+/** An `AppController` that has only `fields`, and is still starting. */
 function controller(fields: object) {
-	return Object.assign(Object.create(AppController.prototype), fields);
+	return Object.assign(
+		Object.create(AppController.prototype),
+		{ services: new LateServices() },
+		fields,
+	);
 }
 
 const quiet = { log: () => undefined, warn: () => undefined };
 
 /**
- * DevHub held in `phase`: `stopping`; `stopped`, the runtimes being let go
- * of; or `late`, a shutdown past its deadline (pages closed, nothing let go
- * of). The function it answers ends the shutdown.
+ * DevHub held in `phase`: `stopping`; or `stopped`, the runtimes being let go
+ * of. The function it answers ends the shutdown.
  */
-async function holdIn(
-	phase: "stopping" | "stopped" | "late",
-): Promise<() => Promise<void>> {
+function holdIn(phase: "stopping" | "stopped"): () => Promise<void> {
 	vi.spyOn(console, "log").mockImplementation(() => undefined);
 	let release: () => void = () => undefined;
 	const held = {
@@ -55,10 +65,8 @@ async function holdIn(
 		phase === "stopped"
 			? { stopping: [], stopped: [held] }
 			: { stopping: [held], stopped: [] },
-		{ ...quiet, deadlineMs: phase === "late" ? 5 : 60_000 },
+		{ ...quiet, deadlineMs: 60_000 },
 	);
-	// The shutdown reaches the held step at once; past its deadline, after it.
-	if (phase === "late") await done;
 	return async () => {
 		release();
 		await done;
@@ -73,45 +81,26 @@ afterEach(() => {
 
 describe("the phases the gates ask", () => {
 	it("are what holdIn says they are", async () => {
-		await holdIn("stopped");
+		holdIn("stopped");
 		expect([pagesClosed(), runtimesLetGo()]).toEqual([true, true]);
 		resetLifecycleForTests();
-		await holdIn("late");
-		expect([pagesClosed(), runtimesLetGo()]).toEqual([true, false]);
+		holdIn("stopping");
+		expect([pagesClosed(), runtimesLetGo()]).toEqual([false, false]);
 	});
 });
 
 describe("drawing on the pages", () => {
-	it("needs the window while DevHub runs", () => {
-		const app = controller({ webListeners: [] });
-		expect(() => app.send("devhub:snapshot", {})).toThrow(
-			/has not been created/,
-		);
-		expect(() => app.sendToDisplay("devhub:notice", {})).toThrow(
-			/has not been created/,
-		);
-	});
-
-	it("draws nothing, and asks no window, once the pages are closed", async () => {
-		await holdIn("stopped");
-		const listener = vi.fn();
-		const app = controller({ webListeners: [listener] });
-		app.send("devhub:snapshot", {});
-		app.sendToDisplay("devhub:notice", {});
-		expect(listener).not.toHaveBeenCalled();
-	});
-
 	// Seed 196: a GitHub round under way at the quit moved the board after
 	// the window was gone, and the board's publication retitled the window.
-	it("retitles and repaints no window once the pages are closed", async () => {
-		const listener = vi.fn();
-		const app = controller({ webListeners: [listener] });
-		expect(() => app.refreshWindowTitle()).toThrow(/has not been created/);
-		expect(() => app.publishTheme({})).toThrow(/has not been created/);
-		await holdIn("stopped");
-		app.refreshWindowTitle();
-		app.publishTheme({});
-		expect(listener).not.toHaveBeenCalled();
+	it("retitles no window once the pages are closed", async () => {
+		const title = new WindowTitle({
+			snapshot: () => coordinatorFor(scratchModel()).snapshot(),
+			board: () => undefined,
+			repositories: () => ({ workspaces: [] }),
+		});
+		expect(() => title.refresh()).toThrow(/has not been created/);
+		holdIn("stopped");
+		expect(() => title.refresh()).not.toThrow();
 	});
 });
 
@@ -123,25 +112,17 @@ describe("a failure published once the pages are closed", () => {
 	};
 
 	it("is said on the log as the quit's while the runtimes are let go of", async () => {
-		await holdIn("stopped");
+		holdIn("stopped");
 		const said = vi.spyOn(console, "log");
 		const errors = vi.spyOn(console, "error");
-		controller({ board: { report: () => 1 } }).report(failure);
+		const notices = quietNotices();
+		notices.report(failure);
+		// The journal says what the board holds, as an ERROR of DevHub's.
+		expect(notices.board.history()).toEqual([]);
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"quit: after DevHub closed its pages, not drawn: machine_command_failed: terminal runtime failed",
 		);
 		expect(errors).not.toHaveBeenCalled();
-	});
-
-	it("is an error after a shutdown that ran past its deadline", async () => {
-		await holdIn("late");
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
-		controller({ board: { report: () => 1 } }).report(failure);
-		expect(String(errors.mock.calls.at(-1)?.[0])).toContain(
-			"a failure after DevHub closed its pages, not drawn: machine_command_failed",
-		);
 	});
 });
 
@@ -149,72 +130,60 @@ describe("the model's moves once the pages are closed", () => {
 	it("are not carried out, and a change to the state is said as not written", async () => {
 		const coordinator = coordinatorFor(scratchModel());
 		const workspaceId = coordinator.model.workspaces[0]!.id;
-		const app = controller({ coordinator, cursor: 0, draining: false });
-		app.cursor = coordinator.subscribeFrom(0).cursor;
-		await holdIn("stopped");
 		const perform = vi.fn();
-		app.perform = perform;
+		const operations = new Operations({
+			coordinator,
+			notices: quietNotices(),
+			secrets: {} as SecretsWiring,
+			waitsForTrust: () => false,
+			moved: () => undefined,
+			perform,
+		});
+		coordinator.take();
+		holdIn("stopped");
 		const warned = vi
 			.spyOn(console, "warn")
 			.mockImplementation(() => undefined);
-		coordinator.dispatchUser({
-			intentId: intentId("550e8400-e29b-41d4-a716-000000000001"),
-			operationId: operationId("550e8400-e29b-41d4-a716-000000000002"),
-			intent: { type: "set_workspace_managed", workspaceId, managed: true },
+		operations.apply({
+			type: "set_workspace_managed",
+			workspaceId,
+			managed: true,
 		});
-		app.drain();
 		expect(perform).not.toHaveBeenCalled();
 		expect(warned.mock.calls.map((call) => String(call[0]))).toEqual([
 			"[devhub] quit: the model moved after DevHub closed its pages; that change is not written to state.json",
 		]);
-		// Said once: the cursor moved past it.
-		app.drain();
+		// Said once: the event was taken.
+		operations.apply({
+			type: "set_workspace_managed",
+			workspaceId,
+			managed: true,
+		});
 		expect(warned).toHaveBeenCalledTimes(1);
 	});
 });
 
-describe("the effects under way at the quit", () => {
-	it("are waited for until none is, including one an ending effect started", async () => {
-		vi.useFakeTimers();
-		const effectsInFlight = new Map<Promise<void>, string>();
-		const app = controller({ effectsInFlight });
-		const track = (kind: string, ms: number, then?: () => void) => {
-			const effect = new Promise<void>((resolve) => {
-				setTimeout(() => {
-					then?.();
-					resolve();
-				}, ms);
-			});
-			effectsInFlight.set(effect, kind);
-			void effect.then(() => effectsInFlight.delete(effect));
-		};
-		// The first, ending, moves the model: its save starts as it ends.
-		track("open_terminal", 100, () => track("persist_state", 300));
-		let ended = false;
-		const waiting = app.effectsEnded(1_000).then(() => {
-			ended = true;
-		});
-		await vi.advanceTimersByTimeAsync(150);
-		expect(ended).toBe(false);
-		await vi.advanceTimersByTimeAsync(300);
-		await waiting;
-		expect(ended).toBe(true);
-		expect(effectsInFlight.size).toBe(0);
-	});
-
-	it("are named when they outlast the wait, and left running", async () => {
-		vi.useFakeTimers();
-		const warned = vi
-			.spyOn(console, "warn")
-			.mockImplementation(() => undefined);
-		const effectsInFlight = new Map<Promise<void>, string>([
-			[new Promise<void>(() => undefined), "launch_agent"],
-		]);
-		const waiting = controller({ effectsInFlight }).effectsEnded(1_000);
-		await vi.advanceTimersByTimeAsync(1_000);
-		await waiting;
-		expect(String(warned.mock.calls[0]?.[0])).toBe(
-			"[devhub] quit: launch_agent ×1 still under way after 1000 ms; left to end with the runtimes",
+// A close whose inspection was under way at the quit answers with its
+// question after the pages are closed.
+describe("a close's question that comes once the pages are closed", () => {
+	it("is said and not asked, where it asks the window while DevHub runs", async () => {
+		const outcome = {
+			kind: "confirmation_required",
+			confirmationId: "550e8400-e29b-41d4-a716-4466554400c0",
+			purpose: {
+				kind: "agent_close",
+				agentId: "550e8400-e29b-41d4-a716-4466554400a0",
+			},
+		} as unknown as AppOutcomeWire;
+		const questions = new CloseQuestions({} as CloseQuestionsPorts);
+		expect(() => questions.raise(outcome, anAct())).toThrow(
+			/has not been created/,
+		);
+		holdIn("stopped");
+		const said = vi.spyOn(console, "log");
+		expect(questions.raise(outcome, anAct())).toBe(outcome);
+		expect(String(said.mock.calls.at(-1)?.[0])).toBe(
+			"[devhub] quit: a question (agent_close) after DevHub closed its pages: not asked",
 		);
 	});
 });
@@ -226,6 +195,7 @@ describe("the shutdown's plan", () => {
 			"作業の停止",
 			"正常終了フラグの書き込み",
 			"エディタのページの変更の書き込み",
+			"設定ウインドウの変更の書き込み",
 			"トークン使用量の書き込み",
 			"実行中の処理の完了待ち",
 			"状態の書き込み",
@@ -234,18 +204,19 @@ describe("the shutdown's plan", () => {
 			"ターミナルの切り離し",
 			"会話の追跡の停止",
 			"拡張機能ホストの終了",
+			"ホストでの処理の終了",
 			"SSH エージェントの終了",
 		]);
 	});
 
 	it("writes the state through the same saves as the model's own", async () => {
-		const request = vi.fn(async () => undefined);
-		const plan = controller({ persistSaves: { request } }).shutdownPlan();
+		const saveModel = vi.fn(async () => undefined);
+		const plan = controller({ saved: { saveModel } }).shutdownPlan();
 		const write = plan.stopping.find(
 			(step: { name: string }) => step.name === "状態の書き込み",
 		);
 		await write.run();
-		expect(request).toHaveBeenCalledTimes(1);
+		expect(saveModel).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -259,17 +230,17 @@ describe("work in flight that fails as DevHub goes", () => {
 		const errors = vi
 			.spyOn(console, "error")
 			.mockImplementation(() => undefined);
-		refuse(failed());
-		await holdIn("stopping");
-		refuse(failed());
+		terminalRefused(failed());
+		holdIn("stopping");
+		terminalRefused(failed());
 		expect(errors).toHaveBeenCalledTimes(2);
 	});
 
 	it("is said as the quit's once the runtimes are let go of", async () => {
-		await holdIn("stopped");
+		holdIn("stopped");
 		const said = vi.spyOn(console, "log");
 		const errors = vi.spyOn(console, "error");
-		expect(refuse(failed())).toMatchObject({ ok: false });
+		expect(terminalRefused(failed())).toMatchObject({ ok: false });
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"quit: a terminal request ended on: surface_unavailable",
 		);
@@ -281,56 +252,32 @@ describe("work in flight that fails as DevHub goes", () => {
 	it("is the quit's in the look after a failed start, once the runtimes are let go of", async () => {
 		const look = () =>
 			Object.assign(Object.create(TmuxTerminalRuntime.prototype), {
-				host: { where: "" },
-				timeoutMs: 1_000,
-				ptyWindows: () =>
-					Promise.reject(
-						new Error("tmux could not be started: DevHub is quitting"),
-					),
-			}).ptyTaken("devhub", "rterm0001", new CancellationToken());
+				host: { names: {} },
+			}).ptyTaken(
+				{
+					again: () => ({
+						run: () =>
+							Promise.reject(
+								new Error("tmux could not be started: DevHub is quitting"),
+							),
+					}),
+				},
+				"rterm0001",
+			);
 		const errors = vi
 			.spyOn(console, "error")
 			.mockImplementation(() => undefined);
 		expect(await look()).toBeUndefined();
-		await holdIn("late");
+		holdIn("stopping");
 		await look();
 		expect(errors).toHaveBeenCalledTimes(2);
 		resetLifecycleForTests();
-		await holdIn("stopped");
+		holdIn("stopped");
 		const said = vi.spyOn(console, "log");
 		await look();
 		expect(errors).toHaveBeenCalledTimes(2);
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"[devhub] quit: after a failed start, DevHub could not read whether PTY rterm0001 is there: ",
-		);
-	});
-
-	it("is the machine's failure in a terminal activity round, unless the runtimes are let go of", async () => {
-		const round = () =>
-			controller({
-				terminalsWiring: {
-					runtimes: {
-						for: () => Promise.reject(portFailure("failed")),
-					},
-				},
-				terminalActivityFailures: new FailureOnce(),
-			}).observeTerminalsOn("local");
-		const errors = vi
-			.spyOn(console, "error")
-			.mockImplementation(() => undefined);
-		await holdIn("late");
-		await round();
-		expect(String(errors.mock.calls.at(-1)?.[0])).toContain(
-			"terminal activity on local:",
-		);
-		resetLifecycleForTests();
-		await holdIn("stopped");
-		const said = vi.spyOn(console, "log");
-		errors.mockClear();
-		await round();
-		expect(errors).not.toHaveBeenCalled();
-		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
-			"quit: a terminal activity round on local ended on:",
 		);
 	});
 });

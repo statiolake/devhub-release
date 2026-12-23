@@ -14,18 +14,27 @@
  * not the rows added up. `--json` is `TokensJson`.
  */
 
+import { tokenCount } from "../../../model/amounts.js";
+import { namesOfMachine } from "../../../model/machineId.js";
+import { machineWhere } from "../../../model/machineName.js";
+import type {
+	TokenGrouping,
+	TokenRangeKind,
+	TokenReportWire,
+	TokenRowWire,
+	TokenTotalsWire,
+	TokenView,
+} from "../../../ipc/tokenUsage.js";
 import {
 	formatCost,
 	formatRate,
-	formatTokens,
-	type TokenGrouping,
-	type TokenRangeKind,
-	type TokenReportWire,
-	type TokenRowWire,
-	type TokenTotalsWire,
-	type TokenView,
-} from "../../../ipc/tokenUsage.js";
-import { clockAt } from "../../orchestrator/events.js";
+	pricedFigure,
+} from "../../../model/tokenFigures.js";
+import { clockAt } from "../../orchestrator/eventWords.js";
+import {
+	reportText,
+	type ReportText,
+} from "../../../model/tokenReportWords.js";
 import { modelLabel } from "../../../model/tokenPrices.js";
 
 /** What `--since` said, before it is resolved against now. */
@@ -70,14 +79,40 @@ export function parseUntil(value: string): number | undefined {
 	return Number.isFinite(at) ? at : undefined;
 }
 
-export interface TokensJson extends TokenReportWire {
+/** A row as `--json` writes it: its words said. */
+export type TokenRowJson = Omit<
+	TokenRowWire,
+	"label" | "detail" | "children"
+> & {
+	readonly label: string;
+	readonly detail?: string;
+	readonly children: readonly TokenRowJson[];
+};
+
+export type TokensJson = Omit<TokenReportWire, "range" | "rows"> & {
+	readonly range: Omit<TokenReportWire["range"], "source"> & {
+		/** "5-hour window", "Today", … */
+		readonly label: string;
+		readonly source: string;
+	};
+	readonly rows: readonly TokenRowJson[];
 	readonly schema: 1;
 	/** The view the text was in: what `--cache` said. */
 	readonly cache: TokenView;
 	readonly rangeIso: { readonly from: string; readonly to: string };
 	/** Always: the cost is an estimate at list price. */
 	readonly costNote: string;
-}
+};
+
+const english = (text: ReportText | readonly ReportText[]) =>
+	reportText(text, "en");
+
+const rowJson = ({ detail, ...row }: TokenRowWire): TokenRowJson => ({
+	...row,
+	label: english(row.label),
+	...(detail === undefined ? {} : { detail: english(detail) }),
+	children: row.children.map(rowJson),
+});
 
 export const COST_NOTE =
 	"Estimated at Anthropic's API list price; a Claude plan is not billed this, its 5-hour and weekly windows are what limit it.";
@@ -95,24 +130,33 @@ export function tokensJson(
 		},
 		costNote: COST_NOTE,
 		...report,
+		range: {
+			...report.range,
+			label: english({ word: report.range.kind }),
+			source: english(report.range.source),
+		},
+		rows: report.rows.map(rowJson),
 	};
 }
+
+const priced = (t: TokenTotalsWire, figure: string) =>
+	pricedFigure(t, figure, "no price");
 
 const COLUMNS: Readonly<
 	Record<TokenView, readonly [string, (t: TokenTotalsWire) => string][]>
 > = {
 	raw: [
-		["input", (t) => formatTokens(t.input)],
-		["cache read", (t) => formatTokens(t.cacheRead)],
-		["cache write", (t) => formatTokens(t.cacheWrite5m + t.cacheWrite1h)],
-		["output", (t) => formatTokens(t.output)],
-		["total", (t) => formatTokens(t.total)],
+		["input", (t) => tokenCount(t.input)],
+		["cache read", (t) => tokenCount(t.cacheRead)],
+		["cache write", (t) => tokenCount(t.cacheWrite5m + t.cacheWrite1h)],
+		["output", (t) => tokenCount(t.output)],
+		["total", (t) => tokenCount(t.total)],
 	],
 	weighted: [
-		["weighted in", (t) => formatTokens(t.weightedInput)],
-		["output", (t) => formatTokens(t.output)],
+		["weighted in", (t) => priced(t, tokenCount(t.weightedInput))],
+		["output", (t) => tokenCount(t.output)],
 		["hit rate", (t) => formatRate(t.hitRate)],
-		["est. cost", (t) => formatCost(t.cost)],
+		["est. cost", (t) => priced(t, formatCost(t.cost))],
 	],
 };
 
@@ -127,7 +171,7 @@ const BY_WORD: Readonly<Record<TokenGrouping, string>> = {
 function nameOf(row: TokenRowWire): string {
 	const models =
 		row.models.length > 0 ? ` [${row.models.map(modelLabel).join(", ")}]` : "";
-	return `${row.label}${row.detail === undefined ? "" : ` (${row.detail})`}${row.kind === "agent" ? models : ""}`;
+	return `${english(row.label)}${row.detail === undefined ? "" : ` (${english(row.detail)})`}${row.kind === "agent" ? models : ""}`;
 }
 
 /** The report as a table. */
@@ -165,7 +209,7 @@ export function tokensText(
 			cut(name).padEnd(width),
 			...cells.map((cell, index) => cell.padStart(widths[index]!)),
 		].join("  ");
-	const head = `Tokens · ${report.range.label} ${clockAt(report.range.from, now)}–${clockAt(report.range.to, now)} (${report.range.source}${report.range.resetsAt === undefined ? "" : `, resets ${clockAt(report.range.resetsAt, now)}`}) · by ${BY_WORD[report.by]} · ${cache === "raw" ? "without cache weighting" : "cache-aware"}`;
+	const head = `Tokens · ${english({ word: report.range.kind })} ${clockAt(report.range.from, now)}–${clockAt(report.range.to, now)} (${english(report.range.source)}${report.range.resetsAt === undefined ? "" : `, resets ${clockAt(report.range.resetsAt, now)}`}) · by ${BY_WORD[report.by]} · ${cache === "raw" ? "without cache weighting" : "cache-aware"}`;
 	const notes = [
 		...(report.rows.length === 0 ? ["No requests in this range."] : []),
 		...(cache === "weighted"
@@ -173,7 +217,7 @@ export function tokensText(
 					`${COST_NOTE} Prices of ${report.prices.asOf}.`,
 					...(report.totals.unpricedTokens > 0
 						? [
-								`${formatTokens(report.totals.unpricedTokens)} tokens on models with no pinned price are not in the cost.`,
+								`${tokenCount(report.totals.unpricedTokens)} tokens on models with no pinned price (${report.totals.unpricedModels.join(", ")}) are not in the weighted input or the cost: a figure with a "+" is without them.`,
 							]
 						: []),
 				]
@@ -187,11 +231,11 @@ export function tokensText(
 			...(source.problem === undefined
 				? []
 				: [
-						`${source.cli} on ${source.machine} (${source.root}) could not be read: ${source.problem}`,
+						`${source.cli}${machineWhere(namesOfMachine(source.machine))} (${source.root}) could not be read: ${source.problem}`,
 					]),
 			...(source.catchingUp === true
 				? [
-						`${source.cli} on ${source.machine}: still reading older transcripts; the figures will grow.`,
+						`${source.cli}${machineWhere(namesOfMachine(source.machine))}: still reading older transcripts; the figures will grow.`,
 					]
 				: []),
 		]),

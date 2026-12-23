@@ -5,7 +5,14 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,7 +25,7 @@ import {
   ProgramUnavailable,
   resolveProgram,
 } from "../../../../packages/extension-api/std/exec/index.js";
-import { runtimeUnavailableMessage } from "../../src/ipc/settings";
+import { runtimeUnavailable } from "../../src/model/runtimeMissing";
 
 function part(
   role: "machine" | "toolchain" | "ui",
@@ -40,8 +47,63 @@ function part(
 const machine = part("machine");
 let dir: string;
 
+/** The group `pid` is in (else its id as a group): each process, as ps lists it. */
+function groupOf(pid: number): string {
+  const rows = spawnSync(
+    "ps",
+    ["-A", "-o", "pid=,ppid=,pgid=,stat=,command="],
+    {
+      encoding: "utf8",
+    },
+  )
+    .stdout.split("\n")
+    .map((row) => row.trim())
+    .filter((row) => row !== "");
+  const fields = (row: string) => row.split(/\s+/u);
+  const own = rows.find((row) => fields(row)[0] === String(pid));
+  const pgid = own === undefined ? String(pid) : fields(own)[2];
+  const members = rows.filter((row) => {
+    const [id, parent, group] = fields(row);
+    return group === pgid || id === String(pid) || parent === String(pid);
+  });
+  return members.length === 0
+    ? `no process of group ${String(pgid)} is left`
+    : members.join("\n");
+}
+
+/**
+ * How a cancelled run ended, within `ms`: a run still going then fails
+ * with what is left of the group `pid` is in, which says whether the
+ * group was signalled at all, a process of it outlived the signal, or
+ * something outside it holds the pipes.
+ */
+async function endedWithin(
+  ended: Promise<unknown>,
+  ms: number,
+  pid: () => number,
+): Promise<unknown> {
+  const slow = Symbol("slow");
+  const outcome = await Promise.race([
+    ended.then(
+      () => "resolved",
+      (failure: unknown) => failure,
+    ),
+    new Promise((resolve) => setTimeout(() => resolve(slow), ms)),
+  ]);
+  if (outcome === slow) {
+    expect.fail(
+      `not ended ${String(ms)} ms after the cancel:\n${groupOf(pid())}`,
+    );
+  }
+  expect(outcome).toBeInstanceOf(ExecCancelled);
+  const cause = (outcome as ExecCancelled).cause;
+  expect(cause, `the group's kill failed: ${String(cause)}`).toBeUndefined();
+  return outcome;
+}
+
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "devhub-std-exec-"));
+  // Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
+  dir = await realpath(await mkdtemp(join(tmpdir(), "devhub-std-exec-")));
 });
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -111,11 +173,11 @@ describe("std/exec in a machine part", () => {
     const env = { PATH: `/nowhere/one:${dir}:/nowhere/two` };
     const missing = exec(machine, ["devhub-no-such-program"], { env });
     await expect(missing).rejects.toBeInstanceOf(ProgramUnavailable);
-    const sentence = runtimeUnavailableMessage({
+    const sentence = runtimeUnavailable({
       kind: "unavailable",
       configured: "devhub-no-such-program",
       lookup: { kind: "path", directories: env.PATH.split(":") },
-    });
+    }).message;
     expect(sentence).toBe(
       `DevHub could not find 'devhub-no-such-program' on PATH (looked in: /nowhere/one, ${dir}, /nowhere/two).`,
     );
@@ -131,11 +193,11 @@ describe("std/exec in a machine part", () => {
     await expect(
       exec(machine, ["devhub-no-such-program"], { env }),
     ).rejects.toThrow(
-      runtimeUnavailableMessage({
+      runtimeUnavailable({
         kind: "unavailable",
         configured: "devhub-no-such-program",
         lookup: { kind: "path", directories: env.PATH.split(":") },
-      }),
+      }).message,
     );
   });
 
@@ -148,12 +210,12 @@ describe("std/exec in a machine part", () => {
       Record<string, string>,
       string | undefined,
     ][] = [
-      [remote, "nope-xyz", { PATH: directories.join(":") }, " on build-box"],
+      [remote, "nope-xyz", { PATH: directories.join(":") }, "build-box"],
       [machine, "nope-xyz", { PATH: "" }, undefined],
       [machine, "./bin/nope", { PATH: "/usr/bin:/bin" }, undefined],
       [machine, "/abs/nope", { PATH: "/usr/bin:/bin" }, undefined],
     ];
-    for (const [ctx, program, env, where] of cases) {
+    for (const [ctx, program, env, host] of cases) {
       const error = await exec(ctx, [program], { env, cwd: dir }).catch(
         (e: unknown) => e,
       );
@@ -170,12 +232,12 @@ describe("std/exec in a machine part", () => {
             directories: env["PATH"]?.split(":").filter((d) => d !== "") ?? [],
           };
       expect((error as Error).message).toBe(
-        runtimeUnavailableMessage({
+        runtimeUnavailable({
           kind: "unavailable",
           configured: program,
           lookup,
-          ...(where === undefined ? {} : { where }),
-        }),
+          machine: host === undefined ? {} : { host },
+        }).message,
       );
     }
   });
@@ -224,7 +286,7 @@ describe("std/exec in a machine part", () => {
       kind: "unavailable",
       configured: "nope-xyz",
       lookup: { kind: "path", directories: ["/a", "/b"] },
-      where: "",
+      place: { kind: "machine" },
     });
     const script = join(dir, "here");
     await writeFile(script, "#!/bin/sh\n");
@@ -274,15 +336,16 @@ describe("std/exec in a machine part", () => {
     const started = Date.now();
     const stream = lines(
       machine,
-      ["/bin/sh", "-c", `(sleep 30; touch ${marker}) & echo $!; sleep 30`],
+      ["/bin/sh", "-c", `(sleep 30; touch ${marker}) & echo $$ $!; sleep 30`],
       { signal: controller.signal },
     );
+    let shell = 0;
     let grandchild = 0;
     for await (const line of stream) {
-      grandchild = Number(line);
+      [shell, grandchild] = line.split(" ").map(Number) as [number, number];
       controller.abort();
     }
-    await expect(stream.ended).rejects.toBeInstanceOf(ExecCancelled);
+    await endedWithin(stream.ended, 3000, () => shell);
     expect(Date.now() - started).toBeLessThan(5000);
     await new Promise((r) => setTimeout(r, 100));
     // Gone, or a zombie nobody has reaped yet: no longer running.
@@ -298,12 +361,14 @@ describe("std/exec in a machine part", () => {
     await expect(
       exec(machine, ["sleep", "30"], { signal: controller.signal }),
     ).rejects.toBeInstanceOf(ExecCancelled);
-    const stream = lines(machine, ["/bin/sh", "-c", "echo x; sleep 30"]);
+    const stream = lines(machine, ["/bin/sh", "-c", "echo $$; sleep 30"]);
+    let shell = 0;
     for await (const line of stream) {
-      expect(line).toBe("x");
+      shell = Number(line);
       break;
     }
-    await expect(stream.ended).rejects.toBeInstanceOf(ExecCancelled);
+    expect(shell).toBeGreaterThan(0);
+    await endedWithin(stream.ended, 3000, () => shell);
   });
 });
 

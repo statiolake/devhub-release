@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>UI parts</title>
+    <!-- DevHub's own parts, on this frame's own origin. -->
+    <link rel="stylesheet" href="/.devhub/parts.css" />
+    <link rel="stylesheet" href="page.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <div class="page">
+      <div class="dh-toolbar" role="toolbar" aria-label="操作">
+        <button class="dh-button" data-kind="quiet" id="reload">
+          <span class="dh-icon dh-icon-refresh" aria-hidden="true"></span>
+          再読み込み
+        </button>
+        <div
+          class="dh-segmented"
+          role="radiogroup"
+          aria-label="表示"
+          id="layout"
+        >
+          <button class="dh-button" role="radio" aria-checked="true">
+            一列
+          </button>
+          <button class="dh-button" role="radio" aria-checked="false">
+            左右
+          </button>
+        </div>
+        <span class="dh-toolbar-text">3 ファイル</span>
+        <button
+          class="dh-icon-button"
+          title="その他"
+          aria-label="その他"
+          popovertarget="more"
+        >
+          <span class="dh-icon dh-icon-ellipsis" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <div id="more" class="dh-float dh-menu" popover role="menu">
+        <div class="dh-menu-intro" role="none">表示するもの</div>
+        <button
+          class="dh-row"
+          role="menuitemcheckbox"
+          aria-checked="true"
+          data-toggle
+        >
+          <span class="dh-row-glyph dh-menu-check" aria-hidden="true"></span>
+          <span class="dh-row-text"
+            ><span class="dh-row-title">空白の違い</span></span
+          >
+        </button>
+        <hr />
+        <button class="dh-row" role="menuitem" id="ask">
+          <span class="dh-row-glyph"
+            ><span class="dh-icon dh-icon-question" aria-hidden="true"></span
+          ></span>
+          <span class="dh-row-text"
+            ><span class="dh-row-title">ダイアログを開く…</span></span
+          >
+          <kbd class="dh-keycap">?</kbd>
+        </button>
+        <button class="dh-row" role="menuitem" data-lines="2">
+          <span class="dh-row-glyph"
+            ><span class="dh-icon dh-icon-trash" aria-hidden="true"></span
+          ></span>
+          <span class="dh-row-text"
+            ><span class="dh-row-title">コメントをすべて消す</span
+            ><span class="dh-row-subtitle"
+              >送っていないコメントも消えます。元に戻せません。</span
+            ></span
+          >
+        </button>
+      </div>
+
+      <div class="areas">
+        <div class="side" id="side">
+          <div class="dh-tabs" role="tablist" aria-label="一覧">
+            <div class="dh-tab" data-current>
+              <button class="dh-tab-name" role="tab" aria-selected="true">
+                <span class="dh-tab-title">ファイル</span>
+              </button>
+              <button
+                class="dh-icon-button dh-tab-close"
+                data-size="small"
+                aria-label="閉じる"
+                title="閉じる"
+              >
+                <span class="dh-icon dh-icon-close" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="dh-tab">
+              <button class="dh-tab-name" role="tab" aria-selected="false">
+                <span class="dh-tab-title">コミット</span>
+              </button>
+            </div>
+          </div>
+          <div class="dh-list tree" role="tree" aria-label="ファイル" id="tree">
+            <div role="treeitem" aria-expanded="true" id="src">
+              <div class="dh-row">
+                <span class="dh-twisty" aria-hidden="true"></span>
+                <span class="dh-row-text"
+                  ><span class="dh-row-title">src</span></span
+                >
+                <span class="dh-badge">2</span>
+              </div>
+              <div role="group">
+                <div role="treeitem" aria-selected="true" data-current>
+                  <div class="dh-row" style="--dh-level: 1">
+                    <span class="dh-twisty" data-leaf aria-hidden="true"></span>
+                    <span class="dh-row-text"
+                      ><span class="dh-row-title"
+                        >とても長い名前のファイルは端で切れる.ts</span
+                      ></span
+                    >
+                    <dh-status status="done"></dh-status>
+                  </div>
+                </div>
+                <div role="treeitem" aria-selected="false">
+                  <div class="dh-row" style="--dh-level: 1">
+                    <span class="dh-twisty" data-leaf aria-hidden="true"></span>
+                    <span class="dh-row-text"
+                      ><span class="dh-row-title">main.ts</span></span
+                    >
+                    <dh-status status="working" id="turning"></dh-status>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div role="treeitem" aria-selected="false">
+              <div class="dh-row">
+                <span class="dh-twisty" data-leaf aria-hidden="true"></span>
+                <span class="dh-row-text"
+                  ><span class="dh-row-title">README.md</span></span
+                >
+                <span class="dh-flag">新規</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <dh-splitter
+          for="side"
+          min="140"
+          max="480"
+          aria-label="一覧の幅"
+        ></dh-splitter>
+        <main class="main">
+          <section>
+            <h2 class="heading">ボタン</h2>
+            <div class="flow">
+              <button class="dh-button" data-kind="primary">送信</button>
+              <button class="dh-button">保存</button>
+              <button class="dh-button" data-kind="quiet">閉じる</button>
+              <button class="dh-button" data-kind="destructive">削除</button>
+              <button class="dh-button" disabled>押せない</button>
+              <button class="dh-button" data-size="small">小さい</button>
+              <button class="dh-button" id="busy">
+                <span class="dh-button-glyph"
+                  ><span>時間のかかる操作</span
+                  ><span class="dh-spinner" aria-hidden="true"></span
+                ></span>
+              </button>
+              <button class="dh-button" id="note" popovertarget="comment">
+                ポップオーバー
+              </button>
+            </div>
+            <div id="comment" class="dh-float" data-shape="panel" popover>
+              <div class="dh-float-section">
+                <p class="dh-message dh-selectable">
+                  ここに短い説明が入ります。狭い枠では開いた所の上下、空いている側に出ます。
+                </p>
+              </div>
+              <div class="dh-float-section">
+                <pre class="dh-float-code">const answer = 42;</pre>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h2 class="heading">入力</h2>
+            <div class="flow">
+              <input
+                class="dh-field"
+                placeholder="ブランチ名"
+                aria-label="ブランチ"
+              />
+              <select class="dh-select" aria-label="基準">
+                <option>main</option>
+                <option>develop</option>
+              </select>
+              <div class="dh-field dh-field-box finder-field">
+                <input
+                  role="combobox"
+                  aria-controls="options"
+                  aria-expanded="true"
+                  aria-label="ファイルを探す"
+                  placeholder="ファイルを探す"
+                />
+              </div>
+              <label class="check"
+                ><input class="dh-checkbox" type="checkbox" checked />
+                確認した</label
+              >
+              <label class="check"
+                ><input class="dh-switch" type="checkbox" role="switch" />
+                すぐ反映</label
+              >
+            </div>
+            <div class="dh-list options" role="listbox" id="options">
+              <div
+                class="dh-row"
+                role="option"
+                id="option-1"
+                aria-selected="true"
+                data-current
+              >
+                <span class="dh-path"
+                  ><span class="dh-path-head">src/a/very/long/path/</span
+                  ><span class="dh-path-tail">index.ts</span></span
+                >
+              </div>
+              <div
+                class="dh-row"
+                role="option"
+                id="option-2"
+                aria-selected="false"
+              >
+                <span class="dh-path"
+                  ><span class="dh-path-head">src/</span
+                  ><span class="dh-path-tail">main.ts</span></span
+                >
+              </div>
+            </div>
+            <textarea
+              class="dh-field composer"
+              data-size="panel"
+              rows="2"
+              aria-label="コメント"
+              placeholder="コメント"
+            ></textarea>
+            <input
+              class="dh-field"
+              aria-invalid="true"
+              value="a b"
+              aria-label="タグ"
+            />
+            <p class="dh-field-note" data-tone="error">
+              タグに空白は使えません。
+            </p>
+          </section>
+
+          <section>
+            <h2 class="heading">印</h2>
+            <div class="flow" id="statuses"></div>
+            <div class="flow">
+              <span class="dh-flag">下書き</span>
+              <span class="dh-flag" data-tone="warning">古い</span>
+              <span class="dh-flag" data-tone="danger">衝突</span>
+              <span class="dh-badge">12</span>
+              <span class="dh-badge" data-tone="attention">3</span>
+              <span class="dh-count">128</span>
+              <kbd class="dh-keycap">⌘K</kbd>
+              <span class="check"
+                ><span
+                  class="dh-severity dh-severity-error"
+                  aria-hidden="true"
+                ></span
+                >エラー</span
+              >
+              <span class="check"
+                ><span
+                  class="dh-severity dh-severity-warning"
+                  aria-hidden="true"
+                ></span
+                >警告</span
+              >
+              <span class="check"
+                ><span
+                  class="dh-severity dh-severity-info"
+                  aria-hidden="true"
+                ></span
+                >情報</span
+              >
+              <span class="check"
+                ><span
+                  class="dh-severity dh-severity-hint"
+                  aria-hidden="true"
+                ></span
+                >ヒント</span
+              >
+            </div>
+            <div
+              class="dh-progress"
+              role="progressbar"
+              aria-label="確認した割合"
+              aria-valuenow="40"
+            >
+              <div class="dh-progress-bar" style="width: 40%"></div>
+            </div>
+            <div class="dh-progress" role="progressbar" aria-label="読み込み">
+              <div class="dh-progress-bar" data-indeterminate></div>
+            </div>
+            <p class="dh-caption">
+              小さい説明 <code class="dh-mono">git diff</code
+              ><span class="dh-sr-only">（読み上げだけ）</span>
+            </p>
+          </section>
+
+          <section>
+            <h2 class="heading">コードとカード</h2>
+            <div class="code dh-selectable">
+              <div class="line" data-change="removed">
+                <button
+                  class="dh-hit number"
+                  aria-label="消えた 1 行目にコメント"
+                >
+                  1</button
+                ><span
+                  ><span class="keyword">const</span> answer =
+                  <span class="literal">41</span>;</span
+                >
+              </div>
+              <div class="line" data-change="added">
+                <button
+                  class="dh-hit number"
+                  aria-label="加わった 1 行目にコメント"
+                >
+                  1</button
+                ><span
+                  ><span class="keyword">const</span> answer = <mark>42</mark>;
+                  <span class="comment">// 答え</span></span
+                >
+              </div>
+            </div>
+            <div class="dh-card">
+              <p class="dh-message dh-selectable">
+                流れの中のカード。行へのコメントのように、本文の間に立ちます。
+              </p>
+              <div class="flow chips">
+                <button class="dh-place-chip">
+                  <dh-status status="working"></dh-status>
+                  <span class="dh-place-chip-name">parser-2</span>
+                </button>
+                <button class="dh-place-chip">
+                  <span
+                    class="dh-icon dh-icon-folder dh-place-chip-glyph"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="dh-place-chip-name">alpha</span>
+                  <span class="dh-place-chip-sub">main</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h2 class="heading">現れる、去る</h2>
+            <button class="dh-button" id="add">行を足す</button>
+            <div class="dh-list" id="rows"></div>
+          </section>
+
+          <section class="states">
+            <dh-wait label="差分を読み込み中…"></dh-wait>
+            <dh-wait line label="確認中…"></dh-wait>
+            <dh-empty
+              heading="変更はありません"
+              message="基準のブランチと同じです。"
+            >
+              <div class="dh-empty-actions dh-answers">
+                <button class="dh-button" data-kind="quiet">
+                  基準を変える
+                </button>
+              </div>
+            </dh-empty>
+            <dh-failure
+              heading="差分を読み込めませんでした"
+              message="git が見つかりません。インストールしてからもう一度試してください。"
+            >
+              <div class="dh-empty-actions dh-answers">
+                <button class="dh-button" data-kind="primary">
+                  もう一度試す
+                </button>
+              </div>
+            </dh-failure>
+          </section>
+        </main>
+      </div>
+
+      <dialog class="dh-dialog" id="dialog" aria-labelledby="dialog-title">
+        <h2 class="dh-dialog-title" id="dialog-title">キー操作</h2>
+        <p class="dh-dialog-question">この画面で使えるキーです。</p>
+        <p class="dh-dialog-note"><kbd class="dh-keycap">J</kbd> 次の変更へ</p>
+        <form method="dialog" class="dh-answers">
+          <button class="dh-button">キャンセル</button>
+          <button class="dh-button" data-kind="primary" autofocus>
+            閉じる
+          </button>
+        </form>
+      </dialog>
+    </div>
+  </body>
+</html>

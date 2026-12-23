@@ -1,10 +1,7 @@
-/**
- * `gq` and `gw`. Ported from devhubVim's "gq / gw format with 'textwidth'"
- * (no formatter).
- */
+/** `gq` and `gw` with 'textwidth', with no formatter. */
 
 import { describe, expect, it } from "vitest";
-import { vimWithVimKeys as vim } from "../testing/vimKeys";
+import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("gq and gw", () => {
   it("gqq breaks a line at 'textwidth'", () => {

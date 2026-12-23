@@ -1,6 +1,7 @@
+import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
-import type { JsonValue } from "../../ipc/extensionHost.js";
-import type { Caller, Service, SubscriptionView } from "./broker.js";
+import type { Caller, Service } from "./access.js";
+import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerFrames } from "./frames.js";
 
 function caller(role: Caller["role"], workspace: string | null): Caller {
@@ -48,7 +49,7 @@ function frames() {
   return { brokerFrames, callServe, suspended, asked, subscriptions };
 }
 
-describe("served directories (XT14)", () => {
+describe("served directories", () => {
   it("answers one source per directory, the same id when served again, read through the latest subscription", async () => {
     const t = frames();
     const machine = caller("machine", "w1");

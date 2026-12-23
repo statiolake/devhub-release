@@ -16,16 +16,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { NewProjectSheet } from "./ProjectSheets";
+import { fakeOf } from "../../../model/fake.testKit";
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
 
 function mount(initialQuery?: string, createProject = vi.fn()) {
-  const value = {
+  const value = fakeOf<PickerValue>("PickerValue", {
     createProject,
     projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
     reportFailure: vi.fn(),
-  } as unknown as PickerValue;
+    state: undefined,
+    agentProfiles: undefined,
+    pickerCandidates: undefined,
+    pickerBusy: undefined,
+    pickerSourceCount: undefined,
+    pickerLeftOut: undefined,
+    pickerUnanswered: undefined,
+    pendingConfirmation: undefined,
+  });
   render(
     <PickerContext.Provider value={value}>
       <NewProjectSheet initialQuery={initialQuery} onDismiss={vi.fn()} />
@@ -35,10 +44,36 @@ function mount(initialQuery?: string, createProject = vi.fn()) {
 }
 
 function field() {
-  return screen.getByRole("textbox", { name: "新規プロジェクト" });
+  return screen.getByRole("textbox", { name: "新しいプロジェクト" });
 }
 
 describe("the new project sheet", () => {
+  it("keeps the keyboard from what is behind it as it asks again, and gives it back as it goes", async () => {
+    const behind = document.createElement("button");
+    document.body.append(behind);
+    behind.focus();
+    const passed = vi.fn();
+    behind.addEventListener("focus", passed);
+    const createProject = vi.fn().mockRejectedValue(new Error("exists"));
+    // Asked again twice: once the folder is known, and once it is refused.
+    mount("widget", createProject);
+    await vi.waitFor(() => {
+      expect(field()).toHaveValue("/projects/widget");
+    });
+    const asked = field();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(field()).not.toBe(asked);
+    });
+    expect(field()).toHaveFocus();
+    expect(passed).not.toHaveBeenCalled();
+    cleanup();
+    await vi.waitFor(() => {
+      expect(behind).toHaveFocus();
+    });
+    behind.remove();
+  });
+
   it("starts in the folder projects go in", async () => {
     mount();
     await vi.waitFor(() => {
@@ -79,7 +114,7 @@ describe("the new project sheet", () => {
   it("keeps the sheet, the reason and the typing when the folder is refused", async () => {
     const createProject = vi.fn().mockRejectedValue(
       Object.assign(new Error("exists"), {
-        code: "workspace_failed",
+        code: "workspace_unavailable",
         summary: "/projects/widget already exists.",
         module: "app",
         actions: [],

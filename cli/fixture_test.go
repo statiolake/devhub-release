@@ -1,20 +1,187 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"os"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
-// testdata/requests.jsonl is every request shape this command sends, one per
-// line, exactly as it sends them. The app's suite reads the same file and
-// requires parseControlRequest to accept each line as it is
-// (src/main/cli/protocol.fixture.test.ts): the two halves of the protocol
-// are checked against one statement of it.
+// The protocol is declared by the app (src/main/cli/protocol.ts), and testdata
+// is what each side writes of it: requests.jsonl and input.jsonl are written
+// here and read by the app's suite (src/main/cli/protocol.fixture.test.ts), and
+// trace.txt by scripts/bench_cli_test.py;
+// answers.jsonl, frames.jsonl, paths.jsonl and known.json are written there and read here.
+// DEVHUB_UPDATE_FIXTURE=1 makes either suite write its own.
+
+// written holds the lines this command sends to the file of them.
+func written(t *testing.T, name string, lines [][]byte) {
+	t.Helper()
+	path := "testdata/" + name
+	got := bytes.Join(lines, nil)
+	if os.Getenv("DEVHUB_UPDATE_FIXTURE") == "1" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("what the command sends changed; if on purpose, rerun with DEVHUB_UPDATE_FIXTURE=1 and update the app's side too.\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// readAs reads every line of a file the app wrote as a T: no field of it is
+// unknown here, and none of T's is one the app never writes.
+func readAs[T any](t *testing.T, name string) []T {
+	t.Helper()
+	file, err := os.Open("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var values []T
+	seen := map[string]bool{}
+	for lines := bufio.NewScanner(file); lines.Scan(); {
+		var value T
+		if err := strictly(lines.Bytes(), &value); err != nil {
+			t.Errorf("%s: %s: %v", name, lines.Text(), err)
+		}
+		values = append(values, value)
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(lines.Bytes(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		for field := range fields {
+			seen[field] = true
+		}
+	}
+	shape := reflect.TypeFor[T]()
+	for index := range shape.NumField() {
+		field, _, _ := strings.Cut(shape.Field(index).Tag.Get("json"), ",")
+		if !seen[field] {
+			t.Errorf("%s: the app never writes %q, which %s has", name, field, shape.Name())
+		}
+	}
+	return values
+}
+
+func strictly(text []byte, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(value)
+}
+
+func TestAnswerFixture(t *testing.T) {
+	readAs[Response](t, "answers.jsonl")
+	readAs[toolchainFrame](t, "frames.jsonl")
+}
+
+// What both sides know without saying it to each other.
+func TestKnownFixture(t *testing.T) {
+	type frames struct {
+		Start, Stdin, StdinEnd, Kill, Hello, Stdout, Stderr, Exit, Failed byte
+	}
+	type hub struct {
+		Command, Protocol string
+		Frames            frames
+	}
+	type variables struct {
+		ControlSocket, Machine, Origin, Context, LaunchCommand string
+	}
+	type known struct {
+		Variables                                         variables
+		InstallHint                                       string
+		ClipboardBytes, AttachmentBytes, AttachmentsBytes int
+		ClipboardTools                                    []string
+		Hub                                               hub
+		PeerCommand                                       string
+	}
+	text, err := os.ReadFile("testdata/known.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app known
+	if err := strictly(text, &app); err != nil {
+		t.Fatal(err)
+	}
+	command := known{
+		Variables: variables{
+			ControlSocket: ControlSocketVariable, Machine: MachineVariable, Origin: OriginVariable,
+			Context: ContextVariable, LaunchCommand: LaunchCommandVariable,
+		},
+		InstallHint:    InstallCommandHint,
+		ClipboardBytes: MaxClipboardBytes, AttachmentBytes: MaxAttachment, AttachmentsBytes: MaxAttachmentTotal,
+		ClipboardTools: ClipboardTools,
+		Hub: hub{Command: HubCommand, Protocol: HubProtocol, Frames: frames{
+			Start: frameStart, Stdin: frameStdin, StdinEnd: frameStdinEnd, Kill: frameKill,
+			Hello: frameHello, Stdout: frameStdout, Stderr: frameStderr, Exit: frameExit, Failed: frameFailed,
+		}},
+		PeerCommand: PeerCommand,
+	}
+	slices.Sort(app.ClipboardTools)
+	command.ClipboardTools = slices.Sorted(slices.Values(command.ClipboardTools))
+	if !reflect.DeepEqual(app, command) {
+		t.Errorf("the app and the command know different things.\napp:     %+v\ncommand: %+v", app, command)
+	}
+}
+
+// The command's stdin, as the app is sent it.
+func TestInputFixture(t *testing.T) {
+	var lines [][]byte
+	for _, input := range []toolchainInput{
+		{Stdin: base64.StdEncoding.EncodeToString([]byte("typed\n"))},
+		{StdinEnd: true},
+	} {
+		line, err := encodeLine(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	written(t, "input.jsonl", lines)
+}
+
+// A path typed to the command is the one the app makes of the same words
+// (resolve.ts), which expands those after --tell.
+func TestPathFixture(t *testing.T) {
+	type expansion struct {
+		Raw  string `json:"raw"`
+		Cwd  string `json:"cwd"`
+		Home string `json:"home"`
+		Path string `json:"path"`
+	}
+	for _, one := range readAs[expansion](t, "paths.jsonl") {
+		if got := ExpandPath(one.Raw, one.Cwd, one.Home); got != one.Path {
+			t.Errorf("ExpandPath(%q, %q, %q) = %q, the app's is %q", one.Raw, one.Cwd, one.Home, got, one.Path)
+		}
+	}
+}
+
+// The line scripts/bench_cli.py reads (scripts/bench_cli_test.py).
+func TestTraceFixture(t *testing.T) {
+	written(t, "trace.txt", [][]byte{[]byte(traceLine([]traceMark{
+		{"connected", 100 * time.Microsecond}, {"written", 120 * time.Microsecond}, {"answered", 2500 * time.Microsecond},
+		{"written#2", 2600 * time.Microsecond}, {"answered#2", 5600 * time.Microsecond}, {"exit", 6 * time.Millisecond},
+	}))})
+}
+
+// Every shape of every request this command sends, exactly as it sends it.
 func TestRequestFixture(t *testing.T) {
 	position := &Position{Line: 3, Column: 7}
 	piped := "text\n"
-	caller := Caller{Origin: "ssh:box\tw1\tA1", Machine: "ssh:box"}
+	caller := Caller{Origin: "ssh:box\tw1\tA1"}
+	inPane := caller
+	inPane.Tty = func() string { return "/dev/pts/7" }
+	inPane.Context = "member 12"
 	var lines [][]byte
 	add := func(request Request) {
 		line, err := encodeLine(request)
@@ -38,8 +205,10 @@ func TestRequestFixture(t *testing.T) {
 		}
 		add(request)
 	}
-	open, _ := RequestFor(Command{Kind: KindOpen, Path: "~/notes.md"}, "/work", "/home/u", "/tmp/devhub-wait-0a/marker", caller)
+	open, _ := RequestFor(Command{Kind: KindOpen, Path: "~/notes.md"}, "/work", "/home/u", MarkerPath("/tmp", "0a"), caller)
 	add(open)
+	waited, _ := RequestFor(Command{Kind: KindOpen, Path: "/work/a.ts", Wait: true}, "/work", "/home/u", MarkerPath("/tmp", "0c"), inPane)
+	add(waited)
 	tell, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "send", "A1", "--text", "-"}}, "/srv/app", "/home/u", "", caller)
 	tell.Stdin = &piped
 	add(tell)
@@ -54,30 +223,18 @@ func TestRequestFixture(t *testing.T) {
 	add(resume)
 	ask, _ := RequestFor(Command{Kind: KindTell, Args: []string{"group", "ask", "codex-b", "claude-a"}}, "/srv/app", "/home/u", "", caller)
 	add(ask)
-	inPane := caller
-	inPane.Tty = func() string { return "/dev/pts/7" }
 	capture, _ := RequestFor(Command{Kind: KindTell, Args: []string{"term", "capture", "self"}}, "/srv/app", "/home/u", "", inPane)
 	add(capture)
-	empty, _ := RequestFor(Command{Kind: KindActivate}, "/srv/app", "/home/u", "/tmp/devhub-wait-0b/marker", inPane)
+	empty, _ := RequestFor(Command{Kind: KindActivate}, "/srv/app", "/home/u", MarkerPath("/tmp", "0b"), inPane)
 	add(empty)
-	add(Request{Kind: "wait-ended", WaitMarkerPath: "/tmp/devhub-wait-0a/marker"})
-	add(Request{Kind: "ping"})
+	add(Request{Kind: RequestWaitEnded, WaitMarkerPath: MarkerPath("/tmp", "0a")})
+	add(Request{Kind: RequestPing})
 	copied := "yanked\n"
-	add(Request{Kind: "clipboard", Op: "copy", Text: &copied, Machine: "ssh:box"})
-	add(Request{Kind: "clipboard", Op: "paste"})
+	add(Request{Kind: RequestClipboardCopy, Text: &copied})
+	add(Request{Kind: RequestClipboardPaste})
 	toolchain, _ := RequestFor(Command{Kind: KindToolchain, Args: []string{"cargo", "test", "--", "-q"}}, "/srv/app", "/home/u", "", caller)
 	add(toolchain)
-	got := bytes.Join(lines, nil)
-	if os.Getenv("DEVHUB_UPDATE_FIXTURE") == "1" {
-		if err := os.WriteFile("testdata/requests.jsonl", got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile("testdata/requests.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("the requests changed; if on purpose, rerun with DEVHUB_UPDATE_FIXTURE=1 and update the app's side too.\ngot:\n%s\nwant:\n%s", got, want)
-	}
+	inAgent, _ := RequestFor(Command{Kind: KindAddAgent, Profile: "claude"}, "/srv/app", "/home/u", "", inPane)
+	add(inAgent)
+	written(t, "requests.jsonl", lines)
 }

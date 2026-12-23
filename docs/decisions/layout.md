@@ -8,9 +8,9 @@ record that names the one it changes.
 
 ## 1. DevHub owns the layout; the backend only holds processes (2026-12)
 
-### The owner's rulings
+### The requirements
 
-Quoted as given:
+As given:
 
 - 「muxを自作する方向ってどれくらい辛いんだろう…」
   (How hard would it be to make our own multiplexer?) — asked when making
@@ -55,11 +55,21 @@ Quoted as given:
    user-data directory (`pane-owners.json`); a pane with no record is the
    person's. The person may do anything. Anyone else may arrange, stop and
    close a pane of its own, or one the person let it have (`pane share`, or
-   "this pane" to a question). Running something in a terminal — Return or
+   "this pane" to a question). An Agent's pane is also the Agent's that
+   started it, and, while it is under the orchestrator's management, the
+   orchestrator's and its forks' (`AppModel.agentIsOf`). Every command that
+   does something to an Agent in the person's place goes by it
+   (`cli/tell/othersAgents.ts`, `PaneRights.permitOverAgents`): its own at
+   once, any other's when the person says so. Those are `agent stop`,
+   `agent restart`, `agent resume` over a broken row and `workspace close`,
+   which end it as `pane close` does; `agent manage` and `task bind`, which
+   take it over; `agent interrupt`, `agent goal`, `agent loop`, which steer
+   it; and `agent answer`, which speaks for the person. What an Agent says
+   to another under its own name (`agent send`, `agent ask`) asks nothing. Running something in a terminal — Return or
    another control or Alt key, a function key, a paste with a newline, a
    new terminal given a command (`term run`, `pane split|tab new -- CMD`) —
    asks the person in every pane but one they let the caller have, the
-   caller's own included (statiolake/project-items#272: an Agent's
+   caller's own included (an Agent's
    `term run` ran a command nobody had allowed). The question is the one
    below; "this pane" for a new terminal lets the caller have the pane
    once made. In the person's other panes it may look
@@ -73,13 +83,14 @@ Quoted as given:
    lists (`pane asks`) and answers (`pane answer <id> once|pane|deny`) as
    well; only the person answers it. No answer within 90 seconds, the
    question closed, or the asking command gone, is no. This is
-   statiolake/project-items#25's guard ("Enter is refused"), made a rule.
+   the earlier guard ("Enter is refused"), made a rule.
    It guards against a mistake, not an adversary: until step 3 an Agent's
    processes can still reach tmux itself.
-   All of this is the Workspace's terminal access at Text only, its
-   default: at Off nothing is written to its terminals by anyone but the
-   person, at Full access running asks nothing
-   (`docs/terminal-permission.md`).
+   All of this is a terminal holding 画面を読む and 文字を打つ, what every
+   terminal starts with: what a terminal lets anyone but the person do
+   with it is its own grants (record 2, `docs/terminal-permission.md`),
+   which replaced the Workspace's terminal access (Off, Text only, Full
+   access).
 5. **The migration, in order.** Each step lands whole, with no shims:
    1. _The CLI contract and the skill, on today's tmux_ (this record). The
       `terminal open|status|close|panes` verbs, their tmux handle and the
@@ -123,7 +134,8 @@ Quoted as given:
   un-zooms it.
 - A question to the person names an Agent as the Sidebar does. A request
   whose `DEVHUB_ORIGIN` names an Agent DevHub does not have stays guarded as
-  an Agent and is said once, as a notice naming the id.
+  an Agent and is said once, as a notice naming the id. One whose Workspace
+  DevHub does not know names it with `--workspace`: none is its default.
 
 ### Step 2 as it landed
 
@@ -158,7 +170,7 @@ Step 2 lands in parts, the most dangerous first; two have landed.
    as a write). `agent/sessions.ts` — launch, Restart Session, reconcile,
    the screens the status detection reads, the messages injected, the pid
    a terminal Agent's conversation is found from ("Continue in GUI"),
-   stop — knows only the port; `pty/fakePtyServer.ts` stands in for it in vitest.
+   stop — knows only the port; `pty/fakePtyServer.testKit.ts` stands in for it in vitest.
    `pty/boundary.test.ts` holds the line: above the runtime and
    `pty/tmux/`, a file that imports the runtime must be on its list of
    files not moved yet (each says what it still uses it for), and the list
@@ -177,9 +189,11 @@ Step 2 lands in parts, the most dangerous first; two have landed.
      Moving every PTY into one session changes how every surface attaches
      and draws; it is the next part, behind this port, which does not
      change for it.
-   - _Mouse input._ No caller sends a PTY the mouse yet (a surface's mouse
-     goes through its control client); it joins the port with the part
-     above.
+   - _Mouse input._ The view writes the mouse reports, not the server: its
+     engine has the modes the program set, from the snapshot and the output,
+     and the server would have to ask tmux for them before every event, a
+     round trip in which a key typed after a click overtakes it. The port
+     carries them as bytes.
    - _The Workspace terminals and the `pane`/`term` port._ A Workspace's
      terminal is still its `ws-` session, laid out by tmux, which
      `main/pane/tmuxPanes.ts` acts on through its own narrow host. They
@@ -214,9 +228,18 @@ removes the person's tmux layout and its keys together.
     `terminal`): an Agents' round reads only the Agents'.
   - The stream's `resize` answers when the size is applied: a view takes a
     fresh snapshot after it.
-  - `exited` for a PTY kept after its program carries the status or signal
-    (`pane-died`, known within the probed ~10 ms); for one not kept it is
-    its window closing (`%window-close`), with neither. `pane-died` is a
+  - `exited` for a PTY that stays after its program carries the status or
+    signal (`pane-died`, known within the probed ~10 ms), and its view stays
+    with the last screen; for one that goes it is its window closing
+    (`%window-close`), with neither. A PTY stays when it is asked to
+    (`keepAfterExit`), and a terminal when its program ends within three
+    seconds of its start (`keptWhileStarting`): what it wrote is in the
+    pane, and how it ended right under it in every view, where one that
+    opened and vanished would say nothing. tmux's own line for that
+    (`remain-on-exit-format`) is empty: it is written into the program's
+    screen, whose first row it pushes out of sight. One given a program is
+    called by it. A terminal given no program (the shell) that ends with 0 goes
+    however soon: the person ended it. `pane-died` is a
     window's hook in tmux (`set-hook` on a session sets it on one window
     only), so each PTY window carries its own.
   - `kill` ends the program and what it started (the process tree), a
@@ -318,7 +341,7 @@ terminal from its own tree.**
   terminal PTY the tree does not hold comes in as a tab of its own. An
   exit reaches main at once through the pty host's watch of the machine
   (`main/terminal/machineWatch.ts`, the `watch-machine` channel): the
-  tree re-agrees, so a `--keep` pane stays, read as ended. Measured in the
+  tree re-agrees, so a pane whose PTY stays (`--keep`, or a program that ended at once) stays, read as ended. Measured in the
   app: 42 ms from a program's last write to its pane gone from the page
   (one frame of the page's own polling included).
 - **The page** (`shell/pane/PaneApp.tsx`) draws the tree: the tab strip
@@ -357,6 +380,42 @@ resize` of a pane that is not fixed trades with its siblings that are
   holds its size: a split inside a split is never fixed. Fixing and
   freeing move nothing (freed, its split is weighted by the sizes it has
   then).
+- **A row is evened as panes come and go** (`cameIn` and `wentOut` in
+  `model/layoutShares.ts`; Vim's 'equalalways', in the split's direction
+  only). A pane used to take half of the pane it was opened beside, and its
+  room went to every pane of the row when it closed: a page opened and
+  closed beside the first of three left that one a fifth of the row, then a
+  tenth, then a twentieth. Now the panes of the row share its width evenly
+  whenever one comes in or goes out; a column its heights. Nothing the other
+  way changes. The rule is the tree's, so it holds for every way in and out:
+  a split, a page a link opens, an Editor window (`:split`, `:q`; they
+  followed no such rule before), a page detached, a pane or a tab moved,
+  a close, a program that ended. An Agent's child agents are columns inside
+  its conversation, not panes of the tree.
+  - **A split inside the row counts as one**, and its own inside does not
+    change. A bound pair laid along the row counts as the two panes it is
+    seen as.
+  - **Open, then close: the sizes are as before.** Where the row was not
+    even, each pane keeps the weight it had (`LayoutChild.had`, kept over a
+    restart) and gets it back once every pane that came since is gone, in
+    whatever order.
+  - **Sizes the person dragged are evened** by a pane that comes to stay, as
+    Vim's are. Keeping their proportion was weighed and dropped: a seam
+    dragged to widen a page takes from the pane beside it, and with the page
+    closed that pane would stay small. So a drag, `pane resize` or `=` since
+    the pane came, or one of the row's own panes closed, leaves nothing to
+    give back, and the row is even. A size to keep is `pane fix`: a fixed
+    pane keeps it, and the others share the rest evenly.
+  - **A size asked for** (`pane split --size`, `:10split`) is taken from the
+    pane it is beside and leaves the others as they were, as Vim's is.
+  - **The least width**: a split or an open to the left or right that would
+    leave a pane of the row, or one inside it, under 240 pixels is stacked
+    under its pane instead (`leavesRoom`). A pane moved is put where it was
+    dropped, however narrow.
+  - **Swap and rotate** bring nothing in: the places keep their sizes.
+  - **What moves is animated** as one change: every edge of the row on one
+    clock, the new pane uncovered from the old boundary (`docs/pane-motion.md`).
+    A browser page's view is placed at once, as it always is.
 - **Scratch's terminal** is a page like any other: a program left
   running in it survives a restart of DevHub (seen in simulated use, with
   a loop in Scratch and one in a Workspace's second tab, both ticking
@@ -390,7 +449,7 @@ resize` of a pane that is not fixed trades with its siblings that are
   `devhub-pty` among them, so its PTYs end — and the next PTY started
   makes the server on the new one (`shell/socketChange.ts`).
 - **tmux is a hidden PTY server, and reads nothing of the person's.** The
-  server is made by the first PTY spawned (`bootstrapAbsentServer`), with
+  server is made by the first PTY spawned (`TmuxServer.startServer`), with
   DevHub's own fixed config and nothing else (`pty/tmux/serverConfig.ts`:
   `terminal-features *:RGB`, `set-clipboard on`, `exit-empty off`, the
   marker `@devhub-protocol`). No `tmux.conf` is read or copied to a host,
@@ -412,11 +471,12 @@ resize` of a pane that is not fixed trades with its siblings that are
   (the machine's PTY stream); when the tmux server dies under it, it ends
   with tmux's `server exited unexpectedly`, which `serverReach`
   (`terminal/command.ts`) reads as `server_lost`, the same one event a
-  command that saw the loss raises (`TmuxTerminalRuntime.streamLost`, said
+  command that saw the loss raises (`TmuxServer.streamLost`, said
   once per server, and not when DevHub was ending that server itself).
   The programs lived in that server and nothing brings them back: every
-  Workspace on the machine loses its tree (`TreeLayout.serverLost`), and
-  its page says so, with the reason (`Workspace.terminalEnded`) and one
+  Workspace on the machine loses its terminals' panes
+  (`TreeLayout.serverLost`), and the page of one left with none says so,
+  with the reason (`Workspace.terminalEnded`) and one
   button, 新しいターミナル (`pane tab new`). The same holds for panes the
   first reading of a run finds gone (they ended while DevHub was not
   running): a tree left with none says so on its page; one that keeps
@@ -449,7 +509,7 @@ devhub`; a name given with `pane tab rename` (`<D-q>,` on a pane) wins
   A leaf may name its `page` (what it shows: a file, a page, an
   Agent's conversation; a terminal is its own page) and carries the
   moment it was `given` the rendering. `renderings()`
-  (`model/layoutTree.ts`) says, for every leaf, whether it draws the
+  (`model/layoutRenderings.ts`) says, for every leaf, whether it draws the
   page live or is a dimmed placeholder that says where the page is
   shown: the newest pane holds it, and when that pane closes the
   rendering returns to the one before (a stack). Focusing or clicking a
@@ -502,15 +562,21 @@ say "until step 4":
   go. `show_page:` and `:{Ex}` open the page right of the focused pane. A
   manifest that still declares a placement has it reported as an unknown
   key, with the reason.
+- **The group chat opens in a tab of its own.** `show_group` (グループを開く,
+  the command and the Workspace row's menu) goes to the pane that shows it,
+  else makes it a tab, as its row of the "+" picker does, not a pane right
+  of the focused one: it is a conversation of the whole Workspace, not
+  something opened beside the page at work (`TreeLayout.show`'s `ownTab`).
 - **One rule for every close: a kind may refuse to end its page, and
   says why.** The Editor refuses for the last window on a modified buffer,
-  a terminal for a foreground program other than its shell, an Agent for
+  a terminal for a program running in it (`docs/window-and-pages.md`, "What runs
+  in a terminal"), an Agent for
   a turn in progress. `!` (`--force` from the CLI) overrides. A close of
   several is all or nothing and names every refuser. On another's behalf
   (the CLI, an Agent, an extension) the refusal is an error that gives
   the forced form; by the person's own hand in the window (a key, the `:`
   line, a close button) it is their intent, so it is a question that says
-  what would be lost, close anyway or cancel — never a failure.
+  what would be lost and which Agents' work would stop, close anyway or cancel — never a failure.
 - **Deleted with step 4:** the Workspace view and the split presentation,
   `<D-q>z` and the Agent paired with a terminal (`pairedAgentId`), and the
   right area beside a full Agent. Back and Forward move between (Workspace,
@@ -538,10 +604,12 @@ say "until step 4":
   becomes the Editor's windows later in this step.
 - **The group chat and extension pages are pages** (not owned), as is
   the browser.
-- **The pane border** is its own component (`shell/pane/PaneSeam.tsx`): a
-  drag holds the pointer and covers pages under it, and ends on release,
-  cancel, a lost capture or the window losing focus. Its line sits on
-  whole pixels.
+- **The pane border** is its own component (`shell/pane/PaneSeam.tsx`), a
+  divider as every other (`shell/components/Divider.tsx`): a drag holds the
+  pointer, and only the pointer ends it (release, cancel, a lost capture, a
+  move with no button held). The window losing the focus does not: a press
+  beside a browser's page that has the keys gives them back to the page a few
+  milliseconds later, with the button held. Its line sits on whole pixels.
 - **Keys:** where the keyboard is in a Workspace's panes, `<D-q>x`, `<D-q>,`
   and `<D-q>n`/`<D-q>p` are pane commands; `V` and `<D-v>` of the right
   area are unbound.
@@ -550,7 +618,7 @@ say "until step 4":
 
 A pane of the tree holds a stack of pages and shows the top one
 (`model/layoutTree.ts`: the leaf is its top, `under` what it covers;
-`push`, `pop`, `uncover`). The pane is named by what it shows, so the
+`pushPage`, `pop`, `uncover`). The pane is named by what it shows, so the
 pane's id, its label, the keyboard and the zoom follow the top. The stack
 is written with the tree and read back (`readLayout`).
 
@@ -617,7 +685,7 @@ is over" with back and detach on it is not drawn.
   `browser` pane whose page is the web tab shown. What is new is that
   the kind says its panes are views (`PageKindPort.views`): a page to
   show goes into the view on screen before a pane is made, a view shows
-  another page by `pane switch` (`retarget`), and a view whose page
+  another page by `pane switch` (`showInView`), and a view whose page
   ended shows another instead of closing.
 - **A shared page's one live rendering goes to the tab on screen**
   (`renderings`): only the panes of that tab compete. With one pane of
@@ -629,7 +697,7 @@ is over" with back and detach on it is not drawn.
 
 ### A pane's page is never replaced (addendum)
 
-The owner: 「直近エクスプローラにドロップしてもファイルにそのページを変えない、
+The requirement: 「直近エクスプローラにドロップしてもファイルにそのページを変えない、
 というのがあったと思うんですが、これは他のページも同様に、ペーンの中に
 マウントされたページは不変であって、そのページが変わることはないというふうに
 想定してください。」
@@ -641,17 +709,26 @@ an Agent, an extension or a language server. What is shown anew goes
 where it is shown already, else to a pane of its own by the one rule
 (`TreeLayout.show`, `split`, `newTab`).
 
+An Agent's pane is not kept in agreement with the Agents there are: it
+follows from them (`model/agentSeats.ts`). The layout kept is what was last
+arranged (`AppModel.arrange`, its one write); reading it (`terminalLayout`)
+leaves out the panes of Agents that are gone or shown elsewhere (the leader,
+one shown in its parent's conversation) and gives an Agent with no pane a
+tab of its own, the last, always under the same pane id. Every other kind's
+pages live outside the model, and `main/pane/pageAgreement.ts` makes the
+layout agree with them.
+
 - **In the model** (`model/layoutTree.ts`): a leaf's page is fixed. The
-  one operation that shows another page in a pane, `retarget`, is refused
+  one operation that shows another page in a pane, `showInView`, is refused
   for every kind but a view (`VIEWS`: the browser view, whose web tabs
   are its own content, as a browser's tabs are: its strip pressed, a web
   tab brought forward in it, the one it showed closed). The Orchestrator's
   locked tab, when its leader becomes another, gets a new pane in that
   place (`lockedPair`), not the old pane given another page. "Open over"
-  (`push`, the glance) is not a replacement: the page stays mounted under
+  (`pushPage`, the glance) is not a replacement: the page stays mounted under
   what covers it and comes back when that ends.
 - **In the Editor, an Editor window is one page that shows its buffers
-  in turn, and switching it is not a replacement** (the owner: the Editor
+  in turn, and switching it is not a replacement** (the Editor
   page is one page that shows its buffers in turn; showing another is the
   page's own doing, as `:e` and `gd` are, and a browser page moving to
   another URL is its own doing too). So every open from outside a
@@ -675,13 +752,13 @@ where it is shown already, else to a pane of its own by the one rule
   terminal, an Agent, the tree, a result list, a preview, the LSP trace):
   a file dropped on a list or a preview goes beside it, a preview's link
   leaves the preview as it is, and the file tree's drop is the tree's
-  (a move, statiolake/project-items#324).
+  (a move).
 - **The keys.** A person's open gives the keys to the window it opened
   in (a click in the tree leaves them to the tree). An Agent's open
   (`devhub <file>` in its pane) and a server's `showDocument` without
-  `takeFocus` leave them where they are (#335).
+  `takeFocus` leave them where they are.
 
-### The words (addendum A1)
+### The words
 
 Four layers, in the words the person reads and the code uses:
 
@@ -705,10 +782,10 @@ terminals, Agents and Editor windows — comes back as a tab each
 (`takeIn`), and the person is told once (`LAYOUT_RESET_NOTICE`).
 `pane list --json` says `page` where it said `subject`.
 
-### Two constraints said on a node: a locked tab, bound panes (addenda A6, A8)
+### Two constraints said on a node: a locked tab, bound panes
 
 Both are one fact on a node of the tree, asked in one place by every
-operation (`allowed`, `landing`, `unitOf` in `model/layoutTree.ts`), not
+operation (`allowed`, `landingPane`, `unitOf` in `model/layoutTree.ts`), not
 by the callers.
 
 - **A locked tab** (`locked` on the tab). Its panes and their arrangement
@@ -729,7 +806,7 @@ by the callers.
   `term run` or split, the CLI, an extension, a browser view, a page
   shown) is made in the nearest ordinary tab of the Workspace, beside
   that tab's pane with the keys, or in a tab of its own when there is
-  none (`landing`). The person's new-tab key works as anywhere. The
+  none (`landingPane`). The person's new-tab key works as anywhere. The
   person's own press on a file link
   in it opens over the pane instead (`orOver`, the glance) and comes back
   with `<D-q>x`; detaching it is refused. A locked tab keeps its panes
@@ -750,14 +827,406 @@ by the callers.
   The seam between the two carries the link mark. `pane list` says each
   one's `bound` partner.
 
-The locked tab's first use is the Orchestrator (addendum A8,
-`docs/orchestrator.md`): its row's Workspace is an ordinary Workspace
-whose first tab is locked, [board | leader], kept by the model
-(`AppModel.keepOrchestratorTab`, `lockedPair`); the board's own tabs, its
+The locked tab's first use is the Orchestrator
+(`docs/orchestrator.md`): its row's Workspace is an ordinary Workspace
+whose first tab is locked, [board | leader], worked out from who leads as
+the layout is read (`model/agentSeats.ts`, `lockedPair`); the board's own tabs, its
 share setting, the half-focus wire and the `<D-q>o` swap are gone, and the
 board and the leader are two pages drawn at their panes like any other.
 
 The first use is the Markdown preview (`docs/editor.md`): `:preview` makes
 a preview pane bound to the Editor window it was asked from, drawing
-whatever Markdown buffer that window shows. This replaces addendum A3
-(the preview tied to a buffer).
+whatever Markdown buffer that window shows. This replaces a preview
+tied to a buffer.
+
+## 2. A terminal's grants: what Agents may do with a terminal is that terminal's (2026-12)
+
+Replaces the Workspace's terminal access (record 1, 4, its last paragraph;
+Off, Text only, Full access). What record 1 says of owners, of a pane the
+person let a caller have, and of the question stands.
+
+**Why.** What anyone but the person may do with the person's terminals was
+one level per Workspace, a ladder of three, with its own store, its own
+status item of exclusive choices, its own commands, its own CLI verb and
+its own Settings row. The browser's permissions had become grants: a list
+of independent checks with one store, one card of checked rows, one
+Settings group of defaults. Two mechanisms for the same kind of thing is
+the defect; and a Workspace-wide level could not say "Agents may read this
+log but not that shell", nor leave one terminal in an Agent's hands
+without opening every other.
+
+**The decision.** Each terminal carries what Agents are allowed to do with
+it, as grants of the one grant list (`model/grants.ts`, the group
+ターミナル):
+
+| Grant                          | Anyone but the person may                                                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| **画面を読む** (`read`)        | read what the terminal shows (`term capture`, `term wait`)                                                             |
+| **文字を打つ** (`type`)        | write text and keys that only edit or move; what runs something asks the person first (record 1's question, unchanged) |
+| **確かめずに実行する** (`run`) | write what runs something (Return, a control or Alt key, a function key, a paste with a newline) without the question  |
+
+They are what the three levels distinguished and nothing more: Off was
+none, Text only `read` and `type`, Full access all three. As grants they
+are independent checks, so the sets the ladder could not say exist and
+mean what their parts mean (`terminalVerdict`, `model/terminalAccess.ts`):
+
+- `type` without `read`: an Agent writes to a terminal it cannot look at.
+- `read` alone: it looks and writes nothing.
+- `run` without `type`: nothing is written. Writing at all is `type`;
+  `run` only takes the question away. As the browser's file and login
+  grants do nothing without a container grant, `run` does nothing alone,
+  and the card's hint says so.
+
+**How they meet the owners.** A pane's owner and a pane let to a caller
+(`pane share`, 「このペーン」) are per caller and stay what they were; the
+grants are per terminal and for every caller but the person. The gate asks
+both, in this order:
+
+- Reading goes with `read`; without it, only in a pane within the
+  caller's reach (its own, or let to it), whose output is what it ran or
+  was handed. This is what Off kept readable.
+- Writing needs `type`, the caller's own pane and one let to it included:
+  refused at once, nobody asked, as at Off. A terminal with `type` off is
+  one the person wants nothing written to.
+- What runs something goes with `run`, or in a pane the person let the
+  caller have; otherwise the person is asked, the caller's own pane
+  included (record 1: an Agent's `term run` ran a command nobody had
+  allowed). A grant taken away while the question waits makes the answer
+  too late.
+- Arranging, stopping and closing panes are apart from the grants, as
+  they were from the level.
+
+**Per terminal, not per Agent.** The browser's grants are held by an
+Agent: the browser is DevHub's, and what is guarded is what each Agent
+reaches in it. A terminal is the person's, and what is guarded is the
+terminal, from every caller that is not the person: an Agent, and a
+`devhub` run outside DevHub, which is no Agent and could hold no grant.
+So the holder is the terminal (its pane, by id), and the mechanism is the
+same with another holder: the same list and words, the same list
+operations, one store (`GrantStore`, `model/grantStore.ts`: the person's
+choice for a holder, else the settings' default read each time) that
+`BrowserHost` uses for Agents and the controller for terminals, one
+status item builder with the same card of checked rows, one Settings
+group. Per pane rather than per tab or per Workspace: a pane is the
+terminal the person looks at and the unit every `pane` and `term` line
+names; a coarser unit is a default, and the default is a setting.
+
+**What a terminal starts with.** `[terminal] agent_access`, a string array
+of the terminal grants like `[browser] agent_access` and `[secrets]
+agent_access` are of theirs; default `["read", "type"]`, what Text only
+was, so nothing an Agent did stops working and nothing runs without the
+person's word. A terminal the person has not set follows the setting as
+it is now; the person's first check or uncheck holds that terminal's
+whole list for this run, kept nowhere; it is the pane's (by its id), so
+it reaches no other terminal, and it ends with the terminal (below). A terminal that is not made yet (`term run`, `pane split|tab
+new -- CMD`) is judged by the default it would start with: without `type`
+it is refused, with `run` it is not asked, otherwise the person is asked
+as before. A terminal with no command is made as before.
+
+**The key is the same key, with another type.** `[terminal] agent_access`
+was a string (`"off"`, `"text"`, `"full"`); it is an array now. Nothing is
+migrated and nothing is read silently: a file that still holds the string
+is refused at that key (`invalid_type`, `terminal.agent_access`) with the
+key's own sentence — the array form, the three grants, and how each of
+the three old values is written — in the notice at start, the Settings
+window and `settings check`. A new key name would have had the
+unknown-key report say it instead, but with no sentence of its own, and
+`<table> agent_access` is the one name for "what Agents start with" in
+every table: a second name for the terminal's would be a second form of
+one thing.
+
+**A choice ends with its terminal, whichever way that ends.** The
+choices are kept to the terminals that are in a Workspace's tree, shown
+or under another page (`held`, `model/layoutShape.ts`), and that is read
+off the trees whenever the projection changes
+(`PaneTerminals.forgetEnded`, `GrantStore.keepOnly`), not told
+at each way a pane ends.
+
+- Why: a pane ends in more ways than the one that used to drop its
+  choice (`pane close`, a finished `term run`). Closed from the window,
+  its program ended, its server lost, its Workspace closed: none of those
+  went through the pane service, so the choice stayed in the store for
+  the rest of the run. Each way told separately is a list to keep
+  complete; every way leaves the trees, so the trees are asked.
+- What it rules out: a terminal that comes later, or comes back under
+  the id it had (a session left running on a host whose Workspace is
+  closed and opened again), holding what the person chose for the one
+  before. It starts from the settings' default, as a terminal does after
+  DevHub restarts.
+- A terminal under an Editor window is in the tree and keeps its choice:
+  dropped, a terminal the person had narrowed would show again with the
+  default, which is more.
+- The cost, accepted: a narrowed terminal whose Workspace is closed and
+  opened again is at the default afterwards, as after a restart. What
+  must hold for every terminal is the setting's, not a choice.
+- Who opened a pane (`pane-owners.json`) is kept for the same pages, the
+  ones a Workspace's tree holds, shown or covered (`PaneLayout.held`): a
+  terminal an Agent opened is still that Agent's when the Editor window
+  over it ends. Kept to the panes listed, the record would go while the
+  window is up and the terminal would come back as the person's, which
+  the Agent that opened it could no longer arrange or close.
+- That record is not brought in line where the choices are. It is kept
+  across restarts and is brought in line with a Workspace's tree when its
+  panes are read (`PanesNow.keepOwners`), after the terminals found
+  running are taken into the tree; read off the trees at start it would
+  lose the owner of one the tree does not have yet.
+
+**A default that cannot be read gives nothing.** One rule for every key
+that holds the grants a holder starts with (`[terminal]`, `[browser]`,
+`[secrets]`, `[ssh]` `agent_access`, and any list of grants given a
+default later: a line of the declaration), kept in one place (`GRANT_DEFAULTS` and `readConfig`,
+`model/config.ts`): the default DevHub ships is for a file that does not
+have the key. A key that is there and is not a list of its grants' names
+— a string, a number, a list with a name that is not one of them, the
+terminal's old level — gives no grants at all, and its entry in the
+notice says so after saying how the key is written, with `[]` for none
+and removing the key for DevHub's default.
+
+- Why not the default, as for every other entry left out: an entry left
+  out reads as a file without it, and for a grant that is wrong in one
+  direction. What the person wrote may have been less than the default (a
+  file that said `"off"` got reading and typing in every terminal until
+  it was rewritten), and DevHub must never give more than the file asked
+  for. Nothing is the one value that cannot be more.
+- Why one rule and not a check in each key's reader: with one, the
+  default of the next list of grants is closed by being declared, and
+  cannot be forgotten. `[browser]` and `[secrets]` were closed before
+  only because their defaults happen to be empty.
+- Only the key: a list with one unknown name gives none of its names
+  (a list half-read is not the one the person wrote), and the rest of its
+  table and of the file applies as before.
+- The strict reading (`parseConfig`, what a save is checked with) is not
+  changed: it refuses the whole document at that key, and never puts a
+  value in its place.
+- With the reload question (`decisions/settings-reload.md`): a file
+  changed outside DevHub is read by the same reader before it is asked
+  about, so a key made unreadable shows in the diff as the grants going,
+  and is in force as none once the person accepts. A file whose
+  unreadable key leaves the settings as they are (they were none already)
+  is taken unasked, as any file that changes no setting is, and the
+  notice names the key. Until the person answers, DevHub runs on what it
+  had, for this key as for every other: that is the reload rule's, and a
+  narrower grant waiting to be accepted is the same wait as a wider one.
+- A save is still refused while an entry is unreadable (`whole`), so the
+  nothing in force is never written over what the person wrote.
+
+**A permission that cannot be read is at its strictest.** The rule above
+is one case of a wider one, kept in one list (`PERMISSIONS`,
+`model/config.ts`): a line for each key of `settings.toml` that opens
+something, with the least it can mean:
+
+| Key                                                            | Its strictest value                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `[terminal]`, `[browser]`, `[secrets]`, `[ssh]` `agent_access` | `[]`: no grants                                                          |
+| `[terminal] remote_clipboard_read`                             | `false`: no host reads the clipboard                                     |
+| `[agents.claude] mode`                                         | `"default"`: what it would change waits for the person                   |
+| `[agents.codex] mode`                                          | `"read-only"`: a sandbox that writes nothing, its requests to the person |
+| `[agents.antigravity] mode`                                    | `"default"`                                                              |
+| `[agents] ask_before_commands`                                 | the built-in list whole, and every entry that reads                      |
+| `[orchestrator] permissions`                                   | `[]`: the Orchestrator runs nothing unasked                              |
+| `[web] host`                                                   | the loopback (`decisions/web-ui.md`, record 2)                           |
+
+What is there and cannot be read is read as that least, at whichever
+depth the reading fails:
+
+- **The key**, or something in it: the key holds its strictest value.
+- **A table that holds some** (`terminal = 5`): the table is read as its
+  permissions at their strictest values and nothing else. Left out as
+  any other entry is, it would read as a file without the table, and
+  every terminal would get DevHub's default grants.
+- **The file** (not TOML, or not readable, when DevHub starts): DevHub
+  runs on the defaults with every permission at its strictest value
+  (`closedConfig`), not on the defaults. Until a file reads, no Agent is
+  granted anything in a terminal, the browser, for a secret or by ssh,
+  every Agent starts in the mode that asks, and the Orchestrator runs
+  nothing unasked.
+
+In each case the notice names every key that was closed with the value
+in force (`terminal.agent_access = []`), read off the same list, and for
+the file it says what ends it: the file fixed and saved is read at once,
+as a file is at launch.
+
+- Why the file too: a file that does not parse may have said
+  `agent_access = []`, and one stray character in it would otherwise give
+  every Agent reading and typing in every terminal for the whole run.
+  What it asked for cannot be known, so nothing it could have withheld
+  is given.
+- Why only at launch: a file that stops reading later leaves DevHub on
+  the settings it last accepted, which the person saw and may have
+  answered for (`decisions/settings-reload.md`). Those are what the file
+  asked for; there is nothing to close.
+- Why one list: what follows from a key being a permission (the reader,
+  what the launch runs on, the notice, the check, the skill's text) is
+  read off its line, so the next one is closed by being declared, and a
+  special case in the reader cannot be forgotten. What makes a key a
+  line: its value lets someone other than the person do more, and its
+  default is more than the least it can mean (or, for a list of grants,
+  may become so: all four are lines).
+- The first file that reads ends it, by the rule for a file at launch:
+  read, not asked about. There is nothing in use that the person
+  accepted for the question to compare with.
+- The mode that asks, not `plan`: a plan mode holds a session to
+  proposing, which is another way of working, not a narrower permission
+  for the same work. The plain mode is the same work with each change
+  asked of the person. The strictest mode of each CLI is named beside
+  its modes (`STRICTEST_CLI_MODE`, `model/cliDefaults.ts`).
+- `ask_before_commands` has no one strictest value, because asking before
+  more is the strict side: its line computes it from what the file has
+  (`decisions/agents.md`, "A list that cannot be read asks before
+  more"). Every other line is one value.
+- Not a line: a key whose default is the least it can mean today
+  (`[web] enabled`, `[secrets] for_agents`), where an entry left out
+  already reads as the least; it becomes a line the day its default is
+  more. The keys of tables the person names (an extension's, a language
+  server's, an Agent action's) are not lines either: this list holds
+  keys with one path.
+
+**Where the person sees and changes it.**
+
+- The terminal's page: one item on the right of the status bar, the
+  terminal's glyph with 許可 and how many grants are on, or `許可なし`
+  (as short whatever is on; `docs/design-language.md`, "Status bar");
+  its card is the checked rows of the Agents' card (`CheckMenu`), one
+  press checks or unchecks one grant of that terminal.
+- `pane access [<pane>] [--read on|off] [--type on|off] [--run on|off]`,
+  a line of the `pane` command like `pane share`: with no flag it says the
+  pane's grants, to anyone; with one it sets them, the person's only. The
+  status item runs it for its pane, the command line for the pane with
+  the keys, and `devhub --tell pane access` from a shell. There is no
+  separate command per grant and no verb of its own: the pane grammar
+  already names a pane and already has the person-only line.
+- Settings, General, 「エージェントの許可の既定」: the terminal grants are
+  three more switches of the same group, marked （ターミナル）, writing
+  `[terminal] agent_access` (which the Terminal screen's Reset resets
+  with the rest of `[terminal]`; the Agents' defaults are no screen's
+  scope, secrets record 8).
+- `pane list` says each terminal's grants on its row and the default on
+  its first line, for an Agent to read before it tries.
+
+**What is gone, with no alias.** The level and its words
+(`model/terminalModes.ts`, `TerminalAccessStore`), `devhub --tell
+terminal-access`, the commands `toggle_terminal_agents` and
+`terminal_access_full` / `_text` / `_off`, the status bar's Full access ·
+Text only · Off, the Settings row ターミナル ▸ エージェント, the snapshot's
+`agentAccess`, and the phone's terminal item. The phone showed the
+Workspace's level on an Agent's page; it has no page of a terminal, so it
+has nowhere a terminal's grants would stand, and it sets none. One switch
+that turned a whole Workspace's terminals off is not kept either: the
+default in Settings reaches every terminal the person has not set, at
+once, and is the one place for "all of them".
+
+**Refusals.** A refusal for want of a grant names the terminal, the grant
+by its label, what was not done, that the grants are that terminal's and
+the person's to set, the words to pass on with where the person checks it
+(the terminal's status item, the command line's `pane access`), that it
+does not retry or reach the terminal another way, and what to do when
+nobody can be asked (`terminalGrantRefusal`). A new terminal's names the
+setting instead (`newTerminalRefusal`). `pane access` and `pane list` are
+never refused for reading, so a grant that is off stays visible.
+
+**Not in this.** A terminal Agent's pane has no status item of its own
+for these (terminal Agents are on their way out); its pane follows the
+default, and `pane access <pane>` sets it. The grants guard against a
+mistake, not an adversary, as record 1 says of the gate.
+
+## 3. What nobody answered is not a no (2026-12)
+
+Changes record 1 ("No answer within 90 seconds, the question closed, or the
+asking command gone, is no").
+
+Closing the question is still the person's no. With no answer within 90
+seconds, or the asking command gone, nothing is done either, and the caller
+is told that nobody answered, never that the person refused: an Agent told
+"the person refused" gives the work up, or reports a decision that nobody
+made, where asking again later is what is called for. The three outcomes are
+one type, given by the one register of questions
+(`main/questions/questions.ts`), so no asker words them for itself.
+
+## 4. A pane's middle is its page's first; Agents are grouped by putting them together (2026-12)
+
+Changes record 1 (a pane let go on another's middle swaps the two).
+
+**The requirement.** A group chat is to be made of Agents that exist, by
+laying one's pane over another's, and a page is to have a way to register
+what it does with what is dropped on it. Dragging a pane already meant
+moving it, so the two had to be told apart before the pane is let go.
+
+**What was decided.**
+
+1. **One table for every kind of thing dragged** (`docs/page-drops.md`).
+   A page says of files and of a page of DevHub alike where it takes them,
+   what will happen, or why it will not. The layout's sides are the one thing
+   that is not a page's: they are the layout's, whatever is there.
+2. **The sides mean beside, the middle means with.** A pane's middle is
+   offered to the page there; only a page that says it takes what is dragged
+   has it. So an Agent on an Agent groups, and a terminal on an Agent, or
+   anything on a terminal, swaps as it did. The swap of two Agents is under
+   the copy modifier, and the words beside the pointer name that key while
+   the middle offers the group, so nobody who swaps today is lost.
+3. **Said before, in words.** Every place says beside the pointer what
+   letting go does there, the layout's own places too: a mark over half a
+   pane shows where, not what. A refusal is said there with its reason, not
+   after the drop.
+4. **Taking it back is exact.** A middle is where people let go by habit.
+   Joining tells no Agent anything, so 取り消す leaves none of it: the
+   group, its log, the tab on screen and the keyboard's place are as they
+   were.
+5. **Who may join is decided once** (`joinRefusal`), for the group page's
+   own menu and for these. An Agent whose machine does not answer joins by
+   either: the group waits for it as for any member.
+
+**Not taken.** A modifier for the group and the plain middle for the swap:
+the person who has not read about it would never find the group. A question
+at the drop (group, or swap?): one more step for each swap, and what is
+dragged already says which is likely. A row of the Sidebar let go on another
+row: there it reorders, and the two meanings on one short row could not be
+told apart by the pointer; the row's menu groups. Hiding the panes of the
+members once grouped: they are the Agents' own conversations, and a group
+that took them off the screen would be harder to go back from.
+
+## 5. A terminal that went while DevHub was not running gets a new shell (2026-12)
+
+Changes record 1 ("Panes whose programs were not seen to end are lost, said
+so, and never replaced"), for the panes the first reading of a run finds gone.
+What it says of a server that dies under a running DevHub stands.
+
+**What it was like.** After a restart of the machine every terminal's PTY is
+gone, so each Workspace lost its terminal panes as it was first shown, and one
+that kept another pane said so as a failure of an operation on a pane. The
+arrangement the person had made had to be made again, on every restart, and
+what the notice named as wrong was a restart.
+
+**What was decided.**
+
+1. **The pane stays and gets a new shell where the old one was**: the same
+   pane, in the folder its program was in last, or in the Workspace's
+   container. A pane is the person's arrangement, which the program going did
+   not undo; an Editor window and a web page come back in theirs. What ran is
+   not run again: DevHub does not know whether that is wanted.
+2. **As the Workspace is first shown, not at the launch.** The first reading
+   makes them (`TreeLayout.anew`), and a view that comes before it waits for
+   it. A Workspace nobody looks at starts nothing, and a machine that does not
+   answer keeps its panes as they are until it does.
+3. **Whatever the reason they went.** A program that ended by itself while
+   DevHub was away cannot be told from one the machine took, once the server
+   is gone; a shell where a finished command was costs one close.
+4. **One quiet sentence a run**, not one for each Workspace, and no failure.
+   A shell that could not be started is one, with its reason, and its pane
+   leaves. A folder that is gone is no reason: the shell opens in the
+   Workspace's.
+5. **The folder is kept while the terminal runs** (`terminal-places.json`,
+   `main/pane/terminalPlaces.ts`), because nobody can say it afterwards. It is
+   not in the tree: a `cd` is no change of the arrangement.
+
+**Not taken.** The same for a server that dies under a running DevHub: that is
+no restart but something wrong, which may happen again at once, and shells
+started in answer would hide it.
+
+## 6. A terminal's grants follow the setting, grant by grant (2026-12)
+
+This changes "A terminal's grants" ("What a terminal starts with", and the
+store it names): the person's first check on a terminal does not hold its
+whole list. Every terminal follows `[terminal] agent_access` as it is now,
+with only the grants the person checked or unchecked on it over that. The
+rule and why are the Agents' (`docs/decisions/secrets.md`, record 24), whose
+store it is.

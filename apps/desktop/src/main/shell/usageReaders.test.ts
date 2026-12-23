@@ -8,30 +8,32 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import type { UsageLimitsWire, UsageNoteWire } from "../../ipc/contract.js";
+import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
-import type { ConfiguredAgentProfile } from "../../model/config.js";
-import type { UsageReading } from "../../model/conversation.js";
-import { NamedFailure } from "../../model/wire.js";
-import { decodeUsage } from "../agent/conversation/claude/decode.js";
-import { rateLimits, Reader } from "../agent/conversation/codex/decode.js";
+import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
+import type { UsageReading } from "../../model/usage.js";
+import { NamedFailure } from "../../model/failure.js";
+import { decodeUsage } from "../agent/conversation/claude/usageWindows.js";
+import { rateLimits } from "../agent/conversation/codex/decode.js";
+import { Reader } from "../agent/conversation/codex/reader.js";
 import { ProtocolMismatch } from "../agent/conversation/protocolAdapter.js";
 import type { MachineCommand } from "../runtime/runtime.js";
 import {
 	UsageLimits,
-	type UsageReaderProblem,
+	type UsageNote,
+	type UsageProblem,
 	usageReadingListener,
 } from "./usageLimits.js";
 import {
 	AGENT_SKIP_MAX_MS,
 	BACKOFF_MS,
-	type LineProcess,
 	pollInterval,
 	QUIET_INTERVAL_MS,
 	READ_TIMEOUT_MS,
 	startUsageReaders,
-	type UsageActivity,
 } from "./usageReaders.js";
+import { Refusal } from "../../model/refusal.js";
+import { type LineProcess, ProcessEnded } from "../process/lineProcess.js";
 
 // ---------------------------------------------------------------------------
 // Scripted CLIs.
@@ -48,7 +50,13 @@ class ScriptedProcess implements LineProcess {
 	constructor(
 		readonly command: MachineCommand,
 		private readonly answer: Answer,
-	) {}
+		start?: (process: ScriptedProcess) => void,
+	) {
+		if (start !== undefined)
+			queueMicrotask(() => {
+				start(this);
+			});
+	}
 
 	send(message: object): void {
 		const sent = message as Record<string, unknown>;
@@ -72,8 +80,17 @@ class ScriptedProcess implements LineProcess {
 		for (const listener of this.#lines) listener(text);
 	}
 
-	end(why: string): void {
-		if (!this.#ended.signal.aborted) this.#ended.abort(new Error(why));
+	end(why: string | Error): void {
+		if (!this.#ended.signal.aborted)
+			this.#ended.abort(
+				typeof why === "string" ? new Refusal(why, "終了しました。") : why,
+			);
+	}
+
+	inputClosed = false;
+
+	closeInput(): void {
+		this.inputClosed = true;
 	}
 
 	kill(): void {
@@ -201,18 +218,107 @@ function profile(
 	};
 }
 
+function acpProfile(
+	display_name: string,
+	command: string,
+): ConfiguredAgentProfile {
+	return {
+		id: `acp-${display_name}`,
+		display_name,
+		kind: "acp",
+		command,
+		args: ["acp"],
+		env: { PROFILE_VAR: "1" },
+	};
+}
+
+/** An ACP server answering `initialize` with `agentInfo`; nothing else. */
+function acpServer(agentInfo: object): Answer {
+	return (message) => {
+		if (message["method"] !== "initialize")
+			throw new Error(`unexpected ${String(message["method"])}`);
+		return [
+			{ jsonrpc: "2.0", method: "session/update", params: {} },
+			{
+				jsonrpc: "2.0",
+				id: message["id"],
+				result: { protocolVersion: 1, agentInfo },
+			},
+		];
+	};
+}
+
+/** `agy usage --json` as Antigravity CLI 1.5.32 documents it, signed in. */
+const AGY_USAGE = {
+	command: {
+		name: "usage",
+		data: {
+			description: "Model quota",
+			groups: [
+				{
+					name: "Gemini Models",
+					description: "Models within this group",
+					buckets: [
+						{
+							id: "gemini-weekly",
+							name: "Weekly Limit Remaining",
+							window: "weekly",
+							remaining_fraction: 0.75,
+							reset_time: "2026-12-16T12:16:58Z",
+						},
+						{
+							id: "gemini-5h",
+							name: "5h Limit Remaining",
+							window: "5h",
+							remaining_fraction: 0.5,
+							reset_time: "2026-12-16T01:24:32Z",
+						},
+					],
+				},
+			],
+		},
+	},
+};
+
+/**
+ * `agy`: an ACP server when started with `acp`; with `usage`, it writes
+ * `output` and ends with `code`, sent nothing.
+ */
+function agy(
+	output: () => {
+		readonly lines: readonly string[];
+		readonly code: number;
+		readonly stderr?: string;
+	},
+) {
+	return (process: ScriptedProcess) => {
+		if (process.command.args[0] !== "usage") return;
+		const { lines, code, stderr } = output();
+		for (const line of lines) process.say(line);
+		process.end(
+			new ProcessEnded(
+				`/opt/bin/agy stopped (exit code ${String(code)})${stderr === undefined ? "" : `: ${stderr}`}`,
+				code,
+				`agy が終了しました（終了コード ${String(code)}）${stderr === undefined ? "" : `（agy: ${stderr}）`}。`,
+			),
+		);
+	};
+}
+
 /**
  * Readers over scripted CLIs, `reads` reads each before they are stopped by
  * the test's clock, which records each interval asked for.
  */
 function harness(options: {
 	readonly profiles: readonly ConfiguredAgentProfile[];
-	readonly answers: Partial<Record<"claude" | "codex", Answer>>;
+	readonly answers: Partial<Record<string, Answer>>;
+	/** What a process of that name does as it starts, unasked. */
+	readonly starts?: Partial<Record<string, (process: ScriptedProcess) => void>>;
 	readonly missing?: readonly string[];
 	readonly environment?: () => Promise<Record<string, string>>;
 	readonly spawnThrows?: () => boolean;
 	readonly now?: () => number;
-	readonly activity?: () => UsageActivity;
+	readonly quiet?: () => boolean;
 	readonly agentReadAt?: () => number | undefined;
 }) {
 	const limits = new UsageLimits(options.now);
@@ -222,8 +328,8 @@ function harness(options: {
 	const intervals: number[] = [];
 	const reports: NamedFailure[] = [];
 	const readings: UsageReading[] = [];
-	const notes: UsageNoteWire[] = [];
-	const problems: UsageReaderProblem[] = [];
+	const notes: UsageNote[] = [];
+	const problems: UsageProblem[] = [];
 	const logs: string[] = [];
 	const resolved: string[] = [];
 	const ticks: (() => void)[] = [];
@@ -248,6 +354,9 @@ function harness(options: {
 				options.environment ??
 				(() => Promise.resolve({ PATH: "/usr/bin", HOME: "/home/testuser" })),
 			home: () => Promise.resolve("/home/testuser"),
+			// Asked for a profile's secrets alone, and these have none.
+			exec: () => Promise.reject(new Error("no secrets here")),
+			names: {},
 		},
 		searchPath: "/usr/bin",
 		clientVersion: "0.1.0",
@@ -255,11 +364,15 @@ function harness(options: {
 			if (options.spawnThrows?.() === true) {
 				throw new Error(`spawn ${command.file} ENOENT`);
 			}
-			const name = command.file.split("/").at(-1) as "claude" | "codex";
+			const name = command.file.split("/").at(-1)!;
 			const answer = options.answers[name];
 			if (answer === undefined) throw new Error(`no script for ${name}`);
 			aliveAtSpawn.push(processes.filter((one) => !one.killed).length);
-			const process = new ScriptedProcess(command, answer);
+			const process = new ScriptedProcess(
+				command,
+				answer,
+				options.starts?.[name],
+			);
 			processes.push(process);
 			return process;
 		},
@@ -278,7 +391,7 @@ function harness(options: {
 		report: (failure) => reports.push(failure),
 		log: (line) => logs.push(line),
 		...(options.now === undefined ? {} : { now: options.now }),
-		...(options.activity === undefined ? {} : { activity: options.activity }),
+		quiet: options.quiet ?? (() => false),
 		...(options.agentReadAt === undefined
 			? {}
 			: { agentReadAt: options.agentReadAt }),
@@ -541,17 +654,38 @@ describe("decoding a usage reading", () => {
 		);
 		expect(
 			reading?.kind === "windows" &&
-				reading.windows.map(({ window, durationMinutes, usedPercent }) => ({
+				reading.windows.map(({ window, of, durationMinutes, usedPercent }) => ({
 					window,
+					of,
 					durationMinutes,
 					usedPercent,
 				})),
 		).toEqual([
 			{ window: "7-day", durationMinutes: 10_080, usedPercent: 30 },
-			{ window: "7-day Opus", durationMinutes: 10_080, usedPercent: 60 },
-			{ window: "7-day Sonnet", durationMinutes: 10_080, usedPercent: 5 },
-			{ window: "7-day OAuth apps", durationMinutes: 10_080, usedPercent: 1 },
-			{ window: "7-day Fable", durationMinutes: 10_080, usedPercent: 80 },
+			{
+				window: "7-day Opus",
+				of: "Opus",
+				durationMinutes: 10_080,
+				usedPercent: 60,
+			},
+			{
+				window: "7-day Sonnet",
+				of: "Sonnet",
+				durationMinutes: 10_080,
+				usedPercent: 5,
+			},
+			{
+				window: "7-day OAuth apps",
+				of: "OAuth apps",
+				durationMinutes: 10_080,
+				usedPercent: 1,
+			},
+			{
+				window: "7-day Fable",
+				of: "Fable",
+				durationMinutes: 10_080,
+				usedPercent: 80,
+			},
 		]);
 	});
 
@@ -572,6 +706,7 @@ describe("decoding a usage reading", () => {
 		expect(reading?.kind === "windows" && reading.windows).toEqual([
 			{
 				window: "7-day Fable",
+				of: "Fable",
 				durationMinutes: 10_080,
 				usedPercent: 7,
 				resetsAt: undefined,
@@ -960,6 +1095,9 @@ describe("the background usage readers", () => {
 		expect(failure!.wire.code).toBe("usage_unreadable");
 		expect(failure!.wire.actions).toEqual([]);
 		expect(failure!.wire.detail).toBe(
+			"Claude（プロファイル「Claude」）: 終了しました。",
+		);
+		expect(failure!.wire.technical).toBe(
 			"Claude, read with the profile “Claude”: exit code 1",
 		);
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(1));
@@ -1068,7 +1206,9 @@ describe("the background usage readers", () => {
 			expect(h.reports).toHaveLength(0);
 			await vi.advanceTimersByTimeAsync(1);
 			expect(h.reports).toHaveLength(1);
-			expect(h.reports[0]!.wire.detail).toContain("not answered within 30 s");
+			expect(h.reports[0]!.wire.detail).toContain(
+				"Claude が 30 秒以内に答えませんでした。",
+			);
 			expect(h.processes[0]!.killed).toBe(true);
 			// Nothing read yet: the usual 60 s, not a backoff.
 			expect(h.intervals).toEqual([60_000]);
@@ -1096,8 +1236,11 @@ describe("the background usage readers", () => {
 			},
 		});
 		await vi.waitFor(() => expect(h.reports).toHaveLength(1));
-		expect(h.reports[0]!.wire.detail).toMatch(
-			/^Claude, read with the profile “Claude”: control_response\(get_usage\)\.response\.response\.rate_limits\.five_hour\.utilization: expected a number$/u,
+		expect(h.reports[0]!.wire.detail).toBe(
+			"Claude（プロファイル「Claude」）: Claude の返事が、DevHub の読める形ではありませんでした。",
+		);
+		expect(h.reports[0]!.wire.technical).toMatch(
+			/^Claude, read with the profile “Claude”: the answer is not one DevHub reads; caused by: control_response\(get_usage\)\.response\.response\.rate_limits\.five_hour\.utilization: expected a number$/u,
 		);
 		expect(h.processes[0]!.killed).toBe(true);
 		expect(h.readings).toEqual([]);
@@ -1153,17 +1296,26 @@ describe("the background usage readers", () => {
 			},
 		});
 		await vi.waitFor(() => expect(refusing.reports).toHaveLength(1));
-		expect(refusing.reports[0]!.wire.detail).toContain(
+		expect(refusing.reports[0]!.wire.technical).toContain(
 			"claude refused get_usage: Unsupported control request subtype: get_usage",
+		);
+		// The readout's line and the notice: DevHub's sentence, the CLI's words
+		// named as the CLI's.
+		expect(refusing.problems[0]!.text).toBe(
+			"Claude が使用量の問い合わせを断りました（Claude: Unsupported control request subtype: get_usage）。",
+		);
+		expect(refusing.reports[0]!.wire.detail).toBe(
+			`Claude（プロファイル「Claude」）: ${refusing.problems[0]!.text}`,
 		);
 		const signedOut = harness({
 			profiles: [profile("codex")],
 			answers: { codex: codex(null) },
 		});
 		await vi.waitFor(() => expect(signedOut.reports).toHaveLength(1));
-		expect(signedOut.reports[0]!.wire.detail).toContain(
+		expect(signedOut.reports[0]!.wire.technical).toContain(
 			"codex is not signed in",
 		);
+		expect(signedOut.problems[0]!.text).toContain("`codex login`");
 	});
 
 	it("say a process that could not start", async () => {
@@ -1172,7 +1324,7 @@ describe("the background usage readers", () => {
 			answers: { codex: () => "end" },
 		});
 		await vi.waitFor(() => expect(h.reports).toHaveLength(1));
-		expect(h.reports[0]!.wire.detail).toBe(
+		expect(h.reports[0]!.wire.technical).toBe(
 			"Codex, read with the profile “Codex”: exit code 1",
 		);
 	});
@@ -1269,7 +1421,7 @@ describe("the background usage readers", () => {
 			problem: {
 				at: 1_060_000,
 				text: expect.stringMatching(
-					/^no reading: Claude could not fetch its limits/u,
+					/^Claude が今は上限を取得できませんでした/u,
 				) as string,
 			},
 		});
@@ -1345,8 +1497,12 @@ describe("the background usage readers", () => {
 			});
 			await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
 			expect(h.reports).toHaveLength(1);
-			expect(h.reports[0]!.wire.detail).toContain("not answered within 30 s");
-			expect(h.problems).toHaveLength(1);
+			expect(h.reports[0]!.wire.technical).toContain(
+				"not answered within 30 s",
+			);
+			expect(h.problems.map((one) => one.text)).toEqual([
+				"Claude が 30 秒以内に答えませんでした。",
+			]);
 			expect(h.intervals).toEqual([60_000]);
 			// The hung attempt never starts a process afterwards.
 			expect(h.processes).toHaveLength(0);
@@ -1369,7 +1525,7 @@ describe("the background usage readers", () => {
 			spawnThrows: () => throws,
 		});
 		await vi.waitFor(() => expect(h.reports).toHaveLength(1));
-		expect(h.reports[0]!.wire.detail).toContain("ENOENT");
+		expect(h.reports[0]!.wire.technical).toContain("ENOENT");
 		throws = false;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
@@ -1382,11 +1538,11 @@ describe("the background usage readers", () => {
 	});
 	it("stretch the wait while quiet, and end that wait at a wake", async () => {
 		let clock = 0;
-		let activity: UsageActivity = "active";
+		let quiet = false;
 		const h = harness({
 			profiles: [profile("claude")],
 			now: () => clock,
-			activity: () => activity,
+			quiet: () => quiet,
 			// 40%: the usual 60 s.
 			answers: {
 				claude: claude(() => ({
@@ -1403,14 +1559,14 @@ describe("the background usage readers", () => {
 		});
 		await vi.waitFor(() => expect(h.intervals).toEqual([60_000]));
 		// Hidden: the next wait is the quiet one.
-		activity = "quiet";
+		quiet = true;
 		clock += 60_000;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(2));
 		expect(h.intervals[1]).toBe(QUIET_INTERVAL_MS);
 		// Shown again 10 s later: the rest of the usual cadence, not 10 min.
-		activity = "active";
+		quiet = false;
 		clock += 10_000;
 		h.readers.wake();
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(3));
@@ -1462,5 +1618,146 @@ describe("the background usage readers", () => {
 		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
 		expect(h.intervals.length).toBe(before + 1);
 		h.readers.stop();
+	});
+});
+
+describe("Antigravity's reader", () => {
+	it("finds Antigravity by what its ACP server says in initialize, and reads `agy usage --json` with that profile's program alone", async () => {
+		const h = harness({
+			profiles: [
+				acpProfile("OpenCode", "opencode"),
+				acpProfile("Antigravity", "agy"),
+				acpProfile("Antigravity again", "agy"),
+			],
+			answers: {
+				opencode: acpServer({ name: "OpenCode", version: "1.0.0" }),
+				agy: acpServer({ name: "Antigravity ACP Server", version: "1.6.1" }),
+			},
+			starts: {
+				agy: agy(() => ({
+					lines: JSON.stringify(AGY_USAGE, null, 2).split("\n"),
+					code: 0,
+				})),
+			},
+		});
+		await vi.waitFor(() => expect(h.intervals).toHaveLength(1));
+		h.readers.stop();
+		// Each ACP profile up to Antigravity asked once, with its arguments;
+		// the reading is the program alone with `usage --json`, sent nothing.
+		expect(
+			h.processes.map((one) => [one.command.file, one.command.args]),
+		).toEqual([
+			["/opt/bin/opencode", ["acp"]],
+			["/opt/bin/agy", ["acp"]],
+			["/opt/bin/agy", ["usage", "--json"]],
+		]);
+		for (const asked of h.processes.slice(0, 2)) {
+			expect(asked.sent).toEqual([
+				{
+					jsonrpc: "2.0",
+					id: 0,
+					method: "initialize",
+					params: {
+						protocolVersion: 1,
+						clientCapabilities: {
+							fs: { readTextFile: false, writeTextFile: false },
+							terminal: false,
+						},
+						clientInfo: { name: "devhub", title: "DevHub", version: "0.1.0" },
+					},
+				},
+			]);
+		}
+		expect(h.processes[2]!.sent).toEqual([]);
+		expect(h.processes[2]!.inputClosed).toBe(true);
+		expect(h.processes[2]!.command.env).toEqual({
+			PATH: "/usr/bin",
+			HOME: "/home/testuser",
+			PROFILE_VAR: "1",
+		});
+		expect(h.processes.every((one) => one.killed)).toBe(true);
+		// Once a minute, whatever it reads.
+		expect(h.intervals).toEqual([60_000]);
+		expect(
+			h.limits.wire().clis.find((one) => one.cli === "antigravity"),
+		).toEqual({
+			cli: "antigravity",
+			read: { at: expect.any(Number) as number, by: "reader" },
+			windows: [
+				{
+					window: "7-day Gemini Models",
+					of: "Gemini Models",
+					durationMinutes: 10_080,
+					usedPercent: 25,
+					resetsAt: Date.parse("2026-12-16T12:16:58Z"),
+				},
+				{
+					window: "5-hour Gemini Models",
+					of: "Gemini Models",
+					durationMinutes: 300,
+					usedPercent: 50,
+					resetsAt: Date.parse("2026-12-16T01:24:32Z"),
+				},
+			],
+		});
+		expect(h.reports).toEqual([]);
+	});
+
+	it("starts no reader, and lists no Antigravity, when no ACP profile says it is Antigravity", async () => {
+		const h = harness({
+			profiles: [acpProfile("OpenCode", "opencode")],
+			answers: { opencode: acpServer({ name: "OpenCode", version: "1.0.0" }) },
+		});
+		await vi.waitFor(() =>
+			expect(h.logs).toContain(
+				"[devhub] usage reader antigravity: no ACP profile is Antigravity; not read",
+			),
+		);
+		h.readers.stop();
+		expect(h.processes).toHaveLength(1);
+		expect(h.limits.wire().clis.map((one) => one.cli)).toEqual([
+			"claude",
+			"codex",
+		]);
+		expect(h.reports).toEqual([]);
+	});
+
+	it("never starts `usage` on an Antigravity older than 1.6.1, and says why", async () => {
+		const h = harness({
+			profiles: [acpProfile("Antigravity", "agy")],
+			answers: {
+				agy: acpServer({ name: "Antigravity ACP Server", version: "1.5.32" }),
+			},
+		});
+		await vi.waitFor(() => expect(h.problems).toHaveLength(1));
+		h.readers.stop();
+		expect(h.processes.map((one) => one.command.args)).toEqual([["acp"]]);
+		expect(h.problems[0]!.text).toContain("1.6.1 以降が要ります");
+		expect(h.reports).toHaveLength(1);
+		expect(
+			h.limits.wire().clis.find((one) => one.cli === "antigravity")?.problem
+				?.text,
+		).toContain("agy update");
+	});
+
+	it("says a signed-out Antigravity in its own words, as a failure", async () => {
+		const h = harness({
+			profiles: [acpProfile("Antigravity", "agy")],
+			answers: {
+				agy: acpServer({ name: "Antigravity ACP Server", version: "1.6.1" }),
+			},
+			starts: {
+				agy: agy(() => ({
+					lines: [],
+					code: 1,
+					stderr:
+						"Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+				})),
+			},
+		});
+		await vi.waitFor(() => expect(h.reports).toHaveLength(1));
+		h.readers.stop();
+		expect(h.problems[0]!.text).toContain("（agy: Error: Please sign in");
+		expect(h.readings).toEqual([]);
 	});
 });

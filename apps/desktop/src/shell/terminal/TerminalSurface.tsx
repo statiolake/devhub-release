@@ -1,3 +1,4 @@
+import type { RowMenuItem } from "../components/sidebar/rowMenu";
 import type { TerminalAppearance } from "./theme";
 import type { TerminalClient } from "./client";
 
@@ -26,6 +27,17 @@ export interface TerminalSurfaceProps {
    * is shown.
    */
   readonly hidden?: boolean;
+  /**
+   * The machine it runs on does not answer (`WorkspaceWire.silence`), which
+   * the pane says over it (`MachineSilent`): what is typed is let go of, and
+   * its last picture stays.
+   */
+  readonly silent?: boolean;
+  /**
+   * What a right-click on its text offers under copy and paste (its pane's
+   * acts), asked as it is pressed. Absent: no menu.
+   */
+  readonly menu?: () => readonly RowMenuItem[];
 }
 
 export { ControlTerminalSurface as TerminalSurface } from "./control/ControlTerminalSurface";

@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { terminalEnvironment } from "../../src/main/terminal/pty";
+import { notNested, terminalEnvironment } from "../../src/main/terminal/pty";
 
 describe("the tmux client's environment", () => {
   it("describes the surface that actually exists, not the host's terminal", () => {
@@ -27,7 +27,7 @@ describe("the tmux client's environment", () => {
   });
 
   it("does not let a client believe it is nested in the parent's server", () => {
-    const env = terminalEnvironment({
+    const env = notNested({
       TMUX: "/tmp/tmux-501/default,123,0",
       TMUX_PANE: "%3",
     });

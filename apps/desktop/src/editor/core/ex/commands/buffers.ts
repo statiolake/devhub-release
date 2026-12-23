@@ -14,39 +14,27 @@
  * Not here: `:sb` and `:ball`, and `:bunload`.
  */
 
+import { vimError } from "../../../../model/vimErrors";
 import {
   deleteBuffers,
-  editBuffer,
   edgeBuffer,
   findBuffer,
   formatBufferLine,
   listBuffers,
   stepBuffer,
-  type Found,
 } from "../../../session/buffers";
-import { andThen, failed, ok, type Step } from "../../../session/model";
+import { andThen, failed, ok, type SessionStep } from "../../../session/model";
 import type { ExContext } from "../../context";
+import { editFound } from "../../actions/tabsBuffers";
 import { defineEx } from "../../registry";
-
-/** Edit the buffer `found` names, or fail with its error. */
-function editFound(ctx: ExContext, found: Found): void {
-  const { state } = ctx.session;
-  // Another buffer is a jump (Vim's setpcmark): `CTRL-O` comes back.
-  if (found.error === undefined && found.buffer !== ctx.buffer.id)
-    ctx.markJump();
-  ctx.session.apply(
-    found.error === undefined
-      ? editBuffer(state, { buffer: found.buffer })
-      : failed(state, found.error),
-  );
-}
 
 export const buffer = defineEx({
   name: "buffer",
   title: "番号か名前のバッファに切り替える",
   english: "Switch to the buffer by number or name",
-  abbrev: "b",
+  abbreviation: "b",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   complete: "buffer",
@@ -57,7 +45,7 @@ export const buffer = defineEx({
     const n = command.spans?.[0].end;
     if (n !== undefined) {
       if (arg !== "") {
-        ctx.error(`E488: 余分な文字があります: ${arg}`);
+        ctx.error(vimError.trailing(arg));
         return;
       }
       // `:$b`: the last buffer
@@ -76,11 +64,11 @@ function stepCount(ctx: ExContext, arg: string): number | undefined {
   const a = arg.trim();
   if (a === "") return 1;
   if (!/^\d+$/u.test(a)) {
-    ctx.error(`E488: 余分な文字があります: ${a}`);
+    ctx.error(vimError.trailing(a));
     return undefined;
   }
   if (Number(a) === 0) {
-    ctx.error("E939: 回数には正の数を指定してください");
+    ctx.error(vimError.count);
     return undefined;
   }
   return Number(a);
@@ -96,8 +84,9 @@ export const bnext = defineEx({
   name: "bnext",
   title: "次のバッファ",
   english: "Next buffer",
-  abbrev: "bn",
+  abbreviation: "bn",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) => step(ctx, 1, command.args),
@@ -107,8 +96,9 @@ export const bprevious = defineEx({
   name: "bprevious",
   title: "前のバッファ",
   english: "Previous buffer",
-  abbrev: "bp",
+  abbreviation: "bp",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) => step(ctx, -1, command.args),
@@ -118,8 +108,9 @@ export const bNext = defineEx({
   name: "bNext",
   title: "前のバッファ（:bprevious と同じ）",
   english: "Previous buffer (same as :bprevious)",
-  abbrev: "bN",
+  abbreviation: "bN",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx, command) => step(ctx, -1, command.args),
@@ -133,8 +124,9 @@ export const bfirst = defineEx({
   name: "bfirst",
   title: "最初のバッファ",
   english: "First buffer",
-  abbrev: "bf",
+  abbreviation: "bf",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx) => edge(ctx, false),
@@ -144,8 +136,9 @@ export const brewind = defineEx({
   name: "brewind",
   title: "最初のバッファ（:bfirst と同じ）",
   english: "First buffer (same as :bfirst)",
-  abbrev: "br",
+  abbreviation: "br",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx) => edge(ctx, false),
@@ -155,8 +148,9 @@ export const blast = defineEx({
   name: "blast",
   title: "最後のバッファ",
   english: "Last buffer",
-  abbrev: "bl",
+  abbreviation: "bl",
   bang: true,
+  apart: true,
   bar: true,
   args: "none",
   run: (ctx) => edge(ctx, true),
@@ -181,6 +175,7 @@ export const ls = defineEx({
   title: "バッファの一覧",
   english: "List buffers",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx) => list(ctx),
@@ -191,6 +186,7 @@ export const files = defineEx({
   title: "バッファの一覧（:ls と同じ）",
   english: "List buffers (same as :ls)",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx) => list(ctx),
@@ -201,6 +197,7 @@ export const buffers = defineEx({
   title: "バッファの一覧（:ls と同じ）",
   english: "List buffers (same as :ls)",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   run: (ctx) => list(ctx),
@@ -216,7 +213,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
   const names = ctx.command.args.trim().split(/\s+/u).filter(Boolean);
   const span = ctx.command.spans?.[0];
   if (span !== undefined && names.length > 0) {
-    ctx.error(`E488: 余分な文字があります: ${names.join(" ")}`);
+    ctx.error(vimError.trailing(names.join(" ")));
     return;
   }
   let targets = names.length > 0 ? names : ["%"];
@@ -237,7 +234,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
       return;
     }
   }
-  let result: Step = ok(state);
+  let result: SessionStep = ok(state);
   for (const name of targets) {
     result = andThen(result, (s) => {
       const found = findBuffer(s, name);
@@ -258,8 +255,9 @@ export const bdelete = defineEx({
   title: "バッファを一覧から外して閉じる",
   english: "Unlist the buffer and close it",
   range: "number",
-  abbrev: "bd",
+  abbreviation: "bd",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   complete: "buffer",
@@ -271,8 +269,9 @@ export const bwipeout = defineEx({
   title: "バッファを閉じ、マークなどの記録も消す",
   english: "Close the buffer and forget its marks and history",
   range: "number",
-  abbrev: "bw",
+  abbreviation: "bw",
   bang: true,
+  apart: true,
   bar: true,
   args: "raw",
   complete: "buffer",

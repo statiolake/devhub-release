@@ -12,23 +12,209 @@
  * to disagree about what is acceptable.
  */
 
-import { useState, type ReactNode } from "react";
+import type { ResetRows } from "../model/settingsReset";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Dialog } from "../shell/components/shell/Dialog";
+import { keepWords } from "../shell/components/shell/keepWords";
+import { RETRY_LABEL } from "../model/noticeWords";
+import { withEntryAt } from "./rules";
+
+// ------------------------------------------------------------------ screens
+
+/**
+ * A screen that is a form: one centred column, scrolling on its own.
+ *
+ * `reset` is the screen's way back to DevHub's defaults, and it is a slot here
+ * rather than a group at the end of every section for the reason `ResetLink`
+ * gives: it is not one of the things the form sets, so it does not stand in
+ * the column of them. It leads the column instead, at the trailing edge, on
+ * the line the first group's heading starts.
+ */
+export function Form({
+  reset,
+  children,
+}: {
+  readonly reset?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  // Among the rows a search found, a screen is its rows alone.
+  if (useContext(SettingsSearch).needle !== "") return children;
+  return (
+    <div className="sf-form">
+      <div className="sf-column">
+        {reset ? <div className="sf-screen-head">{reset}</div> : null}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ search
+
+/**
+ * The search over every setting (`SettingsApp`). It has no list of its own:
+ * the forms are drawn as they are, and each row that does not have the words
+ * draws nothing, so what is found is what the screens hold, there to be
+ * changed. A row's name goes to it on its screen. A screen is found by its
+ * name too, and a list the person made by its title (`FoundPlace`).
+ */
+export const SettingsSearch = createContext<{
+  /** The words looked for; "": no search, every row is drawn. */
+  readonly needle: string;
+  /** Go to a row on the screen it is of; to the screen, with none named. */
+  readonly go?: (row?: string) => void;
+  /** The row gone to: it brings itself into view, with the keyboard. */
+  readonly goneTo?: string;
+}>({ needle: "" });
+
+/** What names a row in the window (`goneTo`): its group's heading and its label. */
+export const rowName = (heading: string, label: string) =>
+  `${heading}\n${label}`;
+
+/** The heading of the group a row is in. */
+const GroupHeading = createContext("");
+
+const folded = (text: string) => text.normalize("NFKC").toLowerCase();
+
+/** Told of a row drawn, by the row; what it returns, of its going. */
+const RowDrawn = createContext<() => () => void>(() => () => undefined);
+
+/**
+ * How many rows are drawn under a part of the window, and what is given
+ * down to them (`RowDrawn`) to be counted: a search shows no group and no
+ * screen of which it found nothing.
+ */
+function useRowsDrawn() {
+  const [rows, setRows] = useState(0);
+  const above = useContext(RowDrawn);
+  const drawn = useCallback(() => {
+    const gone = above();
+    setRows((now) => now + 1);
+    return () => {
+      gone();
+      setRows((now) => now - 1);
+    };
+  }, [above]);
+  return { rows, drawn };
+}
+
+/** What a search found under `children`: nothing of it where that is no row, but `none`. */
+export function Found({
+  className,
+  none,
+  children,
+}: {
+  readonly className: string;
+  readonly none?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { rows, drawn } = useRowsDrawn();
+  return (
+    <RowDrawn.Provider value={drawn}>
+      <div className={className} hidden={rows === 0}>
+        {children}
+      </div>
+      {rows === 0 ? none : null}
+    </RowDrawn.Provider>
+  );
+}
+
+/**
+ * What a search found that is a place and not a row: a screen by its name, or
+ * a list on one by its title. Its name goes there. `heading` is drawn whether
+ * or not it has the words, over what was found on its screen.
+ */
+export function FoundPlace({
+  name,
+  heading,
+}: {
+  readonly name: string;
+  readonly heading?: true;
+}) {
+  const { go } = useContext(SettingsSearch);
+  const found = useSearched(name);
+  if (!found)
+    return heading ? <h1 className="settings-found-heading">{name}</h1> : null;
+  const link = (
+    <button
+      type="button"
+      className="mac-item-link sf-label sf-found-label"
+      title="この画面を開く"
+      onClick={() => {
+        go?.();
+      }}
+    >
+      <span className="mac-item-link-label">{name}</span>
+    </button>
+  );
+  return heading ? <h1 className="settings-found-heading">{link}</h1> : link;
+}
+
+/** Whether a row is drawn: it has the words looked for, if any are. */
+function useSearched(...texts: readonly ReactNode[]): boolean {
+  const { needle } = useContext(SettingsSearch);
+  const drawn = useContext(RowDrawn);
+  const has = hasWords(needle, ...texts);
+  useLayoutEffect(() => (has ? drawn() : undefined), [has, drawn]);
+  return has;
+}
+
+/** Whether a row has every word looked for in its group, its name or its help. */
+export function hasWords(
+  needle: string,
+  ...texts: readonly ReactNode[]
+): boolean {
+  const text = folded(
+    texts.filter((one) => typeof one === "string").join("\n"),
+  );
+  return folded(needle)
+    .split(/\s+/u)
+    .every((word) => text.includes(word));
+}
 
 // ------------------------------------------------------------------ groups
 
 /**
  * Help text is written with `code` in backticks, the way the config's own
  * reference writes it; this draws each such span as code, so the backticks
- * themselves are never shown.
+ * themselves are never shown. A key or an option is kept whole (`keepWords`).
  */
 export function withCode(text: ReactNode): ReactNode {
-  if (typeof text !== "string" || !text.includes("`")) return text;
+  if (typeof text !== "string") return text;
+  if (!text.includes("`")) return keepWords(text);
   return text
     .split(/`([^`]+)`/u)
     .map((part, index) =>
-      index % 2 === 1 ? <code key={index}>{part}</code> : part,
+      index % 2 === 1 ? (
+        <code key={index}>{keepWords(part)}</code>
+      ) : (
+        <Fragment key={index}>{keepWords(part)}</Fragment>
+      ),
     );
+}
+
+/**
+ * A line of prose with a command in it (`xclip -o`, `devhub clipboard
+ * paste`): the spaces inside the command are
+ * non-breaking, so the line breaks between commands and never inside one.
+ */
+function keepCommands(text: string): string {
+  return text
+    .replace(/\bdevhub (?:--tell|clipboard)(?: [a-z][\w-]*){0,3}/g, (command) =>
+      command.replaceAll(" ", "\u00a0"),
+    )
+    .replace(/(\S) (--?[A-Za-z][\w=-]*)/g, "$1\u00a0$2");
 }
 
 /**
@@ -37,19 +223,6 @@ export function withCode(text: ReactNode): ReactNode {
  * `note` is what the whole group needs said once — the sentence that would
  * otherwise be repeated under every row in it.
  */
-/**
- * A line of prose with a command in it (`xclip -o`, `devhub clipboard paste`,
- * `devhub --tell secrets set`): the spaces inside the command are
- * non-breaking, so the line breaks between commands and never inside one.
- */
-export function keepCommands(text: string): string {
-  return text
-    .replace(/\bdevhub (?:--tell|clipboard)(?: [a-z][\w-]*){0,3}/g, (command) =>
-      command.replaceAll(" ", "\u00a0"),
-    )
-    .replace(/(\S) (--?[A-Za-z][\w=-]*)/g, "$1\u00a0$2");
-}
-
 export function Group({
   heading,
   note,
@@ -59,10 +232,16 @@ export function Group({
   readonly note?: string;
   readonly children: ReactNode;
 }) {
+  const { needle } = useContext(SettingsSearch);
+  const { rows, drawn } = useRowsDrawn();
   return (
-    <section className="sf-group">
+    <section className="sf-group" hidden={needle !== "" && rows === 0}>
       {heading ? <h2 className="sf-group-heading">{heading}</h2> : null}
-      <div className="sf-box">{children}</div>
+      <GroupHeading.Provider value={heading ?? ""}>
+        <RowDrawn.Provider value={drawn}>
+          <div className="sf-box">{children}</div>
+        </RowDrawn.Provider>
+      </GroupHeading.Provider>
       {note ? (
         <p className="sf-group-note mac-caption">
           {withCode(keepCommands(note))}
@@ -73,38 +252,180 @@ export function Group({
 }
 
 /**
+ * Which row a change was made in, and the rows whose change is not saved,
+ * with why: refused and put back, or kept until the file can be written.
+ */
+export const RowChanges = createContext<{
+  /** The person acts in this row: a change that follows is its. */
+  readonly acting?: (row: string | undefined) => void;
+  /** Why, by the row. */
+  readonly unsaved?: ReadonlyMap<string, string>;
+  /** The fields with text typed that is not committed: commits it, or answers false where it is no value. */
+  readonly typed?: Set<() => boolean>;
+}>({});
+
+/** The row a control is in. */
+const RowOf = createContext<string | undefined>(undefined);
+
+/**
+ * A field whose text is its own until it is committed: while it has some
+ * (`typed`), the window knows, and has it committed before the field goes with
+ * it. `commit` answers false where the text is no value.
+ */
+function useTyped(typed: boolean, commit: () => boolean) {
+  const { typed: fields, acting } = useContext(RowChanges);
+  const row = useContext(RowOf);
+  const latest = useRef(commit);
+  latest.current = commit;
+  useLayoutEffect(() => {
+    if (!typed || fields === undefined) return;
+    const field = () => {
+      acting?.(row);
+      return latest.current();
+    };
+    fields.add(field);
+    return () => {
+      fields.delete(field);
+    };
+  }, [typed, fields, acting, row]);
+}
+
+/** What a row hears of the person acting in it, and what it says of a change not saved. */
+function useRowChanges() {
+  const row = useId();
+  const { acting, unsaved } = useContext(RowChanges);
+  const act = () => {
+    acting?.(row);
+  };
+  const reason = unsaved?.get(row);
+  return {
+    row,
+    heard: { onChangeCapture: act, onClickCapture: act },
+    refusal:
+      reason === undefined ? null : (
+        // The page's notice is what is read out: the same words.
+        <p className="mac-field-note" data-tone="error">
+          {withCode(reason)}
+        </p>
+      ),
+  };
+}
+
+/**
  * A setting: its name, a sentence under it where the name cannot say it,
  * and its control at the line's end. A row with no name is its control alone.
  */
 export function Row({
   label,
+  named,
   help,
+  setting,
   children,
 }: {
   readonly label?: string;
+  /** The setting it shows, by its key in the file (`useSettingShown`). */
+  readonly setting?: string;
+  /** What its control is called where the label stands alone: searched too. */
+  readonly named?: string;
   readonly help?: ReactNode;
   readonly children: ReactNode;
 }) {
+  useSettingShown(setting);
+  const { row: id, heard, refusal } = useRowChanges();
+  const { needle, go, goneTo } = useContext(SettingsSearch);
+  const heading = useContext(GroupHeading);
+  const name = `${heading}\n${label ?? ""}`;
+  const found = useSearched(heading, label, named, help);
+  const here = goneTo === name;
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!here) return;
+    row.current?.scrollIntoView?.({ block: "center" });
+    row.current
+      ?.querySelector<HTMLElement>(
+        ".sf-value :is(input, select, textarea, button):not(:disabled)",
+      )
+      ?.focus({ preventScroll: true });
+  }, [here]);
+  if (!found) return null;
   return (
-    <div className="sf-row">
-      {label || help ? (
+    <div
+      ref={row}
+      className="sf-row"
+      data-gone-to={here ? "" : undefined}
+      {...heard}
+    >
+      {label || help || refusal ? (
         <div className="sf-name">
-          {label ? <span className="sf-label">{label}</span> : null}
+          {!label ? null : needle === "" ? (
+            <span className="sf-label">{keepWords(label)}</span>
+          ) : (
+            <button
+              type="button"
+              className="mac-item-link sf-label sf-found-label"
+              title="この設定がある画面で開く"
+              onClick={() => {
+                go?.(name);
+              }}
+            >
+              <span className="mac-item-link-label">{keepWords(label)}</span>
+            </button>
+          )}
           {help ? (
-            <p className="sf-help">
+            // Not a `p`: a help may hold a list (`ResolvedValue`'s places).
+            <div className="sf-help">
               {withCode(typeof help === "string" ? keepCommands(help) : help)}
-            </p>
+            </div>
           ) : null}
+          {refusal}
         </div>
       ) : null}
-      <div className="sf-value">{children}</div>
+      <div className="sf-value">
+        <RowOf.Provider value={id}>{children}</RowOf.Provider>
+      </div>
     </div>
   );
 }
 
 /** A row whose control spans both columns: a list, an editor, a button bar. */
 export function WideRow({ children }: { readonly children: ReactNode }) {
-  return <div className="sf-row sf-row-wide">{children}</div>;
+  const { row, heard, refusal } = useRowChanges();
+  if (!useSearched(useContext(GroupHeading))) return null;
+  return (
+    <div className="sf-row sf-row-wide" {...heard}>
+      <RowOf.Provider value={row}>{children}</RowOf.Provider>
+      {refusal}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------- reading
+
+/** Why an act of the page's own did not happen, under what asked for it; nothing while there is no failure. */
+export function FailureNote({
+  reason,
+}: {
+  readonly reason: string | undefined;
+}) {
+  return reason === undefined ? null : (
+    <p className="picker-note-failure" role="alert">
+      {reason}
+    </p>
+  );
+}
+
+/** `RETRY_LABEL`, beside the reason something was not read. */
+export function ReadAgain({ again }: { readonly again: () => void }) {
+  return (
+    <button
+      type="button"
+      className="mac-button"
+      data-size="small"
+      onClick={again}
+    >
+      {RETRY_LABEL}
+    </button>
+  );
 }
 
 // ---------------------------------------------------------------- controls
@@ -112,22 +433,28 @@ export function WideRow({ children }: { readonly children: ReactNode }) {
 export function SwitchRow({
   label,
   help,
+  setting,
   checked,
+  disabled,
   onChange,
 }: {
   readonly label: string;
-  readonly help?: string;
+  readonly help?: ReactNode;
+  /** `Row`'s. */
+  readonly setting?: string;
   readonly checked: boolean;
+  readonly disabled?: boolean;
   readonly onChange: (next: boolean) => void;
 }) {
   return (
-    <Row label={label} help={help}>
+    <Row label={label} help={help} setting={setting}>
       <input
         type="checkbox"
         className="mac-switch"
         role="switch"
         aria-label={label}
         checked={checked}
+        disabled={disabled}
         onChange={(event) => {
           onChange(event.target.checked);
         }}
@@ -217,10 +544,11 @@ export function TextField({
    * A field that stands for a value already in the config has nothing to do
    * here, and passes nothing. A field that stands for an entry that does not
    * exist yet — the blank row under a list — uses it to go away, which is what
-   * keeps "Add" from writing an empty entry into `config.toml` and having it
-   * refused before anybody has typed anything.
+   * keeps "Add" from writing an empty entry into `settings.toml` and having it
+   * refused before anybody has typed anything. `from`: the field; `to`: where
+   * the keys go instead, when it was left.
    */
-  readonly onAbandon?: () => void;
+  readonly onAbandon?: (from: HTMLElement, to: Node | null) => void;
   /** What sits on the field's trailing edge: a unit, a resolved value. */
   readonly trailing?: ReactNode;
 }) {
@@ -229,16 +557,18 @@ export function TextField({
   const problem = pending === undefined ? undefined : validate?.(pending);
   const uncommitted = pending !== undefined && pending !== value;
 
-  const commit = () => {
+  const commit = (from?: HTMLElement, to: Node | null = null): boolean => {
     if (pending === undefined) {
-      onAbandon?.();
-      return;
+      if (from !== undefined) onAbandon?.(from, to);
+      return true;
     }
-    if (validate?.(pending) !== undefined) return;
+    if (validate?.(pending) !== undefined) return false;
     setPending(undefined);
     if (pending !== value) onCommit(pending);
-    else onAbandon?.();
+    else if (from !== undefined) onAbandon?.(from, to);
+    return true;
   };
+  useTyped(uncommitted, commit);
 
   return (
     <div className={`sf-stack${narrow ? " is-narrow" : ""}`}>
@@ -257,15 +587,17 @@ export function TextField({
           onChange={(event) => {
             setPending(event.target.value);
           }}
-          onBlur={commit}
+          onBlur={(event) => {
+            commit(event.currentTarget, event.relatedTarget as Node | null);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              commit();
+              commit(event.currentTarget, null);
             } else if (event.key === "Escape") {
               event.preventDefault();
               setPending(undefined);
-              onAbandon?.();
+              onAbandon?.(event.currentTarget, null);
             }
           }}
         />
@@ -312,6 +644,13 @@ export function TextArea({
 }) {
   const [pending, setPending] = useState<string>();
   const text = pending ?? value;
+  const commit = (): boolean => {
+    if (pending === undefined) return true;
+    setPending(undefined);
+    if (pending !== value) onCommit(pending);
+    return true;
+  };
+  useTyped(pending !== undefined && pending !== value, commit);
 
   return (
     <div className="sf-stack">
@@ -324,11 +663,7 @@ export function TextArea({
         onChange={(event) => {
           setPending(event.target.value);
         }}
-        onBlur={() => {
-          if (pending === undefined) return;
-          setPending(undefined);
-          if (pending !== value) onCommit(pending);
-        }}
+        onBlur={commit}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
           event.preventDefault();
@@ -350,32 +685,43 @@ export function TextArea({
 export function NumberField({
   label,
   value,
-  min,
-  max,
+  min = Number.MIN_SAFE_INTEGER,
+  max = Number.MAX_SAFE_INTEGER,
+  integer,
   unit,
+  mono,
   disabled,
+  problem,
   onCommit,
 }: {
   readonly label: string;
   readonly value: number;
-  readonly min: number;
-  readonly max: number;
+  readonly min?: number;
+  readonly max?: number;
+  readonly integer?: boolean;
   readonly unit?: string;
+  readonly mono?: boolean;
   readonly disabled?: boolean;
+  /** Why the text typed is not a value; absent: that it is not a number of the range. */
+  readonly problem?: (typed: string) => string | undefined;
   readonly onCommit: (next: number) => void;
 }) {
-  const range = `${label} は ${String(min)} から ${String(max)} までの数です。`;
+  const outOfRange = (typed: string): string | undefined => {
+    const next = typed.trim() === "" ? Number.NaN : Number(typed);
+    if (!(Number.isFinite(next) && next >= min && next <= max))
+      return `${label} は ${String(min)} から ${String(max)} までの数です。`;
+    return integer === true && !Number.isInteger(next)
+      ? `${label} は整数です。`
+      : undefined;
+  };
   return (
     <TextField
       label={label}
       value={String(value)}
       narrow
+      mono={mono}
       disabled={disabled}
-      validate={(next) => {
-        const parsed = Number(next.trim());
-        if (next.trim().length === 0 || !Number.isFinite(parsed)) return range;
-        return parsed < min || parsed > max ? range : undefined;
-      }}
+      validate={problem ?? outOfRange}
       onCommit={(next) => {
         onCommit(Number(next.trim()));
       }}
@@ -384,12 +730,177 @@ export function NumberField({
   );
 }
 
+/** One typed field of an entry in an `EntryList`. */
+export interface EntryField<T> {
+  readonly key: string;
+  /** What the field of the entry at `index` (one past the last: the one being added) is called. */
+  readonly label: (entry: T, index: number) => string;
+  readonly text: (entry: T) => string;
+  /** The entry with `typed` in this field. */
+  readonly typed: (entry: T, typed: string) => T;
+  readonly placeholder?: string;
+  readonly mono?: boolean;
+  /** An entry is one without it. */
+  readonly mayBeEmpty?: boolean;
+}
+
 /**
- * A list of strings a person can add to, reorder and remove.
- *
- * Order is meaning here — these are command arguments — so the list is ordered
- * and the rows carry the controls that reorder it. Each entry is a committed
- * field for the same reason every other free-text field is.
+ * A list a person adds to and removes from, a row for each entry with a field
+ * for each thing the entry says: an argument, a variable's name and value, a
+ * timer's name and interval. Each is a committed field for the same reason
+ * every other free-text field is.
+ */
+export function EntryList<T>({
+  label,
+  addLabel,
+  empty,
+  removeLabel,
+  ordered = false,
+  values,
+  blank,
+  fields,
+  problem,
+  onChange,
+}: {
+  readonly label: string;
+  /** What the button under the list says, in the words of the thing added. */
+  readonly addLabel: string;
+  /** What is said in place of the rows while there is none. */
+  readonly empty: string;
+  readonly removeLabel: (entry: T, index: number) => string;
+  /** Its order is meaning (a command's arguments): the rows move. */
+  readonly ordered?: boolean;
+  readonly values: readonly T[];
+  /** An entry nothing is typed in yet. */
+  readonly blank: T;
+  readonly fields: readonly EntryField<T>[];
+  /** Why `next` cannot be the entry at `index` (one past the last: a new one), with what is typed in the field `key`. */
+  readonly problem?: (
+    next: T,
+    index: number,
+    key: string,
+  ) => string | undefined;
+  readonly onChange: (values: readonly T[]) => void;
+}) {
+  // The row being added is a row, not a value: a list with a blank entry is a
+  // save DevHub refuses, arriving before anybody has typed a character. The
+  // row joins the list once each field that must say something does, and it
+  // is the same row then: the keys stay in it.
+  const [adding, drawAdding] = useState<T>();
+  const held = useRef(adding);
+  const setAdding = (next: T | undefined) => {
+    held.current = next;
+    drawAdding(next);
+  };
+  const rows = adding === undefined ? values : [...values, adding];
+  const saysNothing = (entry: T) =>
+    fields.every((field) => field.text(entry) === "");
+  // One that says only a part of what it must is no entry yet.
+  useTyped(
+    adding !== undefined,
+    () => held.current === undefined || saysNothing(held.current),
+  );
+
+  const commit = (index: number, next: T) => {
+    if (index < values.length) {
+      onChange(withEntryAt(values, index, next));
+      return;
+    }
+    const whole = fields.every(
+      (field) => field.mayBeEmpty === true || field.text(next) !== "",
+    );
+    setAdding(whole ? undefined : next);
+    if (whole) onChange([...values, next]);
+  };
+
+  return (
+    <div className="sf-tokens" aria-label={label}>
+      {rows.map((entry, index) => {
+        const isAdded = index === values.length;
+        return (
+          // Two identical arguments are two arguments: position is the identity.
+          <div
+            className={`sf-token${fields.length > 1 ? " sf-token-pair" : ""}`}
+            key={index}
+          >
+            {fields.map((field, at) => (
+              <TextField
+                key={field.key}
+                label={field.label(entry, index)}
+                value={field.text(entry)}
+                autoFocus={isAdded && at === 0}
+                placeholder={field.placeholder}
+                mono={field.mono}
+                validate={(typed) =>
+                  problem?.(field.typed(entry, typed), index, field.key)
+                }
+                onCommit={(typed) => {
+                  commit(index, field.typed(entry, typed));
+                }}
+                onAbandon={(from, to) => {
+                  // From one field of the row to another it is still being added.
+                  if (
+                    isAdded &&
+                    saysNothing(entry) &&
+                    from.closest(".sf-token")?.contains(to) !== true
+                  )
+                    setAdding(undefined);
+                }}
+              />
+            ))}
+            {ordered ? (
+              <button
+                type="button"
+                className="mac-icon-button"
+                aria-label={`${fields[0]!.label(entry, index)} を上に移動`}
+                disabled={index === 0 || isAdded}
+                onClick={() => {
+                  const next = [...values];
+                  [next[index - 1], next[index]] = [
+                    next[index]!,
+                    next[index - 1]!,
+                  ];
+                  onChange(next);
+                }}
+              >
+                <ChevronUpGlyph />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mac-icon-button"
+              aria-label={removeLabel(entry, index)}
+              onClick={() => {
+                if (isAdded) setAdding(undefined);
+                else
+                  onChange(values.filter((_, position) => position !== index));
+              }}
+            >
+              <MinusGlyph />
+            </button>
+          </div>
+        );
+      })}
+      {rows.length === 0 ? <EmptyLine>{empty}</EmptyLine> : null}
+      {adding === undefined ? (
+        <button
+          type="button"
+          className="mac-button sf-token-add"
+          data-kind="quiet"
+          onClick={() => {
+            setAdding(blank);
+          }}
+        >
+          {addLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A list of strings a person can add to, reorder and remove: its order is
+ * meaning, for these are command arguments.
  */
 export function TokenList({
   label,
@@ -400,101 +911,53 @@ export function TokenList({
   onChange,
 }: {
   readonly label: string;
-  /** What the button under the list says, in the words of the thing added. */
   readonly addLabel: string;
   readonly values: readonly string[];
   readonly placeholder?: string;
-  readonly validate?: (next: string) => string | undefined;
-  readonly onChange: (values: string[]) => void;
+  /** Why `next` cannot be the entry at `index` (one past the last: a new one). */
+  readonly validate?: (next: string, index: number) => string | undefined;
+  readonly onChange: (values: readonly string[]) => void;
 }) {
-  // The blank row is a row, not a value: `Add` used to append "" to the list,
-  // which is a save DevHub refuses — an empty exclusion, an empty argument —
-  // arriving before anybody has typed a character. The row exists on screen
-  // until it is committed, and joins the list only then.
-  const [adding, setAdding] = useState(false);
-
+  const named = (index: number) =>
+    index === values.length
+      ? `${label}（追加）`
+      : `${label} ${String(index + 1)}`;
   return (
-    <div className="sf-tokens" aria-label={label}>
-      {values.map((value, index) => (
-        // Two identical arguments are two arguments: position is the identity.
-        <div className="sf-token" key={index}>
-          <TextField
-            label={`${label} ${String(index + 1)}`}
-            value={value}
-            placeholder={placeholder}
-            validate={validate}
-            onCommit={(next) => {
-              onChange(
-                values.map((item, position) =>
-                  position === index ? next : item,
-                ),
-              );
-            }}
-          />
-          <button
-            type="button"
-            className="mac-icon-button"
-            aria-label={`${label} ${String(index + 1)} を上に移動`}
-            disabled={index === 0}
-            onClick={() => {
-              const next = [...values];
-              [next[index - 1], next[index]] = [next[index], next[index - 1]];
-              onChange(next);
-            }}
-          >
-            <ChevronUpGlyph />
-          </button>
-          <button
-            type="button"
-            className="mac-icon-button"
-            aria-label={`${label} ${String(index + 1)} を削除`}
-            onClick={() => {
-              onChange(values.filter((_, position) => position !== index));
-            }}
-          >
-            <MinusGlyph />
-          </button>
-        </div>
-      ))}
-      {values.length === 0 && !adding ? (
-        <p className="sf-note mac-caption">なし。</p>
-      ) : null}
-      {adding ? (
-        <div className="sf-token">
-          <TextField
-            label={`${label}（新規）`}
-            value=""
-            autoFocus
-            placeholder={placeholder}
-            validate={validate}
-            onCommit={(next) => {
-              setAdding(false);
-              onChange([...values, next]);
-            }}
-            onAbandon={() => {
-              setAdding(false);
-            }}
-          />
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="mac-button sf-token-add"
-          data-kind="quiet"
-          onClick={() => {
-            setAdding(true);
-          }}
-        >
-          {addLabel}
-        </button>
-      )}
-    </div>
+    <EntryList
+      label={label}
+      addLabel={addLabel}
+      empty={`${label}${/[!-~]$/u.test(label) ? " " : ""}はまだない。「${addLabel}」で加える。`}
+      removeLabel={(_, index) => `${named(index)} を削除`}
+      ordered
+      values={values}
+      blank=""
+      fields={[
+        {
+          key: "",
+          label: (_, index) => named(index),
+          text: (entry) => entry,
+          typed: (_, typed) => typed,
+          placeholder,
+        },
+      ]}
+      problem={validate}
+      onChange={onChange}
+    />
   );
+}
+
+/**
+ * A list in the form with nothing in it (`docs/design-language.md`,
+ * "Settings"): one plain line in the place of its first row, saying what
+ * would be there and how to add one.
+ */
+export function EmptyLine({ children }: { readonly children: string }) {
+  return <p className="sf-empty-line">{children}</p>;
 }
 
 // ------------------------------------------------------------------ glyphs
 
-export function ChevronUpGlyph() {
+function ChevronUpGlyph() {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -535,13 +998,96 @@ export function PlusGlyph() {
 
 const RESET_SETTINGS = "devhub:reset-settings";
 
+/** What the person is told before an answer that takes something out of the file. */
+export interface Loss {
+  /** The permissions that then allow more: a line each, what it is and what it becomes. */
+  readonly loosens?: readonly string[];
+  /** What they wrote that goes, in lines. */
+  readonly goes?: readonly string[];
+}
+
+/** Whether there is anything to say, and so to ask. */
+export function losesAnything({ loosens = [], goes = [] }: Loss): boolean {
+  return loosens.length > 0 || goes.length > 0;
+}
+
+/** A `Loss`, under the question that asks. */
+export function LossNote({ loosens = [], goes = [] }: Loss) {
+  return (
+    <>
+      {[
+        {
+          says: "次の許可は、今より広くなります（今の値 → 変わったあとの値）。",
+          lines: loosens,
+        },
+        {
+          says: "settings.toml に書いた次の内容は、なくなります。",
+          lines: goes,
+        },
+      ].map(({ says, lines }) =>
+        lines.length === 0 ? null : (
+          <div key={says} className="sf-loss">
+            <p>{says}</p>
+            <ul>
+              {lines.map((line) => (
+                <li key={line}>
+                  <code>{line}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ),
+      )}
+    </>
+  );
+}
+
+/** The page showing, for a reset of it: its rows say which settings are its (`useSettingShown`). */
+export interface ShownSettingsPage {
+  /** Its name, as its tab says it. */
+  readonly name: string;
+  /** How many of its rows show each setting, by its key in the file. */
+  readonly settings: Map<string, number>;
+  /** What a reset of them takes with it. */
+  readonly takes: (rows: ResetRows) => Loss & {
+    /** The entries of the file DevHub runs without that go, by their keys. */
+    readonly deletes: readonly string[];
+  };
+  readonly reset: (rows: ResetRows) => void;
+}
+
+/** Absent among the rows a search found, and while there is nothing to reset. */
+export const PageShown = createContext<ShownSettingsPage | undefined>(
+  undefined,
+);
+
+/**
+ * The setting `key` of the file is shown here, by the page or a row of it: a
+ * reset of the page takes it. The page's list of them is what is drawn, so no
+ * second one can say otherwise.
+ */
+export function useSettingShown(key: string | undefined): void {
+  const settings = useContext(PageShown)?.settings;
+  useEffect(() => {
+    if (settings === undefined || key === undefined) return;
+    settings.set(key, (settings.get(key) ?? 0) + 1);
+    return () => {
+      const left = settings.get(key)! - 1;
+      if (left === 0) settings.delete(key);
+      else settings.set(key, left);
+    };
+  }, [settings, key]);
+}
+
 /**
  * "Put this screen back to its defaults", the same control on every screen.
  *
  * One component and not a control per section, because the sections must not
- * be allowed to disagree about what resetting means. What it does is write
- * DevHub's defaults for the keys the screen owns into `settings.toml`, leaving
- * everything else the file says alone.
+ * be allowed to disagree about what resetting means. What it does is give the
+ * settings the page shows (`PageShown`) DevHub's defaults
+ * (`ConfigStore.resetRows`), leaving everything else the file says alone; what
+ * DevHub does not use of them goes too, and the question names it, with what
+ * the person loses and what is then allowed that is not now (`Loss`).
  *
  * It is a link at the top of the screen, not a button at the bottom of it. A
  * reset is not a setting — it is not something a person came here to *do*, it
@@ -564,42 +1110,52 @@ const RESET_SETTINGS = "devhub:reset-settings";
  * a Return somebody had already started pressing.
  */
 export function ResetLink({
-  what,
-  onReset,
+  keeps = "",
 }: {
-  /** What is about to go back, named the way the screen names it. */
-  readonly what: string;
-  /** Absent while the window has nothing to reset against yet. */
-  readonly onReset?: () => void;
+  /** What the page shows and a reset leaves as it is, and how it is changed: a sentence. */
+  readonly keeps?: string;
 }) {
-  const [asking, setAsking] = useState(false);
-  if (!onReset) return null;
+  /** The settings asked about: those shown as it was pressed. */
+  const [asking, setAsking] = useState<ResetRows>();
+  const page = useContext(PageShown);
+  if (page === undefined) return null;
+  const { deletes = [], ...loss } =
+    asking === undefined ? {} : page.takes(asking);
   return (
     <>
       <button
         type="button"
-        className="sf-reset-link"
-        aria-label={`${what} をデフォルトに戻す`}
+        className="mac-button"
+        data-kind="quiet"
+        data-size="small"
+        aria-label={`「${page.name}」の設定をデフォルトに戻す`}
         onClick={() => {
-          setAsking(true);
+          setAsking([...page.settings.keys()]);
         }}
       >
         デフォルトに戻す
       </button>
-      {asking ? (
+      {asking !== undefined ? (
         <Dialog
-          title={`${what} をデフォルトに戻しますか？`}
-          question={`設定した${what}は元に戻せません。`}
+          title={`「${page.name}」の設定をデフォルトに戻しますか？`}
+          question={`このページにある設定が、すべて DevHub のデフォルトになります。今の値は元に戻せません。${keeps}${
+            deletes.length === 0
+              ? ""
+              : `DevHub が使っていない ${deletes.join("、")} もファイルから削除します。`
+          }`}
+          {...(losesAnything(loss)
+            ? { size: "wide" as const, note: <LossNote {...loss} /> }
+            : {})}
           cancel={{ label: "この設定のままにする" }}
           answers={{
-            destructive: { id: RESET_SETTINGS, label: `${what} をリセット` },
+            destructive: { id: RESET_SETTINGS, label: "デフォルトに戻す" },
           }}
           onChoose={() => {
-            setAsking(false);
-            onReset();
+            setAsking(undefined);
+            page.reset(asking);
           }}
           onCancel={() => {
-            setAsking(false);
+            setAsking(undefined);
           }}
         />
       ) : null}

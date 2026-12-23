@@ -2,7 +2,7 @@
  * A `machine` or `toolchain` part's own process: the host program run with
  * `--part` (`processes.ts` forks it), under the part's seat belt.
  *
- * - **`@devhub/api` and `std` are provided here** (`docs/editor-extensions.md`,
+ * - **`@devhub/api` and `std` are provided here** (`docs/extensions.md`,
  *   "The standard library"): a part's bundle marks them external, and a
  *   resolve hook (`module.registerHooks`, Node 22.15 and 24) answers each
  *   with the module bundled into the host program, for `import` and
@@ -21,9 +21,10 @@
  * `~/package.json` saying `"module"` made a CommonJS bundle fail).
  */
 
+import type { JsonValue } from "../../model/jsonValue.js";
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
-import { resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { PartModule } from "../../../../../packages/extension-api/devhub.js";
 import * as stdDocker from "../../../../../packages/extension-api/std/docker/index.js";
@@ -31,8 +32,11 @@ import * as stdExec from "../../../../../packages/extension-api/std/exec/index.j
 import * as stdLog from "../../../../../packages/extension-api/std/log/index.js";
 import * as stdPages from "../../../../../packages/extension-api/std/pages/index.js";
 import * as stdWatch from "../../../../../packages/extension-api/std/watch/index.js";
-import type { PartInit } from "../../ipc/extensionBroker.js";
-import { RpcPeer, type JsonValue } from "../../ipc/extensionHost.js";
+import {
+  type PartInit,
+  PART_CALL_TIMEOUT_MS,
+} from "../../ipc/extensionBroker.js";
+import { RpcPeer } from "../../ipc/extensionHost.js";
 import * as api from "./api.js";
 import { PartContext } from "./context.js";
 import { frameBase64, readConfined } from "../frames.js";
@@ -43,7 +47,8 @@ import {
   PROVIDED_REGISTRY,
   providedSource,
 } from "./provided.js";
-import { ipcChannel, PART_CALL_TIMEOUT_MS } from "./processes.js";
+import { ipcChannel } from "./processes.js";
+import { isWithin } from "../../model/pathWithin.js";
 
 /** The modules a part may import from DevHub, by specifier. */
 export const PROVIDED_MODULES: Readonly<Record<string, object>> = {
@@ -92,7 +97,7 @@ export function provideApi(directory: () => string | undefined): void {
         url.endsWith(".js")
       ) {
         const file = fileURLToPath(url);
-        if (file.startsWith(root + sep)) {
+        if (isWithin(file, root)) {
           const format = ownFormat(file, root);
           if (format !== undefined) {
             return {

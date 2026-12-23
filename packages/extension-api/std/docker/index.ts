@@ -1,6 +1,6 @@
 /**
  * `@devhub/api/std/docker`: a docker and Compose client over `std/exec`
- * (`docs/editor-extensions.md`, "The standard library"). DevHub-specific:
+ * (`docs/extensions.md`, "The standard library"). DevHub-specific:
  * it knows which `--format json` to ask for and reads the answers with
  * `./parse.ts`, the pure module main's `container.ts` reads with too.
  *

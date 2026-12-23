@@ -14,6 +14,9 @@
  * the runtime's targets.
  */
 
+import type { MachineId } from "../../model/machineId.js";
+import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
+import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 import {
 	agentTarget,
 	pageTarget,
@@ -21,8 +24,6 @@ import {
 	type StateNames,
 	type TerminalTarget,
 } from "../terminal/ports.js";
-import { isShellCommand } from "../terminal/paneActivity.js";
-import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import {
 	registerTerminalService,
 	type TerminalService,
@@ -31,25 +32,33 @@ import type { SettingsReader } from "./runningSettings.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	agentId as parseAgentId,
-	unknownResource,
 	workspaceId as parseWorkspaceId,
-	type Workspace,
-} from "../../model/domain.js";
-import { TerminalFailure, pageOfSurface } from "../../ipc/terminal.js";
+} from "../../model/ids.js";
+import type { Workspace } from "../../model/workspace.js";
+import { isClosing } from "../../model/close.js";
+import { busyEnds, unknownResource } from "../../model/closeInspection.js";
+import { pageLabel } from "../../model/pageLabel.js";
 import {
-	localRuntime,
-	runtimeById,
-	runtimeIdFor,
-} from "../runtime/registry.js";
-import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+	AGENT_SURFACE_PREFIX,
+	TerminalFailure,
+	pageOfSurface,
+} from "../../ipc/terminal.js";
+import { localRuntime, runtimeById } from "../runtime/registry.js";
+import type { Runtime } from "../runtime/runtime.js";
 import { TerminalRuntimes } from "../terminal/terminalRuntimes.js";
+import type { PtyInfo, PtyProcesses } from "../pty/ptyServer.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
-import { endWorkspaceTerminals } from "../pane/terminalPages.js";
-import { registerTerminalAdapter } from "./adapters.js";
-import { failureText } from "../../model/wire.js";
+import {
+	endWorkspaceTerminals,
+	ptyProgram,
+	programStops,
+} from "../pane/terminalPages.js";
+import type { TerminalAdapter } from "./adapters.js";
+import { failureStack, failureText, reasonOf } from "../../model/failure.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
 import type { MachinePtyEvent } from "../ptyHost/protocol.js";
 import { MachineWatch } from "../terminal/machineWatch.js";
+import { machineCalled } from "../../model/machineName.js";
 
 /**
  * A Workspace that is closing answers nothing, and says so.
@@ -68,7 +77,7 @@ import { MachineWatch } from "../terminal/machineWatch.js";
  * reading "this workspace is closing" and reading nothing at all.
  */
 function refuseIfClosing(workspace: Workspace): void {
-	if (workspace.close.kind === "running") {
+	if (isClosing(workspace)) {
 		throw new TerminalFailure("workspace_closing");
 	}
 }
@@ -81,8 +90,8 @@ function refuseIfClosing(workspace: Workspace): void {
  * directory on the wrong computer. There is no second rule for it, which is
  * why this is `runtimeFor` and not a predicate.
  */
-function machineOf(workspace: Workspace): RuntimeId {
-	return runtimeIdFor(workspace.location);
+function machineOf(workspace: Workspace): MachineId {
+	return workspace.machine;
 }
 
 /**
@@ -101,9 +110,8 @@ export function createSurfaceResolver(
 	model: () => AppModel,
 ): (surfaceKey: string) => TerminalTarget | undefined {
 	return (surfaceKey) => {
-		const agentPrefix = "agent:";
-		if (surfaceKey.startsWith(agentPrefix)) {
-			const raw = surfaceKey.slice(agentPrefix.length);
+		if (surfaceKey.startsWith(AGENT_SURFACE_PREFIX)) {
+			const raw = surfaceKey.slice(AGENT_SURFACE_PREFIX.length);
 			let agent;
 			try {
 				agent = parseAgentId(raw);
@@ -172,16 +180,25 @@ export interface TerminalWiringOptions {
 	/** `TerminalSurfacesOptions.made`. */
 	readonly made?: (target: TerminalTarget) => Promise<boolean>;
 	/** A PTY's program ended, its title changed or it rang (`machineWatch.ts`). */
-	readonly onPtyEvent: (machine: RuntimeId, event: MachinePtyEvent) => void;
+	readonly onPtyEvent: (machine: MachineId, event: MachinePtyEvent) => void;
 	/** The machine's tmux server died under its PTY stream (`MachineWatch`). */
-	readonly onServerLost: (machine: RuntimeId, reason: string) => void;
+	readonly onServerLost: (machine: MachineId) => void;
 }
 
 export interface TerminalWiring {
+	/** What closing a Workspace asks of its terminals. */
+	readonly adapter: TerminalAdapter;
 	/** One tmux adapter per machine, built on first use. */
 	readonly runtimes: TerminalRuntimes;
 	/** This machine's, for the flows that are about this machine. */
 	local(): Promise<TmuxTerminalRuntime>;
+	/**
+	 * This machine's PTY server, its clients and its PTYs now: a read-only
+	 * listing (no session is taken in).
+	 */
+	localProcesses(): Promise<PtyProcesses>;
+	/** Its PTYs alone; refused, in words, when it cannot be read. */
+	localPtys(): Promise<readonly PtyInfo[]>;
 	readonly service: TerminalService;
 	/** Main's ear on each machine's PTYs. */
 	readonly machines: MachineWatch;
@@ -209,7 +226,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			: { reportAnomaly: options.reportAnomaly }),
 	});
 	const runtimeFromId = async (
-		machine: RuntimeId,
+		machine: MachineId,
 	): Promise<TmuxTerminalRuntime> => runtimes.for(runtimeById(machine));
 
 	const resolveSurface = createSurfaceResolver(options.model);
@@ -231,12 +248,12 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		return {
 			runtime,
 			server,
-			ptys: (await server.list()).ptys.filter(
+			ptys: (await server.list(undefined, true)).filter(
 				(pty) => pty.kind === "terminal" && pty.workspaceId === workspace.id,
 			),
 		};
 	};
-	registerTerminalAdapter({
+	const adapter: TerminalAdapter = {
 		async closeWorkspaceTerminals(id) {
 			const workspace = options.model().workspace(id);
 			if (!workspace) return;
@@ -247,21 +264,26 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		async inspect(id) {
 			const workspace = options.model().workspace(id);
 			const clean = { kind: "clean" } as const;
-			if (!workspace) return { processes: clean };
+			if (!workspace) return { processes: clean, idle: 0 };
 			const machine = machineOf(workspace);
 			// A machine DevHub cannot reach is no answer from that machine,
 			// which is not the same as there being nothing there: said, with
 			// the host in it, and the close is not waved through.
-			const unreachable = (reason: string) => {
+			const unreachable = (reason: Reason) => {
 				const unknown = unknownResource("runtime_unavailable", reason);
-				return { processes: unknown };
+				return { processes: unknown, idle: 0 };
 			};
 			let reading;
 			try {
 				reading = await terminalPtys(workspace);
 			} catch (failure: unknown) {
 				return unreachable(
-					`DevHub could not reach ${machine}: ${failureText(failure)}`,
+					reasonIn(
+						reasonOf(failure),
+						(why) => `DevHub could not reach ${machine}: ${why}`,
+						(why) =>
+							`${machineCalled(runtimeById(machine).names, "の")}ターミナルを調べられませんでした: ${why}`,
+					),
 				);
 			}
 			const missing = reading.runtime.unavailableReason;
@@ -272,31 +294,49 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			// that is not a terminal is not this adapter's to count (#D5: the
 			// layout's panes and tabs of every kind were counted as terminals
 			// "in progress").
-			const busy = reading.ptys.filter(
-				(pty) =>
-					pty.exited === undefined &&
-					!isShellCommand(pty.command, reading.runtime.configuredShell),
-			).length;
+			const busy = reading.ptys.flatMap((pty) => {
+				const stops = programStops(ptyProgram(pty));
+				return stops === undefined
+					? []
+					: [{ label: pageLabel(pty), shown: stops.shown }];
+			});
 			return {
-				processes: busy > 0 ? { kind: "busy" as const, count: busy } : clean,
+				processes: busyEnds(busy),
+				idle: reading.ptys.length - busy.length,
 			};
 		},
-	});
+	};
+
+	const localProcesses = async () =>
+		new TmuxPtyServer(await runtimes.for(localRuntime())).processes();
 
 	return {
+		adapter,
 		runtimes,
+		localProcesses,
 		local: () => runtimes.for(localRuntime()),
+		localPtys: async () => {
+			try {
+				return (await localProcesses()).ptys;
+			} catch (failure: unknown) {
+				throw new Refusal(
+					`PTY を tmux から読めなかった（${failureText(failure)}）`,
+					"ターミナルの一覧を読めませんでした。",
+				);
+			}
+		},
 		service,
 		machines: new MachineWatch({
 			ptyHost: options.ptyHost,
 			runtimeFor: runtimeFromId,
+			built: (machine) => runtimes.built(machine),
 			onEvent: options.onPtyEvent,
 			onServerLost: options.onServerLost,
 			failed: (failure) => {
-				const what = "Reading how a machine's terminals ended";
+				const what = "ターミナルの終了の確認";
 				if (options.reportAnomaly !== undefined)
 					options.reportAnomaly(failure, what);
-				else console.error(`[devhub] ${what}:`, failure);
+				else console.error(`[devhub] ${what}:`, failureStack(failure));
 			},
 		}),
 	};

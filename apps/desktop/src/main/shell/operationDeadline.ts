@@ -1,10 +1,10 @@
 /**
  * How long a caller waits for a deferred operation before it is told the
- * operation did not finish (`AppController.awaitOutcome`).
+ * operation did not finish (`Operations`).
  *
  * The bound is for an operation nothing will ever complete. An operation
  * that is waiting on the person — an Agent's launch held by the trust
- * question its folder asks (`agent/folderTrust.ts`) — is not that: it ends
+ * question its folder asks (`trust/folderTrust.ts`) — is not that: it ends
  * when they answer, however long they take. Timing it out told the caller
  * (`devhub --tell agent new`) that the start failed while the launch went
  * on, and the Agent appeared once the person answered; the caller's retry
@@ -13,7 +13,7 @@
  * new period starts once the answer is in.
  */
 
-export interface Deadline {
+export interface RunningDeadline {
 	/** The operation ended: no expiry follows. */
 	cancel(): void;
 }
@@ -23,7 +23,7 @@ export function operationDeadline(
 	/** Whether the operation is waiting on the person now. */
 	waitingOnPerson: () => boolean,
 	expire: () => void,
-): Deadline {
+): RunningDeadline {
 	let timer: ReturnType<typeof setTimeout>;
 	const arm = () => {
 		timer = setTimeout(() => {

@@ -15,14 +15,21 @@
  * regular file or a symlink to one (`test -f`); a folder is not a link.
  */
 
+import { exitOf, machineScript } from "../../runtime/machineScript.js";
 import { posix } from "node:path";
+import { programSaid } from "../../../model/programSaid.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { FileSelection } from "../../cli/fileSelection.js";
-import { machinePrefix, type Runtime } from "../../runtime/runtime.js";
+import type { FileRange } from "../../../ipc/conversation.js";
+import { type Runtime } from "../../runtime/runtime.js";
+import { machinePrefix } from "../../../model/machineName.js";
+import { joined } from "../../../model/japaneseSpacing.js";
+import { Refusal } from "../../../model/refusal.js";
+import { expandHome, isBelowHome } from "../../../model/homePath.js";
 
 /** As much of a machine as the question needs. */
-export type PathMachine = Pick<Runtime, "exec" | "home" | "where">;
+export type PathMachine = Pick<Runtime, "exec" | "home" | "names">;
 
 /** At most this many paths to one `/bin/sh`, so its argv stays well inside `ARG_MAX`. */
 const PER_SHELL = 250;
@@ -41,9 +48,7 @@ export async function resolvePathCandidates(
 	cwd: string | undefined,
 	paths: readonly string[],
 ): Promise<readonly (string | null)[]> {
-	const home = paths.some((path) => path.startsWith("~/"))
-		? await machine.home()
-		: undefined;
+	const home = paths.some(isBelowHome) ? await machine.home() : undefined;
 	const absolute = paths.map((path) => absoluteOf(path, cwd, home));
 	const answers: (string | null)[] = [];
 	for (let at = 0; at < absolute.length; at += PER_SHELL) {
@@ -56,39 +61,6 @@ export async function resolvePathCandidates(
 	return answers;
 }
 
-/**
- * As `resolvePathCandidates`, with more than one folder a relative path may
- * be relative to: `cwd` first, then each of `bases` in turn for the paths
- * not found yet — the first that names a file wins. An absolute or `~/`
- * path is asked about once.
- */
-export async function resolveInFolders(
-	machine: PathMachine,
-	cwd: string | undefined,
-	bases: readonly string[],
-	paths: readonly string[],
-): Promise<readonly (string | null)[]> {
-	const found = [...(await resolvePathCandidates(machine, cwd, paths))];
-	for (const base of bases) {
-		if (base === cwd || !base.startsWith("/")) continue;
-		const missing = paths.flatMap((path, index) =>
-			found[index] === null && !path.startsWith("/") && !path.startsWith("~/")
-				? [index]
-				: [],
-		);
-		if (missing.length === 0) break;
-		const more = await resolvePathCandidates(
-			machine,
-			base,
-			missing.map((index) => paths[index]!),
-		);
-		missing.forEach((index, at) => {
-			found[index] = more[at] ?? null;
-		});
-	}
-	return found;
-}
-
 function absoluteOf(
 	path: string,
 	cwd: string | undefined,
@@ -98,9 +70,9 @@ function absoluteOf(
 		throw new Error(`${JSON.stringify(path)} is not a path`);
 	}
 	if (path.startsWith("/")) return posix.normalize(path);
-	if (path.startsWith("~/")) {
+	if (isBelowHome(path)) {
 		if (home === undefined) throw new Error(`no home to resolve ${path} in`);
-		return posix.join(home, path.slice(2));
+		return posix.normalize(expandHome(path, home));
 	}
 	if (cwd === undefined || !cwd.startsWith("/")) {
 		throw new Error(
@@ -115,7 +87,7 @@ async function filesAmong(
 	paths: readonly string[],
 ): Promise<readonly boolean[]> {
 	const result = await machine.exec({
-		argv: ["/bin/sh", "-c", SCRIPT, "devhub-path-links", ...paths],
+		argv: machineScript(SCRIPT, paths, "devhub-path-links"),
 		deadline: OperationDeadline.in(TIMEOUT_MS),
 		cancel: new CancellationToken(),
 		limits: {
@@ -126,15 +98,17 @@ async function filesAmong(
 		},
 	});
 	if (result.code !== 0) {
-		throw new Error(
-			`DevHub は${machinePrefix(machine.where, "で") === "" ? "" : ` ${machinePrefix(machine.where, "で").trimEnd()}`}、会話中のどのパスがファイルかを確かめられませんでした (exit ${String(result.code ?? result.signal)}): ${result.stderr.toString("utf8").trim()}`,
+		const failed = `${joined("DevHub は", machinePrefix(machine.names, "で"))}、会話中のどのパスがファイルかを確かめられませんでした`;
+		throw new Refusal(
+			`${failed} (${exitOf(result)}): ${programSaid(result.stderr.toString("utf8"))}`,
+			`${failed}。`,
 		);
 	}
 	const lines = result.stdout.toString("utf8").split("\n");
 	if (lines.at(-1) === "") lines.pop();
 	if (lines.length !== paths.length) {
-		throw new Error(
-			`${machinePrefix(machine.where)}/bin/sh に ${paths.length} 個のパスを尋ねましたが、答えは ${lines.length} 個でした`,
+		throw new Refusal(
+			`${machinePrefix(machine.names)}/bin/sh に ${paths.length} 個のパスを尋ねましたが、答えは ${lines.length} 個でした`,
 		);
 	}
 	return lines.map((line) => line === "1");
@@ -145,23 +119,19 @@ async function filesAmong(
  * lines from–to are selected whole, the last to its end — a column past a
  * line's end is its end, as the editor clamps it.
  */
-export function fileSelection(range: unknown): FileSelection | undefined {
-	if (range === undefined) return undefined;
-	const wire = range as Partial<Record<string, unknown>> | null;
-	const whole = (value: unknown): value is number =>
-		Number.isInteger(value) && (value as number) >= 1;
-	if (wire?.["kind"] === "line" && whole(wire["line"]) && whole(wire["column"]))
-		return { line: wire["line"], column: wire["column"] };
-	if (
-		wire?.["kind"] === "lines" &&
-		whole(wire["from"]) &&
-		whole(wire["to"]) &&
-		wire["to"] >= wire["from"]
-	)
-		return {
-			line: wire["from"],
-			column: 1,
-			end: { line: wire["to"], column: Number.MAX_SAFE_INTEGER },
-		};
-	throw new Error(`${JSON.stringify(range)} is not a place in a file`);
+export function fileSelection(
+	range: FileRange | undefined,
+): FileSelection | undefined {
+	switch (range?.kind) {
+		case undefined:
+			return undefined;
+		case "line":
+			return { line: range.line, column: range.column };
+		case "lines":
+			return {
+				line: range.from,
+				column: 1,
+				end: { line: range.to, column: Number.MAX_SAFE_INTEGER },
+			};
+	}
 }

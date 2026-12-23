@@ -14,8 +14,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	GitHubUnavailable,
-	readGitHubApis,
-	resetGitHubCalls,
+	gitHubBudgets,
+	resetGitHubBudgets,
 } from "./githubHttp.js";
 import {
 	GitHubRest,
@@ -56,7 +56,7 @@ beforeEach(async () => {
 	inFlight = 0;
 	mostInFlight = 0;
 	delayMs = 0;
-	resetGitHubCalls();
+	resetGitHubBudgets();
 	server = createServer((request, response) => {
 		let sent = "";
 		request.on("data", (chunk: Buffer) => {
@@ -105,7 +105,7 @@ function answerRequest(
 }
 
 afterEach(async () => {
-	resetGitHubCalls();
+	resetGitHubBudgets();
 	await new Promise<void>((resolve) => {
 		server.close(() => {
 			resolve();
@@ -197,7 +197,7 @@ describe("conditional requests", () => {
 		await rest.get("/x", "t");
 		await rest.get("/x", "t");
 		await rest.get("/x", "t");
-		expect(readGitHubApis(0).rest.rates).toEqual([
+		expect(gitHubBudgets().rest.rates).toEqual([
 			{
 				resource: "core",
 				limit: 5000,
@@ -207,7 +207,7 @@ describe("conditional requests", () => {
 				readAt: expect.any(Number) as number,
 			},
 		]);
-		expect(readGitHubApis(0).graphql.rates).toEqual([]);
+		expect(gitHubBudgets().graphql.rates).toEqual([]);
 	});
 
 	it("leaves a URL alone for its X-Poll-Interval, answering with what it has", async () => {
@@ -269,9 +269,9 @@ describe("pagination", () => {
 	it("follows rel=next, each page conditional, and joins the pages", async () => {
 		route = paged({});
 		const rest = new GitHubRest({ base });
-		const first = await rest.get("/items?page=1", "t", { pages: 5 });
+		const first = await rest.get("/items?page=1", "t", { more: () => true });
 		expect(first.body).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
-		const again = await rest.get("/items?page=1", "t", { pages: 5 });
+		const again = await rest.get("/items?page=1", "t", { more: () => true });
 		expect(again).toMatchObject({
 			changed: false,
 			body: [{ n: 1 }, { n: 2 }, { n: 3 }],
@@ -290,20 +290,25 @@ describe("pagination", () => {
 		const etags: Record<string, string> = {};
 		route = paged(etags);
 		const rest = new GitHubRest({ base });
-		await rest.get("/items?page=1", "t", { pages: 5 });
+		await rest.get("/items?page=1", "t", { more: () => true });
 		etags["2"] = '"p2-moved"';
-		expect((await rest.get("/items?page=1", "t", { pages: 5 })).changed).toBe(
-			true,
-		);
+		expect(
+			(await rest.get("/items?page=1", "t", { more: () => true })).changed,
+		).toBe(true);
 	});
 
-	it("stops at the pages asked for", async () => {
+	it("reads on only past a page it is told to", async () => {
 		route = paged({});
 		const rest = new GitHubRest({ base });
-		expect((await rest.get("/items?page=1", "t", { pages: 1 })).body).toEqual([
-			{ n: 1 },
-			{ n: 2 },
-		]);
+		const pages: unknown[] = [];
+		const answer = await rest.get("/items?page=1", "t", {
+			more: (page) => {
+				pages.push(page);
+				return false;
+			},
+		});
+		expect(answer).toMatchObject({ body: [{ n: 1 }, { n: 2 }], pages: 1 });
+		expect(pages).toEqual([[{ n: 1 }, { n: 2 }]]);
 		expect(seen).toHaveLength(1);
 	});
 
@@ -338,24 +343,27 @@ describe("limits", () => {
 		now = 10_000;
 		await expect(rest.get("/x", "t")).rejects.toThrow(/retry after 30 s/u);
 		expect(seen).toHaveLength(1);
-		expect(rest.state().pausedUntil).toBe(30_000);
+		expect(gitHubBudgets().rest.hold?.until).toBe(30_000);
 		// Refused unsent, and said as a rate limit's failure all the same:
 		// the board never shows the last good reading as budget meanwhile.
-		expect(readGitHubApis(0).rest.lastFailure).toMatchObject({
+		expect(gitHubBudgets().rest.lastFailure).toMatchObject({
 			at: 10_000,
 			rateLimited: true,
-			reason: expect.stringMatching(/not asking again before/u) as string,
+			reason: {
+				message: expect.stringMatching(/not asking again before/u) as string,
+				shown: expect.stringContaining("読み込みを止めています") as string,
+			},
 		});
 		now = 30_001;
 		await expect(rest.get("/x", "t")).resolves.toMatchObject({ changed: true });
-		expect(readGitHubApis(0).rest.lastOkAt).toBe(30_001);
+		expect(gitHubBudgets().rest.lastOkAt).toBe(30_001);
 	});
 
 	it("says a 404 as GitHub's answer, not as a failure of the API", async () => {
 		route = () => ({ status: 404, body: { message: "Not Found" } });
 		const rest = new GitHubRest({ base, now: () => 5 });
 		await expect(rest.get("/x", "t")).rejects.toThrow(/404/u);
-		expect(readGitHubApis(0).rest.lastFailure).toBeUndefined();
+		expect(gitHubBudgets().rest.lastFailure).toBeUndefined();
 	});
 
 	it("backs off a secondary limit said without retry-after: a minute, then doubling", async () => {
@@ -366,10 +374,12 @@ describe("limits", () => {
 		let now = 0;
 		const rest = new GitHubRest({ base, now: () => now });
 		await expect(rest.get("/x", "t")).rejects.toThrow(GitHubUnavailable);
-		expect(rest.state().pausedUntil).toBe(SECONDARY_BACKOFF_MS);
+		expect(gitHubBudgets().rest.hold?.until).toBe(SECONDARY_BACKOFF_MS);
 		now = SECONDARY_BACKOFF_MS + 1;
 		await expect(rest.get("/x", "t")).rejects.toThrow(GitHubUnavailable);
-		expect(rest.state().pausedUntil).toBe(now + 2 * SECONDARY_BACKOFF_MS);
+		expect(gitHubBudgets().rest.hold?.until).toBe(
+			now + 2 * SECONDARY_BACKOFF_MS,
+		);
 	});
 
 	it("waits for the reset when the primary limit is used up", async () => {
@@ -387,8 +397,8 @@ describe("limits", () => {
 		await expect(rest.get("/x", "t")).rejects.toThrow(
 			/API rate limit exceeded/u,
 		);
-		expect(rest.state().pausedUntil).toBe(100_000);
-		expect(readGitHubApis(0).rest.rates[0]).toMatchObject({
+		expect(gitHubBudgets().rest.hold?.until).toBe(100_000);
+		expect(gitHubBudgets().rest.rates[0]).toMatchObject({
 			resource: "core",
 			remaining: 0,
 		});
@@ -398,7 +408,7 @@ describe("limits", () => {
 		route = () => ({ status: 429, body: { message: "Too Many Requests" } });
 		const rest = new GitHubRest({ base, now: () => 0 });
 		await expect(rest.get("/x", "t")).rejects.toThrow(GitHubUnavailable);
-		expect(rest.state().pausedUntil).toBe(SECONDARY_BACKOFF_MS);
+		expect(gitHubBudgets().rest.hold?.until).toBe(SECONDARY_BACKOFF_MS);
 	});
 
 	it("says a 404 with its status, so a reader can tell no such thing from a refusal", async () => {
@@ -408,7 +418,7 @@ describe("limits", () => {
 			.get("/repos/o/r/issues/9", "t")
 			.catch((error: unknown) => error);
 		expect((failure as GitHubUnavailable).status).toBe(404);
-		expect(rest.state().pausedUntil).toBeUndefined();
+		expect(gitHubBudgets().rest.hold?.until).toBeUndefined();
 	});
 
 	it("keeps at most maxConcurrent requests in flight", async () => {
@@ -462,7 +472,7 @@ describe("writes", () => {
 			body: '{"assignees":["me"]}',
 			auth: "bearer t",
 		});
-		expect(readGitHubApis(0).rest.lastOkAt).toEqual(expect.any(Number));
+		expect(gitHubBudgets().rest.lastOkAt).toEqual(expect.any(Number));
 	});
 
 	it("answers an empty 2xx with nothing", async () => {

@@ -8,12 +8,13 @@
  * it is E20, as Vim's.
  */
 
+import { vimError } from "../../../model/vimErrors";
 import type { MotionContext, MotionResult } from "../context";
-import { fileMarks, isFileMark, markName, marks } from "../actions/marks";
-import { clampPos, isVisual } from "../cursors";
+import { markAt, markName } from "../actions/marks";
+import { clampPos } from "../cursors";
 import { defineMotion } from "../registry";
 import { isBlank } from "../text";
-import type { BufferId, Pos } from "../types";
+import { isVisual, type BufferId, type Pos } from "../types";
 
 function markPos(
   ctx: MotionContext,
@@ -21,30 +22,20 @@ function markPos(
   const char = ctx.chars[0];
   const name = markName(char);
   if (name === undefined) {
-    ctx.error(`E78: そのマークはありません`);
+    ctx.error(vimError.notAMark);
     return undefined;
   }
-  let pos: Pos | undefined;
-  if (isFileMark(name)) {
-    const mark = ctx.get(fileMarks).get(name);
-    if (mark && mark.buffer !== ctx.buffer.id) {
-      // Vim's getmark(changefile): only a plain jump changes the buffer
-      if (ctx.operator !== undefined || isVisual(ctx.mode)) {
-        ctx.error("E20: マークが設定されていません");
-        return undefined;
-      }
-      return { pos: mark.pos, buffer: mark.buffer };
-    }
-    pos = mark?.pos;
-  } else {
-    pos = ctx.get(marks).get(name);
-    if (pos === undefined && name === "'") pos = { lineNumber: 1, column: 1 };
-  }
-  if (pos === undefined) {
-    ctx.error("E20: マークが設定されていません");
+  const mark = markAt(ctx, name);
+  const elsewhere = mark !== undefined && mark.buffer !== ctx.buffer.id;
+  if (
+    mark === undefined ||
+    // Vim's getmark(changefile): only a plain jump changes the buffer
+    (elsewhere && (ctx.operator !== undefined || isVisual(ctx.mode)))
+  ) {
+    ctx.error(vimError.markNotSet);
     return undefined;
   }
-  return clampPos(ctx.buffer, pos, "normal");
+  return elsewhere ? mark : clampPos(ctx.buffer, mark.pos, "normal");
 }
 
 export const markExact = defineMotion({

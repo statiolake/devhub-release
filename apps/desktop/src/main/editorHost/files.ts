@@ -4,82 +4,80 @@
  * on the Workspace's `Runtime`, so an SSH Workspace edits the files on its
  * host.
  *
- * - **Read**: `stat` and the file's size (`wc -c` on its machine), then
- *   its bytes (`head -c` of that size and a little more, to tell a file
- *   that grew while it was read: it is read again), through `Runtime.exec`
- *   as a write's bytes go. Past `MAX_FILE_BYTES` a file is refused; past
- *   `confirmBytes` (VS Code's large-file confirmation limit, by machine) it
- *   is said to be large (`kind: "large"`) unless the read says it may be
- *   (`large: true`): the page asks first. The bytes become text here, in
- *   DevHub, whichever machine they are on (`textEncoding.ts`, `decodeFile`:
- *   a BOM, else UTF-8, else Shift_JIS or EUC-JP; binary or undecidable,
- *   refused). The BOM is taken off the text and said (`bom`), to be put
- *   back on a write, with the encoding (`encoding`); line ends stay as the
- *   file has them (Monaco keeps a file's CRLF). The hash is the sha256 of
- *   the file's bytes, as its machine takes it.
+ * - **Read** and **write** are one act each on the file's machine
+ *   (`Runtime.readFile`, `Runtime.saveFile`): one command there, no child
+ *   process here. What makes a file one that is not read, or not written, is
+ *   looked at in that same act.
+ * - **Read**: past `MAX_FILE_BYTES` a file is refused; past `confirmBytes`
+ *   (VS Code's large-file confirmation limit, by machine) it is said to be
+ *   large (`kind: "large"`) unless the read says it may be (`large: true`):
+ *   the page asks first. Neither is sent. A file that changed while it was
+ *   read is read again. The bytes become text here, in DevHub, whichever
+ *   machine they are on (`textEncoding.ts`, `decodeFile`: a BOM, else UTF-8,
+ *   else Shift_JIS or EUC-JP; binary or undecidable, refused). The BOM is
+ *   taken off the text and said (`bom`), to be put back on a write, with the
+ *   encoding (`encoding`); line ends stay as the file has them (Monaco keeps
+ *   a file's CRLF). The hash is the sha256 of the file's bytes.
  *   A followed file read again in the background decodes as the page's
  *   last read of it asked, or in the encoding DevHub last wrote it in.
  * - **Write**: the text in the buffer's encoding (`encodeText`: a
  *   character it does not have refuses the write, named, never a `?`),
- *   with its BOM. The file's hash is taken first (`sha256sum`, or
- *   `shasum -a 256`, on its machine: the file is not read here), and when it
- *   is not the one the buffer was read at (or the file is there when the buffer was
- *   new) the write is refused as changed (`E949`), unless `force` (`:w!`).
- *   The text goes as stdin to `sh -c 'cat > "$1"'` through `Runtime.exec`
- *   rather than `writeTextFile`: a redirection truncates the file and keeps
- *   its mode on both machines, where the remote `writeTextFile` sets the
- *   mode it is given (an executable script would lose its `x`). A new file
- *   gets the machine's umask. Between the check and the write there is a
- *   small window, on SSH most: this is a check, not a lock.
+ *   with its BOM. When the file is not the one the buffer was read at (or is
+ *   there when the buffer was new) the write is refused as changed (`E949`),
+ *   unless `force` (`:w!`). The file keeps its mode, owner and links; a new
+ *   one gets the machine's umask. A connection lost in the middle leaves the
+ *   file as it was, or saved whole.
  * - **Watching** the paths the page has loaded (`watch`): locally an
  *   `fs.watch` of each one's directory; on another machine, which has no
  *   watch to offer, a poll at its cadence (`RuntimeCadence`), as Review does.
- *   A path whose hash (taken on its machine, as for a write) is not the one
- *   last read or written is read again and said (`onChange`): its text, or
- *   that it is gone. A path being written is
- *   not looked at until the write is done.
+ *   One round is one command, whatever is followed: it says the version of
+ *   each path, and only what is not at the version last read or written is
+ *   looked at by itself. That look names the version too, so only a file that
+ *   changed is sent; it is said (`onChange`) with its text, or that it is
+ *   gone. A look that could not read it (its machine does not answer) tells
+ *   of no change, and the next is still told from what the page has. A path
+ *   being written is not looked at until the write is done.
+ *   A watch that ends is begun again by itself, and everything in its folder
+ *   looked at then (`runtime/followedFolder.ts`); a poll goes on, and looks
+ *   at once when its machine is back (`lookAgain`) and when the person comes
+ *   to the Editor (`arrived`).
  *
  * **Container files** (`docs/container-workspaces.md` "Path
  * mapping") are read, written and polled the same way, through the
  * Workspace's container toolchain: `EditorFiles` asks for its runtime at
- * every look, so a rebuilt container (another toolchain) is read anew, and
- * a container's side has no tree operations (`TreeRuntime`).
+ * every look, so a rebuilt container (another toolchain) is read anew. The
+ * file tree is the machine's: a container's side is asked for no listing and
+ * no act.
  *
- * The file tree (Wave P, FT1) works here too:
+ * The file tree works here too:
  *
  * - **Listing** a directory (`list`): `runtime.readdir`, every entry, dot
  *   files included; the page sorts them.
- * - **Create** (`create`): refused when something is at the path; the
- *   directories on the way are made (`a/b/c.txt` in one go, as nvim-tree
- *   does), then the directory, or an empty file through
- *   `sh -c 'set -C; : > "$1"'` (no clobber, the machine's umask).
- * - **Rename** (`rename`): refused when the new path is taken; `mv` on the
- *   machine. The old path, and every path under a renamed directory, is no
- *   longer followed from here on, so its going is not said as a deletion:
- *   the page points the buffers at the new path.
- * - **Delete** (`remove`): `removeTree`, for a workspace edit's delete. A
- *   loaded buffer of it hears of it as of any deletion (E211).
- * - **The tree's operations** (`treeOp`, `EditorTreeOpWire`) are confined
- *   to the tree's root: each path is resolved on the machine (`realpath`
- *   of its folder, symbolic links followed, so a link that points out of
- *   the root does not take an operation with it; a link row itself is
- *   moved or trashed as the link) and refused unless it is under the
- *   root's own resolved path; the root itself is never renamed, moved or
- *   trashed. A move or a copy (`transfer`) follows `transferPlan` (never
- *   into itself) and lands under `freeName`'s name (`a copy.txt`), never
- *   over anything. A trash goes to the Trash (`trash`, `shell.trashItem`,
- *   this Mac only), never deleted for good: on another machine it is
- *   refused, and said.
+ * - **Its acts** (`treeOp`, `EditorTreeOpWire`) are each one command on the
+ *   machine (`treeActs.ts`), what refuses them looked at in it: a path that
+ *   resolves (symbolic links followed) outside the tree's root (a link row
+ *   itself is moved or trashed as the link; the root itself never is), a
+ *   taken name, a folder into itself, nothing there. A create makes the
+ *   directories on the way (`a/b/c.txt` in one go, as nvim-tree does). A
+ *   move or a copy (`transfer`) lands under a free name (`a copy.txt`),
+ *   never over anything. A trash goes to the Trash (`trash`,
+ *   `shell.trashItem`, this Mac only), never deleted for good: on another
+ *   machine it is refused, and said.
+ * - **A workspace edit's** `create`, `rename` and `remove` are the same acts,
+ *   anywhere on the machine. A loaded buffer of what is removed hears of it
+ *   as of any deletion (E211).
+ * - What was moved, and every path under it, is no longer followed from
+ *   there, so its going is not said as a deletion: the page points the
+ *   buffers at the new path.
  * - **Following listings** (`watchDirectories`): the tree's open
  *   directories, as files are followed: an `fs.watch` of each locally, a
- *   poll at the cadence elsewhere. A directory whose names (or kinds)
+ *   poll at the cadence elsewhere. The page names one once it has just
+ *   answered (`unlisted`). A directory whose names (or kinds)
  *   differ from what the page last got is listed again and said
- *   (`onListing`).
+ *   (`onListing`); while its machine does not answer, nothing is.
  */
 
-import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
-import { watch as watchDirectory, type FSWatcher } from "node:fs";
+import type { Decoding } from "../../model/textEncoding.js";
 import { posix } from "node:path";
 import type {
 	EditorDirectoryChangeWire,
@@ -91,18 +89,25 @@ import type {
 	EditorFileReadWire,
 	EditorFileWriteWire,
 	EditorFileWrittenWire,
-} from "../../ipc/contract.js";
-import { failureText } from "../../model/wire.js";
+} from "../../ipc/editorFiles.js";
+import { failureText, plainReason } from "../../model/failure.js";
+import { decodeFile, encodeText } from "./textEncoding.js";
 import {
-	freeName,
-	isWithin,
-	transferPlan,
-} from "../../model/fileTreeCommands.js";
-import { PROBE_LIMITS } from "../runtime/remoteShellRuntime.js";
-import { decodeFile, encodeText, type Decoding } from "./textEncoding.js";
-import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
+	followFolder,
+	type FolderWatch,
+	type FollowFailed,
+} from "../runtime/followedFolder.js";
+import { RuntimeFileError, type ToolchainRuntime } from "../runtime/runtime.js";
+import { ANY_VERSION, versionOf, type FileAsk } from "../runtime/wholeFile.js";
+import {
+	NOT_A_FILE,
+	readSettled,
+	saveUnanswered,
+} from "../runtime/wholeText.js";
+import { versionsBy, type Followed } from "../runtime/filesByCommand.js";
+import { listingVersion } from "../runtime/wholeFileScripts.js";
+import { actPaths, treeAct, type FileTreeAct } from "./treeActs.js";
+import { isWithin } from "../../model/pathWithin.js";
 
 /**
  * The largest file the Editor opens (256 MiB): Monaco's own bound on
@@ -113,23 +118,14 @@ import { CancellationToken } from "../terminal/ports.js";
  */
 export const MAX_FILE_BYTES = 256 * 1024 * 1024;
 /**
- * Above this a file is opened only once the person says so: VS Code's
- * `getLargeFileConfirmationLimit` (`platform/files/common/files.ts`), 10 MB
- * on another machine (the whole file crosses the link) and 1024 MB on this
- * one, which is past `MAX_FILE_BYTES`: a local file is never asked about.
+ * Above this a file on another machine is opened only once the person says
+ * so, since the whole of it crosses the link: VS Code's limit there
+ * (`getLargeFileConfirmationLimit`, `platform/files/common/files.ts`). A
+ * file on this machine is opened or refused, never asked about.
  */
 export const CONFIRM_REMOTE_BYTES = 10 * 1024 * 1024;
-export const CONFIRM_LOCAL_BYTES = 1024 * 1024 * 1024;
 /** How long after a directory's event its files are read again. */
 const SETTLE_MS = 100;
-/** How long a read or a write of a file may go without an answer: 2 minutes, or 128 KiB/s for a large one. */
-function transferDeadlineMs(bytes: number): number {
-	return Math.max(120_000, Math.ceil(bytes / (128 * 1024)) * 1000);
-}
-/** How long a size or a hash may take on the file's machine (a hash reads the whole file there). */
-const PROBE_DEADLINE_MS = 60_000;
-/** How many times a file that changes while it is read is read again. */
-const READ_TRIES = 3;
 
 export type FileRead = EditorFileReadWire;
 /** A write, by its path on the side this `EditorFiles` works on. */
@@ -146,7 +142,7 @@ export interface FileChange {
 export interface EditorFilesOptions {
 	/** `fs.watch` here (the Workspace is on this machine); otherwise a poll. */
 	readonly local: boolean;
-	/** Above this size a read asks first (`kind: "large"`); VS Code's limit for the machine by default. */
+	/** Above this size a read asks first (`kind: "large"`): by default `CONFIRM_REMOTE_BYTES` where the files are not `local`, and never where they are. */
 	readonly confirmBytes?: number;
 	/** The poll's interval: the machine's cadence (`repositoryPollMs`). */
 	readonly pollMs: number;
@@ -166,18 +162,19 @@ export interface EditorFilesOptions {
 	 * (`shell/privacyRefusals.ts`). Only for a Workspace on this Mac.
 	 */
 	accessFailed?(act: FilesAct, failure: unknown, path: string): void;
+	/**
+	 * Where it is said that a folder on this machine cannot be followed, and
+	 * that it is again (`shell/unfollowedFolders.ts`).
+	 */
+	unfollowed?(act: FilesAct, folder: string): FollowFailed;
 }
 
 /** What a file access was for: a file (the Editor's) or the file tree. */
 export type FilesAct = "file" | "tree";
 
-/** How long a create, rename or delete may take. */
-const PATH_DEADLINE_MS = 30_000;
-
-/** The hash a file's bytes have: what its machine's `sha256sum` says. */
-export function hashBytes(bytes: Uint8Array): string {
-	return createHash("sha256").update(bytes).digest("hex");
-}
+/** Which tool said it, before what it said. */
+const TOOL_PREFIX =
+	/^(?:\/bin\/)?(?:sh: (?:(?:line )?\d+: )?|(?:mv|cp|rm|mkdir|ls): )/u;
 
 /** How a read decodes when nothing says otherwise: by what the file is, Shift_JIS on a tie. */
 export const DETECT: Decoding = { fallback: "shift_jis" };
@@ -187,33 +184,38 @@ export const DETECT: Decoding = { fallback: "shift_jis" };
  * `ToolchainRuntime` has it, so a container's files are read and written
  * the same way.
  */
-export type FilesRuntime = Pick<ToolchainRuntime, "exec" | "stat" | "readdir">;
-/** What the file tree's create, rename and delete need too: a machine's `Runtime`. */
-export type TreeRuntime = FilesRuntime &
-	Pick<Runtime, "makeDirectory" | "removeTree" | "realpath">;
+export type FilesRuntime = Pick<
+	ToolchainRuntime,
+	"readFile" | "saveFile" | "readdir" | "exec"
+>;
 
-export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
+export class EditorFiles {
 	/**
-	 * Each watched path's hash as its machine takes it (`fingerprint`), as it
-	 * was last read or written; `null`: not there.
+	 * What each watched path was when it was last read or written: the hash
+	 * of the file's bytes, `null` when it was not there, and otherwise what
+	 * stood in the way of reading it (`Look`).
 	 */
 	private readonly known = new Map<string, string | null>();
 	/** How each followed path is decoded when it is read again (`check`): as last read, or as last written. */
 	private readonly decodings = new Map<string, Decoding>();
+	/** The file's own path of each that was read by another (a link): where a change of it is told. */
+	private readonly reals = new Map<string, string>();
 	private watched = new Set<string>();
 	/** Where the last read, write or tree act found the files (`resolve`). */
-	private held: Promise<R> | undefined;
+	private held: Promise<FilesRuntime> | undefined;
 	private readonly writing = new Set<string>();
 	/**
 	 * How many writes of DevHub's own each path has had begun: a look that
-	 * began before one (a poll's hash taken just before the write's `cat`)
+	 * began before one (a poll that hashed the file just before the write)
 	 * saw the file as it was before it, and is not a change.
 	 */
 	private readonly writes = new Map<string, number>();
-	private readonly directories = new Map<string, FSWatcher>();
+	private readonly directories = new Map<string, FolderWatch>();
 	private readonly due = new Map<string, ReturnType<typeof setTimeout>>();
 	private poll: ReturnType<typeof setInterval> | undefined;
 	private polling = false;
+	/** When the last round of the poll ended. */
+	private looked = -Infinity;
 	private closed = false;
 	/**
 	 * The looks DevHub began by itself (a poll round, a watch's settled
@@ -224,7 +226,13 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	/** Each followed directory's entries as the page last got them (`listingKey`). */
 	private readonly listed = new Map<string, string>();
 	private followedDirectories = new Set<string>();
-	private readonly directoryWatchers = new Map<string, FSWatcher>();
+	/**
+	 * The directories whose last listing failed. Following one on this
+	 * machine asks the disk on main's own thread (`fs.watch`), so one that
+	 * did not answer would stop DevHub: it is followed once it is listed.
+	 */
+	private readonly unlisted = new Set<string>();
+	private readonly directoryWatchers = new Map<string, FolderWatch>();
 	private readonly listingDue = new Map<
 		string,
 		ReturnType<typeof setTimeout>
@@ -236,7 +244,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	 * and the old one refuses everything (`container.ts`).
 	 */
 	constructor(
-		private readonly runtime: () => Promise<R>,
+		private readonly runtime: () => Promise<FilesRuntime>,
 		private readonly options: EditorFilesOptions,
 	) {}
 
@@ -250,8 +258,19 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		large = false,
 		atMost?: number,
 	): Promise<FileRead> {
-		const read = await this.look(this.resolve, path, decoding, large, atMost);
-		await this.know(this.resolve, path, read);
+		const { read, version } = await this.look(this.resolve, path, decoding, {
+			atMost: Math.min(
+				large ? MAX_FILE_BYTES : this.confirmBytes,
+				atMost ?? MAX_FILE_BYTES,
+				MAX_FILE_BYTES,
+			),
+		});
+		if (read === undefined)
+			throw new Error("a read that named no version was told it is the same");
+		// A file the person is asked about first was not read: what the page
+		// has of it, if anything, is what it was.
+		if (read.kind !== "large") this.known.set(path, version);
+		this.foundAt(path, read);
 		this.decodings.set(path, decoding);
 		return read;
 	}
@@ -261,7 +280,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	 * read, a write, the tree's), and held for the polls and watches after
 	 * it.
 	 */
-	private readonly resolve = (): Promise<R> => {
+	private readonly resolve = (): Promise<FilesRuntime> => {
 		const runtime = this.runtime();
 		this.held = runtime;
 		return runtime;
@@ -271,10 +290,10 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	 * Where a poll or a watch looks: where the last act found the files,
 	 * never asked again. A container's toolchain asked for is a reconnect,
 	 * which starts a stopped container (`container.ts`); a poll must not
-	 * start one the person stopped. Until the next act it is refused, and
-	 * said as a conflict.
+	 * start one the person stopped. Until the next act a look learns
+	 * nothing, and tells nothing.
 	 */
-	private readonly polled = (): Promise<R> =>
+	private readonly polled = (): Promise<FilesRuntime> =>
 		this.held ?? Promise.reject(new Error("nothing was read here yet"));
 
 	async write(request: FileWriteRequest): Promise<FileWritten> {
@@ -282,55 +301,51 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		this.writing.add(path);
 		this.writes.set(path, (this.writes.get(path) ?? 0) + 1);
 		try {
-			const runtime = await this.resolve();
-			const kind = await runtime.stat(path);
-			if (kind === "directory")
-				return { kind: "failed", reason: "フォルダです" };
-			const now =
-				kind === "absent"
-					? null
-					: await this.fingerprint(() => Promise.resolve(runtime), path);
-			if (!request.force && now?.startsWith("failed:"))
-				return {
-					kind: "failed",
-					reason: now.slice("failed:".length) || "読み込めませんでした",
-				};
-			if (!request.force && now !== request.hash) return { kind: "changed" };
 			const encoded = encodeText(request.text, request.encoding, request.bom);
 			if (encoded.kind === "refused")
 				return { kind: "failed", reason: encoded.reason };
-			const bytes = encoded.bytes;
-			const result = await runtime.exec({
-				argv: ["/bin/sh", "-c", 'cat > "$1"', "sh", path],
-				stdin: bytes,
-				deadline: OperationDeadline.in(transferDeadlineMs(bytes.length)),
-				cancel: new CancellationToken(),
-				limits: PROBE_LIMITS,
-			});
-			if (result.code !== 0) {
-				const said = result.stderr.toString("utf8").trim();
-				this.options.accessFailed?.("file", said, path);
-				return {
-					kind: "failed",
-					reason:
-						plainReason(said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "")) ||
-						"書き込めませんでした",
-				};
+			const saved = await (
+				await this.resolve()
+			).saveFile(
+				path,
+				encoded.bytes,
+				request.force ? ANY_VERSION : request.hash,
+			);
+			switch (saved.kind) {
+				case "changed":
+					return { kind: "changed" };
+				case "directory":
+				case "special":
+					return { kind: "failed", reason: NOT_A_FILE[saved.kind] };
+				case "refused":
+					return {
+						kind: "failed",
+						reason: saved.reason,
+						...(saved.unversioned ? { unversioned: true } : {}),
+					};
+				case "unanswered":
+					return {
+						kind: "failed",
+						reason: `${saveUnanswered(saved.reason)}。もう一度保存してください`,
+					};
+				case "written":
+					this.known.set(path, saved.version);
+					this.decodings.set(path, {
+						...(this.decodings.get(path) ?? DETECT),
+						encoding: request.encoding,
+					});
+					return {
+						kind: "written",
+						hash: saved.version,
+						bytes: encoded.bytes.length,
+						created: saved.created,
+					};
 			}
-			const hash = hashBytes(bytes);
-			this.known.set(path, hash);
-			this.decodings.set(path, {
-				...(this.decodings.get(path) ?? DETECT),
-				encoding: request.encoding,
-			});
-			return {
-				kind: "written",
-				hash,
-				bytes: bytes.length,
-				created: now === null,
-			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: this.failed("file", error, path) };
+			return {
+				kind: "failed",
+				reason: this.failed("file", error, path, "書き込めませんでした"),
+			};
 		} finally {
 			this.writing.delete(path);
 		}
@@ -344,11 +359,15 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if (!this.watched.has(path)) this.known.delete(path);
 		for (const path of [...this.decodings.keys()])
 			if (!this.watched.has(path)) this.decodings.delete(path);
+		for (const path of [...this.reals.keys()])
+			if (!this.watched.has(path)) this.reals.delete(path);
 		for (const path of [...this.writes.keys()])
 			if (!this.watched.has(path) && !this.writing.has(path))
 				this.writes.delete(path);
 		if (this.options.local) {
-			const wanted = new Set(paths.map((path) => posix.dirname(path)));
+			const wanted = new Set(
+				paths.flatMap((path) => this.namesOf(path).map(posix.dirname)),
+			);
 			for (const [directory, watcher] of this.directories)
 				if (!wanted.has(directory)) {
 					watcher.close();
@@ -356,6 +375,16 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				}
 			for (const directory of wanted) this.watchDirectory(directory);
 		} else this.updatePoll();
+	}
+
+	/** The machine is back: look at everything followed now, not at the next round. */
+	lookAgain(): void {
+		if (this.poll !== undefined) this.background(this.pollRound());
+	}
+
+	/** The person came to the Editor: as `lookAgain`, unless a round ended less than `minMs` ago. */
+	arrived(minMs: number): void {
+		if (performance.now() - this.looked >= minMs) this.lookAgain();
 	}
 
 	/** Poll (another machine) while anything is followed. */
@@ -375,223 +404,99 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	async list(directory: string): Promise<EditorListingWire> {
 		const listing = await this.listNow(directory);
 		this.listed.set(directory, listingKey(listing));
+		if (
+			this.options.local &&
+			!this.closed &&
+			listing.kind === "entries" &&
+			this.followedDirectories.has(directory)
+		)
+			this.watchListing(directory);
 		return listing;
 	}
 
-	/** Make `path`, a directory or an empty file, and the directories on the way. */
-	async create(
-		this: EditorFiles<TreeRuntime>,
-		path: string,
-		directory: boolean,
-	): Promise<EditorPathDoneWire> {
-		try {
-			const runtime = await this.resolve();
-			if ((await runtime.stat(path)) !== "absent")
-				return {
-					kind: "failed",
-					reason: `${posix.basename(path)} はすでにあります`,
-				};
-			await runtime.makeDirectory(directory ? path : posix.dirname(path));
-			if (directory) return { kind: "done" };
-			return await this.shell(['set -C; : > "$1"', path]);
-		} catch (error: unknown) {
-			return { kind: "failed", reason: this.failed("tree", error, path) };
-		}
+	/** Make `path`, a directory or an empty file, and the directories on the way: a workspace edit's, anywhere. */
+	async create(path: string, directory: boolean): Promise<EditorPathDoneWire> {
+		return only(await this.act({ kind: "create", root: "/", path, directory }));
 	}
 
 	/** Move `from` to `to` (the directories on the way made); refused when `to` is taken. */
-	async rename(
-		this: EditorFiles<TreeRuntime>,
-		from: string,
-		to: string,
-	): Promise<EditorPathDoneWire> {
-		try {
-			const runtime = await this.resolve();
-			if ((await runtime.stat(from)) === "absent")
-				return {
-					kind: "failed",
-					reason: `${posix.basename(from)} はもうありません`,
-				};
-			if ((await runtime.stat(to)) !== "absent")
-				return {
-					kind: "failed",
-					reason: `${posix.basename(to)} はすでにあります`,
-				};
-			await runtime.makeDirectory(posix.dirname(to));
-			const done = await this.shell(['mv -- "$1" "$2"', from, to]);
-			if (done.kind === "done") this.forget(from);
-			return done;
-		} catch (error: unknown) {
-			return { kind: "failed", reason: this.failed("tree", error, from) };
-		}
+	async rename(from: string, to: string): Promise<EditorPathDoneWire> {
+		return only(await this.act({ kind: "rename", root: "/", from, to }));
 	}
 
 	/** Delete `path`, and everything in it. */
-	async remove(
-		this: EditorFiles<TreeRuntime>,
-		path: string,
-	): Promise<EditorPathDoneWire> {
-		try {
-			await (await this.resolve()).removeTree(path);
-			return { kind: "done" };
-		} catch (error: unknown) {
-			return { kind: "failed", reason: this.failed("tree", error, path) };
-		}
+	async remove(path: string): Promise<EditorPathDoneWire> {
+		return only(await this.act({ kind: "remove", root: "/", paths: [path] }));
 	}
 
 	/**
 	 * One of the file tree's operations, confined to its root
 	 * (`EditorTreeOpWire`): what it made, and what it could not, with why.
 	 */
-	async treeOp(
-		this: EditorFiles<TreeRuntime>,
-		op: EditorTreeOpWire,
-	): Promise<EditorTreeDoneWire> {
-		const done: { from?: string; path: string }[] = [];
-		const failed: { path: string; reason: string }[] = [];
-		const fail = (path: string, reason: string) => {
-			failed.push({ path, reason });
-		};
-		let runtime: TreeRuntime;
-		let root: string;
-		try {
-			runtime = await this.resolve();
-			root = await runtime.realpath(op.root);
-		} catch (error: unknown) {
-			const reason = this.failed("tree", error, op.root);
-			const paths =
-				op.kind === "create"
-					? [op.path]
-					: op.kind === "rename"
-						? [op.from]
-						: op.paths;
-			return { done, failed: paths.map((path) => ({ path, reason })) };
-		}
-		const confine = new Confinement(runtime, root, (error, path) => {
-			this.options.accessFailed?.("tree", error, path);
-		});
-		const outside = (path: string) =>
-			`${posix.basename(path)} はツリーのルート (${op.root}) の外にあります`;
-		switch (op.kind) {
-			case "create": {
-				if (!(await confine.below(op.path))) {
-					fail(op.path, outside(op.path));
-					break;
-				}
-				const made = await this.create(op.path, op.directory);
-				if (made.kind === "done") done.push({ path: op.path });
-				else fail(op.path, made.reason);
-				break;
+	async treeOp(op: EditorTreeOpWire): Promise<EditorTreeDoneWire> {
+		if (op.kind !== "trash") return this.act(op);
+		const trash = this.options.trash;
+		if (trash === undefined)
+			return {
+				done: [],
+				failed: op.paths.map((path) => ({
+					path,
+					reason:
+						"このワークスペースは別のマシンにあるため、ゴミ箱に入れられません（完全には削除しません）",
+				})),
+			};
+		// The Trash is macOS's to fill: the machine is asked where each path is.
+		const { done: placed, failed } = await this.act({ ...op, kind: "place" });
+		const done: { path: string }[] = [];
+		const refused = [...failed];
+		for (const { path } of placed)
+			try {
+				await trash(path);
+				done.push({ path });
+			} catch (error: unknown) {
+				refused.push({ path, reason: this.failed("tree", error, path) });
 			}
-			case "rename": {
-				if (!(await confine.operand(op.from))) {
-					fail(op.from, outside(op.from));
-					break;
-				}
-				if (!(await confine.below(op.to))) {
-					fail(op.from, outside(op.to));
-					break;
-				}
-				const moved = await this.rename(op.from, op.to);
-				if (moved.kind === "done") done.push({ from: op.from, path: op.to });
-				else fail(op.from, moved.reason);
-				break;
-			}
-			case "transfer": {
-				const folder = await confine.folder(op.folder);
-				if (folder === undefined) {
-					for (const path of op.paths) fail(path, outside(op.folder));
-					break;
-				}
-				if ((await runtime.stat(op.folder)) !== "directory") {
-					for (const path of op.paths)
-						fail(path, `${posix.basename(op.folder)} はフォルダではありません`);
-					break;
-				}
-				for (const from of op.paths) {
-					const plan = transferPlan(from, op.folder, op.way);
-					if (plan.kind === "stay") continue;
-					if (plan.kind === "refused") {
-						fail(from, plan.why);
-						continue;
-					}
-					const source =
-						op.outside === true
-							? await confine.resolved(from)
-							: await confine.operand(from);
-					if (source === undefined) {
-						fail(from, outside(from));
-						continue;
-					}
-					// Into itself through a link: refused as a plain path is.
-					const resolvedPlan = transferPlan(source, folder, op.way);
-					if (resolvedPlan.kind === "refused") {
-						fail(from, resolvedPlan.why);
-						continue;
-					}
-					const went = await this.transferOne(runtime, from, op.folder, op.way);
-					if ("path" in went) done.push({ from, path: went.path });
-					else fail(from, went.reason);
-				}
-				break;
-			}
-			case "trash": {
-				const trash = this.options.trash;
-				for (const path of op.paths) {
-					if (trash === undefined) {
-						fail(
-							path,
-							"このワークスペースは別のマシンにあるため、ゴミ箱に入れられません (完全には削除しません)",
-						);
-						continue;
-					}
-					if ((await confine.operand(path)) === undefined) {
-						fail(path, outside(path));
-						continue;
-					}
-					try {
-						await trash(path);
-						done.push({ path });
-					} catch (error: unknown) {
-						fail(path, this.failed("tree", error, path));
-					}
-				}
-				break;
-			}
-		}
-		return { done, failed };
+		return { done, failed: refused };
 	}
 
-	/** `from` moved or copied into `folder`, under a free name (`freeName`). */
-	private async transferOne(
-		runtime: TreeRuntime,
-		from: string,
-		folder: string,
-		way: "move" | "copy",
-	): Promise<{ readonly path: string } | { readonly reason: string }> {
+	/** `act` done on the machine (`treeActs.ts`): what it made, and what it could not, with why. */
+	private async act(act: FileTreeAct): Promise<EditorTreeDoneWire> {
+		const done: { from?: string; path: string }[] = [];
+		const failed: { path: string; reason: string }[] = [];
+		let runtime: FilesRuntime;
 		try {
-			if ((await runtime.stat(from)) === "absent")
-				return { reason: `${posix.basename(from)} はもうありません` };
-			const name = await freeName(
-				posix.basename(from),
-				async (one) =>
-					(await runtime.stat(posix.join(folder, one))) !== "absent",
-			);
-			const to = posix.join(folder, name);
-			// Looked at again just before the act: a name taken meanwhile is
-			// still never overwritten.
-			const done = await this.shell([
-				`if [ -e "$2" ] || [ -L "$2" ]; then echo "$3 はすでにあります" >&2; exit 1; fi; ${way === "move" ? "mv" : "cp -R"} -- "$1" "$2"`,
-				from,
-				to,
-				name,
-			]);
-			if (done.kind !== "done") return { reason: done.reason };
-			if (way === "move") this.forget(from);
-			return { path: to };
+			runtime = await this.resolve();
 		} catch (error: unknown) {
-			return { reason: this.failed("tree", error, from) };
+			for (const path of actPaths(act))
+				failed.push({ path, reason: this.failed("tree", error, path) });
+			return { done, failed };
 		}
+		const moves =
+			act.kind === "rename" || (act.kind === "transfer" && act.way === "move");
+		for (const result of await treeAct(runtime, act))
+			switch (result.kind) {
+				case "done":
+					if (moves) this.forget(result.path);
+					done.push(
+						act.kind === "rename" || act.kind === "transfer"
+							? { from: result.path, path: result.to }
+							: { path: result.to },
+					);
+					break;
+				case "refused":
+					failed.push({ path: result.path, reason: result.reason });
+					break;
+				case "failed":
+					this.options.accessFailed?.("tree", result.reason, result.path);
+					failed.push({
+						path: result.path,
+						reason:
+							plainReason(result.reason.replace(TOOL_PREFIX, "")) ||
+							"失敗しました",
+					});
+					break;
+			}
+		return { done, failed };
 	}
 
 	/** Follow exactly these directories' entries (the tree's open ones). */
@@ -607,7 +512,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 					watcher.close();
 					this.directoryWatchers.delete(directory);
 				}
-			for (const directory of directories) this.watchListing(directory);
+			for (const directory of directories)
+				if (!this.unlisted.has(directory)) this.watchListing(directory);
 		} else this.updatePoll();
 	}
 
@@ -616,6 +522,10 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		if (this.closed || !this.followedDirectories.has(directory)) return;
 		const listing = await this.listNow(directory);
 		if (this.closed || !this.followedDirectories.has(directory)) return;
+		// What the page shows stands: that the machine does not answer is said
+		// of the machine (`Runtime.silence`), a disk of this one's that does not
+		// as a folder that is not followed.
+		if (listing.kind === "failed" && listing.unanswered) return;
 		const key = listingKey(listing);
 		if (this.listed.get(directory) === key) return;
 		this.listed.set(directory, key);
@@ -625,6 +535,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	private async listNow(directory: string): Promise<EditorListingWire> {
 		try {
 			const entries = await (await this.resolve()).readdir(directory);
+			this.unlisted.delete(directory);
 			return {
 				kind: "entries",
 				entries: entries.map((entry) => ({
@@ -633,56 +544,44 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				})),
 			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: this.failed("tree", error, directory) };
+			this.unlisted.add(directory);
+			return {
+				kind: "failed",
+				reason: this.failed("tree", error, directory),
+				...(answered(error) ? {} : { unanswered: true }),
+			};
 		}
 	}
 
 	/**
 	 * A failure's words for the page, and the failure handed on as it was
 	 * (`accessFailed`): the operation says its own failure, and a privacy
-	 * refusal is said besides.
+	 * refusal is said besides. `words`: what a file failure is said as when
+	 * DevHub has no plain words for it, with the machine's beside them.
 	 */
-	private failed(act: FilesAct, error: unknown, path: string): string {
+	private failed(
+		act: FilesAct,
+		error: unknown,
+		path: string,
+		words?: string,
+	): string {
 		this.options.accessFailed?.(act, error, path);
-		return plainReason(failureText(error));
-	}
-
-	/** `sh -c script sh args…` on the machine: done, or what it said. */
-	private async shell([
-		script,
-		...args
-	]: readonly string[]): Promise<EditorPathDoneWire> {
-		const result = await (
-			await this.resolve()
-		).exec({
-			argv: ["/bin/sh", "-c", script, "sh", ...args],
-			deadline: OperationDeadline.in(PATH_DEADLINE_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
-		});
-		if (result.code === 0) return { kind: "done" };
-		const said = result.stderr.toString("utf8").trim();
-		// The path the act is on: the file made, or the one moved or copied.
-		if (args[0] !== undefined)
-			this.options.accessFailed?.("tree", said, args[0]);
-		return {
-			kind: "failed",
-			reason:
-				plainReason(
-					said.replace(/^(?:\/bin\/)?(?:sh|mv|cp): (?:\d+: )?/u, ""),
-				) || "失敗しました",
-		};
+		if (words === undefined || !(error instanceof RuntimeFileError))
+			return plainReason(failureText(error));
+		const said = (error.code ?? "").replace(TOOL_PREFIX, "");
+		const plain = plainReason(said);
+		if (plain !== said) return plain;
+		return said === "" ? words : `${words}（${said}）`;
 	}
 
 	/** `path` and everything under it are no longer followed (renamed away). */
 	private forget(path: string): void {
-		const under = (one: string) => one === path || one.startsWith(`${path}/`);
 		for (const one of [...this.watched])
-			if (under(one)) this.watched.delete(one);
+			if (isWithin(one, path)) this.watched.delete(one);
 		for (const one of [...this.known.keys()])
-			if (under(one)) this.known.delete(one);
+			if (isWithin(one, path)) this.known.delete(one);
 		for (const [one, timer] of this.due)
-			if (under(one)) {
+			if (isWithin(one, path)) {
 				clearTimeout(timer);
 				this.due.delete(one);
 			}
@@ -690,25 +589,28 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 
 	private watchListing(directory: string): void {
 		if (this.directoryWatchers.has(directory)) return;
-		let watcher: FSWatcher;
-		try {
-			watcher = watchDirectory(directory, () => {
-				this.listingSoon(directory);
-			});
-		} catch (error: unknown) {
-			console.error(
-				`[devhub] the file tree does not follow ${directory}`,
-				error,
-			);
-			this.options.accessFailed?.("tree", error, directory);
-			return;
-		}
-		watcher.on("error", () => {
-			watcher.close();
-			this.directoryWatchers.delete(directory);
+		const again = () => {
 			this.listingSoon(directory);
-		});
-		this.directoryWatchers.set(directory, watcher);
+		};
+		this.directoryWatchers.set(
+			directory,
+			followFolder({
+				folder: directory,
+				changed: again,
+				anew: again,
+				trouble: this.trouble("tree", directory),
+			}),
+		);
+	}
+
+	/** What is told that `directory` cannot be followed, and that it is again. */
+	private trouble(act: FilesAct, directory: string): FollowFailed {
+		const said = this.options.unfollowed?.(act, directory);
+		return (failure) => {
+			if (failure !== undefined)
+				this.options.accessFailed?.(act, failure, directory);
+			said?.(failure);
+		};
 	}
 
 	private listingSoon(directory: string): void {
@@ -759,230 +661,138 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			this.writing.has(path) ||
 			(this.writes.get(path) ?? 0) !== writes;
 		if (away()) return;
-		// Its hash first, taken where the file is: only a file that changed
-		// is read (on another machine, the whole file over the link).
-		const now = await this.fingerprint(this.polled, path);
-		if (away()) return;
 		const was = this.known.get(path);
-		if (was === undefined) {
-			this.known.set(path, now);
-			return;
-		}
-		if (was === now) return;
+		// What the page has is named, so that only a file that changed is sent;
+		// what is no hash (`Look`) is no version of any file. A path not read
+		// yet (its name was just given to a buffer) has nothing: what is there
+		// now is what a change is told from.
+		const unless = was === undefined ? ANY_VERSION : (was ?? "absent");
 		// A watched path is a loaded buffer: it was opened, large or not.
-		const read = await this.look(
+		const { read, version } = await this.look(
 			this.polled,
 			path,
 			this.decodings.get(path) ?? DETECT,
-			true,
+			{ atMost: MAX_FILE_BYTES, unless },
 		);
 		if (away()) return;
-		await this.know(this.polled, path, read);
+		if (was === version) return;
+		// Not read is not changed: what the page has is what the next look is
+		// told from, so once it can be read, only a real change is said.
+		if (read?.kind === "refused" && read.failed) return;
+		this.known.set(path, version);
+		if (read !== undefined && this.foundAt(path, read))
+			this.watch([...this.watched]);
+		if (was === undefined || read === undefined) return;
 		this.options.onChange({ path, read });
 	}
 
-	/**
-	 * The file's hash, taken on its machine: the sha256 of its bytes (what a
-	 * read's `hash` is, for every file that opens), `null` when nothing is
-	 * there, `directory` for one, and `failed:…` when it cannot be taken.
-	 */
-	private async fingerprint(
-		at: () => Promise<R>,
-		path: string,
-	): Promise<string | null> {
-		let result;
-		try {
-			result = await (
-				await at()
-			).exec({
-				argv: [
-					"/bin/sh",
-					"-c",
-					[
-						'if [ -d "$1" ]; then echo directory',
-						'elif [ ! -e "$1" ] && [ ! -L "$1" ]; then echo absent',
-						'elif command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"',
-						'else shasum -a 256 < "$1"; fi',
-					].join("\n"),
-					"sh",
-					path,
-				],
-				deadline: OperationDeadline.in(PROBE_DEADLINE_MS),
-				cancel: new CancellationToken(),
-				limits: PROBE_LIMITS,
-			});
-		} catch (error: unknown) {
-			return `failed:${this.failed("file", error, path)}`;
-		}
-		const said = result.stdout.toString("utf8").trim().split(/\s+/u)[0] ?? "";
-		if (result.code !== 0) {
-			const stderr = result.stderr.toString("utf8").trim();
-			this.options.accessFailed?.("file", stderr, path);
-			return `failed:${stderr}`;
-		}
-		if (said === "absent") return null;
-		return said;
-	}
-
-	/** The file's size in bytes, on its machine. */
-	private async sizeOf(runtime: FilesRuntime, path: string): Promise<number> {
-		const result = await runtime.exec({
-			argv: ["/bin/sh", "-c", 'wc -c < "$1"', "sh", path],
-			deadline: OperationDeadline.in(PROBE_DEADLINE_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
-		});
-		const size = Number(result.stdout.toString("utf8").trim());
-		if (result.code !== 0 || !Number.isSafeInteger(size)) {
-			const said = result.stderr.toString("utf8").trim();
-			throw new Error(
-				said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "") ||
-					"its size could not be read",
-			);
-		}
-		return size;
+	/** Where the file read by `path` is, kept (`reals`); whether that is news. */
+	private foundAt(path: string, read: FileRead): boolean {
+		if (read.kind !== "text" || read.real === this.reals.get(path))
+			return false;
+		if (read.real === undefined) this.reals.delete(path);
+		else this.reals.set(path, read.real);
+		return true;
 	}
 
 	private get confirmBytes(): number {
 		return (
 			this.options.confirmBytes ??
-			(this.options.local ? CONFIRM_LOCAL_BYTES : CONFIRM_REMOTE_BYTES)
+			(this.options.local ? MAX_FILE_BYTES : CONFIRM_REMOTE_BYTES)
 		);
 	}
 
-	/** The file's first `bytes` bytes, as they are, on its machine. */
-	private async bytesOf(
-		runtime: FilesRuntime,
-		path: string,
-		bytes: number,
-	): Promise<Buffer> {
-		const result = await runtime.exec({
-			argv: [
-				"/bin/sh",
-				"-c",
-				'exec head -c "$1" -- "$2"',
-				"sh",
-				String(bytes),
-				path,
-			],
-			deadline: OperationDeadline.in(transferDeadlineMs(bytes)),
-			cancel: new CancellationToken(),
-			limits: { ...PROBE_LIMITS, stdoutBytes: bytes },
-		});
-		if (result.code !== 0) {
-			const said = result.stderr.toString("utf8").trim();
-			throw new Error(
-				said
-					.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "")
-					.replace(/^head: /u, "") || "読み込めませんでした",
-			);
-		}
-		return result.stdout;
-	}
-
+	/** Ask `path` of its machine, once: again only when it changed while it was read. */
 	private async look(
-		at: () => Promise<R>,
+		at: () => Promise<FilesRuntime>,
 		path: string,
 		decoding: Decoding,
-		large: boolean,
-		atMost?: number,
-	): Promise<FileRead> {
+		ask: FileAsk,
+	): Promise<Look> {
 		try {
 			const runtime = await at();
-			const kind = await runtime.stat(path);
-			if (kind === "absent") return { kind: "absent" };
-			if (kind === "directory")
-				return { kind: "refused", reason: "フォルダです" };
-			for (let tries = 1; ; tries++) {
-				const size = await this.sizeOf(runtime, path);
-				if (size > MAX_FILE_BYTES) return tooLarge();
-				if (
-					(!large && size > this.confirmBytes) ||
-					(atMost !== undefined && size > atMost)
-				)
-					return { kind: "large", bytes: size };
-				// A little more than its size, to tell a file that grew meanwhile.
-				const bytes = await this.bytesOf(runtime, path, size + 4096);
-				if (bytes.length !== size) {
-					// It changed while it was read: again, with its size now.
-					if (tries < READ_TRIES) continue;
+			const found = await readSettled(runtime, path, ask);
+			switch (found.kind) {
+				case "absent":
+					return { read: { kind: "absent" }, version: null };
+				case "directory":
+				case "special":
 					return {
-						kind: "refused",
-						reason: "読み込み中に変更されたため開きません",
+						read: { kind: "refused", reason: NOT_A_FILE[found.kind] },
+						version: found.kind,
+					};
+				case "refused":
+					return failedLook(found.reason);
+				case "large":
+					return {
+						read:
+							found.size > MAX_FILE_BYTES
+								? tooLarge()
+								: { kind: "large", bytes: found.size },
+						version: `large:${String(found.size)}`,
+					};
+				case "same":
+					return { read: undefined, version: found.version };
+				case "changing":
+					return {
+						read: {
+							kind: "refused",
+							reason: "読み込み中に変更されたため開きません",
+						},
+						version: found.kind,
+					};
+				case "bytes": {
+					const version = versionOf(found.bytes);
+					const decoded = decodeFile(found.bytes, decoding);
+					if (decoded.kind === "refused") return { read: decoded, version };
+					return {
+						read: {
+							...decoded,
+							hash: version,
+							...(found.real === undefined ? {} : { real: found.real }),
+						},
+						version,
 					};
 				}
-				const decoded = decodeFile(bytes, decoding);
-				if (decoded.kind === "refused") return decoded;
-				return {
-					kind: "text",
-					text: decoded.text,
-					encoding: decoded.encoding,
-					bom: decoded.bom,
-					...(decoded.ambiguous === undefined
-						? {}
-						: { ambiguous: decoded.ambiguous }),
-					hash: hashBytes(bytes),
-				};
 			}
 		} catch (error: unknown) {
-			return {
-				kind: "refused",
-				reason: this.failed("file", error, path),
-				failed: true,
-			};
+			return failedLook(
+				this.failed("file", error, path, "読み込めませんでした"),
+			);
 		}
 	}
 
-	/** What `path` is now known as, after `read`: its hash; the machine's for a file that did not open. */
-	private async know(
-		at: () => Promise<R>,
-		path: string,
-		read: FileRead,
-	): Promise<void> {
-		switch (read.kind) {
-			case "text":
-				this.known.set(path, read.hash);
-				return;
-			case "absent":
-				this.known.set(path, null);
-				return;
-			case "large":
-			case "refused":
-				this.known.set(path, await this.fingerprint(at, path));
-		}
+	/** The paths at which a change of the file at `path` is told. */
+	private namesOf(path: string): readonly string[] {
+		const real = this.reals.get(path);
+		return real === undefined ? [path] : [path, real];
 	}
 
 	private watchDirectory(directory: string): void {
 		if (this.directories.has(directory)) return;
-		let watcher: FSWatcher;
-		try {
-			watcher = watchDirectory(directory, (_event, name) => {
-				const which =
-					name === null
-						? [...this.watched].filter(
-								(path) => posix.dirname(path) === directory,
-							)
-						: [posix.join(directory, String(name))];
-				for (const path of which) if (this.watched.has(path)) this.soon(path);
-			});
-		} catch (error: unknown) {
-			// A directory that is gone has nothing to follow; its files read
-			// as deleted on the next look.
-			console.error(`[devhub] the Editor does not follow ${directory}`, error);
-			this.options.accessFailed?.("file", error, directory);
-			return;
-		}
-		watcher.on("error", (error) => {
-			console.error(
-				`[devhub] the Editor no longer follows ${directory}`,
-				error,
+		/** The files followed that are in it, or the one at `at`. */
+		const inIt = (at?: string) =>
+			[...this.watched].filter((path) =>
+				this.namesOf(path).some((name) =>
+					at === undefined ? posix.dirname(name) === directory : name === at,
+				),
 			);
-			watcher.close();
-			this.directories.delete(directory);
-			for (const path of this.watched)
-				if (posix.dirname(path) === directory) this.soon(path);
-		});
-		this.directories.set(directory, watcher);
+		this.directories.set(
+			directory,
+			followFolder({
+				folder: directory,
+				changed: (name) => {
+					for (const path of inIt(
+						name === null ? undefined : posix.join(directory, name),
+					))
+						this.soon(path);
+				},
+				anew: () => {
+					for (const path of inIt()) this.soon(path);
+				},
+				trouble: this.trouble("file", directory),
+			}),
+		);
 	}
 
 	private soon(path: string): void {
@@ -1001,36 +811,60 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		if (this.polling) return;
 		this.polling = true;
 		try {
-			for (const path of [...this.watched]) await this.check(path);
-			for (const directory of [...this.followedDirectories])
-				await this.checkListing(directory);
+			const followed: readonly Followed[] = [
+				...[...this.watched].map((path) => ({ path, as: "file" }) as const),
+				...[...this.followedDirectories].map(
+					(path) => ({ path, as: "folder" }) as const,
+				),
+			];
+			const versions = await this.polled().then(
+				(at) => versionsBy((asked) => at.exec(asked), followed, MAX_FILE_BYTES),
+				() => [],
+			);
+			// What is not as the page has it, or was not told, is looked at by
+			// itself: that look is the one that decides.
+			for (const [index, { path, as }] of followed.entries()) {
+				const has = (as === "file" ? this.known : this.listed).get(path);
+				if (has !== undefined && has === versions[index]) continue;
+				await (as === "file" ? this.check(path) : this.checkListing(path));
+			}
 		} finally {
 			this.polling = false;
+			this.looked = performance.now();
 		}
 	}
 }
 
+/** What became of the one path of an act. */
+function only({ failed }: EditorTreeDoneWire): EditorPathDoneWire {
+	const [refused] = failed;
+	return refused === undefined
+		? { kind: "done" }
+		: { kind: "failed", reason: refused.reason };
+}
+
 /**
- * A failure's words as the Editor says them (`docs/editor.md` "Feedback"):
- * plain Japanese for what a file system answers most (a shell's
- * `Permission denied`, Node's `EACCES: …`), the cause's own words
- * otherwise.
+ * Whether `error` is what the file system said of the path. A connection
+ * that is gone fails as itself (`ssh.ts`), a disk that does not answer as
+ * ETIMEDOUT: neither says anything of it.
  */
-export function plainReason(said: string): string {
-	const known: readonly [RegExp, string][] = [
-		[
-			/EACCES|EPERM|Permission denied|Operation not permitted/u,
-			"権限がありません",
-		],
-		[/ENOSPC|No space left on device/u, "ディスクに空きがありません"],
-		[/EROFS|Read-only file system/u, "読み取り専用のファイルシステムです"],
-		[/EISDIR|Is a directory/u, "フォルダです"],
-		[/ENOTDIR|Not a directory/u, "途中のパスがフォルダではありません"],
-		[/ENOENT|No such file or directory/u, "ファイルかフォルダがありません"],
-		[/EEXIST|File exists/u, "すでにあります"],
-	];
-	for (const [pattern, words] of known) if (pattern.test(said)) return words;
-	return said;
+function answered(error: unknown): boolean {
+	return error instanceof RuntimeFileError && error.code !== "ETIMEDOUT";
+}
+
+/** One look at a path: what the page is told, and what the next look is told apart from (`known`). */
+interface Look {
+	/** `undefined`: the version that was named is still there. */
+	readonly read: FileRead | undefined;
+	/** The hash of the file's bytes, `null` when nothing is there, else what stood in the way. */
+	readonly version: string | null;
+}
+
+function failedLook(reason: string): Look {
+	return {
+		read: { kind: "refused", reason, failed: true },
+		version: `failed:${reason}`,
+	};
 }
 
 function tooLarge(): FileRead {
@@ -1040,72 +874,8 @@ function tooLarge(): FileRead {
 	};
 }
 
-/** What a listing is, to tell a change: its names and kinds, in order. */
+/** What a listing is, to tell a change: the version of its names and kinds. */
 function listingKey(listing: EditorListingWire): string {
 	if (listing.kind === "failed") return `failed:${listing.reason}`;
-	return JSON.stringify(
-		listing.entries
-			.map((entry) => `${entry.directory ? "d" : "f"}${entry.name}`)
-			.sort(),
-	);
-}
-
-/**
- * Where the tree's paths really are (`EditorFiles.treeOp`): each resolved
- * on the machine against the root's resolved path, `root`.
- */
-class Confinement {
-	constructor(
-		private readonly runtime: TreeRuntime,
-		private readonly root: string,
-		/** A path that could not be resolved, as it failed (`accessFailed`). */
-		private readonly failed: (error: unknown, path: string) => void,
-	) {}
-
-	/**
-	 * `path` resolved: the deepest part of it that is there `realpath`ed,
-	 * the rest as written. A path with `..` or a NUL is never one.
-	 */
-	async resolved(path: string): Promise<string | undefined> {
-		if (
-			!path.startsWith("/") ||
-			path.includes("\0") ||
-			path.split("/").includes("..")
-		)
-			return undefined;
-		const rest: string[] = [];
-		let at = posix.normalize(path);
-		while (at !== "/" && (await this.runtime.stat(at)) === "absent") {
-			rest.unshift(posix.basename(at));
-			at = posix.dirname(at);
-		}
-		try {
-			return posix.join(await this.runtime.realpath(at), ...rest);
-		} catch (error: unknown) {
-			// Refused as outside the root, as a path that cannot be resolved
-			// is; the failure is handed on besides.
-			this.failed(error, at);
-			return undefined;
-		}
-	}
-
-	/** A path acted on (renamed, moved, copied, trashed): its folder resolved, itself as it is (a link stays a link). Under the root, never the root. */
-	async operand(path: string): Promise<string | undefined> {
-		const folder = await this.resolved(posix.dirname(path));
-		if (folder === undefined) return undefined;
-		const at = posix.join(folder, posix.basename(path));
-		return at !== this.root && isWithin(at, this.root) ? at : undefined;
-	}
-
-	/** A path to be made (a create's, a rename's new one): under the root, never the root. */
-	async below(path: string): Promise<boolean> {
-		const at = await this.resolved(path);
-		return at !== undefined && at !== this.root && isWithin(at, this.root);
-	}
-
-	/** A folder something lands in: the root or under it. */
-	async folder(path: string): Promise<string | undefined> {
-		const at = await this.resolved(path);
-		return at !== undefined && isWithin(at, this.root) ? at : undefined;
-	}
+	return listingVersion(listing.entries);
 }

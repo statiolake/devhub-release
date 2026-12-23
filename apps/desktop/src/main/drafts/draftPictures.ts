@@ -1,0 +1,133 @@
+/**
+ * The bytes of the pictures attached to drafts (`drafts.ts`, `docs/drafts.md`):
+ * a file each in `unsent-pictures/` beside `unsent.json`, readable by the
+ * person alone. The draft names it, and is the only thing that does.
+ *
+ * A file is named by what is in it, so a draft that goes from an Agent to its
+ * closed conversation and back takes its pictures along by their names, and
+ * one attached to two drafts is there once. One no draft names is removed
+ * (`sweep`).
+ *
+ * Together they are at most `PICTURES_KEPT`. One past that is not kept, which
+ * its composer says; none kept already is let go for it, since nobody would be
+ * told.
+ */
+
+import { megabytes } from "../../model/amounts.js";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { SentImage } from "../../model/conversation.js";
+import { isMissing, writeFileAtomic } from "../../model/atomicFile.js";
+import { failureText } from "../../model/failure.js";
+
+/** The most the pictures of all drafts take on disk together, in bytes. */
+export const PICTURES_KEPT = 200 * 1024 * 1024;
+
+/** A picture as its draft has it: everything of it but its bytes. */
+export interface KeptPicture {
+	readonly id: string;
+	/** Its file, by what is in it (`contentOf`). */
+	readonly file: string;
+	readonly bytes: number;
+	readonly mediaType: string;
+	readonly label: string;
+}
+
+const FILE = /^[0-9a-f]{64}$/u;
+
+/** `value` as `unsent.json` has a picture; undefined: it is none. */
+export function keptPicture(value: unknown): KeptPicture | undefined {
+	const { id, file, bytes, mediaType, label } = (value ?? {}) as Partial<
+		Record<keyof KeptPicture, unknown>
+	>;
+	if (
+		typeof id !== "string" ||
+		typeof file !== "string" ||
+		!FILE.test(file) ||
+		typeof bytes !== "number" ||
+		typeof mediaType !== "string" ||
+		typeof label !== "string"
+	)
+		return undefined;
+	return { id, file, bytes, mediaType, label };
+}
+
+const bytesOf = (image: SentImage): Buffer =>
+	Buffer.from(image.source.base64, "base64");
+
+const named = (bytes: Buffer): string =>
+	createHash("sha256").update(bytes).digest("hex");
+
+/** The name of the file `image` is in, if it is kept. */
+export const contentOf = (image: SentImage): string => named(bytesOf(image));
+
+export class DraftPictures {
+	readonly #folder: string;
+	/** The files there are, as of the last sweep and what was kept since. */
+	#files: Set<string> | undefined;
+
+	/** `sweeps`: the drafts of this run are all there are, so a picture none of them names is nobody's. */
+	constructor(
+		folder: string,
+		private readonly sweeps = true,
+	) {
+		this.#folder = folder;
+	}
+
+	/**
+	 * Keep `image` beside `others`, every picture kept now: as its draft is to
+	 * name it, on disk by then. A sentence where it is not kept: why.
+	 */
+	keep(
+		id: string,
+		image: SentImage,
+		others: readonly KeptPicture[],
+	): KeptPicture | string {
+		const bytes = bytesOf(image);
+		const file = named(bytes);
+		const sizes = new Map(others.map((one) => [one.file, one.bytes]));
+		if (!sizes.has(file)) {
+			const total = [...sizes.values()].reduce((sum, one) => sum + one, 0);
+			if (total + bytes.length > PICTURES_KEPT)
+				return `送っていない画像を残せる上限（合わせて ${megabytes(PICTURES_KEPT)}）に達しています。ほかの下書きを送るか、その画像を外してから付け直すと残せます。`;
+			writeFileAtomic(join(this.#folder, file), bytes);
+			this.#files?.add(file);
+		}
+		return {
+			id,
+			file,
+			bytes: bytes.length,
+			mediaType: image.mediaType,
+			label: image.label,
+		};
+	}
+
+	/** The picture with its bytes; thrown when its file cannot be read. */
+	read({ file, mediaType, label }: KeptPicture): SentImage {
+		const base64 = readFileSync(join(this.#folder, file)).toString("base64");
+		return { mediaType, label, source: { kind: "data", base64 } };
+	}
+
+	/** Remove every file but those of `kept`. */
+	sweep(kept: readonly KeptPicture[]): void {
+		if (!this.sweeps) return;
+		const named = new Set(kept.map((one) => one.file));
+		try {
+			this.#files ??= new Set(readdirSync(this.#folder));
+			for (const file of this.#files) {
+				if (named.has(file)) continue;
+				rmSync(join(this.#folder, file), { force: true });
+				this.#files.delete(file);
+			}
+		} catch (error: unknown) {
+			if (isMissing(error)) {
+				this.#files = new Set();
+				return;
+			}
+			console.error(
+				`[devhub] the pictures of drafts that are over were not removed: ${failureText(error)}`,
+			);
+		}
+	}
+}

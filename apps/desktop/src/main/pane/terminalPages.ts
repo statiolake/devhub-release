@@ -11,9 +11,9 @@
  * `--force` ends it anyway.
  */
 
-import { pageLabel } from "../../model/pageLabel.js";
 import type { PtyInfo, PtyServer, PtySpec } from "../pty/ptyServer.js";
 import type {
+	EndLoss,
 	MakeRequest,
 	NewTerminal,
 	PaneContext,
@@ -21,11 +21,16 @@ import type {
 	PageKindPort,
 	PageEntry,
 } from "./ports.js";
+import type { TerminalNames } from "./terminalNames.js";
+import type { TerminalPlaces } from "./terminalPlaces.js";
+import type { MachineId } from "../../model/machineId.js";
 
 /** What the terminal kind needs of the app. */
 export interface TerminalPagesHost {
 	/** The PTY server of the Workspace's machine. */
 	ptys(workspaceId: string): Promise<PtyServer>;
+	/** The Workspace's machine, by its id. */
+	machine(workspaceId: string): MachineId;
 	/** The Workspace's folder on its machine: where a terminal starts. */
 	root(workspaceId: string): string;
 	/**
@@ -33,6 +38,10 @@ export interface TerminalPagesHost {
 	 * PTY is there to hear, which is after a spawn or a reading that found one.
 	 */
 	watch(workspaceId: string): void;
+	/** What each terminal is called. */
+	readonly names: TerminalNames;
+	/** Where each terminal was, for a new shell in its place (`again`). */
+	readonly places: Pick<TerminalPlaces, "of" | "seen">;
 	/**
 	 * The login shell in the Workspace's container, at `folder` there (the
 	 * container's own path; absent: the Workspace's folder as the container
@@ -76,98 +85,154 @@ function contextOf(page: PageEntry): PaneContext {
 }
 
 /** What runs in a PTY, as a pane says it. */
-export function programOf(pty: PtyInfo): PaneProgram {
+export function ptyProgram(pty: PtyInfo): PaneProgram {
 	return {
 		command: pty.command,
-		argv: pty.argv,
+		argv: pty.front?.argv,
 		title: pty.title,
 		cwd: pty.cwd,
 		tty: pty.tty,
 		dead: pty.exited !== undefined,
 		exitStatus: pty.exited?.status,
 		exitSignal: pty.exited?.signal,
-		shellInFront: pty.shell !== undefined && pty.command === pty.shell,
+		running: pty.front?.running,
+		...(pty.front?.stopped === undefined ? {} : { stopped: pty.front.stopped }),
 		...(pty.context === "container" ? { container: true as const } : {}),
 	};
 }
 
+/** What closing a terminal ends: the program that runs in it, if one does. */
+export function programStops(
+	program: Pick<PaneProgram, "running" | "stopped" | "argv">,
+): EndLoss | undefined {
+	if (program.running === undefined) return undefined;
+	if (program.stopped !== undefined)
+		return {
+			said: `${program.stopped} is stopped in it (Ctrl-Z; fg goes on with it)`,
+			shown: `停止中（Ctrl-Z）の ${program.running}`,
+		};
+	return {
+		said: `${program.argv ?? program.running} is running in it`,
+		shown: `実行中の ${program.running}`,
+	};
+}
+
 export function terminalPages(host: TerminalPagesHost): PageKindPort {
+	/**
+	 * Where `page` is now: `places` hears of each folder it goes to, and a
+	 * reading is of when it was read.
+	 */
+	const placeOf = (page: PageEntry): PaneContext =>
+		host.places.of(page.id) ?? contextOf(page);
+	const make = async (
+		workspaceId: string,
+		request: Omit<MakeRequest, "place">,
+	) => {
+		const asked = request.terminal ?? { command: [], keep: false };
+		// In the container: its shell, run from the machine; the folder
+		// is the container's, so the PTY's own is the Workspace's.
+		const inContainer = asked.container === true && asked.command.length === 0;
+		const shell = inContainer
+			? await host.containerShell(workspaceId, asked.cwd)
+			: undefined;
+		const terminal: NewTerminal =
+			shell === undefined
+				? asked
+				: {
+						command: shell.argv,
+						env: shell.env,
+						keep: asked.keep,
+						title: asked.title ?? shell.title,
+					};
+		const [file, ...args] = terminal.command;
+		const spec: PtySpec = {
+			id: request.pane,
+			owner: { kind: "terminal" },
+			workspaceId,
+			root: terminal.cwd ?? host.root(workspaceId),
+			...(shell === undefined ? {} : { context: "container" as const }),
+			...(file === undefined
+				? terminal.env === undefined
+					? {}
+					: { env: { ...terminal.env } }
+				: { command: { file, args, env: { ...terminal.env } } }),
+			size: {
+				cols: Math.max(2, request.size.cols),
+				rows: Math.max(2, request.size.rows),
+			},
+			keepAfterExit: terminal.keep,
+			// One given a program is called by it, until the program says
+			// another title: also once it has ended.
+			title: terminal.title ?? terminal.command.join(" "),
+		};
+		if (file === undefined)
+			host.names.started(host.machine(workspaceId), spec.id);
+		await (await host.ptys(workspaceId)).spawn(spec);
+		host.places.seen(
+			spec.id,
+			shell === undefined ? { cwd: spec.root } : { container: true },
+		);
+		host.watch(workspaceId);
+		return request.pane;
+	};
 	return {
 		of: "terminal",
 		// Its view waits for the PTY (`TreeLayout.made`, at the attach).
 		paneIsPage: true,
 		async pages(workspaceId) {
 			// What each one runs in front is part of what its pane says it runs.
-			const listing = await (
-				await host.ptys(workspaceId)
-			).list([], undefined, true);
-			const ptys = listing.ptys.filter(
+			const all = await (await host.ptys(workspaceId)).list(undefined, true);
+			host.names.read(host.machine(workspaceId), all);
+			const ptys = all.filter(
 				(pty) => pty.kind === "terminal" && pty.workspaceId === workspaceId,
 			);
 			if (ptys.length > 0) host.watch(workspaceId);
-			return ptys.map(
+			const pages = ptys.map(
 				(pty): PageEntry => ({
 					id: pty.id,
-					label: pageLabel(pty),
-					program: programOf(pty),
+					label: host.names.label(pty.id, pty),
+					program: ptyProgram(pty),
 					...(pty.adopted === undefined ? {} : { adopted: pty.adopted }),
 				}),
 			);
+			for (const page of pages) host.places.seen(page.id, contextOf(page));
+			return pages;
 		},
-		async make(workspaceId, request: MakeRequest) {
-			const asked = request.terminal ?? { command: [], keep: false };
-			// In the container: its shell, run from the machine; the folder
-			// is the container's, so the PTY's own is the Workspace's.
-			const inContainer =
-				asked.container === true && asked.command.length === 0;
-			const shell = inContainer
-				? await host.containerShell(workspaceId, asked.cwd)
-				: undefined;
-			const terminal: NewTerminal =
-				shell === undefined
-					? asked
-					: {
-							command: shell.argv,
-							env: shell.env,
-							keep: asked.keep,
-							title: asked.title ?? shell.title,
-						};
-			const [file, ...args] = terminal.command;
-			const spec: PtySpec = {
-				id: request.pane,
-				owner: { kind: "terminal" },
-				workspaceId,
-				root: terminal.cwd ?? host.root(workspaceId),
-				...(shell === undefined ? {} : { context: "container" as const }),
-				...(file === undefined
-					? {}
-					: { command: { file, args, env: { ...terminal.env } } }),
-				size: {
-					cols: Math.max(2, request.size.cols),
-					rows: Math.max(2, request.size.rows),
-				},
-				keepAfterExit: terminal.keep,
-				...(terminal.title === undefined ? {} : { title: terminal.title }),
-			};
-			await (await host.ptys(workspaceId)).spawn(spec);
-			host.watch(workspaceId);
-			return request.pane;
+		called(workspaceId, what) {
+			const terminal: NewTerminal = (what.kind === "new"
+				? what.terminal
+				: undefined) ?? { command: [], keep: false };
+			return host.names.called(
+				host.machine(workspaceId),
+				terminal,
+				terminal.cwd ?? host.root(workspaceId),
+			);
 		},
-		context: (_workspaceId, page) => contextOf(page),
+		make,
+		async again(workspaceId, pane, size) {
+			const place = host.places.of(pane) ?? {};
+			const there = { pane, size, terminal: shellIn(place) };
+			try {
+				await make(workspaceId, there);
+			} catch (failure: unknown) {
+				// The folder it was in may be gone: the Workspace's is not.
+				if (place.cwd === undefined) throw failure;
+				await make(workspaceId, { pane, size, terminal: shellIn({}) });
+			}
+		},
+		context: (_workspaceId, page) => placeOf(page),
+		// Its program ended with it: a new one starts where it was.
+		closed: (_workspaceId, page) => ({ of: "terminal", ...contextOf(page) }),
 		// A new terminal in its context: the same folder, the same container.
 		same: (_workspaceId, page) => ({
 			kind: "new",
 			of: "terminal",
-			terminal: shellIn(contextOf(page)),
+			terminal: shellIn(placeOf(page)),
 		}),
 		refusal(_workspaceId, page) {
-			const program = page.program;
-			if (program === undefined || program.dead || program.shellInFront)
-				return undefined;
-			return {
-				said: `${program.argv ?? program.command} is running in it`,
-				shown: `実行中の ${program.command}`,
-			};
+			return page.program === undefined
+				? undefined
+				: programStops(page.program);
 		},
 		async end(workspaceId, page) {
 			await (await host.ptys(workspaceId)).kill(page);
@@ -184,8 +249,7 @@ export async function endWorkspaceTerminals(
 	server: PtyServer,
 	workspaceId: string,
 ): Promise<void> {
-	const listing = await server.list();
-	for (const pty of listing.ptys)
+	for (const pty of await server.list())
 		if (pty.kind === "terminal" && pty.workspaceId === workspaceId)
 			await server.kill(pty.id);
 }

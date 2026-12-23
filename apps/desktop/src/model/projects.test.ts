@@ -10,9 +10,8 @@ import { describe, expect, it } from "vitest";
 import {
   cloneDirectoryName,
   cloneTarget,
-  folderName,
-  joinPath,
-  type GitHubLogin,
+  typedIn,
+  type CloneLogin,
 } from "./projects.js";
 
 describe("the name a clone lands under", () => {
@@ -40,24 +39,16 @@ describe("the name a clone lands under", () => {
     expect(cloneDirectoryName("https://example.com/../")).toBeUndefined();
   });
 
-  it("is the last segment of a path, whatever follows it", () => {
-    expect(folderName("/projects/widget_128-wip")).toBe("widget_128-wip");
-    expect(folderName("/projects/widget/")).toBe("widget");
-    expect(folderName("widget")).toBe("widget");
-    // Nothing to name: the whole string beats a blank row.
-    expect(folderName("/")).toBe("/");
-  });
-
   it("joins without doubling the separator", () => {
-    expect(joinPath("/a/b", "repo")).toBe("/a/b/repo");
-    expect(joinPath("/a/b/", "repo")).toBe("/a/b/repo");
+    expect(typedIn("/a/b", "repo")).toBe("/a/b/repo");
+    expect(typedIn("/a/b/", "repo")).toBe("/a/b/repo");
   });
 
   it("leaves a name that is already a path alone", () => {
     // Somebody who typed a whole path has said where they want it, and
     // `/a/b//tmp/thing` names nowhere.
-    expect(joinPath("/a/b", "/tmp/thing")).toBe("/tmp/thing");
-    expect(joinPath("/a/b", "~/thing")).toBe("~/thing");
+    expect(typedIn("/a/b", "/tmp/thing")).toBe("/tmp/thing");
+    expect(typedIn("/a/b", "~/thing")).toBe("~/thing");
   });
 });
 
@@ -70,7 +61,7 @@ describe("the name a clone lands under", () => {
  * name nor a URL.
  */
 describe("what a typed repository means", () => {
-  const SIGNED_IN: GitHubLogin = { kind: "known", login: "octocat" };
+  const SIGNED_IN: CloneLogin = { kind: "login", login: "octocat" };
 
   it("takes a bare name as this person's own repository", () => {
     expect(cloneTarget("devhub", SIGNED_IN)).toEqual({

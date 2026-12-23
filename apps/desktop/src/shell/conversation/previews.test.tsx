@@ -22,7 +22,7 @@ import {
   previewKindOfFile,
   previewKindsOfPath,
 } from "./previewKinds";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
 
 const png = vi.hoisted(() => ({ svgToPng: vi.fn() }));
 vi.mock("./diagramCopy", async (original) => ({
@@ -266,7 +266,8 @@ describe("a Markdown block", () => {
     const { actions } = draw(README);
     fireEvent.click(screen.getByRole("button", { name: "Markdown をコピー" }));
     await waitFor(() => expect(actions.writeClipboardRich).toHaveBeenCalled());
-    const [content] = vi.mocked(actions.writeClipboardRich).mock.calls[0]!;
+    const content = await vi.mocked(actions.writeClipboardRich).mock
+      .calls[0]![0];
     expect(content.text).toBe(
       "# Atlas\n\nA **small** tool.\n\n```js\nconst a = 1;\n```",
     );

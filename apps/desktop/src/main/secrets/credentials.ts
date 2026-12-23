@@ -15,28 +15,37 @@
  *   and hints are for the Agent to choose by. A 1Password vault's list is
  *   kept until DevHub quits when the vault is in `[secrets]
  *   remember_until_quit` (each listing may make 1Password ask).
- * - **Approval.** Every fill an Agent asks for is approved by the person, in
- *   a question of DevHub's window naming the Agent, the page's origin and
- *   the item (several: a list to pick from), then Touch ID on a Mac that has
- *   it. Without Touch ID the window's button is the approval, said in the
- *   question as the weaker one. The question is never answered by `pane
- *   answer` (any shell of the person's user can claim to be the person);
- *   with Touch ID, `devhub --tell secrets approve <request>` answers it from
- *   a terminal and Touch ID is still asked. Unanswered within two minutes,
- *   it is refused. A program run with secrets (`approveProgram`) is asked
- *   the same way (`#ask`), naming the Agent, every reference, the whole
- *   argv and the directory.
+ * - **Approval.** Every fill an Agent asks for is approved by the person,
+ *   in a question naming the Agent, the page's origin and the item
+ *   (several: a list to pick from), then Touch ID on a Mac that has it.
+ *   Without Touch ID the question's button is the approval, said in the
+ *   question as the weaker one. A program run with secrets
+ *   (`approveProgram`) and a use of ssh (`approveSsh`) are asked the same
+ *   way (`#ask`).
+ * - **The questions** (`docs/decisions/secrets.md`, record 14). A question
+ *   waiting for the person stands in the one register of every question
+ *   (`questions/questions.ts`), which every surface draws and none owns:
+ *   the card in the asking Agent's conversation, the standing notice when
+ *   no Agent's conversation can show it, the Orchestrator's escalation that
+ *   points at the card. It stands until the person answers it (from
+ *   DevHub's window only) or its asker goes away (withdrawn, which is said
+ *   as that and is nobody's answer): there is no time limit, since the
+ *   person may not have been there to see it. It is never an Agent's
+ *   pending request, so neither `agent answer`, `pane answer` nor a leader
+ *   can answer it; with Touch ID, `devhub --tell secrets approve <request>`
+ *   answers an approval from a terminal and Touch ID is still asked.
  * - **Remembering.** For an item of a source in `[secrets]
  *   remember_until_quit`, an approval holds for the same Agent, item and
  *   origin until DevHub quits (or the settings, the store or the Agent's
  *   grant change: `forget`); for a program, when every reference's source
- *   is listed, for the same Agent, references, argv and directory; for
- *   ssh, a signature only (`approveSsh`): a password the askpass hands out
+ *   is listed, for the same Agent, references, argv and directory. For
+ *   ssh, a signature only, and by the person's choice at the question
+ *   (`approveSsh`), not by that setting: a password the askpass hands out
  *   is asked for every time.
  * - **One-time codes.** An approved fill of an item that may have one (a
  *   1Password item: `op` is asked for its code when it is filled; DevHub's
  *   own entries hold none) leaves the code to be filled on the same tab and
- *   origin within two minutes, without asking again (`fill-login --otp`).
+ *   origin within `LOGIN_CODE_MS`, without asking again (`fill-login --otp`).
  *   The code is read from 1Password each time, never kept.
  * - **The log.** `<state>/credentials-audit.jsonl`, by the browser audit's
  *   rules (`main/browser/audit.ts`): who, where, which item and user id,
@@ -46,26 +55,49 @@
  * Every refusal is a `CredentialRefused`, complete on its own in Japanese.
  */
 
+import { failureText } from "../../model/failure.js";
+import type {
+	PersonQuestion,
+	QuestionCard,
+	Questions,
+	StandingQuestion,
+} from "../questions/questions.js";
 import {
 	sourceOf,
 	parseSecretRef,
+	reservedRefProblem,
+	SECRETS_PAGE,
 	secretRef,
 	type SecretRef,
+	vaultOf,
 } from "../../model/secretRef.js";
-import type { AuditEntry, AuditLog } from "../browser/audit.js";
+import type { AuditEntry, AuditHistory, AuditLog } from "../browser/audit.js";
 import { matchLogins, recordRef, type LoginBook } from "./logins.js";
 import type { SecretResolver } from "./resolver.js";
 import type { SecretValue } from "./secretValue.js";
 import type { OpLogin } from "./sources/op.js";
-
-/** How long a fill waits for the person, and an approved code stays fillable. */
-export const APPROVAL_MS = 2 * 60_000;
+import { Refusal } from "../../model/refusal.js";
+import { timeLength } from "../../model/amounts.js";
+import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
+import { failureReason } from "../failureReason.js";
+import {
+	machineName,
+	machinePrefix,
+	type MachineNames,
+} from "../../model/machineName.js";
+import { readableShellWord } from "../../model/shellQuote.js";
 
 /** A fill refused: the message says what happened, why, and what to do next. */
-export class CredentialRefused extends Error {
-	constructor(message: string) {
-		super(message);
+export class CredentialRefused extends Refusal {
+	/**
+	 * Whether it is the person's own refusal of a question (its refusing
+	 * row), as against a question withdrawn, a rule, or a failure.
+	 */
+	readonly declined: boolean;
+	constructor(message: string, declined = false, shown?: string) {
+		super(message, shown);
 		this.name = "CredentialRefused";
+		this.declined = declined;
 	}
 }
 
@@ -106,13 +138,24 @@ export interface FillRequest {
 	readonly tab: number;
 	/** The page's origin. */
 	readonly origin: string;
-	/** A login, or a value of `[secrets] for_agents` into a field. */
-	readonly kind: "login" | "secret";
+	/** A login, the one-time code of one, or a value of `[secrets] for_agents` into a field. */
+	readonly kind: "login" | "code" | "secret";
 	/** For a login: the user id the Agent named, if it did. */
 	readonly user?: string;
 	readonly candidates: readonly LoginCandidate[];
 	/** For a secret: the field it goes into, as the snapshot names it. */
 	readonly field?: string;
+	/**
+	 * What speaks against letting DevHub fill it here, a clause: the person is
+	 * asked whatever was approved before, typing it themselves comes first,
+	 * and this one answer is not remembered.
+	 */
+	readonly warning?: string;
+	/** With `warning`: the site whose data the person may clear instead, which ends what it warns of. */
+	readonly clearing?: {
+		readonly site: string;
+		run(): Promise<void>;
+	};
 	/** The asking command went away: the question is withdrawn. */
 	readonly gone?: AbortSignal;
 }
@@ -120,37 +163,24 @@ export interface FillRequest {
 /** How a fill was approved. */
 export type ApprovedVia = "touch-id" | "dialog" | "remembered";
 
-export interface Approved {
+export interface ApprovedLogin {
 	readonly chosen: LoginCandidate;
 	readonly via: ApprovedVia;
 }
 
-/** One question to the person in DevHub's window (`PaneService.question`). */
-export interface ApprovalQuestion {
-	readonly who: string;
-	readonly workspaceId: string;
-	/** Where `pane asks` says it is: ブラウザ, コマンド. */
-	readonly about: string;
-	readonly what: string;
-	readonly title: string;
-	readonly question: string;
-	readonly rows: readonly {
-		readonly word: string;
-		readonly label: string;
-		readonly english: string;
-	}[];
-	/** What `pane answer` says instead of answering it. */
-	readonly cliRefusal: string;
-	readonly timeoutMs: number;
-}
+/**
+ * One question about a secret that waits for the person. Every word of it
+ * is DevHub's; what is not (a server's prompt, an agent's name for a key)
+ * is inside it in quotation marks, said to be the other's. Its rows are
+ * the answers in order, the refusing one (`deny`) last, but for a question
+ * with a warning.
+ */
+export type CredentialQuestion = StandingQuestion & {
+	readonly card: QuestionCard;
+};
 
-/** How the person is asked: the window's question, and Touch ID. */
+/** Touch ID, where the person is asked a second time. */
 export interface Approver {
-	/** The word of the row chosen; undefined: none (closed, timed out, `gone`). */
-	ask(
-		question: ApprovalQuestion,
-		gone: AbortSignal,
-	): Promise<string | undefined>;
 	/** Whether Touch ID can be asked now (a Mac with the sensor, unlocked). */
 	touchId(): boolean;
 	/** Touch ID: whether the person approved. */
@@ -164,10 +194,10 @@ export interface CredentialsPorts {
 	sources(): readonly string[];
 	/** `[secrets] for_agents`. */
 	forAgents(): readonly string[];
-	/** `[secrets] remember_until_quit`. */
-	rememberUntilQuit(): readonly string[];
 	readonly approver: Approver;
 	readonly audit: AuditLog;
+	/** Where its questions stand, with every other (`questions/questions.ts`). */
+	readonly questions: Pick<Questions, "put" | "standing" | "answer">;
 	readonly now?: () => number;
 }
 
@@ -180,7 +210,8 @@ export interface ProgramRequest {
 	/** The asking Agent; undefined: a terminal that is not an Agent's. */
 	readonly agentId: string | undefined;
 	readonly agentName: string;
-	readonly workspaceId: string;
+	/** Where it asks from; undefined: no Workspace of DevHub's. */
+	readonly workspaceId: string | undefined;
 	/** Each variable and the reference it is given. */
 	readonly env: readonly { readonly name: string; readonly ref: SecretRef }[];
 	/** The reference written to its stdin. */
@@ -188,43 +219,35 @@ export interface ProgramRequest {
 	readonly argv: readonly string[];
 	/** Its directory, on the machine it runs on. */
 	readonly cwd: string;
-	/** `""` on this machine, ` on <host>` on another (`Runtime.where`). */
-	readonly where: string;
+	/** What that machine is called (`Runtime.names`). */
+	readonly machine: MachineNames;
 	/** The asking command went away: the question is withdrawn. */
 	readonly gone?: AbortSignal;
 }
 
 /**
- * One use of a secret by an ssh an Agent (or a terminal that is no Agent)
- * runs (`main/secrets/ssh/sshSecrets.ts`): a login's password through the
- * askpass, or a signature with a key DevHub holds (a key's passphrase never
- * leaves DevHub).
+ * One signature for an ssh an Agent runs (`main/secrets/ssh/sshSecrets.ts`),
+ * with a key DevHub holds or one the person's own ssh-agent holds: the key
+ * stays where it is. What ssh asks its askpass (a password, a passphrase,
+ * a host key) is asked there, in its own words (`Credentials.ask`).
  */
 export interface SshRequest {
 	/** The asking Agent; undefined: a terminal that is not an Agent's. */
 	readonly agentId: string | undefined;
 	readonly agentName: string;
-	readonly workspaceId: string;
-	/**
-	 * What is used: a password the askpass hands to the program that asked
-	 * (never remembered), or a signature of DevHub's agent (the key stays in
-	 * DevHub; remembered per `remember_until_quit`).
-	 */
-	readonly use: "password" | "signature";
-	/** The login, or the key, as the person reads it. */
+	/** Where it asks from; undefined: no Workspace of DevHub's. */
+	readonly workspaceId: string | undefined;
+	/** The key, as the person reads it. */
 	readonly item: string;
-	/** The references whose sources decide `remember_until_quit`. */
-	readonly refs: readonly SecretRef[];
 	/** The host, as far as it is known: `build.example.com`, or a sentence that it is not. */
 	readonly host: string;
 	/**
-	 * Whether the connection told DevHub's agent its host (`session-bind`,
-	 * not forwarded). Only then is a signature's approval remembered: on an
-	 * unbound one, `host` names no host, and an approval kept for it would
-	 * sign anything for any host.
+	 * What an approval may be remembered for: the key's and the host's key's
+	 * fingerprints, never the words above. Only for the login of a session
+	 * bound to that host (`ssh/binding.ts`), asked by a process found to be
+	 * the Agent's. Absent: this use alone, and nothing remembered covers it.
 	 */
-	readonly bound: boolean;
-	readonly gone?: AbortSignal;
+	readonly remembers?: { readonly key: string; readonly hostKey: string };
 }
 
 /**
@@ -233,9 +256,12 @@ export interface SshRequest {
  * made of `nothing` (what was not done) and `purpose` (what the Agent says
  * in an escalation instead of retrying).
  */
-interface Asking {
+export interface CredentialAsking {
+	/** The asking Agent; undefined: DevHub's own ssh, or a terminal that is no Agent's. */
+	readonly agentId: string | undefined;
 	readonly agentName: string;
-	readonly workspaceId: string;
+	/** Where it asks from; undefined: DevHub's own ssh, or no Workspace of DevHub's. */
+	readonly workspaceId: string | undefined;
 	/** Where `pane asks` says it is: ブラウザ, コマンド. */
 	readonly about: string;
 	readonly title: string;
@@ -249,6 +275,21 @@ interface Asking {
 		readonly english: string;
 	}[];
 	readonly deny: { readonly label: string; readonly english: string };
+	/**
+	 * The body warns of saying yes: the refusing row comes first, and only
+	 * DevHub's window, which shows the body, answers it.
+	 */
+	readonly warns?: true;
+	/**
+	 * Something else the person may choose, last of the rows: it is done, and
+	 * the asker is refused with what `run` answers. It hands nothing over, so
+	 * Touch ID is not asked.
+	 */
+	readonly instead?: {
+		readonly label: string;
+		readonly english: string;
+		run(): Promise<string>;
+	};
 	/** Each row's name, for `secrets approve <id> --user <name>` and its list. */
 	readonly choices: readonly string[];
 	/** The page's origin, or the program's directory: for `secrets approve`'s list. */
@@ -261,14 +302,23 @@ interface Asking {
 	readonly nothing: string;
 	/** `何のためにどのサイトに入りたいか`: what an escalation says. */
 	readonly purpose: string;
+	/**
+	 * What the person types with the row at index `row`
+	 * (`QuestionCard.input`). Typing it in DevHub's window is the
+	 * person's own act: Touch ID is not asked after that row.
+	 */
+	readonly input?: {
+		readonly row: number;
+		readonly label: string;
+		readonly remember?: string;
+	};
+	/**
+	 * Nothing here is approved by a button standing in for Touch ID (a
+	 * host key read and accepted, something typed): Touch ID is not asked,
+	 * and the question does not say how it is approved.
+	 */
+	readonly plain?: true;
 	readonly gone?: AbortSignal;
-}
-
-/** A request waiting for the person, answerable by `secrets approve`. */
-interface Pending {
-	readonly id: string;
-	readonly asking: Asking;
-	settle(word: string): void;
 }
 
 /** A code approved with its login, fillable until `until`. */
@@ -277,33 +327,47 @@ interface OtpWindow {
 	readonly tab: number;
 	readonly origin: string;
 	readonly chosen: LoginCandidate;
+	/** The person approved the login knowing of a warning. */
+	readonly warned: boolean;
 	readonly until: number;
 }
 
-/** How each use of an SSH secret is said. */
-const SSH_USE_WORDS: Readonly<
-	Record<
-		SshRequest["use"],
-		{ readonly noun: string; readonly english: string; readonly how: string }
-	>
-> = {
-	password: {
-		noun: "パスワード",
-		english: "the password",
-		how: "パスワードそのものが、尋ねてきたプログラムにそのまま渡ります。ふつうは ssh ですが、DevHub にはそれを確かめる方法がありません。エージェントが devhub --tell secrets askpass を自分で実行したのなら、エージェントがパスワードを読めます。この承認は覚えず、渡すたびに尋ねます。",
-	},
-	signature: {
-		noun: "鍵での署名",
-		english: "a signature",
-		how: "鍵は DevHub の中にあって署名だけをし、エージェントには鍵は渡りません。",
-	},
-};
+/** How an approval was given, as the log and the answer say it; `devhub`: DevHub's own ssh, which asks nobody. */
+export function viaWords(via: ApprovedVia | "devhub"): string {
+	switch (via) {
+		case "touch-id":
+			return "Touch ID";
+		case "dialog":
+			return "ダイアログのボタン";
+		case "remembered":
+			return "DevHub を終えるまで覚えた承認";
+		case "devhub":
+			return "DevHub 自身の接続 (設定どおり、承認なし)";
+	}
+}
 
-/** A word of an argv as a shell would take it back: quoted when it needs it. */
-export function quoteWord(word: string): string {
-	return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word)
-		? word
-		: `'${word.replaceAll("'", "'\\''")}'`;
+/** What a program is, where it runs and what it is given, as the question, the log and the answer name them. */
+export function programWords(
+	run: {
+		readonly env: readonly { readonly name: string; readonly ref: string }[];
+		readonly stdin?: string;
+		readonly argv: readonly string[];
+		readonly cwd: string;
+	},
+	machine: MachineNames,
+): {
+	readonly command: string;
+	readonly directory: string;
+	readonly given: string;
+} {
+	return {
+		command: run.argv.map(readableShellWord).join(" "),
+		directory: `${machinePrefix(machine)}${run.cwd}`,
+		given: [
+			...run.env.map((one) => `${one.name}=${one.ref}`),
+			...(run.stdin === undefined ? [] : [`標準入力=${run.stdin}`]),
+		].join("、"),
+	};
 }
 
 /** A candidate as the person and the Agent read it: `alice@example.test (devhub://web、ヒント: admin)`. */
@@ -311,22 +375,26 @@ export function candidateWords(candidate: LoginCandidate): string {
 	return `${candidate.user} (${candidate.source}${candidate.title === "" ? "" : `、${candidate.title}`}${candidate.hints.length === 0 ? "" : `、ヒント: ${candidate.hints.join(" / ")}`})`;
 }
 
+/** The rows that hand something over, by name, in order: the refusing one has none. */
+function namesOf(question: CredentialQuestion): readonly string[] {
+	return question.rows.flatMap((row) =>
+		row.name === undefined ? [] : [row.name],
+	);
+}
+
+/** What an Agent that ran ssh is to say when it asks again. */
+export const SSH_PURPOSE = "何のためにどのホストへ ssh したいか";
+
 export class Credentials {
 	readonly #ports: CredentialsPorts;
-	readonly #pending = new Map<string, Pending>();
 	/** `agentId \0 item \0 origin`: approvals kept until DevHub quits. */
 	readonly #remembered = new Set<string>();
 	readonly #otp: OtpWindow[] = [];
 	/** `op://<vault>` of `remember_until_quit`: its Login items, listed once. */
 	readonly #opLists = new Map<string, readonly OpLogin[]>();
-	#next = 1;
 
 	constructor(ports: CredentialsPorts) {
 		this.#ports = ports;
-	}
-
-	get redactions() {
-		return this.#ports.resolver.redactions;
 	}
 
 	/** DevHub's own login entries (`secrets logins`). */
@@ -351,17 +419,15 @@ export class Credentials {
 		const unread: string[] = [];
 		const candidates: LoginCandidate[] = [];
 		const insecure: LoginCandidate[] = [];
-		const records = this.#ports.book.list();
+		const { records, unread: bookUnread } = this.#ports.book.look();
 		for (const source of sources) {
-			if (source.startsWith("op://")) {
-				const vault = source.slice("op://".length);
+			const vault = vaultOf(source);
+			if (vault !== undefined) {
 				let items: readonly OpLogin[];
 				try {
 					items = await this.#opLogins(source, vault);
 				} catch (failure: unknown) {
-					unread.push(
-						`${source}: ${failure instanceof Error ? failure.message : String(failure)}`,
-					);
+					unread.push(`${source}: ${failureText(failure)}`);
 					continue;
 				}
 				const op = this.#ports.resolver.op;
@@ -387,6 +453,10 @@ export class Credentials {
 					candidates.push(candidate(item, origin, exact));
 				for (const item of found.insecure)
 					insecure.push(candidate(item, item.origins[0] ?? "", false));
+				continue;
+			}
+			if (bookUnread !== undefined) {
+				unread.push(`${source}: ${bookUnread}`);
 				continue;
 			}
 			const mine = records.flatMap((record) => {
@@ -429,8 +499,7 @@ export class Credentials {
 		const kept = this.#opLists.get(source);
 		if (kept !== undefined) return kept;
 		const items = await this.#ports.resolver.op.logins(vault);
-		if (this.#ports.rememberUntilQuit().includes(source))
-			this.#opLists.set(source, items);
+		if (this.#ports.resolver.keeps(source)) this.#opLists.set(source, items);
 		return items;
 	}
 
@@ -442,7 +511,7 @@ export class Credentials {
 			return `${origin} は http のページで、合うログイン情報 (${list.insecure.map((one) => one.user).join(", ")}) は https のサイトのものなので、入力しません (暗号化されない通信にパスワードを流さないため)。https の URL を開き直してから (devhub --tell browser navigate https://…)、もう一度 fill-login してください。`;
 		if (list.unread.length > 0)
 			return `${origin} に合うログイン情報は、読めた出どころ ([credentials] sources: ${sources}) にはありませんでした。読めなかった出どころがあります:\n${list.unread.join("\n")}\nその理由のとおりにマスターに頼み、直ったらもう一度試してください。`;
-		return `${origin} に合うログイン情報は、[credentials] sources (${sources}) のどれにもありませんでした。マスターに、このサイトのログイン情報を DevHub か 1Password に登録してもらうよう頼んでください (DevHub なら、マスターが \`devhub --tell secrets logins add devhub://web/<名前> --origin ${origin} --user <ID> [--hint …]\` を実行し、パスワードを標準入力から渡す。1Password なら、sources に書いた保管庫のログイン項目のウェブサイトに ${origin} を入れる)。再試行しても結果は変わりません。`;
+		return `${origin} に合うログイン情報は、[credentials] sources (${sources}) のどれにもありませんでした。マスターに、このサイトのログイン情報を DevHub か 1Password に登録してもらうよう頼んでください (DevHub なら、マスターが${SECRETS_PAGE}で、サイト ${origin} のログインとして ID とパスワードを登録する。1Password なら、sources に書いた保管庫のログイン項目の Web サイトに ${origin} を入れる)。再試行しても結果は変わりません。`;
 	}
 
 	/**
@@ -477,6 +546,11 @@ export class Credentials {
 	agentRef(text: string, notDone: string): SecretRef {
 		const parsed = parseSecretRef(text);
 		if ("problem" in parsed) throw new CredentialRefused(parsed.problem);
+		const reserved = reservedRefProblem(parsed);
+		if (reserved !== undefined)
+			throw new CredentialRefused(
+				`${reserved}そのため${notDone}。その鍵で ssh するなら、DevHub が設定した SSH_AUTH_SOCK のまま ssh を実行してください: パスフレーズは聞かれず、DevHub のエージェントが、マスターの承認を得てその鍵で署名します。`,
+			);
 		if (!this.#ports.forAgents().includes(parsed.uri))
 			throw new CredentialRefused(
 				`${parsed.uri} は [secrets] for_agents にないため、${notDone}。エージェントが使えるシークレットは、マスターがそこに書いた参照だけです。要るならマスターに「settings.toml の [secrets] for_agents に ${parsed.uri} を加えてください」と頼んでください。再試行しても結果は変わりません。`,
@@ -490,7 +564,7 @@ export class Credentials {
 	 * when the item is already chosen: a choice among several is the
 	 * person's each time.
 	 */
-	async approve(request: FillRequest): Promise<Approved> {
+	async approve(request: FillRequest): Promise<ApprovedLogin> {
 		const offered =
 			request.user === undefined
 				? request.candidates
@@ -500,64 +574,92 @@ export class Credentials {
 				`ユーザー ID ${JSON.stringify(request.user)} のログイン情報は ${request.origin} にありません。あるのは ${request.candidates.map((one) => JSON.stringify(one.user)).join("、")} です (devhub --tell browser logins でヒントと一緒に見られます)。そのどれかを --user に付けて、もう一度頼んでください。`,
 			);
 		const only = offered.length === 1 ? offered[0] : undefined;
+		const { warning, clearing } = request;
 		if (
 			only !== undefined &&
+			warning === undefined &&
 			this.#remembered.has(
 				this.#key(request.agentId, only.item, request.origin),
 			)
 		) {
-			if (this.#ports.rememberUntilQuit().includes(only.source))
+			if (this.#ports.resolver.keeps(only.source))
 				return { chosen: only, via: "remembered" };
 			this.#remembered.delete(
 				this.#key(request.agentId, only.item, request.origin),
 			);
 		}
+		const value = {
+			login: "ログイン情報",
+			code: "ワンタイムパスワード",
+			secret: "シークレット",
+		}[request.kind];
 		const what =
-			request.kind === "login"
-				? offered.length === 1
-					? `ログイン情報 ${candidateWords(offered[0]!)}`
-					: `ログイン情報 (${String(offered.length)} 件から選ぶ)`
-				: `シークレット ${offered[0]!.item} (欄: ${request.field ?? "?"})`;
+			request.kind === "secret"
+				? `${value} ${offered[0]!.item}（欄: ${request.field ?? "?"}）`
+				: offered.length === 1
+					? `${value} ${candidateWords(offered[0]!)}`
+					: `${value}（${String(offered.length)} 件から選ぶ）`;
+		const named = (one: LoginCandidate): string =>
+			({
+				login: candidateWords(one),
+				code: `${candidateWords(one)} の${value}`,
+				secret: one.item,
+			})[request.kind];
 		const code =
 			request.kind === "login" && offered.some((one) => one.otp !== undefined)
-				? "1Password の項目にワンタイムパスワードがあれば、この承認でそのコードも入力します (ページにコードの欄があればいっしょに、なければ 2 分以内に同じタブで頼まれたとき)。"
+				? `1Password の項目にワンタイムパスワードがあれば、この承認でそのコードも入力します（ページにコードの欄があればいっしょに、なければ ${timeLength(LOGIN_CODE_MS)}以内に同じタブで頼まれたとき）。`
 				: "";
 		const { index, via } = await this.#ask({
+			agentId: request.agentId,
 			agentName: request.agentName,
 			workspaceId: request.workspaceId,
 			about: "ブラウザ",
-			title:
-				request.kind === "login" ? "ログイン情報の入力" : "シークレットの入力",
+			title: `${value}の入力`,
 			what: `fill ${what} into ${request.origin}`,
-			body: `${request.agentName} が ${request.origin} のページに${what}を入力しようとしています。エージェントには値は渡らず、DevHub が欄に入力します。${code}`,
+			body: `${request.agentName} が ${request.origin} のページに${what}を入力しようとしています。エージェントには値は渡らず、DevHub が欄に入力します。${code}${warning === undefined ? "" : `\n${warning}。それがまだ残っていて、入れた値をエージェントが読めるおそれがあります。自分で入力するときも、新しいシークレットタブで開けば、残っているものは動きません。${clearing === undefined ? "" : `「${clearing.site} のデータを消す」を選ぶと、このブラウザに ${clearing.site} が残したもの（Cookie、保存したデータ、キャッシュ、サービスワーカー）を消して、開いているページを読み込み直します。残っているものはなくなり、${clearing.site} へのサインインも切れます。`}\n`}`,
 			rows: offered.map((one) => ({
-				label:
-					request.kind === "login"
-						? `${candidateWords(one)} を入力する`
-						: `${one.item} を入力する`,
+				label: `${named(one)} を入力する`,
 				english:
-					request.kind === "login"
-						? `Fill ${one.user} (${one.source})`
-						: `Fill ${one.item}`,
+					request.kind === "secret"
+						? `Fill ${one.item}`
+						: `Fill ${request.kind === "code" ? "Code of " : ""}${one.user} (${one.source})`,
 			})),
-			deny: { label: "入力しない", english: "Don't Fill" },
+			...(warning === undefined
+				? { deny: { label: "入力しない", english: "Don't Fill" } }
+				: {
+						deny: { label: "自分で入力する", english: "Type It Myself" },
+						warns: true as const,
+					}),
+			...(clearing === undefined
+				? {}
+				: {
+						instead: {
+							label: `${clearing.site} のデータを消す`,
+							english: `Clear Data of ${clearing.site}`,
+							run: async () => {
+								try {
+									await clearing.run();
+								} catch (error) {
+									return `${warning}ため、マスターに確かめました。マスターは ${clearing.site} のデータを消すことを選びましたが、消し切れませんでした: ${failureText(error)} ${value}を入力していません。マスターにもそう知らせました。もう一度頼むと、マスターにまた確かめます。`;
+								}
+								return `${warning}ため、マスターに確かめました。マスターは、このブラウザの ${clearing.site} のデータ (Cookie、保存したデータ、キャッシュ、サービスワーカー) を消すことを選び、DevHub が消して、開いていたページを読み込み直しました。${clearing.site} へのサインインは切れています。${value}はまだ入力していません。snapshot でページを確かめ、evaluate も CDP も使わずに、もう一度頼んでください。`;
+							},
+						},
+					}),
 			choices: offered.map((one) => one.user || one.item),
 			place: request.origin,
 			touchReason: (chosen) =>
-				`${request.agentName} が ${request.origin} に ${request.kind === "login" ? `${offered[chosen]!.user} のログイン情報` : offered[chosen]!.item} を入力します`,
-			denied: `マスターが入力を承認しなかった (「入力しない」を選んだ) ため、${request.kind === "login" ? "ログイン情報" : "シークレット"}を入力していません。`,
+				`${request.agentName} が ${request.origin} に ${request.kind === "secret" ? offered[chosen]!.item : `${offered[chosen]!.user} の${value}`} を入力します`,
+			denied:
+				warning === undefined
+					? `マスターが入力を承認しなかった (「入力しない」を選んだ) ため、${value}を入力していません。`
+					: `${warning}ため、マスターに確かめました。マスターは、DevHub に入力させず、自分で入力することを選びました (「自分で入力する」)。${value}を入力していません。マスターが入力し終えたと言うまで待ってください。`,
 			nothing: "入力していません",
 			purpose: "何のためにどのサイトに入りたいか",
 			...(request.gone === undefined ? {} : { gone: request.gone }),
-			...(offered.length > 1
-				? {
-						several:
-							"マスターが選ばずに閉じたため入力していません。候補は `devhub --tell browser logins` で見られます。使う ID が分かっているなら `--user <id>` を付けてもう一度頼んでください。",
-					}
-				: {}),
 		});
 		const chosen = offered[index]!;
-		if (this.#ports.rememberUntilQuit().includes(chosen.source))
+		if (warning === undefined && this.#ports.resolver.keeps(chosen.source))
 			this.#remembered.add(
 				this.#key(request.agentId, chosen.item, request.origin),
 			);
@@ -577,35 +679,37 @@ export class Credentials {
 			...request.env.map((one) => one.ref),
 			...(request.stdin === undefined ? [] : [request.stdin]),
 		];
-		const given = [
-			...request.env.map((one) => `${one.name}=${one.ref.uri}`),
-			...(request.stdin === undefined ? [] : [`標準入力=${request.stdin.uri}`]),
-		].join("、");
-		const command = request.argv.map((word) => quoteWord(word)).join(" ");
+		const { command, directory, given } = programWords(
+			{
+				env: request.env.map((one) => ({ name: one.name, ref: one.ref.uri })),
+				...(request.stdin === undefined ? {} : { stdin: request.stdin.uri }),
+				argv: request.argv,
+				cwd: request.cwd,
+			},
+			request.machine,
+		);
 		const key = this.#key(
 			request.agentId ?? "",
 			`exec ${given}`,
-			`${request.where} ${request.cwd} ${JSON.stringify(request.argv)}`,
+			`${machineName(request.machine)} ${request.cwd} ${JSON.stringify(request.argv)}`,
 		);
 		// Only an Agent's approval is kept: a terminal that is no Agent has
 		// no identity of its own to keep it for.
 		const kept =
 			request.agentId !== undefined &&
-			refs.every((ref) =>
-				this.#ports.rememberUntilQuit().includes(sourceOf(ref)),
-			);
+			refs.every((ref) => this.#ports.resolver.keeps(sourceOf(ref)));
 		if (this.#remembered.has(key)) {
 			if (kept) return "remembered";
 			this.#remembered.delete(key);
 		}
-		const directory = `${request.cwd}${request.where}`;
 		const { via } = await this.#ask({
+			agentId: request.agentId,
 			agentName: request.agentName,
 			workspaceId: request.workspaceId,
 			about: "コマンド",
 			title: "シークレットを渡すコマンドの実行",
 			what: `run ${command} in ${directory} with ${given}`,
-			body: `${request.agentName} が、シークレット (${given}) を渡してコマンドを実行しようとしています。\nコマンド: ${command}\nディレクトリ: ${directory}\n値はコマンドだけに渡り、エージェントには出力がマスクされて返ります。ただしコマンドは値を外へ送ったり書き換えて表示したりできるので、何をするコマンドか確かめてください。`,
+			body: `${request.agentName} が、シークレット（${given}）を渡してコマンドを実行しようとしています。\nコマンド: ${command}\nフォルダ: ${directory}\n値はコマンドだけに渡り、エージェントには出力がマスクされて返ります。ただしコマンドは値を外へ送ったり書き換えて表示したりできるので、何をするコマンドか確かめてください。`,
 			rows: [
 				{
 					label: "シークレットを渡して実行する",
@@ -630,130 +734,137 @@ export class Credentials {
 	/**
 	 * The person's approval of one use of a secret by an Agent's ssh (or a
 	 * terminal's), or a `CredentialRefused` that says why not: the question
-	 * names the Agent, the login or key, what is used and the host.
-	 * Remembered until DevHub quits only for an Agent's signature, when its
-	 * references' sources are all in `remember_until_quit`, for the same
-	 * Agent, key and host, on a connection bound to its host. A password never is: it is handed to whatever
-	 * program asked, which nothing proves is ssh, so each is asked.
+	 * names the Agent, the login or key, what is used and the host. A
+	 * signature's is remembered until DevHub quits when the person chooses
+	 * that row, which is offered only where it may be (`remembers`): for the
+	 * same Agent, key and host's key. A password never is: it is handed to whatever program asked,
+	 * which nothing proves is ssh, so each is asked.
 	 */
 	async approveSsh(request: SshRequest): Promise<ApprovedVia> {
-		const what = SSH_USE_WORDS[request.use];
-		const key = this.#key(
-			request.agentId ?? "",
-			`ssh ${request.use} ${request.item}`,
-			request.host,
-		);
-		const kept =
-			request.use === "signature" &&
-			request.agentId !== undefined &&
-			request.bound &&
-			request.refs.length > 0 &&
-			request.refs.every((ref) =>
-				this.#ports.rememberUntilQuit().includes(sourceOf(ref)),
-			);
-		if (this.#remembered.has(key)) {
-			if (kept) return "remembered";
-			this.#remembered.delete(key);
-		}
-		const { via } = await this.#ask({
+		const key =
+			request.agentId === undefined || request.remembers === undefined
+				? undefined
+				: this.#key(
+						request.agentId,
+						`ssh signature ${request.remembers.key}`,
+						request.remembers.hostKey,
+					);
+		if (key !== undefined && this.#remembered.has(key)) return "remembered";
+		const { index, via } = await this.#ask({
+			agentId: request.agentId,
 			agentName: request.agentName,
 			workspaceId: request.workspaceId,
 			about: "SSH",
-			title: `SSH の${what.noun}`,
-			what: `use ${what.english} of ${request.item} for ssh to ${request.host}`,
-			body:
-				request.use === "password"
-					? `${request.agentName} が、${request.item} のパスワードを求めています (ssh の問いとして)。\nホスト: ${request.host}\n${what.how}渡れば、ssh はそのホストにログインし、エージェントはそこでコマンドを実行できます。`
-					: `${request.agentName} の ssh が、${request.item} の${what.noun}を使おうとしています。\nホスト: ${request.host}\n${what.how}ssh はそのホストにログインし、エージェントはそこでコマンドを実行できます。`,
+			title: "SSH の鍵での署名",
+			what: `use a signature of ${request.item} for ssh to ${request.host}`,
+			body: `${request.agentName} の ssh が、${request.item} の鍵での署名を使おうとしています。\nホスト: ${request.host}\n鍵は DevHub かあなたの ssh-agent の中にあって署名だけをし、エージェントには鍵は渡りません。ssh はそのホストにログインし、エージェントはそこでコマンドを実行できます。`,
 			rows: [
-				request.use === "password"
-					? {
-							label: "パスワードを尋ねたプログラムに渡す",
-							english: "Hand Over the Password",
-						}
-					: {
-							label: `${what.noun}を使わせる`,
-							english: `Allow ${what.english}`,
-						},
+				{
+					label: "今回だけ鍵での署名を使わせる",
+					english: "Allow a Signature Once",
+				},
+				...(key !== undefined
+					? [
+							{
+								label: `DevHub を終えるまで、${request.agentName} のこのホストへの接続にこの鍵を使わせる`,
+								english:
+									"Allow Until DevHub Quits, for This Agent, Key and Host",
+							},
+						]
+					: []),
 			],
 			deny: { label: "使わせない", english: "Don't Allow" },
-			choices: [request.item],
+			choices: key !== undefined ? ["once", "remember"] : [request.item],
 			place: request.host,
 			touchReason: () =>
-				request.use === "password"
-					? `${request.agentName} が尋ねたプログラムに ${request.item} のパスワードを渡します`
-					: `${request.agentName} の ssh が ${request.host} に ${request.item} の${what.noun}を使います`,
-			denied: `マスターが承認しなかった (「使わせない」を選んだ) ため、ssh に ${request.item} の${what.noun}を渡していません。`,
-			nothing: `ssh に${what.noun}を渡していません`,
-			purpose: "何のためにどのホストへ ssh したいか",
-			...(request.gone === undefined ? {} : { gone: request.gone }),
+				`${request.agentName} の ssh が ${request.host} に ${request.item} の鍵での署名を使います`,
+			denied: `マスターが承認しなかった (「使わせない」を選んだ) ため、ssh に ${request.item} の鍵での署名を渡していません。`,
+			nothing: "ssh に鍵での署名を渡していません",
+			purpose: SSH_PURPOSE,
 		});
-		if (kept) this.#remembered.add(key);
+		if (key !== undefined && index === 1) this.#remembered.add(key);
 		return via;
 	}
 
+	// ------------------------------------------------------------- questions
+
+	/** The questions about a secret that wait for the person, oldest first. */
+	questions(): readonly CredentialQuestion[] {
+		return this.#ports.questions
+			.standing()
+			.filter((one): one is CredentialQuestion => one.card !== undefined);
+	}
+
 	/**
-	 * The one approval: the question in DevHub's window, raced with `secrets
-	 * approve` from a terminal, then Touch ID where there is one. The index
-	 * of the row chosen and how, or a `CredentialRefused` that says why not.
+	 * The person's no to one question of an Agent's, given on the
+	 * escalation that points at its card (`docs/orchestrator.md`, "A
+	 * question about a secret"). `since` too, since questions are numbered
+	 * afresh each run: false when that one does not stand.
 	 */
-	async #ask(
-		asking: Asking & { readonly several?: string },
-	): Promise<{ readonly index: number; readonly via: ApprovedVia }> {
+	refuse(asked: {
+		readonly agentId: string;
+		readonly question: string;
+		readonly since: number;
+	}): boolean {
+		return this.questions().some(
+			(one) =>
+				one.id === asked.question &&
+				one.since === asked.since &&
+				one.card.agentId === asked.agentId &&
+				this.#ports.questions.answer(one.id, { word: "deny" }),
+		);
+	}
+
+	/**
+	 * A question of another part of DevHub about a secret, put as this
+	 * one's are (`#ask`): ssh's, whose words are its own
+	 * (`ssh/sshSecrets.ts`).
+	 */
+	ask(asking: CredentialAsking) {
+		return this.#ask(asking);
+	}
+
+	/**
+	 * The one approval: the question (`questions`), then Touch ID where
+	 * there is one. The index of the row chosen and how, or a
+	 * `CredentialRefused` that says why not.
+	 */
+	async #ask(asking: CredentialAsking): Promise<{
+		readonly index: number;
+		readonly via: ApprovedVia;
+		/** What the person typed with the row, when it is the input's. */
+		readonly typed?: { readonly text: string; readonly remember: boolean };
+	}> {
 		const approver = this.#ports.approver;
-		const touch = approver.touchId();
-		const id = `l${String(this.#next++)}`;
-		const answered = new AbortController();
-		const deadline = AbortSignal.timeout(APPROVAL_MS);
-		const signals = [answered.signal, deadline];
-		if (asking.gone !== undefined) signals.push(asking.gone);
-		const withdrawn = AbortSignal.any(signals);
-		let cliWord: string | undefined;
-		const cli = new Promise<string>((resolve) => {
-			this.#pending.set(id, {
-				id,
-				asking,
-				settle: (word) => {
-					cliWord = word;
-					resolve(word);
-					answered.abort();
-				},
-			});
-		});
-		let word: string | undefined;
-		try {
-			word = await Promise.race([
-				approver.ask(this.#question(id, asking, touch), withdrawn),
-				cli,
-			]);
-			word = cliWord ?? word;
-		} finally {
-			this.#pending.delete(id);
-			answered.abort();
-		}
+		const touch = asking.plain !== true && approver.touchId();
+		const answer = await this.#ports.questions.put((id) =>
+			this.#question(id, asking, touch),
+		).answer;
 		const again = `理由を聞かずに繰り返さないでください。必要ならエスカレーションで、${asking.purpose}を伝えてください。`;
-		if (word === undefined || word === "deny") {
-			if (asking.gone?.aborted === true)
-				throw new CredentialRefused(
-					`頼んだコマンドが終わったため、マスターへの承認の頼みを取り下げました。何も${asking.nothing}。`,
-				);
-			if (word === "deny")
-				throw new CredentialRefused(`${asking.denied}${again}`);
-			if (deadline.aborted)
-				throw new CredentialRefused(
-					`マスターが ${String(APPROVAL_MS / 60_000)} 分以内に答えなかったため、${asking.nothing}。マスターがいるときに一度だけ頼み直してください (何度も繰り返さないでください)。`,
-				);
-			if (asking.several !== undefined)
-				throw new CredentialRefused(asking.several);
+		if (answer.kind === "unanswered")
 			throw new CredentialRefused(
-				`マスターが承認せずに閉じたため${asking.nothing}。${again}`,
+				`頼んだコマンドが終わったため、マスターへの頼みを取り下げました (マスターは答えていません)。何も${asking.nothing}。`,
 			);
-		}
-		const index = Number(word) - 1;
+		if (answer.kind === "dismissed" || answer.word === "deny")
+			throw new CredentialRefused(`${asking.denied}${again}`, true);
+		if (answer.word === "instead" && asking.instead !== undefined)
+			throw new CredentialRefused(await asking.instead.run());
+		const index = Number(answer.word) - 1;
 		if (!Number.isInteger(index) || asking.rows[index] === undefined)
 			throw new CredentialRefused(
 				`マスターの答えがどの候補でもなかったため、${asking.nothing}。もう一度頼んでください。`,
 			);
+		if (asking.input?.row === index) {
+			if (answer.text === undefined || answer.text === "")
+				throw new CredentialRefused(
+					`マスターが何も入力しなかったため、${asking.nothing}。もう一度頼んでください。`,
+				);
+			return {
+				index,
+				via: "dialog",
+				typed: { text: answer.text, remember: answer.remember === true },
+			};
+		}
 		if (touch) {
 			const approved = await approver.promptTouchId(asking.touchReason(index));
 			if (!approved)
@@ -764,27 +875,75 @@ export class Credentials {
 		return { index, via: touch ? "touch-id" : "dialog" };
 	}
 
-	#question(id: string, asking: Asking, touch: boolean): ApprovalQuestion {
-		const how = touch
-			? "選ぶと Touch ID を求めます。"
-			: "この環境には Touch ID がないため、このボタンが承認になります (Touch ID より弱い承認です)。";
+	#question(
+		id: string,
+		asking: CredentialAsking,
+		touch: boolean,
+	): PersonQuestion {
+		// How a row that hands over something DevHub holds is approved; a
+		// question with none such (`plain`) says nothing of it.
+		const stored = asking.rows.some(
+			(_row, index) => index !== asking.input?.row,
+		);
+		const how =
+			asking.plain === true || !stored
+				? ""
+				: touch
+					? "選ぶと Touch ID を求めます。"
+					: "この環境には Touch ID がないため、このボタンが承認になります（Touch ID より弱い承認です）。";
 		const several = asking.rows.length > 1;
+		// What the person types, or reads and accepts (a host key), has no
+		// Touch ID behind it: only DevHub's window answers it.
+		// So does one that warns.
+		const terminal =
+			touch && asking.input === undefined && asking.warns !== true;
+		const denying = { word: "deny", ...asking.deny, refuses: true as const };
 		return {
 			who: asking.agentName,
-			workspaceId: asking.workspaceId,
+			act: undefined,
+			...(asking.workspaceId === undefined
+				? {}
+				: { workspaceId: asking.workspaceId }),
 			about: asking.about,
 			what: asking.what,
 			title: asking.title,
-			question: `${asking.body}${how}${touch ? `\nターミナルからは devhub --tell secrets approve ${id}${several ? " --user <ID>" : ""} でも答えられます (そのあとも Touch ID を求めます)。` : ""}`,
+			question: `${asking.body}${how}${terminal ? `\nDevHub のターミナルからは devhub --tell secrets approve ${id}${several ? " --user <ID>" : ""} でも答えられます（そのあとも Touch ID を求めます）。` : ""}`,
 			rows: [
+				...(asking.warns === true ? [denying] : []),
 				...asking.rows.map((row, index) => ({
 					word: String(index + 1),
+					name: asking.choices[index]!,
 					...row,
 				})),
-				{ word: "deny", ...asking.deny },
+				...(asking.instead === undefined
+					? []
+					: [
+							{
+								word: "instead",
+								label: asking.instead.label,
+								english: asking.instead.english,
+							},
+						]),
+				...(asking.warns === true ? [] : [denying]),
 			],
-			cliRefusal: `この質問 (${asking.what}) には pane answer では答えられません: シークレットの承認は、DevHub のウィンドウのボタン${touch ? `か、devhub --tell secrets approve ${id} (そのあと Touch ID を求めます)` : ""}で答えます。`,
-			timeoutMs: APPROVAL_MS,
+			cliRefusal: `シークレットについての質問には pane answer では答えられません。答えるのはマスターで、DevHub のウインドウに出ている質問のボタン${terminal ? `か、DevHub のターミナルの devhub --tell secrets approve ${id} (そのあと Touch ID を求めます) ` : ""}で答えます。`,
+			card: {
+				agentId: asking.agentId,
+				place: asking.place,
+				touchId: terminal,
+				...(asking.input === undefined
+					? {}
+					: {
+							input: {
+								row: String(asking.input.row + 1),
+								label: asking.input.label,
+								...(asking.input.remember === undefined
+									? {}
+									: { remember: asking.input.remember }),
+							},
+						}),
+			},
+			...(asking.gone === undefined ? {} : { gone: asking.gone }),
 		};
 	}
 
@@ -794,17 +953,21 @@ export class Credentials {
 	 * no Touch ID: a terminal of this user could be an Agent's, approving
 	 * itself.
 	 */
-	approveFromCli(id: string, user: string | undefined): string {
-		const pending = this.#pending.get(id);
-		if (pending === undefined)
-			throw new Error(
-				`待っている承認 ${id} はありません。待っているものは DevHub のウィンドウに出ています (頼んだコマンドが終わったか、2 分たって断られたのかもしれません)。`,
+	approveAtTerminal(id: string, user: string | undefined): string {
+		const asked = this.questions().find((one) => one.id === id);
+		if (asked === undefined)
+			throw new Refusal(
+				`待っている承認 ${id} はありません。待っているものは DevHub のウインドウに出ています (頼んだコマンドが終わって取り下げられたか、すでに答えたのかもしれません)。`,
 			);
 		if (!this.#ports.approver.touchId())
-			throw new Error(
-				`${id} はターミナルからは承認できません: この環境には Touch ID がないため、ターミナルからの承認はエージェント自身のシェルからの承認と区別できないからです。DevHub のウィンドウに出ている質問のボタンで答えてください。`,
+			throw new Refusal(
+				`${id} はターミナルからは承認できません: この環境には Touch ID がないため、ターミナルからの承認はエージェント自身のシェルからの承認と区別できないからです。DevHub のウインドウに出ている質問のボタンで答えてください。`,
 			);
-		const { choices } = pending.asking;
+		if (!asked.card.touchId)
+			throw new Refusal(
+				`${id} はターミナルからは答えられません: DevHub のウインドウで読んで、入力するか選んで答える質問です。DevHub のウインドウに出ている質問に答えてください。`,
+			);
+		const choices = namesOf(asked);
 		const index =
 			user === undefined
 				? choices.length === 1
@@ -812,13 +975,13 @@ export class Credentials {
 					: -1
 				: choices.findIndex((one) => one === user);
 		if (index < 0)
-			throw new Error(
+			throw new Refusal(
 				user === undefined
 					? `${id} には候補が ${String(choices.length)} 件あります: ${choices.join("、")}。--user <ID> で選んでください。`
 					: `${id} の候補にユーザー ID ${JSON.stringify(user)} はありません。あるのは ${choices.join("、")} です。`,
 			);
-		pending.settle(String(index + 1));
-		return `${id} を承認に回しました (${pending.asking.agentName}、${pending.asking.place}、${choices[index]!})。Touch ID で確かめてから進めます。`;
+		this.#ports.questions.answer(id, { word: asked.rows[index]!.word });
+		return `${id} を承認に回しました (${asked.who}、${asked.card.place}、${choices[index]!})。Touch ID で確かめてから進めます。`;
 	}
 
 	/** The requests waiting for the person, for `secrets approve` with no id. */
@@ -831,12 +994,12 @@ export class Credentials {
 		what: string;
 		choices: readonly string[];
 	}[] {
-		return [...this.#pending.values()].map((one) => ({
+		return this.questions().map((one) => ({
 			id: one.id,
-			agent: one.asking.agentName,
-			where: one.asking.place,
-			what: one.asking.what,
-			choices: one.asking.choices,
+			agent: one.who,
+			where: one.card.place,
+			what: one.what,
+			choices: namesOf(one),
 		}));
 	}
 
@@ -860,7 +1023,9 @@ export class Credentials {
 			return await this.#ports.resolver.resolve(ref, why);
 		} catch (failure: unknown) {
 			throw new CredentialRefused(
-				`${failure instanceof Error ? failure.message : String(failure)} 何も${nothing}。`,
+				`${failureText(failure)} 何も${nothing}。`,
+				false,
+				`${failureReason(failure, `${ref.uri} was not read`)} 何も${nothing}。`,
 			);
 		}
 	}
@@ -871,6 +1036,7 @@ export class Credentials {
 		tab: number,
 		origin: string,
 		chosen: LoginCandidate,
+		warned: boolean,
 	): void {
 		if (chosen.otp === undefined) return;
 		this.#otp.push({
@@ -878,12 +1044,17 @@ export class Credentials {
 			tab,
 			origin,
 			chosen,
-			until: this.#now() + APPROVAL_MS,
+			warned,
+			until: this.#now() + LOGIN_CODE_MS,
 		});
 	}
 
 	/** The login whose code `fill-login --otp` fills now, or why none. */
-	otpFor(agentId: string, tab: number, origin: string): LoginCandidate {
+	otpFor(
+		agentId: string,
+		tab: number,
+		origin: string,
+	): Pick<OtpWindow, "chosen" | "warned"> {
 		const now = this.#now();
 		for (let index = this.#otp.length - 1; index >= 0; index -= 1)
 			if (this.#otp[index]!.until <= now) this.#otp.splice(index, 1);
@@ -895,9 +1066,9 @@ export class Credentials {
 			);
 		if (open === undefined)
 			throw new CredentialRefused(
-				`このタブ (${origin}) には、2 分以内に承認されたワンタイムパスワードつきのログインがないため、コードを入力しませんでした。ワンタイムパスワードは、それを持つ項目 (1Password のログイン項目。DevHub の項目は ID・パスワード・ヒントだけで、コードを持たない) を fill-login したあと 2 分以内に、同じタブとオリジンで入力できます。まず fill-login でログインしてください。`,
+				`このタブ (${origin}) には、${timeLength(LOGIN_CODE_MS)}以内に承認されたワンタイムパスワードつきのログインがないため、コードを入力しませんでした。ワンタイムパスワードは、それを持つ項目 (1Password のログイン項目。DevHub の項目は ID・パスワード・ヒントだけで、コードを持たない) を fill-login したあと ${timeLength(LOGIN_CODE_MS)}以内に、同じタブとオリジンで入力できます。まず fill-login でログインしてください。`,
 			);
-		return open.chosen;
+		return open;
 	}
 
 	/** Every approval remembered (settings, store or an Agent's grant changed). */
@@ -921,7 +1092,7 @@ export class Credentials {
 	}
 
 	/** The latest lines of the log, oldest first, every Agent's. */
-	log(last = 50): readonly AuditEntry[] {
+	log(last = 50): AuditHistory {
 		return this.#ports.audit.history(last);
 	}
 }

@@ -5,17 +5,19 @@
  * side, the composer by `a`, a changing key's beep, the Editor's keys.
  */
 
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ActionItem,
   DiffViewNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { monacoUnderJsdom } from "../../monaco/jsdom.testing";
+import { monacoUnderJsdom } from "../../monaco/jsdom.testKit";
 import { monaco } from "../../monaco/load";
 import { editorOptions } from "../../monaco/options";
 import { mergeDiff } from "../../../model/lineDiff";
 import type { ExtensionPage, PageView } from "./surface";
+import { HAS_KEYS } from "../../monaco/view";
 import { ViewKeys } from "./viewKeys";
+import { fakeOf } from "../../../model/fake.testKit";
 
 beforeAll(monacoUnderJsdom);
 
@@ -47,7 +49,7 @@ function fakePage() {
   const helps: unknown[] = [];
   const views = new Map<string, PageView>();
   const said: { summary: string; level: "error" | "info" }[] = [];
-  const page = {
+  const page = fakeOf<ExtensionPage>("ExtensionPage", {
     say: (one: { summary: string; level: "error" | "info" }) => said.push(one),
     state: {},
     attachView: (region: string, view: PageView) => {
@@ -58,7 +60,9 @@ function fakePage() {
     viewHelp: (choices: unknown) => helps.push(choices),
     writeClipboard: () => undefined,
     clickView: () => undefined,
-  } as unknown as ExtensionPage;
+    viewMoved: () => undefined,
+    shown: false,
+  });
   return { page, acted, helps, views, said };
 }
 
@@ -115,8 +119,45 @@ describe("a view's keys", () => {
       end: { line: 3, column: 1, new: 2 },
     });
     expect(keys.refused()).toEqual([
-      "taken (w): w はビューの w です。使うには overrides に指定してください",
+      "taken（w）: w はビューの w です。使うには overrides に指定してください",
     ]);
+    keys.dispose();
+  });
+
+  it("says where its cursor is, on which side, and its search but while the line is open", () => {
+    const { page } = fakePage();
+    const moved = vi.spyOn(page, "viewMoved");
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [
+        { editor: editorOf("a\nb\nc"), side: "old" },
+        { editor: editorOf("a\nB\nc"), side: "new" },
+      ],
+      selectedText: () => "",
+    });
+    expect(keys.status()).toBeUndefined();
+    keys.update(node("sideBySide"));
+    moved.mockClear();
+    keys.key("j");
+    expect(moved).toHaveBeenCalled();
+    expect(keys.status()).toEqual({
+      mode: "normal",
+      line: 2,
+      column: 1,
+      side: "new",
+    });
+    // The other side, at the line beside it.
+    keys.key("<Tab>");
+    keys.key("/");
+    expect(keys.status()).toMatchObject({ line: 2, side: "old" });
+    expect(keys.status()?.search).toBeUndefined();
+    keys.lineContext("/", () => undefined).target?.handleLine("c");
+    expect(keys.status()).toMatchObject({
+      line: 3,
+      side: "old",
+      search: { pattern: "c", index: 1, total: 1 },
+    });
     keys.dispose();
   });
 
@@ -213,6 +254,33 @@ describe("a view's keys", () => {
       old: 3,
       side: "old",
     });
+    keys.dispose();
+  });
+
+  it("fills the caret of the side the keys act on alone, and none while they are elsewhere", () => {
+    const old = editorOf("a\nb\nc");
+    const now = editorOf("a\nB\nc");
+    const { page } = fakePage();
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [
+        { editor: old, side: "old" },
+        { editor: now, side: "new" },
+      ],
+      selectedText: () => "",
+    });
+    const filled = () =>
+      [old, now].map((one) =>
+        one.getContainerDomNode().classList.contains(HAS_KEYS),
+      );
+    keys.setKeys(true);
+    keys.update(node("sideBySide"));
+    expect(filled()).toEqual([false, true]);
+    keys.key("<Tab>");
+    expect(filled()).toEqual([true, false]);
+    keys.setKeys(false);
+    expect(filled()).toEqual([false, false]);
     keys.dispose();
   });
 

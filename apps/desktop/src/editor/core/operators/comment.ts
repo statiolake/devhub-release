@@ -25,9 +25,11 @@
  * vim-commentary's `gcu`): `gcgc` is `gcc` here.
  */
 
-import type { ChangeContext, OperatorTarget } from "../context";
+import type { ChangeContext } from "../context";
 import type { Language } from "../languageFeatures";
 import { defineOperator } from "../registry";
+import { indentOf } from "../text";
+import { firstNonBlankOf, linesOf } from "../targets";
 
 /** The comment that opens (and, for a block comment, closes) a line. */
 interface Parts {
@@ -43,7 +45,6 @@ function partsOf(language: Language): Parts | undefined {
   return undefined;
 }
 
-const indentOf = (line: string) => /^[ \t]*/u.exec(line)?.[0] ?? "";
 const isBlank = (line: string) => /^[ \t]*$/u.test(line);
 
 /**
@@ -70,20 +71,6 @@ function commentSpans(
     open: [at, Math.min(openEnd, from)],
     close: [from, line.length],
   };
-}
-
-/** The lines a target covers (a characterwise one ending at a line start leaves that line out, as `gq`). */
-function targetLines(target: OperatorTarget): [number, number] {
-  if (target.type === "char") {
-    const { startLineNumber, endLineNumber, endColumn } = target.range;
-    return [
-      startLineNumber,
-      endColumn === 1 && endLineNumber > startLineNumber
-        ? endLineNumber - 1
-        : endLineNumber,
-    ];
-  }
-  return [target.startLine, target.endLine];
 }
 
 function toggle(
@@ -145,7 +132,7 @@ export const commentOperator = defineOperator({
     }
     const done = new Set<number>();
     for (const target of targets) {
-      const [first, last] = targetLines(target);
+      const [first, last] = linesOf(target);
       const lines: number[] = [];
       for (let l = first; l <= last; l++) if (!done.has(l)) lines.push(l);
       for (const l of lines) done.add(l);
@@ -155,10 +142,9 @@ export const commentOperator = defineOperator({
         const cursor = ctx.cursors.cursors[target.cursor];
         ctx.placeCursor(target.cursor, { lineNumber: first, x: cursor.wantX });
       } else {
-        ctx.placeCursor(target.cursor, (after) => ({
-          lineNumber: first,
-          column: indentOf(after.buffer.getLineContent(first)).length + 1,
-        }));
+        ctx.placeCursor(target.cursor, (after) =>
+          firstNonBlankOf(after.buffer, first),
+        );
       }
     }
   },

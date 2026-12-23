@@ -14,6 +14,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SETTINGS_LAYERS, settingsFilesInOrder } from "./workspaceSettings.js";
+import { isTestSupport } from "./testSupport.testKit.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const API_TYPES = join(
@@ -40,7 +41,7 @@ function sources(): readonly {
         continue;
       }
       if (!/\.(ts|tsx|mts)$/.test(entry.name)) continue;
-      if (/\.test\.tsx?$/.test(entry.name)) continue;
+      if (isTestSupport(entry.name)) continue;
       found.push({
         path: relative(SRC, path).split(sep).join("/"),
         text: readFileSync(path, "utf8"),

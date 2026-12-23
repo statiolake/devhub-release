@@ -6,13 +6,17 @@
  * (`concernsBlock`). A report should stand on its own (no pointer outside
  * itself — 前回, 先ほど, 上記のタスク, as discussed —, every `#12`, `PR
  * 1234` or `Issue 56` resolvable to a URL in it, a title that says the
- * matter in words). **Never a rule that sends one back or refuses its
- * release** (the owner: never send back by rule): the screener still
+ * matter in words). A number names something that exists, so its URL is
+ * asked about; that a report has no link at all is no finding: what it is
+ * about may not exist yet (`SUBJECT_IDENTIFIED` in `model/ruleCards.ts`).
+ * **Never a rule that sends one back or refuses its
+ * release** (never send back by rule): the screener still
  * decides, these in mind.
  *
  * Pure: no DOM, no Node.
  */
 
+import type { TaskId } from "./orchestrationIds.js";
 import type { PendingStep } from "./projectWorkflow.js";
 
 /**
@@ -34,7 +38,10 @@ function withoutCode(markdown: string): string {
     .replace(/\$\$[\s\S]*?\$\$/gu, blank);
 }
 
-/** A reference by number: `#12`, `PR 1234`, `PR #1234`, `Issue 56`. */
+/**
+ * A reference by number: `#12`, `PR 1234`, `PR #1234`, `Issue 56`. A count
+ * (`Issue 3 件`) names none.
+ */
 interface NumberReference {
   readonly text: string;
   readonly number: string;
@@ -50,7 +57,7 @@ function numberReferences(text: string): NumberReference[] {
     .replace(/&#\d+;/gu, " ");
   const found: NumberReference[] = [];
   for (const match of plain.matchAll(
-    /\b(PR|Pull Request|pull request|Issue|issue|プルリク(?:エスト)?)\s*#?\s*(\d+)\b|(?<![\w/&#])#(\d+)\b/gu,
+    /\b(PR|Pull Request|pull request|Issue|issue|プルリク(?:エスト)?)\s*#?\s*(\d+)\b(?!\s*[件つ])|(?<![\w/&#])#(\d+)\b/gu,
   )) {
     found.push(
       match[3] === undefined
@@ -113,7 +120,7 @@ export interface ScreenedReport {
   readonly ownPulls: readonly string[];
 }
 
-/** The heading the pre-checks are put to a screener under (the owner's words). */
+/** The heading the pre-checks are put to a screener under. */
 export const CONCERNS_HEAD =
   "事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。";
 
@@ -126,7 +133,7 @@ export function concernsBlock(lines: readonly string[]): string {
 
 /**
  * What DevHub knows of a task's steps when one of its escalations is
- * screened (statiolake/project-items#349, #375), read from the same
+ * screened, read from the same
  * workflow `escalation new --step` is checked against: none (no workflow,
  * or none of its states names an `approval` or `exit_approval`), every one
  * proceeded, the ones not proceeded yet and the moves they gate, or not
@@ -152,7 +159,7 @@ const STEP_FACTS_HEAD = `${STEP_FACTS_NAME} (DevHub が読んだ事実):`;
  * (on a task with no steps `escalation new --step` is refused: asking for
  * it sends the raiser round in a circle).
  */
-export function stepFactsLine(task: number, facts: StepFacts): string {
+export function stepFactsLine(task: TaskId, facts: StepFacts): string {
   const name = `%${String(task)}`;
   const never =
     "--step を付けて上げ直すよう求めてはいけない (基準 4 はこのエスカレーションには当てはまらない)";
@@ -172,9 +179,37 @@ export function stepFactsLine(task: number, facts: StepFacts): string {
             `「${one.step}」(${one.gates === "enter" ? `状態「${one.state}」に入る` : `今の状態「${one.state}」から出る`})`,
         )
         .join("、");
-      return `${STEP_FACTS_HEAD} ${name} のワークフローには、まだマスターの承認がない工程があります: ${steps}。--step のない問いがそのどれかの動きをしてよいかを聞いているなら、答えても工程の承認は記録されません: escalation new --task ${String(task)} --step <工程> で上げ直すよう差し戻す (基準 4)。そうでない問いには --step を求めない。`;
+      return `${STEP_FACTS_HEAD} ${name} のワークフローには、まだマスターの承認がない工程があります: ${steps}。--step のない問いがそのどれかの動きをしてよいかを聞いているなら、答えても工程の承認は記録されません: escalation new --task ${String(task)} --step <工程> … で上げ直すよう差し戻す (基準 4)。そうでない問いには --step を求めない。`;
     }
   }
+}
+
+/** What `cardFactsLine` is headed with. */
+export const CARD_FACTS_NAME = "このタスクの Issue と PR";
+
+/**
+ * The Issue and pull requests of task `task` as DevHub holds them, said to
+ * whoever screens its escalation beside its steps, in every case: what of
+ * them exists, so a link to one that does not is never asked for. Of
+ * anything else the escalation is about (another Issue to be filed) only
+ * its own words say whether it exists.
+ */
+export function cardFactsLine(
+  task: TaskId,
+  cards: {
+    readonly issue: string | undefined;
+    readonly pulls: readonly string[];
+  },
+): string {
+  const issue =
+    cards.issue === undefined
+      ? "Issue はありません"
+      : `Issue は ${cards.issue}`;
+  const pulls =
+    cards.pulls.length === 0
+      ? "PR はまだありません"
+      : `PR は ${cards.pulls.join("、")}`;
+  return `${CARD_FACTS_NAME} (DevHub が読んだ事実): %${String(task)} の ${issue}。${pulls}。ないものの URL は上げた本人にも書けないので、求めてはいけない。`;
 }
 
 /**

@@ -1,0 +1,128 @@
+/**
+ * The passphrases DevHub remembers: the value in the store under the key's
+ * identity, the file it opens beside it, and neither without the other.
+ */
+
+import { generateKeyPairSync } from "node:crypto";
+import {
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Refusal } from "../../../model/refusal.js";
+import type { DevhubRef } from "../../../model/secretRef.js";
+import { openKeyFile, PassphraseBook, passphraseRef } from "./passphrases.js";
+import { opensshKeyText, SshKeyRefused } from "./sshKeys.js";
+
+/** A test value: no secret. */
+const PASSPHRASE = "passphrase-for-tests-only";
+
+let state = "";
+beforeEach(() => {
+	state = mkdtempSync(join(tmpdir(), "devhub-passphrases-"));
+});
+afterEach(() => {
+	rmSync(state, { recursive: true, force: true });
+});
+
+function setup() {
+	const values = new Map<string, string>();
+	const store = {
+		set: (ref: DevhubRef, value: string) => {
+			values.set(ref.uri, value);
+			return Promise.resolve();
+		},
+		delete: (ref: DevhubRef) => Promise.resolve(values.delete(ref.uri)),
+	};
+	const book = new PassphraseBook(join(state, "ssh-passphrases.json"), store);
+	return { book, store, values };
+}
+
+function keyFile(name: string): string {
+	const path = join(state, name);
+	const { privateKey } = generateKeyPairSync("ed25519");
+	writeFileSync(path, opensshKeyText(privateKey, name, PASSPHRASE), {
+		mode: 0o600,
+	});
+	return path;
+}
+
+describe("the remembered passphrases", () => {
+	it("keep the value in the store alone, and which file it opens in a 0600 file", async () => {
+		const { book, values } = setup();
+		const file = keyFile("id_a");
+		const key = openKeyFile(file, PASSPHRASE);
+		const kept = await book.keep(file, key, PASSPHRASE);
+		expect(kept.ref).toBe(passphraseRef(key.blob).uri);
+		expect(values.get(kept.ref)).toBe(PASSPHRASE);
+		const path = join(state, "ssh-passphrases.json");
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(readFileSync(path, "utf8")).not.toContain(PASSPHRASE);
+		expect(book.list()).toEqual([kept]);
+	});
+
+	it("keep one value for one key at two files, until neither is named", async () => {
+		const { book, values } = setup();
+		const file = keyFile("id_a");
+		const copy = join(state, "id_copy");
+		writeFileSync(copy, readFileSync(file), { mode: 0o600 });
+		const key = openKeyFile(file, PASSPHRASE);
+		await book.keep(file, key, PASSPHRASE);
+		await book.keep(copy, key, PASSPHRASE);
+		expect(book.list().map((one) => one.file)).toEqual([file, copy]);
+		expect(values.size).toBe(1);
+		// The copy becomes another key: the first file still needs the value.
+		const other = keyFile("id_copy");
+		await book.keep(other, openKeyFile(other, PASSPHRASE), PASSPHRASE);
+		expect(values.size).toBe(2);
+		expect(await book.remove(passphraseRef(key.blob))).toBe(true);
+		expect(await book.remove(passphraseRef(key.blob))).toBe(false);
+		expect(values.size).toBe(1);
+	});
+
+	it("touch neither the file nor the store while which keys they are for cannot be read", async () => {
+		const { book, values } = setup();
+		const file = keyFile("id_a");
+		const kept = await book.keep(
+			file,
+			openKeyFile(file, PASSPHRASE),
+			PASSPHRASE,
+		);
+		const path = join(state, "ssh-passphrases.json");
+		writeFileSync(path, "{ half");
+		const other = keyFile("id_b");
+		const key = openKeyFile(other, PASSPHRASE);
+		await expect(book.keep(other, key, PASSPHRASE)).rejects.toThrow(Refusal);
+		await expect(book.remove(passphraseRef(key.blob))).rejects.toThrow(Refusal);
+		expect([...values]).toEqual([[kept.ref, PASSPHRASE]]);
+		expect(readFileSync(path, "utf8")).toBe("{ half");
+		expect(book.look().unread).toContain(path);
+		expect(book.look().unread).not.toContain(PASSPHRASE);
+	});
+
+	it("keep which key one is for while the store does not take its value away", async () => {
+		const { book, store } = setup();
+		const file = keyFile("id_a");
+		const kept = await book.keep(
+			file,
+			openKeyFile(file, PASSPHRASE),
+			PASSPHRASE,
+		);
+		store.delete = () => Promise.reject(new Refusal("locked"));
+		await expect(
+			book.remove(passphraseRef(openKeyFile(file, PASSPHRASE).blob)),
+		).rejects.toThrow("locked");
+		expect(book.list()).toEqual([kept]);
+	});
+
+	it("tell a key that has none from one whose passphrase is wrong", () => {
+		const file = keyFile("id_a");
+		for (const passphrase of [undefined, "wrong"])
+			expect(() => openKeyFile(file, passphrase)).toThrow(SshKeyRefused);
+	});
+});

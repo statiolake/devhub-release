@@ -5,7 +5,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { TaskSnapshotWire } from "../../ipc/taskManager.js";
+import { Refusal } from "../../model/refusal.js";
+import type {
+	RunningProcess,
+	TaskSnapshotWire,
+} from "../../ipc/taskManager.js";
 
 class FakeWindow {
 	static made: FakeWindow[] = [];
@@ -14,6 +18,7 @@ class FakeWindow {
 	shown = 0;
 	focuses = 0;
 	closes = 0;
+	readonly isMinimized = (): boolean => false;
 	url = "";
 	readonly options: Electron.BrowserWindowConstructorOptions;
 	readonly webContents = {
@@ -72,9 +77,10 @@ const handlers = new Map<
 >();
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
-vi.mock("../electron.js", () => ({
+vi.mock("../electron.js", async () => ({
 	electron: {
 		BrowserWindow: FakeWindow,
+		screen: (await import("./displays.testKit.js")).screen,
 		ipcMain: {
 			handle: (
 				channel: string,
@@ -89,15 +95,23 @@ vi.mock("../electron.js", () => ({
 	},
 }));
 
-const {
-	installTaskManagerWindow,
-	openTaskManagerWindow,
-	taskManagerWindowIsFocused,
-	applyTaskManagerPalette,
-} = await import("./taskManagerWindow.js");
-const { TASK_MANAGER_CHANNELS } = await import("../../ipc/taskManager.js");
+const { installTaskManagerWindow, openTaskManagerWindow, taskManagerWindow } =
+	await import("./taskManagerWindow.js");
+const { TASK_MANAGER_CALLS } = await import("../../ipc/taskManager.js");
 
-const SNAPSHOT: TaskSnapshotWire = {
+const ANALYZER: RunningProcess = {
+	pid: 122,
+	started: "Tue Nov  3 09:12:02 2026",
+	args: "/x/rust-analyzer --stdio",
+};
+/** One of DevHub's own: it has a row, and no end is offered on it. */
+const RENDERER: RunningProcess = {
+	pid: 120,
+	started: "Tue Nov  3 09:12:00 2026",
+	args: "/x/Helper --type=renderer",
+};
+
+const TABLE: TaskSnapshotWire = {
 	takenAt: 0,
 	memoryMetric: "rss",
 	system: {
@@ -138,8 +152,7 @@ const SNAPSHOT: TaskSnapshotWire = {
 					id: "pid:122",
 					kind: "process",
 					label: "rust-analyzer",
-					detail: "/x/rust-analyzer",
-					pid: 122,
+					process: ANALYZER,
 					memoryBytes: 200 * 1024 ** 2,
 					residentBytes: 200 * 1024 ** 2,
 					cpuPercent: 48,
@@ -151,8 +164,7 @@ const SNAPSHOT: TaskSnapshotWire = {
 					id: "pid:120",
 					kind: "process",
 					label: "Renderer",
-					detail: "/x/Helper --type=renderer",
-					pid: 120,
+					process: RENDERER,
 					memoryBytes: 100 * 1024 ** 2,
 					residentBytes: 100 * 1024 ** 2,
 					cpuPercent: 2,
@@ -167,9 +179,15 @@ const SNAPSHOT: TaskSnapshotWire = {
 
 const host = {
 	preloadPath: "/preload/taskManager.js",
-	snapshot: vi.fn(() => Promise.resolve(SNAPSHOT)),
-	commandOf: vi.fn(
-		(): Promise<string | undefined> => Promise.resolve("/x/rust-analyzer"),
+	read: vi.fn(() =>
+		Promise.resolve({
+			table: TABLE,
+			endable: new Map([[ANALYZER.pid, ANALYZER]]),
+		}),
+	),
+	processAt: vi.fn(
+		(pid: number): Promise<RunningProcess | undefined> =>
+			Promise.resolve([ANALYZER, RENDERER].find((one) => one.pid === pid)),
 	),
 	stopAgent: vi.fn(),
 	reveal: vi.fn(),
@@ -208,63 +226,119 @@ describe("opening the Task Manager", () => {
 	it("closes it when it is the window in front, and makes a fresh one after", () => {
 		openTaskManagerWindow();
 		FakeWindow.made[0]!.focused = true;
-		expect(taskManagerWindowIsFocused()).toBe(true);
+		expect(taskManagerWindow.isFocused()).toBe(true);
 		openTaskManagerWindow();
 		expect(FakeWindow.made[0]!.closes).toBe(1);
 		openTaskManagerWindow();
 		expect(FakeWindow.made).toHaveLength(2);
 	});
 
-	it("wears a new theme, its ground and its page", () => {
+	it("wears a new theme on its ground", () => {
 		openTaskManagerWindow();
-		applyTaskManagerPalette({ chrome: "#123456" } as never);
+		taskManagerWindow.applyPalette({ chrome: "#123456" } as never);
 		const [window] = FakeWindow.made;
 		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
-		expect(window!.webContents.send).toHaveBeenCalledWith(
-			"devhub:theme-changed",
-			{ chrome: "#123456" },
-		);
 	});
 });
 
 describe("what a row can do", () => {
 	it("hands Stop and Show to the paths DevHub already has", async () => {
-		await call(TASK_MANAGER_CHANNELS.stopAgent, "a1");
-		await call(TASK_MANAGER_CHANNELS.reveal, { kind: "agent", agentId: "a1" });
-		expect(host.stopAgent).toHaveBeenCalledWith("a1");
-		expect(host.reveal).toHaveBeenCalledWith({ kind: "agent", agentId: "a1" });
+		await call(
+			TASK_MANAGER_CALLS.stopAgent.channel,
+			"550e8400-e29b-41d4-a716-4466554400a1",
+		);
+		await call(TASK_MANAGER_CALLS.reveal.channel, {
+			kind: "agent",
+			agentId: "550e8400-e29b-41d4-a716-4466554400a1",
+		});
+		expect(host.stopAgent).toHaveBeenCalledWith(
+			"550e8400-e29b-41d4-a716-4466554400a1",
+		);
+		expect(host.reveal).toHaveBeenCalledWith({
+			kind: "agent",
+			agentId: "550e8400-e29b-41d4-a716-4466554400a1",
+		});
 	});
+
+	const end = (process: RunningProcess) =>
+		call(TASK_MANAGER_CALLS.kill.channel, process);
 
 	it("ends a process the window confirmed, with SIGTERM to that one pid", async () => {
 		openTaskManagerWindow();
-		await call(TASK_MANAGER_CHANNELS.snapshot);
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).resolves.toBe(
-			undefined,
-		);
-		expect(host.signal).toHaveBeenCalledWith(122);
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		await expect(end(ANALYZER)).resolves.toBe(undefined);
+		expect(host.signal.mock.calls).toEqual([[122]]);
 	});
 
-	it("never ends a process its row did not offer it for — DevHub's own", async () => {
-		await call(TASK_MANAGER_CHANNELS.snapshot);
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 120)).rejects.toThrow(
+	it("never ends a process the reading offered no end of: DevHub's own, or any other", async () => {
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		await expect(end(RENDERER)).rejects.toThrow(
 			"not one the Task Manager may end",
 		);
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 999)).rejects.toThrow();
+		const elsewhere = { pid: 999, args: "/usr/bin/somebody-else" };
+		host.processAt.mockResolvedValueOnce(elsewhere);
+		await expect(end(elsewhere)).rejects.toThrow(
+			"not one the Task Manager may end",
+		);
 		expect(host.signal).not.toHaveBeenCalled();
 	});
 
-	it("leaves a pid alone that runs something else by the time it is answered", async () => {
-		await call(TASK_MANAGER_CHANNELS.snapshot);
-		host.commandOf.mockResolvedValueOnce("/usr/bin/somebody-else");
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).rejects.toThrow(
-			"running something else now",
+	it.each<[string, RunningProcess]>([
+		["another command line", { ...ANALYZER, args: "/usr/bin/somebody-else" }],
+		[
+			"a command line that is the end of the other's",
+			{ ...ANALYZER, args: "rust-analyzer --stdio" },
+		],
+		[
+			"the same command line, started later",
+			{ ...ANALYZER, started: "Tue Nov  3 10:00:00 2026" },
+		],
+		[
+			"the same command line, with no start to compare",
+			{ pid: ANALYZER.pid, args: ANALYZER.args },
+		],
+	])("leaves alone a pid that has become %s", async (_what, now) => {
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		host.processAt.mockResolvedValueOnce(now);
+		await expect(end(ANALYZER)).rejects.toThrow(
+			"not the one that was confirmed",
 		);
+		expect(host.signal).not.toHaveBeenCalled();
+	});
+
+	it("leaves alone a new process at the pid even once the table offers an end of it", async () => {
+		const next = { ...ANALYZER, args: "/bin/zsh -l" };
+		host.read.mockResolvedValueOnce({
+			table: TABLE,
+			endable: new Map([[next.pid, next]]),
+		});
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		host.processAt.mockResolvedValueOnce(next);
+		await expect(end(ANALYZER)).rejects.toThrow(
+			"not the one that was confirmed",
+		);
+		expect(host.signal).not.toHaveBeenCalled();
+	});
+
+	it("leaves alone a pid whose process could not be read, saying why", async () => {
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		host.processAt.mockRejectedValueOnce(
+			new Refusal("process 122 was left alone: ps ended with 2", "読めません"),
+		);
+		await expect(end(ANALYZER)).rejects.toThrow("ps ended with 2");
+		expect(host.signal).not.toHaveBeenCalled();
+	});
+
+	it("does nothing for a process that has ended by itself", async () => {
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		host.processAt.mockResolvedValueOnce(undefined);
+		await expect(end(ANALYZER)).resolves.toBe(undefined);
 		expect(host.signal).not.toHaveBeenCalled();
 	});
 
 	it("copies the table as text", async () => {
-		await call(TASK_MANAGER_CHANNELS.snapshot);
-		await call(TASK_MANAGER_CHANNELS.copy);
+		await call(TASK_MANAGER_CALLS.snapshot.channel);
+		await call(TASK_MANAGER_CALLS.copy.channel);
 		const [text] = writeText.mock.calls[0] as [string];
 		expect(text).toContain("DevHub Task Manager");
 		expect(text).toContain("rust-analyzer [122]");

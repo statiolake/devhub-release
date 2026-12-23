@@ -3,7 +3,7 @@
  * does under one Node: the Node that runs this script.
  *
  * DevHub runs each `machine` and `toolchain` part of an extension under these
- * flags (`docs/editor-extensions.md`, "Permissions"), on two Nodes: Electron's
+ * flags (`docs/extensions.md`, "Permissions"), on two Nodes: Electron's
  * as Node on this Mac (`ELECTRON_RUN_AS_NODE=1`) and the delivered one on an
  * SSH host or in a container (`Runtime.nodeProgram`). Whether each flag is
  * accepted and does what Node's documentation says is a fact about that
@@ -97,7 +97,7 @@ const ATTEMPTS = {
     if (done.error !== undefined) throw done.error;
     if (done.status !== 0) throw new Error(`exit ${done.status}`);
   },
-  // A WebAssembly module inside a part (`editor-extensions.md`, "WASM").
+  // A WebAssembly module inside a part (`extensions.md`, "WASM").
   async wasm() {
     // The smallest module: the header alone.
     const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);

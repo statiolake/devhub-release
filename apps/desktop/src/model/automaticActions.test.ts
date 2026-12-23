@@ -1,10 +1,13 @@
+import { anAgentId } from "./ids.testKit.js";
+import { knownItem, pullState } from "./github.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   AutomaticActions,
   isAutomaticTrigger,
-  type AutomaticAgent,
+  type AgentAtRepository,
   type AutomaticActionChoice,
 } from "./automaticActions.js";
+import { agentAs, type AgentSaid } from "./agents.testKit.js";
 import type { SmartButtonRepository } from "./agentActions.js";
 
 const ACTIONS: readonly AutomaticActionChoice[] = [
@@ -25,34 +28,25 @@ function pr(
     defaultBranch: "main",
     dirty: false,
     ahead: 0,
-    pullRequest: {
-      number,
-      url: `https://github.com/o/r/pull/${String(number)}`,
-      state: "open",
-      conversations: { unresolved, uncounted: 0 },
-      checks: { state: checks, failing: checks === "failing" ? 1 : 0 },
-    },
-  } as unknown as SmartButtonRepository;
+    pullRequest: knownItem(`https://github.com/o/r/pull/${String(number)}`, {
+      pull: pullState({ unresolved, checks }),
+    }),
+  };
 }
 
 function agent(
   repository: SmartButtonRepository | undefined,
   automaticActions: readonly string[],
-  overrides: Partial<AutomaticAgent> = {},
-): AutomaticAgent {
-  return {
-    agentId: "a1",
-    status: "idle",
-    queued: 0,
-    automaticActions,
-    repository,
-    ...overrides,
-  };
+  said: Omit<AgentSaid, "id"> = {},
+): AgentAtRepository {
+  const one = agentAs({ ...said, id: anAgentId("a1") });
+  for (const id of automaticActions) one.setAutomaticAction(id, true);
+  return { agent: one, repository };
 }
 
 const fired = (
   automatic: AutomaticActions,
-  one: AutomaticAgent,
+  one: AgentAtRepository,
 ): readonly string[] =>
   automatic.observe([one], ACTIONS).map((firing) => firing.actionId);
 
@@ -153,7 +147,7 @@ describe("automatic actions", () => {
       defaultBranch: "main",
       dirty: false,
       ahead: 0,
-    } as unknown as SmartButtonRepository;
+    };
     expect(fired(automatic, agent(clean, on))).toEqual([]);
     const both = { ...clean, dirty: true, ahead: 1 };
     expect(fired(automatic, agent(both, on))).toEqual(["commit_changes"]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OWNED } from "../../model/layoutTree.js";
+import { OWNED } from "../../model/pageKinds.js";
 import { browserPages } from "./browserPages.js";
 
 describe("a browser tab as a page", () => {
@@ -19,6 +19,7 @@ describe("a browser tab as a page", () => {
 			},
 			tabUrl: (_workspaceId, tab) =>
 				tab === "3" ? "https://example.test/a" : undefined,
+			closedPage: () => undefined,
 		});
 		expect(port.of).toBe("browser");
 		expect(OWNED.browser).toBe(false);
@@ -27,7 +28,11 @@ describe("a browser tab as a page", () => {
 		expect(await port.pages("w2")).toEqual([]);
 		expect(port.refusal("w1", pages[0]!, [])).toBeUndefined();
 		expect(
-			await port.make!("w1", { pane: "r1", size: { cols: 80, rows: 24 } }),
+			await port.make!("w1", {
+				pane: "r1",
+				size: { cols: 80, rows: 24 },
+				place: { kind: "tab", focus: true },
+			}),
 		).toBe("9");
 		expect(made).toEqual(["w1"]);
 	});

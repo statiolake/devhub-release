@@ -13,17 +13,24 @@
  * hand-back.
  *
  * Not granted is apart from both, and each Agent's own: an Agent with no
- * container grant (`model/browserAccess.ts`: neither フルセッション nor
+ * container grant (`model/grants.ts`: neither Full Session nor
  * プライベート, the default) may not act at all — a command in flight stops
  * at its next step, a held CDP command of its is refused, its `ask` is
- * answered. The grants are the person's, per Agent (`BrowserHost`); this
+ * answered. The grants are the person's, per Agent (`BrowserAgents`); this
  * reads them through each Agent's view (`AgentControl`). Nothing else
  * changes when an Agent loses them: the tabs, their pages and their
  * sessions stay exactly as they are, and the person and the other Agents
  * go on (`docs/browser.md`, "What an Agent may do").
  */
 
-export type BrowserHolder = "agent" | "person";
+import type { BrowserHolder } from "../../model/browserStates.js";
+import { KeyedListeners } from "../../model/listeners.js";
+import type { GivenAnswer, Questions } from "../questions/questions.js";
+import { NotAllowed } from "./policy.js";
+
+/** What `pane answer` says of a question a browser pane draws. */
+export const ANSWERED_IN_PANE =
+	"この質問はブラウザのペーンに出ていて、答えられるのはそこだけなので、何も答えていません。マスターに、そのペーンで選んでもらってください。";
 
 export interface BrowserAsk {
 	readonly text: string;
@@ -33,7 +40,7 @@ export interface BrowserAsk {
 	 * is raised to the person as a `browser_handover` escalation on its task
 	 * (`docs/orchestrator.md`, "Handing the browser to the person").
 	 */
-	readonly agentId?: string;
+	readonly agentId: string;
 }
 
 /** The state the pane draws, and `browser status` says. */
@@ -49,16 +56,22 @@ export interface BrowserControlState {
 	readonly connections: number;
 }
 
-/** How an `ask` ended. */
-export type AskAnswer =
-	| { readonly kind: "handed-back" }
-	| { readonly kind: "declined"; readonly words: string }
-	| { readonly kind: "switched-off" }
-	/** The asking command went away, or its Agent did (`withdrawAsk`). */
-	| { readonly kind: "withdrawn" };
+/** How the person ends an `ask`: they hand the browser back, or say why they cannot. */
+export type HandoverWord = "handed-back" | "declined";
+
+/** What a browser's control asks the person with (`BrowserHost`). */
+export interface ControlHandoverPorts {
+	readonly workspaceId: string;
+	/** Every question DevHub puts to the person: an `ask` stands there. */
+	readonly questions: Pick<
+		Questions,
+		"put" | "standing" | "answer" | "withdraw"
+	>;
+	agentName(agentId: string): string;
+}
 
 /** The Agent may not act now, and why: said to it as is. */
-export class NotTheAgentsTurn extends Error {}
+export class NotTheAgentsTurn extends NotAllowed {}
 
 /** What an Agent is told once its Workspace closed: its browser is gone. */
 export const CLOSED_MESSAGE =
@@ -71,31 +84,39 @@ export const CLOSED_MESSAGE =
  */
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";
-	private askValue: BrowserAsk | undefined;
-	private askAnswer: ((answer: AskAnswer) => void) | undefined;
+	/** The last `ask`: it waits while its question stands (`waiting`). */
+	private asked: { readonly id: string; readonly agentId: string } | undefined;
 	/** The Workspace closed: no Agent acts again. */
 	private ended = false;
 	private lastActionValue: string | undefined;
 	private connectionsValue = 0;
 	private waiters: Array<() => void> = [];
-	private readonly changed: () => void;
-	private readonly now: () => number;
 	/** Who hears an Agent switched off, by Agent. */
-	private readonly offListeners = new Map<string, Set<() => void>>();
+	private readonly offListeners = new KeyedListeners<string, () => void>();
 
 	constructor(
-		changed: () => void,
-		options: { readonly now?: () => number } = {},
-	) {
-		this.changed = changed;
-		this.now = options.now ?? Date.now;
+		private readonly changed: () => void,
+		private readonly ports: ControlHandoverPorts,
+	) {}
+
+	/** The `ask` waiting for the person, as its question says it. */
+	private waiting(): (BrowserAsk & { readonly id: string }) | undefined {
+		const { asked } = this;
+		const question =
+			asked === undefined
+				? undefined
+				: this.ports.questions.standing().find((one) => one.id === asked.id);
+		return asked === undefined || question === undefined
+			? undefined
+			: { ...asked, text: question.question, since: question.since };
 	}
 
 	/** The browser's state; `off` only once the Workspace closed (an Agent's view says its own). */
 	state(): BrowserControlState {
+		const ask = this.waiting();
 		return {
 			holder: this.holder,
-			...(this.askValue === undefined ? {} : { ask: this.askValue }),
+			...(ask === undefined ? {} : { ask }),
 			off: this.ended,
 			...(this.lastActionValue === undefined
 				? {}
@@ -117,9 +138,9 @@ export class BrowserControl {
 	/** Why no Agent may act now for the person's sake, or nothing. */
 	personRefusal(): string | undefined {
 		if (this.holder === "person")
-			return this.askValue === undefined
-				? "the person has the browser: they took over. 'devhub --tell browser wait --handed-back' waits until they hand it back."
-				: "the person has the browser: you asked them. 'devhub --tell browser wait --handed-back' waits until they hand it back.";
+			return this.waiting() === undefined
+				? "the person has the browser: they took over. 'devhub --tell browser wait-for --handed-back' waits until they hand it back."
+				: "the person has the browser: you asked them. 'devhub --tell browser wait-for --handed-back' waits until they hand it back.";
 		return undefined;
 	}
 
@@ -156,7 +177,7 @@ export class BrowserControl {
 	handBack(): void {
 		if (this.holder === "agent") return;
 		this.holder = "agent";
-		this.answer({ kind: "handed-back" });
+		this.answer({ word: "handed-back" });
 		this.release();
 		this.changed();
 	}
@@ -170,9 +191,9 @@ export class BrowserControl {
 
 	/** "Can't do it…": the ask is answered with the person's words, and the Agent has it again. */
 	decline(words: string): void {
-		if (this.askValue === undefined) return;
+		if (this.waiting() === undefined) return;
 		this.holder = "agent";
-		this.answer({ kind: "declined", words });
+		this.answer({ word: "declined", text: words });
 		this.release();
 		this.changed();
 	}
@@ -183,9 +204,8 @@ export class BrowserControl {
 	 * must never answer a later ask. Answers whether it did.
 	 */
 	declineAsk(agentId: string, since: number, words: string): boolean {
-		const ask = this.askValue;
-		if (ask === undefined || ask.agentId !== agentId || ask.since !== since)
-			return false;
+		const ask = this.waiting();
+		if (ask?.agentId !== agentId || ask.since !== since) return false;
 		this.decline(words);
 		return true;
 	}
@@ -195,22 +215,31 @@ export class BrowserControl {
 	 * when they hand back or decline. One ask at a time per browser: a second
 	 * is refused rather than queued, since the first is on screen.
 	 */
-	ask(text: string, agentId?: string): Promise<AskAnswer> {
+	ask(text: string, agentId: string): Promise<GivenAnswer<HandoverWord>> {
 		if (this.ended) throw new NotTheAgentsTurn(CLOSED_MESSAGE);
-		if (this.askValue !== undefined)
+		if (this.waiting() !== undefined)
 			throw new NotTheAgentsTurn(
 				"you are already waiting for the person in this browser.",
 			);
-		this.askValue = {
-			text,
-			since: this.now(),
-			...(agentId === undefined ? {} : { agentId }),
-		};
+		const { id, answer } = this.ports.questions.put<HandoverWord>({
+			who: this.ports.agentName(agentId),
+			workspaceId: this.ports.workspaceId,
+			about: "ブラウザ",
+			what: text,
+			title: "ブラウザの操作の依頼",
+			question: text,
+			rows: [
+				{ word: "handed-back", label: "返す" },
+				{ word: "declined", label: "できない…", refuses: true },
+			],
+			cliRefusal: ANSWERED_IN_PANE,
+			act: undefined,
+			pane: { kind: "ask" },
+		});
+		this.asked = { id, agentId };
 		this.holder = "person";
 		this.changed();
-		return new Promise((resolve) => {
-			this.askAnswer = resolve;
-		});
+		return answer;
 	}
 
 	/**
@@ -220,9 +249,23 @@ export class BrowserControl {
 	 * they may be in the middle of something — and hands it back when done.
 	 */
 	withdrawAsk(agentId: string): void {
-		if (this.askValue === undefined || this.askValue.agentId !== agentId)
-			return;
-		this.answer({ kind: "withdrawn" });
+		const ask = this.waiting();
+		if (ask?.agentId !== agentId) return;
+		this.ports.questions.withdraw(ask.id, "gone");
+		this.changed();
+	}
+
+	/**
+	 * The last pane of the browser was closed, and with it the person's way
+	 * to answer: an `ask` waiting is taken down, and the Agents have the
+	 * browser again.
+	 */
+	paneClosed(): void {
+		const ask = this.waiting();
+		if (ask === undefined) return;
+		this.ports.questions.withdraw(ask.id, "withdrawn");
+		this.holder = "agent";
+		this.release();
 		this.changed();
 	}
 
@@ -234,13 +277,13 @@ export class BrowserControl {
 	 * touched.
 	 */
 	switchOff(agentId: string): void {
-		if (this.askValue?.agentId === agentId) {
-			this.answer({ kind: "switched-off" });
+		const ask = this.waiting();
+		if (ask?.agentId === agentId) {
+			this.ports.questions.withdraw(ask.id, "withdrawn");
 			this.holder = "agent";
 		}
 		this.release();
-		for (const listener of [...(this.offListeners.get(agentId) ?? [])])
-			listener();
+		this.offListeners.tell(agentId);
 		this.changed();
 	}
 
@@ -251,26 +294,18 @@ export class BrowserControl {
 	end(): void {
 		if (this.ended) return;
 		this.ended = true;
-		this.answer({ kind: "switched-off" });
+		const ask = this.waiting();
+		if (ask !== undefined) this.ports.questions.withdraw(ask.id, "withdrawn");
 		this.holder = "agent";
 		this.release();
-		for (const listeners of [...this.offListeners.values()])
-			for (const listener of [...listeners]) listener();
+		for (const agentId of this.offListeners.keys())
+			this.offListeners.tell(agentId);
 		this.changed();
 	}
 
 	/** Hear Agent `agentId` switched off: a script of its running stops at once. */
 	onSwitchedOff(agentId: string, listener: () => void): () => void {
-		let listeners = this.offListeners.get(agentId);
-		if (listeners === undefined) {
-			listeners = new Set();
-			this.offListeners.set(agentId, listeners);
-		}
-		listeners.add(listener);
-		return () => {
-			listeners.delete(listener);
-			if (listeners.size === 0) this.offListeners.delete(agentId);
-		};
+		return this.offListeners.add(agentId, listener);
 	}
 
 	connectionOpened(): void {
@@ -283,17 +318,19 @@ export class BrowserControl {
 		this.changed();
 	}
 
-	/** Resolves once the Agent has the browser again (`browser wait --handed-back`). */
+	/** Resolves once the Agent has the browser again (`browser wait-for --handed-back`). */
 	handedBack(): Promise<void> {
 		if (this.holder === "agent") return Promise.resolve();
 		return new Promise((resolve) => this.waiters.push(resolve));
 	}
 
-	private answer(answer: AskAnswer): void {
-		const resolve = this.askAnswer;
-		this.askValue = undefined;
-		this.askAnswer = undefined;
-		resolve?.(answer);
+	/** The person's answer to the `ask` that waits, if one does. */
+	private answer(answer: {
+		readonly word: HandoverWord;
+		readonly text?: string;
+	}): void {
+		const ask = this.waiting();
+		if (ask !== undefined) this.ports.questions.answer(ask.id, answer);
 	}
 
 	private release(): void {
@@ -349,8 +386,8 @@ export class AgentControl {
 	}
 
 	/**
-	 * Run one command, held while the person has the browser — the CDP
-	 * road. Rejects only when this Agent may not act.
+	 * Run one act, held while the person has the browser — the CDP and
+	 * the script's roads. Rejects only when this Agent may not act.
 	 */
 	async held<T>(label: string, action: () => Promise<T>): Promise<T> {
 		while (this.control.personHolds() && !this.isOff()) {
@@ -362,7 +399,7 @@ export class AgentControl {
 	}
 
 	/** `browser ask`, as this Agent: refused when it may not act. */
-	ask(text: string): Promise<AskAnswer> {
+	ask(text: string): Promise<GivenAnswer<HandoverWord>> {
 		const off = this.refused();
 		if (off !== undefined) throw new NotTheAgentsTurn(off);
 		return this.control.ask(text, this.agentId);

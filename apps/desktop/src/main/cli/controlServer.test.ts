@@ -6,18 +6,22 @@
  * socket file, a handler that throws — are all properties of the real one.
  */
 
+import type { MachineId } from "../../model/machineId.js";
 import { injected } from "../../model/injectedTexts.js";
-import { connect } from "node:net";
+import { connect, Socket } from "node:net";
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeSocketDir, removeScratchDir } from "../../model/testScratch.js";
+import {
+	makeSocketDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
 import {
 	errorWireAt,
 	NamedFailure,
 	withDetail,
 	withSummary,
-} from "../../model/wire.js";
+} from "../../model/failure.js";
 import { portFailure } from "../terminal/ports.js";
 import {
 	answerControlRequest,
@@ -25,7 +29,12 @@ import {
 	type ControlHandlers,
 	type ControlServer,
 } from "./controlServer.js";
-import type { ControlResponse } from "./protocol.js";
+import { DevhubStart } from "./devhubStart.js";
+import { startedWith } from "./devhubStart.testKit.js";
+import { MAX_CLIPBOARD_BYTES, type ControlResponse } from "./protocol.js";
+import { bothRead, Refusal } from "../../model/refusal.js";
+import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 /** A server for the tests that are about the socket rather than the handlers. */
 function everythingSaysOk(): ControlHandlers {
@@ -41,6 +50,15 @@ function everythingSaysOk(): ControlHandlers {
 		clipboardWrite: () => Promise.resolve(),
 		clipboardRead: () => Promise.resolve("from the Mac"),
 	};
+}
+
+/** The socket of a DevHub that has started, with these behind it. */
+function serverOf(
+	socketPath: string,
+	handlers: ControlHandlers,
+	machine: MachineId = THIS_MACHINE,
+): Promise<ControlServer> {
+	return startControlServer(socketPath, startedWith(handlers), machine);
 }
 
 function ask(socketPath: string, line: string): Promise<ControlResponse> {
@@ -113,7 +131,7 @@ describe("the DevHub control socket", () => {
 		scratch = makeSocketDir("cli-control");
 		socketPath = join(scratch, "c.sock");
 		calls = [];
-		server = await startControlServer(socketPath, {
+		server = await serverOf(socketPath, {
 			activate: ({ tty, terminalMarkerPath }) => {
 				calls.push(
 					tty === undefined
@@ -132,14 +150,13 @@ describe("the DevHub control socket", () => {
 			open: ({
 				path,
 				cwd,
-				machine,
 				position,
 				waitMarkerPath,
 				tty,
 				terminalMarkerPath,
 			}) => {
 				calls.push(
-					`open ${path} ${cwd}${machine ? ` on=${machine}` : ""}${position ? ` @${position.line}:${position.column}` : ""}${waitMarkerPath ? ` wait=${waitMarkerPath}` : ""}${tty ? ` tty=${tty}` : ""}${terminalMarkerPath ? ` offered=${terminalMarkerPath}` : ""}`,
+					`open ${path} ${cwd}${position ? ` @${position.line}:${position.column}` : ""}${waitMarkerPath ? ` wait=${waitMarkerPath}` : ""}${tty ? ` tty=${tty}` : ""}${terminalMarkerPath ? ` offered=${terminalMarkerPath}` : ""}`,
 				);
 				return Promise.resolve({
 					message: `opened ${path}`,
@@ -147,14 +164,23 @@ describe("the DevHub control socket", () => {
 					...(tty === undefined ? {} : { waiting: true as const }),
 				});
 			},
-			waitEnded: (waitMarkerPath) => {
-				calls.push(`wait-ended ${waitMarkerPath}`);
+			waitEnded: (waitMarkerPath, machine) => {
+				calls.push(`wait-ended ${waitMarkerPath} on ${machine}`);
 				return Promise.resolve("back where it was");
 			},
-			addAgent: (profileId, args, cwd) => {
-				calls.push(`agent ${profileId} [${args.join(" ")}] ${cwd}`);
+			addAgent: (
+				{ profileId, args, cwd, origin, context },
+				_machine,
+				_gone,
+				connection,
+			) => {
+				calls.push(
+					`agent ${profileId} [${args.join(" ")}] ${cwd}${origin === undefined ? "" : ` from ${origin}, ${context ?? "-"}`}`,
+				);
+				// Who runs it is read from its connection.
+				expect(connection).toBeDefined();
 				if (profileId === "nowhere") {
-					return Promise.reject(new Error("an agent needs a workspace"));
+					return Promise.reject(new Refusal("an agent needs a workspace"));
 				}
 				return Promise.resolve(`agent ${profileId} started`);
 			},
@@ -180,7 +206,7 @@ describe("the DevHub control socket", () => {
 			tell: (command, origin) => {
 				calls.push(`tell ${command.verb}${origin ? ` from=${origin}` : ""}`);
 				if (command.verb === "agent-answer")
-					return Promise.reject(new Error("only questions"));
+					return Promise.reject(new Refusal("only questions"));
 				return Promise.resolve({
 					message: "2 agents",
 					data: { agents: ["a", "b"] },
@@ -190,22 +216,20 @@ describe("the DevHub control socket", () => {
 				calls.push("metrics");
 				return Promise.resolve('{"processes":[]}');
 			},
-			clipboardWrite: (text, machine) => {
-				calls.push(
-					`copy ${String(text.length)}${machine ? ` on=${machine}` : ""}`,
-				);
+			clipboardWrite: (text) => {
+				calls.push(`copy ${String(text.length)}`);
 				macClipboard = text;
 				return Promise.resolve();
 			},
 			clipboardRead: (machine) => {
-				calls.push(`paste${machine ? ` on=${machine}` : ""}`);
-				if (machine === "ssh:closed")
-					return Promise.reject(new Error("reading is off"));
+				calls.push(`paste on=${machine}`);
+				if (readingOff) return Promise.reject(new Refusal("reading is off"));
 				return Promise.resolve(macClipboard);
 			},
 		});
 	});
 	let macClipboard = "";
+	let readingOff = false;
 
 	afterEach(async () => {
 		await server?.close();
@@ -223,37 +247,35 @@ describe("the DevHub control socket", () => {
 	 * size (the chunks joined once), so it costs main no more than its copy.
 	 */
 	it("carries the clipboard both ways, 16 MiB at most", async () => {
-		const big = "x".repeat(16 * 1024 * 1024);
+		const big = "x".repeat(MAX_CLIPBOARD_BYTES);
 		expect(
 			await ask(
 				socketPath,
-				`${JSON.stringify({ kind: "clipboard", op: "copy", text: big, machine: "ssh:box" })}\n`,
+				`${JSON.stringify({ kind: "clipboard-copy", text: big })}\n`,
 			),
 		).toEqual({ ok: true, message: "" });
 		const pasted = await ask(
 			socketPath,
-			`${JSON.stringify({ kind: "clipboard", op: "paste", machine: "ssh:box" })}\n`,
+			`${JSON.stringify({ kind: "clipboard-paste" })}\n`,
 		);
 		expect(pasted.ok).toBe(true);
 		expect((pasted.data as { text: string }).text.length).toBe(big.length);
 		const over = await ask(
 			socketPath,
-			`${JSON.stringify({ kind: "clipboard", op: "copy", text: `${big}é` })}\n`,
+			`${JSON.stringify({ kind: "clipboard-copy", text: `${big}é` })}\n`,
 		);
-		expect(over).toEqual({
-			ok: false,
-			message: "the text is over 16 MiB, so nothing was copied",
-		});
+		expect(over.ok).toBe(false);
+		expect(over.message).toMatch(
+			/何も実行していません \(request\.text is not at most 16 MiB of text\)/u,
+		);
+		readingOff = true;
 		expect(
-			await ask(
-				socketPath,
-				`${JSON.stringify({ kind: "clipboard", op: "paste", machine: "ssh:closed" })}\n`,
-			),
+			await ask(socketPath, `${JSON.stringify({ kind: "clipboard-paste" })}\n`),
 		).toEqual({ ok: false, message: "reading is off" });
 		expect(calls).toEqual([
-			"copy 16777216 on=ssh:box",
-			"paste on=ssh:box",
-			"paste on=ssh:closed",
+			"copy 16777216",
+			"paste on=local",
+			"paste on=local",
 		]);
 	});
 
@@ -271,14 +293,14 @@ describe("the DevHub control socket", () => {
 	it("hands an activate its terminal and marker, and says the command waits", async () => {
 		const answer = await ask(
 			socketPath,
-			`${JSON.stringify({ kind: "activate", tty: "/dev/pts/7", terminalMarkerPath: "/tmp/m/marker" })}\n`,
+			`${JSON.stringify({ kind: "activate", tty: "/dev/pts/7", terminalMarkerPath: "/tmp/devhub-wait-abc/marker" })}\n`,
 		);
 		expect(answer).toEqual({
 			ok: true,
 			message: "An empty editor is open over this terminal.",
 			waiting: true,
 		});
-		expect(calls).toEqual(["activate /dev/pts/7 /tmp/m/marker"]);
+		expect(calls).toEqual(["activate /dev/pts/7 /tmp/devhub-wait-abc/marker"]);
 	});
 
 	it("answers an open request with one line and closes", async () => {
@@ -309,50 +331,67 @@ describe("the DevHub control socket", () => {
 		);
 		expect(refused.ok).toBe(false);
 		expect(refused.message).toMatch(
-			/terminalMarkerPath must be an absolute path/,
+			/terminalMarkerPath is not an absolute path/,
 		);
 	});
 
 	/**
-	 * Which computer the path is on rides with it, because it is the fact that
-	 * keeps `/srv/app` on two hosts from being one root.
+	 * Which machine a request is from is the socket it came to: it is what
+	 * keeps `/srv/app` on two hosts from being one root, and what keeps a
+	 * host's request from being this machine's.
 	 */
-	it("carries the machine an open's path is on through to the handler", async () => {
-		const answer = await ask(
-			socketPath,
-			`${JSON.stringify({
-				kind: "open",
-				path: "/srv/app/f.txt",
-				cwd: "/srv/app",
-				machine: "ssh:build-host",
-			})}\n`,
+	it("hands each request the machine of its socket, whatever the request says", async () => {
+		const heard: string[] = [];
+		const told = (what: string, machine: MachineId) => {
+			heard.push(`${what} ${machine}`);
+			return Promise.resolve({ message: "ok" });
+		};
+		const road = join(scratch, "h.sock");
+		const host = await serverOf(
+			road,
+			{
+				...everythingSaysOk(),
+				activate: (_request, machine) => told("activate", machine),
+				open: (_request, machine) => told("open", machine),
+				addAgent: async (_request, machine) =>
+					(await told("add-agent", machine)).message,
+				clipboardRead: async (machine) =>
+					(await told("paste", machine)).message,
+				tell: async (_command, _origin, machine) => ({
+					...(await told("tell", machine)),
+					data: {},
+				}),
+				toolchain: async (_request, _connection, machine) => {
+					await told("toolchain", machine);
+					return 0;
+				},
+			},
+			machineOfHost("box"),
 		);
-		expect(answer.ok).toBe(true);
-		expect(calls).toEqual(["open /srv/app/f.txt /srv/app on=ssh:build-host"]);
-	});
-
-	/** Absent is the honest "this Mac", and it stays absent rather than becoming a default here. */
-	it("leaves an open with no machine saying nothing about one", async () => {
-		await ask(
-			socketPath,
-			`${JSON.stringify({ kind: "open", path: "/work/a/f.txt", cwd: "/work/a" })}\n`,
-		);
-		expect(calls).toEqual(["open /work/a/f.txt /work/a"]);
-	});
-
-	it("refuses an open whose machine is not a string", async () => {
-		const answer = await ask(
-			socketPath,
-			`${JSON.stringify({
-				kind: "open",
-				path: "/work/a/f.txt",
-				cwd: "/work/a",
-				machine: 7,
-			})}\n`,
-		);
-		expect(answer.ok).toBe(false);
-		expect(answer.message).toMatch(/machine must be a non-empty string/);
-		expect(calls).toEqual([]);
+		try {
+			for (const request of [
+				{ kind: "activate" },
+				{ kind: "open", path: "/srv/app/f", cwd: "/srv/app" },
+				{ kind: "add-agent", profileId: "p", args: [], cwd: "/srv/app" },
+				{ kind: "clipboard-paste" },
+				{ kind: "tell", argv: ["agent", "list"], cwd: "/", home: "/" },
+				{ kind: "toolchain", argv: ["true"], cwd: "/srv/app" },
+			])
+				await ask(
+					road,
+					`${JSON.stringify({ ...request, machine: THIS_MACHINE })}\n`,
+				);
+		} finally {
+			await host.close();
+		}
+		expect(heard).toEqual([
+			"activate ssh:box",
+			"open ssh:box",
+			"add-agent ssh:box",
+			"paste ssh:box",
+			"tell ssh:box",
+			"toolchain ssh:box",
+		]);
 	});
 
 	/** `--wait` reaches the app as part of the open it belongs to. */
@@ -382,7 +421,7 @@ describe("the DevHub control socket", () => {
 			})}\n`,
 		);
 		expect(answer).toEqual({ ok: true, message: "back where it was" });
-		expect(calls).toEqual(["wait-ended /tmp/devhub-wait-abc/marker"]);
+		expect(calls).toEqual(["wait-ended /tmp/devhub-wait-abc/marker on local"]);
 	});
 
 	it("refuses the end of a wait whose marker is not an absolute path", async () => {
@@ -391,7 +430,7 @@ describe("the DevHub control socket", () => {
 			`${JSON.stringify({ kind: "wait-ended", waitMarkerPath: "marker" })}\n`,
 		);
 		expect(answer.ok).toBe(false);
-		expect(answer.message).toMatch(/waitMarkerPath must be an absolute path/);
+		expect(answer.message).toMatch(/waitMarkerPath is not an absolute path/);
 		expect(calls).toEqual([]);
 	});
 
@@ -407,7 +446,20 @@ describe("the DevHub control socket", () => {
 			})}\n`,
 		);
 		expect(answer.ok).toBe(false);
-		expect(answer.message).toMatch(/waitMarkerPath must be an absolute path/);
+		expect(answer.message).toMatch(/waitMarkerPath is not an absolute path/);
+		expect(calls).toEqual([]);
+	});
+
+	/** DevHub removes a marker as the wait ends: nothing else is named as one. */
+	it.each([
+		{ kind: "open", path: "/a", cwd: "/", waitMarkerPath: "/home/user/work" },
+		{ kind: "open", path: "/a", cwd: "/", terminalMarkerPath: "/home/user" },
+		{ kind: "activate", terminalMarkerPath: "/home/user/marker" },
+		{ kind: "wait-ended", waitMarkerPath: "/tmp/devhub-wait-abc" },
+	])("refuses a path that is no marker of devhub's: %o", async (request) => {
+		const answer = await ask(socketPath, `${JSON.stringify(request)}\n`);
+		expect(answer.ok).toBe(false);
+		expect(answer.message).toMatch(/is not a marker devhub makes/);
 		expect(calls).toEqual([]);
 	});
 
@@ -423,6 +475,24 @@ describe("the DevHub control socket", () => {
 		);
 		expect(answer.ok).toBe(true);
 		expect(calls).toEqual(["agent claude [--help -- -x] /work/a"]);
+	});
+
+	it("says who asks for an Agent, as for a tell", async () => {
+		const answer = await ask(
+			socketPath,
+			`${JSON.stringify({
+				kind: "add-agent",
+				profileId: "claude",
+				args: [],
+				cwd: "/work/a",
+				origin: "local\tw1\ta1",
+				context: "role=worker task=1",
+			})}\n`,
+		);
+		expect(answer.ok).toBe(true);
+		expect(calls).toEqual([
+			"agent claude [] /work/a from local\tw1\ta1, role=worker task=1",
+		]);
 	});
 
 	it("reports a handler's refusal instead of pretending it worked", async () => {
@@ -472,7 +542,7 @@ describe("the DevHub control socket", () => {
 				})}\n`,
 			);
 			expect(answer.ok).toBe(false);
-			expect(answer.message).toMatch(/whole number from 1 up/);
+			expect(answer.message).toMatch(/whole number of 1 or more/);
 		}
 		expect(calls).toEqual([]);
 	});
@@ -497,7 +567,7 @@ describe("the DevHub control socket", () => {
 		expect(
 			await ask(
 				socketPath,
-				tell(["agent", "list"], { origin: "local\tscratch\tA1" }),
+				tell(["agent", "list"], { origin: "local\tw1\tA1" }),
 			),
 		).toEqual({
 			ok: true,
@@ -505,7 +575,7 @@ describe("the DevHub control socket", () => {
 			data: { agents: ["a", "b"] },
 			json: false,
 		});
-		expect(calls).toEqual(["tell agent-list from=local\tscratch\tA1"]);
+		expect(calls).toEqual(["tell agent-list from=local\tw1\tA1"]);
 	});
 
 	it("says when --json was asked for, on success and on failure", async () => {
@@ -632,7 +702,7 @@ describe("the DevHub control socket", () => {
 			`${JSON.stringify({ kind: "eval" })}\n`,
 		);
 		expect(unknown.ok).toBe(false);
-		expect(unknown.message).toContain("unknown control request");
+		expect(unknown.message).toMatch(/\(request\.kind is not one of ping, /u);
 
 		const relative = await ask(
 			socketPath,
@@ -640,7 +710,8 @@ describe("the DevHub control socket", () => {
 		);
 		expect(relative).toEqual({
 			ok: false,
-			message: "path must be an absolute path",
+			message:
+				"DevHub への要求が読めないため、何も実行していません (request.path is not an absolute path)。要求は devhub コマンドが組み立てるので、devhub から実行してください (devhub --help)。",
 		});
 
 		const garbage = await ask(socketPath, "not json\n");
@@ -681,7 +752,7 @@ describe("the DevHub control socket", () => {
 		let seen: AbortSignal | undefined;
 		const aborted = new Promise<void>((resolve) => {
 			server = undefined;
-			void startControlServer(socketPath, {
+			void serverOf(socketPath, {
 				...everythingSaysOk(),
 				tell: (_command, _origin, _machine, _as, _context, gone) => {
 					seen = gone;
@@ -694,7 +765,7 @@ describe("the DevHub control socket", () => {
 				const socket = connect(socketPath);
 				socket.on("connect", () => {
 					socket.write(
-						`${JSON.stringify({ kind: "tell", argv: ["browser", "ask", "Sign in"], cwd: "/work", home: "/home/d" })}\n`,
+						`${JSON.stringify({ kind: "tell", argv: ["browser", "ask", "--text", "Sign in"], cwd: "/work", home: "/home/d" })}\n`,
 					);
 					// The command interrupted while it waits.
 					setTimeout(() => socket.destroy(), 50);
@@ -706,11 +777,28 @@ describe("the DevHub control socket", () => {
 		expect(seen?.aborted).toBe(true);
 	});
 
+	it("hands a tell the connection it came on: who runs the command is read off it", async () => {
+		await server?.close();
+		let seen: unknown;
+		server = await serverOf(socketPath, {
+			...everythingSaysOk(),
+			tell: (_command, _origin, _machine, _as, _context, _gone, connection) => {
+				seen = connection;
+				return Promise.resolve({ message: "ok", data: {} });
+			},
+		});
+		await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "tell", argv: ["agent", "list"], cwd: "/work", home: "/home/user" })}\n`,
+		);
+		expect(seen).toBeInstanceOf(Socket);
+	});
+
 	it("takes over a socket file a crashed run left behind", async () => {
 		await server?.close();
 		server = undefined;
 		writeFileSync(socketPath, "");
-		server = await startControlServer(socketPath, everythingSaysOk());
+		server = await serverOf(socketPath, everythingSaysOk());
 		const answer = await ask(
 			socketPath,
 			`${JSON.stringify({ kind: "version" })}\n`,
@@ -719,9 +807,149 @@ describe("the DevHub control socket", () => {
 	});
 
 	it("refuses to take a socket another DevHub is answering on", async () => {
-		await expect(
-			startControlServer(socketPath, everythingSaysOk()),
-		).rejects.toThrow(/already listening/);
+		await expect(serverOf(socketPath, everythingSaysOk())).rejects.toThrow(
+			/別の DevHub がすでに動いています/u,
+		);
+	});
+});
+
+describe("a request while DevHub starts", () => {
+	let scratch: string;
+	let socketPath: string;
+	let server: ControlServer;
+	let start: DevhubStart<ControlHandlers>;
+
+	beforeEach(async () => {
+		scratch = makeSocketDir("cli-start");
+		socketPath = join(scratch, "c.sock");
+		start = new DevhubStart();
+		server = await startControlServer(socketPath, start, THIS_MACHINE);
+	});
+
+	afterEach(async () => {
+		start.failed(new Error("the test is over"));
+		await server.close();
+		removeScratchDir(scratch);
+	});
+
+	const tell = (...argv: string[]) => ({
+		kind: "tell",
+		argv,
+		cwd: "/work",
+		home: "/home/user",
+	});
+
+	/** The lines that come back for one request, each as it comes. */
+	function asked(request: object) {
+		const socket = connect(socketPath);
+		const lines: unknown[] = [];
+		let buffer = "";
+		socket.setEncoding("utf8");
+		socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+		socket.on("data", (chunk: string) => {
+			buffer += chunk;
+			const whole = buffer.split("\n");
+			buffer = whole.pop() ?? "";
+			lines.push(...whole.map((line) => JSON.parse(line) as unknown));
+		});
+		socket.on("error", () => undefined);
+		const closed = new Promise<unknown[]>((resolve) => {
+			socket.on("close", () => {
+				resolve(lines);
+			});
+		});
+		return { lines, closed, leave: () => socket.destroy() };
+	}
+
+	it("is told that it waits, and answered once DevHub has started", async () => {
+		const version = asked({ kind: "version" });
+		const list = asked(tell("agent", "list"));
+		await vi.waitFor(() => {
+			expect([version.lines, list.lines]).toEqual([
+				[{ held: true }],
+				[{ held: true }],
+			]);
+		});
+		start.done(everythingSaysOk());
+		expect(await version.closed).toEqual([
+			{ held: true },
+			{ ok: true, message: "ok" },
+		]);
+		expect((await list.closed)[1]).toMatchObject({ ok: true, message: "ok" });
+		// And from then on nothing is said of waiting.
+		expect(await asked({ kind: "version" }).closed).toEqual([
+			{ ok: true, message: "ok" },
+		]);
+	});
+
+	it("answers at once what needs no DevHub: a ping, a command line refused, help", async () => {
+		expect(await asked({ kind: "ping" }).closed).toEqual([
+			{ ok: true, message: "DevHub is starting.", starting: true },
+		]);
+		expect(await asked(tell("no-such-command")).closed).toMatchObject([
+			{ ok: false, usage: true },
+		]);
+		expect(await asked(tell("help")).closed).toMatchObject([{ ok: true }]);
+		start.done(everythingSaysOk());
+		expect(await asked({ kind: "ping" }).closed).toEqual([
+			{ ok: true, message: "DevHub is running." },
+		]);
+	});
+
+	it("is refused with why DevHub did not start, as it asked to be answered", async () => {
+		const version = asked({ kind: "version" });
+		const list = asked(tell("--json", "agent", "list"));
+		await vi.waitFor(() => {
+			expect(version.lines.length + list.lines.length).toBe(2);
+		});
+		start.failed(new Error("state.json は使えません"));
+		expect((await version.closed)[1]).toMatchObject({
+			ok: false,
+			message: expect.stringContaining("state.json は使えません") as string,
+		});
+		expect((await list.closed)[1]).toMatchObject({
+			ok: false,
+			json: true,
+			message: expect.stringContaining("state.json は使えません") as string,
+		});
+	});
+
+	it("is told that DevHub was quit, when it is quit before it has started", async () => {
+		const held = [
+			asked({ kind: "version" }),
+			asked(tell("--json", "agent", "list")),
+			asked({ kind: "toolchain", argv: ["make"], cwd: "/work" }),
+		];
+		await vi.waitFor(() => {
+			expect(held.map(({ lines }) => lines)).toEqual([
+				[{ held: true }],
+				[{ held: true }],
+				[{ held: true }],
+			]);
+		});
+		start.quit();
+		for (const { closed } of held)
+			expect((await closed)[1]).toMatchObject({
+				ok: false,
+				message: expect.stringContaining("起動の途中で終了しました") as string,
+			});
+	});
+
+	it("is never carried out for a command that went away", async () => {
+		const ran = vi.fn<() => Promise<{ message: string }>>(() =>
+			Promise.resolve({ message: "ok" }),
+		);
+		const gone = asked({ kind: "activate" });
+		await vi.waitFor(() => {
+			expect(gone.lines).toEqual([{ held: true }]);
+		});
+		gone.leave();
+		await gone.closed;
+		// The other end hears of it a moment later.
+		await new Promise((later) => setTimeout(later, 50));
+		start.done({ ...everythingSaysOk(), activate: ran });
+		await asked({ kind: "version" }).closed;
+		expect(ran).not.toHaveBeenCalled();
 	});
 });
 
@@ -738,7 +966,8 @@ describe("a refusal the devhub command prints", () => {
 	async function printed(failure: unknown): Promise<string> {
 		const response = await answerControlRequest(
 			JSON.stringify({ kind: "open", path: "/srv/api", cwd: "/srv" }),
-			refusingOpen(failure),
+			startedWith(refusingOpen(failure)),
+			THIS_MACHINE,
 		);
 		expect(response.ok).toBe(false);
 		return response.message;
@@ -760,7 +989,9 @@ describe("a refusal the devhub command prints", () => {
 	it("prints a domain's kind under the title its code gives it", async () => {
 		expect(
 			await printed(
-				portFailure("unavailable", { detail: "build-box did not answer." }),
+				portFailure("unavailable", {
+					reason: bothRead("build-box did not answer."),
+				}),
 			),
 		).toBe("マシンを使用できません。build-box did not answer.");
 	});
@@ -779,7 +1010,10 @@ describe("a refusal the devhub command prints", () => {
 	});
 
 	it("prints a failure nobody worded as its own message", async () => {
-		expect(await printed(new Error("boom"))).toBe("boom");
+		// What nobody worded says whose failure it is, and what it was.
+		expect(await printed(new Error("boom"))).toBe(
+			`${APP_ERROR_SUMMARY.unexpected_failure}boom`,
+		);
 	});
 });
 
@@ -793,7 +1027,7 @@ describe("a toolchain request on the socket", () => {
 		scratch = makeSocketDir("cli-toolchain");
 		socketPath = join(scratch, "c.sock");
 		closedCount = 0;
-		server = await startControlServer(socketPath, {
+		server = await serverOf(socketPath, {
 			...everythingSaysOk(),
 			toolchain: (_request, connection) =>
 				new Promise((resolve) => {
@@ -823,32 +1057,154 @@ describe("a toolchain request on the socket", () => {
 
 	const request = `${JSON.stringify({ kind: "toolchain", argv: ["ls", "-l"], cwd: "/w" })}\n`;
 
-	it("streams frames both ways and ends with the status", async () => {
-		const frames = await new Promise<string[]>((resolve, reject) => {
+	/**
+	 * A command with `input` to send, as `devhub toolchain` is: it says nothing
+	 * until its stdin is asked for. The frames it was sent, once it is over.
+	 */
+	function command(input: readonly string[], seen?: (frame: object) => void) {
+		const socket = connect(socketPath);
+		const frames: object[] = [];
+		let buffer = "";
+		socket.setEncoding("utf8");
+		socket.on("connect", () => socket.write(request));
+		socket.on("data", (chunk: string) => {
+			buffer += chunk;
+			const whole = buffer.split("\n");
+			buffer = whole.pop() ?? "";
+			for (const line of whole) {
+				const frame = JSON.parse(line) as object;
+				frames.push(frame);
+				seen?.(frame);
+				if (!("stdin" in frame)) continue;
+				for (const text of input)
+					socket.write(`${JSON.stringify({ stdin: b64(text) })}\n`);
+				socket.write('{"stdinEnd":true}\n');
+			}
+		});
+		const closed = new Promise<object[]>((resolve, reject) => {
+			socket.on("error", reject);
+			socket.on("close", () => {
+				resolve(frames);
+			});
+		});
+		return { closed, leave: () => socket.destroy() };
+	}
+	const b64 = (text: string) => Buffer.from(text).toString("base64");
+
+	it("asks for what is piped in once the program is there for it", async () => {
+		await server?.close();
+		const start = new DevhubStart<ControlHandlers>();
+		server = await startControlServer(socketPath, start, THIS_MACHINE);
+		const got: (string | null)[] = [];
+		const piped = command(["a"], () => {
+			if (start.over) return;
+			start.done({
+				...everythingSaysOk(),
+				toolchain: async (_request, connection) => {
+					// The program is looked for first.
+					await new Promise((later) => setTimeout(later, 20));
+					return new Promise((ended) => {
+						connection.onInput((bytes) => {
+							got.push(bytes === null ? null : Buffer.from(bytes).toString());
+							if (bytes === null) ended(0);
+						});
+					});
+				},
+			});
+		});
+		expect(await piped.closed).toEqual([
+			{ held: true },
+			{ stdin: true },
+			{ ok: true, code: 0 },
+		]);
+		expect(got).toEqual(["a", null]);
+	});
+
+	it("runs nothing for a command that left while DevHub started, whatever it had to send", async () => {
+		await server?.close();
+		const start = new DevhubStart<ControlHandlers>();
+		server = await startControlServer(socketPath, start, THIS_MACHINE);
+		const ran = vi.fn(() => Promise.resolve(0));
+		const held = new Promise<void>((resolve) => {
+			const piped = command(["x".repeat(4 * 1024 * 1024)], () => {
+				piped.leave();
+				void piped.closed.then(() => {
+					resolve();
+				});
+			});
+		});
+		await held;
+		// The other end hears of it a moment later.
+		await new Promise((later) => setTimeout(later, 50));
+		start.done({ ...everythingSaysOk(), toolchain: ran });
+		await new Promise((later) => setTimeout(later, 20));
+		expect(ran).not.toHaveBeenCalled();
+	});
+
+	it("ends a connection that sends its input unasked, and says why", async () => {
+		await server?.close();
+		server = await startControlServer(
+			socketPath,
+			new DevhubStart(),
+			THIS_MACHINE,
+		);
+		const logged = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const said = await new Promise<string>((resolve, reject) => {
 			const socket = connect(socketPath);
 			let buffer = "";
-			socket.setEncoding("utf8");
 			socket.on("connect", () => {
-				// The input follows in the same write as the request, and then apart.
-				socket.write(
-					`${request}${JSON.stringify({ stdin: Buffer.from("a").toString("base64") })}\n`,
-				);
-				setTimeout(() => {
-					socket.write(
-						`${JSON.stringify({ stdin: Buffer.from("b").toString("base64") })}\n{"stdinEnd":true}\n`,
-					);
-				}, 20);
+				socket.write(`${request}{"stdinEnd":true}\n`);
 			});
-			socket.on("data", (chunk: string) => {
-				buffer += chunk;
+			socket.on("data", (chunk) => {
+				buffer += String(chunk);
 			});
 			socket.on("error", reject);
 			socket.on("close", () => {
-				resolve(buffer.split("\n").filter(Boolean));
+				resolve(buffer);
 			});
 		});
-		const b64 = (text: string) => Buffer.from(text).toString("base64");
-		expect(frames.map((line) => JSON.parse(line))).toEqual([
+		const frames = said
+			.trimEnd()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		expect(frames.at(-1)).toEqual({
+			ok: false,
+			message: expect.stringContaining("もう一度実行してください") as string,
+		});
+		expect(String(logged.mock.calls[0]?.[0])).toContain("版が違い");
+		logged.mockRestore();
+	});
+
+	it("ends what it runs when a line is not input", async () => {
+		const logged = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const said = await new Promise<string>((resolve, reject) => {
+			const socket = connect({ path: socketPath, allowHalfOpen: true });
+			let buffer = "";
+			socket.on("connect", () => socket.write(request));
+			socket.on("data", (chunk) => {
+				if (buffer === "") socket.write(`{"stdin":"?"}\n`);
+				buffer += String(chunk);
+			});
+			socket.on("error", reject);
+			// This end stays open: the program is not to wait for it.
+			socket.on("end", () => {
+				resolve(buffer);
+			});
+		});
+		expect(said).toContain('"ok":false');
+		await vi.waitFor(() => {
+			expect(closedCount).toBe(1);
+		});
+		logged.mockRestore();
+	});
+
+	it("streams frames both ways and ends with the status", async () => {
+		expect(await command(["a", "b"]).closed).toEqual([
+			{ stdin: true },
 			{ stdout: b64("got a") },
 			{ stdout: b64("got b") },
 			{ stderr: b64("e") },

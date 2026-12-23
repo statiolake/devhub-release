@@ -13,17 +13,14 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  CloseDiagnosticWire,
-  CloseStepWire,
-  WorkspaceSnapshot,
-} from "../../../ipc/appShell";
+import type { WorkspaceWire } from "../../../ipc/appShell";
+import type { CloseStep, DiagnosticCode } from "../../../model/close";
 import { Unavailable } from "./SurfaceViewport";
 
 function closeFailed(
-  diagnostic: CloseDiagnosticWire,
-  step: CloseStepWire = "editor",
-): WorkspaceSnapshot {
+  diagnostic: DiagnosticCode,
+  step: CloseStep = "editor",
+): WorkspaceWire {
   return {
     id: "workspace-1",
     label: "example",
@@ -34,7 +31,7 @@ function closeFailed(
     state: { kind: "available" },
     close: { kind: "failed", step, diagnostic },
     agents: [],
-  } as unknown as WorkspaceSnapshot;
+  } as unknown as WorkspaceWire;
 }
 
 describe("a workspace whose close failed", () => {
@@ -64,19 +61,8 @@ describe("a workspace whose close failed", () => {
     );
     expect(screen.queryByText(/is not running/)).toBeNull();
     expect(
-      screen.getByText(/終了要求に応答しませんでした/),
+      screen.getByText(/エディタが応答しませんでした/),
     ).toBeInTheDocument();
-  });
-
-  it("says a workbench that was still coming up was still coming up", () => {
-    render(
-      <Unavailable
-        workspace={closeFailed("close_editor_starting")}
-        actions={undefined}
-        onClose={() => undefined}
-      />,
-    );
-    expect(screen.getByText(/起動が終わっていない/)).toBeInTheDocument();
   });
 
   it("names the step that stopped, not only the reason", () => {

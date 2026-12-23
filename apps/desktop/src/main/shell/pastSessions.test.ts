@@ -1,0 +1,234 @@
+/**
+ * What the CLIs keep of the sessions that ran in a folder
+ * (`pastSessions.ts`): asked on its machine, of the profile a launch there
+ * would run, and put together for a Workspace.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentProfile } from "../../model/agentProfile.js";
+import {
+	agentId,
+	agentProfileId,
+	type SessionId,
+	sessionId,
+} from "../../model/ids.js";
+import type { RequestedLocation } from "../../model/location.js";
+import {
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
+import type { PastSession } from "../agent/conversation/sessionReading.js";
+import { Refusal } from "../../model/refusal.js";
+import type { PastSessionsPorts } from "./pastSessions.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { machineOfHost } from "../../model/machineId.js";
+
+const list = vi.fn();
+const present = vi.fn();
+const look = vi.fn();
+vi.mock("../agent/conversation/resume.js", async (original) => ({
+	...(await original<typeof import("../agent/conversation/resume.js")>()),
+	listPastSessions: (...asked: unknown[]): unknown => list(...asked),
+	sessionPresent: (...asked: unknown[]): unknown => present(...asked),
+	previewPastSession: (...asked: unknown[]): unknown => look(...asked),
+}));
+
+const { PastSessions } = await import("./pastSessions.js");
+
+beforeEach(() => {
+	vi.resetAllMocks();
+});
+
+const session = (
+	id: SessionId,
+	more: Partial<PastSession> = {},
+): PastSession => ({
+	id,
+	title: `about ${id}`,
+	updatedAt: 1,
+	cwd: "/projects/app",
+	branch: undefined,
+	resumableHere: true,
+	...more,
+});
+
+const RUNTIME = { id: "local" };
+const CONTEXT = { repository: undefined };
+
+function world() {
+	const model = scratchModel();
+	const workspace = localWorkspace("/projects/app");
+	model.addWorkspace(workspace);
+	const asked: { place: RequestedLocation; profileId: string }[] = [];
+	const past = new PastSessions({
+		model: () => model,
+		profiles: fakeOf<PastSessionsPorts["profiles"]>("AgentProfiles", {
+			wire: () => ({
+				profiles: [
+					{ id: "claude", kind: "claude", displayName: "Claude" },
+					{ id: "codex", kind: "codex", displayName: "Codex" },
+					{ id: "shell", kind: "custom", displayName: "Shell" },
+				],
+			}),
+			forSessions: async (place: RequestedLocation, profileId: string) => {
+				asked.push({ place, profileId });
+				return { runtime: RUNTIME, profile: { kind: profileId } };
+			},
+		}),
+		names: { listingContext: async () => CONTEXT },
+	});
+	return { past, workspace, asked, model };
+}
+
+describe("the sessions of a folder", () => {
+	it("are asked of the profile's CLI on the folder's machine, with what DevHub knows of them", async () => {
+		const { past, asked } = world();
+		const place = {
+			kind: "ssh",
+			host: "example.com",
+			path: "/srv/app",
+		} as const;
+		list.mockResolvedValue([session(sessionId("s1"))]);
+		expect(await past.listed(place, "claude")).toEqual([
+			session(sessionId("s1")),
+		]);
+		expect(asked).toEqual([{ place, profileId: "claude" }]);
+		expect(list).toHaveBeenCalledExactlyOnceWith(
+			RUNTIME,
+			{ kind: "claude" },
+			"/srv/app",
+			"here",
+			CONTEXT,
+		);
+		await past.listed(place, "claude", "everywhere");
+		expect(list.mock.lastCall?.[3]).toBe("everywhere");
+	});
+
+	it("say whether one is kept, and what was last said in it", async () => {
+		const { past, asked } = world();
+		present.mockResolvedValue(true);
+		expect(
+			await past.kept(
+				"/srv/app",
+				machineOfHost("example.com"),
+				"codex",
+				sessionId("s1"),
+			),
+		).toBe(true);
+		expect(asked).toEqual([
+			{
+				place: { kind: "ssh", host: "example.com", path: "/srv/app" },
+				profileId: "codex",
+			},
+		]);
+		look.mockResolvedValue([]);
+		await past.preview(
+			{ kind: "local", path: "/projects/app" },
+			"claude",
+			sessionId("s1"),
+			"/projects/app/deep",
+		);
+		expect(look).toHaveBeenCalledExactlyOnceWith(
+			RUNTIME,
+			{ kind: "claude" },
+			"s1",
+			"/projects/app/deep",
+		);
+	});
+});
+
+describe("the sessions of a Workspace", () => {
+	it("are every CLI's that keeps any, newest first, the ones that go on there alone", async () => {
+		const { past, workspace, asked } = world();
+		list.mockImplementation(
+			async (_runtime: unknown, profile: { kind: string }) =>
+				profile.kind === "claude"
+					? [
+							session(sessionId("old"), { updatedAt: 1, branch: "fix" }),
+							session(sessionId("elsewhere"), { resumableHere: false }),
+							session(sessionId("worktree"), {
+								worktree: { root: "/projects/app.worktrees/x" },
+							} as Partial<PastSession>),
+						]
+					: [
+							session(sessionId("new"), {
+								updatedAt: 2,
+								agentName: "Reviewer",
+							}),
+						],
+		);
+		const { sessions, unread } = await past.ofWorkspace(workspace.id);
+		expect(
+			sessions.map(({ title, detail, row }) => [title, detail, row.session]),
+		).toEqual([
+			["Reviewer", "about new · Codex", "new"],
+			["about old", "Claude · fix", "old"],
+		]);
+		expect(unread).toEqual([]);
+		expect(asked.map((one) => one.profileId)).toEqual(["claude", "codex"]);
+	});
+
+	it("are one row for an open Agent whose records two profiles share: its own profile's", async () => {
+		const { past, workspace, model } = world();
+		const agent = agentId("550e8400-e29b-41d4-a716-4466554400b1");
+		model.addAgent(
+			workspace.id,
+			agent,
+			AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
+		);
+		list.mockResolvedValue([
+			session(sessionId("open"), { updatedAt: 2, liveAgentId: agent }),
+			session(sessionId("cleared"), { updatedAt: 1, liveAgentId: agent }),
+			session(sessionId("closed")),
+		]);
+		const { sessions } = await past.ofWorkspace(workspace.id);
+		expect(
+			sessions.map(({ profile, open, row }) => [profile, open, row.session]),
+		).toEqual([
+			["codex", true, "open"],
+			["claude", false, "closed"],
+			["codex", false, "closed"],
+		]);
+	});
+
+	it("are one row for a session every Claude account's listing has: the account's that holds it", async () => {
+		const { past, workspace } = world();
+		list.mockResolvedValue([session(sessionId("moved"), { account: "codex" })]);
+		const { sessions } = await past.ofWorkspace(workspace.id);
+		expect(sessions.map(({ profile, row }) => [profile, row.session])).toEqual([
+			["codex", "moved"],
+		]);
+	});
+
+	it("say of a CLI that could not be asked why, beside the others'", async () => {
+		const { past, workspace } = world();
+		list.mockImplementation(
+			async (_runtime: unknown, profile: { kind: string }) => {
+				if (profile.kind === "codex")
+					throw new Refusal(
+						"codex is not installed",
+						"codex が見つかりません。",
+					);
+				return [session(sessionId("s1"))];
+			},
+		);
+		const { sessions, unread } = await past.ofWorkspace(workspace.id);
+		expect(sessions).toHaveLength(1);
+		expect(unread).toEqual([
+			{
+				profile: "codex",
+				cli: "Codex",
+				// The person's words alone: the row is theirs.
+				reason: "codex が見つかりません。",
+			},
+		]);
+	});
+
+	it("are none for one that is gone", async () => {
+		const { past } = world();
+		expect(
+			await past.ofWorkspace("550e8400-e29b-41d4-a716-4466554400d9"),
+		).toEqual({ sessions: [], unread: [] });
+		expect(list).not.toHaveBeenCalled();
+	});
+});

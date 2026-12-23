@@ -18,16 +18,13 @@ import {
   prepareSvg,
   svgDataUrl,
 } from "./diagramSvg";
+import { paintedOn, parseCssColor } from "../../model/themes/color";
 import { rasterScale } from "./diagramCopy";
-import {
-  COPY_THEME,
-  mixHex,
-  parseCssColor,
-  resolveDiagramTheme,
-} from "./diagramTheme";
+import { COPY_THEME, resolveDiagramTheme } from "./diagramTheme";
 import { DIAGRAM_MENU } from "./Diagram";
 import { Markdown } from "./Markdown";
-import { fakeActions } from "./surfaceTestKit";
+import { fakeActions } from "./surface.testKit";
+import { readSheet } from "../../../test/sheet";
 
 const mermaid = vi.hoisted(() => ({
   render: vi.fn(),
@@ -48,6 +45,11 @@ vi.mock("./diagramCopy", async (original) => ({
 const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>';
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
+
+/** The picture the first copy was given, once it is drawn. */
+function copiedImage(actions: ConversationActions) {
+  return vi.mocked(actions.writeClipboardImage).mock.calls[0]![0];
+}
 
 beforeEach(() => {
   mermaid.render.mockReset();
@@ -193,21 +195,26 @@ describe("an SVG prepared to be drawn", () => {
 describe("the theme a diagram is drawn in", () => {
   it("reads colours the way the page computes them", () => {
     expect(parseCssColor("rgb(30, 30, 30)")).toEqual({
-      r: 30,
-      g: 30,
-      b: 30,
+      r: 30 / 255,
+      g: 30 / 255,
+      b: 30 / 255,
       a: 1,
     });
     expect(parseCssColor("rgba(0, 0, 0, 0.85)")?.a).toBe(0.85);
     expect(parseCssColor("color(srgb 1 0.5 0 / 0.5)")).toEqual({
-      r: 255,
-      g: 127.5,
+      r: 1,
+      g: 0.5,
       b: 0,
       a: 0.5,
     });
-    expect(parseCssColor("#abc")).toEqual({ r: 170, g: 187, b: 204, a: 1 });
+    expect(parseCssColor("#abc")).toEqual({
+      r: 170 / 255,
+      g: 187 / 255,
+      b: 204 / 255,
+      a: 1,
+    });
     expect(parseCssColor("light-dark(#fff, #000)")).toBeUndefined();
-    expect(mixHex("#000000", "#ffffff", 0.5)).toBe("#808080");
+    expect(paintedOn("#000000", "#ffffff", 0.5)).toBe("#808080");
   });
 
   it("falls back to the scheme's colours when the tokens are not there", () => {
@@ -286,6 +293,24 @@ describe("a diagram in an answer", () => {
     );
   });
 
+  it("turns in one place, which the scroll is anchored around and never in", async () => {
+    draw(FLOW);
+    const place = document.querySelector(".conversation-diagram-place");
+    expect(place?.querySelector(".conversation-code")).not.toBeNull();
+    const image = await screen.findByRole("img", { name: "Mermaid の図" });
+    expect(document.querySelector(".conversation-diagram-place")).toBe(place);
+    expect(place).toContainElement(image);
+    // jsdom lays nothing out, so that the text around holds still is the
+    // stylesheet's to say: nothing in the place is an anchor, and its foot is.
+    const css = readSheet("src/shell/conversation/conversation.css");
+    expect(css).toMatch(
+      /\.conversation-diagram-place > \* \{\s*overflow-anchor: none;\s*\}/u,
+    );
+    expect(css).toMatch(
+      /\.conversation-diagram-place::after \{[^}]*position: absolute;[^}]*bottom: 0;/u,
+    );
+  });
+
   it("draws a source that will not draw as its code, with why", async () => {
     draw("```mermaid\nbad graph\n```\n");
     expect(
@@ -334,7 +359,7 @@ describe("a diagram in an answer", () => {
       { width: 40, height: 20 },
       undefined,
     );
-    expect(actions.writeClipboardImage).toHaveBeenCalledWith(PNG_BYTES);
+    expect(await copiedImage(actions)).toBe(PNG_BYTES);
     expect(actions.writeClipboard).not.toHaveBeenCalled();
     expect(copy).toHaveAttribute("title", "コピーしました");
   });
@@ -357,7 +382,7 @@ describe("a diagram in an answer", () => {
       );
       expect(COPY_THEME.scheme).toBe("light");
       // Dark ink, for a white or light ground.
-      expect(parseCssColor(COPY_THEME.ink)!.r).toBeLessThan(64);
+      expect(parseCssColor(COPY_THEME.ink)!.r).toBeLessThan(0.25);
     } finally {
       document.documentElement.style.colorScheme = "";
     }
@@ -370,6 +395,14 @@ describe("a diagram in an answer", () => {
     });
     const [svg] = png.svgToPng.mock.calls[0]!;
     expect(svg).toContain(`color="${COPY_THEME.ink}"`);
+  });
+
+  it("begins its copy at the press, the picture still being drawn", async () => {
+    png.svgToPng.mockReturnValue(new Promise(() => undefined));
+    const { actions } = draw(FLOW);
+    await screen.findByRole("img");
+    fireEvent.click(screen.getByRole("button", { name: "画像をコピー" }));
+    expect(actions.writeClipboardImage).toHaveBeenCalledOnce();
   });
 
   it("does not say Copied when the picture could not be made", async () => {
@@ -415,8 +448,9 @@ describe("a diagram in an answer", () => {
     it("copies the image on a transparent ground", async () => {
       const actions = await choose("copy-image-transparent");
       await waitFor(() =>
-        expect(actions.writeClipboardImage).toHaveBeenCalledWith(PNG_BYTES),
+        expect(actions.writeClipboardImage).toHaveBeenCalled(),
       );
+      expect(await copiedImage(actions)).toBe(PNG_BYTES);
       expect(png.svgToPng.mock.calls[0]![2]).toBeUndefined();
       expect(mermaid.render).toHaveBeenLastCalledWith(
         expect.any(String),
@@ -427,8 +461,9 @@ describe("a diagram in an answer", () => {
     it("copies the image on white", async () => {
       const actions = await choose("copy-image-white");
       await waitFor(() =>
-        expect(actions.writeClipboardImage).toHaveBeenCalledWith(PNG_BYTES),
+        expect(actions.writeClipboardImage).toHaveBeenCalled(),
       );
+      expect(await copiedImage(actions)).toBe(PNG_BYTES);
       expect(png.svgToPng.mock.calls[0]![2]).toBe("#ffffff");
     });
 

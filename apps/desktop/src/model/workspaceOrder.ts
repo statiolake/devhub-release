@@ -57,20 +57,20 @@
  * written before this existed loads as.
  */
 
-/** What ordering needs to know about a workspace. */
-export interface OrderableWorkspace {
-  readonly id: string;
-  readonly label: string;
-  /**
-   * What makes this workspace this one: a local folder's path, and a remote
-   * folder's host and path together. It is the key rather than the path
-   * because grouping is an identity question, and `/src/api` on two machines
-   * is two workspaces that must not be folded into one group. A local
-   * workspace's key *is* its path, which is what lets it be compared against
-   * the main worktree git names below.
-   */
-  readonly key: string;
-}
+import type { Sent } from "../ipc/sent.js";
+import type { WorkspaceSnapshot } from "./appModel.js";
+
+/**
+ * What ordering needs to know about a workspace. Grouping asks its `key`
+ * rather than its path, because it is an identity question, and `/src/api` on
+ * two machines is two workspaces that must not be folded into one group. A
+ * local workspace's key *is* its path, which is what lets it be compared
+ * against the main worktree git names below.
+ */
+export type OrderableWorkspace = Sent<
+  WorkspaceSnapshot,
+  Record<"id" | "label" | "key", true>
+>;
 
 /**
  * Names sort the way the reader's language sorts them, digits included.
@@ -167,7 +167,9 @@ function mergeOrder<T extends OrderableWorkspace>(
   automatic: readonly T[],
   explicit: EntryOrder,
 ): readonly T[] {
-  const byId = new Map(automatic.map((workspace) => [workspace.id, workspace]));
+  const byId = new Map<string, T>(
+    automatic.map((workspace) => [workspace.id, workspace]),
+  );
   const merged: T[] = [];
   const placed = new Set<string>();
   for (const id of explicit) {

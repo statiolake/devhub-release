@@ -1,7 +1,6 @@
 /**
- * Reading ex lines. Ported from devhubVim's "DevHub Vim ex parsing"
- * (`vimText.test.ts`: `canonicalExName`, `parseExCommand`'s ranges and
- * names) over a registry of stand-ins with Vim's names and abbreviations.
+ * Reading ex lines, over a registry of stand-ins with Vim's names and
+ * abbreviations.
  */
 
 import { describe, expect, it } from "vitest";
@@ -10,12 +9,12 @@ import { lineStart, parseExLine, type ParsedCommand } from "./parse";
 
 const registryOf = (entries: readonly Entry[]) => new Registry(entries, "mac");
 
-const ex = (name: string, abbrev?: string, more: Partial<ExSpec> = {}) =>
+const ex = (name: string, abbreviation?: string, more: Partial<ExSpec> = {}) =>
   defineEx({
     name,
     title: name,
     english: name,
-    abbrev,
+    abbreviation,
     range: true,
     args: "raw",
     run() {},
@@ -122,9 +121,9 @@ describe("ex names", () => {
       "tabnext",
       undefined,
     ]);
-    expect(one("frob x").error).toBe("E492: そのコマンドはありません: frob x");
-    expect(one("  :frob").error).toBe("E492: そのコマンドはありません: frob");
-    expect(one("no").error).toBe("E492: そのコマンドはありません: no");
+    expect(one("frob x").error).toBe("E492: frob x というコマンドはありません");
+    expect(one("  :frob").error).toBe("E492: frob というコマンドはありません");
+    expect(one("no").error).toBe("E492: no というコマンドはありません");
   });
 
   it("an ambiguous abbreviation is E464", () => {
@@ -275,7 +274,7 @@ describe("ex arguments, |, ! and errors", () => {
     expect(one("norm").error).toBe("E471: 引数が必要です");
     expect(one("norm  ").error).toBe("E471: 引数が必要です");
     expect(one("'").error).toBe("E14: 行の指定が正しくありません");
-    expect(one("3 x").error).toBe("E492: そのコマンドはありません: 3 x");
+    expect(one("3 x").error).toBe("E492: 3 x というコマンドはありません");
     // an error ends the line: what follows is not read
     expect(parseExLine("noh x|noh", registry)).toHaveLength(1);
   });

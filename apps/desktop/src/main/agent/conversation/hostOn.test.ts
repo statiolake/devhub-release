@@ -11,8 +11,9 @@ import {
 	hostOn,
 	type HostOnLink,
 	type ReplaceHost,
-} from "./conversation.js";
-import { HostLinkFailure, type RestartedCli } from "./hostLink.js";
+} from "./conversationHost.js";
+import { HostLinkFailure } from "./hostFailure.js";
+import type { RestartedCli } from "./hostLink.js";
 
 const NOT_IN_PLACE =
 	"the host in /state cannot start its CLI again in place: it was started by a DevHub from before the CLI's start was recorded with its pid, so nothing says the process at that pid is still its CLI";
@@ -27,11 +28,13 @@ function linkThat(
 	return {
 		lines: unused,
 		write: unused,
+		keep: unused,
 		restart,
 		sentLog: unused,
 		journalSize: unused,
 		lastActivity: unused,
 		markIdle: unused,
+		over: unused,
 	};
 }
 
@@ -115,19 +118,37 @@ describe("hostOn", () => {
 		);
 	});
 
-	it("leaves every other refusal to the caller: a host that has ended is not replaced", async () => {
+	it("starts a CLI in place of a host that has ended, and puts nothing to sleep there", async () => {
 		const { calls, replace } = replacing();
 		const host = hostOn(
 			refusing("host_gone", "the host in /state has ended"),
 			cliOn,
 			replace,
 		);
-		await expect(host.restart([], ["mark"])).rejects.toMatchObject({
+		await expect(host.sleep(["sleep-mark"])).rejects.toMatchObject({
 			code: "host_gone",
 		});
 		expect(calls).toEqual([]);
+		await host.restart(["--resume", "s1"], ["mark"]);
+		expect(calls).toMatchObject([
+			{ cli: { args: ["--print", "--resume", "s1"] }, mark: ["mark"] },
+		]);
 	});
-	it("starts another profile's CLI in a host of its own, never in place where the old profile's environment stays (statiolake/project-items#331)", async () => {
+
+	it("leaves every other refusal to the caller", async () => {
+		const { calls, replace } = replacing();
+		const host = hostOn(
+			refusing("write_failed", "the disk is full"),
+			cliOn,
+			replace,
+		);
+		await expect(host.restart([], ["mark"])).rejects.toMatchObject({
+			code: "write_failed",
+		});
+		expect(calls).toEqual([]);
+	});
+
+	it("starts another profile's CLI in a host of its own, never in place where the old profile's environment stays", async () => {
 		const asked: RestartedCli[] = [];
 		const { calls, replace } = replacing();
 		// The CLI after a switch of profile: its account's variables, which

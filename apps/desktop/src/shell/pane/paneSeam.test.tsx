@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
 
 /**
- * A tree's seam (`PaneSeam.tsx`): a drag shares its split out by where the
- * pointer is, keeps each pane its least, and shields the browsers' pages
- * for as long as it lasts and no longer.
+ * A tree's seam (`PaneSeam.tsx`), laid as the tree lays it: a drag shares
+ * its two panes' room out by how far the pointer goes, each keeping its
+ * least, and what is let go is what it asked for last. How a divider follows
+ * the pointer is `components/divider.test.tsx`'s, and what the tree gives for
+ * what is asked `model/windowLayout.test.ts`'s (`dividedSizes`).
  */
 
+import { aPageId } from "../../model/ids.testKit";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { PixelSeam } from "../../model/layoutTree";
+import { layOutPixels } from "../../model/layoutPlaces";
+import type { LayoutTab } from "../../model/layoutShape";
 import { PaneSeam } from "./PaneSeam";
 
 beforeAll(() => {
@@ -27,15 +32,17 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-// Two panes side by side in a 1000-pixel split at the region's origin.
-const SEAM: PixelSeam = {
-  path: [],
-  index: 0,
-  axis: "row",
-  line: { x: 499, y: 0, width: 1, height: 600 },
-  split: { x: 0, y: 0, width: 1000, height: 600 },
-  shares: [0.5, 0.5],
-  room: 999,
+/** Two panes side by side in 1000 pixels and the seam's one. */
+const tab: LayoutTab = {
+  focused: aPageId("a"),
+  root: {
+    kind: "split",
+    axis: "row",
+    children: [
+      { node: { kind: "pane", id: aPageId("a"), of: "terminal" }, weight: 1 },
+      { node: { kind: "pane", id: aPageId("b"), of: "terminal" }, weight: 1 },
+    ],
+  },
 };
 
 function seamDrawn() {
@@ -44,79 +51,76 @@ function seamDrawn() {
     commits: [] as (readonly number[])[],
     cancels: 0,
   };
-  const { container } = render(
-    <div>
+  function Tree() {
+    const [sizes, setSizes] = useState<readonly number[]>();
+    const { seams } = layOutPixels(
+      tab,
+      { x: 0, y: 0, width: 1001, height: 600 },
+      1,
+      sizes === undefined ? undefined : { path: "", sizes },
+    );
+    return (
       <PaneSeam
-        seam={SEAM}
-        dragging={false}
+        seam={seams[0]!}
         least={100}
-        onPreview={(shares) => said.previews.push(shares)}
-        onCommit={(shares) => said.commits.push(shares)}
+        onPreview={(asked) => {
+          said.previews.push(asked);
+          setSizes(asked);
+        }}
+        onCommit={(asked) => said.commits.push(asked)}
         onCancel={() => (said.cancels += 1)}
         onEqualize={() => undefined}
       />
-    </div>,
-  );
+    );
+  }
+  const { container } = render(<Tree />);
   const handle = container.querySelector<HTMLElement>(".pane-border")!;
-  const at = (type: string, clientX: number) => {
+  /** Each event in turn, and what they changed drawn after the last. */
+  const at = (...events: readonly (readonly [string, number])[]) => {
     act(() => {
-      handle.dispatchEvent(
-        new PointerEvent(type, { pointerId: 1, clientX, bubbles: true }),
-      );
+      for (const [type, clientX] of events)
+        handle.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            clientX,
+            buttons: type === "pointermove" ? 1 : 0,
+            bubbles: true,
+          }),
+        );
     });
   };
   return { handle, said, at };
 }
 
-const shielded = () => document.body.classList.contains("is-resizing-pane-row");
-
 describe("a tree's seam", () => {
-  it("shares its split out where the pointer goes, each pane keeping its least, and commits where it is let go", () => {
+  it("shares its two panes' room by how far the pointer goes, each keeping its least, and commits where it is let go", () => {
     const { handle, said, at } = seamDrawn();
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
-    expect(shielded()).toBe(true);
-    at("pointermove", 300);
-    at("pointermove", 20);
-    at("pointerup", 20);
+    // Taken hold of a few pixels off its line: it does not jump to it.
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 503 });
+    at(["pointermove", 303]);
+    expect(handle.style.left).toBe("300px");
+    at(["pointermove", 20]);
+    at(["pointerup", 20]);
     expect(said.previews).toEqual([
-      [0.3, 0.7],
-      [0.1, 0.9],
+      [300, 700],
+      [100, 900],
     ]);
-    expect(said.commits).toEqual([[0.1, 0.9]]);
-    expect(shielded()).toBe(false);
+    expect(said.commits).toEqual([[100, 900]]);
+    expect(said.cancels).toBe(0);
   });
 
   it("commits nothing for a press let go without a move", () => {
     const { handle, said, at } = seamDrawn();
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
-    at("pointerup", 500);
-    expect(said.commits).toEqual([]);
-    expect(said.cancels).toBe(1);
-    expect(shielded()).toBe(false);
+    at(["pointerup", 500]);
+    expect(said).toEqual({ previews: [], commits: [], cancels: 0 });
   });
 
-  it("ends the drag and the shield when the window loses the focus mid-drag, and hears no more of that pointer", () => {
+  it("commits where it was let go when the last move and the release come together, with nothing drawn between them", () => {
     const { handle, said, at } = seamDrawn();
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
-    at("pointermove", 400);
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    expect(shielded()).toBe(false);
-    expect(said.cancels).toBe(1);
-    at("pointermove", 300);
-    at("pointerup", 300);
-    expect(said.previews).toEqual([[0.4, 0.6]]);
-    expect(said.commits).toEqual([]);
-  });
-
-  it("ends the drag when its pointer capture is lost", () => {
-    const { handle, said, at } = seamDrawn();
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
-    at("pointermove", 400);
-    at("lostpointercapture", 400);
-    expect(shielded()).toBe(false);
-    expect(said.commits).toEqual([]);
-    expect(said.cancels).toBe(1);
+    at(["pointermove", 700], ["pointermove", 300], ["pointerup", 300]);
+    expect(said.commits).toEqual([[300, 700]]);
+    expect(handle.style.left).toBe("300px");
   });
 });

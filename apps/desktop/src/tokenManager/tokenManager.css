@@ -106,8 +106,10 @@
   list-style: none;
 }
 
+/* The two cache columns are as wide as their headings and a gap: the
+   headings are the longest thing in them, and they ran into each other. */
 .tk-table[data-view="raw"] {
-  --tm-columns: minmax(0, 1fr) 72px 64px 104px 104px 64px 64px;
+  --tm-columns: minmax(0, 1fr) 72px 64px 124px 124px 64px 64px;
 }
 
 .tk-table[data-view="weighted"] {
@@ -137,12 +139,12 @@
   fill: var(--accent);
 }
 
+/* A column's heading is pressed to sort by it. Its words stay on the
+   column's right edge: the hit area grows out of the padding round them. */
 .tk-sort {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  margin-right: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
 }
 
 .tm-columns [aria-sort="ascending"] {

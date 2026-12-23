@@ -23,9 +23,15 @@
  * Agent, which is read off its transcript — so the history is per Agent and
  * is never stored anywhere but the conversation itself.
  *
- * What was typed is not cleared until main has it. A send that fails is
- * handed to the page's root, and the text stays where it was, to be sent
- * again.
+ * Sending empties the field in the frame of the key, and the message is in the
+ * conversation in that same frame (`ConversationActions.send`): nothing typed
+ * or attached after it is touched by it, and what becomes of it is said there.
+ * No words are lost on the way: until DevHub holds the message on disk, they
+ * are part of the draft main keeps. Only when it could not be held do they
+ * come back here, ahead of what has been typed since, with the reason at the
+ * page's root. A goal is no message (`model/goal.ts`): its line leaves the
+ * field the same way, stays in the draft until the CLI has it, and comes back
+ * if the CLI could not be asked.
  *
  * A message sent while the Agent is busy — a turn running, still connecting,
  * the conversation being taken back — is held by DevHub and drawn at the end
@@ -36,10 +42,10 @@
  * was being typed, and its images back among the attached.
  *
  * What is typed and not sent is the Agent's draft, which main keeps across a
- * restart of DevHub (`main/agent/conversation/drafts.ts`): the words in the
+ * restart of DevHub (`main/drafts/drafts.ts`): the words in the
  * field, with the words of any waiting message being changed ahead of them.
  * It is reported a moment after typing pauses, at once when the composer
- * loses the keyboard, a send clears it, the pane goes away or the page is
+ * loses the keyboard, a send empties it, the pane goes away or the page is
  * unloaded, and it comes back here, ahead of anything already typed, when the
  * pane attaches. Only words: attached images are not kept, so they do not
  * come back.
@@ -54,9 +60,16 @@
  * anything typed. See `dictation.ts`.
  */
 
+import { displayKeys } from "../../model/keyNotation";
+import {
+  turnOf,
+  isUp,
+  isGoing,
+  goesNow,
+  routeTakesWords,
+} from "../../model/conversation";
 import {
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -65,323 +78,94 @@ import {
   type RefObject,
 } from "react";
 import {
-  SENDABLE_IMAGE_TYPES,
-  type ConversationState,
+  isSentImage,
   type EntryId,
   type ImageRef,
   type PendingId,
   type PendingMessage,
+  type SettingName,
   type SlashCommand,
   type Transcript,
-  type UserEntry,
 } from "../../model/conversation";
 import { completed, completionQuery, completions } from "./commandCompletion";
-import { goalArgsOf, goalRequestOf } from "../../model/goal";
-import { ComposerFooter } from "./BackgroundTasks";
+import { cameBack, draftOf, type DraftPicture } from "../../model/draft";
+import { composerCommands, composerLineOf } from "../../model/composerLine";
+import { ComposerFooter, type BackgroundRow } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
 import {
   useConversationActions,
-  type SettingName,
+  useRequestHandover,
 } from "./ConversationContext";
-import { ImageView } from "./EntryParts";
 import { SkillBackdrop } from "./skillTokens";
 import { StopIcon } from "./icons";
 import { MessageBox } from "./MessageBox";
+import { BusyGlyph } from "../components/BusyGlyph";
+import { OptionList, optionKey } from "../components/OptionList";
+import { walks } from "../components/ListRow";
+import { SettingPickers } from "./SettingPickers";
+import { type SettingPickerHandle } from "./SettingPicker";
+import { homeShown, mayTakeFocus } from "../window/keyboard";
+import { Lingers, useWaitSaid } from "../motion";
+import { picturesOver, useDraftPictures } from "../draftPictures";
+import { useDraftReport } from "../draftReport";
+import { Refusal } from "../../model/refusal";
 import {
-  type SendInFlight,
-  canSendNow as takesHeldMessage,
-} from "./QueuedMessages";
-import { SettingPickers, type SettingPickerHandle } from "./SettingPickers";
-import { mayTakeFocus } from "../window/keyboard";
+  COMPOSER_PLACEHOLDER,
+  composerPlaceholder,
+  composerRefusal,
+} from "./composerWords";
+import { readImages } from "./attachedImages";
 
-/**
- * Why the composer takes no input right now, or `undefined` when it does:
- * only a conversation that takes no more input refuses it. While the Agent
- * cannot take a message yet, what is sent is held. The sentence is shown
- * where the placeholder would be.
- */
-export function inputRefusal(state: ConversationState): string | undefined {
-  return state.phase === "broken"
-    ? BROKEN_REFUSALS[state.failure.code]
-    : undefined;
-}
-
-/** What the empty composer says: why the Agent would hold a message now, if it would. */
-export function composerPlaceholder(state: ConversationState): string {
-  switch (state.phase) {
-    case "connecting":
-      return "接続中… 準備ができたら送信";
-    case "ready":
-      return state.turn === "rewinding"
-        ? "巻き戻し中… 完了したら送信"
-        : COMPOSER_PLACEHOLDER;
-    case "broken":
-      return BROKEN_REFUSALS[state.failure.code];
-  }
-}
-
-const BROKEN_REFUSALS = {
-  protocol_mismatch:
-    "この会話はこれ以上入力を受け付けません: エージェントの出力を読み取れませんでした。",
-  not_signed_in:
-    "エージェントの CLI に再サインインして再起動するまで、この会話は入力を受け付けません。",
-  refused:
-    "この会話はこれ以上入力を受け付けません: エージェントの CLI が起動を拒否しました。",
-} as const;
-
-/** What Rewind says before it drops anything. */
-export const REWIND_NOTE =
-  "このメッセージの前まで巻き戻しますか？ このメッセージ以降は会話から消え、その文面は入力欄に戻ります。エージェントが変更したファイルは元に戻りません。";
-
-/**
- * The images among `files`, read into their own bytes. A file of another
- * kind refuses the whole lot, naming it, so the person knows what was not
- * attached.
- */
-export async function readImages(
-  files: readonly File[],
-): Promise<readonly ImageRef[]> {
-  const refused = files.find(
-    (file) => !(SENDABLE_IMAGE_TYPES as readonly string[]).includes(file.type),
-  );
-  if (refused !== undefined) {
-    throw new Error(
-      `${refused.name || "貼り付けたファイル"} は添付できません: エージェントが受け付ける画像は PNG、JPEG、GIF、WebP です。`,
-    );
-  }
-  return Promise.all(
-    files.map(
-      (file) =>
-        new Promise<ImageRef>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const url = reader.result as string;
-            resolve({
-              mediaType: file.type,
-              source: { kind: "data", base64: url.slice(url.indexOf(",") + 1) },
-              label: file.name || "image",
-            });
-          };
-          reader.onerror = () =>
-            reject(
-              reader.error ??
-                new Error(`${file.name || "画像"} を読み取れませんでした。`),
-            );
-          reader.readAsDataURL(file);
-        }),
-    ),
-  );
-}
-
-/**
- * Thumbnails of attached images, each with its own Remove (the
- * Orchestrator's composers draw theirs with it too).
- */
-export function Attachments({
-  images,
-  remove,
-}: {
+/** Words that come back to the composer, once each by its `id`. */
+export interface CameBack {
+  readonly id: string;
+  readonly text: string;
   readonly images: readonly ImageRef[];
-  readonly remove: (image: ImageRef) => void;
-}) {
-  if (images.length === 0) return null;
-  return (
-    <ul className="conversation-attachments" aria-label="添付した画像">
-      {images.map((image, index) => (
-        <li key={index} className="conversation-attachment">
-          <ImageView image={image} />
-          <button
-            type="button"
-            className="mac-icon-button conversation-attachment-remove"
-            data-size="small"
-            aria-label={`${image.label} を削除`}
-            title="削除"
-            onClick={() => remove(image)}
-          >
-            ×
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
+  /** Those main has with the draft already. */
+  readonly pictures?: readonly DraftPicture[];
 }
 
 /**
- * Send what the composer holds, as Send does; undefined when there is
- * nothing to send (empty, a command typed out whole, input refused).
+ * Send what the composer holds, as Send does, settled as the send is; with
+ * nothing to send (empty, a command typed out whole, input refused), what was
+ * sent from it last while that is not settled, else undefined.
  */
 export type ComposerSend = () => Promise<void> | undefined;
 
-/** How long typing pauses before the draft is reported to main. */
-export const DRAFT_PAUSE_MS = 400;
-
-/**
- * Tell main the draft (`ConversationActions.saveDraft`): `DRAFT_PAUSE_MS`
- * after it last changed, or at once when `flush` is called, the composer goes
- * away or the page is unloaded. Nothing is reported until main's own copy is
- * `known`, so an empty composer drawn before the attachment answers cannot
- * wipe the draft it is about to be given; and nothing that main already has
- * is reported again. `flushNext` makes the next change go at once.
- */
-function useDraftReport(
-  words: string,
-  known: string | undefined,
-): { readonly flush: () => void; readonly flushNext: () => void } {
-  const { saveDraft, reportFailure } = useConversationActions();
-  const latest = useRef(words);
-  latest.current = words;
-  /** What main was last told, or `undefined` before its copy is known. */
-  const told = useRef<string | undefined>(undefined);
-  if (told.current === undefined && known !== undefined) told.current = known;
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const soon = useRef(false);
-  const flush = useCallback(() => {
-    if (timer.current !== undefined) clearTimeout(timer.current);
-    timer.current = undefined;
-    soon.current = false;
-    const text = latest.current;
-    if (told.current === undefined || text === told.current) return;
-    told.current = text;
-    void saveDraft(text).catch(reportFailure);
-  }, [saveDraft, reportFailure]);
-  useEffect(() => {
-    if (soon.current) {
-      flush();
-      return;
-    }
-    if (told.current === undefined || words === told.current) return;
-    timer.current = setTimeout(flush, DRAFT_PAUSE_MS);
-    return () => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    };
-  }, [words, flush]);
-  useEffect(() => {
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
-      flush();
-    };
-  }, [flush]);
-  const flushNext = useCallback(() => {
-    soon.current = true;
-  }, []);
-  return { flush, flushNext };
-}
-
-/** The draft: the words of the waiting messages being changed, oldest first, then the field's. */
+/** What the page's fields hold: the waiting messages being changed, oldest first, the goals being asked for, then the field. */
 function draftWords(
   pending: readonly PendingMessage[],
   edits: ReadonlyMap<PendingId, string>,
+  goals: readonly { readonly line: string }[],
   text: string,
 ): string {
-  return [...pending.map((message) => edits.get(message.id)), text]
-    .filter((words): words is string => words !== undefined)
-    .filter((words) => words.trim() !== "")
-    .join("\n\n");
+  return draftOf([
+    ...pending.map((message) => edits.get(message.id) ?? ""),
+    ...goals.map((goal) => goal.line),
+    text,
+  ]);
 }
 
-/**
- * The empty field's one word. What the keys do is said where it is asked
- * for — Send's tooltip, the empty transcript, the `/` list itself — and not
- * in every empty field.
- */
-export const COMPOSER_PLACEHOLDER = "エージェントにメッセージ…";
-
-/**
- * The commands a `/` offers, drawn as DevHub's other lists are (`mac-list`,
- * the Open Quickly rows): one line a row, the highlighted one in the accent.
- *
- * A row is always one line — the name whole, the argument hint, then as much
- * of the description as fits, cut with an ellipsis — so the list is a column
- * of equal rows the arrows walk evenly. What a cut description goes on to
- * say is under the list, for the highlighted row only, as the Open Quickly
- * sheet says more about the row one is on beside its list (`aside`) rather
- * than in the row.
- */
-function CompletionList({
-  commands,
-  selected,
-  choose,
-}: {
-  readonly commands: readonly SlashCommand[];
-  readonly selected: number;
-  readonly choose: (command: SlashCommand) => void;
-}) {
-  const listRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    listRef.current
-      ?.querySelector('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest" });
-  }, [selected, commands]);
-  const current = commands[selected];
-  return (
-    <div className="conversation-completions mac mac-float">
-      <ul
-        ref={listRef}
-        className="mac-list conversation-completion-list"
-        role="listbox"
-        aria-label={commands[0]?.trigger === "$" ? "スキル" : "コマンド"}
-        id="conversation-completions"
-      >
-        {commands.map((command, index) => (
-          <li
-            key={`${command.trigger}${command.name}`}
-            role="option"
-            aria-selected={index === selected}
-            data-current={index === selected ? "" : undefined}
-            aria-describedby={
-              index === selected ? "conversation-completion-detail" : undefined
-            }
-            className="mac-list-row conversation-completion"
-            // Pressed before the textarea loses focus to the click.
-            onMouseDown={(event) => {
-              event.preventDefault();
-              choose(command);
-            }}
-          >
-            <span className="conversation-completion-name">
-              {command.trigger}
-              {command.name}
-            </span>
-            {command.argumentHint ? (
-              <span className="conversation-completion-hint mac-caption">
-                {command.argumentHint}
-              </span>
-            ) : null}
-            <span className="conversation-completion-description mac-caption">
-              {command.description}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {current?.description ? (
-        <p
-          className="conversation-completion-detail mac-caption"
-          id="conversation-completion-detail"
-        >
-          {current.description}
-        </p>
-      ) : null}
-    </div>
-  );
-}
+/** The composer's list of commands or skills (`OptionList`). */
+const COMPLETIONS = "conversation-completions";
 
 /**
  * The composer under the transcript. What it is given of the transcript is
- * only what it draws (`state`, `session`, `pending`, `backgroundTasks`,
- * `usage`), each the same object while it says the same, and the history
- * it recalls is read when it is recalled: handed the whole transcript, the
- * composer, its pickers and its footer were drawn again for every delta of
- * an answer, and each time read the history out of every entry.
+ * only what it draws (`state`, `session`, `pending`, `asked`,
+ * `background`, `usage`), each the same object while it says the same,
+ * and the history it recalls is read when it is recalled: handed the whole
+ * transcript, the composer, its pickers and its footer were drawn again for
+ * every delta of an answer, and each time read the history out of every
+ * entry.
  */
 export const Composer = memo(function Composer({
   state,
   session,
   pending,
-  backgroundTasks,
+  asked,
+  askSession,
+  notDone,
+  background,
   usage,
   history: readHistory,
   inputRef,
@@ -392,14 +176,26 @@ export const Composer = memo(function Composer({
   openTask,
   edits,
   draftFlush,
+  writing,
   composerSend,
-  sending,
+  composerSay,
+  composerInsert,
+  aside,
+  launchFailed = false,
   onSend,
 }: {
   readonly state: Transcript["state"];
+  /** Its Agent's launch failed (`NotStarted`). */
+  readonly launchFailed?: boolean;
   readonly session: Transcript["session"];
   readonly pending: Transcript["pending"];
-  readonly backgroundTasks: Transcript["backgroundTasks"];
+  readonly asked: Transcript["asked"];
+  /** What was asked of the session with a control here: one that could not be asked comes back as `notDone`. */
+  readonly askSession: (asking: Promise<void>) => void;
+  /** Why the session was not asked what was asked last (`ConversationSurface`), in DevHub's words. */
+  readonly notDone: string | undefined;
+  /** What works in the background, for the footer (`ComposerFooter`). */
+  readonly background: readonly BackgroundRow[];
   readonly usage: Transcript["usage"];
   /** What the person said before, newest first (`inputHistory`), read now. */
   readonly history: () => readonly string[];
@@ -409,8 +205,11 @@ export const Composer = memo(function Composer({
   >;
   /** Open the toolbar's picker for a setting a command changes. */
   readonly openSetting: (setting: SettingName) => void;
-  /** The message a rewind took out of the conversation, whose words come back here. */
-  readonly restored: UserEntry | undefined;
+  /**
+   * What comes back here once: the message a rewind took out of the
+   * conversation, or the words left unsent in the one gone on with.
+   */
+  readonly restored: CameBack | undefined;
   /** The draft main kept for this Agent, once it has said (`ConversationSurface`). */
   readonly savedDraft: string | undefined;
   /** Open the call a background task was started by (`ComposerFooter`). */
@@ -422,16 +221,19 @@ export const Composer = memo(function Composer({
   readonly edits: ReadonlyMap<PendingId, string>;
   /** Filled with what tells main the draft now, for the queued messages' editors. */
   readonly draftFlush: RefObject<() => void>;
+  /** Filled with whether anything is being written here now, pictures and waiting messages open to be changed included. */
+  readonly writing: RefObject<() => boolean>;
   /**
    * Filled with what sends the composed words now (`ComposerSend`): the
    * end of direct talk sends them before the held instructions go.
    */
   readonly composerSend?: RefObject<ComposerSend>;
-  /**
-   * The send from here main has not answered (`SendInFlight`), shared with
-   * the held messages' Send now: ⌘Return meanwhile is the same send.
-   */
-  readonly sending: SendInFlight;
+  /** Filled with what sends a line of its own; what is in the field stays. */
+  readonly composerSay: RefObject<(line: string) => void>;
+  /** Filled with what puts words in the field where the caret is, unsent. */
+  readonly composerInsert: RefObject<(words: string) => void>;
+  /** Ask a question on the side and show its pane; with none, only show it. */
+  readonly aside: (question: string | undefined) => Promise<void>;
   /**
    * A message is being sent from here: the transcript goes back to its end
    * to follow the reply (`followScroll.ts`), wherever it was scrolled to.
@@ -440,6 +242,11 @@ export const Composer = memo(function Composer({
 }) {
   const {
     send,
+    draftKey,
+    saveDraft,
+    beginDraft,
+    draftPictures,
+    onDraftElsewhere,
     sendPendingNow,
     interrupt,
     reportFailure,
@@ -447,38 +254,77 @@ export const Composer = memo(function Composer({
     openMcp,
     restart,
     goal,
+    loop,
     voice,
   } = useConversationActions();
   const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<readonly ImageRef[]>([]);
+  const [composing, setComposing] = useState(false);
+  const attached = useDraftPictures(draftPictures, () => [], reportFailure);
+  const attachments = attached.images;
   /** Which of the history the composer is showing, while it is showing one. */
   const [recalled, setRecalled] = useState<number | undefined>(undefined);
   const [selected, setSelected] = useState(0);
   /** The text whose completion list Esc closed; typing again reopens it. */
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
-  const draft = useDraftReport(draftWords(pending, edits, text), savedDraft);
-  /**
-   * The words and images of the last send main took, until the field is
-   * drawn changed: a second press in between (a slow frame under load) read
-   * the field as it was and sent them twice, two held messages for one.
-   */
-  const sent = useRef<
-    { readonly text: string; readonly images: readonly ImageRef[] } | undefined
-  >(undefined);
-  useLayoutEffect(() => {
-    sent.current = undefined;
-  }, [text, attachments]);
+  /** The lines of DevHub's own (`composerLineOf`) asked for and not taken yet. */
+  const [linesGoing, setLinesGoing] = useState<readonly { line: string }[]>([]);
+  const draft = useDraftReport(
+    draftKey(),
+    draftWords(pending, edits, linesGoing, text),
+    savedDraft,
+    saveDraft,
+    reportFailure,
+    {
+      heard: onDraftElsewhere,
+      // What waits to be sent and is being changed is in the draft too, and
+      // which words are whose cannot be told from it.
+      take: (words) => {
+        if (composing || draftWords(pending, edits, linesGoing, "") !== "")
+          return false;
+        edit(words);
+        return true;
+      },
+    },
+    { begin: beginDraft, bring: (kept) => bringBack(kept, []) },
+  );
+  /** What was sent from here last, until it is answered. */
+  const asking = useRef<Promise<void> | undefined>(undefined);
   useLayoutEffect(() => {
     draftFlush.current = draft.flush;
   }, [draftFlush, draft.flush]);
+  useLayoutEffect(() => {
+    writing.current = () =>
+      attachments.length > 0 ||
+      draftWords(pending, edits, linesGoing, text) !== "";
+  });
 
-  const refusal = inputRefusal(state);
-  const running = state.phase === "ready" && state.turn === "running";
+  // What is written here ends a card's having its keys (`cardHold.ts`), who
+  // or whatever wrote it, from the first key an input method takes.
+  const handover = useRequestHandover();
+  const pictured = attachments.length > 0;
+  const written = useRef(false);
+  useLayoutEffect(() => {
+    if (written.current) handover.release();
+    written.current = true;
+  }, [handover, text, composing, pictured]);
+
+  const refusal = composerRefusal(state);
+  // A field that takes input again is its pane's home again, the keys on the
+  // bare pane until then; one that takes none any more leaves them to it
+  // (`window/keyboard.ts`).
+  const takesInput = refusal === undefined;
+  useEffect(() => {
+    if (inputRef.current !== null) homeShown(inputRef.current);
+  }, [takesInput, inputRef]);
+  // The CLI is on its way: a wait, which no press began.
+  const connecting = state.phase === "connecting";
+  const connectingSaid = useWaitSaid(connecting);
+  const running = turnOf(state) === "running";
+  const stopping = asked.some((each) => each.control === "stop");
   // The CLI can take a message now (a running turn takes it in), and a
   // setting: it is up, and not being started again.
-  const canSendNow = takesHeldMessage(state);
+  const up = isUp(state);
   const [place, setPlace] = useState({ text, caret: text.length });
-  const [composing, setComposing] = useState(false);
   // The caret as the field last reported it, for this very text; text set from
   // outside (history, a restored draft) has its caret at the end.
   const caret =
@@ -487,7 +333,7 @@ export const Composer = memo(function Composer({
   const offered =
     query === undefined || dismissed === text || composing
       ? []
-      : completions(session.commands, query);
+      : completions(composerCommands(session.commands), query);
   const highlighted = Math.min(selected, offered.length - 1);
 
   const edit = (next: string) => {
@@ -496,110 +342,147 @@ export const Composer = memo(function Composer({
     setSelected(0);
   };
 
-  // Words that come back — a rewound message's, or the draft main kept —
-  // come back ahead of what was being typed, with the caret at their end.
-  const bringBack = (words: string, images: readonly ImageRef[]) => {
-    setText((current) => (current === "" ? words : `${words}\n\n${current}`));
-    setAttachments((current) => [...images, ...current]);
+  /** The selection to have once words that came back are drawn. */
+  const selectionAfter = useRef<readonly [number, number] | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    if (selectionAfter.current === undefined) return;
+    inputRef.current?.setSelectionRange(...selectionAfter.current);
+    selectionAfter.current = undefined;
+  }, [inputRef, text]);
+  // Words that come back — a rewound message's, the draft main kept, a
+  // message that could not be held — come back ahead of what was being typed.
+  // The caret stays where it was in that; with nothing typed it is at their end.
+  const bringBack = (words: string, pictures: readonly DraftPicture[]) => {
+    attached.bring(pictures);
     setRecalled(undefined);
     const input = inputRef.current;
-    if (input) {
-      // Words coming back are no reason to take the keys from another
-      // region (`mayTakeFocus`).
-      if (mayTakeFocus(input)) input.focus();
-      input.setSelectionRange(words.length, words.length);
+    if (words !== "") {
+      setText((current) => cameBack(words, current, 0).text);
+      const typed = input?.value ?? "";
+      const at = (caret: number) => cameBack(words, typed, caret).caret;
+      selectionAfter.current =
+        input && typed.trim() !== "" && document.activeElement === input
+          ? [at(input.selectionStart), at(input.selectionEnd)]
+          : [words.length, words.length];
     }
+    // Words coming back are no reason to take the keys from another
+    // region (`mayTakeFocus`).
+    if (input && mayTakeFocus(input)) input.focus();
   };
+  useLayoutEffect(() => {
+    composerInsert.current = (words) => {
+      const input = inputRef.current;
+      const from = input?.selectionStart ?? text.length;
+      const before = text.slice(0, from).replace(/\s+$/u, "");
+      const after = text
+        .slice(input?.selectionEnd ?? from)
+        .replace(/^\s+/u, "");
+      const head = `${before === "" ? "" : `${before}\n\n`}${words}\n\n`;
+      edit(`${head}${after}`);
+      selectionAfter.current = [head.length, head.length];
+      input?.focus();
+    };
+  });
   const restoredId = restored?.id;
   useLayoutEffect(() => {
     if (restored === undefined) return;
-    bringBack(
-      restored.text,
-      restored.images.filter((image) => image.source.kind === "data"),
-    );
+    bringBack(restored.text, restored.pictures ?? []);
+    attached.add(restored.images.filter(isSentImage), true);
     // Only a new rewind fills the composer, not a new render of the same one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoredId]);
-  // The kept draft, once, when main says what it is.
-  useLayoutEffect(() => {
-    if (savedDraft === undefined || savedDraft === "") return;
-    bringBack(savedDraft, []);
+  // Its pictures, once: asked for as the field is drawn.
+  useEffect(() => {
+    let live = true;
+    draftPictures.get().then((pictures) => {
+      if (live) attached.bring(pictures);
+    }, reportFailure);
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedDraft]);
+  }, []);
   // A command DevHub answers itself, typed out whole, is that command
   // chosen, not words for the Agent (`/resume`, `/model`).
   const answered = session.commands.find(
     (command) =>
-      command.route !== "message" &&
-      command.route !== "goal" &&
+      // A side question is nothing without its words.
+      (!routeTakesWords(command.route) || command.route === "aside") &&
       text.trim() === `${command.trigger}${command.name}`,
   );
   /**
-   * The words after `/goal` when the composed line is the Agent's goal
-   * command: asked of the CLI as a goal request, at once, not sent as words.
-   */
-  const goalArgs =
-    session.goals !== undefined &&
-    session.commands.some((command) => command.route === "goal")
-      ? goalArgsOf(text)
-      : undefined;
-  /**
    * Send what is composed, as Send does: undefined when there is nothing to
-   * send (empty, a command typed out whole, or input refused); the send
-   * already on its way while one is.
+   * send (empty, a command typed out whole, or input refused). The field is
+   * the person's again at once, and only what could not be sent comes back.
    */
   const sendComposed = (): Promise<void> | undefined => {
-    const already = sending.current();
-    if (already !== undefined) return already;
     const line = text;
+    const pictures = attached.pictures;
     const images = attachments;
     if (
       answered !== undefined ||
       (line.trim() === "" && images.length === 0) ||
-      refusal !== undefined ||
-      (sent.current?.text === line && sent.current.images === images)
+      refusal !== undefined
     )
       return undefined;
-    if (goalArgs !== undefined) {
-      const read =
-        images.length > 0
-          ? { refused: "目標には画像を付けられません。" }
-          : goalRequestOf(goalArgs, session.goals!);
-      if (read.refused !== undefined)
-        return Promise.reject(new Error(read.refused));
-      return sending.track(
-        goal(read.request).then(() => {
-          sent.current = { text: line, images };
-          draft.flushNext();
-          setText((current) => (current === line ? "" : current));
-          setRecalled(undefined);
-        }),
+    let asked: Promise<void>;
+    const own = composerLineOf(line, session, images.length > 0);
+    // Not asked for: the line stays, to be put right.
+    if (own?.kind === "refused") return Promise.reject(new Refusal(own.reason));
+    if (own !== undefined) {
+      const going = { line };
+      setLinesGoing((current) => [...current, going]);
+      asked = (
+        own.kind === "goal"
+          ? goal(own.request, "typed")
+          : own.kind === "loop"
+            ? loop(own.request)
+            : aside(own.question)
+      ).finally(() =>
+        setLinesGoing((current) => current.filter((each) => each !== going)),
+      );
+    } else {
+      onSend?.();
+      asked = send(
+        line,
+        images,
+        draft.left(draftWords(pending, edits, linesGoing, "")),
       );
     }
-    onSend?.();
-    return sending.track(
-      send(line, images).then(() => {
-        // Main has these words now. Until the cleared field is drawn, a key
-        // handled meanwhile still reads them in it: they are not sent again.
-        // Marked before the send stops being in flight, which `track`
-        // does only once this has run.
-        sent.current = { text: line, images };
-        // Only what was sent is cleared: anything typed or attached since stays.
-        // Main is told at once, so a restart right after cannot bring it back.
-        draft.flushNext();
-        setText((current) => (current === line ? "" : current));
-        setAttachments((current) =>
-          current.filter((image) => !images.includes(image)),
-        );
-        setRecalled(undefined);
-      }),
-    );
+    // Main is told what the field holds now, at once: it keeps the words of
+    // the message itself (`Drafts`), and this page may go away.
+    draft.flushNext();
+    setText("");
+    // A message takes them along (`Drafts.sending`): main is told of none.
+    attached.change(() => []);
+    setRecalled(undefined);
+    const sent = asked
+      .then(() => picturesOver(pictures))
+      .catch((error: unknown) => {
+        bringBack(line, pictures);
+        throw error;
+      })
+      .finally(() => {
+        if (asking.current === sent) asking.current = undefined;
+      });
+    asking.current = sent;
+    return sent;
   };
   useLayoutEffect(() => {
-    if (composerSend !== undefined) composerSend.current = sendComposed;
+    if (composerSend !== undefined)
+      composerSend.current = () => sendComposed() ?? asking.current;
+    composerSay.current = (line) => {
+      onSend?.();
+      void send(
+        line,
+        [],
+        draft.left(draftWords(pending, edits, linesGoing, text)),
+      ).catch(reportFailure);
+    };
   });
   const submit = () => {
-    if (sending.current() !== undefined) return;
     if (answered !== undefined) {
       choose(answered);
       return;
@@ -609,29 +492,38 @@ export const Composer = memo(function Composer({
       void sent.catch(reportFailure);
       return;
     }
-    // ⌘Return on an empty field, with messages waiting, is Send now for the
-    // oldest of them that is not open for change.
+    // Pressed again on the field a send has just emptied: still that send.
+    if (asking.current !== undefined) return;
+    // ⌘Return on an empty field, with messages of the person's waiting, is
+    // Send now for the oldest of them that is not on its way and not open for
+    // change.
     const held =
-      text.trim() === "" && attachments.length === 0 && canSendNow
-        ? pending.find((message) => !edits.has(message.id))
+      text.trim() === "" && attachments.length === 0
+        ? pending.find(
+            (message) =>
+              message.devhub === undefined &&
+              !isGoing(message) &&
+              goesNow(message, state) &&
+              !edits.has(message.id),
+          )
         : undefined;
     if (held !== undefined) {
       onSend?.();
-      void sending.track(sendPendingNow(held.id)).catch(reportFailure);
+      void sendPendingNow(held.id).catch(reportFailure);
     }
   };
 
   const attach = (files: readonly File[]) => {
     if (files.length === 0 || refusal !== undefined) return;
     void readImages(files).then(
-      (images) => setAttachments((current) => [...current, ...images]),
+      (images) => attached.add(images),
       reportFailure,
     );
   };
 
   const choose = (command: SlashCommand) => {
     // A command that takes words (`/goal …`) is completed into the field.
-    if (command.route === "message" || command.route === "goal") {
+    if (routeTakesWords(command.route)) {
       // Only an offered completion is chosen, and one is offered only while a
       // name is being typed.
       if (query === undefined)
@@ -672,28 +564,22 @@ export const Composer = memo(function Composer({
   };
 
   const ownKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const key = optionKey(event, highlighted, offered.length);
+    if (key !== undefined) {
+      event.preventDefault();
+      if (key.kind === "move") setSelected(key.to);
+      else choose(offered[highlighted]!);
+      return;
+    }
+    if (offered.length > 0 && event.key === "Escape") {
+      // The list closes; the turn is not interrupted by the same key.
+      event.preventDefault();
+      event.stopPropagation();
+      setDismissed(text);
+      return;
+    }
     const plain =
       !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    if (offered.length > 0) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        setSelected((highlighted + step + offered.length) % offered.length);
-        return;
-      }
-      if ((event.key === "Tab" || event.key === "Enter") && plain) {
-        event.preventDefault();
-        choose(offered[highlighted]!);
-        return;
-      }
-      if (event.key === "Escape") {
-        // The list closes; the turn is not interrupted by the same key.
-        event.preventDefault();
-        event.stopPropagation();
-        setDismissed(text);
-        return;
-      }
-    }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain) {
       if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
     }
@@ -701,13 +587,26 @@ export const Composer = memo(function Composer({
 
   return (
     <div className="conversation-composer" onBlur={draft.flush}>
-      {offered.length > 0 ? (
-        <CompletionList
-          commands={offered}
-          selected={highlighted}
-          choose={choose}
-        />
-      ) : null}
+      <Lingers>
+        {offered.length > 0 ? (
+          <div className="conversation-completions mac mac-float">
+            <OptionList
+              id={COMPLETIONS}
+              label={offered[0]!.trigger === "$" ? "スキル" : "コマンド"}
+              options={offered.map((command) => ({
+                id: `${command.trigger}${command.name}`,
+                name: `${command.trigger}${command.name}`,
+                hint: command.argumentHint,
+                description: command.description,
+              }))}
+              highlighted={highlighted}
+              onChoose={(index) => {
+                choose(offered[index]!);
+              }}
+            />
+          </div>
+        ) : null}
+      </Lingers>
       <MessageBox
         field={inputRef}
         text={text}
@@ -718,13 +617,18 @@ export const Composer = memo(function Composer({
         onWords={() => {
           setRecalled(undefined);
         }}
-        images={attachments}
-        attach={attach}
-        remove={(image) => {
-          setAttachments((current) => current.filter((each) => each !== image));
+        pictures={{
+          images: attachments,
+          notKept: attached.notKept,
+          attach,
+          remove: attached.remove,
         }}
         label="エージェントへのメッセージ"
-        placeholder={composerPlaceholder(state)}
+        placeholder={
+          connecting && !connectingSaid && !launchFailed
+            ? COMPOSER_PLACEHOLDER
+            : composerPlaceholder(state, launchFailed)
+        }
         refused={refusal !== undefined}
         sendLabel="送信"
         canSend={text.trim() !== "" || attachments.length > 0}
@@ -735,8 +639,7 @@ export const Composer = memo(function Composer({
         backdrop={<SkillBackdrop text={text} input={inputRef} />}
         fieldProps={{
           "data-focus-home": "",
-          "aria-controls":
-            offered.length > 0 ? "conversation-completions" : undefined,
+          ...walks(offered.length > 0 ? COMPLETIONS : undefined, highlighted),
           "aria-expanded": offered.length > 0,
           onChange: (field) => {
             setPlace({ text: field.value, caret: field.selectionStart });
@@ -750,28 +653,41 @@ export const Composer = memo(function Composer({
         lead={
           <SettingPickers
             session={session}
-            disabled={!canSendNow}
+            disabled={!up}
             pickers={pickers}
+            asked={asked}
+            askSession={askSession}
           />
         }
-        beforeSend={
-          running ? (
-            <button
-              type="button"
-              className="mac-icon-button conversation-stop"
-              aria-label="停止"
-              title="ターンを停止 (⎋ または ⌃C)"
-              onClick={() => {
-                void interrupt().catch(reportFailure);
-              }}
-            >
+        firstAction={
+          <button
+            type="button"
+            className="mac-icon-button conversation-stop"
+            aria-label="停止"
+            data-idle={running ? undefined : ""}
+            aria-hidden={running ? undefined : true}
+            disabled={!running}
+            title={`ターンを停止（${displayKeys("⎋")} または ${displayKeys("⌃C")}）`}
+            aria-busy={stopping || undefined}
+            data-busy={stopping ? "" : undefined}
+            onClick={() => askSession(interrupt())}
+          >
+            <BusyGlyph>
               <StopIcon />
-            </button>
-          ) : null
+            </BusyGlyph>
+          </button>
         }
       />
+      {notDone === undefined ? null : (
+        <p
+          className="mac-caption picker-note-failure conversation-not-done"
+          role="alert"
+        >
+          {notDone}
+        </p>
+      )}
       <ComposerFooter
-        tasks={backgroundTasks}
+        rows={background}
         openTask={openTask}
         readout={<ContextUsage usage={usage} />}
       />

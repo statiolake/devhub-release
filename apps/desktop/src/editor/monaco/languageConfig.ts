@@ -1,6 +1,6 @@
 /**
  * Monaco's internal language configuration, the one file that reads it
- * (`docs/editor-extensions.md` "Language facts"): the folding rules
+ * (`docs/language-servers.md` "Language facts"): the folding rules
  * `viewFolding.ts` computes regions with, and the comment strings of
  * `CommandContext.language` (`core/languageFeatures.ts`), and the model's
  * language as `editor.language` (`OptionStore.bind`).
@@ -13,6 +13,7 @@
  * normalised here: `lineComment` may be a string or `{ comment, noIndent }`.
  */
 
+import { vimError } from "../../model/vimErrors";
 import type { Language, Languages } from "../core/languageFeatures";
 import type { OptionBinding } from "../core/optionStore";
 import type { OptionValue } from "../core/context";
@@ -97,7 +98,9 @@ export function filetypeBinding(
     set: (buffer, value: OptionValue) => {
       const id = resolveLanguage(String(value));
       if (id === undefined)
-        return `E474: 引数が正しくありません: editor.language ${String(value)} (その言語はありません)`;
+        return vimError.argument(
+          `editor.language ${String(value)} (その言語はありません)`,
+        );
       const m = model(buffer);
       if (!m) return "E: このバッファにはまだテキストがありません";
       monaco.editor.setModelLanguage(m, id);

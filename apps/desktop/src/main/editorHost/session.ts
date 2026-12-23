@@ -5,108 +5,90 @@
  * the session as the page serialised it (`editor/session/persist.ts`).
  *
  * The page sends its session whenever it changes; this keeps the newest in
- * memory and writes the file debounced, atomically (a `.part` renamed over
- * it), and at once on `flush` (quitting). What the session holds is the
+ * memory, and the file follows it off main's thread
+ * (`storage/coalescedFile.ts`): where a cursor stood in the last second is
+ * the most a DevHub killed outright forgets. What the session holds is the
  * page's to check: `parseSession` keeps what is sound of anything. A file
  * that is not this file is moved aside and said once, never written over.
  */
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { MachineId } from "../../model/machineId.js";
+import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
+import { KeptFile } from "../storage/keptFile.js";
+import {
+	JsonShapeRefused,
+	recordForm,
+	refuseNewer,
+} from "../storage/jsonFile.js";
+import { EDITOR_SESSION_VERSION } from "../../model/editorSessionFile.js";
+import { STATE_FILES } from "../storage/recordFiles.js";
 
-const FILE = "editor-sessions.json";
-/** How long the file waits after the last change: the page sends on every cursor move. */
+/** How long the file waits after a change: the page sends on every cursor move. */
 export const SESSION_SAVE_DEBOUNCE_MS = 1_000;
 
-interface Stored {
-	readonly version: 1;
-	/** By `sessionKey`: the session as `serializeSession` wrote it. */
-	readonly sessions: Record<string, string>;
-}
+const SESSIONS = recordForm(1, "sessions");
 
 /** Which session a Workspace has: its folder, on its machine. */
-export function sessionKey(machine: string, root: string): string {
+export function sessionKey(machine: MachineId, root: string): string {
 	return `${machine}\n${root}`;
 }
 
 export class EditorSessions {
-	readonly path: string;
-	private readonly stored: Stored;
-	private timer: ReturnType<typeof setTimeout> | undefined;
-	/** Why the file could not be read, said once at startup. */
-	readonly refused: string | undefined;
+	/** By `sessionKey`: the session as `serializeSession` wrote it. */
+	private readonly sessions: KeptFile<Record<string, string>>;
 
-	constructor(
-		userData: string,
-		private readonly debounceMs = SESSION_SAVE_DEBOUNCE_MS,
-	) {
-		this.path = join(userData, FILE);
-		const loaded = load(this.path);
-		this.stored = loaded.stored;
-		this.refused = loaded.refused;
+	constructor(userData: string, debounceMs = SESSION_SAVE_DEBOUNCE_MS) {
+		this.sessions = new KeptFile<Record<string, string>>(
+			join(userData, STATE_FILES.editorSessions),
+			{
+				empty: {},
+				decode: decodeStored,
+				text: SESSIONS.text,
+				lost: "Editor は空から始めます",
+				delayMs: debounceMs,
+			},
+		);
+	}
+
+	/** Why the file could not be read, said once at startup. */
+	get refused(): FileSaid | undefined {
+		return this.sessions.refused;
 	}
 
 	get(key: string): string | undefined {
-		return this.stored.sessions[key];
+		return this.sessions.value[key];
 	}
 
 	set(key: string, session: string): void {
-		if (this.stored.sessions[key] === session) return;
-		this.stored.sessions[key] = session;
-		this.changed();
-	}
-
-	private changed(): void {
-		if (this.timer !== undefined) clearTimeout(this.timer);
-		this.timer = setTimeout(() => {
-			this.timer = undefined;
-			this.write();
-		}, this.debounceMs);
+		const sessions = this.sessions.value;
+		if (sessions[key] === session) return;
+		sessions[key] = session;
+		this.sessions.changed();
 	}
 
 	/** Write what is pending now (quitting). */
 	flush(): void {
-		if (this.timer === undefined) return;
-		clearTimeout(this.timer);
-		this.timer = undefined;
-		this.write();
-	}
-
-	private write(): void {
-		const part = `${this.path}.part`;
-		writeFileSync(part, `${JSON.stringify(this.stored, null, "\t")}\n`, {
-			mode: 0o600,
-		});
-		renameSync(part, this.path);
+		this.sessions.flush();
 	}
 }
 
-function load(path: string): { stored: Stored; refused?: string } {
-	const empty = (): Stored => ({ version: 1, sessions: {} });
-	if (!existsSync(path)) return { stored: empty() };
+/** Only the sessions: a file tree's place an older DevHub kept (`trees`) is the layout tree's now, and is not read. */
+function decodeStored(value: unknown): Record<string, string> {
+	const sessions = SESSIONS.body(value) as Record<string, unknown>;
+	for (const one of Object.values(sessions)) {
+		if (typeof one !== "string")
+			throw new JsonShapeRefused("one of the Editor's sessions is not a text");
+		refuseNewer(parsed(one), EDITOR_SESSION_VERSION);
+	}
+	return sessions as Record<string, string>;
+}
+
+/** What a session's text says; nothing, for one that is not JSON: its Workspace opens empty (`readStored`). */
+function parsed(session: string): unknown {
 	try {
-		const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
-		const sessions = (value as { sessions?: unknown } | null)?.sessions;
-		if (
-			typeof value !== "object" ||
-			value === null ||
-			(value as { version?: unknown }).version !== 1 ||
-			typeof sessions !== "object" ||
-			sessions === null ||
-			Object.values(sessions).some((one) => typeof one !== "string")
-		)
-			throw new Error("it is not version 1 of the Editor's sessions");
-		// Only the sessions: a file tree's place an older DevHub kept
-		// (`trees`) is the layout tree's now, and is not read.
-		return {
-			stored: { version: 1, sessions: sessions as Record<string, string> },
-		};
-	} catch (error: unknown) {
-		const aside = `${path}.unreadable-${String(Date.now())}`;
-		renameSync(path, aside);
-		return {
-			stored: empty(),
-			refused: `${path} を読めませんでした (${error instanceof Error ? error.message : String(error)})。${aside} に移し、Editor は空から始めます。`,
-		};
+		return JSON.parse(session);
+	} catch {
+		return undefined;
 	}
 }

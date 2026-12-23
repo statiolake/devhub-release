@@ -51,7 +51,7 @@
  * is still worth being able to look up.
  */
 
-import { NamedFailure } from "../../model/wire.js";
+import { failureText, NamedFailure } from "../../model/failure.js";
 import { noteMainError } from "../diagnostics/mainErrors.js";
 
 /**
@@ -65,11 +65,6 @@ import { noteMainError } from "../diagnostics/mainErrors.js";
 export function isCancellation(reason: unknown): boolean {
 	if (!(reason instanceof Error)) return false;
 	return reason.name === "Canceled" || reason.name === "CanceledError";
-}
-
-function describeCancellation(reason: unknown): string {
-	const message = reason instanceof Error ? reason.message : String(reason);
-	return message === "" ? "a request with no message" : message;
 }
 
 export interface FailureRoot {
@@ -87,7 +82,7 @@ export function installMainFailureRoot(
 ): () => void {
 	const listener = (reason: unknown) => {
 		if (isCancellation(reason)) {
-			console.log(`[devhub] cancelled: ${describeCancellation(reason)}`);
+			console.log(`[devhub] cancelled: ${failureText(reason)}`);
 			return;
 		}
 		// A refusal main drew when it happened and handed to the request marked

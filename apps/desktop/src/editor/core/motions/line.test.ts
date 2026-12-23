@@ -1,11 +1,7 @@
-/**
- * `0 ^ $ g_ | gM`. Ported from devhubVim's `vimEngine.test.ts` ("line
- * motions", "| g_ gM and the line motions"), with counts, operators, wide
- * characters and N cursors added.
- */
+/** `0 ^ $ g_ | gM`, with counts, operators, wide characters and N cursors. */
 
 import { describe, expect, it } from "vitest";
-import { vim } from "../testing/vim";
+import { vim } from "../vim.testKit";
 
 describe("0 ^ $", () => {
   it("go to the start, the first non-blank and the end of the line", () => {

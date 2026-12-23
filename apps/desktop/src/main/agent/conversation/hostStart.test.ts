@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { AgentProfile, agentProfileId } from "../../../model/domain.js";
+import { AgentProfile } from "../../../model/agentProfile.js";
+import { agentProfileId } from "../../../model/ids.js";
 import { startsAnotherHost, type HostStart } from "./hostStart.js";
 
 const profile = AgentProfile.create(
@@ -30,7 +31,7 @@ describe("startsAnotherHost", () => {
 		expect(startsAnotherHost(started, { profile, account: "b" })).toBe(true);
 	});
 
-	// #394: a host an earlier DevHub started runs in that DevHub's
+	// A host an earlier DevHub started runs in that DevHub's
 	// environment (its PATH), which a restart, `/resume` or wake in place
 	// would hand on to the CLI after DevHub was started again to fix it.
 	it("needs a host of its own for a host this DevHub did not start", () => {

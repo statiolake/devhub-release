@@ -1,6 +1,6 @@
 /**
  * `@devhub/api`: the API a DevHub extension's parts are written against
- * (`docs/editor-extensions.md`, "The API").
+ * (`docs/extensions.md`, "The API").
  *
  * An extension is made of parts, each placed by role (`ui`, `machine`,
  * `toolchain`). Every part's module exports `activate(ctx)` (and optionally
@@ -13,7 +13,7 @@
  * the broker sends back. A member whose capability is not granted rejects
  * (or, for a synchronous one, throws) a `PermissionError`. The messages and
  * the capability gating each are listed in DevHub's
- * `apps/desktop/src/ipc/extensionManifest.ts` (`API_MEMBERS`); a part never
+ * `apps/desktop/src/model/extensions/apiMembers.ts` (`API_MEMBERS`); a part never
  * depends on how they travel, so a part kind that is not Node (a Web Worker
  * today, WASM later) gets the same API.
  *
@@ -26,6 +26,14 @@
  * the container's paths, a `machine` part the machine's, and DevHub maps
  * them. A `ui` part, which has no place of its own, names the machine's.
  *
+ * **In the Editor a part reaches its Workspace's folder** and nothing else:
+ * by where a file really is (links followed), for every member that takes or
+ * gives one. A `toolchain` part in a container reaches the folders the
+ * container mounts. A file from anywhere else that the person has open is
+ * theirs alone: no member lists it, reads it, changes it, marks it or tells
+ * of it, and one that names it is refused. `languages` alone sees more: a
+ * part's own server is given what the person opens in its languages.
+ *
  * At run time the hosts provide this module: an extension's bundle marks
  * `@devhub/api` and `@devhub/api/std/*` external. Its only values are
  * `apiVersion` and `PermissionError`; everything else is types.
@@ -34,7 +42,7 @@
 // ---- the module a part exports ---------------------------------------------------------
 
 /** The extension API version this file describes: a manifest's `apiVersion`. */
-export declare const apiVersion: 4;
+export declare const apiVersion: 5;
 
 /** What a part's bundled file exports. */
 export interface PartModule {
@@ -51,10 +59,10 @@ export interface Disposable {
   dispose(): void;
 }
 
-/** Where a part runs (`docs/editor-extensions.md`, "Roles"). */
+/** Where a part runs (`docs/extensions.md`, "Roles"). */
 export type PartRole = "ui" | "machine" | "toolchain";
 
-/** A capability the manifest declares and the person grants (`docs/editor-extensions.md`, "Capabilities"). */
+/** A capability the manifest declares and the person grants (`docs/extensions.md`, "Capabilities"). */
 export type Capability =
   | "ui.read"
   | "ui.notify"
@@ -151,7 +159,11 @@ export interface WorkspaceInfo {
   readonly container?: ContainerRef;
 }
 
-/** The Editor page's current window, mapped into the asking part's place. */
+/**
+ * The Editor page's current window, mapped into the asking part's place. A
+ * window on a file beyond the part's reach is none: `ui.active()` is then
+ * `undefined`, as with no window.
+ */
 export interface ActiveEditor {
   readonly workspace: WorkspaceInfo;
   readonly file: string;
@@ -261,7 +273,7 @@ export interface ExtensionContext {
   readonly storage: Storage;
   /** The manifest's secret slots this part is named for (`secrets`). */
   readonly secrets: Secrets;
-  /** The commands of the manifest's `command.palette` (each id one palette entry; decision 15). */
+  /** The commands of the manifest's `command.palette` (each id one palette entry). */
   readonly commands: Commands;
   /** The panes of the Workspace on screen. */
   readonly layout: Layout;
@@ -340,13 +352,13 @@ export interface Storage {
 export interface Secrets {
   /** The value of a declared slot, or `undefined` when settings map it to no stored secret. */
   get(slot: string): Promise<string | undefined>;
-  /** Writes the slot's mapped secret. */
+  /** Writes the slot's mapped secret; refused under 4 characters, which DevHub cannot mask. */
   set(slot: string, value: string): Promise<void>;
 }
 
 export interface Commands {
   /**
-   * A palette entry's command (`command.palette`, decision 15): run with no
+   * A palette entry's command (`command.palette`): run with no
    * arguments; if it needs input it asks (`ui.input`, `ui.pick`), and the
    * Editor's current file and cursor are `ui.active()`. An Editor extension's
    * `:{Ex} {id} args…` passes the words after the id, and `complete` answers
@@ -366,9 +378,11 @@ export interface Commands {
 }
 
 /**
- * The layout of the Workspace on screen: its tabs and panes, through the
+ * The layout of a Workspace, the one the part serves or, for a `ui` part, the
+ * one on screen: its tabs and panes, through the
  * `pane` command (`devhub --tell pane --help` lists its forms; a key bound
- * to a `pane …` line runs the same).
+ * to a `pane …` line runs the same). What it answers has the names of what
+ * is open included: a terminal's or a page's title, a file's name.
  */
 export interface Layout {
   /**
@@ -377,7 +391,9 @@ export interface Layout {
    * `["focus", id]`. Answers what it said and its data (what `--json`
    * prints: for `list`, `panes`, each with its `id`, `kind`, `tab`,
    * `onScreen`, `focused`, `zoomed`, `width` and `height`). A command
-   * that is refused rejects with its reason. `layout`.
+   * that is refused rejects with its reason. `layout`; with `--workspace`
+   * naming another Workspace `workspaces` too, and with a command or an Agent
+   * for the new pane `terminal` too, held to where `terminal.run` may run one.
    */
   pane(words: readonly string[]): Promise<PaneResult>;
 }
@@ -421,7 +437,9 @@ export interface FileTreeCommandContext {
 
 /**
  * The file tree's root and the rows the menu was opened on (one today: the
- * tree selects one row), absolute paths on the Workspace's machine.
+ * tree selects one row), absolute paths in the part's place. An entry chosen
+ * on a row outside the Workspace's folder is refused to the person, and a tree
+ * that shows more than that folder has the folder for its root here.
  */
 export interface FileTreeContext {
   readonly root: string;
@@ -452,7 +470,9 @@ export interface TaskItem {
 export interface Pages {
   /**
    * The page was opened: in an Editor (`workspace` is that Editor's
-   * Workspace) or as a side tab (its Workspace). `page`.
+   * Workspace) or as a side tab (its Workspace). `page`. `fn` failing (a
+   * rejected promise too) before the page has rendered is said in the
+   * page's place, with a button that opens it again.
    */
   onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
   /**
@@ -495,12 +515,20 @@ export interface Agents {
    * idle Agent and waits for a busy one's turn. `agents.send`.
    */
   send(agentId: string, text: string): Promise<void>;
+  /**
+   * What `list` or `beside` answers for a Workspace changed (an Agent
+   * started, ended, took another name or place, or got the keys): ask again.
+   * Told of the part's own Workspace; a `ui` part, of those its page is open
+   * in. `ui.read`.
+   */
+  onDidChange(fn: (workspace: string) => void): Disposable;
 }
 
 export interface Links {
   /**
    * Takes a file link followed beside a Workspace's Agent before the Editor
-   * does; answering `false` passes it on. One extension holds it. `links`.
+   * does; answering `false` passes it on. A file from outside the Workspace's
+   * folder is not offered. One extension holds it. `links`.
    */
   handleFile(
     fn: (
@@ -587,11 +615,20 @@ export interface PickedElement {
   readonly selector: string;
   /** Its XPath from the document's root. */
   readonly xpath: string;
+  /**
+   * The iframes it is in, outermost first, each found in the document of the
+   * one before; the selector and the XPath are then in the last one's
+   * document. Absent when it is in the page's own.
+   */
+  readonly frames?: readonly {
+    readonly selector: string;
+    readonly xpath: string;
+  }[];
   /** `button`, `div`, … */
   readonly tag: string;
   /** What it says (or its label, alt, placeholder, title), whitespace folded, at most 200 characters; never a field's value. */
   readonly text: string;
-  /** Its box in the viewport, in CSS pixels, when it was picked. */
+  /** Its box in the page's viewport, in CSS pixels, when it was picked. */
   readonly box: {
     readonly x: number;
     readonly y: number;
@@ -629,11 +666,15 @@ export interface Host {
 /**
  * This part's own declared language servers (its manifest entry's
  * `servers`, by `id`), in its Workspace: custom messages both ways, and a
- * hook on DevHub's own traffic with them (`docs/editor-extensions.md`, "A
+ * hook on DevHub's own traffic with them (`docs/language-servers.md`, "A
  * part talks to its own servers"). A `ui` part's servers run in DevHub on
  * this Mac, one per `id`, fed by every Workspace's Editor. Every member
  * needs `languages`. A server that is not running is refused with its
  * state.
+ *
+ * The server is given every document of its languages the person opens, also
+ * files outside the Workspace's folder: the server and its hooks see their
+ * text. No other member reaches those files.
  */
 export interface Languages {
   /** A request to the server, its params as given (rust-analyzer's `rust-analyzer/expandMacro`). */
@@ -676,7 +717,7 @@ export interface Languages {
    * (a sign-in it lacks), rather than have each key fail. It is the
    * server's whole state; per document, a manifest's `enabledBy` names the
    * boolean setting that gates serving, and a document is served while
-   * both hold (`docs/editor-extensions.md` "Serving per document").
+   * both hold (`docs/language-servers.md` "Serving per document").
    */
   setStatus(server: string, status: ServerStatus | undefined): void;
   /**
@@ -686,14 +727,14 @@ export interface Languages {
    * and `:lsp info` lists them with their reasons. The whole set, each
    * call replacing the last, until the part ends; `{}` clears it. A
    * notification neither heard nor declared here is an anomaly, as it was
-   * (`docs/editor-extensions.md`, "The LSP trace").
+   * (`docs/language-servers.md`, "The LSP trace").
    */
   ignoreNotifications(
     server: string,
     methods: { readonly [method: string]: string },
   ): void;
   /**
-   * Resolve how the server starts, each time it starts (decision 23): `fn`
+   * Resolve how the server starts, each time it starts: `fn`
    * is given the launch DevHub would use (its declared command, or the
    * mason package's bin DevHub delivered, after the Workspace's settings,
    * such as `ruff.path`) and returns the one to use instead, or nothing
@@ -767,8 +808,8 @@ export interface Workspace {
   /** The Workspace's settings tree (`WorkspaceSettings`). */
   readonly settings: WorkspaceSettings;
   readonly terminal: Terminal;
-  /** Attaches a container as the Workspace's toolchain (`docs/container-workspaces.md`). `workspaces.attach`. */
-  attachContainer(ref: ContainerRef, folder?: string): Promise<void>;
+  /** Attaches a container that has the Workspace's folder as its toolchain (`docs/container-workspaces.md`), once the person agrees; rejects when they do not. `workspaces.attach`. */
+  attachContainer(ref: ContainerRef): Promise<void>;
 }
 
 /**
@@ -797,7 +838,13 @@ export interface WorkspaceSettings {
 }
 
 export interface Terminal {
-  /** A window in the Workspace's terminal running `argv`, on its machine (the default) or in its toolchain. `terminal`. */
+  /**
+   * A window in the Workspace's terminal running `argv`, on its machine or in
+   * its toolchain; `in` left out is where the part runs (a `toolchain` part:
+   * the toolchain, any other: the machine). `terminal`, for the place the part
+   * runs in; a remote part's program anywhere else needs `host.exec`, its
+   * grant for that host and the program among its `host.exec` programs.
+   */
   run(
     argv: readonly string[],
     options?: {
@@ -816,7 +863,7 @@ export interface DocumentInfo {
 }
 
 export interface Editor {
-  /** Opens `file`; `reveal` also shows the Workspace's Editor page (beside its Agent, or in the Workspace's own view). `editor.write`. */
+  /** Opens `file`, one of the Workspace's folder; `reveal` also shows the Workspace's Editor page (beside its Agent, or in the Workspace's own view). `editor.write`. */
   open(
     file: string,
     options?: {
@@ -825,9 +872,15 @@ export interface Editor {
       readonly reveal?: boolean;
     },
   ): Promise<void>;
-  /** The open buffers. `editor.read`. */
+  /** The open buffers of the Workspace's files. `editor.read`. */
   documents(): Promise<readonly DocumentInfo[]>;
-  /** The buffer's text, else the file's (`version` then `undefined`). `editor.read`. */
+  /**
+   * The buffer's text, else the file's (`version` then `undefined`), read as
+   * the Editor would open it. The whole of it, or it rejects with why: a file
+   * that is not in the Workspace's folder, or with no buffer and not there,
+   * over 256 MiB, or binary or in no encoding the Editor reads.
+   * `editor.read`.
+   */
   read(
     file: string,
   ): Promise<{ readonly text: string; readonly version: number | undefined }>;
@@ -840,7 +893,7 @@ export interface Editor {
     edits: readonly TextEdit[],
     at: { readonly version: number },
   ): Promise<void>;
-  /** `editor.read`. */
+  /** A buffer of the Workspace's files changed. `editor.read`. */
   onDidChange(
     fn: (change: {
       readonly file: string;
@@ -890,7 +943,7 @@ export interface ListBuffer {
 
 /**
  * An extension's page, drawn by DevHub from the trees the `ui` part renders
- * (`docs/editor-extensions.md`, "The page"). Every member needs `page`.
+ * (`docs/extensions.md`, "The page"). Every member needs `page`.
  */
 export interface Page {
   /** Replaces the page's tree; DevHub diffs it. The regions are drawn top to bottom, `<Tab>` moves between them. */
@@ -1006,7 +1059,7 @@ export interface MenuItem {
   readonly disabled?: string;
 }
 
-/** A codicon name (`container`, `git-commit`), as VS Code's. */
+/** A codicon name (`container`, `git-commit`), as VS Code's; `loading~spin` is the spinner. */
 export type Icon = string;
 
 export type PageNode =
@@ -1094,9 +1147,18 @@ export interface ListNode {
   readonly actions?: readonly Action[];
 }
 
+/**
+ * What a page or a pane of it says in the place of what it would show:
+ * nothing there (no `state`), `waiting` for it, or a `failure` to have it.
+ * Each is drawn as DevHub draws its own. A wait says nothing until it has
+ * lasted a moment, and has no buttons.
+ */
 export interface EmptyNode {
   readonly type: "empty";
   readonly id?: string;
+  readonly state?: "waiting" | "failure";
+  /** In a few words, what this is; `message` then says more under it. */
+  readonly title?: string;
   readonly message: string;
   readonly buttons?: readonly {
     readonly action: string;
@@ -1224,8 +1286,10 @@ export interface SplitNode {
   readonly panes: readonly [PageNode, PageNode];
 }
 
-/** The text a view shows: given, or a file of the part's place read by DevHub. */
-export type CodeSource = { readonly text: string } | { readonly file: string };
+/** The text a view shows. */
+export interface CodeSource {
+  readonly text: string;
+}
 
 /** A mark in a view's mark column (Review's `•`). */
 export interface ViewMark {
@@ -1240,7 +1304,7 @@ export interface CodeViewNode {
   readonly type: "codeView";
   readonly id: string;
   readonly source: CodeSource;
-  /** Monaco's language id; from the file name when absent. */
+  /** Monaco's language id; plain text when absent. */
   readonly language?: string;
   /** The lines shown, when not all of them. */
   readonly lines?: { readonly from: number; readonly to: number };

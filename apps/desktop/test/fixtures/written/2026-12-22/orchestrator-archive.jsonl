@@ -1,0 +1,1 @@
+{"kind":"task","id":1,"title":"移行","how":"完了","at":100,"record":{"id":1,"title":"移行","rev":2,"premiseRev":2,"pulls":[],"agents":[{"agentId":"b","name":"worker","profileId":"codex","kind":"codex","presentation":"gui","machine":"local","folder":"/projects/app_12","sessions":["s1"],"boundAt":2,"seenAt":3,"ranAs":["a"]}],"createdAt":1,"updatedAt":100,"primary":"b","done":{"at":100}}}

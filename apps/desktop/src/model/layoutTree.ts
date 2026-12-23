@@ -19,6 +19,12 @@
  * the split it is in, it takes its own size and its siblings share the
  * rest by their weights (`splitShares`, the one rule both placements read).
  *
+ * **A pane that comes into a split or goes out of it leaves the split
+ * even** (`cameIn`, `wentOut`), as Vim's 'equalalways' in the split's own
+ * direction: its children get the same weight, and nothing the other way
+ * and nothing inside another split changes. A pane that only came and went
+ * leaves the sizes as they were before it.
+ *
  * Where the panes are in cells (`layOut`) is worked out from the weights
  * over the area the page last measured for the Workspace's terminal (its
  * `LayoutArea`), so `pane list`, `pane resize 40` and `pane go left` answer
@@ -34,255 +40,67 @@
  * pane showing it a dimmed placeholder until the rendering comes back to
  * it (`renderings`).
  *
- * A pane holds a stack of pages and shows the top one (`push`, `pop`;
+ * A pane holds a stack of pages and shows the top one (`pushPage`, `pop`;
  * the leaf is its top, `under` what it covers): `devhub <file>` typed in a
  * terminal puts an Editor window over that terminal, and closing the
  * window shows the terminal again. The pane is named by what it shows:
  * its id is its top's.
  */
 
+import type { PageId } from "./pageId.js";
+import {
+  axisOf,
+  cellAlong,
+  layOut,
+  type LayoutArea,
+  type LayoutDirection,
+  neighbour,
+  type PaneSize,
+  splitCells,
+} from "./layoutPlaces.js";
+import { highestGiven } from "./layoutRenderings.js";
+import {
+  covered,
+  fixedAlong,
+  type LayoutChild,
+  type LayoutNode,
+  type LayoutTab,
+  allPanes,
+  normal,
+  type PaneFixed,
+  paneIdsOf,
+  type PaneNode,
+  panesShowing,
+  tabIndexOf,
+  type WorkspaceLayout,
+} from "./layoutShape.js";
+import {
+  asChildren,
+  cameIn,
+  coming,
+  evened,
+  panesAlong,
+  sized,
+  wentOut,
+  withFixed,
+  withNodes,
+} from "./layoutShares.js";
+import {
+  OWNED,
+  pageKindWords,
+  pageHeld,
+  type PageRef,
+  VIEWS,
+} from "./pageKinds.js";
 import { Refusal } from "./refusal.js";
 
-/** What can be a page, by kind. */
-export const PAGE_KINDS = [
-  "terminal",
-  "agent",
-  "editor",
-  "browser",
-  "page",
-  "group",
-  "board",
-] as const;
-export type PageKind = (typeof PAGE_KINDS)[number];
-
-/** A kind of page, as a refusal names it. */
-const KIND_WORDS: Readonly<Record<PageKind, string>> = {
-  terminal: "ターミナル",
-  agent: "エージェント",
-  editor: "エディタ",
-  browser: "ブラウザ",
-  page: "ページ",
-  group: "グループ",
-  board: "ボード",
-};
-
-/** A kind of page in words (`ターミナル`); one DevHub does not know, as it came. */
-export function pageKindWords(of: string): string {
-  return (KIND_WORDS as Readonly<Record<string, string>>)[of] ?? of;
-}
-
-/**
- * Whether a kind's page is owned by its pane: closing the pane ends
- * it, and it is never shown twice. Shared: it lives in its Workspace,
- * closing its last pane leaves it alive, and closing the thing removes
- * every pane of it.
- */
-export const OWNED: Readonly<Record<PageKind, boolean>> = {
-  terminal: true,
-  agent: true,
-  editor: true,
-  browser: false,
-  page: false,
-  group: false,
-  board: false,
-};
-
-/**
- * Whether a kind's pane is a view: a page of its own that holds the
- * Workspace's shared pages of its kind in a strip inside it and shows one
- * of them (a browser view and its web tabs), the leaf's `page` saying
- * which. Which one it shows is the view's own content, as a browser's tab
- * is: a view shows another (`retarget`) — the strip pressed, a page
- * brought forward in it, the one it showed closed — and stays the same
- * pane. No other pane ever shows another page: a page mounted in a pane
- * is never replaced (`docs/decisions/layout.md`, "A pane's page is never
- * replaced"); what is shown anew gets a pane of its own.
- */
-export const VIEWS: Readonly<Record<PageKind, boolean>> = {
-  terminal: false,
-  agent: false,
-  editor: false,
-  browser: true,
-  page: false,
-  group: false,
-  board: false,
-};
-
-/**
- * A page in a pane: the id it is held by, its kind, and the page itself
- * when that is not this id (an Agent's id, a browser tab's, an extension's
- * page's).
- */
-export interface PageRef {
-  readonly id: string;
-  readonly of: PageKind;
-  readonly page?: string;
-}
-
-/** Which way a pane is from another, or which edge a pane goes to. */
-export type LayoutDirection = "left" | "right" | "up" | "down";
-
-/** A direction, as a refusal says it. */
-const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
+/** A direction, in words. */
+export const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
   left: "左",
   right: "右",
   up: "上",
   down: "下",
 };
-
-export type LayoutNode =
-  | {
-      readonly kind: "pane";
-      readonly id: string;
-      readonly of: PageKind;
-      /**
-       * What it shows, when that is not its own id (an Agent's id, a
-       * browser tab's, a page's; absent for a terminal, whose PTY has its
-       * id, and an Editor window, which is its id).
-       */
-      readonly page?: string;
-      /**
-       * When it was last given its page's rendering, as a count: of the
-       * panes showing one page, the one given it last renders it.
-       */
-      readonly given?: number;
-      /**
-       * What it was opened over, the one shown before it last: the pane
-       * holds a stack and shows its top (`push`). Each is kept alive under
-       * it and comes back when what covers it ends (`pop`).
-       */
-      readonly under?: readonly PageRef[];
-      /** Its size, kept whatever becomes of the panes around it (`PaneFixed`). */
-      readonly fixed?: PaneFixed;
-    }
-  | {
-      readonly kind: "split";
-      readonly axis: "row" | "column";
-      readonly children: readonly LayoutChild[];
-      /**
-       * Its two panes are bound: one unit that lives and moves together
-       * (`unitOf`). Only on a split of exactly two panes.
-       */
-      readonly bound?: true;
-    };
-
-/**
- * A pane's fixed size (`pane fix`, Vim's 'winfixwidth' and
- * 'winfixheight'), in CSS pixels: its width while it is in a row split,
- * its height in a column split. It is kept whatever becomes of the other
- * panes — made, closed, resized, the tab evened, the window resized — and
- * changes only when the pane itself is resized: `pane resize` aimed at it,
- * or a border of it dragged (`divide`). A split's other children share
- * what it leaves (`splitShares`). Only a pane has one: a split inside a
- * split is never fixed, whatever its panes are.
- */
-export interface PaneFixed {
-  readonly width?: number;
-  readonly height?: number;
-}
-
-/** The fixed size of `node` along a split of `axis`, in pixels, if it has one. */
-function fixedAlong(
-  node: LayoutNode,
-  axis: "row" | "column",
-): number | undefined {
-  return node.kind === "pane"
-    ? node.fixed?.[axis === "row" ? "width" : "height"]
-    : undefined;
-}
-
-export interface LayoutChild {
-  readonly node: LayoutNode;
-  /** Its share of the split, over the sum of its siblings' (> 0). */
-  readonly weight: number;
-}
-
-export interface LayoutTab {
-  readonly root: LayoutNode;
-  /** The name the person gave it (`pane tab rename`); absent: its focused pane's label. */
-  readonly name?: string;
-  /** The pane with the keyboard in this tab. */
-  readonly focused: string;
-  /** The pane that had it before (`pane focus back`, Vim's `CTRL-W p`). */
-  readonly previous?: string;
-  /** The pane that fills the tab for now (`pane zoom`), if one does. */
-  readonly zoomed?: string;
-  /**
-   * Its panes and their arrangement do not change, it is never closed
-   * and keeps its position (`allowed`); a pane asked for in it is made in
-   * an ordinary tab (`landing`). The keyboard, the shares and the zoom
-   * still move, and a page still opens over a pane.
-   */
-  readonly locked?: true;
-  /**
-   * What the person types in one of its terminals goes to all of them
-   * (`pane broadcast`, tmux's synchronize-panes): the terminals that are
-   * the top page of a pane of this tab (`broadcastReceivers`). Of this run
-   * only: a layout read back (`readLayout`) has it nowhere.
-   */
-  readonly broadcast?: true;
-}
-
-export interface WorkspaceLayout {
-  /** In the order they are shown; never empty (no tabs is no layout). */
-  readonly tabs: readonly LayoutTab[];
-  /** The tab on screen, by index. */
-  readonly active: number;
-}
-
-/** The terminal area of a Workspace, in cells, as its page last measured it. */
-export interface LayoutArea {
-  readonly cols: number;
-  readonly rows: number;
-  /**
-   * The fewest columns a split to the left or right may leave a pane with
-   * before it stacks instead (`splitPlace`): `PANE_LEAST_WIDTH` in the
-   * cells of the page's font. Absent until a page has measured: none.
-   */
-  readonly least?: { readonly cols: number };
-  /**
-   * A cell's size in CSS pixels, in the page's font: what a fixed size
-   * (`PaneFixed`, pixels) is in cells. Absent until a page has measured:
-   * `DEFAULT_CELL`.
-   */
-  readonly cell?: { readonly width: number; readonly height: number };
-}
-
-/**
- * The narrowest pane a split to the left or right leaves, in CSS pixels:
- * the design language's "a split that would leave a pane under 240 wide
- * stacks under the pane instead" (`docs/design-language.md`). Nothing
- * bounds a pane's height: a split up or down is made as asked.
- */
-export const PANE_LEAST_WIDTH = 240;
-
-/** Until a page has measured one: what a terminal's area is taken to be. */
-export const DEFAULT_AREA: LayoutArea = { cols: 160, rows: 48 };
-
-/** Until a page has measured one: what a cell is taken to be, in pixels. */
-export const DEFAULT_CELL = { width: 8, height: 16 } as const;
-
-/** A cell's pixels along a split of `axis`. */
-function cellAlong(area: LayoutArea, axis: "row" | "column"): number {
-  const cell = area.cell ?? DEFAULT_CELL;
-  return axis === "row" ? cell.width : cell.height;
-}
-
-/** The least a pane not fixed keeps along a split of `axis`, in cells (`splitShares`). */
-function leastAlong(area: LayoutArea, axis: "row" | "column"): number {
-  return axis === "row" ? (area.least?.cols ?? 1) : 1;
-}
-
-/** Where a pane is, in cells of its tab, as if nothing were zoomed. */
-export interface PaneCells {
-  readonly id: string;
-  /** Its tab, by index. */
-  readonly tab: number;
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
 
 /** An operation that cannot be done, in words for the person (`Refusal`). */
 export class LayoutRefusal extends Refusal {}
@@ -294,6 +112,17 @@ export class LayoutRefusal extends Refusal {}
  */
 export class LockedRefusal extends LayoutRefusal {}
 
+/**
+ * There is nothing there for it: no pane that way, no other pane in the tab.
+ * A key the person pressed is answered by the pane's own edge instead of
+ * these words, which stay the answer where the command was typed.
+ */
+export class NothingThereRefusal extends LayoutRefusal {}
+
+function nothingThere(text: string): never {
+  throw new NothingThereRefusal(text);
+}
+
 function refuse(text: string): never {
   throw new LayoutRefusal(text);
 }
@@ -304,7 +133,7 @@ function refuse(text: string): never {
 // a tab that is `locked`, and a split whose two panes are `bound`.
 
 /** What an operation does to the tree, as the constraints read it. */
-export type TreeAct =
+export type LayoutAct =
   | "add"
   | "close"
   | "arrange"
@@ -313,7 +142,7 @@ export type TreeAct =
   | "tab-move";
 
 /** Why a locked tab refuses each, as the person reads it. */
-const LOCKED: Readonly<Record<TreeAct, string>> = {
+const LOCKED: Readonly<Record<LayoutAct, string>> = {
   add: "このタブは固定されているため、ペーンを加えられません。",
   close: "このタブは固定されているため、ペーンを閉じられません。",
   arrange: "このタブは固定されているため、ペーンを並べ替えられません。",
@@ -327,12 +156,12 @@ const LOCKED: Readonly<Record<TreeAct, string>> = {
  * their arrangement are fixed, and it is never closed. The tabs beside it
  * are ordinary. (A pane the person asks for in it with their own hand is
  * refused like the rest; one asked for on another's behalf is made in an
- * ordinary tab: `landing`.)
+ * ordinary tab: `landingPane`.)
  */
 export function allowed(
   layout: WorkspaceLayout | undefined,
-  act: TreeAct,
-  panes: readonly string[] = [],
+  act: LayoutAct,
+  panes: readonly PageId[] = [],
 ): void {
   if (layout === undefined) return;
   if (panes.some((id) => lockedAt(layout, id)))
@@ -345,11 +174,11 @@ export function allowed(
  * ordinary tab (the later of two as near), and undefined when there is
  * none: a tab of its own.
  */
-export function landing(
+export function landingPane(
   layout: WorkspaceLayout,
-  id: string,
-): string | undefined {
-  const from = tabOf(layout, id);
+  id: PageId,
+): PageId | undefined {
+  const from = tabIndexOf(layout, id);
   if (from === undefined || layout.tabs[from]!.locked !== true) return id;
   const near = layout.tabs
     .map((tab, index) => ({ tab, index }))
@@ -370,11 +199,8 @@ export function landing(
  */
 export function lockedPair(
   layout: WorkspaceLayout | undefined,
-  pages: readonly [
-    { readonly of: PageKind; readonly page?: string },
-    { readonly of: PageKind; readonly page?: string },
-  ],
-  mint: () => string,
+  /** Each with the id of the pane made for it, where one is made. */
+  pages: readonly [PageRef, PageRef],
   /** What the tab is called. */
   name?: string,
 ): WorkspaceLayout {
@@ -385,10 +211,10 @@ export function lockedPair(
     found >= 0 &&
     paneIdsOf(layout.tabs[found]!.root).length === 2;
   if (layout !== undefined && found >= 0 && !whole)
-    return lockedPair(withoutLocked(layout), pages, mint, name);
+    return lockedPair(withoutLocked(layout), pages, name);
   const index = found;
   if (layout === undefined || index < 0) {
-    const [left, right] = pages.map((one) => leaf({ id: mint(), ...one }));
+    const [left, right] = pages.map(leaf);
     const tab: LayoutTab = {
       root: {
         kind: "split",
@@ -407,7 +233,7 @@ export function lockedPair(
       : { tabs: [tab, ...layout.tabs], active: layout.active + 1 };
   }
   const tab = layout.tabs[index]!;
-  const held = leaves({ tabs: [tab], active: 0 });
+  const held = allPanes({ tabs: [tab], active: 0 });
   let next = layout;
   held.forEach((pane, at) => {
     const want = pages[at];
@@ -416,7 +242,7 @@ export function lockedPair(
     if (base.of === want.of && base.page === want.page) return;
     // A pane's page is never replaced: the page it is for now is a new
     // pane in its place (`replaced` hands it the keys, if it had them).
-    next = replaced(next, pane.id, leaf({ id: mint(), ...want }));
+    next = replaced(next, pane.id, leaf(want));
   });
   return next;
 }
@@ -438,8 +264,8 @@ export function withoutLocked(
 }
 
 /** Whether the tab pane `id` is in is locked. */
-export function lockedAt(layout: WorkspaceLayout, id: string): boolean {
-  const tab = tabOf(layout, id);
+export function lockedAt(layout: WorkspaceLayout, id: PageId): boolean {
+  const tab = tabIndexOf(layout, id);
   return tab !== undefined && layout.tabs[tab]!.locked === true;
 }
 
@@ -462,7 +288,7 @@ function unitNode(root: LayoutNode, id: string): LayoutNode | undefined {
  * The panes an operation on `id` takes together: the two of its bound
  * pair, in their order, else itself.
  */
-export function unitOf(layout: WorkspaceLayout, id: string): readonly string[] {
+export function unitOf(layout: WorkspaceLayout, id: PageId): readonly PageId[] {
   for (const tab of layout.tabs) {
     const unit = unitNode(tab.root, id);
     if (unit !== undefined) return paneIdsOf(unit);
@@ -496,52 +322,99 @@ function leaf(page: PageRef): PaneNode {
 
 /**
  * A new pane in a tab of its own: the layout's last, or the whole layout
- * when there is none yet. How an owned page with no pane is taken in.
+ * when there is none yet. How an owned page with no pane is taken in. With
+ * `at`, one on screen stands at that index: a page opened again where it was,
+ * or as near as the tabs there are now let it.
  */
 export function putInNewTab(
   layout: WorkspaceLayout | undefined,
   page: PageRef,
   focus: boolean,
+  at?: number,
 ): WorkspaceLayout {
-  return layout === undefined ? single(page) : newTab(layout, page, focus);
+  if (layout === undefined) return single(page);
+  const next = newTab(layout, page, focus);
+  if (at === undefined || !focus) return next;
+  const to = Math.min(at, next.tabs.length - 1);
+  return next.tabs[to]?.locked === true ? next : moveTab(next, to);
 }
 
-/** The page a pane's entry holds: the one it names, else its own id. */
-export function pageOf(page: PageRef): string {
-  return page.page ?? page.id;
+/** Where a new pane is laid out, and whether it has the keys there. */
+export type PanePlace =
+  /** A tab of its own (`putInNewTab`). */
+  | { readonly kind: "tab"; readonly focus: boolean; readonly at?: number }
+  /**
+   * Beside a pane, at a size of the Workspace's area; or, that pane's tab
+   * locked, where `landingPane` says.
+   */
+  | {
+      readonly kind: "beside";
+      readonly pane: PageId;
+      readonly direction: LayoutDirection;
+      readonly size?: PaneSize;
+      readonly area: LayoutArea;
+      readonly bound?: true;
+      readonly focus: boolean;
+    }
+  /** Over a pane, or over what covers it already (`pushPage`). */
+  | { readonly kind: "over"; readonly pane: string };
+
+/** There is no layout for an operation on one. */
+export function nothingLaidOut(): never {
+  throw new NothingThereRefusal(
+    "ワークスペースには何も並んでいません。'pane tab new' でターミナルを始めてください。",
+    "ワークスペースには何も並んでいません。先にターミナルを始めてください。",
+  );
 }
 
-/**
- * A page's key among the pages Agents are acting on (`AppModel.touchPage`):
- * its kind and its id.
- */
-export function pageTouchKey(of: PageKind, page: string): string {
-  return `${of}:${page}`;
+/** `page` in a new pane at `place`. */
+export function laidAt(
+  layout: WorkspaceLayout | undefined,
+  page: PageRef,
+  place: PanePlace,
+): WorkspaceLayout {
+  if (place.kind === "tab")
+    return putInNewTab(layout, page, place.focus, place.at);
+  if (layout === undefined) nothingLaidOut();
+  if (place.kind === "over")
+    return pushPage(layout, topOf(layout, place.pane), page);
+  const { direction, size, area, focus } = place;
+  // A locked tab takes no pane: the size asked is of the pane it goes
+  // beside instead (none, when it is a tab of its own).
+  const beside = landingPane(layout, place.pane) ?? place.pane;
+  const from = layOut(layout, area).find((one) => one.id === beside);
+  if (from === undefined) noPane(place.pane);
+  const extent =
+    direction === "left" || direction === "right" ? from.width : from.height;
+  return split(layout, place.pane, direction, page, {
+    ...(size === undefined
+      ? {}
+      : {
+          share: "percent" in size ? size.percent / 100 : size.cells / extent,
+        }),
+    focus,
+    area,
+    ...(place.bound === true ? { bound: true } : {}),
+  });
 }
 
-/** A pane's node. */
-export type PaneNode = Extract<LayoutNode, { readonly kind: "pane" }>;
-
-/** Every page of the layout, whole, every tab's. */
-export function leaves(layout: WorkspaceLayout): readonly PaneNode[] {
-  const out: PaneNode[] = [];
-  const walk = (node: LayoutNode) => {
-    if (node.kind === "pane") out.push(node);
-    else for (const child of node.children) walk(child.node);
-  };
-  for (const tab of layout.tabs) walk(tab.root);
-  return out;
+/** The pane that shows `pane`'s page, or what covers it now. */
+export function topOf(layout: WorkspaceLayout, pane: string): PageId {
+  const top = covered(layout).find((one) => one.ref.id === pane)?.top ?? pane;
+  return (allPanes(layout).find((one) => one.id === top) ?? noPane(pane)).id;
 }
 
-/** The panes showing a page of a kind, every tab's. */
-export function panesShowing(
-  layout: WorkspaceLayout,
-  of: PageKind,
-  page: string,
-): readonly string[] {
-  return leaves(layout)
-    .filter((one) => one.of === of && pageOf(one) === page)
-    .map((one) => one.id);
+/** No pane of the layout is `id`. */
+export function noPane(id: string): never {
+  throw new Refusal(
+    `ペーン ${id} はありません。`,
+    "そのペーンはもうありません。",
+  );
+}
+
+/** No tab of the layout is number `number`, as the person counts them: from 1. */
+export function noTab(number: number): never {
+  refuse(`タブ ${String(number)} はありません。`);
 }
 
 /**
@@ -550,33 +423,26 @@ export function panesShowing(
  * already; given the rendering when its page is shown elsewhere.
  */
 function newLeaf(layout: WorkspaceLayout, page: PageRef): PaneNode {
-  if (tabOf(layout, page.id) !== undefined)
+  if (tabIndexOf(layout, page.id) !== undefined)
     refuse(`ペーン ${page.id} はすでにあります。`);
   const beneath = covered(layout).find(
     (one) =>
       one.ref.id === page.id ||
       (OWNED[page.of] &&
         one.ref.of === page.of &&
-        pageOf(one.ref) === pageOf(page)),
+        pageHeld(one.ref) === pageHeld(page)),
   );
   if (beneath !== undefined)
     refuse(
-      `${KIND_WORDS[page.of]} ${pageOf(page)} はすでにペーン ${beneath.top} の下にあります。`,
+      `${pageKindWords(page.of)} ${pageHeld(page)} はすでにペーン ${beneath.top} の下にあります。`,
     );
-  const elsewhere = panesShowing(layout, page.of, pageOf(page));
+  const elsewhere = panesShowing(layout, page.of, pageHeld(page));
   if (elsewhere.length === 0) return leaf(page);
   if (OWNED[page.of])
     refuse(
-      `${KIND_WORDS[page.of]} ${pageOf(page)} はすでにペーン ${elsewhere[0]!} に表示されています。同じものを 2 か所には表示しません。`,
+      `${pageKindWords(page.of)} ${pageHeld(page)} はすでにペーン ${elsewhere[0]!} に表示されています。同じものを 2 か所には表示しません。`,
     );
   return { ...leaf(page), given: highestGiven(layout) + 1 };
-}
-
-function highestGiven(layout: WorkspaceLayout): number {
-  return leaves(layout).reduce(
-    (last, one) => Math.max(last, one.given ?? 0),
-    0,
-  );
 }
 
 /** The node of a page of the layout. */
@@ -594,39 +460,13 @@ function nodeOf(layout: WorkspaceLayout, id: string): PaneNode {
     const found = find(tab.root);
     if (found !== undefined) return found;
   }
-  return refuse(`ペーン ${id} はありません。`);
-}
-
-/** Everything a pane covers, with the pane that covers it, every tab's. */
-export function covered(
-  layout: WorkspaceLayout,
-): readonly { readonly ref: PageRef; readonly top: string }[] {
-  return leaves(layout).flatMap((one) =>
-    (one.under ?? []).map((ref) => ({ ref, top: one.id })),
-  );
-}
-
-/**
- * The pane that holds a page of a kind: the one showing it, or the one
- * it is under. Undefined: no pane holds it. (Of a page its panes do
- * not own, the first pane showing it.)
- */
-export function holderOf(
-  layout: WorkspaceLayout,
-  of: PageKind,
-  page: string,
-): string | undefined {
-  return (
-    panesShowing(layout, of, page)[0] ??
-    covered(layout).find((one) => one.ref.of === of && pageOf(one.ref) === page)
-      ?.top
-  );
+  return noPane(id);
 }
 
 /** A tab with one of its panes replaced by another node. */
 function replaced(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   by: PaneNode,
 ): WorkspaceLayout {
   const index = mustTab(layout, id);
@@ -643,7 +483,7 @@ function replaced(
             node: swap(child.node),
           })),
         };
-  const named = (one: string) => (one === id ? by.id : one);
+  const named = (one: PageId) => (one === id ? by.id : one);
   // Not `withTab`: the keyboard did not move, the pane it is on was renamed.
   const next: LayoutTab = {
     ...tab,
@@ -663,9 +503,9 @@ function replaced(
  * showed stays under it. The keyboard, the zoom and the tab's memory of
  * the pane follow the pane.
  */
-export function push(
+export function pushPage(
   layout: WorkspaceLayout,
-  onto: string,
+  onto: PageId,
   page: PageRef,
 ): WorkspaceLayout {
   const old = nodeOf(layout, onto);
@@ -681,9 +521,9 @@ export function push(
  */
 export function pop(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
 ): WorkspaceLayout | undefined {
-  if (tabOf(layout, id) === undefined) return layout;
+  if (tabIndexOf(layout, id) === undefined) return layout;
   const under = nodeOf(layout, id).under ?? [];
   const back = under.at(-1);
   if (back === undefined) {
@@ -692,7 +532,7 @@ export function pop(
   }
   const rest = under.slice(0, -1);
   const shownElsewhere =
-    !OWNED[back.of] && panesShowing(layout, back.of, pageOf(back)).length > 0;
+    !OWNED[back.of] && panesShowing(layout, back.of, pageHeld(back)).length > 0;
   return replaced(layout, id, {
     ...leaf(back),
     ...(shownElsewhere ? { given: highestGiven(layout) + 1 } : {}),
@@ -705,7 +545,11 @@ export function pop(
  * its right, with the keyboard; the pane shows what it covered. Refused
  * for a pane over nothing.
  */
-export function detach(layout: WorkspaceLayout, id: string): WorkspaceLayout {
+export function detach(
+  layout: WorkspaceLayout,
+  id: PageId,
+  area?: LayoutArea,
+): WorkspaceLayout {
   allowed(layout, "detach", [id]);
   const node = nodeOf(layout, id);
   const back = node.under?.at(-1);
@@ -713,7 +557,32 @@ export function detach(layout: WorkspaceLayout, id: string): WorkspaceLayout {
     refuse(`ペーン ${id} は何にも重なっていないため、切り離せません。`);
   const beneath = pop(layout, id)!;
   const { under: _under, ...alone } = node;
-  return splitWith(beneath, back.id, "right", alone, alone.id, { focus: true });
+  return splitWith(beneath, back.id, "right", alone, alone.id, {
+    focus: true,
+    ...(area === undefined ? {} : { area }),
+  });
+}
+
+/**
+ * The layout without the pages that are gone, wherever they are:
+ * shown (what each covered is shown again, as `pop`) or under another page.
+ * Undefined: nothing is left. No lock is asked: the pages are gone.
+ */
+export function withoutPages(
+  layout: WorkspaceLayout,
+  /** Asked of each page and the pane that holds it. */
+  gone: (page: PageRef, pane: PageId) => boolean,
+): WorkspaceLayout | undefined {
+  let left = covered(layout)
+    .filter((one) => gone(one.ref, one.top))
+    .reduce((now, one) => uncover(now, one.ref.id), layout);
+  for (const pane of allPanes(left).filter((one) => gone(one, one.id))) {
+    const kept =
+      pane.under === undefined ? remove(left, pane.id) : pop(left, pane.id);
+    if (kept === undefined) return undefined;
+    left = kept;
+  }
+  return left;
 }
 
 /** A covered page taken from under its pane: its page is gone. */
@@ -729,75 +598,12 @@ export function uncover(layout: WorkspaceLayout, id: string): WorkspaceLayout {
   });
 }
 
-/** Every page of a node, left to right, top to bottom. */
-export function paneIdsOf(node: LayoutNode): readonly string[] {
-  return node.kind === "pane"
-    ? [node.id]
-    : node.children.flatMap((child) => paneIdsOf(child.node));
-}
-
-/** Every page of the layout, with its tab's index. */
-export function panesIn(
-  layout: WorkspaceLayout,
-): readonly { readonly id: string; readonly tab: number }[] {
-  return layout.tabs.flatMap((tab, index) =>
-    paneIdsOf(tab.root).map((id) => ({ id, tab: index })),
-  );
-}
-
-/** The tab a page is in, by index; undefined when it is in none. */
-export function tabOf(layout: WorkspaceLayout, id: string): number | undefined {
-  const index = layout.tabs.findIndex((tab) =>
-    paneIdsOf(tab.root).includes(id),
-  );
-  return index < 0 ? undefined : index;
-}
-
-function mustTab(layout: WorkspaceLayout, id: string): number {
-  const tab = tabOf(layout, id);
-  if (tab === undefined) refuse(`ペーン ${id} はありません。`);
+function mustTab(layout: WorkspaceLayout, id: PageId): number {
+  const tab = tabIndexOf(layout, id);
+  if (tab === undefined) noPane(id);
   return tab;
 }
 
-/** Splits flattened and single children lifted: the one spelling of a node. */
-function normal(node: LayoutNode): LayoutNode {
-  if (node.kind === "pane") return node;
-  const children: LayoutChild[] = [];
-  for (const child of node.children) {
-    const inner = normal(child.node);
-    if (inner.kind === "split" && inner.axis === node.axis && !inner.bound) {
-      const total = sum(inner.children);
-      for (const grand of inner.children)
-        children.push({
-          node: grand.node,
-          weight: (child.weight * grand.weight) / total,
-        });
-    } else children.push({ node: inner, weight: child.weight });
-  }
-  if (children.length === 1) return children[0]!.node;
-  // A bond holds between two panes: one gone, or another inside, and it is
-  // an ordinary split.
-  const bound =
-    node.bound === true &&
-    children.length === 2 &&
-    children.every((child) => child.node.kind === "pane");
-  return {
-    kind: "split",
-    axis: node.axis,
-    children,
-    ...(bound ? { bound: true as const } : {}),
-  };
-}
-
-function sum(children: readonly LayoutChild[]): number {
-  return children.reduce((total, child) => total + child.weight, 0);
-}
-
-/**
- * The layout with tab `index` replaced. Whenever the keyboard moves within
- * the tab, the pane that had it is remembered as its `previous`; a
- * `previous` that is gone from the tab, or is the focused one, is dropped.
- */
 /**
  * What is the tab's own whatever becomes of its panes: its name, its lock
  * and its broadcast. A tab built again from its panes (a split, a close, a
@@ -813,6 +619,11 @@ function ownOf(
   };
 }
 
+/**
+ * The layout with tab `index` replaced. Whenever the keyboard moves within
+ * the tab, the pane that had it is remembered as its `previous`; a
+ * `previous` that is gone from the tab, or is the focused one, is dropped.
+ */
 function withTab(
   layout: WorkspaceLayout,
   index: number,
@@ -838,60 +649,62 @@ function withTab(
   };
 }
 
-function axisOf(direction: LayoutDirection): "row" | "column" {
-  return direction === "left" || direction === "right" ? "row" : "column";
-}
-
 function before(direction: LayoutDirection): boolean {
   return direction === "left" || direction === "up";
 }
 
 /**
- * Where a split asked beside `of` is made — the one rule, for every split
- * by a key, a line, the CLI or an open that names no size:
- *
- * - a split to the left or right that would leave a pane under the area's
- *   least width (`LayoutArea.least`) is stacked under its pane instead;
- * - every other split is made as asked, however small its panes come out:
- *   nothing is moved to another pane and nothing is refused.
+ * Whether `after`, `before` with a pane come in at the left or right of
+ * another, leaves every pane its least width: none is under the area's
+ * `least` that was not as narrow before. A fixed pane has the width it was
+ * given.
  */
-export function splitPlace(
-  layout: WorkspaceLayout,
-  of: string,
-  direction: LayoutDirection,
-  share: number,
+function leavesRoom(
+  before: WorkspaceLayout,
+  after: WorkspaceLayout,
   area: LayoutArea,
-): { readonly of: string; readonly direction: LayoutDirection } {
-  const cells = layOut(layout, area);
-  const from = cells.find((one) => one.id === of);
-  if (from === undefined) return { of, direction };
-  const least = area.least;
-  if (
-    least !== undefined &&
-    axisOf(direction) === "row" &&
-    Math.floor(from.width * Math.min(share, 1 - share)) < least.cols
-  )
-    return { of, direction: "down" };
-  return { of, direction };
+): boolean {
+  const least = area.least?.cols;
+  if (least === undefined) return true;
+  const was = new Map(layOut(before, area).map((one) => [one.id, one.width]));
+  const fixed = new Set(
+    allPanes(after)
+      .filter((one) => one.fixed?.width !== undefined)
+      .map((one) => one.id),
+  );
+  return layOut(after, area).every(
+    (one) =>
+      one.width >= least ||
+      fixed.has(one.id) ||
+      one.width >= (was.get(one.id) ?? least),
+  );
 }
 
 /**
- * A new page beside `of`, in `direction` of it, taking `share` (0–1) of
- * the space `of` had (half when absent). Focused when `focus`.
+ * A new page beside `of`, in `direction` of it, the panes of that row (or
+ * column) even with it (`cameIn`). With `share` (0–1) it takes that much of
+ * the space `of` had, the others as they were. Focused when `focus`.
+ *
+ * With `area` (every split by a key, a line, the CLI or an open), one to
+ * the left or right that would leave a pane, this one or another of the
+ * row, under the area's least width is stacked under `of` instead
+ * (`leavesRoom`). Every other split is made as asked, however small its
+ * panes come out: nothing is moved to another pane and nothing is refused.
  */
 export function split(
   layout: WorkspaceLayout,
-  of: string,
+  of: PageId,
   direction: LayoutDirection,
   page: PageRef,
   options: {
     readonly share?: number;
     readonly focus: boolean;
+    readonly area?: LayoutArea;
     /** The new pane and `of` are bound (`unitOf`). */
     readonly bound?: boolean;
   },
 ): WorkspaceLayout {
-  const at = landing(layout, of);
+  const at = landingPane(layout, of);
   if (at !== of && options.bound === true)
     refuse("固定されたタブのペーンには、別のペーンを結べません。");
   if (at === undefined) return newTab(layout, page, options.focus);
@@ -901,7 +714,7 @@ export function split(
   const made = splitWith(layout, at, direction, added, added.id, options);
   // Made in another tab and given the keys: that tab is the one on screen.
   return at !== of && options.focus
-    ? { ...made, active: tabOf(made, added.id)! }
+    ? { ...made, active: tabIndexOf(made, added.id)! }
     : made;
 }
 
@@ -912,51 +725,51 @@ export function split(
  */
 function splitWith(
   layout: WorkspaceLayout,
-  of: string,
+  of: PageId,
   direction: LayoutDirection,
   added: LayoutNode,
-  id: string,
+  id: PageId,
   options: {
     readonly share?: number;
     readonly focus: boolean;
+    readonly area?: LayoutArea;
     readonly bound?: boolean;
   },
 ): WorkspaceLayout {
   const index = mustTab(layout, of);
   const tab = layout.tabs[index]!;
-  const share = Math.min(0.95, Math.max(0.05, options.share ?? 0.5));
   const axis = axisOf(direction);
   const bind = options.bound === true;
   const target = bind ? nodeOf(layout, of) : unitNode(tab.root, of)!;
+  const sizes = options.share === undefined ? "even" : "asked";
+  const share = Math.min(0.95, Math.max(0.05, options.share ?? 0.5));
+  /** The target as a child of a split of `axis`, and what came beside it. */
+  const both = (old: LayoutChild): LayoutChild[] => {
+    const kept = { ...old, weight: old.weight * (1 - share) };
+    const came = coming(added, axis, old.weight * share);
+    return before(direction) ? [...came, kept] : [kept, ...came];
+  };
+  const made: LayoutNode = {
+    kind: "split",
+    axis,
+    children: cameIn([{ node: target, weight: 1 }], axis, 0, both, sizes),
+    ...(bind ? { bound: true as const } : {}),
+  };
   const placed = (node: LayoutNode): LayoutNode => {
-    if (node === target) {
-      const pair: LayoutChild[] = [
-        { node, weight: 1 - share },
-        { node: added, weight: share },
-      ];
-      return {
-        kind: "split",
-        axis,
-        children: before(direction) ? pair.reverse() : pair,
-        ...(bind ? { bound: true as const } : {}),
-      };
-    }
+    if (node === target) return made;
     if (node.kind === "pane") return node;
-    if (node.axis === axis && !bind && node.bound !== true) {
-      const at = node.children.findIndex((child) => child.node === target);
-      if (at >= 0) {
-        const old = node.children[at]!;
-        const kept = { node: old.node, weight: old.weight * (1 - share) };
-        const beside = { node: added, weight: old.weight * share };
-        const children = [...node.children];
-        children.splice(
+    const at = node.children.findIndex((child) => child.node === target);
+    if (at >= 0 && node.axis === axis && node.bound !== true)
+      return {
+        ...node,
+        children: cameIn(
+          node.children,
+          axis,
           at,
-          1,
-          ...(before(direction) ? [beside, kept] : [kept, beside]),
-        );
-        return { ...node, children };
-      }
-    }
+          bind ? (old) => [{ ...old, node: made }] : both,
+          sizes,
+        ),
+      };
     return {
       ...node,
       children: node.children.map((child) => ({
@@ -965,13 +778,19 @@ function splitWith(
       })),
     };
   };
-  const root = normal(placed(tab.root));
-  const next: LayoutTab = {
+  const next = withTab(layout, index, {
     ...ownOf(tab),
-    root,
+    root: normal(placed(tab.root)),
     focused: options.focus ? id : tab.focused,
-  };
-  return withTab(layout, index, next);
+  });
+  const { area, ...rest } = options;
+  return area !== undefined &&
+    axis === "row" &&
+    sizes === "even" &&
+    !bind &&
+    !leavesRoom(layout, next, area)
+    ? splitWith(layout, of, "down", added, id, rest)
+    : next;
 }
 
 /** A new tab holding one page, after the last; shown when `focus`. */
@@ -987,7 +806,7 @@ export function newTab(
 function tabWith(
   layout: WorkspaceLayout,
   node: LayoutNode,
-  focused: string,
+  focused: PageId,
   focus: boolean,
 ): WorkspaceLayout {
   const tabs = [...layout.tabs, { root: node, focused }];
@@ -1000,9 +819,9 @@ function tabWith(
  */
 export function remove(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
 ): WorkspaceLayout | undefined {
-  const index = tabOf(layout, id);
+  const index = tabIndexOf(layout, id);
   if (index === undefined) return layout;
   const tab = layout.tabs[index]!;
   const taken = (node: LayoutNode): LayoutNode | undefined => {
@@ -1012,7 +831,15 @@ export function remove(
       return kept === undefined ? [] : [{ ...child, node: kept }];
     });
     if (children.length === 0) return undefined;
-    return { ...node, children };
+    const places = (of: readonly LayoutChild[]) =>
+      of.reduce((all, one) => all + panesAlong(one.node, node.axis), 0);
+    return {
+      ...node,
+      children:
+        places(children) < places(node.children)
+          ? wentOut(node.children, children, node.axis)
+          : children,
+    };
   };
   const root = taken(tab.root);
   if (root === undefined) {
@@ -1057,8 +884,7 @@ export function selectTab(
       : tab === "prev"
         ? (layout.active + count - 1) % count
         : tab;
-  if (active < 0 || active >= count)
-    refuse(`タブ ${String(active + 1)} はありません。`);
+  if (active < 0 || active >= count) noTab(active + 1);
   return { ...layout, active };
 }
 
@@ -1086,7 +912,7 @@ function withoutZoom(tab: LayoutTab): LayoutTab {
 }
 
 /** Show the page's tab and give it the keyboard; a zoom on another ends. */
-export function focus(layout: WorkspaceLayout, id: string): WorkspaceLayout {
+export function focus(layout: WorkspaceLayout, id: PageId): WorkspaceLayout {
   const index = mustTab(layout, id);
   const tab = layout.tabs[index]!;
   const zoomed = tab.zoomed === id ? { zoomed: id } : {};
@@ -1101,26 +927,31 @@ export function focus(layout: WorkspaceLayout, id: string): WorkspaceLayout {
 }
 
 /** Fill the tab with the page, or put it back. */
-export function zoom(layout: WorkspaceLayout, id: string): WorkspaceLayout {
+export function zoom(layout: WorkspaceLayout, id: PageId): WorkspaceLayout {
   const index = mustTab(layout, id);
   const tab = layout.tabs[index]!;
   if (tab.zoomed === id) return withTab(layout, index, withoutZoom(tab));
   if (tab.root.kind === "pane")
-    refuse("このペーンはタブに 1 つだけで、すでにタブ全体を占めています。");
+    nothingThere(
+      "このペーンはタブに 1 つだけで、すでにタブ全体を占めています。",
+    );
   return withTab(layout, index, { ...tab, focused: id, zoomed: id });
 }
 
-/** Every pane of the tab on screen at the same share of its split. */
+/** Every split of the tab on screen even. */
 export function equalize(layout: WorkspaceLayout): WorkspaceLayout {
   const even = (node: LayoutNode): LayoutNode =>
     node.kind === "pane"
       ? node
       : {
           ...node,
-          children: node.children.map((child) => ({
-            node: even(child.node),
-            weight: 1,
-          })),
+          children: evened(
+            node.children.map(({ node: child, weight }) => ({
+              node: even(child),
+              weight,
+            })),
+            node.axis,
+          ),
         };
   const tab = layout.tabs[layout.active]!;
   return withTab(layout, layout.active, { ...tab, root: even(tab.root) });
@@ -1129,9 +960,7 @@ export function equalize(layout: WorkspaceLayout): WorkspaceLayout {
 /**
  * A border dragged: the split at `path` in tab `tab` (its children's
  * indices from the tab's root) shared out as `sizes`, one per child, in
- * the pixels the page drew while the pointer moved. A child fixed along
- * the split (`PaneFixed`) keeps its size from now on; the others share by
- * them as weights.
+ * the pixels the page drew when it was let go (`sized`).
  */
 export function divide(
   layout: WorkspaceLayout,
@@ -1140,28 +969,15 @@ export function divide(
   sizes: readonly number[],
 ): WorkspaceLayout {
   const at = layout.tabs[tab];
-  if (at === undefined) refuse(`タブ ${String(tab + 1)} はありません。`);
+  if (at === undefined) noTab(tab + 1);
   const weigh = (node: LayoutNode, rest: readonly number[]): LayoutNode => {
     if (node.kind === "pane")
       refuse("境界をドラッグしている間にレイアウトが変わりました。");
-    if (rest.length === 0) {
-      if (
-        sizes.length !== node.children.length ||
-        !sizes.every((w) => Number.isFinite(w) && w > 0)
-      )
-        refuse("境界をドラッグしている間にレイアウトが変わりました。");
-      return {
-        ...node,
-        children: node.children.map((child, i) =>
-          fixedAlong(child.node, node.axis) === undefined
-            ? { node: child.node, weight: sizes[i]! }
-            : {
-                ...child,
-                node: withFixed(child.node, node.axis, sizes[i]!),
-              },
-        ),
-      };
-    }
+    if (rest.length === 0)
+      return (
+        sized(node, sizes) ??
+        refuse("境界をドラッグしている間にレイアウトが変わりました。")
+      );
     const [first, ...more] = rest;
     const child = node.children[first!];
     if (child === undefined)
@@ -1176,157 +992,6 @@ export function divide(
   return withTab(layout, tab, { ...at, root: weigh(at.root, path) });
 }
 
-/** Where each pane of every tab is, in cells of `area`, unzoomed. */
-export function layOut(
-  layout: WorkspaceLayout,
-  area: LayoutArea,
-): readonly PaneCells[] {
-  return layout.tabs.flatMap((tab, index) =>
-    paneNode(tab.root, index, 0, 0, area.cols, area.rows, area),
-  );
-}
-
-/**
- * How a split's `length` is shared among its children, as fractions
- * summing to 1: the one rule both placements read (`layOut` in cells,
- * `layOutPixels` in pixels), and `pane resize`. `cell` is the pixels of
- * one unit of `length` along the split (1 for pixels), `least` the least
- * a child that is not fixed keeps, in those units.
- *
- * A child fixed along the split (`PaneFixed`) takes its size; the others
- * share the rest by their weights. The edges, one rule: when the others
- * would be left under `least` each, the fixed children give way, in
- * proportion to their sizes, until they are not (the sizes are kept, and
- * come back with the room); a split whose children are all fixed, or none,
- * or that is shorter than `least` for each child not fixed, is shared by
- * the weights alone.
- */
-export function splitShares(
-  node: Extract<LayoutNode, { readonly kind: "split" }>,
-  length: number,
-  cell: number,
-  least: number,
-): number[] {
-  const children = node.children;
-  const byWeight = () => {
-    const whole = sum(children);
-    return children.map((child) => child.weight / whole);
-  };
-  const fixed = children.map((child) => {
-    const pixels = fixedAlong(child.node, node.axis);
-    return pixels === undefined ? undefined : pixels / cell;
-  });
-  const free = children.filter((_, i) => fixed[i] === undefined);
-  if (length <= 0 || free.length === 0 || free.length === children.length)
-    return byWeight();
-  const room = length - least * free.length;
-  if (room <= 0) return byWeight();
-  const asked = fixed.reduce<number>((total, one) => total + (one ?? 0), 0);
-  const give = asked > room ? room / asked : 1;
-  const rest = length - asked * give;
-  const freeWhole = sum(free);
-  return children.map((child, i) => {
-    const own = fixed[i];
-    return own === undefined
-      ? ((child.weight / freeWhole) * rest) / length
-      : (own * give) / length;
-  });
-}
-
-/** Integer extents for weights over `total` cells, each at least one. */
-export function extents(weights: readonly number[], total: number): number[] {
-  const whole = weights.reduce((a, b) => a + b, 0);
-  const out: number[] = [];
-  let used = 0;
-  let acc = 0;
-  for (const [i, weight] of weights.entries()) {
-    acc += weight;
-    const end =
-      i === weights.length - 1 ? total : Math.round((acc / whole) * total);
-    const size = Math.max(1, end - used);
-    out.push(size);
-    used += size;
-  }
-  return out;
-}
-
-/** The cells of each of a split's children along it, out of `length` (`splitShares`). */
-function splitCells(
-  node: Extract<LayoutNode, { readonly kind: "split" }>,
-  length: number,
-  area: LayoutArea,
-): number[] {
-  return extents(
-    splitShares(
-      node,
-      length,
-      cellAlong(area, node.axis),
-      leastAlong(area, node.axis),
-    ),
-    length,
-  );
-}
-
-function paneNode(
-  node: LayoutNode,
-  tab: number,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-  area: LayoutArea,
-): PaneCells[] {
-  if (node.kind === "pane")
-    return [{ id: node.id, tab, left, top, width, height }];
-  const row = node.axis === "row";
-  const sizes = splitCells(node, row ? width : height, area);
-  let offset = 0;
-  return node.children.flatMap((child, i) => {
-    const size = sizes[i]!;
-    const placed = row
-      ? paneNode(child.node, tab, left + offset, top, size, height, area)
-      : paneNode(child.node, tab, left, top + offset, width, size, area);
-    offset += size;
-    return placed;
-  });
-}
-
-/** The pane beside the focused one of the tab on screen, in `direction`. */
-export function neighbour(
-  layout: WorkspaceLayout,
-  direction: LayoutDirection,
-  area: LayoutArea,
-): string | undefined {
-  const tab = layout.tabs[layout.active]!;
-  const panes = layOut(layout, area).filter((one) => one.tab === layout.active);
-  const from = panes.find((one) => one.id === tab.focused);
-  if (from === undefined) return undefined;
-  const across = axisOf(direction) === "row";
-  // The line through the middle of the focused pane, across the way it goes.
-  const middle = across
-    ? from.top + from.height / 2
-    : from.left + from.width / 2;
-  const candidates = panes.filter((one) => {
-    if (one.id === from.id) return false;
-    switch (direction) {
-      case "left":
-        return one.left + one.width === from.left;
-      case "right":
-        return one.left === from.left + from.width;
-      case "up":
-        return one.top + one.height === from.top;
-      case "down":
-        return one.top === from.top + from.height;
-    }
-  });
-  const covering = candidates.find((one) =>
-    across
-      ? one.top <= middle && middle < one.top + one.height
-      : one.left <= middle && middle < one.left + one.width,
-  );
-  return (covering ?? candidates[0])?.id;
-}
-
 /** Give the keyboard to the pane beside the focused one. */
 export function go(
   layout: WorkspaceLayout,
@@ -1335,12 +1000,12 @@ export function go(
 ): WorkspaceLayout {
   const tab = layout.tabs[layout.active]!;
   if (tab.zoomed !== undefined)
-    refuse(
+    nothingThere(
       "タブがズームされているため、画面のペーンの隣にペーンはありません。",
     );
   const next = neighbour(layout, direction, area);
   if (next === undefined)
-    refuse(
+    nothingThere(
       `フォーカスのあるペーンの${DIRECTION_WORDS[direction]}にペーンはありません。`,
     );
   return withTab(layout, layout.active, { ...tab, focused: next });
@@ -1355,9 +1020,9 @@ export type MoveTo =
   | LayoutDirection
   | "new-tab"
   | { readonly tab: number; readonly side?: LayoutDirection }
-  | { readonly beside: string; readonly side: LayoutDirection };
+  | { readonly beside: PageId; readonly side: LayoutDirection };
 
-/** `node` along the whole `side` of tab `index`, which keeps its focus. */
+/** `node` along the whole `side` of tab `index` (`cameIn`), which keeps its focus. */
 function atEdge(
   layout: WorkspaceLayout,
   index: number,
@@ -1365,17 +1030,21 @@ function atEdge(
   node: LayoutNode,
 ): WorkspaceLayout {
   const tab = layout.tabs[index]!;
-  const edge: LayoutChild[] = [
-    { node: tab.root, weight: 1 },
-    {
-      node,
-      weight: paneIdsOf(node).length / paneIdsOf(tab.root).length,
-    },
-  ];
+  const axis = axisOf(side);
+  const here = asChildren(tab.root, axis);
   const root = normal({
     kind: "split",
-    axis: axisOf(side),
-    children: before(side) ? edge.reverse() : edge,
+    axis,
+    children: cameIn(
+      here,
+      axis,
+      before(side) ? 0 : here.length - 1,
+      (old) =>
+        before(side)
+          ? [...coming(node, axis, 1), old]
+          : [old, ...coming(node, axis, 1)],
+      "even",
+    ),
   });
   return withTab(layout, index, { ...ownOf(tab), root, focused: tab.focused });
 }
@@ -1390,15 +1059,15 @@ export function joinTab(
   from: number,
   to:
     | { readonly tab: number; readonly side: LayoutDirection }
-    | { readonly beside: string; readonly side: LayoutDirection },
+    | { readonly beside: PageId; readonly side: LayoutDirection },
 ): WorkspaceLayout {
   const tab = layout.tabs[from];
-  if (tab === undefined) refuse(`タブ ${String(from + 1)} はありません。`);
+  if (tab === undefined) noTab(from + 1);
   const ids = paneIdsOf(tab.root);
   allowed(layout, "arrange", ids);
   const target = "beside" in to ? mustTab(layout, to.beside) : to.tab;
   const into = layout.tabs[target];
-  if (into === undefined) refuse(`タブ ${String(target + 1)} はありません。`);
+  if (into === undefined) noTab(target + 1);
   if (target === from) refuse("タブを自分自身の中には移せません。");
   const anchor = "beside" in to ? to.beside : into.focused;
   allowed(layout, "add", [anchor]);
@@ -1416,9 +1085,15 @@ export function joinTab(
     : atEdge(without, mustTab(without, anchor), to.side, tab.root);
 }
 
+/**
+ * Put pane `id` (its unit) somewhere else. A move changes no focus: a tab
+ * it stays in keeps the pane that had the keys, itself or another; the tab
+ * it leaves gives them to a pane still there (`remove`), and the tab it
+ * comes into keeps its own.
+ */
 export function move(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   to: MoveTo,
 ): WorkspaceLayout {
   const index = mustTab(layout, id);
@@ -1433,23 +1108,34 @@ export function move(
       layout,
     )!;
   if (to === "new-tab") {
-    if (alone) refuse("このペーンはすでにタブに 1 つだけです。");
+    if (alone) nothingThere("このペーンはすでにタブに 1 つだけです。");
     return tabWith(taken(), node, id, false);
   }
+  /** Moved within its tab: the tab as it was, the keys too, its panes as `placed` has them. */
+  const within = (placed: WorkspaceLayout): WorkspaceLayout => ({
+    ...placed,
+    tabs: placed.tabs.map((tab, i) =>
+      i === index
+        ? { ...withoutZoom(layout.tabs[index]!), root: tab.root }
+        : tab,
+    ),
+  });
   if (typeof to === "object" && "beside" in to) {
-    // Beside another pane, on that side of it: the other pane's place is
-    // split, as a new pane's would be (a drag's drop on its half).
+    // Beside another pane, on that side of it, as a new pane would be (a
+    // drag's drop on its half).
     if (ids.includes(to.beside)) refuse("ペーンを自分自身の隣には移せません。");
-    mustTab(layout, to.beside);
+    const target = mustTab(layout, to.beside);
     allowed(layout, "add", [to.beside]);
-    return splitWith(taken(), to.beside, to.side, node, id, { focus: false });
+    const placed = splitWith(taken(), to.beside, to.side, node, id, {
+      focus: false,
+    });
+    return target === index ? within(placed) : placed;
   }
   if (typeof to === "object") {
     if (to.tab === index)
       refuse(`このペーンはすでにタブ ${String(to.tab + 1)} にあります。`);
     const target = layout.tabs[to.tab];
-    if (target === undefined)
-      refuse(`タブ ${String(to.tab + 1)} はありません。`);
+    if (target === undefined) noTab(to.tab + 1);
     const anchor = target.focused;
     allowed(layout, "add", [anchor]);
     if (to.side !== undefined) {
@@ -1460,13 +1146,9 @@ export function move(
     return splitWith(taken(), anchor, "right", node, id, { focus: false });
   }
   if (alone)
-    refuse("このペーンはタブに 1 つだけのため、移る先の端がありません。");
+    nothingThere("このペーンはタブに 1 つだけのため、移る先の端がありません。");
   // Not alone: its tab stays, at the same index.
-  const placed = atEdge(taken(), index, to, node);
-  return withTab(placed, index, {
-    ...placed.tabs[index]!,
-    focused: layout.tabs[index]!.focused,
-  });
+  return within(atEdge(taken(), index, to, node));
 }
 
 /**
@@ -1476,8 +1158,8 @@ export function move(
  */
 export function swapPartner(
   layout: WorkspaceLayout,
-  id: string,
-): string | undefined {
+  id: PageId,
+): PageId | undefined {
   const root = layout.tabs[mustTab(layout, id)]!.root;
   const parent = parentOf(root, unitNode(root, id)!);
   if (parent === undefined) return undefined;
@@ -1497,8 +1179,8 @@ export function swapPartner(
  */
 export function swap(
   layout: WorkspaceLayout,
-  id: string,
-  other: string,
+  id: PageId,
+  other: PageId,
 ): WorkspaceLayout {
   if (id === other) refuse("ペーンを自分自身と入れ替えることはできません。");
   allowed(layout, "arrange", [id, other]);
@@ -1514,11 +1196,11 @@ export function swap(
         ? a
         : node.kind === "pane"
           ? node
-          : {
-              ...node,
-              children: node.children.map((c) => ({ ...c, node: put(c.node) })),
-            };
-  const swapped = (one: string): string =>
+          : withNodes(
+              node,
+              node.children.map((c) => put(c.node)),
+            );
+  const swapped = (one: PageId): PageId =>
     one === id || (one !== other && idsA.includes(one))
       ? other
       : one === other || idsB.includes(one)
@@ -1557,7 +1239,7 @@ export function swap(
  */
 export function rotate(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   reverse: boolean,
 ): WorkspaceLayout {
   const index = mustTab(layout, id);
@@ -1565,15 +1247,12 @@ export function rotate(
   const tab = layout.tabs[index]!;
   const parent = parentOf(tab.root, unitNode(tab.root, id)!);
   if (parent === undefined)
-    refuse("このペーンはタブに 1 つだけのため、回転できません。");
+    nothingThere("このペーンはタブに 1 つだけのため、回転できません。");
   const nodes = parent.children.map((c) => c.node);
   const turned = reverse
     ? [...nodes.slice(1), nodes[0]!]
     : [nodes[nodes.length - 1]!, ...nodes.slice(0, -1)];
-  const rotated: LayoutNode = {
-    ...parent,
-    children: parent.children.map((c, i) => ({ ...c, node: turned[i]! })),
-  };
+  const rotated = withNodes(parent, turned);
   const put = (node: LayoutNode): LayoutNode =>
     node === parent
       ? rotated
@@ -1594,7 +1273,7 @@ export function rotate(
  */
 export function resize(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   size: { readonly width?: number; readonly height?: number },
   area: LayoutArea,
 ): WorkspaceLayout {
@@ -1608,7 +1287,7 @@ export function resize(
     const total = axis === "row" ? area.cols : area.rows;
     const sized = sizeIn(root, id, axis, cells, total, area);
     if (sized === undefined)
-      refuse(
+      nothingThere(
         `このペーンには、${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンがありません。`,
       );
     root = sized;
@@ -1625,7 +1304,7 @@ export function resize(
  */
 function sizeIn(
   node: LayoutNode,
-  id: string,
+  id: PageId,
   axis: "row" | "column",
   cells: number,
   extent: number,
@@ -1668,7 +1347,7 @@ function sizeIn(
     .filter((i) => fixedAlong(node.children[i]!.node, axis) === undefined);
   if (free.length === 1)
     refuse(
-      `このペーンと${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンは、どれもサイズが固定されています (pane fix)。`,
+      `このペーンと${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンは、どれもサイズが固定されています（pane fix）。`,
     );
   const room = free.reduce((total, i) => total + sizes[i]!, 0);
   const wanted = Math.min(room - (free.length - 1), target);
@@ -1679,24 +1358,12 @@ function sizeIn(
     ...node,
     children: node.children.map((one, i) =>
       i === at
-        ? { ...one, weight }
-        : free.includes(i)
-          ? { ...one, weight: one.weight * scale }
-          : one,
+        ? { node: one.node, weight }
+        : {
+            node: one.node,
+            weight: free.includes(i) ? one.weight * scale : one.weight,
+          },
     ),
-  };
-}
-
-/** `node` (a pane) with its fixed size along `axis` set to `pixels`. */
-function withFixed(
-  node: LayoutNode,
-  axis: "row" | "column",
-  pixels: number,
-): LayoutNode {
-  if (node.kind !== "pane") return node;
-  return {
-    ...node,
-    fixed: { ...node.fixed, [axis === "row" ? "width" : "height"]: pixels },
   };
 }
 
@@ -1711,7 +1378,7 @@ export type FixWord = "on" | "off" | "toggle";
  */
 export function fixSize(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   to: FixWord,
   area: LayoutArea,
 ): WorkspaceLayout {
@@ -1742,178 +1409,20 @@ export function fixSize(
     );
     return {
       ...here,
-      children: here.children.map((child, i) => ({
-        node: freed(
+      children: here.children.map((child, i) => {
+        const node = freed(
           child.node,
           row ? sizes[i]! : width,
           row ? height : sizes[i]!,
-        ),
-        weight: holds ? sizes[i]! : child.weight,
-      })),
+        );
+        return holds ? { node, weight: sizes[i]! } : { ...child, node };
+      }),
     };
   };
   return withTab(layout, index, {
     ...tab,
     root: freed(tab.root, area.cols, area.rows),
   });
-}
-
-/** A stored fixed size: its width and height when each is a size; none when neither is. */
-function readFixed(value: unknown): PaneFixed | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const v = value as Record<string, unknown>;
-  const size = (one: unknown) =>
-    typeof one === "number" && Number.isFinite(one) && one > 0
-      ? one
-      : undefined;
-  const width = size(v["width"]);
-  const height = size(v["height"]);
-  if (width === undefined && height === undefined) return undefined;
-  return {
-    ...(width === undefined ? {} : { width }),
-    ...(height === undefined ? {} : { height }),
-  };
-}
-
-/** A layout read back from storage, checked: undefined when it is not one. */
-export function readLayout(value: unknown): WorkspaceLayout | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const v = value as Record<string, unknown>;
-  if (!Array.isArray(v["tabs"]) || v["tabs"].length === 0) return undefined;
-  const tabs: LayoutTab[] = [];
-  const seen = new Set<string>();
-  for (const raw of v["tabs"] as unknown[]) {
-    if (typeof raw !== "object" || raw === null) return undefined;
-    const t = raw as Record<string, unknown>;
-    const root = readNode(t["root"], seen);
-    if (root === undefined) return undefined;
-    const ids = paneIdsOf(root);
-    const focused =
-      typeof t["focused"] === "string" && ids.includes(t["focused"])
-        ? t["focused"]
-        : ids[0]!;
-    const zoomed =
-      typeof t["zoomed"] === "string" && ids.includes(t["zoomed"])
-        ? { zoomed: t["zoomed"] }
-        : {};
-    const name =
-      typeof t["name"] === "string" && t["name"].trim() !== ""
-        ? { name: t["name"] }
-        : {};
-    const previous =
-      typeof t["previous"] === "string" &&
-      t["previous"] !== focused &&
-      ids.includes(t["previous"])
-        ? { previous: t["previous"] }
-        : {};
-    if (t["locked"] !== undefined && t["locked"] !== true) return undefined;
-    tabs.push({
-      root: normal(root),
-      focused,
-      ...zoomed,
-      ...name,
-      ...previous,
-      ...(t["locked"] === true ? { locked: true as const } : {}),
-    });
-  }
-  // An owned page shown twice is not a layout.
-  const owned = new Set<string>();
-  for (const tab of tabs)
-    for (const one of leaves({ tabs: [tab], active: 0 }).flatMap(
-      (node): readonly PageRef[] => [node, ...(node.under ?? [])],
-    )) {
-      if (!OWNED[one.of]) continue;
-      const key = `${one.of}\u0000${pageOf(one)}`;
-      if (owned.has(key)) return undefined;
-      owned.add(key);
-    }
-  const active =
-    typeof v["active"] === "number" &&
-    Number.isInteger(v["active"]) &&
-    v["active"] >= 0 &&
-    v["active"] < tabs.length
-      ? v["active"]
-      : 0;
-  return { tabs, active };
-}
-
-function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const v = value as Record<string, unknown>;
-  if (v["kind"] === "pane") {
-    if (typeof v["id"] !== "string" || seen.has(v["id"])) return undefined;
-    const of = PAGE_KINDS.find((kind) => kind === v["of"]);
-    if (of === undefined) return undefined;
-    const page = v["page"];
-    const given = v["given"];
-    if (page !== undefined && typeof page !== "string") return undefined;
-    if (
-      given !== undefined &&
-      (typeof given !== "number" || !Number.isInteger(given) || given < 0)
-    )
-      return undefined;
-    seen.add(v["id"]);
-    const under: PageRef[] = [];
-    if (v["under"] !== undefined) {
-      if (!Array.isArray(v["under"])) return undefined;
-      for (const raw of v["under"] as unknown[]) {
-        if (typeof raw !== "object" || raw === null) return undefined;
-        const u = raw as Record<string, unknown>;
-        const kind = PAGE_KINDS.find((one) => one === u["of"]);
-        if (typeof u["id"] !== "string" || seen.has(u["id"])) return undefined;
-        if (kind === undefined) return undefined;
-        if (u["page"] !== undefined && typeof u["page"] !== "string")
-          return undefined;
-        seen.add(u["id"]);
-        under.push({
-          id: u["id"],
-          of: kind,
-          ...(u["page"] === undefined ? {} : { page: u["page"] }),
-        });
-      }
-    }
-    return {
-      kind: "pane",
-      id: v["id"],
-      of,
-      ...(page === undefined ? {} : { page }),
-      ...(given === undefined ? {} : { given }),
-      ...(under.length === 0 ? {} : { under }),
-      ...(() => {
-        const fixed = readFixed(v["fixed"]);
-        return fixed === undefined ? {} : { fixed };
-      })(),
-    };
-  }
-  if (v["kind"] !== "split" || (v["axis"] !== "row" && v["axis"] !== "column"))
-    return undefined;
-  if (!Array.isArray(v["children"]) || v["children"].length < 1)
-    return undefined;
-  const children: LayoutChild[] = [];
-  for (const raw of v["children"] as unknown[]) {
-    if (typeof raw !== "object" || raw === null) return undefined;
-    const c = raw as Record<string, unknown>;
-    const node = readNode(c["node"], seen);
-    const weight = c["weight"];
-    if (
-      node === undefined ||
-      typeof weight !== "number" ||
-      !Number.isFinite(weight) ||
-      weight <= 0
-    )
-      return undefined;
-    children.push({ node, weight });
-  }
-  if (v["bound"] !== undefined) {
-    if (
-      v["bound"] !== true ||
-      children.length !== 2 ||
-      children.some((child) => child.node.kind !== "pane")
-    )
-      return undefined;
-    return { kind: "split", axis: v["axis"], children, bound: true };
-  }
-  return { kind: "split", axis: v["axis"], children };
 }
 
 /**
@@ -1944,7 +1453,7 @@ export function setBroadcast(
   to: "on" | "off" | "toggle",
 ): WorkspaceLayout {
   const tab = layout.tabs[index];
-  if (tab === undefined) refuse(`タブ ${String(index + 1)} はありません。`);
+  if (tab === undefined) noTab(index + 1);
   const on = to === "toggle" ? tab.broadcast !== true : to === "on";
   if (on === (tab.broadcast === true)) return layout;
   const { broadcast: _was, ...rest } = tab;
@@ -1990,211 +1499,25 @@ export function receivesBroadcast(
   return broadcastReceivers(layout).some((set) => set.includes(id));
 }
 
-/** Where a pane's page is rendered: here, or at another pane. */
-export type Rendering =
-  | { readonly kind: "live" }
-  | { readonly kind: "dimmed"; readonly at: string };
-
-/**
- * Every page's rendering. A page has one live rendering, and only
- * the panes on screen compete for it: of the panes showing it in the tab
- * on screen, the one given it last (`given`) is live and the others are
- * placeholders for it, dimmed, saying where it is. A pane in another tab
- * is no placeholder: it is live when its tab comes on screen, by this same
- * rule, and until then names the pane that draws the page now. A
- * page no pane of the tab on screen shows is drawn by the pane given
- * it last, wherever that is. A pane that closes leaves the tree, so the
- * rendering returns to the one given it before; a placeholder taken back
- * (`takeRendering`) is given it last.
- */
-export function renderings(
-  layout: WorkspaceLayout,
-): ReadonlyMap<string, Rendering> {
-  const all = leaves(layout);
-  const shown = layout.tabs[layout.active];
-  const onScreen = new Set(shown === undefined ? [] : paneIdsOf(shown.root));
-  const key = (one: PaneNode) => `${one.of}\u0000${pageOf(one)}`;
-  const live = new Map<string, PaneNode>();
-  for (const one of all) {
-    const held = live.get(key(one));
-    const better =
-      held === undefined ||
-      (onScreen.has(one.id) && !onScreen.has(held.id)) ||
-      (onScreen.has(one.id) === onScreen.has(held.id) &&
-        (one.given ?? 0) > (held.given ?? 0));
-    if (better) live.set(key(one), one);
-  }
-  return new Map(
-    all.map((one) => {
-      const at = live.get(key(one))!.id;
-      return [
-        one.id,
-        at === one.id
-          ? ({ kind: "live" } as const)
-          : ({ kind: "dimmed", at } as const),
-      ];
-    }),
-  );
-}
-
 /**
  * A view shows another page of its kind (a browser view, another of the
  * Workspace's web tabs), and draws it: it is given it last. Refused for
  * every pane that is not a view (`VIEWS`): its page is never replaced.
  */
-export function retarget(
+export function showInView(
   layout: WorkspaceLayout,
-  id: string,
+  id: PageId,
   page: string,
 ): WorkspaceLayout {
   allowed(layout, "switch", [id]);
   const node = nodeOf(layout, id);
   if (!VIEWS[node.of])
     refuse(
-      `${KIND_WORDS[node.of]}のペーンは自分のページだけを表示します。別のものには替えられません。`,
+      `${pageKindWords(node.of)}のペーンは自分のページだけを表示します。別のものには替えられません。`,
     );
   return replaced(layout, id, {
     ...node,
     page,
     given: highestGiven(layout) + 1,
   });
-}
-
-/** A placeholder takes its page's rendering back: it is given it last. */
-export function takeRendering(
-  layout: WorkspaceLayout,
-  id: string,
-): WorkspaceLayout {
-  const last = highestGiven(layout);
-  const given = (node: LayoutNode): LayoutNode =>
-    node.kind === "pane"
-      ? node.id === id
-        ? { ...node, given: last + 1 }
-        : node
-      : {
-          ...node,
-          children: node.children.map((child) => ({
-            ...child,
-            node: given(child.node),
-          })),
-        };
-  return {
-    ...layout,
-    tabs: layout.tabs.map((tab) => ({ ...tab, root: given(tab.root) })),
-  };
-}
-
-/** A rectangle in pixels, as the window lays its regions. */
-export interface PixelRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-/** The seam after child `index` of the split at `path`, in pixels. */
-export interface PixelSeam {
-  /** The split, by its children's indices from the tab's root. */
-  readonly path: readonly number[];
-  readonly index: number;
-  readonly axis: "row" | "column";
-  /** The seam's own line: `seam` pixels across, the split's length long. */
-  readonly line: PixelRect;
-  /** The split's rectangle: what a drag of the seam shares out. */
-  readonly split: PixelRect;
-  /** The split's children's shares, summing to 1. */
-  readonly shares: readonly number[];
-  /** The pixels the shares are of: the split's length less its seams. */
-  readonly room: number;
-  /** The two panes it lies between are bound: drawn with the link mark. */
-  readonly bound?: true;
-}
-
-/** A drag's shares for one split of a tab, laid over its weights. */
-export interface DividingShares {
-  readonly path: string;
-  readonly shares: readonly number[];
-}
-
-/**
- * Where a tab's panes go in `rect`, in whole pixels, a seam of `seam`
- * pixels between each two: the one placement every page's region and
- * the tree's own chrome are laid by (`model/windowLayout.ts`). A zoomed pane
- * takes the whole rectangle and no seam is drawn.
- */
-export function layOutPixels(
-  tab: LayoutTab,
-  rect: PixelRect,
-  seam: number,
-  dividing?: DividingShares,
-): {
-  readonly panes: ReadonlyMap<string, PixelRect>;
-  readonly seams: readonly PixelSeam[];
-} {
-  if (tab.zoomed !== undefined)
-    return { panes: new Map([[tab.zoomed, rect]]), seams: [] };
-  const panes = new Map<string, PixelRect>();
-  const seams: PixelSeam[] = [];
-  const walk = (node: LayoutNode, box: PixelRect, path: readonly number[]) => {
-    if (node.kind === "pane") {
-      panes.set(node.id, box);
-      return;
-    }
-    const row = node.axis === "row";
-    const dragged =
-      dividing !== undefined &&
-      dividing.path === path.join(".") &&
-      dividing.shares.length === node.children.length
-        ? dividing.shares
-        : undefined;
-    const length = row ? box.width : box.height;
-    const room = Math.max(0, length - seam * (node.children.length - 1));
-    const shares =
-      dragged ?? splitShares(node, room, 1, row ? PANE_LEAST_WIDTH : 0);
-    const sizes = pixelExtents(shares, room);
-    let offset = 0;
-    node.children.forEach((child, index) => {
-      const size = sizes[index]!;
-      const inner: PixelRect = row
-        ? { x: box.x + offset, y: box.y, width: size, height: box.height }
-        : { x: box.x, y: box.y + offset, width: box.width, height: size };
-      walk(child.node, inner, [...path, index]);
-      offset += size;
-      if (index < node.children.length - 1) {
-        const line: PixelRect = row
-          ? { x: box.x + offset, y: box.y, width: seam, height: box.height }
-          : { x: box.x, y: box.y + offset, width: box.width, height: seam };
-        seams.push({
-          path,
-          index,
-          axis: node.axis,
-          line,
-          split: box,
-          shares,
-          room,
-          ...(node.bound === true ? { bound: true as const } : {}),
-        });
-        offset += seam;
-      }
-    });
-  };
-  walk(tab.root, rect, []);
-  return { panes, seams };
-}
-
-/** Whole-pixel sizes for shares of `total`, tiling it exactly. */
-function pixelExtents(shares: readonly number[], total: number): number[] {
-  const whole = shares.reduce((a, b) => a + b, 0) || 1;
-  const out: number[] = [];
-  let used = 0;
-  let acc = 0;
-  for (const [i, share] of shares.entries()) {
-    acc += share;
-    const end =
-      i === shares.length - 1 ? total : Math.round((acc / whole) * total);
-    const size = Math.max(0, end - used);
-    out.push(size);
-    used += size;
-  }
-  return out;
 }

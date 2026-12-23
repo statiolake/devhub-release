@@ -35,18 +35,19 @@
  * (`paidRouteFrom`). Start problems make a profile unusable in either pass.
  */
 
-import type { Unusable } from "./orchestratorSettings.js";
+import type { Unusable } from "./orchestratorPurposes.js";
+import { reasonIn, type Reason } from "./refusal.js";
+import { usageWindowWords, type UsageWindow } from "./usage.js";
 
 export interface UsabilityFacts {
   readonly provider: string;
   /** Why the profile cannot be started here; undefined: it can. */
-  readonly problem?: string;
+  readonly problem?: Reason;
   readonly cliNotFound?: boolean;
-  readonly windows?: readonly {
-    readonly window: string;
-    readonly usedPercent?: number;
-    readonly resetsAt?: number;
-  }[];
+  readonly windows?: readonly Pick<
+    UsageWindow,
+    "window" | "usedPercent" | "resetsAt"
+  >[];
   /** When each agent of this provider stopped at a limit resumes. */
   readonly limitStops?: readonly number[];
   /** An open agent of this provider stopped for want of a sign-in, by name; undefined: none. */
@@ -105,15 +106,24 @@ export function unusableFrom(
   pass: PurposePass = "paid",
 ): Unusable | undefined {
   const { provider, now } = facts;
-  if (facts.problem !== undefined) return { provider, why: facts.problem };
+  if (facts.problem !== undefined) return { provider, reason: facts.problem };
   if (facts.cliNotFound === true)
-    return { provider, why: "its CLI is not installed" };
+    return {
+      provider,
+      reason: {
+        message: "its CLI is not installed",
+        shown: "CLI がこのマシンにない",
+      },
+    };
   const paid = pass === "paid";
   if (paid && facts.viaApi === true) return undefined;
   if (facts.signedOut !== undefined)
     return {
       provider,
-      why: `not signed in (${facts.signedOut} stands stopped for it)`,
+      reason: {
+        message: `not signed in (${facts.signedOut} stands stopped for it)`,
+        shown: `サインインしていない（「${facts.signedOut}」がそのために停止中）`,
+      },
     };
   for (const window of paid && facts.extraUsageRemains === true
     ? []
@@ -125,14 +135,17 @@ export function unusableFrom(
     )
       return {
         provider,
-        why: `${window.window} ${String(Math.round(window.usedPercent))}%`,
+        reason: reasonIn(
+          { message: window.window, shown: usageWindowWords(window.window) },
+          (name) => `${name} ${String(Math.round(window.usedPercent!))}%`,
+        ),
         ...(window.resetsAt === undefined ? {} : { until: window.resetsAt }),
       };
   const stops = (facts.limitStops ?? []).filter((at) => at > now);
   if (stops.length > 0)
     return {
       provider,
-      why: "a usage limit was hit",
+      reason: { message: "a usage limit was hit", shown: "使用上限に到達" },
       until: Math.max(...stops),
     };
   return undefined;

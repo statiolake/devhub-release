@@ -1,5 +1,5 @@
 /**
- * The find bar's search over one drawn transcript (`FindBar.tsx`).
+ * The find bar's search over one drawn transcript (`documentFind.ts`).
  *
  * A one-letter query over a long session has millions of matches, and every
  * one of them counts: the count is exact. So the search never holds up the
@@ -27,13 +27,19 @@
  * count grows above it (`12 of 12…` to `2,805,790 of 2,805,790`). Within a
  * section the text is searched top down, as the matches do not overlap.
  *
+ * A transcript just opened is still being put in the document, from its end
+ * up as it is searched (`entryChunks.tsx`): the sections are searched as they
+ * come, and the count is not complete before the last one has.
+ *
  * Its matches are numbered in document order, and stepping (`step`) goes
  * through the ones found so far, so it works while the count is still
  * growing.
  */
 
-import { isChunk, isTopLevel } from "./chunkElements";
+import { nextMatch, type FindOptions, type FindStatus } from "../../model/find";
+import { isChunk, isFilling, isTopLevel, UNFILLED } from "./chunkElements";
 import { SectionText } from "./findInTranscript";
+import { nextTask, type Schedule } from "./nextTask";
 
 /** The longest a slice of searching runs before it lets the page go on. */
 export const SLICE_MS = 4;
@@ -78,27 +84,8 @@ export const pageLayout: Layout = {
   },
 };
 
-/** Runs `run` as a task of its own, soon; the returned function cancels it. */
-export type Schedule = (run: () => void) => () => void;
-
-/** A task of its own through a message: unlike `setTimeout`, never held back to 4 ms. */
-export function nextTask(run: () => void): () => void {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    channel.port1.close();
-    run();
-  };
-  channel.port2.postMessage(null);
-  return () => channel.port1.close();
-}
-
-/** What the find bar says and shows. */
-export interface SearchStatus {
-  /** How many matches are found: all of them once `complete`. */
-  readonly total: number;
-  /** Which of them is current, in document order. */
-  readonly current: number | undefined;
-  readonly complete: boolean;
+/** What the find bar says, and whether what is current moved. */
+export interface SearchStatus extends FindStatus {
   /** Counts the moves of the current match made on purpose, which bring it into view. */
   readonly moves: number;
 }
@@ -115,12 +102,16 @@ interface Section {
   complete: boolean;
 }
 
-/** The root's children, a chunk's in its place: the sections' tops, in order. */
+/**
+ * The root's children, a chunk's in its place: the sections' tops, in order.
+ * An unfilled chunk has none: a wait in it is not the conversation's words.
+ */
 function sectionTops(root: Node): Node[] {
   const tops: Node[] = [];
   for (const child of root.childNodes) {
-    if (isChunk(child)) tops.push(...sectionTops(child));
-    else tops.push(child);
+    if (!isChunk(child)) tops.push(child);
+    else if (!(child as Element).hasAttribute(UNFILLED))
+      tops.push(...sectionTops(child));
   }
   return tops;
 }
@@ -186,6 +177,7 @@ export class TranscriptSearch {
   #sections: Section[] = [];
   #query = "";
   #caseSensitive = false;
+  #word = false;
   /** The last section not searched to its end; -1 when all are. */
   #next = -1;
   /** The current match: where it starts in which section. */
@@ -194,8 +186,8 @@ export class TranscriptSearch {
   #currentIndex = 0;
   /** A section of the current match was drawn again: its match is found again. */
   #resettle = false;
-  /** A new query's last match is to become current, and brought into view. */
-  #awaitingLast = false;
+  /** A new query's match is to become current, and brought into view: its last, or its first at `from` or after. */
+  #awaiting: { readonly from: Node | undefined } | undefined;
   #moves = 0;
   #cancel: (() => void) | undefined;
   readonly #observer: MutationObserver;
@@ -213,7 +205,7 @@ export class TranscriptSearch {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["aria-hidden"],
+      attributeFilter: ["aria-hidden", UNFILLED],
     });
   }
 
@@ -226,22 +218,27 @@ export class TranscriptSearch {
 
   /**
    * Search for `query` anew: what was found for the old one is dropped, and
-   * the last match becomes current. Case is ignored unless `caseSensitive`.
-   * An empty query finds nothing.
+   * the last match becomes current; with `from`, a section's top, the first
+   * from there on, else the first of all. An empty query finds nothing.
    */
-  setQuery(query: string, caseSensitive: boolean): void {
+  setQuery(
+    query: string,
+    { caseSensitive, word }: FindOptions,
+    from?: Node,
+  ): void {
     if (query.includes("\n"))
       throw new Error(
         "a find query holds a line break, which the find field cannot give",
       );
     this.#query = caseSensitive ? query : query.toLowerCase();
     this.#caseSensitive = caseSensitive;
+    this.#word = word;
     for (const section of this.#sections) this.#restart(section);
     this.#next = this.#sections.length - 1;
     this.#current = undefined;
     this.#currentIndex = 0;
     this.#resettle = false;
-    this.#awaitingLast = true;
+    this.#awaiting = { from };
     this.#run();
   }
 
@@ -258,7 +255,7 @@ export class TranscriptSearch {
     return {
       total: this.#total(),
       current: this.#current === undefined ? undefined : this.#indexOfCurrent(),
-      complete: this.#next < 0,
+      complete: this.#next < 0 && !isFilling(this.root),
       moves: this.#moves,
     };
   }
@@ -267,6 +264,7 @@ export class TranscriptSearch {
   step(delta: 1 | -1): void {
     const total = this.#total();
     if (total === 0) return;
+    this.#awaiting = undefined;
     const index =
       this.#current === undefined
         ? delta === 1
@@ -430,6 +428,18 @@ export class TranscriptSearch {
     return index;
   }
 
+  /** The place in the count of the first match in `top` or below it; 0 with none. */
+  #firstFrom(top: Node): number {
+    let before = 0;
+    let reached = false;
+    for (const section of this.#sections) {
+      reached ||= section.top === top;
+      if (reached && section.count > 0) return before;
+      before += section.count;
+    }
+    return 0;
+  }
+
   /** The match at `index` in document order; `index` is below the total. */
   #locate(index: number): { section: Section; offset: number } {
     let left = index;
@@ -525,9 +535,9 @@ export class TranscriptSearch {
       : section.text.folded;
     let since = 0;
     for (
-      let at = haystack.indexOf(wanted, section.from);
+      let at = nextMatch(haystack, wanted, this.#word, section.from);
       at >= 0;
-      at = haystack.indexOf(wanted, at + wanted.length)
+      at = nextMatch(haystack, wanted, this.#word, at + wanted.length)
     ) {
       if (section.count === section.matches.length) {
         const grown = new Int32Array(section.matches.length * 2);
@@ -552,16 +562,21 @@ export class TranscriptSearch {
   /**
    * Make a match current once there is one to be: a new query's last — the
    * bottom section's last once it is searched, as the sections below it are
-   * searched before it and hold none — or,
+   * searched before it and hold none; its first from a place on once all is
+   * searched — or,
    * after the current one's section was drawn again, the match at its place
    * or the first after it — the next section's once its own are searched.
    */
   #settle(): void {
-    if (this.#awaitingLast) {
+    if (this.#awaiting !== undefined) {
       const total = this.#total();
-      if (total === 0) return;
-      this.#awaitingLast = false;
-      this.#current = this.#locate(total - 1);
+      const { from } = this.#awaiting;
+      // The first is known once the sections above it are searched too.
+      if (total === 0 || (from !== undefined && this.#next >= 0)) return;
+      this.#awaiting = undefined;
+      this.#current = this.#locate(
+        from === undefined ? total - 1 : this.#firstFrom(from),
+      );
       this.#moves += 1;
       return;
     }

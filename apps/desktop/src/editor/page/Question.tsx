@@ -6,9 +6,9 @@
  * engine, not to this.
  */
 
-import type { Question as Asked } from "../core/context";
+import type { CommandQuestion as Asked } from "../core/context";
 import type { CSSProperties } from "react";
-import type { LayoutRect as Rect } from "../../model/windowLayout";
+import type { LayoutRect } from "../../model/geometry";
 import { displayKeys } from "../../model/keyNotation";
 
 /** A question's width at most, and its margin from the windows' edges. */
@@ -16,7 +16,7 @@ const QUESTION_WIDTH = 450;
 const QUESTION_MARGIN = 10;
 
 /** Where a question sits: the bottom right of `area`, its bottom edge `QUESTION_MARGIN` above the area's. */
-function questionStyle(area: Rect): CSSProperties {
+function questionStyle(area: LayoutRect): CSSProperties {
   const width = Math.max(
     0,
     Math.min(QUESTION_WIDTH, area.width - 2 * QUESTION_MARGIN),
@@ -47,7 +47,7 @@ export function Question({
   area,
   question,
 }: {
-  readonly area: Rect;
+  readonly area: LayoutRect;
   readonly question: Asked;
 }) {
   return (

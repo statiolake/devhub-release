@@ -11,13 +11,25 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markScrollIntent, useFollowScroll } from "./followScroll";
 import { keepView, takeView } from "../window/keptViews";
-import { draw, fakeResizeObserver } from "./surfaceTestKit";
-import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
+import { draw, fakeResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  tool,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
 import { hostPlatform } from "../../model/keyNotation";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
@@ -110,9 +122,12 @@ function geometry(element: HTMLElement) {
   };
 }
 
-const first = [put(user("u1", "one")), put(assistant("a1", "reply"))];
-const second = [...first, put(user("u2", "two"))];
-const third = [...second, put(assistant("a2", "reply again"))];
+const first = [
+  entryEvent(user("u1", "one")),
+  entryEvent(assistant("a1", "reply")),
+];
+const second = [...first, entryEvent(user("u2", "two"))];
+const third = [...second, entryEvent(assistant("a2", "reply again"))];
 
 /** The way back down, whichever label it has; null when it is not offered. */
 function wayDown(): HTMLElement | null {
@@ -121,12 +136,12 @@ function wayDown(): HTMLElement | null {
 
 describe("following the end", () => {
   it("follows new output while at the bottom, offering no way down", () => {
-    const { redraw } = draw(transcriptOf(first));
+    const { redraw } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     expect(wayDown()).toBeNull();
     expect(scroller()).toHaveAttribute("data-following");
     box.grow(300);
-    redraw(transcriptOf(second));
+    redraw(foldedTranscript(second));
     laidOut();
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
@@ -137,7 +152,7 @@ describe("following the end", () => {
     // its echo — the position is clamped up — and before that scroll is read
     // a diagram has grown under the last line. Read as a
     // direction, that was the person scrolling up.
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.widenView(40);
     box.shrink(30);
@@ -148,7 +163,7 @@ describe("following the end", () => {
   });
 
   it("stays at the end through growth read late and scroll anchoring, in either direction", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     // A cut message draws its Show all before the scroll event is read.
     box.grow(28);
@@ -165,7 +180,7 @@ describe("following the end", () => {
   });
 
   it("follows the transcript growing without a new entry, padding included", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     expect(observers.watches(transcriptBox(), "border-box")).toBe(true);
     // A diagram drawn, a picture loaded, a cut message's Show all.
@@ -179,7 +194,7 @@ describe("following the end", () => {
   });
 
   it("leaves the end when the person turns the wheel up, and holds where they put it", () => {
-    const { redraw } = draw(transcriptOf(first));
+    const { redraw } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.wheelTo(box.top - 40);
     expect(wayDown()).toHaveAccessibleName("最新");
@@ -187,7 +202,7 @@ describe("following the end", () => {
     later();
     // Away from the end, nothing moves it: not output, not a shrink.
     box.grow(300);
-    redraw(transcriptOf(second));
+    redraw(foldedTranscript(second));
     laidOut();
     expect(box.top).toBe(box.bottom() - 340);
     expect(wayDown()).toHaveAccessibleName("新しい出力");
@@ -197,7 +212,7 @@ describe("following the end", () => {
   });
 
   it("does not leave the end for a wheel turned down at it", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     fireEvent.wheel(scroller(), { deltaY: 100 });
     box.grow(50);
@@ -207,7 +222,7 @@ describe("following the end", () => {
   });
 
   it("leaves the end for a key that scrolls, but not for one typed in a field", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     const field = screen.getByRole("textbox", {
       name: "エージェントへのメッセージ",
@@ -222,7 +237,7 @@ describe("following the end", () => {
   });
 
   it("leaves the end for a drag of the scrollbar, not for a press on the words", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     // A press on the words, and content clamps the view meanwhile.
     fireEvent.pointerDown(transcriptBox());
@@ -240,15 +255,151 @@ describe("following the end", () => {
   });
 
   it("leaves the end when code moves the view for the person (find, a reveal)", () => {
-    draw(transcriptOf(first));
+    draw(foldedTranscript(first));
     const box = geometry(scroller());
     markScrollIntent(scroller());
     box.moved(300);
     expect(wayDown()).toHaveAccessibleName("最新");
   });
 
+  describe("what the person opens and closes", () => {
+    /** A tool call at the end; where its summary is on screen is the test's. */
+    const withCall = (...after: Parameters<typeof foldedTranscript>[0]) =>
+      foldedTranscript([
+        ...first,
+        entryEvent(tool("t1", "Bash: ls")),
+        ...after,
+      ]);
+    function drawn() {
+      const { redraw } = draw(withCall());
+      const box = geometry(scroller());
+      const summary = document.querySelector<HTMLElement>(
+        ".conversation-tool-summary",
+      )!;
+      return { redraw, box, summary };
+    }
+
+    const next = () => withCall(entryEvent(assistant("a2", "next")));
+    /** The call opened at the end, and an entry arriving under it. */
+    function openedThenNext() {
+      const made = drawn();
+      const { redraw, box, summary } = made;
+      fireEvent.click(summary);
+      (summary.parentElement as HTMLDetailsElement).open = true;
+      box.grow(160);
+      laidOut();
+      box.grow(20);
+      redraw(next());
+      laidOut();
+      return made;
+    }
+
+    it("opens under the pointer, and is not carried away by what arrives", () => {
+      const { box } = openedThenNext();
+      expect(box.top).toBe(800);
+      expect(scroller()).not.toHaveAttribute("data-following");
+      expect(wayDown()).toHaveTextContent("新しい出力");
+    });
+
+    it("follows again once the person goes to the end", () => {
+      const { box, redraw } = openedThenNext();
+      box.wheelTo(box.bottom());
+      expect(wayDown()).toBeNull();
+      later();
+      box.grow(50);
+      redraw(withCall(entryEvent(assistant("a2", "next, longer"))));
+      laidOut();
+      expect(box.top).toBe(box.bottom());
+    });
+
+    it("follows again once what was opened is closed with the end in view", () => {
+      const { box, summary, redraw } = openedThenNext();
+      fireEvent.click(summary);
+      Object.defineProperty(transcriptBox(), "offsetHeight", { value: 1_000 });
+      box.shrink(180);
+      act(laidOut);
+      expect(box.top).toBe(800);
+      expect(scroller()).toHaveAttribute("data-following");
+      expect(wayDown()).toBeNull();
+      box.grow(100);
+      redraw(
+        withCall(
+          entryEvent(assistant("a2", "next")),
+          entryEvent(assistant("a3", "more")),
+        ),
+      );
+      laidOut();
+      expect(box.top).toBe(box.bottom());
+    });
+
+    it("offers no way down while the end is in view", () => {
+      const { redraw, summary } = drawn();
+      fireEvent.click(summary);
+      redraw(next());
+      laidOut();
+      expect(wayDown()).toBeNull();
+      expect(scroller()).not.toHaveAttribute("data-following");
+    });
+
+    it("keeps the room a close at the end takes, until the person scrolls up from it", () => {
+      const { box, summary } = drawn();
+      (summary.parentElement as HTMLDetailsElement).open = true;
+      const follow = document.querySelector<HTMLElement>(
+        ".conversation-follow",
+      )!;
+      Object.defineProperty(transcriptBox(), "offsetHeight", {
+        value: 900,
+        configurable: true,
+      });
+      fireEvent.click(summary);
+      expect(follow.style.minHeight).toBe("1000px");
+      laidOut();
+      expect(follow.style.minHeight).toBe("1000px");
+      expect(scroller()).toHaveAttribute("data-following");
+      box.wheelTo(750);
+      expect(follow.style.minHeight).toBe("950px");
+    });
+
+    it("keeps no room when entries went away", () => {
+      const { summary } = drawn();
+      (summary.parentElement as HTMLDetailsElement).open = true;
+      Object.defineProperty(transcriptBox(), "offsetHeight", {
+        value: 300,
+        configurable: true,
+      });
+      fireEvent.click(summary);
+      laidOut();
+      expect(
+        document.querySelector<HTMLElement>(".conversation-follow")!.style
+          .minHeight,
+      ).toBe("");
+    });
+
+    it("keeps a button under what it closes where it was pressed", () => {
+      const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+      draw(foldedTranscript([entryEvent(user("u1", long, "other"))]));
+      const box = geometry(scroller());
+      box.wheelTo(700);
+      later();
+      fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
+      const button = screen.getByRole("button", { name: "折りたたむ" });
+      let top = 100;
+      button.getBoundingClientRect = () => ({ top }) as DOMRect;
+      fireEvent.click(button);
+      // What went from above it took the view to the end, which the browser
+      // says first.
+      box.shrink(300);
+      box.moved();
+      top = 0;
+      laidOut();
+      box.moved();
+      expect(box.top).toBe(400);
+      expect(scroller()).not.toHaveAttribute("data-following");
+    });
+  });
+
   it("goes back to the end and follows when the person sends a message", () => {
-    const { redraw, actions } = draw(transcriptOf(first));
+    const { redraw, actions } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.wheelTo(120);
     expect(wayDown()).toHaveAccessibleName("最新");
@@ -262,43 +413,98 @@ describe("following the end", () => {
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
     box.grow(300);
-    redraw(transcriptOf(second));
+    redraw(foldedTranscript(second));
     laidOut();
     expect(box.top).toBe(box.bottom());
   });
 
+  it("turns its pages from the composer: a key the field has no use for is the transcript's", () => {
+    const { redraw } = draw(foldedTranscript(first));
+    const box = geometry(scroller());
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "エージェントへのメッセージ",
+    });
+    field.focus();
+    // `fireEvent` answers whether the key was left to the field.
+    const press = (key: string, init = {}) =>
+      !fireEvent.keyDown(field, { key, ...init });
+    expect(press("PageUp")).toBe(true);
+    fireEvent.scroll(scroller());
+    expect(box.top).toBe(box.bottom() - 175);
+    // The person's scroll: what arrives is not followed.
+    later();
+    box.grow(300);
+    redraw(foldedTranscript(second));
+    laidOut();
+    expect(wayDown()).toHaveAccessibleName("新しい出力");
+    expect(press("Home", { ctrlKey: true })).toBe(true);
+    expect(box.top).toBe(0);
+    expect(press("PageDown")).toBe(true);
+    expect(box.top).toBe(175);
+    expect(press("End", { ctrlKey: true })).toBe(true);
+    fireEvent.scroll(scroller());
+    expect(box.top).toBe(box.bottom());
+    expect(wayDown()).toBeNull();
+    // With Shift it selects, and Home alone is the line's.
+    expect(press("PageUp", { shiftKey: true })).toBe(false);
+    expect(press("Home")).toBe(false);
+  });
+
+  it("leaves a tall draft its page keys until the caret is at that end", () => {
+    draw(foldedTranscript(first));
+    const box = geometry(scroller());
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "エージェントへのメッセージ",
+    });
+    fireEvent.change(field, { target: { value: "one\ntwo\nthree" } });
+    const press = (key: string, init = {}) =>
+      !fireEvent.keyDown(field, { key, ...init });
+    field.setSelectionRange(5, 5);
+    // Not taller than its field, it has no page to turn, but it has two ends.
+    expect(press("Home", { ctrlKey: true })).toBe(false);
+    expect(press("PageUp")).toBe(true);
+    Object.defineProperty(field, "scrollHeight", { get: () => 900 });
+    Object.defineProperty(field, "clientHeight", { get: () => 300 });
+    const was = box.top;
+    expect(press("PageUp")).toBe(false);
+    expect(box.top).toBe(was);
+    field.setSelectionRange(0, 0);
+    expect(press("PageUp")).toBe(true);
+    expect(box.top).toBeLessThan(was);
+  });
+
   it("pins the transcript to the end when the way down is pressed", () => {
-    const { redraw } = draw(transcriptOf(first));
+    const { redraw } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.wheelTo(120);
     later();
     box.grow(300);
-    redraw(transcriptOf(second));
+    redraw(foldedTranscript(second));
     laidOut();
     expect(wayDown()).toHaveAccessibleName("新しい出力");
     fireEvent.click(wayDown()!);
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
     box.grow(300);
-    redraw(transcriptOf(third));
+    redraw(foldedTranscript(third));
     laidOut();
     expect(box.top).toBe(box.bottom());
   });
 
   it("resumes following when the person scrolls back to the end themselves", () => {
-    const { redraw } = draw(transcriptOf(first));
+    const { redraw } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.wheelTo(0);
     later();
     box.grow(300);
-    redraw(transcriptOf(second));
+    redraw(foldedTranscript(second));
     laidOut();
     expect(wayDown()).toHaveAccessibleName("新しい出力");
     box.wheelTo(box.bottom());
     expect(wayDown()).toBeNull();
     later();
     box.grow(300);
-    redraw(transcriptOf(third));
+    redraw(foldedTranscript(third));
     laidOut();
     expect(box.top).toBe(box.bottom());
     // Scrolled away again with nothing new since: the plain label.
@@ -307,15 +513,15 @@ describe("following the end", () => {
   });
 
   it("ignores a parked surface's scrolls, and does not follow while parked", () => {
-    const { redraw } = draw(transcriptOf(first));
+    const { redraw } = draw(foldedTranscript(first));
     const box = geometry(scroller());
     box.wheelTo(120);
     later();
-    redraw(transcriptOf(first), true);
+    redraw(foldedTranscript(first), true);
     box.grow(300);
-    redraw(transcriptOf(second), true);
+    redraw(foldedTranscript(second), true);
     expect(box.top).toBe(120);
-    redraw(transcriptOf(second), false);
+    redraw(foldedTranscript(second), false);
     expect(box.top).toBe(120);
     expect(wayDown()).toHaveAccessibleName("新しい出力");
   });
@@ -323,9 +529,16 @@ describe("following the end", () => {
 
 /**
  * A transcript of three entries 300 px tall each, its view kept under
- * `name` while it is not mounted (`keptViews.ts`).
+ * `name` while it is not mounted (`keptViews.ts`). `above` is how tall what
+ * stands before them is.
  */
-function KeptTranscript({ name }: { readonly name: string }) {
+function KeptTranscript({
+  name,
+  above = { px: 0 },
+}: {
+  readonly name: string;
+  readonly above?: { px: number };
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useFollowScroll({
@@ -345,7 +558,7 @@ function KeptTranscript({ name }: { readonly name: string }) {
             ref={(element) => {
               if (element === null) return;
               Object.defineProperty(element, "offsetTop", {
-                get: () => index * 300,
+                get: () => above.px + index * 300,
                 configurable: true,
               });
               Object.defineProperty(element, "offsetHeight", {
@@ -384,6 +597,30 @@ describe("a transcript whose region goes and comes back", () => {
     expect(keptScroller()).not.toHaveAttribute("data-following");
     // Taken once: nothing is left to put back.
     expect(takeView("conversation:a1")).toBeUndefined();
+  });
+
+  it("holds the entry being read as what is above it grows, where the browser does not", () => {
+    const above = { px: 0 };
+    render(<KeptTranscript name="conversation:a4" above={above} />);
+    const box = geometry(keptScroller());
+    box.wheelTo(350);
+    later();
+    above.px = 500;
+    box.grow(500);
+    /** The style properties the browser has. */
+    const browserHas = (style: object) =>
+      Object.defineProperty(keptScroller(), "style", {
+        value: style,
+        configurable: true,
+      });
+    // Scroll anchoring is the browser's: nothing is moved here as well.
+    browserHas({ overflowAnchor: "" });
+    observers.resized(keptContent());
+    expect(box.top).toBe(350);
+    // Safari has none.
+    browserHas({});
+    observers.resized(keptContent());
+    expect(box.top).toBe(850);
   });
 
   it("keeps nothing for a transcript following its end", () => {

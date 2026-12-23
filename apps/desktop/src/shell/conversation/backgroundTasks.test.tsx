@@ -15,27 +15,27 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { applyEvent } from "../../model/transcriptFold";
 import {
-  applyEvent,
   entryId,
   type ConversationEvent,
   type RunningTask,
 } from "../../model/conversation";
-import { elapsedText } from "./BackgroundTasks";
+import { backgroundSentence, type BackgroundRow } from "./BackgroundTasks";
 import {
   draw,
   entry,
   fakeActions,
   installResizeObserver,
-} from "./surfaceTestKit";
-import { WIDE_PANE_PX } from "./SubagentPanes";
+} from "./surface.testKit";
+import { WIDE_PANE_PX } from "./subagentLayout";
 import {
   assistant,
-  put,
+  entryEvent,
   tool,
-  transcriptOf,
+  foldedTranscript,
   USAGE,
-} from "./transcriptFixtures";
+} from "./transcripts.fixture";
 
 beforeAll(() => {
   installResizeObserver();
@@ -65,8 +65,8 @@ function running(...tasks: RunningTask[]): ConversationEvent {
 }
 
 function withTasks(...tasks: RunningTask[]) {
-  return transcriptOf([
-    put(
+  return foldedTranscript([
+    entryEvent(
       tool("tool:dev", "Bash: npm run dev", {
         input: { command: "npm run dev", run_in_background: true },
         background: { state: "running", summary: undefined },
@@ -115,8 +115,8 @@ describe("the background tasks line", () => {
     const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     const items = within(list).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Start the dev servershell",
-      "Research the parsersubagent",
+      "Start the dev serverシェル",
+      "Research the parserサブエージェント",
     ]);
     for (const item of items) {
       const mark = within(item).getByRole("img");
@@ -194,8 +194,8 @@ describe("a subagent among the background tasks", () => {
     startedAt: undefined,
     stoppable: true,
   };
-  const WORKING = transcriptOf([
-    put(
+  const WORKING = foldedTranscript([
+    entryEvent(
       tool("tool:survey", "Agent: Survey the parsers", {
         name: "エージェント",
         status: "succeeded",
@@ -208,7 +208,9 @@ describe("a subagent among the background tasks", () => {
         },
       }),
     ),
-    put(assistant("survey-says", "reading lib/", { parent: "tool:survey" })),
+    entryEvent(
+      assistant("survey-says", "reading lib/", { parent: "tool:survey" }),
+    ),
     running(SURVEY),
   ]);
 
@@ -263,14 +265,6 @@ describe("a subagent among the background tasks", () => {
 });
 
 describe("how long a background task has run", () => {
-  it("is said as the CLI says it", () => {
-    expect(elapsedText(0)).toBe("0s");
-    expect(elapsedText(45_900)).toBe("45s");
-    expect(elapsedText(192_000)).toBe("3m 12s");
-    expect(elapsedText(3_900_000)).toBe("1h 5m");
-    expect(elapsedText(-5_000)).toBe("0s");
-  });
-
   it("ticks on each task whose start the CLI wrote, and says nothing for one it did not", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-20T10:03:12Z"));
@@ -283,12 +277,12 @@ describe("how long a background task has run", () => {
       ).getAllByRole("listitem");
       const elapsed = (item: HTMLElement) =>
         item.querySelector(".conversation-background-elapsed");
-      expect(elapsed(items[0]!)).toHaveTextContent("3m 12s");
+      expect(elapsed(items[0]!)).toHaveTextContent("3 分 12 秒");
       expect(elapsed(items[1]!)).toBeNull();
       act(() => {
         vi.advanceTimersByTime(5_000);
       });
-      expect(elapsed(items[0]!)).toHaveTextContent("3m 17s");
+      expect(elapsed(items[0]!)).toHaveTextContent("3 分 17 秒");
     } finally {
       vi.useRealTimers();
     }
@@ -321,6 +315,21 @@ describe("stopping a background task", () => {
       expect(stop).toBeEnabled();
       expect(row.lastElementChild).toBe(stop);
     }
+  });
+
+  it("says every kind in a word of the person's, one only the CLI names included", () => {
+    draw(
+      withTasks(
+        TEAMMATE,
+        { ...RESEARCH, id: "w1", kind: "workflow", title: "release" },
+        { ...RESEARCH, id: "m1", kind: "some_kind", title: "live updates" },
+      ),
+    );
+    fireEvent.click(toggle());
+    expect(item("reviewer")).toHaveTextContent("チームメイト");
+    expect(item("release")).toHaveTextContent("ワークフロー");
+    expect(item("live updates")).toHaveTextContent("タスク");
+    expect(item("live updates")).not.toHaveTextContent("some_kind");
   });
 
   it("is greyed for a task that cannot be stopped, its tooltip saying why", () => {
@@ -413,5 +422,115 @@ describe("stopping a background task", () => {
       );
     });
     expect(actions.reportFailure).toHaveBeenCalledWith(refused);
+  });
+});
+
+describe("what else works for the Agent", () => {
+  const row = (over: Partial<BackgroundRow>): BackgroundRow => ({
+    id: "agent-2",
+    title: "!12 の対応",
+    kind: "Bash: npm test",
+    phase: "running",
+    mark: { status: "working", word: "処理中" },
+    since: undefined,
+    call: undefined,
+    ...over,
+  });
+  const drawRows = (rows: readonly BackgroundRow[], actions = fakeActions()) =>
+    draw(
+      withTasks(SERVER),
+      actions,
+      false,
+      "",
+      undefined,
+      undefined,
+      undefined,
+      {
+        shownHere: { agents: [], rows },
+      },
+    );
+  const items = () =>
+    within(
+      screen.getByRole("list", { name: "バックグラウンドタスク" }),
+    ).getAllByRole("listitem");
+
+  it("is counted, named and listed with the CLI's tasks, after them", () => {
+    drawRows([row({})]);
+    expect(toggle()).toHaveAccessibleName("バックグラウンドタスク 2 件");
+    expect(toggle()).toHaveTextContent("Start the dev server, !12 の対応");
+    fireEvent.click(toggle());
+    expect(items().map((item) => item.textContent)).toEqual([
+      "Start the dev serverシェル",
+      "!12 の対応Bash: npm test",
+    ]);
+  });
+
+  it("says how many wait or failed beside the count", () => {
+    expect(backgroundSentence([row({ phase: "done" })])).toBeUndefined();
+    expect(backgroundSentence([row({}), row({ phase: "queued" })])).toBe(
+      "バックグラウンドタスク 2 件（キュー待ち 1）",
+    );
+    expect(
+      backgroundSentence([
+        row({ phase: "queued" }),
+        row({ phase: "queued" }),
+        row({ phase: "failed" }),
+      ]),
+    ).toBe("バックグラウンドタスク 3 件（キュー待ち 2・失敗 1）");
+  });
+
+  it("is stopped as a task is: asked once more, then by its own way", () => {
+    const run = vi.fn(() => Promise.resolve());
+    const { actions } = drawRows([
+      row({ stop: { stoppable: true, question: "止めますか？", run } }),
+    ]);
+    fireEvent.click(toggle());
+    const item = items()[1]!;
+    fireEvent.click(within(item).getByRole("button", { name: "停止" }));
+    const asking = within(item).getByRole("group", { name: "停止" });
+    expect(asking).toHaveTextContent("止めますか？");
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(within(asking).getByRole("button", { name: "停止" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(actions.stopTask).not.toHaveBeenCalled();
+  });
+
+  it("says in full why one failed, and offers what can be done where Stop would be; a failure of that is reported", async () => {
+    const refused = new Error("it is with the main leader already");
+    const run = vi.fn(() => Promise.reject(refused));
+    const { actions } = drawRows([
+      row({
+        phase: "failed",
+        mark: { status: "failed", word: "失敗" },
+        kind: "失敗",
+        detail: "its agent failed\nas it read the task",
+        acts: [{ label: "取り消し", tip: "この配信を取り下げる", run }],
+      }),
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "バックグラウンドタスク 2 件（失敗 1）",
+      }),
+    );
+    const item = items()[1]!;
+    expect(
+      item.querySelector(".conversation-background-detail")!.textContent,
+    ).toBe("its agent failed\nas it read the task");
+    expect(within(item).queryByRole("button", { name: "停止" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        within(item).getByRole("button", { name: "取り消し: !12 の対応" }),
+      );
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(actions.reportFailure).toHaveBeenCalledWith(refused);
+  });
+
+  it("stops counting the time of one that has ended", () => {
+    drawRows([row({ phase: "failed", since: 1_000, until: 66_000 })]);
+    fireEvent.click(document.querySelector(".conversation-background-toggle")!);
+    expect(
+      items()[1]!.querySelector(".conversation-background-elapsed"),
+    ).toHaveTextContent("1 分 05 秒");
   });
 });

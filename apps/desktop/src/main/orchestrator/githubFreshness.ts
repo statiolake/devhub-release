@@ -9,12 +9,11 @@
  * - **the population's membership**, while a Project is registered (with
  *   none, nothing is searched, so there is none to watch): `GET
  *   /issues?filter=assigned&state=open` (the open Issues and pull requests
- *   assigned to the viewer, up to `POPULATION_PAGES` pages) — a change in
+ *   assigned to the viewer, every page) — a change in
  *   *which* items it lists wakes a full pass (`wake`); a change of an
  *   item's content is not one (its own watch below says so);
  * - **each registered Project's cards**: `GET /{orgs|users}/{owner}/
- *   projectsV2/{number}/items?q=is:open assignee:@me` (up to `BOARD_PAGES`
- *   pages) — a card added, removed or moved (its `updated_at`) wakes a pass,
+ *   projectsV2/{number}/items?q=is:open assignee:@me` (every page) — a card added, removed or moved (its `updated_at`) wakes a pass,
  *   because a lane is what the workflow facts are read off and moving a card
  *   moves nothing on the Issue;
  * - **each tracked item** — every item the source gives (the population and
@@ -25,7 +24,8 @@
  *   those items again (`refresh`, one GraphQL request for up to
  *   `MAX_LINKED_ITEMS` of them, their pull request details included);
  * - **`GET /notifications`**, as a wake-up only (`Last-Modified`, its
- *   `X-Poll-Interval` honoured by the client; never marked read): a thread
+ *   `X-Poll-Interval` honoured by the client; never marked read), as far
+ *   back as the newest one seen before: a thread
  *   about a tracked item refreshes it; one about another item that asks
  *   something of the viewer (assigned, review requested, mentioned) wakes a
  *   pass. A token that may not read notifications loses only this, said once.
@@ -36,29 +36,44 @@
  * (no token, a refusal, a limit, a Project REST does not know) is `problem`,
  * and the source then passes at its interval as it always has.
  *
- * **Its budget**: the round waits `FRESH_MS`, or longer when it sent more
+ * **Its budget** is the one bound: no list is cut at a number of pages, for
+ * what lay past it would move and nobody would hear. The round waits `FRESH_MS`, or longer when it sent more
  * than `REQUESTS_PER_MINUTE` would allow — GitHub's secondary limits count
  * requests, 304s included, and the Workspace watcher shares the client.
  */
 
-import type { RestAnswer } from "../shell/githubRest.js";
+import { asRecord } from "../../model/record.js";
+import type { GitHubPollOutcome } from "../../model/githubBudget.js";
+import { failureText } from "../../model/failure.js";
+import {
+	type GitHubItem,
+	gitHubItemUrl,
+	isItemOpen,
+	issueName,
+	type IssueReference,
+	type ItemSummary,
+	type KnownItem,
+} from "../../model/github.js";
+import {
+	type RestAnswer,
+	REST_PER_MINUTE,
+	repoPath,
+} from "../shell/githubRest.js";
 import { GitHubUnavailable } from "../shell/githubHttp.js";
-import { parseProjectRef } from "../../model/orchestratorSettings.js";
-import { describeFailure } from "../../model/describeFailure.js";
+import { parseProjectRef } from "../../model/projectRef.js";
+import { restSummaryOf } from "../shell/githubItemParts.js";
+import { MAX_LINKED_ITEMS } from "./githubPace.js";
 import type { PollPace } from "../shell/pollCadence.js";
 
 /** How often a round asks, at most. */
 export const FRESH_MS = 20_000;
-/** What a round's requests may average to, per minute. */
-export const REQUESTS_PER_MINUTE = 240;
-/** Pages of the assigned items read (100 a page). */
-export const POPULATION_PAGES = 3;
-/** Pages of a Project's cards read (100 a page). */
-export const BOARD_PAGES = 5;
+/**
+ * What a round's requests may average to, per minute: a fifth of what the
+ * client sends is left to the Workspace watcher, which shares it.
+ */
+export const REQUESTS_PER_MINUTE = REST_PER_MINUTE * 0.8;
 /** A closed or merged item is asked about every this many rounds. */
 export const CLOSED_EVERY = 6;
-/** How many items one `refresh` reads (the source's `MAX_LINKED_ITEMS`). */
-export const REFRESH_BATCH = 20;
 /** Notification reasons that ask something of the viewer: a pass looks. */
 const WAKING_REASONS = new Set([
 	"assign",
@@ -91,31 +106,22 @@ export interface RestSignals {
 	} | null;
 }
 
-/** One item the source reads, as this watches it. */
-export interface TrackedItem {
-	readonly kind: "issue" | "pr";
-	/** Its URL, as the source reads it by (`resource(url:)`). */
-	readonly url: string;
-	/** `owner/name`. */
-	readonly repo: string;
-	readonly number: number;
-	readonly open: boolean;
-}
-
 /** What the watch reads from, and tells. */
 export interface FreshnessPorts {
+	/** How `item` stands, by REST's answer to a request sent at `at`. */
+	readonly stands: (item: GitHubItem, summary: ItemSummary, at: number) => void;
 	readonly rest: {
 		get(
 			path: string,
 			token: string,
-			options?: { readonly pages?: number },
+			options?: { readonly more?: (page: unknown) => boolean },
 		): Promise<RestAnswer>;
 	};
 	readonly token: () => Promise<
 		{ readonly token: string } | { readonly problem: string }
 	>;
 	/** The items to watch now. */
-	readonly tracked: () => readonly TrackedItem[];
+	readonly tracked: () => readonly KnownItem[];
 	/** The registered Projects (`owner/number`). */
 	readonly boards: () => readonly string[];
 	/** Read these items again (one request). */
@@ -125,43 +131,51 @@ export interface FreshnessPorts {
 	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
 	/**
 	 * What the wait between rounds is armed on, stretched while nobody is
-	 * looking (`main/shell/pollCadence.ts`); `setTimer` when not given. Never
+	 * looking (`main/shell/pollCadence.ts`). Never
 	 * sooner than the wait asked for, so the budget holds.
 	 */
-	readonly pace?: PollPace;
-	readonly now?: () => number;
-	readonly log?: (line: string) => void;
+	readonly pace: PollPace;
+	readonly now: () => number;
+	readonly log: (line: string) => void;
 	/** How the rounds stand changed (`lastRound`): the board shows it. */
-	readonly changed?: () => void;
-	/** The round's least interval (default `FRESH_MS`). */
-	readonly freshMs?: number;
+	readonly changed: () => void;
 }
 
-/** The last round: when it began, and how it ended (`problem`: why it failed). */
+/** The last round: when it began, how it ended, and what stands wrong (`problem`), from it or, while it is out, from the one before. */
 export interface FreshnessRound {
 	readonly at: number;
-	readonly outcome: "ok" | "failed" | "in_flight";
+	readonly outcome: GitHubPollOutcome;
 	readonly problem?: string;
 }
 
-/** `https://github.com/o/r/issues/5` → `o/r#5`, lower case. */
-function keyOf(repo: string, number: number): string {
-	return `${repo.toLowerCase()}#${String(number)}`;
+/** How a round asks REST: with `more`, on past each page it says yes of. */
+type Get = (
+	path: string,
+	token: string,
+	more?: (page: unknown) => boolean,
+) => Promise<RestAnswer>;
+
+/** `more` for a list that is read to its end. */
+const toTheEnd = (): boolean => true;
+
+/** What REST names an item by, an Issue and a pull request alike: `o/r#5`, lower case. */
+function keyOf(item: IssueReference): string {
+	return issueName(item).toLowerCase();
 }
 
 /** A notification subject's API URL (`…/repos/o/r/pulls/5`) as a key. */
-export function subjectKey(url: unknown): string | undefined {
+export function notificationKey(url: unknown): string | undefined {
 	if (typeof url !== "string") return undefined;
-	const match = /\/repos\/([^/]+\/[^/]+)\/(?:issues|pulls)\/(\d+)$/u.exec(url);
-	return match?.[1] === undefined || match[2] === undefined
+	const match = /\/repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)$/u.exec(
+		url,
+	);
+	return match === null
 		? undefined
-		: keyOf(match[1], Number(match[2]));
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
+		: keyOf({
+				owner: match[1]!,
+				repository: match[2]!,
+				number: Number(match[3]),
+			});
 }
 
 export class GitHubFreshness {
@@ -187,8 +201,8 @@ export class GitHubFreshness {
 	readonly #asked = new Map<string, NonNullable<RestSignals["asked"]>>();
 
 	/** What REST says of `repo#number` beyond GraphQL's reading. */
-	signals(repo: string, number: number): RestSignals {
-		const key = keyOf(repo, number);
+	signals(item: GitHubItem): RestSignals {
+		const key = keyOf(item);
 		const conflict = this.#conflicts.get(key);
 		return {
 			...(conflict === undefined ? {} : { conflict }),
@@ -204,7 +218,7 @@ export class GitHubFreshness {
 	constructor(private readonly ports: FreshnessPorts) {}
 
 	#now(): number {
-		return (this.ports.now ?? Date.now)();
+		return this.ports.now();
 	}
 
 	start(): void {
@@ -244,14 +258,11 @@ export class GitHubFreshness {
 		);
 	}
 
-	/** Why passes are not being skipped, when something failed. */
-	problem(): string | undefined {
-		return this.#problem;
-	}
-
-	/** The last round (REST's poll), for the board's GitHub card. */
+	/** The last round (REST's poll), for the GitHub card. */
 	lastRound(): FreshnessRound | undefined {
-		return this.#lastRound;
+		if (this.#lastRound === undefined || this.#problem === undefined)
+			return this.#lastRound;
+		return { ...this.#lastRound, problem: this.#problem };
 	}
 
 	/** Why notifications are not read, when they are not. */
@@ -266,10 +277,9 @@ export class GitHubFreshness {
 			this.#timer = undefined;
 			void this.round();
 		};
-		this.#timer =
-			paced && this.ports.pace !== undefined
-				? this.ports.pace.after(ms, run)
-				: this.ports.setTimer(ms, run);
+		this.#timer = paced
+			? this.ports.pace.after(ms, run)
+			: this.ports.setTimer(ms, run);
 	}
 
 	/** One round. Exposed for tests; the timer runs it otherwise. */
@@ -280,9 +290,15 @@ export class GitHubFreshness {
 		const before = this.#lastRound;
 		this.#lastRound = { at: began, outcome: "in_flight" };
 		let sent = 0;
-		const get = (path: string, token: string, pages = 1) => {
-			sent += pages;
-			return this.ports.rest.get(path, token, { pages });
+		const get: Get = async (path, token, more) => {
+			sent += 1;
+			const answer = await this.ports.rest.get(
+				path,
+				token,
+				more === undefined ? {} : { more },
+			);
+			sent += answer.pages - 1;
+			return answer;
 		};
 		try {
 			const credentials = await this.ports.token();
@@ -297,12 +313,12 @@ export class GitHubFreshness {
 				const assigned = await get(
 					"/issues?filter=assigned&state=open&sort=created&direction=desc&per_page=100",
 					token,
-					POPULATION_PAGES,
+					toTheEnd,
 				);
 				if (!Array.isArray(assigned.body))
 					throw new Error("GitHub did not list the items assigned to me.");
 				const members = (assigned.body as unknown[])
-					.map((one) => String(record(one)?.["html_url"] ?? ""))
+					.map((one) => String(asRecord(one)?.["html_url"] ?? ""))
 					.sort()
 					.join(" ");
 				if (this.#members !== undefined && this.#members !== members)
@@ -324,12 +340,11 @@ export class GitHubFreshness {
 			}
 			// Each tracked item.
 			const tracked = this.ports.tracked();
-			const byKey = new Map(
-				tracked.map((one) => [keyOf(one.repo, one.number), one] as const),
-			);
+			const byKey = new Map(tracked.map((one) => [keyOf(one), one] as const));
 			for (const item of tracked) {
-				if (!item.open && this.#round % CLOSED_EVERY !== 1) continue;
-				const key = keyOf(item.repo, item.number);
+				if (!isItemOpen(item.state) && this.#round % CLOSED_EVERY !== 1)
+					continue;
+				const key = keyOf(item);
 				const stamp = await this.#stampOf(item, token, get);
 				const before = this.#stamps.get(key);
 				if (before !== undefined && before !== stamp) refresh.add(key);
@@ -346,31 +361,32 @@ export class GitHubFreshness {
 			}
 			const urls = [...refresh].flatMap((key) => {
 				const one = byKey.get(key);
-				return one === undefined ? [] : [one.url];
+				return one === undefined ? [] : [gitHubItemUrl(one)];
 			});
 			this.#lastRound = { at: began, outcome: "ok" };
-			for (let at = 0; at < urls.length; at += REFRESH_BATCH)
-				await this.ports.refresh(urls.slice(at, at + REFRESH_BATCH));
+			for (let at = 0; at < urls.length; at += MAX_LINKED_ITEMS)
+				await this.ports.refresh(urls.slice(at, at + MAX_LINKED_ITEMS));
 		} catch (error: unknown) {
-			const problem = `REST change detection: ${describeFailure(error)}`;
+			const problem = failureText(error);
 			if (problem !== this.#problem)
-				this.ports.log?.(`[devhub] orchestrator GitHub items: ${problem}`);
+				this.ports.log(
+					`[devhub] orchestrator GitHub items: REST change detection: ${problem}`,
+				);
 			this.#problem = problem;
 			// A refresh's own failure is the source's to say; the round's
 			// reads were done by then.
 			if (this.#lastRound?.outcome !== "ok")
-				this.#lastRound = { at: began, outcome: "failed", problem };
+				this.#lastRound = { at: began, outcome: "failed" };
 		}
 		// Every failure is on the card at once; a success after one too.
 		if (
 			this.#lastRound?.outcome === "failed" ||
 			before?.outcome !== this.#lastRound?.outcome
 		)
-			this.ports.changed?.();
+			this.ports.changed();
 		if (!this.#running) return;
-		const base = this.ports.freshMs ?? FRESH_MS;
 		this.#schedule(
-			Math.max(base, Math.ceil((sent * 60_000) / REQUESTS_PER_MINUTE)),
+			Math.max(FRESH_MS, Math.ceil((sent * 60_000) / REQUESTS_PER_MINUTE)),
 			true,
 		);
 	}
@@ -380,11 +396,7 @@ export class GitHubFreshness {
 	 * last moved. The owner is an organisation or a user, and REST names the
 	 * two apart: the first that answers is remembered.
 	 */
-	async #readBoard(
-		ref: string,
-		token: string,
-		get: (path: string, token: string, pages?: number) => Promise<RestAnswer>,
-	): Promise<string> {
+	async #readBoard(ref: string, token: string, get: Get): Promise<string> {
 		const project = parseProjectRef(ref);
 		if (project === undefined)
 			throw new Error(`Invalid GitHub Project: ${ref}`);
@@ -398,7 +410,7 @@ export class GitHubFreshness {
 				answer = await get(
 					`/${kind}/${encodeURIComponent(project.owner)}/projectsV2/${String(project.number)}/items?per_page=100&q=${q}`,
 					token,
-					BOARD_PAGES,
+					toTheEnd,
 				);
 			} catch (error: unknown) {
 				if (error instanceof GitHubUnavailable && error.status === 404)
@@ -410,7 +422,7 @@ export class GitHubFreshness {
 			this.#boardOwners.set(ref, kind);
 			return (answer.body as unknown[])
 				.map((one) => {
-					const card = record(one);
+					const card = asRecord(one);
 					return `${String(card?.["id"] ?? "")}@${String(card?.["updated_at"] ?? "")}`;
 				})
 				.sort()
@@ -424,18 +436,29 @@ export class GitHubFreshness {
 	/** New notification threads: the items they are about, and whether one wakes a pass. */
 	async #readNotifications(
 		token: string,
-		get: (path: string, token: string, pages?: number) => Promise<RestAnswer>,
+		get: Get,
 	): Promise<{ pass: boolean; items: string[] }> {
+		const since = this.#notifiedUpTo;
+		const at = (thread: unknown): string =>
+			String(asRecord(thread)?.["updated_at"] ?? "");
 		let answer: RestAnswer;
 		try {
-			answer = await get("/notifications?per_page=50", token);
+			// The newest first: on for as long as a whole page is news.
+			answer = await get(
+				"/notifications?per_page=50",
+				token,
+				(page) =>
+					since !== undefined &&
+					Array.isArray(page) &&
+					(page as unknown[]).every((one) => at(one) > since),
+			);
 		} catch (error: unknown) {
 			if (
 				error instanceof GitHubUnavailable &&
 				(error.status === 401 || error.status === 403 || error.status === 404)
 			) {
-				this.#notificationsOff = `notifications are not read (${describeFailure(error)}); the other watches still are`;
-				this.ports.log?.(
+				this.#notificationsOff = `notifications are not read (${failureText(error)}); the other watches still are`;
+				this.ports.log(
 					`[devhub] orchestrator GitHub items: ${this.#notificationsOff}`,
 				);
 				return { pass: false, items: [] };
@@ -444,15 +467,11 @@ export class GitHubFreshness {
 		}
 		const threads = Array.isArray(answer.body)
 			? (answer.body as unknown[]).flatMap((one) => {
-					const thread = record(one);
+					const thread = asRecord(one);
 					return thread === undefined ? [] : [thread];
 				})
 			: [];
-		const newest = threads
-			.map((one) => String(one["updated_at"] ?? ""))
-			.sort()
-			.at(-1);
-		const since = this.#notifiedUpTo;
+		const newest = threads.map(at).sort().at(-1);
 		// Read once, even empty: from then on every thread newer is news.
 		this.#notifiedUpTo =
 			newest === undefined || (since !== undefined && since > newest)
@@ -464,15 +483,15 @@ export class GitHubFreshness {
 		const items: string[] = [];
 		let pass = false;
 		for (const thread of threads) {
-			if (String(thread["updated_at"] ?? "") <= since) continue;
-			const key = subjectKey(record(thread["subject"])?.["url"]);
+			if (at(thread) <= since) continue;
+			const key = notificationKey(asRecord(thread["subject"])?.["url"]);
 			if (key !== undefined) items.push(key);
 			const reason = String(thread["reason"] ?? "");
 			if (key !== undefined && ASKING_REASONS.has(reason))
 				this.#asked.set(key, {
 					reason:
 						reason === "review_requested" ? "review_requested" : "mention",
-					at: String(thread["updated_at"] ?? ""),
+					at: at(thread),
 				});
 			if (WAKING_REASONS.has(String(thread["reason"] ?? ""))) pass = true;
 		}
@@ -480,28 +499,31 @@ export class GitHubFreshness {
 	}
 
 	/** What REST says of a tracked item now, as one comparable string. */
-	async #stampOf(
-		item: TrackedItem,
-		token: string,
-		get: (path: string, token: string, pages?: number) => Promise<RestAnswer>,
-	): Promise<string> {
-		const [owner, name] = item.repo.split("/");
-		const repo = `/repos/${encodeURIComponent(owner ?? "")}/${encodeURIComponent(name ?? "")}`;
+	async #stampOf(item: KnownItem, token: string, get: Get): Promise<string> {
+		const repo = repoPath(item.owner, item.repository);
+		const askedAt = this.#now();
+		const said = (body: unknown) => {
+			const summary = restSummaryOf(body);
+			if (summary !== undefined) this.ports.stands(item, summary, askedAt);
+		};
 		try {
-			if (item.kind === "issue")
-				return (await get(`${repo}/issues/${String(item.number)}`, token))
-					.stamp;
+			if (item.kind === "issue") {
+				const issue = await get(`${repo}/issues/${String(item.number)}`, token);
+				said(issue.body);
+				return issue.stamp;
+			}
 			const pull = await get(`${repo}/pulls/${String(item.number)}`, token);
+			said(pull.body);
 			const stamps = [pull.stamp];
 			// `mergeable_state` `dirty`: it no longer merges cleanly.
-			const key = keyOf(item.repo, item.number);
+			const key = keyOf(item);
 			this.#conflicts.set(
 				key,
-				record(pull.body)?.["mergeable_state"] === "dirty",
+				asRecord(pull.body)?.["mergeable_state"] === "dirty",
 			);
-			const head = record(record(pull.body)?.["head"]);
+			const head = asRecord(asRecord(pull.body)?.["head"]);
 			const sha = typeof head?.["sha"] === "string" ? head["sha"] : undefined;
-			if (item.open && sha !== undefined) {
+			if (isItemOpen(item.state) && sha !== undefined) {
 				const commit = `${repo}/commits/${encodeURIComponent(sha)}`;
 				stamps.push(
 					(await get(`${commit}/check-runs?per_page=100`, token)).stamp,

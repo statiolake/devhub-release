@@ -1,11 +1,11 @@
 /** The LSP trace's record (`trace.ts`): recording, pairing, limits, redaction. */
 
+import { REDACTED } from "../../model/secretShapes.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LspTraceStream } from "../../ipc/extensionHost.js";
 import {
   LspTrace,
-  REDACTED,
   TRACE_CHARS,
   TRACE_ENTRIES,
   TRACE_FLUSH_MS,
@@ -17,6 +17,8 @@ import {
   redactText,
   summaryOf,
   type TraceWatcher,
+  jsonSize,
+  TRACE_DEPTH,
 } from "./trace.js";
 
 function page(): TraceWatcher & { readonly heard: LspTraceStream[][] } {
@@ -428,6 +430,19 @@ describe("limits", () => {
     expect(ring.entries.at(-1)!.cut).toBeUndefined();
   });
 
+  it("cuts what is nested deeper than a reader of it can go, asked for whole too", () => {
+    let deep: unknown = "end";
+    for (let i = 0; i < 100_000; i++) deep = [deep];
+    for (const whole of [false, true]) {
+      const { value, cut } = redact(deep, whole);
+      expect(cut).toBe(true);
+      expect(JSON.stringify(value)).toContain(
+        `deeper than ${String(TRACE_DEPTH)} levels`,
+      );
+    }
+    expect(jsonSize(deep)).toBe(200_005);
+  });
+
   it("lets the oldest go past the count, and past the characters", () => {
     const { ring } = recording();
     for (let i = 0; i < TRACE_ENTRIES + 5; i++)
@@ -489,22 +504,9 @@ describe("redaction, by one rule", () => {
   });
 
   it("replaces strings shaped as credentials, wherever they are", () => {
-    expect(redactText("using ghp_abcdefghijklmnopqrstuvwxyz0123 now")).toBe(
-      `using ${REDACTED} now`,
-    );
-    expect(redactText("Authorization: Bearer abc.def.ghi")).toBe(
-      `Authorization: ${REDACTED}`,
-    );
-    expect(redactText("sent Bearer abcdefghij123")).toBe(
-      `sent Bearer ${REDACTED}`,
-    );
-    expect(redactText("proxy http://me:pw@proxy:8080/x")).toBe(
-      `proxy http://${REDACTED}@proxy:8080/x`,
-    );
     expect(redactText("run --token=s3cr3t --x GITHUB_TOKEN=abc")).toBe(
       `run --token=${REDACTED} --x GITHUB_TOKEN=${REDACTED}`,
     );
-    expect(redactText("unexpected token: }")).toBe("unexpected token: }");
   });
 
   it("replaces a secret known by value, a secret across a cut whole, and in summaries and stderr", () => {

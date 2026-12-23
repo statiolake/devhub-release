@@ -1,21 +1,20 @@
 /**
- * A `list` drawn: Explorer's look, the UI font, rows of the one height with a
- * chevron twisty, the description dimmed and a badge pill. A section is a
+ * A `list` drawn: Explorer's structure in the one row (`.mac-list-row`) with
+ * its twisty, the description dimmed and a badge. A section is a
  * sticky heading (its title, a badge, a chevron) over its rows; `m` or
  * `<S-F10>` opens the focused row's menu in the quick pick (`model.ts`).
  */
 
+import { isImeComposing } from "../../../model/ime";
 import { useEffect, useRef } from "react";
 import type { ListNode } from "../../../../../../packages/extension-api/devhub";
 import { visibleRows, type ListState } from "./model";
-import { rowsInSight } from "./rowsInSight";
+import { useRows } from "./useRows";
+import { PageIcon } from "./PageIcon";
 import type { ExtensionPage } from "./surface";
 
 /** The class of a page's text input (the filter, a form field), whose keys the surface's listener leaves to it. */
 export const PAGE_INPUT = "devhub-extension-page-input";
-
-const ROW_PAD = 4;
-const INDENT = 8;
 
 export function ListRegion({
   page,
@@ -23,6 +22,7 @@ export function ListRegion({
   node,
   list,
   filtering,
+  focused: keyed,
   label,
 }: {
   readonly page: ExtensionPage;
@@ -30,6 +30,8 @@ export function ListRegion({
   readonly node: ListNode;
   readonly list: ListState | undefined;
   readonly filtering: boolean;
+  /** The page has the keys and this list is the region. */
+  readonly focused: boolean;
   readonly label: string;
 }) {
   const rowsRef = useRef<HTMLDivElement | null>(null);
@@ -38,26 +40,7 @@ export function ListRegion({
   const focused = rows.findIndex((one) => one.row.id === list?.focus);
   const filter = list?.filter ?? "";
 
-  // The focused row stays in sight.
-  useEffect(() => {
-    if (focused < 0) return;
-    rowsRef.current
-      ?.querySelector(`[data-index="${String(focused)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [focused, rows.length]);
-
-  // Half the rows in sight, for `<C-d>`.
-  useEffect(() => {
-    const element = rowsRef.current;
-    if (element === null) return;
-    const measure = () => {
-      page.setHalfPage(rowsInSight(element) / 2);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [page]);
+  useRows(page, rowsRef, { at: focused, count: rows.length, keyed });
 
   useEffect(() => {
     if (filtering) filterRef.current?.focus();
@@ -72,7 +55,7 @@ export function ListRegion({
         <div className="devhub-extension-page-filter">
           <input
             ref={filterRef}
-            className={PAGE_INPUT}
+            className={`mac-field ${PAGE_INPUT}`}
             aria-label={`${label} を絞り込み`}
             placeholder="絞り込み"
             value={filter}
@@ -83,7 +66,7 @@ export function ListRegion({
               page.filter(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (isImeComposing(event.nativeEvent)) return;
               if (event.key === "Enter" || event.key === "Escape") {
                 event.preventDefault();
                 page.endFilter(event.key === "Enter");
@@ -106,16 +89,14 @@ export function ListRegion({
             id={id(index)}
             data-index={index}
             data-heading={one.heading ? "" : undefined}
-            className="devhub-extension-page-row"
+            className="devhub-extension-page-item"
             role="treeitem"
             aria-level={one.depth + 1}
             aria-expanded={one.parent ? one.open : undefined}
             aria-selected={index === focused}
+            data-current={keyed && index === focused ? "" : undefined}
             data-tone={one.row.tone}
             title={one.row.description ?? one.row.label}
-            style={{
-              paddingLeft: ROW_PAD + (one.heading ? 0 : one.depth * INDENT),
-            }}
             onClick={() => {
               page.click(region, one.row.id);
             }}
@@ -125,26 +106,38 @@ export function ListRegion({
               }
             }}
           >
-            <span
-              className="mac-twisty"
-              aria-hidden="true"
-              {...(one.parent
-                ? one.open
-                  ? { "data-open": "" }
-                  : {}
-                : { "data-leaf": "" })}
-            />
-            <span className="devhub-extension-page-label">{one.row.label}</span>
-            {one.row.description === undefined ? null : (
-              <span className="devhub-extension-page-description">
-                {one.row.description}
+            <div
+              className="mac-list-row"
+              style={{
+                paddingLeft: `calc(var(--space-2) * ${String(one.heading ? 1 : one.depth + 1)})`,
+              }}
+            >
+              <span
+                className="mac-twisty"
+                aria-hidden="true"
+                {...(one.parent
+                  ? one.open
+                    ? { "data-open": "" }
+                    : {}
+                  : { "data-leaf": "" })}
+              />
+              {one.row.icon === undefined ? null : (
+                <span className="mac-list-glyph">
+                  <PageIcon icon={one.row.icon} />
+                </span>
+              )}
+              <span className="devhub-extension-page-label">
+                {one.row.label}
               </span>
-            )}
-            {one.row.badge === undefined ? null : (
-              <span className="devhub-extension-page-badge">
-                {one.row.badge}
-              </span>
-            )}
+              {one.row.description === undefined ? null : (
+                <span className="devhub-extension-page-description">
+                  {one.row.description}
+                </span>
+              )}
+              {one.row.badge === undefined ? null : (
+                <span className="mac-badge">{one.row.badge}</span>
+              )}
+            </div>
           </div>
         ))}
       </div>

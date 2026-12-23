@@ -1,8 +1,8 @@
 /**
- * When a machine started answering again.
+ * When a machine started answering again, and when it stops.
  *
  * A runtime already knows this: it is the moment `reading().connected` goes
- * from false to true, and until now nothing could hear it. The work that
+ * from false to true. This is how others hear it. The work that
  * needs to hear it is the work a machine being *away* postponed — a sweep of
  * the sessions DevHub owns over there, most of all, because a machine that
  * was unreachable at startup is a machine nothing would otherwise ask again
@@ -16,16 +16,18 @@
  * the next one hearing about the same machine.
  */
 
-import type { RuntimeId } from "./runtime.js";
+import type { MachineId } from "../../model/machineId.js";
+import { Listeners } from "../../model/listeners.js";
+import { failureStack } from "../../model/failure.js";
 
-type Listener = (machine: RuntimeId) => void;
+type Listener = (machine: MachineId) => void;
 
-const listeners = new Set<Listener>();
+const listeners = new Listeners<Listener>();
+const silences = new Listeners<Listener>();
 
 /** Hear about every machine that comes back. Returns the way to stop. */
 export function onRuntimeConnected(listener: Listener): () => void {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
+	return listeners.add(listener);
 }
 
 /**
@@ -35,20 +37,37 @@ export function onRuntimeConnected(listener: Listener): () => void {
  * command: "still connected" is not news, and a listener that swept on it
  * would sweep once per exec.
  */
-export function runtimeConnected(machine: RuntimeId): void {
-	for (const listener of [...listeners]) {
+export function runtimeConnected(machine: MachineId): void {
+	tell(listeners, machine, "came back");
+}
+
+/**
+ * Hear about every machine that stops answering, answers again, or whose
+ * silence is now about something else (`Runtime.silence`). Returns the way to
+ * stop.
+ */
+export function onMachineSilenceChanged(listener: Listener): () => void {
+	return silences.add(listener);
+}
+
+/** Say that `Runtime.silence` of a machine is not what it was. */
+export function machineSilenceChanged(machine: MachineId): void {
+	tell(silences, machine, "moved in its silence");
+}
+
+function tell(
+	hearing: Listeners<Listener>,
+	machine: MachineId,
+	what: string,
+): void {
+	hearing.each((listener) => {
 		try {
 			listener(machine);
 		} catch (error: unknown) {
 			console.error(
-				`[devhub] ${machine} came back and a listener threw`,
-				error instanceof Error ? error.stack : error,
+				`[devhub] ${machine} ${what} and a listener threw`,
+				failureStack(error),
 			);
 		}
-	}
-}
-
-/** Forget every listener. For tests, which build a fresh world each time. */
-export function forgetRuntimeConnectedListeners(): void {
-	listeners.clear();
+	});
 }

@@ -13,7 +13,8 @@
  *   results) is copied into the next account's `projects/`, the old copy kept;
  * - its host's CLI is restarted with that account's `CLAUDE_CONFIG_DIR`, on
  *   the same session (`--resume`), as the API switch already restarts it;
- * - after a limit stop it is told to go on (`resume_after_limit_message`).
+ * - its conversation is told that a limit it stopped at is not that
+ *   account's, and goes on from the stop (`RestartOptions.limitLifted`).
  *
  * A running turn is never moved. Once moved, an Agent stays on its account
  * until that one is out too: going back early would only throw away the
@@ -26,18 +27,34 @@
  * here).
  */
 
-import type { AgentStatus } from "../../model/domain.js";
+import type { MachineId } from "../../model/machineId.js";
+import type { Agent } from "../../model/agent.js";
+import type { RestartOptions } from "./conversation/handle.js";
+import type { SessionId } from "../../model/ids.js";
+import { limitOver } from "../../model/conversationReadings.js";
+import { clockTime } from "../../model/clockTime.js";
+import { failureText } from "../../model/failure.js";
+import {
+	FIVE_HOUR_MINUTES,
+	usageWindow,
+	WEEK_MINUTES,
+	usageWindowWords,
+	type SeenUsageWindow,
+	supersedes,
+	type UsageWindow,
+} from "../../model/usage.js";
 import {
 	RecordRefused,
 	type AgentRecordStore,
 	type AgentRecordsKind,
 } from "./conversation/agentRecords.js";
 import {
+	billedHere,
 	windowsAtSwitch,
 	windowsBelowSwitch,
-	type BillingWindow,
-	RECOVERY_MARGIN_MS,
+	type ClaudeRound,
 } from "./claudeBilling.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
 /** The account an Agent was moved to, kept across a restart of DevHub (`claude-accounts.json`). */
 export interface AccountRecord {
@@ -75,16 +92,12 @@ export interface ClaudeAccount {
 	readonly configDir: string;
 }
 
-/** One Claude GUI Agent, read by a round. */
-export interface AccountAgent {
+/** The start of a Claude Agent's CLI, as far as its account goes. */
+export interface AccountStart {
 	readonly agentId: string;
-	readonly name: string;
-	readonly status: AgentStatus;
-	/** `local` for this Mac. */
-	readonly machine: string;
-	/** The profile it was started with. */
+	readonly machine: MachineId;
+	/** The profile it is started from. */
 	readonly profile: string;
-	readonly limitStop: { readonly resetsAt: number | undefined } | undefined;
 }
 
 /** Why an account is out, and until when. */
@@ -93,18 +106,24 @@ interface Out {
 	readonly until: number | undefined;
 	/** When it was found out, for `windowsBelowSwitch`. */
 	readonly since: number;
-	readonly why: string;
+	readonly reason: string;
 }
+
+/** What Claude's sessions are read with (`conversation/claude/sessions.ts`): `ClaudeAccounts`. */
+export type SessionFolders = Pick<ClaudeAccounts, "holding" | "sharedBy">;
 
 /** The files a session is, in a config dir (the session's `.jsonl`, and its folder beside it). */
 export interface SessionFiles {
-	/** The newest copy of `session` in `configDir`'s `projects/`: its project folder's name, and its time. */
-	find(
+	/** The project folders of `configDir`'s `projects/` that have `session`. */
+	projects(configDir: string, session: SessionId): readonly string[];
+	/** When the copy of `session` in `project` there last changed; undefined: none. */
+	modified(
 		configDir: string,
-		session: string,
-	): { readonly project: string; readonly modified: number } | undefined;
+		project: string,
+		session: SessionId,
+	): number | undefined;
 	/** Copy `session` of `project` from one config dir to the other, replacing what is there. */
-	copy(from: string, to: string, project: string, session: string): void;
+	copy(from: string, to: string, project: string, session: SessionId): void;
 }
 
 export interface ClaudeAccountsOptions {
@@ -115,9 +134,7 @@ export interface ClaudeAccountsOptions {
 	readonly records: AgentRecordStore<AccountRecord>;
 	readonly files: SessionFiles;
 	/** Restart the Agent's host on its session; the CLI starts with `launchEnv`'s answer. */
-	readonly restart: (agentId: string) => Promise<void>;
-	/** Tell the Agent to go on, after a limit stop. */
-	readonly goOn: (agentId: string) => Promise<void>;
+	readonly restart: (agentId: string, options: RestartOptions) => Promise<void>;
 	readonly now: () => number;
 	readonly log: (line: string) => void;
 	/** One notice for the person, per switch. */
@@ -130,7 +147,7 @@ export class ClaudeAccounts {
 	readonly #options: ClaudeAccountsOptions;
 	readonly #out = new Map<string, Out>();
 	/** The latest windows each account's reader read, with when. */
-	readonly #windows = new Map<string, readonly BillingWindow[]>();
+	readonly #windows = new Map<string, readonly SeenUsageWindow[]>();
 	/** Agents being moved now: one move at a time each. */
 	readonly #switching = new Set<string>();
 
@@ -144,16 +161,46 @@ export class ClaudeAccounts {
 	}
 
 	/** An account's reader read `windows` (its own `get_usage`). */
-	reading(account: string, windows: readonly BillingWindow[]): void {
+	reading(account: string, windows: readonly UsageWindow[]): void {
 		const now = this.#options.now();
-		const seen = windows.map((window) => ({ ...window, seenAt: now }));
+		this.#read(
+			account,
+			windows.map((window) => ({ ...window, seenAt: now })),
+		);
+	}
+
+	/**
+	 * An Agent on `account` reported `windows`, some of the account's: each
+	 * takes the place of an earlier reading of it, and the others stand. It may
+	 * put the account out, never bring it back: a CLI says old windows again,
+	 * and a journal read back is of then, so none is `seenAt` a time
+	 * (`windowsBelowSwitch`); the reader's next reading is.
+	 */
+	reported(account: string, windows: readonly UsageWindow[]): void {
+		const held = new Map<string, SeenUsageWindow>(
+			(this.#windows.get(account) ?? []).map((one) => [one.window, one]),
+		);
+		for (const window of windows) {
+			const current = held.get(window.window);
+			if (current === undefined || supersedes(window, current))
+				held.set(window.window, window);
+		}
+		this.#read(account, [...held.values()]);
+	}
+
+	#read(account: string, seen: readonly SeenUsageWindow[]): void {
+		const now = this.#options.now();
 		this.#windows.set(account, seen);
 		const full = windowsAtSwitch(seen, this.#options.weeklyPercent(), now);
 		if (full.length > 0) {
 			const until = Math.max(...full.map((one) => one.resetsAt));
-			const which = full.some((one) => one.which === "weekly")
-				? "週間枠"
-				: "5 時間枠";
+			const which = usageWindowWords(
+				usageWindow(
+					full.some((one) => one.which === "weekly")
+						? WEEK_MINUTES
+						: FIVE_HOUR_MINUTES,
+				).window,
+			);
 			this.#markOut(account, until, `${which}の上限に達しました`);
 			return;
 		}
@@ -171,7 +218,7 @@ export class ClaudeAccounts {
 		this.#out.set(account, {
 			until,
 			since: was?.since ?? this.#options.now(),
-			why,
+			reason: why,
 		});
 		const reset =
 			until === undefined ? "" : ` until ${new Date(until).toISOString()}`;
@@ -187,10 +234,7 @@ export class ClaudeAccounts {
 	isOut(account: string): boolean {
 		const out = this.#out.get(account);
 		if (out === undefined) return false;
-		if (
-			out.until !== undefined &&
-			this.#options.now() >= out.until + RECOVERY_MARGIN_MS
-		) {
+		if (limitOver(out.until, this.#options.now())) {
 			this.#back(account, "リセット時刻を過ぎました");
 			return false;
 		}
@@ -203,20 +247,56 @@ export class ClaudeAccounts {
 		return accounts.length > 0 && accounts.every((one) => this.isOut(one.id));
 	}
 
-	/** The earliest reset among the accounts that are out, when known. */
-	earliestReset(): number | undefined {
-		const resets = [...this.#out.values()].flatMap((out) =>
-			out.until === undefined ? [] : [out.until],
-		);
-		return resets.length === 0 ? undefined : Math.min(...resets);
+	/**
+	 * With every listed account out, the first reset that brings one back, and
+	 * the window it is of: what the API key is asked about
+	 * (`ClaudeBilling.noteExhausted`). Undefined: one has room, or none said
+	 * when.
+	 */
+	firstBack():
+		| { readonly resetsAt: number; readonly which: "weekly" | "five-hour" }
+		| undefined {
+		if (!this.allOut()) return undefined;
+		const now = this.#options.now();
+		const backs = this.#options.accounts().flatMap(({ id }) => {
+			const until = this.#out.get(id)?.until;
+			if (until === undefined) return [];
+			const weekly = windowsAtSwitch(
+				this.#windows.get(id) ?? [],
+				this.#options.weeklyPercent(),
+				now,
+			).some((one) => one.which === "weekly");
+			return [
+				{
+					resetsAt: until,
+					which: weekly ? ("weekly" as const) : ("five-hour" as const),
+				},
+			];
+		});
+		return backs.sort((a, b) => a.resetsAt - b.resetsAt)[0];
+	}
+
+	/** Whether a listed account was read with room after `since`: none is known to have any before it is read. */
+	roomSince(since: number): boolean {
+		return this.#options
+			.accounts()
+			.some(
+				({ id }) =>
+					!this.isOut(id) &&
+					windowsBelowSwitch(
+						this.#windows.get(id) ?? [],
+						this.#options.weeklyPercent(),
+						since,
+					),
+			);
 	}
 
 	/** Whether this Agent is one the accounts move: on this Mac, started on a listed profile. */
-	manages(agent: Pick<AccountAgent, "machine" | "profile">): boolean {
+	manages(start: Omit<AccountStart, "agentId">): boolean {
 		return (
 			this.enabled &&
-			agent.machine === "local" &&
-			this.#options.accounts().some((one) => one.id === agent.profile)
+			billedHere("claude", start.machine) &&
+			this.#options.accounts().some((one) => one.id === start.profile)
 		);
 	}
 
@@ -265,8 +345,8 @@ export class ClaudeAccounts {
 	 * Undefined: not managed, its profile's own environment as always.
 	 */
 	launchEnv(
-		agent: Pick<AccountAgent, "agentId" | "machine" | "profile" | "name">,
-		session: string | undefined,
+		agent: AccountStart & { readonly name: string },
+		session: SessionId | undefined,
 	): Readonly<Record<string, string>> | undefined {
 		if (!this.manages(agent)) return undefined;
 		const options = this.#options;
@@ -289,12 +369,12 @@ export class ClaudeAccounts {
 				});
 			if (target.id !== current) {
 				const from = options.accounts().find((one) => one.id === current);
-				const why = this.#out.get(current)?.why;
+				const why = this.#out.get(current)?.reason;
 				const until = this.#out.get(current)?.until;
 				const reset =
 					until === undefined
 						? ""
-						: `（${new Date(until).toLocaleTimeString()} にリセット）`;
+						: `（${clockTime(until, options.now())} にリセット）`;
 				options.log(
 					`[accounts] ${agent.agentId} (${agent.name}) moved from ${current} to ${target.id}${why === undefined ? "" : `: ${current} ${why}`}`,
 				);
@@ -308,6 +388,23 @@ export class ClaudeAccounts {
 	}
 
 	/**
+	 * What a terminal for a managed Agent's CLI starts with
+	 * (`shell/agentCliTerminal.ts`): the `CLAUDE_CONFIG_DIR` of the account
+	 * the Agent is on now. Nothing moves. Undefined: not managed, its
+	 * profile's own environment as always.
+	 */
+	currentEnv(
+		agent: AccountStart,
+	): Readonly<Record<string, string>> | undefined {
+		if (!this.manages(agent)) return undefined;
+		const current = this.accountOf(agent.agentId, agent.profile);
+		const account = this.#options.accounts().find((one) => one.id === current);
+		return account === undefined
+			? undefined
+			: { CLAUDE_CONFIG_DIR: account.configDir };
+	}
+
+	/**
 	 * What a bare profile's one-shot run (`orchestrator/oneShot.ts`) of
 	 * `profile` starts with: the `CLAUDE_CONFIG_DIR` of the profile's own
 	 * account while it has room, else of the first that has. Nothing is
@@ -315,7 +412,7 @@ export class ClaudeAccounts {
 	 * Undefined: not a listed profile, its own environment as always.
 	 */
 	oneShotEnv(profile: string): Readonly<Record<string, string>> | undefined {
-		if (!this.manages({ machine: "local", profile })) return undefined;
+		if (!this.manages({ machine: THIS_MACHINE, profile })) return undefined;
 		const target =
 			this.#pick(profile) ??
 			this.#options.accounts().find((one) => one.id === profile);
@@ -324,36 +421,65 @@ export class ClaudeAccounts {
 			: { CLAUDE_CONFIG_DIR: target.configDir };
 	}
 
-	/** Copy the session into `target` when its newest copy is in another account. */
-	#bring(session: string, target: ClaudeAccount): void {
-		const { files } = this.#options;
+	/**
+	 * The accounts whose folders the sessions of `profile`'s Agents are in:
+	 * every listed one, for each may have run on any of them. None: not
+	 * managed, its sessions are in the profile's own folder.
+	 */
+	sharedBy(start: Omit<AccountStart, "agentId">): readonly ClaudeAccount[] {
+		return this.manages(start) ? this.#options.accounts() : [];
+	}
+
+	/**
+	 * Which listed account has `session` of project folder `project` as its
+	 * last turn left it, of an open Agent, a closed one or none: the one with
+	 * the newest copy. A start brings that copy to the account it starts on
+	 * (`#bring`), so what is read here is what the CLI goes on from. The files
+	 * alone say it: nothing is kept of an Agent that is gone. Undefined: no
+	 * listed account has it.
+	 */
+	holding(session: SessionId, project: string): ClaudeAccount | undefined {
 		let newest:
-			| {
-					readonly account: ClaudeAccount;
-					readonly project: string;
-					readonly modified: number;
-			  }
+			| { readonly account: ClaudeAccount; readonly modified: number }
 			| undefined;
 		for (const account of this.#options.accounts()) {
-			const found = files.find(account.configDir, session);
+			const modified = this.#options.files.modified(
+				account.configDir,
+				project,
+				session,
+			);
 			if (
-				found !== undefined &&
-				(newest === undefined || found.modified > newest.modified)
+				modified !== undefined &&
+				(newest === undefined || modified > newest.modified)
 			)
-				newest = { account, ...found };
+				newest = { account, modified };
 		}
-		if (newest === undefined || newest.account.id === target.id) return;
-		const there = files.find(target.configDir, session);
-		if (there !== undefined && there.modified >= newest.modified) return;
-		files.copy(
-			newest.account.configDir,
-			target.configDir,
-			newest.project,
-			session,
+		return newest?.account;
+	}
+
+	/**
+	 * Copy the session into `target` from the account that holds it. In each
+	 * project folder that has it: one carried to another folder
+	 * (`carryClaudeSession`) is there too, and the CLI looks in its own only.
+	 */
+	#bring(session: SessionId, target: ClaudeAccount): void {
+		const { files, accounts, log } = this.#options;
+		const projects = new Set(
+			accounts().flatMap((one) => files.projects(one.configDir, session)),
 		);
-		this.#options.log(
-			`[accounts] session ${session} copied from ${newest.account.id} to ${target.id}`,
-		);
+		for (const project of projects) {
+			const from = this.holding(session, project);
+			if (from === undefined || from.id === target.id) continue;
+			if (
+				files.modified(target.configDir, project, session) ===
+				files.modified(from.configDir, project, session)
+			)
+				continue;
+			files.copy(from.configDir, target.configDir, project, session);
+			log(
+				`[accounts] session ${session} copied from ${from.id} to ${target.id}`,
+			);
+		}
 	}
 
 	/**
@@ -362,37 +488,36 @@ export class ClaudeAccounts {
 	 * has room. Answers whether the API switch should look at it: only when
 	 * this did nothing for it and every account is out (or it is not managed).
 	 */
-	observe(agent: AccountAgent): boolean {
-		if (!this.manages(agent)) return true;
+	observe({ agent, machine, status, stopped, unasked }: ClaudeRound): boolean {
+		const profile = agent.profile.id;
+		if (!this.manages({ machine, profile })) return true;
 		const now = this.#options.now();
-		const account = this.accountOf(agent.agentId, agent.profile);
-		const stop = agent.limitStop;
-		const standing =
-			stop !== undefined &&
-			(stop.resetsAt === undefined || now < stop.resetsAt + RECOVERY_MARGIN_MS);
+		const account = this.accountOf(agent.id, profile);
+		const stop = stopped?.kind === "limit" ? stopped : undefined;
+		const standing = stop !== undefined && !limitOver(stop.resetsAt, now);
 		if (standing)
 			this.#markOut(account, stop.resetsAt, "使用量の上限で停止しました");
-		if (this.#switching.has(agent.agentId)) return false;
+		if (unasked) return true;
+		if (this.#switching.has(agent.id)) return false;
 		if (!this.isOut(account)) return false;
 		if (this.#pick(account) === undefined) return true;
-		if (agent.status !== "idle" && !standing) return false;
-		this.#move(agent, standing);
+		if (status !== "idle" && !standing) return false;
+		this.#move(agent);
 		return false;
 	}
 
-	#move(agent: AccountAgent, stopped: boolean): void {
+	#move(agent: Agent): void {
 		const options = this.#options;
-		this.#switching.add(agent.agentId);
+		this.#switching.add(agent.id);
 		void (async () => {
 			try {
-				await options.restart(agent.agentId);
-				if (stopped) await options.goOn(agent.agentId);
+				await options.restart(agent.id, { limitLifted: true });
 			} catch (error: unknown) {
 				options.log(
-					`[accounts] ${agent.agentId} (${agent.name}) could not be moved: ${error instanceof Error ? error.message : String(error)}`,
+					`[accounts] ${agent.id} (${agent.name}) could not be moved: ${failureText(error)}`,
 				);
 			} finally {
-				this.#switching.delete(agent.agentId);
+				this.#switching.delete(agent.id);
 			}
 		})();
 	}

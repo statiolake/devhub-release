@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { sidebarWorkspaces } from "../../ipc/appShell.js";
+import { addRunningAgent } from "../../model/agents.testKit.js";
+import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
+import { AgentProfile } from "../../model/agentProfile.js";
+import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import {
-	AgentProfile,
-	agentId,
-	agentProfileId,
-	workspaceId,
-} from "../../model/domain.js";
-import { localWorkspace, scratchModel } from "../../model/testWorkspaces.js";
+	localWorkspace,
+	scratchModel,
+} from "../../model/workspaces.testKit.js";
 import {
 	type HeldWorkspace,
 	UnheldCloser,
 	unheldWorkspaces,
 } from "./unheldWorkspaces.js";
+import { bothRead, type Reason } from "../../model/refusal.js";
 
 const fake = AgentProfile.create(
 	agentProfileId("codex"),
@@ -19,6 +21,8 @@ const fake = AgentProfile.create(
 	"codex",
 	"codex",
 );
+const SCRATCH = workspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
+const ORCHESTRATOR = workspaceId("6e2d9a04-1b5c-4f73-8a26-c3f0e4d7b985");
 const TREE = workspaceId("550e8400-e29b-41d4-a716-4466554400b2");
 const MEMBER = agentId("550e8400-e29b-41d4-a716-4466554400c1");
 const MINE = agentId("550e8400-e29b-41d4-a716-4466554400c2");
@@ -33,9 +37,9 @@ function orchestratorsWorktree() {
 	tree.setPinned(false);
 	tree.setManaged(true);
 	model.addWorkspace(tree);
-	model.addAgent(TREE, MEMBER, fake, "gui");
+	addRunningAgent(model, TREE, MEMBER, fake);
 	model.setAgentManaged(MEMBER, true);
-	model.addAgent(TREE, MINE, fake, "gui");
+	addRunningAgent(model, TREE, MINE, fake);
 	return model;
 }
 
@@ -44,7 +48,7 @@ const unheldIds = (model: ReturnType<typeof scratchModel>) =>
 
 describe("what holds a Workspace open", () => {
 	const ws = (overrides: Partial<HeldWorkspace>): HeldWorkspace => ({
-		id: "w",
+		id: aWorkspaceId("w"),
 		label: "w",
 		agents: [],
 		...overrides,
@@ -52,15 +56,15 @@ describe("what holds a Workspace open", () => {
 
 	it("is Scratch, the Orchestrator's, the person's rows or an agent; nothing else", () => {
 		const snapshot = {
-			scratchWorkspaceId: "scratch",
-			orchestratorWorkspaceId: "orch",
+			scratchWorkspaceId: SCRATCH,
+			orchestratorWorkspaceId: ORCHESTRATOR,
 			workspaces: [
-				ws({ id: "scratch" }),
-				ws({ id: "orch" }),
-				ws({ id: "pinned", pinned: true }),
-				ws({ id: "managed", managed: true }),
-				ws({ id: "agent", agents: [{}] }),
-				ws({ id: "nobody" }),
+				ws({ id: SCRATCH }),
+				ws({ id: ORCHESTRATOR }),
+				ws({ id: aWorkspaceId("pinned"), pinned: true }),
+				ws({ id: aWorkspaceId("managed"), managed: true }),
+				ws({ id: aWorkspaceId("agent"), agents: [{}] }),
+				ws({ id: aWorkspaceId("nobody") }),
 			],
 		};
 		expect(unheldWorkspaces(snapshot).map((one) => one.id)).toEqual([
@@ -107,12 +111,17 @@ function harness(initial: string[]) {
 	let unheld = initial;
 	const timers: { ms: number; run: () => void; cancelled: boolean }[] = [];
 	const closed: string[] = [];
-	const notes: { line: string; failed: boolean }[] = [];
+	const notes: { line: string; failed: Reason | undefined }[] = [];
 	let refuse: string | undefined;
 	const closer = new UnheldCloser({
-		unheld: () => unheld.map((id) => ({ id, label: `ws-${id}` })),
+		unheld: () =>
+			unheld.map((id) => ({
+				id: aWorkspaceId(id),
+				label: `ws-${id}`,
+			})),
 		close: (workspace) => {
-			if (refuse !== undefined) return Promise.resolve({ problem: refuse });
+			if (refuse !== undefined)
+				return Promise.resolve({ problem: bothRead(refuse) });
 			closed.push(workspace.id);
 			unheld = unheld.filter((id) => id !== workspace.id);
 			return Promise.resolve({});
@@ -157,7 +166,7 @@ describe("a Workspace nothing holds", () => {
 		expect(h.notes).toEqual([
 			{
 				line: "[workspace.unheld_closed] ws-a: エージェントがいなくなって 60 秒、人のサイドバーにないので閉じた",
-				failed: false,
+				failed: undefined,
 			},
 		]);
 	});
@@ -196,7 +205,9 @@ describe("a Workspace nothing holds", () => {
 		h.closer.observe();
 		await h.fire();
 		expect(h.closed).toEqual([]);
-		expect(h.notes.map((one) => one.failed)).toEqual([true]);
+		expect(h.notes.map((one) => one.failed?.shown)).toEqual([
+			"ws-a: unsaved editors: a.ts",
+		]);
 		expect(h.notes[0]?.line).toContain("unsaved editors: a.ts");
 		h.closer.observe();
 		expect(h.timers).toHaveLength(0);

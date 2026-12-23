@@ -7,6 +7,7 @@
  * arguments — as Antigravity's (`agy acp`) is.
  */
 
+import { conversationWith } from "../ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,8 @@ import type {
 	TranscriptEntry,
 } from "../../../../model/conversation.js";
 import { LocalRuntime } from "../../../runtime/local.js";
-import { AgentConversation, hostOn } from "../conversation.js";
+import type { AgentConversation } from "../conversation.js";
+import { hostOn } from "../conversationHost.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -29,8 +31,8 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "../hostGroups.testKit.js";
-import { HostLink, HostLinkFailure } from "../hostLink.js";
-import { resumeOff } from "../limitResumeTestKit.js";
+import type { GoalJudge } from "../goalKeeper.js";
+import { HostLink } from "../hostLink.js";
 import { AcpAdapter } from "./adapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
@@ -76,7 +78,10 @@ interface Started {
 }
 
 /** One GUI Agent on the fake agent: its host started as tmux would, and DevHub following it. */
-function start(env: Readonly<Record<string, string>> = {}): Started {
+function start(
+	env: Readonly<Record<string, string>> = {},
+	judge?: GoalJudge,
+): Started {
 	mkdirSync(SCRATCH_ROOT, { recursive: true });
 	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-acp-"));
 	scratch.push(home);
@@ -98,21 +103,20 @@ function start(env: Readonly<Record<string, string>> = {}): Started {
 		cwd: workspace,
 		env: { ...process.env, ...env },
 	});
-	const conversation = new AgentConversation(
-		hostOn(
+	const conversation = conversationWith({
+		host: hostOn(
 			new HostLink(new LocalRuntime(), directory),
 			(session) => guiAgentCli(profile, { env: {} }, session),
 			noHostInPlace,
 		),
-		new AcpAdapter({
+		adapter: new AcpAdapter({
 			clientVersion: "0.1.0",
 			cwd: workspace,
 			resumeSessionId: undefined,
 			kind: "acp",
 		}),
-		() => undefined,
-		resumeOff(),
-	);
+		judge,
+	});
 	conversations.push(conversation);
 	conversation.start();
 	return { conversation, host, directory, workspace, outside };
@@ -145,12 +149,7 @@ async function turn(
 	words: string,
 ): Promise<Transcript> {
 	const before = turnsEnded(conversation.reading().transcript);
-	await conversation.command({
-		kind: "send",
-		text: words,
-		images: [],
-		origin: "person",
-	});
+	await conversation.submit(words, []);
 	return until(
 		conversation,
 		(transcript) => turnsEnded(transcript) > before && idle(transcript),
@@ -190,6 +189,7 @@ describe("an agent declared by its ACP command alone", () => {
 		expect(ready.session.canRewind).toBe(false);
 		expect(ready.session.commands.map((command) => command.name)).toEqual([
 			"restart",
+			"goal",
 		]);
 
 		const after = await turn(conversation, "hello");
@@ -207,12 +207,7 @@ describe("an agent declared by its ACP command alone", () => {
 			["reject", "denied"],
 		] as const) {
 			const before = turnsEnded(conversation.reading().transcript);
-			await conversation.command({
-				kind: "send",
-				text: "edit",
-				images: [],
-				origin: "person",
-			});
+			await conversation.submit("edit", []);
 			const asking = await until(
 				conversation,
 				(transcript) => transcript.requests.length > 0,
@@ -286,19 +281,14 @@ describe("an agent declared by its ACP command alone", () => {
 		expect(said(after).at(-1)).toMatch(/^refused: -32601 /u);
 		expect(notices(after).map((notice) => noticeAccount(notice))).toEqual([
 			"Fake ACP Agent 0.0.1 reported `_fake/odd_notice`",
-			"Fake ACP Agent 0.0.1 asked DevHub for `_fake/odd_request`, which DevHub does not offer; it was refused.",
+			"Fake ACP Agent 0.0.1 asked DevHub for `_fake/odd_request`, which DevHub does not serve; DevHub refused it.",
 		]);
 	}, 30_000);
 
 	it("cancels a running turn", async () => {
 		const { conversation } = start();
 		await until(conversation, idle);
-		await conversation.command({
-			kind: "send",
-			text: "wait",
-			images: [],
-			origin: "person",
-		});
+		await conversation.submit("wait", []);
 		await until(conversation, (transcript) =>
 			said(transcript).includes("waiting"),
 		);
@@ -330,6 +320,50 @@ describe("an agent declared by its ACP command alone", () => {
 		expect(said(await turn(conversation, "hello"))).toEqual(["Hello", "Hello"]);
 	}, 30_000);
 
+	it("works toward a goal DevHub keeps, until a check finds it met", async () => {
+		const verdicts = ["NOT_YET: 1 つ残っている", "MET: 終わった"];
+		const { conversation } = start(
+			{},
+			{
+				ready: () => Promise.resolve(),
+				ask: () => Promise.resolve(verdicts.shift() ?? ""),
+			},
+		);
+		const { session } = await until(conversation, idle);
+		expect(session.goals).toEqual({ by: "devhub", pause: true, budget: false });
+		expect(session.commands).toContainEqual(
+			expect.objectContaining({ name: "goal", route: "goal" }),
+		);
+		await conversation.command({
+			kind: "goal",
+			request: { action: "set", objective: "work", tokenBudget: undefined },
+		});
+		const transcript = await until(
+			conversation,
+			({ goal }) => goal?.status === "complete",
+		);
+		expect(transcript.goal).toMatchObject({ checks: 1, tokensUsed: 2000 });
+		// Its words are DevHub's, and read back as DevHub's: the protocol's `_meta`.
+		expect(
+			transcript.entries.flatMap((entry) =>
+				entry.kind === "user" ? [entry.origin] : [],
+			),
+		).toEqual(["goal", "goal"]);
+		expect(transcript.session.goals?.budget).toBe(true);
+	});
+
+	it("starts no goal nothing could judge", async () => {
+		const { conversation } = start();
+		await until(conversation, idle);
+		await expect(
+			conversation.command({
+				kind: "goal",
+				request: { action: "set", objective: "work", tokenBudget: undefined },
+			}),
+		).rejects.toThrow(/the goal was not started/u);
+		expect(conversation.reading().transcript.goal).toBeUndefined();
+	});
+
 	it("not signed in, stops with the sign-in methods it advertised", async () => {
 		const { conversation } = start({ FAKE_ACP_AUTH: "required" });
 		const broken = await until(
@@ -342,7 +376,7 @@ describe("an agent declared by its ACP command alone", () => {
 		});
 		const detail =
 			broken.state.phase === "broken" ? broken.state.failure.detail : "";
-		expect(detail).toContain("Fake ACP Agent 0.0.1 はサインインしていません");
+		expect(detail).toContain("Fake ACP Agent 0.0.1 の応答: “");
 		expect(detail).toContain(
 			"`fake-login` (Fake login: Run `fake-acp-agent --login` in a terminal)",
 		);
@@ -351,28 +385,15 @@ describe("an agent declared by its ACP command alone", () => {
 	it("crashing mid-turn ends its host with the exit code and its last words", async () => {
 		const { conversation, directory } = start();
 		await until(conversation, idle);
-		await conversation.command({
-			kind: "send",
-			text: "crash",
-			images: [],
-			origin: "person",
-		});
+		await conversation.submit("crash", []);
 		const link = new HostLink(new LocalRuntime(), directory);
 		let ending: Awaited<ReturnType<HostLink["ending"]>> | undefined;
 		for (let tries = 0; tries < 400 && ending === undefined; tries += 1) {
-			try {
-				ending = await link.ending();
-			} catch (failure) {
-				// Only "not over yet" is waited out; anything else fails the test.
-				if (
-					!(failure instanceof HostLinkFailure) ||
-					failure.code !== "host_running"
-				)
-					throw failure;
+			ending = await link.ending();
+			if (ending === undefined)
 				await new Promise((resolve) => setTimeout(resolve, 25));
-			}
 		}
-		// What the Agent's ending notice is made of (`endingSentence`).
+		// What the conversation says of it is made of (`hostOver.ts`).
 		expect(ending).toMatchObject({ kind: "exited", code: 3 });
 		expect(ending?.kind === "exited" ? ending.stderrTail : "").toContain(
 			"fake agent crashed on purpose",

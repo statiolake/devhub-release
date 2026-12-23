@@ -7,7 +7,8 @@ import {
 	unreadSource,
 	type SnapshotKeySink,
 } from "./snapshotKeys.js";
-import { freshState } from "../../model/persistence.js";
+import { freshState } from "../../model/stateRecord.js";
+import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const ONE = "550e8400-e29b-41d4-a716-4466554400a0";
 const TWO = "550e8400-e29b-41d4-a716-4466554400a1";
@@ -36,7 +37,7 @@ describe("what a start says of the keys it found in snapshots", () => {
 		const moved = (agentId: string, name: string) => ({
 			agentId,
 			name,
-			machine: "local" as const,
+			machine: THIS_MACHINE,
 			given: ["env OPENAI_API_KEY"],
 			names: [`devhub://local/agent-${agentId}.openai_api_key`],
 			unread: [],
@@ -49,7 +50,7 @@ describe("what a start says of the keys it found in snapshots", () => {
 					{
 						agentId: THREE,
 						name: "Codex 3",
-						machine: "ssh:build.example.com",
+						machine: machineOfHost("build.example.com"),
 						given: ["env OPENAI_API_KEY"],
 						reason: "the Keychain refused to keep it",
 					},
@@ -59,19 +60,22 @@ describe("what a start says of the keys it found in snapshots", () => {
 			{
 				label: "Keychain",
 				session: (id) => `devhub-pty:${id}`,
-				where: (machine) => machine.replace(/^ssh:/u, ""),
 			},
 		);
 		// One notice: every notice of one code is one notice on the page.
 		expect(sink.migrations).toHaveLength(1);
 		const [text] = sink.migrations;
 		expect(text).toContain("The file was written by an older DevHub.");
-		expect(text).toContain("The Agent Codex was started");
-		expect(text).toContain("The Agent Codex 2 was started");
+		expect(text).toContain(
+			"エージェント Codex はキーを平文で渡されて起動していた",
+		);
+		expect(text).toContain(
+			"エージェント Codex 2 はキーを平文で渡されて起動していた",
+		);
 		expect(text).not.toContain("Codex 3");
 		expect([...sink.conditions.keys()]).toEqual([heldSource(THREE)]);
 		expect(sink.conditions.get(heldSource(THREE))).toContain(
-			`devhub-pty:${THREE} on build.example.com`,
+			`build.example.com の devhub-pty:${THREE}`,
 		);
 		expect(sink.conditions.get(heldSource(THREE))).toContain(
 			"the Keychain refused to keep it",
@@ -84,7 +88,6 @@ describe("what a start says of the keys it found in snapshots", () => {
 		announceSnapshotKeys(sink, { moved: [], held: [] }, [], {
 			label: "file",
 			session: (id) => id,
-			where: (machine) => machine,
 		});
 		expect(sink.migrations).toEqual([]);
 		expect(sink.conditions.size).toBe(0);

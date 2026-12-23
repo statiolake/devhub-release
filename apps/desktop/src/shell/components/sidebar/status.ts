@@ -1,24 +1,18 @@
-import type { AgentSnapshot, AgentStatus } from "../../../ipc/appShell";
-import type { OrchestratorBoardWire } from "../../../ipc/contract";
+import type { AgentWire } from "../../../ipc/appShell";
+import { agentStatusWord, type AgentStatus } from "../../../model/agentStatus";
+import type { OrchestratorBoardWire } from "../../../ipc/orchestratorBoard";
+import { agentTask } from "../../../model/boardReading";
+import {
+  LAUNCH_FAILED_WORD,
+  launchNote,
+} from "../../../model/agentLaunchWords";
 import {
   agentStatus,
-  troubleStoppedTasks,
+  troubleStopped,
   TROUBLE_STOPPED_WORD,
-  type Status,
+  unreadShows,
+  type SaidStatus,
 } from "../StatusMark";
-
-const STATUS_LABELS: Record<AgentStatus, string> = {
-  working: "処理中",
-  background: "バックグラウンド",
-  waiting: "応答待ち",
-  idle: "待機",
-  error: "エラー",
-  unknown: "不明",
-};
-
-export function statusLabel(status: AgentStatus): string {
-  return STATUS_LABELS[status];
-}
 
 /**
  * An Agent's one mark and its word. An Agent whose task is stopped on a
@@ -27,27 +21,37 @@ export function statusLabel(status: AgentStatus): string {
  * whatever the Agent itself is doing.
  */
 export function agentMark(
-  agent: Pick<AgentSnapshot, "id" | "status" | "unread">,
-  board: Pick<
-    OrchestratorBoardWire,
-    "agentStates" | "answer" | "inProgress" | "waiting"
-  >,
-): { readonly status: Status; readonly word: string } {
-  const task = board.agentStates?.[agent.id]?.task?.id;
-  if (
-    task !== undefined &&
-    troubleStoppedTasks(board).some((one) => one.id === task)
-  )
+  agent: Pick<AgentWire, "id" | "drawn" | "launch">,
+  board: Pick<OrchestratorBoardWire, "agentStates" | "tasks">,
+): SaidStatus {
+  if (troubleStopped(agentTask(board, agent.id)))
     return { status: "failed", word: TROUBLE_STOPPED_WORD };
-  return {
-    status: agentStatus(agent.status, agent.unread),
-    word: agentWord(agent.status, agent.unread),
-  };
+  return ownMark(agent);
+}
+
+/**
+ * An Agent's mark by itself, no task asked about: its launch while it has not
+ * started (Busy: the spinner in the mark's place), then its status.
+ */
+export function ownMark(
+  agent: Pick<AgentWire, "drawn" | "launch">,
+): SaidStatus {
+  switch (agent.launch?.kind) {
+    case "under_way":
+      return { status: "working", word: launchNote(agent.launch.step) };
+    case "failed":
+      return { status: "failed", word: LAUNCH_FAILED_WORD };
+    case undefined:
+      return {
+        status: agentStatus(agent.drawn.status, agent.drawn.unread),
+        word: agentWord(agent.drawn.status, agent.drawn.unread),
+      };
+  }
 }
 
 /**
  * What an Agent's mark says: its status, "unread" with it when that is
- * what the mark draws (idle, gone idle unseen: `agentStatus`), and whose
+ * what the mark draws (`unreadShows`), and whose
  * it is where it is not an Agent's own row ("ターミナル: 処理中").
  */
 export function agentWord(
@@ -55,9 +59,8 @@ export function agentWord(
   unread?: AgentStatus | undefined,
   subject?: string,
 ): string {
-  const said =
-    status === "idle" && unread !== undefined
-      ? `${statusLabel(status)}、未読`
-      : statusLabel(status);
+  const said = unreadShows(status, unread)
+    ? `${agentStatusWord(status)}、未読`
+    : agentStatusWord(status);
   return subject === undefined ? said : `${subject}: ${said}`;
 }

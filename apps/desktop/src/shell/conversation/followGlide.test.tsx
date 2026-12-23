@@ -12,8 +12,13 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_GLIDE_EASING, FOLLOW_GLIDE_MS } from "./followGlide";
-import { draw, fakeResizeObserver } from "./surfaceTestKit";
-import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
+import { draw, fakeResizeObserver } from "./surface.testKit";
+import {
+  assistant,
+  entryEvent,
+  foldedTranscript,
+  user,
+} from "./transcripts.fixture";
 
 interface Recorded {
   readonly frames: Keyframe[];
@@ -130,19 +135,22 @@ function geometry(element: HTMLElement) {
   };
 }
 
-const HISTORY = [put(user("u1", "one")), put(assistant("a1", "reply"))];
+const HISTORY = [
+  entryEvent(user("u1", "one")),
+  entryEvent(assistant("a1", "reply")),
+];
 
 describe("following an entry that arrives", () => {
   it("draws nothing gliding as the transcript is first drawn", () => {
-    draw(transcriptOf(HISTORY));
+    draw(foldedTranscript(HISTORY));
     expect(glides).toEqual([]);
   });
 
   it("is at the end at once, drawn where it was seen, and let go to its place", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     box.grow(64);
-    view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+    view.redraw(foldedTranscript([...HISTORY, entryEvent(user("u2", "two"))]));
     laidOut();
     // The real scroll position is the end already...
     expect(box.top).toBe(box.bottom());
@@ -161,16 +169,16 @@ describe("following an entry that arrives", () => {
   });
 
   it("starts an interrupting glide from where the running one has it drawn", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     box.grow(64);
-    const two = [...HISTORY, put(user("u2", "two"))];
-    view.redraw(transcriptOf(two));
+    const two = [...HISTORY, entryEvent(user("u2", "two"))];
+    view.redraw(foldedTranscript(two));
     laidOut();
     // A frame or two in, the first glide has the transcript 40px down.
     drawnAt = "matrix(1, 0, 0, 1, 0, 40)";
     box.grow(30);
-    view.redraw(transcriptOf([...two, put(assistant("a2", "ok"))]));
+    view.redraw(foldedTranscript([...two, entryEvent(assistant("a2", "ok"))]));
     laidOut();
     expect(glides).toHaveLength(2);
     expect(glides[0]!.cancelled).toBe(true);
@@ -182,13 +190,31 @@ describe("following an entry that arrives", () => {
     expect(box.top).toBe(box.bottom());
   });
 
+  it("comes down in one glide when what was at the end shrinks", () => {
+    const view = draw(foldedTranscript(HISTORY));
+    const box = geometry(scroller());
+    box.grow(64);
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "a request"))]),
+    );
+    laidOut();
+    box.grow(-100);
+    view.redraw(
+      foldedTranscript([...HISTORY, entryEvent(assistant("a2", "answered"))]),
+    );
+    laidOut();
+    expect(box.top).toBe(box.bottom());
+    expect(glides.at(-1)!.frames.at(-1)).toEqual({ transform: "none" });
+    expect(glides).toHaveLength(2);
+  });
+
   it("follows text streaming into an entry by the scroll alone", () => {
     const streaming = (text: string) =>
-      transcriptOf([
+      foldedTranscript([
         ...HISTORY,
-        put(assistant("a2", text, { streaming: true })),
+        entryEvent(assistant("a2", text, { streaming: true })),
       ]);
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     box.grow(40);
     view.redraw(streaming("The"));
@@ -203,7 +229,7 @@ describe("following an entry that arrives", () => {
   });
 
   it("does not move a transcript the person has scrolled up in", () => {
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
@@ -211,7 +237,9 @@ describe("following an entry that arrives", () => {
       vi.advanceTimersByTime(1_000);
       const held = box.top;
       box.grow(64);
-      view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+      view.redraw(
+        foldedTranscript([...HISTORY, entryEvent(user("u2", "two"))]),
+      );
       laidOut();
       expect(box.top).toBe(held);
       expect(glides).toEqual([]);
@@ -222,17 +250,17 @@ describe("following an entry that arrives", () => {
 
   it("jumps under Reduce Motion", () => {
     reduced = true;
-    const view = draw(transcriptOf(HISTORY));
+    const view = draw(foldedTranscript(HISTORY));
     const box = geometry(scroller());
     box.grow(64);
-    view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+    view.redraw(foldedTranscript([...HISTORY, entryEvent(user("u2", "two"))]));
     laidOut();
     expect(box.top).toBe(box.bottom());
     expect(glides).toEqual([]);
   });
 
   it("keeps the transcript in a box that clips what the glide moves past the end", () => {
-    draw(transcriptOf(HISTORY));
+    draw(foldedTranscript(HISTORY));
     const transcript = document.querySelector(".conversation-transcript")!;
     expect(transcript.parentElement).toHaveClass("conversation-follow");
     expect(transcript.parentElement!.parentElement).toBe(scroller());

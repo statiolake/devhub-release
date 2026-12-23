@@ -24,15 +24,12 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type {
-  CursorState,
-  DrawnPin,
-  PageOverlayApi,
-  PageOverlayWire,
-} from "../ipc/contract";
+import type { CursorState, DrawnPin } from "../ipc/pageOverlay";
+import type { PageOverlayApi, PageOverlayWire } from "../ipc/pageOverlay";
 import { toAppError } from "../shell/failure";
 import { pageBridge } from "../shell/bridge";
-import type { PageBridge } from "../ipc/contract";
+import type { Bridge } from "../ipc/calls";
+import type { PAGE_CALLS } from "../ipc/page";
 import { Hand } from "../shell/pageHost/browserIcons";
 import { pinMark } from "../model/pinMark";
 import "../shell/styles/tokens.css";
@@ -44,7 +41,9 @@ import "./pageOverlay.css";
 const MOVED_PX = 3;
 
 function raise(error: unknown): void {
-  pageBridge<PageBridge>("current").raiseFailure(toAppError(error));
+  pageBridge<Bridge<typeof PAGE_CALLS>>("current").raiseFailure(
+    toAppError(error),
+  );
 }
 
 export function PageOverlayApp({
@@ -115,13 +114,12 @@ export function PageOverlayApp({
       </div>
       <div className="browser-note browser-guard-note">
         <div className="browser-note-text">
-          {over.actor === "" ? "エージェント" : over.actor}{" "}
-          が操作中です。ページを操作するには引き継いでください。
+          {over.actor} が操作中です。ページを操作するには引き継いでください。
         </div>
         <button
           type="button"
-          className="browser-action"
-          data-tone="accent"
+          className="mac-button"
+          data-kind="primary"
           // A press on DevHub's own button, not a focus to keep.
           onMouseDown={(event) => {
             event.preventDefault();
@@ -273,7 +271,7 @@ function Pointer({
       className="browser-agent-cursor"
       style={{
         transform: `translate(${at.x - 3}px, ${at.y - 2}px)`,
-        transitionDuration: `${glideMs}ms`,
+        transitionDuration: `calc(${glideMs}ms * var(--motion-travel))`,
       }}
     >
       <svg width="22" height="22" viewBox="0 0 22 22">

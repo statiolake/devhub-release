@@ -16,16 +16,22 @@ import { nameWithKeys } from "../../../model/keybindings";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppAppearance, AppSnapshot } from "../../../ipc/appShell";
+import { displayKeys } from "../../../model/keyNotation";
+import type { Bridge } from "../../../ipc/calls";
+import type { COMMAND_RUN_CALLS } from "../../../ipc/commandLine";
+import type { AppAppearanceWire, AppSnapshotWire } from "../../../ipc/appShell";
+import type { ChordKeysWire } from "../../../ipc/window";
 import type { ShellPageBridge } from "../../../ipc/contract";
 import { ShellPageProvider } from "../../ShellPageContext";
-import { modelCommitted } from "../../model/modelFixture";
+import { modelCommitted } from "../../model/model.fixture";
 import { bellAnchor, notificationsTitle, TitleBar } from "./TitleBar";
 import {
   ON_SCRATCH,
   SCRATCH_ID,
   scratchWorkspace,
-} from "../sidebar/scratchFixture";
+} from "../sidebar/scratch.fixture";
+import { stands } from "../../state.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 /** The bindings in effect as main says them: one rebound from the default. */
 const KEYS = {
@@ -44,12 +50,11 @@ const SNAPSHOT = {
   scratchWorkspaceId: SCRATCH_ID,
   workspaces: [scratchWorkspace()],
   keysByLine: KEYS,
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
 const APPEARANCE = {
-  sequence: 1,
   titleBar: "shown",
-} as unknown as AppAppearance;
+} as unknown as AppAppearanceWire;
 
 function mount(
   collapsed: boolean,
@@ -63,26 +68,26 @@ function mount(
   let publishTitle: (title: string) => void = () => undefined;
   const runCommandLine = vi.fn(async () => null);
 
-  const client = {
-    getSnapshot: async () => SNAPSHOT,
-    getAppearance: async () => APPEARANCE,
-    getAgentProfiles: async () => ({ sequence: 1, profiles: [] }),
-    replay: async () => ({ cursor: 0, events: [], snapshot: SNAPSHOT }),
-    dispatch: vi.fn(async () => ({ kind: "updated", snapshot: SNAPSHOT })),
-    onSnapshot: () => () => undefined,
-    onTheme: () => () => undefined,
-    onAppearance: () => () => undefined,
-    getWindowTitle: async () => "index.ts — devhub — DevHub",
-    onWindowTitle: (listener: (title: string) => void) => {
-      publishTitle = listener;
-      return () => undefined;
+  const client = fakeOf<ShellPageBridge & Bridge<typeof COMMAND_RUN_CALLS>>(
+    "ShellPageBridge",
+    {
+      dispatch: vi.fn(async () => ({ kind: "updated", snapshot: SNAPSHOT })),
+      onSnapshot: stands(SNAPSHOT),
+      onTheme: () => () => undefined,
+      runCommandLine,
+      onAppearance: stands(APPEARANCE),
+      onChordKeys: (listener: (keys: ChordKeysWire | undefined) => void) => {
+        pushKeys = listener;
+        return () => undefined;
+      },
+      onWindowTitle: (listener: (title: string) => void) => {
+        publishTitle = listener;
+        // As main tells it: once the bar has begun to listen.
+        queueMicrotask(() => listener("index.ts — devhub — DevHub"));
+        return () => undefined;
+      },
     },
-    onAgentProfiles: () => () => undefined,
-    onWorkspacePicker: () => () => undefined,
-    getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-    onRepositoryStatus: () => () => undefined,
-    runCommandLine,
-  } as unknown as ShellPageBridge;
+  );
 
   // The bridge is what a page has, so the fake is installed the way the
   // preload installs the real one.
@@ -116,6 +121,9 @@ async function answered(): Promise<void> {
   await modelCommitted();
 }
 
+/** The Model hears the keys once, for every test of the file. */
+let pushKeys: (keys: ChordKeysWire | undefined) => void = () => undefined;
+
 const button = () =>
   screen.getByRole("button", { name: "サイドバーの表示切替" });
 const back = () => screen.getByRole("button", { name: "戻る" });
@@ -125,6 +133,22 @@ const name = () => document.querySelector(".title-bar-name");
 
 describe("the title bar DevHub draws", () => {
   afterEach(cleanup);
+
+  it("shows the keys of a sequence that waits for its next one, until it ends", async () => {
+    mount(false);
+    await answered();
+    expect(screen.queryByRole("status")).toBeNull();
+    for (const keys of ["⌘Q", "⌘Q X"]) {
+      act(() => pushKeys({ keys, digits: [] }));
+      await modelCommitted();
+      expect(await screen.findByText(`${displayKeys(keys)} …`)).toBe(
+        screen.getByRole("status"),
+      );
+    }
+    act(() => pushKeys(undefined));
+    await modelCommitted();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 
   it("letters the name main gave the window, and follows it", async () => {
     const bar = mount(false);

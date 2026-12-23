@@ -113,6 +113,9 @@ function candidates(base: string): string[] {
  */
 type DirCache = Map<string, string[] | null>;
 
+/** What a specifier's path is on disk: another spelling, or nothing to say. */
+type SpecifierCache = Map<string, string | undefined>;
+
 function lookup(
   cache: DirCache,
   root: string,
@@ -173,11 +176,27 @@ function isLocal(spec: string, rooted: boolean): boolean {
   return rooted || !spec.startsWith("/");
 }
 
+/** The real spelling of `base` where only the case is another's. */
+function misspelt(
+  cache: DirCache,
+  root: string,
+  base: string,
+): string | undefined {
+  let wrong: string | undefined;
+  for (const cand of candidates(base)) {
+    const hit = lookup(cache, root, cand);
+    if (hit?.kind === "exact") return undefined;
+    if (hit?.kind === "case") wrong ??= hit.real;
+  }
+  return wrong;
+}
+
 /** Every relative specifier in `file` (repo-relative) whose case is wrong. */
 export function checkFile(
   root: string,
   file: string,
   cache: DirCache = new Map(),
+  known: SpecifierCache = new Map(),
 ): SpecifierFinding[] {
   const ext = posix.extname(file);
   let patterns: RegExp[];
@@ -206,19 +225,9 @@ export function checkFile(
         ? posix.normalize(posix.join(posix.dirname(file), spec.slice(1)))
         : posix.normalize(posix.join(posix.dirname(file), spec));
       if (base.startsWith("..")) continue;
-      let wrong: string | undefined;
-      let found = false;
-      for (const cand of candidates(base)) {
-        const hit = lookup(cache, root, cand);
-        if (hit?.kind === "exact") {
-          found = true;
-          break;
-        }
-        if (hit?.kind === "case") wrong ??= hit.real;
-      }
-      if (!found && wrong !== undefined) {
-        out.push({ file, specifier: raw, real: wrong });
-      }
+      if (!known.has(base)) known.set(base, misspelt(cache, root, base));
+      const wrong = known.get(base);
+      if (wrong !== undefined) out.push({ file, specifier: raw, real: wrong });
     }
   }
   return out;
@@ -262,7 +271,8 @@ describe("case-insensitive filesystems (macOS)", () => {
   it("spells every relative specifier exactly as the file on disk", () => {
     const findings = (() => {
       const cache: DirCache = new Map();
-      return files.flatMap((f) => checkFile(REPO, f, cache));
+      const known: SpecifierCache = new Map();
+      return files.flatMap((f) => checkFile(REPO, f, cache, known));
     })();
     expect(
       findings,

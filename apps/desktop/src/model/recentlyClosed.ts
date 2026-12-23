@@ -1,6 +1,7 @@
 /**
  * What was closed lately, so that `Cmd+Q Shift+T` can open it again — the
- * browser's Reopen Closed Tab, for Workspaces and Agents.
+ * browser's Reopen Closed Tab, for Workspaces, Agents and the pages of their
+ * tabs (a file, a terminal, a web page).
  *
  * A stack, newest first and bounded (`RECENTLY_CLOSED_LIMIT`): each reopen
  * takes the newest entry, so pressing the chord again goes further back. It is
@@ -23,14 +24,27 @@
  * - **An Agent**: the place of its Workspace (by place, not id — a Workspace
  *   closed and opened again is a new id for the same folder), the profile it
  *   was started from, its name and whether a person gave that name
- *   (`Agent.named`), whether it was a terminal or DevHub's conversation view,
- *   and the session id its CLI named — Claude's session, Codex's thread —
- *   which is what makes it something that can come back at all.
+ *   (`Agent.named`), where it was among its Workspace's rows and tabs, and
+ *   the session id its CLI named — Claude's session, Codex's thread —
+ *   which is what makes it something that can come back at all. And what of
+ *   DevHub's own was in its journal and goes on with the session: its loop
+ *   and its goal, both stopped, so that nothing is sent till somebody asks.
+ *
+ * - **A page the person closed** (`ClosedPageRecord`): its Workspace's place,
+ *   what the tab called it, where the tab was, and what its kind needs to open
+ *   it again: a file's path (the Editor's buffer keeps the cursor), a web
+ *   page's address, the folder a terminal was in. Only the person's own close
+ *   is remembered, never an Agent's or a program's end; and nothing of a
+ *   secret browser tab is.
  *
  * # The decisions
  *
+ * **A terminal comes back as a new shell in its folder.** Its program ended
+ * with the close, so its row says 「新しいターミナル」, never that the old one is
+ * kept.
+ *
  * **An Agent comes back only as the session it was.** Reopening is resuming,
- * the way Restart Session and Continue in Terminal resume: an Agent with no
+ * the way Restart Session resumes: an Agent with no
  * session id (its CLI had not said anything yet, or is a kind DevHub cannot
  * resume), or whose session is gone, is not started afresh under its old name
  * — that would be a new conversation pretending to be the closed one. The
@@ -52,7 +66,7 @@
  * branch, and the branch is the work: the entry remembers the repository and
  * the branch, and reopening makes the worktree again at the same path — where
  * the CLIs look for the Agents' sessions — the way the Workspace picker's
- * branch row and a resumed session of a gone worktree do (`resumeFolder`).
+ * branch row and a resumed session of a gone worktree do (`sessionWorktree`).
  * Remembering only folders that survived their close made `Cmd+Q Shift+T`
  * do nothing after closing any worktree, which since the picker's branch rows
  * is most Workspaces. A detached worktree (no branch) has nothing to make
@@ -69,73 +83,161 @@
  * the model's, because nothing on screen is drawn from it but its picker.
  */
 
-import {
-  AGENT_PRESENTATIONS,
-  AGENT_PROFILE_KINDS,
-  type AgentPresentation,
-  type AgentProfileKind,
-} from "./domain.js";
+import type { SessionId } from "./ids.js";
+import { abbreviateHome, locationKey, locationLabel } from "./location.js";
+import { AGENT_PROFILE_KINDS, isFollowedKind } from "./agentProfile.js";
+import { readTrail } from "./browserTrail.js";
+import { agoWords } from "./clockTime.js";
 import type { WorktreeDisposition } from "./intents.js";
-import { isFollowedKind } from "./sessionNames.js";
+import { pageKindWords } from "./pageKinds.js";
+import { cliSession } from "./sessionNames.js";
+import {
+  absolutePath,
+  storedAgentName,
+  checked,
+  lenient,
+  listOf,
+  memberOf,
+  notesOf,
+  number,
+  optional,
+  record,
+  tagged,
+  text,
+  type ReadBy,
+} from "./stateReading.js";
 
 /** How many closed things are remembered. The oldest is forgotten first. */
-export const RECENTLY_CLOSED_LIMIT = 20;
+export const RECENTLY_CLOSED_LIMIT = 50;
 
 /** What an Agent's id may spell, as `devhub:agent/` reads one. */
 const AGENT_ID = /^[A-Za-z0-9-]{4,64}$/u;
 
+/** A path, a branch or a host: never the empty one. */
+const said = checked(text, (one) => one !== "", "not empty");
+
 /** Where a closed Workspace was. */
-export type ClosedPlaceRecord =
-  | { kind: "local"; path: string }
-  | { kind: "ssh"; host: string; path: string };
+const place = tagged("kind", {
+  local: { path: absolutePath },
+  ssh: { host: said, path: absolutePath },
+});
+
+export type ClosedPlaceRecord = ReadBy<typeof place>;
 
 /** A closed Agent, as reopening it needs it. */
-export interface ClosedAgentRecord {
-  profile_id: string;
-  profile_kind: AgentProfileKind;
-  display_name: string;
+const index = (value: unknown): number | undefined =>
+  Number.isSafeInteger(value) && (value as number) >= 0
+    ? (value as number)
+    : undefined;
+
+const closedAgent = record({
+  profile_id: text,
+  profile_kind: memberOf(AGENT_PROFILE_KINDS),
+  display_name: storedAgentName,
   /** The name is a person's word, not DevHub's label. See `Agent.named`. */
-  named?: boolean;
-  presentation: AgentPresentation;
+  named: lenient<boolean>((value) => (value === true ? true : undefined)),
   /** Claude's session id, Codex's thread id. Absent: nothing to resume. */
-  session?: string;
+  session: optional(cliSession),
   /**
    * The id it had, which a `devhub:agent/<id>` link names it by
    * (`model/devhubLink.ts`): a link to it, opened once it is closed, reopens
-   * it (`closedAgentNamed`). Absent in an entry written before links could.
+   * it (`closedAgentNamed`). Absent in an entry written before links could,
+   * and where it does not read: that is only a link that cannot find it.
    */
-  agent_id?: string;
+  agent_id: lenient((value) =>
+    typeof value === "string" && AGENT_ID.test(value) ? value : undefined,
+  ),
+  /**
+   * Its loop and DevHub's goal, stopped, as the journal of the Agent that
+   * goes on with its session takes them (`ConversationFacts.carries`).
+   */
+  carries: lenient((value) =>
+    Array.isArray(value) && value.length > 0 && value.every(isJournalLine)
+      ? (value as readonly string[])
+      : undefined,
+  ),
+});
+
+function isJournalLine(value: unknown): value is string {
+  if (typeof value !== "string" || value.includes("\n")) return false;
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
+
+export type ClosedAgentRecord = ReadBy<typeof closedAgent>;
 
 /** A deleted worktree, as making it again needs it. */
-export interface ClosedWorktreeRecord {
+const closedWorktree = record({
   /** The repository's main worktree, where git is run to make it again. */
-  repository: string;
-  branch: string;
-}
+  repository: absolutePath,
+  branch: said,
+});
 
-export type ClosedEntryRecord =
-  | {
-      kind: "workspace";
-      /** When it was closed, in ms since the epoch. */
-      closed_at: number;
-      place: ClosedPlaceRecord;
-      /** The Agents that were running in it when it closed, in sidebar order. */
-      agents: ClosedAgentRecord[];
-      /**
-       * The worktree its close deleted, to be made again at `place.path`:
-       * the repository's main worktree and the branch it had checked out.
-       * Absent: its folder was left where it was.
-       */
-      worktree?: ClosedWorktreeRecord;
-    }
-  | {
-      kind: "agent";
-      closed_at: number;
-      /** Its Workspace's place. */
-      place: ClosedPlaceRecord;
-      agent: ClosedAgentRecord;
-    };
+export type ClosedWorktreeRecord = ReadBy<typeof closedWorktree>;
+
+/** A closed page, as its kind opens it again (`PageKindPort.closed`). */
+const closedPage = tagged("of", {
+  /** Where it was: a folder, or the container's shell. */
+  terminal: {
+    cwd: optional(absolutePath),
+    container: lenient<true>((value) => (value === true ? true : undefined)),
+  },
+  /** The file; absent: the file tree. */
+  editor: { path: optional(absolutePath) },
+  /** Where it was, and its Back and Forward if it had any. */
+  browser: { url: said, trail: lenient(readTrail) },
+  /** The extension whose page it is, by its repository. */
+  page: { page: said },
+});
+
+export type ClosedPageRecord = ReadBy<typeof closedPage>;
+
+/** A closed web page. */
+export type ClosedWebPage = Extract<ClosedPageRecord, { of: "browser" }>;
+
+const closedEntry = tagged("kind", {
+  workspace: {
+    /** When it was closed, in ms since the epoch. */
+    closed_at: number,
+    place,
+    /** The Agents that were running in it when it closed, in sidebar order. */
+    agents: listOf(closedAgent),
+    /**
+     * The worktree its close deleted, to be made again at `place.path`:
+     * the repository's main worktree and the branch it had checked out.
+     * Absent: its folder was left where it was.
+     */
+    worktree: optional(closedWorktree),
+  },
+  agent: {
+    closed_at: number,
+    /** Its Workspace's place. */
+    place,
+    agent: closedAgent,
+    /**
+     * Where it was among its Workspace's rows and tabs, from 0
+     * (`AgentSpot`). Absent: not known, and it comes back last.
+     */
+    row: lenient(index),
+    tab: lenient(index),
+  },
+  page: {
+    closed_at: number,
+    /** Its Workspace's place. */
+    place,
+    page: closedPage,
+    /** What its tab called it. */
+    label: text,
+    /** Where its tab was, or the place after the tab it was a pane of. */
+    tab: lenient(index),
+  },
+});
+
+export type ClosedEntryRecord = ReadBy<typeof closedEntry>;
 
 /**
  * Whether a Workspace's close is remembered, and with which worktree.
@@ -165,16 +267,15 @@ export function closeRemembers(
   return { remember: true, worktree: { repository: mainWorktree, branch } };
 }
 
-/** What makes two places the same folder: the machine and the path. */
-export function placeKey(place: ClosedPlaceRecord): string {
-  return place.kind === "local"
-    ? place.path
-    : `ssh://${place.host}${place.path}`;
-}
-
-/** The place for a person: `host:path` when it is not this machine. */
-export function placeLabel(place: ClosedPlaceRecord): string {
-  return place.kind === "local" ? place.path : `${place.host}:${place.path}`;
+/**
+ * The place for a person, as its row in the Sidebar says it: from `home`,
+ * its machine's, and `host:path` when it is not this machine.
+ */
+export function closedPlaceLabel(
+  place: ClosedPlaceRecord,
+  home: string | undefined,
+): string {
+  return locationLabel({ ...place, path: abbreviateHome(place.path, home) });
 }
 
 /**
@@ -190,11 +291,12 @@ export function rememberClosed(
   entry: ClosedEntryRecord,
   limit: number = RECENTLY_CLOSED_LIMIT,
 ): ClosedEntryRecord[] {
-  const key = placeKey(entry.place);
+  const key = locationKey(entry.place);
   const rest =
     entry.kind === "workspace"
       ? stack.filter(
-          (each) => each.kind !== "workspace" || placeKey(each.place) !== key,
+          (each) =>
+            each.kind !== "workspace" || locationKey(each.place) !== key,
         )
       : stack;
   return [entry, ...rest].slice(0, limit);
@@ -239,41 +341,53 @@ export function agentEntriesOf(
  */
 export function resumableSession(
   agent: ClosedAgentRecord,
-): { kind: "session"; session: string } | { kind: "none"; why: string } {
+): { kind: "session"; session: SessionId } | { kind: "none"; reason: string } {
   if (!isFollowedKind(agent.profile_kind)) {
     return {
       kind: "none",
-      why: `「${agent.display_name}」は ${agent.profile_kind} の CLI で動いており、再開できるセッションが残りません。`,
+      reason: `「${agent.display_name}」は ${agent.profile_kind} の CLI で動いており、再開できるセッションが残りません。`,
     };
   }
   if (agent.session === undefined) {
     return {
       kind: "none",
-      why: `「${agent.display_name}」は閉じた時点でセッションを始めていなかったため、再開できるセッションがありません。`,
+      reason: `「${agent.display_name}」は閉じた時点でセッションを始めていなかったため、再開できるセッションがありません。`,
     };
   }
   return { kind: "session", session: agent.session };
 }
 
-/** One entry, said for a person: what the picker and the notices call it. */
-export function closedEntryLabel(entry: ClosedEntryRecord): string {
+/** One entry, said for a person: what the picker and the notices call it. `home` is its machine's. */
+export function closedEntryLabel(
+  entry: ClosedEntryRecord,
+  home: string | undefined,
+): string {
   switch (entry.kind) {
     case "workspace":
-      return `ワークスペース ${placeLabel(entry.place)}`;
+      return `ワークスペース ${closedPlaceLabel(entry.place, home)}`;
     case "agent":
-      return `${entry.agent.display_name} のエージェント「${placeLabel(entry.place)}」`;
+      return `${entry.agent.display_name} のエージェント「${closedPlaceLabel(entry.place, home)}」`;
+    case "page":
+      return entry.page.of === "terminal"
+        ? `新しいターミナル「${entry.page.cwd === undefined ? entry.label : closedPlaceLabel({ ...entry.place, path: entry.page.cwd }, home)}」`
+        : entry.page.of === "page"
+          ? entry.label
+          : `${pageKindWords(entry.page.of)}「${entry.label}」`;
   }
 }
 
-/** The picker's second line: what came with it, and when it closed. */
+/** The picker's second line: what came with it or where it was, and when it closed. */
 export function closedEntryDetail(
   entry: ClosedEntryRecord,
   now: number,
+  home: string | undefined,
 ): string {
-  const ago = closedAgo(now - entry.closed_at);
+  const ago = agoWords(now - entry.closed_at);
+  if (entry.kind === "page") {
+    return `${closedPlaceLabel(entry.place, home)} · ${closedWhen(ago)}`;
+  }
   if (entry.kind === "agent") {
-    const shown = entry.agent.presentation === "gui" ? "GUI" : "terminal";
-    return `${shown} · ${closedWhen(ago)}`;
+    return closedWhen(ago);
   }
   const count = entry.agents.length;
   const agents =
@@ -289,145 +403,15 @@ export function closedEntryDetail(
   return `${agents}${branch} · ${closedWhen(ago)}`;
 }
 
-/** How long ago, in words: "just now", "5 min ago", "yesterday". */
-export function closedAgo(ms: number): string {
-  const minutes = Math.floor(Math.max(0, ms) / 60_000);
-  if (minutes < 1) return "たった今";
-  if (minutes < 60) return `${minutes} 分前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 時間前" : `${hours} 時間前`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "昨日" : `${days} 日前`;
-}
-
-// ------------------------------------------------------------------ decoding
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAbsolute(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.startsWith("/") && !value.includes("\0")
-  );
-}
-
-function isMember<T extends string>(
-  value: unknown,
-  members: readonly T[],
-): value is T {
-  return (
-    typeof value === "string" && (members as readonly string[]).includes(value)
-  );
-}
-
-function decodePlace(value: unknown): ClosedPlaceRecord | undefined {
-  if (!isObject(value) || !isAbsolute(value["path"])) return undefined;
-  if (value["kind"] === "local") {
-    return { kind: "local", path: value["path"] };
-  }
-  if (
-    value["kind"] === "ssh" &&
-    typeof value["host"] === "string" &&
-    value["host"].length > 0
-  ) {
-    return { kind: "ssh", host: value["host"], path: value["path"] };
-  }
-  return undefined;
-}
-
-function decodeAgent(value: unknown): ClosedAgentRecord | undefined {
-  if (!isObject(value)) return undefined;
-  const {
-    profile_id: profileId,
-    profile_kind: profileKind,
-    display_name: displayName,
-    presentation,
-    session,
-    named,
-    agent_id: agentId,
-  } = value;
-  if (
-    typeof profileId !== "string" ||
-    !isMember(profileKind, AGENT_PROFILE_KINDS) ||
-    typeof displayName !== "string" ||
-    !isMember(presentation, AGENT_PRESENTATIONS) ||
-    (session !== undefined &&
-      (typeof session !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(session)))
-  ) {
-    return undefined;
-  }
-  // An id that does not read is only a link that cannot find it: the entry
-  // still reopens from Cmd+Q Shift+T.
-  const linkable = typeof agentId === "string" && AGENT_ID.test(agentId);
-  return {
-    profile_id: profileId,
-    profile_kind: profileKind,
-    display_name: displayName,
-    ...(named === true ? { named: true } : {}),
-    presentation,
-    ...(session === undefined ? {} : { session }),
-    ...(linkable ? { agent_id: agentId } : {}),
-  };
-}
-
-function decodeEntry(value: unknown): ClosedEntryRecord | undefined {
-  if (!isObject(value)) return undefined;
-  const closedAt = value["closed_at"];
-  const place = decodePlace(value["place"]);
-  if (typeof closedAt !== "number" || !Number.isFinite(closedAt) || !place) {
-    return undefined;
-  }
-  if (value["kind"] === "agent") {
-    const agent = decodeAgent(value["agent"]);
-    return agent && { kind: "agent", closed_at: closedAt, place, agent };
-  }
-  if (value["kind"] === "workspace" && Array.isArray(value["agents"])) {
-    const agents = value["agents"].map(decodeAgent);
-    if (agents.some((agent) => agent === undefined)) return undefined;
-    const worktree = value["worktree"];
-    let decodedWorktree: ClosedWorktreeRecord | undefined;
-    if (worktree !== undefined) {
-      if (
-        !isObject(worktree) ||
-        !isAbsolute(worktree["repository"]) ||
-        typeof worktree["branch"] !== "string" ||
-        worktree["branch"].length === 0
-      ) {
-        return undefined;
-      }
-      decodedWorktree = {
-        repository: worktree["repository"],
-        branch: worktree["branch"],
-      };
-    }
-    return {
-      kind: "workspace",
-      closed_at: closedAt,
-      place,
-      agents: agents as ClosedAgentRecord[],
-      ...(decodedWorktree === undefined ? {} : { worktree: decodedWorktree }),
-    };
-  }
-  return undefined;
-}
-
 /**
- * The stack as the file has it, with every entry that does not read left out.
- *
- * Never a refusal: this is a history of what was closed, not work, and a
- * state file quarantined over one unreadable line of it would lose the
- * Workspaces that *are* open to keep a list of ones that are not. An absent
- * key is the empty stack, which is what every older file means.
+ * The state file's `recently_closed`. An absent key is the empty stack, which
+ * is what every older file means.
  */
-export function decodeRecentlyClosed(value: unknown): ClosedEntryRecord[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map(decodeEntry)
-    .filter((entry): entry is ClosedEntryRecord => entry !== undefined)
-    .slice(0, RECENTLY_CLOSED_LIMIT);
-}
+export const recentlyClosed = notesOf(
+  closedEntry,
+  RECENTLY_CLOSED_LIMIT,
+  "最近閉じたもの",
+);
 
 // --- links to a closed Agent -------------------------------------------------
 
@@ -436,6 +420,33 @@ export interface ClosedAgentFound {
   /** An Agent's own entry, or the Workspace's it was closed with. */
   readonly entry: ClosedEntryRecord;
   readonly agent: ClosedAgentRecord;
+}
+
+/** Every Agent on the stack, its own entries and those closed with a Workspace, newest first. */
+function closedAgents(
+  stack: readonly ClosedEntryRecord[],
+): readonly ClosedAgentFound[] {
+  return stack.flatMap((entry) =>
+    (entry.kind === "agent"
+      ? [entry.agent]
+      : entry.kind === "workspace"
+        ? entry.agents
+        : []
+    ).map((agent) => ({ entry, agent })),
+  );
+}
+
+/** What the Agent closed last on this session of `cli` left for the one that goes on with it. */
+export function carriedInto(
+  stack: readonly ClosedEntryRecord[],
+  cli: string,
+  session: SessionId,
+): readonly string[] {
+  return (
+    closedAgents(stack).find(
+      ({ agent }) => agent.profile_kind === cli && agent.session === session,
+    )?.agent.carries ?? []
+  );
 }
 
 /**
@@ -449,11 +460,9 @@ export function closedAgentNamed(
   name: string,
 ): ClosedAgentFound | undefined {
   const lower = name.toLowerCase();
-  const all = stack.flatMap((entry) =>
-    (entry.kind === "agent" ? [entry.agent] : entry.agents)
-      .filter((agent) => agent.agent_id !== undefined)
-      .map((agent) => ({ entry, agent, id: agent.agent_id!.toLowerCase() })),
-  );
+  const all = closedAgents(stack)
+    .filter(({ agent }) => agent.agent_id !== undefined)
+    .map((one) => ({ ...one, id: one.agent.agent_id!.toLowerCase() }));
   const exact = all.find((one) => one.id === lower);
   if (exact !== undefined) return { entry: exact.entry, agent: exact.agent };
   if (lower.length < 4) return undefined;
@@ -465,6 +474,8 @@ export function closedAgentNamed(
   return { entry: one.entry, agent: one.agent };
 }
 
+const aliasId = checked(text, (id) => AGENT_ID.test(id), "an Agent's id");
+
 /**
  * A closed Agent brought back: the id it had, and the id it has now.
  *
@@ -474,10 +485,9 @@ export function closedAgentNamed(
  * one, so the pair is kept in `state.json` (`agent_aliases`) and the link
  * goes on leading to the Agent that took its place (`aliasedAgent`).
  */
-export interface AgentAliasRecord {
-  from: string;
-  to: string;
-}
+const agentAlias = record({ from: aliasId, to: aliasId });
+
+export type AgentAliasRecord = ReadBy<typeof agentAlias>;
 
 /** How many reopened Agents' old ids are remembered. The oldest goes first. */
 export const AGENT_ALIAS_LIMIT = 200;
@@ -517,21 +527,12 @@ export function aliasedAgent(
   return prefixed.length === 1 ? prefixed[0]!.to : undefined;
 }
 
-/** The aliases as the file has them; one that does not read is left out. */
-export function decodeAgentAliases(value: unknown): AgentAliasRecord[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter(
-      (alias): alias is AgentAliasRecord =>
-        isObject(alias) &&
-        typeof alias["from"] === "string" &&
-        typeof alias["to"] === "string" &&
-        AGENT_ID.test(alias["from"]) &&
-        AGENT_ID.test(alias["to"]),
-    )
-    .map((alias) => ({ from: alias.from, to: alias.to }))
-    .slice(0, AGENT_ALIAS_LIMIT);
-}
+/** The state file's `agent_aliases`. */
+export const agentAliases = notesOf(
+  agentAlias,
+  AGENT_ALIAS_LIMIT,
+  "再開したエージェントの以前の ID",
+);
 
 /** What a `devhub:agent` link naming no open Agent does. */
 export type ClosedAgentLink =
@@ -545,10 +546,10 @@ export type ClosedAgentLink =
       readonly kind: "reopen";
       readonly entry: ClosedEntryRecord;
       readonly agent: ClosedAgentRecord;
-      readonly session: string;
+      readonly session: SessionId;
     }
   /** Closed and cannot come back, or never known: said, in Japanese. */
-  | { readonly kind: "gone"; readonly why: string };
+  | { readonly kind: "gone"; readonly reason: string };
 
 /**
  * The one decision for a link to an Agent that is not open: an Agent
@@ -577,13 +578,13 @@ export function closedAgentLink(
   if (closed === undefined)
     return {
       kind: "gone",
-      why: "このエージェントは開いておらず、最近閉じたものにもありません。",
+      reason: "このエージェントは開いておらず、最近閉じたものにもありません。",
     };
   const resumable = resumableSession(closed.agent);
   if (resumable.kind === "none")
     return {
       kind: "gone",
-      why: `「${closed.agent.display_name}」は閉じられていて、再開できるセッションがありません。${resumable.why}`,
+      reason: `「${closed.agent.display_name}」は閉じられていて、再開できるセッションがありません。${resumable.reason}`,
     };
   return {
     kind: "reopen",

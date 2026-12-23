@@ -10,38 +10,47 @@ import { describe, expect, it, vi } from "vitest";
 import type {
 	PageNoticePressWire,
 	PageNoticeSaidWire,
-} from "../../ipc/contract.js";
+} from "../../ipc/pageNotices.js";
 import { NoticeBoard } from "./noticeBoard.js";
 import {
 	PageNoticeRelay,
 	SHOW_PAGE_LABEL,
 	type PageNoticeDocument,
 } from "./pageNoticeRelay.js";
+import { COPY_DETAIL_LABEL } from "../../model/noticeWords.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 function setUp() {
+	const copied: string[] = [];
 	const board = new NoticeBoard({
 		changed: () => undefined,
-		journal: { raised: () => undefined, retracted: () => undefined } as never,
-		copy: () => undefined,
+		journal: fakeOf("NoticeJournal", {
+			raised: () => undefined,
+			retracted: () => undefined,
+		}),
+		copy: (text) => {
+			copied.push(text);
+		},
 	});
 	const pressed: PageNoticePressWire[] = [];
 	const revealed: string[] = [];
+	const inView = new Set<string>();
 	const document: PageNoticeDocument = {
 		id: 7,
 		isDestroyed: () => false,
 		press: (press) => pressed.push(press),
 	};
 	const relay = new PageNoticeRelay({
-		report: (notice) => board.report(notice),
-		resolve: (key) => {
-			board.resolve(key);
+		standing: (source, notices) => {
+			board.standing(source, notices);
 		},
+		inView: (page) => inView.has(page),
 		name: (_document, page) => `名前(${page})`,
 		reveal: (_document, page) => {
 			revealed.push(page);
 		},
 	});
-	return { board, relay, document, pressed, revealed };
+	return { board, relay, document, pressed, revealed, copied, inView };
 }
 
 const billing: PageNoticeSaidWire = {
@@ -54,12 +63,42 @@ const billing: PageNoticeSaidWire = {
 };
 
 describe("a page's notices on DevHub's board", () => {
+	it("offers the way to its page only while the page is not in view", () => {
+		const { board, relay, document, pressed, inView } = setUp();
+		inView.add(billing.page);
+		relay.told(document, [{ ...billing, actions: [{ label: "待つ" }] }]);
+		const labels = () =>
+			board.toasts().map((one) => one.actions?.map((button) => button.label));
+		expect(labels()).toEqual([["待つ"]]);
+		board.act(board.toasts()[0]!.id, 0);
+		expect(pressed).toEqual([
+			{ page: billing.page, key: "api-billing", press: 0 },
+		]);
+		inView.clear();
+		relay.moved();
+		expect(labels()).toEqual([[SHOW_PAGE_LABEL, "待つ"]]);
+		// Cleared away by the person: a move says nothing of it again.
+		board.hide(board.toasts()[0]!.id, "person");
+		board.clear();
+		inView.add(billing.page);
+		relay.moved();
+		expect(board.toasts()).toEqual([]);
+		expect(board.holds(`page-notice:7:${billing.page}:api-billing`)).toBe(
+			false,
+		);
+	});
+
 	it("names its page, shows it first, and sends its own buttons back", () => {
 		const { board, relay, document, pressed, revealed } = setUp();
-		relay.told(document, [{ ...billing, actions: ["待つ"], closable: true }]);
+		relay.told(document, [
+			{ ...billing, actions: [{ label: "待つ" }], closable: true },
+		]);
 		const [toast] = board.toasts();
 		expect(toast?.summary).toBe("名前(page:w:agent:a): API キーで実行中");
-		expect(toast?.actions).toEqual([SHOW_PAGE_LABEL, "待つ"]);
+		expect(toast?.actions).toEqual([
+			{ label: SHOW_PAGE_LABEL },
+			{ label: "待つ" },
+		]);
 		board.act(toast!.id, 0);
 		board.act(toast!.id, 1);
 		expect(revealed).toEqual(["page:w:agent:a"]);
@@ -73,6 +112,27 @@ describe("a page's notices on DevHub's board", () => {
 			key: "api-billing",
 			press: "close",
 		});
+	});
+
+	it("copies what the program said with the words drawn, before its other buttons", () => {
+		const { board, relay, document, copied } = setUp();
+		relay.told(document, [
+			{
+				...billing,
+				level: "error",
+				detail: "起動できませんでした。",
+				technical: "exit code 1",
+			},
+		]);
+		const [toast] = board.toasts();
+		expect(toast?.actions).toEqual([
+			{ label: COPY_DETAIL_LABEL, copies: true },
+			{ label: SHOW_PAGE_LABEL },
+		]);
+		board.act(toast!.id, 0);
+		expect(copied).toEqual([
+			"名前(page:w:agent:a): API キーで実行中\n起動できませんでした。\nexit code 1",
+		]);
 	});
 
 	it("updates in place, resolves what is no longer declared, and says a return quietly", () => {
@@ -92,7 +152,7 @@ describe("a page's notices on DevHub's board", () => {
 		]);
 		expect(board.toasts()).toEqual([]);
 		expect(board.history()).toHaveLength(1);
-		expect(board.history()[0]?.actions).toEqual([SHOW_PAGE_LABEL]);
+		expect(board.history()[0]?.actions).toEqual([{ label: SHOW_PAGE_LABEL }]);
 		expect(board.unread()).toBe(0);
 		// The same trouble ending and coming again is new.
 		relay.told(document, []);
@@ -108,11 +168,8 @@ describe("a page's notices on DevHub's board", () => {
 		expect(board.history()[0]?.actions).toEqual([]);
 	});
 
-	it("refuses what is not a page notice", () => {
+	it("refuses two of a page under one key", () => {
 		const { relay, document } = setUp();
-		expect(() => {
-			relay.told(document, [{ ...billing, level: "warning" }]);
-		}).toThrow(/not one/u);
 		expect(() => {
 			relay.told(document, [billing, billing]);
 		}).toThrow(/share a key/u);
@@ -125,7 +182,7 @@ describe("a page's notices on DevHub's board", () => {
 			isDestroyed: () => true,
 			press: vi.fn(),
 		};
-		relay.told(gone, [{ ...billing, actions: ["待つ"] }]);
+		relay.told(gone, [{ ...billing, actions: [{ label: "待つ" }] }]);
 		const id = board.toasts()[0]!.id;
 		board.act(id, 1);
 		expect(gone.press).not.toHaveBeenCalled();

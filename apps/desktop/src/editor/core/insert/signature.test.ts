@@ -3,12 +3,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Feature, SignatureHelp } from "../languageFeatures";
+import type { Feature, SignatureHelp } from "../../../model/languageRequests";
 import {
   FakeLanguageFeatures,
   FakeSignature,
-} from "../testing/languageFeatures";
-import { vim } from "../testing/vim";
+} from "../languageFeatures.testKit";
+import { vim } from "../vim.testKit";
 import { signatureMarkdown } from "./signature";
 
 function setup(provided: readonly Feature[] = ["signatureHelp"]) {

@@ -1,0 +1,198 @@
+/**
+ * What DevHub starts sessions for by itself (`[orchestrator.purposes]`), and
+ * the profile each picks.
+ */
+
+import type { PaidRoute } from "./purposeUsability.js";
+import type { OrchestratorConfig } from "./configTables/orchestrator.js";
+import type { Reason } from "./refusal.js";
+
+/**
+ * What DevHub itself starts a session for, where no leader is there to
+ * choose: each is mapped to its own profiles, so a cheap profile answers
+ * DevHub's quick questions while the person tunes one use without moving
+ * the others:
+ *
+ * - `quick_text`: DevHub's short natural-language steps, each a one-shot
+ *   CLI run on a bare profile (`oneShot.ts`; a fresh GUI session on one
+ *   that is not, `quickAsk.ts`): the open
+ *   escalations a worded answer touches, the wait audit's judgment, the
+ *   reading of a report DevHub raised by itself;
+ * - `screener`: the screener (`model/screener.ts`), a `quick_text`-like step
+ *   that reads a member's escalation before the leader; unset, it runs on
+ *   `quick_text`'s profiles;
+ * - `gate_checker`: a delivery of `gate.check` events alone — a short fresh
+ *   session (not a fork) on a lightweight model, any kind, that only says
+ *   whether each gate's condition is met (`orchestratorCharter.ts`, `gate`);
+ *   whether a gate is still right is the plan review's.
+ *
+ * A member's profile is no purpose's: the leader chooses it at each start,
+ * from each profile's `description` (what it is good and bad at) and what
+ * its plan has left (`profile list`), and names it (`--profile`); DevHub
+ * checks it can run a member now (`memberProfileProblem`) and refuses it
+ * otherwise. There is no `handler` either: every other delivery — the
+ * leader's screening of a member's escalation included — is a fork of the
+ * router on `[orchestrator] model` / `effort`.
+ *
+ * A purpose only chooses the profile; what the profile is (its model, tools,
+ * `bare`) is its own, and no purpose changes it.
+ */
+export const PURPOSES = ["quick_text", "screener", "gate_checker"] as const;
+export type Purpose = (typeof PURPOSES)[number];
+
+/** Each purpose as a person reads it; its key is only for settings.toml and the log. */
+export const PURPOSE_NAMES: Readonly<Record<Purpose, string>> = {
+  quick_text: "短い問い",
+  screener: "スクリーナー",
+  gate_checker: "ゲートの確認役",
+};
+
+/** The row of the Orchestrator's settings that chooses `purpose`'s profiles. */
+export function purposeRow(purpose: Purpose): string {
+  return `${PURPOSE_NAMES[purpose]}のプロファイル`;
+}
+
+/**
+ * Each purpose's profiles, by priority: the first usable now is the one a new
+ * session starts on (`pickPurposeProfile`). The file takes one id or a list.
+ */
+export type OrchestratorPurposes = OrchestratorConfig["purposes"];
+
+/**
+ * Each purpose's chain, the purpose itself first: the purposes whose lists
+ * a new session of it picks from. The screener falls to `quick_text`'s
+ * profiles; nothing else falls anywhere. When no purpose in the chain
+ * names a profile: the quick steps are skipped (`relatedEscalations`, the
+ * wait audit; the screener `failed`), and the gate
+ * checker runs on the orchestrator's own launch (`[orchestrator] model`).
+ */
+export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
+  quick_text: ["quick_text"],
+  screener: ["screener", "quick_text"],
+  gate_checker: ["gate_checker"],
+};
+
+/**
+ * DevHub's one-shot text steps (`main/orchestrator/oneShot.ts` on a bare
+ * profile, `quickAsk.ts` on any other): one text answer, no CLI, so a bare
+ * profile is fine for each (they pick from their
+ * chain as configured; only the gate checker's leaves bare profiles out,
+ * `workingPurposes`).
+ */
+export type QuickStep = "quick_text" | "screener";
+
+/** Why a profile cannot start a session now. */
+export interface Unusable {
+  /** `claude`, `codex`, … (its kind): what is exhausted. */
+  readonly provider: string;
+  /** `5-hour 93%` to an Agent, 「5 時間枠 93%」 to the person. */
+  readonly reason: Reason;
+  /** When it is expected back (epoch ms), when known. */
+  readonly until?: number;
+}
+
+/** A profile a purpose's pick passed over, and why. */
+export interface SkippedProfile {
+  readonly profile: string;
+  readonly unusable: Unusable;
+}
+
+export type PurposePick =
+  /** The first usable profile, of `purpose` (the asked one or a fallback). */
+  | {
+      readonly kind: "profile";
+      readonly profile: string;
+      readonly purpose: Purpose;
+      /** Picked in the paid pass: the paid route it runs on. */
+      readonly route?: PaidRoute;
+    }
+  /** No purpose in the chain names a profile: the orchestrator's own launch. */
+  | { readonly kind: "unset" }
+  /** Every profile named is unusable now, each with why. */
+  | {
+      readonly kind: "exhausted";
+      readonly skipped: readonly SkippedProfile[];
+      /** The earliest known `until`. */
+      readonly until?: number;
+    };
+
+/**
+ * The profile a new session of `purpose` starts on, subscriptions before
+ * pay-per-use, in two passes over the whole chain (the purpose's list, then
+ * each fallback's, `PURPOSE_FALLBACK`):
+ *
+ * 1. `subscription`: the first profile usable on its own plan;
+ * 2. `paid`: else the first usable through a paid route (Claude's API key
+ *    or extra usage, `purposeUsability`), with the route.
+ *
+ * So every fallback purpose's plans are tried before any paid route. Evaluated
+ * at each start; a running session is never moved.
+ */
+export function pickPurposeProfile(
+  purposes: OrchestratorPurposes,
+  purpose: Purpose,
+  unusable: (
+    profile: string,
+    pass: "subscription" | "paid",
+  ) => Unusable | { readonly route: PaidRoute } | undefined = () => undefined,
+  chain: readonly Purpose[] = PURPOSE_FALLBACK[purpose],
+): PurposePick {
+  let skipped: SkippedProfile[] = [];
+  for (const pass of ["subscription", "paid"] as const) {
+    skipped = [];
+    for (const one of chain)
+      for (const profile of purposes[one] ?? []) {
+        const why = unusable(profile, pass);
+        if (why === undefined)
+          return { kind: "profile", profile, purpose: one };
+        if ("route" in why)
+          return { kind: "profile", profile, purpose: one, route: why.route };
+        skipped.push({ profile, unusable: why });
+      }
+  }
+  if (skipped.length === 0) return { kind: "unset" };
+  const untils = skipped.flatMap((one) =>
+    one.unusable.until === undefined ? [] : [one.unusable.until],
+  );
+  return {
+    kind: "exhausted",
+    skipped,
+    ...(untils.length === 0 ? {} : { until: Math.min(...untils) }),
+  };
+}
+
+/**
+ * `purposes` as an agent that works picks from: every bare profile
+ * (`[[agent_profiles]] bare = true`, no tools and so no `devhub` CLI) left
+ * out. The gate checker must use the CLI to answer (`task gate pass`), so
+ * on a list whose profiles are all bare it is as unset. Only DevHub's own
+ * one-shot steps (`QuickStep`: quick_text, the screener) run on a bare
+ * profile (`docs/agent-gui.md`, "Bare profiles").
+ */
+export function workingPurposes(
+  purposes: OrchestratorPurposes,
+  bare: (profile: string) => boolean,
+): OrchestratorPurposes {
+  return Object.fromEntries(
+    Object.entries(purposes).map(([purpose, profiles]) => [
+      purpose,
+      (profiles ?? []).filter((profile) => !bare(profile)),
+    ]),
+  );
+}
+
+/**
+ * The purpose a delivery of these kinds is handled on, fixed by DevHub:
+ * `gate_checker` when every one is a `gate.check` (reading whether a
+ * condition is met, with the CLI, acts for nobody), a fresh session; else
+ * none — the router's own model, `[orchestrator] model` / `effort`, as a
+ * fork of the router's session (the screening of a member's escalation
+ * included).
+ */
+export function deliveryPurpose(
+  kinds: readonly string[],
+): "gate_checker" | undefined {
+  if (kinds.length > 0 && kinds.every((kind) => kind === "gate.check"))
+    return "gate_checker";
+  return undefined;
+}

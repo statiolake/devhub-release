@@ -13,6 +13,9 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, type DialogProps } from "./Dialog";
 import { hostPlatform } from "../../../model/keyNotation";
+import { isTestSupport } from "../../../model/testSupport.testKit";
+import { Refusal } from "../../../model/refusal";
+import { readSheet } from "../../../../test/sheet";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
@@ -28,7 +31,7 @@ function ask(overrides: Partial<DialogProps> = {}) {
     <Dialog
       title="Stop “api”?"
       question="This stops the Agent runtime."
-      answers={{ destructive: { id: "stop", label: "エージェントを停止" } }}
+      answers={{ destructive: { id: "stop", label: "エージェントを閉じる" } }}
       onChoose={onChoose}
       onCancel={onCancel}
       {...overrides}
@@ -113,7 +116,7 @@ describe("the order of a dialog's answers, by role", () => {
 describe("a dialog whose answer destroys something", () => {
   it("has Cancel as its default: the last button, with the keys, taken by Return", () => {
     const { onChoose, onCancel } = ask();
-    expect(names()).toEqual(["エージェントを停止", "キャンセル"]);
+    expect(names()).toEqual(["エージェントを閉じる", "キャンセル"]);
     expect(screen.getByRole("button", { name: "キャンセル" })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -123,7 +126,7 @@ describe("a dialog whose answer destroys something", () => {
   it("draws the destroying answer in the error's colour, though it is not the default", () => {
     ask();
     expect(
-      screen.getByRole("button", { name: "エージェントを停止" }),
+      screen.getByRole("button", { name: "エージェントを閉じる" }),
     ).toHaveAttribute("data-kind", "destructive");
     expect(screen.getByRole("button", { name: "キャンセル" })).toHaveAttribute(
       "data-kind",
@@ -133,7 +136,9 @@ describe("a dialog whose answer destroys something", () => {
 
   it("takes the other answer only by its own button", () => {
     const { onChoose, onCancel } = ask();
-    fireEvent.click(screen.getByRole("button", { name: "エージェントを停止" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "エージェントを閉じる" }),
+    );
     expect(onChoose).toHaveBeenCalledWith("stop", "");
     expect(onCancel).not.toHaveBeenCalled();
   });
@@ -146,7 +151,7 @@ describe("a dialog whose answer destroys something", () => {
 
   it("goes by the question's own name for doing nothing", () => {
     ask({ cancel: { label: "この設定のままにする" } });
-    expect(names()).toEqual(["エージェントを停止", "この設定のままにする"]);
+    expect(names()).toEqual(["エージェントを閉じる", "この設定のままにする"]);
   });
 });
 
@@ -195,10 +200,23 @@ describe("a dialog with one line of typing", () => {
   });
 });
 
+describe("a key that was pressed for something else", () => {
+  it("answers nothing while it is held down", () => {
+    const { onChoose, onCancel } = ask({
+      answers: { default: { id: "go", label: "進む" } },
+    });
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.keyDown(dialog, { key: "Enter", repeat: true });
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialog, { key: "Enter" });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the dialog's sheet", () => {
-  const css = readFileSync(
+  const css = readSheet(
     resolve(process.cwd(), "src/shell/styles/macos.css"),
-    "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   const rule = (selector: string) => {
     for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
@@ -237,8 +255,7 @@ describe("the dialog's sheet", () => {
       readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
         const path = join(directory, each.name);
         if (each.isDirectory()) return sources(path);
-        return /\.(?:tsx?|css)$/u.test(each.name) &&
-          !/\.test\.tsx?$/u.test(each.name)
+        return /\.(?:tsx?|css)$/u.test(each.name) && !isTestSupport(each.name)
           ? [path]
           : [];
       });
@@ -307,10 +324,9 @@ describe("a dialog's field and an answer that fails", () => {
   });
 
   it("an answer that fails opens it again, with what was typed and the failure said in it", async () => {
-    const { UserFacingFailure } = await import("../../failure");
     const onChoose = vi
       .fn()
-      .mockRejectedValueOnce(new UserFacingFailure("送信できませんでした。"))
+      .mockRejectedValueOnce(new Refusal("送信できませんでした。"))
       .mockResolvedValueOnce(undefined);
     ask({
       onChoose,

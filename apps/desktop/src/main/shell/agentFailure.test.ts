@@ -1,18 +1,24 @@
 /**
  * Who a refusal is about, and what it is called.
  *
- * The rule under test is the owner's: a failure is shown at its subject. So
+ * The rule under test: a failure is shown at its subject. So
  * what is pinned here is the subject each raising site names and the code each
  * kind of port refusal gets — the two decisions that used to be one answer for
  * everything, and the two that a renderer must never be left to guess at.
  */
 
+import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
-import { agentId as parseAgentId } from "../../model/domain.js";
+import { agentId as parseAgentId } from "../../model/ids.js";
+import { FolderTrustRefused } from "../trust/folderTrust.js";
+import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
 import { portFailure } from "../terminal/ports.js";
 import { agentSubject, portRefusal, refusalWire } from "./agentFailure.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
-import { agentRefusal, errorWire, errorWireAt } from "../../model/wire.js";
+import { errorWire, errorWireAt } from "../../model/failure.js";
+import { agentRefusal } from "../../model/wire.js";
+import { bothRead } from "../../model/refusal.js";
+import { agentFailureSummary } from "../../model/agentFailureWords.js";
 
 const AGENT = parseAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
@@ -35,21 +41,58 @@ describe("what a port refusal is called", () => {
 		expect(portRefusal(portFailure(kind)).code).toBe(code);
 	});
 
-	it("carries the sentence the port was allowed to carry", () => {
-		// `PortFailure.detail` may only hold something DevHub composed about its
-		// own configuration — never provider output — so passing it through
-		// cannot leak a foreign tmux server's inventory.
-		const failure = portFailure("unavailable", {
-			detail: "tmux was not found on the configured PATH.",
-		});
-		expect(portRefusal(failure)).toEqual({
+	it("carries what the port says to each of its readers", () => {
+		const reason = {
+			message: "tmux was not found on the configured PATH.",
+			shown: "PATH に tmux が見つかりません。",
+		};
+		expect(portRefusal(portFailure("unavailable", { reason }))).toEqual({
 			code: "agent_runtime_unavailable",
-			detail: "tmux was not found on the configured PATH.",
+			reason,
+		});
+	});
+
+	it("says to the person what its code says, where the program's words are all there is", () => {
+		expect(
+			portRefusal(portFailure("failed", { technical: "write EPIPE" })),
+		).toEqual({
+			code: "tmux_command_failed",
+			reason: {
+				message: "write EPIPE",
+				shown: agentFailureSummary("tmux_command_failed"),
+			},
 		});
 	});
 
 	it("says nothing it was not told", () => {
-		expect(portRefusal(portFailure("failed")).detail).toBeUndefined();
+		expect(portRefusal(portFailure("failed")).reason).toBeUndefined();
+	});
+
+	it("names the secret a start was refused for the want of, and none for one that could not be read", () => {
+		const ref = "devhub://local/openai-api-key";
+		const missing = portRefusal(new SecretMissing(ref, "登録されていません"));
+		expect(missing).toEqual({
+			code: "agent_profile_unavailable",
+			reason: bothRead("登録されていません"),
+			secret: ref,
+		});
+		expect(
+			agentRefusal(missing.code, missing.reason, missing.secret).wire,
+		).toMatchObject({ code: "agent_profile_unavailable", secret: ref });
+		expect(portRefusal(new SecretRefused("読めませんでした"))).toEqual({
+			code: "agent_profile_unavailable",
+			reason: bothRead("読めませんでした"),
+		});
+	});
+
+	it("is no failure of the terminal's where the person did not trust the folder", () => {
+		const no = "信頼しなかったため、エージェントを始めませんでした。";
+		const refusal = portRefusal(new FolderTrustRefused(no));
+		expect(refusal).toEqual({ code: "request_refused", reason: bothRead(no) });
+		expect(agentRefusal(refusal.code, refusal.reason).wire).toMatchObject({
+			code: "request_refused",
+			detail: no,
+		});
 	});
 
 	it("treats anything that is not a port failure as a refused command", () => {
@@ -66,13 +109,13 @@ describe("a launch that cannot resume the session it was asked to", () => {
 			portRefusal(new SessionNotResumable("Claude has no session s1 in /w")),
 		).toEqual({
 			code: "agent_profile_unavailable",
-			detail: "Claude has no session s1 in /w",
+			reason: bothRead("Claude has no session s1 in /w"),
 		});
 	});
 });
 
 /**
- * The owner's "Continue in GUI" was refused under "The native app shell is
+ * A session that could not be resumed was refused under "The native app shell is
  * unavailable.": a refusal DevHub words itself went through the one
  * conversion as an unknown failure. It is drawn as itself, wherever it ends.
  */
@@ -112,15 +155,11 @@ describe("who a refusal is about", () => {
 		});
 	});
 
-	it("keeps the detail whichever surface it goes to", () => {
-		const refusal = {
-			code: "agent_runtime_unavailable",
-			detail: "no socket",
-		} as const;
-		expect(agentSubject(AGENT, refusal)).toMatchObject({ detail: "no socket" });
-		expect(agentSubject(undefined, refusal)).toMatchObject({
-			detail: "no socket",
-		});
+	it("keeps the reason whichever surface it goes to", () => {
+		const reason = { message: "no socket", shown: "ソケットがありません。" };
+		const refusal = { code: "agent_runtime_unavailable", reason } as const;
+		expect(agentSubject(AGENT, refusal)).toMatchObject({ reason });
+		expect(agentSubject(undefined, refusal)).toMatchObject({ reason });
 	});
 });
 
@@ -140,7 +179,7 @@ describe("the code a refused launch reaches the wire with", () => {
 
 		const wire = agentRefusal(
 			refusal.code,
-			"the session DevHub needs is not the one that is there",
+			bothRead("the session DevHub needs is not the one that is there"),
 		).wire;
 		expect(wire.code).toBe("tmux_session_conflict");
 		expect(wire.detail).toBe(
@@ -157,12 +196,16 @@ describe("the words a refused operation is answered in", () => {
 			refusalWire({
 				subject: "app",
 				code: "workspace_unavailable",
-				detail: "/src/api could not be opened as a workspace: not a directory",
+				reason: {
+					message: "/src/api: ENOTDIR",
+					shown: "/src/api をワークスペースとして開けませんでした。",
+				},
 			}),
 		).toMatchObject({
 			code: "workspace_unavailable",
 			summary: errorWireAt("workspace_unavailable").summary,
-			detail: "/src/api could not be opened as a workspace: not a directory",
+			detail: "/src/api をワークスペースとして開けませんでした。",
+			technical: "/src/api: ENOTDIR",
 		});
 	});
 
@@ -172,13 +215,13 @@ describe("the words a refused operation is answered in", () => {
 				subject: "agent",
 				id: AGENT,
 				code: "tmux_command_timed_out",
-				detail: "tmux did not answer.",
+				reason: bothRead("tmux did not answer."),
 			},
 			{
 				subject: "machine",
-				id: "ssh:build-box.example.com",
+				id: machineOfHost("build-box.example.com"),
 				code: "tmux_command_timed_out",
-				detail: "tmux did not answer.",
+				reason: bothRead("tmux did not answer."),
 			},
 		] as const) {
 			expect(refusalWire(failure)).toMatchObject({

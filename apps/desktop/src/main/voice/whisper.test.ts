@@ -9,19 +9,15 @@
  * that only the Conversations and Agents pages are answered.
  */
 
+import { SPEECH_PROGRAMS } from "../shell/appRoot.js";
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
-import { VOICE_CHANNELS, VOICE_SETUP_CHANNELS } from "../../ipc/voice.js";
+import { VOICE_CALLS, VOICE_SETUP_CALLS } from "../../ipc/voice.js";
 import type { VoiceModelPin } from "./voiceModels.js";
 import { VoiceSetup, type VoiceSettings } from "./voiceSetup.js";
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
-import {
-	chunkRefusal,
-	MICROPHONE_REFUSED,
-	NO_RECOGNISER,
-	registerVoiceIpc,
-} from "./voiceIpc.js";
+import { registerVoiceIpc } from "./voiceIpc.js";
 import {
 	cleanTranscript,
 	isNonSpeech,
@@ -31,9 +27,10 @@ import {
 	wavFile,
 	whisperArgs,
 	whisperCandidates,
-	WHISPER_BINARY,
-	WHISPER_SERVER_BINARY,
 } from "./whisper.js";
+import { reasonOf } from "../../model/failure.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { NO_RECOGNISER } from "../../model/voiceInput.js";
 
 describe("where the recogniser is", () => {
 	it("looks where the environment says, then the bundle, then the source run's dist", () => {
@@ -53,30 +50,33 @@ describe("where the recogniser is", () => {
 	});
 
 	it("takes the first directory with the program, and its server when it has one", () => {
-		const present = new Set([join("/b", WHISPER_BINARY)]);
+		const present = new Set([join("/b", SPEECH_PROGRAMS.program)]);
 		expect(locateWhisper(["/a", "/b"], (p) => present.has(p))).toEqual({
 			directory: "/b",
-			binary: join("/b", WHISPER_BINARY),
+			binary: join("/b", SPEECH_PROGRAMS.program),
 		});
 		expect(locateWhisper(["/a"], (p) => present.has(p))).toBeUndefined();
-		present.add(join("/b", WHISPER_SERVER_BINARY));
+		present.add(join("/b", SPEECH_PROGRAMS.server));
 		expect(locateWhisper(["/a", "/b"], (p) => present.has(p))).toEqual({
 			directory: "/b",
-			binary: join("/b", WHISPER_BINARY),
-			server: join("/b", WHISPER_SERVER_BINARY),
+			binary: join("/b", SPEECH_PROGRAMS.program),
+			server: join("/b", SPEECH_PROGRAMS.server),
 		});
 	});
 
 	it("needs no model beside the program: the model is downloaded", () => {
-		const present = new Set([join("/b", WHISPER_BINARY)]);
+		const present = new Set([join("/b", SPEECH_PROGRAMS.program)]);
 		expect(locateWhisper(["/b"], (p) => present.has(p))?.binary).toBe(
-			join("/b", WHISPER_BINARY),
+			join("/b", SPEECH_PROGRAMS.program),
 		);
 	});
 });
 
 describe("the development override", () => {
-	const programs = { directory: "/d", binary: join("/d", WHISPER_BINARY) };
+	const programs = {
+		directory: "/d",
+		binary: join("/d", SPEECH_PROGRAMS.program),
+	};
 
 	it("is a model file beside the programs", () => {
 		const present = new Set([join("/d", "ggml-small.bin")]);
@@ -225,7 +225,7 @@ function setupFor(options: {
 		settings: {
 			read: () => voice,
 			write: (next) => {
-				voice = next;
+				voice = { ...voice, ...next };
 				return Promise.resolve();
 			},
 		},
@@ -267,17 +267,24 @@ describe("the Agents page's requests", () => {
 		const page = {
 			send: (...args: unknown[]) => void sent.push(args),
 			isDestroyed: () => false,
+			on: () => undefined,
 			once: () => undefined,
 		};
-		const settings = { send: () => undefined, isDestroyed: () => false };
+		const toldSettings: unknown[] = [];
+		const settings = {
+			send: (_channel: string, value: unknown) => void toldSettings.push(value),
+			isDestroyed: () => false,
+			on: () => undefined,
+			once: () => undefined,
+		};
 		registerVoiceIpc({
-			pageIpc: {
+			pageIpc: fakeOf("PageIpc", {
 				handle: (channel: string, handler: Handler) =>
 					void handlers.set(channel, handler),
 				on: (channel: string, handler: Handler) =>
 					void listeners.set(channel, handler),
-			} as never,
-			pages: () => [page as never],
+			}),
+			page: () => page as never,
 			programs:
 				options.installed === false
 					? undefined
@@ -297,28 +304,44 @@ describe("the Agents page's requests", () => {
 			},
 			transcriber: options.transcriber,
 		});
+		const ask = async (sender: unknown, channel: string, ...args: unknown[]) =>
+			handlers.get(channel)!({ sender }, ...args);
 		const call = (channel: string, ...args: unknown[]) =>
-			handlers.get(channel)!({ sender: page }, ...args);
+			ask(page, channel, ...args);
 		const emit = (channel: string, ...args: unknown[]) =>
 			listeners.get(channel)!({ sender: page }, ...args);
+		/** What the page is told as it begins to listen to the status. */
+		const status = () => {
+			emit(VOICE_CALLS.onStatus.channel);
+			expect(sent.at(-1)?.[0]).toBe(VOICE_CALLS.onStatus.channel);
+			return sent.at(-1)?.[1];
+		};
 		const manage = (channel: string, ...args: unknown[]) =>
-			handlers.get(channel)!({ sender: settings }, ...args);
-		return { handlers, listeners, call, emit, manage, sent };
+			ask(settings, channel, ...args);
+		/** What the Settings window is told as `sender` begins to listen to the setup. */
+		const setup = (sender: unknown = settings) => {
+			void listeners.get(VOICE_SETUP_CALLS.onSetup.channel)!({ sender });
+			return toldSettings.at(-1);
+		};
+		return { listeners, ask, call, emit, manage, sent, setup, status };
 	}
 
 	it("answers no other page", async () => {
-		const { handlers, listeners } = register();
-		await expect(
-			handlers.get(VOICE_CHANNELS.status)!({ sender: {} }),
-		).rejects.toThrow(/only the Conversations and Agents pages/);
-		// One-way messages from another page are dropped, not thrown.
+		const { ask, listeners } = register();
+		const warned = vi.spyOn(console, "warn").mockReturnValue();
+		await expect(ask({}, VOICE_CALLS.warm.channel)).rejects.toThrow(
+			"DevHub のウインドウからだけ",
+		);
+		// One-way messages from another page are dropped and logged, not thrown.
 		expect(
-			listeners.get(VOICE_CHANNELS.audio)!(
+			listeners.get(VOICE_CALLS.audio.channel)!(
 				{ sender: {} },
 				1,
 				new Uint8Array(2),
 			),
 		).toBeUndefined();
+		expect(warned).toHaveBeenCalledTimes(1);
+		warned.mockRestore();
 	});
 
 	it("answers a warm-up once the recogniser can take audio, or why it cannot", async () => {
@@ -329,15 +352,14 @@ describe("the Agents page's requests", () => {
 		const { call } = register({
 			transcriber: { live: true, transcribe: vi.fn(), warm },
 		});
-		let answered: unknown;
-		const warming = Promise.resolve(call(VOICE_CHANNELS.warm)).then(
-			(answer) => void (answered = answer),
+		let answered = false;
+		const warming = Promise.resolve(call(VOICE_CALLS.warm.channel)).then(
+			() => void (answered = true),
 		);
 		await Promise.resolve();
-		expect(answered).toBeUndefined();
+		expect(answered).toBe(false);
 		started();
 		await warming;
-		expect(answered).toEqual({ ok: true, value: true });
 
 		const failing = register({
 			transcriber: {
@@ -346,47 +368,47 @@ describe("the Agents page's requests", () => {
 				warm: () => Promise.reject(new Error("The recogniser stopped.")),
 			},
 		});
-		await expect(failing.call(VOICE_CHANNELS.warm)).resolves.toEqual({
-			ok: false,
-			reason: "The recogniser stopped.",
-		});
+		// Thrown, as any call's failure is: what was said goes with it.
+		await expect(failing.call(VOICE_CALLS.warm.channel)).rejects.toThrow(
+			"The recogniser stopped.",
+		);
 		await expect(
-			register({ installed: false }).call(VOICE_CHANNELS.warm),
-		).resolves.toEqual({ ok: false, reason: NO_RECOGNISER });
+			register({ installed: false }).call(VOICE_CALLS.warm.channel),
+		).rejects.toThrow(NO_RECOGNISER);
 	});
 
 	it("says a build with no recogniser has none, and begins nothing", async () => {
-		const { call } = register({ installed: false });
-		await expect(call(VOICE_CHANNELS.status)).resolves.toEqual({
+		const { call, status } = register({ installed: false });
+		expect(status()).toEqual({
 			available: false,
 			reason: NO_RECOGNISER,
 		});
-		await expect(call(VOICE_CHANNELS.begin, "auto")).resolves.toEqual({
-			ok: false,
-			reason: NO_RECOGNISER,
-		});
+		await expect(call(VOICE_CALLS.begin.channel, "auto")).rejects.toThrow(
+			NO_RECOGNISER,
+		);
 	});
 
 	it("asks macOS for the microphone only when it has not been granted", async () => {
 		const ask = vi.fn(() => Promise.resolve(true));
 		await expect(
-			register({ status: "granted", ask }).call(VOICE_CHANNELS.microphone),
-		).resolves.toEqual({ ok: true, value: true });
+			register({ status: "granted", ask }).call(
+				VOICE_CALLS.requestMicrophone.channel,
+			),
+		).resolves.toBe(true);
 		expect(ask).not.toHaveBeenCalled();
 
 		await expect(
 			register({ ask: () => Promise.resolve(false) }).call(
-				VOICE_CHANNELS.microphone,
+				VOICE_CALLS.requestMicrophone.channel,
 			),
-		).resolves.toEqual({ ok: false, reason: MICROPHONE_REFUSED });
+		).resolves.toBe(false);
 	});
 
 	it("refuses audio that is not 16-bit PCM", () => {
-		expect(chunkRefusal(new Uint8Array(3))).toBe(
-			"The recording is not 16-bit audio.",
-		);
-		expect(chunkRefusal("pcm")).toBe("The recording did not arrive as audio.");
-		expect(chunkRefusal(new Uint8Array(4))).toBeUndefined();
+		const heard = (pcm: unknown) => () => VOICE_CALLS.audio.heard([1, pcm]);
+		expect(heard(new Uint8Array(3))).toThrow("pcm is not 16-bit audio");
+		expect(heard("pcm")).toThrow("pcm is not bytes");
+		expect(heard(new Uint8Array(4))()).toEqual([1, new Uint8Array(4)]);
 	});
 
 	it("streams a dictation: warms, reports updates to the page, and answers the whole at the end", async () => {
@@ -397,30 +419,28 @@ describe("the Agents page's requests", () => {
 		const { call, emit, sent } = register({
 			transcriber: { live: false, transcribe, warm },
 		});
-		const begun = (await call(VOICE_CHANNELS.begin, "ja")) as {
-			ok: true;
-			value: number;
-		};
-		expect(begun.ok).toBe(true);
+		const begun = (await call(VOICE_CALLS.begin.channel, "ja")) as number;
 		expect(warm).toHaveBeenCalled();
-		emit(VOICE_CHANNELS.audio, begun.value, tone(1));
-		emit(VOICE_CHANNELS.audio, begun.value, new Uint8Array(3)); // dropped
-		await expect(call(VOICE_CHANNELS.end, begun.value)).resolves.toEqual({
-			ok: true,
-			value: "直して",
-		});
+		emit(VOICE_CALLS.audio.channel, begun, tone(1));
+		// Half a sample is no audio: refused where it is heard, and the rest stands.
+		expect(() => {
+			emit(VOICE_CALLS.audio.channel, begun, new Uint8Array(3));
+		}).toThrow("is not 16-bit audio");
+		await expect(call(VOICE_CALLS.end.channel, begun)).resolves.toBe("直して");
 		expect(transcribe).toHaveBeenCalledTimes(1);
 		expect(transcribe.mock.calls[0]![0].byteLength).toBe(32_000);
 		expect(sent).toEqual([
 			[
-				VOICE_CHANNELS.update,
-				begun.value,
-				{ committed: "直して", tentative: "" },
+				VOICE_CALLS.onUpdate.channel,
+				{
+					session: begun,
+					update: { committed: "直して", tentative: "" },
+				},
 			],
 		]);
-		await expect(call(VOICE_CHANNELS.end, begun.value)).resolves.toMatchObject({
-			ok: false,
-		});
+		await expect(call(VOICE_CALLS.end.channel, begun)).rejects.toThrow(
+			"終わっています",
+		);
 	});
 
 	it("transcribes nothing of a cancelled dictation", async () => {
@@ -428,37 +448,35 @@ describe("the Agents page's requests", () => {
 		const { call, emit } = register({
 			transcriber: { live: true, transcribe },
 		});
-		const begun = (await call(VOICE_CHANNELS.begin, "auto")) as {
-			value: number;
-		};
-		emit(VOICE_CHANNELS.cancel, begun.value);
-		emit(VOICE_CHANNELS.audio, begun.value, tone(2));
+		const begun = (await call(VOICE_CALLS.begin.channel, "auto")) as number;
+		emit(VOICE_CALLS.cancel.channel, begun);
+		emit(VOICE_CALLS.audio.channel, begun, tone(2));
 		expect(transcribe).not.toHaveBeenCalled();
-		await expect(call(VOICE_CHANNELS.end, begun.value)).resolves.toMatchObject({
-			ok: false,
-		});
+		await expect(call(VOICE_CALLS.end.channel, begun)).rejects.toThrow(
+			"終わっています",
+		);
 	});
 
-	it("answers a recogniser that cannot start with the reason, not a rejection", async () => {
+	it("throws why a recogniser cannot start, whole", async () => {
 		const { call, emit } = register();
-		const begun = (await call(VOICE_CHANNELS.begin, "klingon")) as {
-			value: number;
-		};
-		emit(VOICE_CHANNELS.audio, begun.value, tone(1));
-		const result = (await call(VOICE_CHANNELS.end, begun.value)) as {
-			ok: boolean;
-			reason?: string;
-		};
-		expect(result.ok).toBe(false);
-		expect(result.reason).toMatch(/could not be started/);
+		const begun = (await call(VOICE_CALLS.begin.channel, "ja")) as number;
+		emit(VOICE_CALLS.audio.channel, begun, tone(1));
+		const failed = await Promise.resolve(
+			call(VOICE_CALLS.end.channel, begun),
+		).then(
+			() => undefined,
+			(failure: unknown) => reasonOf(failure),
+		);
+		expect(failed?.message).toMatch(/could not be started/u);
+		expect(failed?.shown).toMatch(/起動できませんでした/u);
 	});
 	it("refuses to warm or begin while voice input is off, and says what a press does", async () => {
 		const transcribe = vi.fn(() => Promise.resolve("x"));
-		const { call } = register({
+		const { call, status: told } = register({
 			enabled: false,
 			transcriber: { live: true, transcribe },
 		});
-		const status = (await call(VOICE_CHANNELS.status)) as {
+		const status = told() as {
 			available: boolean;
 			reason: string;
 			step?: { kind: string };
@@ -466,23 +484,19 @@ describe("the Agents page's requests", () => {
 		expect(status.available).toBe(false);
 		expect(status.step).toEqual({ kind: "enable" });
 		expect(status.reason).toMatch(/音声入力はオフです/);
-		await expect(call(VOICE_CHANNELS.warm)).resolves.toEqual({
-			ok: false,
-			reason: status.reason,
-		});
-		await expect(call(VOICE_CHANNELS.begin, "ja")).resolves.toEqual({
-			ok: false,
-			reason: status.reason,
-		});
+		await expect(call(VOICE_CALLS.warm.channel)).rejects.toThrow(status.reason);
+		await expect(call(VOICE_CALLS.begin.channel, "ja")).rejects.toThrow(
+			status.reason,
+		);
 		expect(transcribe).not.toHaveBeenCalled();
 	});
 
 	it("refuses to begin while the model is not downloaded", async () => {
-		const { call } = register({
+		const { call, status: told } = register({
 			ready: false,
 			transcriber: { live: true, transcribe: vi.fn() },
 		});
-		const status = (await call(VOICE_CHANNELS.status)) as {
+		const status = told() as {
 			available: boolean;
 			step?: { kind: string };
 		};
@@ -490,40 +504,32 @@ describe("the Agents page's requests", () => {
 			available: false,
 			step: { kind: "download" },
 		});
-		await expect(call(VOICE_CHANNELS.begin, "ja")).resolves.toMatchObject({
-			ok: false,
-			reason: expect.stringMatching(
-				/まだダウンロードされていません/,
-			) as unknown,
-		});
+		await expect(call(VOICE_CALLS.begin.channel, "ja")).rejects.toThrow(
+			/まだダウンロードされていません/,
+		);
 	});
 
 	it("answers a press that is cancelled at the confirmation with false, and stays off", async () => {
-		const { call } = register({ enabled: false, ready: false });
-		await expect(call(VOICE_CHANNELS.setUp)).resolves.toEqual({
-			ok: true,
-			value: false,
-		});
-		await expect(call(VOICE_CHANNELS.status)).resolves.toMatchObject({
+		const { call, status } = register({ enabled: false, ready: false });
+		await expect(call(VOICE_CALLS.setUp.channel)).resolves.toBe(false);
+		expect(status()).toMatchObject({
 			available: false,
 			step: { kind: "enable" },
 		});
 	});
 
-	it("answers voice input's setup to the Settings window only", async () => {
-		const { handlers, manage } = register({ enabled: false });
+	it("tells and answers voice input's setup to the Settings window only", async () => {
+		const { ask, manage, setup } = register({ enabled: false });
+		expect(setup({})).toBeUndefined();
+		expect(setup()).toMatchObject({ enabled: false, model: "small" });
 		await expect(
-			handlers.get(VOICE_SETUP_CHANNELS.get)!({ sender: {} }),
-		).rejects.toThrow(/only the Settings window/);
-		await expect(manage(VOICE_SETUP_CHANNELS.get)).resolves.toMatchObject({
-			enabled: false,
-			model: "small",
-		});
+			ask({}, VOICE_SETUP_CALLS.enable.channel, "small", true),
+		).rejects.toThrow("DevHub の設定画面からだけ");
 		await expect(
-			manage(VOICE_SETUP_CHANNELS.enable, "huge"),
-		).resolves.toMatchObject({ ok: false });
+			manage(VOICE_SETUP_CALLS.enable.channel, "huge", true),
+		).rejects.toThrow("is not one of small");
 		await expect(
-			manage(VOICE_SETUP_CHANNELS.enable, "small"),
-		).resolves.toMatchObject({ ok: true, value: { enabled: true } });
+			manage(VOICE_SETUP_CALLS.enable.channel, "small", true),
+		).resolves.toBe(true);
 	});
 });

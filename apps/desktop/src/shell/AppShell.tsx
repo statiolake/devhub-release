@@ -8,16 +8,16 @@
  * Sidebar, the Agents, the page hosts and the Editors are regions of their
  * own, positioned over this one from the window's arrangement.
  *
- * What goes wrong here is handed to main and drawn with the notices. A
- * failure that stopped the document from starting at all is DevHub failing
- * to start: main shows it and exits (`ProjectionBridge.failedToStart`).
+ * What goes wrong here is handed to main and drawn with the notices.
  */
 
+import { ChordKeys } from "./ChordKeys";
+import { useLayoutEffect } from "react";
 import { ShellPageProvider } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
-import { Waiting } from "./components/shell/SurfaceState";
 import { useModel } from "./model/documentModel";
+import { APPEARANCE } from "../model/configTables/appearance";
 
 export function AppShell() {
   return (
@@ -42,37 +42,31 @@ function Workbench() {
             canGoForward: snapshot.history?.canGoForward ?? false,
             keepAwake: snapshot.keepAwake === true,
             unreadNotifications: snapshot.unreadNotifications ?? 0,
-            sidebarDensity: appearance?.sidebarDensity ?? "compact",
-            titleBar: appearance?.titleBar ?? "shown",
+            titleBar: appearance?.titleBar ?? APPEARANCE.keys.title_bar.default,
           },
   );
 
+  // `index.html` says that DevHub is starting until the snapshot is drawn.
+  const started = view !== undefined;
+  useLayoutEffect(() => {
+    if (started) document.getElementById("starting")?.remove();
+  }, [started]);
+
   if (view === undefined) {
-    return (
-      <main className="app-shell app-shell-state">
-        <section
-          className="surface"
-          aria-label="表示領域"
-          aria-busy="true"
-          aria-live="polite"
-        >
-          <Waiting label="DevHub を起動中…" />
-        </section>
-      </main>
-    );
+    // The ground alone, under those words (`styles/start.css`).
+    return <main className="app-shell" aria-busy="true" />;
   }
 
   return (
     <main
       className="app-shell"
       data-readiness={view.readiness}
-      data-sidebar-density={view.sidebarDensity}
       data-title-bar={view.titleBar}
     >
       {/* Nothing here says "over here". An unread Agent is announced by the
           window itself — a Dock badge, and a critical bounce while DevHub is
           not in front. See `main/shell/windowAttention.ts`. */}
-      {/* Written once, for both chromes, the way `SidebarHeader` is: which of
+      {/* Written once, for both chromes: which of
           the two windows this page is in is answered in the stylesheet and
           nowhere else, so nothing here has to ask. With `hidden` the bar is
           not drawn and the Sidebar keeps the lights' band itself. */}
@@ -85,8 +79,10 @@ function Workbench() {
       />
       {/* And the same band in the other chrome, where there is no bar to be
           it. The Sidebar's region starts below it, so nothing covers it.
-          See `styles/shell.css`. */}
-      <div className="window-drag-strip" aria-hidden="true" />
+          See `styles/layout.css`. */}
+      <div className="window-drag-strip">
+        {view.titleBar === "hidden" ? <ChordKeys /> : null}
+      </div>
       {/* No Sidebar here either, and no Agent's pane: both are regions of
           their own, laid over this one. What is left of the content area is
           the two states in which no region is laid over it, and the seam of

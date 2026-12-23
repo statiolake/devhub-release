@@ -4,6 +4,7 @@ import {
 	remoteCliBinDirectory,
 	remoteCliScript,
 } from "./launcher.js";
+import { machineOfHost } from "../../model/machineId.js";
 
 describe("where all of it goes on another machine", () => {
 	const paths = {
@@ -68,7 +69,7 @@ describe("the `devhub` command written on another machine", () => {
 	const script = remoteCliScript({
 		execPath: "/home/dev/.devhub-server/devhub/0123456789ab/bin/devhub",
 		socketPath: "/home/dev/.devhub/terminal/control-abcdef.sock",
-		machine: "ssh:build-host",
+		machine: machineOfHost("build-host"),
 	});
 
 	it("runs the installed binary on the forwarded socket", () => {

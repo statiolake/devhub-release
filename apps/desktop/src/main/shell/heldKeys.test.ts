@@ -34,6 +34,16 @@ describe("a key typed again", () => {
 		]);
 	});
 
+	it("breaks a field's line with Return, and sends with a command's Return", () => {
+		expect(inputEventsOf(key("Enter", "Enter"))).toEqual([
+			{ type: "keyDown", keyCode: "Enter", modifiers: [] },
+			{ type: "char", keyCode: "\r", modifiers: [] },
+		]);
+		expect(inputEventsOf(key("Enter", "Enter", { meta: true }))).toEqual([
+			{ type: "keyDown", keyCode: "Enter", modifiers: ["meta"] },
+		]);
+	});
+
 	it("types no text for a command's key or a named one", () => {
 		expect(inputEventsOf(key("c", "KeyC", { control: true }))).toEqual([
 			{ type: "keyDown", keyCode: "c", modifiers: ["control"] },
@@ -211,6 +221,44 @@ describe("the keys held for a placement", () => {
 		expect(typed.slice(-2)).toEqual(["keyDown:c", "char:c"]);
 		expect(said).toEqual([]);
 		expect(keys.hold(key("d", "KeyD"))).toBe(false);
+	});
+
+	it("holds the keys after the answer to a question the command asked, however long it stood", () => {
+		const { keys, typed, settle, pass } = held();
+		const ended = keys.began();
+		keys.landed(keys.placed("question", true));
+		// While it stands the keys are its own.
+		expect(keys.unsettled()).toBe(false);
+		expect(keys.hold(key("n", "KeyN"))).toBe(false);
+		pass();
+		// Answered: what had the keys before has them, and is not where the
+		// command leads.
+		keys.landed(keys.placed("pane 1"));
+		expect(keys.unsettled()).toBe(true);
+		expect(keys.hold(key("h", "KeyH"))).toBe(true);
+		const there = keys.placed("the new Agent");
+		expect(typed).toEqual([]);
+		keys.landed(there);
+		settle();
+		expect(typed).toEqual(["keyDown:h", "char:h"]);
+		ended();
+		expect(keys.unsettled()).toBe(false);
+	});
+
+	it("does so for a second question that came once the command was slow, and not where the person went on", () => {
+		const { keys, pass } = held();
+		const ended = keys.began();
+		keys.landed(keys.placed("what to open", true));
+		keys.landed(keys.placed("pane 1"));
+		pass();
+		expect(keys.hold(key("a", "KeyA"))).toBe(false);
+		keys.landed(keys.placed("trust it?", true));
+		keys.landed(keys.placed("pane 1"));
+		expect(keys.unsettled()).toBe(true);
+		// The person put the focus somewhere: the command is not waited for.
+		keys.release();
+		expect(keys.unsettled()).toBe(false);
+		ended();
 	});
 
 	it("leaves a key it cannot type again to the focus", () => {

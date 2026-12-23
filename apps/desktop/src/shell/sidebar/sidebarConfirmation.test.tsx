@@ -21,7 +21,8 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { EMPTY_BOARD } from "../../ipc/contract";
+import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
+import type { ModalRequest } from "../../ipc/modals";
 import {
   cleanup,
   fireEvent,
@@ -31,17 +32,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  AgentProfiles,
-  AppAppearance,
-  AppOutcome,
-  AppSnapshot,
+  AgentProfilesWire,
+  AppAppearanceWire,
+  AppOutcomeWire,
+  AppSnapshotWire,
 } from "../../ipc/appShell";
-import type { ModalRequest, SidebarBridge } from "../../ipc/contract";
+import type { SidebarBridge } from "../../ipc/contract";
 import { SidebarApp } from "./SidebarApp";
 import {
   SCRATCH_ID,
   scratchWorkspace,
-} from "../components/sidebar/scratchFixture";
+} from "../components/sidebar/scratch.fixture";
+import { stands } from "../state.fixture";
+import { fakeOf } from "../../model/fake.testKit";
 
 const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
 const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
@@ -51,11 +54,7 @@ const SNAPSHOT = {
   schemaVersion: 1,
   revision: 7,
   readiness: "ready",
-  editorHost: { status: "ready", host: "local" },
-  layout: {
-    kind: "editor",
-    editorKey: `workspace-editor:${WORKSPACE_ID}`,
-  },
+  showing: WORKSPACE_ID,
   selection: { context: { kind: "agent", agentId: AGENT_ID } },
   sidebar: { width: 240, collapsed: false },
   smartButtons: {},
@@ -70,7 +69,6 @@ const SNAPSHOT = {
       displayRoot: "/tmp/folderA",
       key: "/tmp/folderA",
       groupKey: "/tmp/folderA",
-      selectedPath: "/tmp/folderA",
       state: { kind: "available" },
       pinned: true,
       close: { kind: "idle" },
@@ -79,85 +77,64 @@ const SNAPSHOT = {
         {
           id: AGENT_ID,
           workspaceId: WORKSPACE_ID,
-          displayName: "claude 1",
-          profileId: "claude",
+          name: "claude 1",
+          profile: { id: "claude", kind: "claude", chosenModel: undefined },
           ordinal: 1,
-          status: "working",
-          unread: undefined,
+          drawn: { status: "working", unread: undefined },
           activity: undefined,
-          injection: {
-            queued: 0,
-            waitingFor: "nothing_queued",
-            lastResult: undefined,
-          },
-          controlState: { kind: "running" },
-          runtimeHealth: { kind: "healthy" },
+          close: { kind: "idle" },
         },
       ],
     },
   ],
-} as unknown as AppSnapshot;
+} as unknown as AppSnapshotWire;
 
 const APPEARANCE = {
-  sequence: 1,
   colorScheme: "light",
-  sidebarDensity: "comfortable",
   titleBar: "shown",
   terminalFontFamily: "monospace",
   terminalFontSize: 12,
   terminalLineHeight: 1.2,
   terminalMargin: 8,
   terminalTheme: { background: "#fff", foreground: "#000" },
-} as unknown as AppAppearance;
+} as unknown as AppAppearanceWire;
 
 const PROFILES = {
-  sequence: 2,
   availability: "available",
   profiles: [],
-} as unknown as AgentProfiles;
+} as unknown as AgentProfilesWire;
 
 /** What main answers a stop with while the Agent is doing something. */
 const CONFIRMATION_REQUIRED = {
   kind: "confirmation_required",
   confirmationId: CONFIRMATION_ID,
-  purpose: { kind: "agent_stop", agentId: AGENT_ID, terminal: false },
+  purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
   snapshot: SNAPSHOT,
-} as unknown as AppOutcome;
+} as unknown as AppOutcomeWire;
 
 function mount() {
   const openModal = vi.fn(async (_request: ModalRequest) => "modal-1");
   const dispatch = vi.fn(
-    async (): Promise<AppOutcome> => CONFIRMATION_REQUIRED,
+    async (): Promise<AppOutcomeWire> => CONFIRMATION_REQUIRED,
   );
-  window.devhub = {
-    getSnapshot: async () => SNAPSHOT,
-    replay: async () => ({ cursor: 0, events: [], snapshot: SNAPSHOT }),
-    onSnapshot: () => () => undefined,
+  window.devhub = fakeOf<SidebarBridge>("SidebarBridge", {
+    onSnapshot: stands(SNAPSHOT),
     dispatch,
-    getAppearance: async () => APPEARANCE,
-    onAppearance: () => () => undefined,
-    getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
-    getOrchestratorBoard: async () => EMPTY_BOARD,
-    onOrchestratorBoard: () => () => undefined,
-    onRepositoryStatus: () => () => undefined,
-    getUsageLimits: async () => ({ clis: [] }),
-    onUsageLimits: () => () => undefined,
-    getAgentProfiles: async () => PROFILES,
-    onAgentProfiles: () => () => undefined,
+    onAppearance: stands(APPEARANCE),
+    onOrchestratorBoard: stands(EMPTY_BOARD),
+    onRepositoryStatus: stands({ workspaces: [] }),
+    onUsageLimits: stands({ clis: [] }),
+    onAgentProfiles: stands(PROFILES),
     onTheme: () => () => undefined,
-    onMenuCommand: () => () => undefined,
-    onSidebarArea: () => () => undefined,
-    onChordArmed: () => () => undefined,
-    showTooltip: () => undefined,
-    hideTooltip: () => undefined,
-    releaseTooltip: () => undefined,
+    onFocusSidebar: () => () => undefined,
+    onPromptCaches: () => () => undefined,
+    onChordKeys: () => () => undefined,
     openModal,
     closeWorkspace: async () => undefined,
     openLink: async () => undefined,
-    previewLayout: async () => undefined,
     focusSurface: async () => undefined,
     raiseFailure: () => undefined,
-  } as unknown as SidebarBridge;
+  });
   render(<SidebarApp />);
   return { dispatch, openModal };
 }
@@ -168,12 +145,12 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
   it("asks the question main answered it with", async () => {
     const { dispatch, openModal } = mount();
 
-    const stop = await screen.findByLabelText("「claude 1」を停止");
+    const stop = await screen.findByLabelText("「claude 1」を閉じる");
     fireEvent.click(stop);
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "stop_agent",
+        type: "request_close_agent",
         agentId: AGENT_ID,
       });
     });
@@ -183,7 +160,7 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
       expect(openModal).toHaveBeenCalledWith({
         kind: "close-confirmation",
         confirmationId: CONFIRMATION_ID,
-        purpose: { kind: "agent_stop", agentId: AGENT_ID, terminal: false },
+        purpose: { kind: "agent_close", agentId: AGENT_ID, terminal: false },
       });
     });
   });

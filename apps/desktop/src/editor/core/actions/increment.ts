@@ -7,7 +7,7 @@
  */
 
 import type { ChangeContext, EditRef } from "../context";
-import { nrformats } from "../options/a4";
+import { nrformats } from "../options/nrformats";
 import { defineAction } from "../registry";
 import { addToNumber } from "../text";
 

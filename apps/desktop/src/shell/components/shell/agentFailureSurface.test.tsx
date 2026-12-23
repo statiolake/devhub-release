@@ -13,11 +13,16 @@ import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentFailureStateWire, AppSnapshot } from "../../../ipc/appShell";
+import type {
+  AgentFailureStateWire,
+  AppSnapshotWire,
+} from "../../../ipc/appShell";
 import { AgentPane } from "../../agents/AgentPane";
-import { holdingAll } from "../../model/modelFixture";
+import { holdingAll } from "../../model/model.fixture";
 import { StatusPage } from "../../statusBar/registry";
 import { pageNotices, resetPageNotices } from "../../pageNotices/registry";
+import { noticeLevelOf } from "../../../model/notice";
+import { bothRead } from "../../../model/refusal";
 
 // The pane mounts a live terminal surface per running Agent, which wants a
 // channel to main. The failure is drawn beside that, not by it, so the surface
@@ -42,7 +47,7 @@ vi.mock("../../agents/AgentsContext", () => {
     dispatch,
     reportFailure,
     answerAgentFailure,
-    repositoryStatus: { sequence: 0, workspaces: [] },
+    repositoryStatus: { workspaces: [] },
     agentActions: [],
     runAgentAction: vi.fn(),
   };
@@ -55,7 +60,7 @@ vi.mock("../../agents/AgentsContext", () => {
 function snapshotWith(
   failure: AgentFailureStateWire | undefined,
   presentation: "gui" | "tui" = "gui",
-): AppSnapshot {
+): AppSnapshotWire {
   return {
     smartButtons: {},
     workspaces: [
@@ -70,23 +75,19 @@ function snapshotWith(
           {
             id: "agent-1",
             workspaceId: "workspace-1",
-            displayName: "Codex 1",
+            name: "Codex 1",
             ordinal: 1,
-            profileId: "codex",
-            profileKind: "codex",
+            profile: { id: "codex", kind: "codex", chosenModel: undefined },
             presentation,
-            status: "error",
-            runtimeHealth: "healthy",
-            controlState: { kind: "running" },
-            unread: undefined,
+            drawn: { status: "error", unread: undefined },
+            close: { kind: "idle" },
             activity: undefined,
-            injection: { kind: "idle" },
             ...(failure === undefined ? {} : { failure }),
           },
         ],
       },
     ],
-  } as unknown as AppSnapshot;
+  } as unknown as AppSnapshotWire;
 }
 
 function renderPane(
@@ -135,13 +136,13 @@ describe("a stopped Agent's pane", () => {
     renderPane(
       {
         code: "conversation_not_signed_in",
-        detail: "claude said: “Invalid API key · Please run /login”.",
+        reason: bothRead("claude said: “Invalid API key · Please run /login”."),
       },
       "gui",
     );
     const said = notice();
     expect(said.key).toBe("agent-failure:agent-1");
-    expect(said.level).toBe("error");
+    expect(noticeLevelOf(said)).toBe("error");
     const words = `${said.summary}\n${said.detail ?? ""}`;
     expect(words).toContain("認証に失敗");
     expect(words).toContain("このエージェントの CLI はサインアウトしているか");
@@ -150,14 +151,17 @@ describe("a stopped Agent's pane", () => {
     press("再試行");
     expect(answerAgentFailure).toHaveBeenCalledWith("agent-1", "restart");
     press("ターミナルを開いてサインイン");
-    expect(answerAgentFailure).toHaveBeenCalledWith("agent-1", "open_terminal");
+    expect(answerAgentFailure).toHaveBeenCalledWith(
+      "agent-1",
+      "sign_in_terminal",
+    );
   });
 
   it("hands a remedy's own failure to main rather than swallowing it", async () => {
     const failure = new Error("no session");
     answerAgentFailure.mockRejectedValueOnce(failure);
     renderPane({ code: "conversation_failed" }, "gui");
-    press("ターミナルで続ける");
+    press("CLI をターミナルで開く");
     await Promise.resolve();
     await Promise.resolve();
     expect(reportFailure).toHaveBeenCalledWith(failure);

@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { vim, type VimOptions } from "./testing/vim";
-import { FakePending } from "./testing/pending";
-import type { BoundCommands } from "./execute";
+import { vim, type VimOptions } from "./vim.testKit";
+import { FakePending } from "./pending.testKit";
+import type { BoundCommands } from "./services";
 
 type Bindings = NonNullable<VimOptions["bindings"]>;
 const bound = (bindings: Bindings, notation = "|a b c") =>
@@ -18,10 +18,10 @@ const bound = (bindings: Bindings, notation = "|a b c") =>
 describe("the person's word over DevHub's", () => {
   it("adds a binding and replaces DevHub's on the same keys", () => {
     const v = bound(
-      [{ keys: "Y", in: "normal", command: "keys", args: ["y$"] }],
+      [{ keys: "Y", in: "normal", command: "keys", args: ["yy"] }],
       "a |b c",
     );
-    v.keys("Y$p").is("a b cb |c");
+    v.keys("Yp").is("a b c\n|a b c");
     // `x` now deletes a line, in normal mode only.
     const w = bound(
       [{ keys: "x", in: "normal", command: "keys", args: ["dd"] }],
@@ -41,7 +41,7 @@ describe("the person's word over DevHub's", () => {
   it("says a removal of what is not there", () => {
     const v = bound([{ keys: "<C-y><C-y>", in: "normal", command: "" }]);
     expect(v.keybindingProblems).toEqual([
-      "keybindings[0]: <C-y><C-y> in normal: removes nothing: nothing is bound on these keys there",
+      "keybindings[0]: normal の <C-y><C-y>: そこではこのキーに何も割り当てられていないので、消すものがありません",
     ]);
   });
 });
@@ -58,12 +58,12 @@ describe("what the keymap refuses, and says", () => {
   it("a key the grammar owns, and a cancel key", () => {
     expect(
       refused([{ keys: "5", in: "normal", command: "keys", args: ["x"] }])[0],
-    ).toMatch(/grammar's own/);
+    ).toMatch(/文法のキー/u);
     expect(
       refused([
         { keys: "<Esc>", in: "normal", command: "keys", args: ["x"] },
       ])[0],
-    ).toMatch(/cancels/);
+    ).toMatch(/取り消す/u);
   });
 
   it("a plain character first in insert mode", () => {
@@ -71,16 +71,16 @@ describe("what the keymap refuses, and says", () => {
       refused([
         { keys: "jj", in: "insert", command: "keys", args: ["<Esc>"] },
       ])[0],
-    ).toMatch(/types itself/);
+    ).toMatch(/そのまま入力される/u);
   });
 
   it("a prefix of a binding, or one with a binding on its prefix", () => {
     expect(
       refused([{ keys: "g", in: "normal", command: "keys", args: ["x"] }])[0],
-    ).toMatch(/prefix of/);
+    ).toMatch(/のキーの始まりなので/u);
     expect(
       refused([{ keys: "xq", in: "normal", command: "keys", args: ["x"] }])[0],
-    ).toMatch(/is bound on a prefix/);
+    ).toMatch(/このキーの始まりに/u);
   });
 
   it("keys main's layer takes first", () => {
@@ -89,7 +89,7 @@ describe("what the keymap refuses, and says", () => {
       taken: [{ keys: "<D-j>", command: "show_terminal" }],
     });
     expect(v.keybindingProblems[0]).toMatch(
-      /never reaches the Editor: DevHub takes <D-j> first for show_terminal/,
+      /エディタに届きません。DevHub が先に <D-j> を show_terminal として受け取ります/u,
     );
   });
 
@@ -97,12 +97,12 @@ describe("what the keymap refuses, and says", () => {
     const v = bound(
       [
         { keys: "Q", in: "normal", command: "action:noSuch" },
-        { keys: "Y", in: "normal", command: "keys", args: ["y$"] },
+        { keys: "Y", in: "normal", command: "keys", args: ["yy"] },
       ],
       "a |b c",
     );
     expect(v.keybindingProblems).toHaveLength(1);
-    v.keys("Y$p").is("a b cb |c");
+    v.keys("Yp").is("a b c\n|a b c");
   });
 });
 
@@ -125,11 +125,11 @@ describe("keys: typed as keys, noremap", () => {
 
   it("a count and a register typed before it go to its keys", () => {
     const v = bound(
-      [{ keys: "Y", in: "normal", command: "keys", args: ["y$"] }],
+      [{ keys: "Y", in: "normal", command: "keys", args: ["yy"] }],
       "a |b c",
     );
     v.keys('"aY');
-    expect(v.register("a")).toEqual({ type: "char", values: [["b c"]] });
+    expect(v.register("a")).toEqual({ type: "line", values: [["a b c"]] });
     const w = bound(
       [{ keys: "x", in: "normal", command: "keys", args: ["dd"] }],
       "|a\nb\nc",

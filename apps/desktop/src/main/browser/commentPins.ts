@@ -22,7 +22,7 @@
  * until it is measured.
  */
 
-import type { DrawnPin } from "../../ipc/contract.js";
+import type { DrawnPin } from "../../ipc/pageOverlay.js";
 import { onPage, type BrowserComment } from "./comments.js";
 import { samePageKey } from "./tabReuse.js";
 import type { BrowserTab } from "./types.js";
@@ -69,11 +69,6 @@ export class CommentPins {
 	): void {
 		this.measured = { tab, url, rects };
 		this.sync();
-	}
-
-	/** The tab the pins are over, when it is on screen. */
-	shownTab(): BrowserTab | undefined {
-		return this.onScreen ? this.tab : undefined;
 	}
 
 	/** What is drawn now: for tests. */

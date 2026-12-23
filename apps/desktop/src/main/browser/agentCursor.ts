@@ -33,27 +33,26 @@
  * when the person moves the mouse over the page.
  */
 
+import { failureStack } from "../../model/failure.js";
 import type { DebuggerMux } from "./debuggerMux.js";
-import type { CursorState, PaneRect } from "../../ipc/contract.js";
+import { boxOf, type DomNodeRef } from "./pagePoint.js";
+import type { CursorState } from "../../ipc/pageOverlay.js";
+import type { LayoutRect } from "../../model/geometry.js";
 
 /** What one Agent command says about where it looks or acts. */
-export type Gesture =
+export type CursorGesture =
 	| { readonly kind: "point"; readonly x: number; readonly y: number }
 	| { readonly kind: "press"; readonly x: number; readonly y: number }
 	| { readonly kind: "scroll"; readonly x: number; readonly y: number }
 	| { readonly kind: "type" }
-	| { readonly kind: "target"; readonly node: NodeRef }
+	| { readonly kind: "target"; readonly node: DomNodeRef }
 	| { readonly kind: "look" };
-
-export type NodeRef =
-	| { readonly backendNodeId: number }
-	| { readonly objectId: string };
 
 /** The gesture in a command an Agent sent to a page, if it has one. */
 export function gestureOf(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
-): Gesture | undefined {
+): CursorGesture | undefined {
 	const at = (): { x: number; y: number } | undefined => {
 		const x = params["x"];
 		const y = params["y"];
@@ -61,7 +60,7 @@ export function gestureOf(
 			? { x, y }
 			: undefined;
 	};
-	const node = (): NodeRef | undefined => {
+	const node = (): DomNodeRef | undefined => {
 		const id = params["backendNodeId"];
 		if (typeof id === "number") return { backendNodeId: id };
 		const object = params["objectId"];
@@ -101,12 +100,8 @@ export function gestureOf(
  * A content quad of the page's (CSS pixels from its viewport's corner) as a
  * box over its view: scaled by the page's zoom.
  */
-export function toPane(quad: readonly number[], zoom: number): PaneRect {
-	const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!].map((v) => v * zoom);
-	const ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!].map((v) => v * zoom);
-	const x = Math.min(...xs);
-	const y = Math.min(...ys);
-	return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+export function toPane(quad: readonly number[], zoom: number): LayoutRect {
+	return boxOf(quad.map((v) => v * zoom));
 }
 
 /** The shortest glide (`--motion-fast`) and the longest. */
@@ -136,7 +131,7 @@ export function glideMs(
 }
 
 /** The gestures an Agent's command waits on: its input, where the cursor acts. */
-function waitsForCursor(gesture: Gesture): boolean {
+function waitsForCursor(gesture: CursorGesture): boolean {
 	return (
 		gesture.kind === "point" ||
 		gesture.kind === "press" ||
@@ -182,7 +177,7 @@ export class AgentCursor {
 	};
 	/** The element the cursor and box are on, followed while they show. */
 	private anchor:
-		| { node: NodeRef; label: string; boxUntil: number }
+		| { node: DomNodeRef; label: string; boxUntil: number }
 		| undefined;
 	private typingUntil = 0;
 	private follow: ReturnType<typeof setInterval> | undefined;
@@ -245,7 +240,10 @@ export class AgentCursor {
 				const drawn = this.gestures
 					.then(() => this.gesture(tab, gesture))
 					.catch((error: unknown) => {
-						console.warn("[devhub] browser: the Agent's cursor:", error);
+						console.warn(
+							"[devhub] browser: the Agent's cursor:",
+							failureStack(error),
+						);
 					});
 				this.gestures = drawn;
 				// An input goes once the cursor is where it acts.
@@ -321,7 +319,7 @@ export class AgentCursor {
 		};
 	}
 
-	private async gesture(tab: CursorTab, gesture: Gesture): Promise<void> {
+	private async gesture(tab: CursorTab, gesture: CursorGesture): Promise<void> {
 		if (tab !== this.tab) return;
 		this.personHere = false;
 		// Back on screen where it was last, if it went (the Agent paused, the
@@ -467,8 +465,8 @@ export class AgentCursor {
 
 	private async box(
 		tab: CursorTab,
-		node: NodeRef,
-	): Promise<PaneRect | undefined> {
+		node: DomNodeRef,
+	): Promise<LayoutRect | undefined> {
 		if (tab.contents.isDestroyed()) return undefined;
 		try {
 			const { quads } = (await tab.mux.internal(
@@ -484,7 +482,7 @@ export class AgentCursor {
 		}
 	}
 
-	private async label(tab: CursorTab, node: NodeRef): Promise<string> {
+	private async label(tab: CursorTab, node: DomNodeRef): Promise<string> {
 		try {
 			const { nodes } = (await tab.mux.internal(
 				"Accessibility.getPartialAXTree",
@@ -565,6 +563,6 @@ export interface Glide {
 	readonly n: number;
 }
 
-function centre(box: PaneRect): { x: number; y: number } {
+function centre(box: LayoutRect): { x: number; y: number } {
 	return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

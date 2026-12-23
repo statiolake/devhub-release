@@ -1,5 +1,5 @@
 /**
- * The edit applier (`docs/editor-extensions.md` "The edit applier"):
+ * The edit applier (`docs/language-servers.md` "The edit applier"):
  * a language server's `WorkspaceEdit` (a rename's, a code action's,
  * `workspace/applyEdit`) carried out on the page's buffers and the
  * Workspace's files.
@@ -20,7 +20,8 @@
  * - **A file not loaded** is loaded as a hidden buffer and left modified,
  *   not written, as VS Code leaves it.
  * - **File operations** go through `EditorFiles` (`create`, `rename`,
- *   `remove`, FT1's); a rename moves the buffers at or under it.
+ *   `remove`, the file tree's); a rename moves the buffers at or under it,
+ *   and is refused onto the path of an unsaved buffer (`unsavedAt`).
  *   `overwrite` removes what is at the target first; `ignoreIfExists` and
  *   `ignoreIfNotExists` skip the operation; a delete without `recursive` of
  *   a folder with entries is refused.
@@ -28,23 +29,29 @@
  *   Editor cannot open one yet.
  */
 
-import type { EditorListingWire, EditorPathDoneWire } from "../../ipc/contract";
+import type {
+  EditorListingWire,
+  EditorPathDoneWire,
+} from "../../ipc/editorFiles";
+import { failureText } from "../../model/failure";
+import { failureWords } from "../../shell/failure";
 import { checkRange, fromDocument, type DocumentLines } from "../core/buffer";
+import { sameFile, type FileRef } from "../../model/workspaceFile";
 import {
   isFileOperation,
   type FileOperation,
-  type FileRef,
   type FileTextEdit,
   type WorkspaceEdit,
-  type WorkspaceEdits,
-} from "../core/languageFeatures";
+} from "../../model/languageRequests";
+import type { WorkspaceEdits } from "../core/languageFeatures";
 import { comparePos, rangeEnd, rangeStart, type TextEdit } from "../core/types";
-import { bufferForPath } from "../session/buffers";
-import { baseName, parentOf } from "./fileTree/model";
+import { bufferOfFile, unsavedAt } from "../session/buffers";
+import { baseName, parentPath } from "../../model/pathNames";
 import type { BufferNumber, Session } from "../session/model";
+import { saysMore, Refusal } from "../../model/refusal";
 
 /** A buffer's text as the applier may check and change it. */
-export interface BufferText {
+export interface EditedBuffer {
   readonly lines: DocumentLines;
   /** Why it may not be changed now (loading, read-only, refused), if so. */
   readonly unchangeable?: string;
@@ -54,7 +61,7 @@ export interface BufferText {
 export interface EditTarget {
   readonly session: Session;
   /** A loaded buffer's text; `undefined` when it is not loaded. */
-  text(buffer: BufferNumber): BufferText | undefined;
+  text(buffer: BufferNumber): EditedBuffer | undefined;
   /**
    * The buffer of `path`, loaded (a hidden one added when the session has
    * none), once its file is read: its number, or rejected with why not.
@@ -78,10 +85,10 @@ export interface EditTarget {
 }
 
 /** A command's own buffer (`WorkspaceEdits.apply`'s `here`). */
-export type Here = Parameters<WorkspaceEdits["apply"]>[1];
+export type OwnBuffer = Parameters<WorkspaceEdits["apply"]>[1];
 
 /** An edit refused, in words (`E: …`). */
-class Refused extends Error {}
+class Refused extends Refusal {}
 
 /** A text step resolved to its buffer. */
 interface Resolved {
@@ -96,7 +103,8 @@ export class EditApplier {
 
   /**
    * Carry out `edit` on the page's own path (`workspace/applyEdit`): the
-   * failure in words, or `undefined` once every step is carried out.
+   * failure whole, for the server or the part that asked, or `undefined`
+   * once every step is carried out.
    */
   async apply(edit: WorkspaceEdit): Promise<string | undefined> {
     try {
@@ -119,11 +127,11 @@ export class EditApplier {
    * step). The whole edit goes on
    * the page's path when a file operation names `here`'s file or `here`'s
    * file has two text steps. An error refuses the whole edit: nothing is
-   * changed.
+   * changed, and the person reads why on the command line.
    */
   applyHere(
     edit: WorkspaceEdit,
-    here: Here,
+    here: OwnBuffer,
     rest: (edit: WorkspaceEdit) => void,
   ): string | undefined {
     const later = (left: WorkspaceEdit): undefined => {
@@ -133,9 +141,8 @@ export class EditApplier {
     try {
       refuseContainerFiles(edit);
       const s = this.target.session;
-      const path = s.buffers.get(here.buffer.id)?.path;
       const mine = (file: FileRef) =>
-        path !== undefined && bufferForPath(s, file.path) === here.buffer.id;
+        sameFile(s.buffers.get(here.buffer.id)?.file, file);
       const ops = edit.filter(isFileOperation);
       const texts = edit.filter(
         (step): step is FileTextEdit => !isFileOperation(step),
@@ -163,8 +170,10 @@ export class EditApplier {
       const done = new Set(now.map((one) => one.step));
       return later(edit.filter((step) => !done.has(step as FileTextEdit)));
     } catch (failure: unknown) {
-      if (failure instanceof Refused) return failure.message;
-      throw failure;
+      if (!(failure instanceof Refused)) throw failure;
+      const more = saysMore(failure);
+      if (more !== undefined) console.warn(`[devhub] ${more}`);
+      return failure.shown;
     }
   }
 
@@ -220,10 +229,14 @@ export class EditApplier {
         done += 1;
       }
     } catch (failure: unknown) {
-      if (failure instanceof Refused && done > 0)
+      if (failure instanceof Refused && done > 0) {
+        const where = `（編集はそこで停止: ${String(done)}/${String(edit.length)} ステップを実行済み）`;
         throw new Refused(
-          `${failure.message} (編集はそこで停止: ${String(done)}/${String(edit.length)} ステップを実行済み)`,
+          `${failure.message}${where}`,
+          `${failure.shown}${where}`,
+          { cause: failure },
         );
+      }
       throw failure;
     }
   }
@@ -254,8 +267,14 @@ export class EditApplier {
               `E: ${op.from.path} を ${op.to.path} に名前変更できません: 既に存在します`,
             );
           }
-          done(await t.remove(op.to.path), "replace", op.to.path);
         }
+        const unsaved = unsavedAt(t.session, op.to.path);
+        if (unsaved !== undefined)
+          throw new Refused(
+            `E: ${op.from.path} を ${op.to.path} に名前変更できません: ${unsaved}`,
+          );
+        if (at.kind !== "none")
+          done(await t.remove(op.to.path), "replace", op.to.path);
         done(await t.rename(op.from.path, op.to.path), "rename", op.from.path);
         t.moved(op.from.path, op.to.path);
         return;
@@ -285,7 +304,12 @@ export class EditApplier {
     | { readonly kind: "none" | "file" }
     | { readonly kind: "directory"; readonly entries: number }
   > {
-    const parent = await this.target.list(parentOf(path));
+    const parent = await this.target.list(parentPath(path));
+    // Its folder is not there: nor is it. One that did not answer says nothing of it.
+    if (parent.kind === "failed" && parent.unanswered)
+      throw new Refused(
+        `E: ${path} があるか確かめられません: ${parent.reason}`,
+      );
     const entry =
       parent.kind === "entries"
         ? parent.entries.find((one) => one.name === baseName(path))
@@ -300,7 +324,7 @@ export class EditApplier {
 
   /** The step's buffer when it is loaded now. */
   private loaded(step: FileTextEdit): Resolved | undefined {
-    const buffer = bufferForPath(this.target.session, step.file.path);
+    const buffer = bufferOfFile(this.target.session, step.file);
     if (buffer === undefined) return undefined;
     return this.resolved(step, buffer);
   }
@@ -328,7 +352,7 @@ export class EditApplier {
       return await this.target.load(path);
     } catch (failure: unknown) {
       throw new Refused(
-        `E: 編集のために ${path} を開けません: ${failure instanceof Error ? failure.message : String(failure)}`,
+        `E: 編集のために ${path} を開けません: ${failureWords(failure)}`,
       );
     }
   }
@@ -347,16 +371,18 @@ export class EditApplier {
         throw new Refused(
           now === undefined
             ? `E: 編集は ${path} のバージョン ${String(step.version)} 向けですが、そのバージョンはどの言語サーバーにも送っていません`
-            : `E: 編集の作成後に ${path} が変更されました (バージョン ${String(step.version)}、現在 ${String(now)}): 何も変更していません`,
+            : `E: 編集の作成後に ${path} が変更されました（バージョン ${String(step.version)}、現在 ${String(now)}）: 何も変更していません`,
         );
     }
     for (const e of edits) {
       try {
         checkRange(text.lines, e.range);
       } catch (failure: unknown) {
-        throw new Refused(
-          `E: ${path} への編集がテキストの範囲外です: ${failure instanceof Error ? failure.message : String(failure)}`,
-        );
+        // Which range it was is the server's to read (and the log's).
+        const said = `E: ${path} への編集がテキストの範囲外です`;
+        throw new Refused(`${said}: ${failureText(failure)}`, said, {
+          cause: failure,
+        });
       }
     }
     const order = sorted(edits);

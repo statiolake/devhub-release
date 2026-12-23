@@ -15,11 +15,12 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot } from "../../../ipc/appShell";
+import type { AppSnapshotWire } from "../../../ipc/appShell";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
+import { fakeOf } from "../../../model/fake.testKit";
 
 const drawn = vi.hoisted(() => ({
   workspaces: [] as string[],
@@ -46,9 +47,10 @@ vi.mock("./rowDescription", async (original) => {
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
-  onMenuCommand: () => () => undefined,
+  onFocusSidebar: () => () => undefined,
   onSidebarArea: () => () => undefined,
-  onChordArmed: () => () => undefined,
+  onPromptCaches: () => () => undefined,
+  onChordKeys: () => () => undefined,
   showTooltip: () => undefined,
   hideTooltip: () => undefined,
   releaseTooltip: () => undefined,
@@ -71,18 +73,11 @@ function agent(id: string, workspaceId: string, status = "idle") {
     id,
     workspaceId,
     ordinal: 0,
-    displayName: id,
-    profileId: "p",
-    status,
-    runtimeHealth: "healthy",
-    controlState: { kind: "running" },
-    unread: undefined,
+    name: id,
+    profile: { id: "p", kind: "claude", chosenModel: undefined },
+    drawn: { status: status, unread: undefined },
+    close: { kind: "idle" },
     activity: undefined,
-    injection: {
-      queued: 0,
-      waitingFor: "nothing_queued",
-      lastResult: undefined,
-    },
   };
 }
 
@@ -95,7 +90,6 @@ function workspace(n: number, status = "idle") {
     root: `/home/example/project-${String(n)}`,
     displayRoot: `~/project-${String(n)}`,
     key: `/home/example/project-${String(n)}`,
-    selectedPath: `/home/example/project-${String(n)}`,
     state: { kind: "available" },
     pinned: true,
     close: { kind: "idle" },
@@ -105,13 +99,11 @@ function workspace(n: number, status = "idle") {
 }
 
 /** The projection, with Workspace `working`'s Agent working. */
-function snapshot(working?: number, revision = 1): AppSnapshot {
+function snapshot(working?: number, revision = 1): AppSnapshotWire {
   return structuredClone({
     schemaVersion: 1,
     revision,
     readiness: "ready",
-    editorHost: { status: "ready" },
-    layout: { kind: "unavailable" },
     selection: { context: ON_SCRATCH },
     sidebar: { width: 248 },
     smartButtons: {},
@@ -122,27 +114,30 @@ function snapshot(working?: number, revision = 1): AppSnapshot {
         workspace(index + 1, index + 1 === working ? "working" : "idle"),
       ),
     ],
-  }) as unknown as AppSnapshot;
+  }) as unknown as AppSnapshotWire;
 }
 
-const context = {
+const context = fakeOf<SidebarValue>("SidebarValue", {
   dispatch: vi.fn().mockResolvedValue(undefined),
   openLink: vi.fn(),
   closeWorkspace: vi.fn(),
+  openCliInTerminal: vi.fn(),
+  attachContainer: vi.fn(),
   reportFailure: vi.fn(),
-  retry: vi.fn(),
-  agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+  agentProfiles: { availability: "available", profiles: [] },
   usageLimits: { clis: [] },
-  repositoryStatus: { sequence: 1, workspaces: [] },
-} as unknown as SidebarValue;
+  repositoryStatus: { workspaces: [] },
+  appearance: undefined,
+  board: undefined,
+});
 
-function mount(first: AppSnapshot) {
+function mount(first: AppSnapshotWire) {
   const view = render(
     <SidebarContext.Provider value={context}>
       <Sidebar snapshot={first} />
     </SidebarContext.Provider>,
   );
-  return (next: AppSnapshot, value: SidebarValue = context) => {
+  return (next: AppSnapshotWire, value: SidebarValue = context) => {
     act(() => {
       view.rerender(
         <SidebarContext.Provider value={value}>
@@ -204,11 +199,14 @@ describe("the column", () => {
     forget();
     // The usage limits and the repository status come and go on their own
     // clocks; neither is a row's (the status reaches a row as its entry).
-    next(first, {
-      ...context,
-      usageLimits: { clis: [] },
-      repositoryStatus: { sequence: 2, workspaces: [] },
-    } as unknown as SidebarValue);
+    next(
+      first,
+      fakeOf<SidebarValue>("SidebarValue", {
+        ...context,
+        usageLimits: { clis: [] },
+        repositoryStatus: { workspaces: [] },
+      }),
+    );
     expect(drawn.workspaces).toEqual([]);
     expect(drawn.agents).toEqual([]);
   });
@@ -220,9 +218,12 @@ describe("the column", () => {
       </SidebarContext.Provider>,
     );
     forget();
-    const tree = view.container.querySelector("aside")!;
     act(() => {
-      tree.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      view.container
+        .querySelector<HTMLElement>(
+          '[role="treeitem"][aria-selected="true"] button',
+        )!
+        .focus();
     });
     expect(new Set(drawn.workspaces)).toEqual(new Set([SCRATCH_ID]));
     expect(drawn.agents).toEqual([]);

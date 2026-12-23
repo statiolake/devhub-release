@@ -1,13 +1,11 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
 import { publishedThemeOf } from "../../model/publishedTheme.js";
-import {
-	ThemeCatalog,
-	terminalPaletteOfTheme,
-} from "../../model/themes/theme.js";
+import { ThemeCatalog } from "../../model/themes/theme.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
+import type { FileAsk, FileFound } from "../runtime/wholeFile.js";
 import {
 	ExtensionServices,
 	MAX_LINK_LENGTH,
@@ -18,9 +16,12 @@ import { ExtensionSecrets } from "./secrets.js";
 import { SecretResolver } from "../secrets/resolver.js";
 import { OpSource } from "../secrets/sources/op.js";
 import { ExtensionStorage } from "./storage.js";
-import { makeTempDir } from "../../model/testTemp.js";
+import { anAct, questionsFor } from "../questions/questions.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
+import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 
-const info: WorkspaceInfoWire = {
+const info: WorkspaceInfo = {
 	id: "w1",
 	label: "app",
 	folder: "/Users/me/app",
@@ -31,24 +32,69 @@ const directory = makeTempDir("devhub-storage-");
 
 function make(
 	over: Partial<Omit<ExtensionServicesPorts, "secrets" | "storage">> = {},
+	mounts: readonly (readonly [string, string])[] | null = [
+		["/Users/me/app", "/workspace"],
+		["/Users/me/shared", "/shared"],
+	],
 ) {
 	const said: string[] = [];
 	const opened: string[] = [];
 	const followed: string[] = [];
 	const picks: unknown[] = [];
 	const terminals: unknown[] = [];
-	const toolchain = {
-		paths: {
-			toToolchain: (p: string) =>
-				p.startsWith("/Users/me/app")
-					? p.replace("/Users/me/app", "/workspace")
-					: undefined,
-			toMachine: (p: string) => p.replace("/workspace", "/Users/me/app"),
+	// A container that mounts the folder and one more, or with `mounts`
+	// `null` none: the machine is the toolchain.
+	const toolchain = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+		paths:
+			mounts === null
+				? IDENTITY_PATH_MAP
+				: pathMapFromMounts(
+						mounts.map(([source, destination]) => ({
+							type: "bind",
+							source,
+							destination,
+						})),
+					),
+	});
+	// One file of the folder is a link out of it, and one a link inside it.
+	const links = new Map([
+		["/Users/me/app/out.txt", "/Users/me/.netrc"],
+		["/Users/me/app/linked.rs", "/Users/me/app/src/real.rs"],
+	]);
+	const machine = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
+		stat: (p: string) =>
+			Promise.resolve(
+				/\/(?:gone|nowhere|new)(?:\/|$)/u.test(p) ? "absent" : "file",
+			),
+		realpath: (p: string) =>
+			Promise.resolve(
+				links.get(p) ??
+					p
+						.replace(/^\/alias(?=\/|$)/u, "/Users/me/app")
+						.replace(/^\/users(?=\/)/iu, "/Users"),
+			),
+		deepestExisting: undefined,
+		linkAt: (p: string) =>
+			Promise.resolve(p === "/Users/me/app/gone" ? "../nowhere" : undefined),
+		readFile: (p: string, ask: FileAsk): Promise<FileFound> => {
+			switch (posix.basename(p)) {
+				case "huge.log":
+					return Promise.resolve({ kind: "large", size: ask.atMost + 1 });
+				case "none.rs":
+					return Promise.resolve({ kind: "absent" });
+				case "image.png":
+					return Promise.resolve({
+						kind: "bytes",
+						bytes: Buffer.from([0x89, 0x50, 0]),
+					});
+				default:
+					return Promise.resolve({
+						kind: "bytes",
+						bytes: Buffer.from(`on disk: ${p}`),
+					});
+			}
 		},
-	} as unknown as ToolchainRuntime;
-	const machine = {
-		readTextFile: (p: string) => Promise.resolve(`on disk: ${p}`),
-	} as unknown as ToolchainRuntime;
+	});
 	const sent: string[] = [];
 	const opens: unknown[] = [];
 	const attached: unknown[] = [];
@@ -58,8 +104,9 @@ function make(
 		secrets: new ExtensionSecrets(
 			new SecretResolver({
 				store: {
-					label: "test",
+					label: "file",
 					get: (ref) => Promise.resolve(kept.get(ref.uri)),
+					whyAbsent: () => Promise.resolve(undefined),
 					has: (ref) => Promise.resolve(kept.has(ref.uri)),
 				},
 				// No `op` here: 1Password is refused as missing, never run.
@@ -79,6 +126,7 @@ function make(
 					return Promise.resolve();
 				},
 			},
+			{ look: () => ({ records: [], unread: undefined }) },
 		),
 		storage: new ExtensionStorage(directory),
 		settings: {
@@ -114,7 +162,8 @@ function make(
 		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
 		nameOf: () => "Sample",
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
-		ask: () => Promise.resolve(1),
+		questions: questionsFor(() => Promise.resolve(1)).questions,
+		commands: { actOf: () => anAct(false) },
 		writeClipboard: (t) => {
 			said.push(`clip:${t}`);
 			return Promise.resolve();
@@ -157,9 +206,10 @@ function make(
 				: words[0] === "zoom"
 					? Promise.resolve({ message: "zoomed", data: undefined })
 					: Promise.reject(new Error(`there is no pane ${words[1] ?? ""}`)),
-		attachContainer: (w, ref) => {
+		attachContainer: async (w, ref, agreed) => {
+			if (!(await agreed("app?"))) return false;
 			attached.push([w, ref]);
-			return Promise.resolve();
+			return true;
 		},
 		showPage: (w, repository) => {
 			if (w === "w2")
@@ -201,7 +251,7 @@ function make(
 	};
 }
 
-describe("main's services (XT10)", () => {
+describe("main's services", () => {
 	it("shows the caller's own page in a Workspace, and passes a refusal on (pages.show)", async () => {
 		const { call, shown } = make();
 		await call("pages.show", ["w1"], "ui", null);
@@ -276,11 +326,7 @@ describe("main's services (XT10)", () => {
 	it("answers the theme with its kind, roles and the Editor's font", async () => {
 		const base = new ThemeCatalog().find("DevHub Dark");
 		if (base === undefined) throw new Error("no DevHub Dark");
-		const published = publishedThemeOf({
-			theme: base,
-			terminal: terminalPaletteOfTheme(base),
-			temporary: false,
-		});
+		const published = publishedThemeOf(base, false);
 		const { call } = make({ theme: () => published });
 		const answer = (await call("ui.theme", [], "ui")) as {
 			kind: string;
@@ -323,35 +369,14 @@ describe("main's services (XT10)", () => {
 				],
 			]),
 		).resolves.toEqual({ x: 2 });
-		const dismissed = make({ ask: () => Promise.resolve(-1) });
-		await expect(dismissed.call("ui.input", ["Name"])).resolves.toBeNull();
-		const typed = make({ ask: () => Promise.resolve("bob") });
-		await expect(typed.call("ui.input", ["Name", "x"])).resolves.toBe("bob");
-	});
-
-	it("names a toolchain part's files and folders in its place, and none outside its mounts", async () => {
-		const { call } = make();
-		const active = {
-			file: "/Users/me/app/src/a.rs",
-			languageId: "rust",
-			version: 2,
-			selections: [],
-			mode: "normal",
-		};
-		await expect(
-			call("ui.active", [active], "toolchain"),
-		).resolves.toMatchObject({
-			file: "/workspace/src/a.rs",
-			workspace: { id: "w1", folder: "/workspace" },
+		const dismissed = make({
+			questions: questionsFor(() => Promise.resolve(-1)).questions,
 		});
-		await expect(call("ui.active", [active], "machine")).resolves.toMatchObject(
-			{
-				file: "/Users/me/app/src/a.rs",
-			},
-		);
-		await expect(
-			call("ui.active", [{ ...active, file: "/tmp/x" }], "toolchain"),
-		).resolves.toBeNull();
+		await expect(dismissed.call("ui.input", ["Name"])).resolves.toBeNull();
+		const typed = make({
+			questions: questionsFor(() => Promise.resolve("bob")).questions,
+		});
+		await expect(typed.call("ui.input", ["Name", "x"])).resolves.toBe("bob");
 	});
 
 	it("lists Workspaces, leaving out ones a toolchain part cannot name", async () => {
@@ -365,7 +390,7 @@ describe("main's services (XT10)", () => {
 		);
 	});
 
-	it("runs a terminal in the machine or the toolchain, and refuses another place", async () => {
+	it("runs a terminal where the broker says", async () => {
 		const { call, terminals } = make();
 		await call("workspace.terminal.run", [
 			"w1",
@@ -375,12 +400,6 @@ describe("main's services (XT10)", () => {
 		expect(terminals).toEqual([
 			["w1", ["make"], { in: "toolchain", title: "build" }],
 		]);
-		await expect(
-			call("workspace.terminal.run", ["w1", ["make"], { in: "moon" }]),
-		).rejects.toThrow(/machine or toolchain/u);
-		await expect(call("workspace.terminal.run", ["w1", []])).rejects.toThrow(
-			/program/u,
-		);
 	});
 
 	it("runs a pane command as its words: what it said and its data, a refusal as the rejection", async () => {
@@ -396,11 +415,11 @@ describe("main's services (XT10)", () => {
 		await expect(call("layout.pane", [["focus", "rnone0001"]])).rejects.toThrow(
 			/there is no pane rnone0001/u,
 		);
-		await expect(call("layout.pane", ["list"])).rejects.toThrow(/the words/u);
 	});
 
 	it("attaches a container by name, Compose service or dev container, and refuses the rest", async () => {
-		const { call, attached } = make();
+		const { questions, drawn } = questionsFor(() => Promise.resolve(0));
+		const { call, attached } = make({ questions });
 		await call("workspace.attachContainer", [
 			"w1",
 			{ by: "name", name: "web" },
@@ -416,13 +435,17 @@ describe("main's services (XT10)", () => {
 		await expect(
 			call("workspace.attachContainer", ["w1", { by: "image" }]),
 		).rejects.toThrow(/named by/u);
+		expect(drawn[0]?.title).toContain("Sample");
+		expect(drawn[0]?.question).toContain("app?");
+	});
+
+	it("attaches nothing the person does not agree to, and says so", async () => {
+		const { questions } = questionsFor(() => Promise.resolve(1));
+		const { call, attached } = make({ questions });
 		await expect(
-			call("workspace.attachContainer", [
-				"w1",
-				{ by: "name", name: "web" },
-				"/x",
-			]),
-		).rejects.toThrow(/not supported/u);
+			call("workspace.attachContainer", ["w1", { by: "name", name: "web" }]),
+		).rejects.toThrow(/The person did not agree/u);
+		expect(attached).toEqual([]);
 	});
 
 	it("reads and writes a Workspace's settings through main's store (decision 23)", async () => {
@@ -529,7 +552,7 @@ describe("main's services (XT10)", () => {
 		expect(sent).toHaveLength(1);
 	});
 
-	it("opens in the Editor at a position, a toolchain file by its machine path, and in a split", async () => {
+	it("opens in the Editor at a position, and in a split", async () => {
 		const { call, opens } = make();
 		await call("workspace.editor.open", [
 			"w1",
@@ -539,44 +562,157 @@ describe("main's services (XT10)", () => {
 		expect(opens).toEqual([
 			["w1", "/Users/me/app/a.rs", { line: 4, column: 2 }, true],
 		]);
-		await call(
-			"workspace.editor.open",
-			["w1", "/Users/me/app/b.rs"],
-			"toolchain",
-		);
-		expect(opens[1]).toEqual(["w1", "/Users/me/app/b.rs", undefined, false]);
 		await call("workspace.editor.open", ["w1", "/a", { split: "vertical" }]);
-		expect(opens[2]).toEqual(["w1", "/a", undefined, false, "vertical"]);
+		expect(opens[1]).toEqual(["w1", "/a", undefined, false, "vertical"]);
 		await expect(
 			call("workspace.editor.open", ["w1", "/a", { split: "diagonal" }]),
 		).rejects.toThrow(/split must be/u);
 	});
 
-	it("reads a file with no buffer from the machine's disk, a toolchain's by its machine path (XT15)", async () => {
+	it("reads a file with no buffer from the machine's disk where it really is, a toolchain's by its machine path", async () => {
 		const { call } = make();
-		expect(
-			await call(
-				"workspace.editor.read",
-				["w1", "/workspace/a.rs"],
-				"toolchain",
-			),
-		).toEqual({ text: "on disk: /Users/me/app/a.rs" });
-		expect(
-			await call("workspace.editor.read", ["w1", "/Users/me/app/b.rs"]),
-		).toEqual({ text: "on disk: /Users/me/app/b.rs" });
-		await expect(
-			call("workspace.editor.read", ["w1", "/etc/passwd"]),
-		).rejects.toThrow("not in the Workspace's folder");
+		const read = async (file: string, role?: "toolchain") =>
+			await call("workspace.editor.read", ["w1", file], role);
+		expect(await read("/workspace/a.rs", "toolchain")).toEqual({
+			text: "on disk: /Users/me/app/a.rs",
+		});
+		expect(await read("/Users/me/app/linked.rs")).toEqual({
+			text: "on disk: /Users/me/app/src/real.rs",
+		});
+		await expect(read("/etc/passwd")).rejects.toThrow(
+			"/etc/passwd is not in the Workspace's folder /Users/me/app",
+		);
+		await expect(read("/workspace/out.txt", "toolchain")).rejects.toThrow(
+			"/workspace/out.txt is not under a mount of the toolchain",
+		);
 	});
 
-	it("names a toolchain's paths in the other place, null for one not under a mount (XT15)", async () => {
-		const { ports } = make();
-		const services = new ExtensionServices(ports);
+	it("refuses a file it does not read whole, with why, by the name it was given", async () => {
+		const { call } = make();
+		const read = (name: string) =>
+			call("workspace.editor.read", ["w1", `/workspace/${name}`], "toolchain");
+		await expect(read("huge.log")).rejects.toThrow(
+			/\/workspace\/huge\.log.*256 MiB/u,
+		);
+		await expect(read("none.rs")).rejects.toThrow(
+			"/workspace/none.rs is not there",
+		);
+		await expect(read("image.png")).rejects.toThrow(/バイナリ/u);
+	});
+
+	/** The names `files` answers, `null` for a file beyond the part's reach. */
+	const names = async (
+		made: ReturnType<typeof make>,
+		role: "ui" | "machine" | "toolchain",
+		to: "machine" | "place",
+		...files: string[]
+	) =>
+		(await new ExtensionServices(made.ports).files("w1", role, files, to)).map(
+			(one) => ("beyond" in one ? null : one.file),
+		);
+
+	it.each(["machine", "place"] as const)(
+		"reaches the Workspace's folder alone, by where a file really is (to: %s)",
+		async (to) => {
+			for (const role of ["ui", "machine"] as const)
+				expect(
+					await names(
+						make(),
+						role,
+						to,
+						"/Users/me/app/a.rs",
+						// A link that stays, and one that leads out.
+						"/Users/me/app/linked.rs",
+						"/Users/me/app/out.txt",
+						"/Users/me/app/../.netrc",
+						"/Users/me/application/a.rs",
+						"/etc/passwd",
+						// A link out to nothing that is there yet.
+						"/Users/me/app/gone",
+						// The disk's case is the file's.
+						"/USERS/me/app/a.rs",
+						"/Users/me/app/new/file.rs",
+						// A link in from elsewhere, and a `..` after it: the text's.
+						"/alias/a.rs",
+						"/alias/../.netrc",
+						"/Users/me/app",
+					),
+				).toEqual([
+					"/Users/me/app/a.rs",
+					"/Users/me/app/linked.rs",
+					null,
+					null,
+					null,
+					null,
+					null,
+					"/USERS/me/app/a.rs",
+					"/Users/me/app/new/file.rs",
+					"/alias/a.rs",
+					null,
+					"/Users/me/app",
+				]);
+		},
+	);
+
+	it("reaches a container's mounts for its toolchain part, and no link out of them", async () => {
+		const made = make();
 		expect(
-			await services.paths("w1", ["/Users/me/app/a.rs", "/etc/x"], "place"),
-		).toEqual(["/workspace/a.rs", null]);
-		expect(await services.paths("w1", ["/workspace/b.rs"], "machine")).toEqual([
-			"/Users/me/app/b.rs",
-		]);
+			await names(
+				made,
+				"toolchain",
+				"machine",
+				"/workspace/b.rs",
+				"/shared/x.rs",
+				"/workspace/out.txt",
+				"/etc/passwd",
+			),
+		).toEqual(["/Users/me/app/b.rs", "/Users/me/shared/x.rs", null, null]);
+		expect(
+			await names(
+				made,
+				"toolchain",
+				"place",
+				"/Users/me/app/a.rs",
+				"/Users/me/shared/x.rs",
+				"/Users/me/app/out.txt",
+				"/etc/x",
+			),
+		).toEqual(["/workspace/a.rs", "/shared/x.rs", null, null]);
+	});
+
+	it("reaches the folder alone for a toolchain part without a container, whose toolchain is the machine", async () => {
+		expect(
+			await names(
+				make({}, null),
+				"toolchain",
+				"machine",
+				"/Users/me/app/a.rs",
+				"/etc/passwd",
+			),
+		).toEqual(["/Users/me/app/a.rs", null]);
+	});
+
+	it("says why a file is beyond a part, and what the person can do", async () => {
+		const services = new ExtensionServices(make().ports);
+		const [machine] = await services.files(
+			"w1",
+			"machine",
+			["/etc/x"],
+			"machine",
+		);
+		expect(machine).toEqual({
+			beyond: expect.stringMatching(
+				/^\/etc\/x is not in the Workspace's folder \/Users\/me\/app.*opens the folder the file is in as a Workspace$/u,
+			) as string,
+		});
+		const [toolchain] = await services.files(
+			"w1",
+			"toolchain",
+			["/etc/x"],
+			"machine",
+		);
+		expect(toolchain).toEqual({
+			beyond: expect.stringMatching(/its container mounts/u) as string,
+		});
 	});
 });

@@ -14,25 +14,31 @@
  * reaches the internet for it.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { deliveredDirectory } from "../runtime/machineHome.js";
+import { createHash } from "node:crypto";
+import { THIS_MACHINE } from "../../model/machineId.js";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+
+import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
 import { join, posix } from "node:path";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
 import { unpackDownload, writeEntries } from "./archive.js";
-import { download, type PackageFetcher, type PythonPin } from "./fetch.js";
+import {
+	download,
+	notWhatWasPublished,
+	type PackageFetcher,
+	type PythonPin,
+} from "./fetch.js";
 import type { PackagePlace } from "./packages.js";
-import { PackageRefused } from "./registry.js";
-import { targetName, type PlaceTarget } from "./target.js";
-
-/** Under a place's `$HOME`, beside DevHub's Node and packages. */
-export const PYTHON_DIRECTORY = ".devhub-server/python";
+import { cannotInstall } from "./registry.js";
+import { placeTargetName, type PlaceTarget } from "./target.js";
 
 /** The interpreter, relative to an unpacked build. */
 export const PYTHON_INTERPRETER = "python/bin/python3";
 
 const KIND: ArchiveKind = {
-	directory: PYTHON_DIRECTORY,
+	directory: deliveredDirectory("python"),
 	sentinel: PYTHON_INTERPRETER,
 	what: "DevHub's Python",
 };
@@ -51,19 +57,21 @@ export function pythonBuildFor(
 	pin: PythonPin,
 	place: PlaceTarget,
 ): PythonBuild {
-	const target = targetName(place);
+	const target = placeTargetName(place);
 	const build = pin.builds[target];
 	if (build === undefined) {
-		throw new PackageRefused(
+		throw cannotInstall(
 			`DevHub carries no Python for ${target} (it has ${Object.keys(pin.builds).join(", ")})`,
+			`DevHub には ${target} で動く Python がありません（あるのは ${Object.keys(pin.builds).join("、")}）。`,
 		);
 	}
 	if (place.libc === "gnu" && place.libcVersion !== undefined) {
 		const [major = 0, minor = 0] = place.libcVersion;
 		const [floorMajor = 0, floorMinor = 0] = GLIBC_OLDEST;
 		if (major < floorMajor || (major === floorMajor && minor < floorMinor))
-			throw new PackageRefused(
+			throw cannotInstall(
 				`DevHub's Python needs glibc ${GLIBC_OLDEST.join(".")} or later, and this place has glibc ${place.libcVersion.join(".")}`,
+				`DevHub の Python を動かすには glibc ${GLIBC_OLDEST.join(".")} 以降が必要ですが、このマシンの glibc は ${place.libcVersion.join(".")} です。`,
 			);
 	}
 	return { target, ...build };
@@ -118,13 +126,12 @@ export class Pythons {
 		const bytes = await download(this.#options.fetcher, build.url);
 		const actual = sha(bytes);
 		if (actual !== build.sha256) {
-			throw new Error(
+			throw notWhatWasPublished(
+				build.url,
 				`DevHub's Python for ${build.target} (${build.url}) hashes to ${actual}, and DevHub pinned ${build.sha256}: it is refused`,
 			);
 		}
-		await mkdir(directory, { recursive: true });
-		await writeFile(`${path}.part`, bytes);
-		await rename(`${path}.part`, path);
+		await replaceFile(path, (staged) => writeFile(staged, bytes));
 		this.#options.log(
 			`DevHub's Python ${this.version} for ${build.target} is kept`,
 		);
@@ -147,20 +154,13 @@ export class Pythons {
 		const interpreter = join(directory, PYTHON_INTERPRETER);
 		if (existsSync(interpreter)) return interpreter;
 		const bytes = await this.tarball(build);
-		const staging = `${directory}.${randomUUID().slice(0, 8)}.unpacking`;
-		await rm(staging, { recursive: true, force: true });
-		try {
+		await replaceDirectory(directory, (staging) => {
 			writeEntries(staging, unpackDownload(`${build.sha256}.tar.gz`, bytes));
 			if (!existsSync(join(staging, PYTHON_INTERPRETER)))
 				throw new Error(
 					`DevHub's Python for ${build.target} holds no ${PYTHON_INTERPRETER}`,
 				);
-			await rm(directory, { recursive: true, force: true });
-			await rename(staging, directory);
-		} catch (failure: unknown) {
-			await rm(staging, { recursive: true, force: true });
-			throw failure;
-		}
+		});
 		return interpreter;
 	}
 
@@ -170,7 +170,7 @@ export class Pythons {
 	 */
 	async on(place: PackagePlace, target: PlaceTarget): Promise<string> {
 		const build = this.build(target);
-		if (place.id === "local") return this.here(build);
+		if (place.id === THIS_MACHINE) return this.here(build);
 		const tgz = await this.tarball(build);
 		const { directory } = await deliverArchive(place, KIND, build.sha256, tgz);
 		return posix.join(directory, PYTHON_INTERPRETER);

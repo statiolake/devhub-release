@@ -1,5 +1,10 @@
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { AutoCloser, type DoneWorkspace } from "./autoClose.js";
+import {
+	AutoCloser,
+	autoCloseLogLine,
+	type DoneWorkspace,
+} from "./autoClose.js";
 
 function harness(initial: DoneWorkspace[]) {
 	let done = initial;
@@ -48,12 +53,14 @@ function harness(initial: DoneWorkspace[]) {
 }
 
 const done = (overrides: Partial<DoneWorkspace> = {}): DoneWorkspace => ({
-	id: "w",
+	id: aWorkspaceId("w"),
 	label: "app_12",
 	pinned: false,
 	personAgents: 0,
 	managedAgents: 1,
 	busy: false,
+	unsaved: [],
+	programs: [],
 	worktree: { branch: "12-fix", ahead: 0 },
 	...overrides,
 });
@@ -95,6 +102,43 @@ describe("a managed Workspace whose work is done", () => {
 		expect(run.reasons().get("w")).toBe("エージェントが動作中");
 	});
 
+	it("is kept, 要整理 with the program, while the person's terminal runs one, and closed once it ends", async () => {
+		const run = harness([done({ programs: ["vim"] })]);
+		run.closer.observe();
+		await run.fire();
+		expect(run.closed).toEqual([]);
+		expect(run.reasons().get("w")).toBe(
+			"ターミナルでプログラムが実行中（vim）",
+		);
+		run.set([done()]);
+		run.closer.observe();
+		expect(run.reasons().size).toBe(0);
+		await run.fire();
+		expect(run.closed).toEqual(["w"]);
+	});
+
+	it("is kept, 要整理 with the files, while its Editor holds text not saved, and closed once it is", async () => {
+		const typed = done({ unsaved: ["a.md", "b.md", "c.md", "d.md"] });
+		const run = harness([typed]);
+		run.closer.observe();
+		await run.fire();
+		expect(run.closed).toEqual([]);
+		expect(run.reasons().get("w")).toBe(
+			"エディタに保存していない変更あり（a.md, b.md, c.md, …）",
+		);
+		run.set([done()]);
+		run.closer.observe();
+		expect(run.reasons().size).toBe(0);
+		// Typed again within the delay: re-read at its end.
+		run.set([typed]);
+		await run.fire();
+		expect(run.closed).toEqual([]);
+		run.set([done()]);
+		run.closer.observe();
+		await run.fire();
+		expect(run.closed).toEqual(["w"]);
+	});
+
 	it("is never closed with the person's agents in it, and leaves the orchestrator's side with no managed agent left", async () => {
 		const run = harness([done({ personAgents: 1 })]);
 		run.closer.observe();
@@ -120,4 +164,10 @@ describe("a managed Workspace whose work is done", () => {
 		expect(run.released).toEqual(["w"]);
 		expect(run.closed).toEqual([]);
 	});
+});
+
+it("says the folder it kept", () => {
+	expect(autoCloseLogLine(done(), { kept: "/projects/app" }, 60_000)).toBe(
+		"[workspace.auto_closed] app_12: 完了して 60 秒、閉じた; フォルダ /projects/app は残した",
+	);
 });

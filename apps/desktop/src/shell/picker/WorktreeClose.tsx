@@ -19,6 +19,7 @@
  */
 
 import { Dialog } from "../components/shell/Dialog";
+import { closeHeading } from "../../model/closing";
 import { usePicker } from "./PickerContext";
 
 export interface WorktreeCloseProps {
@@ -43,7 +44,7 @@ export function WorktreeClose({
 
   return (
     <Dialog
-      title={`「${label}」を閉じますか？`}
+      title={closeHeading(label)}
       question={
         dirty === true
           ? `未コミットの変更があるワークツリーです。削除すると、${root} と${branch ? ` ${branch} の` : "その中の"}未コミットの変更がすべて消えます。`
